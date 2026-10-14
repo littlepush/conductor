@@ -68,4 +68,13 @@ turn 正常收尾。
 - `sessionCapabilities.resume` 广播不稳定（同一二进制不同时刻观测不同），依赖
   择优逻辑而非能力假设——已是现状实现；
 - opencode 偶发启动即退（exit=1，疑似上游模型服务瞬断）；baton 按连接错误如实
-  上报，重试由 server 侧重派 turn 解决。
+  上报，重试由 server 侧重派 turn 解决；
+- bash pending 帧能判出 action，依赖「命令总会随流式 rawInput 到达」这一实测
+  事实；若后续版本 bash 帧始终不带 command，action 将停留 `other`（不瞎猜的
+  代价）——版本升级时对照验证。
+
+### exec 模式遗留观察（P4）
+
+- stdin 下发大 prompt 存在理论死锁窗口：子进程若不消费 stdin 且自身输出填满
+  管道缓冲，双方互等。现网 CLI 均为「先读后写」形态不触发；启用真实 exec 目标
+  agent 时按需改为「后台线程写 stdin」消除。

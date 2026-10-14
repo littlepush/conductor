@@ -22,6 +22,7 @@
 from __future__ import annotations
 
 import itertools
+import logging
 from typing import TYPE_CHECKING
 
 from baton.events import (
@@ -43,6 +44,8 @@ from baton.providers.acp.toolmap import to_absolute
 
 if TYPE_CHECKING:
     from baton.providers.base import TurnContext
+
+logger = logging.getLogger("baton.normalizer")
 
 # ACP chunk 变体 → 统一 role（设计文档 §2.7 保证 2）
 _CHUNK_ROLES: dict[str, str] = {
@@ -189,7 +192,9 @@ class Normalizer:
     def _handle_tool_call(self, update: dict, turn: TurnContext) -> list[BatonEvent]:
         tool_call_id = update.get("toolCallId")
         if not isinstance(tool_call_id, str) or not tool_call_id:
-            return []  # 缺 id 无法归并，丢弃（排障记录待 P5 日志设施落地时补）
+            # 缺 id 无法归并，丢弃（P5 遗留项补上：排障记录进日志）
+            logger.warning("tool_call 缺 toolCallId，丢弃该帧：title=%s", update.get("title"))
+            return []
         memory = self._tools.get(tool_call_id)
 
         if memory is None:

@@ -21,9 +21,10 @@ class BufferOverflow(Exception):
 class EventBuffer:
     """本 turn 的事件帧暂存（保序，支持整体快照重发）。"""
 
-    def __init__(self, cap: int = DEFAULT_BUFFER_CAP) -> None:
+    def __init__(self, cap: int | None = None) -> None:
+        # cap 运行时读取默认值：便于测试按环境缩容演练暂存超限
         self._items: deque[dict] = deque(maxlen=None)
-        self._cap = cap
+        self._cap = DEFAULT_BUFFER_CAP if cap is None else cap
 
     def append(self, frame: dict) -> bool:
         """追加一帧；超上限返回 False（调用方放弃本 turn），帧不进入暂存。"""

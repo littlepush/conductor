@@ -23,8 +23,8 @@ def test_version_exits_zero() -> None:
 
 
 def test_unimplemented_commands_are_placeholder() -> None:
-    """P2 阶段仅 doctor 为占位：解析成功但返回非零退出码。"""
-    assert main(["doctor"]) == 1
+    """四个命令均已实现（P5）：doctor 可运行（退出码 0 / 1 取决于检查结果）。"""
+    assert main(["doctor"]) in (0, 1)
 
 
 def test_run_arg_contract_registered() -> None:

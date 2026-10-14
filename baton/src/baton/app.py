@@ -15,9 +15,12 @@ from __future__ import annotations
 import argparse
 import asyncio
 import contextlib
+import logging
+import os
+import signal
 import sys
 import time
-from collections.abc import AsyncIterator
+from collections.abc import AsyncIterator, Callable
 from typing import IO, TextIO
 
 from baton.catalog import (
@@ -46,11 +49,12 @@ from baton.events import (
     BatonEvent,
     make_event,
 )
+from baton.logging_setup import configure_logging, log_dir_writable
 from baton.providers.acp.rpc import RpcError
 from baton.providers.acp.session import new_baton_instance
 from baton.providers.base import Binding, TurnContext
 from baton.providers.registry import build_provider
-from baton.turn import TurnRunner
+from baton.turn import TurnRunner, set_pdeathsig, watch_parent_die
 from baton.upstream.buffer import BufferOverflow, EventBuffer
 from baton.upstream.http import BindingClient, BindingHttpError
 from baton.upstream.ws import AttachRejected, WsChannel
@@ -91,6 +95,7 @@ async def probe_main(
     返回进程退出码：0 正常 / 2 启动自检失败 / 4 turn 以 error 收尾。
     out 为输出流（测试注入用，默认 stdout）。
     """
+    configure_logging()
     try:
         entry = prepare_entry(provider_name)
     except StartupCheckError as exc:
@@ -285,6 +290,11 @@ async def run_main(
     def out_print(text: str) -> None:
         print(text, file=sys.stdout, flush=True)
 
+    configure_logging()
+    logging.getLogger("baton.app").info(
+        "run 启动：provider=%s session=%s workdir=%s", provider_name, session_id, workdir
+    )
+
     # 1. 启动自检（退出码 2）
     try:
         entry = prepare_entry(provider_name)
@@ -314,16 +324,40 @@ async def run_main(
     )
     runner = TurnRunner(channel=channel, ctx=ctx, baton_instance=baton_instance)
 
+    # 0. 加固项：SIGTERM 优雅取消（走完 turn_finished(cancelled) → 退出码 0，§2.11/§2.12）
+    #    + 父进程死亡检测（server 死 → baton 随即退出，无孤儿，§2.11）
+    loop = asyncio.get_running_loop()
+    holder: dict = {}
+    parent_gone = asyncio.Event()
+
+    def _on_sigterm() -> None:
+        logging.getLogger("baton.app").info("收到 SIGTERM：优雅取消在途 turn")
+        runner.request_cancel()
+
+    install_sigterm(_on_sigterm, loop)
+
+    def _on_parent_gone() -> None:
+        # server 死后 WS 必断、prompt 必不到：随即退出（退出码 4，对账兜底标记失败）
+        logging.getLogger("baton.app").critical("父进程（server）死亡，baton 随即退出")
+        session = holder.get("session")
+        if session is not None:
+            with contextlib.suppress(Exception):
+                session.close()  # 连带终止 agent 子进程，不留孤儿
+        parent_gone.set()
+        os._exit(EXIT_TURN_ERROR)
+
+    set_pdeathsig()  # Linux 尽力注册；非 Linux 走轮询兜底
+    parent_watch = asyncio.create_task(watch_parent_die(_on_parent_gone, initial_ppid=os.getppid()))
+
     # 2. attach（被拒：退出码 3，终态）
     try:
         await runner.attach()
     except AttachRejected as exc:
         out_print(f"attach 被拒：{exc}")
+        _stop_parent_watch(parent_watch)
         return EXIT_ATTACH_REJECTED
 
     # 3. binding 交换 + 打开会话 + session_started 上行
-    holder: dict = {}
-
     async def establish() -> AsyncIterator[BatonEvent]:
         client = BindingClient(server_url)
         if entry.mode == "exec":
@@ -386,10 +420,12 @@ async def run_main(
     except AttachRejected as exc:
         # 中 turn 重连被拒（版本 / session 失效）：终态，退出码 3
         out_print(f"attach 被拒：{exc}")
+        _stop_parent_watch(parent_watch)
         return EXIT_ATTACH_REJECTED
     except (RpcError, ConnectionError) as exc:
         out_print(f"agent 会话建立失败：{exc}")
-        await runner.finish()
+        await _shutdown(runner, holder)
+        _stop_parent_watch(parent_watch)
         return EXIT_TURN_ERROR
 
     # 4. 等待 prompt 命令（server 收到 session_started 后下发；§2.2）
@@ -404,15 +440,44 @@ async def run_main(
     except AttachRejected as exc:
         out_print(f"attach 被拒：{exc}")
         await runner.finish()
+        _stop_parent_watch(parent_watch)
         return EXIT_ATTACH_REJECTED
     except BufferOverflow:
         # 暂存超上限：尽力上报后放弃（退出码 4，对账兜底；§2.11）
+        logging.getLogger("baton.app").error("事件暂存超上限，放弃本 turn")
         await runner.abort_overflow()
         stop_reason = "error"
     finally:
+        await _shutdown(runner, holder)
+        _stop_parent_watch(parent_watch)
+
+    logging.getLogger("baton.app").info("turn 结束：stop_reason=%s", stop_reason)
+    return EXIT_OK if stop_reason != "error" else EXIT_TURN_ERROR
+
+
+async def _shutdown(runner: TurnRunner, holder: dict) -> None:
+    """turn 收尾：优雅关闭通道 + 终止 agent 子进程（不留孤儿）。"""
+    session = holder.get("session")
+    if session is not None:
+        with contextlib.suppress(Exception):
+            await session.close()
+    with contextlib.suppress(Exception):
         await runner.finish()
 
-    return EXIT_OK if stop_reason != "error" else EXIT_TURN_ERROR
+
+def _stop_parent_watch(parent_watch: asyncio.Task) -> None:
+    parent_watch.cancel()
+    with contextlib.suppress(asyncio.CancelledError):
+        pass
+
+
+def install_sigterm(handler: Callable[[], None], loop: asyncio.AbstractEventLoop) -> bool:
+    """注册 SIGTERM 优雅处理（unix）；注册失败返回 False（不阻塞启动）。"""
+    try:
+        loop.add_signal_handler(signal.SIGTERM, handler)
+        return True
+    except (NotImplementedError, RuntimeError, OSError):
+        return False
 
 
 def run_entry(args: argparse.Namespace) -> int:
@@ -425,6 +490,50 @@ def run_entry(args: argparse.Namespace) -> int:
             server_url_cli=args.server_url,
         )
     )
+
+
+def doctor_entry(args: argparse.Namespace) -> int:
+    """doctor：内部排障自检（设计文档 §3.4）——安装状态 / server 可达性 / 日志目录可写性。
+
+    退出码：0 = 无硬性故障；1 = 存在故障（server 已配置但不可达 / 日志目录不可写）。
+    """
+    import httpx
+
+    failures = 0
+    print("== provider 安装状态 ==")
+    for entry in sorted(CATALOG.values(), key=lambda e: e.name):
+        installed = check_install(entry)
+        mark = "OK  " if installed else "INFO"
+        where = installed if installed else "未安装（run 该 provider 会以退出码 2 失败）"
+        print(f"[{mark}] {entry.name}（{entry.mode}）：{where}")
+
+    print("== 日志目录可写性 ==")
+    ok, detail = log_dir_writable()
+    print(f"[{'OK  ' if ok else 'FAIL'}] {detail}")
+    if not ok:
+        failures += 1
+
+    print("== server 可达性 ==")
+    server_url = config_server_url(getattr(args, "server_url", None))
+    if not server_url:
+        print("[SKIP] 未配置 server 地址（--server-url / BATON_SERVER_URL）——run 模式需要")
+    else:
+        try:
+            resp = httpx.get(
+                f"{server_url.rstrip('/')}/sessions/__doctor__/providers/__doctor__/binding",
+                timeout=3.0,
+            )
+            reachable = resp.status_code < 500
+            detail = f"HTTP {resp.status_code}"
+        except httpx.HTTPError as exc:
+            reachable = False
+            detail = str(exc)
+        print(f"[{'OK  ' if reachable else 'FAIL'}] {server_url}（{detail}）")
+        if not reachable:
+            failures += 1
+
+    print(f"== 结果：{'全部通过' if failures == 0 else f'{failures} 项故障'} ==")
+    return EXIT_OK if failures == 0 else 1
 
 
 def providers_list_entry() -> int:

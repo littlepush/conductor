@@ -1,4 +1,4 @@
-"""单 turn 状态机（设计文档 §2.9 / §2.11 / §4.1）。
+"""单 turn 状态机与父进程死亡检测（设计文档 §2.11 / §3.3）。
 
 每 turn 一个 baton 进程，状态单向流转：
 
@@ -8,19 +8,22 @@
 - establish：binding 交换 + 打开会话 + session_started 事件上行（编排方回调）；
 - wait_prompt：等待 server 下发的 prompt 命令（收到 session_started 后才下发）；
   每进程只应收到一条 prompt，第二条视为协议违反，回 error（duplicate_prompt）；
-- running：session 事件流经单出口顺序上行；cancel_turn 命令触发 session/cancel；
+- running：session 事件流经单出口顺序上行；cancel_turn → session/cancel；
   turn_finished 必达（流异常终止时合成 error 结尾）；
 - 命令级失败约定（§2.9）：unknown_command / bad_params / session_mismatch /
   duplicate_prompt，error 事件回填 cmd_id。
 
-父进程死亡检测属 P5 加固，本阶段不实现。
+父进程死亡检测（§2.11，P5 落地）：Linux prctl(PR_SET_PDEATHSIG) 尽力注册 +
+通用轮询 getppid() 变化（间隔默认 1s）；server 死 → baton 随即退出（无孤儿）。
 """
 
 from __future__ import annotations
 
 import asyncio
 import contextlib
-from collections.abc import AsyncIterator
+import ctypes
+import os
+from collections.abc import AsyncIterator, Callable
 from enum import Enum
 
 from baton.events import (
@@ -35,6 +38,11 @@ from baton.upstream.ws import WsChannel
 
 # prompt[] 允许的块类型（决策 15：只含 text 与 resource_link，出现其他块即 server 违约）
 _ALLOWED_PROMPT_BLOCKS = {"text", "resource_link"}
+
+# 父进程死亡检测参数（§2.11：间隔 1s，开销可忽略）
+PARENT_POLL_INTERVAL = 1.0
+_PR_SET_PDEATHSIG = 1  # Linux prctl 选项
+_SIGTERM = 15
 
 
 class TurnState(Enum):
@@ -197,6 +205,14 @@ class TurnRunner:
         """事件单出口上行（通道内暂存 + 断线整体重发）。"""
         await self._channel.send_event_frame(event.to_dict())
 
+    def request_cancel(self) -> None:
+        """请求取消在途 turn（SIGTERM 优雅路径与 cancel_turn 命令共用入口）。
+
+        效果等同 cancel_turn 命令：session/cancel → turn_finished(cancelled)
+        → 优雅关闭 → 退出码 0（取消是正常终态，§2.11）。
+        """
+        self._cancel_event.set()
+
     async def abort_overflow(self) -> None:
         """暂存超上限的放弃路径：尽力直发 error + 合成 turn_finished（不经暂存）。"""
         error = make_event(
@@ -259,3 +275,39 @@ class TurnRunner:
                 await self.send_event(event)
 
         asyncio.get_running_loop().create_task(_send())
+
+
+# ---- 父进程死亡检测（§2.11，P5 落地） ----
+
+
+def set_pdeathsig(sig: int = _SIGTERM) -> bool:
+    """Linux prctl(PR_SET_PDEATHSIG)：父进程死亡时内核直接给 baton 发信号。
+
+    尽力而为：非 Linux / libc 不可用 / 调用失败都返回 False（轮询兜底仍在）。
+    """
+    try:
+        libc = ctypes.CDLL(None, use_errno=True)
+        libc.prctl(_PR_SET_PDEATHSIG, sig, 0, 0, 0)
+        return True
+    except Exception:  # noqa: BLE001 - 尽力而为的注册，失败走轮询兜底
+        return False
+
+
+async def watch_parent_die(
+    on_death: Callable[[], None],
+    *,
+    interval: float = PARENT_POLL_INTERVAL,
+    initial_ppid: int | None = None,
+    get_ppid: Callable[[], int] = os.getppid,
+) -> None:
+    """轮询父进程死亡：getppid() 变化（被收养）即触发 on_death（§2.11）。
+
+    initial_ppid / get_ppid 可注入（测试用）；生产用默认值。
+    触发后返回（调用方负责退出路径）。
+    """
+    baseline = initial_ppid if initial_ppid is not None else get_ppid()
+    while True:
+        await asyncio.sleep(interval)
+        if get_ppid() != baseline:
+            on_death()
+            return

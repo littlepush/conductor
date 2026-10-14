@@ -19,6 +19,7 @@ from __future__ import annotations
 import asyncio
 import contextlib
 import json
+import logging
 import random
 from collections.abc import Callable
 
@@ -29,6 +30,8 @@ from websockets.exceptions import ConnectionClosed
 from baton import __version__
 from baton.events import PROTOCOL_VERSION
 from baton.upstream.buffer import BufferOverflow, EventBuffer
+
+logger = logging.getLogger("baton.ws")
 
 # 重连退避（§2.11：1s 起、倍增、上限 60s、加抖动；测试可调小）
 BASE_BACKOFF = 1.0
@@ -207,6 +210,7 @@ class WsChannel:
                 try:
                     message = json.loads(raw)
                 except (json.JSONDecodeError, TypeError):
+                    logger.warning("收到非 JSON / 非 dict 的 WS 消息，忽略")
                     continue
                 if not isinstance(message, dict) or message.get("frame") != "command":
                     continue
@@ -216,10 +220,11 @@ class WsChannel:
                     continue
                 if self.on_command is not None:
                     self.on_command(message)
-        except ConnectionClosed as exc:
-            self._close_code = exc.rcvd.code if exc.rcvd is not None else None
         except asyncio.CancelledError:
             raise
+        except ConnectionClosed as exc:
+            self._close_code = exc.rcvd.code if exc.rcvd is not None else None
+            logger.info("WS 断开（close code=%s）", self._close_code)
         finally:
             self._down_event.set()
             self._connected = False

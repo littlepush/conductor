@@ -16,7 +16,7 @@ from __future__ import annotations
 import argparse
 
 from baton import __version__
-from baton.app import probe_entry, providers_list_entry, run_entry
+from baton.app import doctor_entry, probe_entry, providers_list_entry, run_entry
 
 # 四个命令的一句话说明
 COMMANDS: list[tuple[str, str]] = [
@@ -27,7 +27,8 @@ COMMANDS: list[tuple[str, str]] = [
 ]
 
 # P1 阶段尚未实现的命令（占位处理，按规划逐阶段交付）；run 已在 P2 实现
-_NOT_IMPLEMENTED = {"doctor"}
+# 四个命令均已实现（run P2 / probe P1 / providers P1 / doctor P5），无占位命令
+_NOT_IMPLEMENTED: set[str] = set()
 
 
 def _cmd_not_implemented(args: argparse.Namespace) -> int:
@@ -88,7 +89,12 @@ def build_parser() -> argparse.ArgumentParser:
             sub.set_defaults(func=_cmd_providers_list)
         else:  # doctor
             sub = subparsers.add_parser(name, help=help_text)
-            sub.set_defaults(func=_cmd_not_implemented)
+            sub.add_argument(
+                "--server-url",
+                default=None,
+                help="server 地址（也可经 BATON_SERVER_URL 注入；未配置则跳过该检查）",
+            )
+            sub.set_defaults(func=doctor_entry)
     return parser
 
 

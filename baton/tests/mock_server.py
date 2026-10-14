@@ -42,6 +42,7 @@ class MockServer:
         *,
         reject_attach: bool = False,
         drop_after_events: int | None = None,
+        hang_after_events: int | None = None,
         put_binding_status: list[int] | None = None,
         double_prompt: bool = False,
         cancel_on_event: str | None = None,
@@ -52,6 +53,7 @@ class MockServer:
         self.double_prompt = double_prompt
         self.cancel_on_event = cancel_on_event
         self.auto_prompt = auto_prompt
+        self.hang_after_events = hang_after_events
 
         self.bindings: dict[tuple[str, str], str] = {}
         self.events: list[dict] = []  # 首次出现顺序（已按 event_id 去重，模拟落库）
@@ -63,6 +65,7 @@ class MockServer:
         self._active: dict[str, str] = {}  # session_id -> 在途 turn 的 instance（活跃映射）
         self.put_binding_status = list(put_binding_status or [])
         self._dropped = False  # drop_after_events 只断一次
+        self._hung = False  # hang_after_events 只挂一次
 
         self._runner: web.AppRunner | None = None
         self._port = 0
@@ -167,58 +170,80 @@ class MockServer:
         )
 
         prompted = False  # 每个连接（= 每 turn）只下发一次 prompt
-        async for msg in ws:
-            if msg.type != WSMsgType.TEXT:
-                if msg.type in (WSMsgType.CLOSE, WSMsgType.CLOSING, WSMsgType.ERROR):
-                    break
-                continue
-            message = json.loads(msg.data)
-            if message.get("frame") != "event":
-                continue
-            self.raw_event_count += 1
-            event_id = message.get("event_id")
-            if event_id in self.event_ids:
-                continue  # 重发去重：不入库
-            self.event_ids.add(event_id)
-            self.events.append(message)
+        turn_finished = False  # 退出码对账建模：本连接是否走完 turn
+        try:
+            async for msg in ws:
+                if msg.type != WSMsgType.TEXT:
+                    if msg.type in (WSMsgType.CLOSE, WSMsgType.CLOSING, WSMsgType.ERROR):
+                        break
+                    continue
+                message = json.loads(msg.data)
+                if message.get("frame") != "event":
+                    continue
+                self.raw_event_count += 1
+                event_id = message.get("event_id")
+                if event_id in self.event_ids:
+                    continue  # 重发去重：不入库
+                self.event_ids.add(event_id)
+                self.events.append(message)
 
-            if message.get("event") == "turn_finished":
-                self._active.pop(session_id, None)  # turn 收尾，活跃映射解除
+                if message.get("event") == "turn_finished":
+                    turn_finished = True
+                    self._active.pop(session_id, None)  # turn 收尾，活跃映射解除
 
-            if (
-                self.drop_after_events is not None
-                and not self._dropped
-                and len(self.events) >= self.drop_after_events
-            ):
-                self._dropped = True  # 只断一次：后续连接放行（模拟瞬时断线）
-                if request.transport:
-                    request.transport.abort()  # 粗暴断连，模拟断线
-                return ws
-            if self.cancel_on_event is not None and message.get("event") == self.cancel_on_event:
-                await ws.send_str(
-                    json.dumps(
-                        {
-                            "frame": "command",
-                            "cmd": "cancel_turn",
-                            "cmd_id": "cmd_cancel",
-                            "session_id": session_id,
-                        }
+                if (
+                    self.hang_after_events is not None
+                    and not self._hung
+                    and len(self.events) >= self.hang_after_events
+                ):
+                    # 连接停滞建模：server 不再读取该连接（确定性）；
+                    # 停滞的 turn 视为失效——释放活跃映射，允许重派新 turn
+                    self._hung = True
+                    self._active.pop(session_id, None)
+                    await asyncio.Event().wait()  # 永久挂起（不读写）
+
+                if (
+                    self.drop_after_events is not None
+                    and not self._dropped
+                    and len(self.events) >= self.drop_after_events
+                ):
+                    self._dropped = True  # 只断一次：后续连接放行（模拟瞬时断线）
+                    if request.transport:
+                        request.transport.abort()  # 粗暴断连，模拟断线
+                    return ws
+                if (
+                    self.cancel_on_event is not None
+                    and message.get("event") == self.cancel_on_event
+                ):
+                    await ws.send_str(
+                        json.dumps(
+                            {
+                                "frame": "command",
+                                "cmd": "cancel_turn",
+                                "cmd_id": "cmd_cancel",
+                                "session_id": session_id,
+                            }
+                        )
                     )
-                )
-                self.commands_sent.append({"cmd": "cancel_turn"})
-                continue
-            if self.auto_prompt and message.get("event") == "session_started" and not prompted:
-                prompted = True
-                prompt_frame = {
-                    "frame": "command",
-                    "cmd": "prompt",
-                    "cmd_id": "cmd_p1",
-                    "session_id": session_id,
-                    "prompt": [{"type": "text", "text": "mock prompt"}],
-                }
-                await ws.send_str(json.dumps(prompt_frame))
-                self.commands_sent.append({"cmd": "prompt"})
-                if self.double_prompt:
-                    await ws.send_str(json.dumps(dict(prompt_frame, cmd_id="cmd_p2")))
+                    self.commands_sent.append({"cmd": "cancel_turn"})
+                    continue
+                if self.auto_prompt and message.get("event") == "session_started" and not prompted:
+                    prompted = True
+                    prompt_frame = {
+                        "frame": "command",
+                        "cmd": "prompt",
+                        "cmd_id": "cmd_p1",
+                        "session_id": session_id,
+                        "prompt": [{"type": "text", "text": "mock prompt"}],
+                    }
+                    await ws.send_str(json.dumps(prompt_frame))
                     self.commands_sent.append({"cmd": "prompt"})
+                    if self.double_prompt:
+                        await ws.send_str(json.dumps(dict(prompt_frame, cmd_id="cmd_p2")))
+                        self.commands_sent.append({"cmd": "prompt"})
+        finally:
+            # 退出码对账（§2.11）：连接死亡且未收到 turn_finished → 该 turn 标记失败，
+            # 释放活跃映射（server 可重派新 turn / 新 instance，binding 接续上下文）
+            if not turn_finished:
+                self._active.pop(session_id, None)
         return ws

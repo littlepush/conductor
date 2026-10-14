@@ -11,6 +11,7 @@
     {"op":"replay", "update":{...}}                    session/load 重放阶段发的 update（应被吞掉）
     {"op":"raw", "line":"..."}                         原样输出一行（坏 JSON 恶意样本）
     {"op":"wait_cancel"}                               挂起等待 cancel 通知
+    {"op":"crash"}                                     模拟 agent 崩溃（立即退出码 1）
     {"op":"stop", "stopReason":"end_turn"}             结束 prompt，返回该 stopReason（缺省 end_turn）
 
 行为：initialize 回固定能力与 agentInfo=fake-agent；session/new 发 sess_fake_N；
@@ -22,6 +23,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import os
 import select
 import sys
 
@@ -135,11 +137,18 @@ class FakeAgent:
             elif kind == "raw":
                 sys.stdout.write(str(op.get("line", "")) + "\n")
                 sys.stdout.flush()
+            elif kind == "crash":
+                sys.stderr.write("fake-agent 按脚本崩溃（os._exit(1)）\n")
+                sys.stderr.flush()
+                os._exit(1)
             elif kind == "wait_cancel":
                 while not self._cancelled:
                     line = self._poll_line(0.01)
-                    if line is not None:
-                        self._try_dispatch_line(line)
+                    if line is None:
+                        continue
+                    if line == "":  # stdin EOF：父进程管道已关，挂起无意义
+                        break
+                    self._try_dispatch_line(line)
             elif kind == "stop":
                 stop_reason = str(op.get("stopReason", "end_turn"))
                 break
