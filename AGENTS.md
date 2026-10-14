@@ -10,22 +10,30 @@
 
 ```
 conductor/
-├── pyproject.toml        # 项目唯一的管理入口：依赖、构建、工具配置都在这里
+├── pyproject.toml        # uv workspace 根：定义 workspace 成员 + 根包的依赖、构建与工具配置（ruff / pytest）
 ├── README.md             # 项目说明
 ├── AGENTS.md             # 本文件：开发规范
 ├── .gitignore            # 版本库忽略规则
+├── baton/                # baton 子项目：agent wrapper（独立打包子项目，详见 baton/README.md）
+│   ├── pyproject.toml    # workspace 成员，只放项目元数据与依赖
+│   ├── README.md
+│   ├── docs/             # architecture / report-protocol-v1 / providers
+│   ├── src/baton/        # baton 源码（src 布局）
+│   └── tests/            # baton 测试（含 fake_agent / fixtures）
 ├── src/
-│   └── conductor/        # 主包源码（src 布局，避免打包安装前的导入歧义）
+│   └── conductor/        # 根包源码（src 布局，避免打包安装前的导入歧义）
 │       ├── __init__.py
 │       ├── __main__.py   # 程序入口（PyInstaller 打包指向这里）
 │       ├── core/         # 编排核心：workflow 引擎、Agent 调度逻辑
 │       ├── agents/       # 各类 Agent 的接入与实现
 │       ├── server/       # 服务端 / 底层逻辑（对外提供托管服务时）
 │       └── web/          # Web 静态页面源码（如有前端部分）
-├── tests/                # 测试代码，目录结构与 src/conductor 保持对应
-├── docs/                 # 项目文档
+├── tests/                # 根包测试，目录结构与 src/conductor 保持对应
+├── server/  web/  docs/  # 后续
 └── .opencode/            # 本地工作区（临时文件、状态记录），禁止提交
 ```
+
+构建组织为 **uv workspace**：根 `pyproject.toml` 定义成员（`members`），每个成员拥有各自的 `pyproject.toml` 并独立打包（baton 打包为单一二进制）。成员的 `pyproject.toml` 只放项目元数据与依赖；ruff / pytest 等工具配置统一放在根 `pyproject.toml`，开发环境用根目录 `uv sync` 一次装全。
 
 ### 2. 基本要求
 

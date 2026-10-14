@@ -1,0 +1,71 @@
+# baton
+
+baton 是 conductor 的 **agent wrapper**：对接各种 agent（每个 agent 即一种 **provider**，优先走 ACP 协议），把有差异的输入输出**归一化**成统一事件流后上报给本地 server。
+
+## 定位
+
+- baton 是 **server 的内部子进程**：用户只接触 server / web ui / 移动端，永远不直接使用 baton。它没有用户界面，也不对最终用户负责，一切从简。
+- **每个 turn 一个独立进程**：server 为每个 turn spawn 一个 baton 进程，必传启动参数只有 `chat_session_id + provider`，进程完成该 turn 后退出，不存在常驻进程。
+- **baton 不存储任何内容**：正式模式（run）不落任何本地状态。跨 turn 的上下文延续靠 server 侧持久化的 **binding**（`chat_session_id + provider → provider_session_id`）与 agent 自身的会话持久化。
+
+## 安装
+
+baton 是仓库 uv workspace 的成员，开发环境下随仓库一起安装：
+
+```bash
+# 在仓库根目录执行
+uv sync
+
+# 确认可用
+uv run baton --help
+```
+
+正式发布时用 PyInstaller 打包为单一二进制（打包细节在后续阶段交付）。
+
+## 命令
+
+共四个命令，P0 阶段为命令骨架（会提示尚未实现），按规划逐阶段交付：
+
+### run（正式入口）
+
+```bash
+baton run --provider opencode --session cs_7f3e --workdir /path/to/project [--server-url URL]
+```
+
+- 由 **server 按 turn spawn** 的内部子进程，用户不直接使用；server 把启动参数、收到的命令、baton 上报的事件与 turn 一一关联。
+- 启动参数（argv）只传 id 类短字段，**不传 prompt 内容**：
+  - `--provider`：内置 catalog 条目名；
+  - `--session`：chat session id；
+  - `--workdir`：必传，agent 会话的工作目录（server spawn 的进程 cwd 是安装目录，必须显式传入）；
+  - `--server-url`：server 地址，也可经环境变量 `BATON_SERVER_URL` 注入。
+- prompt 内容经协议交互下发：baton attach 成功后，由 server 经 WebSocket 命令下发本 turn 的 prompt。
+
+### probe（调试入口）
+
+```bash
+baton probe --provider opencode --session cs_t1 --workdir . --prompt "文本" [--fresh]
+```
+
+不连 server 的本地调试模式：输出全部打到 console，便于肉眼验证归一化结果。session 连续性靠本地 debug 缓存（`~/.conductor/baton/debug/`），`--fresh` 忽略并清除该 session 的缓存后全新开始。`--prompt` 是「argv 不传内容」规则的唯一调试例外。
+
+### providers
+
+```bash
+baton providers list
+```
+
+内部排障：查看内置 catalog 与本机安装状态。
+
+### doctor
+
+```bash
+baton doctor
+```
+
+内部排障：自检 server 可达性 / 安装状态 / 日志目录可写性。
+
+## 文档
+
+- [架构说明](docs/architecture.md)
+- [上报协议 v1](docs/report-protocol-v1.md)
+- [provider catalog 参考](docs/providers.md)

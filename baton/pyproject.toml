@@ -1,0 +1,24 @@
+[project]
+name = "baton"
+version = "0.1.0"
+description = "conductor 的 agent wrapper：对接各种 agent，把有差异的输入输出归一化后上报给本地 server"
+readme = "README.md"
+requires-python = ">=3.11"
+license = { text = "Proprietary" }
+authors = [
+    { name = "pushlab" },
+]
+dependencies = []
+
+[project.scripts]
+baton = "baton.cli:main"
+
+# ---- 构建后端 ----
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"
+
+[tool.hatch.build.targets.wheel]
+packages = ["src/baton"]
+
+# 说明：ruff / pytest 等工具配置统一放在 uv workspace 根的 pyproject.toml，本文件只放项目元数据。

@@ -2,6 +2,12 @@ version = 1
 revision = 3
 requires-python = ">=3.11"
 
+[manifest]
+members = [
+    "baton",
+    "conductor",
+]
+
 [[package]]
 name = "altgraph"
 version = "0.17.5"
@@ -10,6 +16,11 @@ sdist = { url = "https://files.pythonhosted.org/packages/7e/f8/97fdf103f38fed679
 wheels = [
     { url = "https://files.pythonhosted.org/packages/a9/ba/000a1996d4308bc65120167c21241a3b205464a2e0b58deda26ae8ac21d1/altgraph-0.17.5-py2.py3-none-any.whl", hash = "sha256:f3a22400bce1b0c701683820ac4f3b159cd301acab067c51c653e06961600597", size = 21228, upload-time = "2025-11-21T20:35:49.444Z" },
 ]
+
+[[package]]
+name = "baton"
+version = "0.1.0"
+source = { editable = "baton" }
 
 [[package]]
 name = "colorama"
@@ -27,6 +38,7 @@ source = { editable = "." }
 
 [package.dev-dependencies]
 dev = [
+    { name = "baton" },
     { name = "pyinstaller" },
     { name = "pytest" },
     { name = "ruff" },
@@ -36,6 +48,7 @@ dev = [
 
 [package.metadata.requires-dev]
 dev = [
+    { name = "baton", editable = "baton" },
     { name = "pyinstaller", specifier = ">=6.10" },
     { name = "pytest", specifier = ">=8.0" },
     { name = "ruff", specifier = ">=0.6" },
