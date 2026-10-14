@@ -4,5 +4,4 @@
 {"sessionUpdate":"agent_message_chunk","messageId":"m2","content":{"type":"text","text":"答案"}}
 {"sessionUpdate":"agent_message_chunk","messageId":"m2","content":{"type":"image","data":"xx","mimeType":"image/png"}}
 {"sessionUpdate":"agent_message_chunk","messageId":"m2","content":{"type":"text","text":"附文"}}
-{"sessionUpdate":"usage_update","used":10,"size":100}
 {"sessionUpdate":"config_option_update","foo":1}

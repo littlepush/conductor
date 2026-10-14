@@ -24,7 +24,7 @@ uv run baton --help
 
 ## 命令
 
-共四个命令，P0 阶段为命令骨架（会提示尚未实现），按规划逐阶段交付：
+run / probe / providers 已实现；doctor 按规划在 P5 阶段交付（当前为占位提示）：
 
 ### run（正式入口）
 

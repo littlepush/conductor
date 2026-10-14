@@ -8,7 +8,10 @@ license = { text = "Proprietary" }
 authors = [
     { name = "pushlab" },
 ]
-dependencies = []
+dependencies = [
+    "httpx>=0.28.1",
+    "websockets>=17.2",
+]
 
 [project.scripts]
 baton = "baton.cli:main"

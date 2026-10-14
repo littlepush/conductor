@@ -1,13 +1,13 @@
 """启动序列编排。
 
 两条分支（设计文档 §3.4，决策 22）：
-- run（P2 交付）：自检 → attach → binding HTTP 交换 → open_session →
+- run（P2 已实现）：自检 → attach → binding HTTP 交换 → open_session →
   server 收到 session_started 事件后经 WS 命令下发 prompt → 执行 turn → 优雅退出；
-- probe（P1 交付，no-server 调试模式）：自检 → debug 缓存 → open_session →
+- probe（P1 已实现，no-server 调试模式）：自检 → debug 缓存 → open_session →
   --prompt 执行 turn → 事件流全打 console → 退出。
 
-失败路径：catalog 未命中 / 未安装 → 人类可读错误 + 退出码 2，不连 server；
-turn 以 error 收尾 → 退出码 4。
+失败路径（§2.12 退出码）：catalog 未命中 / 未安装 → 2，不连 server；
+attach 被拒 → 3；turn 以 error 收尾 / 暂存超限 → 4。
 """
 
 from __future__ import annotations
@@ -16,6 +16,7 @@ import argparse
 import asyncio
 import sys
 import time
+from collections.abc import AsyncIterator
 from typing import IO, TextIO
 
 from baton.catalog import (
@@ -28,11 +29,13 @@ from baton.catalog import (
     resolve,
 )
 from baton.config import load_provider_overrides
+from baton.config import server_url as config_server_url
 from baton.debugcache import DebugCache
 from baton.events import (
     EVENT_ERROR,
     EVENT_MESSAGE_CHUNK,
     EVENT_PLAN,
+    EVENT_SESSION_STARTED,
     EVENT_TOOL_CALL,
     EVENT_TURN_FINISHED,
     EVENT_TURN_STARTED,
@@ -40,13 +43,21 @@ from baton.events import (
     TOOL_STATUS_COMPLETED,
     TOOL_STATUS_FAILED,
     BatonEvent,
+    make_event,
 )
 from baton.providers.acp.rpc import RpcError
+from baton.providers.acp.session import new_baton_instance
 from baton.providers.base import Binding, TurnContext
 from baton.providers.registry import build_provider
+from baton.turn import TurnRunner
+from baton.upstream.buffer import BufferOverflow, EventBuffer
+from baton.upstream.http import BindingClient, BindingHttpError
+from baton.upstream.ws import AttachRejected, WsChannel
 
 EXIT_OK = 0
 EXIT_TURN_ERROR = 4
+EXIT_ATTACH_REJECTED = 3
+EXIT_STARTUP_CHECK = 2
 
 _ROLE_TAGS = {"assistant": "[assistant] ", "reasoning": "[reasoning] ", "user": "[user] "}
 
@@ -239,6 +250,150 @@ def probe_entry(args: argparse.Namespace) -> int:
             workdir=args.workdir,
             prompt=args.prompt,
             fresh=bool(args.fresh),
+        )
+    )
+
+
+async def run_main(
+    provider_name: str, session_id: str, workdir: str, server_url_cli: str | None
+) -> int:
+    """run 命令主体：server 按 turn spawn 的正式入口（设计文档 §4.1 全生命周期）。
+
+    流程与退出码：自检（2）→ WS attach（被拒 3）→ binding HTTP 交换 → 打开会话
+    （new 时写回 binding）→ session_started 上行 → 等待 prompt 命令 → 执行
+    turn → turn_finished → 优雅关闭 → 退出码 0（error 收尾 / 暂存超限 4）。
+    """
+
+    def out_print(text: str) -> None:
+        print(text, file=sys.stdout, flush=True)
+
+    # 1. 启动自检（退出码 2）
+    try:
+        entry = prepare_entry(provider_name)
+    except StartupCheckError as exc:
+        out_print(f"启动自检失败：{exc}")
+        return exc.exit_code
+    server_url = config_server_url(server_url_cli)
+    if not server_url:
+        out_print("启动自检失败：缺少 server 地址（--server-url 或环境变量 BATON_SERVER_URL）")
+        return EXIT_STARTUP_CHECK
+
+    provider = build_provider(entry)
+    try:
+        await provider.start()
+    except StartupCheckError as exc:
+        out_print(f"启动自检失败：{exc}")
+        return exc.exit_code
+
+    baton_instance = new_baton_instance()
+    ctx = TurnContext(session_id=session_id, provider=provider_name)
+    channel = WsChannel(
+        server_url,
+        session_id=session_id,
+        provider=provider_name,
+        baton_instance=baton_instance,
+        buffer=EventBuffer(),
+    )
+    runner = TurnRunner(channel=channel, ctx=ctx, baton_instance=baton_instance)
+
+    # 2. attach（被拒：退出码 3，终态）
+    try:
+        await runner.attach()
+    except AttachRejected as exc:
+        out_print(f"attach 被拒：{exc}")
+        return EXIT_ATTACH_REJECTED
+
+    # 3. binding 交换 + 打开会话 + session_started 上行
+    holder: dict = {}
+
+    async def establish() -> AsyncIterator[BatonEvent]:
+        client = BindingClient(server_url)
+        try:
+            agent_session_id = await client.get(session_id, provider_name)
+        except BindingHttpError as exc:
+            # 查询失败按 miss 继续本 turn（写回仍会尝试；server 可从 session_started 补记）
+            yield make_event(
+                EVENT_ERROR,
+                {"code": "binding_query_failed", "message": str(exc), "recoverable": True},
+                ctx_session_id=session_id,
+                provider=provider_name,
+                baton_instance=baton_instance,
+            )
+            agent_session_id = None
+        session = await provider.open_session(workdir, Binding(agent_session_id))
+        holder["session"] = session
+        if session.resumed == "new":
+            # 查无 binding → new → 写回；写回失败不阻断 turn（§2.3）
+            written = await client.put(session_id, provider_name, session.agent_session_id)
+            if not written:
+                yield make_event(
+                    EVENT_ERROR,
+                    {
+                        "code": "binding_write_failed",
+                        "message": "binding 写回失败（已重试）",
+                        "recoverable": True,
+                    },
+                    ctx_session_id=session_id,
+                    provider=provider_name,
+                    baton_instance=baton_instance,
+                    agent_session_id=session.agent_session_id,
+                )
+        yield make_event(
+            EVENT_SESSION_STARTED,
+            {
+                "agent_session_id": session.agent_session_id,
+                "fidelity": fidelity_of(entry),
+                "capabilities": session.agent_info.capability_summary(),
+                "resumed": session.resumed,
+            },
+            ctx_session_id=session_id,
+            provider=provider_name,
+            baton_instance=baton_instance,
+            agent_session_id=session.agent_session_id,
+        )
+
+    try:
+        await runner.establish(establish())
+    except AttachRejected as exc:
+        # 中 turn 重连被拒（版本 / session 失效）：终态，退出码 3
+        out_print(f"attach 被拒：{exc}")
+        return EXIT_ATTACH_REJECTED
+    except (RpcError, ConnectionError) as exc:
+        out_print(f"agent 会话建立失败：{exc}")
+        await runner.finish()
+        return EXIT_TURN_ERROR
+
+    # 4. 等待 prompt 命令（server 收到 session_started 后下发；§2.2）
+    _cmd_id, blocks = await runner.wait_prompt()
+
+    # 5. 执行 turn（stream / message 模式经 output_mode 切换）
+    stop_reason: str
+    try:
+        stop_reason = await runner.run_turn(
+            holder["session"], blocks, output_mode=entry.output_mode
+        )
+    except AttachRejected as exc:
+        out_print(f"attach 被拒：{exc}")
+        await runner.finish()
+        return EXIT_ATTACH_REJECTED
+    except BufferOverflow:
+        # 暂存超上限：尽力上报后放弃（退出码 4，对账兜底；§2.11）
+        await runner.abort_overflow()
+        stop_reason = "error"
+    finally:
+        await runner.finish()
+
+    return EXIT_OK if stop_reason != "error" else EXIT_TURN_ERROR
+
+
+def run_entry(args: argparse.Namespace) -> int:
+    """run 命令的同步入口（CLI 调用，内部转 asyncio）。"""
+    return asyncio.run(
+        run_main(
+            provider_name=args.provider,
+            session_id=args.session,
+            workdir=args.workdir,
+            server_url_cli=args.server_url,
         )
     )
 

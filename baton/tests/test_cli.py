@@ -23,9 +23,7 @@ def test_version_exits_zero() -> None:
 
 
 def test_unimplemented_commands_are_placeholder() -> None:
-    """P1 阶段 run / doctor 仍为占位：解析成功但返回非零退出码。"""
-    # run 的参数契约已注册（必传字段），需带全参数才会走到占位处理
-    assert main(["run", "--provider", "x", "--session", "s", "--workdir", "."]) == 1
+    """P2 阶段仅 doctor 为占位：解析成功但返回非零退出码。"""
     assert main(["doctor"]) == 1
 
 

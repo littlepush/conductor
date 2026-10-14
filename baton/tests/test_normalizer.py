@@ -19,7 +19,7 @@ from baton.providers.base import TurnContext
 FIXTURES = Path(__file__).parent / "fixtures" / "normalizer"
 WORKDIR = "/ws"
 
-SCENARIOS = ["basic_stream", "tool_lifecycle", "plan_and_junk"]
+SCENARIOS = ["basic_stream", "tool_lifecycle", "plan_and_junk", "usage_notice"]
 
 
 def run_fixture(name: str) -> list[dict]:
@@ -198,15 +198,19 @@ def test_patch_layer_is_highest_priority() -> None:
     assert events2[0].data["targets"] == [f"{WORKDIR}/a.py"]
 
 
-def test_pending_p2_updates_are_skipped_not_ignored_forever() -> None:
-    """usage_update / notice 属 P2 暂缓（已建模），当前跳过且必须独立于未建模清单。"""
-    from baton.providers.acp.normalizer import _IGNORED_UPDATES, _PENDING_P2_UPDATES
+def test_pending_p2_updates_are_now_implemented() -> None:
+    """P2 衔接：usage_update / notice 已实现映射，且不在未建模忽略清单。"""
+    from baton.events import EVENT_NOTICE, EVENT_USAGE
+    from baton.providers.acp.normalizer import _IGNORED_UPDATES
 
-    assert "usage_update" in _PENDING_P2_UPDATES and "usage_update" not in _IGNORED_UPDATES
-    assert "notice" in _PENDING_P2_UPDATES and "notice" not in _IGNORED_UPDATES
-    assert "config_option_update" in _IGNORED_UPDATES
+    assert "usage_update" not in _IGNORED_UPDATES
+    assert "notice" not in _IGNORED_UPDATES
 
     turn = TurnContext(session_id="cs_1", provider="opencode")
     normalizer = Normalizer("cs_1", "opencode", "baton@test/01", "sess_x", WORKDIR)
-    assert normalizer.handle_update({"sessionUpdate": "usage_update"}, turn) == []
-    assert normalizer.handle_update({"sessionUpdate": "notice"}, turn) == []
+    usage = normalizer.handle_update({"sessionUpdate": "usage_update", "used": 1, "size": 2}, turn)
+    assert usage[0].event == EVENT_USAGE
+    notice = normalizer.handle_update(
+        {"sessionUpdate": "notice", "severity": "info", "title": "t", "description": "d"}, turn
+    )
+    assert notice[0].event == EVENT_NOTICE

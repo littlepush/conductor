@@ -16,7 +16,7 @@ from __future__ import annotations
 import argparse
 
 from baton import __version__
-from baton.app import probe_entry, providers_list_entry
+from baton.app import probe_entry, providers_list_entry, run_entry
 
 # 四个命令的一句话说明
 COMMANDS: list[tuple[str, str]] = [
@@ -26,8 +26,8 @@ COMMANDS: list[tuple[str, str]] = [
     ("doctor", "自检：server 可达性 / 安装状态 / 日志目录可写性"),
 ]
 
-# P1 阶段尚未实现的命令（占位处理，按规划逐阶段交付）
-_NOT_IMPLEMENTED = {"run", "doctor"}
+# P1 阶段尚未实现的命令（占位处理，按规划逐阶段交付）；run 已在 P2 实现
+_NOT_IMPLEMENTED = {"doctor"}
 
 
 def _cmd_not_implemented(args: argparse.Namespace) -> int:
@@ -57,9 +57,11 @@ def build_parser() -> argparse.ArgumentParser:
             sub.add_argument("--session", required=True, help="chat session id")
             sub.add_argument("--workdir", required=True, help="agent 会话的工作目录（必传）")
             sub.add_argument(
-                "--server-url", default=None, help="server 地址（也可经 BATON_SERVER_URL 注入）"
+                "--server-url",
+                default=None,
+                help="server 地址（也可经 BATON_SERVER_URL 注入）",
             )
-            sub.set_defaults(func=_cmd_not_implemented)
+            sub.set_defaults(func=run_entry)
         elif name == "probe":
             sub = subparsers.add_parser(name, help=help_text)
             sub.add_argument("--provider", required=True, help="内置 catalog 条目名")

@@ -14,8 +14,7 @@
 - 未建模的 ACP 变体（config_option_update、session_info_update、compaction_*、
   available_commands_update、current_mode_update）永久安静忽略：不报错、不产生
   事件，保证对规范演进前向兼容。
-- usage_update / notice 是已建模的 P2 事件（EVENT_USAGE / EVENT_NOTICE），P1 阶段
-  暂缓、先安静跳过（见 _PENDING_P2_UPDATES，P2 实现时移出）。
+- usage_update / notice 映射为 usage / notice 事件（§2.6 P2，已落地）。
 
 原则：只翻译、不发明；_meta 里的私有信号（subagent 等）只经兼容补丁翻译（P3 落地）。
 """
@@ -28,8 +27,10 @@ from typing import TYPE_CHECKING
 from baton.events import (
     ACTION_OTHER,
     EVENT_MESSAGE_CHUNK,
+    EVENT_NOTICE,
     EVENT_PLAN,
     EVENT_TOOL_CALL,
+    EVENT_USAGE,
     TOOL_STATUS_CANCELLED,
     TOOL_STATUS_COMPLETED,
     TOOL_STATUS_FAILED,
@@ -65,15 +66,6 @@ _IGNORED_UPDATES = frozenset(
         "session_info_update",
         "compaction_update",
         "compaction_summary_chunk",
-    }
-)
-
-# 已建模但按规划 P2 交付的事件：P1 阶段暂缓、先安静跳过（P2 实现时从这里移出，
-# 分别映射到 EVENT_USAGE / EVENT_NOTICE，见设计文档 §2.6）
-_PENDING_P2_UPDATES = frozenset(
-    {
-        "usage_update",
-        "notice",
     }
 )
 
@@ -115,7 +107,7 @@ class Normalizer:
     def handle_update(self, update: dict, turn: TurnContext) -> list[BatonEvent]:
         """把一条 session/update 归一化为 0..n 个事件。"""
         kind = update.get("sessionUpdate")
-        if kind in _IGNORED_UPDATES or kind in _PENDING_P2_UPDATES:
+        if kind in _IGNORED_UPDATES:
             return []
         if kind in _CHUNK_ROLES:
             return self._handle_chunk(kind, update, turn)
@@ -125,6 +117,10 @@ class Normalizer:
             return self._handle_tool_call(update, turn)
         if kind == "plan":
             return [self._handle_plan(update, turn)]
+        if kind == "usage_update":
+            return [self._handle_usage(update, turn)]
+        if kind == "notice":
+            return [self._handle_notice(update, turn)]
         # 未知变体：与未建模清单同等对待，安静忽略（前向兼容）
         return []
 
@@ -309,6 +305,34 @@ class Normalizer:
         return make_event(
             EVENT_PLAN,
             {"entries": entries},
+            ctx_session_id=turn.session_id,
+            provider=self._provider,
+            baton_instance=self._baton_instance,
+            agent_session_id=self._agent_session_id,
+        )
+
+    # ---- usage / notice（P2 落地，§2.6） ----
+
+    def _handle_usage(self, update: dict, turn: TurnContext) -> BatonEvent:
+        """usage_update → usage：used / size / cost{amount,currency}。"""
+        return make_event(
+            EVENT_USAGE,
+            {"used": update.get("used"), "size": update.get("size"), "cost": update.get("cost")},
+            ctx_session_id=turn.session_id,
+            provider=self._provider,
+            baton_instance=self._baton_instance,
+            agent_session_id=self._agent_session_id,
+        )
+
+    def _handle_notice(self, update: dict, turn: TurnContext) -> BatonEvent:
+        """notice → notice：severity / title / description（需客户端声明 notices 能力）。"""
+        return make_event(
+            EVENT_NOTICE,
+            {
+                "severity": update.get("severity"),
+                "title": update.get("title"),
+                "description": update.get("description"),
+            },
             ctx_session_id=turn.session_id,
             provider=self._provider,
             baton_instance=self._baton_instance,
