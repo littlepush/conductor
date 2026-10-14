@@ -140,3 +140,73 @@ def test_end_turn_switches_message() -> None:
     id2 = second[0].data["message_id"]
     assert id1 != id2
     assert first[0].data["synthetic_message_id"] and second[0].data["synthetic_message_id"]
+
+
+class _PatchWithToolMapping:
+    """假补丁：只实现 resolve_tool_action，验证四层映射的第 1 层接线。"""
+
+    def interpret_meta(self, meta: dict) -> str | None:
+        return None
+
+    def interpret_background(self, update: dict, tool_memory: dict) -> bool | None:
+        return None
+
+    def rewrite_session_update(self, raw: dict) -> dict | list[dict] | None:
+        return None
+
+    def resolve_tool_action(
+        self, name: str, raw_input: object, acp_kind: str | None
+    ) -> tuple[str, list[str]] | None:
+        if name == "CustomTool":
+            return ("fetch", ["/patched/target.py"])
+        return None
+
+
+def test_patch_layer_is_highest_priority() -> None:
+    """补丁显式映射优先于内置映射表（四层优先级第 1 层有实际调用点）。"""
+    turn = TurnContext(session_id="cs_1", provider="opencode")
+    normalizer = Normalizer(
+        "cs_1", "opencode", "baton@test/01", "sess_x", WORKDIR, patch=_PatchWithToolMapping()
+    )
+    # 补丁显式给出映射：即使 ACP kind 是 read 也以补丁为准
+    events = normalizer.handle_update(
+        {
+            "sessionUpdate": "tool_call",
+            "toolCallId": "p1",
+            "title": "自定义",
+            "name": "CustomTool",
+            "kind": "read",
+        },
+        turn,
+    )
+    assert events[0].data["action"] == "fetch"
+    assert events[0].data["targets"] == ["/patched/target.py"]
+
+    # 补丁返回 None：回落内置映射表（Read → read_file）
+    events2 = normalizer.handle_update(
+        {
+            "sessionUpdate": "tool_call",
+            "toolCallId": "p2",
+            "title": "读取",
+            "name": "Read",
+            "kind": "read",
+            "rawInput": {"file_path": "a.py"},
+        },
+        turn,
+    )
+    assert events2[0].data["action"] == "read_file"
+    assert events2[0].data["targets"] == [f"{WORKDIR}/a.py"]
+
+
+def test_pending_p2_updates_are_skipped_not_ignored_forever() -> None:
+    """usage_update / notice 属 P2 暂缓（已建模），当前跳过且必须独立于未建模清单。"""
+    from baton.providers.acp.normalizer import _IGNORED_UPDATES, _PENDING_P2_UPDATES
+
+    assert "usage_update" in _PENDING_P2_UPDATES and "usage_update" not in _IGNORED_UPDATES
+    assert "notice" in _PENDING_P2_UPDATES and "notice" not in _IGNORED_UPDATES
+    assert "config_option_update" in _IGNORED_UPDATES
+
+    turn = TurnContext(session_id="cs_1", provider="opencode")
+    normalizer = Normalizer("cs_1", "opencode", "baton@test/01", "sess_x", WORKDIR)
+    assert normalizer.handle_update({"sessionUpdate": "usage_update"}, turn) == []
+    assert normalizer.handle_update({"sessionUpdate": "notice"}, turn) == []

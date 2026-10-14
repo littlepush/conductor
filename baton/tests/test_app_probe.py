@@ -201,6 +201,30 @@ def test_probe_install_miss_exit_code(monkeypatch, tmp_path: Path) -> None:
     assert asyncio.run(app_module.probe_main("ghost", "cs", str(tmp_path), "hi", fresh=False)) == 2
 
 
+def test_probe_agent_unreachable_exit_code(monkeypatch, tmp_path: Path) -> None:
+    """agent 会话建立失败（起不来 / 握手失败）→ 人类可读 + 退出码 4，无裸 traceback。"""
+    import asyncio
+
+    class UnreachableProvider(FakeProvider):
+        async def open_session(self, workdir: str, binding: Binding | None) -> FakeSession:
+            raise ConnectionError("agent 子进程退出（exit=1）")
+
+    monkeypatch.setenv("BATON_HOME", str(tmp_path))
+    monkeypatch.setattr(
+        app_module, "build_provider", lambda entry: UnreachableProvider(FakeSession("s", "new"))
+    )
+    monkeypatch.setattr(app_module, "check_install", lambda entry: "/fake/path")
+
+    import io
+
+    buffer = io.StringIO()
+    exit_code = asyncio.run(
+        app_module.probe_main("opencode", "cs_u", str(tmp_path), "hi", fresh=False, out=buffer)
+    )
+    assert exit_code == 4
+    assert "agent 会话建立失败" in buffer.getvalue()
+
+
 def _run_probe(monkeypatch, fresh: bool) -> str:
     """跑一次 probe_main，返回 console 输出文本。"""
     import asyncio

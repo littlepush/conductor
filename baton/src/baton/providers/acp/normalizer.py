@@ -12,8 +12,10 @@
 - 工具行为归一化：action / targets 经 toolmap 解析；targets 与 ACP locations
   合并去重。
 - 未建模的 ACP 变体（config_option_update、session_info_update、compaction_*、
-  available_commands_update、current_mode_update、usage_update、notice）安静忽略：
-  不报错、不产生事件，原文记排障日志，保证对规范演进前向兼容。
+  available_commands_update、current_mode_update）永久安静忽略：不报错、不产生
+  事件，保证对规范演进前向兼容。
+- usage_update / notice 是已建模的 P2 事件（EVENT_USAGE / EVENT_NOTICE），P1 阶段
+  暂缓、先安静跳过（见 _PENDING_P2_UPDATES，P2 实现时移出）。
 
 原则：只翻译、不发明；_meta 里的私有信号（subagent 等）只经兼容补丁翻译（P3 落地）。
 """
@@ -28,6 +30,7 @@ from baton.events import (
     EVENT_MESSAGE_CHUNK,
     EVENT_PLAN,
     EVENT_TOOL_CALL,
+    TOOL_STATUS_CANCELLED,
     TOOL_STATUS_COMPLETED,
     TOOL_STATUS_FAILED,
     BatonEvent,
@@ -47,19 +50,30 @@ _CHUNK_ROLES: dict[str, str] = {
 }
 
 # tool_call 的终态（进入终态后 open_tool_calls 不再收录）
-_TOOL_TERMINAL_STATUS = {TOOL_STATUS_COMPLETED, TOOL_STATUS_FAILED, "cancelled"}
+_TOOL_TERMINAL_STATUS = {
+    TOOL_STATUS_COMPLETED,
+    TOOL_STATUS_FAILED,
+    TOOL_STATUS_CANCELLED,
+}
 
-# 安静忽略的未建模变体（§2.6：不报错、不产生事件）
+# 未建模变体：永久安静忽略（§2.6——不报错、不产生事件，保证对规范演进前向兼容）
 _IGNORED_UPDATES = frozenset(
     {
         "available_commands_update",
         "current_mode_update",
         "config_option_update",
         "session_info_update",
-        "usage_update",
-        "notice",
         "compaction_update",
         "compaction_summary_chunk",
+    }
+)
+
+# 已建模但按规划 P2 交付的事件：P1 阶段暂缓、先安静跳过（P2 实现时从这里移出，
+# 分别映射到 EVENT_USAGE / EVENT_NOTICE，见设计文档 §2.6）
+_PENDING_P2_UPDATES = frozenset(
+    {
+        "usage_update",
+        "notice",
     }
 )
 
@@ -101,7 +115,7 @@ class Normalizer:
     def handle_update(self, update: dict, turn: TurnContext) -> list[BatonEvent]:
         """把一条 session/update 归一化为 0..n 个事件。"""
         kind = update.get("sessionUpdate")
-        if kind in _IGNORED_UPDATES:
+        if kind in _IGNORED_UPDATES or kind in _PENDING_P2_UPDATES:
             return []
         if kind in _CHUNK_ROLES:
             return self._handle_chunk(kind, update, turn)
@@ -111,7 +125,7 @@ class Normalizer:
             return self._handle_tool_call(update, turn)
         if kind == "plan":
             return [self._handle_plan(update, turn)]
-        # 未建模变体：安静忽略
+        # 未知变体：与未建模清单同等对待，安静忽略（前向兼容）
         return []
 
     # ---- 消息 chunk ----
@@ -178,7 +192,7 @@ class Normalizer:
     def _handle_tool_call(self, update: dict, turn: TurnContext) -> list[BatonEvent]:
         tool_call_id = update.get("toolCallId")
         if not isinstance(tool_call_id, str) or not tool_call_id:
-            return []  # 缺 id 无法归并，丢弃并记排障
+            return []  # 缺 id 无法归并，丢弃（排障记录待 P5 日志设施落地时补）
         memory = self._tools.get(tool_call_id)
 
         if memory is None:
@@ -222,14 +236,19 @@ class Normalizer:
         # 新的完整输入（名字或原始入参）时升级一次，绝不降级（§2.6.1）
         has_full_input = update.get("rawInput") is not None or update.get("name") is not None
         if is_first_seen or (memory["action"] == ACTION_OTHER and has_full_input):
-            action, targets = resolve_tool_action(
-                memory["name"] or memory["title"],
-                memory["raw_input"],
-                memory["kind"],
-                workdir,
-            )
-            memory["action"] = action
-            memory["targets"] = targets
+            tool_name = memory["name"] or memory["title"]
+            resolved = None
+            if self._patch is not None:
+                # 第 1 层：provider 补丁显式映射（最准，优先于内置映射表）
+                resolved = self._patch.resolve_tool_action(
+                    tool_name, memory["raw_input"], memory["kind"]
+                )
+            if resolved is None:
+                # 第 2～4 层：内置通用映射表 → ACP kind 粗映射 → other 兜底
+                resolved = resolve_tool_action(
+                    tool_name, memory["raw_input"], memory["kind"], workdir
+                )
+            memory["action"], memory["targets"] = resolved
 
         # targets 与 ACP locations 合并去重（locations 按规范已是绝对路径）
         location_paths = [

@@ -12,6 +12,7 @@ turn 以 error 收尾 → 退出码 4。
 
 from __future__ import annotations
 
+import argparse
 import asyncio
 import sys
 import time
@@ -40,6 +41,7 @@ from baton.events import (
     TOOL_STATUS_FAILED,
     BatonEvent,
 )
+from baton.providers.acp.rpc import RpcError
 from baton.providers.base import Binding, TurnContext
 from baton.providers.registry import build_provider
 
@@ -95,6 +97,10 @@ async def probe_main(
     except StartupCheckError as exc:
         print(f"启动自检失败：{exc}", file=out or sys.stdout, flush=True)
         return exc.exit_code
+    except (RpcError, ConnectionError) as exc:
+        # agent 起不来 / initialize 握手失败 / stdio 立断：人类可读错误 + 退出码 4（§2.11）
+        print(f"agent 会话建立失败：{exc}", file=out or sys.stdout, flush=True)
+        return EXIT_TURN_ERROR
 
     stream = out if out is not None else sys.stdout
     renderer = _Renderer(
@@ -117,6 +123,13 @@ async def probe_main(
             renderer.render(event)
             if event.event == EVENT_TURN_FINISHED:
                 stop_reason = str(event.data.get("stop_reason"))
+    except (RpcError, ConnectionError) as exc:
+        # turn 进行中通信断裂：人类可读错误 + 退出码 4（§2.11，对账兜底交给调用方）
+        renderer.line(f"agent 通信失败：{exc}")
+        return EXIT_TURN_ERROR
+    except Exception as exc:  # noqa: BLE001 - 调试工具兜底：给人类可读错误，不给裸 traceback
+        renderer.line(f"probe 运行异常：{type(exc).__name__}: {exc}")
+        return EXIT_TURN_ERROR
     finally:
         await session.close()
 
@@ -217,15 +230,15 @@ class _Renderer:
         print(text, file=self._stream, end="", flush=True)
 
 
-def probe_entry(args: object) -> int:
+def probe_entry(args: argparse.Namespace) -> int:
     """probe 命令的同步入口（CLI 调用，内部转 asyncio）。"""
     return asyncio.run(
         probe_main(
-            provider_name=args.provider,  # type: ignore[attr-defined]
-            session_id=args.session,  # type: ignore[attr-defined]
-            workdir=args.workdir,  # type: ignore[attr-defined]
-            prompt=args.prompt,  # type: ignore[attr-defined]
-            fresh=bool(args.fresh),  # type: ignore[attr-defined]
+            provider_name=args.provider,
+            session_id=args.session,
+            workdir=args.workdir,
+            prompt=args.prompt,
+            fresh=bool(args.fresh),
         )
     )
 

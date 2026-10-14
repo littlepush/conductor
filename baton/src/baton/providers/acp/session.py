@@ -109,8 +109,11 @@ def _on_notification(rpc: RpcConnection, method: str, params: dict) -> None:
 
 
 def new_baton_instance() -> str:
-    """进程随机标识（决策：attach 上报、重连复用；envelope 保留为排障归属）。"""
-    return f"baton@{socket.gethostname()}/{os.urandom(2).hex()}"
+    """进程随机标识（决策：attach 上报、重连复用；envelope 保留为排障归属）。
+
+    尾段 6 位十六进制（设计 §2.5 示例 baton@host/3f9a2c），P2 起承担重连映射。
+    """
+    return f"baton@{socket.gethostname()}/{os.urandom(3).hex()}"
 
 
 class AcpSession:

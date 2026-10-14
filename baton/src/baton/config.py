@@ -14,6 +14,7 @@
 
 from __future__ import annotations
 
+import os
 import tomllib
 from pathlib import Path
 
@@ -26,8 +27,6 @@ def server_url(cli_value: str | None) -> str | None:
     """按优先级解析 server 地址：参数 > 环境变量（本地覆盖不涉及 server 地址）。"""
     if cli_value:
         return cli_value
-    import os
-
     return os.environ.get(ENV_SERVER_URL)
 
 
