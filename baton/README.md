@@ -38,7 +38,7 @@ baton run --provider opencode --session cs_7f3e --workdir /path/to/project [--se
   - `--session`：chat session id；
   - `--workdir`：必传，agent 会话的工作目录（server spawn 的进程 cwd 是安装目录，必须显式传入）；
   - `--server-url`：server 地址，也可经环境变量 `BATON_SERVER_URL` 注入。
-- prompt 内容经协议交互下发：baton attach 成功后，由 server 经 WebSocket 命令下发本 turn 的 prompt。
+- prompt 内容经协议交互下发：baton 上报 `session_started` 事件后，server 组织最终 prompt，经 WebSocket 命令下发本 turn 的 prompt（决策 11）。
 
 ### probe（调试入口）
 

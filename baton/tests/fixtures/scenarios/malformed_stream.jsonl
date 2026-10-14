@@ -1,0 +1,6 @@
+{"op":"caps","resume":true,"loadSession":true}
+{"op":"raw","line":"这不是 JSON"}
+{"op":"raw","line":"[1,2,3]"}
+{"op":"notify_raw","json":{"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"x","update":{"sessionUpdate":"mystery_variant","x":1}}}}
+{"op":"notify","update":{"sessionUpdate":"agent_message_chunk","messageId":"m1","content":{"type":"text","text":"仍存活"}}}
+{"op":"stop","stopReason":"end_turn"}

@@ -1,0 +1,81 @@
+[
+ {
+  "event": "message_chunk",
+  "data": {
+   "message_id": "m1",
+   "role": "assistant",
+   "block_index": 0,
+   "content": {
+    "type": "text",
+    "text": "你好"
+   },
+   "synthetic_message_id": false
+  }
+ },
+ {
+  "event": "message_chunk",
+  "data": {
+   "message_id": "m1",
+   "role": "assistant",
+   "block_index": 0,
+   "content": {
+    "type": "text",
+    "text": "，世界"
+   },
+   "synthetic_message_id": false
+  }
+ },
+ {
+  "event": "message_chunk",
+  "data": {
+   "message_id": "baton_000001",
+   "role": "reasoning",
+   "block_index": 0,
+   "content": {
+    "type": "text",
+    "text": "思考一下"
+   },
+   "synthetic_message_id": true
+  }
+ },
+ {
+  "event": "message_chunk",
+  "data": {
+   "message_id": "m2",
+   "role": "assistant",
+   "block_index": 0,
+   "content": {
+    "type": "text",
+    "text": "答案"
+   },
+   "synthetic_message_id": false
+  }
+ },
+ {
+  "event": "message_chunk",
+  "data": {
+   "message_id": "m2",
+   "role": "assistant",
+   "block_index": 1,
+   "content": {
+    "type": "image",
+    "data": "xx",
+    "mimeType": "image/png"
+   },
+   "synthetic_message_id": false
+  }
+ },
+ {
+  "event": "message_chunk",
+  "data": {
+   "message_id": "m2",
+   "role": "assistant",
+   "block_index": 2,
+   "content": {
+    "type": "text",
+    "text": "附文"
+   },
+   "synthetic_message_id": false
+  }
+ }
+]

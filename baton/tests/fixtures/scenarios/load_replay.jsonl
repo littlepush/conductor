@@ -1,0 +1,4 @@
+{"op":"caps","resume":false,"loadSession":true}
+{"op":"replay","update":{"sessionUpdate":"agent_message_chunk","messageId":"r1","content":{"type":"text","text":"历史重放不应上报"}}}
+{"op":"notify","update":{"sessionUpdate":"agent_message_chunk","messageId":"m1","content":{"type":"text","text":"新内容"}}}
+{"op":"stop","stopReason":"end_turn"}

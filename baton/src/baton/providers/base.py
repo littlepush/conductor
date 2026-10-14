@@ -1,6 +1,81 @@
-"""Provider / AgentSession 接口定义。
+"""Provider / AgentSession 接口定义（设计文档 §3.2）。
 
-Provider：一种 agent 接入方式的完整封装（start 自检 / open_session / stop）；
-AgentSession：一次 provider 会话（prompt 产出归一化事件流 / cancel / close）。
-（后续阶段实现，当前为 P0 骨架占位。）
+provider = 一种 agent 接入方式的完整封装。baton 每个进程只服务一个 provider、
+一个 turn；接口围绕这个模型设计，不做常驻生命周期管理。
 """
+
+from __future__ import annotations
+
+from collections.abc import AsyncIterator
+from dataclasses import dataclass
+from typing import TYPE_CHECKING, Literal, Protocol
+
+if TYPE_CHECKING:
+    from baton.events import BatonEvent
+
+# 恢复方式：new（全新）/ resume（不 replay，首选）/ load（replay 流吞掉，退化）
+ResumeKind = Literal["new", "resume", "load"]
+
+
+@dataclass(frozen=True)
+class Binding:
+    """binding 查询结果：provider_session_id；None = 查无（等价 server 404）。"""
+
+    agent_session_id: str | None
+
+
+@dataclass(frozen=True)
+class TurnContext:
+    """单 turn 的上下文：携带启动参数中的 session_id / provider，保证 envelope 回填。
+
+    无 turn_id（决策 6）：turn 与 baton 进程一一对应，turn id 由 server 自持。
+    """
+
+    session_id: str
+    provider: str
+
+
+class Provider(Protocol):
+    """一种 agent 接入方式的完整封装。"""
+
+    name: str
+    mode: str
+
+    async def start(self) -> None:
+        """启动自检：catalog 命中、配置合法、安装校验。不 spawn 进程。"""
+        ...
+
+    async def open_session(self, workdir: str, binding: Binding | None) -> AgentSession:
+        """spawn → initialize（含补丁匹配）→ resume / load（吞 replay）/ new。
+
+        workdir 作为 ACP session 的 cwd（决策 18：--workdir 必传）；
+        binding 为 None 时 new，成功后由调用方负责写回 binding。
+        """
+        ...
+
+    async def stop(self) -> None:
+        """回收 provider 持有的资源（一般无）。"""
+        ...
+
+
+class AgentSession(Protocol):
+    """一次 provider 会话：执行 turn、产出归一化事件流。"""
+
+    agent_session_id: str
+    resumed: ResumeKind
+    """本会话是怎么建立的（session_started 的 resumed 字段）。"""
+
+    def prompt(self, turn: TurnContext, blocks: list[dict]) -> AsyncIterator[BatonEvent]:
+        """执行一个 turn，产出归一化事件流（含合成的 turn_finished）。
+
+        事件顺序承诺：turn_started → 内容/工具/计划事件 → turn_finished。
+        """
+        ...
+
+    async def cancel(self) -> None:
+        """取消在途 turn（ACP：session/cancel 通知）。"""
+        ...
+
+    async def close(self) -> None:
+        """结束会话并终止 agent 子进程。"""
+        ...

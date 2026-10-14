@@ -1,6 +1,106 @@
 """内置 provider catalog 与安装校验。
 
-catalog 是准入闸门：启动参数指定的 provider 名必须命中随代码发布的内置条目，
-再做本机安装校验（可执行文件可达）；未命中或未安装即报错退出（退出码 2）。
-（后续阶段实现，当前为 P0 骨架占位。）
+catalog 是准入闸门（决策 5 / 设计文档 §3.1）：启动参数指定的 provider 名必须命中
+随代码发布的内置条目，再做本机安装校验（可执行文件可达）。
+未命中或未安装即报错退出（退出码 2），不连 server。
+
+catalog 条目字段：
+    name          provider 名（启动参数 --provider 用）
+    mode          接入方式：acp | exec
+    command       agent 可执行文件名或绝对路径
+    args          启动参数（含 full access flag，P3 实测后录入）
+    compat_patch  兼容补丁：auto | 补丁名 | none
+    missing       已知缺失项 → fidelity=partial 的静态判定依据
+    output_mode   stream | message（聚合在 server，baton 的 message 模式为可选开关）
 """
+
+from __future__ import annotations
+
+import os
+import shutil
+from dataclasses import dataclass, field, replace
+
+EXIT_CODE_STARTUP_CHECK_FAILED = 2
+
+
+class StartupCheckError(Exception):
+    """启动自检失败（catalog 未命中 / 未安装 / 配置非法）。对应退出码 2。"""
+
+    exit_code = EXIT_CODE_STARTUP_CHECK_FAILED
+
+
+@dataclass(frozen=True)
+class ProviderEntry:
+    """一个 catalog 条目：一种 agent 接入方式的静态描述。"""
+
+    name: str
+    mode: str
+    command: str
+    args: list[str] = field(default_factory=list)
+    compat_patch: str = "auto"
+    missing: tuple[str, ...] = ()
+    output_mode: str = "stream"
+
+
+# 内置 catalog：随代码发布，由我们维护。凭空新增 catalog 外 provider 是被禁止的
+# （边界：server 被攻破也无法让 baton 执行 catalog 外命令）。
+CATALOG: dict[str, ProviderEntry] = {
+    # full access flag 待 P3 实测后录入（设计文档 §3.1 / WBS P3）
+    "opencode": ProviderEntry(
+        name="opencode",
+        mode="acp",
+        command="opencode",
+        args=["acp"],
+        compat_patch="auto",
+        missing=(),
+    ),
+}
+
+
+def resolve(name: str) -> ProviderEntry:
+    """按名取 catalog 条目；未命中即抛启动自检错误（退出码 2）。"""
+    entry = CATALOG.get(name)
+    if entry is None:
+        known = ", ".join(sorted(CATALOG)) or "（空）"
+        raise StartupCheckError(f"provider 未收录于内置 catalog：{name}（可选：{known}）")
+    return entry
+
+
+def check_install(entry: ProviderEntry) -> str | None:
+    """安装校验：返回可执行文件的绝对路径；不可达返回 None。"""
+    if "/" in entry.command:
+        return entry.command if os.path.isfile(entry.command) else None
+    return shutil.which(entry.command)
+
+
+def fidelity_of(entry: ProviderEntry) -> str:
+    """保真度静态标定：catalog 条目标注了缺失项即为 partial，运行时不改判。"""
+    from baton.events import FIDELITY_FULL, FIDELITY_PARTIAL
+
+    return FIDELITY_PARTIAL if entry.missing else FIDELITY_FULL
+
+
+def apply_override(entry: ProviderEntry, override: dict) -> ProviderEntry:
+    """把本地覆盖应用到条目上。
+
+    本地覆盖（~/.config/baton/baton.toml 的 [providers.<name>]）仅允许：
+    覆盖 command（路径）、追加 extra_args、设置 output_mode。
+    不能凭空新增 catalog 外 provider，也不能改 mode / compat_patch。
+    """
+    unknown = set(override) - {"command", "extra_args", "output_mode"}
+    if unknown:
+        raise StartupCheckError(
+            f"本地覆盖含不允许的字段：{', '.join(sorted(unknown))}（provider: {entry.name}）"
+        )
+    updates: dict = {}
+    if "command" in override:
+        updates["command"] = str(override["command"])
+    if "extra_args" in override:
+        extra = [str(a) for a in override["extra_args"]]
+        updates["args"] = [*entry.args, *extra]
+    if "output_mode" in override:
+        mode = str(override["output_mode"])
+        if mode not in ("stream", "message"):
+            raise StartupCheckError(f"output_mode 只能是 stream 或 message，得到：{mode}")
+        updates["output_mode"] = mode
+    return replace(entry, **updates) if updates else entry
