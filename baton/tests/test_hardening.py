@@ -22,6 +22,9 @@ import pytest
 
 from baton import app as app_module
 from baton.catalog import CATALOG, ProviderEntry
+from baton.providers.acp.session import AcpProvider
+from baton.providers.base import Binding, TurnContext, kill_child_sync
+from baton.providers.exec_mode.runner import ExecProvider
 from baton.turn import set_pdeathsig, watch_parent_die
 from mock_server import MockServer
 
@@ -347,3 +350,91 @@ def test_logging_rotation_file_created(monkeypatch, tmp_path: Path) -> None:
         handler.flush()
     assert path.exists()
     assert "轮转日志写入测试" in path.read_text(encoding="utf-8")
+
+
+# ---- 审阅修复断言：父死路径的同步清理确实终止 agent（不留孤儿） ----
+
+
+@pytest.mark.asyncio
+async def test_acp_session_kill_child_terminates_agent(tmp_path: Path) -> None:
+    """AcpSession.kill_child（同步）→ agent 进程确实退出（pidfile 捕获断言）。"""
+    pidfile = tmp_path / "agent.pid"
+    entry = ProviderEntry(
+        name="fake_a",
+        mode="acp",
+        command=sys.executable,
+        args=[
+            str(AGENT),
+            "--script",
+            str(SCENARIOS / "hang_until_cancel.jsonl"),
+            "--pidfile",
+            str(pidfile),
+        ],
+    )
+    provider = AcpProvider(entry)
+    await provider.start()
+    session = await provider.open_session(WORKDIR, Binding(None))
+
+    deadline = asyncio.get_running_loop().time() + 5
+    while not pidfile.exists():
+        assert asyncio.get_running_loop().time() < deadline, "等 agent 写 pidfile 超时"
+        await asyncio.sleep(0.02)
+    agent_pid = int(pidfile.read_text())
+
+    session.kill_child()  # 同步路径（父死回调所用）：无事件循环也可执行
+    deadline = asyncio.get_running_loop().time() + 5
+    while True:
+        try:
+            os.kill(agent_pid, 0)
+        except ProcessLookupError:
+            break  # agent 已退出，无孤儿
+        assert asyncio.get_running_loop().time() < deadline, "agent 未被同步终止"
+        await asyncio.sleep(0.05)
+    await session.close()
+
+
+@pytest.mark.asyncio
+async def test_exec_session_kill_child_terminates_process() -> None:
+    """ExecSession.kill_child（同步）→ exec 子进程退出。"""
+    sample = TESTS_DIR / "fixtures" / "exec" / "sample_cli.py"
+    entry = ProviderEntry(
+        name="exec-kill",
+        mode="exec",
+        command=sys.executable,
+        args=[str(sample), "--sleep", "30"],
+        timeout_seconds=30.0,
+    )
+    provider = ExecProvider(entry)
+    await provider.start()
+    session = await provider.open_session(WORKDIR, None)
+
+    async def consume() -> None:
+        async for _ in session.prompt(
+            TurnContext(session_id="cs", provider="exec-kill"),
+            [{"type": "text", "text": "x"}],
+        ):
+            pass
+
+    task = asyncio.create_task(consume())
+    await asyncio.sleep(0.2)
+    proc = session._proc  # noqa: SLF001
+    assert proc is not None and proc.returncode is None
+    session.kill_child()
+    await asyncio.wait_for(task, timeout=5)
+    assert proc.returncode is not None
+
+
+def test_kill_child_sync_dispatch() -> None:
+    """base.kill_child_sync 按鸭子类型调用会话的同步 kill_child；缺失则跳过。"""
+
+    class Fake:
+        def __init__(self) -> None:
+            self.called = 0
+
+        def kill_child(self) -> None:
+            self.called += 1
+
+    fake = Fake()
+    kill_child_sync(fake)
+    assert fake.called == 1
+    kill_child_sync(object())  # 无 kill_child 属性：静默跳过

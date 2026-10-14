@@ -8,7 +8,7 @@ from __future__ import annotations
 
 from collections.abc import AsyncIterator
 from dataclasses import dataclass
-from typing import TYPE_CHECKING, Literal, Protocol
+from typing import TYPE_CHECKING, Any, Literal, Protocol
 
 if TYPE_CHECKING:
     from baton.events import BatonEvent
@@ -79,3 +79,15 @@ class AgentSession(Protocol):
     async def close(self) -> None:
         """结束会话并终止 agent 子进程。"""
         ...
+
+
+def kill_child_sync(session: Any) -> None:
+    """同步立即终止会话的 agent 子进程（父死路径专用，设计红线：不留孤儿）。
+
+    场景：server（父）死亡 → 没有事件循环可跑 async 清理（close/cancel 都是
+    async）——必须走同步 kill。两个实现（AcpSession / ExecSession）都提供
+    同名的同步 kill_child()；本函数按鸭子类型调用，缺失则静默跳过。
+    """
+    kill = getattr(session, "kill_child", None)
+    if callable(kill):
+        kill()

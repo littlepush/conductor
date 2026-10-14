@@ -176,8 +176,12 @@ class FakeAgent:
 def main() -> int:
     parser = argparse.ArgumentParser(description="脚本化假 ACP agent")
     parser.add_argument("--script", required=True, help="脚本 JSONL 文件路径")
+    parser.add_argument("--pidfile", default=None, help="启动即写入自身 pid（演练断言用）")
     parser.add_argument("_ignore", nargs="*", help=argparse.SUPPRESS)
     args = parser.parse_args()
+    if args.pidfile:
+        with open(args.pidfile, "w", encoding="utf-8") as f:
+            f.write(str(os.getpid()))
     with open(args.script, encoding="utf-8") as f:
         ops = [json.loads(line) for line in f if line.strip() and not line.startswith("#")]
     FakeAgent(ops).run()

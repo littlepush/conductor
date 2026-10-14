@@ -283,12 +283,12 @@ class TurnRunner:
 def set_pdeathsig(sig: int = _SIGTERM) -> bool:
     """Linux prctl(PR_SET_PDEATHSIG)：父进程死亡时内核直接给 baton 发信号。
 
-    尽力而为：非 Linux / libc 不可用 / 调用失败都返回 False（轮询兜底仍在）。
+    尽力而为：非 Linux / libc 不可用返回 False；prctl 失败（返回 -1）同样
+    返回 False（轮询兜底仍在）。
     """
     try:
         libc = ctypes.CDLL(None, use_errno=True)
-        libc.prctl(_PR_SET_PDEATHSIG, sig, 0, 0, 0)
-        return True
+        return libc.prctl(_PR_SET_PDEATHSIG, sig, 0, 0, 0) == 0
     except Exception:  # noqa: BLE001 - 尽力而为的注册，失败走轮询兜底
         return False
 
@@ -311,3 +311,17 @@ async def watch_parent_die(
         if get_ppid() != baseline:
             on_death()
             return
+
+
+def _preexec_set_pdeathsig(sig: int = _SIGTERM) -> None:
+    """子进程 preexec 钩子：为「即将 exec 的子进程」注册 PDEATHSIG。
+
+    用途（PDEATHSIG 双保险的内核侧）：agent 子进程的父是 baton——baton 无论
+    以何种方式死亡（含 os._exit 跳过清理），内核都会把 sig 发给 agent，
+    保证不留孤儿。仅在 preexec_fn 中调用（fork 后、exec 前的窗口内执行）。
+    """
+    try:
+        libc = ctypes.CDLL(None)
+        libc.prctl(_PR_SET_PDEATHSIG, sig, 0, 0, 0)
+    except Exception:  # noqa: BLE001 - 尽力而为，失败不影响 spawn
+        pass

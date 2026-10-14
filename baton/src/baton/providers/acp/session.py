@@ -294,6 +294,13 @@ class AcpSession:
             return
         await self._rpc.notify("session/cancel", {"sessionId": self.agent_session_id})
 
+    def kill_child(self) -> None:
+        """同步立即终止 agent 子进程（父死路径专用，无优雅窗口）。
+
+        委托 transport（Process.kill 同步可用）；spawn 时的 PDEATHSIG 作内核级兜底。
+        """
+        self._rpc.transport.kill_child()
+
     async def close(self) -> None:
         """结束会话并终止 agent 子进程（每 turn 一进程，进程随 turn 退出）。"""
         if self._closed:

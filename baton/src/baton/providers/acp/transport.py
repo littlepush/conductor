@@ -15,6 +15,8 @@ import json
 from collections import deque
 from collections.abc import Callable
 
+from baton.turn import _preexec_set_pdeathsig
+
 # stderr 环形缓冲行数上限：只留最近日志，防失控
 _STDERR_MAX_LINES = 200
 
@@ -47,7 +49,11 @@ class AgentTransport:
         return [self._command, *self._args]
 
     async def start(self) -> None:
-        """spawn agent 子进程并开始读 stdout。"""
+        """spawn agent 子进程并开始读 stdout。
+
+        PDEATHSIG 双保险（内核侧）：preexec 为 agent 注册 PR_SET_PDEATHSIG(SIGTERM)——
+        baton 无论以何种方式死亡（含 os._exit 跳过清理），内核都会终止 agent，不留孤儿。
+        """
         self._process = await asyncio.create_subprocess_exec(
             self._command,
             *self._args,
@@ -55,6 +61,7 @@ class AgentTransport:
             stdin=asyncio.subprocess.PIPE,
             stdout=asyncio.subprocess.PIPE,
             stderr=asyncio.subprocess.PIPE,
+            preexec_fn=_preexec_set_pdeathsig,
         )
         self._reader_task = asyncio.get_running_loop().create_task(self._read_stdout())
         asyncio.get_running_loop().create_task(self._drain_stderr())
@@ -96,6 +103,16 @@ class AgentTransport:
             with contextlib.suppress(asyncio.CancelledError):
                 await self._reader_task
             self._reader_task = None
+
+    def kill_child(self) -> None:
+        """同步立即终止 agent 子进程（父死路径专用，无优雅窗口、无等待）。
+
+        场景：server（父）死亡 → baton 即将退出——没有事件循环可跑 async 清理，
+        直接 SIGKILL agent；spawn 时的 PDEATHSIG 作内核级兜底。
+        """
+        process = self._process
+        if process is not None and process.returncode is None:
+            process.kill()
 
     async def _read_stdout(self) -> None:
         """逐行读 stdout：合法 JSON 交 on_line，坏行交 on_malformed，不炸不丢。"""

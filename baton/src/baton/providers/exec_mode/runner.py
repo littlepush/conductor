@@ -30,6 +30,7 @@ from baton.providers.acp.session import new_baton_instance
 from baton.providers.acp.toolmap import resolve as resolve_tool_action
 from baton.providers.base import Binding, TurnContext
 from baton.providers.exec_mode.parsers import KIND_ERROR, KIND_TEXT, KIND_TOOL, build_parser
+from baton.turn import _preexec_set_pdeathsig
 
 _PROMPT_PLACEHOLDER = "{prompt}"
 _STDERR_TAIL_LINES = 8
@@ -124,6 +125,8 @@ class ExecSession:
             stdin=asyncio.subprocess.PIPE if self._entry.prompt_via == "stdin" else None,
             stdout=asyncio.subprocess.PIPE,
             stderr=asyncio.subprocess.PIPE,
+            # PDEATHSIG 双保险（内核侧）：baton 死 → 内核终止 exec 子进程
+            preexec_fn=_preexec_set_pdeathsig,
         )
         if self._entry.prompt_via == "stdin" and self._proc.stdin is not None:
             self._proc.stdin.write(_prompt_text(blocks).encode("utf-8"))
@@ -213,6 +216,10 @@ class ExecSession:
 
     async def close(self) -> None:
         """结束会话：exec 进程随 turn 结束，无持久资源。"""
+        self._kill()
+
+    def kill_child(self) -> None:
+        """同步立即终止 exec 子进程（父死路径专用，无优雅窗口）。"""
         self._kill()
 
     # ---- 内部 ----

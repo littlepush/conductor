@@ -9,6 +9,7 @@ configure_logging() 给 `baton` 根 logger 挂 RotatingFileHandler：
 from __future__ import annotations
 
 import logging
+import uuid
 from logging.handlers import RotatingFileHandler
 from pathlib import Path
 
@@ -54,8 +55,6 @@ def configure_logging(level: int = logging.INFO) -> Path:
 
 def log_dir_writable() -> tuple[bool, str]:
     """日志目录可写性检查（doctor 用）：建目录 + 试写探针文件。"""
-    import uuid
-
     directory = log_dir()
     try:
         directory.mkdir(parents=True, exist_ok=True)

@@ -23,6 +23,8 @@ import time
 from collections.abc import AsyncIterator, Callable
 from typing import IO, TextIO
 
+import httpx
+
 from baton.catalog import (
     CATALOG,
     ProviderEntry,
@@ -52,7 +54,7 @@ from baton.events import (
 from baton.logging_setup import configure_logging, log_dir_writable
 from baton.providers.acp.rpc import RpcError
 from baton.providers.acp.session import new_baton_instance
-from baton.providers.base import Binding, TurnContext
+from baton.providers.base import Binding, TurnContext, kill_child_sync
 from baton.providers.registry import build_provider
 from baton.turn import TurnRunner, set_pdeathsig, watch_parent_die
 from baton.upstream.buffer import BufferOverflow, EventBuffer
@@ -337,12 +339,14 @@ async def run_main(
     install_sigterm(_on_sigterm, loop)
 
     def _on_parent_gone() -> None:
-        # server 死后 WS 必断、prompt 必不到：随即退出（退出码 4，对账兜底标记失败）
+        # server 死后 WS 必断、prompt 必不到：随即退出（退出码 4，对账兜底标记失败）。
+        # 注意：这里是同步回调，close/cancel 等 async 清理无法执行——
+        # 必须走同步 kill_child 立即终止 agent（PDEATHSIG 作内核级兜底），
+        # 随后 os._exit，不留孤儿。
         logging.getLogger("baton.app").critical("父进程（server）死亡，baton 随即退出")
         session = holder.get("session")
         if session is not None:
-            with contextlib.suppress(Exception):
-                session.close()  # 连带终止 agent 子进程，不留孤儿
+            kill_child_sync(session)
         parent_gone.set()
         os._exit(EXIT_TURN_ERROR)
 
@@ -354,7 +358,7 @@ async def run_main(
         await runner.attach()
     except AttachRejected as exc:
         out_print(f"attach 被拒：{exc}")
-        _stop_parent_watch(parent_watch)
+        await _stop_parent_watch(parent_watch)
         return EXIT_ATTACH_REJECTED
 
     # 3. binding 交换 + 打开会话 + session_started 上行
@@ -420,12 +424,12 @@ async def run_main(
     except AttachRejected as exc:
         # 中 turn 重连被拒（版本 / session 失效）：终态，退出码 3
         out_print(f"attach 被拒：{exc}")
-        _stop_parent_watch(parent_watch)
+        await _stop_parent_watch(parent_watch)
         return EXIT_ATTACH_REJECTED
     except (RpcError, ConnectionError) as exc:
         out_print(f"agent 会话建立失败：{exc}")
         await _shutdown(runner, holder)
-        _stop_parent_watch(parent_watch)
+        await _stop_parent_watch(parent_watch)
         return EXIT_TURN_ERROR
 
     # 4. 等待 prompt 命令（server 收到 session_started 后下发；§2.2）
@@ -440,7 +444,7 @@ async def run_main(
     except AttachRejected as exc:
         out_print(f"attach 被拒：{exc}")
         await runner.finish()
-        _stop_parent_watch(parent_watch)
+        await _stop_parent_watch(parent_watch)
         return EXIT_ATTACH_REJECTED
     except BufferOverflow:
         # 暂存超上限：尽力上报后放弃（退出码 4，对账兜底；§2.11）
@@ -449,7 +453,7 @@ async def run_main(
         stop_reason = "error"
     finally:
         await _shutdown(runner, holder)
-        _stop_parent_watch(parent_watch)
+        await _stop_parent_watch(parent_watch)
 
     logging.getLogger("baton.app").info("turn 结束：stop_reason=%s", stop_reason)
     return EXIT_OK if stop_reason != "error" else EXIT_TURN_ERROR
@@ -465,14 +469,20 @@ async def _shutdown(runner: TurnRunner, holder: dict) -> None:
         await runner.finish()
 
 
-def _stop_parent_watch(parent_watch: asyncio.Task) -> None:
+async def _stop_parent_watch(parent_watch: asyncio.Task) -> None:
+    """停掉父死监控任务并等待其真正退出（避免悬空任务告警）。"""
     parent_watch.cancel()
     with contextlib.suppress(asyncio.CancelledError):
-        pass
+        await parent_watch
 
 
 def install_sigterm(handler: Callable[[], None], loop: asyncio.AbstractEventLoop) -> bool:
-    """注册 SIGTERM 优雅处理（unix）；注册失败返回 False（不阻塞启动）。"""
+    """注册 SIGTERM 优雅处理（unix）；注册失败返回 False（不阻塞启动）。
+
+    时序说明：SIGTERM 到达即置取消标记；若此刻还在 wait_prompt 阶段（agent
+    会话未开跑），要等下一条 prompt 命令被接受、run_turn 启动后取消才生效
+    （延迟一个 prompt 周期，行为可接受——server 本不该在无 prompt 前乱发信号）。
+    """
     try:
         loop.add_signal_handler(signal.SIGTERM, handler)
         return True
@@ -497,8 +507,6 @@ def doctor_entry(args: argparse.Namespace) -> int:
 
     退出码：0 = 无硬性故障；1 = 存在故障（server 已配置但不可达 / 日志目录不可写）。
     """
-    import httpx
-
     failures = 0
     print("== provider 安装状态 ==")
     for entry in sorted(CATALOG.values(), key=lambda e: e.name):
