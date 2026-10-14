@@ -1,22 +1,112 @@
-# baton 架构
+# baton 架构（已定稿）
 
-> 状态：**占位框架**。本文是《baton 框架设计》第 2～4 章的落地版，内容将在后续阶段补全；
-> 实施中与设计文档的偏差必须回写到本文。
+> 状态：**P6 定稿**。本文是《baton 框架设计》v4.5 第 2～4 章的落地版；
+> 实施偏差已在 §5 逐条回写。协议细节见
+> [report-protocol-v1.md](report-protocol-v1.md)（唯一权威规范，已冻结）。
 
-## 定位
+## 1. 定位与核心模型
 
-（待补）baton 是 conductor 的 agent wrapper：对接各种 agent，把有差异的输入输出归一化后上报给本地 server。核心模型：turn 是服务端对象、每 turn 一个 baton 进程、baton 零存储、上下文连续性靠 binding 与 session id 交互维持。
+baton 是 conductor 的 **agent wrapper**：对接各种 agent（每个 agent 即一种
+provider，优先走 ACP 协议），把有差异的输入输出**归一化**成统一事件流后上报给
+本地 server。
 
-## 模块划分
+- 用户只接触 server / web ui / 移动端，永远不直接使用 baton（无界面、一切从简）；
+- **turn 是服务端对象**：一次 prompt 输入到 agent 最终返回；turn id 不下发 baton
+  （turn = baton 进程 = WS 连接）；
+- **每 turn 一个独立 baton 进程**，进程完成该 turn 后退出，无常驻进程；
+- **baton 零存储**：正式模式不落任何本地状态（日志与 debug 缓存是明确例外，
+  归 `~/.conductor/baton/`）；跨 turn 上下文靠 server 侧 binding +
+  agent 自身会话持久化维持；
+- 换 provider = 换 binding 键 = 天然 miss → 新会话；切回旧 provider → 旧 binding
+  命中 → 接续其上下文。
 
-（待补）目录骨架已落地，各模块职责见源码文件顶部的 docstring：
+## 2. 模块划分（实际代码树）
 
-- `catalog`：准入闸门（内置 catalog + 安装校验）；
-- `app`：启动序列编排（自检 → attach → binding 交换 → open_session → prompt → 退出）；
-- `upstream/*`：只管与 server 的通信（ws / http / buffer）；
-- `providers/acp`：`transport + rpc` 是纯协议层，`normalizer + patches` 是归一化层；
-- `events`：事件模型唯一权威定义。
+```
+baton/src/baton/
+├── __main__.py            # PyInstaller 打包入口
+├── cli.py                 # run / probe / providers / doctor 四命令
+├── app.py                 # 启动序列编排（run 全流程 / probe 调试 / doctor / providers）
+├── catalog.py             # 准入闸门：内置 catalog + 安装校验 + 本地覆盖（三态 compat_patch）
+├── config.py              # 参数 > 环境变量（BATON_SERVER_URL）> 本地覆盖（~/.config/baton/baton.toml）
+├── debugcache.py          # probe 的本地 binding 缓存（~/.conductor/baton/debug/）
+├── events.py              # 事件模型唯一权威定义（envelope + ULID + 枚举）
+├── logging_setup.py       # 轮转日志（5MiB × 3，~/.conductor/baton/logs/）
+├── output_mode.py         # message 模式聚合（§2.8 同源规范）
+├── turn.py                # 单 turn 状态机 + 父进程死亡检测 + SIGTERM 入口
+├── upstream/
+│   ├── ws.py              # WS 通道：attach / 命令分发 / 断线重连（整体重发）
+│   ├── http.py            # binding 查询 / 写回（短退避重试）
+│   └── buffer.py          # 事件暂存（上限 10000，超限放弃）
+└── providers/
+    ├── base.py            # Provider / AgentSession 协议 + kill_child_sync
+    ├── registry.py        # mode → Provider 路由（acp | exec）
+    ├── acp/
+    │   ├── transport.py   # 子进程 + stdio 行帧（PDEATHSIG 注册、坏行不炸）
+    │   ├── rpc.py         # JSON-RPC Future 关联 / 反向请求应答
+    │   ├── handshake.py   # initialize 能力探测 / 恢复策略择优
+    │   ├── session.py     # resume / load（吞 replay）/ new / prompt / cancel
+    │   ├── normalizer.py  # 归一化核心（messageId / block_index / tool 生命周期）
+    │   ├── toolmap.py     # 通用映射表 + shell 命令嗅探（action / targets）
+    │   └── patches/       # 兼容补丁（opencode 首个）+ 注册表
+    └── exec_mode/
+        ├── runner.py      # 无状态兜底（子进程 + 超时 + 退出码映射）
+        └── parsers.py     # plain / jsonl
+```
 
-## 核心流程
+职责边界：`catalog` 准入；`app` 编排；`upstream/*` 只管与 server 通信；
+`acp/transport + rpc` 纯协议层；`normalizer + patches` 归一化层；`events` 模型
+唯一定义；`turn.py` 状态机与进程存活。
 
-（待补）turn 全生命周期主链路、断线重连、取消 / 崩溃 / 恢复。
+## 3. 核心流程（已实现）
+
+### 3.1 run 全生命周期（主链路）
+
+```
+spawn（server 按 turn）→ 自检（2）→ WS attach（被拒 3）→ binding GET
+→ [命中] resume / load（吞 replay）  [miss] new + PUT 写回
+→ session_started 上行 → server 下发 prompt 命令 → turn_started
+→ chunk / tool_call / plan …（流式，单出口顺序）
+→ turn_finished → 优雅关闭 WS → 退出（0 / 4）
+```
+
+### 3.2 断线重连
+
+事件先入暂存 → 发送失败触发重连（指数退避 1s/倍增/60s 上限/抖动）→ 重连成功
+重新 attach（同一 `baton_instance`）→ **暂存整体重发（先于新事件）**→ server 按
+`event_id` 去重。暂存超上限 → 尽力上报 `buffer_overflow` + 合成收尾 → 退出码 4。
+
+### 3.3 取消 / 崩溃 / 恢复
+
+- **取消**（cancel_turn 命令或 SIGTERM）→ `session/cancel` →
+  `turn_finished(cancelled)` → 优雅关闭 → 退出码 0；
+- **agent 崩溃** → error + 合成 `turn_finished(error)` → 退出码 4；binding 保留；
+- **baton 被杀** → server 按退出码对账标记 turn 不完整 → 重派新 turn
+  （binding 命中自动接续）；
+- **server 死亡** → 父进程死亡检测（prctl 尽力 + 轮询 getppid）→ 同步终止 agent
+  → baton 退出码 4，无孤儿（PDEATHSIG 内核兜底）。
+
+## 4. 配置与部署形态
+
+- 启动参数只传 id 类短字段（`--provider` / `--session` / `--workdir` /
+  `--server-url`），prompt 内容经 WS 命令下发；
+- 本地覆盖（`~/.config/baton/baton.toml`）：仅允许覆盖 command / 追加
+  extra_args / 设置 output_mode，不能新增 catalog 外 provider；
+- 交付形态：PyInstaller 单文件二进制（`dist/baton`），由 server 按 turn spawn；
+- 日志：`~/.conductor/baton/logs/baton.log`（5MiB × 3 轮转）；
+- 环境变量：`BATON_SERVER_URL`（server 地址）、`BATON_HOME`（本地数据根，
+  默认 `~/.conductor`，测试与多环境隔离用）。
+
+## 5. 实施偏差回写（与设计文档的差异，均已确认接受）
+
+| # | 偏差 | 说明 |
+| --- | --- | --- |
+| 1 | WS 端点路径 `/ws/baton` | 设计未定路径命名；P6 冻结为正式契约（协议 §1） |
+| 2 | binding PUT 线形态 | body `{"agent_session_id": …}`，按 §2.3 契约实现 |
+| 3 | 补丁第 1 层接线时点 | P2 完成接线（设计原计划 P3），含测试 |
+| 4 | targets 生命周期细化 | 随新的完整 rawInput 快照重算（绝不回退）——opencode 流式 rawInput 实测驱动，v4.5 已回写设计 |
+| 5 | `session_started` 由 app 产出 | 设计归启动序列，实现与设计一致；probe 不产该事件（打印等价信息） |
+| 6 | `mock server` 为 aiohttp 单端口 | 测试基建，实现 server 侧三前提 + 对账建模 |
+| 7 | 环境变量 `BATON_HOME` / `BATON_CONFIG` 未引入 CONFIG | 本地数据根可挪（多环境隔离）；本地覆盖文件路径固定 |
+| 8 | PDEATHSIG 双保险 | agent 子进程 spawn 时注册（内核兜底）+ 父死回调同步 kill_child（用户态），P5 审阅修复引入 |
+| 9 | plan / usage / notice 事件提前 | plan 随 P1 归一化落地（1:1 透传）；usage/notice 在 P2 落地 |

@@ -4,6 +4,6 @@ import baton
 
 
 def test_version_exists() -> None:
-    """包必须带有版本号，且是字符串。"""
+    """包必须带有版本号，且是字符串（v1 验收收口版本）。"""
     assert isinstance(baton.__version__, str)
-    assert baton.__version__ == "0.1.0"
+    assert baton.__version__ == "1.0.0"

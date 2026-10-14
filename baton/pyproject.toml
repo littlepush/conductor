@@ -1,6 +1,6 @@
 [project]
 name = "baton"
-version = "0.1.0"
+version = "1.0.0"
 description = "conductor 的 agent wrapper：对接各种 agent，把有差异的输入输出归一化后上报给本地 server"
 readme = "README.md"
 requires-python = ">=3.11"
