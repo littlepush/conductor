@@ -66,17 +66,13 @@ class BindingClient:
     async def put(self, session_id: str, provider: str, agent_session_id: str) -> bool:
         """写回 binding：成功（204）返回 True；重试耗尽返回 False（不抛异常）。
 
-        线形态：PUT 同路径 + query 参数 agent_session_id（语义与设计 §2.3 一致：
-        PUT 同路径写回 → 204；query vs body 待 server 专项设计定稿）。
+        契约（设计 §2.3）：PUT 同路径，body {"agent_session_id": …} → 204。
         """
         url = self._base + binding_path(session_id, provider)
-        from urllib.parse import quote, urlencode
-
-        query = urlencode({"agent_session_id": quote(agent_session_id, safe="")})
         for attempt in range(PUT_RETRIES):
             try:
                 async with httpx.AsyncClient(timeout=self._timeout) as client:
-                    resp = await client.put(f"{url}?{query}")
+                    resp = await client.put(url, json={"agent_session_id": agent_session_id})
                 if resp.status_code == 204:
                     return True
             except httpx.HTTPError:

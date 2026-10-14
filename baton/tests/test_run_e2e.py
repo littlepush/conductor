@@ -217,8 +217,10 @@ async def test_message_mode_output(monkeypatch) -> None:
         assert len(messages) == 2  # thought 合成消息 + m9 assistant 消息
         by_role = {m["data"]["role"]: m for m in messages}
         assert by_role["reasoning"]["data"]["content"] == [{"type": "text", "text": "先看一眼"}]
+        assert by_role["reasoning"]["data"]["synthetic_message_id"] is True
         assert by_role["assistant"]["data"]["content"] == [{"type": "text", "text": "搞定"}]
         assert by_role["assistant"]["data"]["message_id"] == "m9"
+        assert by_role["assistant"]["data"]["synthetic_message_id"] is False
         assert types.count("turn_finished") == 1
     finally:
         await server.stop()

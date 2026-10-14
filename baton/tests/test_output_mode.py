@@ -20,6 +20,7 @@ def _chunk(
     role: str = "assistant",
     block_index: int = 0,
     content: dict | None = None,
+    synthetic: bool = False,
 ) -> Any:
     return make_event(
         EVENT_MESSAGE_CHUNK,
@@ -28,7 +29,7 @@ def _chunk(
             "role": role,
             "block_index": block_index,
             "content": content or {"type": "text", "text": text},
-            "synthetic_message_id": False,
+            "synthetic_message_id": synthetic,
         },
         ctx_session_id="cs_1",
         provider="fake",
@@ -67,11 +68,20 @@ def test_same_message_appends_blocks() -> None:
     assert message.event == EVENT_MESSAGE
     assert message.data["message_id"] == "m1"
     assert message.data["role"] == "assistant"
+    assert message.data["synthetic_message_id"] is False  # agent 自带 ID
     assert message.data["content"] == [
         {"type": "text", "text": "你好，世界"},
         {"type": "image", "data": "x", "mimeType": "image/png"},
     ]
     assert out[1].event == EVENT_TURN_FINISHED
+
+
+def test_synthetic_flag_carryover() -> None:
+    """首 chunk 为合成 ID 时，message 事件透传 synthetic_message_id = true。"""
+    aggregator = MessageAggregator()
+    aggregator.feed(_chunk("合成", message_id="baton_000001", synthetic=True))
+    out = aggregator.feed(_other(EVENT_TURN_FINISHED))
+    assert out[0].data["synthetic_message_id"] is True
 
 
 def test_role_change_closes_message() -> None:

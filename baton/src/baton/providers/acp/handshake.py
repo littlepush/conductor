@@ -43,14 +43,15 @@ class AgentInfo:
 
 
 def build_client_capabilities() -> dict:
-    """baton 的客户端能力：第一阶段无 fs / terminal / 授权，全部最小化声明。
+    """baton 的客户端能力：第一阶段最小化声明。
 
     fs 读写与 terminal 不声明 → agent 不会发起对应反向调用；
-    notices / compaction 不声明 → agent 不会发 notice / compaction_* 更新。
+    notices 声明（§2.6 前提）：允许 agent 发送 notice 更新（normalizer 已实现映射）。
     """
     return {
         "fs": {"readTextFile": False, "writeTextFile": False},
         "terminal": False,
+        "session": {"notices": {}},
     }
 
 

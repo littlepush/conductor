@@ -21,6 +21,7 @@ dev = [
     # workspace 成员放进开发环境，本地验证（pytest / baton 命令）只需要根目录 uv sync
     "baton",
     "pytest-asyncio>=1.4.0",
+    "aiohttp>=3.14.5",
 ]
 
 # ---- uv workspace：根定义成员，baton/ server/ 各自 pyproject ----

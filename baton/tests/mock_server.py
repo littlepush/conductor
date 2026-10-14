@@ -1,31 +1,34 @@
 """mock server：P2 联调用最小 server 实现（binding HTTP + WS attach/命令/事件）。
 
-单端口同时承载两类流量：
-- binding HTTP（websockets 的 process_request 钩子处理非 WS 请求）：
-  GET /sessions/{sid}/providers/{provider}/binding → 200 / 404；
-  PUT 同路径 + query 参数 agent_session_id → 204（语义与设计 §2.3 一致：
-  PUT 同路径写回 → 204；线形态 query 待 server 专项设计定稿）；
-- WS（路径 /ws/baton）：attach 校验（protocol != 1 → close(1008) 拒绝）→
+单端口（aiohttp）同时承载两类流量，生产契约不变（--server-url 一个地址两用）：
+- binding HTTP（设计 §2.3）：
+  GET /sessions/{sid}/providers/{provider}/binding → 200 {"agent_session_id":…} / 404；
+  PUT 同路径，body {"agent_session_id":…} → 204；
+- WS（路径 /ws/baton）：attach 校验（protocol != 1 → close 1008 拒绝）→
   attach_ack → 收到 session_started 后下发 prompt（§2.2 时机）。
 
 实现 server 侧三前提（设计文档 §2.11 末）：
 - binding 持久化（内存 dict，键 = (chat_session_id, provider)）；
-- turn ↔ baton_instance 映射（内存）；
+- turn ↔ baton_instance 映射（内存，且做活跃校验：同一 session 存在在途 turn 时，
+  attach 携带不同 instance → close 1008 拒绝；同 instance → 重连映射回原 turn）；
 - event_id 去重集合（首次出现顺序保留，重发不入库）。
 
-故障注入（联调演练用）：reject_attach / drop_after_events（粗暴断连）/
-put_binding_status（写回状态码序列）/ double_prompt（重复 prompt）/ cancel_on_event。
+故障注入（联调演练用）：
+- reject_attach：拒绝所有 attach；
+- drop_after_events：收到第 N 条（首次出现的）事件后粗暴断连（模拟瞬时断线）。
+  ⚠ 取值约束：须避开 session_started 当帧（取 ≥2）——若恰好在 session_started
+  断连，重连后的重发帧会被去重跳过、prompt 不会补发，baton 将一直等待 prompt；
+- put_binding_status：binding PUT 返回的 HTTP 状态码序列（模拟写回失败）；
+- double_prompt：session_started 后连发两条 prompt（模拟协议违反）；
+- cancel_on_event：收到指定事件类型后下发 cancel_turn。
 """
 
 from __future__ import annotations
 
 import asyncio
 import json
-from urllib.parse import parse_qs, urlsplit
 
-from websockets.asyncio.server import ServerConnection, serve
-from websockets.datastructures import Headers
-from websockets.http11 import Request, Response
+from aiohttp import WSMsgType, web
 
 PROTOCOL_VERSION = 1
 WS_PATH = "/ws/baton"
@@ -56,28 +59,31 @@ class MockServer:
         self.raw_event_count = 0  # 收到的全部事件帧（含重发，验证去重）
         self.attach_count = 0
         self.commands_sent: list[dict] = []
-        self.instances: dict[str, str] = {}  # session_id -> baton_instance（turn 映射）
+        self.instances: dict[str, str] = {}  # session_id -> 最近一次 attach 的 instance
+        self._active: dict[str, str] = {}  # session_id -> 在途 turn 的 instance（活跃映射）
         self.put_binding_status = list(put_binding_status or [])
         self._dropped = False  # drop_after_events 只断一次
 
-        self._server = None
+        self._runner: web.AppRunner | None = None
         self._port = 0
 
     # ---- 生命周期 ----
 
     async def start(self) -> None:
-        self._server = await serve(
-            self._ws_handler,
-            "127.0.0.1",
-            0,
-            process_request=self._process_http,
-        )
-        self._port = self._server.sockets[0].getsockname()[1]
+        app = web.Application()
+        app.router.add_get(WS_PATH, self._ws_handler)
+        app.router.add_get("/sessions/{session_id}/providers/{provider}/binding", self._get_binding)
+        app.router.add_put("/sessions/{session_id}/providers/{provider}/binding", self._put_binding)
+        self._runner = web.AppRunner(app)
+        await self._runner.setup()
+        site = web.TCPSite(self._runner, "127.0.0.1", 0)
+        await site.start()
+        assert site._server is not None  # noqa: SLF001 - aiohttp 内部字段，取分配端口
+        self._port = site._server.sockets[0].getsockname()[1]
 
     async def stop(self) -> None:
-        if self._server is not None:
-            self._server.close()
-            await self._server.wait_closed()
+        if self._runner is not None:
+            await self._runner.cleanup()
 
     @property
     def http_url(self) -> str:
@@ -96,70 +102,59 @@ class MockServer:
         self.raw_event_count = 0
         self.commands_sent.clear()
 
-    # ---- binding HTTP（process_request 钩子） ----
+    # ---- binding HTTP ----
 
-    async def _process_http(
-        self, connection: ServerConnection, request: Request
-    ) -> Response | None:
-        """非 WS 请求：binding 端点；其余路径返回 None 走 WS 升级。"""
-        split = urlsplit(request.path)
-        parts = [p for p in split.path.split("/") if p]
-        # /sessions/{sid}/providers/{provider}/binding → 5 段
-        if (
-            len(parts) != 5
-            or parts[0] != "sessions"
-            or parts[2] != "providers"
-            or parts[4] != "binding"
-        ):
-            return None  # 非 binding 路径：交给 WS 升级
-        session_id, provider = parts[1], parts[3]
+    async def _get_binding(self, request: web.Request) -> web.Response:
+        key = (request.match_info["session_id"], request.match_info["provider"])
+        agent_session_id = self.bindings.get(key)
+        if agent_session_id is None:
+            return web.json_response({"error": "not found"}, status=404)
+        return web.json_response({"agent_session_id": agent_session_id})
 
-        if request.method == "GET":
-            agent_session_id = self.bindings.get((session_id, provider))
-            if agent_session_id is None:
-                return Response(404, "Not Found", Headers([]))
-            body = json.dumps({"agent_session_id": agent_session_id}).encode()
-            return Response(
-                200,
-                "OK",
-                Headers([("Content-Type", "application/json"), ("Content-Length", str(len(body)))]),
-                body,
-            )
+    async def _put_binding(self, request: web.Request) -> web.Response:
+        key = (request.match_info["session_id"], request.match_info["provider"])
+        payload = await request.json()
+        if self.put_binding_status:
+            status = self.put_binding_status.pop(0)
+            if status == 204:
+                self.bindings[key] = str(payload.get("agent_session_id"))
+            return web.Response(status=status)
+        self.bindings[key] = str(payload.get("agent_session_id"))
+        return web.Response(status=204)
 
-        if request.method == "PUT":
-            query = parse_qs(split.query)
-            agent_session_id = (query.get("agent_session_id") or [""])[0]
-            if self.put_binding_status:
-                status = self.put_binding_status.pop(0)
-                if status == 204:
-                    self.bindings[(session_id, provider)] = agent_session_id
-                return Response(status, "mock", Headers([]))
-            self.bindings[(session_id, provider)] = agent_session_id
-            return Response(204, "No Content", Headers([]))
+    # ---- WS ----
 
-        return Response(405, "Method Not Allowed", Headers([]))
+    async def _ws_handler(self, request: web.Request) -> web.WebSocketResponse:
+        ws = web.WebSocketResponse()
+        await ws.prepare(request)
 
-    # ---- WS 处理 ----
-
-    async def _ws_handler(self, ws: ServerConnection) -> None:
         try:
-            first_raw = await asyncio.wait_for(ws.recv(), timeout=10)
-            first = json.loads(first_raw)
+            first = json.loads((await asyncio.wait_for(ws.receive(), timeout=10)).data)
         except Exception:  # noqa: BLE001 - mock：握手异常直接断
-            ws.abort()
-            return
+            if request.transport:
+                request.transport.abort()
+            return ws
+        instance = str(first.get("baton_instance"))
         if (
             first.get("frame") != "attach"
             or self.reject_attach
             or first.get("protocol") != PROTOCOL_VERSION
         ):
-            await ws.close(code=1008, reason="attach rejected")
-            return
+            await ws.close(code=1008, message=b"attach rejected")
+            return ws
 
         session_id = str(first.get("session_id"))
+        # 活跃映射校验：同 session 在途 turn 只接受同一 instance 的重连
+        if session_id in self._active:
+            if self._active[session_id] != instance:
+                await ws.close(code=1008, message=b"baton_instance mismatch")
+                return ws
+        else:
+            self._active[session_id] = instance
         self.attach_count += 1
-        self.instances[session_id] = str(first.get("baton_instance"))
-        await ws.send(
+        self.instances[session_id] = instance
+
+        await ws.send_str(
             json.dumps(
                 {
                     "frame": "command",
@@ -172,55 +167,58 @@ class MockServer:
         )
 
         prompted = False  # 每个连接（= 每 turn）只下发一次 prompt
-        try:
-            async for raw in ws:
-                message = json.loads(raw)
-                if message.get("frame") != "event":
-                    continue
-                self.raw_event_count += 1
-                event_id = message.get("event_id")
-                if event_id in self.event_ids:
-                    continue  # 重发去重：不入库
-                self.event_ids.add(event_id)
-                self.events.append(message)
+        async for msg in ws:
+            if msg.type != WSMsgType.TEXT:
+                if msg.type in (WSMsgType.CLOSE, WSMsgType.CLOSING, WSMsgType.ERROR):
+                    break
+                continue
+            message = json.loads(msg.data)
+            if message.get("frame") != "event":
+                continue
+            self.raw_event_count += 1
+            event_id = message.get("event_id")
+            if event_id in self.event_ids:
+                continue  # 重发去重：不入库
+            self.event_ids.add(event_id)
+            self.events.append(message)
 
-                if (
-                    self.drop_after_events is not None
-                    and not self._dropped
-                    and len(self.events) >= self.drop_after_events
-                ):
-                    self._dropped = True  # 只断一次：后续连接放行（模拟瞬时断线）
-                    ws.abort()  # 粗暴断连，模拟断线
-                    return
-                if (
-                    self.cancel_on_event is not None
-                    and message.get("event") == self.cancel_on_event
-                ):
-                    await ws.send(
-                        json.dumps(
-                            {
-                                "frame": "command",
-                                "cmd": "cancel_turn",
-                                "cmd_id": "cmd_cancel",
-                                "session_id": session_id,
-                            }
-                        )
+            if message.get("event") == "turn_finished":
+                self._active.pop(session_id, None)  # turn 收尾，活跃映射解除
+
+            if (
+                self.drop_after_events is not None
+                and not self._dropped
+                and len(self.events) >= self.drop_after_events
+            ):
+                self._dropped = True  # 只断一次：后续连接放行（模拟瞬时断线）
+                if request.transport:
+                    request.transport.abort()  # 粗暴断连，模拟断线
+                return ws
+            if self.cancel_on_event is not None and message.get("event") == self.cancel_on_event:
+                await ws.send_str(
+                    json.dumps(
+                        {
+                            "frame": "command",
+                            "cmd": "cancel_turn",
+                            "cmd_id": "cmd_cancel",
+                            "session_id": session_id,
+                        }
                     )
-                    self.commands_sent.append({"cmd": "cancel_turn"})
-                    continue
-                if self.auto_prompt and message.get("event") == "session_started" and not prompted:
-                    prompted = True
-                    prompt_frame = {
-                        "frame": "command",
-                        "cmd": "prompt",
-                        "cmd_id": "cmd_p1",
-                        "session_id": session_id,
-                        "prompt": [{"type": "text", "text": "mock prompt"}],
-                    }
-                    await ws.send(json.dumps(prompt_frame))
+                )
+                self.commands_sent.append({"cmd": "cancel_turn"})
+                continue
+            if self.auto_prompt and message.get("event") == "session_started" and not prompted:
+                prompted = True
+                prompt_frame = {
+                    "frame": "command",
+                    "cmd": "prompt",
+                    "cmd_id": "cmd_p1",
+                    "session_id": session_id,
+                    "prompt": [{"type": "text", "text": "mock prompt"}],
+                }
+                await ws.send_str(json.dumps(prompt_frame))
+                self.commands_sent.append({"cmd": "prompt"})
+                if self.double_prompt:
+                    await ws.send_str(json.dumps(dict(prompt_frame, cmd_id="cmd_p2")))
                     self.commands_sent.append({"cmd": "prompt"})
-                    if self.double_prompt:
-                        await ws.send(json.dumps(dict(prompt_frame, cmd_id="cmd_p2")))
-                        self.commands_sent.append({"cmd": "prompt"})
-        except Exception:  # noqa: BLE001 - mock：客户端断开等异常结束本连接
-            return
+        return ws

@@ -111,6 +111,13 @@ class WsChannel:
         return self.attach_ack
 
     async def _ensure_connected(self) -> None:
+        """重连循环：指数退避，无限重试。
+
+        「长时间连不上」不设独立放弃路径（设计 §2.11 的无 watchdog 推论）：
+        - 事件持续进暂存，溢出（BufferOverflow）即放弃 turn（退出码 4）；
+        - server（父进程）死亡后由父进程死亡检测收尾（P5 加固交付）。
+        后来者请勿把这当漏实现补「最大重试次数」。
+        """
         async with self._reconnect_lock:
             if self._connected:
                 return

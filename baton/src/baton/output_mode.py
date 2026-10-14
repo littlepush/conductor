@@ -7,7 +7,8 @@ message：baton 按 §2.8 同一份聚合规范在本地合成完整 message 事
 两模式共享同一 envelope 与同一份聚合规范——规范只有一份，实现位置可切换。
 聚合键 = (message_id, subagent)；同 block_index 同块（text 顺序追加）；
 闭合判定：出现新 message_id / role 变化 / 显式 message_end / turn_finished。
-message 事件自带闭合语义，无需 message_end。
+message 事件自带闭合语义，无需 message_end；data 携带首 chunk 的
+synthetic_message_id（server 侧区分 baton 合成 ID 与 agent 自带 ID）。
 """
 
 from __future__ import annotations
@@ -77,6 +78,8 @@ class MessageAggregator:
             "message_id": event.data.get("message_id"),
             "role": event.data.get("role"),
             "subagent": event.subagent,
+            # 首 chunk 的合成标记：message 事件透传，server 才能区分合成 ID 与 agent 自带 ID
+            "synthetic": bool(event.data.get("synthetic_message_id")),
             "blocks": {},
         }
 
@@ -95,7 +98,12 @@ class MessageAggregator:
                 content.extend(block["entries"])
         return make_event(
             EVENT_MESSAGE,
-            {"message_id": buf["message_id"], "role": buf["role"], "content": content},
+            {
+                "message_id": buf["message_id"],
+                "role": buf["role"],
+                "content": content,
+                "synthetic_message_id": buf["synthetic"],
+            },
             ctx_session_id=template.session_id,
             provider=template.provider,
             baton_instance=template.baton_instance,
