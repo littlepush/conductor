@@ -32,6 +32,15 @@ def test_shell_sniffing_sed_i_is_edit() -> None:
     assert targets == ["/ws/src/b.txt"]
 
 
+def test_shell_sniffing_sed_i_with_empty_backup_arg() -> None:
+    """macOS 风格 `sed -i '' 's/a/b/' f.txt`：空串备份参数不算内容。"""
+    action, targets = resolve(
+        "Bash", {"command": "sed -i '' 's/earth/WORLD/' note.txt"}, None, "/ws"
+    )
+    assert action == ACTION_EDIT_FILE
+    assert targets == ["/ws/note.txt"]
+
+
 def test_shell_sniffing_redirect_is_write() -> None:
     """重定向写文件。"""
     action, targets = resolve("Bash", {"command": "echo hi > out.txt"}, None, "/ws")

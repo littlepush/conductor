@@ -172,6 +172,8 @@ class _Renderer:
         self._capabilities = capabilities
         self._last_message_id: str | None = None
         self._line_dirty = False
+        self._tool_seen: set[str] = set()
+        self._tool_seen_terminal: set[str] = set()
 
     def line(self, text: str) -> None:
         """输出一整行（行首若挂着半行消息先换行）。"""
@@ -221,8 +223,23 @@ class _Renderer:
             self._piece(f"[非文本块：{block_type}]\n")
 
     def _render_tool_call(self, data: dict) -> None:
-        """工具调用渲染：title + action + targets + 状态。"""
+        """工具调用渲染：title + action + targets + 状态。
+
+        同一 tool_call 的中间帧（action / targets 刷新）不打重复行；
+        最终快照（终态帧）单独输出结果。opencode 等流式入参的工具
+        一帧只报一次开始、一次收尾。
+        """
         status = data.get("status")
+        tool_call_id = str(data.get("tool_call_id"))
+        terminal = status in (TOOL_STATUS_COMPLETED, TOOL_STATUS_FAILED, TOOL_STATUS_CANCELLED)
+        if not terminal and tool_call_id in self._tool_seen:
+            return  # 中间帧：快照内容不变的不重复渲染
+        if terminal and tool_call_id in self._tool_seen_terminal:
+            return
+        if terminal:
+            self._tool_seen_terminal.add(tool_call_id)
+        else:
+            self._tool_seen.add(tool_call_id)
         targets = ", ".join(data.get("targets") or [])
         head = f"[tool_call] {data.get('title')}（action={data.get('action')}"
         if targets:

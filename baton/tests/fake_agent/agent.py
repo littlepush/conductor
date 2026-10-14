@@ -33,6 +33,7 @@ class FakeAgent:
         caps = next((o for o in ops if o.get("op") == "caps"), {})
         self.resume = bool(caps.get("resume", True))
         self.load_session = bool(caps.get("loadSession", True))
+        self.agent_name = str(caps.get("agent_name", "fake-agent"))
         self._ops = [o for o in ops if o.get("op") != "caps"]
         self._session_seq = 0
         self._cancelled = False
@@ -70,7 +71,7 @@ class FakeAgent:
                         "sessionCapabilities": {"resume": self.resume},
                         "promptCapabilities": {"image": True, "audio": False},
                     },
-                    "agentInfo": {"name": "fake-agent", "version": "0.0.1"},
+                    "agentInfo": {"name": self.agent_name, "version": "2.0.18"},
                 },
             )
         elif method == "session/new":

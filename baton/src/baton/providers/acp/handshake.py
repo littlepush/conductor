@@ -56,8 +56,13 @@ def build_client_capabilities() -> dict:
 
 
 async def initialize(rpc: RpcConnection) -> AgentInfo:
-    """执行 initialize 握手，提炼能力。"""
-    result = await rpc.request(
+    """发送 initialize 并提炼能力（便捷组合，供简单调用方使用）。"""
+    return extract_agent_info(await request_initialize(rpc))
+
+
+async def request_initialize(rpc: RpcConnection) -> dict:
+    """发送 initialize，返回原始应答（供补丁 rewrite 钩子加工）。"""
+    return await rpc.request(
         "initialize",
         {
             "protocolVersion": 1,
@@ -65,12 +70,16 @@ async def initialize(rpc: RpcConnection) -> AgentInfo:
             "clientInfo": {"name": BATON_CLIENT_NAME, "version": __version__},
         },
     )
-    caps = result.get("agentCapabilities") or {}
+
+
+def extract_agent_info(raw: dict) -> AgentInfo:
+    """从 initialize 应答原文提炼能力。"""
+    caps = raw.get("agentCapabilities") or {}
     session_caps = caps.get("sessionCapabilities") or {}
     prompt_caps = caps.get("promptCapabilities") or {}
-    agent_info = result.get("agentInfo") or {}
+    agent_info = raw.get("agentInfo") or {}
     return AgentInfo(
-        protocol_version=int(result.get("protocolVersion", 1)),
+        protocol_version=int(raw.get("protocolVersion", 1)),
         agent_name=agent_info.get("name"),
         agent_version=agent_info.get("version"),
         load_session=bool(caps.get("loadSession")),

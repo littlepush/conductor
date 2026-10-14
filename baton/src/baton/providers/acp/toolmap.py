@@ -172,9 +172,9 @@ def resolve(
 
     # 第 2 层：通用工具名映射（shell 类工具再嗅探参数）
     if lowered in _SHELL_LIKE:
-        sniffed = _sniff_shell(raw_input, workdir)
-        if sniffed is not None:
-            action = sniffed
+        command = _find_command_string(raw_input)
+        if command:
+            action = sniff_shell_command(command)
         elif lowered in NAME_ACTIONS:
             action = NAME_ACTIONS[lowered]
     elif lowered in NAME_ACTIONS:
@@ -191,17 +191,14 @@ def resolve(
 _SHELL_LIKE = {"bash", "sh", "shell", "zsh", "execute", "exec", "run", "cmd", "powershell"}
 
 
-def _sniff_shell(raw_input: object, workdir: str) -> str | None:
-    """对 shell 类工具按命令串嗅探行为（如 sed -i vs sed -n）。"""
-    command = _find_command_string(raw_input)
-    if not command:
-        return None
+def sniff_shell_command(command: str) -> str:
+    """对 shell 命令串嗅探行为（sed -i vs sed -n 等），供补丁与内置映射共用。"""
     try:
         tokens = shlex.split(command)
     except ValueError:
         tokens = command.split()
     if not tokens:
-        return None
+        return ACTION_OTHER
     head = tokens[0]
     # 重定向写文件：cmd ... > file（无引号简化判断）
     if ">" in command and "grep" not in head and "rg" not in head:
@@ -218,6 +215,22 @@ def _sniff_shell(raw_input: object, workdir: str) -> str | None:
     if head in _SNIFF_FIRST_TOKEN:
         return _SNIFF_FIRST_TOKEN[head]
     return ACTION_EXECUTE
+
+
+def command_path_tokens(command: str) -> list[str]:
+    """从命令串挑出像路径的 token（相对路径，绝对化由调用方按 workdir 处理）。"""
+    try:
+        tokens = shlex.split(command)
+    except ValueError:
+        tokens = command.split()
+    return _tokens_to_paths(tokens) if tokens else []
+
+
+def to_absolute(path: str, workdir: str) -> str:
+    """相对路径按 workdir 解析为绝对路径；已是绝对路径原样规范化。"""
+    if os.path.isabs(path):
+        return os.path.normpath(path)
+    return os.path.normpath(os.path.join(workdir, path))
 
 
 def _find_command_string(raw_input: object) -> str | None:
@@ -237,7 +250,7 @@ def extract_targets(raw_input: object, workdir: str) -> list[str]:
 
     def push(value: object) -> None:
         if isinstance(value, str) and value.strip():
-            paths.append(_absolute(value.strip(), workdir))
+            paths.append(to_absolute(value.strip(), workdir))
 
     if isinstance(raw_input, dict):
         for key in ("file_path", "path", "target_file", "filepath", "file", "notebook_path"):
@@ -261,7 +274,7 @@ def extract_targets(raw_input: object, workdir: str) -> list[str]:
 
     # 去重保序
     seen: set[str] = set()
-    unique = [p for p in paths if not (p in seen or seen.add(p))]
+    unique = [to_absolute(p, workdir) for p in paths if not (p in seen or seen.add(p))]
     return unique
 
 
@@ -296,16 +309,12 @@ def _tokens_to_paths(tokens: list[str]) -> list[str]:
     return result
 
 
-def _absolute(path: str, workdir: str) -> str:
-    """相对路径按 workdir 解析为绝对路径；已是绝对路径原样返回。"""
-    if os.path.isabs(path):
-        return os.path.normpath(path)
-    return os.path.normpath(os.path.join(workdir, path))
-
-
 def _drop_pattern_token(tokens: list[str]) -> list[str]:
-    """丢掉第一个非选项 token（sed/awk 的脚本表达式或 grep/rg 的 pattern）。"""
+    """丢掉第一个非选项 token（sed/awk 的脚本表达式或 grep/rg 的 pattern）。
+
+    空串 token（如 macOS `sed -i ''` 的备份扩展参数）不算内容，一并跳过。
+    """
     for index, token in enumerate(tokens[1:], start=1):
-        if not token.startswith("-"):
+        if token.strip() and not token.startswith("-"):
             return [*tokens[:index], *tokens[index + 1 :]]
     return tokens

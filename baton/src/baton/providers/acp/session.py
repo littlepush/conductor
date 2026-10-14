@@ -29,11 +29,11 @@ from baton.events import (
 from baton.providers.acp.handshake import (
     AgentInfo,
     choose_recovery,
-    initialize,
-    match_compat_patch,
+    extract_agent_info,
+    request_initialize,
 )
 from baton.providers.acp.normalizer import Normalizer
-from baton.providers.acp.patches import AgentCompatibilityPatch
+from baton.providers.acp.patches import AgentCompatibilityPatch, match_patch
 from baton.providers.acp.rpc import RpcConnection, RpcError
 from baton.providers.acp.transport import AgentTransport
 from baton.providers.base import Binding, TurnContext
@@ -78,12 +78,19 @@ class AcpProvider:
         )
         await rpc.start()
         try:
-            agent_info = await initialize(rpc)
+            raw = await request_initialize(rpc)
+            probe = extract_agent_info(raw)
         except (RpcError, ConnectionError):
             await rpc.close()
             raise
 
-        patch = match_compat_patch(agent_info)
+        # 补丁匹配（catalog compat_patch 三态：auto / 补丁名 / none），
+        # 匹配后先给 rewrite_initialize_result 一次能力勘误的机会
+        patch = match_patch(self._entry.compat_patch, probe.agent_name, probe.agent_version)
+        if patch is not None:
+            raw = patch.rewrite_initialize_result(raw) or raw
+        agent_info = extract_agent_info(raw)
+
         recovery = choose_recovery(agent_info, binding)
         session = AcpSession(
             entry=self._entry,
@@ -206,6 +213,9 @@ class AcpSession:
             workdir=self._workdir,
             patch=self._patch,
         )
+        if self._patch is not None:
+            # 补丁改写下行 prompt 块（None = 原样）
+            blocks = self._patch.rewrite_prompt_blocks(blocks) or blocks
         yield make_event(
             EVENT_TURN_STARTED,
             {

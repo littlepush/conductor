@@ -39,6 +39,7 @@ from baton.events import (
 )
 from baton.providers.acp.patches import AgentCompatibilityPatch
 from baton.providers.acp.toolmap import resolve as resolve_tool_action
+from baton.providers.acp.toolmap import to_absolute
 
 if TYPE_CHECKING:
     from baton.providers.base import TurnContext
@@ -228,10 +229,13 @@ class Normalizer:
 
         workdir = self._workdir
         is_first_seen = memory["action"] is None
-        # action / targets 生命周期：非 other 即固定；仅 other 可在 update 带来
-        # 新的完整输入（名字或原始入参）时升级一次，绝不降级（§2.6.1）
-        has_full_input = update.get("rawInput") is not None or update.get("name") is not None
-        if is_first_seen or (memory["action"] == ACTION_OTHER and has_full_input):
+        # action / targets 生命周期（§2.6.1 + 实测细化：部分 agent 先发 pending 空报、
+        # 后续 update 才带全量 rawInput 快照，如 opencode）：
+        # - 重算时机：首次出现，或本帧带来新的输入（rawInput / name）；
+        # - action：非 other 即固定（防止同一 tool_call 漂移）；other 可升级，绝不降级；
+        # - targets：随新的完整 rawInput 快照重算，绝不回退（新列表为空则保留旧值）。
+        has_new_input = update.get("rawInput") is not None or update.get("name") is not None
+        if is_first_seen or has_new_input:
             tool_name = memory["name"] or memory["title"]
             resolved = None
             if self._patch is not None:
@@ -244,11 +248,22 @@ class Normalizer:
                 resolved = resolve_tool_action(
                     tool_name, memory["raw_input"], memory["kind"], workdir
                 )
-            memory["action"], memory["targets"] = resolved
+            new_action, new_targets = resolved
+            if (
+                memory["action"] is None
+                or memory["action"] == ACTION_OTHER
+                or new_action == memory["action"]
+            ):
+                memory["action"] = new_action
+            # 补丁返回的 targets 可能是相对路径，统一按 workdir 绝对化（§2.6.1）
+            new_targets_abs = [to_absolute(t, workdir) for t in new_targets]
+            if new_targets_abs:
+                memory["targets"] = new_targets_abs
 
-        # targets 与 ACP locations 合并去重（locations 按规范已是绝对路径）
+        # targets 与 ACP locations 合并去重（spec 要求绝对路径；
+        # 违约的相对路径按 workdir 归一，展示端自行相对化）
         location_paths = [
-            loc["path"]
+            to_absolute(loc["path"], workdir)
             for loc in (memory["locations"] or [])
             if isinstance(loc, dict) and isinstance(loc.get("path"), str)
         ]

@@ -45,7 +45,8 @@ class ProviderEntry:
 # 内置 catalog：随代码发布，由我们维护。凭空新增 catalog 外 provider 是被禁止的
 # （边界：server 被攻破也无法让 baton 执行 catalog 外命令）。
 CATALOG: dict[str, ProviderEntry] = {
-    # full access flag 待 P3 实测后录入（设计文档 §3.1 / WBS P3）
+    # full access 实测结论（v2.0.18，见 baton/docs/providers.md）：opencode 的 ACP
+    # 模式无专用 full access flag，默认放行、无授权往返，故 args 只需 ["acp"]。
     "opencode": ProviderEntry(
         name="opencode",
         mode="acp",
