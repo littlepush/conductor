@@ -14,6 +14,7 @@ from __future__ import annotations
 
 import argparse
 import asyncio
+import contextlib
 import sys
 import time
 from collections.abc import AsyncIterator
@@ -325,21 +326,28 @@ async def run_main(
 
     async def establish() -> AsyncIterator[BatonEvent]:
         client = BindingClient(server_url)
-        try:
-            agent_session_id = await client.get(session_id, provider_name)
-        except BindingHttpError as exc:
-            # 查询失败按 miss 继续本 turn（写回仍会尝试；server 可从 session_started 补记）
-            yield make_event(
-                EVENT_ERROR,
-                {"code": "binding_query_failed", "message": str(exc), "recoverable": True},
-                ctx_session_id=session_id,
-                provider=provider_name,
-                baton_instance=baton_instance,
-            )
+        if entry.mode == "exec":
+            # §3.5：exec 无状态——binding 查询照走但恒按 miss 处理，
+            # 无 provider 会话 id 可写回（不执行 PUT），不产生 binding 事件。
+            with contextlib.suppress(BindingHttpError):
+                await client.get(session_id, provider_name)
             agent_session_id = None
+        else:
+            try:
+                agent_session_id = await client.get(session_id, provider_name)
+            except BindingHttpError as exc:
+                # 查询失败按 miss 继续本 turn（写回仍会尝试；server 可从 session_started 补记）
+                yield make_event(
+                    EVENT_ERROR,
+                    {"code": "binding_query_failed", "message": str(exc), "recoverable": True},
+                    ctx_session_id=session_id,
+                    provider=provider_name,
+                    baton_instance=baton_instance,
+                )
+                agent_session_id = None
         session = await provider.open_session(workdir, Binding(agent_session_id))
         holder["session"] = session
-        if session.resumed == "new":
+        if entry.mode != "exec" and session.resumed == "new":
             # 查无 binding → new → 写回；写回失败不阻断 turn（§2.3）
             written = await client.put(session_id, provider_name, session.agent_session_id)
             if not written:
@@ -355,12 +363,16 @@ async def run_main(
                     baton_instance=baton_instance,
                     agent_session_id=session.agent_session_id,
                 )
+        if entry.mode == "exec":
+            capabilities = session.capability_summary()
+        else:
+            capabilities = session.agent_info.capability_summary()
         yield make_event(
             EVENT_SESSION_STARTED,
             {
                 "agent_session_id": session.agent_session_id,
                 "fidelity": fidelity_of(entry),
-                "capabilities": session.agent_info.capability_summary(),
+                "capabilities": capabilities,
                 "resumed": session.resumed,
             },
             ctx_session_id=session_id,

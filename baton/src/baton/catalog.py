@@ -40,6 +40,10 @@ class ProviderEntry:
     compat_patch: str = "auto"
     missing: tuple[str, ...] = ()
     output_mode: str = "stream"
+    # ---- exec 模式专用字段（mode = "exec" 时生效，§3.5）----
+    prompt_via: str = "stdin"  # prompt 下发方式：stdin（推荐）| argv（args 中 {prompt} 占位）
+    parser: str = "plain"  # stdout 解析器：plain（整体 assistant 消息，按行流式）| jsonl
+    timeout_seconds: float = 600.0  # 超时被杀 → cancelled（§2.12）
 
 
 # 内置 catalog：随代码发布，由我们维护。凭空新增 catalog 外 provider 是被禁止的
@@ -75,9 +79,12 @@ def check_install(entry: ProviderEntry) -> str | None:
 
 
 def fidelity_of(entry: ProviderEntry) -> str:
-    """保真度静态标定：catalog 条目标注了缺失项即为 partial，运行时不改判。"""
-    from baton.events import FIDELITY_FULL, FIDELITY_PARTIAL
+    """保真度静态标定（§2.7 保证 7）：exec 恒为 degraded（无状态兜底）；
+    acp 条目标注了缺失项即为 partial，否则 full。运行时不改判。"""
+    from baton.events import FIDELITY_DEGRADED, FIDELITY_FULL, FIDELITY_PARTIAL
 
+    if entry.mode == "exec":
+        return FIDELITY_DEGRADED
     return FIDELITY_PARTIAL if entry.missing else FIDELITY_FULL
 
 
