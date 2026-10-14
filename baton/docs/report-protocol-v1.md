@@ -143,14 +143,14 @@ baton 侧行为（§2.3）：
 | `turn_started` | `prompt_summary`（首段文本截断）、`block_count` | P1 |
 | `message_chunk` | `message_id`、`role`（user/assistant/reasoning）、`block_index`、`content`（MCP ContentBlock 原样透传）、`synthetic_message_id` | P1 |
 | `message` | `message_id`、`role`、`content[]`、`synthetic_message_id`（message 模式聚合后上报；自带闭合语义） | P2 |
-| `message_end` | `message_id`（显式闭合；exec 流式收尾用） | 保留 |
+| `message_end` | `message_id`（显式闭合）。**当前无产生点**：实现中流以同 message_id 的 chunk 连续上行自然闭合（§5.5）；保留类型定义供后续场景启用 | 当前无产生点 |
 | `tool_call` | `tool_call_id`、`title`、`name`、`kind`、`action`、`targets[]`、`status`（五态）、`background`、`content`、`locations[]`、`raw{rawInput,rawOutput}` | P1 |
 | `plan` | `entries[]`（content/priority/status） | P1 |
 | `usage` | `used`、`size`、`cost{amount,currency}` | P2 |
 | `notice` | `severity`、`title`、`description`（需客户端声明 notices 能力，baton 已声明） | P2 |
 | `permission_request` | 暂缓保留（full access 启动下不产生） | 暂缓 |
 | `turn_finished` | `stop_reason`（end_turn/max_tokens/max_turn_requests/refusal/cancelled/error）、`usage`、`duration_ms`、`open_tool_calls[]` | P1 |
-| `session_closed` | 原因 | 保留 |
+| `session_closed` | 原因。**当前无产生点**：「收尾靠进程退出 + 退出码对账」模型取代显式关闭事件；保留类型定义 | 当前无产生点 |
 | `error` | `code`、`message`、`recoverable`（命令级失败回填 `cmd_id`；另有 `binding_query_failed` / `binding_write_failed` / `buffer_overflow` / `exec_exit_nonzero` / `agent_connection_lost` / `agent_error` / `exec_reported` 等） | P1 |
 
 未建模的 ACP 变体（`config_option_update`、`session_info_update`、`compaction_*`、

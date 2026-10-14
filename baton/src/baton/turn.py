@@ -43,6 +43,7 @@ _ALLOWED_PROMPT_BLOCKS = {"text", "resource_link"}
 PARENT_POLL_INTERVAL = 1.0
 _PR_SET_PDEATHSIG = 1  # Linux prctl 选项
 _SIGTERM = 15
+_SIGKILL = 9
 
 
 class TurnState(Enum):
@@ -313,12 +314,13 @@ async def watch_parent_die(
             return
 
 
-def _preexec_set_pdeathsig(sig: int = _SIGTERM) -> None:
+def _preexec_set_pdeathsig(sig: int = _SIGKILL) -> None:
     """子进程 preexec 钩子：为「即将 exec 的子进程」注册 PDEATHSIG。
 
     用途（PDEATHSIG 双保险的内核侧）：agent 子进程的父是 baton——baton 无论
     以何种方式死亡（含 os._exit 跳过清理），内核都会把 sig 发给 agent，
-    保证不留孤儿。仅在 preexec_fn 中调用（fork 后、exec 前的窗口内执行）。
+    保证不留孤儿。信号用 SIGKILL：不可被 agent 捕获或忽略。仅在 preexec_fn
+    中调用（fork 后、exec 前的窗口内执行）。
     """
     try:
         libc = ctypes.CDLL(None)

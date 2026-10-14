@@ -103,7 +103,7 @@ spawn（server 按 turn）→ 自检（2）→ WS attach（被拒 3）→ bindin
 | --- | --- | --- |
 | 1 | WS 端点路径 `/ws/baton` | 设计未定路径命名；P6 冻结为正式契约（协议 §1） |
 | 2 | binding PUT 线形态 | body `{"agent_session_id": …}`，按 §2.3 契约实现 |
-| 3 | 补丁第 1 层接线时点 | P2 完成接线（设计原计划 P3），含测试 |
+| 3 | 补丁第 1 层接线时点 | P1 审阅修复（dc30d27）完成 normalizer 接线，P2 补 catalog compat_patch 三态匹配（设计原计划 P3），含测试 |
 | 4 | targets 生命周期细化 | 随新的完整 rawInput 快照重算（绝不回退）——opencode 流式 rawInput 实测驱动，v4.5 已回写设计 |
 | 5 | `session_started` 由 app 产出 | 设计归启动序列，实现与设计一致；probe 不产该事件（打印等价信息） |
 | 6 | `mock server` 为 aiohttp 单端口 | 测试基建，实现 server 侧三前提 + 对账建模 |
