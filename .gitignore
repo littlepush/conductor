@@ -1,0 +1,63 @@
+# ===== Python =====
+__pycache__/
+*.py[cod]
+*$py.class
+*.so
+.Python
+build/
+develop-eggs/
+dist/
+downloads/
+eggs/
+.eggs/
+lib64/
+parts/
+sdist/
+var/
+wheels/
+*.egg-info/
+.installed.cfg
+*.egg
+
+# ===== 虚拟环境 =====
+.venv/
+venv/
+ENV/
+env/
+
+# ===== 测试与质量工具 =====
+.pytest_cache/
+.coverage
+.coverage.*
+htmlcov/
+.ruff_cache/
+.mypy_cache/
+.tox/
+.nox/
+hypothesis/
+
+# ===== 打包（PyInstaller）=====
+# 因为要从源码打包成二进制，打包产物一律不进仓库
+*.spec
+bin/
+
+# ===== 日志与运行时文件 =====
+*.log
+logs/
+*.pid
+*.sock
+
+# ===== 编辑器与系统文件 =====
+.idea/
+.vscode/
+*.swp
+*.swo
+.DS_Store
+
+# ===== OpenCode 工作区（临时文件禁止提交）=====
+.opencode/
+
+# ===== 本地环境与敏感配置 =====
+.env
+.env.*
+!.env.example
