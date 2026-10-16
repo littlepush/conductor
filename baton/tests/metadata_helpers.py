@@ -15,6 +15,7 @@ from baton.metadata.model import (
     CommandEntry,
     ModelEntry,
     SkillEntry,
+    ThoughtLevelEntry,
 )
 
 # 两个常用通道名（来源标注与合并规则的路由键）
@@ -64,6 +65,13 @@ def command(name: str, *, description: str = "") -> CommandEntry:
     return CommandEntry(name=name, description=description)
 
 
+def thought_level(
+    value: str, *, name: str | None = None, default: bool = False
+) -> ThoughtLevelEntry:
+    """构造一条推理力度档位记录。"""
+    return ThoughtLevelEntry(value=value, name=name if name is not None else value, default=default)
+
+
 def channel(
     name: str,
     *,
@@ -71,6 +79,7 @@ def channel(
     agents: Sequence[AgentEntry] = (),
     skills: Sequence[SkillEntry] = (),
     commands: Sequence[CommandEntry] = (),
+    thought_levels: Sequence[ThoughtLevelEntry] = (),
     agent_name: str | None = None,
     agent_version: str | None = None,
     warnings: Sequence[str] = (),
@@ -82,6 +91,7 @@ def channel(
         agents=list(agents),
         skills=list(skills),
         commands=list(commands),
+        thought_levels=list(thought_levels),
         agent_name=agent_name,
         agent_version=agent_version,
         warnings=list(warnings),

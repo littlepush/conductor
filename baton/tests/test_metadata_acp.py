@@ -204,7 +204,7 @@ async def test_timeout_raises_collect_error() -> None:
 
 def test_parse_config_options_tolerates_malformed() -> None:
     """畸形 configOptions：非 dict 条目、缺 options、缺 value、未知类别一律忽略。"""
-    models, agents = _parse_config_options(
+    models, agents, thought_levels = _parse_config_options(
         [
             "not-a-dict",
             {"category": "model"},  # 无 options
@@ -216,10 +216,54 @@ def test_parse_config_options_tolerates_malformed() -> None:
             {"category": "unknown", "options": [{"value": "x"}]},
         ]
     )
+    assert thought_levels == []  # thought_level 类别缺 options 时同样忽略
     assert [(m.id, m.provider_id, m.model_id, m.name, m.default) for m in models] == [
         ("p/m", "p", "m", "M", False)
     ]
     assert [(a.id, a.kind, a.default) for a in agents] == [("plan", AGENT_KIND_PRIMARY, True)]
+
+
+def test_parse_thought_level_options_with_default_mark() -> None:
+    """thought_level 选项 → 档位条目；currentValue 标默认档；settings 细节不进条目。"""
+    models, agents, thought_levels = _parse_config_options(
+        [
+            {
+                "id": "effort",
+                "category": "thought_level",
+                "currentValue": "medium",
+                "options": [
+                    {"value": "low", "name": "Low"},
+                    {"value": "medium", "name": "Medium"},
+                    {"value": "high", "name": "High", "settings": {"reasoningEffort": "high"}},
+                ],
+            },
+            {"category": "mode", "currentValue": "plan", "options": [{"value": "plan"}]},
+        ]
+    )
+    assert [(t.value, t.name, t.default) for t in thought_levels] == [
+        ("low", "Low", False),
+        ("medium", "Medium", True),
+        ("high", "High", False),
+    ]
+    assert all(t.source == "" for t in thought_levels)  # source 由 ChannelResult 统一盖章
+    # 不影响既有解析：models / agents 照常产出
+    assert [m.id for m in models] == []
+    assert [a.id for a in agents] == ["plan"]
+
+
+@pytest.mark.asyncio
+async def test_full_chain_collects_thought_levels() -> None:
+    """全链路：configOptions 带 thought_level 选项 → ChannelResult.thought_levels，source 盖章。"""
+    collector = make_collector("metadata_thought_level.jsonl")
+    result = await collector.collect(str(TESTS_DIR))
+    assert [(t.value, t.name, t.default) for t in result.thought_levels] == [
+        ("low", "Low", False),
+        ("medium", "Medium", True),
+        ("high", "High", False),
+    ]
+    assert all(t.source == "acp" for t in result.thought_levels)
+    assert [(m.id, m.default) for m in result.models] == [("acme/one", True), ("acme/two", False)]
+    await assert_process_reaped(collector)
 
 
 def test_parse_commands_merges_multiple_updates_and_tolerates_malformed() -> None:

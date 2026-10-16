@@ -1,0 +1,6 @@
+{"op":"caps","resume":true,"loadSession":false}
+{"op":"config_options","options":[{"id":"effort","category":"thought_level","currentValue":"default","options":[{"value":"low","name":"Low"},{"value":"high","name":"High"},{"value":"default","name":"Default"}]}]}
+{"op":"reject","method":"session/set_config_option","code":-32602,"message":"effort not found: low"}
+{"op":"mode_marker","filename":"mode_marker.txt"}
+{"op":"notify","update":{"sessionUpdate":"agent_message_chunk","messageId":"m1","content":{"type":"text","text":"done"}}}
+{"op":"stop","stopReason":"end_turn"}

@@ -22,7 +22,7 @@ import sys
 import time
 from collections.abc import AsyncIterator, Callable
 from pathlib import Path
-from typing import IO, TextIO
+from typing import IO, Any, TextIO
 
 import httpx
 
@@ -108,11 +108,15 @@ async def probe_main(
     prompt: str,
     fresh: bool,
     out: TextIO | None = None,
+    agent_cli: str | None = None,
+    thought_level: str | None = None,
 ) -> int:
     """probe 命令主体：不连 server 跑一个 turn，事件流全部打到 console。
 
     返回进程退出码：0 正常 / 2 启动自检失败 / 4 turn 以 error 收尾。
     out 为输出流（测试注入用，默认 stdout）。
+    agent_cli / thought_level 与 run 的 --agent / --thought-level 同义同错
+    （§6.3：--agent 失败走启动自检退出码 2；--thought-level 失败降级继续）。
     """
     configure_logging()
     try:
@@ -129,7 +133,9 @@ async def probe_main(
     provider = build_provider(entry)
     try:
         await provider.start()
-        session = await provider.open_session(workdir, Binding(cached_id))
+        session = await provider.open_session(
+            workdir, Binding(cached_id), agent=agent_cli, thought_level=thought_level
+        )
     except StartupCheckError as exc:
         print(f"启动自检失败：{exc}", file=out or sys.stdout, flush=True)
         return exc.exit_code
@@ -148,6 +154,13 @@ async def probe_main(
     renderer.line(
         _binding_line(session_id, provider_name, session.resumed, session.agent_session_id)
     )
+    # thought_level 降级行：binding 行之后、[turn] 开始 之前（设计 §6.3；
+    # 事件构造与 run 共用同一函数，消息内容一致）
+    tl_event = thought_level_error_event(
+        session, session_id, provider_name, session.baton_instance, session.agent_session_id
+    )
+    if tl_event is not None:
+        renderer.render(tl_event)
 
     turn = TurnContext(session_id=session_id, provider=provider_name)
     blocks = [{"type": "text", "text": prompt}]
@@ -185,6 +198,33 @@ def _binding_line(session_id: str, provider: str, resumed: str, agent_session_id
     return (
         f"[会话] {session_id}：debug 缓存命中 → {action_label}"
         f"（agent session: {agent_session_id}，与上轮相同）"
+    )
+
+
+def thought_level_error_event(
+    session: Any,
+    session_id: str,
+    provider: str,
+    baton_instance: str,
+    agent_session_id: str,
+) -> BatonEvent | None:
+    """构造 thought_level 降级 error 事件（run / probe 共用，设计 §6.3）。
+
+    session.thought_level_apply_error 非空 → 返回
+    error 事件（code=thought_level_apply_failed，recoverable=true，
+    message = 降级原因，含可用值域）；为空（未传参或已生效）→ None。
+    两个入口共用本函数，保证 run 事件流与 probe console 的消息内容一致。
+    """
+    reason = getattr(session, "thought_level_apply_error", None)
+    if not reason:
+        return None
+    return make_event(
+        EVENT_ERROR,
+        {"code": "thought_level_apply_failed", "message": reason, "recoverable": True},
+        ctx_session_id=session_id,
+        provider=provider,
+        baton_instance=baton_instance,
+        agent_session_id=agent_session_id,
     )
 
 
@@ -292,6 +332,8 @@ def probe_entry(args: argparse.Namespace) -> int:
             workdir=args.workdir,
             prompt=args.prompt,
             fresh=bool(args.fresh),
+            agent_cli=getattr(args, "agent", None),
+            thought_level=getattr(args, "thought_level", None),
         )
     )
 
@@ -302,6 +344,7 @@ async def run_main(
     workdir: str,
     server_url_cli: str | None,
     agent_cli: str | None = None,
+    thought_level_cli: str | None = None,
 ) -> int:
     """run 命令主体：server 按 turn spawn 的正式入口（设计文档 §4.1 全生命周期）。
 
@@ -408,7 +451,9 @@ async def run_main(
                     baton_instance=baton_instance,
                 )
                 agent_session_id = None
-        session = await provider.open_session(workdir, Binding(agent_session_id), agent=agent_cli)
+        session = await provider.open_session(
+            workdir, Binding(agent_session_id), agent=agent_cli, thought_level=thought_level_cli
+        )
         holder["session"] = session
         if entry.mode != "exec" and session.resumed == "new":
             # 查无 binding → new → 写回；写回失败不阻断 turn（§2.3）
@@ -430,6 +475,17 @@ async def run_main(
             capabilities = session.capability_summary()
         else:
             capabilities = session.agent_info.capability_summary()
+        # thought_level 降级 error 先于 session_started 上行（设计 §6.1 硬指标：
+        # session_started 时本 turn 全部 turn 级配置已生效或已降级上报）
+        tl_event = thought_level_error_event(
+            session,
+            session_id,
+            provider_name,
+            baton_instance,
+            session.agent_session_id,
+        )
+        if tl_event is not None:
+            yield tl_event
         yield make_event(
             EVENT_SESSION_STARTED,
             {
@@ -531,6 +587,7 @@ def run_entry(args: argparse.Namespace) -> int:
             workdir=args.workdir,
             server_url_cli=args.server_url,
             agent_cli=getattr(args, "agent", None),
+            thought_level_cli=getattr(args, "thought_level", None),
         )
     )
 

@@ -9,7 +9,9 @@ metadata 没有 turn / binding / 归一化语义，直接组装协议层三件�
       到达——读循环回调天然支持乱序，通知独立收集、不等待、不丢弃）
     → 解析 configOptions：category=model 的 select 选项 → models
       （currentValue 为默认）；category=mode 的 select 选项 → primary agents
-      （currentValue 为默认 mode 标记）。skills 无 ACP 来源，恒为空列表。
+      （currentValue 为默认 mode 标记）；category=thought_level 的 select
+      选项 → 推理力度档位（currentValue 标默认档，设计 D6）。
+      skills 无 ACP 来源，恒为空列表。
     → session/close（尽力而为）→ 关进程（跑完即回收，不留孤儿）
 
 任何一步失败（spawn 失败 / 超时 / 错误应答）抛 MetadataCollectError，
@@ -32,6 +34,7 @@ from baton.metadata.model import (
     ChannelResult,
     CommandEntry,
     ModelEntry,
+    ThoughtLevelEntry,
     normalize_text,
 )
 from baton.providers.acp.handshake import extract_agent_info, request_initialize
@@ -112,12 +115,13 @@ class AcpMetadataCollector:
         finally:
             await _close(rpc, session_id)
 
-        models, agents = _parse_config_options(result.get("configOptions"))
+        models, agents, thought_levels = _parse_config_options(result.get("configOptions"))
         return ChannelResult(
             channel=self.channel,
             models=models,
             agents=agents,
             commands=_parse_commands(command_updates),
+            thought_levels=thought_levels,
             agent_name=agent_info.agent_name,
             agent_version=agent_info.agent_version,
         )
@@ -134,22 +138,27 @@ async def _close(rpc: RpcConnection, session_id: str | None) -> None:
     await rpc.close()
 
 
-def _parse_config_options(config_options: object) -> tuple[list[ModelEntry], list[AgentEntry]]:
+def _parse_config_options(
+    config_options: object,
+) -> tuple[list[ModelEntry], list[AgentEntry], list[ThoughtLevelEntry]]:
     """解析 session/new 应答的 configOptions（§3.2.1）。
 
     category=model 的 select 选项 → models（currentValue 为默认模型）；
-    category=mode 的 select 选项 → primary agents（currentValue 为默认 mode）。
+    category=mode 的 select 选项 → primary agents（currentValue 为默认 mode）；
+    category=thought_level 的 select 选项 → 推理力度档位（currentValue 标默认档，
+    反映采集会话缺省模型的档位选择器，设计 D6）。
     其余类别与畸形条目一律忽略，不让脏数据炸采集。
     """
     models: list[ModelEntry] = []
     agents: list[AgentEntry] = []
+    thought_levels: list[ThoughtLevelEntry] = []
     if not isinstance(config_options, list):
-        return models, agents
+        return models, agents, thought_levels
     for group in config_options:
         if not isinstance(group, dict):
             continue
         category = group.get("category")
-        if category not in ("model", "mode"):
+        if category not in ("model", "mode", "thought_level"):
             continue
         options = group.get("options")
         if not isinstance(options, list):
@@ -177,6 +186,10 @@ def _parse_config_options(config_options: object) -> tuple[list[ModelEntry], lis
                         default=is_default,
                     )
                 )
+            elif category == "thought_level":
+                thought_levels.append(
+                    ThoughtLevelEntry(value=value, name=name or value, default=is_default)
+                )
             else:
                 raw_description = item.get("description")
                 agents.append(
@@ -191,7 +204,7 @@ def _parse_config_options(config_options: object) -> tuple[list[ModelEntry], lis
                         default=True if is_default else None,
                     )
                 )
-    return models, agents
+    return models, agents, thought_levels
 
 
 def _parse_commands(command_updates: list[dict]) -> list[CommandEntry]:

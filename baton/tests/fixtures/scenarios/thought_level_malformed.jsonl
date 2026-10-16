@@ -1,0 +1,5 @@
+{"op":"caps","resume":true,"loadSession":false}
+{"op":"config_options","options":[{"category":"thought_level"}]}
+{"op":"mode_marker","filename":"mode_marker.txt"}
+{"op":"notify","update":{"sessionUpdate":"agent_message_chunk","messageId":"m1","content":{"type":"text","text":"done"}}}
+{"op":"stop","stopReason":"end_turn"}

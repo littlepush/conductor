@@ -10,10 +10,11 @@ from baton.metadata.merge import merge_results
 from baton.metadata.model import (
     AGENT_KIND_SUBAGENT,
     ChannelResult,
+    ModelEntry,
     Scope,
     make_failure,
 )
-from metadata_helpers import ACP, SERVER, agent, channel, command, model, skill
+from metadata_helpers import ACP, SERVER, agent, channel, command, model, skill, thought_level
 
 
 def acp_baseline() -> ChannelResult:
@@ -135,6 +136,88 @@ def test_skills_from_supplement_only() -> None:
     merged = merge_results("opencode", acp, [server_supplement()])
     assert [entry.id for entry in merged.skills] == ["glab-cli", "playwright"]
     assert all(entry.source == SERVER for entry in merged.skills)
+
+
+# ---- thought_levels（设计 D6 / W3）与 variants 字段级补齐（W4）----
+
+
+def test_thought_levels_from_primary_only() -> None:
+    """thought_levels 只采信主通道（ACP 是唯一来源），补充通道不贡献。"""
+    acp = channel(
+        ACP,
+        thought_levels=[thought_level("low"), thought_level("medium", default=True)],
+        agent_name="Acme",
+    )
+    supp = channel(SERVER, thought_levels=[thought_level("rogue")])
+    merged = merge_results("opencode", acp, [supp])
+    assert [(entry.value, entry.default) for entry in merged.thought_levels] == [
+        ("low", False),
+        ("medium", True),
+    ]
+    assert all(entry.source == ACP for entry in merged.thought_levels)
+
+
+def test_thought_levels_sorted_by_value_and_source_stamped() -> None:
+    """thought_levels 按 value 字典序排序（JSON 契约的一部分）。"""
+    acp = channel(
+        ACP,
+        thought_levels=[
+            thought_level("high"),
+            thought_level("default", default=True),
+            thought_level("low"),
+        ],
+        agent_name="Acme",
+    )
+    merged = merge_results("opencode", acp)
+    assert [entry.value for entry in merged.thought_levels] == ["default", "high", "low"]
+    assert merged.thought_levels[0].source == ACP
+
+
+def test_thought_levels_empty_without_primary_data() -> None:
+    """主通道无 thought_level 数据 → 空列表（补充通道的数据不补位）。"""
+    merged = merge_results("opencode", acp_baseline(), [server_supplement()])
+    assert merged.thought_levels == []
+
+
+def _model_with_variants(entry_id: str, variants: list[str]) -> ModelEntry:
+    """构造带 variants 的模型条目（helper 的 model() 不覆盖该字段）。"""
+    base = model(entry_id)
+    return ModelEntry(
+        id=base.id,
+        provider_id=base.provider_id,
+        model_id=base.model_id,
+        name=base.name,
+        variants=variants,
+    )
+
+
+def test_models_variants_filled_from_supplement_when_primary_empty() -> None:
+    """主通道条目 variants 为空 → 用补充通道同 id 条目字段级补齐（设计 D6）。"""
+    acp = channel(ACP, models=[model("acme/kimi")], agent_name="Acme")
+    supp = channel(SERVER, models=[_model_with_variants("acme/kimi", ["low", "high", "max"])])
+    merged = merge_results("opencode", acp, [supp])
+    (kimi,) = merged.models
+    assert kimi.id == "acme/kimi"
+    assert kimi.source == ACP  # 条目仍是主通道的（仅字段补齐）
+    assert kimi.variants == ["low", "high", "max"]
+
+
+def test_models_variants_not_overwritten_when_primary_has_value() -> None:
+    """主通道 variants 有值时不被补充通道覆盖。"""
+    acp = channel(ACP, models=[_model_with_variants("acme/kimi", ["own"])], agent_name="Acme")
+    supp = channel(SERVER, models=[_model_with_variants("acme/kimi", ["low", "high"])])
+    merged = merge_results("opencode", acp, [supp])
+    (kimi,) = merged.models
+    assert kimi.variants == ["own"]
+
+
+def test_models_variants_stay_empty_when_neither_side_has_value() -> None:
+    """两侧都无 variants → 保持为空，不报错。"""
+    acp = channel(ACP, models=[model("acme/solo")], agent_name="Acme")
+    supp = channel(SERVER, models=[model("acme/other")])
+    merged = merge_results("opencode", acp, [supp])
+    solo = next(entry for entry in merged.models if entry.id == "acme/solo")
+    assert solo.variants == []
 
 
 def test_degraded_without_supplement() -> None:

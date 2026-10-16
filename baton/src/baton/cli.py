@@ -5,7 +5,7 @@
 - providers：查看内置 catalog 与本机安装状态（P1 已实现 providers list）；
 - doctor：环境自检（P5 已实现）；
 - metadata：能力探测——输出 provider 支持的 models / agents / skills /
-  commands 四类清单（M4 已实现，支持 --workdir / --json）。
+  commands / thought_levels 五类清单（M4 已实现，支持 --workdir / --json）。
 
 用法示例：
     uv run baton --help
@@ -27,7 +27,10 @@ COMMANDS: list[tuple[str, str]] = [
     ("probe", "调试入口：不连 server，本地直接跑一个 turn"),
     ("providers", "查看内置 catalog 与本机安装状态"),
     ("doctor", "自检：server 可达性 / 安装状态 / 日志目录可写性"),
-    ("metadata", "能力探测：输出 provider 的 models / agents / skills / commands 清单"),
+    (
+        "metadata",
+        "能力探测：输出 provider 的 models / agents / skills / commands / thought_levels 清单",
+    ),
 ]
 
 # 占位处理（按规划逐阶段交付）；五个命令均已实现（run P2 / probe P1 /
@@ -72,6 +75,12 @@ def build_parser() -> argparse.ArgumentParser:
                 help="切换到该 agent（metadata 中 mode 型条目的 id，可选；"
                 "省略 = provider 默认；未知 id 启动自检失败退出码 2）",
             )
+            sub.add_argument(
+                "--thought-level",
+                default=None,
+                help="设置推理力度档位（metadata thought_levels 值域中的值，可选；"
+                "省略 = 不调整；无法生效降级 error 事件，不阻断 turn）",
+            )
             sub.set_defaults(func=run_entry)
         elif name == "probe":
             sub = subparsers.add_parser(name, help=help_text)
@@ -85,6 +94,17 @@ def build_parser() -> argparse.ArgumentParser:
                 "--fresh",
                 action="store_true",
                 help="忽略并清除该 session 的 debug 缓存后全新开始",
+            )
+            # --agent 属补缺（设计 D9：当初决策 11 只给 run 实现，probe 遗漏）
+            sub.add_argument(
+                "--agent",
+                default=None,
+                help="切换到该 agent（与 run 同义同错；未知 id 启动自检失败退出码 2）",
+            )
+            sub.add_argument(
+                "--thought-level",
+                default=None,
+                help="设置推理力度档位（与 run 同义；无法生效时打降级 error 行，不阻断）",
             )
             sub.set_defaults(func=probe_entry)
         elif name == "providers":

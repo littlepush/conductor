@@ -29,7 +29,7 @@ uv run baton --help
 ### run（正式入口）
 
 ```bash
-baton run --provider opencode --session cs_7f3e --workdir /path/to/project [--server-url URL] [--agent ID]
+baton run --provider opencode --session cs_7f3e --workdir /path/to/project [--server-url URL] [--agent ID] [--thought-level VALUE]
 ```
 
 - 由 **server 按 turn spawn** 的内部子进程，用户不直接使用；server 把启动参数、收到的命令、baton 上报的事件与 turn 一一关联。
@@ -40,16 +40,19 @@ baton run --provider opencode --session cs_7f3e --workdir /path/to/project [--se
   - `--server-url`：server 地址，也可经环境变量 `BATON_SERVER_URL` 注入；
   - `--agent`（可选）：切换到该 agent——合法取值 = metadata 的 agents 清单中
     **mode 型（primary）条目的 id**（含 `default` 标记者即 provider 默认）；
-    省略 = 不做任何 mode 切换；未知 id → 启动自检失败（退出码 2）。
+    省略 = 不做任何 mode 切换；未知 id → 启动自检失败（退出码 2）；
+  - `--thought-level`（可选）：设置推理力度档位——合法取值 = metadata 的
+    `thought_levels` 值域；省略 = 不调整；无法生效时上报
+    `thought_level_apply_failed` error 事件（含可用值域）后降级继续，不阻断 turn。
 - prompt 内容经协议交互下发：baton 上报 `session_started` 事件后，server 组织最终 prompt，经 WebSocket 命令下发本 turn 的 prompt（决策 11）。
 
 ### probe（调试入口）
 
 ```bash
-baton probe --provider opencode --session cs_t1 --workdir . --prompt "文本" [--fresh]
+baton probe --provider opencode --session cs_t1 --workdir . --prompt "文本" [--fresh] [--agent ID] [--thought-level VALUE]
 ```
 
-不连 server 的本地调试模式：输出全部打到 console，便于肉眼验证归一化结果。session 连续性靠本地 debug 缓存（`~/.conductor/baton/debug/`），`--fresh` 忽略并清除该 session 的缓存后全新开始。`--prompt` 是「argv 不传内容」规则的唯一调试例外。
+不连 server 的本地调试模式：输出全部打到 console，便于肉眼验证归一化结果。session 连续性靠本地 debug 缓存（`~/.conductor/baton/debug/`），`--fresh` 忽略并清除该 session 的缓存后全新开始。`--prompt` 是「argv 不传内容」规则的唯一调试例外。`--agent` 属补缺（当初评审决策 11 只给 run 实现，probe 遗漏）；`--thought-level` 与 run 同义同错（无法生效时打降级 error 行，不阻断）。
 
 ### providers
 
@@ -75,13 +78,16 @@ baton metadata opencode            # 单 provider 形态（退出码反映该次
 baton metadata opencode --workdir . --json
 ```
 
-只读探测一个 provider 支持的 **models / agents / skills / commands** 四类能力：
+只读探测一个 provider 支持的 **models / agents / skills / commands /
+thought_levels** 五类能力：
 
 - 默认输出人类可读格式（分节布局）；`--json` 输出给 server / 程序消费的稳定契约。
 - `--workdir` 采集该目录下的能力视图（项目级配置叠加）；缺省用中立目录
   （`$BATON_HOME/baton/metadata-sandbox/`），只加载全局配置。
 - 双通道采集：ACP 主通道 + opencode 专属补充通道（serve --stdio 临时实例），
   类别权威 + 并集补齐 + 来源标注；补充通道失败自动降级为 warning。
+- `thought_levels` 只来自 ACP 主通道（采集时缺省模型的推理力度档位选择器，
+  换模型后的档位差异看 `models[].variants`——补充通道按每模型解析该字段）。
 - 输出不含模型供应商密钥、SKILL.md 正文、agent 权限矩阵等大对象。
 - 字段契约、退出码矩阵、超时参数详见 [metadata 协议](docs/metadata.md)。
 
