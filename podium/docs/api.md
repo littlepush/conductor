@@ -276,7 +276,9 @@ curl -X POST localhost:4099/api/sessions -H 'Content-Type: application/json' -d 
     {"type": "text", "text": "读取这个文件并复述第一行"}
   ]}'
 # resource_link 附件块（协议 §3 允许的两类块之一）：
-# podium→baton 原样透传（turns.prompt_json 为证）；当前 opencode v2.0.18 的 ACP
-# 忽略该块类型（agent 报告未收到附件），内容往返依赖 text 指令引导 agent 自行读取，
-# 待 opencode 升级后重验 resource_link 通道（见 baton/docs/acceptance-v1.md 待办）。
+# podium→baton 原样透传（turns.prompt_json 为证）。**当前不支持依赖该块传递附件**：
+# opencode v2.0.18 的 ACP 忽略该块类型（agent 收不到）。
+# 既定方向（用户决策，2026-10-16）：之后由 podium 在转发 prompt 给 baton 时主动
+# 把附件路径拼接进提示词带入，底层 agent 自己根据路径地址读取——
+# 块透传链路保持不变，附件带入选实现时另行交付。
 ```

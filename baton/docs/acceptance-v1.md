@@ -14,7 +14,7 @@
 | 1 | `baton providers list` 展示 catalog 与安装状态；未安装项 `run` 报错退出（码 2） | ✅ | `test_cli.py::test_providers_list`、`test_catalog.py`、`test_exec_mode.py::test_invalid_entry_fields_rejected`（自检退出码 2）；真机 `providers list` 输出见下 |
 | 2 | probe 真实对话一轮（binding 行 + turn_started/finished）；同 --session 第二次恢复且 agent session id 相同；换 --session / --fresh 回到 new | ✅ | P3/P6 真机执行（本文「真机记录」）；断言测试 `test_app_probe.py`（first new → second resume → fresh 重置） |
 | 3 | `baton run` 全链路：new+写回 / 命中恢复 / 换 provider miss→new / 切回接续 | ✅ | `test_run_e2e.py::test_binding_exchange_full_matrix`（mock 四用例全过） |
-| 4 | 附件链路：prompt 拼附件本地地址，agent 按路径读到文件 | ✅（resource_link 真机行为见验收项 7 记录） | 真机 probe（P3/P6 多次）：prompt 拼路径文本 → read_file → agent 复述文件内容；resource_link 块在 run 链路原样透传（协议 §3 约束 + exec `_prompt_text` 取 uri）；**S6 真机补验**：podium→baton 透传正确（turns.prompt_json 原样），opencode v2.0.18 ACP 侧忽略该块类型（详见项 7 记录） |
+| 4 | 附件链路：prompt 拼附件本地地址，agent 按路径读到文件 | ✅（resource_link 真机行为见验收项 7 记录） | 真机 probe（P3/P6 多次）：prompt 拼路径文本 → read_file → agent 复述文件内容；resource_link 块在 run 链路原样透传（协议 §3 约束 + exec `_prompt_text` 取 uri）；**S6 真机补验**：podium→baton 透传正确（turns.prompt_json 原样），opencode v2.0.18 ACP 侧忽略该块类型（详见项 7 记录）；既定方向：附件路径由 podium 拼接提示词带入（见待办） |
 | 5 | §2.7 归一化保证有自动化测试；恶意样本不崩溃 | ✅ | `test_normalizer.py`（golden + 显式断言，含 messageId 合成 / block_index / tool 生命周期 / open_tool_calls / end_turn 切换）、`test_acp_session.py::test_malicious_stream_does_not_crash`、`test_exec_mode.py::test_jsonl_malformed_lines_skipped` |
 | 6 | mock server 联调：attach / prompt / 事件 / 断线重连整体重发 / event_id 去重全覆盖 | ✅ | `test_run_e2e.py`（全链路 + `test_disconnect_reconnect_resend_dedup`：重发发生、落库无重复）、`test_upstream_ws.py` |
 | 7 | 真实 server 联调（web ui → 流式 → 落库） | ✅（web ui 链路按 WBS 降级为 curl + wscat 等价验证） | S6 真机联调（2026-10-16，podium 0.1.0 二进制 `dist/podium` + 真机 opencode v2.0.18）：**发布 → 流式订阅 → 聚合落库 → 历史查询**全链路通过；证据摘录见下「真机记录（S6：podium 联调）」 |
@@ -56,7 +56,7 @@ agent session id 一致即多 turn 复用达标（resume / load 均算，见验�
 ## 待办（不阻塞 v1 验收）
 
 - ~~真实 server 最小 API 联调补验~~（✅ 已随 podium S6 闭环，见验收项 7 与「真机记录（S6：podium 联调）」）。
-- resource_link 块的 opencode 侧支持（v2.0.18 ACP 忽略该块类型——agent 未收到附件；podium/baton 透传正确，待 opencode 升级后重验）。
+- ~~resource_link 块的 opencode 侧支持~~（**已定性：不支持**。用户决策（2026-10-16）：podium 转发 prompt 给 baton 时，由 podium 主动把附件路径拼接进提示词带入，底层 agent 自己根据路径地址读取——不再依赖 resource_link 块的 agent 侧支持；podium/baton 现有的块透传链路保持不变）。
 - exec 首批目标 agent 按需启用（catalog 加 `mode=exec` 条目）。
 
 ## 真机记录（S6：podium 联调，2026-10-16）
@@ -92,4 +92,4 @@ $ curl …/turns/…/messages
 $ sqlite3 turns.prompt_json → resource_link 块原样下发 ✓（透传正确的权威证据）
 ```
 
-**真机发现（如实记录）**：`prompt_json` 证明 podium→baton 的 resource_link 块**原样下发**；但 opencode v2.0.18 的 ACP 实现忽略该块类型——agent 明确报告「未收到 resource_link 附件块」（MCP resources 列表为空），文件内容是 agent 按 text 指令自行 read 的（内容往返成功，但非经 resource_link 通道）。属 **opencode 侧限制**（非 podium/baton 缺陷），已列入待办待 opencode 升级重验。链路本体（发布 → 流式 → 聚合落库 → 历史查询）全部通过。
+**真机发现（如实记录）**：`prompt_json` 证明 podium→baton 的 resource_link 块**原样下发**；但 opencode v2.0.18 的 ACP 实现忽略该块类型——agent 明确报告「未收到 resource_link 附件块」（MCP resources 列表为空），文件内容是 agent 按 text 指令自行 read 的（内容往返成功，但非经 resource_link 通道）。**用户决策（2026-10-16）：不支持依赖该块传递附件；既定方向为 podium 在转发 prompt 给 baton 时主动把附件路径拼接进提示词带入，底层 agent 自己根据路径地址读取**（podium/baton 现有块透传链路保持不变）。链路本体（发布 → 流式 → 聚合落库 → 历史查询）全部通过。
