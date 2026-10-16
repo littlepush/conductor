@@ -287,11 +287,18 @@ class AcpSession:
         options = group.get("options") if isinstance(group, dict) else None
         config_id = str(group.get("id", "")) if isinstance(group, dict) else ""
         if not isinstance(options, list) or not options or not config_id:
-            # 情形①：模型无 variants 时该选项整体消失（实测 F4），档位维持 agent 自身值
-            self.thought_level_apply_error = (
-                "thought_level_apply_failed: provider 未声明 thought_level 选项，"
-                f"无法设置档位：{thought_level}"
-            )
+            if group is None:
+                # 情形①：模型无 variants 时该选项整体消失（实测 F4），档位维持 agent 自身值
+                self.thought_level_apply_error = (
+                    "thought_level_apply_failed: provider 未声明 thought_level 选项，"
+                    f"无法设置档位：{thought_level}"
+                )
+            else:
+                # 畸形形态归并降级：选项声明了 category 但缺 id / options，同样不阻断
+                self.thought_level_apply_error = (
+                    "thought_level_apply_failed: thought_level 选项结构异常"
+                    f"（缺 id 或 options），无法设置档位：{thought_level}"
+                )
             return
 
         values = [
@@ -299,10 +306,12 @@ class AcpSession:
             for item in options
             if isinstance(item, dict) and item.get("value") is not None
         ]
+        values_text = ", ".join(values)
         if thought_level not in values:
             # 情形②：值域随模型变化（实测 F4/F5），提前拦截避免依赖 agent 报错语义
             self.thought_level_apply_error = (
-                f"thought_level_apply_failed: 档位 {thought_level} 不在可用值域中（可用：{values}）"
+                f"thought_level_apply_failed: 档位 {thought_level} 不在可用值域中"
+                f"（可用：{values_text}）"
             )
             return
 
@@ -314,7 +323,7 @@ class AcpSession:
         except RpcError as exc:
             # 情形③：agent 拒绝（实测 F3，如 -32602）；降级继续
             self.thought_level_apply_error = (
-                f"thought_level_apply_failed: agent 拒绝设置（{exc}）；可用值域：{values}"
+                f"thought_level_apply_failed: agent 拒绝设置（{exc}）；可用值域：{values_text}"
             )
 
     # ---- 属性 ----

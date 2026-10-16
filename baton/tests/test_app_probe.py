@@ -116,7 +116,13 @@ class FakeProvider:
     async def start(self) -> None:
         return None
 
-    async def open_session(self, workdir: str, binding: Binding | None) -> FakeSession:
+    async def open_session(
+        self,
+        workdir: str,
+        binding: Binding | None,
+        agent: str | None = None,
+        thought_level: str | None = None,
+    ) -> FakeSession:
         self.seen_binding = binding
         if binding is None or binding.agent_session_id is None:
             self._session.resumed = "new"
@@ -206,7 +212,13 @@ def test_probe_agent_unreachable_exit_code(monkeypatch, tmp_path: Path) -> None:
     import asyncio
 
     class UnreachableProvider(FakeProvider):
-        async def open_session(self, workdir: str, binding: Binding | None) -> FakeSession:
+        async def open_session(
+            self,
+            workdir: str,
+            binding: Binding | None,
+            agent: str | None = None,
+            thought_level: str | None = None,
+        ) -> FakeSession:
             raise ConnectionError("agent 子进程退出（exit=1）")
 
     monkeypatch.setenv("BATON_HOME", str(tmp_path))
