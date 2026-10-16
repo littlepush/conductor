@@ -1,0 +1,138 @@
+"""baton 命令行入口：run / probe / providers / doctor / metadata 五个命令（设计文档 §3.4）。
+
+- run：正式入口，由 server 按 turn spawn 的内部子进程（P2 已实现）；
+- probe：不连 server 的本地调试模式（P1 已实现，见 baton.app.probe_main）；
+- providers：查看内置 catalog 与本机安装状态（P1 已实现 providers list）；
+- doctor：环境自检（P5 已实现）；
+- metadata：能力探测——输出 provider 支持的 models / agents / skills /
+  commands 四类清单（M4 已实现，支持 --workdir / --json）。
+
+用法示例：
+    uv run baton --help
+    uv run baton probe --provider opencode --session cs_t1 --workdir . --prompt "你好" --fresh
+    uv run baton providers list
+    uv run baton metadata opencode --workdir . --json
+"""
+
+from __future__ import annotations
+
+import argparse
+
+from baton import __version__
+from baton.app import doctor_entry, metadata_entry, probe_entry, providers_list_entry, run_entry
+
+# 五个命令的一句话说明
+COMMANDS: list[tuple[str, str]] = [
+    ("run", "正式入口：由 server 按 turn spawn 的内部子进程"),
+    ("probe", "调试入口：不连 server，本地直接跑一个 turn"),
+    ("providers", "查看内置 catalog 与本机安装状态"),
+    ("doctor", "自检：server 可达性 / 安装状态 / 日志目录可写性"),
+    ("metadata", "能力探测：输出 provider 的 models / agents / skills / commands 清单"),
+]
+
+# 占位处理（按规划逐阶段交付）；五个命令均已实现（run P2 / probe P1 /
+# providers P1 / doctor P5 / metadata M4），无占位命令
+_NOT_IMPLEMENTED: set[str] = set()
+
+
+def _cmd_not_implemented(args: argparse.Namespace) -> int:
+    """未实现命令的占位处理：明确告知调用方。"""
+    print(f"baton {args.command} 尚未实现，将在后续阶段交付。")
+    return 1
+
+
+def build_parser() -> argparse.ArgumentParser:
+    """构建命令行解析器，供命令行入口与测试复用。"""
+    parser = argparse.ArgumentParser(
+        prog="baton",
+        description="agent wrapper：对接各种 agent，把输出归一化后上报给本地 server。",
+    )
+    parser.add_argument(
+        "--version",
+        action="version",
+        version=f"baton {__version__}",
+    )
+    subparsers = parser.add_subparsers(dest="command", required=True)
+
+    for name, help_text in COMMANDS:
+        if name == "run":
+            sub = subparsers.add_parser(name, help=help_text)
+            # 启动参数契约（决策 18 / §2.2）：argv 只传 id 类短字段，prompt 走 WS 命令下发
+            sub.add_argument("--provider", required=True, help="内置 catalog 条目名")
+            sub.add_argument("--session", required=True, help="chat session id")
+            sub.add_argument("--workdir", required=True, help="agent 会话的工作目录（必传）")
+            sub.add_argument(
+                "--server-url",
+                default=None,
+                help="server 地址（也可经 BATON_SERVER_URL 注入）",
+            )
+            sub.set_defaults(func=run_entry)
+        elif name == "probe":
+            sub = subparsers.add_parser(name, help=help_text)
+            sub.add_argument("--provider", required=True, help="内置 catalog 条目名")
+            # --session 必传，与 run 同名同义（对齐正式契约，多 turn 复用的验证入口）
+            sub.add_argument("--session", required=True, help="chat session id")
+            sub.add_argument("--workdir", required=True, help="agent 会话的工作目录（必传）")
+            # --prompt 是「argv 不传内容」规则的唯一调试例外（决策 22）
+            sub.add_argument("--prompt", required=True, help="本 turn 的 prompt 文本")
+            sub.add_argument(
+                "--fresh",
+                action="store_true",
+                help="忽略并清除该 session 的 debug 缓存后全新开始",
+            )
+            sub.set_defaults(func=probe_entry)
+        elif name == "providers":
+            sub = subparsers.add_parser(name, help=help_text)
+            sub.add_argument(
+                "action",
+                nargs="?",
+                default="list",
+                choices=["list"],
+                help="目前只支持 list",
+            )
+            sub.set_defaults(func=_cmd_providers_list)
+        elif name == "metadata":
+            sub = subparsers.add_parser(name, help=help_text)
+            # 位置参数缺省 = 全量形态（遍历全部 catalog 条目，退出码恒 0）
+            sub.add_argument(
+                "provider",
+                nargs="?",
+                default=None,
+                help="只采集该 provider（缺省遍历全部 catalog 条目）",
+            )
+            sub.add_argument(
+                "--workdir",
+                default=None,
+                help="采集该目录下的能力视图（缺省为中立目录，仅全局能力）",
+            )
+            sub.add_argument(
+                "--json",
+                action="store_true",
+                help="机器可读的结构化输出（默认为人类可读格式）",
+            )
+            sub.set_defaults(func=metadata_entry)
+        else:  # doctor
+            sub = subparsers.add_parser(name, help=help_text)
+            sub.add_argument(
+                "--server-url",
+                default=None,
+                help="server 地址（也可经 BATON_SERVER_URL 注入；未配置则跳过该检查）",
+            )
+            sub.set_defaults(func=doctor_entry)
+    return parser
+
+
+def _cmd_providers_list(args: argparse.Namespace) -> int:
+    """providers list：内置 catalog 与本机安装状态。"""
+    return providers_list_entry()
+
+
+def main(argv: list[str] | None = None) -> int:
+    """命令行入口，返回进程退出码。"""
+    parser = build_parser()
+    args = parser.parse_args(argv)
+    return args.func(args)
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

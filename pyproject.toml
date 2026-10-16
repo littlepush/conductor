@@ -18,7 +18,18 @@ dev = [
     "pytest>=8.0",
     "ruff>=0.6",
     "pyinstaller>=6.10",
+    # workspace 成员放进开发环境，本地验证（pytest / baton 命令）只需要根目录 uv sync
+    "baton",
+    "pytest-asyncio>=1.4.0",
+    "aiohttp>=3.14.5",
 ]
+
+# ---- uv workspace：根定义成员，baton/ server/ 各自 pyproject ----
+[tool.uv.workspace]
+members = ["baton"]
+
+[tool.uv.sources]
+baton = { workspace = true }
 
 # ---- 构建后端 ----
 [build-system]
@@ -31,7 +42,7 @@ packages = ["src/conductor"]
 # ---- Ruff：格式化 + 静态检查 ----
 [tool.ruff]
 line-length = 100
-src = ["src", "tests"]
+src = ["src", "tests", "baton/src", "baton/tests"]
 
 [tool.ruff.lint]
 select = [
@@ -49,5 +60,5 @@ ignore = [
 
 # ---- Pytest ----
 [tool.pytest.ini_options]
-testpaths = ["tests"]
+testpaths = ["tests", "baton/tests"]
 addopts = "-ra"

@@ -6,6 +6,19 @@
 
 **Conductor**（指挥家）—— 就像乐团指挥一样，它不亲自演奏每种乐器，而是协调所有 Agent，让它们按编排好的流程协同工作。
 
+## 整体架构
+
+Conductor 生态由四部分组成：
+
+| 组成 | 说明 | 代码位置 |
+| --- | --- | --- |
+| 本地 server | SQLite 存储 session 与 message，对外提供 HTTP + WebSocket，按 turn spawn baton | `server/`（后续阶段） |
+| **baton** | agent wrapper：对接各种 agent（优先 ACP 协议），把有差异的输入输出归一化后上报给 server | [`baton/`](baton/README.md) |
+| web ui | 浏览器端界面 | `web/`（后续阶段） |
+| 移动端 app | 手机端界面 | 范围外，另行立项 |
+
+仓库按 **uv workspace** 组织：根 [pyproject.toml](pyproject.toml) 定义 workspace 成员，各成员（`baton/`、将来的 `server/`）拥有各自的 `pyproject.toml`，独立打包。baton 将打包为单一二进制（PyInstaller）。
+
 ## 功能
 
 - **任务编排**：把用户交付的任务拆解成 workflow（工作流），由多个 Agent 按流程执行。
@@ -67,8 +80,14 @@ conductor run "你的任务描述"
 开发前请务必阅读 [AGENTS.md](AGENTS.md)，其中包含了项目组织规范、代码规范、验证要求和合规要求。
 
 ```bash
-# 运行测试
+# 安装依赖（uv workspace：根包与全部成员装进同一个虚拟环境）
+uv sync
+
+# 运行全部测试（含 baton）
 uv run pytest
+
+# baton 命令
+uv run baton --help
 ```
 
 ## License

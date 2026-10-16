@@ -1,0 +1,86 @@
+"""metadata 采集通道的统一入口：协议 + 按声明路由（设计文档 §4.1 / §4.2）。
+
+一个通道一个实现（收集器）：只负责「spawn 目标 → 拿到原始数据 → 解析成
+统一的中间结构 ChannelResult」，不理解合并规则。catalog 条目将按
+metadata_collectors 字段声明通道名（有序，第一个是主通道，其成败决定
+退出码；其余是补充通道，失败降级为 warning），路由函数按声明顺序构建
+收集器实例（与 registry.build_provider 同构）。
+
+通道实现现状：
+    "acp"              AcpMetadataCollector（M2 已落地，主通道）
+    "opencode-server"  OpencodeServerCollector（M3 已落地，补充通道）
+
+说明：ProviderEntry 的 metadata_collectors 字段按 WBS 归属 M4 添加；
+路由函数用 getattr 读取声明，字段就位前对真实 catalog 条目一律视为
+「未声明」（报错），测试用带属性的桩对象验证路由行为。
+"""
+
+from __future__ import annotations
+
+from typing import Protocol
+
+from baton.catalog import ProviderEntry, StartupCheckError
+from baton.metadata.model import ChannelResult
+
+
+class MetadataCollectError(Exception):
+    """一个采集通道失败。
+
+    主通道失败 → 该条目 ok=false（退出码语义见设计文档 §4.6）；
+    补充通道失败 → 降级为 warning。code 使用设计文档的 error.code 词表
+    （如 agent_start_failed / deadline_exceeded）。
+    """
+
+    def __init__(self, channel: str, code: str, message: str) -> None:
+        self.channel = channel
+        self.code = code
+        self.message = message
+        super().__init__(f"[{channel}] {code}: {message}")
+
+
+class MetadataCollector(Protocol):
+    """一个采集通道的实现契约。
+
+    channel 是通道名（如 "acp" / "opencode-server"）：既是条目 source
+    标注的来源，也是合并规则的路由键。
+    """
+
+    channel: str
+
+    async def collect(self, cwd: str) -> ChannelResult:
+        """采集一个视角目录下的能力。
+
+        cwd 是采集视角目录（全局模式下为中立目录，项目模式下为 --workdir），
+        同时用于 spawn 与协议 location（§4.4：两者必须一致）。
+        """
+        ...
+
+
+def build_metadata_collectors(entry: ProviderEntry) -> list[MetadataCollector]:
+    """按 catalog 条目声明的通道构建收集器（顺序 = 声明顺序，首个为主通道）。
+
+    - 声明为空（含字段尚未声明）→ StartupCheckError：该 provider 不支持
+      metadata 采集，退出码 2；
+    - 未知 / 未实现通道名 → StartupCheckError：属于开发阶段写错声明的错误。
+    """
+    channels = getattr(entry, "metadata_collectors", ())
+    if not channels:
+        raise StartupCheckError(
+            f"provider {entry.name} 未声明 metadata 采集通道（不支持 metadata）"
+        )
+    return [_build_collector(entry, str(channel)) for channel in channels]
+
+
+def _build_collector(entry: ProviderEntry, channel: str) -> MetadataCollector:
+    """通道名 → 收集器实例（延迟导入，避免与实现模块互相牵连）。"""
+    if channel == "acp":
+        from baton.metadata.acp_collector import AcpMetadataCollector
+
+        return AcpMetadataCollector(entry)
+    if channel == "opencode-server":
+        from baton.metadata.opencode_server import OpencodeServerCollector
+
+        return OpencodeServerCollector(entry)
+    raise StartupCheckError(
+        f"provider {entry.name} 声明了未知或未实现的 metadata 采集通道：{channel}"
+    )

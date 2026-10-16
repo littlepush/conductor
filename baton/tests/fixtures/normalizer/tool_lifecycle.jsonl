@@ -1,0 +1,6 @@
+{"sessionUpdate":"tool_call","toolCallId":"t1","title":"读取 src/api.py","name":"Read","kind":"read","status":"pending","rawInput":{"file_path":"src/api.py"},"locations":[{"path":"/abs/loc.py"}]}
+{"sessionUpdate":"tool_call_update","toolCallId":"t1","status":"in_progress"}
+{"sessionUpdate":"tool_call_update","toolCallId":"t1","status":"completed","rawOutput":{"lines":3}}
+{"sessionUpdate":"tool_call","toolCallId":"t2","title":"Working"}
+{"sessionUpdate":"tool_call_update","toolCallId":"t2","name":"Bash","kind":"execute","rawInput":{"command":"sed -i 's/a/b/' src/b.txt"}}
+{"sessionUpdate":"tool_call_update","toolCallId":"t2","status":"completed"}

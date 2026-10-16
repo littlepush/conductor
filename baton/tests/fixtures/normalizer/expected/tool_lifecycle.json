@@ -1,0 +1,153 @@
+[
+ {
+  "event": "tool_call",
+  "data": {
+   "tool_call_id": "t1",
+   "title": "读取 src/api.py",
+   "name": "Read",
+   "kind": "read",
+   "action": "read_file",
+   "targets": [
+    "/ws/src/api.py",
+    "/abs/loc.py"
+   ],
+   "status": "pending",
+   "background": null,
+   "content": null,
+   "locations": [
+    {
+     "path": "/abs/loc.py"
+    }
+   ],
+   "raw": {
+    "rawInput": {
+     "file_path": "src/api.py"
+    },
+    "rawOutput": null
+   }
+  }
+ },
+ {
+  "event": "tool_call",
+  "data": {
+   "tool_call_id": "t1",
+   "title": "读取 src/api.py",
+   "name": "Read",
+   "kind": "read",
+   "action": "read_file",
+   "targets": [
+    "/ws/src/api.py",
+    "/abs/loc.py"
+   ],
+   "status": "in_progress",
+   "background": null,
+   "content": null,
+   "locations": [
+    {
+     "path": "/abs/loc.py"
+    }
+   ],
+   "raw": {
+    "rawInput": {
+     "file_path": "src/api.py"
+    },
+    "rawOutput": null
+   }
+  }
+ },
+ {
+  "event": "tool_call",
+  "data": {
+   "tool_call_id": "t1",
+   "title": "读取 src/api.py",
+   "name": "Read",
+   "kind": "read",
+   "action": "read_file",
+   "targets": [
+    "/ws/src/api.py",
+    "/abs/loc.py"
+   ],
+   "status": "completed",
+   "background": null,
+   "content": null,
+   "locations": [
+    {
+     "path": "/abs/loc.py"
+    }
+   ],
+   "raw": {
+    "rawInput": {
+     "file_path": "src/api.py"
+    },
+    "rawOutput": {
+     "lines": 3
+    }
+   }
+  }
+ },
+ {
+  "event": "tool_call",
+  "data": {
+   "tool_call_id": "t2",
+   "title": "Working",
+   "name": null,
+   "kind": null,
+   "action": "other",
+   "targets": [],
+   "status": "pending",
+   "background": null,
+   "content": null,
+   "locations": null,
+   "raw": {
+    "rawInput": null,
+    "rawOutput": null
+   }
+  }
+ },
+ {
+  "event": "tool_call",
+  "data": {
+   "tool_call_id": "t2",
+   "title": "Working",
+   "name": "Bash",
+   "kind": "execute",
+   "action": "edit_file",
+   "targets": [
+    "/ws/src/b.txt"
+   ],
+   "status": "pending",
+   "background": null,
+   "content": null,
+   "locations": null,
+   "raw": {
+    "rawInput": {
+     "command": "sed -i 's/a/b/' src/b.txt"
+    },
+    "rawOutput": null
+   }
+  }
+ },
+ {
+  "event": "tool_call",
+  "data": {
+   "tool_call_id": "t2",
+   "title": "Working",
+   "name": "Bash",
+   "kind": "execute",
+   "action": "edit_file",
+   "targets": [
+    "/ws/src/b.txt"
+   ],
+   "status": "completed",
+   "background": null,
+   "content": null,
+   "locations": null,
+   "raw": {
+    "rawInput": {
+     "command": "sed -i 's/a/b/' src/b.txt"
+    },
+    "rawOutput": null
+   }
+  }
+ }
+]

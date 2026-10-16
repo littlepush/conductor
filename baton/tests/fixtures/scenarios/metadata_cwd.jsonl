@@ -1,0 +1,3 @@
+{"op":"caps","agent_name":"CWDAgent"}
+{"op":"cwd_marker","filename":"acp_cwd_marker.txt"}
+{"op":"close_marker","filename":"acp_close_marker.txt"}

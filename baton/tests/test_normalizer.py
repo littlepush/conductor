@@ -1,0 +1,216 @@
+"""normalizer golden file 单测：原始 ACP 报文（JSONL）→ 期望事件（golden JSON）。
+
+fixtures/normalizer/<name>.jsonl     原始 session/update 的 update 对象，一行一个
+fixtures/normalizer/expected/<name>.json  期望的事件序列（event + data，envelope 不参与）
+
+golden 首跑自动生成初版并失败提示人工核对；核对无误后固化，此后任何归一化行为
+变化都必须显式更新 golden 并在提交说明里写明原因。
+"""
+
+import json
+from pathlib import Path
+
+import pytest
+
+from baton.events import EVENT_MESSAGE_CHUNK, EVENT_TOOL_CALL
+from baton.providers.acp.normalizer import Normalizer
+from baton.providers.base import TurnContext
+
+FIXTURES = Path(__file__).parent / "fixtures" / "normalizer"
+WORKDIR = "/ws"
+
+SCENARIOS = ["basic_stream", "tool_lifecycle", "plan_and_junk", "usage_notice"]
+
+
+def run_fixture(name: str) -> list[dict]:
+    """把一个 fixture 的原始报文喂给 normalizer，收集 (event, data) 序列。"""
+    turn = TurnContext(session_id="cs_1", provider="opencode")
+    normalizer = Normalizer(
+        ctx_session_id="cs_1",
+        provider="opencode",
+        baton_instance="baton@test/01",
+        agent_session_id="sess_x",
+        workdir=WORKDIR,
+    )
+    collected: list[dict] = []
+    for line in (FIXTURES / f"{name}.jsonl").read_text(encoding="utf-8").splitlines():
+        if not line.strip() or line.startswith("#"):
+            continue
+        update = json.loads(line)
+        for event in normalizer.handle_update(update, turn):
+            collected.append({"event": event.event, "data": event.data})
+    return collected
+
+
+@pytest.mark.parametrize("name", SCENARIOS)
+def test_golden(name: str) -> None:
+    actual = run_fixture(name)
+    golden_path = FIXTURES / "expected" / f"{name}.json"
+    if not golden_path.exists():
+        golden_path.parent.mkdir(parents=True, exist_ok=True)
+        golden_path.write_text(
+            json.dumps(actual, ensure_ascii=False, indent=1) + "\n", encoding="utf-8"
+        )
+        pytest.fail(f"golden 不存在，已生成初版，请人工核对后重跑：{golden_path}")
+    expected = json.loads(golden_path.read_text(encoding="utf-8"))
+    assert actual == expected, f"归一化输出与 golden 不一致：{name}"
+
+
+# ---- 关键保证的显式断言（不完全依赖 golden 的可读性） ----
+
+
+def test_synthetic_message_id_rules() -> None:
+    """agent 不给 messageId 时合成；role 变化即切换；给出 id 时用 agent 的。"""
+    collected = run_fixture("basic_stream")
+    chunks = [item for item in collected if item["event"] == EVENT_MESSAGE_CHUNK]
+
+    # m1 两块同 message 同 block；synthetic=false（agent 给了 id）
+    assert chunks[0]["data"]["message_id"] == "m1"
+    assert chunks[1]["data"]["message_id"] == "m1"
+    assert chunks[0]["data"]["block_index"] == chunks[1]["data"]["block_index"] == 0
+    assert chunks[0]["data"]["synthetic_message_id"] is False
+
+    # thought：role 变化 → 合成新消息
+    assert chunks[2]["data"]["role"] == "reasoning"
+    assert chunks[2]["data"]["synthetic_message_id"] is True
+    assert chunks[2]["data"]["message_id"] != chunks[0]["data"]["message_id"]
+
+    # m2：agent id 变化 → 切换；同消息内 type 变化开新块（text→image→text）
+    assert chunks[3]["data"]["message_id"] == "m2"
+    assert [c["data"]["block_index"] for c in chunks[3:]] == [0, 1, 2]
+
+    # 未建模变体安静忽略：usage_update / config_option_update 不产生事件
+    assert all(
+        item["event"] in (EVENT_MESSAGE_CHUNK, EVENT_TOOL_CALL, "plan") for item in collected
+    )
+
+
+def test_tool_call_action_fixity() -> None:
+    """action 一旦判定非 other 即固定；other 可升级一次；不降级。"""
+    collected = run_fixture("tool_lifecycle")
+    tools = [item for item in collected if item["event"] == EVENT_TOOL_CALL]
+    t1 = [item for item in tools if item["data"]["tool_call_id"] == "t1"]
+    t2 = [item for item in tools if item["data"]["tool_call_id"] == "t2"]
+
+    # t1：Read + rawInput → read_file，targets 合并了 ACP locations 且去重
+    assert t1[0]["data"]["action"] == "read_file"
+    assert t1[0]["data"]["targets"] == ["/ws/src/api.py", "/abs/loc.py"]
+    # 后续 update：action 不重算、状态推进、raw 累积
+    assert t1[1]["data"]["action"] == "read_file"
+    assert t1[1]["data"]["status"] == "in_progress"
+    assert t1[2]["data"]["status"] == "completed"
+    assert t1[2]["data"]["raw"] == {
+        "rawInput": {"file_path": "src/api.py"},
+        "rawOutput": {"lines": 3},
+    }
+
+    # t2：先空报（无 name/kind/input）→ other 兜底；update 带来全量 → 升级一次
+    assert t2[0]["data"]["action"] == "other"
+    assert t2[1]["data"]["action"] == "edit_file"  # sed -i 嗅探
+    assert t2[1]["data"]["targets"] == ["/ws/src/b.txt"]
+    # 再后续 update 不降级不重算
+    assert t2[2]["data"]["action"] == "edit_file"
+
+
+def test_open_tool_calls_tracking() -> None:
+    """非终态 tool_call 被 open_tool_calls 收录；终态后移出。"""
+    turn = TurnContext(session_id="cs_1", provider="opencode")
+    normalizer = Normalizer("cs_1", "opencode", "baton@test/01", "sess_x", WORKDIR)
+    normalizer.handle_update({"sessionUpdate": "tool_call", "toolCallId": "t1", "title": "A"}, turn)
+    normalizer.handle_update({"sessionUpdate": "tool_call", "toolCallId": "t2", "title": "B"}, turn)
+    assert normalizer.open_tool_calls() == ["t1", "t2"]
+    normalizer.handle_update(
+        {"sessionUpdate": "tool_call_update", "toolCallId": "t1", "status": "completed"}, turn
+    )
+    assert normalizer.open_tool_calls() == ["t2"]
+
+
+def test_end_turn_switches_message() -> None:
+    """turn 结束即切换：下一 chunk 拿到全新合成 id，绝不跨 turn 复用。"""
+    turn = TurnContext(session_id="cs_1", provider="opencode")
+    normalizer = Normalizer("cs_1", "opencode", "baton@test/01", "sess_x", WORKDIR)
+    first = normalizer.handle_update(
+        {"sessionUpdate": "agent_message_chunk", "content": {"type": "text", "text": "a"}}, turn
+    )
+    normalizer.end_turn()
+    second = normalizer.handle_update(
+        {"sessionUpdate": "agent_message_chunk", "content": {"type": "text", "text": "b"}}, turn
+    )
+    id1 = first[0].data["message_id"]
+    id2 = second[0].data["message_id"]
+    assert id1 != id2
+    assert first[0].data["synthetic_message_id"] and second[0].data["synthetic_message_id"]
+
+
+class _PatchWithToolMapping:
+    """假补丁：只实现 resolve_tool_action，验证四层映射的第 1 层接线。"""
+
+    def interpret_meta(self, meta: dict) -> str | None:
+        return None
+
+    def interpret_background(self, update: dict, tool_memory: dict) -> bool | None:
+        return None
+
+    def rewrite_session_update(self, raw: dict) -> dict | list[dict] | None:
+        return None
+
+    def resolve_tool_action(
+        self, name: str, raw_input: object, acp_kind: str | None
+    ) -> tuple[str, list[str]] | None:
+        if name == "CustomTool":
+            return ("fetch", ["/patched/target.py"])
+        return None
+
+
+def test_patch_layer_is_highest_priority() -> None:
+    """补丁显式映射优先于内置映射表（四层优先级第 1 层有实际调用点）。"""
+    turn = TurnContext(session_id="cs_1", provider="opencode")
+    normalizer = Normalizer(
+        "cs_1", "opencode", "baton@test/01", "sess_x", WORKDIR, patch=_PatchWithToolMapping()
+    )
+    # 补丁显式给出映射：即使 ACP kind 是 read 也以补丁为准
+    events = normalizer.handle_update(
+        {
+            "sessionUpdate": "tool_call",
+            "toolCallId": "p1",
+            "title": "自定义",
+            "name": "CustomTool",
+            "kind": "read",
+        },
+        turn,
+    )
+    assert events[0].data["action"] == "fetch"
+    assert events[0].data["targets"] == ["/patched/target.py"]
+
+    # 补丁返回 None：回落内置映射表（Read → read_file）
+    events2 = normalizer.handle_update(
+        {
+            "sessionUpdate": "tool_call",
+            "toolCallId": "p2",
+            "title": "读取",
+            "name": "Read",
+            "kind": "read",
+            "rawInput": {"file_path": "a.py"},
+        },
+        turn,
+    )
+    assert events2[0].data["action"] == "read_file"
+    assert events2[0].data["targets"] == [f"{WORKDIR}/a.py"]
+
+
+def test_pending_p2_updates_are_now_implemented() -> None:
+    """P2 衔接：usage_update / notice 已实现映射，且不在未建模忽略清单。"""
+    from baton.events import EVENT_NOTICE, EVENT_USAGE
+    from baton.providers.acp.normalizer import _IGNORED_UPDATES
+
+    assert "usage_update" not in _IGNORED_UPDATES
+    assert "notice" not in _IGNORED_UPDATES
+
+    turn = TurnContext(session_id="cs_1", provider="opencode")
+    normalizer = Normalizer("cs_1", "opencode", "baton@test/01", "sess_x", WORKDIR)
+    usage = normalizer.handle_update({"sessionUpdate": "usage_update", "used": 1, "size": 2}, turn)
+    assert usage[0].event == EVENT_USAGE
+    notice = normalizer.handle_update(
+        {"sessionUpdate": "notice", "severity": "info", "title": "t", "description": "d"}, turn
+    )
+    assert notice[0].event == EVENT_NOTICE

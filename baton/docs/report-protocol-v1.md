@@ -1,0 +1,253 @@
+# baton 上报协议 v1（已冻结）
+
+| 项目 | 内容 |
+| --- | --- |
+| 协议版本 | 1（`protocol` 字段恒为 1） |
+| 状态 | **已冻结**（P6 定稿；baton 侧实现与本文件一一对应，server 侧按本文件实现） |
+| 权威性 | 本文件是 baton ↔ server 交互的唯一权威规范；与设计文档冲突时以本文件 + 代码为准 |
+| 最后更新 | 2026-10-15（P6） |
+
+> 版本规则：v1 阶段完全不考虑兼容性，字段随需增删；将来大规模发布时由用户明确
+> 通知再启用版本升级（`protocol` 字段届时递增）。
+
+---
+
+## 1. 通道与进程模型
+
+- **每 turn 一个 baton 进程、一条 WebSocket 连接**：进程生命周期 = 连接生命周期；
+  turn id 不下发 baton——server 以进程 / 连接关联 turn。
+- baton 是 server 的内部子进程，无鉴权（决策 12）。
+- 两类通道：
+  - **WebSocket**（`ws(s)://{server}/ws/baton`，路径自 P6 冻结为正式契约）：
+    attach 握手、命令下行、事件上行，单通道全双工、天然保序；
+  - **HTTP**（server 既有 API）：binding 查询 / 写回（低频、请求响应）。
+- 单帧上限默认 16 MiB（两端可配），超限按协议错误处理。
+
+## 2. WS 帧
+
+一条 WS 消息 = 一帧 JSON，`frame` 字段区分三类：
+
+| frame | 方向 | 用途 |
+| --- | --- | --- |
+| `attach` | baton → server | 连接握手：声明归属的 chat session 与 provider |
+| `command` | server → baton | 命令（attach_ack / prompt / cancel_turn） |
+| `event` | baton → server | 归一化事件上行 |
+
+### 2.1 attach（baton → server）
+
+```json
+{
+  "frame": "attach",
+  "protocol": 1,
+  "baton_instance": "baton@host/3f9a2c",
+  "baton_version": "1.0.0",
+  "session_id": "cs_7f3e",
+  "provider": "opencode"
+}
+```
+
+| 字段 | 说明 |
+| --- | --- |
+| `protocol` | 恒 1；不匹配 → server 关闭连接（close code 1008），baton 以退出码 3 终止 |
+| `baton_instance` | 进程随机标识（`baton@<host>/<6 位 hex>`），**重连时携带同一标识**，server 据此把新连接映射回原 turn |
+| `baton_version` | baton 版本 |
+| `session_id` / `provider` | 来自启动参数 |
+
+应答为 `command: attach_ack`（见 3.1）。session 不存在 / 版本不匹配 → server 直接
+断开（1008），baton 以退出码 3 终止。
+
+### 2.2 event（baton → server）
+
+见 §5 事件模型。`event_id` 全局唯一（ULID），是去重的唯一依据。
+
+## 3. 命令（server → baton）
+
+命令帧统一形态：`{"frame": "command", "cmd": <名称>, "cmd_id": <id|null>, …参数}`。
+
+| cmd | 参数 | 说明 |
+| --- | --- | --- |
+| `attach_ack` | `server_version`、`protocol` | attach 应答；`protocol` 不匹配即拒 |
+| `prompt` | `session_id`、`prompt[]`（ContentBlock 列表）、`cmd_id` | 下发本 turn 的 prompt。**时机契约：server 收到 `session_started` 事件后下发**。每个连接只应收到一条；第二条视为协议违反 → error（`duplicate_prompt`） |
+| `cancel_turn` | `session_id`、`cmd_id` | 取消在途 turn（baton 转发 session/cancel 给 agent） |
+
+约束与失败约定：
+
+- `prompt[]` 只允许 `{"type":"text"}` 与 `{"type":"resource_link"}` 两类块
+  （附件 = server 落盘 + prompt 内本地地址引用，决策 15）；出现其他块类型即
+  server 违约 → error（`bad_params`），baton 继续等待合法 prompt。
+- `prompt.session_id` 与连接不符 → error（`session_mismatch`），继续等待。
+- 未知命令 → error（`unknown_command`）。命令级失败的 error 事件**必须回填
+  `cmd_id`**；`data.recoverable` 标注可否重试（duplicate_prompt 固定 false）。
+- 稳定错误码集合：`unknown_command` / `bad_params` / `session_mismatch` /
+  `duplicate_prompt`。
+- 等价取消手段：server 直接向 baton 进程发 SIGTERM → baton 优雅取消
+  （turn_finished(cancelled)，退出码 0）。
+
+## 4. binding HTTP 契约
+
+键 = `(chat_session_id, provider)`，值 = `agent_session_id`，由 server 持久化。
+
+| 语义 | 形式 | 应答 |
+| --- | --- | --- |
+| 查询 | `GET {server}/sessions/{sid}/providers/{provider}/binding` | 200 `{"agent_session_id": …}` / 404 查无 |
+| 写回 | `PUT` 同路径，body `{"agent_session_id": …}` | 204 |
+
+baton 侧行为（§2.3）：
+
+- 启动序列在 attach 成功后查询：命中 → 按能力 resume（首选）/ load（吞 replay）；
+  查无 → new；
+- **new 成功后写回**；写回失败按短退避重试（默认 3 次），仍失败则继续本 turn 并
+  上报 error（`binding_write_failed`，`recoverable=true`）——server 可从
+  `session_started` 事件的 `agent_session_id` 自行补记（双通道互为冗余）；
+- 查询失败（网络类错误重试后仍失败）按 miss 继续并上报
+  `binding_query_failed`（`recoverable=true`）；
+- **exec 模式**：查询照走但恒按 miss 处理，不执行写回（无 provider 会话 id）。
+
+## 5. 事件模型（envelope + 类型）
+
+### 5.1 envelope
+
+```json
+{
+  "frame": "event",
+  "protocol": 1,
+  "event": "message_chunk",
+  "event_id": "01JDY8Z9W3AX5RF2VK6ZC8QTNB",
+  "ts": "2026-10-15T08:30:12.345Z",
+  "baton_instance": "baton@host/3f9a2c",
+  "session_id": "cs_7f3e",
+  "agent_session_id": "sess_abc",
+  "provider": "opencode",
+  "subagent": null,
+  "cmd_id": null,
+  "data": {}
+}
+```
+
+| 字段 | 说明 |
+| --- | --- |
+| `event_id` | 标准 ULID（26 字符 Crockford Base32），进程内单调递增；**去重唯一依据** |
+| `ts` | ISO 8601 UTC，毫秒精度 |
+| `baton_instance` | 同 attach；重连复用；排障与归属用 |
+| `session_id` | chat session id（启动参数），恒有值；**无 turn_id** |
+| `agent_session_id` | provider 侧 sessionId；exec 模式恒为空串 |
+| `subagent` | 可选；子 agent 标识（补丁从私有 _meta 翻译），缺省 null = 主 agent |
+| `cmd_id` | 事件由某命令引发时回填（命令级失败必填） |
+| `data` | 各事件类型的具体内容 |
+
+### 5.2 事件类型（全量清单）
+
+| event | data 要点 | 阶段 |
+| --- | --- | --- |
+| `session_started` | `agent_session_id`、`fidelity`（full/partial/degraded）、`capabilities`、`resumed`（new/resume/load） | P1 |
+| `turn_started` | `prompt_summary`（首段文本截断）、`block_count` | P1 |
+| `message_chunk` | `message_id`、`role`（user/assistant/reasoning）、`block_index`、`content`（MCP ContentBlock 原样透传）、`synthetic_message_id` | P1 |
+| `message` | `message_id`、`role`、`content[]`、`synthetic_message_id`（message 模式聚合后上报；自带闭合语义） | P2 |
+| `message_end` | `message_id`（显式闭合）。**当前无产生点**：实现中流以同 message_id 的 chunk 连续上行自然闭合（§5.5）；保留类型定义供后续场景启用 | 当前无产生点 |
+| `tool_call` | `tool_call_id`、`title`、`name`、`kind`、`action`、`targets[]`、`status`（五态）、`background`、`content`、`locations[]`、`raw{rawInput,rawOutput}` | P1 |
+| `plan` | `entries[]`（content/priority/status） | P1 |
+| `usage` | `used`、`size`、`cost{amount,currency}` | P2 |
+| `notice` | `severity`、`title`、`description`（需客户端声明 notices 能力，baton 已声明） | P2 |
+| `permission_request` | 暂缓保留（full access 启动下不产生） | 暂缓 |
+| `turn_finished` | `stop_reason`（end_turn/max_tokens/max_turn_requests/refusal/cancelled/error）、`usage`、`duration_ms`、`open_tool_calls[]` | P1 |
+| `session_closed` | 原因。**当前无产生点**：「收尾靠进程退出 + 退出码对账」模型取代显式关闭事件；保留类型定义 | 当前无产生点 |
+| `error` | `code`、`message`、`recoverable`（命令级失败回填 `cmd_id`；另有 `binding_query_failed` / `binding_write_failed` / `buffer_overflow` / `exec_exit_nonzero` / `agent_connection_lost` / `agent_error` / `exec_reported` 等） | P1 |
+
+未建模的 ACP 变体（`config_option_update`、`session_info_update`、`compaction_*`、
+`available_commands_update`、`current_mode_update`）**永久安静忽略**（不报错、
+不产生事件），保证前向兼容。
+
+### 5.3 归一化保证（baton 对 server 的承诺）
+
+1. `message_id` 永远存在：agent 不给时 baton 合成（`synthetic_message_id=true`）；
+   同 turn 内同 (role, subagent) 连续 chunk 共用；role / subagent 变化、新
+   tool_call_id 首现、turn 结束即切换；合成 ID 绝不跨产生者复用。
+2. `role` 统一三值：user / assistant / reasoning。
+3. `content` 原样透传（含不认识的自定义字段）。
+4. tool_call 状态统一五态机（pending/in_progress/completed/failed/cancelled）；
+   update 只带变化字段，baton 补丁式合并后上报完整快照。
+5. 事件有序：单条 WS 保序；断线重连整体重发，重发先于新事件。
+6. `turn_finished` 必达：agent 崩溃时合成 `stop_reason=error`，状态机不悬空。
+7. 保真度显式声明：full / partial（catalog 静态标定）/ degraded（exec）。
+8. tool 的 `action` 永远有值：映射失败兜底 `other` 并保留 `name` / `raw`。
+9. 事件自带产生者归属：`envelope.subagent`（缺省 = 主 agent）。
+10. 不重排、不虚构：background 交错按到达顺序如实上报；未获终态的 tool_call 以
+    `open_tool_calls` 如实列出。
+
+### 5.4 工具 action / targets / background 生命周期（v4.5 冻结）
+
+- **action 枚举**（稳定集合，只加不改）：read_file / write_file / edit_file /
+  delete_file / move_file / search / execute / think / fetch / switch_mode /
+  spawn_subagent / other。
+- **映射优先级**：provider 补丁显式映射 → 内置通用映射表（含 shell 命令嗅探，
+  如 `sed -i` → edit_file、`sed -n` → read_file）→ ACP kind 粗映射 → other 兜底。
+- **生命周期**（按 `tool_call_id` 记忆）：
+  - action：非 other 即固定（重算不采纳变化，防漂移）；other 可在带来新的完整
+    输入时升级，绝不降级；
+  - targets：随新的完整 rawInput 快照重算刷新（绝对路径化，按 workdir），绝不
+    回退——空快照保留旧值；与 ACP `locations[]` 合并去重；
+  - background：与 action 同规则，判定后固定，判定不了不标（不影响正确性）。
+
+### 5.5 聚合规则与 stream / message 模式
+
+- 聚合在 server 端执行（正式路径，stream 模式）；聚合键 = `(session_id,
+  message_id, subagent)`；同 message 内按 `block_index` 分组、同块 text 顺序
+  追加；闭合判定：新 message_id / role 变化 / 显式 message_end / turn_finished。
+- `output_mode = "message"` 时 baton 侧按同一份规范合成完整 `message` 事件
+  （含首 chunk 的 `synthetic_message_id`），不再上行 chunk——规范只有一份，
+  实现位置可切换。
+
+## 6. 可靠性：event_id 去重 / 断线重发 / 退出码
+
+三机制承担可靠性（无 watchdog、无 seq/ack）：
+
+1. **event_id 去重**：baton 是唯一发送方、单出口顺序发送；server 按事件
+   `event_id` 去重。
+2. **断线重连整体重发**：事件先入内存暂存（上限 10000 条）；断线后指数退避重连
+   （1s 起、倍增、上限 60s、加抖动）；重连成功 → 重新 attach（同一
+   `baton_instance`）→ **把暂存事件整体重发（先于新事件）**；server 去重落库。
+3. **退出码对账**：进程退出本身就是终态兜底信号——
+
+| 退出码 | 含义 |
+| --- | --- |
+| 0 | turn 正常完成（含优雅取消） |
+| 2 | 启动自检失败（catalog 未命中 / 未安装 / 配置非法） |
+| 3 | attach 被拒（版本不匹配 / session 不存在），终态 |
+| 4 | turn 以 error 收尾 / 暂存超限放弃 / agent 连接失败 |
+| 130 | 被信号杀死且未能优雅收尾 |
+
+对账规则：退出码 0 但未收到 `turn_finished` → 该 turn 标记「结果未知 / 不完整」；
+「长时间连不上」不设独立放弃路径——由暂存溢出 + 父进程死亡检测间接兜底
+（无 watchdog 的推论）。
+
+**父进程死亡检测**：Linux 尽力 `prctl(PR_SET_PDEATHSIG)`，通用做法轮询
+`getppid()` 变化（间隔 1s）；触发后 baton 同步终止 agent 子进程（PDEATHSIG
+SIGKILL 内核兜底）并随即退出——无孤儿。
+
+## 7. provider 接入形态
+
+- `mode = "acp"`：子进程 + stdio 换行分隔 JSON-RPC；initialize 能力探测决定
+  resume（不 replay，首选）/ load（吞 replay）/ new；补丁按
+  `compat_patch`（auto / 补丁名 / none）接入实现差异。
+- `mode = "exec"`：无状态兜底——每 turn 一次子进程执行；binding 恒 miss 不写回；
+  `resumed=new`、`agent_session_id` 恒空、fidelity=degraded；退出码映射
+  0 → end_turn / 超时被杀 → cancelled / 非 0 → error。
+
+## 8. 实现对照
+
+| 协议要素 | 实现位置 |
+| --- | --- |
+| attach / 命令分发 / 重连 | `baton/upstream/ws.py` |
+| binding HTTP | `baton/upstream/http.py` |
+| 事件暂存 | `baton/upstream/buffer.py` |
+| 状态机 / 命令校验 / SIGTERM | `baton/turn.py` |
+| 事件模型 / ULID | `baton/events.py` |
+| ACP 会话（resume/load/new/prompt/cancel） | `baton/providers/acp/session.py` |
+| 归一化 / 生命周期 | `baton/providers/acp/normalizer.py` |
+| 工具行为映射 | `baton/providers/acp/toolmap.py` |
+| opencode 差异 | `baton/providers/acp/patches/opencode.py` |
+| exec 模式 | `baton/providers/exec_mode/` |
+| message 聚合 | `baton/output_mode.py` |
+
+测试锚点：`baton/tests/`（golden file：`fixtures/normalizer/`；故障演练：
+`test_hardening.py`；mock 全链路：`test_run_e2e.py`；opencode 补丁：`test_opencode_patch.py`）。

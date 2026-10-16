@@ -1,0 +1,3 @@
+{"sessionUpdate":"plan","entries":[{"content":"第一步","priority":"high","status":"in_progress"},{"content":"第二步","priority":"medium","status":"pending"}]}
+{"sessionUpdate":"unknown_future_variant","x":1}
+{"sessionUpdate":"tool_call","title":"没有 id 的工具调用"}

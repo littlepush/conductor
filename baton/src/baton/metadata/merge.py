@@ -1,0 +1,117 @@
+"""metadata 多通道数据的合成规则（纯函数，可穷举单测）。
+
+规则一句话（设计文档 §4.3）：主通道是权威基线，补充通道只做并集补齐，
+不覆盖主通道已有结论。分类别：
+
+    models    主通道基线，补充通道按 id（= provider_id/model_id）并集补齐，
+              重复项以主通道为准（含 default 标记）。
+    agents    主通道只对 primary 一类有权威；subagent 一类只采信补充通道
+              （ACP 结构性拿不到 subagent）；隐藏 agent 一律不输出——采集层
+              已过滤，这里再兜底一次，保证「隐藏不出现」是不变量。
+    skills    只采信补充通道（ACP 无此概念）；主通道独立运行时该类为空列表。
+    commands  主通道基线（该通知是可选行为，缺失或为空不视为权威结论），
+              补充通道按 name 并集补齐。
+
+其他：agent_name / agent_version 只取自主通道；warnings 按通道顺序汇总；
+每条数据的 source 保持产出它的通道名；最终四类清单按标识符字典序排序
+（JSON 契约的一部分，渲染层依赖这个顺序）。
+"""
+
+from __future__ import annotations
+
+from collections.abc import Callable, Sequence
+from typing import TypeVar
+
+from baton.metadata.model import (
+    AGENT_KIND_PRIMARY,
+    AGENT_KIND_SUBAGENT,
+    AgentEntry,
+    ChannelResult,
+    ProviderMetadata,
+    Scope,
+)
+
+_T = TypeVar("_T")
+
+
+def _merge_by_key(
+    baseline: Sequence[_T],
+    additions: Sequence[Sequence[_T]],
+    key: Callable[[_T], str],
+) -> list[_T]:
+    """基线在前、补充组按序补齐；key 重复时先到者优先；不复制、不改条目。"""
+    merged: list[_T] = []
+    seen: set[str] = set()
+    for entry in [*baseline, *(entry for group in additions for entry in group)]:
+        marker = key(entry)
+        if marker not in seen:
+            seen.add(marker)
+            merged.append(entry)
+    return merged
+
+
+def merge_results(
+    provider: str,
+    primary: ChannelResult,
+    supplements: Sequence[ChannelResult] = (),
+    *,
+    scope: Scope | None = None,
+    duration_ms: int | None = None,
+) -> ProviderMetadata:
+    """把主通道与补充通道的中间结构合成为一份 ProviderMetadata。
+
+    只在主通道成功时调用（主通道失败用 model.make_failure 构造失败条目）。
+    scope / duration_ms 由调用方（命令编排层）回填，缺省为全局视角、无耗时。
+    """
+    supplement_list = list(supplements)
+
+    def _visible(channel: ChannelResult) -> list[AgentEntry]:
+        # 隐藏 agent 一律不输出（不变量兜底，正常情况下采集层已过滤）。
+        return [entry for entry in channel.agents if not entry.hidden]
+
+    models = _merge_by_key(
+        primary.models,
+        [channel.models for channel in supplement_list],
+        key=lambda entry: entry.id,
+    )
+    agents_primary = _merge_by_key(
+        [entry for entry in _visible(primary) if entry.kind == AGENT_KIND_PRIMARY],
+        [
+            [entry for entry in _visible(channel) if entry.kind == AGENT_KIND_PRIMARY]
+            for channel in supplement_list
+        ],
+        key=lambda entry: entry.id,
+    )
+    # subagent 只采信补充通道：主通道出现 subagent 条目（协议上不该发生）直接丢弃。
+    agents_subagent = _merge_by_key(
+        [],
+        [
+            [entry for entry in _visible(channel) if entry.kind == AGENT_KIND_SUBAGENT]
+            for channel in supplement_list
+        ],
+        key=lambda entry: entry.id,
+    )
+    # skills 只采信补充通道（主通道无此概念，即使产出也不采信）。
+    skills = _merge_by_key(
+        [], [channel.skills for channel in supplement_list], key=lambda entry: entry.id
+    )
+    commands = _merge_by_key(
+        primary.commands,
+        [channel.commands for channel in supplement_list],
+        key=lambda entry: entry.name,
+    )
+
+    return ProviderMetadata(
+        provider=provider,
+        ok=True,
+        agent_name=primary.agent_name,
+        agent_version=primary.agent_version,
+        scope=scope if scope is not None else Scope(),
+        duration_ms=duration_ms,
+        models=sorted(models, key=lambda entry: entry.id),
+        agents=sorted([*agents_primary, *agents_subagent], key=lambda entry: entry.id),
+        skills=sorted(skills, key=lambda entry: entry.id),
+        commands=sorted(commands, key=lambda entry: entry.name),
+        warnings=[*primary.warnings, *(w for channel in supplement_list for w in channel.warnings)],
+        primary_channel=primary.channel,
+    )

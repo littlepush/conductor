@@ -1,0 +1,19 @@
+[
+ {
+  "event": "plan",
+  "data": {
+   "entries": [
+    {
+     "content": "第一步",
+     "priority": "high",
+     "status": "in_progress"
+    },
+    {
+     "content": "第二步",
+     "priority": "medium",
+     "status": "pending"
+    }
+   ]
+  }
+ }
+]

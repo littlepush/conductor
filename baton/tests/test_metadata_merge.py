@@ -1,0 +1,238 @@
+"""merge 合成规则单测（设计文档 §8 M1 验证清单，纯内存构造，不涉及子进程）。
+
+覆盖：ACP 基线 + 补充并集（重复 id 去重、default 保留）、subagent 只来自
+补充通道、隐藏 agent 剔除、source 标注、commands 并集（ACP 通知缺失时采用
+补充通道）、降级（补充缺失）、多补充通道冲突、排序契约、warnings 汇总。
+构造助手在 tests/metadata_helpers.py（与 render / acp 测试共用）。
+"""
+
+from baton.metadata.merge import merge_results
+from baton.metadata.model import (
+    AGENT_KIND_SUBAGENT,
+    ChannelResult,
+    Scope,
+    make_failure,
+)
+from metadata_helpers import ACP, SERVER, agent, channel, command, model, skill
+
+
+def acp_baseline() -> ChannelResult:
+    """主通道基线：两个模型（一个默认）、两个主 agent、一个命令。"""
+    return channel(
+        ACP,
+        models=[model("acme/one", default=True), model("acme/two")],
+        agents=[agent("build", default=True), agent("plan")],
+        commands=[command("init", description="guided setup")],
+        agent_name="Acme",
+        agent_version="1.2.3",
+    )
+
+
+def server_supplement() -> ChannelResult:
+    """补充通道：有重名模型、补齐的主 agent、子代理、隐藏 agent、skills、命令。"""
+    return channel(
+        SERVER,
+        models=[model("acme/two", name="补充通道的重名模型"), model("acme/three")],
+        agents=[
+            agent("build"),  # 与主通道重复 → 应跳过
+            agent("hoster"),
+            agent("archer", AGENT_KIND_SUBAGENT),
+            agent("clara", AGENT_KIND_SUBAGENT),
+            agent("secret", AGENT_KIND_SUBAGENT, hidden=True),  # 隐藏 → 应剔除
+        ],
+        skills=[skill("glab-cli"), skill("playwright")],
+        commands=[command("init", description="补充通道的重复命令"), command("review")],
+    )
+
+
+def test_models_union_with_acp_baseline_wins() -> None:
+    """模型并集：ACP 基线在前，补充通道只补缺失 id；重复项以 ACP 为准并保留 default。"""
+    merged = merge_results("opencode", acp_baseline(), [server_supplement()])
+    assert [entry.id for entry in merged.models] == [
+        "acme/one",
+        "acme/three",
+        "acme/two",
+    ]  # 全局字典序
+    two = next(entry for entry in merged.models if entry.id == "acme/two")
+    assert two.source == ACP  # 重复项以 ACP 为准
+    assert two.name == "two"  # 不被补充通道覆盖
+    assert two.default is False
+    assert (
+        merged.models[0].id == "acme/one" and merged.models[0].default is True
+    )  # default 标记保留
+    three = next(entry for entry in merged.models if entry.id == "acme/three")
+    assert three.source == SERVER  # 补齐项标注来源
+
+
+def test_models_acp_internal_duplicate_first_wins() -> None:
+    """同一通道内部出现重复 id：先到者优先。"""
+    acp = channel(
+        ACP,
+        models=[model("acme/one", name="first"), model("acme/one", name="second", default=True)],
+    )
+    merged = merge_results("opencode", acp, [])
+    assert [entry.id for entry in merged.models] == ["acme/one"]
+    assert merged.models[0].name == "first"
+
+
+def test_primary_agents_union_and_subagent_only_from_supplement() -> None:
+    """主 agent 并集补齐；subagent 只来自补充通道（主通道产出的不采信）。"""
+    acp = channel(
+        ACP,
+        agents=[agent("build", default=True), agent("plan"), agent("ghost", AGENT_KIND_SUBAGENT)],
+        agent_name="Acme",
+    )
+    merged = merge_results("opencode", acp, [server_supplement()])
+    by_id = {entry.id: entry for entry in merged.agents}
+    assert set(by_id) == {"build", "plan", "hoster", "archer", "clara"}
+    assert "ghost" not in by_id  # 主通道的 subagent 条目被丢弃
+    assert by_id["build"].source == ACP
+    assert by_id["build"].default is True  # ACP 的默认标记保留
+    assert by_id["hoster"].source == SERVER  # 补齐的主 agent
+    assert by_id["archer"].kind == AGENT_KIND_SUBAGENT
+    assert by_id["archer"].source == SERVER  # subagent 来自补充通道
+
+
+def test_hidden_agent_removed() -> None:
+    """隐藏 agent 不输出（主通道、补充通道都剔除）。"""
+    acp = channel(ACP, agents=[agent("visible"), agent("hidden_primary", hidden=True)])
+    supp = channel(SERVER, agents=[agent("hidden_sub", AGENT_KIND_SUBAGENT, hidden=True)])
+    merged = merge_results("opencode", acp, [supp])
+    assert [entry.id for entry in merged.agents] == ["visible"]
+
+
+def test_agent_info_taken_from_primary_only() -> None:
+    """agent_name / agent_version 只取自主通道，补充通道不覆盖。"""
+    supp = channel(SERVER, agent_name="Impostor", agent_version="9.9.9")
+    merged = merge_results("opencode", acp_baseline(), [supp])
+    assert merged.agent_name == "Acme"
+    assert merged.agent_version == "1.2.3"
+
+
+def test_commands_union_and_missing_notice() -> None:
+    """命令并集：ACP 基线优先；ACP 通知缺失或为空时采用补充通道数据。"""
+    merged = merge_results("opencode", acp_baseline(), [server_supplement()])
+    assert [(entry.name, entry.source) for entry in merged.commands] == [
+        ("init", ACP),
+        ("review", SERVER),
+    ]
+
+    empty_acp = channel(ACP, agent_name="Acme")  # ACP 未发 available_commands_update
+    supp = channel(SERVER, commands=[command("init"), command("review")])
+    degraded = merge_results("opencode", empty_acp, [supp])
+    assert [entry.name for entry in degraded.commands] == ["init", "review"]
+    assert all(entry.source == SERVER for entry in degraded.commands)
+
+
+def test_skills_from_supplement_only() -> None:
+    """skills 只采信补充通道（主通道无此概念，即使产出也不采信）。"""
+    acp = channel(
+        ACP,
+        agents=[agent("build")],
+        skills=[skill("rogue")],
+        agent_name="Acme",
+    )
+    merged = merge_results("opencode", acp, [server_supplement()])
+    assert [entry.id for entry in merged.skills] == ["glab-cli", "playwright"]
+    assert all(entry.source == SERVER for entry in merged.skills)
+
+
+def test_degraded_without_supplement() -> None:
+    """降级：补充通道缺失时主数据照常输出，skills 为空列表，ok 仍为 true。"""
+    acp = channel(
+        ACP,
+        models=[model("acme/one", default=True)],
+        warnings=["acp 通道部分数据缺失"],
+        agent_name="Acme",
+    )
+    merged = merge_results("opencode", acp, [])
+    assert merged.ok is True
+    assert [entry.id for entry in merged.models] == ["acme/one"]
+    assert merged.agents == []
+    assert merged.skills == []  # 主通道独立运行时该类为空列表
+    assert merged.commands == []
+    assert merged.warnings == ["acp 通道部分数据缺失"]
+    assert merged.primary_channel == ACP
+
+
+def test_warnings_aggregated_in_channel_order() -> None:
+    """warnings 按主通道在前、补充通道按声明顺序汇总。"""
+    supp1 = channel(SERVER, warnings=["补充通道提示一"])
+    supp2 = channel("other-server", warnings=["补充通道提示二"])
+    acp = channel(ACP, warnings=["主通道提示"], agent_name="Acme")
+    merged = merge_results("opencode", acp, [supp1, supp2])
+    assert merged.warnings == ["主通道提示", "补充通道提示一", "补充通道提示二"]
+
+
+def test_sorting_contract() -> None:
+    """排序契约：models/agents/skills 按 id、commands 按 name 字典序。"""
+    acp = channel(
+        ACP,
+        models=[model("zeta/late"), model("alpha/early")],
+        agents=[agent("plan"), agent("build"), agent("archer")],
+        commands=[command("review"), command("init")],
+    )
+    # skills 只来自补充通道，排序断言用补充通道的数据验证。
+    supp = channel(SERVER, skills=[skill("writable"), skill("readable")])
+    merged = merge_results("opencode", acp, [supp])
+    assert [entry.id for entry in merged.models] == ["alpha/early", "zeta/late"]
+    assert [entry.id for entry in merged.agents] == ["archer", "build", "plan"]
+    assert [entry.id for entry in merged.skills] == ["readable", "writable"]
+    assert [entry.name for entry in merged.commands] == ["init", "review"]
+
+
+def test_multiple_supplements_first_wins_on_conflict() -> None:
+    """多个补充通道按声明顺序补齐，相互冲突时先到者优先。"""
+    supp1 = channel(SERVER, models=[model("acme/new", name="from-s1")])
+    supp2 = channel("other-server", models=[model("acme/new", name="from-s2"), model("acme/other")])
+    merged = merge_results("opencode", acp_baseline(), [supp1, supp2])
+    # 全局字典序：acme/new < acme/one < acme/other < acme/two
+    assert [entry.id for entry in merged.models] == [
+        "acme/new",
+        "acme/one",
+        "acme/other",
+        "acme/two",
+    ]
+    assert next(entry for entry in merged.models if entry.id == "acme/new").name == "from-s1"
+    assert next(entry for entry in merged.models if entry.id == "acme/new").source == SERVER
+
+
+def test_scope_duration_and_primary_channel_backfilled() -> None:
+    """scope / duration_ms 回填；primary_channel 记录主通道名。"""
+    merged = merge_results(
+        "opencode",
+        acp_baseline(),
+        [server_supplement()],
+        scope=Scope(mode="project", workdir="/repo/demo"),
+        duration_ms=1234,
+    )
+    assert merged.ok is True
+    assert merged.scope.mode == "project"
+    assert merged.scope.workdir == "/repo/demo"
+    assert merged.duration_ms == 1234
+    assert merged.primary_channel == ACP
+    assert merged.agent_name == "Acme"
+
+
+def test_failure_entry_shape() -> None:
+    """失败条目的序列化形态：ok=false + error{code,message} + warnings。"""
+    failed = make_failure("x", "agent_start_failed", "spawn 失败")
+    assert failed.to_dict() == {
+        "provider": "x",
+        "ok": False,
+        "error": {"code": "agent_start_failed", "message": "spawn 失败"},
+        "warnings": [],
+    }
+    with_warnings = make_failure("x", "deadline_exceeded", "总截止到期", warnings=["补充通道降级"])
+    assert with_warnings.to_dict()["warnings"] == ["补充通道降级"]
+    assert with_warnings.to_dict()["error"] == {
+        "code": "deadline_exceeded",
+        "message": "总截止到期",
+    }
+
+
+def test_channel_result_stamps_source() -> None:
+    """ChannelResult 构造时统一给条目盖 source 章（收集器不需要自己填）。"""
+    result = channel(SERVER, models=[model("acme/one")], commands=[command("init")])
+    assert result.models[0].source == SERVER
+    assert result.commands[0].source == SERVER
