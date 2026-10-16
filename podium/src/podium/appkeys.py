@@ -1,0 +1,24 @@
+"""应用级状态键的唯一定义处（aiohttp web.AppKey，全仓库统一从这里取键）。
+
+单独成模块是为了避免循环导入：路由模块（internal/、auth）与组装方（server）
+都要用同一批键对象，键本身不依赖任何业务类型。
+"""
+
+from __future__ import annotations
+
+from aiohttp import web
+
+from podium.config import Config
+from podium.db import Database
+
+KEY_CONFIG: web.AppKey[Config] = web.AppKey("podium.config", Config)
+KEY_BATON_VERSION: web.AppKey[str | None] = web.AppKey("podium.baton_version", str | None)
+KEY_DB: web.AppKey[Database] = web.AppKey("podium.db", Database)
+KEY_STORE: web.AppKey = web.AppKey("podium.store", object)
+KEY_BUS: web.AppKey = web.AppKey("podium.bus", object)
+KEY_TURN_MANAGER: web.AppKey = web.AppKey("podium.turn_manager", object)
+KEY_TURN_CTX: web.AppKey = web.AppKey("podium.turn_ctx", object)
+KEY_SPAWN_ENV: web.AppKey[dict[str, str]] = web.AppKey("podium.spawn_env", dict[str, str])
+
+# request 级状态键（auth 中间件 → /ws/baton 预关联的 turn 上下文）
+REQUEST_TURN_CTX: web.RequestKey = web.RequestKey("podium.turn_ctx", object)

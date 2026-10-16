@@ -1,0 +1,192 @@
+"""仓储层：七张表的读写（唯一碰 SQL 的模块，设计文档 §5.2）。
+
+S1 阶段覆盖内部通道所需的最小集合：会话存在性查询、turn 行读写、
+事件去重落库、binding 查询与写回、启动恢复批量置态；其余接口
+（会话列表 / 分页 / 级联删除等）随 S2 客户端 API 阶段补齐。
+
+用法示例：
+    store = Store(db.connection)
+    await store.insert_turn(turn_id=..., session_id=..., provider=..., ...)
+    ok = await store.insert_event(event_id=..., ...)  # False = 重复（去重）
+"""
+
+from __future__ import annotations
+
+import json
+from typing import Any
+
+import aiosqlite
+
+# turn 的非终态集合（启动恢复 D14 的扫描范围）
+NONTERMINAL_STATUSES = ("pending", "running")
+
+
+def _row_to_dict(row: aiosqlite.Row, cursor: aiosqlite.Cursor) -> dict[str, Any]:
+    return {
+        description[0]: value for description, value in zip(cursor.description, row, strict=False)
+    }
+
+
+class Store:
+    """SQL 读写集合：持有一个 aiosqlite 连接，全部方法为薄 SQL 封装。"""
+
+    def __init__(self, conn: aiosqlite.Connection) -> None:
+        self._conn = conn
+
+    # ---- 会话 ----
+
+    async def session_exists(self, session_id: str) -> bool:
+        """会话是否存在（attach 校验用）。"""
+        async with self._conn.execute(
+            "SELECT 1 FROM sessions WHERE session_id = ?", (session_id,)
+        ) as cursor:
+            return await cursor.fetchone() is not None
+
+    async def insert_session(
+        self,
+        *,
+        session_id: str,
+        title: str = "",
+        default_provider: str | None = None,
+        default_workdir: str | None = None,
+        created_at: str,
+    ) -> None:
+        """插入会话行（测试与 S2 创建接口用）。"""
+        await self._conn.execute(
+            "INSERT INTO sessions(session_id, title, default_provider, default_workdir,"
+            " created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?)",
+            (session_id, title, default_provider, default_workdir, created_at, created_at),
+        )
+        await self._conn.commit()
+
+    # ---- turn ----
+
+    async def insert_turn(
+        self,
+        *,
+        turn_id: str,
+        session_id: str,
+        provider: str,
+        agent: str | None,
+        workdir: str,
+        prompt_blocks: list[dict],
+        status: str,
+        created_at: str,
+    ) -> None:
+        """插入 turn 行（pending 起步；prompt 块列表原文存 JSON）。"""
+        await self._conn.execute(
+            "INSERT INTO turns(turn_id, session_id, provider, agent, workdir, prompt_json,"
+            " status, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+            (
+                turn_id,
+                session_id,
+                provider,
+                agent,
+                workdir,
+                json.dumps(prompt_blocks, ensure_ascii=False),
+                status,
+                created_at,
+            ),
+        )
+        await self._conn.commit()
+
+    async def get_turn(self, turn_id: str) -> dict[str, Any] | None:
+        """按 id 取 turn 行（无则 None）。"""
+        async with self._conn.execute(
+            "SELECT * FROM turns WHERE turn_id = ?", (turn_id,)
+        ) as cursor:
+            row = await cursor.fetchone()
+        return _row_to_dict(row, cursor) if row is not None else None
+
+    async def get_active_turn(self, session_id: str) -> dict[str, Any] | None:
+        """会话的在途 turn（pending/running，取最新一条；无则 None）。"""
+        async with self._conn.execute(
+            "SELECT * FROM turns WHERE session_id = ? AND status IN (?, ?)"
+            " ORDER BY created_at DESC LIMIT 1",
+            (session_id, *NONTERMINAL_STATUSES),
+        ) as cursor:
+            row = await cursor.fetchone()
+        return _row_to_dict(row, cursor) if row is not None else None
+
+    async def update_turn(self, turn_id: str, **fields: Any) -> None:
+        """按字段更新 turn 行（只接受建表已有的列名）。"""
+        if not fields:
+            return
+        columns = ", ".join(f"{name} = ?" for name in fields)
+        values = [*fields.values(), turn_id]
+        await self._conn.execute(f"UPDATE turns SET {columns} WHERE turn_id = ?", values)
+        await self._conn.commit()
+
+    async def mark_nonterminal_incomplete(self, error_code: str, finished_at: str) -> int:
+        """启动恢复（D14）：全部非终态 turn 批量置 incomplete，返回受影响行数。"""
+        cursor = await self._conn.execute(
+            "UPDATE turns SET status = 'incomplete', error_code = ?, finished_at = ?"
+            " WHERE status IN (?, ?)",
+            (error_code, finished_at, *NONTERMINAL_STATUSES),
+        )
+        await self._conn.commit()
+        return cursor.rowcount or 0
+
+    # ---- 事件 ----
+
+    async def insert_event(
+        self,
+        *,
+        event_id: str,
+        turn_id: str,
+        session_id: str,
+        event: str,
+        ts: str,
+        payload: dict,
+    ) -> bool:
+        """事件去重落库：event_id 唯一约束兜底。返回 False 表示重复（安静丢弃）。"""
+        try:
+            await self._conn.execute(
+                "INSERT INTO events(event_id, turn_id, session_id, event, ts, payload_json)"
+                " VALUES (?, ?, ?, ?, ?, ?)",
+                (
+                    event_id,
+                    turn_id,
+                    session_id,
+                    event,
+                    ts,
+                    json.dumps(payload, ensure_ascii=False),
+                ),
+            )
+        except aiosqlite.IntegrityError:
+            await self._conn.rollback()
+            return False
+        await self._conn.commit()
+        return True
+
+    async def get_events(self, turn_id: str) -> list[dict[str, Any]]:
+        """按到达序（seq）取 turn 的全部原始事件（测试与排障用）。"""
+        async with self._conn.execute(
+            "SELECT * FROM events WHERE turn_id = ? ORDER BY seq", (turn_id,)
+        ) as cursor:
+            rows = await cursor.fetchall()
+        return [_row_to_dict(row, cursor) for row in rows]
+
+    # ---- binding ----
+
+    async def get_binding(self, session_id: str, provider: str) -> str | None:
+        """查询 binding：命中返回 agent_session_id；查无返回 None。"""
+        async with self._conn.execute(
+            "SELECT agent_session_id FROM bindings WHERE session_id = ? AND provider = ?",
+            (session_id, provider),
+        ) as cursor:
+            row = await cursor.fetchone()
+        return str(row[0]) if row is not None else None
+
+    async def put_binding(
+        self, session_id: str, provider: str, agent_session_id: str, updated_at: str
+    ) -> None:
+        """写回 binding（键 = (session_id, provider)，覆盖写）。"""
+        await self._conn.execute(
+            "INSERT INTO bindings(session_id, provider, agent_session_id, updated_at)"
+            " VALUES (?, ?, ?, ?)"
+            " ON CONFLICT(session_id, provider) DO UPDATE SET"
+            " agent_session_id = excluded.agent_session_id, updated_at = excluded.updated_at",
+            (session_id, provider, agent_session_id, updated_at),
+        )
+        await self._conn.commit()

@@ -1,0 +1,436 @@
+"""turn_manager 测试：发布互斥 / spawn / 对账矩阵 / 启动恢复 / agent 透传（§10 S1）。
+
+覆盖：
+- 对账矩阵（§6.4 权威表，纯函数穷举）：exit 0（有/无 turn_finished、各 stop_reason）/
+  2 / 3 / 4 / 130 / 负数信号 → completed / cancelled / error / incomplete /
+  failed(startup_check_failed + stderr) / failed(attach_rejected)；
+- spawn 失败（baton_exec 不存在）→ turn failed（error_code=spawn_failed）；
+- 受控脚本扮演 baton 的退出码矩阵（exit 2 带 stderr / 3 / 4 / 130 / 0）；
+- **启动恢复**（D14）：预置 running / pending turn 行 → 实例启动后全部置
+  incomplete（error_code=server_restarted），对应 session 可再发布不 409；
+- **并发互斥**（D13）：进程内并发调用发布入口，同 session 恰好一成一拒；
+  不同 session 并行不受影响；
+- **agent 透传**（决策 11）：带 agent 的发布 → spawn argv 含 --agent 且
+  turns.agent 落库；不带 → argv 无该参数、turns.agent 为 NULL；
+- spawn 注入观测：BATON_AUTH_TOKEN / BATON_SERVER_URL（回环 + 实际端口）。
+"""
+
+import asyncio
+import json
+from dataclasses import replace
+
+import pytest
+
+from conftest import make_session, running_podium
+from podium.turn_manager import (
+    SessionBusy,
+    reconcile_exit,
+    validate_prompt_blocks,
+)
+
+FAKE_BATON = __import__("pathlib").Path(__file__).parent / "fake_baton.py"
+
+
+def fake_config(podium_config, tmp_path, *, extra_env=None):
+    """把 baton_exec 换成受控脚本的配置（观测文件随测试临时目录）。"""
+    return replace(podium_config, baton_exec=str(FAKE_BATON))
+
+
+# ---- 对账矩阵（纯函数穷举，§6.4 权威表） ----
+
+
+@pytest.mark.parametrize(
+    ("exit_code", "stop_reason", "expected_status", "expected_error_code"),
+    [
+        (0, "end_turn", "completed", None),
+        (0, "cancelled", "cancelled", None),
+        (0, "error", "error", None),
+        (0, None, "incomplete", None),  # exit 0 无 turn_finished → incomplete
+        (2, None, "failed", "startup_check_failed"),
+        (3, None, "failed", "attach_rejected"),
+        (4, None, "error", None),
+        (130, None, "incomplete", None),  # 信号杀死
+        (-9, None, "incomplete", None),  # SIGKILL
+        (1, None, "incomplete", None),  # 未定义退出码兜底
+    ],
+)
+def test_reconcile_exit_matrix(
+    exit_code: int, stop_reason, expected_status: str, expected_error_code
+) -> None:
+    status, error_code, _ = reconcile_exit(exit_code, stop_reason, "")
+    assert status == expected_status
+    assert error_code == expected_error_code
+
+
+def test_reconcile_exit_stderr_tail_into_error_message() -> None:
+    """exit 2：stderr 尾巴进 error_message（≤4KB 由调用方截断）。"""
+    _, error_code, message = reconcile_exit(2, None, "  catalog 未命中：nope  \n")
+    assert error_code == "startup_check_failed"
+    assert message == "catalog 未命中：nope"
+
+
+def test_validate_prompt_blocks() -> None:
+    """块白名单：text / resource_link 通过；空列表 / 非白名单 / 非块拒绝。"""
+    validate_prompt_blocks([{"type": "text", "text": "hi"}])
+    validate_prompt_blocks([{"type": "resource_link", "uri": "file:///x"}])
+    with pytest.raises(Exception, match="不能为空"):
+        validate_prompt_blocks([])
+    with pytest.raises(Exception, match="白名单"):
+        validate_prompt_blocks([{"type": "image"}])
+    with pytest.raises(Exception, match="白名单"):
+        validate_prompt_blocks(["text"])
+
+
+# ---- spawn 失败 ----
+
+
+@pytest.mark.asyncio
+async def test_spawn_failure_marks_failed(podium_config) -> None:
+    """baton_exec 不存在 → turn failed（error_code=spawn_failed）+ 释放活跃映射。"""
+    from dataclasses import replace as dc_replace
+
+    config = dc_replace(podium_config, baton_exec="/nonexistent/baton")
+    async with running_podium(config) as pod:
+        session_id = await make_session(pod.store)
+        ctx = await pod.turn_manager.publish_turn(
+            session_id=session_id,
+            provider="fake",
+            workdir="/tmp/x",
+            prompt_blocks=[{"type": "text", "text": "hi"}],
+        )
+        assert ctx.task is not None
+        await asyncio.wait_for(ctx.task, timeout=10)
+        row = await pod.store.get_turn(ctx.turn_id)
+        assert row["status"] == "failed"
+        assert row["error_code"] == "spawn_failed"
+        assert row["error_message"]
+        assert row["finished_at"] is not None
+        # 活跃映射已释放：同 session 可立即再发布
+        ctx2 = await pod.turn_manager.publish_turn(
+            session_id=session_id,
+            provider="fake",
+            workdir="/tmp/x",
+            prompt_blocks=[{"type": "text", "text": "hi"}],
+        )
+        assert ctx2.task is not None
+        await asyncio.wait_for(ctx2.task, timeout=10)
+
+
+# ---- 受控脚本退出码矩阵 ----
+
+
+async def _run_fake_exit(pod, session_id: str, exit_code: int, stderr: str = ""):
+    """以指定退出码跑一次受控 baton，返回 turn 行。"""
+    import os
+
+    observe = pod.config.home / f"observe-{session_id}.json"
+    os.environ["FAKE_EXIT_CODE"] = str(exit_code)
+    os.environ["FAKE_STDERR"] = stderr
+    os.environ["FAKE_OBSERVE_FILE"] = str(observe)
+    try:
+        ctx = await pod.turn_manager.publish_turn(
+            session_id=session_id,
+            provider="fake",
+            workdir="/tmp/x",
+            prompt_blocks=[{"type": "text", "text": "hi"}],
+        )
+        assert ctx.task is not None
+        await asyncio.wait_for(ctx.task, timeout=15)
+        row = await pod.store.get_turn(ctx.turn_id)
+        assert observe.exists(), "fake baton 未写观测文件（spawn 未发生？）"
+        observation = json.loads(observe.read_text(encoding="utf-8"))
+        return row, ctx, observation
+    finally:
+        for name in ("FAKE_EXIT_CODE", "FAKE_STDERR", "FAKE_OBSERVE_FILE"):
+            os.environ.pop(name, None)
+
+
+@pytest.mark.asyncio
+async def test_exit_2_startup_check_failed_with_stderr(podium_config) -> None:
+    """exit 2 → failed(startup_check_failed)，stderr 尾巴进 error_message。"""
+    async with running_podium(fake_config(podium_config, None)) as pod:
+        session_id = await make_session(pod.store)
+        row, _, _ = await _run_fake_exit(pod, session_id, 2, stderr="自检失败：provider 未安装\n")
+        assert row["status"] == "failed"
+        assert row["error_code"] == "startup_check_failed"
+        assert "provider 未安装" in (row["error_message"] or "")
+        assert row["exit_code"] == 2
+
+
+@pytest.mark.asyncio
+async def test_exit_3_attach_rejected(podium_config) -> None:
+    """exit 3 → failed(attach_rejected)。"""
+    async with running_podium(fake_config(podium_config, None)) as pod:
+        session_id = await make_session(pod.store)
+        row, _, _ = await _run_fake_exit(pod, session_id, 3)
+        assert row["status"] == "failed"
+        assert row["error_code"] == "attach_rejected"
+
+
+@pytest.mark.asyncio
+async def test_exit_4_error(podium_config) -> None:
+    """exit 4 → error。"""
+    async with running_podium(fake_config(podium_config, None)) as pod:
+        session_id = await make_session(pod.store)
+        row, _, _ = await _run_fake_exit(pod, session_id, 4)
+        assert row["status"] == "error"
+
+
+@pytest.mark.asyncio
+async def test_exit_130_incomplete(podium_config) -> None:
+    """exit 130 → incomplete（结果未知，人工裁决）。"""
+    async with running_podium(fake_config(podium_config, None)) as pod:
+        session_id = await make_session(pod.store)
+        row, _, _ = await _run_fake_exit(pod, session_id, 130)
+        assert row["status"] == "incomplete"
+
+
+@pytest.mark.asyncio
+async def test_exit_0_without_turn_finished_incomplete(podium_config) -> None:
+    """exit 0 无 turn_finished → incomplete（对账兜底）。"""
+    async with running_podium(fake_config(podium_config, None)) as pod:
+        session_id = await make_session(pod.store)
+        row, _, _ = await _run_fake_exit(pod, session_id, 0)
+        assert row["status"] == "incomplete"
+
+
+# ---- 启动恢复（D14） ----
+
+
+@pytest.mark.asyncio
+async def test_startup_recovery_marks_nonterminal_incomplete(podium_config, tmp_path) -> None:
+    """预置 running / pending turn 行 → 实例启动后全部 incomplete(server_restarted)；
+    对应 session 可再发布不 409。"""
+    from podium.ids import new_turn_id, now_ts
+
+    # 预置：直接往 home 的库写两个非终态 turn（模拟上次进程死亡时的残留）
+    config = podium_config
+    config.ensure_dirs()
+    from podium.db import Database
+
+    db = Database(config.db_path)
+    await db.connect()
+    await db.init_schema()
+    store = Database_store_wrapper(db)
+    session_a = await make_session(store, default_provider="fake")
+    session_b = await make_session(store, default_provider="fake")
+    for session_id in (session_a, session_b):
+        await store.insert_turn(
+            turn_id=new_turn_id(),
+            session_id=session_id,
+            provider="fake",
+            agent=None,
+            workdir="/tmp/x",
+            prompt_blocks=[{"type": "text", "text": "stale"}],
+            status="running",
+            created_at=now_ts(),
+        )
+    await store.insert_turn(
+        turn_id=new_turn_id(),
+        session_id=session_a,
+        provider="fake",
+        agent=None,
+        workdir="/tmp/x",
+        prompt_blocks=[{"type": "text", "text": "stale"}],
+        status="pending",
+        created_at=now_ts(),
+    )
+    await db.close()
+
+    # 实例启动（恢复发生在起监听之前）
+    async with running_podium(config) as pod:
+        for session_id in (session_a, session_b):
+            active = await pod.store.get_active_turn(session_id)
+            assert active is None, "启动恢复后不应再有在途 turn"
+        # session_a 可再发布不 409
+        ctx = await pod.turn_manager.publish_turn(
+            session_id=session_a,
+            provider="fake",
+            workdir="/tmp/x",
+            prompt_blocks=[{"type": "text", "text": "hi"}],
+        )
+        assert ctx.task is not None
+        await asyncio.wait_for(ctx.task, timeout=15)
+        # 库里能看到 incomplete + server_restarted 的历史行
+        import aiosqlite
+
+        async with (
+            aiosqlite.connect(config.db_path) as conn,
+            conn.execute(
+                "SELECT COUNT(*) FROM turns WHERE status = 'incomplete'"
+                " AND error_code = 'server_restarted'"
+            ) as cursor,
+        ):
+            count = (await cursor.fetchone())[0]
+        assert count == 3  # 2 个 running + 1 个 pending
+
+
+def Database_store_wrapper(db):
+    """测试辅助：由 Database 连接构造 Store（避免在模块顶部引 Store 混淆阅读）。"""
+    from podium.store import Store
+
+    return Store(db.connection)
+
+
+# ---- 并发互斥（D13） ----
+
+
+@pytest.mark.asyncio
+async def test_concurrent_publish_same_session_exactly_one_wins(podium_config) -> None:
+    """同 session 并发发布：恰好一成一拒（SessionBusy）；锁条目随后被清理。"""
+    import os
+
+    os.environ["FAKE_SLEEP"] = "0.5"
+    os.environ["FAKE_EXIT_CODE"] = "0"
+    try:
+        async with running_podium(fake_config(podium_config, None)) as pod:
+            session_id = await make_session(pod.store)
+            results = await asyncio.gather(
+                pod.turn_manager.publish_turn(
+                    session_id=session_id,
+                    provider="fake",
+                    workdir="/tmp/x",
+                    prompt_blocks=[{"type": "text", "text": "a"}],
+                ),
+                pod.turn_manager.publish_turn(
+                    session_id=session_id,
+                    provider="fake",
+                    workdir="/tmp/x",
+                    prompt_blocks=[{"type": "text", "text": "b"}],
+                ),
+                return_exceptions=True,
+            )
+            ok = [r for r in results if not isinstance(r, Exception)]
+            busy = [r for r in results if isinstance(r, SessionBusy)]
+            assert len(ok) == 1
+            assert len(busy) == 1
+            assert pod.turn_manager.active_count == 1
+            await asyncio.wait_for(ok[0].task, timeout=15)
+            # turn 结束后锁条目清理（D13）
+            await asyncio.sleep(0.1)
+            assert session_id not in pod.turn_manager._locks  # noqa: SLF001 - 断言内部约定
+    finally:
+        os.environ.pop("FAKE_SLEEP", None)
+        os.environ.pop("FAKE_EXIT_CODE", None)
+
+
+@pytest.mark.asyncio
+async def test_concurrent_publish_different_sessions_parallel(podium_config) -> None:
+    """不同 session 并行发布：互不影响（各自成功）。"""
+    import os
+
+    os.environ["FAKE_SLEEP"] = "0.3"
+    os.environ["FAKE_EXIT_CODE"] = "0"
+    try:
+        async with running_podium(fake_config(podium_config, None)) as pod:
+            sid_a = await make_session(pod.store)
+            sid_b = await make_session(pod.store)
+            ctx_a, ctx_b = await asyncio.gather(
+                pod.turn_manager.publish_turn(
+                    session_id=sid_a,
+                    provider="fake",
+                    workdir="/tmp/x",
+                    prompt_blocks=[{"type": "text", "text": "a"}],
+                ),
+                pod.turn_manager.publish_turn(
+                    session_id=sid_b,
+                    provider="fake",
+                    workdir="/tmp/x",
+                    prompt_blocks=[{"type": "text", "text": "b"}],
+                ),
+            )
+            await asyncio.wait_for(ctx_a.task, timeout=15)
+            await asyncio.wait_for(ctx_b.task, timeout=15)
+            assert pod.turn_manager.active_count == 0
+    finally:
+        os.environ.pop("FAKE_SLEEP", None)
+        os.environ.pop("FAKE_EXIT_CODE", None)
+
+
+# ---- agent 透传（决策 11）+ spawn 注入观测 ----
+
+
+@pytest.mark.asyncio
+async def test_agent_passthrough_and_env_injection(podium_config) -> None:
+    """带 agent → argv 含 --agent 且 turns.agent 落库；不带 → 两者皆无；
+    BATON_AUTH_TOKEN / BATON_SERVER_URL（回环 + 实际端口）注入子进程。"""
+    async with running_podium(fake_config(podium_config, None)) as pod:
+        session_id = await make_session(pod.store)
+        row, ctx, observation = await _run_fake_exit(pod, session_id, 0)
+        argv = observation["argv"]
+        assert "--agent" not in argv
+        assert row["agent"] is None
+        assert observation["env"]["BATON_AUTH_TOKEN"] == ctx.token
+        # server-url 经 argv 注入（§8.2 覆盖表）：回环 + 实际端口
+        assert "--server-url" in argv
+        server_url = argv[argv.index("--server-url") + 1]
+        assert server_url.startswith("http://127.0.0.1:")
+        assert server_url.endswith(f":{pod.port}")
+
+        # 带 agent 的发布
+        import os
+
+        os.environ["FAKE_OBSERVE_FILE"] = str(pod.config.home / "observe-2.json")
+        try:
+            ctx2 = await pod.turn_manager.publish_turn(
+                session_id=session_id,
+                provider="fake",
+                workdir="/tmp/x",
+                prompt_blocks=[{"type": "text", "text": "hi"}],
+                agent="plan",
+            )
+            assert ctx2.task is not None
+            await asyncio.wait_for(ctx2.task, timeout=15)
+            row2 = await pod.store.get_turn(ctx2.turn_id)
+            assert row2["agent"] == "plan"
+            observation2 = json.loads(
+                (pod.config.home / "observe-2.json").read_text(encoding="utf-8")
+            )
+            argv2 = observation2["argv"]
+            assert "--agent" in argv2
+            assert argv2[argv2.index("--agent") + 1] == "plan"
+        finally:
+            os.environ.pop("FAKE_OBSERVE_FILE", None)
+
+
+@pytest.mark.asyncio
+async def test_turn_running_status_after_spawn(podium_config) -> None:
+    """spawn 成功即置 running；进程驻留期间 turn 在途（再次发布被拒）。"""
+    import os
+
+    os.environ["FAKE_SLEEP"] = "1.5"
+    os.environ["FAKE_EXIT_CODE"] = "0"
+    try:
+        async with running_podium(fake_config(podium_config, None)) as pod:
+            session_id = await make_session(pod.store)
+            ctx = await pod.turn_manager.publish_turn(
+                session_id=session_id,
+                provider="fake",
+                workdir="/tmp/x",
+                prompt_blocks=[{"type": "text", "text": "hi"}],
+            )
+            row = await _wait_turn_status(pod.store, ctx.turn_id, "running")
+            assert row["status"] == "running"
+            with pytest.raises(SessionBusy):
+                await pod.turn_manager.open_turn(
+                    session_id=session_id,
+                    provider="fake",
+                    workdir="/tmp/x",
+                    prompt_blocks=[{"type": "text", "text": "b"}],
+                )
+            assert ctx.task is not None
+            await asyncio.wait_for(ctx.task, timeout=15)
+    finally:
+        os.environ.pop("FAKE_SLEEP", None)
+        os.environ.pop("FAKE_EXIT_CODE", None)
+
+
+async def _wait_turn_status(store, turn_id: str, status: str, timeout: float = 5.0):
+    """轮询等待 turn 进入指定状态（spawn / 对账是异步任务，存在毫秒级窗口）。"""
+    deadline = asyncio.get_running_loop().time() + timeout
+    while asyncio.get_running_loop().time() < deadline:
+        row = await store.get_turn(turn_id)
+        if row is not None and row["status"] == status:
+            return row
+        await asyncio.sleep(0.05)
+    raise AssertionError(f"turn {turn_id} 未在 {timeout}s 内进入 {status}")

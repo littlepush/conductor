@@ -1,8 +1,8 @@
 """SQLite 存储底座（设计文档 D4 / §7.1）。
 
 aiosqlite 单连接 + WAL；schema 一次建齐（全部 IF NOT EXISTS，重复启动无害），
-meta 表记录 schema_version。本模块只管连接与建表；业务表读写属于后续
-阶段的 store 仓储层（唯一碰 SQL 的模块）。
+meta 表记录 schema_version。本模块只管连接与建表；业务表读写属于
+store 仓储层（唯一碰 SQL 的模块）。
 
 用法示例：
     db = Database(config.db_path)
@@ -13,6 +13,8 @@ meta 表记录 schema_version。本模块只管连接与建表；业务表读写
 """
 
 from __future__ import annotations
+
+from pathlib import Path
 
 import aiosqlite
 
@@ -129,7 +131,7 @@ CREATE TABLE IF NOT EXISTS metadata_snapshots (
 class Database:
     """aiosqlite 连接的薄封装：connect → init_schema → 使用 → close。"""
 
-    def __init__(self, path) -> None:
+    def __init__(self, path: Path) -> None:
         self._path = path
         self._conn: aiosqlite.Connection | None = None
 
@@ -162,7 +164,7 @@ class Database:
             self._conn = None
 
 
-async def read_schema_version(path) -> int | None:
+async def read_schema_version(path: Path) -> int | None:
     """读取库文件里的 schema_version（未记录返回 None；排障与测试用）。"""
     async with (
         aiosqlite.connect(path) as conn,
