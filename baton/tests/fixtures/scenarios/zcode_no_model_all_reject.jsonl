@@ -1,0 +1,4 @@
+{"op":"marker", "filename":"zcode_markers.txt"}
+{"op":"settings", "settings":{"model":{"available":[]},"thoughtLevel":{"available":[],"enabled":false}}}
+{"op":"reject", "method":"session/setModel", "code":-32602, "message":"Reasoning level is required for account:glm/GLM-5.2"}
+{"op":"events", "events":[{"type":"turn.started","turnId":"turn_1","payload":{}},{"type":"turn.failed","turnId":"turn_1","payload":{"error":{"code":-1,"message":"Select a model before continuing"}}}]}

@@ -1,0 +1,1 @@
+{"op":"reject", "method":"session/create", "code":-32602, "message":"workspace not allowed"}
