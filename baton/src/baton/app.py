@@ -31,7 +31,6 @@ from baton.catalog import (
     ProviderEntry,
     StartupCheckError,
     apply_override,
-    check_install,
     fidelity_of,
     resolve,
 )
@@ -72,7 +71,7 @@ from baton.metadata.render import render_human, render_json
 from baton.providers.acp.rpc import RpcError
 from baton.providers.acp.session import new_baton_instance
 from baton.providers.base import Binding, TurnContext, kill_child_sync
-from baton.providers.registry import build_provider
+from baton.providers.registry import build_provider, probe_install
 from baton.turn import TurnRunner, set_pdeathsig, watch_parent_die
 from baton.upstream.buffer import BufferOverflow, EventBuffer
 from baton.upstream.http import BindingClient, BindingHttpError
@@ -87,17 +86,18 @@ _ROLE_TAGS = {"assistant": "[assistant] ", "reasoning": "[reasoning] ", "user": 
 
 
 def prepare_entry(provider_name: str) -> ProviderEntry:
-    """启动自检：catalog 命中 → 本地覆盖 → 安装校验。
+    """启动自检：catalog 命中 → 本地覆盖 → 安装探测（mode 感知）。
 
     失败抛 StartupCheckError（退出码 2），不产生任何进程与网络行为。
+    zcode 的可用性由完整启动链路判定（入口 + node + provider 表），
+    不是单看 command 在不在 PATH 上。
     """
     entry = resolve(provider_name)
     override = load_provider_overrides().get(provider_name, {})
     entry = apply_override(entry, override)
-    if check_install(entry) is None:
-        raise StartupCheckError(
-            f"provider {provider_name} 未安装：找不到命令 `{entry.command}`，请先自行安装"
-        )
+    probe = probe_install(entry)
+    if not probe.ok:
+        raise StartupCheckError(f"provider {provider_name} 未安装或不可用：{probe.detail}")
     return entry
 
 
@@ -598,11 +598,11 @@ def doctor_entry(args: argparse.Namespace) -> int:
     退出码：0 = 无硬性故障；1 = 存在故障（server 已配置但不可达 / 日志目录不可写）。
     """
     failures = 0
-    print("== provider 安装状态 ==")
+    print("== provider 可用状态 ==")
     for entry in sorted(CATALOG.values(), key=lambda e: e.name):
-        installed = check_install(entry)
-        mark = "OK  " if installed else "INFO"
-        where = installed if installed else "未安装（run 该 provider 会以退出码 2 失败）"
+        probe = probe_install(entry)
+        mark = "OK  " if probe.ok else "INFO"
+        where = probe.detail if probe.ok else "不可用（run 该 provider 会以退出码 2 失败）"
         print(f"[{mark}] {entry.name}（{entry.mode}）：{where}")
 
     print("== 日志目录可写性 ==")
@@ -635,14 +635,18 @@ def doctor_entry(args: argparse.Namespace) -> int:
 
 
 def providers_list_entry() -> int:
-    """providers list：内置 catalog + 本机安装状态（内部排障用）。"""
+    """providers list：内置 catalog 与本机可用状态（列出的是全部可用 provider）。
+
+    可用性按 mode 感知探测：zcode 列出解析出的 node / 入口 / provider 表路径，
+    不可用时列出整条候选链，排障一眼可见缺了哪一环。
+    """
     entries = sorted(CATALOG.values(), key=lambda e: e.name)
     width = max([len(e.name) for e in entries] + [4])
-    print(f"{'NAME'.ljust(width)}  MODE  COMMAND     INSTALLED")
+    print(f"{'NAME'.ljust(width)}  MODE  COMMAND     AVAILABLE")
     for entry in entries:
-        installed = check_install(entry)
-        where = installed if installed else "未安装（自检失败，退出码 2）"
-        print(f"{entry.name.ljust(width)}  {entry.mode:<4}  {entry.command:<10}  {where}")
+        probe = probe_install(entry)
+        where = probe.detail if probe.ok else f"不可用（{probe.detail}；自检失败，退出码 2）"
+        print(f"{entry.name.ljust(width)}  {entry.mode:<5}  {entry.command:<10}  {where}")
     return EXIT_OK
 
 

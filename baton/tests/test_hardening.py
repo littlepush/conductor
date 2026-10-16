@@ -25,6 +25,7 @@ from baton.catalog import CATALOG, ProviderEntry
 from baton.providers.acp.session import AcpProvider
 from baton.providers.base import Binding, TurnContext, kill_child_sync
 from baton.providers.exec_mode.runner import ExecProvider
+from baton.providers.registry import InstallProbe
 from baton.turn import set_pdeathsig, watch_parent_die
 from mock_server import MockServer
 
@@ -298,7 +299,9 @@ def test_doctor_all_green(
     try:
         monkeypatch.setenv("BATON_HOME", str(tmp_path))
         monkeypatch.setenv("BATON_SERVER_URL", server.http_url)
-        monkeypatch.setattr(app_module, "check_install", lambda entry: "/fake/path")
+        monkeypatch.setattr(
+            app_module, "probe_install", lambda entry: InstallProbe(ok=True, detail="/fake/path")
+        )
         args = argparse.Namespace(server_url=server.http_url)
         code = app_module.doctor_entry(args)
         output = capsys.readouterr().out

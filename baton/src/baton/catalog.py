@@ -65,6 +65,20 @@ CATALOG: dict[str, ProviderEntry] = {
         missing=(),
         metadata_collectors=("acp", "opencode-server"),
     ),
+    # zcode：桌面安装包内的 zcode.cjs（无 ACP 支持），mode=zcode 走私有 app-server
+    # 方言；command/args 只是展示与兜底形态，真实 argv 由 providers/zcode/resolve.py
+    # 按本机环境解析（node 解释器 + 安装包入口 + 必需环境变量）。
+    "zcode": ProviderEntry(
+        name="zcode",
+        mode="zcode",
+        command="zcode",
+        args=["app-server", "--stdio"],
+        compat_patch="none",
+        # 图片 prompt 不支持（zcode 的 attachments 机制暂未接）；其余能力对齐
+        # opencode：流式 / 工具归一 / resume / --agent / --thought-level /
+        # usage / metadata 采集（通道落地前 metadata_collectors 保持为空）。
+        missing=("image_prompt",),
+    ),
 }
 
 
