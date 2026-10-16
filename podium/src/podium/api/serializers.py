@@ -41,15 +41,23 @@ def extract_turn_params(
     provider = body.get("provider")
     workdir = body.get("workdir")
     agent = body.get("agent")
+    thought_level = body.get("thought_level")
     text = body.get("text")
     prompt = body.get("prompt")
 
-    for name, value in (("provider", provider), ("workdir", workdir), ("agent", agent)):
+    for name, value in (
+        ("provider", provider),
+        ("workdir", workdir),
+        ("agent", agent),
+        ("thought_level", thought_level),
+    ):
         if value is not None and (not isinstance(value, str) or not value.strip()):
             return fail(f"{name} 必须是非空字符串")
     provider = provider.strip() if isinstance(provider, str) else None
     workdir = workdir.strip() if isinstance(workdir, str) else None
     agent = agent.strip() if isinstance(agent, str) else None
+    # thought_level 只校验非空字符串，值内容不校验（透传；非法值由 baton 降级，设计 D5）
+    thought_level = thought_level.strip() if isinstance(thought_level, str) else None
 
     if require_all:
         if not provider:
@@ -69,7 +77,13 @@ def extract_turn_params(
             return fail("prompt 必须是非空块列表")
         blocks = prompt
 
-    return {"provider": provider, "workdir": workdir, "agent": agent, "blocks": blocks}, None
+    return {
+        "provider": provider,
+        "workdir": workdir,
+        "agent": agent,
+        "thought_level": thought_level,
+        "blocks": blocks,
+    }, None
 
 
 def resolve_workdir(

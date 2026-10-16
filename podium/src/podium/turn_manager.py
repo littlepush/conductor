@@ -73,6 +73,7 @@ class ActiveTurn:
     prompt_blocks: list[dict]
     token: str
     created_at: str
+    thought_level: str | None = None
     baton_instance: str | None = None
     process: asyncio.subprocess.Process | None = None
     stop_reason: str | None = None  # turn_finished 事件先行置态
@@ -217,6 +218,7 @@ class TurnManager:
         workdir: str,
         prompt_blocks: list[dict],
         agent: str | None = None,
+        thought_level: str | None = None,
     ) -> ActiveTurn:
         """发布一个 turn：校验 → 登记（锁内）→ 异步 spawn。返回在途上下文。"""
         validate_prompt_blocks(prompt_blocks)
@@ -226,6 +228,7 @@ class TurnManager:
             workdir=workdir,
             prompt_blocks=prompt_blocks,
             agent=agent,
+            thought_level=thought_level,
         )
         ctx.task = asyncio.get_running_loop().create_task(self._run_turn(ctx))
         return ctx
@@ -238,6 +241,7 @@ class TurnManager:
         workdir: str,
         prompt_blocks: list[dict],
         agent: str | None = None,
+        thought_level: str | None = None,
         ensure_session: bool = True,
     ) -> ActiveTurn:
         """登记在途 turn（不 spawn）：锁内「查会话 → 查在途 → 插行 → 登记」。
@@ -260,6 +264,7 @@ class TurnManager:
                 session_id=session_id,
                 provider=provider,
                 agent=agent,
+                thought_level=thought_level,
                 workdir=workdir,
                 prompt_blocks=prompt_blocks,
                 status="pending",
@@ -287,6 +292,7 @@ class TurnManager:
                 prompt_blocks=prompt_blocks,
                 token=secrets.token_urlsafe(32),
                 created_at=now,
+                thought_level=thought_level,
             )
             self._active[session_id] = ctx
             self._tokens[ctx.token] = ctx
@@ -301,7 +307,12 @@ class TurnManager:
     # ---- spawn 与监控 ----
 
     def build_spawn_argv(self, ctx: ActiveTurn) -> list[str]:
-        """组装 spawn argv（--agent 按需附加；server-url 注入回环地址，§8.2 覆盖表）。"""
+        """组装 spawn argv（--agent / --thought-level 按需附加；server-url 注入回环地址）。
+
+        --thought-level 一律等号形式（设计 D5）：argparse 对 --opt=value 把
+        = 后整体视为值，值以 - 开头（如 -x、--foo）也不会被解析成旗标，
+        杜绝 argv 值注入。
+        """
         argv = [
             self._baton_exec,
             "run",
@@ -314,6 +325,8 @@ class TurnManager:
         ]
         if ctx.agent:
             argv += ["--agent", ctx.agent]
+        if ctx.thought_level:
+            argv.append(f"--thought-level={ctx.thought_level}")
         argv += ["--server-url", self.server_base_url]
         return argv
 

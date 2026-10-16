@@ -111,7 +111,11 @@ pending ──spawn 成功──▶ running ──┬─ turn_finished(end_turn)
 
 ## 5. 数据模型与写入时机
 
-八张表（七张业务表 + meta 元信息表；schema 一次建齐，`meta.schema_version=1`）：`meta` / `sessions` / `bindings` / `turns` / `messages` / `tool_calls` / `events` / `metadata_snapshots`。
+八张表（七张业务表 + meta 元信息表；schema 一次建齐，`meta.schema_version=2`）：`meta` / `sessions` / `bindings` / `turns` / `messages` / `tool_calls` / `events` / `metadata_snapshots`。
+
+> schema_version 1 → 2（2026-10-17，W5）：`turns` 建表语句直接加列
+> `thought_level TEXT`（nullable，NULL = 未指定），纯记录 schema 变化。
+> **无迁移机制**——开发阶段存量旧库由用户删除重建。
 
 | 数据 | 写入时机 | 说明 |
 | --- | --- | --- |
@@ -153,4 +157,4 @@ pending ──spawn 成功──▶ running ──┬─ turn_finished(end_turn)
 
 ## 8. 与 baton 的依赖边界
 
-podium **不 import** baton 包（测试亦不 import——聚合对齐用同源用例数据而非跨包引用）；只 spawn `baton` 可执行文件（`--baton-exec` / `PODIUM_BATON_EXEC` / PATH 查找），交互全部经冻结协议：WS attach / 命令 / 事件 + binding HTTP。baton 侧要求：含 D16 令牌支持（S1 前置合入）与 `--agent` 参数（决策 11）。
+podium **不 import** baton 包（测试亦不 import——聚合对齐用同源用例数据而非跨包引用）；只 spawn `baton` 可执行文件（`--baton-exec` / `PODIUM_BATON_EXEC` / PATH 查找），交互全部经冻结协议：WS attach / 命令 / 事件 + binding HTTP。baton 侧要求：含 D16 令牌支持（S1 前置合入）、`--agent` 参数（决策 11）与 `--thought-level` 参数（W5；podium 以 `--thought-level=<value>` 等号形式拼接透传发布请求的 `thought_level`，无法生效由 baton 降级 error 事件）。

@@ -17,6 +17,7 @@
 
 import asyncio
 import json
+import os
 from dataclasses import replace
 
 import pytest
@@ -391,6 +392,56 @@ async def test_agent_passthrough_and_env_injection(podium_config) -> None:
             assert argv2[argv2.index("--agent") + 1] == "plan"
         finally:
             os.environ.pop("FAKE_OBSERVE_FILE", None)
+
+
+@pytest.mark.asyncio
+async def test_thought_level_equals_form_and_injection_safe(podium_config) -> None:
+    """thought_level 透传（设计 D5）：argv 一律等号形式；值含前导 - 时仍安全，
+    fake_baton 侧按同一语义解析（argparse 把 = 后整体视为值）。"""
+    async with running_podium(fake_config(podium_config, None)) as pod:
+        session_id = await make_session(pod.store)
+        os.environ["FAKE_OBSERVE_FILE"] = str(pod.config.home / "observe-tl.json")
+        try:
+            ctx = await pod.turn_manager.publish_turn(
+                session_id=session_id,
+                provider="fake",
+                workdir="/tmp/x",
+                prompt_blocks=[{"type": "text", "text": "hi"}],
+                thought_level="--foo",
+            )
+            assert ctx.task is not None
+            await asyncio.wait_for(ctx.task, timeout=15)
+        finally:
+            os.environ.pop("FAKE_OBSERVE_FILE", None)
+        row = await pod.store.get_turn(ctx.turn_id)
+        assert row["thought_level"] == "--foo"
+        observation = json.loads((pod.config.home / "observe-tl.json").read_text(encoding="utf-8"))
+        argv = observation["argv"]
+        assert "--thought-level=--foo" in argv
+        # 值没有被解析成旗标：argv 里不存在独立的 "--foo" 项
+        assert "--foo" not in argv
+        assert observation["thought_level"] == "--foo"
+
+        # 省略 → argv 无该参数、列为 NULL
+        os.environ["FAKE_OBSERVE_FILE"] = str(pod.config.home / "observe-tl-omit.json")
+        try:
+            ctx2 = await pod.turn_manager.publish_turn(
+                session_id=session_id,
+                provider="fake",
+                workdir="/tmp/x",
+                prompt_blocks=[{"type": "text", "text": "hi2"}],
+            )
+            assert ctx2.task is not None
+            await asyncio.wait_for(ctx2.task, timeout=15)
+        finally:
+            os.environ.pop("FAKE_OBSERVE_FILE", None)
+        row2 = await pod.store.get_turn(ctx2.turn_id)
+        assert row2["thought_level"] is None
+        observation2 = json.loads(
+            (pod.config.home / "observe-tl-omit.json").read_text(encoding="utf-8")
+        )
+        assert not any(a.startswith("--thought-level=") for a in observation2["argv"])
+        assert observation2["thought_level"] is None
 
 
 @pytest.mark.asyncio

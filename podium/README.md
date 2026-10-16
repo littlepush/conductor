@@ -68,9 +68,14 @@ curl http://127.0.0.1:4099/api/health
 ```bash
 curl -X POST http://127.0.0.1:4099/api/sessions \
   -H 'Content-Type: application/json' \
-  -d '{"provider": "opencode", "workdir": "/path/to/project", "text": "把 README 里的安装步骤整理成表格"}'
+  -d '{"provider": "opencode", "workdir": "/path/to/project", "text": "把 README 里的安装步骤整理成表格", "thought_level": "low"}'
 # 202 {"session_id": "cs_...", "turn_id": "tn_...", "status": "pending"}
 ```
+
+`thought_level` 是可选的推理力度档位（如 low / high / max，取值见
+`GET /api/providers/metadata` 的 `thought_levels`）；省略 = 不调整；podium
+只校验非空字符串、值内容透传不校验——无法生效时 baton 上报
+`thought_level_apply_failed` error 事件后降级继续，turn 不会因此中断。
 
 向同一会话追加 turn（provider / workdir 省略时回退会话缺省值）：
 

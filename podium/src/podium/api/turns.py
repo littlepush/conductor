@@ -57,6 +57,7 @@ async def append_turn(request: web.Request) -> web.Response:
             workdir=workdir,
             prompt_blocks=params["blocks"],
             agent=params["agent"],
+            thought_level=params["thought_level"],
         )
     except InvalidPromptBlock as exc:
         return bad_request(str(exc))

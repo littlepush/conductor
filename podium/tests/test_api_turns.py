@@ -196,6 +196,70 @@ async def test_agent_passthrough_via_http(podium_config) -> None:
 
 
 @pytest.mark.asyncio
+async def test_thought_level_passthrough_via_http(podium_config) -> None:
+    """thought_level（设计 D5/D7）：创建/追加 → spawn argv 含等号形式参数且落库回显；
+    不带 → argv 无该参数、turns.thought_level 为 NULL。"""
+    async with running_podium(fake_config(podium_config)) as pod:
+        observe = observe_path(pod, "tl-create")
+        os.environ["FAKE_OBSERVE_FILE"] = str(observe)
+        try:
+            created = await create_session_http(pod, thought_level="high")
+        finally:
+            os.environ.pop("FAKE_OBSERVE_FILE", None)
+        session_id = created["session_id"]
+        await wait_turn_terminal(pod.store, created["turn_id"])
+        row = await pod.store.get_turn(created["turn_id"])
+        assert row["thought_level"] == "high"
+        observation = json.loads(observe.read_text(encoding="utf-8"))
+        argv = observation["argv"]
+        # 等号形式（硬指标，设计 D5）
+        assert "--thought-level=high" in argv
+        # fake_baton 侧按等号语义解析正确
+        assert observation["thought_level"] == "high"
+
+        # 追加带值 → 详情回显；不带 → argv 无参数、列为 NULL
+        observe2 = observe_path(pod, "tl-append")
+        os.environ["FAKE_OBSERVE_FILE"] = str(observe2)
+        try:
+            async with (
+                aiohttp.ClientSession() as session,
+                session.post(
+                    f"{pod.base_url}/api/sessions/{session_id}/turns",
+                    json={"text": "第二个", "thought_level": "low"},
+                ) as resp,
+            ):
+                assert resp.status == 202
+                second = (await resp.json())["turn_id"]
+        finally:
+            os.environ.pop("FAKE_OBSERVE_FILE", None)
+        await wait_turn_terminal(pod.store, second)
+        row2 = await pod.store.get_turn(second)
+        assert row2["thought_level"] == "low"
+        observation2 = json.loads(observe2.read_text(encoding="utf-8"))
+        assert "--thought-level=low" in observation2["argv"]
+
+        observe3 = observe_path(pod, "tl-omit")
+        os.environ["FAKE_OBSERVE_FILE"] = str(observe3)
+        try:
+            async with (
+                aiohttp.ClientSession() as session,
+                session.post(
+                    f"{pod.base_url}/api/sessions/{session_id}/turns",
+                    json={"text": "第三个"},
+                ) as resp,
+            ):
+                assert resp.status == 202
+                third = (await resp.json())["turn_id"]
+        finally:
+            os.environ.pop("FAKE_OBSERVE_FILE", None)
+        await wait_turn_terminal(pod.store, third)
+        row3 = await pod.store.get_turn(third)
+        assert row3["thought_level"] is None
+        observation3 = json.loads(observe3.read_text(encoding="utf-8"))
+        assert not any(a.startswith("--thought-level=") for a in observation3["argv"])
+
+
+@pytest.mark.asyncio
 async def test_turn_detail_and_ownership(podium_config) -> None:
     """turn 详情返回全部业务字段；tid 不属于该会话 → 404；会话不存在 → 404。"""
     async with running_podium(fake_config(podium_config)) as pod:
