@@ -63,21 +63,33 @@ class ExecProvider:
             raise StartupCheckError(f"provider {self.name} 的 timeout_seconds 必须为正数")
 
     async def open_session(
-        self, workdir: str, binding: Binding | None, agent: str | None = None
+        self,
+        workdir: str,
+        binding: Binding | None,
+        agent: str | None = None,
+        thought_level: str | None = None,
     ) -> ExecSession:
         """打开 exec 会话：无状态——binding 恒按 miss 处理（§3.5），resumed=new。
 
         exec 模式无 agent 概念（评审决策 11）：携带 --agent 即配置非法（退出码 2）。
+        exec 模式无 ACP 会话（设计 D4 情形④）：携带 thought_level 降级不抛异常，
+        原因记录在 session.thought_level_apply_error，turn 照常执行。
         """
         if agent:
             raise StartupCheckError(
                 f"provider {self.name} 为 exec 模式（无 agent 概念），不支持 --agent：{agent}"
             )
-        return ExecSession(
+        session = ExecSession(
             entry=self._entry,
             workdir=workdir,
             baton_instance=new_baton_instance(),
         )
+        if thought_level:
+            session.thought_level_apply_error = (
+                "thought_level_apply_failed: exec 模式（无 ACP 会话），"
+                f"不支持设置推理力度档位：{thought_level}"
+            )
+        return session
 
     async def stop(self) -> None:
         """provider 级资源回收：无。"""
@@ -97,6 +109,8 @@ class ExecSession:
         # 会话语义（§3.5）：无状态
         self.agent_session_id = ""  # 恒空：exec 无 provider 会话 id
         self.resumed = "new"
+        # thought_level 降级原因（设计 D4 情形④）：exec 模式恒无法设置，非空即降级
+        self.thought_level_apply_error: str | None = None
 
     # ---- 属性 ----
 

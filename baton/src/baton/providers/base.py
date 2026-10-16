@@ -46,14 +46,20 @@ class Provider(Protocol):
         ...
 
     async def open_session(
-        self, workdir: str, binding: Binding | None, agent: str | None = None
+        self,
+        workdir: str,
+        binding: Binding | None,
+        agent: str | None = None,
+        thought_level: str | None = None,
     ) -> AgentSession:
         """spawn → initialize（含补丁匹配）→ resume / load（吞 replay）/ new。
 
         workdir 作为 ACP session 的 cwd（决策 18：--workdir 必传）；
         binding 为 None 时 new，成功后由调用方负责写回 binding；
         agent 非空时在会话建立后、session_started 上报前切换 mode
-        （评审决策 11；未知 agent → StartupCheckError，退出码 2）。
+        （评审决策 11；未知 agent → StartupCheckError，退出码 2）；
+        thought_level 非空时同位设置推理力度档位（设计 D3/D4）：
+        无法生效时降级不抛异常，原因记录在 session.thought_level_apply_error。
         """
         ...
 

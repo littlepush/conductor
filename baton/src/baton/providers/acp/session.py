@@ -60,9 +60,17 @@ class AcpProvider:
             )
 
     async def open_session(
-        self, workdir: str, binding: Binding | None, agent: str | None = None
+        self,
+        workdir: str,
+        binding: Binding | None,
+        agent: str | None = None,
+        thought_level: str | None = None,
     ) -> AcpSession:
-        """spawn → initialize → 按恢复策略建会话（agent 非空时随后切换 mode）。"""
+        """spawn → initialize → 按恢复策略建会话。
+
+        agent 非空时随后切换 mode；thought_level 非空时随后设置推理力度档位
+        （失败降级不抛异常，原因记录在 session.thought_level_apply_error）。
+        """
         transport = AgentTransport(
             command=self._entry.command,
             args=list(self._entry.args),
@@ -106,6 +114,9 @@ class AcpProvider:
             if agent:
                 # agent 切换必须在 session_started 上报之前完成（评审决策 11 / v1.8.1）
                 await session.apply_agent_selection(agent)
+            if thought_level:
+                # 档位设置同样在 session_started 之前；失败降级不阻断（设计 D3 / D4）
+                await session.apply_thought_level(thought_level)
         except BaseException:
             await session.close()  # 切换失败不留 agent 孤儿进程
             raise
@@ -154,6 +165,10 @@ class AcpSession:
         self._baton_instance = new_baton_instance()
         self.agent_session_id = ""
         self.resumed = "new"
+        # thought_level 降级原因（设计 D4）：None = 未尝试或已生效；
+        # 非空 = 结构化原因文本（含错误码前缀），app 层据此上报 error 事件（W2 接线）。
+        # open_session 不因此抛异常；仅 ConnectionError（传输层死亡）走既有 exit 4 路径。
+        self.thought_level_apply_error: str | None = None
         rpc._baton_session = self  # noqa: SLF001 - 通知回路的反向接线
 
     # ---- 通知入口（rpc 回调） ----
@@ -247,6 +262,60 @@ class AcpSession:
         raise StartupCheckError(
             f"provider 未声明 mode 能力（无 modes / configOptions mode），无法切换 agent：{agent}"
         )
+
+    async def apply_thought_level(self, thought_level: str) -> None:
+        """设置推理力度档位（设计 D1 / D4 / D5；在 session_started 上报前调用）。
+
+        流程：按 category="thought_level" 检索 configOptions（configId 动态获取，
+        禁止硬编码如 "effort"）→ 值在该选项 options 列表内才下发
+        session/set_config_option（参数键统一用 configId，见 §6.1）。
+
+        降级不抛异常（与 --agent 的 StartupCheckError 刻意不对称）：
+        ① 无 thought_level 选项；② 值不在 options 列表；③ agent 应答 RpcError。
+        三种情形都把结构化原因写入 self.thought_level_apply_error 后返回，
+        turn 继续执行；传输层死亡（ConnectionError）不在捕获范围，仍向上抛。
+        """
+        result = getattr(self, "_establish_result", None)
+        config_options = result.get("configOptions") if isinstance(result, dict) else None
+        group: dict | None = None
+        if isinstance(config_options, list):
+            for item in config_options:
+                if isinstance(item, dict) and item.get("category") == "thought_level":
+                    group = item
+                    break
+
+        options = group.get("options") if isinstance(group, dict) else None
+        config_id = str(group.get("id", "")) if isinstance(group, dict) else ""
+        if not isinstance(options, list) or not options or not config_id:
+            # 情形①：模型无 variants 时该选项整体消失（实测 F4），档位维持 agent 自身值
+            self.thought_level_apply_error = (
+                "thought_level_apply_failed: provider 未声明 thought_level 选项，"
+                f"无法设置档位：{thought_level}"
+            )
+            return
+
+        values = [
+            str(item.get("value"))
+            for item in options
+            if isinstance(item, dict) and item.get("value") is not None
+        ]
+        if thought_level not in values:
+            # 情形②：值域随模型变化（实测 F4/F5），提前拦截避免依赖 agent 报错语义
+            self.thought_level_apply_error = (
+                f"thought_level_apply_failed: 档位 {thought_level} 不在可用值域中（可用：{values}）"
+            )
+            return
+
+        try:
+            await self._rpc.request(
+                "session/set_config_option",
+                {"sessionId": self.agent_session_id, "configId": config_id, "value": thought_level},
+            )
+        except RpcError as exc:
+            # 情形③：agent 拒绝（实测 F3，如 -32602）；降级继续
+            self.thought_level_apply_error = (
+                f"thought_level_apply_failed: agent 拒绝设置（{exc}）；可用值域：{values}"
+            )
 
     # ---- 属性 ----
 

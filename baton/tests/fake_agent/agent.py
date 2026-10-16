@@ -140,7 +140,10 @@ class FakeAgent:
             self._record_mode(f"set_mode:{params.get('modeId')}")
             self._respond(request_id, {})
         elif method == "session/set_config_option":
-            self._record_mode(f"set_config_option:{params.get('category')}:{params.get('value')}")
+            # ACP 规范下 set_config_option 用 configId（thought_level 等类别）；
+            # 既有 mode 路径用 category——两者取非空者记录，兼容两种调用形态
+            key = params.get("configId") or params.get("category")
+            self._record_mode(f"set_config_option:{key}:{params.get('value')}")
             self._respond(request_id, {})
         elif method == "session/resume":
             self._respond(request_id, {})
