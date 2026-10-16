@@ -111,6 +111,19 @@ async def make_session(
     return sid
 
 
+async def wait_turn_terminal(store, turn_id: str, timeout: float = 15.0) -> dict:
+    """轮询等待 turn 进入终态（受控 baton 退出与对账是异步任务，毫秒级窗口）。"""
+    import asyncio
+
+    deadline = asyncio.get_running_loop().time() + timeout
+    while asyncio.get_running_loop().time() < deadline:
+        row = await store.get_turn(turn_id)
+        if row is not None and row["status"] not in ("pending", "running"):
+            return row
+        await asyncio.sleep(0.05)
+    raise AssertionError(f"turn {turn_id} 未在 {timeout}s 内进入终态")
+
+
 def make_event(
     event: str,
     *,

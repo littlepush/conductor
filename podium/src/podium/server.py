@@ -19,6 +19,8 @@ import sys
 from aiohttp import web
 
 from podium import __version__
+from podium.api import sessions as api_sessions
+from podium.api import turns as api_turns
 from podium.appkeys import (
     KEY_BATON_VERSION,
     KEY_BUS,
@@ -28,7 +30,7 @@ from podium.appkeys import (
     KEY_STORE,
     KEY_TURN_MANAGER,
 )
-from podium.auth import internal_access_control
+from podium.auth import access_control
 from podium.bus import Bus
 from podium.config import Config
 from podium.db import Database
@@ -132,15 +134,32 @@ def create_app(
     baton_version 由 serve() 启动时探测后传入；进程内测试也可注入固定值。
     spawn_env 是 spawn baton 子进程时的额外环境变量（测试隔离用，如 HOME 覆盖）。
     """
-    app = web.Application(middlewares=[internal_access_control])
+    app = web.Application(middlewares=[access_control])
     app[KEY_CONFIG] = config
     app[KEY_BATON_VERSION] = baton_version
     app[KEY_SPAWN_ENV] = dict(spawn_env or {})
     app.cleanup_ctx.append(_lifecycle)
     app.router.add_get("/api/health", handle_health)
+    # /api/turns 路径不存在（评审决策 8）：任意 /api/turns* 显式 404（统一错误形态）
+    app.router.add_route("*", "/api/turns{tail:.*}", _api_turns_not_found)
+    api_sessions.register_routes(app)
+    api_turns.register_routes(app)
     baton_ws.register_routes(app)
     binding.register_routes(app)
     return app
+
+
+async def _api_turns_not_found(request: web.Request) -> web.Response:
+    """/api/turns* 恒 404：turn 不单独读写，一切经 /api/sessions/{sid}/turns 层级。"""
+    return web.json_response(
+        {
+            "error": {
+                "code": "not_found",
+                "message": "/api/turns 路径不存在（用 /api/sessions/{sid}/turns）",
+            }
+        },
+        status=404,
+    )
 
 
 async def serve(config: Config) -> None:

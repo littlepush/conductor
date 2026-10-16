@@ -25,7 +25,7 @@ from conftest import make_session, running_podium
 from podium.appkeys import KEY_TURN_MANAGER, REQUEST_TURN_CTX
 from podium.auth import (
     WS_BATON_PATH,
-    internal_access_control,
+    access_control,
     is_internal_path,
     is_loopback,
     normalize_remote,
@@ -138,7 +138,7 @@ def _run_middleware(remote: str, path: str, headers: dict | None, token: str):
         transport=_FakeTransport((remote, 54321)),
         app=app,
     )
-    response = asyncio.run(internal_access_control(request, handler))
+    response = asyncio.run(access_control(request, handler))
     return response, reached, ctx_seen
 
 

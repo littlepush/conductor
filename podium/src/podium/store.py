@@ -1,8 +1,8 @@
 """仓储层：七张表的读写（唯一碰 SQL 的模块，设计文档 §5.2）。
 
-S1 阶段覆盖内部通道所需的最小集合：会话存在性查询、turn 行读写、
-事件去重落库、binding 查询与写回、启动恢复批量置态；其余接口
-（会话列表 / 分页 / 级联删除等）随 S2 客户端 API 阶段补齐。
+覆盖内部通道与客户端 API 所需的全部读写：会话（含分页列表）、turn
+（行读写、分页）、消息（user prompt 落库 + 历史）、工具调用、事件
+（去重落库 + 翻页）、binding、启动恢复批量置态、会话级联硬删。
 
 用法示例：
     store = Store(db.connection)
@@ -19,6 +19,26 @@ import aiosqlite
 
 # turn 的非终态集合（启动恢复 D14 的扫描范围）
 NONTERMINAL_STATUSES = ("pending", "running")
+
+# turn 表允许更新的列白名单（update_turn 的强约束，杜绝动态拼列引入未知列）
+TURN_UPDATABLE_COLUMNS = frozenset(
+    {
+        "status",
+        "stop_reason",
+        "exit_code",
+        "baton_instance",
+        "baton_version",
+        "agent_session_id",
+        "error_code",
+        "error_message",
+        "started_at",
+        "finished_at",
+        "duration_ms",
+        "usage_json",
+        "prompt_summary",
+        "open_tool_calls_json",
+    }
+)
 
 
 def _row_to_dict(row: aiosqlite.Row, cursor: aiosqlite.Cursor) -> dict[str, Any]:
@@ -58,6 +78,47 @@ class Store:
             (session_id, title, default_provider, default_workdir, created_at, created_at),
         )
         await self._conn.commit()
+
+    async def get_session(self, session_id: str) -> dict[str, Any] | None:
+        """按 id 取会话行（无则 None；详情接口与缺省值回退用）。"""
+        async with self._conn.execute(
+            "SELECT * FROM sessions WHERE session_id = ?", (session_id,)
+        ) as cursor:
+            row = await cursor.fetchone()
+        return _row_to_dict(row, cursor) if row is not None else None
+
+    async def list_sessions(self, limit: int, offset: int) -> tuple[list[dict[str, Any]], int]:
+        """会话列表（按插入倒序），返回 (当前页行, 总数)。"""
+        async with self._conn.execute("SELECT COUNT(*) FROM sessions") as cursor:
+            total = (await cursor.fetchone())[0]
+        async with self._conn.execute(
+            "SELECT * FROM sessions ORDER BY rowid DESC LIMIT ? OFFSET ?",
+            (limit, offset),
+        ) as cursor:
+            rows = await cursor.fetchall()
+        return [_row_to_dict(row, cursor) for row in rows], total
+
+    async def delete_session_cascade(self, session_id: str) -> int:
+        """级联硬删会话（turn / 消息 / 工具调用 / 事件 / binding 一并清）。
+
+        调用方必须已持有该 session 的发布锁（D13）并确认无在途 turn。
+        返回删除的 turn 行数（0 = 会话不存在，供上层判 404）。
+        """
+        cursor = await self._conn.execute(
+            "SELECT COUNT(*) FROM turns WHERE session_id = ?", (session_id,)
+        )
+        turn_count = (await cursor.fetchone())[0]
+        for table in (
+            "messages",
+            "tool_calls",
+            "events",
+            "turns",
+            "bindings",
+            "sessions",
+        ):
+            await self._conn.execute(f"DELETE FROM {table} WHERE session_id = ?", (session_id,))
+        await self._conn.commit()
+        return turn_count
 
     # ---- turn ----
 
@@ -108,10 +169,28 @@ class Store:
             row = await cursor.fetchone()
         return _row_to_dict(row, cursor) if row is not None else None
 
+    async def list_turns(
+        self, session_id: str, limit: int, offset: int
+    ) -> tuple[list[dict[str, Any]], int]:
+        """会话的 turn 列表（按插入倒序，§8.3），返回 (当前页行, 总数)。"""
+        async with self._conn.execute(
+            "SELECT COUNT(*) FROM turns WHERE session_id = ?", (session_id,)
+        ) as cursor:
+            total = (await cursor.fetchone())[0]
+        async with self._conn.execute(
+            "SELECT * FROM turns WHERE session_id = ? ORDER BY rowid DESC LIMIT ? OFFSET ?",
+            (session_id, limit, offset),
+        ) as cursor:
+            rows = await cursor.fetchall()
+        return [_row_to_dict(row, cursor) for row in rows], total
+
     async def update_turn(self, turn_id: str, **fields: Any) -> None:
-        """按字段更新 turn 行（只接受建表已有的列名）。"""
+        """按字段更新 turn 行（列名经白名单强校验，动态拼列只拼白名单内的列）。"""
         if not fields:
             return
+        unknown = set(fields) - TURN_UPDATABLE_COLUMNS
+        if unknown:
+            raise ValueError(f"turn 不允许更新这些列：{sorted(unknown)}")
         columns = ", ".join(f"{name} = ?" for name in fields)
         values = [*fields.values(), turn_id]
         await self._conn.execute(f"UPDATE turns SET {columns} WHERE turn_id = ?", values)
@@ -163,6 +242,74 @@ class Store:
         """按到达序（seq）取 turn 的全部原始事件（测试与排障用）。"""
         async with self._conn.execute(
             "SELECT * FROM events WHERE turn_id = ? ORDER BY seq", (turn_id,)
+        ) as cursor:
+            rows = await cursor.fetchall()
+        return [_row_to_dict(row, cursor) for row in rows]
+
+    async def list_events(
+        self, turn_id: str, *, after_seq: int = 0, limit: int
+    ) -> list[dict[str, Any]]:
+        """turn 的原始事件顺序翻页（seq > after_seq，升序；§8.3 events 接口）。"""
+        async with self._conn.execute(
+            "SELECT * FROM events WHERE turn_id = ? AND seq > ? ORDER BY seq LIMIT ?",
+            (turn_id, after_seq, limit),
+        ) as cursor:
+            rows = await cursor.fetchall()
+        return [_row_to_dict(row, cursor) for row in rows]
+
+    # ---- 消息 / 工具调用（S2 历史接口读取；user prompt 发布时落库） ----
+
+    async def insert_message(
+        self,
+        *,
+        turn_id: str,
+        session_id: str,
+        message_id: str,
+        role: str,
+        origin: str,
+        content_blocks: list[dict],
+        content_text: str,
+        started_at: str,
+    ) -> None:
+        """插入消息行（S2 仅 user prompt：origin=podium、发布即闭合）。"""
+        await self._conn.execute(
+            "INSERT INTO messages(turn_id, session_id, message_id, role, subagent, origin,"
+            " content_json, content_text, synthetic_message_id, started_at, ended_at)"
+            " VALUES (?, ?, ?, ?, NULL, ?, ?, ?, 0, ?, ?)",
+            (
+                turn_id,
+                session_id,
+                message_id,
+                role,
+                origin,
+                json.dumps(content_blocks, ensure_ascii=False),
+                content_text,
+                started_at,
+                started_at,
+            ),
+        )
+        await self._conn.commit()
+
+    async def list_messages_by_turn(self, turn_id: str) -> list[dict[str, Any]]:
+        """turn 的消息（按全局 id 升序）。"""
+        async with self._conn.execute(
+            "SELECT * FROM messages WHERE turn_id = ? ORDER BY id", (turn_id,)
+        ) as cursor:
+            rows = await cursor.fetchall()
+        return [_row_to_dict(row, cursor) for row in rows]
+
+    async def list_messages_by_session(self, session_id: str) -> list[dict[str, Any]]:
+        """会话全量历史（跨 turn 按消息 id 排序，§8.3）。"""
+        async with self._conn.execute(
+            "SELECT * FROM messages WHERE session_id = ? ORDER BY id", (session_id,)
+        ) as cursor:
+            rows = await cursor.fetchall()
+        return [_row_to_dict(row, cursor) for row in rows]
+
+    async def list_tool_calls(self, turn_id: str) -> list[dict[str, Any]]:
+        """turn 的工具调用快照（按主键序）。"""
+        async with self._conn.execute(
+            "SELECT * FROM tool_calls WHERE turn_id = ? ORDER BY tool_call_id", (turn_id,)
         ) as cursor:
             rows = await cursor.fetchall()
         return [_row_to_dict(row, cursor) for row in rows]
