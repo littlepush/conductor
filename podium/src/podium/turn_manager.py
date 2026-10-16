@@ -24,10 +24,11 @@ import secrets
 from dataclasses import dataclass, field
 from typing import Any
 
-from podium.api.serializers import text_content
+from podium.aggregator import TurnAggregator
 from podium.bus import Bus
 from podium.ids import new_command_id, new_turn_id, now_ts
 from podium.store import NONTERMINAL_STATUSES, Store
+from podium.textutil import text_content
 
 logger = logging.getLogger("podium.turn")
 
@@ -70,6 +71,8 @@ class ActiveTurn:
     task: asyncio.Task | None = field(default=None, repr=False)
     # 活动 WS 连接（/ws/baton attach 后由 baton_ws 挂上；object 避免循环导入）
     connection: Any = None
+    # 消息聚合器（§5.5；turn 生命周期 = 聚合器生命周期，进程退出兜底冲刷）
+    aggregator: TurnAggregator = field(default_factory=TurnAggregator, repr=False)
 
 
 def reconcile_exit(
@@ -265,6 +268,7 @@ class TurnManager:
                 content_blocks=prompt_blocks,
                 content_text=text_content(prompt_blocks),
                 started_at=now,
+                ended_at=now,
             )
             ctx = ActiveTurn(
                 turn_id=turn_id,
@@ -334,6 +338,8 @@ class TurnManager:
         stderr_task = asyncio.get_running_loop().create_task(_drain_stderr(proc.stderr))
         exit_code = await proc.wait()
         stderr_tail = (await stderr_task).decode("utf-8", errors="replace")
+        # 进程退出兜底冲刷（§7.3：聚合缓冲不丢；未闭合 → ended_at=None）
+        await self._flush_aggregator(ctx, None)
         status, error_code, error_message = reconcile_exit(exit_code, ctx.stop_reason, stderr_tail)
         logger.info(
             "turn %s 进程退出：exit=%s → %s（stop_reason=%s）",
@@ -349,6 +355,24 @@ class TurnManager:
             error_message=None if error_message is None else error_message[:STDERR_TAIL_MAX],
             exit_code=exit_code,
         )
+
+    async def _flush_aggregator(self, ctx: ActiveTurn, ts: str | None) -> None:
+        """冲刷聚合缓冲并落库（turn_finished / 进程退出兜底；§7.3 消息不丢）。"""
+        closed = ctx.aggregator.flush(ts)
+        if closed is not None:
+            await self._store.insert_message(
+                turn_id=ctx.turn_id,
+                session_id=ctx.session_id,
+                message_id=closed.message_id,
+                role=closed.role,
+                origin="agent",
+                subagent=closed.subagent,
+                content_blocks=closed.content,
+                content_text=closed.text,
+                synthetic=closed.synthetic,
+                started_at=closed.started_at,
+                ended_at=closed.ended_at,
+            )
 
     async def _finalize(
         self,

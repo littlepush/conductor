@@ -24,6 +24,7 @@ from dataclasses import dataclass
 from aiohttp import WSMsgType, web
 
 from podium import __version__
+from podium.aggregator import AggregatedMessage, tool_call_row_from_event
 from podium.appkeys import KEY_BUS, KEY_STORE, KEY_TURN_MANAGER, REQUEST_TURN_CTX
 from podium.ids import new_command_id, now_ts
 from podium.turn_manager import ActiveTurn
@@ -144,6 +145,23 @@ async def _validate_attach(store, ctx: ActiveTurn, frame: dict) -> str | None:
     return None
 
 
+async def _insert_aggregated(store, ctx: ActiveTurn, msg: AggregatedMessage) -> None:
+    """聚合闭合消息落库（origin=agent；user prompt 由发布路径落，origin=podium）。"""
+    await store.insert_message(
+        turn_id=ctx.turn_id,
+        session_id=ctx.session_id,
+        message_id=msg.message_id,
+        role=msg.role,
+        origin="agent",
+        subagent=msg.subagent,
+        content_blocks=msg.content,
+        content_text=msg.text,
+        synthetic=msg.synthetic,
+        started_at=msg.started_at,
+        ended_at=msg.ended_at,
+    )
+
+
 async def _handle_event(
     app: web.Application, conn: BatonConnection, ctx: ActiveTurn, message: dict
 ) -> None:
@@ -186,8 +204,49 @@ async def _handle_event(
             "prompt": ctx.prompt_blocks,
         }
         await conn.ws.send_str(json.dumps(prompt_frame, ensure_ascii=False))
+    elif event == "message_chunk":
+        # 聚合（§5.5 服务端正式路径）：收到即拼，键切换时闭合旧消息落库
+        closed = ctx.aggregator.feed_chunk(
+            message_id=data.get("message_id"),
+            role=data.get("role"),
+            subagent=message.get("subagent"),
+            block_index=data.get("block_index"),
+            content=data.get("content"),
+            ts=ts,
+            synthetic=bool(data.get("synthetic_message_id")),
+        )
+        if closed is not None:
+            await _insert_aggregated(store, ctx, closed)
+    elif event == "message":
+        # 完整消息直通（自带闭合语义）：先冲刷当前缓冲，再落直通行
+        closed, direct = ctx.aggregator.feed_message(
+            message_id=data.get("message_id"),
+            role=data.get("role"),
+            subagent=message.get("subagent"),
+            content=data.get("content"),
+            ts=ts,
+            synthetic=bool(data.get("synthetic_message_id")),
+        )
+        if closed is not None:
+            await _insert_aggregated(store, ctx, closed)
+        await _insert_aggregated(store, ctx, direct)
+    elif event == "message_end":
+        # 显式闭合：产出当前缓冲
+        closed = ctx.aggregator.feed_message_end(ts)
+        if closed is not None:
+            await _insert_aggregated(store, ctx, closed)
+    elif event == "tool_call":
+        # 工具调用快照覆盖写（§7.3：事件本身就是完整快照）
+        row = tool_call_row_from_event(
+            turn_id=ctx.turn_id, session_id=ctx.session_id, data=data, ts=ts
+        )
+        if row is not None:
+            await store.upsert_tool_call(row)
     elif event == "turn_finished":
-        # 先行置态（进程退出做最终对账，§6.4）
+        # 先冲刷聚合缓冲（闭合消息 ended_at = turn_finished 的 ts），再先行置态
+        closed = ctx.aggregator.flush(ts)
+        if closed is not None:
+            await _insert_aggregated(store, ctx, closed)
         ctx.stop_reason = data.get("stop_reason")
         usage = data.get("usage")
         await store.update_turn(
