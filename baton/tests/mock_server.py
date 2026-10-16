@@ -21,6 +21,11 @@
 - put_binding_status：binding PUT 返回的 HTTP 状态码序列（模拟写回失败）；
 - double_prompt：session_started 后连发两条 prompt（模拟协议违反）；
 - cancel_on_event：收到指定事件类型后下发 cancel_turn。
+
+传输层鉴权（协议 v1「传输层鉴权」节，D16 配套）：构造时传 auth_token 即开启——
+- /ws/baton 握手无 Authorization / 错 token → 直接回 HTTP 403（终态拒绝）；
+- binding GET/PUT 无 Authorization / 错 token → HTTP 401；
+- 正确 token 放行；重连（同 token）放行。缺省 None = 不校验（既有用例不变）。
 """
 
 from __future__ import annotations
@@ -47,6 +52,7 @@ class MockServer:
         double_prompt: bool = False,
         cancel_on_event: str | None = None,
         auto_prompt: bool = True,
+        auth_token: str | None = None,
     ) -> None:
         self.reject_attach = reject_attach
         self.drop_after_events = drop_after_events
@@ -54,6 +60,7 @@ class MockServer:
         self.cancel_on_event = cancel_on_event
         self.auto_prompt = auto_prompt
         self.hang_after_events = hang_after_events
+        self.auth_token = auth_token
 
         self.bindings: dict[tuple[str, str], str] = {}
         self.events: list[dict] = []  # 首次出现顺序（已按 event_id 去重，模拟落库）
@@ -66,9 +73,21 @@ class MockServer:
         self.put_binding_status = list(put_binding_status or [])
         self._dropped = False  # drop_after_events 只断一次
         self._hung = False  # hang_after_events 只挂一次
+        # 传输层鉴权观测计数（测试断言用）
+        self.ws_reject_403 = 0  # WS 握手 403 次数
+        self.binding_reject_401 = 0  # binding 401 次数
 
         self._runner: web.AppRunner | None = None
         self._port = 0
+
+    # ---- 传输层鉴权 ----
+
+    def _authorized(self, request: web.Request) -> bool:
+        """校验 Authorization: Bearer <token>（未开鉴权恒 True）。"""
+        if not self.auth_token:
+            return True
+        header = request.headers.get("Authorization", "")
+        return header == f"Bearer {self.auth_token}"
 
     # ---- 生命周期 ----
 
@@ -108,6 +127,9 @@ class MockServer:
     # ---- binding HTTP ----
 
     async def _get_binding(self, request: web.Request) -> web.Response:
+        if not self._authorized(request):
+            self.binding_reject_401 += 1
+            return web.json_response({"error": "unauthorized"}, status=401)
         key = (request.match_info["session_id"], request.match_info["provider"])
         agent_session_id = self.bindings.get(key)
         if agent_session_id is None:
@@ -115,6 +137,9 @@ class MockServer:
         return web.json_response({"agent_session_id": agent_session_id})
 
     async def _put_binding(self, request: web.Request) -> web.Response:
+        if not self._authorized(request):
+            self.binding_reject_401 += 1
+            return web.json_response({"error": "unauthorized"}, status=401)
         key = (request.match_info["session_id"], request.match_info["provider"])
         payload = await request.json()
         if self.put_binding_status:
@@ -128,6 +153,10 @@ class MockServer:
     # ---- WS ----
 
     async def _ws_handler(self, request: web.Request) -> web.WebSocketResponse:
+        # 传输层鉴权：握手期校验（发生在 WebSocket 升级之前），失败直接 HTTP 403
+        if not self._authorized(request):
+            self.ws_reject_403 += 1
+            return web.Response(status=403, text="unauthorized")
         ws = web.WebSocketResponse()
         await ws.prepare(request)
 
