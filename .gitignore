@@ -62,5 +62,6 @@ logs/
 .env.*
 !.env.example
 
-# podium 打包配置入库（可复现构建；baton.spec 沿用既有边界暂不入库）
+# 打包配置入库（可复现构建）
 !podium.spec
+!baton.spec
