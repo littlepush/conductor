@@ -2,7 +2,7 @@
 
 | 项目 | 内容 |
 | --- | --- |
-| 文档状态 | 定稿（**podium API 的唯一权威源**，自 S6 起接替设计文档 §8） |
+| 文档状态 | 定稿（**podium API 的唯一权威源**，自 S6 起接替设计文档 §8）；2026-10-17 更新：发布参数新增 `thought_level`（W5） |
 | 基地址 | `http://<host>:<port>`，默认 `0.0.0.0:4099` |
 | 时间 | 全部 ISO 8601 UTC 毫秒（`2026-10-16T08:30:12.345Z`） |
 
@@ -75,10 +75,14 @@ curl -X POST http://127.0.0.1:4099/api/sessions \
   -d '{"provider": "opencode", "workdir": "/path/to/project", "text": "把安装步骤整理成表格"}'
 ```
 
-- body：`{provider, workdir, text? | prompt?, agent?}`
+- body：`{provider, workdir, text? | prompt?, agent?, thought_level?}`
   - `provider` / `workdir` 必填（workdir 须为存在的目录），并成为**会话缺省值**；
   - `text`（便捷字符串）与 `prompt[]`（结构化块，仅允许 `text` / `resource_link` 两类）**二选一**，同给 400；
   - `agent` 可选 = metadata 中 **mode 型（primary）条目的 id**（含 `default` 标记者即 provider 默认；补充通道的 subagent 条目 id 传入会被 baton exit 2 拒绝）；省略 = provider 默认，podium 透传不校验；
+  - `thought_level` 可选字符串 = provider 的推理力度档位值（合法取值见 metadata
+    `thought_levels`）；省略 = 不调整；podium 只校验非空字符串、值内容不校验
+    （透传），无法生效时 baton 上报 `thought_level_apply_failed` error 事件降级，
+    **turn 不阻断**；
 - 响应 `202`：
 
 ```json
@@ -96,7 +100,7 @@ curl -X POST http://127.0.0.1:4099/api/sessions/$SID/turns \
   -d '{"text": "再补充一个章节"}'
 ```
 
-- body：`{provider?, workdir?, text? | prompt?, agent?}`——缺省回退会话缺省值；显式传入仅覆盖本 turn，**缺省值固定不刷新**（D6）；
+- body：`{provider?, workdir?, text? | prompt?, agent?, thought_level?}`——缺省回退会话缺省值；显式传入仅覆盖本 turn，**缺省值固定不刷新**（D6）；`thought_level` 语义同 §4.1（非空字符串校验，值内容透传不校验）；
 - 查无会话 → 404；有在途 turn → 409 `session_busy`（同 session 串行，D13 锁）；响应 `202 {"turn_id": "…", "status": "pending"}`。
 
 ### 4.3 会话列表 / 详情
@@ -124,7 +128,7 @@ curl -X DELETE http://127.0.0.1:4099/api/sessions/$SID    # 204
 | 方法 路径 | 说明 |
 | --- | --- |
 | `GET /api/sessions/{sid}/turns` | 会话的 turn 列表（分页，创建时间倒序） |
-| `GET /api/sessions/{sid}/turns/{tid}` | turn 详情：status / stop_reason / exit_code / **agent** / created_at / started_at / finished_at / duration_ms / usage / error_code / error_message / baton_instance / baton_version / agent_session_id / prompt_summary / open_tool_calls |
+| `GET /api/sessions/{sid}/turns/{tid}` | turn 详情：status / stop_reason / exit_code / **agent** / **thought_level**（发布时指定的推理力度档位，NULL = 未指定）/ created_at / started_at / finished_at / duration_ms / usage / error_code / error_message / baton_instance / baton_version / agent_session_id / prompt_summary / open_tool_calls |
 | `POST /api/sessions/{sid}/turns/{tid}/cancel` | 取消在途 turn → 202 `{"turn_id","cancel_via":"command"\|"sigterm"}`；终态 → 409 `turn_not_cancellable`。有活动 baton 连接走 `cancel_turn` 命令，无连接向进程发 SIGTERM（协议声明二者等价） |
 | `GET /api/sessions/{sid}/turns/{tid}/messages` | turn 历史（归一化消息，分页） |
 | `GET /api/sessions/{sid}/turns/{tid}/tool_calls[?include=raw]` | 工具调用快照；**`?include=raw` 才含 raw 字段** |
@@ -155,7 +159,7 @@ curl -X DELETE http://127.0.0.1:4099/api/sessions/$SID    # 204
 | 接口 | 说明 |
 | --- | --- |
 | `GET /api/providers` | provider 清单（轻量，从缓存汇总，不触发采集）：`{"items":[{"provider","ok","collected_at"}]}`，无缓存为空列表 |
-| `GET /api/providers/metadata?workdir=&refresh=` | 全量能力采集，返回 baton metadata 信封原样（`baton_version` / `generated_at` / `providers[]`，含 models / agents / skills / commands 四类） |
+| `GET /api/providers/metadata?workdir=&refresh=` | 全量能力采集，返回 baton metadata 信封原样（`baton_version` / `generated_at` / `providers[]`，含 models / agents / skills / commands / thought_levels 五类） |
 | `GET /api/providers/{name}/metadata?workdir=&refresh=` | 单 provider 采集，返回该条目原样；无此条目 404 |
 
 - 响应头 `X-Podium-Cache: hit / miss`；缓存 TTL **300 秒**；`refresh=true` 跳过缓存读强制重采；
@@ -230,6 +234,7 @@ C: {"frame":"unsubscribe","sub_id":"sub_01j…"}
 | `--server-url` | podium 注入 `http://127.0.0.1:<port>`（回环恒为本机） |
 | `BATON_AUTH_TOKEN`（env） | podium spawn 生成注入的 turn 级一次性令牌（D16） |
 | `--agent`（可选） | 发布请求 `agent`（mode 型条目 id；省略 = provider 默认；podium 透传不校验，未知 id 由 baton exit 2 拒绝） |
+| `--thought-level`（可选） | 发布请求 `thought_level`（推理力度档位；省略 = 不调整；podium 透传不校验，无法生效由 baton 降级 error 事件；**一律等号形式拼接** `--thought-level=<value>`，值以 `-` 开头也不会被解析成旗标） |
 | prompt 内容 | 发布请求 `text` / `prompt[]`，经 WS prompt 命令在 session_started 后下发 |
 
 ## 10. 完整操作手册
