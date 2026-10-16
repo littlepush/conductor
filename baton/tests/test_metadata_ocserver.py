@@ -93,11 +93,13 @@ class FakeOpencodeServer:
         models: list | None = None,
         model_empty_first: int = 0,
         delay: float = 0.0,
+        envelope: bool = True,
     ) -> None:
         self.expected_password = expected_password
         self.models_payload = models if models is not None else MODELS
         self.model_empty_first = model_empty_first  # 前 N 次 /api/model 返回空（轮询演练）
         self.delay = delay  # 每个请求的响应延迟（超时演练）
+        self.envelope = envelope  # False = 裸 list 形态（协议回退兼容演练）
         self.agents_payload: list = AGENTS
         self.commands_payload: list = COMMANDS
         self.skills_payload: list = SKILLS
@@ -154,8 +156,10 @@ class FakeOpencodeServer:
             return web.json_response(self._envelope([]))
         return web.json_response(self._envelope(self.models_payload))
 
-    def _envelope(self, payload: list) -> dict:
-        """opencode v2.0.18 实测的信封形态：{"location": {...}, "data": [...]}。"""
+    def _envelope(self, payload: list) -> object:
+        """opencode v2.0.18 实测的信封形态；envelope=False 演练裸 list 兼容回退。"""
+        if not self.envelope:
+            return payload
         return {"location": {"directory": "/fake/cwd"}, "data": payload}
 
     def _payload_handler(self, payload: list):
@@ -305,6 +309,27 @@ async def test_model_polling_bottoms_out_empty(tmp_path: Path) -> None:
 
 
 # ---- 错误路径 ----
+
+
+@pytest.mark.asyncio
+async def test_bare_list_payload_still_supported(tmp_path: Path) -> None:
+    """协议回退防护：裸 list（无信封）形态保留兼容，四类数据照常解析。
+
+    v2.0.18 实测端点为信封形态（envelope 默认开）；本例关掉信封，
+    覆盖 _get_json 对非信封 payload 的原样返回分支。
+    """
+    server = await FakeOpencodeServer(envelope=False).start()
+    try:
+        collector, _ = make_collector(server, tmp_path)
+        result = await collector.collect(str(tmp_path))
+        assert [m.id for m in result.models] == ["acme/one", "acme/two"]
+        assert [a.id for a in result.agents] == ["build", "archer"]
+        assert [s.id for s in result.skills] == ["glab-cli"]
+        assert [c.name for c in result.commands] == ["init", "multi line"]
+        assert result.warnings == []
+        await assert_process_reaped(collector)
+    finally:
+        await server.stop()
 
 
 @pytest.mark.asyncio
