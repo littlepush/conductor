@@ -1,0 +1,156 @@
+# podium 架构（S6 定稿）
+
+| 项目 | 内容 |
+| --- | --- |
+| 文档状态 | 定稿（随 S6 收尾交付；由 `.opencode/plans/podium-server-design.md` v1.8.1 的 §5-§7 落地，实施偏差见文末回写表） |
+| 代码版本 | podium 0.1.0（S0-S6 全阶段合入后的 main） |
+| 权威性 | 架构与实现的权威描述；与早期设计文档冲突时以本文为准 |
+
+## 1. 定位与总体形态
+
+podium（讲台）是 conductor 生态的本地服务端：对下按冻结协议（[baton 上报协议 v1](../../baton/docs/report-protocol-v1.md)）托管 baton 子进程（每 turn 一个进程），对上提供 HTTP + WebSocket 接口（会话 / 任务发布 / 实时订阅 / 历史查询 / provider 能力）。
+
+- 单进程 asyncio；aiohttp（HTTP + WS 同端口，默认 `0.0.0.0:4099`）；aiosqlite（SQLite WAL，默认 `$HOME/.conductor/podium/podium.db`）；
+- 日志 `$HOME/.conductor/podium/logs/podium.log`，5 MiB × 3 轮转；控制台只输出人类可读的启动 / 关停信息；
+- 交付形态：PyInstaller 单一二进制（`podium.spec`），由 uv workspace 成员 `podium/` 构建。
+
+## 2. 模块树（实际代码）
+
+```
+podium/
+├── pyproject.toml            # workspace 成员：aiohttp + aiosqlite，entry point podium
+├── README.md
+├── docs/                     # 本文档与 api.md（S6 定稿）
+├── src/podium/
+│   ├── __init__.py           # __version__
+│   ├── __main__.py           # python -m podium（PyInstaller 入口）
+│   ├── cli.py                # serve 子命令：参数 / 环境变量解析 → asyncio.run(serve)
+│   ├── config.py             # 配置合并（参数 > 环境变量 > 默认值），home 推导
+│   ├── server.py             # Application 组装、路由表、生命周期（启动恢复 / 优雅关停）
+│   ├── appkeys.py            # aiohttp AppKey/RequestKey 集中定义（设计树外新增，见偏差表）
+│   ├── auth.py               # 访问控制中间件：health 放行 → 内部端点 D15+D16 → 对外 D5
+│   ├── bus.py                # 进程内分发总线（订阅者对象 + 溢出回调）
+│   ├── aggregator.py         # §5.5 聚合规范服务端实现 + tool_call 快照映射
+│   ├── turn_manager.py       # 发布 / spawn / monitor / 退出码对账 / 启动恢复 / 关停
+│   ├── store.py              # 仓储层（唯一碰 SQL）：七张表读写
+│   ├── db.py                 # aiosqlite 连接 + schema 初始化 + schema_version
+│   ├── ids.py                # ULID（与 baton 同规格独立实现）+ cs_/tn_/cmd_/sub_ 前缀
+│   ├── logging_setup.py      # 轮转文件日志 + 人类可读启动信息 + 访问日志（不含查询串）
+│   ├── metadata_service.py   # provider metadata 采集编排（缓存 / 合并 / 兜底）
+│   ├── serializers.py        # 行序列化（DB 行 → API/推送帧；internal 与 api 共用）
+│   ├── textutil.py           # 文本块拼接纯函数（core 与 api 共用）
+│   ├── ws_client.py          # /ws/client 实时订阅（hello/subscribe/推送/慢消费者断开）
+│   ├── internal/
+│   │   ├── baton_ws.py       # /ws/baton：attach 校验 / prompt 时机 / 事件摄取去重
+│   │   └── binding.py        # binding GET/PUT（冻结路径）
+│   └── api/
+│       ├── errors.py         # 统一错误形态与分页解析
+│       ├── serializers.py    # 会话组装 + 发布参数解析（text|prompt / workdir 校验）
+│       ├── sessions.py       # POST 创建（必带首 turn）/ 列表 / 详情 / DELETE 级联
+│       ├── turns.py          # 追加 / 列表 / 详情 / 取消（历史查询在 history）
+│       ├── history.py        # messages / tool_calls / events 查询
+│       └── providers.py      # providers 三接口（路由；采集在 metadata_service）
+└── tests/
+    ├── conftest.py           # 临时 home / 进程内起停 / 会话与事件构造工具
+    ├── fake_baton.py         # 受控 baton 替身（对账矩阵 / metadata 采集用）
+    ├── test_config_cli.py    # S0：配置矩阵 / health / SIGTERM / 访问日志脱敏
+    ├── test_auth.py          # S1：D15 回环 + D16 令牌全矩阵
+    ├── test_binding.py       # S1：binding 语义 + 重启持久化
+    ├── test_baton_ws.py      # S1：attach 矩阵 / prompt 时机 / 去重 / 大帧 / 令牌生命周期
+    ├── test_turn_manager.py  # S1：对账矩阵 / spawn 失败 / 启动恢复 / 并发互斥 / agent 透传
+    ├── test_auth_api.py      # S2：对外鉴权矩阵（Basic/Bearer/?token=）
+    ├── test_api_sessions.py  # S2：创建 / 校验 / 列表详情 / 级联删除 / 并发互斥
+    ├── test_api_turns.py     # S2：追加 / 缺省不刷新 / 归属校验 / 取消矩阵
+    ├── test_aggregator.py    # S3：聚合规范（同源用例 + DB 级唯一索引回归）
+    ├── test_history_api.py   # S3：§7.2 逐字链路 / 回显并存 / 兜底冲刷
+    ├── test_ws_client.py     # S4：订阅生命周期 / 三类帧 / 慢消费者 / 重连补洞
+    ├── test_metadata_api.py  # S5：缓存 / 合并 / 兜底优先级 / 归一
+    └── e2e/
+        └── test_e2e_baton.py # S1 起：真实 baton + fake agent 全链路落库
+```
+
+职责边界一句话：`api/` 与 `ws_client` 只面向客户端；`internal/` 只面向 baton；`turn_manager` 是唯一 spawn 与对账的地方；`store` 是唯一碰 SQL 的地方；`aggregator` / `bus` / `serializers` / `textutil` 是纯逻辑。
+
+## 3. 组件协作（发布全链路）
+
+```
+客户端 ──HTTP POST /api/sessions──▶ api/sessions ──▶ turn_manager.publish_turn
+                                        │ 锁内：查会话 → 查在途 → 插 turn 行 + user 消息
+                                        │ turn 帧（pending）广播
+                                        ▼
+                                 spawn baton run（argv + BATON_AUTH_TOKEN + 回环 server-url）
+                                        │ turn 帧（running）
+                                        ▼
+baton ──WS /ws/baton（Bearer turn 令牌）──▶ internal/baton_ws
+                                        │ attach 校验（协议/session/令牌归属/instance 映射）
+                                        │ attach_ack → 收 session_started → 下发 prompt 命令
+                                        │ 事件：event_id 去重落库 → 聚合器喂入 → bus 扇出
+                                        │        message_chunk → 聚合（键切换闭合即落库+message 帧）
+                                        │        tool_call → 快照覆盖写
+                                        │        turn_finished → 冲刷聚合 + 先行置态
+                                        ▼
+baton 进程退出 ──▶ turn_manager.monitor ──▶ 兜底冲刷聚合 → 退出码对账（§6.4 矩阵）
+                                            → 终态落库 → turn 帧（终态）→ 释放映射/令牌/锁
+```
+
+客户端实时订阅：`/ws/client` 连接即发 hello → subscribe 登记 → bus 按 session/turn 键扇出 event/message/turn 帧 → 慢消费者（队列 1000 溢出）发 slow_consumer 帧后断开。
+
+## 4. turn 状态机与退出码对账
+
+```
+pending ──spawn 成功──▶ running ──┬─ turn_finished(end_turn) + exit 0 ──▶ completed
+   │                              ├─ turn_finished(cancelled) + exit 0 ─▶ cancelled
+   │                              ├─ turn_finished(error) ────────────▶ error
+   │                              ├─ exit 4 ──────────────────────────▶ error
+   ├─ spawn 失败 ──────────────────▶ failed（error_code=spawn_failed）
+   │                              ├─ exit 2 ──▶ failed（startup_check_failed + stderr≤4KB）
+   │                              ├─ exit 3 ──▶ failed（attach_rejected）
+   └─ 进程退出而无 turn_finished / exit 130 / 其他 ──▶ incomplete
+启动恢复（D14）：起监听前把全部非终态 turn 置 incomplete（error_code=server_restarted）
+```
+
+## 5. 数据模型与写入时机
+
+七张表（schema 一次建齐，`meta.schema_version=1`）：`meta` / `sessions` / `bindings` / `turns` / `messages` / `tool_calls` / `events` / `metadata_snapshots`。
+
+| 数据 | 写入时机 | 说明 |
+| --- | --- | --- |
+| sessions + turns(pending) + user 消息 | 发布请求内（锁内同步） | 202 返回前完成，历史立即可见 |
+| events 原始行 | 每条首次出现的事件 | `event_id` UNIQUE 兜底去重，seq 保序 |
+| messages（agent 产出） | 聚合闭合时（键切换 / message_end / turn_finished / 进程退出冲刷） | 单缓冲聚合，闭合一次性落库；`ended_at=NULL` = 未闭合 |
+| tool_calls | 每条 tool_call 事件覆盖写 | `started_at` 首见记账，`ended_at` 终态记账 |
+| bindings | PUT + session_started 冗余补记 | 双通道互为冗余 |
+| turns 终态 | turn_finished 先行置态 + 进程退出对账（权威） | `finished_at` 取退出时刻 |
+| metadata_snapshots | 采集成功后（全量行 + 逐条目行） | TTL 300s，refresh 跳读 |
+
+## 6. 安全模型
+
+- **内部端点**（/ws/baton + binding）：双层防护——D15 回环来源校验（只认 `request.remote`，不信任任何请求头，IPv4-mapped IPv6 归一化）+ D16 turn 级 Bearer 令牌（spawn 注入 `BATON_AUTH_TOKEN`，恒定时间比对在途全集，命中即预关联 turn）；失败：WS 握手 403（终态）/ binding 401；
+- **对外 API**：Basic 与 API Token（Bearer 头 / `?token=`）任一放行；未配置放行 + 启动警告；`/api/health` 永不鉴权；
+- **脱敏**：访问日志不含查询串（`?token=` 不落日志）；令牌不落日志不落数据库；prompt 全文不入日志（入 messages 表属业务数据）。
+
+## 7. 实施偏差回写表（逐阶段）
+
+| 阶段 | 偏差 / 决策 | 说明 |
+| --- | --- | --- |
+| S0 | 骨架与设计一致 | config 三级合并、轮转日志、health、SIGTERM 优雅关停均按 §6.7 落地，无偏差 |
+| S1 | **新增 `appkeys.py`**（设计模块树外） | aiohttp AppKey/RequestKey 集中定义，路由模块与组装方共用同一批键对象，避免循环导入——集中管理的工程决策（审阅确认合理） |
+| S1 | 信号处理自装 stop event | 不用 AppRunner 的 GracefulExit 抛异常方式——异常从事件循环层传播不经过协程，无法保证「先打印关停信息、再收尸关库」顺序 |
+| S1 | `store.update_turn` 列名白名单 | 动态拼列前强校验 `TURN_UPDATABLE_COLUMNS`（审阅提示落实，防未知列注入） |
+| S2 | `api/serializers.py` 拆分 | 发布参数解析（text\|prompt 二选一 / workdir 存在性）与行序列化分离；S4 行序列化进一步收敛至顶层 `serializers.py` |
+| S2 | 发布入口锁内校验会话存在性 | `SessionNotFound` → 404；与 DELETE 共用 D13 锁，HTTP 层闭环「并发删除/追加严格串行」 |
+| S2 | `/api/turns*` 显式 404 | 统一错误形态的 404 JSON（评审决策 8 的对外体现） |
+| S3 | **新增 `textutil.py`**（设计树外） | `text_content` 从 api.serializers 挪入，消除 turn_manager（core）→ api 的依赖倒挂（审阅提示落实） |
+| S3 | 聚合器单缓冲 | 与 baton `output_mode.MessageAggregator` 行为逐一对齐（同源用例验证）；「同 message_id 而 role 变化」靠键切换闭合产出多行，唯一索引含 role 保证共存 |
+| S3 | user prompt 在 `open_turn` 锁内落库 | 设计 §7.3「发布请求内同步」的落地位置（S2 先行实现，S3 归并语义） |
+| S4 | bus 订阅者对象化 | 设计仅述「有界队列」；实现为 `Subscriber`（队列 + `on_overflow` 回调），溢出由连接层发 slow_consumer 帧后断开；`enqueue` 须调注入回调而非基类空方法（测试捕获的缺陷，已修） |
+| S4 | **新增顶层 `serializers.py`**（设计树外） | internal 推送帧与 api 历史接口共用行序列化，消除 internal → api 跨层依赖 |
+| S4 | `CommandChannel` 协议 | `ActiveTurn.connection` 从 `Any` 收敛为协议类型（`send_json`），`BatonConnection` 实现（审阅提示落实） |
+| S5 | **新增 `metadata_service.py`**（设计树把采集放在 api/providers） | 采集编排（缓存 / 合并 / 子进程 / 兜底）与路由拆分：采集可独立单测，路由只做 HTTP 语义 |
+| S5 | 缓存行双轨 | 全量形态写「全量行（payload=完整信封）+ 逐条目行」；单 provider 形态只写条目行——防止全量请求命中单条目残缺信封（实现中被测试捕获的语义缺陷，已修） |
+| S5 | `metadata_unavailable` / `metadata_failed` 边界精确化 | 设计 §6.6 字面把「子命令执行失败」归 unavailable；实现为：**无法启动子进程** → unavailable，**启动了但无合法输出** → failed（同 502，错误码粒度对排障更有用，实现优于设计字面，api.md 已按实现表述） |
+| S6 | 打包 `podium.spec` | 与 baton.spec 同款形态（入口 `__main__`，pathex=src）；二进制 `dist/podium` 本地安装验证通过 |
+
+## 8. 与 baton 的依赖边界
+
+podium **不 import** baton 包（测试亦不 import——聚合对齐用同源用例数据而非跨包引用）；只 spawn `baton` 可执行文件（`--baton-exec` / `PODIUM_BATON_EXEC` / PATH 查找），交互全部经冻结协议：WS attach / 命令 / 事件 + binding HTTP。baton 侧要求：含 D16 令牌支持（S1 前置合入）与 `--agent` 参数（决策 11）。

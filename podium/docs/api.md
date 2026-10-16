@@ -1,0 +1,279 @@
+# podium API 手册（S6 定稿）
+
+| 项目 | 内容 |
+| --- | --- |
+| 文档状态 | 定稿（**podium API 的唯一权威源**，自 S6 起接替设计文档 §8） |
+| 基地址 | `http://<host>:<port>`，默认 `0.0.0.0:4099` |
+| 时间 | 全部 ISO 8601 UTC 毫秒（`2026-10-16T08:30:12.345Z`） |
+
+## 1. 通用约定
+
+### 1.1 鉴权（D5）
+
+| 路径 | 策略 |
+| --- | --- |
+| `GET /api/health` | **永不鉴权、不限来源** |
+| `/ws/baton`、binding（`/sessions/{sid}/providers/{provider}/binding`） | 内部端点：不要求用户凭证，双层防护（见 §2） |
+| 其余 `/api/*`、`/ws/client` | 配置了凭证时要求 **Basic** 或 **API Token**，任一通过即放行；都未配置 → 放行（启动时日志有警告） |
+
+- Basic：`Authorization: Basic base64(user:password)`（`--auth-user` / `--auth-password` 或 `PODIUM_AUTH_USER` / `PODIUM_AUTH_PASSWORD`）；
+- API Token：`Authorization: Bearer <token>`（`--api-token` / `PODIUM_API_TOKEN`）；**WebSocket 浏览器带不了自定义头时，支持 `?token=<api_token>` 查询参数**（该参数不会落进访问日志——访问日志只记方法、路径、状态码、耗时，不含查询串）；
+- 鉴权失败：`401 {"error":{"code":"unauthorized","message":…}}`；配置了 Basic 时附带 `WWW-Authenticate: Basic realm="podium"`。
+
+### 1.2 错误形态
+
+```json
+{"error": {"code": "…", "message": "…"}}
+```
+
+| HTTP | code | 场景 |
+| --- | --- | --- |
+| 400 | `bad_request` | 参数缺失 / text 与 prompt 同给 / workdir 不存在 / prompt 块白名单 |
+| 401 | `unauthorized` | 鉴权失败 |
+| 404 | `not_found` | 会话 / turn 不存在、turn_id 归属不符、metadata 无条目 |
+| 409 | `session_busy` | 会话有在途 turn（发布 / 追加 / 删除） |
+| 409 | `turn_not_cancellable` | 取消已终态 turn |
+| 502 | `metadata_failed` / `metadata_timeout` / `metadata_unavailable` | metadata 采集失败（边界见 §6） |
+| 403 | `forbidden` | 内部端点非回环来源 / WS 握手令牌缺失或无效 |
+
+### 1.3 分页
+
+列表接口统一 `?limit=`（默认 50，上限 1000）与 `?offset=`，响应 `{"items": […], "total": N}`。
+
+### 1.4 WS 帧上限
+
+两个 WebSocket 端点（`/ws/baton` 与 `/ws/client`）单帧上限均为 **16 MiB**（协议 §1；aiohttp 默认 4 MiB，不显式配置会静默断大帧）。
+
+## 2. 内部端点与安全模型（D15 + D16）
+
+内部端点（`/ws/baton` 与 binding）不要求**用户**凭证，但受双层防护：
+
+1. **D15 回环来源校验**：仅放行 `127.0.0.1` / `::1`。判定**只取传输层对端地址（`request.remote`）**，**不读 `X-Forwarded-For` 等任何请求头**（外部一行即可伪造，信任它则本层形同虚设——有红线回归测试）；IPv4-mapped IPv6 形态（`::ffff:127.0.0.1`，双栈 `--host` 配置下的合法形态）归一化后放行。非回环 → 403。
+2. **D16 turn 级令牌**：podium 每 turn spawn baton 时生成一次性随机令牌（256 位熵，不落库不落日志），经环境变量 `BATON_AUTH_TOKEN` 注入。baton 的 WS 握手与 binding 请求以 `Authorization: Bearer <token>` 出示；服务端对在途 turn 令牌全集恒定时间比对（`hmac.compare_digest`），命中即完成「连接 → turn」预关联（attach 校验时再复核 session / provider 一致性）。失败：WS 握手 **403**（baton 视为终态，退出码 3）/ binding **401**。令牌生命周期与 turn 绑定：断线重连同进程同令牌有效，turn 结束即作废。
+
+对外 API 的鉴权（Basic / Token）与内部端点令牌**互不相通**：拿着用户凭证访问内部端点同样被拒。
+
+## 3. 健康检查
+
+```bash
+curl http://127.0.0.1:4099/api/health
+```
+
+```json
+{"status": "ok", "version": "0.1.0", "protocol": 1, "baton_version": "1.0.0"}
+```
+
+## 4. 会话与任务（全嵌套范式，评审决策 7-10）
+
+session 是聚合根；turn 的一切读写经 `/api/sessions/{sid}/turns…` 层级导航，**`/api/turns` 路径不存在**（任意 `/api/turns*` → 404）。
+
+### 4.1 创建会话（必带首个 turn）
+
+```bash
+curl -X POST http://127.0.0.1:4099/api/sessions \
+  -H 'Content-Type: application/json' \
+  -d '{"provider": "opencode", "workdir": "/path/to/project", "text": "把安装步骤整理成表格"}'
+```
+
+- body：`{provider, workdir, text? | prompt?, agent?}`
+  - `provider` / `workdir` 必填（workdir 须为存在的目录），并成为**会话缺省值**；
+  - `text`（便捷字符串）与 `prompt[]`（结构化块，仅允许 `text` / `resource_link` 两类）**二选一**，同给 400；
+  - `agent` 可选 = metadata 中 **mode 型（primary）条目的 id**（含 `default` 标记者即 provider 默认；补充通道的 subagent 条目 id 传入会被 baton exit 2 拒绝）；省略 = provider 默认，podium 透传不校验；
+- 响应 `202`：
+
+```json
+{"session_id": "cs_01jbj0…", "turn_id": "tn_01jbj0…", "status": "pending"}
+```
+
+- 会话标题 = 首条 prompt 的首段文本前 50 字符；**首条 prompt 无文本块（如纯 resource_link）→ 空标题**（`title NOT NULL DEFAULT ''` 兜底，行为无害）；
+- user prompt 在发布请求内同步落 `messages`（`origin=podium`），202 返回后历史立即可见。
+
+### 4.2 追加 turn
+
+```bash
+curl -X POST http://127.0.0.1:4099/api/sessions/$SID/turns \
+  -H 'Content-Type: application/json' \
+  -d '{"text": "再补充一个章节"}'
+```
+
+- body：`{provider?, workdir?, text? | prompt?, agent?}`——缺省回退会话缺省值；显式传入仅覆盖本 turn，**缺省值固定不刷新**（D6）；
+- 查无会话 → 404；有在途 turn → 409 `session_busy`（同 session 串行，D13 锁）；响应 `202 {"turn_id": "…", "status": "pending"}`。
+
+### 4.3 会话列表 / 详情
+
+```bash
+curl "http://127.0.0.1:4099/api/sessions?limit=20&offset=0"   # {items, total}，插入倒序
+curl http://127.0.0.1:4099/api/sessions/$SID                  # 详情，含 active_turn（在途快照或 null）
+```
+
+### 4.4 删除会话
+
+```bash
+curl -X DELETE http://127.0.0.1:4099/api/sessions/$SID    # 204
+```
+
+- 查无 → **404**（与发布查无语义一致）；有在途 turn → 409 `session_busy`（先取消再删）；
+- 成功 → **级联硬删**（turn / 消息 / 工具调用 / 事件 / binding 一并清空），删除后再向该 session_id 发布 → 404；
+- 「校验无在途 → 级联删除」整段与发布共用同一把 per-session 锁（D13）：并发删除与追加严格串行，不出现孤儿数据；
+- 已订阅该会话的 WS 连接**不专门通知**——订阅者靠会话列表刷新或后续请求 404 感知（`session_deleted` 推送帧为未来可选扩展）。
+
+## 5. turn 操作（嵌套 + 归属校验）
+
+所有嵌套路径做 **turn_id 归属校验**：tid 不属于该会话 → 404（路径即归属断言）。
+
+| 方法 路径 | 说明 |
+| --- | --- |
+| `GET /api/sessions/{sid}/turns` | 会话的 turn 列表（分页，创建时间倒序） |
+| `GET /api/sessions/{sid}/turns/{tid}` | turn 详情：status / stop_reason / exit_code / **agent** / created_at / started_at / finished_at / duration_ms / usage / error_code / error_message / baton_instance / baton_version / agent_session_id / prompt_summary / open_tool_calls |
+| `POST /api/sessions/{sid}/turns/{tid}/cancel` | 取消在途 turn → 202 `{"turn_id","cancel_via":"command"\|"sigterm"}`；终态 → 409 `turn_not_cancellable`。有活动 baton 连接走 `cancel_turn` 命令，无连接向进程发 SIGTERM（协议声明二者等价） |
+| `GET /api/sessions/{sid}/turns/{tid}/messages` | turn 历史（归一化消息，分页） |
+| `GET /api/sessions/{sid}/turns/{tid}/tool_calls[?include=raw]` | 工具调用快照；**`?include=raw` 才含 raw 字段** |
+| `GET /api/sessions/{sid}/turns/{tid}/events?after_seq=&limit=` | 原始事件顺序翻页（排障 / 客户端补洞） |
+| `GET /api/sessions/{sid}/messages` | 会话全量历史（跨 turn 按消息 id 排序，分页） |
+
+消息条目形态（历史接口与 message 推送帧一致，§7.2）：
+
+```json
+{
+  "id": 2, "turn_id": "tn_x", "session_id": "cs_x",
+  "message_id": "m1", "role": "assistant", "subagent": null, "origin": "agent",
+  "content": [{"type": "text", "text": "现在时间是2026-10-16"}],
+  "text": "现在时间是2026-10-16",
+  "synthetic_message_id": true,
+  "started_at": "2026-10-16T08:30:12.345Z",
+  "ended_at": "2026-10-16T08:30:14.000Z"
+}
+```
+
+- `role` 三值：user / assistant / reasoning；`subagent` 保留子代理归属；
+- `origin=podium`：发布时记录的 user prompt；`origin=agent`：事件流聚合（个别 agent 会以 user 回显 prompt，baton 为它合成新 message_id——**两条并存、服务端不删除去重**，消费方按 origin 区分）；
+- `ended_at: null` 表示未闭合（进程异常退出的兜底冲刷，消息不丢）；
+- `synthetic_message_id=true` 表示 message_id 为 baton 合成（agent 未直供）。
+
+## 6. provider metadata 三接口（§6.6）
+
+| 接口 | 说明 |
+| --- | --- |
+| `GET /api/providers` | provider 清单（轻量，从缓存汇总，不触发采集）：`{"items":[{"provider","ok","collected_at"}]}`，无缓存为空列表 |
+| `GET /api/providers/metadata?workdir=&refresh=` | 全量能力采集，返回 baton metadata 信封原样（`baton_version` / `generated_at` / `providers[]`，含 models / agents / skills / commands 四类） |
+| `GET /api/providers/{name}/metadata?workdir=&refresh=` | 单 provider 采集，返回该条目原样；无此条目 404 |
+
+- 响应头 `X-Podium-Cache: hit / miss`；缓存 TTL **300 秒**；`refresh=true` 跳过缓存读强制重采；
+- cache_key 归一：`"{provider|空}|{workdir 绝对路径}"`（workdir 相对 / 冗余写法归一后命中同一条缓存）；
+- **并发合并**：相同 cache_key 的并发请求只 spawn 一次采集子进程；
+- **兜底边界（对齐实现）**：
+  - `502 metadata_unavailable`——baton **无法启动**（可执行文件缺失等，spawn 阶段失败）；
+  - `502 metadata_failed`——子进程**已执行**但 stdout 无合法信封（附 stderr 尾巴）；
+  - `502 metadata_timeout`——超时硬杀（单 provider 30s / 全量 120s）；
+  - 退出码非 0 但 stdout 有合法信封 → **按信封透传**（退出码仅记日志；覆盖 baton「单 provider 形态 exit 2 配 --json 输出完整信封」的契约场景）。
+
+## 7. WebSocket 客户端协议（/ws/client）
+
+连接：`ws://127.0.0.1:4099/ws/client`（鉴权同 §1.1，支持 `?token=`）。连接建立即发 hello；单帧上限 16 MiB。
+
+| 方向 | frame | 字段 | 说明 |
+| --- | --- | --- | --- |
+| S→C | `hello` | `version`, `protocol` | 连接建立即发 |
+| C→S | `subscribe` | `session_id` 或 `turn_id` | 可多次订阅；**不校验 id 存在性**——订阅不存在的 id 静默成功、只是收不到帧（设计未要求校验，行为如此） |
+| S→C | `sub_ack` | `sub_id`, `scope` | 订阅确认 |
+| C→S | `unsubscribe` | `sub_id` | 退订，无需应答 |
+| S→C | `turn` | `turn_id`, `turn`（全量快照） | turn 创建 / 运行 / 终态每次变更推全量 |
+| S→C | `event` | `turn_id`, `event`（baton envelope 原样） | 实时事件转发 |
+| S→C | `message` | `turn_id`, `message`（同历史接口条目） | 聚合闭合即推 |
+| C→S | `ping` | — | S→C 回 `pong` |
+| S→C | `error` | `code`, `message` | `protocol_error`（未知帧 / subscribe 缺 scope）/ `slow_consumer` |
+
+逐帧示例（先订阅，再创建会话，pending 帧也能收到）：
+
+```text
+S: {"frame":"hello","version":"podium/0.1.0","protocol":1}
+C: {"frame":"subscribe","session_id":"cs_x"}
+S: {"frame":"sub_ack","sub_id":"sub_01j…","scope":{"session_id":"cs_x"}}
+C: POST /api/sessions …（HTTP）
+S: {"frame":"turn","turn_id":"tn_x","turn":{…,"status":"pending"}}
+S: {"frame":"turn","turn_id":"tn_x","turn":{…,"status":"running"}}
+S: {"frame":"event","turn_id":"tn_x","event":{… baton envelope 原样 …}}
+S: {"frame":"message","turn_id":"tn_x","message":{… 同历史条目 …}}
+S: {"frame":"turn","turn_id":"tn_x","turn":{…,"status":"completed"}}
+C: {"frame":"ping"}   S: {"frame":"pong"}
+C: {"frame":"unsubscribe","sub_id":"sub_01j…"}
+```
+
+**慢消费者自保**：每订阅连接一条有界队列（1000 条）；溢出时服务端发 `{"frame":"error","code":"slow_consumer",…}` 后断开（close 1013）。**断线补洞**（第一阶段定案）：先订阅、再拉历史，客户端按 `event_id` 去重合并——服务端不做补发游标。
+
+## 8. 内部端点（面向 baton，冻结契约）
+
+| 端点 | 说明 |
+| --- | --- |
+| `WS /ws/baton` | attach（首帧，10s 超时）→ attach_ack → 命令下行 / 事件上行；单帧 16 MiB |
+| `GET /sessions/{sid}/providers/{provider}/binding` | 200 `{"agent_session_id":…}` / 404 |
+| `PUT /sessions/{sid}/providers/{provider}/binding` | body `{"agent_session_id":…}` → 204 |
+
+内部命令帧完整字段（协议 §3，照录）：
+
+```json
+{"frame": "command", "cmd": "attach_ack", "cmd_id": null, "server_version": "0.1.0", "protocol": 1}
+{"frame": "command", "cmd": "prompt", "cmd_id": "cmd_…", "session_id": "cs_x", "prompt": [{"type": "text", "text": "…"} | {"type": "resource_link", "uri": "file:///…"}]}
+{"frame": "command", "cmd": "cancel_turn", "cmd_id": "cmd_…", "session_id": "cs_x"}
+```
+
+- **prompt 命令必带 `session_id`**（协议 §3；不符 baton 回 `session_mismatch`）；prompt 在收到 `session_started` 事件后下发，每连接只发一条；
+- attach 校验：`protocol=1`、session 存在、session / provider 与令牌归属一致、在途 turn 匹配、`baton_instance` 活跃映射（首连认领 / 同 instance 重连映射回原 turn / 不同 instance → close 1008）。
+
+## 9. 任务参数与 baton 启动参数覆盖表（§8.2）
+
+| baton 启动参数 | podium 来源 |
+| --- | --- |
+| `--provider` | 发布请求 `provider`（缺省取 session.default_provider，再无则 400） |
+| `--session` | 路径参数 `{sid}`（podium 生成并管理） |
+| `--workdir` | 发布请求 `workdir`（缺省取 session.default_workdir，再无则 400；须为存在的目录） |
+| `--server-url` | podium 注入 `http://127.0.0.1:<port>`（回环恒为本机） |
+| `BATON_AUTH_TOKEN`（env） | podium spawn 生成注入的 turn 级一次性令牌（D16） |
+| `--agent`（可选） | 发布请求 `agent`（mode 型条目 id；省略 = provider 默认；podium 透传不校验，未知 id 由 baton exit 2 拒绝） |
+| prompt 内容 | 发布请求 `text` / `prompt[]`，经 WS prompt 命令在 session_started 后下发 |
+
+## 10. 完整操作手册
+
+### 10.1 启动
+
+```bash
+uv run podium serve                                   # 默认 0.0.0.0:4099
+podium serve --host 127.0.0.1 --port 8080 --home ~/.conductor/podium-dev
+PODIUM_AUTH_USER=alice PODIUM_AUTH_PASSWORD=*** PODIUM_API_TOKEN=tok podium serve
+```
+
+### 10.2 发布 → 订阅 → 历史（curl + wscat 等价流程）
+
+```bash
+# wscat -c "ws://127.0.0.1:4099/ws/client"   （或任何 WebSocket 客户端）
+#   → {"frame":"subscribe","session_id":"<创建后回填>"}
+
+curl -X POST localhost:4099/api/sessions -H 'Content-Type: application/json' \
+  -d '{"provider":"opencode","workdir":".","text":"现在时间是什么"}'
+# 202 → 记下 session_id / turn_id（订阅端即时收到 turn/event/message 帧）
+
+curl localhost:4099/api/sessions/$SID/turns/$TID/messages     # 历史归一化消息
+curl localhost:4099/api/sessions/$SID/turns/$TID/tool_calls   # 工具调用快照
+curl -X POST localhost:4099/api/sessions/$SID/turns/$TID/cancel
+curl -X DELETE localhost:4099/api/sessions/$SID
+```
+
+### 10.3 provider 能力
+
+```bash
+curl localhost:4099/api/providers                              # 清单（缓存汇总）
+curl "localhost:4099/api/providers/opencode/metadata?workdir=."          # 单 provider
+curl "localhost:4099/api/providers/metadata?workdir=.&refresh=true"      # 全量强刷
+```
+
+### 10.4 附件块（resource_link）往返
+
+```bash
+curl -X POST localhost:4099/api/sessions -H 'Content-Type: application/json' -d '{
+  "provider": "opencode", "workdir": "/path/to/project",
+  "prompt": [
+    {"type": "resource_link", "uri": "file:///path/to/project/notes.txt"},
+    {"type": "text", "text": "读取这个文件并复述第一行"}
+  ]}'
+# agent 收到 resource_link 块（协议 §3 允许的两类块之一）→ read_file → 历史/事件可见
+```

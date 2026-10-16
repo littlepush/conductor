@@ -17,7 +17,7 @@ Conductor 生态由四部分组成：
 | web ui | 浏览器端界面 | `web/`（后续阶段） |
 | 移动端 app | 手机端界面 | 范围外，另行立项 |
 
-仓库按 **uv workspace** 组织：根 [pyproject.toml](pyproject.toml) 定义 workspace 成员，各成员（`baton/`、`podium/`）拥有各自的 `pyproject.toml`，独立打包。baton 与 podium 将各自打包为单一二进制（PyInstaller）。
+仓库按 **uv workspace** 组织：根 [pyproject.toml](pyproject.toml) 定义 workspace 成员，各成员（`baton/`、`podium/`）拥有各自的 `pyproject.toml`，独立打包。baton 与 podium 各自以 PyInstaller 打包为单一二进制（`baton.spec` / `podium.spec` → `dist/`）。podium 的 API 与架构文档见 [podium/docs/](podium/docs/)（api.md 为 API 权威源）。
 
 ## 功能
 
