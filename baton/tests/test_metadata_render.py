@@ -2,7 +2,9 @@
 
 覆盖：人类可读四节齐全、节序与 agents 分组（主 agent → 子代理、组内字典序）、
 其余三类与 JSON 同序、来源标注、JSON 可被 json.loads 且字段契约与设计文档
-§4.5 一致、JSON 四类条目按字典序排序、失败条目双格式、空数据与降级形态。
+§4.5 一致、JSON 四类条目按字典序排序、失败条目双格式、空数据与降级形态、
+描述含换行不破坏人类可读格式（M1 审阅意见）。
+构造助手在 tests/metadata_helpers.py（与 merge / acp 测试共用）。
 """
 
 import json
@@ -11,85 +13,13 @@ import re
 from baton import __version__
 from baton.metadata.merge import merge_results
 from baton.metadata.model import (
-    AGENT_KIND_PRIMARY,
     AGENT_KIND_SUBAGENT,
-    AgentEntry,
-    ChannelResult,
-    CommandEntry,
-    ModelEntry,
     ProviderMetadata,
     Scope,
-    SkillEntry,
     make_failure,
 )
 from baton.metadata.render import render_human, render_json
-
-ACP = "acp"
-SERVER = "opencode-server"
-
-
-def model(entry_id: str, *, name: str | None = None, default: bool = False) -> ModelEntry:
-    """构造一条模型记录：id 按「provider_id/model_id」拆开填。"""
-    provider_id, _, model_id = entry_id.rpartition("/")
-    return ModelEntry(
-        id=entry_id,
-        provider_id=provider_id,
-        model_id=model_id,
-        name=name if name is not None else model_id,
-        default=default,
-    )
-
-
-def agent(
-    entry_id: str,
-    kind: str = AGENT_KIND_PRIMARY,
-    *,
-    name: str | None = None,
-    default: bool | None = None,
-    description: str = "",
-) -> AgentEntry:
-    """构造一条 agent 记录。"""
-    return AgentEntry(
-        id=entry_id,
-        name=name if name is not None else entry_id,
-        kind=kind,
-        description=description,
-        default=default,
-    )
-
-
-def skill(entry_id: str, *, description: str = "") -> SkillEntry:
-    """构造一条 skill 记录。"""
-    return SkillEntry(id=entry_id, name=entry_id, description=description)
-
-
-def command(name: str, *, description: str = "") -> CommandEntry:
-    """构造一条 command 记录。"""
-    return CommandEntry(name=name, description=description)
-
-
-def channel(
-    name: str,
-    *,
-    models: tuple = (),
-    agents: tuple = (),
-    skills: tuple = (),
-    commands: tuple = (),
-    agent_name: str | None = None,
-    agent_version: str | None = None,
-    warnings: tuple = (),
-) -> ChannelResult:
-    """构造一个通道的中间结构。"""
-    return ChannelResult(
-        channel=name,
-        models=list(models),
-        agents=list(agents),
-        skills=list(skills),
-        commands=list(commands),
-        agent_name=agent_name,
-        agent_version=agent_version,
-        warnings=list(warnings),
-    )
+from metadata_helpers import ACP, SERVER, agent, channel, command, model, skill
 
 
 def build_meta() -> ProviderMetadata:
@@ -189,6 +119,23 @@ def test_human_source_annotation() -> None:
     one = next(row for row in model_rows if row.split()[0] == "acme/one")
     assert "[opencode-server]" not in one
     assert all(row.rstrip().endswith("[opencode-server]") for row in section_rows(text, "skills"))
+
+
+def test_human_multiline_description_flattened() -> None:
+    """描述含换行不破坏人类可读格式：渲染层兜底压成单行（审阅意见落实）。"""
+    acp = channel(
+        ACP,
+        agents=[agent("messy", description="line one\nline two")],
+        commands=[command("init", description="guided\nAGENTS.md setup")],
+        agent_name="Messy",
+    )
+    text = render_human(merge_results("opencode", acp, []))
+    agent_rows = section_rows(text, "agents")
+    command_rows = section_rows(text, "commands")
+    assert len(agent_rows) == 1  # 换行没有把一行拆成多行
+    assert "line one line two" in agent_rows[0]
+    assert len(command_rows) == 1
+    assert "guided AGENTS.md setup" in command_rows[0]
 
 
 def test_human_models_without_default() -> None:

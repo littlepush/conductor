@@ -3,89 +3,17 @@
 覆盖：ACP 基线 + 补充并集（重复 id 去重、default 保留）、subagent 只来自
 补充通道、隐藏 agent 剔除、source 标注、commands 并集（ACP 通知缺失时采用
 补充通道）、降级（补充缺失）、多补充通道冲突、排序契约、warnings 汇总。
+构造助手在 tests/metadata_helpers.py（与 render / acp 测试共用）。
 """
 
 from baton.metadata.merge import merge_results
 from baton.metadata.model import (
-    AGENT_KIND_PRIMARY,
     AGENT_KIND_SUBAGENT,
-    AgentEntry,
     ChannelResult,
-    CommandEntry,
-    ModelEntry,
     Scope,
-    SkillEntry,
     make_failure,
 )
-
-ACP = "acp"
-SERVER = "opencode-server"
-
-
-def model(entry_id: str, *, name: str | None = None, default: bool = False) -> ModelEntry:
-    """构造一条模型记录：id 按「provider_id/model_id」拆开填。"""
-    provider_id, _, model_id = entry_id.rpartition("/")
-    return ModelEntry(
-        id=entry_id,
-        provider_id=provider_id,
-        model_id=model_id,
-        name=name if name is not None else model_id,
-        default=default,
-    )
-
-
-def agent(
-    entry_id: str,
-    kind: str = AGENT_KIND_PRIMARY,
-    *,
-    name: str | None = None,
-    default: bool | None = None,
-    hidden: bool = False,
-    description: str = "",
-) -> AgentEntry:
-    """构造一条 agent 记录。"""
-    return AgentEntry(
-        id=entry_id,
-        name=name if name is not None else entry_id,
-        kind=kind,
-        description=description,
-        default=default,
-        hidden=hidden,
-    )
-
-
-def skill(entry_id: str, *, description: str = "") -> SkillEntry:
-    """构造一条 skill 记录。"""
-    return SkillEntry(id=entry_id, name=entry_id, description=description)
-
-
-def command(name: str, *, description: str = "") -> CommandEntry:
-    """构造一条 command 记录。"""
-    return CommandEntry(name=name, description=description)
-
-
-def channel(
-    name: str,
-    *,
-    models: tuple = (),
-    agents: tuple = (),
-    skills: tuple = (),
-    commands: tuple = (),
-    agent_name: str | None = None,
-    agent_version: str | None = None,
-    warnings: tuple = (),
-) -> ChannelResult:
-    """构造一个通道的中间结构（构造时自动给条目盖 source 章）。"""
-    return ChannelResult(
-        channel=name,
-        models=list(models),
-        agents=list(agents),
-        skills=list(skills),
-        commands=list(commands),
-        agent_name=agent_name,
-        agent_version=agent_version,
-        warnings=list(warnings),
-    )
+from metadata_helpers import ACP, SERVER, agent, channel, command, model, skill
 
 
 def acp_baseline() -> ChannelResult:

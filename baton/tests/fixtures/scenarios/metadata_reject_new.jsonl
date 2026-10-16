@@ -1,0 +1,2 @@
+{"op":"caps","agent_name":"Rejector"}
+{"op":"reject","method":"session/new","code":-32000,"message":"session/new 被拒绝"}

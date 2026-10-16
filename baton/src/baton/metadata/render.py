@@ -74,6 +74,11 @@ def _pad(text: str, width: int) -> str:
     return text + " " * max(0, width - _display_width(text))
 
 
+def _oneline(text: str) -> str:
+    """自由文本单元格兜底压成单行：描述含换行会破坏按行渲染（审阅意见落实）。"""
+    return " ".join(text.split())
+
+
 def _suffix(source: str, primary_channel: str | None) -> str:
     """补充通道条目的行尾来源标注；主通道条目不标注。"""
     if source and primary_channel and source != primary_channel:
@@ -115,7 +120,8 @@ def _render_models(meta: ProviderMetadata) -> str:
     lines = [head]
     for entry in meta.models:
         row = (
-            f"  {_pad(entry.id, width)}  {entry.name}{_suffix(entry.source, meta.primary_channel)}"
+            f"  {_pad(entry.id, width)}  {_oneline(entry.name)}"
+            f"{_suffix(entry.source, meta.primary_channel)}"
         )
         lines.append(row.rstrip())
     return "\n".join(lines)
@@ -135,7 +141,7 @@ def _render_agents(meta: ProviderMetadata) -> str:
         row = (
             f"  {_pad(entry.id, id_width)}  "
             f"{_pad(label, label_width)}  "
-            f"{description}{_suffix(entry.source, meta.primary_channel)}"
+            f"{_oneline(description)}{_suffix(entry.source, meta.primary_channel)}"
         )
         lines.append(row.rstrip())
     return "\n".join(lines)
@@ -146,8 +152,10 @@ def _render_skills(meta: ProviderMetadata) -> str:
     width = max((_display_width(entry.id) for entry in meta.skills), default=0)
     lines = [f"[skills] {len(meta.skills)} 个"]
     for entry in meta.skills:
-        description = f"  {entry.description}" if entry.description else ""
-        row = f"  {_pad(entry.id, width)}{description}{_suffix(entry.source, meta.primary_channel)}"
+        row = (
+            f"  {_pad(entry.id, width)}  "
+            f"{_oneline(entry.description)}{_suffix(entry.source, meta.primary_channel)}"
+        )
         lines.append(row.rstrip())
     return "\n".join(lines)
 
@@ -157,9 +165,9 @@ def _render_commands(meta: ProviderMetadata) -> str:
     width = max((_display_width(entry.name) for entry in meta.commands), default=0)
     lines = [f"[commands] {len(meta.commands)} 个"]
     for entry in meta.commands:
-        description = f"  {entry.description}" if entry.description else ""
         row = (
-            f"  {_pad(entry.name, width)}{description}{_suffix(entry.source, meta.primary_channel)}"
+            f"  {_pad(entry.name, width)}  "
+            f"{_oneline(entry.description)}{_suffix(entry.source, meta.primary_channel)}"
         )
         lines.append(row.rstrip())
     return "\n".join(lines)

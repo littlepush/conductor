@@ -6,6 +6,11 @@
 
 脚本格式（JSONL，每行一个 op 对象）：
     {"op":"caps", "resume":true, "loadSession":true}   声明能力（应出现首行；缺省两者皆 true）
+    {"op":"config_options", "options":[...]}           session/new 应答附带 configOptions（metadata 采集用）
+    {"op":"commands", "commands":[...]}                session/new 应答「之前」发 available_commands_update 通知
+    {"op":"reject", "method":"session/new", ...}       对指定方法回错误应答（code / message 可指定）
+    {"op":"sleep", "seconds":5}                        处理下一条消息前先睡眠（慢应答 / 超时演练用，一次性）
+    {"op":"cwd_marker", "filename":"marker.txt"}       session/new 时把收到的 cwd 写进当前目录下的文件（spawn cwd 一致性断言用）
     {"op":"notify", "update":{...}}                    prompt 期间发一条 session/update
     {"op":"notify_raw", "json":{...}}                  prompt 期间发一条任意 JSON（恶意样本）
     {"op":"replay", "update":{...}}                    session/load 重放阶段发的 update（应被吞掉）
@@ -14,7 +19,8 @@
     {"op":"crash"}                                     模拟 agent 崩溃（立即退出码 1）
     {"op":"stop", "stopReason":"end_turn"}             结束 prompt，返回该 stopReason（缺省 end_turn）
 
-行为：initialize 回固定能力与 agentInfo=fake-agent；session/new 发 sess_fake_N；
+行为：initialize 回固定能力与 agentInfo=fake-agent；session/new 发 sess_fake_N
+（按脚本附带 available_commands_update 通知与 configOptions）；
 session/resume 不重放；session/load 先重放 phase=replay 的 update 再应答；
 session/cancel 使在途 prompt 以 cancelled 收尾；未知反向请求回方法不存在。
 """
@@ -26,6 +32,7 @@ import json
 import os
 import select
 import sys
+import time
 
 
 class FakeAgent:
@@ -39,6 +46,19 @@ class FakeAgent:
         self._ops = [o for o in ops if o.get("op") != "caps"]
         self._session_seq = 0
         self._cancelled = False
+        # ---- metadata 采集用的附加脚本（不影响既有场景）----
+        self._config_options = next(
+            (o.get("options") for o in ops if o.get("op") == "config_options"), None
+        )
+        commands_op = next((o for o in ops if o.get("op") == "commands"), None)
+        self._new_commands = commands_op.get("commands") if commands_op else None
+        self._rejects = {o.get("method"): o for o in ops if o.get("op") == "reject"}
+        self._sleep_seconds = next(
+            (float(o.get("seconds", 0)) for o in ops if o.get("op") == "sleep"), 0.0
+        )
+        self._cwd_marker = next(
+            (o.get("filename") for o in ops if o.get("op") == "cwd_marker"), None
+        )
 
     def run(self) -> None:
         """主循环：逐行读 stdin，分发请求与通知。"""
@@ -61,6 +81,15 @@ class FakeAgent:
         request_id = message.get("id")
         params = message.get("params") or {}
 
+        if self._sleep_seconds > 0:  # 一次性慢应答（超时演练用）
+            time.sleep(self._sleep_seconds)
+            self._sleep_seconds = 0.0
+        if method in self._rejects:
+            spec = self._rejects[method]
+            self._respond_error(
+                request_id, int(spec.get("code", -32000)), str(spec.get("message", "rejected"))
+            )
+            return
         if method is None:
             return  # agent 不主动发请求给客户端场景之外的东西
         if method == "initialize":
@@ -78,7 +107,24 @@ class FakeAgent:
             )
         elif method == "session/new":
             self._session_seq += 1
-            self._respond(request_id, {"sessionId": f"sess_fake_{self._session_seq}"})
+            session_id = f"sess_fake_{self._session_seq}"
+            if isinstance(self._new_commands, list):
+                # 可用命令通知先于应答到达（对齐 opencode 实测时间线，metadata 设计 §3.2.1）
+                self._notify(
+                    session_id,
+                    {"sessionUpdate": "available_commands_update", "commands": self._new_commands},
+                )
+            if self._cwd_marker:
+                # 把收到的 cwd 参数写进「当前目录」下的文件：文件落点证明 spawn cwd，
+                # 文件内容证明 session/new 的 cwd 参数，两者一致即 §4.4 断言成立。
+                with open(
+                    os.path.join(os.getcwd(), str(self._cwd_marker)), "w", encoding="utf-8"
+                ) as f:
+                    f.write(str(params.get("cwd", "")))
+            result: dict = {"sessionId": session_id}
+            if isinstance(self._config_options, list):
+                result["configOptions"] = self._config_options
+            self._respond(request_id, result)
         elif method == "session/resume":
             self._respond(request_id, {})
         elif method == "session/load":
