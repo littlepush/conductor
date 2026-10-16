@@ -32,7 +32,7 @@ podium/
 │   ├── bus.py                # 进程内分发总线（订阅者对象 + 溢出回调）
 │   ├── aggregator.py         # §5.5 聚合规范服务端实现 + tool_call 快照映射
 │   ├── turn_manager.py       # 发布 / spawn / monitor / 退出码对账 / 启动恢复 / 关停
-│   ├── store.py              # 仓储层（唯一碰 SQL）：七张表读写
+│   ├── store.py              # 仓储层（唯一碰 SQL）：七张业务表 + meta 元信息表读写
 │   ├── db.py                 # aiosqlite 连接 + schema 初始化 + schema_version
 │   ├── ids.py                # ULID（与 baton 同规格独立实现）+ cs_/tn_/cmd_/sub_ 前缀
 │   ├── logging_setup.py      # 轮转文件日志 + 人类可读启动信息 + 访问日志（不含查询串）
@@ -111,7 +111,7 @@ pending ──spawn 成功──▶ running ──┬─ turn_finished(end_turn)
 
 ## 5. 数据模型与写入时机
 
-七张表（schema 一次建齐，`meta.schema_version=1`）：`meta` / `sessions` / `bindings` / `turns` / `messages` / `tool_calls` / `events` / `metadata_snapshots`。
+八张表（七张业务表 + meta 元信息表；schema 一次建齐，`meta.schema_version=1`）：`meta` / `sessions` / `bindings` / `turns` / `messages` / `tool_calls` / `events` / `metadata_snapshots`。
 
 | 数据 | 写入时机 | 说明 |
 | --- | --- | --- |
