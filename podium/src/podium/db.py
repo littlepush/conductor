@@ -18,7 +18,7 @@ from pathlib import Path
 
 import aiosqlite
 
-SCHEMA_VERSION = 1
+SCHEMA_VERSION = 2
 
 _SCHEMA_SQL = """
 CREATE TABLE IF NOT EXISTS meta (
@@ -48,6 +48,7 @@ CREATE TABLE IF NOT EXISTS turns (
     session_id        TEXT NOT NULL,
     provider          TEXT NOT NULL,
     agent             TEXT,
+    thought_level     TEXT,
     workdir           TEXT NOT NULL,
     prompt_json       TEXT NOT NULL,
     status            TEXT NOT NULL,

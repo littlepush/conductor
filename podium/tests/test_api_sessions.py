@@ -90,6 +90,47 @@ async def test_create_session_validation_400(podium_config) -> None:
 
 
 @pytest.mark.asyncio
+async def test_create_session_thought_level(podium_config) -> None:
+    """thought_level（设计 D5/D7）：合法 → 202 + 详情回显；空串/非字符串 → 400；省略 → NULL。"""
+    from conftest import wait_turn_terminal
+
+    async with running_podium(fake_config(podium_config)) as pod:
+        async with aiohttp.ClientSession() as session:
+            # 合法值：202 + turn 详情回显
+            async with session.post(
+                f"{pod.base_url}/api/sessions", json=create_body(thought_level="low")
+            ) as resp:
+                assert resp.status == 202
+                created = await resp.json()
+            await wait_turn_terminal(pod.store, created["turn_id"])
+            async with session.get(
+                f"{pod.base_url}/api/sessions/{created['session_id']}/turns/{created['turn_id']}"
+            ) as resp:
+                assert resp.status == 200
+                assert (await resp.json())["thought_level"] == "low"
+
+            # 400 矩阵：空串 / 纯空白 / 非字符串
+            for bad in ("", "   ", 123, ["low"], {"value": "low"}):
+                async with session.post(
+                    f"{pod.base_url}/api/sessions", json=create_body(thought_level=bad)
+                ) as resp:
+                    assert resp.status == 400, f"thought_level={bad!r}"
+                    error = (await resp.json())["error"]
+                    assert error["code"] == "bad_request"
+
+            # 省略 → 详情 thought_level 为 NULL
+            async with session.post(f"{pod.base_url}/api/sessions", json=create_body()) as resp:
+                assert resp.status == 202
+                omitted = await resp.json()
+            await wait_turn_terminal(pod.store, omitted["turn_id"])
+            row = await pod.store.get_turn(omitted["turn_id"])
+            assert row["thought_level"] is None
+        # 400 的请求不留 turn 行
+        _, total = await pod.store.list_turns(created["session_id"], 50, 0)
+        assert total == 1
+
+
+@pytest.mark.asyncio
 async def test_create_session_empty_title_boundary(podium_config) -> None:
     """标题空文本边界：首条 prompt 纯 resource_link → 空标题（NOT NULL DEFAULT ''）。"""
     async with running_podium(fake_config(podium_config)) as pod:

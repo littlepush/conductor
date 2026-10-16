@@ -147,6 +147,64 @@ async def test_full_turn_with_real_baton(podium_config, tmp_path) -> None:
 
 
 @pytest.mark.asyncio
+async def test_thought_level_passthrough_with_real_baton(podium_config, tmp_path) -> None:
+    """thought_level（设计 D5/D7）：发布带值 → spawn argv 等号形式透传真实 baton →
+    turn 详情与 WS turn 帧回显该字段；fake agent 无该选项 → baton 降级不阻断，
+    turn 仍 completed 且事件流含 thought_level_apply_failed。"""
+    fake_home = build_fake_home(tmp_path)
+    workdir = tmp_path / "project"
+    workdir.mkdir()
+    from dataclasses import replace
+
+    config = replace(podium_config, baton_exec=str(baton_executable()))
+
+    class FrameCapture:
+        """bus 订阅者替身：收帧入列表（WS turn 帧断言用）。"""
+
+        def __init__(self) -> None:
+            from podium.bus import Subscriber
+
+            self._subscriber = Subscriber(maxsize=100, on_overflow=lambda: None)
+            self.frames: list[dict] = []
+
+        async def drain(self) -> list[dict]:
+            while not self._subscriber.queue.empty():
+                self.frames.append(self._subscriber.queue.get_nowait())
+            return self.frames
+
+    async with running_podium(config, spawn_env={"HOME": str(fake_home)}) as pod:
+        session_id = await make_session(
+            pod.store, default_provider="opencode", default_workdir=str(workdir)
+        )
+        capture = FrameCapture()
+        pod.bus.subscribe(subscriber=capture._subscriber, session_id=session_id, sub_id="cap-tl")
+        kwargs = publish_kwargs(session_id, str(workdir))
+        kwargs["thought_level"] = "low"
+        ctx = await pod.turn_manager.publish_turn(**kwargs)
+        assert ctx.task is not None
+        row = await wait_terminal(pod, ctx.turn_id)
+
+        # 降级不阻断（D4）：fake agent 无 thought_level 选项，turn 仍 completed
+        assert row["status"] == "completed"
+        assert row["exit_code"] == 0
+        # 详情回显发布值（turns.thought_level 落列，SELECT * 透传）
+        assert row["thought_level"] == "low"
+        # 事件流含降级 error（先于 session_started）与 session_started
+        events = await pod.store.get_events(ctx.turn_id)
+        types = [e["event"] for e in events]
+        assert "error" in types
+        assert types.index("error") < types.index("session_started")
+        assert "turn_finished" in types
+
+        # WS turn 帧（bus 扇出与 WS 同源）含 thought_level 字段
+        frames = await capture.drain()
+        turn_frames = [f for f in frames if f.get("frame") == "turn"]
+        assert turn_frames, "应至少广播一次 turn 帧"
+        assert all("thought_level" in f["turn"] for f in turn_frames)
+        assert turn_frames[-1]["turn"]["thought_level"] == "low"
+
+
+@pytest.mark.asyncio
 async def test_unknown_agent_rejected_by_real_baton(podium_config, tmp_path) -> None:
     """未知 agent：真实 baton 启动自检失败（exit 2）→ turn failed(startup_check_failed)。"""
     fake_home = build_fake_home(tmp_path)

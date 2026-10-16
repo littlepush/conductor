@@ -139,16 +139,18 @@ class Store:
         prompt_blocks: list[dict],
         status: str,
         created_at: str,
+        thought_level: str | None = None,
     ) -> None:
         """插入 turn 行（pending 起步；prompt 块列表原文存 JSON）。"""
         await self._conn.execute(
-            "INSERT INTO turns(turn_id, session_id, provider, agent, workdir, prompt_json,"
-            " status, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+            "INSERT INTO turns(turn_id, session_id, provider, agent, thought_level, workdir,"
+            " prompt_json, status, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
             (
                 turn_id,
                 session_id,
                 provider,
                 agent,
+                thought_level,
                 workdir,
                 json.dumps(prompt_blocks, ensure_ascii=False),
                 status,
