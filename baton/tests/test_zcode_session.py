@@ -6,6 +6,7 @@ action 映射、后台任务卡、cancel、thought_level 降级三情形、未�
 """
 
 import asyncio
+import json
 import sys
 from pathlib import Path
 from typing import Any
@@ -297,3 +298,128 @@ async def test_image_block_dropped_with_note(workdir: str, tmp_path: Path) -> No
     assert "send:第一段\n\n第二段" in marker_file.read_text(encoding="utf-8")
     dropped = [line for line in session._rpc.transport.stderr_tail if "image" in line]
     assert dropped
+
+
+@pytest.mark.asyncio
+async def test_default_model_selected_when_unbound(
+    workdir: str, markers_path: Path, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    """会话未绑定模型（真机常态）：从磁盘清单选默认模型，setModel 首选档位生效。"""
+    # 搭一个最小磁盘模型清单（zcode-fs 共享模块的读取对象）
+    (tmp_path / "v2").mkdir(parents=True, exist_ok=True)
+
+    class FakeHome:
+        """把 disk_models 的 home 指向 tmp 的桩（monkeypatch 环境变量实现）。"""
+
+    provider = make_provider("zcode_no_model.jsonl")
+    # 注入 ZCODE_HOME 让共享模块读到 tmp 清单
+    table = tmp_path / "v2" / "runtime" / "provider" / "test" / "1.0" / "endpoint-x"
+    table.mkdir(parents=True, exist_ok=True)
+    (table / "zcode-builtin.json").write_text(
+        json.dumps(
+            {
+                "config": {
+                    "modelConfigRules": {
+                        "builtinProviderModelRules": [
+                            {
+                                "providerId": "account:glm",
+                                "modelId": "GLM-5.3",
+                                "config": {"enabled": True},
+                            }
+                        ],
+                        "modelRules": [
+                            {
+                                "modelMatch": ".*glm-5\\.3.*",
+                                "config": {
+                                    "optionSpecs": {
+                                        "reasoningLevel": {"values": ["low", "high", "max"]}
+                                    }
+                                },
+                            }
+                        ],
+                    }
+                }
+            }
+        ),
+        encoding="utf-8",
+    )
+    monkeypatch.setenv("ZCODE_HOME", str(tmp_path))
+
+    session = await provider.open_session(workdir, Binding(None), thought_level="high")
+    assert session.model_apply_error is None
+    await session.close()
+    lines = markers_path.read_text(encoding="utf-8").splitlines()
+    # 首选档位（--thought-level=high）在梯子第一步命中
+    assert "setModel:account:glm\\GLM-5.3:high" in lines
+
+
+@pytest.mark.asyncio
+async def test_default_model_ladder_falls_back(
+    workdir: str, markers_path: Path, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    """首选档位被拒（Reasoning level 类错误）：降级到不带档位的候选。"""
+    provider = make_provider("zcode_no_model_all_reject.jsonl")
+    table = tmp_path / "v2" / "runtime" / "provider" / "test" / "1.0" / "endpoint-x"
+    table.mkdir(parents=True, exist_ok=True)
+    (table / "zcode-builtin.json").write_text(
+        json.dumps(
+            {
+                "config": {
+                    "modelConfigRules": {
+                        "builtinProviderModelRules": [
+                            {
+                                "providerId": "account:glm",
+                                "modelId": "GLM-5.3",
+                                "config": {"enabled": True},
+                            }
+                        ],
+                        "modelRules": [
+                            {
+                                "modelMatch": ".*glm-5\\.3.*",
+                                "config": {
+                                    "optionSpecs": {
+                                        "reasoningLevel": {"values": ["low", "high", "max"]}
+                                    }
+                                },
+                            }
+                        ],
+                    }
+                }
+            }
+        ),
+        encoding="utf-8",
+    )
+    monkeypatch.setenv("ZCODE_HOME", str(tmp_path))
+
+    session = await provider.open_session(workdir, Binding(None), thought_level="max")
+    # 场景对一切 setModel 都拒绝：梯子耗尽 → model_apply_error 记录
+    assert session.model_apply_error is not None
+    assert "设置被拒" in session.model_apply_error
+    # --thought-level 没能生效 → 降级上报
+    assert session.thought_level_apply_error is not None
+    await session.close()
+
+
+def test_serve_server_request_branches(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """反向请求按 3.15.x schema 分支应答；未知方法抛错（回方法不存在）。"""
+    from baton.providers.zcode.session import _serve_server_request
+
+    # runtimePreferences：只回布尔键（实测 schema 不认 requestAuth）
+    answer = _serve_server_request(
+        "session/requestRuntimePreferences", {"scope": "runtime-materialization"}, None, tmp_path
+    )
+    assert answer == {"nativeSearchEnhancementsEnabled": False}
+
+    # runtimeHeaders：有 plan key 的机器回 requestAuth（tmp 家目录无 key → 诚实拒绝）
+    answer = _serve_server_request(
+        "interaction/requestProviderRuntimeHeaders",
+        {"modelSelection": {"providerId": "account:bigmodel-individual-coding-plan"}},
+        None,
+        tmp_path,
+    )
+    assert answer["headersApplied"] is False
+    assert "errorMessage" in answer
+
+    # 未知方法：抛错触发方法不存在应答
+    with pytest.raises(LookupError):
+        _serve_server_request("interaction/requestPermission", {}, None, tmp_path)

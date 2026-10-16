@@ -117,6 +117,12 @@ class FakeZcodeApp:
         elif method == "session/setThoughtLevel":
             self._record(f"setThoughtLevel:{params.get('thoughtLevel')}")
             self._respond(request_id, {})
+        elif method == "session/setModel":
+            model = params.get("model") or {}
+            options = model.get("options") or {}
+            level = options.get("reasoningLevel", "-")
+            self._record(f"setModel:{model.get('providerId')}\\{model.get('modelId')}:{level}")
+            self._respond(request_id, {})
         elif method == "session/send":
             # 接受确认先于事件流（对齐真实时序）；随后在主线程推送脚本事件
             self._record(f"send:{params.get('content')}")

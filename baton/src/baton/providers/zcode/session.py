@@ -21,6 +21,7 @@ from __future__ import annotations
 
 import asyncio
 import time
+from pathlib import Path
 
 from baton.catalog import ProviderEntry, StartupCheckError, fidelity_of
 from baton.events import (
@@ -35,14 +36,41 @@ from baton.providers.acp.rpc import RpcConnection, RpcError
 from baton.providers.acp.session import new_baton_instance
 from baton.providers.acp.transport import AgentTransport
 from baton.providers.base import Binding, TurnContext
+from baton.providers.zcode.account import coding_plan_request_auth
+from baton.providers.zcode.disk_models import _default_home
 from baton.providers.zcode.events import TurnOutcome, ZcodeEventTranslator
 from baton.providers.zcode.modes import DEFAULT_MODE, MODE_VOCABULARY
-from baton.providers.zcode.resolve import ZcodeLaunch, resolve_launch
+from baton.providers.zcode.resolve import (
+    BUILTIN_PROVIDER_ENV,
+    ZcodeLaunch,
+    resolve_launch,
+)
 
 # prompt 摘要截断长度（turn_started 的 prompt_summary）
 _SUMMARY_MAX = 50
 
 _STOP_ERROR = "error"
+
+# setModel 档位梯子的候选上限（对齐 zcode-acp 的预算；防止超长 variants 拖慢建会话）
+_MAX_LEVEL_ATTEMPTS = 5
+
+
+def _model_attempts(variants: list[str], thought_level: str | None) -> list[str | None]:
+    """setModel 档位降级梯子的候选序列（对齐 zcode-acp ladder 语义）。
+
+    首选：用户显式指定的档位；其次：不带档位（后端取模型默认）；
+    最后：模型声明的其余档位逐个尝试。None 表示不带 options。
+    """
+    attempts: list[str | None] = []
+    if thought_level:
+        attempts.append(thought_level)
+    attempts.append(None)
+    for variant in variants:
+        if len(attempts) >= _MAX_LEVEL_ATTEMPTS:
+            break
+        if variant != thought_level:
+            attempts.append(variant)
+    return attempts
 
 
 class ZcodeAgentInfo:
@@ -79,6 +107,8 @@ class ZcodeProvider:
     ) -> ZcodeSession:
         """spawn → create / resume → subscribe → setMode / setThoughtLevel。"""
         launch = self._resolve()
+        builtin_path = launch.env.get(BUILTIN_PROVIDER_ENV)
+        home = Path(_default_home())
         transport = AgentTransport(
             command=launch.argv[0],
             args=launch.argv[1:],
@@ -91,10 +121,13 @@ class ZcodeProvider:
         rpc = RpcConnection(
             transport=transport,
             notification_handler=lambda method, params: _on_notification(rpc, method, params),
-            # zcode 的 interaction/* 反向请求（授权 / 提问）不设 handler：
-            # 自动回方法不存在，agent 走失败路径，baton 不悬挂（yolo 模式下
-            # 不应出现授权请求）。
-            server_request_handler=None,
+            # interaction/requestProviderRuntimeHeaders：后端在每次账号模型的
+            # 模型请求前索取计划 API key，不应答会等满 180s 超时；其余
+            # interaction/*（授权 / 提问）抛错回方法不存在，agent 走失败路径，
+            # baton 不悬挂（yolo 模式下不应出现授权请求）。
+            server_request_handler=lambda method, params: _serve_server_request(
+                method, params, builtin_path, home
+            ),
             omit_jsonrpc=True,
         )
         await rpc.start()
@@ -105,8 +138,10 @@ class ZcodeProvider:
                 # mode 在 create 时已带上；resume 场景补切（对齐评审决策 11：
                 # 必须在 session_started 上报之前完成）
                 await session.apply_mode(agent)
-            if thought_level:
-                await session.apply_thought_level(thought_level)
+            # 模型与档位绑定：已设模型时仅在有显式档位时走 setThoughtLevel；
+            # 未设模型（真机 create 后的常态）走 setModel 降级梯子。参数为空时
+            # 也要执行——默认选模型这一步不可省。
+            await session._settle_model(thought_level)
         except BaseException:
             await session.close()  # 建会话失败不留 agent 孤儿进程
             raise
@@ -125,6 +160,34 @@ def _on_notification(rpc: RpcConnection, method: str, params: dict) -> None:
         rpc.transport.stderr_tail.append(f"[baton:notification] {method}")
 
 
+def _serve_server_request(method: str, params: dict, builtin_path: str | None, home: Path) -> dict:
+    """zcode 反向请求的应答（同步回调）。
+
+    服务两个方法（3.15.x 实测 schema，两个方法应答形态互不相同）：
+    - interaction/requestProviderRuntimeHeaders：账号模型的运行时凭据。
+      能服务 → {headersApplied: true, requestAuth: {apiKey}}；不能 →
+      {headersApplied: false, errorMessage}（后端据此失败，不悬挂）。
+    - session/requestRuntimePreferences（materialization / user-execution
+      两个 scope 都会出现）：应答 {nativeSearchEnhancementsEnabled: false}。
+    其余方法抛错，由 RpcConnection 回方法不存在（后端走失败路径，不悬挂）。
+    """
+    if method == "interaction/requestProviderRuntimeHeaders":
+        selection = params.get("modelSelection")
+        provider_id = params.get("providerId")
+        if isinstance(selection, dict) and isinstance(selection.get("providerId"), str):
+            provider_id = selection["providerId"]
+        auth = coding_plan_request_auth(provider_id, builtin_path, home)
+        if auth is not None:
+            return {"headersApplied": True, "requestAuth": auth}
+        return {
+            "headersApplied": False,
+            "errorMessage": "baton 无法提供该 provider 的运行时凭据（未找到计划 API key）",
+        }
+    if method == "session/requestRuntimePreferences":
+        return {"nativeSearchEnhancementsEnabled": False}
+    raise LookupError(method)
+
+
 class ZcodeSession:
     """一次 zcode 会话：执行 turn、产出归一化事件流。"""
 
@@ -140,6 +203,8 @@ class ZcodeSession:
         self._create_result: dict = {}
         # thought_level 降级原因（设计 D4）：None = 未尝试或已生效
         self.thought_level_apply_error: str | None = None
+        # 默认模型绑定失败原因（真机 create 后会话不绑模型，必须显式 setModel）
+        self.model_apply_error: str | None = None
         self._agent_info = ZcodeAgentInfo()
         rpc._baton_session = self  # noqa: SLF001 - 通知回路的反向接线
 
@@ -153,6 +218,7 @@ class ZcodeSession:
 
     async def _establish(self, launch: ZcodeLaunch, binding: Binding | None) -> None:
         """create（无 binding）/ resume（命中 binding）+ 事件流订阅。"""
+        await self._push_account_config(launch)
         workspace = {"workspacePath": self._workdir, "workspaceKey": self._workdir}
         if binding is None or not binding.agent_session_id:
             result = await self._rpc.request(
@@ -187,6 +253,28 @@ class ZcodeSession:
             },
         )
 
+    async def _push_account_config(self, launch: ZcodeLaunch) -> None:
+        """把账号 provider 快照推给后端（恢复桌面平齐，尽力而为）。
+
+        headless 启动没有宿主推 provider/updateAccountConfig，所有账号 provider
+        保持 entitled:false，账号模型从注册表消失（setModel 报「Provider
+        Registry 中不存在 Model」）。推送失败不阻断建会话；老 CLI 不认识该
+        方法（-32601）是安静的空操作。
+        """
+        from baton.providers.zcode.account import build_account_provider_config
+
+        payload = build_account_provider_config(
+            launch.env.get(BUILTIN_PROVIDER_ENV), Path(_default_home())
+        )
+        if payload is None:
+            return
+        try:
+            await self._rpc.request("provider/updateAccountConfig", payload)
+        except RpcError:
+            return  # 方法不存在（老 CLI）或被拒：账号模型缺席，照实降级
+        except ConnectionError:
+            raise
+
     async def apply_mode(self, agent: str) -> None:
         """切换执行模式（--agent，评审决策 11：在 session_started 上报前调用）。
 
@@ -203,8 +291,131 @@ class ZcodeSession:
                 f"agent 未被接受：{agent}（zcode 词表：{known}；后端拒绝原因：{exc}）"
             ) from exc
 
+    async def _settle_model(self, thought_level: str | None) -> None:
+        """绑定模型与档位（在 session_started 上报前调用）。
+
+        两条路径：
+        - 会话已绑定模型（settings.model.current 非空）且给了 --thought-level：
+          走 session/setThoughtLevel，值域预检 + 降级不抛（原路径不变）；
+        - 会话未绑定模型（真机 create 后的常见状态）：默认模型优先取会话应答
+          的 settings.model.available 第一项（后端注册表验证过可用的清单，
+          账号快照 push 之后才有内容），为空再回退磁盘模型清单；走
+          session/setModel 降级梯子——首选档位（--thought-level）→ 不带档位 →
+          逐个候选档位（对齐 zcode-acp 的 ladder 语义；声明了档位的模型必须
+          带 options.reasoningLevel，否则后端拒绝）。
+
+        全部候选被拒时把原因写入 model_apply_error / thought_level_apply_error，
+        不抛异常——turn 会随后被后端以可读错误拒绝收尾。
+        """
+        current = self._current_model_ref()
+        if current is not None:
+            if thought_level:
+                await self.apply_thought_level(thought_level)
+            return
+
+        candidates = self._available_models()
+        if not candidates:
+            from baton.providers.zcode.disk_models import _default_home, disk_models
+
+            models, _ = disk_models(Path(_default_home()))
+            candidates = [(m.provider_id, m.model_id, m.variants) for m in models]
+        if not candidates:
+            self.model_apply_error = (
+                "model_apply_failed: 会话未绑定模型，且后端与磁盘都拿不到任何模型"
+                "（zcode 数据目录下找不到任何 provider/model 规则）"
+            )
+            return
+        provider_id, model_id, variants = candidates[0]
+        chosen_level: str | None = None
+        last_error: Exception | None = None
+        for attempt in _model_attempts(variants, thought_level):
+            model: dict = {"providerId": provider_id, "modelId": model_id}
+            if attempt is not None:
+                model["options"] = {"reasoningLevel": attempt}
+            try:
+                await self._rpc.request(
+                    "session/setModel",
+                    {
+                        "sessionId": self.agent_session_id,
+                        "model": model,
+                        "persistAsWorkspaceLastUsed": False,
+                    },
+                )
+            except RpcError as exc:
+                # 档位相关的拒绝换下一个候选继续；档位无关的失败立即终止
+                if "reasoning level" not in str(exc).lower():
+                    last_error = exc
+                    break
+                last_error = exc
+                continue
+            chosen_level = attempt
+            break
+
+        if chosen_level is None and last_error is not None:
+            self.model_apply_error = (
+                f"model_apply_failed: 默认模型 {provider_id}/{model_id} 设置被拒（{last_error}）"
+            )
+        if thought_level and thought_level != chosen_level:
+            # 用户显式指定的档位没能在梯子中生效：按设计 D4 降级上报
+            suffix = f"（实际生效：{chosen_level}）" if chosen_level else "（未生效）"
+            self.thought_level_apply_error = (
+                f"thought_level_apply_failed: 档位 {thought_level} 未被接受{suffix}"
+            )
+
+    def _available_models(self) -> list[tuple[str, str, list[str]]]:
+        """会话应答 settings.model.available 的可用模型（providerId, modelId, 档位）。"""
+        settings = self._create_result.get("settings")
+        if not isinstance(settings, dict):
+            return []
+        model = settings.get("model")
+        if not isinstance(model, dict):
+            return []
+        available = model.get("available")
+        if not isinstance(available, list):
+            return []
+        result: list[tuple[str, str, list[str]]] = []
+        for item in available:
+            if not isinstance(item, dict):
+                continue
+            ref = item.get("ref")
+            if not isinstance(ref, dict):
+                continue
+            provider_id = ref.get("providerId")
+            model_id = ref.get("modelId")
+            if not isinstance(provider_id, str) or not provider_id:
+                continue
+            if not isinstance(model_id, str) or not model_id:
+                continue
+            levels: list[str] = []
+            reasoning = item.get("reasoning")
+            if isinstance(reasoning, dict) and isinstance(reasoning.get("levels"), list):
+                levels = [
+                    str(level.get("value"))
+                    for level in reasoning["levels"]
+                    if isinstance(level, dict) and level.get("value") is not None
+                ]
+            result.append((provider_id, model_id, levels))
+        return result
+
+    def _current_model_ref(self) -> dict | None:
+        """会话已绑定的模型 {providerId, modelId}；未绑定返回 None。"""
+        settings = self._create_result.get("settings")
+        if not isinstance(settings, dict):
+            return None
+        model = settings.get("model")
+        if not isinstance(model, dict):
+            return None
+        current = model.get("current")
+        if not isinstance(current, dict):
+            return None
+        if not isinstance(current.get("providerId"), str):
+            return None
+        if not isinstance(current.get("modelId"), str):
+            return None
+        return current
+
     async def apply_thought_level(self, thought_level: str) -> None:
-        """设置推理力度档位（设计 D1 / D4 / D5；在 session_started 上报前调用）。
+        """设置推理力度档位（设计 D1 / D4 / D5；会话已绑定模型时的路径）。
 
         值域校验用 create / read 应答的 settings.model.available（当前模型条目
         的 reasoning.levels）。降级不抛异常（与 --agent 刻意不对称）：
