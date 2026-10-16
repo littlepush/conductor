@@ -7,12 +7,18 @@
 | 条目 | mode | command | args | compat_patch | fidelity |
 | --- | --- | --- | --- | --- | --- |
 | opencode | acp | `opencode` | `["acp"]` | auto | full |
+| zcode | zcode | `zcode` | `["app-server", "--stdio"]`（展示值，真实 argv 由启动链路解析） | none | partial（缺 image_prompt） |
 
 full access 说明（实测结论）：opencode 的 ACP 模式**无专用 full access flag**；
 实测（v2.0.18，全局配置无 permission 键）bash / write / edit 全部直接执行，
 全程无 `session/request_permission` 往返。若用户 opencode 配置启用了权限确认，
 行为以该配置为准（baton 不支持授权往返，`request_permission` 会被回方法不存在，
 agent 走失败路径）。
+
+zcode 的 full access 语义 = 执行模式词表中的 `yolo`（会话创建默认值）；词表为
+`plan / build / edit / guarded / yolo`（`--agent` 切换，未知值由后端裁决，拒绝
+即启动自检失败退出码 2）。`providers list` 对 zcode 列出的是解析出的完整启动
+链路（node 解释器、CLI 入口、provider 表路径），不可用时列出整条候选链。
 
 ## 兼容补丁指南
 
@@ -146,3 +152,93 @@ spawn 参数：`opencode serve --stdio --port 0`，环境变量 `OPENCODE_PASSWO
 - 采集结束后无残留进程（`pgrep -f "opencode serve|opencode acp"` 为空实测
   通过）；中立目录 `metadata-sandbox/` 采集后仍为空（opencode 不向 cwd 写
   文件的隐含假设实测成立）。
+
+## zcode provider（app-server 私有方言）
+
+zcode 没有原生 ACP 支持；CLI 是桌面安装包内的 `zcode.cjs`，经 `app-server
+--stdio` 子命令提供「行分隔 JSON、没有 jsonrpc 字段」的私有协议。实现参考
+zcode-acp 项目（github.com/martty/zcode-acp）已验证的事实规则，以下要点全部
+经本机（macOS，桌面 3.15.3，安装包 CLI）实测核对。
+
+### 启动链路（providers/zcode/resolve.py）
+
+| 环节 | 规则 |
+| --- | --- |
+| CLI 入口 | `ZCODE_BIN` 环境变量 → PATH 上的 zcode → 安装包内置位置（macOS：`/Applications/ZCode.app/Contents/Resources/glm/zcode.cjs` 与 `~/Applications` 同构路径） |
+| node 解释器 | 入口是 JS 文件时必须显式给：`ZCODE_NODE` → `/opt/homebrew/bin/node` → `/usr/local/bin/node` → PATH → Zed 内置 node（新版本优先）→ ZCode.app 内嵌 Electron 主二进制（`ELECTRON_RUN_AS_NODE=1`，机器上完全没有 node 时的最后候选）。每个候选用 `node -e "new (require('node:sqlite').DatabaseSync)(':memory:')"` 实测验证（Node < 22 启动即崩），结果进程内缓存 |
+| node 运行参数 | `--no-network-family-autoselection --dns-result-order=ipv4first`（Happy Eyeballs 在无 IPv6 路由的网络会让所有模型请求失败；`ZCODE_KEEP_HAPPY_EYEBALLS=1` 关闭该兼容参数） |
+| 子命令 | `app-server --stdio --disallowed-tools "CronCreate CronList CronUpdate CronDelete"`（Cron* 需要宿主实现 automation/* 反向请求，baton 不实现故默认禁用；`ZCODE_ENABLE_AUTOMATION_TOOLS=1` 交还用户自担） |
+| 必需环境变量 | `ZCODE_BUILTIN_PROVIDER_CONFIG_FILE`（入口旁 `provider/` 或 `../config/provider/` 下的 zcode-builtin.json）与 `ZCODE_PERSONAL_PROVIDER_CONFIG_FILE`（`~/.zcode/v2/provider_config.json`，不存在也合法）**必须同时注入**：只设前者会让 CLI 走重同步路径改写 provider 表版本，之后所有账号模型全部报「Provider Registry 中不存在 Model」；都不设则安装包内的 CLI 启动后一秒内退出 |
+| 数据目录 | baton 不设 `ZCODE_HOME`；用户设了且目录名是 `.zcode` 时翻译成后端认识的 `ZCODE_DATA_BASE_DIR`（后端契约是「.zcode 的父目录」），否则告警不翻译 |
+| 失败 | 入口或 node 全部落空 → 启动自检错误（退出码 2），错误信息列出全部候选路径 |
+
+### 会话生命周期（与 ACP 的方言差异）
+
+| 维度 | ACP（opencode） | zcode |
+| --- | --- | --- |
+| 握手 | initialize | 无 |
+| 建会话 | `session/new {cwd, mcpServers}` | `session/create {workspace{workspacePath,workspaceKey}, mode}`，id 在 `result.session.sessionId` |
+| 恢复 | resume / load（吞 replay） | `session/resume` + `session/read` + `session/subscribe`（事件只经订阅流；首次订阅省略 afterSeq，避免后端物化全量重放窗口） |
+| prompt | `session/prompt {prompt: blocks}`（应答带 stopReason） | `session/send {content: 字符串}`（应答只有 accepted；**turn 终态看事件**） |
+| 终态 | 应答到达即终态 | `turn.completed`（resultType=success → end_turn）/ `turn.failed` 事件 |
+| 取消 | `session/cancel` | `session/stop` 通知 |
+| 事件 | `session/update` + `update.sessionUpdate` | `session/event` + `type/payload`（model.streaming / tool.updated / turn.* / session.updated），事件外层带 turnId |
+| agent / 档位 | configOptions + set_config_option | `session/setMode` / `session/setThoughtLevel` / `session/setModel` |
+
+事件归一化完全复用 acp/normalizer：providers/zcode/events.py 把 zcode 事件翻
+译成 ACP 形态 update 字典（字段映射 + turn 归属 + 工具入参缓存 + 后台任务
+卡片），再交给既有 Normalizer。规则要点：`model.streaming` 的 tool_call 帧先
+于 scheduled 帧流式声明入参（后者可能省略 input，用缓存补齐）；后台任务完成
+触发的自动 turn（inputSource=background_task）事件整体丢弃（归属明确的本
+turn 终态帧豁免）；后端内部 turn（换 turnId）事件丢弃直至其终态。
+
+### 运行时链路（headless 必需，全为 zcode-acp 验证规则的移植）
+
+- **账号快照 push**：headless 启动没有桌面宿主推 `provider/updateAccountConfig`，
+  所有账号 provider 保持 entitled:false，模型清单为空。baton 在建会话前构造并
+  推送快照：revision 哈希 = `zcode-builtin:<revision>:<sha256(注入路径)>`
+  （哈希覆盖路径不是内容）；entitlement 证据分四层——桌面可用性裁决
+  （coding-plan-cache.json）→ config.json 的 builtin:* enabled+apiKey →
+  加密凭据库（individual 计划 key）→ OAuth 登录态（oauth:active_provider，
+  本机实测补充层）；
+- **默认模型绑定**：create 后会话不绑定任何模型（settings.model.current 为
+  None），直接发 prompt 被「Select a model before continuing」拒绝。baton 选
+  settings.model.available 第一项（账号快照 push 之后才有内容；无则回退磁盘
+  模型清单），走 `session/setModel` 档位降级梯子：`--thought-level` → 不带档位
+  → 逐个候选（声明了档位的模型必须带 options.reasoningLevel，否则后端拒绝）；
+- **反向请求应答**（两个方法应答形态互不相同，3.15.x 实测 schema）：
+  `interaction/requestProviderRuntimeHeaders` →
+  `{headersApplied: true, requestAuth: {apiKey}}` 或诚实拒绝
+  `{headersApplied: false, errorMessage}`；`session/requestRuntimePreferences`
+  → `{nativeSearchEnhancementsEnabled: false}`。凭据 key 取 config.json 或
+  加密凭据库（AES-256-GCM，机器绑定密钥，cryptography 依赖）。
+
+### 已知边界（首期不做 / 做不到）
+
+- **图片 prompt**：session/send 只收纯文本（catalog missing=image_prompt 的
+  唯一项）；zcode 有 attachments 机制，后续按需接；
+- **OAuth-only 登录的机器**：凭据库没有计划 API key（账号走后端 OAuth JWT
+  签名）时，runtime headers 诚实拒绝，账号模型的 turn 以可读错误失败——
+  桌面宿主的私有签名协议不在移植范围；有计划 key 的机器（config.json 或
+  加密凭据库持有）可正常出活；
+- 子代理内部工具调用无区分信号，如实归主流（opencode 的 `_meta` 私有信号
+  zcode 不提供）；后台任务卡片（Agent 铸新卡 / 后台 Bash 复用启动卡）已实现；
+- metadata 采集无技能正文（裁剪原则）；`state.updated` / `turn.steer*` /
+  `turn.terminal` / `session.titleUpdated` 安静忽略（前向兼容）。
+
+### 实测记录（本机，2026-10-17）
+
+环境：macOS arm64，桌面 3.15.3，CLI `/Applications/ZCode.app/Contents/Resources/glm/zcode.cjs`，
+node nvm v24.21.0。
+
+- `baton providers list`：zcode 行正确列出 node / 入口 / provider 表三路径；
+- `baton metadata zcode --json`：ok=true，30 个模型（runtime 内置表，
+  GLM-5.3 variants=low/high/max 正确）、5 个 thought_levels、6 skills、
+  10 commands（4 内置 slashCommands + 6 skills 投影）、5 agents（mode 词表，
+  yolo 带默认标记）；耗时约 0.7s；
+- `baton probe` 端到端：会话建立、账号快照 push（providerCount=10 received）、
+  默认模型 setModel 成功（available 首项 + high 档位首选命中）、send 接受、
+  turn 进入模型请求阶段；OAuth-only 凭据路径以可读错误收尾（见已知边界），
+  事件流完整、无悬挂；
+- 有计划 API key 的环境（config.json 或凭据库持有 individual coding plan
+  key）未实测——出活验证待补。

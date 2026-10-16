@@ -40,6 +40,8 @@ baton/src/baton/
 │   ├── collector.py       # MetadataCollector 协议 + 按声明路由 + 通道错误类型
 │   ├── acp_collector.py   # ACP 主通道（复用协议层三件套，不走 Provider/Session）
 │   ├── opencode_server.py # opencode 补充通道（临时 serve 实例 + HTTP API）
+│   ├── zcode_rpc.py       # zcode 主通道（spawn app-server，create 应答 settings 快照）
+│   ├── zcode_fs.py        # zcode 补充通道（skills/commands 磁盘发现，models 走共享层）
 │   ├── merge.py           # 多通道合成规则纯函数（类别权威 + 并集补齐 + 来源标注）
 │   └── render.py          # 人类可读 / JSON 双格式渲染
 ├── upstream/
@@ -48,17 +50,24 @@ baton/src/baton/
 │   └── buffer.py          # 事件暂存（上限 10000，超限放弃）
 └── providers/
     ├── base.py            # Provider / AgentSession 协议 + kill_child_sync
-    ├── registry.py        # mode → Provider 路由（acp | exec）
+    ├── registry.py        # mode → Provider 路由（acp | exec | zcode）+ mode 感知安装探测
     ├── acp/
-    │   ├── transport.py   # 子进程 + stdio 行帧（PDEATHSIG 注册、坏行不炸）
-    │   ├── rpc.py         # JSON-RPC Future 关联 / 反向请求应答
-    │   ├── handshake.py   # initialize 能力探测 / 恢复策略择优
+    │   ├── transport.py   # 子进程 + stdio 行帧（PDEATHSIG 注册、坏行不炸、可选 env 注入）
+    │   ├── rpc.py         # JSON-RPC Future 关联 / 反向请求应答（可选省略 jsonrpc 字段方言）
+    │   ├── handshake.py   # initialize 能力探测 / 恢复策略按优先级选择
     │   ├── session.py     # resume / load（吞 replay）/ new / prompt / cancel
     │   ├── normalizer.py  # 归一化核心（messageId / block_index / tool 生命周期）
     │   ├── toolmap.py     # 通用映射表 + shell 命令嗅探（action / targets）
     │   └── patches/       # 兼容补丁（opencode 首个）+ 注册表
+    ├── zcode/             # zcode app-server 私有方言（无 ACP 支持；详见 providers.md）
+    │   ├── resolve.py     # 启动链路解析（入口 / node 候选 / provider 表环境变量）
+    │   ├── account.py     # 账号快照 push + 运行时凭据应答 + 加密凭据库读取
+    │   ├── disk_models.py # 磁盘模型清单与档位词表（session 与 metadata 共享来源）
+    │   ├── modes.py       # 执行模式词表（plan/build/edit/guarded/yolo）
+    │   ├── events.py      # zcode session/event → ACP 形态 update 翻译层 + 后台任务卡
+    │   └── session.py     # create / resume / subscribe / setModel 档位梯子 / send
     └── exec_mode/
-        ├── runner.py      # 无状态兜底（子进程 + 超时 + 退出码映射）
+        ├── runner.py      # 无状态异常保护（子进程 + 超时 + 退出码映射）
         └── parsers.py     # plain / jsonl
 ```
 
@@ -97,16 +106,25 @@ spawn（server 按 turn）→ 自检（2）→ WS attach（被拒 3）→ bindin
 ### 3.4 metadata 采集（能力探测，只读零存储）
 
 按 catalog 条目的 `metadata_collectors` 声明分流到采集通道（首个是主通道），
-双通道时序：**ACP 主通道** spawn `opencode acp` → initialize（agentInfo）→
-session/new（`available_commands_update` 通知先于应答到达，独立收集；
-configOptions → models / primary agents / thought_levels 推理力度档位，
-currentValue 标默认档）；**补充通道** spawn 临时
-`opencode serve --stdio --port 0`（随机密码经环境变量注入）→ 首行 url →
-Basic auth 拉四端点（models 轮询至非空；agents / skills / commands）。
-合成按「类别权威 + 并集补齐 + 来源标注」：models / commands 以 ACP 为基线，
-subagent 与 skills 只来自补充通道，thought_levels 只采信主通道，隐藏 agent
-剔除；主通道模型条目 variants 为空时由补充通道同 id 条目字段级补齐。scope
-两视角：缺省用
+合成按「类别权威 + 并集补齐 + 来源标注」。两类接入：
+
+- **opencode 双通道**：ACP 主通道 spawn `opencode acp` → initialize（agentInfo）
+  → session/new（`available_commands_update` 通知先于应答到达，独立收集；
+  configOptions → models / primary agents / thought_levels，currentValue 标默认
+  档）；补充通道 spawn 临时 `opencode serve --stdio --port 0`（随机密码经环境
+  变量注入）→ 首行 url → Basic auth 拉四端点（models 轮询至非空；agents /
+  skills / commands）。models / commands 以 ACP 为基线，subagent 与 skills 只
+  来自补充通道，thought_levels 主通道非空时只采信主通道，隐藏 agent 剔除；
+  主通道模型条目 variants 为空时由补充通道同 id 条目字段级补齐。
+- **zcode 双通道**：主通道 zcode-rpc spawn app-server → session/create，解析
+  settings（models / 档位 / mode 词表 / slashCommands）；真机实测
+  settings.model.available 常为空（清单异步加载），置 warning 由补充通道补齐。
+  补充通道 zcode-fs 纯磁盘发现：skills 四层扫描（用户级 / 共享 agents 目录 /
+  启用插件最新版本 / 项目级），commands 为 skills 的 `$` 前缀投影，models 三层
+  磁盘并集（config.json / provider_config.json / runtime 内置表，档位按
+  modelRules 正则后者覆盖前者）。
+
+scope 两视角：缺省用
 中立目录（只加载全局配置），`--workdir` 项目叠加；spawn cwd 与协议 location
 恒一致。退出码：单 provider 0/2/4、全量恒 0。契约与超时参数详见
 [metadata.md](metadata.md)。
