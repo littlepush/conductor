@@ -23,7 +23,7 @@ conductor/
 ├── podium/               # podium 子项目：本地服务端（讲台），SQLite 存储，HTTP + WebSocket，按 turn spawn baton（独立打包子项目，详见 podium/README.md）
 │   ├── pyproject.toml    # workspace 成员，只放项目元数据与依赖
 │   ├── README.md
-│   ├── docs/             # architecture / api（随收尾阶段补齐）
+│   ├── docs/             # architecture / api（S6 定稿；api.md 为 podium API 权威源）
 │   ├── src/podium/       # podium 源码（src 布局）
 │   └── tests/            # podium 测试
 ├── src/
