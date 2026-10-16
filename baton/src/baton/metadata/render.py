@@ -1,0 +1,165 @@
+"""metadata 的双格式输出（渲染层，与采集完全解耦）。
+
+人类可读（默认）与 JSON（--json）两种格式，形态见设计文档 §4.5。排序约定：
+数据进入 ProviderMetadata 前已由合成层排好（四类条目按标识符字典序），
+JSON 原样输出；人类可读格式仅 agents 一节例外——按「主 agent → 子代理」
+分组展示、组内保持 id 字典序（对使用者更友好），其余三类与 JSON 同序。
+
+来源标注：人类可读格式里，凡来源通道不是主通道的条目，行尾标注
+「[通道名]」（如 [opencode-server]），四类清单统一处理，让使用者一眼
+看出哪些数据来自补充通道。
+
+对齐说明：终端列按「显示宽度」对齐（中日韩全角字符按 2 列计），
+避免中英文混排时空格对不齐。
+"""
+
+from __future__ import annotations
+
+import json
+import unicodedata
+from collections.abc import Sequence
+
+from baton.metadata.model import (
+    AGENT_KIND_PRIMARY,
+    AGENT_KIND_SUBAGENT,
+    SCOPE_PROJECT,
+    ProviderMetadata,
+    build_envelope,
+)
+
+
+def render_json(
+    providers: Sequence[ProviderMetadata],
+    baton_version: str | None = None,
+    generated_at: str | None = None,
+) -> str:
+    """渲染 JSON 信封文本（稳定契约，供 server / 程序消费）。
+
+    baton_version / generated_at 可注入（测试用），缺省取 baton 版本与当前
+    本地时间。
+    """
+    envelope = build_envelope(providers, baton_version=baton_version, generated_at=generated_at)
+    return json.dumps(envelope, ensure_ascii=False, indent=2) + "\n"
+
+
+def render_human(meta: ProviderMetadata) -> str:
+    """渲染单个 provider 的人类可读文本（成功 = 四节清单，失败 = 错误文本）。"""
+    if not meta.ok:
+        lines = [
+            f"== provider: {meta.provider} ==",
+            f"(失败 {meta.error_code}) {meta.error_message}",
+            *(f"(warning) {w}" for w in meta.warnings),
+        ]
+        return "\n".join(lines)
+
+    blocks = [
+        _render_header(meta),
+        _render_models(meta),
+        _render_agents(meta),
+        _render_skills(meta),
+        _render_commands(meta),
+    ]
+    if meta.warnings:
+        blocks.append("\n".join(f"(warning) {w}" for w in meta.warnings))
+    return "\n\n".join(blocks)
+
+
+def _display_width(text: str) -> int:
+    """字符串的终端显示宽度：全角/宽字符按 2 列算，其余按 1 列。"""
+    return sum(2 if unicodedata.east_asian_width(char) in ("W", "F") else 1 for char in text)
+
+
+def _pad(text: str, width: int) -> str:
+    """按显示宽度把 text 右侧补空格到 width 列（对齐中英文混排的列）。"""
+    return text + " " * max(0, width - _display_width(text))
+
+
+def _suffix(source: str, primary_channel: str | None) -> str:
+    """补充通道条目的行尾来源标注；主通道条目不标注。"""
+    if source and primary_channel and source != primary_channel:
+        return f"  [{source}]"
+    return ""
+
+
+def _kind_label(kind: str) -> str:
+    """agent 类别的人类可读标签（未知类别回退为原值）。"""
+    if kind == AGENT_KIND_PRIMARY:
+        return "主"
+    if kind == AGENT_KIND_SUBAGENT:
+        return "子代理"
+    return kind
+
+
+def _render_header(meta: ProviderMetadata) -> str:
+    """标题行：provider、agent 名与版本、采集视角、耗时。"""
+    parts = [f"== provider: {meta.provider}"]
+    agent_desc = " ".join(value for value in (meta.agent_name, meta.agent_version) if value)
+    if agent_desc:
+        parts.append(f"（{agent_desc}）")
+    if meta.scope.mode == SCOPE_PROJECT:
+        parts.append(f"视角: project（workdir: {meta.scope.workdir}）")
+    else:
+        parts.append("视角: global（未指定 workdir）")
+    if meta.duration_ms is not None:
+        parts.append(f"用时 {meta.duration_ms / 1000:.1f}s")
+    return "".join(parts) + " =="
+
+
+def _render_models(meta: ProviderMetadata) -> str:
+    """[models] 节：默认模型标在节头，来源为补充通道的行尾标注。"""
+    head = f"[models] {len(meta.models)} 个"
+    default_model = next((entry for entry in meta.models if entry.default), None)
+    if default_model is not None:
+        head += f"（默认 {default_model.id}）"
+    width = max((_display_width(entry.id) for entry in meta.models), default=0)
+    lines = [head]
+    for entry in meta.models:
+        row = (
+            f"  {_pad(entry.id, width)}  {entry.name}{_suffix(entry.source, meta.primary_channel)}"
+        )
+        lines.append(row.rstrip())
+    return "\n".join(lines)
+
+
+def _render_agents(meta: ProviderMetadata) -> str:
+    """[agents] 节：主 agent 在前、子代理在后，组内按 id 字典序（合成层已排好）。"""
+    primaries = [entry for entry in meta.agents if entry.kind == AGENT_KIND_PRIMARY]
+    subagents = [entry for entry in meta.agents if entry.kind != AGENT_KIND_PRIMARY]
+    head = f"[agents] {len(meta.agents)} 个（主 agent {len(primaries)} / 子代理 {len(subagents)}）"
+    id_width = max((_display_width(entry.id) for entry in meta.agents), default=0)
+    label_width = max((_display_width(_kind_label(entry.kind)) for entry in meta.agents), default=0)
+    lines = [head]
+    for entry in primaries + subagents:
+        label = _kind_label(entry.kind)
+        description = f"{entry.name}：{entry.description}" if entry.description else entry.name
+        row = (
+            f"  {_pad(entry.id, id_width)}  "
+            f"{_pad(label, label_width)}  "
+            f"{description}{_suffix(entry.source, meta.primary_channel)}"
+        )
+        lines.append(row.rstrip())
+    return "\n".join(lines)
+
+
+def _render_skills(meta: ProviderMetadata) -> str:
+    """[skills] 节。"""
+    width = max((_display_width(entry.id) for entry in meta.skills), default=0)
+    lines = [f"[skills] {len(meta.skills)} 个"]
+    for entry in meta.skills:
+        description = f"  {entry.description}" if entry.description else ""
+        row = f"  {_pad(entry.id, width)}{description}{_suffix(entry.source, meta.primary_channel)}"
+        lines.append(row.rstrip())
+    return "\n".join(lines)
+
+
+def _render_commands(meta: ProviderMetadata) -> str:
+    """[commands] 节。"""
+    width = max((_display_width(entry.name) for entry in meta.commands), default=0)
+    lines = [f"[commands] {len(meta.commands)} 个"]
+    for entry in meta.commands:
+        description = f"  {entry.description}" if entry.description else ""
+        row = (
+            f"  {_pad(entry.name, width)}{description}{_suffix(entry.source, meta.primary_channel)}"
+        )
+        lines.append(row.rstrip())
+    return "\n".join(lines)
