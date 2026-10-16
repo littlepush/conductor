@@ -1,11 +1,13 @@
 """podium 服务端组装（设计文档 §5.2 server.py / §6.7 启动与关停）。
 
-S0 阶段只有 /api/health 一个路由；后续阶段按模块补齐
-（api/ 会话与历史、ws_client 实时订阅、internal/ baton 通道）。
+S1 阶段路由：/api/health（对外，不鉴权）+ /ws/baton + binding HTTP
+（内部端点，受 auth 中间件双层防护）；对外 /api/* 的会话接口随 S2 补齐。
 
-启动顺序（§6.7）：建目录 → 日志 → app 启动钩子里初始化 schema →
-探测 baton（失败仅警告不阻断）→ 起监听 → 控制台启动信息；
-关停（SIGTERM / SIGINT）：停接新连接 → 关数据库 → 退出。
+启动顺序（§6.7）：建目录 → 日志 → app 启动钩子（开库建表 → 组装
+store/bus/turn_manager → **启动恢复**）→ 探测 baton（失败仅警告不阻断）→
+起监听 → 控制台启动信息；
+关停（SIGTERM / SIGINT）：停接新连接 → 在途 baton SIGTERM 收尸（≤10s）→
+关数据库 → 退出。
 """
 
 from __future__ import annotations
@@ -17,22 +19,31 @@ import sys
 from aiohttp import web
 
 from podium import __version__
+from podium.appkeys import (
+    KEY_BATON_VERSION,
+    KEY_BUS,
+    KEY_CONFIG,
+    KEY_DB,
+    KEY_SPAWN_ENV,
+    KEY_STORE,
+    KEY_TURN_MANAGER,
+)
+from podium.auth import internal_access_control
+from podium.bus import Bus
 from podium.config import Config
 from podium.db import Database
+from podium.internal import baton_ws, binding
 from podium.logging_setup import (
     AccessLogger,
     configure_logging,
     print_shutdown_info,
     print_startup_info,
 )
+from podium.store import Store
+from podium.turn_manager import TurnManager
 
 PROTOCOL_VERSION = 1
 BATON_PROBE_TIMEOUT_SECONDS = 5.0
-
-# app 状态键用 web.AppKey（aiohttp 推荐，取值有类型提示且不与字符串键冲突）
-KEY_CONFIG: web.AppKey[Config] = web.AppKey("podium.config", Config)
-KEY_BATON_VERSION: web.AppKey[object] = web.AppKey("podium.baton_version", object)  # str | None
-KEY_DB: web.AppKey[Database] = web.AppKey("podium.db", Database)
 
 _logger = logging.getLogger("podium")
 
@@ -81,29 +92,54 @@ async def handle_health(request: web.Request) -> web.Response:
 
 
 async def _lifecycle(app: web.Application) -> None:
-    """app 生命周期：建目录、开库建表、无凭证警告；退出时关库。"""
+    """app 生命周期：建目录、开库建表、组装核心组件、启动恢复；退出时收尸关库。"""
     config: Config = app[KEY_CONFIG]
     config.ensure_dirs()
     db = Database(config.db_path)
     await db.connect()
     await db.init_schema()
+    store = Store(db.connection)
+    bus = Bus()
+    turn_manager = TurnManager(
+        store=store,
+        bus=bus,
+        baton_exec=config.baton_exec,
+        spawn_env=app[KEY_SPAWN_ENV],
+    )
     app[KEY_DB] = db
+    app[KEY_STORE] = store
+    app[KEY_BUS] = bus
+    app[KEY_TURN_MANAGER] = turn_manager
     if not config.has_auth():
         _logger.warning("未配置任何凭证（Basic 与 API Token 均为空），鉴权关闭，所有请求放行")
+    # 启动恢复（D14）：必须在起监听之前完成（runner.setup 先于 site.start），
+    # 避免恢复期间有新 attach / 请求到达
+    await turn_manager.recover_on_startup()
     yield
+    # 关停顺序（§6.7）：先收 baton（SIGTERM + ≤10s 收尸），再关数据库
+    await turn_manager.shutdown_gracefully()
     await db.close()
 
 
-def create_app(config: Config, *, baton_version: str | None = None) -> web.Application:
-    """组装 aiohttp Application（路由表 + 生命周期）。
+def create_app(
+    config: Config,
+    *,
+    baton_version: str | None = None,
+    spawn_env: dict[str, str] | None = None,
+) -> web.Application:
+    """组装 aiohttp Application（路由表 + 中间件 + 生命周期）。
 
     baton_version 由 serve() 启动时探测后传入；进程内测试也可注入固定值。
+    spawn_env 是 spawn baton 子进程时的额外环境变量（测试隔离用，如 HOME 覆盖）。
     """
-    app = web.Application()
+    app = web.Application(middlewares=[internal_access_control])
     app[KEY_CONFIG] = config
     app[KEY_BATON_VERSION] = baton_version
+    app[KEY_SPAWN_ENV] = dict(spawn_env or {})
     app.cleanup_ctx.append(_lifecycle)
     app.router.add_get("/api/health", handle_health)
+    baton_ws.register_routes(app)
+    binding.register_routes(app)
     return app
 
 
@@ -112,7 +148,7 @@ async def serve(config: Config) -> None:
 
     信号处理用自装的 stop event（收到信号置位即走统一关停路径），
     不用 AppRunner 自带的 GracefulExit 抛异常方式——异常从事件循环层
-    传播时不会经过本协程，无法保证「先打印关停信息、再关数据库」的顺序。
+    传播时不会经过本协程，无法保证「先打印关停信息、再收尸关库」的顺序。
     """
     config.ensure_dirs()
     log_path = configure_logging(config)
@@ -139,6 +175,9 @@ async def serve(config: Config) -> None:
             loop.add_signal_handler(sig, stop_event.set)
     site = web.TCPSite(runner, config.host, config.port)
     await site.start()
+    # spawn 的 server-url 用实际绑定端口（runner.addresses 在 site.start 后可用）
+    turn_manager: TurnManager = app[KEY_TURN_MANAGER]
+    turn_manager.server_base_url = f"http://127.0.0.1:{runner.addresses[0][1]}"
     print_startup_info(config, log_path=log_path, baton_version=baton_version)
     try:
         await stop_event.wait()

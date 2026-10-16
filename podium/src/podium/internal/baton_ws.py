@@ -1,0 +1,211 @@
+"""内部 WS 通道 /ws/baton（协议 v1 权威实现的 server 侧）。
+
+连接生命周期（协议 §1-§3，每 turn 一进程一连接）：
+1. 握手期（升级前）：auth 中间件已完成 D15 回环校验 + D16 令牌比对，
+   命中令牌即预关联 turn 上下文（request 上取得）；
+2. attach 首帧（10 秒超时）：protocol=1 / session 存在 / 与令牌归属一致 /
+   在途 turn 匹配 / baton_instance 活跃映射（首连认领、同 instance 重连映射回
+   原 turn、不同 instance → close 1008）；
+3. attach_ack 应答（server_version + protocol）；
+4. 事件上行：event_id 去重落库（重发安静丢弃、顺序保持）；session_started
+   → 记开始时刻 + binding 冗余补记 + 下发 prompt 命令（帧含 session_id，
+   每连接只发一条）；turn_finished → 先行置态（供进程退出对账）；
+   error → 记 error_code / error_message；
+5. 单帧上限 16 MiB（协议 §1，aiohttp 默认 4 MiB 不够）。
+"""
+
+from __future__ import annotations
+
+import asyncio
+import json
+import logging
+from dataclasses import dataclass
+
+from aiohttp import WSMsgType, web
+
+from podium import __version__
+from podium.appkeys import KEY_BUS, KEY_STORE, KEY_TURN_MANAGER, REQUEST_TURN_CTX
+from podium.ids import new_command_id, now_ts
+from podium.turn_manager import ActiveTurn
+
+logger = logging.getLogger("podium.baton_ws")
+
+# 协议 v1（与 baton events.py 同源常量；podium 不 import baton 包）
+PROTOCOL_VERSION = 1
+# 单帧上限（协议 §1）：显式配置 16 MiB（aiohttp 默认 4 MiB 会静默断大帧）
+WS_MAX_MSG_SIZE = 16 * 1024 * 1024
+# attach 首帧等待超时
+ATTACH_TIMEOUT = 10.0
+# attach 被拒的 WS 关闭码（policy violation）
+REJECT_CLOSE_CODE = 1008
+
+
+@dataclass
+class BatonConnection:
+    """一条 baton 连接的会话状态（prompt 每连接只发一条）。"""
+
+    ws: web.WebSocketResponse
+    prompt_sent: bool = False
+
+
+def register_routes(app: web.Application) -> None:
+    """挂 /ws/baton 路由。"""
+    app.router.add_get("/ws/baton", ws_baton_handler)
+
+
+async def ws_baton_handler(request: web.Request) -> web.WebSocketResponse:
+    """/ws/baton 入口：attach 校验 → attach_ack → 事件摄取去重落库。"""
+    store = request.app[KEY_STORE]
+    turn_manager = request.app[KEY_TURN_MANAGER]
+    ctx: ActiveTurn = request[REQUEST_TURN_CTX]
+    ws = web.WebSocketResponse(max_msg_size=WS_MAX_MSG_SIZE)
+    await ws.prepare(request)
+    conn = BatonConnection(ws=ws)
+
+    # ---- attach 首帧（超时 / 非 JSON / 校验失败 → 断连或 1008）----
+    try:
+        first = await asyncio.wait_for(ws.receive(), timeout=ATTACH_TIMEOUT)
+    except TimeoutError:
+        logger.warning("turn %s attach 超时，断开", ctx.turn_id)
+        return ws
+    if first.type != WSMsgType.TEXT:
+        return ws
+    try:
+        frame = json.loads(first.data)
+    except (json.JSONDecodeError, TypeError):
+        return ws
+    problem = await _validate_attach(store, ctx, frame)
+    if problem is not None:
+        logger.warning("turn %s attach 被拒：%s", ctx.turn_id, problem)
+        await ws.close(code=REJECT_CLOSE_CODE, message=problem.encode("utf-8"))
+        return ws
+    await store.update_turn(
+        ctx.turn_id,
+        baton_instance=str(frame.get("baton_instance")),
+        baton_version=frame.get("baton_version"),
+    )
+
+    await ws.send_str(
+        json.dumps(
+            {
+                "frame": "command",
+                "cmd": "attach_ack",
+                "cmd_id": None,
+                "server_version": __version__,
+                "protocol": PROTOCOL_VERSION,
+            }
+        )
+    )
+    turn_manager.attach_connection(ctx, conn)
+
+    # ---- 事件上行循环（单连接顺序处理保证事件有序）----
+    try:
+        async for msg in ws:
+            if msg.type != WSMsgType.TEXT:
+                if msg.type in (WSMsgType.CLOSE, WSMsgType.CLOSING, WSMsgType.ERROR):
+                    break
+                continue
+            try:
+                message = json.loads(msg.data)
+            except (json.JSONDecodeError, TypeError):
+                logger.warning("收到非 JSON 事件帧，忽略")
+                continue
+            if not isinstance(message, dict) or message.get("frame") != "event":
+                continue
+            await _handle_event(request.app, conn, ctx, message)
+    finally:
+        turn_manager.detach_connection(ctx, conn)
+    return ws
+
+
+async def _validate_attach(store, ctx: ActiveTurn, frame: dict) -> str | None:
+    """attach 校验（协议 §2.1 + D16 复核）。返回 None = 通过，否则为拒绝原因。"""
+    if frame.get("frame") != "attach":
+        return "首帧必须是 attach"
+    if frame.get("protocol") != PROTOCOL_VERSION:
+        return "协议版本不匹配"
+    if str(frame.get("session_id", "")) != ctx.session_id:
+        return "attach 的 session 与令牌归属不符"
+    if str(frame.get("provider", "")) != ctx.provider:
+        return "attach 的 provider 与令牌归属不符"
+    instance = frame.get("baton_instance")
+    if not isinstance(instance, str) or not instance:
+        return "attach 缺 baton_instance"
+    if not await store.session_exists(ctx.session_id):
+        return "session 不存在"
+    active = await store.get_active_turn(ctx.session_id)
+    if active is None or active["turn_id"] != ctx.turn_id:
+        return "session 无在途 turn"
+    # baton_instance 活跃映射：首连认领；同 instance 重连映射回原 turn；不同 → 拒
+    if ctx.baton_instance is None:
+        ctx.baton_instance = instance
+    elif ctx.baton_instance != instance:
+        return "baton_instance 不匹配"
+    return None
+
+
+async def _handle_event(
+    app: web.Application, conn: BatonConnection, ctx: ActiveTurn, message: dict
+) -> None:
+    """一条首次出现的事件：落库 + 按类型接线（session_started / turn_finished / error）。"""
+    store = app[KEY_STORE]
+    bus = app[KEY_BUS]
+
+    event = str(message.get("event", ""))
+    event_id = str(message.get("event_id", ""))
+    ts = str(message.get("ts", ""))
+    if not event_id:
+        logger.warning("turn %s 收到缺 event_id 的事件帧，忽略", ctx.turn_id)
+        return
+    # 去重唯一依据 = event_id（数据库唯一约束兜底）；重复 = 断线重发，安静丢弃
+    inserted = await store.insert_event(
+        event_id=event_id,
+        turn_id=ctx.turn_id,
+        session_id=ctx.session_id,
+        event=event,
+        ts=ts,
+        payload=message,
+    )
+    if not inserted:
+        return
+
+    data = message.get("data") if isinstance(message.get("data"), dict) else {}
+    if event == "session_started" and not conn.prompt_sent:
+        # prompt 时机契约（协议 §3）：收到 session_started 后下发，每连接只发一条
+        conn.prompt_sent = True
+        agent_session_id = data.get("agent_session_id")
+        await store.update_turn(ctx.turn_id, started_at=ts, agent_session_id=agent_session_id)
+        if isinstance(agent_session_id, str) and agent_session_id:
+            # binding 冗余补记（协议 §4：双通道互为冗余）
+            await store.put_binding(ctx.session_id, ctx.provider, agent_session_id, now_ts())
+        prompt_frame = {
+            "frame": "command",
+            "cmd": "prompt",
+            "cmd_id": new_command_id(),
+            "session_id": ctx.session_id,
+            "prompt": ctx.prompt_blocks,
+        }
+        await conn.ws.send_str(json.dumps(prompt_frame, ensure_ascii=False))
+    elif event == "turn_finished":
+        # 先行置态（进程退出做最终对账，§6.4）
+        ctx.stop_reason = data.get("stop_reason")
+        usage = data.get("usage")
+        await store.update_turn(
+            ctx.turn_id,
+            stop_reason=ctx.stop_reason,
+            finished_at=ts,
+            duration_ms=data.get("duration_ms"),
+            usage_json=json.dumps(usage, ensure_ascii=False) if usage is not None else None,
+        )
+    elif event == "error":
+        await store.update_turn(
+            ctx.turn_id,
+            error_code=data.get("code"),
+            error_message=str(data.get("message", ""))[:4096] or None,
+        )
+
+    bus.publish(
+        session_id=ctx.session_id,
+        turn_id=ctx.turn_id,
+        frame={"frame": "event", "turn_id": ctx.turn_id, "event": message},
+    )
