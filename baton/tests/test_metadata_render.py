@@ -221,7 +221,7 @@ def test_json_envelope_and_provider_block_contract() -> None:
         baton_version="1.0.0",
         generated_at="2026-10-16T11:00:00+08:00",
     )
-    assert raw.endswith("\n")
+    assert raw.endswith("}")  # 结尾不带换行：换行由 app 层统一驱动（§4.7.7）
     envelope = json.loads(raw)
     assert list(envelope) == ["baton_version", "generated_at", "providers"]
     assert envelope["baton_version"] == "1.0.0"

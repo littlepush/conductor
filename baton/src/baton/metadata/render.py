@@ -38,10 +38,10 @@ def render_json(
     """渲染 JSON 信封文本（稳定契约，供 server / 程序消费）。
 
     baton_version / generated_at 可注入（测试用），缺省取 baton 版本与当前
-    本地时间。
+    本地时间。结尾不带换行——换行由 app 层统一驱动（§4.7.7，两种格式一致）。
     """
     envelope = build_envelope(providers, baton_version=baton_version, generated_at=generated_at)
-    return json.dumps(envelope, ensure_ascii=False, indent=2) + "\n"
+    return json.dumps(envelope, ensure_ascii=False, indent=2)
 
 
 def render_human(meta: ProviderMetadata) -> str:

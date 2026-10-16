@@ -12,6 +12,7 @@ catalog 条目字段：
     compat_patch  兼容补丁：auto | 补丁名 | none
     missing       已知缺失项 → fidelity=partial 的静态判定依据
     output_mode   stream | message（聚合在 server，baton 的 message 模式为可选开关）
+    metadata_collectors  采集通道声明（有序，首个为主通道；空 = 不支持 metadata 采集）
 """
 
 from __future__ import annotations
@@ -44,6 +45,10 @@ class ProviderEntry:
     prompt_via: str = "stdin"  # prompt 下发方式：stdin（推荐）| argv（args 中 {prompt} 占位）
     parser: str = "plain"  # stdout 解析器：plain（整体 assistant 消息，按行流式）| jsonl
     timeout_seconds: float = 600.0  # 超时被杀 → cancelled（§2.12）
+    # ---- metadata 能力探测专用字段（设计文档 §4.2）----
+    # 采集通道声明，有序：首个是主通道（成败决定退出码），其余是补充通道
+    # （失败降级为 warning）。空 = 该 provider 不支持 metadata 采集。
+    metadata_collectors: tuple[str, ...] = ()
 
 
 # 内置 catalog：随代码发布，由我们维护。凭空新增 catalog 外 provider 是被禁止的
@@ -58,6 +63,7 @@ CATALOG: dict[str, ProviderEntry] = {
         args=["acp"],
         compat_patch="auto",
         missing=(),
+        metadata_collectors=("acp", "opencode-server"),
     ),
 }
 

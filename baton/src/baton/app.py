@@ -21,6 +21,7 @@ import signal
 import sys
 import time
 from collections.abc import AsyncIterator, Callable
+from pathlib import Path
 from typing import IO, TextIO
 
 import httpx
@@ -36,7 +37,7 @@ from baton.catalog import (
 )
 from baton.config import load_provider_overrides
 from baton.config import server_url as config_server_url
-from baton.debugcache import DebugCache
+from baton.debugcache import DebugCache, default_root
 from baton.events import (
     EVENT_ERROR,
     EVENT_MESSAGE_CHUNK,
@@ -52,6 +53,21 @@ from baton.events import (
     make_event,
 )
 from baton.logging_setup import configure_logging, log_dir_writable
+from baton.metadata.collector import (
+    MetadataCollectError,
+    MetadataCollector,
+    build_metadata_collectors,
+)
+from baton.metadata.merge import merge_results
+from baton.metadata.model import (
+    SCOPE_GLOBAL,
+    SCOPE_PROJECT,
+    ChannelResult,
+    ProviderMetadata,
+    Scope,
+    make_failure,
+)
+from baton.metadata.render import render_human, render_json
 from baton.providers.acp.rpc import RpcError
 from baton.providers.acp.session import new_baton_instance
 from baton.providers.base import Binding, TurnContext, kill_child_sync
@@ -554,3 +570,178 @@ def providers_list_entry() -> int:
         where = installed if installed else "未安装（自检失败，退出码 2）"
         print(f"{entry.name.ljust(width)}  {entry.mode:<4}  {entry.command:<10}  {where}")
     return EXIT_OK
+
+
+# ---- metadata 命令（设计文档 §4：能力探测，只读、零存储）----
+
+# 每 provider 采集全程的总截止（秒，wall clock，覆盖全部通道；§4.7.5 可注入）
+METADATA_DEADLINE_SECONDS = 20.0
+
+
+def metadata_sandbox_dir() -> Path:
+    """中立探测目录（§4.4）：$BATON_HOME/baton/metadata-sandbox/，自动创建。
+
+    「中立」指不属于任何项目的空目录，agent 只加载全局配置；该目录只承载
+    「存在且为空」这一事实，baton 不写任何文件（零存储第三例外）。
+    """
+    path = default_root() / "metadata-sandbox"
+    path.mkdir(parents=True, exist_ok=True)
+    return path
+
+
+async def _collect_provider(
+    entry: ProviderEntry,
+    cwd: str,
+    scope: Scope,
+    *,
+    deadline_seconds: float,
+) -> ProviderMetadata:
+    """采集一个 provider：主通道成败决定条目 ok；补充通道失败降级为 warning。
+
+    总截止（§4.7.5）覆盖全部通道：主通道未完成 → ok=false + deadline_exceeded；
+    补充通道未完成 → warning 降级，已拿到的主数据照常输出。超时经 wait_for
+    取消在途采集，收集器内部收尾逻辑负责立即回收子进程。
+    """
+    name = entry.name
+    started = time.monotonic()
+    deadline_at = started + deadline_seconds
+    try:
+        collectors = build_metadata_collectors(entry)
+    except StartupCheckError as exc:
+        # 未知通道名等声明错误：开发阶段问题，按启动自检失败（退出码 2）处理
+        return make_failure(name, "startup_check_failed", str(exc))
+
+    primary, supplements = collectors[0], collectors[1:]
+
+    async def _run(channel_collector: MetadataCollector) -> ChannelResult:
+        remaining = deadline_at - time.monotonic()
+        return await asyncio.wait_for(channel_collector.collect(cwd), timeout=max(remaining, 0.01))
+
+    try:
+        primary_result = await _run(primary)
+    except TimeoutError:
+        return make_failure(
+            name,
+            "deadline_exceeded",
+            f"主通道 {primary.channel} 超过总截止（{deadline_seconds}s），采集中止",
+        )
+    except MetadataCollectError as exc:
+        return make_failure(name, exc.code, exc.message)
+
+    degraded_warnings: list[str] = []
+    supplement_results: list[ChannelResult] = []
+    for supplement in supplements:
+        if deadline_at - time.monotonic() <= 0:
+            degraded_warnings.append(
+                f"补充通道 {supplement.channel} 超过总截止（{deadline_seconds}s），已降级跳过"
+            )
+            continue
+        try:
+            supplement_results.append(await _run(supplement))
+        except TimeoutError:
+            degraded_warnings.append(
+                f"补充通道 {supplement.channel} 超过总截止（{deadline_seconds}s），已降级跳过"
+            )
+        except MetadataCollectError as exc:
+            degraded_warnings.append(f"补充通道 {supplement.channel} 不可用，已降级：{exc.message}")
+
+    merged = merge_results(
+        name,
+        primary_result,
+        supplement_results,
+        scope=scope,
+        duration_ms=int((time.monotonic() - started) * 1000),
+    )
+    merged.warnings.extend(degraded_warnings)
+    return merged
+
+
+def _emit_metadata_output(results: list[ProviderMetadata], as_json: bool, stream: TextIO) -> None:
+    """输出采集结果：两种格式的结尾换行由这里统一驱动（§4.7.7，恒一个换行）。"""
+    text = render_json(results) if as_json else "\n\n".join(render_human(item) for item in results)
+    print(text, file=stream, flush=True)
+
+
+async def metadata_main(
+    provider_name: str | None,
+    workdir: str | None,
+    as_json: bool,
+    out: TextIO | None = None,
+    *,
+    deadline_seconds: float = METADATA_DEADLINE_SECONDS,
+) -> int:
+    """metadata 命令主体：能力探测（设计文档 §4）。
+
+    两种命令形态（§4.6）：
+    - 单 provider（provider_name 非空）：退出码反映该次采集——0 成功（含补充
+      通道降级）/ 2 启动检查失败 / 4 主通道失败；
+    - 全量（provider_name 为空，遍历全部 catalog 条目）：退出码恒 0，单条目
+      失败仅在条目内标注 ok=false + error，不中断遍历。
+
+    scope（§4.4）：--workdir 先 Path.resolve() 为绝对路径再进 collect（立规：
+    相对 cwd 会导致子进程目录切换后参数解析歧义）；缺省用中立目录，天然绝对。
+    """
+    stream = out if out is not None else sys.stdout
+
+    # ---- scope 解析：先定采集视角目录，两个通道共用（§4.4 spawn cwd 一致性）----
+    if workdir is not None:
+        cwd = str(Path(workdir).resolve())
+        scope = Scope(mode=SCOPE_PROJECT, workdir=cwd)
+    else:
+        cwd = str(metadata_sandbox_dir())
+        scope = Scope(mode=SCOPE_GLOBAL, workdir=None)
+
+    names = [provider_name] if provider_name is not None else sorted(CATALOG)
+    results: list[ProviderMetadata] = []
+    exit_code = EXIT_OK
+
+    for name in names:
+        try:
+            entry = prepare_entry(name)
+        except StartupCheckError as exc:
+            if provider_name is not None:
+                # 单 provider 启动检查失败（§4.5）：--json 输出完整信封（单个
+                # ok=false 条目），否则仅人类可读错误文本；退出码 2
+                if as_json:
+                    _emit_metadata_output(
+                        [make_failure(name, "startup_check_failed", str(exc))], True, stream
+                    )
+                else:
+                    print(f"启动自检失败：{exc}", file=stream, flush=True)
+                return EXIT_STARTUP_CHECK
+            results.append(make_failure(name, "startup_check_failed", str(exc)))
+            continue
+
+        if not entry.metadata_collectors:
+            failure = make_failure(
+                name,
+                "metadata_not_supported",
+                f"provider {name} 未声明 metadata 采集通道（不支持 metadata）",
+            )
+            if provider_name is not None:
+                if as_json:
+                    _emit_metadata_output([failure], True, stream)
+                else:
+                    print(f"启动自检失败：{failure.error_message}", file=stream, flush=True)
+                return EXIT_STARTUP_CHECK
+            results.append(failure)
+            continue
+
+        meta = await _collect_provider(entry, cwd, scope, deadline_seconds=deadline_seconds)
+        results.append(meta)
+        if provider_name is not None and not meta.ok:
+            exit_code = EXIT_TURN_ERROR  # 单 provider 形态：主通道失败 → 退出码 4
+
+    _emit_metadata_output(results, as_json, stream)
+    return exit_code
+
+
+def metadata_entry(args: argparse.Namespace) -> int:
+    """metadata 命令的同步入口（CLI 调用，内部转 asyncio）。"""
+    return asyncio.run(
+        metadata_main(
+            provider_name=args.provider,
+            workdir=args.workdir,
+            as_json=bool(args.json),
+        )
+    )

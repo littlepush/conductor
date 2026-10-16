@@ -1,5 +1,7 @@
 """CLI 骨架测试：命令注册、占位命令、probe 参数契约、providers list。"""
 
+import json
+
 import pytest
 
 from baton.cli import COMMANDS, main
@@ -85,6 +87,40 @@ def test_probe_fresh_flag_accepted() -> None:
         ]
     )
     assert code == 2
+
+
+def test_metadata_unknown_provider_exits_two(capsys: pytest.CaptureFixture[str]) -> None:
+    """metadata 单 provider 形态：catalog 未命中 → 人类可读错误 + 退出码 2。"""
+    code = main(["metadata", "no-such-agent"])
+    assert code == 2
+    assert "启动自检失败" in capsys.readouterr().out
+
+
+def test_metadata_unknown_provider_json_envelope(
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    """metadata 单 provider 形态配 --json：退出码 2 + 完整信封（单个 ok=false 条目）。"""
+    code = main(["metadata", "no-such-agent", "--json"])
+    assert code == 2
+    envelope = json.loads(capsys.readouterr().out)
+    (block,) = envelope["providers"]
+    assert block["provider"] == "no-such-agent"
+    assert block["ok"] is False
+    assert block["error"]["code"] == "startup_check_failed"
+
+
+def test_metadata_command_registered() -> None:
+    """metadata 命令已注册且 --json / --workdir / 位置参数可解析（不触发真实采集）。"""
+    from baton.cli import build_parser
+
+    args = build_parser().parse_args(["metadata", "opencode", "--workdir", ".", "--json"])
+    assert args.provider == "opencode"
+    assert args.workdir == "."
+    assert args.json is True
+    args_default = build_parser().parse_args(["metadata"])
+    assert args_default.provider is None  # 缺省 = 全量形态
+    assert args_default.workdir is None
+    assert args_default.json is False
 
 
 def test_providers_list(capsys: pytest.CaptureFixture[str]) -> None:

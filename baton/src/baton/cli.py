@@ -1,14 +1,17 @@
-"""baton 命令行入口：run / probe / providers / doctor 四个命令（设计文档 §3.4）。
+"""baton 命令行入口：run / probe / providers / doctor / metadata 五个命令（设计文档 §3.4）。
 
-- run：正式入口，由 server 按 turn spawn 的内部子进程（P2 阶段实现）；
+- run：正式入口，由 server 按 turn spawn 的内部子进程（P2 已实现）；
 - probe：不连 server 的本地调试模式（P1 已实现，见 baton.app.probe_main）；
 - providers：查看内置 catalog 与本机安装状态（P1 已实现 providers list）；
-- doctor：环境自检（P5 阶段实现）。
+- doctor：环境自检（P5 已实现）；
+- metadata：能力探测——输出 provider 支持的 models / agents / skills /
+  commands 四类清单（M4 已实现，支持 --workdir / --json）。
 
 用法示例：
     uv run baton --help
     uv run baton probe --provider opencode --session cs_t1 --workdir . --prompt "你好" --fresh
     uv run baton providers list
+    uv run baton metadata opencode --workdir . --json
 """
 
 from __future__ import annotations
@@ -16,14 +19,15 @@ from __future__ import annotations
 import argparse
 
 from baton import __version__
-from baton.app import doctor_entry, probe_entry, providers_list_entry, run_entry
+from baton.app import doctor_entry, metadata_entry, probe_entry, providers_list_entry, run_entry
 
-# 四个命令的一句话说明
+# 五个命令的一句话说明
 COMMANDS: list[tuple[str, str]] = [
     ("run", "正式入口：由 server 按 turn spawn 的内部子进程"),
     ("probe", "调试入口：不连 server，本地直接跑一个 turn"),
     ("providers", "查看内置 catalog 与本机安装状态"),
     ("doctor", "自检：server 可达性 / 安装状态 / 日志目录可写性"),
+    ("metadata", "能力探测：输出 provider 的 models / agents / skills / commands 清单"),
 ]
 
 # P1 阶段尚未实现的命令（占位处理，按规划逐阶段交付）；run 已在 P2 实现
@@ -87,6 +91,26 @@ def build_parser() -> argparse.ArgumentParser:
                 help="目前只支持 list",
             )
             sub.set_defaults(func=_cmd_providers_list)
+        elif name == "metadata":
+            sub = subparsers.add_parser(name, help=help_text)
+            # 位置参数缺省 = 全量形态（遍历全部 catalog 条目，退出码恒 0）
+            sub.add_argument(
+                "provider",
+                nargs="?",
+                default=None,
+                help="只采集该 provider（缺省遍历全部 catalog 条目）",
+            )
+            sub.add_argument(
+                "--workdir",
+                default=None,
+                help="采集该目录下的能力视图（缺省为中立目录，仅全局能力）",
+            )
+            sub.add_argument(
+                "--json",
+                action="store_true",
+                help="机器可读的结构化输出（默认为人类可读格式）",
+            )
+            sub.set_defaults(func=metadata_entry)
         else:  # doctor
             sub = subparsers.add_parser(name, help=help_text)
             sub.add_argument(

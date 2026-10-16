@@ -119,12 +119,19 @@ class OpencodeServerCollector:
             await self._shutdown(process)
             raise
         await self._shutdown(process)
+        # 轮询触底仍为空：降级可见（M3 审阅裁决）——并集将只剩 ACP 基线，不能静默收窄
+        warnings: list[str] = []
+        if isinstance(models_raw, list) and not models_raw:
+            warnings.append(
+                f"/api/model 轮询 {self._model_poll_seconds}s 仍为空，模型清单可能不完整"
+            )
         return ChannelResult(
             channel=self.channel,
             models=_parse_models(models_raw),
             agents=_parse_agents(agents_raw),
             skills=_parse_skills(skills_raw),
             commands=_parse_commands(commands_raw),
+            warnings=warnings,
         )
 
     # ---- spawn / 收尾 ----
@@ -216,13 +223,14 @@ class OpencodeServerCollector:
     async def _fetch_all(
         self, base_url: str, password: str
     ) -> tuple[object, object, object, object]:
-        """按序拉四类端点：models（轮询）、agents、commands、skills。"""
+        """按序拉四类端点：models（轮询）→ agents → skills → commands。"""
         auth = (SERVER_USERNAME, password)
         async with httpx.AsyncClient(auth=auth, timeout=self._request_timeout_seconds) as client:
+            # 赋值顺序与返回元组顺序一致（models → agents → skills → commands）
             models_raw = await self._poll_models(client, base_url)
             agents_raw = await self._get_json(client, f"{base_url}/api/agent")
-            commands_raw = await self._get_json(client, f"{base_url}/api/command")
             skills_raw = await self._get_json(client, f"{base_url}/api/skill")
+            commands_raw = await self._get_json(client, f"{base_url}/api/command")
         return models_raw, agents_raw, skills_raw, commands_raw
 
     async def _poll_models(self, client: httpx.AsyncClient, base_url: str) -> object:
