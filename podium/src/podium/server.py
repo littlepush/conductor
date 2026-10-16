@@ -19,6 +19,7 @@ import sys
 from aiohttp import web
 
 from podium import __version__, ws_client
+from podium.api import providers as api_providers
 from podium.api import sessions as api_sessions
 from podium.api import turns as api_turns
 from podium.appkeys import (
@@ -26,6 +27,7 @@ from podium.appkeys import (
     KEY_BUS,
     KEY_CONFIG,
     KEY_DB,
+    KEY_METADATA,
     KEY_SPAWN_ENV,
     KEY_STORE,
     KEY_TURN_MANAGER,
@@ -41,6 +43,7 @@ from podium.logging_setup import (
     print_shutdown_info,
     print_startup_info,
 )
+from podium.metadata_service import MetadataService
 from podium.store import Store
 from podium.turn_manager import TurnManager
 
@@ -102,6 +105,7 @@ async def _lifecycle(app: web.Application) -> None:
     await db.init_schema()
     store = Store(db.connection)
     bus = Bus()
+    metadata_service = MetadataService(store=store, baton_exec=config.baton_exec)
     turn_manager = TurnManager(
         store=store,
         bus=bus,
@@ -111,6 +115,7 @@ async def _lifecycle(app: web.Application) -> None:
     app[KEY_DB] = db
     app[KEY_STORE] = store
     app[KEY_BUS] = bus
+    app[KEY_METADATA] = metadata_service
     app[KEY_TURN_MANAGER] = turn_manager
     if not config.has_auth():
         _logger.warning("未配置任何凭证（Basic 与 API Token 均为空），鉴权关闭，所有请求放行")
@@ -144,6 +149,7 @@ def create_app(
     app.router.add_route("*", "/api/turns{tail:.*}", _api_turns_not_found)
     api_sessions.register_routes(app)
     api_turns.register_routes(app)
+    api_providers.register_routes(app)
     ws_client.register_routes(app)
     baton_ws.register_routes(app)
     binding.register_routes(app)

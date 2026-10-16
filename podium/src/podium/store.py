@@ -13,6 +13,7 @@
 from __future__ import annotations
 
 import json
+from datetime import datetime
 from typing import Any
 
 import aiosqlite
@@ -39,6 +40,11 @@ TURN_UPDATABLE_COLUMNS = frozenset(
         "open_tool_calls_json",
     }
 )
+
+
+def _parse_iso_ts(value: str) -> datetime:
+    """解析 ISO 8601 时间戳（含 Z 后缀）为 aware datetime（TTL 判定用）。"""
+    return datetime.fromisoformat(value.replace("Z", "+00:00"))
 
 
 def _row_to_dict(row: aiosqlite.Row, cursor: aiosqlite.Cursor) -> dict[str, Any]:
@@ -336,6 +342,63 @@ class Store:
         ) as cursor:
             rows = await cursor.fetchall()
         return [_row_to_dict(row, cursor) for row in rows]
+
+    # ---- metadata 缓存（S5：provider metadata 采集落库，§7.1） ----
+
+    async def get_fresh_metadata_snapshot(
+        self, cache_key: str, *, ttl: int, now: str
+    ) -> dict[str, Any] | None:
+        """读缓存：TTL 内返回 payload（已解析）；无 / 过期返回 None。"""
+        async with self._conn.execute(
+            "SELECT payload_json, collected_at FROM metadata_snapshots WHERE cache_key = ?",
+            (cache_key,),
+        ) as cursor:
+            row = await cursor.fetchone()
+        if row is None:
+            return None
+        collected_at = _parse_iso_ts(row[1])
+        now_dt = _parse_iso_ts(now)
+        if (now_dt - collected_at).total_seconds() > ttl:
+            return None
+        return json.loads(row[0])
+
+    async def upsert_metadata_snapshots(self, rows: list[dict[str, Any]]) -> None:
+        """批量覆盖写缓存行（全量行 + 逐条目行，§7.3）。"""
+        for row in rows:
+            await self._conn.execute(
+                "INSERT INTO metadata_snapshots(cache_key, provider, workdir, payload_json,"
+                " collected_at) VALUES (?, ?, ?, ?, ?)"
+                " ON CONFLICT(cache_key) DO UPDATE SET"
+                " provider = excluded.provider, workdir = excluded.workdir,"
+                " payload_json = excluded.payload_json, collected_at = excluded.collected_at",
+                (
+                    row["cache_key"],
+                    row["provider"],
+                    row["workdir"],
+                    json.dumps(row["payload"], ensure_ascii=False),
+                    row["collected_at"],
+                ),
+            )
+        await self._conn.commit()
+
+    async def list_provider_summaries(self) -> list[dict[str, Any]]:
+        """provider 清单汇总（每 provider 取最新一条，按名排序；§8.3 轻量接口）。"""
+        async with self._conn.execute(
+            "SELECT provider, payload_json, collected_at FROM metadata_snapshots"
+            " WHERE provider != ''"
+            " AND collected_at = (SELECT MAX(collected_at) FROM metadata_snapshots s2"
+            "     WHERE s2.provider = metadata_snapshots.provider)"
+            " ORDER BY provider"
+        ) as cursor:
+            rows = await cursor.fetchall()
+        return [
+            {
+                "provider": row[0],
+                "ok": bool(json.loads(row[1]).get("ok")),
+                "collected_at": row[2],
+            }
+            for row in rows
+        ]
 
     async def upsert_tool_call(self, row: dict[str, Any]) -> None:
         """工具调用覆盖写（§7.3：每条 tool_call 事件就是完整快照）。
