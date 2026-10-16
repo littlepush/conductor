@@ -274,8 +274,11 @@ class Store:
         synthetic: bool = False,
         ended_at: str | None = None,
     ) -> None:
-        """插入消息行（user prompt：origin=podium；聚合闭合：origin=agent）。"""
-        await self._conn.execute(
+        """插入消息行（user prompt：origin=podium；聚合闭合：origin=agent）。
+
+        返回消息行 id（推送帧 / 历史条目的主键）。
+        """
+        cursor = await self._conn.execute(
             "INSERT INTO messages(turn_id, session_id, message_id, role, subagent, origin,"
             " content_json, content_text, synthetic_message_id, started_at, ended_at)"
             " VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
@@ -294,6 +297,7 @@ class Store:
             ),
         )
         await self._conn.commit()
+        return int(cursor.lastrowid or 0)
 
     async def list_messages_by_turn(
         self, turn_id: str, limit: int, offset: int

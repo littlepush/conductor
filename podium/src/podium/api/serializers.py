@@ -1,33 +1,19 @@
-"""API 层公共序列化与发布参数解析（sessions / turns 共用）。"""
+"""api 层序列化与发布参数解析（会话 / turn 接口共用）。
+
+行序列化（turn_to_api / message_to_api / tool_call_to_api）在
+podium.serializers（internal 推送帧共用，避免跨层依赖）；本模块只留
+会话专用组装与请求体解析。
+"""
 
 from __future__ import annotations
 
-import json
 import os
 from typing import Any
 
 from aiohttp import web
 
 from podium.api.errors import bad_request
-
-
-def turn_to_api(row: dict[str, Any]) -> dict[str, Any]:
-    """turn 行 → API 形态（§8.3：全部业务字段；JSON 列解析为对象）。
-
-    prompt_json 不返回（prompt 内容经 messages 接口按 user 消息读取，
-    避免在详情里重复大块内容）。
-    """
-    result: dict[str, Any] = {}
-    for key, value in row.items():
-        if key == "prompt_json":
-            continue
-        if key == "usage_json":
-            result["usage"] = json.loads(value) if value else None
-        elif key == "open_tool_calls_json":
-            result["open_tool_calls"] = json.loads(value) if value else None
-        else:
-            result[key] = value
-    return result
+from podium.serializers import turn_to_api  # noqa: F401  # re-export 兼容既有引用
 
 
 def session_to_api(
@@ -36,47 +22,6 @@ def session_to_api(
     """会话行 → API 形态（详情含 active_turn：在途 turn 快照或 null）。"""
     result = dict(row)
     result["active_turn"] = turn_to_api(active_turn) if active_turn else None
-    return result
-
-
-def message_to_api(row: dict[str, Any]) -> dict[str, Any]:
-    """消息行 → API 形态（§7.2：content 结构化块 + text 拼接文本）。"""
-    return {
-        "id": row["id"],
-        "turn_id": row["turn_id"],
-        "session_id": row["session_id"],
-        "message_id": row["message_id"],
-        "role": row["role"],
-        "subagent": row["subagent"],
-        "origin": row["origin"],
-        "content": json.loads(row["content_json"]),
-        "text": row["content_text"],
-        "synthetic_message_id": bool(row["synthetic_message_id"]),
-        "started_at": row["started_at"],
-        "ended_at": row["ended_at"],
-    }
-
-
-def tool_call_to_api(row: dict[str, Any], *, include_raw: bool) -> dict[str, Any]:
-    """工具调用行 → API 形态（raw 默认不返回，显式 ?include=raw 才含，§8.1）。"""
-    result = {
-        "turn_id": row["turn_id"],
-        "tool_call_id": row["tool_call_id"],
-        "session_id": row["session_id"],
-        "title": row["title"],
-        "name": row["name"],
-        "kind": row["kind"],
-        "action": row["action"],
-        "targets": json.loads(row["targets_json"]) if row["targets_json"] else None,
-        "status": row["status"],
-        "background": bool(row["background"]),
-        "content": json.loads(row["content_json"]) if row["content_json"] else None,
-        "locations": json.loads(row["locations_json"]) if row["locations_json"] else None,
-        "started_at": row["started_at"],
-        "ended_at": row["ended_at"],
-    }
-    if include_raw:
-        result["raw"] = json.loads(row["raw_json"]) if row["raw_json"] else None
     return result
 
 

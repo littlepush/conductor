@@ -10,6 +10,7 @@ fake agent（HOME 覆盖法：临时 HOME 下 .config/baton/baton.toml 把 openc
 """
 
 import asyncio
+import os
 import sys
 from pathlib import Path
 
@@ -39,15 +40,22 @@ def build_fake_home(tmp_path: Path) -> Path:
     catalog 条目 args=["acp"] 恒在前（覆盖只追加），fake_agent 以自身为 command
     （带 shebang 可直执），多出来的 "acp" 位置参数由其隐藏 _ignore 参数吸收。
     """
+    # 前置断言：覆盖目标必须存在且可执行——否则 baton 静默回退真实 agent，
+    # e2e 会在无 opencode 的环境误失败 / 在有 opencode 的环境假通过
+    assert FAKE_AGENT.is_file(), f"fake_agent 不存在：{FAKE_AGENT}"
+    assert os.access(FAKE_AGENT, os.X_OK), f"fake_agent 不可执行（e2e 覆盖会失效）：{FAKE_AGENT}"
     home = tmp_path / "agent-home"
     config_dir = home / ".config" / "baton"
     config_dir.mkdir(parents=True)
-    (config_dir / "baton.toml").write_text(
+    config_file = config_dir / "baton.toml"
+    config_file.write_text(
         "[providers.opencode]\n"
         f'command = "{FAKE_AGENT}"\n'
         f'extra_args = ["--script", "{NEW_FLOW}"]\n',
         encoding="utf-8",
     )
+    # 覆盖文件已落盘（HOME 覆盖生效的必要条件）
+    assert config_file.is_file() and config_file.stat().st_size > 0
     return home
 
 

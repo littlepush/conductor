@@ -1,54 +1,100 @@
-"""进程内分发总线（设计文档 §5.2 bus.py，S1 雏形）。
+"""进程内分发总线（设计文档 §5.2 bus.py / §6.3 慢消费者自保）。
 
-按 session / turn 两级键把帧扇出到订阅者的有界队列；暂无订阅者时
-发布即丢弃（S4 的 /ws/client 接入后才有真实消费者）。
+按 session / turn 两级键把帧扇出到订阅者；每个订阅者一条有界队列，
+溢出时调用订阅者的 on_overflow()（ws_client 据此发 slow_consumer 错误帧
+并断开连接，§8.4）；无订阅者时发布即丢弃。
+
+本模块是纯逻辑（不碰 SQL、不做 IO），可穷举单测。
 
 用法示例：
-    bus = Bus()
-    queue = bus.subscribe(session_id="cs_x")
-    bus.publish(session_id="cs_x", frame={"frame": "turn", ...})
-    frame = queue.get_nowait()
+    bus = Bus(maxsize=1000)
+    subscriber = MySubscriber()   # 需有 queue 与 on_overflow()
+    bus.subscribe(session_id="cs_x", subscriber=subscriber)
+    bus.publish(session_id="cs_x", turn_id="tn_x", frame={"frame": "turn", ...})
 """
 
 from __future__ import annotations
 
 import asyncio
-import contextlib
+from dataclasses import dataclass, field
 
-# 每订阅者队列上限（慢消费者自保，S4 实现「溢出断开」，雏形期先有界丢帧）
-SUBSCRIBE_QUEUE_MAX = 1000
+
+class Subscriber:
+    """订阅者：一条有界接收队列 + 溢出回调（由连接层实现断开语义）。"""
+
+    def __init__(self, maxsize: int, on_overflow) -> None:
+        self.queue: asyncio.Queue = asyncio.Queue(maxsize=maxsize)
+        self._on_overflow = on_overflow
+
+    def enqueue(self, frame: dict) -> bool:
+        """入队一帧；队列满触发溢出回调并返回 False（不阻塞发布方）。"""
+        try:
+            self.queue.put_nowait(frame)
+            return True
+        except asyncio.QueueFull:
+            self._on_overflow()
+            return False
+
+    def on_overflow(self) -> None:
+        """溢出回调（默认无操作；连接层覆写为「发 slow_consumer 帧后断开」）。"""
+
+
+@dataclass
+class _Subscription:
+    scope: tuple[str, str]  # ("session", sid) | ("turn", tid)
+    subscriber: Subscriber
+    sub_id: str = field(default="")
 
 
 class Bus:
-    """进程内扇出总线：订阅者 = (session_id 或 turn_id) 作用域 + 有界队列。"""
+    """进程内扇出总线：订阅 = (作用域, 订阅者)；发布按键匹配扇出。"""
 
-    def __init__(self) -> None:
-        # (scope, key) -> 队列列表；scope: "session" | "turn"
-        self._subs: dict[tuple[str, str], list[asyncio.Queue]] = {}
+    def __init__(self, maxsize: int = 1000) -> None:
+        self._maxsize = maxsize
+        self._subs: dict[tuple[str, str], list[Subscriber]] = {}
+        self._by_id: dict[str, tuple[tuple[str, str], Subscriber]] = {}
 
     def subscribe(
-        self, *, session_id: str | None = None, turn_id: str | None = None
-    ) -> asyncio.Queue:
-        """订阅一个作用域（session 或 turn 二选一，都给按 session 收全量）。"""
-        queue: asyncio.Queue = asyncio.Queue(maxsize=SUBSCRIBE_QUEUE_MAX)
-        if session_id:
-            self._subs.setdefault(("session", session_id), []).append(queue)
-        elif turn_id:
-            self._subs.setdefault(("turn", turn_id), []).append(queue)
-        return queue
+        self,
+        *,
+        subscriber: Subscriber,
+        session_id: str | None = None,
+        turn_id: str | None = None,
+        sub_id: str,
+    ) -> str:
+        """订阅一个作用域（session 或 turn 二选一，都给按 session 收全量）。
 
-    def unsubscribe(self, queue: asyncio.Queue) -> None:
-        """退订（幂等）。"""
-        for key, queues in list(self._subs.items()):
-            if queue in queues:
-                queues.remove(queue)
-                if not queues:
-                    self._subs.pop(key, None)
+        返回 sub_id（调用方在 sub_ack 帧里回给客户端，退订时凭它注销）。
+        """
+        if session_id:
+            scope = ("session", session_id)
+        elif turn_id:
+            scope = ("turn", turn_id)
+        else:  # pragma: no cover —— 路由层已保证二选一
+            raise ValueError("subscribe 需要 session_id 或 turn_id")
+        self._subs.setdefault(scope, []).append(subscriber)
+        self._by_id[sub_id] = (scope, subscriber)
+        return sub_id
+
+    def unsubscribe(self, sub_id: str) -> None:
+        """按 sub_id 退订（幂等；连接断开时对其全部订阅调用）。"""
+        entry = self._by_id.pop(sub_id, None)
+        if entry is None:
+            return
+        scope, subscriber = entry
+        queues = self._subs.get(scope)
+        if queues is not None and subscriber in queues:
+            queues.remove(subscriber)
+            if not queues:
+                self._subs.pop(scope, None)
+
+    def unsubscribe_all(self, subscriber: Subscriber) -> None:
+        """注销某订阅者的全部订阅（连接断开时调用，幂等）。"""
+        for sub_id in [sid for sid, (_, sub) in self._by_id.items() if sub is subscriber]:
+            self.unsubscribe(sub_id)
 
     def publish(self, *, session_id: str, turn_id: str, frame: dict) -> None:
-        """向 session 与 turn 两个作用域的订阅者扇出（队列满则丢弃，不阻塞主流程）。"""
+        """向 session 与 turn 两个作用域的订阅者扇出（溢出交给订阅者回调）。"""
         for key in (("session", session_id), ("turn", turn_id)):
-            for queue in self._subs.get(key, []):
-                # 雏形期丢弃；S4 的慢消费者断开机制接管该路径
-                with contextlib.suppress(asyncio.QueueFull):
-                    queue.put_nowait(frame)
+            for subscriber in self._subs.get(key, []):
+                subscriber.enqueue(frame)

@@ -17,16 +17,16 @@ from __future__ import annotations
 
 import asyncio
 import hmac
-import json
 import logging
 import os
 import secrets
 from dataclasses import dataclass, field
-from typing import Any
+from typing import Any, Protocol
 
-from podium.aggregator import TurnAggregator
+from podium.aggregator import AggregatedMessage, TurnAggregator
 from podium.bus import Bus
 from podium.ids import new_command_id, new_turn_id, now_ts
+from podium.serializers import turn_to_api
 from podium.store import NONTERMINAL_STATUSES, Store
 from podium.textutil import text_content
 
@@ -53,6 +53,14 @@ class InvalidPromptBlock(ValueError):
     """prompt 块类型不在白名单（协议 §3 只允许 text / resource_link）。"""
 
 
+class CommandChannel(Protocol):
+    """可下发命令帧的连接通道（internal/baton_ws.BatonConnection 实现）。"""
+
+    async def send_json(self, frame: dict) -> None:
+        """把一帧命令序列化后写入 WS（协议 §3 命令下行）。"""
+        ...
+
+
 @dataclass
 class ActiveTurn:
     """一个在途 turn 的内存上下文（token / 连接 / 进程只在内存，不落库）。"""
@@ -69,8 +77,8 @@ class ActiveTurn:
     process: asyncio.subprocess.Process | None = None
     stop_reason: str | None = None  # turn_finished 事件先行置态
     task: asyncio.Task | None = field(default=None, repr=False)
-    # 活动 WS 连接（/ws/baton attach 后由 baton_ws 挂上；object 避免循环导入）
-    connection: Any = None
+    # 活动 WS 连接（/ws/baton attach 后由 baton_ws 挂上）
+    connection: CommandChannel | None = None
     # 消息聚合器（§5.5；turn 生命周期 = 聚合器生命周期，进程退出兜底冲刷）
     aggregator: TurnAggregator = field(default_factory=TurnAggregator, repr=False)
 
@@ -147,11 +155,11 @@ class TurnManager:
 
     # ---- 连接管理（/ws/baton 用） ----
 
-    def attach_connection(self, ctx: ActiveTurn, connection: Any) -> None:
+    def attach_connection(self, ctx: ActiveTurn, connection) -> None:
         """attach 完成后挂上活动连接（命令下发的通道）。"""
         ctx.connection = connection
 
-    def detach_connection(self, ctx: ActiveTurn, connection: Any) -> None:
+    def detach_connection(self, ctx: ActiveTurn, connection) -> None:
         """连接断开后摘除（幂等；重连会挂新连接）。"""
         if ctx.connection is connection:
             ctx.connection = None
@@ -168,7 +176,7 @@ class TurnManager:
             "session_id": ctx.session_id,
         }
         frame.update(extra or {})
-        await connection.ws.send_str(json.dumps(frame, ensure_ascii=False))
+        await connection.send_json(frame)
         return True
 
     async def cancel_turn(self, ctx: ActiveTurn) -> bool:
@@ -282,6 +290,8 @@ class TurnManager:
             )
             self._active[session_id] = ctx
             self._tokens[ctx.token] = ctx
+            # turn 帧：pending（创建）即推（订阅者先于 spawn 收到创建快照）
+            await self._publish_turn_frame(ctx)
             return ctx
 
     def session_lock(self, session_id: str) -> asyncio.Lock:
@@ -335,6 +345,8 @@ class TurnManager:
             return
         ctx.process = proc
         await self._store.update_turn(ctx.turn_id, status="running")
+        # turn 帧：running（spawn 成功）
+        await self._publish_turn_frame(ctx)
         stderr_task = asyncio.get_running_loop().create_task(_drain_stderr(proc.stderr))
         exit_code = await proc.wait()
         stderr_tail = (await stderr_task).decode("utf-8", errors="replace")
@@ -356,11 +368,35 @@ class TurnManager:
             exit_code=exit_code,
         )
 
+    async def _publish_turn_frame(self, ctx: ActiveTurn) -> None:
+        """turn 帧广播（§8.4：创建 / 运行 / 终态每次变更推全量快照）。"""
+        row = await self._store.get_turn(ctx.turn_id)
+        if row is not None:
+            self._bus.publish(
+                session_id=ctx.session_id,
+                turn_id=ctx.turn_id,
+                frame={"frame": "turn", "turn_id": ctx.turn_id, "turn": turn_to_api(row)},
+            )
+
+    def _publish_message_frame(self, ctx: ActiveTurn, row_id: int, msg: AggregatedMessage) -> None:
+        """message 帧广播（§8.4：聚合闭合即推，形态同历史接口条目）。"""
+        self._bus.publish(
+            session_id=ctx.session_id,
+            turn_id=ctx.turn_id,
+            frame={
+                "frame": "message",
+                "turn_id": ctx.turn_id,
+                "message": msg.to_api(
+                    id=row_id, turn_id=ctx.turn_id, session_id=ctx.session_id, origin="agent"
+                ),
+            },
+        )
+
     async def _flush_aggregator(self, ctx: ActiveTurn, ts: str | None) -> None:
         """冲刷聚合缓冲并落库（turn_finished / 进程退出兜底；§7.3 消息不丢）。"""
         closed = ctx.aggregator.flush(ts)
         if closed is not None:
-            await self._store.insert_message(
+            row_id = await self._store.insert_message(
                 turn_id=ctx.turn_id,
                 session_id=ctx.session_id,
                 message_id=closed.message_id,
@@ -373,6 +409,8 @@ class TurnManager:
                 started_at=closed.started_at,
                 ended_at=closed.ended_at,
             )
+            # message 帧：聚合闭合即推（兜底冲刷的消息同样推给订阅者）
+            self._publish_message_frame(ctx, row_id, closed)
 
     async def _finalize(
         self,
@@ -403,13 +441,8 @@ class TurnManager:
                 if ctx.session_id not in self._active:
                     self._locks.pop(ctx.session_id, None)
 
-        snapshot = await self._store.get_turn(ctx.turn_id)
-        if snapshot is not None:
-            self._bus.publish(
-                session_id=ctx.session_id,
-                turn_id=ctx.turn_id,
-                frame={"frame": "turn", "turn_id": ctx.turn_id, "turn": snapshot},
-            )
+        # turn 帧：终态（对账后全量快照）
+        await self._publish_turn_frame(ctx)
 
     # ---- 生命周期 ----
 
