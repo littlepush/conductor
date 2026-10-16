@@ -1,0 +1,123 @@
+# podium
+
+podium（**讲台**）是 conductor 的**本地服务端**——指挥家站立的位置，与指挥棒 [baton](../baton/README.md) 对应：对下按冻结协议托管 baton 子进程（每个 turn 一个进程），对上向 web ui / 移动端 / 编排层提供 HTTP + WebSocket 接口。
+
+一句话职责：**接收任务发布 → spawn baton → 收流式事件 → 实时分发 + 归一化落库 → 提供历史查询与 provider 能力查询**。
+
+## 定位
+
+- podium 是仓库 uv workspace 的成员，数据存本地 SQLite（`$HOME/.conductor/podium/podium.db`，WAL 模式），零运维；
+- 对外的接口用**协议术语**：HTTP API 管理会话（session）与任务（turn），WebSocket 提供实时订阅；
+- 对内按 turn spawn `baton` 子进程，baton 的启动参数（provider / session / workdir）由 podium 生成与注入，prompt 内容经内部通道下发。
+
+## 安装
+
+podium 是仓库 workspace 成员，开发环境下随仓库一起安装：
+
+```bash
+# 在仓库根目录执行
+uv sync
+
+# 确认可用
+uv run podium --help
+```
+
+正式发布时用 PyInstaller 打包为单一二进制（打包在收尾阶段交付）。
+
+## 快速开始
+
+### 启动服务端
+
+```bash
+uv run podium serve
+```
+
+控制台输出人类可读的启动信息：
+
+```
+podium v0.1.0 已启动
+  监听地址：http://0.0.0.0:4099
+  存储：/Users/you/.conductor/podium/podium.db
+  日志：/Users/you/.conductor/podium/logs/podium.log
+  鉴权：无鉴权（未配置凭证，放行所有请求）
+  baton：1.0.0
+```
+
+常用参数（环境变量与参数同义，参数优先）：
+
+| 参数 | 环境变量 | 默认 | 说明 |
+| --- | --- | --- | --- |
+| `--host` | `PODIUM_HOST` | `0.0.0.0` | 监听地址 |
+| `--port` | `PODIUM_PORT` | `4099` | 监听端口 |
+| `--home` | `PODIUM_HOME` | `$HOME/.conductor/podium` | 数据根目录（数据库与日志都在这下面） |
+| `--auth-user` / `--auth-password` | `PODIUM_AUTH_USER` / `PODIUM_AUTH_PASSWORD` | 无 | Basic 鉴权账号密码 |
+| `--api-token` | `PODIUM_API_TOKEN` | 无 | API Token（Bearer 鉴权） |
+| `--baton-exec` | `PODIUM_BATON_EXEC` | PATH 查找 `baton` | baton 可执行文件路径 |
+
+健康检查（不鉴权）：
+
+```bash
+curl http://127.0.0.1:4099/api/health
+# {"status":"ok","version":"0.1.0","protocol":1,"baton_version":"1.0.0"}
+```
+
+### 会话与任务（随 S2 阶段交付）
+
+创建会话必须携带首个 turn（provider / workdir / prompt 必填），响应同时返回 session_id 与 turn_id：
+
+```bash
+curl -X POST http://127.0.0.1:4099/api/sessions \
+  -H 'Content-Type: application/json' \
+  -d '{"provider": "opencode", "workdir": "/path/to/project", "text": "把 README 里的安装步骤整理成表格"}'
+# 202 {"session_id": "cs_...", "turn_id": "tn_...", "status": "pending"}
+```
+
+向同一会话追加 turn（provider / workdir 省略时回退会话缺省值）：
+
+```bash
+curl -X POST http://127.0.0.1:4099/api/sessions/cs_xxx/turns \
+  -H 'Content-Type: application/json' \
+  -d '{"text": "再补充一个安装常见问题的章节"}'
+# 202 {"turn_id": "tn_...", "status": "pending"}
+```
+
+删除会话（有在途 turn 时返回 409，先取消再删；删除会级联清掉 turn / 消息 / 事件）：
+
+```bash
+curl -X DELETE http://127.0.0.1:4099/api/sessions/cs_xxx
+# 204
+```
+
+### 实时订阅（随 S4 阶段交付）
+
+用 wscat 订阅一个会话的实时事件流：
+
+```bash
+wscat -c "ws://127.0.0.1:4099/ws/client"
+> {"frame": "subscribe", "session_id": "cs_xxx"}
+< {"frame": "hello", "version": "podium/0.1.0", "protocol": 1}
+< {"frame": "sub_ack", "sub_id": "sub_...", "scope": {"session_id": "cs_xxx"}}
+< {"frame": "event", "turn_id": "tn_...", "event": { ... baton 事件原样 ... }}
+< {"frame": "message", "turn_id": "tn_...", "message": { ... 聚合后的完整消息 ... }}
+< {"frame": "turn", "turn": { ... turn 状态快照 ... }}
+```
+
+### 历史查询（随 S3 阶段交付）
+
+历史接口直接返回**归一化后的完整文本**（服务端把流式分片拼接好，不做 SSE 拼接）：
+
+```bash
+curl http://127.0.0.1:4099/api/sessions/cs_xxx/turns/tn_xxx/messages
+```
+
+## 鉴权
+
+- 两种凭证可单独或同时启用，任一通过即放行：Basic（`--auth-user` / `--auth-password`）与 API Token（`--api-token`，`Authorization: Bearer <token>`）；
+- WebSocket 浏览器端带不了自定义头时，支持 `?token=<api_token>` 查询参数（该参数不会落进访问日志）；
+- **都未配置时服务照常启动，但日志会有一条警告**（鉴权关闭，所有请求放行），生产环境务必至少配置一种凭证；
+- `/api/health` 永不鉴权。
+
+## 文档
+
+- [baton 上报协议 v1](../baton/docs/report-protocol-v1.md)——podium 与 baton 之间的冻结契约；
+- 架构与 API 全文（`docs/architecture.md` / `docs/api.md`）随收尾阶段交付，当前阶段以本 README 为准。

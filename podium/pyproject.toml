@@ -1,0 +1,27 @@
+[project]
+name = "podium"
+version = "0.1.0"
+description = "conductor 的本地服务端（讲台）：SQLite 存储，HTTP + WebSocket，按 turn spawn baton"
+readme = "README.md"
+requires-python = ">=3.11"
+license = { text = "Proprietary" }
+authors = [
+    { name = "pushlab" },
+]
+dependencies = [
+    "aiohttp>=3.14.5",
+    "aiosqlite>=0.20.0",
+]
+
+[project.scripts]
+podium = "podium.cli:main"
+
+# ---- 构建后端 ----
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"
+
+[tool.hatch.build.targets.wheel]
+packages = ["src/podium"]
+
+# 说明：ruff / pytest 等工具配置统一放在 uv workspace 根的 pyproject.toml，本文件只放项目元数据。
