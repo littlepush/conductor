@@ -1,6 +1,7 @@
 """CLI 骨架测试：命令注册、占位命令、probe 参数契约、providers list。"""
 
 import json
+from pathlib import Path
 
 import pytest
 
@@ -89,17 +90,23 @@ def test_probe_fresh_flag_accepted() -> None:
     assert code == 2
 
 
-def test_metadata_unknown_provider_exits_two(capsys: pytest.CaptureFixture[str]) -> None:
+def test_metadata_unknown_provider_exits_two(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
     """metadata 单 provider 形态：catalog 未命中 → 人类可读错误 + 退出码 2。"""
+    monkeypatch.setenv("BATON_HOME", str(tmp_path))  # 测试卫生：sandbox 建到临时目录
     code = main(["metadata", "no-such-agent"])
     assert code == 2
     assert "启动自检失败" in capsys.readouterr().out
 
 
 def test_metadata_unknown_provider_json_envelope(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
     capsys: pytest.CaptureFixture[str],
 ) -> None:
     """metadata 单 provider 形态配 --json：退出码 2 + 完整信封（单个 ok=false 条目）。"""
+    monkeypatch.setenv("BATON_HOME", str(tmp_path))  # 测试卫生：sandbox 建到临时目录
     code = main(["metadata", "no-such-agent", "--json"])
     assert code == 2
     envelope = json.loads(capsys.readouterr().out)

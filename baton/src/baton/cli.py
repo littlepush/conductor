@@ -30,8 +30,8 @@ COMMANDS: list[tuple[str, str]] = [
     ("metadata", "能力探测：输出 provider 的 models / agents / skills / commands 清单"),
 ]
 
-# P1 阶段尚未实现的命令（占位处理，按规划逐阶段交付）；run 已在 P2 实现
-# 四个命令均已实现（run P2 / probe P1 / providers P1 / doctor P5），无占位命令
+# 占位处理（按规划逐阶段交付）；五个命令均已实现（run P2 / probe P1 /
+# providers P1 / doctor P5 / metadata M4），无占位命令
 _NOT_IMPLEMENTED: set[str] = set()
 
 

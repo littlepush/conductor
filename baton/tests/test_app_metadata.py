@@ -187,8 +187,9 @@ def test_trailing_newline_unified_both_formats(
 # ---- 启动检查失败（退出码 2）----
 
 
-def test_unknown_provider_single_human() -> None:
+def test_unknown_provider_single_human(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     """单 provider 形态 catalog 未命中：人类可读错误文本 + 退出码 2（不带 JSON）。"""
+    monkeypatch.setenv("BATON_HOME", str(tmp_path))  # 测试卫生：sandbox 建到临时目录
     out = StringIO()
     code = run_metadata("no-such", None, False, out=out)
     assert code == 2
@@ -198,8 +199,11 @@ def test_unknown_provider_single_human() -> None:
     assert not text.lstrip().startswith("{")
 
 
-def test_unknown_provider_single_json_full_envelope() -> None:
+def test_unknown_provider_single_json_full_envelope(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
     """退出码 2 配 --json：输出完整信封（单个 ok=false 条目，与全量形态同构）。"""
+    monkeypatch.setenv("BATON_HOME", str(tmp_path))  # 测试卫生：sandbox 建到临时目录
     out = StringIO()
     code = run_metadata("no-such", None, True, out=out)
     assert code == 2
@@ -276,6 +280,31 @@ def test_supplement_failure_degrades_with_warning(
     assert any("opencode-server" in w and "降级" in w for w in block["warnings"])
     assert [m["id"] for m in block["models"]] == ["acme/one"]  # 只剩 ACP 基线
     assert block["skills"] == []  # skills 唯一来源缺失 → 空列表
+
+
+def test_poll_bottom_warning_flows_to_output(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """v1.6 §8-M4：轮询触底 warning 流入输出——退出码不变、其余数据照常输出。"""
+    set_catalog(monkeypatch, make_entry("fake", ("acp", "opencode-server")))
+    degraded = server_ok()
+    degraded.warnings.append("/api/model 轮询 5s 仍为空，模型清单可能不完整")
+    set_collectors(
+        monkeypatch,
+        {
+            "fake": [
+                StubCollector(ACP, result=acp_ok()),
+                StubCollector(SERVER, result=degraded),
+            ]
+        },
+    )
+    out = StringIO()
+    code = run_metadata("fake", str(tmp_path), True, out=out)
+    assert code == 0  # 数据降级不改退出码
+    (block,) = json.loads(out.getvalue())["providers"]
+    assert any("仍为空" in w and "可能不完整" in w for w in block["warnings"])
+    assert [m["id"] for m in block["models"]] == ["acme/one", "acme/two"]  # 其余数据照常
+    assert [s["id"] for s in block["skills"]] == ["glab-cli"]
 
 
 # ---- 全量形态（退出码恒 0）----

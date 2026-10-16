@@ -277,6 +277,29 @@ async def test_model_polling_empty_then_nonempty(tmp_path: Path) -> None:
         await server.stop()
 
 
+@pytest.mark.asyncio
+async def test_model_polling_bottoms_out_empty(tmp_path: Path) -> None:
+    """v1.6 §8-M4：fake server 恒空 → 触底降级 warning 可见、其余数据照常、不报错。
+
+    并集将只剩 ACP 基线（app 层断言输出形态），但通道本身成功、
+    agents / skills / commands 三类照常解析——降级必须可见，不能静默。
+    """
+    server = await start_server(models=[])
+    try:
+        collector, _ = make_collector(
+            server, tmp_path, model_poll_seconds=0.2, poll_interval_seconds=0.05
+        )
+        result = await collector.collect(str(tmp_path))
+        assert result.warnings == ["/api/model 轮询 0.2s 仍为空，模型清单可能不完整"]
+        assert result.models == []
+        assert [a.id for a in result.agents] == ["build", "archer"]  # 其余三类照常
+        assert [c.name for c in result.commands] == ["init", "multi line"]
+        assert [s.id for s in result.skills] == ["glab-cli"]
+        await assert_process_reaped(collector)
+    finally:
+        await server.stop()
+
+
 # ---- 错误路径 ----
 
 
