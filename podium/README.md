@@ -94,8 +94,8 @@ curl -X DELETE http://127.0.0.1:4099/api/sessions/cs_xxx
 
 ```bash
 wscat -c "ws://127.0.0.1:4099/ws/client"
-> {"frame": "subscribe", "session_id": "cs_xxx"}
 < {"frame": "hello", "version": "podium/0.1.0", "protocol": 1}
+> {"frame": "subscribe", "session_id": "cs_xxx"}
 < {"frame": "sub_ack", "sub_id": "sub_...", "scope": {"session_id": "cs_xxx"}}
 < {"frame": "event", "turn_id": "tn_...", "event": { ... baton 事件原样 ... }}
 < {"frame": "message", "turn_id": "tn_...", "message": { ... 聚合后的完整消息 ... }}

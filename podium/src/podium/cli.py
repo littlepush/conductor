@@ -2,7 +2,7 @@
 
 用法示例：
     podium serve                        # 默认 0.0.0.0:4099
-    podium serve --host 127.0.0.1 --port 8080 --home /tmp/podium
+    podium serve --host 127.0.0.1 --port 8080 --home ~/.conductor/podium-dev
     PODIUM_PORT=8080 podium serve       # 环境变量与参数同义（参数优先）
     podium serve --auth-user alice --auth-password *** --api-token tok123
 """
