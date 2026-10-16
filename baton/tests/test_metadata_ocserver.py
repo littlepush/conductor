@@ -151,15 +151,19 @@ class FakeOpencodeServer:
             return rejected
         self.model_requests += 1
         if self.model_requests <= self.model_empty_first:
-            return web.json_response([])
-        return web.json_response(self.models_payload)
+            return web.json_response(self._envelope([]))
+        return web.json_response(self._envelope(self.models_payload))
+
+    def _envelope(self, payload: list) -> dict:
+        """opencode v2.0.18 实测的信封形态：{"location": {...}, "data": [...]}。"""
+        return {"location": {"directory": "/fake/cwd"}, "data": payload}
 
     def _payload_handler(self, payload: list):
         async def handler(request: web.Request) -> web.Response:
             rejected = await self._guard(request)
             if rejected is not None:
                 return rejected
-            return web.json_response(payload)
+            return web.json_response(self._envelope(payload))
 
         return handler
 

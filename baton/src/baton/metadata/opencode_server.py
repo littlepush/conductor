@@ -245,7 +245,12 @@ class OpencodeServerCollector:
             await asyncio.sleep(self._poll_interval_seconds)
 
     async def _get_json(self, client: httpx.AsyncClient, url: str) -> object:
-        """GET 一个端点并解 JSON；401 / 其他错误码 / 超时 / 坏 JSON 转通道错误。"""
+        """GET 一个端点并解 JSON；401 / 其他错误码 / 超时 / 坏 JSON 转通道错误。
+
+        opencode v2.0.18 实测：端点返回信封结构 {"location": {...}, "data":
+        [...] }（§3.2.3 实测修订），这里统一解包取 data；裸 list 形态保留
+        兼容（防协议回退）。
+        """
         try:
             response = await client.get(url)
         except (httpx.HTTPError, TimeoutError, OSError) as exc:
@@ -263,11 +268,14 @@ class OpencodeServerCollector:
                 self.channel, "agent_start_failed", f"{url} 返回 HTTP {response.status_code}"
             )
         try:
-            return response.json()
+            payload = response.json()
         except ValueError as exc:
             raise MetadataCollectError(
                 self.channel, "agent_start_failed", f"{url} 应答不是 JSON：{exc}"
             ) from exc
+        if isinstance(payload, dict) and isinstance(payload.get("data"), list):
+            return payload["data"]
+        return payload
 
 
 # ---- 端点 payload 解析（纯函数，可穷举单测）----
