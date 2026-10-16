@@ -5,7 +5,7 @@
 | 协议版本 | 1（`protocol` 字段恒为 1） |
 | 状态 | **已冻结**（P6 定稿；baton 侧实现与本文件一一对应，server 侧按本文件实现） |
 | 权威性 | 本文件是 baton ↔ server 交互的唯一权威规范；与设计文档冲突时以本文件 + 代码为准 |
-| 最后更新 | 2026-10-16（补「传输层鉴权」节，D16） |
+| 最后更新 | 2026-10-17（§5.2 error 码集合补 `thought_level_apply_failed`；§7 补 exec 模式 `--thought-level` 降级说明） |
 
 > 版本规则：v1 阶段完全不考虑兼容性，字段随需增删；将来大规模发布时由用户明确
 > 通知再启用版本升级（`protocol` 字段届时递增）。
@@ -169,7 +169,14 @@ baton 侧行为（§2.3）：
 | `permission_request` | 暂缓保留（full access 启动下不产生） | 暂缓 |
 | `turn_finished` | `stop_reason`（end_turn/max_tokens/max_turn_requests/refusal/cancelled/error）、`usage`、`duration_ms`、`open_tool_calls[]` | P1 |
 | `session_closed` | 原因。**当前无产生点**：「收尾靠进程退出 + 退出码对账」模型取代显式关闭事件；保留类型定义 | 当前无产生点 |
-| `error` | `code`、`message`、`recoverable`（命令级失败回填 `cmd_id`；另有 `binding_query_failed` / `binding_write_failed` / `buffer_overflow` / `exec_exit_nonzero` / `agent_connection_lost` / `agent_error` / `exec_reported` 等） | P1 |
+| `error` | `code`、`message`、`recoverable`（命令级失败回填 `cmd_id`；另有 `binding_query_failed` / `binding_write_failed` / `buffer_overflow` / `exec_exit_nonzero` / `agent_connection_lost` / `agent_error` / `exec_reported` / `thought_level_apply_failed` 等） | P1 |
+
+稳定 error 码补充说明：`thought_level_apply_failed`（`recoverable=true`）——
+`--thought-level` 无法生效时的降级上报，**先于 `session_started` 上行**（不变量：
+session_started 时本 turn 全部 turn 级配置已生效或已降级上报），turn 不阻断。
+四种触发情形：① provider 未声明 thought_level 选项；② 档位值不在当次会话的
+可用值域中；③ agent 对 `session/set_config_option` 应答错误；④ exec 模式
+（无 ACP 会话）。`message` 含降级原因与可用值域（逗号分隔）。
 
 未建模的 ACP 变体（`config_option_update`、`session_info_update`、`compaction_*`、
 `available_commands_update`、`current_mode_update`）**永久安静忽略**（不报错、
@@ -249,7 +256,8 @@ SIGKILL 内核兜底）并随即退出——无孤儿。
   `compat_patch`（auto / 补丁名 / none）接入实现差异。
 - `mode = "exec"`：无状态兜底——每 turn 一次子进程执行；binding 恒 miss 不写回；
   `resumed=new`、`agent_session_id` 恒空、fidelity=degraded；退出码映射
-  0 → end_turn / 超时被杀 → cancelled / 非 0 → error。
+  0 → end_turn / 超时被杀 → cancelled / 非 0 → error。`--thought-level` 传给
+  exec 模式降级为 `thought_level_apply_failed` error 事件，不阻断。
 
 ## 8. 实现对照
 

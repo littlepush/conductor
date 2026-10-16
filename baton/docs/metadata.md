@@ -1,7 +1,8 @@
 # metadata 协议（能力探测）
 
 > baton metadata 命令的对外契约与实现规则。`--json` 输出是 **server / 程序
-> 消费的稳定契约**——字段增删需版本化（当前 `baton_version` 1.0.0）。
+> 消费的稳定契约**——开发阶段字段直接增删、不做逐次版本化，`baton_version`
+> 随正式发版统一调整（当前 1.0.0）。
 > 设计来源：《baton metadata 能力探测设计》v1.6（仓库外计划文档）。
 
 ## 1. 命令形态
@@ -38,6 +39,7 @@ baton metadata opencode --json                  # JSON 信封（默认人类可�
 | `agents` | AgentEntry[] | 主 agent + 子代理 |
 | `skills` | SkillEntry[] | 技能清单 |
 | `commands` | CommandEntry[] | 斜杠命令 |
+| `thought_levels` | ThoughtLevelEntry[] | 推理力度档位（采集时缺省模型的档位选择器；换模型后的档位差异看 `models[].variants`） |
 | `warnings` | string[] | 降级与异常提示（如补充通道不可用） |
 
 失败条目（与成功条目同构地放进 `providers` 数组）：
@@ -48,7 +50,7 @@ baton metadata opencode --json                  # JSON 信封（默认人类可�
   "warnings": [] }
 ```
 
-四类条目字段（**裁剪原则：只服务「能力发现」，不含大对象**）：
+五类条目字段（**裁剪原则：只服务「能力发现」，不含大对象**）：
 
 | 条目 | 字段 | 裁剪掉的内容 |
 | --- | --- | --- |
@@ -56,15 +58,17 @@ baton metadata opencode --json                  # JSON 信封（默认人类可�
 | AgentEntry | `id`、`name`、`kind`（primary / subagent）、`description`、`source`；`default` 仅 primary 且有默认标记时出现，子代理省略该键 | permissions / request 权限矩阵 |
 | SkillEntry | `id`、`name`、`description`、`source` | content 正文、path 内部路径 |
 | CommandEntry | `name`、`description`、`source` | —— |
+| ThoughtLevelEntry | `value`、`name`、`source`；`default` 仅默认档出现（其余档位省略该键） | settings 等内部细节 |
 
-**排序约定（契约的一部分）**：四类条目统一按标识符字典序——models / agents /
-skills 按 `id`、commands 按 `name`。两次采集的输出可直接 diff，测试可精确断言。
+**排序约定（契约的一部分）**：五类条目统一按标识符字典序——models / agents /
+skills 按 `id`、commands 按 `name`、thought_levels 按 `value`。两次采集的输出
+可直接 diff，测试可精确断言。
 
 `source` 字段标注每条数据的来历（= 产出它的通道名，见 §4），消费方可追溯。
 
 ## 3. 人类可读格式（默认输出）
 
-分节布局：标题行 + 四节 + warning 行，例如（实测样例摘录）：
+分节布局：标题行 + 五节 + warning 行，例如（实测样例摘录）：
 
 ```
 == provider: opencode（OpenCode 2.0.18）视角: project（workdir: /Users/x/conductor）用时 2.2s ==
@@ -83,13 +87,22 @@ skills 按 `id`、commands 按 `name`。两次采集的输出可直接 diff，�
 [commands] 2 个
   init  guided AGENTS.md setup
 
+[thought_levels] 4 个（默认 default）
+  default  default
+  high     high
+  low      low
+  max      max
+
 (warning) 补充通道不可用时的降级提示行
 ```
 
 规则（与实现一致）：
 
 - **排序例外**：人类可读仅 agents 一节按「主 agent → 子代理」分组、组内字典序；
-  其余三类与 JSON 同序（都是标识符字典序）。
+  其余四类与 JSON 同序（都是标识符字典序，thought_levels 按 `value`）。
+- **[thought_levels] 节**：位于 commands 节之后；默认档标在节头
+  （`（默认 <value>）`），行 = `value` + `name`。语义 = 采集会话缺省模型的
+  档位选择器；换模型后的档位差异看 `models[].variants`。
 - **来源标注**：凡来源通道不是主通道（acp）的条目，行尾标注通道实名
   （如 `[opencode-server]`）；主通道条目不标注。
 - **文本归一与截断**：所有展示文本字段（含 command 的 name）采集时换行与
@@ -111,10 +124,11 @@ catalog 条目按 `metadata_collectors` 声明采集通道（有序，首个是*
 
 | 类别 | 主通道（acp） | 补充通道（opencode-server） | 合成规则 |
 | --- | --- | --- | --- |
-| models | `configOptions[category=model]` 选项 + currentValue（默认） | `/api/model` 全量（轮询至非空） | ACP 为基线，补充通道按 id 并集补齐；重复项以 ACP 为准（含 default 标记） |
+| models | `configOptions[category=model]` 选项 + currentValue（默认） | `/api/model` 全量（轮询至非空；variants 解析对象数组取 `id`，字符串数组兼容） | ACP 为基线，补充通道按 id 并集补齐；重复项以 ACP 为准（含 default 标记）；**例外**：主通道条目 variants 为空时用补充通道同 id 条目字段级补齐（主通道有值不覆盖；多个补充通道同 id 且均有 variants 时，取通道列表顺序的最后一个） |
 | agents | `configOptions[category=mode]` → primary（含默认标记） | `/api/agent` 过滤 hidden → primary + subagent | primary 并集补齐；subagent 只来自补充通道；隐藏 agent 不输出 |
 | skills | ——（ACP 无此概念） | `/api/skill` 全量 | 只采信补充通道；主通道独立运行时为空列表 |
 | commands | `available_commands_update` 通知 | `/api/command` | ACP 为基线按 name 并集补齐（该通知是可选行为，缺失时不视为权威结论） |
+| thought_levels | `configOptions[category=thought_level]` 选项（currentValue 标默认档） | ——（无此来源） | 只采信主通道（ACP 是唯一来源，镜像 skills 的规则）；按 value 字典序 |
 
 补充通道的实现：每次采集启动**临时** opencode server（`serve --stdio
 --port 0`，随机密码经 `OPENCODE_PASSWORD` 环境变量注入，不复用常驻实例、

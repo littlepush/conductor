@@ -99,11 +99,14 @@ spawn（server 按 turn）→ 自检（2）→ WS attach（被拒 3）→ bindin
 按 catalog 条目的 `metadata_collectors` 声明分流到采集通道（首个是主通道），
 双通道时序：**ACP 主通道** spawn `opencode acp` → initialize（agentInfo）→
 session/new（`available_commands_update` 通知先于应答到达，独立收集；
-configOptions → models / primary agents）；**补充通道** spawn 临时
+configOptions → models / primary agents / thought_levels 推理力度档位，
+currentValue 标默认档）；**补充通道** spawn 临时
 `opencode serve --stdio --port 0`（随机密码经环境变量注入）→ 首行 url →
 Basic auth 拉四端点（models 轮询至非空；agents / skills / commands）。
 合成按「类别权威 + 并集补齐 + 来源标注」：models / commands 以 ACP 为基线，
-subagent 与 skills 只来自补充通道，隐藏 agent 剔除。scope 两视角：缺省用
+subagent 与 skills 只来自补充通道，thought_levels 只采信主通道，隐藏 agent
+剔除；主通道模型条目 variants 为空时由补充通道同 id 条目字段级补齐。scope
+两视角：缺省用
 中立目录（只加载全局配置），`--workdir` 项目叠加；spawn cwd 与协议 location
 恒一致。退出码：单 provider 0/2/4、全量恒 0。契约与超时参数详见
 [metadata.md](metadata.md)。
@@ -111,8 +114,11 @@ subagent 与 skills 只来自补充通道，隐藏 agent 剔除。scope 两视�
 ## 4. 配置与部署形态
 
 - 启动参数只传 id 类短字段（`--provider` / `--session` / `--workdir` /
-  `--server-url` / `--agent`（可选，mode 型条目 id，省略 = provider 默认）），
-  prompt 内容经 WS 命令下发；
+  `--server-url` / `--agent`（可选，mode 型条目 id，省略 = provider 默认）/
+  `--thought-level`（可选，取值 = metadata `thought_levels` 值域；省略 = 不调整；
+  无法生效时降级上报 error 事件，不阻断 turn）），prompt 内容经 WS 命令下发；
+- probe 命令参数与 run 对齐（`--agent` 属补缺：当初评审决策 11 只给 run 实现，
+  probe 遗漏；`--thought-level` 同步支持，错误语义与 run 完全一致）；
 - 本地覆盖（`~/.config/baton/baton.toml`）：仅允许覆盖 command / 追加
   extra_args / 设置 output_mode，不能新增 catalog 外 provider；
 - 交付形态：PyInstaller 单文件二进制（`dist/baton`），由 server 按 turn spawn；
