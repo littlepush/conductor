@@ -43,10 +43,17 @@ REJECT_CLOSE_CODE = 1008
 
 @dataclass
 class BatonConnection:
-    """一条 baton 连接的会话状态（prompt 每连接只发一条）。"""
+    """一条 baton 连接的会话状态（prompt 每连接只发一条）。
+
+    实现 turn_manager.CommandChannel 协议（send_json 下行命令帧）。
+    """
 
     ws: web.WebSocketResponse
     prompt_sent: bool = False
+
+    async def send_json(self, frame: dict) -> None:
+        """把一帧命令序列化后写入 WS。"""
+        await self.ws.send_str(json.dumps(frame, ensure_ascii=False))
 
 
 def register_routes(app: web.Application) -> None:
@@ -145,9 +152,9 @@ async def _validate_attach(store, ctx: ActiveTurn, frame: dict) -> str | None:
     return None
 
 
-async def _insert_aggregated(store, ctx: ActiveTurn, msg: AggregatedMessage) -> None:
-    """聚合闭合消息落库（origin=agent；user prompt 由发布路径落，origin=podium）。"""
-    await store.insert_message(
+async def _insert_aggregated(store, bus, ctx: ActiveTurn, msg: AggregatedMessage) -> None:
+    """聚合闭合消息落库（origin=agent）+ message 帧广播（§8.4：聚合闭合即推）。"""
+    row_id = await store.insert_message(
         turn_id=ctx.turn_id,
         session_id=ctx.session_id,
         message_id=msg.message_id,
@@ -159,6 +166,17 @@ async def _insert_aggregated(store, ctx: ActiveTurn, msg: AggregatedMessage) -> 
         synthetic=msg.synthetic,
         started_at=msg.started_at,
         ended_at=msg.ended_at,
+    )
+    bus.publish(
+        session_id=ctx.session_id,
+        turn_id=ctx.turn_id,
+        frame={
+            "frame": "message",
+            "turn_id": ctx.turn_id,
+            "message": msg.to_api(
+                id=row_id, turn_id=ctx.turn_id, session_id=ctx.session_id, origin="agent"
+            ),
+        },
     )
 
 
@@ -203,7 +221,7 @@ async def _handle_event(
             "session_id": ctx.session_id,
             "prompt": ctx.prompt_blocks,
         }
-        await conn.ws.send_str(json.dumps(prompt_frame, ensure_ascii=False))
+        await conn.send_json(prompt_frame)
     elif event == "message_chunk":
         # 聚合（§5.5 服务端正式路径）：收到即拼，键切换时闭合旧消息落库
         closed = ctx.aggregator.feed_chunk(
@@ -216,7 +234,7 @@ async def _handle_event(
             synthetic=bool(data.get("synthetic_message_id")),
         )
         if closed is not None:
-            await _insert_aggregated(store, ctx, closed)
+            await _insert_aggregated(store, bus, ctx, closed)
     elif event == "message":
         # 完整消息直通（自带闭合语义）：先冲刷当前缓冲，再落直通行
         closed, direct = ctx.aggregator.feed_message(
@@ -228,13 +246,13 @@ async def _handle_event(
             synthetic=bool(data.get("synthetic_message_id")),
         )
         if closed is not None:
-            await _insert_aggregated(store, ctx, closed)
-        await _insert_aggregated(store, ctx, direct)
+            await _insert_aggregated(store, bus, ctx, closed)
+        await _insert_aggregated(store, bus, ctx, direct)
     elif event == "message_end":
         # 显式闭合：产出当前缓冲
         closed = ctx.aggregator.feed_message_end(ts)
         if closed is not None:
-            await _insert_aggregated(store, ctx, closed)
+            await _insert_aggregated(store, bus, ctx, closed)
     elif event == "tool_call":
         # 工具调用快照覆盖写（§7.3：事件本身就是完整快照）
         row = tool_call_row_from_event(
@@ -246,7 +264,7 @@ async def _handle_event(
         # 先冲刷聚合缓冲（闭合消息 ended_at = turn_finished 的 ts），再先行置态
         closed = ctx.aggregator.flush(ts)
         if closed is not None:
-            await _insert_aggregated(store, ctx, closed)
+            await _insert_aggregated(store, bus, ctx, closed)
         ctx.stop_reason = data.get("stop_reason")
         usage = data.get("usage")
         await store.update_turn(

@@ -18,7 +18,7 @@ import sys
 
 from aiohttp import web
 
-from podium import __version__
+from podium import __version__, ws_client
 from podium.api import sessions as api_sessions
 from podium.api import turns as api_turns
 from podium.appkeys import (
@@ -144,6 +144,7 @@ def create_app(
     app.router.add_route("*", "/api/turns{tail:.*}", _api_turns_not_found)
     api_sessions.register_routes(app)
     api_turns.register_routes(app)
+    ws_client.register_routes(app)
     baton_ws.register_routes(app)
     binding.register_routes(app)
     return app

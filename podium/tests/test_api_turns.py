@@ -375,12 +375,8 @@ async def test_cancel_via_command_with_active_connection(podium_config) -> None:
         class _FakeConn:
             sent: list = []
 
-            class _Ws:
-                @staticmethod
-                async def send_str(frame: str) -> None:
-                    _FakeConn.sent.append(json.loads(frame))
-
-            ws = _Ws()
+            async def send_json(self, frame: dict) -> None:
+                _FakeConn.sent.append(frame)
 
         pod.turn_manager.attach_connection(ctx, _FakeConn())
         async with (

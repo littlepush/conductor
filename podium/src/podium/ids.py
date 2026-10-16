@@ -58,6 +58,11 @@ def new_command_id() -> str:
     return "cmd_" + new_ulid().lower()
 
 
+def new_subscription_id() -> str:
+    """生成订阅 id（sub_ + 小写 ULID）。"""
+    return "sub_" + new_ulid().lower()
+
+
 def now_ts() -> str:
     """当前时刻，ISO 8601 UTC 毫秒（与协议 ts 字段同格式）。"""
     return datetime.now(UTC).isoformat(timespec="milliseconds").replace("+00:00", "Z")

@@ -45,6 +45,23 @@ class AggregatedMessage:
     started_at: str
     ended_at: str | None
 
+    def to_api(self, *, id: int, turn_id: str, session_id: str, origin: str) -> dict:
+        """聚合行 → API/推送帧形态（同历史接口条目，§7.2）。"""
+        return {
+            "id": id,
+            "turn_id": turn_id,
+            "session_id": session_id,
+            "message_id": self.message_id,
+            "role": self.role,
+            "subagent": self.subagent,
+            "origin": origin,
+            "content": self.content,
+            "text": self.text,
+            "synthetic_message_id": self.synthetic,
+            "started_at": self.started_at,
+            "ended_at": self.ended_at,
+        }
+
 
 @dataclass
 class _Buffer:

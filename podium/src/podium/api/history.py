@@ -12,8 +12,8 @@ import json
 from aiohttp import web
 
 from podium.api.errors import bad_request, not_found, parse_paging
-from podium.api.serializers import message_to_api, tool_call_to_api
 from podium.appkeys import KEY_STORE
+from podium.serializers import message_to_api, tool_call_to_api
 
 
 async def _owned_turn(store, session_id: str, turn_id: str) -> dict | None:
