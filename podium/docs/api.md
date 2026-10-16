@@ -275,5 +275,8 @@ curl -X POST localhost:4099/api/sessions -H 'Content-Type: application/json' -d 
     {"type": "resource_link", "uri": "file:///path/to/project/notes.txt"},
     {"type": "text", "text": "读取这个文件并复述第一行"}
   ]}'
-# agent 收到 resource_link 块（协议 §3 允许的两类块之一）→ read_file → 历史/事件可见
+# resource_link 附件块（协议 §3 允许的两类块之一）：
+# podium→baton 原样透传（turns.prompt_json 为证）；当前 opencode v2.0.18 的 ACP
+# 忽略该块类型（agent 报告未收到附件），内容往返依赖 text 指令引导 agent 自行读取，
+# 待 opencode 升级后重验 resource_link 通道（见 baton/docs/acceptance-v1.md 待办）。
 ```
