@@ -51,6 +51,10 @@ def build_provider(entry: ProviderEntry) -> Provider:
         from baton.providers.exec_mode.runner import ExecProvider
 
         return ExecProvider(entry)
+    if entry.mode == "zcode":
+        from baton.providers.zcode.session import ZcodeProvider
+
+        return ZcodeProvider(entry)
     from baton.catalog import StartupCheckError
 
     raise StartupCheckError(f"provider {entry.name} 的 mode={entry.mode} 不受支持")

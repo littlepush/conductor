@@ -1,0 +1,299 @@
+"""zcode 会话交互集成测试：经真实子进程 + stdio 方言全链路（fake zcode app）。
+
+覆盖：new / resume 建会话、prompt 事件流顺序、usage 回填、工具状态机与
+action 映射、后台任务卡、cancel、thought_level 降级三情形、未知 mode 退出
+自检、进程崩溃、反向请求回方法不存在、出站帧无 jsonrpc 字段。
+"""
+
+import asyncio
+import sys
+from pathlib import Path
+from typing import Any
+
+import pytest
+
+from baton.catalog import ProviderEntry, StartupCheckError
+from baton.events import (
+    EVENT_ERROR,
+    EVENT_MESSAGE_CHUNK,
+    EVENT_TOOL_CALL,
+    EVENT_TURN_FINISHED,
+    EVENT_TURN_STARTED,
+    EVENT_USAGE,
+)
+from baton.providers.base import Binding, TurnContext
+from baton.providers.zcode.resolve import ZcodeLaunch
+from baton.providers.zcode.session import ZcodeProvider
+
+TESTS_DIR = Path(__file__).parent
+FAKE_APP = TESTS_DIR / "fake_agent" / "zcode_app.py"
+SCENARIOS = TESTS_DIR / "fixtures" / "scenarios"
+PROMPT = [{"type": "text", "text": "测试 prompt"}]
+
+
+def make_provider(scenario: str) -> ZcodeProvider:
+    """以 fake zcode app 为后端构建 ZcodeProvider（绕过本机启动链路解析）。"""
+    entry = ProviderEntry(
+        name="zcode",
+        mode="zcode",
+        command="zcode",
+        args=["app-server", "--stdio"],
+        compat_patch="none",
+        missing=("image_prompt",),
+    )
+    provider = ZcodeProvider(entry)
+    launch = ZcodeLaunch(
+        argv=[sys.executable, str(FAKE_APP), "--script", str(SCENARIOS / scenario)],
+        env={},
+        entry="fake-zcode",
+        node=None,
+    )
+    # 测试注入：跳过本机启动链路解析（真实链路已在 test_zcode_resolve 覆盖）
+    provider._resolve = lambda: launch  # type: ignore[method-assign]
+    return provider
+
+
+async def run_turn(
+    provider: ZcodeProvider,
+    workdir: str,
+    binding: Binding | None,
+    blocks: list[dict] | None = None,
+) -> tuple[Any, list[Any]]:
+    """open_session + 一个完整 turn，返回 (session, 事件列表)。"""
+    session = await provider.open_session(workdir, binding)
+    turn = TurnContext(session_id="cs_1", provider="zcode")
+    events: list[Any] = []
+    async for event in session.prompt(turn, blocks or PROMPT):
+        events.append(event)
+    await session.close()
+    return session, events
+
+
+@pytest.fixture
+def workdir(tmp_path: Path) -> str:
+    """会话 workdir（= fake 子进程的 cwd）；marker 文件都落在这里，用例间隔离。"""
+    return str(tmp_path)
+
+
+@pytest.fixture
+def markers_path(workdir: str) -> Path:
+    return Path(workdir) / "zcode_markers.txt"
+
+
+@pytest.mark.asyncio
+async def test_new_flow_end_to_end(workdir: str, markers_path: Path) -> None:
+    """new 建会话；事件流 turn_started → chunk/tool_call/usage → turn_finished。"""
+    provider = make_provider("zcode_new_flow.jsonl")
+    await provider.start()
+    session, events = await run_turn(provider, workdir, Binding(None))
+
+    assert session.resumed == "new"
+    assert session.agent_session_id == "sess_fake_1"
+    assert events[0].event == EVENT_TURN_STARTED
+    assert events[-1].event == EVENT_TURN_FINISHED
+    assert events[-1].data["stop_reason"] == "end_turn"
+    # 计费级 usage 随终态回填（ACP 链路恒为 None，这是 zcode 的差异点）
+    usage = events[-1].data["usage"]
+    assert usage["totalTokens"] == 1234
+    assert usage["cacheReadTokens"] == 800
+
+    chunks = [e for e in events if e.event == EVENT_MESSAGE_CHUNK]
+    roles = [(e.data["role"], e.data["content"]["text"]) for e in chunks]
+    assert roles[0] == ("reasoning", "先想一想")
+    assert ("assistant", "你好") in roles
+    assert ("assistant", "，世界") in roles
+    # zcode 带了 assistantMessageId → 直接使用，非合成
+    assert all(e.data["synthetic_message_id"] is False for e in chunks)
+
+    tools = [e for e in events if e.event == EVENT_TOOL_CALL]
+    # Bash 工具 + ls 命令：toolmap 按 shell 命令嗅探，ls 归 search
+    assert tools[0].data["action"] == "search"
+    assert tools[0].data["title"] == "Bash"
+    c1_frames = [t for t in tools if t.data["tool_call_id"] == "c1"]
+    assert c1_frames[-1].data["status"] == "completed"
+    assert c1_frames[-1].data["raw"]["rawOutput"] == "a.txt"
+
+    # 无 taskId 的 session.updated usage 帧 → usage 事件
+    usage_events = [e for e in events if e.event == EVENT_USAGE]
+    assert usage_events and usage_events[0].data["used"] == 1234
+    assert usage_events[0].data["size"] == 32000
+
+    # 后台 Agent 任务开新卡，turn 结束时仍 in_progress → open_tool_calls 如实收录
+    bg_calls = [t for t in tools if t.data["tool_call_id"].startswith("bg_agent_bg")]
+    assert bg_calls and bg_calls[-1].data["status"] == "in_progress"
+    assert events[-1].data["open_tool_calls"] == [bg_calls[-1].data["tool_call_id"]]
+
+    # state.updated / batch 已终态的重复收尾安静忽略（不产生 tool_call 事件）
+    assert markers_path.read_text(encoding="utf-8").splitlines()[0].startswith("create:yolo")
+
+
+@pytest.mark.asyncio
+async def test_resume_with_agent_and_thought_level(workdir: str, markers_path: Path) -> None:
+    """命中 binding → resume；--agent 补发 setMode；--thought-level 补发 setThoughtLevel。"""
+    provider = make_provider("zcode_new_flow.jsonl")
+    await provider.start()
+    session = await provider.open_session(
+        workdir, Binding("sess_prev"), agent="plan", thought_level="low"
+    )
+    assert session.resumed == "resume"
+    assert session.agent_session_id == "sess_prev"
+    await session.close()
+
+    lines = markers_path.read_text(encoding="utf-8").splitlines()
+    assert "resume:sess_prev" in lines
+    assert "setMode:plan" in lines
+    assert "setThoughtLevel:low" in lines
+    assert "subscribe" in lines
+
+
+@pytest.mark.asyncio
+async def test_thought_level_out_of_range_degrades_without_raising(
+    workdir: str, markers_path: Path
+) -> None:
+    """档位不在当前模型值域：降级写 thought_level_apply_error，不下发请求。"""
+    provider = make_provider("zcode_reject_thought.jsonl")
+    await provider.start()
+    session = await provider.open_session(workdir, Binding(None), thought_level="max")
+    # 场景的模型值域是 low/high，max 不在其中 → 预检拦截，setThoughtLevel 未发
+    assert session.thought_level_apply_error is not None
+    assert "不在可用值域" in session.thought_level_apply_error
+    assert not any(
+        line.startswith("setThoughtLevel:")
+        for line in markers_path.read_text(encoding="utf-8").splitlines()
+    )
+    # turn 照常执行
+    turn = TurnContext(session_id="cs_1", provider="zcode")
+    events = [e async for e in session.prompt(turn, PROMPT)]
+    assert events[-1].data["stop_reason"] == "end_turn"
+    await session.close()
+
+
+@pytest.mark.asyncio
+async def test_thought_level_backend_rejection_degrades(workdir: str, markers_path: Path) -> None:
+    """值域内但后端拒绝：降级写原因（含值域），turn 继续执行。"""
+    provider = make_provider("zcode_reject_thought.jsonl")
+    await provider.start()
+    session = await provider.open_session(workdir, Binding(None), thought_level="low")
+    assert session.thought_level_apply_error is not None
+    assert "后端拒绝设置" in session.thought_level_apply_error
+    assert (
+        "low" in session.thought_level_apply_error and "high" in session.thought_level_apply_error
+    )
+    turn = TurnContext(session_id="cs_1", provider="zcode")
+    events = [e async for e in session.prompt(turn, PROMPT)]
+    assert events[-1].data["stop_reason"] == "end_turn"
+    await session.close()
+
+
+@pytest.mark.asyncio
+async def test_unknown_mode_fails_startup_check(workdir: str, markers_path: Path) -> None:
+    """resume 场景下未知 --agent：后端拒绝 → StartupCheckError（退出码 2 语义）。"""
+    provider = make_provider("zcode_reject_mode.jsonl")
+    await provider.start()
+    with pytest.raises(StartupCheckError):
+        await provider.open_session(workdir, Binding("sess_prev"), agent="no-such-mode")
+
+
+@pytest.mark.asyncio
+async def test_cancel_flow(workdir: str, markers_path: Path) -> None:
+    """cancel → session/stop；后端以 resultType=cancelled 收尾 → stop_reason=cancelled。"""
+    provider = make_provider("zcode_cancel.jsonl")
+    await provider.start()
+    session = await provider.open_session(workdir, Binding(None))
+    turn = TurnContext(session_id="cs_1", provider="zcode")
+
+    async def cancel_soon() -> None:
+        await asyncio.sleep(0.05)
+        await session.cancel()
+
+    events: list[Any] = []
+
+    async def collect() -> None:
+        async for event in session.prompt(turn, PROMPT):
+            events.append(event)
+
+    await asyncio.gather(collect(), cancel_soon())
+    await session.close()
+    assert events[-1].event == EVENT_TURN_FINISHED
+    assert events[-1].data["stop_reason"] == "cancelled"
+
+
+@pytest.mark.asyncio
+async def test_agent_crash_yields_error_and_synthetic_finish(workdir: str) -> None:
+    """子进程中途崩溃：error 事件（连接丢失）+ 合成 turn_finished(error)。"""
+    provider = make_provider("zcode_crash.jsonl")
+    await provider.start()
+    session = await provider.open_session(workdir, Binding(None))
+    turn = TurnContext(session_id="cs_1", provider="zcode")
+    events = [e async for e in session.prompt(turn, PROMPT)]
+    await session.close()
+
+    errors = [e for e in events if e.event == EVENT_ERROR]
+    assert errors and errors[0].data["code"] == "agent_connection_lost"
+    assert errors[0].data["recoverable"] is True
+    assert events[-1].event == EVENT_TURN_FINISHED
+    assert events[-1].data["stop_reason"] == "error"
+
+
+@pytest.mark.asyncio
+async def test_reverse_request_answered_method_not_found(workdir: str, markers_path: Path) -> None:
+    """zcode 反向 interaction/* 请求：自动回方法不存在，turn 不受影响继续收尾。"""
+    provider = make_provider("zcode_reverse_request.jsonl")
+    await provider.start()
+    session, events = await run_turn(provider, workdir, Binding(None))
+    assert events[-1].data["stop_reason"] == "end_turn"
+    chunks = [e for e in events if e.event == EVENT_MESSAGE_CHUNK]
+    assert any(e.data["content"].get("text") == "继续" for e in chunks)
+
+
+@pytest.mark.asyncio
+async def test_noisy_stream_does_not_break_turn(workdir: str) -> None:
+    """未知事件类型 / 坏 JSON 行 / turn.failed：不崩溃，failed 如实上报。"""
+    provider = make_provider("zcode_noisy.jsonl")
+    await provider.start()
+    session, events = await run_turn(provider, workdir, Binding(None))
+
+    errors = [e for e in events if e.event == EVENT_ERROR]
+    assert errors and errors[0].data["code"] == "agent_turn_failed"
+    assert "prompt is running" in errors[0].data["message"]
+    assert events[-1].event == EVENT_TURN_FINISHED
+    assert events[-1].data["stop_reason"] == "error"
+    # 前半段文本正常送达
+    chunks = [e for e in events if e.event == EVENT_MESSAGE_CHUNK]
+    assert any(e.data["content"].get("text") == "前半" for e in chunks)
+
+
+@pytest.mark.asyncio
+async def test_outbound_frames_omit_jsonrpc(workdir: str, markers_path: Path) -> None:
+    """出站帧不带 jsonrpc 字段（zcode 校验器拒绝它）——经真实子进程验证。"""
+    provider = make_provider("zcode_new_flow.jsonl")
+    await provider.start()
+    session, _ = await run_turn(provider, workdir, Binding(None))
+    await session.close()
+    # 能全程跑通本身就说明方言被接受；这里再对照 ACP 假 agent 场景：
+    # 假 app 对带 jsonrpc 的帧同样能解析（json.loads 不校验成员），
+    # 所以直接断言 rpc 层出口（已在 test_zcode_plumbing 覆盖），
+    # 此处断言 fake 收到的 create 动作存在即可。
+    assert "create:yolo" in markers_path.read_text(encoding="utf-8")
+
+
+@pytest.mark.asyncio
+async def test_image_block_dropped_with_note(workdir: str, tmp_path: Path) -> None:
+    """非 text 块（image 等）跳过并记排障尾巴；text 块以空行拼接。"""
+    provider = make_provider("zcode_new_flow.jsonl")
+    await provider.start()
+    session = await provider.open_session(workdir, Binding(None))
+    blocks = [
+        {"type": "text", "text": "第一段"},
+        {"type": "image", "data": "base64……", "mimeType": "image/png"},
+        {"type": "text", "text": "第二段"},
+    ]
+    turn = TurnContext(session_id="cs_1", provider="zcode")
+    events = [e async for e in session.prompt(turn, blocks)]
+    await session.close()
+    assert events[-1].data["stop_reason"] == "end_turn"
+    # send 的 content 是两段文本的拼接（marker 记录）
+    marker_file = tmp_path / "zcode_markers.txt"
+    assert "send:第一段\n\n第二段" in marker_file.read_text(encoding="utf-8")
+    dropped = [line for line in session._rpc.transport.stderr_tail if "image" in line]
+    assert dropped

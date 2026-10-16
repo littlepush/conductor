@@ -64,6 +64,11 @@ class RpcConnection:
         await self._transport.start()
 
     @property
+    def closed(self) -> bool:
+        """连接是否已关闭（进程退出 / close 调用后为 True）。"""
+        return self._closed
+
+    @property
     def transport(self) -> AgentTransport:
         return self._transport
 

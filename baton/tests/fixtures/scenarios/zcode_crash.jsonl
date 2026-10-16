@@ -1,0 +1,2 @@
+{"op":"events", "events":[{"type":"turn.started","turnId":"turn_1","payload":{}},{"type":"model.streaming","payload":{"kind":"text_delta","delta":"开头","assistantMessageId":"m1"}}]}
+{"op":"crash"}
