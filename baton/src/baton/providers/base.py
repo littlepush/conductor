@@ -45,11 +45,15 @@ class Provider(Protocol):
         """启动自检：catalog 命中、配置合法、安装校验。不 spawn 进程。"""
         ...
 
-    async def open_session(self, workdir: str, binding: Binding | None) -> AgentSession:
+    async def open_session(
+        self, workdir: str, binding: Binding | None, agent: str | None = None
+    ) -> AgentSession:
         """spawn → initialize（含补丁匹配）→ resume / load（吞 replay）/ new。
 
         workdir 作为 ACP session 的 cwd（决策 18：--workdir 必传）；
-        binding 为 None 时 new，成功后由调用方负责写回 binding。
+        binding 为 None 时 new，成功后由调用方负责写回 binding；
+        agent 非空时在会话建立后、session_started 上报前切换 mode
+        （评审决策 11；未知 agent → StartupCheckError，退出码 2）。
         """
         ...
 

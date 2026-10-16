@@ -59,8 +59,10 @@ class AcpProvider:
                 f"provider {self.name} 未安装或不可达：找不到命令 `{self._entry.command}`"
             )
 
-    async def open_session(self, workdir: str, binding: Binding | None) -> AcpSession:
-        """spawn → initialize → 按恢复策略建会话。"""
+    async def open_session(
+        self, workdir: str, binding: Binding | None, agent: str | None = None
+    ) -> AcpSession:
+        """spawn → initialize → 按恢复策略建会话（agent 非空时随后切换 mode）。"""
         transport = AgentTransport(
             command=self._entry.command,
             args=list(self._entry.args),
@@ -99,7 +101,14 @@ class AcpProvider:
             patch=patch,
             workdir=workdir,
         )
-        await session._establish(recovery, binding)  # noqa: SLF001 - 同模块内构建
+        try:
+            await session._establish(recovery, binding)  # noqa: SLF001 - 同模块内构建
+            if agent:
+                # agent 切换必须在 session_started 上报之前完成（评审决策 11 / v1.8.1）
+                await session.apply_agent_selection(agent)
+        except BaseException:
+            await session.close()  # 切换失败不留 agent 孤儿进程
+            raise
         return session
 
     async def stop(self) -> None:
@@ -164,23 +173,80 @@ class AcpSession:
             result = await self._rpc.request("session/new", params)
             self.agent_session_id = str(result.get("sessionId", ""))
             self.resumed = "new"
+            self._establish_result = result
             return
 
         assert binding is not None and binding.agent_session_id
         self.agent_session_id = binding.agent_session_id
         session_params = {**params, "sessionId": self.agent_session_id}
         if recovery == "resume":
-            await self._rpc.request("session/resume", session_params)
+            result = await self._rpc.request("session/resume", session_params)
             self.resumed = "resume"
+            self._establish_result = result
             return
 
         # load：agent 会先重放历史（session/update 流），应答在后 —— 重放就地吞掉
         self._swallow_replay = True
         try:
-            await self._rpc.request("session/load", session_params)
+            result = await self._rpc.request("session/load", session_params)
         finally:
             self._swallow_replay = False
         self.resumed = "load"
+        self._establish_result = result
+
+    async def apply_agent_selection(self, agent: str) -> None:
+        """按能力择优切换 agent mode（评审决策 11；在 session_started 上报前调用）。
+
+        能力判定与优先级（v1.8.1 定死）：
+        1. 会话建立应答声明 `modes.availableModes` → `session/set_mode`；
+        2. 否则 `configOptions` 含 category=mode 的 select → `session/set_config_option`；
+        3. 都没有，或 agent 不在可用列表 → StartupCheckError（启动自检失败，退出码 2）。
+        """
+        result = getattr(self, "_establish_result", None)
+        if not isinstance(result, dict):
+            raise StartupCheckError(f"provider 未上报会话能力，无法切换 agent：{agent}")
+
+        modes = result.get("modes")
+        if isinstance(modes, dict) and isinstance(modes.get("availableModes"), list):
+            available_ids = [
+                str(item.get("id"))
+                for item in modes["availableModes"]
+                if isinstance(item, dict) and item.get("id")
+            ]
+            if agent not in available_ids:
+                raise StartupCheckError(
+                    f"agent 未在可用列表中：{agent}（可用：{available_ids or '空'}）"
+                )
+            await self._rpc.request(
+                "session/set_mode",
+                {"sessionId": self.agent_session_id, "modeId": agent},
+            )
+            return
+
+        mode_ids: list[str] = []
+        config_options = result.get("configOptions")
+        if isinstance(config_options, list):
+            for group in config_options:
+                if not isinstance(group, dict) or group.get("category") != "mode":
+                    continue
+                options = group.get("options")
+                if not isinstance(options, list):
+                    continue
+                for item in options:
+                    if isinstance(item, dict) and isinstance(item.get("value"), str):
+                        mode_ids.append(item["value"])
+        if mode_ids:
+            if agent not in mode_ids:
+                raise StartupCheckError(f"agent 未在可用列表中：{agent}（可用：{mode_ids}）")
+            await self._rpc.request(
+                "session/set_config_option",
+                {"sessionId": self.agent_session_id, "category": "mode", "value": agent},
+            )
+            return
+
+        raise StartupCheckError(
+            f"provider 未声明 mode 能力（无 modes / configOptions mode），无法切换 agent：{agent}"
+        )
 
     # ---- 属性 ----
 

@@ -62,8 +62,17 @@ class ExecProvider:
         if self._entry.timeout_seconds <= 0:
             raise StartupCheckError(f"provider {self.name} 的 timeout_seconds 必须为正数")
 
-    async def open_session(self, workdir: str, binding: Binding | None) -> ExecSession:
-        """打开 exec 会话：无状态——binding 恒按 miss 处理（§3.5），resumed=new。"""
+    async def open_session(
+        self, workdir: str, binding: Binding | None, agent: str | None = None
+    ) -> ExecSession:
+        """打开 exec 会话：无状态——binding 恒按 miss 处理（§3.5），resumed=new。
+
+        exec 模式无 agent 概念（评审决策 11）：携带 --agent 即配置非法（退出码 2）。
+        """
+        if agent:
+            raise StartupCheckError(
+                f"provider {self.name} 为 exec 模式（无 agent 概念），不支持 --agent：{agent}"
+            )
         return ExecSession(
             entry=self._entry,
             workdir=workdir,

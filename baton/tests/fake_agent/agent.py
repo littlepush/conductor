@@ -7,6 +7,8 @@
 脚本格式（JSONL，每行一个 op 对象）：
     {"op":"caps", "resume":true, "loadSession":true}   声明能力（应出现首行；缺省两者皆 true）
     {"op":"config_options", "options":[...]}           session/new 应答附带 configOptions（metadata 采集用）
+    {"op":"modes", "modes":{...}}                      session/new 应答附带 modes 对象（agent 切换测试用）
+    {"op":"mode_marker", "filename":"m.txt"}           收到 set_mode / set_config_option 时把动作追加写进该文件（断言用）
     {"op":"commands", "commands":[...]}                session/new 应答「之前」发 available_commands_update 通知
     {"op":"reject", "method":"session/new", ...}       对指定方法回错误应答（code / message 可指定）
     {"op":"sleep", "seconds":5}                        处理下一条消息前先睡眠（慢应答 / 超时演练用，一次性）
@@ -49,6 +51,10 @@ class FakeAgent:
         # ---- metadata 采集用的附加脚本（不影响既有场景）----
         self._config_options = next(
             (o.get("options") for o in ops if o.get("op") == "config_options"), None
+        )
+        self._modes = next((o.get("modes") for o in ops if o.get("op") == "modes"), None)
+        self._mode_marker = next(
+            (o.get("filename") for o in ops if o.get("op") == "mode_marker"), None
         )
         commands_op = next((o for o in ops if o.get("op") == "commands"), None)
         self._new_commands = commands_op.get("commands") if commands_op else None
@@ -127,7 +133,15 @@ class FakeAgent:
             result: dict = {"sessionId": session_id}
             if isinstance(self._config_options, list):
                 result["configOptions"] = self._config_options
+            if isinstance(self._modes, dict):
+                result["modes"] = self._modes
             self._respond(request_id, result)
+        elif method == "session/set_mode":
+            self._record_mode(f"set_mode:{params.get('modeId')}")
+            self._respond(request_id, {})
+        elif method == "session/set_config_option":
+            self._record_mode(f"set_config_option:{params.get('category')}:{params.get('value')}")
+            self._respond(request_id, {})
         elif method == "session/resume":
             self._respond(request_id, {})
         elif method == "session/load":
@@ -149,6 +163,13 @@ class FakeAgent:
             self._respond_error(request_id, -32601, f"fake-agent 不支持 {method}")
 
     # ---- 动作 ----
+
+    def _record_mode(self, line: str) -> None:
+        """把收到的 mode 切换动作追加写进标记文件（测试断言用，无脚本时忽略）。"""
+        if not self._mode_marker:
+            return
+        with open(os.path.join(os.getcwd(), str(self._mode_marker)), "a", encoding="utf-8") as f:
+            f.write(line + "\n")
 
     def _respond(self, request_id: object, result: object) -> None:
         self._emit({"jsonrpc": "2.0", "id": request_id, "result": result})

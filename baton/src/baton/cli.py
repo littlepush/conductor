@@ -66,6 +66,12 @@ def build_parser() -> argparse.ArgumentParser:
                 default=None,
                 help="server 地址（也可经 BATON_SERVER_URL 注入）",
             )
+            sub.add_argument(
+                "--agent",
+                default=None,
+                help="切换到该 agent（metadata 中 mode 型条目的 id，可选；"
+                "省略 = provider 默认；未知 id 启动自检失败退出码 2）",
+            )
             sub.set_defaults(func=run_entry)
         elif name == "probe":
             sub = subparsers.add_parser(name, help=help_text)

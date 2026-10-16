@@ -29,7 +29,7 @@ uv run baton --help
 ### run（正式入口）
 
 ```bash
-baton run --provider opencode --session cs_7f3e --workdir /path/to/project [--server-url URL]
+baton run --provider opencode --session cs_7f3e --workdir /path/to/project [--server-url URL] [--agent ID]
 ```
 
 - 由 **server 按 turn spawn** 的内部子进程，用户不直接使用；server 把启动参数、收到的命令、baton 上报的事件与 turn 一一关联。
@@ -37,7 +37,10 @@ baton run --provider opencode --session cs_7f3e --workdir /path/to/project [--se
   - `--provider`：内置 catalog 条目名；
   - `--session`：chat session id；
   - `--workdir`：必传，agent 会话的工作目录（server spawn 的进程 cwd 是安装目录，必须显式传入）；
-  - `--server-url`：server 地址，也可经环境变量 `BATON_SERVER_URL` 注入。
+  - `--server-url`：server 地址，也可经环境变量 `BATON_SERVER_URL` 注入；
+  - `--agent`（可选）：切换到该 agent——合法取值 = metadata 的 agents 清单中
+    **mode 型（primary）条目的 id**（含 `default` 标记者即 provider 默认）；
+    省略 = 不做任何 mode 切换；未知 id → 启动自检失败（退出码 2）。
 - prompt 内容经协议交互下发：baton 上报 `session_started` 事件后，server 组织最终 prompt，经 WebSocket 命令下发本 turn 的 prompt（决策 11）。
 
 ### probe（调试入口）

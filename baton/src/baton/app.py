@@ -297,13 +297,18 @@ def probe_entry(args: argparse.Namespace) -> int:
 
 
 async def run_main(
-    provider_name: str, session_id: str, workdir: str, server_url_cli: str | None
+    provider_name: str,
+    session_id: str,
+    workdir: str,
+    server_url_cli: str | None,
+    agent_cli: str | None = None,
 ) -> int:
     """run 命令主体：server 按 turn spawn 的正式入口（设计文档 §4.1 全生命周期）。
 
     流程与退出码：自检（2）→ WS attach（被拒 3）→ binding HTTP 交换 → 打开会话
-    （new 时写回 binding）→ session_started 上行 → 等待 prompt 命令 → 执行
-    turn → turn_finished → 优雅关闭 → 退出码 0（error 收尾 / 暂存超限 4）。
+    （new 时写回 binding；带 --agent 时先按能力切换 mode，未知 agent → 2）→
+    session_started 上行 → 等待 prompt 命令 → 执行 turn → turn_finished →
+    优雅关闭 → 退出码 0（error 收尾 / 暂存超限 4）。
     """
 
     def out_print(text: str) -> None:
@@ -403,7 +408,7 @@ async def run_main(
                     baton_instance=baton_instance,
                 )
                 agent_session_id = None
-        session = await provider.open_session(workdir, Binding(agent_session_id))
+        session = await provider.open_session(workdir, Binding(agent_session_id), agent=agent_cli)
         holder["session"] = session
         if entry.mode != "exec" and session.resumed == "new":
             # 查无 binding → new → 写回；写回失败不阻断 turn（§2.3）
@@ -446,6 +451,13 @@ async def run_main(
         out_print(f"attach 被拒：{exc}")
         await _stop_parent_watch(parent_watch)
         return EXIT_ATTACH_REJECTED
+    except StartupCheckError as exc:
+        # agent 切换失败（未知 agent / provider 无 mode 能力 / exec 带 --agent）：
+        # 启动自检语义，退出码 2（评审决策 11）
+        out_print(f"启动自检失败：{exc}")
+        await _shutdown(runner, holder)
+        await _stop_parent_watch(parent_watch)
+        return EXIT_STARTUP_CHECK
     except (RpcError, ConnectionError) as exc:
         out_print(f"agent 会话建立失败：{exc}")
         await _shutdown(runner, holder)
@@ -518,6 +530,7 @@ def run_entry(args: argparse.Namespace) -> int:
             session_id=args.session,
             workdir=args.workdir,
             server_url_cli=args.server_url,
+            agent_cli=getattr(args, "agent", None),
         )
     )
 
