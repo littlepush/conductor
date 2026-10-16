@@ -35,6 +35,7 @@ from baton.catalog import (
     fidelity_of,
     resolve,
 )
+from baton.config import auth_token as config_auth_token
 from baton.config import load_provider_overrides
 from baton.config import server_url as config_server_url
 from baton.debugcache import DebugCache, default_root
@@ -323,6 +324,8 @@ async def run_main(
     if not server_url:
         out_print("启动自检失败：缺少 server 地址（--server-url 或环境变量 BATON_SERVER_URL）")
         return EXIT_STARTUP_CHECK
+    # 传输层鉴权（协议 v1「传输层鉴权」节）：spawn 注入的 turn 级令牌，WS 与 binding 共用
+    auth_token = config_auth_token()
 
     provider = build_provider(entry)
     try:
@@ -339,6 +342,7 @@ async def run_main(
         provider=provider_name,
         baton_instance=baton_instance,
         buffer=EventBuffer(),
+        auth_token=auth_token,
     )
     runner = TurnRunner(channel=channel, ctx=ctx, baton_instance=baton_instance)
 
@@ -379,7 +383,7 @@ async def run_main(
 
     # 3. binding 交换 + 打开会话 + session_started 上行
     async def establish() -> AsyncIterator[BatonEvent]:
-        client = BindingClient(server_url)
+        client = BindingClient(server_url, auth_token=auth_token)
         if entry.mode == "exec":
             # §3.5：exec 无状态——binding 查询照走但恒按 miss 处理，
             # 无 provider 会话 id 可写回（不执行 PUT），不产生 binding 事件。

@@ -2,7 +2,9 @@
 
 通道形态：turn 级 WS 长连接，进程生命周期 = 连接生命周期。attach 声明本进程
 归属的 chat session 与 provider（重连携带同一 baton_instance，server 据此把新
-连接映射回原 turn）；无鉴权（决策 12）。
+连接映射回原 turn）；传输层鉴权（协议 v1「传输层鉴权」节）：握手以
+`Authorization: Bearer $BATON_AUTH_TOKEN` 出示 spawn 注入的 turn 级令牌，
+握手 HTTP 403 视为终态（不重试，退出码 3，与 attach 被拒同语义）。
 
 断线重连：事件先入 EventBuffer 暂存；发送失败触发重连（指数退避 1s 起、倍增、
 上限 60s、加抖动）；重连成功 → 重新 attach → 把暂存事件整体重发（先于新事件，
@@ -11,7 +13,8 @@
 关闭：turn_finished 后走 close 握手保证发送缓冲送达；握手超时直接退出不重试
 （对账兜底）。
 
-attach 被拒（协议版本不匹配 / session 不存在）→ 抛 AttachRejected（终态，退出码 3）。
+attach 被拒（协议版本不匹配 / session 不存在 / 握手 403）→ 抛 AttachRejected
+（终态，退出码 3）。
 """
 
 from __future__ import annotations
@@ -25,7 +28,7 @@ from collections.abc import Callable
 
 from websockets.asyncio.client import connect
 from websockets.asyncio.connection import Connection
-from websockets.exceptions import ConnectionClosed
+from websockets.exceptions import ConnectionClosed, InvalidStatus
 
 from baton import __version__
 from baton.events import PROTOCOL_VERSION
@@ -42,6 +45,8 @@ ACK_TIMEOUT = 10.0
 WS_MAX_SIZE = 16 * 1024 * 1024
 # attach 被拒的 WS 关闭码（policy violation：版本不匹配 / session 不存在）
 REJECT_CLOSE_CODE = 1008
+# 握手被拒的 HTTP 状态码（传输层鉴权失败：server 对 /ws/baton 的令牌校验不过）
+HANDSHAKE_REJECT_STATUS = 403
 
 
 class AttachRejected(Exception):
@@ -74,6 +79,7 @@ class WsChannel:
         baton_instance: str,
         buffer: EventBuffer,
         on_command: Callable[[dict], None] | None = None,
+        auth_token: str | None = None,
     ) -> None:
         self._endpoint = ws_endpoint(server_url)
         self._session_id = session_id
@@ -81,6 +87,7 @@ class WsChannel:
         self._baton_instance = baton_instance
         self._buffer = buffer
         self.on_command = on_command
+        self._auth_token = auth_token
         self.attach_ack: dict | None = None
 
         self._ws: Connection | None = None
@@ -113,6 +120,12 @@ class WsChannel:
         assert self.attach_ack is not None
         return self.attach_ack
 
+    def _handshake_headers(self) -> dict[str, str] | None:
+        """握手附加头：有令牌时以 `Authorization: Bearer` 出示（协议「传输层鉴权」）。"""
+        if not self._auth_token:
+            return None
+        return {"Authorization": f"Bearer {self._auth_token}"}
+
     async def _ensure_connected(self) -> None:
         """重连循环：指数退避，无限重试。
 
@@ -120,6 +133,8 @@ class WsChannel:
         - 事件持续进暂存，溢出（BufferOverflow）即放弃 turn（退出码 4）；
         - server（父进程）死亡后由父进程死亡检测收尾（P5 加固交付）。
         后来者请勿把这当漏实现补「最大重试次数」。
+
+        例外：握手 HTTP 403（传输层鉴权失败）是终态，不重试（退出码 3）。
         """
         async with self._reconnect_lock:
             if self._connected:
@@ -130,7 +145,11 @@ class WsChannel:
                     raise ConnectionError("通道已关闭，不再重连")
                 await self._teardown_connection()
                 try:
-                    self._ws = await connect(self._endpoint, max_size=WS_MAX_SIZE)
+                    self._ws = await connect(
+                        self._endpoint,
+                        max_size=WS_MAX_SIZE,
+                        additional_headers=self._handshake_headers(),
+                    )
                     await self._ws.send(json.dumps(self._attach_frame(), ensure_ascii=False))
                     self._ack_event.clear()
                     self._down_event.clear()
@@ -142,6 +161,12 @@ class WsChannel:
                     return
                 except AttachRejected:
                     raise
+                except InvalidStatus as exc:
+                    status = exc.response.status_code
+                    if status == HANDSHAKE_REJECT_STATUS:
+                        # 传输层鉴权失败：终态，不重试（与 attach 被拒同语义）
+                        raise AttachRejected(f"握手被拒（HTTP {status}：令牌缺失或无效）") from exc
+                    delay = await self._backoff_sleep(delay)
                 except (TimeoutError, ConnectionClosed, OSError) as exc:
                     if isinstance(exc, asyncio.TimeoutError) and self._close_code is not None:
                         # 应答未到但连接被服务端按策略关闭：终态拒绝

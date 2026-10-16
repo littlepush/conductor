@@ -5,7 +5,7 @@
 | 协议版本 | 1（`protocol` 字段恒为 1） |
 | 状态 | **已冻结**（P6 定稿；baton 侧实现与本文件一一对应，server 侧按本文件实现） |
 | 权威性 | 本文件是 baton ↔ server 交互的唯一权威规范；与设计文档冲突时以本文件 + 代码为准 |
-| 最后更新 | 2026-10-15（P6） |
+| 最后更新 | 2026-10-16（补「传输层鉴权」节，D16） |
 
 > 版本规则：v1 阶段完全不考虑兼容性，字段随需增删；将来大规模发布时由用户明确
 > 通知再启用版本升级（`protocol` 字段届时递增）。
@@ -16,12 +16,30 @@
 
 - **每 turn 一个 baton 进程、一条 WebSocket 连接**：进程生命周期 = 连接生命周期；
   turn id 不下发 baton——server 以进程 / 连接关联 turn。
-- baton 是 server 的内部子进程，无鉴权（决策 12）。
+- baton 是 server 的内部子进程，不要求**用户**配置凭证（决策 12）；传输层由
+  server 注入的进程级令牌保护（见下节「传输层鉴权」）。
 - 两类通道：
   - **WebSocket**（`ws(s)://{server}/ws/baton`，路径自 P6 冻结为正式契约）：
     attach 握手、命令下行、事件上行，单通道全双工、天然保序；
   - **HTTP**（server 既有 API）：binding 查询 / 写回（低频、请求响应）。
 - 单帧上限默认 16 MiB（两端可配），超限按协议错误处理。
+
+### 1.1 传输层鉴权（D16）
+
+podium 按 turn spawn baton 时生成一次性随机令牌（256 位熵），经环境变量
+`BATON_AUTH_TOKEN` 注入子进程。baton 侧行为：
+
+- **WS 握手**：`/ws/baton` 握手请求携带 `Authorization: Bearer <token>` 标准头；
+  握手被 HTTP 403 拒绝（令牌缺失 / 错误）视为**终态**——不重试，进程以退出码 3
+  结束（与 attach 被拒同语义）；
+- **binding HTTP**：GET / PUT 同样携带 `Authorization: Bearer <token>`；被
+  401 / 403 拒绝时走既有失败路径——查询按 miss 继续 + `binding_query_failed`
+  error 事件，写回返回失败（`binding_write_failed`），均不阻断 turn
+  （server 可从 `session_started` 事件的 `agent_session_id` 冗余补记 binding）；
+- 令牌生命周期与 turn 绑定：断线重连为同一进程，同令牌继续有效；进程退出即作废
+  （server 侧崩溃重启后非终态 turn 全部置 incomplete，不存在持旧令牌回连的进程）；
+- 未配置 `BATON_AUTH_TOKEN`（如本地自建 mock server 调试）时不带头，行为与
+  历史版本一致。
 
 ## 2. WS 帧
 

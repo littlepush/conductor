@@ -21,6 +21,7 @@ from pathlib import Path
 CONFIG_FILE = Path.home() / ".config" / "baton" / "baton.toml"
 
 ENV_SERVER_URL = "BATON_SERVER_URL"
+ENV_AUTH_TOKEN = "BATON_AUTH_TOKEN"
 
 
 def server_url(cli_value: str | None) -> str | None:
@@ -28,6 +29,17 @@ def server_url(cli_value: str | None) -> str | None:
     if cli_value:
         return cli_value
     return os.environ.get(ENV_SERVER_URL)
+
+
+def auth_token() -> str | None:
+    """读取传输层鉴权令牌（环境变量 BATON_AUTH_TOKEN，D16）。
+
+    可选：仅当 server（podium）以 turn 级令牌保护内部端点时由 spawn 注入；
+    独立调试（probe / 自建 mock server）场景通常没有，缺省 None = 不带头。
+    """
+    value = os.environ.get(ENV_AUTH_TOKEN)
+    value = value.strip() if value else None
+    return value or None
 
 
 def load_provider_overrides() -> dict[str, dict]:
