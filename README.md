@@ -12,12 +12,12 @@ Conductor 生态由四部分组成：
 
 | 组成 | 说明 | 代码位置 |
 | --- | --- | --- |
-| 本地 server | SQLite 存储 session 与 message，对外提供 HTTP + WebSocket，按 turn spawn baton | `server/`（后续阶段） |
+| **podium** | 本地 server（讲台）：SQLite 存储，对外提供 HTTP + WebSocket，按 turn spawn baton | [`podium/`](podium/README.md) |
 | **baton** | agent wrapper：对接各种 agent（优先 ACP 协议），把有差异的输入输出归一化后上报给 server | [`baton/`](baton/README.md) |
 | web ui | 浏览器端界面 | `web/`（后续阶段） |
 | 移动端 app | 手机端界面 | 范围外，另行立项 |
 
-仓库按 **uv workspace** 组织：根 [pyproject.toml](pyproject.toml) 定义 workspace 成员，各成员（`baton/`、将来的 `server/`）拥有各自的 `pyproject.toml`，独立打包。baton 将打包为单一二进制（PyInstaller）。
+仓库按 **uv workspace** 组织：根 [pyproject.toml](pyproject.toml) 定义 workspace 成员，各成员（`baton/`、`podium/`）拥有各自的 `pyproject.toml`，独立打包。baton 与 podium 将各自打包为单一二进制（PyInstaller）。
 
 ## 功能
 
@@ -83,11 +83,14 @@ conductor run "你的任务描述"
 # 安装依赖（uv workspace：根包与全部成员装进同一个虚拟环境）
 uv sync
 
-# 运行全部测试（含 baton）
+# 运行全部测试（含 baton 与 podium）
 uv run pytest
 
 # baton 命令
 uv run baton --help
+
+# podium 命令
+uv run podium --help
 ```
 
 ## License
