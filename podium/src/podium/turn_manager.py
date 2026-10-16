@@ -24,6 +24,7 @@ import secrets
 from dataclasses import dataclass, field
 from typing import Any
 
+from podium.api.serializers import text_content
 from podium.bus import Bus
 from podium.ids import new_command_id, new_turn_id, now_ts
 from podium.store import NONTERMINAL_STATUSES, Store
@@ -41,6 +42,10 @@ SHUTDOWN_GRACE_SECONDS = 10.0
 
 class SessionBusy(Exception):
     """会话已有在途 turn（D13 互斥）。"""
+
+
+class SessionNotFound(Exception):
+    """会话不存在（发布锁内校验；API 层转 404，封堵与删除的交错竞态）。"""
 
 
 class InvalidPromptBlock(ValueError):
@@ -167,6 +172,30 @@ class TurnManager:
         """下发 cancel_turn 命令（S2 取消 API 的命令路径；无连接由调用方 SIGTERM 兜底）。"""
         return await self.send_command(ctx, "cancel_turn")
 
+    # ---- 取消 API（§6.5：命令优先 / SIGTERM 兜底） ----
+
+    def active_turn_by_id(self, turn_id: str) -> ActiveTurn | None:
+        """按 turn id 找在途上下文（在途数量级极小，线性查找无碍）。"""
+        for ctx in self._active.values():
+            if ctx.turn_id == turn_id:
+                return ctx
+        return None
+
+    async def cancel(self, ctx: ActiveTurn) -> str:
+        """取消在途 turn（§6.5）：有活动连接优先发命令，无连接向进程发 SIGTERM。
+
+        返回实际采取的手段："command" | "sigterm" | "none"（无连接且无进程，
+        例如 spawn 尚未落地；turn 会按既定路径走到终态）。
+        """
+        if ctx.connection is not None and await self.cancel_turn(ctx):
+            return "command"
+        proc = ctx.process
+        if proc is not None and proc.returncode is None:
+            proc.terminate()
+            logger.info("turn %s 取消：无活动连接，已向 baton 发送 SIGTERM", ctx.turn_id)
+            return "sigterm"
+        return "none"
+
     # ---- 发布 ----
 
     async def publish_turn(
@@ -198,13 +227,18 @@ class TurnManager:
         workdir: str,
         prompt_blocks: list[dict],
         agent: str | None = None,
+        ensure_session: bool = True,
     ) -> ActiveTurn:
-        """登记在途 turn（不 spawn）：锁内「查在途 → 插行 → 入活跃映射 + 令牌索引」。
+        """登记在途 turn（不 spawn）：锁内「查会话 → 查在途 → 插行 → 登记」。
 
+        ensure_session=True 时在锁内校验会话存在（SessionNotFound）——与 DELETE
+        共用同一把锁（D13），封堵「校验存在 / 无在途」与删除之间的交错竞态。
         测试与 /ws/baton 单测可直接用它拿到令牌与上下文（不经过真实子进程）。
         """
         lock = self._locks.setdefault(session_id, asyncio.Lock())
         async with lock:
+            if ensure_session and not await self._store.session_exists(session_id):
+                raise SessionNotFound(f"session 不存在：{session_id}")
             active = await self._store.get_active_turn(session_id)
             if active is not None:
                 raise SessionBusy(f"session 已有在途 turn：{active['turn_id']}")
@@ -220,6 +254,18 @@ class TurnManager:
                 status="pending",
                 created_at=now,
             )
+            # user prompt 落库（§7.3：发布请求内同步完成，保证历史可见；
+            # origin=podium，message_id 由 podium 合成，发布即闭合）
+            await self._store.insert_message(
+                turn_id=turn_id,
+                session_id=session_id,
+                message_id=f"p_{turn_id}",
+                role="user",
+                origin="podium",
+                content_blocks=prompt_blocks,
+                content_text=text_content(prompt_blocks),
+                started_at=now,
+            )
             ctx = ActiveTurn(
                 turn_id=turn_id,
                 session_id=session_id,
@@ -233,6 +279,10 @@ class TurnManager:
             self._active[session_id] = ctx
             self._tokens[ctx.token] = ctx
             return ctx
+
+    def session_lock(self, session_id: str) -> asyncio.Lock:
+        """会话的发布锁（D13：DELETE 与发布共用，调用方显式 async with）。"""
+        return self._locks.setdefault(session_id, asyncio.Lock())
 
     # ---- spawn 与监控 ----
 
