@@ -132,7 +132,7 @@ catalog 条目按 `metadata_collectors` 声明采集通道（有序，首个是*
 
 补充通道的实现：每次采集启动**临时** opencode server（`serve --stdio
 --port 0`，随机密码经 `OPENCODE_PASSWORD` 环境变量注入，不复用常驻实例、
-不触碰 auth.json），HTTP Basic auth（用户名 `opencode`）拉四类端点；收尾
+不触碰 auth.json），HTTP Basic auth（用户名 `opencode`）拉四个 HTTP 端点；收尾
 关 stdin + SIGTERM + 3s 兜底 kill，子进程注册 PDEATHSIG 不留孤儿。
 
 opencode v2.0.18 实测注记：端点返回信封形态 `{"location": {...}, "data":

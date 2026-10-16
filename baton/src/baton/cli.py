@@ -5,7 +5,7 @@
 - providers：查看内置 catalog 与本机安装状态（P1 已实现 providers list）；
 - doctor：环境自检（P5 已实现）；
 - metadata：能力探测——输出 provider 支持的 models / agents / skills /
-  commands 四类清单（M4 已实现，支持 --workdir / --json）。
+  commands / thought_levels 五类清单（M4 已实现，支持 --workdir / --json）。
 
 用法示例：
     uv run baton --help
@@ -27,7 +27,10 @@ COMMANDS: list[tuple[str, str]] = [
     ("probe", "调试入口：不连 server，本地直接跑一个 turn"),
     ("providers", "查看内置 catalog 与本机安装状态"),
     ("doctor", "自检：server 可达性 / 安装状态 / 日志目录可写性"),
-    ("metadata", "能力探测：输出 provider 的 models / agents / skills / commands 清单"),
+    (
+        "metadata",
+        "能力探测：输出 provider 的 models / agents / skills / commands / thought_levels 清单",
+    ),
 ]
 
 # 占位处理（按规划逐阶段交付）；五个命令均已实现（run P2 / probe P1 /
