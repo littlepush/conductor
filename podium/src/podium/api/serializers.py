@@ -147,12 +147,3 @@ def title_from_blocks(blocks: list[dict]) -> str:
             if text:
                 return text[:50]
     return ""
-
-
-def text_content(blocks: list[dict]) -> str:
-    """全部文本块拼接（user prompt 消息的 content_text）。"""
-    parts = []
-    for block in blocks:
-        if isinstance(block, dict) and block.get("type") == "text":
-            parts.append(str(block.get("text", "")))
-    return "".join(parts)

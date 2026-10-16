@@ -53,7 +53,8 @@ async def test_create_session_with_first_turn(podium_config) -> None:
         assert session_row["default_workdir"] == WORKDIR
         assert session_row["title"] == long_text[:50]
         # user prompt 同步入库（202 返回前完成，§7.3）
-        messages = await pod.store.list_messages_by_turn(turn_id)
+        messages, total = await pod.store.list_messages_by_turn(turn_id, 50, 0)
+        assert total == 1
         assert len(messages) == 1
         assert messages[0]["role"] == "user"
         assert messages[0]["origin"] == "podium"
@@ -195,7 +196,7 @@ async def test_delete_session_cascade(podium_config) -> None:
         # 级联清空：会话 / turn / 消息 / 工具调用 / 事件 / binding 全部无痕
         assert await pod.store.get_session(session_id) is None
         assert await pod.store.get_turn(ctx.turn_id) is None
-        assert await pod.store.list_messages_by_turn(ctx.turn_id) == []
+        assert (await pod.store.list_messages_by_turn(ctx.turn_id, 50, 0))[0] == []
         assert await pod.store.list_tool_calls(ctx.turn_id) == []
         assert await pod.store.get_events(ctx.turn_id) == []
         assert await pod.store.get_binding(session_id, "fake") is None
@@ -277,7 +278,7 @@ async def test_concurrent_delete_and_append_mutually_exclusive(podium_config) ->
             if delete_status == 204:
                 # 删除先完成：无孤儿（turn / 消息无残留）
                 assert await pod.store.get_turn(turn_id) is None
-                assert await pod.store.list_messages_by_turn(turn_id) == []
+                assert (await pod.store.list_messages_by_turn(turn_id, 50, 0))[0] == []
             else:
                 # 追加先完成：在途 turn 完整存在，删除被 409 拦下
                 row = await pod.store.get_turn(turn_id)

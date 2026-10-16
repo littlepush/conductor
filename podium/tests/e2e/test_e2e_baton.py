@@ -107,6 +107,33 @@ async def test_full_turn_with_real_baton(podium_config, tmp_path) -> None:
         assert types[-1] == "turn_finished"
         assert "message_chunk" in types
         assert "tool_call" in types
+        # 聚合落库（S3）：user prompt 在首位、reasoning 合成行 + assistant 直供行
+        messages, total = await pod.store.list_messages_by_turn(ctx.turn_id, 50, 0)
+        assert total == 3
+        assert messages[0]["role"] == "user"
+        assert messages[0]["origin"] == "podium"
+        # reasoning：无 messageId → baton 合成（synthetic true），thought 分片拼接
+        reasoning = messages[1]
+        assert reasoning["role"] == "reasoning"
+        assert reasoning["message_id"] == "baton_000001"
+        assert reasoning["synthetic_message_id"] == 1
+        assert reasoning["content_text"] == "先看一眼"
+        # assistant：agent 直供 message_id m9 → synthetic false；分片拼接完整字符串
+        assistant = messages[2]
+        assert assistant["role"] == "assistant"
+        assert assistant["origin"] == "agent"
+        assert assistant["message_id"] == "m9"
+        assert assistant["synthetic_message_id"] == 0
+        assert assistant["content_text"] == "搞定"
+        assert assistant["started_at"] is not None
+        assert assistant["ended_at"] is not None
+        # 工具调用快照（tool_call 事件覆盖写）
+        tool_calls = await pod.store.list_tool_calls(ctx.turn_id)
+        assert len(tool_calls) == 1
+        assert tool_calls[0]["tool_call_id"] == "t1"
+        assert tool_calls[0]["status"] == "completed"
+        assert tool_calls[0]["action"] == "read_file"
+        assert tool_calls[0]["ended_at"] is not None  # 终态记账
         # 令牌不在任何原始事件 payload 里（令牌不落库）
         assert ctx.token not in "".join(e["payload_json"] for e in events)
 

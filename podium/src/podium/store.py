@@ -270,41 +270,60 @@ class Store:
         content_blocks: list[dict],
         content_text: str,
         started_at: str,
+        subagent: str | None = None,
+        synthetic: bool = False,
+        ended_at: str | None = None,
     ) -> None:
-        """插入消息行（S2 仅 user prompt：origin=podium、发布即闭合）。"""
+        """插入消息行（user prompt：origin=podium；聚合闭合：origin=agent）。"""
         await self._conn.execute(
             "INSERT INTO messages(turn_id, session_id, message_id, role, subagent, origin,"
             " content_json, content_text, synthetic_message_id, started_at, ended_at)"
-            " VALUES (?, ?, ?, ?, NULL, ?, ?, ?, 0, ?, ?)",
+            " VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
             (
                 turn_id,
                 session_id,
                 message_id,
                 role,
+                subagent,
                 origin,
                 json.dumps(content_blocks, ensure_ascii=False),
                 content_text,
+                1 if synthetic else 0,
                 started_at,
-                started_at,
+                ended_at,
             ),
         )
         await self._conn.commit()
 
-    async def list_messages_by_turn(self, turn_id: str) -> list[dict[str, Any]]:
-        """turn 的消息（按全局 id 升序）。"""
+    async def list_messages_by_turn(
+        self, turn_id: str, limit: int, offset: int
+    ) -> tuple[list[dict[str, Any]], int]:
+        """turn 的消息（按全局 id 升序，分页），返回 (当前页行, 总数)。"""
         async with self._conn.execute(
-            "SELECT * FROM messages WHERE turn_id = ? ORDER BY id", (turn_id,)
+            "SELECT COUNT(*) FROM messages WHERE turn_id = ?", (turn_id,)
+        ) as cursor:
+            total = (await cursor.fetchone())[0]
+        async with self._conn.execute(
+            "SELECT * FROM messages WHERE turn_id = ? ORDER BY id LIMIT ? OFFSET ?",
+            (turn_id, limit, offset),
         ) as cursor:
             rows = await cursor.fetchall()
-        return [_row_to_dict(row, cursor) for row in rows]
+        return [_row_to_dict(row, cursor) for row in rows], total
 
-    async def list_messages_by_session(self, session_id: str) -> list[dict[str, Any]]:
-        """会话全量历史（跨 turn 按消息 id 排序，§8.3）。"""
+    async def list_messages_by_session(
+        self, session_id: str, limit: int, offset: int
+    ) -> tuple[list[dict[str, Any]], int]:
+        """会话全量历史（跨 turn 按消息 id 排序，分页），返回 (当前页行, 总数)。"""
         async with self._conn.execute(
-            "SELECT * FROM messages WHERE session_id = ? ORDER BY id", (session_id,)
+            "SELECT COUNT(*) FROM messages WHERE session_id = ?", (session_id,)
+        ) as cursor:
+            total = (await cursor.fetchone())[0]
+        async with self._conn.execute(
+            "SELECT * FROM messages WHERE session_id = ? ORDER BY id LIMIT ? OFFSET ?",
+            (session_id, limit, offset),
         ) as cursor:
             rows = await cursor.fetchall()
-        return [_row_to_dict(row, cursor) for row in rows]
+        return [_row_to_dict(row, cursor) for row in rows], total
 
     async def list_tool_calls(self, turn_id: str) -> list[dict[str, Any]]:
         """turn 的工具调用快照（按主键序）。"""
@@ -313,6 +332,53 @@ class Store:
         ) as cursor:
             rows = await cursor.fetchall()
         return [_row_to_dict(row, cursor) for row in rows]
+
+    async def upsert_tool_call(self, row: dict[str, Any]) -> None:
+        """工具调用覆盖写（§7.3：每条 tool_call 事件就是完整快照）。
+
+        started_at 取首见时刻（COALESCE 保留）；ended_at 只在快照到达终态时记账。
+        """
+        import json as json_module
+
+        await self._conn.execute(
+            "INSERT INTO tool_calls(turn_id, tool_call_id, session_id, title, name, kind,"
+            " action, targets_json, status, background, content_json, locations_json,"
+            " raw_json, started_at, ended_at)"
+            " VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)"
+            " ON CONFLICT(turn_id, tool_call_id) DO UPDATE SET"
+            " title = excluded.title, name = excluded.name, kind = excluded.kind,"
+            " action = excluded.action, targets_json = excluded.targets_json,"
+            " status = excluded.status, background = excluded.background,"
+            " content_json = excluded.content_json, locations_json = excluded.locations_json,"
+            " raw_json = excluded.raw_json,"
+            " started_at = COALESCE(tool_calls.started_at, excluded.started_at),"
+            " ended_at = CASE WHEN excluded.status IN ('completed', 'failed', 'cancelled')"
+            " THEN excluded.started_at ELSE NULL END",
+            (
+                row["turn_id"],
+                row["tool_call_id"],
+                row["session_id"],
+                row["title"],
+                row["name"],
+                row["kind"],
+                row["action"],
+                json_module.dumps(row["targets"], ensure_ascii=False),
+                row["status"],
+                1 if row["background"] else 0,
+                json_module.dumps(row["content"], ensure_ascii=False)
+                if row["content"] is not None
+                else None,
+                json_module.dumps(row["locations"], ensure_ascii=False)
+                if row["locations"] is not None
+                else None,
+                json_module.dumps(row["raw"], ensure_ascii=False)
+                if row["raw"] is not None
+                else None,
+                row["ts"],
+                row["ts"],
+            ),
+        )
+        await self._conn.commit()
 
     # ---- binding ----
 
