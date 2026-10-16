@@ -12,6 +12,7 @@ from __future__ import annotations
 import asyncio
 import contextlib
 import json
+import os
 from collections import deque
 from collections.abc import Callable
 
@@ -32,6 +33,7 @@ class AgentTransport:
         on_line: Callable[[dict], None],
         on_malformed: Callable[[str], None],
         on_exit: Callable[[int | None], None],
+        env: dict[str, str] | None = None,
     ) -> None:
         self._command = command
         self._args = args
@@ -39,6 +41,9 @@ class AgentTransport:
         self._on_line = on_line
         self._on_malformed = on_malformed
         self._on_exit = on_exit
+        # 追加注入的环境变量（在继承环境之上覆盖同名键）。None = 纯继承；
+        # zcode 需要 provider 表两个环境变量才能完成启动，由 provider 层算好传入。
+        self._env = env
         self._process: asyncio.subprocess.Process | None = None
         self._reader_task: asyncio.Task | None = None
         self.stderr_tail: deque[str] = deque(maxlen=_STDERR_MAX_LINES)
@@ -54,10 +59,12 @@ class AgentTransport:
         PDEATHSIG 双保险（内核侧）：preexec 为 agent 注册 PR_SET_PDEATHSIG(SIGTERM)——
         baton 无论以何种方式死亡（含 os._exit 跳过清理），内核都会终止 agent，不留孤儿。
         """
+        spawn_env = {**os.environ, **self._env} if self._env else None
         self._process = await asyncio.create_subprocess_exec(
             self._command,
             *self._args,
             cwd=self._cwd,
+            env=spawn_env,
             stdin=asyncio.subprocess.PIPE,
             stdout=asyncio.subprocess.PIPE,
             stderr=asyncio.subprocess.PIPE,
