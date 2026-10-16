@@ -58,9 +58,13 @@ class ClientConnection(Subscriber):
         self._pump_task = asyncio.get_running_loop().create_task(self._pump())
 
     async def _pump(self) -> None:
-        while True:
-            frame = await self.queue.get()
-            await self.ws.send_str(json.dumps(frame, ensure_ascii=False))
+        try:
+            while True:
+                frame = await self.queue.get()
+                await self.ws.send_str(json.dumps(frame, ensure_ascii=False))
+        except (ConnectionError, OSError):
+            # 客户端先断开：泵安静退出（handler finally 统一收尾订阅与任务）
+            pass
 
     def _on_overflow(self) -> None:
         """慢消费者自保（§6.3）：发 slow_consumer 错误帧后断开（只触发一次）。"""
