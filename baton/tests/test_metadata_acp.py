@@ -66,10 +66,17 @@ def test_build_metadata_collectors_rejects_empty_declaration() -> None:
 
 
 def test_build_metadata_collectors_rejects_unimplemented_channel() -> None:
-    """未知 / 未实现通道名 → 启动自检错误（opencode-server 路由 M3 登记）。"""
-    entry = SimpleNamespace(name="fake", metadata_collectors=("opencode-server",))
-    with pytest.raises(StartupCheckError, match="opencode-server"):
+    """未知通道名 → 启动自检错误（开发阶段写错声明）。"""
+    entry = SimpleNamespace(name="fake", metadata_collectors=("no-such-channel",))
+    with pytest.raises(StartupCheckError, match="no-such-channel"):
         build_metadata_collectors(entry)  # type: ignore[arg-type]
+
+
+def test_build_metadata_collectors_routes_dual_channels_in_order() -> None:
+    """opencode 的声明形态（"acp", "opencode-server"）：两个收集器按声明顺序返回。"""
+    entry = SimpleNamespace(name="opencode", metadata_collectors=("acp", "opencode-server"))
+    collectors = build_metadata_collectors(entry)  # type: ignore[arg-type]
+    assert [item.channel for item in collectors] == ["acp", "opencode-server"]
 
 
 # ---- 全链路（fake agent 驱动）----
@@ -99,10 +106,12 @@ async def test_full_chain_collects_models_agents_commands() -> None:
     assert by_id["plan"].default is None
     assert all(a.source == "acp" for a in result.agents)
 
-    # commands：通知先于应答到达，不丢、按 wire 顺序（排序是合并层的职责）
+    # commands：通知先于应答到达，不丢、按 wire 顺序（排序是合并层的职责）；
+    # name 与 description 都过公共归一（§4.7.6：command 的 name 不豁免）
     assert [(c.name, c.description) for c in result.commands] == [
         ("review", "review changes [commit|branch|pr] 第二行说明"),
         ("init", "guided AGENTS.md setup"),
+        ("multi line", "多行 name"),
     ]
     assert all(c.source == "acp" for c in result.commands)
 
@@ -148,6 +157,8 @@ async def test_spawn_cwd_matches_session_new_cwd(tmp_path: Path) -> None:
     marker = tmp_path / "acp_cwd_marker.txt"
     assert marker.exists()  # fake agent 把 cwd 参数写进「自身当前目录」→ 落在这里
     assert marker.read_text(encoding="utf-8") == str(tmp_path)
+    # close 侧信道：session/close 请求确实发出并到达 agent（M2 审阅补强项）
+    assert (tmp_path / "acp_close_marker.txt").exists()
     await assert_process_reaped(collector)
 
 

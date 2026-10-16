@@ -32,6 +32,7 @@ from baton.metadata.model import (
     ChannelResult,
     CommandEntry,
     ModelEntry,
+    normalize_text,
 )
 from baton.providers.acp.handshake import extract_agent_info, request_initialize
 from baton.providers.acp.rpc import RpcConnection, RpcError
@@ -43,11 +44,6 @@ CHANNEL_ACP = "acp"
 DEFAULT_TIMEOUT_SECONDS = 10.0
 # session/close 的收尾窗口：数据已拿全，关会话失败不影响采集结果
 _CLOSE_TIMEOUT_SECONDS = 2.0
-
-
-def single_line(text: str) -> str:
-    """把多行 / 多空白文本压成单行（换行与连续空白各并为一个空格）。"""
-    return " ".join(text.split())
 
 
 class AcpMetadataCollector:
@@ -167,7 +163,9 @@ def _parse_config_options(config_options: object) -> tuple[list[ModelEntry], lis
                 continue
             is_default = value == current_value
             raw_name = item.get("name")
-            name = single_line(raw_name) if isinstance(raw_name, str) and raw_name.strip() else ""
+            name = (
+                normalize_text(raw_name) if isinstance(raw_name, str) and raw_name.strip() else ""
+            )
             if category == "model":
                 provider_id, _, model_id = value.rpartition("/")
                 models.append(
@@ -186,7 +184,7 @@ def _parse_config_options(config_options: object) -> tuple[list[ModelEntry], lis
                         id=value,
                         name=name or value,
                         kind=AGENT_KIND_PRIMARY,
-                        description=single_line(raw_description)
+                        description=normalize_text(raw_description)
                         if isinstance(raw_description, str)
                         else "",
                         # 只有默认 mode 带标记；其余 None = 无标记，JSON 里省略该键
@@ -208,14 +206,15 @@ def _parse_commands(command_updates: list[dict]) -> list[CommandEntry]:
         for item in items:
             if not isinstance(item, dict):
                 continue
-            name = item.get("name")
-            if not isinstance(name, str) or not name:
+            raw_name = item.get("name")
+            if not isinstance(raw_name, str) or not raw_name:
                 continue
             raw_description = item.get("description")
             commands.append(
                 CommandEntry(
-                    name=name,
-                    description=single_line(raw_description)
+                    # name 也过公共归一（§4.7.6：command 的 name 不豁免）
+                    name=normalize_text(raw_name),
+                    description=normalize_text(raw_description)
                     if isinstance(raw_description, str)
                     else "",
                 )

@@ -121,6 +121,32 @@ def test_human_source_annotation() -> None:
     assert all(row.rstrip().endswith("[opencode-server]") for row in section_rows(text, "skills"))
 
 
+def test_human_display_truncation_at_160_chars() -> None:
+    """超过 160 字符的描述在人类可读格式以 … 结尾；中文按字符数计（§4.7.6）。"""
+    long_description = "描" * 200
+    acp = channel(ACP, agents=[agent("long", description=long_description)], agent_name="Long")
+    meta = merge_results("opencode", acp, [])
+    text = render_human(meta)
+    rows = section_rows(text, "agents")
+    assert len(rows) == 1
+    assert ("描" * 160 + "…") in rows[0]  # 截到 160 字符 + … 结尾
+    assert long_description not in text  # 完整值不出现在人类可读输出
+    # JSON 侧不截断：server 消费方拿完整值（两侧同源、规则分层的契约）
+    block = json.loads(render_json([meta]))["providers"][0]
+    agent_block = next(a for a in block["agents"] if a["id"] == "long")
+    assert agent_block["description"] == long_description
+
+
+def test_human_display_exact_160_chars_not_truncated() -> None:
+    """恰好 160 字符不加 …（上限是「超过才截」）。"""
+    text_160 = "字" * 160
+    acp = channel(ACP, commands=[command("edge", description=text_160)], agent_name="Edge")
+    meta = merge_results("opencode", acp, [])
+    rows = section_rows(render_human(meta), "commands")
+    assert rows[0].rstrip().endswith(text_160)
+    assert "…" not in rows[0]
+
+
 def test_human_multiline_description_flattened() -> None:
     """描述含换行不破坏人类可读格式：渲染层兜底压成单行（审阅意见落实）。"""
     acp = channel(

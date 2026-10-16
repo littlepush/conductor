@@ -45,6 +45,29 @@ AGENT_KIND_SUBAGENT = "subagent"
 SCOPE_GLOBAL = "global"
 SCOPE_PROJECT = "project"
 
+# ---- 展示文本的归一与显示截断（公共实现，设计文档 §4.7.6）----
+# 两层规则、共用这一份实现，避免多处实现的上限与规则漂移：
+#   归一层（数据规则，两侧同源）：采集层把所有展示文本字段（models / agents /
+#   skills 的 name 与 description，commands 的 name 与 description——command
+#   的 name 也纳入不豁免）过 normalize_text，换行与连续空白折叠为单个空格；
+#   归一后的数据进入 ChannelResult，JSON 侧不截断（server 消费方拿完整值）。
+#   截断层（显示规则，仅人类可读）：渲染层在归一基础上按 DISPLAY_MAX_CHARS
+#   截断，超过以 … 结尾。定位是「挡住病态超长」而非精确排版（实测 /api/skill
+#   的 description 普遍数百字符，不截断必然破坏行式布局）。
+DISPLAY_MAX_CHARS = 160
+
+
+def normalize_text(text: str) -> str:
+    """展示文本归一：换行与连续空白折叠为单个空格（采集层与渲染层共用）。"""
+    return " ".join(text.split())
+
+
+def truncate_for_display(text: str) -> str:
+    """人类可读显示截断：超过 DISPLAY_MAX_CHARS 以 … 结尾（仅渲染层使用）。"""
+    if len(text) <= DISPLAY_MAX_CHARS:
+        return text
+    return text[:DISPLAY_MAX_CHARS] + "…"
+
 
 @dataclass
 class ModelEntry:

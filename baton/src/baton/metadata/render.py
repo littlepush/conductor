@@ -25,6 +25,8 @@ from baton.metadata.model import (
     SCOPE_PROJECT,
     ProviderMetadata,
     build_envelope,
+    normalize_text,
+    truncate_for_display,
 )
 
 
@@ -74,9 +76,9 @@ def _pad(text: str, width: int) -> str:
     return text + " " * max(0, width - _display_width(text))
 
 
-def _oneline(text: str) -> str:
-    """自由文本单元格兜底压成单行：描述含换行会破坏按行渲染（审阅意见落实）。"""
-    return " ".join(text.split())
+def _cell(text: str) -> str:
+    """渲染层文本单元格：公共归一 + 160 显示截断（§4.7.6，JSON 侧不截断）。"""
+    return truncate_for_display(normalize_text(text))
 
 
 def _suffix(source: str, primary_channel: str | None) -> str:
@@ -120,7 +122,7 @@ def _render_models(meta: ProviderMetadata) -> str:
     lines = [head]
     for entry in meta.models:
         row = (
-            f"  {_pad(entry.id, width)}  {_oneline(entry.name)}"
+            f"  {_pad(entry.id, width)}  {_cell(entry.name)}"
             f"{_suffix(entry.source, meta.primary_channel)}"
         )
         lines.append(row.rstrip())
@@ -137,11 +139,15 @@ def _render_agents(meta: ProviderMetadata) -> str:
     lines = [head]
     for entry in primaries + subagents:
         label = _kind_label(entry.kind)
-        description = f"{entry.name}：{entry.description}" if entry.description else entry.name
+        # 字段级截断：name 与 description 各自过归一 + 160 上限后再拼接，
+        # 避免一个长字段吃掉另一个字段的显示预算（§4.7.6）
+        name_cell = _cell(entry.name)
+        description_cell = _cell(entry.description)
+        display = f"{name_cell}：{description_cell}" if entry.description else name_cell
         row = (
             f"  {_pad(entry.id, id_width)}  "
             f"{_pad(label, label_width)}  "
-            f"{_oneline(description)}{_suffix(entry.source, meta.primary_channel)}"
+            f"{display}{_suffix(entry.source, meta.primary_channel)}"
         )
         lines.append(row.rstrip())
     return "\n".join(lines)
@@ -154,7 +160,7 @@ def _render_skills(meta: ProviderMetadata) -> str:
     for entry in meta.skills:
         row = (
             f"  {_pad(entry.id, width)}  "
-            f"{_oneline(entry.description)}{_suffix(entry.source, meta.primary_channel)}"
+            f"{_cell(entry.description)}{_suffix(entry.source, meta.primary_channel)}"
         )
         lines.append(row.rstrip())
     return "\n".join(lines)
@@ -167,7 +173,7 @@ def _render_commands(meta: ProviderMetadata) -> str:
     for entry in meta.commands:
         row = (
             f"  {_pad(entry.name, width)}  "
-            f"{_oneline(entry.description)}{_suffix(entry.source, meta.primary_channel)}"
+            f"{_cell(entry.description)}{_suffix(entry.source, meta.primary_channel)}"
         )
         lines.append(row.rstrip())
     return "\n".join(lines)

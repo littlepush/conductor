@@ -8,8 +8,7 @@ metadata_collectors 字段声明通道名（有序，第一个是主通道，其
 
 通道实现现状：
     "acp"              AcpMetadataCollector（M2 已落地，主通道）
-    "opencode-server"  OpencodeServerCollector（M3 落地后在此登记路由；
-                       未登记的通道名一律报 StartupCheckError）
+    "opencode-server"  OpencodeServerCollector（M3 已落地，补充通道）
 
 说明：ProviderEntry 的 metadata_collectors 字段按 WBS 归属 M4 添加；
 路由函数用 getattr 读取声明，字段就位前对真实 catalog 条目一律视为
@@ -78,6 +77,10 @@ def _build_collector(entry: ProviderEntry, channel: str) -> MetadataCollector:
         from baton.metadata.acp_collector import AcpMetadataCollector
 
         return AcpMetadataCollector(entry)
+    if channel == "opencode-server":
+        from baton.metadata.opencode_server import OpencodeServerCollector
+
+        return OpencodeServerCollector(entry)
     raise StartupCheckError(
         f"provider {entry.name} 声明了未知或未实现的 metadata 采集通道：{channel}"
     )

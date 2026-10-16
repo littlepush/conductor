@@ -59,6 +59,9 @@ class FakeAgent:
         self._cwd_marker = next(
             (o.get("filename") for o in ops if o.get("op") == "cwd_marker"), None
         )
+        self._close_marker = next(
+            (o.get("filename") for o in ops if o.get("op") == "close_marker"), None
+        )
 
     def run(self) -> None:
         """主循环：逐行读 stdin，分发请求与通知。"""
@@ -135,6 +138,13 @@ class FakeAgent:
             self._respond(request_id, {"stopReason": stop_reason})
         elif method == "session/cancel":
             self._cancelled = True  # 通知：使在途 prompt 收尾
+        elif method == "session/close":
+            if self._close_marker:  # 侧信道：证明 close 请求确实到达（测试断言用）
+                with open(
+                    os.path.join(os.getcwd(), str(self._close_marker)), "w", encoding="utf-8"
+                ) as f:
+                    f.write("closed")
+            self._respond_error(request_id, -32601, f"fake-agent 不支持 {method}")
         else:
             self._respond_error(request_id, -32601, f"fake-agent 不支持 {method}")
 
