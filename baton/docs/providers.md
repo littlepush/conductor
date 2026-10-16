@@ -78,3 +78,71 @@ turn 正常收尾。
 - stdin 下发大 prompt 存在理论死锁窗口：子进程若不消费 stdin 且自身输出填满
   管道缓冲，双方互等。现网 CLI 均为「先读后写」形态不触发；启用真实 exec 目标
   agent 时按需改为「后台线程写 stdin」消除。
+
+## 实测记录：metadata 采集通道（opencode v2.0.18）
+
+实测环境：macOS，opencode v2.0.18（`/opt/homebrew/bin/opencode`），2026-10-16。
+采集对象：conductor 项目目录（项目视角）与中立目录（全局视角）。
+
+### ACP 主通道行为（快照固化缺陷实测确认）
+
+- `session/new` 应答的 `configOptions`：models 仅 8 个（auth.json 供应商的
+  kimi × 4 + zhipuai × 4，`currentValue` 即默认 kimi-for-coding），
+  **后台的 12 个 `opencode/*-free` 模型进不了快照**——5 秒窗口内首次满足
+  「有默认模型且有主 agent」即固化（`catalogs` Map 按 cwd 缓存、永不刷新，
+  v2.0.18 已知缺陷）；baton 以补充通道并集补齐，实测补到 20 个；
+- `configOptions[category=mode]` 仅 build / plan 两个 primary；hoster / lucy
+  等全局自定义主 agent 不在快照里——同样由补充通道补齐；
+- skills 无任何 ACP 来源（结构性缺失）；`available_commands_update` 通知在
+  本机环境未随 session/new 到达（v2.0.18 行为）——commands 以补充通道为实际
+  来源（ACP 基线为空时按并集规则全部采用补充通道数据）。
+
+### serve --stdio 补充通道实测
+
+spawn 参数：`opencode serve --stdio --port 0`，环境变量 `OPENCODE_PASSWORD`
+注入随机密码，Basic auth 用户名 `opencode`；首行输出 `{"url":
+"http://127.0.0.1:<port>"}`。四端点实测结果（v2.0.18）：
+
+| 端点 | data 内容 | 实测 |
+| --- | --- | --- |
+| `GET /api/model` | 20 个（含 12 个 `opencode/*-free`），冷启动首次请求可能为 `[]` | 轮询至非空 |
+| `GET /api/agent` | 16 个（4 primary + 9 subagent + 3 hidden） | 采集层过滤 hidden → 13 |
+| `GET /api/command` | 2 个：init、review | 与 ACP 通知缺失场景互补 |
+| `GET /api/skill` | 8 个（含 content 大对象，输出裁剪） | skills 唯一来源 |
+
+⚠️ **端点形态修订（v2.0.18 实测）**：四端点返回的是信封结构
+`{"location": {"directory": …}, "data": […]}`，数据在 `data` 键下——设计
+文档早期「`/api/model` → 18 个 list」的简写记录以本节为准；采集层统一解包
+取 `data`，裸 list 形态保留兼容。
+
+### 两视角实测（scope 语义）
+
+- **项目视角**（`--workdir .` = conductor）：models 20（默认
+  kimi-for-coding）、agents 13（主 4 / 子代理 9）、skills 8、commands 2，
+  用时约 2.2s；
+- **全局视角**（缺省中立目录）：本机与项目视角**数量相同**——环境事实：
+  9 个自定义 agent（archer / clara / cody / dalaran / faker / hoster /
+  hugo / lucy / saber）与全部 8 个 skills 都装在全局 `~/.config/opencode/`，
+  conductor 项目的 `.opencode/` 无项目级 agent / skill 叠加；
+- **受控叠加实验**（验证 scope 传导）：在仓库外临时目录放项目级
+  `.opencode/agent/m5-demo-agent.md` 与 `.opencode/skill/m5-demo-skill/`，
+  `--workdir` 指向该目录采集 → agents 13→14、skills 8→9，项目叠加真实生效，
+  description 单行归一、SKILL.md 正文不泄漏。
+
+### 敏感信息红线抽查（实测）
+
+- auth.json 供应商密钥值：未出现在任何输出；
+- `/api/skill` 的 content 正文与 path 内部路径：未出现在任何输出（输出仅
+  id / name / description）；
+- `/api/agent` 的 permissions 权限矩阵：未出现在任何输出（输出仅
+  id / name / kind / description / source）。
+
+### 已知边界
+
+- **stderr 排水时点**：补充通道的 stderr 排水任务在就绪首行（url）之后才
+  启动；serve 若在就绪前向 stderr 超量输出，可能撑满管道缓冲写阻塞、表现
+  为就绪超时。v2.0.18 实测 serve 就绪前 stderr 为空，实际风险很低——记入
+  边界，后续版本若行为变化按需把排水提前；
+- 采集结束后无残留进程（`pgrep -f "opencode serve|opencode acp"` 为空实测
+  通过）；中立目录 `metadata-sandbox/` 采集后仍为空（opencode 不向 cwd 写
+  文件的隐含假设实测成立）。

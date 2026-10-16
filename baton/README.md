@@ -24,7 +24,7 @@ uv run baton --help
 
 ## 命令
 
-run / probe / providers 已实现；doctor 按规划在 P5 阶段交付（当前为占位提示）：
+五个命令均已实现：run / probe / providers / doctor / metadata。
 
 ### run（正式入口）
 
@@ -64,8 +64,27 @@ baton doctor
 
 内部排障：自检 server 可达性 / 安装状态 / 日志目录可写性。
 
+### metadata（能力探测）
+
+```bash
+baton metadata                     # 全量形态：遍历全部 catalog 条目（退出码恒 0）
+baton metadata opencode            # 单 provider 形态（退出码反映该次采集：0 / 2 / 4）
+baton metadata opencode --workdir . --json
+```
+
+只读探测一个 provider 支持的 **models / agents / skills / commands** 四类能力：
+
+- 默认输出人类可读格式（分节布局）；`--json` 输出给 server / 程序消费的稳定契约。
+- `--workdir` 采集该目录下的能力视图（项目级配置叠加）；缺省用中立目录
+  （`$BATON_HOME/baton/metadata-sandbox/`），只加载全局配置。
+- 双通道采集：ACP 主通道 + opencode 专属补充通道（serve --stdio 临时实例），
+  类别权威 + 并集补齐 + 来源标注；补充通道失败自动降级为 warning。
+- 输出不含模型供应商密钥、SKILL.md 正文、agent 权限矩阵等大对象。
+- 字段契约、退出码矩阵、超时参数详见 [metadata 协议](docs/metadata.md)。
+
 ## 文档
 
 - [架构说明](docs/architecture.md)
 - [上报协议 v1](docs/report-protocol-v1.md)
 - [provider catalog 参考](docs/providers.md)
+- [metadata 协议](docs/metadata.md)

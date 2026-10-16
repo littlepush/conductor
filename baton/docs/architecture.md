@@ -1,8 +1,9 @@
 # baton 架构（已定稿）
 
-> 状态：**P6 定稿**。本文是《baton 框架设计》v4.5 第 2～4 章的落地版；
-> 实施偏差已在 §5 逐条回写。协议细节见
-> [report-protocol-v1.md](report-protocol-v1.md)（唯一权威规范，已冻结）。
+> 状态：**P6 定稿 + metadata 扩展（M1–M5 已落地）**。本文是《baton 框架设计》
+> v4.5 第 2～4 章的落地版；实施偏差已在 §5 逐条回写。协议细节见
+> [report-protocol-v1.md](report-protocol-v1.md)（唯一权威规范，已冻结）；
+> metadata 能力探测契约见 [metadata.md](metadata.md)。
 
 ## 1. 定位与核心模型
 
@@ -25,15 +26,22 @@ provider，优先走 ACP 协议），把有差异的输入输出**归一化**成
 ```
 baton/src/baton/
 ├── __main__.py            # PyInstaller 打包入口
-├── cli.py                 # run / probe / providers / doctor 四命令
-├── app.py                 # 启动序列编排（run 全流程 / probe 调试 / doctor / providers）
-├── catalog.py             # 准入闸门：内置 catalog + 安装校验 + 本地覆盖（三态 compat_patch）
+├── cli.py                 # run / probe / providers / doctor / metadata 五命令
+├── app.py                 # 启动序列编排（run / probe / doctor / providers / metadata）
+├── catalog.py             # 准入闸门：内置 catalog + 安装校验 + 本地覆盖 + metadata_collectors 声明
 ├── config.py              # 参数 > 环境变量（BATON_SERVER_URL）> 本地覆盖（~/.config/baton/baton.toml）
 ├── debugcache.py          # probe 的本地 binding 缓存（~/.conductor/baton/debug/）
 ├── events.py              # 事件模型唯一权威定义（envelope + ULID + 枚举）
 ├── logging_setup.py       # 轮转日志（5MiB × 3，~/.conductor/baton/logs/）
 ├── output_mode.py         # message 模式聚合（§2.8 同源规范）
 ├── turn.py                # 单 turn 状态机 + 父进程死亡检测 + SIGTERM 入口
+├── metadata/              # 能力探测（baton metadata，只读、零存储；契约见 docs/metadata.md）
+│   ├── model.py           # 数据模型与 JSON 序列化唯一权威定义 + 归一 / 截断公共实现
+│   ├── collector.py       # MetadataCollector 协议 + 按声明路由 + 通道错误类型
+│   ├── acp_collector.py   # ACP 主通道（复用协议层三件套，不走 Provider/Session）
+│   ├── opencode_server.py # opencode 补充通道（临时 serve 实例 + HTTP API）
+│   ├── merge.py           # 多通道合成规则纯函数（类别权威 + 并集补齐 + 来源标注）
+│   └── render.py          # 人类可读 / JSON 双格式渲染
 ├── upstream/
 │   ├── ws.py              # WS 通道：attach / 命令分发 / 断线重连（整体重发）
 │   ├── http.py            # binding 查询 / 写回（短退避重试）
@@ -86,6 +94,20 @@ spawn（server 按 turn）→ 自检（2）→ WS attach（被拒 3）→ bindin
 - **server 死亡** → 父进程死亡检测（prctl 尽力 + 轮询 getppid）→ 同步终止 agent
   → baton 退出码 4，无孤儿（PDEATHSIG 内核兜底）。
 
+### 3.4 metadata 采集（能力探测，只读零存储）
+
+按 catalog 条目的 `metadata_collectors` 声明分流到采集通道（首个是主通道），
+双通道时序：**ACP 主通道** spawn `opencode acp` → initialize（agentInfo）→
+session/new（`available_commands_update` 通知先于应答到达，独立收集；
+configOptions → models / primary agents）；**补充通道** spawn 临时
+`opencode serve --stdio --port 0`（随机密码经环境变量注入）→ 首行 url →
+Basic auth 拉四端点（models 轮询至非空；agents / skills / commands）。
+合成按「类别权威 + 并集补齐 + 来源标注」：models / commands 以 ACP 为基线，
+subagent 与 skills 只来自补充通道，隐藏 agent 剔除。scope 两视角：缺省用
+中立目录（只加载全局配置），`--workdir` 项目叠加；spawn cwd 与协议 location
+恒一致。退出码：单 provider 0/2/4、全量恒 0。契约与超时参数详见
+[metadata.md](metadata.md)。
+
 ## 4. 配置与部署形态
 
 - 启动参数只传 id 类短字段（`--provider` / `--session` / `--workdir` /
@@ -95,7 +117,8 @@ spawn（server 按 turn）→ 自检（2）→ WS attach（被拒 3）→ bindin
 - 交付形态：PyInstaller 单文件二进制（`dist/baton`），由 server 按 turn spawn；
 - 日志：`~/.conductor/baton/logs/baton.log`（5MiB × 3 轮转）；
 - 环境变量：`BATON_SERVER_URL`（server 地址）、`BATON_HOME`（本地数据根，
-  默认 `~/.conductor`，测试与多环境隔离用）。
+  默认 `~/.conductor`，测试与多环境隔离用；metadata 的中立探测目录
+  `baton/metadata-sandbox/` 也归此根，见 §3.4）。
 
 ## 5. 实施偏差回写（与设计文档的差异，均已确认接受）
 
