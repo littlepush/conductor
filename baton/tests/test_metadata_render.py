@@ -19,7 +19,16 @@ from baton.metadata.model import (
     make_failure,
 )
 from baton.metadata.render import render_human, render_json
-from metadata_helpers import ACP, SERVER, agent, channel, command, model, skill
+from metadata_helpers import (
+    ACP,
+    SERVER,
+    agent,
+    channel,
+    command,
+    model,
+    skill,
+    thought_level,
+)
 
 
 def build_meta() -> ProviderMetadata:
@@ -37,6 +46,11 @@ def build_meta() -> ProviderMetadata:
         commands=[
             command("review", description="review changes"),
             command("init", description="guided setup"),
+        ],
+        thought_levels=[
+            thought_level("low"),
+            thought_level("medium", default=True),
+            thought_level("high"),
         ],
         agent_name="OpenCode",
         agent_version="2.0.18",
@@ -66,7 +80,7 @@ def section_rows(text: str, title: str) -> list[str]:
 
 
 def test_human_readable_header_and_four_sections() -> None:
-    """标题行含 provider / agent / 视角 / 耗时；四节齐全且节序固定。"""
+    """标题行含 provider / agent / 视角 / 耗时；五节齐全且节序固定。"""
     text = render_human(build_meta())
     lines = text.splitlines()
     assert (
@@ -77,12 +91,31 @@ def test_human_readable_header_and_four_sections() -> None:
     assert "[agents] 4 个（主 agent 2 / 子代理 2）" in text
     assert "[skills] 2 个" in text
     assert "[commands] 3 个" in text
+    assert "[thought_levels] 3 个（默认 medium）" in text
     assert "(warning) 补充通道降级提示" in text
     positions = [
         text.index(marker)
-        for marker in ("[models]", "[agents]", "[skills]", "[commands]", "(warning)")
+        for marker in (
+            "[models]",
+            "[agents]",
+            "[skills]",
+            "[commands]",
+            "[thought_levels]",
+            "(warning)",
+        )
     ]
     assert positions == sorted(positions)
+
+
+def test_human_thought_levels_section() -> None:
+    """[thought_levels] 节：位于 commands 节之后，行 = value + name，按 value 字典序。"""
+    text = render_human(build_meta())
+    rows = section_rows(text, "thought_levels")
+    assert [row.strip() for row in rows] == [
+        "high    high",
+        "low     low",
+        "medium  medium",
+    ]
 
 
 def test_human_agents_grouping_primary_first_and_sorted_within_group() -> None:
@@ -96,7 +129,7 @@ def test_human_agents_grouping_primary_first_and_sorted_within_group() -> None:
 
 
 def test_human_non_agent_sections_match_json_order() -> None:
-    """models / skills / commands 三节的行序与 JSON 数组同序（都是标识符字典序）。"""
+    """models / skills / commands / thought_levels 四节的行序与 JSON 数组同序（标识符字典序）。"""
     meta = build_meta()
     text = render_human(meta)
     assert [row.split()[0] for row in section_rows(text, "models")] == [
@@ -107,6 +140,9 @@ def test_human_non_agent_sections_match_json_order() -> None:
     ]
     assert [row.split()[0] for row in section_rows(text, "commands")] == [
         entry.name for entry in meta.commands
+    ]
+    assert [row.split()[0] for row in section_rows(text, "thought_levels")] == [
+        entry.value for entry in meta.thought_levels
     ]
 
 
@@ -173,7 +209,7 @@ def test_human_models_without_default() -> None:
 
 
 def test_human_empty_metadata_still_has_four_sections() -> None:
-    """空数据（主通道独立运行）时四节仍然齐全，只是各节 0 个。"""
+    """空数据（主通道独立运行）时五节仍然齐全，只是各节 0 个。"""
     meta = merge_results(
         "opencode", channel(ACP, agent_name="OpenCode", agent_version="2.0.18"), []
     )
@@ -186,6 +222,7 @@ def test_human_empty_metadata_still_has_four_sections() -> None:
     assert "[agents] 0 个（主 agent 0 / 子代理 0）" in text
     assert "[skills] 0 个" in text
     assert "[commands] 0 个" in text
+    assert "[thought_levels] 0 个" in text
     assert "(warning)" not in text
 
 
@@ -237,6 +274,7 @@ def test_json_envelope_and_provider_block_contract() -> None:
         "agents",
         "skills",
         "commands",
+        "thought_levels",
         "warnings",
     ]
     assert block["provider"] == "opencode"
@@ -272,6 +310,18 @@ def test_json_entry_field_contracts() -> None:
 
     first_command = block["commands"][0]
     assert list(first_command) == ["name", "description", "source"]
+
+    # thought_levels：JSON 键序位于 commands 之后、warnings 之前（§6.2）；
+    # 条目按 value 字典序；default 仅默认档出现（键序 value/name/default/source）
+    assert list(block)[-2] == "thought_levels"
+    assert list(block)[-1] == "warnings"
+    assert [entry["value"] for entry in block["thought_levels"]] == ["high", "low", "medium"]
+    medium = next(entry for entry in block["thought_levels"] if entry["value"] == "medium")
+    assert list(medium) == ["value", "name", "default", "source"]
+    assert medium["default"] is True
+    low = next(entry for entry in block["thought_levels"] if entry["value"] == "low")
+    assert list(low) == ["value", "name", "source"]  # 非默认档省略 default 键
+    assert all("settings" not in entry for entry in block["thought_levels"])  # 内部细节裁剪
 
 
 def test_json_sorted_by_identifier() -> None:

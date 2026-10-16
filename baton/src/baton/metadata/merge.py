@@ -4,21 +4,26 @@
 不覆盖主通道已有结论。分类别：
 
     models    主通道基线，补充通道按 id（= provider_id/model_id）并集补齐，
-              重复项以主通道为准（含 default 标记）。
+              重复项以主通道为准（含 default 标记）；例外：主通道条目
+              variants 为空时用补充通道同 id 条目字段级补齐（主通道结构性
+              不产出 variants，设计 D6），主通道有值时不覆盖。
     agents    主通道只对 primary 一类有权威；subagent 一类只采信补充通道
               （ACP 结构性拿不到 subagent）；隐藏 agent 一律不输出——采集层
               已过滤，这里再兜底一次，保证「隐藏不出现」是不变量。
     skills    只采信补充通道（ACP 无此概念）；主通道独立运行时该类为空列表。
     commands  主通道基线（该通知是可选行为，缺失或为空不视为权威结论），
               补充通道按 name 并集补齐。
+    thought_levels 只采信主通道（ACP 是唯一来源，镜像 skills 的规则）；
+              主通道独立运行时该类为空列表。
 
 其他：agent_name / agent_version 只取自主通道；warnings 按通道顺序汇总；
-每条数据的 source 保持产出它的通道名；最终四类清单按标识符字典序排序
-（JSON 契约的一部分，渲染层依赖这个顺序）。
+每条数据的 source 保持产出它的通道名；最终五类清单按标识符字典序排序
+（thought_levels 按 value，JSON 契约的一部分，渲染层依赖这个顺序）。
 """
 
 from __future__ import annotations
 
+import dataclasses
 from collections.abc import Callable, Sequence
 from typing import TypeVar
 
@@ -27,6 +32,7 @@ from baton.metadata.model import (
     AGENT_KIND_SUBAGENT,
     AgentEntry,
     ChannelResult,
+    ModelEntry,
     ProviderMetadata,
     Scope,
 )
@@ -100,6 +106,17 @@ def merge_results(
         [channel.commands for channel in supplement_list],
         key=lambda entry: entry.name,
     )
+    # thought_levels 只采信主通道（ACP 是唯一来源，镜像 skills 的规则；
+    # 主通道独立运行时该类为空列表）。
+    thought_levels = _merge_by_key(
+        primary.thought_levels,
+        [],
+        key=lambda entry: entry.value,
+    )
+    # models 字段级补齐例外（设计 D6）：主通道结构性不产出 variants
+    # （configOptions 无此信息），条目 id 命中且主通道 variants 为空时，
+    # 用补充通道同 id 条目的 variants 补齐；主通道有值时不覆盖。
+    models = _fill_model_variants(models, supplement_list)
 
     return ProviderMetadata(
         provider=provider,
@@ -112,6 +129,30 @@ def merge_results(
         agents=sorted([*agents_primary, *agents_subagent], key=lambda entry: entry.id),
         skills=sorted(skills, key=lambda entry: entry.id),
         commands=sorted(commands, key=lambda entry: entry.name),
+        thought_levels=sorted(thought_levels, key=lambda entry: entry.value),
         warnings=[*primary.warnings, *(w for channel in supplement_list for w in channel.warnings)],
         primary_channel=primary.channel,
     )
+
+
+def _fill_model_variants(
+    models: Sequence[ModelEntry], supplements: Sequence[ChannelResult]
+) -> list[ModelEntry]:
+    """models 的 variants 字段级补齐：仅当主通道条目 variants 为空时生效。
+
+    补充通道同 id 条目也无 variants 时保持为空；主通道有值时不覆盖。
+    用 dataclasses.replace 产出新条目，不改传入条目本身。
+    """
+    supplement_variants: dict[str, list[str]] = {
+        entry.id: list(entry.variants)
+        for channel in supplements
+        for entry in channel.models
+        if entry.variants
+    }
+    filled: list[ModelEntry] = []
+    for entry in models:
+        patch = supplement_variants.get(entry.id)
+        if not entry.variants and patch:
+            entry = dataclasses.replace(entry, variants=list(patch))
+        filled.append(entry)
+    return filled

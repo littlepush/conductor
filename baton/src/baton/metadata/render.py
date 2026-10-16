@@ -6,7 +6,7 @@ JSON 原样输出；人类可读格式仅 agents 一节例外——按「主 age
 分组展示、组内保持 id 字典序（对使用者更友好），其余三类与 JSON 同序。
 
 来源标注：人类可读格式里，凡来源通道不是主通道的条目，行尾标注
-「[通道名]」（如 [opencode-server]），四类清单统一处理，让使用者一眼
+「[通道名]」（如 [opencode-server]），五类清单统一处理，让使用者一眼
 看出哪些数据来自补充通道。
 
 对齐说明：终端列按「显示宽度」对齐（中日韩全角字符按 2 列计），
@@ -45,7 +45,7 @@ def render_json(
 
 
 def render_human(meta: ProviderMetadata) -> str:
-    """渲染单个 provider 的人类可读文本（成功 = 四节清单，失败 = 错误文本）。"""
+    """渲染单个 provider 的人类可读文本（成功 = 五节清单，失败 = 错误文本）。"""
     if not meta.ok:
         lines = [
             f"== provider: {meta.provider} ==",
@@ -60,6 +60,7 @@ def render_human(meta: ProviderMetadata) -> str:
         _render_agents(meta),
         _render_skills(meta),
         _render_commands(meta),
+        _render_thought_levels(meta),
     ]
     if meta.warnings:
         blocks.append("\n".join(f"(warning) {w}" for w in meta.warnings))
@@ -161,6 +162,23 @@ def _render_skills(meta: ProviderMetadata) -> str:
         row = (
             f"  {_pad(entry.id, width)}  "
             f"{_cell(entry.description)}{_suffix(entry.source, meta.primary_channel)}"
+        )
+        lines.append(row.rstrip())
+    return "\n".join(lines)
+
+
+def _render_thought_levels(meta: ProviderMetadata) -> str:
+    """[thought_levels] 节：默认档标在节头（缺省模型的档位选择器，设计 D6）。"""
+    head = f"[thought_levels] {len(meta.thought_levels)} 个"
+    default_entry = next((entry for entry in meta.thought_levels if entry.default), None)
+    if default_entry is not None:
+        head += f"（默认 {default_entry.value}）"
+    width = max((_display_width(entry.value) for entry in meta.thought_levels), default=0)
+    lines = [head]
+    for entry in meta.thought_levels:
+        row = (
+            f"  {_pad(entry.value, width)}  "
+            f"{_cell(entry.name)}{_suffix(entry.source, meta.primary_channel)}"
         )
         lines.append(row.rstrip())
     return "\n".join(lines)

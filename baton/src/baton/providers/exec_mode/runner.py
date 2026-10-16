@@ -115,6 +115,11 @@ class ExecSession:
     # ---- 属性 ----
 
     @property
+    def baton_instance(self) -> str:
+        """进程随机标识（与 AcpSession.baton_instance 对齐，事件 envelope 回填用）。"""
+        return self._baton_instance
+
+    @property
     def fidelity(self) -> str:
         """保真度：degraded（静态标定）。"""
         from baton.catalog import fidelity_of

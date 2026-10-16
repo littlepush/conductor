@@ -157,11 +157,7 @@ async def probe_main(
     # thought_level 降级行：binding 行之后、[turn] 开始 之前（设计 §6.3；
     # 事件构造与 run 共用同一函数，消息内容一致）
     tl_event = thought_level_error_event(
-        session,
-        session_id,
-        provider_name,
-        getattr(session, "baton_instance", None) or getattr(session, "_baton_instance", ""),
-        session.agent_session_id,
+        session, session_id, provider_name, session.baton_instance, session.agent_session_id
     )
     if tl_event is not None:
         renderer.render(tl_event)

@@ -19,7 +19,8 @@ baton metadata 命令对外输出四类能力清单（models / agents / skills /
 JSON 契约（--json 输出，设计文档 §4.5，docs/metadata.md 与此对齐）：
     信封：{"baton_version", "generated_at", "providers": [...]}
     成功条目：provider / ok / agent{name,version} / scope{mode,workdir} /
-              duration_ms / models / agents / skills / commands / warnings
+              duration_ms / models / agents / skills / commands /
+              thought_levels / warnings
     失败条目：provider / ok=false / error{code,message} / warnings
               （与成功条目同构地放进 providers 数组）
 
@@ -163,6 +164,28 @@ class CommandEntry:
 
 
 @dataclass
+class ThoughtLevelEntry:
+    """一个推理力度档位（thought_level 选项的值域条目）。
+
+    default 只在默认档出现（True），序列化时其余档位省略该键；
+    ACP 选项的 settings 等内部细节裁剪不进输出。
+    """
+
+    value: str
+    name: str = ""
+    default: bool = False
+    source: str = ""
+
+    def to_dict(self) -> dict:
+        """序列化为 JSON 契约条目（default 仅默认档出现）。"""
+        data: dict = {"value": self.value, "name": self.name}
+        if self.default:
+            data["default"] = True
+        data["source"] = self.source
+        return data
+
+
+@dataclass
 class ChannelResult:
     """一个采集通道的中间结构（收集器的产出物，不理解合并规则）。
 
@@ -176,13 +199,20 @@ class ChannelResult:
     agents: list[AgentEntry] = field(default_factory=list)
     skills: list[SkillEntry] = field(default_factory=list)
     commands: list[CommandEntry] = field(default_factory=list)
+    thought_levels: list[ThoughtLevelEntry] = field(default_factory=list)
     agent_name: str | None = None
     agent_version: str | None = None
     warnings: list[str] = field(default_factory=list)
 
     def __post_init__(self) -> None:
         # 条目的 source 恒等于产出它的通道名，在这里统一盖章。
-        for entry in (*self.models, *self.agents, *self.skills, *self.commands):
+        for entry in (
+            *self.models,
+            *self.agents,
+            *self.skills,
+            *self.commands,
+            *self.thought_levels,
+        ):
             entry.source = self.channel
 
 
@@ -217,6 +247,7 @@ class ProviderMetadata:
     agents: list[AgentEntry] = field(default_factory=list)
     skills: list[SkillEntry] = field(default_factory=list)
     commands: list[CommandEntry] = field(default_factory=list)
+    thought_levels: list[ThoughtLevelEntry] = field(default_factory=list)
     warnings: list[str] = field(default_factory=list)
     primary_channel: str | None = None
     error_code: str | None = None
@@ -233,6 +264,7 @@ class ProviderMetadata:
             data["agents"] = [entry.to_dict() for entry in self.agents]
             data["skills"] = [entry.to_dict() for entry in self.skills]
             data["commands"] = [entry.to_dict() for entry in self.commands]
+            data["thought_levels"] = [entry.to_dict() for entry in self.thought_levels]
         else:
             data["error"] = {"code": self.error_code, "message": self.error_message}
         data["warnings"] = list(self.warnings)

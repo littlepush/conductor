@@ -302,7 +302,21 @@ def _parse_models(items: object) -> list[ModelEntry]:
             continue
         raw_name = item.get("name")
         name = normalize_text(raw_name) if isinstance(raw_name, str) and raw_name.strip() else ""
-        variants = [v for v in item.get("variants") or [] if isinstance(v, str)]
+        # variants 两种形态兼容（设计 D6 / 实测 F6）：opencode /api/model 实际
+        # 返回对象数组 [{"id": "low", "settings": {...}}, …]，取 id；同时防御
+        # 字符串数组形态。其余形态的元素一律跳过，settings 内部细节不进输出。
+        raw_variants = item.get("variants")
+        variants: list[str] = []
+        if isinstance(raw_variants, list):
+            for variant in raw_variants:
+                if isinstance(variant, str) and variant:
+                    variants.append(variant)
+                elif (
+                    isinstance(variant, dict)
+                    and isinstance(variant.get("id"), str)
+                    and variant["id"]
+                ):
+                    variants.append(variant["id"])
         models.append(
             ModelEntry(
                 id=f"{provider_id}/{model_id}",

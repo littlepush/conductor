@@ -427,3 +427,46 @@ def test_parse_endpoints_tolerate_malformed_payloads() -> None:
     # variants 里的非字符串项被丢弃
     models = _parse_models([{"providerID": "p", "id": "m", "variants": ["a", 1, None]}])
     assert models[0].variants == ["a"]
+
+
+def test_parse_models_variants_object_array_form() -> None:
+    """variants 对象数组形态（实测 F6：opencode /api/model 实际返回）→ 取 id。"""
+    models = _parse_models(
+        [
+            {
+                "providerID": "acme",
+                "id": "kimi",
+                "name": "Kimi",
+                "variants": [
+                    {"id": "low", "settings": {"reasoningEffort": "low"}},
+                    {"id": "high", "settings": {"reasoningEffort": "high"}},
+                ],
+            }
+        ]
+    )
+    assert models[0].variants == ["low", "high"]
+
+
+def test_parse_models_variants_mixed_and_defensive_forms() -> None:
+    """字符串数组形态仍兼容（防御）；混合形态与畸形元素不炸采集。"""
+    models = _parse_models(
+        [
+            {"providerID": "p", "id": "strings", "variants": ["low", "high"]},
+            {
+                "providerID": "p",
+                "id": "mixed",
+                "variants": [
+                    "low",
+                    {"id": "high", "settings": {}},
+                    {"no_id": True},
+                    42,
+                    None,
+                ],
+            },
+            {"providerID": "p", "id": "bad", "variants": "not-a-list"},
+        ]
+    )
+    by_id = {m.model_id: m.variants for m in models}
+    assert by_id["strings"] == ["low", "high"]
+    assert by_id["mixed"] == ["low", "high"]
+    assert by_id["bad"] == []

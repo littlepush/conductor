@@ -26,6 +26,7 @@ class FakeSession:
     def __init__(self, agent_session_id: str, resumed: str, stop_reason: str = "end_turn") -> None:
         self.agent_session_id = agent_session_id
         self.resumed = resumed
+        self.baton_instance = "baton@test/01"
         self._stop_reason = stop_reason
         self.prompt_count = 0
         from baton.providers.acp.handshake import AgentInfo

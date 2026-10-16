@@ -1,0 +1,3 @@
+{"op":"caps","resume":true,"loadSession":false}
+{"op":"config_options","options":[{"category":"model","currentValue":"acme/one","options":[{"value":"acme/one","name":"Acme One"},{"value":"acme/two","name":"Acme Two"}]},{"id":"effort","category":"thought_level","currentValue":"medium","options":[{"value":"low","name":"Low"},{"value":"medium","name":"Medium"},{"value":"high","name":"High"}]}]}
+{"op":"stop","stopReason":"end_turn"}
