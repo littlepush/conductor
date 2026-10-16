@@ -141,6 +141,9 @@ def _fill_model_variants(
     """models 的 variants 字段级补齐：仅当主通道条目 variants 为空时生效。
 
     补充通道同 id 条目也无 variants 时保持为空；主通道有值时不覆盖。
+    补齐优先级：多个补充通道含同 id 条目且均有 variants 时，取通道列表
+    顺序的最后一个（dict 推导按序覆盖，后到者胜——与 _merge_by_key 的
+    「先到者优先」方向相反，特此说明）。
     用 dataclasses.replace 产出新条目，不改传入条目本身。
     """
     supplement_variants: dict[str, list[str]] = {
