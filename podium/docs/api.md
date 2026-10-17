@@ -35,6 +35,8 @@
 | 409 | `turn_not_cancellable` | 取消已终态 turn |
 | 502 | `metadata_failed` / `metadata_timeout` / `metadata_unavailable` | metadata 采集失败（边界见 §6） |
 | 403 | `forbidden` | 内部端点非回环来源 / WS 握手令牌缺失或无效 |
+| 400 | `template_invalid` | 编排模板静态校验失败（§11，违例说明随 message 返回） |
+| 409 | `template_exists` | 创建模板时重名（§11） |
 
 ### 1.3 分页
 
@@ -287,3 +289,47 @@ curl -X POST localhost:4099/api/sessions -H 'Content-Type: application/json' -d 
 # 把附件路径拼接进提示词带入，底层 agent 自己根据路径地址读取——
 # 块透传链路保持不变，附件带入选实现时另行交付。
 ```
+
+## 11. 模板 CRUD（编排工作流，C0）
+
+模板是编排工作流的声明式定义（步骤 + 转移规则 + 产物声明），数据库为唯一权威
+来源，版本由服务端管理：创建时 version=1，每次覆盖更新自增。模板 DSL 的完整
+字段表与静态校验规则见 `docs/templates.md`（权威来源）。创建 / 更新时做全量
+静态校验，违例返回 `400 template_invalid`（message 为全部违例说明，以「；」分隔）。
+请求体里的 `version` 字段一律忽略。
+
+### 11.1 创建模板
+
+```
+POST /api/templates
+Content-Type: application/json
+
+{"name": "demo", "entry": "a",
+ "steps": {"a": {"provider": "opencode", "config": "做第一件事", "artifact": {"name": "out"}}},
+ "transitions": [{"from": "a", "when": {"status": "completed"}, "to": null}]}
+```
+
+- 201 → `{"name": "demo", "version": 1, "body": {…}, "created_at": "…", "updated_at": "…"}`
+- 400 → `template_invalid`（请求体非对象 / 缺 name / 校验违例）
+- 409 → `template_exists`（重名；更新走 PUT）
+
+### 11.2 模板列表
+
+```
+GET /api/templates?limit=50&offset=0
+```
+
+200 → `{"items": [<同创建响应>], "total": N}`，按名排序，分页约定同 §1.3。
+
+### 11.3 读取 / 更新 / 删除
+
+```
+GET    /api/templates/{name}   # 200 / 404 not_found
+PUT    /api/templates/{name}   # 覆盖更新，version 自增；200 / 400 / 404
+DELETE /api/templates/{name}   # 200 {"deleted": "<name>"} / 404
+```
+
+PUT 的请求体缺 `name` 时以路径名为准；两者都在且不一致 → 400 `bad_request`。
+
+> 说明（C0 范围边界）：本阶段交付模板存储与校验；编排 turn 的发布
+> （`conductor_template` 字段）、jobs / artifacts 查询等按实施计划在后续阶段交付。

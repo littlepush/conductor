@@ -1,8 +1,13 @@
 """SQLite 存储底座（设计文档 D4 / §7.1）。
 
-aiosqlite 单连接 + WAL；schema 一次建齐（全部 IF NOT EXISTS，重复启动无害），
-meta 表记录 schema_version。本模块只管连接与建表；业务表读写属于
-store 仓储层（唯一碰 SQL 的模块）。
+aiosqlite 单连接 + WAL；schema_version 记录在 meta 表。新库一次建齐
+（全部 IF NOT EXISTS，重复启动无害）；v1 旧库启动时做一次 v1→v2 迁移：
+新增 4 张编排表（templates / jobs / artifacts / job_transitions），turns
+与 bindings 因约束变更走「建新表复制」（provider 解除 NOT NULL、bindings
+主键扩展 conversation 槽位，存量数据完整保留），messages / events 直接加列。
+迁移只做一次（版本号守卫），可重复启动。
+
+本模块只管连接、建表与迁移；业务表读写属于 store 仓储层（唯一碰 SQL 的模块）。
 
 用法示例：
     db = Database(config.db_path)
@@ -40,13 +45,14 @@ CREATE TABLE IF NOT EXISTS bindings (
     provider         TEXT NOT NULL,
     agent_session_id TEXT NOT NULL,
     updated_at       TEXT NOT NULL,
-    PRIMARY KEY (session_id, provider)
+    conversation     TEXT NOT NULL DEFAULT 'main',
+    PRIMARY KEY (session_id, provider, conversation)
 );
 
 CREATE TABLE IF NOT EXISTS turns (
     turn_id           TEXT PRIMARY KEY,
     session_id        TEXT NOT NULL,
-    provider          TEXT NOT NULL,
+    provider          TEXT,
     agent             TEXT,
     thought_level     TEXT,
     workdir           TEXT NOT NULL,
@@ -65,9 +71,80 @@ CREATE TABLE IF NOT EXISTS turns (
     duration_ms       INTEGER,
     usage_json        TEXT,
     prompt_summary    TEXT,
-    open_tool_calls_json TEXT
+    open_tool_calls_json TEXT,
+    mode              TEXT NOT NULL DEFAULT 'single',
+    template_name     TEXT,
+    template_version  INTEGER,
+    template_json     TEXT,
+    response_text     TEXT
 );
 CREATE INDEX IF NOT EXISTS idx_turns_session ON turns(session_id, created_at);
+
+CREATE TABLE IF NOT EXISTS templates (
+    name        TEXT PRIMARY KEY,
+    version     INTEGER NOT NULL,
+    body_json   TEXT NOT NULL,
+    created_at  TEXT NOT NULL,
+    updated_at  TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS jobs (
+    job_id              TEXT PRIMARY KEY,
+    turn_id             TEXT NOT NULL,
+    session_id          TEXT NOT NULL,
+    kind                TEXT NOT NULL DEFAULT 'step',
+    step_id             TEXT NOT NULL,
+    iteration           INTEGER NOT NULL DEFAULT 1,
+    seq                 INTEGER NOT NULL,
+    provider            TEXT NOT NULL,
+    agent               TEXT,
+    workdir             TEXT NOT NULL,
+    conversation        TEXT,
+    thought_level       TEXT,
+    prompt_json         TEXT NOT NULL,
+    prompt_history_json TEXT,
+    format_retry_count  INTEGER NOT NULL DEFAULT 0,
+    status              TEXT NOT NULL,
+    stop_reason         TEXT,
+    exit_code           INTEGER,
+    output_json         TEXT,
+    error_code          TEXT,
+    error_message       TEXT,
+    baton_instance      TEXT,
+    baton_version       TEXT,
+    agent_session_id    TEXT,
+    usage_json          TEXT,
+    duration_ms         INTEGER,
+    created_at          TEXT NOT NULL,
+    started_at          TEXT,
+    finished_at         TEXT
+);
+CREATE INDEX IF NOT EXISTS idx_jobs_turn ON jobs(turn_id, seq);
+
+CREATE TABLE IF NOT EXISTS artifacts (
+    id          INTEGER PRIMARY KEY AUTOINCREMENT,
+    turn_id     TEXT NOT NULL,
+    session_id  TEXT NOT NULL,
+    name        TEXT NOT NULL,
+    job_id      TEXT NOT NULL,
+    formatted   INTEGER NOT NULL DEFAULT 0,
+    format_json TEXT,
+    update_mode TEXT NOT NULL DEFAULT 'overwrite',
+    content     TEXT NOT NULL,
+    created_at  TEXT NOT NULL,
+    UNIQUE (turn_id, name)
+);
+
+CREATE TABLE IF NOT EXISTS job_transitions (
+    id           INTEGER PRIMARY KEY AUTOINCREMENT,
+    turn_id      TEXT NOT NULL,
+    from_job_id  TEXT NOT NULL,
+    step_id      TEXT NOT NULL,
+    matched      INTEGER,
+    detail_json  TEXT NOT NULL,
+    next_step_id TEXT,
+    created_at   TEXT NOT NULL
+);
 
 CREATE TABLE IF NOT EXISTS messages (
     id                   INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -128,6 +205,135 @@ CREATE TABLE IF NOT EXISTS metadata_snapshots (
 );
 """
 
+# v1 → v2 迁移：4 张新表 + turns / bindings 建新表复制（messages / events 的
+# job_id 列由 init_schema 的 pragma 补列完成）。复制语句按列名显式映射，存量行
+# 完整保留（provider 原值照搬；turns 新列取缺省值 single / NULL，bindings
+# 存量行 conversation 统一为 'main'）。只在 meta.schema_version == 1 时执行。
+_MIGRATE_V1_TO_V2_SQL = """
+CREATE TABLE IF NOT EXISTS templates (
+    name        TEXT PRIMARY KEY,
+    version     INTEGER NOT NULL,
+    body_json   TEXT NOT NULL,
+    created_at  TEXT NOT NULL,
+    updated_at  TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS jobs (
+    job_id              TEXT PRIMARY KEY,
+    turn_id             TEXT NOT NULL,
+    session_id          TEXT NOT NULL,
+    kind                TEXT NOT NULL DEFAULT 'step',
+    step_id             TEXT NOT NULL,
+    iteration           INTEGER NOT NULL DEFAULT 1,
+    seq                 INTEGER NOT NULL,
+    provider            TEXT NOT NULL,
+    agent               TEXT,
+    workdir             TEXT NOT NULL,
+    conversation        TEXT,
+    thought_level       TEXT,
+    prompt_json         TEXT NOT NULL,
+    prompt_history_json TEXT,
+    format_retry_count  INTEGER NOT NULL DEFAULT 0,
+    status              TEXT NOT NULL,
+    stop_reason         TEXT,
+    exit_code           INTEGER,
+    output_json         TEXT,
+    error_code          TEXT,
+    error_message       TEXT,
+    baton_instance      TEXT,
+    baton_version       TEXT,
+    agent_session_id    TEXT,
+    usage_json          TEXT,
+    duration_ms         INTEGER,
+    created_at          TEXT NOT NULL,
+    started_at          TEXT,
+    finished_at         TEXT
+);
+CREATE INDEX IF NOT EXISTS idx_jobs_turn ON jobs(turn_id, seq);
+
+CREATE TABLE IF NOT EXISTS artifacts (
+    id          INTEGER PRIMARY KEY AUTOINCREMENT,
+    turn_id     TEXT NOT NULL,
+    session_id  TEXT NOT NULL,
+    name        TEXT NOT NULL,
+    job_id      TEXT NOT NULL,
+    formatted   INTEGER NOT NULL DEFAULT 0,
+    format_json TEXT,
+    update_mode TEXT NOT NULL DEFAULT 'overwrite',
+    content     TEXT NOT NULL,
+    created_at  TEXT NOT NULL,
+    UNIQUE (turn_id, name)
+);
+
+CREATE TABLE IF NOT EXISTS job_transitions (
+    id           INTEGER PRIMARY KEY AUTOINCREMENT,
+    turn_id      TEXT NOT NULL,
+    from_job_id  TEXT NOT NULL,
+    step_id      TEXT NOT NULL,
+    matched      INTEGER,
+    detail_json  TEXT NOT NULL,
+    next_step_id TEXT,
+    created_at   TEXT NOT NULL
+);
+
+CREATE TABLE turns_v2 (
+    turn_id           TEXT PRIMARY KEY,
+    session_id        TEXT NOT NULL,
+    provider          TEXT,
+    agent             TEXT,
+    workdir           TEXT NOT NULL,
+    prompt_json       TEXT NOT NULL,
+    status            TEXT NOT NULL,
+    stop_reason       TEXT,
+    exit_code         INTEGER,
+    baton_instance    TEXT,
+    baton_version     TEXT,
+    agent_session_id  TEXT,
+    error_code        TEXT,
+    error_message     TEXT,
+    created_at        TEXT NOT NULL,
+    started_at        TEXT,
+    finished_at       TEXT,
+    duration_ms       INTEGER,
+    usage_json        TEXT,
+    prompt_summary    TEXT,
+    open_tool_calls_json TEXT,
+    mode              TEXT NOT NULL DEFAULT 'single',
+    template_name     TEXT,
+    template_version  INTEGER,
+    template_json     TEXT,
+    response_text     TEXT
+);
+INSERT INTO turns_v2(
+    turn_id, session_id, provider, agent, workdir, prompt_json, status,
+    stop_reason, exit_code, baton_instance, baton_version, agent_session_id,
+    error_code, error_message, created_at, started_at, finished_at,
+    duration_ms, usage_json, prompt_summary, open_tool_calls_json
+)
+SELECT
+    turn_id, session_id, provider, agent, workdir, prompt_json, status,
+    stop_reason, exit_code, baton_instance, baton_version, agent_session_id,
+    error_code, error_message, created_at, started_at, finished_at,
+    duration_ms, usage_json, prompt_summary, open_tool_calls_json
+FROM turns;
+DROP TABLE turns;
+ALTER TABLE turns_v2 RENAME TO turns;
+CREATE INDEX IF NOT EXISTS idx_turns_session ON turns(session_id, created_at);
+
+CREATE TABLE bindings_v2 (
+    session_id       TEXT NOT NULL,
+    provider         TEXT NOT NULL,
+    agent_session_id TEXT NOT NULL,
+    updated_at       TEXT NOT NULL,
+    conversation     TEXT NOT NULL DEFAULT 'main',
+    PRIMARY KEY (session_id, provider, conversation)
+);
+INSERT INTO bindings_v2(session_id, provider, agent_session_id, updated_at, conversation)
+SELECT session_id, provider, agent_session_id, updated_at, 'main' FROM bindings;
+DROP TABLE bindings;
+ALTER TABLE bindings_v2 RENAME TO bindings;
+"""
+
 
 class Database:
     """aiosqlite 连接的薄封装：connect → init_schema → 使用 → close。"""
@@ -149,14 +355,42 @@ class Database:
         await self._conn.execute("PRAGMA journal_mode = WAL")
 
     async def init_schema(self) -> None:
-        """建齐全部表与索引，并记录 schema_version（已存在则不动）。"""
+        """建齐全部表与索引；v1 旧库先做一次 v1→v2 迁移（版本号守卫，只跑一次）。"""
         conn = self.connection
+        version = await self._read_version()
+        if version == 1:
+            # 只有 v1 旧库才走迁移（新库的 turns / bindings 由下面的完整
+            # schema 直接建出 v2 形态，不需要也不允许跑复制语句）
+            await conn.executescript(_MIGRATE_V1_TO_V2_SQL)
         await conn.executescript(_SCHEMA_SQL)
+        for table in ("messages", "events"):
+            await self._add_column_if_missing(table, "job_id", "TEXT")
         await conn.execute(
-            "INSERT OR IGNORE INTO meta(key, value) VALUES ('schema_version', ?)",
+            "INSERT INTO meta(key, value) VALUES ('schema_version', ?)"
+            " ON CONFLICT(key) DO UPDATE SET value = excluded.value",
             (str(SCHEMA_VERSION),),
         )
         await conn.commit()
+
+    async def _read_version(self) -> int | None:
+        """读取 meta 表里的 schema_version（表不存在或未记录返回 None）。"""
+        conn = self.connection
+        async with conn.execute(
+            "SELECT name FROM sqlite_master WHERE type = 'table' AND name = 'meta'"
+        ) as cursor:
+            if await cursor.fetchone() is None:
+                return None
+        async with conn.execute("SELECT value FROM meta WHERE key = 'schema_version'") as cursor:
+            row = await cursor.fetchone()
+        return int(row[0]) if row is not None else None
+
+    async def _add_column_if_missing(self, table: str, column: str, decl: str) -> None:
+        """表缺该列时用 ALTER TABLE 补上（幂等；v1 迁移路径使用）。"""
+        conn = self.connection
+        async with conn.execute(f"PRAGMA table_info({table})") as cursor:
+            columns = {row[1] for row in await cursor.fetchall()}
+        if column not in columns:
+            await conn.execute(f"ALTER TABLE {table} ADD COLUMN {column} {decl}")
 
     async def close(self) -> None:
         """关闭连接（幂等）。"""

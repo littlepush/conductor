@@ -21,6 +21,7 @@ from aiohttp import web
 from podium import __version__, ws_client
 from podium.api import providers as api_providers
 from podium.api import sessions as api_sessions
+from podium.api import templates as api_templates
 from podium.api import turns as api_turns
 from podium.appkeys import (
     KEY_BATON_VERSION,
@@ -150,6 +151,7 @@ def create_app(
     api_sessions.register_routes(app)
     api_turns.register_routes(app)
     api_providers.register_routes(app)
+    api_templates.register_routes(app)
     ws_client.register_routes(app)
     baton_ws.register_routes(app)
     binding.register_routes(app)

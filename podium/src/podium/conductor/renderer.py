@@ -1,0 +1,156 @@
+"""四段式提示词拼接器与 formatter 提示词生成（设计文档 §4.1 / §4.4.3）。
+
+纯函数集合，不做任何 IO：
+- render_step_prompt：固定四段拼接（用户输入 + 上一步骤输出 + 额外补充的
+  信息 + 你要做的事情），两段各自有省略规则，拼接结果超过 1 MiB 抛
+  PromptAssemblyError（error_code=prompt_assembly_error）；
+- render_formatter_prompt：formatter（格式化执行）的提示词，由「待格式化的
+  原始内容 + 格式化要求 + 你要做的事情」三段组成；
+- describe_format_schema：format 声明 → 结构说明文本（逐类型生成规则）。
+
+用法示例：
+    prompt = render_step_prompt(
+        user_input="把登录页改一下",
+        config="请审查上一条方案",
+        previous_output="方案全文……",
+        extra_inputs=[("plan", "方案正文……")],
+    )
+"""
+
+from __future__ import annotations
+
+from typing import Any
+
+# 拼接结果的整体长度上限：1 MiB（§4.1 长度保护，超限即失败不截断）
+MAX_PROMPT_BYTES = 1024 * 1024
+
+PROMPT_ASSEMBLY_ERROR = "prompt_assembly_error"
+
+# 固定段标题（§4.1 权威格式，templates.md 保存原文）
+HEADING_USER_INPUT = "# 用户输入"
+HEADING_PREVIOUS_OUTPUT = "# 上一步骤输出"
+HEADING_EXTRA_INPUTS = "# 额外补充的信息"
+HEADING_TASK = "# 你要做的事情"
+
+# formatter 提示词的固定段标题与固定指令行（§4.4.3 权威原文）
+HEADING_RAW_CONTENT = "# 待格式化的原始内容"
+HEADING_FORMAT_REQUIREMENT = "# 格式化要求"
+FORMATTER_TASK_INTRO = "请把「待格式化的原始内容」整理为「格式化要求」所描述的结果。"
+FORMATTER_TASK_CLOSING = (
+    "你的输出必须且只能以一个 ```json 围栏代码块结尾，"
+    "块内为符合要求的结果本身（不包裹解释文字、不使用变量名）。"
+)
+
+
+class PromptAssemblyError(Exception):
+    """提示词拼接失败（当前只有超限一种；error_code 固定 prompt_assembly_error）。"""
+
+    error_code = PROMPT_ASSEMBLY_ERROR
+
+    def __init__(self, message: str) -> None:
+        self.message = message
+        super().__init__(message)
+
+
+def _join_sections(sections: list[str]) -> str:
+    """段与段之间空一行拼接。"""
+    return "\n\n".join(sections)
+
+
+def _check_size(prompt: str, *, oversized_section: str) -> str:
+    """超 1 MiB 即失败（不做截断；utf-8 字节数计）。"""
+    size = len(prompt.encode("utf-8"))
+    if size > MAX_PROMPT_BYTES:
+        raise PromptAssemblyError(
+            f"提示词拼接结果超限：{oversized_section} 导致总体积 {size} 字节，"
+            f"超过上限 {MAX_PROMPT_BYTES} 字节"
+        )
+    return prompt
+
+
+def render_step_prompt(
+    *,
+    user_input: str,
+    config: str,
+    previous_output: str | None = None,
+    extra_inputs: list[tuple[str, str]] | None = None,
+) -> str:
+    """四段式拼接一个步骤执行的完整 prompt（§4.1）。
+
+    - user_input：本次 turn 的用户输入全文（每步骤恒定携带）；
+    - previous_output：触发本次转移的来源 job 的最终消息全文；None 时整段省略
+      （入口步骤没有来源 job）；
+    - extra_inputs：(key, content) 列表，按声明顺序渲染为 `## <key>` 小节、
+      content 全文；空列表 / None 时整段省略；
+    - config：步骤指令原文（最后一段，贴近结尾利于遵照执行）。
+    超过 1 MiB 抛 PromptAssemblyError。
+    """
+    sections = [f"{HEADING_USER_INPUT}\n{user_input}"]
+    if previous_output is not None:
+        sections.append(f"{HEADING_PREVIOUS_OUTPUT}\n{previous_output}")
+    if extra_inputs:
+        parts = [f"## {key}\n{content}" for key, content in extra_inputs]
+        sections.append(f"{HEADING_EXTRA_INPUTS}\n" + "\n\n".join(parts))
+    sections.append(f"{HEADING_TASK}\n{config}")
+    return _check_size(_join_sections(sections), oversized_section="四段拼接")
+
+
+def describe_format_schema(format_spec: dict[str, Any]) -> str:
+    """format 声明 → 结构说明文本（§4.4.3 逐类型生成规则）。
+
+    调用方应先经 templates.validate_template 校验声明合法性。
+    """
+    ftype = format_spec.get("type")
+    if ftype == "number":
+        text = "一个数字"
+        bounds = []
+        if format_spec.get("min") is not None:
+            bounds.append(f"≥ {format_spec['min']}")
+        if format_spec.get("max") is not None:
+            bounds.append(f"≤ {format_spec['max']}")
+        return f"{text}（{'，'.join(bounds)}）" if bounds else text
+    if ftype == "boolean":
+        return "一个布尔值：true 或 false"
+    if ftype == "enum":
+        values = format_spec.get("values", [])
+        return "以下枚举值之一：" + "、".join(str(v) for v in values)
+    if ftype == "string":
+        if format_spec.get("max_length") is not None:
+            return f"一个字符串（最长 {format_spec['max_length']} 个字符）"
+        return "一个字符串"
+    if ftype == "list":
+        items = format_spec.get("items", {})
+        text = f"一个 JSON 数组，元素为 {describe_format_schema(items)}"
+        bounds = []
+        if format_spec.get("min_items") is not None:
+            bounds.append(f"≥ {format_spec['min_items']} 项")
+        if format_spec.get("max_items") is not None:
+            bounds.append(f"≤ {format_spec['max_items']} 项")
+        return f"{text}（{'，'.join(bounds)}）" if bounds else text
+    # 校验过的声明不会走到这里；作为保护返回类型名，保证函数总返回字符串
+    return f"类型 {ftype!r} 的结果"
+
+
+def render_formatter_prompt(
+    *,
+    response_text: str,
+    format_spec: dict[str, Any],
+) -> str:
+    """formatter（格式化执行）的提示词（§4.4.3 权威原文）。
+
+    - response_text：该次 step 执行的 response 全文；
+    - format_spec：format 声明（其中可选的 instruction 为模板作者的补充指令，
+      声明为空 / 缺省时该行整行省略）。
+    超过 1 MiB 抛 PromptAssemblyError。
+    """
+    instruction = format_spec.get("instruction") or ""
+    task_lines = [FORMATTER_TASK_INTRO]
+    if instruction.strip():
+        task_lines.append(instruction)
+    task_lines.append(FORMATTER_TASK_CLOSING)
+    sections = [
+        f"{HEADING_RAW_CONTENT}\n{response_text}",
+        f"{HEADING_FORMAT_REQUIREMENT}\n{describe_format_schema(format_spec)}",
+        f"{HEADING_TASK}\n" + "\n".join(task_lines),
+    ]
+    return _check_size(_join_sections(sections), oversized_section="formatter 提示词")
