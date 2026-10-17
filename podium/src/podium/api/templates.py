@@ -14,6 +14,7 @@ from __future__ import annotations
 
 import json
 
+import aiosqlite
 from aiohttp import web
 
 from podium.api.errors import (
@@ -59,13 +60,17 @@ async def create_template(request: web.Request) -> web.Response:
     if await store.get_template(name) is not None:
         return error_response(409, "template_exists", f"模板已存在：{name}")
     ts = now_ts()
-    await store.insert_template(
-        name=name,
-        version=1,
-        body_json=json.dumps(body, ensure_ascii=False),
-        created_at=ts,
-        updated_at=ts,
-    )
+    try:
+        await store.insert_template(
+            name=name,
+            version=1,
+            body_json=json.dumps(body, ensure_ascii=False),
+            created_at=ts,
+            updated_at=ts,
+        )
+    except aiosqlite.IntegrityError:
+        # 查重与插入之间的并发插入由主键约束拒绝，统一转 409
+        return error_response(409, "template_exists", f"模板已存在：{name}")
     row = await store.get_template(name)
     return web.json_response(_serialize(row), status=201)
 

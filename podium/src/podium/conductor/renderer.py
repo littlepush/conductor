@@ -57,15 +57,27 @@ def _join_sections(sections: list[str]) -> str:
     return "\n\n".join(sections)
 
 
-def _check_size(prompt: str, *, oversized_section: str) -> str:
-    """超 1 MiB 即失败（不做截断；utf-8 字节数计）。"""
+def _check_size(sections: list[tuple[str, str]]) -> str:
+    """超 1 MiB 即失败（不做截断；utf-8 字节数计）。
+
+    sections 为 (段名, 已含标题的段文本) 列表；超限时定位说明是哪一段：
+    某一段自身超限 → 报该段名与体积；否则报整体超限与最大段的段名、体积。
+    """
+    prompt = _join_sections([text for _, text in sections])
     size = len(prompt.encode("utf-8"))
-    if size > MAX_PROMPT_BYTES:
-        raise PromptAssemblyError(
-            f"提示词拼接结果超限：{oversized_section} 导致总体积 {size} 字节，"
-            f"超过上限 {MAX_PROMPT_BYTES} 字节"
-        )
-    return prompt
+    if size <= MAX_PROMPT_BYTES:
+        return prompt
+    sizes = [(name, len(text.encode("utf-8"))) for name, text in sections]
+    biggest_name, biggest_size = max(sizes, key=lambda item: item[1])
+    oversize = [(name, size_) for name, size_ in sizes if size_ > MAX_PROMPT_BYTES]
+    if oversize:
+        detail = "；".join(f"段「{name}」体积 {size_} 字节" for name, size_ in oversize)
+    else:
+        detail = f"最大段为「{biggest_name}」（{biggest_size} 字节）"
+    raise PromptAssemblyError(
+        f"提示词拼接结果超限：总体积 {size} 字节，超过上限 {MAX_PROMPT_BYTES} 字节"
+        f"（{detail}）"
+    )
 
 
 def render_step_prompt(
@@ -85,14 +97,18 @@ def render_step_prompt(
     - config：步骤指令原文（最后一段，贴近结尾利于遵照执行）。
     超过 1 MiB 抛 PromptAssemblyError。
     """
-    sections = [f"{HEADING_USER_INPUT}\n{user_input}"]
+    sections: list[tuple[str, str]] = [
+        ("用户输入", f"{HEADING_USER_INPUT}\n{user_input}")
+    ]
     if previous_output is not None:
-        sections.append(f"{HEADING_PREVIOUS_OUTPUT}\n{previous_output}")
+        sections.append(("上一步骤输出", f"{HEADING_PREVIOUS_OUTPUT}\n{previous_output}"))
     if extra_inputs:
         parts = [f"## {key}\n{content}" for key, content in extra_inputs]
-        sections.append(f"{HEADING_EXTRA_INPUTS}\n" + "\n\n".join(parts))
-    sections.append(f"{HEADING_TASK}\n{config}")
-    return _check_size(_join_sections(sections), oversized_section="四段拼接")
+        sections.append(
+            ("额外补充的信息", f"{HEADING_EXTRA_INPUTS}\n" + "\n\n".join(parts))
+        )
+    sections.append(("你要做的事情", f"{HEADING_TASK}\n{config}"))
+    return _check_size(sections)
 
 
 def describe_format_schema(format_spec: dict[str, Any]) -> str:
@@ -108,7 +124,7 @@ def describe_format_schema(format_spec: dict[str, Any]) -> str:
             bounds.append(f"≥ {format_spec['min']}")
         if format_spec.get("max") is not None:
             bounds.append(f"≤ {format_spec['max']}")
-        return f"{text}（{'，'.join(bounds)}）" if bounds else text
+        return f"{text}（{' / '.join(bounds)}）" if bounds else text
     if ftype == "boolean":
         return "一个布尔值：true 或 false"
     if ftype == "enum":
@@ -126,7 +142,7 @@ def describe_format_schema(format_spec: dict[str, Any]) -> str:
             bounds.append(f"≥ {format_spec['min_items']} 项")
         if format_spec.get("max_items") is not None:
             bounds.append(f"≤ {format_spec['max_items']} 项")
-        return f"{text}（{'，'.join(bounds)}）" if bounds else text
+        return f"{text}（{' / '.join(bounds)}）" if bounds else text
     # 校验过的声明不会走到这里；作为保护返回类型名，保证函数总返回字符串
     return f"类型 {ftype!r} 的结果"
 
@@ -149,8 +165,11 @@ def render_formatter_prompt(
         task_lines.append(instruction)
     task_lines.append(FORMATTER_TASK_CLOSING)
     sections = [
-        f"{HEADING_RAW_CONTENT}\n{response_text}",
-        f"{HEADING_FORMAT_REQUIREMENT}\n{describe_format_schema(format_spec)}",
-        f"{HEADING_TASK}\n" + "\n".join(task_lines),
+        ("待格式化的原始内容", f"{HEADING_RAW_CONTENT}\n{response_text}"),
+        ("格式化要求", f"{HEADING_FORMAT_REQUIREMENT}\n{describe_format_schema(format_spec)}"),
+        (
+            "你要做的事情",
+            f"{HEADING_TASK}\n" + "\n".join(task_lines),
+        ),
     ]
-    return _check_size(_join_sections(sections), oversized_section="formatter 提示词")
+    return _check_size(sections)

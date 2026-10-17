@@ -78,18 +78,44 @@ def test_extra_inputs_multiple_keys_in_declared_order() -> None:
 
 
 def test_previous_output_verbatim() -> None:
-    """上一步骤输出逐字保真（含格式修复重跑后的最终消息全文——由调用方取值）。"""
+    """上一步骤输出逐字保真。
+
+    取值口径（取触发转移的来源 job 的最终消息全文；格式修复重跑后取重跑后的
+    最终消息）由引擎在 C3 阶段实现；本测试只覆盖 renderer 对传入文本的逐字
+    透传。"""
     final_message = "审查结论：需修改\n\nVERDICT: 需修改"
     prompt = render_step_prompt(user_input=USER_INPUT, config=CONFIG, previous_output=final_message)
     assert final_message in prompt
 
 
-def test_oversize_prompt_fails() -> None:
-    """拼接结果超过 1 MiB → PromptAssemblyError（不截断）。"""
+def test_oversize_prompt_names_offending_section() -> None:
+    """拼接结果超过 1 MiB → PromptAssemblyError，错误信息定位超限的段与体积。"""
     big = "字" * (1024 * 1024)  # 1 MiB 的内容本体已超限（还有标题与空行）
+    # 单段超限：错误信息含该段名（用户输入 / 你要做的事情）与体积
     with pytest.raises(PromptAssemblyError) as exc_info:
         render_step_prompt(user_input=big, config=CONFIG)
-    assert exc_info.value.error_code == "prompt_assembly_error"
+    assert "用户输入" in exc_info.value.message
+    assert "字节" in exc_info.value.message
+    with pytest.raises(PromptAssemblyError) as exc_info:
+        render_step_prompt(user_input="x", config=big)
+    assert "你要做的事情" in exc_info.value.message
+    with pytest.raises(PromptAssemblyError) as exc_info:
+        render_step_prompt(
+            user_input="x", config="c", previous_output=big
+        )
+    assert "上一步骤输出" in exc_info.value.message
+    # formatter 提示词超限同样定位到段（待格式化的原始内容）
+    with pytest.raises(PromptAssemblyError) as exc_info:
+        render_formatter_prompt(
+            response_text=big, format_spec={"type": "boolean"}
+        )
+    assert "待格式化的原始内容" in exc_info.value.message
+    # 各段都在限内但总体积超限：报整体超限并给出最大段
+    head = "字" * (400 * 1024)
+    with pytest.raises(PromptAssemblyError) as exc_info:
+        render_step_prompt(user_input=head, config=head, previous_output=head)
+    assert "整体" in exc_info.value.message or "总体积" in exc_info.value.message
+    assert "上一步骤输出" in exc_info.value.message  # 三段等大，取其一即含段名
     # 恰好不超限的边界：1 MiB 以内正常返回
     ok = render_step_prompt(user_input="字" * 1000, config="c")
     assert len(ok.encode("utf-8")) <= 1024 * 1024
@@ -134,7 +160,7 @@ def test_structure_description_five_types() -> None:
     """五种类型的结构说明文本（逐类型生成规则）。"""
     assert describe_format_schema({"type": "number"}) == "一个数字"
     assert (
-        describe_format_schema({"type": "number", "min": 0, "max": 100}) == "一个数字（≥ 0，≤ 100）"
+        describe_format_schema({"type": "number", "min": 0, "max": 100}) == "一个数字（≥ 0 / ≤ 100）"
     )
     assert describe_format_schema({"type": "number", "min": 1}) == "一个数字（≥ 1）"
     assert describe_format_schema({"type": "boolean"}) == "一个布尔值：true 或 false"
@@ -160,7 +186,7 @@ def test_structure_description_five_types() -> None:
                 "max_items": 3,
             }
         )
-        == "一个 JSON 数组，元素为 以下枚举值之一：高、低（≥ 1 项，≤ 3 项）"
+        == "一个 JSON 数组，元素为 以下枚举值之一：高、低（≥ 1 项 / ≤ 3 项）"
     )
 
 

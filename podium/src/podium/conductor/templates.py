@@ -174,6 +174,11 @@ def _validate_transition_condition(
         )
         return
     output = from_step.get("output")
+    if output is not None and not isinstance(output, dict):
+        errors.append(
+            f"{where}: from 步骤的 output 声明必须是对象，其条件无法校验"
+        )
+        return
     marker_enums: list[str] | None = None
     json_fields: set[str] | None = None
     if isinstance(output, dict):

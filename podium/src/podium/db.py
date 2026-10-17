@@ -1,11 +1,12 @@
 """SQLite 存储底座（设计文档 D4 / §7.1）。
 
-aiosqlite 单连接 + WAL；schema_version 记录在 meta 表。新库一次建齐
-（全部 IF NOT EXISTS，重复启动无害）；v1 旧库启动时做一次 v1→v2 迁移：
-新增 4 张编排表（templates / jobs / artifacts / job_transitions），turns
-与 bindings 因约束变更走「建新表复制」（provider 解除 NOT NULL、bindings
-主键扩展 conversation 槽位，存量数据完整保留），messages / events 直接加列。
-迁移只做一次（版本号守卫），可重复启动。
+aiosqlite 单连接 + WAL；schema_version 记录在 meta 表。新库一次建齐完整
+的 v2 形态（全部 IF NOT EXISTS，重复启动无害）；v1 旧库启动时做一次
+v1→v2 迁移：新增 4 张编排表（templates / jobs / artifacts /
+job_transitions），turns 与 bindings 因约束变更走「建新表复制」
+（provider 解除 NOT NULL、bindings 主键扩展 conversation 槽位，存量数据
+完整保留），messages / events 直接加列。迁移整体包在一个事务里执行，
+中途失败整体回滚、不损坏库；版本号守卫保证只跑一次，可重复启动。
 
 本模块只管连接、建表与迁移；业务表读写属于 store 仓储层（唯一碰 SQL 的模块）。
 
@@ -158,7 +159,8 @@ CREATE TABLE IF NOT EXISTS messages (
     content_text         TEXT NOT NULL,
     synthetic_message_id INTEGER NOT NULL DEFAULT 0,
     started_at           TEXT NOT NULL,
-    ended_at             TEXT
+    ended_at             TEXT,
+    job_id               TEXT
 );
 -- 唯一索引必须含 role：协议闭合判定允许「role 变化而 message_id 不变」的合法流，
 -- 与聚合键 (session_id, message_id, subagent) + role 严格一致。
@@ -192,7 +194,8 @@ CREATE TABLE IF NOT EXISTS events (
     session_id   TEXT NOT NULL,
     event        TEXT NOT NULL,
     ts           TEXT NOT NULL,
-    payload_json TEXT NOT NULL
+    payload_json TEXT NOT NULL,
+    job_id       TEXT
 );
 CREATE INDEX IF NOT EXISTS idx_events_turn ON events(turn_id, seq);
 
@@ -361,7 +364,7 @@ class Database:
         if version == 1:
             # 只有 v1 旧库才走迁移（新库的 turns / bindings 由下面的完整
             # schema 直接建出 v2 形态，不需要也不允许跑复制语句）
-            await conn.executescript(_MIGRATE_V1_TO_V2_SQL)
+            await self._run_migration()
         await conn.executescript(_SCHEMA_SQL)
         for table in ("messages", "events"):
             await self._add_column_if_missing(table, "job_id", "TEXT")
@@ -371,6 +374,29 @@ class Database:
             (str(SCHEMA_VERSION),),
         )
         await conn.commit()
+
+    async def _run_migration(self) -> None:
+        """执行 v1→v2 迁移：逐语句跑在一个事务里（BEGIN IMMEDIATE … COMMIT）。
+
+        不能用 executescript：它会在执行前隐式提交并逐句自动提交，复制做到
+        一半（如 DROP TABLE 之后、RENAME 之前）崩溃会留下损坏的库，且版本号
+        守卫会让下次启动无法重跑。整体事务保证中途失败全部回滚、库保持 v1
+        原样、下次启动可重新迁移。
+        """
+        conn = self.connection
+        statements = [
+            statement.strip()
+            for statement in _MIGRATE_V1_TO_V2_SQL.split(";")
+            if statement.strip()
+        ]
+        await conn.execute("BEGIN IMMEDIATE")
+        try:
+            for statement in statements:
+                await conn.execute(statement)
+        except BaseException:
+            await conn.execute("ROLLBACK")
+            raise
+        await conn.execute("COMMIT")
 
     async def _read_version(self) -> int | None:
         """读取 meta 表里的 schema_version（表不存在或未记录返回 None）。"""

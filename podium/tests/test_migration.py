@@ -251,3 +251,45 @@ async def test_v1_migration_idempotent(tmp_path: Path) -> None:
     async with conn.execute("SELECT COUNT(*) FROM messages") as cursor:
         assert (await cursor.fetchone())[0] == messages_before
     await db2.close()
+
+
+@pytest.mark.asyncio
+async def test_v1_migration_failure_leaves_db_intact(tmp_path: Path, monkeypatch) -> None:
+    """迁移中途失败：事务整体回滚，库保持 v1 原样，下次启动可重新迁移成功。
+
+    用「DROP TABLE turns 时抛错」模拟复制做到一半崩溃——若迁移没有包裹
+    事务，此刻 turns 已被删除、RENAME 未执行，库就损坏了。
+    """
+    path = tmp_path / "v1.db"
+    await _make_v1_db(path)
+    db = Database(path)
+    await db.connect()
+    conn = db.connection
+    original_execute = type(conn).execute
+
+    def fail_on_drop(self, sql, *args, **kwargs):  # type: ignore[no-untyped-def]
+        if sql.startswith("DROP TABLE turns"):
+            raise RuntimeError("模拟迁移中途失败")
+        return original_execute(self, sql, *args, **kwargs)
+
+    monkeypatch.setattr(type(conn), "execute", fail_on_drop)
+    with pytest.raises(RuntimeError, match="模拟迁移中途失败"):
+        await db.init_schema()
+    monkeypatch.undo()
+    # 库未被破坏：turns 表还在、数据完整、版本号仍是 1
+    async with conn.execute("SELECT COUNT(*) FROM turns") as cursor:
+        assert (await cursor.fetchone())[0] == 2
+    async with conn.execute(
+        "SELECT name FROM sqlite_master WHERE type = 'table' AND name = 'bindings_v2'"
+    ) as cursor:
+        assert await cursor.fetchone() is None  # 半成品表被回滚
+    assert await read_schema_version(path) == 1
+    await db.close()
+    # 下次启动：重新迁移成功，数据完整升到 v2
+    db2 = Database(path)
+    await db2.connect()
+    await db2.init_schema()
+    assert await read_schema_version(path) == 2
+    async with db2.connection.execute("SELECT COUNT(*) FROM turns") as cursor:
+        assert (await cursor.fetchone())[0] == 2
+    await db2.close()
