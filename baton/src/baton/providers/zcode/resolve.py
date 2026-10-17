@@ -389,11 +389,30 @@ def resolve_launch(
 
 
 def probe_install() -> tuple[bool, str]:
-    """安装探测：返回 (可用, 人类可读详情)。providers list 与启动自检共用。"""
+    """安装探测：返回 (可用, 人类可读详情)。providers list 与启动自检共用。
+
+    两道闸门：① 启动链路（入口 / node / provider 表，决定进程能否起来）；
+    ② 模型凭据可用性（决定 turn 能否跑通）——zcode 后端的账号模型需要宿主
+    供给计划 API key，本机没有任何可供给凭据时 turn 必然失败，在这里如实报
+    不可用（run / probe / metadata 的启动自检以退出码 2 失败），而不是跑到
+    turn 中段才报错。
+    """
     try:
         launch = resolve_launch()
     except StartupCheckError as exc:
         return False, str(exc)
+
+    from baton.providers.zcode.account import probe_credential_availability
+    from baton.providers.zcode.disk_models import _default_home
+
+    cred_ok, cred_detail = probe_credential_availability(
+        launch.env.get(BUILTIN_PROVIDER_ENV), Path(_default_home())
+    )
+    if not cred_ok:
+        return False, cred_detail
     node_part = launch.node or "入口自带解释器"
     provider_part = launch.env.get(BUILTIN_PROVIDER_ENV) or "无 provider 表（按需）"
-    return True, f"node={node_part} 入口={launch.entry} provider表={provider_part}"
+    return (
+        True,
+        f"node={node_part} 入口={launch.entry} provider表={provider_part} 凭据={cred_detail}",
+    )

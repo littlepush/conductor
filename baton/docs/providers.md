@@ -197,10 +197,10 @@ turn 终态帧豁免）；后端内部 turn（换 turnId）事件丢弃直至其
 - **账号快照 push**：headless 启动没有桌面宿主推 `provider/updateAccountConfig`，
   所有账号 provider 保持 entitled:false，模型清单为空。baton 在建会话前构造并
   推送快照：revision 哈希 = `zcode-builtin:<revision>:<sha256(注入路径)>`
-  （哈希覆盖路径不是内容）；entitlement 证据分四层——桌面可用性裁决
+  （哈希覆盖路径不是内容）；entitlement 证据分五层——桌面可用性判定
   （coding-plan-cache.json）→ config.json 的 builtin:* enabled+apiKey →
   加密凭据库（individual 计划 key）→ OAuth 登录态（oauth:active_provider，
-  本机实测补充层）；
+  baton 能用它自行换取项目令牌，见下条）→ setting.json 选择记录；
 - **默认模型绑定**：create 后会话不绑定任何模型（settings.model.current 为
   None），直接发 prompt 被「Select a model before continuing」拒绝。baton 选
   settings.model.available 第一项（账号快照 push 之后才有内容；无则回退磁盘
@@ -210,17 +210,29 @@ turn 终态帧豁免）；后端内部 turn（换 turnId）事件丢弃直至其
   `interaction/requestProviderRuntimeHeaders` →
   `{headersApplied: true, requestAuth: {apiKey}}` 或诚实拒绝
   `{headersApplied: false, errorMessage}`；`session/requestRuntimePreferences`
-  → `{nativeSearchEnhancementsEnabled: false}`。凭据 key 取 config.json 或
-  加密凭据库（AES-256-GCM，机器绑定密钥，cryptography 依赖）。
+  → `{nativeSearchEnhancementsEnabled: false}`。凭据 key 依次尝试
+  config.json、加密凭据库（AES-256-GCM，机器绑定密钥，cryptography 依赖）、
+  OAuth 登录态换取（下条）；
+- **OAuth 项目令牌换取**（providers/zcode/project_token.py）：磁盘上没有任何
+  计划 API key 的机器（GUI 里 OAuth 登录的典型形态）也能出活。用凭据库里的
+  `oauth:{family}:access_token` 走桌面端同一套换取协议（逆向 zcode.cjs 实测）：
+  getCustomerInfo 定位机构 / 项目（名字含「默认机构」「默认项目」的优先）→ 找
+  或建 `name=="zcode-api-key"` 的项目 key（usageScene=1=CODING_PLAN）→
+  POST access_tokens 换出项目令牌供给后端。令牌与机构 / 项目定位都只缓存在
+  进程内（提前 120~180 秒刷新）；access_tokens 返回 404 时丢弃定位重建重走。
+  origin：bigmodel 用环境变量 BIGMODEL_API_BASE_URL 或 https://bigmodel.cn，
+  zai 用 https://api.zai。HTTP 用标准库 urllib（同步），超时 20 秒；
+  令牌 / key 只活在进程内存与请求头里，不写日志。
 
 ### 已知边界（首期不做 / 做不到）
 
 - **图片 prompt**：session/send 只收纯文本（catalog missing=image_prompt 的
   唯一项）；zcode 有 attachments 机制，后续按需接；
-- **OAuth-only 登录的机器**：凭据库没有计划 API key（账号走后端 OAuth JWT
-  签名）时，runtime headers 诚实拒绝，账号模型的 turn 以可读错误失败——
-  桌面宿主的私有签名协议不在移植范围；有计划 key 的机器（config.json 或
-  加密凭据库持有）可正常出活；
+- **OAuth 换取的边界**：individual coding plan 用 OAuth 登录态换项目令牌
+  即可出活（见运行时链路）；start-plan 需要阿里云验证码，换取不实现，
+  runtime headers 诚实拒绝；OAuth token 过期且 GUI 久未登录刷新的机器仍
+  不可用——probe 只做离线判定（看登录 family 与 token 新鲜度），换取失败
+  由 turn 阶段如实报错；
 - 子代理内部工具调用无区分信号，如实归主流（opencode 的 `_meta` 私有信号
   zcode 不提供）；后台任务卡片（Agent 铸新卡 / 后台 Bash 复用启动卡）已实现；
 - metadata 采集无技能正文（裁剪原则）；`state.updated` / `turn.steer*` /
@@ -238,7 +250,14 @@ node nvm v24.21.0。
   yolo 带默认标记）；耗时约 0.7s；
 - `baton probe` 端到端：会话建立、账号快照 push（providerCount=10 received）、
   默认模型 setModel 成功（available 首项 + high 档位首选命中）、send 接受、
-  turn 进入模型请求阶段；OAuth-only 凭据路径以可读错误收尾（见已知边界），
-  事件流完整、无悬挂；
-- 有计划 API key 的环境（config.json 或凭据库持有 individual coding plan
-  key）未实测——出活验证待补。
+  turn 进入模型请求阶段；事件流完整、无悬挂；
+- 凭据链路实测（2026-10-18，同一台机器）：凭据库只有 bigmodel OAuth 登录态、
+  磁盘无任何计划 key 的环境。probe 一个真实 turn：反向请求触发项目令牌换取
+  （getCustomerInfo → 默认机构 / 默认项目 → zcode-api-key → access_tokens，
+  expiresIn=18000），换取出的令牌被后端接受、模型请求真实发出；该账号当周
+  额度已满，turn 以后端返回的额度错误（每周 / 每月上限）收尾——凭据链路
+  本身全通，事件流完整、无悬挂。两处与早期推测不同的实测形态：api_keys
+  列表条目的标识字段是 apiKey（不是 apiKeyId）；access_tokens 应答的启用
+  字段是 enabled（不是 enable），缺省按可用处理；
+- 列表条目只有 apiKey、应答只有 enabled 两种形态已钉进
+  test_zcode_project_token.py。

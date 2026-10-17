@@ -64,6 +64,7 @@ baton/src/baton/
     │   ├── account.py     # 账号快照 push + 运行时凭据应答 + 加密凭据库读取
     │   ├── disk_models.py # 磁盘模型清单与档位词表（session 与 metadata 共享来源）
     │   ├── modes.py       # 执行模式词表（plan/build/edit/guarded/yolo）
+    │   ├── project_token.py # OAuth 登录态换取项目令牌（urllib 同步；进程内缓存）
     │   ├── events.py      # zcode session/event → ACP 形态 update 翻译层 + 后台任务卡
     │   └── session.py     # create / resume / subscribe / setModel 档位梯子 / send
     └── exec_mode/

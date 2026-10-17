@@ -30,6 +30,8 @@ from pathlib import Path
 
 from cryptography.hazmat.primitives.ciphers.aead import AESGCM
 
+from baton.providers.zcode.disk_models import _read_json
+
 # 加密凭据值的线格式前缀（无此前缀的条目是明文，原样返回）
 _ENCRYPTED_PREFIX = "enc:v1:"
 
@@ -198,7 +200,11 @@ def entitled_builtin_providers(home: Path, table: dict | None) -> set[str]:
     2. config.json：builtin:* 且 enabled+apiKey（3.12 前的启用层）；
     3. 加密凭据库：前两层都没说话时，individual 计划的 key 存在算证据
        （弱证据：库里可能留着当前不持有的计划 key，故只认 individual）；
-    4. setting.json：设置界面记住的选择（只是选择记录，最后手段）。
+    4. setting.json：设置界面记住的选择（只是选择记录，最后手段）；
+    5. OAuth 登录态：oauth:active_provider 有值即算——baton 能用登录态
+       自行换取项目令牌（见 project_token.py），有登录的机器 turn 能出活。
+
+    可用性由 probe_credential_availability 在启动自检判定。
     """
     out: set[str] = set()
     v2 = home / "v2"
@@ -246,12 +252,15 @@ def entitled_builtin_providers(home: Path, table: dict | None) -> set[str]:
             rule_pid = str(rule.get("providerId", ""))
             if store_individual_coding_plan_key(store, rule_pid):
                 out.add(config_provider_id_for(rule_pid, table))
-        # 本机实测补充层：OAuth 登录态。凭据库没有计划 key（账号模型走后端
-        # OAuth JWT 签名）时，oauth:active_provider 记录的登录 family 就是
-        # 该家族账号计划可用的证据（有登录态才有 access_token 可签）。
-        active = store.get("oauth:active_provider", "").strip()
-        if active:
-            out.add(f"builtin:{active}-coding-plan")
+
+    if not out:
+        # OAuth 登录态层：baton 能用登录态自行换取项目令牌（project_token.py），
+        # 有登录的机器 turn 能出活，登录态是充分证据；放在 setting.json 之前。
+        from baton.providers.zcode import project_token
+
+        family = project_token.active_oauth_family(home)
+        if family:
+            out.add(f"builtin:{family}-coding-plan")
 
     if not out:
         try:
@@ -320,17 +329,48 @@ def coding_plan_request_auth(
 ) -> dict | None:
     """账号 coding-plan 模型运行时凭据应答；无法服务返回 None。
 
-    仅 individual coding plan：key 优先取 config.json（3.12 前的内置层写法），
-    其次加密凭据库。start-plan 需要阿里云验证码，baton 无法服务（诚实拒绝）。
+    仅 individual coding plan：key 依次尝试 config.json（3.12 前的内置层写法）、
+    加密凭据库、OAuth 登录态换取项目令牌（project_token.py）。start-plan 需要
+    阿里云验证码，baton 无法服务（诚实拒绝）。
     """
     if not provider_id or not provider_id.startswith("account:"):
         return None
+    context = _individual_plan_context(provider_id, injected_path, home)
+    if context is None:
+        return None
+    family, table = context
+    key_auth = coding_plan_key_auth(provider_id, table, home)
+    if key_auth is not None:
+        return key_auth
+    # 磁盘上没有任何 key 时，用 OAuth 登录态现场换取项目令牌；换取失败如实
+    # 返回 None（后端走失败路径，不悬挂）
+    from baton.providers.zcode import project_token
+
+    try:
+        token = project_token.mint_project_token(home, family)
+    except Exception:  # noqa: BLE001 - 换取链任何意外都按无法供给处理
+        return None
+    return {"apiKey": token} if token else None
+
+
+def _individual_plan_context(
+    provider_id: str, injected_path: str | None, home: Path
+) -> tuple[str, dict | None] | None:
+    """individual coding plan 的供给上下文 (family, 内置表)；不满足供给条件返回 None。
+
+    判据：内置表规则（或 id 后缀）确认是 individual coding plan，且
+    entitled_builtin_providers 认这户有计划；start-plan 在这里被拒绝。
+    """
     found = read_builtin_table(injected_path)
     table = found[0] if found else None
     rule_mode = None
+    family: str | None = None
     for rule in zhipu_account_rules(table or {}):
         if rule.get("providerId") == provider_id:
-            rule_mode = rule.get("config", {}).get("access", {}).get("mode")
+            access = rule.get("config", {}).get("access", {})
+            rule_mode = access.get("mode")
+            account_type = access.get("accountType")
+            family = account_type if isinstance(account_type, str) else None
             break
     individual = rule_mode == "individual-coding-plan" or (
         rule_mode is None and provider_id.endswith("-individual-coding-plan")
@@ -341,6 +381,24 @@ def coding_plan_request_auth(
     if legacy_id == provider_id:
         return None
     if legacy_id not in entitled_builtin_providers(home, table):
+        return None
+    if not family:
+        # family 从 id 形态推（account:bigmodel-individual-coding-plan → bigmodel）
+        slug = provider_id.removeprefix("account:").removesuffix("-individual-coding-plan")
+        family = slug or None
+    if family is None:
+        return None
+    return family, table
+
+
+def coding_plan_key_auth(provider_id: str, table: dict | None, home: Path) -> dict | None:
+    """磁盘上现成计划 key 的凭据应答（config.json 优先，加密凭据库其次）。
+
+    只读文件、不发网络请求——probe 的离线判定与运行时换取共用这个入口的
+    前半段；换取项目令牌只在 coding_plan_request_auth 里做。
+    """
+    legacy_id = config_provider_id_for(provider_id, table)
+    if legacy_id == provider_id:
         return None
     try:
         cfg = json.loads((home / "v2" / "config.json").read_text(encoding="utf-8"))
@@ -353,3 +411,70 @@ def coding_plan_request_auth(
         pass
     stored = store_individual_coding_plan_key(read_credential_store(home), provider_id)
     return {"apiKey": stored} if stored else None
+
+
+def probe_credential_availability(injected_path: str | None, home: Path) -> tuple[bool, str]:
+    """模型凭据可用性探测：本机是否存在「baton 能实际供给」的模型凭据。
+
+    zcode 后端的账号模型需要宿主在每次模型请求前供给计划 API key（headless
+    下由 baton 承担）；第三方 provider（个人 provider_config.json 里的 api
+    配置）由后端自行加载、不需要 baton 供给。两者都没有时 turn 必然失败——
+    在这里如实报不可用，让 run / probe / metadata 在启动自检（退出码 2）
+    就失败，而不是跑到 turn 中段才报错。
+
+    只读文件、不 spawn 进程、不发网络请求（OAuth 分支只看登录态与 token
+    新鲜度）；返回 (可用, 人类可读详情)，详情不含任何密钥值。
+    """
+    # 1. 账号计划：内置表的 zhipu provider 逐个试凭据应答（命中即可用）
+    found = read_builtin_table(injected_path)
+    if found is not None:
+        table, _ = found
+        for rule in zhipu_account_rules(table):
+            provider_id = str(rule.get("providerId", ""))
+            if not provider_id:
+                continue
+            context = _individual_plan_context(provider_id, injected_path, home)
+            if (
+                context is not None
+                and coding_plan_key_auth(provider_id, context[1], home) is not None
+            ):
+                return True, f"计划凭据可用（{provider_id}）"
+        # 磁盘 key 都没有时，OAuth 登录态也能换取项目令牌。离线判定：不发网络
+        # 请求，只看登录 family 与 token 新鲜度；换取失败留给 turn 阶段如实报错。
+        from baton.providers.zcode import project_token
+
+        family = project_token.active_oauth_family(home)
+        if family and project_token.oauth_token_fresh(home, family):
+            return True, f"OAuth 登录态（{family}）可换取项目令牌"
+
+    # 2. 第三方 provider：个人配置里带 api/access 配置且未关闭的 provider 规则
+    personal = _read_json(home / "v2" / "provider_config.json")
+    if isinstance(personal, dict):
+        config_body = personal.get("config")
+        rules_root = config_body if isinstance(config_body, dict) else personal
+        provider_rules_root = rules_root.get("providerConfigRules")
+        provider_rules = (
+            provider_rules_root.get("providerRules")
+            if isinstance(provider_rules_root, dict)
+            else None
+        )
+        if isinstance(provider_rules, list):
+            for rule in provider_rules:
+                if not isinstance(rule, dict):
+                    continue
+                provider_id = str(rule.get("providerId", ""))
+                if not provider_id or provider_id.startswith("account:"):
+                    continue
+                rule_config = rule.get("config")
+                if isinstance(rule_config, dict) and rule_config.get("enabled") is False:
+                    continue
+                if isinstance(rule_config, dict) and (
+                    rule_config.get("api") or rule_config.get("access")
+                ):
+                    return True, f"第三方 provider 配置可用（{provider_id}，后端自行加载）"
+
+    return False, (
+        "zcode CLI 可启动，但没有可用的模型凭据"
+        "（账号计划无桌面可用性判定 / config.json / 计划 API key / 可用 "
+        "OAuth 登录态证据，也未配置第三方 provider）——没有 baton 能供给的凭据"
+    )

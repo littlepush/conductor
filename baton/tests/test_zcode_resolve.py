@@ -310,7 +310,8 @@ def test_catalog_zcode_entry() -> None:
 
 
 def test_probe_install_dispatch(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-    """探测分派：zcode 走启动链路，acp 沿用 PATH 可达性。"""
+    """探测分派：zcode 走启动链路 + 凭据闸门，acp 沿用 PATH 可达性。"""
+    import baton.providers.zcode.account as account_mod
     from baton.catalog import ProviderEntry
 
     node = tmp_path / "node"
@@ -321,10 +322,24 @@ def test_probe_install_dispatch(tmp_path: Path, monkeypatch: pytest.MonkeyPatch)
     monkeypatch.setenv("ZCODE_BIN", str(entry_file))
     monkeypatch.setattr(zr.shutil, "which", lambda name: None)
     monkeypatch.setattr(zr, "node_supports_sqlite", lambda candidate: True)
+    # 凭据闸门在此用例按可用桩处理（凭据判定本身在 test_zcode_account 覆盖）
+    monkeypatch.setattr(
+        account_mod, "probe_credential_availability", lambda path, home: (True, "凭据可用")
+    )
 
     probe = probe_install(ProviderEntry(name="zcode", mode="zcode", command="zcode"))
     assert probe.ok is True
     assert f"node={node}" in probe.detail
+
+    # 凭据闸门不过 → 不可用，详情带原因
+    monkeypatch.setattr(
+        account_mod,
+        "probe_credential_availability",
+        lambda path, home: (False, "没有可用的模型凭据"),
+    )
+    probe = probe_install(ProviderEntry(name="zcode", mode="zcode", command="zcode"))
+    assert probe.ok is False
+    assert "没有可用的模型凭据" in probe.detail
 
     monkeypatch.setenv("ZCODE_BIN", "/nonexistent/zcode.cjs")
     monkeypatch.setattr(zr, "candidate_nodes", lambda *a, **k: [])
