@@ -9,6 +9,7 @@ authors = [
     { name = "pushlab" },
 ]
 dependencies = [
+    "cryptography>=50.0.2",
     "httpx>=0.28.1",
     "websockets>=17.2",
 ]

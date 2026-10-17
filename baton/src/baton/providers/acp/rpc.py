@@ -40,6 +40,7 @@ class RpcConnection:
         transport: AgentTransport,
         notification_handler: Callable[[str, dict], None],
         server_request_handler: Callable[[str, dict], dict] | None = None,
+        omit_jsonrpc: bool = False,
     ) -> None:
         self._transport = transport
         self._notification_handler = notification_handler
@@ -47,10 +48,25 @@ class RpcConnection:
         self._pending: dict[object, asyncio.Future] = {}
         self._id_counter = itertools.count(1)
         self._closed = False
+        # 出站帧省略 jsonrpc 字段的方言开关：zcode app-server 的入站校验器
+        # 严格拒绝 jsonrpc 字段（成员只能出现在它认识的清单里），对接它时置 True。
+        # 入站解析不受影响——jsonrpc 字段的有无不参与响应/请求/通知的判别。
+        self._omit_jsonrpc = omit_jsonrpc
+
+    def _frame(self, message: dict) -> dict:
+        """出站帧加工：方言要求省略 jsonrpc 字段时剥掉该键，其余原样。"""
+        if self._omit_jsonrpc:
+            return {key: value for key, value in message.items() if key != "jsonrpc"}
+        return message
 
     async def start(self) -> None:
         """启动底层传输，接线回调。"""
         await self._transport.start()
+
+    @property
+    def closed(self) -> bool:
+        """连接是否已关闭（进程退出 / close 调用后为 True）。"""
+        return self._closed
 
     @property
     def transport(self) -> AgentTransport:
@@ -63,7 +79,9 @@ class RpcConnection:
         self._pending[request_id] = future
         try:
             await self._transport.send(
-                {"jsonrpc": "2.0", "id": request_id, "method": method, "params": params}
+                self._frame(
+                    {"jsonrpc": "2.0", "id": request_id, "method": method, "params": params}
+                )
             )
         except BaseException:
             self._pending.pop(request_id, None)
@@ -72,7 +90,9 @@ class RpcConnection:
 
     async def notify(self, method: str, params: dict) -> None:
         """发出通知（无应答）。"""
-        await self._transport.send({"jsonrpc": "2.0", "method": method, "params": params})
+        await self._transport.send(
+            self._frame({"jsonrpc": "2.0", "method": method, "params": params})
+        )
 
     async def close(self) -> None:
         """关连接：终止子进程并失败所有挂起请求。"""
@@ -145,7 +165,7 @@ class RpcConnection:
                     "id": message["id"],
                     "error": {"code": ERR_METHOD_NOT_FOUND, "message": str(exc)},
                 }
-        asyncio.get_running_loop().create_task(self._send_quiet(response))
+        asyncio.get_running_loop().create_task(self._send_quiet(self._frame(response)))
 
     async def _send_quiet(self, message: dict) -> None:
         with contextlib.suppress(ConnectionError):

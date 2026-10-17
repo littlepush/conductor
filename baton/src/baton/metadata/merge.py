@@ -13,8 +13,9 @@
     skills    只采信补充通道（ACP 无此概念）；主通道独立运行时该类为空列表。
     commands  主通道基线（该通知是可选行为，缺失或为空不视为权威结论），
               补充通道按 name 并集补齐。
-    thought_levels 只采信主通道（ACP 是唯一来源，镜像 skills 的规则）；
-              主通道独立运行时该类为空列表。
+    thought_levels 主通道非空时只采信主通道（opencode 的 rogue 防御不变量）；
+              主通道为空（结构性缺失，如 zcode 的档位权威来源在磁盘配置层）
+              时用补充通道按 value 并集补齐。
 
 其他：agent_name / agent_version 只取自主通道；warnings 按通道顺序汇总；
 每条数据的 source 保持产出它的通道名；最终五类清单按标识符字典序排序
@@ -106,13 +107,17 @@ def merge_results(
         [channel.commands for channel in supplement_list],
         key=lambda entry: entry.name,
     )
-    # thought_levels 只采信主通道（ACP 是唯一来源，镜像 skills 的规则；
-    # 主通道独立运行时该类为空列表）。
-    thought_levels = _merge_by_key(
-        primary.thought_levels,
-        [],
-        key=lambda entry: entry.value,
-    )
+    # thought_levels：主通道非空时只采信主通道（opencode 的 rogue 防御，
+    # 补充通道的杂项档位不得混入）；主通道为空（zcode 真机常见，档位权威
+    # 来源在磁盘配置层）时用补充通道并集补齐。
+    if primary.thought_levels:
+        thought_levels = list(primary.thought_levels)
+    else:
+        thought_levels = _merge_by_key(
+            [],
+            [channel.thought_levels for channel in supplement_list],
+            key=lambda entry: entry.value,
+        )
     # models 字段级补齐例外（设计 D6）：主通道结构性不产出 variants
     # （configOptions 无此信息），条目 id 命中且主通道 variants 为空时，
     # 用补充通道同 id 条目的 variants 补齐；主通道有值时不覆盖。

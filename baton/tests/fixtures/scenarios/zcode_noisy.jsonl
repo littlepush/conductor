@@ -1,0 +1,2 @@
+{"op":"events", "events":[{"type":"turn.started","turnId":"turn_1","payload":{}},{"type":"model.streaming","payload":{"kind":"text_delta","delta":"前半","assistantMessageId":"m1"}},{"type":"model.streaming","payload":{"kind":"unknown_kind","delta":"怪帧"}},{"type":"some.future.event","payload":{"x":1}},{"type":"turn.failed","turnId":"turn_1","payload":{"error":{"code":1308,"message":"prompt is running"}}}]}
+{"op":"raw", "line":"这不是 JSON"}

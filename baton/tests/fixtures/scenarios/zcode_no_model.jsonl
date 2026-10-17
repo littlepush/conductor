@@ -1,0 +1,3 @@
+{"op":"marker", "filename":"zcode_markers.txt"}
+{"op":"settings", "settings":{"model":{"available":[]},"thoughtLevel":{"available":[],"enabled":false}}}
+{"op":"events", "events":[{"type":"turn.started","turnId":"turn_1","payload":{}},{"type":"model.streaming","payload":{"kind":"text_delta","delta":"已绑定模型","assistantMessageId":"m1"}},{"type":"turn.completed","turnId":"turn_1","payload":{"resultType":"success"}}]}

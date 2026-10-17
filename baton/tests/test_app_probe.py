@@ -18,6 +18,7 @@ from baton.events import (
     make_event,
 )
 from baton.providers.base import Binding, TurnContext
+from baton.providers.registry import InstallProbe
 
 
 class FakeSession:
@@ -139,7 +140,9 @@ def install_fake(monkeypatch, session: FakeSession) -> FakeProvider:
     provider = FakeProvider(session)
     monkeypatch.setattr(app_module, "build_provider", lambda entry: provider)
     # 测试环境 PATH 不含真实 opencode 的安装路径，安装校验注入为已安装
-    monkeypatch.setattr(app_module, "check_install", lambda entry: "/fake/path")
+    monkeypatch.setattr(
+        app_module, "probe_install", lambda entry: InstallProbe(ok=True, detail="/fake/path")
+    )
     return provider
 
 
@@ -226,7 +229,9 @@ def test_probe_agent_unreachable_exit_code(monkeypatch, tmp_path: Path) -> None:
     monkeypatch.setattr(
         app_module, "build_provider", lambda entry: UnreachableProvider(FakeSession("s", "new"))
     )
-    monkeypatch.setattr(app_module, "check_install", lambda entry: "/fake/path")
+    monkeypatch.setattr(
+        app_module, "probe_install", lambda entry: InstallProbe(ok=True, detail="/fake/path")
+    )
 
     import io
 

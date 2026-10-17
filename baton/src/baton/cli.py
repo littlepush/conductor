@@ -2,7 +2,7 @@
 
 - run：正式入口，由 server 按 turn spawn 的内部子进程（P2 已实现）；
 - probe：不连 server 的本地调试模式（P1 已实现，见 baton.app.probe_main）；
-- providers：查看内置 catalog 与本机安装状态（P1 已实现 providers list）；
+- providers：查看内置 catalog 与本机可用状态（mode 感知探测；zcode 列出解析出的启动链路）；
 - doctor：环境自检（P5 已实现）；
 - metadata：能力探测——输出 provider 支持的 models / agents / skills /
   commands / thought_levels 五类清单（M4 已实现，支持 --workdir / --json）。
@@ -25,7 +25,7 @@ from baton.app import doctor_entry, metadata_entry, probe_entry, providers_list_
 COMMANDS: list[tuple[str, str]] = [
     ("run", "正式入口：由 server 按 turn spawn 的内部子进程"),
     ("probe", "调试入口：不连 server，本地直接跑一个 turn"),
-    ("providers", "查看内置 catalog 与本机安装状态"),
+    ("providers", "查看内置 catalog 与本机可用状态"),
     ("doctor", "自检：server 可达性 / 安装状态 / 日志目录可写性"),
     (
         "metadata",
@@ -149,7 +149,7 @@ def build_parser() -> argparse.ArgumentParser:
 
 
 def _cmd_providers_list(args: argparse.Namespace) -> int:
-    """providers list：内置 catalog 与本机安装状态。"""
+    """providers list：内置 catalog 与本机可用状态。"""
     return providers_list_entry()
 
 

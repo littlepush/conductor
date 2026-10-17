@@ -1,0 +1,3 @@
+{"op":"marker", "filename":"zcode_markers.txt"}
+{"op":"reject", "method":"session/setMode", "code":-32602, "message":"unknown mode"}
+{"op":"events", "events":[{"type":"turn.started","turnId":"turn_1","payload":{}},{"type":"turn.completed","turnId":"turn_1","payload":{"resultType":"success"}}]}

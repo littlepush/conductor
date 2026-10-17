@@ -81,6 +81,14 @@ def _build_collector(entry: ProviderEntry, channel: str) -> MetadataCollector:
         from baton.metadata.opencode_server import OpencodeServerCollector
 
         return OpencodeServerCollector(entry)
+    if channel == "zcode-rpc":
+        from baton.metadata.zcode_rpc import ZcodeRpcCollector
+
+        return ZcodeRpcCollector(entry)
+    if channel == "zcode-fs":
+        from baton.metadata.zcode_fs import ZcodeFsCollector
+
+        return ZcodeFsCollector(entry)
     raise StartupCheckError(
         f"provider {entry.name} 声明了未知或未实现的 metadata 采集通道：{channel}"
     )
