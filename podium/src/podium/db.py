@@ -24,7 +24,7 @@ from pathlib import Path
 
 import aiosqlite
 
-SCHEMA_VERSION = 2
+SCHEMA_VERSION = 3
 
 _SCHEMA_SQL = """
 CREATE TABLE IF NOT EXISTS meta (
@@ -164,8 +164,10 @@ CREATE TABLE IF NOT EXISTS messages (
 );
 -- 唯一索引必须含 role：协议闭合判定允许「role 变化而 message_id 不变」的合法流，
 -- 与聚合键 (session_id, message_id, subagent) + role 严格一致。
+-- job_id 纳入唯一索引（schema v3，C4 e2e 发现）：编排 turn 内不同 job 的
+-- message_id 可能相同（各 agent 会话独立生成），按 job 归因共存互不覆盖。
 CREATE UNIQUE INDEX IF NOT EXISTS idx_messages_dedup
-    ON messages(turn_id, message_id, role, ifnull(subagent, ''));
+    ON messages(turn_id, message_id, role, ifnull(subagent, ''), ifnull(job_id, ''));
 CREATE INDEX IF NOT EXISTS idx_messages_session ON messages(session_id, id);
 
 CREATE TABLE IF NOT EXISTS tool_calls (
@@ -358,16 +360,27 @@ class Database:
         await self._conn.execute("PRAGMA journal_mode = WAL")
 
     async def init_schema(self) -> None:
-        """建齐全部表与索引；v1 旧库先做一次 v1→v2 迁移（版本号守卫，只跑一次）。"""
+        """建齐全部表与索引；v1 / v2 旧库做对应迁移（版本号守卫，只跑一次）。"""
         conn = self.connection
         version = await self._read_version()
         if version == 1:
             # 只有 v1 旧库才走迁移（新库的 turns / bindings 由下面的完整
             # schema 直接建出 v2 形态，不需要也不允许跑复制语句）
             await self._run_migration()
+            # job_id 归因列先补齐（v1 迁移路径），再建 messages 上的去重唯一
+            # 索引（索引定义含 job_id，列必须先存在）
+            for table in ("messages", "events"):
+                await self._add_column_if_missing(table, "job_id", "TEXT")
         await conn.executescript(_SCHEMA_SQL)
-        for table in ("messages", "events"):
-            await self._add_column_if_missing(table, "job_id", "TEXT")
+        if version is not None and version < 3:
+            # v2 → v3：messages 去重唯一索引纳入 job_id（C4 e2e 发现：编排
+            # turn 内不同 job 的 message_id 可能相同，按 job 归因共存）
+            await conn.execute("DROP INDEX IF EXISTS idx_messages_dedup")
+            await conn.execute(
+                "CREATE UNIQUE INDEX IF NOT EXISTS idx_messages_dedup"
+                " ON messages(turn_id, message_id, role, ifnull(subagent, ''),"
+                " ifnull(job_id, ''))"
+            )
         await conn.execute(
             "INSERT INTO meta(key, value) VALUES ('schema_version', ?)"
             " ON CONFLICT(key) DO UPDATE SET value = excluded.value",
