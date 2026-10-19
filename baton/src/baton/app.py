@@ -345,6 +345,7 @@ async def run_main(
     server_url_cli: str | None,
     agent_cli: str | None = None,
     thought_level_cli: str | None = None,
+    conversation_cli: str | None = None,
 ) -> int:
     """run 命令主体：server 按 turn spawn 的正式入口（设计文档 §4.1 全生命周期）。
 
@@ -352,7 +353,12 @@ async def run_main(
     （new 时写回 binding；带 --agent 时先按能力切换 mode，未知 agent → 2）→
     session_started 上行 → 等待 prompt 命令 → 执行 turn → turn_finished →
     优雅关闭 → 退出码 0（error 收尾 / 暂存超限 4）。
+
+    conversation_cli 为对话槽位（--conversation，可选）：缺省 None 等价主槽
+    main——binding 读写走既有冻结路径，行为与旧版完全一致；显式槽位走带槽位
+    形态路径（设计 §4.7）。
     """
+    conversation = conversation_cli or "main"
 
     def out_print(text: str) -> None:
         print(text, file=sys.stdout, flush=True)
@@ -383,7 +389,7 @@ async def run_main(
         return exc.exit_code
 
     baton_instance = new_baton_instance()
-    ctx = TurnContext(session_id=session_id, provider=provider_name)
+    ctx = TurnContext(session_id=session_id, provider=provider_name, conversation=conversation)
     channel = WsChannel(
         server_url,
         session_id=session_id,
@@ -436,11 +442,11 @@ async def run_main(
             # §3.5：exec 无状态——binding 查询照走但恒按 miss 处理，
             # 无 provider 会话 id 可写回（不执行 PUT），不产生 binding 事件。
             with contextlib.suppress(BindingHttpError):
-                await client.get(session_id, provider_name)
+                await client.get(session_id, provider_name, conversation)
             agent_session_id = None
         else:
             try:
-                agent_session_id = await client.get(session_id, provider_name)
+                agent_session_id = await client.get(session_id, provider_name, conversation)
             except BindingHttpError as exc:
                 # 查询失败按 miss 继续本 turn（写回仍会尝试；server 可从 session_started 补记）
                 yield make_event(
@@ -457,7 +463,9 @@ async def run_main(
         holder["session"] = session
         if entry.mode != "exec" and session.resumed == "new":
             # 查无 binding → new → 写回；写回失败不阻断 turn（§2.3）
-            written = await client.put(session_id, provider_name, session.agent_session_id)
+            written = await client.put(
+                session_id, provider_name, session.agent_session_id, conversation
+            )
             if not written:
                 yield make_event(
                     EVENT_ERROR,
@@ -588,6 +596,7 @@ def run_entry(args: argparse.Namespace) -> int:
             server_url_cli=args.server_url,
             agent_cli=getattr(args, "agent", None),
             thought_level_cli=getattr(args, "thought_level", None),
+            conversation_cli=getattr(args, "conversation", None),
         )
     )
 

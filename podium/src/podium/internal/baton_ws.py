@@ -227,8 +227,15 @@ async def _handle_event(
         if ctx.job_id is not None and isinstance(agent_session_id, str) and agent_session_id:
             await store.update_job(ctx.job_id, agent_session_id=agent_session_id)
         if isinstance(agent_session_id, str) and agent_session_id:
-            # binding 冗余补记（协议 §4：双通道互为冗余）
-            await store.put_binding(ctx.session_id, ctx.provider, agent_session_id, now_ts())
+            # binding 冗余补记（协议 §4：双通道互为冗余；槽位 = 在途 job 的
+            # 对话槽位，None 等价主槽 main）
+            await store.put_binding(
+                ctx.session_id,
+                ctx.provider,
+                agent_session_id,
+                now_ts(),
+                conversation=ctx.conversation or "main",
+            )
         prompt_frame = {
             "frame": "command",
             "cmd": "prompt",

@@ -99,6 +99,9 @@ class ActiveTurn:
     thought_level: str | None = None
     job_id: str | None = None
     job_provider: str | None = None
+    # 对话槽位（设计 §4.7，C2）：None = 主槽 main（简单 turn，spawn 不传参，
+    # 行为与旧版逐字一致）；编排步骤的槽位寻址属 C3
+    conversation: str | None = None
     # 格式修复重跑计数（同 job 重跑不新增行；重跑触发判定在 JobRunner）
     format_retry_count: int = 0
     baton_instance: str | None = None

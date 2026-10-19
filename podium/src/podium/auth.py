@@ -57,17 +57,25 @@ def is_loopback(remote: str) -> bool:
 
 
 def is_internal_path(path: str) -> bool:
-    """是否内部端点路径（/ws/baton 与 binding；binding 无 /api 前缀，路径冻结）。"""
+    """是否内部端点路径（/ws/baton 与 binding；binding 无 /api 前缀）。
+
+    两种 binding 形态（设计 §4.7）：
+    - 无槽位（冻结）：/sessions/{sid}/providers/{provider}/binding；
+    - 对话槽位（C2）：/sessions/{sid}/providers/{provider}/conversations/{slot}/binding。
+    """
     if path == WS_BATON_PATH:
         return True
-    # binding 路径形态：/sessions/{sid}/providers/{provider}/binding
     parts = path.strip("/").split("/")
-    return (
-        len(parts) == 5
-        and parts[0] == "sessions"
-        and parts[2] == "providers"
-        and parts[4] == "binding"
-    )
+    if len(parts) == 5:
+        return parts[0] == "sessions" and parts[2] == "providers" and parts[4] == "binding"
+    if len(parts) == 7:
+        return (
+            parts[0] == "sessions"
+            and parts[2] == "providers"
+            and parts[4] == "conversations"
+            and parts[6] == "binding"
+        )
+    return False
 
 
 def _bearer_token(request: web.Request) -> str | None:
