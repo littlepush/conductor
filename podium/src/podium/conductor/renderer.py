@@ -92,16 +92,54 @@ def _check_size(sections: list[tuple[str, str]]) -> str:
     )
 
 
+# turn 级桥接的背景说明权威原文（§4.11.3，C6；{history_url} 为会话历史查询端点）
+BRIDGE_NOTE_LINES = (
+    "本轮之前的对话由另一个不同的工作流处理，本轮按新的安排执行。",
+    "如需了解本轮之前的完整对话历史，可调用 GET {history_url}（分页查询本会话的历史消息）。",
+)
+HEADING_PREV_TURN_RESULT = "# 上一轮任务的结果"
+HEADING_BRIDGE_NOTE = "# 背景说明"
+
+
+def render_bridge_sections(*, prev_response: str | None, history_url: str) -> str:
+    """编排切换桥接段（§4.11.3，插在「用户输入」段之后）。
+
+    - prev_response 非空：「上一轮任务的结果」段（上一 turn 的 final
+      response 全文）+「背景说明」段；
+    - prev_response 为空（失败 / 中断终态）：结果段整段省略，仅背景说明。
+    """
+    note = "\n".join(line.replace("{history_url}", history_url) for line in BRIDGE_NOTE_LINES)
+    if prev_response:
+        return f"{HEADING_PREV_TURN_RESULT}\n{prev_response}\n\n{HEADING_BRIDGE_NOTE}\n{note}"
+    return f"{HEADING_BRIDGE_NOTE}\n{note}"
+
+
+def render_sugared_single_prompt(
+    *, user_input: str, prev_response: str | None, history_url: str
+) -> str:
+    """糖化 single 的桥接 prompt（§4.11.3：用户输入 + 上一轮任务的结果 +
+    背景说明；糖化 single 无 config 段）。超过 1 MiB 抛 PromptAssemblyError。"""
+    sections = [f"{HEADING_USER_INPUT}\n{user_input}"]
+    if prev_response:
+        sections.append(f"{HEADING_PREV_TURN_RESULT}\n{prev_response}")
+    note = "\n".join(line.replace("{history_url}", history_url) for line in BRIDGE_NOTE_LINES)
+    sections.append(f"{HEADING_BRIDGE_NOTE}\n{note}")
+    return _join_sections(sections)
+
+
 def render_step_prompt(
     *,
     user_input: str,
     config: str,
     previous_output: str | None = None,
     extra_inputs: list[tuple[str, str]] | None = None,
+    bridge_text: str | None = None,
 ) -> str:
     """四段式拼接一个步骤执行的完整 prompt（§4.1）。
 
     - user_input：本次 turn 的用户输入全文（每步骤恒定携带）；
+    - bridge_text：编排切换桥接段（§4.11.3，C6；仅入口步骤且编排标识变化
+      时由调用方提供，插在「用户输入」段之后；None = 不桥接）；
     - previous_output：触发本次转移的来源 job 的最终消息全文；None 时整段省略
       （入口步骤没有来源 job）；
     - extra_inputs：(key, content) 列表，按声明顺序渲染为 `## <key>` 小节、
@@ -110,6 +148,8 @@ def render_step_prompt(
     超过 1 MiB 抛 PromptAssemblyError。
     """
     sections: list[tuple[str, str]] = [("用户输入", f"{HEADING_USER_INPUT}\n{user_input}")]
+    if bridge_text:
+        sections.append(("编排切换桥接", bridge_text))
     if previous_output is not None:
         sections.append(("上一步骤输出", f"{HEADING_PREVIOUS_OUTPUT}\n{previous_output}"))
     if extra_inputs:

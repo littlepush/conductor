@@ -190,3 +190,65 @@ def test_structure_description_five_types() -> None:
 def test_formatter_prompt_oversize_fails() -> None:
     with pytest.raises(PromptAssemblyError):
         render_formatter_prompt(response_text="字" * (1024 * 1024), format_spec={"type": "boolean"})
+
+
+# ---- C6：编排切换桥接段 ----
+
+
+def test_bridge_sections_with_prev_response() -> None:
+    """桥接段权威格式逐字断言（含上一轮结果 + 背景说明 + 历史查询指引）。"""
+    from podium.conductor.renderer import render_bridge_sections
+
+    assert render_bridge_sections(
+        prev_response="上一轮的交付全文",
+        history_url="http://127.0.0.1:4099/api/sessions/cs_x/messages",
+    ) == (
+        "# 上一轮任务的结果\n上一轮的交付全文\n"
+        "\n# 背景说明\n本轮之前的对话由另一个不同的工作流处理，本轮按新的安排执行。\n"
+        "如需了解本轮之前的完整对话历史，可调用 GET "
+        "http://127.0.0.1:4099/api/sessions/cs_x/messages（分页查询本会话的历史消息）。"
+    )
+
+
+def test_bridge_sections_omits_empty_result() -> None:
+    """上一轮结果为空（失败 / 中断终态）：结果段整段省略，仅背景说明。"""
+    from podium.conductor.renderer import render_bridge_sections
+
+    assert render_bridge_sections(
+        prev_response=None, history_url="http://h/api/sessions/cs_x/messages"
+    ) == (
+        "# 背景说明\n本轮之前的对话由另一个不同的工作流处理，本轮按新的安排执行。\n"
+        "如需了解本轮之前的完整对话历史，可调用 GET http://h/api/sessions/cs_x/messages"
+        "（分页查询本会话的历史消息）。"
+    )
+
+
+def test_sugared_single_prompt_layout() -> None:
+    """糖化 single 桥接 prompt：用户输入 + 上一轮任务的结果 + 背景说明（无 config 段）。"""
+    from podium.conductor.renderer import render_sugared_single_prompt
+
+    assert render_sugared_single_prompt(
+        user_input="换人后的输入",
+        prev_response="A 的工作结果",
+        history_url="http://h/api/sessions/cs_x/messages",
+    ) == (
+        "# 用户输入\n换人后的输入\n"
+        "\n# 上一轮任务的结果\nA 的工作结果\n"
+        "\n# 背景说明\n本轮之前的对话由另一个不同的工作流处理，本轮按新的安排执行。\n"
+        "如需了解本轮之前的完整对话历史，可调用 GET http://h/api/sessions/cs_x/messages"
+        "（分页查询本会话的历史消息）。"
+    )
+
+
+def test_step_prompt_bridge_inserted_after_user_input() -> None:
+    """编排入口桥接：桥接段插在「用户输入」之后、「上一步骤输出 / 额外补充」之前。"""
+    prompt = render_step_prompt(
+        user_input="编排输入",
+        config="做 A",
+        bridge_text="# 上一轮任务的结果\nX\n\n# 背景说明\n说明文字",
+    )
+    assert prompt == (
+        "# 用户输入\n编排输入\n"
+        "\n# 上一轮任务的结果\nX\n\n# 背景说明\n说明文字\n"
+        "\n# 你要做的事情\n做 A"
+    )

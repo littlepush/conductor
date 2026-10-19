@@ -175,6 +175,7 @@ pending ──spawn 成功──▶ running ──┬─ turn_finished(end_turn)
 | C3 | 重跑与取消的收口方式 | 重跑循环不取消执行协程（wait_for 会丢对账落库）：步骤级超时 / turn 级超时改为「终止进程 → 等任务自然收口」，配合句柄标记（user_cancel_requested / deadline_exceeded）在 job 对账后停止推进——步骤超时按 cancelled 可被转移条件路由，turn 超时落 failed(turn_timeout) |
 | C4 | **端到端与打包验证** | 新增 WS 版受控 baton（fake_baton_ws.py：真实 /ws/baton 通道 + 槽位脚本轮次），e2e 走通 dev-pipeline（成功含返工 / 失败终止 / 取消 / 超时四路径）；PyInstaller 打包 podium + baton 并以二进制完成编排链路安装验证；模板静态校验放宽 agent 步骤 provider 可省略（§4.5 会话缺省回退的前置） |
 | C4 | **schema v3：messages 去重索引纳入 job_id** | e2e 发现：编排 turn 内不同 job 的 message_id 可能相同（各 agent 会话独立生成），旧唯一索引 (turn, message_id, role, subagent) 误判冲突；重建为含 ifnull(job_id,'') 的五列索引（迁移按版本守卫自动执行） |
+| C6 | **single 归一与编排切换桥接** | simple turn 实现为糖化的隐式单步模板（标识 `__single__:<provider>`）：同 provider 连续 single 的 prompt 块原样下发（与既有 single 对话逐字等价）；跨编排切换（编排标识 = 模板名 + 版本 + entry provider，标识不同）时入口 prompt 经桥接段获得上一轮交付（用户输入 + 上一轮任务的结果 + 背景说明含历史查询指引，权威原文见 templates.md §7.4）；编排 turn 的 provider 列统一记 entry provider（消除 NULL）；?provider= 过滤对全部 turn 生效；mode 字段废弃标注（迁移期保留） |
 
 ## 8. 与 baton 的依赖边界
 

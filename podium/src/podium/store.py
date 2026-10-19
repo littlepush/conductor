@@ -227,14 +227,13 @@ class Store:
     ) -> tuple[list[dict[str, Any]], int]:
         """会话的 turn 列表（按插入倒序，§8.3），返回 (当前页行, 总数)。
 
-        过滤语义（§4.5）：?provider= 只匹配单一 turn（mode='single' 且
-        provider 相等，编排 turn 的 provider 为 NULL 不参与）；?mode= 按模式
-        过滤（single / orchestrated）。
+        过滤语义（C6 §4.11.4 收敛）：?provider= 对全部 turn 生效（编排
+        turn 的 provider 统一记 entry 步骤 provider）；?mode= 按模式过滤
+        （single / orchestrated；字段已废弃标注，迁移期保留）。
         """
         where = ["session_id = ?"]
         values: list[Any] = [session_id]
         if provider is not None:
-            where.append("mode = 'single'")
             where.append("provider = ?")
             values.append(provider)
         if mode is not None:
@@ -367,6 +366,15 @@ class Store:
         )
         await self._conn.commit()
         return cursor.rowcount or 0
+
+    async def get_last_turn(self, session_id: str) -> dict[str, Any] | None:
+        """会话最近的一个 turn（桥接判定用；无则 None）。"""
+        async with self._conn.execute(
+            "SELECT * FROM turns WHERE session_id = ? ORDER BY created_at DESC, rowid DESC LIMIT 1",
+            (session_id,),
+        ) as cursor:
+            row = await cursor.fetchone()
+        return _row_to_dict(row, cursor) if row is not None else None
 
     async def get_waiting_human_job(self, turn_id: str) -> dict[str, Any] | None:
         """turn 的 waiting_human job（人工确认节点的在途等待；无则 None）。"""

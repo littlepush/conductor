@@ -48,6 +48,7 @@ from podium.conductor.renderer import (
     PROMPT_ASSEMBLY_ERROR,
     PromptAssemblyError,
     ensure_prompt_size,
+    render_bridge_sections,
     render_formatter_prompt,
     render_step_prompt,
 )
@@ -176,6 +177,7 @@ class Engine:
         default_provider: str | None,
         handle: OrchestrationHandle | None = None,
         resume_job_id: str | None = None,
+        bridge: dict | None = None,
     ) -> None:
         """驱动一个编排 turn 到终态（由 TurnManager 的任务调用，单一出口兜底）。
 
@@ -196,6 +198,7 @@ class Engine:
                 prompt_blocks=prompt_blocks,
                 default_provider=default_provider,
                 resume_job_id=resume_job_id,
+                bridge=bridge,
             )
         except Exception as exc:  # noqa: BLE001 - 引擎内部异常兜底：turn 必达终态
             logger.exception("编排 turn %s 引擎异常", turn_id)
@@ -253,6 +256,7 @@ class Engine:
         prompt_blocks: list[dict],
         default_provider: str | None,
         resume_job_id: str | None = None,
+        bridge: dict | None = None,
     ) -> None:
         steps: dict = template.get("steps", {})
         rules_by_from: dict[str, list[dict]] = {}
@@ -285,6 +289,9 @@ class Engine:
             extracted_output = None
             # C5 恢复：从已提交的 waiting_human job 接续（转移评估起，不重放）
             resume_mode = resume_job_id is not None
+            # C6 编排切换桥接：仅作用于入口步骤（第一个 job），且发布方判定
+            # 编排标识变化时提供（§4.11.3）
+            bridge_pending = bridge is not None
             if resume_mode:
                 resume_row = await self._store.get_job(resume_job_id)
                 current_step = resume_row["step_id"]
@@ -448,11 +455,20 @@ class Engine:
                             f"步骤 {current_step} 读取产物 {missing_key!r} 时不存在",
                         )
                         return
+                    # C6 编排切换桥接：仅入口步骤第一个 job 消费一次
+                    bridge_text = None
+                    if bridge_pending:
+                        bridge_pending = False
+                        bridge_text = render_bridge_sections(
+                            prev_response=bridge.get("prev_response"),
+                            history_url=bridge.get("history_url", ""),
+                        )
                     prompt = render_step_prompt(
                         user_input=user_text,
                         config=str(step.get("config", "")),
                         previous_output=prev_output,
                         extra_inputs=extra,
+                        bridge_text=bridge_text,
                     )
                     # 契约追加文本同受 1 MiB 拼接上限约束（§4.1 长度保护）
                     prompt = append_contract(prompt, step.get("output"))

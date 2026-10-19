@@ -86,9 +86,14 @@ curl -X POST http://127.0.0.1:4099/api/sessions \
     （透传），无法生效时 baton 上报 `thought_level_apply_failed` error 事件降级，
     **turn 不阻断**；
   - `conductor_template` 可选（C3）= 编排模板名（api.md §11 创建）。出现即本
-    turn 为**编排 turn**（`mode=orchestrated`，`provider` 字段为 `null`）：
-    `provider` 变为可选（各步骤回退会话缺省值，仍缺的步骤 → 400 并指名步骤）；
-    发布时对模板做完整快照保存到 turn 行（`template_json`，不对接口返回）。
+    turn 为**编排 turn**（`mode=orchestrated`）：`provider` 变为可选（各步骤
+    回退会话缺省值，仍缺的步骤 → 400 并指名步骤）；发布时对模板做完整快照
+    保存到 turn 行（`template_json`，不对接口返回）。C6 收敛：编排 turn 的
+    `provider` 字段统一记录**入口（entry）步骤解析出的 provider**（不再为
+    null）；simple turn（无 `conductor_template`）实现为糖化的隐式单步模板
+    （标识 `__single__:<provider>`，对外行为与既有 single 对话逐字等价）。
+    跨编排切换（编排标识变化）时入口 prompt 经**桥接段**获得上一轮交付——
+    触发规则与格式见 templates.md「编排切换桥接」。
 - 响应 `202`：
 
 ```json
@@ -112,8 +117,8 @@ curl -X POST http://127.0.0.1:4099/api/sessions/$SID/turns \
 ### 4.2a turn 列表过滤（C3）
 
 ```
-GET /api/sessions/{sid}/turns?provider=fake     # 只匹配单一 turn（mode=single 且 provider 相等；编排 turn 不参与）
-GET /api/sessions/{sid}/turns?mode=orchestrated # 按模式过滤：single | orchestrated（其它值 400）
+GET /api/sessions/{sid}/turns?provider=fake     # 按 provider 匹配全部 turn（C6 收敛：编排 turn 统一记 entry provider）
+GET /api/sessions/{sid}/turns?mode=orchestrated # 按模式过滤：single | orchestrated（其它值 400；mode 字段已废弃标注，迁移期保留）
 ```
 
 ### 4.2b turn 详情扩展（C3）
@@ -122,8 +127,9 @@ GET /api/sessions/{sid}/turns?mode=orchestrated # 按模式过滤：single | orc
 
 | 字段 | 说明 |
 | --- | --- |
-| `mode` | `single`（现状行为）/ `orchestrated`（编排 turn） |
-| `template_name` / `template_version` | 编排 turn 的模板快照标识（单一 turn 为 null） |
+| `mode` | `single` / `orchestrated`（**已废弃标注**：迁移期保留，最终移除——模式区分由编排标识承载） |
+| `template_name` / `template_version` | 编排 turn 的模板快照标识（simple turn 实现为糖化隐式模板 `__single__:<provider>`，仅作内部标识，不对接口暴露） |
+| `provider` | C6 收敛：全部 turn 统一记录 entry 步骤解析出的 provider（编排 turn 不再为 null） |
 | `response` | 终态回复（C3）：成功终态按模板 `final_response` 规则计算（缺省 = 最后执行的 step 输出；`{"artifact": key}` = 该产物 content）；失败 / 取消 / 中断终态为 `null` |
 | `jobs` | 全部 job 行（`GET …/jobs` 同源；含 step 与 formatter 两类） |
 | `deliverables` | 模板声明的交付 key 清单（单一 turn 为 `[]`） |

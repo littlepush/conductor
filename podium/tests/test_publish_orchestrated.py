@@ -55,6 +55,7 @@ class ScriptedRunner:
         self.real = real_runner
         self.outputs = outputs
         self.status = status
+        self.server_base_url = real_runner.server_base_url
 
     async def run_job(self, ctx, *, retry_decider=None):
         store = self.real._store  # noqa: SLF001 - 测试布线
@@ -134,7 +135,7 @@ async def test_publish_orchestrated_turn_end_to_end(podium_config, tmp_path) -> 
         row = await wait_turn(pod.store, turn_id)
         assert row["status"] == "completed"
         assert row["mode"] == "orchestrated"
-        assert row["provider"] is None
+        assert row["provider"] == "fake"  # C6 收敛：统一记 entry 步骤 provider
         assert row["template_name"] == "demo-pipeline"
         assert row["response_text"] == "完成"  # 缺省回复 = 最后执行的 step 输出
         # turn 详情：jobs / deliverables / response
@@ -276,8 +277,12 @@ async def test_turn_list_filters_provider_and_mode(podium_config, tmp_path) -> N
         base = f"{pod.base_url}/api/sessions/{session_id}/turns"
         status, listing = await http_json("GET", f"{base}?provider=fake")
         assert status == 200
-        assert listing["total"] == 1
-        assert listing["items"][0]["mode"] == "single"
+        # C6 收敛：编排 turn 的 provider = entry 步骤 provider，?provider= 对
+        # 全部 turn 生效（单一 + 编排各 1）
+        assert listing["total"] == 2
+        assert {i["mode"] for i in listing["items"]} == {"single", "orchestrated"}
+        status, listing = await http_json("GET", f"{base}?provider=ghost")
+        assert listing["total"] == 0
         status, listing = await http_json("GET", f"{base}?mode=orchestrated")
         assert listing["total"] == 1
         assert listing["items"][0]["mode"] == "orchestrated"

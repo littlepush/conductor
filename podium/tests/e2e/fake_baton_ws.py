@@ -185,6 +185,15 @@ async def run(args: argparse.Namespace) -> int:
                 frame = json.loads((await asyncio.wait_for(ws.receive(), 10)).data)
                 if frame.get("cmd") == "prompt":
                     got_prompt = True
+                    # C6 e2e：把收到的 prompt 块落盘（桥接 / 等价断言用）
+                    prompt_dir = os.environ.get("ORCH_PROMPT_DIR")
+                    if prompt_dir:
+                        with open(
+                            os.path.join(prompt_dir, f"{conversation or 'main'}.prompt.json"),
+                            "w",
+                            encoding="utf-8",
+                        ) as f:
+                            json.dump(frame.get("prompt"), f, ensure_ascii=False)
                 elif frame.get("cmd") == "cancel_turn":
                     await emit_round(ws, {"texts": [], "stop_reason": "cancelled"}, args, instance)
                     return 0
