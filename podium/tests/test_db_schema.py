@@ -13,7 +13,7 @@ from podium.db import SCHEMA_VERSION, Database, read_schema_version
 
 @pytest.mark.asyncio
 async def test_turns_table_has_thought_level_column(tmp_path: Path) -> None:
-    """新建库 init_schema 后 turns 含 thought_level 列（nullable），meta.schema_version == 2。"""
+    """新建库 init_schema 后 turns 含 thought_level 列（nullable），meta.schema_version 与常量一致。"""
     db_path = tmp_path / "podium.db"
     db = Database(db_path)
     await db.connect()
@@ -25,7 +25,7 @@ async def test_turns_table_has_thought_level_column(tmp_path: Path) -> None:
         ):
             columns = {row[1] for row in await cursor.fetchall()}
         assert "thought_level" in columns
-        assert await read_schema_version(db_path) == SCHEMA_VERSION == 2
+        assert await read_schema_version(db_path) == SCHEMA_VERSION == 3
     finally:
         await db.close()
 

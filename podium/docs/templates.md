@@ -2,15 +2,14 @@
 
 | 项目 | 内容 |
 | --- | --- |
-| 状态 | C0 交付（模板 DSL 与静态校验的权威来源；运行期行为标注待后续阶段） |
+| 状态 | C4 交付（模板 DSL、静态校验与编排运行期的权威来源；C5 human 步骤运行期与 C6 桥接另行交付） |
 | 关联 | 设计文档《Conductor 编排能力设计》§4 / §8；API 端点见 api.md §11 |
 | 日期 | 2026-10-17 |
 
 模板是编排工作流的声明式定义：步骤 + 转移规则 + 产物声明。一次用户输入
 （一个 turn）按模板依次调度多个 provider/agent，上下文由 podium 统一拼接。
 模板存于 podium 数据库（唯一权威来源），经 `/api/templates` 管理（api.md §11），
-每次覆盖更新版本自增；发布 turn 时对模板做完整快照保存到 turn 行（快照机制
-随编排发布交付，属后续阶段）。
+每次覆盖更新版本自增；发布编排 turn 时对模板做完整快照保存到 turn 行（可复现、可排障，已交付）。
 
 ---
 
@@ -46,24 +45,24 @@ a 的输出（未配置 final_response 的缺省行为，见 §5）。
 | `transitions` | 列表 | 否 | 转移规则列表，至多 64 条（缺省为空列表） |
 | `deliverables` | 字符串列表 | 否 | 交付物清单（key 列表）；每个 key 必须存在写入声明 |
 | `final_response` | 对象 | 否 | turn 最终回复取值，只允许 `{"artifact": "<key>"}` 形态（§5） |
-| `timeout_seconds` | 正数 / null | 否 | 整个 turn 的总时长上限；超时取消当前 job 后 turn 失败（运行期行为待后续阶段） |
+| `timeout_seconds` | 正数 / null | 否 | 整个 turn 的总时长上限；超时取消当前 job 后 turn 失败（error_code=turn_timeout；已交付） |
 | `formatter` | 对象 | 否 | 声明了 format 的步骤共用的格式化执行者：只允许 `provider`（非空字符串，必填）与 `agent`（可空）两个键；缺省使用步骤自身的 provider 与默认 agent（§6.3） |
 
 ### 2.2 步骤字段
 
 | 字段 | 类型 | 必填 | 说明 |
 | --- | --- | --- | --- |
-| `type` | 字符串 | 否 | `agent`（缺省，现有全部步骤）或 `human`（人工确认节点；执行机制与提交协议属后续阶段交付，静态约束见 §7） |
+| `type` | 字符串 | 否 | `agent`（缺省，现有全部步骤）或 `human`（人工确认节点；静态约束见 §7；等待 / 提交协议属 C5 交付（引擎遇 human 步骤落 step_unsupported 失败）） |
 | `provider` | 字符串 | agent 步骤必填 | agent 后端（human 步骤不得声明） |
 | `agent` | 字符串 / null | 否 | 目标主 agent id；缺省用 provider 默认 agent |
 | `workdir` | 字符串 / null | 否 | 步骤工作目录；缺省回退 turn 的 workdir |
 | `thought_level` | 字符串 / null | 否 | 语义与发布参数一致（human 步骤不得声明） |
-| `timeout_seconds` | 正数 / null | 否 | 步骤级超时；缺省不限时（运行期行为待后续阶段） |
+| `timeout_seconds` | 正数 / null | 否 | 步骤级超时；缺省不限时；到点终止进程，job 收口为 cancelled，转移条件可按 status=cancelled 路由（已交付） |
 | `config` | 字符串 | 是 | **步骤指令**——模板作者编写的唯一提示词内容，必填且非空（纯空白视为空）；不支持任何变量引用（§3） |
 | `extra_inputs` | 字符串列表 | 否 | 额外输入声明：读取哪些 key，按声明顺序注入拼接的「额外补充的信息」段（§4.2） |
 | `output` | 对象 | 否 | 输出契约：`{"type": "marker", "name": …, "pattern": …}` 或 `{"type": "json", "name": …, "fields": […]}`（§6.1） |
 | `artifact` | 对象 | 否 | 产物写入声明：`name`（key，模板内唯一）、`update_mode`（`overwrite` 覆盖更新=缺省 / `append` 增量叠加）、`format`（可选，§6.2） |
-| `format_retries` | 整数 | 否 | 格式修复重试次数，0–2，缺省 1（运行期行为待后续阶段） |
+| `format_retries` | 整数 | 否 | 格式修复重试次数，0–2，缺省 1；同 job 重跑不新增行（已交付，见 §6.1 修复机制） |
 
 ## 3. 四段式提示词拼接（固定格式，作者只写第四段）
 
@@ -166,8 +165,22 @@ job 历史与错误信息定位问题。
 对系统规范明确禁止任何附加输出的 agent，不应声明输出契约——改用 `status`
 条件等无契约手段路由。转移条件引用写法：`{"output.verdict": "通过"}`。
 
-（podium 自动追加的格式要求原文与格式修复重跑机制属运行期行为，随引擎阶段
-交付本节补全。）
+**podium 自动追加的格式要求**：在四段拼接结果末尾追加以下权威原文（追加不改写）——
+
+```
+---（编排系统附加，不改变你的任何输出规范）---
+请在完成你的全部正常输出之后，于回复最末尾追加单独一行，格式为「VERDICT: 结论」。
+结论只能从以下取值中选择：<枚举以「 / 」分隔>。此行仅供流程调度使用。
+```
+
+json 契约同款结构（末尾追加 ```json 围栏块 + 字段清单 + 「此块仅供流程调度使用」）。
+
+**格式修复重跑（已交付）**：解析失败 → 同 job 重跑（不新增 job 行，
+format_retry_count 递增，纠正提示以增量消息经同一对话槽位续接下发：
+「你上一次回复的结尾缺少流程调度所需的标记，不改变你已输出的内容，请重新给出
+完整回复，并按系统附加要求在结尾追加标记。」）；预算耗尽 → job
+failed(output_format_error)，可被 status 条件或 otherwise 路由。prompt 全文与
+每次纠正提示记录在 job 的 prompt_history_json（复现与审计）。
 
 ### 6.2 产物写入声明（artifact）
 
@@ -223,7 +236,12 @@ formatter 提示词与四段拼接一样受 1 MiB 上限约束：超过即失败
 （`prompt_assembly_error`），不做截断。待格式化的 response 本就写入 artifact
 的有体积上限管理（2 MiB），正常不会触及该限制。
 
-（格式化的解析、修复重跑与失败行为属运行期，随引擎阶段交付本节补全。）
+**formatter 的解析、修复重跑与失败行为（已交付）**：formatter 输出取最后一个
+```json 围栏块 → 解析 → 对照 format schema 逐项校验；失败 → 同 formatter job
+重跑（纠正提示含具体校验错误）；耗尽或 formatter 执行失败 → turn
+failed(format_failed)，**不走转移规则**（产物数据契约已破坏，不把不可信结果
+继续传递）；成功 → 格式化结果以 JSON 文本写入产物（formatted=1，format 声明
+快照随行保存）。
 
 ### 6.5 artifact 与磁盘文件的边界
 
@@ -344,6 +362,15 @@ spawn 进程，等待人工经 API 提交输入（等待状态、提交协议与
 | code | 含义 | 来源 |
 | --- | --- | --- |
 | `template_invalid` | 模板静态校验失败（message 为全部违例说明） | 模板创建 / 更新 |
-| `prompt_assembly_error` | 四段拼接结果超过 1 MiB | 运行期（待后续阶段） |
-| `no_transition` | 步骤终态后无任何命中规则且无 otherwise | 运行期（待后续阶段） |
-| `terminated` | `to: "failed"` 失败终止规则命中 | 运行期（待后续阶段） |
+| `prompt_assembly_error` | 四段拼接结果（含契约追加文本）超过 1 MiB | 运行期（已交付） |
+| `output_format_error` | 输出契约解析失败且格式修复重试预算耗尽 | 运行期（已交付） |
+| `format_failed` | formatter 解析 / 校验耗尽或 formatter 执行失败 | 运行期（已交付） |
+| `artifact_overflow` | 产物内容（含 append 累计）超过 2 MiB | 运行期（已交付） |
+| `artifact_missing` | 读取未写入的产物 key（静态校验的运行期防御） | 运行期（已交付） |
+| `artifact_not_found` | 声明了产物但 job 无 assistant 消息可写入 | 运行期（已交付） |
+| `provider_missing` | 步骤无法解析出 provider | 运行期（已交付） |
+| `no_transition` | 步骤终态后无任何命中规则且无 otherwise | 运行期（已交付） |
+| `terminated` | `to: "failed"` 失败终止规则命中 | 运行期（已交付） |
+| `turn_timeout` | 编排 turn 超过模板总时长上限 | 运行期（已交付） |
+| `engine_error` | 引擎内部异常兜底 | 运行期（已交付） |
+| `step_unsupported` | human 步骤（运行期属 C5） | 运行期（占位） |

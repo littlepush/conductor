@@ -1,6 +1,6 @@
-"""schema v1 → v2 迁移测试（设计文档 §4.5 / §7 / §10 C0）。
+"""schema 迁移测试（设计文档 §4.5 / §7 / §10 C0 + C4 schema v3）。
 
-覆盖：v1 旧库升级后 turns / bindings 建新表复制数据完整（行数与内容一致、
+覆盖：v1 旧库升级后（schema v2）再演进到 v3（messages 去重唯一索引纳入 job_id）； turns / bindings 建新表复制数据完整（行数与内容一致、
 新列取缺省值）、provider 解除 NOT NULL、bindings 主键含 conversation（存量
 行为 main）、4 张新表存在、messages / events 有 job_id 列、迁移幂等
 （再启动不变化）、新库直接建出 v2。
@@ -155,15 +155,15 @@ async def _make_v1_db(path: Path) -> dict[str, list[tuple]]:
 
 
 @pytest.mark.asyncio
-async def test_fresh_db_is_v2(tmp_path: Path) -> None:
-    """新库直接建出 v2（12 张表 + schema_version=2）。"""
+async def test_fresh_db_is_v3(tmp_path: Path) -> None:
+    """新库直接建出最新 schema（12 张表 + schema_version=3）。"""
     path = tmp_path / "fresh.db"
     db = Database(path)
     await db.connect()
     await db.init_schema()
     names = await _table_names(db.connection)
     assert set(OLD_TABLES) | set(NEW_TABLES) <= names
-    assert await read_schema_version(path) == 2
+    assert await read_schema_version(path) == 3
     await db.close()
 
 
@@ -176,7 +176,7 @@ async def test_v1_migration_preserves_data(tmp_path: Path) -> None:
     await db.connect()
     await db.init_schema()
     conn = db.connection
-    assert await read_schema_version(path) == 2
+    assert await read_schema_version(path) == 3
     assert set(NEW_TABLES) <= await _table_names(conn)
     # turns：行数与旧行内容逐列一致；新列取缺省值
     async with conn.execute("SELECT * FROM turns ORDER BY turn_id") as cursor:
@@ -242,7 +242,7 @@ async def test_v1_migration_idempotent(tmp_path: Path) -> None:
     await db2.connect()
     await db2.init_schema()
     conn = db2.connection
-    assert await read_schema_version(path) == 2
+    assert await read_schema_version(path) == 3
     assert await _table_names(conn) == names_before
     async with conn.execute("SELECT COUNT(*) FROM turns") as cursor:
         assert (await cursor.fetchone())[0] == turns_before
@@ -289,7 +289,66 @@ async def test_v1_migration_failure_leaves_db_intact(tmp_path: Path, monkeypatch
     db2 = Database(path)
     await db2.connect()
     await db2.init_schema()
-    assert await read_schema_version(path) == 2
+    assert await read_schema_version(path) == 3
     async with db2.connection.execute("SELECT COUNT(*) FROM turns") as cursor:
         assert (await cursor.fetchone())[0] == 2
     await db2.close()
+
+
+@pytest.mark.asyncio
+async def test_messages_dedup_index_includes_job_id(tmp_path: Path) -> None:
+    """schema v3 回归（C4 e2e 发现）：去重唯一索引含 job_id。
+
+    - 不同 job 的相同 (turn_id, message_id, role, subagent) 共存（编排 turn
+      内各 agent 会话独立生成 message_id，按 job 归因互不覆盖）；
+    - 同 job 内重复 message_id 仍拦截（IntegrityError）；
+    - job_id 为 NULL 的旧行为不变：同键重复仍拦截。
+    """
+    path = tmp_path / "v3.db"
+    db = Database(path)
+    await db.connect()
+    await db.init_schema()
+    conn = db.connection
+    turn_id = "tn_x"
+
+    async def insert(message_id: str, job_id: str | None) -> None:
+        await conn.execute(
+            "INSERT INTO messages(turn_id, session_id, message_id, role, origin,"
+            " content_json, content_text, started_at, job_id)"
+            " VALUES (?, 'cs_x', ?, 'assistant', 'agent', '[]', 'T', 't', ?)",
+            (turn_id, message_id, job_id),
+        )
+
+    # 不同 job：相同 message_id 共存
+    await insert("m_1", "jb_a")
+    await insert("m_1", "jb_b")
+    # 同 job：重复拦截
+    with pytest.raises(aiosqlite.IntegrityError):
+        await insert("m_1", "jb_a")
+    # job_id 为 NULL：重复仍拦截（旧行为不变）
+    await insert("m_null", None)
+    with pytest.raises(aiosqlite.IntegrityError):
+        await insert("m_null", None)
+    # 索引定义含 job_id 归一
+    async with conn.execute(
+        "SELECT sql FROM sqlite_master WHERE type = 'index' AND name = 'idx_messages_dedup'"
+    ) as cursor:
+        sql = (await cursor.fetchone())[0]
+    assert "ifnull(job_id" in sql
+    await db.close()
+
+
+@pytest.mark.asyncio
+async def test_v1_upgrade_rebuilds_dedup_index_with_job_id(tmp_path: Path) -> None:
+    """v1 升级后 idx_messages_dedup 重建为含 ifnull(job_id 的新形态（建议 3）。"""
+    path = tmp_path / "v1.db"
+    await _make_v1_db(path)
+    db = Database(path)
+    await db.connect()
+    await db.init_schema()
+    async with db.connection.execute(
+        "SELECT sql FROM sqlite_master WHERE type = 'index' AND name = 'idx_messages_dedup'"
+    ) as cursor:
+        sql = (await cursor.fetchone())[0]
+    assert "ifnull(job_id" in sql
+    await db.close()

@@ -119,17 +119,22 @@ pending ──spawn 成功──▶ running ──┬─ turn_finished(end_turn)
 
 ## 5. 数据模型与写入时机
 
-八张表（七张业务表 + meta 元信息表；schema 一次建齐，`meta.schema_version=2`）：`meta` / `sessions` / `bindings` / `turns` / `messages` / `tool_calls` / `events` / `metadata_snapshots`。
+12 张表（11 张业务表 + meta 元信息表；`meta.schema_version=3`）：`meta` / `sessions` / `bindings` / `turns` / `messages` / `tool_calls` / `events` / `metadata_snapshots` / `templates` / `jobs` / `artifacts` / `job_transitions`（编排 4 表见设计文档 §7）。
 
-> schema_version 1 → 2（2026-10-17，W5）：`turns` 建表语句直接加列
-> `thought_level TEXT`（nullable，NULL = 未指定），纯记录 schema 变化。
-> **无迁移机制**——开发阶段存量旧库由用户删除重建。
+> schema 演进（启动时按版本号守卫自动迁移，可重复执行）：
+> - 1 → 2（2026-10-19，C0）：新增编排 4 表；`turns` 建新表复制（加 `mode` /
+>   `template_name` / `template_version` / `template_json` / `response_text`，
+>   provider 解除 NOT NULL）；`bindings` 建新表复制（主键扩展 conversation
+>   槽位）；`messages` / `events` 加 `job_id` 归因列。
+> - 2 → 3（2026-10-19，C4）：`idx_messages_dedup` 唯一索引纳入 `job_id`
+>   （编排 turn 内不同 job 的 message_id 可能相同，按 job 归因共存）。
 
 | 数据 | 写入时机 | 说明 |
 | --- | --- | --- |
-| sessions + turns(pending) + user 消息 | 发布请求内（锁内同步） | 202 返回前完成，历史立即可见 |
-| events 原始行 | 每条首次出现的事件 | `event_id` UNIQUE 兜底去重，seq 保序 |
-| messages（agent 产出） | 聚合闭合时（键切换 / message_end / turn_finished / 进程退出冲刷） | 单缓冲聚合，闭合一次性落库；`ended_at=NULL` = 未闭合 |
+| sessions + turns(pending) + user 消息 | 发布请求内（锁内同步） | 202 返回前完成，历史立即可见；编排 turn 另带模板快照（template_json） |
+| jobs / artifacts / job_transitions | 编排引擎按步骤推进写入（C3） | job 行（step / formatter 两类）、产物（overwrite / append）、转移评估审计 |
+| events 原始行 | 每条首次出现的事件 | `event_id` UNIQUE 兜底去重，seq 保序；按 `job_id` 归因 |
+| messages（agent 产出） | 聚合闭合时（键切换 / message_end / turn_finished / 进程退出冲刷） | 单缓冲聚合，闭合一次性落库；`ended_at=NULL` = 未闭合；按 `job_id` 归因 |
 | tool_calls | 每条 tool_call 事件覆盖写 | `started_at` 首见记账，`ended_at` 终态记账 |
 | bindings | PUT + session_started 冗余补记 | 双通道互为冗余 |
 | turns 终态 | turn_finished 先行置态 + 进程退出对账（权威） | `finished_at` 取退出时刻 |
@@ -162,12 +167,14 @@ pending ──spawn 成功──▶ running ──┬─ turn_finished(end_turn)
 | S5 | 缓存行双轨 | 全量形态写「全量行（payload=完整信封）+ 逐条目行」；单 provider 形态只写条目行——防止全量请求命中单条目残缺信封（实现中被测试捕获的语义缺陷，已修） |
 | S5 | `metadata_unavailable` / `metadata_failed` 边界精确化 | 设计 §6.6 字面把「子命令执行失败」归 unavailable；实现为：**无法启动子进程** → unavailable，**启动了但无合法输出** → failed（同 502，错误码粒度对排障更有用，实现优于设计字面，api.md 已按实现表述） |
 | S6 | 打包 `podium.spec` | 与 baton.spec 同款形态（入口 `__main__`，pathex=src）；二进制 `dist/podium` 本地安装验证通过 |
-| C0 | **新增 `conductor/`（templates / renderer）** | 编排模板静态校验与四段式拼接（设计 §5.2 conductor 模块树落地）；schema v1→v2 迁移（新表 + turns/bindings 建新表复制） |
-| C1 | **JobRunner 抽取（行为保持）** | turn_manager 的 spawn / 监控 / 对账 / 冲刷抽到 `conductor/jobs.py` 按 job 粒度执行；简单 turn 产生隐式 `_main` job，messages / events 按其 job_id 归因；attach 校验改为「与当前在途 job 的 provider 一致」（简单 turn 等价现状）；`reconcile_exit` 等执行侧符号从 turn_manager 迁到 jobs（原导入路径重导出保持可用）；启动恢复扩展为非终态 turn 与非终态 job 一并置 incomplete |
+| C0 | **新增 `podium/src/podium/conductor/`（templates / renderer）** | 编排模板静态校验与四段式拼接（设计 §5.2 conductor 模块树落地）；schema v1→v2 迁移（新表 + turns/bindings 建新表复制） |
+| C1 | **JobRunner 抽取（行为保持）** | turn_manager 的 spawn / 监控 / 对账 / 冲刷抽到 `podium/src/podium/conductor/jobs.py` 按 job 粒度执行；简单 turn 产生隐式 `_main` job，messages / events 按其 job_id 归因；attach 校验改为「与当前在途 job 的 provider 一致」（简单 turn 等价现状）；`reconcile_exit` 等执行侧符号从 turn_manager 迁到 jobs（原导入路径重导出保持可用）；启动恢复扩展为非终态 turn 与非终态 job 一并置 incomplete |
 | C1 | 格式修复重跑的执行框架先行 | `JobRunner.run_job` 的同 job 重跑循环与 `format_retry_count` 落库已就位；重跑前统一重置可变执行态（stop_reason / process / baton_instance），started_at 取首次开始时间（重跑不覆盖）；重跑的触发判定（输出契约解析）与**纠正提示增量下发、prompt_history_json 记录、usage 累加**（§4.3(2) 完整语义）随 C3 交付（`retry_decider` 接线处，C1 恒不触发） |
-| C3 | **编排引擎与对外契约落地** | `conductor/engine.py`（状态机：四段拼接 → 逐步调度 → 契约提取 → 转移评估 → 终态）+ `contracts.py`（追加措辞权威原文 / marker-json 确定性提取 / 条件求值）+ `artifacts.py`（overwrite / append 权威分隔符 / 2 MiB 超限 / format 运行期校验）；发布体 `conductor_template`（模板 404 / 步骤缺 provider 400 指名 / 快照到 turn 行）；turn 详情扩展（mode / response / jobs / deliverables）；`?provider=` / `?mode=` 过滤；jobs / artifacts 查询端点；WS job 帧；步骤级与 turn 级超时；取消传播；usage / 时长按 job 累加 |
+| C3 | **编排引擎与对外契约落地** | `podium/src/podium/conductor/engine.py`（状态机：四段拼接 → 逐步调度 → 契约提取 → 转移评估 → 终态）+ `contracts.py`（追加措辞权威原文 / marker-json 确定性提取 / 条件求值）+ `artifacts.py`（overwrite / append 权威分隔符 / 2 MiB 超限 / format 运行期校验）；发布体 `conductor_template`（模板 404 / 步骤缺 provider 400 指名 / 快照到 turn 行）；turn 详情扩展（mode / response / jobs / deliverables）；`?provider=` / `?mode=` 过滤；jobs / artifacts 查询端点；WS job 帧；步骤级与 turn 级超时；取消传播；usage / 时长按 job 累加 |
 | C3 | **C1 遗留接线点全部闭合** | 重跑触发判定（`run_job` 每调用级 `retry_decider` 参数，避免并发编排互相覆盖）：契约解析失败 → 纠正提示增量下发（`ctx.prompt_blocks` 替换，同槽位续接）+ `prompt_history_json` 记录；预算耗尽 → job `failed(output_format_error)`；formatter 的解析校验与失败归属（`format_failed` 不走转移规则）同机制实现；usage 累加在 baton_ws 的 turn_finished 处理中并入 job 行既有值 |
 | C3 | 重跑与取消的收口方式 | 重跑循环不取消执行协程（wait_for 会丢对账落库）：步骤级超时 / turn 级超时改为「终止进程 → 等任务自然收口」，配合句柄标记（user_cancel_requested / deadline_exceeded）在 job 对账后停止推进——步骤超时按 cancelled 可被转移条件路由，turn 超时落 failed(turn_timeout) |
+| C4 | **端到端与打包验证** | 新增 WS 版受控 baton（fake_baton_ws.py：真实 /ws/baton 通道 + 槽位脚本轮次），e2e 走通 dev-pipeline（成功含返工 / 失败终止 / 取消 / 超时四路径）；PyInstaller 打包 podium + baton 并以二进制完成编排链路安装验证；模板静态校验放宽 agent 步骤 provider 可省略（§4.5 会话缺省回退的前置） |
+| C4 | **schema v3：messages 去重索引纳入 job_id** | e2e 发现：编排 turn 内不同 job 的 message_id 可能相同（各 agent 会话独立生成），旧唯一索引 (turn, message_id, role, subagent) 误判冲突；重建为含 ifnull(job_id,'') 的五列索引（迁移按版本守卫自动执行） |
 
 ## 8. 与 baton 的依赖边界
 
