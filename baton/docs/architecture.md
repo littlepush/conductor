@@ -31,7 +31,7 @@ baton/src/baton/
 ├── __main__.py            # PyInstaller 打包入口
 ├── cli.py                 # run / probe / providers / doctor / metadata 五命令
 ├── app.py                 # 启动序列编排（run / probe / doctor / providers / metadata）
-├── catalog.py             # 准入闸门：内置 catalog + 安装校验 + 本地覆盖 + metadata_collectors 声明
+├── catalog.py             # 准入闸门：内置 catalog + 安装校验 + 本地覆盖 + metadata_collectors 声明 + default_mode / auth_probe 机制字段
 ├── config.py              # 参数 > 环境变量（BATON_SERVER_URL）> 本地覆盖（~/.config/baton/baton.toml）
 ├── debugcache.py          # probe 的本地 binding 缓存（~/.conductor/baton/debug/）
 ├── events.py              # 事件模型唯一权威定义（envelope + ULID + 枚举）
@@ -117,7 +117,8 @@ spawn（server 按 turn）→ 自检（2）→ WS attach（被拒 3）→ bindin
   → session/new（`available_commands_update` 通知先于应答到达，独立收集；
   configOptions → models / primary agents / thought_levels，currentValue 标默认
   档）；补充通道 spawn 临时 `opencode serve --stdio --port 0`（随机密码经环境
-  变量注入）→ 首行 url → Basic auth 拉四端点（models 轮询至非空；agents /
+  变量注入）。kimi 的命令通知晚于 session/new 应答到达，主通道带 1.5 秒等待
+  窗口（详见 providers.md 实测记录）；→ 首行 url → Basic auth 拉四端点（models 轮询至非空；agents /
   skills / commands）。models / commands 以 ACP 为基线，subagent 与 skills 只
   来自补充通道，thought_levels 主通道非空时只采信主通道，隐藏 agent 剔除；
   主通道模型条目 variants 为空时由补充通道同 id 条目字段级补齐。

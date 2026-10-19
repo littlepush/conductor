@@ -284,11 +284,11 @@ node nvm v24.21.0。
 - 认证：`authMethods=[{id: login, type: terminal}]`（device-code 方式）；
 - turn 终态：`stopReason=end_turn`，与 opencode 相同。
 
-### 权限模式三组实验
+### 权限模式实验
 
 | 实验 | 结果 |
 | --- | --- |
-| default 模式 | Bash 调用触发 `session/request_permission` 反向请求（选项：allow_once / allow_always / reject_once）；baton 回「方法不存在」后 kimi 记 warn 并拒绝该工具（status=failed），turn 仍以 end_turn 正常收尾——失败是优雅的，不悬挂。授权选项命名以 2026-10-20 复验为准（allow_once 等），早期讨论记录（approve_once 等）作废 |
+| default 模式 | Bash 调用触发 `session/request_permission` 反向请求（选项：allow_once / allow_always / reject_once）；baton 回「方法不存在」后 kimi 记 warn 并拒绝该工具（status=failed），turn 仍以 end_turn 正常收尾——失败不悬挂。授权选项命名以 2026-10-20 复验为准（allow_once 等），早期讨论记录（approve_once 等）作废 |
 | 命令行参数 | `kimi acp --yolo` → exit 1（unknown option）；`kimi --yolo acp` → 能启动但 session/new 应答仍报 `currentModeId=default`，行为上同样被忽略。两形态均无效 |
 | set_mode | `session/set_mode {modeId:"yolo"}` 应答正常，此后 Bash 无授权往返，正常执行 |
 | resume 跨进程 | 进程 A 建会话并切到 yolo 后关闭；进程 B resume 同一会话直接 prompt，全程无授权往返（yolo 行为已持久）；但 resume 应答里 `modes.currentModeId` 与 `configOptions[mode].currentValue` 仍报 `default`。结论：上报值不可信，不能据此跳过切换，default_mode 在每次建会话（new / resume / load）都重复应用（set_mode 可重复执行，结果不变） |
