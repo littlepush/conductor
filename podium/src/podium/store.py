@@ -38,6 +38,7 @@ TURN_UPDATABLE_COLUMNS = frozenset(
         "usage_json",
         "prompt_summary",
         "open_tool_calls_json",
+        "response_text",
     }
 )
 

@@ -66,12 +66,15 @@ class OrchestrationHandle:
     用户取消（cancel API）置位 user_cancel_requested；引擎在当前 job 终态
     后检查——置位即不再评估转移、不再进入后续步骤，turn 终态 cancelled。
     步骤级超时（job cancelled）不经此标记，转移规则可按 status=cancelled
-    路由（§4.8）。contexts 登记本编排创建的全部 job 上下文（终态时统一
-    释放令牌 / 活跃映射）。
+    路由（§4.8）。deadline_exceeded 是 turn 级超时标记（总时长上限）：
+    置位后引擎同样停止推进，turn 终态 failed(turn_timeout)。
+    contexts 登记本编排创建的全部 job 上下文（终态时统一释放令牌 / 活跃
+    映射）。
     """
 
     def __init__(self) -> None:
         self.user_cancel_requested = False
+        self.deadline_exceeded = False
         self.contexts: list[ActiveTurn] = []
 
 
@@ -193,7 +196,6 @@ class Engine:
 
         async def _drive() -> None:
             nonlocal current_step, prev_output, current_jctx
-
             while True:
                 step = steps[current_step]
                 # ---- 步骤解析与防御 ----
@@ -310,6 +312,19 @@ class Engine:
                         template=template,
                     )
                     return
+                if handle.deadline_exceeded:
+                    # turn 级超时（§4.8）：总时长上限，停止推进
+                    await self._finalize_turn(
+                        handle=handle,
+                        turn_id=turn_id,
+                        session_id=session_id,
+                        status="failed",
+                        error_code="turn_timeout",
+                        error_message=f"编排 turn 超过总时长上限（{turn_timeout}s）",
+                        jobs=jobs,
+                        template=template,
+                    )
+                    return
 
                 if status != "completed":
                     # job 失败 / 取消 / 错误 → 转移评估（status 条件可路由）
@@ -344,6 +359,7 @@ class Engine:
                             step_id=current_step,
                             step=step,
                             template=template,
+                            workdir=workdir,
                             response_text=prev_output or "",
                             iteration=iterations[current_step],
                             seq_box=seq_box,
@@ -397,43 +413,39 @@ class Engine:
                 return  # True / None：turn 已终态
 
         turn_timeout = template.get("timeout_seconds")
-        if turn_timeout:
-            try:
-                async with asyncio.timeout(turn_timeout):
-                    await _drive()
-            except TimeoutError:
-                # turn 级超时（§4.8）：总时长上限，不因等待而豁免
-                proc = current_jctx.process if current_jctx is not None else None
-                if proc is not None and proc.returncode is None:
-                    proc.terminate()
-                await self._finalize_turn(
-                    handle=handle,
-                    turn_id=turn_id,
-                    session_id=session_id,
-                    status="failed",
-                    error_code="turn_timeout",
-                    error_message=f"编排 turn 超过总时长上限（{turn_timeout}s）",
-                    jobs=jobs,
-                    template=template,
-                )
-        else:
-            await _drive()
+        drive_task = asyncio.get_running_loop().create_task(_drive())
+        if not turn_timeout:
+            await drive_task
+            return
+        # turn 级超时（§4.8）：等待总时长上限；到点后置标记并终止当前 baton
+        # 进程（走既有取消通道），引擎在当前 job 对账完成后停止推进——
+        # 不取消引擎协程本身（run_job 被取消会丢失对账落库）
+        done, _ = await asyncio.wait({drive_task}, timeout=turn_timeout)
+        if drive_task in done:
+            return
+        handle.deadline_exceeded = True
+        proc = current_jctx.process if current_jctx is not None else None
+        if proc is not None and proc.returncode is None:
+            proc.terminate()
+        await drive_task
 
     # ---- 执行与格式化 ----
 
     async def _run_with_step_timeout(self, jctx, decider, timeout_seconds):
-        """执行一个 job；步骤级超时（§4.8）取消进程 → job cancelled 可路由。"""
+        """执行一个 job；步骤级超时（§4.8）终止进程走既有取消通道（job
+        cancelled 可被转移条件路由），不取消执行协程（对账落库必须完成）。"""
         task = asyncio.get_running_loop().create_task(
             self._runner.run_job(jctx, retry_decider=decider)
         )
         if not timeout_seconds:
             return await task
-        try:
-            return await asyncio.wait_for(task, timeout=timeout_seconds)
-        except TimeoutError:
-            if jctx.process is not None and jctx.process.returncode is None:
-                jctx.process.terminate()
-            return await task
+        done, _ = await asyncio.wait({task}, timeout=timeout_seconds)
+        if task in done:
+            return task.result()
+        # 超时：终止当前 baton 进程（SIGTERM 优雅取消），等对账自然收口
+        if jctx.process is not None and jctx.process.returncode is None:
+            jctx.process.terminate()
+        return await task
 
     def _make_step_decider(self, *, turn_id, step_id, step, jctx, watermark):
         """step job 的格式修复重跑判定（§4.3：C1 retry_decider 的 C3 接线）。
@@ -489,6 +501,7 @@ class Engine:
         step_id,
         step,
         template,
+        workdir,
         response_text,
         iteration,
         seq_box,
@@ -517,7 +530,7 @@ class Engine:
             seq=seq_box["value"],
             provider=provider,
             agent=agent,
-            workdir=step.get("workdir"),
+            workdir=step.get("workdir") or workdir,
             conversation=f"{step_id}__formatter",
             thought_level=None,
             prompt_json=prompt,
@@ -529,7 +542,7 @@ class Engine:
             session_id=session_id,
             provider=provider,
             agent=agent,
-            workdir=step.get("workdir"),
+            workdir=step.get("workdir") or workdir,
             prompt_blocks=[{"type": "text", "text": prompt}],
             token=secrets.token_urlsafe(32),
             created_at=now_ts(),
@@ -686,6 +699,18 @@ class Engine:
                 turn_id=turn_id,
                 session_id=session_id,
                 status="completed",
+                jobs=jobs,
+                template=template,
+            )
+            return True
+        if turn_status is not None:
+            # 其它终态（error / cancelled / incomplete）：turn 按同样状态收尾
+            # （§4.2 终态步骤；回复恒为空）
+            await self._finalize_turn(
+                handle=handle,
+                turn_id=turn_id,
+                session_id=session_id,
+                status=turn_status,
                 jobs=jobs,
                 template=template,
             )
