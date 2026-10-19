@@ -1,15 +1,18 @@
-"""turn_manager：发布 → 登记 → 委派 JobRunner 执行（设计文档 D3 / D13 / D14 / D16 / §6.4）。
+"""turn_manager：发布 → 登记 → 委派 JobRunner / Engine 执行（设计文档 D3 / D13 / D14 / D16 / §6.4）。
 
 职责边界（§5.2）：本模块管 turn 生命周期——发布校验、per-session 锁
 （D13）、turn 行登记、令牌索引（D16）、取消 API、启动恢复、优雅关停；
 「spawn → 监控 → 对账 → 冲刷」的执行细节委托 conductor.jobs.JobRunner
-按 job 粒度执行（C1 起，简单 turn 也产生隐式 `_main` job 走同一路径）。
+按 job 粒度执行；编排 turn（C3）委托 conductor.engine.Engine 驱动状态机。
 
 - **发布**：校验 prompt 块白名单 → per-session 锁内「查在途 → 插行 → 登记」
   （D13：锁只覆盖毫秒级临界区，第二个并发请求随即因在途校验失败被拒）；
 - **隐式 job**：每个简单 turn 登记时同步插入一条 `_main` job 行
   （kind=step，conversation 为 NULL 等价主槽），messages / events 按
   job_id 归因；
+- **编排 turn**：publish_orchestrated_turn（conductor_template 发布体）→
+  turn 行（provider NULL + 模板快照）→ Engine 按模板逐步调度；每个 job
+  的上下文经 adopt/release 登记进令牌与活跃映射（attach / 取消共用）；
 - **启动恢复**（D14）：起监听之前把全部非终态 turn 与非终态 job 批量置
   incomplete（error_code=server_restarted），防止崩溃重启后 session 永久 409；
 - **关停**（§6.7）：对在途 baton 发 SIGTERM，最多等 10 秒收尸（无孤儿双保险之一）。
@@ -22,13 +25,14 @@ import hmac
 import json
 import logging
 import secrets
-from dataclasses import dataclass, field
-from typing import Any, Protocol
+from typing import Any
 
-from podium.aggregator import TurnAggregator
 from podium.bus import Bus
+from podium.conductor.engine import Engine
 from podium.conductor.jobs import (
     STDERR_TAIL_MAX,
+    ActiveTurn,
+    CommandChannel,
     JobOutcome,
     JobRunner,
     reconcile_exit,
@@ -44,7 +48,7 @@ logger = logging.getLogger("podium.turn")
 ALLOWED_PROMPT_BLOCK_TYPES = {"text", "resource_link"}
 SHUTDOWN_GRACE_SECONDS = 10.0
 
-# 重导出：执行侧的对账矩阵与常量从此前的 turn_manager 位置迁移到
+# 重导出：ActiveTurn / CommandChannel 从此前的 turn_manager 位置迁移到
 # conductor.jobs（既有导入路径保持可用）
 __all__ = [
     "ActiveTurn",
@@ -71,49 +75,6 @@ class InvalidPromptBlock(ValueError):
     """prompt 块类型不在白名单（协议 §3 只允许 text / resource_link）。"""
 
 
-class CommandChannel(Protocol):
-    """可下发命令帧的连接通道（internal/baton_ws.BatonConnection 实现）。"""
-
-    async def send_json(self, frame: dict) -> None:
-        """把一帧命令序列化后写入 WS（协议 §3 命令下行）。"""
-        ...
-
-
-@dataclass
-class ActiveTurn:
-    """一个在途 turn 的内存上下文（token / 连接 / 进程只在内存，不落库）。
-
-    简单 turn 的在途执行就是它的隐式 `_main` job：job_id 指向 jobs 表行，
-    job_provider 是当前在途 job 的 provider（attach 校验依据；简单 turn
-    与 turn 的 provider 相同）。
-    """
-
-    turn_id: str
-    session_id: str
-    provider: str
-    agent: str | None
-    workdir: str
-    prompt_blocks: list[dict]
-    token: str
-    created_at: str
-    thought_level: str | None = None
-    job_id: str | None = None
-    job_provider: str | None = None
-    # 对话槽位（设计 §4.7，C2）：None = 主槽 main（简单 turn，spawn 不传参，
-    # 行为与旧版逐字一致）；编排步骤的槽位寻址属 C3
-    conversation: str | None = None
-    # 格式修复重跑计数（同 job 重跑不新增行；重跑触发判定在 JobRunner）
-    format_retry_count: int = 0
-    baton_instance: str | None = None
-    process: asyncio.subprocess.Process | None = None
-    stop_reason: str | None = None  # turn_finished 事件先行置态
-    task: asyncio.Task | None = field(default=None, repr=False)
-    # 活动 WS 连接（/ws/baton attach 后由 baton_ws 挂上）
-    connection: CommandChannel | None = None
-    # 消息聚合器（§5.5；turn 生命周期 = 聚合器生命周期，进程退出兜底冲刷）
-    aggregator: TurnAggregator = field(default_factory=TurnAggregator, repr=False)
-
-
 def validate_prompt_blocks(prompt_blocks: list[dict]) -> None:
     """prompt 块白名单校验：非空列表 + 每块是 dict 且 type ∈ {text, resource_link}。"""
     if not isinstance(prompt_blocks, list) or not prompt_blocks:
@@ -126,7 +87,7 @@ def validate_prompt_blocks(prompt_blocks: list[dict]) -> None:
 
 
 class TurnManager:
-    """turn 生命周期管理：发布 / 登记 / 取消 / 恢复 / 关停（执行委托 JobRunner）。"""
+    """turn 生命周期管理：发布 / 登记 / 取消 / 恢复 / 关停（执行委托 JobRunner / Engine）。"""
 
     def __init__(
         self,
@@ -139,9 +100,12 @@ class TurnManager:
         self._store = store
         self._bus = bus
         self._runner = JobRunner(store, bus, baton_exec, spawn_env=spawn_env)
+        self._engine = Engine(store=store, bus=bus, runner=self._runner, manager=self)
         self._locks: dict[str, asyncio.Lock] = {}
         self._active: dict[str, ActiveTurn] = {}  # session_id -> ctx
         self._tokens: dict[str, ActiveTurn] = {}  # token -> ctx（D16 握手比对集合）
+        # 编排 turn 的占位上下文（turn_id -> ctx；取消传播与终态释放的登记处）
+        self._orchestrations: dict[str, ActiveTurn] = {}
 
     @property
     def server_base_url(self) -> str:
@@ -162,6 +126,34 @@ class TurnManager:
             if hmac.compare_digest(expected, token):
                 return ctx
         return None
+
+    # ---- 编排 job 上下文的登记 / 释放（Engine 调用） ----
+
+    def adopt_job_context(self, jctx: ActiveTurn) -> None:
+        """编排 job 的上下文进入令牌与活跃映射（WS 握手预关联 / 取消可达）。"""
+        self._tokens[jctx.token] = jctx
+        self._active[jctx.session_id] = jctx
+
+    def release_job_context(self, jctx: ActiveTurn) -> None:
+        """job 上下文退出映射（幂等；终态后由引擎统一释放）。"""
+        self._tokens.pop(jctx.token, None)
+        if self._active.get(jctx.session_id) is jctx:
+            self._active.pop(jctx.session_id, None)
+
+    def release_orchestration(self, turn_id: str) -> None:
+        """编排终态：释放占位上下文并清理锁字典（D13 防无限增长）。"""
+        placeholder = self._orchestrations.pop(turn_id, None)
+        if placeholder is None:
+            return
+        self._tokens.pop(placeholder.token, None)
+        if self._active.get(placeholder.session_id) is placeholder:
+            self._active.pop(placeholder.session_id, None)
+        self._cleanup_lock_if_idle(placeholder.session_id)
+
+    def _cleanup_lock_if_idle(self, session_id: str) -> None:
+        lock = self._locks.get(session_id)
+        if lock is not None and not lock.locked() and session_id not in self._active:
+            self._locks.pop(session_id, None)
 
     # ---- 连接管理（/ws/baton 用） ----
 
@@ -205,9 +197,14 @@ class TurnManager:
     async def cancel(self, ctx: ActiveTurn) -> str:
         """取消在途 turn（§6.5）：有活动连接优先发命令，无连接向进程发 SIGTERM。
 
-        返回实际采取的手段："command" | "sigterm" | "none"（无连接且无进程，
-        例如 spawn 尚未落地；turn 会按既定路径走到终态）。
+        编排 job 的上下文携带 orchestration 句柄：先置位用户取消标记
+        （§4.2 取消传播——引擎在当前 job 终态后停止推进，turn 终态
+        cancelled），再对当前 baton 采取取消手段。
+        返回实际采取的手段："command" | "sigterm" | "none"。
         """
+        orchestration = ctx.orchestration
+        if orchestration is not None:
+            orchestration.user_cancel_requested = True
         if ctx.connection is not None and await self.cancel_turn(ctx):
             return "command"
         proc = ctx.process
@@ -241,6 +238,88 @@ class TurnManager:
         )
         ctx.task = asyncio.get_running_loop().create_task(self._run_turn(ctx))
         return ctx
+
+    async def publish_orchestrated_turn(
+        self,
+        *,
+        session_id: str,
+        workdir: str,
+        prompt_blocks: list[dict],
+        template_row: dict,
+        default_provider: str | None = None,
+    ) -> ActiveTurn:
+        """发布编排 turn（§4.5 / §6.1，conductor_template 发布体）。
+
+        锁内登记：turn 行（provider NULL + mode=orchestrated + 模板快照）+
+        user 消息（不归因到任何 job）；占位上下文登记活跃映射（取消 /
+        session 占用语义与简单 turn 一致），编排任务异步启动（Engine 驱动）。
+        """
+        validate_prompt_blocks(prompt_blocks)
+        lock = self._locks.setdefault(session_id, asyncio.Lock())
+        async with lock:
+            if not await self._store.session_exists(session_id):
+                raise SessionNotFound(f"session 不存在：{session_id}")
+            active = await self._store.get_active_turn(session_id)
+            if active is not None:
+                raise SessionBusy(f"session 已有在途 turn：{active['turn_id']}")
+            turn_id = new_turn_id()
+            now = now_ts()
+            body: dict = json.loads(template_row["body_json"])
+            body["version"] = template_row["version"]
+            await self._store.insert_turn(
+                turn_id=turn_id,
+                session_id=session_id,
+                provider=None,  # 编排 turn：provider 为 NULL（§4.5）
+                agent=None,
+                thought_level=None,
+                workdir=workdir,
+                prompt_blocks=prompt_blocks,
+                status="pending",
+                created_at=now,
+                mode="orchestrated",
+                template_name=template_row["name"],
+                template_version=template_row["version"],
+                template_json=json.dumps(body, ensure_ascii=False),
+            )
+            # user prompt 落库（不归因到任何 job：编排 turn 无隐式 _main job）
+            await self._store.insert_message(
+                turn_id=turn_id,
+                session_id=session_id,
+                message_id=f"p_{turn_id}",
+                role="user",
+                origin="podium",
+                content_blocks=prompt_blocks,
+                content_text=text_content(prompt_blocks),
+                started_at=now,
+                ended_at=now,
+            )
+            # 占位上下文：session 占用 / 取消入口（真实 baton 上下文由 Engine
+            # 逐 job 登记与释放）
+            placeholder = ActiveTurn(
+                turn_id=turn_id,
+                session_id=session_id,
+                provider="",
+                agent=None,
+                workdir=workdir,
+                prompt_blocks=prompt_blocks,
+                token=secrets.token_urlsafe(32),
+                created_at=now,
+            )
+            self._active[session_id] = placeholder
+            self._tokens[placeholder.token] = placeholder
+            self._orchestrations[turn_id] = placeholder
+            await self._publish_turn_frame(placeholder)
+            placeholder.task = asyncio.get_running_loop().create_task(
+                self._engine.run_turn(
+                    turn_id=turn_id,
+                    session_id=session_id,
+                    template=body,
+                    workdir=workdir,
+                    prompt_blocks=prompt_blocks,
+                    default_provider=default_provider,
+                )
+            )
+            return placeholder
 
     async def open_turn(
         self,
@@ -385,11 +464,7 @@ class TurnManager:
             self._active.pop(ctx.session_id, None)
         self._tokens.pop(ctx.token, None)
         # D13：session 无在途 turn 后清理锁字典条目（防无限增长）
-        lock = self._locks.get(ctx.session_id)
-        if lock is not None:
-            async with lock:
-                if ctx.session_id not in self._active:
-                    self._locks.pop(ctx.session_id, None)
+        self._cleanup_lock_if_idle(ctx.session_id)
 
         # turn 帧：终态（对账后全量快照）
         await self._publish_turn_frame(ctx)
@@ -414,7 +489,8 @@ class TurnManager:
     async def shutdown_gracefully(self, timeout: float = SHUTDOWN_GRACE_SECONDS) -> None:
         """关停（§6.7）：对在途 baton 发 SIGTERM，最多等 timeout 秒收尸，超时硬杀。
 
-        进程退出后还要等对账任务跑完（finalize 落库必须在关库之前完成）。
+        进程退出后还要等对账任务跑完（finalize 落库必须在关库之前完成）；
+        编排 turn 等其引擎任务收尾（含当前 job 的对账与 turn 终态落库）。
         """
         active = list(self._active.values())
         if not active:

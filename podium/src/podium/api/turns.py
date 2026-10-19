@@ -10,12 +10,20 @@
 
 from __future__ import annotations
 
+import json
+
 from aiohttp import web
 
 from podium.api import history
 from podium.api.errors import bad_request, error_response, not_found, parse_json_body, parse_paging
-from podium.api.serializers import extract_turn_params, resolve_workdir, turn_to_api
+from podium.api.serializers import (
+    extract_turn_params,
+    resolve_step_providers,
+    resolve_workdir,
+    turn_to_api,
+)
 from podium.appkeys import KEY_STORE, KEY_TURN_MANAGER
+from podium.serializers import artifact_to_api, job_to_api
 from podium.turn_manager import InvalidPromptBlock, SessionBusy, SessionNotFound
 
 
@@ -51,14 +59,33 @@ async def append_turn(request: web.Request) -> web.Response:
         return err
     try:
         # publish_turn 锁内校验会话存在（SessionNotFound）——与 DELETE 互斥（D13）
-        ctx = await turn_manager.publish_turn(
-            session_id=session_id,
-            provider=provider,
-            workdir=workdir,
-            prompt_blocks=params["blocks"],
-            agent=params["agent"],
-            thought_level=params["thought_level"],
-        )
+        if params["conductor_template"]:
+            # 编排发布（§4.5）：模板读取 + 步骤 provider 解析检查 + 快照
+            template_row = await store.get_template(params["conductor_template"])
+            if template_row is None:
+                return not_found(f"模板不存在：{params['conductor_template']}")
+            template_body = json.loads(template_row["body_json"])
+            missing = resolve_step_providers(template_body, provider)
+            if missing:
+                return bad_request(
+                    f"以下步骤缺少 provider（会话也无缺省值）：{', '.join(missing)}"
+                )
+            ctx = await turn_manager.publish_orchestrated_turn(
+                session_id=session_id,
+                workdir=workdir,
+                prompt_blocks=params["blocks"],
+                template_row=template_row,
+                default_provider=provider,
+            )
+        else:
+            ctx = await turn_manager.publish_turn(
+                session_id=session_id,
+                provider=provider,
+                workdir=workdir,
+                prompt_blocks=params["blocks"],
+                agent=params["agent"],
+                thought_level=params["thought_level"],
+            )
     except InvalidPromptBlock as exc:
         return bad_request(str(exc))
     except SessionNotFound:
@@ -69,24 +96,46 @@ async def append_turn(request: web.Request) -> web.Response:
 
 
 async def list_turns(request: web.Request) -> web.Response:
-    """GET /api/sessions/{sid}/turns：会话的 turn 列表（分页，创建时间倒序）。"""
+    """GET /api/sessions/{sid}/turns：会话的 turn 列表（分页，创建时间倒序）。
+
+    过滤语义（§4.5）：?provider= 只匹配单一 turn（编排 turn 的 provider 为
+    NULL，不参与该过滤）；?mode=single|orchestrated 按模式过滤。
+    """
     session_id = request.match_info["session_id"]
     store = request.app[KEY_STORE]
     if not await store.session_exists(session_id):
         return not_found(f"session 不存在：{session_id}")
     limit, offset = parse_paging(request)
-    rows, total = await store.list_turns(session_id, limit, offset)
+    provider = request.query.get("provider") or None
+    mode = request.query.get("mode") or None
+    if mode is not None and mode not in ("single", "orchestrated"):
+        return bad_request("mode 只允许 single / orchestrated")
+    rows, total = await store.list_turns(session_id, limit, offset, provider=provider, mode=mode)
     return web.json_response({"items": [turn_to_api(row) for row in rows], "total": total})
 
 
 async def get_turn(request: web.Request) -> web.Response:
-    """GET /api/sessions/{sid}/turns/{tid}：turn 详情（归属校验）。"""
+    """GET /api/sessions/{sid}/turns/{tid}：turn 详情（归属校验）。
+
+    C3 扩展（§4.5）：附 jobs（全部 job 行）与 deliverables（模板声明的交付
+    key 清单；单一 turn 为空列表）。
+    """
     session_id = request.match_info["session_id"]
     turn_id = request.match_info["turn_id"]
-    row = await _owned_turn(request.app[KEY_STORE], session_id, turn_id)
+    store = request.app[KEY_STORE]
+    row = await _owned_turn(store, session_id, turn_id)
     if row is None:
         return not_found(f"turn 不存在或不属于该会话：{turn_id}")
-    return web.json_response(turn_to_api(row))
+    detail = turn_to_api(row)
+    detail["jobs"] = [
+        job_to_api(job) for job in await store.list_jobs_by_turn(turn_id)
+    ]
+    deliverables: list[str] = []
+    if row.get("template_json"):
+        body = json.loads(row["template_json"])
+        deliverables = list(body.get("deliverables") or [])
+    detail["deliverables"] = deliverables
+    return web.json_response(detail)
 
 
 async def cancel_turn(request: web.Request) -> web.Response:
@@ -112,12 +161,70 @@ async def cancel_turn(request: web.Request) -> web.Response:
     return web.json_response({"turn_id": turn_id, "cancel_via": via}, status=202)
 
 
+async def list_jobs(request: web.Request) -> web.Response:
+    """GET /api/sessions/{sid}/turns/{tid}/jobs：turn 的 job 列表（seq 升序）。"""
+    session_id = request.match_info["session_id"]
+    turn_id = request.match_info["turn_id"]
+    store = request.app[KEY_STORE]
+    if await _owned_turn(store, session_id, turn_id) is None:
+        return not_found(f"turn 不存在或不属于该会话：{turn_id}")
+    jobs = await store.list_jobs_by_turn(turn_id)
+    return web.json_response({"items": [job_to_api(job) for job in jobs], "total": len(jobs)})
+
+
+async def get_job(request: web.Request) -> web.Response:
+    """GET /api/sessions/{sid}/turns/{tid}/jobs/{job_id}：job 详情（归属校验）。"""
+    session_id = request.match_info["session_id"]
+    turn_id = request.match_info["turn_id"]
+    job_id = request.match_info["job_id"]
+    store = request.app[KEY_STORE]
+    if await _owned_turn(store, session_id, turn_id) is None:
+        return not_found(f"turn 不存在或不属于该会话：{turn_id}")
+    job = await store.get_job(job_id)
+    if job is None or job["turn_id"] != turn_id:
+        return not_found(f"job 不存在：{job_id}")
+    return web.json_response(job_to_api(job))
+
+
+async def list_artifacts(request: web.Request) -> web.Response:
+    """GET /api/sessions/{sid}/turns/{tid}/artifacts：turn 的产物列表（按名排序）。"""
+    session_id = request.match_info["session_id"]
+    turn_id = request.match_info["turn_id"]
+    store = request.app[KEY_STORE]
+    if await _owned_turn(store, session_id, turn_id) is None:
+        return not_found(f"turn 不存在或不属于该会话：{turn_id}")
+    rows = await store.list_artifacts(turn_id)
+    return web.json_response(
+        {"items": [artifact_to_api(row) for row in rows], "total": len(rows)}
+    )
+
+
+async def get_artifact(request: web.Request) -> web.Response:
+    """GET /api/sessions/{sid}/turns/{tid}/artifacts/{name}：单个产物（无则 404）。"""
+    session_id = request.match_info["session_id"]
+    turn_id = request.match_info["turn_id"]
+    name = request.match_info["name"]
+    store = request.app[KEY_STORE]
+    if await _owned_turn(store, session_id, turn_id) is None:
+        return not_found(f"turn 不存在或不属于该会话：{turn_id}")
+    row = await store.get_artifact(turn_id, name)
+    if row is None:
+        return not_found(f"产物不存在：{name}")
+    return web.json_response(artifact_to_api(row))
+
+
 def register_routes(app: web.Application) -> None:
     """挂 turn 路由（/api/turns 路径不存在——一切经 session 层级导航）。"""
     app.router.add_post("/api/sessions/{session_id}/turns", append_turn)
     app.router.add_get("/api/sessions/{session_id}/turns", list_turns)
     app.router.add_get("/api/sessions/{session_id}/turns/{turn_id}", get_turn)
     app.router.add_post("/api/sessions/{session_id}/turns/{turn_id}/cancel", cancel_turn)
+    app.router.add_get("/api/sessions/{session_id}/turns/{turn_id}/jobs", list_jobs)
+    app.router.add_get("/api/sessions/{session_id}/turns/{turn_id}/jobs/{job_id}", get_job)
+    app.router.add_get("/api/sessions/{session_id}/turns/{turn_id}/artifacts", list_artifacts)
+    app.router.add_get(
+        "/api/sessions/{session_id}/turns/{turn_id}/artifacts/{name}", get_artifact
+    )
     app.router.add_get(
         "/api/sessions/{session_id}/turns/{turn_id}/messages", history.get_turn_messages
     )

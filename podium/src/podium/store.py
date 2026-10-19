@@ -157,18 +157,28 @@ class Store:
         *,
         turn_id: str,
         session_id: str,
-        provider: str,
+        provider: str | None,
         agent: str | None,
         workdir: str,
         prompt_blocks: list[dict],
         status: str,
         created_at: str,
         thought_level: str | None = None,
+        mode: str = "single",
+        template_name: str | None = None,
+        template_version: int | None = None,
+        template_json: str | None = None,
     ) -> None:
-        """插入 turn 行（pending 起步；prompt 块列表原文存 JSON）。"""
+        """插入 turn 行（pending 起步；prompt 块列表原文存 JSON）。
+
+        provider 为 None 表示编排 turn（mode='orchestrated'，§4.5：不使用
+        保留字标记值，模式语义由 mode 列承载）；template_* 为发布时的模板
+        快照（复现依据）。
+        """
         await self._conn.execute(
             "INSERT INTO turns(turn_id, session_id, provider, agent, thought_level, workdir,"
-            " prompt_json, status, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
+            " prompt_json, status, created_at, mode, template_name, template_version,"
+            " template_json) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
             (
                 turn_id,
                 session_id,
@@ -179,6 +189,10 @@ class Store:
                 json.dumps(prompt_blocks, ensure_ascii=False),
                 status,
                 created_at,
+                mode,
+                template_name,
+                template_version,
+                template_json,
             ),
         )
         await self._conn.commit()
@@ -202,16 +216,38 @@ class Store:
         return _row_to_dict(row, cursor) if row is not None else None
 
     async def list_turns(
-        self, session_id: str, limit: int, offset: int
+        self,
+        session_id: str,
+        limit: int,
+        offset: int,
+        *,
+        provider: str | None = None,
+        mode: str | None = None,
     ) -> tuple[list[dict[str, Any]], int]:
-        """会话的 turn 列表（按插入倒序，§8.3），返回 (当前页行, 总数)。"""
+        """会话的 turn 列表（按插入倒序，§8.3），返回 (当前页行, 总数)。
+
+        过滤语义（§4.5）：?provider= 只匹配单一 turn（mode='single' 且
+        provider 相等，编排 turn 的 provider 为 NULL 不参与）；?mode= 按模式
+        过滤（single / orchestrated）。
+        """
+        where = ["session_id = ?"]
+        values: list[Any] = [session_id]
+        if provider is not None:
+            where.append("mode = 'single'")
+            where.append("provider = ?")
+            values.append(provider)
+        if mode is not None:
+            where.append("mode = ?")
+            values.append(mode)
+        clause = " AND ".join(where)
         async with self._conn.execute(
-            "SELECT COUNT(*) FROM turns WHERE session_id = ?", (session_id,)
+            f"SELECT COUNT(*) FROM turns WHERE {clause}", values
         ) as cursor:
             total = (await cursor.fetchone())[0]
+        values.extend([limit, offset])
         async with self._conn.execute(
-            "SELECT * FROM turns WHERE session_id = ? ORDER BY rowid DESC LIMIT ? OFFSET ?",
-            (session_id, limit, offset),
+            f"SELECT * FROM turns WHERE {clause} ORDER BY rowid DESC LIMIT ? OFFSET ?",
+            values,
         ) as cursor:
             rows = await cursor.fetchall()
         return [_row_to_dict(row, cursor) for row in rows], total
@@ -320,6 +356,96 @@ class Store:
         )
         await self._conn.commit()
         return cursor.rowcount or 0
+
+    async def list_job_messages(
+        self, turn_id: str, job_id: str, *, role: str | None = None
+    ) -> list[dict[str, Any]]:
+        """job 归因的消息（按全局 id 升序；契约提取的取数来源，§4.3）。"""
+        query = "SELECT * FROM messages WHERE turn_id = ? AND job_id = ?"
+        values: list[Any] = [turn_id, job_id]
+        if role is not None:
+            query += " AND role = ?"
+            values.append(role)
+        query += " ORDER BY id"
+        async with self._conn.execute(query, values) as cursor:
+            rows = await cursor.fetchall()
+        return [_row_to_dict(row, cursor) for row in rows]
+
+    # ---- artifact（产物；行键 (turn, name)，§4.4 / §7） ----
+
+    async def upsert_artifact(
+        self,
+        *,
+        turn_id: str,
+        session_id: str,
+        name: str,
+        job_id: str,
+        formatted: bool,
+        format_json: str | None,
+        update_mode: str,
+        content: str,
+        created_at: str,
+    ) -> None:
+        """写入产物：overwrite 覆盖该行；append 由调用方读旧值拼接后整体写回。"""
+        await self._conn.execute(
+            "INSERT INTO artifacts(turn_id, session_id, name, job_id, formatted,"
+            " format_json, update_mode, content, created_at)"
+            " VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)"
+            " ON CONFLICT(turn_id, name) DO UPDATE SET"
+            " job_id = excluded.job_id, formatted = excluded.formatted,"
+            " format_json = excluded.format_json, update_mode = excluded.update_mode,"
+            " content = excluded.content",
+            (
+                turn_id,
+                session_id,
+                name,
+                job_id,
+                1 if formatted else 0,
+                format_json,
+                update_mode,
+                content,
+                created_at,
+            ),
+        )
+        await self._conn.commit()
+
+    async def get_artifact(self, turn_id: str, name: str) -> dict[str, Any] | None:
+        """按 (turn, name) 取产物行（无则 None）。"""
+        async with self._conn.execute(
+            "SELECT * FROM artifacts WHERE turn_id = ? AND name = ?",
+            (turn_id, name),
+        ) as cursor:
+            row = await cursor.fetchone()
+        return _row_to_dict(row, cursor) if row is not None else None
+
+    async def list_artifacts(self, turn_id: str) -> list[dict[str, Any]]:
+        """turn 的产物行（按 name 排序）。"""
+        async with self._conn.execute(
+            "SELECT * FROM artifacts WHERE turn_id = ? ORDER BY name", (turn_id,)
+        ) as cursor:
+            rows = await cursor.fetchall()
+        return [_row_to_dict(row, cursor) for row in rows]
+
+    # ---- job_transitions（转移决策审计，§7） ----
+
+    async def insert_job_transition(
+        self,
+        *,
+        turn_id: str,
+        from_job_id: str,
+        step_id: str,
+        matched: int | None,
+        detail_json: str,
+        next_step_id: str | None,
+        created_at: str,
+    ) -> None:
+        """插入一次转移评估记录（审计与排障；无命中 matched=NULL）。"""
+        await self._conn.execute(
+            "INSERT INTO job_transitions(turn_id, from_job_id, step_id, matched,"
+            " detail_json, next_step_id, created_at) VALUES (?, ?, ?, ?, ?, ?, ?)",
+            (turn_id, from_job_id, step_id, matched, detail_json, next_step_id, created_at),
+        )
+        await self._conn.commit()
 
     # ---- 事件 ----
 

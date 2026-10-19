@@ -42,6 +42,7 @@ def extract_turn_params(
     workdir = body.get("workdir")
     agent = body.get("agent")
     thought_level = body.get("thought_level")
+    conductor_template = body.get("conductor_template")
     text = body.get("text")
     prompt = body.get("prompt")
 
@@ -50,6 +51,7 @@ def extract_turn_params(
         ("workdir", workdir),
         ("agent", agent),
         ("thought_level", thought_level),
+        ("conductor_template", conductor_template),
     ):
         if value is not None and (not isinstance(value, str) or not value.strip()):
             return fail(f"{name} 必须是非空字符串")
@@ -58,9 +60,12 @@ def extract_turn_params(
     agent = agent.strip() if isinstance(agent, str) else None
     # thought_level 只校验非空字符串，值内容不校验（透传；非法值由 baton 降级，设计 D5）
     thought_level = thought_level.strip() if isinstance(thought_level, str) else None
+    conductor_template = conductor_template.strip() if isinstance(conductor_template, str) else None
 
     if require_all:
-        if not provider:
+        # conductor_template 存在时 provider 不再必填（§4.5：各步骤回退会话
+        # 缺省值，仍缺的步骤在发布时 400 指名）
+        if not provider and not conductor_template:
             return fail("缺少 provider（创建会话必带首个 turn）")
         if not workdir:
             return fail("缺少 workdir（创建会话必带首个 turn）")
@@ -82,6 +87,7 @@ def extract_turn_params(
         "workdir": workdir,
         "agent": agent,
         "thought_level": thought_level,
+        "conductor_template": conductor_template,
         "blocks": blocks,
     }, None
 
@@ -96,6 +102,20 @@ def resolve_workdir(
     if not os.path.isdir(workdir):
         return None, bad_request(f"workdir 不是存在的目录：{workdir}")
     return workdir, None
+
+
+def resolve_step_providers(template_body: dict, default_provider: str | None) -> list[str]:
+    """编排发布的步骤 provider 解析检查（§4.5）：agent 步骤无 provider 且会话
+    也无缺省值时，返回缺失的步骤名列表（调用方转 400 指名）。"""
+    missing: list[str] = []
+    for step_id, step in (template_body.get("steps") or {}).items():
+        if not isinstance(step, dict):
+            continue
+        if step.get("type") == "human":
+            continue  # human 步骤不声明 provider
+        if not step.get("provider") and not default_provider:
+            missing.append(step_id)
+    return missing
 
 
 def title_from_blocks(blocks: list[dict]) -> str:
