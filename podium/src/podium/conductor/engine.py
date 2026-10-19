@@ -124,6 +124,44 @@ class Engine:
         self._bus = bus
         self._runner = runner
         self._manager = manager
+        # human 步骤的提交等待器（turn_id → Future；提交端点 resolve，
+        # C5 §4.10.2）。恢复场景等待器不存在，提交端点转 resume 路径。
+        self._human_waiters: dict[str, asyncio.Future] = {}
+
+    # ---- 人工输入等待（C5） ----
+
+    def resolve_human_input(self, turn_id: str, payload: dict) -> bool:
+        """提交端点唤醒在途等待。返回 False = 该 turn 没有在途等待器
+        （进程重启后的提交走 resume 路径）。"""
+        future = self._human_waiters.get(turn_id)
+        if future is None or future.done():
+            return False
+        future.set_result(payload)
+        return True
+
+    def has_human_waiter(self, turn_id: str) -> bool:
+        """该 turn 是否存在在途的 human 等待器（resume 接管判定用）。"""
+        future = self._human_waiters.get(turn_id)
+        return future is not None and not future.done()
+
+    def abandon_human_waiter(self, turn_id: str) -> None:
+        """放弃等待（turn 级超时终止等待用）：以 None 兜底唤醒。"""
+        future = self._human_waiters.get(turn_id)
+        if future is not None and not future.done():
+            future.set_result(None)
+
+    def cancel_human_wait(self, turn_id: str) -> bool:
+        """取消 API 触发的等待终止（C5 §4.10.3）：以 None 哨兵唤醒等待器。
+
+        引擎侧以守卫式 update 落 job cancelled 并按 user_cancel_requested
+        收口 turn；若提交已并发落定（job 已 completed）则本调用无效果。
+        返回是否有在途等待器被唤醒。
+        """
+        future = self._human_waiters.get(turn_id)
+        if future is None or future.done():
+            return False
+        future.set_result(None)
+        return True
 
     # ---- 对外入口 ----
 
@@ -137,11 +175,14 @@ class Engine:
         prompt_blocks: list[dict],
         default_provider: str | None,
         handle: OrchestrationHandle | None = None,
+        resume_job_id: str | None = None,
     ) -> None:
         """驱动一个编排 turn 到终态（由 TurnManager 的任务调用，单一出口兜底）。
 
         handle 由发布方（TurnManager）创建并挂在占位上下文上——发布与引擎
         启动之间的取消空窗经它闭合（P2：占位 ctx 无句柄则此窗口取消无效）。
+        resume_job_id（C5）：进程重启后从 waiting_human 的已提交 job 继续
+        （转移评估接续，不重放已执行步骤）。
         """
         if handle is None:
             handle = OrchestrationHandle()
@@ -154,6 +195,7 @@ class Engine:
                 workdir=workdir,
                 prompt_blocks=prompt_blocks,
                 default_provider=default_provider,
+                resume_job_id=resume_job_id,
             )
         except Exception as exc:  # noqa: BLE001 - 引擎内部异常兜底：turn 必达终态
             logger.exception("编排 turn %s 引擎异常", turn_id)
@@ -170,6 +212,36 @@ class Engine:
 
     # ---- 主循环 ----
 
+    async def resume_turn(
+        self,
+        *,
+        turn_id: str,
+        session_id: str,
+        template: dict,
+        workdir: str,
+        prompt_blocks: list[dict],
+        default_provider: str | None,
+        resume_job_id: str,
+        handle: OrchestrationHandle | None = None,
+    ) -> None:
+        """进程重启后从已提交的 waiting_human job 接续（C5 §4.10.3）。
+
+        状态从库内重建：jobs / 迭代 / seq / 循环预算（转移审计）；
+        不重放已执行步骤，直接进入该 job 的转移评估与后续推进。
+        """
+        await self.run_turn(
+            turn_id=turn_id,
+            session_id=session_id,
+            template=template,
+            workdir=workdir,
+            prompt_blocks=prompt_blocks,
+            default_provider=default_provider,
+            resume_job_id=resume_job_id,
+            handle=handle,
+        )
+
+    # ---- 主循环 ----
+
     async def _run(
         self,
         handle: OrchestrationHandle,
@@ -180,6 +252,7 @@ class Engine:
         workdir: str,
         prompt_blocks: list[dict],
         default_provider: str | None,
+        resume_job_id: str | None = None,
     ) -> None:
         steps: dict = template.get("steps", {})
         rules_by_from: dict[str, list[dict]] = {}
@@ -209,6 +282,26 @@ class Engine:
 
         async def _drive() -> None:
             nonlocal current_step, prev_output, current_jctx
+            extracted_output = None
+            # C5 恢复：从已提交的 waiting_human job 接续（转移评估起，不重放）
+            resume_mode = resume_job_id is not None
+            if resume_mode:
+                resume_row = await self._store.get_job(resume_job_id)
+                current_step = resume_row["step_id"]
+                jobs.extend(await self._store.list_jobs_by_turn(turn_id))
+                seq_box["value"] = max((j["seq"] for j in jobs), default=0)
+                for j in jobs:
+                    iterations[j["step_id"]] = max(iterations.get(j["step_id"], 0), j["iteration"])
+                # 循环预算从转移审计重建（matched 且转向步骤的记录各计一次）
+                async with self._store._conn.execute(  # noqa: SLF001 - 审计读取
+                    "SELECT step_id, matched, next_step_id FROM job_transitions"
+                    " WHERE turn_id = ? AND matched IS NOT NULL",
+                    (turn_id,),
+                ) as cursor:
+                    for step_id, matched, next_step in await cursor.fetchall():
+                        if next_step is not None:
+                            key = (step_id, int(matched))
+                            rule_usage[key] = rule_usage.get(key, 0) + 1
             while True:
                 # ---- 推进前检查（P2：取消 / 超时空窗闭合——到点恰在两 job
                 # 之间时，下一个 job 不再 spawn） ----
@@ -235,116 +328,202 @@ class Engine:
                     )
                     return
                 step = steps[current_step]
-                # ---- 步骤解析与防御 ----
-                if step.get("type") == "human":
-                    # human 步骤属 C5（等待人工提交）；本阶段模板校验允许
-                    # 声明，运行到这里即终止并给出明确错误
-                    await _fail(
-                        "step_unsupported",
-                        f"步骤 {current_step} 为 human 类型（人工确认节点属 C5 交付）",
+
+                if resume_mode:
+                    # ---- C5 恢复：已提交的 human job 直接进入共享收尾 ----
+                    job_row = jobs[-1]
+                    job_id = resume_job_id
+                    resume_mode = False
+                    current_jctx = None
+                    status = job_row["status"]
+                    prev_output = await self._job_response_text(turn_id, job_id)
+                    extracted_output = (
+                        json.loads(job_row["output_json"]) if job_row["output_json"] else None
                     )
-                    return
-                provider = step.get("provider") or default_provider
-                if not provider:
-                    await _fail(
-                        "provider_missing",
-                        f"步骤 {current_step} 无法解析出 provider",
+
+                elif step.get("type") == "human":
+                    # ---- human 步骤（§4.10）：不 spawn，等待人工提交 ----
+                    seq_box["value"] += 1
+                    seq = seq_box["value"]
+                    iterations[current_step] = iterations.get(current_step, 0) + 1
+                    job_id = new_job_id()
+                    now = now_ts()
+                    # jobs.provider 恒有值（NOT NULL）：human 不声明 provider，
+                    # 落会话缺省 provider（无则空串，仅作存储占位）
+                    human_provider = default_provider or ""
+                    await self._store.insert_job(
+                        job_id=job_id,
+                        turn_id=turn_id,
+                        session_id=session_id,
+                        kind="step",
+                        step_id=current_step,
+                        iteration=iterations[current_step],
+                        seq=seq,
+                        provider=human_provider,
+                        agent=None,
+                        workdir=step.get("workdir") or workdir,
+                        conversation=current_step,
+                        thought_level=None,
+                        prompt_json="（人工确认节点：等待人工经 human-input 端点提交）",
+                        status="waiting_human",
+                        created_at=now,
                     )
-                    return
-                seq_box["value"] += 1
-                seq = seq_box["value"]
-                iterations[current_step] = iterations.get(current_step, 0) + 1
-
-                # ---- 四段拼接（入口步骤省略「上一步骤输出」段，§4.1） ----
-                extra: list[tuple[str, str]] = []
-                missing_key = None
-                for key in step.get("extra_inputs") or []:
-                    content = await artifacts_mod.read_artifact(self._store, turn_id, key)
-                    if content is None:
-                        # 静态校验保证不会发生；运行期防御（§4.4.6）
-                        missing_key = key
-                        break
-                    extra.append((key, content))
-                if missing_key is not None:
-                    await _fail(
-                        "artifact_missing",
-                        f"步骤 {current_step} 读取产物 {missing_key!r} 时不存在",
+                    # turn 保持 running（§4.10.3：等待期间会话占用语义）
+                    await self._store.update_turn(turn_id, status="running")
+                    jctx = ActiveTurn(
+                        turn_id=turn_id,
+                        session_id=session_id,
+                        provider=human_provider,
+                        agent=None,
+                        workdir=step.get("workdir") or workdir,
+                        prompt_blocks=[],
+                        token=secrets.token_urlsafe(32),
+                        created_at=now,
+                        job_id=job_id,
+                        job_provider=human_provider,
+                        conversation=current_step,
+                        orchestration=handle,
                     )
-                    return
-                prompt = render_step_prompt(
-                    user_input=user_text,
-                    config=str(step.get("config", "")),
-                    previous_output=prev_output,
-                    extra_inputs=extra,
-                )
-                # 契约追加文本同受 1 MiB 拼接上限约束（§4.1 长度保护）
-                prompt = append_contract(prompt, step.get("output"))
-                try:
-                    ensure_prompt_size(prompt)
-                except PromptAssemblyError as exc:
-                    await _fail(PROMPT_ASSEMBLY_ERROR, str(exc))
-                    return
+                    handle.contexts.append(jctx)
+                    current_jctx = None
+                    jctx_slot["current"] = None
+                    if self._manager is not None:
+                        self._manager.adopt_job_context(jctx)
+                    await self._publish_job_frame(job_id)
+                    # 等待人工提交（步骤级 timeout_seconds 到点 → job
+                    # cancelled，转移可按 status=cancelled 路由；turn 级超时
+                    # 由外层 deadline 处理，等待以 None 兜底唤醒后按标记收口）
+                    payload = await self._wait_human_submit(
+                        handle, turn_id, job_id, step.get("timeout_seconds")
+                    )
+                    if payload is None:
+                        # 等待被终止（取消 API / turn 级超时兜底唤醒）：守卫式
+                        # 落 cancelled——若提交已并发落定则按 completed 继续
+                        applied = await self._store.cancel_waiting_human_job(
+                            job_id, finished_at=now_ts()
+                        )
+                        if applied:
+                            await self._publish_job_frame(job_id)
+                    job_row = await self._store.get_job(job_id)
+                    if job_row is not None:
+                        jobs.append(job_row)
+                    status = job_row["status"] if job_row else "failed"
+                    prev_output = await self._job_response_text(turn_id, job_id)
+                    if status == "completed":
+                        # 契约值以 job 落定的 output_json 为准（提交端点为唯一
+                        # 写入方，避免双权威）；内存侧供转移评估读取
+                        extracted_output = (
+                            json.loads(job_row["output_json"])
+                            if job_row is not None and job_row["output_json"]
+                            else None
+                        )
+                        jctx.extracted_output = extracted_output
 
-                # ---- job 行与执行上下文 ----
-                job_id = new_job_id()
-                now = now_ts()
-                await self._store.insert_job(
-                    job_id=job_id,
-                    turn_id=turn_id,
-                    session_id=session_id,
-                    kind="step",
-                    step_id=current_step,
-                    iteration=iterations[current_step],
-                    seq=seq,
-                    provider=provider,
-                    agent=step.get("agent"),
-                    workdir=step.get("workdir") or workdir,
-                    conversation=current_step,
-                    thought_level=step.get("thought_level"),
-                    prompt_json=prompt,
-                    status="pending",
-                    created_at=now,
-                )
-                jctx = ActiveTurn(
-                    turn_id=turn_id,
-                    session_id=session_id,
-                    provider=provider,
-                    agent=step.get("agent"),
-                    workdir=step.get("workdir") or workdir,
-                    prompt_blocks=[{"type": "text", "text": prompt}],
-                    token=secrets.token_urlsafe(32),
-                    created_at=now,
-                    thought_level=step.get("thought_level"),
-                    job_id=job_id,
-                    job_provider=provider,
-                    conversation=current_step,
-                    orchestration=handle,
-                )
-                handle.contexts.append(jctx)
-                current_jctx = jctx
-                jctx_slot["current"] = jctx
-                if self._manager is not None:
-                    self._manager.adopt_job_context(jctx)
-                await self._publish_job_frame(job_id)
+                else:
+                    # ---- agent 步骤 ----
+                    provider = step.get("provider") or default_provider
+                    if not provider:
+                        await _fail(
+                            "provider_missing",
+                            f"步骤 {current_step} 无法解析出 provider",
+                        )
+                        return
+                    seq_box["value"] += 1
+                    seq = seq_box["value"]
+                    iterations[current_step] = iterations.get(current_step, 0) + 1
 
-                # ---- 执行（含契约驱动的同 job 格式修复重跑，§4.3） ----
-                watermark = {"count": 0}
-                decider = self._make_step_decider(
-                    turn_id=turn_id,
-                    step_id=current_step,
-                    step=step,
-                    jctx=jctx,
-                    watermark=watermark,
-                )
-                outcome = await self._run_with_step_timeout(
-                    jctx, decider, step.get("timeout_seconds")
-                )
-                job_row = await self._store.get_job(job_id)
-                if job_row is not None:
-                    jobs.append(job_row)
-                status = job_row["status"] if job_row else outcome.status
-                prev_output = await self._job_response_text(turn_id, job_id)
+                    # ---- 四段拼接（入口步骤省略「上一步骤输出」段，§4.1） ----
+                    extra: list[tuple[str, str]] = []
+                    missing_key = None
+                    for key in step.get("extra_inputs") or []:
+                        content = await artifacts_mod.read_artifact(self._store, turn_id, key)
+                        if content is None:
+                            # 静态校验保证不会发生；运行期防御（§4.4.6）
+                            missing_key = key
+                            break
+                        extra.append((key, content))
+                    if missing_key is not None:
+                        await _fail(
+                            "artifact_missing",
+                            f"步骤 {current_step} 读取产物 {missing_key!r} 时不存在",
+                        )
+                        return
+                    prompt = render_step_prompt(
+                        user_input=user_text,
+                        config=str(step.get("config", "")),
+                        previous_output=prev_output,
+                        extra_inputs=extra,
+                    )
+                    # 契约追加文本同受 1 MiB 拼接上限约束（§4.1 长度保护）
+                    prompt = append_contract(prompt, step.get("output"))
+                    try:
+                        ensure_prompt_size(prompt)
+                    except PromptAssemblyError as exc:
+                        await _fail(PROMPT_ASSEMBLY_ERROR, str(exc))
+                        return
 
+                    # ---- job 行与执行上下文 ----
+                    job_id = new_job_id()
+                    now = now_ts()
+                    await self._store.insert_job(
+                        job_id=job_id,
+                        turn_id=turn_id,
+                        session_id=session_id,
+                        kind="step",
+                        step_id=current_step,
+                        iteration=iterations[current_step],
+                        seq=seq,
+                        provider=provider,
+                        agent=step.get("agent"),
+                        workdir=step.get("workdir") or workdir,
+                        conversation=current_step,
+                        thought_level=step.get("thought_level"),
+                        prompt_json=prompt,
+                        status="pending",
+                        created_at=now,
+                    )
+                    jctx = ActiveTurn(
+                        turn_id=turn_id,
+                        session_id=session_id,
+                        provider=provider,
+                        agent=step.get("agent"),
+                        workdir=step.get("workdir") or workdir,
+                        prompt_blocks=[{"type": "text", "text": prompt}],
+                        token=secrets.token_urlsafe(32),
+                        created_at=now,
+                        thought_level=step.get("thought_level"),
+                        job_id=job_id,
+                        job_provider=provider,
+                        conversation=current_step,
+                        orchestration=handle,
+                    )
+                    handle.contexts.append(jctx)
+                    current_jctx = jctx
+                    jctx_slot["current"] = jctx
+                    if self._manager is not None:
+                        self._manager.adopt_job_context(jctx)
+                    await self._publish_job_frame(job_id)
+
+                    # ---- 执行（含契约驱动的同 job 格式修复重跑，§4.3） ----
+                    watermark = {"count": 0}
+                    decider = self._make_step_decider(
+                        turn_id=turn_id,
+                        step_id=current_step,
+                        step=step,
+                        jctx=jctx,
+                        watermark=watermark,
+                    )
+                    outcome = await self._run_with_step_timeout(
+                        jctx, decider, step.get("timeout_seconds")
+                    )
+                    job_row = await self._store.get_job(job_id)
+                    if job_row is not None:
+                        jobs.append(job_row)
+                    status = job_row["status"] if job_row else outcome.status
+                    extracted_output = jctx.extracted_output
+                    prev_output = await self._job_response_text(turn_id, job_id)
+
+                # ---- job 终态后的共享检查 ----
                 if handle.user_cancel_requested:
                     # 取消传播（§4.2）：剩余步骤不再执行，turn cancelled
                     await self._finalize_turn(
@@ -502,7 +681,7 @@ class Engine:
                     from_step=current_step,
                     from_job_id=job_id,
                     job_status=status,
-                    extracted=jctx.extracted_output,
+                    extracted=extracted_output,
                     rules=rules_by_from.get(current_step, []),
                     rule_usage=rule_usage,
                     jobs=jobs,
@@ -521,15 +700,63 @@ class Engine:
             return
         # turn 级超时（§4.8）：等待总时长上限；到点后置标记并终止当前 baton
         # 进程（走既有取消通道），引擎在当前 job 对账完成后停止推进——
-        # 不取消引擎协程本身（run_job 被取消会丢失对账落库）
+        # 不取消引擎协程本身（run_job 被取消会丢失对账落库）。
+        # human 等待同样以 None 兜底唤醒（§4.10.3：turn 级超时对
+        # waiting_human 照常生效）。
         done, _ = await asyncio.wait({drive_task}, timeout=turn_timeout)
         if drive_task in done:
             return
         handle.deadline_exceeded = True
+        self.abandon_human_waiter(turn_id)
         proc = jctx_slot["current"].process if jctx_slot["current"] is not None else None
         if proc is not None and proc.returncode is None:
             proc.terminate()
         await drive_task
+
+    # ---- 人工输入等待（C5） ----
+
+    async def _wait_human_submit(
+        self, handle, turn_id: str, job_id: str, timeout_seconds
+    ) -> dict | None:
+        """等待 human 步骤的人工提交。
+
+        返回提交载荷（{"text", "verdict"}）；None = 等待被终止（步骤级超时
+        → job 已落 cancelled；turn 级超时 → 由调用方按句柄标记收口）。
+        """
+        loop = asyncio.get_running_loop()
+        future: asyncio.Future = loop.create_future()
+        self._human_waiters[turn_id] = future
+        try:
+            if timeout_seconds:
+                try:
+                    # shield：超时竞争失败（提交已落定）时结果仍可经 future 取回
+                    return await asyncio.wait_for(asyncio.shield(future), timeout=timeout_seconds)
+                except TimeoutError:
+                    applied = await self._store.cancel_waiting_human_job(
+                        job_id, finished_at=now_ts()
+                    )
+                    if applied:
+                        await self._publish_job_frame(job_id)
+                        return None  # 超时收口（job 已 cancelled）
+                    # 未生效：提交已并发落定 → 忽略超时，按提交结果继续
+                    return await future
+            return await future
+        finally:
+            self._human_waiters.pop(turn_id, None)
+
+    async def _job_response_text(self, turn_id: str, job_id: str) -> str | None:
+        """job 的最终 response 全文。
+
+        agent 步骤取最终 assistant 消息；human 步骤（§4.10.3）取其物化记录
+        （role=user、origin=human 的归因消息）。
+        """
+        messages = await self._store.list_job_messages(turn_id, job_id, role="assistant")
+        if messages:
+            return messages[-1]["content_text"]
+        human_messages = await self._store.list_job_messages(
+            turn_id, job_id, role="user", origin="human"
+        )
+        return human_messages[-1]["content_text"] if human_messages else None
 
     # ---- 执行与格式化 ----
 
@@ -877,11 +1104,6 @@ class Engine:
             self._manager.release_orchestration(turn_id)
 
     # ---- 查询辅助 ----
-
-    async def _job_response_text(self, turn_id: str, job_id: str) -> str | None:
-        """job 的最终 assistant 消息全文（§4.1「上一步骤输出」取值；human 例外属 C5）。"""
-        messages = await self._store.list_job_messages(turn_id, job_id, role="assistant")
-        return messages[-1]["content_text"] if messages else None
 
     async def _final_response_text(self, turn_id: str, jobs: list[dict], template: dict):
         """turn 成功终态的回复（§4.2）：引用 key 取 content；缺省取最后执行的
