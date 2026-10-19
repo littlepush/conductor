@@ -161,7 +161,7 @@ pending ──spawn 成功──▶ running ──┬─ turn_finished(end_turn)
 | S6 | 打包 `podium.spec` | 与 baton.spec 同款形态（入口 `__main__`，pathex=src）；二进制 `dist/podium` 本地安装验证通过 |
 | C0 | **新增 `conductor/`（templates / renderer）** | 编排模板静态校验与四段式拼接（设计 §5.2 conductor 模块树落地）；schema v1→v2 迁移（新表 + turns/bindings 建新表复制） |
 | C1 | **JobRunner 抽取（行为保持）** | turn_manager 的 spawn / 监控 / 对账 / 冲刷抽到 `conductor/jobs.py` 按 job 粒度执行；简单 turn 产生隐式 `_main` job，messages / events 按其 job_id 归因；attach 校验改为「与当前在途 job 的 provider 一致」（简单 turn 等价现状）；`reconcile_exit` 等执行侧符号从 turn_manager 迁到 jobs（原导入路径重导出保持可用）；启动恢复扩展为非终态 turn 与非终态 job 一并置 incomplete |
-| C1 | 格式修复重跑的执行框架先行 | `JobRunner.run_job` 的同 job 重跑循环与 `format_retry_count` 落库已就位；重跑触发判定（输出契约解析）留待 C3（`retry_decider` 接线处，C1 恒不触发） |
+| C1 | 格式修复重跑的执行框架先行 | `JobRunner.run_job` 的同 job 重跑循环与 `format_retry_count` 落库已就位；重跑前统一重置可变执行态（stop_reason / process / baton_instance），started_at 取首次开始时间（重跑不覆盖）；重跑的触发判定（输出契约解析）与**纠正提示增量下发、prompt_history_json 记录、usage 累加**（§4.3(2) 完整语义）随 C3 交付（`retry_decider` 接线处，C1 恒不触发） |
 
 ## 8. 与 baton 的依赖边界
 

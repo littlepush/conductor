@@ -11,7 +11,10 @@ job 的再次执行，不新增 job 行）。简单 turn 的隐式 `_main` job �
   （stop_reason），reconcile_exit 做最终校验与补态；
 - **格式修复重跑的执行框架**：run_job 的重跑循环已就位（同 job 重跑、
   format_retry_count 递增），重跑的触发判定（输出契约解析）属 C3 交付，
-  C1 阶段 retry_decider 恒不触发。
+  C1 阶段 retry_decider 恒不触发。**重跑的完整语义随 C3 交付**：纠正提示
+  增量下发（不重发完整原文）、prompt_history_json 记录、usage 累加——
+  C1 的重跑仅验证「同一 job 再次执行」的执行框架本身（状态重置、计数、
+  不新增行）。
 
 用法示例：
     runner = JobRunner(store=store, bus=bus, baton_exec="baton")
@@ -25,6 +28,7 @@ import logging
 import os
 from collections.abc import Awaitable, Callable
 from dataclasses import dataclass
+from typing import Protocol
 
 from podium.aggregator import AggregatedMessage
 from podium.bus import Bus
@@ -94,6 +98,13 @@ class JobOutcome:
     exit_code: int | None = None
 
 
+class _JobLike(Protocol):
+    """重跑判定可见的执行上下文最小面（ActiveTurn 满足此形态）。"""
+
+    job_id: str | None
+    format_retry_count: int
+
+
 class JobRunner:
     """按 job 粒度的执行体：spawn / 监控 / 对账 / 冲刷（唯一 spawn 与对账的地方）。"""
 
@@ -113,7 +124,7 @@ class JobRunner:
         self.server_base_url = ""
         # 格式修复重跑的触发判定（C3 的契约解析接线处）：签名
         # async def decide(ctx) -> bool；C1 阶段恒为 None（不触发重跑）
-        self.retry_decider: Callable[[object], Awaitable[bool]] | None = None
+        self.retry_decider: Callable[[_JobLike], Awaitable[bool]] | None = None
 
     # ---- spawn ----
 
@@ -171,6 +182,12 @@ class JobRunner:
             and await self.retry_decider(ctx)
         ):
             ctx.format_retry_count += 1
+            # 重跑前重置上一轮遗留的可变执行态：stop_reason 是先行置态信号，
+            # 不清掉会让第二轮 reconcile_exit 直接误判为上轮的终态；
+            # process / baton_instance 属于上一轮的进程与连接归属
+            ctx.stop_reason = None
+            ctx.process = None
+            ctx.baton_instance = None
             if ctx.job_id is not None:
                 await self._store.update_job(ctx.job_id, format_retry_count=ctx.format_retry_count)
             logger.info("job %s 格式修复重跑（第 %s 次）", ctx.job_id, ctx.format_retry_count)
@@ -198,7 +215,11 @@ class JobRunner:
         ctx.process = proc
         await self._store.update_turn(ctx.turn_id, status="running")
         if ctx.job_id is not None:
-            await self._store.update_job(ctx.job_id, status="running", started_at=now_ts())
+            # started_at 取首次开始时间（job 整体生命周期归因）：重跑不覆盖
+            fields: dict[str, object] = {"status": "running"}
+            if ctx.format_retry_count == 0:
+                fields["started_at"] = now_ts()
+            await self._store.update_job(ctx.job_id, **fields)
         # turn 帧：running（spawn 成功）
         await self._publish_turn_frame(ctx)
         stderr_task = asyncio.get_running_loop().create_task(drain_stderr(proc.stderr))

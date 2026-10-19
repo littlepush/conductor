@@ -16,6 +16,7 @@ import aiohttp
 import pytest
 
 from conftest import make_session, running_podium
+from podium.conductor.jobs import JobOutcome
 from podium.internal import baton_ws
 from podium.turn_manager import ActiveTurn
 
@@ -149,11 +150,9 @@ async def test_simple_turn_creates_main_job_with_attribution(podium_config) -> N
         assert job["baton_instance"] == "baton@test/000001"
         assert json.loads(job["prompt_json"]) == [{"type": "text", "text": "hi"}]
         # 该 turn 只有这一条 job
-        async with pod.store._conn.execute(  # noqa: SLF001 - 测试直查 SQL
-            "SELECT COUNT(*) FROM jobs WHERE turn_id = ?",
-            (ctx.turn_id,),
-        ) as cursor:
-            assert (await cursor.fetchone())[0] == 1
+        jobs = await pod.store.list_jobs_by_turn(ctx.turn_id)
+        assert len(jobs) == 1
+        assert jobs[0]["job_id"] == ctx.job_id
         # messages：user prompt 与聚合闭合的 agent 消息都归因到 _main job
         messages, total = await pod.store.list_messages_by_turn(ctx.turn_id, 50, 0)
         assert total >= 2
@@ -264,6 +263,15 @@ async def test_format_retry_framework_reruns_same_job(podium_config, monkeypatch
             return False
 
         pod.turn_manager._runner.retry_decider = decide  # noqa: SLF001 - 单元测试布线
+        # 监听 update_job 调用：started_at 只允许写一次（首次开始时间，重跑不覆盖）
+        update_calls: list[dict] = []
+        original_update_job = pod.store.update_job
+
+        async def spy_update_job(job_id, **fields):
+            update_calls.append(fields)
+            await original_update_job(job_id, **fields)
+
+        pod.store.update_job = spy_update_job  # noqa: SLF001 - 单元测试布线
         ctx = await pod.turn_manager.publish_turn(
             session_id=session_id,
             provider="fake",
@@ -273,13 +281,75 @@ async def test_format_retry_framework_reruns_same_job(podium_config, monkeypatch
         assert ctx.task is not None
         await asyncio.wait_for(ctx.task, timeout=15)
         # 只有一条 job 行：重跑是同一个 job 的再次执行
-        async with pod.store._conn.execute(  # noqa: SLF001 - 测试直查 SQL
-            "SELECT COUNT(*) FROM jobs WHERE turn_id = ?",
-            (ctx.turn_id,),
-        ) as cursor:
-            assert (await cursor.fetchone())[0] == 1
-        job = await pod.store.get_job(ctx.job_id)
+        jobs = await pod.store.list_jobs_by_turn(ctx.turn_id)
+        assert len(jobs) == 1
+        job = jobs[0]
+        assert job["job_id"] == ctx.job_id
         assert job["format_retry_count"] == 1
+        assert job["started_at"] is not None
+        # started_at 只在首轮写入（重跑不覆盖，取首次开始时间）
+        assert sum("started_at" in fields for fields in update_calls) == 1
         # spawn 确实发生了两次（追加式观测文件每 spawn 一行）
         assert observe.exists()
         assert len(observe.read_text(encoding="utf-8").splitlines()) == 2
+
+
+@pytest.mark.asyncio
+async def test_rerun_resets_mutable_execution_state(podium_config) -> None:
+    """重跑前重置可变执行态：第二轮 reconcile 不读上一轮遗留的 stop_reason。
+
+    用桩替换 _execute_once：桩在进入时记录 ctx 的执行态（应已被重置），
+    返回前注入上一轮的执行态残留（stop_reason / process / baton_instance）。
+    """
+    async with running_podium(podium_config) as pod:
+        session_id = await make_session(pod.store)
+        runner = pod.turn_manager._runner  # noqa: SLF001 - 单元测试布线
+        observed: list[dict] = []
+
+        class _FakeProc:
+            returncode = None
+
+        async def fake_execute_once(ctx):
+            observed.append(
+                {
+                    "stop_reason": ctx.stop_reason,
+                    "process": ctx.process,
+                    "baton_instance": ctx.baton_instance,
+                }
+            )
+            # 模拟一轮执行留下的可变执行态
+            ctx.stop_reason = "end_turn"
+            ctx.process = _FakeProc()
+            ctx.baton_instance = "baton@test/round"
+            if len(observed) == 1:
+                return JobOutcome(status="completed", exit_code=0)
+            return JobOutcome(status="incomplete")
+
+        runner._execute_once = fake_execute_once  # noqa: SLF001 - 单元测试布线
+        state = {"allowed": 1}
+
+        async def decide(ctx) -> bool:
+            if state["allowed"] > 0:
+                state["allowed"] -= 1
+                return True
+            return False
+
+        runner.retry_decider = decide
+        ctx = await pod.turn_manager.publish_turn(
+            session_id=session_id,
+            provider="fake",
+            workdir="/tmp/x",
+            prompt_blocks=[{"type": "text", "text": "hi"}],
+        )
+        assert ctx.task is not None
+        await asyncio.wait_for(ctx.task, timeout=10)
+        # 第一轮进入时无遗留；第二轮进入时 stop_reason / process / baton_instance
+        # 均已被重置（否则第二轮 reconcile 会误判为 end_turn → completed）
+        assert observed[0] == {"stop_reason": None, "process": None, "baton_instance": None}
+        assert observed[1] == {"stop_reason": None, "process": None, "baton_instance": None}
+        # 第二轮的对账结果独立生效（turn 落 incomplete，而非误判为 completed）
+        job = await pod.store.get_job(ctx.job_id)
+        assert job is not None
+        assert job["format_retry_count"] == 1
+        row = await pod.store.get_turn(ctx.turn_id)
+        assert row["status"] == "incomplete"

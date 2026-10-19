@@ -291,6 +291,14 @@ class Store:
             row = await cursor.fetchone()
         return _row_to_dict(row, cursor) if row is not None else None
 
+    async def list_jobs_by_turn(self, turn_id: str) -> list[dict[str, Any]]:
+        """turn 的 job 行列表（按 seq 升序；执行顺序即 seq 顺序）。"""
+        async with self._conn.execute(
+            "SELECT * FROM jobs WHERE turn_id = ? ORDER BY seq", (turn_id,)
+        ) as cursor:
+            rows = await cursor.fetchall()
+        return [_row_to_dict(row, cursor) for row in rows]
+
     async def update_job(self, job_id: str, **fields: Any) -> None:
         """按字段更新 job 行（列名经白名单强校验，同 update_turn）。"""
         if not fields:
