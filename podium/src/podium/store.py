@@ -266,10 +266,16 @@ class Store:
         await self._conn.commit()
 
     async def mark_nonterminal_incomplete(self, error_code: str, finished_at: str) -> int:
-        """启动恢复（D14）：全部非终态 turn 批量置 incomplete，返回受影响行数。"""
+        """启动恢复（D14）：非终态 turn 批量置 incomplete，返回受影响行数。
+
+        例外（§4.10.3）：含 waiting_human job 的 turn 保持 running——人工
+        仍可提交、流程继续。
+        """
         cursor = await self._conn.execute(
             "UPDATE turns SET status = 'incomplete', error_code = ?, finished_at = ?"
-            " WHERE status IN (?, ?)",
+            " WHERE status IN (?, ?)"
+            " AND turn_id NOT IN"
+            " (SELECT turn_id FROM jobs WHERE status = 'waiting_human')",
             (error_code, finished_at, *NONTERMINAL_STATUSES),
         )
         await self._conn.commit()
@@ -349,24 +355,56 @@ class Store:
         await self._conn.commit()
 
     async def mark_nonterminal_jobs_incomplete(self, error_code: str, finished_at: str) -> int:
-        """启动恢复：全部非终态 job 批量置 incomplete，返回受影响行数。"""
+        """启动恢复：非终态 job 批量置 incomplete，返回受影响行数。
+
+        例外（§4.10.3）：waiting_human 的 job 没有进程、没有在途计算，
+        重启后保持等待。
+        """
         cursor = await self._conn.execute(
             "UPDATE jobs SET status = 'incomplete', error_code = ?, finished_at = ?"
-            " WHERE status IN (?, ?)",
+            " WHERE status IN (?, ?) AND status != 'waiting_human'",
             (error_code, finished_at, *NONTERMINAL_STATUSES),
         )
         await self._conn.commit()
         return cursor.rowcount or 0
 
+    async def get_waiting_human_job(self, turn_id: str) -> dict[str, Any] | None:
+        """turn 的 waiting_human job（人工确认节点的在途等待；无则 None）。"""
+        async with self._conn.execute(
+            "SELECT * FROM jobs WHERE turn_id = ? AND kind = 'step'"
+            " AND status = 'waiting_human' ORDER BY seq DESC LIMIT 1",
+            (turn_id,),
+        ) as cursor:
+            row = await cursor.fetchone()
+        return _row_to_dict(row, cursor) if row is not None else None
+
+    async def complete_human_job(
+        self, job_id: str, *, output_json: str | None, finished_at: str
+    ) -> bool:
+        """人工提交落定：waiting_human → completed（状态守卫防重复提交）。
+
+        返回 False 表示该 job 已不在等待（重复 / 迟到提交）。
+        """
+        cursor = await self._conn.execute(
+            "UPDATE jobs SET status = 'completed', output_json = ?, finished_at = ?"
+            " WHERE job_id = ? AND status = 'waiting_human'",
+            (output_json, finished_at, job_id),
+        )
+        await self._conn.commit()
+        return bool(cursor.rowcount)
+
     async def list_job_messages(
-        self, turn_id: str, job_id: str, *, role: str | None = None
+        self, turn_id: str, job_id: str, *, role: str | None = None, origin: str | None = None
     ) -> list[dict[str, Any]]:
-        """job 归因的消息（按全局 id 升序；契约提取的取数来源，§4.3）。"""
+        """job 归因的消息（按全局 id 升序；契约提取与人工输入的取数来源）。"""
         query = "SELECT * FROM messages WHERE turn_id = ? AND job_id = ?"
         values: list[Any] = [turn_id, job_id]
         if role is not None:
             query += " AND role = ?"
             values.append(role)
+        if origin is not None:
+            query += " AND origin = ?"
+            values.append(origin)
         query += " ORDER BY id"
         async with self._conn.execute(query, values) as cursor:
             rows = await cursor.fetchall()

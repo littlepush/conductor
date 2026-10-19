@@ -1,0 +1,268 @@
+"""human-input 提交端点与恢复链路测试（WBS C5；§4.10.2 / §4.10.3）。
+
+覆盖：提交校验矩阵（text 必填 / verdict 必填与枚举 / 无契约禁 verdict /
+409 三态）、提交流（物化消息 / 契约值 / 转移）、启动恢复例外（waiting_human
+保持等待、turn 保持 running、提交后经 resume 接续完成）。
+"""
+
+from __future__ import annotations
+
+import asyncio
+import json
+
+import aiohttp
+import pytest
+
+from conftest import make_session, running_podium
+from podium.conductor.engine import Engine
+from podium.store import Store
+
+GATE_TEMPLATE = {
+    "name": "gate-api",
+    "entry": "gate",
+    "steps": {
+        "gate": {
+            "type": "human",
+            "config": "等待人工确认",
+            "output": {"type": "marker", "name": "verdict", "pattern": "通过|驳回"},
+        },
+        "done": {"provider": "fake", "config": "收尾"},
+    },
+    "transitions": [
+        {"from": "gate", "when": {"output.verdict": "通过"}, "to": "done"},
+        {"from": "done", "when": {"status": "completed"}, "to": None},
+    ],
+}
+
+FREE_TEMPLATE = {
+    "name": "free-api",
+    "entry": "note",
+    "steps": {"note": {"type": "human", "config": "写明诉求"}},
+    "transitions": [{"from": "note", "when": {"status": "completed"}, "to": None}],
+}
+
+
+class ScriptRunner:
+    """agent 步骤替身：done 步骤输出固定文本（经真实 spawn 的场景为 fake agent）。"""
+
+    def __init__(self, real, store: Store):
+        self.real = real
+        self.store = store
+
+    async def run_job(self, ctx, *, retry_decider=None):
+        if ctx.job_id is not None:
+            await self.store.update_job(ctx.job_id, status="running", started_at=ctx.created_at)
+            await self.real._publish_job_frame(ctx)  # noqa: SLF001
+        text = "收尾完成"
+        if ctx.job_id is not None:
+            await self.store.insert_message(
+                turn_id=ctx.turn_id,
+                session_id=ctx.session_id,
+                message_id=f"m_{ctx.job_id}",
+                role="assistant",
+                origin="agent",
+                content_blocks=[{"type": "text", "text": text}],
+                content_text=text,
+                started_at=ctx.created_at,
+                ended_at=ctx.created_at,
+                job_id=ctx.job_id,
+            )
+            await self.store.update_job(ctx.job_id, status="completed", finished_at=ctx.created_at)
+            await self.real._publish_job_frame(ctx)  # noqa: SLF001
+        from podium.conductor.jobs import JobOutcome
+
+        return JobOutcome(status="completed")
+
+
+async def http_json(method: str, url: str, **kwargs) -> tuple[int, dict]:
+    async with aiohttp.ClientSession() as session, session.request(method, url, **kwargs) as resp:
+        return resp.status, await resp.json()
+
+
+async def create_template(pod, body: dict) -> None:
+    status, _ = await http_json("POST", f"{pod.base_url}/api/templates", json=body)
+    assert status == 201
+
+
+async def wait_turn(pod, turn_id: str) -> dict:
+    for _ in range(200):
+        row = await pod.store.get_turn(turn_id)
+        if row is not None and row["status"] not in ("pending", "running"):
+            return row
+        await asyncio.sleep(0.05)
+    raise AssertionError("turn 未在期限内进入终态")
+
+
+async def wait_waiting(pod, turn_id: str) -> dict:
+    for _ in range(200):
+        job = await pod.store.get_waiting_human_job(turn_id)
+        if job is not None:
+            return job
+        await asyncio.sleep(0.05)
+    raise AssertionError("human job 未进入 waiting_human")
+
+
+def install_runner(pod) -> ScriptRunner:
+    scripted = ScriptRunner(pod.turn_manager._runner, pod.store)  # noqa: SLF001
+    pod.turn_manager._runner = scripted  # noqa: SLF001
+    pod.turn_manager._engine._runner = scripted  # noqa: SLF001
+    return scripted
+
+
+@pytest.mark.asyncio
+async def test_human_input_submission_flow(podium_config, tmp_path) -> None:
+    """提交 → 物化消息 / 契约值 / 转移 → done 完成；重复提交 409。"""
+    async with running_podium(podium_config) as pod:
+        await create_template(pod, GATE_TEMPLATE)
+        install_runner(pod)
+        session_id = await make_session(pod.store, default_provider="fake")
+        status, body = await http_json(
+            "POST",
+            f"{pod.base_url}/api/sessions/{session_id}/turns",
+            json={"conductor_template": "gate-api", "text": "x", "workdir": str(tmp_path)},
+        )
+        assert status == 202
+        turn_id = body["turn_id"]
+        job = await wait_waiting(pod, turn_id)
+        # 提交
+        status, resp = await http_json(
+            "POST",
+            f"{pod.base_url}/api/sessions/{session_id}/turns/{turn_id}/human-input",
+            json={"text": "同意发布", "verdict": "通过"},
+        )
+        assert status == 202
+        assert resp["job_id"] == job["job_id"]
+        row = await wait_turn(pod, turn_id)
+        assert row["status"] == "completed"
+        assert row["response_text"] == "收尾完成"
+        jobs = await pod.store.list_jobs_by_turn(turn_id)
+        assert [(j["step_id"], j["status"]) for j in jobs] == [
+            ("gate", "completed"),
+            ("done", "completed"),
+        ]
+        assert json.loads(jobs[0]["output_json"]) == {"verdict": "通过"}
+        # 物化消息：role=user / origin=human
+        human_msgs = await pod.store.list_job_messages(
+            turn_id, job["job_id"], role="user", origin="human"
+        )
+        assert human_msgs and human_msgs[0]["content_text"] == "同意发布"
+        # 重复 / 迟到提交 → 409
+        status, resp = await http_json(
+            "POST",
+            f"{pod.base_url}/api/sessions/{session_id}/turns/{turn_id}/human-input",
+            json={"text": "再提交"},
+        )
+        assert status == 409
+
+
+@pytest.mark.asyncio
+async def test_human_input_validation_matrix(podium_config, tmp_path) -> None:
+    """校验矩阵：text 缺失 / verdict 缺失 / verdict 越枚举 / 无契约禁 verdict。"""
+    async with running_podium(podium_config) as pod:
+        await create_template(pod, GATE_TEMPLATE)
+        install_runner(pod)
+        # 无契约模板（提交 verdict → 400）
+        await create_template(pod, FREE_TEMPLATE)
+        session_id = await make_session(pod.store, default_provider="fake")
+        # free-api 发到独立会话（gate turn 占用原会话，D13）
+        session_free = await make_session(pod.store, default_provider="fake")
+        status, body = await http_json(
+            "POST",
+            f"{pod.base_url}/api/sessions/{session_id}/turns",
+            json={"conductor_template": "gate-api", "text": "x", "workdir": str(tmp_path)},
+        )
+        turn_id = body["turn_id"]
+        url = f"{pod.base_url}/api/sessions/{session_id}/turns/{turn_id}/human-input"
+        # 无等待中人工确认的其它 turn → 409
+        status, resp = await http_json(
+            "POST",
+            f"{pod.base_url}/api/sessions/{session_id}/turns/{turn_id}/human-input",
+            json={"text": "x"},
+        )
+        # 此时 gate 正在等待——用另一个不存在的 turn 校验 404
+        status, resp = await http_json(
+            "POST",
+            f"{pod.base_url}/api/sessions/{session_id}/turns/tn_missing/human-input",
+            json={"text": "x"},
+        )
+        assert status == 404
+        # text 缺失 / 空白
+        for payload in ({}, {"text": "  "}, {"verdict": "通过"}):
+            status, resp = await http_json("POST", url, json=payload)
+            assert status == 400, payload
+        # verdict 缺失（契约必填）
+        status, resp = await http_json("POST", url, json={"text": "同意"})
+        assert status == 400
+        # verdict 越枚举
+        status, resp = await http_json("POST", url, json={"text": "同意", "verdict": "随便"})
+        assert status == 400
+        # 合法提交前：无契约模板的另一 turn（独立会话）校验「禁 verdict」
+        status, body2 = await http_json(
+            "POST",
+            f"{pod.base_url}/api/sessions/{session_free}/turns",
+            json={"conductor_template": "free-api", "text": "x", "workdir": str(tmp_path)},
+        )
+        assert status == 202
+        free_turn = body2["turn_id"]
+        free_url = f"{pod.base_url}/api/sessions/{session_free}/turns/{free_turn}/human-input"
+        await wait_waiting(pod, free_turn)
+        status, resp = await http_json("POST", free_url, json={"text": "意见", "verdict": "通过"})
+        assert status == 400
+        # 合法（无契约，纯文本）
+        status, _ = await http_json("POST", free_url, json={"text": "意见全文"})
+        assert status == 202
+        row = await wait_turn(pod, free_turn)
+        assert row["status"] == "completed"
+        assert row["response_text"] == "意见全文"
+        # gate turn 此时仍在等待（两 turn 互不影响）；提交合法值收口
+        status, _ = await http_json("POST", url, json={"text": "同意发布", "verdict": "通过"})
+        assert status == 202
+        row = await wait_turn(pod, turn_id)
+        assert row["status"] == "completed"
+
+
+@pytest.mark.asyncio
+async def test_recovery_keeps_waiting_human_and_resumes(podium_config, tmp_path) -> None:
+    """启动恢复例外：waiting_human 保持等待、turn 保持 running；提交后 resume 接续。"""
+    async with running_podium(podium_config) as pod:
+        await create_template(pod, GATE_TEMPLATE)
+        install_runner(pod)
+        session_id = await make_session(pod.store, default_provider="fake")
+        status, body = await http_json(
+            "POST",
+            f"{pod.base_url}/api/sessions/{session_id}/turns",
+            json={"conductor_template": "gate-api", "text": "x", "workdir": str(tmp_path)},
+        )
+        turn_id = body["turn_id"]
+        await wait_waiting(pod, turn_id)
+        # 模拟进程重启：恢复逻辑不触碰 waiting_human 与其 turn
+        count = await pod.store.mark_nonterminal_incomplete("server_restarted", "t")
+        assert count == 0  # 含 waiting_human 的 turn 不被置 incomplete
+        job_count = await pod.store.mark_nonterminal_jobs_incomplete("server_restarted", "t")
+        assert job_count == 0
+        row = await pod.store.get_turn(turn_id)
+        assert row["status"] == "running"
+        # 引擎随进程死亡（占位句柄失效）：提交走 resume 路径
+        # ——用一个全新的 Engine 实例替换（等待器清空），模拟重启后的服务；
+        # runner 复用既有的 ScriptedRunner（已绑定 store）
+        fresh_engine = Engine(
+            store=pod.store,
+            bus=pod.bus,
+            runner=pod.turn_manager._runner,  # noqa: SLF001
+            manager=pod.turn_manager,  # noqa: SLF001
+        )
+        pod.turn_manager._engine = fresh_engine  # noqa: SLF001
+        status, resp = await http_json(
+            "POST",
+            f"{pod.base_url}/api/sessions/{session_id}/turns/{turn_id}/human-input",
+            json={"text": "重启后同意", "verdict": "通过"},
+        )
+        assert status == 202
+        row = await wait_turn(pod, turn_id)
+        assert row["status"] == "completed"
+        assert row["response_text"] == "收尾完成"
+        jobs = await pod.store.list_jobs_by_turn(turn_id)
+        assert [(j["step_id"], j["status"]) for j in jobs] == [
+            ("gate", "completed"),
+            ("done", "completed"),
+        ]

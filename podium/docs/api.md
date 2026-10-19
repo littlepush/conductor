@@ -141,6 +141,20 @@ GET /api/sessions/{sid}/turns/{tid}/artifacts/{name}
 - artifact 条目：`{name, job_id, formatted, format, update_mode, content, created_at}`；
 - 归属校验同 §5：tid 不属于该会话 / job 或产物不存在 → 404。
 
+### 4.2d 人工确认节点（human 步骤，C5）
+
+模板步骤 `type: human`（DSL 见 templates.md §7）：引擎执行到该步骤时 job 进入
+`waiting_human`，等待人工经 `POST …/human-input` 提交输入后继续推进。
+
+- 提交协议与校验矩阵见 §5 端点表；契约值直接取 `verdict`（无文本提取）；
+- 人工输入物化为归因消息（role=user / origin=human），下游步骤的「上一步骤
+  输出」、artifact 与 final_response 统一从该记录取值；
+- 等待期间：turn 保持 running、会话占用（无法发起新 turn，D13）；步骤级
+  `timeout_seconds` 到点 → job cancelled（可按 status 路由）；turn 级模板
+  超时照常生效 → failed(turn_timeout)；
+- 启动恢复例外：waiting_human 的 job 与其 turn 不置 incomplete；提交后引擎
+  从该 job 接续推进（resume 路径）。
+
 ### 4.3 会话列表 / 详情
 
 ```bash
@@ -168,6 +182,7 @@ curl -X DELETE http://127.0.0.1:4099/api/sessions/$SID    # 204
 | `GET /api/sessions/{sid}/turns` | 会话的 turn 列表（分页，创建时间倒序） |
 | `GET /api/sessions/{sid}/turns/{tid}` | turn 详情：status / stop_reason / exit_code / **agent** / **thought_level**（发布时指定的推理力度档位，NULL = 未指定）/ created_at / started_at / finished_at / duration_ms / usage / error_code / error_message / baton_instance / baton_version / agent_session_id / prompt_summary / open_tool_calls |
 | `POST /api/sessions/{sid}/turns/{tid}/cancel` | 取消在途 turn → 202 `{"turn_id","cancel_via":"command"\|"sigterm"}`；终态 → 409 `turn_not_cancellable`。有活动 baton 连接走 `cancel_turn` 命令，无连接向进程发 SIGTERM（协议声明二者等价） |
+| `POST /api/sessions/{sid}/turns/{tid}/human-input` | 人工确认提交（C5，§4.2d）→ 202 `{"job_id","status":"completed"}`；body `{"text": "<意见全文>", "verdict": "<结论>"}`。校验：`text` 必填非空（400）；声明 marker 契约的步骤 `verdict` 必填且 ∈ 枚举（400）；未声明契约不允许 verdict（400）；无等待中的人工确认（重复 / 迟到提交）→ 409 `not_waiting`；turn 归属不符 → 404。提交成功：text 全文物化为归因于 human job 的消息（role=user / origin=human），契约值直接取 verdict，引擎从该 job 接续推进（含进程重启后的 resume 路径） |
 | `GET /api/sessions/{sid}/turns/{tid}/messages` | turn 历史（归一化消息，分页） |
 | `GET /api/sessions/{sid}/turns/{tid}/tool_calls[?include=raw]` | 工具调用快照；**`?include=raw` 才含 raw 字段** |
 | `GET /api/sessions/{sid}/turns/{tid}/events?after_seq=&limit=` | 原始事件顺序翻页（排障 / 客户端补洞） |

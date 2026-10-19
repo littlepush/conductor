@@ -239,6 +239,61 @@ class TurnManager:
         ctx.task = asyncio.get_running_loop().create_task(self._run_turn(ctx))
         return ctx
 
+    def resolve_human_input(self, turn_id: str, payload: dict) -> bool:
+        """人工提交唤醒在途等待（C5）。False = 无等待器（重启后走 resume）。"""
+        return self._engine.resolve_human_input(turn_id, payload)
+
+    async def resume_orchestrated_turn(self, turn_id: str, resume_job_id: str) -> bool:
+        """重启后从已提交的 human job 接续（C5 §4.10.3，提交端点调用）。
+
+        重建占位上下文（取消 / 终态释放登记）并启动 resume 任务。
+        返回 False = turn 不满足接续条件（非 running 编排 / 仍在等待提交）。
+        """
+        row = await self._store.get_turn(turn_id)
+        if row is None or row["status"] != "running" or row["mode"] != "orchestrated":
+            return False
+        waiting = await self._store.get_waiting_human_job(turn_id)
+        if waiting is not None:
+            return False  # 仍在等待（提交未落定），不接续
+        # 清掉重启前残留的占位登记（等待期间 finalize 未发生）
+        stale = self._orchestrations.pop(turn_id, None)
+        if stale is not None:
+            self._tokens.pop(stale.token, None)
+            if self._active.get(stale.session_id) is stale:
+                self._active.pop(stale.session_id, None)
+        if turn_id in self._orchestrations:
+            return True  # 已有编排任务在途
+        session_id = row["session_id"]
+        session = await self._store.get_session(session_id)
+        handle = OrchestrationHandle()
+        placeholder = ActiveTurn(
+            turn_id=turn_id,
+            session_id=session_id,
+            provider="",
+            agent=None,
+            workdir=row["workdir"],
+            prompt_blocks=json.loads(row["prompt_json"]),
+            token=secrets.token_urlsafe(32),
+            created_at=now_ts(),
+            orchestration=handle,
+        )
+        self._active[session_id] = placeholder
+        self._tokens[placeholder.token] = placeholder
+        self._orchestrations[turn_id] = placeholder
+        placeholder.task = asyncio.get_running_loop().create_task(
+            self._engine.resume_turn(
+                turn_id=turn_id,
+                session_id=session_id,
+                template=json.loads(row["template_json"]),
+                workdir=row["workdir"],
+                prompt_blocks=json.loads(row["prompt_json"]),
+                default_provider=session.get("default_provider") if session else None,
+                resume_job_id=resume_job_id,
+                handle=handle,
+            )
+        )
+        return True
+
     async def publish_orchestrated_turn(
         self,
         *,

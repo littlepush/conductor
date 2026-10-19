@@ -23,6 +23,7 @@ from podium.api.serializers import (
     turn_to_api,
 )
 from podium.appkeys import KEY_STORE, KEY_TURN_MANAGER
+from podium.ids import now_ts
 from podium.serializers import artifact_to_api, job_to_api
 from podium.turn_manager import InvalidPromptBlock, SessionBusy, SessionNotFound
 
@@ -209,12 +210,87 @@ async def get_artifact(request: web.Request) -> web.Response:
     return web.json_response(artifact_to_api(row))
 
 
+async def submit_human_input(request: web.Request) -> web.Response:
+    """POST /api/sessions/{sid}/turns/{tid}/human-input：人工确认提交（C5 §4.10）。
+
+    - text 必填非空；声明 marker 契约的步骤 verdict 必填且 ∈ 枚举（否则 400），
+      未声明契约的步骤不允许提交 verdict；
+    - 提交成功：text 全文物化为归因于 human job 的消息（role=user /
+      origin=human），job completed（契约值 = verdict，无文本提取）；
+    - 无等待中的人工确认 → 409（重复 / 迟到提交）。
+    """
+    session_id = request.match_info["session_id"]
+    turn_id = request.match_info["turn_id"]
+    store = request.app[KEY_STORE]
+    turn_manager = request.app[KEY_TURN_MANAGER]
+    row = await _owned_turn(store, session_id, turn_id)
+    if row is None:
+        return not_found(f"turn 不存在或不属于该会话：{turn_id}")
+    body = await parse_json_body(request)
+    if body is None:
+        return bad_request("请求体必须是 JSON 对象")
+    text = body.get("text")
+    verdict = body.get("verdict")
+    if not isinstance(text, str) or not text.strip():
+        return bad_request("text 必填且不能是空白")
+    if verdict is not None and (not isinstance(verdict, str) or not verdict.strip()):
+        return bad_request("verdict 必须是非空字符串")
+    verdict = verdict.strip() if isinstance(verdict, str) else None
+
+    job = await store.get_waiting_human_job(turn_id)
+    if job is None:
+        return error_response(409, "not_waiting", "该 turn 没有等待中的人工确认节点")
+
+    # 契约校验（§4.10.2）：verdict 直接取提交参数，无文本提取
+    template_body = json.loads(row["template_json"]) if row.get("template_json") else {}
+    step = (template_body.get("steps") or {}).get(job["step_id"]) or {}
+    contract = step.get("output")
+    output_json = None
+    if contract is not None:
+        if contract.get("type") != "marker":
+            return bad_request("human 步骤只允许 marker 输出契约")
+        if verdict is None:
+            return bad_request("该步骤声明了输出契约，verdict 必填")
+        enums = [part.strip() for part in str(contract.get("pattern", "")).split("|")]
+        if verdict not in enums:
+            return bad_request(f"verdict 必须是以下取值之一：{enums}")
+        output_json = json.dumps({str(contract.get("name")): verdict}, ensure_ascii=False)
+    elif verdict is not None:
+        return bad_request("该步骤未声明输出契约，不允许提交 verdict")
+
+    now = now_ts()
+    if not await store.complete_human_job(job["job_id"], output_json=output_json, finished_at=now):
+        return error_response(409, "not_waiting", "该人工确认已提交")
+    # 人工输入物化（§4.10.3）：text 全文写入归因于 human job 的消息记录，
+    # 下游「上一步骤输出」/ final_response / artifact 统一从该记录取值
+    await store.insert_message(
+        turn_id=turn_id,
+        session_id=session_id,
+        message_id=f"hu_{job['job_id']}",
+        role="user",
+        origin="human",
+        content_blocks=[{"type": "text", "text": text}],
+        content_text=text,
+        started_at=now,
+        ended_at=now,
+        job_id=job["job_id"],
+    )
+    payload = {"text": text, "verdict": verdict}
+    if not turn_manager.resolve_human_input(turn_id, payload):
+        # 无在途等待器（进程重启）：从已提交 job 接续流程
+        await turn_manager.resume_orchestrated_turn(turn_id, job["job_id"])
+    return web.json_response({"job_id": job["job_id"], "status": "completed"}, status=202)
+
+
 def register_routes(app: web.Application) -> None:
     """挂 turn 路由（/api/turns 路径不存在——一切经 session 层级导航）。"""
     app.router.add_post("/api/sessions/{session_id}/turns", append_turn)
     app.router.add_get("/api/sessions/{session_id}/turns", list_turns)
     app.router.add_get("/api/sessions/{session_id}/turns/{turn_id}", get_turn)
     app.router.add_post("/api/sessions/{session_id}/turns/{turn_id}/cancel", cancel_turn)
+    app.router.add_post(
+        "/api/sessions/{session_id}/turns/{turn_id}/human-input", submit_human_input
+    )
     app.router.add_get("/api/sessions/{session_id}/turns/{turn_id}/jobs", list_jobs)
     app.router.add_get("/api/sessions/{session_id}/turns/{turn_id}/jobs/{job_id}", get_job)
     app.router.add_get("/api/sessions/{session_id}/turns/{turn_id}/artifacts", list_artifacts)

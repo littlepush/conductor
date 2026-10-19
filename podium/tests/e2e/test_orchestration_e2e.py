@@ -22,6 +22,7 @@ from __future__ import annotations
 
 import asyncio
 import json
+import sys
 from pathlib import Path
 
 import aiohttp
@@ -355,3 +356,98 @@ async def test_turn_timeout_e2e(podium_config, tmp_path) -> None:
         # 后续步骤（clara_review / saber）未执行
         jobs = await get_jobs(pod, session_id, turn_id)
         assert [j["step_id"] for j in jobs] == ["archer"]
+
+
+# ---- C5：human + 判断步骤组合路由（自由文本 → 判断步骤契约 → 分支） ----
+
+HUMAN_JUDGE_PIPELINE = {
+    "name": "human-judge",
+    "entry": "note",
+    "steps": {
+        "note": {"type": "human", "config": "请写明诉求"},
+        "judge": {
+            "provider": "fake",
+            "config": "请判断诉求能否自动处理",
+            "output": {"type": "marker", "name": "verdict", "pattern": "通过|需修改"},
+        },
+        "fix": {"provider": "fake", "config": "请修复"},
+    },
+    "transitions": [
+        {"from": "note", "when": {"status": "completed"}, "to": "judge"},
+        {"from": "judge", "when": {"output.verdict": "需修改"}, "to": "fix"},
+        {"from": "judge", "when": {"output.verdict": "通过"}, "to": None},
+        {"from": "fix", "when": {"status": "completed"}, "to": None},
+    ],
+}
+
+
+@pytest.mark.asyncio
+async def test_human_node_with_judge_step_e2e(podium_config, tmp_path) -> None:
+    """human（自由文本，无契约）→ 判断步骤（真实 baton，marker 契约）→ 分支。
+
+    人工意见全文经物化消息成为判断步骤的「上一步骤输出」；提交后引擎接续，
+    判断为「需修改」路由到 fix；turn 成功收尾（fix 为终态步骤）。
+    """
+    script_dir = tmp_path / "orch-scripts"
+    write_scripts(
+        script_dir,
+        {
+            "judge": [{"texts": ["判断：需修改", "VERDICT: 需修改"]}],
+            "fix": [{"texts": ["修复完成"]}],
+        },
+    )
+    podium_config = orch_config(podium_config)
+    async with running_podium(podium_config, spawn_env={"ORCH_SCRIPT_DIR": str(script_dir)}) as pod:
+        await create_template(pod, HUMAN_JUDGE_PIPELINE)
+        session_id = await make_session(pod.store, default_provider="fake")
+        status, body = await http_json(
+            "POST",
+            f"{pod.base_url}/api/sessions/{session_id}/turns",
+            json={
+                "conductor_template": "human-judge",
+                "text": "请处理我的请求",
+                "workdir": str(tmp_path),
+            },
+        )
+        assert status == 202
+        turn_id = body["turn_id"]
+        for probe in range(8):
+            try:
+                async with aiohttp.ClientSession() as s2, s2.get(f"{pod.base_url}/api/health") as r:
+                    print(f"TRACE health[{probe}] = {r.status}", file=sys.stderr, flush=True)
+            except Exception as exc:
+                print(f"TRACE health[{probe}] EXC {exc!r}", file=sys.stderr, flush=True)
+                break
+            await asyncio.sleep(0.5)
+        for _ in range(100):
+            jobs = await get_jobs(pod, session_id, turn_id)
+            if jobs and jobs[0]["status"] == "waiting_human":
+                break
+            await asyncio.sleep(0.1)
+        else:
+            raise AssertionError("human job 未进入 waiting_human")
+        print("REACH waiting", flush=True)
+        row = (await http_json("GET", f"{pod.base_url}/api/sessions/{session_id}/turns/{turn_id}"))[
+            1
+        ]
+        assert row["status"] == "running"
+        # 人工提交（自由文本，无 verdict——note 未声明契约）
+        status, resp = await http_json(
+            "POST",
+            f"{pod.base_url}/api/sessions/{session_id}/turns/{turn_id}/human-input",
+            json={"text": "请修复登录页的报错提示"},
+        )
+        assert status == 202
+        print("REACH submitted", flush=True)
+        detail = await wait_turn_terminal(pod, session_id, turn_id)
+        print("REACH terminal", detail["status"], detail["error_code"], flush=True)
+        assert detail["status"] == "completed"
+        assert detail["response"] == "修复完成"
+        jobs = await get_jobs(pod, session_id, turn_id)
+        assert [(j["step_id"], j["status"]) for j in jobs] == [
+            ("note", "completed"),
+            ("judge", "completed"),
+            ("fix", "completed"),
+        ]
+        # 判断步骤经槽位 binding 续接（store 直查：binding 无对外查询 API）
+        assert await pod.store.get_binding(session_id, "fake", "judge") == "sess_judge"

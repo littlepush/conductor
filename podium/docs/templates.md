@@ -52,7 +52,7 @@ a 的输出（未配置 final_response 的缺省行为，见 §5）。
 
 | 字段 | 类型 | 必填 | 说明 |
 | --- | --- | --- | --- |
-| `type` | 字符串 | 否 | `agent`（缺省，现有全部步骤）或 `human`（人工确认节点；静态约束见 §7；等待 / 提交协议属 C5 交付（引擎遇 human 步骤落 step_unsupported 失败）） |
+| `type` | 字符串 | 否 | `agent`（缺省，现有全部步骤）或 `human`（人工确认节点；静态约束见 §7；等待 / 提交协议属 C5 交付（已交付，见 §7）） |
 | `provider` | 字符串 | agent 步骤必填 | agent 后端（human 步骤不得声明） |
 | `agent` | 字符串 / null | 否 | 目标主 agent id；缺省用 provider 默认 agent |
 | `workdir` | 字符串 / null | 否 | 步骤工作目录；缺省回退 turn 的 workdir |
@@ -251,17 +251,65 @@ artifact 只承载 response（原文或格式化结果），**与文件系统无
 路径与总结后自行读取文件。**只有声明为 artifact 的中间结果才能被非相邻步骤读
 取**；只留在消息文本里的内容只有相邻的下一步骤能看到。
 
-## 7. human 步骤（静态约束）
+## 7. human 步骤（人工确认节点，已交付）
 
 `type: human` 声明人工确认节点：不声明 provider / agent / thought_level，不
-spawn 进程，等待人工经 API 提交输入（等待状态、提交协议与运行期行为属后续
-阶段交付）。静态校验约束：
+spawn 进程——引擎执行到该步骤时 job 进入 `waiting_human` 等待状态，等待人工
+经 API 提交输入后继续推进（§4.10）。静态校验约束：
 
 - 只允许声明 marker 输出契约（json 契约对人工提交无意义）；
 - 转移条件 `output.verdict` 的值直接取自人工提交的结论选项；
 - 其余规则（转移引用、循环预算、key 路径必经、final_response 图校验）对 human
   步骤一视同仁。
 
+### 7.1 运行期行为（已交付）
+
+- **状态机**：`pending → waiting_human → completed`，不经过 running；turn 保持
+  `running`、会话保持占用（D13：等待期间该会话无法发起新 turn——已知限制，
+  应为 human 步骤配置 `timeout_seconds` 或改用 turn 边界模式）；
+- **提交协议**：`POST /api/sessions/{sid}/turns/{tid}/human-input`，body
+  `{"text": "<意见全文>", "verdict": "<结论>"}`。`text` 必填非空；声明了
+  marker 契约的步骤 `verdict` 必填且必须 ∈ 枚举（否则 400）；未声明契约的
+  步骤不允许提交 verdict；无等待中的人工确认（重复 / 迟到提交）→ 409；
+- **契约值直接取自 verdict**：无文本提取、无格式修复重跑（§4.3 human 例外）；
+  自由文本意见需语义路由时，组合「判断步骤」承载（human 无契约输出 → 判断
+  步骤的 marker 契约 → 分支）；
+- **人工输入物化**：提交成功时 text 全文写入归因于该 human job 的消息
+  （role=user、origin=human）——下游「上一步骤输出」、artifact、
+  final_response 统一从该记录取值；
+- **超时与取消**：步骤级 `timeout_seconds` 到点无人提交 → job cancelled，
+  转移条件按 `status=cancelled` 路由（如自动终止或转降级分支）；turn 级
+  `timeout_seconds` 对等待状态照常生效（模板总时长需覆盖预期的人工等待
+  时长）；取消 API → 当前 job 与 turn 均 cancelled；
+- **启动恢复例外**：waiting_human 的 job 重启后保持等待（不置 incomplete），
+  含该 job 的 turn 保持 running、会话不进入 409；人工提交后引擎从该 job
+  接续推进（转移评估起，不重放已执行步骤）。
+
+### 7.2 与 manual_review（turn 边界模式）的选型
+
+- **human 步骤**：流程在同一 turn 内停下等人工，提交后原流程继续——适合
+  确认结果是流程分支条件的场景；代价是等待期间会话被占用（D13）；
+- **manual_review 终态步骤**：流程正常走完，人工在会话内追加新 turn 继续
+  ——适合确认事项复杂、耗时不定的场景；会话立即可用。
+
+### 7.3 组合写法示例（自由文本 → 判断步骤）
+
+```json
+{"name": "free-judge", "entry": "note",
+ "steps": {
+   "note": {"type": "human", "config": "请写明诉求"},
+   "judge": {"provider": "opencode", "config": "请判断诉求能否自动处理",
+             "output": {"type": "marker", "name": "verdict", "pattern": "通过|需修改"}},
+   "fix": {"provider": "opencode", "config": "请修复"}},
+ "transitions": [
+   {"from": "note", "when": {"status": "completed"}, "to": "judge"},
+   {"from": "judge", "when": {"output.verdict": "需修改"}, "to": "fix"},
+   {"from": "judge", "when": {"output.verdict": "通过"}, "to": None},
+   {"from": "fix", "when": {"status": "completed"}, "to": None}]}
+```
+
+人工只写自由意见（无 verdict）→ 判断步骤的「上一步骤输出」即人工意见全文，
+其 marker 契约驱动分支。
 ## 8. 校验规则速查（违例 400 template_invalid）
 
 | 类别 | 规则 |
@@ -373,4 +421,3 @@ spawn 进程，等待人工经 API 提交输入（等待状态、提交协议与
 | `terminated` | `to: "failed"` 失败终止规则命中 | 运行期（已交付） |
 | `turn_timeout` | 编排 turn 超过模板总时长上限 | 运行期（已交付） |
 | `engine_error` | 引擎内部异常兜底 | 运行期（已交付） |
-| `step_unsupported` | human 步骤（运行期属 C5） | 运行期（占位） |
