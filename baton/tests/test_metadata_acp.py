@@ -10,6 +10,7 @@ collector.py 的声明路由（空声明 / 未知通道报 StartupCheckError）�
 
 import asyncio
 import sys
+import time
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -196,6 +197,55 @@ async def test_timeout_raises_collect_error() -> None:
     with pytest.raises(MetadataCollectError) as exc_info:
         await collector.collect(str(TESTS_DIR))
     assert exc_info.value.code == "agent_start_failed"
+    await assert_process_reaped(collector)
+
+
+# ---- 应答后命令通知等待窗口（设计 D5）----
+
+
+@pytest.mark.asyncio
+async def test_commands_after_response_collected_within_grace(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """kimi 时序：命令通知晚于 session/new 应答到达 → 宽限窗口内采到，commands 非空。"""
+    monkeypatch.setattr("baton.metadata.acp_collector.COMMAND_NOTIFICATION_GRACE_SECONDS", 0.5)
+    collector = make_collector("metadata_commands_after.jsonl")
+    result = await collector.collect(str(TESTS_DIR))
+    assert [(c.name, c.description) for c in result.commands] == [
+        ("review", "review changes"),
+        ("init", "guided setup"),
+    ]
+    assert result.agent_name == "Kimi Fake"
+    await assert_process_reaped(collector)
+
+
+@pytest.mark.asyncio
+async def test_commands_before_response_skips_grace(monkeypatch: pytest.MonkeyPatch) -> None:
+    """opencode 时序：通知先于应答到达 → 不进等待窗口（放大宽限值用耗时证明）。"""
+    monkeypatch.setattr("baton.metadata.acp_collector.COMMAND_NOTIFICATION_GRACE_SECONDS", 30.0)
+    collector = make_collector("metadata.jsonl")
+    started = time.monotonic()
+    result = await collector.collect(str(TESTS_DIR))
+    elapsed = time.monotonic() - started
+    # 已有通知则零等待：若误睡 30 秒窗口，这条断言必然失败
+    assert elapsed < 30.0
+    assert [c.name for c in result.commands] == ["review", "init", "multi line"]
+    await assert_process_reaped(collector)
+
+
+@pytest.mark.asyncio
+async def test_no_command_notification_sleeps_full_grace(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """从不发命令通知的 agent：睡满窗口后正常返回空列表，不超时不报错。"""
+    grace = 0.2
+    monkeypatch.setattr("baton.metadata.acp_collector.COMMAND_NOTIFICATION_GRACE_SECONDS", grace)
+    collector = make_collector("metadata_minimal.jsonl")
+    started = time.monotonic()
+    result = await collector.collect(str(TESTS_DIR))
+    elapsed = time.monotonic() - started
+    assert result.commands == []
+    assert elapsed >= grace  # 确实睡满了窗口
     await assert_process_reaped(collector)
 
 

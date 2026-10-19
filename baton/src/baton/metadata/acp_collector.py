@@ -6,7 +6,9 @@ metadata 没有 turn / binding / 归一化语义，直接组装协议层三件�
     spawn（cwd 与 session/new 的 cwd 一致，§4.4）
     → initialize（默认 10s 超时，提炼 agentInfo）
     → session/new（默认 10s 超时；available_commands_update 通知先于应答
-      到达——读循环回调天然支持乱序，通知独立收集、不等待、不丢弃）
+      到达——读循环回调天然支持乱序，通知独立收集、不等待、不丢弃；
+      应答后仍无通知时再等一个短暂窗口，兼容 kimi 这类应答后才发通知
+      的 agent，设计 D5）
     → 解析 configOptions：category=model 的 select 选项 → models
       （currentValue 为默认）；category=mode 的 select 选项 → primary agents
       （currentValue 为默认 mode 标记）；category=thought_level 的 select
@@ -47,6 +49,13 @@ CHANNEL_ACP = "acp"
 DEFAULT_TIMEOUT_SECONDS = 10.0
 # session/close 的收尾窗口：数据已拿全，关会话失败不影响采集结果
 _CLOSE_TIMEOUT_SECONDS = 2.0
+# 应答后命令通知的等待窗口（秒，设计 D5）：实测 kimi 的
+# available_commands_update 在 session/new 应答之后 1 秒内才到，按现状会漏采。
+# 应答拿到后若还没收到任何命令通知，就等这么久再收尾——读循环仍在跑，
+# 期间到达的通知自然进列表；睡满即止，不无限等。应答前已收到通知的
+# provider（opencode）不进等待，零代价。对从不发命令通知的 agent，
+# 每次采集固定多等这么久，属既定代价。
+COMMAND_NOTIFICATION_GRACE_SECONDS = 1.5
 
 
 class AcpMetadataCollector:
@@ -108,6 +117,11 @@ class AcpMetadataCollector:
                 timeout=self._timeout_seconds,
             )
             session_id = str(result.get("sessionId") or "")
+            if not command_updates:
+                # 应答后才发命令通知的 agent（kimi 实测时序）：给一个短暂
+                # 等待窗口。读循环由传输层后台任务驱动，睡眠期间到达的
+                # 通知会照常进 command_updates；睡满即止，不无限等。
+                await asyncio.sleep(COMMAND_NOTIFICATION_GRACE_SECONDS)
         except (RpcError, ConnectionError, OSError, TimeoutError) as exc:
             raise MetadataCollectError(
                 self.channel, "agent_start_failed", f"ACP 主通道失败：{exc}"

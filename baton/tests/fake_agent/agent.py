@@ -10,6 +10,7 @@
     {"op":"modes", "modes":{...}}                      session/new 应答附带 modes 对象（agent 切换测试用）
     {"op":"mode_marker", "filename":"m.txt"}           收到 set_mode / set_config_option 时把动作追加写进该文件（断言用）
     {"op":"commands", "commands":[...]}                session/new 应答「之前」发 available_commands_update 通知
+    {"op":"commands_after_new", "commands":[...]}      session/new 应答「之后」发 available_commands_update 通知（kimi 实测时序）
     {"op":"reject", "method":"session/new", ...}       对指定方法回错误应答（code / message 可指定）
     {"op":"sleep", "seconds":5}                        处理下一条消息前先睡眠（慢应答 / 超时演练用，一次性）
     {"op":"cwd_marker", "filename":"marker.txt"}       session/new 时把收到的 cwd 写进当前目录下的文件（spawn cwd 一致性断言用）
@@ -58,6 +59,8 @@ class FakeAgent:
         )
         commands_op = next((o for o in ops if o.get("op") == "commands"), None)
         self._new_commands = commands_op.get("commands") if commands_op else None
+        commands_after_op = next((o for o in ops if o.get("op") == "commands_after_new"), None)
+        self._commands_after_new = commands_after_op.get("commands") if commands_after_op else None
         self._rejects = {o.get("method"): o for o in ops if o.get("op") == "reject"}
         self._sleep_seconds = next(
             (float(o.get("seconds", 0)) for o in ops if o.get("op") == "sleep"), 0.0
@@ -136,6 +139,15 @@ class FakeAgent:
             if isinstance(self._modes, dict):
                 result["modes"] = self._modes
             self._respond(request_id, result)
+            if isinstance(self._commands_after_new, list):
+                # 应答「之后」才发命令通知（对齐 kimi 实测时序，metadata 设计 D5）
+                self._notify(
+                    session_id,
+                    {
+                        "sessionUpdate": "available_commands_update",
+                        "commands": self._commands_after_new,
+                    },
+                )
         elif method == "session/set_mode":
             self._record_mode(f"set_mode:{params.get('modeId')}")
             self._respond(request_id, {})
