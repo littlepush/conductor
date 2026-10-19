@@ -95,7 +95,7 @@ KIMI_READ_COMPLETED = {
 
 
 def test_fragment_frames_dropped() -> None:
-    """① 累积片段帧整帧丢弃（无 rawInput 的 in_progress 嵌套快照）。"""
+    """① 累积片段帧整帧丢弃（无 rawInput 的 in_progress 嵌套文本快照）。"""
     patch = KimiPatch()
     assert patch.rewrite_session_update(KIMI_SNIPPET_1) == []
     assert patch.rewrite_session_update(KIMI_SNIPPET_2) == []
@@ -104,11 +104,31 @@ def test_fragment_frames_dropped() -> None:
     assert patch.rewrite_session_update(KIMI_COMPLETED) != []
 
 
+def test_nested_non_text_item_not_dropped() -> None:
+    """① 防回归：嵌套非文本项是未观测形态，宁可保留也不误丢。"""
+    patch = KimiPatch()
+    unknown = {
+        "sessionUpdate": "tool_call_update",
+        "toolCallId": "0:tool_a1",
+        "kind": "execute",
+        "status": "in_progress",
+        "content": [
+            {"type": "content", "content": {"type": "image", "data": "…"}},
+        ],
+    }
+    assert patch.rewrite_session_update(unknown) != []
+
+
 def test_running_frame_kept_with_command_sniffing() -> None:
     """② Running 帧保留，行为按命令串判断：sed -n '1p' f → read_file + targets 含 f。"""
     patch = KimiPatch()
     rewritten = patch.rewrite_session_update(KIMI_RUNNING)
     assert isinstance(rewritten, dict)  # 保留（非空列表之外的单帧改写）
+    # 解嵌套只拆包装：content 仍是累积 JSON 文本（完整入参以 rawInput 为准）
+    assert rewritten["content"] == [
+        {"type": "text", "text": '{"command": "sed -n \'1p\' f"}'},
+        {"type": "text", "text": "}"},
+    ]
     action, targets = patch.resolve_tool_action(
         "Running: sed -n '1p' f", {"command": "sed -n '1p' f"}, "execute"
     )

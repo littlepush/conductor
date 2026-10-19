@@ -58,6 +58,23 @@ def _command_targets(command: str, action: str) -> list[str]:
     return kept
 
 
+def _is_nested_text_content(content: object) -> bool:
+    """判定 content 是否全部是嵌套文本项（丢帧条件，D4：只丢已观测的累积快照形态）。
+
+    非空列表且每项形如 {"type": "content", "content": {"type": "text", …}}
+    才算；嵌套非文本项（未知形态）不算，宁可保留也不误丢。
+    """
+    if not isinstance(content, list) or not content:
+        return False
+    for item in content:
+        if not isinstance(item, dict) or item.get("type") != "content":
+            return False
+        inner = item.get("content")
+        if not isinstance(inner, dict) or inner.get("type") != "text":
+            return False
+    return True
+
+
 def _unnest_content(content: object) -> object | None:
     """把 kimi 的嵌套内容块列表解回标准扁平形态。
 
@@ -105,7 +122,7 @@ class KimiPatch:
             raw.get("sessionUpdate") == "tool_call_update"
             and raw.get("status") == "in_progress"
             and "rawInput" not in raw
-            and _unnest_content(content) is not None
+            and _is_nested_text_content(content)
         )
         if is_fragment:
             return []
