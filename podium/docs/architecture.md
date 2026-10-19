@@ -31,11 +31,14 @@ podium/
 │   ├── auth.py               # 访问控制中间件：health 放行 → 内部端点 D15+D16 → 对外 D5
 │   ├── bus.py                # 进程内分发总线（订阅者对象 + 溢出回调）
 │   ├── aggregator.py         # §5.5 聚合规范服务端实现 + tool_call 快照映射
-│   ├── turn_manager.py       # 发布 / 登记 / 取消 / 启动恢复 / 关停（执行委托 conductor.jobs）
-│   ├── conductor/            # 编排执行体（WBS C1 起）
+│   ├── turn_manager.py       # 发布 / 登记 / 取消 / 启动恢复 / 关停（执行委托 conductor.jobs / engine）
+│   ├── conductor/            # 编排执行体（WBS C0–C3）
+│   │   ├── engine.py         # 编排状态机：四段拼接 → 逐步调度 → 契约提取 → 转移评估 → 终态（C3）
 │   │   ├── jobs.py           # JobRunner：按 job 粒度 spawn / 监控 / 对账 / 冲刷（含格式修复重跑框架）
 │   │   ├── templates.py      # 编排模板静态校验（WBS C0）
-│   │   └── renderer.py       # 四段式提示词拼接 / formatter 提示词生成（WBS C0）
+│   │   ├── renderer.py       # 四段式提示词拼接 / formatter 提示词生成（WBS C0）
+│   │   ├── contracts.py      # 输出契约：追加措辞 / 确定性提取 / 条件求值（WBS C3）
+│   │   └── artifacts.py      # 产物写入（overwrite / append / 2 MiB）与 format 运行期校验（WBS C3）
 │   ├── store.py              # 仓储层（唯一碰 SQL）：七张业务表 + meta 元信息表读写
 │   ├── db.py                 # aiosqlite 连接 + schema 初始化 + schema_version
 │   ├── ids.py                # ULID（与 baton 同规格独立实现）+ cs_/tn_/cmd_/sub_ 前缀
@@ -162,6 +165,9 @@ pending ──spawn 成功──▶ running ──┬─ turn_finished(end_turn)
 | C0 | **新增 `conductor/`（templates / renderer）** | 编排模板静态校验与四段式拼接（设计 §5.2 conductor 模块树落地）；schema v1→v2 迁移（新表 + turns/bindings 建新表复制） |
 | C1 | **JobRunner 抽取（行为保持）** | turn_manager 的 spawn / 监控 / 对账 / 冲刷抽到 `conductor/jobs.py` 按 job 粒度执行；简单 turn 产生隐式 `_main` job，messages / events 按其 job_id 归因；attach 校验改为「与当前在途 job 的 provider 一致」（简单 turn 等价现状）；`reconcile_exit` 等执行侧符号从 turn_manager 迁到 jobs（原导入路径重导出保持可用）；启动恢复扩展为非终态 turn 与非终态 job 一并置 incomplete |
 | C1 | 格式修复重跑的执行框架先行 | `JobRunner.run_job` 的同 job 重跑循环与 `format_retry_count` 落库已就位；重跑前统一重置可变执行态（stop_reason / process / baton_instance），started_at 取首次开始时间（重跑不覆盖）；重跑的触发判定（输出契约解析）与**纠正提示增量下发、prompt_history_json 记录、usage 累加**（§4.3(2) 完整语义）随 C3 交付（`retry_decider` 接线处，C1 恒不触发） |
+| C3 | **编排引擎与对外契约落地** | `conductor/engine.py`（状态机：四段拼接 → 逐步调度 → 契约提取 → 转移评估 → 终态）+ `contracts.py`（追加措辞权威原文 / marker-json 确定性提取 / 条件求值）+ `artifacts.py`（overwrite / append 权威分隔符 / 2 MiB 超限 / format 运行期校验）；发布体 `conductor_template`（模板 404 / 步骤缺 provider 400 指名 / 快照到 turn 行）；turn 详情扩展（mode / response / jobs / deliverables）；`?provider=` / `?mode=` 过滤；jobs / artifacts 查询端点；WS job 帧；步骤级与 turn 级超时；取消传播；usage / 时长按 job 累加 |
+| C3 | **C1 遗留接线点全部闭合** | 重跑触发判定（`run_job` 每调用级 `retry_decider` 参数，避免并发编排互相覆盖）：契约解析失败 → 纠正提示增量下发（`ctx.prompt_blocks` 替换，同槽位续接）+ `prompt_history_json` 记录；预算耗尽 → job `failed(output_format_error)`；formatter 的解析校验与失败归属（`format_failed` 不走转移规则）同机制实现；usage 累加在 baton_ws 的 turn_finished 处理中并入 job 行既有值 |
+| C3 | 重跑与取消的收口方式 | 重跑循环不取消执行协程（wait_for 会丢对账落库）：步骤级超时 / turn 级超时改为「终止进程 → 等任务自然收口」，配合句柄标记（user_cancel_requested / deadline_exceeded）在 job 对账后停止推进——步骤超时按 cancelled 可被转移条件路由，turn 超时落 failed(turn_timeout) |
 
 ## 8. 与 baton 的依赖边界
 

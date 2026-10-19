@@ -9,11 +9,14 @@
 
 from __future__ import annotations
 
+import json
+
 from aiohttp import web
 
 from podium.api.errors import bad_request, error_response, not_found, parse_json_body, parse_paging
 from podium.api.serializers import (
     extract_turn_params,
+    resolve_step_providers,
     resolve_workdir,
     session_to_api,
     title_from_blocks,
@@ -47,14 +50,31 @@ async def create_session(request: web.Request) -> web.Response:
             default_workdir=workdir,
             created_at=now_ts(),
         )
-        ctx = await turn_manager.publish_turn(
-            session_id=session_id,
-            provider=params["provider"],
-            workdir=workdir,
-            prompt_blocks=blocks,
-            agent=params["agent"],
-            thought_level=params["thought_level"],
-        )
+        if params["conductor_template"]:
+            # 编排发布（§4.5）：provider 可缺省（步骤回退会话缺省值）
+            template_row = await store.get_template(params["conductor_template"])
+            if template_row is None:
+                return not_found(f"模板不存在：{params['conductor_template']}")
+            template_body = json.loads(template_row["body_json"])
+            missing = resolve_step_providers(template_body, params["provider"])
+            if missing:
+                return bad_request(f"以下步骤缺少 provider（会话也无缺省值）：{', '.join(missing)}")
+            ctx = await turn_manager.publish_orchestrated_turn(
+                session_id=session_id,
+                workdir=workdir,
+                prompt_blocks=blocks,
+                template_row=template_row,
+                default_provider=params["provider"],
+            )
+        else:
+            ctx = await turn_manager.publish_turn(
+                session_id=session_id,
+                provider=params["provider"],
+                workdir=workdir,
+                prompt_blocks=blocks,
+                agent=params["agent"],
+                thought_level=params["thought_level"],
+            )
     except InvalidPromptBlock as exc:
         return bad_request(str(exc))
     return web.json_response(

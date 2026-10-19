@@ -57,6 +57,19 @@ def _join_sections(sections: list[str]) -> str:
     return "\n\n".join(sections)
 
 
+def ensure_prompt_size(prompt: str) -> None:
+    """完整 prompt（含契约追加文本）的 1 MiB 长度检查（§4.1 长度保护）。
+
+    超限抛 PromptAssemblyError（不做截断）。契约追加文本由调用方在
+    append_contract 之后纳入本检查。
+    """
+    size = len(prompt.encode("utf-8"))
+    if size > MAX_PROMPT_BYTES:
+        raise PromptAssemblyError(
+            f"提示词拼接结果超限：总体积 {size} 字节，超过上限 {MAX_PROMPT_BYTES} 字节"
+        )
+
+
 def _check_size(sections: list[tuple[str, str]]) -> str:
     """超 1 MiB 即失败（不做截断；utf-8 字节数计）。
 

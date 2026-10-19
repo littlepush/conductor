@@ -14,19 +14,54 @@ def turn_to_api(row: dict[str, Any]) -> dict[str, Any]:
     """turn 行 → API 形态（§8.3：全部业务字段；JSON 列解析为对象）。
 
     prompt_json 不返回（prompt 内容经 messages 接口按 user 消息读取，
-    避免在详情里重复大块内容）。
+    避免在详情里重复大块内容）；template_json 不返回（发布时的模板快照
+    仅作复现依据，模板本体经 /api/templates 读取）；response_text 以
+    "response" 呈现（C3：终态回复，失败 / 中断终态为 null）。
     """
     result: dict[str, Any] = {}
     for key, value in row.items():
-        if key == "prompt_json":
+        if key in ("prompt_json", "template_json"):
             continue
         if key == "usage_json":
             result["usage"] = json.loads(value) if value else None
         elif key == "open_tool_calls_json":
             result["open_tool_calls"] = json.loads(value) if value else None
+        elif key == "response_text":
+            result["response"] = value
         else:
             result[key] = value
     return result
+
+
+def job_to_api(row: dict[str, Any]) -> dict[str, Any]:
+    """job 行 → API / WS job 帧形态（§8.3 jobs 接口；JSON 列解析为对象）。"""
+    result: dict[str, Any] = {}
+    for key, value in row.items():
+        if key in ("prompt_json", "prompt_history_json"):
+            # prompt 全文与纠正提示历史不进列表帧（体积大；复现走库内排障）
+            continue
+        if key == "usage_json":
+            result["usage"] = json.loads(value) if value else None
+        elif key == "output_json":
+            result["output"] = json.loads(value) if value else None
+        else:
+            result[key] = value
+    return result
+
+
+def artifact_to_api(row: dict[str, Any]) -> dict[str, Any]:
+    """artifact 行 → API 形态（format_json 解析为 format 对象）。"""
+    return {
+        "turn_id": row["turn_id"],
+        "session_id": row["session_id"],
+        "name": row["name"],
+        "job_id": row["job_id"],
+        "formatted": bool(row["formatted"]),
+        "format": json.loads(row["format_json"]) if row["format_json"] else None,
+        "update_mode": row["update_mode"],
+        "content": row["content"],
+        "created_at": row["created_at"],
+    }
 
 
 def message_to_api(row: dict[str, Any]) -> dict[str, Any]:

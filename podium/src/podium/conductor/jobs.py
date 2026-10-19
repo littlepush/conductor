@@ -27,13 +27,13 @@ import asyncio
 import logging
 import os
 from collections.abc import Awaitable, Callable
-from dataclasses import dataclass
-from typing import Protocol
+from dataclasses import dataclass, field
+from typing import Any, Protocol
 
-from podium.aggregator import AggregatedMessage
+from podium.aggregator import AggregatedMessage, TurnAggregator
 from podium.bus import Bus
 from podium.ids import now_ts
-from podium.serializers import turn_to_api
+from podium.serializers import job_to_api, turn_to_api
 from podium.store import Store
 
 logger = logging.getLogger("podium.jobs")
@@ -44,6 +44,55 @@ STDERR_TAIL_MAX = 4096
 STDERR_DRAIN_CAP = 64 * 1024
 # format_retries 允许的配置上限（设计 §4.3：可配 0-2；重跑预算的执行侧硬上限）
 MAX_FORMAT_RETRIES = 2
+
+
+class CommandChannel(Protocol):
+    """可下发命令帧的连接通道（internal/baton_ws.BatonConnection 实现）。"""
+
+    async def send_json(self, frame: dict) -> None:
+        """把一帧命令序列化后写入 WS（协议 §3 命令下行）。"""
+        ...
+
+
+@dataclass
+class ActiveTurn:
+    """一个在途 turn / 在途 job 的内存上下文（token / 连接 / 进程只在内存，不落库）。
+
+    简单 turn 的在途执行就是它的隐式 `_main` job：job_id 指向 jobs 表行，
+    job_provider 是当前在途 job 的 provider（attach 校验依据；简单 turn
+    与 turn 的 provider 相同）。conversation 是对话槽位（§4.7，None = 主槽
+    main；编排步骤的槽位 = step id）。orchestration 指向所属编排的句柄
+    （编排 turn 的用户取消标记经它传递，引擎在 job 终态后检查）。
+    """
+
+    turn_id: str
+    session_id: str
+    provider: str
+    agent: str | None
+    workdir: str
+    prompt_blocks: list[dict]
+    token: str
+    created_at: str
+    thought_level: str | None = None
+    job_id: str | None = None
+    job_provider: str | None = None
+    # 对话槽位（设计 §4.7，C2）：None = 主槽 main（简单 turn，spawn 不传参，
+    # 行为与旧版逐字一致）；编排步骤的槽位 = step id
+    conversation: str | None = None
+    # 格式修复重跑计数（同 job 重跑不新增行；重跑触发判定在 JobRunner）
+    format_retry_count: int = 0
+    baton_instance: str | None = None
+    process: asyncio.subprocess.Process | None = None
+    stop_reason: str | None = None  # turn_finished 事件先行置态
+    task: asyncio.Task | None = field(default=None, repr=False)
+    # 活动 WS 连接（/ws/baton attach 后由 baton_ws 挂上）
+    connection: CommandChannel | None = None
+    # 消息聚合器（§5.5；job 生命周期 = 聚合器生命周期，进程退出兜底冲刷）
+    aggregator: TurnAggregator = field(default_factory=TurnAggregator, repr=False)
+    # 所属编排句柄（编排 turn 的 job 上下文携带；简单 turn 为 None）
+    orchestration: Any | None = None
+    # 契约提取结果（decider 写入，引擎转移评估读取；§4.3）
+    extracted_output: dict | None = None
 
 
 def reconcile_exit(
@@ -172,18 +221,19 @@ class JobRunner:
 
     # ---- 执行（spawn → 置 running → 等退出 → 对账） ----
 
-    async def run_job(self, ctx) -> JobOutcome:
+    async def run_job(self, ctx, *, retry_decider=None) -> JobOutcome:
         """执行一个 job：初始执行 + 至多 MAX_FORMAT_RETRIES 次同 job 重跑。
 
         重跑不新增 job 行（同一 job_id），format_retry_count 递增；是否重跑
-        由 retry_decider 判定（C1 恒为 None，即永不重跑；C3 的契约解析在
-        判定里实现「仅 completed 且解析失败才重跑」的前置条件）。
+        由 retry_decider 判定（参数优先，缺省回落实例属性——C1 测试用属性
+        注入；C3 引擎按每次调用传入，避免并发编排互相覆盖判定器）。
         """
+        decider = retry_decider if retry_decider is not None else self.retry_decider
         outcome = await self._execute_once(ctx)
         while (
-            self.retry_decider is not None
+            decider is not None
             and ctx.format_retry_count < MAX_FORMAT_RETRIES
-            and await self.retry_decider(ctx)
+            and await decider(ctx)
         ):
             ctx.format_retry_count += 1
             # 重跑前重置上一轮遗留的可变执行态：stop_reason 是先行置态信号，
@@ -211,6 +261,7 @@ class JobRunner:
                     error_message=(spawn_error or "")[:STDERR_TAIL_MAX],
                     finished_at=now_ts(),
                 )
+                await self._publish_job_frame(ctx)
             return JobOutcome(
                 status="failed",
                 error_code="spawn_failed",
@@ -224,6 +275,7 @@ class JobRunner:
             if ctx.format_retry_count == 0:
                 fields["started_at"] = now_ts()
             await self._store.update_job(ctx.job_id, **fields)
+            await self._publish_job_frame(ctx)
         # turn 帧：running（spawn 成功）
         await self._publish_turn_frame(ctx)
         stderr_task = asyncio.get_running_loop().create_task(drain_stderr(proc.stderr))
@@ -248,6 +300,7 @@ class JobRunner:
                 error_message=None if error_message is None else error_message[:STDERR_TAIL_MAX],
                 finished_at=now_ts(),
             )
+            await self._publish_job_frame(ctx)
         return JobOutcome(
             status=status,
             error_code=error_code,
@@ -289,6 +342,18 @@ class JobRunner:
                 session_id=ctx.session_id,
                 turn_id=ctx.turn_id,
                 frame={"frame": "turn", "turn_id": ctx.turn_id, "turn": turn_to_api(row)},
+            )
+
+    async def _publish_job_frame(self, ctx) -> None:
+        """job 帧广播（§8.4 C3：job 状态每次变更推全量快照，含 formatter job）。"""
+        if ctx.job_id is None:
+            return
+        row = await self._store.get_job(ctx.job_id)
+        if row is not None:
+            self._bus.publish(
+                session_id=ctx.session_id,
+                turn_id=ctx.turn_id,
+                frame={"frame": "job", "turn_id": ctx.turn_id, "job": job_to_api(row)},
             )
 
     def _publish_message_frame(self, ctx, row_id: int, msg: AggregatedMessage) -> None:

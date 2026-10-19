@@ -299,12 +299,20 @@ async def _handle_event(
             usage_json=usage_json,
         )
         if ctx.job_id is not None:
+            # usage 按 job 累加（§4.3(2)/§4.8：格式修复重跑的用量并入同一 job）
+            job_row = await store.get_job(ctx.job_id)
+            from podium.conductor.engine import merge_usage
+
+            merged = merge_usage(
+                json.loads(job_row["usage_json"]) if job_row and job_row["usage_json"] else None,
+                usage,
+            )
             await store.update_job(
                 ctx.job_id,
                 stop_reason=ctx.stop_reason,
                 finished_at=ts,
                 duration_ms=data.get("duration_ms"),
-                usage_json=usage_json,
+                usage_json=json.dumps(merged, ensure_ascii=False) if merged else None,
             )
     elif event == "error":
         await store.update_turn(

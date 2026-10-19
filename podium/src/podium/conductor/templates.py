@@ -382,8 +382,11 @@ def validate_template(body: Any) -> None:
             ):
                 errors.append(f"{where}: human 步骤只允许声明 marker 输出契约")
         else:
-            if not isinstance(step.get("provider"), str) or step.get("provider", "") == "":
-                errors.append(f"{where}: agent 步骤必须声明 provider（非空字符串）")
+            # provider 可省略（§4.5：发布时回退会话缺省值，仍缺则发布 400 指名）
+            if step.get("provider") is not None and (
+                not isinstance(step.get("provider"), str) or step.get("provider") == ""
+            ):
+                errors.append(f"{where}: provider 必须是非空字符串或省略")
         # 其余可选项的形态检查
         if step.get("agent") is not None and not isinstance(step.get("agent"), str):
             errors.append(f"{where}: agent 必须是字符串或 null")
