@@ -207,7 +207,11 @@ async def test_timeout_raises_collect_error() -> None:
 async def test_commands_after_response_collected_within_grace(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """kimi 时序：命令通知晚于 session/new 应答到达 → 宽限窗口内采到，commands 非空。"""
+    """kimi 时序：命令通知晚于 session/new 应答到达 → 宽限窗口内采到，commands 非空。
+
+    场景带 delay=0.1：通知必然晚于客户端读到应答、落入宽限检查之后的窗口，
+    排除「应答与通知同时被读到、跳过等待」的假阳性路径。
+    """
     monkeypatch.setattr("baton.metadata.acp_collector.COMMAND_NOTIFICATION_GRACE_SECONDS", 0.5)
     collector = make_collector("metadata_commands_after.jsonl")
     result = await collector.collect(str(TESTS_DIR))
