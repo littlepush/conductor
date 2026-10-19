@@ -54,6 +54,7 @@ baton/src/baton/
 └── providers/
     ├── base.py            # Provider / AgentSession 协议 + kill_child_sync
     ├── registry.py        # mode → Provider 路由（acp | exec | zcode）+ mode 感知安装探测
+    ├── kimi_login.py      # kimi 登录态离线探测（auth_probe 分派实现）
     ├── acp/
     │   ├── transport.py   # 子进程 + stdio 行帧（PDEATHSIG 注册、坏行不炸、可选 env 注入）
     │   ├── rpc.py         # JSON-RPC Future 关联 / 反向请求应答（可选省略 jsonrpc 字段方言）
@@ -61,7 +62,7 @@ baton/src/baton/
     │   ├── session.py     # resume / load（吞 replay）/ new / prompt / cancel
     │   ├── normalizer.py  # 归一化核心（messageId / block_index / tool 生命周期）
     │   ├── toolmap.py     # 通用映射表 + shell 命令嗅探（action / targets）
-    │   └── patches/       # 兼容补丁（opencode 首个）+ 注册表
+    │   └── patches/       # 兼容补丁（opencode / kimi）+ 注册表
     ├── zcode/             # zcode app-server 私有方言（无 ACP 支持；详见 providers.md）
     │   ├── resolve.py     # 启动链路解析（入口 / node 候选 / provider 表环境变量）
     │   ├── account.py     # 账号快照 push + 运行时凭据应答 + 加密凭据库读取

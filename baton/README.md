@@ -60,7 +60,7 @@ baton probe --provider opencode --session cs_t1 --workdir . --prompt "文本" [-
 baton providers list
 ```
 
-内部排障：查看内置 catalog 与本机安装状态。
+内部排障：查看内置 catalog 与本机安装状态。内置条目目前为 opencode / zcode / kimi 三个；kimi 的二进制官方安装在 `~/.kimi-code/bin/kimi`，未加入 PATH 时用本地覆盖 command 指向该绝对路径。
 
 ### doctor
 
