@@ -145,15 +145,21 @@ def _error(status: int, code: str, message: str, *, www_authenticate: bool = Fal
 
 @web.middleware
 async def access_control(request: web.Request, handler) -> web.StreamResponse:
-    """统一访问控制：health 放行 → 内部端点双层防护 → 对外 Basic/Bearer。"""
-    path = request.path
+    """统一访问控制：health 放行 → 内部端点双层防护 → 对外 Basic/Bearer。
+
+    内部端点判定基于**原始路径**（request.raw_path，不做百分号解码）：
+    解码后的整条路径会把段内 %2F 变成 /，使 /sessions/{sid}/providers/
+    p%2Fx/conversations/main/binding 变成 8 段而漏判为非内部端点——未配置
+    凭证时放行进 handler。原始路径里 %2F 原样保留，段数判定稳定。
+    """
+    raw_path = request.raw_path.split("?", 1)[0]
 
     # 1) 健康检查：永不鉴权、不限来源（§8.1）
-    if path == "/api/health":
+    if raw_path == "/api/health":
         return await handler(request)
 
     # 2) 内部端点：D15 → D16 依次校验
-    if is_internal_path(path):
+    if is_internal_path(raw_path):
         # 第一层：回环来源校验（只认传输层对端地址，伪造头不生效）
         if not is_loopback(request.remote or ""):
             return _error(403, "forbidden", "内部端点仅接受本机回环连接")
@@ -166,7 +172,7 @@ async def access_control(request: web.Request, handler) -> web.StreamResponse:
             if ctx is not None:
                 break
         if ctx is None:
-            if path == WS_BATON_PATH:
+            if raw_path == WS_BATON_PATH:
                 # WS 握手被拒 = 终态（baton 侧退出码 3，不重试）
                 return _error(403, "forbidden", "WS 握手令牌缺失或无效")
             return _error(401, "unauthorized", "binding 令牌缺失或无效")

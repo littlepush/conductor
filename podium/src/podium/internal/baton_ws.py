@@ -227,11 +227,12 @@ async def _handle_event(
         if ctx.job_id is not None and isinstance(agent_session_id, str) and agent_session_id:
             await store.update_job(ctx.job_id, agent_session_id=agent_session_id)
         if isinstance(agent_session_id, str) and agent_session_id:
-            # binding 冗余补记（协议 §4：双通道互为冗余；槽位 = 在途 job 的
-            # 对话槽位，None 等价主槽 main）
+            # binding 冗余补记（协议 §4：双通道互为冗余）。键按在途 job 的
+            # provider（C3 编排步骤的 provider 可能与 turn 的不同）+ 在途
+            # job 的对话槽位（None 等价主槽 main）
             await store.put_binding(
                 ctx.session_id,
-                ctx.provider,
+                ctx.job_provider or ctx.provider,
                 agent_session_id,
                 now_ts(),
                 conversation=ctx.conversation or "main",

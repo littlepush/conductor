@@ -149,6 +149,55 @@ async def test_slot_path_is_internal_requires_token(podium_config) -> None:
         assert status == 401
 
 
+@pytest.mark.asyncio
+async def test_internal_path_variants_never_reach_handler(podium_config) -> None:
+    """路径变体回归（内部端点判定缝隙加固）：%2F 段内编码 / 尾斜杠 / 双斜杠。
+
+    断言每类变体要么 401（识别为内部端点，被令牌防护拦截）、要么 404（路由
+    不存在），绝不落入「对外放行 + handler 执行」。%2F 在解码后会把段内变成
+    /，内部判定因此必须基于原始路径（auth 中间件实现），本测试锁死该行为。
+    """
+    async with running_podium(podium_config) as pod:
+        session_id = await make_session(pod.store)
+        root = f"http://127.0.0.1:{pod.port}"
+        variants = [
+            # %2F 段内编码（provider 段携带斜杠）：原始路径 7 段 → 内部端点 → 401
+            f"{root}/sessions/{session_id}/providers/p%2Fx/conversations/main/binding",
+            # 尾斜杠：路由不存在 → 404
+            f"{root}/sessions/{session_id}/providers/fake/conversations/main/binding/",
+            # 双斜杠：段错位 → 404
+            f"{root}//sessions/{session_id}/providers/fake/conversations/main/binding",
+            f"{root}/sessions/{session_id}//providers/fake/conversations/main/binding",
+            # %2F 出现在槽位段：原始路径仍是 7 段 → 内部端点 → 401
+            f"{root}/sessions/{session_id}/providers/fake/conversations/step%2Fa/binding",
+        ]
+        for url in variants:
+            status, _ = await request("GET", url)
+            assert status in (401, 404), f"{url} → {status}（不得放行进 handler）"
+            status, _ = await request("PUT", url, json={"agent_session_id": "sess_x"})
+            assert status in (401, 404), f"{url} → {status}（不得放行进 handler）"
+
+
+def test_is_internal_path_raw_variants() -> None:
+    """is_internal_path 单元：原始路径（未解码）形态判定。
+
+    首尾斜杠被 strip 归一（仍判内部，无令牌 → 401，同样满足「不落入对外
+    放行」）；段内 / 段数错位的形态不是内部端点（路由 404）。
+    """
+    from podium.auth import is_internal_path
+
+    assert is_internal_path("/sessions/cs_1/providers/p/conversations/main/binding")
+    assert is_internal_path("/sessions/cs_1/providers/p%2Fx/conversations/main/binding")
+    assert is_internal_path("/sessions/cs_1/providers/fake/binding")
+    # 首尾斜杠归一后仍是 binding 形态 → 内部端点（无令牌 401）
+    assert is_internal_path("/sessions/cs_1/providers/fake/binding/")
+    assert is_internal_path("//sessions/cs_1/providers/fake/binding")
+    # 段数 / 段内错位 → 非内部端点（对外分支后由路由 404 兜住）
+    assert not is_internal_path("/sessions/cs_1//providers/fake/binding")
+    assert not is_internal_path("/sessions/cs_1/providers/p/x/conversations/main/binding")
+    assert not is_internal_path("/api/sessions")
+
+
 def _make_ctx(conversation: str | None) -> ActiveTurn:
     return ActiveTurn(
         turn_id="tn_t",

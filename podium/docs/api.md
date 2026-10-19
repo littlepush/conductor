@@ -214,6 +214,8 @@ C: {"frame":"unsubscribe","sub_id":"sub_01j…"}
 | `WS /ws/baton` | attach（首帧，10s 超时）→ attach_ack → 命令下行 / 事件上行；单帧 16 MiB |
 | `GET /sessions/{sid}/providers/{provider}/binding` | 200 `{"agent_session_id":…}` / 404 |
 | `PUT /sessions/{sid}/providers/{provider}/binding` | body `{"agent_session_id":…}` → 204 |
+| `GET /sessions/{sid}/providers/{provider}/conversations/{conversation}/binding` | 槽位形态（C2，设计 §4.7）：200 / 404 同上；槽位名不合法 400；既有无槽位路径冻结等价 main |
+| `PUT /sessions/{sid}/providers/{provider}/conversations/{conversation}/binding` | 槽位形态（C2）：body 同上 → 204；槽位名不合法 400 |
 
 内部命令帧完整字段（协议 §3，照录）：
 
