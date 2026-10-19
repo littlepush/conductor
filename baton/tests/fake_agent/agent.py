@@ -146,10 +146,10 @@ class FakeAgent:
             self._record_mode(f"set_config_option:{key}:{params.get('value')}")
             self._respond(request_id, {})
         elif method == "session/resume":
-            self._respond(request_id, {})
+            self._respond(request_id, self._session_caps_result())
         elif method == "session/load":
             self._replay()
-            self._respond(request_id, {})
+            self._respond(request_id, self._session_caps_result())
         elif method == "session/prompt":
             stop_reason = self._run_prompt(params)
             self._respond(request_id, {"stopReason": stop_reason})
@@ -166,6 +166,19 @@ class FakeAgent:
             self._respond_error(request_id, -32601, f"fake-agent 不支持 {method}")
 
     # ---- 动作 ----
+
+    def _session_caps_result(self) -> dict:
+        """resume / load 应答：与 session/new 一样附带 modes / configOptions。
+
+        实测（kimi 2.1.1）resume 应答同样带词表，default_mode 每次建会话都要
+        按词表校验，因此 fake agent 在恢复路径也如实附带。
+        """
+        result: dict = {}
+        if isinstance(self._config_options, list):
+            result["configOptions"] = self._config_options
+        if isinstance(self._modes, dict):
+            result["modes"] = self._modes
+        return result
 
     def _record_mode(self, line: str) -> None:
         """把收到的 mode 切换动作追加写进标记文件（测试断言用，无脚本时忽略）。"""

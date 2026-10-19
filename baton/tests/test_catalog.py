@@ -72,3 +72,42 @@ def test_catalog_entries_are_immutable() -> None:
     entry = next(iter(CATALOG.values()))
     with pytest.raises(Exception):  # noqa: B017 - dataclass frozen 抛 FrozenInstanceError
         entry.command = "hacked"  # type: ignore[misc]
+
+
+# ---- 机制字段（kimi 方案设计 D2 / WBS T2 用例⑨）----
+
+
+def test_kimi_entry_shape_fidelity_full() -> None:
+    """kimi 条目形态（T4 正式收录 CATALOG）：机制字段齐备且 fidelity=full。
+
+    kimi 条目在 T4 才写入 CATALOG，此处按定稿形态构造同款条目验证字段与
+    保真度标定；missing 为空且 mode=acp → full。
+    """
+    entry = ProviderEntry(
+        name="kimi",
+        mode="acp",
+        command="kimi",
+        args=["acp"],
+        compat_patch="auto",
+        missing=(),
+        metadata_collectors=("acp",),
+        default_mode="yolo",
+        auth_probe="kimi",
+    )
+    assert entry.default_mode == "yolo"
+    assert entry.auth_probe == "kimi"
+    assert fidelity_of(entry) == FIDELITY_FULL
+
+
+def test_apply_override_rejects_default_mode() -> None:
+    """本地覆盖传 default_mode → 「不允许的字段」报错（机制字段不可覆盖）。"""
+    entry = resolve("opencode")
+    with pytest.raises(StartupCheckError, match="不允许的字段"):
+        apply_override(entry, {"default_mode": "yolo"})
+
+
+def test_apply_override_rejects_auth_probe() -> None:
+    """本地覆盖传 auth_probe → 「不允许的字段」报错。"""
+    entry = resolve("opencode")
+    with pytest.raises(StartupCheckError, match="不允许的字段"):
+        apply_override(entry, {"auth_probe": "kimi"})

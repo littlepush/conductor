@@ -13,6 +13,8 @@ catalog 条目字段：
     missing       已知缺失项 → fidelity=partial 的静态判定依据
     output_mode   stream | message（聚合在 server，baton 的 message 模式为可选开关）
     metadata_collectors  采集通道声明（有序，首个为主通道；空 = 不支持 metadata 采集）
+    default_mode  acp 模式专用：无 --agent 时建会话后默认切换的模式（如 yolo）
+    auth_probe    安装探测通过后追加的登录态探测实现名（目前仅 "kimi"）
 """
 
 from __future__ import annotations
@@ -49,6 +51,12 @@ class ProviderEntry:
     # 采集通道声明，有序：首个是主通道（成败决定退出码），其余是补充通道
     # （失败降级为 warning）。空 = 该 provider 不支持 metadata 采集。
     metadata_collectors: tuple[str, ...] = ()
+    # ---- 机制字段（设计 D2 / D3）：缺省 None 时行为与没有这两个字段完全一致 ----
+    # acp 模式专用：无 --agent 时，建会话（new / resume / load）后默认切换到的模式。
+    # 显式 --agent 永远优先，两者不叠加；new 失败即退出码 2，resume/load 失败降级上报。
+    default_mode: str | None = None
+    # 安装探测通过后追加的登录态探测实现名（唯一合法值由 providers 层维护）。
+    auth_probe: str | None = None
 
 
 # 内置 catalog：随代码发布，由我们维护。凭空新增 catalog 外 provider 是被禁止的
