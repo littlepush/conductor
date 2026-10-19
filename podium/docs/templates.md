@@ -2,7 +2,7 @@
 
 | 项目 | 内容 |
 | --- | --- |
-| 状态 | C4 交付（模板 DSL、静态校验与编排运行期的权威来源；C5 human 步骤运行期与 C6 桥接另行交付） |
+| 状态 | C5 交付（模板 DSL、静态校验、编排运行期与 human 步骤的权威来源；编排切换桥接见 §7.4，C6 交付） |
 | 关联 | 设计文档《Conductor 编排能力设计》§4 / §8；API 端点见 api.md §11 |
 | 日期 | 2026-10-17 |
 
@@ -310,6 +310,43 @@ spawn 进程——引擎执行到该步骤时 job 进入 `waiting_human` 等待�
 
 人工只写自由意见（无 verdict）→ 判断步骤的「上一步骤输出」即人工意见全文，
 其 marker 契约驱动分支。
+
+
+### 7.4 编排切换桥接（C6 已交付）
+
+**编排标识** = 模板名 + 版本 + 本 turn 解析出的 entry 步骤 provider。糖化
+single（无 `conductor_template` 的普通对话）实现为隐式单步模板，标识特例 =
+`__single__:<provider>`（不对接口暴露，仅作内部标识）。
+
+**触发规则**：本 turn 发布时，与上一 turn 的编排标识**不同**即对入口步骤
+桥接；相同则不桥接（上下文由对话槽位续接承载）。七种切换情形：
+single(A)→single(A) 不桥接（逐字等价现状）；single(A)→single(B) 桥接；
+single→编排、编排→single 桥接；编排 T→编排 U 桥接；编排 T→编排 T（entry
+provider 相同）不桥接；编排 T→编排 T（entry provider 经 per-turn 覆盖改变）
+桥接。
+
+**桥接格式**（入口步骤 prompt，权威原文——用户输入之后、其余段之前插入）：
+
+```
+# 上一轮任务的结果
+{上一 turn 的 final response 全文；上一轮为失败 / 中断终态时本段整段省略}
+
+# 背景说明
+本轮之前的对话由另一个不同的工作流处理，本轮按新的安排执行。
+如需了解本轮之前的完整对话历史，可调用 GET {server}/api/sessions/{sid}/messages（分页查询本会话的历史消息）。
+```
+
+糖化 single 的桥接 prompt 无「你要做的事情」段（即：用户输入 + 上一轮任务
+的结果 + 背景说明）。桥接段受 1 MiB 拼接上限约束。
+
+**历史消息记录口径**：桥接 turn 落库的 user 消息记录**用户原始输入**；
+`prompt_json` 与实际下发的 prompt 为桥接全文——历史 API（GET /messages）
+呈现用户原话，agent 收到桥接 prompt，二者解耦。
+
+**槽位与等价性**：糖化 single 不桥接时 prompt 与既有 single 对话**逐字等
+价**（块原样下发）；槽位恒为 main（无 `--conversation`），跨 turn 续接与
+现状一致。
+
 ## 8. 校验规则速查（违例 400 template_invalid）
 
 | 类别 | 规则 |

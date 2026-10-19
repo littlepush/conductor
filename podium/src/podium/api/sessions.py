@@ -23,7 +23,7 @@ from podium.api.serializers import (
 )
 from podium.appkeys import KEY_STORE, KEY_TURN_MANAGER
 from podium.ids import new_session_id, now_ts
-from podium.turn_manager import InvalidPromptBlock
+from podium.turn_manager import InvalidPromptBlock, OrchestrationPublishError
 
 
 async def create_session(request: web.Request) -> web.Response:
@@ -75,7 +75,7 @@ async def create_session(request: web.Request) -> web.Response:
                 agent=params["agent"],
                 thought_level=params["thought_level"],
             )
-    except InvalidPromptBlock as exc:
+    except (InvalidPromptBlock, OrchestrationPublishError) as exc:
         return bad_request(str(exc))
     return web.json_response(
         {"session_id": session_id, "turn_id": ctx.turn_id, "status": "pending"}, status=202
