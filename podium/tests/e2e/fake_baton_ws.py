@@ -188,6 +188,7 @@ async def run(args: argparse.Namespace) -> int:
                     # C6 e2e：把收到的 prompt 块落盘（桥接 / 等价断言用）
                     prompt_dir = os.environ.get("ORCH_PROMPT_DIR")
                     if prompt_dir:
+                        os.makedirs(prompt_dir, exist_ok=True)
                         with open(
                             os.path.join(prompt_dir, f"{conversation or 'main'}.prompt.json"),
                             "w",

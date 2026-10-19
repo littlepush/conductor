@@ -25,7 +25,6 @@ import hmac
 import json
 import logging
 import secrets
-import sys
 from typing import Any
 
 from podium.bus import Bus
@@ -75,6 +74,10 @@ class SessionNotFound(Exception):
 
 class InvalidPromptBlock(ValueError):
     """prompt 块类型不在白名单（协议 §3 只允许 text / resource_link）。"""
+
+
+class OrchestrationPublishError(ValueError):
+    """编排发布失败（可转 400 指名步骤；如 entry 步骤 provider 解析失败）。"""
 
 
 def validate_prompt_blocks(prompt_blocks: list[dict]) -> None:
@@ -268,26 +271,6 @@ class TurnManager:
         标识相同（同 provider 连续 single）→ prompt 块原样下发，逐字等价。
         """
         validate_prompt_blocks(prompt_blocks)
-        prev = await self._store.get_last_turn(session_id)
-        bridged = prev is not None and self.turn_identity(prev) != f"__single__:{provider}"
-        print(
-            "C6DBG",
-            prev is not None,
-            self.turn_identity(prev) if prev is not None else None,
-            f"__single__:{provider}",
-            bridged,
-            file=sys.stderr,
-            flush=True,
-        )
-        if bridged:
-            bridge = self.bridge_payload_for(prev)
-            user_text = text_content(prompt_blocks)
-            prompt_text = render_sugared_single_prompt(
-                user_input=user_text,
-                prev_response=bridge["prev_response"],
-                history_url=f"{self.server_base_url}/api/sessions/{session_id}/messages",
-            )
-            prompt_blocks = [{"type": "text", "text": prompt_text}]
         ctx = await self.open_turn(
             session_id=session_id,
             provider=provider,
@@ -295,6 +278,7 @@ class TurnManager:
             prompt_blocks=prompt_blocks,
             agent=agent,
             thought_level=thought_level,
+            single_identity=f"__single__:{provider}",
         )
         ctx.task = asyncio.get_running_loop().create_task(self._run_turn(ctx))
         return ctx
@@ -397,7 +381,7 @@ class TurnManager:
                 (body.get("steps") or {}).get(body.get("entry"), {}).get("provider")
             ) or default_provider
             if not entry_provider:
-                raise ValueError(f"步骤 {body.get('entry')} 无法解析出 provider")
+                raise OrchestrationPublishError(f"步骤 {body.get('entry')} 无法解析出 provider")
             await self._store.insert_turn(
                 turn_id=turn_id,
                 session_id=session_id,
@@ -473,6 +457,7 @@ class TurnManager:
         agent: str | None = None,
         thought_level: str | None = None,
         ensure_session: bool = True,
+        single_identity: str | None = None,
     ) -> ActiveTurn:
         """登记在途 turn（不 spawn）：锁内「查会话 → 查在途 → 插行 → 登记」。
 
@@ -492,6 +477,24 @@ class TurnManager:
             turn_id = new_turn_id()
             job_id = new_job_id()
             now = now_ts()
+            # C6 桥接判定（锁内，与编排发布同口径）：与上一 turn 编排标识
+            # 不同时，下发侧 prompt 糖化为桥接格式（用户输入 + 上一轮任务的
+            # 结果 + 背景说明）；用户消息仍记录用户原始输入（历史 API 记用户
+            # 原话，prompt_json / 下发为桥接全文，§4.10.3 同款解耦）
+            job_prompt_blocks = prompt_blocks
+            prev = await self._store.get_last_turn(session_id)
+            if (
+                single_identity is not None
+                and prev is not None
+                and self.turn_identity(prev) != single_identity
+            ):
+                bridge = self.bridge_payload_for(prev)
+                prompt_text = render_sugared_single_prompt(
+                    user_input=text_content(prompt_blocks),
+                    prev_response=bridge["prev_response"],
+                    history_url=bridge["history_url"],
+                )
+                job_prompt_blocks = [{"type": "text", "text": prompt_text}]
             await self._store.insert_turn(
                 turn_id=turn_id,
                 session_id=session_id,
@@ -518,7 +521,7 @@ class TurnManager:
                 workdir=workdir,
                 conversation=None,
                 thought_level=thought_level,
-                prompt_json=json.dumps(prompt_blocks, ensure_ascii=False),
+                prompt_json=json.dumps(job_prompt_blocks, ensure_ascii=False),
                 status="pending",
                 created_at=now,
             )
@@ -543,7 +546,7 @@ class TurnManager:
                 provider=provider,
                 agent=agent,
                 workdir=workdir,
-                prompt_blocks=prompt_blocks,
+                prompt_blocks=job_prompt_blocks,
                 token=secrets.token_urlsafe(32),
                 created_at=now,
                 thought_level=thought_level,

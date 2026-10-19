@@ -339,6 +339,10 @@ provider 相同）不桥接；编排 T→编排 T（entry provider 经 per-turn 
 糖化 single 的桥接 prompt 无「你要做的事情」段（即：用户输入 + 上一轮任务
 的结果 + 背景说明）。桥接段受 1 MiB 拼接上限约束。
 
+**历史消息记录口径**：桥接 turn 落库的 user 消息记录**用户原始输入**；
+`prompt_json` 与实际下发的 prompt 为桥接全文——历史 API（GET /messages）
+呈现用户原话，agent 收到桥接 prompt，二者解耦。
+
 **槽位与等价性**：糖化 single 不桥接时 prompt 与既有 single 对话**逐字等
 价**（块原样下发）；槽位恒为 main（无 `--conversation`），跨 turn 续接与
 现状一致。

@@ -25,7 +25,12 @@ from podium.api.serializers import (
 from podium.appkeys import KEY_STORE, KEY_TURN_MANAGER
 from podium.ids import now_ts
 from podium.serializers import artifact_to_api, job_to_api
-from podium.turn_manager import InvalidPromptBlock, SessionBusy, SessionNotFound
+from podium.turn_manager import (
+    InvalidPromptBlock,
+    OrchestrationPublishError,
+    SessionBusy,
+    SessionNotFound,
+)
 
 
 async def _owned_turn(store, session_id: str, turn_id: str) -> dict | None:
@@ -87,7 +92,7 @@ async def append_turn(request: web.Request) -> web.Response:
                 agent=params["agent"],
                 thought_level=params["thought_level"],
             )
-    except InvalidPromptBlock as exc:
+    except (InvalidPromptBlock, OrchestrationPublishError) as exc:
         return bad_request(str(exc))
     except SessionNotFound:
         return not_found(f"session 不存在：{session_id}")

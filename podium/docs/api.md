@@ -121,6 +121,9 @@ GET /api/sessions/{sid}/turns?provider=fake     # 按 provider 匹配全部 turn
 GET /api/sessions/{sid}/turns?mode=orchestrated # 按模式过滤：single | orchestrated（其它值 400；mode 字段已废弃标注，迁移期保留）
 ```
 
+`?provider=` 与 `?mode=` 可组合使用，语义为 AND（如
+`?provider=fake&mode=single` = 该 provider 的单一 turn）。
+
 ### 4.2b turn 详情扩展（C3）
 
 `GET /api/sessions/{sid}/turns/{tid}` 在既有字段之上新增：
