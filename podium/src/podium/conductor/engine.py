@@ -44,7 +44,13 @@ from podium.conductor.contracts import (
     parse_json_block,
 )
 from podium.conductor.jobs import ActiveTurn
-from podium.conductor.renderer import render_formatter_prompt, render_step_prompt
+from podium.conductor.renderer import (
+    PROMPT_ASSEMBLY_ERROR,
+    PromptAssemblyError,
+    ensure_prompt_size,
+    render_formatter_prompt,
+    render_step_prompt,
+)
 from podium.ids import new_job_id, now_ts
 from podium.serializers import job_to_api, turn_to_api
 from podium.store import Store
@@ -130,9 +136,15 @@ class Engine:
         workdir: str,
         prompt_blocks: list[dict],
         default_provider: str | None,
+        handle: OrchestrationHandle | None = None,
     ) -> None:
-        """驱动一个编排 turn 到终态（由 TurnManager 的任务调用，单一出口兜底）。"""
-        handle = OrchestrationHandle()
+        """驱动一个编排 turn 到终态（由 TurnManager 的任务调用，单一出口兜底）。
+
+        handle 由发布方（TurnManager）创建并挂在占位上下文上——发布与引擎
+        启动之间的取消空窗经它闭合（P2：占位 ctx 无句柄则此窗口取消无效）。
+        """
+        if handle is None:
+            handle = OrchestrationHandle()
         try:
             await self._run(
                 handle,
@@ -181,6 +193,7 @@ class Engine:
         prev_output: str | None = None  # 触发转移的来源 job 最终消息全文
         jobs: list[dict] = []  # 已执行 job 行（usage 汇总与 final_response 缺省取值）
         current_jctx: ActiveTurn | None = None
+        jctx_slot: dict = {"current": None}  # formatter 等 helper 也登记（turn 超时终止用）
 
         async def _fail(code: str, message: str) -> None:
             await self._finalize_turn(
@@ -197,6 +210,30 @@ class Engine:
         async def _drive() -> None:
             nonlocal current_step, prev_output, current_jctx
             while True:
+                # ---- 推进前检查（P2：取消 / 超时空窗闭合——到点恰在两 job
+                # 之间时，下一个 job 不再 spawn） ----
+                if handle.user_cancel_requested:
+                    await self._finalize_turn(
+                        handle=handle,
+                        turn_id=turn_id,
+                        session_id=session_id,
+                        status="cancelled",
+                        jobs=jobs,
+                        template=template,
+                    )
+                    return
+                if handle.deadline_exceeded:
+                    await self._finalize_turn(
+                        handle=handle,
+                        turn_id=turn_id,
+                        session_id=session_id,
+                        status="failed",
+                        error_code="turn_timeout",
+                        error_message=f"编排 turn 超过总时长上限（{turn_timeout}s）",
+                        jobs=jobs,
+                        template=template,
+                    )
+                    return
                 step = steps[current_step]
                 # ---- 步骤解析与防御 ----
                 if step.get("type") == "human":
@@ -240,7 +277,13 @@ class Engine:
                     previous_output=prev_output,
                     extra_inputs=extra,
                 )
+                # 契约追加文本同受 1 MiB 拼接上限约束（§4.1 长度保护）
                 prompt = append_contract(prompt, step.get("output"))
+                try:
+                    ensure_prompt_size(prompt)
+                except PromptAssemblyError as exc:
+                    await _fail(PROMPT_ASSEMBLY_ERROR, str(exc))
+                    return
 
                 # ---- job 行与执行上下文 ----
                 job_id = new_job_id()
@@ -279,6 +322,7 @@ class Engine:
                 )
                 handle.contexts.append(jctx)
                 current_jctx = jctx
+                jctx_slot["current"] = jctx
                 if self._manager is not None:
                     self._manager.adopt_job_context(jctx)
                 await self._publish_job_frame(job_id)
@@ -349,6 +393,13 @@ class Engine:
                 # ---- 产物写入（§4.4：先 formatter 后转移评估，§4.4.3） ----
                 artifact = step.get("artifact")
                 if artifact:
+                    if prev_output is None:
+                        # 声明了产物但无可写入的 response（§4.4.6 防御）
+                        await _fail(
+                            "artifact_not_found",
+                            f"步骤 {current_step} 无 assistant 消息可写入产物 {artifact['name']!r}",
+                        )
+                        return
                     format_spec = artifact.get("format")
                     content: str | None
                     formatted = False
@@ -360,16 +411,67 @@ class Engine:
                             step=step,
                             template=template,
                             workdir=workdir,
+                            default_provider=default_provider,
+                            handle=handle,
+                            jctx_slot=jctx_slot,
                             response_text=prev_output or "",
                             iteration=iterations[current_step],
                             seq_box=seq_box,
                             jobs=jobs,
                         )
                         if error is not None:
+                            # formatter 期间的取消 / turn 超时优先于
+                            # format_failed（句柄标记是更高层的停止语义）
+                            if handle.user_cancel_requested:
+                                await self._finalize_turn(
+                                    handle=handle,
+                                    turn_id=turn_id,
+                                    session_id=session_id,
+                                    status="cancelled",
+                                    jobs=jobs,
+                                    template=template,
+                                )
+                                return
+                            if handle.deadline_exceeded:
+                                await self._finalize_turn(
+                                    handle=handle,
+                                    turn_id=turn_id,
+                                    session_id=session_id,
+                                    status="failed",
+                                    error_code="turn_timeout",
+                                    error_message=(f"编排 turn 超过总时长上限（{turn_timeout}s）"),
+                                    jobs=jobs,
+                                    template=template,
+                                )
+                                return
                             await _fail(
                                 "format_failed",
                                 f"步骤 {current_step} 的产物 {artifact['name']!r}"
                                 f" 格式化失败：{error}",
+                            )
+                            return
+                        # formatter 成功路径同样检查句柄标记（取消 / 超时可能
+                        # 打在 formatter 在途期间，优先于继续推进）
+                        if handle.user_cancel_requested:
+                            await self._finalize_turn(
+                                handle=handle,
+                                turn_id=turn_id,
+                                session_id=session_id,
+                                status="cancelled",
+                                jobs=jobs,
+                                template=template,
+                            )
+                            return
+                        if handle.deadline_exceeded:
+                            await self._finalize_turn(
+                                handle=handle,
+                                turn_id=turn_id,
+                                session_id=session_id,
+                                status="failed",
+                                error_code="turn_timeout",
+                                error_message=f"编排 turn 超过总时长上限（{turn_timeout}s）",
+                                jobs=jobs,
+                                template=template,
                             )
                             return
                         content = formatted_text
@@ -424,7 +526,7 @@ class Engine:
         if drive_task in done:
             return
         handle.deadline_exceeded = True
-        proc = current_jctx.process if current_jctx is not None else None
+        proc = jctx_slot["current"].process if jctx_slot["current"] is not None else None
         if proc is not None and proc.returncode is None:
             proc.terminate()
         await drive_task
@@ -502,6 +604,9 @@ class Engine:
         step,
         template,
         workdir,
+        default_provider,
+        handle,
+        jctx_slot,
         response_text,
         iteration,
         seq_box,
@@ -511,11 +616,14 @@ class Engine:
 
         返回 (格式化结果 JSON 文本, None) 或 (None, 失败原因)。失败（解析 /
         校验耗尽、formatter 执行失败）由调用方转 turn failed(format_failed)
-        ——formatter 失败不走转移规则（§4.4.4 有意设计）。
+        ——formatter 失败不走转移规则（§4.4.4 有意设计）；但 formatter 执行
+        期间的取消 / turn 级超时经 orchestration 句柄上报，由调用方按
+        cancelled / turn_timeout 收口（优先于 format_failed）。
         """
         format_spec = step.get("artifact", {}).get("format", {})
         fmt_config = template.get("formatter") or {}
-        provider = fmt_config.get("provider") or step.get("provider")
+        # provider 三级回退与步骤同款（§4.5：jobs.provider 恒有值）
+        provider = fmt_config.get("provider") or step.get("provider") or default_provider
         agent = fmt_config.get("agent")
         prompt = render_formatter_prompt(response_text=response_text, format_spec=format_spec)
         job_id = new_job_id()
@@ -549,7 +657,9 @@ class Engine:
             job_id=job_id,
             job_provider=provider,
             conversation=f"{step_id}__formatter",
+            orchestration=handle,
         )
+        jctx_slot["current"] = jctx
         if self._manager is not None:
             self._manager.adopt_job_context(jctx)
         await self._publish_job_frame(job_id)
@@ -627,7 +737,8 @@ class Engine:
         if rules:
             for index, rule in enumerate(rules):
                 max_loops = rule.get("max_loops", 3)
-                used = rule_usage.get(index, 0)
+                # 预算按 (步骤, 规则下标) 计数：不同步骤的同下标规则各自独立
+                used = rule_usage.get((from_step, index), 0)
                 eligible = used < max_loops
                 when = rule.get("when")
                 matched = eligible and (
@@ -655,7 +766,7 @@ class Engine:
                         final_error = ("terminated", str(rule.get("message", "")))
                     else:
                         next_step = target
-                        rule_usage[index] = used + 1
+                        rule_usage[(from_step, index)] = used + 1
                     break
             if matched_index is None:
                 # 全部不命中（含预算耗尽且无 otherwise）→ no_transition（§4.2）

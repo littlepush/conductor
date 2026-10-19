@@ -28,7 +28,7 @@ import secrets
 from typing import Any
 
 from podium.bus import Bus
-from podium.conductor.engine import Engine
+from podium.conductor.engine import Engine, OrchestrationHandle
 from podium.conductor.jobs import (
     STDERR_TAIL_MAX,
     ActiveTurn,
@@ -294,7 +294,9 @@ class TurnManager:
                 ended_at=now,
             )
             # 占位上下文：session 占用 / 取消入口（真实 baton 上下文由 Engine
-            # 逐 job 登记与释放）
+            # 逐 job 登记与释放）。句柄在发布时就创建并挂上——发布与引擎启动
+            # 之间的取消经它生效（引擎循环每次推进前检查该标记）
+            handle = OrchestrationHandle()
             placeholder = ActiveTurn(
                 turn_id=turn_id,
                 session_id=session_id,
@@ -304,6 +306,7 @@ class TurnManager:
                 prompt_blocks=prompt_blocks,
                 token=secrets.token_urlsafe(32),
                 created_at=now,
+                orchestration=handle,
             )
             self._active[session_id] = placeholder
             self._tokens[placeholder.token] = placeholder
@@ -317,6 +320,7 @@ class TurnManager:
                     workdir=workdir,
                     prompt_blocks=prompt_blocks,
                     default_provider=default_provider,
+                    handle=handle,
                 )
             )
             return placeholder

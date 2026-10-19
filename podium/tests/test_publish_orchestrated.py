@@ -390,3 +390,67 @@ async def test_cancel_orchestrated_turn_propagates(podium_config, tmp_path) -> N
         row = await wait_turn(pod.store, turn_id)
         assert row["status"] == "cancelled"
         assert row["response_text"] is None
+
+
+@pytest.mark.asyncio
+async def test_cancel_publish_window_via_placeholder_handle(podium_config, tmp_path) -> None:
+    """发布空窗取消（P2）：占位上下文携带句柄，cancel API 置位标记后引擎
+    在推进前检查——当前 job 收口为 cancelled，turn 终态 cancelled。"""
+    async with running_podium(podium_config) as pod:
+        await create_template(pod, TEMPLATE)
+
+        class FlagAwareRunner(ScriptedRunner):
+            async def run_job(self, ctx, *, retry_decider=None):
+                store = self.real._store  # noqa: SLF001
+                if ctx.job_id is not None:
+                    await store.update_job(ctx.job_id, status="running", started_at=ctx.created_at)
+                status = self.status
+                if ctx.orchestration is not None and ctx.orchestration.user_cancel_requested:
+                    status = "cancelled"
+                text = self.outputs.get(ctx.conversation or "_main", "默认输出")
+                if status != "completed":
+                    text = ""
+                if ctx.job_id is not None:
+                    await store.insert_message(
+                        turn_id=ctx.turn_id,
+                        session_id=ctx.session_id,
+                        message_id=f"m_{ctx.job_id}",
+                        role="assistant",
+                        origin="agent",
+                        content_blocks=[{"type": "text", "text": text}],
+                        content_text=text,
+                        started_at=ctx.created_at,
+                        ended_at=ctx.created_at,
+                        job_id=ctx.job_id,
+                    )
+                    await store.update_job(ctx.job_id, status=status, finished_at=ctx.created_at)
+                return JobOutcome(status=status)
+
+        scripted = FlagAwareRunner(pod.turn_manager._runner, {"a": "A", "b": "B"})
+        pod.turn_manager._runner = scripted  # noqa: SLF001
+        pod.turn_manager._engine._runner = scripted  # noqa: SLF001
+        session_id = await make_session(pod.store, default_provider="fake")
+        status, body = await http_json(
+            "POST",
+            f"{pod.base_url}/api/sessions/{session_id}/turns",
+            json={
+                "conductor_template": "demo-pipeline",
+                "text": "编排",
+                "workdir": str(tmp_path),
+            },
+        )
+        assert status == 202
+        turn_id = body["turn_id"]
+        # 立即取消：无论落在发布空窗（占位上下文）还是首个 job 在途，
+        # 引擎都会在推进前 / job 终态后收口为 cancelled
+        status, _ = await http_json(
+            "POST", f"{pod.base_url}/api/sessions/{session_id}/turns/{turn_id}/cancel"
+        )
+        assert status == 202
+        row = await wait_turn(pod.store, turn_id)
+        assert row["status"] == "cancelled"
+        assert row["response_text"] is None
+        # 发布空窗即取消：占位上下文的句柄标记已被置位（cancel API 传播）
+        placeholder = pod.turn_manager._orchestrations.get(turn_id)
+        if placeholder is not None:  # 引擎终态释放后为 None，属正常路径
+            assert placeholder.orchestration.user_cancel_requested is True

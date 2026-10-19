@@ -19,7 +19,7 @@ import pytest
 import pytest_asyncio
 
 from podium.bus import Bus
-from podium.conductor.engine import Engine, merge_usage
+from podium.conductor.engine import Engine, OrchestrationHandle, merge_usage
 from podium.conductor.jobs import JobOutcome
 from podium.db import Database
 from podium.ids import new_turn_id, now_ts
@@ -949,3 +949,256 @@ def test_merge_usage_accumulates_numbers() -> None:
         "model": "b",
     }
     assert merge_usage(None, None) is None
+
+
+# ---- C3 审查修复项回归 ----
+
+
+@pytest.mark.asyncio
+async def test_loop_budgets_independent_per_step(store) -> None:
+    """预算按 (步骤, 规则下标) 计数：两个步骤各有返工规则，预算互不串账。"""
+    turn_id = new_turn_id()
+    await make_turn(store, "cs_e", turn_id)
+    runner = FakeRunner(store)
+    runner.script(
+        "step",
+        "review",
+        (["R1\nVERDICT: 需修改"], "completed"),  # 预算内返工
+        (["R2\nVERDICT: 通过"], "completed"),
+    )
+    runner.script(
+        "step",
+        "recheck",
+        (["C1\nVERDICT: 需修改"], "completed"),  # 预算内返工
+        (["C2\nVERDICT: 通过"], "completed"),
+    )
+    runner.script("step", "final", (["交付"], "completed"))
+    engine = Engine(store=store, bus=Bus(), runner=runner, manager=None)
+    marker = {"type": "marker", "name": "verdict", "pattern": "通过|需修改"}
+    template = {
+        "name": "t",
+        "entry": "review",
+        "steps": {
+            "review": {"provider": "fake", "config": "审查", "output": marker},
+            "recheck": {"provider": "fake", "config": "复核", "output": marker},
+            "final": {"provider": "fake", "config": "收尾"},
+        },
+        "transitions": [
+            {
+                "from": "review",
+                "when": {"output.verdict": "需修改"},
+                "to": "review",
+                "max_loops": 1,
+            },
+            {"from": "review", "when": {"output.verdict": "通过"}, "to": "recheck"},
+            {
+                "from": "recheck",
+                "when": {"output.verdict": "需修改"},
+                "to": "recheck",
+                "max_loops": 1,
+            },
+            {"from": "recheck", "when": {"output.verdict": "通过"}, "to": "final"},
+            {"from": "final", "when": {"status": "completed"}, "to": None},
+        ],
+    }
+    await engine.run_turn(
+        turn_id=turn_id,
+        session_id="cs_e",
+        template=template,
+        workdir="/tmp/x",
+        prompt_blocks=[{"type": "text", "text": "x"}],
+        default_provider="fake",
+    )
+    row = await store.get_turn(turn_id)
+    assert row["status"] == "completed"
+    jobs = await store.list_jobs_by_turn(turn_id)
+    # 两个步骤的返工预算各自独立：都完成了一次返工（而非第一步预算串账
+    # 导致第二步直接跳过）
+    assert [(j["step_id"], j["iteration"]) for j in jobs] == [
+        ("review", 1),
+        ("review", 2),
+        ("recheck", 1),
+        ("recheck", 2),
+        ("final", 1),
+    ]
+
+
+@pytest.mark.asyncio
+async def test_formatter_provider_falls_back_to_default(store) -> None:
+    """formatter provider 三级回退：模板未配 / 步骤未声明 → 会话缺省值。"""
+    turn_id = new_turn_id()
+    await make_turn(store, "cs_e", turn_id)
+    runner = FakeRunner(store)
+    runner.script("step", "a", (["原始输出"], "completed"))
+    runner.script("formatter", "a__formatter", (['```json\n"通过"\n```'], "completed"))
+    engine = Engine(store=store, bus=Bus(), runner=runner, manager=None)
+    template = make_template(
+        steps={
+            "a": {
+                "provider": "fake",
+                "config": "c",
+                "artifact": {"name": "out", "format": {"type": "enum", "values": ["通过"]}},
+            }
+        },
+        transitions=[{"from": "a", "when": {"status": "completed"}, "to": None}],
+    )
+    # 步骤与模板都未给 formatter provider → 用 default_provider
+    template["steps"]["a"]["provider"] = None
+    await engine.run_turn(
+        turn_id=turn_id,
+        session_id="cs_e",
+        template=template,
+        workdir="/tmp/x",
+        prompt_blocks=[{"type": "text", "text": "x"}],
+        default_provider="fallback",
+    )
+    jobs = await store.list_jobs_by_turn(turn_id)
+    formatter = [j for j in jobs if j["kind"] == "formatter"][0]
+    assert formatter["provider"] == "fallback"  # 不为 NULL（§4.5 jobs.provider 恒有值）
+
+
+@pytest.mark.asyncio
+async def test_cancel_during_formatter_wins_over_format_failed(store) -> None:
+    """formatter 执行期间用户取消 → turn cancelled（而非 format_failed）。"""
+    turn_id = new_turn_id()
+    await make_turn(store, "cs_e", turn_id)
+
+    class CancelInFormatter(FakeRunner):
+        async def _execute_once(self, ctx, key):
+            if key[0] == "formatter" and ctx.orchestration is not None:
+                ctx.orchestration.user_cancel_requested = True
+            return await super()._execute_once(ctx, key)
+
+    runner = CancelInFormatter(store)
+    runner.script("step", "a", (["原始输出"], "completed"))
+    runner.script("formatter", "a__formatter", (['```json\n"通过"\n```'], "completed"))
+    engine = Engine(store=store, bus=Bus(), runner=runner, manager=None)
+    template = make_template(
+        steps={
+            "a": {
+                "provider": "fake",
+                "config": "c",
+                "artifact": {"name": "out", "format": {"type": "enum", "values": ["通过"]}},
+            }
+        },
+        transitions=[{"from": "a", "when": {"status": "completed"}, "to": None}],
+    )
+    await engine.run_turn(
+        turn_id=turn_id,
+        session_id="cs_e",
+        template=template,
+        workdir="/tmp/x",
+        prompt_blocks=[{"type": "text", "text": "x"}],
+        default_provider="fake",
+    )
+    row = await store.get_turn(turn_id)
+    assert row["status"] == "cancelled"
+    assert row["error_code"] is None
+
+
+@pytest.mark.asyncio
+async def test_turn_timeout_during_formatter_wins(store) -> None:
+    """turn 超时打在 formatter 执行上 → failed(turn_timeout)（而非 format_failed）。"""
+    turn_id = new_turn_id()
+    await make_turn(store, "cs_e", turn_id)
+
+    class SlowFormatter(FakeRunner):
+        async def _execute_once(self, ctx, key):
+            outcome = await super()._execute_once(ctx, key)
+            if key[0] == "formatter":
+                await asyncio.sleep(1.0)  # formatter 在途时 turn 总时长到点
+            return outcome
+
+    runner = SlowFormatter(store)
+    runner.script("step", "a", (["原始输出"], "completed"))
+    runner.script("formatter", "a__formatter", (['```json\n"通过"\n```'], "completed"))
+    engine = Engine(store=store, bus=Bus(), runner=runner, manager=None)
+    template = make_template(
+        timeout_seconds=0.2,
+        steps={
+            "a": {
+                "provider": "fake",
+                "config": "c",
+                "artifact": {"name": "out", "format": {"type": "enum", "values": ["通过"]}},
+            }
+        },
+        transitions=[{"from": "a", "when": {"status": "completed"}, "to": None}],
+    )
+    await engine.run_turn(
+        turn_id=turn_id,
+        session_id="cs_e",
+        template=template,
+        workdir="/tmp/x",
+        prompt_blocks=[{"type": "text", "text": "x"}],
+        default_provider="fake",
+    )
+    row = await store.get_turn(turn_id)
+    assert row["status"] == "failed"
+    assert row["error_code"] == "turn_timeout"
+
+
+@pytest.mark.asyncio
+async def test_artifact_without_response_fails_artifact_not_found(store) -> None:
+    """声明了产物但 job 无 assistant 消息 → turn failed(artifact_not_found)，不写空产物。"""
+    turn_id = new_turn_id()
+    await make_turn(store, "cs_e", turn_id)
+    runner = FakeRunner(store)
+    runner.script("step", "a", ([], "completed"))  # 无任何 assistant 消息
+    engine = Engine(store=store, bus=Bus(), runner=runner, manager=None)
+    template = make_template(
+        steps={"a": {"provider": "fake", "config": "c", "artifact": {"name": "out"}}},
+        transitions=[{"from": "a", "when": {"status": "completed"}, "to": None}],
+    )
+    await engine.run_turn(
+        turn_id=turn_id,
+        session_id="cs_e",
+        template=template,
+        workdir="/tmp/x",
+        prompt_blocks=[{"type": "text", "text": "x"}],
+        default_provider="fake",
+    )
+    row = await store.get_turn(turn_id)
+    assert row["status"] == "failed"
+    assert row["error_code"] == "artifact_not_found"
+    assert await store.get_artifact(turn_id, "out") is None
+
+
+@pytest.mark.asyncio
+async def test_contract_append_text_counts_into_prompt_budget(store) -> None:
+    """契约追加文本纳入 1 MiB 预算：基础拼接在限内、追加后超限 → prompt_assembly_error。"""
+    turn_id = new_turn_id()
+    await make_turn(store, "cs_e", turn_id)
+    runner = FakeRunner(store)
+    engine = Engine(store=store, bus=Bus(), runner=runner, manager=None)
+    # config 本体压在 1 MiB 之内（四段基础拼接 ≤ 上限），追加契约后越界
+    config = "字" * ((1024 * 1024 - 200) // 3)
+    template = make_template(
+        steps={
+            "a": {
+                "provider": "fake",
+                "config": config,
+                "output": {"type": "marker", "name": "v", "pattern": "通过|需修改"},
+            }
+        },
+        transitions=[{"from": "a", "when": {"output.v": "通过"}, "to": None}],
+    )
+    await engine.run_turn(
+        turn_id=turn_id,
+        session_id="cs_e",
+        template=template,
+        workdir="/tmp/x",
+        prompt_blocks=[{"type": "text", "text": "x"}],
+        default_provider="fake",
+    )
+    row = await store.get_turn(turn_id)
+    assert row["status"] == "failed"
+    assert row["error_code"] == "prompt_assembly_error"
+    assert runner.executions == []  # 未 spawn 任何执行
+
+
+def test_orchestration_handle_defaults() -> None:
+    """句柄标记初值：未取消、未超时、上下文登记表为空。"""
+    handle = OrchestrationHandle()
+    assert handle.user_cancel_requested is False
+    assert handle.deadline_exceeded is False
+    assert handle.contexts == []

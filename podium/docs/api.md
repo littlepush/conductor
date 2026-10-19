@@ -371,5 +371,5 @@ DELETE /api/templates/{name}   # 200 {"deleted": "<name>"} / 404
 
 PUT 的请求体缺 `name` 时以路径名为准；两者都在且不一致 → 400 `bad_request`。
 
-> 说明（C0 范围边界）：本阶段交付模板存储与校验；编排 turn 的发布
-> （`conductor_template` 字段）、jobs / artifacts 查询等按实施计划在后续阶段交付。
+> 编排 turn 的发布（`conductor_template` 字段）、jobs / artifacts 查询见 §4.1 /
+> §4.2 / §4.2c（C3 交付）。
