@@ -87,11 +87,18 @@ async def ws_baton_handler(request: web.Request) -> web.WebSocketResponse:
         logger.warning("turn %s attach 被拒：%s", ctx.turn_id, problem)
         await ws.close(code=REJECT_CLOSE_CODE, message=problem.encode("utf-8"))
         return ws
+    instance = str(frame.get("baton_instance"))
     await store.update_turn(
         ctx.turn_id,
-        baton_instance=str(frame.get("baton_instance")),
+        baton_instance=instance,
         baton_version=frame.get("baton_version"),
     )
+    if ctx.job_id is not None:
+        await store.update_job(
+            ctx.job_id,
+            baton_instance=instance,
+            baton_version=frame.get("baton_version"),
+        )
 
     await ws.send_str(
         json.dumps(
@@ -127,14 +134,18 @@ async def ws_baton_handler(request: web.Request) -> web.WebSocketResponse:
 
 
 async def _validate_attach(store, ctx: ActiveTurn, frame: dict) -> str | None:
-    """attach 校验（协议 §2.1 + D16 复核）。返回 None = 通过，否则为拒绝原因。"""
+    """attach 校验（协议 §2.1 + D16 复核）。返回 None = 通过，否则为拒绝原因。
+
+    provider 比对对象是当前在途 job 的 provider（C1 起 job 是执行单位；
+    简单 turn 的隐式 _main job 与 turn 同 provider，行为与此前一致）。
+    """
     if frame.get("frame") != "attach":
         return "首帧必须是 attach"
     if frame.get("protocol") != PROTOCOL_VERSION:
         return "协议版本不匹配"
     if str(frame.get("session_id", "")) != ctx.session_id:
         return "attach 的 session 与令牌归属不符"
-    if str(frame.get("provider", "")) != ctx.provider:
+    if str(frame.get("provider", "")) != (ctx.job_provider or ctx.provider):
         return "attach 的 provider 与令牌归属不符"
     instance = frame.get("baton_instance")
     if not isinstance(instance, str) or not instance:
@@ -153,7 +164,7 @@ async def _validate_attach(store, ctx: ActiveTurn, frame: dict) -> str | None:
 
 
 async def _insert_aggregated(store, bus, ctx: ActiveTurn, msg: AggregatedMessage) -> None:
-    """聚合闭合消息落库（origin=agent）+ message 帧广播（§8.4：聚合闭合即推）。"""
+    """聚合闭合消息落库（origin=agent，归因到在途 job）+ message 帧广播（§8.4）。"""
     row_id = await store.insert_message(
         turn_id=ctx.turn_id,
         session_id=ctx.session_id,
@@ -166,6 +177,7 @@ async def _insert_aggregated(store, bus, ctx: ActiveTurn, msg: AggregatedMessage
         synthetic=msg.synthetic,
         started_at=msg.started_at,
         ended_at=msg.ended_at,
+        job_id=ctx.job_id,
     )
     bus.publish(
         session_id=ctx.session_id,
@@ -201,6 +213,7 @@ async def _handle_event(
         event=event,
         ts=ts,
         payload=message,
+        job_id=ctx.job_id,
     )
     if not inserted:
         return
@@ -211,6 +224,8 @@ async def _handle_event(
         conn.prompt_sent = True
         agent_session_id = data.get("agent_session_id")
         await store.update_turn(ctx.turn_id, started_at=ts, agent_session_id=agent_session_id)
+        if ctx.job_id is not None and isinstance(agent_session_id, str) and agent_session_id:
+            await store.update_job(ctx.job_id, agent_session_id=agent_session_id)
         if isinstance(agent_session_id, str) and agent_session_id:
             # binding 冗余补记（协议 §4：双通道互为冗余）
             await store.put_binding(ctx.session_id, ctx.provider, agent_session_id, now_ts())
@@ -267,19 +282,34 @@ async def _handle_event(
             await _insert_aggregated(store, bus, ctx, closed)
         ctx.stop_reason = data.get("stop_reason")
         usage = data.get("usage")
+        usage_json = json.dumps(usage, ensure_ascii=False) if usage is not None else None
         await store.update_turn(
             ctx.turn_id,
             stop_reason=ctx.stop_reason,
             finished_at=ts,
             duration_ms=data.get("duration_ms"),
-            usage_json=json.dumps(usage, ensure_ascii=False) if usage is not None else None,
+            usage_json=usage_json,
         )
+        if ctx.job_id is not None:
+            await store.update_job(
+                ctx.job_id,
+                stop_reason=ctx.stop_reason,
+                finished_at=ts,
+                duration_ms=data.get("duration_ms"),
+                usage_json=usage_json,
+            )
     elif event == "error":
         await store.update_turn(
             ctx.turn_id,
             error_code=data.get("code"),
             error_message=str(data.get("message", ""))[:4096] or None,
         )
+        if ctx.job_id is not None:
+            await store.update_job(
+                ctx.job_id,
+                error_code=data.get("code"),
+                error_message=str(data.get("message", ""))[:4096] or None,
+            )
 
     bus.publish(
         session_id=ctx.session_id,

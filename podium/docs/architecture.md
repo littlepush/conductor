@@ -31,7 +31,11 @@ podium/
 │   ├── auth.py               # 访问控制中间件：health 放行 → 内部端点 D15+D16 → 对外 D5
 │   ├── bus.py                # 进程内分发总线（订阅者对象 + 溢出回调）
 │   ├── aggregator.py         # §5.5 聚合规范服务端实现 + tool_call 快照映射
-│   ├── turn_manager.py       # 发布 / spawn / monitor / 退出码对账 / 启动恢复 / 关停
+│   ├── turn_manager.py       # 发布 / 登记 / 取消 / 启动恢复 / 关停（执行委托 conductor.jobs）
+│   ├── conductor/            # 编排执行体（WBS C1 起）
+│   │   ├── jobs.py           # JobRunner：按 job 粒度 spawn / 监控 / 对账 / 冲刷（含格式修复重跑框架）
+│   │   ├── templates.py      # 编排模板静态校验（WBS C0）
+│   │   └── renderer.py       # 四段式提示词拼接 / formatter 提示词生成（WBS C0）
 │   ├── store.py              # 仓储层（唯一碰 SQL）：七张业务表 + meta 元信息表读写
 │   ├── db.py                 # aiosqlite 连接 + schema 初始化 + schema_version
 │   ├── ids.py                # ULID（与 baton 同规格独立实现）+ cs_/tn_/cmd_/sub_ 前缀
@@ -69,27 +73,28 @@ podium/
         └── test_e2e_baton.py # S1 起：真实 baton + fake agent 全链路落库
 ```
 
-职责边界一句话：`api/` 与 `ws_client` 只面向客户端；`internal/` 只面向 baton；`turn_manager` 是唯一 spawn 与对账的地方；`store` 是唯一碰 SQL 的地方；`aggregator` / `bus` / `serializers` / `textutil` 是纯逻辑。
+职责边界一句话：`api/` 与 `ws_client` 只面向客户端；`internal/` 只面向 baton；`conductor.jobs.JobRunner` 是唯一 spawn 与对账的地方（turn_manager 委派执行并管 turn 生命周期）；`store` 是唯一碰 SQL 的地方；`aggregator` / `bus` / `serializers` / `textutil` 是纯逻辑。
 
 ## 3. 组件协作（发布全链路）
 
 ```
 客户端 ──HTTP POST /api/sessions──▶ api/sessions ──▶ turn_manager.publish_turn
-                                        │ 锁内：查会话 → 查在途 → 插 turn 行 + user 消息
+                                        │ 锁内：查会话 → 查在途 → 插 turn 行 + 隐式 _main job 行 + user 消息
                                         │ turn 帧（pending）广播
                                         ▼
-                                 spawn baton run（argv + BATON_AUTH_TOKEN + 回环 server-url）
+                    conductor.jobs.JobRunner.run_job（隐式 _main job）
+                                        │ spawn baton run（argv + BATON_AUTH_TOKEN + 回环 server-url）
                                         │ turn 帧（running）
                                         ▼
 baton ──WS /ws/baton（Bearer turn 令牌）──▶ internal/baton_ws
-                                        │ attach 校验（协议/session/令牌归属/instance 映射）
+                                        │ attach 校验（协议/session/令牌归属/在途 job 的 provider/instance 映射）
                                         │ attach_ack → 收 session_started → 下发 prompt 命令
-                                        │ 事件：event_id 去重落库 → 聚合器喂入 → bus 扇出
+                                        │ 事件：event_id 去重落库（按 job_id 归因）→ 聚合器喂入 → bus 扇出
                                         │        message_chunk → 聚合（键切换闭合即落库+message 帧）
                                         │        tool_call → 快照覆盖写
                                         │        turn_finished → 冲刷聚合 + 先行置态
                                         ▼
-baton 进程退出 ──▶ turn_manager.monitor ──▶ 兜底冲刷聚合 → 退出码对账（§6.4 矩阵）
+baton 进程退出 ──▶ JobRunner 监控 ──▶ 兜底冲刷聚合（按 job 归因）→ 退出码对账（§6.4 矩阵）
                                             → 终态落库 → turn 帧（终态）→ 释放映射/令牌/锁
 ```
 
@@ -154,6 +159,9 @@ pending ──spawn 成功──▶ running ──┬─ turn_finished(end_turn)
 | S5 | 缓存行双轨 | 全量形态写「全量行（payload=完整信封）+ 逐条目行」；单 provider 形态只写条目行——防止全量请求命中单条目残缺信封（实现中被测试捕获的语义缺陷，已修） |
 | S5 | `metadata_unavailable` / `metadata_failed` 边界精确化 | 设计 §6.6 字面把「子命令执行失败」归 unavailable；实现为：**无法启动子进程** → unavailable，**启动了但无合法输出** → failed（同 502，错误码粒度对排障更有用，实现优于设计字面，api.md 已按实现表述） |
 | S6 | 打包 `podium.spec` | 与 baton.spec 同款形态（入口 `__main__`，pathex=src）；二进制 `dist/podium` 本地安装验证通过 |
+| C0 | **新增 `conductor/`（templates / renderer）** | 编排模板静态校验与四段式拼接（设计 §5.2 conductor 模块树落地）；schema v1→v2 迁移（新表 + turns/bindings 建新表复制） |
+| C1 | **JobRunner 抽取（行为保持）** | turn_manager 的 spawn / 监控 / 对账 / 冲刷抽到 `conductor/jobs.py` 按 job 粒度执行；简单 turn 产生隐式 `_main` job，messages / events 按其 job_id 归因；attach 校验改为「与当前在途 job 的 provider 一致」（简单 turn 等价现状）；`reconcile_exit` 等执行侧符号从 turn_manager 迁到 jobs（原导入路径重导出保持可用）；启动恢复扩展为非终态 turn 与非终态 job 一并置 incomplete |
+| C1 | 格式修复重跑的执行框架先行 | `JobRunner.run_job` 的同 job 重跑循环与 `format_retry_count` 落库已就位；重跑前统一重置可变执行态（stop_reason / process / baton_instance），started_at 取首次开始时间（重跑不覆盖）；重跑的触发判定（输出契约解析）与**纠正提示增量下发、prompt_history_json 记录、usage 累加**（§4.3(2) 完整语义）随 C3 交付（`retry_decider` 接线处，C1 恒不触发） |
 
 ## 8. 与 baton 的依赖边界
 
