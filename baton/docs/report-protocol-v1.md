@@ -5,7 +5,7 @@
 | 协议版本 | 1（`protocol` 字段恒为 1） |
 | 状态 | **已冻结**（P6 定稿；baton 侧实现与本文件一一对应，server 侧按本文件实现） |
 | 权威性 | 本文件是 baton ↔ server 交互的唯一权威规范；与设计文档冲突时以本文件 + 代码为准 |
-| 最后更新 | 2026-10-17（§5.2 error 码集合补 `thought_level_apply_failed`；§7 补 exec 模式 `--thought-level` 降级说明） |
+| 最后更新 | 2026-10-19（C2：§4 binding 键扩展为对话槽位三元组并增补槽位路径；§7 补 `--conversation` 参数说明；既有无槽位路径冻结不动） |
 
 > 版本规则：v1 阶段完全不考虑兼容性，字段随需增删；将来大规模发布时由用户明确
 > 通知再启用版本升级（`protocol` 字段届时递增）。
@@ -103,12 +103,22 @@ podium 按 turn spawn baton 时生成一次性随机令牌（256 位熵），经
 
 ## 4. binding HTTP 契约
 
-键 = `(chat_session_id, provider)`，值 = `agent_session_id`，由 server 持久化。
+键 = `(chat_session_id, provider, conversation)`（对话槽位三元组，2026-10-17
+C2 增补），值 = `agent_session_id`，由 server 持久化。
 
 | 语义 | 形式 | 应答 |
 | --- | --- | --- |
-| 查询 | `GET {server}/sessions/{sid}/providers/{provider}/binding` | 200 `{"agent_session_id": …}` / 404 查无 |
-| 写回 | `PUT` 同路径，body `{"agent_session_id": …}` | 204 |
+| 查询（主槽） | `GET {server}/sessions/{sid}/providers/{provider}/binding` | 200 `{"agent_session_id": …}` / 404 查无 |
+| 写回（主槽） | `PUT` 同路径，body `{"agent_session_id": …}` | 204 |
+| 查询（槽位） | `GET {server}/sessions/{sid}/providers/{provider}/conversations/{conversation}/binding` | 200 / 404 同上 |
+| 写回（槽位） | `PUT` 同路径，body `{"agent_session_id": …}` | 204 |
+
+- **主槽 main**：既有无槽位路径冻结不动，等价 `conversation = "main"`；
+- **槽位命名**：与编排步骤名同规则（`^[a-z][a-z0-9_]{0,31}$`），`main` 为主槽；
+- **兼容性（双向）**：`--conversation` 是可选参数——旧版 server（无槽位路径）
+  + 新版 baton：缺省不传参 → baton 只走旧路径，完全兼容；新版 server
+  + 旧版 baton：旧版无该参数、只走旧路径，同样兼容（podium 侧仅编排槽位
+  才传参，主槽恒不传）。
 
 baton 侧行为（§2.3）：
 
@@ -258,6 +268,12 @@ SIGKILL 内核兜底）并随即退出——无孤儿。
   `resumed=new`、`agent_session_id` 恒空、fidelity=degraded；退出码映射
   0 → end_turn / 超时被杀 → cancelled / 非 0 → error。`--thought-level` 传给
   exec 模式降级为 `thought_level_apply_failed` error 事件，不阻断。
+
+启动参数（run）：`--conversation <槽位>`（可选，C2 增补）——对话槽位，决定
+binding 读写路径（main 走既有冻结路径，其余槽位走带槽位形态，见 §4）并随
+TurnContext 携带给 provider 的会话寻址链路；缺省不传 = 主槽 main，行为与
+旧版逐字一致。重复传值 / 取值不合法（须匹配 `^[a-z][a-z0-9_]{0,31}$`）在
+参数解析阶段拒绝（用法错误，退出码 2）。
 
 ## 8. 实现对照
 

@@ -63,6 +63,8 @@ class MockServer:
         self.auth_token = auth_token
 
         self.bindings: dict[tuple[str, str], str] = {}
+        # 对话槽位 binding（键 = (chat_session_id, provider, conversation)，设计 §4.7）
+        self.slot_bindings: dict[tuple[str, str, str], str] = {}
         self.events: list[dict] = []  # 首次出现顺序（已按 event_id 去重，模拟落库）
         self.event_ids: set[str] = set()
         self.raw_event_count = 0  # 收到的全部事件帧（含重发，验证去重）
@@ -96,6 +98,15 @@ class MockServer:
         app.router.add_get(WS_PATH, self._ws_handler)
         app.router.add_get("/sessions/{session_id}/providers/{provider}/binding", self._get_binding)
         app.router.add_put("/sessions/{session_id}/providers/{provider}/binding", self._put_binding)
+        # 对话槽位形态（设计 §4.7，C2）：键 = (session_id, provider, conversation)
+        app.router.add_get(
+            "/sessions/{session_id}/providers/{provider}/conversations/{conversation}/binding",
+            self._get_slot_binding,
+        )
+        app.router.add_put(
+            "/sessions/{session_id}/providers/{provider}/conversations/{conversation}/binding",
+            self._put_slot_binding,
+        )
         self._runner = web.AppRunner(app)
         await self._runner.setup()
         site = web.TCPSite(self._runner, "127.0.0.1", 0)
@@ -149,6 +160,34 @@ class MockServer:
             return web.Response(status=status)
         self.bindings[key] = str(payload.get("agent_session_id"))
         return web.Response(status=204)
+
+    # ---- binding HTTP（对话槽位形态，设计 §4.7）----
+
+    async def _get_slot_binding(self, request: web.Request) -> web.Response:
+        if not self._authorized(request):
+            self.binding_reject_401 += 1
+            return web.json_response({"error": "unauthorized"}, status=401)
+        key = self._slot_key(request)
+        agent_session_id = self.slot_bindings.get(key)
+        if agent_session_id is None:
+            return web.json_response({"error": "not found"}, status=404)
+        return web.json_response({"agent_session_id": agent_session_id})
+
+    async def _put_slot_binding(self, request: web.Request) -> web.Response:
+        if not self._authorized(request):
+            self.binding_reject_401 += 1
+            return web.json_response({"error": "unauthorized"}, status=401)
+        key = self._slot_key(request)
+        payload = await request.json()
+        self.slot_bindings[key] = str(payload.get("agent_session_id"))
+        return web.Response(status=204)
+
+    def _slot_key(self, request: web.Request) -> tuple[str, str, str]:
+        return (
+            request.match_info["session_id"],
+            request.match_info["provider"],
+            request.match_info["conversation"],
+        )
 
     # ---- WS ----
 

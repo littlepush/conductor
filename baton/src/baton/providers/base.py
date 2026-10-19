@@ -29,10 +29,13 @@ class TurnContext:
     """单 turn 的上下文：携带启动参数中的 session_id / provider，保证 envelope 回填。
 
     无 turn_id（决策 6）：turn 与 baton 进程一一对应，turn id 由 server 自持。
+    conversation 是对话槽位（设计 §4.7，C2 增补）：缺省 main 等价既有行为；
+    编排场景每个步骤一个槽位，供 agent 会话寻址链路按槽位续接。
     """
 
     session_id: str
     provider: str
+    conversation: str = "main"
 
 
 class Provider(Protocol):

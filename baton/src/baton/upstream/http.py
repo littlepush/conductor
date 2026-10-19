@@ -37,9 +37,16 @@ class BindingHttpError(Exception):
     """binding HTTP 通信最终失败（内部重试耗尽）。"""
 
 
-def binding_path(session_id: str, provider: str) -> str:
-    """binding 端点路径（查询与写回同路径）。"""
-    return f"/sessions/{session_id}/providers/{provider}/binding"
+def binding_path(session_id: str, provider: str, conversation: str = "main") -> str:
+    """binding 端点路径（查询与写回同路径）。
+
+    主槽 main 走既有无槽位路径（协议冻结，行为与旧版 server 完全一致）；
+    其余槽位走带槽位形态（设计 §4.7：binding 键扩展为
+    (session_id, provider, conversation) 三元组）。
+    """
+    if conversation == "main":
+        return f"/sessions/{session_id}/providers/{provider}/binding"
+    return f"/sessions/{session_id}/providers/{provider}/conversations/{conversation}/binding"
 
 
 class BindingClient:
@@ -52,13 +59,14 @@ class BindingClient:
         self._timeout = timeout
         self._headers = auth_header(auth_token)
 
-    async def get(self, session_id: str, provider: str) -> str | None:
+    async def get(self, session_id: str, provider: str, conversation: str = "main") -> str | None:
         """查询 binding：命中返回 agent_session_id；查无（404）返回 None。
 
-        网络错误内部重试，耗尽后抛 BindingHttpError（含 401/403 鉴权失败——
-        由调用方按 miss 继续 + error 事件兜底）。
+        conversation 为对话槽位（缺省 main 走既有冻结路径）。网络错误内部
+        重试，耗尽后抛 BindingHttpError（含 401/403 鉴权失败——由调用方按
+        miss 继续 + error 事件兜底）。
         """
-        url = self._base + binding_path(session_id, provider)
+        url = self._base + binding_path(session_id, provider, conversation)
         last_error: Exception | None = None
         for attempt in range(HTTP_RETRIES):
             try:
@@ -77,13 +85,16 @@ class BindingClient:
                     await asyncio.sleep(0.05 * (attempt + 1))
         raise BindingHttpError(f"binding 查询失败：{last_error}")
 
-    async def put(self, session_id: str, provider: str, agent_session_id: str) -> bool:
+    async def put(
+        self, session_id: str, provider: str, agent_session_id: str, conversation: str = "main"
+    ) -> bool:
         """写回 binding：成功（204）返回 True；重试耗尽返回 False（不抛异常）。
 
         契约（设计 §2.3）：PUT 同路径，body {"agent_session_id": …} → 204；
-        401/403（鉴权失败）同样按失败处理，不抛异常。
+        401/403（鉴权失败）同样按失败处理，不抛异常。conversation 为对话槽位
+        （缺省 main 走既有冻结路径）。
         """
-        url = self._base + binding_path(session_id, provider)
+        url = self._base + binding_path(session_id, provider, conversation)
         for attempt in range(PUT_RETRIES):
             try:
                 async with httpx.AsyncClient(timeout=self._timeout) as client:

@@ -19,7 +19,10 @@ provider，优先走 ACP 协议），把有差异的输入输出**归一化**成
   归 `~/.conductor/baton/`）；跨 turn 上下文靠 server 侧 binding +
   agent 自身会话持久化维持；
 - 换 provider = 换 binding 键 = 天然 miss → 新会话；切回旧 provider → 旧 binding
-  命中 → 接续其上下文。
+  命中 → 接续其上下文。binding 键自 C2 起为 `(chat_session_id, provider,
+  conversation)` 三元组（对话槽位，`--conversation` 可选参数；缺省 main 走既有
+  冻结路径，行为不变）——同 provider 的不同槽位各自独立续接（编排场景每步骤
+  一个槽位，见协议 v1 §4）。
 
 ## 2. 模块划分（实际代码树）
 
@@ -135,7 +138,10 @@ scope 两视角：缺省用
 - 启动参数只传 id 类短字段（`--provider` / `--session` / `--workdir` /
   `--server-url` / `--agent`（可选，mode 型条目 id，省略 = provider 默认）/
   `--thought-level`（可选，取值 = metadata `thought_levels` 值域；省略 = 不调整；
-  无法生效时降级上报 error 事件，不阻断 turn）），prompt 内容经 WS 命令下发；
+  无法生效时降级上报 error 事件，不阻断 turn）/
+  `--conversation`（可选，C2 增补：对话槽位，binding 读写按槽位寻址——main 走
+  既有冻结路径，其余槽位走带槽位形态；缺省不传 = 主槽 main，行为与旧版逐字一致；
+  重复传值 / 取值不合法在参数解析阶段拒绝）），prompt 内容经 WS 命令下发；
 - probe 命令参数与 run 对齐（`--agent` 属补缺：当初评审决策 11 只给 run 实现，
   probe 遗漏；`--thought-level` 同步支持，错误语义与 run 完全一致）；
 - 本地覆盖（`~/.config/baton/baton.toml`）：仅允许覆盖 command / 追加

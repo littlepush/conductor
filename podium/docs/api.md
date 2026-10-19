@@ -214,6 +214,8 @@ C: {"frame":"unsubscribe","sub_id":"sub_01j…"}
 | `WS /ws/baton` | attach（首帧，10s 超时）→ attach_ack → 命令下行 / 事件上行；单帧 16 MiB |
 | `GET /sessions/{sid}/providers/{provider}/binding` | 200 `{"agent_session_id":…}` / 404 |
 | `PUT /sessions/{sid}/providers/{provider}/binding` | body `{"agent_session_id":…}` → 204 |
+| `GET /sessions/{sid}/providers/{provider}/conversations/{conversation}/binding` | 槽位形态（C2，设计 §4.7）：200 / 404 同上；槽位名不合法 400；既有无槽位路径冻结等价 main |
+| `PUT /sessions/{sid}/providers/{provider}/conversations/{conversation}/binding` | 槽位形态（C2）：body 同上 → 204；槽位名不合法 400 |
 
 内部命令帧完整字段（协议 §3，照录）：
 
@@ -237,6 +239,7 @@ C: {"frame":"unsubscribe","sub_id":"sub_01j…"}
 | `BATON_AUTH_TOKEN`（env） | podium spawn 生成注入的 turn 级一次性令牌（D16） |
 | `--agent`（可选） | 发布请求 `agent`（mode 型条目 id；省略 = provider 默认；podium 透传不校验，未知 id 由 baton exit 2 拒绝） |
 | `--thought-level`（可选） | 发布请求 `thought_level`（推理力度档位；省略 = 不调整；podium 透传不校验，无法生效由 baton 降级 error 事件；**一律等号形式拼接** `--thought-level=<value>`，值以 `-` 开头也不会被解析成旗标） |
+| `--conversation`（可选，C2） | 在途 job 的对话槽位（设计 §4.7）：缺省不传 = 主槽 main（行为与旧版逐字一致，双向兼容——旧版 podium 不传参，旧版 baton 不识该参数）；编排步骤的槽位寻址（每步骤一个槽位）随编排引擎（C3）交付。binding 槽位端点：`GET/PUT /sessions/{sid}/providers/{provider}/conversations/{conversation}/binding`（内部端点，D15+D16 防护；既有无槽位路径冻结等价 main） |
 | prompt 内容 | 发布请求 `text` / `prompt[]`，经 WS prompt 命令在 session_started 后下发 |
 
 ## 10. 完整操作手册

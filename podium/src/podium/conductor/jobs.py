@@ -149,6 +149,10 @@ class JobRunner:
             argv += ["--agent", ctx.agent]
         if ctx.thought_level:
             argv.append(f"--thought-level={ctx.thought_level}")
+        # 对话槽位（设计 §4.7）：仅显式槽位才传参（缺省不传 = 主槽 main，
+        # 与旧版 baton / 旧版 argv 逐字一致）
+        if getattr(ctx, "conversation", None):
+            argv += ["--conversation", ctx.conversation]
         argv += ["--server-url", self.server_base_url]
         return argv
 

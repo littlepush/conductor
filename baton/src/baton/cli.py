@@ -17,9 +17,38 @@
 from __future__ import annotations
 
 import argparse
+import re
 
 from baton import __version__
 from baton.app import doctor_entry, metadata_entry, probe_entry, providers_list_entry, run_entry
+
+# 对话槽位命名（设计 §4.7：编排 job 槽位 = step id，同一步骤名规则；main 为主槽）
+CONVERSATION_PATTERN = re.compile(r"^[a-z][a-z0-9_]{0,31}$")
+
+
+def _conversation_value(value: str) -> str:
+    """--conversation 取值校验（不合法转 argparse 用法错误，退出码 2）。"""
+    if not CONVERSATION_PATTERN.match(value):
+        raise argparse.ArgumentTypeError(
+            f"对话槽位不合法：{value!r}（须匹配 {CONVERSATION_PATTERN.pattern}，main 表示主槽）"
+        )
+    return value
+
+
+class NoRepeatAction(argparse.Action):
+    """禁止同一选项重复出现（重复传值视为用法错误，退出码 2）。"""
+
+    def __call__(
+        self,
+        parser: argparse.ArgumentParser,
+        namespace: argparse.Namespace,
+        values: object,
+        option_string: str | None = None,
+    ) -> None:
+        if getattr(namespace, self.dest, None) is not None:
+            parser.error(f"{option_string} 只能出现一次")
+        setattr(namespace, self.dest, values)
+
 
 # 五个命令的一句话说明
 COMMANDS: list[tuple[str, str]] = [
@@ -80,6 +109,14 @@ def build_parser() -> argparse.ArgumentParser:
                 default=None,
                 help="设置推理力度档位（metadata thought_levels 值域中的值，可选；"
                 "省略 = 不调整；无法生效降级 error 事件，不阻断 turn）",
+            )
+            sub.add_argument(
+                "--conversation",
+                default=None,
+                action=NoRepeatAction,
+                type=_conversation_value,
+                help="对话槽位（可选；缺省不传 = 主槽 main，行为与此前完全一致；"
+                "编排场景每个步骤一个槽位，同槽位跨 turn 续接 agent 会话）",
             )
             sub.set_defaults(func=run_entry)
         elif name == "probe":
