@@ -54,22 +54,22 @@ async def append_turn(request: web.Request) -> web.Response:
     # 缺省回退：provider / workdir 缺省取会话缺省值（显式传入仅覆盖本 turn，
     # 缺省值固定不刷新——D6，会话行创建后不再改写）
     provider = params["provider"] or session.get("default_provider")
-    workdir, err = resolve_workdir(params["workdir"], session.get("default_workdir"))
-    if err is not None:
-        return err
     try:
-        # publish_turn 锁内校验会话存在（SessionNotFound）——与 DELETE 互斥（D13）
+        # publish 锁内校验会话存在（SessionNotFound）——与 DELETE 互斥（D13）
         if params["conductor_template"]:
-            # 编排发布（§4.5）：模板读取 + 步骤 provider 解析检查 + 快照
+            # 编排发布（§4.5）：模板读取 + 步骤 provider 解析检查（先于
+            # workdir 校验，保证「缺少 provider 的步骤名」指名 400 优先）
             template_row = await store.get_template(params["conductor_template"])
             if template_row is None:
                 return not_found(f"模板不存在：{params['conductor_template']}")
             template_body = json.loads(template_row["body_json"])
             missing = resolve_step_providers(template_body, provider)
             if missing:
-                return bad_request(
-                    f"以下步骤缺少 provider（会话也无缺省值）：{', '.join(missing)}"
-                )
+                return bad_request(f"以下步骤缺少 provider（会话也无缺省值）：{', '.join(missing)}")
+        workdir, err = resolve_workdir(params["workdir"], session.get("default_workdir"))
+        if err is not None:
+            return err
+        if params["conductor_template"]:
             ctx = await turn_manager.publish_orchestrated_turn(
                 session_id=session_id,
                 workdir=workdir,
@@ -127,9 +127,7 @@ async def get_turn(request: web.Request) -> web.Response:
     if row is None:
         return not_found(f"turn 不存在或不属于该会话：{turn_id}")
     detail = turn_to_api(row)
-    detail["jobs"] = [
-        job_to_api(job) for job in await store.list_jobs_by_turn(turn_id)
-    ]
+    detail["jobs"] = [job_to_api(job) for job in await store.list_jobs_by_turn(turn_id)]
     deliverables: list[str] = []
     if row.get("template_json"):
         body = json.loads(row["template_json"])
@@ -194,9 +192,7 @@ async def list_artifacts(request: web.Request) -> web.Response:
     if await _owned_turn(store, session_id, turn_id) is None:
         return not_found(f"turn 不存在或不属于该会话：{turn_id}")
     rows = await store.list_artifacts(turn_id)
-    return web.json_response(
-        {"items": [artifact_to_api(row) for row in rows], "total": len(rows)}
-    )
+    return web.json_response({"items": [artifact_to_api(row) for row in rows], "total": len(rows)})
 
 
 async def get_artifact(request: web.Request) -> web.Response:
@@ -222,9 +218,7 @@ def register_routes(app: web.Application) -> None:
     app.router.add_get("/api/sessions/{session_id}/turns/{turn_id}/jobs", list_jobs)
     app.router.add_get("/api/sessions/{session_id}/turns/{turn_id}/jobs/{job_id}", get_job)
     app.router.add_get("/api/sessions/{session_id}/turns/{turn_id}/artifacts", list_artifacts)
-    app.router.add_get(
-        "/api/sessions/{session_id}/turns/{turn_id}/artifacts/{name}", get_artifact
-    )
+    app.router.add_get("/api/sessions/{session_id}/turns/{turn_id}/artifacts/{name}", get_artifact)
     app.router.add_get(
         "/api/sessions/{session_id}/turns/{turn_id}/messages", history.get_turn_messages
     )

@@ -460,7 +460,7 @@ class Engine:
 
         async def decide(c) -> bool:
             messages = await self._store.list_job_messages(turn_id, jctx.job_id, role="assistant")
-            new_messages = messages[watermark["count"]:]
+            new_messages = messages[watermark["count"] :]
             watermark["count"] = len(messages)
             if not output_spec:
                 return False
@@ -558,7 +558,7 @@ class Engine:
 
         async def decide(c) -> bool:
             messages = await self._store.list_job_messages(turn_id, job_id, role="assistant")
-            new_messages = messages[watermark["count"]:]
+            new_messages = messages[watermark["count"] :]
             watermark["count"] = len(messages)
             reason: str | None
             if not new_messages:

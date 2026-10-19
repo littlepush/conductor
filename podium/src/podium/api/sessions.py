@@ -58,9 +58,7 @@ async def create_session(request: web.Request) -> web.Response:
             template_body = json.loads(template_row["body_json"])
             missing = resolve_step_providers(template_body, params["provider"])
             if missing:
-                return bad_request(
-                    f"以下步骤缺少 provider（会话也无缺省值）：{', '.join(missing)}"
-                )
+                return bad_request(f"以下步骤缺少 provider（会话也无缺省值）：{', '.join(missing)}")
             ctx = await turn_manager.publish_orchestrated_turn(
                 session_id=session_id,
                 workdir=workdir,

@@ -123,8 +123,9 @@ def extract_output(output: dict[str, Any], text: str) -> dict[str, Any]:
     raise ValueError(f"未知契约类型：{ctype!r}")
 
 
-def condition_matches(extracted: dict[str, Any] | None, when: dict[str, Any], *,
-                      job_status: str) -> bool:
+def condition_matches(
+    extracted: dict[str, Any] | None, when: dict[str, Any], *, job_status: str
+) -> bool:
     """单条转移规则的条件求值（§4.3(4)：等值比较，多键 AND；确定性，无 LLM）。
 
     - status 键：匹配 job 终态；
@@ -137,15 +138,13 @@ def condition_matches(extracted: dict[str, Any] | None, when: dict[str, Any], *,
         elif key.startswith("output."):
             if not extracted:
                 return False
-            name = key[len("output."):]
+            name = key[len("output.") :]
             actual = extracted.get(name)
             if isinstance(actual, str):
                 ok = actual == value
             else:
                 # 非字符串值（json 契约）按 JSON 文本比较，保证等值语义确定
-                ok = json.dumps(actual, ensure_ascii=False) == json.dumps(
-                    value, ensure_ascii=False
-                )
+                ok = json.dumps(actual, ensure_ascii=False) == json.dumps(value, ensure_ascii=False)
             if not ok:
                 return False
     return True
