@@ -279,7 +279,7 @@ async def test_connection_error_not_swallowed(tmp_path) -> None:
 
         session._switch_mode = raise_connection_error  # type: ignore[method-assign]
         with pytest.raises(ConnectionError):
-            await session._apply_default_mode()
+            await session.apply_default_mode()
         assert session.default_mode_apply_error is None
     finally:
         await session.close()
@@ -297,7 +297,7 @@ async def test_rpc_error_swallowed_on_resume(tmp_path) -> None:
             raise RpcError(-32000, "rejected")
 
         session._switch_mode = raise_rpc_error  # type: ignore[method-assign]
-        await session._apply_default_mode()
+        await session.apply_default_mode()
         assert session.default_mode_apply_error is not None
         assert "-32000" in session.default_mode_apply_error
     finally:
