@@ -337,3 +337,26 @@ def test_parse_commands_merges_multiple_updates_and_tolerates_malformed() -> Non
         ]
     )
     assert [(c.name, c.description) for c in commands] == [("init", "a b"), ("review", "")]
+
+
+def test_parse_commands_accepts_available_commands_field() -> None:
+    """kimi 的通知用 ACP 规范字段 `availableCommands`（真机实测），同样要采到；
+    `commands` 字段的既有形态不受影响。两个字段都没有 → 安静跳过。"""
+    commands = _parse_commands(
+        [
+            {
+                "sessionUpdate": "available_commands_update",
+                "availableCommands": [
+                    {"name": "review", "description": "review\nchanges"},
+                    {"name": "init"},
+                ],
+            },
+            {"sessionUpdate": "available_commands_update", "commands": [{"name": "legacy"}]},
+            {"sessionUpdate": "available_commands_update"},
+        ]
+    )
+    assert [(c.name, c.description) for c in commands] == [
+        ("review", "review changes"),
+        ("init", ""),
+        ("legacy", ""),
+    ]

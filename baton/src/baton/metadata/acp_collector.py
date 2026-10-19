@@ -222,12 +222,18 @@ def _parse_config_options(
 
 
 def _parse_commands(command_updates: list[dict]) -> list[CommandEntry]:
-    """解析累计的 available_commands_update 通知（可能多条，合并层按 name 去重）。"""
+    """解析累计的 available_commands_update 通知（可能多条，合并层按 name 去重）。
+
+    命令列表字段两种实测形态都认：opencode 用 `commands`，kimi 用 ACP
+    规范字段 `availableCommands`（2026-10-20 真机验证发现，漏采回修）。
+    """
     commands: list[CommandEntry] = []
     for update in command_updates:
         if not isinstance(update, dict):
             continue
         items = update.get("commands")
+        if not isinstance(items, list):
+            items = update.get("availableCommands")
         if not isinstance(items, list):
             continue
         for item in items:
