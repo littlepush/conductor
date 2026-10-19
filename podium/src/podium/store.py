@@ -41,6 +41,27 @@ TURN_UPDATABLE_COLUMNS = frozenset(
     }
 )
 
+# job 表允许更新的列白名单（update_job 的强约束，同 update_turn）
+JOB_UPDATABLE_COLUMNS = frozenset(
+    {
+        "status",
+        "stop_reason",
+        "exit_code",
+        "output_json",
+        "error_code",
+        "error_message",
+        "baton_instance",
+        "baton_version",
+        "agent_session_id",
+        "started_at",
+        "finished_at",
+        "duration_ms",
+        "usage_json",
+        "format_retry_count",
+        "prompt_history_json",
+    }
+)
+
 
 def _parse_iso_ts(value: str) -> datetime:
     """解析 ISO 8601 时间戳（含 Z 后缀）为 aware datetime（TTL 判定用）。"""
@@ -217,6 +238,81 @@ class Store:
         await self._conn.commit()
         return cursor.rowcount or 0
 
+    # ---- job（步骤执行行；C1 起简单 turn 也有隐式 _main job） ----
+
+    async def insert_job(
+        self,
+        *,
+        job_id: str,
+        turn_id: str,
+        session_id: str,
+        kind: str,
+        step_id: str,
+        iteration: int,
+        seq: int,
+        provider: str,
+        agent: str | None,
+        workdir: str,
+        prompt_json: str,
+        status: str,
+        created_at: str,
+        conversation: str | None = None,
+        thought_level: str | None = None,
+    ) -> None:
+        """插入 job 行（pending 起步；prompt 原文存 JSON，复现依据）。"""
+        await self._conn.execute(
+            "INSERT INTO jobs(job_id, turn_id, session_id, kind, step_id, iteration,"
+            " seq, provider, agent, workdir, conversation, thought_level, prompt_json,"
+            " status, created_at)"
+            " VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+            (
+                job_id,
+                turn_id,
+                session_id,
+                kind,
+                step_id,
+                iteration,
+                seq,
+                provider,
+                agent,
+                workdir,
+                conversation,
+                thought_level,
+                prompt_json,
+                status,
+                created_at,
+            ),
+        )
+        await self._conn.commit()
+
+    async def get_job(self, job_id: str) -> dict[str, Any] | None:
+        """按 id 取 job 行（无则 None）。"""
+        async with self._conn.execute("SELECT * FROM jobs WHERE job_id = ?", (job_id,)) as cursor:
+            row = await cursor.fetchone()
+        return _row_to_dict(row, cursor) if row is not None else None
+
+    async def update_job(self, job_id: str, **fields: Any) -> None:
+        """按字段更新 job 行（列名经白名单强校验，同 update_turn）。"""
+        if not fields:
+            return
+        unknown = set(fields) - JOB_UPDATABLE_COLUMNS
+        if unknown:
+            raise ValueError(f"job 不允许更新这些列：{sorted(unknown)}")
+        columns = ", ".join(f"{name} = ?" for name in fields)
+        values = [*fields.values(), job_id]
+        await self._conn.execute(f"UPDATE jobs SET {columns} WHERE job_id = ?", values)
+        await self._conn.commit()
+
+    async def mark_nonterminal_jobs_incomplete(self, error_code: str, finished_at: str) -> int:
+        """启动恢复：全部非终态 job 批量置 incomplete，返回受影响行数。"""
+        cursor = await self._conn.execute(
+            "UPDATE jobs SET status = 'incomplete', error_code = ?, finished_at = ?"
+            " WHERE status IN (?, ?)",
+            (error_code, finished_at, *NONTERMINAL_STATUSES),
+        )
+        await self._conn.commit()
+        return cursor.rowcount or 0
+
     # ---- 事件 ----
 
     async def insert_event(
@@ -228,12 +324,13 @@ class Store:
         event: str,
         ts: str,
         payload: dict,
+        job_id: str | None = None,
     ) -> bool:
         """事件去重落库：event_id 唯一约束兜底。返回 False 表示重复（安静丢弃）。"""
         try:
             await self._conn.execute(
-                "INSERT INTO events(event_id, turn_id, session_id, event, ts, payload_json)"
-                " VALUES (?, ?, ?, ?, ?, ?)",
+                "INSERT INTO events(event_id, turn_id, session_id, event, ts,"
+                " payload_json, job_id) VALUES (?, ?, ?, ?, ?, ?, ?)",
                 (
                     event_id,
                     turn_id,
@@ -241,6 +338,7 @@ class Store:
                     event,
                     ts,
                     json.dumps(payload, ensure_ascii=False),
+                    job_id,
                 ),
             )
         except aiosqlite.IntegrityError:
@@ -284,6 +382,7 @@ class Store:
         subagent: str | None = None,
         synthetic: bool = False,
         ended_at: str | None = None,
+        job_id: str | None = None,
     ) -> None:
         """插入消息行（user prompt：origin=podium；聚合闭合：origin=agent）。
 
@@ -291,8 +390,8 @@ class Store:
         """
         cursor = await self._conn.execute(
             "INSERT INTO messages(turn_id, session_id, message_id, role, subagent, origin,"
-            " content_json, content_text, synthetic_message_id, started_at, ended_at)"
-            " VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+            " content_json, content_text, synthetic_message_id, started_at, ended_at, job_id)"
+            " VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
             (
                 turn_id,
                 session_id,
@@ -305,6 +404,7 @@ class Store:
                 1 if synthetic else 0,
                 started_at,
                 ended_at,
+                job_id,
             ),
         )
         await self._conn.commit()

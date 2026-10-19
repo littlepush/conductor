@@ -63,6 +63,11 @@ def new_subscription_id() -> str:
     return "sub_" + new_ulid().lower()
 
 
+def new_job_id() -> str:
+    """生成 job id（jb_ + 小写 ULID；编排步骤执行行主键，设计 §7）。"""
+    return "jb_" + new_ulid().lower()
+
+
 def now_ts() -> str:
     """当前时刻，ISO 8601 UTC 毫秒（与协议 ts 字段同格式）。"""
     return datetime.now(UTC).isoformat(timespec="milliseconds").replace("+00:00", "Z")

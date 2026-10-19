@@ -1,0 +1,281 @@
+"""JobRunner：按 job 粒度执行一个 baton 进程（设计文档 §4.0 / §5.2 / WBS C1）。
+
+从 turn_manager 抽出的「spawn → 监控 → 对账 → 冲刷」执行体，一个 job =
+一段连续执行（初始执行 + 至多 format_retries 次格式修复重跑；重跑是同一个
+job 的再次执行，不新增 job 行）。简单 turn 的隐式 `_main` job 也走同一条
+路径（行为保持：turn 状态机、退出码对账矩阵、WS 帧序与重构前完全一致）。
+
+- **spawn**：每 job 一个 `baton run` 子进程，注入 job 级一次性令牌
+  （BATON_AUTH_TOKEN，D16）与回环 server-url，按需附加 `--agent`（决策 11）；
+- **对账**（§6.4）：进程退出是权威终态信号——turn_finished 事件先行置态
+  （stop_reason），reconcile_exit 做最终校验与补态；
+- **格式修复重跑的执行框架**：run_job 的重跑循环已就位（同 job 重跑、
+  format_retry_count 递增），重跑的触发判定（输出契约解析）属 C3 交付，
+  C1 阶段 retry_decider 恒不触发。
+
+用法示例：
+    runner = JobRunner(store=store, bus=bus, baton_exec="baton")
+    outcome = await runner.run_job(ctx)   # ctx: ActiveTurn（含 job_id）
+"""
+
+from __future__ import annotations
+
+import asyncio
+import logging
+import os
+from collections.abc import Awaitable, Callable
+from dataclasses import dataclass
+
+from podium.aggregator import AggregatedMessage
+from podium.bus import Bus
+from podium.ids import now_ts
+from podium.serializers import turn_to_api
+from podium.store import Store
+
+logger = logging.getLogger("podium.jobs")
+
+# 退出码 2 时 error_message 携带的 stderr 尾巴上限（§6.4：≤4KB）
+STDERR_TAIL_MAX = 4096
+# stderr 持续排空的累积上限（防止管道写满阻塞子进程）
+STDERR_DRAIN_CAP = 64 * 1024
+# format_retries 允许的配置上限（设计 §4.3：可配 0-2；重跑预算的执行侧硬上限）
+MAX_FORMAT_RETRIES = 2
+
+
+def reconcile_exit(
+    exit_code: int, stop_reason: str | None, stderr_tail: str
+) -> tuple[str, str | None, str | None]:
+    """退出码对账矩阵（§6.4 权威表）。返回 (终态, error_code, error_message)。
+
+    进程退出是权威终态信号：turn_finished 事件先行置态（stop_reason），
+    这里做最终校验与补态。
+    """
+    if exit_code == 0:
+        if stop_reason == "cancelled":
+            return "cancelled", None, None
+        if stop_reason == "error":
+            return "error", None, None
+        if stop_reason is not None:
+            return "completed", None, None
+        # exit 0 但 turn_finished 未达（对账兜底）
+        return "incomplete", None, None
+    if exit_code == 2:
+        return "failed", "startup_check_failed", (stderr_tail.strip() or None)
+    if exit_code == 3:
+        return "failed", "attach_rejected", None
+    if exit_code == 4:
+        return "error", None, None
+    # 130（信号杀死）/ 其他异常退出：结果未知，人工裁决
+    return "incomplete", None, None
+
+
+async def drain_stderr(stream: asyncio.StreamReader | None, cap: int = STDERR_DRAIN_CAP) -> bytes:
+    """持续排空 stderr（防管道写满阻塞子进程），保留末尾 cap 字节。"""
+    if stream is None:
+        return b""
+    tail = bytearray()
+    while True:
+        chunk = await stream.read(4096)
+        if not chunk:
+            break
+        tail.extend(chunk)
+        if len(tail) > cap:
+            del tail[:-cap]
+    return bytes(tail)
+
+
+@dataclass
+class JobOutcome:
+    """一次 job 执行的对账结果（调用方据此落终态）。"""
+
+    status: str
+    error_code: str | None = None
+    error_message: str | None = None
+    exit_code: int | None = None
+
+
+class JobRunner:
+    """按 job 粒度的执行体：spawn / 监控 / 对账 / 冲刷（唯一 spawn 与对账的地方）。"""
+
+    def __init__(
+        self,
+        store: Store,
+        bus: Bus,
+        baton_exec: str,
+        *,
+        spawn_env: dict[str, str] | None = None,
+    ) -> None:
+        self._store = store
+        self._bus = bus
+        self._baton_exec = baton_exec
+        self._spawn_env = dict(spawn_env or {})
+        # spawn 注入的 server 地址（起监听后由 serve() 设置为实际回环地址）
+        self.server_base_url = ""
+        # 格式修复重跑的触发判定（C3 的契约解析接线处）：签名
+        # async def decide(ctx) -> bool；C1 阶段恒为 None（不触发重跑）
+        self.retry_decider: Callable[[object], Awaitable[bool]] | None = None
+
+    # ---- spawn ----
+
+    def build_spawn_argv(self, ctx) -> list[str]:
+        """组装 spawn argv（--agent / --thought-level 按需附加；server-url 注入回环地址）。
+
+        --thought-level 一律等号形式（设计 D5）：argparse 对 --opt=value 把
+        = 后整体视为值，值以 - 开头（如 -x、--foo）也不会被解析成旗标，
+        杜绝 argv 值注入。
+        """
+        argv = [
+            self._baton_exec,
+            "run",
+            "--provider",
+            ctx.provider,
+            "--session",
+            ctx.session_id,
+            "--workdir",
+            ctx.workdir,
+        ]
+        if ctx.agent:
+            argv += ["--agent", ctx.agent]
+        if ctx.thought_level:
+            argv.append(f"--thought-level={ctx.thought_level}")
+        argv += ["--server-url", self.server_base_url]
+        return argv
+
+    async def spawn(self, ctx) -> tuple[asyncio.subprocess.Process | None, str | None]:
+        """spawn baton 子进程（注入 job 级令牌）。失败返回 (None, 错误消息)。"""
+        env = {**os.environ, **self._spawn_env, "BATON_AUTH_TOKEN": ctx.token}
+        try:
+            proc = await asyncio.create_subprocess_exec(
+                *self.build_spawn_argv(ctx),
+                env=env,
+                stdout=asyncio.subprocess.DEVNULL,
+                stderr=asyncio.subprocess.PIPE,
+            )
+        except OSError as exc:
+            return None, str(exc)
+        return proc, None
+
+    # ---- 执行（spawn → 置 running → 等退出 → 对账） ----
+
+    async def run_job(self, ctx) -> JobOutcome:
+        """执行一个 job：初始执行 + 至多 MAX_FORMAT_RETRIES 次同 job 重跑。
+
+        重跑不新增 job 行（同一 job_id），format_retry_count 递增；是否重跑
+        由 retry_decider 判定（C1 恒为 None，即永不重跑；C3 的契约解析在
+        判定里实现「仅 completed 且解析失败才重跑」的前置条件）。
+        """
+        outcome = await self._execute_once(ctx)
+        while (
+            self.retry_decider is not None
+            and ctx.format_retry_count < MAX_FORMAT_RETRIES
+            and await self.retry_decider(ctx)
+        ):
+            ctx.format_retry_count += 1
+            if ctx.job_id is not None:
+                await self._store.update_job(ctx.job_id, format_retry_count=ctx.format_retry_count)
+            logger.info("job %s 格式修复重跑（第 %s 次）", ctx.job_id, ctx.format_retry_count)
+            outcome = await self._execute_once(ctx)
+        return outcome
+
+    async def _execute_once(self, ctx) -> JobOutcome:
+        """单次执行：spawn → 置 running → 等退出 → 冲刷 → 对账（单一出口）。"""
+        proc, spawn_error = await self.spawn(ctx)
+        if proc is None:
+            logger.warning("job %s spawn 失败：%s", ctx.job_id, spawn_error)
+            if ctx.job_id is not None:
+                await self._store.update_job(
+                    ctx.job_id,
+                    status="failed",
+                    error_code="spawn_failed",
+                    error_message=(spawn_error or "")[:STDERR_TAIL_MAX],
+                    finished_at=now_ts(),
+                )
+            return JobOutcome(
+                status="failed",
+                error_code="spawn_failed",
+                error_message=(spawn_error or "")[:STDERR_TAIL_MAX],
+            )
+        ctx.process = proc
+        await self._store.update_turn(ctx.turn_id, status="running")
+        if ctx.job_id is not None:
+            await self._store.update_job(ctx.job_id, status="running", started_at=now_ts())
+        # turn 帧：running（spawn 成功）
+        await self._publish_turn_frame(ctx)
+        stderr_task = asyncio.get_running_loop().create_task(drain_stderr(proc.stderr))
+        exit_code = await proc.wait()
+        stderr_tail = (await stderr_task).decode("utf-8", errors="replace")
+        # 进程退出兜底冲刷（§7.3：聚合缓冲不丢；未闭合 → ended_at=None）
+        await self.flush_aggregator(ctx, None)
+        status, error_code, error_message = reconcile_exit(exit_code, ctx.stop_reason, stderr_tail)
+        logger.info(
+            "job %s 进程退出：exit=%s → %s（stop_reason=%s）",
+            ctx.job_id,
+            exit_code,
+            status,
+            ctx.stop_reason,
+        )
+        if ctx.job_id is not None:
+            await self._store.update_job(
+                ctx.job_id,
+                status=status,
+                exit_code=exit_code,
+                error_code=error_code,
+                error_message=None if error_message is None else error_message[:STDERR_TAIL_MAX],
+                finished_at=now_ts(),
+            )
+        return JobOutcome(
+            status=status,
+            error_code=error_code,
+            error_message=error_message,
+            exit_code=exit_code,
+        )
+
+    # ---- 冲刷与帧 ----
+
+    async def flush_aggregator(self, ctx, ts: str | None) -> None:
+        """冲刷聚合缓冲并落库（turn_finished / 进程退出兜底；§7.3 消息不丢）。
+
+        消息按 job 归因（job_id = 在途 job；简单 turn 为隐式 _main job）。
+        """
+        closed = ctx.aggregator.flush(ts)
+        if closed is not None:
+            row_id = await self._store.insert_message(
+                turn_id=ctx.turn_id,
+                session_id=ctx.session_id,
+                message_id=closed.message_id,
+                role=closed.role,
+                origin="agent",
+                subagent=closed.subagent,
+                content_blocks=closed.content,
+                content_text=closed.text,
+                synthetic=closed.synthetic,
+                started_at=closed.started_at,
+                ended_at=closed.ended_at,
+                job_id=ctx.job_id,
+            )
+            # message 帧：聚合闭合即推（兜底冲刷的消息同样推给订阅者）
+            self._publish_message_frame(ctx, row_id, closed)
+
+    async def _publish_turn_frame(self, ctx) -> None:
+        """turn 帧广播（§8.4：创建 / 运行 / 终态每次变更推全量快照）。"""
+        row = await self._store.get_turn(ctx.turn_id)
+        if row is not None:
+            self._bus.publish(
+                session_id=ctx.session_id,
+                turn_id=ctx.turn_id,
+                frame={"frame": "turn", "turn_id": ctx.turn_id, "turn": turn_to_api(row)},
+            )
+
+    def _publish_message_frame(self, ctx, row_id: int, msg: AggregatedMessage) -> None:
+        """message 帧广播（§8.4：聚合闭合即推，形态同历史接口条目）。"""
+        self._bus.publish(
+            session_id=ctx.session_id,
+            turn_id=ctx.turn_id,
+            frame={
+                "frame": "message",
+                "turn_id": ctx.turn_id,
+                "message": msg.to_api(
+                    id=row_id, turn_id=ctx.turn_id, session_id=ctx.session_id, origin="agent"
+                ),
+            },
+        )
