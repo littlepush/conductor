@@ -114,14 +114,17 @@ class Store:
             "SELECT COUNT(*) FROM turns WHERE session_id = ?", (session_id,)
         )
         turn_count = (await cursor.fetchone())[0]
-        for table in (
-            "messages",
-            "tool_calls",
-            "events",
-            "turns",
-            "bindings",
-            "sessions",
-        ):
+        for table in ("messages", "tool_calls", "events", "jobs", "artifacts"):
+            await self._conn.execute(f"DELETE FROM {table} WHERE session_id = ?", (session_id,))
+        # job_transitions 没有 session_id 列（§7），按本会话的 turn 行级联清
+        # （必须在删 turns 之前做子查询；NOT IN 一并清掉孤儿行）
+        await self._conn.execute(
+            "DELETE FROM job_transitions WHERE turn_id IN"
+            " (SELECT turn_id FROM turns WHERE session_id = ?)"
+            " OR turn_id NOT IN (SELECT turn_id FROM turns)",
+            (session_id,),
+        )
+        for table in ("turns", "bindings", "sessions"):
             await self._conn.execute(f"DELETE FROM {table} WHERE session_id = ?", (session_id,))
         await self._conn.commit()
         return turn_count
@@ -449,26 +452,83 @@ class Store:
         )
         await self._conn.commit()
 
+    # ---- 模板（编排定义，数据库为权威来源；§4.5 / §7） ----
+
+    async def insert_template(
+        self, *, name: str, version: int, body_json: str, created_at: str, updated_at: str
+    ) -> None:
+        """插入模板行（创建时 version=1；重名由主键约束拒绝，调用方先查重）。"""
+        await self._conn.execute(
+            "INSERT INTO templates(name, version, body_json, created_at, updated_at)"
+            " VALUES (?, ?, ?, ?, ?)",
+            (name, version, body_json, created_at, updated_at),
+        )
+        await self._conn.commit()
+
+    async def get_template(self, name: str) -> dict[str, Any] | None:
+        """按名取模板行（无则 None）。"""
+        async with self._conn.execute("SELECT * FROM templates WHERE name = ?", (name,)) as cursor:
+            row = await cursor.fetchone()
+        return _row_to_dict(row, cursor) if row is not None else None
+
+    async def list_templates(self, limit: int, offset: int) -> tuple[list[dict[str, Any]], int]:
+        """模板列表（按名排序，分页），返回 (当前页行, 总数)。"""
+        async with self._conn.execute("SELECT COUNT(*) FROM templates") as cursor:
+            total = (await cursor.fetchone())[0]
+        async with self._conn.execute(
+            "SELECT * FROM templates ORDER BY name LIMIT ? OFFSET ?", (limit, offset)
+        ) as cursor:
+            rows = await cursor.fetchall()
+        return [_row_to_dict(row, cursor) for row in rows], total
+
+    async def update_template(
+        self, *, name: str, version: int, body_json: str, updated_at: str
+    ) -> bool:
+        """覆盖更新模板（version 自增由调用方传入；行不存在返回 False）。"""
+        cursor = await self._conn.execute(
+            "UPDATE templates SET version = ?, body_json = ?, updated_at = ? WHERE name = ?",
+            (version, body_json, updated_at, name),
+        )
+        await self._conn.commit()
+        return bool(cursor.rowcount)
+
+    async def delete_template(self, name: str) -> bool:
+        """删除模板（行不存在返回 False）。"""
+        cursor = await self._conn.execute("DELETE FROM templates WHERE name = ?", (name,))
+        await self._conn.commit()
+        return bool(cursor.rowcount)
+
     # ---- binding ----
 
-    async def get_binding(self, session_id: str, provider: str) -> str | None:
-        """查询 binding：命中返回 agent_session_id；查无返回 None。"""
+    async def get_binding(
+        self, session_id: str, provider: str, conversation: str = "main"
+    ) -> str | None:
+        """查询 binding：命中返回 agent_session_id；查无返回 None。
+
+        conversation 是对话槽位（schema v2）；不传即主槽 main，行为与 v1 一致。
+        """
         async with self._conn.execute(
-            "SELECT agent_session_id FROM bindings WHERE session_id = ? AND provider = ?",
-            (session_id, provider),
+            "SELECT agent_session_id FROM bindings"
+            " WHERE session_id = ? AND provider = ? AND conversation = ?",
+            (session_id, provider, conversation),
         ) as cursor:
             row = await cursor.fetchone()
         return str(row[0]) if row is not None else None
 
     async def put_binding(
-        self, session_id: str, provider: str, agent_session_id: str, updated_at: str
+        self,
+        session_id: str,
+        provider: str,
+        agent_session_id: str,
+        updated_at: str,
+        conversation: str = "main",
     ) -> None:
-        """写回 binding（键 = (session_id, provider)，覆盖写）。"""
+        """写回 binding（键 = (session_id, provider, conversation)，覆盖写）。"""
         await self._conn.execute(
-            "INSERT INTO bindings(session_id, provider, agent_session_id, updated_at)"
-            " VALUES (?, ?, ?, ?)"
-            " ON CONFLICT(session_id, provider) DO UPDATE SET"
+            "INSERT INTO bindings(session_id, provider, agent_session_id, updated_at,"
+            " conversation) VALUES (?, ?, ?, ?, ?)"
+            " ON CONFLICT(session_id, provider, conversation) DO UPDATE SET"
             " agent_session_id = excluded.agent_session_id, updated_at = excluded.updated_at",
-            (session_id, provider, agent_session_id, updated_at),
+            (session_id, provider, agent_session_id, updated_at, conversation),
         )
         await self._conn.commit()
