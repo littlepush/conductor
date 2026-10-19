@@ -85,6 +85,10 @@ curl -X POST http://127.0.0.1:4099/api/sessions \
     `thought_levels`）；省略 = 不调整；podium 只校验非空字符串、值内容不校验
     （透传），无法生效时 baton 上报 `thought_level_apply_failed` error 事件降级，
     **turn 不阻断**；
+  - `conductor_template` 可选（C3）= 编排模板名（api.md §11 创建）。出现即本
+    turn 为**编排 turn**（`mode=orchestrated`，`provider` 字段为 `null`）：
+    `provider` 变为可选（各步骤回退会话缺省值，仍缺的步骤 → 400 并指名步骤）；
+    发布时对模板做完整快照保存到 turn 行（`template_json`，不对接口返回）。
 - 响应 `202`：
 
 ```json
@@ -102,8 +106,40 @@ curl -X POST http://127.0.0.1:4099/api/sessions/$SID/turns \
   -d '{"text": "再补充一个章节"}'
 ```
 
-- body：`{provider?, workdir?, text? | prompt?, agent?, thought_level?}`——缺省回退会话缺省值；显式传入仅覆盖本 turn，**缺省值固定不刷新**（D6）；`thought_level` 语义同 §4.1（非空字符串校验，值内容透传不校验）；
+- body：`{provider?, workdir?, text? | prompt?, agent?, thought_level?, conductor_template?}`——缺省回退会话缺省值；显式传入仅覆盖本 turn，**缺省值固定不刷新**（D6）；`thought_level` 语义同 §4.1（非空字符串校验，值内容透传不校验）；`conductor_template` 语义同 §4.1（C3：编排 turn，`provider` 可省略，各步骤回退会话缺省值，仍缺 → 400 指名步骤；模板查无 → 404）；
 - 查无会话 → 404；有在途 turn → 409 `session_busy`（同 session 串行，D13 锁）；响应 `202 {"turn_id": "…", "status": "pending"}`。
+
+### 4.2a turn 列表过滤（C3）
+
+```
+GET /api/sessions/{sid}/turns?provider=fake     # 只匹配单一 turn（mode=single 且 provider 相等；编排 turn 不参与）
+GET /api/sessions/{sid}/turns?mode=orchestrated # 按模式过滤：single | orchestrated（其它值 400）
+```
+
+### 4.2b turn 详情扩展（C3）
+
+`GET /api/sessions/{sid}/turns/{tid}` 在既有字段之上新增：
+
+| 字段 | 说明 |
+| --- | --- |
+| `mode` | `single`（现状行为）/ `orchestrated`（编排 turn） |
+| `template_name` / `template_version` | 编排 turn 的模板快照标识（单一 turn 为 null） |
+| `response` | 终态回复（C3）：成功终态按模板 `final_response` 规则计算（缺省 = 最后执行的 step 输出；`{"artifact": key}` = 该产物 content）；失败 / 取消 / 中断终态为 `null` |
+| `jobs` | 全部 job 行（`GET …/jobs` 同源；含 step 与 formatter 两类） |
+| `deliverables` | 模板声明的交付 key 清单（单一 turn 为 `[]`） |
+
+### 4.2c jobs / artifacts 查询（C3）
+
+```
+GET /api/sessions/{sid}/turns/{tid}/jobs           # {"items": […], "total": N}，seq 升序
+GET /api/sessions/{sid}/turns/{tid}/jobs/{job_id}  # 单个 job（含 kind=step|formatter、format_retry_count、output、usage）
+GET /api/sessions/{sid}/turns/{tid}/artifacts      # 产物列表（按名排序）
+GET /api/sessions/{sid}/turns/{tid}/artifacts/{name}
+```
+
+- job 条目：`{job_id, turn_id, session_id, kind, step_id, iteration, seq, provider, agent, conversation, status, exit_code, error_code, error_message, output, usage, format_retry_count, duration_ms, started_at, finished_at, created_at}`（`prompt_json` / `prompt_history_json` 不返回，复现走库内排障）；
+- artifact 条目：`{name, job_id, formatted, format, update_mode, content, created_at}`；
+- 归属校验同 §5：tid 不属于该会话 / job 或产物不存在 → 404。
 
 ### 4.3 会话列表 / 详情
 
@@ -183,9 +219,10 @@ curl -X DELETE http://127.0.0.1:4099/api/sessions/$SID    # 204
 | C→S | `subscribe` | `session_id` 或 `turn_id` | 可多次订阅；**不校验 id 存在性**——订阅不存在的 id 静默成功、只是收不到帧（设计未要求校验，行为如此） |
 | S→C | `sub_ack` | `sub_id`, `scope` | 订阅确认 |
 | C→S | `unsubscribe` | `sub_id` | 退订，无需应答 |
-| S→C | `turn` | `turn_id`, `turn`（全量快照） | turn 创建 / 运行 / 终态每次变更推全量 |
+| S→C | `turn` | `turn_id`, `turn`（全量快照） | turn 创建 / 运行 / 终态每次变更推全量；编排终态帧的 `turn.response` 为终态回复（失败 / 中断为 null，C3） |
 | S→C | `event` | `turn_id`, `event`（baton envelope 原样） | 实时事件转发 |
 | S→C | `message` | `turn_id`, `message`（同历史接口条目） | 聚合闭合即推 |
+| S→C | `job` | `turn_id`, `job`（全量快照，C3） | job 创建（pending）/ 运行 / 终态每次变更推全量；step 与 formatter 两类 job 均推 |
 | C→S | `ping` | — | S→C 回 `pong` |
 | S→C | `error` | `code`, `message` | `protocol_error`（未知帧 / subscribe 缺 scope）/ `slow_consumer` |
 
@@ -226,7 +263,7 @@ C: {"frame":"unsubscribe","sub_id":"sub_01j…"}
 ```
 
 - **prompt 命令必带 `session_id`**（协议 §3；不符 baton 回 `session_mismatch`）；prompt 在收到 `session_started` 事件后下发，每连接只发一条；
-- attach 校验：`protocol=1`、session 存在、session / provider 与令牌归属一致、在途 turn 匹配、`baton_instance` 活跃映射（首连认领 / 同 instance 重连映射回原 turn / 不同 instance → close 1008）。
+- attach 校验：`protocol=1`、session 存在、session / provider 与令牌归属一致（编排场景比对**当前在途 job** 的 provider）、在途 turn 匹配、`baton_instance` 活跃映射（首连认领 / 同 instance 重连映射回原 turn / 不同 instance → close 1008）。
 
 ## 9. 任务参数与 baton 启动参数覆盖表（§8.2）
 
