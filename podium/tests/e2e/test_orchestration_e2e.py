@@ -4,10 +4,15 @@
 返工循环）→ saber（artifact + final_response）），经 HTTP 发布 → 真实
 spawn → 真实 /ws/baton 通道 → 聚合 / 归因 / 对账 → 引擎转移评估 → 终态。
 
+断言口径（clara 建议 5）：turn 终态 / jobs 序列 / 产物一律走 HTTP API
+（turn 详情 / jobs 端点 / artifacts 端点）；store 直查仅保留无 API 的场景
+（binding 表、job_transitions 审计表）。
+
 覆盖（§10 C4 / §13）：
 - 成功收尾：含一次契约驱动的返工循环（archer 迭代 2 次）、artifact 写入、
-  final_response 取交付报告（而非最后校验类步骤输出）、会话槽位 binding、
-  消息归因；
+  final_response 取交付报告（而非中间审阅输出）、会话槽位 binding、
+  消息归因；各步骤脚本配相同 message_id 前缀——真实复现「跨 job 同
+  message_id」场景（schema v3 去重索引回归，clara 建议 1b）；
 - 失败终止：verify 类步骤 otherwise → to=failed（terminated）；
 - 取消：cancel API 打在编排 turn 在途 → turn cancelled、回复为空；
 - 超时：模板 timeout_seconds 到点 → failed(turn_timeout)。
@@ -113,12 +118,31 @@ async def publish(pod, session_id: str, workdir: Path, template: str) -> str:
     return body["turn_id"]
 
 
-async def wait_turn(store, turn_id: str, timeout: float = TURN_TIMEOUT) -> dict:
+async def get_turn_detail(pod, session_id: str, turn_id: str) -> dict:
+    status, detail = await http_json(
+        "GET", f"{pod.base_url}/api/sessions/{session_id}/turns/{turn_id}"
+    )
+    assert status == 200
+    return detail
+
+
+async def get_jobs(pod, session_id: str, turn_id: str) -> list[dict]:
+    status, body = await http_json(
+        "GET", f"{pod.base_url}/api/sessions/{session_id}/turns/{turn_id}/jobs"
+    )
+    assert status == 200
+    return body["items"]
+
+
+async def wait_turn_terminal(
+    pod, session_id: str, turn_id: str, timeout: float = TURN_TIMEOUT
+) -> dict:
+    """轮询 turn 详情（HTTP API）直到终态，返回详情。"""
     deadline = asyncio.get_running_loop().time() + timeout
     while asyncio.get_running_loop().time() < deadline:
-        row = await store.get_turn(turn_id)
-        if row is not None and row["status"] not in ("pending", "running"):
-            return row
+        detail = await get_turn_detail(pod, session_id, turn_id)
+        if detail["status"] not in ("pending", "running"):
+            return detail
         await asyncio.sleep(0.1)
     raise AssertionError(f"turn {turn_id} 未在 {timeout}s 内进入终态")
 
@@ -136,35 +160,61 @@ def write_scripts(script_dir: Path, scripts: dict[str, dict]) -> None:
 
 @pytest.mark.asyncio
 async def test_dev_pipeline_full_success_with_rework(podium_config, tmp_path) -> None:
-    """dev-pipeline：clara 一次「需修改」返工 → 通过 → saber 交付 → 成功收尾。"""
+    """dev-pipeline：clara 一次「需修改」返工 → 通过 → saber 交付 → 成功收尾。
+
+    各步骤脚本配相同 message_id 前缀（跨 job 同 message_id，schema v3 去重
+    索引回归——旧四列索引在本场景会 IntegrityError 使第二个 job 落库失败）。
+    """
     script_dir = tmp_path / "orch-scripts"
     write_scripts(
         script_dir,
         {
             "archer": [
-                {"texts": ["方案 v1"], "usage": {"total_tokens": 10}},
-                {"texts": ["方案 v2 修订版"], "usage": {"total_tokens": 8}},
+                {
+                    "texts": ["方案 v1"],
+                    "usage": {"total_tokens": 10},
+                    "message_id_prefix": "same-msg-",
+                },
+                {
+                    "texts": ["方案 v2 修订版"],
+                    "usage": {"total_tokens": 8},
+                    "message_id_prefix": "same-msg-",
+                },
             ],
             "clara_review": [
-                {"texts": ["审阅：需修改", "VERDICT: 需修改"], "usage": {"total_tokens": 6}},
-                {"texts": ["审阅：通过", "VERDICT: 通过"], "usage": {"total_tokens": 4}},
+                {
+                    "texts": ["审阅：需修改", "VERDICT: 需修改"],
+                    "usage": {"total_tokens": 6},
+                    "message_id_prefix": "same-msg-",
+                },
+                {
+                    "texts": ["审阅：通过", "VERDICT: 通过"],
+                    "usage": {"total_tokens": 4},
+                    "message_id_prefix": "same-msg-",
+                },
             ],
-            "saber": [{"texts": ["交付报告全文"], "usage": {"total_tokens": 3}}],
+            "saber": [
+                {
+                    "texts": ["交付报告全文"],
+                    "usage": {"total_tokens": 3},
+                    "message_id_prefix": "same-msg-",
+                }
+            ],
         },
     )
     podium_config = orch_config(podium_config)
-    env = {"ORCH_SCRIPT_DIR": str(script_dir)}
-    async with running_podium(podium_config, spawn_env=env) as pod:
+    async with running_podium(podium_config, spawn_env={"ORCH_SCRIPT_DIR": str(script_dir)}) as pod:
         await create_template(pod, DEV_PIPELINE)
         session_id = await make_session(pod.store, default_provider="fake")
         turn_id = await publish(pod, session_id, tmp_path, "dev-pipeline")
-        row = await wait_turn(pod.store, turn_id)
+        detail = await wait_turn_terminal(pod, session_id, turn_id)
         # 成功收尾；final_response = saber 的交付报告（而非中间审阅输出）
-        assert row["status"] == "completed"
-        assert row["response_text"] == "交付报告全文"
-        assert row["mode"] == "orchestrated"
-        # jobs：archer 迭代 2 次（返工）、clara_review 迭代 2 次、saber 1 次
-        jobs = await pod.store.list_jobs_by_turn(turn_id)
+        assert detail["status"] == "completed"
+        assert detail["response"] == "交付报告全文"
+        assert detail["mode"] == "orchestrated"
+        assert detail["deliverables"] == ["delivery_report"]
+        # jobs 序列（HTTP 端点）：archer 迭代 2 次（返工）、clara 迭代 2 次、saber 1 次
+        jobs = await get_jobs(pod, session_id, turn_id)
         assert [(j["step_id"], j["iteration"], j["status"]) for j in jobs] == [
             ("archer", 1, "completed"),
             ("clara_review", 1, "completed"),
@@ -180,19 +230,23 @@ async def test_dev_pipeline_full_success_with_rework(podium_config, tmp_path) ->
             "clara_review",
             "saber",
         ]
-        # binding 按槽位写回（session_started 的 agent_session_id 冗余补记）
-        for slot in ("archer", "clara_review", "saber"):
-            assert await pod.store.get_binding(session_id, "fake", slot) == f"sess_{slot}"
-        # artifact：plan 为 archer 最新一轮（overwrite）；交付报告入 deliverable
-        plan = await pod.store.get_artifact(turn_id, "plan")
-        assert plan["content"] == "方案 v2 修订版"
-        report = await pod.store.get_artifact(turn_id, "delivery_report")
-        assert report["content"] == "交付报告全文"
-        # 消息按 job 归因：返工重入时 archer 的「上一步骤输出」= clara 审阅意见
+        # usage 汇总 = 各 job 累加
+        assert detail["usage"]["total_tokens"] == 10 + 8 + 6 + 4 + 3
+        # artifacts（HTTP 端点）：plan 为 archer 最新一轮；交付报告入 deliverable
+        status, arts = await http_json(
+            "GET", f"{pod.base_url}/api/sessions/{session_id}/turns/{turn_id}/artifacts"
+        )
+        by_name = {a["name"]: a for a in arts["items"]}
+        assert by_name["plan"]["content"] == "方案 v2 修订版"
+        assert by_name["delivery_report"]["content"] == "交付报告全文"
+        # 消息按 job 归因（store 直查：消息 API 不区分 job，归因是 jobs 语义）
         archer2 = jobs[2]
         msgs = await pod.store.list_job_messages(turn_id, archer2["job_id"], role="assistant")
         assert msgs[0]["content_text"] == "方案 v2 修订版"
-        # 转移审计完整：5 次评估（含一次返工回跳）
+        # binding 按槽位写回（store 直查：binding 无对外查询 API）
+        for slot in ("archer", "clara_review", "saber"):
+            assert await pod.store.get_binding(session_id, "fake", slot) == f"sess_{slot}"
+        # 转移审计（store 直查：审计表无 API）——5 次评估含一次返工回跳
         async with pod.store._conn.execute(  # noqa: SLF001 - 测试直查审计表
             "SELECT step_id, matched, next_step_id FROM job_transitions"
             " WHERE turn_id = ? ORDER BY id",
@@ -206,14 +260,6 @@ async def test_dev_pipeline_full_success_with_rework(podium_config, tmp_path) ->
             ("clara_review", "saber"),
             ("saber", None),
         ]
-        # usage 汇总 = 各 job 累加
-        usage = json.loads(row["usage_json"]) if row["usage_json"] else None
-        assert usage is not None and usage["total_tokens"] == 10 + 8 + 6 + 4 + 3
-        # deliverables 呈现
-        status, detail = await http_json(
-            "GET", f"{pod.base_url}/api/sessions/{session_id}/turns/{turn_id}"
-        )
-        assert detail["deliverables"] == ["delivery_report"]
 
 
 # ---- 失败终止 ----
@@ -235,11 +281,11 @@ async def test_verify_failure_terminates_turn(podium_config, tmp_path) -> None:
         await create_template(pod, VERIFY_PIPELINE)
         session_id = await make_session(pod.store, default_provider="fake")
         turn_id = await publish(pod, session_id, tmp_path, "verify-pipeline")
-        row = await wait_turn(pod.store, turn_id)
-        assert row["status"] == "failed"
-        assert row["error_code"] == "terminated"
-        assert row["error_message"] == "最终校验未通过"
-        assert row["response_text"] is None  # 失败终态回复恒为空
+        detail = await wait_turn_terminal(pod, session_id, turn_id)
+        assert detail["status"] == "failed"
+        assert detail["error_code"] == "terminated"
+        assert detail["error_message"] == "最终校验未通过"
+        assert detail["response"] is None  # 失败终态回复恒为空
 
 
 # ---- 取消传播 ----
@@ -262,9 +308,9 @@ async def test_cancel_orchestrated_turn_e2e(podium_config, tmp_path) -> None:
         await create_template(pod, DEV_PIPELINE)
         session_id = await make_session(pod.store, default_provider="fake")
         turn_id = await publish(pod, session_id, tmp_path, "dev-pipeline")
-        # 等 archer 的 fake baton attach（session_started 落库即为在途）
+        # 等 archer 的 fake baton attach（job 经 jobs 端点观察为 running）
         for _ in range(100):
-            jobs = await pod.store.list_jobs_by_turn(turn_id)
+            jobs = await get_jobs(pod, session_id, turn_id)
             if jobs and jobs[0]["status"] == "running":
                 break
             await asyncio.sleep(0.1)
@@ -272,11 +318,11 @@ async def test_cancel_orchestrated_turn_e2e(podium_config, tmp_path) -> None:
             "POST", f"{pod.base_url}/api/sessions/{session_id}/turns/{turn_id}/cancel"
         )
         assert status == 202
-        row = await wait_turn(pod.store, turn_id)
-        assert row["status"] == "cancelled"
-        assert row["response_text"] is None
-        # 当前 job（archer）收口为 cancelled；无后续步骤
-        jobs = await pod.store.list_jobs_by_turn(turn_id)
+        detail = await wait_turn_terminal(pod, session_id, turn_id)
+        assert detail["status"] == "cancelled"
+        assert detail["response"] is None
+        # 当前 job（archer）收口为 cancelled；无后续步骤（jobs 端点断言）
+        jobs = await get_jobs(pod, session_id, turn_id)
         assert [j["step_id"] for j in jobs] == ["archer"]
         assert jobs[0]["status"] == "cancelled"
 
@@ -302,10 +348,10 @@ async def test_turn_timeout_e2e(podium_config, tmp_path) -> None:
         await create_template(pod, template)
         session_id = await make_session(pod.store, default_provider="fake")
         turn_id = await publish(pod, session_id, tmp_path, "dev-pipeline")
-        row = await wait_turn(pod.store, turn_id, timeout=30)
-        assert row["status"] == "failed"
-        assert row["error_code"] == "turn_timeout"
-        assert row["response_text"] is None
+        detail = await wait_turn_terminal(pod, session_id, turn_id, timeout=30)
+        assert detail["status"] == "failed"
+        assert detail["error_code"] == "turn_timeout"
+        assert detail["response"] is None
         # 后续步骤（clara_review / saber）未执行
-        jobs = await pod.store.list_jobs_by_turn(turn_id)
+        jobs = await get_jobs(pod, session_id, turn_id)
         assert [j["step_id"] for j in jobs] == ["archer"]

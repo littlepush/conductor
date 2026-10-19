@@ -293,3 +293,62 @@ async def test_v1_migration_failure_leaves_db_intact(tmp_path: Path, monkeypatch
     async with db2.connection.execute("SELECT COUNT(*) FROM turns") as cursor:
         assert (await cursor.fetchone())[0] == 2
     await db2.close()
+
+
+@pytest.mark.asyncio
+async def test_messages_dedup_index_includes_job_id(tmp_path: Path) -> None:
+    """schema v3 回归（C4 e2e 发现）：去重唯一索引含 job_id。
+
+    - 不同 job 的相同 (turn_id, message_id, role, subagent) 共存（编排 turn
+      内各 agent 会话独立生成 message_id，按 job 归因互不覆盖）；
+    - 同 job 内重复 message_id 仍拦截（IntegrityError）；
+    - job_id 为 NULL 的旧行为不变：同键重复仍拦截。
+    """
+    path = tmp_path / "v3.db"
+    db = Database(path)
+    await db.connect()
+    await db.init_schema()
+    conn = db.connection
+    turn_id = "tn_x"
+
+    async def insert(message_id: str, job_id: str | None) -> None:
+        await conn.execute(
+            "INSERT INTO messages(turn_id, session_id, message_id, role, origin,"
+            " content_json, content_text, started_at, job_id)"
+            " VALUES (?, 'cs_x', ?, 'assistant', 'agent', '[]', 'T', 't', ?)",
+            (turn_id, message_id, job_id),
+        )
+
+    # 不同 job：相同 message_id 共存
+    await insert("m_1", "jb_a")
+    await insert("m_1", "jb_b")
+    # 同 job：重复拦截
+    with pytest.raises(aiosqlite.IntegrityError):
+        await insert("m_1", "jb_a")
+    # job_id 为 NULL：重复仍拦截（旧行为不变）
+    await insert("m_null", None)
+    with pytest.raises(aiosqlite.IntegrityError):
+        await insert("m_null", None)
+    # 索引定义含 job_id 归一
+    async with conn.execute(
+        "SELECT sql FROM sqlite_master WHERE type = 'index' AND name = 'idx_messages_dedup'"
+    ) as cursor:
+        sql = (await cursor.fetchone())[0]
+    assert "ifnull(job_id" in sql
+    await db.close()
+
+
+@pytest.mark.asyncio
+async def test_v1_upgrade_rebuilds_dedup_index_with_job_id(tmp_path: Path) -> None:
+    """v1 升级后 idx_messages_dedup 重建为含 ifnull(job_id 的新形态（建议 3）。"""
+    path = tmp_path / "v1.db"
+    await _make_v1_db(path)
+    db = Database(path)
+    await db.connect()
+    await db.init_schema()
+    async with db.connection.execute(
+        "SELECT sql FROM sqlite_master WHERE type = 'index' AND name = 'idx_messages_dedup'"
+    ) as cursor:
+        sql = (await cursor.fetchone())[0]
+    assert "ifnull(job_id" in sql
+    await db.close()

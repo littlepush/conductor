@@ -78,14 +78,20 @@ def make_event(event: str, data: dict, *, session_id: str, provider: str, instan
 
 
 async def emit_round(ws, round_spec: dict, args: argparse.Namespace, instance: str) -> None:
-    """发一轮 assistant 消息 + turn_finished。"""
+    """发一轮 assistant 消息 + turn_finished。
+
+    message_id_prefix（可选脚本字段）：固定 message_id 前缀——用于 e2e 真实
+    复现「编排 turn 内不同 job 的 message_id 相同」场景（schema v3 前会被
+    去重唯一索引误判冲突）。缺省 = 实例级随机前缀（互不相同）。
+    """
+    prefix = round_spec.get("message_id_prefix", f"m_{instance}_")
     for index, text in enumerate(round_spec.get("texts", [])):
         await ws.send_str(
             json.dumps(
                 make_event(
                     "message_chunk",
                     {
-                        "message_id": f"m_{instance}_{index}",
+                        "message_id": f"{prefix}{index}",
                         "role": "assistant",
                         "block_index": 0,
                         "content": {"type": "text", "text": text},
