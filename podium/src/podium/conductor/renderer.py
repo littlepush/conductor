@@ -75,8 +75,7 @@ def _check_size(sections: list[tuple[str, str]]) -> str:
     else:
         detail = f"最大段为「{biggest_name}」（{biggest_size} 字节）"
     raise PromptAssemblyError(
-        f"提示词拼接结果超限：总体积 {size} 字节，超过上限 {MAX_PROMPT_BYTES} 字节"
-        f"（{detail}）"
+        f"提示词拼接结果超限：总体积 {size} 字节，超过上限 {MAX_PROMPT_BYTES} 字节（{detail}）"
     )
 
 
@@ -97,16 +96,12 @@ def render_step_prompt(
     - config：步骤指令原文（最后一段，贴近结尾利于遵照执行）。
     超过 1 MiB 抛 PromptAssemblyError。
     """
-    sections: list[tuple[str, str]] = [
-        ("用户输入", f"{HEADING_USER_INPUT}\n{user_input}")
-    ]
+    sections: list[tuple[str, str]] = [("用户输入", f"{HEADING_USER_INPUT}\n{user_input}")]
     if previous_output is not None:
         sections.append(("上一步骤输出", f"{HEADING_PREVIOUS_OUTPUT}\n{previous_output}"))
     if extra_inputs:
         parts = [f"## {key}\n{content}" for key, content in extra_inputs]
-        sections.append(
-            ("额外补充的信息", f"{HEADING_EXTRA_INPUTS}\n" + "\n\n".join(parts))
-        )
+        sections.append(("额外补充的信息", f"{HEADING_EXTRA_INPUTS}\n" + "\n\n".join(parts)))
     sections.append(("你要做的事情", f"{HEADING_TASK}\n{config}"))
     return _check_size(sections)
 

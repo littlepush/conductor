@@ -385,9 +385,7 @@ class Database:
         """
         conn = self.connection
         statements = [
-            statement.strip()
-            for statement in _MIGRATE_V1_TO_V2_SQL.split(";")
-            if statement.strip()
+            statement.strip() for statement in _MIGRATE_V1_TO_V2_SQL.split(";") if statement.strip()
         ]
         await conn.execute("BEGIN IMMEDIATE")
         try:

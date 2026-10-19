@@ -100,15 +100,11 @@ def test_oversize_prompt_names_offending_section() -> None:
         render_step_prompt(user_input="x", config=big)
     assert "你要做的事情" in exc_info.value.message
     with pytest.raises(PromptAssemblyError) as exc_info:
-        render_step_prompt(
-            user_input="x", config="c", previous_output=big
-        )
+        render_step_prompt(user_input="x", config="c", previous_output=big)
     assert "上一步骤输出" in exc_info.value.message
     # formatter 提示词超限同样定位到段（待格式化的原始内容）
     with pytest.raises(PromptAssemblyError) as exc_info:
-        render_formatter_prompt(
-            response_text=big, format_spec={"type": "boolean"}
-        )
+        render_formatter_prompt(response_text=big, format_spec={"type": "boolean"})
     assert "待格式化的原始内容" in exc_info.value.message
     # 各段都在限内但总体积超限：报整体超限并给出最大段
     head = "字" * (400 * 1024)
@@ -160,7 +156,8 @@ def test_structure_description_five_types() -> None:
     """五种类型的结构说明文本（逐类型生成规则）。"""
     assert describe_format_schema({"type": "number"}) == "一个数字"
     assert (
-        describe_format_schema({"type": "number", "min": 0, "max": 100}) == "一个数字（≥ 0 / ≤ 100）"
+        describe_format_schema({"type": "number", "min": 0, "max": 100})
+        == "一个数字（≥ 0 / ≤ 100）"
     )
     assert describe_format_schema({"type": "number", "min": 1}) == "一个数字（≥ 1）"
     assert describe_format_schema({"type": "boolean"}) == "一个布尔值：true 或 false"
