@@ -14,7 +14,7 @@ import pytest
 import pytest_asyncio
 
 from podium.bus import Bus
-from podium.conductor.engine import Engine
+from podium.conductor.engine import Engine, OrchestrationHandle
 from podium.db import Database
 from podium.ids import new_turn_id, now_ts
 from podium.store import Store
@@ -311,3 +311,110 @@ async def test_human_artifact_and_final_response(store) -> None:
     assert artifact["content"] == "确认内容全文"
     row = await store.get_turn(turn_id)
     assert row["response_text"] == "确认内容全文"
+
+
+# ---- C5 审查修复回归 ----
+
+
+@pytest.mark.asyncio
+async def test_cancel_during_human_wait(store) -> None:
+    """等待期取消（§4.10.3）：cancel 哨兵唤醒 → job cancelled → turn cancelled。"""
+    turn_id = new_turn_id()
+    await make_turn(store, turn_id)
+    handle = OrchestrationHandle()
+    template = gate_template()
+    task, engine = await run_engine(store, template, turn_id, handle=handle)
+    await wait_for_waiting(store, turn_id)
+    # 模拟 TurnManager.cancel 的两步：置位标记 + 哨兵唤醒
+    handle.user_cancel_requested = True
+    assert engine.cancel_human_wait(turn_id) is True
+    await asyncio.wait_for(task, timeout=5)
+    row = await wait_terminal(store, turn_id)
+    assert row["status"] == "cancelled"
+    assert row["response_text"] is None
+    jobs = await store.list_jobs_by_turn(turn_id)
+    assert jobs[0]["status"] == "cancelled"
+
+
+@pytest.mark.asyncio
+async def test_submit_wins_race_over_timeout(store) -> None:
+    """超时与提交并发竞态：提交已落定（completed）时守卫式取消不生效，
+    job 保持 completed、引擎按提交结果继续（忽略超时标记）。"""
+    turn_id = new_turn_id()
+    await make_turn(store, turn_id)
+    template = gate_template(
+        steps={
+            "gate": {
+                "type": "human",
+                "config": "等待人工确认",
+                "timeout_seconds": 0.15,
+                "output": {"type": "marker", "name": "verdict", "pattern": "通过|驳回"},
+            }
+        },
+        transitions=[{"from": "gate", "when": {"output.verdict": "通过"}, "to": None}],
+    )
+    task, engine = await run_engine(store, template, turn_id)
+    job = await wait_for_waiting(store, turn_id)
+    # 提交先落定（complete），resolve 刻意延后到超时触发之后——
+    # 复刻「超时与提交并发」：超时分支的守卫式取消必须不生效
+    await store.complete_human_job(
+        job["job_id"],
+        output_json=json.dumps({"verdict": "通过"}, ensure_ascii=False),
+        finished_at=now_ts(),
+    )
+    await asyncio.sleep(0.3)  # 越过 0.15s 超时点
+    await store.insert_message(
+        turn_id=turn_id,
+        session_id="cs_h",
+        message_id=f"hu_{job['job_id']}",
+        role="user",
+        origin="human",
+        content_blocks=[{"type": "text", "text": "同意发布"}],
+        content_text="同意发布",
+        started_at=now_ts(),
+        ended_at=now_ts(),
+        job_id=job["job_id"],
+    )
+    assert engine.resolve_human_input(turn_id, {"text": "同意发布", "verdict": "通过"})
+    await asyncio.wait_for(task, timeout=5)
+    row = await wait_terminal(store, turn_id)
+    assert row["status"] == "completed"
+    jobs = await store.list_jobs_by_turn(turn_id)
+    assert jobs[0]["status"] == "completed"  # 未被超时覆盖回 cancelled
+    assert json.loads(jobs[0]["output_json"]) == {"verdict": "通过"}
+
+
+@pytest.mark.asyncio
+async def test_cancel_after_submission_completed_wins(store) -> None:
+    """取消哨兵唤醒时提交已落定：守卫不生效，按 completed 继续。"""
+    turn_id = new_turn_id()
+    await make_turn(store, turn_id)
+    template = gate_template()
+    task, engine = await run_engine(store, template, turn_id)
+    job = await wait_for_waiting(store, turn_id)
+    # 提交落定（completed）+ 物化消息，但不 resolve——模拟取消与提交竞态中
+    # 取消侧先唤醒（None 哨兵）
+    await store.complete_human_job(
+        job["job_id"],
+        output_json=json.dumps({"verdict": "通过"}, ensure_ascii=False),
+        finished_at=now_ts(),
+    )
+    await store.insert_message(
+        turn_id=turn_id,
+        session_id="cs_h",
+        message_id=f"hu_{job['job_id']}",
+        role="user",
+        origin="human",
+        content_blocks=[{"type": "text", "text": "同意发布"}],
+        content_text="同意发布",
+        started_at=now_ts(),
+        ended_at=now_ts(),
+        job_id=job["job_id"],
+    )
+    assert engine.cancel_human_wait(turn_id) is True  # None 哨兵唤醒
+    await asyncio.wait_for(task, timeout=5)
+    row = await wait_terminal(store, turn_id)
+    # 提交已落定：守卫不生效 → 按 completed 继续（转移放行）
+    assert row["status"] == "completed"
+    jobs = await store.list_jobs_by_turn(turn_id)
+    assert jobs[0]["status"] == "completed"

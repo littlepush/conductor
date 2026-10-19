@@ -393,6 +393,20 @@ class Store:
         await self._conn.commit()
         return bool(cursor.rowcount)
 
+    async def cancel_waiting_human_job(self, job_id: str, *, finished_at: str) -> bool:
+        """等待取消落定：waiting_human → cancelled（状态守卫，§4.10.3）。
+
+        返回 False 表示该 job 已被并发提交落定（completed）——调用方应忽略
+        超时 / 取消标记，按 completed 继续。
+        """
+        cursor = await self._conn.execute(
+            "UPDATE jobs SET status = 'cancelled', finished_at = ?"
+            " WHERE job_id = ? AND status = 'waiting_human'",
+            (finished_at, job_id),
+        )
+        await self._conn.commit()
+        return bool(cursor.rowcount)
+
     async def list_job_messages(
         self, turn_id: str, job_id: str, *, role: str | None = None, origin: str | None = None
     ) -> list[dict[str, Any]]:

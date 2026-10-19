@@ -304,8 +304,8 @@ spawn 进程——引擎执行到该步骤时 job 进入 `waiting_human` 等待�
  "transitions": [
    {"from": "note", "when": {"status": "completed"}, "to": "judge"},
    {"from": "judge", "when": {"output.verdict": "需修改"}, "to": "fix"},
-   {"from": "judge", "when": {"output.verdict": "通过"}, "to": None},
-   {"from": "fix", "when": {"status": "completed"}, "to": None}]}
+   {"from": "judge", "when": {"output.verdict": "通过"}, "to": null},
+   {"from": "fix", "when": {"status": "completed"}, "to": null}]}
 ```
 
 人工只写自由意见（无 verdict）→ 判断步骤的「上一步骤输出」即人工意见全文，

@@ -205,6 +205,9 @@ class TurnManager:
         orchestration = ctx.orchestration
         if orchestration is not None:
             orchestration.user_cancel_requested = True
+            # human 等待态（C5）：无提交无超时时取消不会自行唤醒——以哨兵
+            # 值兜底唤醒等待器，引擎按 user_cancel_requested 收口为 cancelled
+            self._engine.cancel_human_wait(ctx.turn_id)
         if ctx.connection is not None and await self.cancel_turn(ctx):
             return "command"
         proc = ctx.process
@@ -255,16 +258,21 @@ class TurnManager:
         waiting = await self._store.get_waiting_human_job(turn_id)
         if waiting is not None:
             return False  # 仍在等待（提交未落定），不接续
-        # 清掉重启前残留的占位登记（等待期间 finalize 未发生）
-        stale = self._orchestrations.pop(turn_id, None)
-        if stale is not None:
+        session = await self._store.get_session(row["session_id"])
+        # ---- 以下为同步段（无 await），杜绝接续竞态 ----
+        if turn_id in self._orchestrations:
+            if self._engine.has_human_waiter(turn_id):
+                return True  # 在途且等待中：拒绝重复接续
+            # 在途登记存在但引擎已无等待器（同进程引擎被替换等场景）→
+            # 接管：清掉残留登记，旧任务随后取消，启动 resume
+            stale = self._orchestrations.pop(turn_id)
             self._tokens.pop(stale.token, None)
             if self._active.get(stale.session_id) is stale:
                 self._active.pop(stale.session_id, None)
-        if turn_id in self._orchestrations:
-            return True  # 已有编排任务在途
+            stale_task = stale.task
+        else:
+            stale_task = None
         session_id = row["session_id"]
-        session = await self._store.get_session(session_id)
         handle = OrchestrationHandle()
         placeholder = ActiveTurn(
             turn_id=turn_id,
@@ -292,6 +300,8 @@ class TurnManager:
                 handle=handle,
             )
         )
+        if stale_task is not None and not stale_task.done():
+            stale_task.cancel()
         return True
 
     async def publish_orchestrated_turn(

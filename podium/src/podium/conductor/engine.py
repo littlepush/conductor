@@ -139,11 +139,29 @@ class Engine:
         future.set_result(payload)
         return True
 
+    def has_human_waiter(self, turn_id: str) -> bool:
+        """该 turn 是否存在在途的 human 等待器（resume 接管判定用）。"""
+        future = self._human_waiters.get(turn_id)
+        return future is not None and not future.done()
+
     def abandon_human_waiter(self, turn_id: str) -> None:
         """放弃等待（turn 级超时终止等待用）：以 None 兜底唤醒。"""
         future = self._human_waiters.get(turn_id)
         if future is not None and not future.done():
             future.set_result(None)
+
+    def cancel_human_wait(self, turn_id: str) -> bool:
+        """取消 API 触发的等待终止（C5 §4.10.3）：以 None 哨兵唤醒等待器。
+
+        引擎侧以守卫式 update 落 job cancelled 并按 user_cancel_requested
+        收口 turn；若提交已并发落定（job 已 completed）则本调用无效果。
+        返回是否有在途等待器被唤醒。
+        """
+        future = self._human_waiters.get(turn_id)
+        if future is None or future.done():
+            return False
+        future.set_result(None)
+        return True
 
     # ---- 对外入口 ----
 
@@ -379,24 +397,27 @@ class Engine:
                         handle, turn_id, job_id, step.get("timeout_seconds")
                     )
                     if payload is None:
-                        # 等待被终止（turn 级超时兜底唤醒）：job 收口为
-                        # cancelled，随后循环开头的 deadline 检查收口 turn
-                        await self._store.update_job(
-                            job_id, status="cancelled", finished_at=now_ts()
+                        # 等待被终止（取消 API / turn 级超时兜底唤醒）：守卫式
+                        # 落 cancelled——若提交已并发落定则按 completed 继续
+                        applied = await self._store.cancel_waiting_human_job(
+                            job_id, finished_at=now_ts()
                         )
-                        await self._publish_job_frame(job_id)
+                        if applied:
+                            await self._publish_job_frame(job_id)
                     job_row = await self._store.get_job(job_id)
                     if job_row is not None:
                         jobs.append(job_row)
                     status = job_row["status"] if job_row else "failed"
                     prev_output = await self._job_response_text(turn_id, job_id)
-                    if payload and payload.get("verdict") and step.get("output"):
-                        verdict_name = str(step["output"].get("name"))
-                        extracted_output = {verdict_name: payload["verdict"]}
-                        await self._store.update_job(
-                            job_id,
-                            output_json=json.dumps(extracted_output, ensure_ascii=False),
+                    if status == "completed":
+                        # 契约值以 job 落定的 output_json 为准（提交端点为唯一
+                        # 写入方，避免双权威）；内存侧供转移评估读取
+                        extracted_output = (
+                            json.loads(job_row["output_json"])
+                            if job_row is not None and job_row["output_json"]
+                            else None
                         )
+                        jctx.extracted_output = extracted_output
 
                 else:
                     # ---- agent 步骤 ----
@@ -707,12 +728,19 @@ class Engine:
         self._human_waiters[turn_id] = future
         try:
             if timeout_seconds:
-                return await asyncio.wait_for(future, timeout=timeout_seconds)
+                try:
+                    # shield：超时竞争失败（提交已落定）时结果仍可经 future 取回
+                    return await asyncio.wait_for(asyncio.shield(future), timeout=timeout_seconds)
+                except TimeoutError:
+                    applied = await self._store.cancel_waiting_human_job(
+                        job_id, finished_at=now_ts()
+                    )
+                    if applied:
+                        await self._publish_job_frame(job_id)
+                        return None  # 超时收口（job 已 cancelled）
+                    # 未生效：提交已并发落定 → 忽略超时，按提交结果继续
+                    return await future
             return await future
-        except TimeoutError:
-            await self._store.update_job(job_id, status="cancelled", finished_at=now_ts())
-            await self._publish_job_frame(job_id)
-            return None
         finally:
             self._human_waiters.pop(turn_id, None)
 

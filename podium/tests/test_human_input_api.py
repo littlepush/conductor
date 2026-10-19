@@ -266,3 +266,68 @@ async def test_recovery_keeps_waiting_human_and_resumes(podium_config, tmp_path)
             ("gate", "completed"),
             ("done", "completed"),
         ]
+
+
+@pytest.mark.asyncio
+async def test_cancel_api_during_human_wait(podium_config, tmp_path) -> None:
+    """等待期取消（API 级，§4.10.3）：cancel → job/turn 均 cancelled。"""
+    async with running_podium(podium_config) as pod:
+        await create_template(pod, GATE_TEMPLATE)
+        install_runner(pod)
+        session_id = await make_session(pod.store, default_provider="fake")
+        status, body = await http_json(
+            "POST",
+            f"{pod.base_url}/api/sessions/{session_id}/turns",
+            json={"conductor_template": "gate-api", "text": "x", "workdir": str(tmp_path)},
+        )
+        turn_id = body["turn_id"]
+        await wait_waiting(pod, turn_id)
+        status, _ = await http_json(
+            "POST", f"{pod.base_url}/api/sessions/{session_id}/turns/{turn_id}/cancel"
+        )
+        assert status == 202
+        row = await wait_turn(pod, turn_id)
+        assert row["status"] == "cancelled"
+        jobs = await pod.store.list_jobs_by_turn(turn_id)
+        assert jobs[0]["status"] == "cancelled"
+
+
+@pytest.mark.asyncio
+async def test_resume_rejects_duplicate_start(podium_config, tmp_path) -> None:
+    """接续竞态（P1-3）：在途时再次 resume 拒绝重复启动（不双开 _drive）。"""
+    async with running_podium(podium_config) as pod:
+        await create_template(pod, GATE_TEMPLATE)
+        install_runner(pod)
+        session_id = await make_session(pod.store, default_provider="fake")
+        status, body = await http_json(
+            "POST",
+            f"{pod.base_url}/api/sessions/{session_id}/turns",
+            json={"conductor_template": "gate-api", "text": "x", "workdir": str(tmp_path)},
+        )
+        turn_id = body["turn_id"]
+        await wait_waiting(pod, turn_id)
+        # 提交落定（复刻提交端点的落定动作：job completed + 物化消息）
+        job = await pod.store.get_waiting_human_job(turn_id)
+        await pod.store.complete_human_job(
+            job["job_id"],
+            output_json=json.dumps({"verdict": "通过"}, ensure_ascii=False),
+            finished_at="t",
+        )
+        await pod.store.insert_message(
+            turn_id=turn_id,
+            session_id=session_id,
+            message_id=f"hu_{job['job_id']}",
+            role="user",
+            origin="human",
+            content_blocks=[{"type": "text", "text": "重启后同意"}],
+            content_text="重启后同意",
+            started_at="t",
+            ended_at="t",
+            job_id=job["job_id"],
+        )
+        # 模拟重启后提交接续（第一次 resume：接管在途登记并启动任务）
+        assert await pod.turn_manager.resume_orchestrated_turn(turn_id, job["job_id"]) is True
+        task1 = pod.turn_manager._orchestrations[turn_id].task
+        # 第二次 resume：在途 → 拒绝重复启动（占位任务不变）
+        assert await pod.turn_manager.resume_orchestrated_turn(turn_id, job["job_id"]) is True
+        assert pod.turn_manager._orchestrations[turn_id].task is task1
