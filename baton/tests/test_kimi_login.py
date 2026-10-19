@@ -58,6 +58,18 @@ def test_credentials_json_means_logged_in(tmp_path: Path, monkeypatch: pytest.Mo
     assert "credentials" in reason
 
 
+def test_credentials_subdirectory_named_json_not_counted(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """②-防回归：credentials 下名为 `*.json` 的目录不算凭据，仍按未登录。
+    glob 只按名字匹配，必须过滤掉目录，只认真实文件。"""
+    _set_home(monkeypatch, tmp_path)
+    decoy = tmp_path / "credentials" / "kimi-code.json"
+    decoy.mkdir(parents=True)
+    logged_in, _ = probe_login()
+    assert logged_in is False
+
+
 def test_provider_with_api_key_means_usable(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:

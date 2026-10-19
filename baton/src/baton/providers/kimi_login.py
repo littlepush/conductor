@@ -25,7 +25,7 @@ def probe_login() -> tuple[bool, str]:
     home = Path(os.environ.get("KIMI_CODE_HOME") or Path.home() / ".kimi-code")
 
     credentials = home / "credentials"
-    if credentials.is_dir() and any(credentials.glob("*.json")):
+    if credentials.is_dir() and any(p.is_file() for p in credentials.glob("*.json")):
         return True, f"发现登录凭据：{credentials}/*.json"
 
     config_path = home / "config.toml"
