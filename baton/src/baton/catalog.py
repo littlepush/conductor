@@ -91,6 +91,27 @@ CATALOG: dict[str, ProviderEntry] = {
         # 补充通道 zcode-fs：磁盘发现 skills / commands + 配置文件补 models。
         metadata_collectors=("zcode-rpc", "zcode-fs"),
     ),
+    # kimi code CLI：原生 ACP，复用 AcpProvider 主通道。default_mode=yolo：
+    # 不实现授权往返的既定约定下，kimi 每个特权工具调用都需要免授权模式
+    # （实测 default 模式 Bash 触发 request_permission 且被拒）；且 resume
+    # 后行为虽持久、上报的 currentModeId 不可信，故每次建会话都幂等切换。
+    # auth_probe=kimi：官方安装出厂即含 api_key 为空的 managed 条目，
+    # 未登录机器不能以「可用」状态出现，安装探测后追加登录态探测。
+    # compat_patch=auto：按 agentInfo.name="Kimi Code CLI" 匹配 KimiPatch
+    # （丢流式片段帧 / content 解嵌套 / 按命令串判断工具行为）。
+    # 二进制官方安装位置 ~/.kimi-code/bin/kimi 不一定在 PATH，未收录时用
+    # 本地覆盖 command 指向绝对路径（既有机制）。
+    "kimi": ProviderEntry(
+        name="kimi",
+        mode="acp",
+        command="kimi",
+        args=["acp"],
+        compat_patch="auto",
+        missing=(),
+        metadata_collectors=("acp",),
+        default_mode="yolo",
+        auth_probe="kimi",
+    ),
 }
 
 

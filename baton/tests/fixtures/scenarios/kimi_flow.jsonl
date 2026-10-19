@@ -1,0 +1,10 @@
+{"op":"caps","resume":true,"loadSession":true,"agent_name":"Kimi Code CLI"}
+{"op":"notify","update":{"sessionUpdate":"tool_call","toolCallId":"0:tool_a1","title":"Bash","kind":"execute","status":"pending","content":[{"type":"content","content":{"type":"text","text":""}}]}}
+{"op":"notify","update":{"sessionUpdate":"tool_call_update","toolCallId":"0:tool_a1","title":"Bash","kind":"execute","status":"in_progress","content":[{"type":"content","content":{"type":"text","text":"{"}}]}}
+{"op":"notify","update":{"sessionUpdate":"tool_call_update","toolCallId":"0:tool_a1","title":"Bash","kind":"execute","status":"in_progress","content":[{"type":"content","content":{"type":"text","text":"{\"command\": \""}}]}}
+{"op":"notify","update":{"sessionUpdate":"tool_call_update","toolCallId":"0:tool_a1","title":"Running: sed -n '1p' f","kind":"execute","status":"in_progress","rawInput":{"command":"sed -n '1p' f"},"content":[{"type":"content","content":{"type":"text","text":"{\"command\": \"sed -n '1p' f\""}},{"type":"content","content":{"type":"text","text":"}"}}]}}
+{"op":"notify","update":{"sessionUpdate":"tool_call_update","toolCallId":"0:tool_a1","title":"Running: sed -n '1p' f","kind":"execute","status":"completed","content":[{"type":"content","content":{"type":"text","text":"hello"}}],"rawOutput":"hello"}}
+{"op":"notify","update":{"sessionUpdate":"tool_call","toolCallId":"0:tool_r1","title":"Read","kind":"read","status":"pending","rawInput":{"file_path":"note.txt"},"content":[{"type":"content","content":{"type":"text","text":""}}]}}
+{"op":"notify","update":{"sessionUpdate":"tool_call_update","toolCallId":"0:tool_r1","title":"Read","kind":"read","status":"completed","content":[{"type":"content","content":{"type":"text","text":"note body"}}],"rawOutput":"note body"}}
+{"op":"notify","update":{"sessionUpdate":"agent_message_chunk","messageId":"kimi_msg_1","content":{"type":"text","text":"完成"}}}
+{"op":"stop","stopReason":"end_turn"}
