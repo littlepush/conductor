@@ -1,0 +1,2 @@
+{"op":"caps","agent_name":"Kimi Fake"}
+{"op":"commands_after_new","delay":0.1,"commands":[{"name":"review","description":"review changes"},{"name":"init","description":"guided setup"}]}

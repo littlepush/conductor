@@ -8,6 +8,11 @@
 | --- | --- | --- | --- | --- | --- |
 | opencode | acp | `opencode` | `["acp"]` | auto | full |
 | zcode | zcode | `zcode` | `["app-server", "--stdio"]`（展示值，真实 argv 由启动链路解析） | none | partial（缺 image_prompt） |
+| kimi | acp | `kimi` | `["acp"]` | auto | full |
+
+kimi 条目的两个扩展字段（acp 条目专用，定义见 `catalog.py` 模块说明）：
+`default_mode=yolo`（无 `--agent` 时每次建会话后切换的权限模式）、
+`auth_probe=kimi`（安装探测通过后追加的登录态离线探测）。
 
 full access 说明（实测结论）：opencode 的 ACP 模式**无专用 full access flag**；
 实测（v2.0.18，全局配置无 permission 键）bash / write / edit 全部直接执行，
@@ -261,3 +266,87 @@ node nvm v24.21.0。
   字段是 enabled（不是 enable），缺省按可用处理；
 - 列表条目只有 apiKey、应答只有 enabled 两种形态已钉进
   test_zcode_project_token.py。
+
+## 实测记录：kimi 2.1.1（2026-10-20 复验）
+
+实测环境：macOS，kimi code CLI 2.1.1（`~/.kimi-code/bin/kimi acp`），官方安装位置，
+未加入 shell 配置的 PATH。复验方法：直接对 `kimi acp` 跑最小 JSON-RPC 客户端脚本，
+共 4 轮探测（initialize / session/new / 两个真实 turn / 跨进程 resume 实验）。
+
+### 能力探测（initialize 应答）
+
+- `agentInfo`：`name="Kimi Code CLI"`、`version="2.1.1"`（补丁按此名字匹配）；
+- 会话能力：`agentCapabilities.loadSession=true`，`sessionCapabilities` 含
+  `resume / list / close / delete / fork / additionalDirectories` → 恢复策略
+  首选 resume，与 opencode 相同，现有 acp 逻辑直接可用；
+- prompt 能力：`promptCapabilities = {image: true, audio: false, embeddedContext: true}`
+  （image 不参与判定，v2 已定）；
+- 认证：`authMethods=[{id: login, type: terminal}]`（device-code 方式）；
+- turn 终态：`stopReason=end_turn`，与 opencode 相同。
+
+### 权限模式实验
+
+| 实验 | 结果 |
+| --- | --- |
+| default 模式 | Bash 调用触发 `session/request_permission` 反向请求（选项：allow_once / allow_always / reject_once）；baton 回「方法不存在」后 kimi 记 warn 并拒绝该工具（status=failed），turn 仍以 end_turn 正常收尾——失败不悬挂。授权选项命名以 2026-10-20 复验为准（allow_once 等），早期讨论记录（approve_once 等）作废 |
+| 命令行参数 | `kimi acp --yolo` → exit 1（unknown option）；`kimi --yolo acp` → 能启动但 session/new 应答仍报 `currentModeId=default`，行为上同样被忽略。两形态均无效 |
+| set_mode | `session/set_mode {modeId:"yolo"}` 应答正常，此后 Bash 无授权往返，正常执行 |
+| resume 跨进程 | 进程 A 建会话并切到 yolo 后关闭；进程 B resume 同一会话直接 prompt，全程无授权往返（yolo 行为已持久）；但 resume 应答里 `modes.currentModeId` 与 `configOptions[mode].currentValue` 仍报 `default`。结论：上报值不可信，不能据此跳过切换，default_mode 在每次建会话（new / resume / load）都重复应用（set_mode 可重复执行，结果不变） |
+
+### 工具帧形态与补丁翻译
+
+完整帧序列（Bash 工具实测）：
+
+| 帧 | sessionUpdate | 形态 | 补丁处理 |
+| --- | --- | --- | --- |
+| 1 | tool_call（pending） | toolCallId 形如 `0:tool_xxx`、title="Bash"、kind=execute、content 为嵌套空文本、无 rawInput | 暂判 other（暂无命令串，不瞎猜；待后续帧升级） |
+| 2..N | tool_call_update（in_progress） | 无 rawInput，content（嵌套文本）为入参 JSON 的全量累积快照（每帧重复至今为止的全部文本，不是增量），约 9~10 帧 | 整帧丢弃（完整入参随后随带 rawInput 的帧到达，信息不丢） |
+| K | tool_call_update（in_progress） | title 变为 `"Running: <命令>"`、完整 `rawInput={"command":…}`、content 仍是累积 JSON | 按命令串嗅探判断行为与目标（title 被覆盖失去工具名基准；`sed -n` → read_file 这类区分由此保住） |
+| 末 | tool_call_update（completed） | content（嵌套）为真实输出、另有 `rawOutput` 字符串 | 去掉外层包装取出内层内容块 |
+
+content 嵌套说明：kimi 把内容块多包了一层
+`content: [{"type": "content", "content": {"type": "text", "text": …}}]`
+（ACP 规范要求 content 直接是内容块列表；opencode 是扁平的）。补丁统一把内层
+内容块取出拼回标准扁平形态，不做翻译时 tool_call 事件会带着外层包装透传。
+
+### metadata 命令通知时序与等待窗口
+
+kimi 的 `available_commands_update` 晚于 session/new 应答到达（实测应答后立即到，
+含 21 条命令），而采集器此前在拿到应答后即收尾，会漏采。处理：`acp_collector.collect`
+在拿到 session/new 应答后、收尾关闭前，若尚未收到命令通知，等待
+`COMMAND_NOTIFICATION_GRACE_SECONDS = 1.5` 秒（读循环仍在跑，期间到达的通知自然
+进入列表；睡满即止，不无限等）。应答前已收到通知的 provider（opencode）不进入
+等待，无额外代价。
+
+### 登录探测判据（auth_probe=kimi）
+
+只看「有没有」、不读凭据内容（安全红线）。任一满足即可用：
+
+1. `$KIMI_CODE_HOME`（缺省 `~/.kimi-code`）下 `credentials/` 内任一 `*.json`
+   （OAuth 登录凭据）；
+2. `config.toml` 内任一 `[providers.*]` 条目的 `api_key` 非空（自带密钥的
+   自定义服务）。注意：kimi 出厂即含 `[providers."managed:kimi-code"]`，
+   该条目 api_key 为空、走 OAuth，空密钥不算可用——否则全新未登录安装会被
+   误判为可用；
+3. 都没有 → 未登录。config.toml 不存在、解析失败一律按未登录处理，不抛异常。
+
+### `--agent` 语义说明
+
+kimi 的 `--agent` 取值即权限模式清单（default / plan / auto / yolo），metadata
+的 agents 清单即这四项（`default` 带缺省标记）。注意：metadata 标的缺省是 kimi
+自己上报的 `default`，而 baton 建会话后会切换到 `default_mode="yolo"`——这一
+差异在此写明，metadata 输出不改（只翻译、不发明）。
+
+### 安装与 PATH
+
+二进制官方安装位置 `~/.kimi-code/bin/kimi`（约 188MB 原生单文件），官方安装
+**不会**把它加入 shell 配置的 PATH。处置二选一：① 把 `~/.kimi-code/bin` 加入
+PATH；② 用本地覆盖 command（既有机制）指向绝对路径。baton 不做 kimi 专属的
+候选路径解析（不学 zcode）。
+
+### 已知边界与版本升级复核清单
+
+- 命令通知等待窗口对从不发命令通知的 acp provider，每次 metadata 采集固定增加
+  1.5 秒耗时，属既定代价；未来若条目增多使该代价成为问题，再考虑条目级开关，
+  当前不做；
+- 版本升级需复核四处：工具帧形态、命令通知时序、resume 应答上报、登录判据。

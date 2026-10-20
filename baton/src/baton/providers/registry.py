@@ -36,9 +36,25 @@ def probe_install(entry: ProviderEntry) -> InstallProbe:
         ok, detail = zcode_probe()
         return InstallProbe(ok=ok, detail=detail)
     installed = check_install(entry)
-    if installed:
-        return InstallProbe(ok=True, detail=installed)
-    return InstallProbe(ok=False, detail=f"找不到命令 `{entry.command}`")
+    if not installed:
+        return InstallProbe(ok=False, detail=f"找不到命令 `{entry.command}`")
+    if entry.auth_probe:
+        # 安装可达后再追加登录态探测：目前唯一实现是 kimi（离线探测，
+        # 只看凭据文件存在性）；providers list / doctor / 启动自检三处
+        # 共用本入口，一处接线三处生效。未登录时 run/probe 走
+        # prepare_entry 既有路径以退出码 2 失败。
+        if entry.auth_probe != "kimi":
+            from baton.catalog import StartupCheckError
+
+            raise StartupCheckError(
+                f"provider {entry.name} 的 auth_probe={entry.auth_probe} 不受支持"
+            )
+        from baton.providers.kimi_login import probe_login
+
+        logged_in, reason = probe_login()
+        if not logged_in:
+            return InstallProbe(ok=False, detail=f"已安装但未登录，请先运行 kimi login（{reason}）")
+    return InstallProbe(ok=True, detail=installed)
 
 
 def build_provider(entry: ProviderEntry) -> Provider:

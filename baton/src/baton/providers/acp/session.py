@@ -70,6 +70,9 @@ class AcpProvider:
 
         agent 非空时随后切换 mode；thought_level 非空时随后设置推理力度档位
         （失败降级不抛异常，原因记录在 session.thought_level_apply_error）。
+        agent 为空且条目声明 default_mode 时，按设计 D2 语义应用默认模式
+        （new 失败抛 StartupCheckError；resume / load 失败降级记入
+        session.default_mode_apply_error）。
         """
         transport = AgentTransport(
             command=self._entry.command,
@@ -114,6 +117,12 @@ class AcpProvider:
             if agent:
                 # agent 切换必须在 session_started 上报之前完成（评审决策 11 / v1.8.1）
                 await session.apply_agent_selection(agent)
+            elif self._entry.default_mode:
+                # catalog 声明的默认模式（设计 D2）：无 --agent 时每次建会话都幂等应用
+                # （resume 应答的 currentModeId 不可信，不能据此跳过）。new 失败即
+                # StartupCheckError 上抛（退出码 2）；resume / load 失败降级记入
+                # default_mode_apply_error，由 app 层以 error 事件上报，不阻断 turn。
+                await session.apply_default_mode()
             if thought_level:
                 # 档位设置同样在 session_started 之前；失败降级不阻断（设计 D3 / D4）
                 await session.apply_thought_level(thought_level)
@@ -169,6 +178,9 @@ class AcpSession:
         # 非空 = 结构化原因文本（含错误码前缀），app 层据此上报 error 事件（W2 接线）。
         # open_session 不因此抛异常；仅 ConnectionError（传输层死亡）走既有 exit 4 路径。
         self.thought_level_apply_error: str | None = None
+        # default_mode 降级原因（设计 D2）：仅 resume / load 建会话时可能非空
+        # （new 失败直接抛 StartupCheckError，不会走到降级）。语义同 thought_level_apply_error。
+        self.default_mode_apply_error: str | None = None
         rpc._baton_session = self  # noqa: SLF001 - 通知回路的反向接线
 
     # ---- 通知入口（rpc 回调） ----
@@ -212,14 +224,43 @@ class AcpSession:
     async def apply_agent_selection(self, agent: str) -> None:
         """按能力择优切换 agent mode（评审决策 11；在 session_started 上报前调用）。
 
+        失败抛 StartupCheckError（启动自检失败，退出码 2），不降级。
+        """
+        await self._switch_mode(agent)
+
+    async def apply_default_mode(self) -> None:
+        """应用 catalog 声明的 default_mode（设计 D2；在 session_started 上报前调用）。
+
+        失败语义按会话建立方式分级：
+        - new：_switch_mode 的 StartupCheckError 直接上抛（退出码 2）——新会话切不成
+          默认模式时后续每个特权工具都会失败，早失败早暴露，且新会话无状态可损失；
+        - resume / load：仅捕获 StartupCheckError 与 RpcError，把结构化原因写入
+          default_mode_apply_error 后返回（resume 场景下模式大概率已持久化，失败
+          只意味着能力上报形态变化，不该让进行中的会话永久无法续接）。
+        ConnectionError（传输层死亡）不在捕获范围，照 apply_thought_level 的既有
+        先例继续上抛，走既有传输层死亡路径（exit 4）。
+        """
+        mode = self._entry.default_mode
+        assert mode is not None  # 调用方（open_session）已保证非空
+        if self.resumed == "new":
+            await self._switch_mode(mode)
+            return
+        try:
+            await self._switch_mode(mode)
+        except (StartupCheckError, RpcError) as exc:
+            self.default_mode_apply_error = f"default_mode_apply_failed: {exc}"
+
+    async def _switch_mode(self, mode_id: str) -> None:
+        """按能力择优切换 mode（--agent 与 default_mode 两个入口共用，不复制代码）。
+
         能力判定与优先级（v1.8.1 定死）：
         1. 会话建立应答声明 `modes.availableModes` → `session/set_mode`；
         2. 否则 `configOptions` 含 category=mode 的 select → `session/set_config_option`；
-        3. 都没有，或 agent 不在可用列表 → StartupCheckError（启动自检失败，退出码 2）。
+        3. 都没有，或 mode_id 不在可用列表 → StartupCheckError（启动自检失败，退出码 2）。
         """
         result = getattr(self, "_establish_result", None)
         if not isinstance(result, dict):
-            raise StartupCheckError(f"provider 未上报会话能力，无法切换 agent：{agent}")
+            raise StartupCheckError(f"provider 未上报会话能力，无法切换 mode：{mode_id}")
 
         modes = result.get("modes")
         if isinstance(modes, dict) and isinstance(modes.get("availableModes"), list):
@@ -228,13 +269,13 @@ class AcpSession:
                 for item in modes["availableModes"]
                 if isinstance(item, dict) and item.get("id")
             ]
-            if agent not in available_ids:
+            if mode_id not in available_ids:
                 raise StartupCheckError(
-                    f"agent 未在可用列表中：{agent}（可用：{available_ids or '空'}）"
+                    f"mode 未在可用列表中：{mode_id}（可用：{available_ids or '空'}）"
                 )
             await self._rpc.request(
                 "session/set_mode",
-                {"sessionId": self.agent_session_id, "modeId": agent},
+                {"sessionId": self.agent_session_id, "modeId": mode_id},
             )
             return
 
@@ -251,16 +292,16 @@ class AcpSession:
                     if isinstance(item, dict) and isinstance(item.get("value"), str):
                         mode_ids.append(item["value"])
         if mode_ids:
-            if agent not in mode_ids:
-                raise StartupCheckError(f"agent 未在可用列表中：{agent}（可用：{mode_ids}）")
+            if mode_id not in mode_ids:
+                raise StartupCheckError(f"mode 未在可用列表中：{mode_id}（可用：{mode_ids}）")
             await self._rpc.request(
                 "session/set_config_option",
-                {"sessionId": self.agent_session_id, "category": "mode", "value": agent},
+                {"sessionId": self.agent_session_id, "category": "mode", "value": mode_id},
             )
             return
 
         raise StartupCheckError(
-            f"provider 未声明 mode 能力（无 modes / configOptions mode），无法切换 agent：{agent}"
+            f"provider 未声明 mode 能力（无 modes / configOptions mode），无法切换 mode：{mode_id}"
         )
 
     async def apply_thought_level(self, thought_level: str) -> None:

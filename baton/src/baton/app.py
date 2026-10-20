@@ -161,6 +161,11 @@ async def probe_main(
     )
     if tl_event is not None:
         renderer.render(tl_event)
+    dm_event = default_mode_error_event(
+        session, session_id, provider_name, session.baton_instance, session.agent_session_id
+    )
+    if dm_event is not None:
+        renderer.render(dm_event)
 
     turn = TurnContext(session_id=session_id, provider=provider_name)
     blocks = [{"type": "text", "text": prompt}]
@@ -221,6 +226,33 @@ def thought_level_error_event(
     return make_event(
         EVENT_ERROR,
         {"code": "thought_level_apply_failed", "message": reason, "recoverable": True},
+        ctx_session_id=session_id,
+        provider=provider,
+        baton_instance=baton_instance,
+        agent_session_id=agent_session_id,
+    )
+
+
+def default_mode_error_event(
+    session: Any,
+    session_id: str,
+    provider: str,
+    baton_instance: str,
+    agent_session_id: str,
+) -> BatonEvent | None:
+    """构造 default_mode 降级 error 事件（run / probe 共用，设计 D2）。
+
+    session.default_mode_apply_error 非空（resume / load 建会话时默认模式切换失败）
+    → 返回 error 事件（code=default_mode_apply_failed，recoverable=true）；
+    为空（new 已硬失败、未声明 default_mode 或已生效）→ None。
+    与 thought_level_error_event 同构，两个入口共用本函数保证消息一致。
+    """
+    reason = getattr(session, "default_mode_apply_error", None)
+    if not reason:
+        return None
+    return make_event(
+        EVENT_ERROR,
+        {"code": "default_mode_apply_failed", "message": reason, "recoverable": True},
         ctx_session_id=session_id,
         provider=provider,
         baton_instance=baton_instance,
@@ -494,6 +526,15 @@ async def run_main(
         )
         if tl_event is not None:
             yield tl_event
+        dm_event = default_mode_error_event(
+            session,
+            session_id,
+            provider_name,
+            baton_instance,
+            session.agent_session_id,
+        )
+        if dm_event is not None:
+            yield dm_event
         yield make_event(
             EVENT_SESSION_STARTED,
             {

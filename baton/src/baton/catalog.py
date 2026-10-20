@@ -13,6 +13,8 @@ catalog 条目字段：
     missing       已知缺失项 → fidelity=partial 的静态判定依据
     output_mode   stream | message（聚合在 server，baton 的 message 模式为可选开关）
     metadata_collectors  采集通道声明（有序，首个为主通道；空 = 不支持 metadata 采集）
+    default_mode  acp 模式专用：无 --agent 时建会话后默认切换的模式（如 yolo）
+    auth_probe    安装探测通过后追加的登录态探测实现名（目前仅 "kimi"）
 """
 
 from __future__ import annotations
@@ -49,6 +51,12 @@ class ProviderEntry:
     # 采集通道声明，有序：首个是主通道（成败决定退出码），其余是补充通道
     # （失败降级为 warning）。空 = 该 provider 不支持 metadata 采集。
     metadata_collectors: tuple[str, ...] = ()
+    # ---- 机制字段（设计 D2 / D3）：缺省 None 时行为与没有这两个字段完全一致 ----
+    # acp 模式专用：无 --agent 时，建会话（new / resume / load）后默认切换到的模式。
+    # 显式 --agent 永远优先，两者不叠加；new 失败即退出码 2，resume/load 失败降级上报。
+    default_mode: str | None = None
+    # 安装探测通过后追加的登录态探测实现名（唯一合法值由 providers 层维护）。
+    auth_probe: str | None = None
 
 
 # 内置 catalog：随代码发布，由我们维护。凭空新增 catalog 外 provider 是被禁止的
@@ -82,6 +90,27 @@ CATALOG: dict[str, ProviderEntry] = {
         # 主通道 zcode-rpc：session/create 应答的 settings（models / 档位 / mode）；
         # 补充通道 zcode-fs：磁盘发现 skills / commands + 配置文件补 models。
         metadata_collectors=("zcode-rpc", "zcode-fs"),
+    ),
+    # kimi code CLI：原生 ACP，复用 AcpProvider 主通道。default_mode=yolo：
+    # 不实现授权往返的既定约定下，kimi 每个特权工具调用都需要免授权模式
+    # （实测 default 模式 Bash 触发 request_permission 且被拒）；且 resume
+    # 后行为虽持久、上报的 currentModeId 不可信，故每次建会话都幂等切换。
+    # auth_probe=kimi：官方安装出厂即含 api_key 为空的 managed 条目，
+    # 未登录机器不能以「可用」状态出现，安装探测后追加登录态探测。
+    # compat_patch=auto：按 agentInfo.name="Kimi Code CLI" 匹配 KimiPatch
+    # （丢流式片段帧 / content 解嵌套 / 按命令串判断工具行为）。
+    # 二进制官方安装位置 ~/.kimi-code/bin/kimi 不一定在 PATH，未收录时用
+    # 本地覆盖 command 指向绝对路径（既有机制）。
+    "kimi": ProviderEntry(
+        name="kimi",
+        mode="acp",
+        command="kimi",
+        args=["acp"],
+        compat_patch="auto",
+        missing=(),
+        metadata_collectors=("acp",),
+        default_mode="yolo",
+        auth_probe="kimi",
     ),
 }
 
