@@ -401,7 +401,7 @@ agent 运行中可能自己发起需要人应答的请求（授权或提问）�
 | 终止 | 步骤级 / turn 级超时、用户取消、提问次数超限——进程被终止，job 结束，turn 按对应状态结束 |
 | agent 自行收尾 | 有的 agent 对自己的反向请求有内置超时，等不及就放弃并结束本轮——`turn_finished` 先到，等待解除，迟到的应答请求被幂等回拒（无害） |
 
-**等待期间看得见的状态**（接口形态见 api.md §4.2d）：
+**等待期间看得见的状态**（接口形态见 api.md §4.2f）：
 
 | 对象 | 状态 |
 | --- | --- |
@@ -456,7 +456,7 @@ terminate 的收尾路径。
 | `cancelled` | 取消 | 用户取消 |
 | `failed`（`error_code` 不是 `terminated`） | 步骤失败 | 流程走不下去 |
 | `incomplete` | 未完成 | 进程重启导致 |
-| `completed` + `stop_reason=human_request` | 人工请求收尾 | 本节 |
+| `completed` + `stop_reason=human_request` | 人工请求收尾 | §8.2 |
 
 `to:"failed"` 规则的显式失败终止（`error_code=terminated`）**不算**异常收尾
 ——那是模板作者显式声明的「此路不通」。
