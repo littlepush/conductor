@@ -26,6 +26,7 @@ from pathlib import Path
 from baton.catalog import ProviderEntry, StartupCheckError, fidelity_of
 from baton.events import (
     EVENT_ERROR,
+    EVENT_HUMAN_REQUEST,
     EVENT_TURN_FINISHED,
     EVENT_TURN_STARTED,
     BatonEvent,
@@ -36,6 +37,19 @@ from baton.providers.acp.rpc import RpcConnection, RpcError
 from baton.providers.acp.session import new_baton_instance
 from baton.providers.acp.transport import AgentTransport
 from baton.providers.base import Binding, TurnContext
+from baton.providers.human_request import (
+    ZCODE_REQUEST_PERMISSION,
+    ZCODE_REQUEST_USER_INPUT,
+    AnswerTranslator,
+    HumanRequest,
+    HumanRequestAnswerInvalid,
+    HumanRequestGate,
+    HumanRequestTerminated,
+    normalize_zcode_permission,
+    normalize_zcode_user_input,
+    translate_zcode_permission_answer,
+    translate_zcode_user_input_answer,
+)
 from baton.providers.zcode.account import coding_plan_request_auth
 from baton.providers.zcode.disk_models import _default_home
 from baton.providers.zcode.events import TurnOutcome, ZcodeEventTranslator
@@ -104,8 +118,14 @@ class ZcodeProvider:
         binding: Binding | None,
         agent: str | None = None,
         thought_level: str | None = None,
+        *,
+        human_request_wait: bool = True,
     ) -> ZcodeSession:
-        """spawn → create / resume → subscribe → setMode / setThoughtLevel。"""
+        """spawn → create / resume → subscribe → setMode / setThoughtLevel。
+
+        human_request_wait 为 False 时表示没有 server 可询问（probe 调试模式）：
+        人工请求照样上报，但不挂起等待，直接以终止语义应答。
+        """
         launch = self._resolve()
         builtin_path = launch.env.get(BUILTIN_PROVIDER_ENV)
         home = Path(_default_home())
@@ -121,17 +141,23 @@ class ZcodeProvider:
         rpc = RpcConnection(
             transport=transport,
             notification_handler=lambda method, params: _on_notification(rpc, method, params),
-            # interaction/requestProviderRuntimeHeaders：后端在每次账号模型的
-            # 模型请求前索取计划 API key，不应答会等满 180s 超时；其余
-            # interaction/*（授权 / 提问）抛错回方法不存在，agent 走失败路径，
-            # baton 不悬挂（yolo 模式下不应出现授权请求）。
-            server_request_handler=lambda method, params: _serve_server_request(
-                method, params, builtin_path, home
+            # 反向请求：人工请求（interaction/requestUserInput 与
+            # interaction/requestPermission）挂起上报，等 server 的决定命令；
+            # 其余方法按既有形态应答（见 _serve_zcode_request）。
+            server_request_handler=lambda method, params: _serve_zcode_request(
+                rpc, method, params, builtin_path, home
             ),
             omit_jsonrpc=True,
         )
         await rpc.start()
-        session = ZcodeSession(entry=self._entry, rpc=rpc, workdir=workdir)
+        session = ZcodeSession(
+            entry=self._entry,
+            rpc=rpc,
+            workdir=workdir,
+            builtin_path=builtin_path,
+            home=home,
+            human_request_wait=human_request_wait,
+        )
         try:
             await session._establish(launch, binding)  # noqa: SLF001 - 同模块内构建
             if agent and session.resumed != "new":
@@ -160,8 +186,26 @@ def _on_notification(rpc: RpcConnection, method: str, params: dict) -> None:
         rpc.transport.stderr_tail.append(f"[baton:notification] {method}")
 
 
-def _serve_server_request(method: str, params: dict, builtin_path: str | None, home: Path) -> dict:
-    """zcode 反向请求的应答（同步回调）。
+def _serve_zcode_request(
+    rpc: RpcConnection,
+    method: str,
+    params: dict,
+    builtin_path: str | None,
+    home: Path,
+):
+    """zcode 反向请求的应答入口：交给会话处理。
+
+    会话在位时走会话的规则（人工请求挂起上报，其余按既有形态应答）；会话
+    还没建好时按既有形态应答。
+    """
+    session = getattr(rpc, "_baton_session", None)
+    if session is None:
+        return _serve_zcode_builtin(method, params, builtin_path, home)
+    return session.handle_server_request(method, params)
+
+
+def _serve_zcode_builtin(method: str, params: dict, builtin_path: str | None, home: Path) -> dict:
+    """zcode 非人工请求的应答（同步回调）。
 
     服务两个方法（3.15.x 实测 schema，两个方法应答形态互不相同）：
     - interaction/requestProviderRuntimeHeaders：账号模型的运行时凭据。
@@ -191,16 +235,31 @@ def _serve_server_request(method: str, params: dict, builtin_path: str | None, h
 class ZcodeSession:
     """一次 zcode 会话：执行 turn、产出归一化事件流。"""
 
-    def __init__(self, entry: ProviderEntry, rpc: RpcConnection, workdir: str) -> None:
+    def __init__(
+        self,
+        entry: ProviderEntry,
+        rpc: RpcConnection,
+        workdir: str,
+        builtin_path: str | None = None,
+        home: Path | None = None,
+        *,
+        human_request_wait: bool = True,
+    ) -> None:
         self._entry = entry
         self._rpc = rpc
         self._workdir = workdir
+        self._builtin_path = builtin_path
+        self._home = home if home is not None else Path(_default_home())
         self._queue: asyncio.Queue = asyncio.Queue()
         self._closed = False
         self._baton_instance = new_baton_instance()
         self.agent_session_id = ""
         self.resumed = "new"
         self._create_result: dict = {}
+        # 人工请求（授权与提问合一）：挂起上报，等 server 的决定命令
+        self._human_gate = HumanRequestGate(waiting=human_request_wait)
+        # 本轮是否在执行：不在执行时收到人工请求不挂起（agent 已经收尾了）
+        self._turn_active = False
         # thought_level 降级原因（设计 D4）：None = 未尝试或已生效
         self.thought_level_apply_error: str | None = None
         # 默认模型绑定失败原因（真机 create 后会话不绑模型，必须显式 setModel）
@@ -213,6 +272,63 @@ class ZcodeSession:
     def feed_notification(self, method: str, params: dict) -> None:
         """通知进队；prompt 循环里按 method 分流处理。"""
         self._queue.put_nowait((method, params))
+
+    # ---- 人工请求（反向请求） ----
+
+    async def handle_server_request(self, method: str, params: dict) -> dict:
+        """agent 反向请求：人工请求挂起上报等 server 决定；其余按既有形态应答。
+
+        zcode 有两个人工请求方法：interaction/requestUserInput（提问类）与
+        interaction/requestPermission（授权类），协议文档 §7.1.1 有完整清单。
+        """
+        if method == ZCODE_REQUEST_USER_INPUT:
+            request = normalize_zcode_user_input(params, self._human_gate.next_request_id())
+            return await self._await_human_decision(request, translate_zcode_user_input_answer)
+        if method == ZCODE_REQUEST_PERMISSION:
+            request = normalize_zcode_permission(params, self._human_gate.next_request_id())
+            return await self._await_human_decision(request, translate_zcode_permission_answer)
+        return _serve_zcode_builtin(method, params, self._builtin_path, self._home)
+
+    def resolve_human_request(
+        self,
+        request_id: object,
+        action: object,
+        choice: object,
+        text: object,
+    ) -> bool:
+        """执行 server 下发的人工请求决定（human_request_resolve 命令）。
+
+        返回 True 表示找到了对应的挂起请求；False 表示找不到（迟到的决定，
+        幂等回绝）。
+        """
+        return self._human_gate.resolve(request_id, action, choice, text)
+
+    async def _await_human_decision(
+        self, request: HumanRequest, translate: AnswerTranslator
+    ) -> dict:
+        """挂起等 server 的决定命令，再按决定应答 agent。
+
+        三条出路：
+        - 决定是 answer：把决定翻译成该 provider 的应答格式，agent 继续执行；
+        - 决定是 terminate：以专用错误码应答（协议文档 §7.1.4），agent 收尾；
+        - 没有 server 可询问（probe 模式）或本轮已结束：不挂起，直接以终止
+          语义应答——agent 不悬挂。
+        """
+        if not self._human_gate.waiting:
+            self._human_gate.report(request)
+            raise HumanRequestTerminated()
+        if not self._turn_active:
+            raise HumanRequestTerminated()
+        future = self._human_gate.register(request)
+        try:
+            decision = await future
+        finally:
+            self._human_gate.unregister(request.request_id)
+        if decision.action == "terminate":
+            raise HumanRequestTerminated()
+        if decision.action != "answer":
+            raise HumanRequestAnswerInvalid(f"未知的决定动作：{decision.action}")
+        return translate(request, decision)
 
     # ---- 会话建立 ----
 
@@ -532,6 +648,7 @@ class ZcodeSession:
         failure: Exception | None = None
         turn_usage: dict | None = None
         terminal: TurnOutcome | None = None
+        self._turn_active = True
         send_task = asyncio.create_task(
             self._rpc.request(
                 "session/send", {"sessionId": self.agent_session_id, "content": content}
@@ -539,6 +656,11 @@ class ZcodeSession:
         )
         try:
             while True:
+                # 人工请求通知优先（罕见，但挂起中的 agent 在等这个决定）
+                notice = self._take_human_notice()
+                if notice is not None:
+                    yield self._human_request_event(notice, turn)
+                    continue
                 # 单一取帧路径：队列有帧取帧（不等待），空则等一小会儿；
                 # 取到的帧必须处理——丢弃会让事件流缺帧
                 if self._queue.empty():
@@ -572,6 +694,9 @@ class ZcodeSession:
                 if outcome.turn is not None and outcome.turn.done:
                     terminal = outcome.turn
         finally:
+            self._turn_active = False
+            # 本轮结束：挂起中的人工请求不再等人工（agent 自行收尾或连接已断）
+            self._human_gate.release_all()
             # 消费方提前退出时，不让在途请求悬挂
             if not send_task.done():
                 send_task.cancel()
@@ -636,6 +761,23 @@ class ZcodeSession:
         await self._rpc.close()
 
     # ---- 内部 ----
+
+    def _take_human_notice(self) -> HumanRequest | None:
+        """取一条待上报的人工请求通知（没有就返回 None）。"""
+        if self._human_gate.notices().empty():
+            return None
+        return self._human_gate.notices().get_nowait()
+
+    def _human_request_event(self, request: HumanRequest, turn: TurnContext) -> BatonEvent:
+        """人工请求事件（协议文档 §4.2 的载荷形态）。"""
+        return make_event(
+            EVENT_HUMAN_REQUEST,
+            request.to_payload(),
+            ctx_session_id=turn.session_id,
+            provider=self._entry.name,
+            baton_instance=self._baton_instance,
+            agent_session_id=self.agent_session_id,
+        )
 
     def _error_event(
         self, turn: TurnContext, code: str, message: str, recoverable: bool

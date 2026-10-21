@@ -6,6 +6,8 @@
 - 通知交 notification_handler；
 - agent 反向发起的请求（session/request_permission 等）交 server_request_handler，
   由它给出应答；
+- server_request_handler 可以是协程：人工请求会挂起等待 server 的决定命令，
+  决定到了才给出应答（挂起期间不答复 agent）；
 - 子进程退出时所有挂起请求一起失败（连接错误），不悬挂。
 """
 
@@ -13,10 +15,17 @@ from __future__ import annotations
 
 import asyncio
 import contextlib
+import inspect
 import itertools
 from collections.abc import Callable
+from typing import Any
 
 from baton.providers.acp.transport import AgentTransport
+from baton.providers.human_request import (
+    ERR_INVALID_ANSWER,
+    HumanRequestAnswerInvalid,
+    HumanRequestTerminated,
+)
 
 # agent 反向请求我们暂不支持的统一错误码（JSON-RPC：方法不存在）
 ERR_METHOD_NOT_FOUND = -32601
@@ -39,7 +48,7 @@ class RpcConnection:
         self,
         transport: AgentTransport,
         notification_handler: Callable[[str, dict], None],
-        server_request_handler: Callable[[str, dict], dict] | None = None,
+        server_request_handler: Callable[[str, dict], Any] | None = None,
         omit_jsonrpc: bool = False,
     ) -> None:
         self._transport = transport
@@ -48,6 +57,8 @@ class RpcConnection:
         self._pending: dict[object, asyncio.Future] = {}
         self._id_counter = itertools.count(1)
         self._closed = False
+        # 反向请求的处理任务：handler 挂起等待决定命令时，任务一直活着
+        self._server_request_tasks: set[asyncio.Task] = set()
         # 出站帧省略 jsonrpc 字段的方言开关：zcode app-server 的入站校验器
         # 严格拒绝 jsonrpc 字段（成员只能出现在它认识的清单里），对接它时置 True。
         # 入站解析不受影响——jsonrpc 字段的有无不参与响应/请求/通知的判别。
@@ -99,6 +110,7 @@ class RpcConnection:
         self._closed = True
         await self._transport.stop()
         self._fail_pending(ConnectionError("agent 连接已关闭"))
+        self._cancel_server_requests()
 
     # ---- 内部：按行分发 ----
 
@@ -125,6 +137,7 @@ class RpcConnection:
         """子进程退出：所有挂起请求一起失败。"""
         self._closed = True
         self._fail_pending(ConnectionError(f"agent 子进程退出（exit={code}）"))
+        self._cancel_server_requests()
 
     def _handle_response(self, message: dict) -> None:
         future = self._pending.pop(message["id"], None)
@@ -144,28 +157,49 @@ class RpcConnection:
             future.set_result(result if isinstance(result, dict) else {})
 
     def _handle_server_request(self, message: dict) -> None:
-        """agent 反向请求：交 handler 出应答；无 handler 或 handler 炸了回方法不存在。"""
+        """agent 反向请求：起一个任务去应答（handler 可能挂起等决定命令）。"""
+        task = asyncio.get_running_loop().create_task(self._serve_server_request(message))
+        self._server_request_tasks.add(task)
+        task.add_done_callback(self._server_request_tasks.discard)
+
+    async def _serve_server_request(self, message: dict) -> None:
+        """反向请求的应答内容。
+
+        handler 可以是协程——人工请求会在这里挂起，直到 server 的决定命令
+        到了才继续（挂起期间不答复 agent）。
+        """
         method = message["method"]
         params = message.get("params") or {}
-        response: dict = {
-            "jsonrpc": "2.0",
-            "id": message["id"],
-            "error": {"code": ERR_METHOD_NOT_FOUND, "message": f"baton 不支持 {method}"},
-        }
-        if self._server_request_handler is not None:
-            try:
-                response = {
-                    "jsonrpc": "2.0",
-                    "id": message["id"],
-                    "result": self._server_request_handler(method, params),
-                }
-            except Exception as exc:  # noqa: BLE001 - handler 异常必须回给 agent，不能炸读循环
-                response = {
-                    "jsonrpc": "2.0",
-                    "id": message["id"],
-                    "error": {"code": ERR_METHOD_NOT_FOUND, "message": str(exc)},
-                }
-        asyncio.get_running_loop().create_task(self._send_quiet(self._frame(response)))
+        response = await self._server_request_response(message["id"], method, params)
+        await self._send_quiet(self._frame(response))
+
+    async def _server_request_response(self, request_id: object, method: str, params: dict) -> dict:
+        """算出反向请求的应答帧：正常给 result，异常给 error。"""
+        if self._server_request_handler is None:
+            return self._error_response(request_id, ERR_METHOD_NOT_FOUND, f"baton 不支持 {method}")
+        try:
+            result = self._server_request_handler(method, params)
+            if inspect.isawaitable(result):
+                result = await result
+        except HumanRequestTerminated as exc:
+            # 终止语义：专用错误码让 agent 结束本轮（协议文档 §7.1.4）
+            return self._error_response(request_id, exc.code, exc.message)
+        except HumanRequestAnswerInvalid as exc:
+            # 决定内容翻译不成该 provider 的应答格式：参数非法
+            return self._error_response(request_id, ERR_INVALID_ANSWER, str(exc))
+        except Exception as exc:  # noqa: BLE001 - handler 异常必须回给 agent，不能炸读循环
+            return self._error_response(request_id, ERR_METHOD_NOT_FOUND, str(exc))
+        return {"jsonrpc": "2.0", "id": request_id, "result": result}
+
+    @staticmethod
+    def _error_response(request_id: object, code: int, message: str) -> dict:
+        return {"jsonrpc": "2.0", "id": request_id, "error": {"code": code, "message": message}}
+
+    def _cancel_server_requests(self) -> None:
+        """取消在途的反向请求处理任务（连接已死或已关——不再等决定命令）。"""
+        for task in list(self._server_request_tasks):
+            task.cancel()
+        self._server_request_tasks.clear()
 
     async def _send_quiet(self, message: dict) -> None:
         with contextlib.suppress(ConnectionError):

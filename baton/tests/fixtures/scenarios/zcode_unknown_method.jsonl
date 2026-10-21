@@ -1,0 +1,3 @@
+{"op":"marker", "filename":"zcode_markers.txt"}
+{"op":"server_request", "method":"interaction/requestOfficialMcpAuthHeaders", "timeout":5, "params":{"providerId":"account:glm"}}
+{"op":"events","events":[{"type":"turn.started","turnId":"turn_1","payload":{}},{"type":"model.streaming","payload":{"kind":"text_delta","delta":"继续","assistantMessageId":"m1"}},{"type":"turn.completed","turnId":"turn_1","payload":{"resultType":"success"}}]}

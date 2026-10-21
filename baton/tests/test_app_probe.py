@@ -124,6 +124,8 @@ class FakeProvider:
         binding: Binding | None,
         agent: str | None = None,
         thought_level: str | None = None,
+        *,
+        human_request_wait: bool = True,
     ) -> FakeSession:
         self.seen_binding = binding
         if binding is None or binding.agent_session_id is None:
@@ -222,6 +224,8 @@ def test_probe_agent_unreachable_exit_code(monkeypatch, tmp_path: Path) -> None:
             binding: Binding | None,
             agent: str | None = None,
             thought_level: str | None = None,
+            *,
+            human_request_wait: bool = True,
         ) -> FakeSession:
             raise ConnectionError("agent 子进程退出（exit=1）")
 

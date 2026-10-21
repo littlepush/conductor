@@ -25,6 +25,7 @@ import ctypes
 import os
 from collections.abc import AsyncIterator, Callable
 from enum import Enum
+from typing import Any
 
 from baton.events import (
     EVENT_ERROR,
@@ -74,12 +75,14 @@ class TurnRunner:
         self._command_queue: asyncio.Queue = asyncio.Queue()
         self._valid_prompt_received = False
         self._cancel_event = asyncio.Event()
+        # 在途会话：人工请求决定命令要交给它执行（run_turn 时填入）
+        self._session: Any = None
         channel.on_command = self.handle_command
 
     # ---- 命令入口（通道收循环回调，同步） ----
 
     def handle_command(self, cmd: dict) -> None:
-        """命令分发：cancel 置位、prompt 入队或拒绝、未知命令回 error。"""
+        """命令分发：cancel 置位、prompt 入队或拒绝、人工请求决定转交会话、未知命令回 error。"""
         name = cmd.get("cmd")
         if name == "cancel_turn":
             self._cancel_event.set()
@@ -99,6 +102,9 @@ class TurnRunner:
                 )
                 return
             self._command_queue.put_nowait(cmd)
+            return
+        if name == "human_request_resolve":
+            self._handle_human_request_resolve(cmd)
             return
         self._fire_error(
             "unknown_command", f"未知命令：{name}", recoverable=False, cmd_id=cmd.get("cmd_id")
@@ -172,6 +178,7 @@ class TurnRunner:
         if self.state is not TurnState.WAIT_PROMPT:
             raise RuntimeError(f"run_turn 只能在 WAIT_PROMPT 阶段调用（当前 {self.state}）")
         self.state = TurnState.RUNNING
+        self._session = session
         stop_reason: str | None = None
 
         async def watcher() -> None:
@@ -205,6 +212,46 @@ class TurnRunner:
     async def send_event(self, event: BatonEvent) -> None:
         """事件单出口上行（通道内暂存 + 断线整体重发）。"""
         await self._channel.send_event_frame(event.to_dict())
+
+    def _handle_human_request_resolve(self, cmd: dict) -> None:
+        """人工请求决定命令（human_request_resolve）：转交在途会话执行。
+
+        命令字段（协议文档 §3）：
+        - request_id：对应挂起请求的标识（必需）；
+        - action：terminate（终止本轮）或 answer（给出答案）；
+        - choice / text：answer 时的选项与补充说明；
+        - job_id：baton 不感知（启动参数与 attach 帧都不带 job_id），
+          仅供 server 内部路由与日志关联，忽略即可。
+        """
+        cmd_id = cmd.get("cmd_id")
+        if cmd.get("session_id") != self._ctx.session_id:
+            self._fire_error(
+                "session_mismatch", "session 与连接不符", recoverable=False, cmd_id=cmd_id
+            )
+            return
+        session = self._session
+        if session is None:
+            self._fire_error(
+                "bad_params",
+                "当前 turn 没有在途会话，人工请求决定无法执行",
+                recoverable=False,
+                cmd_id=cmd_id,
+            )
+            return
+        resolved = session.resolve_human_request(
+            cmd.get("request_id"),
+            cmd.get("action"),
+            cmd.get("choice"),
+            cmd.get("text"),
+        )
+        if not resolved:
+            # 迟到的决定（请求已被解除或从未存在）：幂等回绝，不影响 turn
+            self._fire_error(
+                "bad_params",
+                f"人工请求决定找不到对应的挂起请求：request_id={cmd.get('request_id')}",
+                recoverable=True,
+                cmd_id=cmd_id,
+            )
 
     def request_cancel(self) -> None:
         """请求取消在途 turn（SIGTERM 优雅路径与 cancel_turn 命令共用入口）。

@@ -54,6 +54,8 @@ class Provider(Protocol):
         binding: Binding | None,
         agent: str | None = None,
         thought_level: str | None = None,
+        *,
+        human_request_wait: bool = True,
     ) -> AgentSession:
         """spawn → initialize（含补丁匹配）→ resume / load（吞 replay）/ new。
 
@@ -62,7 +64,9 @@ class Provider(Protocol):
         agent 非空时在会话建立后、session_started 上报前切换 mode
         （评审决策 11；未知 agent → StartupCheckError，退出码 2）；
         thought_level 非空时同位设置推理力度档位（设计 D3/D4）：
-        无法生效时降级不抛异常，原因记录在 session.thought_level_apply_error。
+        无法生效时降级不抛异常，原因记录在 session.thought_level_apply_error；
+        human_request_wait 为 False 时表示没有 server 可询问（probe 调试模式）：
+        人工请求照样上报，但不挂起等待，直接以终止语义应答 agent。
         """
         ...
 
@@ -87,6 +91,20 @@ class AgentSession(Protocol):
 
     async def cancel(self) -> None:
         """取消在途 turn（ACP：session/cancel 通知）。"""
+        ...
+
+    def resolve_human_request(
+        self,
+        request_id: object,
+        action: object,
+        choice: object,
+        text: object,
+    ) -> bool:
+        """执行 server 下发的人工请求决定（human_request_resolve 命令）。
+
+        返回 True 表示找到了对应的挂起请求并已唤醒等待方；False 表示找不到
+        （迟到的决定，幂等回绝）。没有人工请求能力的 provider 恒返回 False。
+        """
         ...
 
     async def close(self) -> None:

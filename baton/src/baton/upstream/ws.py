@@ -98,6 +98,10 @@ class WsChannel:
         self._ack_event = asyncio.Event()
         self._down_event = asyncio.Event()
         self._close_code: int | None = None
+        # attach 被拒是终态：不再重连（避免反复打扰已被拒绝的 server）
+        self._attach_rejected = False
+        # 主动重连的任务（连接断了就重连，不等下一次发送）
+        self._reconnect_tasks: set[asyncio.Task] = set()
 
     # ---- 连接与握手 ----
 
@@ -160,11 +164,13 @@ class WsChannel:
                     self._connected = True
                     return
                 except AttachRejected:
+                    self._attach_rejected = True
                     raise
                 except InvalidStatus as exc:
                     status = exc.response.status_code
                     if status == HANDSHAKE_REJECT_STATUS:
                         # 传输层鉴权失败：终态，不重试（与 attach 被拒同语义）
+                        self._attach_rejected = True
                         raise AttachRejected(f"握手被拒（HTTP {status}：令牌缺失或无效）") from exc
                     delay = await self._backoff_sleep(delay)
                 except (TimeoutError, ConnectionClosed, OSError) as exc:
@@ -253,6 +259,33 @@ class WsChannel:
         finally:
             self._down_event.set()
             self._connected = False
+            self._schedule_reconnect()
+
+    # ---- 主动重连 ----
+
+    def _schedule_reconnect(self) -> None:
+        """连接断了就主动重连，不等下一次发送。
+
+        挂起中的人工请求必需这个行为：agent 在等答复，baton 这时没有新事件可发，
+        若等下一次发送才重连，server 就永远收不到那条 human_request 事件，
+        决定也就下不来。
+        """
+        if self._closed or self._attach_rejected:
+            return
+        if self._reconnect_lock.locked():
+            # 已经在重连流程里（重连会把暂存整体重发，不必再起一个）
+            return
+        task = asyncio.get_running_loop().create_task(self._reconnect_after_drop())
+        self._reconnect_tasks.add(task)
+        task.add_done_callback(self._reconnect_tasks.discard)
+
+    async def _reconnect_after_drop(self) -> None:
+        """主动重连：连上后把暂存事件整体重发（与发送时触发重连同一条路径）。"""
+        try:
+            await self._ensure_connected()
+        except (ConnectionError, AttachRejected, TimeoutError):
+            # 通道已关闭、attach 被拒或握手超时：不再重试（终态由调用方处理）
+            return
 
     # ---- 关闭 ----
 
@@ -260,6 +293,9 @@ class WsChannel:
         """优雅关闭：close 握手保证发送缓冲送达；超时直接放弃不重试（§2.11）。"""
         self._closed = True
         self._connected = False
+        for task in list(self._reconnect_tasks):
+            task.cancel()
+        self._reconnect_tasks.clear()
         if self._recv_task is not None:
             self._recv_task.cancel()
             with contextlib.suppress(asyncio.CancelledError):
