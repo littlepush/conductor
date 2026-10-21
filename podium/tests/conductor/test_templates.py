@@ -359,6 +359,31 @@ def test_config_blank_rejected() -> None:
     expect_invalid(make_body(step_a={"config": None}), "config")
 
 
+def test_on_human_request_field() -> None:
+    """on_human_request：agent 步骤可声明 terminate；human 步骤不得声明；
+    其它取值被拒（pause 的等待语义随后续阶段落地）。"""
+    # 缺省不声明 → 合法（缺省就是 terminate）
+    validate_template(make_body())
+    # 显式声明 terminate → 合法
+    validate_template(make_body(step_a={"on_human_request": "terminate"}))
+    # 其它取值被拒
+    expect_invalid(
+        make_body(step_a={"on_human_request": "pause"}),
+        "on_human_request",
+        "terminate",
+    )
+    expect_invalid(
+        make_body(step_a={"on_human_request": "wait"}),
+        "on_human_request",
+    )
+    # human 步骤不得声明
+    expect_invalid(
+        make_body(step_a={"type": "human", "config": "c", "on_human_request": "terminate"}),
+        "human",
+        "on_human_request",
+    )
+
+
 def test_name_and_limits() -> None:
     """模板名 __ 前缀被拒；步骤数 / 转移数 / max_loops / format_retries 上限。"""
     with pytest.raises(TemplateInvalid) as exc_info:

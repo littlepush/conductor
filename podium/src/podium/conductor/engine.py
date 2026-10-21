@@ -43,6 +43,11 @@ from podium.conductor.contracts import (
     extract_output,
     parse_json_block,
 )
+from podium.conductor.human_request import (
+    HUMAN_REQUEST_STOP_REASON,
+    ON_HUMAN_REQUEST_TERMINATE,
+    question_reply,
+)
 from podium.conductor.jobs import ActiveTurn
 from podium.conductor.renderer import (
     PROMPT_ASSEMBLY_ERROR,
@@ -310,6 +315,10 @@ class Engine:
                             key = (step_id, int(matched))
                             rule_usage[key] = rule_usage.get(key, 0) + 1
             while True:
+                # 本轮 job 的人工请求收尾标记：agent 运行中发起人工请求并按
+                # terminate 收尾时，baton_ws 把决定与请求原文写在 job 上下文上
+                # （None = 本轮没有人工请求收尾）
+                human_request: dict | None = None
                 # ---- 推进前检查（P2：取消 / 超时空窗闭合——到点恰在两 job
                 # 之间时，下一个 job 不再 spawn） ----
                 if handle.user_cancel_requested:
@@ -532,6 +541,9 @@ class Engine:
                     outcome = await self._run_with_step_timeout(
                         jctx, decider, step.get("timeout_seconds")
                     )
+                    # 人工请求收尾标记（terminate 决定下发后由 baton_ws 写入；
+                    # baton 收到决定才会收尾，故此处取值必定已定）
+                    human_request = jctx.human_request
                     job_row = await self._store.get_job(job_id)
                     if job_row is not None:
                         jobs.append(job_row)
@@ -560,6 +572,28 @@ class Engine:
                         status="failed",
                         error_code="turn_timeout",
                         error_message=f"编排 turn 超过总时长上限（{turn_timeout}s）",
+                        jobs=jobs,
+                        template=template,
+                    )
+                    return
+
+                if human_request is not None and human_request.get("action") == (
+                    ON_HUMAN_REQUEST_TERMINATE
+                ):
+                    # 人工请求收尾（terminate）：本轮结束，turn 终态 =
+                    # completed + stop_reason=human_request（无错误码），回复 =
+                    # 问题原文——final_response 规则在该 stop_reason 下不适用
+                    # （配了产物也交付问题）。提问的步骤没达成目标（产出只是
+                    # 问题），流程停在该步骤：不写产物、不做转移评估。
+                    await self._finalize_turn(
+                        handle=handle,
+                        turn_id=turn_id,
+                        session_id=session_id,
+                        status="completed",
+                        stop_reason=HUMAN_REQUEST_STOP_REASON,
+                        response_text=await self.human_request_reply(
+                            turn_id, job_id, human_request
+                        ),
                         jobs=jobs,
                         template=template,
                     )
@@ -1082,15 +1116,33 @@ class Engine:
         template,
         error_code=None,
         error_message=None,
+        stop_reason=None,
+        response_text=None,
     ) -> None:
-        """turn 终态落库（回复按 final_response 规则计算 §4.2）+ usage 汇总 + 帧。"""
+        """turn 终态落库（回复按 final_response 规则计算 §4.2）+ usage 汇总 + 帧。
+
+        stop_reason：人工请求收尾时写 human_request（podium 的判定值，与
+        agent 自己上报的 stop_reason 是两个来源）。
+        response_text：显式给定回复时用它（人工请求收尾：问题原文，
+        final_response 规则在该 stop_reason 下不适用）；不给则按 final_response
+        规则计算。
+        """
         fields: dict[str, Any] = {"status": status, "finished_at": now_ts()}
         if status == "completed":
-            fields["response_text"] = await self._final_response_text(turn_id, jobs, template)
+            fields["response_text"] = (
+                response_text
+                if response_text is not None
+                else await self._final_response_text(turn_id, jobs, template)
+            )
         else:
             fields["response_text"] = None  # 失败 / 中断终态回复恒为空（§4.2）
+        if stop_reason:
+            fields["stop_reason"] = stop_reason
         if error_code:
             fields["error_code"] = error_code
+        elif stop_reason == HUMAN_REQUEST_STOP_REASON:
+            # 人工请求收尾不带错误码（问题已交付，不是出错）
+            fields["error_code"] = None
         if error_message:
             fields["error_message"] = error_message[:4096]
         # usage / 时长汇总（§4.8）：各 job 累加
@@ -1120,6 +1172,17 @@ class Engine:
             self._manager.release_orchestration(turn_id)
 
     # ---- 查询辅助 ----
+
+    async def human_request_reply(self, turn_id: str, job_id: str | None, request: dict) -> str:
+        """人工请求收尾的回复文本（问题原文必定到达用户）。
+
+        优先取该 job 的最终 assistant 消息（里面含问题时直接用）；否则用
+        事件里的标题与正文合成——事件里有完整问题原文，不依赖 agent 配合。
+        """
+        title = str(request.get("title") or "")
+        description = str(request.get("description") or "")
+        assistant = await self._job_response_text(turn_id, job_id) if job_id else None
+        return question_reply(assistant, title, description)
 
     async def _final_response_text(self, turn_id: str, jobs: list[dict], template: dict):
         """turn 成功终态的回复（§4.2）：引用 key 取 content；缺省取最后执行的

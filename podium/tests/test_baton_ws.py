@@ -12,6 +12,7 @@
 
 import asyncio
 import json
+import secrets
 from dataclasses import replace
 
 import aiohttp
@@ -206,6 +207,197 @@ async def test_prompt_delivered_after_session_started(podium_config) -> None:
         assert row["duration_ms"] == 100
         # binding 冗余补记（session_started 的 agent_session_id）
         assert await pod.store.get_binding(session_id, "fake") == "sess_provider_1"
+
+
+async def open_orchestrated_job_turn(pod, session_id: str, template: dict, step_id: str = "a"):
+    """登记一个编排 turn 的在途 job 上下文（WS 通道测试用）。
+
+    编排 turn 的 job 上下文由引擎创建（引擎调 adopt_job_context 登记令牌与
+    活跃映射）；这里手工搭一条，等价于「模板快照里的步骤属性可被解析」。
+    """
+    from podium.conductor.jobs import ActiveTurn
+    from podium.ids import new_job_id, new_turn_id, now_ts
+
+    turn_id = new_turn_id()
+    job_id = new_job_id()
+    now = now_ts()
+    await pod.store.insert_turn(
+        turn_id=turn_id,
+        session_id=session_id,
+        provider="fake",
+        agent=None,
+        workdir="/tmp/x",
+        prompt_blocks=[{"type": "text", "text": "x"}],
+        status="running",
+        created_at=now,
+        mode="orchestrated",
+        template_name=template.get("name", "t"),
+        template_version=1,
+        template_json=json.dumps(template, ensure_ascii=False),
+    )
+    await pod.store.insert_job(
+        job_id=job_id,
+        turn_id=turn_id,
+        session_id=session_id,
+        kind="step",
+        step_id=step_id,
+        iteration=1,
+        seq=1,
+        provider="fake",
+        agent=None,
+        workdir="/tmp/x",
+        conversation=step_id,
+        prompt_json="[]",
+        status="running",
+        created_at=now,
+    )
+    ctx = ActiveTurn(
+        turn_id=turn_id,
+        session_id=session_id,
+        provider="fake",
+        agent=None,
+        workdir="/tmp/x",
+        prompt_blocks=[{"type": "text", "text": "x"}],
+        token=secrets.token_urlsafe(32),
+        created_at=now,
+        job_id=job_id,
+        job_provider="fake",
+        conversation=step_id,
+    )
+    pod.turn_manager.adopt_job_context(ctx)
+    return ctx
+
+
+def human_request_event(session_id: str, event_id: str, **data) -> dict:
+    """人工请求事件帧（协议 §5.2 的载荷形态）。"""
+    payload = {
+        "request_id": "hr_1",
+        "kind": "question",
+        "title": "请确认数据库类型",
+        "description": "PostgreSQL 还是 MySQL",
+        "options": ["PostgreSQL", "MySQL"],
+    }
+    payload.update(data)
+    return make_event("human_request", event_id=event_id, session_id=session_id, **payload)
+
+
+@pytest.mark.asyncio
+async def test_human_request_dispatches_terminate_decision(podium_config) -> None:
+    """人工请求事件 → server 下发 human_request_resolve（action=terminate）。"""
+    async with running_podium(podium_config) as pod:
+        session_id = await make_session(pod.store)
+        ctx = await open_active_turn(pod, session_id)
+        ws_session = await connect_ws(pod, ctx.token)
+        ws = ws_session[0]
+        try:
+            reply = await attach(ws, ctx, instance="baton@test/aaaaaa")
+            assert reply.type == aiohttp.WSMsgType.TEXT
+            await send_event(ws, human_request_event(session_id, "ev_hr_1"))
+            reply = await asyncio.wait_for(ws.receive(), timeout=5)
+            assert reply.type == aiohttp.WSMsgType.TEXT
+            frame = json.loads(reply.data)
+            assert frame["cmd"] == "human_request_resolve"
+            assert frame["action"] == "terminate"
+            assert frame["request_id"] == "hr_1"
+            assert frame["session_id"] == session_id
+            assert frame["job_id"] == ctx.job_id
+            assert frame["cmd_id"]
+        finally:
+            await close_ws(ws_session)
+        # 决定与请求原文记在 job 上下文上（引擎据此写终态与回复）
+        assert ctx.human_request["action"] == "terminate"
+        assert ctx.human_request["title"] == "请确认数据库类型"
+        assert ctx.human_request["description"] == "PostgreSQL 还是 MySQL"
+
+
+@pytest.mark.asyncio
+async def test_human_request_uses_step_attribute(podium_config) -> None:
+    """步骤属性 on_human_request 决定处理方式；未实现的方式按 terminate 处理
+    （不能不回决定——baton 会一直挂着等）。"""
+    template = {
+        "name": "t",
+        "entry": "a",
+        "steps": {"a": {"provider": "fake", "config": "c", "on_human_request": "pause"}},
+        "transitions": [{"from": "a", "when": {"status": "completed"}, "to": None}],
+    }
+    async with running_podium(podium_config) as pod:
+        session_id = await make_session(pod.store)
+        ctx = await open_orchestrated_job_turn(pod, session_id, template)
+        ws_session = await connect_ws(pod, ctx.token)
+        ws = ws_session[0]
+        try:
+            reply = await attach(ws, ctx, instance="baton@test/aaaaaa")
+            assert reply.type == aiohttp.WSMsgType.TEXT
+            await send_event(ws, human_request_event(session_id, "ev_hr_1"))
+            reply = await asyncio.wait_for(ws.receive(), timeout=5)
+            frame = json.loads(reply.data)
+            assert frame["cmd"] == "human_request_resolve"
+            assert frame["action"] == "terminate"
+        finally:
+            await close_ws(ws_session)
+
+
+@pytest.mark.asyncio
+async def test_human_request_turn_finished_writes_stop_reason(podium_config) -> None:
+    """人工请求收尾：turn 与 job 的 stop_reason 写 human_request（podium 的
+    判定值，与 agent 自己上报的取值是两个来源）。"""
+    async with running_podium(podium_config) as pod:
+        session_id = await make_session(pod.store)
+        ctx = await open_active_turn(pod, session_id)
+        ws_session = await connect_ws(pod, ctx.token)
+        ws = ws_session[0]
+        try:
+            reply = await attach(ws, ctx, instance="baton@test/aaaaaa")
+            assert reply.type == aiohttp.WSMsgType.TEXT
+            await send_event(ws, human_request_event(session_id, "ev_hr_1"))
+            await asyncio.wait_for(ws.receive(), timeout=5)  # 决定帧
+            await send_event(
+                ws,
+                make_event(
+                    "turn_finished",
+                    event_id="ev_finish",
+                    session_id=session_id,
+                    stop_reason="cancelled",
+                    duration_ms=100,
+                ),
+            )
+            await asyncio.sleep(0.3)
+        finally:
+            await close_ws(ws_session)
+        turn_row = await pod.store.get_turn(ctx.turn_id)
+        assert turn_row["stop_reason"] == "human_request"
+        job_row = await pod.store.get_job(ctx.job_id)
+        assert job_row["stop_reason"] == "human_request"
+
+
+@pytest.mark.asyncio
+async def test_turn_finished_without_human_request_keeps_agent_stop_reason(
+    podium_config,
+) -> None:
+    """没有人工请求时，stop_reason 照 agent 上报的值写（既有行为不变）。"""
+    async with running_podium(podium_config) as pod:
+        session_id = await make_session(pod.store)
+        ctx = await open_active_turn(pod, session_id)
+        ws_session = await connect_ws(pod, ctx.token)
+        ws = ws_session[0]
+        try:
+            reply = await attach(ws, ctx, instance="baton@test/aaaaaa")
+            assert reply.type == aiohttp.WSMsgType.TEXT
+            await send_event(
+                ws,
+                make_event(
+                    "turn_finished",
+                    event_id="ev_finish",
+                    session_id=session_id,
+                    stop_reason="end_turn",
+                    duration_ms=100,
+                ),
+            )
+            await asyncio.sleep(0.3)
+        finally:
+            await close_ws(ws_session)
+        turn_row = await pod.store.get_turn(ctx.turn_id)
+        assert turn_row["stop_reason"] == "end_turn"
 
 
 @pytest.mark.asyncio

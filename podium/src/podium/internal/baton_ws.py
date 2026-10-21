@@ -26,6 +26,12 @@ from aiohttp import WSMsgType, web
 from podium import __version__
 from podium.aggregator import AggregatedMessage, tool_call_row_from_event
 from podium.appkeys import KEY_BUS, KEY_STORE, KEY_TURN_MANAGER, REQUEST_TURN_CTX
+from podium.conductor.human_request import (
+    HUMAN_REQUEST_STOP_REASON,
+    ON_HUMAN_REQUEST_PAUSE,
+    ON_HUMAN_REQUEST_TERMINATE,
+    resolve_on_human_request,
+)
 from podium.ids import new_command_id, now_ts
 from podium.turn_manager import ActiveTurn
 
@@ -192,10 +198,92 @@ async def _insert_aggregated(store, bus, ctx: ActiveTurn, msg: AggregatedMessage
     )
 
 
+def _human_request_terminated(ctx: ActiveTurn) -> bool:
+    """本 job 是否按 terminate 收尾（人工请求 → 决定下发 → agent 收尾）。"""
+    request = ctx.human_request
+    return bool(request) and request.get("action") == ON_HUMAN_REQUEST_TERMINATE
+
+
+async def _resolve_on_human_request(store, ctx: ActiveTurn) -> str:
+    """按当前 job 所在步骤解析 on_human_request（缺省 terminate）。
+
+    模板快照取自 turn 行（发布时的快照，复现依据）；简单 turn 没有模板，
+    走缺省值。
+    """
+    if ctx.job_id is None:
+        return ON_HUMAN_REQUEST_TERMINATE
+    job_row = await store.get_job(ctx.job_id)
+    turn_row = await store.get_turn(ctx.turn_id)
+    if job_row is None or turn_row is None or not turn_row.get("template_json"):
+        return ON_HUMAN_REQUEST_TERMINATE
+    try:
+        body = json.loads(turn_row["template_json"])
+    except (json.JSONDecodeError, TypeError):
+        return ON_HUMAN_REQUEST_TERMINATE
+    steps = body.get("steps") if isinstance(body, dict) else None
+    step = steps.get(job_row["step_id"]) if isinstance(steps, dict) else None
+    if not isinstance(step, dict):
+        return ON_HUMAN_REQUEST_TERMINATE
+    return resolve_on_human_request(step)
+
+
+async def _handle_human_request(app: web.Application, ctx: ActiveTurn, data: dict) -> None:
+    """agent 发起的人工请求：按步骤属性决定并下发（协议 §3 / §7.1）。
+
+    baton 收到反向请求后一律挂起（不应答 agent）并上报，等本函数下发决定
+    命令。决定只有两种：
+    - terminate：baton 以专用错误码应答 agent，agent 收尾，本轮结束；
+    - answer：把答案回传给 agent，agent 继续执行（等待语义随后续阶段落地）。
+
+    决定与请求原文记在 job 上下文上：引擎与 turn 管理器据此写终态
+    （completed + stop_reason=human_request）与回复（问题原文）。
+    """
+    store = app[KEY_STORE]
+    turn_manager = app[KEY_TURN_MANAGER]
+    request_id = str(data.get("request_id") or "")
+    title = str(data.get("title") or "")
+    description = str(data.get("description") or "")
+    existing = ctx.human_request
+    if existing and existing.get("request_id") == request_id and existing.get("delivered"):
+        # 同一请求的决定已送达（baton 断线重连会整体重发事件），不重复下发
+        return
+    mode = await _resolve_on_human_request(store, ctx)
+    if mode == ON_HUMAN_REQUEST_PAUSE:
+        # pause 的等待语义随后续阶段落地；本阶段按 terminate 处理并记录告警
+        # （不能不回决定——baton 收到请求后会一直挂着等决定）。
+        logger.warning(
+            "turn %s 声明的 on_human_request=pause 尚未实现，本轮按 terminate 处理",
+            ctx.turn_id,
+        )
+    action = ON_HUMAN_REQUEST_TERMINATE
+    delivered = await turn_manager.send_command(
+        ctx,
+        "human_request_resolve",
+        extra={
+            "job_id": ctx.job_id,
+            "request_id": request_id,
+            "action": action,
+            "choice": "",
+            "text": "",
+        },
+    )
+    if not delivered:
+        logger.warning("turn %s 的人工请求决定下发失败（无活动连接）", ctx.turn_id)
+    ctx.human_request = {
+        "request_id": request_id,
+        "kind": str(data.get("kind") or ""),
+        "title": title,
+        "description": description,
+        "action": action,
+        "delivered": delivered,
+    }
+
+
 async def _handle_event(
     app: web.Application, conn: BatonConnection, ctx: ActiveTurn, message: dict
 ) -> None:
-    """一条首次出现的事件：落库 + 按类型接线（session_started / turn_finished / error）。"""
+    """一条首次出现的事件：落库 + 按类型接线（session_started / turn_finished /
+    human_request / error）。"""
     store = app[KEY_STORE]
     bus = app[KEY_BUS]
 
@@ -205,6 +293,7 @@ async def _handle_event(
     if not event_id:
         logger.warning("turn %s 收到缺 event_id 的事件帧，忽略", ctx.turn_id)
         return
+    data = message.get("data") if isinstance(message.get("data"), dict) else {}
     # 去重唯一依据 = event_id（数据库唯一约束兜底）；重复 = 断线重发，安静丢弃
     inserted = await store.insert_event(
         event_id=event_id,
@@ -216,9 +305,11 @@ async def _handle_event(
         job_id=ctx.job_id,
     )
     if not inserted:
+        # 重复事件（断线重连时 baton 整体重发）：人工请求的决定下发不能被
+        # 去重挡掉——baton 收到重发的事件后会重新等决定，不下发就一直挂着。
+        if event == "human_request":
+            await _handle_human_request(app, ctx, data)
         return
-
-    data = message.get("data") if isinstance(message.get("data"), dict) else {}
     if event == "session_started" and not conn.prompt_sent:
         # prompt 时机契约（协议 §3）：收到 session_started 后下发，每连接只发一条
         conn.prompt_sent = True
@@ -283,17 +374,26 @@ async def _handle_event(
         )
         if row is not None:
             await store.upsert_tool_call(row)
+    elif event == "human_request":
+        # agent 发起的人工请求：按步骤属性决定并下发（协议 §3 / §7.1）
+        await _handle_human_request(app, ctx, data)
     elif event == "turn_finished":
         # 先冲刷聚合缓冲（闭合消息 ended_at = turn_finished 的 ts），再先行置态
         closed = ctx.aggregator.flush(ts)
         if closed is not None:
             await _insert_aggregated(store, bus, ctx, closed)
-        ctx.stop_reason = data.get("stop_reason")
+        # agent 自己上报的 stop_reason（枚举不变）；人工请求收尾时 podium 写
+        # 自己的判定值 human_request——两者来源不同，不要混用。
+        raw_stop_reason = data.get("stop_reason")
+        ctx.stop_reason = raw_stop_reason
+        stop_reason = (
+            HUMAN_REQUEST_STOP_REASON if _human_request_terminated(ctx) else raw_stop_reason
+        )
         usage = data.get("usage")
         usage_json = json.dumps(usage, ensure_ascii=False) if usage is not None else None
         await store.update_turn(
             ctx.turn_id,
-            stop_reason=ctx.stop_reason,
+            stop_reason=stop_reason,
             finished_at=ts,
             duration_ms=data.get("duration_ms"),
             usage_json=usage_json,
@@ -309,7 +409,7 @@ async def _handle_event(
             )
             await store.update_job(
                 ctx.job_id,
-                stop_reason=ctx.stop_reason,
+                stop_reason=stop_reason,
                 finished_at=ts,
                 duration_ms=data.get("duration_ms"),
                 usage_json=json.dumps(merged, ensure_ascii=False) if merged else None,

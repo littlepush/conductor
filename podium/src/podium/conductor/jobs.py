@@ -93,6 +93,11 @@ class ActiveTurn:
     orchestration: Any | None = None
     # 契约提取结果（decider 写入，引擎转移评估读取；§4.3）
     extracted_output: dict | None = None
+    # 人工请求（agent 运行中发起，需要人应答）：决定与请求原文。
+    # baton_ws 收到 human_request 事件后按步骤属性决定并下发命令，决定与
+    # 原文记在这里；引擎与 turn 管理器据此写终态（stop_reason=human_request）
+    # 与回复（问题原文）。
+    human_request: dict[str, Any] | None = None
 
 
 def reconcile_exit(

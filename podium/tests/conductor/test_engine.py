@@ -21,6 +21,7 @@ import pytest_asyncio
 from podium.bus import Bus
 from podium.conductor.engine import Engine, OrchestrationHandle, merge_usage
 from podium.conductor.jobs import JobOutcome
+from podium.conductor.turn_exit import classify_turn_exit
 from podium.db import Database
 from podium.ids import new_turn_id, now_ts
 from podium.store import Store
@@ -45,11 +46,17 @@ class FakeRunner:
     def __init__(self, store: Store):
         self.store = store
         self.scripts: dict[tuple[str, str], list[tuple[list[str], str]]] = {}
+        self.human_requests: dict[tuple[str, str], dict] = {}
         self.executions: list[dict] = []  # 每次执行的观测（prompt / ctx 状态）
         self.retry_decider = None
 
     def script(self, kind: str, step_id: str, *rounds: tuple[list[str], str]) -> None:
         self.scripts[(kind, step_id)] = list(rounds)
+
+    def human_request(self, kind: str, step_id: str, request: dict) -> None:
+        """该步骤的 job 按人工请求收尾（模拟 baton_ws 下发 terminate 决定后
+        在 job 上下文上留下的标记）。"""
+        self.human_requests[(kind, step_id)] = request
 
     async def run_job(self, ctx, *, retry_decider=None):
         decider = retry_decider if retry_decider is not None else self.retry_decider
@@ -78,6 +85,10 @@ class FakeRunner:
         )
         if ctx.job_id is not None:
             await self.store.update_job(ctx.job_id, status="running", started_at=now_ts())
+        request = self.human_requests.get(key)
+        if request is not None:
+            # 人工请求收尾标记（baton_ws 下发 terminate 决定后写在 job 上下文上）
+            ctx.human_request = dict(request)
         if status == "completed":
             for text in texts:
                 await self.store.insert_message(
@@ -441,6 +452,137 @@ async def test_failed_job_routes_by_status_or_fails(store) -> None:
     row2 = await store.get_turn(turn_id2)
     assert row2["status"] == "error"
     assert row2["response_text"] is None
+
+
+# ---- 人工请求收尾（terminate） ----
+
+
+@pytest.mark.asyncio
+async def test_human_request_terminate_closes_turn_with_question(store) -> None:
+    """人工请求按 terminate 收尾：turn 终态 = completed + stop_reason=
+    human_request（无错误码），回复 = 问题原文，后续步骤不再执行。"""
+    turn_id = new_turn_id()
+    await make_turn(store, "cs_e", turn_id)
+    runner = FakeRunner(store)
+    # agent 收到终止错误码后没有任何输出（实测：opencode 的表现）
+    runner.script("step", "a", ([], "completed"))
+    runner.script("step", "b", (["B 的输出"], "completed"))
+    runner.human_request(
+        "step",
+        "a",
+        {
+            "request_id": "hr_1",
+            "kind": "question",
+            "title": "请确认数据库类型",
+            "description": "PostgreSQL 还是 MySQL",
+            "action": "terminate",
+        },
+    )
+    engine = Engine(store=store, bus=Bus(), runner=runner, manager=None)
+    await engine.run_turn(
+        turn_id=turn_id,
+        session_id="cs_e",
+        template=make_template(),
+        workdir="/tmp/x",
+        prompt_blocks=[{"type": "text", "text": "x"}],
+        default_provider="fake",
+    )
+    row = await store.get_turn(turn_id)
+    assert row["status"] == "completed"
+    assert row["stop_reason"] == "human_request"
+    assert row["error_code"] is None
+    # 回复 = 问题原文（事件里的标题与正文合成）
+    assert row["response_text"] == "请确认数据库类型\nPostgreSQL 还是 MySQL"
+    # 流程在提问的步骤收住：后续步骤不执行
+    jobs = await store.list_jobs_by_turn(turn_id)
+    assert [j["step_id"] for j in jobs] == ["a"]
+    # 异常收尾标记：completed + stop_reason=human_request 也算异常收尾
+    assert classify_turn_exit(row) == "human_request"
+
+
+@pytest.mark.asyncio
+async def test_human_request_terminate_reply_prefers_assistant_question(store) -> None:
+    """agent 自己把问题写进了最终回复 → 直接用它的回复（不合成）。"""
+    turn_id = new_turn_id()
+    await make_turn(store, "cs_e", turn_id)
+    runner = FakeRunner(store)
+    runner.script(
+        "step",
+        "a",
+        (["我的问题是：PostgreSQL 还是 MySQL，请确认"], "completed"),
+    )
+    runner.human_request(
+        "step",
+        "a",
+        {
+            "request_id": "hr_1",
+            "kind": "question",
+            "title": "请确认数据库类型",
+            "description": "PostgreSQL 还是 MySQL",
+            "action": "terminate",
+        },
+    )
+    engine = Engine(store=store, bus=Bus(), runner=runner, manager=None)
+    await engine.run_turn(
+        turn_id=turn_id,
+        session_id="cs_e",
+        template=make_template(),
+        workdir="/tmp/x",
+        prompt_blocks=[{"type": "text", "text": "x"}],
+        default_provider="fake",
+    )
+    row = await store.get_turn(turn_id)
+    assert row["status"] == "completed"
+    assert row["stop_reason"] == "human_request"
+    assert row["response_text"] == "我的问题是：PostgreSQL 还是 MySQL，请确认"
+
+
+@pytest.mark.asyncio
+async def test_human_request_terminate_ignores_final_response(store) -> None:
+    """配了 final_response 的模板在人工请求收尾时交付的仍是问题原文
+    （不是产物）。提问的步骤没达成目标（产出只是问题），不写产物。"""
+    turn_id = new_turn_id()
+    await make_turn(store, "cs_e", turn_id)
+    runner = FakeRunner(store)
+    runner.script("step", "a", (["方案正文"], "completed"))
+    runner.human_request(
+        "step",
+        "a",
+        {
+            "request_id": "hr_1",
+            "kind": "question",
+            "title": "请确认数据库类型",
+            "description": "PostgreSQL 还是 MySQL",
+            "action": "terminate",
+        },
+    )
+    engine = Engine(store=store, bus=Bus(), runner=runner, manager=None)
+    template = make_template(
+        steps={
+            "a": {
+                "provider": "fake",
+                "config": "做 A",
+                "artifact": {"name": "plan"},
+            }
+        },
+        transitions=[{"from": "a", "when": {"status": "completed"}, "to": None}],
+        final_response={"artifact": "plan"},
+    )
+    await engine.run_turn(
+        turn_id=turn_id,
+        session_id="cs_e",
+        template=template,
+        workdir="/tmp/x",
+        prompt_blocks=[{"type": "text", "text": "x"}],
+        default_provider="fake",
+    )
+    row = await store.get_turn(turn_id)
+    assert row["status"] == "completed"
+    assert row["stop_reason"] == "human_request"
+    # 回复是问题原文，不是产物
+    assert row["response_text"] == "请确认数据库类型\nPostgreSQL 还是 MySQL"
+    # 提问的步骤没达成目标 → 不写产物（产物不是这次的交付物）
+    assert await store.get_artifact(turn_id, "plan") is None
 
 
 # ---- 契约提取与格式修复重跑 ----

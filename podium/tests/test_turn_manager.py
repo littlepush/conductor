@@ -485,3 +485,52 @@ async def _wait_turn_status(store, turn_id: str, status: str, timeout: float = 5
             return row
         await asyncio.sleep(0.05)
     raise AssertionError(f"turn {turn_id} 未在 {timeout}s 内进入 {status}")
+
+
+# ---- 人工请求（agent 发起） ----
+
+
+@pytest.mark.asyncio
+async def test_simple_turn_human_request_closes_with_question(podium_config, tmp_path) -> None:
+    """简单 turn 遇到 agent 人工请求：终态 = completed +
+    stop_reason=human_request，回复 = 问题原文（简单 turn 没有模板，缺省就是
+    terminate）。"""
+    script_dir = tmp_path / "scripts"
+    script_dir.mkdir(parents=True, exist_ok=True)
+    (script_dir / "main.json").write_text(
+        json.dumps(
+            {
+                "rounds": [
+                    {
+                        "human_request": {
+                            "request_id": "hr_1",
+                            "kind": "question",
+                            "title": "请确认数据库类型",
+                            "description": "PostgreSQL 还是 MySQL",
+                            "options": ["PostgreSQL", "MySQL"],
+                        },
+                        "texts": [],
+                    }
+                ]
+            },
+            ensure_ascii=False,
+        ),
+        encoding="utf-8",
+    )
+    baton_ws = __import__("pathlib").Path(__file__).parent / "e2e" / "fake_baton_ws.py"
+    config = replace(podium_config, baton_exec=str(baton_ws))
+    async with running_podium(config, spawn_env={"ORCH_SCRIPT_DIR": str(script_dir)}) as pod:
+        session_id = await make_session(pod.store)
+        ctx = await pod.turn_manager.publish_turn(
+            session_id=session_id,
+            provider="fake",
+            workdir=str(tmp_path),
+            prompt_blocks=[{"type": "text", "text": "hi"}],
+        )
+        assert ctx.task is not None
+        await asyncio.wait_for(ctx.task, timeout=15)
+        row = await pod.store.get_turn(ctx.turn_id)
+        assert row["status"] == "completed"
+        assert row["stop_reason"] == "human_request"
+        assert row["error_code"] is None
+        assert row["response_text"] == "请确认数据库类型\nPostgreSQL 还是 MySQL"

@@ -29,6 +29,7 @@ from typing import Any
 
 from podium.bus import Bus
 from podium.conductor.engine import Engine, OrchestrationHandle
+from podium.conductor.human_request import HUMAN_REQUEST_STOP_REASON, ON_HUMAN_REQUEST_TERMINATE
 from podium.conductor.jobs import (
     STDERR_TAIL_MAX,
     ActiveTurn,
@@ -568,6 +569,20 @@ class TurnManager:
     async def _run_turn(self, ctx: ActiveTurn) -> None:
         """执行隐式 _main job（spawn/监控/对账/冲刷在 JobRunner）→ turn 终态落库。"""
         outcome: JobOutcome = await self._runner.run_job(ctx)
+        request = ctx.human_request
+        if request is not None and request.get("action") == ON_HUMAN_REQUEST_TERMINATE:
+            # 人工请求收尾（terminate）：turn 终态 = completed +
+            # stop_reason=human_request（无错误码），回复 = 问题原文。
+            # 简单 turn 没有模板，缺省就是 terminate。
+            await self._finalize(
+                ctx,
+                status="completed",
+                stop_reason=HUMAN_REQUEST_STOP_REASON,
+                response_text=await self._engine.human_request_reply(
+                    ctx.turn_id, ctx.job_id, request
+                ),
+            )
+            return
         await self._finalize(
             ctx,
             status=outcome.status,
@@ -594,8 +609,16 @@ class TurnManager:
         error_code: str | None = None,
         error_message: str | None = None,
         exit_code: int | None = None,
+        stop_reason: str | None = None,
+        response_text: str | None = None,
     ) -> None:
-        """终态落库 + 释放活跃映射 / 令牌 + 总线广播（唯一释放出口）。"""
+        """终态落库 + 释放活跃映射 / 令牌 + 总线广播（唯一释放出口）。
+
+        stop_reason：人工请求收尾时写 human_request（podium 的判定值，与
+        agent 自己上报的 stop_reason 是两个来源）。
+        response_text：显式给定回复时用它（人工请求收尾：问题原文）；不给则
+        按既有规则取该 turn 最终 assistant 消息。
+        """
         fields: dict[str, Any] = {"status": status, "finished_at": now_ts()}
         if exit_code is not None:
             fields["exit_code"] = exit_code
@@ -603,7 +626,11 @@ class TurnManager:
             fields["error_code"] = error_code
         if error_message is not None:
             fields["error_message"] = error_message
-        if status == "completed" and ctx.job_id is not None:
+        if stop_reason:
+            fields["stop_reason"] = stop_reason
+        if response_text is not None:
+            fields["response_text"] = response_text
+        elif status == "completed" and ctx.job_id is not None:
             # C6 收敛（§4.11.4）：simple turn 的 final_response 缺省自动对齐
             # ——回复 = 该 turn 最终 assistant 消息全文（失败 / 中断终态为空）
             messages = await self._store.list_job_messages(

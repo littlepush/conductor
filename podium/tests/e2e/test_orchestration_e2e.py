@@ -358,8 +358,159 @@ async def test_turn_timeout_e2e(podium_config, tmp_path) -> None:
         assert [j["step_id"] for j in jobs] == ["archer"]
 
 
-# ---- C5：human + 判断步骤组合路由（自由文本 → 判断步骤契约 → 分支） ----
+# ---- 人工请求（agent 发起，terminate 收尾） ----
 
+QUESTION_PIPELINE = {
+    "name": "question-pipeline",
+    "entry": "ask",
+    "final_response": {"artifact": "plan"},
+    "steps": {
+        "ask": {
+            "provider": "fake",
+            "config": "请先确认数据库类型",
+            "artifact": {"name": "plan"},
+            "on_human_request": "terminate",
+        },
+        "next": {"provider": "fake", "config": "继续做事"},
+    },
+    "transitions": [
+        {"from": "ask", "when": {"status": "completed"}, "to": "next"},
+        {"from": "next", "when": {"status": "completed"}, "to": None},
+    ],
+}
+
+QUESTION_REQUEST = {
+    "request_id": "hr_1",
+    "kind": "question",
+    "title": "请确认数据库类型",
+    "description": "PostgreSQL 还是 MySQL",
+    "options": ["PostgreSQL", "MySQL"],
+}
+
+
+@pytest.mark.asyncio
+async def test_human_request_terminate_delivers_question(podium_config, tmp_path) -> None:
+    """agent 发起人工请求（terminate）：turn 收尾为 completed +
+    stop_reason=human_request（无错误码），回复 = 问题原文；配了 final_response
+    也交付问题而不是产物；流程停在提问的步骤。"""
+    script_dir = tmp_path / "orch-scripts"
+    write_scripts(
+        script_dir,
+        {
+            # agent 收到终止错误码后没有任何输出（实测：opencode 的表现）
+            "ask": [
+                {
+                    "human_request": QUESTION_REQUEST,
+                    "texts": [],
+                    "stop_reason": "cancelled",
+                }
+            ],
+            "next": [{"texts": ["不该执行"]}],
+        },
+    )
+    podium_config = orch_config(podium_config)
+    async with running_podium(podium_config, spawn_env={"ORCH_SCRIPT_DIR": str(script_dir)}) as pod:
+        await create_template(pod, QUESTION_PIPELINE)
+        session_id = await make_session(pod.store, default_provider="fake")
+        turn_id = await publish(pod, session_id, tmp_path, "question-pipeline")
+        detail = await wait_turn_terminal(pod, session_id, turn_id)
+        assert detail["status"] == "completed"
+        assert detail["stop_reason"] == "human_request"
+        assert detail["error_code"] is None
+        # 回复 = 问题原文（事件里的标题与正文合成）
+        assert detail["response"] == "请确认数据库类型\nPostgreSQL 还是 MySQL"
+        # 流程停在提问的步骤：后续步骤不执行
+        jobs = await get_jobs(pod, session_id, turn_id)
+        assert [j["step_id"] for j in jobs] == ["ask"]
+        # 提问的步骤没达成目标 → 不写产物
+        status, arts = await http_json(
+            "GET", f"{pod.base_url}/api/sessions/{session_id}/turns/{turn_id}/artifacts"
+        )
+        assert arts["items"] == []
+
+
+@pytest.mark.asyncio
+async def test_human_request_terminate_keeps_agent_reply_with_question(
+    podium_config, tmp_path
+) -> None:
+    """agent 自己把问题写进了最终回复 → 回复就是它的原文（不合成）。"""
+    script_dir = tmp_path / "orch-scripts"
+    write_scripts(
+        script_dir,
+        {
+            "ask": [
+                {
+                    "human_request": QUESTION_REQUEST,
+                    "texts": ["我的问题是：PostgreSQL 还是 MySQL，请确认"],
+                    "stop_reason": "end_turn",
+                }
+            ],
+            "next": [{"texts": ["不该执行"]}],
+        },
+    )
+    podium_config = orch_config(podium_config)
+    async with running_podium(podium_config, spawn_env={"ORCH_SCRIPT_DIR": str(script_dir)}) as pod:
+        await create_template(pod, QUESTION_PIPELINE)
+        session_id = await make_session(pod.store, default_provider="fake")
+        turn_id = await publish(pod, session_id, tmp_path, "question-pipeline")
+        detail = await wait_turn_terminal(pod, session_id, turn_id)
+        assert detail["status"] == "completed"
+        assert detail["stop_reason"] == "human_request"
+        assert detail["response"] == "我的问题是：PostgreSQL 还是 MySQL，请确认"
+
+
+@pytest.mark.asyncio
+async def test_cancel_while_human_request_pending_exits_baton(podium_config, tmp_path) -> None:
+    """挂起中取消：决定已送达但 agent 还没收尾时取消 → baton 退出，turn 收口
+    为 cancelled（不悬挂）。"""
+    script_dir = tmp_path / "orch-scripts"
+    resolve_dir = tmp_path / "resolves"
+    write_scripts(
+        script_dir,
+        {
+            "ask": [
+                {
+                    "human_request": QUESTION_REQUEST,
+                    "texts": [],
+                    # 决定送达后仍等着不收尾（等取消）
+                    "human_request_wait": 30,
+                }
+            ],
+            "next": [{"texts": ["不该执行"]}],
+        },
+    )
+    podium_config = orch_config(podium_config)
+    async with running_podium(
+        podium_config,
+        spawn_env={
+            "ORCH_SCRIPT_DIR": str(script_dir),
+            "ORCH_RESOLVE_DIR": str(resolve_dir),
+        },
+    ) as pod:
+        await create_template(pod, QUESTION_PIPELINE)
+        session_id = await make_session(pod.store, default_provider="fake")
+        turn_id = await publish(pod, session_id, tmp_path, "question-pipeline")
+        # 等决定送达（baton 记盘）——此刻 baton 挂在等待收尾的状态
+        resolve_file = resolve_dir / "ask.resolve.json"
+        for _ in range(100):
+            if resolve_file.exists():
+                break
+            await asyncio.sleep(0.1)
+        else:
+            raise AssertionError("决定命令未送达 baton")
+        status, body = await http_json(
+            "POST", f"{pod.base_url}/api/sessions/{session_id}/turns/{turn_id}/cancel"
+        )
+        assert status == 202
+        # baton 退出、turn 收口为 cancelled（15s 内收不到就是悬挂了）
+        detail = await wait_turn_terminal(pod, session_id, turn_id, timeout=15)
+        assert detail["status"] == "cancelled"
+        jobs = await get_jobs(pod, session_id, turn_id)
+        assert [j["step_id"] for j in jobs] == ["ask"]
+        assert jobs[0]["status"] == "cancelled"
+
+
+# ---- C5：human + 判断步骤组合路由（自由文本 → 判断步骤契约 → 分支） ----
 HUMAN_JUDGE_PIPELINE = {
     "name": "human-judge",
     "entry": "note",
