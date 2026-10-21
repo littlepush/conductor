@@ -316,15 +316,14 @@ class Engine:
                 current_step = resume_row["step_id"]
                 jobs.extend(await self._store.list_jobs_by_turn(turn_id))
                 seq_box["value"] = max((j["seq"] for j in jobs), default=0)
-                # 迭代次数与循环预算按接续链重建（链上全部环节累计）
-                iterations.update(await resume_rebuild_iterations(self._store, chain))
-                rule_usage.update(await resume_rebuild_rule_usage(self._store, chain))
             if resume_plan is not None:
                 # 维度二接续：从断开步骤起跑；「上一步骤输出」段取进入断开
                 # 步骤那条规则的来源 job 输出（断开步骤是入口步骤时无来源，
-                # 该段整段省略）；迭代次数与循环预算按接续链继承
+                # 该段整段省略）
                 current_step = resume_plan.start_step
                 prev_output = resume_plan.prev_output
+            if resume_mode or resume_plan is not None:
+                # 迭代次数与循环预算按接续链重建（链上全部环节累计）
                 iterations.update(await resume_rebuild_iterations(self._store, chain))
                 rule_usage.update(await resume_rebuild_rule_usage(self._store, chain))
             while True:
