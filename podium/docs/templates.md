@@ -2,7 +2,7 @@
 
 | 项目 | 内容 |
 | --- | --- |
-| 状态 | C5 交付（模板 DSL、静态校验、编排运行期与 human 步骤的权威来源；编排切换桥接见 §7.4，C6 交付） |
+| 状态 | C5 交付（模板 DSL、静态校验、编排运行期与 human 步骤的权威来源；编排切换桥接见 §7.4，C6 交付）；agent 人工请求的 terminate 收尾见 §8 |
 | 关联 | 设计文档《Conductor 编排能力设计》§4 / §8；API 端点见 api.md §11 |
 | 日期 | 2026-10-17 |
 
@@ -63,6 +63,7 @@ a 的输出（未配置 final_response 的缺省行为，见 §5）。
 | `output` | 对象 | 否 | 输出契约：`{"type": "marker", "name": …, "pattern": …}` 或 `{"type": "json", "name": …, "fields": […]}`（§6.1） |
 | `artifact` | 对象 | 否 | 产物写入声明：`name`（key，模板内唯一）、`update_mode`（`overwrite` 覆盖更新=缺省 / `append` 增量叠加）、`format`（可选，§6.2） |
 | `format_retries` | 整数 | 否 | 格式修复重试次数，0–2，缺省 1；同 job 重跑不新增行（已交付，见 §6.1 修复机制） |
+| `on_human_request` | 字符串 | 否 | agent 步骤运行中收到 agent 发起的人工请求时的处理方式：`terminate`（缺省，问题直接作为回复交付给用户，不等待应答）。human 步骤不得声明（见 §8） |
 
 ## 3. 四段式提示词拼接（固定格式，作者只写第四段）
 
@@ -347,7 +348,54 @@ provider 相同）不桥接；编排 T→编排 T（entry provider 经 per-turn 
 价**（块原样下发）；槽位恒为 main（无 `--conversation`），跨 turn 续接与
 现状一致。
 
-## 8. 校验规则速查（违例 400 template_invalid）
+## 8. agent 发起的人工请求（terminate 收尾，已交付）
+
+agent 运行中可能自己发起需要人应答的请求（授权或提问）。baton 收到后一律挂起
+（不应答 agent）并上报 `human_request` 事件，podium 按**步骤属性**
+`on_human_request` 下发决定——决策点集中在 podium，baton 不感知模板属性。
+
+### 8.1 步骤属性
+
+| 取值 | 含义 |
+| --- | --- |
+| `terminate`（缺省） | turn 进入终态，问题作为回复交付给用户，不等待应答 |
+
+- 只能声明在 agent 步骤上；human 步骤不得声明（§7 的人工确认节点本来就等人，
+  没有这层选择）；
+- 模板不声明该属性时行为与现状完全一致（回归保证）；
+- 简单 turn（无模板）没有这层选择，缺省就是 `terminate`。
+
+### 8.2 terminate 的收尾规则
+
+1. **turn 终态 = `completed`，`stop_reason=human_request`，无错误码**——流程
+   语义上走到了「把问题交给用户」，不算出错；
+2. **turn 回复固定取问题原文**：优先取该 job 的最终 assistant 消息（里面含
+   问题时直接用）；agent 没写、或没把问题写进回复时，用 `human_request` 事件的
+   `title` + `description` 合成（事件里有完整问题原文，不依赖 agent 配合）；
+3. **`final_response` 规则在该 stop_reason 下不适用**——配了
+   `{"artifact": "<key>"}` 的模板同样交付问题原文，不交付产物。提问的步骤没
+   达成目标（产出只是问题），该步骤不写产物、不做转移评估，流程停在该步骤。
+
+> 实测依据：三个 agent 收到 baton 的终止错误码后都不悬挂，但配合程度不同——
+> 有的把问题原文写进最终回复，有的只写一句「权限被拒绝」，有的没有任何输出。
+> 因此「用事件原文合成回复」是「问题必达用户」的保证，不只是兜底。
+
+### 8.3 异常收尾标记
+
+人工请求收尾计入**异常收尾**（流程没走完，可接续）。标记落在 turn 行的既有列
+上（`status` / `stop_reason` / `error_code`），不新增数据层字段：
+
+| turn 终态 | 异常收尾种类 | 说明 |
+| --- | --- | --- |
+| `cancelled` | 取消 | 用户取消 |
+| `failed`（`error_code` 不是 `terminated`） | 步骤失败 | 流程走不下去 |
+| `incomplete` | 未完成 | 进程重启导致 |
+| `completed` + `stop_reason=human_request` | 人工请求收尾 | 本节 |
+
+`to:"failed"` 规则的显式失败终止（`error_code=terminated`）**不算**异常收尾
+——那是模板作者显式声明的「此路不通」。
+
+## 9. 校验规则速查（违例 400 template_invalid）
 
 | 类别 | 规则 |
 | --- | --- |
@@ -362,9 +410,10 @@ provider 相同）不桥接；编排 T→编排 T（entry provider 经 per-turn 
 | format | `type` 五种；enum 值非空不重复；number `min ≤ max`；string `max_length` ∈ [1, 65536]；list `items` 必填且元素类型只允许四种标量；`min_items ≤ max_items` |
 | 执行者 | `formatter` 只允许 `provider`（非空字符串）与 `agent`（可空）两个键 |
 | human | 不得声明 provider / agent / thought_level；只允许 marker 契约 |
+| 人工请求 | `on_human_request` 只允许 `terminate`；human 步骤不得声明 |
 | 其他 | `deliverables` 的 key 必须有写入声明；`timeout_seconds` / `max_loops` / `format_retries` 取值范围见表 |
 
-## 9. 完整示例（dev-pipeline，对应用户真实场景）
+## 10. 完整示例（dev-pipeline，对应用户真实场景）
 
 ```json
 {
@@ -442,7 +491,7 @@ provider 相同）不桥接；编排 T→编排 T（entry provider 经 per-turn 
   失败终止，回复为空、错误信息为「最终校验未通过」；
 - otherwise 规则必须位列每步骤规则的最后一条（示例即按此写法）。
 
-## 10. 错误码
+## 11. 错误码
 
 | code | 含义 | 来源 |
 | --- | --- | --- |

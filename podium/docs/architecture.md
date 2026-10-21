@@ -33,11 +33,13 @@ podium/
 │   ├── aggregator.py         # §5.5 聚合规范服务端实现 + tool_call 快照映射
 │   ├── turn_manager.py       # 发布 / 登记 / 取消 / 启动恢复 / 关停（执行委托 conductor.jobs / engine）
 │   ├── conductor/            # 编排执行体（WBS C0–C3）
-│   │   ├── engine.py         # 编排状态机：四段拼接 → 逐步调度 → 契约提取 → 转移评估 → 终态（C3）
+│   │   ├── engine.py         # 编排状态机：四段拼接 → 逐步调度 → 契约提取 → 转移评估 → 终态（C3）；含人工请求收尾路径
 │   │   ├── jobs.py           # JobRunner：按 job 粒度 spawn / 监控 / 对账 / 冲刷（含格式修复重跑框架）
 │   │   ├── templates.py      # 编排模板静态校验（WBS C0）
 │   │   ├── renderer.py       # 四段式提示词拼接 / formatter 提示词生成（WBS C0）
 │   │   ├── contracts.py      # 输出契约：追加措辞 / 确定性提取 / 条件求值（WBS C3）
+│   │   ├── human_request.py  # agent 人工请求：步骤属性取值 + 问题原文合成（terminate 收尾）
+│   │   ├── turn_exit.py      # turn 终态分类：异常收尾的判定与种类（含 to:"failed" 的排除）
 │   │   └── artifacts.py      # 产物写入（overwrite / append / 2 MiB）与 format 运行期校验（WBS C3）
 │   ├── store.py              # 仓储层（唯一碰 SQL）：七张业务表 + meta 元信息表读写
 │   ├── db.py                 # aiosqlite 连接 + schema 初始化 + schema_version
@@ -48,7 +50,7 @@ podium/
 │   ├── textutil.py           # 文本块拼接纯函数（core 与 api 共用）
 │   ├── ws_client.py          # /ws/client 实时订阅（hello/subscribe/推送/慢消费者断开）
 │   ├── internal/
-│   │   ├── baton_ws.py       # /ws/baton：attach 校验 / prompt 时机 / 事件摄取去重
+│   │   ├── baton_ws.py       # /ws/baton：attach 校验 / prompt 时机 / 事件摄取去重 / 人工请求决定下发
 │   │   └── binding.py        # binding GET/PUT（冻结路径）
 │   └── api/
 │       ├── errors.py         # 统一错误形态与分页解析
@@ -117,6 +119,12 @@ pending ──spawn 成功──▶ running ──┬─ turn_finished(end_turn)
 启动恢复（D14）：起监听前把全部非终态 turn 置 incomplete（error_code=server_restarted）
 ```
 
+人工请求收尾（agent 运行中发起人工请求，podium 按步骤属性下发 terminate 决定）：
+baton 挂起上报 `human_request` → podium 下发决定 → baton 以专用错误码应答
+agent → agent 收尾 → turn 收尾为 `completed` + `stop_reason=human_request`
+（无错误码），回复取问题原文；流程停在提问的步骤（规则见 templates.md §8）。
+该收尾计入异常收尾（判定见 conductor/turn_exit.py）。
+
 ## 5. 数据模型与写入时机
 
 12 张表（11 张业务表 + meta 元信息表；`meta.schema_version=4`）：`meta` / `sessions` / `bindings` / `turns` / `messages` / `tool_calls` / `events` / `metadata_snapshots` / `templates` / `jobs` / `artifacts` / `job_transitions`（编排 4 表见设计文档 §7）。
@@ -142,7 +150,7 @@ pending ──spawn 成功──▶ running ──┬─ turn_finished(end_turn)
 | messages（agent 产出） | 聚合闭合时（键切换 / message_end / turn_finished / 进程退出冲刷） | 单缓冲聚合，闭合一次性落库；`ended_at=NULL` = 未闭合；按 `job_id` 归因 |
 | tool_calls | 每条 tool_call 事件覆盖写 | `started_at` 首见记账，`ended_at` 终态记账 |
 | bindings | PUT + session_started 冗余补记 | 双通道互为冗余 |
-| turns 终态 | turn_finished 先行置态 + 进程退出对账（权威） | `finished_at` 取退出时刻 |
+| turns 终态 | turn_finished 先行置态 + 进程退出对账（权威） | `finished_at` 取退出时刻；人工请求收尾另由引擎写终态与回复（completed + stop_reason=human_request） |
 | metadata_snapshots | 采集成功后（全量行 + 逐条目行） | TTL 300s，refresh 跳读 |
 
 ## 6. 安全模型
