@@ -68,6 +68,6 @@ def test_question_reply_synthesizes_when_output_lacks_question() -> None:
 
 
 def test_question_reply_fallback_when_event_has_no_text() -> None:
-    """事件里既无标题又无正文 → 兜底说明（不留空回复）。"""
+    """事件里既无标题又无正文 → 备用的固定说明（不留空回复）。"""
     assert question_reply(None, "", "") == HUMAN_REQUEST_FALLBACK_TEXT
     assert question_reply("随便一句", "", "") == HUMAN_REQUEST_FALLBACK_TEXT

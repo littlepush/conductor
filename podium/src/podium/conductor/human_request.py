@@ -26,7 +26,7 @@ SUPPORTED_ON_HUMAN_REQUEST_MODES = (ON_HUMAN_REQUEST_TERMINATE,)
 # （agent 自己上报的 stop_reason 枚举不变，两者是不同的来源）
 HUMAN_REQUEST_STOP_REASON = "human_request"
 
-# 事件里既无标题又无正文时的兜底回复（保证用户至少看到一条说明）
+# 事件里既无标题又无正文时的备用的固定说明（保证用户至少看到一条说明）
 HUMAN_REQUEST_FALLBACK_TEXT = "agent 请求人工确认，但没有给出问题原文。"
 
 
@@ -59,7 +59,7 @@ def question_reply(assistant_text: str | None, title: str, description: str) -> 
     优先用 agent 自己的最终回复（含问题时它已经写清了问题）；agent 没写或
     没把问题写进回复时（实测：有的 agent 收到终止错误码后只写一句「权限被
     拒绝」），用事件里的标题与正文合成——事件里有完整问题原文，不依赖 agent
-    配合。
+    配合。事件里既无标题又无正文时，用备用的固定说明（不留空回复）。
     """
     if assistant_text and contains_question(assistant_text, title, description):
         return assistant_text

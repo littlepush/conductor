@@ -256,6 +256,17 @@ async def _handle_human_request(app: web.Application, ctx: ActiveTurn, data: dic
             ctx.turn_id,
         )
     action = ON_HUMAN_REQUEST_TERMINATE
+    # 先把决定与请求原文记在 job 上下文上，再下发命令：命令下发要 await，
+    # 期间可能处理到 turn_finished——先记标记，那边看到的才是人工请求收尾
+    # （否则 job 行与 turn 行的 stop_reason 会不一致）。
+    ctx.human_request = {
+        "request_id": request_id,
+        "kind": str(data.get("kind") or ""),
+        "title": title,
+        "description": description,
+        "action": action,
+        "delivered": False,
+    }
     delivered = await turn_manager.send_command(
         ctx,
         "human_request_resolve",
@@ -269,14 +280,8 @@ async def _handle_human_request(app: web.Application, ctx: ActiveTurn, data: dic
     )
     if not delivered:
         logger.warning("turn %s 的人工请求决定下发失败（无活动连接）", ctx.turn_id)
-    ctx.human_request = {
-        "request_id": request_id,
-        "kind": str(data.get("kind") or ""),
-        "title": title,
-        "description": description,
-        "action": action,
-        "delivered": delivered,
-    }
+    if ctx.human_request.get("request_id") == request_id:
+        ctx.human_request["delivered"] = delivered
 
 
 async def _handle_event(

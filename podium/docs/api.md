@@ -182,7 +182,7 @@ turn 收尾后的形态：
 - 该 job 的 `stop_reason` 同样写 `human_request`（`GET …/jobs` 可见）；
 - 该收尾计入异常收尾（判定规则见 templates.md §8.3）；
 - `human_request` 事件本身按既有规则推给客户端（`event` 帧内是 baton 的原始
-  事件信封，含 `request_id` / `kind` / `title` / `description` / `options`）。
+  事件 envelope，含 `request_id` / `kind` / `title` / `description` / `options`）。
 
 ### 4.3 会话列表 / 详情
 ```bash

@@ -585,6 +585,8 @@ class Engine:
                     # 问题原文——final_response 规则在该 stop_reason 下不适用
                     # （配了产物也交付问题）。提问的步骤没达成目标（产出只是
                     # 问题），流程停在该步骤：不写产物、不做转移评估。
+                    # 该判定排在 job 状态判定之前：agent 收到终止错误码后崩溃
+                    # （job 记 failed）时，问题依然要交付给用户。
                     await self._finalize_turn(
                         handle=handle,
                         turn_id=turn_id,

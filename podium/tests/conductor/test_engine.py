@@ -7,7 +7,8 @@
 （纠正提示增量下发、prompt_history_json、output_format_error 耗尽）/
 产物写入（overwrite/append、formatter 格式化、format_failed、
 artifact_overflow）/ extra_inputs 注入与缺失防御 / 取消传播 / turn 级
-超时 / 转移审计。
+超时 / 转移审计 / 人工请求收尾（terminate：终态与回复、final_response
+不适用、优先于 job 的失败状态）。
 """
 
 from __future__ import annotations
@@ -535,6 +536,50 @@ async def test_human_request_terminate_reply_prefers_assistant_question(store) -
     assert row["status"] == "completed"
     assert row["stop_reason"] == "human_request"
     assert row["response_text"] == "我的问题是：PostgreSQL 还是 MySQL，请确认"
+
+
+@pytest.mark.asyncio
+async def test_human_request_terminate_wins_over_failed_job(store) -> None:
+    """人工请求收尾优先于 job 的失败状态：agent 收到终止错误码后崩溃
+    （job 记 failed）时，问题依然交付给用户——turn 收尾仍是 completed +
+    stop_reason=human_request，不按失败收尾。"""
+    turn_id = new_turn_id()
+    await make_turn(store, "cs_e", turn_id)
+    runner = FakeRunner(store)
+    runner.script("step", "a", ([], "failed"))
+    runner.human_request(
+        "step",
+        "a",
+        {
+            "request_id": "hr_1",
+            "kind": "question",
+            "title": "请确认数据库类型",
+            "description": "PostgreSQL 还是 MySQL",
+            "action": "terminate",
+        },
+    )
+    engine = Engine(store=store, bus=Bus(), runner=runner, manager=None)
+    await engine.run_turn(
+        turn_id=turn_id,
+        session_id="cs_e",
+        template=make_template(),
+        workdir="/tmp/x",
+        prompt_blocks=[{"type": "text", "text": "x"}],
+        default_provider="fake",
+    )
+    row = await store.get_turn(turn_id)
+    assert row["status"] == "completed"
+    assert row["stop_reason"] == "human_request"
+    assert row["error_code"] is None
+    assert row["response_text"] == "请确认数据库类型\nPostgreSQL 还是 MySQL"
+    # job 本身仍是失败（对账如实记录），流程停在提问的步骤
+    jobs = await store.list_jobs_by_turn(turn_id)
+    assert [(j["step_id"], j["status"]) for j in jobs] == [("a", "failed")]
+    # 没有做转移评估（不按「无命中规则」失败收尾）
+    async with store._conn.execute(  # noqa: SLF001 - 测试直查审计表
+        "SELECT step_id FROM job_transitions WHERE turn_id = ?", (turn_id,)
+    ) as cursor:
+        assert await cursor.fetchall() == []
 
 
 @pytest.mark.asyncio
