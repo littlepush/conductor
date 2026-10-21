@@ -5,7 +5,7 @@
 | 协议版本 | 1（`protocol` 字段恒为 1） |
 | 状态 | **已冻结**（P6 定稿；baton 侧实现与本文件一一对应，server 侧按本文件实现）；2026-10-21 按 P0 实测结论增补 §7.1（各 provider 人工请求的触发方法集合、载荷归一与应答形态、应答 agent 的专用错误码）；同日按 P1 实现增补 §3 命令表（`human_request_resolve`）与 §5.2 事件表（`human_request`，移除 `permission_request` 占位条目），协议版本不变 |
 | 权威性 | 本文件是 baton ↔ server 交互的唯一权威规范；与设计文档冲突时以本文件 + 代码为准 |
-| 最后更新 | 2026-10-21（P1 实现增补：§3 命令表增 `human_request_resolve`（含 `job_id` 不被 baton 感知的说明与失败约定）、§5.2 事件表增 `human_request` 并移除 `permission_request` 占位条目（注明被取代）、§7.1.3 补放行时各字段的取法、§7.1.5 补挂起期间的行为（断线恢复、agent 自行收尾、probe 模式）、§8 补实现位置；协议仍为 1，版本规则不变） |
+| 最后更新 | 2026-10-21（P1 审阅后补：§7.1.5 增「baton 侧不设内部超时」一条——超时与终止由 server 侧负责，避免 P2 / P3 的实现者误以为 baton 会自己计时；另修正测试注释里的用词。协议仍为 1，版本规则不变） |
 
 > 版本规则：v1 阶段完全不考虑兼容性，字段随需增删；将来大规模发布时由用户明确
 > 通知再启用版本升级（`protocol` 字段届时递增）。
@@ -435,6 +435,13 @@ agent。声明之外的方法直接回「方法不存在」，与本节表格一
 - **agent 自行收尾**：部分 agent 对自己的反向请求有内置超时，等不及就放弃并
   结束本轮。此时 `turn_finished` 先到，baton 释放挂起的请求（不再等人工），
   迟到的 `human_request_resolve` 被幂等回绝（error `bad_params`，不影响 turn）；
+- **baton 侧不设内部超时**：baton 一直等 server 的决定，自己不计时。server 若既
+  不下决定也不取消，挂起会一直持续（agent 那边同样在等）。终止由 server 负责——
+  步骤级 / turn 级超时到点时终止 baton 进程：先发 SIGTERM，baton 收到后走优雅
+  取消，转成 agent 的取消通知（ACP 的 `session/cancel`、zcode 的 `session/stop`）；
+  agent 响应后 turn 以 `cancelled` 收尾、挂起的请求随之释放、baton 退出码 0。
+  agent 是否理会挂着时的取消通知取决于 agent 实现——不理会时挂起持续，由 server
+  强制终止进程（`cancel_turn` 命令走同一条路径）；
 - **probe 调试模式没有 server 可询问**：人工请求照样上报，但不挂起等待，直接以
   终止语义应答（专用错误码 `-32001`）——agent 不悬挂。
 
