@@ -1,9 +1,10 @@
-"""schema 迁移测试（设计文档 §4.5 / §7 / §10 C0 + C4 schema v3）。
+"""schema 迁移测试（设计文档 §4.5 / §7 / §10 C0 + C4 schema v3 + P1.5 schema v4）。
 
-覆盖：v1 旧库升级后（schema v2）再演进到 v3（messages 去重唯一索引纳入 job_id）； turns / bindings 建新表复制数据完整（行数与内容一致、
-新列取缺省值）、provider 解除 NOT NULL、bindings 主键含 conversation（存量
-行为 main）、4 张新表存在、messages / events 有 job_id 列、迁移幂等
-（再启动不变化）、新库直接建出 v2。
+覆盖：v1 旧库升级后（schema v2）再演进到 v3（messages 去重唯一索引纳入 job_id）、
+再到 v4（jobs.wait_kind / jobs.waiting_request_json / turns.resumed_from 三列可空
+新增）；turns / bindings 建新表复制数据完整（行数与内容一致、新列取缺省值）、
+provider 解除 NOT NULL、bindings 主键含 conversation（存量行为 main）、4 张新表
+存在、messages / events 有 job_id 列、迁移幂等（再启动不变化）、新库直接建出 v4。
 """
 
 from __future__ import annotations
@@ -66,6 +67,72 @@ OLD_TABLES = (
     "events",
     "metadata_snapshots",
 )
+
+# v3 的建表语句（只列 turns / jobs 两张表——schema v4 只动这两张表的列；
+# 其余表由 init_schema 的完整 schema 按 IF NOT EXISTS 补建，不影响迁移路径的验证）
+_V3_SCHEMA = """
+CREATE TABLE meta (key TEXT PRIMARY KEY, value TEXT NOT NULL);
+CREATE TABLE turns (
+    turn_id           TEXT PRIMARY KEY,
+    session_id        TEXT NOT NULL,
+    provider          TEXT,
+    agent             TEXT,
+    thought_level     TEXT,
+    workdir           TEXT NOT NULL,
+    prompt_json       TEXT NOT NULL,
+    status            TEXT NOT NULL,
+    stop_reason       TEXT,
+    exit_code         INTEGER,
+    baton_instance    TEXT,
+    baton_version     TEXT,
+    agent_session_id  TEXT,
+    error_code        TEXT,
+    error_message     TEXT,
+    created_at        TEXT NOT NULL,
+    started_at        TEXT,
+    finished_at       TEXT,
+    duration_ms       INTEGER,
+    usage_json        TEXT,
+    prompt_summary    TEXT,
+    open_tool_calls_json TEXT,
+    mode              TEXT NOT NULL DEFAULT 'single',
+    template_name     TEXT,
+    template_version  INTEGER,
+    template_json     TEXT,
+    response_text     TEXT
+);
+CREATE TABLE jobs (
+    job_id              TEXT PRIMARY KEY,
+    turn_id             TEXT NOT NULL,
+    session_id          TEXT NOT NULL,
+    kind                TEXT NOT NULL DEFAULT 'step',
+    step_id             TEXT NOT NULL,
+    iteration           INTEGER NOT NULL DEFAULT 1,
+    seq                 INTEGER NOT NULL,
+    provider            TEXT NOT NULL,
+    agent               TEXT,
+    workdir             TEXT NOT NULL,
+    conversation        TEXT,
+    thought_level       TEXT,
+    prompt_json         TEXT NOT NULL,
+    prompt_history_json TEXT,
+    format_retry_count  INTEGER NOT NULL DEFAULT 0,
+    status              TEXT NOT NULL,
+    stop_reason         TEXT,
+    exit_code           INTEGER,
+    output_json         TEXT,
+    error_code          TEXT,
+    error_message       TEXT,
+    baton_instance      TEXT,
+    baton_version       TEXT,
+    agent_session_id    TEXT,
+    usage_json          TEXT,
+    duration_ms         INTEGER,
+    created_at          TEXT NOT NULL,
+    started_at          TEXT,
+    finished_at         TEXT
+);
+"""
 
 
 async def _table_names(conn: aiosqlite.Connection) -> set[str]:
@@ -154,16 +221,40 @@ async def _make_v1_db(path: Path) -> dict[str, list[tuple]]:
     return {"turns": turn_rows}
 
 
+async def _make_v3_db(path: Path) -> None:
+    """造一个 v3 形态的库（turns / jobs 缺 schema v4 的三列），带存量数据。"""
+    async with aiosqlite.connect(path) as conn:
+        await conn.executescript(_V3_SCHEMA)
+        await conn.execute("INSERT INTO meta(key, value) VALUES ('schema_version', '3')")
+        await conn.execute(
+            "INSERT INTO turns(turn_id, session_id, provider, workdir, prompt_json,"
+            " status, created_at) VALUES ('tn_v3', 'cs_v3', 'fake', '/w', '[]',"
+            " 'completed', 't1')"
+        )
+        await conn.execute(
+            "INSERT INTO jobs(job_id, turn_id, session_id, step_id, seq, provider,"
+            " workdir, prompt_json, status, created_at)"
+            " VALUES ('jb_v3', 'tn_v3', 'cs_v3', 's1', 1, 'fake', '/w', '[]',"
+            " 'completed', 't1')"
+        )
+        await conn.commit()
+
+
 @pytest.mark.asyncio
-async def test_fresh_db_is_v3(tmp_path: Path) -> None:
-    """新库直接建出最新 schema（12 张表 + schema_version=3）。"""
+async def test_fresh_db_is_v4(tmp_path: Path) -> None:
+    """新库直接建出最新 schema（12 张表 + schema_version=4 + 三列新字段）。"""
     path = tmp_path / "fresh.db"
     db = Database(path)
     await db.connect()
     await db.init_schema()
     names = await _table_names(db.connection)
     assert set(OLD_TABLES) | set(NEW_TABLES) <= names
-    assert await read_schema_version(path) == 3
+    assert await read_schema_version(path) == 4
+    job_columns = await _columns(db.connection, "jobs")
+    turn_columns = await _columns(db.connection, "turns")
+    assert "wait_kind" in job_columns
+    assert "waiting_request_json" in job_columns
+    assert "resumed_from" in turn_columns
     await db.close()
 
 
@@ -176,7 +267,7 @@ async def test_v1_migration_preserves_data(tmp_path: Path) -> None:
     await db.connect()
     await db.init_schema()
     conn = db.connection
-    assert await read_schema_version(path) == 3
+    assert await read_schema_version(path) == 4
     assert set(NEW_TABLES) <= await _table_names(conn)
     # turns：行数与旧行内容逐列一致；新列取缺省值
     async with conn.execute("SELECT * FROM turns ORDER BY turn_id") as cursor:
@@ -242,7 +333,7 @@ async def test_v1_migration_idempotent(tmp_path: Path) -> None:
     await db2.connect()
     await db2.init_schema()
     conn = db2.connection
-    assert await read_schema_version(path) == 3
+    assert await read_schema_version(path) == 4
     assert await _table_names(conn) == names_before
     async with conn.execute("SELECT COUNT(*) FROM turns") as cursor:
         assert (await cursor.fetchone())[0] == turns_before
@@ -289,7 +380,7 @@ async def test_v1_migration_failure_leaves_db_intact(tmp_path: Path, monkeypatch
     db2 = Database(path)
     await db2.connect()
     await db2.init_schema()
-    assert await read_schema_version(path) == 3
+    assert await read_schema_version(path) == 4
     async with db2.connection.execute("SELECT COUNT(*) FROM turns") as cursor:
         assert (await cursor.fetchone())[0] == 2
     await db2.close()
@@ -352,3 +443,122 @@ async def test_v1_upgrade_rebuilds_dedup_index_with_job_id(tmp_path: Path) -> No
         sql = (await cursor.fetchone())[0]
     assert "ifnull(job_id" in sql
     await db.close()
+
+
+@pytest.mark.asyncio
+async def test_v3_migration_adds_three_columns(tmp_path: Path) -> None:
+    """v3 → v4：三列可空新增，存量行原样保留、新列为 NULL（缺省）。"""
+    path = tmp_path / "v3.db"
+    await _make_v3_db(path)
+    db = Database(path)
+    await db.connect()
+    await db.init_schema()
+    conn = db.connection
+    assert await read_schema_version(path) == 4
+    job_columns = await _columns(conn, "jobs")
+    turn_columns = await _columns(conn, "turns")
+    assert "wait_kind" in job_columns
+    assert "waiting_request_json" in job_columns
+    assert "resumed_from" in turn_columns
+    # 存量行没被改动，新列取缺省值 NULL
+    async with conn.execute(
+        "SELECT status, wait_kind, waiting_request_json FROM jobs WHERE job_id = 'jb_v3'"
+    ) as cursor:
+        job_row = await cursor.fetchone()
+    assert job_row == ("completed", None, None)
+    async with conn.execute(
+        "SELECT status, resumed_from FROM turns WHERE turn_id = 'tn_v3'"
+    ) as cursor:
+        turn_row = await cursor.fetchone()
+    assert turn_row == ("completed", None)
+    # 新列可写可读（后续阶段写入等待类型与接续来源时用）
+    await conn.execute(
+        "UPDATE jobs SET wait_kind = 'agent_question', waiting_request_json = ?"
+        " WHERE job_id = 'jb_v3'",
+        ('{"kind":"question","title":"要继续吗"}',),
+    )
+    await conn.execute("UPDATE turns SET resumed_from = 'tn_prev' WHERE turn_id = 'tn_v3'")
+    await conn.commit()
+    async with conn.execute(
+        "SELECT wait_kind, waiting_request_json FROM jobs WHERE job_id = 'jb_v3'"
+    ) as cursor:
+        assert await cursor.fetchone() == (
+            "agent_question",
+            '{"kind":"question","title":"要继续吗"}',
+        )
+    async with conn.execute("SELECT resumed_from FROM turns WHERE turn_id = 'tn_v3'") as cursor:
+        assert (await cursor.fetchone())[0] == "tn_prev"
+    await db.close()
+
+
+@pytest.mark.asyncio
+async def test_v3_migration_idempotent(tmp_path: Path) -> None:
+    """迁移幂等：再启动一次不加重复列、版本与存量数据不变。"""
+    path = tmp_path / "v3.db"
+    await _make_v3_db(path)
+    db = Database(path)
+    await db.connect()
+    await db.init_schema()
+    job_columns = await _columns(db.connection, "jobs")
+    turn_columns = await _columns(db.connection, "turns")
+    await db.close()
+    # 第二次启动
+    db2 = Database(path)
+    await db2.connect()
+    await db2.init_schema()
+    conn = db2.connection
+    assert await read_schema_version(path) == 4
+    assert await _columns(conn, "jobs") == job_columns
+    assert await _columns(conn, "turns") == turn_columns
+    # 每列只出现一次（没有重复加列）
+    assert len(job_columns) == len(set(job_columns))
+    assert len(turn_columns) == len(set(turn_columns))
+    async with conn.execute("SELECT COUNT(*) FROM jobs") as cursor:
+        assert (await cursor.fetchone())[0] == 1
+    async with conn.execute("SELECT COUNT(*) FROM turns") as cursor:
+        assert (await cursor.fetchone())[0] == 1
+    await db2.close()
+
+
+@pytest.mark.asyncio
+async def test_v1_upgrade_also_gets_three_columns(tmp_path: Path) -> None:
+    """v1 旧库一路升到 v4 也拿到三列（v1→v2 重建表后由 v3→v4 加列补齐）。"""
+    path = tmp_path / "v1.db"
+    await _make_v1_db(path)
+    db = Database(path)
+    await db.connect()
+    await db.init_schema()
+    conn = db.connection
+    assert await read_schema_version(path) == 4
+    job_columns = await _columns(conn, "jobs")
+    turn_columns = await _columns(conn, "turns")
+    assert "wait_kind" in job_columns
+    assert "waiting_request_json" in job_columns
+    assert "resumed_from" in turn_columns
+    # 存量 turn 行仍在，新列为 NULL
+    async with conn.execute("SELECT COUNT(*) FROM turns") as cursor:
+        assert (await cursor.fetchone())[0] == 2
+    async with conn.execute("SELECT COUNT(*) FROM turns WHERE resumed_from IS NOT NULL") as cursor:
+        assert (await cursor.fetchone())[0] == 0
+    await db.close()
+
+
+@pytest.mark.asyncio
+async def test_migrated_db_columns_match_fresh_db(tmp_path: Path) -> None:
+    """存量库升级后的列顺序与新建库一致（两处都按同一份 schema 追加新列）。"""
+    fresh_path = tmp_path / "fresh.db"
+    fresh = Database(fresh_path)
+    await fresh.connect()
+    await fresh.init_schema()
+    fresh_jobs = await _columns(fresh.connection, "jobs")
+    fresh_turns = await _columns(fresh.connection, "turns")
+    await fresh.close()
+
+    migrated_path = tmp_path / "v3.db"
+    await _make_v3_db(migrated_path)
+    migrated = Database(migrated_path)
+    await migrated.connect()
+    await migrated.init_schema()
+    assert await _columns(migrated.connection, "jobs") == fresh_jobs
+    assert await _columns(migrated.connection, "turns") == fresh_turns
+    await migrated.close()
