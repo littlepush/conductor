@@ -238,7 +238,11 @@ async def test_agent_crash_yields_error_and_synthetic_finish(workdir: str) -> No
 
 @pytest.mark.asyncio
 async def test_reverse_request_answered_method_not_found(workdir: str, markers_path: Path) -> None:
-    """zcode 反向 interaction/* 请求：自动回方法不存在，turn 不受影响继续收尾。"""
+    """zcode 反向 interaction/* 请求（非人工请求类）：自动回方法不存在，turn 不受影响继续收尾。
+
+    人工请求类的两个方法（interaction/requestUserInput 与
+    interaction/requestPermission）另有规则，见 test_human_request.py。
+    """
     provider = make_provider("zcode_reverse_request.jsonl")
     await provider.start()
     session, events = await run_turn(provider, workdir, Binding(None))

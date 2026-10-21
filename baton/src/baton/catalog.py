@@ -63,7 +63,8 @@ class ProviderEntry:
 # （边界：server 被攻破也无法让 baton 执行 catalog 外命令）。
 CATALOG: dict[str, ProviderEntry] = {
     # full access 实测结论（v2.0.18，见 baton/docs/providers.md）：opencode 的 ACP
-    # 模式无专用 full access flag，默认放行、无授权往返，故 args 只需 ["acp"]。
+    # 模式无专用 full access flag，默认放行、工具调用不产生人工请求，故 args
+    # 只需 ["acp"]。
     "opencode": ProviderEntry(
         name="opencode",
         mode="acp",
@@ -92,9 +93,9 @@ CATALOG: dict[str, ProviderEntry] = {
         metadata_collectors=("zcode-rpc", "zcode-fs"),
     ),
     # kimi code CLI：原生 ACP，复用 AcpProvider 主通道。default_mode=yolo：
-    # 不实现授权往返的既定约定下，kimi 每个特权工具调用都需要免授权模式
-    # （实测 default 模式 Bash 触发 request_permission 且被拒）；且 resume
-    # 后行为虽持久、上报的 currentModeId 不可信，故每次建会话都幂等切换。
+    # 免授权模式下每个特权工具调用才不产生人工请求（实测 default 模式 Bash
+    # 触发 request_permission）；且 resume 后行为虽持久、上报的 currentModeId
+    # 不可信，故每次建会话都幂等切换。
     # auth_probe=kimi：官方安装出厂即含 api_key 为空的 managed 条目，
     # 未登录机器不能以「可用」状态出现，安装探测后追加登录态探测。
     # compat_patch=auto：按 agentInfo.name="Kimi Code CLI" 匹配 KimiPatch

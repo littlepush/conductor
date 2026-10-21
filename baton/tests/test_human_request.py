@@ -313,6 +313,35 @@ async def test_unknown_decision_action_replies_invalid_params(tmp_path: Path) ->
     assert events[-1].event == EVENT_TURN_FINISHED
 
 
+@pytest.mark.asyncio
+async def test_probe_mode_terminates_without_waiting(tmp_path: Path) -> None:
+    """probe 模式（没有 server 可询问）：人工请求照样上报，但不挂起等待。
+
+    直接以终止语义应答（专用错误码 -32001）——agent 不悬挂。
+    """
+    capture = tmp_path / "capture.jsonl"
+    scenario = _scenario_copy("acp_human_question.jsonl", capture)
+    provider = _acp_provider(scenario)
+    await provider.start()
+    session = await provider.open_session(str(tmp_path), Binding(None), human_request_wait=False)
+    turn = TurnContext(session_id="cs_1", provider="fake")
+    events: list[Any] = []
+    async for event in session.prompt(turn, PROMPT):
+        events.append(event)
+    await session.close()
+
+    records = _read_capture(capture)
+    assert len(records) == 1
+    response = records[0]["response"]
+    assert response is not None
+    assert response["error"]["code"] == ERR_HUMAN_REQUEST_TERMINATED
+    # 人工请求照样上报了
+    data = _human_request_data(events)
+    assert data["kind"] == "question"
+    assert events[-1].event == EVENT_TURN_FINISHED
+    assert events[-1].data["stop_reason"] == "end_turn"
+
+
 # ---- 全链路（mock server 驱动）----
 
 

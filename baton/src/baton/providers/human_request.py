@@ -305,9 +305,14 @@ class HumanRequestGate:
         """进程内唯一标识（协议文档 §4.2 的 request_id 字段）。"""
         return f"hr_{next(self._seq)}"
 
-    def notices(self) -> asyncio.Queue[HumanRequest]:
-        """待上报的人工请求通知队列（会话的 prompt 循环从这里取）。"""
-        return self._notices
+    def take_notice(self) -> HumanRequest | None:
+        """取一条待上报的人工请求通知（没有就返回 None）。
+
+        会话的 prompt 循环用它把请求变成 `human_request` 事件。
+        """
+        if self._notices.empty():
+            return None
+        return self._notices.get_nowait()
 
     def report(self, request: HumanRequest) -> None:
         """排队一条待上报的人工请求通知（不挂起等待）。"""

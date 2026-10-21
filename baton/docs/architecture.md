@@ -55,11 +55,12 @@ baton/src/baton/
     ├── base.py            # Provider / AgentSession 协议 + kill_child_sync
     ├── registry.py        # mode → Provider 路由（acp | exec | zcode）+ mode 感知安装探测
     ├── kimi_login.py      # kimi 登录态离线探测（auth_probe 分派实现）
+    ├── human_request.py   # 人工请求：归一形态 / 决定处理 / 应答翻译（协议 §7.1）
     ├── acp/
     │   ├── transport.py   # 子进程 + stdio 行帧（PDEATHSIG 注册、坏行不炸、可选 env 注入）
-    │   ├── rpc.py         # JSON-RPC Future 关联 / 反向请求应答（可选省略 jsonrpc 字段方言）
+    │   ├── rpc.py         # JSON-RPC Future 关联 / 反向请求应答（人工请求挂起等决定命令）
     │   ├── handshake.py   # initialize 能力探测 / 恢复策略按优先级选择
-    │   ├── session.py     # resume / load（吞 replay）/ new / prompt / cancel
+    │   ├── session.py     # resume / load（吞 replay）/ new / prompt / cancel + 人工请求上报
     │   ├── normalizer.py  # 归一化核心（messageId / block_index / tool 生命周期）
     │   ├── toolmap.py     # 通用映射表 + shell 命令嗅探（action / targets）
     │   └── patches/       # 兼容补丁（opencode / kimi）+ 注册表
@@ -70,7 +71,7 @@ baton/src/baton/
     │   ├── modes.py       # 执行模式词表（plan/build/edit/guarded/yolo）
     │   ├── project_token.py # OAuth 登录态换取项目令牌（urllib 同步；进程内缓存）
     │   ├── events.py      # zcode session/event → ACP 形态 update 翻译层 + 后台任务卡
-    │   └── session.py     # create / resume / subscribe / setModel 档位梯子 / send
+    │   └── session.py     # create / resume / subscribe / setModel 档位梯子 / send + 人工请求上报
     └── exec_mode/
         ├── runner.py      # 无状态异常保护（子进程 + 超时 + 退出码映射）
         └── parsers.py     # plain / jsonl
@@ -92,11 +93,28 @@ spawn（server 按 turn）→ 自检（2）→ WS attach（被拒 3）→ bindin
 → turn_finished → 优雅关闭 WS → 退出（0 / 4）
 ```
 
+### 3.1b 人工请求往返（agent 反向发起需要人应答的请求）
+
+```
+agent 反向请求（session/request_permission / interaction/requestUserInput /
+interaction/requestPermission）
+→ baton 挂起（不应答 agent）+ 上行 human_request 事件
+→ server 下发 human_request_resolve 命令
+→ action=answer：把选项与补充说明翻译成该 provider 的应答格式，agent 继续执行
+→ action=terminate：以专用错误码 -32001 应答，agent 收尾
+```
+
+provider 声明之外的方法一律回「方法不存在」（-32601），行为与实现前一致。
+细节见协议文档 `report-protocol-v1.md` §7.1。
+
 ### 3.2 断线重连
 
 事件先入暂存 → 发送失败触发重连（指数退避 1s/倍增/60s 上限/抖动）→ 重连成功
 重新 attach（同一 `baton_instance`）→ **暂存整体重发（先于新事件）**→ server 按
 `event_id` 去重。暂存超上限 → 尽力上报 `buffer_overflow` + 合成收尾 → 退出码 4。
+
+连接断了就主动重连，不等下一次发送——挂起中的人工请求场景必需：agent 在等
+答复，baton 这时没有新事件可发。
 
 ### 3.3 取消 / 崩溃 / 恢复
 

@@ -657,7 +657,7 @@ class ZcodeSession:
         try:
             while True:
                 # 人工请求通知优先（罕见，但挂起中的 agent 在等这个决定）
-                notice = self._take_human_notice()
+                notice = self._human_gate.take_notice()
                 if notice is not None:
                     yield self._human_request_event(notice, turn)
                     continue
@@ -761,12 +761,6 @@ class ZcodeSession:
         await self._rpc.close()
 
     # ---- 内部 ----
-
-    def _take_human_notice(self) -> HumanRequest | None:
-        """取一条待上报的人工请求通知（没有就返回 None）。"""
-        if self._human_gate.notices().empty():
-            return None
-        return self._human_gate.notices().get_nowait()
 
     def _human_request_event(self, request: HumanRequest, turn: TurnContext) -> BatonEvent:
         """人工请求事件（协议文档 §4.2 的载荷形态）。"""
