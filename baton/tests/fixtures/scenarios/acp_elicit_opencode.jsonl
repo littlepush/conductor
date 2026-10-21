@@ -1,0 +1,4 @@
+{"op":"caps","resume":true,"loadSession":true,"agent_name":"opencode"}
+{"op":"server_request", "method":"elicitation/create", "timeout":30, "params":{"mode":"form","sessionId":"ses_ea144b08bffexN7S23lB6UOqK5","toolCallId":"call_tCI1o6sEyd1hTENzJUaT2z6N","message":"Questions","requestedSchema":{"type":"object","properties":{"q0":{"type":"string","title":"继续方式","description":"这次任务你想用哪种方式继续？","oneOf":[{"const":"先说清楚需求再动手 (Recommended)","title":"先说清楚需求再动手 (Recommended)","description":"你先描述清楚这次要做什么，我复述确认后再开始写代码或改文件"},{"const":"先看当前代码状态","title":"先看当前代码状态","description":"我先检查工作区现状、最近提交和状态记录，把现在的情况讲清楚，等你再决定"},{"const":"直接给我一个方案","title":"直接给我一个方案","description":"我按当前上下文自己判断并给出可执行方案，包含改动点和验证步骤"}]},"q0_custom":{"type":"string","title":"继续方式 (other)","description":"Type your own answer"}},"required":[]}}}
+{"op":"notify","update":{"sessionUpdate":"agent_message_chunk","messageId":"m1","content":{"type":"text","text":"收到答复，继续执行"}}}
+{"op":"stop","stopReason":"end_turn"}

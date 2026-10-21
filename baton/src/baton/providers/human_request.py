@@ -30,7 +30,14 @@ KIND_QUESTION = "question"
 # ACP：授权类与提问类共用同一个方法，靠 toolCall.title 区分
 ACP_REQUEST_PERMISSION = "session/request_permission"
 # ACP 提问类的判定依据：toolCall.title 等于这个值（实测：kimi 提问时是它）
+# 注意：这个判断只适用于 session/request_permission；表单形态的提问请求
+# （elicitation/create）不带 toolCall.title，一律按提问类处理。
 ACP_QUESTION_TITLE = "AskUserQuestion"
+# ACP：表单形态的提问请求（opencode 从 v2.0.22 起用它发提问）
+ACP_ELICITATION_CREATE = "elicitation/create"
+# ACP：opencode 配了 permission.question=ask 时会多发一条授权请求，
+# 它的 toolCall.title 是 "question"——那条只是要放行提问工具，不是提问本身
+ACP_OPENCODE_QUESTION_TITLE = "question"
 
 # zcode：提问类与授权类各一个方法
 ZCODE_REQUEST_USER_INPUT = "interaction/requestUserInput"
@@ -66,11 +73,25 @@ class HumanRequestAnswerInvalid(Exception):
 
 
 @dataclass(frozen=True)
+class FormFields:
+    """表单字段的信息（ACP elicitation/create 用）。
+
+    field 是答案要填进的字段名（如 "q0"）；custom_field 是自由填写用的字段名
+    （如 "q0_custom"，没有则为空串）；multi 为 True 表示该字段的答案是数组。
+    """
+
+    field: str
+    custom_field: str = ""
+    multi: bool = False
+
+
+@dataclass(frozen=True)
 class HumanRequest:
     """归一后的人工请求：human_request 事件的 data 由此生成。
 
     options 是给用户看的选项文字（按出现顺序）；raw_options 是同一顺序下的
     provider 原始选项条目——回选时要用它（如 ACP 的 optionId、zcode 的 response）。
+    form 只在表单形态的请求（ACP elicitation/create）里有值，其余为 None。
     """
 
     request_id: str
@@ -79,6 +100,7 @@ class HumanRequest:
     description: str
     options: tuple[str, ...] = ()
     raw_options: tuple[dict, ...] = ()
+    form: FormFields | None = None
 
     def to_payload(self) -> dict:
         """human_request 事件的 data（协议文档 §4.2 的载荷形态）。"""
@@ -121,6 +143,8 @@ def normalize_acp_request(params: dict, request_id: str) -> HumanRequest:
 
     授权类与提问类共用同一个方法，靠 toolCall.title 区分：等于
     "AskUserQuestion" 是提问类，其余是授权类（实测：kimi 提问时是它）。
+    这个判断只适用于本方法——表单形态的提问请求（elicitation/create）不带
+    toolCall.title，一律按提问类处理。
     """
     tool_call = params.get("toolCall")
     tool_call = tool_call if isinstance(tool_call, dict) else {}
@@ -166,6 +190,154 @@ def _acp_description(tool_call: dict) -> str:
         rendered = json.dumps(raw_input, ensure_ascii=False, sort_keys=True)
         return f"{title}\n{rendered}" if title else rendered
     return title
+
+
+# ---- ACP 表单形态的归一与应答翻译（elicitation/create）----
+
+
+def normalize_acp_elicitation(params: dict, request_id: str) -> HumanRequest:
+    """ACP elicitation/create（表单形态）→ 归一形态（协议文档 §7.1.2）。
+
+    表单形态与选项列表形态完全不同：问题与可选值都在 requestedSchema 里——
+    properties 的每个字段是一个问题（字段名形如 q0、q1…），字段里的 oneOf 或
+    enum 是这个问题的可选值；同名前缀加 _custom 后缀的字段是同一个问题的自由
+    填写入口。
+
+    归一只取第一个非自由填写字段（多问题时先取第一个）：标题取它的 title，
+    正文取它的 description，可选值取它的 oneOf 里每一项的 const（没有 oneOf
+    时取 enum）。自由填写字段的标题作为最后一个选项——用户要自己写答案时选它。
+    """
+    schema = params.get("requestedSchema")
+    schema = schema if isinstance(schema, dict) else {}
+    properties = schema.get("properties")
+    properties = properties if isinstance(properties, dict) else {}
+    field, spec = _first_form_field(properties)
+    options, raw_options, multi = _form_field_options(spec, field)
+
+    custom_field = ""
+    custom_spec = properties.get(f"{field}_custom") if field else None
+    if isinstance(custom_spec, dict):
+        custom_title = str(custom_spec.get("title") or "")
+        if custom_title:
+            custom_field = f"{field}_custom"
+            options.append(custom_title)
+            raw_options.append(
+                {
+                    "const": custom_title,
+                    "title": custom_title,
+                    "description": str(custom_spec.get("description") or ""),
+                    "field": custom_field,
+                }
+            )
+
+    title = str(spec.get("title") or "") or field
+    description = str(spec.get("description") or "") or str(params.get("message") or "")
+    return HumanRequest(
+        request_id=request_id,
+        kind=KIND_QUESTION,
+        title=title,
+        description=description,
+        options=tuple(options),
+        raw_options=tuple(raw_options),
+        form=FormFields(field=field, custom_field=custom_field, multi=multi),
+    )
+
+
+def translate_acp_elicitation_answer(request: HumanRequest, decision: HumanRequestDecision) -> dict:
+    """决定 → ACP elicitation/create 的应答：{"action": "accept", "content": {…}}。
+
+    content 的键名就是 requestedSchema 里的字段名（q0、q1…），值要符合那个字段
+    的类型：多选字段（type 为 array）的值是数组，其余是字符串。选了自由填写
+    字段（q0_custom）时，content 填自由文本——opencode 以自由文本代替所选
+    选项（实测：两个都填时模型看到的是自由文本）。
+    """
+    form = request.form
+    if form is None or not form.field:
+        raise HumanRequestAnswerInvalid("该请求不是表单形态，无法按字段应答")
+    option = request.find_option(decision.choice)
+    if option is None:
+        raise HumanRequestAnswerInvalid(f"选项不在该请求的可选范围内：{decision.choice}")
+    field = str(option.get("field") or "")
+    if not field:
+        raise HumanRequestAnswerInvalid("选项缺少字段信息，无法按字段应答")
+    if field == form.custom_field:
+        if not decision.text:
+            raise HumanRequestAnswerInvalid("选了自由填写，但没给出自由文本")
+        return {"action": "accept", "content": {field: decision.text}}
+    value: object = decision.choice
+    if form.multi:
+        value = [decision.choice]
+    return {"action": "accept", "content": {field: value}}
+
+
+def is_opencode_question_permission(params: dict) -> bool:
+    """判断是不是 opencode 的提问授权请求（session/request_permission）。
+
+    opencode 配了 permission.question=ask 时会先发一条授权请求来要「提问工具的
+    放行许可」——它的 toolCall.title 是 "question"，载荷里带着完整的问题原文，
+    但它不是提问请求本身（真正的问题走 elicitation/create）。
+    """
+    tool_call = params.get("toolCall")
+    tool_call = tool_call if isinstance(tool_call, dict) else {}
+    return str(tool_call.get("title") or "") == ACP_OPENCODE_QUESTION_TITLE
+
+
+def acp_allow_once_outcome(params: dict) -> dict:
+    """自动放行的应答：选中「只这一次」那个选项（allow_once）。
+
+    绝不回 allow_always——自动放行只放这一次（协议文档 §7.1.3）。
+    """
+    for option in params.get("options") or []:
+        if isinstance(option, dict) and option.get("kind") == "allow_once":
+            option_id = option.get("optionId")
+            if isinstance(option_id, str) and option_id:
+                return {"outcome": {"outcome": "selected", "optionId": option_id}}
+    # 选项里没有 allow_once 时按 opencode 的固定取值放行（实测：opencode 的
+    # optionId 就是 "once"）
+    return {"outcome": {"outcome": "selected", "optionId": "once"}}
+
+
+def _first_form_field(properties: dict) -> tuple[str, dict]:
+    """表单里的第一个问题字段：跳过自由填写用的 *_custom 字段。
+
+    字段顺序即问题顺序（q0、q1…）；自由填写字段（q0_custom）是同一个问题的
+    补充入口，不算独立问题——必须跳过，否则字段顺序一变就取错。
+    """
+    for name, spec in properties.items():
+        if not isinstance(spec, dict):
+            continue
+        if str(name).endswith("_custom"):
+            continue
+        return str(name), spec
+    return "", {}
+
+
+def _form_field_options(spec: dict, field: str) -> tuple[list[str], list[dict], bool]:
+    """表单字段的可选值：文字列表、原始条目列表、是否多选。
+
+    可选值取 oneOf 里每一项的 const（没有 oneOf 时取 enum）；多选字段
+    （type 为 array）的可选值在 items 里。
+    """
+    multi = spec.get("type") == "array"
+    source = spec
+    if multi:
+        items = spec.get("items")
+        source = items if isinstance(items, dict) else {}
+    options: list[str] = []
+    raw_options: list[dict] = []
+    one_of = source.get("oneOf")
+    if isinstance(one_of, list):
+        for item in one_of:
+            if isinstance(item, dict) and "const" in item:
+                options.append(str(item["const"]))
+                raw_options.append({**item, "field": field})
+    if not options:
+        enum = source.get("enum")
+        if isinstance(enum, list):
+            for value in enum:
+                options.append(str(value))
+                raw_options.append({"const": str(value), "field": field})
+    return options, raw_options, multi
 
 
 def _content_text(content: object) -> str:

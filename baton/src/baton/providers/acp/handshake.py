@@ -43,15 +43,22 @@ class AgentInfo:
 
 
 def build_client_capabilities() -> dict:
-    """baton 的客户端能力：第一阶段最小化声明。
+    """baton 的客户端能力。
 
     fs 读写与 terminal 不声明 → agent 不会发起对应反向调用；
-    notices 声明（§2.6 前提）：允许 agent 发送 notice 更新（normalizer 已实现映射）。
+    notices 声明（§2.6 前提）：允许 agent 发送 notice 更新（normalizer 已实现映射）；
+    elicitation 声明：支持表单形态的提问（协议文档 §7.1.1）——agent 只有看到
+    客户端声明了 elicitation.form 才会把提问发出来（opencode 从 v2.0.22 起；
+    实测：opencode v2.0.18 – v2.0.21 即使声明了也不发提问请求）。
+
+    形态按 ACP 规范：elicitation 是对象，form 是非空对象（表示支持表单模式）；
+    空对象 {} 表示不支持任何模式，规范明确说不把 {} 当成支持 form。
     """
     return {
         "fs": {"readTextFile": False, "writeTextFile": False},
         "terminal": False,
         "session": {"notices": {}},
+        "elicitation": {"form": {}},
     }
 
 
