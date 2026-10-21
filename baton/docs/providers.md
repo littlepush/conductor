@@ -288,7 +288,7 @@ node nvm v24.21.0。
 
 | 实验 | 结果 |
 | --- | --- |
-| default 模式 | Bash 调用触发 `session/request_permission` 反向请求（选项：allow_once / allow_always / reject_once）；baton 回「方法不存在」后 kimi 记 warn 并拒绝该工具（status=failed），turn 仍以 end_turn 正常收尾——失败不悬挂。授权选项命名以 2026-10-20 复验为准（allow_once 等），早期讨论记录（approve_once 等）作废 |
+| default 模式 | Bash 调用触发 `session/request_permission` 反向请求；baton 回「方法不存在」后 kimi 记 warn 并拒绝该工具（status=failed），turn 仍以 end_turn 正常收尾——失败不悬挂。选项命名（2026-10-21 P0 复验）：**optionId = approve_once / approve_always / reject，kind = allow_once / allow_always / reject_once**——ACP 规范的是 kind 一套，optionId 是 kimi 自己起的名字 |
 | 命令行参数 | `kimi acp --yolo` → exit 1（unknown option）；`kimi --yolo acp` → 能启动但 session/new 应答仍报 `currentModeId=default`，行为上同样被忽略。两形态均无效 |
 | set_mode | `session/set_mode {modeId:"yolo"}` 应答正常，此后 Bash 无授权往返，正常执行 |
 | resume 跨进程 | 进程 A 建会话并切到 yolo 后关闭；进程 B resume 同一会话直接 prompt，全程无授权往返（yolo 行为已持久）；但 resume 应答里 `modes.currentModeId` 与 `configOptions[mode].currentValue` 仍报 `default`。结论：上报值不可信，不能据此跳过切换，default_mode 在每次建会话（new / resume / load）都重复应用（set_mode 可重复执行，结果不变） |
@@ -350,3 +350,41 @@ PATH；② 用本地覆盖 command（既有机制）指向绝对路径。baton �
   1.5 秒耗时，属既定代价；未来若条目增多使该代价成为问题，再考虑条目级开关，
   当前不做；
 - 版本升级需复核四处：工具帧形态、命令通知时序、resume 应答上报、登录判据。
+
+## 实测记录：agent 发起的人工请求（2026-10-21，P0）
+
+三个 agent 在真机上各自会发出哪些反向请求（agent 运行中反向发起、需要人应答
+才能继续的请求）、载荷长什么样、收到专用错误码 `-32001`（「本环境不允许等待
+人工，请结束本轮并把问题写进最终回复」）后什么反应。原始抓包记录在
+`.opencode/tmp/p0/`（不入版本库）；协议侧的方法集合与归一映射见
+`report-protocol-v1.md` §7.1。
+
+| provider | 反向请求方法 | 类别 | 专用错误码的反应 | turn 终态 |
+| --- | --- | --- | --- | --- |
+| opencode v2.0.18 | `session/request_permission` | 授权 | 该工具判失败，无后续输出 | `cancelled`（无最终回复） |
+| opencode v2.0.18 | 无（提问类工具在 ACP 下不产生反向请求） | 提问 | 工具直接失败，报 "The user dismissed this question" | `cancelled` |
+| kimi 2.1.1 | `session/request_permission` | 授权 | 该工具判失败，模型写一句「权限被拒绝」 | `end_turn` |
+| zcode 3.15.x | `interaction/requestUserInput` | 提问 | 该工具判失败，**模型把问题原文写进最终回复** | `turn.completed`（成功） |
+| zcode 3.15.x | `interaction/requestPermission` | 授权 | 本轮未触发（headless 模式下除 CreateWorkflow / AmendWorkflow 外全部自动放行） | — |
+
+要点：
+
+- **opencode 的提问类工具到不了客户端**：v2.0.18 的 `question` 工具在 ACP 模式
+  下不产生任何反向请求——工具调用照常进 `tool_call` 事件（`rawInput.questions[]`
+  带 header / question / options），随后直接失败并报 "The user dismissed this
+  question"；turn 以 `stopReason=cancelled` 收尾且没有最终回复。客户端声明
+  `elicitation` 能力也不改变这一行为（实测）。因此 opencode 侧目前没有
+  「提问类反向请求」可接；
+- **kimi 没有提问类反向请求**（二进制里的 `session/question` 是内部 HTTP 端点，
+  不是 ACP 方法）；kimi 的 `toolCall` 里没有 `kind` / `locations` / `rawInput`，
+  `content` 是嵌套内容块（补丁已有处理）；
+- **zcode 的 `interaction/*` 方法共 7 个**，其中人工请求类只有 2 个
+  （`requestUserInput` 提问、`requestPermission` 授权）；另外
+  `requestProviderRuntimeHeaders`（取运行时凭据）与
+  `session/requestRuntimePreferences`（取运行时偏好，每轮两次，
+  `session/create` 应答之前就会来）等属非人工请求，维持现状应答；
+- **终止语义靠错误消息文本传达**：三个 agent 对专用错误码与对「方法不存在」
+  的行为路径相同，差别只在消息文本——zcode 会照消息把问题写进最终回复，
+  kimi 与 opencode 不会。所以「问题必达用户」必须由 baton / server 侧用事件
+  原文兜底，不能只靠 agent 配合；
+- **三个 agent 收到专用错误码都不悬挂**，都会正常结束本轮（时间兜底仍需保留）。
