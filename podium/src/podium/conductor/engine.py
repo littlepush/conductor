@@ -58,6 +58,10 @@ from podium.conductor.renderer import (
     render_formatter_prompt,
     render_step_prompt,
 )
+from podium.conductor.resume import ResumePlan
+from podium.conductor.resume import chain_turn_ids as resume_chain_turn_ids
+from podium.conductor.resume import rebuild_iterations as resume_rebuild_iterations
+from podium.conductor.resume import rebuild_rule_usage as resume_rebuild_rule_usage
 from podium.ids import new_job_id, now_ts
 from podium.serializers import job_to_api, turn_to_api
 from podium.store import Store
@@ -184,6 +188,7 @@ class Engine:
         handle: OrchestrationHandle | None = None,
         resume_job_id: str | None = None,
         bridge: dict | None = None,
+        resume_plan: ResumePlan | None = None,
     ) -> None:
         """驱动一个编排 turn 到终态（由 TurnManager 的任务调用，单一出口兜底）。
 
@@ -191,6 +196,8 @@ class Engine:
         启动之间的取消空窗经它闭合（P2：占位 ctx 无句柄则此窗口取消无效）。
         resume_job_id（C5）：进程重启后从 waiting_human 的已提交 job 继续
         （转移评估接续，不重放已执行步骤）。
+        resume_plan（维度二）：异常收尾后的接续方案——从断开步骤起跑，
+        产物与循环预算按接续链继承。
         """
         if handle is None:
             handle = OrchestrationHandle()
@@ -205,6 +212,7 @@ class Engine:
                 default_provider=default_provider,
                 resume_job_id=resume_job_id,
                 bridge=bridge,
+                resume_plan=resume_plan,
             )
         except Exception as exc:  # noqa: BLE001 - 引擎内部异常兜底：turn 必达终态
             logger.exception("编排 turn %s 引擎异常", turn_id)
@@ -263,6 +271,7 @@ class Engine:
         default_provider: str | None,
         resume_job_id: str | None = None,
         bridge: dict | None = None,
+        resume_plan: ResumePlan | None = None,
     ) -> None:
         steps: dict = template.get("steps", {})
         rules_by_from: dict[str, list[dict]] = {}
@@ -271,12 +280,15 @@ class Engine:
         user_text = blocks_to_user_text(prompt_blocks)
         seq_box = {"value": 0}
         iterations: dict[str, int] = {}
-        rule_usage: dict[int, int] = {}
+        rule_usage: dict[tuple[str, int], int] = {}
         current_step: str = template["entry"]
         prev_output: str | None = None  # 触发转移的来源 job 最终消息全文
         jobs: list[dict] = []  # 已执行 job 行（usage 汇总与 final_response 缺省取值）
         current_jctx: ActiveTurn | None = None
         jctx_slot: dict = {"current": None}  # formatter 等 helper 也登记（turn 超时终止用）
+        # 接续链（新的在前）：普通 turn 只有它自己；接续 turn 是整条链。
+        # 产物读取、append 累积、循环预算重建都按这条链来。
+        chain: list[str] = await resume_chain_turn_ids(self._store, turn_id)
 
         async def _fail(code: str, message: str) -> None:
             await self._finalize_turn(
@@ -288,6 +300,7 @@ class Engine:
                 error_message=message,
                 jobs=jobs,
                 template=template,
+                chain=chain,
             )
 
         async def _drive() -> None:
@@ -303,18 +316,16 @@ class Engine:
                 current_step = resume_row["step_id"]
                 jobs.extend(await self._store.list_jobs_by_turn(turn_id))
                 seq_box["value"] = max((j["seq"] for j in jobs), default=0)
-                for j in jobs:
-                    iterations[j["step_id"]] = max(iterations.get(j["step_id"], 0), j["iteration"])
-                # 循环预算从转移审计重建（matched 且转向步骤的记录各计一次）
-                async with self._store._conn.execute(  # noqa: SLF001 - 审计读取
-                    "SELECT step_id, matched, next_step_id FROM job_transitions"
-                    " WHERE turn_id = ? AND matched IS NOT NULL",
-                    (turn_id,),
-                ) as cursor:
-                    for step_id, matched, next_step in await cursor.fetchall():
-                        if next_step is not None:
-                            key = (step_id, int(matched))
-                            rule_usage[key] = rule_usage.get(key, 0) + 1
+            if resume_plan is not None:
+                # 维度二接续：从断开步骤起跑；「上一步骤输出」段取进入断开
+                # 步骤那条规则的来源 job 输出（断开步骤是入口步骤时无来源，
+                # 该段整段省略）
+                current_step = resume_plan.start_step
+                prev_output = resume_plan.prev_output
+            if resume_mode or resume_plan is not None:
+                # 迭代次数与循环预算按接续链重建（链上全部环节累计）
+                iterations.update(await resume_rebuild_iterations(self._store, chain))
+                rule_usage.update(await resume_rebuild_rule_usage(self._store, chain))
             while True:
                 # 本轮 job 的人工请求收尾标记：agent 运行中发起人工请求并按
                 # terminate 收尾时，baton_ws 把决定与请求原文写在 job 上下文上
@@ -456,7 +467,9 @@ class Engine:
                     extra: list[tuple[str, str]] = []
                     missing_key = None
                     for key in step.get("extra_inputs") or []:
-                        content = await artifacts_mod.read_artifact(self._store, turn_id, key)
+                        # 产物按接续链读取：接续链内的产物跨 turn 继承
+                        # （普通 turn 的链只有它自己，行为不变）
+                        content = await artifacts_mod.read_artifact_chain(self._store, chain, key)
                         if content is None:
                             # 静态校验保证不会发生；运行期防御（§4.4.6）
                             missing_key = key
@@ -725,6 +738,9 @@ class Engine:
                             format_spec=format_spec if formatted else None,
                             update_mode=artifact.get("update_mode", "overwrite"),
                             created_at=now_ts(),
+                            # append 的累积范围：普通 turn 是本 turn 内，
+                            # 接续 turn 是本接续链内
+                            chain_turn_ids=chain,
                         )
                     except artifacts_mod.ArtifactOverflow as exc:
                         await _fail("artifact_overflow", str(exc))
@@ -806,13 +822,7 @@ class Engine:
         agent 步骤取最终 assistant 消息；human 步骤（§4.10.3）取其物化记录
         （role=user、origin=human 的归因消息）。
         """
-        messages = await self._store.list_job_messages(turn_id, job_id, role="assistant")
-        if messages:
-            return messages[-1]["content_text"]
-        human_messages = await self._store.list_job_messages(
-            turn_id, job_id, role="user", origin="human"
-        )
-        return human_messages[-1]["content_text"] if human_messages else None
+        return await self._store.get_job_response_text(turn_id, job_id)
 
     # ---- 执行与格式化 ----
 
@@ -1124,6 +1134,7 @@ class Engine:
         error_message=None,
         stop_reason=None,
         response_text=None,
+        chain: list[str] | None = None,
     ) -> None:
         """turn 终态落库（回复按 final_response 规则计算 §4.2）+ usage 汇总 + 帧。
 
@@ -1132,13 +1143,17 @@ class Engine:
         response_text：显式给定回复时用它（人工请求收尾：问题原文，
         final_response 规则在该 stop_reason 下不适用）；不给则按 final_response
         规则计算。
+        chain：接续链（新的在前）；不给时按本 turn 的 resumed_from 现算——
+        final_response 引用的产物按链读取（产物跨 turn 继承，仅限链内）。
         """
+        if chain is None:
+            chain = await resume_chain_turn_ids(self._store, turn_id)
         fields: dict[str, Any] = {"status": status, "finished_at": now_ts()}
         if status == "completed":
             fields["response_text"] = (
                 response_text
                 if response_text is not None
-                else await self._final_response_text(turn_id, jobs, template)
+                else await self._final_response_text(turn_id, jobs, template, chain)
             )
         else:
             fields["response_text"] = None  # 失败 / 中断终态回复恒为空（§4.2）
@@ -1190,12 +1205,18 @@ class Engine:
         assistant = await self._job_response_text(turn_id, job_id) if job_id else None
         return question_reply(assistant, title, description)
 
-    async def _final_response_text(self, turn_id: str, jobs: list[dict], template: dict):
+    async def _final_response_text(
+        self, turn_id: str, jobs: list[dict], template: dict, chain: list[str]
+    ):
         """turn 成功终态的回复（§4.2）：引用 key 取 content；缺省取最后执行的
-        step 输出（seq 最大且 kind=step；formatter 不算）。"""
+        step 输出（seq 最大且 kind=step；formatter 不算）。
+
+        引用 key 按接续链读取：接续链内的产物跨 turn 继承（普通 turn 的
+        链只有它自己，行为不变）。
+        """
         cfg = template.get("final_response")
         if isinstance(cfg, dict) and "artifact" in cfg:
-            return await artifacts_mod.read_artifact(self._store, turn_id, cfg["artifact"])
+            return await artifacts_mod.read_artifact_chain(self._store, chain, cfg["artifact"])
         step_jobs = sorted(
             (job for job in jobs if job.get("kind") == "step"),
             key=lambda job: job.get("seq", 0),

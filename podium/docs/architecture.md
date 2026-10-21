@@ -40,7 +40,8 @@ podium/
 │   │   ├── contracts.py      # 输出契约：追加措辞 / 确定性提取 / 条件求值（WBS C3）
 │   │   ├── human_request.py  # agent 人工请求：步骤属性取值 + 问题原文合成 + pause 等待规则（提问次数上限 / 应答校验）
 │   │   ├── turn_exit.py      # turn 终态分类：异常收尾的判定与种类（含 to:"failed" 的排除）
-│   │   └── artifacts.py      # 产物写入（overwrite / append / 2 MiB）与 format 运行期校验（WBS C3）
+│   │   ├── resume.py         # 异常收尾后的接续：模板属性取值 + 断开步骤推导 + 接续链读取（产物 / 转移审计）+ 接续判定
+│   │   └── artifacts.py      # 产物写入（overwrite / append / 2 MiB，接续链内累积）与 format 运行期校验（WBS C3）
 │   ├── store.py              # 仓储层（唯一碰 SQL）：七张业务表 + meta 元信息表读写
 │   ├── db.py                 # aiosqlite 连接 + schema 初始化 + schema_version
 │   ├── ids.py                # ULID（与 baton 同规格独立实现）+ cs_/tn_/cmd_/sub_ 前缀
@@ -141,6 +142,13 @@ pause 等待（步骤声明 `on_human_request: "pause"`）：baton 挂起上报
 | `declared`（模板声明的人工步骤等待） | 没有 | job 与 turn 保持等待（turn 继续 `running`），人工仍可提交 |
 | `agent_question`（agent 提问触发的等待） | 有 | job 与 turn 置 `incomplete`（error_code=server_restarted） |
 
+异常收尾后的接续（模板声明 `on_abnormal_exit: "resume"`）：用户在会话内再次
+输入时，podium 先判定能不能接续（模板声明 / 上一环 turn 异常收尾 / 有断开
+步骤 / 模板快照一致 / 接续链未超上限 / 断开步骤声明的 key 有值，全部满足才
+接续），接续则新 turn 记 `resumed_from` 指向上一环 turn、引擎从断开步骤起跑，
+产物与循环预算按接续链继承；任一不满足即按 restart 处理（从入口步骤从头
+跑）。判定与语义见 templates.md §8.5 与 api.md §4.2g。
+
 ## 5. 数据模型与写入时机
 
 12 张表（11 张业务表 + meta 元信息表；`meta.schema_version=4`）：`meta` / `sessions` / `bindings` / `turns` / `messages` / `tool_calls` / `events` / `metadata_snapshots` / `templates` / `jobs` / `artifacts` / `job_transitions`（编排 4 表见设计文档 §7）。
@@ -167,6 +175,7 @@ pause 等待（步骤声明 `on_human_request: "pause"`）：baton 挂起上报
 | tool_calls | 每条 tool_call 事件覆盖写 | `started_at` 首见记账，`ended_at` 终态记账 |
 | bindings | PUT + session_started 冗余补记 | 双通道互为冗余 |
 | turns 终态 | turn_finished 先行置态 + 进程退出对账（权威） | `finished_at` 取退出时刻；人工请求收尾另由引擎写终态与回复（completed + stop_reason=human_request） |
+| turns.resumed_from | 发布新 turn 时（接续判定通过才写） | 接续链上指向的上一环 turn 标识；不是接续出来的 turn 为 NULL（判定见 templates.md §8.5） |
 | metadata_snapshots | 采集成功后（全量行 + 逐条目行） | TTL 300s，refresh 跳读 |
 
 ## 6. 安全模型
@@ -207,6 +216,7 @@ pause 等待（步骤声明 `on_human_request: "pause"`）：baton 挂起上报
 | C6 | **single 归一与编排切换桥接** | simple turn 实现为糖化的隐式单步模板（标识 `__single__:<provider>`）：同 provider 连续 single 的 prompt 块原样下发（与既有 single 对话逐字等价）；跨编排切换（编排标识 = 模板名 + 版本 + entry provider，标识不同）时入口 prompt 经桥接段获得上一轮交付（用户输入 + 上一轮任务的结果 + 背景说明含历史查询指引，权威原文见 templates.md §7.4）；编排 turn 的 provider 列统一记 entry provider（消除 NULL）；?provider= 过滤对全部 turn 生效；mode 字段废弃标注（迁移期保留） |
 | P1.5 | **schema v4：加三列可空字段** | `jobs.wait_kind` / `jobs.waiting_request_json` / `turns.resumed_from`——agent 发起的人工请求与异常收尾后的接续共用（P3 写前两列、P4 写第三列）；存量库启动时按版本号守卫自动加列，旧行 NULL 即缺省值，无破坏性迁移；本阶段只建列结构不写数据，取值随 P3 / P4 阶段写入 |
 | P3 | **pause 等待落地（两类等待按 wait_kind 分流）** | 步骤属性 `on_human_request` 放开 `pause`（静态校验只允许 terminate / pause，另有步骤级提问次数上限 `max_human_requests`，缺省 3，超限改走 terminate）；job 进 `waiting_human`（`wait_kind=agent_question`，请求原文写 `waiting_request_json`），等待期间进程不退出、turn 保持 running；human-input 端点按 `wait_kind` 分成两条路径（declared 现状路径 / agent_question 透传路径：choice ∈ options 校验 + job 回写 running + 下发 action=answer）；提问次数按 turn + 步骤计数（重发不重复计）；启动恢复按 `wait_kind` 分流（declared 保持等待，agent_question 置 incomplete）；序列化层加 `waiting_request_json` → `waiting_request` 的解析映射 |
+| P4 | **异常收尾后的接续（resume）落地** | 新增 `conductor/resume.py`：模板属性 `on_abnormal_exit`（restart 缺省 / resume）与 `max_resume_depth`（接续链长度上限，缺省 3）；断开步骤推导（目标未达成且尚有出向转移，`to:"failed"` 的显式失败终止不列入）；接续判定六条（模板声明 / 上一环 turn 异常收尾 / 有断开步骤 / 模板快照一致 / 接续链未超上限 / 断开步骤声明的 key 有值）；`turns.resumed_from` 写上一环 turn；引擎支持从断开步骤起跑（四段拼接的用户输入取本次新输入，上一步骤输出取进入断开步骤那条规则的来源 job 输出，额外补充的信息按声明的 key 取链上的继承值）；产物跨 turn 继承与 append 的累积范围修订为「本接续链内」；循环预算按链上全部环节累计重建 |
 
 ## 8. 与 baton 的依赖边界
 

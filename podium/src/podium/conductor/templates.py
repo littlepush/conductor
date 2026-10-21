@@ -23,6 +23,10 @@ from podium.conductor.human_request import (
     MAX_HUMAN_REQUESTS_RANGE,
     SUPPORTED_ON_HUMAN_REQUEST_MODES,
 )
+from podium.conductor.resume import (
+    MAX_RESUME_DEPTH_RANGE,
+    SUPPORTED_ON_ABNORMAL_EXIT_MODES,
+)
 
 # ---- 命名与规模限制（§8.2） ----
 
@@ -593,6 +597,19 @@ def validate_template(body: Any) -> None:
         not isinstance(timeout, (int, float)) or isinstance(timeout, bool) or timeout <= 0
     ):
         errors.append("timeout_seconds 必须是正数或 null")
+    # on_abnormal_exit：异常收尾后用户再输入时的处理方式（缺省 restart）
+    exit_mode = body.get("on_abnormal_exit")
+    if exit_mode is not None and exit_mode not in SUPPORTED_ON_ABNORMAL_EXIT_MODES:
+        errors.append(
+            f"on_abnormal_exit 只允许 {' / '.join(SUPPORTED_ON_ABNORMAL_EXIT_MODES)}，"
+            f"实际是 {exit_mode!r}"
+        )
+    # max_resume_depth：接续链长度上限（链上的 turn 个数，含新 turn）
+    depth = body.get("max_resume_depth")
+    if depth is not None:
+        low, high = MAX_RESUME_DEPTH_RANGE
+        if not isinstance(depth, int) or isinstance(depth, bool) or not low <= depth <= high:
+            errors.append(f"max_resume_depth 必须在 [{low}, {high}] 内")
     formatter = body.get("formatter")
     if formatter is not None:
         if not isinstance(formatter, dict):

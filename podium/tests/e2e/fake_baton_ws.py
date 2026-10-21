@@ -36,6 +36,10 @@ PATH（uv run 下 .venv/bin 在前），`env python3` 即解析到 venv 解释�
   （不等决定）——模拟 agent 等不及放弃提问；迟到的决定由 baton 幂等回拒。
 - {"human_request_repeat": 2}：连着发多条人工请求（每条的请求标识不同），
   用来演练提问次数超限。
+- {"human_request_disconnect_wait": 5}：发完 human_request 事件就断开 WS
+  连接，等 N 秒再连回来并重发同一条请求（同一事件标识）——演练「WS 断开
+  期间提交答案 → 重连后补发」。断开时会往 ORCH_RESOLVE_DIR 写
+  {对话槽位}.disconnected 标记文件，测试据此确认断开已发生。
 """
 
 from __future__ import annotations
@@ -58,6 +62,10 @@ class CancelledByServer(Exception):
     """收到 cancel_turn 命令（已发 turn_finished(cancelled)）。"""
 
 
+class AttachRejected(Exception):
+    """attach 被拒（服务端回了非 attach_ack 的帧）。"""
+
+
 def load_round(conversation: str, script_dir: str) -> dict:
     """读槽位脚本的下一轮（计数持久化；缺省 = 单轮「默认输出」）。"""
     name = conversation or "main"
@@ -76,12 +84,20 @@ def load_round(conversation: str, script_dir: str) -> dict:
     return rounds[index] if index < len(rounds) else {"texts": ["默认输出"]}
 
 
-def make_event(event: str, data: dict, *, session_id: str, provider: str, instance: str) -> dict:
+def make_event(
+    event: str,
+    data: dict,
+    *,
+    session_id: str,
+    provider: str,
+    instance: str,
+    event_id: str | None = None,
+) -> dict:
     return {
         "frame": "event",
         "protocol": PROTOCOL_VERSION,
         "event": event,
-        "event_id": uuid.uuid4().hex,
+        "event_id": event_id or uuid.uuid4().hex,
         "ts": "2026-10-19T08:30:00.000Z",
         "baton_instance": instance,
         "session_id": session_id,
@@ -170,6 +186,104 @@ def record_resolve(frame: dict, conversation: str) -> None:
         json.dump(frame, f, ensure_ascii=False)
 
 
+def record_disconnected(conversation: str) -> None:
+    """记下「WS 已断开」（测试据此在断线期间提交答案）。"""
+    directory = os.environ.get("ORCH_RESOLVE_DIR")
+    if not directory:
+        return
+    os.makedirs(directory, exist_ok=True)
+    with open(
+        os.path.join(directory, f"{conversation or 'main'}.disconnected"),
+        "w",
+        encoding="utf-8",
+    ) as f:
+        f.write("disconnected")
+
+
+def save_prompt(frame: dict, conversation: str) -> None:
+    """把收到的 prompt 块写到文件（C6 e2e 的桥接 / 等价断言用）。"""
+    prompt_dir = os.environ.get("ORCH_PROMPT_DIR")
+    if not prompt_dir:
+        return
+    os.makedirs(prompt_dir, exist_ok=True)
+    with open(
+        os.path.join(prompt_dir, f"{conversation or 'main'}.prompt.json"),
+        "w",
+        encoding="utf-8",
+    ) as f:
+        json.dump(frame.get("prompt"), f, ensure_ascii=False)
+
+
+async def next_command(ws, timeout: float) -> dict | None:
+    """等下一条命令帧（超时 / 非文本帧返回 None）。"""
+    try:
+        msg = await asyncio.wait_for(ws.receive(), timeout=timeout)
+    except TimeoutError:
+        return None
+    if msg.type != aiohttp.WSMsgType.TEXT:
+        return None
+    try:
+        frame = json.loads(msg.data)
+    except (json.JSONDecodeError, TypeError):
+        return None
+    return frame if isinstance(frame, dict) else None
+
+
+async def open_session(session, args, instance: str, conversation: str):
+    """连上 podium 的内部通道并完成 attach（首连与重连走同一条路）。"""
+    headers = {"Authorization": f"Bearer {os.environ.get('BATON_AUTH_TOKEN', '')}"}
+    ws = await session.ws_connect(f"{args.server_url.rstrip('/')}/ws/baton", headers=headers)
+    await ws.send_str(
+        json.dumps(
+            {
+                "frame": "attach",
+                "protocol": PROTOCOL_VERSION,
+                "baton_instance": instance,
+                "baton_version": "0.0.0",
+                "session_id": args.session,
+                "provider": args.provider,
+            }
+        )
+    )
+    ack = json.loads((await asyncio.wait_for(ws.receive(), 10)).data)
+    if ack.get("cmd") != "attach_ack":
+        raise AttachRejected
+    await ws.send_str(
+        json.dumps(
+            make_event(
+                "session_started",
+                {"agent_session_id": f"sess_{conversation}"},
+                session_id=args.session,
+                provider=args.provider,
+                instance=instance,
+            )
+        )
+    )
+    return ws
+
+
+async def wait_prompt(ws, args, instance: str, conversation: str) -> tuple[bool, dict | None]:
+    """等 prompt 命令。返回 (是否正常, 期间收到的决定命令帧)。
+
+    期间可能先收到 human_request_resolve——重连时服务端在 attach 之后会
+    补发还没送达的人工回答，那条命令不能丢，原样带回给调用方。
+    """
+    pending: dict | None = None
+    while True:
+        frame = await next_command(ws, 30)
+        if frame is None:
+            return True, pending
+        cmd = frame.get("cmd")
+        if cmd == "prompt":
+            save_prompt(frame, conversation)
+            return True, pending
+        if cmd == "human_request_resolve":
+            pending = frame
+        if cmd == "cancel_turn":
+            await emit_round(ws, {"texts": [], "stop_reason": "cancelled"}, args, instance)
+            return False, pending
+
+
 async def wait_for_cancel(
     ws, seconds: float, args: argparse.Namespace, instance: str, cancelled: asyncio.Event
 ) -> bool:
@@ -193,19 +307,11 @@ async def wait_for_cancel(
     return False
 
 
-async def handle_human_request(
-    ws,
-    request: dict,
-    round_spec: dict,
-    args: argparse.Namespace,
-    instance: str,
-    cancelled: asyncio.Event,
-) -> bool:
-    """发人工请求事件并等 server 的决定命令。
-
-    返回 True = 本轮以取消收尾（进程随即退出）；False = 正常继续（按 texts
-    收尾）。
-    """
+async def send_human_request(
+    ws, request: dict, round_spec: dict, args: argparse.Namespace, instance: str
+) -> str:
+    """发人工请求事件（返回事件标识，重发时用同一个标识）。"""
+    event_id = uuid.uuid4().hex
     await ws.send_str(
         json.dumps(
             make_event(
@@ -214,6 +320,7 @@ async def handle_human_request(
                 session_id=args.session,
                 provider=args.provider,
                 instance=instance,
+                event_id=event_id,
             )
         )
     )
@@ -233,13 +340,28 @@ async def handle_human_request(
                 )
             )
         )
-    if round_spec.get("human_request_self_finish"):
-        # agent 等不及，自己收尾：不等决定，直接发本轮的最终消息与
-        # turn_finished（迟到的决定由 baton 幂等回拒）
-        await emit_round(ws, round_spec, args, instance)
-        return True
-    # 等决定命令（server 按步骤属性下发 action=terminate；pause 模式下是
-    # 人工提交后下发的 action=answer，等待时限按脚本给）
+    return event_id
+
+
+async def wait_decision(
+    ws,
+    round_spec: dict,
+    args: argparse.Namespace,
+    instance: str,
+    cancelled: asyncio.Event,
+    pending: dict | None = None,
+) -> bool:
+    """等 server 的决定命令。
+
+    返回 True = 本轮以取消收尾（进程随即退出）；False = 正常继续（按 texts
+    收尾）。pending 是重连期间已经收到的决定命令（有就直接用）。
+    """
+    if pending is not None:
+        record_resolve(pending, args.conversation or "main")
+        wait = float(round_spec.get("human_request_wait", 0))
+        if wait <= 0:
+            return False
+        return await wait_for_cancel(ws, wait, args, instance, cancelled)
     deadline = float(round_spec.get("human_request_decision_timeout", 10.0))
     while deadline > 0:
         if cancelled.is_set():
@@ -268,7 +390,6 @@ async def handle_human_request(
 
 
 async def run(args: argparse.Namespace) -> int:
-    token = os.environ.get("BATON_AUTH_TOKEN", "")
     script_dir = os.environ.get("ORCH_SCRIPT_DIR", ".")
     conversation = args.conversation or "main"
     round_spec = load_round(conversation, script_dir)
@@ -278,7 +399,6 @@ async def run(args: argparse.Namespace) -> int:
         return int(round_spec["exit_code"])
 
     instance = f"fake-orch-{uuid.uuid4().hex[:8]}"
-    headers = {"Authorization": f"Bearer {token}"}
     # SIGTERM（步骤级 / turn 级超时、取消时服务端发的信号）按真实 baton 的
     # 做法处理：转成取消通知，以 turn_finished(cancelled) 收尾并正常退出
     cancelled = asyncio.Event()
@@ -288,64 +408,55 @@ async def run(args: argparse.Namespace) -> int:
         with contextlib.suppress(NotImplementedError, RuntimeError):
             loop.add_signal_handler(sig, cancelled.set)
     async with aiohttp.ClientSession() as session:
-        ws = await session.ws_connect(f"{args.server_url.rstrip('/')}/ws/baton", headers=headers)
         try:
-            await ws.send_str(
-                json.dumps(
-                    {
-                        "frame": "attach",
-                        "protocol": PROTOCOL_VERSION,
-                        "baton_instance": instance,
-                        "baton_version": "0.0.0",
-                        "session_id": args.session,
-                        "provider": args.provider,
-                    }
-                )
-            )
-            ack = json.loads((await asyncio.wait_for(ws.receive(), 10)).data)
-            if ack.get("cmd") != "attach_ack":
-                return 3
-            await ws.send_str(
-                json.dumps(
-                    make_event(
-                        "session_started",
-                        {"agent_session_id": f"sess_{conversation}"},
-                        session_id=args.session,
-                        provider=args.provider,
-                        instance=instance,
-                    )
-                )
-            )
+            ws = await open_session(session, args, instance, conversation)
+        except AttachRejected:
+            return 3
+        try:
             # 等 prompt 命令（server 在 session_started 后下发）；此前的
             # cancel_turn 也按取消收尾
-            got_prompt = False
-            while not got_prompt:
-                frame = json.loads((await asyncio.wait_for(ws.receive(), 10)).data)
-                if frame.get("cmd") == "prompt":
-                    got_prompt = True
-                    # C6 e2e：把收到的 prompt 块落盘（桥接 / 等价断言用）
-                    prompt_dir = os.environ.get("ORCH_PROMPT_DIR")
-                    if prompt_dir:
-                        os.makedirs(prompt_dir, exist_ok=True)
-                        with open(
-                            os.path.join(prompt_dir, f"{conversation or 'main'}.prompt.json"),
-                            "w",
-                            encoding="utf-8",
-                        ) as f:
-                            json.dump(frame.get("prompt"), f, ensure_ascii=False)
-                elif frame.get("cmd") == "cancel_turn":
-                    await emit_round(ws, {"texts": [], "stop_reason": "cancelled"}, args, instance)
-                    return 0
+            ok, _ = await wait_prompt(ws, args, instance, conversation)
+            if not ok:
+                return 0
             with contextlib.suppress(CancelledByServer):
                 await sleep_or_cancel(
                     ws, float(round_spec.get("sleep", 0)), args, instance, cancelled
                 )
                 request = round_spec.get("human_request")
-                if request and await handle_human_request(
-                    ws, request, round_spec, args, instance, cancelled
-                ):
+                if request:
                     # agent 发起人工请求：发事件 → 等决定 → （按脚本）收尾
-                    return 0
+                    event_id = await send_human_request(ws, request, round_spec, args, instance)
+                    if round_spec.get("human_request_self_finish"):
+                        # agent 等不及，自己收尾：不等决定，直接发本轮的最终
+                        # 消息与 turn_finished（迟到的决定由 baton 幂等回拒）
+                        await emit_round(ws, round_spec, args, instance)
+                        return 0
+                    pending = None
+                    disconnect_wait = float(round_spec.get("human_request_disconnect_wait") or 0)
+                    if disconnect_wait > 0:
+                        # 模拟 WS 断开：关掉连接，等一会儿连回来并重发同一条
+                        # 请求（同一事件标识）——服务端按重连规则处理
+                        await ws.close()
+                        record_disconnected(conversation)
+                        await asyncio.sleep(disconnect_wait)
+                        ws = await open_session(session, args, instance, conversation)
+                        ok, pending = await wait_prompt(ws, args, instance, conversation)
+                        if not ok:
+                            return 0
+                        await ws.send_str(
+                            json.dumps(
+                                make_event(
+                                    "human_request",
+                                    dict(request),
+                                    session_id=args.session,
+                                    provider=args.provider,
+                                    instance=instance,
+                                    event_id=event_id,
+                                )
+                            )
+                        )
+                    if await wait_decision(ws, round_spec, args, instance, cancelled, pending):
+                        return 0
                 await emit_round(ws, round_spec, args, instance)
         finally:
             await ws.close()

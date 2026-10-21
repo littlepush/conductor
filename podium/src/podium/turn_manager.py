@@ -44,6 +44,7 @@ from podium.conductor.jobs import (
     reconcile_exit,
 )
 from podium.conductor.renderer import render_sugared_single_prompt
+from podium.conductor.resume import decide_resume
 from podium.ids import new_command_id, new_job_id, new_turn_id, now_ts
 from podium.serializers import turn_to_api
 from podium.store import NONTERMINAL_STATUSES, Store
@@ -430,6 +431,10 @@ class TurnManager:
         job）；占位上下文登记活跃映射（取消 / session 占用语义与简单 turn
         一致），编排任务异步启动（Engine 驱动）。C6 桥接：与上一 turn 编排
         标识不同时，入口步骤经桥接段获得上一轮交付（§4.11.3）。
+
+        维度二接续：模板声明 `on_abnormal_exit: "resume"` 且上一环 turn 异常
+        收尾时，新 turn 从断开步骤接着跑（`resumed_from` 指向上一环 turn），
+        产物与循环预算在接续链上继承；条件不满足一律按 restart 处理。
         """
         validate_prompt_blocks(prompt_blocks)
         lock = self._locks.setdefault(session_id, asyncio.Lock())
@@ -441,7 +446,7 @@ class TurnManager:
                 raise SessionBusy(f"session 已有在途 turn：{active['turn_id']}")
             turn_id = new_turn_id()
             now = now_ts()
-            # 上一 turn（桥接判定用；必须在插入本 turn 之前取）
+            # 上一 turn（桥接判定与接续判定用；必须在插入本 turn 之前取）
             prev = await self._store.get_last_turn(session_id)
             body: dict = json.loads(template_row["body_json"])
             body["version"] = template_row["version"]
@@ -451,6 +456,11 @@ class TurnManager:
             ) or default_provider
             if not entry_provider:
                 raise OrchestrationPublishError(f"步骤 {body.get('entry')} 无法解析出 provider")
+            # 接续判定（维度二）：条件不满足即按 restart 处理（原因写日志）
+            resume_plan, resume_reason = await decide_resume(
+                self._store, template=body, prev_turn=prev, new_turn_id=turn_id
+            )
+            logger.info("turn %s 的接续判定：%s", turn_id, resume_reason)
             await self._store.insert_turn(
                 turn_id=turn_id,
                 session_id=session_id,
@@ -465,6 +475,8 @@ class TurnManager:
                 template_name=template_row["name"],
                 template_version=template_row["version"],
                 template_json=json.dumps(body, ensure_ascii=False),
+                # 接续链：指向上一环 turn（NULL = 不是接续出来的 turn）
+                resumed_from=prev["turn_id"] if resume_plan is not None else None,
             )
             # user prompt 落库（不归因到任何 job：编排 turn 无隐式 _main job）
             await self._store.insert_message(
@@ -512,6 +524,7 @@ class TurnManager:
                     default_provider=default_provider,
                     handle=handle,
                     bridge=bridge,
+                    resume_plan=resume_plan,
                 )
             )
             return placeholder

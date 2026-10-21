@@ -135,7 +135,7 @@ GET /api/sessions/{sid}/turns?mode=orchestrated # 按模式过滤：single | orc
 | `provider` | C6 收敛：全部 turn 统一记录 entry 步骤解析出的 provider（编排 turn 不再为 null） |
 | `response` | 终态回复（C3）：成功终态按模板 `final_response` 规则计算（缺省 = 最后执行的 step 输出；`{"artifact": key}` = 该产物 content）；失败 / 取消 / 中断终态为 `null` |
 | `stop_reason` | turn 结束的原因；`human_request` 是 podium 自己的判定值（agent 提问后按 terminate 收尾，见 templates.md §8.2），agent 自己上报的 stop_reason 是另一个来源；等待期间为空 |
-| `resumed_from` | 接续链上指向的上一环 turn 标识（接续能力属后续阶段，当前恒为 `null`） |
+| `resumed_from` | 接续链上指向的上一环 turn 标识；不是接续出来的 turn 为 `null`（接续判定规则见 §4.2g） |
 | `wait_kind` | 等待类型：`declared`（模板声明的人工步骤等待）/ `agent_question`（agent 提问触发的等待）；不在等待中为 `null`（见 §4.2f） |
 | `waiting_request` | 等待中的人工请求原文（问题原文与选项）；不在等待中为 `null`（见 §4.2f） |
 | `jobs` | 全部 job 行（`GET …/jobs` 同源；含 step 与 formatter 两类） |
@@ -235,6 +235,28 @@ turn 收尾后的形态：
   不再等待，改走 terminate 的收尾（§4.2e）；
 - 重启恢复：`wait_kind=agent_question` 的等待置 `incomplete`（有进程，重启
   必然死亡）；`declared` 的等待保持不变（§4.2d）。
+
+### 4.2g 异常收尾后的接续（resume）
+
+模板声明 `on_abnormal_exit: "resume"` 时，会话内上一个 turn 异常收尾后，用户
+再输入一次会**接续**（从断开步骤接着跑），而不是从入口步骤从头跑。DSL 与完整
+语义见 templates.md §8.5。
+
+接口上的表现只有一个字段：turn 详情的 `resumed_from`——接续出来的 turn 指向
+上一环 turn 标识（`null` = 不是接续出来的 turn）。接续链因此可查：顺着
+`resumed_from` 一路往回就是这条链。
+
+| 情形 | 结果 |
+| --- | --- |
+| 条件齐备（模板声明 resume + 上一个 turn 异常收尾 + 有断开步骤 + 模板快照一致 + 接续链未超上限 + 断开步骤声明的 key 有值） | 新 turn 的 `resumed_from` 指向上一环 turn；流程从断开步骤起跑 |
+| 模板没声明 `on_abnormal_exit`（或声明为 `restart`） | 新 turn 从入口步骤从头跑，`resumed_from` 为 `null` |
+| 上一个 turn 不是异常收尾（含 `to:"failed"` 的显式失败终止） | 同上 |
+| 模板被修订过（快照不一致） | 同上 |
+| 接续链长度超上限 | 同上 |
+| 断开步骤声明的产物 key 在链上没有值 | 同上 |
+
+客户端不需要额外区分：看 `resumed_from` 是否为空即可知道这次输入是接续还是
+重来。
 
 ### 4.3 会话列表 / 详情
 ```bash
@@ -465,6 +487,9 @@ DELETE /api/templates/{name}   # 200 {"deleted": "<name>"} / 404
 ```
 
 PUT 的请求体缺 `name` 时以路径名为准；两者都在且不一致 → 400 `bad_request`。
+
+模板体支持的字段全表见 templates.md §2（模板级字段含 `on_abnormal_exit` 与
+`max_resume_depth`，语义见 §8.5）。
 
 > 编排 turn 的发布（`conductor_template` 字段）、jobs / artifacts 查询见 §4.1 /
 > §4.2 / §4.2c（C3 交付）。

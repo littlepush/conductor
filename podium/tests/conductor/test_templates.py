@@ -404,6 +404,25 @@ def test_max_human_requests_field() -> None:
     )
 
 
+def test_on_abnormal_exit_field() -> None:
+    """on_abnormal_exit：模板级属性，只允许 restart / resume；缺省不声明
+    合法（缺省就是 restart，行为与现状一致）。"""
+    validate_template(make_body())
+    validate_template(make_body(on_abnormal_exit="restart"))
+    validate_template(make_body(on_abnormal_exit="resume"))
+    expect_invalid(make_body(on_abnormal_exit="continue"), "on_abnormal_exit")
+
+
+def test_max_resume_depth_field() -> None:
+    """max_resume_depth：接续链长度上限，1–10 的整数；越界与非整数被拒。"""
+    validate_template(make_body(max_resume_depth=1))
+    validate_template(make_body(max_resume_depth=10))
+    expect_invalid(make_body(max_resume_depth=0), "max_resume_depth")
+    expect_invalid(make_body(max_resume_depth=11), "max_resume_depth")
+    expect_invalid(make_body(max_resume_depth="3"), "max_resume_depth")
+    expect_invalid(make_body(max_resume_depth=1.5), "max_resume_depth")
+
+
 def test_name_and_limits() -> None:
     """模板名 __ 前缀被拒；步骤数 / 转移数 / max_loops / format_retries 上限。"""
     with pytest.raises(TemplateInvalid) as exc_info:
