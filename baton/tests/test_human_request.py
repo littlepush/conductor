@@ -449,7 +449,7 @@ async def test_e2e_human_request_survives_disconnect(tmp_path: Path, monkeypatch
         assert code == 0
         # 确实重连过
         assert server.attach_count >= 2
-        # 落库无重复（重发被去重）
+        # 收到的事件 event_id 无重复（重发被去重）
         ids = [event["event_id"] for event in server.events]
         assert len(ids) == len(set(ids))
         requests = _events_of(server, "human_request")
