@@ -1,0 +1,194 @@
+"""反向请求抓包基线测试（P0 实测结论固化）。
+
+fake agent 按真机抓到的载荷发起反向请求，断言 baton 当前的应答与 turn 收尾：
+
+- ACP（opencode / kimi）：`session/request_permission` → 当前回「方法不存在」
+  （-32601），turn 不受影响照常收尾；
+- zcode：`interaction/requestUserInput`（提问类）与 `interaction/requestPermission`
+  （授权类）→ 同样回「方法不存在」；
+- 抓包文件里如实记下「方法 + 载荷 + 应答」，供协议文档的方法清单与归一映射对照。
+
+这些断言是 P0 的现状基线：P1 起，声明为人工请求的方法改为挂起上报，
+届时本文件对应断言随之更新。
+"""
+
+from __future__ import annotations
+
+import asyncio
+import json
+import sys
+from pathlib import Path
+from typing import Any
+
+import pytest
+
+from baton.catalog import ProviderEntry
+from baton.events import EVENT_TURN_FINISHED
+from baton.providers.acp.rpc import ERR_METHOD_NOT_FOUND
+from baton.providers.acp.session import AcpProvider
+from baton.providers.base import Binding, TurnContext
+from baton.providers.zcode.resolve import ZcodeLaunch
+from baton.providers.zcode.session import ZcodeProvider
+
+TESTS_DIR = Path(__file__).parent
+AGENT = TESTS_DIR / "fake_agent" / "agent.py"
+FAKE_APP = TESTS_DIR / "fake_agent" / "zcode_app.py"
+SCENARIOS = TESTS_DIR / "fixtures" / "scenarios"
+PROMPT = [{"type": "text", "text": "测试 prompt"}]
+
+
+def _scenario_with_capture(fixture: str, capture: Path) -> Path:
+    """把固定载荷的 fixture 复制一份，补上抓包文件路径（写到临时目录）。"""
+    lines = [
+        json.loads(line)
+        for line in (SCENARIOS / fixture).read_text(encoding="utf-8").splitlines()
+        if line.strip()
+    ]
+    for op in lines:
+        if op.get("op") == "server_request":
+            op["capture"] = str(capture)
+    target = capture.parent / "scenario.jsonl"
+    target.write_text(
+        "\n".join(json.dumps(op, ensure_ascii=False) for op in lines) + "\n",
+        encoding="utf-8",
+    )
+    return target
+
+
+def _acp_provider(scenario: Path) -> AcpProvider:
+    entry = ProviderEntry(
+        name="fake",
+        mode="acp",
+        command=sys.executable,
+        args=[str(AGENT), "--script", str(scenario)],
+    )
+    return AcpProvider(entry)
+
+
+def _zcode_provider(scenario: Path) -> ZcodeProvider:
+    entry = ProviderEntry(
+        name="zcode",
+        mode="zcode",
+        command="zcode",
+        args=["app-server", "--stdio"],
+        compat_patch="none",
+        missing=("image_prompt",),
+    )
+    provider = ZcodeProvider(entry)
+    launch = ZcodeLaunch(
+        argv=[sys.executable, str(FAKE_APP), "--script", str(scenario)],
+        env={},
+        entry="fake-zcode",
+        node=None,
+    )
+    provider._resolve = lambda: launch  # type: ignore[method-assign]
+    return provider
+
+
+async def _run_acp_turn(provider: AcpProvider, workdir: str) -> list[Any]:
+    session = await provider.open_session(workdir, Binding(None))
+    turn = TurnContext(session_id="cs_1", provider="fake")
+    events: list[Any] = []
+    async for event in session.prompt(turn, PROMPT):
+        events.append(event)
+    await session.close()
+    return events
+
+
+async def _run_zcode_turn(provider: ZcodeProvider, workdir: str) -> list[Any]:
+    session = await provider.open_session(workdir, Binding(None))
+    turn = TurnContext(session_id="cs_1", provider="zcode")
+    events: list[Any] = []
+    async for event in session.prompt(turn, PROMPT):
+        events.append(event)
+    await session.close()
+    return events
+
+
+def _read_capture(path: Path) -> list[dict]:
+    if not path.exists():
+        return []
+    return [
+        json.loads(line) for line in path.read_text(encoding="utf-8").splitlines() if line.strip()
+    ]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("fixture", "method", "option_kinds"),
+    [
+        (
+            "acp_permission_kimi.jsonl",
+            "session/request_permission",
+            ["allow_once", "allow_always", "reject_once"],
+        ),
+        (
+            "acp_permission_opencode.jsonl",
+            "session/request_permission",
+            ["allow_once", "allow_always", "reject_once"],
+        ),
+    ],
+)
+async def test_acp_permission_request_capture(
+    tmp_path: Path, fixture: str, method: str, option_kinds: list[str]
+) -> None:
+    """ACP 反向请求：载荷如实记进抓包文件，应答为「方法不存在」，turn 照常收尾。"""
+    capture = tmp_path / "capture.jsonl"
+    scenario = _scenario_with_capture(fixture, capture)
+    provider = _acp_provider(scenario)
+    await provider.start()
+    events = await _run_acp_turn(provider, str(tmp_path))
+
+    records = _read_capture(capture)
+    assert len(records) == 1
+    assert records[0]["method"] == method
+    # 载荷原样透传：选项 kind 是 ACP 规范的那一套
+    kinds = [option["kind"] for option in records[0]["params"]["options"]]
+    assert kinds == option_kinds
+    # 当前实现：未声明的人工请求方法回「方法不存在」
+    response = records[0]["response"]
+    assert response is not None
+    assert response["error"]["code"] == ERR_METHOD_NOT_FOUND
+    assert method in response["error"]["message"]
+    # 反向请求不影响 turn 收尾
+    assert events[-1].event == EVENT_TURN_FINISHED
+    assert events[-1].data["stop_reason"] == "end_turn"
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("fixture", "method"),
+    [
+        ("zcode_user_input.jsonl", "interaction/requestUserInput"),
+        ("zcode_permission.jsonl", "interaction/requestPermission"),
+    ],
+)
+async def test_zcode_human_request_capture(tmp_path: Path, fixture: str, method: str) -> None:
+    """zcode 反向请求：提问类与授权类都如实记进抓包文件，应答为「方法不存在」。"""
+    capture = tmp_path / "capture.jsonl"
+    scenario = _scenario_with_capture(fixture, capture)
+    provider = _zcode_provider(scenario)
+    await provider.start()
+    events = await _run_zcode_turn(provider, str(tmp_path))
+
+    records = _read_capture(capture)
+    assert len(records) == 1
+    assert records[0]["method"] == method
+    response = records[0]["response"]
+    assert response is not None
+    assert response["error"]["code"] == ERR_METHOD_NOT_FOUND
+    assert method in response["error"]["message"]
+    assert events[-1].event == EVENT_TURN_FINISHED
+    assert events[-1].data["stop_reason"] == "end_turn"
+
+
+@pytest.mark.asyncio
+async def test_capture_without_capture_file_still_works(tmp_path: Path) -> None:
+    """没给 capture 文件时，反向请求照常往返，不影响 turn 收尾。"""
+    scenario = _scenario_with_capture("acp_permission_kimi.jsonl", tmp_path / "capture.jsonl")
+    provider = _acp_provider(scenario)
+    await provider.start()
+    events = await _run_acp_turn(provider, str(tmp_path))
+    assert events[-1].event == EVENT_TURN_FINISHED
+    assert events[-1].data["stop_reason"] == "end_turn"
+    await asyncio.sleep(0)

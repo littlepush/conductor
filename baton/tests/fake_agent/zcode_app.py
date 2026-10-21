@@ -15,8 +15,9 @@
     {"op":"cwd_marker", "filename":"w.txt"}      create/resume 时把 workspacePath 写进当前目录文件
     {"op":"events", "events":[...]}              session/send 被接受后按序推送的 session/event 帧
     {"op":"wait_cancel", "events":[...]}         挂起等 session/stop，收到后推送这些事件
-    {"op":"server_request", "method":"...", "params":{...}}
-                                                 send 期间反向发一个请求（baton 应回方法不存在）
+    {"op":"server_request", "method":"...", "params":{...}, "capture":"..."}
+                                                 send 期间反向发一个请求，等应答；capture
+                                                 给定时把「方法 + 载荷 + 应答」写进该文件
     {"op":"raw", "line":"..."}                   原样输出一行（坏 JSON 恶意样本）
     {"op":"crash"}                               模拟进程崩溃（立即退出码 1）
 
@@ -34,6 +35,7 @@ import json
 import os
 import select
 import sys
+import time
 
 
 class FakeZcodeApp:
@@ -128,13 +130,7 @@ class FakeZcodeApp:
             self._record(f"send:{params.get('content')}")
             self._respond(request_id, {"accepted": True})
             if self._server_request is not None:
-                self._emit(
-                    {
-                        "id": 900,
-                        "method": self._server_request.get("method"),
-                        "params": self._server_request.get("params") or {},
-                    }
-                )
+                self._issue_server_request(self._server_request)
             for line in self._raw_lines:
                 sys.stdout.write(str(line) + "\n")
                 sys.stdout.flush()
@@ -149,6 +145,39 @@ class FakeZcodeApp:
             self._respond_error(request_id, -32601, f"fake-zcode 不支持 {method}")
 
     # ---- 动作 ----
+
+    def _issue_server_request(self, op: dict) -> None:
+        """发起反向请求（agent → 客户端），等应答并按需记录抓包。
+
+        反向请求的 id 用 900 段（与客户端请求的 id 空间不冲突）。
+        """
+        method = str(op.get("method", ""))
+        params = op.get("params") or {}
+        self._emit({"id": 900, "method": method, "params": params})
+        response = self._await_response(900, timeout=float(op.get("timeout", 10)))
+        capture = op.get("capture")
+        if not capture:
+            return
+        record = {"method": method, "params": params, "response": response}
+        with open(os.path.join(os.getcwd(), str(capture)), "a", encoding="utf-8") as f:
+            f.write(json.dumps(record, ensure_ascii=False) + "\n")
+
+    def _await_response(self, request_id: int, timeout: float) -> dict | None:
+        """等指定 id 的应答；超时返回 None（其余帧丢弃）。"""
+        deadline = time.monotonic() + timeout
+        while time.monotonic() < deadline:
+            line = self._poll_line(0.05)
+            if line is None:
+                continue
+            if line == "":
+                return None  # stdin EOF：父进程管道已关
+            try:
+                message = json.loads(line)
+            except json.JSONDecodeError:
+                continue
+            if isinstance(message, dict) and message.get("id") == request_id:
+                return message
+        return None
 
     def _run_send_events(self) -> None:
         """按脚本推送 session/event；wait_cancel 场景挂起等 session/stop。"""
