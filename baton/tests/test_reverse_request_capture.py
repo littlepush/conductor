@@ -37,11 +37,11 @@ SCENARIOS = TESTS_DIR / "fixtures" / "scenarios"
 PROMPT = [{"type": "text", "text": "测试 prompt"}]
 
 
-def _scenario_with_capture(fixture: str, capture: Path) -> Path:
-    """把固定载荷的 fixture 复制一份，补上抓包文件路径（写到临时目录）。"""
+def _scenario_with_capture(scenario_file: str, capture: Path) -> Path:
+    """把固定载荷的场景文件复制一份，补上抓包文件路径（写到临时目录）。"""
     lines = [
         json.loads(line)
-        for line in (SCENARIOS / fixture).read_text(encoding="utf-8").splitlines()
+        for line in (SCENARIOS / scenario_file).read_text(encoding="utf-8").splitlines()
         if line.strip()
     ]
     for op in lines:
@@ -115,7 +115,7 @@ def _read_capture(path: Path) -> list[dict]:
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize(
-    ("fixture", "method", "option_kinds"),
+    ("scenario_file", "method", "option_kinds"),
     [
         (
             "acp_permission_kimi.jsonl",
@@ -130,11 +130,11 @@ def _read_capture(path: Path) -> list[dict]:
     ],
 )
 async def test_acp_permission_request_capture(
-    tmp_path: Path, fixture: str, method: str, option_kinds: list[str]
+    tmp_path: Path, scenario_file: str, method: str, option_kinds: list[str]
 ) -> None:
     """ACP 反向请求：载荷如实记进抓包文件，应答为「方法不存在」，turn 照常收尾。"""
     capture = tmp_path / "capture.jsonl"
-    scenario = _scenario_with_capture(fixture, capture)
+    scenario = _scenario_with_capture(scenario_file, capture)
     provider = _acp_provider(scenario)
     await provider.start()
     events = await _run_acp_turn(provider, str(tmp_path))
@@ -157,16 +157,16 @@ async def test_acp_permission_request_capture(
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize(
-    ("fixture", "method"),
+    ("scenario_file", "method"),
     [
         ("zcode_user_input.jsonl", "interaction/requestUserInput"),
         ("zcode_permission.jsonl", "interaction/requestPermission"),
     ],
 )
-async def test_zcode_human_request_capture(tmp_path: Path, fixture: str, method: str) -> None:
+async def test_zcode_human_request_capture(tmp_path: Path, scenario_file: str, method: str) -> None:
     """zcode 反向请求：提问类与授权类都如实记进抓包文件，应答为「方法不存在」。"""
     capture = tmp_path / "capture.jsonl"
-    scenario = _scenario_with_capture(fixture, capture)
+    scenario = _scenario_with_capture(scenario_file, capture)
     provider = _zcode_provider(scenario)
     await provider.start()
     events = await _run_zcode_turn(provider, str(tmp_path))

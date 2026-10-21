@@ -318,7 +318,7 @@ provider 声明之外的方法，一律按现状回「方法不存在」（-3260
 
 | provider / 方法 | kind | title | description | options |
 | --- | --- | --- | --- | --- |
-| ACP `session/request_permission`（opencode / kimi） | permission | `toolCall.title`（opencode 是命令串，kimi 是工具名） | `toolCall.content` 里的文本（kimi 是嵌套内容块，取内层 text；取不到时用 `title` + `rawInput` 兜底） | `params.options[].name`（按出现顺序；选项的 `kind` 决定允许 / 拒绝语义，`optionId` 用于回选） |
+| ACP `session/request_permission`（opencode / kimi） | permission | `toolCall.title`（opencode 是命令串，kimi 是工具名） | `toolCall.content` 里的文本（kimi 是嵌套内容块，取内层 text；取不到时改用 `title` + `rawInput`） | `params.options[].name`（按出现顺序；选项的 `kind` 决定允许 / 拒绝语义，`optionId` 用于回选） |
 | zcode `interaction/requestUserInput` | question | `prompt`（无则取 `questions[0].header`） | `questions[0].question`；多个问题时按顺序拼接 | `questions[].options[].label`（同一问题下按顺序铺平；`value` 与 `label` 相同） |
 | zcode `interaction/requestPermission` | permission | `toolName` | `reason` | `options[].name`（每个选项自带 `response` 对象，放行时原样回给 zcode） |
 
@@ -355,7 +355,7 @@ provider 声明之外的方法，一律按现状回「方法不存在」（-3260
 | zcode | 该工具判失败，**模型把问题原文写进最终回复** | `turn.completed`（成功） |
 
 因此「问题必定到达用户」不能只靠 agent 配合：zcode 会照做，kimi 与 opencode
-不会。收尾时用 `human_request` 事件里的原文兜底（优先取该 job 最终 assistant
+不会。收尾时用 `human_request` 事件里的原文补上（优先取该 job 最终 assistant
 消息，为空或不含问题时用事件的 `title + description` 合成）。
 
 ## 8. 实现对照

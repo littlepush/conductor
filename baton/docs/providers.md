@@ -373,7 +373,7 @@ PATH；② 用本地覆盖 command（既有机制）指向绝对路径。baton �
   下不产生任何反向请求——工具调用照常进 `tool_call` 事件（`rawInput.questions[]`
   带 header / question / options），随后直接失败并报 "The user dismissed this
   question"；turn 以 `stopReason=cancelled` 收尾且没有最终回复。客户端声明
-  `elicitation` 能力也不改变这一行为（实测）。因此 opencode 侧目前没有
+  `elicitation` 能力也不改变这一行为（实测）。因此 opencode 目前没有
   「提问类反向请求」可接；
 - **kimi 没有提问类反向请求**（二进制里的 `session/question` 是内部 HTTP 端点，
   不是 ACP 方法）；kimi 的 `toolCall` 里没有 `kind` / `locations` / `rawInput`，
@@ -385,6 +385,6 @@ PATH；② 用本地覆盖 command（既有机制）指向绝对路径。baton �
   `session/create` 应答之前就会来）等属非人工请求，维持现状应答；
 - **终止语义靠错误消息文本传达**：三个 agent 对专用错误码与对「方法不存在」
   的行为路径相同，差别只在消息文本——zcode 会照消息把问题写进最终回复，
-  kimi 与 opencode 不会。所以「问题必达用户」必须由 baton / server 侧用事件
-  原文兜底，不能只靠 agent 配合；
-- **三个 agent 收到专用错误码都不悬挂**，都会正常结束本轮（时间兜底仍需保留）。
+  kimi 与 opencode 不会。所以「问题必达用户」必须由 baton 与 server 用事件
+  原文补上，不能只靠 agent 配合；
+- **三个 agent 收到专用错误码都不悬挂**，都会正常结束本轮（超时保护仍需保留）。
