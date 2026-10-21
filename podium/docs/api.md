@@ -134,6 +134,10 @@ GET /api/sessions/{sid}/turns?mode=orchestrated # 按模式过滤：single | orc
 | `template_name` / `template_version` | 编排 turn 的模板快照标识（simple turn 实现为糖化隐式模板 `__single__:<provider>`，仅作内部标识，不对接口暴露） |
 | `provider` | C6 收敛：全部 turn 统一记录 entry 步骤解析出的 provider（编排 turn 不再为 null） |
 | `response` | 终态回复（C3）：成功终态按模板 `final_response` 规则计算（缺省 = 最后执行的 step 输出；`{"artifact": key}` = 该产物 content）；失败 / 取消 / 中断终态为 `null` |
+| `stop_reason` | turn 结束的原因；`human_request` 是 podium 自己的判定值（agent 提问后按 terminate 收尾，见 templates.md §8.2），agent 自己上报的 stop_reason 是另一个来源；等待期间为空 |
+| `resumed_from` | 接续链上指向的上一环 turn 标识（接续能力属后续阶段，当前恒为 `null`） |
+| `wait_kind` | 等待类型：`declared`（模板声明的人工步骤等待）/ `agent_question`（agent 提问触发的等待）；不在等待中为 `null`（见 §4.2f） |
+| `waiting_request` | 等待中的人工请求原文（问题原文与选项）；不在等待中为 `null`（见 §4.2f） |
 | `jobs` | 全部 job 行（`GET …/jobs` 同源；含 step 与 formatter 两类） |
 | `deliverables` | 模板声明的交付 key 清单（单一 turn 为 `[]`） |
 
@@ -147,6 +151,7 @@ GET /api/sessions/{sid}/turns/{tid}/artifacts/{name}
 ```
 
 - job 条目：`{job_id, turn_id, session_id, kind, step_id, iteration, seq, provider, agent, conversation, status, exit_code, error_code, error_message, output, usage, format_retry_count, duration_ms, started_at, finished_at, created_at}`（`prompt_json` / `prompt_history_json` 不返回，复现走库内排障）；
+- 等待中的 job 另带两个字段：`wait_kind`（等待类型）与 `waiting_request`（等待中的人工请求原文，见 §4.2f）；
 - artifact 条目：`{name, job_id, formatted, format, update_mode, content, created_at}`；
 - 归属校验同 §5：tid 不属于该会话 / job 或产物不存在 → 404。
 
@@ -161,14 +166,15 @@ GET /api/sessions/{sid}/turns/{tid}/artifacts/{name}
 - 等待期间：turn 保持 running、会话占用（无法发起新 turn，D13）；步骤级
   `timeout_seconds` 到点 → job cancelled（可按 status 路由）；turn 级模板
   超时照常生效 → failed(turn_timeout)；
-- 启动恢复例外：waiting_human 的 job 与其 turn 不置 incomplete；提交后引擎
-  从该 job 接续推进（resume 路径）。
+- 启动恢复例外：等待类型为 `declared` 的 waiting_human job 与其 turn 不置
+  incomplete（没有进程，可跨重启保持），提交后引擎从该 job 接续推进（resume
+  路径）；等待类型为 `agent_question` 的等待置 incomplete（§4.2f）。
 
 ### 4.2e agent 人工请求的收尾（terminate）
 
 agent 运行中发起人工请求（授权或提问）时，baton 挂起并上报，podium 按步骤属性
-`on_human_request` 下发决定（DSL 与收尾规则见 templates.md §8；当前只支持
-`terminate`）。决定经内部通道 `/ws/baton` 下发，不对客户端暴露。
+`on_human_request` 下发决定（DSL 与收尾规则见 templates.md §8）。决定经内部
+通道 `/ws/baton` 下发，不对客户端暴露。
 
 turn 收尾后的形态：
 
@@ -180,9 +186,55 @@ turn 收尾后的形态：
 | `response` | 问题原文（合成规则见 templates.md §8.2） |
 
 - 该 job 的 `stop_reason` 同样写 `human_request`（`GET …/jobs` 可见）；
-- 该收尾计入异常收尾（判定规则见 templates.md §8.3）；
+- 该收尾计入异常收尾（判定规则见 templates.md §8.4）；
 - `human_request` 事件本身按既有规则推给客户端（`event` 帧内是 baton 的原始
-  事件 envelope，含 `request_id` / `kind` / `title` / `description` / `options`）。
+  事件，含 `request_id` / `kind` / `title` / `description` / `options`）。
+
+### 4.2f agent 提问的等待（pause）
+
+步骤声明 `on_human_request: "pause"` 时，agent 发起人工请求后 job 挂起等人工
+应答（DSL 与等待语义见 templates.md §8.3）。等待期间看得见的状态：
+
+| 接口 | 字段 | 值 |
+| --- | --- | --- |
+| `GET …/turns/{tid}` | `status` | `running`（等待不算退出） |
+| `GET …/turns/{tid}` | `stop_reason` | `null` |
+| `GET …/turns/{tid}` | `wait_kind` | `agent_question` |
+| `GET …/turns/{tid}` | `waiting_request` | 问题原文与选项（形态见下） |
+| `GET …/turns/{tid}/jobs` | job 的 `status` | `waiting_human` |
+| `GET …/turns/{tid}/jobs` | job 的 `wait_kind` | `agent_question` |
+| `GET …/turns/{tid}/jobs` | job 的 `waiting_request` | 同上 |
+
+`waiting_request` 的形态（问题原文与选项，客户端据此渲染提问界面）：
+
+```json
+{
+  "kind": "question",
+  "title": "请确认数据库类型",
+  "description": "PostgreSQL 还是 MySQL",
+  "options": ["PostgreSQL", "MySQL"]
+}
+```
+
+提交应答走同一个 `POST …/human-input` 端点，按等待类型分流：
+
+| 等待类型 | 请求体 | 校验 | 成功响应 |
+| --- | --- | --- | --- |
+| `declared`（模板声明的人工步骤） | `{"text", "verdict"?}` | text 必填非空；声明契约时 verdict 必填且在枚举内；未声明契约时不允许 verdict | 202 `{"job_id", "status": "completed"}` |
+| `agent_question`（agent 提问） | `{"choice", "text"?}` | choice 必填非空且属于该请求的 `options`；text 可选 | 202 `{"job_id", "status": "running"}` |
+
+- 校验不通过 → 400；该 turn 没有等待中的人工确认（或这次等待已被处理）→
+  409 `not_waiting`；
+- `agent_question` 的应答是「回答 agent 的提问」（透传）：不产生 origin=human
+  消息、不做契约校验、不参与转移判定（`verdict` 在这条路径上不参与）；
+  job 回到 `running`，要等 agent 自己收尾（`turn_finished`）才算完成；
+- 等待期间：会话被占用（发起新 turn 返回 409）；步骤级 `timeout_seconds` 到点
+  → 终止进程、job 结束；turn 级模板超时照常生效 → failed(turn_timeout)；
+  取消接口照常；
+- 提问次数上限由 podium 计数（步骤级 `max_human_requests`，缺省 3），超出后
+  不再等待，改走 terminate 的收尾（§4.2e）；
+- 重启恢复：`wait_kind=agent_question` 的等待置 `incomplete`（有进程，重启
+  必然死亡）；`declared` 的等待保持不变（§4.2d）。
 
 ### 4.3 会话列表 / 详情
 ```bash
@@ -208,9 +260,9 @@ curl -X DELETE http://127.0.0.1:4099/api/sessions/$SID    # 204
 | 方法 路径 | 说明 |
 | --- | --- |
 | `GET /api/sessions/{sid}/turns` | 会话的 turn 列表（分页，创建时间倒序） |
-| `GET /api/sessions/{sid}/turns/{tid}` | turn 详情：status / stop_reason / exit_code / **agent** / **thought_level**（发布时指定的推理力度档位，NULL = 未指定）/ created_at / started_at / finished_at / duration_ms / usage / error_code / error_message / baton_instance / baton_version / agent_session_id / prompt_summary / open_tool_calls |
+| `GET /api/sessions/{sid}/turns/{tid}` | turn 详情：status / stop_reason / exit_code / **agent** / **thought_level**（发布时指定的推理力度档位，NULL = 未指定）/ created_at / started_at / finished_at / duration_ms / usage / error_code / error_message / baton_instance / baton_version / agent_session_id / prompt_summary / open_tool_calls / wait_kind / waiting_request（等待中才有值，见 §4.2f） |
 | `POST /api/sessions/{sid}/turns/{tid}/cancel` | 取消在途 turn → 202 `{"turn_id","cancel_via":"command"\|"sigterm"}`；终态 → 409 `turn_not_cancellable`。有活动 baton 连接走 `cancel_turn` 命令，无连接向进程发 SIGTERM（协议声明二者等价） |
-| `POST /api/sessions/{sid}/turns/{tid}/human-input` | 人工确认提交（C5，§4.2d）→ 202 `{"job_id","status":"completed"}`；body `{"text": "<意见全文>", "verdict": "<结论>"}`。校验：`text` 必填非空（400）；声明 marker 契约的步骤 `verdict` 必填且 ∈ 枚举（400）；未声明契约不允许 verdict（400）；无等待中的人工确认（重复 / 迟到提交）→ 409 `not_waiting`；turn 归属不符 → 404。提交成功：text 全文物化为归因于 human job 的消息（role=user / origin=human），契约值直接取 verdict，引擎从该 job 接续推进（含进程重启后的 resume 路径） |
+| `POST /api/sessions/{sid}/turns/{tid}/human-input` | 人工应答提交（C5 §4.2d / pause §4.2f）→ 按等待类型分流：`declared` 返回 202 `{"job_id","status":"completed"}`，body `{"text": "<意见全文>", "verdict": "<结论>"}`；`agent_question` 返回 202 `{"job_id","status":"running"}`，body `{"choice": "<选项>", "text": "<可选补充>"}`。校验：两个字段都没有 → 400；`declared` 路径 `text` 必填非空（400），声明 marker 契约的步骤 `verdict` 必填且 ∈ 枚举（400），未声明契约不允许 verdict（400）；`agent_question` 路径 `choice` 必填非空且属于该请求的选项（400），`text` 可选；无等待中的人工确认（重复 / 迟到提交）→ 409 `not_waiting`；turn 归属不符 → 404。`declared` 路径提交成功：text 全文物化为归因于 human job 的消息（role=user / origin=human），契约值直接取 verdict，引擎从该 job 接续推进（含进程重启后的 resume 路径）；`agent_question` 路径提交成功：答案透传给正在等待的 agent，job 回到 running，不物化消息 |
 | `GET /api/sessions/{sid}/turns/{tid}/messages` | turn 历史（归一化消息，分页） |
 | `GET /api/sessions/{sid}/turns/{tid}/tool_calls[?include=raw]` | 工具调用快照；**`?include=raw` 才含 raw 字段** |
 | `GET /api/sessions/{sid}/turns/{tid}/events?after_seq=&limit=` | 原始事件顺序翻页（排障 / 客户端补洞） |
