@@ -322,22 +322,29 @@ def _form_field_options(spec: dict, field: str) -> tuple[list[str], list[dict], 
     source = spec
     if multi:
         items = spec.get("items")
-        source = items if isinstance(items, dict) else {}
+        source = items if isinstance(items, dict) else spec
     options: list[str] = []
     raw_options: list[dict] = []
     one_of = source.get("oneOf")
     if isinstance(one_of, list):
         for item in one_of:
             if isinstance(item, dict) and "const" in item:
-                options.append(str(item["const"]))
+                options.append(_option_text(item["const"]))
                 raw_options.append({**item, "field": field})
     if not options:
         enum = source.get("enum")
         if isinstance(enum, list):
             for value in enum:
-                options.append(str(value))
-                raw_options.append({"const": str(value), "field": field})
+                options.append(_option_text(value))
+                raw_options.append({"const": value, "field": field})
     return options, raw_options, multi
+
+
+def _option_text(value: object) -> str:
+    """选项文字：字符串原样；其他类型（多选字段的数组）用 JSON 文本。"""
+    if isinstance(value, str):
+        return value
+    return json.dumps(value, ensure_ascii=False)
 
 
 def _content_text(content: object) -> str:
