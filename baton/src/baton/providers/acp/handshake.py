@@ -51,8 +51,9 @@ def build_client_capabilities() -> dict:
     客户端声明了 elicitation.form 才会把提问发出来（opencode 从 v2.0.22 起；
     实测：opencode v2.0.18 – v2.0.21 即使声明了也不发提问请求）。
 
-    形态按 ACP 规范：elicitation 是对象，form 是非空对象（表示支持表单模式）；
-    空对象 {} 表示不支持任何模式，规范明确说不把 {} 当成支持 form。
+    形态按 ACP 规范：elicitation 是对象，某个模式由对应的**非 null** 子对象声明
+    ——form 非 null 即表示支持表单模式（form 内部可以为空）；"elicitation": {}
+    不支持任何模式，规范明确说不把 {} 当成支持 form。
     """
     return {
         "fs": {"readTextFile": False, "writeTextFile": False},

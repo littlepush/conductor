@@ -557,6 +557,31 @@ async def test_acp_elicit_probe_mode_terminates_without_waiting(tmp_path: Path) 
 
 
 @pytest.mark.asyncio
+async def test_acp_elicit_without_options_replies_invalid_params(tmp_path: Path) -> None:
+    """字段里既没有 oneOf 也没有 enum：选项为空，给出任何选项都被回绝。
+
+    此时客户端无从选择，只能终止本轮（协议文档 §7.1.2 的边界说明）。
+    """
+    capture = tmp_path / "capture.jsonl"
+    scenario = _scenario_copy("acp_elicit_no_options.jsonl", capture)
+    provider = _acp_provider(scenario)
+    await provider.start()
+    session = await provider.open_session(str(tmp_path), Binding(None))
+    turn = TurnContext(session_id="cs_1", provider="fake")
+    events = await _run_with_decision(session, turn, ("answer", "随便写一个", ""))
+    await session.close()
+
+    data = _human_request_data(events)
+    assert data["options"] == []
+    records = _read_capture(capture)
+    assert len(records) == 1
+    response = records[0]["response"]
+    assert response is not None
+    assert response["error"]["code"] == -32602
+    assert events[-1].event == EVENT_TURN_FINISHED
+
+
+@pytest.mark.asyncio
 async def test_acp_opencode_question_permission_is_allowed_automatically(
     tmp_path: Path,
 ) -> None:
