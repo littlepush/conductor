@@ -360,18 +360,14 @@ def test_config_blank_rejected() -> None:
 
 
 def test_on_human_request_field() -> None:
-    """on_human_request：agent 步骤可声明 terminate；human 步骤不得声明；
-    其它取值被拒（pause 的等待语义随后续阶段落地）。"""
+    """on_human_request：agent 步骤可声明 terminate / pause；human 步骤不得
+    声明；其它取值被拒。"""
     # 缺省不声明 → 合法（缺省就是 terminate）
     validate_template(make_body())
-    # 显式声明 terminate → 合法
+    # 显式声明 terminate / pause → 合法
     validate_template(make_body(step_a={"on_human_request": "terminate"}))
+    validate_template(make_body(step_a={"on_human_request": "pause"}))
     # 其它取值被拒
-    expect_invalid(
-        make_body(step_a={"on_human_request": "pause"}),
-        "on_human_request",
-        "terminate",
-    )
     expect_invalid(
         make_body(step_a={"on_human_request": "wait"}),
         "on_human_request",
@@ -381,6 +377,30 @@ def test_on_human_request_field() -> None:
         make_body(step_a={"type": "human", "config": "c", "on_human_request": "terminate"}),
         "human",
         "on_human_request",
+    )
+
+
+def test_max_human_requests_field() -> None:
+    """max_human_requests：agent 步骤可声明 1–10 次；human 步骤不得声明；
+    越界与非整数被拒。"""
+    validate_template(make_body(step_a={"max_human_requests": 1}))
+    validate_template(make_body(step_a={"max_human_requests": 10}))
+    expect_invalid(
+        make_body(step_a={"max_human_requests": 0}),
+        "max_human_requests",
+    )
+    expect_invalid(
+        make_body(step_a={"max_human_requests": 11}),
+        "max_human_requests",
+    )
+    expect_invalid(
+        make_body(step_a={"max_human_requests": "3"}),
+        "max_human_requests",
+    )
+    expect_invalid(
+        make_body(step_a={"type": "human", "config": "c", "max_human_requests": 3}),
+        "human",
+        "max_human_requests",
     )
 
 

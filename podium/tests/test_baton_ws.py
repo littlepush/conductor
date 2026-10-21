@@ -312,12 +312,13 @@ async def test_human_request_dispatches_terminate_decision(podium_config) -> Non
 
 @pytest.mark.asyncio
 async def test_human_request_uses_step_attribute(podium_config) -> None:
-    """步骤属性 on_human_request 决定处理方式；未实现的方式按 terminate 处理
-    （不能不回决定——baton 会一直挂着等）。"""
+    """步骤属性 on_human_request 决定处理方式：声明 terminate 时下发终止
+    决定；声明 pause 时 job 进入等待（不下发决定命令——等人工提交后才
+    下发 answer）。"""
     template = {
         "name": "t",
         "entry": "a",
-        "steps": {"a": {"provider": "fake", "config": "c", "on_human_request": "pause"}},
+        "steps": {"a": {"provider": "fake", "config": "c", "on_human_request": "terminate"}},
         "transitions": [{"from": "a", "when": {"status": "completed"}, "to": None}],
     }
     async with running_podium(podium_config) as pod:
@@ -335,6 +336,133 @@ async def test_human_request_uses_step_attribute(podium_config) -> None:
             assert frame["action"] == "terminate"
         finally:
             await close_ws(ws_session)
+
+
+@pytest.mark.asyncio
+async def test_human_request_pause_enters_waiting(podium_config) -> None:
+    """pause：job 从 running 改成 waiting_human（wait_kind=agent_question），
+    请求原文写进 waiting_request_json；此时不下发决定命令（等人工提交）。"""
+    template = {
+        "name": "t",
+        "entry": "a",
+        "steps": {"a": {"provider": "fake", "config": "c", "on_human_request": "pause"}},
+        "transitions": [{"from": "a", "when": {"status": "completed"}, "to": None}],
+    }
+    async with running_podium(podium_config) as pod:
+        session_id = await make_session(pod.store)
+        ctx = await open_orchestrated_job_turn(pod, session_id, template)
+        ws_session = await connect_ws(pod, ctx.token)
+        ws = ws_session[0]
+        try:
+            reply = await attach(ws, ctx, instance="baton@test/aaaaaa")
+            assert reply.type == aiohttp.WSMsgType.TEXT
+            await send_event(ws, human_request_event(session_id, "ev_hr_1"))
+            # 等待期间不下发决定命令
+            with pytest.raises(asyncio.TimeoutError):
+                await asyncio.wait_for(ws.receive(), timeout=0.5)
+        finally:
+            await close_ws(ws_session)
+        job_row = await pod.store.get_job(ctx.job_id)
+        assert job_row["status"] == "waiting_human"
+        assert job_row["wait_kind"] == "agent_question"
+        payload = json.loads(job_row["waiting_request_json"])
+        assert payload["request_id"] == "hr_1"
+        assert payload["kind"] == "question"
+        assert payload["title"] == "请确认数据库类型"
+        assert payload["description"] == "PostgreSQL 还是 MySQL"
+        assert payload["options"] == ["PostgreSQL", "MySQL"]
+        # 上下文里记着请求原文（等人工提交后据此下发 answer）
+        assert ctx.human_request["action"] == "pause"
+        assert ctx.human_request["request_id"] == "hr_1"
+
+
+@pytest.mark.asyncio
+async def test_human_request_pause_over_limit_terminates(podium_config) -> None:
+    """pause 的提问次数超限：podium 直接下发终止决定（不再等待）。"""
+    template = {
+        "name": "t",
+        "entry": "a",
+        "steps": {
+            "a": {
+                "provider": "fake",
+                "config": "c",
+                "on_human_request": "pause",
+                "max_human_requests": 1,
+            }
+        },
+        "transitions": [{"from": "a", "when": {"status": "completed"}, "to": None}],
+    }
+    async with running_podium(podium_config) as pod:
+        session_id = await make_session(pod.store)
+        ctx = await open_orchestrated_job_turn(pod, session_id, template)
+        ws_session = await connect_ws(pod, ctx.token)
+        ws = ws_session[0]
+        try:
+            reply = await attach(ws, ctx, instance="baton@test/aaaaaa")
+            assert reply.type == aiohttp.WSMsgType.TEXT
+            # 第 1 次提问 → 进入等待
+            await send_event(ws, human_request_event(session_id, "ev_hr_1"))
+            with pytest.raises(asyncio.TimeoutError):
+                await asyncio.wait_for(ws.receive(), timeout=0.5)
+            # 第 2 次提问 → 超过上限 1 次 → 下发终止决定
+            await send_event(ws, human_request_event(session_id, "ev_hr_2", request_id="hr_2"))
+            reply = await asyncio.wait_for(ws.receive(), timeout=5)
+            frame = json.loads(reply.data)
+            assert frame["cmd"] == "human_request_resolve"
+            assert frame["action"] == "terminate"
+            assert frame["request_id"] == "hr_2"
+        finally:
+            await close_ws(ws_session)
+        job_row = await pod.store.get_job(ctx.job_id)
+        assert job_row["status"] == "running"
+        assert ctx.human_request["action"] == "terminate"
+
+
+@pytest.mark.asyncio
+async def test_human_request_resent_does_not_count_twice(podium_config) -> None:
+    """断线重连重发的同一条请求：计数不重复，也不重复进入等待。"""
+    template = {
+        "name": "t",
+        "entry": "a",
+        "steps": {
+            "a": {
+                "provider": "fake",
+                "config": "c",
+                "on_human_request": "pause",
+                "max_human_requests": 1,
+            }
+        },
+        "transitions": [{"from": "a", "when": {"status": "completed"}, "to": None}],
+    }
+    async with running_podium(podium_config) as pod:
+        session_id = await make_session(pod.store)
+        ctx = await open_orchestrated_job_turn(pod, session_id, template)
+        ws_session = await connect_ws(pod, ctx.token)
+        ws = ws_session[0]
+        try:
+            reply = await attach(ws, ctx, instance="baton@test/aaaaaa")
+            assert reply.type == aiohttp.WSMsgType.TEXT
+            await send_event(ws, human_request_event(session_id, "ev_hr_1"))
+            with pytest.raises(asyncio.TimeoutError):
+                await asyncio.wait_for(ws.receive(), timeout=0.5)
+        finally:
+            await close_ws(ws_session)
+        job_row = await pod.store.get_job(ctx.job_id)
+        assert job_row["status"] == "waiting_human"
+        # 同一条请求重发（断线重连）：仍然是等待，不下发决定
+        ws_session = await connect_ws(pod, ctx.token)
+        ws = ws_session[0]
+        try:
+            reply = await attach(ws, ctx, instance="baton@test/aaaaaa")
+            assert reply.type == aiohttp.WSMsgType.TEXT
+            await send_event(ws, human_request_event(session_id, "ev_hr_1"))
+            with pytest.raises(asyncio.TimeoutError):
+                await asyncio.wait_for(ws.receive(), timeout=0.5)
+        finally:
+            await close_ws(ws_session)
+        job_row = await pod.store.get_job(ctx.job_id)
+        assert job_row["status"] == "waiting_human"
+        assert job_row["wait_kind"] == "agent_question"
 
 
 @pytest.mark.asyncio

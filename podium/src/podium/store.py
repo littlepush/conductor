@@ -18,6 +18,8 @@ from typing import Any
 
 import aiosqlite
 
+from podium.conductor.human_request import WAIT_KIND_AGENT_QUESTION, WAIT_KIND_DECLARED
+
 # turn 的非终态集合（启动恢复 D14 的扫描范围）
 NONTERMINAL_STATUSES = ("pending", "running")
 
@@ -60,6 +62,8 @@ JOB_UPDATABLE_COLUMNS = frozenset(
         "usage_json",
         "format_retry_count",
         "prompt_history_json",
+        "wait_kind",
+        "waiting_request_json",
     }
 )
 
@@ -267,15 +271,17 @@ class Store:
     async def mark_nonterminal_incomplete(self, error_code: str, finished_at: str) -> int:
         """启动恢复（D14）：非终态 turn 批量置 incomplete，返回受影响行数。
 
-        例外（§4.10.3）：含 waiting_human job 的 turn 保持 running——人工
-        仍可提交、流程继续。
+        例外（§4.10.3）：含 declared 等待的 turn 保持 running——人工仍可
+        提交、流程继续。agent_question 的等待有进程（重启后进程必然死
+        掉），不在例外内 → 置 incomplete。
         """
         cursor = await self._conn.execute(
             "UPDATE turns SET status = 'incomplete', error_code = ?, finished_at = ?"
             " WHERE status IN (?, ?)"
             " AND turn_id NOT IN"
-            " (SELECT turn_id FROM jobs WHERE status = 'waiting_human')",
-            (error_code, finished_at, *NONTERMINAL_STATUSES),
+            " (SELECT turn_id FROM jobs WHERE status = 'waiting_human'"
+            "  AND (wait_kind IS NULL OR wait_kind = ?))",
+            (error_code, finished_at, *NONTERMINAL_STATUSES, WAIT_KIND_DECLARED),
         )
         await self._conn.commit()
         return cursor.rowcount or 0
@@ -300,13 +306,18 @@ class Store:
         created_at: str,
         conversation: str | None = None,
         thought_level: str | None = None,
+        wait_kind: str | None = None,
     ) -> None:
-        """插入 job 行（pending 起步；prompt 原文存 JSON，复现依据）。"""
+        """插入 job 行（pending 起步；prompt 原文存 JSON，复现依据）。
+
+        wait_kind 只在等待中的 job 上有值（declared = 模板声明的人工步骤
+        等待；agent_question = agent 请求暂停）。
+        """
         await self._conn.execute(
             "INSERT INTO jobs(job_id, turn_id, session_id, kind, step_id, iteration,"
             " seq, provider, agent, workdir, conversation, thought_level, prompt_json,"
-            " status, created_at)"
-            " VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+            " status, created_at, wait_kind)"
+            " VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
             (
                 job_id,
                 turn_id,
@@ -323,6 +334,7 @@ class Store:
                 prompt_json,
                 status,
                 created_at,
+                wait_kind,
             ),
         )
         await self._conn.commit()
@@ -356,13 +368,15 @@ class Store:
     async def mark_nonterminal_jobs_incomplete(self, error_code: str, finished_at: str) -> int:
         """启动恢复：非终态 job 批量置 incomplete，返回受影响行数。
 
-        例外（§4.10.3）：waiting_human 的 job 没有进程、没有在途计算，
-        重启后保持等待。
+        例外（§4.10.3）：declared 等待的 job 没有进程、没有在途计算，
+        重启后保持等待。agent_question 等待的 job 有进程（重启后必然死
+        掉）→ 置 incomplete，等待信息同时清空。
         """
         cursor = await self._conn.execute(
-            "UPDATE jobs SET status = 'incomplete', error_code = ?, finished_at = ?"
-            " WHERE status IN (?, ?) AND status != 'waiting_human'",
-            (error_code, finished_at, *NONTERMINAL_STATUSES),
+            "UPDATE jobs SET status = 'incomplete', error_code = ?, finished_at = ?,"
+            " wait_kind = NULL, waiting_request_json = NULL"
+            " WHERE status IN (?, ?) OR (status = 'waiting_human' AND wait_kind = ?)",
+            (error_code, finished_at, *NONTERMINAL_STATUSES, WAIT_KIND_AGENT_QUESTION),
         )
         await self._conn.commit()
         return cursor.rowcount or 0
@@ -394,7 +408,8 @@ class Store:
         返回 False 表示该 job 已不在等待（重复 / 迟到提交）。
         """
         cursor = await self._conn.execute(
-            "UPDATE jobs SET status = 'completed', output_json = ?, finished_at = ?"
+            "UPDATE jobs SET status = 'completed', output_json = ?, finished_at = ?,"
+            " wait_kind = NULL, waiting_request_json = NULL"
             " WHERE job_id = ? AND status = 'waiting_human'",
             (output_json, finished_at, job_id),
         )
@@ -408,9 +423,56 @@ class Store:
         超时 / 取消标记，按 completed 继续。
         """
         cursor = await self._conn.execute(
-            "UPDATE jobs SET status = 'cancelled', finished_at = ?"
+            "UPDATE jobs SET status = 'cancelled', finished_at = ?,"
+            " wait_kind = NULL, waiting_request_json = NULL"
             " WHERE job_id = ? AND status = 'waiting_human'",
             (finished_at, job_id),
+        )
+        await self._conn.commit()
+        return bool(cursor.rowcount)
+
+    async def resume_waiting_agent_job(self, job_id: str) -> bool:
+        """agent 提问的等待被应答：waiting_human → running（状态守卫）。
+
+        只处理 wait_kind=agent_question 的等待（模板声明的人工步骤等待不
+        走这条路径——它由 complete_human_job 落定为 completed）。
+        返回 False 表示该 job 已不在等待（重复提交 / 已被取消）。
+        """
+        cursor = await self._conn.execute(
+            "UPDATE jobs SET status = 'running', wait_kind = NULL,"
+            " waiting_request_json = NULL"
+            " WHERE job_id = ? AND status = 'waiting_human' AND wait_kind = ?",
+            (job_id, WAIT_KIND_AGENT_QUESTION),
+        )
+        await self._conn.commit()
+        return bool(cursor.rowcount)
+
+    async def enter_waiting_agent_job(self, job_id: str, *, waiting_request_json: str) -> bool:
+        """agent 提问的等待：running → waiting_human（状态守卫）。
+
+        只有还在运行中的 job 才能进入等待——agent 已经自行收尾（终态已
+        写入）时不再进入等待。返回 False 表示没有进入等待。
+        """
+        cursor = await self._conn.execute(
+            "UPDATE jobs SET status = 'waiting_human', wait_kind = ?,"
+            " waiting_request_json = ?"
+            " WHERE job_id = ? AND status = 'running'",
+            (WAIT_KIND_AGENT_QUESTION, waiting_request_json, job_id),
+        )
+        await self._conn.commit()
+        return bool(cursor.rowcount)
+
+    async def leave_waiting_agent_job(self, job_id: str) -> bool:
+        """不再等人工：waiting_human → running（状态守卫）。
+
+        提问次数超限改走终止决定时用得上。返回 False 表示该 job 已经不在
+        等待（agent 已自行收尾）。
+        """
+        cursor = await self._conn.execute(
+            "UPDATE jobs SET status = 'running', wait_kind = NULL,"
+            " waiting_request_json = NULL"
+            " WHERE job_id = ? AND status = 'waiting_human' AND wait_kind = ?",
+            (job_id, WAIT_KIND_AGENT_QUESTION),
         )
         await self._conn.commit()
         return bool(cursor.rowcount)

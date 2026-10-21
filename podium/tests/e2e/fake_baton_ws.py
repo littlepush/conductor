@@ -30,6 +30,12 @@ PATH（uv run 下 .venv/bin 在前），`env python3` 即解析到 venv 解释�
 - {"human_request_wait": 30}：收到决定后仍等着不收尾（模拟 agent 迟迟不结束），
   期间收到 cancel_turn → 以 turn_finished(cancelled) 收尾并退出（不悬挂）。
   决定命令会记到 ORCH_RESOLVE_DIR 目录下的 {对话槽位}.resolve.json。
+- {"human_request_decision_timeout": 30}：等决定命令的时限（缺省 10 秒）；
+  pause 模式下决定要等人工提交才下发，时限要放大。
+- {"human_request_self_finish": true}：发完 human_request 事件就自己收尾
+  （不等决定）——模拟 agent 等不及放弃提问；迟到的决定由 baton 幂等回拒。
+- {"human_request_repeat": 2}：连着发多条人工请求（每条的请求标识不同），
+  用来演练提问次数超限。
 """
 
 from __future__ import annotations
@@ -39,6 +45,7 @@ import asyncio
 import contextlib
 import json
 import os
+import signal
 import sys
 import uuid
 
@@ -126,10 +133,16 @@ async def emit_round(ws, round_spec: dict, args: argparse.Namespace, instance: s
     )
 
 
-async def sleep_or_cancel(ws, seconds: float, args: argparse.Namespace, instance: str) -> None:
-    """睡眠等待；期间收到 cancel_turn → 立即 cancelled 收尾并抛标记异常。"""
+async def sleep_or_cancel(
+    ws, seconds: float, args: argparse.Namespace, instance: str, cancelled: asyncio.Event
+) -> None:
+    """睡眠等待；期间收到 cancel_turn 或 SIGTERM → 立即 cancelled 收尾并抛
+    标记异常。"""
     remaining = seconds
     while remaining > 0:
+        if cancelled.is_set():
+            await emit_round(ws, {"texts": [], "stop_reason": "cancelled"}, args, instance)
+            raise CancelledByServer
         try:
             msg = await asyncio.wait_for(ws.receive(), timeout=min(remaining, 0.2))
         except TimeoutError:
@@ -157,10 +170,15 @@ def record_resolve(frame: dict, conversation: str) -> None:
         json.dump(frame, f, ensure_ascii=False)
 
 
-async def wait_for_cancel(ws, seconds: float, args: argparse.Namespace, instance: str) -> bool:
+async def wait_for_cancel(
+    ws, seconds: float, args: argparse.Namespace, instance: str, cancelled: asyncio.Event
+) -> bool:
     """等 cancel_turn 命令（最多 seconds 秒）。返回 True = 收到取消。"""
     remaining = seconds
     while remaining > 0:
+        if cancelled.is_set():
+            await emit_round(ws, {"texts": [], "stop_reason": "cancelled"}, args, instance)
+            return True
         try:
             msg = await asyncio.wait_for(ws.receive(), timeout=min(remaining, 0.2))
         except TimeoutError:
@@ -176,7 +194,12 @@ async def wait_for_cancel(ws, seconds: float, args: argparse.Namespace, instance
 
 
 async def handle_human_request(
-    ws, request: dict, round_spec: dict, args: argparse.Namespace, instance: str
+    ws,
+    request: dict,
+    round_spec: dict,
+    args: argparse.Namespace,
+    instance: str,
+    cancelled: asyncio.Event,
 ) -> bool:
     """发人工请求事件并等 server 的决定命令。
 
@@ -194,9 +217,34 @@ async def handle_human_request(
             )
         )
     )
-    # 等决定命令（server 按步骤属性下发 action=terminate）
-    deadline = 10.0
+    # 连续多次提问（脚本字段 human_request_repeat）：每一条的请求标识
+    # 不同（否则会被当成断线重连重发的同一条）
+    for index in range(1, int(round_spec.get("human_request_repeat", 1))):
+        repeated = dict(request)
+        repeated["request_id"] = f"{request.get('request_id', 'hr_1')}_{index + 1}"
+        await ws.send_str(
+            json.dumps(
+                make_event(
+                    "human_request",
+                    repeated,
+                    session_id=args.session,
+                    provider=args.provider,
+                    instance=instance,
+                )
+            )
+        )
+    if round_spec.get("human_request_self_finish"):
+        # agent 等不及，自己收尾：不等决定，直接发本轮的最终消息与
+        # turn_finished（迟到的决定由 baton 幂等回拒）
+        await emit_round(ws, round_spec, args, instance)
+        return True
+    # 等决定命令（server 按步骤属性下发 action=terminate；pause 模式下是
+    # 人工提交后下发的 action=answer，等待时限按脚本给）
+    deadline = float(round_spec.get("human_request_decision_timeout", 10.0))
     while deadline > 0:
+        if cancelled.is_set():
+            await emit_round(ws, {"texts": [], "stop_reason": "cancelled"}, args, instance)
+            return True
         try:
             msg = await asyncio.wait_for(ws.receive(), timeout=min(deadline, 0.2))
         except TimeoutError:
@@ -212,7 +260,7 @@ async def handle_human_request(
             if wait <= 0:
                 return False
             # 决定已送达但 agent 迟迟不收尾：等取消（模拟真实等待窗口）
-            return await wait_for_cancel(ws, wait, args, instance)
+            return await wait_for_cancel(ws, wait, args, instance, cancelled)
         if cmd == "cancel_turn":
             await emit_round(ws, {"texts": [], "stop_reason": "cancelled"}, args, instance)
             return True
@@ -231,6 +279,14 @@ async def run(args: argparse.Namespace) -> int:
 
     instance = f"fake-orch-{uuid.uuid4().hex[:8]}"
     headers = {"Authorization": f"Bearer {token}"}
+    # SIGTERM（步骤级 / turn 级超时、取消时服务端发的信号）按真实 baton 的
+    # 做法处理：转成取消通知，以 turn_finished(cancelled) 收尾并正常退出
+    cancelled = asyncio.Event()
+    loop = asyncio.get_running_loop()
+    for sig in (signal.SIGTERM, signal.SIGINT):
+        # 有的平台不支持信号处理（NotImplementedError）——不影响主流程
+        with contextlib.suppress(NotImplementedError, RuntimeError):
+            loop.add_signal_handler(sig, cancelled.set)
     async with aiohttp.ClientSession() as session:
         ws = await session.ws_connect(f"{args.server_url.rstrip('/')}/ws/baton", headers=headers)
         try:
@@ -281,9 +337,13 @@ async def run(args: argparse.Namespace) -> int:
                     await emit_round(ws, {"texts": [], "stop_reason": "cancelled"}, args, instance)
                     return 0
             with contextlib.suppress(CancelledByServer):
-                await sleep_or_cancel(ws, float(round_spec.get("sleep", 0)), args, instance)
+                await sleep_or_cancel(
+                    ws, float(round_spec.get("sleep", 0)), args, instance, cancelled
+                )
                 request = round_spec.get("human_request")
-                if request and await handle_human_request(ws, request, round_spec, args, instance):
+                if request and await handle_human_request(
+                    ws, request, round_spec, args, instance, cancelled
+                ):
                     # agent 发起人工请求：发事件 → 等决定 → （按脚本）收尾
                     return 0
                 await emit_round(ws, round_spec, args, instance)

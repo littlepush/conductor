@@ -63,7 +63,8 @@ a 的输出（未配置 final_response 的缺省行为，见 §5）。
 | `output` | 对象 | 否 | 输出契约：`{"type": "marker", "name": …, "pattern": …}` 或 `{"type": "json", "name": …, "fields": […]}`（§6.1） |
 | `artifact` | 对象 | 否 | 产物写入声明：`name`（key，模板内唯一）、`update_mode`（`overwrite` 覆盖更新=缺省 / `append` 增量叠加）、`format`（可选，§6.2） |
 | `format_retries` | 整数 | 否 | 格式修复重试次数，0–2，缺省 1；同 job 重跑不新增行（已交付，见 §6.1 修复机制） |
-| `on_human_request` | 字符串 | 否 | agent 步骤运行中收到 agent 发起的人工请求时的处理方式：`terminate`（缺省，问题直接作为回复交付给用户，不等待应答）。human 步骤不得声明（见 §8） |
+| `on_human_request` | 字符串 | 否 | agent 步骤运行中收到 agent 发起的人工请求时的处理方式：`terminate`（缺省，问题直接作为回复交付给用户，不等待应答）/ `pause`（挂起等待人工应答，同一 turn 从等待处继续，§8.3）。human 步骤不得声明（见 §8） |
+| `max_human_requests` | 整数 | 否 | 同一步骤内允许的人工请求次数，1–10，缺省 3；超出后 podium 不再等待，直接下发终止决定（§8.3）。human 步骤不得声明 |
 
 ## 3. 四段式提示词拼接（固定格式，作者只写第四段）
 
@@ -348,7 +349,7 @@ provider 相同）不桥接；编排 T→编排 T（entry provider 经 per-turn 
 价**（块原样下发）；槽位恒为 main（无 `--conversation`），跨 turn 续接与
 现状一致。
 
-## 8. agent 发起的人工请求（terminate 收尾，已交付）
+## 8. agent 发起的人工请求（已交付）
 
 agent 运行中可能自己发起需要人应答的请求（授权或提问）。baton 收到后一律挂起
 （不应答 agent）并上报 `human_request` 事件，podium 按**步骤属性**
@@ -359,13 +360,14 @@ agent 运行中可能自己发起需要人应答的请求（授权或提问）�
 | 取值 | 含义 |
 | --- | --- |
 | `terminate`（缺省） | turn 进入终态，问题作为回复交付给用户，不等待应答 |
+| `pause` | job 挂起等待人工应答；应答后同一 turn 从等待处继续执行（§8.3） |
 
 - 只能声明在 agent 步骤上；human 步骤不得声明（§7 的人工确认节点本来就等人，
   没有这层选择）；
 - 模板不声明该属性时行为与现状完全一致（回归保证）；
 - 简单 turn（无模板）没有这层选择，缺省就是 `terminate`；
-- `pause`（等待人工应答后同一 turn 从等待处继续）属后续阶段——等待语义落地前
-  放开该取值，当前在模板里声明 `pause` 会被静态校验拒绝（§9）。
+- 提问次数上限用 `max_human_requests` 配（步骤级，1–10，缺省 3），只在
+  `pause` 下有意义——见 §8.3。
 
 ### 8.2 terminate 的收尾规则
 
@@ -386,7 +388,65 @@ agent 运行中可能自己发起需要人应答的请求（授权或提问）�
 > 有的把问题原文写进最终回复，有的只写一句「权限被拒绝」，有的没有任何输出。
 > 因此「用事件原文合成回复」是「问题必达用户」的保证，不只是备用的手段。
 
-### 8.3 异常收尾标记
+### 8.3 pause 的等待语义
+
+`pause` 时 job 挂起等人工应答，**进程不退出**：baton 进程与 agent 子进程都保持
+存活，baton 与 agent 的应答通道保持打开，答案能直接送到正在等待的 agent。
+
+**等待怎么结束**（只有三种方式）：
+
+| 方式 | 结果 |
+| --- | --- |
+| 人工应答 | 答案透传给 agent，agent 继续执行，job 最终 `completed`，流程照常推进 |
+| 终止 | 步骤级 / turn 级超时、用户取消、提问次数超限——进程被终止，job 结束，turn 按对应状态结束 |
+| agent 自行收尾 | 有的 agent 对自己的反向请求有内置超时，等不及就放弃并结束本轮——`turn_finished` 先到，等待解除，迟到的应答请求被幂等回拒（无害） |
+
+**等待期间看得见的状态**（接口形态见 api.md §4.2f）：
+
+| 对象 | 状态 |
+| --- | --- |
+| turn | `status=running`（等待不算退出）、`stop_reason` 为空；会话被占用（发起新 turn 返回 409） |
+| job | `status=waiting_human`、`wait_kind=agent_question`、`waiting_request` 是问题原文与选项 |
+
+`wait_kind` 是两类等待的区分依据：`declared` = 模板声明的人工步骤等待（§7），
+`agent_question` = agent 请求暂停（本文）。客户端判断「需要人工介入」看的是
+job 的等待状态，**不是 turn 状态**——turn 表没有任何等待相关字段，等待期间
+turn 状态恒为 `running`。
+
+**应答载荷**：`{"choice": "<选项>", "text": "<可选补充>"}`。`choice` 必须属于
+该请求的 `options`（否则 400，校验风格同 verdict 枚举）。应答语义是「回答
+agent 的提问」（透传）：**不**产生 origin=human 消息、**不**做契约校验、
+**不**参与转移判定——答案只给这个 agent。
+
+**提交端点按等待类型分成两条路径**（同一个 `POST …/human-input` 端点）：
+
+| 等待类型 | 处理 |
+| --- | --- |
+| `declared` | 现状路径：契约校验 + text 物化为 origin=human 消息 + job 写 completed + 唤醒等待器 |
+| `agent_question` | 透传路径：choice ∈ options 校验 + job 回写 running + 下发 `human_request_resolve`（action=answer） |
+
+**提问次数上限**：由 podium 计数（每次收到 `human_request` 事件计一次），
+步骤级用 `max_human_requests` 配（1–10，缺省 3）。同一 turn 内同一步骤的多次
+提问共用一个额度，不同步骤各自计数；断线重连时 baton 重发的同一条请求不重复
+计数。超过上限后 podium 直接下发 `action=terminate`（不再等待），实际走
+terminate 的收尾路径。
+
+**断线重连**：baton 与 podium 的 WS 断开不影响 agent 端的挂起（不同通道）。
+`human_request` 事件在 baton 的暂存缓冲内，重连后整体重发，podium 按
+`event_id` 去重——等待状态不因 WS 抖动丢失；断开期间提交的回答在 baton 重连后
+补发。
+
+**重启恢复的不对称**（两类等待的差别就在这里）：
+
+| 等待类型 | 有没有进程 | 重启后 |
+| --- | --- | --- |
+| `declared` | 没有进程 | 保持等待，turn 继续 `running`，人工仍可提交 |
+| `agent_question` | 有进程 | 置 `incomplete`（进程必然死了），后续接续方式属维度二 |
+
+`pause` 等待不属于异常收尾——等待期间 turn 仍在进行中，`on_abnormal_exit`
+不参与（该属性属维度二）。
+
+### 8.4 异常收尾标记
 
 人工请求收尾计入**异常收尾**（流程没走完，可接续）。标记落在 turn 行的既有列
 上（`status` / `stop_reason` / `error_code`），不新增数据层字段：
@@ -396,7 +456,7 @@ agent 运行中可能自己发起需要人应答的请求（授权或提问）�
 | `cancelled` | 取消 | 用户取消 |
 | `failed`（`error_code` 不是 `terminated`） | 步骤失败 | 流程走不下去 |
 | `incomplete` | 未完成 | 进程重启导致 |
-| `completed` + `stop_reason=human_request` | 人工请求收尾 | 本节 |
+| `completed` + `stop_reason=human_request` | 人工请求收尾 | §8.2 |
 
 `to:"failed"` 规则的显式失败终止（`error_code=terminated`）**不算**异常收尾
 ——那是模板作者显式声明的「此路不通」。
@@ -416,7 +476,7 @@ agent 运行中可能自己发起需要人应答的请求（授权或提问）�
 | format | `type` 五种；enum 值非空不重复；number `min ≤ max`；string `max_length` ∈ [1, 65536]；list `items` 必填且元素类型只允许四种标量；`min_items ≤ max_items` |
 | 执行者 | `formatter` 只允许 `provider`（非空字符串）与 `agent`（可空）两个键 |
 | human | 不得声明 provider / agent / thought_level；只允许 marker 契约 |
-| 人工请求 | `on_human_request` 只允许 `terminate`；human 步骤不得声明 |
+| 人工请求 | `on_human_request` 只允许 `terminate` / `pause`；human 步骤不得声明；`max_human_requests` 必须是 1–10 的整数（human 步骤不得声明） |
 | 其他 | `deliverables` 的 key 必须有写入声明；`timeout_seconds` / `max_loops` / `format_retries` 取值范围见表 |
 
 ## 10. 完整示例（dev-pipeline，对应用户真实场景）

@@ -38,7 +38,7 @@ podium/
 │   │   ├── templates.py      # 编排模板静态校验（WBS C0）
 │   │   ├── renderer.py       # 四段式提示词拼接 / formatter 提示词生成（WBS C0）
 │   │   ├── contracts.py      # 输出契约：追加措辞 / 确定性提取 / 条件求值（WBS C3）
-│   │   ├── human_request.py  # agent 人工请求：步骤属性取值 + 问题原文合成（terminate 收尾）
+│   │   ├── human_request.py  # agent 人工请求：步骤属性取值 + 问题原文合成 + pause 等待规则（提问次数上限 / 应答校验）
 │   │   ├── turn_exit.py      # turn 终态分类：异常收尾的判定与种类（含 to:"failed" 的排除）
 │   │   └── artifacts.py      # 产物写入（overwrite / append / 2 MiB）与 format 运行期校验（WBS C3）
 │   ├── store.py              # 仓储层（唯一碰 SQL）：七张业务表 + meta 元信息表读写
@@ -50,7 +50,7 @@ podium/
 │   ├── textutil.py           # 文本块拼接纯函数（core 与 api 共用）
 │   ├── ws_client.py          # /ws/client 实时订阅（hello/subscribe/推送/慢消费者断开）
 │   ├── internal/
-│   │   ├── baton_ws.py       # /ws/baton：attach 校验 / prompt 时机 / 事件摄取去重 / 人工请求决定下发
+│   │   ├── baton_ws.py       # /ws/baton：attach 校验 / prompt 时机 / 事件摄取去重 / 人工请求决定下发（terminate 决定 / pause 等待）
 │   │   └── binding.py        # binding GET/PUT（冻结路径）
 │   └── api/
 │       ├── errors.py         # 统一错误形态与分页解析
@@ -125,6 +125,22 @@ agent → agent 收尾 → turn 收尾为 `completed` + `stop_reason=human_reque
 （无错误码），回复取问题原文；流程停在提问的步骤（规则见 templates.md §8）。
 该收尾计入异常收尾（判定见 conductor/turn_exit.py）。
 
+pause 等待（步骤声明 `on_human_request: "pause"`）：baton 挂起上报
+`human_request` → podium 把 job 从 `running` 改成 `waiting_human`
+（`wait_kind=agent_question`，请求原文写进 `waiting_request_json`）→
+人工经 human-input 端点提交 → podium 下发 `human_request_resolve`
+（action=answer）→ baton 把答案翻译回 agent → agent 继续执行 → job
+`completed`，流程照常推进。**进程不退出**（挂起不是退出）：等待期间 turn
+保持 `running`，会话被占用。等待信息只在 `waiting_human` 状态有意义，job 进
+终态即清空（规则见 templates.md §8.3）。
+
+启动恢复按等待类型分流（两类等待的差别就在有没有进程）：
+
+| 等待类型 | 有没有进程 | 重启后 |
+| --- | --- | --- |
+| `declared`（模板声明的人工步骤等待） | 没有 | job 与 turn 保持等待（turn 继续 `running`），人工仍可提交 |
+| `agent_question`（agent 提问触发的等待） | 有 | job 与 turn 置 `incomplete`（error_code=server_restarted） |
+
 ## 5. 数据模型与写入时机
 
 12 张表（11 张业务表 + meta 元信息表；`meta.schema_version=4`）：`meta` / `sessions` / `bindings` / `turns` / `messages` / `tool_calls` / `events` / `metadata_snapshots` / `templates` / `jobs` / `artifacts` / `job_transitions`（编排 4 表见设计文档 §7）。
@@ -145,7 +161,7 @@ agent → agent 收尾 → turn 收尾为 `completed` + `stop_reason=human_reque
 | 数据 | 写入时机 | 说明 |
 | --- | --- | --- |
 | sessions + turns(pending) + user 消息 | 发布请求内（锁内同步） | 202 返回前完成，历史立即可见；编排 turn 另带模板快照（template_json） |
-| jobs / artifacts / job_transitions | 编排引擎按步骤推进写入（C3） | job 行（step / formatter 两类）、产物（overwrite / append）、转移评估审计 |
+| jobs / artifacts / job_transitions | 编排引擎按步骤推进写入（C3）；pause 等待时 job 的 `wait_kind` 与 `waiting_request_json` 在进入等待时写入，等待解除或 job 进终态时清空 | job 行（step / formatter 两类）、产物（overwrite / append）、转移评估审计 |
 | events 原始行 | 每条首次出现的事件 | `event_id` UNIQUE 兜底去重，seq 保序；按 `job_id` 归因 |
 | messages（agent 产出） | 聚合闭合时（键切换 / message_end / turn_finished / 进程退出冲刷） | 单缓冲聚合，闭合一次性落库；`ended_at=NULL` = 未闭合；按 `job_id` 归因 |
 | tool_calls | 每条 tool_call 事件覆盖写 | `started_at` 首见记账，`ended_at` 终态记账 |
@@ -190,6 +206,7 @@ agent → agent 收尾 → turn 收尾为 `completed` + `stop_reason=human_reque
 | C4 | **schema v3：messages 去重索引纳入 job_id** | e2e 发现：编排 turn 内不同 job 的 message_id 可能相同（各 agent 会话独立生成），旧唯一索引 (turn, message_id, role, subagent) 误判冲突；重建为含 ifnull(job_id,'') 的五列索引（迁移按版本守卫自动执行） |
 | C6 | **single 归一与编排切换桥接** | simple turn 实现为糖化的隐式单步模板（标识 `__single__:<provider>`）：同 provider 连续 single 的 prompt 块原样下发（与既有 single 对话逐字等价）；跨编排切换（编排标识 = 模板名 + 版本 + entry provider，标识不同）时入口 prompt 经桥接段获得上一轮交付（用户输入 + 上一轮任务的结果 + 背景说明含历史查询指引，权威原文见 templates.md §7.4）；编排 turn 的 provider 列统一记 entry provider（消除 NULL）；?provider= 过滤对全部 turn 生效；mode 字段废弃标注（迁移期保留） |
 | P1.5 | **schema v4：加三列可空字段** | `jobs.wait_kind` / `jobs.waiting_request_json` / `turns.resumed_from`——agent 发起的人工请求与异常收尾后的接续共用（P3 写前两列、P4 写第三列）；存量库启动时按版本号守卫自动加列，旧行 NULL 即缺省值，无破坏性迁移；本阶段只建列结构不写数据，取值随 P3 / P4 阶段写入 |
+| P3 | **pause 等待落地（两类等待按 wait_kind 分流）** | 步骤属性 `on_human_request` 放开 `pause`（静态校验只允许 terminate / pause，另有步骤级提问次数上限 `max_human_requests`，缺省 3，超限改走 terminate）；job 进 `waiting_human`（`wait_kind=agent_question`，请求原文写 `waiting_request_json`），等待期间进程不退出、turn 保持 running；human-input 端点按 `wait_kind` 分成两条路径（declared 现状路径 / agent_question 透传路径：choice ∈ options 校验 + job 回写 running + 下发 action=answer）；提问次数按 turn + 步骤计数（重发不重复计）；启动恢复按 `wait_kind` 分流（declared 保持等待，agent_question 置 incomplete）；序列化层加 `waiting_request_json` → `waiting_request` 的解析映射 |
 
 ## 8. 与 baton 的依赖边界
 
