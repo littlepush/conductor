@@ -173,17 +173,19 @@ class Store:
         template_name: str | None = None,
         template_version: int | None = None,
         template_json: str | None = None,
+        resumed_from: str | None = None,
     ) -> None:
         """插入 turn 行（pending 起步；prompt 块列表原文存 JSON）。
 
         provider 为 None 表示编排 turn（mode='orchestrated'，§4.5：不使用
         保留字标记值，模式语义由 mode 列承载）；template_* 为发布时的模板
-        快照（复现依据）。
+        快照（复现依据）；resumed_from 是接续链上的上一环 turn 标识
+        （NULL = 不是接续出来的 turn）。
         """
         await self._conn.execute(
             "INSERT INTO turns(turn_id, session_id, provider, agent, thought_level, workdir,"
             " prompt_json, status, created_at, mode, template_name, template_version,"
-            " template_json) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+            " template_json, resumed_from) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
             (
                 turn_id,
                 session_id,
@@ -198,6 +200,7 @@ class Store:
                 template_name,
                 template_version,
                 template_json,
+                resumed_from,
             ),
         )
         await self._conn.commit()
@@ -494,6 +497,18 @@ class Store:
             rows = await cursor.fetchall()
         return [_row_to_dict(row, cursor) for row in rows]
 
+    async def get_job_response_text(self, turn_id: str, job_id: str) -> str | None:
+        """job 的最终 response 全文。
+
+        agent 步骤取最终 assistant 消息；human 步骤取其物化记录
+        （role=user、origin=human 的归因消息）。都没有则 None。
+        """
+        messages = await self.list_job_messages(turn_id, job_id, role="assistant")
+        if messages:
+            return messages[-1]["content_text"]
+        human_messages = await self.list_job_messages(turn_id, job_id, role="user", origin="human")
+        return human_messages[-1]["content_text"] if human_messages else None
+
     # ---- artifact（产物；行键 (turn, name)，§4.4 / §7） ----
 
     async def upsert_artifact(
@@ -569,6 +584,14 @@ class Store:
             (turn_id, from_job_id, step_id, matched, detail_json, next_step_id, created_at),
         )
         await self._conn.commit()
+
+    async def list_job_transitions_by_turn(self, turn_id: str) -> list[dict[str, Any]]:
+        """turn 的转移审计行（按 id 升序 = 评估顺序）。"""
+        async with self._conn.execute(
+            "SELECT * FROM job_transitions WHERE turn_id = ? ORDER BY id", (turn_id,)
+        ) as cursor:
+            rows = await cursor.fetchall()
+        return [_row_to_dict(row, cursor) for row in rows]
 
     # ---- 事件 ----
 

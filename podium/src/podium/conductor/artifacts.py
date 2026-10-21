@@ -5,13 +5,16 @@
 - 写入：overwrite 覆盖 / append 以权威分隔符累积；内容（含 append 累计）
   超 2 MiB → ArtifactOverflow（turn 终态 failed(artifact_overflow)）；
 - format 声明的运行期校验：formatter 输出的解析值逐项对照 schema
-  （类型 / 枚举 / 边界），失败原因作为纠正提示与 format_failed 错误信息。
+  （类型 / 枚举 / 边界），失败原因作为纠正提示与 format_failed 错误信息；
+- 接续链内的读取与累积：接续链是同一逻辑流程的分段执行，产物跨 turn
+  继承（仅限接续链内），append 的累积范围是「本接续链内」。
 
 用法示例：
     await write_artifact(store, turn_id=..., session_id=..., name="plan",
                          job_id=..., content=response_text,
                          formatted=False, format_spec=None, update_mode="overwrite")
     content = await read_artifact(store, turn_id, "plan")
+    content = await read_artifact_chain(store, ["t2", "t1"], "plan")
 """
 
 from __future__ import annotations
@@ -50,16 +53,21 @@ async def write_artifact(
     format_spec: dict[str, Any] | None = None,
     update_mode: str = "overwrite",
     created_at: str,
+    chain_turn_ids: list[str] | None = None,
 ) -> None:
     """写入产物（§4.4.1 / §4.4.6）。
 
     update_mode=overwrite 覆盖写；append 读现值按分隔符累积后整体写回。
     超过 2 MiB 抛 ArtifactOverflow（调用方转 turn failed(artifact_overflow)，
     错误信息含 key 与体积）。
+
+    chain_turn_ids：接续链上的 turn 标识（新的在前）。append 的累积范围
+    是「本接续链内」——接续链是同一逻辑流程的分段执行，append 产物在
+    链上连续累积。缺省（普通 turn）只有本 turn，累积范围即本 turn 内。
     """
     if update_mode == "append":
-        existing_row = await store.get_artifact(turn_id, name)
-        content = merge_append(existing_row["content"] if existing_row else None, content)
+        existing = await read_artifact_chain(store, chain_turn_ids or [turn_id], name)
+        content = merge_append(existing, content)
     size = len(content.encode("utf-8"))
     if size > MAX_ARTIFACT_BYTES:
         raise ArtifactOverflow(
@@ -82,6 +90,19 @@ async def read_artifact(store: Store, turn_id: str, name: str) -> str | None:
     """读取产物当前值（§4.4.6 读取时机：overwrite 最新一次 / append 全部累积）。"""
     row = await store.get_artifact(turn_id, name)
     return row["content"] if row is not None else None
+
+
+async def read_artifact_chain(store: Store, chain_turn_ids: list[str], name: str) -> str | None:
+    """读取产物在接续链上的当前值（新的在前，最近一次写入的算数）。
+
+    普通 turn 的链只有它自己，行为与 `read_artifact` 一致；接续链上的
+    读取跨 turn 生效（产物跨 turn 继承，仅限接续链内）。
+    """
+    for turn_id in chain_turn_ids:
+        row = await store.get_artifact(turn_id, name)
+        if row is not None:
+            return row["content"]
+    return None
 
 
 def _check_scalar(spec: dict[str, Any], value: Any, where: str) -> str | None:
