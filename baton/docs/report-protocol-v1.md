@@ -3,9 +3,9 @@
 | 项目 | 内容 |
 | --- | --- |
 | 协议版本 | 1（`protocol` 字段恒为 1） |
-| 状态 | **已冻结**（P6 定稿；baton 侧实现与本文件一一对应，server 侧按本文件实现） |
+| 状态 | **已冻结**（P6 定稿；baton 侧实现与本文件一一对应，server 侧按本文件实现）；2026-10-21 按 P0 实测结论增补 §7.1（各 provider 人工请求的触发方法集合、载荷归一与应答形态、应答 agent 的专用错误码），协议版本不变 |
 | 权威性 | 本文件是 baton ↔ server 交互的唯一权威规范；与设计文档冲突时以本文件 + 代码为准 |
-| 最后更新 | 2026-10-19（C2：§4 binding 键扩展为对话槽位三元组并增补槽位路径；§7 补 `--conversation` 参数说明；既有无槽位路径冻结不动） |
+| 最后更新 | 2026-10-21（P0 实测增补：新增 §7.1——各 provider 人工请求的触发方法集合、载荷归一映射、放行与终止两种应答形态、专用错误码 `human_request_terminated`（-32001）；各项标注依据强度（真机触发 / 源码推断 / 规范），并据补测修正 kimi 提问类的结论；§3 命令表与 §5.2 事件表的相应条目随 P1 一并补齐；协议仍为 1，版本规则不变） |
 
 > 版本规则：v1 阶段完全不考虑兼容性，字段随需增删；将来大规模发布时由用户明确
 > 通知再启用版本升级（`protocol` 字段届时递增）。
@@ -274,6 +274,111 @@ binding 读写路径（main 走既有冻结路径，其余槽位走带槽位形�
 TurnContext 携带给 provider 的会话寻址链路；缺省不传 = 主槽 main，行为与
 旧版逐字一致。重复传值 / 取值不合法（须匹配 `^[a-z][a-z0-9_]{0,31}$`）在
 参数解析阶段拒绝（用法错误，退出码 2）。
+
+### 7.1 agent 发起的人工请求（反向请求）
+
+agent 运行中会反向发起需要人应答才能继续的请求。本节固定**各 provider 实际
+会发出的方法**、**载荷归一形态**与**两种应答形态**（放行 / 终止）。
+
+实测依据（P0，2026-10-21）：opencode v2.0.18、kimi 2.1.1、zcode 3.15.x
+（headless app-server）。原始抓包记录见 `.opencode/tmp/p0/`（不入版本库）。
+
+**依据强度**（本节各表都带「依据」列，实施时按它决定要不要先补验证）：
+
+| 依据 | 含义 |
+| --- | --- |
+| 真机触发 | 本次真机跑出来的载荷与反应，可直接照此实现 |
+| 源码推断 | 形态取自 agent 源码，**真机没有触发过**——实施前需补一次真机验证 |
+| 规范 | ACP 规范定义的形态，本次未逐一真机验证 |
+
+#### 7.1.1 触发方法集合
+
+| provider | 授权类方法 | 提问类方法 | 依据 |
+| --- | --- | --- | --- |
+| opencode（acp） | `session/request_permission` | **无**——opencode 的提问类工具在 ACP 下不产生反向请求（工具直接失败，问题原文只在 `tool_call` 事件的 `rawInput` 里） | 真机触发（两栏都实测过：授权类触发到、提问类确认不存在） |
+| kimi（acp） | `session/request_permission`（授权类：`toolCall.title` 是工具名，如 "Bash"） | `session/request_permission`（提问类：同一方法，`toolCall.title` 是 "AskUserQuestion"） | 真机触发（两类都触发到） |
+| zcode | `interaction/requestPermission` | `interaction/requestUserInput` | `requestUserInput` 真机触发；**`requestPermission` 是源码推断**（见下） |
+
+zcode 的 `interaction/requestPermission` 本轮真机没有触发过：headless 模式下
+除 `CreateWorkflow` / `AmendWorkflow` 外的工具一律自动放行，而本机 zcode 没装
+这两个工具（实测：模型回报「没有名为 CreateWorkflow 的工具」）。它的载荷与
+应答形态取自 zcode 源码，**P1 实施前需补一次真机验证**。
+
+**不属于人工请求**、维持现状应答的方法（勿并入上表）：
+
+| 方法 | 性质 | 依据 |
+| --- | --- | --- |
+| `interaction/requestProviderRuntimeHeaders`（zcode） | 取模型请求的运行时凭据 | 真机触发 |
+| `session/requestRuntimePreferences`（zcode） | 取运行时偏好 | 真机触发 |
+| `interaction/requestOfficialMcpAuthHeaders`（zcode） | 取 MCP 授权头 | 源码推断（真机未触发） |
+| `interaction/browserList` / `interaction/browserExecute`（zcode） | 浏览器控制 | 源码推断（真机未触发） |
+
+provider 声明之外的方法，一律按现状回「方法不存在」（-32601）。
+
+#### 7.1.2 载荷归一
+
+归一后的形态（`human_request` 事件 `data`）：
+
+```json
+{"request_id": "<baton 进程内唯一标识>",
+ "kind": "permission | question",
+ "title": "<标题>",
+ "description": "<问题正文>",
+ "options": ["<选项1>", "<选项2>"]}
+```
+
+各字段的取法：
+
+| provider / 方法 | kind | title | description | options | 依据 |
+| --- | --- | --- | --- | --- | --- |
+| ACP `session/request_permission`，授权类（opencode / kimi） | permission | `toolCall.title`（opencode 是命令串，kimi 是工具名） | `toolCall.content` 里的文本（kimi 是嵌套内容块，取内层 text；取不到时改用 `title` + `rawInput`） | `params.options[].name`（按出现顺序；选项的 `kind` 决定允许 / 拒绝语义，`optionId` 用于回选） | 真机触发 |
+| ACP `session/request_permission`，提问类（kimi） | question | `toolCall.title`（恒为 "AskUserQuestion"） | `toolCall.content` 里的文本（问题正文，kimi 是嵌套内容块，取内层 text） | `params.options[].name`（问题选项文字，如 "继续" / "暂停" / "Skip"；`optionId` 形如 `q0_opt_0`、`q0_skip`，回选时原样带回） | 真机触发 |
+| zcode `interaction/requestUserInput` | question | `prompt`（无则取 `questions[0].header`） | `questions[0].question`；多个问题时按顺序拼接 | `questions[].options[].label`（同一问题下按顺序铺平；`value` 与 `label` 相同） | 真机触发 |
+| zcode `interaction/requestPermission` | permission | `toolName` | `reason` | `options[].name`（每个选项自带 `response` 对象，放行时原样回给 zcode） | **源码推断**（真机未触发） |
+
+**ACP 提问类与授权类用的是同一个方法**（`session/request_permission`），靠
+`toolCall.title` 区分：等于 "AskUserQuestion" 是提问类，其余是授权类（真机
+实测：kimi 提问时 title 是 "AskUserQuestion"，授权时 title 是 "Bash"）。
+
+载荷里的 `sessionId` / `toolCallId` / `turnId` / `requestId` 等字段不进入归一
+形态，但需原样保留以便回指（zcode 的 `requestId` 是它自己生成的应答关联键）。
+
+#### 7.1.3 应答形态
+
+**放行（人工给了答案）**——把答案翻译回该 provider 的应答格式：
+
+| provider / 方法 | 应答格式 | 依据 |
+| --- | --- | --- |
+| ACP `session/request_permission` | `{"outcome": {"outcome": "selected", "optionId": "<选中的 optionId>"}}` | 真机验证（opencode / kimi 都按 optionId 选中后继续执行） |
+| ACP `session/request_permission`，取消 | `{"outcome": {"outcome": "cancelled"}}` | 规范（ACP 规范定义，本次未真机验证） |
+| zcode `interaction/requestUserInput` | `{"action": "accept", "content": {"answer": "<答案>"}}`（放弃用 `{"action": "decline"}`） | 真机验证（模型收到了答案并继续） |
+| zcode `interaction/requestPermission` | 选中选项自带的 `response` 对象（如 `{"decision": "allow", "reason": "Approved once"}`），原样回给 zcode | **源码推断**（真机未触发） |
+
+**终止（不允许等待人工）**——用专用错误码应答，见 7.1.4。
+
+#### 7.1.4 应答 agent 的专用错误码 `human_request_terminated`
+
+| 项 | 值 |
+| --- | --- |
+| 数值 | `-32001`（JSON-RPC 服务端错误码段，与 -32601 同类） |
+| 消息 | `本环境不允许等待人工，请结束本轮并把问题写进最终回复` |
+| 语义 | 本环境不允许等待人工，请结束本轮并把问题写进最终回复 |
+| 适用范围 | baton 应答 agent 的反向请求时使用。**不属于 §5.2 的 envelope error 码集合**（那套是 baton 上报 server 的事件码，两套码互不相干） |
+
+实测反应（2026-10-21，三个 agent 均接受该码、均不悬挂）：
+
+| agent / 场景 | 反应 | turn 终态 | 依据 |
+| --- | --- | --- | --- |
+| kimi，授权类 | 该工具判失败，模型写一句「权限被拒绝」的说明 | `end_turn` | 真机触发 |
+| kimi，提问类 | 该问题被判「取消」（agent 记 warn：`requestPermission (question) failed; dismissing`），工具状态仍是 completed；模型写一句「我已提出问题但你暂时未作答」 | `end_turn` | 真机触发 |
+| opencode，授权类 | 该工具判失败，无后续输出 | `cancelled`（无最终回复） | 真机触发 |
+| opencode，提问类 | 本来就没有反向请求：工具直接失败（报 "The user dismissed this question"） | `cancelled` | 真机触发 |
+| zcode，提问类 | 该工具判失败，**模型把问题原文写进最终回复** | `turn.completed`（成功） | 真机触发 |
+
+因此「问题必定到达用户」不能只靠 agent 配合：zcode 会照做，kimi 与 opencode
+不会（kimi 提问类被取消时，模型说的是「你暂时未作答」，问题原文并没有进最终
+回复）。收尾时用 `human_request` 事件里的原文补上（优先取该 job 最终 assistant
+消息，为空或不含问题时用事件的 `title + description` 合成）。
 
 ## 8. 实现对照
 

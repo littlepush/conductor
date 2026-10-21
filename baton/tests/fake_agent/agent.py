@@ -18,6 +18,10 @@
     {"op":"notify_raw", "json":{...}}                  prompt 期间发一条任意 JSON（恶意样本）
     {"op":"replay", "update":{...}}                    session/load 重放阶段发的 update（应被吞掉）
     {"op":"raw", "line":"..."}                         原样输出一行（坏 JSON 恶意样本）
+    {"op":"server_request", "method":"...", "params":{...}, "capture":"..."}
+                                                    prompt 期间发一个反向请求（agent → 客户端），
+                                                    等应答；capture 给定时把「方法 + 载荷 + 应答」
+                                                    追加写进该文件（抓包记录用）
     {"op":"wait_cancel"}                               挂起等待 cancel 通知
     {"op":"crash"}                                     模拟 agent 崩溃（立即退出码 1）
     {"op":"stop", "stopReason":"end_turn"}             结束 prompt，返回该 stopReason（缺省 end_turn）
@@ -49,6 +53,7 @@ class FakeAgent:
         self._ops = [o for o in ops if o.get("op") != "caps"]
         self._session_seq = 0
         self._cancelled = False
+        self._server_request_seq = 0
         # ---- metadata 采集用的附加脚本（不影响既有场景）----
         self._config_options = next(
             (o.get("options") for o in ops if o.get("op") == "config_options"), None
@@ -249,6 +254,8 @@ class FakeAgent:
             elif kind == "raw":
                 sys.stdout.write(str(op.get("line", "")) + "\n")
                 sys.stdout.flush()
+            elif kind == "server_request":
+                self._server_request(op)
             elif kind == "crash":
                 sys.stderr.write("fake-agent 按脚本崩溃（os._exit(1)）\n")
                 sys.stderr.flush()
@@ -269,6 +276,43 @@ class FakeAgent:
         return stop_reason if not self._cancelled else "cancelled"
 
     # ---- 输入轮询（wait_cancel 期间非阻塞读 cancel 通知） ----
+
+    def _server_request(self, op: dict) -> None:
+        """发起一个反向请求（agent → 客户端），等应答并按需记录抓包。
+
+        反向请求的 id 用 900 段（与客户端请求的 id 空间不冲突）。应答按 id
+        匹配；应答没来（超时）时记 None，抓包记录里如实留空。
+        """
+        method = str(op.get("method", ""))
+        params = op.get("params") or {}
+        self._server_request_seq += 1
+        request_id = 900 + self._server_request_seq
+        self._emit({"jsonrpc": "2.0", "id": request_id, "method": method, "params": params})
+        response = self._await_response(request_id, timeout=float(op.get("timeout", 10)))
+        capture = op.get("capture")
+        if not capture:
+            return
+        record = {"method": method, "params": params, "response": response}
+        path = os.path.join(os.getcwd(), str(capture))
+        with open(path, "a", encoding="utf-8") as f:
+            f.write(json.dumps(record, ensure_ascii=False) + "\n")
+
+    def _await_response(self, request_id: int, timeout: float) -> dict | None:
+        """等指定 id 的应答；超时返回 None（其余帧丢弃）。"""
+        deadline = time.monotonic() + timeout
+        while time.monotonic() < deadline:
+            line = self._poll_line(0.05)
+            if line is None:
+                continue
+            if line == "":
+                return None  # stdin EOF：父进程管道已关
+            try:
+                message = json.loads(line)
+            except json.JSONDecodeError:
+                continue
+            if isinstance(message, dict) and message.get("id") == request_id:
+                return message
+        return None
 
     def _poll_line(self, timeout: float) -> str | None:
         ready, _, _ = select.select([sys.stdin], [], [], timeout)
