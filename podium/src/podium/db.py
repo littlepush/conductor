@@ -1,12 +1,16 @@
 """SQLite 存储底座（设计文档 D4 / §7.1）。
 
 aiosqlite 单连接 + WAL；schema_version 记录在 meta 表。新库一次建齐完整
-的 v2 形态（全部 IF NOT EXISTS，重复启动无害）；v1 旧库启动时做一次
+的 v4 形态（全部 IF NOT EXISTS，重复启动无害）；v1 旧库启动时做一次
 v1→v2 迁移：新增 4 张编排表（templates / jobs / artifacts /
 job_transitions），turns 与 bindings 因约束变更走「建新表复制」
 （provider 解除 NOT NULL、bindings 主键扩展 conversation 槽位，存量数据
 完整保留），messages / events 直接加列。迁移整体包在一个事务里执行，
 中途失败整体回滚、不损坏库；版本号守卫保证只跑一次，可重复启动。
+
+v2 旧库启动时补建 messages 去重唯一索引（v2→v3）；v3 旧库启动时补三列
+可空字段（v3→v4）：jobs.wait_kind、jobs.waiting_request_json、
+turns.resumed_from。三列都可空，旧行 NULL 即缺省值，无破坏性迁移。
 
 本模块只管连接、建表与迁移；业务表读写属于 store 仓储层（唯一碰 SQL 的模块）。
 
@@ -24,7 +28,7 @@ from pathlib import Path
 
 import aiosqlite
 
-SCHEMA_VERSION = 3
+SCHEMA_VERSION = 4
 
 _SCHEMA_SQL = """
 CREATE TABLE IF NOT EXISTS meta (
@@ -77,7 +81,9 @@ CREATE TABLE IF NOT EXISTS turns (
     template_name     TEXT,
     template_version  INTEGER,
     template_json     TEXT,
-    response_text     TEXT
+    response_text     TEXT,
+    -- schema v4：接续链上指向的上一环 turn 标识（NULL = 不是接续出来的 turn）
+    resumed_from      TEXT
 );
 CREATE INDEX IF NOT EXISTS idx_turns_session ON turns(session_id, created_at);
 
@@ -118,7 +124,13 @@ CREATE TABLE IF NOT EXISTS jobs (
     duration_ms         INTEGER,
     created_at          TEXT NOT NULL,
     started_at          TEXT,
-    finished_at         TEXT
+    finished_at         TEXT,
+    -- schema v4：等待类型（declared = 模板声明的人工步骤等待；
+    -- agent_question = agent 提问触发的等待；NULL = 不在等待中）
+    wait_kind           TEXT,
+    -- schema v4：等待中的人工请求原文（kind / title / description /
+    -- options 的 JSON 文本；等待时写入、解决时清空）
+    waiting_request_json TEXT
 );
 CREATE INDEX IF NOT EXISTS idx_jobs_turn ON jobs(turn_id, seq);
 
@@ -360,7 +372,7 @@ class Database:
         await self._conn.execute("PRAGMA journal_mode = WAL")
 
     async def init_schema(self) -> None:
-        """建齐全部表与索引；v1 / v2 旧库做对应迁移（版本号守卫，只跑一次）。"""
+        """建齐全部表与索引；v1 / v2 / v3 旧库做对应迁移（版本号守卫，只跑一次）。"""
         conn = self.connection
         version = await self._read_version()
         if version == 1:
@@ -381,6 +393,16 @@ class Database:
                 " ON messages(turn_id, message_id, role, ifnull(subagent, ''),"
                 " ifnull(job_id, ''))"
             )
+        if version is not None and version < 4:
+            # v3 → v4：加三列可空字段（agent 人工请求与异常收尾接续共用）：
+            # jobs.wait_kind（等待类型）、jobs.waiting_request_json（等待中的
+            # 人工请求原文）、turns.resumed_from（接续链上的上一环 turn）。
+            # 三列都可空，旧行 NULL 即缺省值，不改存量数据。
+            # 逐列加、每列都先查存在与否：中途失败留下的半成品列下次启动
+            # 会被跳过（幂等），版本号没写回就还会重跑一遍，不会重复加列。
+            await self._add_column_if_missing("jobs", "wait_kind", "TEXT")
+            await self._add_column_if_missing("jobs", "waiting_request_json", "TEXT")
+            await self._add_column_if_missing("turns", "resumed_from", "TEXT")
         await conn.execute(
             "INSERT INTO meta(key, value) VALUES ('schema_version', ?)"
             " ON CONFLICT(key) DO UPDATE SET value = excluded.value",
@@ -422,7 +444,7 @@ class Database:
         return int(row[0]) if row is not None else None
 
     async def _add_column_if_missing(self, table: str, column: str, decl: str) -> None:
-        """表缺该列时用 ALTER TABLE 补上（幂等；v1 迁移路径使用）。"""
+        """表缺该列时用 ALTER TABLE 补上（幂等；v1 迁移路径与 v3→v4 加列使用）。"""
         conn = self.connection
         async with conn.execute(f"PRAGMA table_info({table})") as cursor:
             columns = {row[1] for row in await cursor.fetchall()}

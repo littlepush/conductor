@@ -25,7 +25,7 @@ async def test_turns_table_has_thought_level_column(tmp_path: Path) -> None:
         ):
             columns = {row[1] for row in await cursor.fetchall()}
         assert "thought_level" in columns
-        assert await read_schema_version(db_path) == SCHEMA_VERSION == 3
+        assert await read_schema_version(db_path) == SCHEMA_VERSION == 4
     finally:
         await db.close()
 

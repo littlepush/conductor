@@ -119,7 +119,7 @@ pending ──spawn 成功──▶ running ──┬─ turn_finished(end_turn)
 
 ## 5. 数据模型与写入时机
 
-12 张表（11 张业务表 + meta 元信息表；`meta.schema_version=3`）：`meta` / `sessions` / `bindings` / `turns` / `messages` / `tool_calls` / `events` / `metadata_snapshots` / `templates` / `jobs` / `artifacts` / `job_transitions`（编排 4 表见设计文档 §7）。
+12 张表（11 张业务表 + meta 元信息表；`meta.schema_version=4`）：`meta` / `sessions` / `bindings` / `turns` / `messages` / `tool_calls` / `events` / `metadata_snapshots` / `templates` / `jobs` / `artifacts` / `job_transitions`（编排 4 表见设计文档 §7）。
 
 > schema 演进（启动时按版本号守卫自动迁移，可重复执行）：
 > - 1 → 2（2026-10-19，C0）：新增编排 4 表；`turns` 建新表复制（加 `mode` /
@@ -128,6 +128,11 @@ pending ──spawn 成功──▶ running ──┬─ turn_finished(end_turn)
 >   槽位）；`messages` / `events` 加 `job_id` 归因列。
 > - 2 → 3（2026-10-19，C4）：`idx_messages_dedup` 唯一索引纳入 `job_id`
 >   （编排 turn 内不同 job 的 message_id 可能相同，按 job 归因共存）。
+> - 3 → 4（2026-10-21，P1.5）：`jobs` 加 `wait_kind`（等待类型：`declared`
+>   = 模板声明的人工步骤等待 / `agent_question` = agent 提问触发的等待）与
+>   `waiting_request_json`（等待中的人工请求原文：kind / title /
+>   description / options）；`turns` 加 `resumed_from`（接续链上指向的
+>   上一环 turn）。三列都可空，旧行 NULL 即缺省值，不改存量数据。
 
 | 数据 | 写入时机 | 说明 |
 | --- | --- | --- |
@@ -176,6 +181,7 @@ pending ──spawn 成功──▶ running ──┬─ turn_finished(end_turn)
 | C4 | **端到端与打包验证** | 新增 WS 版受控 baton（fake_baton_ws.py：真实 /ws/baton 通道 + 槽位脚本轮次），e2e 走通 dev-pipeline（成功含返工 / 失败终止 / 取消 / 超时四路径）；PyInstaller 打包 podium + baton 并以二进制完成编排链路安装验证；模板静态校验放宽 agent 步骤 provider 可省略（§4.5 会话缺省回退的前置） |
 | C4 | **schema v3：messages 去重索引纳入 job_id** | e2e 发现：编排 turn 内不同 job 的 message_id 可能相同（各 agent 会话独立生成），旧唯一索引 (turn, message_id, role, subagent) 误判冲突；重建为含 ifnull(job_id,'') 的五列索引（迁移按版本守卫自动执行） |
 | C6 | **single 归一与编排切换桥接** | simple turn 实现为糖化的隐式单步模板（标识 `__single__:<provider>`）：同 provider 连续 single 的 prompt 块原样下发（与既有 single 对话逐字等价）；跨编排切换（编排标识 = 模板名 + 版本 + entry provider，标识不同）时入口 prompt 经桥接段获得上一轮交付（用户输入 + 上一轮任务的结果 + 背景说明含历史查询指引，权威原文见 templates.md §7.4）；编排 turn 的 provider 列统一记 entry provider（消除 NULL）；?provider= 过滤对全部 turn 生效；mode 字段废弃标注（迁移期保留） |
+| P1.5 | **schema v4：加三列可空字段** | `jobs.wait_kind` / `jobs.waiting_request_json` / `turns.resumed_from`——agent 发起的人工请求与异常收尾后的接续共用（P3 写前两列、P4 写第三列）；存量库启动时按版本号守卫自动加列，旧行 NULL 即缺省值，无破坏性迁移；本阶段只建列结构不写数据，取值随 P3 / P4 阶段写入 |
 
 ## 8. 与 baton 的依赖边界
 
