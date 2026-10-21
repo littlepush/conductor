@@ -39,14 +39,19 @@ from baton.providers.acp.rpc import RpcConnection, RpcError
 from baton.providers.acp.transport import AgentTransport
 from baton.providers.base import Binding, TurnContext
 from baton.providers.human_request import (
+    ACP_ELICITATION_CREATE,
     ACP_REQUEST_PERMISSION,
     AnswerTranslator,
     HumanRequest,
     HumanRequestAnswerInvalid,
     HumanRequestGate,
     HumanRequestTerminated,
+    acp_allow_once_outcome,
+    is_opencode_question_permission,
+    normalize_acp_elicitation,
     normalize_acp_request,
     translate_acp_answer,
+    translate_acp_elicitation_answer,
 )
 
 # prompt 摘要截断长度（turn_started 的 prompt_summary）
@@ -100,8 +105,9 @@ class AcpProvider:
         rpc = RpcConnection(
             transport=transport,
             notification_handler=lambda method, params: _on_notification(rpc, method, params),
-            # agent 反向请求：人工请求（session/request_permission）挂起上报，
-            # 等 server 的决定命令；provider 声明之外的方法回方法不存在。
+            # agent 反向请求：人工请求（session/request_permission、
+            # elicitation/create）挂起上报，等 server 的决定命令；
+            # provider 声明之外的方法回方法不存在。
             server_request_handler=lambda method, params: _serve_server_request(
                 rpc, method, params
             ),
@@ -232,11 +238,21 @@ class AcpSession:
     async def handle_server_request(self, method: str, params: dict) -> dict:
         """agent 反向请求：人工请求挂起上报等 server 决定；其余方法回方法不存在。
 
-        ACP 只有一个人工请求方法（session/request_permission）：授权类与提问类
-        靠 toolCall.title 区分（协议文档 §7.1.1）。
+        两个方法（协议文档 §7.1.1）：
+        - `session/request_permission`：授权类与提问类共用，靠 toolCall.title 区分；
+        - `elicitation/create`：表单形态的提问请求，一律是提问类。
+
+        opencode 配了 permission.question=ask 时会多发一条 toolCall.title 是
+        "question" 的授权请求——它只是要放行提问工具，不是提问本身，baton 直接
+        自动放行（只放这一次），不上报成人工请求。
         """
+        if method == ACP_ELICITATION_CREATE:
+            request = normalize_acp_elicitation(params, self._human_gate.next_request_id())
+            return await self._await_human_decision(request, translate_acp_elicitation_answer)
         if method != ACP_REQUEST_PERMISSION:
             raise LookupError(f"baton 不支持 {method}")
+        if is_opencode_question_permission(params):
+            return acp_allow_once_outcome(params)
         request = normalize_acp_request(params, self._human_gate.next_request_id())
         return await self._await_human_decision(request, translate_acp_answer)
 

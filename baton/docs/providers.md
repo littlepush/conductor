@@ -36,6 +36,16 @@ zcode 的 full access 语义 = 执行模式词表中的 `yolo`（会话创建默
   action 非 other 即固定，targets 随新的完整 rawInput 快照重算（绝不回退）；
 - 新补丁在 `PATCHES` 注册表登记后即可被 `auto` 发现。
 
+## 实测记录规范
+
+- **凡涉及 agent 行为的结论，必须写明被测版本号**；「不存在」要写成「在
+  vX.Y.Z 上不存在」。agent 升级常常就改掉这类行为，不带版本号的否定结论会变成
+  误导后人的说法——P0 关于「opencode 的提问类工具在 ACP 下不产生反向请求」的
+  结论就是这样写进权威文档的，实际只对 v2.0.18 – v2.0.21 成立（v2.0.22 起
+  opencode 改走 `elicitation/create` 发提问）；
+- 版本之间行为不一致时**按版本分行记录**，不要合并成一行；
+- 没有真机数据的结论写「待补验」，并注明补验缺什么条件。
+
 ## 实测记录：opencode v2.0.18
 
 实测环境：macOS，opencode v2.0.18（`opencode acp`），2026-10-15。
@@ -365,10 +375,15 @@ PATH；② 用本地覆盖 command（既有机制）指向绝对路径。baton �
 `.opencode/tmp/p0/`（不入版本库）；协议文档里的方法集合与归一映射见
 `report-protocol-v1.md` §7.1。
 
+opencode 的提问类请求另在 2026-10-21 用 v2.0.22 与 v2.1.2 复测（抓包在
+`.opencode/debug/`，不入版本库）——**v2.0.18 – v2.0.21 没有提问类反向请求，
+v2.0.22 起才有**。
+
 | provider | 反向请求方法 | 类别 | 专用错误码的反应 | turn 终态 | 依据 |
 | --- | --- | --- | --- | --- | --- |
 | opencode v2.0.18 | `session/request_permission` | 授权 | 该工具判失败，无后续输出 | `cancelled`（无最终回复） | 真机触发 |
-| opencode v2.0.18 | 无（提问类工具在 ACP 下不产生反向请求） | 提问 | 工具直接失败，报 "The user dismissed this question" | `cancelled` | 真机触发（确认不存在） |
+| opencode v2.0.18 – v2.0.21 | 无（那几个版本的提问类工具在 ACP 下不产生反向请求） | 提问 | 工具直接失败，报 "The user dismissed this question" | `cancelled` | 真机触发（v2.0.18 与 v2.0.21 实测确认不存在） |
+| opencode v2.0.22 / v2.1.2 | `elicitation/create`（form 模式，要求客户端声明 `elicitation.form`） | 提问 | 待补验（本机 opencode 还没升级到 v2.0.22，专用错误码后的反应没有真机数据；baton 侧行为已由自动化测试覆盖） | 待补验 | 真机触发（提问请求本身已实测：错误码后的反应待补验） |
 | kimi 2.1.1 | `session/request_permission` | 授权 | 该工具判失败，模型写一句「权限被拒绝」 | `end_turn` | 真机触发 |
 | kimi 2.1.1 | `session/request_permission`（同一方法，`toolCall.title` 是 "AskUserQuestion"） | 提问 | 该问题被判取消（agent 记 warn：`requestPermission (question) failed; dismissing`），工具状态仍是 completed；模型写一句「我已提出问题但你暂时未作答」 | `end_turn` | 真机触发 |
 | zcode 3.15.x | `interaction/requestUserInput` | 提问 | 该工具判失败，**模型把问题原文写进最终回复** | `turn.completed`（成功） | 真机触发 |
@@ -376,12 +391,20 @@ PATH；② 用本地覆盖 command（既有机制）指向绝对路径。baton �
 
 要点：
 
-- **opencode 的提问类工具到不了客户端**：v2.0.18 的 `question` 工具在 ACP 模式
-  下不产生任何反向请求——工具调用照常进 `tool_call` 事件（`rawInput.questions[]`
-  带 header / question / options），随后直接失败并报 "The user dismissed this
-  question"；turn 以 `stopReason=cancelled` 收尾且没有最终回复。客户端声明
-  `elicitation` 能力也不改变这一行为（实测）。因此 opencode 目前没有
-  「提问类反向请求」可接；
+- **opencode 的提问类请求要看版本**：v2.0.18 – v2.0.21 的 `question` 工具在 ACP
+  模式下不产生任何反向请求——工具调用照常进 `tool_call` 事件
+  （`rawInput.questions[]` 带 header / question / options），随后直接失败并报
+  "The user dismissed this question"；turn 以 `stopReason=cancelled` 收尾且没有
+  最终回复。**v2.0.22 起改走 `elicitation/create`**（form 模式），前提是客户端
+  在 initialize 里声明 `elicitation.form`——baton 现在声明了（形态按 ACP 规范是
+  对象 `{"form": {}}`，不是布尔值）。v2.0.18 与 v2.0.21 即使按规范形态声明了
+  也不发提问请求（实测），所以「opencode 不支持提问」这句话只在 v2.0.21 及以前
+  成立；
+- **opencode 配了 `permission.question=ask` 时会连发两条请求**：先一条
+  `session/request_permission`（`toolCall.title` 是 "question"，载荷里带着完整的
+  问题原文）来要放行许可，再一条 `elicitation/create`（真正的问题）。第一条
+  baton 直接自动放行一次（allow_once，绝不 allow_always），不上报成人工请求；
+  第二条照常挂起上报；
 - **kimi 的提问类与授权类走同一个方法**（`session/request_permission`），靠
   `toolCall.title` 区分：等于 "AskUserQuestion" 是提问类，其余是授权类。提问类
   的选项 `optionId` 形如 `q0_opt_0` / `q0_skip`，`name` 是问题选项文字
@@ -397,7 +420,8 @@ PATH；② 用本地覆盖 command（既有机制）指向绝对路径。baton �
   应答形态取自 zcode 源码，实施前需补一次真机验证；
 - **终止语义靠错误消息文本传达**：三个 agent 对专用错误码与对「方法不存在」
   的行为路径相同，差别只在消息文本——zcode 会照消息把问题写进最终回复，
-  kimi 与 opencode 不会（kimi 提问类被取消时，模型说的是「你暂时未作答」，
-  问题原文并没有进最终回复）。所以「问题必达用户」必须由 baton 与 server 用
-  事件原文补上，不能只靠 agent 配合；
+  kimi 与 opencode v2.0.18 – v2.0.21 不会（kimi 提问类被取消时，模型说的是
+  「你暂时未作答」，问题原文并没有进最终回复）。所以「问题必达用户」必须由
+  baton 与 server 用事件原文补上，不能只靠 agent 配合（opencode v2.0.22 起的
+  收尾行为待补验）；
 - **三个 agent 收到专用错误码都不悬挂**，都会正常结束本轮（超时保护仍需保留）。

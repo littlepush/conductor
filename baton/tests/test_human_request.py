@@ -5,6 +5,9 @@
   provider 声明外方法维持现状应答；
 - 断线重连时挂起请求的恢复行为；
 - 指标：事件与命令往返全部有测试覆盖；agent 不悬挂。
+
+另含表单形态的提问请求（ACP elicitation/create）与 opencode 提问授权请求的
+自动放行——对应《opencode 提问不可达》问题报告的实现四步。
 """
 
 from __future__ import annotations
@@ -20,6 +23,7 @@ import pytest
 from baton import app as app_module
 from baton.catalog import CATALOG, ProviderEntry
 from baton.events import EVENT_ERROR, EVENT_HUMAN_REQUEST, EVENT_TURN_FINISHED
+from baton.providers.acp.handshake import build_client_capabilities
 from baton.providers.acp.rpc import ERR_METHOD_NOT_FOUND
 from baton.providers.acp.session import AcpProvider
 from baton.providers.base import Binding, TurnContext
@@ -340,6 +344,324 @@ async def test_probe_mode_terminates_without_waiting(tmp_path: Path) -> None:
     assert data["kind"] == "question"
     assert events[-1].event == EVENT_TURN_FINISHED
     assert events[-1].data["stop_reason"] == "end_turn"
+
+
+# ---- 表单形态的提问请求（ACP elicitation/create）与 opencode 提问授权请求 ----
+
+
+def test_client_capabilities_declare_elicitation_form() -> None:
+    """客户端能力里声明表单形态的提问。
+
+    agent 只有看到客户端声明了 elicitation.form 才会把提问发出来
+    （opencode 从 v2.0.22 起；v2.0.18 – v2.0.21 声明了也不发）。
+    """
+    capabilities = build_client_capabilities()
+    assert capabilities["elicitation"] == {"form": {}}
+
+
+@pytest.mark.asyncio
+async def test_acp_elicit_answer_is_translated_to_accept_content(tmp_path: Path) -> None:
+    """表单形态的提问：决定是回答时，baton 按字段名把答案填进 content。
+
+    content 的键名就是 requestedSchema 里的字段名（q0），值是选中的选项文字。
+    """
+    capture = tmp_path / "capture.jsonl"
+    scenario = _scenario_copy("acp_elicit_opencode.jsonl", capture)
+    provider = _acp_provider(scenario)
+    await provider.start()
+    session = await provider.open_session(str(tmp_path), Binding(None))
+    turn = TurnContext(session_id="cs_1", provider="fake")
+    events = await _run_with_decision(
+        session, turn, ("answer", "先说清楚需求再动手 (Recommended)", "")
+    )
+    await session.close()
+
+    records = _read_capture(capture)
+    assert len(records) == 1
+    assert records[0]["method"] == "elicitation/create"
+    response = records[0]["response"]
+    assert response is not None
+    assert response["result"] == {
+        "action": "accept",
+        "content": {"q0": "先说清楚需求再动手 (Recommended)"},
+    }
+    # 上报的是提问类：标题取字段的 title，正文取字段的 description
+    data = _human_request_data(events)
+    assert data["kind"] == "question"
+    assert data["title"] == "继续方式"
+    assert data["description"] == "这次任务你想用哪种方式继续？"
+    assert data["options"] == [
+        "先说清楚需求再动手 (Recommended)",
+        "先看当前代码状态",
+        "直接给我一个方案",
+        "继续方式 (other)",
+    ]
+    assert events[-1].event == EVENT_TURN_FINISHED
+    assert events[-1].data["stop_reason"] == "end_turn"
+
+
+@pytest.mark.asyncio
+async def test_acp_elicit_custom_option_fills_free_text(tmp_path: Path) -> None:
+    """选了自由填写那个选项：content 填的是补充说明里的自由文本。"""
+    capture = tmp_path / "capture.jsonl"
+    scenario = _scenario_copy("acp_elicit_opencode.jsonl", capture)
+    provider = _acp_provider(scenario)
+    await provider.start()
+    session = await provider.open_session(str(tmp_path), Binding(None))
+    turn = TurnContext(session_id="cs_1", provider="fake")
+    events = await _run_with_decision(session, turn, ("answer", "继续方式 (other)", "我自己写"))
+    await session.close()
+
+    records = _read_capture(capture)
+    assert len(records) == 1
+    response = records[0]["response"]
+    assert response is not None
+    assert response["result"] == {
+        "action": "accept",
+        "content": {"q0_custom": "我自己写"},
+    }
+    assert events[-1].event == EVENT_TURN_FINISHED
+
+
+@pytest.mark.asyncio
+async def test_acp_elicit_custom_option_without_text_replies_invalid_params(
+    tmp_path: Path,
+) -> None:
+    """选了自由填写但没给自由文本：baton 以参数非法（-32602）应答 agent。"""
+    capture = tmp_path / "capture.jsonl"
+    scenario = _scenario_copy("acp_elicit_opencode.jsonl", capture)
+    provider = _acp_provider(scenario)
+    await provider.start()
+    session = await provider.open_session(str(tmp_path), Binding(None))
+    turn = TurnContext(session_id="cs_1", provider="fake")
+    events = await _run_with_decision(session, turn, ("answer", "继续方式 (other)", ""))
+    await session.close()
+
+    records = _read_capture(capture)
+    assert len(records) == 1
+    response = records[0]["response"]
+    assert response is not None
+    assert response["error"]["code"] == -32602
+    assert events[-1].event == EVENT_TURN_FINISHED
+
+
+@pytest.mark.asyncio
+async def test_acp_elicit_terminate_replies_special_error_code(tmp_path: Path) -> None:
+    """表单形态的提问：决定是终止时，同样以专用错误码 -32001 应答 agent。"""
+    capture = tmp_path / "capture.jsonl"
+    scenario = _scenario_copy("acp_elicit_opencode.jsonl", capture)
+    provider = _acp_provider(scenario)
+    await provider.start()
+    session = await provider.open_session(str(tmp_path), Binding(None))
+    turn = TurnContext(session_id="cs_1", provider="fake")
+    events = await _run_with_decision(session, turn, ("terminate", "", ""))
+    await session.close()
+
+    records = _read_capture(capture)
+    assert len(records) == 1
+    response = records[0]["response"]
+    assert response is not None
+    assert response["error"]["code"] == ERR_HUMAN_REQUEST_TERMINATED
+    assert events[-1].event == EVENT_TURN_FINISHED
+
+
+@pytest.mark.asyncio
+async def test_acp_elicit_choice_out_of_range_replies_invalid_params(tmp_path: Path) -> None:
+    """选项对不上时：baton 以参数非法（-32602）应答 agent，不悬挂。"""
+    capture = tmp_path / "capture.jsonl"
+    scenario = _scenario_copy("acp_elicit_opencode.jsonl", capture)
+    provider = _acp_provider(scenario)
+    await provider.start()
+    session = await provider.open_session(str(tmp_path), Binding(None))
+    turn = TurnContext(session_id="cs_1", provider="fake")
+    events = await _run_with_decision(session, turn, ("answer", "没有这个选项", ""))
+    await session.close()
+
+    records = _read_capture(capture)
+    assert len(records) == 1
+    response = records[0]["response"]
+    assert response is not None
+    assert response["error"]["code"] == -32602
+    assert events[-1].event == EVENT_TURN_FINISHED
+
+
+@pytest.mark.asyncio
+async def test_acp_elicit_multiselect_answer_is_array(tmp_path: Path) -> None:
+    """多选字段（type 为 array）：答案的值是数组，其余是字符串。"""
+    capture = tmp_path / "capture.jsonl"
+    scenario = _scenario_copy("acp_elicit_multiselect.jsonl", capture)
+    provider = _acp_provider(scenario)
+    await provider.start()
+    session = await provider.open_session(str(tmp_path), Binding(None))
+    turn = TurnContext(session_id="cs_1", provider="fake")
+    events = await _run_with_decision(session, turn, ("answer", "a.py", ""))
+    await session.close()
+
+    records = _read_capture(capture)
+    assert len(records) == 1
+    response = records[0]["response"]
+    assert response is not None
+    assert response["result"] == {"action": "accept", "content": {"q0": ["a.py"]}}
+    data = _human_request_data(events)
+    assert data["options"] == ["a.py", "b.py"]
+    assert events[-1].event == EVENT_TURN_FINISHED
+
+
+@pytest.mark.asyncio
+async def test_acp_elicit_skips_custom_field_when_picking_first_question(
+    tmp_path: Path,
+) -> None:
+    """自由填写字段排在前面时也不能取它：标题与正文取第一个真正的问题字段。"""
+    capture = tmp_path / "capture.jsonl"
+    scenario = _scenario_copy("acp_elicit_custom_first.jsonl", capture)
+    provider = _acp_provider(scenario)
+    await provider.start()
+    session = await provider.open_session(str(tmp_path), Binding(None))
+    turn = TurnContext(session_id="cs_1", provider="fake")
+    events = await _run_with_decision(session, turn, ("answer", "直接继续", ""))
+    await session.close()
+
+    data = _human_request_data(events)
+    assert data["title"] == "继续方式"
+    assert data["description"] == "这次任务你想用哪种方式继续？"
+    assert data["options"] == ["直接继续", "先说方案", "继续方式 (other)"]
+    records = _read_capture(capture)
+    assert len(records) == 1
+    response = records[0]["response"]
+    assert response is not None
+    assert response["result"] == {"action": "accept", "content": {"q0": "直接继续"}}
+
+
+@pytest.mark.asyncio
+async def test_acp_elicit_probe_mode_terminates_without_waiting(tmp_path: Path) -> None:
+    """probe 模式（没有 server 可询问）：表单提问照样上报，但不挂起等待。"""
+    capture = tmp_path / "capture.jsonl"
+    scenario = _scenario_copy("acp_elicit_opencode.jsonl", capture)
+    provider = _acp_provider(scenario)
+    await provider.start()
+    session = await provider.open_session(str(tmp_path), Binding(None), human_request_wait=False)
+    turn = TurnContext(session_id="cs_1", provider="fake")
+    events: list[Any] = []
+    async for event in session.prompt(turn, PROMPT):
+        events.append(event)
+    await session.close()
+
+    records = _read_capture(capture)
+    assert len(records) == 1
+    response = records[0]["response"]
+    assert response is not None
+    assert response["error"]["code"] == ERR_HUMAN_REQUEST_TERMINATED
+    data = _human_request_data(events)
+    assert data["kind"] == "question"
+    assert events[-1].event == EVENT_TURN_FINISHED
+
+
+@pytest.mark.asyncio
+async def test_acp_elicit_without_options_replies_invalid_params(tmp_path: Path) -> None:
+    """字段里既没有 oneOf 也没有 enum：选项为空，给出任何选项都被回绝。
+
+    此时客户端无从选择，只能终止本轮（协议文档 §7.1.2 的边界说明）。
+    """
+    capture = tmp_path / "capture.jsonl"
+    scenario = _scenario_copy("acp_elicit_no_options.jsonl", capture)
+    provider = _acp_provider(scenario)
+    await provider.start()
+    session = await provider.open_session(str(tmp_path), Binding(None))
+    turn = TurnContext(session_id="cs_1", provider="fake")
+    events = await _run_with_decision(session, turn, ("answer", "随便写一个", ""))
+    await session.close()
+
+    data = _human_request_data(events)
+    assert data["options"] == []
+    records = _read_capture(capture)
+    assert len(records) == 1
+    response = records[0]["response"]
+    assert response is not None
+    assert response["error"]["code"] == -32602
+    assert events[-1].event == EVENT_TURN_FINISHED
+
+
+@pytest.mark.asyncio
+async def test_acp_opencode_question_permission_is_allowed_automatically(
+    tmp_path: Path,
+) -> None:
+    """opencode 的提问授权请求：直接自动放行，不上报成人工请求。
+
+    那条请求（toolCall.title 是 "question"）只是要放行提问工具，问题本身走
+    elicitation/create——自动放行只放这一次，绝不放行「以后都放行」。
+    """
+    capture = tmp_path / "capture.jsonl"
+    scenario = _scenario_copy("acp_permission_question_opencode.jsonl", capture)
+    provider = _acp_provider(scenario)
+    await provider.start()
+    session = await provider.open_session(str(tmp_path), Binding(None))
+    turn = TurnContext(session_id="cs_1", provider="fake")
+    events: list[Any] = []
+    async for event in session.prompt(turn, PROMPT):
+        events.append(event)
+    await session.close()
+
+    records = _read_capture(capture)
+    assert len(records) == 1
+    assert records[0]["method"] == "session/request_permission"
+    response = records[0]["response"]
+    assert response is not None
+    assert response["result"] == {"outcome": {"outcome": "selected", "optionId": "once"}}
+    # 没有上报人工请求
+    assert [event for event in events if event.event == EVENT_HUMAN_REQUEST] == []
+    assert events[-1].event == EVENT_TURN_FINISHED
+    assert events[-1].data["stop_reason"] == "end_turn"
+
+
+@pytest.mark.asyncio
+async def test_acp_opencode_question_flow_reports_one_human_request(tmp_path: Path) -> None:
+    """opencode 连发两条请求时：只多一条自动放行，提问仍然只有一条。"""
+    capture = tmp_path / "capture.jsonl"
+    scenario = _scenario_copy("acp_opencode_question_flow.jsonl", capture)
+    provider = _acp_provider(scenario)
+    await provider.start()
+    session = await provider.open_session(str(tmp_path), Binding(None))
+    turn = TurnContext(session_id="cs_1", provider="fake")
+    events = await _run_with_decision(session, turn, ("answer", "在当前目录直接继续（推荐）", ""))
+    await session.close()
+
+    records = _read_capture(capture)
+    assert len(records) == 2
+    # 第一条：授权请求，自动放行（只放这一次）
+    assert records[0]["method"] == "session/request_permission"
+    assert records[0]["response"]["result"] == {
+        "outcome": {"outcome": "selected", "optionId": "once"}
+    }
+    # 第二条：真正的提问，挂起上报后按答案应答
+    assert records[1]["method"] == "elicitation/create"
+    assert records[1]["response"]["result"] == {
+        "action": "accept",
+        "content": {"q0": "在当前目录直接继续（推荐）"},
+    }
+    requests = [event for event in events if event.event == EVENT_HUMAN_REQUEST]
+    assert len(requests) == 1
+    assert requests[0].data["kind"] == "question"
+    assert events[-1].event == EVENT_TURN_FINISHED
+
+
+@pytest.mark.asyncio
+async def test_acp_question_kimi_still_judged_as_question(tmp_path: Path) -> None:
+    """kimi 的提问类判断不受影响：title 是 AskUserQuestion 仍是提问类。
+
+    opencode 的提问授权请求（title 是 "question"）被单独处理，不改这条规则。
+    """
+    capture = tmp_path / "capture.jsonl"
+    scenario = _scenario_copy("acp_question_kimi.jsonl", capture)
+    provider = _acp_provider(scenario)
+    await provider.start()
+    session = await provider.open_session(str(tmp_path), Binding(None))
+    turn = TurnContext(session_id="cs_1", provider="fake")
+    events = await _run_with_decision(session, turn, ("answer", "继续", ""))
+    await session.close()
+
+    data = _human_request_data(events)
+    assert data["kind"] == "question"
+    assert data["title"] == "AskUserQuestion"
 
 
 # ---- 全链路（mock server 驱动）----

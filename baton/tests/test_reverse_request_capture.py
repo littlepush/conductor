@@ -239,6 +239,49 @@ async def test_acp_question_request_capture(tmp_path: Path) -> None:
 
 
 @pytest.mark.asyncio
+async def test_acp_elicit_request_capture(tmp_path: Path) -> None:
+    """ACP 表单形态的提问：载荷如实记进抓包文件，挂起上报后按终止决定收尾。
+
+    真机实测（opencode v2.0.22 / v2.1.2）：提问走 elicitation/create（form 模式），
+    载荷里带 requestedSchema——问题与可选值都在里面，字段名形如 q0。
+    """
+    capture = tmp_path / "capture.jsonl"
+    scenario = _scenario_with_capture("acp_elicit_opencode.jsonl", capture)
+    provider = _acp_provider(scenario)
+    await provider.start()
+    session = await provider.open_session(str(tmp_path), Binding(None))
+    turn = TurnContext(session_id="cs_1", provider="fake")
+    events = await _run_turn_and_terminate(session, turn)
+    await session.close()
+
+    records = _read_capture(capture)
+    assert len(records) == 1
+    assert records[0]["method"] == "elicitation/create"
+    params = records[0]["params"]
+    assert params["mode"] == "form"
+    assert params["toolCallId"] == "call_tCI1o6sEyd1hTENzJUaT2z6N"
+    # 问题与可选值都在 requestedSchema 里
+    properties = params["requestedSchema"]["properties"]
+    assert list(properties) == ["q0", "q0_custom"]
+    assert [item["const"] for item in properties["q0"]["oneOf"]] == [
+        "先说清楚需求再动手 (Recommended)",
+        "先看当前代码状态",
+        "直接给我一个方案",
+    ]
+    # 决定是终止：agent 收到专用错误码
+    response = records[0]["response"]
+    assert response is not None
+    assert response["error"]["code"] == ERR_HUMAN_REQUEST_TERMINATED
+    # 归一上报：提问类 + 标题取字段 title + 正文取字段 description
+    data = _human_request_event(events)
+    assert data["kind"] == "question"
+    assert data["title"] == "继续方式"
+    assert data["description"] == "这次任务你想用哪种方式继续？"
+    assert events[-1].event == EVENT_TURN_FINISHED
+    assert events[-1].data["stop_reason"] == "end_turn"
+
+
+@pytest.mark.asyncio
 @pytest.mark.parametrize(
     ("scenario_file", "method"),
     [
