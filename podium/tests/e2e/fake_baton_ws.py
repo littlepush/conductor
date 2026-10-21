@@ -279,8 +279,8 @@ async def run(args: argparse.Namespace) -> int:
 
     instance = f"fake-orch-{uuid.uuid4().hex[:8]}"
     headers = {"Authorization": f"Bearer {token}"}
-    # SIGTERM（步骤级 / turn 级超时、取消的进程兜底）按真实 baton 的做法
-    # 处理：转成取消通知，以 turn_finished(cancelled) 收尾并正常退出
+    # SIGTERM（步骤级 / turn 级超时、取消时服务端发的信号）按真实 baton 的
+    # 做法处理：转成取消通知，以 turn_finished(cancelled) 收尾并正常退出
     cancelled = asyncio.Event()
     loop = asyncio.get_running_loop()
     for sig in (signal.SIGTERM, signal.SIGINT):
