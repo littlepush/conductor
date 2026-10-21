@@ -356,16 +356,17 @@ PATH；② 用本地覆盖 command（既有机制）指向绝对路径。baton �
 三个 agent 在真机上各自会发出哪些反向请求（agent 运行中反向发起、需要人应答
 才能继续的请求）、载荷长什么样、收到专用错误码 `-32001`（「本环境不允许等待
 人工，请结束本轮并把问题写进最终回复」）后什么反应。原始抓包记录在
-`.opencode/tmp/p0/`（不入版本库）；协议侧的方法集合与归一映射见
+`.opencode/tmp/p0/`（不入版本库）；协议文档里的方法集合与归一映射见
 `report-protocol-v1.md` §7.1。
 
-| provider | 反向请求方法 | 类别 | 专用错误码的反应 | turn 终态 |
-| --- | --- | --- | --- | --- |
-| opencode v2.0.18 | `session/request_permission` | 授权 | 该工具判失败，无后续输出 | `cancelled`（无最终回复） |
-| opencode v2.0.18 | 无（提问类工具在 ACP 下不产生反向请求） | 提问 | 工具直接失败，报 "The user dismissed this question" | `cancelled` |
-| kimi 2.1.1 | `session/request_permission` | 授权 | 该工具判失败，模型写一句「权限被拒绝」 | `end_turn` |
-| zcode 3.15.x | `interaction/requestUserInput` | 提问 | 该工具判失败，**模型把问题原文写进最终回复** | `turn.completed`（成功） |
-| zcode 3.15.x | `interaction/requestPermission` | 授权 | 本轮未触发（headless 模式下除 CreateWorkflow / AmendWorkflow 外全部自动放行） | — |
+| provider | 反向请求方法 | 类别 | 专用错误码的反应 | turn 终态 | 依据 |
+| --- | --- | --- | --- | --- | --- |
+| opencode v2.0.18 | `session/request_permission` | 授权 | 该工具判失败，无后续输出 | `cancelled`（无最终回复） | 真机触发 |
+| opencode v2.0.18 | 无（提问类工具在 ACP 下不产生反向请求） | 提问 | 工具直接失败，报 "The user dismissed this question" | `cancelled` | 真机触发（确认不存在） |
+| kimi 2.1.1 | `session/request_permission` | 授权 | 该工具判失败，模型写一句「权限被拒绝」 | `end_turn` | 真机触发 |
+| kimi 2.1.1 | `session/request_permission`（同一方法，`toolCall.title` 是 "AskUserQuestion"） | 提问 | 该问题被判取消（agent 记 warn：`requestPermission (question) failed; dismissing`），工具状态仍是 completed；模型写一句「我已提出问题但你暂时未作答」 | `end_turn` | 真机触发 |
+| zcode 3.15.x | `interaction/requestUserInput` | 提问 | 该工具判失败，**模型把问题原文写进最终回复** | `turn.completed`（成功） | 真机触发 |
+| zcode 3.15.x | `interaction/requestPermission` | 授权 | 本轮未触发 | — | **源码推断**（真机未触发） |
 
 要点：
 
@@ -375,16 +376,22 @@ PATH；② 用本地覆盖 command（既有机制）指向绝对路径。baton �
   question"；turn 以 `stopReason=cancelled` 收尾且没有最终回复。客户端声明
   `elicitation` 能力也不改变这一行为（实测）。因此 opencode 目前没有
   「提问类反向请求」可接；
-- **kimi 没有提问类反向请求**（二进制里的 `session/question` 是内部 HTTP 端点，
-  不是 ACP 方法）；kimi 的 `toolCall` 里没有 `kind` / `locations` / `rawInput`，
-  `content` 是嵌套内容块（补丁已有处理）；
+- **kimi 的提问类与授权类走同一个方法**（`session/request_permission`），靠
+  `toolCall.title` 区分：等于 "AskUserQuestion" 是提问类，其余是授权类。提问类
+  的选项 `optionId` 形如 `q0_opt_0` / `q0_skip`，`name` 是问题选项文字
+  （如 "继续" / "暂停" / "Skip"），问题正文在 `toolCall.content` 的嵌套文本里；
 - **zcode 的 `interaction/*` 方法共 7 个**，其中人工请求类只有 2 个
   （`requestUserInput` 提问、`requestPermission` 授权）；另外
   `requestProviderRuntimeHeaders`（取运行时凭据）与
   `session/requestRuntimePreferences`（取运行时偏好，每轮两次，
   `session/create` 应答之前就会来）等属非人工请求，维持现状应答；
+- **zcode 的授权类方法本轮真机触发不了**：headless 模式下除
+  `CreateWorkflow` / `AmendWorkflow` 外的工具一律自动放行，而本机 zcode 没装
+  这两个工具（实测：模型回报「没有名为 CreateWorkflow 的工具」）。其载荷与
+  应答形态取自 zcode 源码，实施前需补一次真机验证；
 - **终止语义靠错误消息文本传达**：三个 agent 对专用错误码与对「方法不存在」
   的行为路径相同，差别只在消息文本——zcode 会照消息把问题写进最终回复，
-  kimi 与 opencode 不会。所以「问题必达用户」必须由 baton 与 server 用事件
-  原文补上，不能只靠 agent 配合；
+  kimi 与 opencode 不会（kimi 提问类被取消时，模型说的是「你暂时未作答」，
+  问题原文并没有进最终回复）。所以「问题必达用户」必须由 baton 与 server 用
+  事件原文补上，不能只靠 agent 配合；
 - **三个 agent 收到专用错误码都不悬挂**，都会正常结束本轮（超时保护仍需保留）。

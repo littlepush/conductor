@@ -156,6 +156,43 @@ async def test_acp_permission_request_capture(
 
 
 @pytest.mark.asyncio
+async def test_acp_question_request_capture(tmp_path: Path) -> None:
+    """ACP 提问类反向请求：kimi 的提问与授权走同一个方法，靠 toolCall.title 区分。
+
+    真机实测（kimi 2.1.1）：提问时 title 是 "AskUserQuestion"，选项 optionId 形如
+    q0_opt_0 / q0_skip，name 是问题选项文字，问题正文在 toolCall.content 里。
+    """
+    capture = tmp_path / "capture.jsonl"
+    scenario = _scenario_with_capture("acp_question_kimi.jsonl", capture)
+    provider = _acp_provider(scenario)
+    await provider.start()
+    events = await _run_acp_turn(provider, str(tmp_path))
+
+    records = _read_capture(capture)
+    assert len(records) == 1
+    assert records[0]["method"] == "session/request_permission"
+    params = records[0]["params"]
+    # 区分提问类与授权类的依据
+    assert params["toolCall"]["title"] == "AskUserQuestion"
+    # 选项文字与回选用的 optionId
+    assert [option["name"] for option in params["options"]] == ["继续", "暂停", "Skip"]
+    assert [option["optionId"] for option in params["options"]] == [
+        "q0_opt_0",
+        "q0_opt_1",
+        "q0_skip",
+    ]
+    # 问题正文在 toolCall.content 的嵌套文本里
+    text = params["toolCall"]["content"][0]["content"]["text"]
+    assert text == "这次要继续吗？"
+    # 当前实现：回「方法不存在」，turn 照常收尾
+    response = records[0]["response"]
+    assert response is not None
+    assert response["error"]["code"] == ERR_METHOD_NOT_FOUND
+    assert events[-1].event == EVENT_TURN_FINISHED
+    assert events[-1].data["stop_reason"] == "end_turn"
+
+
+@pytest.mark.asyncio
 @pytest.mark.parametrize(
     ("scenario_file", "method"),
     [
@@ -183,12 +220,14 @@ async def test_zcode_human_request_capture(tmp_path: Path, scenario_file: str, m
 
 
 @pytest.mark.asyncio
-async def test_capture_without_capture_file_still_works(tmp_path: Path) -> None:
-    """没给 capture 文件时，反向请求照常往返，不影响 turn 收尾。"""
-    scenario = _scenario_with_capture("acp_permission_kimi.jsonl", tmp_path / "capture.jsonl")
+async def test_reverse_request_without_capture_file_still_works(tmp_path: Path) -> None:
+    """场景文件没写 capture 文件时：反向请求照常往返，也不产生抓包文件。"""
+    scenario = SCENARIOS / "acp_permission_kimi.jsonl"
     provider = _acp_provider(scenario)
     await provider.start()
     events = await _run_acp_turn(provider, str(tmp_path))
     assert events[-1].event == EVENT_TURN_FINISHED
     assert events[-1].data["stop_reason"] == "end_turn"
+    # 场景文件没写 capture 文件，不应产生任何抓包文件
+    assert list(tmp_path.glob("*.jsonl")) == []
     await asyncio.sleep(0)
