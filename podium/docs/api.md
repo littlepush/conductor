@@ -164,8 +164,27 @@ GET /api/sessions/{sid}/turns/{tid}/artifacts/{name}
 - 启动恢复例外：waiting_human 的 job 与其 turn 不置 incomplete；提交后引擎
   从该 job 接续推进（resume 路径）。
 
-### 4.3 会话列表 / 详情
+### 4.2e agent 人工请求的收尾（terminate）
 
+agent 运行中发起人工请求（授权或提问）时，baton 挂起并上报，podium 按步骤属性
+`on_human_request` 下发决定（DSL 与收尾规则见 templates.md §8；当前只支持
+`terminate`）。决定经内部通道 `/ws/baton` 下发，不对客户端暴露。
+
+turn 收尾后的形态：
+
+| 字段 | 值 |
+| --- | --- |
+| `status` | `completed` |
+| `stop_reason` | `human_request`（podium 自己的判定值；agent 上报的 stop_reason 枚举不变，是另一个来源） |
+| `error_code` | `null`（问题已交付，不是出错） |
+| `response` | 问题原文（合成规则见 templates.md §8.2） |
+
+- 该 job 的 `stop_reason` 同样写 `human_request`（`GET …/jobs` 可见）；
+- 该收尾计入异常收尾（判定规则见 templates.md §8.3）；
+- `human_request` 事件本身按既有规则推给客户端（`event` 帧内是 baton 的原始
+  事件 envelope，含 `request_id` / `kind` / `title` / `description` / `options`）。
+
+### 4.3 会话列表 / 详情
 ```bash
 curl "http://127.0.0.1:4099/api/sessions?limit=20&offset=0"   # {items, total}，插入倒序
 curl http://127.0.0.1:4099/api/sessions/$SID                  # 详情，含 active_turn（在途快照或 null）

@@ -19,6 +19,8 @@ from __future__ import annotations
 import re
 from typing import Any
 
+from podium.conductor.human_request import SUPPORTED_ON_HUMAN_REQUEST_MODES
+
 # ---- 命名与规模限制（§8.2） ----
 
 STEP_ID_PATTERN = re.compile(r"^[a-z][a-z0-9_]{0,31}$")
@@ -394,6 +396,18 @@ def validate_template(body: Any) -> None:
             errors.append(f"{where}: workdir 必须是字符串或 null")
         if step.get("thought_level") is not None and not isinstance(step.get("thought_level"), str):
             errors.append(f"{where}: thought_level 必须是字符串或 null")
+        # on_human_request：agent 步骤收到 agent 发起的人工请求时的处理方式
+        # （缺省 terminate：问题直接作为回复交付给用户，不等待应答）
+        mode = step.get("on_human_request")
+        if mode is not None:
+            if step_type == "human":
+                errors.append(f"{where}: human 步骤不允许声明 on_human_request")
+            elif mode not in SUPPORTED_ON_HUMAN_REQUEST_MODES:
+                errors.append(
+                    f"{where}: on_human_request 目前只允许 "
+                    f"{' / '.join(SUPPORTED_ON_HUMAN_REQUEST_MODES)}"
+                    f"（pause 的等待语义尚未实现），实际是 {mode!r}"
+                )
         timeout = step.get("timeout_seconds")
         if timeout is not None and (
             not isinstance(timeout, (int, float)) or isinstance(timeout, bool) or timeout <= 0
