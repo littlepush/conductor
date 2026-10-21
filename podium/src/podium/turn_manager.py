@@ -29,7 +29,12 @@ from typing import Any
 
 from podium.bus import Bus
 from podium.conductor.engine import Engine, OrchestrationHandle
-from podium.conductor.human_request import HUMAN_REQUEST_STOP_REASON, ON_HUMAN_REQUEST_TERMINATE
+from podium.conductor.human_request import (
+    ACTION_ANSWER,
+    HUMAN_REQUEST_STOP_REASON,
+    ON_HUMAN_REQUEST_TERMINATE,
+    HumanRequestCounter,
+)
 from podium.conductor.jobs import (
     STDERR_TAIL_MAX,
     ActiveTurn,
@@ -112,6 +117,8 @@ class TurnManager:
         self._tokens: dict[str, ActiveTurn] = {}  # token -> ctx（D16 握手比对集合）
         # 编排 turn 的占位上下文（turn_id -> ctx；取消传播与终态释放的登记处）
         self._orchestrations: dict[str, ActiveTurn] = {}
+        # 人工请求的提问次数计数（按 turn + 步骤分别记）
+        self._human_requests = HumanRequestCounter()
 
     @property
     def server_base_url(self) -> str:
@@ -148,6 +155,7 @@ class TurnManager:
 
     def release_orchestration(self, turn_id: str) -> None:
         """编排终态：释放占位上下文并清理锁字典（D13 防无限增长）。"""
+        self._human_requests.forget_turn(turn_id)
         placeholder = self._orchestrations.pop(turn_id, None)
         if placeholder is None:
             return
@@ -287,6 +295,66 @@ class TurnManager:
     def resolve_human_input(self, turn_id: str, payload: dict) -> bool:
         """人工提交唤醒在途等待（C5）。False = 无等待器（重启后走 resume）。"""
         return self._engine.resolve_human_input(turn_id, payload)
+
+    # ---- agent 人工请求（维度一） ----
+
+    def count_human_request(
+        self, *, turn_id: str, step_id: str, job_id: str | None, request_id: str
+    ) -> tuple[int, bool]:
+        """记一次人工请求 → (本步骤累计次数, 是否首次计数)。
+
+        同一步骤内多次提问共用一个额度，不同步骤各自计数；断线重连重发的
+        同一条请求不重复计数。
+        """
+        return self._human_requests.record(
+            turn_id=turn_id, step_id=step_id, job_id=job_id, request_id=request_id
+        )
+
+    async def deliver_human_answer(
+        self, ctx: ActiveTurn, *, request_id: str, choice: str, text: str
+    ) -> bool:
+        """下发回答决定（action=answer）：把人工的回答送回正在等待的 agent。
+
+        返回 False = 没有活动连接（WS 断开），回答暂存在上下文里，重连后
+        由 flush_pending_answer 补发。
+        """
+        return await self.send_command(
+            ctx,
+            "human_request_resolve",
+            extra={
+                "job_id": ctx.job_id,
+                "request_id": request_id,
+                "action": ACTION_ANSWER,
+                "choice": choice,
+                "text": text,
+            },
+        )
+
+    async def flush_pending_answer(self, ctx: ActiveTurn) -> bool:
+        """重连后补发还没送达的回答（WS 断开期间提交的回答不能丢）。
+
+        返回 True = 这次补发送达。job 已经结束（取消 / 超时 / agent 自行
+        收尾）时不再送——迟到的回答由 baton 幂等回拒。
+        """
+        answer = ctx.human_answer
+        if not answer or answer.get("delivered"):
+            return False
+        if ctx.job_id is not None:
+            job_row = await self._store.get_job(ctx.job_id)
+            if job_row is None or job_row["status"] != "running":
+                return False
+        delivered = await self.deliver_human_answer(
+            ctx,
+            request_id=str(answer.get("request_id") or ""),
+            choice=str(answer.get("choice") or ""),
+            text=str(answer.get("text") or ""),
+        )
+        if delivered:
+            answer["delivered"] = True
+            request = ctx.human_request
+            if request and request.get("request_id") == answer.get("request_id"):
+                request["delivered"] = True
+        return delivered
 
     async def resume_orchestrated_turn(self, turn_id: str, resume_job_id: str) -> bool:
         """重启后从已提交的 human job 接续（C5 §4.10.3，提交端点调用）。

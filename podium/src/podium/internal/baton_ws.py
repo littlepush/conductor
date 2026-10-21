@@ -27,12 +27,16 @@ from podium import __version__
 from podium.aggregator import AggregatedMessage, tool_call_row_from_event
 from podium.appkeys import KEY_BUS, KEY_STORE, KEY_TURN_MANAGER, REQUEST_TURN_CTX
 from podium.conductor.human_request import (
+    DEFAULT_MAX_HUMAN_REQUESTS,
     HUMAN_REQUEST_STOP_REASON,
     ON_HUMAN_REQUEST_PAUSE,
     ON_HUMAN_REQUEST_TERMINATE,
+    resolve_max_human_requests,
     resolve_on_human_request,
+    waiting_request_payload,
 )
 from podium.ids import new_command_id, now_ts
+from podium.serializers import job_to_api
 from podium.turn_manager import ActiveTurn
 
 logger = logging.getLogger("podium.baton_ws")
@@ -118,6 +122,8 @@ async def ws_baton_handler(request: web.Request) -> web.WebSocketResponse:
         )
     )
     turn_manager.attach_connection(ctx, conn)
+    # 重连后补发还没送达的人工回答（WS 断开期间提交的回答不能丢）
+    await turn_manager.flush_pending_answer(ctx)
 
     # ---- 事件上行循环（单连接顺序处理保证事件有序）----
     try:
@@ -204,27 +210,104 @@ def _human_request_terminated(ctx: ActiveTurn) -> bool:
     return bool(request) and request.get("action") == ON_HUMAN_REQUEST_TERMINATE
 
 
-async def _resolve_on_human_request(store, ctx: ActiveTurn) -> str:
-    """按当前 job 所在步骤解析 on_human_request（缺省 terminate）。
+async def _resolve_step_policy(store, ctx: ActiveTurn) -> tuple[str, int, str]:
+    """按当前 job 所在步骤解析人工请求的处理方式、提问次数上限与步骤名。
 
     模板快照取自 turn 行（发布时的快照，复现依据）；简单 turn 没有模板，
-    走缺省值。
+    走缺省值（terminate，次数上限取缺省 3 次）。
     """
     if ctx.job_id is None:
-        return ON_HUMAN_REQUEST_TERMINATE
+        return ON_HUMAN_REQUEST_TERMINATE, DEFAULT_MAX_HUMAN_REQUESTS, ""
     job_row = await store.get_job(ctx.job_id)
+    if job_row is None:
+        return ON_HUMAN_REQUEST_TERMINATE, DEFAULT_MAX_HUMAN_REQUESTS, ""
+    step_id = str(job_row["step_id"] or "")
     turn_row = await store.get_turn(ctx.turn_id)
-    if job_row is None or turn_row is None or not turn_row.get("template_json"):
-        return ON_HUMAN_REQUEST_TERMINATE
+    if turn_row is None or not turn_row.get("template_json"):
+        return ON_HUMAN_REQUEST_TERMINATE, DEFAULT_MAX_HUMAN_REQUESTS, step_id
     try:
         body = json.loads(turn_row["template_json"])
     except (json.JSONDecodeError, TypeError):
-        return ON_HUMAN_REQUEST_TERMINATE
+        return ON_HUMAN_REQUEST_TERMINATE, DEFAULT_MAX_HUMAN_REQUESTS, step_id
     steps = body.get("steps") if isinstance(body, dict) else None
     step = steps.get(job_row["step_id"]) if isinstance(steps, dict) else None
     if not isinstance(step, dict):
-        return ON_HUMAN_REQUEST_TERMINATE
-    return resolve_on_human_request(step)
+        return ON_HUMAN_REQUEST_TERMINATE, DEFAULT_MAX_HUMAN_REQUESTS, step_id
+    return resolve_on_human_request(step), resolve_max_human_requests(step), step_id
+
+
+async def _enter_human_wait(
+    app: web.Application,
+    ctx: ActiveTurn,
+    *,
+    request_id: str,
+    kind: str,
+    title: str,
+    description: str,
+    options: list[str],
+) -> None:
+    """pause 等待：job 从 running 改成 waiting_human（wait_kind=agent_question）。
+
+    进程与 agent 都保持存活（挂起不是退出）：baton 与 agent 的应答通道
+    保持打开，人工提交后决定命令直接送回正在等待的 agent。等待期间
+    turn 保持 running（等待不算退出），会话照常被占用。
+    """
+    store = app[KEY_STORE]
+    bus = app[KEY_BUS]
+    payload = waiting_request_payload(
+        request_id=request_id,
+        kind=kind,
+        title=title,
+        description=description,
+        options=options,
+    )
+    # 先把请求原文记在 job 上下文上，再写数据库：期间可能处理到
+    # turn_finished（agent 自行收尾），上下文里的标记要一致。
+    ctx.human_request = {
+        "request_id": request_id,
+        "kind": kind,
+        "title": title,
+        "description": description,
+        "options": options,
+        "action": ON_HUMAN_REQUEST_PAUSE,
+        "delivered": False,
+    }
+    # 只有还在运行中的 job 才进入等待：agent 已经自行收尾时（终态已写入）
+    # 不再进入等待，等待状态也不会盖掉终态。
+    entered = await store.enter_waiting_agent_job(
+        ctx.job_id, waiting_request_json=json.dumps(payload, ensure_ascii=False)
+    )
+    if not entered:
+        logger.info("turn %s 的 job 已不在运行中，agent 的人工请求不再进入等待", ctx.turn_id)
+        return
+    row = await store.get_job(ctx.job_id)
+    if row is not None:
+        bus.publish(
+            session_id=ctx.session_id,
+            turn_id=ctx.turn_id,
+            frame={"frame": "job", "turn_id": ctx.turn_id, "job": job_to_api(row)},
+        )
+
+
+async def _leave_human_wait(app: web.Application, ctx: ActiveTurn) -> None:
+    """不再等待人工：把 agent_question 的等待状态撤掉（job 回到运行中）。
+
+    提问次数超限改走终止决定时用得上：那条请求不再等人工回答，等待信息
+    （wait_kind / waiting_request_json）要跟着清掉。
+    """
+    store = app[KEY_STORE]
+    bus = app[KEY_BUS]
+    if ctx.job_id is None:
+        return
+    if not await store.leave_waiting_agent_job(ctx.job_id):
+        return
+    row = await store.get_job(ctx.job_id)
+    if row is not None:
+        bus.publish(
+            session_id=ctx.session_id,
+            turn_id=ctx.turn_id,
+            frame={"frame": "job", "turn_id": ctx.turn_id, "job": job_to_api(row)},
+        )
 
 
 async def _handle_human_request(app: web.Application, ctx: ActiveTurn, data: dict) -> None:
@@ -233,7 +316,11 @@ async def _handle_human_request(app: web.Application, ctx: ActiveTurn, data: dic
     baton 收到反向请求后一律挂起（不应答 agent）并上报，等本函数下发决定
     命令。决定只有两种：
     - terminate：baton 以专用错误码应答 agent，agent 收尾，本轮结束；
-    - answer：把答案回传给 agent，agent 继续执行（等待语义随后续阶段落地）。
+    - answer：把人工的回答回传给 agent，agent 继续执行（pause 的等待语义）。
+
+    pause 的等待过程：本函数把 job 改成 waiting_human（wait_kind=
+    agent_question）并记下请求原文；人工经 human-input 端点提交后由那条
+    路径下发 action=answer 的决定命令。
 
     决定与请求原文记在 job 上下文上：引擎与 turn 管理器据此写终态
     （completed + stop_reason=human_request）与回复（问题原文）。
@@ -241,27 +328,58 @@ async def _handle_human_request(app: web.Application, ctx: ActiveTurn, data: dic
     store = app[KEY_STORE]
     turn_manager = app[KEY_TURN_MANAGER]
     request_id = str(data.get("request_id") or "")
+    kind = str(data.get("kind") or "")
     title = str(data.get("title") or "")
     description = str(data.get("description") or "")
+    raw_options = data.get("options")
+    options = [str(item) for item in raw_options] if isinstance(raw_options, list) else []
     existing = ctx.human_request
     if existing and existing.get("request_id") == request_id and existing.get("delivered"):
-        # 同一请求的决定已送达（baton 断线重连会整体重发事件），不重复下发
+        # 同一请求的决定已送达（terminate 决定 / pause 的回答），不重复下发
         return
-    mode = await _resolve_on_human_request(store, ctx)
+    mode, limit, step_id = await _resolve_step_policy(store, ctx)
     if mode == ON_HUMAN_REQUEST_PAUSE:
-        # pause 的等待语义随后续阶段落地；本阶段按 terminate 处理并记录告警
-        # （不能不回决定——baton 收到请求后会一直挂着等决定）。
-        logger.warning(
-            "turn %s 声明的 on_human_request=pause 尚未实现，本轮按 terminate 处理",
-            ctx.turn_id,
+        count, first = turn_manager.count_human_request(
+            turn_id=ctx.turn_id,
+            step_id=step_id,
+            job_id=ctx.job_id,
+            request_id=request_id,
         )
+        if not first:
+            # 断线重连时 baton 整体重发事件：同一条请求不重复计数，也不重复
+            # 进入等待。回答还没送达的话在这里补发（WS 断开期间提交的回答
+            # 不能丢）。
+            await turn_manager.flush_pending_answer(ctx)
+            return
+        if count > limit:
+            logger.warning(
+                "turn %s 步骤 %s 的人工请求次数 %s 超过上限 %s，本轮按终止处理",
+                ctx.turn_id,
+                step_id,
+                count,
+                limit,
+            )
+            mode = ON_HUMAN_REQUEST_TERMINATE
+        else:
+            await _enter_human_wait(
+                app,
+                ctx,
+                request_id=request_id,
+                kind=kind,
+                title=title,
+                description=description,
+                options=options,
+            )
+            return
     action = ON_HUMAN_REQUEST_TERMINATE
+    # 终止决定 = 不再等人工：此前的等待状态要撤掉
+    await _leave_human_wait(app, ctx)
     # 先把决定与请求原文记在 job 上下文上，再下发命令：命令下发要 await，
     # 期间可能处理到 turn_finished——先记标记，那边看到的才是人工请求收尾
     # （否则 job 行与 turn 行的 stop_reason 会不一致）。
     ctx.human_request = {
         "request_id": request_id,
-        "kind": str(data.get("kind") or ""),
+        "kind": kind,
         "title": title,
         "description": description,
         "action": action,

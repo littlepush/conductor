@@ -46,6 +46,7 @@ from podium.conductor.contracts import (
 from podium.conductor.human_request import (
     HUMAN_REQUEST_STOP_REASON,
     ON_HUMAN_REQUEST_TERMINATE,
+    WAIT_KIND_DECLARED,
     question_reply,
 )
 from podium.conductor.jobs import ActiveTurn
@@ -383,6 +384,9 @@ class Engine:
                         prompt_json="（人工确认节点：等待人工经 human-input 端点提交）",
                         status="waiting_human",
                         created_at=now,
+                        # 等待类型：declared = 模板声明的人工步骤等待
+                        # （没有进程，可跨重启保持；§4.4 的两类等待之一）
+                        wait_kind=WAIT_KIND_DECLARED,
                     )
                     # turn 保持 running（§4.10.3：等待期间会话占用语义）
                     await self._store.update_turn(turn_id, status="running")

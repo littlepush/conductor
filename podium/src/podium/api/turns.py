@@ -11,6 +11,7 @@
 from __future__ import annotations
 
 import json
+import logging
 
 from aiohttp import web
 
@@ -23,14 +24,21 @@ from podium.api.serializers import (
     turn_to_api,
 )
 from podium.appkeys import KEY_STORE, KEY_TURN_MANAGER
+from podium.conductor.human_request import (
+    WAIT_KIND_AGENT_QUESTION,
+    WAIT_KIND_DECLARED,
+    choice_allowed,
+)
 from podium.ids import now_ts
-from podium.serializers import artifact_to_api, job_to_api
+from podium.serializers import artifact_to_api, job_to_api, waiting_request_to_api
 from podium.turn_manager import (
     InvalidPromptBlock,
     OrchestrationPublishError,
     SessionBusy,
     SessionNotFound,
 )
+
+logger = logging.getLogger("podium.api.turns")
 
 
 async def _owned_turn(store, session_id: str, turn_id: str) -> dict | None:
@@ -125,6 +133,9 @@ async def get_turn(request: web.Request) -> web.Response:
 
     C3 扩展（§4.5）：附 jobs（全部 job 行）与 deliverables（模板声明的交付
     key 清单；单一 turn 为空列表）。
+    等待期间（§4.4）：turn 保持 running，另给 wait_kind 与 waiting_request
+    ——客户端据此判断「需要人工介入」（判据看 job 的等待类型，不是 turn
+    状态）。
     """
     session_id = request.match_info["session_id"]
     turn_id = request.match_info["turn_id"]
@@ -139,6 +150,11 @@ async def get_turn(request: web.Request) -> web.Response:
         body = json.loads(row["template_json"])
         deliverables = list(body.get("deliverables") or [])
     detail["deliverables"] = deliverables
+    waiting = await store.get_waiting_human_job(turn_id)
+    detail["wait_kind"] = (waiting.get("wait_kind") or WAIT_KIND_DECLARED) if waiting else None
+    detail["waiting_request"] = (
+        waiting_request_to_api(waiting.get("waiting_request_json")) if waiting else None
+    )
     return web.json_response(detail)
 
 
@@ -216,13 +232,18 @@ async def get_artifact(request: web.Request) -> web.Response:
 
 
 async def submit_human_input(request: web.Request) -> web.Response:
-    """POST /api/sessions/{sid}/turns/{tid}/human-input：人工确认提交（C5 §4.10）。
+    """POST /api/sessions/{sid}/turns/{tid}/human-input：人工应答（C5 §4.10 / 维度一）。
 
-    - text 必填非空；声明 marker 契约的步骤 verdict 必填且 ∈ 枚举（否则 400），
-      未声明契约的步骤不允许提交 verdict；
-    - 提交成功：text 全文物化为归因于 human job 的消息（role=user /
-      origin=human），job completed（契约值 = verdict，无文本提取）；
-    - 无等待中的人工确认 → 409（重复 / 迟到提交）。
+    端点按等待类型（jobs.wait_kind）分成两条处理路径：
+
+    - `declared`（模板声明的人工步骤等待）：走现状路径——契约校验 + text
+      物化为 origin=human 消息 + job 写 completed + 唤醒等待器；
+    - `agent_question`（agent 请求暂停）：走透传路径——choice 必须属于该
+      请求的选项（校验 400）+ job 回写 running + 下发 action=answer 的
+      决定命令；不物化消息、不做契约校验、不参与转移判定。
+
+    两条路径各自有一个必填字段（declared 要 text、agent_question 要
+    choice），这里先做通用校验：两个都没有 → 400。
     """
     session_id = request.match_info["session_id"]
     turn_id = request.match_info["turn_id"]
@@ -234,17 +255,47 @@ async def submit_human_input(request: web.Request) -> web.Response:
     body = await parse_json_body(request)
     if body is None:
         return bad_request("请求体必须是 JSON 对象")
+    choice = body.get("choice")
     text = body.get("text")
+    if not _has_content(choice) and not _has_content(text):
+        return bad_request("缺少应答内容：模板声明的人工确认要给 text，agent 提问的应答要给 choice")
     verdict = body.get("verdict")
-    if not isinstance(text, str) or not text.strip():
-        return bad_request("text 必填且不能是空白")
     if verdict is not None and (not isinstance(verdict, str) or not verdict.strip()):
         return bad_request("verdict 必须是非空字符串")
-    verdict = verdict.strip() if isinstance(verdict, str) else None
 
     job = await store.get_waiting_human_job(turn_id)
     if job is None:
         return error_response(409, "not_waiting", "该 turn 没有等待中的人工确认节点")
+    # 等待类型（wait_kind）：老数据没有这个字段（NULL）时按 declared 处理
+    wait_kind = job.get("wait_kind") or WAIT_KIND_DECLARED
+    if wait_kind == WAIT_KIND_AGENT_QUESTION:
+        return await _submit_agent_answer(request, store, turn_manager, job, body)
+    return await _submit_declared_human_input(request, store, turn_manager, row, job, body)
+
+
+def _has_content(value: object) -> bool:
+    """应答内容是否为非空字符串。"""
+    return isinstance(value, str) and bool(value.strip())
+
+
+async def _submit_declared_human_input(
+    request: web.Request, store, turn_manager, row: dict, job: dict, body: dict
+) -> web.Response:
+    """declared 等待的提交（模板声明的人工步骤）：现状路径。
+
+    - text 必填非空；声明 marker 契约的步骤 verdict 必填且 ∈ 枚举（否则
+      400），未声明契约的步骤不允许提交 verdict；
+    - 提交成功：text 全文物化为归因于 human job 的消息（role=user /
+      origin=human），job completed（契约值 = verdict，无文本提取）；
+    - 无等待中的人工确认 → 409（重复 / 迟到提交）。
+    """
+    session_id = request.match_info["session_id"]
+    turn_id = request.match_info["turn_id"]
+    text = body.get("text")
+    verdict = body.get("verdict")
+    if not isinstance(text, str) or not text.strip():
+        return bad_request("text 必填且不能是空白")
+    verdict = verdict.strip() if isinstance(verdict, str) else None
 
     # 契约校验（§4.10.2）：verdict 直接取提交参数，无文本提取
     template_body = json.loads(row["template_json"]) if row.get("template_json") else {}
@@ -285,6 +336,71 @@ async def submit_human_input(request: web.Request) -> web.Response:
         # 无在途等待器（进程重启）：从已提交 job 接续流程
         await turn_manager.resume_orchestrated_turn(turn_id, job["job_id"])
     return web.json_response({"job_id": job["job_id"], "status": "completed"}, status=202)
+
+
+async def _submit_agent_answer(
+    request: web.Request, store, turn_manager, job: dict, body: dict
+) -> web.Response:
+    """agent_question 等待的提交（agent 请求暂停）：透传路径。
+
+    - choice 必填，且必须属于该请求的选项（否则 400）；text 是可选补充；
+    - 提交成功：job 回写 running（等待解除）+ 下发 action=answer 的决定
+      命令，把答案送回正在等待的 agent；
+    - 不物化消息、不做契约校验、不参与转移判定——答案只给这个 agent；
+    - job 已不在等待（重复提交 / 已被取消）→ 409。
+    """
+    turn_id = request.match_info["turn_id"]
+    choice = body.get("choice")
+    text = body.get("text")
+    if not isinstance(choice, str) or not choice.strip():
+        return bad_request("choice 必填且不能是空白")
+    choice = choice.strip()
+    if text is not None and not isinstance(text, str):
+        return bad_request("text 必须是字符串或 null")
+    request_payload = _waiting_request_payload(job)
+    options = request_payload.get("options") or []
+    if not choice_allowed(choice, options):
+        return bad_request(f"choice 必须是该请求的选项之一：{options}")
+    request_id = str(request_payload.get("request_id") or "")
+
+    # 在途上下文：决定命令要经它下发（没有它 = 这次等待已经失效）
+    ctx = turn_manager.active_turn_by_id(turn_id)
+    if ctx is None or ctx.job_id != job["job_id"]:
+        return error_response(409, "not_waiting", "该 turn 没有在途的执行上下文，这次等待已失效")
+    # 落定：等待解除，job 回到运行中（状态守卫——并发提交只有一个生效）
+    if not await store.resume_waiting_agent_job(job["job_id"]):
+        return error_response(409, "not_waiting", "该人工请求已被处理")
+    answer = {
+        "request_id": request_id,
+        "choice": choice,
+        "text": text or "",
+        "delivered": False,
+    }
+    ctx.human_answer = answer
+    delivered = await turn_manager.deliver_human_answer(
+        ctx, request_id=request_id, choice=choice, text=text or ""
+    )
+    if delivered:
+        answer["delivered"] = True
+        request = ctx.human_request
+        if request and request.get("request_id") == request_id:
+            request["delivered"] = True
+    else:
+        # WS 断开：答案暂存在上下文里，baton 重连后补发
+        logger.warning("turn %s 的人工回答暂时送不出去（无活动连接），等重连后补发", turn_id)
+    return web.json_response({"job_id": job["job_id"], "status": "running"}, status=202)
+
+
+def _waiting_request_payload(job: dict) -> dict:
+    """job 行里等待中的人工请求原文（库里是 JSON 文本）。"""
+    raw = job.get("waiting_request_json")
+    if not raw:
+        return {}
+    try:
+        payload = json.loads(raw)
+    except (json.JSONDecodeError, TypeError):
+        return {}
+    return payload if isinstance(payload, dict) else {}
 
 
 def register_routes(app: web.Application) -> None:

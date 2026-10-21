@@ -98,6 +98,9 @@ class ActiveTurn:
     # 原文记在这里；引擎与 turn 管理器据此写终态（stop_reason=human_request）
     # 与回复（问题原文）。
     human_request: dict[str, Any] | None = None
+    # 已提交但还没送达 baton 的回答（pause 等待期间 WS 断开时暂存；
+    # 重连后补发，delivered 标记是否已送达）
+    human_answer: dict[str, Any] | None = None
 
 
 def reconcile_exit(
@@ -304,6 +307,9 @@ class JobRunner:
                 error_code=error_code,
                 error_message=None if error_message is None else error_message[:STDERR_TAIL_MAX],
                 finished_at=now_ts(),
+                # 等待信息只在 waiting_human 状态有意义：job 进终态即清空
+                wait_kind=None,
+                waiting_request_json=None,
             )
             await self._publish_job_frame(ctx)
         return JobOutcome(

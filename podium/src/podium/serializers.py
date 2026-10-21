@@ -9,6 +9,8 @@ from __future__ import annotations
 import json
 from typing import Any
 
+from podium.conductor.human_request import waiting_request_view
+
 
 def turn_to_api(row: dict[str, Any]) -> dict[str, Any]:
     """turn 行 → API 形态（§8.3：全部业务字段；JSON 列解析为对象）。
@@ -44,9 +46,27 @@ def job_to_api(row: dict[str, Any]) -> dict[str, Any]:
             result["usage"] = json.loads(value) if value else None
         elif key == "output_json":
             result["output"] = json.loads(value) if value else None
+        elif key == "waiting_request_json":
+            # 等待中的人工请求原文：库里存的是 JSON 文本，对外是对象
+            result["waiting_request"] = waiting_request_to_api(value)
         else:
             result[key] = value
     return result
+
+
+def waiting_request_to_api(value: Any) -> dict[str, Any] | None:
+    """等待中的人工请求原文（库内 JSON 文本 → 对外对象）。
+
+    对外只给 kind / title / description / options 四个字段（客户端据此
+    渲染提问界面）；内部用的 request_id 不对外呈现。
+    """
+    if not value:
+        return None
+    try:
+        payload = json.loads(value) if isinstance(value, str) else value
+    except (json.JSONDecodeError, TypeError):
+        return None
+    return waiting_request_view(payload)
 
 
 def artifact_to_api(row: dict[str, Any]) -> dict[str, Any]:
