@@ -142,7 +142,7 @@ APPEND_PIPELINE = {
     "steps": {
         "w": {
             "provider": "fake",
-            "config": "干活并留痕",
+            "config": "干活并记下过程",
             "artifact": {"name": "log", "update_mode": "append"},
             "output": {"type": "marker", "name": "verdict", "pattern": "通过|需修改"},
         },
@@ -267,12 +267,12 @@ def write_scripts(script_dir: Path, scripts: dict[str, dict]) -> None:
 
 
 def read_prompt(prompt_dir: Path, slot: str) -> str:
-    """读某个槽位收到的 prompt 全文（fake baton 落盘）。"""
+    """读某个槽位收到的 prompt 全文（fake baton 写在文件里）。"""
     return (prompt_dir / f"{slot}.prompt.json").read_text(encoding="utf-8")
 
 
 async def wait_file(path: Path, timeout: float = 30.0) -> None:
-    """等某个文件出现（fake baton 的落盘标记）。"""
+    """等某个文件出现（fake baton 写的标记）。"""
     deadline = asyncio.get_running_loop().time() + timeout
     while asyncio.get_running_loop().time() < deadline:
         if path.exists():

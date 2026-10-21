@@ -201,7 +201,7 @@ def record_disconnected(conversation: str) -> None:
 
 
 def save_prompt(frame: dict, conversation: str) -> None:
-    """把收到的 prompt 块落盘（C6 e2e 的桥接 / 等价断言用）。"""
+    """把收到的 prompt 块写到文件（C6 e2e 的桥接 / 等价断言用）。"""
     prompt_dir = os.environ.get("ORCH_PROMPT_DIR")
     if not prompt_dir:
         return
