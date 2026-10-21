@@ -1,0 +1,3 @@
+{"op":"caps","resume":true,"loadSession":true}
+{"op":"server_request", "method":"session/mystery_request", "timeout":5, "params":{"foo":"bar"}}
+{"op":"stop","stopReason":"end_turn"}

@@ -3,9 +3,9 @@
 | 项目 | 内容 |
 | --- | --- |
 | 协议版本 | 1（`protocol` 字段恒为 1） |
-| 状态 | **已冻结**（P6 定稿；baton 侧实现与本文件一一对应，server 侧按本文件实现）；2026-10-21 按 P0 实测结论增补 §7.1（各 provider 人工请求的触发方法集合、载荷归一与应答形态、应答 agent 的专用错误码），协议版本不变 |
+| 状态 | **已冻结**（P6 定稿；baton 侧实现与本文件一一对应，server 侧按本文件实现）；2026-10-21 按 P0 实测结论增补 §7.1（各 provider 人工请求的触发方法集合、载荷归一与应答形态、应答 agent 的专用错误码）；同日按 P1 实现增补 §3 命令表（`human_request_resolve`）与 §5.2 事件表（`human_request`，移除 `permission_request` 占位条目），协议版本不变 |
 | 权威性 | 本文件是 baton ↔ server 交互的唯一权威规范；与设计文档冲突时以本文件 + 代码为准 |
-| 最后更新 | 2026-10-21（P0 实测增补：新增 §7.1——各 provider 人工请求的触发方法集合、载荷归一映射、放行与终止两种应答形态、专用错误码 `human_request_terminated`（-32001）；各项标注依据强度（真机触发 / 源码推断 / 规范），并据补测修正 kimi 提问类的结论；§3 命令表与 §5.2 事件表的相应条目随 P1 一并补齐；协议仍为 1，版本规则不变） |
+| 最后更新 | 2026-10-21（P1 实现增补：§3 命令表增 `human_request_resolve`（含 `job_id` 不被 baton 感知的说明与失败约定）、§5.2 事件表增 `human_request` 并移除 `permission_request` 占位条目（注明被取代）、§7.1.3 补放行时各字段的取法、§7.1.5 补挂起期间的行为（断线恢复、agent 自行收尾、probe 模式）、§8 补实现位置；协议仍为 1，版本规则不变） |
 
 > 版本规则：v1 阶段完全不考虑兼容性，字段随需增删；将来大规模发布时由用户明确
 > 通知再启用版本升级（`protocol` 字段届时递增）。
@@ -87,6 +87,19 @@ podium 按 turn spawn baton 时生成一次性随机令牌（256 位熵），经
 | `attach_ack` | `server_version`、`protocol` | attach 应答；`protocol` 不匹配即拒 |
 | `prompt` | `session_id`、`prompt[]`（ContentBlock 列表）、`cmd_id` | 下发本 turn 的 prompt。**时机契约：server 收到 `session_started` 事件后下发**。每个连接只应收到一条；第二条视为协议违反 → error（`duplicate_prompt`） |
 | `cancel_turn` | `session_id`、`cmd_id` | 取消在途 turn（baton 转发 session/cancel 给 agent） |
+| `human_request_resolve` | `session_id`、`job_id`、`request_id`、`action`、`choice`、`text`、`cmd_id` | 回答 agent 发起的人工请求（§7.1 的决定命令）。`action` 取 `terminate`（终止本轮）或 `answer`（给出答案）；`action=answer` 时 `choice` 必填（须属于该请求的 `options`），`text` 是可选的补充说明 |
+
+`human_request_resolve` 的字段说明：
+
+| 字段 | 说明 |
+| --- | --- |
+| `request_id` | 对应挂起请求的标识（`human_request` 事件的 `data.request_id`）。串行引擎下同一时刻至多一个等待请求，但显式关联保证命令指回正确的请求，也为 agent 先后发起多个请求留出余地 |
+| `action` | `terminate`：baton 以专用错误码 `-32001` 应答 agent（§7.1.4），agent 收尾；`answer`：baton 把 `choice` / `text` 翻译回该 provider 反向请求的应答格式（§7.1.3），agent 继续执行 |
+| `choice` | 选中的选项文字（须属于该请求的 `options`）。ACP 的应答格式只支持选项选择，`text` 送不到 agent；zcode 提问类的应答格式支持自由文本，`text` 会一并送达 |
+| `text` | 补充说明，可选 |
+| `session_id` | 与连接不符 → error（`session_mismatch`），不执行 |
+| `job_id` | **baton 不感知**：baton 的启动参数与 attach 帧都不带 job_id，该字段只对 server 内部路由与日志关联有用，baton 忽略即可 |
+| `cmd_id` | 命令级失败（找不到对应的挂起请求）时回填 |
 
 约束与失败约定：
 
@@ -98,6 +111,8 @@ podium 按 turn spawn baton 时生成一次性随机令牌（256 位熵），经
   `cmd_id`**；`data.recoverable` 标注可否重试（duplicate_prompt 固定 false）。
 - 稳定错误码集合：`unknown_command` / `bad_params` / `session_mismatch` /
   `duplicate_prompt`。
+- `human_request_resolve` 找不到对应的挂起请求（迟到的决定）→ error
+  （`bad_params`，可重试），不影响 turn——幂等回绝。
 - 等价取消手段：server 直接向 baton 进程发 SIGTERM → baton 优雅取消
   （turn_finished(cancelled)，退出码 0）。
 
@@ -176,7 +191,7 @@ baton 侧行为（§2.3）：
 | `plan` | `entries[]`（content/priority/status） | P1 |
 | `usage` | `used`、`size`、`cost{amount,currency}` | P2 |
 | `notice` | `severity`、`title`、`description`（需客户端声明 notices 能力，baton 已声明） | P2 |
-| `permission_request` | 暂缓保留（full access 启动下不产生） | 暂缓 |
+| `human_request` | `request_id`（baton 进程内唯一标识）、`kind`（permission / question）、`title`、`description`、`options[]`（选项文字）。**授权与提问合一**（靠 `kind` 区分）。baton 收到后**一律挂起**（不应答 agent）并上报，等 server 的 `human_request_resolve` 命令（§3）再应答 | P1 |
 | `turn_finished` | `stop_reason`（end_turn/max_tokens/max_turn_requests/refusal/cancelled/error）、`usage`、`duration_ms`、`open_tool_calls[]` | P1 |
 | `session_closed` | 原因。**当前无产生点**：「收尾靠进程退出 + 退出码对账」模型取代显式关闭事件；保留类型定义 | 当前无产生点 |
 | `error` | `code`、`message`、`recoverable`（命令级失败回填 `cmd_id`；另有 `binding_query_failed` / `binding_write_failed` / `buffer_overflow` / `exec_exit_nonzero` / `agent_connection_lost` / `agent_error` / `exec_reported` / `thought_level_apply_failed` 等） | P1 |
@@ -191,6 +206,15 @@ session_started 时本 turn 全部 turn 级配置已生效或已降级上报）�
 未建模的 ACP 变体（`config_option_update`、`session_info_update`、`compaction_*`、
 `available_commands_update`、`current_mode_update`）**永久安静忽略**（不报错、
 不产生事件），保证前向兼容。
+
+**`permission_request` 占位条目已移除**（2026-10-21，P1）：该条目自 P6 冻结以来
+没有任何产生点，现由 `human_request` 取代——授权与提问合用一个事件，靠 `kind`
+区分，客户端不必处理两种事件。
+
+**协议版本不变**：本次增补（新增 1 个事件 + 1 个命令 + 移除 1 个无产生点的占位
+条目）按库内增补处理，**不升版本号**（`protocol` 字段恒为 1）。依据是本文件
+开头的版本规则——v1 阶段完全不考虑兼容性，字段随需增删；将来大规模发布时由
+用户明确通知再启用版本升级。
 
 ### 5.3 归一化保证（baton 对 server 的承诺）
 
@@ -304,6 +328,11 @@ zcode 的 `interaction/requestPermission` 本轮真机没有触发过：headless
 这两个工具（实测：模型回报「没有名为 CreateWorkflow 的工具」）。它的载荷与
 应答形态取自 zcode 源码，**P1 实施前需补一次真机验证**。
 
+> **待补项（2026-10-21，P1 实施后仍未补上）**：zcode 授权类的真机验证尚未做
+> ——本机 zcode 仍缺 `CreateWorkflow` / `AmendWorkflow` 工具，headless 模式下
+> 触发不了授权请求。实现按上表的「源码推断」形态落地，协议文档中的「源码推断」
+> 标注保持不变；补测条件具备后再补一次真机验证。
+
 **不属于人工请求**、维持现状应答的方法（勿并入上表）：
 
 | 方法 | 性质 | 依据 |
@@ -314,6 +343,10 @@ zcode 的 `interaction/requestPermission` 本轮真机没有触发过：headless
 | `interaction/browserList` / `interaction/browserExecute`（zcode） | 浏览器控制 | 源码推断（真机未触发） |
 
 provider 声明之外的方法，一律按现状回「方法不存在」（-32601）。
+
+**baton 的处理流程（P1 实现）**：声明为人工请求的方法 → 挂起（不应答 agent）
+→ 上报 `human_request` 事件 → 等 `human_request_resolve` 命令 → 按决定应答
+agent。声明之外的方法直接回「方法不存在」，与本节表格一致。
 
 #### 7.1.2 载荷归一
 
@@ -356,6 +389,16 @@ provider 声明之外的方法，一律按现状回「方法不存在」（-3260
 
 **终止（不允许等待人工）**——用专用错误码应答，见 7.1.4。
 
+放行时各字段的取法（P1 实现）：
+
+- `choice` 是选中的**选项文字**，baton 按选项文字回查 provider 的原始选项条目，
+  再取出应答所需的字段（ACP 取 `optionId`；zcode 授权类取 `response` 对象）；
+- 选项文字对不上（不在该请求的 `options` 内）→ baton 以 JSON-RPC 标准错误码
+  `-32602`（参数非法）应答 agent，agent 走自己的失败路径——不悬挂；
+- `text`（补充说明）只在应答格式支持自由文本时送达 agent——zcode 提问类的
+  `content.answer` 同时装选项文字与补充说明（中间换行）；ACP 与 zcode 授权类的
+  应答格式没有自由文本字段（协议 §7.1.3 定的形态），`text` 送不到 agent。
+
 #### 7.1.4 应答 agent 的专用错误码 `human_request_terminated`
 
 | 项 | 值 |
@@ -380,6 +423,21 @@ provider 声明之外的方法，一律按现状回「方法不存在」（-3260
 回复）。收尾时用 `human_request` 事件里的原文补上（优先取该 job 最终 assistant
 消息，为空或不含问题时用事件的 `title + description` 合成）。
 
+#### 7.1.5 挂起期间的行为（P1 实现）
+
+- **baton 一律挂起**：收到人工请求后不答复 agent（agent 的进程与反向请求的
+  应答通道都保持打开），只上报 `human_request` 事件，等 server 的决定命令。
+  模板属性不传给 baton——决定点集中在 server 一处；
+- **断线不影响挂起**：baton ↔ server 的 WS 断线与 agent 端的等待是两条通道。
+  断线后 baton 主动重连（不等下一次发送——挂起时没有新事件可发），把暂存事件
+  整体重发；server 按 `event_id` 去重，但那条 `human_request` 事件会再次到达，
+  server 据此下发决定命令，挂起的请求照常恢复；
+- **agent 自行收尾**：部分 agent 对自己的反向请求有内置超时，等不及就放弃并
+  结束本轮。此时 `turn_finished` 先到，baton 释放挂起的请求（不再等人工），
+  迟到的 `human_request_resolve` 被幂等回绝（error `bad_params`，不影响 turn）；
+- **probe 调试模式没有 server 可询问**：人工请求照样上报，但不挂起等待，直接以
+  终止语义应答（专用错误码 `-32001`）——agent 不悬挂。
+
 ## 8. 实现对照
 
 | 协议要素 | 实现位置 |
@@ -395,6 +453,10 @@ provider 声明之外的方法，一律按现状回「方法不存在」（-3260
 | opencode 差异 | `baton/providers/acp/patches/opencode.py` |
 | exec 模式 | `baton/providers/exec_mode/` |
 | message 聚合 | `baton/output_mode.py` |
+| 人工请求（归一 / 决定 / 应答翻译） | `baton/providers/human_request.py` |
+| 反向请求的挂起与应答 | `baton/providers/acp/rpc.py`（ACP）、`baton/providers/zcode/session.py`（zcode） |
+| 决定命令的接收与分发 | `baton/turn.py` |
 
 测试锚点：`baton/tests/`（golden file：`fixtures/normalizer/`；故障演练：
-`test_hardening.py`；mock 全链路：`test_run_e2e.py`；opencode 补丁：`test_opencode_patch.py`）。
+`test_hardening.py`；mock 全链路：`test_run_e2e.py`；opencode 补丁：`test_opencode_patch.py`；
+人工请求：`test_human_request.py` 与 `test_reverse_request_capture.py`）。

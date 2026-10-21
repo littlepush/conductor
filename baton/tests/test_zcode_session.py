@@ -238,7 +238,11 @@ async def test_agent_crash_yields_error_and_synthetic_finish(workdir: str) -> No
 
 @pytest.mark.asyncio
 async def test_reverse_request_answered_method_not_found(workdir: str, markers_path: Path) -> None:
-    """zcode 反向 interaction/* 请求：自动回方法不存在，turn 不受影响继续收尾。"""
+    """zcode 反向 interaction/* 请求（非人工请求类）：自动回方法不存在，turn 不受影响继续收尾。
+
+    人工请求类的两个方法（interaction/requestUserInput 与
+    interaction/requestPermission）另有规则，见 test_human_request.py。
+    """
     provider = make_provider("zcode_reverse_request.jsonl")
     await provider.start()
     session, events = await run_turn(provider, workdir, Binding(None))
@@ -400,18 +404,18 @@ async def test_default_model_ladder_falls_back(
     await session.close()
 
 
-def test_serve_server_request_branches(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-    """反向请求按 3.15.x schema 分支应答；未知方法抛错（回方法不存在）。"""
-    from baton.providers.zcode.session import _serve_server_request
+def test_serve_zcode_builtin_branches(tmp_path: Path) -> None:
+    """非人工请求的反向请求按 3.15.x schema 分支应答；未知方法抛错（回方法不存在）。"""
+    from baton.providers.zcode.session import _serve_zcode_builtin
 
     # runtimePreferences：只回布尔键（实测 schema 不认 requestAuth）
-    answer = _serve_server_request(
+    answer = _serve_zcode_builtin(
         "session/requestRuntimePreferences", {"scope": "runtime-materialization"}, None, tmp_path
     )
     assert answer == {"nativeSearchEnhancementsEnabled": False}
 
     # runtimeHeaders：有 plan key 的机器回 requestAuth（tmp 家目录无 key → 诚实拒绝）
-    answer = _serve_server_request(
+    answer = _serve_zcode_builtin(
         "interaction/requestProviderRuntimeHeaders",
         {"modelSelection": {"providerId": "account:bigmodel-individual-coding-plan"}},
         None,
@@ -421,5 +425,6 @@ def test_serve_server_request_branches(tmp_path: Path, monkeypatch: pytest.Monke
     assert "errorMessage" in answer
 
     # 未知方法：抛错触发方法不存在应答
+    # （interaction/requestPermission 是人工请求方法，由会话处理，不走这里）
     with pytest.raises(LookupError):
-        _serve_server_request("interaction/requestPermission", {}, None, tmp_path)
+        _serve_zcode_builtin("interaction/mysteryMethod", {}, None, tmp_path)

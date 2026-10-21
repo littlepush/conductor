@@ -40,6 +40,7 @@ from baton.config import server_url as config_server_url
 from baton.debugcache import DebugCache, default_root
 from baton.events import (
     EVENT_ERROR,
+    EVENT_HUMAN_REQUEST,
     EVENT_MESSAGE_CHUNK,
     EVENT_PLAN,
     EVENT_SESSION_STARTED,
@@ -133,8 +134,14 @@ async def probe_main(
     provider = build_provider(entry)
     try:
         await provider.start()
+        # probe 模式没有 server 可询问：人工请求照样上报，但不挂起等待，
+        # 直接以终止语义应答 agent（不悬挂）。
         session = await provider.open_session(
-            workdir, Binding(cached_id), agent=agent_cli, thought_level=thought_level
+            workdir,
+            Binding(cached_id),
+            agent=agent_cli,
+            thought_level=thought_level,
+            human_request_wait=False,
         )
     except StartupCheckError as exc:
         print(f"启动自检失败：{exc}", file=out or sys.stdout, flush=True)
@@ -292,6 +299,9 @@ class _Renderer:
         elif name == EVENT_PLAN:
             entries = data.get("entries") or []
             self.line(f"[plan] {len(entries)} 项")
+        elif name == EVENT_HUMAN_REQUEST:
+            kind_label = "授权" if data.get("kind") == "permission" else "提问"
+            self.line(f"[human_request] {kind_label}：{data.get('title')}")
         elif name == EVENT_ERROR:
             self.line(f"[error] {data.get('code')}: {data.get('message')}")
         elif name == EVENT_TURN_FINISHED:

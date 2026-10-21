@@ -20,7 +20,11 @@
   断连，重连后的重发帧会被去重跳过、prompt 不会补发，baton 将一直等待 prompt；
 - put_binding_status：binding PUT 返回的 HTTP 状态码序列（模拟写回失败）；
 - double_prompt：session_started 后连发两条 prompt（模拟协议违反）；
-- cancel_on_event：收到指定事件类型后下发 cancel_turn。
+- cancel_on_event：收到指定事件类型后下发 cancel_turn；
+- human_request_decisions：收到 human_request 事件时下发的决定列表（按序取用）；
+- human_request_decide_from_attach：从第几次 attach 开始下发决定（默认第 1 次）——
+  取 2 表示第一次连接只收决定不发（配合 drop_after_events 演练断线重连）；
+- command_on_event：收到指定事件类型时下发的命令帧列表（按序发出）。
 
 传输层鉴权（协议 v1「传输层鉴权」节，D16 配套）：构造时传 auth_token 即开启——
 - /ws/baton 握手无 Authorization / 错 token → 直接回 HTTP 403（终态拒绝）；
@@ -53,6 +57,9 @@ class MockServer:
         cancel_on_event: str | None = None,
         auto_prompt: bool = True,
         auth_token: str | None = None,
+        human_request_decisions: list[dict] | None = None,
+        human_request_decide_from_attach: int = 1,
+        command_on_event: dict[str, list[dict]] | None = None,
     ) -> None:
         self.reject_attach = reject_attach
         self.drop_after_events = drop_after_events
@@ -61,6 +68,11 @@ class MockServer:
         self.auto_prompt = auto_prompt
         self.hang_after_events = hang_after_events
         self.auth_token = auth_token
+        self.human_request_decisions = list(human_request_decisions or [])
+        self.human_request_decide_from_attach = human_request_decide_from_attach
+        self.command_on_event = dict(command_on_event or {})
+        # 已下发的人工请求决定命令（测试断言用）
+        self.human_request_commands: list[dict] = []
 
         self.bindings: dict[tuple[str, str], str] = {}
         # 对话槽位 binding（键 = (chat_session_id, provider, conversation)，设计 §4.7）
@@ -189,6 +201,34 @@ class MockServer:
             request.match_info["conversation"],
         )
 
+    async def _maybe_resolve_human_request(
+        self, message: dict, session_id: str, ws: web.WebSocketResponse
+    ) -> None:
+        """收到 human_request 事件时下发决定命令（human_request_resolve）。
+
+        决定按配置列表取用；决定发完就从列表里去掉（一次决定只对应一次请求）。
+        """
+        if not self.human_request_decisions:
+            return
+        if self.attach_count < self.human_request_decide_from_attach:
+            return
+        decision = self.human_request_decisions.pop(0)
+        data = message.get("data") or {}
+        frame = {
+            "frame": "command",
+            "cmd": "human_request_resolve",
+            "cmd_id": f"cmd_hr_{len(self.human_request_commands) + 1}",
+            "session_id": session_id,
+            # job_id 只对 server 内部路由有用，baton 不感知（协议文档 §3）
+            "job_id": "job_mock",
+            "request_id": data.get("request_id"),
+            "action": decision.get("action", "terminate"),
+            "choice": decision.get("choice", ""),
+            "text": decision.get("text", ""),
+        }
+        await ws.send_str(json.dumps(frame))
+        self.human_request_commands.append(frame)
+
     # ---- WS ----
 
     async def _ws_handler(self, request: web.Request) -> web.WebSocketResponse:
@@ -249,6 +289,10 @@ class MockServer:
                 if message.get("frame") != "event":
                     continue
                 self.raw_event_count += 1
+                # 人工请求：按配置下发决定命令（放在去重之前——重连后重发的
+                # 同一事件也要能触发决定，否则挂起的请求永远等不到答复）
+                if message.get("event") == "human_request":
+                    await self._maybe_resolve_human_request(message, session_id, ws)
                 event_id = message.get("event_id")
                 if event_id in self.event_ids:
                     continue  # 重发去重：不入库
@@ -295,6 +339,12 @@ class MockServer:
                     )
                     self.commands_sent.append({"cmd": "cancel_turn"})
                     continue
+                for frame in self.command_on_event.get(str(message.get("event")), []):
+                    payload = dict(frame)
+                    payload.setdefault("frame", "command")
+                    payload.setdefault("session_id", session_id)
+                    await ws.send_str(json.dumps(payload))
+                    self.commands_sent.append({"cmd": payload.get("cmd")})
                 if self.auto_prompt and message.get("event") == "session_started" and not prompted:
                     prompted = True
                     prompt_frame = {

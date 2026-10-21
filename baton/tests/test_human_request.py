@@ -1,0 +1,561 @@
+"""P1 验证：人工请求的挂起上报、决定命令的执行、声明外方法的现状应答、断线恢复。
+
+对应计划文档 §8 的 P1 行：
+- fake_agent 演练：挂起并上报 / resolve terminate 应答 / resolve answer 透传 /
+  provider 声明外方法维持现状应答；
+- 断线重连时挂起请求的恢复行为；
+- 指标：事件与命令往返全部有测试覆盖；agent 不悬挂。
+"""
+
+from __future__ import annotations
+
+import asyncio
+import json
+import sys
+from pathlib import Path
+from typing import Any
+
+import pytest
+
+from baton import app as app_module
+from baton.catalog import CATALOG, ProviderEntry
+from baton.events import EVENT_ERROR, EVENT_HUMAN_REQUEST, EVENT_TURN_FINISHED
+from baton.providers.acp.rpc import ERR_METHOD_NOT_FOUND
+from baton.providers.acp.session import AcpProvider
+from baton.providers.base import Binding, TurnContext
+from baton.providers.human_request import ERR_HUMAN_REQUEST_TERMINATED
+from baton.providers.zcode.resolve import ZcodeLaunch
+from baton.providers.zcode.session import ZcodeProvider
+from mock_server import MockServer
+
+TESTS_DIR = Path(__file__).parent
+AGENT = TESTS_DIR / "fake_agent" / "agent.py"
+FAKE_APP = TESTS_DIR / "fake_agent" / "zcode_app.py"
+SCENARIOS = TESTS_DIR / "fixtures" / "scenarios"
+PROMPT = [{"type": "text", "text": "测试 prompt"}]
+RUN_TIMEOUT = 60
+
+
+# ---- 工具 ----
+
+
+def _scenario_copy(scenario_file: str, capture: Path) -> Path:
+    """把场景文件复制到临时目录，补上抓包文件路径（绝对路径）。
+
+    抓包文件记下「方法 + 载荷 + 应答」——断言 agent 实际收到什么靠它。
+    """
+    lines = [
+        json.loads(line)
+        for line in (SCENARIOS / scenario_file).read_text(encoding="utf-8").splitlines()
+        if line.strip()
+    ]
+    for op in lines:
+        if op.get("op") == "server_request":
+            op["capture"] = str(capture)
+    target = capture.parent / "scenario.jsonl"
+    target.write_text(
+        "\n".join(json.dumps(op, ensure_ascii=False) for op in lines) + "\n",
+        encoding="utf-8",
+    )
+    return target
+
+
+def _acp_provider(scenario: Path) -> AcpProvider:
+    entry = ProviderEntry(
+        name="fake",
+        mode="acp",
+        command=sys.executable,
+        args=[str(AGENT), "--script", str(scenario)],
+    )
+    return AcpProvider(entry)
+
+
+def _zcode_provider(scenario: Path) -> ZcodeProvider:
+    entry = ProviderEntry(
+        name="zcode",
+        mode="zcode",
+        command="zcode",
+        args=["app-server", "--stdio"],
+        compat_patch="none",
+        missing=("image_prompt",),
+    )
+    provider = ZcodeProvider(entry)
+    launch = ZcodeLaunch(
+        argv=[sys.executable, str(FAKE_APP), "--script", str(scenario)],
+        env={},
+        entry="fake-zcode",
+        node=None,
+    )
+    provider._resolve = lambda: launch  # type: ignore[method-assign]
+    return provider
+
+
+def _read_capture(path: Path) -> list[dict]:
+    if not path.exists():
+        return []
+    return [
+        json.loads(line) for line in path.read_text(encoding="utf-8").splitlines() if line.strip()
+    ]
+
+
+def _human_request_data(events: list[Any]) -> dict:
+    """从事件流里取出唯一一条 human_request 事件的 data。"""
+    found = [event for event in events if event.event == EVENT_HUMAN_REQUEST]
+    assert len(found) == 1, f"应当恰好一条 human_request 事件，实际 {len(found)} 条"
+    return found[0].data
+
+
+async def _run_with_decision(
+    session: Any,
+    turn: TurnContext,
+    decision: tuple[str, str, str],
+) -> list[Any]:
+    """跑一个 turn：收到 human_request 事件后按给定决定回复 server 的决定命令。
+
+    decision 是 (action, choice, text) 三元组。
+    """
+    events: list[Any] = []
+    async for event in session.prompt(turn, PROMPT):
+        events.append(event)
+        if event.event == EVENT_HUMAN_REQUEST:
+            action, choice, text = decision
+            assert session.resolve_human_request(event.data["request_id"], action, choice, text), (
+                "决定命令应当找到对应的挂起请求"
+            )
+    return events
+
+
+# ---- 挂起上报与决定执行（会话级）----
+
+
+@pytest.mark.asyncio
+async def test_acp_answer_is_translated_to_selected_option(tmp_path: Path) -> None:
+    """ACP 提问类：决定是回答时，baton 把选项翻译成 provider 的应答格式。
+
+    ACP 的应答格式是「选中某个选项」（协议文档 §7.1.3）：optionId 由选项文字回查。
+    """
+    capture = tmp_path / "capture.jsonl"
+    scenario = _scenario_copy("acp_human_question.jsonl", capture)
+    provider = _acp_provider(scenario)
+    await provider.start()
+    session = await provider.open_session(str(tmp_path), Binding(None))
+    turn = TurnContext(session_id="cs_1", provider="fake")
+    events = await _run_with_decision(session, turn, ("answer", "继续", ""))
+    await session.close()
+
+    records = _read_capture(capture)
+    assert len(records) == 1
+    response = records[0]["response"]
+    assert response is not None
+    # 选项文字回查成 optionId（q0_opt_0 是「继续」那一项）
+    assert response["result"] == {"outcome": {"outcome": "selected", "optionId": "q0_opt_0"}}
+    # 上报的是提问类
+    data = _human_request_data(events)
+    assert data["kind"] == "question"
+    assert data["options"] == ["继续", "暂停", "Skip"]
+    # turn 正常收尾
+    assert events[-1].event == EVENT_TURN_FINISHED
+    assert events[-1].data["stop_reason"] == "end_turn"
+
+
+@pytest.mark.asyncio
+async def test_acp_terminate_replies_special_error_code(tmp_path: Path) -> None:
+    """ACP 授权类：决定是终止时，baton 以专用错误码 -32001 应答 agent。"""
+    capture = tmp_path / "capture.jsonl"
+    scenario = _scenario_copy("acp_human_permission.jsonl", capture)
+    provider = _acp_provider(scenario)
+    await provider.start()
+    session = await provider.open_session(str(tmp_path), Binding(None))
+    turn = TurnContext(session_id="cs_1", provider="fake")
+    events = await _run_with_decision(session, turn, ("terminate", "", ""))
+    await session.close()
+
+    records = _read_capture(capture)
+    assert len(records) == 1
+    response = records[0]["response"]
+    assert response is not None
+    assert response["error"]["code"] == ERR_HUMAN_REQUEST_TERMINATED
+    assert "不允许等待人工" in response["error"]["message"]
+    # 上报的是授权类
+    data = _human_request_data(events)
+    assert data["kind"] == "permission"
+    assert events[-1].event == EVENT_TURN_FINISHED
+
+
+@pytest.mark.asyncio
+async def test_zcode_question_answer_is_translated_to_accept(tmp_path: Path) -> None:
+    """zcode 提问类：决定是回答时，baton 回 {action: accept, content: {answer}}。
+
+    该形态支持自由文本：选项文字与补充说明都放进 answer（协议文档 §7.1.3）。
+    """
+    capture = tmp_path / "capture.jsonl"
+    scenario = _scenario_copy("zcode_human_question.jsonl", capture)
+    provider = _zcode_provider(scenario)
+    await provider.start()
+    session = await provider.open_session(str(tmp_path), Binding(None))
+    turn = TurnContext(session_id="cs_1", provider="zcode")
+    events = await _run_with_decision(session, turn, ("answer", "继续", "补充一句"))
+    await session.close()
+
+    records = _read_capture(capture)
+    assert len(records) == 1
+    response = records[0]["response"]
+    assert response is not None
+    assert response["result"] == {
+        "action": "accept",
+        "content": {"answer": "继续\n补充一句"},
+    }
+    assert events[-1].event == EVENT_TURN_FINISHED
+
+
+@pytest.mark.asyncio
+async def test_zcode_permission_answer_returns_option_response(tmp_path: Path) -> None:
+    """zcode 授权类：决定是回答时，baton 回选中选项自带的 response 对象。"""
+    capture = tmp_path / "capture.jsonl"
+    scenario = _scenario_copy("zcode_permission.jsonl", capture)
+    provider = _zcode_provider(scenario)
+    await provider.start()
+    session = await provider.open_session(str(tmp_path), Binding(None))
+    turn = TurnContext(session_id="cs_1", provider="zcode")
+    events = await _run_with_decision(session, turn, ("answer", "Allow once", ""))
+    await session.close()
+
+    records = _read_capture(capture)
+    assert len(records) == 1
+    response = records[0]["response"]
+    assert response is not None
+    assert response["result"] == {"decision": "allow", "reason": "Approved once"}
+    assert events[-1].event == EVENT_TURN_FINISHED
+
+
+@pytest.mark.asyncio
+async def test_acp_undeclared_method_keeps_method_not_found(tmp_path: Path) -> None:
+    """provider 声明之外的方法：维持现状应答（方法不存在 -32601）。"""
+    capture = tmp_path / "capture.jsonl"
+    scenario = _scenario_copy("acp_unknown_method.jsonl", capture)
+    provider = _acp_provider(scenario)
+    await provider.start()
+    session = await provider.open_session(str(tmp_path), Binding(None))
+    turn = TurnContext(session_id="cs_1", provider="fake")
+    events = await _run_with_decision(session, turn, ("answer", "", ""))
+    await session.close()
+
+    records = _read_capture(capture)
+    assert len(records) == 1
+    response = records[0]["response"]
+    assert response is not None
+    assert response["error"]["code"] == ERR_METHOD_NOT_FOUND
+    assert "session/mystery_request" in response["error"]["message"]
+    # 没有上报人工请求
+    assert [event for event in events if event.event == EVENT_HUMAN_REQUEST] == []
+    assert events[-1].event == EVENT_TURN_FINISHED
+
+
+@pytest.mark.asyncio
+async def test_zcode_undeclared_method_keeps_method_not_found(tmp_path: Path) -> None:
+    """zcode 声明之外的方法：维持现状应答（方法不存在 -32601）。"""
+    capture = tmp_path / "capture.jsonl"
+    scenario = _scenario_copy("zcode_unknown_method.jsonl", capture)
+    provider = _zcode_provider(scenario)
+    await provider.start()
+    session = await provider.open_session(str(tmp_path), Binding(None))
+    turn = TurnContext(session_id="cs_1", provider="zcode")
+    events = await _run_with_decision(session, turn, ("answer", "", ""))
+    await session.close()
+
+    records = _read_capture(capture)
+    assert len(records) == 1
+    response = records[0]["response"]
+    assert response is not None
+    assert response["error"]["code"] == ERR_METHOD_NOT_FOUND
+    assert "interaction/requestOfficialMcpAuthHeaders" in response["error"]["message"]
+    assert [event for event in events if event.event == EVENT_HUMAN_REQUEST] == []
+    assert events[-1].event == EVENT_TURN_FINISHED
+
+
+@pytest.mark.asyncio
+async def test_choice_out_of_range_replies_invalid_params(tmp_path: Path) -> None:
+    """选项对不上时：baton 以参数非法（-32602）应答 agent，不悬挂。"""
+    capture = tmp_path / "capture.jsonl"
+    scenario = _scenario_copy("acp_human_question.jsonl", capture)
+    provider = _acp_provider(scenario)
+    await provider.start()
+    session = await provider.open_session(str(tmp_path), Binding(None))
+    turn = TurnContext(session_id="cs_1", provider="fake")
+    events = await _run_with_decision(session, turn, ("answer", "没有这个选项", ""))
+    await session.close()
+
+    records = _read_capture(capture)
+    assert len(records) == 1
+    response = records[0]["response"]
+    assert response is not None
+    assert response["error"]["code"] == -32602
+    assert events[-1].event == EVENT_TURN_FINISHED
+
+
+@pytest.mark.asyncio
+async def test_unknown_decision_action_replies_invalid_params(tmp_path: Path) -> None:
+    """决定动作不是 terminate / answer 时：baton 以参数非法（-32602）应答 agent。"""
+    capture = tmp_path / "capture.jsonl"
+    scenario = _scenario_copy("acp_human_question.jsonl", capture)
+    provider = _acp_provider(scenario)
+    await provider.start()
+    session = await provider.open_session(str(tmp_path), Binding(None))
+    turn = TurnContext(session_id="cs_1", provider="fake")
+    events = await _run_with_decision(session, turn, ("dunno", "", ""))
+    await session.close()
+
+    records = _read_capture(capture)
+    assert len(records) == 1
+    response = records[0]["response"]
+    assert response is not None
+    assert response["error"]["code"] == -32602
+    assert events[-1].event == EVENT_TURN_FINISHED
+
+
+@pytest.mark.asyncio
+async def test_probe_mode_terminates_without_waiting(tmp_path: Path) -> None:
+    """probe 模式（没有 server 可询问）：人工请求照样上报，但不挂起等待。
+
+    直接以终止语义应答（专用错误码 -32001）——agent 不悬挂。
+    """
+    capture = tmp_path / "capture.jsonl"
+    scenario = _scenario_copy("acp_human_question.jsonl", capture)
+    provider = _acp_provider(scenario)
+    await provider.start()
+    session = await provider.open_session(str(tmp_path), Binding(None), human_request_wait=False)
+    turn = TurnContext(session_id="cs_1", provider="fake")
+    events: list[Any] = []
+    async for event in session.prompt(turn, PROMPT):
+        events.append(event)
+    await session.close()
+
+    records = _read_capture(capture)
+    assert len(records) == 1
+    response = records[0]["response"]
+    assert response is not None
+    assert response["error"]["code"] == ERR_HUMAN_REQUEST_TERMINATED
+    # 人工请求照样上报了
+    data = _human_request_data(events)
+    assert data["kind"] == "question"
+    assert events[-1].event == EVENT_TURN_FINISHED
+    assert events[-1].data["stop_reason"] == "end_turn"
+
+
+# ---- 全链路（mock server 驱动）----
+
+
+def _entry(name: str, scenario: Path) -> ProviderEntry:
+    """以 fake_agent 构建 catalog 条目（run_main 经 CATALOG 解析）。"""
+    return ProviderEntry(
+        name=name,
+        mode="acp",
+        command=sys.executable,
+        args=[str(AGENT), "--script", str(scenario)],
+    )
+
+
+async def _run_once(server: Any, entry: ProviderEntry, session_id: str, workdir: str) -> int:
+    CATALOG[entry.name] = entry
+    return await asyncio.wait_for(
+        app_module.run_main(entry.name, session_id, workdir, server.http_url),
+        timeout=RUN_TIMEOUT,
+    )
+
+
+def _events_of(server: Any, event_name: str) -> list[dict]:
+    return [event for event in server.events if event.get("event") == event_name]
+
+
+@pytest.mark.asyncio
+async def test_e2e_human_request_round_trip(tmp_path: Path, monkeypatch) -> None:
+    """全链路：人工请求上报 → server 下发决定 → agent 收到应答 → turn 收尾。"""
+    monkeypatch.setattr("baton.upstream.ws.BASE_BACKOFF", 0.05)
+    capture = tmp_path / "capture.jsonl"
+    scenario = _scenario_copy("acp_human_question.jsonl", capture)
+    server = MockServer(human_request_decisions=[{"action": "answer", "choice": "继续"}])
+    await server.start()
+    try:
+        code = await _run_once(server, _entry("fake_hr", scenario), "cs_1", str(tmp_path))
+        assert code == 0
+        # 人工请求事件上报了
+        requests = _events_of(server, "human_request")
+        assert len(requests) == 1
+        assert requests[0]["data"]["kind"] == "question"
+        assert requests[0]["data"]["options"] == ["继续", "暂停", "Skip"]
+        # server 下发了决定命令
+        assert len(server.human_request_commands) == 1
+        command = server.human_request_commands[0]
+        assert command["cmd"] == "human_request_resolve"
+        assert command["request_id"] == requests[0]["data"]["request_id"]
+        assert command["action"] == "answer"
+        assert command["choice"] == "继续"
+        # agent 收到了翻译好的应答
+        records = _read_capture(capture)
+        assert len(records) == 1
+        assert records[0]["response"]["result"] == {
+            "outcome": {"outcome": "selected", "optionId": "q0_opt_0"}
+        }
+        # turn 完整收尾
+        assert server.event_types().count("turn_finished") == 1
+        assert server.event_types()[-1] == "turn_finished"
+    finally:
+        await server.stop()
+
+
+@pytest.mark.asyncio
+async def test_e2e_human_request_terminate(tmp_path: Path, monkeypatch) -> None:
+    """全链路：决定是终止时，agent 收到专用错误码，turn 照常收尾。"""
+    monkeypatch.setattr("baton.upstream.ws.BASE_BACKOFF", 0.05)
+    capture = tmp_path / "capture.jsonl"
+    scenario = _scenario_copy("acp_human_permission.jsonl", capture)
+    server = MockServer(human_request_decisions=[{"action": "terminate"}])
+    await server.start()
+    try:
+        code = await _run_once(server, _entry("fake_hr2", scenario), "cs_1", str(tmp_path))
+        assert code == 0
+        requests = _events_of(server, "human_request")
+        assert len(requests) == 1
+        assert requests[0]["data"]["kind"] == "permission"
+        records = _read_capture(capture)
+        assert len(records) == 1
+        assert records[0]["response"]["error"]["code"] == ERR_HUMAN_REQUEST_TERMINATED
+        assert server.event_types().count("turn_finished") == 1
+    finally:
+        await server.stop()
+
+
+@pytest.mark.asyncio
+async def test_e2e_human_request_survives_disconnect(tmp_path: Path, monkeypatch) -> None:
+    """断线重连时挂起请求的恢复：断线前的上报事件重发后，server 仍能决定。
+
+    时序：连接在收到 human_request 事件后被掐断 → baton 主动重连 → 暂存事件
+    整体重发 → server 收到重发的那条事件后下发决定 → agent 收到应答。
+    """
+    monkeypatch.setattr("baton.upstream.ws.BASE_BACKOFF", 0.05)
+    monkeypatch.setattr("baton.upstream.ws.MAX_BACKOFF", 0.2)
+    capture = tmp_path / "capture.jsonl"
+    scenario = _scenario_copy("acp_human_question.jsonl", capture)
+    # 事件顺序：session_started(1) → turn_started(2) → human_request(3)
+    server = MockServer(
+        drop_after_events=3,
+        human_request_decisions=[{"action": "answer", "choice": "继续"}],
+        # 第 1 次连接只收事件不下决定；重连后的第 2 次连接才下发
+        human_request_decide_from_attach=2,
+    )
+    await server.start()
+    try:
+        code = await _run_once(server, _entry("fake_hr3", scenario), "cs_1", str(tmp_path))
+        assert code == 0
+        # 确实重连过
+        assert server.attach_count >= 2
+        # 落库无重复（重发被去重）
+        ids = [event["event_id"] for event in server.events]
+        assert len(ids) == len(set(ids))
+        requests = _events_of(server, "human_request")
+        assert len(requests) == 1
+        # 决定在重连之后下发
+        assert len(server.human_request_commands) == 1
+        assert server.human_request_commands[0]["action"] == "answer"
+        # agent 收到了应答
+        records = _read_capture(capture)
+        assert len(records) == 1
+        assert records[0]["response"]["result"] == {
+            "outcome": {"outcome": "selected", "optionId": "q0_opt_0"}
+        }
+        # turn 完整收尾
+        assert server.event_types().count("turn_finished") == 1
+    finally:
+        await server.stop()
+
+
+@pytest.mark.asyncio
+async def test_e2e_late_resolve_command_is_rejected(tmp_path: Path, monkeypatch) -> None:
+    """迟到的决定命令：baton 回 bad_params（幂等回绝），turn 不受影响。
+
+    场景：server 先发一条指向不存在请求的决定，再发一条正确的决定。
+    """
+    monkeypatch.setattr("baton.upstream.ws.BASE_BACKOFF", 0.05)
+    capture = tmp_path / "capture.jsonl"
+    scenario = _scenario_copy("acp_human_question.jsonl", capture)
+    server = MockServer(
+        command_on_event={
+            "human_request": [
+                {
+                    "cmd": "human_request_resolve",
+                    "cmd_id": "cmd_hr_bad",
+                    "request_id": "hr_不存在",
+                    "action": "terminate",
+                },
+                {
+                    "cmd": "human_request_resolve",
+                    "cmd_id": "cmd_hr_good",
+                    "request_id": "hr_1",
+                    "action": "answer",
+                    "choice": "继续",
+                },
+            ]
+        }
+    )
+    await server.start()
+    try:
+        code = await _run_once(server, _entry("fake_hr4", scenario), "cs_1", str(tmp_path))
+        assert code == 0
+        # 找不到对应请求的决定被回绝
+        errors = _events_of(server, "error")
+        bad = [e for e in errors if e["data"]["code"] == "bad_params"]
+        assert len(bad) == 1
+        assert bad[0]["cmd_id"] == "cmd_hr_bad"
+        # 正确的决定仍然生效，turn 完整收尾
+        records = _read_capture(capture)
+        assert len(records) == 1
+        assert records[0]["response"]["result"] == {
+            "outcome": {"outcome": "selected", "optionId": "q0_opt_0"}
+        }
+        assert server.event_types().count("turn_finished") == 1
+    finally:
+        await server.stop()
+
+
+@pytest.mark.asyncio
+async def test_turn_runner_rejects_resolve_with_wrong_session(tmp_path: Path) -> None:
+    """决定命令的 session 与连接不符：回 session_mismatch，不执行。"""
+    from baton.turn import TurnRunner
+    from baton.upstream.buffer import EventBuffer
+    from baton.upstream.ws import WsChannel
+
+    channel = WsChannel(
+        "http://127.0.0.1:1",
+        session_id="cs_1",
+        provider="fake",
+        baton_instance="baton@test/000001",
+        buffer=EventBuffer(),
+    )
+    runner = TurnRunner(
+        channel=channel,
+        ctx=TurnContext(session_id="cs_1", provider="fake"),
+        baton_instance="baton@test/000001",
+    )
+    errors: list[Any] = []
+
+    async def _capture(event: Any) -> None:
+        errors.append(event)
+
+    runner.send_event = _capture  # type: ignore[method-assign]
+    runner.handle_command(
+        {
+            "frame": "command",
+            "cmd": "human_request_resolve",
+            "cmd_id": "cmd_hr_x",
+            "session_id": "cs_other",
+            "job_id": "job_1",
+            "request_id": "hr_1",
+            "action": "terminate",
+        }
+    )
+    await asyncio.sleep(0)
+    assert len(errors) == 1
+    assert errors[0].event == EVENT_ERROR
+    assert errors[0].data["code"] == "session_mismatch"
+    assert errors[0].cmd_id == "cmd_hr_x"
+    await channel.close()

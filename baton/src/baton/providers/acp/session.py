@@ -21,6 +21,7 @@ import time
 from baton.catalog import ProviderEntry, StartupCheckError, check_install, fidelity_of
 from baton.events import (
     EVENT_ERROR,
+    EVENT_HUMAN_REQUEST,
     EVENT_TURN_FINISHED,
     EVENT_TURN_STARTED,
     BatonEvent,
@@ -37,6 +38,16 @@ from baton.providers.acp.patches import AgentCompatibilityPatch, match_patch
 from baton.providers.acp.rpc import RpcConnection, RpcError
 from baton.providers.acp.transport import AgentTransport
 from baton.providers.base import Binding, TurnContext
+from baton.providers.human_request import (
+    ACP_REQUEST_PERMISSION,
+    AnswerTranslator,
+    HumanRequest,
+    HumanRequestAnswerInvalid,
+    HumanRequestGate,
+    HumanRequestTerminated,
+    normalize_acp_request,
+    translate_acp_answer,
+)
 
 # prompt 摘要截断长度（turn_started 的 prompt_summary）
 _SUMMARY_MAX = 50
@@ -65,6 +76,8 @@ class AcpProvider:
         binding: Binding | None,
         agent: str | None = None,
         thought_level: str | None = None,
+        *,
+        human_request_wait: bool = True,
     ) -> AcpSession:
         """spawn → initialize → 按恢复策略建会话。
 
@@ -73,6 +86,8 @@ class AcpProvider:
         agent 为空且条目声明 default_mode 时，按设计 D2 语义应用默认模式
         （new 失败抛 StartupCheckError；resume / load 失败降级记入
         session.default_mode_apply_error）。
+        human_request_wait 为 False 时表示没有 server 可询问（probe 调试模式）：
+        人工请求照样上报，但不挂起等待，直接以终止语义应答。
         """
         transport = AgentTransport(
             command=self._entry.command,
@@ -85,9 +100,11 @@ class AcpProvider:
         rpc = RpcConnection(
             transport=transport,
             notification_handler=lambda method, params: _on_notification(rpc, method, params),
-            # 授权往返暂缓（决策 12 / §2.10）：full access 启动下不应出现；
-            # 万一出现，回方法不存在让 agent 走失败路径，不让 baton 悬挂。
-            server_request_handler=None,
+            # agent 反向请求：人工请求（session/request_permission）挂起上报，
+            # 等 server 的决定命令；provider 声明之外的方法回方法不存在。
+            server_request_handler=lambda method, params: _serve_server_request(
+                rpc, method, params
+            ),
         )
         await rpc.start()
         try:
@@ -111,6 +128,7 @@ class AcpProvider:
             agent_info=agent_info,
             patch=patch,
             workdir=workdir,
+            human_request_wait=human_request_wait,
         )
         try:
             await session._establish(recovery, binding)  # noqa: SLF001 - 同模块内构建
@@ -144,6 +162,18 @@ def _on_notification(rpc: RpcConnection, method: str, params: dict) -> None:
         rpc.transport.stderr_tail.append(f"[baton:notification] {method}")
 
 
+def _serve_server_request(rpc: RpcConnection, method: str, params: dict):
+    """agent 反向请求的应答入口：交给会话处理。
+
+    会话在位时走会话的规则（人工请求挂起上报，声明外的方法回方法不存在）；
+    会话还没建好时按现状回方法不存在。
+    """
+    session = getattr(rpc, "_baton_session", None)
+    if session is None:
+        raise LookupError(f"baton 不支持 {method}")
+    return session.handle_server_request(method, params)
+
+
 def new_baton_instance() -> str:
     """进程随机标识（决策：attach 上报、重连复用；envelope 保留为排障归属）。
 
@@ -162,6 +192,8 @@ class AcpSession:
         agent_info: AgentInfo,
         patch: AgentCompatibilityPatch | None,
         workdir: str,
+        *,
+        human_request_wait: bool = True,
     ) -> None:
         self._entry = entry
         self._rpc = rpc
@@ -174,6 +206,10 @@ class AcpSession:
         self._baton_instance = new_baton_instance()
         self.agent_session_id = ""
         self.resumed = "new"
+        # 人工请求（授权与提问合一）：挂起上报，等 server 的决定命令
+        self._human_gate = HumanRequestGate(waiting=human_request_wait)
+        # 本轮是否在执行：不在执行时收到人工请求不挂起（agent 已经收尾了）
+        self._turn_active = False
         # thought_level 降级原因（设计 D4）：None = 未尝试或已生效；
         # 非空 = 结构化原因文本（含错误码前缀），app 层据此上报 error 事件（W2 接线）。
         # open_session 不因此抛异常；仅 ConnectionError（传输层死亡）走既有 exit 4 路径。
@@ -190,6 +226,60 @@ class AcpSession:
         if self._swallow_replay:
             return
         self._queue.put_nowait(params)
+
+    # ---- 人工请求（反向请求） ----
+
+    async def handle_server_request(self, method: str, params: dict) -> dict:
+        """agent 反向请求：人工请求挂起上报等 server 决定；其余方法回方法不存在。
+
+        ACP 只有一个人工请求方法（session/request_permission）：授权类与提问类
+        靠 toolCall.title 区分（协议文档 §7.1.1）。
+        """
+        if method != ACP_REQUEST_PERMISSION:
+            raise LookupError(f"baton 不支持 {method}")
+        request = normalize_acp_request(params, self._human_gate.next_request_id())
+        return await self._await_human_decision(request, translate_acp_answer)
+
+    def resolve_human_request(
+        self,
+        request_id: object,
+        action: object,
+        choice: object,
+        text: object,
+    ) -> bool:
+        """执行 server 下发的人工请求决定（human_request_resolve 命令）。
+
+        返回 True 表示找到了对应的挂起请求；False 表示找不到（迟到的决定，
+        幂等回绝）。
+        """
+        return self._human_gate.resolve(request_id, action, choice, text)
+
+    async def _await_human_decision(
+        self, request: HumanRequest, translate: AnswerTranslator
+    ) -> dict:
+        """挂起等 server 的决定命令，再按决定应答 agent。
+
+        三条出路：
+        - 决定是 answer：把决定翻译成该 provider 的应答格式，agent 继续执行；
+        - 决定是 terminate：以专用错误码应答（协议文档 §7.1.4），agent 收尾；
+        - 没有 server 可询问（probe 模式）或本轮已结束：不挂起，直接以终止
+          语义应答——agent 不悬挂。
+        """
+        if not self._human_gate.waiting:
+            self._human_gate.report(request)
+            raise HumanRequestTerminated()
+        if not self._turn_active:
+            raise HumanRequestTerminated()
+        future = self._human_gate.register(request)
+        try:
+            decision = await future
+        finally:
+            self._human_gate.unregister(request.request_id)
+        if decision.action == "terminate":
+            raise HumanRequestTerminated()
+        if decision.action != "answer":
+            raise HumanRequestAnswerInvalid(f"未知的决定动作：{decision.action}")
+        return translate(request, decision)
 
     # ---- 会话建立 ----
 
@@ -416,6 +506,7 @@ class AcpSession:
         started = time.monotonic()
         stop_reason: str | None = None
         failure: Exception | None = None
+        self._turn_active = True
         request_task = asyncio.create_task(
             self._rpc.request(
                 "session/prompt", {"sessionId": self.agent_session_id, "prompt": blocks}
@@ -423,11 +514,20 @@ class AcpSession:
         )
         try:
             while True:
+                # 人工请求通知优先（罕见，但挂起中的 agent 在等这个决定）
+                notice = self._human_gate.take_notice()
+                if notice is not None:
+                    yield self._human_request_event(notice, turn)
+                    continue
                 if request_task.done():
-                    # 应答已到：排空在途通知（应答前的更新保证先于 turn_finished）
+                    # 应答已到：排空在途通知与人工请求通知
+                    # （应答前的更新保证先于 turn_finished）
                     while not self._queue.empty():
                         for event in self._normalize(normalizer, self._queue.get_nowait(), turn):
                             yield event
+                    notice = self._human_gate.take_notice()
+                    if notice is not None:
+                        yield self._human_request_event(notice, turn)
                     try:
                         result = request_task.result()
                         stop_reason = str(result.get("stopReason", _STOP_ERROR))
@@ -441,6 +541,9 @@ class AcpSession:
                 for event in self._normalize(normalizer, update, turn):
                     yield event
         finally:
+            self._turn_active = False
+            # 本轮结束：挂起中的人工请求不再等人工（agent 自行收尾或连接已断）
+            self._human_gate.release_all()
             # 消费方提前退出时，不让在途请求悬挂
             if not request_task.done():
                 request_task.cancel()
@@ -494,6 +597,17 @@ class AcpSession:
         await self._rpc.close()
 
     # ---- 内部 ----
+
+    def _human_request_event(self, request: HumanRequest, turn: TurnContext) -> BatonEvent:
+        """人工请求事件（协议文档 §4.2 的载荷形态）。"""
+        return make_event(
+            EVENT_HUMAN_REQUEST,
+            request.to_payload(),
+            ctx_session_id=turn.session_id,
+            provider=self._entry.name,
+            baton_instance=self._baton_instance,
+            agent_session_id=self.agent_session_id,
+        )
 
     def _normalize(
         self, normalizer: Normalizer, params: dict, turn: TurnContext

@@ -68,12 +68,15 @@ class ExecProvider:
         binding: Binding | None,
         agent: str | None = None,
         thought_level: str | None = None,
+        *,
+        human_request_wait: bool = True,
     ) -> ExecSession:
         """打开 exec 会话：无状态——binding 恒按 miss 处理（§3.5），resumed=new。
 
         exec 模式无 agent 概念（评审决策 11）：携带 --agent 即配置非法（退出码 2）。
         exec 模式无 ACP 会话（设计 D4 情形④）：携带 thought_level 降级不抛异常，
         原因记录在 session.thought_level_apply_error，turn 照常执行。
+        exec 模式没有反向请求通道，人工请求相关的参数不生效。
         """
         if agent:
             raise StartupCheckError(
@@ -241,6 +244,16 @@ class ExecSession:
         """取消在途 turn：杀子进程（退出码映射为 cancelled，§2.12）。"""
         self._cancel_requested = True
         self._kill()
+
+    def resolve_human_request(
+        self,
+        request_id: object,
+        action: object,
+        choice: object,
+        text: object,
+    ) -> bool:
+        """exec 模式没有反向请求通道，没有人工请求可决定（恒 False）。"""
+        return False
 
     async def close(self) -> None:
         """结束会话：exec 进程随 turn 结束，无持久资源。"""

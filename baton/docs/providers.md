@@ -17,8 +17,9 @@ kimi 条目的两个扩展字段（acp 条目专用，定义见 `catalog.py` 模
 full access 说明（实测结论）：opencode 的 ACP 模式**无专用 full access flag**；
 实测（v2.0.18，全局配置无 permission 键）bash / write / edit 全部直接执行，
 全程无 `session/request_permission` 往返。若用户 opencode 配置启用了权限确认，
-行为以该配置为准（baton 不支持授权往返，`request_permission` 会被回方法不存在，
-agent 走失败路径）。
+baton 会按协议处理：收到 `session/request_permission` 后挂起并上报
+`human_request` 事件，等 server 的 `human_request_resolve` 命令再应答
+（协议文档 §7.1）。
 
 zcode 的 full access 语义 = 执行模式词表中的 `yolo`（会话创建默认值）；词表为
 `plan / build / edit / guarded / yolo`（`--agent` 切换，未知值由后端裁决，拒绝
@@ -218,6 +219,11 @@ turn 终态帧豁免）；后端内部 turn（换 turnId）事件丢弃直至其
   → `{nativeSearchEnhancementsEnabled: false}`。凭据 key 依次尝试
   config.json、加密凭据库（AES-256-GCM，机器绑定密钥，cryptography 依赖）、
   OAuth 登录态换取（下条）；
+- **人工请求应答**（`interaction/requestUserInput` 与
+  `interaction/requestPermission`）：与上面两个方法不同——这两个是人工请求，
+  baton 收到后**挂起并上报 `human_request` 事件**，等 server 的
+  `human_request_resolve` 命令再应答（协议文档 §7.1）；其余
+  `interaction/*` 方法一律回「方法不存在」，agent 走失败路径，不悬挂；
 - **OAuth 项目令牌换取**（providers/zcode/project_token.py）：磁盘上没有任何
   计划 API key 的机器（GUI 里 OAuth 登录的典型形态）也能出活。用凭据库里的
   `oauth:{family}:access_token` 走桌面端同一套换取协议（逆向 zcode.cjs 实测）：
@@ -288,7 +294,7 @@ node nvm v24.21.0。
 
 | 实验 | 结果 |
 | --- | --- |
-| default 模式 | Bash 调用触发 `session/request_permission` 反向请求；baton 回「方法不存在」后 kimi 记 warn 并拒绝该工具（status=failed），turn 仍以 end_turn 正常收尾——失败不悬挂。选项命名（2026-10-21 P0 复验）：**optionId = approve_once / approve_always / reject，kind = allow_once / allow_always / reject_once**——ACP 规范的是 kind 一套，optionId 是 kimi 自己起的名字 |
+| default 模式 | Bash 调用触发 `session/request_permission` 反向请求；P1 起 baton 挂起并上报 `human_request` 事件，等 server 的决定命令再应答（P1 之前是回「方法不存在」，kimi 记 warn 并拒绝该工具（status=failed），turn 仍以 end_turn 正常收尾——失败不悬挂）。选项命名（2026-10-21 P0 复验）：**optionId = approve_once / approve_always / reject，kind = allow_once / allow_always / reject_once**——ACP 规范的是 kind 一套，optionId 是 kimi 自己起的名字 |
 | 命令行参数 | `kimi acp --yolo` → exit 1（unknown option）；`kimi --yolo acp` → 能启动但 session/new 应答仍报 `currentModeId=default`，行为上同样被忽略。两形态均无效 |
 | set_mode | `session/set_mode {modeId:"yolo"}` 应答正常，此后 Bash 无授权往返，正常执行 |
 | resume 跨进程 | 进程 A 建会话并切到 yolo 后关闭；进程 B resume 同一会话直接 prompt，全程无授权往返（yolo 行为已持久）；但 resume 应答里 `modes.currentModeId` 与 `configOptions[mode].currentValue` 仍报 `default`。结论：上报值不可信，不能据此跳过切换，default_mode 在每次建会话（new / resume / load）都重复应用（set_mode 可重复执行，结果不变） |

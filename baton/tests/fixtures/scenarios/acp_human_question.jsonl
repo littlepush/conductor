@@ -1,0 +1,4 @@
+{"op":"caps","resume":true,"loadSession":true,"agent_name":"Kimi Code CLI"}
+{"op":"server_request", "method":"session/request_permission", "timeout":30, "params":{"sessionId":"session_173a530f-e238-499b-9079-5e03a0ae12e4","options":[{"optionId":"q0_opt_0","name":"继续","kind":"allow_once"},{"optionId":"q0_opt_1","name":"暂停","kind":"allow_once"},{"optionId":"q0_skip","name":"Skip","kind":"reject_once"}],"toolCall":{"toolCallId":"0:tool_0U5DY0MF1bdbwqo86xPXIbUI","title":"AskUserQuestion","content":[{"type":"content","content":{"type":"text","text":"这次要继续吗？"}}]}}}
+{"op":"notify","update":{"sessionUpdate":"agent_message_chunk","messageId":"m1","content":{"type":"text","text":"收到答复，继续执行"}}}
+{"op":"stop","stopReason":"end_turn"}
