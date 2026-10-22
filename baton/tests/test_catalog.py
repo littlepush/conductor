@@ -1,15 +1,23 @@
 """catalog 测试：准入闸门、安装校验、本地覆盖、保真度标定。"""
 
+from pathlib import Path
+
 import pytest
 
 from baton.catalog import (
     CATALOG,
+    SOURCE_ENV,
+    SOURCE_OVERRIDE,
+    SOURCE_PATH,
     ProviderEntry,
     StartupCheckError,
     apply_override,
     check_install,
     fidelity_of,
+    provider_bin_env_name,
+    provider_binary_error,
     resolve,
+    resolve_provider_binary,
 )
 from baton.events import FIDELITY_FULL, FIDELITY_PARTIAL
 
@@ -111,3 +119,122 @@ def test_apply_override_rejects_auth_probe() -> None:
     entry = resolve("opencode")
     with pytest.raises(StartupCheckError, match="不允许的字段"):
         apply_override(entry, {"auth_probe": "kimi"})
+
+
+# ---- 可执行文件的三层解析（设计决定 D-7）----
+
+
+def _entry_with_command(command: str) -> ProviderEntry:
+    """构造一个 acp 条目（command 可换）。"""
+    return ProviderEntry(name="demo", mode="acp", command=command)
+
+
+def test_binary_resolution_prefers_local_override(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    """第一层是本地覆盖（配置里的路径）：优先级最高。"""
+    binary = tmp_path / "demo-bin"
+    binary.write_text("#!/bin/sh\n", encoding="utf-8")
+    monkeypatch.setenv(provider_bin_env_name("demo"), str(tmp_path / "from-env"))
+
+    resolution = resolve_provider_binary(_entry_with_command(str(binary)))
+
+    assert resolution.path == str(binary)
+    assert resolution.source == SOURCE_OVERRIDE
+
+
+def test_binary_resolution_uses_env_variable(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    """第二层是环境变量：BATON_PROVIDER_BIN_<provider 名大写>。"""
+    binary = tmp_path / "demo-bin"
+    binary.write_text("#!/bin/sh\n", encoding="utf-8")
+    monkeypatch.setenv(provider_bin_env_name("demo"), str(binary))
+
+    resolution = resolve_provider_binary(_entry_with_command("demo-bin"))
+
+    assert resolution.path == str(binary)
+    assert resolution.source == SOURCE_ENV
+    # 环境变量名按 provider 名大写拼
+    assert provider_bin_env_name("demo") == "BATON_PROVIDER_BIN_DEMO"
+
+
+def test_binary_resolution_falls_back_to_path(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    """第三层是 PATH 查找：前两层都没有时用它（缺省行为不变）。"""
+    monkeypatch.delenv(provider_bin_env_name("demo"), raising=False)
+    binary = tmp_path / "demo-bin"
+    binary.write_text("#!/bin/sh\n", encoding="utf-8")
+    binary.chmod(0o755)
+    monkeypatch.setenv("PATH", str(tmp_path))
+
+    resolution = resolve_provider_binary(_entry_with_command("demo-bin"))
+
+    assert resolution.path == str(binary)
+    assert resolution.source == SOURCE_PATH
+
+
+def test_binary_resolution_skips_relative_env_value(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    """环境变量必须是绝对路径：给相对路径时跳过这一层。"""
+    monkeypatch.setenv(provider_bin_env_name("demo"), "relative/demo-bin")
+    monkeypatch.setenv("PATH", str(tmp_path))
+
+    resolution = resolve_provider_binary(_entry_with_command("demo-bin"))
+
+    assert resolution.path == ""
+    assert any("必须是绝对路径" in attempt for attempt in resolution.attempts)
+
+
+def test_binary_resolution_does_not_fall_through_when_override_missing(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    """本地覆盖写了路径但文件不在：到此为止，不再往下找（既有行为）。"""
+    binary = tmp_path / "demo-bin"
+    binary.write_text("#!/bin/sh\n", encoding="utf-8")
+    binary.chmod(0o755)
+    monkeypatch.setenv("PATH", str(tmp_path))
+
+    resolution = resolve_provider_binary(_entry_with_command(str(tmp_path / "missing-bin")))
+
+    assert resolution.path == ""
+    assert any("文件不存在" in attempt for attempt in resolution.attempts)
+
+
+def test_check_install_returns_env_variable_path(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    """安装校验走同一套三层解析。"""
+    binary = tmp_path / "demo-bin"
+    binary.write_text("#!/bin/sh\n", encoding="utf-8")
+    monkeypatch.setenv(provider_bin_env_name("demo"), str(binary))
+
+    assert check_install(_entry_with_command("demo-bin")) == str(binary)
+
+
+def test_binary_error_explains_three_layers_and_fixes(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """三层都失败时的报错：说清试过哪几层、怎么修、服务方式启动的坑。"""
+    monkeypatch.delenv(provider_bin_env_name("demo"), raising=False)
+    entry = _entry_with_command("demo-bin")
+    resolution = resolve_provider_binary(entry)
+
+    message = provider_binary_error(entry, resolution)
+
+    # provider 名与 command
+    assert "demo" in message
+    assert "demo-bin" in message
+    # 三层都写明了
+    assert SOURCE_OVERRIDE in message
+    assert provider_bin_env_name("demo") in message
+    assert SOURCE_PATH in message
+    # 修复办法三条
+    assert "PATH" in message
+    assert f"{provider_bin_env_name('demo')}=<可执行文件的绝对路径>" in message
+    assert "[providers.demo]" in message
+    # 服务方式启动不读 ~/.profile 这条必须写进去
+    assert "launchctl" in message
+    assert "~/.profile" in message

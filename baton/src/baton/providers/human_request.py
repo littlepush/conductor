@@ -92,6 +92,8 @@ class HumanRequest:
     options 是给用户看的选项文字（按出现顺序）；raw_options 是同一顺序下的
     provider 原始选项条目——回选时要用它（如 ACP 的 optionId、zcode 的 response）。
     form 只在表单形态的请求（ACP elicitation/create）里有值，其余为 None。
+    tool_call_id 是 provider 的底层请求标识（ACP 的 toolCallId）；zcode 没有
+    这个概念，取 None——按「(session_id, tool_call_id)」去重时也不参与。
     """
 
     request_id: str
@@ -101,6 +103,7 @@ class HumanRequest:
     options: tuple[str, ...] = ()
     raw_options: tuple[dict, ...] = ()
     form: FormFields | None = None
+    tool_call_id: str | None = None
 
     def to_payload(self) -> dict:
         """human_request 事件的 data（协议文档 §4.2 的载荷形态）。"""
@@ -110,6 +113,7 @@ class HumanRequest:
             "title": self.title,
             "description": self.description,
             "options": list(self.options),
+            "tool_call_id": self.tool_call_id,
         }
 
     def find_option(self, choice: str) -> dict | None:
@@ -161,6 +165,7 @@ def normalize_acp_request(params: dict, request_id: str) -> HumanRequest:
         description=_acp_description(tool_call),
         options=labels,
         raw_options=raw_options,
+        tool_call_id=_acp_tool_call_id(tool_call),
     )
 
 
@@ -190,6 +195,21 @@ def _acp_description(tool_call: dict) -> str:
         rendered = json.dumps(raw_input, ensure_ascii=False, sort_keys=True)
         return f"{title}\n{rendered}" if title else rendered
     return title
+
+
+def _acp_tool_call_id(source: dict) -> str | None:
+    """底层请求标识（toolCallId）：表单形态在 params 顶层，权限形态在 toolCall 里。
+
+    两种形态带的是同一个值——实测（kimi 2.1.1）：kimi 退回老路时，
+    elicitation/create 与 session/request_permission 用的是同一个 toolCallId，
+    据此把两次请求认成同一个问题（协议文档 §7.1 的去重规则）。
+    """
+    for holder in (source, source.get("toolCall")):
+        if isinstance(holder, dict):
+            value = holder.get("toolCallId")
+            if isinstance(value, str) and value:
+                return value
+    return None
 
 
 # ---- ACP 表单形态的归一与应答翻译（elicitation/create）----
@@ -240,6 +260,7 @@ def normalize_acp_elicitation(params: dict, request_id: str) -> HumanRequest:
         options=tuple(options),
         raw_options=tuple(raw_options),
         form=FormFields(field=field, custom_field=custom_field, multi=multi),
+        tool_call_id=_acp_tool_call_id(params),
     )
 
 
@@ -467,6 +488,10 @@ class HumanRequestGate:
 
     waiting 为 False 时表示「没有 server 可询问」（probe 调试模式）：
     请求照样上报，但不挂起等待，直接以终止语义应答。
+
+    同一底层请求被重复上报时的处理（协议文档 §7.1 的去重规则）：键 =
+    (session_id, tool_call_id)，键相同且已有终局决定时不再上报、不再问用户，
+    直接复用那个决定。记忆随进程存活（baton 每 turn 一个进程），不写入磁盘。
     """
 
     def __init__(self, *, waiting: bool = True) -> None:
@@ -474,11 +499,20 @@ class HumanRequestGate:
         self._pending: dict[str, _PendingRequest] = {}
         self._notices: asyncio.Queue[HumanRequest] = asyncio.Queue()
         self._seq = itertools.count(1)
+        # 本轮的 session id（去重的键要用它）：baton 每 turn 一个进程，
+        # 同一进程内固定，prompt 开始时绑定一次。
+        self._session_id = ""
+        # 已有终局决定的键 → 决定
+        self._decided: dict[tuple[str, str], HumanRequestDecision] = {}
 
     @property
     def waiting(self) -> bool:
         """是否挂起等待 server 的决定命令。"""
         return self._waiting
+
+    def bind_session(self, session_id: str) -> None:
+        """绑定本轮的 session id（去重的键 = (session_id, tool_call_id)）。"""
+        self._session_id = session_id
 
     def next_request_id(self) -> str:
         """进程内唯一标识（协议文档 §4.2 的 request_id 字段）。"""
@@ -508,6 +542,23 @@ class HumanRequestGate:
         """请求已结束：从登记表里去掉。"""
         self._pending.pop(request_id, None)
 
+    def reuse_decision(self, request: HumanRequest) -> HumanRequestDecision | None:
+        """同一底层请求已有终局决定时，返回那个决定（没有则 None）。
+
+        没有 tool_call_id 的请求（zcode）不参与去重，一律返回 None。
+        """
+        if not request.tool_call_id:
+            return None
+        return self._decided.get((self._session_id, request.tool_call_id))
+
+    def remember_terminate(self, request: HumanRequest) -> None:
+        """记下「以终止语义应答」这个终局决定（没有 server 可询问时用）。
+
+        没有 server 可询问时（probe 模式）第一个请求直接以终止语义应答，
+        agent 若因此退回老路再问一次，第二次复用同一个结论——不再上报第二次。
+        """
+        self._remember(request, HumanRequestDecision(action="terminate"))
+
     def resolve(
         self,
         request_id: object,
@@ -525,14 +576,20 @@ class HumanRequestGate:
         pending = self._pending.get(request_id)
         if pending is None or pending.future.done():
             return False
-        pending.future.set_result(
-            HumanRequestDecision(
-                action=str(action) if isinstance(action, str) else "",
-                choice=str(choice) if isinstance(choice, str) else "",
-                text=str(text) if isinstance(text, str) else "",
-            )
+        decision = HumanRequestDecision(
+            action=str(action) if isinstance(action, str) else "",
+            choice=str(choice) if isinstance(choice, str) else "",
+            text=str(text) if isinstance(text, str) else "",
         )
+        pending.future.set_result(decision)
+        self._remember(pending.request, decision)
         return True
+
+    def _remember(self, request: HumanRequest, decision: HumanRequestDecision) -> None:
+        """记下这个键的终局决定，供同一底层请求的重复请求复用。"""
+        if not request.tool_call_id:
+            return
+        self._decided[(self._session_id, request.tool_call_id)] = decision
 
     def release_all(self) -> None:
         """释放全部挂起中的请求（agent 自行收尾或连接断开时调用）。
@@ -543,6 +600,30 @@ class HumanRequestGate:
             if not pending.future.done():
                 pending.future.cancel()
         self._pending.clear()
+
+
+def replay_decision(
+    request: HumanRequest,
+    decision: HumanRequestDecision,
+    translate: AnswerTranslator,
+) -> dict:
+    """复用同一底层请求的既有终局决定：直接产出给 agent 的应答。
+
+    三种情形（协议文档 §7.1 的去重规则）：
+    - 上次是终止 → 同样以专用错误码 -32001 应答，agent 接着收尾；
+    - 上次是回答且那个选项仍在本次的选项里 → 原样重答该选项；
+    - 上次是回答但那个选项已不在 → 以 -32001 应答，消息注明选项已变化
+      （旧答案套不上新选项，继续等人工违背「不再问用户」的决定）。
+    """
+    if decision.action == "terminate":
+        raise HumanRequestTerminated()
+    if decision.action != "answer":
+        raise HumanRequestAnswerInvalid(f"未知的决定动作：{decision.action}")
+    if decision.choice not in request.options:
+        raise HumanRequestTerminated(
+            f"选项已变化，无法复用上次的答案（上次选的是「{decision.choice}」）；{TERMINATED_MESSAGE}"
+        )
+    return translate(request, decision)
 
 
 # 应答翻译函数的类型：吃归一请求与决定，吐该 provider 的应答内容

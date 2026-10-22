@@ -21,6 +21,7 @@ import signal
 import sys
 import time
 from collections.abc import AsyncIterator, Callable
+from dataclasses import replace
 from pathlib import Path
 from typing import IO, Any, TextIO
 
@@ -32,6 +33,7 @@ from baton.catalog import (
     StartupCheckError,
     apply_override,
     fidelity_of,
+    provider_binary_error,
     resolve,
 )
 from baton.config import auth_token as config_auth_token
@@ -92,13 +94,20 @@ def prepare_entry(provider_name: str) -> ProviderEntry:
     失败抛 StartupCheckError（退出码 2），不产生任何进程与网络行为。
     zcode 的可用性由完整启动链路判定（入口 + node + provider 表），
     不是单看 command 在不在 PATH 上。
+    可执行文件三层都找不到时，报错带「试过哪几层 + 怎么修」（设计决定 D-7）。
+    探测通过后把 command 换成解析出的绝对路径——PATH 里没有该命令时照样能
+    拉起 agent（provider 与 metadata 采集都用这个路径）。
     """
     entry = resolve(provider_name)
     override = load_provider_overrides().get(provider_name, {})
     entry = apply_override(entry, override)
     probe = probe_install(entry)
     if not probe.ok:
+        if probe.binary is not None and not probe.binary.path:
+            raise StartupCheckError(provider_binary_error(entry, probe.binary))
         raise StartupCheckError(f"provider {provider_name} 未安装或不可用：{probe.detail}")
+    if probe.binary is not None and probe.binary.path:
+        entry = replace(entry, command=probe.binary.path)
     return entry
 
 
@@ -662,8 +671,21 @@ def doctor_entry(args: argparse.Namespace) -> int:
     for entry in sorted(CATALOG.values(), key=lambda e: e.name):
         probe = probe_install(entry)
         mark = "OK  " if probe.ok else "INFO"
-        where = probe.detail if probe.ok else "不可用（run 该 provider 会以退出码 2 失败）"
+        resolution = probe.binary
+        if resolution is not None and resolution.path:
+            # 命中哪一层、解析出的绝对路径——部署检查一眼可见（设计决定 D-7）
+            where = f"{resolution.source} → {resolution.path}"
+        elif resolution is not None:
+            where = f"找不到可执行文件（command：{entry.command}）"
+        elif probe.ok:
+            where = probe.detail
+        else:
+            where = "不可用（run 该 provider 会以退出码 2 失败）"
         print(f"[{mark}] {entry.name}（{entry.mode}）：{where}")
+        if resolution is not None and not resolution.path:
+            # 找不到时把修复办法一并列出：doctor 要能直接给出下一步动作
+            for line in provider_binary_error(entry, resolution).splitlines():
+                print(f"        {line}")
 
     print("== 日志目录可写性 ==")
     ok, detail = log_dir_writable()

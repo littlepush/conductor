@@ -21,7 +21,7 @@ from typing import Any
 import pytest
 
 from baton import app as app_module
-from baton.catalog import CATALOG, ProviderEntry
+from baton.catalog import CATALOG, SOURCE_PATH, BinaryResolution, ProviderEntry
 from baton.providers.acp.session import AcpProvider
 from baton.providers.base import Binding, TurnContext, kill_child_sync
 from baton.providers.exec_mode.runner import ExecProvider
@@ -336,6 +336,55 @@ def test_doctor_server_unconfigured_is_skip(
     output = capsys.readouterr().out
     assert code == 0
     assert "SKIP" in output
+
+
+def test_doctor_shows_binary_resolution(
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str], tmp_path: Path
+) -> None:
+    """doctor 逐 provider 输出可执行文件的命中层与绝对路径。
+
+    问题要在部署检查阶段就能看见（设计决定 D-7），不能等到 turn 失败。
+    """
+    monkeypatch.setenv("BATON_HOME", str(tmp_path))
+    monkeypatch.delenv("BATON_SERVER_URL", raising=False)
+    resolution = BinaryResolution(path="/opt/homebrew/bin/opencode", source=SOURCE_PATH)
+    monkeypatch.setattr(
+        app_module,
+        "probe_install",
+        lambda entry: InstallProbe(ok=True, detail="/opt/homebrew/bin/opencode", binary=resolution),
+    )
+    args = argparse.Namespace(server_url=None)
+    code = app_module.doctor_entry(args)
+    output = capsys.readouterr().out
+    assert code == 0
+    assert f"{SOURCE_PATH} → /opt/homebrew/bin/opencode" in output
+
+
+def test_doctor_shows_repair_hint_when_binary_missing(
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str], tmp_path: Path
+) -> None:
+    """可执行文件找不到时：doctor 把修复办法一并列出来。"""
+    monkeypatch.setenv("BATON_HOME", str(tmp_path))
+    monkeypatch.delenv("BATON_SERVER_URL", raising=False)
+    resolution = BinaryResolution(
+        attempts=(
+            "本地覆盖：未配置",
+            "环境变量 BATON_PROVIDER_BIN_DEMO：未设置",
+            "PATH 查找：PATH 里找不到 demo-bin",
+        )
+    )
+    monkeypatch.setattr(
+        app_module,
+        "probe_install",
+        lambda entry: InstallProbe(ok=False, detail="找不到命令 `demo-bin`", binary=resolution),
+    )
+    args = argparse.Namespace(server_url=None)
+    code = app_module.doctor_entry(args)
+    output = capsys.readouterr().out
+    assert code == 0  # 没装某个 provider 不算硬故障
+    assert "找不到可执行文件" in output
+    assert "修复办法" in output
+    assert "launchctl" in output
 
 
 # ---- 日志轮转 ----

@@ -1,0 +1,4 @@
+{"op":"caps","resume":true,"loadSession":true,"agent_name":"fake-agent"}
+{"op":"server_request","method":"session/request_permission","timeout":30,"params":{"sessionId":"session_no_id_1","options":[{"optionId":"q0_opt_0","name":"继续","kind":"allow_once"}],"toolCall":{"title":"AskUserQuestion","content":[{"type":"content","content":{"type":"text","text":"这次要继续吗？"}}]}}}
+{"op":"server_request","method":"session/request_permission","timeout":30,"params":{"sessionId":"session_no_id_1","options":[{"optionId":"q0_opt_0","name":"继续","kind":"allow_once"}],"toolCall":{"title":"AskUserQuestion","content":[{"type":"content","content":{"type":"text","text":"这次要继续吗？"}}]}}}
+{"op":"stop","stopReason":"end_turn"}

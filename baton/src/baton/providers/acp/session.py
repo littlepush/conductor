@@ -17,8 +17,15 @@ import asyncio
 import os
 import socket
 import time
+from dataclasses import replace
 
-from baton.catalog import ProviderEntry, StartupCheckError, check_install, fidelity_of
+from baton.catalog import (
+    ProviderEntry,
+    StartupCheckError,
+    fidelity_of,
+    provider_binary_error,
+    resolve_provider_binary,
+)
 from baton.events import (
     EVENT_ERROR,
     EVENT_HUMAN_REQUEST,
@@ -50,6 +57,7 @@ from baton.providers.human_request import (
     is_opencode_question_permission,
     normalize_acp_elicitation,
     normalize_acp_request,
+    replay_decision,
     translate_acp_answer,
     translate_acp_elicitation_answer,
 )
@@ -69,11 +77,15 @@ class AcpProvider:
         self.mode = entry.mode
 
     async def start(self) -> None:
-        """启动自检：安装校验（catalog 命中已在 resolve 保证）。不 spawn 进程。"""
-        if check_install(self._entry) is None:
-            raise StartupCheckError(
-                f"provider {self.name} 未安装或不可达：找不到命令 `{self._entry.command}`"
-            )
+        """启动自检：安装校验（catalog 命中已在 resolve 保证）。不 spawn 进程。
+
+        校验通过后把 command 换成解析出的绝对路径——PATH 里没有该命令时
+        照样能拉起 agent（设计决定 D-7 的三层解析）。
+        """
+        resolution = resolve_provider_binary(self._entry)
+        if not resolution.path:
+            raise StartupCheckError(provider_binary_error(self._entry, resolution))
+        self._entry = replace(self._entry, command=resolution.path)
 
     async def open_session(
         self,
@@ -280,9 +292,16 @@ class AcpSession:
         - 决定是 terminate：以专用错误码应答（协议文档 §7.1.4），agent 收尾；
         - 没有 server 可询问（probe 模式）或本轮已结束：不挂起，直接以终止
           语义应答——agent 不悬挂。
+
+        同一个底层请求（session + toolCallId）重复上报时：不再上报、不再问
+        用户，直接复用上一次的决定（协议文档 §7.1 的去重规则）。
         """
+        decided = self._human_gate.reuse_decision(request)
+        if decided is not None:
+            return replay_decision(request, decided, translate)
         if not self._human_gate.waiting:
             self._human_gate.report(request)
+            self._human_gate.remember_terminate(request)
             raise HumanRequestTerminated()
         if not self._turn_active:
             raise HumanRequestTerminated()
@@ -504,6 +523,8 @@ class AcpSession:
             workdir=self._workdir,
             patch=self._patch,
         )
+        # 去重的键要用到 session id：同一进程内固定，绑定一次即可
+        self._human_gate.bind_session(turn.session_id)
         if self._patch is not None:
             # 补丁改写下行 prompt 块（None = 原样）
             blocks = self._patch.rewrite_prompt_blocks(blocks) or blocks

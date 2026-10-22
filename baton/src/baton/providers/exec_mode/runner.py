@@ -15,8 +15,14 @@ import asyncio
 import contextlib
 import itertools
 import time
+from dataclasses import replace
 
-from baton.catalog import ProviderEntry, StartupCheckError, check_install
+from baton.catalog import (
+    ProviderEntry,
+    StartupCheckError,
+    provider_binary_error,
+    resolve_provider_binary,
+)
 from baton.events import (
     EVENT_ERROR,
     EVENT_MESSAGE_CHUNK,
@@ -45,11 +51,15 @@ class ExecProvider:
         self.mode = entry.mode
 
     async def start(self) -> None:
-        """启动自检：安装校验 + exec 字段合法性。不 spawn 进程。"""
-        if check_install(self._entry) is None:
-            raise StartupCheckError(
-                f"provider {self.name} 未安装或不可达：找不到命令 `{self._entry.command}`"
-            )
+        """启动自检：安装校验 + exec 字段合法性。不 spawn 进程。
+
+        校验通过后把 command 换成解析出的绝对路径——PATH 里没有该命令时
+        照样能拉起 agent（设计决定 D-7 的三层解析）。
+        """
+        resolution = resolve_provider_binary(self._entry)
+        if not resolution.path:
+            raise StartupCheckError(provider_binary_error(self._entry, resolution))
+        self._entry = replace(self._entry, command=resolution.path)
         if self._entry.prompt_via not in ("stdin", "argv"):
             raise StartupCheckError(
                 f"provider {self.name} 的 prompt_via 只支持 stdin / argv，"

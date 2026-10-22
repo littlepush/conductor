@@ -174,3 +174,25 @@ async def test_agent_crash_synthesizes_error_turn() -> None:
     assert codes, "必须合成 error 事件"
     assert events[-1].event == EVENT_TURN_FINISHED
     assert events[-1].data["stop_reason"] == "error"
+
+
+@pytest.mark.asyncio
+async def test_provider_spawns_resolved_binary_path(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    """环境变量解析出的绝对路径会被用来拉起 agent。
+
+    PATH 里没有该命令时，靠 BATON_PROVIDER_BIN_<名字> 找到可执行文件就能起
+    （设计决定 D-7 的第二层）。
+    """
+    from baton.catalog import provider_bin_env_name
+
+    binary = tmp_path / "demo-bin"
+    binary.write_text("#!/bin/sh\n", encoding="utf-8")
+    monkeypatch.setenv(provider_bin_env_name("demo"), str(binary))
+    entry = ProviderEntry(name="demo", mode="acp", command="demo-bin")
+    provider = AcpProvider(entry)
+
+    await provider.start()
+
+    assert provider._entry.command == str(binary)  # noqa: SLF001 - 查解析结果

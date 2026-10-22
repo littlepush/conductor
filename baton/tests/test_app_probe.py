@@ -260,3 +260,47 @@ def _run_probe(monkeypatch, fresh: bool) -> str:
     )
     assert exit_code == 0
     return buffer.getvalue()
+
+
+def test_prepare_entry_replaces_command_with_resolved_path(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    """启动自检通过后：条目里的 command 换成解析出的绝对路径。
+
+    PATH 里没有该命令时，靠 BATON_PROVIDER_BIN_<名字> 找到可执行文件就能起
+    （设计决定 D-7 的第二层）——run / probe / metadata 三条路径都走这里。
+    """
+    from baton.catalog import provider_bin_env_name
+
+    binary = tmp_path / "demo-bin"
+    binary.write_text("#!/bin/sh\n", encoding="utf-8")
+    monkeypatch.setenv(provider_bin_env_name("demo"), str(binary))
+    monkeypatch.setattr(app_module, "load_provider_overrides", lambda: {}, raising=False)
+    entry = ProviderEntry(name="demo", mode="acp", command="demo-bin")
+    monkeypatch.setitem(CATALOG, "demo", entry)
+
+    prepared = app_module.prepare_entry("demo")
+
+    assert prepared.command == str(binary)
+
+
+def test_prepare_entry_reports_three_layers_when_binary_missing(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    """可执行文件三层都找不到：报错带三层的尝试结果与修复办法。"""
+    from baton.catalog import provider_bin_env_name
+
+    monkeypatch.delenv(provider_bin_env_name("demo"), raising=False)
+    monkeypatch.setattr(app_module, "load_provider_overrides", lambda: {}, raising=False)
+    entry = ProviderEntry(name="demo", mode="acp", command="demo-bin-missing")
+    monkeypatch.setitem(CATALOG, "demo", entry)
+
+    with pytest.raises(StartupCheckError) as excinfo:
+        app_module.prepare_entry("demo")
+
+    message = str(excinfo.value)
+    assert excinfo.value.exit_code == 2
+    assert "demo-bin-missing" in message
+    assert "已依次尝试三层" in message
+    assert "修复办法" in message
+    assert "launchctl" in message

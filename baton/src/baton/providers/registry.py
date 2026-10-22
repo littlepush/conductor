@@ -7,7 +7,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 
-from baton.catalog import ProviderEntry, check_install
+from baton.catalog import BinaryResolution, ProviderEntry, resolve_provider_binary
 from baton.providers.base import Provider
 
 
@@ -18,26 +18,34 @@ class InstallProbe:
     zcode 的可用性不是「一条命令在不在 PATH 上」能判定的（CLI 在安装包内、
     还要配套的 node 解释器与 provider 表），detail 里携带探测到的真实路径，
     失败时携带全部候选与失败原因。
+
+    binary 是可执行文件的解析结果（命中哪一层、解析出的绝对路径）；zcode 走
+    自己的启动链路解析，这一项为空。
     """
 
     ok: bool
     detail: str
+    binary: BinaryResolution | None = None
 
 
 def probe_install(entry: ProviderEntry) -> InstallProbe:
     """按 mode 分派的安装探测：providers list / doctor / 启动自检共用。
 
-    acp / exec 沿用 catalog 的 check_install（PATH 可达性）；zcode 走
-    providers/zcode/resolve.py 的完整解析链（入口 → node → provider 表）。
+    acp / exec 走 catalog 的三层解析（本地覆盖 > 环境变量 > PATH 查找）；
+    zcode 走 providers/zcode/resolve.py 的完整解析链（入口 → node → provider 表）。
     """
     if entry.mode == "zcode":
         from baton.providers.zcode.resolve import probe_install as zcode_probe
 
         ok, detail = zcode_probe()
         return InstallProbe(ok=ok, detail=detail)
-    installed = check_install(entry)
-    if not installed:
-        return InstallProbe(ok=False, detail=f"找不到命令 `{entry.command}`")
+    resolution = resolve_provider_binary(entry)
+    if not resolution.path:
+        return InstallProbe(
+            ok=False,
+            detail=f"找不到命令 `{entry.command}`",
+            binary=resolution,
+        )
     if entry.auth_probe:
         # 安装可达后再追加登录态探测：目前唯一实现是 kimi（离线探测，
         # 只看凭据文件存在性）；providers list / doctor / 启动自检三处
@@ -53,8 +61,12 @@ def probe_install(entry: ProviderEntry) -> InstallProbe:
 
         logged_in, reason = probe_login()
         if not logged_in:
-            return InstallProbe(ok=False, detail=f"已安装但未登录，请先运行 kimi login（{reason}）")
-    return InstallProbe(ok=True, detail=installed)
+            return InstallProbe(
+                ok=False,
+                detail=f"已安装但未登录，请先运行 kimi login（{reason}）",
+                binary=resolution,
+            )
+    return InstallProbe(ok=True, detail=resolution.path, binary=resolution)
 
 
 def build_provider(entry: ProviderEntry) -> Provider:

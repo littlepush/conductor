@@ -47,6 +47,7 @@ from baton.providers.human_request import (
     HumanRequestTerminated,
     normalize_zcode_permission,
     normalize_zcode_user_input,
+    replay_decision,
     translate_zcode_permission_answer,
     translate_zcode_user_input_answer,
 )
@@ -313,9 +314,16 @@ class ZcodeSession:
         - 决定是 terminate：以专用错误码应答（协议文档 §7.1.4），agent 收尾；
         - 没有 server 可询问（probe 模式）或本轮已结束：不挂起，直接以终止
           语义应答——agent 不悬挂。
+
+        zcode 的请求没有底层标识（tool_call_id 为空），不参与去重——下面
+        「复用上一次的决定」这一段对 zcode 恒不生效。
         """
+        decided = self._human_gate.reuse_decision(request)
+        if decided is not None:
+            return replay_decision(request, decided, translate)
         if not self._human_gate.waiting:
             self._human_gate.report(request)
+            self._human_gate.remember_terminate(request)
             raise HumanRequestTerminated()
         if not self._turn_active:
             raise HumanRequestTerminated()
@@ -625,6 +633,8 @@ class ZcodeSession:
             agent_session_id=self.agent_session_id,
             workdir=self._workdir,
         )
+        # 去重的键要用到 session id：同一进程内固定，绑定一次即可
+        self._human_gate.bind_session(turn.session_id)
         content, dropped = _content_from_blocks(blocks)
         for block_type in dropped:
             self._rpc.transport.stderr_tail.append(
