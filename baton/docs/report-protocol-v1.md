@@ -370,8 +370,8 @@ zcode 的 `interaction/requestPermission` 在 2026-10-22 用 zcode 3.15.3 真机
 | --- | --- | --- |
 | `interaction/requestProviderRuntimeHeaders`（zcode） | 取模型请求的运行时凭据 | 真机触发（zcode 3.15.x，2026-10-21 P0） |
 | `session/requestRuntimePreferences`（zcode） | 取运行时偏好 | 真机触发（zcode 3.15.x，2026-10-21 P0） |
-| `interaction/requestOfficialMcpAuthHeaders`（zcode） | 取 MCP 授权头 | 源码推断（真机未触发） |
-| `interaction/browserList` / `interaction/browserExecute`（zcode） | 浏览器控制 | 源码推断（真机未触发） |
+| `interaction/requestOfficialMcpAuthHeaders`（zcode） | 取 MCP 授权头 | 源码推断（zcode 3.15.3 真机未触发） |
+| `interaction/browserList` / `interaction/browserExecute`（zcode） | 浏览器控制 | 源码推断（zcode 3.15.3 真机未触发） |
 
 provider 声明之外的方法，一律按现状回「方法不存在」（-32601）。
 
