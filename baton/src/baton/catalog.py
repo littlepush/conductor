@@ -15,6 +15,11 @@ catalog 条目字段：
     metadata_collectors  采集通道声明（有序，首个为主通道；空 = 不支持 metadata 采集）
     default_mode  acp 模式专用：无 --agent 时建会话后默认切换的模式（如 yolo）
     auth_probe    安装探测通过后追加的登录态探测实现名（目前仅 "kimi"）
+
+可执行文件的解析顺序固定三层（设计决定 D-7）：本地覆盖（配置里的路径）>
+环境变量 BATON_PROVIDER_BIN_<provider 名大写> > PATH 查找。三层全失败时报错
+说明试过哪几层、怎么修——服务方式启动的进程不读 ~/.profile，PATH 往往不含
+~/.kimi-code/bin 这类用户目录，必须显式配置。
 """
 
 from __future__ import annotations
@@ -23,7 +28,17 @@ import os
 import shutil
 from dataclasses import dataclass, field, replace
 
+from baton.config import CONFIG_FILE
+
 EXIT_CODE_STARTUP_CHECK_FAILED = 2
+
+# 环境变量名的前缀：BATON_PROVIDER_BIN_<provider 名大写>
+ENV_PROVIDER_BIN_PREFIX = "BATON_PROVIDER_BIN_"
+
+# 三层的名字（doctor 输出与报错里用）
+SOURCE_OVERRIDE = "本地覆盖"
+SOURCE_ENV = "环境变量"
+SOURCE_PATH = "PATH 查找"
 
 
 class StartupCheckError(Exception):
@@ -125,11 +140,106 @@ def resolve(name: str) -> ProviderEntry:
     return entry
 
 
+@dataclass(frozen=True)
+class BinaryResolution:
+    """provider 可执行文件的解析结果。
+
+    path 是解析出的绝对路径（没解析到时是空串）；source 是命中哪一层；
+    attempts 逐条记下三层的尝试结果——报错时原样列出。
+    """
+
+    path: str = ""
+    source: str = ""
+    attempts: tuple[str, ...] = ()
+
+
+def provider_bin_env_name(provider_name: str) -> str:
+    """环境变量名：BATON_PROVIDER_BIN_<provider 名大写>（如 BATON_PROVIDER_BIN_KIMI）。"""
+    return ENV_PROVIDER_BIN_PREFIX + provider_name.upper()
+
+
+def resolve_provider_binary(entry: ProviderEntry) -> BinaryResolution:
+    """按三层顺序解析 provider 的可执行文件。
+
+    顺序固定（设计决定 D-7）：
+    1. 本地覆盖——配置（~/.config/baton/baton.toml）里写的 command 是路径时用它，
+       优先级最高；写了路径但文件不在就到此为止（不再往下找，既有行为）；
+    2. 环境变量 BATON_PROVIDER_BIN_<provider 名大写>——值必须是绝对路径；
+    3. PATH 查找（shutil.which）——缺省行为。
+
+    一层都没命中时返回 path 为空的解析结果，附带三层的尝试记录。
+    """
+    attempts: list[str] = []
+
+    # 第一层：本地覆盖（配置里的路径）
+    if "/" in entry.command:
+        if os.path.isfile(entry.command):
+            return BinaryResolution(
+                path=entry.command,
+                source=SOURCE_OVERRIDE,
+                attempts=tuple(attempts + [f"{SOURCE_OVERRIDE}：{entry.command}（文件存在）"]),
+            )
+        attempts.append(f"{SOURCE_OVERRIDE}：{entry.command}（文件不存在）")
+        return BinaryResolution(attempts=tuple(attempts))
+    attempts.append(f"{SOURCE_OVERRIDE}：未配置")
+
+    # 第二层：环境变量
+    env_name = provider_bin_env_name(entry.name)
+    env_value = os.environ.get(env_name, "").strip()
+    if not env_value:
+        attempts.append(f"{SOURCE_ENV} {env_name}：未设置")
+    elif not os.path.isabs(env_value):
+        attempts.append(f"{SOURCE_ENV} {env_name}：必须是绝对路径，得到「{env_value}」（已跳过）")
+    elif not os.path.isfile(env_value):
+        attempts.append(f"{SOURCE_ENV} {env_name}：{env_value}（文件不存在，已跳过）")
+    else:
+        return BinaryResolution(
+            path=env_value,
+            source=SOURCE_ENV,
+            attempts=tuple(attempts + [f"{SOURCE_ENV} {env_name}：{env_value}（文件存在）"]),
+        )
+
+    # 第三层：PATH 查找
+    found = shutil.which(entry.command)
+    if found:
+        return BinaryResolution(
+            path=found,
+            source=SOURCE_PATH,
+            attempts=tuple(attempts + [f"{SOURCE_PATH}：在 PATH 里找到 {found}"]),
+        )
+    attempts.append(f"{SOURCE_PATH}：PATH 里找不到 {entry.command}")
+    return BinaryResolution(attempts=tuple(attempts))
+
+
+def provider_binary_error(entry: ProviderEntry, resolution: BinaryResolution) -> str:
+    """三层都失败时的报错：说清试过哪几层、怎么修。
+
+    服务方式启动（launchctl / systemd）的进程不读 ~/.profile，PATH 里往往没有
+    ~/.kimi-code/bin 这类用户目录——这一句必须写进报错，否则用户会一直找
+    「明明装了为什么找不到」。
+    """
+    env_name = provider_bin_env_name(entry.name)
+    lines = [
+        f"provider {entry.name} 的可执行文件找不到（command：{entry.command}）",
+        "已依次尝试三层：",
+    ]
+    lines.extend(f"  - {attempt}" for attempt in resolution.attempts)
+    lines.append("修复办法（任选一种）：")
+    lines.append(f"  1. 把 {entry.name} 的安装目录加进启动环境的 PATH")
+    lines.append(f"  2. 设环境变量 {env_name}=<可执行文件的绝对路径>（必须是绝对路径）")
+    lines.append(f"  3. 在 {CONFIG_FILE} 里写本地覆盖：")
+    lines.append(f"     [providers.{entry.name}]")
+    lines.append('     command = "<可执行文件的绝对路径>"')
+    lines.append(
+        "注意：launchctl、systemd 这类服务方式启动的进程不读 ~/.profile，"
+        "PATH 往往不含用户自己的安装目录（例如 ~/.kimi-code/bin），必须显式配置。"
+    )
+    return "\n".join(lines)
+
+
 def check_install(entry: ProviderEntry) -> str | None:
     """安装校验：返回可执行文件的绝对路径；不可达返回 None。"""
-    if "/" in entry.command:
-        return entry.command if os.path.isfile(entry.command) else None
-    return shutil.which(entry.command)
+    return resolve_provider_binary(entry).path or None
 
 
 def fidelity_of(entry: ProviderEntry) -> str:
