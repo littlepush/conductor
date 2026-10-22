@@ -221,3 +221,23 @@ pause 等待（步骤声明 `on_human_request: "pause"`）：baton 挂起上报
 ## 8. 与 baton 的依赖边界
 
 podium **不 import** baton 包（测试亦不 import——聚合对齐用同源用例数据而非跨包引用）；只 spawn `baton` 可执行文件（`--baton-exec` / `PODIUM_BATON_EXEC` / PATH 查找），交互全部经冻结协议：WS attach / 命令 / 事件 + binding HTTP。baton 侧要求：含 D16 令牌支持（S1 前置合入）、`--agent` 参数（决策 11）与 `--thought-level` 参数（W5；podium 以 `--thought-level=<value>` 等号形式拼接透传发布请求的 `thought_level`，无法生效由 baton 降级 error 事件）。
+
+## 9. 实测记录规范
+
+本节管的是 podium 的实测记录：本文、api.md、templates.md 里写的实测结论按下面
+四条来写。baton 的文档里有同一份规范（`baton/docs/providers.md` 的「实测记录
+规范」一节），两边要求一致。
+
+- **凡涉及 agent 行为的结论，必须写明被测版本号**；「不存在」要写成「在
+  vX.Y.Z 上不存在」。agent 升级常常就改掉这类行为，不带版本号的否定结论会变成
+  误导后人的说法——P0 关于「opencode 的提问类工具在 ACP 下不产生反向请求」的
+  结论就是这样写进权威文档的，实际只对 v2.0.18 – v2.0.21 成立（v2.0.22 起
+  opencode 改走 `elicitation/create` 发提问）；
+- 版本之间行为不一致时**按版本分行记录**，不要合并成一行；
+- 没有真机数据的结论写「待补验」，并注明补验缺什么条件；
+- 依据列里出现「真机触发」时，同一行必须有版本号——「真机触发」只说明「在这个
+  版本上跑过」，不说明「在所有版本上都这样」，不写版本号的话，这一档表达的信息
+  量和「源码推断」差不了多少。
+
+要写的版本号是**被测 agent 的版本号**；结论同时依赖 baton 的行为时，把 baton 的
+版本号一并写上。
