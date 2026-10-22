@@ -124,7 +124,7 @@ pending ──spawn 成功──▶ running ──┬─ turn_finished(end_turn)
 并不代表 `turn_finished` 事件已经处理完——事件帧可能还留在 socket 里等着被读。
 服务端的 WebSocket 连接是在事件循环收尾时摘除的，连接摘除就等于这条连接上的
 帧全部处理完，所以等连接摘除即可（等待有上限，连接异常时不把对账卡死）。
-上表里的「无 turn_finished」指的是**排空之后仍然没有**——不然会把「还没处理」
+上面状态机图里的「无 turn_finished」指的是**排空之后仍然没有**——不然会把「还没处理」
 当成「没有」，读到的 `stop_reason` 是空，退出码 0 会被误判成 `incomplete`，
 模板里按 `cancelled` 做的转移就不命中。
 
