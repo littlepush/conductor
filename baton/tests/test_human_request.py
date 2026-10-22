@@ -664,6 +664,208 @@ async def test_acp_question_kimi_still_judged_as_question(tmp_path: Path) -> Non
     assert data["title"] == "AskUserQuestion"
 
 
+# ---- kimi 的表单形态（真实载荷来自 kimi 2.1.1 的抓包）----
+
+
+@pytest.mark.asyncio
+async def test_kimi_form_uses_message_as_description(tmp_path: Path) -> None:
+    """kimi 的表单：字段没有 description，正文取 params.message。
+
+    kimi 2.1.1 的表单与 opencode 有三处不同：没有自由填写字段、required 非空、
+    字段没有 description（正文在 params.message 里）。载荷取自真机抓包
+    （报告 .opencode/bugs/kimi-v211-question-verification.md §4.2）。
+    """
+    capture = tmp_path / "capture.jsonl"
+    scenario = _scenario_copy("kimi_elicit_question.jsonl", capture)
+    provider = _acp_provider(scenario)
+    await provider.start()
+    session = await provider.open_session(str(tmp_path), Binding(None))
+    turn = TurnContext(session_id="cs_1", provider="fake")
+    events = await _run_with_decision(session, turn, ("answer", "继续", ""))
+    await session.close()
+
+    data = _human_request_data(events)
+    assert data["kind"] == "question"
+    # 标题取字段的 title，正文回退取 params.message
+    assert data["title"] == "这次要继续吗？"
+    assert data["description"] == "这次要继续吗？"
+    # kimi 没有自由填写字段：选项里没有「(other)」那一项
+    assert data["options"] == ["继续", "暂停"]
+    # 底层请求标识带上（去重要用）
+    assert data["tool_call_id"] == "0:tool_2RBnb16tVBcJCPho6bbz59ue"
+
+
+@pytest.mark.asyncio
+async def test_kimi_form_answer_is_translated_to_field_content(tmp_path: Path) -> None:
+    """kimi 的表单：答案按字段名填进 content（q0）。"""
+    capture = tmp_path / "capture.jsonl"
+    scenario = _scenario_copy("kimi_elicit_question.jsonl", capture)
+    provider = _acp_provider(scenario)
+    await provider.start()
+    session = await provider.open_session(str(tmp_path), Binding(None))
+    turn = TurnContext(session_id="cs_1", provider="fake")
+    events = await _run_with_decision(session, turn, ("answer", "继续", ""))
+    await session.close()
+
+    records = _read_capture(capture)
+    assert len(records) == 1
+    assert records[0]["method"] == "elicitation/create"
+    response = records[0]["response"]
+    assert response is not None
+    assert response["result"] == {"action": "accept", "content": {"q0": "继续"}}
+    assert events[-1].event == EVENT_TURN_FINISHED
+
+
+def test_zcode_request_has_no_tool_call_id() -> None:
+    """zcode 的请求没有底层标识：tool_call_id 取 null，不参与去重。"""
+    from baton.providers.human_request import normalize_zcode_user_input
+
+    request = normalize_zcode_user_input(
+        {
+            "prompt": "要继续吗？",
+            "questions": [
+                {
+                    "header": "继续方式",
+                    "question": "要继续吗？",
+                    "options": [{"label": "继续", "value": "继续"}],
+                }
+            ],
+        },
+        "hr_1",
+    )
+    assert request.tool_call_id is None
+    assert request.to_payload()["tool_call_id"] is None
+
+
+# ---- 同一底层请求被重复上报时的去重与决定复用（设计决定 D-6）----
+
+
+@pytest.mark.asyncio
+async def test_repeated_request_with_same_tool_call_id_is_not_reported_twice(
+    tmp_path: Path,
+) -> None:
+    """同一个底层请求（toolCallId 相同）重复上报：只报一次，不重复问用户。
+
+    实测场景（kimi 2.1.1）：elicitation/create 被拒后 kimi 拿同一个 toolCallId
+    退回 session/request_permission 再问一次——baton 若如实上报就是两条人工
+    请求，用户会被问两遍。
+    """
+    capture = tmp_path / "capture.jsonl"
+    scenario = _scenario_copy("kimi_elicit_fallback.jsonl", capture)
+    provider = _acp_provider(scenario)
+    await provider.start()
+    session = await provider.open_session(str(tmp_path), Binding(None))
+    turn = TurnContext(session_id="cs_1", provider="fake")
+    events = await _run_with_decision(session, turn, ("answer", "继续", ""))
+    await session.close()
+
+    # 只上报了一条人工请求
+    requests = [event for event in events if event.event == EVENT_HUMAN_REQUEST]
+    assert len(requests) == 1
+    assert requests[0].data["tool_call_id"] == "0:tool_2RBnb16tVBcJCPho6bbz59ue"
+    # agent 那边两条请求都收到了应答
+    records = _read_capture(capture)
+    assert len(records) == 2
+    assert records[0]["method"] == "elicitation/create"
+    assert records[1]["method"] == "session/request_permission"
+    assert events[-1].event == EVENT_TURN_FINISHED
+
+
+@pytest.mark.asyncio
+async def test_repeated_request_reuses_answer_decision(tmp_path: Path) -> None:
+    """上次是回答且那个选项还在：原样重答那个选项，不再问用户。"""
+    capture = tmp_path / "capture.jsonl"
+    scenario = _scenario_copy("kimi_elicit_fallback.jsonl", capture)
+    provider = _acp_provider(scenario)
+    await provider.start()
+    session = await provider.open_session(str(tmp_path), Binding(None))
+    turn = TurnContext(session_id="cs_1", provider="fake")
+    events = await _run_with_decision(session, turn, ("answer", "继续", ""))
+    await session.close()
+
+    records = _read_capture(capture)
+    assert len(records) == 2
+    first = records[0]["response"]
+    assert first is not None
+    assert first["result"] == {"action": "accept", "content": {"q0": "继续"}}
+    # 第二条：沿用上次的答案（「继续」仍在这次的选项里）
+    second = records[1]["response"]
+    assert second is not None
+    assert second["result"] == {"outcome": {"outcome": "selected", "optionId": "q0_opt_0"}}
+    assert len([event for event in events if event.event == EVENT_HUMAN_REQUEST]) == 1
+
+
+@pytest.mark.asyncio
+async def test_repeated_request_reuses_terminate_decision(tmp_path: Path) -> None:
+    """上次是终止：同样以专用错误码 -32001 应答，agent 接着收尾。"""
+    capture = tmp_path / "capture.jsonl"
+    scenario = _scenario_copy("kimi_elicit_fallback.jsonl", capture)
+    provider = _acp_provider(scenario)
+    await provider.start()
+    session = await provider.open_session(str(tmp_path), Binding(None))
+    turn = TurnContext(session_id="cs_1", provider="fake")
+    events = await _run_with_decision(session, turn, ("terminate", "", ""))
+    await session.close()
+
+    records = _read_capture(capture)
+    assert len(records) == 2
+    for record in records:
+        response = record["response"]
+        assert response is not None
+        assert response["error"]["code"] == ERR_HUMAN_REQUEST_TERMINATED
+    # 终止的结论只上报一次
+    assert len([event for event in events if event.event == EVENT_HUMAN_REQUEST]) == 1
+    assert events[-1].event == EVENT_TURN_FINISHED
+
+
+@pytest.mark.asyncio
+async def test_repeated_request_with_changed_options_replies_terminated(
+    tmp_path: Path,
+) -> None:
+    """上次是回答但那个选项已不在：以 -32001 应答，消息注明选项已变化。
+
+    旧答案套不上新选项，继续等人工违背「不再问用户」的决定——如实终止。
+    """
+    capture = tmp_path / "capture.jsonl"
+    scenario = _scenario_copy("kimi_elicit_fallback_changed_options.jsonl", capture)
+    provider = _acp_provider(scenario)
+    await provider.start()
+    session = await provider.open_session(str(tmp_path), Binding(None))
+    turn = TurnContext(session_id="cs_1", provider="fake")
+    events = await _run_with_decision(session, turn, ("answer", "继续", ""))
+    await session.close()
+
+    records = _read_capture(capture)
+    assert len(records) == 2
+    second = records[1]["response"]
+    assert second is not None
+    assert second["error"]["code"] == ERR_HUMAN_REQUEST_TERMINATED
+    assert "选项已变化" in second["error"]["message"]
+    assert len([event for event in events if event.event == EVENT_HUMAN_REQUEST]) == 1
+
+
+@pytest.mark.asyncio
+async def test_request_without_tool_call_id_is_not_deduplicated(tmp_path: Path) -> None:
+    """请求没有底层标识：不参与去重，两条都照常上报。
+
+    zcode 没有这个概念（tool_call_id 取 null），照旧每次都上报。
+    """
+    capture = tmp_path / "capture.jsonl"
+    scenario = _scenario_copy("acp_repeat_without_tool_call_id.jsonl", capture)
+    provider = _acp_provider(scenario)
+    await provider.start()
+    session = await provider.open_session(str(tmp_path), Binding(None))
+    turn = TurnContext(session_id="cs_1", provider="fake")
+    events = await _run_with_decision(session, turn, ("answer", "继续", ""))
+    await session.close()
+
+    requests = [event for event in events if event.event == EVENT_HUMAN_REQUEST]
+    assert len(requests) == 2
+    assert requests[0].data["tool_call_id"] is None
+    assert requests[1].data["tool_call_id"] is None
+    assert len(_read_capture(capture)) == 2
+
+
 # ---- 全链路（mock server 驱动）----
 
 
@@ -742,6 +944,44 @@ async def test_e2e_human_request_terminate(tmp_path: Path, monkeypatch) -> None:
         records = _read_capture(capture)
         assert len(records) == 1
         assert records[0]["response"]["error"]["code"] == ERR_HUMAN_REQUEST_TERMINATED
+        assert server.event_types().count("turn_finished") == 1
+    finally:
+        await server.stop()
+
+
+@pytest.mark.asyncio
+async def test_e2e_same_question_is_asked_once(tmp_path: Path, monkeypatch) -> None:
+    """全链路：同一个问题只被问一次（kimi 退回老路时也不重复上报）。
+
+    实测场景（kimi 2.1.1）：elicitation/create 之后 kimi 拿同一个 toolCallId
+    退回 session/request_permission 再问一次。server 只该收到一条
+    human_request 事件、只该下发一条决定命令。
+    """
+    monkeypatch.setattr("baton.upstream.ws.BASE_BACKOFF", 0.05)
+    capture = tmp_path / "capture.jsonl"
+    scenario = _scenario_copy("kimi_elicit_fallback.jsonl", capture)
+    server = MockServer(human_request_decisions=[{"action": "answer", "choice": "继续"}])
+    await server.start()
+    try:
+        code = await _run_once(server, _entry("fake_kimi_hr", scenario), "cs_1", str(tmp_path))
+        assert code == 0
+        # 只上报了一次
+        requests = _events_of(server, "human_request")
+        assert len(requests) == 1
+        assert requests[0]["data"]["tool_call_id"] == "0:tool_2RBnb16tVBcJCPho6bbz59ue"
+        # 只下发了一次决定
+        assert len(server.human_request_commands) == 1
+        assert server.human_request_commands[0]["choice"] == "继续"
+        # agent 那边两条请求都收到了应答
+        records = _read_capture(capture)
+        assert len(records) == 2
+        assert records[0]["response"]["result"] == {
+            "action": "accept",
+            "content": {"q0": "继续"},
+        }
+        assert records[1]["response"]["result"] == {
+            "outcome": {"outcome": "selected", "optionId": "q0_opt_0"}
+        }
         assert server.event_types().count("turn_finished") == 1
     finally:
         await server.stop()

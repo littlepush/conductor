@@ -404,7 +404,11 @@ async def test_human_request_not_answered_without_decision(tmp_path: Path) -> No
 
 
 def test_human_request_payload_shape() -> None:
-    """归一后的载荷形态：五个字段，选项是文字列表（协议文档 §4.2）。"""
+    """归一后的载荷形态：六个字段，选项是文字列表（协议文档 §4.2）。
+
+    六个字段 = request_id / kind / title / description / options / tool_call_id。
+    tool_call_id 是底层请求标识（ACP 带值；zcode 无此概念，取 null）。
+    """
     request = HumanRequest(
         request_id="hr_1",
         kind="question",
@@ -420,6 +424,7 @@ def test_human_request_payload_shape() -> None:
         "title": "标题",
         "description": "正文",
         "options": ["继续", "停止"],
+        "tool_call_id": None,
     }
     # 按选项文字回找 provider 原始条目
     assert request.find_option("停止") == {"label": "停止"}

@@ -1,0 +1,3 @@
+{"op":"caps","resume":true,"loadSession":true,"agent_name":"Kimi Code CLI"}
+{"op":"server_request","method":"elicitation/create","timeout":30,"params":{"sessionId":"session_0a416b6f-10f6-4273-9ab4-355fbee21462","toolCallId":"0:tool_2RBnb16tVBcJCPho6bbz59ue","mode":"form","message":"这次要继续吗？","requestedSchema":{"type":"object","properties":{"q0":{"type":"string","title":"这次要继续吗？","oneOf":[{"const":"继续","title":"继续"},{"const":"暂停","title":"暂停"}]}},"required":["q0"]}}}
+{"op":"stop","stopReason":"end_turn"}
