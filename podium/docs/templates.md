@@ -61,7 +61,7 @@ a 的输出（未配置 final_response 的缺省行为，见 §5）。
 | `thought_level` | 字符串 / null | 否 | 语义与发布参数一致（human 步骤不得声明） |
 | `timeout_seconds` | 正数 / null | 否 | 步骤级超时；缺省不限时；到点终止进程，job 收口为 cancelled，转移条件可按 status=cancelled 路由（已交付） |
 | `config` | 字符串 | 是 | **步骤指令**——模板作者编写的唯一提示词内容，必填且非空（纯空白视为空）；不支持任何变量引用（§3） |
-| `extra_inputs` | 字符串列表 | 否 | 额外输入声明：读取哪些 key，按声明顺序注入拼接的「额外补充的信息」段（§4.2） |
+| `extra_inputs` | 字符串列表 | 否 | 额外输入声明：读取哪些 key，按声明顺序注入拼接的「额外补充的信息」段（§3） |
 | `output` | 对象 | 否 | 输出契约：`{"type": "marker", "name": …, "pattern": …}` 或 `{"type": "json", "name": …, "fields": […]}`（§6.1） |
 | `artifact` | 对象 | 否 | 产物写入声明：`name`（key，模板内唯一）、`update_mode`（`overwrite` 覆盖更新=缺省 / `append` 增量叠加）、`format`（可选，§6.2） |
 | `format_retries` | 整数 | 否 | 格式修复重试次数，0–2，缺省 1；同 job 重跑不新增行（已交付，见 §6.1 修复机制） |
@@ -391,8 +391,10 @@ agent 运行中可能自己发起需要人应答的请求（授权或提问）�
 时，问题依然交付给用户——turn 仍收尾为 `completed` + `stop_reason=human_request`，
 不按失败收尾。
 
-> 实测依据：三个 agent 收到 baton 的终止错误码后都不悬挂，但配合程度不同——
-> 有的把问题原文写进最终回复，有的只写一句「权限被拒绝」，有的没有任何输出。
+> 实测依据（2026-10-21 真机，opencode v2.0.18 / kimi 2.1.1 / zcode 3.15.x，
+> 明细见 `baton/docs/providers.md` 的「实测记录：agent 发起的人工请求」一节）：
+> 三个 agent 收到 baton 的终止错误码后都不悬挂，但配合程度不同——zcode 把问题
+> 原文写进最终回复，kimi 只写一句「权限被拒绝」，opencode 没有任何输出。
 > 因此「用事件原文合成回复」是「问题必达用户」的保证，不只是备用的手段。
 
 ### 8.3 pause 的等待语义
@@ -629,8 +631,8 @@ turn 全部记录可查询；重置的只有流程级的状态——循环预算
     },
     "manual_review": {
       "provider": "opencode", "agent": "saber",
-      "config": "本次工作流已停止自动推进，进入人工确认环节。请汇总当前各步骤进展、已有产物与需人工确认的事项，输出情况说明。",
-      "artifact": {"name": "delivery_report"}
+      "extra_inputs": ["plan"],
+      "config": "本次工作流已停止自动推进，进入人工确认环节。请汇总当前各步骤进展、已有方案与需人工确认的事项，输出情况说明。"
     }
   },
   "transitions": [
@@ -647,7 +649,8 @@ turn 全部记录可查询；重置的只有流程级的状态——循环预算
     {"from": "saber", "when": {"status": "failed"}, "to": "manual_review"},
     {"from": "saber", "when": {"status": "completed"}, "to": "verify"},
     {"from": "verify", "when": {"output.verdict": "通过"}, "to": null},
-    {"from": "verify", "when": "otherwise", "to": "failed", "message": "最终校验未通过"}
+    {"from": "verify", "when": "otherwise", "to": "failed", "message": "最终校验未通过"},
+    {"from": "manual_review", "when": {"status": "completed"}, "to": "failed", "message": "自动推进已停止，已由人工汇报步骤汇总进展，转入人工处理"}
   ]
 }
 ```
@@ -655,7 +658,12 @@ turn 全部记录可查询；重置的只有流程级的状态——循环预算
 要点：
 
 - 返工循环：clara 判「需修改」回 archer，预算 2 次；预算耗尽后该规则不再命中，
-  由 `otherwise` 默认规则转人工汇报（turn 不直接失败）；
+  由 `otherwise` 默认规则转人工汇报步骤；
+- 人工汇报步骤只汇报、不写产物：`delivery_report` 已由 saber 写入，产物 key 在
+  模板内必须唯一（§9），所以 manual_review 不再写它。它只读 `plan`
+  （`extra_inputs`）来汇总进展——人工介入时 saber 可能还没跑，`delivery_report`
+  未必有值。完成后走 `to: "failed"` 失败终止（§4.2 的第二种写法）：turn 失败、
+  回复为空，汇总内容在 job 记录与消息历史里查；
 - 非相邻依赖：即使流程走了两轮返工，cody 经 `extra_inputs: ["plan"]` 读到的
   也是 archer 最新一次的方案（overwrite 模式）；
 - final_response：流程最后一步是校验类步骤 verify，有价值的回复是 saber 的
