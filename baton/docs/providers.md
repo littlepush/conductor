@@ -26,6 +26,30 @@ zcode 的 full access 语义 = 执行模式词表中的 `yolo`（会话创建默
 即启动自检失败退出码 2）。`providers list` 对 zcode 列出的是解析出的完整启动
 链路（node 解释器、CLI 入口、provider 表路径），不可用时列出整条候选链。
 
+## 可执行文件的解析与部署要求
+
+baton 启动 provider 时要能找到它的可执行文件。解析顺序固定三层（2026-10-22
+定）：
+
+| 顺序 | 层 | 怎么配 | 说明 |
+| --- | --- | --- | --- |
+| 1 | 本地覆盖 | `~/.config/baton/baton.toml` 的 `[providers.<名字>]` 里 `command` 写绝对路径 | 优先级最高；写了路径就以它为准，文件不在即失败（不再往下找） |
+| 2 | 环境变量 | `BATON_PROVIDER_BIN_<provider 名大写>`（如 `BATON_PROVIDER_BIN_KIMI`） | 值必须是绝对路径；不是绝对路径或文件不在时跳过这一层 |
+| 3 | PATH 查找 | 无需配置 | 缺省行为，在 PATH 里找 `command` |
+
+三层都落空时报错（退出码 2）会写明：provider 名与试过的 command、已尝试的三
+层、修复办法三选一（把安装目录加进 PATH / 设环境变量 / 写本地覆盖），并提示
+**launchctl、systemd 这类服务方式启动的进程不读 `~/.profile`，PATH 往往不含
+`~/.kimi-code/bin` 这类用户目录**。
+
+`baton doctor` 逐 provider 输出可执行文件的命中层与绝对路径（`本地覆盖` /
+`环境变量` / `PATH 查找`），找不到时把修复办法一并列出——问题在部署检查阶段
+就能看见，不必等到 turn 失败。
+
+**部署要求**：启动 podium（进而 baton）的进程环境必须能解析全部已接入 provider
+的可执行文件。服务方式启动（launchctl / systemd）不读 `~/.profile`，必须显式
+配置 PATH，或用环境变量 / 本地覆盖指定绝对路径。
+
 ## 兼容补丁指南
 
 - 补丁协议：见 `baton/src/baton/providers/acp/patches/__init__.py`（五钩子 +
@@ -362,10 +386,30 @@ kimi 的 `--agent` 取值即权限模式清单（default / plan / auto / yolo）
 
 ### 安装与 PATH
 
-二进制官方安装位置 `~/.kimi-code/bin/kimi`（约 188MB 原生单文件），官方安装
-**不会**把它加入 shell 配置的 PATH。处置二选一：① 把 `~/.kimi-code/bin` 加入
-PATH；② 用本地覆盖 command（既有机制）指向绝对路径。baton 不做 kimi 专属的
-候选路径解析（不学 zcode）。
+被测版本 **kimi 2.1.1**（2026-10-22 复测），二进制官方安装位置
+`~/.kimi-code/bin/kimi`（约 188MB 原生单文件），官方安装**不会**把它加入
+shell 配置的 PATH。
+
+**这台机器上 catalog 的 `command="kimi"` 找不到它**：opencode 由 launchctl
+启动，那个进程拿到的 `PATH` 里没有 `~/.kimi-code/bin`；`~/.profile` 里有这一段
+`export PATH="/Users/<用户名>/.kimi-code/bin:$PATH"`（`~/.zprofile` 与 `~/.zshrc`
+里都没有），`source ~/.profile` 之后 `which kimi` 才能找到。**服务方式启动的
+进程不读 `~/.profile`**——这就是「明明装了却找不到命令 kimi」的真实原因。
+
+处置三选一（与上节「可执行文件的解析与部署要求」的三层一一对应）：
+
+1. 把 `~/.kimi-code/bin` 加进**启动 baton 的那个进程**的 PATH；
+2. 设环境变量 `BATON_PROVIDER_BIN_KIMI=/Users/<用户名>/.kimi-code/bin/kimi`
+   （必须是绝对路径）；
+3. 在 `~/.config/baton/baton.toml` 里写本地覆盖：
+
+   ```toml
+   [providers.kimi]
+   command = "/Users/<用户名>/.kimi-code/bin/kimi"
+   ```
+
+baton 不做 kimi 专属的候选路径解析（不学 zcode）——三层都落空时报错说明试过
+哪几层与怎么修。
 
 ### 已知边界与版本升级复核清单
 
@@ -388,8 +432,10 @@ v2.0.22 起才有**。
 
 2026-10-22 又对着真实 opencode v2.1.2 与 zcode 3.15.3 复测了一遍（抓包在
 `.opencode/tmp/ocq/`，不入版本库）：opencode 的提问链路逐项走通，zcode 的
-授权类 `interaction/requestPermission` 真机触发到了。那一轮本机没有装 kimi，
-kimi 那两行仍是 2026-10-21 P0 的实测结果。
+授权类 `interaction/requestPermission` 真机触发到了。那一轮没有跑 kimi——
+kimi 2.1.1 的复测在 2026-10-22 另做了一轮（报告
+`.opencode/bugs/kimi-v211-question-verification.md`），结论见下表的 kimi 两行
+与下面的「kimi 的提问有两条路」等几条。
 
 | provider | 反向请求方法 | 类别 | 专用错误码的反应 | turn 终态 | 依据 |
 | --- | --- | --- | --- | --- | --- |
@@ -398,7 +444,7 @@ kimi 那两行仍是 2026-10-21 P0 的实测结果。
 | opencode v2.0.22 | `elicitation/create`（form 模式，要求客户端声明 `elicitation.form`） | 提问 | 待补验（那一版只确认了提问请求本身，没测专用错误码 `-32001` 的反应） | 待补验 | 真机触发（提问请求本身已实测：错误码后的反应待补验） |
 | opencode v2.1.2 | `elicitation/create`（form 模式，要求客户端声明 `elicitation.form`） | 提问 | 该问题被当成「用户放弃了这个问题」：工具转 `failed`，报 "The user dismissed this question" | `cancelled`（无最终回复） | 真机触发（2026-10-22 复测：baton 正常产出 `turn_finished`，没有悬挂） |
 | kimi 2.1.1 | `session/request_permission` | 授权 | 该工具判失败，模型写一句「权限被拒绝」 | `end_turn` | 真机触发 |
-| kimi 2.1.1 | `session/request_permission`（同一方法，`toolCall.title` 是 "AskUserQuestion"） | 提问 | 该问题被判取消（agent 记 warn：`requestPermission (question) failed; dismissing`），工具状态仍是 completed；模型写一句「我已提出问题但你暂时未作答」 | `end_turn` | 真机触发 |
+| kimi 2.1.1 | `session/request_permission`（同一方法，`toolCall.title` 是 "AskUserQuestion"）；客户端声明 `elicitation.form`（规范形态 `{"form": {}}`）时提问改走 `elicitation/create` | 提问 | 该问题被判取消（agent 记 warn：`requestPermission (question) failed; dismissing`），工具状态仍是 completed；模型写一句「我已提出问题但你暂时未作答」 | `end_turn` | 真机触发（kimi 2.1.1，2026-10-22 复测：三种能力声明形态都实测过） |
 | zcode 3.15.x | `interaction/requestUserInput` | 提问 | 该工具判失败，**模型把问题原文写进最终回复** | `turn.completed`（成功） | 真机触发 |
 | zcode 3.15.3 | `interaction/requestPermission` | 授权 | 待补验（2026-10-22 复测只验了下发答案后的放行路径，没测专用错误码 `-32001` 的反应） | 待补验 | 真机触发（zcode 3.15.3，会话执行模式 `build` / `guarded` 才触发；`yolo` 下不触发） |
 
@@ -436,6 +482,22 @@ kimi 那两行仍是 2026-10-21 P0 的实测结果。
   `toolCall.title` 区分：等于 "AskUserQuestion" 是提问类，其余是授权类。提问类
   的选项 `optionId` 形如 `q0_opt_0` / `q0_skip`，`name` 是问题选项文字
   （如 "继续" / "暂停" / "Skip"），问题正文在 `toolCall.content` 的嵌套文本里；
+- **kimi 的提问有两条路，取决于客户端能力声明**（2026-10-22 真机复测，
+  kimi 2.1.1）：客户端在 initialize 里声明 `elicitation.form`（**规范形态**
+  `{"form": {}}`，baton 用的就是这个）时，提问走 `elicitation/create`；不声明时
+  走 `session/request_permission`（`toolCall.title` 是 "AskUserQuestion"）。
+  布尔形态 `{"form": true}` 不算数——kimi 认的是「`form` 是非空对象」，声明成
+  布尔仍然走老方法。**在 kimi 2.1.1 上**，两种路径都实测触发到；
+- **`elicitation/create` 被拒后 kimi 会退回老路**（2026-10-22 真机复测，
+  kimi 2.1.1）：kimi 拿**同一个 `toolCallId`** 退回 `session/request_permission`
+  再问一次（kimi 自己的 stderr：`acp: elicitation/create failed; falling back to
+  request_permission`），于是**同一个问题会被上报两次人工请求**，两条的选项
+  列表还不一样（`["继续","暂停"]` 与 `["继续","暂停","Skip"]`）。baton 按协议
+  文档 §7.1.6 的规则处理：同一个 `toolCallId` 只上报一次、不再问用户；
+- **kimi 的表单与 opencode 的表单有三处不同**（2026-10-22 真机复测，
+  kimi 2.1.1）：没有自由填写字段（没有 `<字段名>_custom`）、`required` 非空、
+  字段没有 `description`（正文在 `params.message` 里）——归一时描述为空就回退
+  取 `params.message`；
 - **zcode 的 `interaction/*` 方法共 7 个**，其中人工请求类只有 2 个
   （`requestUserInput` 提问、`requestPermission` 授权）；另外
   `requestProviderRuntimeHeaders`（取运行时凭据）与
