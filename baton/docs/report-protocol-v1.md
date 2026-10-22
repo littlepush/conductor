@@ -3,9 +3,9 @@
 | 项目 | 内容 |
 | --- | --- |
 | 协议版本 | 1（`protocol` 字段恒为 1） |
-| 状态 | **已冻结**（P6 定稿；baton 侧实现与本文件一一对应，server 侧按本文件实现）；2026-10-21 按 P0 实测结论增补 §7.1（各 provider 人工请求的触发方法集合、载荷归一与应答形态、应答 agent 的专用错误码）；同日按 P1 实现增补 §3 命令表（`human_request_resolve`）与 §5.2 事件表（`human_request`，移除 `permission_request` 占位条目），协议版本不变；同日按 opencode 提问问题的排查结论修正 §7.1（opencode 的提问类方法改为 `elicitation/create`，并给 opencode 的结论补上版本号），协议版本不变 |
+| 状态 | **已冻结**（P6 定稿；baton 侧实现与本文件一一对应，server 侧按本文件实现）；2026-10-21 按 P0 实测结论增补 §7.1（各 provider 人工请求的触发方法集合、载荷归一与应答形态、应答 agent 的专用错误码）；同日按 P1 实现增补 §3 命令表（`human_request_resolve`）与 §5.2 事件表（`human_request`，移除 `permission_request` 占位条目），协议版本不变；同日按 opencode 提问问题的排查结论修正 §7.1（opencode 的提问类方法改为 `elicitation/create`，并给 opencode 的结论补上版本号），协议版本不变；2026-10-22 按真机复测结论更正 §7.1（zcode 授权类改成真机触发并写明触发条件；opencode v2.1.2 的提问类错误码反应补上实测结论），协议版本不变 |
 | 权威性 | 本文件是 baton ↔ server 交互的唯一权威规范；与设计文档冲突时以本文件 + 代码为准 |
-| 最后更新 | 2026-10-21（P1 审阅后补：§7.1.5 增「baton 侧不设内部超时」一条——超时与终止由 server 侧负责，避免 P2 / P3 的实现者误以为 baton 会自己计时；另修正测试注释里的用词。同日按 opencode 提问问题的排查结论修正 §7.1.1 / §7.1.2 / §7.1.3 / §7.1.4：opencode 的提问类请求改走 `elicitation/create`，所有 opencode 结论补上版本号。协议仍为 1，版本规则不变） |
+| 最后更新 | 2026-10-22（按真机复测结论更正 §7.1.1 / §7.1.2 / §7.1.3 / §7.1.4：zcode 授权类 `interaction/requestPermission` 从「源码推断」改成「真机触发」（zcode 3.15.3，会话执行模式 `build` / `guarded` 时触发，`yolo` 下不触发），并更正之前把 headless 自动放行范围说反的说法；opencode 提问类在 v2.1.2 上以专用错误码终止的收尾行为补上实测结论；表单字段的多选形态（`type` 是 `array`）如实记为待补。协议仍为 1，版本规则不变。2026-10-21（P1 审阅后补：§7.1.5 增「baton 侧不设内部超时」一条——超时与终止由 server 侧负责，避免 P2 / P3 的实现者误以为 baton 会自己计时；另修正测试注释里的用词。同日按 opencode 提问问题的排查结论修正 §7.1.1 / §7.1.2 / §7.1.3 / §7.1.4：opencode 的提问类请求改走 `elicitation/create`，所有 opencode 结论补上版本号。协议仍为 1，版本规则不变） |
 
 > 版本规则：v1 阶段完全不考虑兼容性，字段随需增删；将来大规模发布时由用户明确
 > 通知再启用版本升级（`protocol` 字段届时递增）。
@@ -311,6 +311,13 @@ opencode 的提问类反向请求另在 2026-10-21 用 v2.0.22 与 v2.1.2 复测
 `.opencode/debug/`，不入版本库）：**v2.0.18 – v2.0.21 没有提问类反向请求，
 v2.0.22 起才有**。本节各表里凡涉及 opencode 提问类的结论都标了版本号。
 
+2026-10-22 又对着真实 opencode v2.1.2 与 zcode 3.15.3 复测了一遍（抓包见
+`.opencode/tmp/ocq/`，不入版本库）：opencode 的提问链路逐项走通（能力声明、
+提问请求、归一上报、下发答案、以专用错误码终止），zcode 的授权类
+`interaction/requestPermission` 也真机触发到了——触发条件是**会话的执行模式**
+（`build` / `guarded`），`yolo`（baton 建会话时的默认）下不触发。那一轮本机
+没有装 kimi，kimi 的结论仍是 2026-10-21 P0 那轮的实测结果。
+
 **依据强度**（本节各表都带「依据」列，实施时按它决定要不要先补验证）：
 
 | 依据 | 含义 |
@@ -323,9 +330,9 @@ v2.0.22 起才有**。本节各表里凡涉及 opencode 提问类的结论都标
 
 | provider | 授权类方法 | 提问类方法 | 依据 |
 | --- | --- | --- | --- |
-| opencode（acp） | `session/request_permission` | `elicitation/create`（form 模式）——**要求客户端声明 `elicitation.form`**，客户端不声明 opencode 就不发提问请求 | 真机触发（opencode v2.0.22 与 v2.1.2 实测触发到；v2.0.18 – v2.0.21 实测没有提问类反向请求） |
-| kimi（acp） | `session/request_permission`（授权类：`toolCall.title` 是工具名，如 "Bash"） | `session/request_permission`（提问类：同一方法，`toolCall.title` 是 "AskUserQuestion"） | 真机触发（两类都触发到） |
-| zcode | `interaction/requestPermission` | `interaction/requestUserInput` | `requestUserInput` 真机触发；**`requestPermission` 是源码推断**（见下） |
+| opencode（acp） | `session/request_permission` | `elicitation/create`（form 模式）——**要求客户端声明 `elicitation.form`**，客户端不声明 opencode 就不发提问请求 | 真机触发（opencode v2.0.22 与 v2.1.2 实测触发到，v2.1.2 上 2026-10-22 逐项复测通过；v2.0.18 – v2.0.21 实测没有提问类反向请求） |
+| kimi（acp） | `session/request_permission`（授权类：`toolCall.title` 是工具名，如 "Bash"） | `session/request_permission`（提问类：同一方法，`toolCall.title` 是 "AskUserQuestion"） | 真机触发（kimi 2.1.1，两类都触发到） |
+| zcode | `interaction/requestPermission` | `interaction/requestUserInput` | 真机触发（zcode 3.15.x，2026-10-21 P0；授权类在 zcode 3.15.3 上 2026-10-22 复测也触发到了，触发条件是会话执行模式 `build` / `guarded`，`yolo` 下不触发） |
 
 opencode 的两个要点：
 
@@ -341,23 +348,28 @@ opencode 的两个要点：
   （真正的问题）。前一条 baton **直接自动放行一次**（应答
   `{"outcome": {"outcome": "selected", "optionId": "once"}}`，即 allow_once，
   绝不回 allow_always），**不上报成人工请求**；后一条照常挂起上报。
+  （v2.1.2 上复测确认：放行后 opencode 紧接着发出提问请求，整轮只有 1 条
+  `human_request` 事件，对应的是 `elicitation/create` 那条。）
 
-zcode 的 `interaction/requestPermission` 本轮真机没有触发过：headless 模式下
-除 `CreateWorkflow` / `AmendWorkflow` 外的工具一律自动放行，而本机 zcode 没装
-这两个工具（实测：模型回报「没有名为 CreateWorkflow 的工具」）。它的载荷与
-应答形态取自 zcode 源码，**P1 实施前需补一次真机验证**。
+zcode 的 `interaction/requestPermission` 在 2026-10-22 用 zcode 3.15.3 真机
+触发到了，触发条件是**会话的执行模式**：改成 `build`（改文件前先问）或
+`guarded`（遇到识别出的危险命令才问）就会触发；`yolo`（全放行，baton 建会话
+时用的就是这个）下不触发。**之前那轮的说法方向说反了**：headless 的自动放行
+清单只覆盖 `CreateWorkflow` / `AmendWorkflow` 这两个工具，**其余工具一律走
+真正的授权请求**，不是「除这两个之外都自动放行」——早前几轮触发不了，真正
+原因是会话执行模式是 `yolo`。实测的载荷与应答形态与下面 §7.1.2 / §7.1.3
+两张表里原来标注「源码推断」的写法完全一致。
 
-> **待补项（2026-10-21，P1 实施后仍未补上）**：zcode 授权类的真机验证尚未做
-> ——本机 zcode 仍缺 `CreateWorkflow` / `AmendWorkflow` 工具，headless 模式下
-> 触发不了授权请求。实现按上表的「源码推断」形态落地，协议文档中的「源码推断」
-> 标注保持不变；补测条件具备后再补一次真机验证。
+> **补充（2026-10-22）**：zcode 授权类的真机验证已补上（zcode 3.15.3，
+> 会话执行模式 `build` / `guarded`）。补测条件是「把会话执行模式从 `yolo`
+> 改成 `build` 或 `guarded`」，不是「本机缺两个工具」。
 
 **不属于人工请求**、维持现状应答的方法（勿并入上表）：
 
 | 方法 | 性质 | 依据 |
 | --- | --- | --- |
-| `interaction/requestProviderRuntimeHeaders`（zcode） | 取模型请求的运行时凭据 | 真机触发 |
-| `session/requestRuntimePreferences`（zcode） | 取运行时偏好 | 真机触发 |
+| `interaction/requestProviderRuntimeHeaders`（zcode） | 取模型请求的运行时凭据 | 真机触发（zcode 3.15.x，2026-10-21 P0） |
+| `session/requestRuntimePreferences`（zcode） | 取运行时偏好 | 真机触发（zcode 3.15.x，2026-10-21 P0） |
 | `interaction/requestOfficialMcpAuthHeaders`（zcode） | 取 MCP 授权头 | 源码推断（真机未触发） |
 | `interaction/browserList` / `interaction/browserExecute`（zcode） | 浏览器控制 | 源码推断（真机未触发） |
 
@@ -383,11 +395,11 @@ agent。声明之外的方法直接回「方法不存在」，与本节表格一
 
 | provider / 方法 | kind | title | description | options | 依据 |
 | --- | --- | --- | --- | --- | --- |
-| ACP `session/request_permission`，授权类（opencode / kimi） | permission | `toolCall.title`（opencode 是命令串，kimi 是工具名） | `toolCall.content` 里的文本（kimi 是嵌套内容块，取内层 text；取不到时改用 `title` + `rawInput`） | `params.options[].name`（按出现顺序；选项的 `kind` 决定允许 / 拒绝语义，`optionId` 用于回选） | 真机触发 |
-| ACP `session/request_permission`，提问类（kimi） | question | `toolCall.title`（恒为 "AskUserQuestion"） | `toolCall.content` 里的文本（问题正文，kimi 是嵌套内容块，取内层 text） | `params.options[].name`（问题选项文字，如 "继续" / "暂停" / "Skip"；`optionId` 形如 `q0_opt_0`、`q0_skip`，回选时原样带回） | 真机触发 |
+| ACP `session/request_permission`，授权类（opencode / kimi） | permission | `toolCall.title`（opencode 是命令串，kimi 是工具名） | `toolCall.content` 里的文本（kimi 是嵌套内容块，取内层 text；取不到时改用 `title` + `rawInput`） | `params.options[].name`（按出现顺序；选项的 `kind` 决定允许 / 拒绝语义，`optionId` 用于回选） | 真机触发（opencode v2.0.18 / kimi 2.1.1） |
+| ACP `session/request_permission`，提问类（kimi） | question | `toolCall.title`（恒为 "AskUserQuestion"） | `toolCall.content` 里的文本（问题正文，kimi 是嵌套内容块，取内层 text） | `params.options[].name`（问题选项文字，如 "继续" / "暂停" / "Skip"；`optionId` 形如 `q0_opt_0`、`q0_skip`，回选时原样带回） | 真机触发（kimi 2.1.1） |
 | ACP `elicitation/create`，提问类（opencode） | question | `requestedSchema.properties` 里第一个非自由填写字段的 `title`（字段名形如 `q0`、`q1`；`*_custom` 的自由填写字段跳过） | 同一字段的 `description`（问题正文） | 同一字段 `oneOf[]` 里每一项的 `const`（没有 `oneOf` 时取 `enum`；多选字段取 `items` 里的值）；自由填写字段（`<字段名>_custom`）的 `title` 作为最后一个选项 | 真机触发（opencode v2.0.22 / v2.1.2） |
-| zcode `interaction/requestUserInput` | question | `prompt`（无则取 `questions[0].header`） | `questions[0].question`；多个问题时按顺序拼接 | `questions[].options[].label`（同一问题下按顺序铺平；`value` 与 `label` 相同） | 真机触发 |
-| zcode `interaction/requestPermission` | permission | `toolName` | `reason` | `options[].name`（每个选项自带 `response` 对象，放行时原样回给 zcode） | **源码推断**（真机未触发） |
+| zcode `interaction/requestUserInput` | question | `prompt`（无则取 `questions[0].header`） | `questions[0].question`；多个问题时按顺序拼接 | `questions[].options[].label`（同一问题下按顺序铺平；`value` 与 `label` 相同） | 真机触发（zcode 3.15.x，2026-10-21 P0） |
+| zcode `interaction/requestPermission` | permission | `toolName` | `reason` | `options[].name`（每个选项自带 `response` 对象，放行时原样回给 zcode） | 真机触发（zcode 3.15.3，载荷形态与之前标注「源码推断」时写的完全一致） |
 
 **ACP 提问类与授权类用的是同一个方法**（`session/request_permission`），靠
 `toolCall.title` 区分：等于 "AskUserQuestion" 是提问类，其余是授权类（真机
@@ -404,6 +416,13 @@ agent。声明之外的方法直接回「方法不存在」，与本节表格一
 自由填写字段）：客户端无从选择，只能终止本轮——给出任何选项都会被回绝为参数
 非法（`-32602`）。
 
+**多选字段（`type` 是 `array`）还没有真机数据**：opencode 的 `question` 工具只
+产出单选字段——9 份真实载荷（`requestedSchema.properties` 里只有 `q0`，`type`
+是 `string`，与自由填写字段 `q0_custom`）里一次都没有出现过 `type` 是 `array`
+的字段。上表里「多选字段取 `items` 里的值」是按 JSON 结构写的防护写法，在
+opencode 上还没有对应的真实载荷可以验证，如实记为**待补**——缺的条件是
+「opencode 侧要能产出 `type` 是 `array` 的提问字段」。
+
 载荷里的 `sessionId` / `toolCallId` / `turnId` / `requestId` 等字段不进入归一
 形态，但需原样保留以便回指（zcode 的 `requestId` 是它自己生成的应答关联键）。
 
@@ -413,13 +432,18 @@ agent。声明之外的方法直接回「方法不存在」，与本节表格一
 
 | provider / 方法 | 应答格式 | 依据 |
 | --- | --- | --- |
-| ACP `session/request_permission` | `{"outcome": {"outcome": "selected", "optionId": "<选中的 optionId>"}}` | 真机验证（opencode / kimi 都按 optionId 选中后继续执行） |
+| ACP `session/request_permission` | `{"outcome": {"outcome": "selected", "optionId": "<选中的 optionId>"}}` | 真机验证（opencode v2.0.18 / kimi 2.1.1 都按 optionId 选中后继续执行） |
 | ACP `session/request_permission`，取消 | `{"outcome": {"outcome": "cancelled"}}` | 规范（ACP 规范定义，本次未真机验证） |
-| ACP `session/request_permission`，opencode 的提问授权请求 | `{"outcome": {"outcome": "selected", "optionId": "<allow_once 那项的 optionId>"}}`（baton 自动放行，只放这一次，绝不回 allow_always） | 真机验证（opencode v2.0.22 + `permission.question=ask`：放行后 opencode 继续发提问） |
+| ACP `session/request_permission`，opencode 的提问授权请求 | `{"outcome": {"outcome": "selected", "optionId": "<allow_once 那项的 optionId>"}}`（baton 自动放行，只放这一次，绝不回 allow_always） | 真机验证（opencode v2.0.22 与 v2.1.2 + `permission.question=ask`：放行后 opencode 继续发提问） |
 | ACP `elicitation/create` | `{"action": "accept", "content": {"<字段名>": "<答案>"}}`（`content` 的键名就是 `requestedSchema` 里的字段名；多选字段的值是数组） | 真机验证（opencode v2.0.22 / v2.1.2：工具变 completed，答案回到模型） |
 | ACP `elicitation/create`，取消 | `{"action": "decline"}`（拒绝）或 `{"action": "cancel"}`（取消） | 规范（ACP 规范定义，本次未真机验证） |
-| zcode `interaction/requestUserInput` | `{"action": "accept", "content": {"answer": "<答案>"}}`（放弃用 `{"action": "decline"}`） | 真机验证（模型收到了答案并继续） |
-| zcode `interaction/requestPermission` | 选中选项自带的 `response` 对象（如 `{"decision": "allow", "reason": "Approved once"}`），原样回给 zcode | **源码推断**（真机未触发） |
+| zcode `interaction/requestUserInput` | `{"action": "accept", "content": {"answer": "<答案>"}}`（放弃用 `{"action": "decline"}`） | 真机验证（zcode 3.15.x，2026-10-21 P0：模型收到了答案并继续） |
+| zcode `interaction/requestPermission` | 选中选项自带的 `response` 对象（如 `{"decision": "allow", "reason": "Approved once"}`），原样回给 zcode | 真机验证（zcode 3.15.3：选中「Allow once」后原样回该选项自带的 `response` 对象，工具照常执行） |
+
+**zcode 授权类的选项数量不是固定的三个**：`build` 模式下是三个（Allow once /
+Always allow in this project / Deny）；`guarded` 模式下的高风险命令只有两个
+（Allow once / Deny），**没有「Always allow in this project」**——不能假设授权
+请求一定带三个选项。
 
 **终止（不允许等待人工）**——用专用错误码应答，见 7.1.4。
 
@@ -447,23 +471,37 @@ agent。声明之外的方法直接回「方法不存在」，与本节表格一
 | 语义 | 本环境不允许等待人工，请结束本轮并把问题写进最终回复 |
 | 适用范围 | baton 应答 agent 的反向请求时使用。**不属于 §5.2 的 envelope error 码集合**（那套是 baton 上报 server 的事件码，两套码互不相干） |
 
-实测反应（2026-10-21，三个 agent 均接受该码、均不悬挂）：
+实测反应（2026-10-21 的 P0 一轮与 2026-10-22 的复测一轮，均不悬挂）：
 
 | agent / 场景 | 反应 | turn 终态 | 依据 |
 | --- | --- | --- | --- |
-| kimi，授权类 | 该工具判失败，模型写一句「权限被拒绝」的说明 | `end_turn` | 真机触发 |
-| kimi，提问类 | 该问题被判「取消」（agent 记 warn：`requestPermission (question) failed; dismissing`），工具状态仍是 completed；模型写一句「我已提出问题但你暂时未作答」 | `end_turn` | 真机触发 |
-| opencode，授权类 | 该工具判失败，无后续输出 | `cancelled`（无最终回复） | 真机触发 |
+| kimi，授权类 | 该工具判失败，模型写一句「权限被拒绝」的说明 | `end_turn` | 真机触发（kimi 2.1.1） |
+| kimi，提问类 | 该问题被判「取消」（agent 记 warn：`requestPermission (question) failed; dismissing`），工具状态仍是 completed；模型写一句「我已提出问题但你暂时未作答」 | `end_turn` | 真机触发（kimi 2.1.1） |
+| opencode，授权类 | 该工具判失败，无后续输出 | `cancelled`（无最终回复） | 真机触发（opencode v2.0.18） |
 | opencode，提问类（v2.0.18 – v2.0.21） | 那几个版本没有提问类反向请求：工具直接失败（报 "The user dismissed this question"） | `cancelled` | 真机触发（v2.0.18 / v2.0.21） |
-| opencode，提问类（v2.0.22 起，走 `elicitation/create`） | 待补验：本机 opencode 尚未升级到 v2.0.22，专用错误码后的反应没有真机数据（baton 侧行为已由自动化测试覆盖） | 待补验 | 待补验 |
-| zcode，提问类 | 该工具判失败，**模型把问题原文写进最终回复** | `turn.completed`（成功） | 真机触发 |
+| opencode，提问类（走 `elicitation/create`，v2.0.22 起才有） | 该问题被当成「用户放弃了这个问题」：工具转 `failed`，报 "The user dismissed this question" | `cancelled`（无最终回复） | 真机触发（opencode v2.1.2，2026-10-22 复测：baton 正常产出 `turn_finished`，没有悬挂；v2.0.22 上只确认了提问请求本身） |
+| zcode，提问类 | 该工具判失败，**模型把问题原文写进最终回复** | `turn.completed`（成功） | 真机触发（zcode 3.15.x，2026-10-21 P0） |
+
+2026-10-22 那轮只测了 opencode v2.1.2 与 zcode 3.15.3，本机没有装 kimi，
+上表 kimi 那两行仍是 2026-10-21 P0 的实测结果（kimi 2.1.1），那一轮没有复测。
+
+**两件容易混的事**（opencode v2.1.2）：
+
+- 「客户端**没有**声明 `elicitation.form`」时，opencode 取消表单、让模型自己拿
+  主意（错误信息是 "The question couldn't be shown to the user in this client"），
+  终态是 `end_turn`；
+- 「客户端**声明了**能力、但用 `-32001` 拒绝应答」时，opencode 把提问当成用户
+  放弃，终态是 `cancelled`（上表「走 `elicitation/create`」那一行）。
+
+这两种情形终态不同，不要混。
 
 因此「问题必定到达用户」不能只靠 agent 配合：zcode 会照做，kimi 与 opencode
 v2.0.18 – v2.0.21 不会（kimi 提问类被取消时，模型说的是「你暂时未作答」，问题
 原文并没有进最终回复）。opencode v2.0.22 起会把提问发出来（走
-`elicitation/create`），但专用错误码后的收尾行为还没补验。收尾时用
-`human_request` 事件里的原文补上（优先取该 job 最终 assistant 消息，为空或不含
-问题时用事件的 `title + description` 合成）。
+`elicitation/create`），但用专用错误码终止时（v2.1.2 实测）终态是 `cancelled`，
+问题原文同样没有进最终回复。收尾时用 `human_request` 事件里的原文补上（优先取
+该 job 最终 assistant 消息，为空或不含问题时用事件的 `title + description`
+合成）。
 
 #### 7.1.5 挂起期间的行为（P1 实现）
 
