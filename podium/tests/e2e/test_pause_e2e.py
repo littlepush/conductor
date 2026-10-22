@@ -48,6 +48,19 @@ PAUSE_PIPELINE = {
     ],
 }
 
+# 步骤级超时的模板：ask 步骤 2 秒到点被取消，转移按 status=cancelled 路由
+STEP_TIMEOUT_TEMPLATE = {
+    **PAUSE_PIPELINE,
+    "steps": {
+        **PAUSE_PIPELINE["steps"],
+        "ask": {**PAUSE_PIPELINE["steps"]["ask"], "timeout_seconds": 2},
+    },
+    "transitions": [
+        {"from": "ask", "when": {"status": "cancelled"}, "to": "next"},
+        {"from": "next", "when": {"status": "completed"}, "to": None},
+    ],
+}
+
 
 def orch_config(podium_config):
     from dataclasses import replace
@@ -357,19 +370,8 @@ async def test_pause_wait_step_timeout(podium_config, tmp_path) -> None:
         },
     )
     podium_config = orch_config(podium_config)
-    template = {
-        **PAUSE_PIPELINE,
-        "steps": {
-            **PAUSE_PIPELINE["steps"],
-            "ask": {**PAUSE_PIPELINE["steps"]["ask"], "timeout_seconds": 2},
-        },
-        "transitions": [
-            {"from": "ask", "when": {"status": "cancelled"}, "to": "next"},
-            {"from": "next", "when": {"status": "completed"}, "to": None},
-        ],
-    }
     async with running_podium(podium_config, spawn_env={"ORCH_SCRIPT_DIR": str(script_dir)}) as pod:
-        await create_template(pod, template)
+        await create_template(pod, STEP_TIMEOUT_TEMPLATE)
         session_id = await make_session(pod.store, default_provider="fake")
         turn_id = await publish(pod, session_id, tmp_path, "pause-pipeline")
         await wait_job_status(pod, session_id, turn_id, "waiting_human")
@@ -382,6 +384,61 @@ async def test_pause_wait_step_timeout(podium_config, tmp_path) -> None:
         # 等待信息随 job 结束清空
         assert jobs[0]["wait_kind"] is None
         assert jobs[0]["waiting_request"] is None
+
+
+@pytest.mark.asyncio
+async def test_pause_wait_step_timeout_with_slow_event_handling(
+    podium_config, tmp_path, monkeypatch
+) -> None:
+    """步骤级超时 + 事件处理被拖慢：job 终态仍是 cancelled，turn 仍是 completed。
+
+    这一条守的是「退出码对账之前要等 baton 的事件流排空」：baton 上报
+    turn_finished(cancelled) 之后才退出，进程退出被观测到的时刻，这个事件
+    可能还在服务端排队处理。少了等事件排空这一步，stop_reason 会读成空，
+    退出码 0 被判成 incomplete，模板里按 cancelled 做的转移不命中，turn
+    被记成 failed(no_transition)。
+
+    拖慢的办法是在服务端处理 turn_finished 事件时注入一段可控延迟——真实
+    竞态窗口只有十几毫秒，不放大就抓不到。
+    """
+    from podium.internal import baton_ws
+
+    original_handle_event = baton_ws._handle_event
+
+    async def slow_handle_event(app, conn, ctx, message):
+        if message.get("event") == "turn_finished":
+            # 模拟机器繁忙时数据库写入变慢
+            await asyncio.sleep(0.3)
+        return await original_handle_event(app, conn, ctx, message)
+
+    monkeypatch.setattr(baton_ws, "_handle_event", slow_handle_event)
+
+    script_dir = tmp_path / "orch-scripts"
+    write_scripts(
+        script_dir,
+        {
+            "ask": [
+                {
+                    "human_request": QUESTION_REQUEST,
+                    "human_request_decision_timeout": 30,
+                    "texts": ["不该执行"],
+                }
+            ],
+            "next": [{"texts": ["不该执行"]}],
+        },
+    )
+    podium_config = orch_config(podium_config)
+    async with running_podium(podium_config, spawn_env={"ORCH_SCRIPT_DIR": str(script_dir)}) as pod:
+        await create_template(pod, STEP_TIMEOUT_TEMPLATE)
+        session_id = await make_session(pod.store, default_provider="fake")
+        turn_id = await publish(pod, session_id, tmp_path, "pause-pipeline")
+        await wait_job_status(pod, session_id, turn_id, "waiting_human")
+        detail = await wait_turn_terminal(pod, session_id, turn_id, timeout=20)
+        # 事件处理被拖慢也不影响对账结果：job 仍是 cancelled，转移照常命中
+        assert detail["status"] == "completed"
+        jobs = await get_jobs(pod, session_id, turn_id)
+        assert [j["step_id"] for j in jobs] == ["ask", "next"]
+        assert jobs[0]["status"] == "cancelled"
 
 
 @pytest.mark.asyncio

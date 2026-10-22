@@ -100,7 +100,7 @@ baton ──WS /ws/baton（Bearer turn 令牌）──▶ internal/baton_ws
                                         │        tool_call → 快照覆盖写
                                         │        turn_finished → 冲刷聚合 + 先行置态
                                         ▼
-baton 进程退出 ──▶ JobRunner 监控 ──▶ 兜底冲刷聚合（按 job 归因）→ 退出码对账（§6.4 矩阵）
+baton 进程退出 ──▶ JobRunner 监控 ──▶ 等事件流排空（连接摘除）→ 兜底冲刷聚合（按 job 归因）→ 退出码对账（§6.4 矩阵）
                                             → 终态落库 → turn 帧（终态）→ 释放映射/令牌/锁
 ```
 
@@ -116,9 +116,17 @@ pending ──spawn 成功──▶ running ──┬─ turn_finished(end_turn)
    ├─ spawn 失败 ──────────────────▶ failed（error_code=spawn_failed）
    │                              ├─ exit 2 ──▶ failed（startup_check_failed + stderr≤4KB）
    │                              ├─ exit 3 ──▶ failed（attach_rejected）
-   └─ 进程退出而无 turn_finished / exit 130 / 其他 ──▶ incomplete
+   └─ 进程退出且排空后仍无 turn_finished / exit 130 / 其他 ──▶ incomplete
 启动恢复（D14）：起监听前把全部非终态 turn 置 incomplete（error_code=server_restarted）
 ```
+
+退出码对账之前先等 baton 的事件流排空：进程退出被观测到（`proc.wait()` 返回）
+并不代表 `turn_finished` 事件已经处理完——事件帧可能还留在 socket 里等着被读。
+服务端的 WebSocket 连接是在事件循环收尾时摘除的，连接摘除就等于这条连接上的
+帧全部处理完，所以等连接摘除即可（等待有上限，连接异常时不把对账卡死）。
+上面状态机图里的「无 turn_finished」指的是**排空等待结束（上限 2 秒）之后仍然没有**
+——不然会把「还没处理」当成「没有」，读到的 `stop_reason` 是空，退出码 0 会被误判
+成 `incomplete`，模板里按 `cancelled` 做的转移就不命中。
 
 人工请求收尾（agent 运行中发起人工请求，podium 按步骤属性下发 terminate 决定）：
 baton 挂起上报 `human_request` → podium 下发决定 → baton 以专用错误码应答
