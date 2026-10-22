@@ -37,6 +37,11 @@ baton 启动 provider 时要能找到它的可执行文件。解析顺序固定�
 | 2 | 环境变量 | `BATON_PROVIDER_BIN_<provider 名大写>`（如 `BATON_PROVIDER_BIN_KIMI`） | 值必须是绝对路径；不是绝对路径或文件不在时跳过这一层 |
 | 3 | PATH 查找 | 无需配置 | 缺省行为，在 PATH 里找 `command` |
 
+**zcode 不适用这三层**：zcode 有自己的启动链路解析（见下文「zcode provider」一节的
+「启动链路」表——CLI 入口是 `ZCODE_BIN` 环境变量 → PATH 上的 zcode → 安装包内置
+位置，node 解释器另有一串候选）。上表三层适用于走 ACP 的 provider（目前是 opencode
+与 kimi）；zcode 的可执行文件按自己的链解析，`BATON_PROVIDER_BIN_ZCODE` 不起作用。
+
 三层都落空时报错（退出码 2）会写明：provider 名与试过的 command、已尝试的三
 层、修复办法三选一（把安装目录加进 PATH / 设环境变量 / 写本地覆盖），并提示
 **launchctl、systemd 这类服务方式启动的进程不读 `~/.profile`，PATH 往往不含
@@ -47,8 +52,9 @@ baton 启动 provider 时要能找到它的可执行文件。解析顺序固定�
 就能看见，不必等到 turn 失败。
 
 **部署要求**：启动 podium（进而 baton）的进程环境必须能解析全部已接入 provider
-的可执行文件。服务方式启动（launchctl / systemd）不读 `~/.profile`，必须显式
-配置 PATH，或用环境变量 / 本地覆盖指定绝对路径。
+的可执行文件（zcode 按自己的链解析，见上面的 zcode 例外说明）。服务方式启动
+（launchctl / systemd）不读 `~/.profile`，必须显式配置 PATH，或用环境变量 /
+本地覆盖指定绝对路径。
 
 ## 兼容补丁指南
 
