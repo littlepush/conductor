@@ -8,7 +8,8 @@ job 的再次执行，不新增 job 行）。简单 turn 的隐式 `_main` job �
 - **spawn**：每 job 一个 `baton run` 子进程，注入 job 级一次性令牌
   （BATON_AUTH_TOKEN，D16）与回环 server-url，按需附加 `--agent`（决策 11）；
 - **对账**（§6.4）：进程退出是权威终态信号——turn_finished 事件先行置态
-  （stop_reason），reconcile_exit 做最终校验与补态；
+  （stop_reason），reconcile_exit 做最终校验与补态。对账之前先等 baton 的
+  事件流排空（连接摘除），避免把「事件还没处理」当成「事件没来」；
 - **格式修复重跑的执行框架**：run_job 的重跑循环已就位（同 job 重跑、
   format_retry_count 递增），重跑的触发判定（输出契约解析）属 C3 交付，
   C1 阶段 retry_decider 恒不触发。**重跑的完整语义随 C3 交付**：纠正提示
@@ -44,6 +45,10 @@ STDERR_TAIL_MAX = 4096
 STDERR_DRAIN_CAP = 64 * 1024
 # format_retries 允许的配置上限（设计 §4.3：可配 0-2；重跑预算的执行侧硬上限）
 MAX_FORMAT_RETRIES = 2
+# 退出码对账前等 baton 事件流排空的上限（秒）：连接异常时不能把对账卡死
+EVENT_STREAM_DRAIN_TIMEOUT = 2.0
+# 等事件流排空时的轮询间隔（秒）：连接摘除是毫秒级的事，间隔小一点更准
+EVENT_STREAM_DRAIN_POLL_INTERVAL = 0.01
 
 
 class CommandChannel(Protocol):
@@ -257,7 +262,10 @@ class JobRunner:
         return outcome
 
     async def _execute_once(self, ctx) -> JobOutcome:
-        """单次执行：spawn → 置 running → 等退出 → 冲刷 → 对账（单一出口）。"""
+        """单次执行：spawn → 置 running → 等退出 → 等事件排空 → 冲刷 → 对账。
+
+        对账前等事件流排空的原因见 _wait_event_stream_drained 的说明。
+        """
         proc, spawn_error = await self.spawn(ctx)
         if proc is None:
             logger.warning("job %s spawn 失败：%s", ctx.job_id, spawn_error)
@@ -288,6 +296,10 @@ class JobRunner:
         await self._publish_turn_frame(ctx)
         stderr_task = asyncio.get_running_loop().create_task(drain_stderr(proc.stderr))
         exit_code = await proc.wait()
+        # 进程退出被观测到，不等于 baton 上报的事件已经处理完：事件帧可能还
+        # 留在 socket 里等着被读。先等事件流排空，再做退出码对账（见
+        # _wait_event_stream_drained 的说明）。
+        await self._wait_event_stream_drained(ctx)
         stderr_tail = (await stderr_task).decode("utf-8", errors="replace")
         # 进程退出兜底冲刷（§7.3：聚合缓冲不丢；未闭合 → ended_at=None）
         await self.flush_aggregator(ctx, None)
@@ -318,6 +330,42 @@ class JobRunner:
             error_message=error_message,
             exit_code=exit_code,
         )
+
+    # ---- 事件流排空 ----
+
+    async def _wait_event_stream_drained(
+        self, ctx, timeout: float = EVENT_STREAM_DRAIN_TIMEOUT
+    ) -> None:
+        """等 baton 的事件流排空（连接摘除）之后再做退出码对账。
+
+        为什么必须等：baton 通过 WebSocket 上报 `turn_finished`，podium 收到
+        这个事件时才会把 stop_reason 写进上下文（设计文档说的「先行置态」）。
+        进程退出被观测到（proc.wait() 返回）并不代表这个事件已经处理完——
+        事件帧可能还留在 socket 里等着被读。少了这一环就会把「还没处理」
+        当成「没有」：读到的 stop_reason 是空，退出码 0 会被判成
+        incomplete，模板里按 cancelled 做的转移就不命中，turn 被记成
+        failed(no_transition)。
+
+        怎么知道排空：服务端的 WebSocket 连接是在事件循环收尾时摘除的
+        （internal/baton_ws 的 finally 里摘连接），连接摘除就等于这条连接
+        上的帧全部处理完了，所以等连接摘除即可。
+
+        边界：
+        - 等要有上限：连接异常时不能把对账卡死，超时就按现状继续对账；
+        - baton 根本没连上来时上下文里没有连接，直接跳过等待；
+        - 重连时连接会被换成新的，最后一条连接关闭即摘除，等待自然结束。
+        """
+        loop = asyncio.get_running_loop()
+        deadline = loop.time() + timeout
+        while ctx.connection is not None:
+            if loop.time() >= deadline:
+                logger.warning(
+                    "job %s 等 baton 事件流排空超过 %.1f 秒，继续按现状对账",
+                    ctx.job_id,
+                    timeout,
+                )
+                return
+            await asyncio.sleep(EVENT_STREAM_DRAIN_POLL_INTERVAL)
 
     # ---- 冲刷与帧 ----
 
