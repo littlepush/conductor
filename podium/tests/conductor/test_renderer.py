@@ -252,3 +252,43 @@ def test_step_prompt_bridge_inserted_after_user_input() -> None:
         "\n# 上一轮任务的结果\nX\n\n# 背景说明\n说明文字\n"
         "\n# 你要做的事情\n做 A"
     )
+
+
+# ---- 多来源第二段（编排汇聚 T1） ----
+
+
+def test_multi_source_upstream_section() -> None:
+    """到达来源大于 1：第二段标题「上游步骤输出」，按到达顺序每来源一个
+    ## <步骤名> 小节（与第三段多 key 排版一致）。"""
+    prompt = render_step_prompt(
+        user_input=USER_INPUT,
+        config=CONFIG,
+        upstream_sources=[("research", "研究结论全文"), ("draft", "草稿全文")],
+    )
+    assert prompt == (
+        "# 用户输入\n"
+        f"{USER_INPUT}\n"
+        "\n"
+        "# 上游步骤输出\n"
+        "## research\n"
+        "研究结论全文\n"
+        "\n"
+        "## draft\n"
+        "草稿全文\n"
+        "\n"
+        "# 你要做的事情\n"
+        f"{CONFIG}"
+    )
+    # 到达顺序即小节顺序
+    assert prompt.index("## research") < prompt.index("## draft")
+
+
+def test_single_source_keeps_legacy_format() -> None:
+    """来源等于 1：保持现状格式（标题「上一步骤输出」+ 全文，无小节），
+    与存量模板字节级一致；「上游步骤输出」标题不出现。"""
+    legacy = render_step_prompt(
+        user_input=USER_INPUT, config=CONFIG, previous_output="上一步的输出全文"
+    )
+    assert "# 上一步骤输出\n上一步的输出全文" in legacy
+    assert "上游步骤输出" not in legacy
+    assert "## " not in legacy.split("# 额外补充的信息")[0].split("# 上一步骤输出", 1)[1]

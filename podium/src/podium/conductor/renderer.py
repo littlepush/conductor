@@ -29,6 +29,8 @@ PROMPT_ASSEMBLY_ERROR = "prompt_assembly_error"
 # 固定段标题（§4.1 权威格式，templates.md 保存原文）
 HEADING_USER_INPUT = "# 用户输入"
 HEADING_PREVIOUS_OUTPUT = "# 上一步骤输出"
+# 多来源第二段的标题（到达来源大于 1 时启用；单来源保持上面的现状标题）
+HEADING_UPSTREAM_OUTPUTS = "# 上游步骤输出"
 HEADING_EXTRA_INPUTS = "# 额外补充的信息"
 HEADING_TASK = "# 你要做的事情"
 
@@ -132,6 +134,7 @@ def render_step_prompt(
     user_input: str,
     config: str,
     previous_output: str | None = None,
+    upstream_sources: list[tuple[str, str]] | None = None,
     extra_inputs: list[tuple[str, str]] | None = None,
     bridge_text: str | None = None,
 ) -> str:
@@ -141,7 +144,13 @@ def render_step_prompt(
     - bridge_text：编排切换桥接段（§4.11.3，C6；仅入口步骤且编排标识变化
       时由调用方提供，插在「用户输入」段之后；None = 不桥接）；
     - previous_output：触发本次转移的来源 job 的最终消息全文；None 时整段省略
-      （入口步骤没有来源 job）；
+      （入口步骤没有来源 job）。单来源现状格式（无小节），与存量模板字节级一致；
+    - upstream_sources：多到达来源列表（(来源步骤名, 输出全文)，按到达顺序）。
+      长度大于 1 时第二段改用「上游步骤输出」标题、每个来源一个
+      `## <步骤名>` 小节（与第三段多 key 排版一致）；长度恰为 1 时不走多来源
+      格式，调用方应转走 previous_output（单来源现状格式）。单来源场景一律走
+      previous_output，不要与 upstream_sources 同时给；两者同时给且列表长度
+      大于 1 时以多来源为准；
     - extra_inputs：(key, content) 列表，按声明顺序渲染为 `## <key>` 小节、
       content 全文；空列表 / None 时整段省略；
     - config：步骤指令原文（最后一段，贴近结尾利于遵照执行）。
@@ -150,7 +159,10 @@ def render_step_prompt(
     sections: list[tuple[str, str]] = [("用户输入", f"{HEADING_USER_INPUT}\n{user_input}")]
     if bridge_text:
         sections.append(("编排切换桥接", bridge_text))
-    if previous_output is not None:
+    if upstream_sources is not None and len(upstream_sources) > 1:
+        parts = [f"## {name}\n{content}" for name, content in upstream_sources]
+        sections.append(("上游步骤输出", f"{HEADING_UPSTREAM_OUTPUTS}\n" + "\n\n".join(parts)))
+    elif previous_output is not None:
         sections.append(("上一步骤输出", f"{HEADING_PREVIOUS_OUTPUT}\n{previous_output}"))
     if extra_inputs:
         parts = [f"## {key}\n{content}" for key, content in extra_inputs]

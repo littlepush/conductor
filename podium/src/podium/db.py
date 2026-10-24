@@ -11,6 +11,8 @@ job_transitions），turns 与 bindings 因约束变更走「建新表复制」
 v2 旧库启动时补建 messages 去重唯一索引（v2→v3）；v3 旧库启动时补三列
 可空字段（v3→v4）：jobs.wait_kind、jobs.waiting_request_json、
 turns.resumed_from。三列都可空，旧行 NULL 即缺省值，无破坏性迁移。
+v4 旧库启动时补建 job_activations 表（v4→v5，编排汇聚的激活登记）：纯新表、
+不碰存量数据，建表语句在上面的完整 schema 里（IF NOT EXISTS，重复执行无害）。
 
 本模块只管连接、建表与迁移；业务表读写属于 store 仓储层（唯一碰 SQL 的模块）。
 
@@ -28,7 +30,7 @@ from pathlib import Path
 
 import aiosqlite
 
-SCHEMA_VERSION = 4
+SCHEMA_VERSION = 5
 
 _SCHEMA_SQL = """
 CREATE TABLE IF NOT EXISTS meta (
@@ -158,6 +160,20 @@ CREATE TABLE IF NOT EXISTS job_transitions (
     next_step_id TEXT,
     created_at   TEXT NOT NULL
 );
+
+CREATE TABLE IF NOT EXISTS job_activations (
+    id             INTEGER PRIMARY KEY AUTOINCREMENT,
+    turn_id        TEXT NOT NULL,
+    seq            INTEGER NOT NULL,
+    wave_seq       INTEGER NOT NULL,
+    source_job_id  TEXT NOT NULL,
+    target_step_id TEXT NOT NULL,
+    -- state 枚举：pending（已登记未进入）→ entered（已进入执行）；
+    -- voided（作废，分流阶段 T2 起使用，建表即定义）
+    state          TEXT NOT NULL,
+    created_at     TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_job_activations_turn ON job_activations(turn_id, seq);
 
 CREATE TABLE IF NOT EXISTS messages (
     id                   INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -403,6 +419,12 @@ class Database:
             await self._add_column_if_missing("jobs", "wait_kind", "TEXT")
             await self._add_column_if_missing("jobs", "waiting_request_json", "TEXT")
             await self._add_column_if_missing("turns", "resumed_from", "TEXT")
+        if version is not None and version < 5:
+            # v4 → v5：新增 job_activations 表（激活登记，编排汇聚 T1）。
+            # 纯新表、不碰存量数据：建表语句在上面的完整 schema 里
+            # （IF NOT EXISTS，重复执行无害），这里无需额外迁移语句，
+            # 版本号在函数末尾统一写回。
+            pass
         await conn.execute(
             "INSERT INTO meta(key, value) VALUES ('schema_version', ?)"
             " ON CONFLICT(key) DO UPDATE SET value = excluded.value",

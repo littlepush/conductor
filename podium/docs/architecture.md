@@ -159,7 +159,7 @@ pause 等待（步骤声明 `on_human_request: "pause"`）：baton 挂起上报
 
 ## 5. 数据模型与写入时机
 
-12 张表（11 张业务表 + meta 元信息表；`meta.schema_version=4`）：`meta` / `sessions` / `bindings` / `turns` / `messages` / `tool_calls` / `events` / `metadata_snapshots` / `templates` / `jobs` / `artifacts` / `job_transitions`（编排 4 表见设计文档 §7）。
+13 张表（12 张业务表 + meta 元信息表；`meta.schema_version=5`）：`meta` / `sessions` / `bindings` / `turns` / `messages` / `tool_calls` / `events` / `metadata_snapshots` / `templates` / `jobs` / `artifacts` / `job_transitions` / `job_activations`（编排 4 表见设计文档 §7）。
 
 > schema 演进（启动时按版本号守卫自动迁移，可重复执行）：
 > - 1 → 2（2026-10-19，C0）：新增编排 4 表；`turns` 建新表复制（加 `mode` /
@@ -173,11 +173,15 @@ pause 等待（步骤声明 `on_human_request: "pause"`）：baton 挂起上报
 >   `waiting_request_json`（等待中的人工请求原文：kind / title /
 >   description / options）；`turns` 加 `resumed_from`（接续链上指向的
 >   上一环 turn）。三列都可空，旧行 NULL 即缺省值，不改存量数据。
+> - 4 → 5（2026-10-25，编排汇聚 T1）：新增 `job_activations` 表（激活
+>   登记：turn_id / seq / wave_seq / source_job_id / target_step_id /
+>   state / created_at）。纯新表，不碰存量数据。
 
 | 数据 | 写入时机 | 说明 |
 | --- | --- | --- |
 | sessions + turns(pending) + user 消息 | 发布请求内（锁内同步） | 202 返回前完成，历史立即可见；编排 turn 另带模板快照（template_json） |
 | jobs / artifacts / job_transitions | 编排引擎按步骤推进写入（C3）；pause 等待时 job 的 `wait_kind` 与 `waiting_request_json` 在进入等待时写入，等待解除或 job 进终态时清空 | job 行（step / formatter 两类）、产物（overwrite / append）、转移评估审计 |
+| job_activations | 编排引擎每次转移命中写入一行（与转移审计行同一事务提交，两笔要么都在、要么都不在）；进入步骤时 state 从 `pending` 补为 `entered`（`voided` 留给分流阶段 T2 使用） | 激活登记：进入步骤的权威记录（轮编号 wave_seq 与来源 job）；接续重建与审计查询以此为准 |
 | events 原始行 | 每条首次出现的事件 | `event_id` UNIQUE 兜底去重，seq 保序；按 `job_id` 归因 |
 | messages（agent 产出） | 聚合闭合时（键切换 / message_end / turn_finished / 进程退出冲刷） | 单缓冲聚合，闭合一次性落库；`ended_at=NULL` = 未闭合；按 `job_id` 归因 |
 | tool_calls | 每条 tool_call 事件覆盖写 | `started_at` 首见记账，`ended_at` 终态记账 |

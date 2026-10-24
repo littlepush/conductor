@@ -497,3 +497,87 @@ def test_multiple_errors_collected() -> None:
     with pytest.raises(TemplateInvalid) as exc_info:
         validate_template({"name": "", "entry": "x", "steps": {}})
     assert len(exc_info.value.errors) >= 3
+
+
+# ---- join 声明（编排汇聚 T1） ----
+
+
+def make_two_source_body() -> dict:
+    """双来源汇聚形态的合法模板：a → b、a → c、b → c（c 有两个可达来源），
+    c 可按需追加 join 声明。"""
+    return {
+        "name": "join-demo",
+        "entry": "a",
+        "steps": {
+            "a": {"provider": "fake", "config": "做 A"},
+            "b": {"provider": "fake", "config": "做 B"},
+            "c": {"provider": "fake", "config": "做 C"},
+        },
+        "transitions": [
+            {"from": "a", "when": {"status": "completed"}, "to": "b"},
+            {"from": "a", "when": {"status": "completed"}, "to": "c"},
+            {"from": "b", "when": {"status": "completed"}, "to": "c"},
+            {"from": "c", "when": {"status": "completed"}, "to": None},
+        ],
+    }
+
+
+def test_join_all_declared_on_two_source_step_passes() -> None:
+    """正例：双来源步骤声明 join="all" 通过；缺省（不声明）也通过。"""
+    validate_template(make_two_source_body())
+    body = make_two_source_body()
+    body["steps"]["c"]["join"] = "all"
+    validate_template(body)
+
+
+def test_join_any_is_reserved_for_third_layer() -> None:
+    """any 是保留取值：T1/T2 静态校验拒绝，提示属第三层能力。"""
+    body = make_two_source_body()
+    body["steps"]["c"]["join"] = "any"
+    expect_invalid(body, "join", "第三层", "尚未交付")
+
+
+def test_join_value_out_of_range() -> None:
+    """join 取值只允许 all / any。"""
+    body = make_two_source_body()
+    body["steps"]["c"]["join"] = "some"
+    expect_invalid(body, "join", "all/any")
+
+
+def test_join_on_entry_step_rejected() -> None:
+    """entry 步骤声明 join 拒绝。"""
+    body = make_two_source_body()
+    body["steps"]["a"]["join"] = "all"
+    expect_invalid(body, "entry", "join")
+
+
+def test_join_on_single_source_step_rejected() -> None:
+    """唯一来源的步骤声明 join 拒绝（可能来源步骤数为 1）。"""
+    body = make_two_source_body()
+    body["transitions"] = [
+        {"from": "a", "when": {"status": "completed"}, "to": "c"},
+        {"from": "c", "when": {"status": "completed"}, "to": None},
+    ]
+    body["steps"]["c"]["join"] = "all"
+    expect_invalid(body, "可能来源步骤数", "1")
+
+
+def test_join_source_count_ignores_unreachable_from() -> None:
+    """可能来源数只计 entry 可达的 from：不可达步骤的规则不计入（不虚高放行）。"""
+    body = make_two_source_body()
+    # b 不可达（没有指向 b 的规则），b→c 的规则仍存在：可达来源只有 a，
+    # 计数为 1 → 声明 join 仍被拒绝
+    body["transitions"] = [
+        {"from": "a", "when": {"status": "completed"}, "to": "c"},
+        {"from": "b", "when": {"status": "completed"}, "to": "c"},
+        {"from": "c", "when": {"status": "completed"}, "to": None},
+    ]
+    body["steps"]["c"]["join"] = "all"
+    expect_invalid(body, "可能来源步骤数", "1")
+
+
+def test_join_on_human_step_allowed_when_two_sources() -> None:
+    """human 步骤同样可声明 join（双来源时通过）。"""
+    body = make_two_source_body()
+    body["steps"]["c"] = {"type": "human", "config": "请确认", "join": "all"}
+    validate_template(body)
