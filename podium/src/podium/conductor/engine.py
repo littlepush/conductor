@@ -9,7 +9,9 @@
 - **上下文拼接**：四段式（renderer），「上一步骤输出」= 触发转移的来源
   job 的最终 assistant 消息全文；extra_inputs 按 key 读取产物注入第四段；
 - **转移评估**：规则按声明顺序逐条判定（条件等值 + 循环预算），首条命中
-  即生效；每次评估记 job_transitions 审计行；无命中 → no_transition 失败；
+  即生效；每次评估记 job_transitions 审计行，与本次命中产生的激活登记行
+  （job_activations，T1 汇聚的登记结构）在同一事务内提交；无命中 →
+  no_transition 失败；
 - **终态判定**：to=null 成功收尾（回复按 final_response 计算）/ to=failed
   失败终止（terminated）/ 终态步骤完成即收尾；用户取消 → cancelled；
 - **超时**：步骤级（timeout_seconds，取消当前 job，转移可按 cancelled
@@ -75,6 +77,54 @@ FORMATTER_CORRECTION_HINT = (
 )
 # job 的非终态集合（等待执行 / 执行中）
 JOB_NONTERMINAL = ("pending", "running")
+
+# 激活登记的状态枚举（建表即定义；voided 自 T2 分流起使用）
+ACTIVATION_PENDING = "pending"  # 已登记未进入
+ACTIVATION_ENTERED = "entered"  # 已进入执行
+ACTIVATION_VOIDED = "voided"  # 作废（T2 起使用）
+
+
+class ActivationLedger:
+    """激活登记的内存镜像（T1 汇聚的登记结构，数据库 job_activations 是权威）。
+
+    激活（activation）= 一次转移命中后"进入步骤 X"的一条登记：来源 job、
+    轮编号、状态。等待集合 = 本轮实际指向步骤 X 的激活集合；进入条件 =
+    等待集合完整时 X 才进入执行。
+
+    T1 交付时引擎仍是单路径串行：每次进入步骤的等待集合恰好含一个激活，
+    进入条件恒满足——这是有意的设计节奏，行为不变；T2 在此结构上引入
+    多激活与前向等待判定。
+    """
+
+    def __init__(self) -> None:
+        self._items: dict[int, dict] = {}  # activation_id → 登记项
+
+    def register(self, activation_id: int, *, wave_seq: int, target: str, state: str) -> None:
+        """登记一条激活（与数据库写入同点调用）。"""
+        self._items[activation_id] = {
+            "activation_id": activation_id,
+            "wave_seq": wave_seq,
+            "target": target,
+            "state": state,
+        }
+
+    def mark(self, activation_id: int, state: str) -> None:
+        """更新一条激活的状态（进入步骤时 pending → entered）。"""
+        item = self._items.get(activation_id)
+        if item is not None:
+            item["state"] = state
+
+    def wait_set(self, step_id: str) -> list[dict]:
+        """步骤 X 的等待集合：指向 X 的全部激活（按登记顺序）。"""
+        return [item for item in self._items.values() if item["target"] == step_id]
+
+    def entry_satisfied(self, step_id: str) -> bool:
+        """步骤 X 的进入条件：等待集合完整。
+
+        T1 单路径串行下登记即完整（登记的唯一来源就是"已决定进入"），
+        恒满足；T2 引入多激活后由前向等待判定替换本实现。
+        """
+        return bool(self.wait_set(step_id))
 
 
 class OrchestrationHandle:
@@ -281,11 +331,18 @@ class Engine:
         seq_box = {"value": 0}
         iterations: dict[str, int] = {}
         rule_usage: dict[tuple[str, int], int] = {}
+        # 激活登记计数（T1）：wave_seq 为轮编号（每次转移命中递增，T2 起承载
+        # 分流轮语义）、activation seq 为登记顺序；接续场景从库内重建
+        wave_box = {"value": 0}
+        activation_seq_box = {"value": 0}
+        ledger = ActivationLedger()
         current_step: str = template["entry"]
         prev_output: str | None = None  # 触发转移的来源 job 最终消息全文
         jobs: list[dict] = []  # 已执行 job 行（usage 汇总与 final_response 缺省取值）
         current_jctx: ActiveTurn | None = None
         jctx_slot: dict = {"current": None}  # formatter 等 helper 也登记（turn 超时终止用）
+        # 本步骤对应的激活登记行 id（进入步骤时补标记 entered；None = 无）
+        pending_activation_id: int | None = None
         # 接续链（新的在前）：普通 turn 只有它自己；接续 turn 是整条链。
         # 产物读取、append 累积、循环预算重建都按这条链来。
         chain: list[str] = await resume_chain_turn_ids(self._store, turn_id)
@@ -304,7 +361,7 @@ class Engine:
             )
 
         async def _drive() -> None:
-            nonlocal current_step, prev_output, current_jctx
+            nonlocal current_step, prev_output, current_jctx, pending_activation_id
             extracted_output = None
             # C5 恢复：从已提交的 waiting_human job 接续（转移评估起，不重放）
             resume_mode = resume_job_id is not None
@@ -326,6 +383,20 @@ class Engine:
                 # 迭代次数与循环预算按接续链重建（链上全部环节累计）
                 iterations.update(await resume_rebuild_iterations(self._store, chain))
                 rule_usage.update(await resume_rebuild_rule_usage(self._store, chain))
+                # 激活登记计数按本 turn 已有行重建；接续起跑步骤如有未进入
+                # （pending）的激活（中断打在登记之后、进入之前），进入时补标记
+                rows = await self._store.list_job_activations_by_turn(turn_id)
+                wave_box["value"] = max((row["wave_seq"] for row in rows), default=0)
+                activation_seq_box["value"] = len(rows)
+                latest = await self._store.latest_pending_activation_for_step(turn_id, current_step)
+                if latest is not None:
+                    pending_activation_id = latest["id"]
+                    ledger.register(
+                        latest["id"],
+                        wave_seq=latest["wave_seq"],
+                        target=latest["target_step_id"],
+                        state=latest["state"],
+                    )
             while True:
                 # 本轮 job 的人工请求收尾标记：agent 运行中发起人工请求并按
                 # terminate 收尾时，baton_ws 把决定与请求原文写在 job 上下文上
@@ -355,6 +426,14 @@ class Engine:
                         template=template,
                     )
                     return
+                # 进入步骤：对应的激活登记补标记 entered（pending → entered，
+                # 已进入执行；中断打在登记之后、进入之前的接续场景同样在此收口）
+                if pending_activation_id is not None:
+                    ledger.mark(pending_activation_id, ACTIVATION_ENTERED)
+                    await self._store.update_job_activation_state(
+                        pending_activation_id, ACTIVATION_ENTERED
+                    )
+                    pending_activation_id = None
                 step = steps[current_step]
 
                 if resume_mode:
@@ -620,7 +699,7 @@ class Engine:
 
                 if status != "completed":
                     # job 失败 / 取消 / 错误 → 转移评估（status 条件可路由）
-                    routed = await self._evaluate_transition(
+                    result = await self._evaluate_transition(
                         turn_id=turn_id,
                         session_id=session_id,
                         from_step=current_step,
@@ -632,11 +711,15 @@ class Engine:
                         jobs=jobs,
                         template=template,
                         handle=handle,
+                        wave_box=wave_box,
+                        activation_seq_box=activation_seq_box,
+                        ledger=ledger,
                     )
-                    if isinstance(routed, str):
-                        current_step = routed
-                        continue
-                    return  # True / None：turn 已终态
+                    if result["done"]:
+                        return  # turn 已终态
+                    current_step = result["next_step"]
+                    pending_activation_id = result["activation_id"]
+                    continue
 
                 # ---- 产物写入（§4.4：先 formatter 后转移评估，§4.4.3） ----
                 artifact = step.get("artifact")
@@ -747,7 +830,7 @@ class Engine:
                         return
 
                 # ---- 转移评估（completed 路径） ----
-                routed = await self._evaluate_transition(
+                result = await self._evaluate_transition(
                     turn_id=turn_id,
                     session_id=session_id,
                     from_step=current_step,
@@ -759,11 +842,15 @@ class Engine:
                     jobs=jobs,
                     template=template,
                     handle=handle,
+                    wave_box=wave_box,
+                    activation_seq_box=activation_seq_box,
+                    ledger=ledger,
                 )
-                if isinstance(routed, str):
-                    current_step = routed
-                    continue
-                return  # True / None：turn 已终态
+                if result["done"]:
+                    return  # turn 已终态
+                current_step = result["next_step"]
+                pending_activation_id = result["activation_id"]
+                continue
 
         turn_timeout = template.get("timeout_seconds")
         drive_task = asyncio.get_running_loop().create_task(_drive())
@@ -1019,13 +1106,24 @@ class Engine:
         rule_usage,
         jobs,
         template,
-    ) -> Any:
-        """转移评估（§4.2 权威语义）。返回下一个步骤 id；turn 已终态返回 True。"""
+        wave_box: dict,
+        activation_seq_box: dict,
+        ledger: ActivationLedger,
+    ) -> dict:
+        """转移评估（§4.2 权威语义）。
+
+        返回 {"done": bool, "next_step": str | None, "activation_id": int | None}：
+        done=True 表示 turn 已终态；否则 next_step 是下一个步骤，
+        activation_id 是本次命中写入的激活登记行 id（进入该步骤时补标记
+        entered）。转移审计行与激活登记行在同一事务内提交。
+        """
         detail_rules = []
         next_step: str | None = None
         matched_index: int | None = None
+        activation_id: int | None = None
         final_error: tuple[str, str] | None = None  # (error_code, error_message)
         turn_status: str | None = None
+        activations: list[dict] = []  # 本次评估产生的激活登记行（T1 至多一条）
 
         if rules:
             for index, rule in enumerate(rules):
@@ -1060,6 +1158,20 @@ class Engine:
                     else:
                         next_step = target
                         rule_usage[(from_step, index)] = used + 1
+                        # 激活登记（T1）：一次转移命中写一行，wave_seq 为轮
+                        # 编号（每次命中递增）、state 从 pending 起
+                        wave_box["value"] += 1
+                        activation_seq_box["value"] += 1
+                        activations.append(
+                            {
+                                "seq": activation_seq_box["value"],
+                                "wave_seq": wave_box["value"],
+                                "source_job_id": from_job_id,
+                                "target_step_id": target,
+                                "state": ACTIVATION_PENDING,
+                                "created_at": now_ts(),
+                            }
+                        )
                     break
             if matched_index is None:
                 # 全部不命中（含预算耗尽且无 otherwise）→ no_transition（§4.2）
@@ -1072,7 +1184,7 @@ class Engine:
             # 终态步骤：completed → 成功收尾；其它 → 按同样状态收尾（§4.2）
             turn_status = "completed" if job_status == "completed" else job_status
 
-        await self._store.insert_job_transition(
+        activation_ids = await self._store.record_transition_with_activations(
             turn_id=turn_id,
             from_job_id=from_job_id,
             step_id=from_step,
@@ -1082,7 +1194,16 @@ class Engine:
             ),
             next_step_id=next_step,
             created_at=now_ts(),
+            activations=activations,
         )
+        if activation_ids:
+            activation_id = activation_ids[-1]
+            ledger.register(
+                activation_id,
+                wave_seq=activations[-1]["wave_seq"],
+                target=activations[-1]["target_step_id"],
+                state=activations[-1]["state"],
+            )
 
         if turn_status == "failed":
             code, message = final_error or ("failed", "")
@@ -1096,7 +1217,7 @@ class Engine:
                 jobs=jobs,
                 template=template,
             )
-            return True
+            return {"done": True, "next_step": None, "activation_id": None}
         if turn_status == "completed":
             await self._finalize_turn(
                 handle=handle,
@@ -1106,7 +1227,7 @@ class Engine:
                 jobs=jobs,
                 template=template,
             )
-            return True
+            return {"done": True, "next_step": None, "activation_id": None}
         if turn_status is not None:
             # 其它终态（error / cancelled / incomplete）：turn 按同样状态收尾
             # （§4.2 终态步骤；回复恒为空）
@@ -1118,8 +1239,8 @@ class Engine:
                 jobs=jobs,
                 template=template,
             )
-            return True
-        return next_step
+            return {"done": True, "next_step": None, "activation_id": None}
+        return {"done": False, "next_step": next_step, "activation_id": activation_id}
 
     async def _finalize_turn(
         self,

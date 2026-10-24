@@ -50,6 +50,9 @@ FORMAT_SCALAR_TYPES = ("number", "boolean", "enum", "string")
 JOB_TERMINAL_STATUSES = ("completed", "failed", "error", "cancelled")
 # to 的三类取值：步骤 id / null（成功收尾）/ "failed"（失败终止）
 FAILED_LITERAL = "failed"
+# join 的取值：all（缺省，全部到达即进入）/ any（任一到达即进入，保留给
+# 第三层"并行"，当前静态校验拒绝，防止半支持状态）
+JOIN_VALUES = ("all", "any")
 STRING_MAX_LENGTH_RANGE = (1, 65536)
 
 
@@ -403,6 +406,16 @@ def validate_template(body: Any) -> None:
             errors.append(f"{where}: workdir 必须是字符串或 null")
         if step.get("thought_level") is not None and not isinstance(step.get("thought_level"), str):
             errors.append(f"{where}: thought_level 必须是字符串或 null")
+        # join：汇聚声明（缺省 all，无需写）；取值校验在这里，语义校验
+        # （entry / 来源数）在转移图解析完之后统一做
+        join = step.get("join")
+        if join is not None:
+            if join not in JOIN_VALUES:
+                errors.append(f"{where}: join 只允许 {'/'.join(JOIN_VALUES)}，实际是 {join!r}")
+            elif join == "any":
+                errors.append(
+                    f'{where}: join="any" 属第三层能力（并行），尚未交付，目前只允许 join="all"'
+                )
         # on_human_request：agent 步骤收到 agent 发起的人工请求时的处理方式
         # （缺省 terminate：问题直接作为回复交付给用户，不等待应答；
         #  pause：挂起等待人工应答，同一 turn 从等待处继续）
@@ -572,6 +585,30 @@ def validate_template(body: Any) -> None:
         )
         if not terminal_reachable:
             errors.append("从 entry 出发不可达任何终态路径（终态步骤 / to:null / to:failed）")
+        # join 的语义校验（§4.1 T1）：entry 步骤不允许声明；可能来源步骤数
+        # （只计 entry 可达的 from，不可达步骤的规则不计——直接计数会虚高）
+        # 少于 2 时声明 join 没有意义（等待集合永远只有一条到达）
+        join_steps = {
+            step_id
+            for step_id, step in steps.items()
+            if isinstance(step, dict) and step.get("join") is not None
+        }
+        if join_steps:
+            sources: dict[str, set[str]] = {}
+            for from_id, targets in edges.items():
+                if from_id in reachable:
+                    for target in targets:
+                        sources.setdefault(target, set()).add(from_id)
+            for step_id in sorted(join_steps):
+                if step_id == entry:
+                    errors.append(f"步骤 {step_id}: entry 步骤不允许声明 join")
+                    continue
+                count = len(sources.get(step_id, ()))
+                if count < 2:
+                    errors.append(
+                        f"步骤 {step_id}: 可能来源步骤数（只计 entry 可达的 from）"
+                        f"为 {count}，声明 join 没有意义"
+                    )
         _check_key_writers_reachability(
             entry=entry,
             steps=steps,

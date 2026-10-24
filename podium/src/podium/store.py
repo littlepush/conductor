@@ -593,6 +593,84 @@ class Store:
             rows = await cursor.fetchall()
         return [_row_to_dict(row, cursor) for row in rows]
 
+    # ---- job_activations（激活登记，编排汇聚 T1） ----
+
+    async def record_transition_with_activations(
+        self,
+        *,
+        turn_id: str,
+        from_job_id: str,
+        step_id: str,
+        matched: int | None,
+        detail_json: str,
+        next_step_id: str | None,
+        created_at: str,
+        activations: list[dict[str, Any]],
+    ) -> list[int]:
+        """转移审计行 + 本次评估产生的激活登记行，同一事务提交。
+
+        两笔记录要么都在、要么都不在（BEGIN IMMEDIATE … COMMIT，中途异常
+        整体回滚）——消除"审计已写、激活未写"的崩溃窗口。activations 每项
+        含 wave_seq / source_job_id / target_step_id / state / created_at。
+        返回激活登记行的 id 列表（按传入顺序）。
+        """
+        conn = self._conn
+        await conn.execute("BEGIN IMMEDIATE")
+        try:
+            await conn.execute(
+                "INSERT INTO job_transitions(turn_id, from_job_id, step_id, matched,"
+                " detail_json, next_step_id, created_at) VALUES (?, ?, ?, ?, ?, ?, ?)",
+                (turn_id, from_job_id, step_id, matched, detail_json, next_step_id, created_at),
+            )
+            ids: list[int] = []
+            for act in activations:
+                cursor = await conn.execute(
+                    "INSERT INTO job_activations(turn_id, seq, wave_seq, source_job_id,"
+                    " target_step_id, state, created_at) VALUES (?, ?, ?, ?, ?, ?, ?)",
+                    (
+                        turn_id,
+                        act["seq"],
+                        act["wave_seq"],
+                        act["source_job_id"],
+                        act["target_step_id"],
+                        act["state"],
+                        act["created_at"],
+                    ),
+                )
+                ids.append(cursor.lastrowid)
+        except BaseException:
+            await conn.execute("ROLLBACK")
+            raise
+        await conn.execute("COMMIT")
+        return ids
+
+    async def list_job_activations_by_turn(self, turn_id: str) -> list[dict[str, Any]]:
+        """turn 的激活登记行（按 seq 升序 = 登记顺序）。"""
+        async with self._conn.execute(
+            "SELECT * FROM job_activations WHERE turn_id = ? ORDER BY seq", (turn_id,)
+        ) as cursor:
+            rows = await cursor.fetchall()
+        return [_row_to_dict(row, cursor) for row in rows]
+
+    async def update_job_activation_state(self, activation_id: int, state: str) -> None:
+        """更新激活登记的状态（pending → entered；voided 自 T2 使用）。"""
+        await self._conn.execute(
+            "UPDATE job_activations SET state = ? WHERE id = ?", (state, activation_id)
+        )
+        await self._conn.commit()
+
+    async def latest_pending_activation_for_step(
+        self, turn_id: str, step_id: str
+    ) -> dict[str, Any] | None:
+        """某步骤最近一条 pending 激活（接续场景：重启后补标记 entered 用）。"""
+        async with self._conn.execute(
+            "SELECT * FROM job_activations WHERE turn_id = ? AND target_step_id = ?"
+            " AND state = 'pending' ORDER BY seq DESC LIMIT 1",
+            (turn_id, step_id),
+        ) as cursor:
+            row = await cursor.fetchone()
+        return _row_to_dict(row, cursor) if row is not None else None
+
     # ---- 事件 ----
 
     async def insert_event(
