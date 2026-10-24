@@ -15,11 +15,13 @@ from podium.conductor.contracts import condition_matches, value_text
 
 
 def test_value_text_forms() -> None:
-    """数字 / 布尔的文本形态：布尔转 true / false，数字转字面量。"""
+    """数字 / 布尔 / null 的文本形态：布尔转 true / false，数字转字面量，
+    null 转 null（JSON 书写形态，不产出 "None"）。"""
     assert value_text(3) == "3"
     assert value_text(True) == "true"
     assert value_text(False) == "false"
     assert value_text("通过") == "通过"
+    assert value_text(None) == "null"
 
 
 def test_bare_and_match_equivalent() -> None:
@@ -50,6 +52,17 @@ def test_number_boolean_text_comparison() -> None:
         {"ok": False}, {"output.ok": {"match": "false"}}, job_status="completed"
     )
     assert not condition_matches({"score": 30}, {"output.score": "3"}, job_status="completed")
+
+
+def test_null_value_text_comparison() -> None:
+    """null 字段值按 JSON 书写形态比较：与 "null" 命中，与其他字符串不命中
+    （旧实现 value_text(None) = "None" 可误命中）。"""
+    assert condition_matches({"score": None}, {"output.score": "null"}, job_status="completed")
+    assert not condition_matches({"score": None}, {"output.score": "None"}, job_status="completed")
+    assert not condition_matches({"score": None}, {"output.score": "通过"}, job_status="completed")
+    assert condition_matches(
+        {"score": None}, {"output.score": {"in": ["null", "通过"]}}, job_status="completed"
+    )
 
 
 def test_in_operator() -> None:

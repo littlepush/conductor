@@ -254,7 +254,71 @@ def test_sibling_cross_read_rejected() -> None:
     body = valid_fanout_body()
     # plan_a 读取同波目标 plan_b 写入的 key → 拒绝
     body["steps"]["plan_a"]["extra_inputs"] = ["pb"]
-    assert_rejected(body, "同一分流规则的目标之间不允许互相")
+    assert_rejected(body, "同一分流轮的目标之间不允许互相")
+
+
+def test_continue_chain_sibling_read_rejected() -> None:
+    """continue 链两规则可同命中（区间 [i, j) 全部声明 continue）：两目标的
+    互相读取同属一轮，同样拒绝（决议 #17：同一分流轮的目标之间）。"""
+    body = {
+        "name": "chain",
+        "entry": "a",
+        "final_response": {"artifact": "out"},
+        "steps": {
+            "a": {
+                "provider": "fake",
+                "config": "c",
+                "output": {"type": "json", "name": "r", "fields": ["tags[]"]},
+            },
+            "x": {
+                "provider": "fake",
+                "config": "x",
+                "extra_inputs": ["ky"],
+                "artifact": {"name": "out"},
+            },
+            "y": {"provider": "fake", "config": "y", "artifact": {"name": "ky"}},
+        },
+        "transitions": [
+            {"from": "a", "when": {"output.tags": {"contains": "甲"}}, "continue": True, "to": "x"},
+            {"from": "a", "when": {"output.tags": {"contains": "乙"}}, "to": "y"},
+            {"from": "x", "when": {"status": "completed"}, "to": None},
+            {"from": "y", "when": {"status": "completed"}, "to": None},
+        ],
+    }
+    assert_rejected(body, "同一分流轮的目标之间不允许互相")
+
+
+def test_sequential_rules_sibling_read_not_sibling_rejected() -> None:
+    """两规则无 continue 不可同命中（不同轮）：不做同波拒绝（可被
+    「路径必经」等其他检查拒绝，但不是分流轮互读）。"""
+    body = {
+        "name": "seq",
+        "entry": "a",
+        "final_response": {"artifact": "out"},
+        "steps": {
+            "a": {
+                "provider": "fake",
+                "config": "c",
+                "output": {"type": "json", "name": "r", "fields": ["tags[]"]},
+            },
+            "x": {
+                "provider": "fake",
+                "config": "x",
+                "extra_inputs": ["ky"],
+                "artifact": {"name": "out"},
+            },
+            "y": {"provider": "fake", "config": "y", "artifact": {"name": "ky"}},
+        },
+        "transitions": [
+            {"from": "a", "when": {"output.tags": {"contains": "甲"}}, "to": "x"},
+            {"from": "a", "when": {"output.tags": {"contains": "乙"}}, "to": "y"},
+            {"from": "x", "when": {"status": "completed"}, "to": None},
+            {"from": "y", "when": {"status": "completed"}, "to": None},
+        ],
+    }
+    with pytest.raises(TemplateInvalid) as exc_info:
+        validate_template(body)
+    assert not any("同一分流轮" in e for e in exc_info.value.errors)
 
 
 def test_delete_semantics_upgrade_allows_fixed_branch_read() -> None:
@@ -321,6 +385,46 @@ def test_warnings_status_conditions_incomplete() -> None:
     ]
     warnings = compute_warnings(body)
     assert any("judge" in w and "status" in w for w in warnings)
+
+
+def test_warnings_status_in_operator_expanded_not_crash() -> None:
+    """status 条件为 in 操作符形态：按操作数展开归一（不崩溃）；只覆盖部分
+    终态且无 otherwise → 提示而非运行期异常。"""
+    body = valid_fanout_body()
+    body["steps"]["judge"].pop("output")
+    body["steps"]["judge"].pop("extra_inputs")
+    body["steps"]["judge"].pop("artifact")
+    body["steps"]["judge"]["artifact"] = {"name": "chosen"}
+    body["transitions"] = [
+        {"from": "brief", "when": {"status": "completed"}, "to": ["plan_a", "plan_b"]},
+        {"from": "plan_a", "when": {"status": "completed"}, "to": "judge"},
+        {"from": "plan_b", "when": {"status": "completed"}, "to": "judge"},
+        {
+            "from": "judge",
+            "when": {"status": {"in": ["completed", "failed"]}},
+            "to": None,
+        },
+    ]
+    validate_template(body)  # 合法模板，不阻断
+    warnings = compute_warnings(body)
+    assert any("judge" in w and "status" in w for w in warnings)
+
+
+def test_warnings_status_in_full_coverage_no_warning() -> None:
+    """status 的 in 覆盖全部四种终态：不再提示未覆盖。"""
+    body = valid_fanout_body()
+    body["steps"]["judge"].pop("output")
+    body["transitions"] = [
+        {"from": "brief", "when": {"status": "completed"}, "to": ["plan_a", "plan_b"]},
+        {"from": "plan_a", "when": {"status": "completed"}, "to": "judge"},
+        {"from": "plan_b", "when": {"status": "completed"}, "to": "judge"},
+        {
+            "from": "judge",
+            "when": {"status": {"in": ["completed", "failed", "error", "cancelled"]}},
+            "to": None,
+        },
+    ]
+    assert not any("judge" in w and "status" in w for w in compute_warnings(body))
 
 
 def test_warnings_absent_for_well_formed_fanout() -> None:

@@ -19,6 +19,7 @@ from podium.conductor.jobs import JobOutcome
 from podium.conductor.resume import (
     chain_turn_ids,
     decide_resume,
+    entering_upstream_sources,
     rebuild_iterations,
     rebuild_rule_usage,
     resolve_max_resume_depth,
@@ -222,6 +223,46 @@ async def test_rebuild_rule_usage_accumulates_across_chain(store) -> None:
 
 
 @pytest.mark.asyncio
+async def test_rebuild_rule_usage_counts_to_list_targets(store) -> None:
+    """to 列表规则的命中同样消耗预算（非空列表即转向步骤）；
+    to:null / "failed" 命中不计数。"""
+    await make_session(store)
+    await make_turn(store, "t1")
+    job1 = await add_job(store, "t1", step_id="a")
+    detail = json.dumps(
+        {
+            "rules": [
+                {"index": 0, "to": ["b", "c"], "matched": True},
+                {"index": 1, "to": None, "matched": False},
+                {"index": 2, "to": "failed", "matched": False},
+            ]
+        }
+    )
+    await store.insert_job_transition(
+        turn_id="t1",
+        from_job_id=job1,
+        step_id="a",
+        matched=0,
+        detail_json=detail,
+        next_step_id="b",
+        created_at=now_ts(),
+    )
+    # 命中且转向（to 列表）→ 计数；matched=false 不计
+    assert await rebuild_rule_usage(store, ["t1"]) == {("a", 0): 1}
+    detail_hit_failed = json.dumps({"rules": [{"index": 2, "to": "failed", "matched": True}]})
+    await store.insert_job_transition(
+        turn_id="t1",
+        from_job_id=job1,
+        step_id="a",
+        matched=2,
+        detail_json=detail_hit_failed,
+        next_step_id=None,
+        created_at=now_ts(),
+    )
+    assert await rebuild_rule_usage(store, ["t1"]) == {("a", 0): 1}
+
+
+@pytest.mark.asyncio
 async def test_rebuild_iterations_takes_max_per_step(store) -> None:
     """迭代次数按链上全部环节取最大值。"""
     await make_session(store)
@@ -340,6 +381,31 @@ async def test_decide_resume_rejects_completed_goal(store) -> None:
     plan, reason = await decide_resume(store, template=template, prev_turn=prev, new_turn_id="t2")
     assert plan is None
     assert "断开步骤" in reason
+
+
+@pytest.mark.asyncio
+async def test_decide_resume_fanout_source_step_to_list_outgoing(store) -> None:
+    """扇出来源步骤（to 列表规则）中断：to 列表算出边，不误判 restart，
+    从该步骤接续（§8.3 项 15：误判 restart 为 0）。"""
+    await make_session(store)
+    template = make_template(
+        final_response={"artifact": "out"},
+        steps={
+            "a": {"provider": "fake", "config": "做 A", "artifact": {"name": "out"}},
+            "b": {"provider": "fake", "config": "做 B"},
+            "c": {"provider": "fake", "config": "做 C"},
+        },
+        transitions=[
+            {"from": "a", "when": {"status": "completed"}, "to": ["b", "c"]},
+            {"from": "b", "when": {"status": "completed"}, "to": None},
+            {"from": "c", "when": {"status": "completed"}, "to": None},
+        ],
+    )
+    prev = await make_turn(store, "t1", template=template)
+    await add_job(store, "t1", step_id="a", status="failed")
+    plan, reason = await decide_resume(store, template=template, prev_turn=prev, new_turn_id="t2")
+    assert plan is not None, reason
+    assert plan.start_step == "a"
 
 
 @pytest.mark.asyncio
@@ -596,3 +662,55 @@ async def test_engine_resume_inherits_artifact_and_accumulates_append(store) -> 
     row = await store.get_artifact("t2", "plan")
     assert row is not None
     assert row["content"] == "A 的产出\n\n---\n\nB 的产出"
+
+
+# ---- 汇聚断点的多来源重建（§4.4 #21；进入边界切分） ----
+
+
+async def add_activation(
+    store: Store,
+    turn_id: str,
+    *,
+    seq: int,
+    wave_seq: int,
+    source_job_id: str,
+    target_step_id: str,
+    state: str,
+) -> None:
+    """登记一条激活行（直接插入，测试构造用）。"""
+    await store._conn.execute(  # noqa: SLF001 - 测试直连：构造激活登记行
+        "INSERT INTO job_activations(turn_id, seq, wave_seq, source_job_id,"
+        " target_step_id, state, created_at) VALUES (?, ?, ?, ?, ?, ?, ?)",
+        (turn_id, seq, wave_seq, source_job_id, target_step_id, state, now_ts()),
+    )
+    await store._conn.commit()
+
+
+@pytest.mark.asyncio
+async def test_entering_upstream_sources_take_latest_entering_round(store) -> None:
+    """汇聚步骤多次进入时只取最近一轮进入的到达（进入边界切分），
+    历史到达不再重复渲染。"""
+    await make_session(store)
+    await make_turn(store, "t1")
+    job1 = await add_job(store, "t1", step_id="x", seq=1, texts=["第一轮 X"])
+    job2 = await add_job(store, "t1", step_id="x", seq=2, texts=["第二轮 X"])
+    await add_activation(
+        store,
+        "t1",
+        seq=1,
+        wave_seq=1,
+        source_job_id=job1,
+        target_step_id="join",
+        state="entered",
+    )
+    await add_activation(
+        store,
+        "t1",
+        seq=2,
+        wave_seq=2,
+        source_job_id=job2,
+        target_step_id="join",
+        state="pending",
+    )
+    sources = await entering_upstream_sources(store, ["t1"], "join")
+    assert sources == [("x", "第二轮 X")]

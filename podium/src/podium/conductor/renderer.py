@@ -184,7 +184,7 @@ def render_step_prompt(
     if upstream_sources is not None and upstream_sources:
         if len(upstream_sources) == 1:
             # 加固（T2-2 补充登记 B）：来源恰为 1 时按单来源现状格式渲染，
-            # 不静默丢段（调用方通常已转走 previous_output，这里兜底）
+            # 不静默丢段（调用方通常已转走 previous_output，这里补全渲染）
             sections.append(
                 ("上一步骤输出", f"{HEADING_PREVIOUS_OUTPUT}\n{upstream_sources[0][1]}")
             )

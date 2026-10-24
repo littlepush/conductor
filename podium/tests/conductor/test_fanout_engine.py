@@ -208,7 +208,8 @@ async def test_tag_dispatch_execution_orders(store, tags, expected) -> None:
 
 @pytest.mark.asyncio
 async def test_always_variant_executes_unconditionally(store) -> None:
-    """always 归档变体：tags 为空也必执行 archive 分支。"""
+    """always 归档变体：tags 为空也必执行 archive 分支（always 在链首，
+    声明 continue 后续规则照常评估）。"""
     runner = FakeRunner(store)
     runner.script("step", "analyze", ([analyze_json([])], "completed"))
     runner.script("step", "archive", (["已归档"], "completed"))
@@ -217,6 +218,59 @@ async def test_always_variant_executes_unconditionally(store) -> None:
     assert row["status"] == "completed"
     jobs = await store.list_jobs_by_turn(turn_id)
     assert [j["step_id"] for j in jobs] == ["analyze", "archive", "sum"]
+
+
+@pytest.mark.asyncio
+async def test_always_mid_chain_with_continue_keeps_evaluating(store) -> None:
+    """always 在链中（声明 continue）：命中后继续评估其后的规则（§8.3 项 4）。"""
+    runner = FakeRunner(store)
+    runner.script("step", "analyze", ([analyze_json(["风险", "合规"])], "completed"))
+    runner.script("step", "risk", (["R"], "completed"))
+    runner.script("step", "archive", (["已归档"], "completed"))
+    runner.script("step", "comp", (["C"], "completed"))
+    runner.script("step", "sum", (["S"], "completed"))
+    body = tag_dispatch_template()
+    body["steps"]["archive"] = {"provider": "fake", "config": "归档"}
+    # 插在两条 contains 之间：always（continue）→ 其后的合规规则仍被评估
+    body["transitions"] = (
+        [body["transitions"][0]]
+        + [{"from": "analyze", "when": "always", "continue": True, "to": "archive"}]
+        + [body["transitions"][1]]
+        + [
+            {"from": "risk", "when": {"status": "completed"}, "to": "sum"},
+            {"from": "archive", "when": {"status": "completed"}, "to": "sum"},
+            {"from": "comp", "when": {"status": "completed"}, "to": "sum"},
+        ]
+    )
+    turn_id, row = await run_engine(store, body, runner)
+    assert row["status"] == "completed"
+    jobs = await store.list_jobs_by_turn(turn_id)
+    assert [j["step_id"] for j in jobs] == ["analyze", "risk", "archive", "comp", "sum"]
+
+
+@pytest.mark.asyncio
+async def test_always_tail_without_continue_stops_evaluation(store) -> None:
+    """always 在链尾（无 continue）：无条件命中并终止评估（§8.3 项 4）。"""
+    runner = FakeRunner(store)
+    # tags 为空：两条 contains 都不命中，always 兜底命中 → 只激活 sum
+    runner.script("step", "analyze", ([analyze_json([])], "completed"))
+    runner.script("step", "risk", (["R"], "completed"))
+    runner.script("step", "sum", (["S"], "completed"))
+    body = tag_dispatch_template()
+    body["transitions"] = [
+        {
+            "from": "analyze",
+            "when": {"output.tags": {"contains": "风险"}},
+            "continue": True,
+            "to": "risk",
+        },
+        {"from": "analyze", "when": "always", "to": "sum"},
+        {"from": "risk", "when": {"status": "completed"}, "to": "sum"},
+    ]
+    turn_id, row = await run_engine(store, body, runner)
+    assert row["status"] == "completed"
+    jobs = await store.list_jobs_by_turn(turn_id)
+    assert [j["step_id"] for j in jobs] == ["analyze", "sum"]
 
 
 @pytest.mark.asyncio
@@ -819,16 +873,14 @@ async def test_filter_join_zero_arrivals_not_failed(store) -> None:
 
 
 @pytest.mark.asyncio
-async def test_resume_after_branch_gap_pending_activation(store) -> None:
+async def test_decide_resume_after_branch_gap_pending_activation(store) -> None:
     """fan-out 模板在分支间隙中断（全部 job 终态但有未消费 pending 激活）
-    后 resume：不误判 restart；从 pending 激活目标接续。"""
+    后的接续判定：不误判 restart；从 pending 激活目标起跑。"""
     from podium.conductor.resume import decide_resume
 
     template = compete_template()
     template["on_abnormal_exit"] = "resume"
     runner = FakeRunner(store)
-    # plan_a 命中 to:"failed" → turn 失败，plan_b 的激活已登记（voided），
-    # judge 的激活未登记——构造分支间隙中断：用取消中断更直接
     runner.script("step", "brief", (["B"], "completed"))
     runner.script("step", "plan_a", (["PA"], "completed"))
     turn_id, row = await run_engine(store, template, runner)
@@ -867,8 +919,20 @@ async def test_resume_after_branch_gap_pending_activation(store) -> None:
         conversation="brief",
         thought_level=None,
         prompt_json="p",
-        status="failed",
+        status="completed",
         created_at=now_ts(),
+    )
+    await store.insert_message(
+        turn_id=prev_turn_id,
+        session_id="cs_f",
+        message_id="m_brief",
+        role="assistant",
+        origin="agent",
+        content_blocks=[{"type": "text", "text": "任务书全文"}],
+        content_text="任务书全文",
+        started_at=now_ts(),
+        ended_at=now_ts(),
+        job_id="job_brief",
     )
     await store.record_transition_with_activations(
         turn_id=prev_turn_id,
@@ -891,9 +955,146 @@ async def test_resume_after_branch_gap_pending_activation(store) -> None:
     )
     prev_row = await store.get_turn(prev_turn_id)
     await store.update_turn(prev_turn_id, status="failed", finished_at=now_ts())
-    # 会话的最近 turn 判定
     plan, reason = await decide_resume(
         store, template=template, prev_turn=prev_row, new_turn_id=new_turn_id()
     )
     assert plan is not None, reason
     assert plan.start_step == "plan_a"
+    assert plan.prev_output == "任务书全文"
+
+
+@pytest.mark.asyncio
+async def test_engine_resume_restores_all_pending_activations(store) -> None:
+    """接续重建（§8.3 项 15 / 决议 #21）：旧 turn 有两条 pending 兄弟激活时
+    全部恢复进就绪队列（不再只恢复起跑项、静默丢弃兄弟分支），等待集合按
+    激活登记重建，汇聚步骤的到达从激活行的来源 job 回查。"""
+    from podium.conductor.resume import decide_resume
+
+    template = compete_template()
+    template["on_abnormal_exit"] = "resume"
+    # 上一环 turn：brief 完成（输出"任务书全文"），分流登记 plan_a / plan_b
+    # 两条 pending 激活后异常收尾
+    prev_turn_id = new_turn_id()
+    await store.insert_turn(
+        turn_id=prev_turn_id,
+        session_id="cs_f",
+        provider=None,
+        agent=None,
+        workdir="/tmp/x",
+        prompt_blocks=[{"type": "text", "text": "用户输入"}],
+        status="failed",
+        created_at=now_ts(),
+        mode="orchestrated",
+        template_json=json.dumps(template, ensure_ascii=False),
+    )
+    await store.update_turn(prev_turn_id, error_code="user_cancel", finished_at=now_ts())
+    await store.insert_job(
+        job_id="job_brief",
+        turn_id=prev_turn_id,
+        session_id="cs_f",
+        kind="step",
+        step_id="brief",
+        iteration=1,
+        seq=1,
+        provider="fake",
+        agent=None,
+        workdir="/tmp/x",
+        conversation="brief",
+        thought_level=None,
+        prompt_json="p",
+        status="completed",
+        created_at=now_ts(),
+    )
+    await store.insert_message(
+        turn_id=prev_turn_id,
+        session_id="cs_f",
+        message_id="m_brief",
+        role="assistant",
+        origin="agent",
+        content_blocks=[{"type": "text", "text": "任务书全文"}],
+        content_text="任务书全文",
+        started_at=now_ts(),
+        ended_at=now_ts(),
+        job_id="job_brief",
+    )
+    await store.record_transition_with_activations(
+        turn_id=prev_turn_id,
+        from_job_id="job_brief",
+        step_id="brief",
+        matched=0,
+        detail_json="{}",
+        next_step_id="plan_a",
+        created_at=now_ts(),
+        activations=[
+            {
+                "seq": 1,
+                "wave_seq": 1,
+                "source_job_id": "job_brief",
+                "target_step_id": "plan_a",
+                "state": "pending",
+                "created_at": now_ts(),
+            },
+            {
+                "seq": 2,
+                "wave_seq": 1,
+                "source_job_id": "job_brief",
+                "target_step_id": "plan_b",
+                "state": "pending",
+                "created_at": now_ts(),
+            },
+        ],
+    )
+    prev_row = await store.get_turn(prev_turn_id)
+    plan, reason = await decide_resume(
+        store, template=template, prev_turn=prev_row, new_turn_id=new_turn_id()
+    )
+    assert plan is not None, reason
+    assert plan.start_step == "plan_a"
+
+    # 新 turn 接续：两条 pending 激活都要执行，judge 汇聚后成功收尾
+    new_turn_id_row = new_turn_id()
+    await store.insert_turn(
+        turn_id=new_turn_id_row,
+        session_id="cs_f",
+        provider=None,
+        agent=None,
+        workdir="/tmp/x",
+        prompt_blocks=[{"type": "text", "text": "继续"}],
+        status="pending",
+        created_at=now_ts(),
+        mode="orchestrated",
+        template_json=json.dumps(template, ensure_ascii=False),
+        resumed_from=prev_turn_id,
+    )
+    runner = FakeRunner(store)
+    runner.script("step", "plan_a", (["方案 A"], "completed"))
+    runner.script("step", "plan_b", (["方案 B"], "completed"))
+    runner.script("step", "judge", (["评审结论\nVERDICT: 通过"], "completed"))
+    engine = Engine(store=store, bus=Bus(), runner=runner, manager=None)
+    await engine.run_turn(
+        turn_id=new_turn_id_row,
+        session_id="cs_f",
+        template=template,
+        workdir="/tmp/x",
+        prompt_blocks=[{"type": "text", "text": "继续"}],
+        default_provider="fake",
+        resume_plan=plan,
+    )
+    row = await store.get_turn(new_turn_id_row)
+    assert row is not None and row["status"] == "completed"
+    # plan_a 与 plan_b 都执行（兄弟分支不丢），judge 汇聚
+    assert [j["step_id"] for j in await store.list_jobs_by_turn(new_turn_id_row)] == [
+        "plan_a",
+        "plan_b",
+        "judge",
+    ]
+    # 起跑步骤的「上一步骤输出」来自旧激活行的来源 job（brief）
+    assert "# 上一步骤输出\n任务书全文" in runner.executions[0]["prompt"]
+    # 兄弟恢复项（plan_b）同样以旧激活行的来源 job 输出进入
+    assert "# 上一步骤输出\n任务书全文" in runner.executions[1]["prompt"]
+    # judge 的到达含两次新评估（plan_a / plan_b）
+    judge_prompt = runner.executions[2]["prompt"]
+    assert "## plan_a" in judge_prompt and "## plan_b" in judge_prompt
+    # 旧激活行全部消费：两条 pending 都标 entered，无残留 pending
+    old_rows = await store.list_job_activations_by_turn(prev_turn_id)
+    assert all(a["state"] == "entered" for a in old_rows)
