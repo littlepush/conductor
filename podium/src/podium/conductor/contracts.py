@@ -126,11 +126,14 @@ def extract_output(output: dict[str, Any], text: str) -> dict[str, Any]:
 def value_text(value: Any) -> str:
     """提取值 / 条件值的文本形态（T2 分流的新口径，§4.2.5）。
 
-    数字 / 布尔按其文本形态参与比较：布尔转 true / false（JSON 书写形态），
-    数字转十进制字面量。现行实现按 JSON 文本双向比较，数字 / 布尔标量与
-    字符串条件值恒不相等（裸值条件是死路径）；改为文本形态比较后该路径
-    可用，且不影响任何可正常运行的存量模板。
+    数字 / 布尔 / null 按其文本形态参与比较：布尔转 true / false（JSON 书写
+    形态），数字转十进制字面量，null 转 null（同为 JSON 书写形态，避免
+    str(None) 产出 "None" 使空值误命中字符串条件）。现行实现按 JSON 文本
+    双向比较，数字 / 布尔标量与字符串条件值恒不相等（裸值条件是死路径）；
+    改为文本形态比较后该路径可用，且不影响任何可正常运行的存量模板。
     """
+    if value is None:
+        return "null"
     if isinstance(value, bool):
         return "true" if value else "false"
     return str(value)

@@ -159,7 +159,8 @@ a 的输出（未配置 final_response 的缺省行为，见 §5）。
 形态与操作符的匹配由静态校验强制：`match` / `in` 只能用于标量字段，
 `contains` / `contains_any` 只能用于清单字段；清单字段不允许裸值条件。
 `in` / `contains_any` 的操作数为非空、不重复、不超过 32 项的文本清单。
-数字 / 布尔提取值按文本形态比较（如提取值 `3` 与条件 `"3"` 相等）。
+数字 / 布尔提取值按文本形态比较（如提取值 `3` 与条件 `"3"` 相等）；json
+字段值为 null 时按 JSON 书写形态与 `"null"` 比较（不产出 `"None"`）。
 `always` 与 `otherwise` 是两个不同的东西：`always` 无条件命中、可与
 `continue` 组合表达"必执行分支"；`otherwise` 只在此前无任何规则命中时
 生效、必须位列最后。约束（校验拒绝）：声明 `always` 的步骤不得再声明
@@ -586,7 +587,8 @@ job 完成但因人工请求终止（产出只是问题原文，步骤的业务�
 T2 分流扩展：**存在未消费 pending 激活的目标步骤也算断开步骤**（voided
 忽略）——分支间隙中断（全部 job 已终态，但分流轮里还有未进入的分支激活）
 也可接续，不误判 restart；断开步骤是汇聚步骤时，「上一步骤输出」按激活
-登记重建多来源（只含 completed 到达，voided 忽略）。
+登记重建多来源（只含 completed 到达，voided 忽略；汇聚步骤多次进入时按
+进入边界取最近一轮的到达，历史到达不重复渲染）。
 
 #### 8.5.3 接续怎么跑
 
@@ -600,7 +602,11 @@ T2 分流扩展：**存在未消费 pending 激活的目标步骤也算断开步
     步骤自身 `extra_inputs` 声明逐个取接续链上最近一次写入的值（不是全量注入）；
   - terminate 场景下提问步骤自己的输出（问题原文）不进入重跑拼接——provider
     相同时由对话槽位续接承载（agent 记得自己问过什么），provider 不同时不带入；
-  - 断开步骤之后的路径照常按转移规则推进。
+  - 断开步骤之后的路径照常按转移规则推进；
+  - 上一环 turn 里**全部未消费的 pending 激活都恢复进就绪队列**（按登记
+    顺序，等待集合一并按激活登记重建）：起跑步骤自己的旧激活行由起跑项
+    消费（补标 entered），兄弟分支的旧激活逐条恢复执行——不会只恢复第一
+    条而静默丢掉其余分支。
 
 #### 8.5.4 产物与循环预算的继承
 
@@ -669,7 +675,7 @@ turn 全部记录可查询；重置的只有流程级的状态——循环预算
 | 人工请求 | `on_human_request` 只允许 `terminate` / `pause`；human 步骤不得声明；`max_human_requests` 必须是 1–10 的整数（human 步骤不得声明） |
 | 接续 | `on_abnormal_exit` 只允许 `restart` / `resume`；`max_resume_depth` 必须是 1–10 的整数 |
 | 汇聚 | `join` 取值只允许 `all` / `any`；`any` 是保留取值（属第三层能力，尚未交付），静态校验拒绝；`entry` 步骤不允许声明 `join`；可能来源步骤数（只计 entry 可达的 from）少于 2 的步骤声明 `join` 拒绝（不可达步骤的规则不计入来源数） |
-| 分流 | `to` 列表非空、无重复 id、不混 `null` / `"failed"`；`continue` 必须是布尔；声明 `continue` 的规则其 `to` 不得为 `null` / `"failed"`；`otherwise` 不得声明 `continue`；`always` 未声明 `continue` 时其后不得再有规则；声明 `always` 的步骤不得声明 `otherwise`；条件操作符形态匹配（`match` / `in` 只用于标量字段，`contains` / `contains_any` 只用于清单字段，清单字段裸值拒绝）；`in` / `contains_any` 操作数非空、不重复、≤ 32 项；`status` 的 `in` 取值必须属于四种终态；步骤级 `mode` 只允许 `serial` / `parallel`（`parallel` 保留拒绝）；fan-out 模板（存在目标列表或 `continue` 规则）必须显式声明 `final_response`；同一分流规则的目标之间不允许互相 `extra_inputs` 读取 |
+| 分流 | `to` 列表非空、无重复 id、不混 `null` / `"failed"`；`continue` 必须是布尔；声明 `continue` 的规则其 `to` 不得为 `null` / `"failed"`；`otherwise` 不得声明 `continue`；`always` 未声明 `continue` 时其后不得再有规则；声明 `always` 的步骤不得声明 `otherwise`；条件操作符形态匹配（`match` / `in` 只用于标量字段，`contains` / `contains_any` 只用于清单字段，清单字段裸值拒绝）；`in` / `contains_any` 操作数非空、不重复、≤ 32 项；`status` 的 `in` 取值必须属于四种终态；步骤级 `mode` 只允许 `serial` / `parallel`（`parallel` 保留拒绝）；fan-out 模板（存在目标列表或 `continue` 规则）必须显式声明 `final_response`；同一分流轮的目标之间（规则 i、j 可同命中 ⟺ 区间 [i, j) 的规则全部声明 `continue`）不允许互相 `extra_inputs` 读取 |
 | 删除语义 | 删除步骤时，目标列表包含被删步骤的转移规则整条移除（目标不可分割）；单目标规则只移除该目标。读取条件激活分支的产物仍被拒（路径必经口径不变） |
 | 其他 | `deliverables` 的 key 必须有写入声明；`timeout_seconds` / `max_loops` / `format_retries` 取值范围见表 |
 

@@ -666,18 +666,6 @@ class Store:
         )
         await self._conn.commit()
 
-    async def latest_pending_activation_for_step(
-        self, turn_id: str, step_id: str
-    ) -> dict[str, Any] | None:
-        """某步骤最近一条 pending 激活（接续场景：重启后补标记 entered 用）。"""
-        async with self._conn.execute(
-            "SELECT * FROM job_activations WHERE turn_id = ? AND target_step_id = ?"
-            " AND state = 'pending' ORDER BY seq DESC LIMIT 1",
-            (turn_id, step_id),
-        ) as cursor:
-            row = await cursor.fetchone()
-        return _row_to_dict(row, cursor) if row is not None else None
-
     # ---- 事件 ----
 
     async def insert_event(

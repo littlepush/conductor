@@ -186,32 +186,3 @@ async def test_activation_states_and_ordering_across_rework(store) -> None:
     # 来源 job 所在轮（entry 链为 wave 0），不再逐次递增
     assert [act["wave_seq"] for act in activations] == [0, 0, 0]
     assert all(act["state"] == "entered" for act in activations)
-
-
-@pytest.mark.asyncio
-async def test_pending_activation_lookup_for_resume(store) -> None:
-    """接续辅助查询：能按步骤找到最近一条 pending 激活，entered 后查不到。"""
-    ids = await store.record_transition_with_activations(
-        turn_id="turn_z",
-        from_job_id="job_a",
-        step_id="a",
-        matched=0,
-        detail_json="{}",
-        next_step_id="b",
-        created_at=now_ts(),
-        activations=[
-            {
-                "seq": 1,
-                "wave_seq": 1,
-                "source_job_id": "job_a",
-                "target_step_id": "b",
-                "state": "pending",
-                "created_at": now_ts(),
-            }
-        ],
-    )
-    latest = await store.latest_pending_activation_for_step("turn_z", "b")
-    assert latest is not None and latest["id"] == ids[0]
-    assert await store.latest_pending_activation_for_step("turn_z", "a") is None
-    await store.update_job_activation_state(ids[0], "entered")
-    assert await store.latest_pending_activation_for_step("turn_z", "b") is None

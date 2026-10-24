@@ -404,6 +404,20 @@ def _pruned_edges(
     return edges
 
 
+def _status_covered_values(when: dict[str, Any]) -> set[str]:
+    """单条规则 status 条件覆盖的终态集合（in 展开操作数清单；裸值 / match
+    取标量）。与运行期条件求值同口径。"""
+    spec = when.get("status")
+    operator, operand = spec, None
+    if isinstance(spec, dict) and spec:
+        operator, operand = next(iter(spec.items()))
+    if operator == "in" and isinstance(operand, list):
+        return {str(v) for v in operand}
+    if operator is None:
+        return set()
+    return {str(operand if operand is not None else operator)}
+
+
 def compute_warnings(body: dict[str, Any]) -> list[str]:
     """提示级分支出口检查（§4.2.5 第 7 条，不阻断创建）。
 
@@ -412,6 +426,8 @@ def compute_warnings(body: dict[str, Any]) -> list[str]:
     a) 声明了输出契约条件规则但无 otherwise——条件不命中时可能 no_transition；
     b) 仅有 status 条件规则、未覆盖全部四种终态且无 otherwise——失败 / 取消
        终态可能 no_transition。
+    status 条件统一按操作符形态归一（in 展开操作数清单并入覆盖集合，
+    裸值 / match 取标量），与运行期求值口径一致。
     """
     steps = body.get("steps") or {}
     transitions = body.get("transitions") or []
@@ -447,20 +463,20 @@ def compute_warnings(body: dict[str, Any]) -> list[str]:
         )
         if has_output_condition:
             warnings.append(
-                f"步骤 {step_id}: 声明了输出契约条件规则但没有 otherwise 兜底，"
+                f"步骤 {step_id}: 声明了输出契约条件规则但没有 otherwise 规则，"
                 "条件不命中时该分支会以 no_transition 失败（整轮失败）"
             )
             continue
-        covered = {
-            r["when"]["status"]
-            for r in rules
-            if isinstance(r.get("when"), dict) and "status" in r["when"]
-        }
+        covered: set[str] = set()
+        for rule in rules:
+            when = rule.get("when")
+            if isinstance(when, dict) and "status" in when:
+                covered |= _status_covered_values(when)
         if rules and covered and covered != set(JOB_TERMINAL_STATUSES):
             missing = sorted(set(JOB_TERMINAL_STATUSES) - covered)
             warnings.append(
                 f"步骤 {step_id}: 仅有 status 条件规则且未覆盖全部四种终态"
-                f"（缺 {'/'.join(missing)}），也没有 otherwise 兜底，"
+                f"（缺 {'/'.join(missing)}），也没有 otherwise 规则，"
                 "未覆盖的终态会以 no_transition 失败（整轮失败）"
             )
     return warnings
@@ -861,22 +877,40 @@ def validate_template(body: Any) -> None:
             "（多分支下回复取值不允许缺省）"
         )
 
-    # 同波兄弟读取拒绝（§4.2.5 第 6 条补充）：同一目标列表的目标之间互相
+    # 同波兄弟读取拒绝（§4.2.5 第 6 条补充）：同一分流轮的目标之间互相
     # extra_inputs 读取——串行下正确性完全依赖 to 声明顺序，直接拒绝；
     # 需要兄弟结果时由汇聚步骤经到达读取。
-    for _from_id, rule in fanout_rules:
-        targets = rule_step_targets(rule)
-        for reader_id in targets:
-            reader_step = steps.get(reader_id) or {}
-            for key in reader_step.get("extra_inputs") or []:
-                for writer_id in artifact_writers.get(key, []):
-                    if writer_id != reader_id and writer_id in targets:
-                        errors.append(
-                            f"步骤 {reader_id}: 同一分流规则的目标之间不允许互相"
-                            f" extra_inputs 读取（{reader_id} 读取了同波目标 "
-                            f"{writer_id} 写入的 key {key!r}）；"
-                            "需要兄弟结果时由汇聚步骤经到达读取"
-                        )
+    # 同波判定（决议 #17）：规则 i、j（i<j）可同命中，当且仅当区间 [i, j)
+    # 的规则全部声明 continue。对每条规则 i 取"从 i 出发的连续评估窗口"
+    # （i 起连续声明 continue 的最大区间），窗口内全部目标属同一潜在分流轮。
+    # otherwise 只在此前无任何命中时才命中，不与前面的规则同轮，窗口在
+    # otherwise 处截断。单条目标列表规则本身就是一窗，一并覆盖。
+    sibling_reads: set[tuple[str, str, str]] = set()
+    for rules in rules_by_from.values():
+        for start in range(len(rules)):
+            window_targets: list[str] = []
+            index = start
+            while index < len(rules):
+                rule = rules[index]
+                if rule.get("when") == "otherwise":
+                    break
+                window_targets.extend(rule_step_targets(rule))
+                if not rule.get("continue"):
+                    break
+                index += 1
+            for reader_id in dict.fromkeys(window_targets):
+                reader_step = steps.get(reader_id) or {}
+                for key in reader_step.get("extra_inputs") or []:
+                    for writer_id in artifact_writers.get(key, []):
+                        if writer_id != reader_id and writer_id in window_targets:
+                            sibling_reads.add((reader_id, writer_id, key))
+    for reader_id, writer_id, key in sorted(sibling_reads):
+        errors.append(
+            f"步骤 {reader_id}: 同一分流轮的目标之间不允许互相"
+            f" extra_inputs 读取（{reader_id} 读取了同轮目标 "
+            f"{writer_id} 写入的 key {key!r}）；"
+            "需要兄弟结果时由汇聚步骤经到达读取"
+        )
 
     # ---- 图检查：entry 存在、可达终态路径、key 路径必经、final_response ----
     if entry not in steps:

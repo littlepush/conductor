@@ -440,6 +440,10 @@ class Engine:
                 # 重建（多来源列表或单来源输出，断开步骤是入口步骤时无来源，
                 # 该段整段省略）
                 start_step = resume_plan.start_step
+            # 旧 run 未消费的 pending 激活（§4.2.4 / 决议 #21）：维度二按
+            # 接续链查各环 turn、C5 按本 turn，全部按登记顺序重建进就绪
+            # 队列（voided / entered 不算）
+            stale_pending: list[dict] = []
             if resume_mode or resume_plan is not None:
                 # 迭代次数与循环预算按接续链重建（链上全部环节累计）
                 iterations.update(await resume_rebuild_iterations(self._store, chain))
@@ -450,10 +454,19 @@ class Engine:
                 activation_rows = await self._store.list_job_activations_by_turn(turn_id)
                 wave_box["value"] = max((row["wave_seq"] for row in activation_rows), default=0)
                 activation_seq_box["value"] = len(activation_rows)
+                stale_turn_ids = chain if resume_plan is not None else [turn_id]
+                for stale_turn_id in stale_turn_ids:
+                    rows = (
+                        activation_rows
+                        if stale_turn_id == turn_id
+                        else await self._store.list_job_activations_by_turn(stale_turn_id)
+                    )
+                    stale_pending.extend(row for row in rows if row["state"] == ACTIVATION_PENDING)
             # 起始项入队（入口步骤 / 接续起跑步骤）：无激活登记；接续起跑
-            # 步骤沿用其激活行的轮编号，普通入口为 wave 0
+            # 步骤沿用其激活行的轮编号（含旧 run 的 pending 激活行），普通
+            # 入口为 wave 0
             start_wave = 0
-            for row in reversed(activation_rows):
+            for row in reversed(activation_rows + stale_pending):
                 if row["target_step_id"] == start_step and row["state"] in (
                     ACTIVATION_PENDING,
                     ACTIVATION_ENTERED,
@@ -474,6 +487,43 @@ class Engine:
                     }
                     for name, text in sources
                 ]
+            # 旧 pending 激活全部恢复（决议 #21：就绪队列与等待集合按激活
+            # 登记重建）：起跑步骤的旧激活行由起始项消费（补标 entered，
+            # 不重复入队）；其余目标按登记顺序入队，并按来源 job 回查登记
+            # 到达载荷与激活集合（前向 join 等待判定的口径）
+            for row in sorted(stale_pending, key=lambda r: (r["seq"],)):
+                target = row["target_step_id"]
+                if target == start_step:
+                    await self._store.update_job_activation_state(row["id"], ACTIVATION_ENTERED)
+                    continue
+                ledger.register(
+                    row["id"],
+                    wave_seq=row["wave_seq"],
+                    target=target,
+                    state=ACTIVATION_PENDING,
+                )
+                queue.append(
+                    {"activation_id": row["id"], "step": target, "wave_seq": row["wave_seq"]}
+                )
+                active_steps.add(target)
+                source_job = (
+                    await self._store.get_job(row["source_job_id"])
+                    if row["source_job_id"]
+                    else None
+                )
+                source_output = (
+                    await self._store.get_job_response_text(row["turn_id"], row["source_job_id"])
+                    if row["source_job_id"]
+                    else None
+                )
+                arrivals.setdefault(target, []).append(
+                    {
+                        "source_step": str((source_job or {}).get("step_id") or ""),
+                        "status": str((source_job or {}).get("status") or "completed"),
+                        "output": source_output,
+                        "iteration": int((source_job or {}).get("iteration") or 1),
+                    }
+                )
             while True:
                 # ---- 推进前检查（P2：取消 / 超时空窗闭合——到点恰在两 job
                 # 之间时，下一个 job 不再 spawn） ----

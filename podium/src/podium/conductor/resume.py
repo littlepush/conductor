@@ -132,8 +132,12 @@ async def rebuild_rule_usage(store, chain: list[str]) -> dict[tuple[str, int], i
                 if not isinstance(entry, dict) or not entry.get("matched"):
                     continue
                 to = entry.get("to")
-                # 只有转向步骤的命中消耗预算（to:null / "failed" 不计）
-                if isinstance(to, str) and to != "failed":
+                # 只有转向步骤的命中消耗预算（to:null / "failed" 不计；
+                # to 列表形态非空即转向步骤，同样计一次）
+                to_step = (isinstance(to, str) and to != "failed") or (
+                    isinstance(to, list) and bool(to)
+                )
+                if to_step:
                     key = (step_id, int(entry.get("index", 0)))
                     usage[key] = usage.get(key, 0) + 1
                     counted = True
@@ -159,14 +163,18 @@ async def rebuild_iterations(store, chain: list[str]) -> dict[str, int]:
 def has_outgoing_transition(template: dict, step_id: str) -> bool:
     """该步骤是否还有后续路径（至少一条声明的出向转移）。
 
-    `to: null`（成功收尾）与 `to: "failed"`（失败终止）都不是后续路径。
+    `to: null`（成功收尾）与 `to: "failed"`（失败终止）都不是后续路径；
+    to 列表与单值简写统一经 `rule_step_targets` 归一判定（目标列表规则
+    同样算出边——扇出来源步骤中断不是终态）。
     """
     steps = template.get("steps") or {}
+    # 函数内导入：templates 模块反向引用本模块的常量，顶层导入会成环
+    from podium.conductor.templates import rule_step_targets
+
     for rule in template.get("transitions") or []:
         if not isinstance(rule, dict) or rule.get("from") != step_id:
             continue
-        target = rule.get("to")
-        if isinstance(target, str) and target in steps:
+        if any(target in steps for target in rule_step_targets(rule)):
             return True
     return False
 
@@ -254,17 +262,27 @@ async def missing_extra_keys(store, chain: list[str], template: dict, step_id: s
 async def entering_upstream_sources(store, chain: list[str], step_id: str) -> list[tuple[str, str]]:
     """进入断开步骤的到达来源列表（多来源「上一步骤输出」重建，§4.4 #21）。
 
-    在接续链上找指向断开步骤的激活登记（voided 忽略），按登记顺序取各
-    来源 job 的最终输出；只保留 completed 到达（失败 / 取消到达不渲染，
-    与运行期口径一致）。来源步骤名取 job 行的 step_id。找不到任何来源
-    （断开步骤恰是入口步骤）时返回空列表——该段整段省略。
+    在接续链上找指向断开步骤的激活登记（voided 忽略），按进入边界取最近
+    一轮进入（同一 turn 内取最大 wave_seq 的那组激活——汇聚步骤多次进入
+    时，历史到达不再重复渲染）；来源 job 的最终输出只保留 completed 到达
+    （失败 / 取消到达不渲染，与运行期口径一致）。来源步骤名取 job 行的
+    step_id。链上没有任何可用来源时，继续向更早的 turn 查找；全部找不到
+    （断开步骤恰是入口步骤）时回退转移审计，仍无则返回空列表——该段整段
+    省略。
     """
     sources: list[tuple[str, str]] = []
     for turn_id in chain:
         rows = await store.list_job_activations_by_turn(turn_id)
-        for row in rows:
-            if row.get("target_step_id") != step_id or row.get("state") == "voided":
-                continue
+        pointing = [
+            row
+            for row in rows
+            if row.get("target_step_id") == step_id and row.get("state") != "voided"
+        ]
+        if not pointing:
+            continue
+        latest_wave = max(row["wave_seq"] for row in pointing)
+        batch = [row for row in pointing if row["wave_seq"] == latest_wave]
+        for row in batch:
             job_id = row.get("source_job_id")
             if not job_id:
                 continue
@@ -274,8 +292,8 @@ async def entering_upstream_sources(store, chain: list[str], step_id: str) -> li
             text = await store.get_job_response_text(turn_id, str(job_id))
             if text is not None:
                 sources.append((str(job.get("step_id") or ""), text))
-    if sources:
-        return sources
+        if sources:
+            return sources
     # 回退（T1 之前的旧数据没有激活登记行）：按转移审计取"转向断开步骤"
     # 的来源 job 输出，单来源
     for turn_id in chain:
