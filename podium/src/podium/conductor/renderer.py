@@ -159,9 +159,16 @@ def render_step_prompt(
     sections: list[tuple[str, str]] = [("用户输入", f"{HEADING_USER_INPUT}\n{user_input}")]
     if bridge_text:
         sections.append(("编排切换桥接", bridge_text))
-    if upstream_sources is not None and len(upstream_sources) > 1:
-        parts = [f"## {name}\n{content}" for name, content in upstream_sources]
-        sections.append(("上游步骤输出", f"{HEADING_UPSTREAM_OUTPUTS}\n" + "\n\n".join(parts)))
+    if upstream_sources is not None and upstream_sources:
+        if len(upstream_sources) == 1:
+            # 加固（T2-2 补充登记 B）：来源恰为 1 时按单来源现状格式渲染，
+            # 不静默丢段（调用方通常已转走 previous_output，这里兜底）
+            sections.append(
+                ("上一步骤输出", f"{HEADING_PREVIOUS_OUTPUT}\n{upstream_sources[0][1]}")
+            )
+        else:
+            parts = [f"## {name}\n{content}" for name, content in upstream_sources]
+            sections.append(("上游步骤输出", f"{HEADING_UPSTREAM_OUTPUTS}\n" + "\n\n".join(parts)))
     elif previous_output is not None:
         sections.append(("上一步骤输出", f"{HEADING_PREVIOUS_OUTPUT}\n{previous_output}"))
     if extra_inputs:

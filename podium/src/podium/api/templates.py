@@ -25,12 +25,16 @@ from podium.api.errors import (
     parse_paging,
 )
 from podium.appkeys import KEY_STORE
-from podium.conductor.templates import TemplateInvalid, validate_template
+from podium.conductor.templates import TemplateInvalid, compute_warnings, validate_template
 from podium.ids import now_ts
 
 
 def _serialize(row: dict) -> dict:
-    """模板行 → 响应体（body_json 解析回对象；version 同步回 body 内）。"""
+    """模板行 → 响应体（body_json 解析回对象；version 同步回 body 内）。
+
+    warnings：提示级分支出口检查（T2 分流，§4.2.5 第 7 条）——不阻断创建 /
+    更新，随响应返回，引导作者收敛分支出口。
+    """
     body = json.loads(row["body_json"])
     body["version"] = row["version"]
     return {
@@ -39,6 +43,7 @@ def _serialize(row: dict) -> dict:
         "body": body,
         "created_at": row["created_at"],
         "updated_at": row["updated_at"],
+        "warnings": compute_warnings(body),
     }
 
 

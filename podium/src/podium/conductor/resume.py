@@ -86,6 +86,10 @@ class ResumePlan:
     prev_output: str | None = None
     reason: str = ""
     extra_values: dict[str, str] = field(default_factory=dict)
+    # 汇聚断点的多来源「上一步骤输出」（T2 分流，§4.4 #21）：按激活登记
+    # 重建的到达来源列表（来源步骤名, 输出全文），只含 completed 到达；
+    # 长度恰为 1 时走 prev_output（单来源现状格式），为空时整段省略
+    upstream_sources: list[tuple[str, str]] = field(default_factory=list)
 
 
 async def chain_turn_ids(store, turn_id: str) -> list[str]:
@@ -110,18 +114,33 @@ async def chain_turn_ids(store, turn_id: str) -> list[str]:
 async def rebuild_rule_usage(store, chain: list[str]) -> dict[tuple[str, int], int]:
     """循环预算：按接续链上全部环节的转移审计累计重建。
 
-    计数口径与既有恢复路径一致：命中的规则（matched 非空）且确实转向了
-    某个步骤的，各计一次。逐环只取最近一环会丢掉更早环节的计数，所以
-    必须把链上全部环节累计起来——预算跨接续连续消耗。
+    计数口径与运行期一致：每条命中且转向步骤的规则各计一次。T2 分流起
+    一次评估可能多条规则命中（连续评估），预算从审计明细的逐规则
+    matched 标记重建；旧格式明细（无 to 字段）回退到"matched 列 + next_step_id 非空计一次"的现行口径。
     """
     usage: dict[tuple[str, int], int] = {}
     for turn_id in chain:
         for row in await store.list_job_transitions_by_turn(turn_id):
+            step_id = str(row.get("step_id") or "")
             matched = row.get("matched")
-            if matched is None or row.get("next_step_id") is None:
-                continue
-            key = (str(row.get("step_id") or ""), int(matched))
-            usage[key] = usage.get(key, 0) + 1
+            try:
+                detail = json.loads(row.get("detail_json") or "{}")
+            except (json.JSONDecodeError, TypeError):
+                detail = {}
+            counted = False
+            for entry in detail.get("rules") or []:
+                if not isinstance(entry, dict) or not entry.get("matched"):
+                    continue
+                to = entry.get("to")
+                # 只有转向步骤的命中消耗预算（to:null / "failed" 不计）
+                if isinstance(to, str) and to != "failed":
+                    key = (step_id, int(entry.get("index", 0)))
+                    usage[key] = usage.get(key, 0) + 1
+                    counted = True
+            if not counted and matched is not None and row.get("next_step_id") is not None:
+                # 旧格式明细回退：单命中口径
+                key = (step_id, int(matched))
+                usage[key] = usage.get(key, 0) + 1
     return usage
 
 
@@ -187,9 +206,20 @@ async def find_disconnected_step(
 ) -> str | None:
     """推导断开步骤（没有则 None = 不可接续）。
 
-    断开步骤 = 异常收尾时目标未达成、且尚有后续路径的步骤。取上一环
-    turn 最后一个步骤 job 所在的步骤：流程停在哪儿，断开步骤就是哪儿。
+    T2 分流扩展（§4.2.4）：断开步骤 = 未完成（目标未达成）的步骤 ∪ 存在
+    未消费 pending 激活的目标步骤。后者覆盖"分支间隙中断"——最后一个步骤
+    job 已完成评估，但其分流轮里还有未进入的分支激活（voided 忽略），
+    流程停在这些分支上，照常可接续，不误判 restart。
     """
+    # 1) 未消费 pending 激活的目标（voided 忽略；按登记顺序取第一条可接续的）
+    rows = await store.list_job_activations_by_turn(prev_turn["turn_id"])
+    for row in rows:
+        if row.get("state") != "pending":
+            continue
+        step_id = str(row.get("target_step_id") or "")
+        if step_id and has_outgoing_transition(template, step_id):
+            return step_id
+    # 2) 既有口径：异常收尾时目标未达成、且尚有后续路径的步骤
     jobs = await store.list_jobs_by_turn(prev_turn["turn_id"])
     if not jobs:
         return None
@@ -221,13 +251,33 @@ async def missing_extra_keys(store, chain: list[str], template: dict, step_id: s
     return missing
 
 
-async def entering_source_output(store, chain: list[str], step_id: str) -> str | None:
-    """进入断开步骤那条规则的来源 job 的输出（「上一步骤输出」段）。
+async def entering_upstream_sources(store, chain: list[str], step_id: str) -> list[tuple[str, str]]:
+    """进入断开步骤的到达来源列表（多来源「上一步骤输出」重建，§4.4 #21）。
 
-    在接续链上找「转向断开步骤」的那条转移审计，取它的来源 job 的最终
-    输出。找不到（断开步骤恰是入口步骤，本来就没有来源规则）时返回
-    None——该段整段省略，与入口步骤的省略规则一致。
+    在接续链上找指向断开步骤的激活登记（voided 忽略），按登记顺序取各
+    来源 job 的最终输出；只保留 completed 到达（失败 / 取消到达不渲染，
+    与运行期口径一致）。来源步骤名取 job 行的 step_id。找不到任何来源
+    （断开步骤恰是入口步骤）时返回空列表——该段整段省略。
     """
+    sources: list[tuple[str, str]] = []
+    for turn_id in chain:
+        rows = await store.list_job_activations_by_turn(turn_id)
+        for row in rows:
+            if row.get("target_step_id") != step_id or row.get("state") == "voided":
+                continue
+            job_id = row.get("source_job_id")
+            if not job_id:
+                continue
+            job = await store.get_job(str(job_id))
+            if job is None or job.get("status") != "completed":
+                continue
+            text = await store.get_job_response_text(turn_id, str(job_id))
+            if text is not None:
+                sources.append((str(job.get("step_id") or ""), text))
+    if sources:
+        return sources
+    # 回退（T1 之前的旧数据没有激活登记行）：按转移审计取"转向断开步骤"
+    # 的来源 job 输出，单来源
     for turn_id in chain:
         rows = await store.list_job_transitions_by_turn(turn_id)
         for row in reversed(rows):
@@ -236,8 +286,10 @@ async def entering_source_output(store, chain: list[str], step_id: str) -> str |
             job_id = row.get("from_job_id")
             if not job_id:
                 continue
-            return await store.get_job_response_text(turn_id, str(job_id))
-    return None
+            text = await store.get_job_response_text(turn_id, str(job_id))
+            if text is not None:
+                return [("", text)]
+    return []
 
 
 async def decide_resume(
@@ -279,7 +331,12 @@ async def decide_resume(
     missing = await missing_extra_keys(store, chain, template, step_id)
     if missing:
         return None, f"断开步骤声明的产物 {', '.join(missing)} 在接续链上没有值"
-    prev_output = await entering_source_output(store, chain, step_id)
+    upstream_sources = await entering_upstream_sources(store, chain, step_id)
+    if len(upstream_sources) == 1:
+        prev_output: str | None = upstream_sources[0][1]
+        upstream_sources = []
+    else:
+        prev_output = None
     extra_values: dict[str, str] = {}
     step = (template.get("steps") or {}).get(step_id) or {}
     for key in step.get("extra_inputs") or []:
@@ -294,6 +351,7 @@ async def decide_resume(
             prev_output=prev_output,
             reason=reason,
             extra_values=extra_values,
+            upstream_sources=upstream_sources,
         ),
         reason,
     )

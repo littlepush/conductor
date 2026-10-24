@@ -123,28 +123,73 @@ def extract_output(output: dict[str, Any], text: str) -> dict[str, Any]:
     raise ValueError(f"未知契约类型：{ctype!r}")
 
 
+def value_text(value: Any) -> str:
+    """提取值 / 条件值的文本形态（T2 分流的新口径，§4.2.5）。
+
+    数字 / 布尔按其文本形态参与比较：布尔转 true / false（JSON 书写形态），
+    数字转十进制字面量。现行实现按 JSON 文本双向比较，数字 / 布尔标量与
+    字符串条件值恒不相等（裸值条件是死路径）；改为文本形态比较后该路径
+    可用，且不影响任何可正常运行的存量模板。
+    """
+    if isinstance(value, bool):
+        return "true" if value else "false"
+    return str(value)
+
+
+def _parse_condition(spec: Any) -> tuple[str, Any]:
+    """条件值的两种语法形态（§4.2.1）：裸值 = match 简写；单键对象 = 操作符。
+
+    形态合法性由静态校验保证，这里按宽松方式取值（非法形态不会到达）。
+    """
+    if isinstance(spec, dict) and spec:
+        operator, operand = next(iter(spec.items()))
+        return str(operator), operand
+    return "match", spec
+
+
 def condition_matches(
     extracted: dict[str, Any] | None, when: dict[str, Any], *, job_status: str
 ) -> bool:
-    """单条转移规则的条件求值（§4.3(4)：等值比较，多键 AND；确定性，无 LLM）。
+    """单条转移规则的条件求值（§4.2.2：操作符体系，多键 AND；确定性，无 LLM）。
 
-    - status 键：匹配 job 终态；
-    - output.<名> 键：匹配提取值（str 比较）；契约 / 提取缺失 → 不匹配。
+    - status 键：裸值 / match 等值，或 in（值属于清单）；
+    - output.<名> 键：标量字段用裸值 / match / in（文本形态比较），
+      清单字段用 contains（清单含值）/ contains_any（清单与清单有交集）；
+    - 契约 / 提取缺失 → 不匹配。
     """
-    for key, value in when.items():
+    for key, spec in when.items():
+        operator, operand = _parse_condition(spec)
         if key == "status":
-            if job_status != value:
+            if operator == "in":
+                options = {value_text(v) for v in operand} if isinstance(operand, list) else set()
+                if job_status not in options:
+                    return False
+            elif job_status != operand:
                 return False
-        elif key.startswith("output."):
-            if not extracted:
+            continue
+        if not key.startswith("output."):
+            continue
+        name = key[len("output.") :]
+        actual = (extracted or {}).get(name)
+        if operator in ("contains", "contains_any"):
+            # 清单操作符：提取值必须是清单（声明为 [] 的字段，校验保证）
+            items = actual if isinstance(actual, list) else None
+            if items is None:
                 return False
-            name = key[len("output.") :]
-            actual = extracted.get(name)
-            if isinstance(actual, str):
-                ok = actual == value
+            if operator == "contains":
+                target = value_text(operand)
+                if not any(value_text(item) == target for item in items):
+                    return False
             else:
-                # 非字符串值（json 契约）按 JSON 文本比较，保证等值语义确定
-                ok = json.dumps(actual, ensure_ascii=False) == json.dumps(value, ensure_ascii=False)
-            if not ok:
+                options = {value_text(v) for v in operand} if isinstance(operand, list) else set()
+                if not any(value_text(item) in options for item in items):
+                    return False
+        else:
+            # 标量操作符（裸值 / match / in）：按文本形态比较
+            if operator == "in":
+                options = {value_text(v) for v in operand} if isinstance(operand, list) else set()
+                if value_text(actual) not in options:
+                    return False
+            elif value_text(actual) != value_text(operand):
                 return False
     return True
