@@ -129,6 +129,28 @@ def render_sugared_single_prompt(
     return _join_sections(sections)
 
 
+def annotate_same_names(
+    sources: list[tuple[str, str]],
+) -> list[tuple[str, str]]:
+    """同名来源小节标题带迭代号（T2 分流，§4.2.3 跨轮合并渲染）。
+
+    仅同名时追加：某个来源步骤名出现多次时，第 2 次及以后的小节标题变为
+    `<名>（第 N 次）`（N 为该名的出现序号）；只出现一次的来源保持原名。
+    """
+    counts: dict[str, int] = {}
+    for name, _ in sources:
+        counts[name] = counts.get(name, 0) + 1
+    seen: dict[str, int] = {}
+    result: list[tuple[str, str]] = []
+    for name, content in sources:
+        if counts[name] > 1:
+            seen[name] = seen.get(name, 0) + 1
+            if seen[name] > 1:
+                name = f"{name}（第 {seen[name]} 次）"
+        result.append((name, content))
+    return result
+
+
 def render_step_prompt(
     *,
     user_input: str,

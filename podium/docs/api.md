@@ -455,6 +455,12 @@ curl -X POST localhost:4099/api/sessions -H 'Content-Type: application/json' -d 
 静态校验，违例返回 `400 template_invalid`（message 为全部违例说明，以「；」分隔）。
 请求体里的 `version` 字段一律忽略。
 
+创建 / 更新 / 读取模板的响应带 `warnings` 列表（T2 分流交付）：提示级分支
+出口检查的结果，**不阻断**创建 / 更新——分流目标的可达子图中存在"声明了
+输出契约条件规则但无 otherwise"或"仅有 status 条件规则、未覆盖全部四种终态
+且无 otherwise"的步骤时给出提示，引导作者收敛分支出口（避免运行期
+`no_transition` 使整轮失败）。
+
 ### 11.1 创建模板
 
 ```

@@ -55,6 +55,7 @@ from podium.conductor.jobs import ActiveTurn
 from podium.conductor.renderer import (
     PROMPT_ASSEMBLY_ERROR,
     PromptAssemblyError,
+    annotate_same_names,
     ensure_prompt_size,
     render_bridge_sections,
     render_formatter_prompt,
@@ -413,19 +414,8 @@ class Engine:
                 return None, None
             if len(completed) == 1:
                 return completed[0]["output"], None
-            counts: dict[str, int] = {}
-            for a in completed:
-                counts[a["source_step"]] = counts.get(a["source_step"], 0) + 1
-            seen: dict[str, int] = {}
-            named: list[tuple[str, str]] = []
-            for a in completed:
-                name = a["source_step"]
-                if counts[name] > 1:
-                    seen[name] = seen.get(name, 0) + 1
-                    if seen[name] > 1:
-                        name = f"{name}（第 {seen[name]} 次）"
-                named.append((name, a["output"]))
-            return None, named
+            named = [(a["source_step"], a["output"]) for a in completed]
+            return None, annotate_same_names(named)
 
         async def _drive() -> None:
             nonlocal current_jctx, success_seen
@@ -557,7 +547,12 @@ class Engine:
                     return
                 item = queue.pop(pick_index)
                 # 跨轮合并：该步骤已积累的全部到达合并为一次进入（同步骤的
-                # 其余队列项一并消费）
+                # 其余队列项一并消费，进入后一并补标记 entered）
+                merged_ids = [
+                    q["activation_id"]
+                    for q in queue
+                    if q["step"] == item["step"] and q["activation_id"] is not None
+                ]
                 queue[:] = [q for q in queue if q["step"] != item["step"]]
                 current_step = item["step"]
                 entry_prev_output, entry_upstream = _take_entry_sources(current_step)
@@ -567,14 +562,16 @@ class Engine:
                 # （None = 本轮没有人工请求收尾）
                 human_request: dict | None = None
 
-                async def _mark_entered(item=item) -> None:  # B023：绑定本次迭代的队列项
+                async def _mark_entered(item=item, merged_ids=tuple(merged_ids)) -> None:
                     """进入补标记（补充登记 C：挪到 job 行创建之后——进入
                     失败（provider_missing 等）时激活保持 pending，不被标成
-                    已执行）。"""
+                    已执行）。合并消费的同步骤激活一并标记。"""
                     if item["activation_id"] is not None:
-                        ledger.mark(item["activation_id"], ACTIVATION_ENTERED)
+                        merged_ids = (item["activation_id"], *merged_ids)
+                    for activation_id in merged_ids:
+                        ledger.mark(activation_id, ACTIVATION_ENTERED)
                         await self._store.update_job_activation_state(
-                            item["activation_id"], ACTIVATION_ENTERED
+                            activation_id, ACTIVATION_ENTERED
                         )
 
                 if resume_mode:
@@ -1215,8 +1212,7 @@ class Engine:
                     status="failed",
                     error_code="artifact_not_found",
                     error_message=(
-                        f"步骤 {current_step} 无 assistant 消息可写入产物"
-                        f" {artifact['name']!r}"
+                        f"步骤 {current_step} 无 assistant 消息可写入产物 {artifact['name']!r}"
                     ),
                     jobs=jobs,
                     template=template,
@@ -1273,8 +1269,7 @@ class Engine:
                         status="failed",
                         error_code="format_failed",
                         error_message=(
-                            f"步骤 {current_step} 的产物 {artifact['name']!r}"
-                            f" 格式化失败：{error}"
+                            f"步骤 {current_step} 的产物 {artifact['name']!r} 格式化失败：{error}"
                         ),
                         jobs=jobs,
                         template=template,
@@ -1447,7 +1442,8 @@ class Engine:
         if not rules:
             # 终态步骤：completed → 成功终结（由轮收尾判定归口）；其它终态
             # → turn 按同样状态收尾（§4.2，调用方立即收口）
-            if not success and job_status != "completed":
+            success = job_status == "completed"
+            if not success:
                 finish = ("status", job_status)
         elif matched_index is None and finish is None:
             # 全部不命中（含预算耗尽且无 otherwise）→ no_transition（§4.2）
