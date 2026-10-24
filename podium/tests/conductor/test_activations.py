@@ -150,7 +150,8 @@ async def test_each_transition_hit_writes_one_activation(store) -> None:
     assert len(transitions) == 2
     assert len(activations) == 1
     act = activations[0]
-    assert act["wave_seq"] == 1
+    # T2 wave 口径：单目标到达归属来源 job 所在轮（entry 首 job 为 wave 0）
+    assert act["wave_seq"] == 0
     assert act["target_step_id"] == "b"
     assert act["state"] == "entered"
     assert act["source_job_id"] == transitions[0]["from_job_id"]
@@ -181,7 +182,9 @@ async def test_activation_states_and_ordering_across_rework(store) -> None:
     activations = await store.list_job_activations_by_turn(turn_id)
     assert [act["target_step_id"] for act in activations] == ["b", "a", "b"]
     assert [act["seq"] for act in activations] == [1, 2, 3]
-    assert [act["wave_seq"] for act in activations] == [1, 2, 3]
+    # T2 wave 口径：轮仅由分流评估创建；返工循环全是单目标命中，到达归属
+    # 来源 job 所在轮（entry 链为 wave 0），不再逐次递增
+    assert [act["wave_seq"] for act in activations] == [0, 0, 0]
     assert all(act["state"] == "entered" for act in activations)
 
 
