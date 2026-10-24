@@ -363,8 +363,9 @@ async def _submit_agent_answer(
         return bad_request(f"choice 必须是该请求的选项之一：{options}")
     request_id = str(request_payload.get("request_id") or "")
 
-    # 在途上下文：决定命令要经它下发（没有它 = 这次等待已经失效）
-    ctx = turn_manager.active_turn_by_id(turn_id)
+    # 在途上下文：决定命令要经它下发（没有它 = 这次等待已经失效）。
+    # T3 多在途：按 turn + job 精确归属（并行分支各自持有上下文）
+    ctx = turn_manager.job_context(turn_id, job["job_id"])
     if ctx is None or ctx.job_id != job["job_id"]:
         return error_response(409, "not_waiting", "该 turn 没有在途的执行上下文，这次等待已失效")
     # 落定：等待解除，job 回到运行中（状态守卫——并发提交只有一个生效）

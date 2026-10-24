@@ -94,7 +94,7 @@ async def test_compete_fanout_e2e(podium_config, tmp_path) -> None:
         detail = await wait_turn_terminal(pod, session_id, turn_id)
         assert detail["status"] == "completed", detail
         # final_response = judge 的产物（择优结论）
-        assert detail["response"] == "评审：已选定方案 A\nVERDICT: 已选定"  # noqa: 复核
+        assert detail["response"] == "评审：已选定方案 A\nVERDICT: 已选定"
         # 串行执行序 = 激活顺序（to 列表声明顺序：plan_a 先于 plan_b）
         jobs = await get_jobs(pod, session_id, turn_id)
         assert [(j["step_id"], j["iteration"]) for j in jobs] == [
@@ -354,3 +354,84 @@ async def test_four_party_fanout_rewrite(podium_config, tmp_path) -> None:
         clara_prompt = clara_row["prompt_json"]
         assert "## faker_review\n可行性意见" in clara_prompt
         assert "## dalaran_review\n严谨性意见" in clara_prompt
+
+
+# ---- T3 并行（§8.4 项 1 / 2 / 10：真并发时间区间重叠） ----
+
+COMPETE_PARALLEL = {
+    "name": "compete-parallel",
+    "entry": "brief",
+    "max_parallel": 4,
+    "deliverables": ["proposal_a", "proposal_b", "chosen"],
+    "final_response": {"artifact": "chosen"},
+    "steps": {
+        # mode=parallel：brief 的分流轮内两分支同时在途（真实 baton 进程）
+        "brief": {"provider": "fake", "config": "请整理任务书", "mode": "parallel"},
+        "plan_a": {
+            "provider": "fake",
+            "config": "稳妥方案",
+            "artifact": {"name": "proposal_a"},
+        },
+        "plan_b": {
+            "provider": "fake",
+            "config": "大胆方案",
+            "artifact": {"name": "proposal_b"},
+        },
+        "judge": {
+            "provider": "fake",
+            "extra_inputs": ["proposal_a", "proposal_b"],
+            "config": "评审并择优",
+            "output": {"type": "marker", "name": "verdict", "pattern": "已选定|全部不合格"},
+            "artifact": {"name": "chosen"},
+        },
+    },
+    "transitions": [
+        {"from": "brief", "when": {"status": "completed"}, "to": ["plan_a", "plan_b"]},
+        {"from": "plan_a", "when": {"status": "completed"}, "to": "judge"},
+        {"from": "plan_b", "when": {"status": "completed"}, "to": "judge"},
+        {"from": "judge", "when": {"output.verdict": "已选定"}, "to": None},
+    ],
+}
+
+
+@pytest.mark.asyncio
+async def test_compete_parallel_branches_overlap(podium_config, tmp_path) -> None:
+    """并行版竞争模式（真实 baton 进程，§8.4 项 1 / 2）：两分支同时在途
+    （started_at / finished_at 时间区间重叠）；多来源小节顺序非确定（预期
+    行为，只断言两个来源都渲染，不作顺序断言——项 10）。"""
+    script_dir = tmp_path / "parallel-scripts"
+    write_scripts(
+        script_dir,
+        {
+            "brief": [{"texts": ["任务书全文"], "usage": {"total_tokens": 5}}],
+            # 两分支各睡 0.6 秒：真实进程的执行区间必然重叠
+            "plan_a": [{"texts": ["方案 A 全文"], "sleep": 0.6, "usage": {"total_tokens": 7}}],
+            "plan_b": [{"texts": ["方案 B 全文"], "sleep": 0.6, "usage": {"total_tokens": 6}}],
+            "judge": [
+                {"texts": ["评审：已选定方案 A\nVERDICT: 已选定"], "usage": {"total_tokens": 9}}
+            ],
+        },
+    )
+    podium_config = orch_config(podium_config)
+    async with running_podium(podium_config, spawn_env={"ORCH_SCRIPT_DIR": str(script_dir)}) as pod:
+        status, created = await http_json(
+            "POST", f"{pod.base_url}/api/templates", json=COMPETE_PARALLEL
+        )
+        assert status == 201, created
+        session_id = await make_session(pod.store, default_provider="fake")
+        turn_id = await publish(pod, session_id, tmp_path, "compete-parallel")
+        detail = await wait_turn_terminal(pod, session_id, turn_id)
+        assert detail["status"] == "completed", detail
+        assert detail["response"] == "评审：已选定方案 A\nVERDICT: 已选定"
+        jobs = await get_jobs(pod, session_id, turn_id)
+        by_step = {j["step_id"]: j for j in jobs}
+        a_start = by_step["plan_a"]["started_at"]
+        a_finish = by_step["plan_a"]["finished_at"]
+        b_start = by_step["plan_b"]["started_at"]
+        b_finish = by_step["plan_b"]["finished_at"]
+        assert a_start < b_finish and b_start < a_finish  # 时间区间重叠 = 真并发
+        # judge 双来源都渲染（并行下小节顺序 = 完成评估顺序，非确定）
+        judge_row = await pod.store.get_job(by_step["judge"]["job_id"])
+        judge_prompt = judge_row["prompt_json"]
+        assert "## plan_a\n方案 A 全文" in judge_prompt
+        assert "## plan_b\n方案 B 全文" in judge_prompt

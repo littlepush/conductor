@@ -383,8 +383,15 @@ class Database:
         return self._conn
 
     async def connect(self) -> None:
-        """打开连接并启用 WAL（单进程本地服务，WAL 兼顾读写并发）。"""
-        self._conn = await aiosqlite.connect(self._path)
+        """打开连接并启用 WAL（单进程本地服务，WAL 兼顾读写并发）。
+
+        isolation_level=None（自动提交模式）：每条语句即时落库；显式事务
+        （record_transition_with_activations 的审计 + 激活同事务）经
+        BEGIN IMMEDIATE … COMMIT 自行控制。T3 并行分支会交错执行仓储
+        调用——隐式事务下别处的 commit() 会把在途显式事务一并提交，自动
+        提交模式消除这一交错。
+        """
+        self._conn = await aiosqlite.connect(self._path, isolation_level=None)
         await self._conn.execute("PRAGMA journal_mode = WAL")
 
     async def init_schema(self) -> None:

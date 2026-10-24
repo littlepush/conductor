@@ -114,7 +114,9 @@ class TurnManager:
         self._runner = JobRunner(store, bus, baton_exec, spawn_env=spawn_env)
         self._engine = Engine(store=store, bus=bus, runner=self._runner, manager=self)
         self._locks: dict[str, asyncio.Lock] = {}
-        self._active: dict[str, ActiveTurn] = {}  # session_id -> ctx
+        # T3 多在途（§4.3.3）：会话 → 在途上下文集合（simple turn 一个、
+        # 编排 turn 为占位 + 各分支 job 上下文）；adopt 追加、release 移除
+        self._active: dict[str, set[ActiveTurn]] = {}
         self._tokens: dict[str, ActiveTurn] = {}  # token -> ctx（D16 握手比对集合）
         # 编排 turn 的占位上下文（turn_id -> ctx；取消传播与终态释放的登记处）
         self._orchestrations: dict[str, ActiveTurn] = {}
@@ -144,15 +146,20 @@ class TurnManager:
     # ---- 编排 job 上下文的登记 / 释放（Engine 调用） ----
 
     def adopt_job_context(self, jctx: ActiveTurn) -> None:
-        """编排 job 的上下文进入令牌与活跃映射（WS 握手预关联 / 取消可达）。"""
+        """编排 job 的上下文进入令牌与活跃映射（WS 握手预关联 / 取消可达）。
+        T3 多在途：追加进会话的上下文集合（并行分支互不覆盖）。"""
         self._tokens[jctx.token] = jctx
-        self._active[jctx.session_id] = jctx
+        self._active.setdefault(jctx.session_id, set()).add(jctx)
 
     def release_job_context(self, jctx: ActiveTurn) -> None:
         """job 上下文退出映射（幂等；终态后由引擎统一释放）。"""
         self._tokens.pop(jctx.token, None)
-        if self._active.get(jctx.session_id) is jctx:
-            self._active.pop(jctx.session_id, None)
+        contexts = self._active.get(jctx.session_id)
+        if contexts is not None:
+            contexts.discard(jctx)
+            if not contexts:
+                self._active.pop(jctx.session_id, None)
+        self._cleanup_lock_if_idle(jctx.session_id)
 
     def release_orchestration(self, turn_id: str) -> None:
         """编排终态：释放占位上下文并清理锁字典（D13 防无限增长）。"""
@@ -161,13 +168,16 @@ class TurnManager:
         if placeholder is None:
             return
         self._tokens.pop(placeholder.token, None)
-        if self._active.get(placeholder.session_id) is placeholder:
-            self._active.pop(placeholder.session_id, None)
+        contexts = self._active.get(placeholder.session_id)
+        if contexts is not None:
+            contexts.discard(placeholder)
+            if not contexts:
+                self._active.pop(placeholder.session_id, None)
         self._cleanup_lock_if_idle(placeholder.session_id)
 
     def _cleanup_lock_if_idle(self, session_id: str) -> None:
         lock = self._locks.get(session_id)
-        if lock is not None and not lock.locked() and session_id not in self._active:
+        if lock is not None and not lock.locked() and not self._active.get(session_id):
             self._locks.pop(session_id, None)
 
     # ---- 连接管理（/ws/baton 用） ----
@@ -200,37 +210,53 @@ class TurnManager:
         """下发 cancel_turn 命令（S2 取消 API 的命令路径；无连接由调用方 SIGTERM 兜底）。"""
         return await self.send_command(ctx, "cancel_turn")
 
-    # ---- 取消 API（§6.5：命令优先 / SIGTERM 兜底） ----
+    # ---- 取消 API（§6.5：命令优先 / SIGTERM 兜底；T3 多播） ----
 
-    def active_turn_by_id(self, turn_id: str) -> ActiveTurn | None:
-        """按 turn id 找在途上下文（在途数量级极小，线性查找无碍）。"""
-        for ctx in self._active.values():
-            if ctx.turn_id == turn_id:
+    def active_contexts_by_turn(self, turn_id: str) -> list[ActiveTurn]:
+        """一个 turn 的全部在途上下文（T3 多在途：占位 + 各分支 job）。"""
+        result: list[ActiveTurn] = []
+        for contexts in self._active.values():
+            for ctx in contexts:
+                if ctx.turn_id == turn_id:
+                    result.append(ctx)
+        return result
+
+    def job_context(self, turn_id: str, job_id: str) -> ActiveTurn | None:
+        """按 turn + job 找在途上下文（agent 应答提交的归属判定用）。"""
+        for ctx in self.active_contexts_by_turn(turn_id):
+            if ctx.job_id == job_id:
                 return ctx
         return None
 
-    async def cancel(self, ctx: ActiveTurn) -> str:
-        """取消在途 turn（§6.5）：有活动连接优先发命令，无连接向进程发 SIGTERM。
+    def active_turn_by_id(self, turn_id: str) -> ActiveTurn | None:
+        """按 turn id 找在途上下文（在途数量级极小，线性查找无碍）。"""
+        contexts = self.active_contexts_by_turn(turn_id)
+        return contexts[0] if contexts else None
 
-        编排 job 的上下文携带 orchestration 句柄：先置位用户取消标记
-        （§4.2 取消传播——引擎在当前 job 终态后停止推进，turn 终态
-        cancelled），再对当前 baton 采取取消手段。
+    async def cancel(self, ctx: ActiveTurn) -> str:
+        """取消在途 turn（§6.5）：有活动连接优先发命令，无连接向进程发
+        SIGTERM。T3 多播（§4.3.3）：对该 turn 的全部在途上下文逐个下发
+        取消命令 / 终止进程；编排 turn 置位用户取消标记并放弃其全部人工
+        等待器（引擎在当前各 job 终态后停止推进，turn 终态 cancelled）。
         返回实际采取的手段："command" | "sigterm" | "none"。
         """
         orchestration = ctx.orchestration
         if orchestration is not None:
             orchestration.user_cancel_requested = True
             # human 等待态（C5）：无提交无超时时取消不会自行唤醒——以哨兵
-            # 值兜底唤醒等待器，引擎按 user_cancel_requested 收口为 cancelled
+            # 值唤醒该 turn 的全部等待器，引擎按 user_cancel_requested 收口
             self._engine.cancel_human_wait(ctx.turn_id)
-        if ctx.connection is not None and await self.cancel_turn(ctx):
-            return "command"
-        proc = ctx.process
-        if proc is not None and proc.returncode is None:
-            proc.terminate()
-            logger.info("turn %s 取消：无活动连接，已向 baton 发送 SIGTERM", ctx.turn_id)
-            return "sigterm"
-        return "none"
+        via = "none"
+        for target in self.active_contexts_by_turn(ctx.turn_id):
+            if target.connection is not None and await self.cancel_turn(target):
+                via = "command"
+                continue
+            proc = target.process
+            if proc is not None and proc.returncode is None:
+                proc.terminate()
+                logger.info("turn %s 取消：无活动连接，已向 baton 发送 SIGTERM", ctx.turn_id)
+                via = "sigterm"
+        return via
 
     # ---- 发布 ----
 
@@ -378,8 +404,11 @@ class TurnManager:
             # 接管：清掉残留登记，旧任务随后取消，启动 resume
             stale = self._orchestrations.pop(turn_id)
             self._tokens.pop(stale.token, None)
-            if self._active.get(stale.session_id) is stale:
-                self._active.pop(stale.session_id, None)
+            contexts = self._active.get(stale.session_id)
+            if contexts is not None:
+                contexts.discard(stale)
+                if not contexts:
+                    self._active.pop(stale.session_id, None)
             stale_task = stale.task
         else:
             stale_task = None
@@ -396,7 +425,7 @@ class TurnManager:
             created_at=now_ts(),
             orchestration=handle,
         )
-        self._active[session_id] = placeholder
+        self._active.setdefault(session_id, set()).add(placeholder)
         self._tokens[placeholder.token] = placeholder
         self._orchestrations[turn_id] = placeholder
         placeholder.task = asyncio.get_running_loop().create_task(
@@ -510,7 +539,7 @@ class TurnManager:
                 created_at=now,
                 orchestration=handle,
             )
-            self._active[session_id] = placeholder
+            self._active.setdefault(session_id, set()).add(placeholder)
             self._tokens[placeholder.token] = placeholder
             self._orchestrations[turn_id] = placeholder
             await self._publish_turn_frame(placeholder)
@@ -635,7 +664,7 @@ class TurnManager:
                 job_id=job_id,
                 job_provider=provider,
             )
-            self._active[session_id] = ctx
+            self._active.setdefault(session_id, set()).add(ctx)
             self._tokens[ctx.token] = ctx
             # turn 帧：pending（创建）即推（订阅者先于 spawn 收到创建快照）
             await self._publish_turn_frame(ctx)
@@ -721,8 +750,11 @@ class TurnManager:
                 fields["response_text"] = messages[-1]["content_text"]
         await self._store.update_turn(ctx.turn_id, **fields)
 
-        if self._active.get(ctx.session_id) is ctx:
-            self._active.pop(ctx.session_id, None)
+        contexts = self._active.get(ctx.session_id)
+        if contexts is not None:
+            contexts.discard(ctx)
+            if not contexts:
+                self._active.pop(ctx.session_id, None)
         self._tokens.pop(ctx.token, None)
         # D13：session 无在途 turn 后清理锁字典条目（防无限增长）
         self._cleanup_lock_if_idle(ctx.session_id)
@@ -753,7 +785,7 @@ class TurnManager:
         进程退出后还要等对账任务跑完（finalize 落库必须在关库之前完成）；
         编排 turn 等其引擎任务收尾（含当前 job 的对账与 turn 终态落库）。
         """
-        active = list(self._active.values())
+        active = [ctx for contexts in self._active.values() for ctx in contexts]
         if not active:
             return
         procs = [
@@ -763,6 +795,12 @@ class TurnManager:
         ]
         for proc in procs:
             proc.terminate()
+        # 人工等待（C5）：等待器不会自行唤醒——关停时以 None 唤醒全部编排
+        # turn 的等待器，引擎按各自路径收口（等待 job 落 cancelled / 已提交
+        # 则按提交结果继续），保证下面的收尾等待有界
+        for ctx in active:
+            if ctx.orchestration is not None:
+                self._engine.abandon_human_waiters(ctx.turn_id)
         try:
             async with asyncio.timeout(timeout):
                 await asyncio.gather(*(proc.wait() for proc in procs))
@@ -779,12 +817,19 @@ class TurnManager:
     # ---- 查询 ----
 
     def active_turn(self, session_id: str) -> ActiveTurn | None:
-        """会话的在途上下文（无则 None）。"""
-        return self._active.get(session_id)
+        """会话的在途上下文（无则 None；多在途时任取其一——占位上下文或
+        某个分支上下文，仅供"会话是否在途"类判定）。"""
+        contexts = self._active.get(session_id)
+        return next(iter(contexts)) if contexts else None
+
+    def active_contexts(self, session_id: str) -> list[ActiveTurn]:
+        """会话的全部在途上下文（T3 多在途）。"""
+        return list(self._active.get(session_id) or ())
 
     @property
     def active_count(self) -> int:
-        return len(self._active)
+        """在途上下文总数（跨会话累计）。"""
+        return sum(len(contexts) for contexts in self._active.values())
 
     @staticmethod
     def nonterminal_statuses() -> tuple[str, ...]:

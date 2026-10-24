@@ -530,11 +530,11 @@ def test_join_all_declared_on_two_source_step_passes() -> None:
     validate_template(body)
 
 
-def test_join_any_is_reserved_for_third_layer() -> None:
-    """any 是保留取值：T1/T2 静态校验拒绝，提示属第三层能力。"""
+def test_join_any_delivered_in_third_layer() -> None:
+    """join="any" 自 T3 起交付：静态校验放行（轮内首个 completed 到达即进入）。"""
     body = make_two_source_body()
     body["steps"]["c"]["join"] = "any"
-    expect_invalid(body, "join", "第三层", "尚未交付")
+    validate_template(body)
 
 
 def test_join_value_out_of_range() -> None:

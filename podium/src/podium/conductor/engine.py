@@ -65,7 +65,7 @@ from podium.conductor.resume import ResumePlan
 from podium.conductor.resume import chain_turn_ids as resume_chain_turn_ids
 from podium.conductor.resume import rebuild_iterations as resume_rebuild_iterations
 from podium.conductor.resume import rebuild_rule_usage as resume_rebuild_rule_usage
-from podium.conductor.templates import rule_step_targets
+from podium.conductor.templates import DEFAULT_MAX_PARALLEL, rule_step_targets
 from podium.ids import new_job_id, now_ts
 from podium.serializers import job_to_api, turn_to_api
 from podium.store import Store
@@ -182,44 +182,63 @@ class Engine:
         self._bus = bus
         self._runner = runner
         self._manager = manager
-        # human 步骤的提交等待器（turn_id → Future；提交端点 resolve，
-        # C5 §4.10.2）。恢复场景等待器不存在，提交端点转 resume 路径。
-        self._human_waiters: dict[str, asyncio.Future] = {}
+        # human 步骤的提交等待器（job_id → (turn_id, Future)；提交端点
+        # resolve，C5 §4.10.2）。T3 按 job 存放：两个分支同时 pause 时各自
+        # 等待、各自应答。恢复场景等待器不存在，提交端点转 resume 路径。
+        self._human_waiters: dict[str, tuple[str, asyncio.Future]] = {}
 
-    # ---- 人工输入等待（C5） ----
+    # ---- 人工输入等待（C5 / T3 多在途） ----
 
-    def resolve_human_input(self, turn_id: str, payload: dict) -> bool:
+    def resolve_human_input(self, turn_id: str, payload: dict, job_id: str | None = None) -> bool:
         """提交端点唤醒在途等待。返回 False = 该 turn 没有在途等待器
-        （进程重启后的提交走 resume 路径）。"""
-        future = self._human_waiters.get(turn_id)
-        if future is None or future.done():
+        （进程重启后的提交走 resume 路径）。
+
+        T3：等待器按 job 存放（两个分支同时等待人工提交时各自等待、各自
+        应答）；给出 job_id 时精确唤醒该 job 的等待器，否则唤醒该 turn 的
+        唯一等待器（单等待场景与既有行为一致）。"""
+        target_job_id = job_id
+        if target_job_id is None:
+            candidates = [jid for jid, (tid, _) in self._human_waiters.items() if tid == turn_id]
+            if len(candidates) != 1:
+                return False
+            target_job_id = candidates[0]
+        entry = self._human_waiters.get(target_job_id)
+        if entry is None or entry[0] != turn_id or entry[1].done():
             return False
-        future.set_result(payload)
+        entry[1].set_result(payload)
         return True
 
     def has_human_waiter(self, turn_id: str) -> bool:
         """该 turn 是否存在在途的 human 等待器（resume 接管判定用）。"""
-        future = self._human_waiters.get(turn_id)
-        return future is not None and not future.done()
+        return any(
+            tid == turn_id and not future.done() for tid, future in self._human_waiters.values()
+        )
 
-    def abandon_human_waiter(self, turn_id: str) -> None:
-        """放弃等待（turn 级超时终止等待用）：以 None 兜底唤醒。"""
-        future = self._human_waiters.get(turn_id)
-        if future is not None and not future.done():
-            future.set_result(None)
+    def abandon_human_waiters(self, turn_id: str) -> None:
+        """放弃该 turn 的全部等待（turn 级超时终止等待用）：以 None 唤醒
+        （T3 多播：并行分支可能同时有多个等待器）。"""
+        for tid, future in list(self._human_waiters.values()):
+            if tid == turn_id and not future.done():
+                future.set_result(None)
 
     def cancel_human_wait(self, turn_id: str) -> bool:
-        """取消 API 触发的等待终止（C5 §4.10.3）：以 None 哨兵唤醒等待器。
+        """取消 API 触发的等待终止（C5 §4.10.3）：以 None 哨兵唤醒该 turn
+        的全部等待器。
 
         引擎侧以守卫式 update 落 job cancelled 并按 user_cancel_requested
         收口 turn；若提交已并发落定（job 已 completed）则本调用无效果。
         返回是否有在途等待器被唤醒。
         """
-        future = self._human_waiters.get(turn_id)
-        if future is None or future.done():
-            return False
-        future.set_result(None)
-        return True
+        woke = False
+        for tid, future in list(self._human_waiters.values()):
+            if tid == turn_id and not future.done():
+                future.set_result(None)
+                woke = True
+        return woke
+
+    def abandon_human_waiter(self, turn_id: str) -> None:
+        """兼容别名（单数命名的历史调用点）：同 abandon_human_waiters。"""
+        self.abandon_human_waiters(turn_id)
 
     # ---- 对外入口 ----
 
@@ -335,13 +354,11 @@ class Engine:
         activation_seq_box = {"value": 0}
         ledger = ActivationLedger()
         jobs: list[dict] = []  # 已执行 job 行（usage 汇总与 final_response 缺省取值）
-        current_jctx: ActiveTurn | None = None
-        jctx_slot: dict = {"current": None}  # formatter 等 helper 也登记（turn 超时终止用）
         # 接续链（新的在前）：普通 turn 只有它自己；接续 turn 是整条链。
         # 产物读取、append 累积、循环预算重建都按这条链来。
         chain: list[str] = await resume_chain_turn_ids(self._store, turn_id)
 
-        # ---- T2 分流调度状态（§4.2.3） ----
+        # ---- T2/T3 调度状态（§4.2.3 / §4.3.2） ----
         # 就绪队列：未进入激活（含入口起始项 / 接续起跑项），按激活顺序排列；
         # 取用为扫描式（跳过未就绪的激活，禁止严格队首）
         queue: list[dict] = []
@@ -352,6 +369,23 @@ class Engine:
         active_steps: set[str] = set()
         # 轮收尾判定：出现过成功终结（to:null 命中或终态步骤完成）
         success_seen = False
+        # T3 运行集合：在途分支任务 → 分支信息（item / 轮 / 取消标记 / 当前 jctx）
+        running: dict[asyncio.Task, dict] = {}
+        # 轮的执行方式与轮的父子关系（子树取消的依据）：
+        # wave_modes[wave] = 该轮所属来源步骤的 mode（parallel / serial）；
+        # wave_parent[子轮] = 产生它的评估所在轮（source_wave）
+        wave_modes: dict[int, str] = {}
+        wave_parent: dict[int, int | None] = {}
+        # 已被取消的轮（join=any 触发的同轮 / 子树取消；取消的轮不再准入）
+        cancelled_waves: set[int] = set()
+        # 在途进程登记（turn 级超时的多播终止用；分支结束自行摘除）
+        live_ctxs: list[ActiveTurn] = []
+        # 模板级并发上限（§4.3.1：1–8，缺省 3；formatter 计入——分支任务
+        # 存活期间其 step 与 formatter job 都占一个在途名额）
+        try:
+            max_parallel = int(template.get("max_parallel") or DEFAULT_MAX_PARALLEL)
+        except (TypeError, ValueError):
+            max_parallel = DEFAULT_MAX_PARALLEL
 
         async def _fail(code: str, message: str) -> None:
             await self._finalize_turn(
@@ -374,6 +408,7 @@ class Engine:
                     continue
                 ledger.mark(activation_id, ACTIVATION_VOIDED)
                 await self._store.update_job_activation_state(activation_id, ACTIVATION_VOIDED)
+            queue.clear()
 
         def _points_to(source_step: str, target_step: str) -> bool:
             """source_step 的预算内规则是否指向 target_step（前向判定的出边）。"""
@@ -385,13 +420,17 @@ class Engine:
                     return True
             return False
 
-        def _entry_satisfied(step_id: str) -> bool:
+        def _entry_satisfied(item: dict) -> bool:
             """前向 join 等待判定（§4.2.3）：不存在已激活但尚未完成转移评估
-            的步骤 S（S ≠ step_id）其预算内规则指向 step_id。
+            的步骤 S（S ≠ 本步骤）其预算内规则指向本步骤。
 
-            只查当前在途 / 未进入步骤的静态出边，不做全图可达性计算；
-            兄弟分支完成评估（无论是否真的激活 step_id）后即不再阻塞。
+            join=any 触发的进入项（force_ready）跳过前向等待——首个 completed
+            到达即进入。只查当前在途 / 未进入步骤的静态出边，不做全图可达性
+            计算；兄弟分支完成评估后即不再阻塞。
             """
+            if item.get("force_ready"):
+                return True
+            step_id = item["step"]
             for source in active_steps:
                 if source == step_id:
                     continue
@@ -417,227 +456,94 @@ class Engine:
             named = [(a["source_step"], a["output"]) for a in completed]
             return None, annotate_same_names(named)
 
-        async def _drive() -> None:
-            nonlocal current_jctx, success_seen
-            extracted_output = None
-            prev_output: str | None = None  # 当前 job 的 response（作为下游到达来源）
-            entry_prev_output: str | None = None  # 进入当前步骤的第二段（单来源）
-            entry_upstream: list[tuple[str, str]] | None = None  # 第二段（多来源）
-            # C5 恢复：从已提交的 waiting_human job 接续（转移评估起，不重放）
-            resume_mode = resume_job_id is not None
-            # C6 编排切换桥接：仅作用于入口步骤（第一个 job），且发布方判定
-            # 编排标识变化时提供（§4.11.3）
-            bridge_pending = bridge is not None
-            activation_rows: list[dict] = []
-            start_step: str = template["entry"]
-            if resume_mode:
-                resume_row = await self._store.get_job(resume_job_id)
-                start_step = resume_row["step_id"]
-                jobs.extend(await self._store.list_jobs_by_turn(turn_id))
-                seq_box["value"] = max((j["seq"] for j in jobs), default=0)
-            if resume_plan is not None:
-                # 维度二接续：从断开步骤起跑；「上一步骤输出」段按激活登记
-                # 重建（多来源列表或单来源输出，断开步骤是入口步骤时无来源，
-                # 该段整段省略）
-                start_step = resume_plan.start_step
-            # 旧 run 未消费的 pending 激活（§4.2.4 / 决议 #21）：维度二按
-            # 接续链查各环 turn、C5 按本 turn，全部按登记顺序重建进就绪
-            # 队列（voided / entered 不算）
-            stale_pending: list[dict] = []
-            if resume_mode or resume_plan is not None:
-                # 迭代次数与循环预算按接续链重建（链上全部环节累计）
-                iterations.update(await resume_rebuild_iterations(self._store, chain))
-                rule_usage.update(await resume_rebuild_rule_usage(self._store, chain))
-                # 激活登记计数按本 turn 已有行重建（接续的后续转移命中接着
-                # 写行）；旧 run 未消费 pending 激活的目标会作为断开步骤
-                # （resume.py 扩展），起跑后照常进入调度队列
-                activation_rows = await self._store.list_job_activations_by_turn(turn_id)
-                wave_box["value"] = max((row["wave_seq"] for row in activation_rows), default=0)
-                activation_seq_box["value"] = len(activation_rows)
-                stale_turn_ids = chain if resume_plan is not None else [turn_id]
-                for stale_turn_id in stale_turn_ids:
-                    rows = (
-                        activation_rows
-                        if stale_turn_id == turn_id
-                        else await self._store.list_job_activations_by_turn(stale_turn_id)
-                    )
-                    stale_pending.extend(row for row in rows if row["state"] == ACTIVATION_PENDING)
-            # 起始项入队（入口步骤 / 接续起跑步骤）：无激活登记；接续起跑
-            # 步骤沿用其激活行的轮编号（含旧 run 的 pending 激活行），普通
-            # 入口为 wave 0
-            start_wave = 0
-            for row in reversed(activation_rows + stale_pending):
-                if row["target_step_id"] == start_step and row["state"] in (
-                    ACTIVATION_PENDING,
-                    ACTIVATION_ENTERED,
-                ):
-                    start_wave = row["wave_seq"]
-                    break
-            queue.append({"activation_id": None, "step": start_step, "wave_seq": start_wave})
-            if resume_plan is not None and (
-                resume_plan.upstream_sources or resume_plan.prev_output is not None
-            ):
-                sources = resume_plan.upstream_sources or [("", resume_plan.prev_output or "")]
-                arrivals[start_step] = [
-                    {
-                        "source_step": name,
-                        "status": "completed",
-                        "output": text,
-                        "iteration": 1,
-                    }
-                    for name, text in sources
-                ]
-            # 旧 pending 激活全部恢复（决议 #21：就绪队列与等待集合按激活
-            # 登记重建）：起跑步骤的旧激活行由起始项消费（补标 entered，
-            # 不重复入队）；其余目标按登记顺序入队，并按来源 job 回查登记
-            # 到达载荷与激活集合（前向 join 等待判定的口径）
-            for row in sorted(stale_pending, key=lambda r: (r["seq"],)):
-                target = row["target_step_id"]
-                if target == start_step:
-                    await self._store.update_job_activation_state(row["id"], ACTIVATION_ENTERED)
+        def _step_mode(step_id: str) -> str:
+            """步骤声明的执行方式（缺省 serial）。"""
+            return (steps.get(step_id) or {}).get("mode") or "serial"
+
+        def _wave_descendants(wave: int) -> set[int]:
+            """轮及其全部子轮（子树取消的作用域，§4.3.2 取消作用域 a）。"""
+            result = {wave}
+            frontier = [wave]
+            while frontier:
+                current = frontier.pop()
+                for child, parent in wave_parent.items():
+                    if parent == current and child not in result:
+                        result.add(child)
+                        frontier.append(child)
+            return result
+
+        def _cancel_branch(info: dict) -> None:
+            """取消一个在途分支：置取消标记并终止其当前进程（step 或
+            formatter 的 baton）。分支协程在 job 对账落库后按标记收尾，
+            不做转移评估、不产出新激活。"""
+            info["ctl"]["cancelled"] = True
+            jctx = info.get("jctx")
+            if jctx is not None and jctx.process is not None and jctx.process.returncode is None:
+                jctx.process.terminate()
+
+        async def _void_queue_item(item: dict) -> None:
+            activation_id = item["activation_id"]
+            if activation_id is None:
+                return
+            ledger.mark(activation_id, ACTIVATION_VOIDED)
+            await self._store.update_job_activation_state(activation_id, ACTIVATION_VOIDED)
+
+        async def _cancel_round_siblings(keep_item: dict, wave: int) -> None:
+            """join=any 触发进入后的同轮取消（§4.3.2 / 决议 #16）：
+            a) 取消作用域 = 本轮各分支及其子轮整棵子树；
+            b) 已被其它汇聚消费 / 进入的到达不追回（声明了 join 的在途汇聚
+               照常执行，不在取消范围）；
+            c) 跨轮指向同一步骤的 pending 到达作废（voided），来源分支不取消；
+            d) serial 轮同样适用（队列摘除登记 voided）。"""
+            waves = _wave_descendants(wave)
+            cancelled_waves.update(waves)
+            remaining: list[dict] = []
+            for other in queue:
+                if other is keep_item:
+                    remaining.append(other)
                     continue
-                ledger.register(
-                    row["id"],
-                    wave_seq=row["wave_seq"],
-                    target=target,
-                    state=ACTIVATION_PENDING,
-                )
-                queue.append(
-                    {"activation_id": row["id"], "step": target, "wave_seq": row["wave_seq"]}
-                )
-                active_steps.add(target)
-                source_job = (
-                    await self._store.get_job(row["source_job_id"])
-                    if row["source_job_id"]
-                    else None
-                )
-                source_output = (
-                    await self._store.get_job_response_text(row["turn_id"], row["source_job_id"])
-                    if row["source_job_id"]
-                    else None
-                )
-                arrivals.setdefault(target, []).append(
-                    {
-                        "source_step": str((source_job or {}).get("step_id") or ""),
-                        "status": str((source_job or {}).get("status") or "completed"),
-                        "output": source_output,
-                        "iteration": int((source_job or {}).get("iteration") or 1),
-                    }
-                )
-            while True:
-                # ---- 推进前检查（P2：取消 / 超时空窗闭合——到点恰在两 job
-                # 之间时，下一个 job 不再 spawn） ----
-                if handle.user_cancel_requested:
-                    await self._finalize_turn(
-                        handle=handle,
-                        turn_id=turn_id,
-                        session_id=session_id,
-                        status="cancelled",
-                        jobs=jobs,
-                        template=template,
-                    )
-                    return
-                if handle.deadline_exceeded:
-                    await self._finalize_turn(
-                        handle=handle,
-                        turn_id=turn_id,
-                        session_id=session_id,
-                        status="failed",
-                        error_code="turn_timeout",
-                        error_message=f"编排 turn 超过总时长上限（{turn_timeout}s）",
-                        jobs=jobs,
-                        template=template,
-                    )
-                    return
-                # ---- 扫描式取用：队列中第一条进入条件已满足的激活 ----
-                pick_index = next(
-                    (i for i, item in enumerate(queue) if _entry_satisfied(item["step"])),
-                    None,
-                )
-                if pick_index is None:
-                    if queue:
-                        # 队列无就绪激活且存在未进入激活：串行下没有在途
-                        # job（执行中的 job 不会进入扫描），也没有等待人工
-                        # 应答的 job（human 等待发生在执行内部）——判定为
-                        # 互相等待环，运行期死锁防护终结（§4.2.3）
-                        await _void_remaining_queue()
-                        waiting_desc = []
-                        for item in queue:
-                            blockers = sorted(
-                                s
-                                for s in active_steps
-                                if s != item["step"] and _points_to(s, item["step"])
-                            )
-                            waiting_desc.append(
-                                f"{item['step']}（等待 {'/'.join(blockers)} 的转移评估）"
-                                if blockers
-                                else f"{item['step']}（无可见阻塞来源，疑似等待环）"
-                            )
-                        await _fail(
-                            "join_deadlock",
-                            "分流分支互相等待、无法推进：" + "；".join(waiting_desc),
-                        )
-                        return
-                    # 队列已清空：按轮收尾判定收尾（§4.2.3）——出现过成功
-                    # 终结且无失败终结（失败终结已即时收口，走不到这里）
-                    if success_seen:
-                        await self._finalize_turn(
-                            handle=handle,
-                            turn_id=turn_id,
-                            session_id=session_id,
-                            status="completed",
-                            jobs=jobs,
-                            template=template,
-                        )
-                        return
-                    await _fail(
-                        "no_transition",
-                        "分流轮内未出现任何成功终结，turn 按失败收尾",
-                    )
-                    return
-                item = queue.pop(pick_index)
-                # 跨轮合并：该步骤已积累的全部到达合并为一次进入（同步骤的
-                # 其余队列项一并消费，进入后一并补标记 entered）
-                merged_ids = [
-                    q["activation_id"]
-                    for q in queue
-                    if q["step"] == item["step"] and q["activation_id"] is not None
-                ]
-                queue[:] = [q for q in queue if q["step"] != item["step"]]
-                current_step = item["step"]
-                entry_prev_output, entry_upstream = _take_entry_sources(current_step)
-                step = steps[current_step]
-                # 本轮 job 的人工请求收尾标记：agent 运行中发起人工请求并按
-                # terminate 收尾时，baton_ws 把决定与请求原文写在 job 上下文上
-                # （None = 本轮没有人工请求收尾）
-                human_request: dict | None = None
+                if other["wave_seq"] in waves or other["step"] == keep_item["step"]:
+                    await _void_queue_item(other)  # 同波兄弟 / 跨轮 pending 作废
+                else:
+                    remaining.append(other)
+            queue[:] = remaining
+            for task, info in running.items():
+                if task.done():
+                    continue
+                if info["wave"] in waves and (steps.get(info["step"]) or {}).get("join") is None:
+                    _cancel_branch(info)
 
-                async def _mark_entered(item=item, merged_ids=tuple(merged_ids)) -> None:
-                    """进入补标记（补充登记 C：挪到 job 行创建之后——进入
-                    失败（provider_missing 等）时激活保持 pending，不被标成
-                    已执行）。合并消费的同步骤激活一并标记。"""
-                    if item["activation_id"] is not None:
-                        merged_ids = (item["activation_id"], *merged_ids)
-                    for activation_id in merged_ids:
-                        ledger.mark(activation_id, ACTIVATION_ENTERED)
-                        await self._store.update_job_activation_state(
-                            activation_id, ACTIVATION_ENTERED
-                        )
-
-                if resume_mode:
+        async def _run_branch(
+            item: dict,
+            merged_ids: tuple[int, ...],
+            entry_prev_output: str | None,
+            entry_upstream: list[tuple[str, str]] | None,
+            info: dict,
+            *,
+            branch_resume_job: str | None = None,
+            apply_bridge: bool = False,
+        ) -> dict:
+            """执行一个分支：进入步骤 → job 执行（含格式化与产物写入）→
+            转移评估。返回分支结果（targets / waves / finish 等），turn 终态
+            判定与激活登记归调度循环（§4.3.2 运行集合 + 完成事件驱动）。"""
+            current_step = item["step"]
+            extracted_output = None
+            prev_output: str | None = None
+            human_request: dict | None = None
+            branch_ctxs: list[ActiveTurn] = []
+            try:
+                if branch_resume_job is not None:
                     # ---- C5 恢复：已提交的 human job 直接进入共享收尾 ----
                     job_row = jobs[-1]
-                    job_id = resume_job_id
-                    resume_mode = False
-                    current_jctx = None
+                    job_id = branch_resume_job
                     status = job_row["status"]
                     prev_output = await self._job_response_text(turn_id, job_id)
                     extracted_output = (
                         json.loads(job_row["output_json"]) if job_row["output_json"] else None
                     )
-
-                elif step.get("type") == "human":
+                elif steps[current_step].get("type") == "human":
                     # ---- human 步骤（§4.10）：不 spawn，等待人工提交 ----
+                    step = steps[current_step]
                     seq_box["value"] += 1
                     seq = seq_box["value"]
                     iterations[current_step] = iterations.get(current_step, 0) + 1
@@ -683,22 +589,23 @@ class Engine:
                         orchestration=handle,
                     )
                     handle.contexts.append(jctx)
-                    current_jctx = None
-                    jctx_slot["current"] = None
+                    info["jctx"] = jctx
+                    branch_ctxs.append(jctx)
+                    live_ctxs.append(jctx)
                     if self._manager is not None:
                         self._manager.adopt_job_context(jctx)
                     await self._publish_job_frame(job_id)
                     # 进入补标记（job 行已创建，进入失败不会再发生）
-                    await _mark_entered()
+                    await _mark_entered(item, merged_ids)
                     # 等待人工提交（步骤级 timeout_seconds 到点 → job
                     # cancelled，转移可按 status=cancelled 路由；turn 级超时
-                    # 由外层 deadline 处理，等待以 None 兜底唤醒后按标记收口）
+                    # 由外层 deadline 处理，等待以 None 唤醒后按标记收口）
                     payload = await self._wait_human_submit(
                         handle, turn_id, job_id, step.get("timeout_seconds")
                     )
                     if payload is None:
-                        # 等待被终止（取消 API / turn 级超时兜底唤醒）：守卫式
-                        # 落 cancelled——若提交已并发落定则按 completed 继续
+                        # 等待被终止（取消 API / 轮取消 / turn 级超时唤醒）：
+                        # 守卫式落 cancelled——若提交已并发落定则按 completed 继续
                         applied = await self._store.cancel_waiting_human_job(
                             job_id, finished_at=now_ts()
                         )
@@ -721,13 +628,21 @@ class Engine:
 
                 else:
                     # ---- agent 步骤 ----
+                    step = steps[current_step]
                     provider = step.get("provider") or default_provider
                     if not provider:
-                        await _fail(
-                            "provider_missing",
-                            f"步骤 {current_step} 无法解析出 provider",
+                        return _branch_result(
+                            item,
+                            current_step,
+                            "failed",
+                            None,
+                            None,
+                            finish=(
+                                "failed",
+                                "provider_missing",
+                                f"步骤 {current_step} 无法解析出 provider",
+                            ),
                         )
-                        return
                     seq_box["value"] += 1
                     seq = seq_box["value"]
                     iterations[current_step] = iterations.get(current_step, 0) + 1
@@ -745,15 +660,21 @@ class Engine:
                             break
                         extra.append((key, content))
                     if missing_key is not None:
-                        await _fail(
-                            "artifact_missing",
-                            f"步骤 {current_step} 读取产物 {missing_key!r} 时不存在",
+                        return _branch_result(
+                            item,
+                            current_step,
+                            "failed",
+                            None,
+                            None,
+                            finish=(
+                                "failed",
+                                "artifact_missing",
+                                f"步骤 {current_step} 读取产物 {missing_key!r} 时不存在",
+                            ),
                         )
-                        return
                     # C6 编排切换桥接：仅入口步骤第一个 job 消费一次
                     bridge_text = None
-                    if bridge_pending:
-                        bridge_pending = False
+                    if apply_bridge:
                         bridge_text = render_bridge_sections(
                             prev_response=bridge.get("prev_response"),
                             history_url=bridge.get("history_url", ""),
@@ -771,8 +692,14 @@ class Engine:
                     try:
                         ensure_prompt_size(prompt)
                     except PromptAssemblyError as exc:
-                        await _fail(PROMPT_ASSEMBLY_ERROR, str(exc))
-                        return
+                        return _branch_result(
+                            item,
+                            current_step,
+                            "failed",
+                            None,
+                            None,
+                            finish=("failed", PROMPT_ASSEMBLY_ERROR, str(exc)),
+                        )
 
                     # ---- job 行与执行上下文 ----
                     job_id = new_job_id()
@@ -810,13 +737,14 @@ class Engine:
                         orchestration=handle,
                     )
                     handle.contexts.append(jctx)
-                    current_jctx = jctx
-                    jctx_slot["current"] = jctx
+                    info["jctx"] = jctx
+                    branch_ctxs.append(jctx)
+                    live_ctxs.append(jctx)
                     if self._manager is not None:
                         self._manager.adopt_job_context(jctx)
                     await self._publish_job_frame(job_id)
                     # 进入补标记（补充登记 C：job 行已创建后才标 entered）
-                    await _mark_entered()
+                    await _mark_entered(item, merged_ids)
 
                     # ---- 执行（含契约驱动的同 job 格式修复重跑，§4.3） ----
                     watermark = {"count": 0}
@@ -840,56 +768,50 @@ class Engine:
                     extracted_output = jctx.extracted_output
                     prev_output = await self._job_response_text(turn_id, job_id)
 
-                # ---- job 终态后的共享检查 ----
+                # ---- job 终态后的收口判定 ----
+                if info["ctl"]["cancelled"]:
+                    # 分支被轮取消（join=any 同轮取消 / 失败快速终止）：
+                    # 不做转移评估、不产出新激活（取消的分支到此收尾）
+                    return _branch_result(
+                        item, current_step, status, job_id, prev_output, skipped=True
+                    )
                 if handle.user_cancel_requested:
-                    # 取消传播（§4.2）：剩余步骤不再执行，turn cancelled
-                    await self._finalize_turn(
-                        handle=handle,
-                        turn_id=turn_id,
-                        session_id=session_id,
-                        status="cancelled",
-                        jobs=jobs,
-                        template=template,
+                    return _branch_result(
+                        item,
+                        current_step,
+                        status,
+                        job_id,
+                        prev_output,
+                        human_request=human_request,
+                        extracted=extracted_output,
+                        finish=("__cancel__",),
                     )
-                    return
                 if handle.deadline_exceeded:
-                    # turn 级超时（§4.8）：总时长上限，停止推进
-                    await self._finalize_turn(
-                        handle=handle,
-                        turn_id=turn_id,
-                        session_id=session_id,
-                        status="failed",
-                        error_code="turn_timeout",
-                        error_message=f"编排 turn 超过总时长上限（{turn_timeout}s）",
-                        jobs=jobs,
-                        template=template,
+                    return _branch_result(
+                        item,
+                        current_step,
+                        status,
+                        job_id,
+                        prev_output,
+                        human_request=human_request,
+                        extracted=extracted_output,
+                        finish=("__deadline__",),
                     )
-                    return
-
                 if human_request is not None and human_request.get("action") == (
                     ON_HUMAN_REQUEST_TERMINATE
                 ):
-                    # 人工请求收尾（terminate）：本轮结束，turn 终态 =
-                    # completed + stop_reason=human_request（无错误码），回复 =
-                    # 问题原文——final_response 规则在该 stop_reason 下不适用
-                    # （配了产物也交付问题）。提问的步骤没达成目标（产出只是
-                    # 问题），流程停在该步骤：不写产物、不做转移评估。
-                    # 该判定排在 job 状态判定之前：agent 收到终止错误码后崩溃
-                    # （job 记 failed）时，问题依然要交付给用户。
-                    await self._finalize_turn(
-                        handle=handle,
-                        turn_id=turn_id,
-                        session_id=session_id,
-                        status="completed",
-                        stop_reason=HUMAN_REQUEST_STOP_REASON,
-                        response_text=await self.human_request_reply(
-                            turn_id, job_id, human_request
-                        ),
-                        jobs=jobs,
-                        template=template,
+                    # 人工请求收尾（terminate）：优先于 job 状态判定（agent
+                    # 收到终止错误码后崩溃时问题依然要交付）；不做转移评估、
+                    # 不写产物——收口归调度循环（其余分支一并终止）
+                    return _branch_result(
+                        item,
+                        current_step,
+                        status,
+                        job_id,
+                        prev_output,
+                        human_request=human_request,
+                        extracted=extracted_output,
                     )
-                    return
-
                 if status != "completed":
                     # job 失败 / 取消 / 错误 → 转移评估（status 条件可路由）；
                     # 不写产物（产物只属于完成的步骤）
@@ -907,96 +829,527 @@ class Engine:
                         activation_seq_box=activation_seq_box,
                         ledger=ledger,
                     )
-                else:
-                    result = await self._run_completed_path(
-                        handle=handle,
-                        turn_id=turn_id,
-                        session_id=session_id,
-                        template=template,
-                        workdir=workdir,
-                        default_provider=default_provider,
-                        step=step,
-                        current_step=current_step,
-                        job_id=job_id,
-                        status=status,
-                        extracted_output=extracted_output,
-                        prev_output=prev_output,
-                        iteration=iterations[current_step],
-                        rules=rules_by_from.get(current_step, []),
-                        rule_usage=rule_usage,
-                        source_wave=item["wave_seq"],
-                        wave_box=wave_box,
-                        activation_seq_box=activation_seq_box,
-                        ledger=ledger,
-                        seq_box=seq_box,
-                        jobs=jobs,
-                        chain=chain,
-                        jctx_slot=jctx_slot,
-                        turn_timeout=turn_timeout,
+                    result.update(
+                        {
+                            "step": current_step,
+                            "wave": item["wave_seq"],
+                            "status": status,
+                            "job_id": job_id,
+                            "prev_output": prev_output,
+                            "iteration": iterations.get(current_step, 1),
+                            "human_request": human_request,
+                            "skipped": False,
+                        }
                     )
-                    if result is None:
-                        return  # 产物写入 / formatter 阶段已收口
-                # ---- 评估结果统一处理（T2 调度） ----
-                active_steps.discard(current_step)
-                finish = result["finish"]
-                if finish is not None:
-                    # 失败终结（to:"failed" / no_transition）或终态步骤的
-                    # 非成功终态：立即收口，队列剩余未进入激活登记 voided
-                    await _void_remaining_queue()
-                    if finish[0] == "failed":
-                        await _fail(finish[1], finish[2])
-                    else:
-                        # 终态步骤 job 非 completed → turn 按同样状态收尾
+                    return result
+                result = await self._run_completed_path(
+                    turn_id=turn_id,
+                    session_id=session_id,
+                    template=template,
+                    workdir=workdir,
+                    default_provider=default_provider,
+                    step=steps[current_step],
+                    current_step=current_step,
+                    job_id=job_id,
+                    status=status,
+                    extracted_output=extracted_output,
+                    prev_output=prev_output,
+                    iteration=iterations[current_step],
+                    rules=rules_by_from.get(current_step, []),
+                    rule_usage=rule_usage,
+                    source_wave=item["wave_seq"],
+                    wave_box=wave_box,
+                    activation_seq_box=activation_seq_box,
+                    ledger=ledger,
+                    seq_box=seq_box,
+                    jobs=jobs,
+                    chain=chain,
+                    orchestration=handle,
+                    info=info,
+                    branch_ctxs=branch_ctxs,
+                    live_ctxs=live_ctxs,
+                )
+                result.setdefault("step", current_step)
+                result["wave"] = item["wave_seq"]
+                result["status"] = status
+                result["job_id"] = job_id
+                result["prev_output"] = prev_output
+                result["iteration"] = iterations.get(current_step, 1)
+                result["human_request"] = human_request
+                result["skipped"] = False
+                return result
+            finally:
+                for ctx in branch_ctxs:
+                    if ctx in live_ctxs:
+                        live_ctxs.remove(ctx)
+
+        def _branch_result(
+            item: dict,
+            step: str,
+            status: str,
+            job_id: str | None,
+            prev_output: str | None,
+            *,
+            human_request: dict | None = None,
+            extracted: dict | None = None,
+            skipped: bool = False,
+            finish: tuple | None = None,
+        ) -> dict:
+            """分支结果的统一骨架（无激活产出）。"""
+            return {
+                "step": step,
+                "wave": item["wave_seq"],
+                "status": status,
+                "job_id": job_id,
+                "prev_output": prev_output,
+                "iteration": 0,
+                "human_request": human_request,
+                "skipped": skipped,
+                "finish": finish,
+                "success": False,
+                "targets": [],
+                "waves": {},
+                "activation_ids": [],
+                "extracted_output": extracted,
+            }
+
+        async def _mark_entered(item: dict, merged_ids: tuple[int, ...]) -> None:
+            """进入补标记（补充登记 C：挪到 job 行创建之后——进入失败
+            （provider_missing 等）时激活保持 pending，不被标成已执行）。
+            合并消费的同步骤激活一并标记。"""
+            ids: list[int] = []
+            if item["activation_id"] is not None:
+                ids.append(item["activation_id"])
+            ids.extend(merged_ids)
+            for activation_id in ids:
+                ledger.mark(activation_id, ACTIVATION_ENTERED)
+                await self._store.update_job_activation_state(activation_id, ACTIVATION_ENTERED)
+
+        def _admit() -> bool:
+            """准入扫描：从就绪队列取第一条可进入的激活并入运行集合。
+
+            - 前向等待判定满足（join=any 触发项直接就绪）；
+            - serial 轮保持一次一支（运行集合为空才准入，T2 行为逐字保持）；
+            - parallel 轮受 max_parallel 限制（formatter 计入——分支任务
+              存活期间占名额）；
+            - 同步骤重入排队：该步骤已有在途 job 时排队等它完成（§4.3.2）。
+            """
+            for index, item in enumerate(queue):
+                step = item["step"]
+                if not _entry_satisfied(item):
+                    continue
+                wave = item["wave_seq"]
+                mode = wave_modes.get(wave, "serial")
+                if mode == "parallel":
+                    if len(running) >= max_parallel:
+                        continue
+                elif running:
+                    continue  # serial 轮：全空才进入
+                if any(
+                    (not task.done()) and info["step"] == step for task, info in running.items()
+                ):
+                    continue  # 同步骤重入排队
+                # 就绪：消费该步骤的全部队列项（跨轮合并一次进入）与到达
+                queue.pop(index)
+                merged_ids = tuple(
+                    q["activation_id"]
+                    for q in queue
+                    if q["step"] == step and q["activation_id"] is not None
+                )
+                queue[:] = [q for q in queue if q["step"] != step]
+                entry_prev_output, entry_upstream = _take_entry_sources(step)
+                info: dict = {
+                    "item": item,
+                    "step": step,
+                    "wave": wave,
+                    "ctl": {"cancelled": False},
+                    "jctx": None,
+                }
+                task = asyncio.get_running_loop().create_task(
+                    _run_branch(
+                        item,
+                        merged_ids,
+                        entry_prev_output,
+                        entry_upstream,
+                        info,
+                        branch_resume_job=item.get("resume_job"),
+                        apply_bridge=item.pop("apply_bridge", False),
+                    )
+                )
+                running[task] = info
+                return True
+            return False
+
+        async def _void_any_all_failed() -> bool:
+            """join=any 的全失败到达清台（§4.3.2 / 决议 #2）：等待集合完整且
+            全部到达均非 completed 时，X 的 pending 激活作废（voided）并转入
+            轮收尾判定——否则 X 的激活永远停在 pending，会误触死锁防护。"""
+            changed = False
+            for item in list(queue):
+                step = item["step"]
+                if (steps.get(step) or {}).get("join") != "any":
+                    continue
+                if not _entry_satisfied(item):
+                    continue
+                reached = arrivals.get(step) or []
+                if any(a["status"] == "completed" for a in reached):
+                    continue
+                for other in [q for q in queue if q["step"] == step]:
+                    await _void_queue_item(other)
+                arrivals.pop(step, None)
+                changed = True
+            return changed
+
+        async def _drive() -> None:
+            """调度循环（§4.3.2 运行集合 + 完成事件驱动）：
+            收割完成分支 → 登记激活 / 触发 any → 准入 → 等待完成事件；
+            无在途且无准入时按轮收尾判定或死锁防护收口（§4.2.3）。"""
+            nonlocal success_seen
+            halt: dict | None = None  # 首个定局的终态（首发分支优先）
+            activation_rows: list[dict] = []
+            start_step: str = template["entry"]
+            resume_job = None
+            if resume_job_id is not None:
+                # C5 恢复：从已提交的 waiting_human job 接续（转移评估起，
+                # 不重放）
+                resume_row = await self._store.get_job(resume_job_id)
+                start_step = resume_row["step_id"]
+                jobs.extend(await self._store.list_jobs_by_turn(turn_id))
+                seq_box["value"] = max((j["seq"] for j in jobs), default=0)
+                resume_job = resume_job_id
+            if resume_plan is not None:
+                # 维度二接续：从断开步骤起跑；「上一步骤输出」段按激活登记
+                # 重建（多来源列表或单来源输出，断开步骤是入口步骤时无来源，
+                # 该段整段省略）
+                start_step = resume_plan.start_step
+            if resume_job is not None or resume_plan is not None:
+                # 迭代次数与循环预算按接续链重建（链上全部环节累计）
+                iterations.update(await resume_rebuild_iterations(self._store, chain))
+                rule_usage.update(await resume_rebuild_rule_usage(self._store, chain))
+                # 激活登记计数按本 turn 已有行重建（接续的后续转移命中接着
+                # 写行）；旧 run 未消费 pending 激活的目标会作为断开步骤
+                # （resume.py 扩展），起跑后照常进入调度队列
+                activation_rows = await self._store.list_job_activations_by_turn(turn_id)
+                wave_box["value"] = max((row["wave_seq"] for row in activation_rows), default=0)
+                activation_seq_box["value"] = len(activation_rows)
+            # 旧 run 未消费的 pending 激活（§4.2.4 / 决议 #21）：维度二按
+            # 接续链查各环 turn、C5 按本 turn，按（链上位置从旧到新、turn 内
+            # seq）全部重建进就绪队列（voided / entered 不算）
+            stale_pending: list[dict] = []
+            if resume_job is not None or resume_plan is not None:
+                for stale_turn_id in reversed(chain):
+                    rows = (
+                        activation_rows
+                        if stale_turn_id == turn_id
+                        else await self._store.list_job_activations_by_turn(stale_turn_id)
+                    )
+                    stale_pending.extend(row for row in rows if row["state"] == ACTIVATION_PENDING)
+            # 起始项入队（入口步骤 / 接续起跑步骤）：无激活登记；接续起跑
+            # 步骤沿用其激活行的轮编号（含旧 run 的 pending 激活行），普通
+            # 入口为 wave 0
+            start_wave = 0
+            for row in reversed(activation_rows + stale_pending):
+                if row["target_step_id"] == start_step and row["state"] in (
+                    ACTIVATION_PENDING,
+                    ACTIVATION_ENTERED,
+                ):
+                    start_wave = row["wave_seq"]
+                    break
+            wave_modes.setdefault(start_wave, "serial")
+            start_item: dict = {
+                "activation_id": None,
+                "step": start_step,
+                "wave_seq": start_wave,
+                "apply_bridge": bridge is not None,
+            }
+            if resume_job is not None:
+                start_item["resume_job"] = resume_job
+            queue.append(start_item)
+            if resume_plan is not None and (
+                resume_plan.upstream_sources or resume_plan.prev_output is not None
+            ):
+                sources = resume_plan.upstream_sources or [("", resume_plan.prev_output or "")]
+                arrivals[start_step] = [
+                    {
+                        "source_step": name,
+                        "status": "completed",
+                        "output": text,
+                        "iteration": 1,
+                    }
+                    for name, text in sources
+                ]
+            # 旧 pending 激活全部恢复（决议 #21：就绪队列与等待集合按激活
+            # 登记重建）：起跑步骤的旧激活行由起始项消费（补标 entered，
+            # 不重复入队）；其余目标按恢复顺序入队，并按来源 job 回查登记
+            # 到达载荷与激活集合（前向 join 等待判定的口径）
+            for row in stale_pending:
+                target = row["target_step_id"]
+                source_job = (
+                    await self._store.get_job(row["source_job_id"])
+                    if row["source_job_id"]
+                    else None
+                )
+                wave_modes.setdefault(
+                    row["wave_seq"],
+                    _step_mode(str((source_job or {}).get("step_id") or "")),
+                )
+                wave_parent.setdefault(row["wave_seq"], None)
+                if target == start_step:
+                    # 起跑步骤的旧激活行由起始项消费：补标 entered，避免
+                    # 再次接续时误判为未消费
+                    await self._store.update_job_activation_state(row["id"], ACTIVATION_ENTERED)
+                    continue
+                ledger.register(
+                    row["id"],
+                    wave_seq=row["wave_seq"],
+                    target=target,
+                    state=ACTIVATION_PENDING,
+                )
+                queue.append(
+                    {
+                        "activation_id": row["id"],
+                        "step": target,
+                        "wave_seq": row["wave_seq"],
+                    }
+                )
+                active_steps.add(target)
+                source_output = (
+                    await self._store.get_job_response_text(row["turn_id"], row["source_job_id"])
+                    if row["source_job_id"]
+                    else None
+                )
+                arrivals.setdefault(target, []).append(
+                    {
+                        "source_step": str((source_job or {}).get("step_id") or ""),
+                        "status": str((source_job or {}).get("status") or "completed"),
+                        "output": source_output,
+                        "iteration": int((source_job or {}).get("iteration") or 1),
+                    }
+                )
+
+            while True:
+                # ---- 推进前检查（P2：取消 / 超时空窗闭合——到点恰在两 job
+                # 之间时，下一个 job 不再 spawn） ----
+                if halt is None and handle.user_cancel_requested:
+                    halt = {"kind": "cancel"}
+                if halt is None and handle.deadline_exceeded:
+                    halt = {"kind": "deadline"}
+                # ---- 收割已完成的分支（完成事件驱动） ----
+                done_tasks = [task for task in running if task.done()]
+                if done_tasks:
+                    for task in done_tasks:
+                        info = running.pop(task)
+                        result = task.result()
+                        active_steps.discard(result["step"])
+                        if result["skipped"]:
+                            continue  # 被取消的分支：不登记、不定局
+                        if halt is not None:
+                            continue  # 终局已定：剩余结果只收尾不登记
+                        if (
+                            result.get("human_request") is not None
+                            and result["human_request"].get("action") == ON_HUMAN_REQUEST_TERMINATE
+                        ):
+                            # 人工请求收尾（terminate）：本轮结束，turn 终态 =
+                            # completed + stop_reason=human_request（无错误码），
+                            # 回复 = 问题原文——final_response 规则在该
+                            # stop_reason 下不适用（提问的步骤没达成目标，
+                            # 不写产物、不做转移评估；其余分支一并收口）
+                            await _void_remaining_queue()
+                            for other_info in running.values():
+                                _cancel_branch(other_info)
+                            halt = {"kind": "human", "result": result}
+                            continue
+                        finish = result["finish"]
+                        if finish is not None and finish[0] == "__branch_cancelled__":
+                            # 分支被轮取消（join=any 同轮取消）：按
+                            # skipped 收尾，不定局、不登记
+                            continue
+                        if finish is not None:
+                            # 失败终结（to:"failed" / no_transition / 产物与
+                            # 格式化阶段失败）或终态步骤的非成功终态：立即
+                            # 收口——队列剩余未进入激活登记 voided，其余在途
+                            # 分支取消（失败快速终止，§4.3.2）
+                            await _void_remaining_queue()
+                            for other_info in running.values():
+                                _cancel_branch(other_info)
+                            if finish[0] == "__cancel__":
+                                halt = {"kind": "cancel"}
+                            elif finish[0] == "__deadline__":
+                                halt = {"kind": "deadline"}
+                            elif finish[0] == "failed":
+                                message = finish[2]
+                                if (
+                                    finish[1] == "terminated"
+                                    and wave_modes.get(result["wave"], "serial") == "parallel"
+                                ):
+                                    # 并行轮：错误信息标明首发分支（§4.3.2）
+                                    prefix = f"分支 {result['step']} 触发失败终止"
+                                    message = f"{prefix}：{message}" if message else prefix
+                                halt = {"kind": "failed", "code": finish[1], "message": message}
+                            else:  # ("status", 终态)——终态步骤 job 非 completed
+                                halt = {"kind": "status", "status": finish[1]}
+                            continue
+                        if result["success"]:
+                            # 成功终结（to:null 命中或终态步骤完成）：登记后
+                            # 继续推进——分流模板里单个分支走到成功终态不再
+                            # 单独决定 turn 终态（轮收尾判定，§4.2.3）
+                            success_seen = True
+                        for target, activation_id in zip(  # B905
+                            result["targets"], result["activation_ids"], strict=True
+                        ):
+                            wave = result["waves"][target]
+                            if wave != result["wave"] and wave not in wave_modes:
+                                # 新轮：执行方式继承来源步骤的 mode（§4.3.1
+                                # 轮的执行方式声明在步骤级），并登记轮的父子
+                                # 关系（子树取消的作用域依据）
+                                wave_modes[wave] = _step_mode(result["step"])
+                                wave_parent[wave] = result["wave"]
+                            new_item = {
+                                "activation_id": activation_id,
+                                "step": target,
+                                "wave_seq": wave,
+                            }
+                            queue.append(new_item)
+                            arrivals.setdefault(target, []).append(
+                                {
+                                    "source_step": result["step"],
+                                    "status": result["status"],
+                                    "output": result["prev_output"],
+                                    "iteration": result["iteration"],
+                                }
+                            )
+                            active_steps.add(target)
+                            if (steps.get(target) or {}).get("join") == "any" and result[
+                                "status"
+                            ] == "completed":
+                                # join=any：轮内首个 completed 到达即进入，
+                                # 同轮其余分支取消（§4.3.2）
+                                new_item["force_ready"] = True
+                                await _cancel_round_siblings(new_item, wave)
+                    continue
+                if halt is not None:
+                    # 终局已定：等剩余分支收尾（对账落库必须完成），随后落
+                    # turn 终态
+                    if running:
+                        await asyncio.gather(*running, return_exceptions=True)
+                        for task in list(running):
+                            info = running.pop(task)
+                            active_steps.discard(info["step"])
+                        continue
+                    if halt["kind"] == "cancel":
                         await self._finalize_turn(
                             handle=handle,
                             turn_id=turn_id,
                             session_id=session_id,
-                            status=finish[1],
+                            status="cancelled",
+                            jobs=jobs,
+                            template=template,
+                        )
+                    elif halt["kind"] == "deadline":
+                        await _fail(
+                            "turn_timeout",
+                            f"编排 turn 超过总时长上限（{template.get('timeout_seconds')}s）",
+                        )
+                    elif halt["kind"] == "failed":
+                        await _fail(halt["code"], halt["message"])
+                    elif halt["kind"] == "status":
+                        await self._finalize_turn(
+                            handle=handle,
+                            turn_id=turn_id,
+                            session_id=session_id,
+                            status=halt["status"],
+                            jobs=jobs,
+                            template=template,
+                        )
+                    else:  # human：人工请求收尾（回复 = 问题原文）
+                        request = halt["result"]["human_request"]
+                        await self._finalize_turn(
+                            handle=handle,
+                            turn_id=turn_id,
+                            session_id=session_id,
+                            status="completed",
+                            stop_reason=HUMAN_REQUEST_STOP_REASON,
+                            response_text=await self.human_request_reply(
+                                turn_id, halt["result"]["job_id"], request
+                            ),
                             jobs=jobs,
                             template=template,
                         )
                     return
-                if result["success"]:
-                    # 成功终结（to:null 命中或终态步骤完成）：登记后继续
-                    # 推进——分流模板里单个分支走到成功终态不再单独决定
-                    # turn 终态（轮收尾判定，§4.2.3）
-                    success_seen = True
-                for target, activation_id in zip(  # B905
-                    result["targets"], result["activation_ids"], strict=True
-                ):
-                    wave_seq = result["waves"][target]
-                    queue.append(
-                        {"activation_id": activation_id, "step": target, "wave_seq": wave_seq}
+                # ---- 准入：运行集合补入 ----
+                if _admit():
+                    continue
+                if running:
+                    # 有在途分支、暂无可准入激活：等待任一分支完成（串行 /
+                    # 并行同构；human 等待同样发生在分支任务内部）
+                    await asyncio.wait(set(running), return_when=asyncio.FIRST_COMPLETED)
+                    continue
+                # ---- 无在途分支、无可准入激活 ----
+                if self.has_human_waiter(turn_id):  # pragma: no cover - 防御
+                    await asyncio.sleep(0.02)
+                    continue
+                if await _void_any_all_failed():
+                    continue
+                if queue:
+                    # 死锁防护（显式前提已满足：无在途 job 含 formatter——
+                    # running 为空；无等待人工应答的 job——human 等待发生在
+                    # 分支任务内部）：互相等待环终结（§4.2.3 / §4.3.2）
+                    waiting_desc = []
+                    for item in queue:
+                        blockers = sorted(
+                            s
+                            for s in active_steps
+                            if s != item["step"] and _points_to(s, item["step"])
+                        )
+                        waiting_desc.append(
+                            f"{item['step']}（等待 {'/'.join(blockers)} 的转移评估）"
+                            if blockers
+                            else f"{item['step']}（无可见阻塞来源，疑似等待环）"
+                        )
+                    await _void_remaining_queue()
+                    await _fail(
+                        "join_deadlock",
+                        "分流分支互相等待、无法推进：" + "；".join(waiting_desc),
                     )
-                    arrivals.setdefault(target, []).append(
-                        {
-                            "source_step": current_step,
-                            "status": status,
-                            "output": prev_output,
-                            "iteration": iterations[current_step],
-                        }
+                    return
+                # 队列已清空：按轮收尾判定收尾（§4.2.3）——出现过成功终结且
+                # 无失败终结（失败终结已即时收口，走不到这里）
+                if success_seen:
+                    await self._finalize_turn(
+                        handle=handle,
+                        turn_id=turn_id,
+                        session_id=session_id,
+                        status="completed",
+                        jobs=jobs,
+                        template=template,
                     )
-                    active_steps.add(target)
-                continue
+                    return
+                await _fail(
+                    "no_transition",
+                    "分流轮内未出现任何成功终结，turn 按失败收尾",
+                )
+                return
 
         turn_timeout = template.get("timeout_seconds")
         drive_task = asyncio.get_running_loop().create_task(_drive())
         if not turn_timeout:
             await drive_task
             return
-        # turn 级超时（§4.8）：等待总时长上限；到点后置标记并终止当前 baton
-        # 进程（走既有取消通道），引擎在当前 job 对账完成后停止推进——
-        # 不取消引擎协程本身（run_job 被取消会丢失对账落库）。
-        # human 等待同样以 None 兜底唤醒（§4.10.3：turn 级超时对
+        # turn 级超时（§4.8）：等待总时长上限；到点后置标记并终止全部在途
+        # baton 进程（T3 多播：运行集合内全部 step 与 formatter 进程，§4.3.3），
+        # 引擎在当前各 job 对账完成后停止推进——不取消引擎协程本身
+        # （run_job 被取消会丢失对账落库）。
+        # human 等待同样以 None 唤醒（§4.10.3：turn 级超时对
         # waiting_human 照常生效）。
         done, _ = await asyncio.wait({drive_task}, timeout=turn_timeout)
         if drive_task in done:
             return
         handle.deadline_exceeded = True
-        self.abandon_human_waiter(turn_id)
-        proc = jctx_slot["current"].process if jctx_slot["current"] is not None else None
-        if proc is not None and proc.returncode is None:
-            proc.terminate()
+        self.abandon_human_waiters(turn_id)
+        for jctx in list(live_ctxs):
+            proc = jctx.process
+            if proc is not None and proc.returncode is None:
+                proc.terminate()
         await drive_task
 
     # ---- 人工输入等待（C5） ----
@@ -1007,11 +1360,12 @@ class Engine:
         """等待 human 步骤的人工提交。
 
         返回提交载荷（{"text", "verdict"}）；None = 等待被终止（步骤级超时
-        → job 已落 cancelled；turn 级超时 → 由调用方按句柄标记收口）。
+        → job 已落 cancelled；取消 / 轮取消 / turn 级超时 → 由调用方按句柄
+        标记收口）。T3：等待器按 job 存放。
         """
         loop = asyncio.get_running_loop()
         future: asyncio.Future = loop.create_future()
-        self._human_waiters[turn_id] = future
+        self._human_waiters[job_id] = (turn_id, future)
         try:
             if timeout_seconds:
                 try:
@@ -1028,7 +1382,7 @@ class Engine:
                     return await future
             return await future
         finally:
-            self._human_waiters.pop(turn_id, None)
+            self._human_waiters.pop(job_id, None)
 
     async def _job_response_text(self, turn_id: str, job_id: str) -> str | None:
         """job 的最终 response 全文。
@@ -1112,8 +1466,9 @@ class Engine:
         template,
         workdir,
         default_provider,
-        handle,
-        jctx_slot,
+        orchestration,
+        branch_ctxs,
+        live_ctxs,
         response_text,
         iteration,
         seq_box,
@@ -1123,10 +1478,10 @@ class Engine:
 
         返回 (格式化结果 JSON 文本, None) 或 (None, 失败原因)。失败（解析 /
         校验耗尽、formatter 执行失败）由调用方转 turn failed(format_failed)
-        ——formatter 失败不走转移规则（§4.4.4 有意设计）；但 formatter 执行
-        期间的取消 / turn 级超时经 orchestration 句柄上报，由调用方按
-        cancelled / turn_timeout 收口（优先于 format_failed）。
-        """
+        ——formatter 失败不走转移规则（§4.4.4 有意设计）；formatter 执行
+        期间的取消 / turn 级超时经句柄标记上报，由调度循环统一收口（优先于
+        format_failed）。T3：formatter job 属于所在分支，计入 max_parallel
+        的在途合计（分支任务存活期间占名额）。"""
         format_spec = step.get("artifact", {}).get("format", {})
         fmt_config = template.get("formatter") or {}
         # provider 三级回退与步骤同款（§4.5：jobs.provider 恒有值）
@@ -1164,9 +1519,11 @@ class Engine:
             job_id=job_id,
             job_provider=provider,
             conversation=f"{step_id}__formatter",
-            orchestration=handle,
+            orchestration=orchestration,
         )
-        jctx_slot["current"] = jctx
+        orchestration.contexts.append(jctx)
+        branch_ctxs.append(jctx)
+        live_ctxs.append(jctx)
         if self._manager is not None:
             self._manager.adopt_job_context(jctx)
         await self._publish_job_frame(job_id)
@@ -1222,7 +1579,6 @@ class Engine:
     async def _run_completed_path(
         self,
         *,
-        handle,
         turn_id,
         session_id,
         template,
@@ -1244,30 +1600,48 @@ class Engine:
         seq_box,
         jobs,
         chain,
-        jctx_slot,
-        turn_timeout,
-    ) -> dict | None:
+        orchestration,
+        info,
+        branch_ctxs,
+        live_ctxs,
+    ) -> dict:
         """completed 路径：产物写入（先 formatter 后转移评估，§4.4.3）+ 转移
-        评估。中途收口（format_failed / artifact_overflow / 取消 / 超时）返回
-        None；否则返回转移评估结果。
-        """
+        评估。T3 起各失败不再就地收口 turn——统一以 finish 结果交调度循环
+        处理（失败快速终止会取消其余在途分支，§4.3.2）。finish 取值：
+        - ("failed", 错误码, 说明)：产物 / 格式化阶段失败；
+        - ("__cancel__",) / ("__deadline__",)：句柄标记（更高层停止语义）；
+        - ("__branch_cancelled__",)：分支被轮取消（join=any 同轮取消等），
+          调度循环按 skipped 收尾；
+        成功路径返回转移评估结果（finish/success/targets/waves/activation_ids）。
+
+        局部助手：三个结果骨架（无激活产出）。"""
+
+        def _fail_result(code: str, message: str) -> dict:
+            return {
+                "finish": ("failed", code, message),
+                "success": False,
+                "targets": [],
+                "waves": {},
+                "activation_ids": [],
+            }
+
+        def _sentinel(name: str) -> dict:
+            return {
+                "finish": (name,),
+                "success": False,
+                "targets": [],
+                "waves": {},
+                "activation_ids": [],
+            }
+
         artifact = step.get("artifact")
         if artifact:
             if prev_output is None:
                 # 声明了产物但无可写入的 response（§4.4.6 防御）
-                await self._finalize_turn(
-                    handle=handle,
-                    turn_id=turn_id,
-                    session_id=session_id,
-                    status="failed",
-                    error_code="artifact_not_found",
-                    error_message=(
-                        f"步骤 {current_step} 无 assistant 消息可写入产物 {artifact['name']!r}"
-                    ),
-                    jobs=jobs,
-                    template=template,
+                return _fail_result(
+                    "artifact_not_found",
+                    f"步骤 {current_step} 无 assistant 消息可写入产物 {artifact['name']!r}",
                 )
-                return None
             format_spec = artifact.get("format")
             content: str | None
             formatted = False
@@ -1280,8 +1654,9 @@ class Engine:
                     template=template,
                     workdir=workdir,
                     default_provider=default_provider,
-                    handle=handle,
-                    jctx_slot=jctx_slot,
+                    orchestration=orchestration,
+                    branch_ctxs=branch_ctxs,
+                    live_ctxs=live_ctxs,
                     response_text=prev_output or "",
                     iteration=iteration,
                     seq_box=seq_box,
@@ -1290,65 +1665,22 @@ class Engine:
                 if error is not None:
                     # formatter 期间的取消 / turn 超时优先于 format_failed
                     # （句柄标记是更高层的停止语义）
-                    if handle.user_cancel_requested:
-                        await self._finalize_turn(
-                            handle=handle,
-                            turn_id=turn_id,
-                            session_id=session_id,
-                            status="cancelled",
-                            jobs=jobs,
-                            template=template,
-                        )
-                        return None
-                    if handle.deadline_exceeded:
-                        await self._finalize_turn(
-                            handle=handle,
-                            turn_id=turn_id,
-                            session_id=session_id,
-                            status="failed",
-                            error_code="turn_timeout",
-                            error_message=f"编排 turn 超过总时长上限（{turn_timeout}s）",
-                            jobs=jobs,
-                            template=template,
-                        )
-                        return None
-                    await self._finalize_turn(
-                        handle=handle,
-                        turn_id=turn_id,
-                        session_id=session_id,
-                        status="failed",
-                        error_code="format_failed",
-                        error_message=(
-                            f"步骤 {current_step} 的产物 {artifact['name']!r} 格式化失败：{error}"
-                        ),
-                        jobs=jobs,
-                        template=template,
+                    if orchestration.user_cancel_requested:
+                        return _sentinel("__cancel__")
+                    if orchestration.deadline_exceeded:
+                        return _sentinel("__deadline__")
+                    return _fail_result(
+                        "format_failed",
+                        f"步骤 {current_step} 的产物 {artifact['name']!r} 格式化失败：{error}",
                     )
-                    return None
                 # formatter 成功路径同样检查句柄标记（取消 / 超时可能
                 # 打在 formatter 在途期间，优先于继续推进）
-                if handle.user_cancel_requested:
-                    await self._finalize_turn(
-                        handle=handle,
-                        turn_id=turn_id,
-                        session_id=session_id,
-                        status="cancelled",
-                        jobs=jobs,
-                        template=template,
-                    )
-                    return None
-                if handle.deadline_exceeded:
-                    await self._finalize_turn(
-                        handle=handle,
-                        turn_id=turn_id,
-                        session_id=session_id,
-                        status="failed",
-                        error_code="turn_timeout",
-                        error_message=f"编排 turn 超过总时长上限（{turn_timeout}s）",
-                        jobs=jobs,
-                        template=template,
-                    )
-                    return None
+                if orchestration.user_cancel_requested:
+                    return _sentinel("__cancel__")
+                if orchestration.deadline_exceeded:
+                    return _sentinel("__deadline__")
+                if info["ctl"]["cancelled"]:
+                    return _sentinel("__branch_cancelled__")
                 content = formatted_text
                 formatted = True
             else:
@@ -1370,18 +1702,10 @@ class Engine:
                     chain_turn_ids=chain,
                 )
             except artifacts_mod.ArtifactOverflow as exc:
-                await self._finalize_turn(
-                    handle=handle,
-                    turn_id=turn_id,
-                    session_id=session_id,
-                    status="failed",
-                    error_code="artifact_overflow",
-                    error_message=str(exc),
-                    jobs=jobs,
-                    template=template,
-                )
-                return None
-        return await self._evaluate_transition(
+                return _fail_result("artifact_overflow", str(exc))
+        if info["ctl"]["cancelled"]:
+            return _sentinel("__branch_cancelled__")
+        result = await self._evaluate_transition(
             turn_id=turn_id,
             session_id=session_id,
             from_step=current_step,
@@ -1395,6 +1719,7 @@ class Engine:
             activation_seq_box=activation_seq_box,
             ledger=ledger,
         )
+        return result
 
     async def _evaluate_transition(
         self,

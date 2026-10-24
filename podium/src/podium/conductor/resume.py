@@ -266,11 +266,13 @@ async def entering_upstream_sources(store, chain: list[str], step_id: str) -> li
     一轮进入（同一 turn 内取最大 wave_seq 的那组激活——汇聚步骤多次进入
     时，历史到达不再重复渲染）；来源 job 的最终输出只保留 completed 到达
     （失败 / 取消到达不渲染，与运行期口径一致）。来源步骤名取 job 行的
-    step_id。链上没有任何可用来源时，继续向更早的 turn 查找；全部找不到
-    （断开步骤恰是入口步骤）时回退转移审计，仍无则返回空列表——该段整段
-    省略。
+    step_id。最近一轮到达全部为失败 / 取消时以空列表收口（不穿透到更早的
+    turn——更早的进入轮是历史，不属于本次进入的输入）；链上完全没有指向
+    行时回退转移审计（T1 之前的旧数据没有激活登记行），仍无则返回空列表
+    ——该段整段省略。
     """
     sources: list[tuple[str, str]] = []
+    saw_pointing = False
     for turn_id in chain:
         rows = await store.list_job_activations_by_turn(turn_id)
         pointing = [
@@ -280,6 +282,7 @@ async def entering_upstream_sources(store, chain: list[str], step_id: str) -> li
         ]
         if not pointing:
             continue
+        saw_pointing = True
         latest_wave = max(row["wave_seq"] for row in pointing)
         batch = [row for row in pointing if row["wave_seq"] == latest_wave]
         for row in batch:
@@ -292,8 +295,12 @@ async def entering_upstream_sources(store, chain: list[str], step_id: str) -> li
             text = await store.get_job_response_text(turn_id, str(job_id))
             if text is not None:
                 sources.append((str(job.get("step_id") or ""), text))
-        if sources:
-            return sources
+        # 只取最近一个有指向行的 turn（不穿透到更早的 turn——历史进入轮
+        # 不属于本次进入的输入）
+        break
+    if saw_pointing:
+        # 最近一轮进入的到达全部为失败 / 取消：不渲染该段
+        return sources
     # 回退（T1 之前的旧数据没有激活登记行）：按转移审计取"转向断开步骤"
     # 的来源 job 输出，单来源
     for turn_id in chain:

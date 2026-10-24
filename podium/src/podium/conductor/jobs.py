@@ -59,7 +59,9 @@ class CommandChannel(Protocol):
         ...
 
 
-@dataclass
+# eq=False：上下文按对象身份参与集合 / 字典（T3 多在途的会话 → 上下文
+# 集合需要可哈希）；字段相等不构成同一上下文
+@dataclass(eq=False)
 class ActiveTurn:
     """一个在途 turn / 在途 job 的内存上下文（token / 连接 / 进程只在内存，不落库）。
 
