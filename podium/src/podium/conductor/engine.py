@@ -383,20 +383,15 @@ class Engine:
                 # 迭代次数与循环预算按接续链重建（链上全部环节累计）
                 iterations.update(await resume_rebuild_iterations(self._store, chain))
                 rule_usage.update(await resume_rebuild_rule_usage(self._store, chain))
-                # 激活登记计数按本 turn 已有行重建；接续起跑步骤如有未进入
-                # （pending）的激活（中断打在登记之后、进入之前），进入时补标记
+                # 激活登记计数按本 turn 已有行重建（C5 同 turn 接续的后续转移
+                # 命中要接着写行）。接续起跑步骤的激活在原 run 已标 entered：
+                # C5 接续是同 turn 的已进入 job；维度二接续是新 turn，查不到
+                # 上一 turn 的激活行。旧 run 未消费 pending 激活的接续重建属
+                # T2 范围（resume.py 扩展，store 的
+                # latest_pending_activation_for_step 助手为其预埋）。
                 rows = await self._store.list_job_activations_by_turn(turn_id)
                 wave_box["value"] = max((row["wave_seq"] for row in rows), default=0)
                 activation_seq_box["value"] = len(rows)
-                latest = await self._store.latest_pending_activation_for_step(turn_id, current_step)
-                if latest is not None:
-                    pending_activation_id = latest["id"]
-                    ledger.register(
-                        latest["id"],
-                        wave_seq=latest["wave_seq"],
-                        target=latest["target_step_id"],
-                        state=latest["state"],
-                    )
             while True:
                 # 本轮 job 的人工请求收尾标记：agent 运行中发起人工请求并按
                 # terminate 收尾时，baton_ws 把决定与请求原文写在 job 上下文上
@@ -426,8 +421,9 @@ class Engine:
                         template=template,
                     )
                     return
-                # 进入步骤：对应的激活登记补标记 entered（pending → entered，
-                # 已进入执行；中断打在登记之后、进入之前的接续场景同样在此收口）
+                # 进入步骤：本次转移命中的激活登记补标记 entered（pending →
+                # entered，已进入执行；标记点在推进前检查之后——取消 / 超时
+                # 命中时保持 pending，不被标成已进入）
                 if pending_activation_id is not None:
                     ledger.mark(pending_activation_id, ACTIVATION_ENTERED)
                     await self._store.update_job_activation_state(

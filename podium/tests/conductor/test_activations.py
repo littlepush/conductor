@@ -2,8 +2,8 @@
 
 覆盖：每次转移命中写一行 job_activations（行数与转移进入次数一致）、
 state 枚举（pending → entered）、wave_seq 与 seq 的登记顺序、转移审计行
-与激活登记行同一事务（构造中途异常断言两笔都不在）、接续场景的 pending
-补标记入口。
+与激活登记行同一事务（构造中途异常断言两笔都不在）、store 的 pending
+激活查询助手（T2 接续重建的载体，T1 仅直连测试）。
 """
 
 from __future__ import annotations

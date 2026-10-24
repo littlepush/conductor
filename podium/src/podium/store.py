@@ -12,6 +12,7 @@
 
 from __future__ import annotations
 
+import contextlib
 import json
 from datetime import datetime
 from typing import Any
@@ -577,7 +578,11 @@ class Store:
         next_step_id: str | None,
         created_at: str,
     ) -> None:
-        """插入一次转移评估记录（审计与排障；无命中 matched=NULL）。"""
+        """插入一次转移评估记录（审计与排障；无命中 matched=NULL）。
+
+        测试夹具用（test_resume.py 造转移审计行）；运行期一律走
+        record_transition_with_activations（转移审计与激活登记同事务）。
+        """
         await self._conn.execute(
             "INSERT INTO job_transitions(turn_id, from_job_id, step_id, matched,"
             " detail_json, next_step_id, created_at) VALUES (?, ?, ?, ?, ?, ?, ?)",
@@ -639,7 +644,9 @@ class Store:
                 )
                 ids.append(cursor.lastrowid)
         except BaseException:
-            await conn.execute("ROLLBACK")
+            # 无活动事务时回滚会再抛——吞掉，不掩盖原始异常
+            with contextlib.suppress(Exception):
+                await conn.execute("ROLLBACK")
             raise
         await conn.execute("COMMIT")
         return ids
