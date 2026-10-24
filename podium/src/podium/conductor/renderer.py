@@ -129,6 +129,28 @@ def render_sugared_single_prompt(
     return _join_sections(sections)
 
 
+def annotate_same_names(
+    sources: list[tuple[str, str]],
+) -> list[tuple[str, str]]:
+    """同名来源小节标题带迭代号（T2 分流，§4.2.3 跨轮合并渲染）。
+
+    仅同名时追加：某个来源步骤名出现多次时，第 2 次及以后的小节标题变为
+    `<名>（第 N 次）`（N 为该名的出现序号）；只出现一次的来源保持原名。
+    """
+    counts: dict[str, int] = {}
+    for name, _ in sources:
+        counts[name] = counts.get(name, 0) + 1
+    seen: dict[str, int] = {}
+    result: list[tuple[str, str]] = []
+    for name, content in sources:
+        if counts[name] > 1:
+            seen[name] = seen.get(name, 0) + 1
+            if seen[name] > 1:
+                name = f"{name}（第 {seen[name]} 次）"
+        result.append((name, content))
+    return result
+
+
 def render_step_prompt(
     *,
     user_input: str,
@@ -159,9 +181,16 @@ def render_step_prompt(
     sections: list[tuple[str, str]] = [("用户输入", f"{HEADING_USER_INPUT}\n{user_input}")]
     if bridge_text:
         sections.append(("编排切换桥接", bridge_text))
-    if upstream_sources is not None and len(upstream_sources) > 1:
-        parts = [f"## {name}\n{content}" for name, content in upstream_sources]
-        sections.append(("上游步骤输出", f"{HEADING_UPSTREAM_OUTPUTS}\n" + "\n\n".join(parts)))
+    if upstream_sources is not None and upstream_sources:
+        if len(upstream_sources) == 1:
+            # 加固（T2-2 补充登记 B）：来源恰为 1 时按单来源现状格式渲染，
+            # 不静默丢段（调用方通常已转走 previous_output，这里兜底）
+            sections.append(
+                ("上一步骤输出", f"{HEADING_PREVIOUS_OUTPUT}\n{upstream_sources[0][1]}")
+            )
+        else:
+            parts = [f"## {name}\n{content}" for name, content in upstream_sources]
+            sections.append(("上游步骤输出", f"{HEADING_UPSTREAM_OUTPUTS}\n" + "\n\n".join(parts)))
     elif previous_output is not None:
         sections.append(("上一步骤输出", f"{HEADING_PREVIOUS_OUTPUT}\n{previous_output}"))
     if extra_inputs:

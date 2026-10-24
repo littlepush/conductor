@@ -53,6 +53,13 @@ FAILED_LITERAL = "failed"
 # join 的取值：all（缺省，全部到达即进入）/ any（任一到达即进入，保留给
 # 第三层"并行"，当前静态校验拒绝，防止半支持状态）
 JOIN_VALUES = ("all", "any")
+# 步骤级执行方式（分流轮的属性，T2 分流）：serial 缺省；parallel 保留给
+# 第三层"并行"，当前静态校验拒绝
+MODE_VALUES = ("serial", "parallel")
+# 条件操作符体系（T2 分流，§4.2.1）：match 是裸值的显式写法
+CONDITION_OPERATORS = ("match", "in", "contains", "contains_any")
+# in / contains_any 操作数清单的长度上限
+MAX_OPERAND_ITEMS = 32
 STRING_MAX_LENGTH_RANGE = (1, 65536)
 
 
@@ -169,6 +176,23 @@ def _json_field_names(fields: list[Any]) -> set[str]:
     return {str(f).split("[", 1)[0] for f in fields}
 
 
+def _operand_list(value: Any, *, where: str, label: str, errors: list[str]) -> list[str] | None:
+    """in / contains_any 的操作数清单校验：非空、不重复、每项字符串、≤32。"""
+    if not isinstance(value, list) or not value:
+        errors.append(f"{where}: {label} 的操作数必须是非空字符串列表")
+        return None
+    if any(not isinstance(v, str) for v in value):
+        errors.append(f"{where}: {label} 的操作数每一项都必须是字符串")
+        return None
+    if len(set(value)) != len(value):
+        errors.append(f"{where}: {label} 的操作数不允许重复")
+        return None
+    if len(value) > MAX_OPERAND_ITEMS:
+        errors.append(f"{where}: {label} 的操作数不允许超过 {MAX_OPERAND_ITEMS} 项")
+        return None
+    return value
+
+
 def _validate_transition_condition(
     when: Any,
     *,
@@ -176,13 +200,19 @@ def _validate_transition_condition(
     errors: list[str],
     where: str,
 ) -> None:
-    """单条转移规则的条件校验：status / output.<名>，或字符串 otherwise。"""
-    if when == "otherwise":
+    """单条转移规则的条件校验（§4.2.5 第 3 条）。
+
+    when 取值三种：字符串 "otherwise" / "always"（规则级无条件），或对象
+    （键为 status / output.<名>；值为裸值 = match 简写，或恰好一个操作符
+    键的操作符对象）。形态与操作符的匹配在此强制：match / in 只用于标量
+    字段，contains / contains_any 只用于清单字段，清单字段不允许裸值。
+    """
+    if when in ("otherwise", "always"):
         return
     if not isinstance(when, dict):
         errors.append(
-            f'{where}: when 只允许 "otherwise" 或对象（status / output.<名> 键），'
-            f"实际是 {_type_name(when)}"
+            f'{where}: when 只允许 "otherwise" / "always" 或对象'
+            f"（status / output.<名> 键），实际是 {_type_name(when)}"
         )
         return
     output = from_step.get("output")
@@ -191,42 +221,125 @@ def _validate_transition_condition(
         return
     marker_enums: list[str] | None = None
     json_fields: set[str] | None = None
+    list_fields: set[str] = set()
     if isinstance(output, dict):
         if output.get("type") == "marker" and isinstance(output.get("pattern"), str):
             marker_enums = _marker_enum(output["pattern"])
         if output.get("type") == "json" and isinstance(output.get("fields"), list):
             json_fields = _json_field_names(output["fields"])
-    for key, value in when.items():
+            # 清单字段：声明为 <名>[] 形态的字段
+            list_fields = {
+                str(f)[:-2] for f in output["fields"] if isinstance(f, str) and f.endswith("[]")
+            }
+    for key, spec in when.items():
+        if not (key == "status" or key.startswith("output.")):
+            errors.append(f"{where}: when 的键只允许 status / output.<名>，实际是 {key!r}")
+            continue
+        # 条件值形态：裸值或操作符对象（恰好一个操作符键）
+        if isinstance(spec, dict):
+            if len(spec) != 1:
+                errors.append(
+                    f"{where}: 条件 {key!r} 的操作符对象必须恰好一个操作符键，实际是 {sorted(spec)}"
+                )
+                continue
+            operator = next(iter(spec))
+            operand = spec[operator]
+            if operator not in CONDITION_OPERATORS:
+                errors.append(
+                    f"{where}: 条件 {key!r} 的操作符只允许 "
+                    f"{'/'.join(CONDITION_OPERATORS)}，实际是 {operator!r}"
+                )
+                continue
+        else:
+            operator = "match"  # 裸值 = match 简写
+            operand = spec
+
         if key == "status":
-            if value not in JOB_TERMINAL_STATUSES:
+            if operator in ("contains", "contains_any"):
+                errors.append(f"{where}: status 只允许裸值 / match / in，实际是 {operator!r}")
+                continue
+            if operator == "in":
+                items = _operand_list(
+                    operand, where=where, label=f"条件 {key!r} 的 in", errors=errors
+                )
+                if items is None:
+                    continue
+                bad = [v for v in items if v not in JOB_TERMINAL_STATUSES]
+                if bad:
+                    errors.append(
+                        f"{where}: status 的 in 取值只允许 "
+                        f"{'/'.join(JOB_TERMINAL_STATUSES)}，实际含 {bad}"
+                    )
+            elif operand not in JOB_TERMINAL_STATUSES:
                 errors.append(
                     f"{where}: status 条件只允许 {'/'.join(JOB_TERMINAL_STATUSES)}，"
-                    f"实际是 {value!r}"
+                    f"实际是 {operand!r}"
                 )
-        elif key.startswith("output."):
-            contract_name = key[len("output.") :]
-            if output is None:
-                errors.append(f"{where}: 条件 {key!r} 引用了输出契约值，但步骤未声明 output 契约")
-            elif marker_enums is not None:
-                if contract_name != (output or {}).get("name"):
+            continue
+
+        # ---- output.<名> 键 ----
+        contract_name = key[len("output.") :]
+        if output is None:
+            errors.append(f"{where}: 条件 {key!r} 引用了输出契约值，但步骤未声明 output 契约")
+            continue
+        is_list_field = contract_name in list_fields
+        if marker_enums is not None:
+            if contract_name != output.get("name"):
+                errors.append(
+                    f"{where}: 条件 {key!r} 的契约名与步骤声明的契约 {output.get('name')!r} 不一致"
+                )
+                continue
+        elif json_fields is not None and contract_name not in json_fields:
+            errors.append(
+                f"{where}: 条件 {key!r} 引用的字段不在 json 契约 字段列表 {sorted(json_fields)} 内"
+            )
+            continue
+
+        def _check_scalar_value(v: Any, label: str, *, cond_key: str = key) -> None:
+            """标量字段的取值检查（marker 枚举成员 / json 字符串）。"""
+            if marker_enums is not None:
+                if v not in marker_enums:
                     errors.append(
-                        f"{where}: 条件 {key!r} 的契约名与步骤声明的契约"
-                        f" {output.get('name')!r} 不一致"
+                        f"{where}: 条件 {cond_key!r} 的{label}值 {v!r}"
+                        f" 不在契约枚举 {marker_enums} 内"
                     )
-                elif value not in marker_enums:
-                    errors.append(
-                        f"{where}: 条件 {key!r} 的值 {value!r} 不在契约枚举 {marker_enums} 内"
-                    )
-            elif json_fields is not None:
-                if contract_name not in json_fields:
-                    errors.append(
-                        f"{where}: 条件 {key!r} 引用的字段不在 json 契约"
-                        f" 字段列表 {sorted(json_fields)} 内"
-                    )
-                elif not isinstance(value, str):
-                    errors.append(f"{where}: 条件 {key!r} 的值必须是字符串")
-        else:
-            errors.append(f"{where}: when 的键只允许 status / output.<名>，实际是 {key!r}")
+            elif not isinstance(v, str):
+                errors.append(f"{where}: 条件 {cond_key!r} 的{label}值必须是字符串")
+
+        if is_list_field:
+            # 清单字段：必须显式声明清单操作符，裸值 / match / in 一律拒绝
+            if operator in ("match", "in") or not isinstance(spec, dict):
+                errors.append(
+                    f"{where}: 条件 {key!r} 是清单字段，只允许 contains / contains_any"
+                    "（裸值与 match / in 不允许用于清单字段）"
+                )
+                continue
+            if operator == "contains":
+                if not isinstance(operand, str):
+                    errors.append(f"{where}: 条件 {key!r} 的 contains 值必须是字符串")
+            else:  # contains_any
+                _operand_list(
+                    operand, where=where, label=f"条件 {key!r} 的 contains_any", errors=errors
+                )
+            continue
+
+        # 标量字段（marker 值 / json 标量）：match / in（或裸值）
+        if operator == "contains_any":
+            errors.append(
+                f"{where}: 条件 {key!r} 是标量字段，只允许裸值 / match / in"
+                "（contains / contains_any 只用于清单字段）"
+            )
+            continue
+        if operator == "contains":
+            errors.append(f"{where}: 条件 {key!r} 是标量字段，contains 只能用于清单字段")
+            continue
+        if operator == "in":
+            items = _operand_list(operand, where=where, label=f"条件 {key!r} 的 in", errors=errors)
+            if items is not None:
+                for v in items:
+                    _check_scalar_value(v, "in", cond_key=key)
+            continue
+        _check_scalar_value(operand, "", cond_key=key)
 
 
 def _reachable_steps(entry: str, edges: dict[str, set[str]]) -> set[str]:
@@ -242,11 +355,122 @@ def _reachable_steps(entry: str, edges: dict[str, set[str]]) -> set[str]:
     return seen
 
 
+def rule_to_is_list(rule: dict[str, Any]) -> bool:
+    """规则的 to 是否为列表形态（fan-out 判定按语法：数组即算，单元素也算，
+    单值字符串简写不算——§4.2.5 第 1 条）。"""
+    return isinstance(rule.get("to"), list)
+
+
+def rule_step_targets(rule: dict[str, Any]) -> list[str]:
+    """规则的步骤目标列表（不含 null / "failed" 终态目标；校验保证列表形态
+    合法，单值字符串归一为单元素列表）。"""
+    to = rule.get("to")
+    if isinstance(to, list):
+        return [t for t in to if isinstance(t, str)]
+    if isinstance(to, str) and to != FAILED_LITERAL:
+        return [to]
+    return []
+
+
+def is_fanout_rule(rule: dict[str, Any]) -> bool:
+    """fan-out 规则判定（§4.2.5 第 1 / 5 条）：to 为数组即算（单元素也算），
+    或声明了 continue（连续评估会产生多命中并集）。"""
+    return rule_to_is_list(rule) or bool(rule.get("continue"))
+
+
+def _pruned_edges(
+    rules_by_from: dict[str, list[dict[str, Any]]], removed_steps: set[str]
+) -> dict[str, set[str]]:
+    """按删除语义移除步骤后的转移图（T2 升级口径，§4.2.5 第 6 条）。
+
+    目标列表包含被删步骤的规则整条移除（目标不可分割）；单目标规则只移除
+    该目标（规则保留，但不再产生出边）。
+    """
+    edges: dict[str, set[str]] = {}
+    for from_id, rules in rules_by_from.items():
+        for rule in rules:
+            targets = rule_step_targets(rule)
+            if not targets:
+                continue
+            if rule_to_is_list(rule):
+                if any(t in removed_steps for t in targets):
+                    continue  # 整条规则移除
+                edges.setdefault(from_id, set()).update(targets)
+            else:
+                target = targets[0]
+                if target in removed_steps:
+                    continue
+                edges.setdefault(from_id, set()).add(target)
+    return edges
+
+
+def compute_warnings(body: dict[str, Any]) -> list[str]:
+    """提示级分支出口检查（§4.2.5 第 7 条，不阻断创建）。
+
+    分流目标（fan-out 规则的目标）的可达子图中，存在以下任一情形的步骤时
+    给出提示，引导作者把分支出口收敛到四类合法出口（§4.2.1 第 6 点）：
+    a) 声明了输出契约条件规则但无 otherwise——条件不命中时可能 no_transition；
+    b) 仅有 status 条件规则、未覆盖全部四种终态且无 otherwise——失败 / 取消
+       终态可能 no_transition。
+    """
+    steps = body.get("steps") or {}
+    transitions = body.get("transitions") or []
+    if not isinstance(steps, dict) or not isinstance(transitions, list):
+        return []
+    rules_by_from: dict[str, list[dict[str, Any]]] = {}
+    fanout_targets: set[str] = set()
+    for rule in transitions:
+        if not isinstance(rule, dict):
+            continue
+        from_id = rule.get("from")
+        if from_id in steps:
+            rules_by_from.setdefault(from_id, []).append(rule)
+        if is_fanout_rule(rule):
+            fanout_targets.update(t for t in rule_step_targets(rule) if t in steps)
+    if not fanout_targets:
+        return []
+    edges = _pruned_edges(rules_by_from, set())
+    subgraph: set[str] = set()
+    for start in fanout_targets:
+        subgraph |= _reachable_steps(start, edges)
+    warnings: list[str] = []
+    for step_id in sorted(subgraph & set(steps)):
+        rules = rules_by_from.get(step_id, [])
+        if not rules:
+            continue
+        has_otherwise = any(r.get("when") == "otherwise" for r in rules)
+        if has_otherwise:
+            continue
+        has_output_condition = any(
+            isinstance(r.get("when"), dict) and any(k.startswith("output.") for k in r["when"])
+            for r in rules
+        )
+        if has_output_condition:
+            warnings.append(
+                f"步骤 {step_id}: 声明了输出契约条件规则但没有 otherwise 兜底，"
+                "条件不命中时该分支会以 no_transition 失败（整轮失败）"
+            )
+            continue
+        covered = {
+            r["when"]["status"]
+            for r in rules
+            if isinstance(r.get("when"), dict) and "status" in r["when"]
+        }
+        if rules and covered and covered != set(JOB_TERMINAL_STATUSES):
+            missing = sorted(set(JOB_TERMINAL_STATUSES) - covered)
+            warnings.append(
+                f"步骤 {step_id}: 仅有 status 条件规则且未覆盖全部四种终态"
+                f"（缺 {'/'.join(missing)}），也没有 otherwise 兜底，"
+                "未覆盖的终态会以 no_transition 失败（整轮失败）"
+            )
+    return warnings
+
+
 def _check_key_writers_reachability(
     *,
     entry: str,
     steps: dict[str, dict[str, Any]],
-    edges: dict[str, set[str]],
+    rules_by_from: dict[str, list[dict[str, Any]]],
     writers: dict[str, list[str]],
     readers: dict[str, list[str]],
     errors: list[str],
@@ -255,6 +479,10 @@ def _check_key_writers_reachability(
     1. 存在性：读取的 key 必须存在同名 artifact 写入声明；
     2. 路径必经：删除该 key 的全部写入步骤后，entry 不可达读取步骤。
     （entry 自身是写入步骤时，任何路径都必经它，第二条天然成立。）
+
+    删除语义（T2 分流升级，§4.2.5 第 6 条）：目标列表包含被删步骤的转移
+    规则整条移除（目标不可分割——汇聚步骤必然等到全部分支，删除部分分支
+    后其余分支经该规则不可达）；单目标规则只移除该目标。
     """
     for key, reader_steps in readers.items():
         writer_steps = writers.get(key, [])
@@ -266,12 +494,7 @@ def _check_key_writers_reachability(
             continue
         if entry in writer_steps:
             continue
-        # 删除全部写入步骤后做可达性检查
-        pruned_edges = {
-            step_id: {t for t in targets if t not in writer_steps}
-            for step_id, targets in edges.items()
-            if step_id not in writer_steps
-        }
+        pruned_edges = _pruned_edges(rules_by_from, writer_steps)
         reachable = _reachable_steps(entry, pruned_edges)
         for step_id in reader_steps:
             if step_id in reachable:
@@ -287,9 +510,8 @@ def _check_final_response(
     *,
     entry: str,
     steps: dict[str, dict[str, Any]],
-    edges: dict[str, set[str]],
-    writers: dict[str, list[str]],
     rules_by_from: dict[str, list[dict[str, Any]]],
+    writers: dict[str, list[str]],
     errors: list[str],
 ) -> None:
     """final_response 校验（§4.2 / §8.2）：
@@ -297,6 +519,7 @@ def _check_final_response(
     - key 必须存在写入声明；
     - 删除该 key 的全部写入步骤后，entry 不可达任何成功类终态路径
       （to:null 规则的来源步骤、无转移规则的终态步骤；to:"failed" 不算）。
+    删除语义按 T2 升级口径（目标列表规则整条移除，§4.2.5 第 6 条）。
     """
     if not isinstance(final_response, dict) or set(final_response) != {"artifact"}:
         errors.append(
@@ -321,11 +544,7 @@ def _check_final_response(
         if not rules_by_from.get(step_id)
         or any(rule.get("to") is None for rule in rules_by_from.get(step_id, []))
     }
-    pruned_edges = {
-        step_id: {t for t in targets if t not in writer_steps}
-        for step_id, targets in edges.items()
-        if step_id not in writer_steps
-    }
+    pruned_edges = _pruned_edges(rules_by_from, set(writer_steps))
     reachable = _reachable_steps(entry, pruned_edges)
     bad = sorted(success_terminals & reachable)
     if bad:
@@ -415,6 +634,16 @@ def validate_template(body: Any) -> None:
             elif join == "any":
                 errors.append(
                     f'{where}: join="any" 属第三层能力（并行），尚未交付，目前只允许 join="all"'
+                )
+        # mode：步骤级执行方式（分流轮的属性，T2 分流；缺省 serial）
+        step_mode = step.get("mode")
+        if step_mode is not None:
+            if step_mode not in MODE_VALUES:
+                errors.append(f"{where}: mode 只允许 {'/'.join(MODE_VALUES)}，实际是 {step_mode!r}")
+            elif step_mode == "parallel":
+                errors.append(
+                    f'{where}: mode="parallel" 属第三层能力（并行），尚未交付，'
+                    '目前只允许 mode="serial"'
                 )
         # on_human_request：agent 步骤收到 agent 发起的人工请求时的处理方式
         # （缺省 terminate：问题直接作为回复交付给用户，不等待应答；
@@ -516,6 +745,7 @@ def validate_template(body: Any) -> None:
 
     rules_by_from: dict[str, list[dict[str, Any]]] = {}
     edges: dict[str, set[str]] = {}
+    fanout_rules: list[tuple[str, dict[str, Any]]] = []  # (from_id, rule) fan-out 规则
     for index, rule in enumerate(transitions):
         where = f"转移规则[{index}]"
         if not isinstance(rule, dict):
@@ -531,19 +761,56 @@ def validate_template(body: Any) -> None:
         _validate_transition_condition(
             rule.get("when"), from_step=from_step, errors=errors, where=where
         )
-        # to 三类取值
+        # continue：布尔取值；声明 continue 的规则其 to 不得为 null / "failed"
+        # （终态目标与"继续评估"矛盾，§4.2.5 第 2 条）
+        continue_flag = rule.get("continue")
+        if continue_flag is not None and not isinstance(continue_flag, bool):
+            errors.append(f"{where}: continue 必须是布尔值，实际是 {_type_name(continue_flag)}")
+        # to 三类取值：单值字符串（简写）/ null / "failed" / 步骤 id 列表
         target = rule.get("to", ...)
+        to_is_list = isinstance(target, list)
         if target is ...:
             errors.append(f"{where}: 缺少 to 字段")
         elif target is None or target == FAILED_LITERAL:
-            pass  # 成功收尾 / 失败终止
+            if isinstance(continue_flag, bool) and continue_flag:
+                errors.append(
+                    f'{where}: 声明 continue 的规则其 to 不允许是 null / "failed"'
+                    "（命中即收尾，不存在后续）"
+                )
+        elif to_is_list:
+            # 目标列表（固定多路）：非空、无重复、不混 null / "failed"
+            if not target:
+                errors.append(f"{where}: to 列表不允许为空")
+            else:
+                for item in target:
+                    if item is None or item == FAILED_LITERAL:
+                        errors.append(
+                            f'{where}: to 列表不允许混入 null / "failed"'
+                            "（分流规则要么进入步骤、要么终结，不得混用）"
+                        )
+                    elif not isinstance(item, str):
+                        errors.append(
+                            f"{where}: to 列表的每一项都必须是步骤 id，实际是 {_type_name(item)}"
+                        )
+                    elif item not in steps:
+                        errors.append(f"{where}: to 列表引用了未声明的步骤 {item!r}")
+                string_items = [t for t in target if isinstance(t, str)]
+                if len(set(string_items)) != len(string_items):
+                    errors.append(f"{where}: to 列表不允许重复的步骤 id")
+            edges.setdefault(from_id, set()).update(
+                t for t in target if isinstance(t, str) and t in steps
+            )
         elif target in steps:
             edges.setdefault(from_id, set()).add(target)
         else:
             errors.append(
-                f"{where}: to 只允许已声明步骤 id / null（成功收尾）/"
+                f"{where}: to 只允许已声明步骤 id / 步骤 id 列表 / null（成功收尾）/"
                 f'"failed"（失败终止），实际是 {target!r}'
             )
+        # fan-out 规则登记（目标列表或 continue，按语法口径判定）；
+        # continue × 终态目标已被上面的校验拒绝，这里只登记进入步骤的形态
+        if is_fanout_rule(rule) and target is not None and target != FAILED_LITERAL:
+            fanout_rules.append((from_id, rule))
         # failed 终止的可选 message
         if (
             target == FAILED_LITERAL
@@ -558,7 +825,12 @@ def validate_template(body: Any) -> None:
             if not isinstance(loops, int) or isinstance(loops, bool) or not low <= loops <= high:
                 errors.append(f"{where}: max_loops 必须在 [{low}, {high}] 内")
 
-    # otherwise 位置强制：每步骤至多一条，且必须位列该步骤规则的最后一条
+    # otherwise / always 的结构强制（§4.2.5 第 2 条）：
+    # - otherwise 每步骤至多一条且必须位列最后（现行）；
+    # - otherwise 上不得声明 continue（必须最后，continue 无意义）；
+    # - always 未声明 continue 时其后不得再有任何规则（必命中且终止评估，
+    #   其后全部规则永远不会被评估到）；
+    # - 声明 always 的步骤不得再声明 otherwise（永假死规则）。
     for from_id, rules in rules_by_from.items():
         positions = [i for i, rule in enumerate(rules) if rule.get("when") == "otherwise"]
         if len(positions) > 1:
@@ -566,6 +838,45 @@ def validate_template(body: Any) -> None:
         for pos in positions:
             if pos != len(rules) - 1:
                 errors.append(f"步骤 {from_id}: otherwise 规则必须是该步骤转移规则的最后一条")
+            if rules[pos].get("continue") is not None:
+                errors.append(f"步骤 {from_id}: otherwise 规则不允许声明 continue")
+        always_positions = [i for i, rule in enumerate(rules) if rule.get("when") == "always"]
+        if always_positions and positions:
+            errors.append(
+                f"步骤 {from_id}: 声明了 always 规则就不允许再声明 otherwise"
+                "（always 必命中，otherwise 是永假死规则）"
+            )
+        for pos in always_positions:
+            if not rules[pos].get("continue") and pos != len(rules) - 1:
+                errors.append(
+                    f"步骤 {from_id}: 未声明 continue 的 always 规则之后不允许再有规则"
+                    "（always 无条件命中且终止评估，其后的规则永远不会被评估到）"
+                )
+
+    # fan-out 模板必须显式声明 final_response（§4.2.1 第 5 点："最后执行的
+    # step"缺省取值在多分支下不明确）
+    if fanout_rules and body.get("final_response") is None:
+        errors.append(
+            "模板存在目标列表 / continue 规则（fan-out），必须显式声明 final_response"
+            "（多分支下回复取值不允许缺省）"
+        )
+
+    # 同波兄弟读取拒绝（§4.2.5 第 6 条补充）：同一目标列表的目标之间互相
+    # extra_inputs 读取——串行下正确性完全依赖 to 声明顺序，直接拒绝；
+    # 需要兄弟结果时由汇聚步骤经到达读取。
+    for _from_id, rule in fanout_rules:
+        targets = rule_step_targets(rule)
+        for reader_id in targets:
+            reader_step = steps.get(reader_id) or {}
+            for key in reader_step.get("extra_inputs") or []:
+                for writer_id in artifact_writers.get(key, []):
+                    if writer_id != reader_id and writer_id in targets:
+                        errors.append(
+                            f"步骤 {reader_id}: 同一分流规则的目标之间不允许互相"
+                            f" extra_inputs 读取（{reader_id} 读取了同波目标 "
+                            f"{writer_id} 写入的 key {key!r}）；"
+                            "需要兄弟结果时由汇聚步骤经到达读取"
+                        )
 
     # ---- 图检查：entry 存在、可达终态路径、key 路径必经、final_response ----
     if entry not in steps:
@@ -612,7 +923,7 @@ def validate_template(body: Any) -> None:
         _check_key_writers_reachability(
             entry=entry,
             steps=steps,
-            edges=edges,
+            rules_by_from=rules_by_from,
             writers=artifact_writers,
             readers=readers,
             errors=errors,
@@ -622,9 +933,8 @@ def validate_template(body: Any) -> None:
                 body["final_response"],
                 entry=entry,
                 steps=steps,
-                edges=edges,
-                writers=artifact_writers,
                 rules_by_from=rules_by_from,
+                writers=artifact_writers,
                 errors=errors,
             )
 

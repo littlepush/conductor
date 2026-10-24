@@ -33,7 +33,7 @@ podium/
 │   ├── aggregator.py         # §5.5 聚合规范服务端实现 + tool_call 快照映射
 │   ├── turn_manager.py       # 发布 / 登记 / 取消 / 启动恢复 / 关停（执行委托 conductor.jobs / engine）
 │   ├── conductor/            # 编排执行体（WBS C0–C3）
-│   │   ├── engine.py         # 编排状态机：四段拼接 → 逐步调度 → 契约提取 → 转移评估 → 终态（C3）；含人工请求收尾路径
+│   │   ├── engine.py         # 编排状态机：四段拼接 → 就绪队列调度（T2 分流轮：扫描式取用 / join 前向等待 / 轮收尾 / 死锁防护）→ 契约提取 → 转移评估（操作符体系 / continue 连续评估）→ 终态（C3；T2 分流交付）
 │   │   ├── jobs.py           # JobRunner：按 job 粒度 spawn / 监控 / 对账 / 冲刷（含格式修复重跑框架）
 │   │   ├── templates.py      # 编排模板静态校验（WBS C0）
 │   │   ├── renderer.py       # 四段式提示词拼接 / formatter 提示词生成（WBS C0）
@@ -108,6 +108,12 @@ baton 进程退出 ──▶ JobRunner 监控 ──▶ 等事件流排空（连
 
 ## 4. turn 状态机与退出码对账
 
+执行模型（T2 分流交付）：编排 turn 内的步骤推进从"单点串行"升级为**分流轮
+调度（串行执行）**——转移评估（操作符体系 + continue 连续评估）命中的全部
+目标按激活顺序排成就绪队列，引擎以扫描式取用推进（join 前向等待判定、跨轮
+合并渲染、轮收尾判定、运行期死锁防护 `join_deadlock`）；同一时刻仍只有
+一个在途 job（`mode: "parallel"` 属第三层，保留拒绝）。详见 templates.md §4。
+
 ```
 pending ──spawn 成功──▶ running ──┬─ turn_finished(end_turn) + exit 0 ──▶ completed
    │                              ├─ turn_finished(cancelled) + exit 0 ─▶ cancelled
@@ -181,7 +187,7 @@ pause 等待（步骤声明 `on_human_request: "pause"`）：baton 挂起上报
 | --- | --- | --- |
 | sessions + turns(pending) + user 消息 | 发布请求内（锁内同步） | 202 返回前完成，历史立即可见；编排 turn 另带模板快照（template_json） |
 | jobs / artifacts / job_transitions | 编排引擎按步骤推进写入（C3）；pause 等待时 job 的 `wait_kind` 与 `waiting_request_json` 在进入等待时写入，等待解除或 job 进终态时清空 | job 行（step / formatter 两类）、产物（overwrite / append）、转移评估审计 |
-| job_activations | 编排引擎每次转移命中写入一行（与转移审计行同一事务提交，两笔要么都在、要么都不在）；进入步骤时 state 从 `pending` 补为 `entered`（`voided` 留给分流阶段 T2 使用） | 激活登记：进入步骤的权威记录（轮编号 wave_seq 与来源 job）；接续重建与审计查询以此为准 |
+| job_activations | 编排引擎每次转移命中写入一行（与转移审计行同一事务提交，两笔要么都在、要么都不在）；进入步骤时 state 从 `pending` 补为 `entered`（`voided` 自 T2 分流使用：失败终止 / 死锁防护时队列摘除的未进入激活） | 激活登记：进入步骤的权威记录（轮编号 wave_seq 与来源 job）；接续重建与审计查询以此为准。T2 起 wave_seq 承载分流轮语义：轮仅由分流评估创建（目标列表规则命中或连续评估多命中），单目标到达归属来源 job 所在轮（entry 首 job 为 wave 0） |
 | events 原始行 | 每条首次出现的事件 | `event_id` UNIQUE 兜底去重，seq 保序；按 `job_id` 归因 |
 | messages（agent 产出） | 聚合闭合时（键切换 / message_end / turn_finished / 进程退出冲刷） | 单缓冲聚合，闭合一次性落库；`ended_at=NULL` = 未闭合；按 `job_id` 归因 |
 | tool_calls | 每条 tool_call 事件覆盖写 | `started_at` 首见记账，`ended_at` 终态记账 |
