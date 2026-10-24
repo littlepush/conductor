@@ -231,12 +231,39 @@ def test_marker_condition_enum_checks() -> None:
 # ---- mode / fan-out final_response / 兄弟读取 ----
 
 
-def test_mode_serial_ok_parallel_rejected() -> None:
+def test_mode_serial_ok_and_parallel_delivered() -> None:
+    """mode=serial 缺省合法；parallel 自 T3 起交付（校验放行）。"""
     body = valid_fanout_body()
     body["steps"]["brief"]["mode"] = "serial"
     validate_template(body)
     body["steps"]["brief"]["mode"] = "parallel"
-    assert_rejected(body, "parallel")
+    validate_template(body)
+
+
+def test_max_parallel_range() -> None:
+    """max_parallel 必须是 [1, 8] 内的整数；越界 / 非整数拒绝。"""
+    body = valid_fanout_body()
+    body["max_parallel"] = 2
+    validate_template(body)
+    for bad in (0, 9, "3", True, 2.5):
+        body = valid_fanout_body()
+        body["max_parallel"] = bad
+        assert_rejected(body, "max_parallel")
+
+
+def test_parallel_resume_combination_rejected() -> None:
+    """parallel × resume 互斥（§4.3.4 首版限制）：静态拒绝且信息指明替代。"""
+    body = valid_fanout_body()
+    body["steps"]["brief"]["mode"] = "parallel"
+    validate_template(body)  # 未声明 resume：合法
+    body["on_abnormal_exit"] = "restart"
+    validate_template(body)  # restart：合法
+    body["on_abnormal_exit"] = "resume"
+    assert_rejected(body, "resume")
+    # serial 模板 × resume：照常支持
+    body = valid_fanout_body()
+    body["on_abnormal_exit"] = "resume"
+    validate_template(body)
 
 
 def test_fanout_requires_final_response() -> None:

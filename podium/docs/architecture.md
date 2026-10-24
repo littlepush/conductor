@@ -108,11 +108,14 @@ baton 进程退出 ──▶ JobRunner 监控 ──▶ 等事件流排空（连
 
 ## 4. turn 状态机与退出码对账
 
-执行模型（T2 分流交付）：编排 turn 内的步骤推进从"单点串行"升级为**分流轮
-调度（串行执行）**——转移评估（操作符体系 + continue 连续评估）命中的全部
+执行模型（T3 并行交付）：编排 turn 内的步骤推进为**分流轮调度（运行集合 +
+完成事件驱动）**——转移评估（操作符体系 + continue 连续评估）命中的全部
 目标按激活顺序排成就绪队列，引擎以扫描式取用推进（join 前向等待判定、跨轮
-合并渲染、轮收尾判定、运行期死锁防护 `join_deadlock`）；同一时刻仍只有
-一个在途 job（`mode: "parallel"` 属第三层，保留拒绝）。详见 templates.md §4。
+合并渲染、轮收尾判定、运行期死锁防护 `join_deadlock`）；来源步骤声明
+`mode: "parallel"` 的轮进入运行集合并发执行（受模板级 `max_parallel` 上限
+约束、formatter 计入、同步骤重入排队），serial 轮保持一次一支。
+失败快速终止与 `join: "any"` 的取消作用域见 templates.md §4.3。
+详见 templates.md §4。
 
 ```
 pending ──spawn 成功──▶ running ──┬─ turn_finished(end_turn) + exit 0 ──▶ completed
@@ -198,7 +201,7 @@ pause 等待（步骤声明 `on_human_request: "pause"`）：baton 挂起上报
 
 ## 6. 安全模型
 
-- **内部端点**（/ws/baton + binding）：双层防护——D15 回环来源校验（只认 `request.remote`，不信任任何请求头，IPv4-mapped IPv6 归一化）+ D16 turn 级 Bearer 令牌（spawn 注入 `BATON_AUTH_TOKEN`，恒定时间比对在途全集，命中即预关联 turn）；失败：WS 握手 403（终态）/ binding 401；
+- **内部端点**（/ws/baton + binding）：双层防护——D15 回环来源校验（只认 `request.remote`，不信任任何请求头，IPv4-mapped IPv6 归一化）+ D16 turn 级 Bearer 令牌（spawn 注入 `BATON_AUTH_TOKEN`，恒定时间比对在途全集，命中即预关联 turn）；失败：WS 握手 403（终态）/ binding 401。T3：TurnManager 的会话活跃映射多值化（会话 → 在途上下文集合——编排占位 + 各分支 job 上下文），attach 按令牌归属的 job 校验，取消 / turn 超时 / 优雅关停对该 turn 的全部在途进程多播，人工等待器按 job 存放（双分支同时 pause 各自应答）。
 - **对外 API**：Basic 与 API Token（Bearer 头 / `?token=`）任一放行；未配置放行 + 启动警告；`/api/health` 永不鉴权；
 - **脱敏**：访问日志不含查询串（`?token=` 不落日志）；令牌不落日志不落数据库；prompt 全文不入日志（入 messages 表属业务数据）。
 

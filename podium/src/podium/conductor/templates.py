@@ -25,6 +25,7 @@ from podium.conductor.human_request import (
 )
 from podium.conductor.resume import (
     MAX_RESUME_DEPTH_RANGE,
+    ON_ABNORMAL_EXIT_RESUME,
     SUPPORTED_ON_ABNORMAL_EXIT_MODES,
 )
 
@@ -60,6 +61,9 @@ MODE_VALUES = ("serial", "parallel")
 CONDITION_OPERATORS = ("match", "in", "contains", "contains_any")
 # in / contains_any 操作数清单的长度上限
 MAX_OPERAND_ITEMS = 32
+# max_parallel 取值范围（T3，§4.3.1：单 turn 并发在途 job 上限，缺省 3）
+MAX_PARALLEL_RANGE = (1, 8)
+DEFAULT_MAX_PARALLEL = 3
 STRING_MAX_LENGTH_RANGE = (1, 65536)
 
 
@@ -641,26 +645,17 @@ def validate_template(body: Any) -> None:
             errors.append(f"{where}: workdir 必须是字符串或 null")
         if step.get("thought_level") is not None and not isinstance(step.get("thought_level"), str):
             errors.append(f"{where}: thought_level 必须是字符串或 null")
-        # join：汇聚声明（缺省 all，无需写）；取值校验在这里，语义校验
-        # （entry / 来源数）在转移图解析完之后统一做
+        # join：汇聚声明（缺省 all，无需写）；join="any" 自 T3 起交付——
+        # 轮内首个 completed 到达即进入（语义校验（entry / 来源数）在转移
+        # 图解析完之后统一做）
         join = step.get("join")
-        if join is not None:
-            if join not in JOIN_VALUES:
-                errors.append(f"{where}: join 只允许 {'/'.join(JOIN_VALUES)}，实际是 {join!r}")
-            elif join == "any":
-                errors.append(
-                    f'{where}: join="any" 属第三层能力（并行），尚未交付，目前只允许 join="all"'
-                )
-        # mode：步骤级执行方式（分流轮的属性，T2 分流；缺省 serial）
+        if join is not None and join not in JOIN_VALUES:
+            errors.append(f"{where}: join 只允许 {'/'.join(JOIN_VALUES)}，实际是 {join!r}")
+        # mode：步骤级执行方式（分流轮的属性；缺省 serial；parallel 自 T3
+        # 起交付——该步骤转移评估产生的分流轮内多分支同时在途）
         step_mode = step.get("mode")
-        if step_mode is not None:
-            if step_mode not in MODE_VALUES:
-                errors.append(f"{where}: mode 只允许 {'/'.join(MODE_VALUES)}，实际是 {step_mode!r}")
-            elif step_mode == "parallel":
-                errors.append(
-                    f'{where}: mode="parallel" 属第三层能力（并行），尚未交付，'
-                    '目前只允许 mode="serial"'
-                )
+        if step_mode is not None and step_mode not in MODE_VALUES:
+            errors.append(f"{where}: mode 只允许 {'/'.join(MODE_VALUES)}，实际是 {step_mode!r}")
         # on_human_request：agent 步骤收到 agent 发起的人工请求时的处理方式
         # （缺省 terminate：问题直接作为回复交付给用户，不等待应答；
         #  pause：挂起等待人工应答，同一 turn 从等待处继续）
@@ -978,12 +973,34 @@ def validate_template(body: Any) -> None:
         not isinstance(timeout, (int, float)) or isinstance(timeout, bool) or timeout <= 0
     ):
         errors.append("timeout_seconds 必须是正数或 null")
+    # max_parallel：单 turn 并发在途 job 上限（T3，§4.3.1；formatter 计入）
+    parallel_limit = body.get("max_parallel")
+    if parallel_limit is not None:
+        low, high = MAX_PARALLEL_RANGE
+        if (
+            not isinstance(parallel_limit, int)
+            or isinstance(parallel_limit, bool)
+            or not low <= parallel_limit <= high
+        ):
+            errors.append(f"max_parallel 必须是 [{low}, {high}] 内的整数")
     # on_abnormal_exit：异常收尾后用户再输入时的处理方式（缺省 restart）
     exit_mode = body.get("on_abnormal_exit")
     if exit_mode is not None and exit_mode not in SUPPORTED_ON_ABNORMAL_EXIT_MODES:
         errors.append(
             f"on_abnormal_exit 只允许 {' / '.join(SUPPORTED_ON_ABNORMAL_EXIT_MODES)}，"
             f"实际是 {exit_mode!r}"
+        )
+    # parallel × resume 互斥（T3 首版限制，§4.3.4）：多分支同时中断会产生
+    # 多个断点，接续语义需要更深设计——静态拒绝；serial 分流模板的接续
+    # 照常支持（错误信息指明可改用 restart 或改串行）
+    has_parallel_step = any(
+        (step or {}).get("mode") == "parallel" for step in steps.values() if isinstance(step, dict)
+    )
+    if has_parallel_step and exit_mode == ON_ABNORMAL_EXIT_RESUME:
+        errors.append(
+            'mode="parallel" 的模板暂不支持 on_abnormal_exit="resume"'
+            "（多分支同时中断会产生多个断点，接续语义待设计）；"
+            '可改用 on_abnormal_exit="restart"，或把分流来源步骤改为 serial'
         )
     # max_resume_depth：接续链长度上限（链上的 turn 个数，含新 turn）
     depth = body.get("max_resume_depth")

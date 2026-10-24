@@ -30,7 +30,7 @@ Conductor 生态由四部分组成：
   [podium 的 /api/templates](podium/docs/api.md) 管理，DSL 规范见
   [podium/docs/templates.md](podium/docs/templates.md)。
 - **多 Agent 协作**：不同的 Agent 各有所长，在编排下互相配合，共同推进任务。
-- **合作与竞争**：合作模式已由编排模板承载；分流与汇聚（竞争模式）已交付（串行执行，T2），并行执行为下一期扩展（设计见 `.opencode/plans/req-orchestration-fork-join-parallel-design.md` §4.3）
+- **合作与竞争**：合作模式已由编排模板承载；分流与汇聚（竞争模式）已交付，并行执行已交付（步骤 `mode: "parallel"` + 模板 `max_parallel` + `join: "any"`，设计见 `.opencode/plans/req-orchestration-fork-join-parallel-design.md` §4.3）
 - **统一交付**：无论中间经过多少个 Agent，最终向用户交付一个完整的任务结果。
 
 ## 技术栈

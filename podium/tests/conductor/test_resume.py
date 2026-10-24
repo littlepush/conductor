@@ -714,3 +714,118 @@ async def test_entering_upstream_sources_take_latest_entering_round(store) -> No
     )
     sources = await entering_upstream_sources(store, ["t1"], "join")
     assert sources == [("x", "第二轮 X")]
+
+
+@pytest.mark.asyncio
+async def test_decide_resume_rebuilds_join_arrivals_from_pending_activations(store) -> None:
+    """汇聚步骤的 pending 激活恢复渲染路径（R3）：断开步骤是汇聚步骤时，
+    「上一步骤输出」按激活登记重建多来源（登记顺序、completed 到达）。"""
+    await make_session(store)
+    template = make_template(
+        final_response={"artifact": "out"},
+        steps={
+            "brief": {"provider": "fake", "config": "任务书"},
+            "plan_a": {"provider": "fake", "config": "A"},
+            "plan_b": {"provider": "fake", "config": "B"},
+            "judge": {
+                "provider": "fake",
+                "config": "评审",
+                "join": "all",
+                "extra_inputs": ["pa", "pb"],
+                "artifact": {"name": "out"},
+            },
+        },
+        transitions=[
+            {"from": "brief", "when": {"status": "completed"}, "to": ["plan_a", "plan_b"]},
+            {"from": "plan_a", "when": {"status": "completed"}, "to": "judge"},
+            {"from": "plan_b", "when": {"status": "completed"}, "to": "judge"},
+            {"from": "judge", "when": {"status": "completed"}, "to": None},
+        ],
+    )
+    prev = await make_turn(store, "t1", template=template)
+    job_brief = await add_job(store, "t1", step_id="brief", texts=["任务书全文"])
+    # 激活登记：plan_a / plan_b 两条 pending（分支间隙中断，judge 尚无到达）
+    await store.record_transition_with_activations(
+        turn_id="t1",
+        from_job_id=job_brief,
+        step_id="brief",
+        matched=0,
+        detail_json="{}",
+        next_step_id="plan_a",
+        created_at=now_ts(),
+        activations=[
+            {
+                "seq": 1,
+                "wave_seq": 1,
+                "source_job_id": job_brief,
+                "target_step_id": "plan_a",
+                "state": "pending",
+                "created_at": now_ts(),
+            },
+            {
+                "seq": 2,
+                "wave_seq": 1,
+                "source_job_id": job_brief,
+                "target_step_id": "plan_b",
+                "state": "pending",
+                "created_at": now_ts(),
+            },
+        ],
+    )
+    plan, reason = await decide_resume(store, template=template, prev_turn=prev, new_turn_id="t2")
+    assert plan is not None, reason
+    assert plan.start_step == "plan_a"
+    # 汇聚断点场景沿用既有断开步骤（plan_a 单到达）口径：单来源转 prev_output
+    assert plan.prev_output == "任务书全文"
+
+
+@pytest.mark.asyncio
+async def test_entering_upstream_sources_renders_pending_join_arrivals(store) -> None:
+    """汇聚步骤自身的 pending 激活恢复渲染路径（R3）：指向汇聚步骤的两条
+    pending 激活（同轮、来源各一）按登记重建多来源。"""
+    await make_session(store)
+    template = make_template()
+    _ = template
+    await make_turn(store, "t1")
+    job_pa = await add_job(store, "t1", step_id="plan_a", texts=["PA"])
+    job_pb = await add_job(store, "t1", step_id="plan_b", texts=["PB"])
+    await store.record_transition_with_activations(
+        turn_id="t1",
+        from_job_id=job_pa,
+        step_id="plan_a",
+        matched=0,
+        detail_json="{}",
+        next_step_id="judge",
+        created_at=now_ts(),
+        activations=[
+            {
+                "seq": 1,
+                "wave_seq": 1,
+                "source_job_id": job_pa,
+                "target_step_id": "judge",
+                "state": "pending",
+                "created_at": now_ts(),
+            }
+        ],
+    )
+    await store.record_transition_with_activations(
+        turn_id="t1",
+        from_job_id=job_pb,
+        step_id="plan_b",
+        matched=0,
+        detail_json="{}",
+        next_step_id="judge",
+        created_at=now_ts(),
+        activations=[
+            {
+                "seq": 2,
+                "wave_seq": 1,
+                "source_job_id": job_pb,
+                "target_step_id": "judge",
+                "state": "pending",
+                "created_at": now_ts(),
+            }
+        ],
+    )
+    sources = await entering_upstream_sources(store, ["t1"], "judge")
+    assert sources == [("plan_a", "PA"), ("plan_b", "PB")]

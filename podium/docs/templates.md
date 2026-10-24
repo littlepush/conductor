@@ -45,7 +45,8 @@ a 的输出（未配置 final_response 的缺省行为，见 §5）。
 | `transitions` | 列表 | 否 | 转移规则列表，至多 64 条（缺省为空列表） |
 | `deliverables` | 字符串列表 | 否 | 交付物清单（key 列表）；每个 key 必须存在写入声明 |
 | `final_response` | 对象 | 否 | turn 最终回复取值，只允许 `{"artifact": "<key>"}` 形态（§5） |
-| `timeout_seconds` | 正数 / null | 否 | 整个 turn 的总时长上限；超时取消当前 job 后 turn 失败（error_code=turn_timeout；已交付） |
+| `timeout_seconds` | 正数 / null | 否 | 整个 turn 的总时长上限；超时终止全部在途进程后 turn 失败（error_code=turn_timeout；已交付） |
+| `max_parallel` | 整数 | 否 | 单 turn 并发在途 job 上限（T3 并行交付）：1–8，缺省 3；formatter job 计入合计口径（§4.3） |
 | `on_abnormal_exit` | 字符串 | 否 | turn 异常收尾后用户再输入时的处理方式：`restart`（缺省，新 turn 从入口步骤从头跑）/ `resume`（新 turn 从断开步骤接着跑，产物与循环预算在接续链上继承，§8.5） |
 | `max_resume_depth` | 整数 | 否 | 接续链长度上限（链上的 turn 个数，含新 turn），1–10，缺省 3；超出后按 restart 处理（§8.5） |
 | `formatter` | 对象 | 否 | 声明了 format 的步骤共用的格式化执行者：只允许 `provider`（非空字符串，必填）与 `agent`（可空）两个键；缺省使用步骤自身的 provider 与默认 agent（§6.3） |
@@ -67,8 +68,8 @@ a 的输出（未配置 final_response 的缺省行为，见 §5）。
 | `format_retries` | 整数 | 否 | 格式修复重试次数，0–2，缺省 1；同 job 重跑不新增行（已交付，见 §6.1 修复机制） |
 | `on_human_request` | 字符串 | 否 | agent 步骤运行中收到 agent 发起的人工请求时的处理方式：`terminate`（缺省，问题直接作为回复交付给用户，不等待应答）/ `pause`（挂起等待人工应答，同一 turn 从等待处继续，§8.3）。human 步骤不得声明（见 §8） |
 | `max_human_requests` | 整数 | 否 | 同一步骤内允许的人工请求次数，1–10，缺省 3；超出后 podium 不再等待，直接下发终止决定（§8.3）。human 步骤不得声明 |
-| `join` | 字符串 | 否 | 汇聚声明：`all`（缺省，等全部到达才进入，无需显式写）/ `any`（任一到达即进入——保留取值，属第三层"并行"能力，尚未交付，静态校验拒绝）。声明约束：`entry` 步骤不允许声明；可能来源步骤数（只计 entry 可达的 from）少于 2 的步骤声明没有意义，校验拒绝（§9） |
-| `mode` | 字符串 | 否 | 执行方式（分流轮的属性，T2 分流交付）：`serial`（缺省，轮内分支串行执行）/ `parallel`（保留取值，属第三层"并行"能力，尚未交付，静态校验拒绝） |
+| `join` | 字符串 | 否 | 汇聚声明：`all`（缺省，等全部到达才进入，无需显式写）/ `any`（任一到达即进入，T3 并行交付——轮内首个 completed 到达即进入，并取消同轮其余分支；失败 / 取消到达不触发；全部到达均非 completed 时 pending 激活作废并转轮收尾判定）。声明约束：`entry` 步骤不允许声明；可能来源步骤数（只计 entry 可达的 from）少于 2 的步骤声明没有意义，校验拒绝（§9） |
+| `mode` | 字符串 | 否 | 执行方式（分流轮的属性，T2 交付 serial、T3 交付 parallel）：`serial`（缺省，轮内分支串行执行）/ `parallel`（该步骤转移评估产生的分流轮内多分支同时在途，受模板级 `max_parallel` 限制）。声明 parallel 的模板不允许 `on_abnormal_exit: "resume"`（§9 校验） |
 
 ## 3. 四段式提示词拼接（固定格式，作者只写第四段）
 
@@ -184,11 +185,19 @@ a 的输出（未配置 final_response 的缺省行为，见 §5）。
 决定 turn 终态——turn 成功收尾 = 全部分支推进完毕（就绪队列清空）且出现
 过成功终结且无失败终结（§4.3）。
 
-### 4.3 分流轮调度（T2 分流交付）
+### 4.3 分流轮调度（T2 交付串行执行，T3 交付并行执行）
 
 命中多条规则或目标列表规则命中时，一次评估产生一个**分流轮**：全部激活
-目标按激活顺序（规则声明顺序、规则内 `to` 列表顺序）排成就绪队列，串行
-执行（`mode: "parallel"` 为保留取值，属第三层）：
+目标按激活顺序（规则声明顺序、规则内 `to` 列表顺序）排成就绪队列。轮的
+执行方式由来源步骤的 `mode` 决定（声明在分流来源步骤上）：`serial` 一次
+一支；`parallel` 进入运行集合调度——等待集合完整的激活即刻并入在途集合
+并发执行，受模板级 `max_parallel` 上限约束（formatter job 计入合计），
+同一步骤已有在途 job 时新的进入请求排队（重入排队，保证对话槽位与产物
+写入不交叉）：
+
+- **失败快速终止**：任一分支命中 `to: "failed"`（或 no_transition 等失败
+  终结）→ 立即取消其余在途分支（含其格式化执行）、剩余未执行激活登记
+  作废 → turn 失败，错误信息标明首发分支（并行轮）。
 
 - **join 前向等待判定**：步骤进入条件 = 不存在已激活但尚未完成转移评估、
   且其预算内规则指向该步骤的其它步骤。等待集合只由运行期激活登记构成——
@@ -200,8 +209,17 @@ a 的输出（未配置 final_response 的缺省行为，见 §5）。
   输出」标题、每来源一个小节（同名来源小节带迭代号，如 `## plan（第 2 次）`）；
   全部到达均非 completed 时第二段整段省略。
 - **轮收尾**：任一分支命中 `to: "failed"` 或无命中规则（`no_transition`）
-  → turn 立即失败，剩余未执行激活登记作废；全部分支推进完毕且出现过成功
+  → turn 立即失败（失败快速终止，见上）；全部分支推进完毕且出现过成功
   终结 → turn 成功收尾。
+- **join=any**（T3）：轮内首个 completed 到达即让汇聚步骤进入（失败 /
+  取消到达不触发），并取消同轮其余分支。取消作用域：本轮各分支及其子轮
+  整棵子树递归取消；已被其它汇聚步骤消费 / 进入的到达不追回（该汇聚照常
+  执行）；跨轮指向同一汇聚步骤的 pending 到达作废（voided），其来源分支
+  照常走完；serial 轮 + any 同样合法（队列摘除登记 voided）。等待集合
+  完整且全部到达均非 completed 时：pending 激活作废并转轮收尾判定。
+- **并行渲染顺序非确定（预期行为）**：并行轮的到达登记顺序 = 各分支完成
+  评估的顺序，多来源小节顺序因此非确定；需要确定顺序的模板用串行执行或
+  经产物读取。
 - **运行期死锁防护**：分支互相等待成环时 turn 失败（`join_deadlock`，
   错误信息列出等待中的步骤及其阻塞来源）。
 - **分支出口作者须知**：每条分支路径的出口收敛到四类——到达汇聚步骤、
@@ -674,10 +692,10 @@ turn 全部记录可查询；重置的只有流程级的状态——循环预算
 | human | 不得声明 provider / agent / thought_level；只允许 marker 契约 |
 | 人工请求 | `on_human_request` 只允许 `terminate` / `pause`；human 步骤不得声明；`max_human_requests` 必须是 1–10 的整数（human 步骤不得声明） |
 | 接续 | `on_abnormal_exit` 只允许 `restart` / `resume`；`max_resume_depth` 必须是 1–10 的整数 |
-| 汇聚 | `join` 取值只允许 `all` / `any`；`any` 是保留取值（属第三层能力，尚未交付），静态校验拒绝；`entry` 步骤不允许声明 `join`；可能来源步骤数（只计 entry 可达的 from）少于 2 的步骤声明 `join` 拒绝（不可达步骤的规则不计入来源数） |
-| 分流 | `to` 列表非空、无重复 id、不混 `null` / `"failed"`；`continue` 必须是布尔；声明 `continue` 的规则其 `to` 不得为 `null` / `"failed"`；`otherwise` 不得声明 `continue`；`always` 未声明 `continue` 时其后不得再有规则；声明 `always` 的步骤不得声明 `otherwise`；条件操作符形态匹配（`match` / `in` 只用于标量字段，`contains` / `contains_any` 只用于清单字段，清单字段裸值拒绝）；`in` / `contains_any` 操作数非空、不重复、≤ 32 项；`status` 的 `in` 取值必须属于四种终态；步骤级 `mode` 只允许 `serial` / `parallel`（`parallel` 保留拒绝）；fan-out 模板（存在目标列表或 `continue` 规则）必须显式声明 `final_response`；同一分流轮的目标之间（规则 i、j 可同命中 ⟺ 区间 [i, j) 的规则全部声明 `continue`）不允许互相 `extra_inputs` 读取 |
+| 汇聚 | `join` 取值只允许 `all` / `any`；`entry` 步骤不允许声明 `join`；可能来源步骤数（只计 entry 可达的 from）少于 2 的步骤声明 `join` 拒绝（不可达步骤的规则不计入来源数） |
+| 分流 | `to` 列表非空、无重复 id、不混 `null` / `"failed"`；`continue` 必须是布尔；声明 `continue` 的规则其 `to` 不得为 `null` / `"failed"`；`otherwise` 不得声明 `continue`；`always` 未声明 `continue` 时其后不得再有规则；声明 `always` 的步骤不得声明 `otherwise`；条件操作符形态匹配（`match` / `in` 只用于标量字段，`contains` / `contains_any` 只用于清单字段，清单字段裸值拒绝）；`in` / `contains_any` 操作数非空、不重复、≤ 32 项；`status` 的 `in` 取值必须属于四种终态；步骤级 `mode` 只允许 `serial` / `parallel`；`mode="parallel"` 的模板声明 `on_abnormal_exit: "resume"` 拒绝（T3 首版限制，错误信息指明可改用 restart 或改串行）；模板级 `max_parallel` 必须是 1–8 的整数；fan-out 模板（存在目标列表或 `continue` 规则）必须显式声明 `final_response`；同一分流轮的目标之间（规则 i、j 可同命中 ⟺ 区间 [i, j) 的规则全部声明 `continue`）不允许互相 `extra_inputs` 读取 |
 | 删除语义 | 删除步骤时，目标列表包含被删步骤的转移规则整条移除（目标不可分割）；单目标规则只移除该目标。读取条件激活分支的产物仍被拒（路径必经口径不变） |
-| 其他 | `deliverables` 的 key 必须有写入声明；`timeout_seconds` / `max_loops` / `format_retries` 取值范围见表 |
+| 其他 | `deliverables` 的 key 必须有写入声明；`timeout_seconds` / `max_loops` / `format_retries` / `max_parallel` 取值范围见表 |
 
 ## 10. 完整示例（dev-pipeline，对应用户真实场景）
 

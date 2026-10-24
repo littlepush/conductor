@@ -12,6 +12,7 @@
 
 from __future__ import annotations
 
+import asyncio
 import contextlib
 import json
 from datetime import datetime
@@ -85,6 +86,17 @@ class Store:
 
     def __init__(self, conn: aiosqlite.Connection) -> None:
         self._conn = conn
+        # 显式事务的串行化锁（T3：并行分支同时完成评估时 BEGIN 不嵌套）
+        self._txn_lock = asyncio.Lock()
+        # 显式事务在途标记：事务内的其它 commit 一律跳过（防止并行分支的
+        # 普通写入把审计 + 激活的成组事务提前提交）
+        self._in_explicit_txn = False
+
+    async def _commit(self) -> None:
+        """提交（显式事务在途时跳过——由事务自身的 COMMIT 收口）。"""
+        if self._in_explicit_txn:
+            return
+        await self._conn.commit()
 
     # ---- 会话 ----
 
@@ -110,7 +122,7 @@ class Store:
             " created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?)",
             (session_id, title, default_provider, default_workdir, created_at, created_at),
         )
-        await self._conn.commit()
+        await self._commit()
 
     async def get_session(self, session_id: str) -> dict[str, Any] | None:
         """按 id 取会话行（无则 None；详情接口与缺省值回退用）。"""
@@ -153,7 +165,7 @@ class Store:
         )
         for table in ("turns", "bindings", "sessions"):
             await self._conn.execute(f"DELETE FROM {table} WHERE session_id = ?", (session_id,))
-        await self._conn.commit()
+        await self._commit()
         return turn_count
 
     # ---- turn ----
@@ -204,7 +216,7 @@ class Store:
                 resumed_from,
             ),
         )
-        await self._conn.commit()
+        await self._commit()
 
     async def get_turn(self, turn_id: str) -> dict[str, Any] | None:
         """按 id 取 turn 行（无则 None）。"""
@@ -270,7 +282,7 @@ class Store:
         columns = ", ".join(f"{name} = ?" for name in fields)
         values = [*fields.values(), turn_id]
         await self._conn.execute(f"UPDATE turns SET {columns} WHERE turn_id = ?", values)
-        await self._conn.commit()
+        await self._commit()
 
     async def mark_nonterminal_incomplete(self, error_code: str, finished_at: str) -> int:
         """启动恢复（D14）：非终态 turn 批量置 incomplete，返回受影响行数。
@@ -287,7 +299,7 @@ class Store:
             "  AND (wait_kind IS NULL OR wait_kind = ?))",
             (error_code, finished_at, *NONTERMINAL_STATUSES, WAIT_KIND_DECLARED),
         )
-        await self._conn.commit()
+        await self._commit()
         return cursor.rowcount or 0
 
     # ---- job（步骤执行行；C1 起简单 turn 也有隐式 _main job） ----
@@ -341,7 +353,7 @@ class Store:
                 wait_kind,
             ),
         )
-        await self._conn.commit()
+        await self._commit()
 
     async def get_job(self, job_id: str) -> dict[str, Any] | None:
         """按 id 取 job 行（无则 None）。"""
@@ -367,7 +379,7 @@ class Store:
         columns = ", ".join(f"{name} = ?" for name in fields)
         values = [*fields.values(), job_id]
         await self._conn.execute(f"UPDATE jobs SET {columns} WHERE job_id = ?", values)
-        await self._conn.commit()
+        await self._commit()
 
     async def mark_nonterminal_jobs_incomplete(self, error_code: str, finished_at: str) -> int:
         """启动恢复：非终态 job 批量置 incomplete，返回受影响行数。
@@ -382,7 +394,7 @@ class Store:
             " WHERE status IN (?, ?) OR (status = 'waiting_human' AND wait_kind = ?)",
             (error_code, finished_at, *NONTERMINAL_STATUSES, WAIT_KIND_AGENT_QUESTION),
         )
-        await self._conn.commit()
+        await self._commit()
         return cursor.rowcount or 0
 
     async def get_last_turn(self, session_id: str) -> dict[str, Any] | None:
@@ -417,7 +429,7 @@ class Store:
             " WHERE job_id = ? AND status = 'waiting_human'",
             (output_json, finished_at, job_id),
         )
-        await self._conn.commit()
+        await self._commit()
         return bool(cursor.rowcount)
 
     async def cancel_waiting_human_job(self, job_id: str, *, finished_at: str) -> bool:
@@ -432,7 +444,7 @@ class Store:
             " WHERE job_id = ? AND status = 'waiting_human'",
             (finished_at, job_id),
         )
-        await self._conn.commit()
+        await self._commit()
         return bool(cursor.rowcount)
 
     async def resume_waiting_agent_job(self, job_id: str) -> bool:
@@ -448,7 +460,7 @@ class Store:
             " WHERE job_id = ? AND status = 'waiting_human' AND wait_kind = ?",
             (job_id, WAIT_KIND_AGENT_QUESTION),
         )
-        await self._conn.commit()
+        await self._commit()
         return bool(cursor.rowcount)
 
     async def enter_waiting_agent_job(self, job_id: str, *, waiting_request_json: str) -> bool:
@@ -463,7 +475,7 @@ class Store:
             " WHERE job_id = ? AND status = 'running'",
             (WAIT_KIND_AGENT_QUESTION, waiting_request_json, job_id),
         )
-        await self._conn.commit()
+        await self._commit()
         return bool(cursor.rowcount)
 
     async def leave_waiting_agent_job(self, job_id: str) -> bool:
@@ -478,7 +490,7 @@ class Store:
             " WHERE job_id = ? AND status = 'waiting_human' AND wait_kind = ?",
             (job_id, WAIT_KIND_AGENT_QUESTION),
         )
-        await self._conn.commit()
+        await self._commit()
         return bool(cursor.rowcount)
 
     async def list_job_messages(
@@ -546,7 +558,7 @@ class Store:
                 created_at,
             ),
         )
-        await self._conn.commit()
+        await self._commit()
 
     async def get_artifact(self, turn_id: str, name: str) -> dict[str, Any] | None:
         """按 (turn, name) 取产物行（无则 None）。"""
@@ -588,7 +600,7 @@ class Store:
             " detail_json, next_step_id, created_at) VALUES (?, ?, ?, ?, ?, ?, ?)",
             (turn_id, from_job_id, step_id, matched, detail_json, next_step_id, created_at),
         )
-        await self._conn.commit()
+        await self._commit()
 
     async def list_job_transitions_by_turn(self, turn_id: str) -> list[dict[str, Any]]:
         """turn 的转移审计行（按 id 升序 = 评估顺序）。"""
@@ -618,38 +630,57 @@ class Store:
         整体回滚）——消除"审计已写、激活未写"的崩溃窗口。activations 每项
         含 wave_seq / source_job_id / target_step_id / state / created_at。
         返回激活登记行的 id 列表（按传入顺序）。
+
+        T3：并行轮的多个分支可能同时完成评估——显式事务经 asyncio 锁串行
+        化（单连接单线程，锁只保证 BEGIN/COMMIT 不嵌套）。
         """
         conn = self._conn
-        await conn.execute("BEGIN IMMEDIATE")
-        try:
-            await conn.execute(
-                "INSERT INTO job_transitions(turn_id, from_job_id, step_id, matched,"
-                " detail_json, next_step_id, created_at) VALUES (?, ?, ?, ?, ?, ?, ?)",
-                (turn_id, from_job_id, step_id, matched, detail_json, next_step_id, created_at),
-            )
-            ids: list[int] = []
-            for act in activations:
-                cursor = await conn.execute(
-                    "INSERT INTO job_activations(turn_id, seq, wave_seq, source_job_id,"
-                    " target_step_id, state, created_at) VALUES (?, ?, ?, ?, ?, ?, ?)",
+        async with self._txn_lock:
+            self._in_explicit_txn = True
+            try:
+                await conn.execute("BEGIN IMMEDIATE")
+            except BaseException:
+                self._in_explicit_txn = False
+                raise
+            try:
+                await conn.execute(
+                    "INSERT INTO job_transitions(turn_id, from_job_id, step_id, matched,"
+                    " detail_json, next_step_id, created_at) VALUES (?, ?, ?, ?, ?, ?, ?)",
                     (
                         turn_id,
-                        act["seq"],
-                        act["wave_seq"],
-                        act["source_job_id"],
-                        act["target_step_id"],
-                        act["state"],
-                        act["created_at"],
+                        from_job_id,
+                        step_id,
+                        matched,
+                        detail_json,
+                        next_step_id,
+                        created_at,
                     ),
                 )
-                ids.append(cursor.lastrowid)
-        except BaseException:
-            # 无活动事务时回滚会再抛——吞掉，不掩盖原始异常
-            with contextlib.suppress(Exception):
-                await conn.execute("ROLLBACK")
-            raise
-        await conn.execute("COMMIT")
-        return ids
+                ids: list[int] = []
+                for act in activations:
+                    cursor = await conn.execute(
+                        "INSERT INTO job_activations(turn_id, seq, wave_seq, source_job_id,"
+                        " target_step_id, state, created_at) VALUES (?, ?, ?, ?, ?, ?, ?)",
+                        (
+                            turn_id,
+                            act["seq"],
+                            act["wave_seq"],
+                            act["source_job_id"],
+                            act["target_step_id"],
+                            act["state"],
+                            act["created_at"],
+                        ),
+                    )
+                    ids.append(cursor.lastrowid)
+            except BaseException:
+                self._in_explicit_txn = False
+                # 无活动事务时回滚会再抛——吞掉，不掩盖原始异常
+                with contextlib.suppress(Exception):
+                    await conn.execute("ROLLBACK")
+                raise
+            self._in_explicit_txn = False
+            await conn.execute("COMMIT")
+            return ids
 
     async def list_job_activations_by_turn(self, turn_id: str) -> list[dict[str, Any]]:
         """turn 的激活登记行（按 seq 升序 = 登记顺序）。"""
@@ -664,7 +695,7 @@ class Store:
         await self._conn.execute(
             "UPDATE job_activations SET state = ? WHERE id = ?", (state, activation_id)
         )
-        await self._conn.commit()
+        await self._commit()
 
     # ---- 事件 ----
 
@@ -697,7 +728,7 @@ class Store:
         except aiosqlite.IntegrityError:
             await self._conn.rollback()
             return False
-        await self._conn.commit()
+        await self._commit()
         return True
 
     async def get_events(self, turn_id: str) -> list[dict[str, Any]]:
@@ -760,7 +791,7 @@ class Store:
                 job_id,
             ),
         )
-        await self._conn.commit()
+        await self._commit()
         return int(cursor.lastrowid or 0)
 
     async def list_messages_by_turn(
@@ -837,7 +868,7 @@ class Store:
                     row["collected_at"],
                 ),
             )
-        await self._conn.commit()
+        await self._commit()
 
     async def list_provider_summaries(self) -> list[dict[str, Any]]:
         """provider 清单汇总（每 provider 取最新一条，按名排序；§8.3 轻量接口）。"""
@@ -903,7 +934,7 @@ class Store:
                 row["ts"],
             ),
         )
-        await self._conn.commit()
+        await self._commit()
 
     # ---- 模板（编排定义，数据库为权威来源；§4.5 / §7） ----
 
@@ -916,7 +947,7 @@ class Store:
             " VALUES (?, ?, ?, ?, ?)",
             (name, version, body_json, created_at, updated_at),
         )
-        await self._conn.commit()
+        await self._commit()
 
     async def get_template(self, name: str) -> dict[str, Any] | None:
         """按名取模板行（无则 None）。"""
@@ -942,13 +973,13 @@ class Store:
             "UPDATE templates SET version = ?, body_json = ?, updated_at = ? WHERE name = ?",
             (version, body_json, updated_at, name),
         )
-        await self._conn.commit()
+        await self._commit()
         return bool(cursor.rowcount)
 
     async def delete_template(self, name: str) -> bool:
         """删除模板（行不存在返回 False）。"""
         cursor = await self._conn.execute("DELETE FROM templates WHERE name = ?", (name,))
-        await self._conn.commit()
+        await self._commit()
         return bool(cursor.rowcount)
 
     # ---- binding ----
@@ -984,4 +1015,4 @@ class Store:
             " agent_session_id = excluded.agent_session_id, updated_at = excluded.updated_at",
             (session_id, provider, agent_session_id, updated_at, conversation),
         )
-        await self._conn.commit()
+        await self._commit()
