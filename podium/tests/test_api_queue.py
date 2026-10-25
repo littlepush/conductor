@@ -14,7 +14,7 @@ import os
 import aiohttp
 import pytest
 
-from conftest import make_session, running_podium, wait_turn_terminal
+from conftest import find_turn_by_prompt, make_session, running_podium, wait_turn_terminal
 from podium.bus import Subscriber
 from test_queue_manager import (
     drain_frames,
@@ -220,7 +220,7 @@ async def test_run_failure_frames_and_queue_continues(podium_config, monkeypatch
         from test_queue_manager import eventually
 
         async def find_c():
-            row = await _find_turn_by_prompt(pod.store, sid, "任务C")
+            row = await find_turn_by_prompt(pod.store, sid, "任务C")
             return row["turn_id"] if row else None
 
         turn_c = await eventually(find_c)
@@ -242,18 +242,6 @@ async def test_run_failure_frames_and_queue_continues(podium_config, monkeypatch
         failed_at = seq.index(("turn", "failed", body["turn_id"]))
         dequeue_c = seq.index(("queue", "dequeue", turn_c))
         assert dequeue_b < failed_at < dequeue_c
-
-
-async def _find_turn_by_prompt(store, session_id: str, text: str):
-    """按用户 prompt 原文找 turn 行（无则 None）。"""
-    import json as json_module
-
-    wanted = json_module.dumps([{"type": "text", "text": text}], ensure_ascii=False)
-    turns, _ = await store.list_turns(session_id, 50, 0)
-    for row in turns:
-        if row["prompt_json"] == wanted:
-            return row
-    return None
 
 
 # ---- 会话详情 queued_count ----
