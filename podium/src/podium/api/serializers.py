@@ -17,11 +17,21 @@ from podium.serializers import turn_to_api  # noqa: F401  # re-export 兼容既�
 
 
 def session_to_api(
-    row: dict[str, Any], *, active_turn: dict[str, Any] | None = None
+    row: dict[str, Any],
+    *,
+    active_turn: dict[str, Any] | None = None,
+    queued_count: int | None = None,
 ) -> dict[str, Any]:
-    """会话行 → API 形态（详情含 active_turn：在途 turn 快照或 null）。"""
+    """会话行 → API 形态。
+
+    active_turn：在途 turn 快照或 null（详情）；queued_count：排队任务数量
+    （仅会话详情传入真实值——列表场景缺省 None 不输出该字段，避免每项
+    带恒为 0 的假数据）。
+    """
     result = dict(row)
     result["active_turn"] = turn_to_api(active_turn) if active_turn else None
+    if queued_count is not None:
+        result["queued_count"] = queued_count
     return result
 
 

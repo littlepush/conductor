@@ -91,14 +91,15 @@ async def list_sessions(request: web.Request) -> web.Response:
 
 
 async def get_session(request: web.Request) -> web.Response:
-    """GET /api/sessions/{sid}：会话详情（含 active_turn）。"""
+    """GET /api/sessions/{sid}：会话详情（含 active_turn 与 queued_count）。"""
     store = request.app[KEY_STORE]
     session_id = request.match_info["session_id"]
     row = await store.get_session(session_id)
     if row is None:
         return not_found(f"session 不存在：{session_id}")
     active = await store.get_active_turn(session_id)
-    return web.json_response(session_to_api(row, active_turn=active))
+    queued_count = await store.count_queued_tasks(session_id)
+    return web.json_response(session_to_api(row, active_turn=active, queued_count=queued_count))
 
 
 async def delete_session(request: web.Request) -> web.Response:
