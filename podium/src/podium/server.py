@@ -20,6 +20,7 @@ from aiohttp import web
 
 from podium import __version__, ws_client
 from podium.api import providers as api_providers
+from podium.api import queue as api_queue
 from podium.api import sessions as api_sessions
 from podium.api import templates as api_templates
 from podium.api import turns as api_turns
@@ -29,6 +30,7 @@ from podium.appkeys import (
     KEY_CONFIG,
     KEY_DB,
     KEY_METADATA,
+    KEY_QUEUE_MANAGER,
     KEY_SPAWN_ENV,
     KEY_STORE,
     KEY_TURN_MANAGER,
@@ -118,6 +120,7 @@ async def _lifecycle(app: web.Application) -> None:
     app[KEY_BUS] = bus
     app[KEY_METADATA] = metadata_service
     app[KEY_TURN_MANAGER] = turn_manager
+    app[KEY_QUEUE_MANAGER] = turn_manager.queue_manager
     if not config.has_auth():
         _logger.warning("未配置任何凭证（Basic 与 API Token 均为空），鉴权关闭，所有请求放行")
     # 启动恢复（D14）：必须在起监听之前完成（runner.setup 先于 site.start），
@@ -150,6 +153,7 @@ def create_app(
     app.router.add_route("*", "/api/turns{tail:.*}", _api_turns_not_found)
     api_sessions.register_routes(app)
     api_turns.register_routes(app)
+    api_queue.register_routes(app)
     api_providers.register_routes(app)
     api_templates.register_routes(app)
     ws_client.register_routes(app)

@@ -147,7 +147,7 @@ async def test_pause_wait_then_answer_continues(podium_config, tmp_path) -> None
     → job 完成 → 流程照常推进到下一个步骤。
 
     等待期断言：turn 保持 running（stop_reason 为空）、job 是 waiting_human
-    且带 wait_kind 与 waiting_request 全文、会话被占用（新 turn 返回 409）。
+    且带 wait_kind 与 waiting_request 全文、会话被占用（新 turn 入队 202 queued）。
     """
     script_dir = tmp_path / "orch-scripts"
     resolve_dir = tmp_path / "resolves"
@@ -192,13 +192,23 @@ async def test_pause_wait_then_answer_continues(podium_config, tmp_path) -> None
         assert detail["stop_reason"] is None
         assert detail["wait_kind"] == "agent_question"
         assert detail["waiting_request"]["title"] == "请确认数据库类型"
-        # 会话被占用：发起新 turn 返回 409
-        status, _ = await http_json(
+        # 会话被占用：发起新 turn 改为入队（202 queued，§4.9 破坏性变更：
+        # 原 409）；排队项随后撤销，保持本用例只跟踪原编排 turn
+        status, body = await http_json(
             "POST",
             f"{pod.base_url}/api/sessions/{session_id}/turns",
             json={"conductor_template": "pause-pipeline", "text": "x", "workdir": str(tmp_path)},
         )
-        assert status == 409
+        assert status == 202
+        assert body["status"] == "queued"
+        # 撤销（204 无响应体，单独发请求避免 JSON 解码）
+        async with (
+            aiohttp.ClientSession() as client,
+            client.delete(
+                f"{pod.base_url}/api/sessions/{session_id}/queue/{body['queue_id']}"
+            ) as resp,
+        ):
+            assert resp.status == 204
         # 提交应答：choice 不在选项里 → 400
         status, _ = await http_json(
             "POST",

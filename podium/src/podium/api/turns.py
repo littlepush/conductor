@@ -34,7 +34,8 @@ from podium.serializers import artifact_to_api, job_to_api, waiting_request_to_a
 from podium.turn_manager import (
     InvalidPromptBlock,
     OrchestrationPublishError,
-    SessionBusy,
+    ProviderMissing,
+    PublishEnqueued,
     SessionNotFound,
 )
 
@@ -50,7 +51,7 @@ async def _owned_turn(store, session_id: str, turn_id: str) -> dict | None:
 
 
 async def append_turn(request: web.Request) -> web.Response:
-    """POST /api/sessions/{sid}/turns：追加 turn（404 / 409 / 缺省回退）。"""
+    """POST /api/sessions/{sid}/turns：追加 turn（404 / 缺省回退；忙时入队）。"""
     session_id = request.match_info["session_id"]
     body = await parse_json_body(request)
     if body is None:
@@ -83,30 +84,27 @@ async def append_turn(request: web.Request) -> web.Response:
         workdir, err = resolve_workdir(params["workdir"], session.get("default_workdir"))
         if err is not None:
             return err
-        if params["conductor_template"]:
-            ctx = await turn_manager.publish_orchestrated_turn(
-                session_id=session_id,
-                workdir=workdir,
-                prompt_blocks=params["blocks"],
-                template_row=template_row,
-                default_provider=provider,
-            )
-        else:
-            ctx = await turn_manager.publish_turn(
-                session_id=session_id,
-                provider=provider,
-                workdir=workdir,
-                prompt_blocks=params["blocks"],
-                agent=params["agent"],
-                thought_level=params["thought_level"],
-            )
-    except (InvalidPromptBlock, OrchestrationPublishError) as exc:
+        # 统一发布入口（设计 §4.3）：空闲直接执行；忙（或队列非空）→ 入队。
+        # provider / workdir 的缺省回退与编排步骤 provider 检查保持在本层
+        # 预先完成（权威路径）；publish_or_enqueue 内的解析仅是防御性兜底。
+        result = await turn_manager.publish_or_enqueue(
+            session_id=session_id,
+            provider=provider,
+            workdir=workdir,
+            prompt_blocks=params["blocks"],
+            agent=params["agent"],
+            thought_level=params["thought_level"],
+            template_row=template_row if params["conductor_template"] else None,
+            default_provider=provider,
+        )
+    except (InvalidPromptBlock, OrchestrationPublishError, ProviderMissing) as exc:
         return bad_request(str(exc))
     except SessionNotFound:
         return not_found(f"session 不存在：{session_id}")
-    except SessionBusy as exc:
-        return error_response(409, "session_busy", str(exc))
-    return web.json_response({"turn_id": ctx.turn_id, "status": "pending"}, status=202)
+    # 双形态响应（§4.9）：直接执行 → pending 形态（既有客户端兼容）；入队 → queued 形态
+    if isinstance(result, PublishEnqueued):
+        return web.json_response({"status": "queued", "queue_id": result.queue_id}, status=202)
+    return web.json_response({"turn_id": result.ctx.turn_id, "status": "pending"}, status=202)
 
 
 async def list_turns(request: web.Request) -> web.Response:

@@ -40,12 +40,25 @@ async def create_session_http(pod, **body_overrides) -> dict:
         return await resp.json()
 
 
-# ---- 追加：404 / 409 / 缺省回退 ----
+async def _find_turn_by_prompt(store, session_id: str, text: str):
+    """按用户 prompt 原文找 turn 行（无则 None）。"""
+    import json as json_module
+
+    wanted = json_module.dumps([{"type": "text", "text": text}], ensure_ascii=False)
+    turns, _ = await store.list_turns(session_id, 50, 0)
+    for row in turns:
+        if row["prompt_json"] == wanted:
+            return row
+    return None
+
+
+# ---- 追加：404 / 忙时入队（§4.9 破坏性变更：原 409 改 202 queued） ----
 
 
 @pytest.mark.asyncio
-async def test_append_turn_404_and_409(podium_config) -> None:
-    """追加：查无会话 404；在途 409 session_busy；409 后原 turn 完成可再追加。"""
+async def test_append_turn_404_and_queued(podium_config) -> None:
+    """追加：查无会话 404；忙时 202 queued 形态（不再 409）；当前任务完成后
+    排队任务自动接续执行；空闲追加回归 202 pending 形态。"""
     async with running_podium(fake_config(podium_config)) as pod:
         async with (
             aiohttp.ClientSession() as session,
@@ -63,18 +76,7 @@ async def test_append_turn_404_and_409(podium_config) -> None:
                 workdir=WORKDIR,
                 prompt_blocks=[{"type": "text", "text": "占位"}],
             )
-            async with (
-                aiohttp.ClientSession() as session,
-                session.post(
-                    f"{pod.base_url}/api/sessions/{session_id}/turns",
-                    json={"text": "第二个"},
-                ) as resp,
-            ):
-                assert resp.status == 409
-                assert (await resp.json())["error"]["code"] == "session_busy"
-            assert ctx.task is not None
-            await asyncio.wait_for(ctx.task, timeout=15)
-            # 409 后原 turn 正常完成 → 可再追加
+            # 忙时追加：202 queued 形态（202 + queue_id，无 turn_id）
             async with (
                 aiohttp.ClientSession() as session,
                 session.post(
@@ -84,8 +86,29 @@ async def test_append_turn_404_and_409(podium_config) -> None:
             ):
                 assert resp.status == 202
                 body = await resp.json()
+                assert body["status"] == "queued"
+                assert body["queue_id"].startswith("qu_")
+                assert await pod.store.count_queued_tasks(session_id) == 1
+            assert ctx.task is not None
+            await asyncio.wait_for(ctx.task, timeout=15)
+            # 原 turn 完成后排队任务自动接续执行（终态钩子排空）
+            queued_turn = await _find_turn_by_prompt(pod.store, session_id, "第二个")
+            assert queued_turn is not None
+            row = await wait_turn_terminal(pod.store, queued_turn["turn_id"])
+            assert row["status"] in ("completed", "incomplete")
+            assert await pod.store.count_queued_tasks(session_id) == 0
+            # 空闲追加：回归 pending 形态
+            async with (
+                aiohttp.ClientSession() as session,
+                session.post(
+                    f"{pod.base_url}/api/sessions/{session_id}/turns",
+                    json={"text": "第三个"},
+                ) as resp,
+            ):
+                assert resp.status == 202
+                body = await resp.json()
                 assert body["status"] == "pending"
-                assert body["turn_id"] != ctx.turn_id
+                assert body["turn_id"].startswith("tn_")
         finally:
             os.environ.pop("FAKE_SLEEP", None)
 
