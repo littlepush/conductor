@@ -478,95 +478,119 @@ class TurnManager:
         validate_prompt_blocks(prompt_blocks)
         lock = self._locks.setdefault(session_id, asyncio.Lock())
         async with lock:
-            if not await self._store.session_exists(session_id):
-                raise SessionNotFound(f"session 不存在：{session_id}")
-            active = await self._store.get_active_turn(session_id)
-            if active is not None:
-                raise SessionBusy(f"session 已有在途 turn：{active['turn_id']}")
-            turn_id = new_turn_id()
-            now = now_ts()
-            # 上一 turn（桥接判定与接续判定用；必须在插入本 turn 之前取）
-            prev = await self._store.get_last_turn(session_id)
-            body: dict = json.loads(template_row["body_json"])
-            body["version"] = template_row["version"]
-            # entry 步骤 provider 解析（§4.5：步骤回退发布缺省，仍缺则 400）
-            entry_provider = (
-                (body.get("steps") or {}).get(body.get("entry"), {}).get("provider")
-            ) or default_provider
-            if not entry_provider:
-                raise OrchestrationPublishError(f"步骤 {body.get('entry')} 无法解析出 provider")
-            # 接续判定（维度二）：条件不满足即按 restart 处理（原因写日志）
-            resume_plan, resume_reason = await decide_resume(
-                self._store, template=body, prev_turn=prev, new_turn_id=turn_id
-            )
-            logger.info("turn %s 的接续判定：%s", turn_id, resume_reason)
-            await self._store.insert_turn(
-                turn_id=turn_id,
+            return await self._publish_orchestrated_locked(
                 session_id=session_id,
-                provider=entry_provider,  # C6 §4.11.4：统一记 entry provider
-                agent=None,
-                thought_level=None,
                 workdir=workdir,
                 prompt_blocks=prompt_blocks,
-                status="pending",
-                created_at=now,
-                mode="orchestrated",
-                template_name=template_row["name"],
-                template_version=template_row["version"],
-                template_json=json.dumps(body, ensure_ascii=False),
-                # 接续链：指向上一环 turn（NULL = 不是接续出来的 turn）
-                resumed_from=prev["turn_id"] if resume_plan is not None else None,
+                template_row=template_row,
+                default_provider=default_provider,
             )
-            # user prompt 落库（不归因到任何 job：编排 turn 无隐式 _main job）
-            await self._store.insert_message(
+
+    async def _publish_orchestrated_locked(
+        self,
+        *,
+        session_id: str,
+        workdir: str,
+        prompt_blocks: list[dict],
+        template_row: dict,
+        default_provider: str | None = None,
+    ) -> ActiveTurn:
+        """publish_orchestrated_turn 的无锁内核（调用方必须已持有该会话的
+        发布锁，D13）。
+
+        行为与公开方法完全一致：查会话 → 查在途 → 插行 → 物化消息 →
+        登记占位 → 启动引擎任务。单独拆出是为了后续排队发布入口能在同一把
+        锁内复用登记逻辑（本阶段不改任何对外行为）。
+        """
+        if not await self._store.session_exists(session_id):
+            raise SessionNotFound(f"session 不存在：{session_id}")
+        active = await self._store.get_active_turn(session_id)
+        if active is not None:
+            raise SessionBusy(f"session 已有在途 turn：{active['turn_id']}")
+        turn_id = new_turn_id()
+        now = now_ts()
+        # 上一 turn（桥接判定与接续判定用；必须在插入本 turn 之前取）
+        prev = await self._store.get_last_turn(session_id)
+        body: dict = json.loads(template_row["body_json"])
+        body["version"] = template_row["version"]
+        # entry 步骤 provider 解析（§4.5：步骤回退发布缺省，仍缺则 400）
+        entry_provider = (
+            (body.get("steps") or {}).get(body.get("entry"), {}).get("provider")
+        ) or default_provider
+        if not entry_provider:
+            raise OrchestrationPublishError(f"步骤 {body.get('entry')} 无法解析出 provider")
+        # 接续判定（维度二）：条件不满足即按 restart 处理（原因写日志）
+        resume_plan, resume_reason = await decide_resume(
+            self._store, template=body, prev_turn=prev, new_turn_id=turn_id
+        )
+        logger.info("turn %s 的接续判定：%s", turn_id, resume_reason)
+        await self._store.insert_turn(
+            turn_id=turn_id,
+            session_id=session_id,
+            provider=entry_provider,  # C6 §4.11.4：统一记 entry provider
+            agent=None,
+            thought_level=None,
+            workdir=workdir,
+            prompt_blocks=prompt_blocks,
+            status="pending",
+            created_at=now,
+            mode="orchestrated",
+            template_name=template_row["name"],
+            template_version=template_row["version"],
+            template_json=json.dumps(body, ensure_ascii=False),
+            # 接续链：指向上一环 turn（NULL = 不是接续出来的 turn）
+            resumed_from=prev["turn_id"] if resume_plan is not None else None,
+        )
+        # user prompt 落库（不归因到任何 job：编排 turn 无隐式 _main job）
+        await self._store.insert_message(
+            turn_id=turn_id,
+            session_id=session_id,
+            message_id=f"p_{turn_id}",
+            role="user",
+            origin="podium",
+            content_blocks=prompt_blocks,
+            content_text=text_content(prompt_blocks),
+            started_at=now,
+            ended_at=now,
+        )
+        # 占位上下文：session 占用 / 取消入口（真实 baton 上下文由 Engine
+        # 逐 job 登记与释放）。句柄在发布时就创建并挂上——发布与引擎启动
+        # 之间的取消经它生效（引擎循环每次推进前检查该标记）
+        handle = OrchestrationHandle()
+        bridge = None
+        if prev is not None:
+            this_identity = f"{template_row['name']}:{template_row['version']}:{entry_provider}"
+            if self.turn_identity(prev) != this_identity:
+                bridge = self.bridge_payload_for(prev)
+        placeholder = ActiveTurn(
+            turn_id=turn_id,
+            session_id=session_id,
+            provider="",
+            agent=None,
+            workdir=workdir,
+            prompt_blocks=prompt_blocks,
+            token=secrets.token_urlsafe(32),
+            created_at=now,
+            orchestration=handle,
+        )
+        self._active.setdefault(session_id, set()).add(placeholder)
+        self._tokens[placeholder.token] = placeholder
+        self._orchestrations[turn_id] = placeholder
+        await self._publish_turn_frame(placeholder)
+        placeholder.task = asyncio.get_running_loop().create_task(
+            self._engine.run_turn(
                 turn_id=turn_id,
                 session_id=session_id,
-                message_id=f"p_{turn_id}",
-                role="user",
-                origin="podium",
-                content_blocks=prompt_blocks,
-                content_text=text_content(prompt_blocks),
-                started_at=now,
-                ended_at=now,
-            )
-            # 占位上下文：session 占用 / 取消入口（真实 baton 上下文由 Engine
-            # 逐 job 登记与释放）。句柄在发布时就创建并挂上——发布与引擎启动
-            # 之间的取消经它生效（引擎循环每次推进前检查该标记）
-            handle = OrchestrationHandle()
-            bridge = None
-            if prev is not None:
-                this_identity = f"{template_row['name']}:{template_row['version']}:{entry_provider}"
-                if self.turn_identity(prev) != this_identity:
-                    bridge = self.bridge_payload_for(prev)
-            placeholder = ActiveTurn(
-                turn_id=turn_id,
-                session_id=session_id,
-                provider="",
-                agent=None,
+                template=body,
                 workdir=workdir,
                 prompt_blocks=prompt_blocks,
-                token=secrets.token_urlsafe(32),
-                created_at=now,
-                orchestration=handle,
+                default_provider=default_provider,
+                handle=handle,
+                bridge=bridge,
+                resume_plan=resume_plan,
             )
-            self._active.setdefault(session_id, set()).add(placeholder)
-            self._tokens[placeholder.token] = placeholder
-            self._orchestrations[turn_id] = placeholder
-            await self._publish_turn_frame(placeholder)
-            placeholder.task = asyncio.get_running_loop().create_task(
-                self._engine.run_turn(
-                    turn_id=turn_id,
-                    session_id=session_id,
-                    template=body,
-                    workdir=workdir,
-                    prompt_blocks=prompt_blocks,
-                    default_provider=default_provider,
-                    handle=handle,
-                    bridge=bridge,
-                    resume_plan=resume_plan,
-                )
-            )
-            return placeholder
+        )
+        return placeholder
 
     async def open_turn(
         self,
@@ -590,95 +614,124 @@ class TurnManager:
         """
         lock = self._locks.setdefault(session_id, asyncio.Lock())
         async with lock:
-            if ensure_session and not await self._store.session_exists(session_id):
-                raise SessionNotFound(f"session 不存在：{session_id}")
-            active = await self._store.get_active_turn(session_id)
-            if active is not None:
-                raise SessionBusy(f"session 已有在途 turn：{active['turn_id']}")
-            turn_id = new_turn_id()
-            job_id = new_job_id()
-            now = now_ts()
-            # C6 桥接判定（锁内，与编排发布同口径）：与上一 turn 编排标识
-            # 不同时，下发侧 prompt 糖化为桥接格式（用户输入 + 上一轮任务的
-            # 结果 + 背景说明）；用户消息仍记录用户原始输入（历史 API 记用户
-            # 原话，prompt_json / 下发为桥接全文，§4.10.3 同款解耦）
-            job_prompt_blocks = prompt_blocks
-            prev = await self._store.get_last_turn(session_id)
-            if (
-                single_identity is not None
-                and prev is not None
-                and self.turn_identity(prev) != single_identity
-            ):
-                bridge = self.bridge_payload_for(prev)
-                prompt_text = render_sugared_single_prompt(
-                    user_input=text_content(prompt_blocks),
-                    prev_response=bridge["prev_response"],
-                    history_url=bridge["history_url"],
-                )
-                job_prompt_blocks = [{"type": "text", "text": prompt_text}]
-            await self._store.insert_turn(
-                turn_id=turn_id,
+            return await self._open_turn_locked(
                 session_id=session_id,
                 provider=provider,
-                agent=agent,
-                thought_level=thought_level,
                 workdir=workdir,
                 prompt_blocks=prompt_blocks,
-                status="pending",
-                created_at=now,
-            )
-            # 隐式 `_main` job（§4.0 不变量：每个 turn 至少有一个 job；
-            # conversation 为 NULL，等价主槽）
-            await self._store.insert_job(
-                job_id=job_id,
-                turn_id=turn_id,
-                session_id=session_id,
-                kind="step",
-                step_id="_main",
-                iteration=1,
-                seq=1,
-                provider=provider,
                 agent=agent,
-                workdir=workdir,
-                conversation=None,
                 thought_level=thought_level,
-                prompt_json=json.dumps(job_prompt_blocks, ensure_ascii=False),
-                status="pending",
-                created_at=now,
+                ensure_session=ensure_session,
+                single_identity=single_identity,
             )
-            # user prompt 落库（§7.3：发布请求内同步完成，保证历史可见；
-            # origin=podium，message_id 由 podium 合成，发布即闭合；
-            # 归因到隐式 _main job）
-            await self._store.insert_message(
-                turn_id=turn_id,
-                session_id=session_id,
-                message_id=f"p_{turn_id}",
-                role="user",
-                origin="podium",
-                content_blocks=prompt_blocks,
-                content_text=text_content(prompt_blocks),
-                started_at=now,
-                ended_at=now,
-                job_id=job_id,
+
+    async def _open_turn_locked(
+        self,
+        *,
+        session_id: str,
+        provider: str,
+        workdir: str,
+        prompt_blocks: list[dict],
+        agent: str | None = None,
+        thought_level: str | None = None,
+        ensure_session: bool = True,
+        single_identity: str | None = None,
+    ) -> ActiveTurn:
+        """open_turn 的无锁内核（调用方必须已持有该会话的发布锁，D13）。
+
+        行为与 open_turn 完全一致：查会话 → 查在途 → 插行 → 登记。单独
+        拆出是为了后续排队发布入口能在同一把锁内复用登记逻辑（本阶段
+        不改任何对外行为）。
+        """
+        if ensure_session and not await self._store.session_exists(session_id):
+            raise SessionNotFound(f"session 不存在：{session_id}")
+        active = await self._store.get_active_turn(session_id)
+        if active is not None:
+            raise SessionBusy(f"session 已有在途 turn：{active['turn_id']}")
+        turn_id = new_turn_id()
+        job_id = new_job_id()
+        now = now_ts()
+        # C6 桥接判定（锁内，与编排发布同口径）：与上一 turn 编排标识
+        # 不同时，下发侧 prompt 糖化为桥接格式（用户输入 + 上一轮任务的
+        # 结果 + 背景说明）；用户消息仍记录用户原始输入（历史 API 记用户
+        # 原话，prompt_json / 下发为桥接全文，§4.10.3 同款解耦）
+        job_prompt_blocks = prompt_blocks
+        prev = await self._store.get_last_turn(session_id)
+        if (
+            single_identity is not None
+            and prev is not None
+            and self.turn_identity(prev) != single_identity
+        ):
+            bridge = self.bridge_payload_for(prev)
+            prompt_text = render_sugared_single_prompt(
+                user_input=text_content(prompt_blocks),
+                prev_response=bridge["prev_response"],
+                history_url=bridge["history_url"],
             )
-            ctx = ActiveTurn(
-                turn_id=turn_id,
-                session_id=session_id,
-                provider=provider,
-                agent=agent,
-                workdir=workdir,
-                prompt_blocks=job_prompt_blocks,
-                token=secrets.token_urlsafe(32),
-                created_at=now,
-                thought_level=thought_level,
-                job_id=job_id,
-                job_provider=provider,
-            )
-            self._active.setdefault(session_id, set()).add(ctx)
-            self._tokens[ctx.token] = ctx
-            # turn 帧：pending（创建）即推（订阅者先于 spawn 收到创建快照）
-            await self._publish_turn_frame(ctx)
-            return ctx
+            job_prompt_blocks = [{"type": "text", "text": prompt_text}]
+        await self._store.insert_turn(
+            turn_id=turn_id,
+            session_id=session_id,
+            provider=provider,
+            agent=agent,
+            thought_level=thought_level,
+            workdir=workdir,
+            prompt_blocks=prompt_blocks,
+            status="pending",
+            created_at=now,
+        )
+        # 隐式 `_main` job（§4.0 不变量：每个 turn 至少有一个 job；
+        # conversation 为 NULL，等价主槽）
+        await self._store.insert_job(
+            job_id=job_id,
+            turn_id=turn_id,
+            session_id=session_id,
+            kind="step",
+            step_id="_main",
+            iteration=1,
+            seq=1,
+            provider=provider,
+            agent=agent,
+            workdir=workdir,
+            conversation=None,
+            thought_level=thought_level,
+            prompt_json=json.dumps(job_prompt_blocks, ensure_ascii=False),
+            status="pending",
+            created_at=now,
+        )
+        # user prompt 落库（§7.3：发布请求内同步完成，保证历史可见；
+        # origin=podium，message_id 由 podium 合成，发布即闭合；
+        # 归因到隐式 _main job）
+        await self._store.insert_message(
+            turn_id=turn_id,
+            session_id=session_id,
+            message_id=f"p_{turn_id}",
+            role="user",
+            origin="podium",
+            content_blocks=prompt_blocks,
+            content_text=text_content(prompt_blocks),
+            started_at=now,
+            ended_at=now,
+            job_id=job_id,
+        )
+        ctx = ActiveTurn(
+            turn_id=turn_id,
+            session_id=session_id,
+            provider=provider,
+            agent=agent,
+            workdir=workdir,
+            prompt_blocks=job_prompt_blocks,
+            token=secrets.token_urlsafe(32),
+            created_at=now,
+            thought_level=thought_level,
+            job_id=job_id,
+            job_provider=provider,
+        )
+        self._active.setdefault(session_id, set()).add(ctx)
+        self._tokens[ctx.token] = ctx
+        # turn 帧：pending（创建）即推（订阅者先于 spawn 收到创建快照）
+        await self._publish_turn_frame(ctx)
+        return ctx
 
     def session_lock(self, session_id: str) -> asyncio.Lock:
         """会话的发布锁（D13：DELETE 与发布共用，调用方显式 async with）。"""
