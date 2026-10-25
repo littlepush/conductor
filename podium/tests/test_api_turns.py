@@ -95,9 +95,11 @@ async def test_append_turn_404_and_queued(podium_config) -> None:
             queued_turn = await _find_turn_by_prompt(pod.store, session_id, "第二个")
             assert queued_turn is not None
             row = await wait_turn_terminal(pod.store, queued_turn["turn_id"])
+            # 受控 baton 无 WS 握手直接退出（exit 0 无 turn_finished），对账
+            # 可能落 incomplete——两种终态都算接续成功，时序不稳定非本用例关注点
             assert row["status"] in ("completed", "incomplete")
             assert await pod.store.count_queued_tasks(session_id) == 0
-            # 空闲追加：回归 pending 形态
+            # 空闲追加：回归 pending 形态（新 turn，与最初占位 turn 不同）
             async with (
                 aiohttp.ClientSession() as session,
                 session.post(
@@ -109,6 +111,7 @@ async def test_append_turn_404_and_queued(podium_config) -> None:
                 body = await resp.json()
                 assert body["status"] == "pending"
                 assert body["turn_id"].startswith("tn_")
+                assert body["turn_id"] != ctx.turn_id
         finally:
             os.environ.pop("FAKE_SLEEP", None)
 

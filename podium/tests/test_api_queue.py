@@ -184,6 +184,78 @@ async def test_run_idle_publish_failure_returns_failed_form(podium_config, monke
         assert failed["error_code"] == "dequeue_failed"
 
 
+@pytest.mark.asyncio
+async def test_run_failure_frames_and_queue_continues(podium_config, monkeypatch) -> None:
+    """发布失败（预置两项，首项失败）：① 订阅者收到 dequeue 帧（带 failed
+    turn 的 turn_id）与该 turn 的 failed 帧；② 队列继续推进到第二项执行。"""
+    async with running_podium(fake_config(podium_config)) as pod:
+        sid = await make_session(pod.store)
+        session_sub = subscribe(pod, sid)
+        queue_b = await insert_queued(pod, sid, "会失败的B")
+        await insert_queued(pod, sid, "任务C")
+        qm = pod.turn_manager.queue_manager
+
+        orig = qm._publish_dequeued  # noqa: SLF001
+        calls = {"n": 0}
+
+        async def flaky(item, *, turn_id):
+            calls["n"] += 1
+            if calls["n"] == 1:
+                raise RuntimeError("workdir 在排队期间被删除")
+            return await orig(item, turn_id=turn_id)
+
+        monkeypatch.setattr(qm, "_publish_dequeued", flaky)
+
+        status, body = await http_json(
+            "POST", f"{pod.base_url}/api/sessions/{sid}/queue/{queue_b}/run"
+        )
+        # 首项失败：failed 形态 + failed turn
+        assert status == 202
+        assert body["status"] == "failed"
+        failed = await pod.store.get_turn(body["turn_id"])
+        assert failed["status"] == "failed"
+        assert failed["error_code"] == "dequeue_failed"
+
+        # ② 队列继续推进：第二项 C 出队执行
+        from test_queue_manager import eventually
+
+        async def find_c():
+            row = await _find_turn_by_prompt(pod.store, sid, "任务C")
+            return row["turn_id"] if row else None
+
+        turn_c = await eventually(find_c)
+        row_c = await wait_turn_terminal(pod.store, turn_c)
+        assert row_c["status"] in ("completed", "incomplete")
+        assert await pod.store.count_queued_tasks(sid) == 0
+
+        # ① 帧：B 的 dequeue（turn_id = failed turn）→ B 的 failed 帧 → C 的 dequeue
+        frames = drain_frames(session_sub)
+        seq = [
+            (
+                f["frame"],
+                f.get("action") or (f["turn"]["status"] if f.get("frame") == "turn" else None),
+                f.get("turn_id") or f.get("turn", {}).get("turn_id"),
+            )
+            for f in frames
+        ]
+        dequeue_b = seq.index(("queue", "dequeue", body["turn_id"]))
+        failed_at = seq.index(("turn", "failed", body["turn_id"]))
+        dequeue_c = seq.index(("queue", "dequeue", turn_c))
+        assert dequeue_b < failed_at < dequeue_c
+
+
+async def _find_turn_by_prompt(store, session_id: str, text: str):
+    """按用户 prompt 原文找 turn 行（无则 None）。"""
+    import json as json_module
+
+    wanted = json_module.dumps([{"type": "text", "text": text}], ensure_ascii=False)
+    turns, _ = await store.list_turns(session_id, 50, 0)
+    for row in turns:
+        if row["prompt_json"] == wanted:
+            return row
+    return None
+
+
 # ---- 会话详情 queued_count ----
 
 
@@ -194,6 +266,10 @@ async def test_session_detail_queued_count(podium_config) -> None:
         sid = await make_session(pod.store)
         _, detail = await http_json("GET", f"{pod.base_url}/api/sessions/{sid}")
         assert detail["queued_count"] == 0
+        # 列表场景不输出 queued_count（避免每项带恒为 0 的假数据）
+        _, listing = await http_json("GET", f"{pod.base_url}/api/sessions")
+        assert listing["items"]
+        assert all("queued_count" not in item for item in listing["items"])
         ctx_a = await make_busy(pod, sid, "A")
         await post_turn(pod, sid, "任务B")
         await post_turn(pod, sid, "任务C")

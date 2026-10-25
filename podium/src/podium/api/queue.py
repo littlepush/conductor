@@ -59,7 +59,7 @@ async def run_queued(request: web.Request) -> web.Response:
     result = await queue_manager.run_now(session_id, queue_id)
     if result["status"] == "not_found":
         return not_found(f"排队任务不存在或已出队：{queue_id}")
-    body: dict = {"queue_id": queue_id, "status": result["status"]}
+    body: dict = {"queue_id": result.get("queue_id", queue_id), "status": result["status"]}
     if "turn_id" in result:
         body["turn_id"] = result["turn_id"]
     if "preempting_turn_id" in result:
