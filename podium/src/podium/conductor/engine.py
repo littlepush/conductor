@@ -1983,6 +1983,8 @@ class Engine:
             for jctx in handle.contexts:
                 self._manager.release_job_context(jctx)
             self._manager.release_orchestration(turn_id)
+            # 排队队列的终态钩子（设计 §4.4）：编排 turn 终态同样触发排空
+            await self._manager.drain_session_queue(session_id)
 
     # ---- 查询辅助 ----
 

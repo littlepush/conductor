@@ -93,8 +93,15 @@ class Bus:
         for sub_id in [sid for sid, (_, sub) in self._by_id.items() if sub is subscriber]:
             self.unsubscribe(sub_id)
 
-    def publish(self, *, session_id: str, turn_id: str, frame: dict) -> None:
-        """向 session 与 turn 两个作用域的订阅者扇出（溢出交给订阅者回调）。"""
-        for key in (("session", session_id), ("turn", turn_id)):
+    def publish(self, *, session_id: str, turn_id: str | None = None, frame: dict) -> None:
+        """向 session 与 turn 两个作用域的订阅者扇出（溢出交给订阅者回调）。
+
+        turn_id 缺省时只向 session 作用域扇出（queue 帧属会话作用域：
+        排队任务出队前没有 turn_id）。
+        """
+        keys = [("session", session_id)]
+        if turn_id is not None:
+            keys.append(("turn", turn_id))
+        for key in keys:
             for subscriber in self._subs.get(key, []):
                 subscriber.enqueue(frame)
