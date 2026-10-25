@@ -238,7 +238,9 @@ class TurnManager:
         SIGTERM。T3 多播（§4.3.3）：对该 turn 的全部在途上下文逐个下发
         取消命令 / 终止进程；编排 turn 置位用户取消标记并放弃其全部人工
         等待器（引擎在当前各 job 终态后停止推进，turn 终态 cancelled）。
-        返回实际采取的手段："command" | "sigterm" | "none"。
+        返回实际采取的手段："command" | "sigterm" | "none"（多播取最高
+        优先级：任一上下文走了命令通道即报 "command"，与上下文遍历顺序
+        无关）。
         """
         orchestration = ctx.orchestration
         if orchestration is not None:
@@ -246,17 +248,22 @@ class TurnManager:
             # human 等待态（C5）：无提交无超时时取消不会自行唤醒——以哨兵
             # 值唤醒该 turn 的全部等待器，引擎按 user_cancel_requested 收口
             self._engine.cancel_human_wait(ctx.turn_id)
-        via = "none"
+        used_command = False
+        used_sigterm = False
         for target in self.active_contexts_by_turn(ctx.turn_id):
             if target.connection is not None and await self.cancel_turn(target):
-                via = "command"
+                used_command = True
                 continue
             proc = target.process
             if proc is not None and proc.returncode is None:
                 proc.terminate()
                 logger.info("turn %s 取消：无活动连接，已向 baton 发送 SIGTERM", ctx.turn_id)
-                via = "sigterm"
-        return via
+                used_sigterm = True
+        if used_command:
+            return "command"
+        if used_sigterm:
+            return "sigterm"
+        return "none"
 
     # ---- 发布 ----
 
@@ -319,9 +326,12 @@ class TurnManager:
         ctx.task = asyncio.get_running_loop().create_task(self._run_turn(ctx))
         return ctx
 
-    def resolve_human_input(self, turn_id: str, payload: dict) -> bool:
-        """人工提交唤醒在途等待（C5）。False = 无等待器（重启后走 resume）。"""
-        return self._engine.resolve_human_input(turn_id, payload)
+    def resolve_human_input(self, turn_id: str, payload: dict, job_id: str | None = None) -> bool:
+        """人工提交唤醒在途等待（C5）。False = 无等待器（重启后走 resume）。
+
+        T3：job_id 给定时精确唤醒该 job 的等待器（并行双人工步骤各自
+        提交各自唤醒，见引擎同名方法的说明）。"""
+        return self._engine.resolve_human_input(turn_id, payload, job_id=job_id)
 
     # ---- agent 人工请求（维度一） ----
 

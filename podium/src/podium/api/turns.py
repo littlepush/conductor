@@ -332,7 +332,9 @@ async def _submit_declared_human_input(
         job_id=job["job_id"],
     )
     payload = {"text": text, "verdict": verdict}
-    if not turn_manager.resolve_human_input(turn_id, payload):
+    # T3 多在途：按 job 精确唤醒（并行双人工步骤同时等待时，各次提交
+    # 唤醒各自对应的那一个，不靠「turn 内唯一等待器」的歧义推断）
+    if not turn_manager.resolve_human_input(turn_id, payload, job_id=job["job_id"]):
         # 无在途等待器（进程重启）：从已提交 job 接续流程
         await turn_manager.resume_orchestrated_turn(turn_id, job["job_id"])
     return web.json_response({"job_id": job["job_id"], "status": "completed"}, status=202)
