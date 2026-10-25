@@ -119,6 +119,8 @@ async def test_enqueue_then_auto_dequeue_with_bridge(podium_config, tmp_path) ->
         text = prompt[0]["text"]
         assert "任务B" in text  # 用户原始输入
         assert "A 的工作结果" in text  # 上一轮（A）的 final response
+        # 桥接格式细节（四段标题的完整形态与拼接顺序）以 C6 用例
+        # （e2e/test_c6_bridge.py）为准，此处只验内容来源正确
         assert "# 用户输入" in text and "# 上一轮任务的结果" in text and "# 背景说明" in text
 
 
@@ -131,12 +133,15 @@ async def test_run_now_preempts_running_turn(podium_config, tmp_path) -> None:
     X 等 Y 终态后再执行。"""
     prompt_dir = tmp_path / "prompts"
     podium_config = orch_config(podium_config)
+    # 轮次与 turn 的对应关系：槽位脚本按「每个 baton 进程恰消耗一轮」计数，
+    # A 的取消收尾（emit turn_finished(cancelled)）不额外消耗脚本轮——
+    # 即 A=第 1 轮、Y=第 2 轮、X=第 3 轮。下面的结果断言钉死这一对应，
+    # 防止掩盖「取消后 baton 多跑 / 少跑一轮」的行为假设。
     write_scripts_local(
         prompt_dir,
         {
             "main": [
                 {"sleep": 10, "texts": ["A 的工作结果"]},
-                {"texts": ["占位"]},
                 {"texts": ["Y 的工作结果"]},
                 {"texts": ["X 的工作结果"]},
             ]
@@ -174,9 +179,21 @@ async def test_run_now_preempts_running_turn(podium_config, tmp_path) -> None:
         turn_y = await wait_for(lambda: find_turn_by_prompt(pod.store, session_id, "任务Y"))
         assert await pod.store.count_queued_tasks(session_id) == 1  # X 还在队列
         await wait_turn(pod.store, turn_y["turn_id"])
+        # 落盘结果断言：Y 恰好消费自己的那轮脚本（钉死轮次与 turn 的对应，
+        # 见上方脚本注释——A 的取消收尾不多耗一轮）
+        job_y = (await pod.store.list_jobs_by_turn(turn_y["turn_id"]))[0]
+        assert (
+            await pod.store.get_job_response_text(turn_y["turn_id"], job_y["job_id"])
+            == "Y 的工作结果"
+        )
         # Y 终态 → X 出队
         turn_x = await wait_for(lambda: find_turn_by_prompt(pod.store, session_id, "任务X"))
         await wait_turn(pod.store, turn_x["turn_id"])
+        job_x = (await pod.store.list_jobs_by_turn(turn_x["turn_id"]))[0]
+        assert (
+            await pod.store.get_job_response_text(turn_x["turn_id"], job_x["job_id"])
+            == "X 的工作结果"
+        )
         _, listing = await http_json("GET", f"{pod.base_url}/api/sessions/{session_id}/queue")
         assert listing["total"] == 0
 
@@ -239,7 +256,7 @@ async def test_restart_drains_queued_head(podium_config, tmp_path) -> None:
     prompt_dir = tmp_path / "prompts"
     podium_config = orch_config(podium_config)
     write_scripts_local(prompt_dir, {"main": [{"texts": ["重启后的工作结果"]}]})
-    config_home = podium_config.home  # 两实例共用同一 home（数据库持久化）
+    # 两实例共用同一 home（数据库持久化）
     async with running_podium(
         podium_config,
         spawn_env={"ORCH_SCRIPT_DIR": str(prompt_dir), "ORCH_PROMPT_DIR": str(prompt_dir)},
@@ -254,7 +271,11 @@ async def test_restart_drains_queued_head(podium_config, tmp_path) -> None:
             prompt_blocks=[{"type": "text", "text": "重启前的任务"}],
             created_at="2026-10-26T00:00:00.000Z",
         )
-        assert config_home.exists()
+        # 排队行的持久化载体是数据库文件：重启前先确认它真实存在（第一个
+        # 断言冗余但直观），否则第二个实例起的是空库、启动排空无行可排
+        # （用例失去意义）
+        assert podium_config.home.exists()
+        assert (podium_config.home / "podium.db").exists()
 
     # 重启：第二个实例——启动排空（D14 恢复之后）自动执行队首
     async with running_podium(
