@@ -68,6 +68,11 @@ def new_job_id() -> str:
     return "jb_" + new_ulid().lower()
 
 
+def new_queue_id() -> str:
+    """生成排队任务 id（qu_ + 小写 ULID；queued_tasks 表主键，设计 §4.2）。"""
+    return "qu_" + new_ulid().lower()
+
+
 def now_ts() -> str:
     """当前时刻，ISO 8601 UTC 毫秒（与协议 ts 字段同格式）。"""
     return datetime.now(UTC).isoformat(timespec="milliseconds").replace("+00:00", "Z")
