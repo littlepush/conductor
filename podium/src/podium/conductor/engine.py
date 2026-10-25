@@ -475,11 +475,22 @@ class Engine:
         def _cancel_branch(info: dict) -> None:
             """取消一个在途分支：置取消标记并终止其当前进程（step 或
             formatter 的 baton）。分支协程在 job 对账落库后按标记收尾，
-            不做转移评估、不产出新激活。"""
+            不做转移评估、不产出新激活。
+
+            人工步骤没有进程（分支任务停在等待人工提交的 future 上）：
+            以 None 唤醒该分支 job 的等待器（等待器按 job 存放），让分支
+            协程走到对账收口，否则失败快速终止 / join=any 同轮取消 /
+            人工 terminate 收尾会被这个永不返回的等待卡死（决议 #16 a：
+            子树递归取消覆盖子树内的等待）。"""
             info["ctl"]["cancelled"] = True
             jctx = info.get("jctx")
-            if jctx is not None and jctx.process is not None and jctx.process.returncode is None:
-                jctx.process.terminate()
+            if jctx is not None:
+                if jctx.process is not None and jctx.process.returncode is None:
+                    jctx.process.terminate()
+                if jctx.job_id is not None:
+                    entry = self._human_waiters.get(jctx.job_id)
+                    if entry is not None and not entry[1].done():
+                        entry[1].set_result(None)
 
         async def _void_queue_item(item: dict) -> None:
             activation_id = item["activation_id"]
@@ -936,7 +947,18 @@ class Engine:
             """
             for index, item in enumerate(queue):
                 step = item["step"]
+                # 已取消的轮不再准入（force_ready 的 any 触发项除外：它就是
+                # 触发取消后保留进入的那一项）
+                if item["wave_seq"] in cancelled_waves and not item.get("force_ready"):
+                    continue
                 if not _entry_satisfied(item):
+                    continue
+                # join=any：没有 completed 到达时不准入（全部到达均失败 /
+                # 取消的清台交给 _void_any_all_failed，否则 X 会在等待集合
+                # 完整后被误准入，决议 #2）
+                if (steps.get(step) or {}).get("join") == "any" and not any(
+                    a["status"] == "completed" for a in (arrivals.get(step) or [])
+                ):
                     continue
                 wave = item["wave_seq"]
                 mode = wave_modes.get(wave, "serial")
@@ -996,6 +1018,7 @@ class Engine:
                     continue
                 for other in [q for q in queue if q["step"] == step]:
                     await _void_queue_item(other)
+                queue[:] = [q for q in queue if q["step"] != step]
                 arrivals.pop(step, None)
                 changed = True
             return changed
@@ -1093,6 +1116,10 @@ class Engine:
                     row["wave_seq"],
                     _step_mode(str((source_job or {}).get("step_id") or "")),
                 )
+                # 已知近似（T3 交接）：激活登记没有持久化轮的父子关系，
+                # 恢复重建时子轮的父轮记 None——serial+any+嵌套分流接续后
+                # 若再触发子树取消，取消范围不含这些失联的子轮（结果仍
+                # 正确收口，只是取消范围不全）；见计划文档「已知近似」R2/R5
                 wave_parent.setdefault(row["wave_seq"], None)
                 if target == start_step:
                     # 起跑步骤的旧激活行由起始项消费：补标 entered，避免
@@ -1467,6 +1494,7 @@ class Engine:
         workdir,
         default_provider,
         orchestration,
+        info,
         branch_ctxs,
         live_ctxs,
         response_text,
@@ -1481,7 +1509,11 @@ class Engine:
         ——formatter 失败不走转移规则（§4.4.4 有意设计）；formatter 执行
         期间的取消 / turn 级超时经句柄标记上报，由调度循环统一收口（优先于
         format_failed）。T3：formatter job 属于所在分支，计入 max_parallel
-        的在途合计（分支任务存活期间占名额）。"""
+        的在途合计（分支任务存活期间占名额）；info 传入用于把 formatter 的
+        执行上下文回写到分支信息——分支取消（失败快速终止 / join=any 同轮
+        取消）时终止的才是 formatter 进程（设计 §4.3.2：取消其余在途分支
+        含其格式化执行）。
+        """
         format_spec = step.get("artifact", {}).get("format", {})
         fmt_config = template.get("formatter") or {}
         # provider 三级回退与步骤同款（§4.5：jobs.provider 恒有值）
@@ -1524,6 +1556,9 @@ class Engine:
         orchestration.contexts.append(jctx)
         branch_ctxs.append(jctx)
         live_ctxs.append(jctx)
+        # 回写分支信息：取消路径按 info["jctx"] 终止当前进程（formatter
+        # 在途时它就是 formatter 的上下文）
+        info["jctx"] = jctx
         if self._manager is not None:
             self._manager.adopt_job_context(jctx)
         await self._publish_job_frame(job_id)
@@ -1655,6 +1690,7 @@ class Engine:
                     workdir=workdir,
                     default_provider=default_provider,
                     orchestration=orchestration,
+                    info=info,
                     branch_ctxs=branch_ctxs,
                     live_ctxs=live_ctxs,
                     response_text=prev_output or "",

@@ -96,6 +96,7 @@ class GatedRunner:
         # step 启动时放行另一闸门（确定性编排"某步骤在途后才触发取消"）
         self.release_on_start: dict[str, str] = {}
         self.terminated: set[str] = set()  # 被桩进程 terminate 的步骤
+        self.fail_steps: set[str] = set()  # 真实失败的步骤（job 落 failed）
         self.started: list[tuple[str, float]] = []
         self.finished: list[tuple[str, float]] = []
         self.prompts: list[tuple[str, str]] = []
@@ -136,6 +137,18 @@ class GatedRunner:
 
                 await self.store.update_job(ctx.job_id, status="cancelled", finished_at=now_ts())
                 return JobOutcome(status="cancelled")
+        if step_id in self.fail_steps:
+            # 真实失败：job 落 failed、不写 assistant 消息（失败 job 无输出）
+            from podium.conductor.jobs import JobOutcome
+
+            await self.store.update_job(
+                ctx.job_id,
+                status="failed",
+                error_code="boom",
+                error_message=f"{step_id} 执行失败",
+                finished_at=now_ts(),
+            )
+            return JobOutcome(status="failed")
         # 让出事件循环：保证并发分支的时间戳可分辨
         await asyncio.sleep(0)
         for index, text in enumerate(self.texts_for(step_id)):
@@ -493,7 +506,8 @@ async def test_join_any_cross_wave_pending_voided(store) -> None:
             {"from": "brief", "when": {"status": "completed"}, "to": ["p", "s"]},
             # p 失败 → 失败路由到 X（失败到达：不触发 any，X 的激活排队等）
             {"from": "p", "when": {"status": "failed"}, "to": "x"},
-            # s → r（wave 2 子轮）；r 完成 → completed 到达 X（触发 any）
+            # s → r（同轮单目标到达：r 归属 s 所在轮，不是新轮）；r 完成 →
+            # completed 到达 X（触发 any）
             {"from": "s", "when": {"status": "completed"}, "to": "r"},
             {"from": "r", "when": {"status": "completed"}, "to": "x"},
             {"from": "x", "when": {"status": "completed"}, "to": None},
@@ -514,9 +528,11 @@ async def test_join_any_cross_wave_pending_voided(store) -> None:
 
 @pytest.mark.asyncio
 async def test_join_any_all_failed_voids_and_round_fails(store) -> None:
-    """join=any 全部到达均非 completed：X 的 pending 激活作废并转轮收尾
-    （全为失败类 → turn 失败；信息保留在审计中），不误触死锁防护。"""
+    """join=any 全部到达均非 completed：X 不被误准入（无 completed 到达
+    不放行），其 pending 激活作废并转轮收尾——全为失败类 → turn 失败，
+    不误触死锁防护（§4.3.2 / 决议 #2）。"""
     runner = GatedRunner(store)
+    runner.fail_steps = {"p1", "p2"}  # 两个分支真实失败（job 落 failed）
     body = {
         "name": "any-fail",
         "entry": "brief",
@@ -543,7 +559,9 @@ async def test_join_any_all_failed_voids_and_round_fails(store) -> None:
     assert row["status"] == "failed"
     assert row["error_code"] == "no_transition"
     jobs = await store.list_jobs_by_turn(turn_id)
-    assert "x" not in {j["step_id"] for j in jobs}  # X 未进入
+    by_step = {j["step_id"]: j["status"] for j in jobs}
+    assert by_step["p1"] == "failed" and by_step["p2"] == "failed"
+    assert "x" not in by_step  # X 未进入（无 completed 到达不准入）
     activations = await store.list_job_activations_by_turn(turn_id)
     x_acts = [a for a in activations if a["target_step_id"] == "x"]
     assert all(a["state"] == "voided" for a in x_acts)
@@ -598,3 +616,255 @@ async def test_any_cancellation_spares_in_flight_join_step(store) -> None:
     assert by_step["judge"] == "completed"  # 在途汇聚不被取消
     assert by_step["slow"] == "completed"  # 已完成的兄弟不追回
     assert by_step["x"] == "completed"  # any 汇聚照常进入
+
+
+# ---- 分支级取消与人工等待 / formatter 在途（T3 评审修复回归） ----
+
+
+@pytest.mark.asyncio
+async def test_branch_cancel_wakes_declared_human_waiter(store) -> None:
+    """分支级取消唤醒人工等待器（§4.3.2 / 决议 #16 a）：并行波内人工步骤
+    挂起等待、兄弟分支命中 to:"failed" → 等待器被以 None 唤醒、人工 job 落
+    cancelled、turn 快速失败（不再被永不返回的等待卡死）。"""
+    runner = GatedRunner(store)
+    runner.gate("boom")  # boom 在途挂起；ask（human）无进程、纯等待
+    body = {
+        "name": "human-cancel",
+        "entry": "brief",
+        "steps": {
+            "brief": {"provider": "fake", "config": "任务书", "mode": "parallel"},
+            "boom": {"provider": "fake", "config": "失败分支"},
+            "ask": {"type": "human", "config": "确认一下"},
+        },
+        "transitions": [
+            {"from": "brief", "when": {"status": "completed"}, "to": ["boom", "ask"]},
+            {"from": "boom", "when": {"status": "completed"}, "to": "failed"},
+            {"from": "ask", "when": {"status": "completed"}, "to": None},
+        ],
+    }
+    # boom 启动后放行自身闸门 → boom 完成 → 失败快速终止 → cancel 分支
+    # 唤醒 ask 的人工等待器
+    runner.release_on_start = {"boom": "boom"}
+    turn_id, row = await run_engine(store, body, runner)
+    assert row["status"] == "failed"
+    assert row["error_code"] == "terminated"
+    jobs = await store.list_jobs_by_turn(turn_id)
+    by_step = {j["step_id"]: j["status"] for j in jobs}
+    assert by_step["ask"] == "cancelled"  # 人工等待被分支取消收口
+    assert by_step["boom"] == "completed"
+
+
+@pytest.mark.asyncio
+async def test_failed_branch_terminates_in_flight_formatter(store) -> None:
+    """分支取消终止在途 formatter（§4.3.2 取消作用域：含其格式化执行）：
+    并行波内 fmt 分支的 step 已完成、formatter 在途挂起，兄弟分支命中
+    to:"failed" → formatter 进程被 terminate（而不是空转到自然结束）。"""
+    runner = GatedRunner(store)
+    runner.gate("boom")  # boom 在途挂起（等 formatter 启动后放行）
+    runner.gate("fmt__formatter")  # formatter 在途挂起
+    body = {
+        "name": "fmt-cancel",
+        "entry": "brief",
+        "steps": {
+            "brief": {"provider": "fake", "config": "任务书", "mode": "parallel"},
+            "boom": {"provider": "fake", "config": "失败分支"},
+            "fmt": {
+                "provider": "fake",
+                "config": "带格式化的分支",
+                "artifact": {"name": "out", "format": {"type": "string", "max_length": 100}},
+            },
+        },
+        "transitions": [
+            {"from": "brief", "when": {"status": "completed"}, "to": ["boom", "fmt"]},
+            {"from": "boom", "when": {"status": "completed"}, "to": "failed"},
+            {"from": "fmt", "when": {"status": "completed"}, "to": None},
+        ],
+    }
+    # fmt 的 step 完成进入 formatter（formatter 启动）→ 放行 boom →
+    # boom 完成 → 失败快速终止 → formatter 进程被终止
+    runner.release_on_start = {"fmt__formatter": "boom"}
+    turn_id, row = await run_engine(store, body, runner)
+    assert row["status"] == "failed"
+    assert "fmt__formatter" in runner.terminated  # formatter 进程被终止
+    jobs = await store.list_jobs_by_turn(turn_id)
+    formatter = [j for j in jobs if j["kind"] == "formatter"]
+    assert len(formatter) == 1
+    assert formatter[0]["status"] == "cancelled"
+
+
+# ---- 取消作用域 a：子树递归取消（§8.4 项 6） ----
+
+
+@pytest.mark.asyncio
+async def test_failed_terminate_cancels_descendant_subrounds(store) -> None:
+    """取消作用域 a（§8.4 项 6）：失败快速终止时，其余分支已产生的子轮
+    分支一并被取消（兄弟分支在途 + 其子轮在途 → 全部终止，turn 快速
+    失败）。"""
+    runner = GatedRunner(store)
+    runner.gate("boom")  # 兄弟分支在途挂起
+    runner.gate("s1")  # root 产生的子轮分支在途挂起
+    runner.gate("s2")
+    body = {
+        "name": "subtree-cancel",
+        "entry": "brief",
+        "max_parallel": 4,
+        "steps": {
+            "brief": {"provider": "fake", "config": "任务书", "mode": "parallel"},
+            "boom": {"provider": "fake", "config": "失败分支"},
+            "root": {"provider": "fake", "config": "再分流分支", "mode": "parallel"},
+            "s1": {"provider": "fake", "config": "子轮1"},
+            "s2": {"provider": "fake", "config": "子轮2"},
+        },
+        "transitions": [
+            {"from": "brief", "when": {"status": "completed"}, "to": ["boom", "root"]},
+            {"from": "root", "when": {"status": "completed"}, "to": ["s1", "s2"]},
+            {"from": "s1", "when": {"status": "completed"}, "to": None},
+            {"from": "s2", "when": {"status": "completed"}, "to": None},
+            {"from": "boom", "when": {"status": "completed"}, "to": "failed"},
+        ],
+    }
+    # root 完成产生子轮 s1/s2（wave 2，wave 1 的子轮）→ s1 启动放行
+    # boom → boom 完成 → 失败快速终止（s1 / s2 子轮分支一并终止）
+    runner.release_on_start = {"s1": "boom"}
+    turn_id, row = await run_engine(store, body, runner)
+    assert row["status"] == "failed"
+    assert row["error_code"] == "terminated"
+    assert {"s1", "s2"} <= runner.terminated  # 子轮在途分支被终止
+    jobs = await store.list_jobs_by_turn(turn_id)
+    by_step = {j["step_id"]: j["status"] for j in jobs}
+    assert by_step["s1"] == "cancelled" and by_step["s2"] == "cancelled"
+
+
+# ---- turn 级超时多播终止（§8.4 项 4） ----
+
+
+@pytest.mark.asyncio
+async def test_turn_timeout_terminates_all_parallel_branches(store) -> None:
+    """turn 超时多播（§8.4 项 4 / §4.3.3）：并行两分支同时在途 → turn 级
+    超时到点 → 两个进程都被终止（多播），turn 落 failed(turn_timeout)。"""
+    runner = GatedRunner(store)
+    runner.gate("a")
+    runner.gate("b")
+    body = dispatch_template(mode="parallel", targets=["a", "b"])
+    body["timeout_seconds"] = 1
+    turn_id, row = await run_engine(store, body, runner)
+    assert row["status"] == "failed"
+    assert row["error_code"] == "turn_timeout"
+    assert {"a", "b"} <= runner.terminated  # 两个在途进程都被多播终止
+    jobs = await store.list_jobs_by_turn(turn_id)
+    by_step = {j["step_id"]: j["status"] for j in jobs}
+    assert by_step["a"] == "cancelled" and by_step["b"] == "cancelled"
+
+
+# ---- 标签并行：条件分流 + parallel（§8.4 项 2） ----
+
+
+@pytest.mark.asyncio
+async def test_conditional_fan_out_in_parallel_mode(store) -> None:
+    """条件分流 + 并行（§8.4 项 2）：brief 声明 marker 契约，两条规则按
+    verdict 条件各自分流——命中「通过」分流两支并行执行，另一条规则的
+    目标不进入。"""
+    body = {
+        "name": "label-parallel",
+        "entry": "brief",
+        "steps": {
+            "brief": {
+                "provider": "fake",
+                "config": "评审",
+                "mode": "parallel",
+                "output": {"type": "marker", "name": "verdict", "pattern": "通过|驳回"},
+            },
+            "b1": {"provider": "fake", "config": "通过分支1"},
+            "b2": {"provider": "fake", "config": "通过分支2"},
+            "c": {"provider": "fake", "config": "驳回分支"},
+        },
+        "transitions": [
+            {"from": "brief", "when": {"output.verdict": "通过"}, "to": ["b1", "b2"]},
+            {"from": "brief", "when": {"output.verdict": "驳回"}, "to": "c"},
+            {"from": "b1", "when": {"status": "completed"}, "to": None},
+            {"from": "b2", "when": {"status": "completed"}, "to": None},
+            {"from": "c", "when": {"status": "completed"}, "to": None},
+        ],
+    }
+
+    class MarkerRunner(GatedRunner):
+        """brief 输出 marker 文本并执行契约判定（retry_decider 做 marker
+        提取，供条件规则读取 verdict）。"""
+
+        def texts_for(self, step_id: str) -> list[str]:
+            if step_id == "brief":
+                return ["VERDICT: 通过"]
+            return [f"{step_id} 输出"]
+
+        async def run_job(self, ctx, *, retry_decider=None):
+            outcome = await super().run_job(ctx, retry_decider=retry_decider)
+            if retry_decider is not None and outcome.status == "completed":
+                await retry_decider(ctx)  # 契约提取（失败会落 output_format_error）
+            return outcome
+
+    runner = MarkerRunner(store)
+
+    turn_id, row = await run_engine(store, body, runner)
+    assert row["status"] == "completed"
+    assert {"b1", "b2"} <= {step for step, _ in runner.started}
+    assert "c" not in {step for step, _ in runner.started}  # 未命中的规则不进入
+    b1_start = next(t for step, t in runner.started if step == "b1")
+    b2_finish = next(t for step, t in runner.finished if step == "b2")
+    assert b1_start < b2_finish  # 两支并行重叠
+    jobs = await store.list_jobs_by_turn(turn_id)
+    assert [j["step_id"] for j in jobs] == ["brief", "b1", "b2"]
+
+
+# ---- 跨轮 any 到达（§4.3.2 取消作用域 c 的真实跨轮构造） ----
+
+
+@pytest.mark.asyncio
+async def test_join_any_entry_spares_other_wave_in_flight_branch(store) -> None:
+    """真实跨轮构造（§4.3.2 取消作用域 c）：p 的失败到达先入 X（wave 1），
+    w 经一轮分流产生子轮 r（wave 2），r 的 completed 到达触发 any 进入
+    X——同轮取消只清 wave 2 与 X 的跨轮 pending 激活；与 X 无关的在途
+    分支 q（wave 1）不被取消、照常走完。"""
+    runner = GatedRunner(store)
+    runner.gate("q")  # 与 X 无关的在途分支挂起
+    runner.fail_steps = {"p"}
+    runner.release_when_started = {"x"}
+    body = {
+        "name": "any-cross-real",
+        "entry": "brief",
+        "final_response": {"artifact": "x"},
+        "max_parallel": 4,
+        "steps": {
+            "brief": {"provider": "fake", "config": "任务书", "mode": "parallel"},
+            "p": {"provider": "fake", "config": "失败分支"},
+            "w": {"provider": "fake", "config": "子轮分支", "mode": "parallel"},
+            "q": {"provider": "fake", "config": "无关在途分支"},
+            "r": {"provider": "fake", "config": "子轮后续"},
+            "x": {
+                "provider": "fake",
+                "config": "汇聚",
+                "join": "any",
+                "artifact": {"name": "x"},
+            },
+        },
+        "transitions": [
+            {"from": "brief", "when": {"status": "completed"}, "to": ["p", "w", "q"]},
+            # p 失败 → 失败到达 X（wave 1，不触发 any）
+            {"from": "p", "when": {"status": "failed"}, "to": "x"},
+            # w → [r] 分流（新轮 wave 2）；r 完成 → completed 到达 X（触发 any）
+            {"from": "w", "when": {"status": "completed"}, "to": ["r"]},
+            {"from": "r", "when": {"status": "completed"}, "to": "x"},
+            {"from": "q", "when": {"status": "completed"}, "to": None},
+            {"from": "x", "when": {"status": "completed"}, "to": None},
+        ],
+    }
+    turn_id, row = await run_engine(store, body, runner)
+    assert row["status"] == "completed"
+    jobs = await store.list_jobs_by_turn(turn_id)
+    by_step = {j["step_id"]: j["status"] for j in jobs}
+    assert by_step["q"] == "completed"  # 在途的无关分支不被取消、走完
+    x_jobs = [j for j in jobs if j["step_id"] == "x"]
+    assert len(x_jobs) == 1  # X 只进入一次（r 的到达）
+    assert by_step["x"] == "completed"
+    activations = await store.list_job_activations_by_turn(turn_id)
+    x_acts = [a for a in activations if a["target_step_id"] == "x"]
+    assert sorted(a["state"] for a in x_acts) == ["entered", "voided"]  # 跨轮 pending 作废

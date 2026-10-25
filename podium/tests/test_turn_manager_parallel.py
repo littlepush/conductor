@@ -116,7 +116,9 @@ async def test_resolve_token_per_branch(env) -> None:
 
 @pytest.mark.asyncio
 async def test_cancel_multicasts_to_all_contexts(env) -> None:
-    """取消多播：置位编排句柄标记 + 全部在途上下文逐个下发命令 / 终止进程。"""
+    """取消多播：置位编排句柄标记 + 全部在途上下文逐个下发命令 / 终止进程；
+    返回手段取最高优先级（任一上下文走了命令通道即报 "command"，与遍历
+    顺序无关）。"""
     _store, manager = env
     handle = OrchestrationHandle()
     branch_a = make_ctx("tn_1", "job_a", handle)
@@ -127,9 +129,25 @@ async def test_cancel_multicasts_to_all_contexts(env) -> None:
     manager.adopt_job_context(branch_b)
     via = await manager.cancel(branch_a)
     assert handle.user_cancel_requested is True
-    assert via == "command"  # 有连接的分支走命令路径
+    assert via == "command"  # 有连接的分支走命令路径（优先级最高）
     assert branch_a.connection.sent[0]["cmd"] == "cancel_turn"
     assert branch_b.process.killed is True  # 无连接分支 SIGTERM 兜底
+
+
+@pytest.mark.asyncio
+async def test_cancel_via_sigterm_when_no_connection(env) -> None:
+    """全部上下文均无活动连接：多播 SIGTERM 兜底，返回 "sigterm"。"""
+    _store, manager = env
+    handle = OrchestrationHandle()
+    branch_a = make_ctx("tn_1", "job_a", handle)
+    branch_b = make_ctx("tn_1", "job_b", handle)
+    branch_a.process = _FakeProcess()
+    branch_b.process = _FakeProcess()
+    manager.adopt_job_context(branch_a)
+    manager.adopt_job_context(branch_b)
+    via = await manager.cancel(branch_a)
+    assert via == "sigterm"
+    assert branch_a.process.killed is True and branch_b.process.killed is True
 
 
 @pytest.mark.asyncio

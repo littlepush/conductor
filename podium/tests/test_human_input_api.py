@@ -41,6 +41,32 @@ FREE_TEMPLATE = {
     "transitions": [{"from": "note", "when": {"status": "completed"}, "to": None}],
 }
 
+DUAL_HUMAN_TEMPLATE = {
+    "name": "dual-human",
+    "entry": "brief",
+    "final_response": {"artifact": "out"},
+    "steps": {
+        "brief": {"provider": "fake", "config": "任务书", "mode": "parallel"},
+        "ask1": {
+            "type": "human",
+            "config": "确认一",
+            "output": {"type": "marker", "name": "v1", "pattern": "通过|驳回"},
+        },
+        "ask2": {
+            "type": "human",
+            "config": "确认二",
+            "output": {"type": "marker", "name": "v2", "pattern": "通过|驳回"},
+        },
+        "join": {"provider": "fake", "config": "汇总", "artifact": {"name": "out"}},
+    },
+    "transitions": [
+        {"from": "brief", "when": {"status": "completed"}, "to": ["ask1", "ask2"]},
+        {"from": "ask1", "when": {"output.v1": "通过"}, "to": "join"},
+        {"from": "ask2", "when": {"output.v2": "通过"}, "to": "join"},
+        {"from": "join", "when": {"status": "completed"}, "to": None},
+    ],
+}
+
 
 class ScriptRunner:
     """agent 步骤替身：done 步骤输出固定文本（经真实 spawn 的场景为 fake agent）。"""
@@ -290,6 +316,57 @@ async def test_cancel_api_during_human_wait(podium_config, tmp_path) -> None:
         assert row["status"] == "cancelled"
         jobs = await pod.store.list_jobs_by_turn(turn_id)
         assert jobs[0]["status"] == "cancelled"
+
+
+@pytest.mark.asyncio
+async def test_dual_human_parallel_steps_each_submit_wakes_its_own_waiter(
+    podium_config, tmp_path
+) -> None:
+    """并行双人工步骤（§8.4 项 12 / T3 多在途）：两个 human 分支同时等待，
+    逐个经端点提交——每次提交按 job 精确唤醒各自的等待器，turn 正常完成
+    （不会被「候选等待器多于一个」卡成永久 running）。"""
+    async with running_podium(podium_config) as pod:
+        await create_template(pod, DUAL_HUMAN_TEMPLATE)
+        install_runner(pod)
+        session_id = await make_session(pod.store, default_provider="fake")
+        status, body = await http_json(
+            "POST",
+            f"{pod.base_url}/api/sessions/{session_id}/turns",
+            json={"conductor_template": "dual-human", "text": "x", "workdir": str(tmp_path)},
+        )
+        assert status == 202
+        turn_id = body["turn_id"]
+        # 等两个 human job 都进入等待（并行波各自等待）
+        for _ in range(200):
+            jobs = await pod.store.list_jobs_by_turn(turn_id)
+            waiting = [j for j in jobs if j["status"] == "waiting_human"]
+            if len(waiting) == 2:
+                break
+            await asyncio.sleep(0.05)
+        else:
+            raise AssertionError("两个人工步骤未同时进入等待")
+        url = f"{pod.base_url}/api/sessions/{session_id}/turns/{turn_id}/human-input"
+        # 第一次提交：唤醒其中一个等待器（端点按 job 精确归属）
+        status, _ = await http_json("POST", url, json={"text": "同意一", "verdict": "通过"})
+        assert status == 202
+        # 第二次提交：唤醒另一个等待器
+        status, _ = await http_json("POST", url, json={"text": "同意二", "verdict": "通过"})
+        assert status == 202
+        row = await wait_turn(pod, turn_id)
+        assert row["status"] == "completed"
+        jobs = await pod.store.list_jobs_by_turn(turn_id)
+        by_step = {j["step_id"]: j["status"] for j in jobs}
+        assert by_step["ask1"] == "completed" and by_step["ask2"] == "completed"
+        assert by_step["join"] == "completed"
+        # 各自的物化消息归因各自的 job（互不串扰）
+        ask_jobs = [j for j in jobs if j["step_id"] in ("ask1", "ask2")]
+        texts = {}
+        for job in ask_jobs:
+            msgs = await pod.store.list_job_messages(
+                turn_id, job["job_id"], role="user", origin="human"
+            )
+            texts[job["step_id"]] = msgs[0]["content_text"] if msgs else None
+        assert sorted(texts.values()) == ["同意一", "同意二"]
 
 
 @pytest.mark.asyncio
