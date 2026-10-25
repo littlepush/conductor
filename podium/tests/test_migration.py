@@ -57,7 +57,14 @@ CREATE TABLE metadata_snapshots (
     payload_json TEXT NOT NULL, collected_at TEXT NOT NULL);
 """
 
-NEW_TABLES = ("templates", "jobs", "artifacts", "job_transitions", "job_activations")
+NEW_TABLES = (
+    "templates",
+    "jobs",
+    "artifacts",
+    "job_transitions",
+    "job_activations",
+    "queued_tasks",
+)
 OLD_TABLES = (
     "meta",
     "sessions",
@@ -257,6 +264,22 @@ async def _make_v4_db(path: Path) -> None:
         await conn.commit()
 
 
+async def _make_v5_db(path: Path) -> None:
+    """造一个 v5 形态的库：按当前完整 schema 建齐后，移除 v6 才有的
+    queued_tasks（表与索引）并把版本号写回 5，插入一条存量 turn 数据。"""
+    async with aiosqlite.connect(path) as conn:
+        await conn.executescript(_SCHEMA_SQL)
+        await conn.execute("DROP TABLE IF EXISTS queued_tasks")
+        await conn.execute("DROP INDEX IF EXISTS idx_queued_tasks_session")
+        await conn.execute("INSERT INTO meta(key, value) VALUES ('schema_version', '5')")
+        await conn.execute(
+            "INSERT INTO turns(turn_id, session_id, provider, workdir, prompt_json,"
+            " status, created_at) VALUES ('tn_v5', 'cs_v5', 'fake', '/w', '[]',"
+            " 'completed', 't1')"
+        )
+        await conn.commit()
+
+
 @pytest.mark.asyncio
 async def test_v5_migration_adds_job_activations(tmp_path: Path) -> None:
     """v4 → v5：新增 job_activations 表（激活登记），存量数据原样保留、
@@ -267,7 +290,7 @@ async def test_v5_migration_adds_job_activations(tmp_path: Path) -> None:
     await db.connect()
     await db.init_schema()
     conn = db.connection
-    assert await read_schema_version(path) == 5
+    assert await read_schema_version(path) == 6
     assert "job_activations" in await _table_names(conn)
     # 建表形态：state 枚举承载列与登记字段齐全
     columns = await _columns(conn, "job_activations")
@@ -285,20 +308,62 @@ async def test_v5_migration_adds_job_activations(tmp_path: Path) -> None:
         assert await cursor.fetchall() == [("tn_v4", "completed")]
     # 幂等：再次 init_schema 不变化
     await db.init_schema()
-    assert await read_schema_version(path) == 5
+    assert await read_schema_version(path) == 6
     await db.close()
 
 
 @pytest.mark.asyncio
-async def test_fresh_db_is_v5(tmp_path: Path) -> None:
-    """新库直接建出最新 schema（13 张表 + schema_version=5 + 三列新字段）。"""
+async def test_v6_migration_adds_queued_tasks(tmp_path: Path) -> None:
+    """v5 → v6：新增 queued_tasks 表（会话内任务排队队列），存量数据原样
+    保留、再启动幂等。"""
+    path = tmp_path / "v5.db"
+    await _make_v5_db(path)
+    db = Database(path)
+    await db.connect()
+    await db.init_schema()
+    conn = db.connection
+    assert await read_schema_version(path) == 6
+    assert "queued_tasks" in await _table_names(conn)
+    # 建表形态：发布参数、原始 prompt 块、模板快照与排序键齐全
+    columns = await _columns(conn, "queued_tasks")
+    for name in (
+        "queue_id",
+        "session_id",
+        "provider",
+        "agent",
+        "thought_level",
+        "workdir",
+        "prompt_json",
+        "template_name",
+        "template_version",
+        "template_json",
+        "created_at",
+    ):
+        assert name in columns
+    # 会话索引建出
+    async with conn.execute(
+        "SELECT name FROM sqlite_master WHERE type = 'index' AND name = 'idx_queued_tasks_session'"
+    ) as cursor:
+        assert await cursor.fetchone() is not None
+    # 存量数据没被改动（v5 的 turn 行原样在）
+    async with conn.execute("SELECT turn_id, status FROM turns") as cursor:
+        assert await cursor.fetchall() == [("tn_v5", "completed")]
+    # 幂等：再次 init_schema 不变化
+    await db.init_schema()
+    assert await read_schema_version(path) == 6
+    await db.close()
+
+
+@pytest.mark.asyncio
+async def test_fresh_db_is_latest(tmp_path: Path) -> None:
+    """新库直接建出最新 schema（14 张表 + schema_version=6 + 三列新字段）。"""
     path = tmp_path / "fresh.db"
     db = Database(path)
     await db.connect()
     await db.init_schema()
     names = await _table_names(db.connection)
     assert set(OLD_TABLES) | set(NEW_TABLES) <= names
-    assert await read_schema_version(path) == 5
+    assert await read_schema_version(path) == 6
     job_columns = await _columns(db.connection, "jobs")
     turn_columns = await _columns(db.connection, "turns")
     assert "wait_kind" in job_columns
@@ -316,7 +381,7 @@ async def test_v1_migration_preserves_data(tmp_path: Path) -> None:
     await db.connect()
     await db.init_schema()
     conn = db.connection
-    assert await read_schema_version(path) == 5
+    assert await read_schema_version(path) == 6
     assert set(NEW_TABLES) <= await _table_names(conn)
     # turns：行数与旧行内容逐列一致；新列取缺省值
     async with conn.execute("SELECT * FROM turns ORDER BY turn_id") as cursor:
@@ -382,7 +447,7 @@ async def test_v1_migration_idempotent(tmp_path: Path) -> None:
     await db2.connect()
     await db2.init_schema()
     conn = db2.connection
-    assert await read_schema_version(path) == 5
+    assert await read_schema_version(path) == 6
     assert await _table_names(conn) == names_before
     async with conn.execute("SELECT COUNT(*) FROM turns") as cursor:
         assert (await cursor.fetchone())[0] == turns_before
@@ -429,7 +494,7 @@ async def test_v1_migration_failure_leaves_db_intact(tmp_path: Path, monkeypatch
     db2 = Database(path)
     await db2.connect()
     await db2.init_schema()
-    assert await read_schema_version(path) == 5
+    assert await read_schema_version(path) == 6
     async with db2.connection.execute("SELECT COUNT(*) FROM turns") as cursor:
         assert (await cursor.fetchone())[0] == 2
     await db2.close()
@@ -503,7 +568,7 @@ async def test_v3_migration_adds_three_columns(tmp_path: Path) -> None:
     await db.connect()
     await db.init_schema()
     conn = db.connection
-    assert await read_schema_version(path) == 5
+    assert await read_schema_version(path) == 6
     job_columns = await _columns(conn, "jobs")
     turn_columns = await _columns(conn, "turns")
     assert "wait_kind" in job_columns
@@ -556,7 +621,7 @@ async def test_v3_migration_idempotent(tmp_path: Path) -> None:
     await db2.connect()
     await db2.init_schema()
     conn = db2.connection
-    assert await read_schema_version(path) == 5
+    assert await read_schema_version(path) == 6
     assert await _columns(conn, "jobs") == job_columns
     assert await _columns(conn, "turns") == turn_columns
     # 每列只出现一次（没有重复加列）
@@ -578,7 +643,7 @@ async def test_v1_upgrade_also_gets_three_columns(tmp_path: Path) -> None:
     await db.connect()
     await db.init_schema()
     conn = db.connection
-    assert await read_schema_version(path) == 5
+    assert await read_schema_version(path) == 6
     job_columns = await _columns(conn, "jobs")
     turn_columns = await _columns(conn, "turns")
     assert "wait_kind" in job_columns

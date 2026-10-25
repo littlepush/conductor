@@ -144,7 +144,7 @@ class Store:
         return [_row_to_dict(row, cursor) for row in rows], total
 
     async def delete_session_cascade(self, session_id: str) -> int:
-        """级联硬删会话（turn / 消息 / 工具调用 / 事件 / binding 一并清）。
+        """级联硬删会话（turn / 消息 / 工具调用 / 事件 / binding / 排队任务一并清）。
 
         调用方必须已持有该 session 的发布锁（D13）并确认无在途 turn。
         返回删除的 turn 行数（0 = 会话不存在，供上层判 404）。
@@ -153,7 +153,7 @@ class Store:
             "SELECT COUNT(*) FROM turns WHERE session_id = ?", (session_id,)
         )
         turn_count = (await cursor.fetchone())[0]
-        for table in ("messages", "tool_calls", "events", "jobs", "artifacts"):
+        for table in ("messages", "tool_calls", "events", "jobs", "artifacts", "queued_tasks"):
             await self._conn.execute(f"DELETE FROM {table} WHERE session_id = ?", (session_id,))
         # job_transitions 没有 session_id 列（§7），按本会话的 turn 行级联清
         # （必须在删 turns 之前做子查询；NOT IN 一并清掉孤儿行）
@@ -167,6 +167,94 @@ class Store:
             await self._conn.execute(f"DELETE FROM {table} WHERE session_id = ?", (session_id,))
         await self._commit()
         return turn_count
+
+    # ---- 排队任务（queued_tasks；会话忙时的待发布请求，设计 §4.2） ----
+
+    async def insert_queued_task(
+        self,
+        *,
+        queue_id: str,
+        session_id: str,
+        workdir: str,
+        prompt_blocks: list[dict[str, Any]],
+        created_at: str,
+        provider: str | None = None,
+        agent: str | None = None,
+        thought_level: str | None = None,
+        template_name: str | None = None,
+        template_version: int | None = None,
+        template_json: str | None = None,
+    ) -> None:
+        """插入排队任务行（出队前不是 turn、不产生消息）。
+
+        prompt_blocks 存用户原始输入的 prompt 块（内容不加工）；模板三列
+        为入队时冻结的快照（简单任务全 NULL）。一个会话可同时持有任意多个
+        排队行（主键是 queue_id，session_id 不设唯一约束）。
+        """
+        await self._conn.execute(
+            "INSERT INTO queued_tasks(queue_id, session_id, provider, agent, thought_level,"
+            " workdir, prompt_json, template_name, template_version, template_json, created_at)"
+            " VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+            (
+                queue_id,
+                session_id,
+                provider,
+                agent,
+                thought_level,
+                workdir,
+                json.dumps(prompt_blocks, ensure_ascii=False),
+                template_name,
+                template_version,
+                template_json,
+                created_at,
+            ),
+        )
+        await self._commit()
+
+    async def get_queued_task(self, queue_id: str) -> dict[str, Any] | None:
+        """按 id 取排队任务行（无则 None）。"""
+        async with self._conn.execute(
+            "SELECT * FROM queued_tasks WHERE queue_id = ?", (queue_id,)
+        ) as cursor:
+            row = await cursor.fetchone()
+        return _row_to_dict(row, cursor) if row is not None else None
+
+    async def list_queued_tasks(self, session_id: str) -> list[dict[str, Any]]:
+        """会话的排队任务全量列表（FIFO：队首在前；ORDER BY created_at, rowid）。
+
+        rowid 作为同一毫秒内多条入队的稳定排序依据（设计 §4.2）。
+        """
+        async with self._conn.execute(
+            "SELECT * FROM queued_tasks WHERE session_id = ? ORDER BY created_at ASC, rowid ASC",
+            (session_id,),
+        ) as cursor:
+            rows = await cursor.fetchall()
+        return [_row_to_dict(row, cursor) for row in rows]
+
+    async def count_queued_tasks(self, session_id: str) -> int:
+        """会话的排队任务数量（队列非空判定与 queued_count 字段用）。"""
+        async with self._conn.execute(
+            "SELECT COUNT(*) FROM queued_tasks WHERE session_id = ?", (session_id,)
+        ) as cursor:
+            return (await cursor.fetchone())[0]
+
+    async def get_head_queued_task(self, session_id: str) -> dict[str, Any] | None:
+        """会话排队队列的队首（出队候选；队列空返回 None）。"""
+        async with self._conn.execute(
+            "SELECT * FROM queued_tasks WHERE session_id = ?"
+            " ORDER BY created_at ASC, rowid ASC LIMIT 1",
+            (session_id,),
+        ) as cursor:
+            row = await cursor.fetchone()
+        return _row_to_dict(row, cursor) if row is not None else None
+
+    async def delete_queued_task(self, queue_id: str) -> bool:
+        """删除排队任务行（出队与撤销都是删行；行不存在返回 False）。"""
+        cursor = await self._conn.execute(
+            "DELETE FROM queued_tasks WHERE queue_id = ?", (queue_id,)
+        )
+        await self._commit()
+        return bool(cursor.rowcount)
 
     # ---- turn ----
 

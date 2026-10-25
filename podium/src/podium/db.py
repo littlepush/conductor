@@ -13,6 +13,8 @@ v2 旧库启动时补建 messages 去重唯一索引（v2→v3）；v3 旧库启
 turns.resumed_from。三列都可空，旧行 NULL 即缺省值，无破坏性迁移。
 v4 旧库启动时补建 job_activations 表（v4→v5，编排汇聚的激活登记）：纯新表、
 不碰存量数据，建表语句在上面的完整 schema 里（IF NOT EXISTS，重复执行无害）。
+v5 旧库启动时补建 queued_tasks 表（v5→v6，会话内任务排队队列）：同样是纯新表，
+不碰存量数据，建表语句在上面的完整 schema 里（IF NOT EXISTS，重复执行无害）。
 
 本模块只管连接、建表与迁移；业务表读写属于 store 仓储层（唯一碰 SQL 的模块）。
 
@@ -30,7 +32,7 @@ from pathlib import Path
 
 import aiosqlite
 
-SCHEMA_VERSION = 5
+SCHEMA_VERSION = 6
 
 _SCHEMA_SQL = """
 CREATE TABLE IF NOT EXISTS meta (
@@ -174,6 +176,22 @@ CREATE TABLE IF NOT EXISTS job_activations (
     created_at     TEXT NOT NULL
 );
 CREATE INDEX IF NOT EXISTS idx_job_activations_turn ON job_activations(turn_id, seq);
+
+CREATE TABLE IF NOT EXISTS queued_tasks (
+    queue_id        TEXT PRIMARY KEY,   -- qu_ + 小写 ULID
+    session_id      TEXT NOT NULL,
+    provider        TEXT,               -- 已解析（发布参数或缺省回退后的值）
+    agent           TEXT,
+    thought_level   TEXT,
+    workdir         TEXT NOT NULL,      -- 已解析并校验存在的目录
+    prompt_json     TEXT NOT NULL,      -- 用户原始输入的 prompt 块（内容不加工）
+    -- 编排模板快照（入队时冻结；简单任务三列全 NULL）
+    template_name     TEXT,
+    template_version  INTEGER,
+    template_json     TEXT,
+    created_at      TEXT NOT NULL       -- FIFO 排序键
+);
+CREATE INDEX IF NOT EXISTS idx_queued_tasks_session ON queued_tasks(session_id, created_at);
 
 CREATE TABLE IF NOT EXISTS messages (
     id                   INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -428,6 +446,12 @@ class Database:
             await self._add_column_if_missing("turns", "resumed_from", "TEXT")
         if version is not None and version < 5:
             # v4 → v5：新增 job_activations 表（激活登记，编排汇聚 T1）。
+            # 纯新表、不碰存量数据：建表语句在上面的完整 schema 里
+            # （IF NOT EXISTS，重复执行无害），这里无需额外迁移语句，
+            # 版本号在函数末尾统一写回。
+            pass
+        if version is not None and version < 6:
+            # v5 → v6：新增 queued_tasks 表（会话内任务排队队列，设计 §4.2）。
             # 纯新表、不碰存量数据：建表语句在上面的完整 schema 里
             # （IF NOT EXISTS，重复执行无害），这里无需额外迁移语句，
             # 版本号在函数末尾统一写回。

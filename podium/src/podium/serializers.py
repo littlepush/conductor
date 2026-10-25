@@ -102,6 +102,30 @@ def message_to_api(row: dict[str, Any]) -> dict[str, Any]:
     }
 
 
+def queued_task_to_api(row: dict[str, Any]) -> dict[str, Any]:
+    """排队任务行 → API 形态（§4.9 item；prompt 返回用户原始输入的完整块）。
+
+    prompt_json 解析为块数组（前端回填输入框的数据源）；模板只给快照标识
+    conductor_template = {name, version}（模板本体不外露，与 turn 详情同
+    口径），简单任务为 null。
+    """
+    return {
+        "queue_id": row["queue_id"],
+        "session_id": row["session_id"],
+        "created_at": row["created_at"],
+        "provider": row["provider"],
+        "agent": row["agent"],
+        "thought_level": row["thought_level"],
+        "workdir": row["workdir"],
+        "prompt": json.loads(row["prompt_json"]),
+        "conductor_template": (
+            {"name": row["template_name"], "version": row["template_version"]}
+            if row["template_name"] is not None
+            else None
+        ),
+    }
+
+
 def tool_call_to_api(row: dict[str, Any], *, include_raw: bool) -> dict[str, Any]:
     """工具调用行 → API 形态（raw 默认不返回，显式 ?include=raw 才含，§8.1）。"""
     result = {
