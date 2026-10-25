@@ -355,7 +355,7 @@ async def test_v6_migration_adds_queued_tasks(tmp_path: Path) -> None:
 
 
 @pytest.mark.asyncio
-async def test_fresh_db_is_v5(tmp_path: Path) -> None:
+async def test_fresh_db_is_latest(tmp_path: Path) -> None:
     """新库直接建出最新 schema（14 张表 + schema_version=6 + 三列新字段）。"""
     path = tmp_path / "fresh.db"
     db = Database(path)

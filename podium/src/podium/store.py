@@ -176,7 +176,7 @@ class Store:
         queue_id: str,
         session_id: str,
         workdir: str,
-        prompt_blocks: list[dict],
+        prompt_blocks: list[dict[str, Any]],
         created_at: str,
         provider: str | None = None,
         agent: str | None = None,
@@ -240,8 +240,13 @@ class Store:
 
     async def get_head_queued_task(self, session_id: str) -> dict[str, Any] | None:
         """会话排队队列的队首（出队候选；队列空返回 None）。"""
-        rows = await self.list_queued_tasks(session_id)
-        return rows[0] if rows else None
+        async with self._conn.execute(
+            "SELECT * FROM queued_tasks WHERE session_id = ?"
+            " ORDER BY created_at ASC, rowid ASC LIMIT 1",
+            (session_id,),
+        ) as cursor:
+            row = await cursor.fetchone()
+        return _row_to_dict(row, cursor) if row is not None else None
 
     async def delete_queued_task(self, queue_id: str) -> bool:
         """删除排队任务行（出队与撤销都是删行；行不存在返回 False）。"""
