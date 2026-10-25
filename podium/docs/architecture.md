@@ -31,7 +31,8 @@ podium/
 │   ├── auth.py               # 访问控制中间件：health 放行 → 内部端点 D15+D16 → 对外 D5
 │   ├── bus.py                # 进程内分发总线（订阅者对象 + 溢出回调）
 │   ├── aggregator.py         # §5.5 聚合规范服务端实现 + tool_call 快照映射
-│   ├── turn_manager.py       # 发布 / 登记 / 取消 / 启动恢复 / 关停（执行委托 conductor.jobs / engine）
+│   ├── turn_manager.py       # 发布 / 登记 / 取消 / 启动恢复 / 关停（执行委托 conductor.jobs / engine）；publish_or_enqueue 统一发布入口与终态排空钩子
+│   ├── queue_manager.py      # 排队队列管理（设计 §4）：入队 / 排空 / 立刻执行（抢占）/ 撤销 / 优先标记 / 出队失败收尾
 │   ├── conductor/            # 编排执行体（WBS C0–C3）
 │   │   ├── engine.py         # 编排状态机：四段拼接 → 就绪队列调度（T2 分流轮：扫描式取用 / join 前向等待 / 轮收尾 / 死锁防护）→ 契约提取 → 转移评估（操作符体系 / continue 连续评估）→ 终态（C3；T2 分流交付）
 │   │   ├── jobs.py           # JobRunner：按 job 粒度 spawn / 监控 / 对账 / 冲刷（含格式修复重跑框架）
@@ -42,9 +43,9 @@ podium/
 │   │   ├── turn_exit.py      # turn 终态分类：异常收尾的判定与种类（含 to:"failed" 的排除）
 │   │   ├── resume.py         # 异常收尾后的接续：模板属性取值 + 断开步骤推导 + 接续链读取（产物 / 转移审计）+ 接续判定
 │   │   └── artifacts.py      # 产物写入（overwrite / append / 2 MiB，接续链内累积）与 format 运行期校验（WBS C3）
-│   ├── store.py              # 仓储层（唯一碰 SQL）：七张业务表 + meta 元信息表读写
+│   ├── store.py              # 仓储层（唯一碰 SQL）：业务表 + meta 元信息表读写（含 queued_tasks 排队表与 create_failed_turn 收尾）
 │   ├── db.py                 # aiosqlite 连接 + schema 初始化 + schema_version
-│   ├── ids.py                # ULID（与 baton 同规格独立实现）+ cs_/tn_/cmd_/sub_ 前缀
+│   ├── ids.py                # ULID（与 baton 同规格独立实现）+ cs_/tn_/cmd_/sub_/qu_ 前缀
 │   ├── logging_setup.py      # 轮转文件日志 + 人类可读启动信息 + 访问日志（不含查询串）
 │   ├── metadata_service.py   # provider metadata 采集编排（缓存 / 合并 / 兜底）
 │   ├── serializers.py        # 行序列化（DB 行 → API/推送帧；internal 与 api 共用）
@@ -57,7 +58,8 @@ podium/
 │       ├── errors.py         # 统一错误形态与分页解析
 │       ├── serializers.py    # 会话组装 + 发布参数解析（text|prompt / workdir 校验）
 │       ├── sessions.py       # POST 创建（必带首 turn）/ 列表 / 详情 / DELETE 级联
-│       ├── turns.py          # 追加 / 列表 / 详情 / 取消（历史查询在 history）
+│       ├── turns.py          # 追加（忙时入队，双形态 202）/ 列表 / 详情 / 取消（历史查询在 history）
+│       ├── queue.py          # 排队队列：GET 列表 / POST run（抢占）/ DELETE 撤销
 │       ├── history.py        # messages / tool_calls / events 查询
 │       └── providers.py      # providers 三接口（路由；采集在 metadata_service）
 └── tests/
@@ -104,7 +106,17 @@ baton 进程退出 ──▶ JobRunner 监控 ──▶ 等事件流排空（连
                                             → 终态落库 → turn 帧（终态）→ 释放映射/令牌/锁
 ```
 
-客户端实时订阅：`/ws/client` 连接即发 hello → subscribe 登记 → bus 按 session/turn 键扇出 event/message/turn 帧 → 慢消费者（队列 1000 溢出）发 slow_consumer 帧后断开。
+客户端实时订阅：`/ws/client` 连接即发 hello → subscribe 登记 → bus 按 session/turn 键扇出 event/message/turn/queue 帧 → 慢消费者（队列 1000 溢出）发 slow_consumer 帧后断开。
+
+排队调度（设计 §4，queued tasks）：`turn_manager.publish_or_enqueue` 是统一
+发布入口——锁内查在途：忙（或队列非空）→ 写入 `queued_tasks` 表并广播
+queue{enqueue} 帧；空闲且队列空 → 走既有无锁内核直接发布。排空（QueueManager）
+有三个触发点：① turn 终态钩子（简单 turn 在 `TurnManager._finalize`、编排
+turn 在 `Engine._finalize_turn`，均经 `drain_queue` 取会话锁）；② 发布入口的
+空闲竞态分支（终态落库与排空之间的窗口，保 FIFO）；③ 启动排空（D14 恢复之后，
+对「有排队且无在途」的会话各排空一次）。出队 = 删行 + 以存储参数复用无锁内核
+走正常发布流程；立刻执行（run_now）忙时置内存态优先标记并触发既有取消，撤销
+（withdraw）删行。
 
 ## 4. turn 状态机与退出码对账
 
@@ -168,7 +180,7 @@ pause 等待（步骤声明 `on_human_request: "pause"`）：baton 挂起上报
 
 ## 5. 数据模型与写入时机
 
-13 张表（12 张业务表 + meta 元信息表；`meta.schema_version=5`）：`meta` / `sessions` / `bindings` / `turns` / `messages` / `tool_calls` / `events` / `metadata_snapshots` / `templates` / `jobs` / `artifacts` / `job_transitions` / `job_activations`（编排 4 表见设计文档 §7）。
+14 张表（13 张业务表 + meta 元信息表；`meta.schema_version=6`）：`meta` / `sessions` / `bindings` / `turns` / `messages` / `tool_calls` / `events` / `metadata_snapshots` / `templates` / `jobs` / `artifacts` / `job_transitions` / `job_activations`（编排 4 表见设计文档 §7）/ `queued_tasks`（排队任务，设计 §4.2）。
 
 > schema 演进（启动时按版本号守卫自动迁移，可重复执行）：
 > - 1 → 2（2026-10-19，C0）：新增编排 4 表；`turns` 建新表复制（加 `mode` /
@@ -185,6 +197,10 @@ pause 等待（步骤声明 `on_human_request: "pause"`）：baton 挂起上报
 > - 4 → 5（2026-10-25，编排汇聚 T1）：新增 `job_activations` 表（激活
 >   登记：turn_id / seq / wave_seq / source_job_id / target_step_id /
 >   state / created_at）。纯新表，不碰存量数据。
+> - 5 → 6（2026-10-26，会话内任务排队队列）：新增 `queued_tasks` 表
+>   （queue_id 主键 / session_id / provider / agent / thought_level /
+>   workdir / prompt_json / template_name / template_version /
+>   template_json / created_at + 会话索引）。纯新表，不碰存量数据。
 
 | 数据 | 写入时机 | 说明 |
 | --- | --- | --- |
@@ -198,6 +214,8 @@ pause 等待（步骤声明 `on_human_request: "pause"`）：baton 挂起上报
 | turns 终态 | turn_finished 先行置态 + 进程退出对账（权威） | `finished_at` 取退出时刻；人工请求收尾另由引擎写终态与回复（completed + stop_reason=human_request） |
 | turns.resumed_from | 发布新 turn 时（接续判定通过才写） | 接续链上指向的上一环 turn 标识；不是接续出来的 turn 为 NULL（判定见 templates.md §8.5） |
 | metadata_snapshots | 采集成功后（全量行 + 逐条目行） | TTL 300s，refresh 跳读 |
+| queued_tasks | 发布请求在会话忙（或队列非空）时写入（锁内同步，202 返回前完成）；出队与撤销都是删行 | 排队行的存在性即等待状态（行在 = 在等）：存已解析的发布参数 + 用户原始输入的 prompt 块 + 入队时冻结的模板快照；会话级联删除时一并清掉 |
+| turns（failed，出队失败） | 排队任务出队后发布失败时由排空逻辑经 `store.create_failed_turn` 显式构造（与 user 消息同一事务） | `error_code=dequeue_failed`；不经发布路径，让失败可见于历史而不是无声消失 |
 
 ## 6. 安全模型
 
@@ -238,6 +256,11 @@ pause 等待（步骤声明 `on_human_request: "pause"`）：baton 挂起上报
 | P1.5 | **schema v4：加三列可空字段** | `jobs.wait_kind` / `jobs.waiting_request_json` / `turns.resumed_from`——agent 发起的人工请求与异常收尾后的接续共用（P3 写前两列、P4 写第三列）；存量库启动时按版本号守卫自动加列，旧行 NULL 即缺省值，无破坏性迁移；本阶段只建列结构不写数据，取值随 P3 / P4 阶段写入 |
 | P3 | **pause 等待落地（两类等待按 wait_kind 分流）** | 步骤属性 `on_human_request` 放开 `pause`（静态校验只允许 terminate / pause，另有步骤级提问次数上限 `max_human_requests`，缺省 3，超限改走 terminate）；job 进 `waiting_human`（`wait_kind=agent_question`，请求原文写 `waiting_request_json`），等待期间进程不退出、turn 保持 running；human-input 端点按 `wait_kind` 分成两条路径（declared 现状路径 / agent_question 透传路径：choice ∈ options 校验 + job 回写 running + 下发 action=answer）；提问次数按 turn + 步骤计数（重发不重复计）；启动恢复按 `wait_kind` 分流（declared 保持等待，agent_question 置 incomplete）；序列化层加 `waiting_request_json` → `waiting_request` 的解析映射 |
 | P4 | **异常收尾后的接续（resume）落地** | 新增 `conductor/resume.py`：模板属性 `on_abnormal_exit`（restart 缺省 / resume）与 `max_resume_depth`（接续链长度上限，缺省 3）；断开步骤推导（目标未达成且尚有出向转移，`to:"failed"` 的显式失败终止不列入）；接续判定六条（模板声明 / 上一环 turn 异常收尾 / 有断开步骤 / 模板快照一致 / 接续链未超上限 / 断开步骤声明的 key 有值）；`turns.resumed_from` 写上一环 turn；引擎支持从断开步骤起跑（四段拼接的用户输入取本次新输入，上一步骤输出取进入断开步骤那条规则的来源 job 输出，额外补充的信息按声明的 key 取链上的继承值）；产物跨 turn 继承与 append 的累积范围修订为「本接续链内」；循环预算按链上全部环节累计重建 |
+| Q1 | **schema v6：新增 queued_tasks 表** | 会话内任务排队队列的存储层（纯新增表，不碰存量数据）；`ids.py` 加 `new_queue_id`（qu_ 前缀）；store 加排队 CRUD（FIFO：created_at + rowid 稳定序）与级联删除扩展 |
+| Q2 | **发布入口拆无锁内核（行为保持）** | `open_turn` / `publish_orchestrated_turn` 拆出 `_open_turn_locked` / `_publish_orchestrated_locked`（公开方法取 D13 锁后调用，登记逻辑逐字迁移）；内核支持预生成 turn_id（dequeue 帧先于 pending 帧）；全量既有测试零修改通过 |
+| Q3 | **QueueManager 与调度完整链路** | 新增 `queue_manager.py`（入队 / 排空 / run_now 抢占 / withdraw / 优先标记生命周期 / 出队失败经 create_failed_turn 收尾）；`publish_or_enqueue` 统一发布入口（含「空闲但队列非空」的 FIFO 竞态分支）；`_finalize` 与 `Engine._finalize_turn` 末尾终态钩子；启动排空（server_base_url 就绪后，出队桥接载荷需要它——设计字面为「起监听之前」，实现为 base_url 就绪后的次优位置，语义等价且与锁串行不引入竞态）；DELETE 会话清除优先标记；bus 的 turn_id 改可选（会话作用域 queue 帧扇出） |
+| Q4 | **API 与 WS 接线（破坏性变更）** | `api/queue.py`（GET 列表全量无分页 + preferred 合并 / POST run 三形态 202：pending / preempting / failed / DELETE 撤销）；`append_turn` 改走 publish_or_enqueue 双形态响应——**忙时 409 session_busy 改为 202 入队**（api.md §1.2 / §4.2 已标注）；会话详情加 `queued_count`（列表接口不携带，避免恒为 0 的假数据）；provider / workdir 缺省回退与编排步骤 provider 检查保持 API 层 pre-lock 权威路径，入口内解析仅作防御性兜底 |
+| Q5 | **e2e 四路径与文档同步** | fake_baton_ws 全链路：主路径（入队期间队列 item 为用户原始输入、出队后桥接含上一轮 response_text——get_last_turn 语义经队列透明）/ 抢占（等待 attach 完成后再 run，保证取消走命令路径）/ 撤销（历史无残留）/ 重启（持久化行 + 启动排空；优雅关停期间终态钩子会排空队列，故用持久化行构造确定性场景）；本文与 api.md / README.md 按 §9 演进规划更新 |
 
 ## 8. 与 baton 的依赖边界
 

@@ -77,16 +77,40 @@ curl -X POST http://127.0.0.1:4099/api/sessions \
 只校验非空字符串、值内容透传不校验——无法生效时 baton 上报
 `thought_level_apply_failed` error 事件后降级继续，turn 不会因此中断。
 
-向同一会话追加 turn（provider / workdir 省略时回退会话缺省值）：
+向同一会话追加 turn（provider / workdir 省略时回退会话缺省值）。**会话忙
+（任务运行中）时不再返回 409，而是自动进入排队队列**：
 
 ```bash
 curl -X POST http://127.0.0.1:4099/api/sessions/cs_xxx/turns \
   -H 'Content-Type: application/json' \
   -d '{"text": "再补充一个安装常见问题的章节"}'
-# 202 {"turn_id": "tn_...", "status": "pending"}
+# 会话空闲：202 {"turn_id": "tn_...", "status": "pending"}
+# 会话忙：  202 {"status": "queued", "queue_id": "qu_..."}（排队任务，
+#           当前任务完成后自动按 FIFO 顺序接续执行）
 ```
 
-删除会话（有在途 turn 时返回 409，先取消再删；删除会级联清掉 turn / 消息 / 事件）：
+排队任务在出队前不是 turn、不产生消息。对排队任务的三种操作：
+
+```bash
+# 查看队列（FIFO 顺序，队首在前；prompt 为用户原始输入，可回填输入框）
+curl http://127.0.0.1:4099/api/sessions/cs_xxx/queue
+# {"items": [{"queue_id": "qu_...", "prompt": [...], "preferred": false, ...}], "total": 1}
+
+# 立刻执行（会话忙时为抢占：取消当前任务，选中项优先开始）
+curl -X POST http://127.0.0.1:4099/api/sessions/cs_xxx/queue/qu_xxx/run
+# 空闲：202 {"queue_id": "qu_...", "turn_id": "tn_...", "status": "pending"}
+# 忙：  202 {"queue_id": "qu_...", "status": "preempting", "preempting_turn_id": "tn_..."}
+
+# 撤销（204；修改任务 = 撤销 → 回填输入框 → 编辑 → 重新发布）
+curl -X DELETE http://127.0.0.1:4099/api/sessions/cs_xxx/queue/qu_xxx
+# 204
+```
+
+WS 订阅者会收到 `queue` 帧（action：enqueue / prefer / dequeue / withdraw；
+dequeue 帧带排队任务 → 新 turn 的映射）。详见 api.md §4.2h 与 §7。
+
+删除会话（有在途 turn 时返回 409，先取消再删；删除会级联清掉 turn / 消息 /
+事件 / 排队任务）：
 
 ```bash
 curl -X DELETE http://127.0.0.1:4099/api/sessions/cs_xxx
@@ -105,6 +129,7 @@ wscat -c "ws://127.0.0.1:4099/ws/client"
 < {"frame": "event", "turn_id": "tn_...", "event": { ... baton 事件原样 ... }}
 < {"frame": "message", "turn_id": "tn_...", "message": { ... 聚合后的完整消息 ... }}
 < {"frame": "turn", "turn": { ... turn 状态快照 ... }}
+< {"frame": "queue", "session_id": "cs_xxx", "action": "enqueue", "item": { ... 排队任务 ... }, "queued_count": 1}
 ```
 
 ### 历史查询（随 S3 阶段交付）
