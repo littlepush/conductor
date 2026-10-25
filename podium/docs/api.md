@@ -2,7 +2,7 @@
 
 | 项目 | 内容 |
 | --- | --- |
-| 文档状态 | 定稿（**podium API 的唯一权威源**，自 S6 起接替设计文档 §8）；2026-10-17 更新：发布参数新增 `thought_level`（W5） |
+| 文档状态 | 定稿（**podium API 的唯一权威源**，自 S6 起接替设计文档 §8）；2026-10-17 更新：发布参数新增 `thought_level`（W5）；2026-10-26 更新：会话内任务排队队列（queued tasks，§4.2h）——**破坏性变更：忙时 POST turns 由 409 改为 202 入队** |
 | 基地址 | `http://<host>:<port>`，默认 `0.0.0.0:4099` |
 | 时间 | 全部 ISO 8601 UTC 毫秒（`2026-10-16T08:30:12.345Z`） |
 
@@ -31,7 +31,7 @@
 | 400 | `bad_request` | 参数缺失 / text 与 prompt 同给 / workdir 不存在 / prompt 块白名单 |
 | 401 | `unauthorized` | 鉴权失败 |
 | 404 | `not_found` | 会话 / turn 不存在、turn_id 归属不符、metadata 无条目 |
-| 409 | `session_busy` | 会话有在途 turn（发布 / 追加 / 删除） |
+| 409 | `session_busy` | **仅删除会话时返回**（会话有在途 turn，先取消再删）；发布 / 追加忙时不再返回此错误——改为入队（§4.2h） |
 | 409 | `turn_not_cancellable` | 取消已终态 turn |
 | 502 | `metadata_failed` / `metadata_timeout` / `metadata_unavailable` | metadata 采集失败（边界见 §6） |
 | 403 | `forbidden` | 内部端点非回环来源 / WS 握手令牌缺失或无效 |
@@ -112,7 +112,7 @@ curl -X POST http://127.0.0.1:4099/api/sessions/$SID/turns \
 ```
 
 - body：`{provider?, workdir?, text? | prompt?, agent?, thought_level?, conductor_template?}`——缺省回退会话缺省值；显式传入仅覆盖本 turn，**缺省值固定不刷新**（D6）；`thought_level` 语义同 §4.1（非空字符串校验，值内容透传不校验）；`conductor_template` 语义同 §4.1（C3：编排 turn，`provider` 可省略，各步骤回退会话缺省值，仍缺 → 400 指名步骤；模板查无 → 404）；
-- 查无会话 → 404；有在途 turn → 409 `session_busy`（同 session 串行，D13 锁）；响应 `202 {"turn_id": "…", "status": "pending"}`。
+- 查无会话 → 404；**会话有在途 turn（或队列非空）→ 不再 409，改为进入排队队列**（202 `{"status": "queued", "queue_id": …}`，见 §4.2h）；会话空闲且队列空 → 直接执行，响应 `202 {"turn_id": "…", "status": "pending"}`（双形态响应，§4.2h）。
 
 ### 4.2a turn 列表过滤（C3）
 
@@ -258,10 +258,77 @@ turn 收尾后的形态：
 客户端不需要额外区分：看 `resumed_from` 是否为空即可知道这次输入是接续还是
 重来。
 
+### 4.2h 排队队列（queued tasks）
+
+会话有在途 turn 时，POST …/turns 不再返回 409，改为把该发布请求写入会话的
+排队队列（独立表，非 turn）：`202 {"status":"queued","queue_id":"qu_…"}`。
+排队行按创建顺序 FIFO 出队：当前 turn 到达任一终态后自动取队首，删除排队行
+并以存储的发布参数走正常发布流程（产生新 turn，桥接 / 接续判定与直接发布
+一致）。
+
+排队项在出队前不是 turn、不产生消息：turn 列表与会话历史不含排队内容，撤销
+后不留下记录。修改排队任务不提供接口——约定前端模式为「撤销 → 回填输入框 →
+编辑 → 重新发布」（GET …/queue 的 items 含完整 prompt 块，为用户原始输入——
+与发布请求一字不差，text 便捷形态归一为等价块；桥接 / 拼接等加工只发生在
+出队后的执行阶段）。
+
+端点：
+
+| 方法 路径 | 说明 |
+| --- | --- |
+| `GET /api/sessions/{sid}/queue` | 队列查询：`{"items": […], "total": N}`，FIFO 顺序（队首在前）。**全量返回、无分页**（不提供 limit/offset 参数）。查无会话 → 404 |
+| `POST /api/sessions/{sid}/queue/{queue_id}/run` | 立刻执行（§4.5 抢占语义，见下） |
+| `DELETE /api/sessions/{sid}/queue/{queue_id}` | 撤销 → 204；已出队 / 查无 / 不属于该会话 → 404 `not_found` |
+
+item 形态（`GET …/queue` 的元素）：
+
+```json
+{
+  "queue_id": "qu_01j…",
+  "session_id": "cs_01j…",
+  "created_at": "2026-10-26T08:30:12.345Z",
+  "provider": "opencode",
+  "agent": null,
+  "thought_level": null,
+  "workdir": "/path/to/project",
+  "prompt": [{"type": "text", "text": "再补充一个常见问题章节"}],
+  "conductor_template": {"name": "demo", "version": 3},
+  "preferred": false
+}
+```
+
+- `prompt`：完整块数组（用户原始输入，回填输入框的数据源）；
+- `conductor_template`：编排任务为快照标识 `{name, version}`（模板本体不外露；
+  入队时冻结，出队不重读 templates 表——模板删除 / 改版不影响已排队任务），
+  简单任务为 null；
+- `preferred`：是否被「立刻执行」选中（忙时抢占标记，仅查询与帧中呈现）。
+
+`POST …/queue/{queue_id}/run` 的三种 202 响应形态：
+
+| 场景 | 响应 |
+| --- | --- |
+| 会话空闲 → 删行 + 立即发布 | `202 {"queue_id","turn_id","status":"pending"}` |
+| 会话忙 → 抢占（置优先标记 + 取消当前 turn，当前 turn 终态后该项优先出队） | `202 {"queue_id","status":"preempting","preempting_turn_id"}` |
+| 空闲发布失败（turn 已按 `dequeue_failed` 收尾） | `202 {"queue_id","turn_id","status":"failed"}`（如实返回失败，按 turn 详情展示原因，不当作 pending） |
+
+行为细则：
+
+- 入队校验与直接发布完全一致（400 系错误不变；缺 provider 且会话无缺省 → 400）；
+- 抢占：排队行保留至真正出队，期间仍可撤销（撤销不清除已触发的取消）；
+  连续 run 不同项 → 后点优先；重复 run 同一项 → 幂等。优先标记在选中项出队
+  （含出队失败转 failed turn 的场景，删行即清）或被撤销时清除；标记指向的行
+  已不存在时自动清除并回落队首。抢占标记为内存态：取消与出队之间服务重启会
+  退化为 FIFO（选中项仍在队列，不丢）；
+- 出队失败处理（如 workdir 在排队期间被删）：不经发布流程，直接构造 failed
+  turn（`error_code=dequeue_failed`，prompt 物化为 user 消息）并继续尝试下一项；
+- 队列不设容量上限；服务重启后排队行保留，启动时对「有排队且无在途」的会话
+  自动排空队首；
+- 删除会话：排队行级联删除（优先标记一并清除）；409 仍只由在途 turn 触发。
+
 ### 4.3 会话列表 / 详情
 ```bash
 curl "http://127.0.0.1:4099/api/sessions?limit=20&offset=0"   # {items, total}，插入倒序
-curl http://127.0.0.1:4099/api/sessions/$SID                  # 详情，含 active_turn（在途快照或 null）
+curl http://127.0.0.1:4099/api/sessions/$SID                  # 详情，含 active_turn（在途快照或 null）与 queued_count（排队任务数量；列表接口不携带该字段）
 ```
 
 ### 4.4 删除会话
@@ -340,6 +407,7 @@ curl -X DELETE http://127.0.0.1:4099/api/sessions/$SID    # 204
 | S→C | `event` | `turn_id`, `event`（baton envelope 原样） | 实时事件转发 |
 | S→C | `message` | `turn_id`, `message`（同历史接口条目） | 聚合闭合即推 |
 | S→C | `job` | `turn_id`, `job`（全量快照，C3） | job 创建（pending）/ 运行 / 终态每次变更推全量；step 与 formatter 两类 job 均推 |
+| S→C | `queue` | `session_id`, `action`, `queued_count`, 按 action 另附字段（§4.2h） | 排队队列变更（**会话作用域**：turn 作用域订阅者收不到）。四种 action：`enqueue`（附 `item`，同 §4.2h item 形态）/ `prefer`（附 `queue_id`）/ `dequeue`（附 `queue_id` + `turn_id`——出队产生的新 turn，**queue_id → turn_id 映射的唯一出现点**，客户端据此把队列卡片转换为会话内任务）/ `withdraw`（附 `queue_id`） |
 | C→S | `ping` | — | S→C 回 `pong` |
 | S→C | `error` | `code`, `message` | `protocol_error`（未知帧 / subscribe 缺 scope）/ `slow_consumer` |
 
@@ -355,9 +423,21 @@ S: {"frame":"turn","turn_id":"tn_x","turn":{…,"status":"running"}}
 S: {"frame":"event","turn_id":"tn_x","event":{… baton envelope 原样 …}}
 S: {"frame":"message","turn_id":"tn_x","message":{… 同历史条目 …}}
 S: {"frame":"turn","turn_id":"tn_x","turn":{…,"status":"completed"}}
+C: POST /api/sessions/cs_x/turns …（HTTP，会话忙 → 入队）
+S: {"frame":"queue","session_id":"cs_x","action":"enqueue","item":{…},"queued_count":1}
+C: POST /api/sessions/cs_x/queue/qu_y/run …（HTTP，抢占）
+S: {"frame":"queue","session_id":"cs_x","action":"prefer","queue_id":"qu_y","queued_count":1}
+S: {"frame":"turn","turn_id":"tn_x","turn":{…,"status":"cancelled"}}   # 当前 turn 终态
+S: {"frame":"queue","session_id":"cs_x","action":"dequeue","queue_id":"qu_y","turn_id":"tn_y","queued_count":0}
+S: {"frame":"turn","turn_id":"tn_y","turn":{…,"status":"pending"}}      # 出队产生的新 turn
 C: {"frame":"ping"}   S: {"frame":"pong"}
 C: {"frame":"unsubscribe","sub_id":"sub_01j…"}
 ```
+
+queue 帧顺序保证：同一会话内按实际发生顺序扇出；出队场景订阅者依次收到
+「上一个 turn 终态帧 → dequeue 帧 → 新 turn pending 帧」。queue 帧不属于
+baton 事件流、不进断线补洞序列——重连后以 `GET …/queue` 的当前快照重建
+队列视图。
 
 **慢消费者自保**：每订阅连接一条有界队列（1000 条）；溢出时服务端发 `{"frame":"error","code":"slow_consumer",…}` 后断开（close 1013）。**断线补洞**（第一阶段定案）：先订阅、再拉历史，客户端按 `event_id` 去重合并——服务端不做补发游标。
 
