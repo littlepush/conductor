@@ -86,6 +86,8 @@ async def running_podium(
     port = runner.addresses[0][1]
     # spawn 的 server-url 用实际绑定端口（与 serve() 同一规则）
     app[KEY_TURN_MANAGER].server_base_url = f"http://127.0.0.1:{port}"
+    # 启动排空（与 serve() 同一位置语义：base_url 就绪后执行；空库时为空操作）
+    await app[KEY_TURN_MANAGER].drain_startup_queues()
     try:
         yield Podium(app=app, port=port, config=config)
     finally:

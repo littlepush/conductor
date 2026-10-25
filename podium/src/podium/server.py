@@ -206,6 +206,9 @@ async def serve(config: Config) -> None:
     # spawn 的 server-url 用实际绑定端口（runner.addresses 在 site.start 后可用）
     turn_manager: TurnManager = app[KEY_TURN_MANAGER]
     turn_manager.server_base_url = f"http://127.0.0.1:{runner.addresses[0][1]}"
+    # 启动排空（设计 §4.4-3）：重启后「有排队且无在途」的会话队首自动开始。
+    # 放在 server_base_url 就绪之后——出队走正常发布流程，桥接载荷需要它。
+    await turn_manager.drain_startup_queues()
     print_startup_info(config, log_path=log_path, baton_version=baton_version)
     try:
         await stop_event.wait()

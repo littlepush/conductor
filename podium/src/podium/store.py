@@ -21,6 +21,7 @@ from typing import Any
 import aiosqlite
 
 from podium.conductor.human_request import WAIT_KIND_AGENT_QUESTION, WAIT_KIND_DECLARED
+from podium.textutil import text_content
 
 # turn 的非终态集合（启动恢复 D14 的扫描范围）
 NONTERMINAL_STATUSES = ("pending", "running")
@@ -257,6 +258,57 @@ class Store:
         return bool(cursor.rowcount)
 
     # ---- turn ----
+
+    async def list_queued_task_sessions(self) -> list[str]:
+        """有排队任务的会话清单（去重；启动排空的扫描范围，§4.4-3）。"""
+        async with self._conn.execute("SELECT DISTINCT session_id FROM queued_tasks") as cursor:
+            return [row[0] for row in await cursor.fetchall()]
+
+    async def create_failed_turn(
+        self,
+        *,
+        turn_id: str,
+        session_id: str,
+        provider: str | None,
+        workdir: str,
+        prompt_blocks: list[dict],
+        error_code: str,
+        error_message: str,
+        created_at: str,
+        agent: str | None = None,
+        thought_level: str | None = None,
+    ) -> None:
+        """出队失败的显式收尾（设计 §4.7）：不经发布路径直接构造 failed turn。
+
+        正常发布路径失败时只会抛异常、不会自动产生 failed turn；排队任务
+        出队后发布失败（如 workdir 在排队期间被删）由排空逻辑调本方法收尾：
+        写 failed turn 行（error_code=dequeue_failed）+ 物化 user prompt 消息
+        （不归因到任何 job——没有 job 行），让失败可见于会话历史而不是无声
+        消失。turn 帧广播由调用方完成。
+        """
+        await self.insert_turn(
+            turn_id=turn_id,
+            session_id=session_id,
+            provider=provider,
+            agent=agent,
+            thought_level=thought_level,
+            workdir=workdir,
+            prompt_blocks=prompt_blocks,
+            status="failed",
+            created_at=created_at,
+        )
+        await self.update_turn(turn_id, error_code=error_code, error_message=error_message)
+        await self.insert_message(
+            turn_id=turn_id,
+            session_id=session_id,
+            message_id=f"p_{turn_id}",
+            role="user",
+            origin="podium",
+            content_blocks=prompt_blocks,
+            content_text=text_content(prompt_blocks),
+            started_at=created_at,
+            ended_at=created_at,
+        )
 
     async def insert_turn(
         self,

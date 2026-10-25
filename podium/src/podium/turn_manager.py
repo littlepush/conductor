@@ -25,6 +25,7 @@ import hmac
 import json
 import logging
 import secrets
+from dataclasses import dataclass
 from typing import Any
 
 from podium.bus import Bus
@@ -87,6 +88,20 @@ class OrchestrationPublishError(ValueError):
     """编排发布失败（可转 400 指名步骤；如 entry 步骤 provider 解析失败）。"""
 
 
+@dataclass
+class PublishStarted:
+    """publish_or_enqueue 的结果：直接开始执行（与既有直接发布同形态）。"""
+
+    ctx: ActiveTurn
+
+
+@dataclass
+class PublishEnqueued:
+    """publish_or_enqueue 的结果：会话忙（或队列非空），请求已入排队队列。"""
+
+    queue_id: str
+
+
 def validate_prompt_blocks(prompt_blocks: list[dict]) -> None:
     """prompt 块白名单校验：非空列表 + 每块是 dict 且 type ∈ {text, resource_link}。"""
     if not isinstance(prompt_blocks, list) or not prompt_blocks:
@@ -113,6 +128,10 @@ class TurnManager:
         self._bus = bus
         self._runner = JobRunner(store, bus, baton_exec, spawn_env=spawn_env)
         self._engine = Engine(store=store, bus=bus, runner=self._runner, manager=self)
+        # 排队队列管理方（设计 §4）：注入自身引用（与 Engine 同款，避免循环导入）
+        from podium.queue_manager import QueueManager
+
+        self.queue_manager = QueueManager(store, bus, manager=self)
         self._locks: dict[str, asyncio.Lock] = {}
         # T3 多在途（§4.3.3）：会话 → 在途上下文集合（simple turn 一个、
         # 编排 turn 为占位 + 各分支 job 上下文）；adopt 追加、release 移除
@@ -494,20 +513,23 @@ class TurnManager:
         prompt_blocks: list[dict],
         template_row: dict,
         default_provider: str | None = None,
+        turn_id: str | None = None,
     ) -> ActiveTurn:
         """publish_orchestrated_turn 的无锁内核（调用方必须已持有该会话的
         发布锁，D13）。
 
         行为与公开方法完全一致：查会话 → 查在途 → 插行 → 物化消息 →
         登记占位 → 启动引擎任务。单独拆出是为了后续排队发布入口能在同一把
-        锁内复用登记逻辑（本阶段不改任何对外行为）。
+        锁内复用登记逻辑（本阶段不改任何对外行为）。turn_id 可由调用方
+        预生成传入（排队出队要先广播带 turn_id 的 dequeue 帧）；缺省进程内
+        生成。
         """
         if not await self._store.session_exists(session_id):
             raise SessionNotFound(f"session 不存在：{session_id}")
         active = await self._store.get_active_turn(session_id)
         if active is not None:
             raise SessionBusy(f"session 已有在途 turn：{active['turn_id']}")
-        turn_id = new_turn_id()
+        turn_id = turn_id or new_turn_id()
         now = now_ts()
         # 上一 turn（桥接判定与接续判定用；必须在插入本 turn 之前取）
         prev = await self._store.get_last_turn(session_id)
@@ -592,6 +614,85 @@ class TurnManager:
         )
         return placeholder
 
+    async def publish_or_enqueue(
+        self,
+        *,
+        session_id: str,
+        provider: str | None,
+        workdir: str,
+        prompt_blocks: list[dict],
+        agent: str | None = None,
+        thought_level: str | None = None,
+        template_row: dict | None = None,
+        default_provider: str | None = None,
+    ) -> PublishStarted | PublishEnqueued:
+        """统一发布入口（设计 §4.3）：空闲直接执行；忙或队列非空 → 入队。
+
+        锁内判定：有在途 turn → 入队（202 queued 语义）；空闲但队列非空 →
+        保 FIFO——后来者排到队尾、队首立刻启动（封堵「终态落库与排空之间」
+        的竞态窗口）；空闲且队列空 → 走既有无锁内核直接发布，行为与原
+        publish_turn / publish_orchestrated_turn 完全一致。
+        template_row 给定时为编排发布（缺省 provider 经 default_provider 回退）。
+        """
+        validate_prompt_blocks(prompt_blocks)
+        lock = self._locks.setdefault(session_id, asyncio.Lock())
+        async with lock:
+            if not await self._store.session_exists(session_id):
+                raise SessionNotFound(f"session 不存在：{session_id}")
+            active = await self._store.get_active_turn(session_id)
+            if active is None and await self._store.count_queued_tasks(session_id) == 0:
+                # 空闲且队列空：直接发布（既有路径，行为不变）
+                if template_row is not None:
+                    ctx = await self._publish_orchestrated_locked(
+                        session_id=session_id,
+                        workdir=workdir,
+                        prompt_blocks=prompt_blocks,
+                        template_row=template_row,
+                        default_provider=default_provider,
+                    )
+                else:
+                    ctx = await self._open_turn_locked(
+                        session_id=session_id,
+                        provider=provider or "",
+                        workdir=workdir,
+                        prompt_blocks=prompt_blocks,
+                        agent=agent,
+                        thought_level=thought_level,
+                        single_identity=f"__single__:{provider}",
+                    )
+                    ctx.task = asyncio.get_running_loop().create_task(self._run_turn(ctx))
+                return PublishStarted(ctx)
+            # 忙，或空闲但队列非空：入队（模板快照在入队时冻结）
+            queue_id = await self.queue_manager.enqueue(
+                session_id=session_id,
+                provider=provider,
+                workdir=workdir,
+                prompt_blocks=prompt_blocks,
+                agent=agent,
+                thought_level=thought_level,
+                template_row=template_row,
+            )
+            if active is None:
+                # 空闲但队列非空的竞态分支（§4.3）：队首立刻启动，FIFO 不变量保持
+                await self.queue_manager.drain_locked(session_id)
+            return PublishEnqueued(queue_id)
+
+    async def drain_session_queue(self, session_id: str) -> bool:
+        """编排 turn 终态的排空委派（Engine._finalize_turn 末尾调用，§4.4）。"""
+        return await self.queue_manager.drain_queue(session_id)
+
+    async def drain_startup_queues(self) -> int:
+        """启动排空（§4.4-3）：对「有排队行且无在途 turn」的会话各排空一次。
+
+        在启动恢复（D14）之后调用：被重启中断的会话已空闲，队首自动开始。
+        返回启动即开始执行的会话数。
+        """
+        started = 0
+        for session_id in await self._store.list_queued_task_sessions():
+            if await self.queue_manager.drain_queue(session_id):
+                started += 1
+        return started
+
     async def open_turn(
         self,
         *,
@@ -636,19 +737,21 @@ class TurnManager:
         thought_level: str | None = None,
         ensure_session: bool = True,
         single_identity: str | None = None,
+        turn_id: str | None = None,
     ) -> ActiveTurn:
         """open_turn 的无锁内核（调用方必须已持有该会话的发布锁，D13）。
 
         行为与 open_turn 完全一致：查会话 → 查在途 → 插行 → 登记。单独
         拆出是为了后续排队发布入口能在同一把锁内复用登记逻辑（本阶段
-        不改任何对外行为）。
+        不改任何对外行为）。turn_id 可由调用方预生成传入（排队出队要先
+        广播带 turn_id 的 dequeue 帧）；缺省进程内生成。
         """
         if ensure_session and not await self._store.session_exists(session_id):
             raise SessionNotFound(f"session 不存在：{session_id}")
         active = await self._store.get_active_turn(session_id)
         if active is not None:
             raise SessionBusy(f"session 已有在途 turn：{active['turn_id']}")
-        turn_id = new_turn_id()
+        turn_id = turn_id or new_turn_id()
         job_id = new_job_id()
         now = now_ts()
         # C6 桥接判定（锁内，与编排发布同口径）：与上一 turn 编排标识
@@ -824,6 +927,10 @@ class TurnManager:
 
         # turn 帧：终态（对账后全量快照）
         await self._publish_turn_frame(ctx)
+
+        # 排队队列的终态钩子（设计 §4.4）：终态落库、映射释放、终态帧广播
+        # 之后排空一次——队列非空则队首（或抢占优先项）自动开始执行
+        await self.queue_manager.drain_queue(ctx.session_id)
 
     # ---- 生命周期 ----
 

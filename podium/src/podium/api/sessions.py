@@ -121,6 +121,8 @@ async def delete_session(request: web.Request) -> web.Response:
                 f"session 有在途 turn（{active['turn_id']}），先取消再删除",
             )
         await store.delete_session_cascade(session_id)
+        # 排队行已随级联删除消亡，一并清掉该会话的抢占优先标记（内存态残留）
+        turn_manager.queue_manager.clear_preferred(session_id)
     return web.Response(status=204)
 
 
