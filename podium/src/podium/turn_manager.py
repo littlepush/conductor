@@ -63,6 +63,7 @@ __all__ = [
     "ActiveTurn",
     "CommandChannel",
     "InvalidPromptBlock",
+    "ProviderMissing",
     "SessionBusy",
     "SessionNotFound",
     "TurnManager",
@@ -86,6 +87,10 @@ class InvalidPromptBlock(ValueError):
 
 class OrchestrationPublishError(ValueError):
     """编排发布失败（可转 400 指名步骤；如 entry 步骤 provider 解析失败）。"""
+
+
+class ProviderMissing(ValueError):
+    """provider 缺失且会话无缺省值（入队 fail-fast 用，可转 400；设计 §4.2）。"""
 
 
 @dataclass
@@ -633,6 +638,9 @@ class TurnManager:
         的竞态窗口）；空闲且队列空 → 走既有无锁内核直接发布，行为与原
         publish_turn / publish_orchestrated_turn 完全一致。
         template_row 给定时为编排发布（缺省 provider 经 default_provider 回退）。
+        入队前完成与直接发布同口径的 provider 缺省回退解析（设计 §4.2）：
+        解析失败入队即 fail-fast（ProviderMissing / OrchestrationPublishError，
+        API 层转 400），不产生排队行。
         """
         validate_prompt_blocks(prompt_blocks)
         lock = self._locks.setdefault(session_id, asyncio.Lock())
@@ -662,10 +670,28 @@ class TurnManager:
                     )
                     ctx.task = asyncio.get_running_loop().create_task(self._run_turn(ctx))
                 return PublishStarted(ctx)
-            # 忙，或空闲但队列非空：入队（模板快照在入队时冻结）
+            # 忙，或空闲但队列非空：入队（模板快照在入队时冻结）。
+            # 入队校验与直接发布同口径（设计 §4.2）：provider 缺省回退解析
+            # 前置——解析失败入队即 fail-fast，不产生排队行；解析结果存入
+            # 排队行（出队路径无需重复解析）
+            resolved_provider = provider
+            if not resolved_provider:
+                session = await self._store.get_session(session_id)
+                resolved_provider = session.get("default_provider") if session else None
+            if template_row is not None:
+                # 编排：entry 步骤 provider 必须在入队时就能解析（与无锁内核
+                # 同口径；出队不再读 templates 表，快照即最终依据）
+                body: dict = json.loads(template_row["body_json"])
+                entry_provider = (
+                    (body.get("steps") or {}).get(body.get("entry"), {}).get("provider")
+                ) or resolved_provider
+                if not entry_provider:
+                    raise OrchestrationPublishError(f"步骤 {body.get('entry')} 无法解析出 provider")
+            elif not resolved_provider:
+                raise ProviderMissing("缺少 provider（发布参数与会话缺省值都没有）")
             queue_id = await self.queue_manager.enqueue(
                 session_id=session_id,
-                provider=provider,
+                provider=resolved_provider,
                 workdir=workdir,
                 prompt_blocks=prompt_blocks,
                 agent=agent,

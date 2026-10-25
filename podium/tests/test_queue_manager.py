@@ -472,6 +472,93 @@ async def test_delete_session_cascades_queue_and_preferred(podium_config) -> Non
         assert qm.preferred_next(sid) is None
 
 
+# ---- 审阅修正：run_now 空闲路径发布失败 / 入队 provider 缺省回退 ----
+
+
+@pytest.mark.asyncio
+async def test_run_now_idle_publish_failure_returns_failed(podium_config, monkeypatch) -> None:
+    """空闲路径 run_now 发布失败：返回 failed 形态（不是失真的 pending），
+    turn 已按 dequeue_failed 收尾，队列继续推进下一项。"""
+    async with running_podium(fake_config(podium_config)) as pod:
+        sid = await make_session(pod.store)
+        qm = pod.turn_manager.queue_manager
+        await insert_queued(pod, sid, "会失败的B")
+        await insert_queued(pod, sid, "任务C")
+
+        async def always_fail(item, *, turn_id):
+            raise RuntimeError("workdir 在排队期间被删除")
+
+        monkeypatch.setattr(qm, "_publish_dequeued", always_fail)
+        result = await qm.run_now(sid, (await pod.store.list_queued_tasks(sid))[0]["queue_id"])
+        assert result["status"] == "failed"
+        failed = await pod.store.get_turn(result["turn_id"])
+        assert failed["status"] == "failed"
+        assert failed["error_code"] == "dequeue_failed"
+        # 队列继续推进：C 出队（同样失败收尾，但队列清空、每项各有 failed turn）
+        assert await pod.store.count_queued_tasks(sid) == 0
+
+
+@pytest.mark.asyncio
+async def test_enqueue_resolves_provider_default_and_fails_fast(podium_config) -> None:
+    """入队 provider 缺省回退（设计 §4.2）：会话缺省值解析后入队；缺 provider
+    且会话无缺省 → 入队即 fail-fast（不产生排队行）；编排模板步骤缺 provider
+    同样 fail-fast。"""
+    async with running_podium(fake_config(podium_config)) as pod:
+        from podium.turn_manager import OrchestrationPublishError, ProviderMissing
+
+        # 会话无缺省 provider
+        sid = await make_session(pod.store, default_provider=None)
+        await make_busy(pod, sid, "A")
+        with pytest.raises(ProviderMissing):
+            await pod.turn_manager.publish_or_enqueue(
+                session_id=sid,
+                provider=None,
+                workdir="/tmp/x",
+                prompt_blocks=[{"type": "text", "text": "任务B"}],
+            )
+        assert await pod.store.count_queued_tasks(sid) == 0  # fail-fast，无排队行
+
+        # 会话有缺省 provider：解析后入队（排队行存解析值）
+        sid_default = await make_session(pod.store)  # default_provider="fake"
+        await make_busy(pod, sid_default, "A")
+        result = await pod.turn_manager.publish_or_enqueue(
+            session_id=sid_default,
+            provider=None,
+            workdir="/tmp/x",
+            prompt_blocks=[{"type": "text", "text": "任务B"}],
+        )
+        assert isinstance(result, PublishEnqueued)
+        row = await pod.store.get_queued_task(result.queue_id)
+        assert row["provider"] == "fake"
+
+        # 编排：模板步骤与缺省都解析不出 provider → 入队即 fail-fast
+        body = {
+            "name": "no-provider",
+            "entry": "a",
+            "deliverables": [],
+            "steps": {"a": {"config": "做 A"}},
+            "transitions": [],
+        }
+        await pod.store.insert_template(
+            name="no-provider",
+            version=1,
+            body_json=json.dumps(body),
+            created_at="t",
+            updated_at="t",
+        )
+        template_row = await pod.store.get_template("no-provider")
+        # 用无缺省 provider 的会话（sid）：步骤与缺省都解析不出 → fail-fast
+        with pytest.raises(OrchestrationPublishError):
+            await pod.turn_manager.publish_or_enqueue(
+                session_id=sid,
+                provider=None,
+                workdir="/tmp/x",
+                prompt_blocks=[{"type": "text", "text": "编排B"}],
+                template_row=template_row,
+            )
+        assert await pod.store.count_queued_tasks(sid_default) == 1  # 仍是简单任务那条
+
+
 # ---- 帧顺序：终态帧 → dequeue 帧 → 新 turn pending 帧 ----
 
 

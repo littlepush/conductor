@@ -124,30 +124,33 @@ class QueueManager:
         会话忙（有在途 turn）时不动队列——调用方是终态钩子时在途登记尚未
         摘除的窗口由调用方顺序保证（终态落库 → 释放 → 钩子）。出队即删行
         并清除命中的优先标记（发布成败都算已出队）；发布失败经
-        create_failed_turn 显式构造 failed turn 后继续尝试下一项
-        （队列单调缩短，递归有界）。
+        create_failed_turn 显式构造 failed turn 后继续尝试下一项（队列单调
+        缩短，while 循环有界）。返回 True = 有排队项成功出队并开始执行。
         """
-        if await self._store.get_active_turn(session_id) is not None:
-            return False
-        item = await self._take_preferred_or_head(session_id)
-        if item is None:
-            return False
-        queue_id = item["queue_id"]
-        await self._store.delete_queued_task(queue_id)
-        # 出队即清优先标记（含失败场景：删行即清，不依赖发布成败）
-        if self._preferred_next.get(session_id) == queue_id:
-            self._preferred_next.pop(session_id, None)
-        turn_id = new_turn_id()
-        # 先广播 dequeue 帧（带 turn_id 映射），订阅者随后收到新 turn 的
-        # pending 帧（§4.10 帧顺序：终态帧 → dequeue 帧 → pending 帧）
-        await self._emit("dequeue", session_id, queue_id=queue_id, turn_id=turn_id)
-        try:
-            await self._publish_dequeued(item, turn_id=turn_id)
-        except Exception as exc:
-            logger.warning("排队任务 %s 出队发布失败：%s", queue_id, exc)
-            await self._finalize_dequeue_failure(item, turn_id=turn_id, reason=str(exc))
-            await self.drain_locked(session_id)  # 队列已缩短，继续下一项
-        return True
+        while True:
+            if await self._store.get_active_turn(session_id) is not None:
+                return False
+            item = await self._take_preferred_or_head(session_id)
+            if item is None:
+                return False
+            queue_id = item["queue_id"]
+            await self._store.delete_queued_task(queue_id)
+            # 出队即清优先标记（含失败场景：删行即清，不依赖发布成败）
+            if self._preferred_next.get(session_id) == queue_id:
+                self._preferred_next.pop(session_id, None)
+            turn_id = new_turn_id()
+            # 先广播 dequeue 帧（带 turn_id 映射），订阅者随后收到新 turn 的
+            # pending 帧（§4.10 帧顺序：终态帧 → dequeue 帧 → pending 帧）
+            await self._emit("dequeue", session_id, queue_id=queue_id, turn_id=turn_id)
+            try:
+                await self._publish_dequeued(item, turn_id=turn_id)
+            except Exception as exc:
+                # 完整堆栈进日志（编程错误不能被吞成 dequeue_failed 后无从
+                # 排查）；失败原因仍写入 failed turn 的 error_message
+                logger.exception("排队任务 %s 出队发布失败", queue_id)
+                await self._finalize_dequeue_failure(item, turn_id=turn_id, reason=str(exc))
+                continue  # 队列已缩短，继续下一项
+            return True
 
     async def _take_preferred_or_head(self, session_id: str) -> dict[str, Any] | None:
         """取本次出队的行：优先标记指向的行优先，否则队首。
@@ -257,10 +260,12 @@ class QueueManager:
                 try:
                     ctx = await self._publish_dequeued(item, turn_id=turn_id)
                 except Exception as exc:
-                    logger.warning("排队任务 %s 立刻执行失败：%s", queue_id, exc)
+                    # 发布失败：turn 已按 dequeue_failed 显式收尾，队列可能已被
+                    # 排空推进——如实返回 failed 形态，不给调用方失真的 pending
+                    logger.exception("排队任务 %s 立刻执行失败", queue_id)
                     await self._finalize_dequeue_failure(item, turn_id=turn_id, reason=str(exc))
                     await self.drain_locked(session_id)
-                    return {"status": "pending", "queue_id": queue_id, "turn_id": turn_id}
+                    return {"status": "failed", "queue_id": queue_id, "turn_id": turn_id}
                 return {"status": "pending", "queue_id": queue_id, "turn_id": ctx.turn_id}
             # 忙：置抢占优先标记（锁内置位；覆盖即后点优先，重复置位即幂等）
             self._preferred_next[session_id] = queue_id

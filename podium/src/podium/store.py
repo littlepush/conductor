@@ -284,31 +284,60 @@ class Store:
         出队后发布失败（如 workdir 在排队期间被删）由排空逻辑调本方法收尾：
         写 failed turn 行（error_code=dequeue_failed）+ 物化 user prompt 消息
         （不归因到任何 job——没有 job 行），让失败可见于会话历史而不是无声
-        消失。turn 帧广播由调用方完成。
+        消失。turn 帧广播由调用方完成。三步写（turn 行 + 消息行）包在一个
+        事务里，与 store 其余复合写一致：要么都在、要么都不在。
         """
-        await self.insert_turn(
-            turn_id=turn_id,
-            session_id=session_id,
-            provider=provider,
-            agent=agent,
-            thought_level=thought_level,
-            workdir=workdir,
-            prompt_blocks=prompt_blocks,
-            status="failed",
-            created_at=created_at,
-        )
-        await self.update_turn(turn_id, error_code=error_code, error_message=error_message)
-        await self.insert_message(
-            turn_id=turn_id,
-            session_id=session_id,
-            message_id=f"p_{turn_id}",
-            role="user",
-            origin="podium",
-            content_blocks=prompt_blocks,
-            content_text=text_content(prompt_blocks),
-            started_at=created_at,
-            ended_at=created_at,
-        )
+        conn = self._conn
+        async with self._txn_lock:
+            self._in_explicit_txn = True
+            try:
+                await conn.execute("BEGIN IMMEDIATE")
+            except BaseException:
+                self._in_explicit_txn = False
+                raise
+            try:
+                await conn.execute(
+                    "INSERT INTO turns(turn_id, session_id, provider, agent, thought_level,"
+                    " workdir, prompt_json, status, error_code, error_message, created_at)"
+                    " VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                    (
+                        turn_id,
+                        session_id,
+                        provider,
+                        agent,
+                        thought_level,
+                        workdir,
+                        json.dumps(prompt_blocks, ensure_ascii=False),
+                        "failed",
+                        error_code,
+                        error_message,
+                        created_at,
+                    ),
+                )
+                await conn.execute(
+                    "INSERT INTO messages(turn_id, session_id, message_id, role, origin,"
+                    " content_json, content_text, started_at, ended_at)"
+                    " VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                    (
+                        turn_id,
+                        session_id,
+                        f"p_{turn_id}",
+                        "user",
+                        "podium",
+                        json.dumps(prompt_blocks, ensure_ascii=False),
+                        text_content(prompt_blocks),
+                        created_at,
+                        created_at,
+                    ),
+                )
+            except BaseException:
+                self._in_explicit_txn = False
+                # 无活动事务时回滚会再抛——吞掉，不掩盖原始异常
+                with contextlib.suppress(Exception):
+                    await conn.execute("ROLLBACK")
+                raise
+            self._in_explicit_txn = False
+            await conn.execute("COMMIT")
 
     async def insert_turn(
         self,
