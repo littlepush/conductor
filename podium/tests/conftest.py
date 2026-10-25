@@ -126,6 +126,18 @@ async def wait_turn_terminal(store, turn_id: str, timeout: float = 15.0) -> dict
     raise AssertionError(f"turn {turn_id} 未在 {timeout}s 内进入终态")
 
 
+async def find_turn_by_prompt(store, session_id: str, text: str):
+    """按用户 prompt 原文（JSON 归一后）找 turn 行（无则 None；共享测试辅助）。"""
+    import json as json_module
+
+    wanted = json_module.dumps([{"type": "text", "text": text}], ensure_ascii=False)
+    turns, _ = await store.list_turns(session_id, 50, 0)
+    for row in turns:
+        if row["prompt_json"] == wanted:
+            return row
+    return None
+
+
 def make_event(
     event: str,
     *,

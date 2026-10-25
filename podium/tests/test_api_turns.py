@@ -14,7 +14,7 @@ from dataclasses import replace
 import aiohttp
 import pytest
 
-from conftest import make_session, running_podium, wait_turn_terminal
+from conftest import find_turn_by_prompt, make_session, running_podium, wait_turn_terminal
 
 FAKE_BATON = __import__("pathlib").Path(__file__).parent / "fake_baton.py"
 WORKDIR = os.getcwd()
@@ -38,18 +38,6 @@ async def create_session_http(pod, **body_overrides) -> dict:
     ):
         assert resp.status == 202
         return await resp.json()
-
-
-async def _find_turn_by_prompt(store, session_id: str, text: str):
-    """按用户 prompt 原文找 turn 行（无则 None）。"""
-    import json as json_module
-
-    wanted = json_module.dumps([{"type": "text", "text": text}], ensure_ascii=False)
-    turns, _ = await store.list_turns(session_id, 50, 0)
-    for row in turns:
-        if row["prompt_json"] == wanted:
-            return row
-    return None
 
 
 # ---- 追加：404 / 忙时入队（§4.9 破坏性变更：原 409 改 202 queued） ----
@@ -92,7 +80,7 @@ async def test_append_turn_404_and_queued(podium_config) -> None:
             assert ctx.task is not None
             await asyncio.wait_for(ctx.task, timeout=15)
             # 原 turn 完成后排队任务自动接续执行（终态钩子排空）
-            queued_turn = await _find_turn_by_prompt(pod.store, session_id, "第二个")
+            queued_turn = await find_turn_by_prompt(pod.store, session_id, "第二个")
             assert queued_turn is not None
             row = await wait_turn_terminal(pod.store, queued_turn["turn_id"])
             # 受控 baton 无 WS 握手直接退出（exit 0 无 turn_finished），对账

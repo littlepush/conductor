@@ -20,7 +20,7 @@ from dataclasses import replace
 import aiohttp
 import pytest
 
-from conftest import make_session, running_podium, wait_turn_terminal
+from conftest import find_turn_by_prompt, make_session, running_podium, wait_turn_terminal
 from podium.bus import Subscriber
 from podium.ids import new_queue_id, now_ts
 from podium.turn_manager import PublishEnqueued, PublishStarted
@@ -161,24 +161,15 @@ async def test_drain_dequeues_head_keeps_rest_in_order(podium_config) -> None:
 
         await pod.turn_manager._finalize(ctx_a, status="cancelled")  # noqa: SLF001
         # B 先出队（队列剩 C 一行）
-        row_b = await eventually(lambda: _find_turn_by_prompt(pod, sid, "任务B"))
+        row_b = await eventually(lambda: find_turn_by_prompt(pod.store, sid, "任务B"))
         assert await pod.store.count_queued_tasks(sid) == 1
         await wait_turn_terminal(pod.store, row_b["turn_id"])
         # B 终态 → C 出队
-        row_c = await eventually(lambda: _find_turn_by_prompt(pod, sid, "任务C"))
+        row_c = await eventually(lambda: find_turn_by_prompt(pod.store, sid, "任务C"))
         await wait_turn_terminal(pod.store, row_c["turn_id"])
         assert await pod.store.count_queued_tasks(sid) == 0
         # FIFO：B 的创建时刻早于 C
         assert row_b["created_at"] <= row_c["created_at"]
-
-
-async def _find_turn_by_prompt(pod, session_id: str, text: str):
-    turns, _ = await pod.store.list_turns(session_id, 50, 0)
-    wanted = json.dumps([{"type": "text", "text": text}], ensure_ascii=False)
-    for row in turns:
-        if row["prompt_json"] == wanted:
-            return row
-    return None
 
 
 # ---- 两条终态路径都触发钩子 ----
@@ -216,7 +207,7 @@ async def test_orchestrated_finalize_triggers_drain(podium_config) -> None:
         )
         await wait_turn_terminal(pod.store, ctx.turn_id)
 
-        queued_turn = await eventually(lambda: _find_turn_by_prompt(pod, sid, "排队编排任务"))
+        queued_turn = await eventually(lambda: find_turn_by_prompt(pod.store, sid, "排队编排任务"))
         assert queued_turn["mode"] == "orchestrated"
         assert queued_turn["template_name"] == "queued-orch"
         assert queued_turn["template_version"] == 2
@@ -239,7 +230,7 @@ async def test_publish_when_idle_but_queue_nonempty_keeps_fifo(podium_config) ->
         result = await publish_or_enqueue(pod, sid, "后来的C")
         assert isinstance(result, PublishEnqueued)
         # 队首 B 立即开始执行
-        row_b = await eventually(lambda: _find_turn_by_prompt(pod, sid, "排队的B"))
+        row_b = await eventually(lambda: find_turn_by_prompt(pod.store, sid, "排队的B"))
         assert row_b["status"] in ("pending", "running")
         # C 留在队列（唯一一行）
         rows = await pod.store.list_queued_tasks(sid)
@@ -247,7 +238,7 @@ async def test_publish_when_idle_but_queue_nonempty_keeps_fifo(podium_config) ->
         assert json.loads(rows[0]["prompt_json"]) == [{"type": "text", "text": "后来的C"}]
         await wait_turn_terminal(pod.store, row_b["turn_id"])
         # B 终态 → C 出队执行
-        row_c = await eventually(lambda: _find_turn_by_prompt(pod, sid, "后来的C"))
+        row_c = await eventually(lambda: find_turn_by_prompt(pod.store, sid, "后来的C"))
         await wait_turn_terminal(pod.store, row_c["turn_id"])
 
 
@@ -275,13 +266,13 @@ async def test_run_now_preempts_and_preferred_dequeues_first(podium_config) -> N
 
         # A 终态 → 优先项 Y（非队首 X）出队
         await pod.turn_manager._finalize(ctx_a, status="cancelled")  # noqa: SLF001
-        row_y = await eventually(lambda: _find_turn_by_prompt(pod, sid, "任务Y"))
+        row_y = await eventually(lambda: find_turn_by_prompt(pod.store, sid, "任务Y"))
         # 出队后标记立即清除
         assert pod.turn_manager.queue_manager.preferred_next(sid) is None
         assert await pod.store.count_queued_tasks(sid) == 1  # X 还在队列
         await wait_turn_terminal(pod.store, row_y["turn_id"])
         # Y 终态 → X 出队
-        row_x = await eventually(lambda: _find_turn_by_prompt(pod, sid, "任务X"))
+        row_x = await eventually(lambda: find_turn_by_prompt(pod.store, sid, "任务X"))
         await wait_turn_terminal(pod.store, row_x["turn_id"])
         assert await pod.store.count_queued_tasks(sid) == 0
 
@@ -320,10 +311,10 @@ async def test_withdraw_preferred_falls_back_to_head(podium_config) -> None:
         assert await pod.store.count_queued_tasks(sid) == 1
 
         await pod.turn_manager._finalize(ctx_a, status="cancelled")  # noqa: SLF001
-        row_x = await eventually(lambda: _find_turn_by_prompt(pod, sid, "任务X"))
+        row_x = await eventually(lambda: find_turn_by_prompt(pod.store, sid, "任务X"))
         await wait_turn_terminal(pod.store, row_x["turn_id"])
         # 队列里没有 Y 的任何痕迹
-        assert await _find_turn_by_prompt(pod, sid, "任务Y") is None
+        assert await find_turn_by_prompt(pod.store, sid, "任务Y") is None
 
 
 @pytest.mark.asyncio
@@ -336,7 +327,7 @@ async def test_stale_preferred_mark_falls_back_to_head(podium_config) -> None:
         qm = pod.turn_manager.queue_manager
         qm._preferred_next[sid] = "qu_not_exists"  # noqa: SLF001 - 构造失效标记
         await pod.turn_manager._finalize(ctx_a, status="cancelled")  # noqa: SLF001
-        row_x = await eventually(lambda: _find_turn_by_prompt(pod, sid, "任务X"))
+        row_x = await eventually(lambda: find_turn_by_prompt(pod.store, sid, "任务X"))
         await wait_turn_terminal(pod.store, row_x["turn_id"])
         assert qm.preferred_next(sid) is None
 
@@ -390,7 +381,7 @@ async def test_dequeue_failure_creates_failed_turn_and_continues(
         await pod.turn_manager._finalize(ctx_a, status="cancelled")  # noqa: SLF001
 
         # B：failed turn + user 消息物化 + 错误码
-        failed = await eventually(lambda: _find_turn_by_prompt(pod, sid, "会失败的B"))
+        failed = await eventually(lambda: find_turn_by_prompt(pod.store, sid, "会失败的B"))
         assert failed["status"] == "failed"
         assert failed["error_code"] == "dequeue_failed"
         assert "workdir 在排队期间被删除" in failed["error_message"]
@@ -400,7 +391,7 @@ async def test_dequeue_failure_creates_failed_turn_and_continues(
         assert messages[0]["content_text"] == "会失败的B"
         # 标记已清 + 队列继续：C 正常出队执行
         assert qm.preferred_next(sid) is None
-        row_c = await eventually(lambda: _find_turn_by_prompt(pod, sid, "任务C"))
+        row_c = await eventually(lambda: find_turn_by_prompt(pod.store, sid, "任务C"))
         await wait_turn_terminal(pod.store, row_c["turn_id"])
         assert await pod.store.count_queued_tasks(sid) == 0
         # 帧：dequeue（B 的 turn_id = failed turn）+ failed turn 帧
@@ -421,7 +412,7 @@ async def test_startup_drain_runs_head_when_idle(podium_config) -> None:
         assert await pod.store.count_queued_tasks(sid) == 1
         started = await pod.turn_manager.drain_startup_queues()
         assert started == 1
-        row_b = await eventually(lambda: _find_turn_by_prompt(pod, sid, "排队的B"))
+        row_b = await eventually(lambda: find_turn_by_prompt(pod.store, sid, "排队的B"))
         await wait_turn_terminal(pod.store, row_b["turn_id"])
         assert await pod.store.count_queued_tasks(sid) == 0
 
@@ -448,7 +439,7 @@ async def test_startup_drain_after_d14_recovery(podium_config) -> None:
         assert row["status"] == "incomplete"
         started = await pod.turn_manager.drain_startup_queues()
         assert started == 1
-        row_b = await eventually(lambda: _find_turn_by_prompt(pod, sid, "排队的B"))
+        row_b = await eventually(lambda: find_turn_by_prompt(pod.store, sid, "排队的B"))
         await wait_turn_terminal(pod.store, row_b["turn_id"])
 
 
@@ -573,7 +564,7 @@ async def test_frame_order_terminal_then_dequeue_then_pending(podium_config) -> 
         drain_frames(sub)  # 清掉此前的 pending / enqueue 帧
 
         await pod.turn_manager._finalize(ctx_a, status="cancelled")  # noqa: SLF001
-        await eventually(lambda: _find_turn_by_prompt(pod, sid, "任务B"))
+        await eventually(lambda: find_turn_by_prompt(pod.store, sid, "任务B"))
         frames = drain_frames(sub)
         # 直接按序找三个关键帧：上一个 turn 终态 → dequeue → 新 turn pending
         seq = [
