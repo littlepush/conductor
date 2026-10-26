@@ -73,6 +73,11 @@ def new_queue_id() -> str:
     return "qu_" + new_ulid().lower()
 
 
+def new_upload_id() -> str:
+    """生成上传暂存批次 id（up_ + 小写 ULID；一次上传请求一个，staging 目录名）。"""
+    return "up_" + new_ulid().lower()
+
+
 def now_ts() -> str:
     """当前时刻，ISO 8601 UTC 毫秒（与协议 ts 字段同格式）。"""
     return datetime.now(UTC).isoformat(timespec="milliseconds").replace("+00:00", "Z")

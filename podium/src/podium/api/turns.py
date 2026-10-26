@@ -44,6 +44,7 @@ from podium.turn_manager import (
     ProviderMissing,
     PublishEnqueued,
     SessionNotFound,
+    StagingFileMissing,
 )
 
 logger = logging.getLogger("podium.api.turns")
@@ -104,7 +105,12 @@ async def append_turn(request: web.Request) -> web.Response:
             template_row=template_row if params["conductor_template"] else None,
             default_provider=provider,
         )
-    except (InvalidPromptBlock, OrchestrationPublishError, ProviderMissing) as exc:
+    except (
+        InvalidPromptBlock,
+        OrchestrationPublishError,
+        ProviderMissing,
+        StagingFileMissing,
+    ) as exc:
         return bad_request(str(exc))
     except SessionNotFound:
         return not_found(f"session 不存在：{session_id}")

@@ -26,6 +26,7 @@ import json
 import logging
 import secrets
 from dataclasses import dataclass
+from pathlib import Path
 from typing import Any
 
 from podium.bus import Bus
@@ -50,6 +51,7 @@ from podium.ids import new_command_id, new_job_id, new_turn_id, now_ts
 from podium.serializers import turn_to_api
 from podium.store import NONTERMINAL_STATUSES, Store
 from podium.textutil import append_attachment_hint, attachment_hint_blocks, text_content
+from podium.uploads import StagingFileMissing, UploadStore
 
 logger = logging.getLogger("podium.turn")
 
@@ -66,6 +68,7 @@ __all__ = [
     "ProviderMissing",
     "SessionBusy",
     "SessionNotFound",
+    "StagingFileMissing",
     "TurnManager",
     "STDERR_TAIL_MAX",
     "reconcile_exit",
@@ -128,11 +131,15 @@ class TurnManager:
         baton_exec: str,
         *,
         spawn_env: dict[str, str] | None = None,
+        uploads_home: Path | None = None,
     ) -> None:
         self._store = store
         self._bus = bus
         self._runner = JobRunner(store, bus, baton_exec, spawn_env=spawn_env)
         self._engine = Engine(store=store, bus=bus, runner=self._runner, manager=self)
+        # W11 附件归属重写：None = 未接线（直接构造的测试实例等），发布时
+        # 跳过暂存归属逻辑；server 组装时传 config.home / "uploads"
+        self._uploads = UploadStore(uploads_home) if uploads_home is not None else None
         # 排队队列管理方（设计 §4）：注入自身引用（与 Engine 同款，避免循环导入）
         from podium.queue_manager import QueueManager
 
@@ -534,6 +541,13 @@ class TurnManager:
         active = await self._store.get_active_turn(session_id)
         if active is not None:
             raise SessionBusy(f"session 已有在途 turn：{active['turn_id']}")
+        # W11 归属重写：暂存附件移入本会话目录、块里的 uri 改写为最终路径。
+        # 在查在途之后、插行之前——会话忙不搬运文件；暂存缺失（超时清理或
+        # 已被取走）抛 StagingFileMissing 由 API 层转 400，不落任何行。
+        # 此后本函数的 insert_turn / insert_message / 引擎初始块与下发块
+        # 同源，三处一致；重写先于 W3 附件拼接（附加段引用最终路径）。
+        if self._uploads is not None:
+            prompt_blocks = self._uploads.claim(session_id, prompt_blocks)
         turn_id = turn_id or new_turn_id()
         now = now_ts()
         # 上一 turn（桥接判定与接续判定用；必须在插入本 turn 之前取）
@@ -779,6 +793,13 @@ class TurnManager:
         active = await self._store.get_active_turn(session_id)
         if active is not None:
             raise SessionBusy(f"session 已有在途 turn：{active['turn_id']}")
+        # W11 归属重写：暂存附件移入本会话目录、块里的 uri 改写为最终路径。
+        # 在查在途之后、插行之前——会话忙不搬运文件；暂存缺失（超时清理或
+        # 已被取走）抛 StagingFileMissing 由 API 层转 400，不落任何行。
+        # 此后 insert_turn / insert_message 与下发块同源（三处一致），重写
+        # 先于 W3 附件拼接（附加段引用最终路径）。
+        if self._uploads is not None:
+            prompt_blocks = self._uploads.claim(session_id, prompt_blocks)
         turn_id = turn_id or new_turn_id()
         job_id = new_job_id()
         now = now_ts()
@@ -788,9 +809,10 @@ class TurnManager:
         # 原话，prompt_json / 下发为桥接全文，§4.10.3 同款解耦）
         # W3 附件路径拼接：非桥接分支在原始块列表后追加附加块；桥接分支
         # 在桥接文本块后追加（独立文本块，不并入桥接文本；附加段由原始块
-        # 里的 file:// resource_link 生成）。turn 行与 user 消息仍记原始块
+        # 里的 file:// resource_link 生成）。turn 行与 user 消息记用户块
         # （见下方 insert_turn / insert_message），只有 job 行与 ctx 用加工
-        # 后的下发块（§10.4 口径）
+        # 后的下发块（§10.4 口径）；唯一例外：块列表经上方 W11 归属重写后，
+        # 上传附件的 uri 三处一致已是最终路径
         job_prompt_blocks = append_attachment_hint(prompt_blocks)
         prev = await self._store.get_last_turn(session_id)
         if (

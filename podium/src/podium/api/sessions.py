@@ -11,6 +11,7 @@
 from __future__ import annotations
 
 import json
+from pathlib import Path
 
 from aiohttp import web
 
@@ -22,9 +23,10 @@ from podium.api.serializers import (
     session_to_api,
     title_from_blocks,
 )
-from podium.appkeys import KEY_STORE, KEY_TURN_MANAGER
+from podium.appkeys import KEY_CONFIG, KEY_STORE, KEY_TURN_MANAGER
 from podium.ids import new_session_id, now_ts
-from podium.turn_manager import InvalidPromptBlock, OrchestrationPublishError
+from podium.turn_manager import InvalidPromptBlock, OrchestrationPublishError, StagingFileMissing
+from podium.uploads import UploadStore
 
 # 会话标题长度上限（重命名校验用；创建时的标题派生仍是首条 prompt 前 50 字符）
 MAX_SESSION_TITLE_LENGTH = 100
@@ -79,7 +81,7 @@ async def create_session(request: web.Request) -> web.Response:
                 agent=params["agent"],
                 thought_level=params["thought_level"],
             )
-    except (InvalidPromptBlock, OrchestrationPublishError) as exc:
+    except (InvalidPromptBlock, OrchestrationPublishError, StagingFileMissing) as exc:
         return bad_request(str(exc))
     return web.json_response(
         {"session_id": session_id, "turn_id": ctx.turn_id, "status": "pending"}, status=202
@@ -158,6 +160,10 @@ async def delete_session(request: web.Request) -> web.Response:
         await store.delete_session_cascade(session_id)
         # 排队行已随级联删除消亡，一并清掉该会话的抢占优先标记（内存态残留）
         turn_manager.queue_manager.clear_preferred(session_id)
+        # W11 级联删除：该会话的上传目录（uploads/sessions/<sid>/）一并移除
+        UploadStore(Path(request.app[KEY_CONFIG].home) / "uploads").remove_session_uploads(
+            session_id
+        )
     return web.Response(status=204)
 
 

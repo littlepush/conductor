@@ -8,6 +8,10 @@ W4 追加：Web 静态托管（--webroot，路由注册在全部 API / WS 之后
 
 W7 追加：GET /api/stats 用量统计（只读聚合，见 api.md §14）。
 
+W11 追加：POST /api/uploads 附件上传（multipart → 暂存区，见 api.md §15）；
+请求体上限提到 50 MiB + 1 MiB（上传端点的传输层前提，aiohttp 默认 1 MiB
+会在传输层 413）；生命周期里挂暂存区定时清理（启动一次 + 每日）。
+
 启动顺序（§6.7）：建目录 → 日志 → app 启动钩子（开库建表 → 组装
 store/bus/turn_manager → **启动恢复**）→ 探测 baton（失败仅警告不阻断）→
 起监听 → 控制台启动信息；
@@ -18,6 +22,7 @@ store/bus/turn_manager → **启动恢复**）→ 探测 baton（失败仅警告
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import logging
 import sys
 from pathlib import Path
@@ -32,6 +37,7 @@ from podium.api import sessions as api_sessions
 from podium.api import stats as api_stats
 from podium.api import templates as api_templates
 from podium.api import turns as api_turns
+from podium.api import uploads as api_uploads
 from podium.appkeys import (
     KEY_BATON_VERSION,
     KEY_BUS,
@@ -58,6 +64,7 @@ from podium.logging_setup import (
 from podium.metadata_service import MetadataService
 from podium.store import Store
 from podium.turn_manager import TurnManager
+from podium.uploads import CLEANUP_INTERVAL_SECONDS, MAX_UPLOAD_BYTES, UploadStore
 
 PROTOCOL_VERSION = 1
 BATON_PROBE_TIMEOUT_SECONDS = 5.0
@@ -123,6 +130,7 @@ async def _lifecycle(app: web.Application) -> None:
         bus=bus,
         baton_exec=config.baton_exec,
         spawn_env=app[KEY_SPAWN_ENV],
+        uploads_home=config.home / "uploads",
     )
     app[KEY_DB] = db
     app[KEY_STORE] = store
@@ -135,8 +143,14 @@ async def _lifecycle(app: web.Application) -> None:
     # 启动恢复（D14）：必须在起监听之前完成（runner.setup 先于 site.start），
     # 避免恢复期间有新 attach / 请求到达
     await turn_manager.recover_on_startup()
+    # W11 暂存区清理：启动即跑一次，之后每日定时（关停时在下方取消并等待）
+    upload_store = UploadStore(config.home / "uploads")
+    cleanup_task = asyncio.create_task(_staging_cleanup_loop(upload_store))
     yield
     # 关停顺序（§6.7）：先收 baton（SIGTERM + ≤10s 收尸），再关数据库
+    cleanup_task.cancel()
+    with contextlib.suppress(asyncio.CancelledError):
+        await cleanup_task
     await turn_manager.shutdown_gracefully()
     await db.close()
 
@@ -152,7 +166,12 @@ def create_app(
     baton_version 由 serve() 启动时探测后传入；进程内测试也可注入固定值。
     spawn_env 是 spawn baton 子进程时的额外环境变量（测试隔离用，如 HOME 覆盖）。
     """
-    app = web.Application(middlewares=[cors_dev, access_control])
+    app = web.Application(
+        middlewares=[cors_dev, access_control],
+        # 上传端点单文件上限 50 MiB：aiohttp 请求体默认上限 1 MiB，不改会在
+        # 传输层直接 413；余出 1 MiB 给 multipart 边界与表单字段
+        client_max_size=MAX_UPLOAD_BYTES + 1024 * 1024,
+    )
     app[KEY_CONFIG] = config
     app[KEY_BATON_VERSION] = baton_version
     app[KEY_SPAWN_ENV] = dict(spawn_env or {})
@@ -161,6 +180,7 @@ def create_app(
     # /api/turns 路径不存在（评审决策 8）：任意 /api/turns* 显式 404（统一错误形态）
     app.router.add_route("*", "/api/turns{tail:.*}", _api_turns_not_found)
     api_sessions.register_routes(app)
+    api_uploads.register_routes(app)
     api_fs.register_routes(app)
     api_turns.register_routes(app)
     api_queue.register_routes(app)
@@ -173,6 +193,23 @@ def create_app(
     # 静态托管最后注册（顺序约束见 _register_static_routes 注释）
     _register_static_routes(app, config)
     return app
+
+
+async def _staging_cleanup_loop(store: UploadStore) -> None:
+    """暂存区定时清理（W11）：启动即跑一次，之后每 24 小时一次。
+
+    关停时由生命周期上下文取消（cancel + await 收敛，见 _lifecycle）；
+    单次清理的内部异常不退出循环（cleanup_staging 对单个条目已吞 OSError，
+    这里再加一道兜底，保证定时任务常驻）。
+    """
+    while True:
+        try:
+            removed = store.cleanup_staging()
+            if removed:
+                _logger.info("暂存区清理：删除 %s 个超过 24 小时的暂存条目", removed)
+        except Exception:  # pragma: no cover —— 兜底，正常路径不会走到
+            _logger.exception("暂存区定时清理失败，下一轮继续")
+        await asyncio.sleep(CLEANUP_INTERVAL_SECONDS)
 
 
 def _not_found(message: str) -> web.Response:
