@@ -200,14 +200,14 @@ async def _staging_cleanup_loop(store: UploadStore) -> None:
 
     关停时由生命周期上下文取消（cancel + await 收敛，见 _lifecycle）；
     单次清理的内部异常不退出循环（cleanup_staging 对单个条目已吞 OSError，
-    这里再加一道兜底，保证定时任务常驻）。
+    这里再加一道异常保护，保证定时任务常驻）。
     """
     while True:
         try:
             removed = store.cleanup_staging()
             if removed:
                 _logger.info("暂存区清理：删除 %s 个超过 24 小时的暂存条目", removed)
-        except Exception:  # pragma: no cover —— 兜底，正常路径不会走到
+        except Exception:  # pragma: no cover —— 异常保护，正常路径不会走到
             _logger.exception("暂存区定时清理失败，下一轮继续")
         await asyncio.sleep(CLEANUP_INTERVAL_SECONDS)
 

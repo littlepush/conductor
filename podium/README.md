@@ -195,6 +195,30 @@ curl "http://127.0.0.1:4099/api/stats?daily_days=30"   # 只把 daily_turns 拉�
 窗口与口径（formatter_count 按 job 行计数、available=false 语义、waiting
 口径等）见 api.md §14。
 
+### 附件上传（W11）
+
+multipart 一次可传多个文件（单文件上限 50 MiB），返回的 `uri` 直接放进
+prompt 的 resource_link 块：
+
+```bash
+curl -F "file=@/path/to/notes.txt" -F "file=@/path/to/payment-spec.pdf" \
+  http://127.0.0.1:4099/api/uploads
+# 201 → {"items": [{"name": "notes.txt", "size": 1234,
+#                   "uri": "file:///…/uploads/staging/up_…/notes.txt"}, …]}
+
+# 发布时引用返回的 uri：发布即归属——文件从暂存区移入
+# uploads/sessions/<session_id>/，turn 行 / messages / 下发块三处一致重写；
+# W3 附加段引用重写后的最终路径
+curl -X POST http://127.0.0.1:4099/api/sessions/cs_xxx/turns \
+  -H 'Content-Type: application/json' \
+  -d '{"provider": "opencode", "workdir": "/path/to/workdir",
+       "prompt": [{"type": "resource_link", "uri": "file://…/uploads/staging/up_…/notes.txt"},
+                  {"type": "text", "text": "读取附件并总结"}]}'
+```
+
+删除会话时该会话的上传目录一并清理；暂存区启动时与每日定时清理最后写入
+超过 24 小时的条目。详见 api.md §15。
+
 ## 鉴权
 
 - 两种凭证可单独或同时启用，任一通过即放行：Basic（`--auth-user` / `--auth-password`）与 API Token（`--api-token`，`Authorization: Bearer <token>`）；

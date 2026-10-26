@@ -50,6 +50,7 @@ podium/
 │   ├── metadata_service.py   # provider metadata 采集编排（缓存 / 合并 / 兜底）
 │   ├── serializers.py        # 行序列化（DB 行 → API/推送帧；internal 与 api 共用）
 │   ├── textutil.py           # 文本块拼接纯函数（core 与 api 共用）
+│   ├── uploads.py            # W11：附件上传存储生命周期（暂存区 / 发布时归属重写 UploadStore.claim / 级联删除 / 24 小时定时清理）
 │   ├── ws_client.py          # /ws/client 实时订阅（hello/subscribe/推送/慢消费者断开）
 │   ├── internal/
 │   │   ├── baton_ws.py       # /ws/baton：attach 校验 / prompt 时机 / 事件摄取去重 / 人工请求决定下发（terminate 决定 / pause 等待）
@@ -57,7 +58,8 @@ podium/
 │   └── api/
 │       ├── errors.py         # 统一错误形态与分页解析
 │       ├── serializers.py    # 会话组装 + 发布参数解析（text|prompt / workdir 校验）
-│       ├── sessions.py       # POST 创建（必带首 turn）/ 列表 / 详情 / DELETE 级联
+│       ├── sessions.py       # POST 创建（必带首 turn）/ 列表 / 详情 / PATCH 重命名 / DELETE 级联（W11：连带移除会话上传目录）
+│       ├── uploads.py        # W11：POST /api/uploads（multipart 多文件 → 暂存区，50 MiB 上限，文件名清洗与重名后缀）
 │       ├── fs.py             # workdir 文件接口（W6，只读）：列目录 / 读内容、路径包含校验、截断与二进制检测
 │       ├── stats.py          # 用量统计（W7）：GET /api/stats 七组指标只读聚合（Python 侧聚合，口径见 api.md §14）
 │       ├── turns.py          # 追加（忙时入队，双形态 202）/ 列表 / 详情 / 取消（历史查询在 history）
@@ -82,8 +84,11 @@ podium/
     ├── test_web_static.py    # W4：静态托管 / 注册顺序约束 / 前缀排除 / 静态鉴权豁免 / 开发跨域
     ├── test_api_stats.py     # W7：stats 七组指标口径断言（环比 / 补零 / daily_days 语义 / formatter_count / available=false）
     ├── test_usage_pipeline.py # W7：usage 键级累加（同 job 重跑形态）与 TURN 面板数据就绪
+    ├── test_uploads.py       # W11：存储生命周期单测（文件名清洗 / 重名后缀 / 归属判定 / claim 重写 / 24 小时清理）
+    ├── test_api_uploads.py   # W11：POST /api/uploads（多文件 / 50 MiB 拒绝 / 鉴权）/ 级联删除 / 启动清理
     └── e2e/
-        └── test_e2e_baton.py # S1 起：真实 baton + fake agent 全链路落库
+        ├── test_e2e_baton.py # S1 起：真实 baton + fake agent 全链路写入
+        └── test_upload_lifecycle.py # W11：上传 → 发布归属重写（简单 / 编排 / 排队出队）三处一致 + 拼接段引用最终路径
 ```
 
 职责边界一句话：`api/` 与 `ws_client` 只面向客户端；`internal/` 只面向 baton；`conductor.jobs.JobRunner` 是唯一 spawn 与对账的地方（turn_manager 委派执行并管 turn 生命周期）；`store` 是唯一碰 SQL 的地方；`aggregator` / `bus` / `serializers` / `textutil` 是纯逻辑。
@@ -273,6 +278,7 @@ pause 等待（步骤声明 `on_human_request: "pause"`）：baton 挂起上报
 | W6 | **workdir 文件接口（G6，只读）** | 新增 `api/fs.py`：`GET …/fs`（列目录，含隐藏文件、目录在前同类型按名称排序、单层 2000 条截断标注）与 `GET …/fs/content`（2 MiB 截断 + truncated 标记、前 8 KiB NUL 嗅探二进制、UTF-8 优先解码失败按 latin-1 备用并标注）；路径包含校验统一在 `_resolve_in_root`：根与请求路径都 resolve（跟随符号链接），越界 400 `path_outside_workdir`；不存在 / 类型不符 404、PermissionError 403；鉴权走既有对外中间件（Basic / Token / `?token=`）；workdir 外目标路径（tool_call 场景）服务端一律拒绝，前端置灰另行验证 |
 | W7 | **用量统计（G7，podium 侧）** | 新增 `api/stats.py`：`GET /api/stats` 七组指标只读聚合——turns/jobs 固定 7 天（turns 带上一窗口环比）、tokens/provider_share/outcomes 固定 30 天、sessions 为当前时点状态、daily_turns 按天补零；`daily_days` 只作用于 daily_turns（缺省 7 只接受 7/30，其余 400）；store 加统计用查询（turn 只取四列 / job 只取两列 / 会话在途快照：active = 有 pending/running turn，waiting = 在途且任一 job waiting_human 且 wait_kind 非空），窗口过滤在 SQL 侧、分组求和在 Python 侧，不依赖 SQLite JSON 函数。usage 聚合管道本身无改动（baton T7 加键直上），本阶段补验证：同 job 两次 turn_finished 的键级累加（格式修复重跑形态）、编排 turn 终态含 formatter 重跑的汇总、简单 turn 新键经详情接口暴露 |
 | W8 | **转移记录查询（G8）** | 新增 `GET /api/sessions/{sid}/turns/{tid}/transitions`（只读，`job_transitions` 审计表；条目 `{id, from_job_id, step_id, matched, detail, next_step_id, created_at}`，`detail_json` 解析为对象，matched 为首个命中规则下标、无命中 null）；store 加 `list_job_transitions_page`（id 升序分页 + total），既有全量版 `list_job_transitions_by_turn` 保留给引擎接续用；归属校验同既有嵌套端点（tid 不属于该会话 → 404） |
+| W11 | **附件上传与存储生命周期（G11）** | 新增顶层 `uploads.py`（设计树写在 api/uploads.py）：归属重写挂在 turn_manager 的两个发布内核（core 层），放 api 层会造成 core → api 依赖倒挂（与 S3 textutil.py 同因）——存储生命周期与纯函数收在 core 层 `uploads.py`，HTTP 端点在 `api/uploads.py`；`UploadStore.claim` 在查在途之后、插行之前执行（会话忙不搬运文件；暂存缺失不写入任何行，API 层转 400 指名文件）；排队出队复用无锁内核自动获得归属重写（入队记录原始块）；`aiohttp client_max_size` 由默认 1 MiB 提到 50 MiB + 1 MiB（上传端点的传输层前提，其余端点行为不变）；暂存清理为进程内 asyncio 任务（启动一次 + 每 24 小时），按 upload_id 目录 mtime 判定，无数据库登记；DELETE 会话在 store 级联之外连带移除 `uploads/sessions/<sid>/`（api 层经 config.home 推导，store 保持只碰 SQL） |
 
 ## 8. 与 baton 的依赖边界
 

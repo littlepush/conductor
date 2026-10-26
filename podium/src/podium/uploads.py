@@ -115,7 +115,7 @@ class UploadStore:
         只处理 resource_link 且 uri 指向本暂存区的块；其余块（含其他
         scheme 与暂存区之外的 file:// 链接）原样保留。返回新列表（未改动
         时返回原列表本身，与 textutil 的等价性约定一致）；被引用的暂存文件
-        已不存在时抛 StagingFileMissing（调用方须在任何落库之前调用本方法，
+        已不存在时抛 StagingFileMissing（调用方须在任何写入之前调用本方法，
         保证失败不落 turn / message / job 行）。
         """
         rewritten: list[dict] | None = None

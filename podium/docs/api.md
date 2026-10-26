@@ -553,8 +553,8 @@ curl -X POST localhost:4099/api/sessions -H 'Content-Type: application/json' -d 
 #   格式修复重跑的纠正提示与 formatter 提示词不附加（纠正场景是同槽位续接）。
 # - 历史口径：job 行 prompt_json 与下发块为加工后的块列表（下发全文）；
 #   turn 行 prompt_json 与 messages 表 user 消息保持用户原始输入。
-#   唯一例外：经上传接口（W11，规划中）发布的附件，uri 在发布时统一重写，
-#   三处一致使用重写后的 uri。
+#   唯一例外：经上传接口（W11，§15）发布的附件，uri 在发布时统一重写
+#   （暂存区 → 会话目录），三处一致使用重写后的 uri。
 ```
 
 ## 11. 模板 CRUD（编排工作流，C0）
@@ -807,3 +807,45 @@ agent 的 tool_call 目标可以是服务器上任意绝对路径（workdir 之�
 会话三值快照），窗口过滤在 SQL 侧（`created_at` 有索引），分组与求和
 在 Python 侧做——不依赖 SQLite 的 JSON 函数。统计是纯读聚合，不影响
 写入路径；本端点只新增不改既有行为，回退即移除。
+
+## 15. 附件上传（W11）
+
+`POST /api/uploads` —— multipart/form-data，一次可传多个文件（字段名不
+限，只看带文件名的部分），鉴权同对外 API（§1.1）。响应 201：
+
+```json
+{
+  "items": [
+    {"name": "notes.txt", "size": 1234, "uri": "file:///…/uploads/staging/up_01jb…/notes.txt"},
+    {"name": "spec.pdf", "size": 5678, "uri": "file:///…/uploads/staging/up_01jb…/spec.pdf"}
+  ]
+}
+```
+
+- 单文件上限 **50 MiB**（超出 400 `bad_request`，消息指名文件；整个请求
+  一起拒绝，已写入的暂存文件一并清理）；文件名只保留最后一段（去 `/`
+  与 `\` 路径分隔符），重名追加短随机后缀（`主干-<6 位十六进制>.扩展名`）；
+  返回的 `uri` 即前端构造 resource_link 块的数据源；
+- 存储布局（`$PODIUM_HOME/uploads/`，纯文件系统，不动数据库）：
+  - `staging/<upload_id>/`：上传暂存（发布前归属未定）。首次发送前会话
+    尚不存在（设计约定「首次发送才 POST /api/sessions」），暂存区让草稿
+    附件与已有会话附件走同一条路径；
+  - `sessions/<session_id>/`：会话归属，与该会话的记录同生命周期；
+- **发布时归属重写**：turn 发布（简单与编排共用内核，含排队出队——入队
+  时记录原始块，出队发布时重写）解析块列表时，凡 resource_link 的 uri
+  指向暂存区 → 文件移动到 `uploads/sessions/<sid>/` 并把块里的 uri 重写
+  为最终路径。turn 行 prompt_json、messages、下发块三处一致使用重写后的
+  uri（「messages 保持用户原始输入」的唯一例外，§10.4）；重写发生在附件
+  拼接（§10.4 W3）之前，附加段引用最终路径；原始文件名保留在路径尾段，
+  历史可读；会话目录内重名追加短随机后缀（多次发送同名附件互不覆盖）；
+- 被引用的暂存文件已不存在（超时清理或已被其他会话取走）→ 400
+  `bad_request`（消息指名文件，不落任何行）；排队出队路径遇此转为
+  dequeue_failed 的 failed turn（队列语义：请求早已 202 入队）；
+- **级联删除**：`DELETE /api/sessions/{sid}` 一并移除
+  `uploads/sessions/<sid>/` 目录；
+- **暂存区清理**：启动时与每日定时删除最后写入超过 24 小时的暂存条目
+  （按 upload_id 目录修改时间判定，无数据库登记）；
+- 上传文件在 podium 本机，baton / agent 与 podium 同机运行，`file://`
+  路径可直接读取——远程服务器场景的附件送达问题随上传接口一并解决；
+- 请求体传输层上限随本端点提到 50 MiB + 1 MiB（aiohttp 默认 1 MiB 会在
+  传输层 413）；multipart 之外的请求体 → 400 `bad_request`。

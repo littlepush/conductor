@@ -1,6 +1,6 @@
 """W11 上传接口 API 层测试（POST /api/uploads 与级联删除、暂存清理）。
 
-覆盖（计划 §9 T12）：多文件上传（201 形态 / 落盘位置）、重名加后缀、
+覆盖（计划 §9 T12）：多文件上传（201 形态 / 保存位置）、重名加后缀、
 文件名去路径、超 50 MiB 拒绝（400 且清理半成品）、空请求与非 multipart
 拒绝、鉴权同对外 API、DELETE 会话级联删除上传目录、启动时清理过期暂存
 条目（构造过期目录断言）。
@@ -48,7 +48,7 @@ async def test_upload_multiple_files(podium_config) -> None:
             assert item["uri"].startswith("file://")
             assert "/uploads/staging/up_" in item["uri"]
             assert item["uri"].endswith(f"/{item['name']}")
-            assert Path(item["uri"].removeprefix("file://")).read_bytes()  # 文件真实落盘
+            assert Path(item["uri"].removeprefix("file://")).read_bytes()  # 文件真实写入
         # 两个文件在同一个 upload_id 目录（同一次请求一个暂存条目）
         dirs = list(staging_root(podium_config).iterdir())
         assert len(dirs) == 1
@@ -57,7 +57,7 @@ async def test_upload_multiple_files(podium_config) -> None:
 
 @pytest.mark.asyncio
 async def test_upload_duplicate_names_get_suffix(podium_config) -> None:
-    """同请求重名：第二个追加短随机后缀，两个文件都落盘。"""
+    """同请求重名：第二个追加短随机后缀，两个文件都写入。"""
     async with running_podium(podium_config) as pod, aiohttp.ClientSession() as session:
         data = form(("f", b"1", "notes.txt"), ("f", b"22", "notes.txt"))
         async with session.post(API.format(port=pod.port), data=data) as resp:
@@ -95,7 +95,7 @@ async def test_upload_over_limit_rejected(podium_config) -> None:
         assert body["error"]["code"] == "bad_request"
         assert "big.bin" in body["error"]["message"]
         assert "50 MiB" in body["error"]["message"]
-        # 整个请求被拒绝：暂存区不留任何半成品（含先落盘的小文件）
+        # 整个请求被拒绝：暂存区不留任何半成品（含先写入的小文件）
         assert not staging_root(podium_config).exists() or not list(
             staging_root(podium_config).iterdir()
         )

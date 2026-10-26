@@ -1,6 +1,6 @@
 """W11 e2e：附件上传 → 发布时归属重写 → 暂存 / 会话目录生命周期。
 
-断言口径与 W3 一致（test_attachment_hint.py）：下发 prompt 经 fake baton 落盘
+断言口径与 W3 一致（test_attachment_hint.py）：下发 prompt 经 fake baton 写入文件
 逐字断言；job 行 prompt_json 经 store 直查；turn 行 prompt_json 与 messages
 经 store / 历史 API 断言（W11 唯一例外：三处一致使用重写后的 uri）。
 
@@ -9,7 +9,7 @@
   uploads/sessions/<sid>/、暂存条目清空移除；turn 行 / messages / 下发块
   三处一致重写；W3 附加段引用最终路径（重写先于拼接的顺序断言）；
 - 编排 turn：同一发布内核的归属重写（step 下发与历史三处一致）；
-- 引用缺失暂存文件 → 400 bad_request（消息指名文件，不落任何行）；
+- 引用缺失暂存文件 → 400 bad_request（消息指名文件，不写入任何行）；
 - 排队出队路径对称用例：入队时 prompt 引用暂存附件（队列项保持原始
   uri）→ 出队发布时归属重写同样生效（附加段引用最终路径）。
 """
@@ -232,7 +232,7 @@ async def test_publish_missing_staging_file_400(podium_config, tmp_path) -> None
         assert status == 400
         assert body["error"]["code"] == "bad_request"
         assert "ghost.txt" in body["error"]["message"]
-        # 不落任何行：无 turn、无消息
+        # 不写入任何行：无 turn、无消息
         turns, _ = await pod.store.list_turns(session_id, 50, 0)
         assert turns == []
 
