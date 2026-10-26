@@ -48,6 +48,7 @@ conductor/
 - 开发环境必须通过 `uv` 管理：`uv sync` 装依赖，`uv run` 执行命令。禁止直接使用 `python` 或 `python3`。
 - 临时文件（调试日志、测试数据、中间产物等）只能写入 `.opencode/tmp/`，禁止写入 `/tmp` 或项目其他位置。
 - 每个功能模块必须有对应的测试，放在 `tests/` 下与源码目录对应的位置。
+- **涉及 Web UI 的变更**：动手前必须先阅读 `designs/web/` 下的文档（`README.md`、`design-tokens.md`、`design-spec.md`、`navigation.md`、`components.md`），并按 `designs/web/screens/`、`designs/web/components/` 里的定稿设计图实现；颜色、字体、圆角、间距必须取自 `design-tokens.md`，不允许凭感觉取新值。
 
 ---
 

@@ -1,0 +1,128 @@
+# 页面导航地图
+
+这个文件整理设计稿 S0（导航地图与控件清单）的内容：产品有哪些页面，每个页面上的控件点了去哪、触发什么动作。核心要求是：任何可点元素都有明确去向，没有悬空的交互。
+
+## 页面清单
+
+| 页面 | 说明 |
+| --- | --- |
+| S1 打开会话弹窗 | 新建空白 / 打开历史 双页签 |
+| S2 任务执行台 | 主界面（S2.1 / S2.2 / S2.3 / S2.4 是 running / completed / failed / 空白 draft 四个状态变体，S2.5 – S2.8 是折叠、文件查看、终端面板状态） |
+| S3 设置中心 | 外观（= Appearance） |
+| S3.1 服务器管理 | |
+| S3.2 模板列表 | |
+| S3.3 编排画布 | 模板编辑器 |
+| S3.4 Providers | 模型服务商 |
+| S3.5 Storage | 存储 |
+| S3.6 About | 关于 |
+
+S2 消息区由这些组件拼装：Msg User、Thinking Row、ToolCall Row、Artifact Row、Queue Row、Human Banner。
+
+## S2 顶栏
+
+| 控件 | 去向 · 结果 |
+| --- | --- |
+| CONDUCTOR logo | Logo 三件套：`C / Logo Conductor`（400 主稿，展示用）、`C / Logo Mark 17`（顶栏用）、`C / Logo Mark 40`（空态用）。注意：组件实例不支持缩放渲染，必须按目标尺寸出原生组件；图标颜色取 `accent`，随皮肤变化 |
+| 在线徽章（如 2/3 ONLINE） | 浮层：聚合各服务器连接状态，点击进 S3.1 |
+| 调色板图标 | 动作：皮肤下拉（terminal / phantom / paper），存浏览器本地，只在 S2 顶栏出现 |
+| >_ 终端图标 | 状态：开关全局底部终端面板（服务器级，跨会话共享，不随 workdir 变化；规划中预留） |
+| ⚙ settings | 页面：S2 进 S3；S3 系列顶栏只保留 Logo + 面包屑 + × 关闭（回 S2），不重复在线状态、皮肤 |
+
+## S2 侧栏
+
+| 控件 | 去向 · 结果 |
+| --- | --- |
+| search | 状态：过滤会话列表 |
+| 服务器分组头 ▾ / ▸ | 状态：展开、收起该服务器的会话；选中会话才切换消息区（没有整页刷新） |
+| NEW SESSION | 弹窗：S1 打开会话弹窗（纯浏览器侧） |
+| « | 状态：侧栏收起为窄栏 |
+| session 条目 | 页面：打开、加载历史会话进 S2（GET …/messages + 订阅） |
+| session 条目 ×（悬浮出现） | 动作：关闭页签（纯浏览器侧，服务端会话保留；删除走 ⋯ 菜单） |
+
+## S2 会话头
+
+| 控件 | 去向 · 结果 |
+| --- | --- |
+| workdir chip | 动作：复制路径 |
+| server tag | 状态：当前会话所属服务器的只读标识（没有切换含义；切换在侧栏分组树或 S3.1） |
+| template chip | 页面：S3.3 载入该模板 |
+| ⋯ | 弹层：Rename / Copy session_id / Export Transcript（纯前端实现：由已加载消息本地生成 markdown，服务端没有这个接口）/ Delete |
+
+## S2 消息区与右侧面板
+
+| 控件 | 去向 · 结果 |
+| --- | --- |
+| JOBS 列表条目 | 状态：含流水线进度 STEP n/m、LOOP；点击定位到对应消息 |
+| THINKING ▸ / ▾ | 状态：展开、收起推理块 |
+| ToolCall › / ▾ | 状态：展开、收起工具调用详情 |
+| artifact 行 ⬇ | 弹层：文件查看右抽屉（GET …/artifacts/{name}，步骤间数据缓存，不是附件），演示见 S2.6 |
+| 人工请求横幅选项 | 动作：POST …/human-input {choice, text?} |
+| 右侧面板 TURN / FILES 页签 | 状态：切换右侧内容 |
+| 右侧面板 » | 状态：面板收起为边条 |
+| job / artifact 行 | 弹层：详情预览 |
+
+## S2 输入区
+
+| 控件 | 去向 · 结果 |
+| --- | --- |
+| provider / agent / thought / template 下拉 | 弹层：选项来自 /api/providers/metadata、/api/templates |
+| 📎 附件 | 系统：文件选择，进入输入区附件栏 chip，发送为 resource_link |
+| 🎙 语音 | 状态：录音，转写后回填输入框 |
+| SEND / QUEUE / STOP | 动作：空闲发送、进行中排队、STOP 取消当前 turn |
+| queued 行 ▶ ✎ ✕ | 动作：立即执行 / 编辑 / 取消（排队能力，协议设计中） |
+
+## S1 打开会话弹窗
+
+| 控件 | 去向 · 结果 |
+| --- | --- |
+| BROWSE | 系统：目录选择器 |
+| SERVER 选择器 | 弹层：workdir 归属的服务器，选项来自浏览器本地服务器清单（S3.1）；最近使用行同时设定 server + workdir |
+| workdir 输入 | 状态：边输入边出补全浮层（绝对定位，浮在弹窗内容之上，不挤压布局），来源是本地最近记录（服务端没有文件系统接口），见 S1.2 |
+| 打开历史页的 server chips | 状态：单服务器聚焦过滤（多服务器不平铺展开），offline 不可选，列表 = GET /api/sessions，见 S1.1 |
+| CREATE & START ⏎ / OPEN BLANK / OPEN SELECTED | 空白页签进 S2.4（首次发送才 POST /api/sessions）；历史会话进 S2 |
+
+## S3 设置
+
+| 控件 | 去向 · 结果 |
+| --- | --- |
+| 左侧导航各项 | 页面：左侧导航常驻 S3 系列全部页面，点击切换右侧内容（active = accent，行为一致无箭头）。APPEARANCE = S3，SERVERS = S3.1，TEMPLATES = S3.2，PROVIDERS = S3.4，STORAGE = S3.5，ABOUT = S3.6 |
+| 皮肤卡 | 动作：内置皮肤 ×3 + CUSTOM 虚线卡（规划中）；密度 STANDARD / COMPACT 数值就地标注；全部存浏览器本地；构成规范见 S0.4 |
+
+## S3.1 服务器
+
+| 控件 | 去向 · 结果 |
+| --- | --- |
+| CONNECT | 动作：切换当前服务器 |
+| ✎ / 🗑 | 弹层：编辑载入右栏表单 / 删除确认 |
+| + ADD SERVER | 面板：展开右侧新增面板浮层（absolute + 遮罩，不挤压列表；空表单；auth 默认 NONE + token 禁用），× 关闭，见 S3.1.1 |
+| server 卡 ⚡ / ✎ / 🗑 | 弹层：⚡ test 探活；✎ 同一面板预填为 EDIT 态（S3.1.2，只编辑不删除，SAVE 满宽表单提交）；🗑 行内危险确认（删除唯一入口）。面板 = 右侧滑出浮层（absolute + 遮罩，贴页面右缘全高） |
+| TEST CONNECTION | 动作：GET /api/health 探活（永不鉴权），结果显示在按钮下方（S3.1.1 面板内） |
+| SAVE SERVER | 动作：写浏览器本地存储，触发首次 /api/health 探活，成功即出现在 S1 服务器 chips 与 S2 侧栏分组 |
+| 在途 turn 行 | 页面：S2 对应会话 |
+
+## S3.2 模板
+
+| 控件 | 去向 · 结果 |
+| --- | --- |
+| ✎ / 🗑 | 页面：✎ 进 S3.3 载入；🗑 行内确认 DELETE；没有 Run（缺 workdir 前提） |
+| NEW TEMPLATE | 页面：S3.3 空白画布 |
+
+## S3.3 编排画布
+
+| 控件 | 去向 · 结果 |
+| --- | --- |
+| ← back | 页面：S3.2 模板列表 |
+| SAVE | 动作：PUT /api/templates/{name}，version 自增 |
+| + ADD STEP | 拖拽：顶栏按钮出浮层下拉（Agent Step / Human Step，只有两种节点） |
+| 顶栏模板名 | 弹层：打开模板级设置抽屉（entry / deliverables / final_response / limits / on_abnormal_exit / formatter），解剖见 S3.3.1 右栏 |
+| 步骤节点 | 状态：选中，右侧栏显示 STEP INSPECTOR（BASIC / I/O / ROUTES 三个页签）；字段全集见 S3.3.1（agent）/ S3.3.2（human 差异）；列表、enum 编辑器五态见 S3.3.3 |
+| + ADD RULE | 行内：新增转移规则行 |
+| 底部状态栏 | 状态：steps / transitions 计数 + 客户端图校验（环、缺 otherwise、超限 16/64）；不显示 token 用量；没有常驻 warnings 位 |
+
+## 其他
+
+| 位置 | 控件 | 去向 · 结果 |
+| --- | --- | --- |
+| S2 消息区 | turn 折叠行 ▸ / ▾ | 状态：折叠 = TURN #n + status + jobs 数 + duration + prompt_summary 单行卡；展开显示该 turn 完整事件流，演示见 S2.5 |
+| S2 消息区 | 文件路径链接（tool_call / FILES 行） | 弹层：文件查看顶层右抽屉（全高、720 宽、Explorer + 内容区、语法高亮、md = PREVIEW/SOURCE、code = SOURCE/DIFF、只读；workdir 文件需要 file API，规划中），演示见 S2.6 / S2.8 |
+| S3.4 | providers 表 | 页面：字段 = GET /api/providers（ok / collected_at）+ metadata 信封（agent.name + version、models / agents / skills / commands / thought 计数、error.code）；没有 AUTH 列；REFRESH 带 refresh=true |
