@@ -8,6 +8,7 @@
 
 from __future__ import annotations
 
+import asyncio
 import time
 from dataclasses import replace
 from pathlib import Path
@@ -19,6 +20,22 @@ from conftest import make_session, running_podium
 from podium.uploads import STAGING_MAX_AGE_SECONDS
 
 API = "http://127.0.0.1:{port}/api/uploads"
+
+
+async def raw_upload(port: int, content_type: str, body: bytes) -> tuple[int, str]:
+    """不走 HTTP 客户端，直接发原始字节（构造客户端不肯发的畸形请求）。"""
+    reader, writer = await asyncio.open_connection("127.0.0.1", port)
+    head = (
+        f"POST /api/uploads HTTP/1.1\r\nHost: 127.0.0.1\r\n"
+        f"Content-Type: {content_type}\r\nContent-Length: {len(body)}\r\n"
+        f"Connection: close\r\n\r\n"
+    ).encode()
+    writer.write(head + body)
+    await writer.drain()
+    data = await reader.read()
+    writer.close()
+    status_line, _, payload = data.partition(b"\r\n\r\n")
+    return int(status_line.split(b" ", 2)[1]), payload.decode(errors="replace")
 
 
 def form(*fields: tuple[str, bytes, str]) -> aiohttp.FormData:
@@ -142,6 +159,32 @@ async def test_delete_session_cascades_upload_dir(podium_config) -> None:
         sid2 = await make_session(pod.store)
         async with session.delete(f"{pod.base_url}/api/sessions/{sid2}") as resp:
             assert resp.status == 204
+
+
+@pytest.mark.asyncio
+async def test_malformed_multipart_rejected_400(podium_config) -> None:
+    """畸形 multipart（boundary 不符 / 截断包体）→ 400 bad_request，
+    不留暂存半成品（解析期异常统一转 400，不冒 500）。"""
+    boundary = "testboundary"
+    body = (
+        f"--{boundary}\r\n"
+        f'Content-Disposition: form-data; name="f"; filename="a.txt"\r\n\r\n'
+        f"hi\r\n--{boundary}--\r\n"
+    ).encode()
+    async with running_podium(podium_config) as pod:
+        # boundary 与实际不符
+        status, payload = await raw_upload(pod.port, "multipart/form-data; boundary=other", body)
+        assert status == 400
+        assert '"bad_request"' in payload
+        # 截断的包体（boundary 未闭合）
+        status, _ = await raw_upload(
+            pod.port, f"multipart/form-data; boundary={boundary}", body[:-10]
+        )
+        assert status == 400
+        # 两种失败都不留暂存半成品
+        assert not staging_root(podium_config).exists() or not list(
+            staging_root(podium_config).iterdir()
+        )
 
 
 @pytest.mark.asyncio

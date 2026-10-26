@@ -46,6 +46,7 @@ from podium.turn_manager import (
     SessionNotFound,
     StagingFileMissing,
 )
+from podium.uploads import UploadNameConflict
 
 logger = logging.getLogger("podium.api.turns")
 
@@ -112,6 +113,9 @@ async def append_turn(request: web.Request) -> web.Response:
         StagingFileMissing,
     ) as exc:
         return bad_request(str(exc))
+    except UploadNameConflict as exc:
+        # 会话目录内重名去重连续失败（目录异常，非请求本身的问题）
+        return error_response(500, "internal", str(exc))
     except SessionNotFound:
         return not_found(f"session 不存在：{session_id}")
     # 双形态响应（§4.9）：直接执行 → pending 形态（既有客户端兼容）；入队 → queued 形态

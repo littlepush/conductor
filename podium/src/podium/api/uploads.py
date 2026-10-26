@@ -15,6 +15,7 @@ multipart/form-data，一次可传多个文件（字段名不限，只看带文�
 
 from __future__ import annotations
 
+import logging
 import shutil
 from pathlib import Path
 from urllib.parse import unquote
@@ -24,7 +25,15 @@ from aiohttp import web
 from podium.api.errors import bad_request
 from podium.appkeys import KEY_CONFIG
 from podium.ids import new_upload_id
-from podium.uploads import MAX_UPLOAD_BYTES, UploadStore, sanitize_filename, unique_name
+from podium.uploads import (
+    MAX_UPLOAD_BYTES,
+    UploadNameConflict,
+    UploadStore,
+    sanitize_filename,
+    unique_name,
+)
+
+logger = logging.getLogger("podium.api.uploads")
 
 
 class _BadFileName(Exception):
@@ -74,9 +83,17 @@ async def create_upload(request: web.Request) -> web.Response:
     except _BadFileName as exc:
         shutil.rmtree(target_dir, ignore_errors=True)
         return bad_request(f"文件名不合法（去掉路径后为空）：{exc.raw!r}")
-    except ValueError as exc:
-        # multipart 解析失败（缺边界、截断的包体等）
+    except UploadNameConflict as exc:
+        # 暂存目录内重名去重连续失败（目录异常，非请求本身的问题）
         shutil.rmtree(target_dir, ignore_errors=True)
+        logger.error("%s", exc)
+        return web.json_response({"error": {"code": "internal", "message": str(exc)}}, status=500)
+    except Exception as exc:
+        # 解析期异常统一转 400：aiohttp 对畸形 boundary / 截断包体抛
+        # ValueError，其他未预见的类型同理按客户端请求 malformed 处理；
+        # 日志留痕（带异常类型），编程错误不会无声消失
+        shutil.rmtree(target_dir, ignore_errors=True)
+        logger.warning("multipart 解析失败（%s）：%s", type(exc).__name__, exc)
         return bad_request(f"multipart 解析失败：{exc}")
     if not items:
         return bad_request("未收到任何文件（multipart 里至少一个带文件名的字段）")

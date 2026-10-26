@@ -49,6 +49,19 @@ class StagingFileMissing(ValueError):
     """
 
 
+class UploadNameConflict(RuntimeError):
+    """重名去重的随机后缀连续撞名（有界重试后仍冲突）。
+
+    6 位十六进制取值超过 1600 万，正常目录规模下不会发生；真发生时说明
+    目标目录异常，报错由调用方转 500——绝不能静默覆盖既有附件（POSIX
+    上 shutil.move 对已有目标是静默覆盖语义）。
+    """
+
+
+# 重名后缀的最大重试次数（取值空间 16,777,216，连续 8 次撞名概率可忽略）
+NAME_RETRY_LIMIT = 8
+
+
 def sanitize_filename(name: str) -> str:
     """文件名只保留最后一段（去路径分隔符，Windows 反斜杠也算）。
 
@@ -64,13 +77,19 @@ def sanitize_filename(name: str) -> str:
 def unique_name(name: str, taken: set[str]) -> str:
     """重名追加短随机后缀（``主干-<6 位十六进制>.扩展名``，扩展名可见）。
 
-    首次出现原样返回；taken 是目标目录里已占用的名字集合（同一次上传的
-    多文件之间也要去重——它们落在同一个 upload_id 目录里）。
+    首次出现原样返回；候选生成后检查是否仍撞名，撞了重试（上限
+    NAME_RETRY_LIMIT 次），仍撞抛 UploadNameConflict。taken 是目标位置
+    已占用的名字集合（同一次上传的多文件之间也要去重——它们落在同一个
+    upload_id 目录里；会话目录侧取自目录列举，防覆盖已归属附件）。
     """
     if name not in taken:
         return name
     stem, suffix = os.path.splitext(name)
-    return f"{stem}-{secrets.token_hex(3)}{suffix}"
+    for _ in range(NAME_RETRY_LIMIT):
+        candidate = f"{stem}-{secrets.token_hex(3)}{suffix}"
+        if candidate not in taken:
+            return candidate
+    raise UploadNameConflict(f"为 {name!r} 生成不重名的文件名连续失败（{NAME_RETRY_LIMIT} 次）")
 
 
 class UploadStore:
@@ -115,8 +134,11 @@ class UploadStore:
         只处理 resource_link 且 uri 指向本暂存区的块；其余块（含其他
         scheme 与暂存区之外的 file:// 链接）原样保留。返回新列表（未改动
         时返回原列表本身，与 textutil 的等价性约定一致）；被引用的暂存文件
-        已不存在时抛 StagingFileMissing（调用方须在任何写入之前调用本方法，
-        保证失败不落 turn / message / job 行）。
+        已不存在时抛 StagingFileMissing，目标目录重名去重连续失败时抛
+        UploadNameConflict（调用方须在任何写入之前调用本方法，保证失败不落
+        turn / message / job 行）。注意本方法逐块搬运：中途抛错时前面的块
+        已移入会话目录，成为无引用的残留（有界，随会话删除清理，口径见
+        api.md §15）。
         """
         rewritten: list[dict] | None = None
         for index, block in enumerate(blocks):

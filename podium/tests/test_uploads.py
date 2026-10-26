@@ -18,6 +18,7 @@ import pytest
 from podium.uploads import (
     STAGING_MAX_AGE_SECONDS,
     StagingFileMissing,
+    UploadNameConflict,
     UploadStore,
     sanitize_filename,
     unique_name,
@@ -67,6 +68,49 @@ def test_unique_name_appends_short_suffix() -> None:
     # 隐藏文件（.bashrc 按无扩展名处理，原样保留主干）
     renamed_hidden = unique_name(".bashrc", {".bashrc"})
     assert renamed_hidden.startswith(".bashrc-")
+
+
+def test_unique_name_retries_when_candidate_collides(monkeypatch) -> None:
+    """候选生成后仍撞名要重试，不能静默覆盖既有文件。"""
+    import podium.uploads as uploads_mod
+
+    outputs = iter(["aaaaaa", "bbbbbb"])
+    monkeypatch.setattr(uploads_mod.secrets, "token_hex", lambda _n: next(outputs))
+    renamed = unique_name("notes.txt", {"notes.txt", "notes-aaaaaa.txt"})
+    assert renamed == "notes-bbbbbb.txt"
+
+
+def test_unique_name_gives_up_after_bounded_retries(monkeypatch) -> None:
+    """有界重试后仍撞名 → 抛 UploadNameConflict（报错，绝不静默覆盖）。"""
+    import podium.uploads as uploads_mod
+
+    monkeypatch.setattr(uploads_mod.secrets, "token_hex", lambda _n: "aaaaaa")
+    with pytest.raises(UploadNameConflict, match="notes.txt"):
+        unique_name("notes.txt", {"notes.txt", "notes-aaaaaa.txt"})
+
+
+def test_claim_retries_when_session_dir_name_collides(tmp_path, monkeypatch) -> None:
+    """会话目录已有同名附件：搬运目标追加随机后缀，不覆盖既有文件；
+    候选仍撞名时重试（第一次发送留下的 notes.txt 与一次不走运的
+    notes-aaaaaa.txt 都在目录里）。"""
+    import podium.uploads as uploads_mod
+
+    store = make_store(tmp_path)
+    stage_file(store, "notes.txt", content="新附件".encode())
+    session_dir = store.sessions_dir / "cs_s1"
+    session_dir.mkdir(parents=True)
+    (session_dir / "notes.txt").write_bytes("第一次的附件".encode())
+    (session_dir / "notes-aaaaaa.txt").write_bytes("旧附件".encode())
+    outputs = iter(["aaaaaa", "bbbbbb"])
+    monkeypatch.setattr(uploads_mod.secrets, "token_hex", lambda _n: next(outputs))
+    result = store.claim(
+        "cs_s1", [{"type": "resource_link", "uri": staging_uri(store, "notes.txt")}]
+    )
+    # 既有文件均未被覆盖，新附件落在第二次候选上
+    assert (session_dir / "notes.txt").read_bytes() == "第一次的附件".encode()
+    assert (session_dir / "notes-aaaaaa.txt").read_bytes() == "旧附件".encode()
+    assert (session_dir / "notes-bbbbbb.txt").read_bytes() == "新附件".encode()
+    assert result[0]["uri"].endswith("/notes-bbbbbb.txt")
 
 
 # ---- 暂存 uri 归属判定 ----
