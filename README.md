@@ -14,7 +14,7 @@ Conductor 生态由四部分组成：
 | --- | --- | --- |
 | **podium** | 本地 server（讲台）：SQLite 存储，对外提供 HTTP + WebSocket，按 turn spawn baton | [`podium/`](podium/README.md) |
 | **baton** | agent wrapper：对接各种 agent（优先 ACP 协议），把有差异的输入输出归一化后上报给 server | [`baton/`](baton/README.md) |
-| web ui | 浏览器端界面 | `web/`（后续阶段） |
+| **web ui** | 浏览器端界面：由 podium 静态托管（`--webroot` 指定目录，缺省自动推导），开发期支持跨域（`--cors-origin`） | `web/`（前端源码，后续阶段） |
 | 移动端 app | 手机端界面 | 范围外，另行立项 |
 
 仓库按 **uv workspace** 组织：根 [pyproject.toml](pyproject.toml) 定义 workspace 成员，各成员（`baton/`、`podium/`）拥有各自的 `pyproject.toml`，独立打包。baton 与 podium 各自以 PyInstaller 打包为单一二进制（`baton.spec` / `podium.spec` → `dist/`）。podium 的 API 与架构文档见 [podium/docs/](podium/docs/)（api.md 为 API 权威源）。

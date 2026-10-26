@@ -494,6 +494,8 @@ baton 事件流、不进断线补洞序列——重连后以 `GET …/queue` 的
 uv run podium serve                                   # 默认 0.0.0.0:4099
 podium serve --host 127.0.0.1 --port 8080 --home ~/.conductor/podium-dev
 PODIUM_AUTH_USER=alice PODIUM_AUTH_PASSWORD=*** PODIUM_API_TOKEN=tok podium serve
+podium serve --webroot ./web-dist                # 托管 Web 界面静态资源（缺省自动推导）
+podium serve --cors-origin http://localhost:5173 # 开发期允许独立前端跨域调 API
 ```
 
 ### 10.2 发布 → 订阅 → 历史（curl + wscat 等价流程）
@@ -600,3 +602,55 @@ PUT 的请求体缺 `name` 时以路径名为准；两者都在且不一致 → 
 
 > 编排 turn 的发布（`conductor_template` 字段）、jobs / artifacts 查询见 §4.1 /
 > §4.2 / §4.2c（C3 交付）。
+
+## 12. Web 静态托管与开发跨域（W4）
+
+podium 可以直接托管 Web 界面的静态资源：配置 webroot 后，浏览器打开
+`http://<host>:<port>/` 即可进入界面。
+
+### 12.1 配置
+
+| 配置 | 环境变量 | 默认值 | 说明 |
+| --- | --- | --- | --- |
+| `--webroot` | `PODIUM_WEBROOT` | 自动推导 | Web 界面静态资源目录 |
+| `--cors-origin` | `PODIUM_CORS_ORIGIN` | 关闭 | 开发跨域允许的来源 |
+
+webroot 推导顺序：
+
+1. 显式配置（`--webroot` / `PODIUM_WEBROOT`）优先；
+2. 否则用 `$PODIUM_HOME/web`（目录存在时）；
+3. 否则用打包二进制内置的 web 目录（构建时经 `podium.spec` 的
+   `PODIUM_WEBROOT` 环境变量把前端构建产物打进二进制）；
+4. 都不存在则不挂载：启动日志打一条说明，其余功能不受影响
+   （对未配置 webroot 的既有部署零影响）。
+
+### 12.2 路由行为
+
+- `GET /` 返回 webroot 的 `index.html`；目录路径自动尝试目录内的
+  `index.html`；
+- 未命中的路径返回统一 404 错误形态；不做单页应用的路径回退
+  （当前设计为单文档多界面形态，前端如需要再扩展）；
+- 静态资源不做鉴权——界面本身不含数据，全部数据经 `/api` 与 `/ws`
+  按既有策略鉴权。
+
+注册顺序约束（实现必须遵守，改动路由表时保持）：
+
+- 静态通配路由（`/{tail:.*}`）注册在全部 API / WS 路由**之后**——
+  aiohttp 按注册顺序匹配资源，先注册会先匹配同路径的 API 请求；
+- 静态处理逻辑显式排除 `/api` 与 `/ws` 前缀——即使注册顺序被误改，
+  接口路径也只会得到 404，不会被当成静态文件服务。
+
+### 12.3 开发跨域（cors_origin）
+
+开发期前端用独立端口的服务器时，浏览器跨域调用 `/api/*` 会被同源策略
+拦截。配置 `--cors-origin http://<前端地址>:<端口>` 后：
+
+- `/api/*` 的响应（含业务错误与 401）带
+  `Access-Control-Allow-Origin: <配置值>`；
+- 预检请求（`OPTIONS /api/*`）返回 204，带允许的方法与请求头
+  （回显 `Access-Control-Request-Headers`）；预检不带用户凭证，
+  在鉴权中间件之前应答，不会被 401 拒绝；
+- 只作用于 `/api/*`：静态资源与界面同源不需要跨域头；WebSocket
+  不受浏览器同源策略限制（配合 `?token=` 即可），不在处理范围。
+
+生产部署应让界面与 API 同源，不需要本配置。

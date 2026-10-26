@@ -25,8 +25,8 @@ podium/
 │   ├── __init__.py           # __version__
 │   ├── __main__.py           # python -m podium（PyInstaller 入口）
 │   ├── cli.py                # serve 子命令：参数 / 环境变量解析 → asyncio.run(serve)
-│   ├── config.py             # 配置合并（参数 > 环境变量 > 默认值），home 推导
-│   ├── server.py             # Application 组装、路由表、生命周期（启动恢复 / 优雅关停）
+│   ├── config.py             # 配置合并（参数 > 环境变量 > 默认值），home 推导，webroot / cors_origin
+│   ├── server.py             # Application 组装、路由表、生命周期（启动恢复 / 优雅关停）；W4 静态托管与开发跨域
 │   ├── appkeys.py            # aiohttp AppKey/RequestKey 集中定义（设计树外新增，见偏差表）
 │   ├── auth.py               # 访问控制中间件：health 放行 → 内部端点 D15+D16 → 对外 D5
 │   ├── bus.py                # 进程内分发总线（订阅者对象 + 溢出回调）
@@ -77,6 +77,7 @@ podium/
     ├── test_history_api.py   # S3：§7.2 逐字链路 / 回显并存 / 兜底冲刷
     ├── test_ws_client.py     # S4：订阅生命周期 / 三类帧 / 慢消费者 / 重连补洞
     ├── test_metadata_api.py  # S5：缓存 / 合并 / 兜底优先级 / 归一
+    ├── test_web_static.py    # W4：静态托管 / 注册顺序约束 / 前缀排除 / 静态鉴权豁免 / 开发跨域
     └── e2e/
         └── test_e2e_baton.py # S1 起：真实 baton + fake agent 全链路落库
 ```
@@ -221,6 +222,7 @@ pause 等待（步骤声明 `on_human_request: "pause"`）：baton 挂起上报
 
 - **内部端点**（/ws/baton + binding）：双层防护——D15 回环来源校验（只认 `request.remote`，不信任任何请求头，IPv4-mapped IPv6 归一化）+ D16 turn 级 Bearer 令牌（spawn 注入 `BATON_AUTH_TOKEN`，恒定时间比对在途全集，命中即预关联 turn）；失败：WS 握手 403（终态）/ binding 401。T3：TurnManager 的会话活跃映射多值化（会话 → 在途上下文集合——编排占位 + 各分支 job 上下文），attach 按令牌归属的 job 校验，取消 / turn 超时 / 优雅关停对该 turn 的全部在途进程多播，人工等待器按 job 存放（双分支同时 pause 各自应答）。
 - **对外 API**：Basic 与 API Token（Bearer 头 / `?token=`）任一放行；未配置放行 + 启动警告；`/api/health` 永不鉴权；
+- **静态资源**（W4，`/api`、`/ws` 之外的路径）：不鉴权——界面本身不含数据，全部数据经 `/api` 与 `/ws` 按既有策略鉴权；开发跨域（`--cors-origin`）只作用于 `/api/*`，预检请求在鉴权中间件之前应答；
 - **脱敏**：访问日志不含查询串（`?token=` 不落日志）；令牌不落日志不落数据库；prompt 全文不入日志（入 messages 表属业务数据）。
 
 ## 7. 实施偏差回写表（逐阶段）
@@ -263,6 +265,7 @@ pause 等待（步骤声明 `on_human_request: "pause"`）：baton 挂起上报
 | Q5 | **e2e 四路径与文档同步** | fake_baton_ws 全链路：主路径（入队期间队列 item 为用户原始输入、出队后桥接含上一轮 response_text——get_last_turn 语义经队列透明）/ 抢占（等待 attach 完成后再 run，保证取消走命令路径）/ 撤销（历史无残留）/ 重启（持久化行 + 启动排空；优雅关停期间终态钩子会排空队列，故用持久化行构造确定性场景）；本文与 api.md / README.md 按 §9 演进规划更新 |
 | W2 | **会话列表在途摘要（G2）** | `store.list_sessions` 改为每会话关联一条在途 turn：SELECT 列表时用标量子查询（按 created_at 取最新一条，不变量被破坏也不会让会话重复出现破坏分页）带出 `_active_turn_id`，再按 id 集合一次性批量取 turn 行，返回 (会话行, 在途 turn 行或 None)；列表项 `active_turn` 与详情同口径（完整序列化快照，无在途为 null；`queued_count` 仍仅详情携带）；新增 `store.touch_session_activity`，`updated_at`（最近任务活动时间）两个刷新点落在 `_open_turn_locked` / `_publish_orchestrated_locked`（turn 发布）与 `TurnManager._finalize` / `Engine._finalize_turn`（turn 终态），出队失败经 `create_failed_turn` 直接建终态 turn 的路径一并刷新；重命名不刷新（W1 口径不变） |
 | P0 / W3 | **附件路径拼接（G3）与 step job prompt_json 形态变更** | 下发侧把 `file://` 附件路径拼成附加说明文本块追加在初始块列表之后（`textutil.append_attachment_hint`，简单 / 编排 / 排队出队共用发布内核，纠正提示与 formatter 不附加；长度保护覆盖 prompt + 附加段合计）；**偏差**：编排 step job 的 `prompt_json` 由提示词纯文本改为下发块列表 JSON（`kind='step'` 统一记加工后的初始块列表，与简单 turn 的隐式 `_main` job 同口径——job 行 = 下发全文；`formatter` 与人工确认节点仍为纯文本，db.py 列注释已写明）；变更理由：job 行须能复现实际下发内容（api.md §10.4 口径），job 全文不进 API 帧、无既有消费方受影响 |
+| W4 | **Web 静态托管与开发跨域（G4）** | `--webroot` / `PODIUM_WEBROOT`：推导顺序为显式配置 → `$home/web`（存在）→ 打包内置 web（`podium.spec` 构建时经同名环境变量把前端产物打进二进制，运行时经 `sys._MEIPASS` 自动发现）；都不存在则不挂载 + 启动日志说明（既有部署零影响）；静态通配路由（`/{tail:.*}`）注册在全部 API / WS 路由之后，handler 再显式排除 `/api`、`/ws` 前缀（双保险）；静态资源不鉴权（auth 中间件对 `/api`、`/ws` 之外的路径直接放行）；`--cors-origin` / `PODIUM_CORS_ORIGIN` 缺省关闭，只作用于 `/api/*`（响应含错误形态统一加头，预检 204 在鉴权中间件之前应答）；打包二进制（含打进的前端产物）本地安装验证通过 |
 
 ## 8. 与 baton 的依赖边界
 
