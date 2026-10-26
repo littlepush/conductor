@@ -12,6 +12,22 @@ from typing import Any
 from podium.conductor.human_request import waiting_request_view
 
 
+def _steps_total_from_template(template_json: Any) -> int | None:
+    """从模板快照求步骤总数（m 口径）；快照缺失或形态异常返回 None。
+
+    口径（api.md §4.2b）：m = 模板快照 steps 总数（含未执行步骤，
+    human 步骤也计入）；模板改版不影响历史 turn（快照口径）。
+    """
+    if not template_json or not isinstance(template_json, str):
+        return None
+    try:
+        template = json.loads(template_json)
+    except (json.JSONDecodeError, TypeError):
+        return None
+    steps = template.get("steps") if isinstance(template, dict) else None
+    return len(steps) if isinstance(steps, dict) else None
+
+
 def turn_to_api(row: dict[str, Any]) -> dict[str, Any]:
     """turn 行 → API 形态（§8.3：全部业务字段；JSON 列解析为对象）。
 
@@ -19,6 +35,8 @@ def turn_to_api(row: dict[str, Any]) -> dict[str, Any]:
     避免在详情里重复大块内容）；template_json 不返回（发布时的模板快照
     仅作复现依据，模板本体经 /api/templates 读取）；response_text 以
     "response" 呈现（C3：终态回复，失败 / 中断终态为 null）。
+    新增 steps_total：编排 turn = 模板快照 steps 总数；简单 turn 恒为 1
+    （序列化时从快照求值，无数据库列，见 api.md §4.2b）。
     """
     result: dict[str, Any] = {}
     for key, value in row.items():
@@ -32,6 +50,8 @@ def turn_to_api(row: dict[str, Any]) -> dict[str, Any]:
             result["response"] = value
         else:
             result[key] = value
+    steps_total = _steps_total_from_template(row.get("template_json"))
+    result["steps_total"] = steps_total if steps_total is not None else 1
     return result
 
 
