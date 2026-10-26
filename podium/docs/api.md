@@ -29,6 +29,7 @@
 | HTTP | code | 场景 |
 | --- | --- | --- |
 | 400 | `bad_request` | 参数缺失 / text 与 prompt 同给 / workdir 不存在 / prompt 块白名单 |
+| 400 | `path_outside_workdir` | 文件接口请求路径解析后落在会话工作目录之外（只允许工作目录内的相对路径，见 §13） |
 | 401 | `unauthorized` | 鉴权失败 |
 | 404 | `not_found` | 会话 / turn 不存在、turn_id 归属不符、metadata 无条目 |
 | 409 | `session_busy` | **仅删除会话时返回**（会话有在途 turn，先取消再删）；发布 / 追加忙时不再返回此错误——改为入队（§4.2h） |
@@ -656,3 +657,82 @@ webroot 推导顺序：
   不受浏览器同源策略限制（配合 `?token=` 即可），不在处理范围。
 
 生产部署应让界面与 API 同源，不需要本配置。
+
+## 13. 文件接口（workdir 只读，W6）
+
+端点嵌套在会话下（session 是聚合根），**根目录 = 会话 `default_workdir`**。
+只读：不提供写入、上传与二进制下载。鉴权同对外 API（§1.1，Basic / Token）。
+
+### 13.1 列目录
+
+```bash
+curl "http://127.0.0.1:4099/api/sessions/<sid>/fs?path=src"
+```
+
+`path` 为相对路径，缺省 = 根目录。响应：
+
+```json
+{
+  "path": "src",
+  "parent": "",
+  "entries": [
+    {"name": "main", "type": "dir", "size": null, "modified_at": "2026-10-26T12:00:00.000Z"},
+    {"name": "util.py", "type": "file", "size": 1204, "modified_at": "2026-10-26T11:58:00.000Z"}
+  ],
+  "truncated": false
+}
+```
+
+- 条目含隐藏文件（点号开头的文件照常列出）；**目录在前、同类型按名称排序**；
+- `size` 仅文件有值（目录为 null）；`modified_at` 为 ISO 8601 UTC 毫秒；
+- 单层条目上限 **2000**：超出截断到 2000 条并置 `truncated=true`；
+- `path` 是目标目录相对根的 posix 路径（根为 `""`）；`parent` 是上一级相对
+  路径（根为 null）。
+
+### 13.2 读文件内容
+
+```bash
+curl "http://127.0.0.1:4099/api/sessions/<sid>/fs/content?path=src/util.py"
+```
+
+```json
+{
+  "path": "src/util.py",
+  "name": "util.py",
+  "size": 1204,
+  "binary": false,
+  "encoding": "utf-8",
+  "lines": 42,
+  "truncated": false,
+  "content": "…"
+}
+```
+
+- 单文件读取上限 **2 MiB**（与产物上限一致）：超出截断到上限并置
+  `truncated=true`，预览场景不报错；`size` 如实给磁盘全量大小；
+- 二进制检测：文件前 **8 KiB** 含 NUL 字节即判定 `binary=true`——此时
+  `content` 为 null、`encoding` 为 null（只做文本预览，不提供二进制下载）；
+- 编码以 **UTF-8 优先**，解码失败按 **latin-1** 备用解码并如实标注
+  `encoding`（latin-1 对任意字节都有解，不会再次失败）；
+- `lines` 是返回内容（可能被截断）的行数统计。
+
+### 13.3 路径包含规则（安全边界）
+
+- 根目录与请求路径都先做 `Path.resolve()`（**跟随符号链接**），解析结果
+  必须在根目录内（含根本身），否则 400 `path_outside_workdir`（消息写明
+  只允许会话工作目录内的相对路径）；
+- 判定以解析后的落点为准：`..` 写法解析后回到根内的照常放行；根内符号
+  链接指向根内目标的照常放行；**绝对路径与经符号链接跳到根外的一律拒绝**
+  （绝对路径落在根目录内的同样按包含规则放行）；
+- 会话不存在 → 404；目标不存在 / 类型不符（列目录撞文件、读内容撞目录或
+  非常规文件）→ 404 `not_found`；操作系统权限错误（PermissionError）→
+  403 `forbidden`；
+- 会话工作目录本身已不存在 → 404（按路径不存在处理）。
+
+### 13.4 根外目标路径的降级口径
+
+agent 的 tool_call 目标可以是服务器上任意绝对路径（workdir 之外，如系统
+配置文件）。这类路径经文件接口访问一律被 400 `path_outside_workdir`
+拒绝，服务端行为不变；前端对根外目标**置灰或不渲染为可点链接**（设计原则
+「任何可点元素都要有明确去向」，死链接违反原则）。如需查看根外文件（按
+服务器配置额外根目录清单放宽），属开放问题，另行立项。

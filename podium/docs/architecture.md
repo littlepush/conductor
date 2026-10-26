@@ -58,6 +58,7 @@ podium/
 │       ├── errors.py         # 统一错误形态与分页解析
 │       ├── serializers.py    # 会话组装 + 发布参数解析（text|prompt / workdir 校验）
 │       ├── sessions.py       # POST 创建（必带首 turn）/ 列表 / 详情 / DELETE 级联
+│       ├── fs.py             # workdir 文件接口（W6，只读）：列目录 / 读内容、路径包含校验、截断与二进制检测
 │       ├── turns.py          # 追加（忙时入队，双形态 202）/ 列表 / 详情 / 取消（历史查询在 history）
 │       ├── queue.py          # 排队队列：GET 列表 / POST run（抢占）/ DELETE 撤销
 │       ├── history.py        # messages / tool_calls / events 查询
@@ -266,6 +267,7 @@ pause 等待（步骤声明 `on_human_request: "pause"`）：baton 挂起上报
 | W2 | **会话列表在途摘要（G2）** | `store.list_sessions` 改为每会话关联一条在途 turn：SELECT 列表时用标量子查询（按 created_at 取最新一条，不变量被破坏也不会让会话重复出现破坏分页）带出 `_active_turn_id`，再按 id 集合一次性批量取 turn 行，返回 (会话行, 在途 turn 行或 None)；列表项 `active_turn` 与详情同口径（完整序列化快照，无在途为 null；`queued_count` 仍仅详情携带）；新增 `store.touch_session_activity`，`updated_at`（最近任务活动时间）两个刷新点落在 `_open_turn_locked` / `_publish_orchestrated_locked`（turn 发布）与 `TurnManager._finalize` / `Engine._finalize_turn`（turn 终态），出队失败经 `create_failed_turn` 直接建终态 turn 的路径一并刷新；重命名不刷新（W1 口径不变） |
 | P0 / W3 | **附件路径拼接（G3）与 step job prompt_json 形态变更** | 下发侧把 `file://` 附件路径拼成附加说明文本块追加在初始块列表之后（`textutil.append_attachment_hint`，简单 / 编排 / 排队出队共用发布内核，纠正提示与 formatter 不附加；长度保护覆盖 prompt + 附加段合计）；**偏差**：编排 step job 的 `prompt_json` 由提示词纯文本改为下发块列表 JSON（`kind='step'` 统一记加工后的初始块列表，与简单 turn 的隐式 `_main` job 同口径——job 行 = 下发全文；`formatter` 与人工确认节点仍为纯文本，db.py 列注释已写明）；变更理由：job 行须能复现实际下发内容（api.md §10.4 口径），job 全文不进 API 帧、无既有消费方受影响 |
 | W4 | **Web 静态托管与开发跨域（G4）** | `--webroot` / `PODIUM_WEBROOT`：推导顺序为显式配置 → `$home/web`（存在）→ 打包内置 web（`podium.spec` 构建时经同名环境变量把前端产物打进二进制，运行时经 `sys._MEIPASS` 自动发现）；都不存在则不挂载 + 启动日志说明（既有部署零影响）；静态通配路由（`/{tail:.*}`）注册在全部 API / WS 路由之后，handler 再显式排除 `/api`、`/ws` 前缀（双保险）；静态资源不鉴权（auth 中间件对 `/api`、`/ws` 之外的路径直接放行）；`--cors-origin` / `PODIUM_CORS_ORIGIN` 缺省关闭，只作用于 `/api/*`（响应含错误形态统一加头，预检 204 在鉴权中间件之前应答）；打包二进制（含打进的前端产物）本地安装验证通过 |
+| W6 | **workdir 文件接口（G6，只读）** | 新增 `api/fs.py`：`GET …/fs`（列目录，含隐藏文件、目录在前同类型按名称排序、单层 2000 条截断标注）与 `GET …/fs/content`（2 MiB 截断 + truncated 标记、前 8 KiB NUL 嗅探二进制、UTF-8 优先解码失败按 latin-1 备用并标注）；路径包含校验统一在 `_resolve_in_root`：根与请求路径都 resolve（跟随符号链接），越界 400 `path_outside_workdir`；不存在 / 类型不符 404、PermissionError 403；鉴权走既有对外中间件（Basic / Token / `?token=`）；workdir 外目标路径（tool_call 场景）服务端一律拒绝，前端置灰另行验证 |
 
 ## 8. 与 baton 的依赖边界
 
