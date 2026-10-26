@@ -81,6 +81,17 @@ async def read_output_until(ws, needle: str, timeout: float = 15.0) -> str:
     return collected
 
 
+async def recv_error_until(ws, timeout: float = 15.0) -> dict:
+    """读到 error 帧为止（跳过无关 output 帧——shell 提示语等随时可能插入）。"""
+    deadline = time.monotonic() + timeout
+    while True:
+        remain = deadline - time.monotonic()
+        assert remain > 0, "超时未等到 error 帧"
+        frame = await recv_frame(ws, timeout=remain)
+        if frame["frame"] == "error":
+            return frame
+
+
 async def wait_pid_gone(pid: int, timeout: float = 10.0) -> None:
     """轮询等子进程真正消失（信号送达 + waitpid 收尸之后）。"""
     deadline = time.monotonic() + timeout
@@ -332,28 +343,32 @@ async def test_terminal_protocol_errors_and_ping(podium_config) -> None:
         assert fail is None
         try:
             await recv_frame(ws)  # hello
-            # ping → pong
+            # ping → pong（pong 直发，与 error 同通道；shell 提示语不插队这一帧前）
             await ws.send_str(json.dumps({"frame": "ping"}))
-            assert await recv_frame(ws) == {"frame": "pong"}
+            frame = await recv_frame(ws)
+            while frame["frame"] != "pong":
+                assert frame["frame"] == "output"  # 连接初见的 shell 提示语
+                frame = await recv_frame(ws)
+            assert frame == {"frame": "pong"}
             # 未知帧
             await ws.send_str(json.dumps({"frame": "whatever"}))
-            err = await recv_frame(ws)
-            assert err["frame"] == "error" and err["code"] == "protocol_error"
+            err = await recv_error_until(ws)
+            assert err["code"] == "protocol_error"
             # 非 JSON 帧
             await ws.send_str("not-json")
-            err = await recv_frame(ws)
-            assert err["frame"] == "error" and err["code"] == "protocol_error"
+            err = await recv_error_until(ws)
+            assert err["code"] == "protocol_error"
             # input 的 data 非字符串
             await ws.send_str(json.dumps({"frame": "input", "data": 123}))
-            err = await recv_frame(ws)
-            assert err["frame"] == "error" and err["code"] == "protocol_error"
+            err = await recv_error_until(ws)
+            assert err["code"] == "protocol_error"
             # resize 非法值
             await ws.send_str(json.dumps({"frame": "resize", "cols": 0, "rows": 40}))
-            err = await recv_frame(ws)
-            assert err["frame"] == "error" and err["code"] == "protocol_error"
+            err = await recv_error_until(ws)
+            assert err["code"] == "protocol_error"
             await ws.send_str(json.dumps({"frame": "resize", "cols": "120", "rows": 40}))
-            err = await recv_frame(ws)
-            assert err["frame"] == "error" and err["code"] == "protocol_error"
+            err = await recv_error_until(ws)
+            assert err["code"] == "protocol_error"
             # 连接保持：错误帧之后 echo 仍可用
             await ws.send_str(json.dumps({"frame": "input", "data": "echo t10-alive\n"}))
             await read_output_until(ws, "t10-alive")
@@ -367,7 +382,7 @@ async def test_terminal_protocol_errors_and_ping(podium_config) -> None:
 
 @pytest.mark.asyncio
 async def test_terminal_ring_buffer_drops_oldest(monkeypatch) -> None:
-    """环形缓冲超上限：丢弃最早输出并补一行提示（小上限直测缓冲逻辑）。
+    """环形缓冲超上限：丢弃最早帧并补提示行（小上限直测缓冲逻辑）。
 
     直测 _enqueue_output：集成路径下发送泵与孩子产出的相对速度决定
     缓冲堆积量，丢旧出现时点不可控；缓冲截断与提示行逻辑在这里确定
@@ -379,17 +394,63 @@ async def test_terminal_ring_buffer_drops_oldest(monkeypatch) -> None:
 
     monkeypatch.setattr(terminal_module, "RING_BUFFER_BYTES", 4096)
     session = terminal_module.TerminalSession(web.WebSocketResponse())
-    for _ in range(10):  # 合计 10000 字节，超出 4096 上限
+    for _ in range(10):  # 合计约 10 KB（含整帧 JSON 开销），超出 4096 上限
         session._enqueue_output("x" * 1000)
     payloads = [json.loads(frame)["data"] for frame in session._outbound]
     notices = [data for data in payloads if "已丢弃最早的" in data and "字节输出" in data]
     assert len(notices) >= 1, f"丢旧后应有提示行：{payloads[:3]!r}"
+    # 计数器与队列内容同口径：入队按整帧 JSON 字节计，缓冲不超上限
+    # （单帧超限入队的余量以单帧大小为界）
+    assert session._outbound_bytes == sum(len(f.encode("utf-8")) for f in session._outbound)
+    assert session._outbound_bytes <= 4096 + 1100
     kept_x = sum(len(data.encode("utf-8")) for data in payloads if set(data) == {"x"})
-    assert kept_x <= 4096, f"保留输出应不超上限：{kept_x}"
-    # 提示行报出的丢弃量如实（报出的 ⊆ 实际丢的：合计产出 − 保留）
+    # 提示行报出的丢弃量如实（报出的 ⊆ 实际丢的）
     reported = sum(int(data.split("已丢弃最早的 ")[1].split(" 字节")[0]) for data in notices)
-    assert kept_x + reported <= 10000
-    assert 10000 - kept_x - reported < 4096  # 至多一轮未报告的丢旧尾差
+    assert kept_x + reported <= 10 * len(json.dumps({"frame": "output", "data": "x" * 1000}))
+
+
+@pytest.mark.asyncio
+async def test_terminal_ring_buffer_counter_consistent_through_pump(monkeypatch) -> None:
+    """回归（审阅 1）：计数 / 丢旧 / 泵扣减同一口径，走发送泵后计数归零不亏空。
+
+    旧实现入队只计 data 字节、泵扣减整帧 JSON 字节，计数器随发送持续
+    走低转负、丢旧保护失效；本用例驱动真实 _pump_outbound 路径验证
+    计数器全程与队列实际字节一致。
+    """
+    import contextlib
+
+    from podium import terminal as terminal_module
+
+    monkeypatch.setattr(terminal_module, "RING_BUFFER_BYTES", 4096)
+    sent: list[str] = []
+
+    class FakeWs:
+        """只收不堵的假连接：send_str 记录发出的帧。"""
+
+        async def send_str(self, data, compress=None):
+            sent.append(data)
+
+    session = terminal_module.TerminalSession(FakeWs())  # type: ignore[arg-type]
+    for i in range(20):  # 约 11 KB（含帧开销），触发丢旧与提示行
+        session._enqueue_output(f"chunk-{i:02d}-" + "x" * 500)
+    # 泵启动前：计数器与队列内容逐字节一致
+    assert session._outbound_bytes == sum(len(f.encode("utf-8")) for f in session._outbound)
+    pump = asyncio.create_task(session._pump_outbound())
+    try:
+        deadline = time.monotonic() + 10
+        while session._outbound and time.monotonic() < deadline:
+            await asyncio.sleep(0.02)
+        assert not session._outbound, f"泵未发完：剩 {len(session._outbound)} 帧"
+        frames = [json.loads(f) for f in sent]
+        assert frames and all(f["frame"] == "output" for f in frames)
+        assert any("已丢弃最早的" in f["data"] for f in frames), "应有丢旧提示行发出"
+    finally:
+        pump.cancel()
+        with contextlib.suppress(asyncio.CancelledError):
+            await pump
+    # 走泵之后：计数器归零不为负（旧口径下此处为负、丢旧失效）
+    assert session._outbound_bytes == 0
+    assert session._dropped_bytes == 0
 
 
 # ---- 慢消费者保护 ----

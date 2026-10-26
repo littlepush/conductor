@@ -26,8 +26,9 @@ S2.7 终端面板一致）。
 
 - 并发终端连接上限 MAX_TERMINALS（缺省 4），超出在 WS 握手阶段拒绝
   （503，错误码 `terminal_limit`）；
-- 输出环形缓冲上限 RING_BUFFER_BYTES（缺省 1 MiB，按 output 帧数据
-  字节计）：超限丢弃最早的输出帧，并在丢弃位置补一行提示；
+- 输出环形缓冲上限 RING_BUFFER_BYTES（缺省 1 MiB，按整帧 JSON 字节
+  计——入队 / 丢旧 / 泵扣减同一口径）：超限丢弃最早的输出帧，并在丢弃
+  位置补一行提示；
 - 慢消费者保护（不复用 /ws/client 的订阅队列机制）：单次出站发送连续
   SEND_STALL_SECONDS（缺省 30 秒）未能写出即断开并回收子进程——
   客户端重连即新终端；
@@ -151,11 +152,13 @@ class TerminalSession:
         # 待写子进程的输入缓冲（非阻塞 fd + add_writer 排空）
         self._stdin_pending: deque[bytearray] = deque()
         self._writer_armed = False
-        # 待发 WS 的出站环形缓冲（帧 JSON 字符串）与字节计数（只计 output）
+        # 待发 WS 的出站环形缓冲（帧 JSON 字符串）与字节计数——计数、
+        # 丢旧、发送泵扣减统一按整帧 JSON 字节（同一口径，计数器才不虚）
         self._outbound: deque[str] = deque()
         self._outbound_bytes = 0
         self._dropped_bytes = 0
         self._last_frame_is_notice = False
+        self._exit_frame_text: str | None = None
         self._outbound_event = asyncio.Event()
         # PTY 输出按 UTF-8 增量解码：多字节字符跨读取块不拆碎
         self._decoder = codecs.getincrementaldecoder("utf-8")("replace")
@@ -347,19 +350,27 @@ class TerminalSession:
             if text:
                 self._enqueue_output(text)
 
-    def _enqueue_output(self, text: str) -> None:
-        """出站环形缓冲：超限丢弃最早的 output 帧并在丢弃位置补提示行。
+    def _enqueue_frame(self, frame_text: str) -> None:
+        """帧入队并按整帧 JSON 字节计入缓冲（丢旧与发送泵扣减同口径）。"""
+        self._outbound.append(frame_text)
+        self._outbound_bytes += len(frame_text.encode("utf-8"))
+        self._outbound_event.set()
 
-        只按 output 帧的 data 字节计数（提示行 / exit 帧体积可忽略）；
-        连续溢出（缓冲被打满期间的新帧）合并成一行提示——上一行提示
-        被发送泵取走后才允许出现下一行，避免提示刷屏占满缓冲。
+    def _enqueue_output(self, text: str) -> None:
+        """出站环形缓冲：超限丢弃最早的帧并在丢弃位置补提示行。
+
+        计数按整帧 JSON 字节（与丢旧、发送泵扣减同一口径）。丢旧提示行
+        防背靠背连发：_last_frame_is_notice 只保证两次提示之间至少隔
+        一个数据帧——数据帧入队即复位，下一轮丢旧事件允许再提示。
         """
-        data_len = len(text.encode("utf-8"))
+        frame_text = json.dumps({"frame": "output", "data": text}, ensure_ascii=False)
+        data_len = len(frame_text.encode("utf-8"))
         while self._outbound and self._outbound_bytes + data_len > RING_BUFFER_BYTES:
             oldest = self._outbound.popleft()
-            oldest_len = len(oldest.encode("utf-8"))
-            self._outbound_bytes -= oldest_len
-            self._dropped_bytes += oldest_len
+            self._outbound_bytes -= len(oldest.encode("utf-8"))
+            self._dropped_bytes += len(oldest.encode("utf-8"))
+        # 单帧本身大于上限时（实际读取块 64 KiB 远小于 1 MiB，仅小上限
+        # 测试场景可触发）：旧帧丢光后该大帧仍整体入队，超出量以单帧为界
         if self._dropped_bytes and not self._last_frame_is_notice:
             if RING_BUFFER_BYTES >= 1024 * 1024:
                 limit_desc = f"{RING_BUFFER_BYTES // (1024 * 1024)} MiB"
@@ -369,18 +380,20 @@ class TerminalSession:
                 f"[podium] 终端输出缓冲超过 {limit_desc}，"
                 f"已丢弃最早的 {self._dropped_bytes} 字节输出"
             )
-            self._outbound.append(
-                json.dumps({"frame": "output", "data": notice}, ensure_ascii=False)
-            )
+            notice_text = json.dumps({"frame": "output", "data": notice}, ensure_ascii=False)
+            self._outbound.append(notice_text)
+            self._outbound_bytes += len(notice_text.encode("utf-8"))
             self._last_frame_is_notice = True
             self._dropped_bytes = 0
-        self._outbound.append(json.dumps({"frame": "output", "data": text}, ensure_ascii=False))
-        self._outbound_bytes += data_len
+        self._enqueue_frame(frame_text)
         self._last_frame_is_notice = False
-        self._outbound_event.set()
 
     async def _pump_outbound(self) -> None:
-        """出站泵：顺序发出站缓冲；连续 SEND_STALL_SECONDS 写不出 → 断开回收。"""
+        """出站泵：顺序发出站缓冲；连续 SEND_STALL_SECONDS 写不出 → 断开回收。
+
+        exit 帧与普通帧同队列发出——发出 exit 后即关连接（exit 严格
+        排在全部 output / 提示行之后，背压场景不跳队）。
+        """
         try:
             while True:
                 while self._outbound:
@@ -388,6 +401,10 @@ class TerminalSession:
                     await asyncio.wait_for(self.ws.send_str(frame_text), timeout=SEND_STALL_SECONDS)
                     self._outbound.popleft()
                     self._outbound_bytes -= len(frame_text.encode("utf-8"))
+                    if self._exit_frame_text is not None and frame_text == self._exit_frame_text:
+                        with contextlib.suppress(Exception):
+                            await self.ws.close()
+                        raise _SessionClosed
                 self._outbound_event.clear()
                 await self._outbound_event.wait()
         except (TimeoutError, ConnectionError, OSError):
@@ -410,8 +427,10 @@ class TerminalSession:
     async def _reap(self) -> None:
         """收尸任务：阻塞 waitpid 放线程执行器；子进程退出后发 exit 帧。
 
-        退出前先把 PTY 里残留的输出排空——exit 帧严格排在全部 output
-        之后（waitpid 返回时子进程已死，缓冲里剩余数据一次性可读完）。
+        退出前先把 PTY 里残留的输出排空（waitpid 返回时子进程已死，缓冲
+        里剩余数据一次性可读完）；exit 帧与 output 进同一出站队列、由
+        发送泵按序发出——背压场景下 exit 也严格排在全部 output 之后，
+        泵发完 exit 自行关连接，收尸任务随之收尾。
         """
         assert self.pid is not None
         pid = self.pid
@@ -421,10 +440,11 @@ class TerminalSession:
         code = os.waitstatus_to_exitcode(status)
         if code < 0:  # 被信号终止：按 shell 惯例报 128 + 信号号
             code = 128 + (-code)
-        with contextlib.suppress(ConnectionError, OSError):
-            await self._send_frame({"frame": "exit", "code": code})
-        with contextlib.suppress(Exception):
-            await self.ws.close()
+        self._exit_frame_text = json.dumps({"frame": "exit", "code": code})
+        self._enqueue_frame(self._exit_frame_text)
+        if self._pump_task is not None:
+            # 等泵发完 exit 帧（与 output 同队列，含背压等待）再收尾
+            await self._pump_task
         raise _SessionClosed
 
     def _drain_remaining_output(self) -> None:
