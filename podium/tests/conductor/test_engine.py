@@ -1383,6 +1383,50 @@ async def test_contract_append_text_counts_into_prompt_budget(store) -> None:
     assert runner.executions == []  # 未 spawn 任何执行
 
 
+@pytest.mark.asyncio
+async def test_attachment_hint_counts_into_prompt_budget(store) -> None:
+    """附件附加段纳入 1 MiB 预算（W3 审阅修正）：同一 config 不带附件在限内
+    正常执行，带附件后「prompt + 附加段」合计越界 → prompt_assembly_error。"""
+    config = "字" * ((1024 * 1024 - 200) // 3)
+    template = make_template(
+        steps={"a": {"provider": "fake", "config": config}},
+        transitions=[{"from": "a", "when": {"status": "completed"}, "to": None}],
+    )
+    # 对照组：无附件，基础拼接在限内 → 正常完成
+    turn_ok = new_turn_id()
+    await make_turn(store, "cs_e", turn_ok)
+    runner_ok = FakeRunner(store)
+    await Engine(store=store, bus=Bus(), runner=runner_ok, manager=None).run_turn(
+        turn_id=turn_ok,
+        session_id="cs_e",
+        template=template,
+        workdir="/tmp/x",
+        prompt_blocks=[{"type": "text", "text": "x"}],
+        default_provider="fake",
+    )
+    assert (await store.get_turn(turn_ok))["status"] == "completed"
+    # 实验组：同一 config + 长 uri 附件，附加段把合计体积推过上限 → 失败
+    # （make_turn 会插会话行，同会话插第二次撞主键，换会话 id）
+    turn_over = new_turn_id()
+    await make_turn(store, "cs_e2", turn_over)
+    runner_over = FakeRunner(store)
+    await Engine(store=store, bus=Bus(), runner=runner_over, manager=None).run_turn(
+        turn_id=turn_over,
+        session_id="cs_e2",
+        template=template,
+        workdir="/tmp/x",
+        prompt_blocks=[
+            {"type": "text", "text": "x"},
+            {"type": "resource_link", "uri": "file:///" + "a" * 120},
+        ],
+        default_provider="fake",
+    )
+    row = await store.get_turn(turn_over)
+    assert row["status"] == "failed"
+    assert row["error_code"] == "prompt_assembly_error"
+    assert runner_over.executions == []  # 未 spawn 任何执行
+
+
 def test_orchestration_handle_defaults() -> None:
     """句柄标记初值：未取消、未超时、上下文登记表为空。"""
     handle = OrchestrationHandle()

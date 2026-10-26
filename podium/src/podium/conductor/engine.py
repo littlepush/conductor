@@ -701,8 +701,21 @@ class Engine:
                     )
                     # 契约追加文本同受 1 MiB 拼接上限约束（§4.1 长度保护）
                     prompt = append_contract(prompt, step.get("output"))
+                    # W3 附件路径拼接：附加段作为独立文本块追加在初始块列表
+                    # 之后（由 turn 原始块里的 file:// resource_link 生成；
+                    # 无附件时等价于现状的单文本块列表）。附加段只随初始块
+                    # 列表下发——格式修复重跑的纠正提示（prompt_blocks 整替换
+                    # 为 STEP_CORRECTION_HINT）与 formatter 提示词均不附加
+                    job_prompt_blocks = [
+                        {"type": "text", "text": prompt},
+                        *attachment_hint_blocks(prompt_blocks),
+                    ]
+                    # 长度保护覆盖完整下发内容（§4.1）：prompt 文本 + 附加段
+                    # 合计超 1 MiB 按 prompt_assembly_error 失败，不截断
                     try:
-                        ensure_prompt_size(prompt)
+                        ensure_prompt_size(
+                            "".join(str(b.get("text", "")) for b in job_prompt_blocks)
+                        )
                     except PromptAssemblyError as exc:
                         return _branch_result(
                             item,
@@ -714,15 +727,6 @@ class Engine:
                         )
 
                     # ---- job 行与执行上下文 ----
-                    # W3 附件路径拼接：附加段作为独立文本块追加在初始块列表
-                    # 之后（由 turn 原始块里的 file:// resource_link 生成；
-                    # 无附件时等价于现状的单文本块列表）。附加段只随初始块
-                    # 列表下发——格式修复重跑的纠正提示（prompt_blocks 整替换
-                    # 为 STEP_CORRECTION_HINT）与 formatter 提示词均不附加
-                    job_prompt_blocks = [
-                        {"type": "text", "text": prompt},
-                        *attachment_hint_blocks(prompt_blocks),
-                    ]
                     job_id = new_job_id()
                     now = now_ts()
                     await self._store.insert_job(

@@ -112,6 +112,10 @@ CREATE TABLE IF NOT EXISTS jobs (
     workdir             TEXT NOT NULL,
     conversation        TEXT,
     thought_level       TEXT,
+    -- prompt_json 格式按 kind 区分（W3 起；T11 消费 prompt_history 前必读）：
+    -- kind='step'（含简单 turn 的隐式 _main）= 下发块列表的 JSON 文本
+    -- （加工后的初始块列表：四段文本块 + 可选附件附加段，job 行 = 下发全文）；
+    -- kind='formatter' 与人工确认节点（waiting_human）= 提示词纯文本
     prompt_json         TEXT NOT NULL,
     prompt_history_json TEXT,
     format_retry_count  INTEGER NOT NULL DEFAULT 0,
