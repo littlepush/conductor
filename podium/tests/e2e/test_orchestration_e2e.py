@@ -602,3 +602,70 @@ async def test_human_node_with_judge_step_e2e(podium_config, tmp_path) -> None:
         ]
         # 判断步骤经槽位 binding 续接（store 直查：binding 无对外查询 API）
         assert await pod.store.get_binding(session_id, "fake", "judge") == "sess_judge"
+
+
+# ---- usage 键级汇总（W7 / T8）：含 formatter 同 job 重跑的累加路径 ----
+
+FMT_PIPELINE = {
+    "name": "fmt-pipeline",
+    "entry": "writer",
+    "deliverables": ["doc"],
+    "final_response": {"artifact": "doc"},
+    "steps": {
+        "writer": {
+            "provider": "fake",
+            "config": "请写报告",
+            "artifact": {"name": "doc", "format": {"type": "string", "max_length": 1000}},
+        }
+    },
+    "transitions": [{"from": "writer", "when": {"status": "completed"}, "to": None}],
+}
+
+
+@pytest.mark.asyncio
+async def test_usage_aggregation_includes_formatter_retry(podium_config, tmp_path) -> None:
+    """turn.usage = 各 job 键级累加，formatter 重跑并入同一 job 行后再汇总。
+
+    writer step 执行一次（input 1000 / output 500）；formatter 首轮输出没有
+    ```json 围栏块 → 同 job 重跑（首轮 input 200 / output 100，次轮 input
+    300 / output 150）——formatter job.usage 是两轮累加，turn.usage 是
+    step + formatter 的累加。
+    """
+    script_dir = tmp_path / "orch-scripts"
+    write_scripts(
+        script_dir,
+        {
+            "writer": [
+                {"texts": ["报告全文"], "usage": {"input_tokens": 1000, "output_tokens": 500}}
+            ],
+            "writer__formatter": [
+                {
+                    "texts": ["没有围栏块的回复"],
+                    "usage": {"input_tokens": 200, "output_tokens": 100},
+                },
+                {
+                    "texts": ['```json\n"格式化后的报告"\n```'],
+                    "usage": {"input_tokens": 300, "output_tokens": 150},
+                },
+            ],
+        },
+    )
+    podium_config = orch_config(podium_config)
+    async with running_podium(podium_config, spawn_env={"ORCH_SCRIPT_DIR": str(script_dir)}) as pod:
+        await create_template(pod, FMT_PIPELINE)
+        session_id = await make_session(pod.store, default_provider="fake")
+        turn_id = await publish(pod, session_id, tmp_path, "fmt-pipeline")
+        detail = await wait_turn_terminal(pod, session_id, turn_id)
+        assert detail["status"] == "completed"
+
+        jobs = await get_jobs(pod, session_id, turn_id)
+        assert [(j["step_id"], j["kind"], j["format_retry_count"]) for j in jobs] == [
+            ("writer", "step", 0),
+            ("writer", "formatter", 1),
+        ]
+        step_job, formatter_job = jobs
+        assert step_job["usage"] == {"input_tokens": 1000, "output_tokens": 500}
+        # formatter 重跑并入同一 job 行：两轮 usage 键级累加
+        assert formatter_job["usage"] == {"input_tokens": 500, "output_tokens": 250}
+        # turn 终态汇总 = step + formatter 各 job 行累加
+        assert detail["usage"] == {"input_tokens": 1500, "output_tokens": 750}

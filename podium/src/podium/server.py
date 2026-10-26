@@ -6,6 +6,8 @@ S1 阶段路由：/api/health（对外，不鉴权）+ /ws/baton + binding HTTP
 W4 追加：Web 静态托管（--webroot，路由注册在全部 API / WS 之后，handler
 显式排除 /api 与 /ws 前缀）与开发跨域（--cors-origin，只作用于 /api/*）。
 
+W7 追加：GET /api/stats 用量统计（只读聚合，见 api.md §14）。
+
 启动顺序（§6.7）：建目录 → 日志 → app 启动钩子（开库建表 → 组装
 store/bus/turn_manager → **启动恢复**）→ 探测 baton（失败仅警告不阻断）→
 起监听 → 控制台启动信息；
@@ -27,6 +29,7 @@ from podium.api import fs as api_fs
 from podium.api import providers as api_providers
 from podium.api import queue as api_queue
 from podium.api import sessions as api_sessions
+from podium.api import stats as api_stats
 from podium.api import templates as api_templates
 from podium.api import turns as api_turns
 from podium.appkeys import (
@@ -163,6 +166,7 @@ def create_app(
     api_queue.register_routes(app)
     api_providers.register_routes(app)
     api_templates.register_routes(app)
+    api_stats.register_routes(app)
     ws_client.register_routes(app)
     baton_ws.register_routes(app)
     binding.register_routes(app)

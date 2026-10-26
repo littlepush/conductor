@@ -1062,6 +1062,59 @@ class Store:
             rows = await cursor.fetchall()
         return [_row_to_dict(row, cursor) for row in rows]
 
+    # ---- 用量统计（W7 / T8：GET /api/stats 的取数；聚合计算在 api/stats.py） ----
+
+    async def stats_turn_rows(self, since: str) -> list[dict[str, Any]]:
+        """统计用 turn 行精简投影（created_at >= since，上限 30 天窗口用）。
+
+        只取统计需要的四列；窗口过滤在 SQL 侧做（created_at 有索引），
+        分组与求和在 Python 侧做（不依赖 SQLite 的 JSON 函数）。
+        """
+        async with self._conn.execute(
+            "SELECT created_at, status, provider, usage_json FROM turns WHERE created_at >= ?",
+            (since,),
+        ) as cursor:
+            return [
+                {
+                    "created_at": row[0],
+                    "status": row[1],
+                    "provider": row[2],
+                    "usage_json": row[3],
+                }
+                for row in await cursor.fetchall()
+            ]
+
+    async def stats_job_rows(self, since: str) -> list[dict[str, Any]]:
+        """统计用 job 行精简投影（created_at >= since，7 天窗口用）：kind / created_at。"""
+        async with self._conn.execute(
+            "SELECT kind, created_at FROM jobs WHERE created_at >= ?", (since,)
+        ) as cursor:
+            return [{"kind": row[0], "created_at": row[1]} for row in await cursor.fetchall()]
+
+    async def stats_session_snapshot(self) -> dict[str, int]:
+        """会话在途状态快照（当前时点，无窗口）。
+
+        total = 会话表行数；active = 有在途 turn（pending / running）的会话数；
+        waiting = 在途 turn 且任一 job 处于 waiting_human（wait_kind 非空）的
+        会话数（waiting 是 active 的子集）。
+        """
+        async with self._conn.execute("SELECT COUNT(*) FROM sessions") as cursor:
+            total = (await cursor.fetchone())[0]
+        async with self._conn.execute(
+            "SELECT COUNT(DISTINCT session_id) FROM turns WHERE status IN (?, ?)",
+            NONTERMINAL_STATUSES,
+        ) as cursor:
+            active = (await cursor.fetchone())[0]
+        async with self._conn.execute(
+            "SELECT COUNT(DISTINCT t.session_id) FROM turns t"
+            " WHERE t.status IN (?, ?) AND EXISTS ("
+            " SELECT 1 FROM jobs j WHERE j.turn_id = t.turn_id"
+            " AND j.status = 'waiting_human' AND j.wait_kind IS NOT NULL)",
+            NONTERMINAL_STATUSES,
+        ) as cursor:
+            waiting = (await cursor.fetchone())[0]
+        return {"total": total, "active": active, "waiting": waiting}
+
     # ---- metadata 缓存（S5：provider metadata 采集落库，§7.1） ----
 
     async def get_fresh_metadata_snapshot(
