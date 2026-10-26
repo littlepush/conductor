@@ -152,11 +152,13 @@ GET /api/sessions/{sid}/turns/{tid}/jobs           # {"items": […], "total": N
 GET /api/sessions/{sid}/turns/{tid}/jobs/{job_id}  # 单个 job（含 kind=step|formatter、format_retry_count、output、usage）
 GET /api/sessions/{sid}/turns/{tid}/artifacts      # 产物列表（按名排序）
 GET /api/sessions/{sid}/turns/{tid}/artifacts/{name}
+GET /api/sessions/{sid}/turns/{tid}/transitions    # 转移评估记录（分页，id 升序 = 评估顺序，W8）
 ```
 
 - job 条目：`{job_id, turn_id, session_id, kind, step_id, iteration, seq, provider, agent, conversation, status, exit_code, error_code, error_message, output, usage, format_retry_count, duration_ms, started_at, finished_at, created_at}`（`prompt_json` / `prompt_history_json` 不返回，复现走库内排障）；
 - 等待中的 job 另带两个字段：`wait_kind`（等待类型）与 `waiting_request`（等待中的人工请求原文，见 §4.2f）；
 - artifact 条目：`{name, job_id, formatted, format, update_mode, content, created_at}`；
+- 转移评估条目：`{id, from_job_id, step_id, matched, detail, next_step_id, created_at}`——`matched` 是首个命中规则的下标（无命中为 null）；`detail` 是评估明细对象（`{job_status, rules: [{index, when, to, eligible, matched}]}`，逐规则记录，可回答「join 为何不等某条路径」）；
 - 归属校验同 §5：tid 不属于该会话 / job 或产物不存在 → 404。
 
 ### 4.2d 人工确认节点（human 步骤，C5）
@@ -369,6 +371,7 @@ curl -X DELETE http://127.0.0.1:4099/api/sessions/$SID    # 204
 | `GET /api/sessions/{sid}/turns/{tid}/messages` | turn 历史（归一化消息，分页） |
 | `GET /api/sessions/{sid}/turns/{tid}/tool_calls[?include=raw]` | 工具调用快照；**`?include=raw` 才含 raw 字段** |
 | `GET /api/sessions/{sid}/turns/{tid}/events?after_seq=&limit=` | 原始事件顺序翻页（排障 / 客户端补洞） |
+| `GET /api/sessions/{sid}/turns/{tid}/transitions` | 转移评估记录（W8 / G8，`job_transitions` 审计表只读查询，分页，id 升序 = 评估顺序）；条目形态与 detail 口径见 §4.2c；分流 / 并行场景下前端据此显示每条规则的命中与去向 |
 | `GET /api/sessions/{sid}/messages` | 会话全量历史（跨 turn 按消息 id 排序，分页） |
 
 消息条目形态（历史接口与 message 推送帧一致，§7.2）：

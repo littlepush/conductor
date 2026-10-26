@@ -840,6 +840,24 @@ class Store:
             rows = await cursor.fetchall()
         return [_row_to_dict(row, cursor) for row in rows]
 
+    async def list_job_transitions_page(
+        self, turn_id: str, limit: int, offset: int
+    ) -> tuple[list[dict[str, Any]], int]:
+        """turn 的转移审计行（按 id 升序 = 评估顺序，分页），返回 (当前页行, 总数)。
+
+        W8 查询端点用；引擎内部接续仍用全量版 list_job_transitions_by_turn。
+        """
+        async with self._conn.execute(
+            "SELECT COUNT(*) FROM job_transitions WHERE turn_id = ?", (turn_id,)
+        ) as cursor:
+            total = (await cursor.fetchone())[0]
+        async with self._conn.execute(
+            "SELECT * FROM job_transitions WHERE turn_id = ? ORDER BY id LIMIT ? OFFSET ?",
+            (turn_id, limit, offset),
+        ) as cursor:
+            rows = await cursor.fetchall()
+        return [_row_to_dict(row, cursor) for row in rows], total
+
     # ---- job_activations（激活登记，编排汇聚 T1） ----
 
     async def record_transition_with_activations(

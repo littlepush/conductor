@@ -4,6 +4,8 @@
 - GET /api/sessions/{sid}/turns：会话的 turn 列表（子资源读取，分页倒序）；
 - GET /api/sessions/{sid}/turns/{tid}：turn 详情（归属校验，不符 → 404）；
 - POST /api/sessions/{sid}/turns/{tid}/cancel：取消（命令优先 / SIGTERM 兜底）；
+- GET /api/sessions/{sid}/turns/{tid}/transitions：转移评估记录（W8，审计
+  只读，分页）；
 - messages / tool_calls / events 历史查询在 api/history.py（S3 起数据源 =
   聚合器落库的归一化消息与工具调用快照）。
 """
@@ -30,7 +32,12 @@ from podium.conductor.human_request import (
     choice_allowed,
 )
 from podium.ids import now_ts
-from podium.serializers import artifact_to_api, job_to_api, waiting_request_to_api
+from podium.serializers import (
+    artifact_to_api,
+    job_to_api,
+    job_transition_to_api,
+    waiting_request_to_api,
+)
 from podium.turn_manager import (
     InvalidPromptBlock,
     OrchestrationPublishError,
@@ -229,6 +236,25 @@ async def get_artifact(request: web.Request) -> web.Response:
     return web.json_response(artifact_to_api(row))
 
 
+async def list_transitions(request: web.Request) -> web.Response:
+    """GET /api/sessions/{sid}/turns/{tid}/transitions：转移评估记录（W8 / G8）。
+
+    数据来自 job_transitions 审计表（编排引擎每次转移评估写一行，含未命
+    中规则的逐条明细）；按 id 升序（= 评估顺序）分页返回，detail_json 解
+    析为对象。分流 / 并行场景下前端据此显示每条规则的命中与去向。
+    """
+    session_id = request.match_info["session_id"]
+    turn_id = request.match_info["turn_id"]
+    store = request.app[KEY_STORE]
+    if await _owned_turn(store, session_id, turn_id) is None:
+        return not_found(f"turn 不存在或不属于该会话：{turn_id}")
+    limit, offset = parse_paging(request)
+    rows, total = await store.list_job_transitions_page(turn_id, limit, offset)
+    return web.json_response(
+        {"items": [job_transition_to_api(row) for row in rows], "total": total}
+    )
+
+
 async def submit_human_input(request: web.Request) -> web.Response:
     """POST /api/sessions/{sid}/turns/{tid}/human-input：人工应答（C5 §4.10 / 维度一）。
 
@@ -417,6 +443,7 @@ def register_routes(app: web.Application) -> None:
     app.router.add_get("/api/sessions/{session_id}/turns/{turn_id}/jobs/{job_id}", get_job)
     app.router.add_get("/api/sessions/{session_id}/turns/{turn_id}/artifacts", list_artifacts)
     app.router.add_get("/api/sessions/{session_id}/turns/{turn_id}/artifacts/{name}", get_artifact)
+    app.router.add_get("/api/sessions/{session_id}/turns/{turn_id}/transitions", list_transitions)
     app.router.add_get(
         "/api/sessions/{session_id}/turns/{turn_id}/messages", history.get_turn_messages
     )

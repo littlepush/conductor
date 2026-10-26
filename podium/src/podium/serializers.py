@@ -105,6 +105,23 @@ def artifact_to_api(row: dict[str, Any]) -> dict[str, Any]:
     }
 
 
+def job_transition_to_api(row: dict[str, Any]) -> dict[str, Any]:
+    """job_transitions 行 → API 形态（detail_json 解析为 detail 对象）。
+
+    matched 是首个命中规则的下标（无命中为 null）；detail 是评估明细
+    （job_status + 逐规则 eligible / matched 记录，engine 落库口径）。
+    """
+    return {
+        "id": row["id"],
+        "from_job_id": row["from_job_id"],
+        "step_id": row["step_id"],
+        "matched": row["matched"],
+        "detail": json.loads(row["detail_json"]) if row["detail_json"] else None,
+        "next_step_id": row["next_step_id"],
+        "created_at": row["created_at"],
+    }
+
+
 def message_to_api(row: dict[str, Any]) -> dict[str, Any]:
     """消息行 → API 形态（§7.2：content 结构化块 + text 拼接文本）。"""
     return {
