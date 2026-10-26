@@ -2,7 +2,7 @@
 
 | 项目 | 内容 |
 | --- | --- |
-| 文档状态 | 定稿（**podium API 的唯一权威源**，自 S6 起接替设计文档 §8）；2026-10-17 更新：发布参数新增 `thought_level`（W5）；2026-10-26 更新：会话内任务排队队列（queued tasks，§4.2h）——**破坏性变更：忙时 POST turns 由 409 改为 202 入队** |
+| 文档状态 | 定稿（**podium API 的唯一权威源**，自 S6 起接替设计文档 §8）；2026-10-17 更新：发布参数新增 `thought_level`（W5）；2026-10-26 更新：会话内任务排队队列（queued tasks，§4.2h）——**破坏性变更：忙时 POST turns 由 409 改为 202 入队**；2026-10-26 更新：新增会话重命名 `PATCH /api/sessions/{sid}`（§4.3），并约定 `sessions.updated_at` 口径（最近任务活动时间，重命名不刷新） |
 | 基地址 | `http://<host>:<port>`，默认 `0.0.0.0:4099` |
 | 时间 | 全部 ISO 8601 UTC 毫秒（`2026-10-16T08:30:12.345Z`） |
 
@@ -325,11 +325,20 @@ item 形态（`GET …/queue` 的元素）：
   自动排空队首；
 - 删除会话：排队行级联删除（优先标记一并清除）；409 仍只由在途 turn 触发。
 
-### 4.3 会话列表 / 详情
+### 4.3 会话列表 / 详情 / 重命名
 ```bash
 curl "http://127.0.0.1:4099/api/sessions?limit=20&offset=0"   # {items, total}，插入倒序
 curl http://127.0.0.1:4099/api/sessions/$SID                  # 详情，含 active_turn（在途快照或 null）与 queued_count（排队任务数量；列表接口不携带该字段）
+curl -X PATCH http://127.0.0.1:4099/api/sessions/$SID \
+  -H 'Content-Type: application/json' -d '{"title": "新标题"}'  # 重命名 → 200，返回与详情同构的会话对象
 ```
+
+- `sessions.updated_at` 统一口径：**最近任务活动时间**——只有 turn 发布（pending 建立）与 turn 终态两个刷新点；重命名等元数据修改**不刷新**。侧栏「时间」展示的是活动时间；
+- 重命名（`PATCH /api/sessions/{sid}`）：
+  - 请求体 `{"title": "新标题"}`；title 去首尾空白后非空、长度 ≤ 100（违例 400 `bad_request`；非字符串 / 缺 title 同样 400）；查无会话 → 404；
+  - 只改 title，存去首尾空白后的值；创建时的标题派生规则不变（首条 prompt 首段文本前 50 字符，§4.1）；
+  - 成功响应 200，形态与详情一致（含 `active_turn` / `queued_count`）；
+  - 不提供 WS 推送帧：会话列表按刷新模式获取，多窗口同步靠重新拉列表。
 
 ### 4.4 删除会话
 

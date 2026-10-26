@@ -3,6 +3,7 @@
 - POST /api/sessions：创建会话（必须携带首个 turn，无空会话）→ 202；
 - GET /api/sessions：列表（分页）；
 - GET /api/sessions/{sid}：详情（含 active_turn）；
+- PATCH /api/sessions/{sid}：重命名（只改 title，不刷新 updated_at）；
 - DELETE /api/sessions/{sid}：级联硬删（在途 409；「校验无在途 → 删除」与
   发布共用同一把 per-session 锁，D13）。
 """
@@ -24,6 +25,9 @@ from podium.api.serializers import (
 from podium.appkeys import KEY_STORE, KEY_TURN_MANAGER
 from podium.ids import new_session_id, now_ts
 from podium.turn_manager import InvalidPromptBlock, OrchestrationPublishError
+
+# 会话标题长度上限（重命名校验用；创建时的标题派生仍是首条 prompt 前 50 字符）
+MAX_SESSION_TITLE_LENGTH = 100
 
 
 async def create_session(request: web.Request) -> web.Response:
@@ -102,6 +106,35 @@ async def get_session(request: web.Request) -> web.Response:
     return web.json_response(session_to_api(row, active_turn=active, queued_count=queued_count))
 
 
+async def rename_session(request: web.Request) -> web.Response:
+    """PATCH /api/sessions/{sid}：重命名（只改 title，不刷新 updated_at）。
+
+    请求体 {"title": "新标题"}；title 去首尾空白后非空、长度 ≤ 100（400
+    bad_request）；会话不存在 404。响应 200，形态与会话详情一致
+    （含 active_turn / queued_count）。不提供 WS 推送——会话列表按刷新
+    模式获取，多窗口同步靠重新拉列表。
+    """
+    session_id = request.match_info["session_id"]
+    body = await parse_json_body(request)
+    if body is None:
+        return bad_request("请求体不是合法 JSON 对象")
+    title = body.get("title")
+    if not isinstance(title, str):
+        return bad_request("title 必须是字符串")
+    title = title.strip()
+    if not title:
+        return bad_request("title 去首尾空白后不能为空")
+    if len(title) > MAX_SESSION_TITLE_LENGTH:
+        return bad_request(f"title 长度不能超过 {MAX_SESSION_TITLE_LENGTH} 字符")
+    store = request.app[KEY_STORE]
+    if not await store.rename_session(session_id, title):
+        return not_found(f"session 不存在：{session_id}")
+    row = await store.get_session(session_id)
+    active = await store.get_active_turn(session_id)
+    queued_count = await store.count_queued_tasks(session_id)
+    return web.json_response(session_to_api(row, active_turn=active, queued_count=queued_count))
+
+
 async def delete_session(request: web.Request) -> web.Response:
     """DELETE /api/sessions/{sid}：级联硬删（与发布共用锁，D13）。
 
@@ -132,4 +165,5 @@ def register_routes(app: web.Application) -> None:
     app.router.add_post("/api/sessions", create_session)
     app.router.add_get("/api/sessions", list_sessions)
     app.router.add_get("/api/sessions/{session_id}", get_session)
+    app.router.add_patch("/api/sessions/{session_id}", rename_session)
     app.router.add_delete("/api/sessions/{session_id}", delete_session)

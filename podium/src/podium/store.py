@@ -133,6 +133,19 @@ class Store:
             row = await cursor.fetchone()
         return _row_to_dict(row, cursor) if row is not None else None
 
+    async def rename_session(self, session_id: str, title: str) -> bool:
+        """改会话标题（只动 title，不刷新 updated_at）。
+
+        updated_at 的约定是「最近任务活动时间」，只有 turn 发布与 turn 终态
+        两个刷新点；重命名是元数据修改，不算任务活动。返回是否有该行
+        （False = 会话不存在，供上层判 404）。
+        """
+        cursor = await self._conn.execute(
+            "UPDATE sessions SET title = ? WHERE session_id = ?", (title, session_id)
+        )
+        await self._commit()
+        return cursor.rowcount > 0
+
     async def list_sessions(self, limit: int, offset: int) -> tuple[list[dict[str, Any]], int]:
         """会话列表（按插入倒序），返回 (当前页行, 总数)。"""
         async with self._conn.execute("SELECT COUNT(*) FROM sessions") as cursor:

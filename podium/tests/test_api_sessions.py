@@ -1,7 +1,8 @@
 """会话接口测试（设计文档 §8.3 / §10 S2）。
 
 覆盖：创建（必带首 turn、202 响应、缺省值派生、标题截断、400 矩阵、
-workdir 不存在）、列表分页、详情（active_turn）、删除（级联清空 / 在途 409 /
+workdir 不存在）、列表分页、详情（active_turn）、重命名（200 且详情 / 列表一致、
+400 矩阵、404、不刷新 updated_at）、删除（级联清空 / 在途 409 /
 查无 404 / 取消后可删 / 删除后追加 404）、并发删除与追加互斥（D13）。
 """
 
@@ -327,3 +328,97 @@ async def test_concurrent_delete_and_append_mutually_exclusive(podium_config) ->
                 assert pod.turn_manager.active_turn_by_id(turn_id) is not None
     finally:
         os.environ.pop("FAKE_SLEEP", None)
+
+
+@pytest.mark.asyncio
+async def test_rename_session_ok(podium_config) -> None:
+    """重命名：200 返回详情同构对象（含 active_turn / queued_count）；标题存去空白后的值；
+    updated_at 不刷新（口径：最近任务活动时间，重命名不算任务活动）；详情 / 列表一致。"""
+    async with running_podium(fake_config(podium_config)) as pod:
+        sid = await make_session(pod.store)
+        before = await pod.store.get_session(sid)
+        async with aiohttp.ClientSession() as session:
+            async with session.patch(
+                f"{pod.base_url}/api/sessions/{sid}", json={"title": "  季度总结整理  "}
+            ) as resp:
+                assert resp.status == 200
+                body = await resp.json()
+            assert body["session_id"] == sid
+            assert body["title"] == "季度总结整理"
+            assert body["updated_at"] == before["updated_at"]
+            assert body["active_turn"] is None
+            assert body["queued_count"] == 0
+            # 详情一致
+            async with session.get(f"{pod.base_url}/api/sessions/{sid}") as resp:
+                assert resp.status == 200
+                detail = await resp.json()
+            assert detail["title"] == "季度总结整理"
+            assert detail["updated_at"] == before["updated_at"]
+            assert detail["active_turn"] is None
+            assert detail["queued_count"] == 0
+            # 列表一致
+            async with session.get(f"{pod.base_url}/api/sessions") as resp:
+                assert resp.status == 200
+                listed = await resp.json()
+            item = next(i for i in listed["items"] if i["session_id"] == sid)
+            assert item["title"] == "季度总结整理"
+            assert item["updated_at"] == before["updated_at"]
+
+
+@pytest.mark.asyncio
+async def test_rename_session_validation_400(podium_config) -> None:
+    """重命名 400 矩阵：title 缺省 / 非字符串 / 去空白后为空 / 超长（>100）；请求体非 JSON。"""
+    async with running_podium(fake_config(podium_config)) as pod:
+        sid = await make_session(pod.store)
+        original = (await pod.store.get_session(sid))["title"]
+        long_title = "长" * 101
+        async with aiohttp.ClientSession() as session:
+            cases = [{}, {"title": 123}, {"title": ""}, {"title": "   "}, {"title": long_title}]
+            for body in cases:
+                async with session.patch(f"{pod.base_url}/api/sessions/{sid}", json=body) as resp:
+                    assert resp.status == 400, f"body={body}"
+                    error = (await resp.json())["error"]
+                    assert error["code"] == "bad_request"
+            async with session.patch(f"{pod.base_url}/api/sessions/{sid}", data="not-json") as resp:
+                assert resp.status == 400
+        # 全部失败：标题未被改动
+        assert (await pod.store.get_session(sid))["title"] == original
+
+
+@pytest.mark.asyncio
+async def test_rename_session_not_found_404(podium_config) -> None:
+    """重命名查无会话 → 404 not_found；已有会话不受影响。"""
+    async with running_podium(fake_config(podium_config)) as pod:
+        sid = await make_session(pod.store)
+        async with (
+            aiohttp.ClientSession() as session,
+            session.patch(
+                f"{pod.base_url}/api/sessions/cs_nonexistent", json={"title": "x"}
+            ) as resp,
+        ):
+            assert resp.status == 404
+            error = (await resp.json())["error"]
+            assert error["code"] == "not_found"
+        assert (await pod.store.get_session(sid))["title"] == "测试会话"
+
+
+@pytest.mark.asyncio
+async def test_rename_session_created_via_api(podium_config) -> None:
+    """经 API 创建的会话（标题按首条 prompt 前 50 字符派生）重命名后，
+    创建派生规则不受影响，重命名覆盖派生标题。"""
+    from conftest import wait_turn_terminal
+
+    async with running_podium(fake_config(podium_config)) as pod:
+        async with aiohttp.ClientSession() as session:
+            async with session.post(f"{pod.base_url}/api/sessions", json=create_body()) as resp:
+                assert resp.status == 202
+                created = await resp.json()
+            await wait_turn_terminal(pod.store, created["turn_id"])
+            sid = created["session_id"]
+            assert (await pod.store.get_session(sid))["title"] == "帮我整理安装步骤"
+            async with session.patch(
+                f"{pod.base_url}/api/sessions/{sid}", json={"title": "改名后的会话"}
+            ) as resp:
+                assert resp.status == 200
+                assert (await resp.json())["title"] == "改名后的会话"
+        assert (await pod.store.get_session(sid))["title"] == "改名后的会话"
