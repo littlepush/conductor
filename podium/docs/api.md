@@ -122,7 +122,8 @@ GET /api/sessions/{sid}/turns?mode=orchestrated # 按模式过滤：single | orc
 ```
 
 `?provider=` 与 `?mode=` 可组合使用，语义为 AND（如
-`?provider=fake&mode=single` = 该 provider 的单一 turn）。
+`?provider=fake&mode=single` = 该 provider 的单一 turn）。列表项与详情
+同口径，同样含 `steps_total`（口径见 §4.2b）。
 
 ### 4.2b turn 详情扩展（C3）
 
@@ -334,7 +335,7 @@ curl -X PATCH http://127.0.0.1:4099/api/sessions/$SID \
   -H 'Content-Type: application/json' -d '{"title": "新标题"}'  # 重命名 → 200，返回与详情同构的会话对象
 ```
 
-- `active_turn`（列表与详情同口径）：会话在途 turn（status 为 pending / running，每会话至多一条，发布互斥锁 D13 保证）的完整序列化快照；无在途为 **null**（终态 turn 不算在途）。快照与 turn 详情同形态——`prompt_json` / `template_json` 不返回，单条体积可控；
+- `active_turn`（列表与详情同口径）：会话在途 turn（status 为 pending / running，每会话至多一条，发布互斥锁 D13 保证）的完整序列化快照；无在途为 **null**（终态 turn 不算在途）。快照与 turn 详情同形态——`prompt_json` / `template_json` 不返回，单条体积可控；列表项与详情同口径含 `steps_total`（口径见 §4.2b）；
 - `sessions.updated_at` 统一口径：**最近任务活动时间**——只有 turn 发布（pending 建立）与 turn 终态两个刷新点；重命名等元数据修改**不刷新**。侧栏「时间」展示的是活动时间；
 - 重命名（`PATCH /api/sessions/{sid}`）：
   - 请求体 `{"title": "新标题"}`；title 去首尾空白后非空、长度 ≤ 100（违例 400 `bad_request`；非字符串 / 缺 title 同样 400）；查无会话 → 404；

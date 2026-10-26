@@ -92,10 +92,14 @@ def test_orchestrated_steps_total_counts_snapshot_steps() -> None:
 
 
 def test_steps_total_falls_back_to_one_on_bad_snapshot() -> None:
-    """快照缺失 / 非法 JSON / steps 非字典：兜底为 1，序列化不炸。"""
+    """快照缺失 / 非法 JSON / steps 缺失或为空：兜底为 1，序列化不炸。"""
     assert turn_to_api(_turn_row(mode="orchestrated", template_json="{oops"))["steps_total"] == 1
     assert turn_to_api(_turn_row(mode="orchestrated", template_json='"str"'))["steps_total"] == 1
     assert turn_to_api(_turn_row(mode="orchestrated", template_json="{}"))["steps_total"] == 1
+    empty_steps = json.dumps({"name": "t", "version": 1, "steps": {}}, ensure_ascii=False)
+    assert (
+        turn_to_api(_turn_row(mode="orchestrated", template_json=empty_steps))["steps_total"] == 1
+    )
 
 
 # ---- 端到端：turn 详情与 WS turn 帧 ----

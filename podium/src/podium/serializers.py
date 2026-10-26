@@ -25,7 +25,8 @@ def _steps_total_from_template(template_json: Any) -> int | None:
     except (json.JSONDecodeError, TypeError):
         return None
     steps = template.get("steps") if isinstance(template, dict) else None
-    return len(steps) if isinstance(steps, dict) else None
+    # 空 steps 视为快照形态异常，统一走兜底 1（与简单 turn / 坏快照口径一致）
+    return len(steps) if isinstance(steps, dict) and steps else None
 
 
 def turn_to_api(row: dict[str, Any]) -> dict[str, Any]:
