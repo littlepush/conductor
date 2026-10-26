@@ -208,7 +208,11 @@ async def list_jobs(request: web.Request) -> web.Response:
 
 
 async def get_job(request: web.Request) -> web.Response:
-    """GET /api/sessions/{sid}/turns/{tid}/jobs/{job_id}：job 详情（归属校验）。"""
+    """GET /api/sessions/{sid}/turns/{tid}/jobs/{job_id}：job 详情（归属校验）。
+
+    ?include=prompt_history 才附加 prompt_history（纠正提示历史，默认不含，
+    与 tool_calls 的 ?include=raw 同先例）。
+    """
     session_id = request.match_info["session_id"]
     turn_id = request.match_info["turn_id"]
     job_id = request.match_info["job_id"]
@@ -218,7 +222,8 @@ async def get_job(request: web.Request) -> web.Response:
     job = await store.get_job(job_id)
     if job is None or job["turn_id"] != turn_id:
         return not_found(f"job 不存在：{job_id}")
-    return web.json_response(job_to_api(job))
+    include_prompt_history = request.query.get("include") == "prompt_history"
+    return web.json_response(job_to_api(job, include_prompt_history=include_prompt_history))
 
 
 async def list_artifacts(request: web.Request) -> web.Response:

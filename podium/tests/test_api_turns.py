@@ -550,6 +550,68 @@ async def test_tool_calls_include_raw_switch(podium_config) -> None:
                 assert resp.status == 404
 
 
+# ---- job 详情的 ?include=prompt_history 开关（W10 / G10） ----
+
+
+@pytest.mark.asyncio
+async def test_job_include_prompt_history_switch(podium_config) -> None:
+    """job 详情：默认不含 prompt_history；?include=prompt_history 才附加。
+
+    库里 prompt_history_json 为 NULL（从未纠正）时含参返回 []；
+    有纠正记录时按序返回字符串数组。列表接口与缺省形态不受参数影响。
+    """
+    async with running_podium(fake_config(podium_config)) as pod:
+        created = await create_session_http(pod)
+        session_id, turn_id = created["session_id"], created["turn_id"]
+        await wait_turn_terminal(pod.store, turn_id)
+        async with aiohttp.ClientSession() as session:
+            async with session.get(
+                f"{pod.base_url}/api/sessions/{session_id}/turns/{turn_id}/jobs"
+            ) as resp:
+                assert resp.status == 200
+                job_id = (await resp.json())["items"][0]["job_id"]
+
+            # 缺省：详情不含 prompt_history；列表条目同样不含
+            async with session.get(
+                f"{pod.base_url}/api/sessions/{session_id}/turns/{turn_id}/jobs/{job_id}"
+            ) as resp:
+                assert resp.status == 200
+                detail = await resp.json()
+                assert "prompt_history" not in detail
+            async with session.get(
+                f"{pod.base_url}/api/sessions/{session_id}/turns/{turn_id}/jobs"
+            ) as resp:
+                item = (await resp.json())["items"][0]
+                assert "prompt_history" not in item
+
+            # 从未纠正（NULL）+ include → []
+            async with session.get(
+                f"{pod.base_url}/api/sessions/{session_id}/turns/{turn_id}/jobs/{job_id}"
+                "?include=prompt_history"
+            ) as resp:
+                assert resp.status == 200
+                detail = await resp.json()
+                assert detail["prompt_history"] == []
+
+            # 模拟两次格式修复重跑的纠正提示（与 engine._append_prompt_history 同口径）
+            await pod.store.update_job(
+                job_id,
+                prompt_history_json=json.dumps(["第一次纠正提示", "第二次纠正提示"]),
+            )
+            async with session.get(
+                f"{pod.base_url}/api/sessions/{session_id}/turns/{turn_id}/jobs/{job_id}"
+                "?include=prompt_history"
+            ) as resp:
+                detail = await resp.json()
+                assert detail["prompt_history"] == ["第一次纠正提示", "第二次纠正提示"]
+            # 无参依旧不含（写库后回归）
+            async with session.get(
+                f"{pod.base_url}/api/sessions/{session_id}/turns/{turn_id}/jobs/{job_id}"
+            ) as resp:
+                detail = await resp.json()
+                assert "prompt_history" not in detail
+
+
 @pytest.mark.asyncio
 async def test_events_paging_after_seq(podium_config) -> None:
     """events：?after_seq= 顺序翻页；归属校验 404。"""

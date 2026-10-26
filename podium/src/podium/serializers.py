@@ -56,12 +56,17 @@ def turn_to_api(row: dict[str, Any]) -> dict[str, Any]:
     return result
 
 
-def job_to_api(row: dict[str, Any]) -> dict[str, Any]:
-    """job 行 → API / WS job 帧形态（§8.3 jobs 接口；JSON 列解析为对象）。"""
+def job_to_api(row: dict[str, Any], *, include_prompt_history: bool = False) -> dict[str, Any]:
+    """job 行 → API / WS job 帧形态（§8.3 jobs 接口；JSON 列解析为对象）。
+
+    prompt_history 默认不返回（体积大；列表帧与 WS job 帧不含）。
+    显式 ?include=prompt_history（仅 job 详情端点支持）才附加：
+    prompt_history_json 解析为字符串数组（一次格式修复重跑 = 一条纠正
+    提示）；库里为 NULL（从未纠正）时为 []。
+    """
     result: dict[str, Any] = {}
     for key, value in row.items():
         if key in ("prompt_json", "prompt_history_json"):
-            # prompt 全文与纠正提示历史不进列表帧（体积大；复现走库内排障）
             continue
         if key == "usage_json":
             result["usage"] = json.loads(value) if value else None
@@ -72,6 +77,9 @@ def job_to_api(row: dict[str, Any]) -> dict[str, Any]:
             result["waiting_request"] = waiting_request_to_api(value)
         else:
             result[key] = value
+    if include_prompt_history:
+        raw = row.get("prompt_history_json")
+        result["prompt_history"] = json.loads(raw) if raw else []
     return result
 
 
