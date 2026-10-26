@@ -141,6 +141,7 @@ GET /api/sessions/{sid}/turns?mode=orchestrated # 按模式过滤：single | orc
 | `wait_kind` | 等待类型：`declared`（模板声明的人工步骤等待）/ `agent_question`（agent 提问触发的等待）；不在等待中为 `null`（见 §4.2f） |
 | `waiting_request` | 等待中的人工请求原文（问题原文与选项）；不在等待中为 `null`（见 §4.2f） |
 | `steps_total` | 步骤总数 m（STEP n/m 的分母）：编排 turn = **模板快照 steps 总数**（含未执行步骤，human 步骤计入；序列化时从 template_json 快照求值，无数据库列，模板改版不影响历史 turn）；简单 turn 恒为 `1`。分子 n（不重复的已执行步骤数）由前端从 jobs 计算：`kind='step'` 的 job 按 `step_id` 去重计数（formatter job 是步骤的格式化执行，不算独立步骤；同一步骤多次迭代 / 返工只计 1） |
+| `usage` | turn 用量汇总（W7）：编排 turn = **各 job 的 usage 键级累加**（含 formatter job；格式修复重跑并入同一 job 行后再汇总）；简单 turn = `turn_finished` 上报值。键集合随 provider 而定：`input_tokens` / `output_tokens`（token 数）、`used` / `size` / `cost`（上下文占用），agent 不提供时整体为 `null`。TURN 面板的 tokens in / out 直接读本字段（无数据时前端隐藏该两行；汇总口径见 §14） |
 | `jobs` | 全部 job 行（`GET …/jobs` 同源；含 step 与 formatter 两类） |
 | `deliverables` | 模板声明的交付 key 清单（单一 turn 为 `[]`） |
 
@@ -736,3 +737,70 @@ agent 的 tool_call 目标可以是服务器上任意绝对路径（workdir 之�
 拒绝，服务端行为不变；前端对根外目标**置灰或不渲染为可点链接**（设计原则
 「任何可点元素都要有明确去向」，死链接违反原则）。如需查看根外文件（按
 服务器配置额外根目录清单放宽），属开放问题，另行立项。
+
+## 14. 用量统计（W7）
+
+`GET /api/stats?daily_days=7|30` —— 只读聚合，鉴权同对外 API（§1.1）。
+设计稿 S3.5 Storage 页七组指标的数据来源；turn 的 token 数据来自
+`turn_finished.usage`（协议 §5.2，键级汇总口径见 §4.2b）。
+
+响应（七组指标与设计稿一一对应）：
+
+```json
+{
+  "turns_7d":     {"count": 128, "prev_count": 108, "delta_pct": 18.5},
+  "jobs_7d":      {"count": 436, "formatter_count": 41},
+  "tokens_30d":   {"input": 812000, "output": 608000, "total": 1420000, "available": true},
+  "sessions":     {"total": 8, "active": 1, "waiting": 1},
+  "daily_turns":  [{"date": "2026-10-20", "count": 24}],
+  "provider_share_30d": [{"provider": "opencode", "tokens": 823600, "pct": 58}],
+  "outcomes_30d": [{"status": "completed", "count": 89, "pct": 89}]
+}
+```
+
+### 14.1 窗口与参数
+
+- 时间窗口全部按 **UTC** 计算；turn / job 归属窗口看 `created_at`；
+- `daily_days` **只作用于 `daily_turns` 一个字段**（设计稿中仅 DAILY TURNS
+  卡片有 7d / 30d 切换），缺省 7，只接受 7 / 30（其余值 400
+  `bad_request`）；
+- 其余指标为**固定窗口**，不收参数：`turns_7d` / `jobs_7d` 固定 7 天
+  （`turns_7d` 的 `prev_count` 是再往前一个 7 天窗口）；
+  `tokens_30d` / `provider_share_30d` / `outcomes_30d` 固定 30 天；
+  `sessions` 为当前时点状态（无窗口）。
+
+### 14.2 口径定义
+
+- `turns_7d`：本 7 天窗口内创建的 turn 数；`prev_count` = 上一个 7 天
+  窗口的 turn 数；`delta_pct` = 环比百分数（保留 1 位小数），
+  `prev_count` 为 0 时无法计算，如实 `null`；
+- `jobs_7d`：7 天窗口内创建的 job 行数（step / formatter / 全部 kind
+  都计，含在途与终态）；**`formatter_count` = 窗口内 `kind='formatter'`
+  的 job 行数**——按 job 行计数，不是 `format_retry_count` 求和
+  （格式修复重跑不新增 job 行，对应设计稿文案「incl. 41 formatter」）；
+- `tokens_30d`：30 天窗口内创建的 turn，对其 `usage_json` 的
+  `input_tokens` / `output_tokens` 求和（键缺失按 0）；`total` =
+  input + output；`available` = 窗口内是否有任何 turn 带 token 数据——
+  agent 只上报上下文占用（`used` / `size` / `cost`）或完全未上报时
+  为 `false`，前端按设计原则隐藏该栏；
+- `sessions`：`total` = 会话表行数；`active` = 有在途 turn
+  （status 为 `pending` / `running`）的会话数；`waiting` = 在途 turn
+  且任一 job 处于 `waiting_human`（`wait_kind` 非空）的会话数——
+  waiting 是 active 的子集；
+- `daily_turns`：最近 `daily_days` 天按天统计的 turn 数（UTC 日期），
+  无数据的日期补 0，按日期升序填满整个窗口；
+- `provider_share_30d`：30 天窗口内各 turn 的 input + output 按
+  provider 求和，**只列出 token 合计 > 0 的 provider**，按 token 数降序；
+  `pct` = 占窗口内 token 总数的百分比（四舍五入取整）；
+- `outcomes_30d`：30 天窗口内按 `turns.status` **全集分组**
+  （completed / failed / error / cancelled / incomplete / running /
+  pending 如实出现），按数量降序；`pct` = 占窗口内 turn 总数的百分比
+  （四舍五入取整）；页面主次展示由前端决定。
+
+### 14.3 实现说明
+
+单机个人数据量小：store 只取统计需要的精简列（turn 的 `created_at` /
+`status` / `provider` / `usage_json`，job 的 `kind` / `created_at`，
+会话三值快照），窗口过滤在 SQL 侧（`created_at` 有索引），分组与求和
+在 Python 侧做——不依赖 SQLite 的 JSON 函数。统计是纯读聚合，不影响
+写入路径；本端点只新增不改既有行为，回退即移除。
