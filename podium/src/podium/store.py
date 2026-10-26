@@ -1065,7 +1065,7 @@ class Store:
     # ---- 用量统计（W7 / T8：GET /api/stats 的取数；聚合计算在 api/stats.py） ----
 
     async def stats_turn_rows(self, since: str) -> list[dict[str, Any]]:
-        """统计用 turn 行精简投影（created_at >= since，上限 30 天窗口用）。
+        """统计用 turn 行（created_at >= since，上限 30 天窗口用）：只取四列。
 
         只取统计需要的四列；窗口过滤在 SQL 侧做（created_at 有索引），
         分组与求和在 Python 侧做（不依赖 SQLite 的 JSON 函数）。
@@ -1085,7 +1085,7 @@ class Store:
             ]
 
     async def stats_job_rows(self, since: str) -> list[dict[str, Any]]:
-        """统计用 job 行精简投影（created_at >= since，7 天窗口用）：kind / created_at。"""
+        """统计用 job 行（created_at >= since，7 天窗口用）：只取 kind / created_at 两列。"""
         async with self._conn.execute(
             "SELECT kind, created_at FROM jobs WHERE created_at >= ?", (since,)
         ) as cursor:

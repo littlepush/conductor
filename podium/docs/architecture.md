@@ -81,7 +81,7 @@ podium/
     ├── test_metadata_api.py  # S5：缓存 / 合并 / 兜底优先级 / 归一
     ├── test_web_static.py    # W4：静态托管 / 注册顺序约束 / 前缀排除 / 静态鉴权豁免 / 开发跨域
     ├── test_api_stats.py     # W7：stats 七组指标口径断言（环比 / 补零 / daily_days 语义 / formatter_count / available=false）
-    ├── test_usage_pipeline.py# W7：usage 键级累加（同 job 重跑形态）与 TURN 面板数据就绪
+    ├── test_usage_pipeline.py # W7：usage 键级累加（同 job 重跑形态）与 TURN 面板数据就绪
     └── e2e/
         └── test_e2e_baton.py # S1 起：真实 baton + fake agent 全链路落库
 ```
@@ -271,7 +271,7 @@ pause 等待（步骤声明 `on_human_request: "pause"`）：baton 挂起上报
 | P0 / W3 | **附件路径拼接（G3）与 step job prompt_json 形态变更** | 下发侧把 `file://` 附件路径拼成附加说明文本块追加在初始块列表之后（`textutil.append_attachment_hint`，简单 / 编排 / 排队出队共用发布内核，纠正提示与 formatter 不附加；长度保护覆盖 prompt + 附加段合计）；**偏差**：编排 step job 的 `prompt_json` 由提示词纯文本改为下发块列表 JSON（`kind='step'` 统一记加工后的初始块列表，与简单 turn 的隐式 `_main` job 同口径——job 行 = 下发全文；`formatter` 与人工确认节点仍为纯文本，db.py 列注释已写明）；变更理由：job 行须能复现实际下发内容（api.md §10.4 口径），job 全文不进 API 帧、无既有消费方受影响 |
 | W4 | **Web 静态托管与开发跨域（G4）** | `--webroot` / `PODIUM_WEBROOT`：推导顺序为显式配置 → `$home/web`（存在）→ 打包内置 web（`podium.spec` 构建时经同名环境变量把前端产物打进二进制，运行时经 `sys._MEIPASS` 自动发现）；都不存在则不挂载 + 启动日志说明（既有部署零影响）；静态通配路由（`/{tail:.*}`）注册在全部 API / WS 路由之后，handler 再显式排除 `/api`、`/ws` 前缀（双保险）；静态资源不鉴权（auth 中间件对 `/api`、`/ws` 之外的路径直接放行）；`--cors-origin` / `PODIUM_CORS_ORIGIN` 缺省关闭，只作用于 `/api/*`（响应含错误形态统一加头，预检 204 在鉴权中间件之前应答）；打包二进制（含打进的前端产物）本地安装验证通过 |
 | W6 | **workdir 文件接口（G6，只读）** | 新增 `api/fs.py`：`GET …/fs`（列目录，含隐藏文件、目录在前同类型按名称排序、单层 2000 条截断标注）与 `GET …/fs/content`（2 MiB 截断 + truncated 标记、前 8 KiB NUL 嗅探二进制、UTF-8 优先解码失败按 latin-1 备用并标注）；路径包含校验统一在 `_resolve_in_root`：根与请求路径都 resolve（跟随符号链接），越界 400 `path_outside_workdir`；不存在 / 类型不符 404、PermissionError 403；鉴权走既有对外中间件（Basic / Token / `?token=`）；workdir 外目标路径（tool_call 场景）服务端一律拒绝，前端置灰另行验证 |
-| W7 | **用量统计（G7，podium 侧）** | 新增 `api/stats.py`：`GET /api/stats` 七组指标只读聚合——turns/jobs 固定 7 天（turns 带上一窗口环比）、tokens/provider_share/outcomes 固定 30 天、sessions 为当前时点状态、daily_turns 按天补零；`daily_days` 只作用于 daily_turns（缺省 7 只接受 7/30，其余 400）；store 加统计用精简投影查询（turn 四列 / job 两列 / 会话在途快照：active = 有 pending/running turn，waiting = 在途且任一 job waiting_human 且 wait_kind 非空），窗口过滤在 SQL 侧、分组求和在 Python 侧，不依赖 SQLite JSON 函数。usage 聚合管道本身无改动（baton T7 加键直上），本阶段补验证：同 job 两次 turn_finished 的键级累加（格式修复重跑形态）、编排 turn 终态含 formatter 重跑的汇总、简单 turn 新键经详情接口暴露 |
+| W7 | **用量统计（G7，podium 侧）** | 新增 `api/stats.py`：`GET /api/stats` 七组指标只读聚合——turns/jobs 固定 7 天（turns 带上一窗口环比）、tokens/provider_share/outcomes 固定 30 天、sessions 为当前时点状态、daily_turns 按天补零；`daily_days` 只作用于 daily_turns（缺省 7 只接受 7/30，其余 400）；store 加统计用查询（turn 只取四列 / job 只取两列 / 会话在途快照：active = 有 pending/running turn，waiting = 在途且任一 job waiting_human 且 wait_kind 非空），窗口过滤在 SQL 侧、分组求和在 Python 侧，不依赖 SQLite JSON 函数。usage 聚合管道本身无改动（baton T7 加键直上），本阶段补验证：同 job 两次 turn_finished 的键级累加（格式修复重跑形态）、编排 turn 终态含 formatter 重跑的汇总、简单 turn 新键经详情接口暴露 |
 
 ## 8. 与 baton 的依赖边界
 

@@ -35,8 +35,14 @@ def days_ago(n: float, *, hour: int = 12) -> str:
 
 
 def hours_ago(n: float) -> str:
-    """n 小时前的 UTC 时间戳（自然回退，不校正时点——当天归属一定落在今天）。"""
-    dt = datetime.now(UTC) - timedelta(hours=n)
+    """n 小时前的 UTC 时间戳，先校正到当天固定时点再减（与 days_ago 同一策略）。
+
+    先减再校正的话，UTC 00:00–03:00 运行本文件时「3 小时前」先落到昨天、
+    校正时点后仍在昨天，daily_turns 的「今天」断言必然失败；先校正到当天
+    6 点再减 n 小时，归属日期恒为今天。
+    """
+    dt = datetime.now(UTC).replace(hour=6, minute=0, second=0, microsecond=0)
+    dt -= timedelta(hours=n)
     return dt.isoformat(timespec="milliseconds").replace("+00:00", "Z")
 
 
@@ -142,7 +148,7 @@ async def test_stats_seven_groups_against_constructed_data(podium_config) -> Non
 
         # ---- turn 行（created_at 决定窗口归属）----
         # 本 7 天窗口 6 条：2 条在途（running + pending，无 usage）+
-        # 3 条 completed（2 条带 token）+ 1 条 failed（无 usage）+ 1 条纯 job 载体
+        # 3 条 completed（2 条带 token）+ 1 条 failed（无 usage）+ 1 条仅用于挂 job 的 turn
         t_running = await add_turn(
             store, session_id=sid_waiting, created_at=days_ago(2), status="running"
         )

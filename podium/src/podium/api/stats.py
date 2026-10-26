@@ -8,7 +8,7 @@
 - 其余指标为固定窗口，不收参数：turns_7d / jobs_7d 固定 7 天，
   tokens_30d / provider_share_30d / outcomes_30d 固定 30 天，
   sessions 为当前时点状态（无窗口）；
-- 单机个人数据量小：store 只取精简投影行，分组与求和在本模块的
+- 单机个人数据量小：store 只取统计需要的几列，分组与求和在本模块的
   Python 侧做，不依赖 SQLite 的 JSON 函数。
 """
 
