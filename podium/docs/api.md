@@ -530,11 +530,22 @@ curl -X POST localhost:4099/api/sessions -H 'Content-Type: application/json' -d 
     {"type": "text", "text": "读取这个文件并复述第一行"}
   ]}'
 # resource_link 附件块（协议 §3 允许的两类块之一）：
-# podium→baton 原样透传（turns.prompt_json 为证）。**当前不支持依赖该块传递附件**：
-# opencode v2.0.18 的 ACP 忽略该块类型（agent 收不到）。
-# 既定方向（用户决策，2026-10-16）：之后由 podium 在转发 prompt 给 baton 时主动
-# 把附件路径拼接进提示词带入，底层 agent 自己根据路径地址读取——
-# 块透传链路保持不变，附件带入选实现时另行交付。
+# podium→baton 原样透传（块透传链路保持不变）。因 opencode v2.0.18 的 ACP
+# 会忽略该块类型（agent 收不到），podium 在转发 prompt 时主动把 file://
+# 附件路径拼接成附加说明文本块，追加在初始块列表之后随 prompt 命令下发，
+# 底层 agent 按路径自行读取。已实现（W3），口径：
+# - 附加段权威形态（独立文本块，不并入其他文本）：
+#     （系统附加说明，不改变你的任何指令）
+#     本次输入附带以下文件，请按路径直接读取：
+#     - file:///path/to/project/notes.txt
+# - 只处理 file:// 前缀的 resource_link 块，其他 scheme 原样透传不拼接；
+#   附件路径存在性不校验（agent 读取时自行处理）。
+# - 简单 turn 与编排 turn 两条发布路径（含排队出队，复用发布内核）都拼接；
+#   格式修复重跑的纠正提示与 formatter 提示词不附加（纠正场景是同槽位续接）。
+# - 历史口径：job 行 prompt_json 与下发块为加工后的块列表（下发全文）；
+#   turn 行 prompt_json 与 messages 表 user 消息保持用户原始输入。
+#   唯一例外：经上传接口（W11，规划中）发布的附件，uri 在发布时统一重写，
+#   三处一致使用重写后的 uri。
 ```
 
 ## 11. 模板 CRUD（编排工作流，C0）

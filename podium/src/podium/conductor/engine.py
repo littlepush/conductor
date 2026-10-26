@@ -69,6 +69,7 @@ from podium.conductor.templates import DEFAULT_MAX_PARALLEL, rule_step_targets
 from podium.ids import new_job_id, now_ts
 from podium.serializers import job_to_api, turn_to_api
 from podium.store import Store
+from podium.textutil import attachment_hint_blocks
 
 logger = logging.getLogger("podium.engine")
 
@@ -713,6 +714,15 @@ class Engine:
                         )
 
                     # ---- job 行与执行上下文 ----
+                    # W3 附件路径拼接：附加段作为独立文本块追加在初始块列表
+                    # 之后（由 turn 原始块里的 file:// resource_link 生成；
+                    # 无附件时等价于现状的单文本块列表）。附加段只随初始块
+                    # 列表下发——格式修复重跑的纠正提示（prompt_blocks 整替换
+                    # 为 STEP_CORRECTION_HINT）与 formatter 提示词均不附加
+                    job_prompt_blocks = [
+                        {"type": "text", "text": prompt},
+                        *attachment_hint_blocks(prompt_blocks),
+                    ]
                     job_id = new_job_id()
                     now = now_ts()
                     await self._store.insert_job(
@@ -728,7 +738,7 @@ class Engine:
                         workdir=step.get("workdir") or workdir,
                         conversation=current_step,
                         thought_level=step.get("thought_level"),
-                        prompt_json=prompt,
+                        prompt_json=json.dumps(job_prompt_blocks, ensure_ascii=False),
                         status="pending",
                         created_at=now,
                     )
@@ -738,7 +748,7 @@ class Engine:
                         provider=provider,
                         agent=step.get("agent"),
                         workdir=step.get("workdir") or workdir,
-                        prompt_blocks=[{"type": "text", "text": prompt}],
+                        prompt_blocks=job_prompt_blocks,
                         token=secrets.token_urlsafe(32),
                         created_at=now,
                         thought_level=step.get("thought_level"),

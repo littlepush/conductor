@@ -26,6 +26,13 @@ from .test_orchestration_e2e import (
     write_scripts,
 )
 
+
+def job_prompt_text(row: dict) -> str:
+    """step job 的 prompt_json 为下发块列表（W3 起）：全部文本块拼接后断言。"""
+    blocks = json.loads(row["prompt_json"])
+    return "\n".join(str(b.get("text", "")) for b in blocks if b.get("type") == "text")
+
+
 # ---- §4.2.6 竞争模式 ----
 
 COMPETE = {
@@ -120,7 +127,7 @@ async def test_compete_fanout_e2e(podium_config, tmp_path) -> None:
         ]
         # judge 的 prompt（store 直查）：双来源第二段「上游步骤输出」
         judge_row = await pod.store.get_job(jobs[3]["job_id"])
-        judge_prompt = judge_row["prompt_json"]
+        judge_prompt = job_prompt_text(judge_row)
         assert "# 上游步骤输出" in judge_prompt
         assert "## plan_a\n方案 A 全文" in judge_prompt
         assert "## plan_b\n方案 B 全文" in judge_prompt
@@ -216,7 +223,7 @@ async def run_tag_dispatch(podium_config, tmp_path, *, tags: list[str], always: 
         jobs = await get_jobs(pod, session_id, turn_id)
         # prompt 不进 API 帧（体积大），store 直查
         prompts = {
-            job["step_id"]: (await pod.store.get_job(job["job_id"]))["prompt_json"] for job in jobs
+            job["step_id"]: job_prompt_text(await pod.store.get_job(job["job_id"])) for job in jobs
         }
         return detail, jobs, prompts
 
@@ -351,7 +358,7 @@ async def test_four_party_fanout_rewrite(podium_config, tmp_path) -> None:
             "clara",
         ]
         clara_row = await pod.store.get_job(jobs[3]["job_id"])
-        clara_prompt = clara_row["prompt_json"]
+        clara_prompt = job_prompt_text(clara_row)
         assert "## faker_review\n可行性意见" in clara_prompt
         assert "## dalaran_review\n严谨性意见" in clara_prompt
 
@@ -432,6 +439,6 @@ async def test_compete_parallel_branches_overlap(podium_config, tmp_path) -> Non
         assert a_start < b_finish and b_start < a_finish  # 时间区间重叠 = 真并发
         # judge 双来源都渲染（并行下小节顺序 = 完成评估顺序，非确定）
         judge_row = await pod.store.get_job(by_step["judge"]["job_id"])
-        judge_prompt = judge_row["prompt_json"]
+        judge_prompt = job_prompt_text(judge_row)
         assert "## plan_a\n方案 A 全文" in judge_prompt
         assert "## plan_b\n方案 B 全文" in judge_prompt

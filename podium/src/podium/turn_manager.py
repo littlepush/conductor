@@ -49,7 +49,7 @@ from podium.conductor.resume import decide_resume
 from podium.ids import new_command_id, new_job_id, new_turn_id, now_ts
 from podium.serializers import turn_to_api
 from podium.store import NONTERMINAL_STATUSES, Store
-from podium.textutil import text_content
+from podium.textutil import append_attachment_hint, attachment_hint_blocks, text_content
 
 logger = logging.getLogger("podium.turn")
 
@@ -786,7 +786,12 @@ class TurnManager:
         # 不同时，下发侧 prompt 糖化为桥接格式（用户输入 + 上一轮任务的
         # 结果 + 背景说明）；用户消息仍记录用户原始输入（历史 API 记用户
         # 原话，prompt_json / 下发为桥接全文，§4.10.3 同款解耦）
-        job_prompt_blocks = prompt_blocks
+        # W3 附件路径拼接：非桥接分支在原始块列表后追加附加块；桥接分支
+        # 在桥接文本块后追加（独立文本块，不并入桥接文本；附加段由原始块
+        # 里的 file:// resource_link 生成）。turn 行与 user 消息仍记原始块
+        # （见下方 insert_turn / insert_message），只有 job 行与 ctx 用加工
+        # 后的下发块（§10.4 口径）
+        job_prompt_blocks = append_attachment_hint(prompt_blocks)
         prev = await self._store.get_last_turn(session_id)
         if (
             single_identity is not None
@@ -799,7 +804,10 @@ class TurnManager:
                 prev_response=bridge["prev_response"],
                 history_url=bridge["history_url"],
             )
-            job_prompt_blocks = [{"type": "text", "text": prompt_text}]
+            job_prompt_blocks = [
+                {"type": "text", "text": prompt_text},
+                *attachment_hint_blocks(prompt_blocks),
+            ]
         await self._store.insert_turn(
             turn_id=turn_id,
             session_id=session_id,
