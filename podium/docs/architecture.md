@@ -52,6 +52,7 @@ podium/
 │   ├── textutil.py           # 文本块拼接纯函数（core 与 api 共用）
 │   ├── uploads.py            # W11：附件上传存储生命周期（暂存区 / 发布时归属重写 UploadStore.claim / 级联删除 / 24 小时定时清理）
 │   ├── ws_client.py          # /ws/client 实时订阅（hello/subscribe/推送/慢消费者断开）
+│   ├── terminal.py           # W9：/ws/terminal 服务器终端通道（PTY 子进程生命周期、input/resize/output/exit 帧协议、并发上限与环形缓冲背压）
 │   ├── internal/
 │   │   ├── baton_ws.py       # /ws/baton：attach 校验 / prompt 时机 / 事件摄取去重 / 人工请求决定下发（terminate 决定 / pause 等待）
 │   │   └── binding.py        # binding GET/PUT（冻结路径）
@@ -86,6 +87,7 @@ podium/
     ├── test_usage_pipeline.py # W7：usage 键级累加（同 job 重跑形态）与 TURN 面板数据就绪
     ├── test_uploads.py       # W11：存储生命周期单测（文件名清洗 / 重名后缀 / 归属判定 / claim 重写 / 24 小时清理）
     ├── test_api_uploads.py   # W11：POST /api/uploads（多文件 / 50 MiB 拒绝 / 鉴权）/ 级联删除 / 启动清理
+    ├── test_terminal.py      # W9：/ws/terminal 全流程（输入回显 / resize / 退出）/ 进程回收 / 鉴权矩阵 / 并发上限 / 环形缓冲丢旧 / 慢消费者断开
     └── e2e/
         ├── test_e2e_baton.py # S1 起：真实 baton + fake agent 全链路写入
         └── test_upload_lifecycle.py # W11：上传 → 发布归属重写（简单 / 编排 / 排队出队）三处一致 + 拼接段引用最终路径
@@ -231,6 +233,7 @@ pause 等待（步骤声明 `on_human_request: "pause"`）：baton 挂起上报
 
 - **内部端点**（/ws/baton + binding）：双层防护——D15 回环来源校验（只认 `request.remote`，不信任任何请求头，IPv4-mapped IPv6 归一化）+ D16 turn 级 Bearer 令牌（spawn 注入 `BATON_AUTH_TOKEN`，恒定时间比对在途全集，命中即预关联 turn）；失败：WS 握手 403（终态）/ binding 401。T3：TurnManager 的会话活跃映射多值化（会话 → 在途上下文集合——编排占位 + 各分支 job 上下文），attach 按令牌归属的 job 校验，取消 / turn 超时 / 优雅关停对该 turn 的全部在途进程多播，人工等待器按 job 存放（双分支同时 pause 各自应答）。
 - **对外 API**：Basic 与 API Token（Bearer 头 / `?token=`）任一放行；未配置放行 + 启动警告；`/api/health` 永不鉴权；
+- **终端端点**（W9，`/ws/terminal`）：**默认开启、跟随全局鉴权、无终端专属限制**——不设功能开关、不强制配置凭证，鉴权校验与全部对外端点走同一个中间件（不增不减）。安全由部署侧外部接入层（ingress）保障。**风险说明**：终端是任意命令执行能力，无凭证启动时 `/ws/terminal` 等于对监听地址开放无鉴权 shell——启动日志在既有「鉴权关闭」警告之外追加终端专属风险提示行，README 鉴权一节有同款显著警告（告知义务的落点）；生产部署必须配置凭证或经外部接入层限制；
 - **静态资源**（W4，`/api`、`/ws` 之外的路径）：不鉴权——界面本身不含数据，全部数据经 `/api` 与 `/ws` 按既有策略鉴权；开发跨域（`--cors-origin`）只作用于 `/api/*`，预检请求在鉴权中间件之前应答；
 - **脱敏**：访问日志不含查询串（`?token=` 不落日志）；令牌不落日志不落数据库；prompt 全文不入日志（入 messages 表属业务数据）。
 
@@ -279,6 +282,7 @@ pause 等待（步骤声明 `on_human_request: "pause"`）：baton 挂起上报
 | W7 | **用量统计（G7，podium 侧）** | 新增 `api/stats.py`：`GET /api/stats` 七组指标只读聚合——turns/jobs 固定 7 天（turns 带上一窗口环比）、tokens/provider_share/outcomes 固定 30 天、sessions 为当前时点状态、daily_turns 按天补零；`daily_days` 只作用于 daily_turns（缺省 7 只接受 7/30，其余 400）；store 加统计用查询（turn 只取四列 / job 只取两列 / 会话在途快照：active = 有 pending/running turn，waiting = 在途且任一 job waiting_human 且 wait_kind 非空），窗口过滤在 SQL 侧、分组求和在 Python 侧，不依赖 SQLite JSON 函数。usage 聚合管道本身无改动（baton T7 加键直上），本阶段补验证：同 job 两次 turn_finished 的键级累加（格式修复重跑形态）、编排 turn 终态含 formatter 重跑的汇总、简单 turn 新键经详情接口暴露 |
 | W8 | **转移记录查询（G8）** | 新增 `GET /api/sessions/{sid}/turns/{tid}/transitions`（只读，`job_transitions` 审计表；条目 `{id, from_job_id, step_id, matched, detail, next_step_id, created_at}`，`detail_json` 解析为对象，matched 为首个命中规则下标、无命中 null）；store 加 `list_job_transitions_page`（id 升序分页 + total），既有全量版 `list_job_transitions_by_turn` 保留给引擎接续用；归属校验同既有嵌套端点（tid 不属于该会话 → 404） |
 | W11 | **附件上传与存储生命周期（G11）** | 新增顶层 `uploads.py`（设计树写在 api/uploads.py）：归属重写挂在 turn_manager 的两个发布内核（core 层），放 api 层会造成 core → api 依赖倒挂（与 S3 textutil.py 同因）——存储生命周期与纯函数收在 core 层 `uploads.py`，HTTP 端点在 `api/uploads.py`；`UploadStore.claim` 在查在途之后、插行之前执行（会话忙不搬运文件；暂存缺失不写入任何行，API 层转 400 指名文件）；排队出队复用无锁内核自动获得归属重写（入队记录原始块）；`aiohttp client_max_size` 由默认 1 MiB 提到 50 MiB + 1 MiB（应用级上限，对全部端点生效——常规请求体远小于此，行为不变；api.md §15 已注明）；暂存清理为进程内 asyncio 任务（启动一次 + 每 24 小时），按 upload_id 目录 mtime 判定，无数据库登记；DELETE 会话在 store 级联之外连带移除 `uploads/sessions/<sid>/`（api 层经 config.home 推导，store 保持只碰 SQL） |
+| W9 | **服务器终端通道（G9，默认开启）** | 新增顶层 `terminal.py`（PTY 通道与路由同层，WS 模块都在顶层）：`pty.fork()` 建子进程（`$SHELL` 缺省 `/bin/sh`，cwd `$HOME`），非阻塞主 fd 挂 `loop.add_reader` / `add_writer` 双向转发；`TerminalManager` 进程内并发登记（缺省 4，握手 503 `terminal_limit`）；背压不复用 /ws/client 订阅队列——出站独立环形缓冲 1 MiB 丢旧补提示行 + 单次发送 30 秒停滞即断开回收；回收对齐 baton 补充通道收尾规则（关主 fd + SIGHUP/SIGTERM → 3 秒宽限后仍不退出则 SIGKILL，waitpid 在线程执行器收尸）；waitpid 放线程执行器而非 asyncio 子进程监视器（不引入 child watcher 依赖，Python 3.12+ 该 API 已弃用）；macOS / Linux 多线程进程 fork 的弃用警告就地忽略（子进程只做 chdir + execvpe）；单帧上限 16 MiB 适用 §1.4 不另设；Windows 不在本期（非 POSIX 返 501）；鉴权零终端专属代码——auth 中间件对 /ws/* 统一处理；未配置凭证启动时 `_lifecycle` 在既有「鉴权关闭」警告之外追加终端专属风险提示行（告知义务） |
 
 ## 8. 与 baton 的依赖边界
 

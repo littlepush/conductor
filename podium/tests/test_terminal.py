@@ -293,7 +293,7 @@ async def test_terminal_concurrency_limit(podium_config, monkeypatch) -> None:
     """缺省 4 路并发：第 5 路握手 503 terminal_limit；关闭一路后让出名额。"""
     from podium import terminal as terminal_module
 
-    monkeypatch.setattr(terminal_module, "MAX_TERMINALS", 2)  # 小上限快测
+    monkeypatch.setattr(terminal_module, "MAX_TERMINALS", 2)  # 小上限，快速验证
     async with running_podium(podium_config) as pod:
         manager = pod.app[KEY_TERMINAL]
         ws1, sess1, fail1 = await connect_terminal(pod)
@@ -366,45 +366,30 @@ async def test_terminal_protocol_errors_and_ping(podium_config) -> None:
 
 
 @pytest.mark.asyncio
-async def test_terminal_ring_buffer_drops_oldest(podium_config, monkeypatch) -> None:
-    """环形缓冲超上限：丢弃最早输出并补一行提示（小上限 + 短暂不读快测）。"""
+async def test_terminal_ring_buffer_drops_oldest(monkeypatch) -> None:
+    """环形缓冲超上限：丢弃最早输出并补一行提示（小上限直测缓冲逻辑）。
+
+    直测 _enqueue_output：集成路径下发送泵与孩子产出的相对速度决定
+    缓冲堆积量，丢旧出现时点不可控；缓冲截断与提示行逻辑在这里确定
+    性验证（输出帧的端到端转发由全流程用例覆盖）。
+    """
+    from aiohttp import web
+
     from podium import terminal as terminal_module
 
     monkeypatch.setattr(terminal_module, "RING_BUFFER_BYTES", 4096)
-    async with running_podium(podium_config) as pod:
-        ws, session, fail = await connect_terminal(pod)
-        assert fail is None
-        try:
-            await recv_frame(ws)  # hello
-            # 产出远大于 4096 字节的输出（seq 1 2000 约 9 KB）；
-            # 先不读让出站缓冲堆满触发丢旧（aiohttp 客户端传输层会代读，
-            # 缓冲仍按环形上限截断，提示行照常出现）
-            await ws.send_str(
-                json.dumps({"frame": "input", "data": "seq 1 2000; echo t10-ring-end\n"})
-            )
-            await asyncio.sleep(2.5)
-            # 回显里就含命令文本，不能以标记子串判断完成——读满全场：
-            # 提示行出现之后再收到一次行尾标记（真输出在丢旧点之后）
-            collected = ""
-            notice_seen = False
-            end_seen = False
-            deadline = time.monotonic() + 20.0
-            while not (notice_seen and end_seen):
-                remain = deadline - time.monotonic()
-                assert remain > 0, f"超时（已收 {len(collected)} 字符）"
-                frame = await recv_frame(ws, timeout=remain)
-                if frame["frame"] != "output":
-                    continue
-                data = frame["data"]
-                collected += data
-                if "已丢弃最早的" in data and "字节输出" in data:
-                    notice_seen = True
-                elif notice_seen and "t10-ring-end" in data:
-                    end_seen = True
-            assert notice_seen
-        finally:
-            await ws.close()
-            await session.close()
+    session = terminal_module.TerminalSession(web.WebSocketResponse())
+    for _ in range(10):  # 合计 10000 字节，超出 4096 上限
+        session._enqueue_output("x" * 1000)
+    payloads = [json.loads(frame)["data"] for frame in session._outbound]
+    notices = [data for data in payloads if "已丢弃最早的" in data and "字节输出" in data]
+    assert len(notices) >= 1, f"丢旧后应有提示行：{payloads[:3]!r}"
+    kept_x = sum(len(data.encode("utf-8")) for data in payloads if set(data) == {"x"})
+    assert kept_x <= 4096, f"保留输出应不超上限：{kept_x}"
+    # 提示行报出的丢弃量如实（报出的 ⊆ 实际丢的：合计产出 − 保留）
+    reported = sum(int(data.split("已丢弃最早的 ")[1].split(" 字节")[0]) for data in notices)
+    assert kept_x + reported <= 10000
+    assert 10000 - kept_x - reported < 4096  # 至多一轮未报告的丢旧尾差
 
 
 # ---- 慢消费者保护 ----

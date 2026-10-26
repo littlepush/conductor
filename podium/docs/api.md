@@ -2,7 +2,7 @@
 
 | 项目 | 内容 |
 | --- | --- |
-| 文档状态 | 定稿（**podium API 的唯一权威源**，自 S6 起接替设计文档 §8）；2026-10-17 更新：发布参数新增 `thought_level`（W5）；2026-10-26 更新：会话内任务排队队列（queued tasks，§4.2h）——**破坏性变更：忙时 POST turns 由 409 改为 202 入队**；2026-10-26 更新：新增会话重命名 `PATCH /api/sessions/{sid}`（§4.3），并约定 `sessions.updated_at` 口径（最近任务活动时间，重命名不刷新）；2026-10-26 更新：会话列表项新增 `active_turn`（在途 turn 快照，§4.3，G2） |
+| 文档状态 | 定稿（**podium API 的唯一权威源**，自 S6 起接替设计文档 §8）；2026-10-17 更新：发布参数新增 `thought_level`（W5）；2026-10-26 更新：会话内任务排队队列（queued tasks，§4.2h）——**破坏性变更：忙时 POST turns 由 409 改为 202 入队**；2026-10-26 更新：新增会话重命名 `PATCH /api/sessions/{sid}`（§4.3），并约定 `sessions.updated_at` 口径（最近任务活动时间，重命名不刷新）；2026-10-26 更新：会话列表项新增 `active_turn`（在途 turn 快照，§4.3，G2）；2026-10-27 更新：新增服务器终端通道 `WS /ws/terminal`（§16，G9） |
 | 基地址 | `http://<host>:<port>`，默认 `0.0.0.0:4099` |
 | 时间 | 全部 ISO 8601 UTC 毫秒（`2026-10-16T08:30:12.345Z`） |
 
@@ -14,7 +14,7 @@
 | --- | --- |
 | `GET /api/health` | **永不鉴权、不限来源** |
 | `/ws/baton`、binding（`/sessions/{sid}/providers/{provider}/binding`） | 内部端点：不要求用户凭证，双层防护（见 §2） |
-| 其余 `/api/*`、`/ws/client` | 配置了凭证时要求 **Basic** 或 **API Token**，任一通过即放行；都未配置 → 放行（启动时日志有警告） |
+| 其余 `/api/*`、`/ws/client`、`/ws/terminal` | 配置了凭证时要求 **Basic** 或 **API Token**，任一通过即放行；都未配置 → 放行（启动时日志有警告；终端端点在无凭证时另有专属风险警告行，见 §16） |
 
 - Basic：`Authorization: Basic base64(user:password)`（`--auth-user` / `--auth-password` 或 `PODIUM_AUTH_USER` / `PODIUM_AUTH_PASSWORD`）；
 - API Token：`Authorization: Bearer <token>`（`--api-token` / `PODIUM_API_TOKEN`）；**WebSocket 浏览器带不了自定义头时，支持 `?token=<api_token>` 查询参数**（该参数不会落进访问日志——访问日志只记方法、路径、状态码、耗时，不含查询串）；
@@ -45,7 +45,8 @@
 
 ### 1.4 WS 帧上限
 
-两个 WebSocket 端点（`/ws/baton` 与 `/ws/client`）单帧上限均为 **16 MiB**（协议 §1；aiohttp 默认 4 MiB，不显式配置会静默断大帧）。
+三个 WebSocket 端点（`/ws/baton`、`/ws/client`、`/ws/terminal`）单帧上限
+均为 **16 MiB**（协议 §1；aiohttp 默认 4 MiB，不显式配置会静默断大帧）。
 
 ## 2. 内部端点与安全模型（D15 + D16）
 
@@ -858,3 +859,74 @@ agent 的 tool_call 目标可以是服务器上任意绝对路径（workdir 之�
 - 请求体传输层上限随本端点**全局**上调到 50 MiB + 1 MiB（aiohttp 默认
   1 MiB 会在传输层 413；上限是应用级的，对全部端点生效，不单判上传路径）；
   multipart 之外的请求体 → 400 `bad_request`。
+
+## 16. 服务器终端通道（W9）
+
+`WS /ws/terminal` —— 服务器级伪终端（PTY）通道，对应设计稿 S2.7 底部
+终端面板（跨会话共享、不随 workdir 变化）。连接即创建 PTY 子进程：
+`$SHELL`（缺省 `/bin/sh`），工作目录 `$HOME`，**不绑定会话**。
+
+**默认开启，不做终端专属的安全限制**：不设功能开关、不强制配置凭证；
+鉴权完全跟随全局对外策略（§1.1：配置了 Basic / Token 则校验，未配置
+则放行——与其他 `/api`、`/ws` 端点完全一致，不增不减）。部署环境的
+访问控制由最终部署时自行搭建的外部接入层（ingress）保障，属部署文档
+职责。
+
+**风险告知**：终端是任意命令执行能力。podium 默认监听 0.0.0.0——
+**未配置凭证启动时 `/ws/terminal` 等于向监听地址开放无鉴权 shell**。
+podium 承担告知义务：未配置凭证启动时，启动日志在既有「鉴权关闭」
+警告之外追加一行终端专属风险提示；README 鉴权一节有同款显著警告。
+生产部署必须配置凭证，或经外部接入层限制该端点的访问。
+
+### 16.1 帧协议
+
+连接：`ws://<host>:<port>/ws/terminal`（鉴权同 §1.1，支持 `?token=`）。
+单帧上限 16 MiB（适用 §1.4，不另设终端专属值）。连接建立即发 hello。
+
+| 方向 | frame | 字段 | 说明 |
+| --- | --- | --- | --- |
+| S→C | `hello` | `version`, `protocol`, `pid` | 连接建立即发；`pid` 为 PTY 子进程号（展示与排障用） |
+| C→S | `input` | `data`（字符串） | 写入子进程（按键）；空串按 no-op 忽略；非字符串 → `protocol_error` |
+| C→S | `resize` | `cols`, `rows` | 调整 PTY 窗口尺寸（ioctl TIOCSWINSZ）；须为 1–999 的整数，否则 `protocol_error` |
+| C→S | `ping` | — | S→C 回 `pong` |
+| S→C | `output` | `data` | PTY 输出，按读取块分片转发（UTF-8 增量解码，多字节字符不拆碎） |
+| S→C | `exit` | `code` | 子进程退出（按 shell 惯例：正常退出为退出码，被信号终止为 128 + 信号号）；随后服务端关连接 |
+| S→C | `error` | `code`, `message` | `protocol_error`（未知帧 / 帧形态不合法；连接保持，形态同 /ws/client） |
+
+逐帧示例：
+
+```text
+S: {"frame":"hello","version":"0.1.0","protocol":1,"pid":12345}
+C: {"frame":"resize","cols":120,"rows":40}
+C: {"frame":"input","data":"ls -la\n"}
+S: {"frame":"output","data":"total 8\r\n…"}
+C: {"frame":"input","data":"exit\n"}
+S: {"frame":"exit","code":0}
+```
+
+### 16.2 资源管理（资源上限，非安全限制）
+
+- **并发上限**：缺省 4 路终端连接，第 5 路在 WS 握手阶段拒绝
+  （503，错误码 `terminal_limit`），关闭一路即让出名额；
+- **输出环形缓冲**：待发 output 累计超过 **1 MiB** 即丢弃最早的输出帧，
+  并在丢弃位置补一行提示（`[podium] 终端输出缓冲超过 1 MiB，已丢弃
+  最早的 N 字节输出`）；
+- **子进程回收**：连接断开或子进程退出即回收——关主 fd + SIGHUP /
+  SIGTERM，宽限 3 秒后仍未退出则 SIGKILL，waitpid 收尸，不留孤儿进程
+  （客户端断线等于挂断终端，shell 及其前台进程一并结束）；
+- **客户端重连即新终端**：每个连接一个全新 PTY 子进程，无会话恢复语义。
+
+### 16.3 帧上限与慢消费者保护的处理决定
+
+- **单帧上限**：适用 §1.4 的 16 MiB，不另设终端专属值——output 按
+  PTY 读取块（64 KiB）分片转发、input 单次提交，实际帧远小于上限；
+  超限帧由 aiohttp 在传输层断开（协议错误的一种形态）；
+- **慢消费者保护**：**不复用** /ws/client 的 1000 条订阅队列机制——
+  终端是双向实时流，采用独立背压处理：输出环形缓冲 1 MiB 丢旧（见
+  §16.2）+ 出站发送侧连续 **30 秒**未能写出即断开并回收子进程
+  （对端不读导致 TCP 背压时触发；断开后客户端重连即新终端）。
+
+### 16.4 平台
+
+POSIX（macOS / Linux）标准库 `pty` 模块实现。**Windows 不在本期**——
+非 POSIX 平台该端点返回 501 `not_implemented`。

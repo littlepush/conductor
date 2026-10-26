@@ -25,7 +25,7 @@ S2 消息区由这些组件拼装：Msg User、Thinking Row、ToolCall Row、Art
 | CONDUCTOR logo | Logo 三件套：`C / Logo Conductor`（400 主稿，展示用）、`C / Logo Mark 17`（顶栏用）、`C / Logo Mark 40`（空态用）。注意：组件实例不支持缩放渲染，必须按目标尺寸出原生组件；图标颜色取 `accent`，随皮肤变化 |
 | 在线徽章（如 2/3 ONLINE） | 浮层：聚合各服务器连接状态，点击进 S3.1 |
 | 调色板图标 | 动作：皮肤下拉（terminal / phantom / paper），存浏览器本地，只在 S2 顶栏出现 |
-| >_ 终端图标 | 状态：开关全局底部终端面板（服务器级，跨会话共享，不随 workdir 变化；规划中预留） |
+| >_ 终端图标 | 状态：开关全局底部终端面板（服务器级，跨会话共享，不随 workdir 变化；已实现——WS /ws/terminal，帧协议见 podium api.md §16） |
 | ⚙ settings | 页面：S2 进 S3；S3 系列顶栏只保留 Logo + 面包屑 + × 关闭（回 S2），不重复在线状态、皮肤 |
 
 ## S2 侧栏

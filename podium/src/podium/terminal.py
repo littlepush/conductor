@@ -32,8 +32,8 @@ S2.7 终端面板一致）。
   SEND_STALL_SECONDS（缺省 30 秒）未能写出即断开并回收子进程——
   客户端重连即新终端；
 - 连接断开或子进程退出即回收：关主 fd + SIGHUP / SIGTERM，宽限
-  REAP_GRACE_SECONDS 后兜底 SIGKILL，waitpid 收尸不留孤儿进程
-  （收尾做法对齐 baton 补充通道：信号回收 + 超时兜底 kill）。
+  REAP_GRACE_SECONDS 后仍未退出则 SIGKILL（最后手段），waitpid 收尸
+  不留孤儿进程（收尾做法对齐 baton 补充通道：信号回收 + 超时后备用 kill）。
 
 单帧上限适用 api.md §1.4 的 16 MiB（WS_MAX_MSG_SIZE，与 /ws/baton、
 /ws/client 一致）：output 按 PTY 读取块分片转发、input 单次提交，实际
@@ -155,6 +155,7 @@ class TerminalSession:
         self._outbound: deque[str] = deque()
         self._outbound_bytes = 0
         self._dropped_bytes = 0
+        self._last_frame_is_notice = False
         self._outbound_event = asyncio.Event()
         # PTY 输出按 UTF-8 增量解码：多字节字符跨读取块不拆碎
         self._decoder = codecs.getincrementaldecoder("utf-8")("replace")
@@ -236,7 +237,7 @@ class TerminalSession:
                 self._loop.remove_reader(self.master_fd)
             self._disarm_writer()
             # 关主 fd 会让子进程的终端侧读到 EOF（等价 SIGHUP 语义之一），
-            # 信号与兜底 kill 保证不留下孤儿进程
+            # 信号与最后手段的 kill 保证不留下孤儿进程
             with contextlib.suppress(OSError):
                 os.close(self.master_fd)
             self.master_fd = None
@@ -350,7 +351,8 @@ class TerminalSession:
         """出站环形缓冲：超限丢弃最早的 output 帧并在丢弃位置补提示行。
 
         只按 output 帧的 data 字节计数（提示行 / exit 帧体积可忽略）；
-        丢弃累计到下一帧入队时合并成一行提示，避免刷屏。
+        连续溢出（缓冲被打满期间的新帧）合并成一行提示——上一行提示
+        被发送泵取走后才允许出现下一行，避免提示刷屏占满缓冲。
         """
         data_len = len(text.encode("utf-8"))
         while self._outbound and self._outbound_bytes + data_len > RING_BUFFER_BYTES:
@@ -358,17 +360,23 @@ class TerminalSession:
             oldest_len = len(oldest.encode("utf-8"))
             self._outbound_bytes -= oldest_len
             self._dropped_bytes += oldest_len
-        if self._dropped_bytes:
+        if self._dropped_bytes and not self._last_frame_is_notice:
+            if RING_BUFFER_BYTES >= 1024 * 1024:
+                limit_desc = f"{RING_BUFFER_BYTES // (1024 * 1024)} MiB"
+            else:
+                limit_desc = f"{RING_BUFFER_BYTES} 字节"
             notice = (
-                f"[podium] 终端输出缓冲超过 {RING_BUFFER_BYTES // (1024 * 1024)} MiB，"
+                f"[podium] 终端输出缓冲超过 {limit_desc}，"
                 f"已丢弃最早的 {self._dropped_bytes} 字节输出"
             )
             self._outbound.append(
                 json.dumps({"frame": "output", "data": notice}, ensure_ascii=False)
             )
+            self._last_frame_is_notice = True
             self._dropped_bytes = 0
         self._outbound.append(json.dumps({"frame": "output", "data": text}, ensure_ascii=False))
         self._outbound_bytes += data_len
+        self._last_frame_is_notice = False
         self._outbound_event.set()
 
     async def _pump_outbound(self) -> None:
@@ -420,7 +428,7 @@ class TerminalSession:
         raise _SessionClosed
 
     def _drain_remaining_output(self) -> None:
-        """收尸前兜底排空：非阻塞读到 EOF，把残留输出补进环形缓冲。"""
+        """收尸前最后排空：非阻塞读到 EOF，把残留输出补进环形缓冲。"""
         if self.master_fd is None:
             return
         while True:
@@ -435,10 +443,10 @@ class TerminalSession:
                 self._enqueue_output(text)
 
     def _reap_with_grace(self, pid: int) -> None:
-        """连接断开侧的回收：SIGHUP + SIGTERM，宽限后兜底 SIGKILL。
+        """连接断开侧的回收：SIGHUP + SIGTERM，宽限后仍不退出则 SIGKILL。
 
         收尸仍由 _reap 任务的 waitpid 完成（全进程 waitpid 只此一处）；
-        SIGKILL 兜底防 shell 屏蔽信号后卡死回收。
+        SIGKILL 是最后手段：防 shell 屏蔽信号后回收卡死。
         """
         self._kill_tasks.append(self._loop.create_task(self._kill_with_grace(pid)))
 

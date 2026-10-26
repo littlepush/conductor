@@ -56,6 +56,9 @@ podium v0.1.0 已启动
 | `--webroot` | `PODIUM_WEBROOT` | 自动推导 | Web 界面静态资源目录（缺省 `$PODIUM_HOME/web`，再试打包内置目录；目录不存在则不挂载） |
 | `--cors-origin` | `PODIUM_CORS_ORIGIN` | 关闭 | 开发跨域允许的来源（如 `http://localhost:5173`，只作用于 `/api/*`） |
 
+终端通道（`/ws/terminal`）没有专属开关，默认开启——鉴权跟随上表凭证
+配置，未配置凭证时详见下方「鉴权」一节的显著警告。
+
 ### Web 界面静态托管（W4）
 
 配置了 webroot 后，podium 直接托管 Web 界面的静态资源，启动信息会给出界面
@@ -148,8 +151,26 @@ wscat -c "ws://127.0.0.1:4099/ws/client"
 < {"frame": "queue", "session_id": "cs_xxx", "action": "enqueue", "item": { ... 排队任务 ... }, "queued_count": 1}
 ```
 
-### 历史查询（随 S3 阶段交付）
+### 服务器终端（W9）
 
+`WS /ws/terminal` 提供服务器级伪终端（默认开启，鉴权跟随全局策略——
+**未配置凭证的风险见「鉴权」一节显著警告**）。连接即开一个 shell
+（`$SHELL`，cwd `$HOME`），断开即回收：
+
+```bash
+wscat -c "ws://127.0.0.1:4099/ws/terminal"
+< {"frame": "hello", "version": "podium/0.1.0", "protocol": 1, "pid": 12345}
+> {"frame": "resize", "cols": 120, "rows": 40}
+> {"frame": "input", "data": "ls -la\n"}
+< {"frame": "output", "data": "total 8\r\n..."}
+> {"frame": "input", "data": "exit\n"}
+< {"frame": "exit", "code": 0}
+```
+
+并发上限缺省 4（超出握手 503），输出环形缓冲 1 MiB 超限丢旧并提示，
+发送停滞 30 秒即断开回收。帧协议与资源口径详见 api.md §16。
+
+### 历史查询（随 S3 阶段交付）
 历史接口直接返回**归一化后的完整文本**（服务端把流式分片拼接好，不做 SSE 拼接）：
 
 ```bash
@@ -225,6 +246,14 @@ curl -X POST http://127.0.0.1:4099/api/sessions/cs_xxx/turns \
 - WebSocket 浏览器端带不了自定义头时，支持 `?token=<api_token>` 查询参数（该参数不会落进访问日志）；
 - **都未配置时服务照常启动，但日志会有一条警告**（鉴权关闭，所有请求放行），生产环境务必至少配置一种凭证；
 - `/api/health` 永不鉴权。
+
+> ⚠️ **终端通道警告（`/ws/terminal`）**：服务器终端默认开启、跟随上述
+> 全局鉴权策略——**不另设终端专属限制**。终端是任意命令执行能力：
+> 未配置凭证启动时，`/ws/terminal` 等于向监听地址（默认 0.0.0.0）
+> 开放无鉴权 shell。此时启动日志除「鉴权关闭」警告外还会追加一行终端
+> 专属风险提示。**生产部署必须配置凭证，或经外部接入层（ingress）限制
+> 该端点的访问**（部署安全由外部接入层保障，podium 不做终端专属限制）。
+> 详见 api.md §16。
 
 ## 文档
 
