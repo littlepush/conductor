@@ -24,9 +24,9 @@ def session_to_api(
 ) -> dict[str, Any]:
     """会话行 → API 形态。
 
-    active_turn：在途 turn 快照或 null（详情）；queued_count：排队任务数量
-    （仅会话详情传入真实值——列表场景缺省 None 不输出该字段，避免每项
-    带恒为 0 的假数据）。
+    active_turn：在途 turn 快照或 null（列表与详情同口径）；queued_count：
+    排队任务数量（仅会话详情传入真实值——列表场景缺省 None 不输出该字段，
+    避免每项带恒为 0 的假数据）。
     """
     result = dict(row)
     result["active_turn"] = turn_to_api(active_turn) if active_turn else None

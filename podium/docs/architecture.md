@@ -261,6 +261,7 @@ pause 等待（步骤声明 `on_human_request: "pause"`）：baton 挂起上报
 | Q3 | **QueueManager 与调度完整链路** | 新增 `queue_manager.py`（入队 / 排空 / run_now 抢占 / withdraw / 优先标记生命周期 / 出队失败经 create_failed_turn 收尾）；`publish_or_enqueue` 统一发布入口（含「空闲但队列非空」的 FIFO 竞态分支）；`_finalize` 与 `Engine._finalize_turn` 末尾终态钩子；启动排空（server_base_url 就绪后，出队桥接载荷需要它——设计字面为「起监听之前」，实现为 base_url 就绪后的次优位置，语义等价且与锁串行不引入竞态）；DELETE 会话清除优先标记；bus 的 turn_id 改可选（会话作用域 queue 帧扇出） |
 | Q4 | **API 与 WS 接线（破坏性变更）** | `api/queue.py`（GET 列表全量无分页 + preferred 合并 / POST run 三形态 202：pending / preempting / failed / DELETE 撤销）；`append_turn` 改走 publish_or_enqueue 双形态响应——**忙时 409 session_busy 改为 202 入队**（api.md §1.2 / §4.2 已标注）；会话详情加 `queued_count`（列表接口不携带，避免恒为 0 的假数据）；provider / workdir 缺省回退与编排步骤 provider 检查保持 API 层 pre-lock 权威路径，入口内解析仅作防御性兜底 |
 | Q5 | **e2e 四路径与文档同步** | fake_baton_ws 全链路：主路径（入队期间队列 item 为用户原始输入、出队后桥接含上一轮 response_text——get_last_turn 语义经队列透明）/ 抢占（等待 attach 完成后再 run，保证取消走命令路径）/ 撤销（历史无残留）/ 重启（持久化行 + 启动排空；优雅关停期间终态钩子会排空队列，故用持久化行构造确定性场景）；本文与 api.md / README.md 按 §9 演进规划更新 |
+| W2 | **会话列表在途摘要（G2）** | `store.list_sessions` 改为按会话左连接在途 turn（LEFT JOIN + 关联子查询取最新一条作防御，不变量被破坏也不会让会话重复出现破坏分页），返回 (会话行, 在途 turn 行或 None)；列表项 `active_turn` 与详情同口径（完整序列化快照，无在途为 null；`queued_count` 仍仅详情携带）；新增 `store.touch_session_activity`，`updated_at`（最近任务活动时间）两个刷新点落在 `_open_turn_locked` / `_publish_orchestrated_locked`（turn 发布）与 `TurnManager._finalize` / `Engine._finalize_turn`（turn 终态），出队失败经 `create_failed_turn` 直接建终态 turn 的路径一并刷新；重命名不刷新（W1 口径不变） |
 
 ## 8. 与 baton 的依赖边界
 

@@ -1,7 +1,7 @@
 """会话接口（设计文档 §8.3，全嵌套范式：session 是聚合根，评审决策 7-10）。
 
 - POST /api/sessions：创建会话（必须携带首个 turn，无空会话）→ 202；
-- GET /api/sessions：列表（分页）；
+- GET /api/sessions：列表（分页；每项含 active_turn 在途摘要）；
 - GET /api/sessions/{sid}：详情（含 active_turn）；
 - PATCH /api/sessions/{sid}：重命名（只改 title，不刷新 updated_at）；
 - DELETE /api/sessions/{sid}：级联硬删（在途 409；「校验无在途 → 删除」与
@@ -87,11 +87,12 @@ async def create_session(request: web.Request) -> web.Response:
 
 
 async def list_sessions(request: web.Request) -> web.Response:
-    """GET /api/sessions：会话列表（分页，插入倒序）。"""
+    """GET /api/sessions：会话列表（分页，插入倒序；每项含 active_turn）。"""
     limit, offset = parse_paging(request)
     store = request.app[KEY_STORE]
     rows, total = await store.list_sessions(limit, offset)
-    return web.json_response({"items": [session_to_api(row) for row in rows], "total": total})
+    items = [session_to_api(row, active_turn=active) for row, active in rows]
+    return web.json_response({"items": items, "total": total})
 
 
 async def get_session(request: web.Request) -> web.Response:

@@ -146,16 +146,61 @@ class Store:
         await self._commit()
         return cursor.rowcount > 0
 
-    async def list_sessions(self, limit: int, offset: int) -> tuple[list[dict[str, Any]], int]:
-        """会话列表（按插入倒序），返回 (当前页行, 总数)。"""
+    async def touch_session_activity(self, session_id: str, ts: str) -> None:
+        """刷新会话的 updated_at（统一口径：最近任务活动时间）。
+
+        只有两个调用时机：turn 发布（pending 建立）与 turn 终态写入。
+        重命名等元数据修改不调用（不刷新）。
+        """
+        await self._conn.execute(
+            "UPDATE sessions SET updated_at = ? WHERE session_id = ?", (ts, session_id)
+        )
+        await self._commit()
+
+    async def list_sessions(
+        self, limit: int, offset: int
+    ) -> tuple[list[tuple[dict[str, Any], dict[str, Any] | None]], int]:
+        """会话列表（按插入倒序），返回 (当前页 [(会话行, 在途 turn 行或 None)], 总数)。
+
+        每会话左连接至多一条在途 turn（status IN pending/running）：D13 发布
+        互斥锁保证每会话至多一条在途，关联子查询按 created_at 取最新一条
+        作防御（不变量被破坏时也不会让会话在列表里重复出现、破坏分页）。
+        """
         async with self._conn.execute("SELECT COUNT(*) FROM sessions") as cursor:
             total = (await cursor.fetchone())[0]
         async with self._conn.execute(
-            "SELECT * FROM sessions ORDER BY rowid DESC LIMIT ? OFFSET ?",
-            (limit, offset),
+            "SELECT s.*, ("
+            " SELECT t.turn_id FROM turns t"
+            " WHERE t.session_id = s.session_id AND t.status IN (?, ?)"
+            " ORDER BY t.created_at DESC, t.rowid DESC LIMIT 1"
+            ") AS _active_turn_id"
+            " FROM sessions s"
+            " ORDER BY s.rowid DESC LIMIT ? OFFSET ?",
+            (*NONTERMINAL_STATUSES, limit, offset),
         ) as cursor:
-            rows = await cursor.fetchall()
-        return [_row_to_dict(row, cursor) for row in rows], total
+            fetched = await cursor.fetchall()
+        sessions: list[dict[str, Any]] = []
+        active_turn_ids: list[str | None] = []
+        for row in fetched:
+            item = _row_to_dict(row, cursor)
+            active_turn_ids.append(item.pop("_active_turn_id"))
+            sessions.append(item)
+        # 批量取在途 turn 行（每会话至多一条；IN 查询一次拿全当前页）
+        actives: dict[str, dict[str, Any]] = {}
+        wanted = [turn_id for turn_id in active_turn_ids if turn_id is not None]
+        if wanted:
+            marks = ", ".join("?" * len(wanted))
+            async with self._conn.execute(
+                f"SELECT * FROM turns WHERE turn_id IN ({marks})", wanted
+            ) as cursor:
+                for row in await cursor.fetchall():
+                    turn_row = _row_to_dict(row, cursor)
+                    actives[turn_row["turn_id"]] = turn_row
+        pairs = [
+            (session, actives.get(turn_id))
+            for session, turn_id in zip(sessions, active_turn_ids, strict=True)
+        ]
+        return pairs, total
 
     async def delete_session_cascade(self, session_id: str) -> int:
         """级联硬删会话（turn / 消息 / 工具调用 / 事件 / binding / 排队任务一并清）。
@@ -327,6 +372,9 @@ class Store:
                         created_at,
                     ),
                 )
+                # 终态 turn 直接建立：按「最近任务活动时间」口径同步刷新会话
+                # （显式事务在途时 _commit 跳过，由事务 COMMIT 完成提交）
+                await self.touch_session_activity(session_id, created_at)
                 await conn.execute(
                     "INSERT INTO messages(turn_id, session_id, message_id, role, origin,"
                     " content_json, content_text, started_at, ended_at)"

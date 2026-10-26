@@ -1971,6 +1971,8 @@ class Engine:
         if duration:
             fields["duration_ms"] = duration
         await self._store.update_turn(turn_id, **fields)
+        # 「最近任务活动时间」口径的第二个刷新点：turn 终态写入
+        await self._store.touch_session_activity(session_id, fields["finished_at"])
         row = await self._store.get_turn(turn_id)
         if row is not None:
             self._bus.publish(

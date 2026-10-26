@@ -568,6 +568,8 @@ class TurnManager:
             # 接续链：指向上一环 turn（NULL = 不是接续出来的 turn）
             resumed_from=prev["turn_id"] if resume_plan is not None else None,
         )
+        # 「最近任务活动时间」口径的第一个刷新点：turn 发布（pending 建立）
+        await self._store.touch_session_activity(session_id, now)
         # user prompt 落库（不归因到任何 job：编排 turn 无隐式 _main job）
         await self._store.insert_message(
             turn_id=turn_id,
@@ -809,6 +811,8 @@ class TurnManager:
             status="pending",
             created_at=now,
         )
+        # 「最近任务活动时间」口径的第一个刷新点：turn 发布（pending 建立）
+        await self._store.touch_session_activity(session_id, now)
         # 隐式 `_main` job（§4.0 不变量：每个 turn 至少有一个 job；
         # conversation 为 NULL，等价主槽）
         await self._store.insert_job(
@@ -941,6 +945,8 @@ class TurnManager:
             if messages:
                 fields["response_text"] = messages[-1]["content_text"]
         await self._store.update_turn(ctx.turn_id, **fields)
+        # 「最近任务活动时间」口径的第二个刷新点：turn 终态写入
+        await self._store.touch_session_activity(ctx.session_id, fields["finished_at"])
 
         contexts = self._active.get(ctx.session_id)
         if contexts is not None:
