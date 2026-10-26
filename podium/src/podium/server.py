@@ -23,6 +23,7 @@ from pathlib import Path
 from aiohttp import web
 
 from podium import __version__, ws_client
+from podium.api import fs as api_fs
 from podium.api import providers as api_providers
 from podium.api import queue as api_queue
 from podium.api import sessions as api_sessions
@@ -157,6 +158,7 @@ def create_app(
     # /api/turns 路径不存在（评审决策 8）：任意 /api/turns* 显式 404（统一错误形态）
     app.router.add_route("*", "/api/turns{tail:.*}", _api_turns_not_found)
     api_sessions.register_routes(app)
+    api_fs.register_routes(app)
     api_turns.register_routes(app)
     api_queue.register_routes(app)
     api_providers.register_routes(app)
