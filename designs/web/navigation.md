@@ -66,10 +66,10 @@ S2 消息区由这些组件拼装：Msg User、Thinking Row、ToolCall Row、Art
 | 控件 | 去向 · 结果 |
 | --- | --- |
 | provider / agent / thought / template 下拉 | 弹层：选项来自 /api/providers/metadata、/api/templates |
-| 📎 附件 | 系统：文件选择，进入输入区附件栏 chip，发送为 resource_link |
+| 📎 附件 | 系统：文件选择，进入输入区附件栏 chip，发送为 resource_link（上传走 POST /api/uploads，以返回的 uri 构造 resource_link 块；已实现，见 podium api.md §15） |
 | 🎙 语音 | 状态：录音，转写后回填输入框 |
 | SEND / QUEUE / STOP | 动作：空闲发送、进行中排队、STOP 取消当前 turn |
-| queued 行 ▶ ✎ ✕ | 动作：立即执行 / 编辑 / 取消（排队能力，协议设计中） |
+| queued 行 ▶ ✎ ✕ | 动作：立即执行（POST …/queue/{queue_id}/run）/ 编辑 / 取消（DELETE …/queue/{queue_id}）；队列数据来自 GET …/queue，已实现，见 podium api.md §4.2h |
 
 ## S1 打开会话弹窗
 
@@ -119,10 +119,16 @@ S2 消息区由这些组件拼装：Msg User、Thinking Row、ToolCall Row、Art
 | + ADD RULE | 行内：新增转移规则行 |
 | 底部状态栏 | 状态：steps / transitions 计数 + 客户端图校验（环、缺 otherwise、超限 16/64）；不显示 token 用量；没有常驻 warnings 位 |
 
+## S3.5 Storage
+
+| 控件 | 去向 · 结果 |
+| --- | --- |
+| 七组指标卡 | 数据来源：GET /api/stats?daily_days=7\|30（已实现，见 podium api.md §14） |
+
 ## 其他
 
 | 位置 | 控件 | 去向 · 结果 |
 | --- | --- | --- |
 | S2 消息区 | turn 折叠行 ▸ / ▾ | 状态：折叠 = TURN #n + status + jobs 数 + duration + prompt_summary 单行卡；展开显示该 turn 完整事件流，演示见 S2.5 |
-| S2 消息区 | 文件路径链接（tool_call / FILES 行） | 弹层：文件查看顶层右抽屉（全高、720 宽、Explorer + 内容区、语法高亮、md = PREVIEW/SOURCE、code = SOURCE/DIFF、只读；workdir 文件需要 file API，规划中），演示见 S2.6 / S2.8 |
+| S2 消息区 | 文件路径链接（tool_call / FILES 行） | 弹层：文件查看顶层右抽屉（全高、720 宽、Explorer + 内容区、语法高亮、md = PREVIEW/SOURCE、code = SOURCE/DIFF、只读；workdir 文件浏览已实现：列目录 GET …/fs?path=…、读内容 GET …/fs/content?path=…，见 podium api.md §13），演示见 S2.6 / S2.8 |
 | S3.4 | providers 表 | 页面：字段 = GET /api/providers（ok / collected_at）+ metadata 信封（agent.name + version、models / agents / skills / commands / thought 计数、error.code）；没有 AUTH 列；REFRESH 带 refresh=true |
