@@ -1,0 +1,4 @@
+{"op":"caps","resume":true,"loadSession":true}
+{"op":"notify","update":{"sessionUpdate":"agent_message_chunk","messageId":"m1","content":{"type":"text","text":"收到"}}}
+{"op":"notify","update":{"sessionUpdate":"usage_update","used":100,"size":1000}}
+{"op":"stop","stopReason":"end_turn"}

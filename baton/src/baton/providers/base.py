@@ -122,3 +122,34 @@ def kill_child_sync(session: Any) -> None:
     kill = getattr(session, "kill_child", None)
     if callable(kill):
         kill()
+
+
+def build_turn_usage(tokens_usage: dict | None, last_usage_update: dict | None) -> dict | None:
+    """组装 turn_finished.usage 的协议载荷（报告协议 v1 §5.2）。
+
+    键形 `{"input_tokens"?, "output_tokens"?, "used"?, "size"?, "cost"?}`：
+    只写有数据的键，全无数据时整体为 None（消费方按可空对象处理）。
+    只加键不删键，旧消费方不受影响。
+
+    - tokens_usage：turn 终态携带的计费级用量（ACP 取 session/prompt 应答的
+      usage；zcode 取 turn.completed 的 usage），真机字段名 inputTokens /
+      outputTokens（opencode v2.1.2 / zcode 3.15.3 实测一致），映射为协议键；
+      agent 不提供（如 kimi 2.1.1 应答只有 stopReason）时不出键；
+    - last_usage_update：turn 期间最后一条 usage_update（会话级累计值的汇总），
+      提供 used / size / cost；cost 为 null 时不出键（zcode 无费用数据）。
+    """
+    usage: dict = {}
+    if isinstance(tokens_usage, dict):
+        for src_key, dst_key in (
+            ("inputTokens", "input_tokens"),
+            ("outputTokens", "output_tokens"),
+        ):
+            value = tokens_usage.get(src_key)
+            if isinstance(value, (int, float)):
+                usage[dst_key] = int(value)
+    if isinstance(last_usage_update, dict):
+        for key in ("used", "size", "cost"):
+            value = last_usage_update.get(key)
+            if value is not None:
+                usage[key] = value
+    return usage or None

@@ -21,6 +21,7 @@ from baton.events import (
     EVENT_TOOL_CALL,
     EVENT_TURN_FINISHED,
     EVENT_TURN_STARTED,
+    EVENT_USAGE,
 )
 from baton.providers.acp.session import AcpProvider, AcpSession
 from baton.providers.base import Binding, TurnContext
@@ -52,6 +53,56 @@ async def run_turn(provider: AcpProvider, binding: Binding | None) -> tuple[AcpS
         events.append(event)
     await session.close()
     return session, events
+
+
+@pytest.mark.asyncio
+async def test_turn_usage_reported_in_turn_finished() -> None:
+    """usage_update 累计 + prompt 应答 usage → turn_finished.usage 协议键形。
+
+    对齐 opencode v2.1.2 实测形态：应答 usage 带 inputTokens / outputTokens，
+    usage_update 通知带 used / size / cost。
+    """
+    provider = make_provider("acp_turn_usage.jsonl")
+    await provider.start()
+    session, events = await run_turn(provider, Binding(None))
+
+    finished = events[-1]
+    assert finished.event == EVENT_TURN_FINISHED
+    assert finished.data["usage"] == {
+        "input_tokens": 7132,
+        "output_tokens": 16,
+        "used": 8193,
+        "size": 1048576,
+        "cost": {"amount": 0, "currency": "USD"},
+    }
+    # usage 事件照常上报（既有行为不变）
+    usage_events = [e for e in events if e.event == EVENT_USAGE]
+    assert usage_events and usage_events[0].data["used"] == 8193
+
+
+@pytest.mark.asyncio
+async def test_turn_usage_partial_without_response_usage() -> None:
+    """只有 usage_update、prompt 应答无 usage → usage 只含 used / size（cost 缺省不出键）。"""
+    provider = make_provider("acp_usage_update_only.jsonl")
+    await provider.start()
+    session, events = await run_turn(provider, Binding(None))
+
+    finished = events[-1]
+    assert finished.event == EVENT_TURN_FINISHED
+    assert finished.data["usage"] == {"used": 100, "size": 1000}
+
+
+@pytest.mark.asyncio
+async def test_turn_usage_none_when_agent_provides_nothing() -> None:
+    """agent 不提供任何 usage（kimi 2.1.1 实测形态：应答只有 stopReason、
+    无 usage_update 通知）→ turn_finished.usage 如实为 None。"""
+    provider = make_provider("new_flow.jsonl")
+    await provider.start()
+    session, events = await run_turn(provider, Binding(None))
+
+    finished = events[-1]
+    assert finished.event == EVENT_TURN_FINISHED
+    assert finished.data["usage"] is None
 
 
 @pytest.mark.asyncio

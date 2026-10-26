@@ -529,3 +529,67 @@ kimi 2.1.1 的复测在 2026-10-22 另做了一轮（报告
   提问当成用户放弃、终态是 `cancelled`，问题原文同样没有进最终回复。所以
   「问题必达用户」必须由 baton 与 server 用事件原文补上，不能只靠 agent 配合；
 - **三个 agent 收到专用错误码都不悬挂**，都会正常结束本轮（超时保护仍需保留）。
+
+## 实测记录：turn 用量上报（2026-10-26）
+
+`turn_finished.usage` 的数据来源实测（协议键形
+`{"input_tokens"?, "output_tokens"?, "used"?, "size"?, "cost"?}`，只加键不删键；
+逐版本分行，见 report-protocol-v1.md §5.2）。原始抓包在 `.opencode/tmp/t7/`
+（不入版本库）。测试 prompt 均为一句短回复（"Reply with exactly one word: OK"），
+不触发工具调用。
+
+### opencode v2.1.2（macOS，`/opt/homebrew/bin/opencode acp`）
+
+- `session/prompt` 应答**自带 `usage`**（此前未接）：
+  `{"inputTokens": 7132, "outputTokens": 16, "totalTokens": 8193, "thoughtTokens": 21, "cachedReadTokens": 1024}`
+  ——`input_tokens` / `output_tokens` 的取数位置；多余字段（total / thought /
+  cachedRead）不映射；
+- turn 期间收到一条 `usage_update`：
+  `{"used": 8193, "size": 1048576, "cost": {"amount": 0, "currency": "USD"}}`
+  ——`used` / `size` / `cost` 的取数位置。⚠️ `used` 是**绝对 token 数**
+  （8193 = totalTokens），不是 ACP 规范的 0–1 比例，如实透传（既有 usage
+  事件同样透传，语义不变）；
+- 该通知在 prompt 应答**之前**到达（baton 的应答前排空逻辑保证先处理通知）。
+
+### kimi 2.1.1（macOS，`~/.kimi-code/bin/kimi acp`）
+
+- `session/prompt` 应答**只有 `stopReason`**，没有 `usage` 字段（两轮实测一致）；
+- `usage_update` 通知**出现与否随客户端能力声明变化**（如实记录两次观测）：
+  - 最小能力声明的直连抓包（两轮）：整个 turn 无任何 `usage_update`；
+  - 经 baton 完整能力声明（fs / terminal / session.notices / elicitation.form）
+    的会话：**有一条** `usage_update`：`{"used": 21999, "size": 262144, "cost": null}`
+    ——只有上下文占用（used / size），无费用数据；
+- 结论：kimi 2.1.1 **不提供 input / output tokens 与 cost**——这两类键不出，
+  used / size 视会话协商如实出现；`turn_finished.usage` 只含实测拿到的键。
+  待补验条件：kimi 后续版本若在应答或通知里新增 tokens / cost 字段，按同一路径
+  自动接入（build_turn_usage 对 inputTokens / outputTokens 的读取是通用写法），
+  版本升级时对照复核。
+
+### zcode 3.15.3（macOS 桌面版，CLI + node v24.21.0）
+
+- `turn.completed` 事件 `payload.usage`（计费级，**本 turn 的汇总**）：
+  `{"source": "provider", "modelRequestCount": 1, "inputTokens": 18567, "outputTokens": 3, "totalTokens": 18570, "cacheReadTokens": 12544, "cacheWriteTokens": 0, "reasoningTokens": 0, "webFetchRequests": 0, "webSearchRequests": 0}`
+  ——`input_tokens` / `output_tokens` 的取数位置；多余字段不映射；
+- `session.updated` 事件 `payload.usage` + `contextWindow`（会话级累计帧）：
+  `{"inputTokens": 18567, "outputTokens": 3, "totalTokens": 18570, "cacheReadTokens": 12544, "cacheWriteTokens": 0}`，
+  首帧可能缺 `contextWindow`（实测第一条 size=0、第二条才有 1000000）——如实
+  上报，`used` / `size` 取本 turn 期间最后一条；
+- zcode **无费用数据**，`cost` 不出键；
+- 此前实现把 `turn.completed` 的 usage 原始字典（zcode 原生键名）整体透传进
+  `turn_finished.usage`，本次统一为协议键形（原始键名不再出现）。
+
+### exec 模式（无会话）
+
+- 无 agent 会话，`turn_finished.usage` 恒为 `null`（维持既有行为）。
+
+### baton 取数映射汇总
+
+| provider | input_tokens / output_tokens | used / size | cost |
+| --- | --- | --- | --- |
+| opencode v2.1.2 | prompt 应答 `usage.inputTokens` / `usage.outputTokens` | 最后一条 `usage_update` 的 `used` / `size` | 最后一条 `usage_update` 的 `cost` |
+| kimi 2.1.1 | 无数据（不出键） | 视会话协商：完整能力声明下有一条 `usage_update`（used / size）；最小声明下无 | 无数据（不出键） |
+| zcode 3.15.3 | `turn.completed` 的 `usage.inputTokens` / `usage.outputTokens` | 最后一条 `usage_update`（`session.updated` 累计帧）的 `used` / `size` | 无数据（不出键） |
+| exec 模式 | — | — | —（整体 `null`） |
+
+通用规则：只写有数据的键，全无数据时 `usage` 整体为 `null`；agent 不提供
+的数据如实缺键，不虚构。

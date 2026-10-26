@@ -24,7 +24,10 @@
                                                     追加写进该文件（抓包记录用）
     {"op":"wait_cancel"}                               挂起等待 cancel 通知
     {"op":"crash"}                                     模拟 agent 崩溃（立即退出码 1）
-    {"op":"stop", "stopReason":"end_turn"}             结束 prompt，返回该 stopReason（缺省 end_turn）
+    {"op":"stop", "stopReason":"end_turn", "usage":{...}}
+                                                         结束 prompt，返回该 stopReason（缺省
+                                                     end_turn）；带 usage 对象时随 prompt
+                                                     应答回出（对齐 opencode v2.1.2 实测形态）
 
 行为：initialize 回固定能力与 agentInfo=fake-agent；session/new 发 sess_fake_N
 （按脚本附带 available_commands_update 通知与 configOptions）；
@@ -175,8 +178,12 @@ class FakeAgent:
             self._replay()
             self._respond(request_id, self._session_caps_result())
         elif method == "session/prompt":
-            stop_reason = self._run_prompt(params)
-            self._respond(request_id, {"stopReason": stop_reason})
+            stop_reason, usage = self._run_prompt(params)
+            result: dict = {"stopReason": stop_reason}
+            if isinstance(usage, dict):
+                # 对齐 opencode v2.1.2 实测：prompt 应答可携带计费级 usage
+                result["usage"] = usage
+            self._respond(request_id, result)
         elif method == "session/cancel":
             self._cancelled = True  # 通知：使在途 prompt 收尾
         elif method == "session/close":
@@ -241,10 +248,15 @@ class FakeAgent:
             if op.get("op") == "replay" and isinstance(op.get("update"), dict):
                 self._notify("sess_replay", op["update"])
 
-    def _run_prompt(self, params: dict) -> str:
-        """执行脚本化的一个 turn：按顺序发 update，等 cancel 或 stop。"""
+    def _run_prompt(self, params: dict) -> tuple[str, dict | None]:
+        """执行脚本化的一个 turn：按顺序发 update，等 cancel 或 stop。
+
+        返回 (stopReason, usage)：stop op 带 "usage" 对象时随 prompt 应答回出
+        （对齐 opencode v2.1.2 实测的应答形态）。
+        """
         session_id = str(params.get("sessionId", ""))
         stop_reason = "end_turn"
+        prompt_usage: dict | None = None
         for op in self._ops:
             kind = op.get("op")
             if kind == "notify" and isinstance(op.get("update"), dict):
@@ -270,10 +282,12 @@ class FakeAgent:
                     self._try_dispatch_line(line)
             elif kind == "stop":
                 stop_reason = str(op.get("stopReason", "end_turn"))
+                if isinstance(op.get("usage"), dict):
+                    prompt_usage = op["usage"]
                 break
             if self._cancelled:
-                return "cancelled"
-        return stop_reason if not self._cancelled else "cancelled"
+                return "cancelled", None
+        return stop_reason if not self._cancelled else "cancelled", prompt_usage
 
     # ---- 输入轮询（wait_cancel 期间非阻塞读 cancel 通知） ----
 

@@ -44,7 +44,7 @@ from baton.providers.acp.normalizer import Normalizer
 from baton.providers.acp.patches import AgentCompatibilityPatch, match_patch
 from baton.providers.acp.rpc import RpcConnection, RpcError
 from baton.providers.acp.transport import AgentTransport
-from baton.providers.base import Binding, TurnContext
+from baton.providers.base import Binding, TurnContext, build_turn_usage
 from baton.providers.human_request import (
     ACP_ELICITATION_CREATE,
     ACP_REQUEST_PERMISSION,
@@ -543,6 +543,10 @@ class AcpSession:
         started = time.monotonic()
         stop_reason: str | None = None
         failure: Exception | None = None
+        # session/prompt 应答里的计费级 usage（opencode v2.1.2 实测携带
+        # inputTokens / outputTokens；kimi 2.1.1 只有 stopReason，恒为 None）——
+        # turn_finished.usage 的 input_tokens / output_tokens 来源
+        response_usage: dict | None = None
         self._turn_active = True
         request_task = asyncio.create_task(
             self._rpc.request(
@@ -568,6 +572,8 @@ class AcpSession:
                     try:
                         result = request_task.result()
                         stop_reason = str(result.get("stopReason", _STOP_ERROR))
+                        if isinstance(result.get("usage"), dict):
+                            response_usage = result["usage"]
                     except (RpcError, ConnectionError) as exc:
                         failure = exc
                     break
@@ -600,7 +606,9 @@ class AcpSession:
 
         data = {
             "stop_reason": stop_reason or _STOP_ERROR,
-            "usage": None,
+            # 协议键形 {"input_tokens"?, "output_tokens"?, "used"?, "size"?, "cost"?}；
+            # agent 不提供的数据如实缺键 / 整体 None（如 kimi 2.1.1 恒为 None）
+            "usage": build_turn_usage(response_usage, normalizer.last_usage_update()),
             "duration_ms": duration_ms,
             "open_tool_calls": normalizer.open_tool_calls(),
         }

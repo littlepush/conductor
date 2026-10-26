@@ -1,0 +1,4 @@
+{"op":"caps","resume":true,"loadSession":true}
+{"op":"notify","update":{"sessionUpdate":"agent_message_chunk","messageId":"m1","content":{"type":"text","text":"收到"}}}
+{"op":"notify","update":{"sessionUpdate":"usage_update","used":8193,"size":1048576,"cost":{"amount":0,"currency":"USD"}}}
+{"op":"stop","stopReason":"end_turn","usage":{"inputTokens":7132,"outputTokens":16,"totalTokens":8193,"thoughtTokens":21,"cachedReadTokens":1024}}

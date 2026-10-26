@@ -36,7 +36,7 @@ from baton.providers.acp.normalizer import Normalizer
 from baton.providers.acp.rpc import RpcConnection, RpcError
 from baton.providers.acp.session import new_baton_instance
 from baton.providers.acp.transport import AgentTransport
-from baton.providers.base import Binding, TurnContext
+from baton.providers.base import Binding, TurnContext, build_turn_usage
 from baton.providers.human_request import (
     ZCODE_REQUEST_PERMISSION,
     ZCODE_REQUEST_USER_INPUT,
@@ -736,7 +736,11 @@ class ZcodeSession:
 
         data = {
             "stop_reason": stop_reason or _STOP_ERROR,
-            "usage": turn_usage,
+            # 协议键形 {"input_tokens"?, "output_tokens"?, "used"?, "size"?, "cost"?}：
+            # input/output 取 turn.completed 的计费级 usage（zcode 3.15.3 实测
+            # 携带 inputTokens / outputTokens 等），used / size 取会话期间最后一条
+            # usage_update（session.updated 的累计汇总），cost 无数据不出键
+            "usage": build_turn_usage(turn_usage, normalizer.last_usage_update()),
             "duration_ms": duration_ms,
             "open_tool_calls": normalizer.open_tool_calls(),
         }

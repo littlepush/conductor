@@ -214,3 +214,25 @@ def test_pending_p2_updates_are_now_implemented() -> None:
         {"sessionUpdate": "notice", "severity": "info", "title": "t", "description": "d"}, turn
     )
     assert notice[0].event == EVENT_NOTICE
+
+
+def test_last_usage_update_tracked_for_turn_finished() -> None:
+    """last_usage_update()：记录 turn 期间最后一条 usage_update（累计取末条），无则 None。"""
+    turn = TurnContext(session_id="cs_1", provider="opencode")
+    normalizer = Normalizer("cs_1", "opencode", "baton@test/01", "sess_x", WORKDIR)
+    assert normalizer.last_usage_update() is None
+    normalizer.handle_update({"sessionUpdate": "usage_update", "used": 1, "size": 2}, turn)
+    normalizer.handle_update(
+        {
+            "sessionUpdate": "usage_update",
+            "used": 9,
+            "size": 20,
+            "cost": {"amount": 0.1, "currency": "USD"},
+        },
+        turn,
+    )
+    assert normalizer.last_usage_update() == {
+        "used": 9,
+        "size": 20,
+        "cost": {"amount": 0.1, "currency": "USD"},
+    }

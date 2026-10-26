@@ -105,6 +105,9 @@ class Normalizer:
         # tool_call 记忆：id → 上报快照（含 action 固定 / background 标注）
         self._tools: dict[str, dict] = {}
         self._message_seq = itertools.count(1)
+        # turn 期间最后一条 usage_update 的原始值（turn_finished.usage 的
+        # used / size / cost 来源；usage_update 本身是累计值，取最后一条即汇总）
+        self._last_usage_update: dict | None = None
 
     # ---- 入口 ----
 
@@ -334,10 +337,18 @@ class Normalizer:
     # ---- usage / notice（P2 落地，§2.6） ----
 
     def _handle_usage(self, update: dict, turn: TurnContext) -> BatonEvent:
-        """usage_update → usage：used / size / cost{amount,currency}。"""
+        """usage_update → usage：used / size / cost{amount,currency}。
+
+        顺手记下原始值，供 turn_finished.usage 汇总（取最后一条，§5.2）。
+        """
+        self._last_usage_update = {
+            "used": update.get("used"),
+            "size": update.get("size"),
+            "cost": update.get("cost"),
+        }
         return make_event(
             EVENT_USAGE,
-            {"used": update.get("used"), "size": update.get("size"), "cost": update.get("cost")},
+            dict(self._last_usage_update),
             ctx_session_id=turn.session_id,
             provider=self._provider,
             baton_instance=self._baton_instance,
@@ -360,6 +371,14 @@ class Normalizer:
         )
 
     # ---- 对外辅助 ----
+
+    def last_usage_update(self) -> dict | None:
+        """turn 期间最后一条 usage_update 的原始值（无则 None）。
+
+        turn_finished.usage 的 used / size / cost 取这里：usage_update 本身是
+        会话累计值，最后一条就是本 turn 结束时的汇总。
+        """
+        return self._last_usage_update
 
     def open_tool_calls(self) -> list[str]:
         """turn 结束时仍处非终态的 tool_call id 列表（§2.6.2：不虚构终态）。"""
