@@ -12,6 +12,11 @@ W11 追加：POST /api/uploads 附件上传（multipart → 暂存区，见 api.
 请求体上限提到 50 MiB + 1 MiB（上传端点的传输层前提，aiohttp 默认 1 MiB
 会在传输层 413）；生命周期里挂暂存区定时清理（启动一次 + 每日）。
 
+W9 追加：WS /ws/terminal 服务器终端通道（PTY 子进程，见 api.md §16）。
+默认开启、不做终端专属安全限制（跟随全局鉴权）；未配置凭证启动时除
+既有「鉴权关闭」警告外追加一行终端专属风险提示（告知义务，api.md
+§16 有完整口径）。
+
 启动顺序（§6.7）：建目录 → 日志 → app 启动钩子（开库建表 → 组装
 store/bus/turn_manager → **启动恢复**）→ 探测 baton（失败仅警告不阻断）→
 起监听 → 控制台启动信息；
@@ -29,7 +34,7 @@ from pathlib import Path
 
 from aiohttp import web
 
-from podium import __version__, ws_client
+from podium import __version__, terminal, ws_client
 from podium.api import fs as api_fs
 from podium.api import providers as api_providers
 from podium.api import queue as api_queue
@@ -140,6 +145,12 @@ async def _lifecycle(app: web.Application) -> None:
     app[KEY_QUEUE_MANAGER] = turn_manager.queue_manager
     if not config.has_auth():
         _logger.warning("未配置任何凭证（Basic 与 API Token 均为空），鉴权关闭，所有请求放行")
+        _logger.warning(
+            "终端通道风险提示：/ws/terminal 已对监听地址 %s:%s 开放任意命令执行；"
+            "生产部署必须配置凭证，或经外部接入层（ingress）限制该端点的访问",
+            config.host,
+            config.port,
+        )
     # 启动恢复（D14）：必须在起监听之前完成（runner.setup 先于 site.start），
     # 避免恢复期间有新 attach / 请求到达
     await turn_manager.recover_on_startup()
@@ -188,6 +199,7 @@ def create_app(
     api_templates.register_routes(app)
     api_stats.register_routes(app)
     ws_client.register_routes(app)
+    terminal.register_routes(app)
     baton_ws.register_routes(app)
     binding.register_routes(app)
     # 静态托管最后注册（顺序约束见 _register_static_routes 注释）

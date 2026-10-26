@@ -24,6 +24,7 @@ KEY_TURN_CTX: web.AppKey = web.AppKey("podium.turn_ctx", object)
 KEY_SPAWN_ENV: web.AppKey[dict[str, str]] = web.AppKey("podium.spawn_env", dict[str, str])
 KEY_METADATA: web.AppKey = web.AppKey("podium.metadata", object)
 KEY_WEBROOT: web.AppKey[Path] = web.AppKey("podium.webroot", Path)
+KEY_TERMINAL: web.AppKey = web.AppKey("podium.terminal", object)
 
 # request 级状态键（auth 中间件 → /ws/baton 预关联的 turn 上下文）
 REQUEST_TURN_CTX: web.RequestKey = web.RequestKey("podium.turn_ctx", object)
