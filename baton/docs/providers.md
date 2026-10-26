@@ -582,6 +582,11 @@ kimi 2.1.1 的复测在 2026-10-22 另做了一轮（报告
 
 - 无 agent 会话，`turn_finished.usage` 恒为 `null`（维持既有行为）。
 
+### codex
+
+- codex 当前不是 baton 接入的 provider（内置 catalog 只有 opencode / zcode /
+  kimi），本节不适用；将来接入时按本节规范补实测记录。
+
 ### baton 取数映射汇总
 
 | provider | input_tokens / output_tokens | used / size | cost |
@@ -592,4 +597,6 @@ kimi 2.1.1 的复测在 2026-10-22 另做了一轮（报告
 | exec 模式 | — | — | —（整体 `null`） |
 
 通用规则：只写有数据的键，全无数据时 `usage` 整体为 `null`；agent 不提供
-的数据如实缺键，不虚构。
+的数据如实缺键，不虚构。时序边界：`used` / `size` / `cost` 取本 turn prompt
+应答（或 zcode 的 turn 终态事件）到达前最后一条 `usage_update`，晚于该时点
+到达的不计入 `turn_finished.usage`（协议文档 §5.2 已升级为协议承诺）。
