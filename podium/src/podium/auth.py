@@ -7,7 +7,9 @@
   双层防护——D15 回环来源校验（只取传输层对端地址，不读任何请求头）+
   D16 turn 令牌校验（恒定时间比对在途 turn 令牌全集，命中即预关联 turn）；
   失败：WS 握手 403（终态）/ binding 401；
-- **对外 API**（/api/* 其余路径）：配置了凭证时要求 Basic（账号密码）或
+- **静态资源**（/api、/ws 之外的路径，W4）：不鉴权——界面本身不含数据，
+  全部数据经 /api 与 /ws 按既有策略鉴权；
+- **对外 API**（/api/* 其余路径与 /ws/client）：配置了凭证时要求 Basic（账号密码）或
   API Token（`Authorization: Bearer`；WebSocket 浏览器场景支持 `?token=`
   查询参数），任一通过即放行；都未配置 → 放行（启动时已有日志警告）。
 
@@ -29,6 +31,11 @@ from podium.appkeys import KEY_CONFIG, KEY_TURN_MANAGER, REQUEST_TURN_CTX
 WS_BATON_PATH = "/ws/baton"
 
 _LOOPBACK_ADDRESSES = {"127.0.0.1", "::1"}
+
+
+def is_api_or_ws_path(path: str) -> bool:
+    """是否 /api 或 /ws 前缀路径（含裸 /api、/ws；静态托管注册与鉴权豁免共用）。"""
+    return path == "/api" or path.startswith("/api/") or path == "/ws" or path.startswith("/ws/")
 
 
 def normalize_remote(remote: str) -> str:
@@ -181,7 +188,12 @@ async def access_control(request: web.Request, handler) -> web.StreamResponse:
         request[REQUEST_TURN_CTX] = ctx
         return await handler(request)
 
-    # 3) 对外 API：未配置凭证放行（D5）；配置了则要求 Basic / Bearer 任一通过
+    # 3) 静态资源（/api、/ws 之外的路径）：不鉴权（W4）——界面本身不含数据，
+    #    数据全部经 /api 与 /ws 按既有策略鉴权
+    if not is_api_or_ws_path(raw_path):
+        return await handler(request)
+
+    # 4) 对外 API：未配置凭证放行（D5）；配置了则要求 Basic / Bearer 任一通过
     config = request.app[KEY_CONFIG]
     if config.has_auth() and not _externally_authorized(config, request):
         return _error(

@@ -3,6 +3,9 @@
 S1 阶段路由：/api/health（对外，不鉴权）+ /ws/baton + binding HTTP
 （内部端点，受 auth 中间件双层防护）；对外 /api/* 的会话接口随 S2 补齐。
 
+W4 追加：Web 静态托管（--webroot，路由注册在全部 API / WS 之后，handler
+显式排除 /api 与 /ws 前缀）与开发跨域（--cors-origin，只作用于 /api/*）。
+
 启动顺序（§6.7）：建目录 → 日志 → app 启动钩子（开库建表 → 组装
 store/bus/turn_manager → **启动恢复**）→ 探测 baton（失败仅警告不阻断）→
 起监听 → 控制台启动信息；
@@ -15,6 +18,7 @@ from __future__ import annotations
 import asyncio
 import logging
 import sys
+from pathlib import Path
 
 from aiohttp import web
 
@@ -34,8 +38,9 @@ from podium.appkeys import (
     KEY_SPAWN_ENV,
     KEY_STORE,
     KEY_TURN_MANAGER,
+    KEY_WEBROOT,
 )
-from podium.auth import access_control
+from podium.auth import access_control, is_api_or_ws_path
 from podium.bus import Bus
 from podium.config import Config
 from podium.db import Database
@@ -143,7 +148,7 @@ def create_app(
     baton_version 由 serve() 启动时探测后传入；进程内测试也可注入固定值。
     spawn_env 是 spawn baton 子进程时的额外环境变量（测试隔离用，如 HOME 覆盖）。
     """
-    app = web.Application(middlewares=[access_control])
+    app = web.Application(middlewares=[cors_dev, access_control])
     app[KEY_CONFIG] = config
     app[KEY_BATON_VERSION] = baton_version
     app[KEY_SPAWN_ENV] = dict(spawn_env or {})
@@ -159,7 +164,92 @@ def create_app(
     ws_client.register_routes(app)
     baton_ws.register_routes(app)
     binding.register_routes(app)
+    # 静态托管最后注册（顺序约束见 _register_static_routes 注释）
+    _register_static_routes(app, config)
     return app
+
+
+def _not_found(message: str) -> web.Response:
+    """统一 404 错误形态（与 api/errors.py 的对外错误结构一致）。"""
+    return web.json_response(
+        {"error": {"code": "not_found", "message": message}},
+        status=404,
+    )
+
+
+@web.middleware
+async def cors_dev(request: web.Request, handler) -> web.StreamResponse:
+    """开发跨域中间件（W4）：配置 --cors-origin 后对 /api/* 应答跨域头。
+
+    - 只在配置了 cors_origin 时生效；缺省关闭。生产部署应让界面与 API
+      同源，不需要本中间件；
+    - 预检请求（OPTIONS /api/*）在本中间件直接应答 204（在鉴权中间件
+      之前——浏览器预检不带用户凭证，不能让它在鉴权处拿到 401）；
+    - 简单请求与业务错误（含 401）一律附带 Access-Control-Allow-Origin；
+    - 只作用于 /api/*：静态资源与界面同源不需要跨域头；WebSocket 不受
+      浏览器同源策略限制（配合 ?token= 即可），不在处理范围。
+    """
+    config: Config = request.app[KEY_CONFIG]
+    origin = config.cors_origin
+    if origin is None:
+        return await handler(request)
+    if request.method == "OPTIONS" and request.path.startswith("/api/"):
+        response = web.Response(status=204)
+        response.headers["Access-Control-Allow-Origin"] = origin
+        response.headers["Access-Control-Allow-Methods"] = "GET, POST, PUT, PATCH, DELETE, OPTIONS"
+        requested_headers = request.headers.get("Access-Control-Request-Headers")
+        response.headers["Access-Control-Allow-Headers"] = requested_headers or "*"
+        return response
+    response = await handler(request)
+    if request.path.startswith("/api/"):
+        response.headers["Access-Control-Allow-Origin"] = origin
+    return response
+
+
+def _register_static_routes(app: web.Application, config: Config) -> None:
+    """挂载 Web 静态托管（W4）：必须在全部 API / WS 路由注册之后调用。
+
+    顺序约束是双保险：
+
+    - aiohttp 按注册顺序匹配资源，本通配路由（/{tail:.*}）若注册在 API
+      之前会先匹配同路径的 API 请求——所以必须最后注册；
+    - handler 内再显式排除 /api 与 /ws 前缀，即使注册顺序被误改，也只会
+      返回 404 而不会把接口路径当静态文件服务。
+
+    webroot 目录不存在时不挂载，打一条日志说明（对未配置 webroot 的
+    既有部署零影响）。
+    """
+    webroot = config.effective_webroot
+    if not webroot.is_dir():
+        _logger.info(
+            "webroot 目录不存在（%s），不挂载 Web 静态资源；创建该目录或用 --webroot 指定后重启即提供 Web 界面",
+            webroot,
+        )
+        return
+    _logger.info("Web 静态资源挂载：%s", webroot)
+    app[KEY_WEBROOT] = webroot.resolve()
+    app.router.add_get("/{tail:.*}", _static_file)
+
+
+async def _static_file(request: web.Request) -> web.StreamResponse:
+    """静态资源请求处理：webroot 内取文件；/api、/ws 前缀显式排除（双保险之一）。
+
+    GET / 返回 index.html；目录路径自动尝试目录内的 index.html；未命中
+    （含路径穿越到 webroot 之外）返回统一 404 错误形态，不做单页应用的
+    路径回退（当前设计为单文档多界面形态，前端如需要再扩展）。
+    """
+    if is_api_or_ws_path(request.path):
+        return _not_found("该路径不存在")
+    webroot: Path = request.app[KEY_WEBROOT]
+    rel = request.match_info.get("tail", "")
+    target = (webroot / rel).resolve()
+    if not target.is_relative_to(webroot):
+        return _not_found("该路径不存在")
+    if target.is_dir():
+        target = target / "index.html"
+    if not target.is_file():
+        return _not_found("该路径不存在")
+    return web.FileResponse(target)
 
 
 async def _api_turns_not_found(request: web.Request) -> web.Response:

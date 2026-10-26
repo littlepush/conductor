@@ -5,6 +5,8 @@
     podium serve --host 127.0.0.1 --port 8080 --home ~/.conductor/podium-dev
     PODIUM_PORT=8080 podium serve       # 环境变量与参数同义（参数优先）
     podium serve --auth-user alice --auth-password *** --api-token tok123
+    podium serve --webroot ./web-dist                 # 托管 Web 界面静态资源
+    podium serve --cors-origin http://localhost:5173  # 开发期允许独立前端跨域调 API
 """
 
 from __future__ import annotations
@@ -57,6 +59,16 @@ def build_parser() -> argparse.ArgumentParser:
         "--baton-exec",
         help=f"baton 可执行文件路径（默认从 PATH 查找 {DEFAULT_BATON_EXEC}；环境变量 PODIUM_BATON_EXEC）",
     )
+    serve_parser.add_argument(
+        "--webroot",
+        help="Web 界面静态资源目录（默认自动推导 $PODIUM_HOME/web，缺目录再尝试打包内置；"
+        "目录不存在则不挂载；环境变量 PODIUM_WEBROOT）",
+    )
+    serve_parser.add_argument(
+        "--cors-origin",
+        help="开发跨域允许的来源（如 http://localhost:5173；缺省关闭；只作用于 /api/*；"
+        "环境变量 PODIUM_CORS_ORIGIN）",
+    )
     return parser
 
 
@@ -74,6 +86,8 @@ def main(argv: list[str] | None = None) -> int:
             cli_auth_password=args.auth_password,
             cli_api_token=args.api_token,
             cli_baton_exec=args.baton_exec,
+            cli_webroot=args.webroot,
+            cli_cors_origin=args.cors_origin,
         )
     except ValueError as exc:
         print(f"podium：配置错误：{exc}", file=sys.stderr)
