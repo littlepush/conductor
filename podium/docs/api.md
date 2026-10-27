@@ -612,10 +612,11 @@ PUT 的请求体缺 `name` 时以路径名为准；两者都在且不一致 → 
 > 编排 turn 的发布（`conductor_template` 字段）、jobs / artifacts 查询见 §4.1 /
 > §4.2 / §4.2c（C3 交付）。
 
-## 12. Web 静态托管与开发跨域（W4）
+## 12. Web 静态托管（/web 前缀）
 
-podium 可以直接托管 Web 界面的静态资源：配置 webroot 后，浏览器打开
-`http://<host>:<port>/` 即可进入界面。
+Web 界面由 workspace 成员 musical 提供（React + Vite 构建的静态产物）。
+podium 把产物目录挂载到 `/web/` 路径前缀下：浏览器打开
+`http://<host>:<port>/` 会自动跳转到 `/web/` 进入界面。
 
 ### 12.1 配置
 
@@ -628,8 +629,10 @@ webroot 推导顺序：
 
 1. 显式配置（`--webroot` / `PODIUM_WEBROOT`）优先；
 2. 否则用 `$PODIUM_HOME/share/web`（目录存在时）；
-3. 否则用打包二进制内置的 web 目录（构建时经 `podium.spec` 的
-   `PODIUM_WEBROOT` 环境变量把前端构建产物打进二进制）；
+3. 否则扫描 `sys.path` 探测已安装的 musical：返回第一个含 `index.html`
+   的 `<入口>/conductor/musical` 目录——可编辑安装命中 `musical/src`，
+   wheel 安装命中 `site-packages`，PyInstaller 二进制命中 `_MEIPASS`，
+   四种运行形态同一条查找逻辑；
 4. 都不存在则不挂载：启动日志打一条说明，其余功能不受影响
    （对未配置 webroot 的既有部署零影响）。
 
@@ -638,21 +641,40 @@ webroot 推导顺序：
 
 ### 12.2 路由行为
 
-- `GET /` 返回 webroot 的 `index.html`；目录路径自动尝试目录内的
-  `index.html`；
-- 未命中的路径返回统一 404 错误形态；不做单页应用的路径回退
-  （当前设计为单文档多界面形态，前端如需要再扩展）；
+- `GET /` → `302 Found`，`Location: /web/`（仅当 webroot 挂载时注册；
+  未挂载维持 404）；
+- `GET /web`（无尾斜杠）→ `302 Found`，`Location: /web/`——aiohttp 的
+  通配路由模式要求路径里的字面斜杠，无尾斜杠的 `/web` 不会命中
+  `/web/{tail:.*}` 通配路由，必须显式注册归一跳转；
+- `GET /web/{tail}` 提供静态文件：`/web/`（tail 为空）返回 webroot 的
+  `index.html`；目录路径自动尝试目录内的 `index.html`；
+- 未命中的 `/web/` 路径返回统一 404 错误形态；不做单页应用的路径回退
+  ——前端用 hash 路由（`#/session/:sid`、`#/settings/...` 各有独立
+  URL，可直接打开对应页面），hash 部分不发送到服务端，无需回退逻辑；
+- 未知 `/api`、`/ws` 路径有显式备用路由返回统一 404；根层级其余未命中
+  路径（如 `/no-such-page`）由路由表最后的兜底通配返回统一 404 错误
+  形态（不回落 aiohttp 默认纯文本 404）；
 - 静态资源不做鉴权——界面本身不含数据，全部数据经 `/api` 与 `/ws`
   按既有策略鉴权。
 
 注册顺序约束（实现必须遵守，改动路由表时保持）：
 
-- 静态通配路由（`/{tail:.*}`）注册在全部 API / WS 路由**之后**——
+- 静态通配路由（`/web/{tail:.*}`）注册在全部 API / WS 路由**之后**——
   aiohttp 按注册顺序匹配资源，先注册会先匹配同路径的 API 请求；
+- 统一 404 兜底通配（`/{tail:.*}`）注册在静态路由之后，是路由表最后
+  一条资源；
 - 静态处理逻辑显式排除 `/api` 与 `/ws` 前缀——即使注册顺序被误改，
   接口路径也只会得到 404，不会被当成静态文件服务。
 
-### 12.3 开发跨域（cors_origin）
+### 12.3 PyInstaller 打包
+
+`podium.spec` 构建时把 `PODIUM_WEBROOT` 指向
+`musical/src/conductor/musical`（musical 的构建产物目录），datas 目标
+名为 `conductor/musical`——二进制运行时 `_MEIPASS` 本身在 `sys.path`
+上，被推导顺序第 3 步的 musical 探测统一命中，二进制与安装态走同一条
+查找逻辑。
+
+### 12.4 开发跨域（cors_origin）
 
 开发期前端用独立端口的服务器时，浏览器跨域调用 `/api/*` 会被同源策略
 拦截。配置 `--cors-origin http://<前端地址>:<端口>` 后：

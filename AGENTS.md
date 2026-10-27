@@ -26,14 +26,19 @@ conductor/
 │   ├── docs/             # architecture / api（S6 定稿；api.md 为 podium API 权威源）
 │   ├── src/podium/       # podium 源码（src 布局）
 │   └── tests/            # podium 测试
+├── musical/              # musical 子项目：Web 界面（单独目录、单独打包，详见 musical/README.md）
+│   ├── pyproject.toml    # workspace 成员，只放项目元数据与依赖
+│   ├── README.md
+│   ├── frontend/         # 前端源码（React + Vite + TypeScript，npm 工程）
+│   ├── src/conductor/musical/  # 构建产物（提交 git）+ __init__.py，wheel 安装到 conductor/musical/
+│   └── tests/            # musical 测试（产物布局校验）
 ├── src/
 │   └── conductor/        # 根包源码（src 布局，避免打包安装前的导入歧义）
 │       ├── __init__.py
 │       ├── __main__.py   # 程序入口（PyInstaller 打包指向这里）
 │       ├── core/         # 编排核心：workflow 引擎、Agent 调度逻辑
 │       ├── agents/       # 各类 Agent 的接入与实现
-│       ├── server/       # 服务端 / 底层逻辑（本地 server 已由 podium/ 子项目承担，此处留给编排层后续使用）
-│       └── web/          # Web 静态页面源码（如有前端部分）
+│       └── server/       # 服务端 / 底层逻辑（本地 server 已由 podium/ 子项目承担，此处留给编排层后续使用）
 ├── tests/                # 根包测试，目录结构与 src/conductor 保持对应
 ├── installer/            # 安装与卸载脚本（install.sh / uninstall.sh / install.ps1 / uninstall.ps1 / podium-start.ps1，随发布包分发）
 ├── web/  docs/           # 后续
@@ -91,8 +96,10 @@ conductor/
 
 1. **涉及服务端 / 底层逻辑的功能开发**：必须执行打包，并完成本地安装验证（安装后实际运行确认功能正常）。
 2. **当前任务由运行中的服务托管**：只执行打包即可，本地安装这一步交给用户来执行，不要替用户安装。
-3. **只涉及 Web 静态页面的变更**：只需要编译打包静态页面部分，无需做全功能打包。
+3. **只涉及 musical 前端的变更**：执行 `npm run build` 重新生成产物（`musical/src/conductor/musical/`）并随源码同一提交，无需做全功能打包。
 4. **涉及前端的最终功能验证**：必须做视觉验证（实际打开页面确认显示和交互正常），不能只靠代码检查和单元测试。
+
+musical 前端构建需要 **Node.js ≥ 20.19**（Vite 7 的最低版本要求）；仅开发前端、重建产物时需要——`uv sync`、wheel 打包与 PyInstaller 打包都不需要 Node（构建产物已提交进 git）。
 
 通用要求：
 

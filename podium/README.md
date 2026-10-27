@@ -53,19 +53,21 @@ podium v0.1.0 已启动
 | `--auth-user` / `--auth-password` | `PODIUM_AUTH_USER` / `PODIUM_AUTH_PASSWORD` | 无 | Basic 鉴权账号密码 |
 | `--api-token` | `PODIUM_API_TOKEN` | 无 | API Token（Bearer 鉴权） |
 | `--baton-exec` | `PODIUM_BATON_EXEC` | PATH 查找 `baton` | baton 可执行文件路径 |
-| `--webroot` | `PODIUM_WEBROOT` | 自动推导 | Web 界面静态资源目录（缺省 `$PODIUM_HOME/share/web`，再试打包内置目录；目录不存在则不挂载） |
+| `--webroot` | `PODIUM_WEBROOT` | 自动推导 | Web 界面静态资源目录（缺省 `$PODIUM_HOME/share/web`，再扫描 sys.path 探测 musical 的 `conductor/musical` 产物目录；都不存在则不挂载） |
 | `--cors-origin` | `PODIUM_CORS_ORIGIN` | 关闭 | 开发跨域允许的来源（如 `http://localhost:5173`，只作用于 `/api/*`） |
 
 终端通道（`/ws/terminal`）没有专属开关，默认开启——鉴权跟随上表凭证
 配置，未配置凭证时详见下方「鉴权」一节的显著警告。
 
-### Web 界面静态托管（W4）
+### Web 界面静态托管（W4 / W12）
 
-配置了 webroot 后，podium 直接托管 Web 界面的静态资源，启动信息会给出界面
-地址，浏览器打开 `http://<host>:<port>/` 即可进入：
+Web 界面由 workspace 成员 musical 提供（React + Vite 构建，产物安装为
+`conductor/musical` 包内目录）。配置了 webroot 后，podium 把产物挂载到
+`/web/` 路径前缀下，启动信息会给出界面地址，浏览器打开
+`http://<host>:<port>/` 会自动跳转到 `/web/` 进入界面：
 
 ```bash
-podium serve        # 缺省使用 $PODIUM_HOME/share/web（目录不存在则不挂载，不影响其他功能）
+podium serve        # 缺省 $PODIUM_HOME/share/web → musical 探测，都不存在则不挂载，不影响其他功能
 podium serve --webroot /path/to/web-dist
 ```
 

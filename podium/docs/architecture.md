@@ -11,6 +11,7 @@
 podium（讲台）是 conductor 生态的本地服务端：对下按冻结协议（[baton 上报协议 v1](../../baton/docs/report-protocol-v1.md)）托管 baton 子进程（每 turn 一个进程），对上提供 HTTP + WebSocket 接口（会话 / 任务发布 / 实时订阅 / 历史查询 / provider 能力）。
 
 - 单进程 asyncio；aiohttp（HTTP + WS 同端口，默认 `0.0.0.0:4099`）；aiosqlite（SQLite WAL，默认 `$HOME/.conductor/podium/podium.db`）；
+- Web 界面由 workspace 成员 musical 提供（React + Vite，静态产物经 sys.path 探测发现），由 podium 挂载在 `/web/` 路径前缀下；
 - 日志 `$HOME/.conductor/podium/logs/podium.log`，5 MiB × 3 轮转；控制台只输出人类可读的启动 / 关停信息；
 - 交付形态：PyInstaller 单一二进制（`podium.spec`），由 uv workspace 成员 `podium/` 构建。
 
@@ -25,8 +26,8 @@ podium/
 │   ├── __init__.py           # __version__
 │   ├── __main__.py           # python -m podium（PyInstaller 入口）
 │   ├── cli.py                # serve 子命令：参数 / 环境变量解析 → asyncio.run(serve)
-│   ├── config.py             # 配置合并（参数 > 环境变量 > 默认值），home 推导，webroot / cors_origin
-│   ├── server.py             # Application 组装、路由表、生命周期（启动恢复 / 优雅关停）；W4 静态托管与开发跨域
+│   ├── config.py             # 配置合并（参数 > 环境变量 > 默认值），home 推导，webroot 推导（显式 > $home/share/web > musical 探测）/ cors_origin
+│   ├── server.py             # Application 组装、路由表、生命周期（启动恢复 / 优雅关停）；W4 开发跨域，W12 /web 前缀静态托管（/ 与 /web 归一跳转）与统一 404 兜底通配
 │   ├── appkeys.py            # aiohttp AppKey/RequestKey 集中定义（设计树外新增，见偏差表）
 │   ├── auth.py               # 访问控制中间件：health 放行 → 内部端点 D15+D16 → 对外 D5
 │   ├── bus.py                # 进程内分发总线（订阅者对象 + 溢出回调）
@@ -82,7 +83,7 @@ podium/
     ├── test_history_api.py   # S3：§7.2 逐字链路 / 回显并存 / 兜底冲刷
     ├── test_ws_client.py     # S4：订阅生命周期 / 三类帧 / 慢消费者 / 重连补洞
     ├── test_metadata_api.py  # S5：缓存 / 合并 / 兜底优先级 / 归一
-    ├── test_web_static.py    # W4：静态托管 / 注册顺序约束 / 前缀排除 / 静态鉴权豁免 / 开发跨域
+    ├── test_web_static.py    # W4 / W12：/web 前缀静态托管 / musical 探测 / 归一跳转 / 统一 404 兜底 / 静态鉴权豁免 / 开发跨域
     ├── test_api_stats.py     # W7：stats 七组指标口径断言（环比 / 补零 / daily_days 语义 / formatter_count / available=false）
     ├── test_usage_pipeline.py # W7：usage 键级累加（同 job 重跑形态）与 TURN 面板数据就绪
     ├── test_uploads.py       # W11：存储生命周期单测（文件名清洗 / 重名后缀 / 归属判定 / claim 重写 / 24 小时清理）
@@ -234,7 +235,7 @@ pause 等待（步骤声明 `on_human_request: "pause"`）：baton 挂起上报
 - **内部端点**（/ws/baton + binding）：双层防护——D15 回环来源校验（只认 `request.remote`，不信任任何请求头，IPv4-mapped IPv6 归一化）+ D16 turn 级 Bearer 令牌（spawn 注入 `BATON_AUTH_TOKEN`，恒定时间比对在途全集，命中即预关联 turn）；失败：WS 握手 403（终态）/ binding 401。T3：TurnManager 的会话活跃映射多值化（会话 → 在途上下文集合——编排占位 + 各分支 job 上下文），attach 按令牌归属的 job 校验，取消 / turn 超时 / 优雅关停对该 turn 的全部在途进程多播，人工等待器按 job 存放（双分支同时 pause 各自应答）。
 - **对外 API**：Basic 与 API Token（Bearer 头 / `?token=`）任一放行；未配置放行 + 启动警告；`/api/health` 永不鉴权；
 - **终端端点**（W9，`/ws/terminal`）：**默认开启、跟随全局鉴权、无终端专属限制**——不设功能开关、不强制配置凭证，鉴权校验与全部对外端点走同一个中间件（不增不减）。安全由部署侧外部接入层（ingress）保障。**风险说明**：终端是任意命令执行能力，无凭证启动时 `/ws/terminal` 等于对监听地址开放无鉴权 shell——启动日志在既有「鉴权关闭」警告之外追加终端专属风险提示行，README 鉴权一节有同款显著警告（告知义务的落点）；生产部署必须配置凭证或经外部接入层限制；
-- **静态资源**（W4，`/api`、`/ws` 之外的路径）：不鉴权——界面本身不含数据，全部数据经 `/api` 与 `/ws` 按既有策略鉴权；开发跨域（`--cors-origin`）只作用于 `/api/*`，预检请求在鉴权中间件之前应答；
+- **静态资源**（W4 / W12，`/web/` 前缀路径，含 `/`、`/web` 归一跳转与统一 404 兜底）：不鉴权——界面本身不含数据，全部数据经 `/api` 与 `/ws` 按既有策略鉴权；开发跨域（`--cors-origin`）只作用于 `/api/*`，预检请求在鉴权中间件之前应答；
 - **脱敏**：访问日志不含查询串（`?token=` 不落日志）；令牌不落日志不落数据库；prompt 全文不入日志（入 messages 表属业务数据）。
 
 ## 7. 实施偏差回写表（逐阶段）
@@ -282,6 +283,7 @@ pause 等待（步骤声明 `on_human_request: "pause"`）：baton 挂起上报
 | W7 | **用量统计（G7，podium 侧）** | 新增 `api/stats.py`：`GET /api/stats` 七组指标只读聚合——turns/jobs 固定 7 天（turns 带上一窗口环比）、tokens/provider_share/outcomes 固定 30 天、sessions 为当前时点状态、daily_turns 按天补零；`daily_days` 只作用于 daily_turns（缺省 7 只接受 7/30，其余 400）；store 加统计用查询（turn 只取四列 / job 只取两列 / 会话在途快照：active = 有 pending/running turn，waiting = 在途且任一 job waiting_human 且 wait_kind 非空），窗口过滤在 SQL 侧、分组求和在 Python 侧，不依赖 SQLite JSON 函数。usage 聚合管道本身无改动（baton T7 加键直上），本阶段补验证：同 job 两次 turn_finished 的键级累加（格式修复重跑形态）、编排 turn 终态含 formatter 重跑的汇总、简单 turn 新键经详情接口暴露 |
 | W8 | **转移记录查询（G8）** | 新增 `GET /api/sessions/{sid}/turns/{tid}/transitions`（只读，`job_transitions` 审计表；条目 `{id, from_job_id, step_id, matched, detail, next_step_id, created_at}`，`detail_json` 解析为对象，matched 为首个命中规则下标、无命中 null）；store 加 `list_job_transitions_page`（id 升序分页 + total），既有全量版 `list_job_transitions_by_turn` 保留给引擎接续用；归属校验同既有嵌套端点（tid 不属于该会话 → 404） |
 | W11 | **附件上传与存储生命周期（G11）** | 新增顶层 `uploads.py`（设计树写在 api/uploads.py）：归属重写挂在 turn_manager 的两个发布内核（core 层），放 api 层会造成 core → api 依赖倒挂（与 S3 textutil.py 同因）——存储生命周期与纯函数收在 core 层 `uploads.py`，HTTP 端点在 `api/uploads.py`；`UploadStore.claim` 在查在途之后、插行之前执行（会话忙不搬运文件；暂存缺失不写入任何行，API 层转 400 指名文件）；排队出队复用无锁内核自动获得归属重写（入队记录原始块）；`aiohttp client_max_size` 由默认 1 MiB 提到 50 MiB + 1 MiB（应用级上限，对全部端点生效——常规请求体远小于此，行为不变；api.md §15 已注明）；暂存清理为进程内 asyncio 任务（启动一次 + 每 24 小时），按 upload_id 目录 mtime 判定，无数据库登记；DELETE 会话在 store 级联之外连带移除 `uploads/sessions/<sid>/`（api 层经 config.home 推导，store 保持只碰 SQL） |
+| W12 | **musical 接入（/ 前缀改 /web、webroot 查找顺序重构）** | Web 界面由 workspace 成员 musical 提供（React + Vite 构建，产物随 musical 包安装到 `conductor/musical`，经 sys.path 扫描探测发现）；静态通配路由由 `/{tail:.*}` 改为 `/web/{tail:.*}`，`GET /` 由返回 index.html 改为 302 跳 `/web/`，`GET /web`（无尾斜杠）显式注册 302 归一（aiohttp 通配模式要求字面斜杠）；webroot 推导顺序改为 显式 > `$home/share/web`（存在）> musical 探测（第一个含 index.html 的 `conductor/musical`，覆盖可编辑安装 / wheel / PyInstaller 三种形态，删除原 `sys._MEIPASS/web` 特例——`_MEIPASS` 本身在 sys.path 上被探测统一命中）；`podium.spec` datas 目标 `web` → `conductor/musical`（构建时 `PODIUM_WEBROOT` 指向 `musical/src/conductor/musical`）；路由表末尾新增统一 404 兜底通配（静态只挂 /web/ 前缀后根层级未知路径不再落 aiohttp 默认纯文本 404，「统一错误形态」语义保持）；前端 hash 路由（`#/session/:sid`、`#/settings/...`），服务端无需路径回退；api.md §12 已重写 |
 | W9 | **服务器终端通道（G9，默认开启）** | 新增顶层 `terminal.py`（PTY 通道与路由同层，WS 模块都在顶层）：`pty.fork()` 建子进程（`$SHELL` 缺省 `/bin/sh`，cwd `$HOME`），非阻塞主 fd 挂 `loop.add_reader` / `add_writer` 双向转发；`TerminalManager` 进程内并发登记（缺省 4，握手 503 `terminal_limit`）；背压不复用 /ws/client 订阅队列——出站独立环形缓冲 1 MiB 丢旧补提示行 + 单次发送 30 秒停滞即断开回收；回收对齐 baton 补充通道收尾规则（关主 fd + SIGHUP/SIGTERM → 3 秒宽限后仍不退出则 SIGKILL，waitpid 在线程执行器收尸）；waitpid 放线程执行器而非 asyncio 子进程监视器（不引入 child watcher 依赖，Python 3.12+ 该 API 已弃用）；macOS / Linux 多线程进程 fork 的弃用警告就地忽略（子进程只做 chdir + execvpe）；单帧上限 16 MiB 适用 §1.4 不另设；Windows 不在本期（非 POSIX 返 501）；鉴权零终端专属代码——auth 中间件对 /ws/* 统一处理；未配置凭证启动时 `_lifecycle` 在既有「鉴权关闭」警告之外追加终端专属风险提示行（告知义务） |
 | W10 | **job 纠正提示历史查看（G10）** | `GET …/jobs/{job_id}?include=prompt_history`（对照 tool_calls `?include=raw` 先例，默认不含）：`job_to_api` 加 `include_prompt_history` 开关参数，`prompt_history_json` 解析为字符串数组（一次格式修复重跑 = 一条，按追加顺序），库里 NULL（从未纠正）时为 `[]`；仅 job 详情端点支持，jobs 列表与 WS job 帧不含；改动集中在序列化开关与单端点，无存储变更 |
 | W9 修复 | **终端子进程改 login shell 启动（Issue #5）** | `spawn()` exec 的 argv[0] 加前导横杠（`["-" + os.path.basename(shell)]`）——argv[0] 前导横杠是各 shell 共同遵守的 login shell 约定（dash(1) 明述参数 0 以 `-` 开头视为 login shell；bash(1) INVOCATION、zsh(1) 同述），/etc/profile、~/.profile、~/.zprofile 等登录启动文件随之执行，macOS 上 path_helper（/etc/paths）执行后 `$PATH` 与系统终端一致。login / 非 login 是面向用户的可见行为差异：api.md §16 已把 login shell 语义**定稿**写明（补齐设计未覆盖点的语义决定，不是可回退的实现细节）。baton 由 `asyncio.create_subprocess_exec` 拉起，与本问题无关，未改动 |

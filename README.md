@@ -14,10 +14,10 @@ Conductor 生态由四部分组成：
 | --- | --- | --- |
 | **podium** | 本地 server（讲台）：SQLite 存储，对外提供 HTTP + WebSocket，按 turn spawn baton | [`podium/`](podium/README.md) |
 | **baton** | agent wrapper：对接各种 agent（优先 ACP 协议），把有差异的输入输出归一化后上报给 server | [`baton/`](baton/README.md) |
-| **web ui** | 浏览器端界面：由 podium 静态托管（`--webroot` 指定目录，缺省自动推导），开发期支持跨域（`--cors-origin`） | `web/`（前端源码，后续阶段） |
+| **musical** | Web 界面：React + Vite 构建，产物随 musical 包安装到 conductor/musical，由 podium 经 /web 前缀托管（打开 / 自动跳转 /web/），开发期支持跨域（--cors-origin） | [`musical/`](musical/README.md) |
 | 移动端 app | 手机端界面 | 范围外，另行立项 |
 
-仓库按 **uv workspace** 组织：根 [pyproject.toml](pyproject.toml) 定义 workspace 成员，各成员（`baton/`、`podium/`）拥有各自的 `pyproject.toml`，独立打包。baton 与 podium 各自以 PyInstaller 打包为单一二进制（`baton.spec` / `podium.spec` → `dist/`）。podium 的 API 与架构文档见 [podium/docs/](podium/docs/)（api.md 为 API 权威源）。
+仓库按 **uv workspace** 组织：根 [pyproject.toml](pyproject.toml) 定义 workspace 成员，各成员（`baton/`、`podium/`、`musical/`）拥有各自的 `pyproject.toml`，独立打包。baton 与 podium 各自以 PyInstaller 打包为单一二进制（`baton.spec` / `podium.spec` → `dist/`）；musical 以 hatchling 打包为 Python 包（静态产物安装到 `conductor/musical/`，podium 经 sys.path 探测发现）。podium 的 API 与架构文档见 [podium/docs/](podium/docs/)（api.md 为 API 权威源）。
 
 ## 功能
 
@@ -98,6 +98,12 @@ uv run baton --help
 
 # podium 命令
 uv run podium --help
+
+# musical 前端（需要 Node.js ≥ 20.19；构建产物随源码一起提交）
+cd musical/frontend
+npm ci            # 安装依赖（package-lock.json 锁定，可复现）
+npm run dev       # 开发服务器（/api、/ws 代理到 127.0.0.1:4099，界面 http://localhost:5173/web/）
+npm run build     # 重建产物到 musical/src/conductor/musical/
 ```
 
 ## License
