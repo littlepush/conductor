@@ -1,0 +1,356 @@
+// 数据层的共享类型：服务器条目（本地清单里的条目）、鉴权配置、分页信封，
+// 以及 api.md 各章节的响应类型。字段以 podium/docs/api.md（S6 定稿）与
+// podium 实际序列化（serializers.py / api/serializers.py）为准。
+
+/** 服务器鉴权配置（§3.3-③：凭证按设计存浏览器本地）。 */
+export type AuthConfig =
+  | { type: "none" }
+  | { type: "token"; token: string }
+  | { type: "basic"; username: string; password: string };
+
+/** 浏览器本地维护的服务器清单条目（存 localStorage 键 conductor.servers）。 */
+export interface ServerEntry {
+  /** 本地生成的标识（srv_ 前缀），多服务器缓存隔离与路由 server 参数都用它 */
+  id: string;
+  name: string;
+  /** 形如 http://127.0.0.1:4099，不含尾斜杠 */
+  baseUrl: string;
+  auth: AuthConfig;
+  /** ISO 8601 时间，条目创建时刻 */
+  createdAt: string;
+}
+
+/** 列表接口统一分页信封（api.md §1.3）。 */
+export interface Paged<T> {
+  items: T[];
+  total: number;
+}
+
+/** prompt 块（api.md §4.1：仅允许 text / resource_link 两类）。 */
+export type PromptBlock = { type: "text"; text: string } | { type: "resource_link"; uri: string };
+
+/** 发布参数（创建会话 §4.1 / 追加 turn §4.2 共用，缺省字段省略）。 */
+export interface TurnParams {
+  provider?: string;
+  workdir?: string;
+  agent?: string;
+  thought_level?: string;
+  conductor_template?: string;
+  /** text 便捷形态；与 prompt 二选一 */
+  text?: string;
+  /** prompt 结构化块形态；与 text 二选一 */
+  prompt?: PromptBlock[];
+}
+
+/** 消息条目（api.md §5：历史接口与 message 推送帧同形态）。 */
+export interface MessageItem {
+  id: number;
+  turn_id: string;
+  session_id: string;
+  message_id: string;
+  role: "user" | "assistant" | "reasoning";
+  subagent: string | null;
+  origin: string;
+  content: unknown[];
+  text: string;
+  synthetic_message_id: boolean;
+  started_at: string;
+  ended_at: string | null;
+}
+
+/** turn 用量汇总（api.md §4.2b：键集合随 provider 而定，agent 未上报时整体为 null）。 */
+export type TurnUsage = Record<string, number> | null;
+
+/** turn 详情（api.md §4.2b / §5：turn 行全量序列化）。 */
+export interface Turn {
+  turn_id: string;
+  session_id: string;
+  provider: string | null;
+  agent: string | null;
+  thought_level: string | null;
+  workdir: string;
+  status: string;
+  stop_reason: string | null;
+  exit_code: number | null;
+  baton_instance: string | null;
+  baton_version: string | null;
+  agent_session_id: string | null;
+  error_code: string | null;
+  error_message: string | null;
+  created_at: string;
+  started_at: string | null;
+  finished_at: string | null;
+  duration_ms: number | null;
+  usage: TurnUsage;
+  prompt_summary: string | null;
+  open_tool_calls: unknown[] | null;
+  /** 已废弃标注：迁移期保留，模式区分由编排标识承载 */
+  mode: string;
+  template_name: string | null;
+  template_version: number | null;
+  response: string | null;
+  resumed_from: string | null;
+  wait_kind: "declared" | "agent_question" | null;
+  waiting_request: WaitingRequest | null;
+  /** 步骤总数 m（§4.2b）；简单 turn 恒为 1 */
+  steps_total: number;
+}
+
+/** 等待中的人工请求原文（api.md §4.2f）。 */
+export interface WaitingRequest {
+  kind: string;
+  title: string;
+  description: string;
+  options: string[];
+}
+
+/** job 条目（api.md §4.2c；列表与 WS job 帧同源）。 */
+export interface Job {
+  job_id: string;
+  turn_id: string;
+  session_id: string;
+  kind: string;
+  step_id: string | null;
+  iteration: number | null;
+  seq: number | null;
+  provider: string | null;
+  agent: string | null;
+  conversation: string | null;
+  status: string;
+  exit_code: number | null;
+  error_code: string | null;
+  error_message: string | null;
+  output: unknown;
+  usage: TurnUsage;
+  format_retry_count: number | null;
+  duration_ms: number | null;
+  started_at: string | null;
+  finished_at: string | null;
+  created_at: string;
+  wait_kind: "declared" | "agent_question" | null;
+  waiting_request: WaitingRequest | null;
+}
+
+/** 产物条目（api.md §4.2c）。 */
+export interface Artifact {
+  turn_id: string;
+  session_id: string;
+  name: string;
+  job_id: string;
+  formatted: boolean;
+  format: unknown;
+  update_mode: string;
+  content: string;
+  created_at: string;
+}
+
+/** 转移评估记录（api.md §4.2c，W8）。 */
+export interface TransitionRecord {
+  id: number;
+  from_job_id: string;
+  step_id: string;
+  matched: number | null;
+  detail: unknown;
+  next_step_id: string | null;
+  created_at: string;
+}
+
+/** 工具调用快照（api.md §5；显式 include=raw 才含 raw 字段）。 */
+export interface ToolCall {
+  turn_id: string;
+  tool_call_id: string;
+  session_id: string;
+  title: string;
+  name: string;
+  kind: string;
+  action: string;
+  targets: unknown;
+  status: string;
+  background: boolean;
+  content: unknown;
+  locations: unknown;
+  started_at: string | null;
+  ended_at: string | null;
+  raw?: unknown;
+}
+
+/** 原始事件条目（api.md §5 的 events 接口；客户端补洞的去重依据）。 */
+export interface StoredEvent {
+  seq: number;
+  event_id: string;
+  turn_id: string;
+  session_id: string;
+  event: string;
+  ts: string;
+  payload: unknown;
+}
+
+/** 会话列表项（api.md §4.3；列表不含 queued_count，详情才带）。 */
+export interface SessionItem {
+  session_id: string;
+  title: string;
+  default_provider: string | null;
+  default_workdir: string | null;
+  created_at: string;
+  updated_at: string;
+  /** 在途 turn 快照或 null（列表与详情同口径） */
+  active_turn: Turn | null;
+}
+
+/** 会话详情（比列表项多 queued_count，api.md §4.3）。 */
+export interface SessionDetail extends SessionItem {
+  queued_count: number;
+}
+
+/** 排队任务项（api.md §4.2h；prompt 为用户原始输入的完整块）。 */
+export interface QueueItem {
+  queue_id: string;
+  session_id: string;
+  created_at: string;
+  provider: string | null;
+  agent: string | null;
+  thought_level: string | null;
+  workdir: string;
+  prompt: PromptBlock[];
+  conductor_template: { name: string; version: number } | null;
+  preferred: boolean;
+}
+
+/** 健康检查响应（api.md §3；永不鉴权）。 */
+export interface HealthInfo {
+  status: string;
+  version: string;
+  protocol: number;
+  baton_version: string;
+}
+
+/** provider 清单条目（api.md §6：轻量汇总，不触发采集）。 */
+export interface ProviderSummary {
+  provider: string;
+  ok: boolean;
+  collected_at: string | null;
+}
+
+/** metadata 五类条目的公共骨架（baton metadata 信封原样，字段见 baton/docs/metadata.md）。 */
+export interface MetadataModelEntry {
+  id: string;
+  provider_id: string;
+  model_id: string;
+  name: string;
+  default?: boolean;
+  variants: unknown[];
+  source: string;
+}
+
+export interface MetadataAgentEntry {
+  id: string;
+  name: string;
+  kind: string;
+  description: string;
+  source: string;
+  default?: boolean;
+}
+
+export interface MetadataSkillEntry {
+  id: string;
+  name: string;
+  description: string;
+  source: string;
+}
+
+export interface MetadataCommandEntry {
+  name: string;
+  description: string;
+  source: string;
+}
+
+export interface MetadataThoughtLevelEntry {
+  value: string;
+  name: string;
+  source: string;
+  default?: boolean;
+}
+
+/** metadata 单 provider 条目（成功 / 失败同构放进 providers 数组）。 */
+export interface MetadataProviderEntry {
+  provider: string;
+  ok: boolean;
+  agent: { name: string; version: string } | null;
+  scope: { mode: string; workdir: string | null };
+  duration_ms: number | null;
+  models?: MetadataModelEntry[];
+  agents?: MetadataAgentEntry[];
+  skills?: MetadataSkillEntry[];
+  commands?: MetadataCommandEntry[];
+  thought_levels?: MetadataThoughtLevelEntry[];
+  warnings?: string[];
+  error?: { code: string; message: string };
+}
+
+/** metadata 全量信封（api.md §6：baton metadata 信封原样）。 */
+export interface MetadataEnvelope {
+  baton_version: string;
+  generated_at: string;
+  providers: MetadataProviderEntry[];
+}
+
+/** 模板响应（api.md §11：创建 / 读取 / 更新同构；body 为模板 DSL 全文）。 */
+export interface Template {
+  name: string;
+  version: number;
+  body: Record<string, unknown>;
+  created_at: string;
+  updated_at: string;
+  /** T2 分流交付：提示级分支出口检查结果，不阻断保存 */
+  warnings: string[];
+}
+
+/** 列目录响应（api.md §13.1）。 */
+export interface FsListResponse {
+  path: string;
+  parent: string | null;
+  entries: FsEntry[];
+  truncated: boolean;
+}
+
+export interface FsEntry {
+  name: string;
+  type: "dir" | "file";
+  size: number | null;
+  modified_at: string;
+}
+
+/** 读文件内容响应（api.md §13.2）。 */
+export interface FsContentResponse {
+  path: string;
+  name: string;
+  size: number;
+  binary: boolean;
+  encoding: string | null;
+  lines: number;
+  truncated: boolean;
+  content: string | null;
+}
+
+/** 用量统计响应（api.md §14：七组指标与 S3.5 一一对应）。 */
+export interface StatsResponse {
+  turns_7d: { count: number; prev_count: number; delta_pct: number | null };
+  jobs_7d: { count: number; formatter_count: number };
+  tokens_30d: { input: number; output: number; total: number; available: boolean };
+  sessions: { total: number; active: number; waiting: number };
+  daily_turns: { date: string; count: number }[];
+  provider_share_30d: { provider: string; tokens: number; pct: number }[];
+  outcomes_30d: { status: string; count: number; pct: number }[];
+}
+
+/** 附件上传响应条目（api.md §15）。 */
+export interface UploadItem {
+  name: string;
+  size: number;
+  uri: string;
+}
+
+/** 附件上传响应（api.md §15：201，一次可传多个文件）。 */
+export interface UploadResponse {
+  items: UploadItem[];
+}

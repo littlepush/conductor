@@ -39,11 +39,34 @@ musical/
 │       │   ├── fonts.css         # @fontsource 字体引入（本地内置，离线可用）
 │       │   └── base.css          # 全局基础样式（重置、文字规范类、滚动条拇指、fixture 禁过渡）
 │       ├── stores/
-│       │   └── ui.ts             # zustand：皮肤 / 密度（conductor.skin / conductor.density）
+│       │   ├── ui.ts             # zustand：皮肤 / 密度（conductor.skin / conductor.density）
+│       │   ├── servers.ts        # zustand：服务器清单 + 当前服务器 + 删除回退（§3.3-①）
+│       │   └── draft.ts          # zustand：S2.4 输入草稿（内存，不落盘）
+│       ├── lib/                  # 与界面无关的基础设施（vitest 主战场）
+│       │   ├── api/              # 类型化 REST 客户端，按 api.md 章节分文件
+│       │   │   ├── request.ts    #   统一出口：拼 baseUrl、注入鉴权头、解析 §1.2 错误形态
+│       │   │   ├── types.ts      #   共享类型（服务器条目、分页信封、各章节响应）
+│       │   │   ├── health.ts     #   §3 健康检查
+│       │   │   ├── sessions.ts   #   §4 会话 + 排队队列（§4.2h）
+│       │   │   ├── turns.ts      #   §5 turn 操作（消息 / 工具调用 / 事件 / jobs / artifacts / transitions）
+│       │   │   ├── providers.ts  #   §6 provider metadata 三接口（带 X-Podium-Cache 缓存头）
+│       │   │   ├── templates.ts  #   §11 模板 CRUD
+│       │   │   ├── fs.ts         #   §13 文件接口（workdir 只读）
+│       │   │   ├── stats.ts      #   §14 用量统计
+│       │   │   └── uploads.ts    #   §15 附件上传
+│       │   ├── ws/               # 实时数据通道
+│       │   │   ├── frames.ts     #   /ws/client 帧协议类型 + buildWsUrl（?token= 拼接）
+│       │   │   ├── events.ts     #   事件去重与补洞游标（event_id 去重，乱序 / 重复 / 缺口）
+│       │   │   ├── queueSync.ts  #   队列快照同步（重连重建 + 稳态增量 + 实时帧回灌）
+│       │   │   ├── polling.ts    #   Basic 服务器降级通道：REST 轮询合成帧流
+│       │   │   └── client.ts     #   每服务器一条 WS 连接（懒建、引用计数、退避重连）+ 通道选择
+│       │   ├── storage/          # localStorage 读写：键位 schema、版本信封、坏数据容错
+│       │   └── query.ts          # QueryClient 装配 + queryKey 约定（第一维 serverId）
 │       ├── components/           # 共享控件库（S0.3 全套，CSS Modules）+ Logo 三件套 + 图标集
-│       ├── dev/                  # 仅 DEV 构建：fixture 数据态、#/_dev/* 预览页、S3.6 定标静态壳
+│       ├── dev/                  # 仅 DEV 构建：fixture 数据态、#/_dev/* 预览页、S3.6 定标静态壳、控制台句柄
 │       ├── app/
 │       │   ├── AppShell.tsx      # 应用外壳占位（顶栏 + 内容区）
+│       │   ├── providers.tsx     # QueryClientProvider 装配
 │       │   └── SkinSwitcher.tsx  # 皮肤切换占位（U3 移除，改用顶栏调色板下拉）
 │       └── pages/                # 占位页：任务执行台 + 设置中心 7 个子页
 ├── src/conductor/musical/        # 构建输出目录（提交进 git），同时也是 wheel 的打包内容
@@ -87,6 +110,49 @@ musical/
 | `#/_dev/controls`、`#/_dev/component/<名>`、`#/_dev/page/s3-6` | 开发专用：控件预览、组件截图、定标静态壳（**仅 DEV 构建注册**，不进生产产物） |
 
 皮肤切换写浏览器本地存储（键 `conductor.skin`），存 `terminal` / `phantom` / `paper`；密度写 `conductor.density`，存 `standard` / `compact`；都通过 `<html data-skin="..." data-density="...">` 属性即时生效，服务端不参与。
+
+## 数据层（U2 定稿）
+
+REST / WS 客户端、本地存储与状态分界的实施约定，代码在 `src/lib/` 与 `src/stores/`。
+
+### localStorage 键位
+
+全部 `conductor.` 前缀（方案 §3.3-③）；列表类键位存 `{"version": 1, "items": [...]}` 版本信封，读时任何一步解析或校验失败都按坏数据回缺省值（不抛异常），下次写入自然覆盖。
+
+| 键 | 内容 |
+| --- | --- |
+| `conductor.skin` | `"terminal" \| "phantom" \| "paper"`（stores/ui.ts） |
+| `conductor.skin.custom` | 预留（本期不写入） |
+| `conductor.density` | `"standard" \| "compact"`（stores/ui.ts） |
+| `conductor.servers` | 服务器清单： `{id, name, baseUrl, auth: {type: "none"\|"token"\|"basic", ...}, createdAt}` |
+| `conductor.activeServer` | 当前服务器 id（JSON 字符串） |
+| `conductor.recentWorkdirs` | `{serverId, workdir, usedAt}[]`，上限 20 条，最新在前 |
+
+鉴权凭证按设计存浏览器本地（S3.1）；代码、文档、示例一律不得硬编码真实凭证。
+
+### 多服务器与「当前服务器」
+
+- 浏览器本地维护服务器清单（stores/servers.ts），其中一台为**当前服务器**（S3.1 CONNECT 切换）；S3.2–S3.5 展示当前服务器数据，S2 侧栏按服务器分组展示全部会话；
+- **首次打开**（清单为空）自动把 `location.origin` 登记为清单第一条 `LOCAL`（鉴权 NONE）并设为当前，否则首屏无任何可用入口（`initServers()`，渲染前调用）；
+- **删除回退**：删当前 → 自动切到清单剩余首条；删空 → 重建同源 `LOCAL` 并设为当前；
+- **离线行为**：当前服务器离线（health 失败）→ S3.2–S3.5 数据区显示离线提示与重试（不展示过期数据，U3 起实施）；S2 侧栏离线服务器分组保留并置灰，会话条目展示最近一次成功拉取的缓存（U5 起实施）；
+- TanStack Query 的 queryKey 统一以 **serverId 开头**（`[serverId, "sessions"]` 等，见 lib/query.ts），天然隔离多服务器缓存；zustand 只放客户端状态，服务端数据一律进 Query，不复制进 store（防两份真相）。
+
+### WS 与 Basic 型服务器降级（§3.3-④）
+
+浏览器 WebSocket 握手带不了自定义头，podium 的 WS 侧只支持 `?token=`（api.md §1.1）。定稿：
+
+- `lib/ws` 只支持 NONE / TOKEN 两型建连；凭证为 Basic 的服务器，会话数据通道**自动降级为 REST 轮询**（`PollChannel`）：3 秒间隔轮询 turn / job / message 列表 + queue 快照，写操作完成后 `kickChannel()` 立即拉取；queue 快照必须进轮询集（出队是服务端自动行为，不轮询会导致 Queue Row 残留且拿不到 queue_id → turn_id 的转换依据）；轮询发出的帧与 WS 通道同构（turn / message / job / queue），消费方无感；界面不新增任何控件，降级对用户透明；
+- 轮询通道没有 WS 的 dequeue 帧：靠「队列项消失 + 出现未知新 turn」配对还原成 dequeue 帧（等价获取 queue_id → turn_id 映射）；
+- 断线补洞（NONE / TOKEN）：重连后重新订阅，按每 turn 的 `event_id` 去重游标经 `GET …/events?after_seq=` 翻页拉齐（实时帧不推进游标，缺口由补洞填齐）；queue 帧不进补洞序列，重连后以 `GET …/queue` 快照重建。
+
+### 路由 server 参数（U5 预留，U2 不改路由）
+
+会话 id（`cs_*`）由各服务器独立生成、跨服务器可能重名。定稿： `#/session/:sid?server=<serverId>`（search 参数携带归属服务器，缺省取当前服务器）；同理 `#/settings/templates/:name?server=<serverId>`。U5 实施路由改造时生效，U2 阶段路由表不变。
+
+### DEV 控制台句柄
+
+仅 DEV 构建（`import.meta.env.DEV`，不进生产产物）：`window.__conductor` 暴露 servers / draft store、REST 出口、WS 订阅与 storage 读件，供数据层手动冒烟（对真实 podium 增删服务器条目、验 localStorage 落盘）与后续里程碑的浏览器端调试。
 
 ## npm scripts
 

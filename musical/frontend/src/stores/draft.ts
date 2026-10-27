@@ -1,0 +1,61 @@
+// S2.4 输入草稿（方案 §4.4）：空白页签与会话页签的输入内容（文本、附件、
+// 四下拉取值）在内存里的暂存。设计约定草稿不落盘（§3.3-③ 键位表没有草稿键），
+// 刷新即清空；会话建立后草稿清空（S2 输入区，U5 接线）。
+
+import { create } from "zustand";
+
+/** 单个页签的草稿内容。 */
+export interface Draft {
+  text: string;
+  /** 已上传附件（uri 是构造 resource_link 块的数据源，api.md §15） */
+  attachments: { name: string; uri: string; size: number }[];
+  provider: string | null;
+  agent: string | null;
+  thoughtLevel: string | null;
+  workdir: string;
+  /** 更新时刻（毫秒时间戳），页签列表排序用 */
+  updatedAt: number;
+}
+
+/** 空白页签（S2.4）的固定草稿键。 */
+export const DRAFT_KEY_BLANK = "blank";
+
+function emptyDraft(): Draft {
+  return {
+    text: "",
+    attachments: [],
+    provider: null,
+    agent: null,
+    thoughtLevel: null,
+    workdir: "",
+    updatedAt: Date.now(),
+  };
+}
+
+interface DraftState {
+  /** 按页签键存放（blank 或 sessionId） */
+  drafts: Record<string, Draft>;
+  /** 取草稿（不存在返回空草稿，不落库） */
+  getDraft: (key: string) => Draft;
+  /** 局部更新草稿（updatedAt 自动刷新） */
+  updateDraft: (key: string, patch: Partial<Omit<Draft, "updatedAt">>) => void;
+  /** 清空某个页签的草稿（发送成功后调用） */
+  clearDraft: (key: string) => void;
+}
+
+export const useDraftStore = create<DraftState>((set, get) => ({
+  drafts: {},
+
+  getDraft: (key) => get().drafts[key] ?? emptyDraft(),
+
+  updateDraft: (key, patch) => {
+    const current = get().drafts[key] ?? emptyDraft();
+    set({ drafts: { ...get().drafts, [key]: { ...current, ...patch, updatedAt: Date.now() } } });
+  },
+
+  clearDraft: (key) => {
+    const drafts = { ...get().drafts };
+    delete drafts[key];
+    set({ drafts });
+  },
+}));
