@@ -21,7 +21,10 @@ $envFile = Join-Path $homeDir 'podium.env'
 
 if (Test-Path $envFile) {
     foreach ($line in (Get-Content $envFile)) {
-        if ($line -match '^\s*([A-Za-z_][A-Za-z0-9_]*)\s*=\s*(.*)$') {
+        # 行首的 \uFEFF? 是对 UTF-8 BOM 的兼容：install.ps1 用 utf8 编码写出的
+        # 文件在 PowerShell 5.1 下带 BOM，Get-Content 读入时通常会剥掉 BOM，
+        # 这里再容忍一次，防止个别读取路径把 BOM 留在行首导致首行解析失败
+        if ($line -match '^\uFEFF?\s*([A-Za-z_][A-Za-z0-9_]*)\s*=\s*(.*)$') {
             $name = $Matches[1]
             $value = $Matches[2]
             # 去掉两端空白与成对的双引号，还原被转义的 \" 和 \\

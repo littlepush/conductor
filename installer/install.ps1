@@ -193,7 +193,10 @@ $envLines = @("PODIUM_PORT=`"$Port`"")
 if ($AuthUser) { $envLines += "PODIUM_AUTH_USER=`"$( $AuthUser -replace '\\', '\\' -replace '"', '\"' )`"" }
 if ($AuthPassword) { $envLines += "PODIUM_AUTH_PASSWORD=`"$( $AuthPassword -replace '\\', '\\' -replace '"', '\"' )`"" }
 if ($ApiToken) { $envLines += "PODIUM_API_TOKEN=`"$( $ApiToken -replace '\\', '\\' -replace '"', '\"' )`"" }
-Set-Content -Path $EnvFile -Value $envLines -Encoding ascii
+# utf8 编码：Basic 密码 / Token 可能含中文等非 ASCII 字符，ascii 编码会静默
+# 替换成 ? 导致永远 401；PowerShell 5.1 的 utf8 带 BOM，Get-Content 能自动
+# 识别 BOM 并正确解码（podium-start.ps1 的读取逻辑兼容，见该文件说明）
+Set-Content -Path $EnvFile -Value $envLines -Encoding utf8
 
 # 移除继承并清掉所有现有授权，只保留当前用户，保证凭证只对本用户可见
 $acl = Get-Acl $EnvFile
