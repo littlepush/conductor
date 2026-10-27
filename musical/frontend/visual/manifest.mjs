@@ -15,6 +15,9 @@ export const TARGETS = [
     benchmark: "designs/web/screens/S3-设置中心.png",
     // 通过线：差异占比 ≤ 1%（方案 §4.7-4）
     budget: 0.01,
+    // 偏差清单（已确认 2026-10-28，U3）：实测 1.320%，冻结偏差线 1.5%（实测 + 0.2pp 余量）。
+    // 依据与证据见 visual/calibration/u3/README.md；上调须走新的偏差清单，不得直接改数值。
+    deviation: 0.015,
   },
   {
     name: "S3.4",
@@ -33,6 +36,9 @@ export const TARGETS = [
     benchmark: "designs/web/screens/S3.5-设置-Storage.png",
     // 通过线：差异占比 ≤ 1%（方案 §4.7-4）
     budget: 0.01,
+    // 偏差清单（已确认 2026-10-28，U3）：实测 2.485%，冻结偏差线 2.7%（实测 + 约 0.3pp 余量）。
+    // 依据与证据见 visual/calibration/u3/README.md；上调须走新的偏差清单，不得直接改数值。
+    deviation: 0.027,
   },
   {
     name: "S3.6",

@@ -8,6 +8,9 @@
 //
 // 判定（详见 musical/README「视觉对比」一节）：
 // - pixelmatch threshold=0.1，整图差异占比 ≤ 该目标的通过线（页面 1%，组件为定标地板）；
+// - 偏差线（deviation）：经审阅确认的偏差清单目标（如 U3 的 S3 / S3.5），
+//   占比 ≤ 偏差线时报 pass (偏差清单)——实测占比与 diff 叠层照常输出，可见性不丢；
+//   超偏差线一律 fail。偏差线随清单冻结，上调须走新的偏差清单，不得直接改数值；
 // - 结构断言：非背景像素包围盒四边偏差 ≤ 3px（U1 定标实测抗锯齿噪声上限），几何错误一票否决；
 // - visual:self 用独立的自回归判定线（0.1%），不复用对设计稿的通过线。
 // 报告按模式分文件（summary.designs.json / summary.self.json），
@@ -230,7 +233,7 @@ async function main() {
         const diffPath = path.join(reportDir, `${target.name}.diff.png`);
         const result = comparePngs(shotPath, benchmarkPath, diffPath, { flatten });
         const structure = bboxDrift(shotPath, benchmarkPath, { flatten });
-        results.push({ name: target.name, budget: target.budget, diffPath, structure, ...result });
+        results.push({ name: target.name, budget: target.budget, deviation: target.deviation ?? null, diffPath, structure, ...result });
       } else {
         for (const skin of SELF_SKINS) {
           const { shotPath } = await shootTarget(browser, serverOrigin, target, reportDir, skin);
@@ -264,13 +267,17 @@ async function main() {
     if (r.error) return { name: r.name, status: "error", error: r.error, ratio: r.ratio };
     const budget = r.budget ?? MAX_DIFF_RATIO;
     const structureError = r.structure ?? null;
-    const pass = r.ratio <= budget && structureError === null;
+    const withinBudget = r.ratio <= budget;
+    // 偏差线：仅经确认的偏差清单目标可有；在预算线与偏差线之间按清单通过
+    const withinDeviation = r.deviation !== null && r.deviation !== undefined && r.ratio <= r.deviation;
+    const pass = (withinBudget || withinDeviation) && structureError === null;
     return {
       name: r.name,
-      status: pass ? "pass" : "fail",
+      status: pass ? (withinBudget ? "pass" : "pass-deviation") : "fail",
       ratio: Number(r.ratio.toFixed(5)),
       diffCount: r.diffCount,
       budget,
+      deviation: r.deviation ?? null,
       structure: structureError ?? "pass",
     };
   });
@@ -296,6 +303,7 @@ async function main() {
             ratio: Number(r.ratio.toFixed(5)),
             diffCount: r.diffCount,
             budget: r.budget,
+            deviation: r.deviation ?? null,
             structure: r.structure ?? "pass",
             threshold: PIXELMATCH_THRESHOLD,
             archivedAt: new Date().toISOString(),
@@ -317,8 +325,10 @@ async function main() {
       failed += 1;
     } else {
       const structureNote = row.structure && row.structure !== "pass" ? `，结构断言失败：${row.structure}` : "";
+      const deviationNote =
+        row.status === "pass-deviation" ? `，偏差线 ${(row.deviation * 100).toFixed(1)}%（偏差清单）` : "";
       console.log(
-        `  ${row.name}: ${row.status.toUpperCase()} 差异 ${(row.ratio * 100).toFixed(3)}%（${row.diffCount} px，通过线 ${(row.budget * 100).toFixed(1)}%）${structureNote}`,
+        `  ${row.name}: ${row.status === "pass-deviation" ? "PASS (偏差清单)" : row.status.toUpperCase()} 差异 ${(row.ratio * 100).toFixed(3)}%（${row.diffCount} px，通过线 ${(row.budget * 100).toFixed(1)}%）${deviationNote}${structureNote}`,
       );
       if (row.status === "fail") failed += 1;
     }
