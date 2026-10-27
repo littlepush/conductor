@@ -8,7 +8,7 @@
 //
 // 判定（详见 musical/README「视觉对比」一节）：
 // - pixelmatch threshold=0.1，整图差异占比 ≤ 该目标的通过线（页面 1%，组件为定标地板）；
-// - 结构断言：非背景像素包围盒四边偏差 ≤ 1px，几何错误一票否决；
+// - 结构断言：非背景像素包围盒四边偏差 ≤ 3px（U1 定标实测抗锯齿噪声上限），几何错误一票否决；
 // - visual:self 用独立的自回归判定线（0.1%），不复用对设计稿的通过线。
 // 报告按模式分文件（summary.designs.json / summary.self.json），
 // 输出到 <仓库>/.opencode/tmp/visual/<milestone>/，不进版本库。
