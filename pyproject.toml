@@ -21,17 +21,19 @@ dev = [
     # workspace 成员放进开发环境，本地验证（pytest / baton / podium 命令）只需要根目录 uv sync
     "baton",
     "podium",
+    "musical",
     "pytest-asyncio>=1.4.0",
     "aiohttp>=3.14.5",
 ]
 
 # ---- uv workspace：根定义成员，baton/ podium/ 各自 pyproject ----
 [tool.uv.workspace]
-members = ["baton", "podium"]
+members = ["baton", "podium", "musical"]
 
 [tool.uv.sources]
 baton = { workspace = true }
 podium = { workspace = true }
+musical = { workspace = true }
 
 # ---- 构建后端 ----
 [build-system]
@@ -44,7 +46,7 @@ packages = ["src/conductor"]
 # ---- Ruff：格式化 + 静态检查 ----
 [tool.ruff]
 line-length = 100
-src = ["src", "tests", "baton/src", "baton/tests", "podium/src", "podium/tests"]
+src = ["src", "tests", "baton/src", "baton/tests", "podium/src", "podium/tests", "musical/src", "musical/tests"]
 
 [tool.ruff.lint]
 select = [
@@ -62,5 +64,5 @@ ignore = [
 
 # ---- Pytest ----
 [tool.pytest.ini_options]
-testpaths = ["tests", "baton/tests", "podium/tests"]
+testpaths = ["tests", "baton/tests", "podium/tests", "musical/tests"]
 addopts = "-ra"

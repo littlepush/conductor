@@ -57,6 +57,11 @@ logs/
 # ===== OpenCode 工作区（临时文件禁止提交）=====
 .opencode/
 
+# ===== musical 前端（Node 依赖与调试日志）=====
+# 注意：musical/src/conductor/musical/ 是构建输出目录，提交进 git，不能忽略
+musical/frontend/node_modules/
+npm-debug.log*
+
 # ===== 本地环境与敏感配置 =====
 .env
 .env.*
