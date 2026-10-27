@@ -1,0 +1,193 @@
+
+/* S2 顶栏（50 高，bg-panel + 下边线；几何证据来自 S2.4 PNG 扫描）：
+   Logo Mark17 + CONDUCTOR + / podium 版本号（dim）；
+   右侧：在线徽章（聚合浮层 → S3.1）、调色板皮肤下拉、>_ 终端开关占位（U7 接终端）、⚙ 进 S3。 */
+
+.topbar {
+  flex: none;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  height: 50px;
+  padding: 0 14px;
+  background: var(--bg-panel);
+  border-bottom: 1px solid var(--border-subtle);
+}
+
+.brand {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  min-width: 0;
+  /* 定稿图顶栏墨迹基线：Logo ink 18..35 逻辑 px（S2.4 PNG 扫描），
+     比垂直居中低 ~6px，整组下移对齐 */
+  padding-top: 6px;
+}
+
+.logo {
+  flex: none;
+  color: var(--accent);
+  display: inline-flex;
+}
+
+.brandName {
+  font-family: var(--font-display);
+  font-size: 13px;
+  font-weight: 700;
+  letter-spacing: 3px;
+  color: var(--text-primary);
+}
+
+.version {
+  font-family: var(--font-mono);
+  font-size: 10.5px;
+  color: var(--text-dim);
+}
+
+.spacer {
+  flex: 1;
+}
+
+.actions {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+/* 在线徽章：绿点 + n/m ONLINE 胶囊（S2.4 顶栏右缘）。
+   定稿图里徽章比图标组低 ~10px（18..44，非垂直居中），S2.4 PNG 扫描落值。 */
+.onlineBadge {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  height: 26px;
+  margin-top: 10px;
+  padding: 0 10px;
+  border: 1px solid var(--border-strong);
+  border-radius: var(--radius-pill);
+  background: transparent;
+  font-family: var(--font-mono);
+  font-size: 10px;
+  font-weight: 700;
+  letter-spacing: 1px;
+  color: var(--ok);
+  cursor: pointer;
+}
+
+.onlineBadge:hover {
+  border-color: var(--ok);
+}
+
+.badgeDot {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: var(--ok);
+}
+
+.onlineBadge.partial {
+  color: var(--warn);
+}
+
+.onlineBadge.partial .badgeDot {
+  background: var(--warn);
+}
+
+.onlineBadge.none {
+  color: var(--err);
+}
+
+.onlineBadge.none .badgeDot {
+  background: var(--err);
+}
+
+/* 浮层公共：绝对定位挂触发器下方，不挤压布局（design-spec §一.5） */
+.popover {
+  position: absolute;
+  top: calc(100% + 6px);
+  right: 0;
+  z-index: 40;
+  min-width: 190px;
+  background: var(--bg-elevated);
+  border: 1px solid var(--border-strong);
+  border-radius: var(--radius-ctl);
+  box-shadow: 0 8px 20px #000000aa;
+  padding: 6px;
+}
+
+.popoverTitle {
+  padding: 6px 10px 4px;
+}
+
+.popoverRow {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+  padding: 7px 10px;
+  border: none;
+  border-radius: 3px;
+  background: transparent;
+  font-family: var(--font-mono);
+  font-size: 11px;
+  color: var(--text-primary);
+  cursor: pointer;
+  text-align: left;
+}
+
+.popoverRow:hover {
+  background: var(--accent-soft);
+}
+
+.rowDot {
+  flex: none;
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: var(--ok);
+}
+
+.rowDot.offline {
+  background: var(--err);
+}
+
+.rowName {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+
+.rowMeta {
+  color: var(--text-dim);
+  font-size: 10px;
+}
+
+.rowMeta.offline {
+  color: var(--err);
+}
+
+/* 皮肤下拉的当前项勾 */
+.skinRow {
+  composes: popoverRow;
+}
+
+.skinRow.active {
+  color: var(--accent);
+}
+
+.skinCheck {
+  flex: none;
+  width: 12px;
+}
+
+/* >_ 终端开关的开启态（U7 才接终端本体，U5 只落键位记忆） */
+.terminalActive {
+  color: var(--accent) !important;
+}
+
+.trigger {
+  position: relative;
+  display: inline-flex;
+}

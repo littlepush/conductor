@@ -1,0 +1,164 @@
+
+/* S2 会话头（56 高，bg-base + 下边线；几何证据来自 S2.4 PNG 扫描）：
+   标题 + 服务器 tag + workdir chip（点击复制）+ 模板 chip（→ S3.3）+
+   右侧状态文 + ⋯ 菜单壳（四动作 U6 落地，本期禁用态）。 */
+
+.header {
+  flex: none;
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  height: 56px;
+  padding: 0 14px 0 19px;
+  background: var(--bg-base);
+  border-bottom: 1px solid var(--border-subtle);
+}
+
+.title {
+  flex: none;
+  max-width: 40%;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  font-size: 15px;
+  font-weight: 700;
+  color: var(--text-primary);
+}
+
+.titleDraft {
+  font-style: italic;
+  font-weight: 600;
+}
+
+/* 服务器 tag：图标 + 名（只读标识，navigation.md） */
+.serverTag {
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  height: 26px;
+  padding: 0 10px;
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--radius-ctl);
+  background: var(--bg-panel);
+  font-family: var(--font-mono);
+  font-size: 11px;
+  color: var(--text-secondary);
+}
+
+/* workdir chip：点击复制路径 */
+.workdirChip {
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  max-width: 280px;
+  height: 26px;
+  padding: 0 10px;
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--radius-ctl);
+  background: var(--bg-panel);
+  font-family: var(--font-mono);
+  font-size: 11px;
+  color: var(--text-secondary);
+  cursor: pointer;
+}
+
+.workdirChip:hover {
+  border-color: var(--border-strong);
+  color: var(--text-primary);
+}
+
+.workdirPath {
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+
+/* 模板 chip：accent 描边（草稿已选模板时的焦点态，S2.4） */
+.templateChip {
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  height: 26px;
+  padding: 0 10px;
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--radius-ctl);
+  background: var(--bg-panel);
+  font-family: var(--font-mono);
+  font-size: 11px;
+  color: var(--text-secondary);
+  cursor: pointer;
+}
+
+.templateChip:hover {
+  border-color: var(--accent);
+  color: var(--accent);
+}
+
+.templateChipActive,
+.templateChipActive:hover {
+  border-color: var(--accent);
+  color: var(--accent);
+  background: var(--accent-soft);
+}
+
+.right {
+  flex: 1;
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 12px;
+  min-width: 0;
+}
+
+.statusText {
+  font-family: var(--font-mono);
+  font-size: 11px;
+  color: var(--text-dim);
+}
+
+.statusTextRunning {
+  color: var(--warn);
+}
+
+/* ⋯ 菜单壳（浮层；四动作 U6 落地，本期禁用态按设计稿呈现） */
+.menuTrigger {
+  position: relative;
+  display: inline-flex;
+}
+
+.menu {
+  position: absolute;
+  top: calc(100% + 6px);
+  right: 0;
+  z-index: 40;
+  min-width: 180px;
+  background: var(--bg-elevated);
+  border: 1px solid var(--border-strong);
+  border-radius: var(--radius-ctl);
+  box-shadow: 0 8px 20px #000000aa;
+  padding: 6px;
+}
+
+.menuItem {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+  padding: 7px 10px;
+  border: none;
+  border-radius: 3px;
+  background: transparent;
+  font-family: var(--font-mono);
+  font-size: 11px;
+  color: var(--text-dim);
+  text-align: left;
+  cursor: default;
+  opacity: 0.55;
+}
+
+.menuHint {
+  padding: 6px 10px 2px;
+}

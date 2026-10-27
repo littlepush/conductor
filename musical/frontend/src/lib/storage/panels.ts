@@ -10,6 +10,8 @@ export interface PanelState {
   serverId: string;
   sidebarCollapsed: boolean;
   inspectorCollapsed: boolean;
+  /** >_ 终端面板开关（U5 只落键位记忆，终端本体 U7 接入；旧数据缺该字段按 false 处理） */
+  terminalOpen: boolean;
 }
 
 function isPanelState(value: unknown): value is PanelState {
@@ -24,9 +26,14 @@ function isPanelState(value: unknown): value is PanelState {
   );
 }
 
-/** 读面板折叠状态列表：坏数据返回空数组。 */
+/** 读面板折叠状态列表：坏数据返回空数组；旧条目缺 terminalOpen 时补 false。 */
 export function loadPanelStates(): PanelState[] {
-  return unwrapItems(readJson<unknown>(PANELS_KEY, null), isPanelState) ?? [];
+  const items = unwrapItems(readJson<unknown>(PANELS_KEY, null), isPanelState) ?? [];
+  return items.map((item) => ({
+    ...item,
+    // 旧版本数据没有 terminalOpen 字段（U5 才加入），运行时兜底 false
+    terminalOpen: typeof item.terminalOpen === "boolean" ? item.terminalOpen : false,
+  }));
 }
 
 /** 整体写入（U5 的折叠开关调用）。 */

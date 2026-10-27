@@ -1,0 +1,197 @@
+
+/* S2 输入区（design-spec §二：发送按钮四态定宽 88×29 单槽变形）：
+   四下拉（PROVIDER / AGENT / THOUGHT / TEMPLATE，选项来自 §6 metadata + §11 templates）、
+   附件 chip 行、消息输入盒（独立大盒，非表单字段）、SEND / STOP / QUEUE。
+   几何证据来自 S2.4 PNG 扫描：下拉行高约 27、输入盒高约 50、内容列 800 居中。 */
+
+.composer {
+  flex: none;
+  border-top: 1px solid var(--border-subtle);
+  background: transparent;
+  padding: 14px 0 14px;
+}
+
+.inner {
+  max-width: 800px;
+  margin: 0 auto;
+  padding: 0 16px;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+/* ---------- 四下拉 ---------- */
+
+.selectRow {
+  display: flex;
+  gap: 8px;
+}
+
+.select {
+  flex: 0 1 auto;
+  min-width: 0;
+}
+
+.selectLabel {
+  color: var(--text-dim);
+  letter-spacing: 1px;
+  margin-right: 10px;
+  font-size: 10px;
+}
+
+.selectValue {
+  font-weight: 700;
+}
+
+/* ---------- 附件 ---------- */
+
+.attachRow {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.attachChip {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  height: 24px;
+  padding: 0 4px 0 10px;
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--radius-pill);
+  background: var(--bg-elevated);
+  font-family: var(--font-mono);
+  font-size: 10.5px;
+  color: var(--text-secondary);
+}
+
+.attachChipName {
+  color: var(--text-primary);
+}
+
+.attachChipSize {
+  color: var(--text-dim);
+}
+
+.attachRemove {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 16px;
+  height: 16px;
+  border: none;
+  border-radius: 50%;
+  background: transparent;
+  color: var(--text-dim);
+  cursor: pointer;
+  padding: 0;
+}
+
+.attachRemove:hover {
+  color: var(--err);
+}
+
+/* ---------- 输入盒 + 发送槽 ---------- */
+
+.inputRow {
+  position: relative;
+  display: flex;
+  align-items: center;
+  background: var(--bg-inset);
+  border: 1px solid var(--border-strong);
+  border-radius: var(--radius-ctl);
+  min-height: 50px;
+  padding: 6px 8px 6px 14px;
+}
+
+.inputRow:focus-within {
+  border-color: var(--accent);
+}
+
+.input {
+  flex: 1;
+  min-width: 0;
+  border: none;
+  outline: none;
+  resize: none;
+  background: transparent;
+  font-family: var(--font-body), var(--font);
+  font-size: var(--fs-body);
+  line-height: 1.5;
+  color: var(--text-primary);
+  max-height: 132px;
+  padding: 6px 0;
+}
+
+.input::placeholder {
+  color: var(--text-dim);
+}
+
+.inputActions {
+  flex: none;
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  padding-left: 8px;
+}
+
+/* 行内错误（附件超限 / 发布失败）：输入区上方红字提示 */
+.inlineError {
+  font-family: var(--font-mono);
+  font-size: 10.5px;
+  color: var(--err);
+}
+
+/* ---------- 发送按钮：四态共用 88×29 定宽槽 ---------- */
+
+.sendSlot {
+  flex: none;
+  width: 88px;
+  height: 29px;
+}
+
+.sendButton {
+  width: 88px;
+  height: 29px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  border-radius: var(--radius-ctl);
+  font-family: var(--font-mono);
+  font-size: 10.5px;
+  font-weight: 700;
+  letter-spacing: 1px;
+  cursor: pointer;
+  padding: 0;
+}
+
+/* SEND 禁用 */
+.sendButton:disabled {
+  background: var(--bg-elevated);
+  color: var(--text-dim);
+  border: 1px solid var(--border-subtle);
+  cursor: default;
+}
+
+/* SEND / QUEUE：accent 实心（primary 按钮态） */
+.sendActive {
+  background: var(--accent);
+  color: var(--bg-base);
+  border: 1px solid var(--accent);
+}
+
+.sendActive:hover {
+  border-color: var(--text-primary);
+}
+
+/* STOP：err 描边（取消在途 turn，独立槽位不变宽） */
+.stopButton {
+  background: var(--bg-inset);
+  color: var(--err);
+  border: 1px solid var(--err);
+}
+
+.stopButton:hover {
+  background: var(--err-soft);
+}

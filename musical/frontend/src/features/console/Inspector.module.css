@@ -1,0 +1,184 @@
+
+/* S2 右栏 inspector（296 宽；几何证据来自 S2.4 PNG 扫描）：
+   TURN / FILES 页签 + » 收起；TURN 面板 = 区块标题 + 状态芯片 + 字段行 + tokens 条。
+   FILES 页签壳 U7 才有内容（文件查看），本期空列表。 */
+
+.panel {
+  display: flex;
+  flex-direction: column;
+  height: 100%;
+  min-height: 0;
+}
+
+.tabRow {
+  flex: none;
+  display: flex;
+  align-items: center;
+  gap: 18px;
+  height: 56px;
+  padding: 0 12px 0 16px;
+  border-bottom: 1px solid var(--border-subtle);
+}
+
+.tabs {
+  display: flex;
+  align-items: center;
+  gap: 18px;
+  flex: 1;
+}
+
+.tab {
+  position: relative;
+  border: none;
+  background: transparent;
+  padding: 4px 0;
+  font-family: var(--font-mono);
+  font-size: 10px;
+  font-weight: 700;
+  letter-spacing: 2px;
+  color: var(--text-dim);
+  cursor: pointer;
+}
+
+.tab:hover {
+  color: var(--text-secondary);
+}
+
+.tabActive,
+.tabActive:hover {
+  color: var(--accent);
+}
+
+/* 激活页签的下划线（S2.4：TURN 下方 2px accent 线） */
+.tabActive::after {
+  content: "";
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: -14px;
+  height: 2px;
+  background: var(--accent);
+}
+
+.content {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  padding: 14px 16px;
+}
+
+.sectionTitle {
+  margin-bottom: 10px;
+}
+
+/* 状态芯片：圆点 + 文字，描边盒（S2.4 的 ● DRAFT） */
+.statusChip {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  height: 28px;
+  padding: 0 12px;
+  border: 1px solid var(--border-strong);
+  border-radius: var(--radius-ctl);
+  font-family: var(--font-mono);
+  font-size: 10.5px;
+  font-weight: 700;
+  letter-spacing: 1px;
+  color: var(--text-secondary);
+  margin-bottom: 14px;
+}
+
+.chipDot {
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: var(--text-dim);
+}
+
+.chipDot-ok { background: var(--ok); }
+.chipDot-warn { background: var(--warn); }
+.chipDot-err { background: var(--err); }
+
+/* 字段行：标签左、值右（值省略号截断） */
+.fieldRow {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  height: 30px;
+}
+
+.fieldLabel {
+  flex: none;
+  font-family: var(--font-mono);
+  font-size: 11px;
+  color: var(--text-dim);
+}
+
+.fieldValue {
+  min-width: 0;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  font-family: var(--font-mono);
+  font-size: 11px;
+  color: var(--text-primary);
+  text-align: right;
+}
+
+.fieldValue.dim {
+  color: var(--text-dim);
+}
+
+/* tokens 条区块（设计稿 S2.4：inset 底色圆角块，两行条） */
+.usage {
+  margin-top: 10px;
+  background: var(--bg-inset);
+  border-radius: var(--radius-ctl);
+  padding: 10px 12px;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.usageRow {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+
+.usageLabel {
+  flex: none;
+  width: 66px;
+  font-family: var(--font-mono);
+  font-size: 10.5px;
+  color: var(--text-dim);
+}
+
+.track {
+  flex: 1;
+  height: 6px;
+  border-radius: var(--radius-pill);
+  background: var(--bg-elevated);
+  overflow: hidden;
+}
+
+.fill {
+  height: 100%;
+  border-radius: var(--radius-pill);
+  background: var(--ok);
+}
+
+.usageValue {
+  flex: none;
+  width: 38px;
+  text-align: right;
+  font-family: var(--font-mono);
+  font-size: 10.5px;
+  color: var(--text-primary);
+}
+
+/* FILES 页签空壳 */
+.filesEmpty {
+  padding-top: 8px;
+}

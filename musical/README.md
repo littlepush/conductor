@@ -131,7 +131,7 @@ REST / WS 客户端、本地存储与状态分界的实施约定，代码在 `sr
 | `conductor.servers` | 服务器清单： `{id, name, baseUrl, auth: {type: "none"\|"token"\|"basic", ...}, createdAt}`（S3.1 管理，U4 实施） |
 | `conductor.activeServer` | 当前服务器 id（JSON 字符串） |
 | `conductor.recentWorkdirs` | `{serverId, workdir, usedAt}[]`，上限 20 条，最新在前 |
-| `conductor.panels` | 面板折叠状态（S2 侧栏 / 右栏 inspector，服务器级记忆）：`{serverId, sidebarCollapsed, inspectorCollapsed}[]`。写入方在 U5 落地，S3.5 Storage 页先行提供 CLEAR |
+| `conductor.panels` | 面板折叠状态（S2 侧栏 / 右栏 inspector / >_ 终端开关，服务器级记忆）：`{serverId, sidebarCollapsed, inspectorCollapsed, terminalOpen}[]`。写入方 U5 已落地（`src/stores/panels.ts`），S3.5 Storage 页先行提供 CLEAR；U5 之前写入的旧数据缺 `terminalOpen` 字段，读取时按 false 兜底 |
 
 鉴权凭证按设计存浏览器本地（S3.1）；代码、文档、示例一律不得硬编码真实凭证。
 
@@ -174,6 +174,7 @@ REST / WS 客户端、本地存储与状态分界的实施约定，代码在 `sr
 | `npm run test` | vitest（jsdom 环境，跑 `src/**/*.test.*`） |
 | `npm run visual` | 像素对比：对设计稿定稿图（`designs/web/` 的 PNG） |
 | `npm run visual:self` | 像素对比：对自身历史基线（三皮肤，零漂移回归）；`-- --update` 更新基线 |
+| `npm run visual:layout` | S2 布局尺寸断言（playwright 实测：侧栏 264/52、右面板 296、内容列 800、四布局状态 A/B/C/D） |
 
 ## 第三方依赖
 
@@ -218,6 +219,8 @@ Logo 三件套与图标集的图形**一律从设计稿源文件导出**，不�
 - **新组件图定线规则（纪律）**：组件图首次进对比矩阵时，按 U1 同口径实测噪声地板——跑 `npm run visual` 得实测占比，附 diff 叠层图 + 包围盒核对证据（`--archive` 输出到 `visual/calibration/<里程碑>/`），**通过线 = 地板 + ≤1pp 余量**，写入 `visual/manifest.mjs` 该目标注释与 musical/README 本表；MR 描述附证据经审阅确认后冻结。页面图不分档，一律 1%；
 - **U3 偏差清单（已确认 2026-10-28，U3）**：S3 实测 1.320%（冻结偏差线 1.5%）、S3.5 实测 2.485%（冻结偏差线 2.7%），曾超页面 1% 线，经审阅确认后按偏差线通过。两项布局几何均已逐值对位（卡尺、行高、面板链见 `visual/calibration/u3/README.md`）、结构断言通过；剩余差异集中在小字号文字笔画抗锯齿与图形边缘的亚像素覆盖度（设计稿栅格器与 Chromium 的系统性差异，与 U1 定标确认的噪声形态一致），非布局错位或颜色错误，不涉及设计回流。机制：manifest 目标可带 `deviation` 字段（实测 + 余量），占比落在通过线与偏差线之间时 `npm run visual` 报 `PASS (偏差清单)`，实测占比与 diff 叠层照常输出；超偏差线一律 fail；偏差线随清单冻结，上调须走新的偏差清单；
 - **U4 偏差清单（已确认 2026-10-28，U4）**：S1 实测 1.155%（冻结偏差线 1.5%）、S1.1 1.021%（1.3%）、S1.2 1.182%（1.5%）、**S3.1 2.089%（列位按 PNG 实测整改后复测，2.4%）**、S3.1.1 1.805%（2.1%）、S3.1.2 1.908%（2.2%）。六个目标几何已按 PNG 扫描锚点逐值对位（检查带 cluster 断言全过）；剩余差异为 9–12px 文字笔画与 accent 描边的抗锯齿覆盖度（与 U1/U3 确认形态一致，S3.1 系列与 S3.5 同噪声档位）。证据、整改记录与复现命令见 `visual/calibration/u4/README.md`；偏差线随清单冻结，上调须走新的偏差清单；
+- **U5 组件定标（2026-10-28，U5）**：C-Session_Item 实测地板 11.348%（通过线 = 地板 + 1pp = 12.35%）、C-Logo_Mark_40 实测地板 1.219%（通过线 2.22%）。依据与证据见 `visual/calibration/u5/README.md`；
+- **U5 偏差清单（待审阅确认，U5）**：S2.4 实测 2.616%（拟冻结偏差线 2.9%）。几何已按 PNG 扫描逐值对位、结构断言全过；剩余差异为 CJK 标题字形度量（同 U4 S3.1 已确认形态）与 13–16px 英文标题的字重抗锯齿覆盖度。证据与逐值对位记录见 `visual/calibration/u5/README.md`；
 - **设计债登记（2026-10-28，U4）**：**S3.1.2 探测结果 PNG 从 conductor-web.pen 源改版重新导出**——补 §3.3-④「REST / WS 两行」定稿的 WS 行（设计稿 PNG 早于该定稿；2026-10-28 审阅裁决：两行实现正确，fixture 复刻单行态仅为过渡，像素对比长期对着产品永不展示的单行态会失去验收意义），重导出后复测并更新该图基准与偏差线。**最迟 U9 前完成**；
 - **结构断言（几何错误兜底）**：占比线只管颜色漂移；run.mjs 对每个目标额外做非背景像素包围盒比对（四边容差 3px，U1 实测抗锯齿噪声上限；缺元素、整段错位等真几何错误 ≥8px，躲不掉）。**2026-10-28（U4 审阅整改）新增检查带 cluster 断言**：manifest 目标可声明 `bands`（水平检查带，逻辑 y 区间，可带 x 区间），带内墨迹聚成 cluster 后比对数量与重心（容差 12 物理 px = 6 逻辑 px）——全图包围盒对「内部重分布但四边不变」天然失明（S3.1 列重分布 90px 而四边全过的实证），内部几何（如 S3.1 指标列锚点 570.5/677/745.5/820.5/900.5）由检查带锁定；断言定标证据与 CJK/双色文本的排除依据见 `visual/calibration/u4/README.md`。定标时的关键证据（diff 叠层 + 判定结论）随里程碑入库 `visual/calibration/<里程碑>/` 留档，复现命令见该目录 README；
 - **几何证据纪律（2026-10-28 审阅裁定）**：几何对位证据一律来自设计稿 PNG 的像素扫描（`calibration/u4/scan-geometry.mjs` 同法入库），**禁止转抄文字文档尺寸表**；文档与 PNG 冲突以 PNG 为准并记录；

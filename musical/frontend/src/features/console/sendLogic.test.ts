@@ -1,0 +1,98 @@
+// S2 输入区发送链路纯函数（sendLogic.ts）：发布参数构造、50 MiB 前置拦截、按钮四态。
+
+import { describe, expect, it } from "vitest";
+
+import type { Draft } from "../../stores/draft";
+import {
+  buildTurnParams,
+  findOversizedFiles,
+  MAX_UPLOAD_BYTES,
+  sendButtonState,
+  uploadLimitMessage,
+} from "./sendLogic";
+
+function makeDraft(patch: Partial<Draft> = {}): Draft {
+  return {
+    text: "",
+    attachments: [],
+    provider: null,
+    agent: null,
+    thoughtLevel: null,
+    template: null,
+    workdir: "",
+    updatedAt: 0,
+    ...patch,
+  };
+}
+
+describe("buildTurnParams", () => {
+  it("文本 + 附件 → resource_link 块在前、文本块在后", () => {
+    const draft = makeDraft({
+      text: "  hello  ",
+      attachments: [{ name: "a.txt", uri: "file:///tmp/a.txt", size: 1 }],
+      provider: "opencode",
+      workdir: "~/p",
+    });
+    const params = buildTurnParams(draft);
+    expect(params).toEqual({
+      prompt: [
+        { type: "resource_link", uri: "file:///tmp/a.txt" },
+        { type: "text", text: "hello" },
+      ],
+      provider: "opencode",
+      workdir: "~/p",
+    });
+  });
+
+  it("仅附件也可发送（无文本块）", () => {
+    const params = buildTurnParams(makeDraft({ attachments: [{ name: "a", uri: "u", size: 1 }] }));
+    expect(params?.prompt).toEqual([{ type: "resource_link", uri: "u" }]);
+  });
+
+  it("空文本且无附件 → null", () => {
+    expect(buildTurnParams(makeDraft())).toBeNull();
+    expect(buildTurnParams(makeDraft({ text: "   " }))).toBeNull();
+  });
+
+  it("agent / thought_level / conductor_template 仅在草稿有值时带上", () => {
+    const params = buildTurnParams(
+      makeDraft({ text: "x", agent: "build", thoughtLevel: "high", template: "dev-pipeline" }),
+    );
+    expect(params?.agent).toBe("build");
+    expect(params?.thought_level).toBe("high");
+    expect(params?.conductor_template).toBe("dev-pipeline");
+    const minimal = buildTurnParams(makeDraft({ text: "x" }));
+    expect(minimal).not.toHaveProperty("agent");
+    expect(minimal).not.toHaveProperty("thought_level");
+    expect(minimal).not.toHaveProperty("conductor_template");
+  });
+});
+
+describe("findOversizedFiles", () => {
+  it("超过 50 MiB 的文件被挑出", () => {
+    const ok = new File(["x"], "ok.txt");
+    Object.defineProperty(ok, "size", { value: 1024 });
+    const big = new File(["x"], "big.bin");
+    Object.defineProperty(big, "size", { value: MAX_UPLOAD_BYTES + 1 });
+    expect(findOversizedFiles([ok, big])).toEqual(["big.bin"]);
+    expect(uploadLimitMessage("big.bin")).toContain("big.bin");
+  });
+
+  it("恰好 50 MiB 不拦截", () => {
+    const edge = new File(["x"], "edge.bin");
+    Object.defineProperty(edge, "size", { value: MAX_UPLOAD_BYTES });
+    expect(findOversizedFiles([edge])).toEqual([]);
+  });
+});
+
+describe("sendButtonState", () => {
+  it("无在途：无输入禁用、有输入 SEND", () => {
+    expect(sendButtonState(false, false)).toBe("disabled");
+    expect(sendButtonState(false, true)).toBe("send");
+  });
+
+  it("有在途：无输入 STOP、有输入 QUEUE", () => {
+    expect(sendButtonState(true, false)).toBe("stop");
+    expect(sendButtonState(true, true)).toBe("queue");
+  });
+});

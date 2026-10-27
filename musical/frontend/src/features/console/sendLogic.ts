@@ -1,0 +1,71 @@
+// S2 输入区发送链路纯函数（api.md §4.1 / §4.2 / §6.3 / §15）：
+// - 由草稿构造创建会话 / 追加 turn 的发布参数（text + resource_link 块，附件在前）；
+// - 附件 50 MiB 前置拦截判定（超限文件不发起上传请求，输入区行内提示）。
+// 纯函数便于 vitest 覆盖；网络侧在 Composer 组件里接线。
+
+import type { PromptBlock, TurnParams } from "../../lib/api/types";
+import type { Draft } from "../../stores/draft";
+
+/** 单文件大小上限（api.md §15 服务端 50 MiB；前端前置拦截，设计稿 S2 输入区）。 */
+export const MAX_UPLOAD_BYTES = 50 * 1024 * 1024;
+
+/** 附件超过上限时的行内提示文案。 */
+export function uploadLimitMessage(fileName: string): string {
+  return `${fileName} exceeds the 50 MiB limit`;
+}
+
+/** 过滤出超限的待传文件（返回文件名列表；空 = 全部合法）。 */
+export function findOversizedFiles(files: File[]): string[] {
+  return files.filter((file) => file.size > MAX_UPLOAD_BYTES).map((file) => file.name);
+}
+
+/**
+ * 由草稿构造发布参数：
+ * - prompt 块 = 附件 resource_link 块在前（api.md §6.3 拼接段口径）+ 文本块；
+ * - 无文本且无附件 → null（发送按钮此时为禁用态，不该走到这里）；
+ * - provider / agent / thought_level / conductor_template 仅在草稿有值时带上
+ *   （服务端缺省回退会话缺省值，api.md §4.2）。
+ */
+export function buildTurnParams(draft: Draft): TurnParams | null {
+  const text = draft.text.trim();
+  if (!text && draft.attachments.length === 0) {
+    return null;
+  }
+  const prompt: PromptBlock[] = [
+    ...draft.attachments.map((item) => ({ type: "resource_link", uri: item.uri }) as PromptBlock),
+    ...(text ? [{ type: "text", text } as PromptBlock] : []),
+  ];
+  const params: TurnParams = { prompt };
+  if (draft.provider) {
+    params.provider = draft.provider;
+  }
+  if (draft.workdir.trim()) {
+    params.workdir = draft.workdir.trim();
+  }
+  if (draft.agent) {
+    params.agent = draft.agent;
+  }
+  if (draft.thoughtLevel) {
+    params.thought_level = draft.thoughtLevel;
+  }
+  if (draft.template) {
+    params.conductor_template = draft.template;
+  }
+  return params;
+}
+
+/** 发送按钮四态（design-spec §二：同一个槽位定宽 88×29 单槽变形）。 */
+export type SendButtonState = "disabled" | "send" | "stop" | "queue";
+
+/**
+ * 发送按钮状态推导：
+ * - 有在途 turn：输入框有内容 → QUEUE（发送进排队），无内容 → STOP；
+ * - 无在途 turn：有内容 → SEND，无内容 → SEND（禁用）。
+ * 「有内容」= 文本或附件至少其一。
+ */
+export function sendButtonState(hasRunningTurn: boolean, hasInput: boolean): SendButtonState {
+  if (hasRunningTurn) {
+    return hasInput ? "queue" : "stop";
+  }
+  return hasInput ? "send" : "disabled";
+}

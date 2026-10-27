@@ -1,0 +1,378 @@
+import { useMemo, useRef, useState } from "react";
+import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { useNavigate } from "react-router";
+
+import { IconButton } from "../../components/IconButton";
+import { Icon } from "../../components/icons";
+import { Select, type SelectOption } from "../../components/Select";
+import { appendTurn, createSession } from "../../lib/api/sessions";
+import { cancelTurn } from "../../lib/api/turns";
+import { fetchMetadata } from "../../lib/api/providers";
+import { listTemplates } from "../../lib/api/templates";
+import { uploadFiles } from "../../lib/api/uploads";
+import type { MetadataProviderEntry, ServerEntry, SessionDetail, Template } from "../../lib/api/types";
+import { useFixture } from "../../lib/fixture";
+import { queryKeys } from "../../lib/query";
+import { EMPTY_DRAFT, useDraftStore, type Draft } from "../../stores/draft";
+import type { ConsoleFixture } from "./consoleFixture";
+import {
+  buildTurnParams,
+  findOversizedFiles,
+  sendButtonState,
+  uploadLimitMessage,
+} from "./sendLogic";
+import styles from "./Composer.module.css";
+
+// S2 输入区（navigation.md「S2 输入区」）：
+// - 四下拉（PROVIDER / AGENT / THOUGHT / TEMPLATE）：选项来自 §6 metadata
+//   （带会话 workdir 视角；无会话带草稿/S1 所选 workdir）与 §11 templates；
+// - 📎 附件：单文件 >50 MiB 前置拦截行内提示、不发起请求（api.md §15）；
+//   正常文件 POST /api/uploads → chip（uri 记入草稿，发送时构造 resource_link 块）；
+// - 发送：首个 turn POST /api/sessions 建会话（S2.4 草稿态），之后追加 turn；
+//   忙时发送 → 202 入队（Queue Row 渲染是 U6，本期只正确接收双形态响应）；
+// - STOP 取消在途 turn（POST …/turns/{tid}/cancel）；
+// - 发送按钮四态定宽 88×29（design-spec §二），⏎ 提交。
+
+interface ComposerProps {
+  server: ServerEntry;
+  /** null = 空白草稿页（发送才建会话） */
+  session: SessionDetail | null;
+  draftKey: string;
+}
+
+const OPTION_NONE = "__none__";
+
+/** 格式化文件大小（附件 chip）：12 KB / 348 KB / 2.1 MB。 */
+function formatFileSize(bytes: number): string {
+  if (bytes >= 1_048_576) {
+    return `${(bytes / 1_048_576).toFixed(1)} MB`;
+  }
+  return `${Math.max(1, Math.round(bytes / 1024))} KB`;
+}
+
+export function Composer({ server, session, draftKey }: ComposerProps) {
+  const navigate = useNavigate();
+  const queryClientHook = useQueryClient();
+  const draft = useDraftStore((s) => s.drafts[draftKey]) ?? EMPTY_DRAFT;
+  const updateDraft = useDraftStore((s) => s.updateDraft);
+  const clearDraft = useDraftStore((s) => s.clearDraft);
+
+  const [inlineError, setInlineError] = useState<string | null>(null);
+  const [voiceHint, setVoiceHint] = useState(false);
+  const fileInputRef = useRef<HTMLInputElement>(null);
+  const textareaRef = useRef<HTMLTextAreaElement>(null);
+
+  const fx = useFixture<ConsoleFixture>();
+  const fixtureMetadata = fx.kind === "on" ? (fx.data.metadata ?? null) : null;
+  const fixtureTemplates = fx.kind === "on" ? (fx.data.templates ?? null) : null;
+  const fixturePlaceholder = fx.kind === "on" ? (fx.data.composerPlaceholder ?? null) : null;
+
+  // 会话 workdir 视角：会话页用会话缺省值，草稿页用草稿（S1 所选）workdir
+  const workdir = session?.default_workdir ?? draft.workdir;
+
+  // metadata（§6：providers / agents / thought_levels；fixture 态用固定数据）
+  const metadataQuery = useQuery({
+    queryKey: queryKeys.metadata(server.id, workdir || undefined),
+    enabled: fixtureMetadata === null,
+    staleTime: 60_000,
+    queryFn: () => fetchMetadata(server, workdir || undefined).then((r) => r.data),
+  });
+  const metadata = fixtureMetadata ?? metadataQuery.data ?? null;
+
+  const templatesQuery = useQuery({
+    queryKey: queryKeys.templates(server.id),
+    enabled: fixtureTemplates === null,
+    staleTime: 30_000,
+    queryFn: () => listTemplates(server),
+  });
+
+  const providers: MetadataProviderEntry[] = metadata?.providers ?? [];
+  const currentProvider = providers.find((p) => p.provider === draft.provider) ?? null;
+
+  // ---------- 四下拉选项 ----------
+  const providerOptions: SelectOption[] = providers.map((p) => ({
+    value: p.provider,
+    label: p.provider,
+    disabled: !p.ok,
+  }));
+
+  const agentOptions: SelectOption[] = useMemo(() => {
+    const list: SelectOption[] = [{ value: OPTION_NONE, label: "auto" }];
+    const entries = (currentProvider?.agents ?? []).filter((a) => a.kind === "primary");
+    return list.concat(entries.map((a) => ({ value: a.id, label: a.name })));
+  }, [currentProvider]);
+
+  const thoughtOptions: SelectOption[] = useMemo(() => {
+    const entries = currentProvider?.thought_levels ?? [];
+    return entries.map((t) => ({ value: t.value, label: t.name }));
+  }, [currentProvider]);
+
+  const templateOptions: SelectOption[] = useMemo(() => {
+    const list: Template[] = fixtureTemplates ?? templatesQuery.data?.items ?? [];
+    const base: SelectOption[] = [{ value: OPTION_NONE, label: "none (single agent)" }];
+    return base.concat(list.map((t) => ({ value: t.name, label: `${t.name} v${t.version}` })));
+  }, [fixtureTemplates, templatesQuery.data]);
+
+  const patchDraft = (patch: Partial<Omit<Draft, "updatedAt">>) => {
+    setInlineError(null);
+    updateDraft(draftKey, patch);
+  };
+
+  // ---------- 发送 ----------
+  const hasRunningTurn = session?.active_turn != null;
+  const hasInput = draft.text.trim() !== "" || draft.attachments.length > 0;
+  const buttonState = sendButtonState(hasRunningTurn, hasInput);
+
+  const invalidateSessions = () =>
+    queryClientHook.invalidateQueries({ queryKey: [server.id, "sessions"] });
+
+  const sendMutation = useMutation({
+    mutationFn: async () => {
+      const params = buildTurnParams(draft);
+      if (!params) {
+        throw new Error("empty prompt");
+      }
+      if (!session) {
+        return createSession(server, params);
+      }
+      // 追加 turn（忙时 202 入队，双形态响应都视为成功提交）
+      await appendTurn(server, session.session_id, params);
+      return { session_id: session.session_id };
+    },
+    onSuccess: (result) => {
+      clearDraft(draftKey);
+      setInlineError(null);
+      void invalidateSessions();
+      if (!session) {
+        // 空白草稿：发送成功才建会话（POST /api/sessions），跳到会话页
+        navigate(`/session/${encodeURIComponent(result.session_id)}?server=${server.id}`);
+      }
+    },
+    onError: (error) => {
+      setInlineError(error instanceof Error ? error.message : String(error));
+    },
+  });
+
+  const stopMutation = useMutation({
+    mutationFn: () => {
+      if (!session?.active_turn) {
+        throw new Error("no active turn");
+      }
+      return cancelTurn(server, session.session_id, session.active_turn.turn_id);
+    },
+    onSuccess: () => {
+      void invalidateSessions();
+      void queryClientHook.invalidateQueries({
+        queryKey: queryKeys.session(server.id, session?.session_id ?? ""),
+      });
+    },
+    onError: (error) => {
+      setInlineError(error instanceof Error ? error.message : String(error));
+    },
+  });
+
+  const handleSend = () => {
+    if (buttonState === "disabled" || buttonState === "stop") {
+      return;
+    }
+    sendMutation.mutate();
+  };
+
+  const handleStop = () => {
+    stopMutation.mutate();
+  };
+
+  // ---------- 附件 ----------
+  const handlePickFiles = (files: FileList | null) => {
+    if (!files || files.length === 0) {
+      return;
+    }
+    const picked = Array.from(files);
+    const oversized = findOversizedFiles(picked);
+    if (oversized.length > 0) {
+      // 前置拦截：不发起任何请求
+      setInlineError(uploadLimitMessage(oversized[0]));
+      return;
+    }
+    uploadFiles(server, picked)
+      .then((result) => {
+        setInlineError(null);
+        updateDraft(draftKey, {
+          attachments: [
+            ...draft.attachments,
+            ...result.items.map((item) => ({ name: item.name, uri: item.uri, size: item.size })),
+          ],
+        });
+      })
+      .catch((error: unknown) => {
+        setInlineError(error instanceof Error ? error.message : String(error));
+      });
+  };
+
+  // ---------- 输入盒自动长高 ----------
+  const autoGrow = () => {
+    const el = textareaRef.current;
+    if (!el) {
+      return;
+    }
+    el.style.height = "0";
+    el.style.height = `${Math.min(el.scrollHeight, 132)}px`;
+  };
+
+  const placeholder = fixturePlaceholder ??
+    (session ? "Type a message… turn running · send queues it" : "Type the first message… ⏎ send creates the session");
+
+  return (
+    <div className={styles.composer}>
+      <div className={styles.inner} data-layout="content-col">
+        {inlineError && (
+          <div className={styles.inlineError} role="alert">
+            ✕ {inlineError}
+          </div>
+        )}
+        {voiceHint && (
+          <div className={styles.inlineError} role="status">
+            voice input is not available in this browser
+          </div>
+        )}
+
+        <div className={styles.selectRow}>
+          <Select
+            className={styles.select}
+            value={draft.provider}
+            options={providerOptions}
+            placeholder="provider"
+            prefix={<span className={`${styles.selectLabel} text-field-label`}>PROVIDER</span>}
+            onChange={(value) => {
+              // 换 provider 后 agent / thought 回退到新 provider 的缺省
+              const entry = providers.find((p) => p.provider === value) ?? null;
+              const defaultAgent = entry?.agents?.find((a) => a.kind === "primary" && a.default) ?? null;
+              const defaultThought = entry?.thought_levels?.find((t) => t.default) ?? null;
+              patchDraft({
+                provider: value,
+                agent: defaultAgent ? defaultAgent.id : null,
+                thoughtLevel: defaultThought ? defaultThought.value : null,
+              });
+            }}
+          />
+          <Select
+            className={styles.select}
+            value={draft.agent ?? OPTION_NONE}
+            options={agentOptions}
+            disabled={!draft.provider}
+            prefix={<span className={`${styles.selectLabel} text-field-label`}>AGENT</span>}
+            onChange={(value) => patchDraft({ agent: value === OPTION_NONE ? null : value })}
+          />
+          <Select
+            className={styles.select}
+            value={draft.thoughtLevel ?? ""}
+            options={thoughtOptions}
+            placeholder="default"
+            disabled={!draft.provider}
+            prefix={<span className={`${styles.selectLabel} text-field-label`}>THOUGHT</span>}
+            onChange={(value) => patchDraft({ thoughtLevel: value })}
+          />
+          <Select
+            className={styles.select}
+            value={draft.template ?? OPTION_NONE}
+            options={templateOptions}
+            forceFocus={fx.kind === "on"}
+            prefix={<span className={`${styles.selectLabel} text-field-label`}>TEMPLATE</span>}
+            onChange={(value) => patchDraft({ template: value === OPTION_NONE ? null : value })}
+          />
+        </div>
+
+        {draft.attachments.length > 0 && (
+          <div className={styles.attachRow}>
+            {draft.attachments.map((item) => (
+              <span key={item.uri} className={styles.attachChip}>
+                <Icon name="paperclip" size={11} />
+                <span className={styles.attachChipName}>{item.name}</span>
+                <span className={styles.attachChipSize}>{formatFileSize(item.size)}</span>
+                <button
+                  type="button"
+                  className={styles.attachRemove}
+                  aria-label={`Remove ${item.name}`}
+                  onClick={() =>
+                    patchDraft({
+                      attachments: draft.attachments.filter((a) => a.uri !== item.uri),
+                    })
+                  }
+                >
+                  <Icon name="x" size={10} />
+                </button>
+              </span>
+            ))}
+          </div>
+        )}
+
+        <div className={styles.inputRow}>
+          <textarea
+            ref={textareaRef}
+            className={styles.input}
+            rows={1}
+            value={draft.text}
+            placeholder={placeholder}
+            aria-label="Message"
+            onChange={(event) => {
+              patchDraft({ text: event.target.value });
+              autoGrow();
+            }}
+            onKeyDown={(event) => {
+              if (event.key === "Enter" && !event.shiftKey) {
+                event.preventDefault();
+                handleSend();
+              }
+            }}
+          />
+          <div className={styles.inputActions}>
+            <input
+              ref={fileInputRef}
+              type="file"
+              multiple
+              style={{ display: "none" }}
+              aria-hidden
+              onChange={(event) => {
+                handlePickFiles(event.target.files);
+                event.target.value = "";
+              }}
+            />
+            <IconButton icon="paperclip" size={15} label="Attach files" onClick={() => fileInputRef.current?.click()} />
+            <IconButton
+              icon="mic"
+              size={15}
+              label="Voice input"
+              onClick={() => {
+                setVoiceHint(true);
+                window.setTimeout(() => setVoiceHint(false), 3000);
+              }}
+            />
+            <span className={styles.sendSlot}>
+              {buttonState === "stop" ? (
+                <button
+                  type="button"
+                  className={`${styles.sendButton} ${styles.stopButton}`}
+                  disabled={stopMutation.isPending}
+                  onClick={handleStop}
+                >
+                  <Icon name="square" size={10} />
+                  STOP
+                </button>
+              ) : (
+                <button
+                  type="button"
+                  className={`${styles.sendButton} ${buttonState === "disabled" ? "" : styles.sendActive}`}
+                  disabled={buttonState === "disabled" || sendMutation.isPending}
+                  onClick={handleSend}
+                >
+                  <Icon name="send-horizontal" size={12} />
+                  {buttonState === "queue" ? "QUEUE" : "SEND"}
+                </button>
+              )}
+            </span>
+          </div>
+        </div>
+      </div>
+    </div>
+  );
+}

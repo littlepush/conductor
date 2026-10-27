@@ -19,11 +19,15 @@ interface SelectProps {
   onChange: (value: string) => void;
   disabled?: boolean;
   placeholder?: string;
+  /** 值前面的固定前缀（如 S2 输入区下拉的 PROVICER 标签），随控件盒渲染。 */
+  prefix?: React.ReactNode;
+  /** 强制 focus 视觉态（accent 描边）：像素对比的 fixture 态复刻设计稿「打开中」形态用。 */
+  forceFocus?: boolean;
   className?: string;
   style?: React.CSSProperties;
 }
 
-export function Select({ value, options, onChange, disabled = false, placeholder, className, style }: SelectProps) {
+export function Select({ value, options, onChange, disabled = false, placeholder, prefix, forceFocus = false, className, style }: SelectProps) {
   const [open, setOpen] = useState(false);
   const rootRef = useRef<HTMLDivElement>(null);
 
@@ -42,7 +46,7 @@ export function Select({ value, options, onChange, disabled = false, placeholder
   const current = options.find((o) => o.value === value) ?? null;
   const fieldClasses = [
     styles.field,
-    open ? styles.focus : "",
+    open || forceFocus ? styles.focus : "",
     disabled ? styles.disabled : "",
     className ?? "",
   ]
@@ -61,6 +65,7 @@ export function Select({ value, options, onChange, disabled = false, placeholder
         }}
       >
         <span className={`${styles.value} ${current ? "" : styles.placeholder}`}>
+          {prefix}
           {current ? current.label : (placeholder ?? "—")}
         </span>
         <Icon name="chevron-down" size={11} />

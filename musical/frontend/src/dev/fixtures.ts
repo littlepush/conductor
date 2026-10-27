@@ -8,9 +8,11 @@ import type { ServerEntry } from "../lib/api/types";
 import type { MetadataAgentEntry, MetadataCommandEntry, MetadataEnvelope, MetadataModelEntry, MetadataSkillEntry, MetadataThoughtLevelEntry, ProviderSummary, StatsResponse } from "../lib/api/types";
 import type { FixtureName } from "../lib/fixture";
 import type { FixtureHealth } from "../features/settings/hooks";
+import type { ConsoleFixture } from "../features/console/consoleFixture";
 import type { OpenSessionFixture } from "../features/open-session/OpenSessionModal";
 import type { ServersPageFixture } from "../pages/settings/ServersPage";
 import { saveRecentWorkdirs } from "../lib/storage/recentWorkdirs";
+import { DRAFT_KEY_BLANK, useDraftStore } from "../stores/draft";
 import { useOpenSessionStore } from "../stores/openSession";
 import { useServersStore } from "../stores/servers";
 import { useUiStore } from "../stores/ui";
@@ -332,6 +334,193 @@ export interface StorageFixtureData {
   statsByDays: Record<"7" | "30", StatsResponse>;
 }
 
+// ---------- U5：S2 任务执行台骨架（s2-4 空白草稿态） ----------
+// 三台服务器（local 在线 12ms / devbox 在线 48ms / gpu-01 离线）+ 空白草稿条目，
+// 复刻 S2.4 定稿图：侧栏 8 会话（local 4 + devbox 2 + gpu-01 2 缓存）、
+// 四下拉（PROVIDER opencode / AGENT auto / THOUGHT high / TEMPLATE none）、
+// 输入区占位、右栏 TURN 面板（DRAFT + tokens 条）、空态 Logo Mark40。
+
+/** 相对当前时刻构造 ISO 时间（条目右侧相对时间标签的数据源）。 */
+function isoMinutesAgo(minutes: number): string {
+  return new Date(Date.now() - minutes * 60_000).toISOString();
+}
+
+/** 昨天正午（日历差恒为 1 天 → 标签 "昨天"）。 */
+function isoYesterdayNoon(): string {
+  const now = new Date();
+  return new Date(now.getFullYear(), now.getMonth(), now.getDate() - 1, 12, 0, 0).toISOString();
+}
+
+/** 最近的一个周一正午（标签 "周一"）；今天/昨天是周一时取再上一周，避免撞 "昨天"。 */
+function isoLastMondayNoon(): string {
+  const now = new Date();
+  const daysSinceMonday = (now.getDay() + 6) % 7;
+  const back = daysSinceMonday >= 2 ? daysSinceMonday : daysSinceMonday + 7;
+  return new Date(now.getFullYear(), now.getMonth(), now.getDate() - back, 12, 0, 0).toISOString();
+}
+
+/** 造一个在途 turn 快照（api.md §4.3 active_turn 形态；只填渲染关心的字段）。 */
+function makeTurn(overrides: Partial<import("../lib/api/types").Turn>): import("../lib/api/types").Turn {
+  return {
+    turn_id: "tn_fixture",
+    session_id: "",
+    provider: "opencode",
+    agent: null,
+    thought_level: null,
+    workdir: "~/Projects/conductor",
+    status: "running",
+    stop_reason: null,
+    exit_code: null,
+    baton_instance: null,
+    baton_version: null,
+    agent_session_id: null,
+    error_code: null,
+    error_message: null,
+    created_at: isoMinutesAgo(5),
+    started_at: null,
+    finished_at: null,
+    duration_ms: null,
+    usage: null,
+    prompt_summary: null,
+    open_tool_calls: null,
+    mode: "",
+    template_name: null,
+    template_version: null,
+    response: null,
+    resumed_from: null,
+    wait_kind: null,
+    waiting_request: null,
+    steps_total: 1,
+    ...overrides,
+  };
+}
+
+function fixtureSession(
+  sessionId: string,
+  title: string,
+  provider: string,
+  workdir: string,
+  updatedAt: string,
+  activeTurn: import("../lib/api/types").Turn | null,
+): import("../lib/api/types").SessionItem {
+  return {
+    session_id: sessionId,
+    title,
+    default_provider: provider,
+    default_workdir: workdir,
+    created_at: updatedAt,
+    updated_at: updatedAt,
+    active_turn: activeTurn,
+  };
+}
+
+/** S2.4 侧栏会话（圆点：dev-pipeline 在途橙、review 失败红、其余绿、ACP 灰见偏差注）。 */
+const FIXTURE_S2_SESSIONS: Record<string, import("../lib/api/types").SessionItem[]> = {
+  srv_local: [
+    fixtureSession(
+      "cs_dev_pipeline",
+      "dev-pipeline: 支付模块重构",
+      "opencode",
+      "~/Projects/conductor",
+      isoMinutesAgo(0.5),
+      makeTurn({ turn_id: "tn_01J9X4KM", status: "running", template_name: "dev-pipeline", template_version: 3 }),
+    ),
+    fixtureSession("cs_ws_reconnect", "修复 podium WS 断线重连", "opencode", "~/Projects/conductor", isoMinutesAgo(70), null),
+    fixtureSession("cs_review_baton", "review baton 上报协议实现", "claude", "~/Projects/conductor", isoMinutesAgo(190), makeTurn({ status: "failed" })),
+    fixtureSession("cs_checklist", "整理发布 checklist v0.2", "kimi", "~/work/release", isoYesterdayNoon(), null),
+  ],
+  srv_devbox: [
+    fixtureSession("cs_acp", "调研 ACP elicitation 形态", "opencode", "~/Projects/baton", isoYesterdayNoon(), null),
+    fixtureSession("cs_package", "podium 打包验证脚本", "zcode", "~/Projects/conductor", isoLastMondayNoon(), null),
+  ],
+  srv_gpu01: [
+    fixtureSession("cs_gpu_a", "gpu-01 cached session A", "opencode", "~/work/gpu", isoYesterdayNoon(), null),
+    fixtureSession("cs_gpu_b", "gpu-01 cached session B", "opencode", "~/work/gpu", isoLastMondayNoon(), null),
+  ],
+};
+
+/** S2.4 输入区四下拉的 metadata（opencode 为主：agents primary + thought 四档，high 默认）。 */
+const FIXTURE_S2_METADATA: import("../lib/api/types").MetadataEnvelope = {
+  baton_version: "1.0.0",
+  generated_at: "2026-10-27T10:00:00",
+  providers: [
+    {
+      provider: "opencode",
+      ok: true,
+      agent: { name: "OpenCode", version: "2.0.18" },
+      scope: { mode: "global", workdir: null },
+      duration_ms: 1200,
+      models: modelEntries(20),
+      agents: [
+        { id: "build", name: "build", kind: "primary", description: "", source: "fixture", default: true },
+        { id: "review", name: "review", kind: "primary", description: "", source: "fixture" },
+        { id: "explore", name: "explore", kind: "subagent", description: "", source: "fixture" },
+      ],
+      skills: skillEntries(8),
+      commands: commandEntries(2),
+      thought_levels: [
+        { value: "low", name: "low", source: "fixture" },
+        { value: "medium", name: "medium", source: "fixture" },
+        { value: "high", name: "high", source: "fixture", default: true },
+        { value: "xhigh", name: "xhigh", source: "fixture" },
+      ],
+    },
+    {
+      provider: "claude",
+      ok: true,
+      agent: { name: "Claude Code", version: "2.1.7" },
+      scope: { mode: "global", workdir: null },
+      duration_ms: 900,
+      models: modelEntries(6),
+      agents: agentEntries(2),
+      skills: skillEntries(3),
+      commands: commandEntries(14),
+      thought_levels: thoughtEntries(3),
+    },
+    {
+      provider: "kimi",
+      ok: true,
+      agent: { name: "Kimi Code CLI", version: "2.1.1" },
+      scope: { mode: "global", workdir: null },
+      duration_ms: 800,
+      models: modelEntries(4),
+      agents: agentEntries(1),
+      skills: skillEntries(0),
+      commands: commandEntries(6),
+      thought_levels: thoughtEntries(2),
+    },
+  ],
+};
+
+const FIXTURE_S2_TEMPLATES: import("../lib/api/types").Template[] = [
+  {
+    name: "dev-pipeline",
+    version: 3,
+    body: {},
+    created_at: "2026-10-20T09:00:00",
+    updated_at: "2026-10-25T14:00:00",
+    warnings: [],
+  },
+];
+
+/** 注入 S2.4 空白草稿（四下拉取值 + workdir；会话头发送时才建立）。 */
+function seedS2Draft(): void {
+  useDraftStore.setState({
+    drafts: {
+      [DRAFT_KEY_BLANK]: {
+        text: "",
+        attachments: [],
+        provider: "opencode",
+        agent: null,
+        thoughtLevel: "high",
+        template: null,
+        workdir: "~/Projects/conductor",
+        updatedAt: Date.now(),
+      },
+    },
+  });
+}
+
 // ---------- fixture 注册表 ----------
 
 const FIXTURES: Record<FixtureName, () => FixtureEntry<unknown>> = {
@@ -437,6 +626,30 @@ const FIXTURES: Record<FixtureName, () => FixtureEntry<unknown>> = {
       },
     } satisfies ServersPageFixture,
     apply: seedServersU4,
+  }),
+  // ---------- U5：S2.4 空白草稿态（任务执行台骨架像素对比目标） ----------
+  "s2-4": () => ({
+    data: {
+      health: FIXTURE_HEALTH_U4,
+      sessionsByServer: FIXTURE_S2_SESSIONS,
+      metadata: FIXTURE_S2_METADATA,
+      templates: FIXTURE_S2_TEMPLATES,
+      draft: null,
+      draftTemplateChip: "dev-pipeline v3",
+      inspector: {
+        status: { label: "DRAFT", tone: "dim" },
+        turnId: "– (assigned on send)",
+        template: "dev-pipeline v3",
+        started: "–",
+        duration: "–",
+        usage: { input: 12400, output: 3100 },
+      },
+      composerPlaceholder: "Type the first message… ⏎ send creates the session",
+    } satisfies ConsoleFixture,
+    apply: () => {
+      seedServersU4();
+      seedS2Draft();
+    },
   }),
 };
 

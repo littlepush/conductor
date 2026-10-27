@@ -187,6 +187,39 @@ export const TARGETS = [
     // U1 定标实测渲染器抗锯齿噪声地板 ≈ 2.7%（musical/README「视觉对比」一节），冻结
     budget: 0.03,
   },
+  // ---------- U5：S2 任务执行台骨架 ----------
+  {
+    name: "S2.4",
+    kind: "page",
+    hash: "/",
+    fixture: "s2-4",
+    benchmark: "designs/web/screens/S2.4-任务执行台-空白draft.png",
+    // 通过线：差异占比 ≤ 1%（方案 §4.7-4）
+    budget: 0.01,
+    // 偏差清单（待审阅确认，U5）：实测 2.616%，拟冻结偏差线 2.9%。依据与证据见
+    // visual/calibration/u5/README.md（几何逐值对位记录 + diff 叠层；剩余差异为
+    // CJK 标题字形度量与小号文字抗锯齿，同 U4 S3.1 已确认噪声形态）。
+    deviation: 0.029,
+  },
+  {
+    name: "C-Session_Item",
+    kind: "component",
+    hash: "/_dev/component/session-item",
+    benchmark: "designs/web/components/C-Session_Item.png",
+    // U5 首次进矩阵定标：实测噪声地板 11.348%（小画布上 13px 标题 + 9.5px mono 的
+    // 抗锯齿占比被 237×55 小分母放大，与 C-Field_Row 5.1% / C-Skin_Preview 8.5% 同形态）。
+    // 通过线 = 地板 + 1pp 余量。证据见 visual/calibration/u5/
+    budget: 0.1235,
+  },
+  {
+    name: "C-Logo_Mark_40",
+    kind: "component",
+    hash: "/_dev/component/logo-mark-40",
+    benchmark: "designs/web/components/C-Logo_Mark_40.png",
+    // U5 首次进矩阵定标：实测噪声地板 1.219%（Logo 图形边缘抗锯齿）。
+    // 通过线 = 地板 + 1pp 余量。证据见 visual/calibration/u5/
+    budget: 0.0222,
+  },
 ];
 
 // 自身基线回归（visual:self）：三套皮肤各自一张基线，存

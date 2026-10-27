@@ -1,0 +1,70 @@
+
+/* S2 任务执行台外壳（design-spec §二 布局状态；几何取值证据来自
+   S2.4 定稿图 PNG 像素扫描，见 visual/calibration/u5/）：
+   - 顶栏 50 高，全局区域，不含布局按钮；
+   - 侧栏 264 宽（收起为 52 图标窄栏），右边线 border-subtle；
+   - 右栏 inspector 296 宽（收起为 12 宽边条），左边线 border-subtle；
+   - 中列 bg-base 全宽，内容列（消息 / 输入）max 800 在列内水平居中；
+   - 折叠只扩留白，内容列宽度不变（S0.2 D：超宽屏 chrome 全宽、内容 800 居中）。 */
+
+.shell {
+  display: flex;
+  flex-direction: column;
+  height: 100%;
+  overflow: hidden;
+  background: var(--bg-base);
+}
+
+.body {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+}
+
+/* ---------- 侧栏 ---------- */
+
+.sidebar {
+  flex: none;
+  width: 264px;
+  display: flex;
+  flex-direction: column;
+  background: var(--bg-panel);
+  border-right: 1px solid var(--border-subtle);
+}
+
+.sidebarCollapsed {
+  width: 52px;
+}
+
+/* ---------- 中列 ---------- */
+
+.main {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  background: var(--bg-base);
+}
+
+/* ---------- 右栏 inspector ---------- */
+
+.inspector {
+  flex: none;
+  width: 296px;
+  display: flex;
+  flex-direction: column;
+  background: var(--bg-panel);
+  border-left: 1px solid var(--border-subtle);
+}
+
+/* 右栏收起后的边条：只有一条 « 展开按钮（S0.2 C 状态） */
+.inspectorStrip {
+  flex: none;
+  width: 12px;
+  background: var(--bg-panel);
+  border-left: 1px solid var(--border-subtle);
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  padding-top: 8px;
+}

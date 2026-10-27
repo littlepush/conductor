@@ -12,6 +12,8 @@ export interface Draft {
   provider: string | null;
   agent: string | null;
   thoughtLevel: string | null;
+  /** 编排模板名（null = none (single agent)，api.md §4.1 conductor_template） */
+  template: string | null;
   workdir: string;
   /** 更新时刻（毫秒时间戳），页签列表排序用 */
   updatedAt: number;
@@ -27,10 +29,18 @@ function emptyDraft(): Draft {
     provider: null,
     agent: null,
     thoughtLevel: null,
+    template: null,
     workdir: "",
     updatedAt: Date.now(),
   };
 }
+
+/**
+ * 空草稿常量：selector 场景（useDraftStore((s) => s.drafts[key]) ?? EMPTY_DRAFT）用，
+ * 避免在 selector 里调用 getDraft() 返回新对象引用导致 zustand 无限重渲染。
+ * updatedAt 为模块加载时刻——空草稿不渲染时间标签，无影响。
+ */
+export const EMPTY_DRAFT: Draft = emptyDraft();
 
 interface DraftState {
   /** 按页签键存放（blank 或 sessionId） */

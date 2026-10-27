@@ -62,3 +62,27 @@ export function formatLastSeen(fromTs: number, nowTs: number = Date.now()): stri
   if (hours < 24) return `${hours}h ago`;
   return `${Math.floor(hours / 24)}d ago`;
 }
+
+/**
+ * 会话条目的相对时间（S2 侧栏 Session Item 右侧，复刻设计稿口径）：
+ * 1 分钟内 "now"，1 小时内 "Nm"，24 小时内 "Nh"，昨天 "昨天"，更早 "周N"（周一..周日）。
+ * 设计稿示例：now / 1h / 3h / 昨天 / 周一（S2.4 侧栏）。
+ */
+export function formatRelativeDay(iso: string, now: Date = new Date()): string {
+  const date = new Date(iso);
+  if (Number.isNaN(date.getTime())) {
+    return "";
+  }
+  const diffMs = now.getTime() - date.getTime();
+  const minutes = Math.floor(diffMs / 60_000);
+  if (minutes < 1) return "now";
+  if (minutes < 60) return `${minutes}m`;
+  // 日历意义上的「昨天」优先于小时数（昨天 20:00 到现在 06:00 是 10h，但标签仍应为「昨天」）
+  const dayStart = (d: Date) => new Date(d.getFullYear(), d.getMonth(), d.getDate()).getTime();
+  const dayDiff = Math.round((dayStart(now) - dayStart(date)) / 86_400_000);
+  if (dayDiff === 1) return "昨天";
+  const hours = Math.floor(minutes / 60);
+  if (hours < 24) return `${hours}h`;
+  const weekdays = ["周日", "周一", "周二", "周三", "周四", "周五", "周六"];
+  return weekdays[date.getDay()];
+}

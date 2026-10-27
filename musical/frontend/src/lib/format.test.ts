@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 
-import { formatDeltaPct, formatElapsed, formatGeneratedAt, formatLastSeen, formatSessionTime, formatTokenCount } from "./format";
+import { formatDeltaPct, formatElapsed, formatGeneratedAt, formatLastSeen, formatRelativeDay, formatSessionTime, formatTokenCount } from "./format";
 
 describe("formatTokenCount", () => {
   it("百万级缩略到 M（两位小数去尾零）", () => {
@@ -70,5 +70,29 @@ describe("formatLastSeen", () => {
 
   it("不足 1 分钟 just now", () => {
     expect(formatLastSeen(now - 10_000, now)).toBe("just now");
+  });
+});
+
+describe("formatRelativeDay", () => {
+  // 固定「现在」为 2026-10-28（周三）14:00 本地时间
+  const now = new Date(2026, 9, 28, 14, 0, 0);
+
+  it("1 分钟内 now / 小时内 Nm / 24 小时内 Nh", () => {
+    expect(formatRelativeDay(new Date(2026, 9, 28, 13, 59, 30).toISOString(), now)).toBe("now");
+    expect(formatRelativeDay(new Date(2026, 9, 28, 13, 30, 0).toISOString(), now)).toBe("30m");
+    expect(formatRelativeDay(new Date(2026, 9, 28, 11, 0, 0).toISOString(), now)).toBe("3h");
+  });
+
+  it("日历昨天 → 昨天", () => {
+    expect(formatRelativeDay(new Date(2026, 9, 27, 12, 0, 0).toISOString(), now)).toBe("昨天");
+  });
+
+  it("更早 → 周N", () => {
+    // 2026-10-26 是周一
+    expect(formatRelativeDay(new Date(2026, 9, 26, 12, 0, 0).toISOString(), now)).toBe("周一");
+  });
+
+  it("坏数据返回空串", () => {
+    expect(formatRelativeDay("not-a-date", now)).toBe("");
   });
 });

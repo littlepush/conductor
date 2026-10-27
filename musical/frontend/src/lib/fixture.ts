@@ -6,7 +6,7 @@
 import { useEffect, useState } from "react";
 
 /** 全部 fixture 名（新增 fixture 时在这里登记）。 */
-export const FIXTURE_NAMES = ["about", "appearance", "providers", "storage", "s1", "s1-1", "s1-2", "s3-1", "s3-1-1", "s3-1-2"] as const;
+export const FIXTURE_NAMES = ["about", "appearance", "providers", "storage", "s1", "s1-1", "s1-2", "s3-1", "s3-1-1", "s3-1-2", "s2-4"] as const;
 export type FixtureName = (typeof FIXTURE_NAMES)[number];
 
 /** 读取当前 URL 的 fixture 参数；没有或名字不认识时返回 null。 */

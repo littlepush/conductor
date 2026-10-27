@@ -1,0 +1,159 @@
+/* C-Session_Item（components.md 定稿 236 × 54；基准图 C-Session_Item.png 474×110 @2x）：
+   状态圆点 + 标题行（标题 + 悬浮 / 焦点出现的关闭 ×）+ 元信息行（服务商 · 工作目录 · 时间）。
+   四种状态用圆点颜色区分（sessionStatus.ts）。
+   状态呈现（两张定稿图并读，2026-10-28 U5 实施裁决定档）：
+   - 选中（S2.4 页面定稿）：accent-soft 填充圆角块，无描边；
+   - 焦点（C-Session_Item 组件定稿）：accent 描边、无填充（design-spec §三：
+     focus 用描边提亮）——组件预览页用 autofocus 呈现该态。
+   几何取值证据：基准图 PNG 扫描（文字基线、meta 缩进、字号）+ S2.4 页面扫描。 */
+
+.item {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  width: 100%;
+  height: 54px;
+  padding: 5px 8px 0 8px;
+  border: 1px solid transparent;
+  border-radius: 8px;
+  background: transparent;
+  text-align: left;
+  cursor: pointer;
+  font-family: var(--font-body);
+  outline: none;
+}
+
+.item:hover {
+  background: var(--glass-fill);
+}
+
+/* 选中态：填充（S2.4 页面定稿形态） */
+.selected,
+.selected:hover {
+  background: var(--accent-soft);
+}
+
+/* 焦点态：accent 描边、无填充（design-spec §三：focus 用描边提亮） */
+.item:focus-visible {
+  background: transparent;
+  border-color: var(--accent);
+}
+
+/* 描边呈现（C-Session_Item 组件定稿图）：accent 边框、× 常显 */
+.framed,
+.framed:hover {
+  background: transparent;
+  border-color: var(--accent);
+}
+
+.framed .close {
+  display: inline-flex;
+}
+
+/* 标题行 */
+.titleRow {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  height: 22px;
+}
+
+.dot {
+  flex: none;
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  margin-left: 2px;
+}
+
+.dot-ok { background: var(--ok); }
+.dot-warn { background: var(--warn); }
+.dot-err { background: var(--err); }
+.dot-dim { background: var(--text-dim); }
+
+.title {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  font-size: var(--fs-body);
+  font-weight: 600;
+  color: var(--text-primary);
+}
+
+/* 空白草稿条目标题为斜体（设计稿 S2.4） */
+.draftTitle {
+  font-style: italic;
+}
+
+/* 关闭 ×：默认隐藏，悬浮 / 焦点条目时出现（navigation.md「session 条目 ×（悬浮出现）」） */
+.close {
+  flex: none;
+  display: none;
+  align-items: center;
+  justify-content: center;
+  width: 18px;
+  height: 18px;
+  padding: 0;
+  border: none;
+  border-radius: var(--radius-ctl);
+  background: transparent;
+  color: var(--text-dim);
+  cursor: pointer;
+}
+
+.item:hover .close,
+.item:focus-visible .close {
+  display: inline-flex;
+}
+
+.close:hover {
+  color: var(--err);
+}
+
+/* 元信息行：服务商（accent）· 工作目录（dim） … 时间（dim，右对齐）。
+   缩进对齐标题（基准图扫描：meta 起点 = 标题起点 + 7px），字号 9.5（基准图扫描）。 */
+.metaRow {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  height: 20px;
+  margin-top: 2px;
+  padding-left: 21px;
+  font-family: var(--font-mono);
+  font-size: 9.5px;
+}
+
+.provider {
+  flex: none;
+  color: var(--accent);
+}
+
+.sep {
+  flex: none;
+  color: var(--text-dim);
+}
+
+.workdir {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  color: var(--text-dim);
+}
+
+.time {
+  flex: none;
+  color: var(--text-dim);
+}
+
+/* 离线分组内的缓存条目整体置灰（S2 侧栏离线分组） */
+.offline .title {
+  color: var(--text-secondary);
+}
+
+.offline .provider {
+  color: var(--text-dim);
+}
