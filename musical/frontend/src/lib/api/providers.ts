@@ -14,11 +14,11 @@ export interface MetadataResult<T> {
 /** GET /api/providers：provider 清单（不触发采集；无缓存为空列表）。 */
 export async function listProviders(server: ServerEntry): Promise<{ items: ProviderSummary[] }> {
   const response = await fetch(joinUrl(server.baseUrl, "/api/providers"), { headers: authHeaders(server.auth) });
-  const body = (await response.json()) as { items: ProviderSummary[] };
+  const body = await parseBodySafe(response);
   if (!response.ok) {
-    throw new ApiError(response.status, "unknown", `HTTP ${response.status}`);
+    throw parseApiError(response.status, body);
   }
-  return body;
+  return (body ?? { items: [] }) as { items: ProviderSummary[] };
 }
 
 /** GET /api/providers/metadata?workdir=&refresh=：全量能力采集。 */
@@ -31,6 +31,27 @@ export async function fetchProviderMetadata(server: ServerEntry, name: string, w
   return metadataRequest<MetadataProviderEntry>(server, `/api/providers/${encodeURIComponent(name)}/metadata`, workdir ?? null, refresh);
 }
 
+/** 安全读响应体：空体 / 非 JSON（如反向代理 502 HTML 错误页）返回 null，不抛 SyntaxError。 */
+async function parseBodySafe(response: Response): Promise<unknown> {
+  const text = await response.text();
+  if (!text) {
+    return null;
+  }
+  try {
+    return JSON.parse(text);
+  } catch {
+    return null;
+  }
+}
+
+/** 按 api.md §1.2 形态解析错误；形态不符时兜底 unknown / HTTP 状态。 */
+function parseApiError(status: number, body: unknown): ApiError {
+  const parsed = (body ?? {}) as { error?: { code?: unknown; message?: unknown } };
+  const code = typeof parsed.error?.code === "string" ? parsed.error.code : "unknown";
+  const message = typeof parsed.error?.message === "string" ? parsed.error.message : `HTTP ${status}`;
+  return new ApiError(status, code, message);
+}
+
 async function metadataRequest<T>(server: ServerEntry, path: string, workdir: string | null, refresh: boolean): Promise<MetadataResult<T>> {
   const params = new URLSearchParams();
   if (workdir) {
@@ -41,13 +62,9 @@ async function metadataRequest<T>(server: ServerEntry, path: string, workdir: st
   }
   const query = params.size > 0 ? `?${params.toString()}` : "";
   const response = await fetch(joinUrl(server.baseUrl, `${path}${query}`), { headers: authHeaders(server.auth) });
-  const body = (await response.json().catch(() => null)) as (T & { error?: { code?: string; message?: string } }) | null;
+  const body = await parseBodySafe(response);
   if (!response.ok) {
-    throw new ApiError(
-      response.status,
-      typeof body?.error?.code === "string" ? body.error.code : "unknown",
-      typeof body?.error?.message === "string" ? body.error.message : `HTTP ${response.status}`,
-    );
+    throw parseApiError(response.status, body);
   }
   const cacheHeader = response.headers.get("X-Podium-Cache");
   return { data: body as T, cache: cacheHeader === "hit" || cacheHeader === "miss" ? cacheHeader : null };

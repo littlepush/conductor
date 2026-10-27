@@ -144,6 +144,9 @@ REST / WS 客户端、本地存储与状态分界的实施约定，代码在 `sr
 
 - `lib/ws` 只支持 NONE / TOKEN 两型建连；凭证为 Basic 的服务器，会话数据通道**自动降级为 REST 轮询**（`PollChannel`）：3 秒间隔轮询 turn / job / message 列表 + queue 快照，写操作完成后 `kickChannel()` 立即拉取；queue 快照必须进轮询集（出队是服务端自动行为，不轮询会导致 Queue Row 残留且拿不到 queue_id → turn_id 的转换依据）；轮询发出的帧与 WS 通道同构（turn / message / job / queue），消费方无感；界面不新增任何控件，降级对用户透明；
 - 轮询通道没有 WS 的 dequeue 帧：靠「队列项消失 + 出现未知新 turn」配对还原成 dequeue 帧（等价获取 queue_id → turn_id 映射）；
+- **两通道的客观差异（U6 消费方注意）**：
+  - **帧序不同**：api.md §7 保证出队时 WS 依次推「旧 turn 终态 → dequeue → 新 turn pending」；轮询通道单轮内先收集 turn 帧、后收集 queue 帧（新 turn 先于 dequeue 到达），且 turn 帧按创建时间倒序成组到达（WS 是时间顺序单发）。两通道都要求消费方把帧当作**按键更新的状态**（turn / job 按 id upsert、queue 按 queue_id 对齐快照）而不是追加式事件日志——U6 时间线的渲染模型依赖这一点；
+  - **粒度不同**：轮询通道不发 event 帧（§3.3-④ 轮询集本就不含 events），Basic 服务器没有时间线流式中间态，只有 3 秒粒度的快照刷新——这不是漏接线，是降级的固有形态；
 - 断线补洞（NONE / TOKEN）：重连后重新订阅，按每 turn 的 `event_id` 去重游标经 `GET …/events?after_seq=` 翻页拉齐（实时帧不推进游标，缺口由补洞填齐）；queue 帧不进补洞序列，重连后以 `GET …/queue` 快照重建。
 
 ### 路由 server 参数（U5 预留，U2 不改路由）

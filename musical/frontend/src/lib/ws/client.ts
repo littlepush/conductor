@@ -153,6 +153,8 @@ class ServerWsConnection {
     this.options.onConnectionChange?.("connecting");
     const ws = new WSImpl(buildWsUrl(this.server, "/ws/client"));
     this.ws = ws;
+    // 注意：暂不发 ping（api.md §7 列了 ping→pong，但服务端无空闲超时关闭逻辑），
+    // 心跳留待真实部署需要时再补——若日后经反向代理部署出现周期性断连，先查代理空闲超时
     ws.onopen = () => {
       this.reconnectAttempts = 0;
       this.options.onConnectionChange?.("open");
