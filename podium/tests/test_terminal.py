@@ -206,19 +206,20 @@ async def test_terminal_spawn_is_login_shell(podium_config) -> None:
             await ws.send_str(json.dumps({"frame": "input", "data": "echo $0\n"}))
             collected = ""
             deadline = time.monotonic() + 15
-            # 回显里含字面量 "echo $0"，展开值（如 -zsh / -bash / -sh）
-            # 是独立的短行——等到出现以 - 开头的行即判定
-            while not any(
-                line.startswith("-") and line[1:].strip() for line in collected.splitlines()
-            ):
+            # 精确匹配预期值：bash login 且未导出 PS1 时，缺省提示符
+            # \s-\v\$ 的 \s 展开为含前导横杠的 $0 basename（如
+            # -bash-5.2$），提示符行先于 $0 展开值出现——前缀匹配会
+            # 提前命中提示符行，必须精确比对（Linux 无 PS1 导出的
+            # 干净环境稳定复现）
+            expected = "-" + os.path.basename(os.environ.get("SHELL", "/bin/sh"))
+            while not any(line.strip() == expected for line in collected.splitlines()):
                 remain = deadline - time.monotonic()
-                assert remain > 0, f"超时未见 login shell 提示（已收 {collected!r}）"
+                assert remain > 0, f"超时未见 login shell 的 $0（已收 {collected!r}）"
                 frame = await recv_frame(ws, timeout=remain)
                 if frame["frame"] == "output":
                     collected += frame["data"]
-            shell_name = next(line for line in collected.splitlines() if line.startswith("-"))
-            assert shell_name[1:] in os.environ.get("SHELL", "/bin/sh"), (
-                f"$0 展开值 {shell_name!r} 应与 $SHELL 一致"
+            assert any(line.strip() == expected for line in collected.splitlines()), (
+                f"未见 login shell 的 $0（期望 {expected!r}，已收 {collected!r}）"
             )
         finally:
             await ws.close()
