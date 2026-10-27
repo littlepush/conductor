@@ -9,7 +9,9 @@ W4 追加：Web 静态托管（--webroot，路由注册在全部 API / WS 之后
 W12 追加（musical 接入）：静态资源统一位于 /web/ 路径前缀下——GET / 与
 GET /web 302 归一到 /web/，通配路由为 /web/{tail:.*}；webroot 查找在
 $home/share/web 之后经 musical_webroot() 扫描 sys.path 探测 musical 的
-conductor/musical 产物目录（方案 req-musical-web-framework §4.5）。
+conductor/musical 产物目录（方案 req-musical-web-framework §4.5）；静态
+只挂 /web/ 前缀后根层级其余未命中路径不再被任何路由覆盖，路由表最后
+追加统一 404 兜底通配（/{tail:.*}），维持「统一错误形态」语义。
 
 W7 追加：GET /api/stats 用量统计（只读聚合，见 api.md §14）。
 
@@ -212,6 +214,10 @@ def create_app(
     app.router.add_route("*", "/ws{tail:.*}", _api_or_ws_not_found)
     # 静态托管最后注册（顺序约束见 _register_static_routes 注释）
     _register_static_routes(app, config)
+    # 路由表最后的兜底通配：未知 /api、/ws 已有显式备用路由（见上），静态
+    # 通配只挂 /web/ 前缀后，根层级其余未命中路径（如 /no-such-page）由本
+    # 兜底维持统一 404 错误形态（不回落到 aiohttp 默认纯文本 404）
+    app.router.add_route("*", "/{tail:.*}", _fallback_not_found)
     return app
 
 
@@ -246,6 +252,12 @@ async def _api_or_ws_not_found(request: web.Request) -> web.Response:
     静态通配路由只挂 /web/ 前缀后，未知 /api、/ws 路径不再经过静态 handler
     的前缀排除，这里用显式备用路由维持统一 404 错误形态（api/errors.py 约定）。
     """
+    return _not_found("该路径不存在")
+
+
+async def _fallback_not_found(request: web.Request) -> web.Response:
+    """路由表最后的统一 404 兜底通配：静态只挂 /web/ 前缀后，根层级其余
+    未命中路径（如 /no-such-page）由本兜底返回统一 404 错误形态。"""
     return _not_found("该路径不存在")
 
 

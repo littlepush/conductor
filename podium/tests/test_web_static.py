@@ -14,7 +14,10 @@ conductor/musical）。
 - webroot 存在：GET / 与 /web 302 → /web/，/web/ 返回 index.html、
   子路径文件、目录内 index.html、未命中 404、符号链接穿越 webroot 404；
 - webroot 缺失：不挂载（启动日志有说明）、GET / 404、API 照常可用；
-- 顺序约束：静态通配路由注册在全部 API / WS 路由之后（注册表断言）；
+- 顺序约束：静态通配路由注册在全部 API / WS 路由之后（注册表断言），
+  统一 404 兜底通配是路由表最后一条资源；
+- 统一 404 兜底：根层级未知路径（如 /no-such-page，静态通配只挂 /web/
+  前缀后不覆盖）也返回统一错误形态；挂载与不挂载两种形态都成立；
 - 双保险：webroot 里放与 api / ws 同名的文件不影响接口；handler 对
   /api、/ws 前缀显式返回 404 而不取文件；
 - 既有端点可达：静态挂载后 API 与 WS（/ws/client 握手）全部仍可用；
@@ -252,7 +255,10 @@ async def test_webroot_missing_not_mounted(podium_config, monkeypatch) -> None:
         aiohttp.ClientSession() as session,
         session.get(f"{pod.base_url}/") as resp,
     ):
+        # 兜底通配同样返回统一 404 错误形态（不挂载形态下）
         assert resp.status == 404
+        body = await resp.json()
+        assert body["error"]["code"] == "not_found"
     async with (
         running_podium(podium_config) as pod,
         aiohttp.ClientSession() as session,
@@ -274,7 +280,7 @@ async def test_webroot_missing_not_mounted(podium_config, monkeypatch) -> None:
 
 
 def test_static_route_registered_after_all_api_and_ws_routes(podium_config, tmp_path) -> None:
-    """静态通配路由是路由表里最后一个资源（注册在全部 API / WS 之后）。"""
+    """顺序约束：静态通配路由在全部 API / WS 之后，统一 404 兜底通配在最后。"""
     webroot = make_webroot(tmp_path)
     config = replace(podium_config, webroot=webroot)
     app = create_app(config)
@@ -286,7 +292,22 @@ def test_static_route_registered_after_all_api_and_ws_routes(podium_config, tmp_
         canonical = resource.canonical
         if canonical.startswith("/api") or canonical.startswith("/ws"):
             assert i < tail_index, f"{canonical} 注册在静态通配路由之后"
-    assert tail_index == len(resources) - 1  # 静态通配路由是最后一个
+    # 静态通配之后紧跟统一 404 兜底通配（路由表最后一条资源）
+    assert tail_index == len(resources) - 2
+    assert resources[-1].canonical == "/{tail}"
+
+
+@pytest.mark.asyncio
+async def test_unknown_root_path_returns_unified_404(podium_config, tmp_path) -> None:
+    """根层级未知路径：静态通配只挂 /web/ 前缀后不覆盖，兜底通配返回统一 404。"""
+    webroot = make_webroot(tmp_path)
+    config = replace(podium_config, webroot=webroot)
+    async with running_podium(config) as pod, aiohttp.ClientSession() as session:
+        for path in ("/no-such-page", "/deep/nested/no-such-page"):
+            async with session.get(f"{pod.base_url}{path}") as resp:
+                assert resp.status == 404
+                body = await resp.json()
+                assert body["error"]["code"] == "not_found"
 
 
 @pytest.mark.asyncio
