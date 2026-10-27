@@ -12,13 +12,15 @@ interface InputProps {
   placeholder?: string;
   disabled?: boolean;
   error?: string | null;
+  /** 输入类型（缺省 text；S3.1 凭证框用 password 掩码）。 */
+  type?: string;
   className?: string;
   style?: React.CSSProperties;
   ariaLabel?: string;
 }
 
 export const Input = forwardRef<HTMLInputElement, InputProps>(function Input(
-  { value, onChange, placeholder, disabled = false, error = null, className, style, ariaLabel },
+  { value, onChange, placeholder, disabled = false, error = null, type = "text", className, style, ariaLabel },
   ref,
 ) {
   const fieldClasses = [
@@ -35,6 +37,7 @@ export const Input = forwardRef<HTMLInputElement, InputProps>(function Input(
       <div className={fieldClasses}>
         <input
           ref={ref}
+          type={type}
           className={fieldStyles.value}
           style={{ background: "transparent", border: "none", outline: "none", padding: 0, font: "inherit", color: "inherit" }}
           value={value}

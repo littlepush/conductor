@@ -8,7 +8,10 @@ import type { ServerEntry } from "../lib/api/types";
 import type { MetadataAgentEntry, MetadataCommandEntry, MetadataEnvelope, MetadataModelEntry, MetadataSkillEntry, MetadataThoughtLevelEntry, ProviderSummary, StatsResponse } from "../lib/api/types";
 import type { FixtureName } from "../lib/fixture";
 import type { FixtureHealth } from "../features/settings/hooks";
+import type { OpenSessionFixture } from "../features/open-session/OpenSessionModal";
+import type { ServersPageFixture } from "../pages/settings/ServersPage";
 import { saveRecentWorkdirs } from "../lib/storage/recentWorkdirs";
+import { useOpenSessionStore } from "../stores/openSession";
 import { useServersStore } from "../stores/servers";
 import { useUiStore } from "../stores/ui";
 
@@ -189,7 +192,102 @@ export interface ProvidersFixtureData {
   providersList: { items: ProviderSummary[] };
 }
 
+// ---------- U4：S3.1 服务器管理 + S1 打开会话 ----------
+// 三台服务器同时复刻 S3.1 卡片（local TOKEN / devbox BASIC / gpu-01 TOKEN offline）
+// 与 S1 chips（local 选中 / devbox / gpu-01 · offline）。凭证是明显的假占位串，
+// 只用于 EDIT 面板的掩码渲染，不指向任何真实系统。
+
+const FIXTURE_SERVERS_U4: ServerEntry[] = [
+  {
+    id: "srv_local",
+    name: "local",
+    baseUrl: "http://127.0.0.1:4099",
+    auth: { type: "token", token: "fx-local-0" },
+    createdAt: "2026-10-18T08:00:00.000Z",
+  },
+  {
+    id: "srv_devbox",
+    name: "devbox",
+    baseUrl: "http://devbox.lan:4099",
+    auth: { type: "basic", username: "fixture-user", password: "fixture-pass" },
+    createdAt: "2026-10-19T08:00:00.000Z",
+  },
+  {
+    id: "srv_gpu01",
+    name: "gpu-01",
+    baseUrl: "http://gpu-01.lan:4099",
+    auth: { type: "token", token: "fx-gpu-01" },
+    createdAt: "2026-10-19T09:00:00.000Z",
+  },
+];
+
+const FIXTURE_HEALTH_U4: Record<string, FixtureHealth> = {
+  srv_local: { ok: true, info: { ...FIXTURE_ABOUT }, latencyMs: 12 },
+  srv_devbox: { ok: true, info: { ...FIXTURE_ABOUT }, latencyMs: 48 },
+  srv_gpu01: { ok: false },
+};
+
+/** S3.1 页面 fixture 的固定数据（s3-1 / s3-1-1 / s3-1-2 共用）。 */
+const FIXTURE_SERVERS_PAGE_BASE = {
+  sessionsTotal: { srv_local: 8, srv_devbox: 3 },
+  providersOk: { srv_local: 3, srv_devbox: 3 },
+  activeTurns: [
+    { serverId: "srv_local", sessionId: "cs_dev_pipeline", title: "dev-pipeline: 支付模块重构", status: "waiting_human", elapsed: "01:12" },
+    { serverId: "srv_local", sessionId: "cs_ws_reconnect", title: "修复 podium WS 断线重连", status: "running", elapsed: "04:33" },
+    { serverId: "srv_devbox", sessionId: "cs_review_baton", title: "review baton 上报协议实现", status: "running", elapsed: "12:07" },
+  ],
+  lastSeenText: { srv_gpu01: "2h ago" },
+};
+
+/** 注入 U4 三服务器清单并指到 local（不写 localStorage）。 */
+function seedServersU4(): void {
+  useServersStore.setState({ servers: FIXTURE_SERVERS_U4, activeServerId: "srv_local" });
+}
+
+/** S1 的三条最近 workdir（复刻设计稿 RECENT 行与 S1.2 补全源）。 */
+function seedRecentWorkdirsU4(): void {
+  saveRecentWorkdirs([
+    { serverId: "srv_local", workdir: "~/Projects/conductor", usedAt: "2026-10-27T09:00:00.000Z" },
+    { serverId: "srv_devbox", workdir: "~/Projects/baton", usedAt: "2026-10-26T14:30:00.000Z" },
+    { serverId: "srv_local", workdir: "~/work/release", usedAt: "2026-10-24T18:22:00.000Z" },
+  ]);
+}
+
+/** S1 历史页签的三条会话（复刻设计稿 S1.1 列表）。 */
+const FIXTURE_S1_SESSIONS: Record<string, import("../lib/api/types").SessionItem[]> = {
+  srv_local: [
+    {
+      session_id: "cs_dev_pipeline",
+      title: "dev-pipeline: 支付模块重构",
+      default_provider: null,
+      default_workdir: null,
+      created_at: "2026-10-25T13:58:00",
+      updated_at: "2026-10-25T14:02:00",
+      active_turn: null,
+    },
+    {
+      session_id: "cs_ws_reconnect",
+      title: "修复 podium WS 断线重连",
+      default_provider: null,
+      default_workdir: null,
+      created_at: "2026-10-25T12:31:00",
+      updated_at: "2026-10-25T12:40:00",
+      active_turn: null,
+    },
+    {
+      session_id: "cs_checklist",
+      title: "整理发布 checklist v0.2",
+      default_provider: null,
+      default_workdir: null,
+      created_at: "2026-10-24T18:05:00",
+      updated_at: "2026-10-24T18:22:00",
+      active_turn: null,
+    },
+  ],
+};
+
 // ---------- S3.5 Storage：stats 七组指标（api.md §14，daily_days 7 与 30 两版） ----------
+
 
 function dailyEntries(days: number, counts7: number[]): StatsResponse["daily_turns"] {
   // 窗口按 UTC 日期升序填满；7 天窗口用设计稿示例值，30 天窗口头部同 7 天，
@@ -264,6 +362,81 @@ const FIXTURES: Record<FixtureName, () => FixtureEntry<unknown>> = {
       seedServers();
       seedRecentWorkdirs();
     },
+  }),
+  // ---------- U4：S1 打开会话（s1 新建空白 / s1-1 打开历史 / s1-2 补全浮层） ----------
+  s1: () => ({
+    data: {
+      health: FIXTURE_HEALTH_U4,
+      openSession: { tab: "blank", serverId: "srv_local", workdir: "~/Projects/conductor" },
+    } satisfies OpenSessionFixture,
+    apply: () => {
+      seedServersU4();
+      seedRecentWorkdirsU4();
+      useOpenSessionStore.setState({ open: true, tab: "blank" });
+    },
+  }),
+  "s1-1": () => ({
+    data: {
+      health: FIXTURE_HEALTH_U4,
+      openSession: {
+        tab: "history",
+        serverId: "srv_local",
+        sessionsByServer: FIXTURE_S1_SESSIONS,
+      },
+    } satisfies OpenSessionFixture,
+    apply: () => {
+      seedServersU4();
+      seedRecentWorkdirsU4();
+      useOpenSessionStore.setState({ open: true, tab: "history" });
+    },
+  }),
+  "s1-2": () => ({
+    data: {
+      health: FIXTURE_HEALTH_U4,
+      openSession: { tab: "blank", serverId: "srv_local", workdir: "~/Proj", completionOpen: true },
+    } satisfies OpenSessionFixture,
+    apply: () => {
+      seedServersU4();
+      seedRecentWorkdirsU4();
+      useOpenSessionStore.setState({ open: true, tab: "blank" });
+    },
+  }),
+  // ---------- U4：S3.1 服务器管理（s3-1 列表 / s3-1-1 ADD / s3-1-2 EDIT） ----------
+  "s3-1": () => ({
+    data: { health: FIXTURE_HEALTH_U4, serversPage: { ...FIXTURE_SERVERS_PAGE_BASE } } satisfies ServersPageFixture,
+    apply: seedServersU4,
+  }),
+  "s3-1-1": () => ({
+    data: {
+      health: FIXTURE_HEALTH_U4,
+      serversPage: {
+        ...FIXTURE_SERVERS_PAGE_BASE,
+        // 设计稿 S3.1.1 中 devbox 卡带绿框：ADD 态没有「正在编辑」的卡，
+        // 该高亮为设计稿示例形态，仅 fixture 态复刻
+        highlightServerId: "srv_devbox",
+        panel: { mode: "add" },
+      },
+    } satisfies ServersPageFixture,
+    apply: seedServersU4,
+  }),
+  "s3-1-2": () => ({
+    data: {
+      health: FIXTURE_HEALTH_U4,
+      serversPage: {
+        ...FIXTURE_SERVERS_PAGE_BASE,
+        highlightServerId: "srv_devbox",
+        // 设计稿 S3.1.2：表单为 TOKEN 型（与卡片 BASIC 徽章并存，按定稿图复刻）；
+        // 探测结果只有 REST 一行——设计稿早于 §3.3-④「REST / WS 两行」定稿，
+        // ws: null 表示不渲染 WS 行（真实探测永远两行，ws 不会为 null）
+        panel: {
+          mode: "edit",
+          serverId: "srv_devbox",
+          values: { name: "devbox", baseUrl: "https://devbox.lan:4099", authType: "token", credential: "fixture99" },
+          testResult: { rest: { ok: true, line: "✓ GET /api/health · v0.1.0 · protocol 1" }, ws: null },
+        },
+      },
+    } satisfies ServersPageFixture,
+    apply: seedServersU4,
   }),
 };
 

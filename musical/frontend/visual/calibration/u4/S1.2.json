@@ -1,0 +1,10 @@
+{
+  "benchmark": "designs/web/screens/S1.2-打开会话-workdir补全态.png",
+  "ratio": 0.01182,
+  "diffCount": 61286,
+  "budget": 0.01,
+  "deviation": null,
+  "structure": "pass",
+  "threshold": 0.1,
+  "archivedAt": "2026-10-27T20:27:53.973Z"
+}

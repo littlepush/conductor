@@ -1,0 +1,343 @@
+/* S1 打开会话弹窗（设计稿 S1 / S1.1 / S1.2 定稿，几何逐值取自定稿图）：
+   640 宽、顶部距视口 150；双页签 NEW BLANK / OPEN HISTORY；server chips +
+   workdir 输入（folder 图标 + BROWSE）+ RECENT 最近行；历史页签为
+   搜索框 + 会话行 + 来源注。S1.2 补全浮层绝对定位在输入框下方，压在
+   RECENT 列表之上，不挤压布局（design-spec §一.5）。 */
+
+.foot {
+  flex-direction: column;
+  align-items: stretch;
+  gap: 0;
+  padding: 14px 18px 10px;
+}
+
+/* 弹窗主操作（满宽，定稿高 35） */
+.primaryAction {
+  height: 35px;
+}
+
+.footCaption {
+  margin-top: 14px;
+  text-align: center;
+  font-family: var(--font-mono);
+  font-size: 9px;
+  line-height: 12px;
+  color: var(--text-dim);
+}
+
+/* 页签容器：定稿图为 border-subtle 底 + 无可见描边 */
+.tabsWrap {
+  background: var(--border-subtle);
+  border-color: transparent;
+  margin-bottom: 12px;
+}
+
+/* 字段标签行：标签 + “· 说明”注（两截同排） */
+.labelRow {
+  display: flex;
+  align-items: baseline;
+  gap: 6px;
+  margin-bottom: 3px;
+}
+
+.label {
+  font-family: var(--font-mono);
+  font-size: 9.5px;
+  line-height: 11px;
+  letter-spacing: 1px;
+  color: var(--text-dim);
+}
+
+.labelNote {
+  font-family: var(--font-mono);
+  font-size: 9px;
+  line-height: 11px;
+  color: color-mix(in srgb, var(--text-dim) 75%, transparent);
+}
+
+.labelRow + .chips {
+  margin-bottom: 16px;
+}
+
+.chips {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+/* 历史页签：chips 紧跟页签下方（定稿 S1.1 无 SERVER 标签行，间距 13） */
+.chipsHistory {
+  margin-bottom: 13px;
+}
+
+/* ---------- workdir 输入（folder 图标 + BROWSE，浮层锚点） ---------- */
+
+.workdirWrap {
+  position: relative;
+  margin-bottom: 13px;
+}
+
+.workdirField {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  height: 31px;
+  padding: 0 10px;
+  background: var(--bg-inset);
+  border: 1px solid var(--border-subtle);
+  border-radius: 4px;
+  color: var(--text-primary);
+}
+
+.workdirField.focused {
+  border-color: var(--accent);
+}
+
+.workdirIcon {
+  color: var(--text-secondary);
+  flex: none;
+}
+
+.workdirInput {
+  flex: 1;
+  min-width: 0;
+  background: transparent;
+  border: none;
+  outline: none;
+  padding: 0;
+  font-family: var(--font-mono);
+  font-size: 12px;
+  line-height: 1.4;
+  color: inherit;
+}
+
+.workdirInput::placeholder {
+  color: var(--text-dim);
+}
+
+.browseButton {
+  flex: none;
+  background: transparent;
+  border: none;
+  padding: 2px 0 2px 8px;
+  font-family: var(--font-mono);
+  font-size: 10px;
+  color: var(--text-secondary);
+  cursor: pointer;
+  user-select: none;
+}
+
+.browseButton:hover {
+  color: var(--accent);
+}
+
+/* ---------- S1.2 补全浮层（绝对定位，压住下方 RECENT 列表） ---------- */
+
+.completion {
+  position: absolute;
+  top: calc(100% + 6px);
+  left: 0;
+  right: 0;
+  z-index: 30;
+  background: var(--bg-base);
+  border: 1px solid var(--border-strong);
+  border-radius: 4px;
+  box-shadow: 0 8px 20px #000000aa;
+  padding: 6px;
+}
+
+.completionRow {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  height: 30px;
+  padding: 0 8px;
+  border-radius: 3px;
+  background: var(--bg-elevated);
+  cursor: pointer;
+  text-align: left;
+  width: 100%;
+  border: none;
+  font-family: var(--font-mono);
+  font-size: 11px;
+  color: var(--text-primary);
+}
+
+.completionRow + .completionRow {
+  margin-top: 2px;
+}
+
+.completionRow:hover {
+  background: var(--accent-soft);
+}
+
+.completionRow.active {
+  background: var(--accent-soft);
+  color: var(--accent);
+}
+
+.completionRow .serverTag {
+  margin-left: auto;
+  font-size: 9.5px;
+  color: var(--text-dim);
+}
+
+.completionRow.active .serverTag {
+  color: var(--accent);
+}
+
+.completionNote {
+  margin-top: 4px;
+  padding: 3px 8px 2px;
+  font-family: var(--font-mono);
+  font-size: 9px;
+  color: var(--text-dim);
+}
+
+/* ---------- RECENT 最近使用行 / 历史会话行 ---------- */
+
+.recentLabel {
+  margin-bottom: 6px;
+}
+
+.recentRows {
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
+}
+
+.recentRow {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  height: 29px;
+  padding: 0 12px;
+  background: var(--bg-inset);
+  border: 1px solid var(--border-subtle);
+  border-radius: 3px;
+  cursor: pointer;
+  text-align: left;
+  width: 100%;
+  font-family: var(--font-mono);
+  font-size: 11px;
+  color: var(--text-primary);
+}
+
+.recentRow:hover {
+  background: var(--bg-elevated);
+}
+
+.recentRow .folderIcon {
+  color: var(--text-secondary);
+  flex: none;
+}
+
+.recentRow .path {
+  flex: 1;
+  min-width: 0;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.recentRow .serverTag {
+  font-size: 9.5px;
+  color: var(--text-dim);
+  flex: none;
+}
+
+/* ---------- OPEN HISTORY 页签 ---------- */
+
+.searchField {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  height: 31px;
+  padding: 0 10px;
+  margin-bottom: 11px;
+  background: var(--bg-inset);
+  border: 1px solid var(--border-subtle);
+  border-radius: 4px;
+  color: var(--text-primary);
+}
+
+.searchIcon {
+  color: var(--text-dim);
+  flex: none;
+}
+
+.searchInput {
+  flex: 1;
+  min-width: 0;
+  background: transparent;
+  border: none;
+  outline: none;
+  padding: 0;
+  font-family: var(--font-mono);
+  font-size: 12px;
+  line-height: 1.4;
+  color: inherit;
+}
+
+.searchInput::placeholder {
+  color: var(--text-dim);
+}
+
+.historyRows {
+  display: flex;
+  flex-direction: column;
+  gap: 11px;
+}
+
+.historyRow {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  height: 29px;
+  padding: 0 12px;
+  background: var(--bg-inset);
+  border: 1px solid var(--border-subtle);
+  border-radius: 3px;
+  cursor: pointer;
+  text-align: left;
+  width: 100%;
+  font-family: var(--font-body), var(--font);
+  font-size: 12.5px;
+  color: var(--text-primary);
+}
+
+.historyRow:hover {
+  background: var(--bg-elevated);
+}
+
+.historyRow.selected {
+  border-color: var(--accent);
+}
+
+.historyRow .sessionTitle {
+  flex: 1;
+  min-width: 0;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.historyRow .sessionTime {
+  font-family: var(--font-mono);
+  font-size: 9.5px;
+  color: var(--text-dim);
+  flex: none;
+}
+
+.historyNote {
+  margin-top: 14px;
+  font-family: var(--font-mono);
+  font-size: 9px;
+  line-height: 11px;
+  color: var(--text-dim);
+}
+
+/* 历史页签页脚注释：定稿图比空白页签更贴按钮（间距 11 vs 14） */
+.historyCaption {
+  margin-top: 11px;
+}

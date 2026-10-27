@@ -31,3 +31,14 @@
   color: var(--accent);
   font-weight: 600;
 }
+
+/* 满宽模式：容器占满父宽，页签等分（S1 弹窗页签、S3.1 鉴权三选用） */
+.tabs.fill {
+  display: flex;
+  width: 100%;
+}
+
+.tabFill {
+  flex: 1;
+  text-align: center;
+}

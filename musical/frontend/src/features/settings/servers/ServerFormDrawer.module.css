@@ -1,0 +1,121 @@
+/* S3.1 ADD / EDIT 右滑浮层（设计稿 S3.1.1 / S3.1.2 定稿）：
+   宽 340、贴右缘全高、bg-panel 底（不同于默认抽屉的 elevated）、左缘一条
+   border-subtle 竖线；表单纵向节奏逐值取自定稿图（字段高 30、字号 12）。 */
+
+.drawerPanel {
+  background: var(--bg-panel);
+  border-left: 1px solid var(--border-subtle);
+  overflow-y: auto;
+}
+
+.head {
+  padding: 65px 16px 6px;
+  border-bottom: 1px solid var(--border-subtle);
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+}
+
+.title {
+  font-family: var(--font-mono);
+  font-size: 13px;
+  line-height: 18px;
+  font-weight: 700;
+  letter-spacing: 2.5px;
+  color: var(--text-primary);
+}
+
+.body {
+  padding: 18px 16px 24px;
+  display: flex;
+  flex-direction: column;
+}
+
+.label {
+  font-family: var(--font-mono);
+  font-size: 9.5px;
+  line-height: 11px;
+  letter-spacing: 1px;
+  color: var(--text-dim);
+  margin-bottom: 4px;
+}
+
+/* 凭证字段禁用（auth = NONE）时标签跟着 dim */
+.labelDisabled {
+  color: color-mix(in srgb, var(--text-dim) 70%, transparent);
+}
+
+.field {
+  font-size: 12px;
+  line-height: 1.4;
+  padding: 6px 10px;
+}
+
+/* 鉴权三选：等分段控件（Tabs 控件 fill 模式），容器描边圆角 4，激活段铺 accent-soft；
+   与下一个标签的间距 17（定稿图 segmented 底 → api token 标签） */
+.segmentedBox {
+  width: 100%;
+  margin-bottom: 17px;
+}
+
+/* Basic 型的就地提示（§3.3-④ 定稿文案，warn 色） */
+.basicHint {
+  margin-top: 8px;
+  font-family: var(--font-mono);
+  font-size: 9.5px;
+  line-height: 1.5;
+  color: var(--warn);
+}
+
+/* TEST CONNECTION：设计稿为 accent 描边 + accent 文字的块级幽灵按钮（高 31）；
+   与上方凭证字段的间距在凭证输入框上（marginBottom 4），此处不再叠加 */
+.testButton {
+  margin-top: 0;
+  height: 31px;
+  border-color: var(--accent);
+  color: var(--accent);
+  gap: 8px;
+}
+
+.testButton:hover:not(:disabled) {
+  border-color: var(--accent);
+  color: var(--accent);
+  background: var(--accent-soft);
+}
+
+/* 探测结果：bg-inset 小读数条（S3.1.2 定稿形态），两行各着色 */
+.result {
+  margin-top: 11px;
+  background: var(--bg-inset);
+  border-radius: 3px;
+  padding: 7px 10px;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.resultLine {
+  font-family: var(--font-mono);
+  font-size: 9.5px;
+  line-height: 13px;
+  color: var(--text-secondary);
+  word-break: break-all;
+}
+
+.resultLine .markOk {
+  color: var(--ok);
+}
+
+.resultLine .markErr {
+  color: var(--err);
+}
+
+.divider {
+  margin-top: 12px;
+  border-top: 1px solid var(--border-subtle);
+}
+
+.saveButton {
+  margin-top: 16px;
+  height: 33px;
+}

@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 
-import { formatDeltaPct, formatGeneratedAt, formatTokenCount } from "./format";
+import { formatDeltaPct, formatElapsed, formatGeneratedAt, formatLastSeen, formatSessionTime, formatTokenCount } from "./format";
 
 describe("formatTokenCount", () => {
   it("百万级缩略到 M（两位小数去尾零）", () => {
@@ -36,5 +36,39 @@ describe("formatGeneratedAt", () => {
   it("ISO 时间截到分钟，T 换空格", () => {
     expect(formatGeneratedAt("2026-10-20T16:02:00")).toBe("2026-10-20 16:02");
     expect(formatGeneratedAt("2026-10-20T16:02:31.123456")).toBe("2026-10-20 16:02");
+  });
+});
+
+describe("formatSessionTime", () => {
+  it("会话历史行：月-日 时:分（S1.1 定稿形态）", () => {
+    expect(formatSessionTime("2026-10-25T14:02:00")).toBe("10-25 14:02");
+    expect(formatSessionTime("2026-10-24T18:22:00")).toBe("10-24 18:22");
+  });
+});
+
+describe("formatElapsed", () => {
+  it("在途时长 mm:ss（S3.1 在途 turn 行）", () => {
+    expect(formatElapsed(72_000)).toBe("01:12");
+    expect(formatElapsed(273_000)).toBe("04:33");
+    expect(formatElapsed(727_000)).toBe("12:07");
+    expect(formatElapsed(0)).toBe("00:00");
+  });
+
+  it("超一小时带小时位", () => {
+    expect(formatElapsed(3_723_000)).toBe("1:02:03");
+  });
+});
+
+describe("formatLastSeen", () => {
+  const now = Date.parse("2026-10-28T12:00:00.000Z");
+
+  it("分钟 / 小时 / 天三档", () => {
+    expect(formatLastSeen(now - 5 * 60_000, now)).toBe("5m ago");
+    expect(formatLastSeen(now - 2 * 3_600_000, now)).toBe("2h ago");
+    expect(formatLastSeen(now - 3 * 86_400_000, now)).toBe("3d ago");
+  });
+
+  it("不足 1 分钟 just now", () => {
+    expect(formatLastSeen(now - 10_000, now)).toBe("just now");
   });
 });

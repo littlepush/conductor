@@ -27,13 +27,27 @@
   display: flex;
   align-items: center;
   justify-content: space-between;
-  padding: 14px 18px;
+  padding: 8px 18px 14px;
   border-bottom: 1px solid var(--border-subtle);
+}
+
+.headRight {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+
+/* 键盘提示（如 S1 弹窗的 "esc"）：mono 9px dim */
+.hint {
+  font-family: var(--font-mono);
+  font-size: 9px;
+  color: var(--text-dim);
 }
 
 .title {
   font-family: var(--font-mono);
   font-size: 12px;
+  line-height: 15px;
   font-weight: 700;
   letter-spacing: 2px;
   color: var(--text-primary);

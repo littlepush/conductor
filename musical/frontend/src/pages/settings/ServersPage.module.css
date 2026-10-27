@@ -1,0 +1,438 @@
+/* S3.1 服务器管理页（设计稿 S3.1 / S3.1.1 / S3.1.2 定稿，几何逐值取自定稿图）：
+   标题行（SERVERS + 计数 + 右侧说明 + ADD SERVER）、服务器卡列表
+   （探活状态点 / 版本·延迟·会话数·providers·鉴权徽章 / 右缘 baton 版本与
+   行内操作）、ALL ACTIVE TURNS 跨服务器聚合区。卡片高 67、圆角 8、间距 11。 */
+
+.page {
+  /* 与 U3 各页一致：内容区 padding 22/28（设计稿标题字顶 = 顶栏 50 + 22 + 字偏移） */
+  padding: 22px 28px;
+  display: flex;
+  flex-direction: column;
+}
+
+.titleRow {
+  display: flex;
+  align-items: center;
+  height: 28px;
+  margin-bottom: 8.5px;
+}
+
+.title {
+  font-family: var(--font-mono);
+  font-size: 15px;
+  line-height: 20px;
+  font-weight: 700;
+  letter-spacing: 2px;
+  color: var(--text-primary);
+}
+
+.titleCount {
+  color: var(--accent);
+  margin-left: 6px;
+}
+
+.spacer {
+  flex: 1;
+}
+
+.headNote {
+  font-family: var(--font-mono);
+  font-size: 9.5px;
+  color: var(--text-dim);
+  margin-right: 12px;
+}
+
+.addButton {
+  height: 26px;
+  padding: 0 14px;
+  font-size: 10.5px;
+}
+
+/* ---------- 服务器卡 ---------- */
+
+.cardList {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.card {
+  position: relative;
+  display: flex;
+  align-items: center;
+  height: 67px;
+  padding: 0 20px;
+  background: var(--bg-panel);
+  border: 1px solid var(--border-subtle);
+  border-radius: 8px;
+}
+
+.cardActive {
+  border-color: var(--accent);
+}
+
+.cardEditing {
+  border-color: var(--accent);
+}
+
+/* 状态点（ok / err） */
+.dot {
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  flex: none;
+  margin-right: 12px;
+}
+
+.dotOk {
+  background: var(--ok);
+}
+
+.dotErr {
+  background: var(--err);
+}
+
+.dotPending {
+  background: var(--text-dim);
+}
+
+/* 左块：名称行 + url 行（靠上排，定稿图名称字顶 = 卡顶 +19.5）；点击 = CONNECT 切当前服务器 */
+.nameBlock {
+  display: flex;
+  flex-direction: column;
+  justify-content: flex-start;
+  padding-top: 15px;
+  gap: 14px;
+  width: 277px;
+  flex: none;
+  background: transparent;
+  border: none;
+  text-align: left;
+  cursor: pointer;
+}
+
+.nameRow {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  height: 18px;
+}
+
+.name {
+  font-family: var(--font-body), var(--font);
+  font-size: 13px;
+  font-weight: 700;
+  line-height: 16px;
+  color: var(--text-primary);
+}
+
+/* CONNECTED 标记（当前服务器）；非当前卡 hover 时同一位置浮现 CONNECT */
+.connectedTag {
+  font-family: var(--font-mono);
+  font-size: 9px;
+  font-weight: 700;
+  letter-spacing: 1px;
+  color: var(--accent);
+  background: var(--accent-soft);
+  border-radius: 3px;
+  padding: 2px 6px;
+  line-height: 11px;
+}
+
+.connectTag {
+  composes: connectedTag;
+  opacity: 0;
+  border: none;
+  cursor: pointer;
+  background: var(--accent-soft);
+  color: var(--accent);
+}
+
+.nameBlock:hover .connectTag {
+  opacity: 1;
+}
+
+.url {
+  font-family: var(--font-mono);
+  font-size: 10px;
+  line-height: 13px;
+  color: var(--text-dim);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+/* 指标列（标签行 + 数值行；靠上排：标签字顶 = 卡顶 +12.5）。
+   align-self: stretch 关键：卡片是 align-items center，不设的话这个块
+   会按内容高度（约 41px）在卡里垂直居中，整列下移。 */
+.metrics {
+  display: flex;
+  align-items: flex-start;
+  align-self: stretch;
+  padding-top: 12px;
+  flex: 1;
+  min-width: 0;
+}
+
+.metric {
+  display: flex;
+  flex-direction: column;
+  justify-content: flex-start;
+  gap: 3px;
+  height: 100%;
+}
+
+.metricVersion {
+  width: 175px;
+}
+
+.metricLatency {
+  width: 90px;
+}
+
+.metricSessions {
+  width: 65px;
+}
+
+.metricProviders {
+  width: 71px;
+}
+
+.metricLabel {
+  font-family: var(--font-mono);
+  font-size: 9px;
+  letter-spacing: 1px;
+  color: var(--text-dim);
+  line-height: 11px;
+}
+
+.metricValue {
+  font-family: var(--font-mono);
+  font-size: 12px;
+  line-height: 15px;
+  color: var(--text-primary);
+  white-space: nowrap;
+}
+
+.valueDim {
+  color: var(--text-dim);
+}
+
+.valueLatency {
+  color: var(--ok);
+}
+
+/* 版本值里 "· p1" 部分 dim */
+.versionSuffix {
+  color: var(--text-dim);
+}
+
+/* AUTH 徽章（TOKEN=accent / BASIC=info / NONE=dim） */
+.authBadge {
+  display: inline-flex;
+  align-items: center;
+  font-family: var(--font-mono);
+  font-size: 9px;
+  font-weight: 700;
+  letter-spacing: 1px;
+  border: 1px solid var(--border-strong);
+  border-radius: 3px;
+  padding: 3px 8px;
+  line-height: 11px;
+  width: fit-content;
+}
+
+.authToken {
+  color: var(--accent);
+  border-color: var(--accent);
+}
+
+.authBasic {
+  color: var(--info);
+  border-color: var(--info);
+}
+
+.authNone {
+  color: var(--text-dim);
+  border-color: var(--border-subtle);
+}
+
+/* 右缘：baton 版本 / 离线说明 + 三个行内图标按钮（靠上排，字顶 = 卡顶 +25.5；
+   图标间距与右缘位置逐值取自定稿图：baton → 首图标 34，图标间距 11） */
+.actions {
+  display: flex;
+  align-items: flex-start;
+  align-self: stretch;
+  padding-top: 25px;
+  flex: none;
+  margin-left: 16px;
+}
+
+.baton {
+  font-family: var(--font-mono);
+  font-size: 9px;
+  line-height: 13px;
+  color: var(--text-dim);
+  white-space: nowrap;
+  margin-right: 34px;
+}
+
+.offlineText {
+  font-family: var(--font-mono);
+  font-size: 9px;
+  line-height: 13px;
+  white-space: nowrap;
+  margin-right: 34px;
+}
+
+.offlineErr {
+  color: var(--err);
+}
+
+.offlineDim {
+  color: var(--text-dim);
+}
+
+.iconGroup {
+  display: flex;
+  align-items: center;
+  gap: 11px;
+}
+
+/* ---------- ALL ACTIVE TURNS 聚合区 ---------- */
+
+.turnSection {
+  margin-top: 12px;
+  background: var(--bg-panel);
+  border: 1px solid var(--border-subtle);
+  border-radius: 8px;
+  padding: 6px 14px 12px;
+}
+
+.turnHead {
+  display: flex;
+  align-items: center;
+  margin-bottom: 12px;
+}
+
+.turnTitle {
+  font-family: var(--font-mono);
+  font-size: 10px;
+  line-height: 16px;
+  font-weight: 700;
+  letter-spacing: 2px;
+  color: var(--text-secondary);
+}
+
+.turnCount {
+  color: var(--accent);
+  margin-left: 6px;
+}
+
+.turnNote {
+  font-family: var(--font-mono);
+  font-size: 9px;
+  line-height: 11px;
+  color: var(--text-dim);
+  margin-right: 6px;
+}
+
+/* filter by server 下拉：无框文本形态（控件本体仍是 Select；
+   未选时显示占位文案 "filter by server ▾"，即定稿图形态） */
+.filterSelect {
+  background: transparent;
+  border-color: transparent;
+  padding: 0 2px;
+  width: auto;
+  font-size: 9px;
+  line-height: 11px;
+}
+
+.turnRows {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.turnRow {
+  display: flex;
+  align-items: center;
+  gap: 11px;
+  height: 29px;
+  padding: 0 10px;
+  background: var(--bg-inset);
+  border: 1px solid var(--border-subtle);
+  border-radius: 3px;
+  cursor: pointer;
+  text-align: left;
+}
+
+.turnRow:hover {
+  background: var(--bg-elevated);
+}
+
+/* 行内服务器小 chip（elevated 底 + 细描边；定稿高 15） */
+.turnChip {
+  font-family: var(--font-mono);
+  font-size: 9.5px;
+  line-height: 11px;
+  color: var(--text-secondary);
+  background: var(--bg-elevated);
+  border: 1px solid var(--border-subtle);
+  border-radius: 3px;
+  padding: 1px 8px;
+  flex: none;
+  min-width: 40px;
+  text-align: center;
+}
+
+.turnTitleText {
+  flex: 1;
+  min-width: 0;
+  font-family: var(--font-body), var(--font);
+  font-size: 12.5px;
+  line-height: 16px;
+  color: var(--text-primary);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.turnStatus {
+  font-family: var(--font-mono);
+  font-size: 10px;
+  font-weight: 700;
+  letter-spacing: 0.5px;
+  white-space: nowrap;
+  flex: none;
+}
+
+.statusRunning {
+  color: var(--ok);
+}
+
+.statusWaiting {
+  color: var(--warn);
+}
+
+.statusOther {
+  color: var(--text-secondary);
+}
+
+.turnArrow {
+  color: var(--text-dim);
+  flex: none;
+}
+
+.turnEmpty {
+  font-family: var(--font-mono);
+  font-size: 10px;
+  color: var(--text-dim);
+  padding: 8px 2px;
+}
+
+/* 行内删除确认（替换图标组原位出现） */
+.confirmSlot {
+  display: flex;
+  align-items: center;
+}

@@ -49,6 +49,75 @@ export const TARGETS = [
     // 通过线：差异占比 ≤ 1%（方案 §4.7-4）
     budget: 0.01,
   },
+  // ---------- U4：S1 打开会话 + S3.1 服务器管理 ----------
+  {
+    name: "S1",
+    kind: "page",
+    hash: "/",
+    fixture: "s1",
+    benchmark: "designs/web/screens/S1-打开会话-新建空白.png",
+    // 通过线：差异占比 ≤ 1%（方案 §4.7-4）
+    budget: 0.01,
+    // 偏差清单（待审阅确认 2026-10-28，U4）：实测 1.155%，建议偏差线 1.5%。
+    // 依据与证据见 visual/calibration/u4/README.md；上调须走新的偏差清单，不得直接改数值。
+    deviation: 0.015,
+  },
+  {
+    name: "S1.1",
+    kind: "page",
+    hash: "/",
+    fixture: "s1-1",
+    benchmark: "designs/web/screens/S1.1-打开会话-打开历史.png",
+    // 通过线：差异占比 ≤ 1%（方案 §4.7-4）
+    budget: 0.01,
+    // 偏差清单（待审阅确认 2026-10-28，U4）：实测 1.021%，建议偏差线 1.3%。证据同上。
+    deviation: 0.013,
+  },
+  {
+    name: "S1.2",
+    kind: "page",
+    hash: "/",
+    fixture: "s1-2",
+    benchmark: "designs/web/screens/S1.2-打开会话-workdir补全态.png",
+    // 通过线：差异占比 ≤ 1%（方案 §4.7-4）
+    budget: 0.01,
+    // 偏差清单（待审阅确认 2026-10-28，U4）：实测 1.182%，建议偏差线 1.5%。证据同上。
+    deviation: 0.015,
+  },
+  {
+    name: "S3.1",
+    kind: "page",
+    hash: "/settings/servers",
+    fixture: "s3-1",
+    benchmark: "designs/web/screens/S3.1-设置-服务器管理.png",
+    // 通过线：差异占比 ≤ 1%（方案 §4.7-4）
+    budget: 0.01,
+    // 偏差清单（待审阅确认 2026-10-28，U4）：实测 2.080%，建议偏差线 2.4%。
+    // 卡片密集页，与 U3 S3.5（2.485% 已确认）同噪声档位；证据见 visual/calibration/u4/。
+    deviation: 0.024,
+  },
+  {
+    name: "S3.1.1",
+    kind: "page",
+    hash: "/settings/servers",
+    fixture: "s3-1-1",
+    benchmark: "designs/web/screens/S3.1.1-设置-服务器-ADD展开态.png",
+    // 通过线：差异占比 ≤ 1%（方案 §4.7-4）
+    budget: 0.01,
+    // 偏差清单（待审阅确认 2026-10-28，U4）：实测 1.801%，建议偏差线 2.1%。证据同上。
+    deviation: 0.021,
+  },
+  {
+    name: "S3.1.2",
+    kind: "page",
+    hash: "/settings/servers",
+    fixture: "s3-1-2",
+    benchmark: "designs/web/screens/S3.1.2-设置-服务器-EDIT态.png",
+    // 通过线：差异占比 ≤ 1%（方案 §4.7-4）
+    budget: 0.01,
+    // 偏差清单（待审阅确认 2026-10-28，U4）：实测 1.905%，建议偏差线 2.2%。证据同上。
+    deviation: 0.022,
+  },
   {
     name: "C-Skin_Preview",
     kind: "component",

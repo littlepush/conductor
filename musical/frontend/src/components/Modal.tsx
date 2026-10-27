@@ -11,12 +11,16 @@ interface ModalProps {
   open: boolean;
   onClose: () => void;
   title?: string;
+  /** 标题右侧的键盘提示（如 S1 的 "esc"）；缺省不渲染。 */
+  hint?: string;
   children: ReactNode;
   footer?: ReactNode;
   className?: string;
+  /** 底部自定义样式类（S1 弹窗页脚是满宽按钮 + 居中注释，与默认右对齐不同）。 */
+  footClassName?: string;
 }
 
-export function Modal({ open, onClose, title, children, footer, className }: ModalProps) {
+export function Modal({ open, onClose, title, hint, children, footer, className, footClassName }: ModalProps) {
   useEffect(() => {
     if (!open) return;
     const onKeyDown = (event: KeyboardEvent) => {
@@ -38,10 +42,13 @@ export function Modal({ open, onClose, title, children, footer, className }: Mod
       <div className={`${styles.modal} ${className ?? ""}`} role="dialog" aria-modal="true">
         <div className={styles.head}>
           <span className={styles.title}>{title ?? ""}</span>
-          <IconButton icon="x" size={15} label="Close" onClick={onClose} />
+          <span className={styles.headRight}>
+            {hint && <span className={styles.hint}>{hint}</span>}
+            <IconButton icon="x" size={15} label="Close" onClick={onClose} />
+          </span>
         </div>
         <div className={styles.body}>{children}</div>
-        {footer && <div className={styles.foot}>{footer}</div>}
+        {footer && <div className={`${styles.foot} ${footClassName ?? ""}`}>{footer}</div>}
       </div>
     </div>
   );

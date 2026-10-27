@@ -41,6 +41,7 @@ musical/
 │       ├── stores/
 │       │   ├── ui.ts             # zustand：皮肤 / 密度（conductor.skin / conductor.density）
 │       │   ├── servers.ts        # zustand：服务器清单 + 当前服务器 + 删除回退（§3.3-①）
+│       │   ├── openSession.ts    # zustand：S1 弹窗开关与页签（U4；入口暂为 AppShell 顶栏 NEW SESSION，U5 移交侧栏）
 │       │   └── draft.ts          # zustand：S2.4 输入草稿（内存，不落盘）
 │       ├── lib/                  # 与界面无关的基础设施（vitest 主战场）
 │       │   ├── api/              # 类型化 REST 客户端，按 api.md 章节分文件
@@ -64,8 +65,9 @@ musical/
 │       │   ├── fixture.ts        # fixture 门控（URL 参数 + DEV 开关）与 useFixture 钩子
 │       │   └── query.ts          # QueryClient 装配 + queryKey 约定（第一维 serverId）
 │       ├── components/           # 共享控件库（S0.3 全套，CSS Modules）+ Logo 三件套 + 图标集 + Skin Preview（C-Skin_Preview）
-│       ├── features/             # 页面域（U3 起：settings = S3 外壳与四个真实页面）
-│       │   └── settings/         #   SettingsShell（左导航+顶栏面包屑）、ServerChips、OfflineNotice、数据钩子与映射
+│       ├── features/             # 页面域（U3 起：settings = S3 外壳与真实页面；U4 起：open-session = S1 弹窗、settings/servers = S3.1 表单抽屉与探测）
+│       │   ├── settings/         #   SettingsShell（左导航+顶栏面包屑）、ServerChips、OfflineNotice、数据钩子与映射、servers/（ServerFormDrawer + TEST CONNECTION 探测）
+│       │   └── open-session/     #   S1 打开会话弹窗（双页签、S1.2 补全浮层、BROWSE 降级、打开历史）
 │       ├── dev/                  # 仅 DEV 构建：fixture 数据态、#/_dev/* 预览页、S3.6 定标静态壳、控制台句柄
 │       ├── app/
 │       │   ├── AppShell.tsx      # S2 执行台外壳占位（U5 立骨架；U3 已移除 SkinSwitcher 占位）
@@ -103,7 +105,7 @@ musical/
 | `#/session/:sid` | 任务执行台（显示会话标识，后续接 `/api/sessions/{sid}`） |
 | `#/settings` | 无独立页面：**替换当前历史记录**重定向到 `#/settings/appearance`（浏览器后退不多出一步）。重定向只表示「默认打开第一个子页」，将来 settings 有了独立首页，去掉重定向挂自己的页面即可 |
 | `#/settings/appearance` | 设置中心 - 外观（S3，U3 实施：皮肤卡 ×3 + CUSTOM 禁用卡 + 密度切换） |
-| `#/settings/servers` | 设置 - 服务器管理（S3.1，占位，U4 实施） |
+| `#/settings/servers` | 设置 - 服务器管理（S3.1，U4 实施：服务器卡 + 探活/延迟/会话数/providers + CONNECT 切换 + ADD/EDIT 抽屉 + 行内删除确认 + ALL ACTIVE TURNS 聚合） |
 | `#/settings/templates` | 设置 - 模板列表（S3.2，占位，U8 实施） |
 | `#/settings/templates/:name` | 设置 - 编排画布（S3.3，占位，U8 实施） |
 | `#/settings/providers` | 设置 - Providers（S3.4，U3 实施：metadata 信封表 + REFRESH + 缓存头） |
@@ -126,7 +128,7 @@ REST / WS 客户端、本地存储与状态分界的实施约定，代码在 `sr
 | `conductor.skin` | `"terminal" \| "phantom" \| "paper"`（stores/ui.ts） |
 | `conductor.skin.custom` | 预留（本期不写入） |
 | `conductor.density` | `"standard" \| "compact"`（stores/ui.ts） |
-| `conductor.servers` | 服务器清单： `{id, name, baseUrl, auth: {type: "none"\|"token"\|"basic", ...}, createdAt}` |
+| `conductor.servers` | 服务器清单： `{id, name, baseUrl, auth: {type: "none"\|"token"\|"basic", ...}, createdAt}`（S3.1 管理，U4 实施） |
 | `conductor.activeServer` | 当前服务器 id（JSON 字符串） |
 | `conductor.recentWorkdirs` | `{serverId, workdir, usedAt}[]`，上限 20 条，最新在前 |
 | `conductor.panels` | 面板折叠状态（S2 侧栏 / 右栏 inspector，服务器级记忆）：`{serverId, sidebarCollapsed, inspectorCollapsed}[]`。写入方在 U5 落地，S3.5 Storage 页先行提供 CLEAR |
@@ -135,7 +137,7 @@ REST / WS 客户端、本地存储与状态分界的实施约定，代码在 `sr
 
 ### 多服务器与「当前服务器」
 
-- 浏览器本地维护服务器清单（stores/servers.ts），其中一台为**当前服务器**（S3.1 CONNECT 切换）；S3.2–S3.5 展示当前服务器数据，S2 侧栏按服务器分组展示全部会话；
+- 浏览器本地维护服务器清单（stores/servers.ts），其中一台为**当前服务器**（S3.1 CONNECT 切换，U4 实施）；S3.2–S3.5 展示当前服务器数据，S2 侧栏按服务器分组展示全部会话；
 - **首次打开**（清单为空）自动把 `location.origin` 登记为清单第一条 `LOCAL`（鉴权 NONE）并设为当前，否则首屏无任何可用入口（`initServers()`，渲染前调用）；
 - **删除回退**：删当前 → 自动切到清单剩余首条；删空 → 重建同源 `LOCAL` 并设为当前；
 - **离线行为**：当前服务器离线（health 失败）→ S3.2–S3.5 数据区显示离线提示与重试（不展示过期数据，U3 起实施）；S2 侧栏离线服务器分组保留并置灰，会话条目展示最近一次成功拉取的缓存（U5 起实施）；
@@ -146,6 +148,7 @@ REST / WS 客户端、本地存储与状态分界的实施约定，代码在 `sr
 浏览器 WebSocket 握手带不了自定义头，podium 的 WS 侧只支持 `?token=`（api.md §1.1）。定稿：
 
 - `lib/ws` 只支持 NONE / TOKEN 两型建连；凭证为 Basic 的服务器，会话数据通道**自动降级为 REST 轮询**（`PollChannel`）：3 秒间隔轮询 turn / job / message 列表 + queue 快照，写操作完成后 `kickChannel()` 立即拉取；queue 快照必须进轮询集（出队是服务端自动行为，不轮询会导致 Queue Row 残留且拿不到 queue_id → turn_id 的转换依据）；轮询发出的帧与 WS 通道同构（turn / message / job / queue），消费方无感；界面不新增任何控件，降级对用户透明；
+- S3.1 表单（U4 实施）：auth 选 Basic 时就地提示「浏览器实时订阅不支持 Basic 鉴权，建议使用 Token」；TEST CONNECTION 分行探测 REST（GET /api/health）与 WS（试建一条 /ws/client 连接，握手成功即关闭）——TOKEN 型两行都通、BASIC 型 WS 行明确不可用并按定稿提示（`features/settings/servers/testConnection.ts`，vitest 覆盖三型）；
 - 轮询通道没有 WS 的 dequeue 帧：靠「队列项消失 + 出现未知新 turn」配对还原成 dequeue 帧（等价获取 queue_id → turn_id 映射）；
 - **两通道的客观差异（U6 消费方注意）**：
   - **帧序不同**：api.md §7 保证出队时 WS 依次推「旧 turn 终态 → dequeue → 新 turn pending」；轮询通道单轮内先收集 turn 帧、后收集 queue 帧（新 turn 先于 dequeue 到达），且 turn 帧按创建时间倒序成组到达（WS 是时间顺序单发）。两通道都要求消费方把帧当作**按键更新的状态**（turn / job 按 id upsert、queue 按 queue_id 对齐快照）而不是追加式事件日志——U6 时间线的渲染模型依赖这一点；
@@ -209,11 +212,12 @@ Logo 三件套与图标集的图形**一律从设计稿源文件导出**，不�
 
 - **工具链**：playwright（脚本式驱动，程序化起 vite dev server）+ pixelmatch（逐像素判定）+ pngjs（PNG 解码 / 裁剪 / 叠层）；
 - **对比对象**：`designs/web/screens/` 的 24 张页面状态图 + `designs/web/components/` 的 14 张组件图，按里程碑分配（清单在 `visual/manifest.mjs`）；
-- **fixture 机制**：`src/dev/fixtures/` 为每个基准图维护固定数据态，URL 参数 `?fixture=<名>` 激活（useFixture 的门控：DEV 构建且 URL 名字匹配才生效，页面传名时只认同名参数）；fixture 态禁用一切过渡动画、等待字体加载完成。`#/_dev/*` 路由仅 DEV 构建注册（`import.meta.env.DEV` 条件懒加载），生产产物零影响（产物 js 不含 fixture 数据与 `_dev` 字符串，已验证）；
+- **fixture 机制**：`src/dev/fixtures/` 为每个基准图维护固定数据态，URL 参数 `?fixture=<名>` 激活（useFixture 的门控：DEV 构建且 URL 名字匹配才生效，页面传名时只认同名参数）；fixture 态禁用一切过渡动画、等待字体加载完成。`#/_dev/*` 路由仅 DEV 构建注册（`import.meta.env.DEV` 条件懒加载），生产产物零影响——**fixture 数据本体**（dev/fixtures.ts）不进产物；lib/fixture.ts 的名字登记表与门控钩子随页面代码留在产物里（字符串级别的名字常量，U2 起如此，无数据泄露）。U4 新增 s1 / s1-1 / s1-2 / s3-1 / s3-1-1 / s3-1-2 六组；
 - **截图规格**：页面图视口 1440×900、deviceScaleFactor=2（输出 2880×1800，与 PNG 同尺寸）；组件图容器尺寸 = 基准图 PNG 物理像素 ÷ 2，dsf=2 整视口截图后按物理像素裁剪，输出与 PNG 严格同尺寸；
 - **判定阈值（U1 定标后冻结）**：pixelmatch `threshold=0.1`；整图差异占比通过线：**页面图一律 ≤1%**；组件图（面积小、文字与亚像素笔画密集）按各里程碑实测的渲染器抗锯齿噪声地板冻结为：C-Field_Row ≤6%（实测 5.08%）、C-Logo_Mark_17 ≤3%（实测 2.68%）、**C-Skin_Preview ≤9.47%（U3 实测地板 8.47%）**、**C-Logo_Conductor ≤1.04%（U3 实测地板 0.037%）**。差异来源已查明为设计稿栅格器与 Chromium 的抗锯齿差异（几何与墨色包围盒逐像素核对一致，结构断言通过），不是布局或颜色错误；
 - **新组件图定线规则（纪律）**：组件图首次进对比矩阵时，按 U1 同口径实测噪声地板——跑 `npm run visual` 得实测占比，附 diff 叠层图 + 包围盒核对证据（`--archive` 输出到 `visual/calibration/<里程碑>/`），**通过线 = 地板 + ≤1pp 余量**，写入 `visual/manifest.mjs` 该目标注释与 musical/README 本表；MR 描述附证据经审阅确认后冻结。页面图不分档，一律 1%；
 - **U3 偏差清单（已确认 2026-10-28，U3）**：S3 实测 1.320%（冻结偏差线 1.5%）、S3.5 实测 2.485%（冻结偏差线 2.7%），曾超页面 1% 线，经审阅确认后按偏差线通过。两项布局几何均已逐值对位（卡尺、行高、面板链见 `visual/calibration/u3/README.md`）、结构断言通过；剩余差异集中在小字号文字笔画抗锯齿与图形边缘的亚像素覆盖度（设计稿栅格器与 Chromium 的系统性差异，与 U1 定标确认的噪声形态一致），非布局错位或颜色错误，不涉及设计回流。机制：manifest 目标可带 `deviation` 字段（实测 + 余量），占比落在通过线与偏差线之间时 `npm run visual` 报 `PASS (偏差清单)`，实测占比与 diff 叠层照常输出；超偏差线一律 fail；偏差线随清单冻结，上调须走新的偏差清单；
+- **U4 偏差清单（待审阅确认 2026-10-28，U4）**：S1 实测 1.155%（建议偏差线 1.5%）、S1.1 1.021%（1.3%）、S1.2 1.182%（1.5%）、S3.1 2.080%（2.4%）、S3.1.1 1.801%（2.1%）、S3.1.2 1.905%（2.2%）。六个目标布局几何已逐值对位（DOM 矩形 vs 设计稿扫描，≤2px）、结构断言全过；剩余差异为 9–12px 文字笔画与 accent 描边的抗锯齿覆盖度（与 U1/U3 确认形态一致，S3.1 系列与 S3.5 同噪声档位）。证据与复现命令见 `visual/calibration/u4/README.md`；经审阅确认后偏差线冻结，未确认前 `npm run visual` 报 `PASS (偏差清单)` 但须以该清单审阅为合并前提；
 - **结构断言（几何错误兜底）**：占比线只管颜色漂移；run.mjs 对每个目标额外做非背景像素包围盒比对（四边容差 3px，U1 实测抗锯齿噪声上限；缺元素、整段错位等真几何错误 ≥8px，躲不掉），断言失败一票否决，结果写入报告 `structure` 字段。定标时的关键证据（diff 叠层 + 判定结论）随里程碑入库 `visual/calibration/<里程碑>/` 留档，复现命令见该目录 README；
 - **visual:self 独立判定线**：自回归不复用对设计稿的通过线，统一 ≤0.1%（零漂移只允许亚像素级抖动），三皮肤任一超标即失败——皮肤间轻度串色无处藏身。超出通过线（对设计稿或对基线）必须在 MR 里走偏差清单：图名、差异、原因、是否需回流设计，经确认后方可合并；
 - **报告**：`npm run visual [-- --milestone <名>]`，报告按模式分文件（`summary.designs.json` / `summary.self.json`，互不覆盖），每图差异比例 + diff 叠层图输出到 `<仓库>/.opencode/tmp/visual/<里程碑>/`，不进版本库；

@@ -12,18 +12,21 @@ interface TabsProps {
   active: string;
   onChange: (key: string) => void;
   className?: string;
+  /** 满宽模式：容器拉满父宽、每个页签等分（S1 弹窗页签、S3.1 鉴权三选）。 */
+  fill?: boolean;
 }
 
-export function Tabs({ tabs, active, onChange, className }: TabsProps) {
+export function Tabs({ tabs, active, onChange, className, fill = false }: TabsProps) {
+  const classes = [styles.tabs, fill ? styles.fill : "", className ?? ""].filter(Boolean).join(" ");
   return (
-    <div className={`${styles.tabs} ${className ?? ""}`} role="tablist">
+    <div className={classes} role="tablist">
       {tabs.map((tab) => (
         <button
           key={tab.key}
           type="button"
           role="tab"
           aria-selected={tab.key === active}
-          className={`${styles.tab} ${tab.key === active ? styles.active : ""}`}
+          className={`${styles.tab} ${fill ? styles.tabFill : ""} ${tab.key === active ? styles.active : ""}`}
           onClick={() => onChange(tab.key)}
         >
           {tab.label}

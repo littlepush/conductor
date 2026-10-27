@@ -1,0 +1,10 @@
+{
+  "benchmark": "designs/web/screens/S1.1-打开会话-打开历史.png",
+  "ratio": 0.01021,
+  "diffCount": 52917,
+  "budget": 0.01,
+  "deviation": null,
+  "structure": "pass",
+  "threshold": 0.1,
+  "archivedAt": "2026-10-27T20:27:53.972Z"
+}

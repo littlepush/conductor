@@ -28,3 +28,37 @@ export function formatDeltaPct(deltaPct: number | null): string | null {
 export function formatGeneratedAt(iso: string): string {
   return iso.slice(0, 16).replace("T", " ");
 }
+
+/** 会话列表时间 → "10-25 14:02"（S1.1 历史行右侧，月-日 时:分）。 */
+export function formatSessionTime(iso: string): string {
+  const date = new Date(iso);
+  if (Number.isNaN(date.getTime())) {
+    return iso.slice(5, 16).replace("T", " ");
+  }
+  const mm = String(date.getMonth() + 1).padStart(2, "0");
+  const dd = String(date.getDate()).padStart(2, "0");
+  const hh = String(date.getHours()).padStart(2, "0");
+  const mi = String(date.getMinutes()).padStart(2, "0");
+  return `${mm}-${dd} ${hh}:${mi}`;
+}
+
+/** 在途时长（毫秒）→ "01:12"（S3.1 在途 turn 行右侧；超一小时 "1:02:03"）。 */
+export function formatElapsed(ms: number): string {
+  const totalSeconds = Math.max(0, Math.floor(ms / 1000));
+  const hours = Math.floor(totalSeconds / 3600);
+  const minutes = Math.floor((totalSeconds % 3600) / 60);
+  const seconds = totalSeconds % 60;
+  const mm = String(minutes).padStart(2, "0");
+  const ss = String(seconds).padStart(2, "0");
+  return hours > 0 ? `${hours}:${mm}:${ss}` : `${mm}:${ss}`;
+}
+
+/** 距今多久 → "5m ago" / "2h ago" / "3d ago"（S3.1 离线卡 last seen；不足 1 分钟 "just now"）。 */
+export function formatLastSeen(fromTs: number, nowTs: number = Date.now()): string {
+  const minutes = Math.floor((nowTs - fromTs) / 60_000);
+  if (minutes < 1) return "just now";
+  if (minutes < 60) return `${minutes}m ago`;
+  const hours = Math.floor(minutes / 60);
+  if (hours < 24) return `${hours}h ago`;
+  return `${Math.floor(hours / 24)}d ago`;
+}

@@ -147,6 +147,26 @@ html.data-fixture *::after {
   gap: var(--space-sm);
 }
 
+/* 临时 NEW SESSION 入口（U4）：S2 侧栏（U5）建成前的 S1 弹窗入口 */
+.app-new-session {
+  background: transparent;
+  border: 1px solid var(--border-strong);
+  border-radius: 4px;
+  padding: 4px 10px;
+  color: var(--text-secondary);
+  font-family: var(--font-mono);
+  font-size: 10px;
+  font-weight: 700;
+  letter-spacing: 1px;
+  cursor: pointer;
+  user-select: none;
+}
+
+.app-new-session:hover {
+  border-color: var(--accent);
+  color: var(--accent);
+}
+
 .app-nav a {
   color: var(--text-secondary);
   text-decoration: none;
