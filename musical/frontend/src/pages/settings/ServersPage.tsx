@@ -283,13 +283,13 @@ export function ServersPage() {
           const latency = latencyOf(index);
           const sessions = online ? sessionsTotal(index) : null;
           const providers = online ? providersOk(index) : null;
-          const highlighted = isActive || fixtureData?.highlightServerId === server.id;
+          const highlighted = isActive || (panelOpen && editingId === server.id) || fixtureData?.highlightServerId === server.id;
           const lastSeenText = fixtureData?.lastSeenText?.[server.id];
           const lastSeenTs = getLastSeen(server.id);
           return (
             <div
               key={server.id}
-              className={`${styles.card} ${highlighted ? styles.cardActive : ""}`}
+              className={`${styles.card} ${highlighted ? styles.cardActive : ""} ${online ? "" : styles.cardOffline}`}
             >
               <span className={`${styles.dot} ${online ? styles.dotOk : state?.kind === "fail" ? styles.dotErr : styles.dotPending}`} />
               <button

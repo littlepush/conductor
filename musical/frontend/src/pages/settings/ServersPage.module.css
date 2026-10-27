@@ -81,7 +81,8 @@
   height: 8px;
   border-radius: 50%;
   flex: none;
-  margin-right: 12px;
+  /* 8 = 名称墨迹起点对齐 PNG 实测（设计 name ink 289，dot 270.5-278.5 + mr 8 + 字距 ≈289） */
+  margin-right: 8px;
 }
 
 .dotOk {
@@ -102,8 +103,10 @@
   flex-direction: column;
   justify-content: flex-start;
   padding-top: 15px;
-  gap: 14px;
-  width: 277px;
+  /* 名称/ url 行距 3（PNG 实测：名称行 125-143，url 行 146-159）；
+     宽度 = 指标列锚定 nameBlock 尾端（x+宽 = VERSION 列位 570.5），x 左移 4、宽 +4 补偿 */
+  gap: 3px;
+  width: 281.5px;
   flex: none;
   background: transparent;
   border: none;
@@ -183,19 +186,27 @@
 }
 
 .metricVersion {
-  width: 175px;
+  /* 列位逐值取自设计稿 PNG 墨迹扫描（标签与值同 x）：570.5 / 677 / 745.5 / 820.5 / 900.5；
+     文字文档尺寸表（components.md）与本图不符，以 PNG 为准（§3.4 取整差异警示） */
+  width: 106px;
+}
+
+/* 离线卡：PNG 实测其 VERSION 列宽 69.5（只放 "—"），后续列随左移 37——
+   设计稿每张卡的列位独立，离线卡不是在线卡列位的复用 */
+.cardOffline .metricVersion {
+  width: 69px;
 }
 
 .metricLatency {
-  width: 90px;
+  width: 69px;
 }
 
 .metricSessions {
-  width: 65px;
+  width: 75px;
 }
 
 .metricProviders {
-  width: 71px;
+  width: 79px;
 }
 
 .metricLabel {
@@ -257,8 +268,9 @@
   border-color: var(--border-subtle);
 }
 
-/* 右缘：baton 版本 / 离线说明 + 三个行内图标按钮（靠上排，字顶 = 卡顶 +25.5；
-   图标间距与右缘位置逐值取自定稿图：baton → 首图标 34，图标间距 11） */
+/* 右缘：baton 版本 / 离线说明 + 三个行内图标按钮（靠上排，字顶 = 卡顶 +25.5）。
+   右簇几何逐值取自 PNG 扫描：文本→首图标间隙 19.5、图标 ink pitch ≈25
+   （iconGroup gap 10）、图标右缘对齐卡内缘 1392（右对齐自然满足） */
 .actions {
   display: flex;
   align-items: flex-start;
@@ -274,7 +286,7 @@
   line-height: 13px;
   color: var(--text-dim);
   white-space: nowrap;
-  margin-right: 34px;
+  margin-right: 13px;
 }
 
 .offlineText {
@@ -282,7 +294,7 @@
   font-size: 9px;
   line-height: 13px;
   white-space: nowrap;
-  margin-right: 34px;
+  margin-right: 13px;
 }
 
 .offlineErr {
@@ -296,7 +308,8 @@
 .iconGroup {
   display: flex;
   align-items: center;
-  gap: 11px;
+  /* 图标盒 19 + gap 6 = ink pitch ≈25（PNG 实测 24.5–25.5） */
+  gap: 6px;
 }
 
 /* ---------- ALL ACTIVE TURNS 聚合区 ---------- */
@@ -371,7 +384,7 @@
   background: var(--bg-elevated);
 }
 
-/* 行内服务器小 chip（elevated 底 + 细描边；定稿高 15） */
+/* 行内服务器小 chip（elevated 底 + 细描边；定稿高 15、宽 40——padding 5 达成） */
 .turnChip {
   font-family: var(--font-mono);
   font-size: 9.5px;
@@ -380,7 +393,7 @@
   background: var(--bg-elevated);
   border: 1px solid var(--border-subtle);
   border-radius: 3px;
-  padding: 1px 8px;
+  padding: 1px 5px;
   flex: none;
   min-width: 40px;
   text-align: center;

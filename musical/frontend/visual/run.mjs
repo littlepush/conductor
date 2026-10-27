@@ -43,9 +43,19 @@ const SELF_MAX_DIFF_RATIO = 0.001;
 // U1 定标实测：设计稿栅格器与 Chromium 在 15px 图标、9.5px 文字边缘的墨迹
 // 位置差可达 3px（纯抗锯齿/字形定位差异，包围盒内几何逐像素核对一致）；
 // 真正的几何错误（缺元素、整段错位、尺寸写错）都在 8px 以上，躲不掉 3px 线。
-// 占比线管颜色漂移，几何错误由本断言 + 强制 diff 叠层图人工复核兜底。
+// 占比线管颜色漂移，几何错误由包围盒 + 检查带 cluster 断言 + diff 叠层图复核兜底。
+// 注意：全图包围盒对「内部重分布但四边不变」天然瞎（U4 审阅实测 S3.1 列重分布
+// 90px 而四边全过），内部几何靠检查带断言（manifest bands，见 bandDrift）。
 const BBOX_TOLERANCE_PX = 3;
 const INK_THRESHOLD = 32;
+// 检查带 cluster 容差：带内墨迹 cluster 的列向重心偏差上限（物理 px）。
+// 定标（2026-10-28，U4 审阅案）：同一布局两次渲染的 cluster 重心差 ≤2px（glyph
+// 抗锯齿对 ~80px 宽 cluster 的重心扰动）；S3.1 列重分布案 cluster 漂移 138–180px。
+// 取 12px（=6 逻辑 px），两类间 6 倍安全距离。
+const BAND_CLUSTER_TOLERANCE_PX = 12;
+// cluster 合并间隙：带内逐列墨迹 profile 上小于该间隙的 run 视为同一 cluster。
+// 取值覆盖 "v0.1.0 · p1" 内部最大字间隙（11px），同时小于列间距（≥28px）。
+const BAND_CLUSTER_GAP_PX = 16;
 // 组件基准图是透明背景导出，对比前铺 terminal 皮肤的 bg-base 压平
 const FLATTEN_BG = { r: 0x0a, g: 0x0e, b: 0x0a };
 
@@ -156,6 +166,132 @@ function bboxDrift(actualPath, expectedPath, { flatten = false } = {}) {
   return bad.length === 0 ? null : `包围盒漂移：${bad.map(([k, v]) => `${k} ${v}px`).join("，")}`;
 }
 
+/**
+ * 检查带 cluster 断言（内部重分布检测）：对 manifest 声明的水平带（逻辑 y 区间），
+ * 分别在基准与实际截图的带内统计逐列墨迹 profile，聚成 cluster（<16px 间隙合并，
+ * 墨量 <40 列的 run 丢弃），再比对 cluster 数量与各 cluster 的列向重心。
+ * 包围盒只管四边，带内整列错位（如 S3.1 指标列重分布 90px）由本断言抓——
+ * 方法等价于审阅方的人工行带墨迹扫描，自动化为门禁。
+ */
+function bandClusters(png, y0, y1, x0 = 0, x1 = png.width) {
+  const w = png.width;
+  // 带内众数色作背景（逐带取，避开顶栏/面板色与页面底色差异）
+  const hist = new Map();
+  for (let y = y0; y < y1; y++) {
+    for (let x = x0; x < x1; x += 2) {
+      const i = (y * w + x) * 4;
+      const key = ((png.data[i] >> 4) << 8) | ((png.data[i + 1] >> 4) << 4) | (png.data[i + 2] >> 4);
+      hist.set(key, (hist.get(key) ?? 0) + 1);
+    }
+  }
+  let modeKey = 0;
+  let modeN = 0;
+  for (const [k, n] of hist) {
+    if (n > modeN) {
+      modeN = n;
+      modeKey = k;
+    }
+  }
+  const bg = [((modeKey >> 8) & 15) * 17, ((modeKey >> 4) & 15) * 17, (modeKey & 15) * 17];
+  const counts = new Array(x1 - x0).fill(0);
+  for (let y = y0; y < y1; y++) {
+    for (let x = x0; x < x1; x++) {
+      const i = (y * w + x) * 4;
+      const d =
+        Math.abs(png.data[i] - bg[0]) + Math.abs(png.data[i + 1] - bg[1]) + Math.abs(png.data[i + 2] - bg[2]);
+      if (d > INK_THRESHOLD) counts[x - x0] += 1;
+    }
+  }
+  const clusters = [];
+  let start = -1;
+  let ink = 0;
+  let weighted = 0;
+  const flush = () => {
+    if (start >= 0 && ink >= 40) {
+      clusters.push({ center: weighted / ink + x0, ink });
+    }
+    start = -1;
+    ink = 0;
+    weighted = 0;
+  };
+  for (let x = 0; x < counts.length; x++) {
+    if (counts[x] > 0) {
+      if (start < 0) start = x;
+      ink += counts[x];
+      weighted += counts[x] * x;
+    } else if (start >= 0) {
+      // 间隙小于合并阈值的后续 run 仍并入本 cluster：先不 flush，看下一处有墨的列
+      const lookAhead = Math.min(x + BAND_CLUSTER_GAP_PX, counts.length);
+      let hasMore = false;
+      for (let xa = x + 1; xa < lookAhead; xa++) {
+        if (counts[xa] > 0) {
+          hasMore = true;
+          break;
+        }
+      }
+      if (!hasMore) flush();
+    }
+  }
+  flush();
+  return clusters;
+}
+
+/**
+ * bands 声明：[y0, y1] 或 [y0, y1, x0, x1]（逻辑 px）；带 x 区间时只在该矩形内统计
+ * （抽屉浮层页用——页面侧内容会被 scrim 压暗、墨迹mask不稳，只锁浮层内部几何）。
+ * cluster 数差 1 且多余方墨量 < 带总墨量 15% 时按抗锯齿阈值边界处理（双色文字间隙
+ * 在某些渲染里恰过/不过 ink 阈值），丢弃该 cluster 后比对；更大数量差一律失败。
+ */
+function bandDrift(actualPath, expectedPath, bands, { flatten = false } = {}) {
+  if (!bands || bands.length === 0) return null;
+  const actual = PNG.sync.read(readFileSync(actualPath));
+  let expected = PNG.sync.read(readFileSync(expectedPath));
+  if (flatten) expected = flattenOnto(expected, FLATTEN_BG);
+  for (const band of bands) {
+    const [y0, y1] = band;
+    const [x0, x1] = band.length >= 4 ? [band[2], band[3]] : [0, null];
+    const region = x1 === null ? `y${y0}-${y1}` : `y${y0}-${y1} x${x0}-${x1}`;
+    const a = bandClusters(actual, y0 * 2, y1 * 2, x0 * 2, x1 === null ? actual.width : x1 * 2);
+    const b = bandClusters(expected, y0 * 2, y1 * 2, x0 * 2, x1 === null ? expected.width : x1 * 2);
+    // 数量差 ≤1 时：尝试从较长列表删除每个位置，取「最大配对漂移最小」的对齐；
+    // 多余 cluster 墨量 > 带总墨量 15% 的位置不参与删除（真缺元素不许蒙混）。
+    let aList = a;
+    let bList = b;
+    if (a.length !== b.length) {
+      const more = a.length > b.length ? a : b;
+      const less = a.length > b.length ? b : a;
+      const totalInk = more.reduce((sum, c) => sum + c.ink, 0);
+      let best = null;
+      if (more.length - less.length === 1) {
+        for (let drop = 0; drop < more.length; drop++) {
+          if (more[drop].ink > totalInk * 0.15) continue;
+          const trimmed = more.filter((_, i) => i !== drop);
+          let worst = 0;
+          for (let i = 0; i < less.length; i++) {
+            worst = Math.max(worst, Math.abs(trimmed[i].center - less[i].center));
+          }
+          if (best === null || worst < best.worst) best = { worst, trimmed };
+        }
+      }
+      if (best === null) {
+        return `检查带 ${region}：cluster 数 ${a.length} vs 基准 ${b.length}`;
+      }
+      if (a.length > b.length) {
+        aList = best.trimmed;
+      } else {
+        bList = best.trimmed;
+      }
+    }
+    for (let i = 0; i < aList.length; i++) {
+      const driftPx = Math.abs(aList[i].center - bList[i].center);
+      if (driftPx > BAND_CLUSTER_TOLERANCE_PX) {
+        return `检查带 ${region}：cluster#${i} 重心漂移 ${(driftPx / 2).toFixed(1)} 逻辑 px`;
+      }
+    }
+  }
+  return null;
+}
+
 async function shootTarget(browser, serverOrigin, target, reportDir, skin) {
   const benchmarkPath = path.join(REPO_ROOT, target.benchmark);
   const benchmarkPng = PNG.sync.read(readFileSync(benchmarkPath));
@@ -232,7 +368,12 @@ async function main() {
         const flatten = target.kind === "component";
         const diffPath = path.join(reportDir, `${target.name}.diff.png`);
         const result = comparePngs(shotPath, benchmarkPath, diffPath, { flatten });
-        const structure = bboxDrift(shotPath, benchmarkPath, { flatten });
+        const structure = [
+          bboxDrift(shotPath, benchmarkPath, { flatten }),
+          bandDrift(shotPath, benchmarkPath, target.bands, { flatten }),
+        ]
+          .filter(Boolean)
+          .join("；") || null;
         results.push({ name: target.name, budget: target.budget, deviation: target.deviation ?? null, diffPath, structure, ...result });
       } else {
         for (const skin of SELF_SKINS) {
