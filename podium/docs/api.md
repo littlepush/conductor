@@ -867,6 +867,17 @@ agent 的 tool_call 目标可以是服务器上任意绝对路径（workdir 之�
 终端面板（跨会话共享、不随 workdir 变化）。连接即创建 PTY 子进程：
 `$SHELL`（缺省 `/bin/sh`），工作目录 `$HOME`，**不绑定会话**。
 
+**login shell 语义（定稿，2026-10-27）**：PTY 子进程以 **login shell**
+启动——exec 的 argv[0] 带前导横杠（如 `-zsh`、`-bash`），这是各 shell
+共同遵守的 login shell 约定（dash(1) 明述 shell 检查参数 0，以 `-`
+开头视为 login shell；bash(1) INVOCATION、zsh(1) 同述）。登录启动文件
+会执行：`/etc/profile` / `~/.profile`（sh / bash 链）、
+`/etc/zprofile` / `~/.zprofile`（zsh）等——macOS 上 path_helper
+（/etc/paths）随之执行，`$PATH` 与系统终端一致；Linux 上
+`/etc/profile`、`/etc/profile.d/*.sh`、~/.profile 同理。连接终端后
+`echo $0` 可见 argv[0]（以 `-` 开头）。此语义是补齐设计未覆盖点的
+**语义决定**，不是可回退的实现细节。
+
 **默认开启，不做终端专属的安全限制**：不设功能开关、不强制配置凭证；
 鉴权完全跟随全局对外策略（§1.1：配置了 Basic / Token 则校验，未配置
 则放行——与其他 `/api`、`/ws` 端点完全一致，不增不减）。部署环境的

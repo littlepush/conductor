@@ -192,7 +192,11 @@ class TerminalSession:
                 os.chdir(home)
                 env = dict(os.environ)
                 env.setdefault("TERM", "xterm-256color")
-                os.execvpe(shell, [shell], env)
+                # argv[0] 带前导横杠 = login shell 约定（dash(1) 明述 shell
+                # 检查参数 0，以 - 开头视为 login shell；bash(1) INVOCATION、
+                # zsh(1) 同述）：/etc/profile、~/.profile、~/.zprofile 等
+                # 登录启动文件会执行，$PATH 与系统终端一致（Issue #5）
+                os.execvpe(shell, ["-" + os.path.basename(shell)], env)
             except BaseException:  # pragma: no cover - exec 失败即退出
                 os._exit(127)
         # 父进程：非阻塞 + 读回调 + 收尸任务 + 出站泵

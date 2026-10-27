@@ -154,8 +154,9 @@ wscat -c "ws://127.0.0.1:4099/ws/client"
 ### 服务器终端（W9）
 
 `WS /ws/terminal` 提供服务器级伪终端（默认开启，鉴权跟随全局策略——
-**未配置凭证的风险见「鉴权」一节显著警告**）。连接即开一个 shell
-（`$SHELL`，cwd `$HOME`），断开即回收：
+**未配置凭证的风险见「鉴权」一节显著警告**）。连接即开一个 login shell
+（`$SHELL`，cwd `$HOME`，登录启动文件 /etc/profile、~/.zprofile 等会
+执行，`$PATH` 与系统终端一致，api.md §16 有定稿说明），断开即回收：
 
 ```bash
 wscat -c "ws://127.0.0.1:4099/ws/terminal"

@@ -187,6 +187,44 @@ async def test_terminal_exit_code_passthrough(podium_config) -> None:
             await session.close()
 
 
+# ---- login shell 语义（Issue #5） ----
+
+
+@pytest.mark.asyncio
+async def test_terminal_spawn_is_login_shell(podium_config) -> None:
+    r"""PTY 子进程以 login shell 启动：echo $0 回显以 - 开头（跨 shell 通用）。
+
+    argv[0] 前导横杠是各 shell 共同遵守的 login shell 约定（dash(1)
+    明述参数 0 以 - 开头视为 login shell；bash(1) INVOCATION、zsh(1)
+    同述）——/etc/profile、~/.profile、~/.zprofile 等登录启动文件会执行。
+    """
+    async with running_podium(podium_config) as pod:
+        ws, session, fail = await connect_terminal(pod)
+        assert fail is None
+        try:
+            await recv_frame(ws)  # hello
+            await ws.send_str(json.dumps({"frame": "input", "data": "echo $0\n"}))
+            collected = ""
+            deadline = time.monotonic() + 15
+            # 回显里含字面量 "echo $0"，展开值（如 -zsh / -bash / -sh）
+            # 是独立的短行——等到出现以 - 开头的行即判定
+            while not any(
+                line.startswith("-") and line[1:].strip() for line in collected.splitlines()
+            ):
+                remain = deadline - time.monotonic()
+                assert remain > 0, f"超时未见 login shell 提示（已收 {collected!r}）"
+                frame = await recv_frame(ws, timeout=remain)
+                if frame["frame"] == "output":
+                    collected += frame["data"]
+            shell_name = next(line for line in collected.splitlines() if line.startswith("-"))
+            assert shell_name[1:] in os.environ.get("SHELL", "/bin/sh"), (
+                f"$0 展开值 {shell_name!r} 应与 $SHELL 一致"
+            )
+        finally:
+            await ws.close()
+            await session.close()
+
+
 # ---- 子进程回收：断开无残留 ----
 
 
