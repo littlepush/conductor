@@ -7,7 +7,8 @@
   PODIUM_WEBROOT / PODIUM_CORS_ORIGIN；
 - 默认值：监听 0.0.0.0:4099，数据根目录 $HOME/.conductor/podium，
   baton 可执行文件从 PATH 查找；webroot 未配置时自动推导
-  （$PODIUM_HOME/web，缺目录则尝试打包内置 web 目录），cors_origin 缺省关闭。
+  （$PODIUM_HOME/share/web，缺目录则尝试打包内置 web 目录），
+  cors_origin 缺省关闭。
 
 用法示例：
     config = load_config(cli_host=None, cli_port=None, cli_home=None)
@@ -62,7 +63,7 @@ class Config:
     """podium 运行配置（已按优先级合并后的最终值）。
 
     webroot 为 None 表示未显式配置，由 effective_webroot 按
-    「$home/web（存在）→ 打包内置 web」顺序自动推导；
+    「$home/share/web（存在）→ 打包内置 web」顺序自动推导；
     cors_origin 为 None 表示关闭开发跨域。
     """
 
@@ -78,14 +79,14 @@ class Config:
 
     @property
     def effective_webroot(self) -> Path:
-        """静态资源实际使用的目录：显式配置 > $home/web（存在）> 打包内置 web。
+        """静态资源实际使用的目录：显式配置 > $home/share/web（存在）> 打包内置 web。
 
-        三个来源都不存在时返回 $home/web（缺省路径），由挂载方按 is_dir()
+        三个来源都不存在时返回 $home/share/web（缺省路径），由挂载方按 is_dir()
         判定后不挂载并打日志说明。
         """
         if self.webroot is not None:
             return self.webroot
-        home_web = self.home / "web"
+        home_web = self.home / "share" / "web"
         if home_web.is_dir():
             return home_web
         bundled = bundled_webroot()

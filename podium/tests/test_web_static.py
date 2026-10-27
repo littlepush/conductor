@@ -3,7 +3,7 @@
 覆盖：
 
 - 配置矩阵：--webroot / PODIUM_WEBROOT、--cors-origin / PODIUM_CORS_ORIGIN
-  的参数 > 环境变量 > 默认值（缺省 webroot 推导为 $home/web，跨域缺省关闭）；
+  的参数 > 环境变量 > 默认值（缺省 webroot 推导为 $home/share/web，跨域缺省关闭）；
 - webroot 存在：GET / 返回 index.html、子路径文件、目录内 index.html、
   未命中 404、符号链接穿越 webroot 404；
 - webroot 缺失：不挂载（启动日志有说明）、GET / 404、API 照常可用；
@@ -83,10 +83,10 @@ def _flush_log_handlers() -> None:
 
 def test_config_webroot_and_cors_priority(podium_config, monkeypatch, tmp_path) -> None:
     """webroot / cors_origin 合并：默认值 < 环境变量 < 命令行参数。"""
-    # 1) 缺省：webroot 未配置（effective 推导为 $home/web），跨域关闭
+    # 1) 缺省：webroot 未配置（effective 推导为 $home/share/web），跨域关闭
     assert podium_config.webroot is None
     assert podium_config.cors_origin is None
-    assert podium_config.effective_webroot == podium_config.home / "web"
+    assert podium_config.effective_webroot == podium_config.home / "share" / "web"
 
     # 2) 环境变量覆盖默认值
     monkeypatch.setenv("PODIUM_WEBROOT", str(tmp_path / "env-web"))
@@ -106,19 +106,19 @@ def test_config_webroot_and_cors_priority(podium_config, monkeypatch, tmp_path) 
 
 
 def test_effective_webroot_fallback_chain(podium_config, monkeypatch, tmp_path) -> None:
-    """webroot 推导链：显式配置 > $home/web（存在）> 打包内置 web（_MEIPASS/web）。"""
+    """webroot 推导链：显式配置 > $home/share/web（存在）> 打包内置 web（_MEIPASS/web）。"""
     bundled = tmp_path / "meipass" / "web"
     bundled.mkdir(parents=True)
     (bundled / "index.html").write_text("BUNDLED", encoding="utf-8")
     monkeypatch.setattr(sys, "_MEIPASS", str(tmp_path / "meipass"), raising=False)
 
-    # $home/web 存在：优先于打包内置
-    home_web = podium_config.home / "web"
+    # $home/share/web 存在：优先于打包内置
+    home_web = podium_config.home / "share" / "web"
     home_web.mkdir(parents=True)
     (home_web / "index.html").write_text("HOME-WEB", encoding="utf-8")
     assert podium_config.effective_webroot == home_web
 
-    # $home/web 不存在：回落到打包内置
+    # $home/share/web 不存在：回落到打包内置
     (home_web / "index.html").unlink()
     home_web.rmdir()
     assert podium_config.effective_webroot == bundled
@@ -180,7 +180,7 @@ async def test_static_symlink_escape_rejected(podium_config, tmp_path) -> None:
 
 @pytest.mark.asyncio
 async def test_webroot_missing_not_mounted(podium_config) -> None:
-    """缺省 $home/web 不存在：不挂载静态资源（日志有说明），API 不受影响。"""
+    """缺省 $home/share/web 不存在：不挂载静态资源（日志有说明），API 不受影响。"""
     assert not podium_config.effective_webroot.is_dir()
     configure_logging(podium_config)
     async with (

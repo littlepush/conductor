@@ -627,11 +627,14 @@ podium 可以直接托管 Web 界面的静态资源：配置 webroot 后，浏�
 webroot 推导顺序：
 
 1. 显式配置（`--webroot` / `PODIUM_WEBROOT`）优先；
-2. 否则用 `$PODIUM_HOME/web`（目录存在时）；
+2. 否则用 `$PODIUM_HOME/share/web`（目录存在时）；
 3. 否则用打包二进制内置的 web 目录（构建时经 `podium.spec` 的
    `PODIUM_WEBROOT` 环境变量把前端构建产物打进二进制）；
 4. 都不存在则不挂载：启动日志打一条说明，其余功能不受影响
    （对未配置 webroot 的既有部署零影响）。
+
+安装状态由安装脚本生成的服务配置显式传 `--webroot` 指向
+`$PODIUM_HOME/share/web`（见 installer/README.md）。
 
 ### 12.2 路由行为
 

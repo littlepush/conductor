@@ -61,7 +61,7 @@ def build_parser() -> argparse.ArgumentParser:
     )
     serve_parser.add_argument(
         "--webroot",
-        help="Web 界面静态资源目录（默认自动推导 $PODIUM_HOME/web，缺目录再尝试打包内置；"
+        help="Web 界面静态资源目录（默认自动推导 $PODIUM_HOME/share/web，缺目录再尝试打包内置；"
         "目录不存在则不挂载；环境变量 PODIUM_WEBROOT）",
     )
     serve_parser.add_argument(
