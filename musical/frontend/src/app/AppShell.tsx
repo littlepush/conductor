@@ -1,8 +1,6 @@
 import { Link, Outlet } from "react-router";
 
-import { SkinSwitcher } from "./SkinSwitcher";
-
-/** 应用外壳占位：顶栏（logo + 导航 + 皮肤切换）+ 内容区。 */
+/** S2 执行台外壳占位（U5 立骨架时替换）：顶栏 + 内容区。 */
 export function AppShell() {
   return (
     <div className="app-shell">
@@ -13,7 +11,6 @@ export function AppShell() {
           <Link to="/settings">SETTINGS</Link>
         </nav>
         <span className="app-topbar-spacer" />
-        <SkinSwitcher />
       </header>
       <main className="app-content">
         <Outlet />

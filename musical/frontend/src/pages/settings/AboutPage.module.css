@@ -1,0 +1,79 @@
+/* S3.6 About 页：标题 + 版本卡（真实 health 数据）+ FROM README（根 README 原文）。 */
+
+.page {
+  padding: 22px 28px;
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+}
+
+.title {
+  font-family: var(--font-mono);
+  font-size: 15px;
+  line-height: 20px;
+  font-weight: 700;
+  letter-spacing: 2px;
+  color: var(--text-primary);
+}
+
+.versionCard {
+  background: var(--bg-panel);
+  border: 1px solid var(--border-subtle);
+  border-radius: 4px;
+  padding: 16px 18px;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.versionMain {
+  font-family: var(--font-mono);
+  font-size: 14px;
+  line-height: 18px;
+  font-weight: 700;
+  color: var(--accent);
+}
+
+.versionSub {
+  font-family: var(--font-mono);
+  font-size: 9.5px;
+  line-height: 13px;
+  color: var(--text-dim);
+}
+
+.readme {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.readmeTitle {
+  font-family: var(--font-mono);
+  font-size: 10px;
+  line-height: 13px;
+  font-weight: 700;
+  letter-spacing: 2px;
+  color: var(--text-secondary);
+}
+
+.readmeP1 {
+  margin: 0;
+  font-family: var(--font-body), var(--font);
+  font-size: 12px;
+  line-height: 1.7;
+  color: var(--text-primary);
+}
+
+.readmeP2 {
+  margin: 0;
+  font-family: var(--font-body), var(--font);
+  font-size: 12px;
+  line-height: 1.7;
+  color: var(--text-secondary);
+}
+
+.loading {
+  font-family: var(--font-mono);
+  font-size: 11px;
+  color: var(--text-dim);
+}

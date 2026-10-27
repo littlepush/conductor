@@ -1,0 +1,134 @@
+/* S3 设置中心外壳：左导航常驻全系列 + 顶栏（Logo / 面包屑 / × 回 S2）。
+   布局逐值取自设计稿 S3 系列定稿图（顶栏高 50、左导航 224、内容区内边距
+   22/28，U1 S3.6 静态壳定标同源）。 */
+
+.shell {
+  height: 100%;
+  display: flex;
+  flex-direction: column;
+  background: var(--bg-base);
+  overflow: hidden;
+}
+
+/* ---------- 顶栏（高 50） ---------- */
+
+.topbar {
+  height: 50px;
+  flex: none;
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  /* 右缘 14：设计稿 × 按钮的墨迹右缘在 1420.5（实测），16 会差 2px */
+  padding: 0 14px 0 16px;
+  background: var(--bg-panel);
+  border-bottom: 1px solid var(--border-subtle);
+}
+
+.logo {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  color: var(--accent);
+}
+
+.logoWord {
+  font-family: var(--font-display);
+  font-size: 14px;
+  line-height: 18px;
+  font-weight: 700;
+  letter-spacing: 2.5px;
+  color: var(--text-primary);
+}
+
+/* "/ podium v0.1.0"：当前服务器 health 的 version；探活失败退化为 "podium" */
+.logoSub {
+  font-family: var(--font-mono);
+  font-size: 10px;
+  line-height: 13px;
+  color: var(--text-dim);
+}
+
+.crumb {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  background: var(--bg-inset);
+  border: 1px solid var(--border-subtle);
+  border-radius: 3px;
+  padding: 4px 10px;
+  color: var(--text-dim);
+}
+
+.crumbPath {
+  font-family: var(--font-mono);
+  font-size: 10.5px;
+  line-height: 14px;
+  color: var(--text-secondary);
+}
+
+.spacer {
+  flex: 1;
+}
+
+.close {
+  color: var(--text-secondary);
+}
+
+.close:hover {
+  color: var(--text-primary);
+}
+
+/* ---------- 主体：左导航 224 + 内容 ---------- */
+
+.body {
+  flex: 1;
+  display: flex;
+  min-height: 0;
+}
+
+.nav {
+  width: 224px;
+  flex: none;
+  background: var(--bg-panel);
+  border-right: 1px solid var(--border-subtle);
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  padding: 16px 10px;
+}
+
+.navLabel {
+  font-family: var(--font-mono);
+  font-size: 9.5px;
+  line-height: 13px;
+  font-weight: 700;
+  letter-spacing: 1.5px;
+  color: var(--text-dim);
+  /* 设计稿标签紧贴导航左缘（pen 实测 x=10，无额外内边距），下边距交给容器的 gap */
+  padding: 0;
+}
+
+.navItem {
+  border-radius: 3px;
+  padding: 9px 10px;
+  font-family: var(--font-body), var(--font);
+  font-size: 12.5px;
+  line-height: 15px;
+  color: var(--text-secondary);
+  text-decoration: none;
+}
+
+.navItem:hover {
+  color: var(--text-primary);
+}
+
+.navItem.active {
+  background: var(--accent-soft);
+  color: var(--accent);
+}
+
+.content {
+  flex: 1;
+  min-width: 0;
+  overflow-y: auto;
+}

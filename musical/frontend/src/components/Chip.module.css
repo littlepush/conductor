@@ -12,6 +12,8 @@
   padding: 5px 11px;
   font-family: var(--font-mono);
   font-size: 10px;
+  /* 显式行高：继承的 1.6 会把胶囊撑到 28 高（设计稿 23） */
+  line-height: 12px;
   color: var(--text-secondary);
   background: transparent;
   cursor: pointer;

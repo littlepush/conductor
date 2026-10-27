@@ -4,7 +4,13 @@
 
 /* ---------- 皮肤：随皮肤变化的 16 个颜色变量 ---------- */
 
-:root[data-skin="terminal"] {
+/* 皮肤切换方式：给 <html> 加 data-skin="terminal|phantom|paper" 属性。
+   每个皮肤的选择器同时挂 .skin-def[data-skin=...] 形式：S3 外观页的
+   Skin Preview 组件要在同屏渲染三种皮肤，把 skin-def + data-skin 套在
+   局部容器上即可让该子树取到对应皮肤的变量（值只在这一处定义）。 */
+
+:root[data-skin="terminal"],
+.skin-def[data-skin="terminal"] {
   --bg-base: #0a0e0a;
   --bg-panel: #0e140e;
   --bg-elevated: #141c14;
@@ -23,7 +29,8 @@
   --info: #4ac8ff;
 }
 
-:root[data-skin="phantom"] {
+:root[data-skin="phantom"],
+.skin-def[data-skin="phantom"] {
   --bg-base: #0b0b14;
   --bg-panel: #10101c;
   --bg-elevated: #171728;
@@ -42,7 +49,8 @@
   --info: #8a7aff;
 }
 
-:root[data-skin="paper"] {
+:root[data-skin="paper"],
+.skin-def[data-skin="paper"] {
   --bg-base: #f2f0e9;
   --bg-panel: #faf8f2;
   --bg-elevated: #ffffff;

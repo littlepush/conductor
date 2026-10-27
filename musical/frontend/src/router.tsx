@@ -1,6 +1,7 @@
 import { createHashRouter, Navigate } from "react-router";
 
 import { AppShell } from "./app/AppShell";
+import { SettingsShell } from "./features/settings/SettingsShell";
 import { SessionConsolePage } from "./pages/SessionConsolePage";
 import { AppearancePage } from "./pages/settings/AppearancePage";
 import { ServersPage } from "./pages/settings/ServersPage";
@@ -13,6 +14,8 @@ import { AboutPage } from "./pages/settings/AboutPage";
 // hash 路由表：界面内部全部用 #/ 路径（不会发给服务器，
 // 所以 podium 侧不需要任何单页应用路径回退）。
 // 每个 session、每个设置页都有独立 URL，可以直接打开。
+// S3 设置系列挂在 SettingsShell（左导航常驻 + 顶栏面包屑）下；
+// S2 执行台（AppShell）在 U5 立骨架，当前仍是占位。
 export const router = createHashRouter([
   {
     path: "/",
@@ -22,20 +25,24 @@ export const router = createHashRouter([
       { index: true, element: <SessionConsolePage /> },
       // S2 任务执行台占位（显示会话标识）
       { path: "session/:sid", element: <SessionConsolePage /> },
+    ],
+  },
+  {
+    // S3 设置中心外壳：左导航全系列常驻，顶栏 Logo / 面包屑 / × 回 S2
+    path: "/settings",
+    element: <SettingsShell />,
+    children: [
       // #/settings 没有独立页面：替换当前历史记录跳转到第一个子页外观，
       // 浏览器后退不会多出一步。将来 settings 有了独立首页，
       // 去掉这个重定向、挂上自己的页面即可。
-      {
-        path: "settings",
-        element: <Navigate to="/settings/appearance" replace />,
-      },
-      { path: "settings/appearance", element: <AppearancePage /> },
-      { path: "settings/servers", element: <ServersPage /> },
-      { path: "settings/templates", element: <TemplatesPage /> },
-      { path: "settings/templates/:name", element: <TemplateCanvasPage /> },
-      { path: "settings/providers", element: <ProvidersPage /> },
-      { path: "settings/storage", element: <StoragePage /> },
-      { path: "settings/about", element: <AboutPage /> },
+      { index: true, element: <Navigate to="/settings/appearance" replace /> },
+      { path: "appearance", element: <AppearancePage /> },
+      { path: "servers", element: <ServersPage /> },
+      { path: "templates", element: <TemplatesPage /> },
+      { path: "templates/:name", element: <TemplateCanvasPage /> },
+      { path: "providers", element: <ProvidersPage /> },
+      { path: "storage", element: <StoragePage /> },
+      { path: "about", element: <AboutPage /> },
     ],
   },
   // 开发专用路由：控件预览、组件截图、定标静态壳。

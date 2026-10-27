@@ -2,7 +2,8 @@ import { useEffect } from "react";
 
 import { Icon } from "../components/icons";
 import { LogoMark17 } from "../components/logo/LogoMark17";
-import { applyFixtureMode, FIXTURE_ABOUT } from "./fixtures";
+import { applyFixtureMode } from "../lib/fixture";
+import { FIXTURE_ABOUT } from "./fixtures";
 import styles from "./S36ShellPage.module.css";
 
 // S3.6 静态壳：像素对比定标用的最简页面（方案 §4.7-4，U1 只为定标搭建，

@@ -41,6 +41,8 @@ interface UiState {
   density: Density;
   setSkin: (skin: Skin) => void;
   setDensity: (density: Density) => void;
+  /** 恢复默认外观（S3.5 Storage 页 Appearance prefs 行的 CLEAR）：terminal + standard。 */
+  resetAppearance: () => void;
 }
 
 export const useUiStore = create<UiState>((set) => ({
@@ -53,6 +55,11 @@ export const useUiStore = create<UiState>((set) => ({
   setDensity: (density) => {
     applyDensity(density);
     set({ density });
+  },
+  resetAppearance: () => {
+    applySkin(DEFAULT_SKIN);
+    applyDensity(DEFAULT_DENSITY);
+    set({ skin: DEFAULT_SKIN, density: DEFAULT_DENSITY });
   },
 }));
 

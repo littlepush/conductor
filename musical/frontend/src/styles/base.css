@@ -208,33 +208,3 @@ html.data-fixture *::after {
   color: var(--text-dim);
   margin: var(--space-sm) 0 0;
 }
-
-/* ---------- 皮肤切换占位组件 ---------- */
-
-.skin-switcher {
-  display: flex;
-  gap: var(--space-xs);
-}
-
-.skin-switcher button {
-  font-family: var(--font-mono);
-  font-size: 10px;
-  letter-spacing: 1px;
-  color: var(--text-secondary);
-  background: transparent;
-  border: 1px solid var(--border-subtle);
-  border-radius: var(--radius-pill);
-  padding: 4px var(--space-sm);
-  cursor: pointer;
-}
-
-.skin-switcher button:hover {
-  color: var(--text-primary);
-  background: var(--bg-elevated);
-}
-
-.skin-switcher button.active {
-  color: var(--accent);
-  background: var(--accent-soft);
-  border-color: var(--border-strong);
-}

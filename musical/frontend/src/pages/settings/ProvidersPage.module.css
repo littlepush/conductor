@@ -1,0 +1,127 @@
+/* S3.4 Providers 页：服务器 chips + 缓存头信息行 + REFRESH + 能力表。
+   间距与表格行高逐值取自设计稿 S3.4 定稿图（表格卡 203-372：
+   表头行 29、数据行 35）。 */
+
+.page {
+  padding: 22px 28px;
+  display: flex;
+  flex-direction: column;
+}
+
+.title {
+  font-family: var(--font-mono);
+  font-size: 15px;
+  line-height: 20px;
+  font-weight: 700;
+  letter-spacing: 2px;
+  color: var(--text-primary);
+  margin-bottom: 7px;
+}
+
+.note {
+  font-family: var(--font-mono);
+  font-size: 9px;
+  line-height: 14px;
+  color: var(--text-dim);
+  margin-bottom: 11px;
+}
+
+.chips {
+  margin-bottom: 10px;
+}
+
+.metaRow {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  margin-bottom: 10px;
+}
+
+.metaText {
+  font-family: var(--font-mono);
+  font-size: 9.5px;
+  color: var(--text-dim);
+}
+
+.spacer {
+  flex: 1;
+}
+
+.table {
+  background: var(--bg-panel);
+  border: 1px solid var(--border-subtle);
+  border-radius: 4px;
+  overflow: hidden;
+}
+
+.head,
+.row {
+  display: grid;
+  grid-template-columns: 1.6fr 1.4fr 1.8fr repeat(5, 0.7fr);
+  align-items: center;
+  padding: 0 14px;
+}
+
+.head {
+  min-height: 29px;
+  font-family: var(--font-mono);
+  font-size: 9.5px;
+  letter-spacing: 1px;
+  color: var(--text-dim);
+}
+
+.row {
+  min-height: 35px;
+  font-family: var(--font-mono);
+  font-size: 11px;
+  color: var(--text-primary);
+}
+
+.row:hover {
+  background: var(--bg-elevated);
+}
+
+/* 失败行整行 dim（设计稿 codex 行） */
+.rowFailed,
+.rowFailed .cellAgent {
+  color: var(--text-dim);
+}
+
+.cellAgent {
+  color: var(--text-secondary);
+}
+
+.cellDim {
+  color: var(--text-dim);
+}
+
+.statusDot {
+  display: inline-block;
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  margin-right: 8px;
+  vertical-align: 1px;
+}
+
+.dotOk {
+  background: var(--ok);
+}
+
+.dotErr {
+  background: var(--err);
+}
+
+.statusOk {
+  color: var(--ok);
+}
+
+.statusErr {
+  color: var(--err);
+}
+
+.loading {
+  font-family: var(--font-mono);
+  font-size: 11px;
+  color: var(--text-dim);
+}

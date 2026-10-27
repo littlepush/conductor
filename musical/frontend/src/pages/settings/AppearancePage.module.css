@@ -1,0 +1,160 @@
+/* S3 外观页：皮肤卡 ×3 + CUSTOM 禁用虚线卡 + 密度切换。
+   间距逐值取自设计稿 S3 定稿图（title→subtitle 7、subtitle→卡 16、
+   卡→DENSITY 标签 23、标签→控件 6）。 */
+
+.page {
+  padding: 22px 28px;
+  display: flex;
+  flex-direction: column;
+}
+
+.title {
+  font-family: var(--font-mono);
+  font-size: 15px;
+  line-height: 20px;
+  font-weight: 700;
+  letter-spacing: 2px;
+  color: var(--text-primary);
+  margin-bottom: 7px;
+}
+
+.subtitle {
+  font-family: var(--font-body), var(--font);
+  font-size: 12px;
+  line-height: 16px;
+  color: var(--text-secondary);
+  margin-bottom: 16px;
+}
+
+/* ---------- 皮肤卡（4 列，间隙 18，卡高含预览 132 + 头尾留白） ---------- */
+
+.cards {
+  display: grid;
+  grid-template-columns: repeat(4, 1fr);
+  gap: 18px;
+  margin-bottom: 16px;
+}
+
+/* 卡内预览：设计稿实例高 132（组件图 PNG 因奇数取整是 133） */
+.previewInCard {
+  height: 132px;
+}
+
+.card {
+  background: var(--bg-panel);
+  border: 1px solid var(--border-subtle);
+  border-radius: 8px;
+  padding: 10px 9px 12px;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  cursor: pointer;
+}
+
+.card:hover {
+  border-color: var(--border-strong);
+}
+
+.card.selected {
+  border-color: var(--accent);
+}
+
+.cardFooter {
+  width: 100%;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+
+.radio {
+  width: 13px;
+  height: 13px;
+  border-radius: 50%;
+  border: 1px solid var(--border-strong);
+  flex: none;
+}
+
+.selected .radio {
+  border-color: var(--accent);
+  background: var(--accent);
+}
+
+.cardName {
+  font-family: var(--font-mono);
+  font-size: 12px;
+  line-height: 15px;
+  color: var(--text-secondary);
+}
+
+.selected .cardName {
+  color: var(--text-primary);
+}
+
+/* "✓ DEFAULT" 小徽章（Terminal 是默认皮肤），紧跟名字 */
+.defaultBadge {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  background: var(--accent-soft);
+  border-radius: 3px;
+  padding: 2px 6px;
+  margin-left: 8px;
+  font-family: var(--font-mono);
+  font-size: 8.5px;
+  font-weight: 700;
+  line-height: 9px;
+  letter-spacing: 1px;
+  color: var(--accent);
+}
+
+/* CUSTOM 规划中卡：虚线描边 + 不可点 */
+.customCard {
+  composes: card;
+  border: 1px dashed var(--border-strong);
+  cursor: default;
+  justify-content: center;
+  align-items: center;
+  gap: 8px;
+}
+
+.customCard:hover {
+  border-color: var(--border-strong);
+}
+
+.customIcon {
+  color: var(--text-dim);
+}
+
+.customName {
+  font-family: var(--font-mono);
+  font-size: 12px;
+  color: var(--text-secondary);
+}
+
+.customNote {
+  font-family: var(--font-mono);
+  font-size: 8.5px;
+  color: var(--text-dim);
+}
+
+/* ---------- 密度 ---------- */
+
+.densityLabel {
+  font-family: var(--font-mono);
+  font-size: 9.5px;
+  font-weight: 700;
+  line-height: 13px;
+  letter-spacing: 1.5px;
+  color: var(--text-dim);
+  margin-bottom: 7px;
+}
+
+/* 密度页签：设计稿每个页签宽约 176（两格共 352），控件本体仍是 Tabs。
+   容器必须 inline 化（否则页签控件被拉满整行）。 */
+.densityTabs {
+  align-self: flex-start;
+}
+
+.densityTabs button {
+  min-width: 176px;
+}

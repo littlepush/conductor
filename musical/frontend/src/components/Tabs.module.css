@@ -13,6 +13,8 @@
   padding: 7px 20px;
   font-family: var(--font-body), var(--font);
   font-size: 11.5px;
+  /* 显式行高：继承的 1.6 会把页签撑到 34 高（设计稿 30） */
+  line-height: 15px;
   color: var(--text-dim);
   background: transparent;
   border: none;

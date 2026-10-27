@@ -14,7 +14,7 @@ import { Select, type SelectOption } from "../components/Select";
 import { Tabs } from "../components/Tabs";
 import { Tooltip } from "../components/Tooltip";
 import { DENSITIES, SKINS, useUiStore } from "../stores/ui";
-import { applyFixtureMode } from "./fixtures";
+import { applyFixtureMode } from "../lib/fixture";
 import styles from "./ControlsPage.module.css";
 
 // #/_dev/controls：控件库全状态预览页（仅 DEV 构建注册）。

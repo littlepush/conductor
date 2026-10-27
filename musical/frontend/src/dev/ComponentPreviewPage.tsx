@@ -2,10 +2,11 @@ import { useEffect } from "react";
 import { useParams } from "react-router";
 
 import { FieldRow } from "../components/FieldRow";
+import { SkinPreview } from "../components/SkinPreview";
 import { LogoConductor } from "../components/logo/LogoConductor";
 import { LogoMark17 } from "../components/logo/LogoMark17";
 import { LogoMark40 } from "../components/logo/LogoMark40";
-import { applyFixtureMode } from "./fixtures";
+import { applyFixtureMode } from "../lib/fixture";
 
 // #/_dev/component/<名>：组件预览路由（仅 DEV 构建注册）。
 // 每个组件按定稿尺寸挂在 [data-visual] 容器里，像素对比工程按容器截图
@@ -46,6 +47,12 @@ const COMPONENTS: Record<string, ComponentSpec> = {
         <LogoConductor />
       </div>
     ),
+  },
+  /* 皮肤缩略预览（components.md：200 × 132）；terminal 配色对设计稿基准图 */
+  "skin-preview": {
+    width: 200,
+    height: 132,
+    render: () => <SkinPreview skin="terminal" />,
   },
 };
 

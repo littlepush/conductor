@@ -1,0 +1,172 @@
+/* C-Skin_Preview（components.md：200 × 132）：一张皮肤的缩略示意。
+   结构（几何逐值取自 designs/web/components/C-Skin_Preview.png 像素测量）：
+   - 整卡 = bg-panel 圆角矩形；
+   - 顶部 20 是迷你顶栏（accent 圆点 + border-strong 横线）；
+   - 左侧迷你侧栏（accent-soft / bg-elevated 三行），42 起是 bg-base 迷你对话区；
+   - 对话区：accent-soft 消息条（左段铺 accent）+ bg-elevated 消息卡 +
+     bg-inset 迷你输入框（右端 accent 圆点）。
+   水平方向「左固定 + 右自适应」：卡片实例在 S3 页里比组件图宽（255 vs 200），
+   左缘固定、右缘贴边（设计稿两处实例实测一致）。三卡同屏由调用处套
+   skin-def + data-skin 局部换肤（tokens.css），组件不写死任何皮肤颜色。 */
+
+.preview {
+  width: 100%;
+  /* 组件图 PNG 是 402×266（2 倍导出，奇数取整），高度取 133 充满截图容器 */
+  height: 133px;
+  position: relative;
+  border-radius: 4px;
+  background: var(--bg-panel);
+  /* 组件图外缘是 1px border-strong 框（像素实测），框内才是缩略内容 */
+  border: 1px solid var(--border-strong);
+  overflow: hidden;
+}
+
+/* 迷你顶栏（高 20，与卡同底） */
+.topDot {
+  position: absolute;
+  left: 8px;
+  top: 8px;
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: var(--accent);
+}
+
+.topLine {
+  position: absolute;
+  left: 20px;
+  top: 9px;
+  width: 43px;
+  height: 4px;
+  border-radius: 2px;
+  background: var(--border-strong);
+}
+
+/* 迷你侧栏三行（accent-soft / bg-elevated / bg-elevated） */
+.sideLine1 {
+  position: absolute;
+  left: 7px;
+  top: 27px;
+  width: 33px;
+  height: 5px;
+  border-radius: 2.5px;
+  background: var(--accent-soft);
+}
+
+.sideLine2 {
+  position: absolute;
+  left: 6px;
+  top: 35px;
+  width: 30px;
+  height: 5px;
+  border-radius: 2.5px;
+  background: var(--bg-elevated);
+}
+
+.sideLine3 {
+  position: absolute;
+  left: 6px;
+  top: 45px;
+  width: 32px;
+  height: 5px;
+  border-radius: 2.5px;
+  background: var(--bg-elevated);
+}
+
+/* 迷你对话区（bg-base 块：x46 起、y20 到 126） */
+.chatArea {
+  position: absolute;
+  left: 46px;
+  top: 20px;
+  right: 0;
+  height: 106px;
+  background: var(--bg-base);
+}
+
+/* 消息条：accent-soft 底，左 46% 铺 accent（设计稿的亮色段在左） */
+.chatBar {
+  position: absolute;
+  left: 2px;
+  top: 8px;
+  width: calc(100% - 16px);
+  height: 8px;
+  border-radius: 4px;
+  background: var(--accent-soft);
+}
+
+.chatBarBright {
+  position: absolute;
+  /* 设计稿亮色段是固定宽约 61px 的左段（组件图与卡内实例实测同宽，
+     百分比会在卡内被拉宽），贴条左缘内 6.5px */
+  left: 6.5px;
+  top: 8px;
+  width: 61px;
+  height: 8px;
+  border-radius: 4px;
+  background: var(--accent);
+}
+
+/* 消息卡（bg-elevated 底 + subtle 描边，内两行） */
+.chatCard {
+  position: absolute;
+  left: 2px;
+  top: 22px;
+  width: calc(100% - 14px);
+  height: 32px;
+  border-radius: 4px;
+  background: var(--bg-elevated);
+  border: 1px solid var(--border-subtle);
+}
+
+.chatLine1 {
+  position: absolute;
+  left: 8px;
+  top: 8px;
+  width: 51%;
+  height: 5px;
+  border-radius: 3px;
+  background: var(--border-strong);
+}
+
+.chatLine2 {
+  position: absolute;
+  left: 8px;
+  top: 16px;
+  width: 40%;
+  height: 5px;
+  border-radius: 3px;
+  background: var(--border-subtle);
+}
+
+/* 迷你输入框（bg-inset 底 + subtle 描边，内横线 + 右端圆点） */
+.inputBox {
+  position: absolute;
+  left: 2px;
+  top: 58px;
+  width: calc(100% - 14px);
+  height: 14px;
+  border-radius: 5px;
+  background: var(--bg-inset);
+  border: 1px solid var(--border-subtle);
+}
+
+.inputLine {
+  position: absolute;
+  left: 8px;
+  top: 4px;
+  width: 26%;
+  height: 5px;
+  border-radius: 3px;
+  background: var(--border-subtle);
+}
+
+.inputDot {
+  position: absolute;
+  /* 设计稿实测贴输入框右缘内 2px */
+  right: 2px;
+  top: 4px;
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: var(--accent);
+}

@@ -275,7 +275,8 @@ export interface MetadataThoughtLevelEntry {
 export interface MetadataProviderEntry {
   provider: string;
   ok: boolean;
-  agent: { name: string; version: string } | null;
+  /** agent 名必有；版本真实数据可能为 null（baton 未上报） */
+  agent: { name: string; version: string | null } | null;
   scope: { mode: string; workdir: string | null };
   duration_ms: number | null;
   models?: MetadataModelEntry[];
