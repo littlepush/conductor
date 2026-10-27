@@ -20,6 +20,27 @@ conductor-<版本>-<平台>-<架构>/
 
 安装全程不需要管理员权限：全部装在当前用户目录下，服务是用户级服务。
 
+## 发布包组装（make-release.sh）
+
+构建机（装了 uv 与 Node 的开发机）上从构建产物组装发布包：
+
+```
+installer/make-release.sh                       # 组装当前平台的 tar.gz
+installer/make-release.sh --platform windows    # 交叉组装 Windows 的 zip
+```
+
+- 输入：`dist/podium`、`dist/baton`（本机平台二进制，缺失时报错并提示
+  pyinstaller 命令；podium 打包时设 `PODIUM_WEBROOT=musical/src/conductor/musical`
+  才会内置 web 资产）、`musical/src/conductor/musical/`（web 构建产物，
+  缺失时报错）、本目录的安装脚本；
+- `--platform windows` 走交叉组装：脚本与 web 资产在本机打包成 zip，
+  Windows 二进制需要在 Windows 机器上构建后放进 `dist/windows/`
+  （可用环境变量 `WINDOWS_DIST_DIR` 改目录）；
+- 版本号取自 `podium/pyproject.toml`（发布包版本）与 `musical/pyproject.toml`
+  （写入 `web/.musical-version`），可用 `--version` 覆盖；
+- 输出：`dist/conductor-<版本>-<平台>-<架构>.tar.gz`（macOS / Linux）或
+  `.zip`（Windows）。
+
 ## 三平台服务对照
 
 | 项目 | macOS | Linux | Windows |
