@@ -28,3 +28,15 @@ def test_package_init_exists() -> None:
     """目录里必须有 __init__.py（构建清空输出目录后由脚本恢复）。"""
     init = ASSETS_DIR / "__init__.py"
     assert init.is_file(), f"__init__.py 缺失：{init}"
+
+
+def test_assets_dir_has_bundled_assets() -> None:
+    """目录里必须有 assets/（vite 输出的带哈希 js / css）。
+
+    M1 阶段只有占位 index.html，没有这个断言；M2 起前端正式构建，
+    产物里必然带 assets/ 目录，缺了说明构建产物没提交或被误删。
+    """
+    assets = ASSETS_DIR / "assets"
+    assert assets.is_dir(), f"assets/ 目录缺失：{assets}"
+    bundled = [p for p in assets.iterdir() if p.is_file()]
+    assert bundled, f"assets/ 目录为空：{assets}"

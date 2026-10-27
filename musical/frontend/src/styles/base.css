@@ -1,0 +1,152 @@
+/* 全局基础样式：字号字阶、重置。
+   字阶取值来自 designs/web/design-tokens.md 的「字号层级」一节。 */
+
+*,
+*::before,
+*::after {
+  box-sizing: border-box;
+}
+
+html,
+body,
+#root {
+  height: 100%;
+}
+
+body {
+  margin: 0;
+  background: var(--bg-base);
+  color: var(--text-primary);
+  font-family: var(--font-body), var(--font);
+  font-size: 13px;
+  line-height: 1.6;
+}
+
+/* ---------- 应用外壳（AppShell）占位样式 ---------- */
+
+.app-shell {
+  display: flex;
+  flex-direction: column;
+  height: 100%;
+}
+
+.app-topbar {
+  display: flex;
+  align-items: center;
+  gap: var(--space-md);
+  padding: 0 var(--space-md);
+  height: 44px;
+  flex: none;
+  background: var(--bg-panel);
+  border-bottom: 1px solid var(--border-subtle);
+}
+
+.app-logo {
+  font-family: var(--font-display);
+  font-size: 13px;
+  font-weight: 700;
+  letter-spacing: 2px;
+  color: var(--accent);
+}
+
+.app-topbar-spacer {
+  flex: 1;
+}
+
+.app-nav {
+  display: flex;
+  align-items: center;
+  gap: var(--space-sm);
+}
+
+.app-nav a {
+  color: var(--text-secondary);
+  text-decoration: none;
+  font-family: var(--font-mono);
+  font-size: 10px;
+  font-weight: 700;
+  letter-spacing: 2px;
+}
+
+.app-nav a:hover {
+  color: var(--accent);
+  text-decoration: underline;
+}
+
+.app-content {
+  flex: 1;
+  overflow: auto;
+  padding: var(--space-lg);
+}
+
+/* ---------- 占位页 ---------- */
+
+.placeholder-page {
+  max-width: 800px;
+  margin: 0 auto;
+  background: var(--bg-panel);
+  border-radius: var(--radius-card);
+  padding: var(--space-lg);
+}
+
+.placeholder-kicker {
+  font-family: var(--font-mono);
+  font-size: 10px;
+  font-weight: 700;
+  letter-spacing: 2px;
+  color: var(--text-secondary);
+  margin: 0 0 var(--space-xs);
+}
+
+.placeholder-title {
+  font-family: var(--font-mono);
+  font-size: 20px;
+  color: var(--text-primary);
+  margin: 0 0 var(--space-sm);
+}
+
+.placeholder-route {
+  font-family: var(--font-mono);
+  font-size: 11px;
+  color: var(--text-primary);
+  background: var(--bg-inset);
+  border-radius: var(--radius-ctl);
+  padding: var(--space-xs) var(--space-sm);
+  display: inline-block;
+}
+
+.placeholder-note {
+  font-size: 11.5px;
+  color: var(--text-dim);
+  margin: var(--space-sm) 0 0;
+}
+
+/* ---------- 皮肤切换占位组件 ---------- */
+
+.skin-switcher {
+  display: flex;
+  gap: var(--space-xs);
+}
+
+.skin-switcher button {
+  font-family: var(--font-mono);
+  font-size: 10px;
+  letter-spacing: 1px;
+  color: var(--text-secondary);
+  background: transparent;
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--radius-pill);
+  padding: 4px var(--space-sm);
+  cursor: pointer;
+}
+
+.skin-switcher button:hover {
+  color: var(--text-primary);
+  background: var(--bg-elevated);
+}
+
+.skin-switcher button.active {
+  color: var(--accent);
+  background: var(--accent-soft);
+  border-color: var(--border-strong);
+}

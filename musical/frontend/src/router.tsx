@@ -1,0 +1,41 @@
+import { createHashRouter, Navigate } from "react-router";
+
+import { AppShell } from "./app/AppShell";
+import { SessionConsolePage } from "./pages/SessionConsolePage";
+import { AppearancePage } from "./pages/settings/AppearancePage";
+import { ServersPage } from "./pages/settings/ServersPage";
+import { TemplatesPage } from "./pages/settings/TemplatesPage";
+import { TemplateCanvasPage } from "./pages/settings/TemplateCanvasPage";
+import { ProvidersPage } from "./pages/settings/ProvidersPage";
+import { StoragePage } from "./pages/settings/StoragePage";
+import { AboutPage } from "./pages/settings/AboutPage";
+
+// hash 路由表：界面内部全部用 #/ 路径（不会发给服务器，
+// 所以 podium 侧不需要任何单页应用路径回退）。
+// 每个 session、每个设置页都有独立 URL，可以直接打开。
+export const router = createHashRouter([
+  {
+    path: "/",
+    element: <AppShell />,
+    children: [
+      // S2.4 空白 draft 空态：没有选中会话
+      { index: true, element: <SessionConsolePage /> },
+      // S2 任务执行台占位（显示会话标识）
+      { path: "session/:sid", element: <SessionConsolePage /> },
+      // #/settings 没有独立页面：替换当前历史记录跳转到第一个子页外观，
+      // 浏览器后退不会多出一步。将来 settings 有了独立首页，
+      // 去掉这个重定向、挂上自己的页面即可。
+      {
+        path: "settings",
+        element: <Navigate to="/settings/appearance" replace />,
+      },
+      { path: "settings/appearance", element: <AppearancePage /> },
+      { path: "settings/servers", element: <ServersPage /> },
+      { path: "settings/templates", element: <TemplatesPage /> },
+      { path: "settings/templates/:name", element: <TemplateCanvasPage /> },
+      { path: "settings/providers", element: <ProvidersPage /> },
+      { path: "settings/storage", element: <StoragePage /> },
+      { path: "settings/about", element: <AboutPage /> },
+    ],
+  },
+]);

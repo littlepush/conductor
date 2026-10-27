@@ -16,15 +16,33 @@ musical（**乐谱**）是 conductor 的 **Web 界面**子项目——指挥家�
 musical/
 ├── pyproject.toml                # workspace 成员；hatchling 打包（sources 前缀重写）
 ├── README.md                     # 本文件
-├── frontend/                     # npm 工程（React + TypeScript + Vite）——后续阶段建立
-│   ├── package.json
+├── frontend/                     # npm 工程（React + TypeScript + Vite）
+│   ├── package.json              # engines: node >= 20.19；dev / build / check 三条命令
+│   ├── package-lock.json         # 提交，npm ci 可复现安装
 │   ├── vite.config.ts            # base '/web/'；构建输出到 ../src/conductor/musical
-│   └── ...
+│   ├── tsconfig.json
+│   ├── index.html                # Vite 入口（图标显式指向 /web/favicon.ico）
+│   ├── public/                   # 原样拷贝的静态文件（favicon.ico）
+│   ├── scripts/
+│   │   └── postbuild.mjs         # vite 清空输出目录后恢复 __init__.py
+│   └── src/
+│       ├── python-template/__init__.py   # __init__.py 模板（postbuild 恢复用，须与产物内逐字一致）
+│       ├── main.tsx              # 入口：挂载 + 应用本地存储的皮肤
+│       ├── router.tsx            # createHashRouter 路由表（hash 路由）
+│       ├── styles/
+│       │   ├── tokens.css        # 设计变量 → CSS 自定义属性（terminal / phantom / paper 三皮肤）
+│       │   └── base.css          # 全局基础样式（字号字阶、重置）
+│       ├── app/
+│       │   ├── AppShell.tsx      # 应用外壳占位（顶栏 + 内容区）
+│       │   └── SkinSwitcher.tsx  # 皮肤切换占位（写 localStorage 并应用 data-skin）
+│       └── pages/                # 占位页：任务执行台 + 设置中心 7 个子页
 ├── src/conductor/musical/        # 构建输出目录（提交进 git），同时也是 wheel 的打包内容
-│   ├── __init__.py               # 只有版本号与定位说明
-│   └── index.html                # 首页（当前为占位页）
+│   ├── __init__.py               # 只有版本号与定位说明（postbuild 恢复）
+│   ├── index.html                # 首页（vite 输出）
+│   ├── favicon.ico               # vite public 拷贝
+│   └── assets/                   # vite 输出（带哈希的 js / css）
 └── tests/
-    └── test_web_assets.py        # 布局校验：输出目录必须含 index.html
+    └── test_web_assets.py        # 布局校验：输出目录必须含 index.html、__init__.py、assets/
 ```
 
 两个目录的分工：
@@ -40,17 +58,34 @@ musical/
 - podium 的 webroot 查找顺序：显式 `--webroot` / `PODIUM_WEBROOT` → `$PODIUM_HOME/share/web` → 扫描 `sys.path` 找含 `index.html` 的 `conductor/musical`（musical 命中这里）→ 都找不到则不挂载界面；
 - 界面内部用 hash 路由（`#/session/...`、`#/settings/...`），不同页面有各自独立的完整 URL，可以直接打开；hash 部分不会发送到服务器。
 
+## 路由表
+
+`src/router.tsx` 用 react-router 的 `createHashRouter`，全部界面走 `#/` 开头的 hash 路径：
+
+| hash 路由 | 页面 |
+| --- | --- |
+| `#/` | 任务执行台空白 draft 空态（S2.4） |
+| `#/session/:sid` | 任务执行台（显示会话标识，后续接 `/api/sessions/{sid}`） |
+| `#/settings` | 无独立页面：**替换当前历史记录**重定向到 `#/settings/appearance`（浏览器后退不多出一步）。重定向只表示「默认打开第一个子页」，将来 settings 有了独立首页，去掉重定向挂自己的页面即可 |
+| `#/settings/appearance` | 设置中心 - 外观（S3，占位） |
+| `#/settings/servers` | 设置 - 服务器管理（S3.1，占位） |
+| `#/settings/templates` | 设置 - 模板列表（S3.2，占位） |
+| `#/settings/templates/:name` | 设置 - 编排画布（S3.3，占位） |
+| `#/settings/providers` | 设置 - Providers（S3.4，占位） |
+| `#/settings/storage` | 设置 - 存储（S3.5，占位） |
+| `#/settings/about` | 设置 - 关于（S3.6，占位） |
+
+皮肤切换写浏览器本地存储（键 `conductor.skin`），存 `terminal` / `phantom` / `paper`，通过 `<html data-skin="...">` 属性即时生效，服务端不参与。
+
 ## 开发流程（前端）
 
-> frontend 目录在后续阶段建立，此处先约定流程。
+需要 Node ≥ 20.19（Vite 7 的硬性要求）。依赖用 `npm ci` 安装（`package-lock.json` 入库，保证可复现）。
 
 ```bash
 cd musical/frontend
-
-# 安装依赖（package-lock.json 入库，用 npm ci 保证可复现）
 npm ci
 
-# 开发：双终端
+# 开发：双终端（热更新即时生效，不需要重建产物、不需要重启 podium）
 uv run podium serve            # 终端 1：podium :4099
 npm run dev                    # 终端 2：Vite :5173，/api /ws 代理到 4099
 # 浏览器打开 http://localhost:5173/web/
@@ -58,15 +93,17 @@ npm run dev                    # 终端 2：Vite :5173，/api /ws 代理到 4099
 # 类型检查
 npm run check
 
-# 构建（输出到 src/conductor/musical/，并恢复 __init__.py）
+# 构建：vite build 清空并输出到 src/conductor/musical/，postbuild 恢复 __init__.py
 npm run build
 ```
 
 ## 构建与提交纪律
 
-- **源码与构建输出同一提交**：改了前端源码，`npm run build` 之后连同输出目录一起提交，保证下游（`uv sync`、wheel、PyInstaller）不需要 Node 也能拿到完整界面；
+- **源码与构建输出同一提交**：改了前端源码，`npm run build` 之后连同输出目录（`src/conductor/musical/`）一起提交，保证下游（`uv sync`、wheel、PyInstaller）不需要 Node 也能拿到完整界面；
+- **首次构建产物已提交**：`frontend/` 建立后的第一次 `npm run build` 产物（index.html、assets/、favicon.ico）随源码同一提交入库，之后每次源码变更都重新构建并提交新产物；
+- `npm run build` 幂等：连续跑任意次输出一致；`__init__.py` 由 `scripts/postbuild.mjs` 从 `frontend/src/python-template/__init__.py` 模板恢复，模板与产物内的 `__init__.py` 必须逐字一致；
 - 输出目录不被 `.gitignore` 忽略（`musical/frontend/node_modules/` 被忽略，构建输出目录不忽略）；
-- `musical/tests/test_web_assets.py` 从第一天起保护输出目录不被误删、误忽略。
+- `musical/tests/test_web_assets.py` 从第一天起保护输出目录不被误删、误忽略（M2 起增加 `assets/` 存在断言）。
 
 ## 版本同步纪律
 
