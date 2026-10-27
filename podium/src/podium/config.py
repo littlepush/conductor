@@ -7,8 +7,8 @@
   PODIUM_WEBROOT / PODIUM_CORS_ORIGIN；
 - 默认值：监听 0.0.0.0:4099，数据根目录 $HOME/.conductor/podium，
   baton 可执行文件从 PATH 查找；webroot 未配置时自动推导
-  （$PODIUM_HOME/share/web，缺目录则尝试打包内置 web 目录），
-  cors_origin 缺省关闭。
+  （$PODIUM_HOME/share/web，缺目录则扫描 sys.path 探测 musical
+  的 conductor/musical 产物目录），cors_origin 缺省关闭。
 
 用法示例：
     config = load_config(cli_host=None, cli_port=None, cli_home=None)
@@ -45,17 +45,21 @@ def default_home() -> Path:
     return Path.home() / ".conductor" / "podium"
 
 
-def bundled_webroot() -> Path | None:
-    """打包二进制内置的静态目录（PyInstaller onefile 运行时把 datas 解包到 sys._MEIPASS）。
+def musical_webroot() -> Path | None:
+    """扫描 sys.path 找 musical 的静态产物目录（第一个含 index.html 的 <入口>/conductor/musical）。
 
-    构建 podium.spec 时设置环境变量 PODIUM_WEBROOT 指向前端构建产物目录，
-    产物以目录名 web 打进二进制；源码运行没有 _MEIPASS，恒为 None。
+    这一种探测同时覆盖全部运行形态：workspace 可编辑安装（musical/src 在
+    sys.path 上）、musical wheel 安装（site-packages 在 sys.path 上）、
+    PyInstaller 单一二进制（_MEIPASS 在 sys.path 上）。命中条件是
+    「目录存在且含 index.html」，避免被同名空目录误命中；sys.path 里的
+    zip 条目（如 PyInstaller 的 base_library.zip）拼接后不是目录，
+    判定自然失败，无需特判。
     """
-    meipass = getattr(sys, "_MEIPASS", None)
-    if not meipass:
-        return None
-    candidate = Path(meipass) / "web"
-    return candidate if candidate.is_dir() else None
+    for entry in sys.path:
+        candidate = Path(entry) / "conductor" / "musical"
+        if candidate.is_dir() and (candidate / "index.html").is_file():
+            return candidate
+    return None
 
 
 @dataclass(frozen=True)
@@ -63,7 +67,7 @@ class Config:
     """podium 运行配置（已按优先级合并后的最终值）。
 
     webroot 为 None 表示未显式配置，由 effective_webroot 按
-    「$home/share/web（存在）→ 打包内置 web」顺序自动推导；
+    「$home/share/web（存在）→ musical 探测」顺序自动推导；
     cors_origin 为 None 表示关闭开发跨域。
     """
 
@@ -79,7 +83,7 @@ class Config:
 
     @property
     def effective_webroot(self) -> Path:
-        """静态资源实际使用的目录：显式配置 > $home/share/web（存在）> 打包内置 web。
+        """静态资源实际使用的目录：显式配置 > $home/share/web（存在）> musical 探测。
 
         三个来源都不存在时返回 $home/share/web（缺省路径），由挂载方按 is_dir()
         判定后不挂载并打日志说明。
@@ -89,8 +93,8 @@ class Config:
         home_web = self.home / "share" / "web"
         if home_web.is_dir():
             return home_web
-        bundled = bundled_webroot()
-        return bundled if bundled is not None else home_web
+        discovered = musical_webroot()
+        return discovered if discovered is not None else home_web
 
     @property
     def db_path(self) -> Path:

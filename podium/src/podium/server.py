@@ -6,6 +6,11 @@ S1 阶段路由：/api/health（对外，不鉴权）+ /ws/baton + binding HTTP
 W4 追加：Web 静态托管（--webroot，路由注册在全部 API / WS 之后，handler
 显式排除 /api 与 /ws 前缀）与开发跨域（--cors-origin，只作用于 /api/*）。
 
+W12 追加（musical 接入）：静态资源统一位于 /web/ 路径前缀下——GET / 与
+GET /web 302 归一到 /web/，通配路由为 /web/{tail:.*}；webroot 查找在
+$home/share/web 之后经 musical_webroot() 扫描 sys.path 探测 musical 的
+conductor/musical 产物目录（方案 req-musical-web-framework §4.5）。
+
 W7 追加：GET /api/stats 用量统计（只读聚合，见 api.md §14）。
 
 W11 追加：POST /api/uploads 附件上传（multipart → 暂存区，见 api.md §15）；
@@ -202,6 +207,9 @@ def create_app(
     terminal.register_routes(app)
     baton_ws.register_routes(app)
     binding.register_routes(app)
+    # 未知 /api、/ws 路径的统一 404 备用路由（注册在全部 API / WS 之后、静态之前）
+    app.router.add_route("*", "/api{tail:.*}", _api_or_ws_not_found)
+    app.router.add_route("*", "/ws{tail:.*}", _api_or_ws_not_found)
     # 静态托管最后注册（顺序约束见 _register_static_routes 注释）
     _register_static_routes(app, config)
     return app
@@ -230,6 +238,15 @@ def _not_found(message: str) -> web.Response:
         {"error": {"code": "not_found", "message": message}},
         status=404,
     )
+
+
+async def _api_or_ws_not_found(request: web.Request) -> web.Response:
+    """未知 /api、/ws 路径的统一 404 备用路由。
+
+    静态通配路由只挂 /web/ 前缀后，未知 /api、/ws 路径不再经过静态 handler
+    的前缀排除，这里用显式备用路由维持统一 404 错误形态（api/errors.py 约定）。
+    """
+    return _not_found("该路径不存在")
 
 
 @web.middleware
@@ -262,17 +279,21 @@ async def cors_dev(request: web.Request, handler) -> web.StreamResponse:
 
 
 def _register_static_routes(app: web.Application, config: Config) -> None:
-    """挂载 Web 静态托管（W4）：必须在全部 API / WS 路由注册之后调用。
+    """挂载 Web 静态托管（/web 前缀）：必须在全部 API / WS 路由注册之后调用。
 
     顺序约束是双保险：
 
-    - aiohttp 按注册顺序匹配资源，本通配路由（/{tail:.*}）若注册在 API
-      之前会先匹配同路径的 API 请求——所以必须最后注册；
+    - aiohttp 按注册顺序匹配资源，本通配路由（/web/{tail:.*}）若注册在
+      API 之前会先匹配同路径的 API 请求——所以必须最后注册；
     - handler 内再显式排除 /api 与 /ws 前缀，即使注册顺序被误改，也只会
       返回 404 而不会把接口路径当静态文件服务。
 
-    webroot 目录不存在时不挂载，打一条日志说明（对未配置 webroot 的
-    既有部署零影响）。
+    挂载时注册三条路由：GET / 与 GET /web 302 归一到 /web/（aiohttp 的
+    通配模式要求字面斜杠，无尾斜杠的 /web 不命中通配路由，必须显式注册），
+    GET /web/{tail:.*} 提供静态文件（/web/ 时 tail 为空，走目录 index.html）。
+
+    webroot 目录不存在时不挂载，打一条日志说明（对未配置 webroot 且未
+    安装 musical 的既有部署零影响）。
     """
     webroot = config.effective_webroot
     if not webroot.is_dir():
@@ -283,15 +304,22 @@ def _register_static_routes(app: web.Application, config: Config) -> None:
         return
     _logger.info("Web 静态资源挂载：%s", webroot)
     app[KEY_WEBROOT] = webroot.resolve()
-    app.router.add_get("/{tail:.*}", _static_file)
+    app.router.add_get("/", _redirect_to_web)
+    app.router.add_get("/web", _redirect_to_web)
+    app.router.add_get("/web/{tail:.*}", _static_file)
+
+
+async def _redirect_to_web(request: web.Request) -> web.Response:
+    """GET / 与 GET /web（无尾斜杠）归一跳转：302 Found，Location: /web/。"""
+    raise web.HTTPFound("/web/")
 
 
 async def _static_file(request: web.Request) -> web.StreamResponse:
-    """静态资源请求处理：webroot 内取文件；/api、/ws 前缀显式排除（双保险之一）。
+    """/web/{tail} 静态资源请求处理：webroot 内取文件；/api、/ws 前缀显式排除（双保险之一）。
 
-    GET / 返回 index.html；目录路径自动尝试目录内的 index.html；未命中
-    （含路径穿越到 webroot 之外）返回统一 404 错误形态，不做单页应用的
-    路径回退（当前设计为单文档多界面形态，前端如需要再扩展）。
+    /web/（tail 为空）返回 index.html；目录路径自动尝试目录内的 index.html；
+    未命中（含路径穿越到 webroot 之外）返回统一 404 错误形态，不做单页
+    应用的路径回退（前端用 hash 路由，服务端无需回退）。
     """
     if is_api_or_ws_path(request.path):
         return _not_found("该路径不存在")

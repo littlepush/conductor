@@ -84,7 +84,7 @@ def print_startup_info(config: Config, *, log_path: Path, baton_version: str | N
         lines.append("  baton：未探测到（不影响启动；发布任务时需要，可经 --baton-exec 指定路径）")
     if config.effective_webroot.is_dir():
         lines.append(
-            f"  Web 界面：http://{config.host}:{config.port}/（静态目录 {config.effective_webroot}）"
+            f"  Web 界面：http://{config.host}:{config.port}/web/（静态目录 {config.effective_webroot}）"
         )
     print("\n".join(lines), flush=True)
 
