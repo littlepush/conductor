@@ -85,14 +85,13 @@ export function SessionHeader({ server, session, draftTemplate, draftWorkdir = "
 
       <button
         type="button"
-        className={styles.workdirChip}
+        className={`${styles.workdirChip} ${copied ? styles.copied : ""}`}
         title={workdir ? `Copy ${workdir}` : "no workdir"}
         disabled={!workdir}
         onClick={copyWorkdir}
       >
         <Icon name="folder" size={12} />
         <span className={styles.workdirPath}>{workdir || "–"}</span>
-        {copied ? <Icon name="check" size={11} /> : <Icon name="copy" size={11} />}
       </button>
 
       {templateLabel && (

@@ -56,6 +56,12 @@ const BAND_CLUSTER_TOLERANCE_PX = 12;
 // cluster 合并间隙：带内逐列墨迹 profile 上小于该间隙的 run 视为同一 cluster。
 // 取值覆盖 "v0.1.0 · p1" 内部最大字间隙（11px），同时小于列间距（≥28px）。
 const BAND_CLUSTER_GAP_PX = 16;
+// 【限制，2026-10-28 U5 审阅登记】bandDrift 比对的是带内 cluster 的列向（x 向）
+// 重心，对「同 x 剖面多行聚成一簇」的纵向行带重分布天然不可见（U5 案：右栏
+// 字段行距 30 写成 21.5，四边包围盒与横向 cluster 全过）。纵向行距错误须以
+// 逐行窄带（每行一个 band）声明兜底——行在各自窄带内的 y 位置由整图占比与
+// 包围盒 top/bottom 约束，行距错会表现为相邻窄带的整体错位漂移。
+
 // 组件基准图是透明背景导出，对比前铺 terminal 皮肤的 bg-base 压平
 const FLATTEN_BG = { r: 0x0a, g: 0x0e, b: 0x0a };
 

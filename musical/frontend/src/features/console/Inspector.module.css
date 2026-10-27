@@ -15,7 +15,9 @@
   display: flex;
   align-items: center;
   gap: 18px;
-  height: 56px;
+  /* 34 高（50..84）：分隔线落在 83.5（S2.4 PNG 扫描 x=2400 剖面 y165..167 物理），
+     页签字 61..71.5、激活下划线 ~80..82 */
+  height: 34px;
   padding: 0 12px 0 16px;
   border-bottom: 1px solid var(--border-subtle);
 }
@@ -49,34 +51,39 @@
   color: var(--accent);
 }
 
-/* 激活页签的下划线（S2.4：TURN 下方 2px accent 线） */
+/* 激活页签的下划线（S2.4：TURN 下方 2px accent 线，~80..82 逻辑 px，
+   页签行高 34、页签字 61..71.5，线下移约 10） */
 .tabActive::after {
   content: "";
   position: absolute;
   left: 0;
   right: 0;
-  bottom: -14px;
+  bottom: -9px;
   height: 2px;
   background: var(--accent);
 }
 
+/* 内容区起始与字段块位置（S2.4 PNG 扫描，逻辑 px）：
+   分隔线 83.5 → TURN 标题 97.5..106 → chip 盒 117.5..139 →
+   字段行 pitch 21.5、首行（turn_id）150..160 → tokens in 242..250 / out 260..266.5 */
 .content {
   flex: 1;
   min-height: 0;
   overflow-y: auto;
-  padding: 14px 16px;
+  padding: 10px 16px;
 }
 
 .sectionTitle {
-  margin-bottom: 10px;
+  height: 12px;
+  margin-bottom: 8px;
 }
 
-/* 状态芯片：圆点 + 文字，描边盒（S2.4 的 ● DRAFT） */
+/* 状态芯片：圆点 + 文字，描边盒（S2.4 的 ● DRAFT；盒高 22，S2.4 PNG 扫描） */
 .statusChip {
   display: inline-flex;
   align-items: center;
   gap: 8px;
-  height: 28px;
+  height: 22px;
   padding: 0 12px;
   border: 1px solid var(--border-strong);
   border-radius: var(--radius-ctl);
@@ -85,7 +92,7 @@
   font-weight: 700;
   letter-spacing: 1px;
   color: var(--text-secondary);
-  margin-bottom: 14px;
+  margin-bottom: 11px;
 }
 
 .chipDot {
@@ -99,13 +106,16 @@
 .chipDot-warn { background: var(--warn); }
 .chipDot-err { background: var(--err); }
 
-/* 字段行：标签左、值右（值省略号截断） */
+/* 字段行：标签左、值右（值省略号截断）。
+   行距 21.5 逻辑 px（S2.4 PNG 扫描：turn_id 149..158.5 / template 170.5..179 /
+   duration 213..219.5 / tokens in 242..248.5，pitch ≈21.2）——
+   不用 design-spec 文字表的行高推导，以定稿图实测为准。 */
 .fieldRow {
   display: flex;
-  align-items: center;
+  align-items: flex-start;
   justify-content: space-between;
   gap: 12px;
-  height: 30px;
+  height: 21px;
 }
 
 .fieldLabel {
@@ -120,7 +130,9 @@
   overflow: hidden;
   white-space: nowrap;
   text-overflow: ellipsis;
-  font-family: var(--font-mono);
+  /* 设计稿值列是比例字体（Inter，S2.4 PNG 扫描：「dev-pipeline v3」15 字符
+     87 物理宽 ≈ 5.8/字符），非 mono */
+  font-family: var(--font-body), var(--font);
   font-size: 11px;
   color: var(--text-primary);
   text-align: right;
@@ -130,21 +142,23 @@
   color: var(--text-dim);
 }
 
-/* tokens 条区块（设计稿 S2.4：inset 底色圆角块，两行条） */
+/* tokens 条区块（设计稿 S2.4：inset 底色圆角块，两行条）。
+   盒顶 232 逻辑 px（duration 行 213..219.5 之下 ~19）、行内文字 pitch ≈18（S2.4 PNG 扫描） */
 .usage {
-  margin-top: 10px;
+  margin-top: 5px;
   background: var(--bg-inset);
   border-radius: var(--radius-ctl);
-  padding: 10px 12px;
+  padding: 6px 12px;
   display: flex;
   flex-direction: column;
-  gap: 8px;
+  gap: 5px;
 }
 
 .usageRow {
   display: flex;
   align-items: center;
   gap: 10px;
+  height: 13px;
 }
 
 .usageLabel {

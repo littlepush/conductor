@@ -7,7 +7,8 @@
   flex: none;
   display: flex;
   align-items: center;
-  gap: 12px;
+  /* chip 链间距 10（S2.4 PNG 扫描：chip 盒间 ~19 物理 px = 9.5 逻辑） */
+  gap: 10px;
   height: 56px;
   padding: 0 14px 0 19px;
   background: var(--bg-base);
@@ -30,36 +31,37 @@
   font-weight: 600;
 }
 
-/* 服务器 tag：图标 + 名（只读标识，navigation.md） */
+/* 服务器 tag：图标 + 名（只读标识，navigation.md）。
+   盒 60.5 宽（S2.4 PNG 扫描：439.5..500 逻辑 px，含 icon+local+padding-x 6） */
 .serverTag {
   flex: none;
   display: inline-flex;
   align-items: center;
   gap: 6px;
-  height: 26px;
-  padding: 0 10px;
+  height: 24px;
+  padding: 0 6px;
   border: 1px solid var(--border-subtle);
   border-radius: var(--radius-ctl);
   background: var(--bg-panel);
   font-family: var(--font-mono);
-  font-size: 11px;
+  font-size: 10.5px;
   color: var(--text-secondary);
 }
 
-/* workdir chip：点击复制路径 */
+/* workdir chip：点击复制路径（复制交互 = 点击 chip 本身，设计稿无独立图标） */
 .workdirChip {
   flex: none;
   display: inline-flex;
   align-items: center;
   gap: 7px;
   max-width: 280px;
-  height: 26px;
-  padding: 0 10px;
+  height: 24px;
+  padding: 0 6px;
   border: 1px solid var(--border-subtle);
   border-radius: var(--radius-ctl);
   background: var(--bg-panel);
   font-family: var(--font-mono);
-  font-size: 11px;
+  font-size: 10.5px;
   color: var(--text-secondary);
   cursor: pointer;
 }
@@ -69,25 +71,32 @@
   color: var(--text-primary);
 }
 
+/* 复制成功的瞬时反馈：accent 描边（无独立图标，定稿图无此元素） */
+.workdirChip.copied {
+  border-color: var(--accent);
+  color: var(--accent);
+}
+
 .workdirPath {
   overflow: hidden;
   white-space: nowrap;
   text-overflow: ellipsis;
 }
 
-/* 模板 chip：accent 描边（草稿已选模板时的焦点态，S2.4） */
+/* 模板 chip：accent 描边（草稿已选模板时的焦点态，S2.4）。
+   chip 链几何（S2.4 PNG 扫描）：local 439.5..500 → workdir 509.5..671 → template 681..809.5 */
 .templateChip {
   flex: none;
   display: inline-flex;
   align-items: center;
   gap: 7px;
-  height: 26px;
-  padding: 0 10px;
+  height: 24px;
+  padding: 0 6px;
   border: 1px solid var(--border-subtle);
   border-radius: var(--radius-ctl);
   background: var(--bg-panel);
   font-family: var(--font-mono);
-  font-size: 11px;
+  font-size: 10.5px;
   color: var(--text-secondary);
   cursor: pointer;
 }
