@@ -1,0 +1,83 @@
+/* 按钮（design-spec.md §三「按钮」一节，样式与状态以 S0.3 定稿图为准）。
+   取值：圆角 4、内边距 8/18、文字 mono 12 700。
+   悬浮/按下/禁用状态由 CSS 按规范实现一次，页面不允许另写一套。 */
+
+.button {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  border-radius: 4px;
+  padding: 8px 18px;
+  font-family: var(--font-mono);
+  font-size: 12px;
+  font-weight: 700;
+  cursor: pointer;
+  user-select: none;
+  white-space: nowrap;
+}
+
+.button:disabled {
+  cursor: default;
+}
+
+/* primary：实心 accent 底、bg-base 字；悬浮描边提亮；按下整体变黑；禁用无底 */
+.primary {
+  background: var(--accent);
+  border: 1px solid transparent;
+  color: var(--bg-base);
+}
+
+.primary:hover:not(:disabled) {
+  border-color: #000000;
+}
+
+.primary:active:not(:disabled) {
+  background: #000000;
+  border-color: transparent;
+  color: var(--bg-base);
+}
+
+.primary:disabled {
+  background: var(--bg-inset);
+  border-color: var(--border-subtle);
+  color: var(--text-dim);
+}
+
+/* ghost：透明底描边；悬浮描边与文字转 accent；禁用浅描边 */
+.ghost {
+  background: transparent;
+  border: 1px solid var(--border-strong);
+  color: var(--text-secondary);
+}
+
+.ghost:hover:not(:disabled) {
+  border-color: var(--accent);
+  color: var(--accent);
+}
+
+.ghost:disabled {
+  border-color: var(--border-subtle);
+  color: var(--text-dim);
+}
+
+/* danger：err 描边透明底（行内危险操作）；悬浮铺 err-soft 底 */
+.danger {
+  background: transparent;
+  border: 1px solid var(--err);
+  color: var(--err);
+}
+
+.danger:hover:not(:disabled) {
+  background: var(--err-soft);
+  color: var(--err);
+}
+
+.danger:disabled {
+  border-color: var(--border-subtle);
+  color: var(--text-dim);
+}
+
+/* 块级：弹窗主操作按钮底部满宽等场景 */
+.block {
+  width: 100%;
+}

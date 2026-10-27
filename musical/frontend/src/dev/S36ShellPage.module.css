@@ -1,0 +1,191 @@
+/* S3.6 静态壳（U1 定标专用，非正式交付；正式 About 页在 U3）。
+   布局逐值取自设计稿 S3.6（designs/conductor-web.pen 的 Rg7e0 帧）。 */
+
+.page {
+  width: 1440px;
+  height: 900px;
+  background: var(--bg-base);
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+}
+
+/* ---------- 顶栏（高 50） ---------- */
+
+.topbar {
+  height: 50px;
+  flex: none;
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  padding: 0 16px;
+  background: var(--bg-panel);
+  border-bottom: 1px solid var(--border-subtle);
+}
+
+.logo {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  color: var(--accent);
+}
+
+.logoWord {
+  font-family: var(--font-display);
+  font-size: 14px;
+  line-height: 18px;
+  font-weight: 700;
+  letter-spacing: 2.5px;
+  color: var(--text-primary);
+}
+
+.logoSub {
+  font-family: var(--font-mono);
+  font-size: 10px;
+  line-height: 13px;
+  color: var(--text-dim);
+}
+
+.crumb {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  background: var(--bg-inset);
+  border: 1px solid var(--border-subtle);
+  border-radius: 3px;
+  padding: 4px 10px;
+  color: var(--text-dim);
+}
+
+.crumbPath {
+  font-family: var(--font-mono);
+  font-size: 10.5px;
+  line-height: 14px;
+  color: var(--text-secondary);
+}
+
+.spacer {
+  flex: 1;
+}
+
+.close {
+  color: var(--text-secondary);
+}
+
+/* ---------- 主体：左导航 224 + 内容 ---------- */
+
+.body {
+  flex: 1;
+  display: flex;
+  min-height: 0;
+}
+
+.nav {
+  width: 224px;
+  flex: none;
+  background: var(--bg-panel);
+  border-right: 1px solid var(--border-subtle);
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  padding: 16px 10px;
+}
+
+.navLabel {
+  font-family: var(--font-mono);
+  font-size: 9.5px;
+  line-height: 13px;
+  font-weight: 700;
+  letter-spacing: 1.5px;
+  color: var(--text-dim);
+  padding: 0 10px;
+  margin-bottom: 4px;
+}
+
+.navItem {
+  border-radius: 3px;
+  padding: 9px 10px;
+  font-family: var(--font-body), var(--font);
+  font-size: 12.5px;
+  line-height: 15px;
+  color: var(--text-secondary);
+}
+
+.navItem.active {
+  background: var(--accent-soft);
+  color: var(--accent);
+}
+
+.content {
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+  padding: 22px 28px;
+  min-width: 0;
+}
+
+.title {
+  font-family: var(--font-mono);
+  font-size: 15px;
+  line-height: 20px;
+  font-weight: 700;
+  letter-spacing: 2px;
+  color: var(--text-primary);
+}
+
+.versionCard {
+  background: var(--bg-panel);
+  border: 1px solid var(--border-subtle);
+  border-radius: 4px;
+  padding: 16px 18px;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.versionMain {
+  font-family: var(--font-mono);
+  font-size: 14px;
+  line-height: 18px;
+  font-weight: 700;
+  color: var(--accent);
+}
+
+.versionSub {
+  font-family: var(--font-mono);
+  font-size: 9.5px;
+  line-height: 13px;
+  color: var(--text-dim);
+}
+
+.readme {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.readmeTitle {
+  font-family: var(--font-mono);
+  font-size: 10px;
+  line-height: 13px;
+  font-weight: 700;
+  letter-spacing: 2px;
+  color: var(--text-secondary);
+}
+
+.readmeP1 {
+  margin: 0;
+  font-family: var(--font-body), var(--font);
+  font-size: 12px;
+  line-height: 1.7;
+  color: var(--text-primary);
+}
+
+.readmeP2 {
+  margin: 0;
+  font-family: var(--font-body), var(--font);
+  font-size: 12px;
+  line-height: 1.7;
+  color: var(--text-secondary);
+}

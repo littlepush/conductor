@@ -1,39 +1,15 @@
-import { useState } from "react";
+import { SKINS, useUiStore, type Skin } from "../stores/ui";
 
-// 皮肤机制的完整链路：切换组件写 localStorage 并应用 data-skin 属性，
-// 启动时从 localStorage 恢复。这条链路能完整工作即证明三皮肤机制可用。
-//
-// 存储键 conductor.skin 取自 designs/web/design-spec.md 的皮肤构成规范。
+// 皮肤切换占位组件（设计稿里皮肤切换在 S2 顶栏调色板下拉与 S3 外观页，
+// U3 会移除这个占位），这里复用 ui store 的完整链路：
+// 写 localStorage → 应用 data-skin → 全站即时生效。
 
-export const SKIN_STORAGE_KEY = "conductor.skin";
-export const SKINS = ["terminal", "phantom", "paper"] as const;
-export type Skin = (typeof SKINS)[number];
-
-function isSkin(value: string | null): value is Skin {
-  return value !== null && (SKINS as readonly string[]).includes(value);
-}
-
-export function applySkin(skin: Skin): void {
-  document.documentElement.dataset.skin = skin;
-  localStorage.setItem(SKIN_STORAGE_KEY, skin);
-}
-
-/** 启动时调用：把本地存储的皮肤应用到 <html> 的 data-skin 属性上。 */
-export function applyStoredSkin(): void {
-  const stored = localStorage.getItem(SKIN_STORAGE_KEY);
-  document.documentElement.dataset.skin = isSkin(stored) ? stored : "terminal";
-}
-
-/** 皮肤切换占位组件（设计稿里是顶栏调色板下拉，这里先用三个按钮占位）。 */
 export function SkinSwitcher() {
-  const [active, setActive] = useState<Skin>(() => {
-    const stored = localStorage.getItem(SKIN_STORAGE_KEY);
-    return isSkin(stored) ? stored : "terminal";
-  });
+  const active = useUiStore((s) => s.skin);
+  const setSkin = useUiStore((s) => s.setSkin);
 
   const handleSelect = (skin: Skin) => {
-    setActive(skin);
-    applySkin(skin);
+    setSkin(skin);
   };
 
   return (

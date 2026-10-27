@@ -1,5 +1,5 @@
 import react from "@vitejs/plugin-react";
-import { defineConfig } from "vite";
+import { defineConfig } from "vitest/config";
 
 // Vite 配置：musical 前端工程
 //
@@ -12,6 +12,7 @@ import { defineConfig } from "vite";
 //   二是「清空后由 scripts/postbuild.mjs 恢复 __init__.py」的流程才能成立；
 // - 开发代理：/api 与 /ws 转发到本机 podium（默认 127.0.0.1:4099），
 //   开发期前后端同源，不需要 podium 的 --cors-origin。
+// - vitest（方案 §4.2）：jsdom 环境，只跑 src/ 下的 *.test.*。
 export default defineConfig({
   base: "/web/",
   plugins: [react()],
@@ -31,5 +32,10 @@ export default defineConfig({
         ws: true,
       },
     },
+  },
+  test: {
+    environment: "jsdom",
+    include: ["src/**/*.test.{ts,tsx}"],
+    setupFiles: ["./src/test-setup.ts"],
   },
 });

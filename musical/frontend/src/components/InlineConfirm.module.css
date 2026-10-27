@@ -1,0 +1,38 @@
+/* 行内危险确认（S0.3「危险确认 · 行内变 confirm」）：
+   err-soft 底 + err 描边、圆角 3、内边距 4/8，
+   图标 + 问句 + 是（加粗）/ 否（dim）三个可点文字。 */
+
+.confirm {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  background: var(--err-soft);
+  border: 1px solid var(--err);
+  border-radius: 3px;
+  padding: 4px 8px;
+  font-family: var(--font-mono);
+  font-size: 9.5px;
+}
+
+.text {
+  color: var(--err);
+}
+
+.yes {
+  color: var(--err);
+  font-weight: 700;
+  background: transparent;
+  border: none;
+  padding: 0;
+  font: inherit;
+  cursor: pointer;
+}
+
+.no {
+  color: var(--text-dim);
+  background: transparent;
+  border: none;
+  padding: 0;
+  font: inherit;
+  cursor: pointer;
+}

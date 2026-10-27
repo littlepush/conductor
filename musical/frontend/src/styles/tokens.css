@@ -93,9 +93,26 @@
   --space-lg: 24px;
 }
 
+/* ---------- 密度 ----------
+   密度是纯前端设置（design-spec.md §五），与皮肤同机制：给 <html> 加
+   data-density="standard|compact" 属性，这里用变量覆盖三处取值：
+   列表/表格行高、控件内边距、正文字号。只影响这三项，不动颜色、圆角、比例。 */
+
+:root {
+  --row-height: 36px;
+  --ctl-pad: 12px;
+  --fs-body: 13px;
+}
+
+:root[data-density="compact"] {
+  --row-height: 29px;
+  --ctl-pad: 10px;
+  --fs-body: 12.5px;
+}
+
 /* ---------- 字体 ----------
-   字体文件在 WebUI 实现阶段入库（JetBrains Mono / Inter / Noto Sans SC），
-   这里先写系统回退栈，保证终端质感不依赖网络字体。 */
+   字体文件随包内置（fonts.css 引入 @fontsource），离线可用。
+   回退栈保证字体加载完成前界面不破相。 */
 
 :root {
   --font-display: "JetBrains Mono", ui-monospace, "SF Mono", SFMono-Regular, Menlo,

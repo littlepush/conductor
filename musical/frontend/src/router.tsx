@@ -38,4 +38,33 @@ export const router = createHashRouter([
       { path: "settings/about", element: <AboutPage /> },
     ],
   },
+  // 开发专用路由：控件预览、组件截图、定标静态壳。
+  // 与 AppShell 平级注册，不套占位外壳，截图即整页。
+  // 仅 DEV 构建注册：import.meta.env.DEV 在产物里是常量 false，
+  // 整段路由连同懒加载的 dev 模块一起被构建裁掉，不进生产产物。
+  ...(import.meta.env.DEV
+    ? [
+        {
+          path: "_dev/controls",
+          lazy: async () => {
+            const { ControlsPage } = await import("./dev/ControlsPage");
+            return { Component: ControlsPage };
+          },
+        },
+        {
+          path: "_dev/component/:name",
+          lazy: async () => {
+            const { ComponentPreviewPage } = await import("./dev/ComponentPreviewPage");
+            return { Component: ComponentPreviewPage };
+          },
+        },
+        {
+          path: "_dev/page/s3-6",
+          lazy: async () => {
+            const { S36ShellPage } = await import("./dev/S36ShellPage");
+            return { Component: S36ShellPage };
+          },
+        },
+      ]
+    : []),
 ]);

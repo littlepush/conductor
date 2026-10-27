@@ -17,30 +17,40 @@ musical/
 ├── pyproject.toml                # workspace 成员；hatchling 打包（sources 前缀重写）
 ├── README.md                     # 本文件
 ├── frontend/                     # npm 工程（React + TypeScript + Vite）
-│   ├── package.json              # engines: node >= 20.19；dev / build / check 三条命令
+│   ├── package.json              # engines: node >= 20.19；dev / build / check / lint / test / visual / visual:self
 │   ├── package-lock.json         # 提交，npm ci 可复现安装
-│   ├── vite.config.ts            # base '/web/'；构建输出到 ../src/conductor/musical
+│   ├── eslint.config.js          # ESLint（typescript-eslint + react-hooks 核心规则）
+│   ├── vite.config.ts            # base '/web/'；构建输出到 ../src/conductor/musical；vitest 配置
 │   ├── tsconfig.json
 │   ├── index.html                # Vite 入口（图标显式指向 /web/favicon.ico）
 │   ├── public/                   # 原样拷贝的静态文件（favicon.ico）
 │   ├── scripts/
 │   │   └── postbuild.mjs         # vite 清空输出目录后恢复 __init__.py
+│   ├── visual/                   # 像素对比工程（仅开发期，不进产物）
+│   │   ├── manifest.mjs          # 对比目标清单（名字 → 路由 / 基准图 / 通过线）
+│   │   ├── run.mjs               # playwright 驱动 + pixelmatch 判定（visual / visual:self）
+│   │   └── baselines/<skin>/     # visual:self 自身基线图（入库，跨 MR 存活）
 │   └── src/
 │       ├── python-template/__init__.py   # __init__.py 模板（postbuild 恢复用，须与产物内逐字一致）
-│       ├── main.tsx              # 入口：挂载 + 应用本地存储的皮肤
-│       ├── router.tsx            # createHashRouter 路由表（hash 路由）
+│       ├── main.tsx              # 入口：挂载 + 应用本地存储的皮肤与密度
+│       ├── router.tsx            # createHashRouter 路由表（hash 路由；#/_dev/* 仅 DEV 注册）
 │       ├── styles/
-│       │   ├── tokens.css        # 设计变量 → CSS 自定义属性（terminal / phantom / paper 三皮肤）
-│       │   └── base.css          # 全局基础样式（字号字阶、重置）
+│       │   ├── tokens.css        # 设计变量 → CSS 自定义属性（三皮肤 × 两密度）
+│       │   ├── fonts.css         # @fontsource 字体引入（本地内置，离线可用）
+│       │   └── base.css          # 全局基础样式（重置、文字规范类、滚动条拇指、fixture 禁过渡）
+│       ├── stores/
+│       │   └── ui.ts             # zustand：皮肤 / 密度（conductor.skin / conductor.density）
+│       ├── components/           # 共享控件库（S0.3 全套，CSS Modules）+ Logo 三件套 + 图标集
+│       ├── dev/                  # 仅 DEV 构建：fixture 数据态、#/_dev/* 预览页、S3.6 定标静态壳
 │       ├── app/
 │       │   ├── AppShell.tsx      # 应用外壳占位（顶栏 + 内容区）
-│       │   └── SkinSwitcher.tsx  # 皮肤切换占位（写 localStorage 并应用 data-skin）
+│       │   └── SkinSwitcher.tsx  # 皮肤切换占位（U3 移除，改用顶栏调色板下拉）
 │       └── pages/                # 占位页：任务执行台 + 设置中心 7 个子页
 ├── src/conductor/musical/        # 构建输出目录（提交进 git），同时也是 wheel 的打包内容
 │   ├── __init__.py               # 只有版本号与定位说明（postbuild 恢复）
 │   ├── index.html                # 首页（vite 输出）
 │   ├── favicon.ico               # vite public 拷贝
-│   └── assets/                   # vite 输出（带哈希的 js / css）
+│   └── assets/                   # vite 输出（带哈希的 js / css / woff2 字体）
 └── tests/
     └── test_web_assets.py        # 布局校验：输出目录必须含 index.html、__init__.py、assets/
 ```
@@ -74,12 +84,64 @@ musical/
 | `#/settings/providers` | 设置 - Providers（S3.4，占位） |
 | `#/settings/storage` | 设置 - 存储（S3.5，占位） |
 | `#/settings/about` | 设置 - 关于（S3.6，占位） |
+| `#/_dev/controls`、`#/_dev/component/<名>`、`#/_dev/page/s3-6` | 开发专用：控件预览、组件截图、定标静态壳（**仅 DEV 构建注册**，不进生产产物） |
 
-皮肤切换写浏览器本地存储（键 `conductor.skin`），存 `terminal` / `phantom` / `paper`，通过 `<html data-skin="...">` 属性即时生效，服务端不参与。
+皮肤切换写浏览器本地存储（键 `conductor.skin`），存 `terminal` / `phantom` / `paper`；密度写 `conductor.density`，存 `standard` / `compact`；都通过 `<html data-skin="..." data-density="...">` 属性即时生效，服务端不参与。
+
+## npm scripts
+
+| 命令 | 作用 |
+| --- | --- |
+| `npm run dev` | Vite 开发服务器（:5173，/api /ws 代理到本机 podium :4099） |
+| `npm run build` | 构建到 `src/conductor/musical/`（postbuild 恢复 `__init__.py`） |
+| `npm run check` | TypeScript 类型检查（`tsc --noEmit`） |
+| `npm run lint` | ESLint（typescript-eslint + react-hooks 核心规则，保持零错误） |
+| `npm run test` | vitest（jsdom 环境，跑 `src/**/*.test.*`） |
+| `npm run visual` | 像素对比：对设计稿定稿图（`designs/web/` 的 PNG） |
+| `npm run visual:self` | 像素对比：对自身历史基线（三皮肤，零漂移回归）；`-- --update` 更新基线 |
+
+## 第三方依赖
+
+方案 §4.2 定稿清单，全部 MIT（lucide 为 ISC，同为宽松协议）：
+
+| 用途 | 依赖 |
+| --- | --- |
+| REST 数据缓存 | `@tanstack/react-query` |
+| 客户端全局状态 | `zustand` |
+| 编排画布（U8） | `@xyflow/react` |
+| Markdown 渲染（U6/U7） | `react-markdown` |
+| 语法高亮（U7） | `highlight.js` |
+| 终端（U7） | `@xterm/xterm`、`@xterm/addon-fit` |
+| 字体（本地内置，离线可用） | `@fontsource/jetbrains-mono`、`@fontsource/inter`、`@fontsource/noto-sans-sc` |
+| 测试 | `vitest`、`@testing-library/react`、`@testing-library/dom`、`jsdom` |
+| 像素对比 | `playwright`、`pixelmatch`、`pngjs`（及 `@types/pixelmatch`、`@types/pngjs`） |
+| 静态检查 | `eslint`、`@eslint/js`、`typescript-eslint`、`eslint-plugin-react-hooks` |
+| 图标 | 内联 SVG，图形取自 lucide（ISC），与设计稿 `conductor-web.pen` 引用的图标库一致，**不引 npm 包**，见下文「图形资产」 |
+
+## 图形资产
+
+Logo 三件套与图标集的图形**一律从设计稿源文件导出**，不看图临摹：
+
+- 设计稿源文件是 `designs/conductor-web.pen`（加密格式，只能通过 pencil 的 MCP 工具访问，禁止 read/grep 直读）；
+- Logo（Mark 17 / Mark 40 / Conductor）：用 pencil 的 `Export`（html-css）导出精确结构（含每个路径的 viewBox 与非缩放描边语义），再机械转换为 React 组件（`src/components/logo/`），颜色替换为 `currentColor` 随 accent；
+- 图标：设计稿的 icon 节点全部引用 lucide 库，把对应图标的 SVG 路径内联进 `src/components/icons.tsx`（`currentColor`），不引入图标 npm 包；
+- pencil 无法表达或取不到的部分，才对照 `designs/web/` 的 PNG 定稿图核对兜底。
+
+## 视觉对比
+
+像素级视觉对比是每里程碑的强制验证（方案 §4.7-4）。工程在 `frontend/visual/`，只在开发机本地执行，不进 CI（CI 字体渲染差异不可控）。
+
+- **工具链**：playwright（脚本式驱动，程序化起 vite dev server）+ pixelmatch（逐像素判定）+ pngjs（PNG 解码 / 裁剪 / 叠层）；
+- **对比对象**：`designs/web/screens/` 的 24 张页面状态图 + `designs/web/components/` 的 14 张组件图，按里程碑分配（清单在 `visual/manifest.mjs`）；
+- **fixture 机制**：`src/dev/fixtures/` 为每个基准图维护固定数据态，URL 参数 `?fixture=<名>` 激活；fixture 态禁用一切过渡动画、等待字体加载完成。`#/_dev/*` 路由仅 DEV 构建注册（`import.meta.env.DEV` 条件懒加载），生产产物零影响（产物 js 不含 fixture 与 `_dev` 字符串，已验证）；
+- **截图规格**：页面图视口 1440×900、deviceScaleFactor=2（输出 2880×1800，与 PNG 同尺寸）；组件图容器尺寸 = 基准图 PNG 物理像素 ÷ 2，dsf=2 整视口截图后按物理像素裁剪，输出与 PNG 严格同尺寸；
+- **判定阈值（U1 定标后冻结）**：pixelmatch `threshold=0.1`；整图差异占比通过线：页面图 ≤ **1%**；组件图（面积小、文字与亚像素笔画密集）按 U1 实测的渲染器抗锯齿噪声地板冻结为：C-Field_Row ≤ 6%（实测 5.08%）、C-Logo_Mark_17 ≤ 3%（实测 2.68%）。差异来源已查明为设计稿栅格器与 Chromium 的抗锯齿差异（几何与墨色包围盒逐像素核对一致，差异全部在笔画边缘的抗锯齿覆盖度），不是布局或颜色错误；后续里程碑不得回调这些数值来「凑通过」，超出通过线必须在 MR 里走偏差清单（图名、差异、原因、是否需回流设计）；
+- **报告**：`npm run visual [-- --milestone <名>]`，报告（每图差异比例 + diff 叠层图 + summary.json）输出到 `<仓库>/.opencode/tmp/visual/<里程碑>/`，不进版本库；
+- **visual:self**：三套皮肤（terminal / phantom / paper）对 `visual/baselines/<skin>/` 下的自身基线回归（防皮肤间串色与布局漂移），基线**入库**、跨 MR 存活；每里程碑首次合入时对该里程碑新增或变更的页面执行 `npm run visual:self -- --update` 生成或更新基线，更新必须随源码同提交，diff 报告仍落临时目录。
 
 ## 开发流程（前端）
 
-需要 Node ≥ 20.19（Vite 7 的硬性要求）。依赖用 `npm ci` 安装（`package-lock.json` 入库，保证可复现）。
+需要 Node ≥ 20.19（Vite 7 的硬性要求）。依赖用 `npm ci` 安装（`package-lock.json` 入库，保证可复现）。像素对比脚本需要本机 playwright 浏览器（`npx playwright install chromium`，一次性）。
 
 ```bash
 cd musical/frontend
@@ -90,11 +152,15 @@ uv run podium serve            # 终端 1：podium :4099
 npm run dev                    # 终端 2：Vite :5173，/api /ws 代理到 4099
 # 浏览器打开 http://localhost:5173/web/
 
-# 类型检查
+# 静态检查 / 类型检查 / 测试 / 构建
+npm run lint
 npm run check
-
-# 构建：vite build 清空并输出到 src/conductor/musical/，postbuild 恢复 __init__.py
+npm run test
 npm run build
+
+# 像素对比（开发机本地执行，详见「视觉对比」一节）
+npm run visual
+npm run visual:self
 ```
 
 ## 构建与提交纪律
@@ -111,4 +177,4 @@ npm run build
 
 ## 字体文件说明
 
-界面字体（JetBrains Mono / Inter / Noto Sans SC）本期**不入库**，设计变量先按系统字体回退栈处理；字体子集化策略在 WebUI 实现阶段确定。
+界面字体（JetBrains Mono / Inter / Noto Sans SC）经 `@fontsource` 本地内置（`styles/fonts.css` 引入，构建产物内是带哈希的 woff2/woff，unicode-range 分片按需加载），**离线可用、无 CDN 依赖**；只引入设计稿用到的字重。字体不开放用户自定义（design-tokens.md「字体」一节）。

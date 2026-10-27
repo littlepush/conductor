@@ -1,0 +1,52 @@
+/* 弹窗 Modal（design-spec.md §一.5：遮罩用 scrim）。
+   面板 640 宽（S1 弹窗定稿）、bg-elevated 底、圆角 8、border-strong 描边。
+   三段结构：Head（标题 + 关闭）/ Body / Foot（主操作底部满宽）。 */
+
+.scrim {
+  position: fixed;
+  inset: 0;
+  z-index: 50;
+  background: var(--scrim);
+  display: flex;
+  align-items: flex-start;
+  justify-content: center;
+  padding-top: 150px;
+}
+
+.modal {
+  width: 640px;
+  max-width: calc(100vw - 48px);
+  background: var(--bg-elevated);
+  border: 1px solid var(--border-strong);
+  border-radius: 8px;
+  display: flex;
+  flex-direction: column;
+}
+
+.head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 14px 18px;
+  border-bottom: 1px solid var(--border-subtle);
+}
+
+.title {
+  font-family: var(--font-mono);
+  font-size: 12px;
+  font-weight: 700;
+  letter-spacing: 2px;
+  color: var(--text-primary);
+}
+
+.body {
+  padding: 18px;
+}
+
+.foot {
+  padding: 14px 18px;
+  border-top: 1px solid var(--border-subtle);
+  display: flex;
+  justify-content: flex-end;
+  gap: 10px;
+}

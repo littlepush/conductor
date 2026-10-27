@@ -1,0 +1,25 @@
+/* 提示 Tooltip：浮层绝对定位、不挤压布局。
+   底色 bg-elevated、border-strong 描边、圆角 3，文字 mono 9.5。
+   悬停约 400ms 后出现。 */
+
+.trigger {
+  display: inline-flex;
+  position: relative;
+}
+
+.tip {
+  position: absolute;
+  bottom: calc(100% + 6px);
+  left: 50%;
+  transform: translateX(-50%);
+  z-index: 60;
+  background: var(--bg-elevated);
+  border: 1px solid var(--border-strong);
+  border-radius: 3px;
+  padding: 4px 8px;
+  font-family: var(--font-mono);
+  font-size: 9.5px;
+  color: var(--text-primary);
+  white-space: nowrap;
+  pointer-events: none;
+}

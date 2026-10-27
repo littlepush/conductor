@@ -1,0 +1,98 @@
+/* 下拉选择器与输入框共用的「字段盒」外观（S0.3）：
+   bg-inset 底、圆角 4、border-subtle 描边、内边距上下 8 左右 10、值 mono 10.5。
+   focus 态描边 accent，error 态描边 err，disabled 文字 dim。 */
+
+.field {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  background: var(--bg-inset);
+  border: 1px solid var(--border-subtle);
+  border-radius: 4px;
+  padding: 8px 10px;
+  font-family: var(--font-mono);
+  font-size: 10.5px;
+  color: var(--text-primary);
+}
+
+.field.focus {
+  border-color: var(--accent);
+}
+
+.field.error {
+  border-color: var(--err);
+}
+
+.field.disabled {
+  color: var(--text-dim);
+}
+
+.value {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.value.placeholder {
+  color: var(--text-dim);
+}
+
+/* ---------- 下拉面板 ---------- */
+
+.panel {
+  position: absolute;
+  top: 100%;
+  left: 0;
+  right: 0;
+  z-index: 30;
+  margin-top: 4px;
+  background: var(--bg-elevated);
+  border: 1px solid var(--border-strong);
+  border-radius: 4px;
+  box-shadow: 0 8px 20px #000000aa;
+  padding: 6px;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.item {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 7px 10px;
+  border-radius: 3px;
+  font-family: var(--font-mono);
+  font-size: 10.5px;
+  color: var(--text-primary);
+  cursor: pointer;
+  user-select: none;
+}
+
+.item:hover {
+  background: var(--accent-soft);
+}
+
+.item.selected {
+  background: var(--accent-soft);
+  color: var(--accent);
+}
+
+.item.disabled {
+  opacity: 0.45;
+  cursor: default;
+}
+
+.item.disabled:hover {
+  background: transparent;
+}
+
+.itemLabel {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}

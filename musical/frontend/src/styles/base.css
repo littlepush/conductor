@@ -18,8 +18,96 @@ body {
   background: var(--bg-base);
   color: var(--text-primary);
   font-family: var(--font-body), var(--font);
-  font-size: 13px;
+  font-size: var(--fs-body);
   line-height: 1.6;
+}
+
+/* ---------- 文字规范类（design-spec.md §三「文字」一节，全局复用） ----------
+   控件与页面里凡是这五类文字，一律用这里的类，不允许各写一套。 */
+
+/* 字段标签（如 PROVIDER）：mono 9.5、dim、字距 1 */
+.text-field-label {
+  font-family: var(--font-mono);
+  font-size: 9.5px;
+  font-weight: 400;
+  letter-spacing: 1px;
+  color: var(--text-dim);
+}
+
+/* 区块标题（如 TURN）：mono 10、700、secondary、字距 2 */
+.text-section-title {
+  font-family: var(--font-mono);
+  font-size: 10px;
+  font-weight: 700;
+  letter-spacing: 2px;
+  color: var(--text-secondary);
+}
+
+/* 正文：Inter、皮肤正文色、行高 1.6 */
+.text-body {
+  font-family: var(--font-body), var(--font);
+  font-size: var(--fs-body);
+  line-height: 1.6;
+  color: var(--text-primary);
+}
+
+/* 辅助、来源注：mono 9、dim */
+.text-note {
+  font-family: var(--font-mono);
+  font-size: 9px;
+  color: var(--text-dim);
+}
+
+/* 数据值（如 sess-8F3K2A）：mono 11、primary */
+.text-data {
+  font-family: var(--font-mono);
+  font-size: 11px;
+  color: var(--text-primary);
+}
+
+/* ---------- 全局滚动条（design-spec.md §三「滚动条」一节） ----------
+   浮动覆盖式：不占布局宽度，只有拇指没有轨道，默认隐藏、滚动或悬停时淡入。
+   行为（淡入淡出计时、拖拽）由 components/ScrollViewport.tsx 驱动，
+   这里只定义拇指的样式与隐藏态：挂 .overlay-scroll 的容器隐藏原生滚动条。 */
+
+.overlay-scroll {
+  scrollbar-width: none;
+  -ms-overflow-style: none;
+}
+
+.overlay-scroll::-webkit-scrollbar {
+  width: 0;
+  height: 0;
+}
+
+.scroll-thumb {
+  position: absolute;
+  border-radius: 4px;
+  background: color-mix(in srgb, var(--border-strong) 60%, transparent);
+  transition: opacity 0.2s ease, width 0.15s ease, background-color 0.15s ease;
+  pointer-events: auto;
+}
+
+.scroll-thumb:hover,
+.scroll-thumb.dragging {
+  background: var(--border-strong);
+}
+
+.scroll-thumb.hidden {
+  opacity: 0;
+  pointer-events: none;
+}
+
+/* ---------- 像素对比的确定性状态 ----------
+   fixture 态（URL 带 ?fixture=）由 dev 入口加 html.data-fixture，
+   禁用一切过渡动画，消除时序性差异。 */
+
+html.data-fixture *,
+html.data-fixture *::before,
+html.data-fixture *::after {
+  transition: none !important;
+  animation: none !important;
+  caret-color: transparent !important;
 }
 
 /* ---------- 应用外壳（AppShell）占位样式 ---------- */

@@ -1,0 +1,142 @@
+/* #/_dev/controls 控件预览页：按 S0.3 逐状态陈列控件，供人工核对与交互验证。
+   说明注释（mono 8.5 dim）复刻 S0.3 的标注样式。 */
+
+.page {
+  min-height: 100vh;
+  padding: 32px 40px 80px;
+  display: flex;
+  flex-direction: column;
+  gap: 40px;
+}
+
+.section {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+
+.sectionTitle {
+  font-family: var(--font-mono);
+  font-size: 10px;
+  font-weight: 700;
+  letter-spacing: 2px;
+  color: var(--accent);
+}
+
+.row {
+  display: flex;
+  align-items: flex-start;
+  gap: 26px;
+  flex-wrap: wrap;
+}
+
+.cell {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 7px;
+}
+
+.caption {
+  font-family: var(--font-mono);
+  font-size: 8.5px;
+  color: var(--text-dim);
+  text-align: center;
+}
+
+.sampleBox {
+  width: 110px;
+  height: 34px;
+  border-radius: 4px;
+  border: 1px solid var(--border-subtle);
+}
+
+.sampleBox.strong {
+  border-color: var(--border-strong);
+}
+
+.sampleBox.focus {
+  border-color: var(--accent);
+}
+
+.sampleBox.error {
+  border-color: var(--err);
+}
+
+.sampleBox.r3 {
+  width: 56px;
+  background: var(--bg-inset);
+}
+
+.sampleBox.r4 {
+  width: 56px;
+  background: var(--bg-inset);
+}
+
+.sampleBox.r8 {
+  width: 56px;
+  background: var(--bg-inset);
+  border-radius: 8px;
+}
+
+.sampleBox.r14 {
+  width: 56px;
+  background: var(--bg-inset);
+  border-radius: 14px;
+}
+
+.scrollDemo {
+  height: 130px;
+  width: 340px;
+  background: var(--bg-panel);
+  border-radius: 4px;
+}
+
+.scrollContentBar {
+  height: 10px;
+  border-radius: 2px;
+  background: var(--bg-elevated);
+  margin: 0 14px;
+}
+
+.syntaxKeyword {
+  color: var(--info);
+}
+
+.syntaxString {
+  color: var(--ok);
+}
+
+.syntaxType {
+  color: var(--warn);
+}
+
+.syntaxComment {
+  color: var(--text-dim);
+}
+
+.syntaxDefault {
+  color: var(--text-primary);
+}
+
+.syntaxPunct {
+  color: var(--text-secondary);
+}
+
+.syntaxRow {
+  font-family: var(--font-mono);
+  font-size: 12px;
+  display: flex;
+  gap: 18px;
+  flex-wrap: wrap;
+}
+
+.demoPanel {
+  display: flex;
+  gap: 10px;
+  align-items: center;
+}
+
+.wide {
+  width: 220px;
+}

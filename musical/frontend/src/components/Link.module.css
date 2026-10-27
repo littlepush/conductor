@@ -1,0 +1,17 @@
+/* 链接（S0.3：default accent / hover 下划线）。
+   链接行（列表行 hover 提亮）由页面组合，这里只管链接文字本身。 */
+
+.link {
+  font-family: var(--font-body), var(--font);
+  font-size: 11.5px;
+  color: var(--accent);
+  text-decoration: none;
+  cursor: pointer;
+  background: transparent;
+  border: none;
+  padding: 0;
+}
+
+.link:hover {
+  text-decoration: underline;
+}

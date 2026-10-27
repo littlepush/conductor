@@ -1,0 +1,50 @@
+/* chip（S0.3：selected / default / disabled 三态）。
+   胶囊圆角 13、描边、内边距 5/11，圆点 5px 表示状态。
+   选中：accent-soft 底 + accent 描边 + accent 字；
+   默认：透明底 + border-subtle 描边；禁用：整体 50% 透明。 */
+
+.chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  border-radius: 13px;
+  border: 1px solid var(--border-subtle);
+  padding: 5px 11px;
+  font-family: var(--font-mono);
+  font-size: 10px;
+  color: var(--text-secondary);
+  background: transparent;
+  cursor: pointer;
+  user-select: none;
+}
+
+.chip.selected {
+  background: var(--accent-soft);
+  border-color: var(--accent);
+  color: var(--accent);
+  font-weight: 700;
+}
+
+.chip.disabled {
+  opacity: 0.5;
+  cursor: default;
+}
+
+.dot {
+  width: 5px;
+  height: 5px;
+  border-radius: 50%;
+  flex: none;
+}
+
+.dot.ok {
+  background: var(--ok);
+}
+
+.dot.err {
+  background: var(--err);
+}
+
+.dot.none {
+  display: none;
+}

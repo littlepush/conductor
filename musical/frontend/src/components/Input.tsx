@@ -1,0 +1,55 @@
+import { forwardRef } from "react";
+
+import fieldStyles from "./Select.module.css";
+import styles from "./Input.module.css";
+
+// 输入框（S0.3 五态：placeholder / filled / focus / error / disabled）。
+// 盒外观与下拉选择器共用同一套 .field 样式，保证全站输入控件长得一样。
+
+interface InputProps {
+  value: string;
+  onChange: (value: string) => void;
+  placeholder?: string;
+  disabled?: boolean;
+  error?: string | null;
+  className?: string;
+  style?: React.CSSProperties;
+  ariaLabel?: string;
+}
+
+export const Input = forwardRef<HTMLInputElement, InputProps>(function Input(
+  { value, onChange, placeholder, disabled = false, error = null, className, style, ariaLabel },
+  ref,
+) {
+  const fieldClasses = [
+    fieldStyles.field,
+    error ? fieldStyles.error : "",
+    disabled ? fieldStyles.disabled : "",
+    className ?? "",
+  ]
+    .filter(Boolean)
+    .join(" ");
+
+  return (
+    <div style={style}>
+      <div className={fieldClasses}>
+        <input
+          ref={ref}
+          className={fieldStyles.value}
+          style={{ background: "transparent", border: "none", outline: "none", padding: 0, font: "inherit", color: "inherit" }}
+          value={value}
+          disabled={disabled}
+          placeholder={placeholder}
+          aria-label={ariaLabel}
+          aria-invalid={error !== null}
+          onChange={(event) => onChange(event.target.value)}
+        />
+      </div>
+      {error && (
+        <div className={styles.errorText} role="alert">
+          ✕ {error}
+        </div>
+      )}
+    </div>
+  );
+});
