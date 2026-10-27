@@ -46,8 +46,10 @@ MUSICAL_WEB_SRC="$REPO_ROOT/musical/src/conductor/musical"
 PODIUM_PYPROJECT="$REPO_ROOT/podium/pyproject.toml"
 MUSICAL_PYPROJECT="$REPO_ROOT/musical/pyproject.toml"
 
-# 临时组装目录统一放仓库的 .opencode/tmp（开发规范要求临时文件只写这里）
+# 临时组装目录统一放仓库的 .opencode/tmp（开发规范要求临时文件只写这里；
+# .opencode/ 不进版本库，全新 clone / CI 环境下可能不存在，必须先建目录）
 WORK_BASE="$REPO_ROOT/.opencode/tmp"
+mkdir -p "$WORK_BASE"
 STAGE=$(mktemp -d "$WORK_BASE/make-release.XXXXXX")
 cleanup() {
     rm -rf "$STAGE"
