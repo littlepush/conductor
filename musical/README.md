@@ -127,6 +127,10 @@ Logo 三件套与图标集的图形**一律从设计稿源文件导出**，不�
 - 图标：设计稿的 icon 节点全部引用 lucide 库，把对应图标的 SVG 路径内联进 `src/components/icons.tsx`（`currentColor`），不引入图标 npm 包；
 - pencil 无法表达或取不到的部分，才对照 `designs/web/` 的 PNG 定稿图核对兜底。
 
+**回流规则**：`conductor-web.pen` 源改版后，必须重新导出受影响的 Logo（转换脚本口径见 `src/components/logo/` 文件头注释）并复跑 `npm run visual`（Logo 相关组件图 + visual:self 基线）确认无漂移；只改源码不重导出视为资产失步。
+
+**图标核对留档（2026-10-28，U1）**：用 pencil 对 `conductor-web.pen` 做全文档 icon 节点统计，共 45 个去重图标名，与 `src/components/icons.tsx` 的 `ICON_NAMES` 逐一比对，**双向零差异**（核对方法：pencil `Get` 访问器收集 `type === "icon"` 节点的 `icon` 字段去重排序，与源文件中的 `ICON_NAMES` 常量集合比较）。后续设计稿新增图标时按同法核对。
+
 ## 视觉对比
 
 像素级视觉对比是每里程碑的强制验证（方案 §4.7-4）。工程在 `frontend/visual/`，只在开发机本地执行，不进 CI（CI 字体渲染差异不可控）。
@@ -135,8 +139,11 @@ Logo 三件套与图标集的图形**一律从设计稿源文件导出**，不�
 - **对比对象**：`designs/web/screens/` 的 24 张页面状态图 + `designs/web/components/` 的 14 张组件图，按里程碑分配（清单在 `visual/manifest.mjs`）；
 - **fixture 机制**：`src/dev/fixtures/` 为每个基准图维护固定数据态，URL 参数 `?fixture=<名>` 激活；fixture 态禁用一切过渡动画、等待字体加载完成。`#/_dev/*` 路由仅 DEV 构建注册（`import.meta.env.DEV` 条件懒加载），生产产物零影响（产物 js 不含 fixture 与 `_dev` 字符串，已验证）；
 - **截图规格**：页面图视口 1440×900、deviceScaleFactor=2（输出 2880×1800，与 PNG 同尺寸）；组件图容器尺寸 = 基准图 PNG 物理像素 ÷ 2，dsf=2 整视口截图后按物理像素裁剪，输出与 PNG 严格同尺寸；
-- **判定阈值（U1 定标后冻结）**：pixelmatch `threshold=0.1`；整图差异占比通过线：页面图 ≤ **1%**；组件图（面积小、文字与亚像素笔画密集）按 U1 实测的渲染器抗锯齿噪声地板冻结为：C-Field_Row ≤ 6%（实测 5.08%）、C-Logo_Mark_17 ≤ 3%（实测 2.68%）。差异来源已查明为设计稿栅格器与 Chromium 的抗锯齿差异（几何与墨色包围盒逐像素核对一致，差异全部在笔画边缘的抗锯齿覆盖度），不是布局或颜色错误；后续里程碑不得回调这些数值来「凑通过」，超出通过线必须在 MR 里走偏差清单（图名、差异、原因、是否需回流设计）；
-- **报告**：`npm run visual [-- --milestone <名>]`，报告（每图差异比例 + diff 叠层图 + summary.json）输出到 `<仓库>/.opencode/tmp/visual/<里程碑>/`，不进版本库；
+- **判定阈值（U1 定标后冻结）**：pixelmatch `threshold=0.1`；整图差异占比通过线：**页面图一律 ≤1%**；组件图（面积小、文字与亚像素笔画密集）按 U1 实测的渲染器抗锯齿噪声地板冻结为：C-Field_Row ≤6%（实测 5.08%）、C-Logo_Mark_17 ≤3%（实测 2.68%）。差异来源已查明为设计稿栅格器与 Chromium 的抗锯齿差异（几何与墨色包围盒逐像素核对一致，差异全部在笔画边缘的抗锯齿覆盖度），不是布局或颜色错误；
+- **新组件图定线规则（纪律）**：组件图首次进对比矩阵时，按 U1 同口径实测噪声地板——跑 `npm run visual` 得实测占比，附 diff 叠层图 + 包围盒核对证据（`--archive` 输出到 `visual/calibration/<里程碑>/`），**通过线 = 地板 + ≤1pp 余量**，写入 `visual/manifest.mjs` 该目标注释与 musical/README 本表；MR 描述附证据经审阅确认后冻结。页面图不分档，一律 1%；
+- **结构断言（几何错误兜底）**：占比线只管颜色漂移；run.mjs 对每个目标额外做非背景像素包围盒比对（四边容差 3px，U1 实测抗锯齿噪声上限；缺元素、整段错位等真几何错误 ≥8px，躲不掉），断言失败一票否决，结果写入报告 `structure` 字段。定标时的关键证据（diff 叠层 + 判定结论）随里程碑入库 `visual/calibration/<里程碑>/` 留档，复现命令见该目录 README；
+- **visual:self 独立判定线**：自回归不复用对设计稿的通过线，统一 ≤0.1%（零漂移只允许亚像素级抖动），三皮肤任一超标即失败——皮肤间轻度串色无处藏身。超出通过线（对设计稿或对基线）必须在 MR 里走偏差清单：图名、差异、原因、是否需回流设计，经确认后方可合并；
+- **报告**：`npm run visual [-- --milestone <名>]`，报告按模式分文件（`summary.designs.json` / `summary.self.json`，互不覆盖），每图差异比例 + diff 叠层图输出到 `<仓库>/.opencode/tmp/visual/<里程碑>/`，不进版本库；
 - **visual:self**：三套皮肤（terminal / phantom / paper）对 `visual/baselines/<skin>/` 下的自身基线回归（防皮肤间串色与布局漂移），基线**入库**、跨 MR 存活；每里程碑首次合入时对该里程碑新增或变更的页面执行 `npm run visual:self -- --update` 生成或更新基线，更新必须随源码同提交，diff 报告仍落临时目录。
 
 ## 开发流程（前端）

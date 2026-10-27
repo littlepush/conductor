@@ -98,8 +98,8 @@
   font-weight: 700;
   letter-spacing: 1.5px;
   color: var(--text-dim);
-  padding: 0 10px;
-  margin-bottom: 4px;
+  /* 设计稿标签紧贴导航左缘（pen 实测 x=10，无额外内边距），下边距交给容器的 gap */
+  padding: 0;
 }
 
 .navItem {

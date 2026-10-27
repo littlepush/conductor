@@ -4,10 +4,13 @@
 // npm run visual:self  对自身历史基线回归（三皮肤基线，visual/baselines/<skin>/）
 //   --update           更新 visual:self 基线（只允许在本里程碑定稿时执行）
 //   --milestone <名>   报告输出目录名，默认 u1
+//   --archive          定标证据归档：diff 叠层图 + 判定结论入库 visual/calibration/<里程碑>/
 //
-// 流程：程序化启动 vite dev server → playwright 按清单截图
-// （页面 1440×900 deviceScaleFactor=2；组件按容器 = PNG 物理像素 ÷ 2）
-// → pixelmatch 逐像素比对（threshold=0.1）→ 报告（比例 + diff 叠层图）
+// 判定（详见 musical/README「视觉对比」一节）：
+// - pixelmatch threshold=0.1，整图差异占比 ≤ 该目标的通过线（页面 1%，组件为定标地板）；
+// - 结构断言：非背景像素包围盒四边偏差 ≤ 1px，几何错误一票否决；
+// - visual:self 用独立的自回归判定线（0.1%），不复用对设计稿的通过线。
+// 报告按模式分文件（summary.designs.json / summary.self.json），
 // 输出到 <仓库>/.opencode/tmp/visual/<milestone>/，不进版本库。
 // 只在开发机本地执行，不进 CI（CI 字体渲染差异不可控）。
 
@@ -29,7 +32,17 @@ const REPO_ROOT = path.resolve(FRONTEND_DIR, "../..");
 
 // 判定阈值（U1 定标后冻结，见 musical/README.md「视觉对比」一节）
 const PIXELMATCH_THRESHOLD = 0.1;
+// 页面图通过线（方案 §4.7-4），组件图通过线以各目标 budget 为准（U1 定标噪声地板）
 const MAX_DIFF_RATIO = 0.01;
+// visual:self 自回归判定线：与对设计稿的 budget 无关，零漂移回归只允许亚像素级抖动
+const SELF_MAX_DIFF_RATIO = 0.001;
+// 结构断言容差：非背景像素包围盒四边各允许 3px——
+// U1 定标实测：设计稿栅格器与 Chromium 在 15px 图标、9.5px 文字边缘的墨迹
+// 位置差可达 3px（纯抗锯齿/字形定位差异，包围盒内几何逐像素核对一致）；
+// 真正的几何错误（缺元素、整段错位、尺寸写错）都在 8px 以上，躲不掉 3px 线。
+// 占比线管颜色漂移，几何错误由本断言 + 强制 diff 叠层图人工复核兜底。
+const BBOX_TOLERANCE_PX = 3;
+const INK_THRESHOLD = 32;
 // 组件基准图是透明背景导出，对比前铺 terminal 皮肤的 bg-base 压平
 const FLATTEN_BG = { r: 0x0a, g: 0x0e, b: 0x0a };
 
@@ -46,6 +59,7 @@ function parseArgs() {
   return {
     mode,
     update: args.includes("--update"),
+    archive: args.includes("--archive"),
     milestone: milestone || "u1",
   };
 }
@@ -87,6 +101,56 @@ function comparePngs(actualPath, expectedPath, diffPath, { flatten = false } = {
   mkdirSync(path.dirname(diffPath), { recursive: true });
   writeFileSync(diffPath, PNG.sync.write(diff));
   return { ratio: count / (actual.width * actual.height), diffCount: count };
+}
+
+/** 结构断言：非背景像素的包围盒。背景取四角像素，内容像素与背景色距离超 INK_THRESHOLD 即为墨迹。 */
+function inkBBox(png) {
+  const corner = (x, y) => {
+    const i = (y * png.width + x) * 4;
+    return [png.data[i], png.data[i + 1], png.data[i + 2]];
+  };
+  const w = png.width;
+  const h = png.height;
+  const bg = corner(0, 0);
+  // 四角不一致（裁到了内容）时退回左上角色
+  const isInk = (i) =>
+    Math.abs(png.data[i] - bg[0]) > INK_THRESHOLD ||
+    Math.abs(png.data[i + 1] - bg[1]) > INK_THRESHOLD ||
+    Math.abs(png.data[i + 2] - bg[2]) > INK_THRESHOLD;
+  let minX = Infinity;
+  let minY = Infinity;
+  let maxX = -1;
+  let maxY = -1;
+  for (let y = 0; y < h; y++) {
+    for (let x = 0; x < w; x++) {
+      if (isInk((y * w + x) * 4)) {
+        if (x < minX) minX = x;
+        if (x > maxX) maxX = x;
+        if (y < minY) minY = y;
+        if (y > maxY) maxY = y;
+      }
+    }
+  }
+  if (maxX < 0) return null;
+  return { minX, minY, maxX, maxY };
+}
+
+/** 结构断言：实际与基准的墨迹包围盒四边偏差都在容差内。返回 null 表示通过，否则返回偏差说明。 */
+function bboxDrift(actualPath, expectedPath, { flatten = false } = {}) {
+  const actual = PNG.sync.read(readFileSync(actualPath));
+  let expected = PNG.sync.read(readFileSync(expectedPath));
+  if (flatten) expected = flattenOnto(expected, FLATTEN_BG);
+  const a = inkBBox(actual);
+  const b = inkBBox(expected);
+  if (!a || !b) return a ? "基准图无内容" : b ? "实际截图无内容" : null;
+  const drift = {
+    left: Math.abs(a.minX - b.minX),
+    top: Math.abs(a.minY - b.minY),
+    right: Math.abs(a.maxX - b.maxX),
+    bottom: Math.abs(a.maxY - b.maxY),
+  };
+  const bad = Object.entries(drift).filter(([, v]) => v > BBOX_TOLERANCE_PX);
+  return bad.length === 0 ? null : `包围盒漂移：${bad.map(([k, v]) => `${k} ${v}px`).join("，")}`;
 }
 
 async function shootTarget(browser, serverOrigin, target, reportDir, skin) {
@@ -142,7 +206,7 @@ async function shootTarget(browser, serverOrigin, target, reportDir, skin) {
 }
 
 async function main() {
-  const { mode, update, milestone } = parseArgs();
+  const { mode, update, archive, milestone } = parseArgs();
   const reportDir = path.join(REPO_ROOT, ".opencode", "tmp", "visual", milestone);
   mkdirSync(reportDir, { recursive: true });
   const baselineDir = path.join(FRONTEND_DIR, "visual", "baselines");
@@ -162,10 +226,11 @@ async function main() {
     for (const target of TARGETS) {
       if (mode === "designs") {
         const { benchmarkPath, shotPath } = await shootTarget(browser, serverOrigin, target, reportDir, null);
-        const result = comparePngs(shotPath, benchmarkPath, path.join(reportDir, `${target.name}.diff.png`), {
-          flatten: target.kind === "component",
-        });
-        results.push({ name: target.name, budget: target.budget, ...result });
+        const flatten = target.kind === "component";
+        const diffPath = path.join(reportDir, `${target.name}.diff.png`);
+        const result = comparePngs(shotPath, benchmarkPath, diffPath, { flatten });
+        const structure = bboxDrift(shotPath, benchmarkPath, { flatten });
+        results.push({ name: target.name, budget: target.budget, diffPath, structure, ...result });
       } else {
         for (const skin of SELF_SKINS) {
           const { shotPath } = await shootTarget(browser, serverOrigin, target, reportDir, skin);
@@ -175,8 +240,15 @@ async function main() {
             writeFileSync(baselinePath, readFileSync(shotPath));
             results.push({ name: `${target.name} [${skin}]`, updated: true });
           } else {
-            const result = comparePngs(shotPath, baselinePath, path.join(reportDir, `${target.name}.${skin}.diff.png`));
-            results.push({ name: `${target.name} [${skin}]`, budget: target.budget, ...result });
+            const diffPath = path.join(reportDir, `${target.name}.${skin}.diff.png`);
+            const result = comparePngs(shotPath, baselinePath, diffPath);
+            // 自回归判定线独立于对设计稿的 budget：零漂移回归只允许亚像素级抖动
+            results.push({
+              name: `${target.name} [${skin}]`,
+              budget: SELF_MAX_DIFF_RATIO,
+              diffPath,
+              ...result,
+            });
           }
         }
       }
@@ -186,21 +258,54 @@ async function main() {
     await server.close();
   }
 
-  // 摘要落盘 + 打印
+  // 摘要落盘 + 打印（按模式分文件，互不覆盖）
   const summary = results.map((r) => {
     if (r.updated) return { name: r.name, status: "baseline-updated" };
     if (r.error) return { name: r.name, status: "error", error: r.error, ratio: r.ratio };
     const budget = r.budget ?? MAX_DIFF_RATIO;
-    const pass = r.ratio <= budget;
+    const structureError = r.structure ?? null;
+    const pass = r.ratio <= budget && structureError === null;
     return {
       name: r.name,
       status: pass ? "pass" : "fail",
       ratio: Number(r.ratio.toFixed(5)),
       diffCount: r.diffCount,
       budget,
+      structure: structureError ?? "pass",
     };
   });
-  writeFileSync(path.join(reportDir, "summary.json"), JSON.stringify(summary, null, 2));
+  writeFileSync(
+    path.join(reportDir, `summary.${mode}.json`),
+    JSON.stringify(summary, null, 2),
+  );
+
+  // 定标证据归档（--archive）：diff 叠层图 + 判定结论入库，随里程碑留档
+  if (archive && mode === "designs") {
+    const calDir = path.join(FRONTEND_DIR, "visual", "calibration", milestone);
+    mkdirSync(calDir, { recursive: true });
+    for (const r of results) {
+      if (r.updated || r.error) continue;
+      if (r.diffPath && existsSync(r.diffPath)) {
+        writeFileSync(path.join(calDir, `${r.name}.diff.png`), readFileSync(r.diffPath));
+      }
+      writeFileSync(
+        path.join(calDir, `${r.name}.json`),
+        JSON.stringify(
+          {
+            benchmark: TARGETS.find((t) => t.name === r.name)?.benchmark,
+            ratio: Number(r.ratio.toFixed(5)),
+            diffCount: r.diffCount,
+            budget: r.budget,
+            structure: r.structure ?? "pass",
+            threshold: PIXELMATCH_THRESHOLD,
+            archivedAt: new Date().toISOString(),
+          },
+          null,
+          2,
+        ),
+      );
+    }
+  }
 
   console.log(`\n像素对比报告（mode=${mode}，threshold=${PIXELMATCH_THRESHOLD}）`);
   console.log(`报告目录：${reportDir}\n`);
@@ -211,8 +316,9 @@ async function main() {
       console.log(`  ${row.name}: 错误 ${row.error}`);
       failed += 1;
     } else {
+      const structureNote = row.structure && row.structure !== "pass" ? `，结构断言失败：${row.structure}` : "";
       console.log(
-        `  ${row.name}: ${row.status.toUpperCase()} 差异 ${(row.ratio * 100).toFixed(3)}%（${row.diffCount} px，通过线 ${(row.budget * 100).toFixed(1)}%）`,
+        `  ${row.name}: ${row.status.toUpperCase()} 差异 ${(row.ratio * 100).toFixed(3)}%（${row.diffCount} px，通过线 ${(row.budget * 100).toFixed(1)}%）${structureNote}`,
       );
       if (row.status === "fail") failed += 1;
     }

@@ -1,0 +1,9 @@
+{
+  "benchmark": "designs/web/components/C-Field_Row.png",
+  "ratio": 0.05076,
+  "diffCount": 2200,
+  "budget": 0.06,
+  "structure": "pass",
+  "threshold": 0.1,
+  "archivedAt": "2026-10-27T17:06:04.426Z"
+}
