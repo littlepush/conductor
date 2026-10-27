@@ -1,0 +1,153 @@
+# installer — podium 安装与卸载脚本
+
+本目录是 podium 正式安装方案的脚本源码，发布时随发布包分发（见仓库根目录
+`podium.spec` / `baton.spec` 与发布包组装流程）。发布包解压后的结构：
+
+```
+conductor-<版本>-<平台>-<架构>/
+├── podium              # 单文件二进制（Windows 为 podium.exe）
+├── baton               # 单文件二进制（Windows 为 baton.exe）
+├── web/                # 前端静态资源（musical 构建产物，含 .musical-version 版本文件）
+├── install.sh / uninstall.sh    # macOS / Linux
+├── install.ps1 / uninstall.ps1 / podium-start.ps1   # Windows
+└── README.txt          # 发布包自带的上手说明（三步：解压 → 安装 → 打开界面）
+```
+
+安装做的事（幂等，重复执行安全，可作为升级手段）：环境检查（端口占用身份判定）→
+部署二进制到 `~/.local/bin`（覆盖前留 `.old` 回退，macOS 移除 quarantine 属性）→
+初始化数据目录 → 复制 web 资产到 `<home>/share/web` → 生成凭证载体 → 生成服务配置 →
+注册并启动用户级服务 → 轮询 `/api/health` 验证（最多 30 秒）并输出结果。
+
+安装全程不需要管理员权限：全部装在当前用户目录下，服务是用户级服务。
+
+## 三平台服务对照
+
+| 项目 | macOS | Linux | Windows |
+| --- | --- | --- | --- |
+| 服务载体 | LaunchAgent | systemd 用户单元 | 计划任务（登录时触发） |
+| 服务名 | `cc.impush.podium` | `podium.service` | `ConductorPodium` |
+| 配置文件 | `~/Library/LaunchAgents/cc.impush.podium.plist`（0600） | `~/.config/systemd/user/podium.service` + `<home>/podium.env`（0600，凭证） | 计划任务定义 + `<home>\podium.env`（ACL 限当前用户） + `<home>\podium-start.ps1`（启动器） |
+| 开机自启 | `RunAtLoad` | `WantedBy=default.target` | `/SC ONLOGON` |
+| 崩溃重启 | `KeepAlive`（SuccessfulExit=false） | `Restart=on-failure`，`RestartSec=3` | **不支持**（见下文限制） |
+| 状态查看 | `launchctl list \| grep podium` | `systemctl --user status podium` | `schtasks /Query /TN ConductorPodium` |
+| 停止 / 启动 | `launchctl bootout gui/$(id -u)/cc.impush.podium` / `launchctl bootstrap gui/$(id -u) <plist>` | `systemctl --user stop podium` / `start podium` | `schtasks /End /TN ConductorPodium` / `schtasks /Run /TN ConductorPodium` |
+
+## 安装参数表
+
+macOS / Linux 执行 `install.sh`，Windows 执行 `install.ps1`（PowerShell 参数拼写
+与 shell 版一一对应，`-HomeDir` 对应 `--home`——PowerShell 里 `$Home` 是系统
+只读变量，参数名不能用 `Home`）：
+
+| 参数（sh） | 参数（ps1） | 说明 |
+| --- | --- | --- |
+| `--home <dir>` | `-HomeDir <dir>` | 数据根目录（默认 `~/.conductor/podium`），写入服务配置 |
+| `--port <n>` | `-Port <n>` | 服务监听端口（默认 4099），写入服务配置 |
+| `--auth-user <u>` | `-AuthUser <u>` | Basic 鉴权账号；缺省时交互式询问（可跳过） |
+| `--auth-password <p>` | `-AuthPassword <p>` | Basic 鉴权密码；缺省时交互式询问（关闭回显） |
+| `--api-token <t>` | `-ApiToken <t>` | API Token；缺省时交互式询问（可跳过） |
+| `--append-path` | `-AppendPath` | 自动把 `~/.local/bin` 追加进 shell 配置（macOS 默认 PATH 不含该目录时使用；Linux / Windows 通常不需要） |
+
+交互式终端里不带凭证参数运行时，脚本会逐个询问（均可回车跳过）；非交互环境
+（如 CI）不给凭证参数即按无凭证安装处理，并在结束时输出醒目警告。
+
+## 卸载参数表
+
+| 参数（sh） | 参数（ps1） | 说明 |
+| --- | --- | --- |
+| `--remove-binaries` | `-RemoveBinaries` | 连同删除 `~/.local/bin` 下的 podium / baton（默认保留） |
+| `--purge` | `-Purge` | 删除整个数据目录（默认保留数据；执行前二次确认） |
+
+卸载脚本的数据目录位置优先从现有服务配置里反查（自定义 `--home` 安装也能
+正确卸载），查不到时退回默认值。
+
+## 升级
+
+拿到新版本发布包解压后，重新执行安装脚本即可，数据库、日志、上传目录不动：
+
+1. 安装脚本会先识别出本脚本管理的旧实例正在运行，停止旧服务（外来进程占用
+   端口会阻断并提示，绝不误停外来进程）；
+2. 覆盖 `~/.local/bin` 二进制（旧的留 `.old`，可手动回退）；
+3. 清空重建 `<home>/share/web` 并刷新版本标记 `.podium-web-version`；
+4. 重新生成服务配置并重启，结束时输出新旧版本对比。
+
+## 凭证存放与安全
+
+- **凭证不进进程命令行**：三平台的服务启动命令只有
+  `--home / --webroot <home>/share/web / --port <n>`。命令行对同机所有进程可列举
+  （Windows 可用 `Get-CimInstance Win32_Process` 验证），不能携带凭证；
+- macOS：凭证内嵌 plist 的 `EnvironmentVariables`，plist 权限 0600；
+- Linux：凭证写 `<home>/podium.env`，权限 0600，由单元文件的 `EnvironmentFile` 读入；
+- Windows：凭证写 `<home>\podium.env`（ACL 限当前用户），由启动器
+  `podium-start.ps1` 在自身进程内注入；任务定义里只有启动器路径，没有凭证；
+- **无凭证安装的风险提示**：未配置 Basic / API Token 时，podium 对所有请求放行，
+  终端通道 `/ws/terminal` 允许任何能连上的人执行命令。单机本机使用风险可控，
+  只要监听地址能被局域网访问，就必须配置凭证。
+
+## Windows 启动器（podium-start.ps1）与计划任务的职责边界
+
+- 计划任务 `ConductorPodium`：只做一件事——登录时以隐藏窗口启动
+  `podium-start.ps1`（命令：`powershell.exe -ExecutionPolicy Bypass -WindowStyle
+  Hidden -File "<home>\podium-start.ps1"`）；
+- 启动器：读 `podium.env` 在进程内注入凭证与端口；显式注入
+  `PODIUM_BATON_EXEC` 绝对路径（计划任务环境不读用户 profile，找不到 baton 会导致
+  `/api/health` 的 `baton_version` 为空）；隐藏窗口启动 `podium.exe`；最后
+  `Wait-Process` 保持父子关系——任务计划程序把任务进程放进作业对象，
+  `schtasks /End` 会终止整棵进程树，启动器与 podium 一并退出，不留孤儿进程；
+- **Windows 限制**（本期接受）：计划任务不自动重启失败的进程，进程挂掉需手动
+  `schtasks /Run` 或重新登录触发；`/End` 是作业对象直接终止，没有优雅停止信号
+  （对比 macOS / Linux 的 SIGTERM 优雅关停）。SQLite 是 WAL 模式，崩溃与直接
+  终止都是崩溃安全，数据不受损。
+
+## PATH 快照约束（重要）
+
+launchd 与 systemd 用户服务都不读 `~/.profile`，计划任务环境也不读用户
+profile，而 baton 需要 PATH 里的 agent 命令行程序（kimi、opencode 等）。安装
+脚本把**执行安装时的 PATH 快照**写进服务配置（`~` 展开为绝对路径）。
+
+**装了新的 agent 命令行程序后，需要重跑安装脚本刷新 PATH**（升级流程本身也会
+重写服务配置，所以随升级自然生效）。
+
+macOS 默认 PATH 不含 `~/.local/bin`：带 `--append-path` 让安装脚本把它追加进
+shell 配置（zsh 写 `~/.zshrc`，bash 写 `~/.bash_profile`）。Windows 用
+`-AppendPath` 追加用户 PATH（重开终端生效）；Linux 的 systemd 用户会话默认已含
+`~/.local/bin`，一般不需要。
+
+## share/web 职责边界
+
+- `<home>/share/web` 由 podium 管理：安装时从发布包复制、升级时覆盖刷新，
+  里面放 `.podium-web-version` 版本标记。用户手工改这里的文件，升级时会被覆盖；
+- 要自定义界面，不要把文件放进 `share/web`，而是用 `--webroot` 指向自己的目录
+  （本地开发 `uv run podium serve` 走自动探测，也不受影响）；
+- 服务配置显式传 `--webroot <home>/share/web`；即使服务配置丢了该参数，
+  podium 的自动查找顺序（显式配置 > `$home/share/web` > musical 探测）也能命中。
+
+## 端口占用的身份判定
+
+安装脚本不会盲目报「端口被占用」：
+
+- 端口空闲 → 直接安装；
+- 端口有应答且是本脚本注册的服务在运行 → 判定为升级 / 重跑，停止旧服务后继续；
+- 端口有应答但不是本脚本的服务，或端口被占用但没有健康应答 → **阻断**并提示，
+  绝不停止、不干扰外来进程（可换 `--port` 安装）。
+
+## Linux 的 linger（可选）
+
+systemd 用户服务默认随登录会话运行，注销后停止。希望不登录也常驻的话执行：
+
+```
+loginctl enable-linger $USER
+```
+
+默认不开启：本地讲台随登录会话运行的语义更贴合使用场景。
+
+## macOS 说明
+
+- 浏览器下载的发布包带 quarantine 属性，安装脚本部署二进制时会主动移除
+  （`xattr -d com.apple.quarantine`），否则首次运行会被系统拦截；
+- 服务日志在 `<home>/logs/launchd.out.log` / `launchd.err.log`。
+
+## 平台实测状态
+
+- macOS / Linux 的 shell 脚本按 POSIX 子集编写（兼容 macOS 自带 bash 3.2）；
+- **Windows 与 Linux 用例待对应平台实测**（本仓库开发机为 macOS，已做语法检查
+  与静态审查）；Windows 脚本要求 PowerShell 5+（Windows 10+ 内置）。

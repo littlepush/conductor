@@ -35,6 +35,7 @@ conductor/
 │       ├── server/       # 服务端 / 底层逻辑（本地 server 已由 podium/ 子项目承担，此处留给编排层后续使用）
 │       └── web/          # Web 静态页面源码（如有前端部分）
 ├── tests/                # 根包测试，目录结构与 src/conductor 保持对应
+├── installer/            # 安装与卸载脚本（install.sh / uninstall.sh / install.ps1 / uninstall.ps1 / podium-start.ps1，随发布包分发）
 ├── web/  docs/           # 后续
 └── .opencode/            # 本地工作区（临时文件、状态记录），禁止提交
 ```
@@ -97,6 +98,7 @@ conductor/
 
 - 提交前所有能跑的本地测试（`uv run pytest`）必须全部通过。
 - 能跑静态检查就跑：`uv run ruff check .`、`uv run ruff format --check .`。
+- 安装脚本变更需在对应平台实际执行安装与卸载验证，不能只做语法检查。
 - 推送后关注流水线（Pipeline）结果，红了必须处理完才能算任务完成。
 
 ---
