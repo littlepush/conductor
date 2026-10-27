@@ -41,17 +41,41 @@ Conductor 生态由四部分组成：
 
 ## 安装
 
-### 方式一：下载二进制（推荐）
+### 方式一：下载发布包安装（推荐）
 
-从项目的发布页面（Releases）下载对应平台的二进制文件，放到 `PATH` 目录下即可：
+从项目的发布页面（Releases）下载对应平台的发布包
+（`conductor-<版本>-<平台>-<架构>.tar.gz`，Windows 为 `.zip`），解压后执行
+安装脚本：
 
 ```bash
-# 以 macOS / Linux 为例
-mv conductor /usr/local/bin/
-chmod +x /usr/local/bin/conductor
+# macOS / Linux
+tar -xzf conductor-<版本>-<平台>-<架构>.tar.gz
+cd conductor-<版本>-<平台>-<架构>
+./install.sh
 ```
 
-### 方式二：从源码构建
+Windows 解压 zip 后，在 PowerShell 里执行 `.\install.ps1`。
+
+安装脚本会自动完成：把 podium 与 baton 部署到 `~/.local/bin`、初始化数据
+目录（默认 `~/.conductor/podium`）、把 Web 界面文件复制到数据目录的
+`share/web`、注册并启动用户级系统服务（全程不需要管理员权限）。装完打开
+http://127.0.0.1:4099/web/ 即可使用。鉴权账号、端口等安装参数与三平台服务
+细节见 [installer/README.md](installer/README.md)。
+
+### 方式二：下载二进制手动放置（进阶用法）
+
+发布包内的 podium 与 baton 是单文件二进制，也可以不用安装脚本，手动放进
+PATH 目录自行管理：
+
+```bash
+mv podium baton ~/.local/bin/
+```
+
+手动放置时不初始化数据目录、不配置系统服务：开机自启与崩溃自动重启只有
+安装脚本配置的服务才有。Web 界面文件放到 `<数据目录>/share/web` 也能被
+podium 自动发现，见 [podium/docs/api.md](podium/docs/api.md) §12。
+
+### 方式三：从源码构建
 
 需要本机已安装 Python 3.11+ 和 [uv](https://docs.astral.sh/uv/)：
 
@@ -64,23 +88,55 @@ cd conductor
 uv sync
 
 # 3. 打包成二进制
-uv run pyinstaller --onefile --name conductor src/conductor/__main__.py
+uv run pyinstaller baton.spec
+uv run pyinstaller podium.spec
 
 # 打包产物在 dist/ 目录下
-./dist/conductor --help
+./dist/podium --help
 ```
+
+发布包由 `installer/make-release.sh` 从构建产物组装，见
+[installer/README.md](installer/README.md)。
 
 ## 使用方式
 
-```bash
-# 查看帮助
-conductor --help
+安装后 podium 作为用户级系统服务运行，登录后自动启动；打开
+http://127.0.0.1:4099/web/ 进入 Web 界面（浏览器访问 `/` 会自动跳转到
+`/web/`）。
 
-# 提交一个任务，由 Conductor 编排多个 Agent 完成
-conductor run "你的任务描述"
+服务管理命令（三平台服务名：macOS `cc.impush.podium`、Linux
+`podium.service`、Windows 计划任务 `ConductorPodium`）：
+
+```bash
+# macOS（launchctl）
+launchctl list | grep podium                     # 查看状态
+launchctl bootout gui/$(id -u)/cc.impush.podium  # 停止
+launchctl bootstrap gui/$(id -u) ~/Library/LaunchAgents/cc.impush.podium.plist  # 启动
+
+# Linux（systemd 用户单元）
+systemctl --user status podium
+systemctl --user stop podium
+systemctl --user start podium
+
+# Windows（计划任务）
+schtasks /Query /TN ConductorPodium
+schtasks /End /TN ConductorPodium
+schtasks /Run /TN ConductorPodium
 ```
 
-> 项目处于初始化阶段，具体命令行参数以后续版本为准。
+升级：解压新发布包后重新执行安装脚本即可（数据目录不动，旧版本二进制保留
+为 `.old` 可回退）。卸载：执行 `uninstall.sh`（Windows 为 `uninstall.ps1`），
+默认保留数据目录，`--purge` 才删除数据。
+
+手动放置二进制、不带安装脚本的用法：
+
+```bash
+# 启动本地服务（数据目录自动初始化）
+podium serve
+
+# 查看帮助
+podium --help
+```
 
 ## 开发
 

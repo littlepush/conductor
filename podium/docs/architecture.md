@@ -311,3 +311,64 @@ podium **不 import** baton 包（测试亦不 import——聚合对齐用同源
 
 要写的版本号是**被测 agent 的版本号**；结论同时依赖 baton 的行为时，把 baton 的
 版本号一并写上。
+
+## 10. 部署与安装
+
+podium 的正式安装方案（独立安装脚本 + 用户级系统服务 + `share/web` 布局）见
+`.opencode/plans/req-podium-install-service-design.md`（定稿）。本节只摘要与本
+文相关的事实；安装脚本不属于 podium 包，§2 模块树不包含它们。
+
+### 10.1 发布包结构
+
+`installer/make-release.sh` 在构建机上把产物组装成自包含发布包（目标机器
+不需要 Python / Node / uv）：
+
+```
+conductor-<版本>-<平台>-<架构>/
+├── podium / baton       # 单文件二进制（内部仍内置一份 web 资产）
+├── web/                 # web 资产外置一份（musical 构建产物 + 版本标记）
+├── install.sh / uninstall.sh    # macOS / Linux
+│                        # （Windows 包内为 install.ps1 / uninstall.ps1 / podium-start.ps1）
+└── README.txt           # 三步上手：解压 → 安装 → 打开 http://127.0.0.1:4099/web/
+```
+
+### 10.2 安装后的目录布局
+
+```
+~/.local/bin/podium、baton        # 安装脚本部署的二进制（覆盖前留 .old 可回退）
+$PODIUM_HOME（默认 ~/.conductor/podium）
+├── podium.db / logs/ / uploads/  # 运行数据（与本地开发共用同一套）
+├── share/web/                    # 安装时复制的 web 资产（podium 管理，升级覆盖刷新）
+└── podium.env / podium-start.ps1 # 凭证文件与 Windows 启动器（按平台生成）
+```
+
+服务配置显式传 `--webroot <home>/share/web`；即使服务配置丢了该参数，webroot
+自动查找顺序（显式 > `$home/share/web` > musical 探测）也能命中。本地开发
+（`uv run podium serve`）不建 `share/web`，自动走到 musical 探测一级，开发
+与安装两种形态互不干扰。
+
+### 10.3 三平台用户级服务矩阵
+
+| 项目 | macOS | Linux | Windows |
+| --- | --- | --- | --- |
+| 服务载体 | LaunchAgent | systemd 用户单元 | 计划任务（登录时触发，隐藏窗口） |
+| 服务名 | `cc.impush.podium` | `podium.service` | `ConductorPodium` |
+| 配置文件 | `~/Library/LaunchAgents/cc.impush.podium.plist`（0600，凭证内嵌 EnvironmentVariables） | `~/.config/systemd/user/podium.service` + `<home>/podium.env`（0600，凭证） | 任务定义 + `<home>\podium.env`（ACL 限当前用户）+ `<home>\podium-start.ps1`（启动器） |
+| 开机自启 / 崩溃重启 | RunAtLoad / KeepAlive | default.target / Restart=on-failure | ONLOGON / 不支持自动重启（文档写明限制） |
+| 凭证是否进进程命令行 | 否（三平台统一：启动命令只有 --home / --webroot / --port） | 否 | 否 |
+
+服务方式启动的进程不读 `~/.profile`（依据
+[baton/docs/providers.md](../../baton/docs/providers.md) 的服务环境约束），
+服务配置写入安装时的 PATH 快照并显式指定 `PODIUM_BATON_EXEC` 绝对路径。
+安装参数表、升级与卸载流程、Windows 无自动重启与无优雅停止信号的限制、
+Linux linger 开启方法等细节见 `installer/README.md`。
+
+### 10.4 installer/ 职责
+
+- `install.sh` / `install.ps1`：环境检查（端口占用身份判定，区分自身服务
+  与外来进程）→ 二进制部署 → 数据目录初始化 → web 资产复制 → 凭证载体
+  生成 → 服务配置生成与注册 → 注册后健康检查，共八步；幂等可重跑，兼作
+  升级手段；
+- `uninstall.sh` / `uninstall.ps1`：对称清理（停止注销服务、删配置）；数据
+  目录默认保留，`--purge` 二次确认后删除；
+- `make-release.sh`：从构建产物组装发布包（§10.1）。
