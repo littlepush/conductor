@@ -1,0 +1,10 @@
+{
+  "benchmark": "designs/web/screens/S2.5-任务执行台-折叠态.png",
+  "ratio": 0.03951,
+  "diffCount": 204799,
+  "budget": 0.01,
+  "deviation": 0.043,
+  "structure": "pass",
+  "threshold": 0.1,
+  "archivedAt": "2026-10-28T02:33:11.277Z"
+}

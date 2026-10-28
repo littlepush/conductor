@@ -9,6 +9,7 @@ import { deleteSession, renameSession } from "../../lib/api/sessions";
 import type { ServerEntry, SessionDetail } from "../../lib/api/types";
 import { useFixture } from "../../lib/fixture";
 import { queryKeys } from "../../lib/query";
+import { useServersStore } from "../../stores/servers";
 import type { ConsoleFixture } from "./consoleFixture";
 import { stepProgress, buildTranscript, type TurnTimeline } from "./timeline/model";
 import { useTimelineStore, timelineNow } from "./timeline/store";
@@ -66,7 +67,7 @@ export function turnStatusRender(entry: TurnTimeline | null, now: number): Statu
     ? formatClock(((turn.finished_at ? new Date(turn.finished_at).getTime() : now) - new Date(turn.started_at).getTime()) / 1000)
     : null;
   const duration =
-    turn.duration_ms != null ? formatClock(turn.duration_ms / 1000).replace(/^00:/, "") : elapsed;
+    turn.duration_ms != null ? formatClock(turn.duration_ms / 1000) : elapsed;
   const step =
     turn.steps_total > 1
       ? ` · STEP ${stepProgress(turn, entry.jobs).n}/${turn.steps_total}`
@@ -112,10 +113,13 @@ export function SessionHeader({ server, session, draftTemplate, draftWorkdir = "
   const health = useServersHealth([server], fixtureHealth);
   const online = health[0]?.kind === "ok";
 
-  // 时间线 store：最新 turn 驱动状态文（会话头实时状态）
+  // 时间线 store：最新 turn 驱动状态文（会话头实时状态；server 缺省回退当前服务器，
+  // 与 Inspector /侧栏同一口径——裸 #/session/:sid 打开也取得到数据）
   const now = useTimelineStore((s) => timelineNow(s));
+  const activeServerIdForRoute = useServersStore((s) => s.activeServerId);
+  const timelineServerId = route.serverId ?? activeServerIdForRoute;
   const timeline = useTimelineStore((s) =>
-    route.sid && route.serverId ? s.sessions[`${route.serverId}/${route.sid}`] : undefined,
+    route.sid && timelineServerId ? s.sessions[`${timelineServerId}/${route.sid}`] : undefined,
   );
   const latestTurnId = timeline?.order[timeline.order.length - 1] ?? null;
   const latestEntry = latestTurnId ? (timeline?.turns[latestTurnId] ?? null) : null;
@@ -266,7 +270,7 @@ export function SessionHeader({ server, session, draftTemplate, draftWorkdir = "
           }
         >
           <Icon name="workflow" size={12} />
-          {templateLabel}
+          <span className={styles.templateChipLabel}>{templateLabel}</span>
         </button>
       )}
 

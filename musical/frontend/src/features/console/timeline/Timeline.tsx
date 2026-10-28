@@ -148,15 +148,14 @@ function TimelineInner({ server, sessionId, timeline, draftKey, onQueueChanged, 
   const order = timeline.order;
   const multiTurn = order.length > 1;
 
-  // 等待人工的横幅数据：取最新非终态 turn 的 waiting_request（api.md §4.2f）
+  // 等待人工的横幅数据：最新非终态 turn 里 status=waiting_human 的 job
+  //（declared 等待的 waiting_request 当前服务端不填——api.md §4.2d 与实现
+  // 不符，已留档反馈——横幅按 wait_kind 退化为纯文本提交壳）
   const waitingEntry = (() => {
     for (let i = order.length - 1; i >= 0; i -= 1) {
       const entry = timeline.turns[order[i]];
-      if (entry?.turn.waiting_request) {
-        return entry;
-      }
       if (entry && !["completed", "failed", "cancelled"].includes(entry.turn.status)) {
-        return null;
+        return entry;
       }
     }
     return null;
@@ -233,7 +232,7 @@ function TimelineInner({ server, sessionId, timeline, draftKey, onQueueChanged, 
           />
         )}
 
-        {waitingEntry && request && (
+        {waitingEntry && (waitingJob !== null || request !== null) && (
           <HumanBanner
             server={server}
             sessionId={sessionId}

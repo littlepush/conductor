@@ -1,0 +1,10 @@
+{
+  "benchmark": "designs/web/components/C-Skin_Preview.png",
+  "ratio": 0.08468,
+  "diffCount": 9055,
+  "budget": 0.0947,
+  "deviation": null,
+  "structure": "pass",
+  "threshold": 0.1,
+  "archivedAt": "2026-10-28T02:33:11.274Z"
+}

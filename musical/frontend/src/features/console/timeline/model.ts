@@ -687,16 +687,42 @@ function durationSeconds(startedAt: string, endedAt: string | null): number | nu
 }
 
 function verdictRender(record: TransitionRecord): VerdictRender {
-  const detail = record.detail as { rules?: { index: number; when?: string; to?: string }[] } | null;
+  const detail = record.detail as { rules?: { index: number; when?: unknown; to?: unknown }[] } | null;
   const rule =
     record.matched !== null && detail?.rules
       ? (detail.rules.find((item) => item.index === record.matched) ?? null)
       : null;
   return {
     matched: record.matched,
-    rule: rule ? { when: rule.when ?? "", to: rule.to ?? "" } : null,
+    rule: rule ? { when: formatRuleSide(rule.when), to: formatRuleSide(rule.to) } : null,
     nextStepId: record.next_step_id,
   };
+}
+
+/** 转移条件/去向的展示序列化：对象形态 {status: completed} → "status=completed"
+    （多键 AND 用空格连接）；字符串/null 原样。 */
+function formatRuleSide(value: unknown): string {
+  if (value === null || value === undefined) {
+    return "∅";
+  }
+  if (typeof value === "string") {
+    return value;
+  }
+  if (typeof value === "object") {
+    const entries = Object.entries(value as Record<string, unknown>)
+      .map(([key, item]) => {
+        if (item !== null && typeof item === "object") {
+          const inner = Object.entries(item as Record<string, unknown>)
+            .map(([k2, v2]) => `${k2}=${String(v2)}`)
+            .join(" ");
+          return `${key}{${inner}}`;
+        }
+        return `${key}=${String(item)}`;
+      })
+      .join(" ");
+    return entries || "∅";
+  }
+  return String(value);
 }
 
 // ---------- 派生：折叠行 ----------

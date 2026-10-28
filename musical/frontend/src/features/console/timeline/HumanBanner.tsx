@@ -16,7 +16,10 @@ interface HumanBannerProps {
   server: ServerEntry;
   sessionId: string;
   turnId: string;
-  request: WaitingRequest;
+  /** 等待中的人工请求原文（agent_question 必有；declared 等待当前服务端
+   * 不填该字段——api.md §4.2d/§4.2f 与实现不符，已留档反馈——此时为 null，
+   * 横幅退化为纯文本提交壳，不虚构标题与选项） */
+  request: WaitingRequest | null;
   /** human_request 事件的 request_id（declared 等待为 null，不渲染该段） */
   requestId: string | null;
   waitKind: string | null;
@@ -41,14 +44,19 @@ function HumanBannerInner({
   const [text, setText] = useState("");
   const [submitting, setSubmitting] = useState(false);
 
-  const isQuestion = request.kind === "question" || waitKind === "agent_question";
+  const isQuestion = request !== null && (request.kind === "question" || waitKind === "agent_question");
 
   const submit = (value: string | null) => {
     if (submitting) {
       return;
     }
     setSubmitting(true);
-    const body = isQuestion ? { choice: value ?? "" } : { text: value ?? text.trim() };
+    // declared（无请求原文）：只送 text；agent_question：choice 必属于 options
+    const body = request
+      ? isQuestion
+        ? { choice: value ?? "" }
+        : { text: value ?? text.trim() }
+      : { text: value ?? text.trim() };
     submitHumanInput(server, sessionId, turnId, body)
       .then(() => {
         onSubmitted();
@@ -66,7 +74,7 @@ function HumanBannerInner({
       <div className={styles.head}>
         <span className={styles.kind}>
           <Icon name="hand" size={13} />
-          HUMAN REQUEST · {request.kind}
+          HUMAN REQUEST{request ? ` · ${request.kind}` : ""}
           {stepLabel ? ` · ${stepLabel}` : ""}
         </span>
         <span className={styles.meta}>
@@ -74,10 +82,10 @@ function HumanBannerInner({
           {waitKind ? `wait_kind=${waitKind}` : ""}
         </span>
       </div>
-      <div className={styles.title}>{request.title}</div>
-      {request.description && <div className={styles.description}>{request.description}</div>}
+      {request?.title && <div className={styles.title}>{request.title}</div>}
+      {request?.description && <div className={styles.description}>{request.description}</div>}
 
-      {isQuestion ? (
+      {request && isQuestion ? (
         <div className={styles.options}>
           {request.options.map((option) => (
             <button
@@ -99,7 +107,7 @@ function HumanBannerInner({
           <input
             className={styles.textInput}
             value={text}
-            placeholder="Type the instruction…"
+            placeholder={request ? "Type the instruction…" : "Type your input…"}
             disabled={submitting}
             onChange={(event) => setText(event.target.value)}
             onKeyDown={(event) => {
