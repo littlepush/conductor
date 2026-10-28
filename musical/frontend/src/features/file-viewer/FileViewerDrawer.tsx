@@ -132,10 +132,12 @@ interface TreeDirProps {
   selectedPath: string | null;
   onSelectFile: (path: string) => void;
   fixtureFs: ConsoleFixture["fileViewer"];
+  /** 初始展开的目录集合（选中文件所在路径的祖先链，定稿图形态） */
+  defaultExpanded: Set<string>;
 }
 
-function TreeDir({ serverId, sessionId, dirPath, depth, selectedPath, onSelectFile, fixtureFs }: TreeDirProps) {
-  const [expanded, setExpanded] = useState(dirPath === "");
+function TreeDir({ serverId, sessionId, dirPath, depth, selectedPath, onSelectFile, fixtureFs, defaultExpanded }: TreeDirProps) {
+  const [expanded, setExpanded] = useState(dirPath === "" || defaultExpanded.has(dirPath));
   const { listing, failed } = useFsListing(serverId, sessionId, dirPath, expanded, fixtureFs);
 
   return (
@@ -171,6 +173,7 @@ function TreeDir({ serverId, sessionId, dirPath, depth, selectedPath, onSelectFi
                   selectedPath={selectedPath}
                   onSelectFile={onSelectFile}
                   fixtureFs={fixtureFs}
+                  defaultExpanded={defaultExpanded}
                 />
               );
             }
@@ -255,9 +258,11 @@ interface ContentViewProps {
   error: unknown;
   /** 编辑类 tool_call 携带的 diff；null = DIFF 页签禁用 */
   diffText: string | null;
+  /** 头标题：fs 形态 = 相对路径（含目录），artifact 形态 = 产物名 */
+  title?: string;
 }
 
-function ContentView({ payload, loading, error, diffText }: ContentViewProps) {
+function ContentView({ payload, loading, error, diffText, title }: ContentViewProps) {
   const isMarkdown = payload ? isMarkdownName(payload.name) : false;
   const [modeOverride, setMode] = useState<ViewMode | null>(null);
   // md 默认 PREVIEW（S2.8 定稿形态），code 默认 SOURCE
@@ -294,7 +299,7 @@ function ContentView({ payload, loading, error, diffText }: ContentViewProps) {
   return (
     <>
       <div className={styles.contentHeader}>
-        <span className={styles.fileName}>{payload?.name ?? "…"}</span>
+        <span className={styles.fileName}>{title ?? payload?.name ?? "…"}</span>
         <div className={styles.modeTabs} role="tablist">
           {tabs.map((tab) => (
             <button
@@ -360,6 +365,17 @@ interface DrawerBodyProps {
 function DrawerBody({ target, serverName, fixtureFs }: DrawerBodyProps) {
   // 当前选中的文件（path 形态可在树里换文件；artifact 形态固定不可换）
   const [selectedPath, setSelectedPath] = useState(target.kind === "path" ? target.path : null);
+  // 选中文件的祖先目录链：初始展开（定稿图形态：src▾ conductor▾ routes▾）
+  const defaultExpanded = useMemo(() => {
+    const set = new Set<string>();
+    if (target.kind === "path" && target.path) {
+      const parts = target.path.split("/");
+      for (let index = 1; index < parts.length; index += 1) {
+        set.add(parts.slice(0, index).join("/"));
+      }
+    }
+    return set;
+  }, [target]);
   const { payload, loading, error } = useFsContent(
     target.serverId,
     target.sessionId,
@@ -379,13 +395,14 @@ function DrawerBody({ target, serverName, fixtureFs }: DrawerBodyProps) {
         <span className={styles.drawerTitle}>FILES</span>
         <span className={styles.chip}>{chip}</span>
         <div className={styles.headerSpacer} />
+        {/* 关闭按钮贴抽屉右缘（基准图 X 墨缘右缘距视口右缘 5 物理 px） */}
         <button
           type="button"
-          className={styles.actionBtn}
+          className={styles.closeBtn}
           aria-label="Close file viewer"
           onClick={() => useFileViewerStore.getState().close()}
         >
-          <Icon name="x" size={14} />
+          ×
         </button>
       </div>
       <div className={styles.drawerMain}>
@@ -404,11 +421,12 @@ function DrawerBody({ target, serverName, fixtureFs }: DrawerBodyProps) {
               loading={false}
               error={null}
               diffText={null}
+              title={target.name}
             />
           </div>
         ) : (
           <>
-            <div className={styles.treePane}>
+            <div className={styles.treePane} data-layout="file-tree">
               <div className={styles.treeRootName}>{baseName(target.workdir) || "workdir"}/</div>
               <div className={`${styles.treeScroll} overlay-scroll`}>
                 <TreeDir
@@ -419,12 +437,13 @@ function DrawerBody({ target, serverName, fixtureFs }: DrawerBodyProps) {
                   selectedPath={selectedPath}
                   onSelectFile={setSelectedPath}
                   fixtureFs={fixtureFs}
+                  defaultExpanded={defaultExpanded}
                 />
               </div>
             </div>
             <div className={styles.treeDivider} />
             <div className={styles.content}>
-              <ContentView payload={payload} loading={loading} error={error} diffText={diffText} />
+              <ContentView payload={payload} loading={loading} error={error} diffText={diffText} title={selectedPath ?? undefined} />
             </div>
           </>
         )}

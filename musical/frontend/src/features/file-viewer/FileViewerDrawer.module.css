@@ -1,7 +1,10 @@
-/* S2.6 / S2.8 文件查看抽屉（几何证据来自定稿图 PNG 像素扫描）：
-   - 抽屉头 44 高；Explorer 300 宽 + 1px 分隔线；内容头 ~42 + meta 24；
+/* S2.6 / S2.8 文件查看抽屉（几何证据来自定稿图 PNG 像素扫描，见
+   visual/calibration/u7/）：
+   - 抽屉头 44 高；Explorer 220 宽 + 1px 分隔线；内容头 42 + meta 24；
    - 树行距 22，选中行 = accent-soft 胶囊（行内 14 高、全圆角）；
-   - 内容区底色 --bg-inset（定稿图 (7,10,7)），代码 12.5px / 行距 21；
+   - 内容区底色 --bg-inset（定稿图 (7,10,7)）；
+   - 代码 12.5px / 行距 19（基准行距 37.5 物理 px ÷ 2）；行号槽右缘 = 内容左 +39，
+     代码文本起点 = 内容左 +52；meta 行左偏 +84（基准 (2047-1880)/2）；
    - 页签 = 深色容器（--bg-inset）里的胶囊段，选中 = accent-soft + accent 字。 */
 
 .drawerBody {
@@ -19,7 +22,7 @@
   display: flex;
   align-items: center;
   gap: 10px;
-  padding: 0 var(--space-sm);
+  padding: 0 2px 0 var(--space-sm);
   border-bottom: 1px solid var(--border-subtle);
 }
 
@@ -36,8 +39,9 @@
   color: var(--text-primary);
 }
 
+/* chip（基准图实测 28 物理 px 高 ≈ 14 逻辑） */
 .chip {
-  height: 24px;
+  height: 15px;
   display: inline-flex;
   align-items: center;
   padding: 0 10px;
@@ -74,6 +78,27 @@
   color: var(--text-primary);
 }
 
+/* 抽屉关闭 ×：贴右缘的字形按钮（基准图墨缘右缘距视口右缘 5 物理 px） */
+.closeBtn {
+  flex: none;
+  width: 22px;
+  height: 28px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: flex-end;
+  padding: 0 3px 0 0;
+  border: none;
+  background: transparent;
+  font-size: 15px;
+  line-height: 1;
+  color: var(--text-secondary);
+  cursor: pointer;
+}
+
+.closeBtn:hover {
+  color: var(--text-primary);
+}
+
 /* ---------- 主体：树 + 内容 ---------- */
 
 .drawerMain {
@@ -84,18 +109,17 @@
 
 .treePane {
   flex: none;
-  width: 300px;
+  width: 220px;
   display: flex;
   flex-direction: column;
   min-height: 0;
 }
 
+/* 树根名（基准图实测：根名墨缘在抽屉头下 24 物理 px ≈ +12 逻辑；
+   根名到首行间距 40 物理 px → 下边距 0） */
 .treeRootName {
   flex: none;
-  height: 30px;
-  display: flex;
-  align-items: center;
-  padding: 0 8px;
+  padding: 8px 8px 0;
   font-family: var(--font-mono);
   font-size: 12.5px;
   font-weight: 700;
@@ -206,7 +230,7 @@
   display: flex;
   align-items: center;
   gap: 12px;
-  padding: 0 var(--space-sm);
+  padding: 0 10px 0 15px;
   border-bottom: 1px solid var(--border-subtle);
 }
 
@@ -263,14 +287,15 @@
   gap: 2px;
 }
 
-/* meta 行（212 lines · 4.1 kB · UTF-8 · READ-ONLY） */
-
+/* meta 行（212 lines · 4.1 kB · UTF-8 · READ-ONLY）
+   左偏 +84：定稿图实测 meta 起点 (2047-1880)/2 = 83.5 逻辑 px，
+   与标题（+15）/代码（+52）各不相同，按像素取 84。 */
 .meta {
   flex: none;
   height: 24px;
   display: flex;
   align-items: center;
-  padding: 0 var(--space-sm);
+  padding: 0 12px 0 84px;
   font-family: var(--font-mono);
   font-size: 11px;
   color: var(--text-dim);
@@ -303,23 +328,26 @@
   border-bottom: 1px solid var(--border-subtle);
 }
 
-/* 代码视图：行号槽 + 高亮体，横向同滚、纵向同滚 */
+/* 代码视图：行号槽 + 高亮体，横向同滚、纵向同滚。
+   行号槽右缘 = 内容左 +39，代码文本起点 = +52（基准图实测），行距 19。 */
 
 .codeScroll {
   flex: 1;
   min-height: 0;
   display: flex;
   overflow: auto;
+  padding-top: 9px;
 }
 
 .codeGutter {
   flex: none;
+  width: 52px;
   margin: 0;
-  padding: 12px 10px 12px 16px;
+  padding: 0 13px 12px 0;
   text-align: right;
   font-family: var(--font-mono);
   font-size: 12.5px;
-  line-height: 21px;
+  line-height: 19px;
   color: var(--text-dim);
   user-select: none;
 }
@@ -328,10 +356,10 @@
   flex: 1;
   min-width: 0;
   margin: 0;
-  padding: 12px 16px 12px 10px;
+  padding: 0 16px 12px 0;
   font-family: var(--font-mono);
   font-size: 12.5px;
-  line-height: 21px;
+  line-height: 19px;
   white-space: pre;
 }
 
@@ -344,7 +372,7 @@
   padding: 12px 16px;
   font-family: var(--font-mono);
   font-size: 12.5px;
-  line-height: 21px;
+  line-height: 19px;
 }
 
 .diffLine {
@@ -370,24 +398,27 @@
   background: color-mix(in srgb, var(--err) 8%, transparent);
 }
 
-/* Markdown PREVIEW（界面字体渲染，代码块用 bg-panel） */
+/* Markdown PREVIEW（界面字体渲染）。
+   几何按 S2.8 基准图：正文起点 = 内容左 +25、右留 50（滚动条位）、
+   顶 20；代码块无独立底色（基准图代码区与视口同为 --bg-inset，
+   design-spec「代码块用 bg-panel」与定稿图不符，按 PNG 像素扫描口径）。 */
 
 .mdScroll {
   flex: 1;
   min-height: 0;
   overflow: auto;
-  padding: 16px 20px;
+  padding: 20px 50px 16px 25px;
 }
 
 .markdown {
   font-family: var(--font);
   font-size: 13px;
-  line-height: 1.7;
+  line-height: 1.65;
   color: var(--text-primary);
 }
 
 .markdown h1 {
-  margin: 0 0 12px;
+  margin: 0 0 22px;
   font-family: var(--font-body);
   font-size: 20px;
   font-weight: 700;
@@ -397,7 +428,7 @@
 
 .markdown h2,
 .markdown h3 {
-  margin: 18px 0 8px;
+  margin: 18px 0 10px;
   font-family: var(--font-body);
   font-size: 15px;
   font-weight: 700;
@@ -416,7 +447,7 @@
 }
 
 .markdown li {
-  margin: 4px 0;
+  margin: 6px 0;
 }
 
 /* 定稿图 S2.8：重点名词（podium / baton / conductor）= accent 加粗 */
@@ -430,24 +461,17 @@
 }
 
 .markdown code {
-  padding: 1px 5px;
-  border-radius: 5px;
-  background: var(--bg-panel);
   font-family: var(--font-mono);
-  font-size: 12px;
+  font-size: 12.5px;
+  line-height: 19px;
 }
 
 .markdown pre {
   margin: 10px 0;
-  padding: 12px 14px;
-  border-radius: var(--radius-ctl);
-  background: var(--bg-panel);
   overflow-x: auto;
 }
 
 .markdown pre code {
-  padding: 0;
-  background: transparent;
   font-size: 12.5px;
-  line-height: 21px;
+  line-height: 19px;
 }

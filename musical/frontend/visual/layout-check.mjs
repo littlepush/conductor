@@ -1,4 +1,4 @@
-// S2 布局尺寸断言（方案 U5 验证表第 1 条：playwright 尺寸断言）。
+// S2 布局尺寸断言（方案 U5 / U7 验证表：playwright 尺寸断言）。
 //
 // npm run visual:layout
 //
@@ -7,8 +7,11 @@
 //   B 侧栏收起    侧栏 52、内容列仍为 800
 //   C 双栏收起    右栏收成 12 宽边条、内容列仍为 800
 //   D 超宽屏      视口 2100×900：侧栏 264 / 面板 296 不变、内容列 800 且水平居中
-// 终端位 280 与文件抽屉 720 是 U7 尺寸，本期不做（方案 U5 验证表）。
-// 跑 dev server（fixture=s2-4 固定数据态），本机执行，不进 CI。
+// U7 尺寸（方案 U7 验证表）：
+//   文件抽屉 720 宽全高（fixture=s2-6 抽屉态断言）
+//   终端面板 294 高全宽（fixture=s2-7；design-spec 写 280，定稿图实测 294.5，
+//   按 PNG 像素扫描口径取 294，依据留档 visual/calibration/u7/README §二）
+// 跑 dev server（fixture 固定数据态），本机执行，不进 CI。
 
 import { createServer } from "vite";
 import { chromium } from "playwright";
@@ -93,6 +96,41 @@ async function main() {
     const topbarWidth = await wide.locator("header").first().evaluate((el) => el.getBoundingClientRect().width);
     check("D 顶栏全宽 2100", topbarWidth, 2100);
     await wide.close();
+
+    // ---------- U7：文件抽屉 720 / 终端面板 294 ----------
+    const u7 = await (await browser.newContext({ viewport: { width: 1440, height: 900 }, deviceScaleFactor: 2 })).newPage();
+    await u7.goto("http://127.0.0.1:5199/?fixture=s2-6#/session/cs_dev_pipeline?server=srv_local", { waitUntil: "networkidle" });
+    await u7.evaluate(async () => {
+      await document.fonts.ready;
+      await new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)));
+    });
+    // 抽屉 720 宽、全高（覆盖到视口顶，顶栏之上）
+    const drawerGeo = await u7.locator('[role="dialog"]').evaluate((el) => {
+      const r = el.getBoundingClientRect();
+      return { width: r.width, top: r.top, height: r.height };
+    });
+    check("抽屉宽 720", drawerGeo.width, 720);
+    check("抽屉全高（顶 0）", drawerGeo.top, 0);
+    check("抽屉高 900", drawerGeo.height, 900);
+    // Explorer 树 220 宽（定稿图 PNG 实测口径）
+    const treeWidth = await u7.locator('[data-layout="file-tree"]').evaluate((el) => el.getBoundingClientRect().width);
+    check("Explorer 树 220", treeWidth, 220);
+    await u7.close();
+
+    const u7t = await (await browser.newContext({ viewport: { width: 1440, height: 900 }, deviceScaleFactor: 2 })).newPage();
+    await u7t.goto("http://127.0.0.1:5199/?fixture=s2-7#/session/cs_dev_pipeline?server=srv_local", { waitUntil: "networkidle" });
+    await u7t.evaluate(async () => {
+      await document.fonts.ready;
+      await new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)));
+    });
+    const dockGeo = await u7t.locator('[data-layout="terminal-dock"]').evaluate((el) => {
+      const r = el.getBoundingClientRect();
+      return { width: r.width, height: r.height, bottom: r.bottom };
+    });
+    check("终端面板全宽 1440", dockGeo.width, 1440);
+    check("终端面板高 294", dockGeo.height, 294);
+    check("终端面板贴底（bottom 900）", dockGeo.bottom, 900);
+    await u7t.close();
   } finally {
     await browser.close();
     await server.close();
