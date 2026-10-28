@@ -11,6 +11,8 @@ import { HumanBanner } from "../features/console/timeline/HumanBanner";
 import { MsgUser } from "../features/console/timeline/MsgUser";
 import { QueueRow } from "../features/console/timeline/QueueSection";
 import { ArtifactRow, ThinkingRow, ToolCallRow } from "../features/console/timeline/rows";
+import { ListEditor } from "../features/settings/templates/ListEditor";
+import { StepNode } from "../features/settings/templates/StepNode";
 import { applyFixtureMode } from "../lib/fixture";
 
 // #/_dev/component/<名>：组件预览路由（仅 DEV 构建注册）。
@@ -181,6 +183,29 @@ const COMPONENTS: Record<string, ComponentSpec> = {
         onError={() => undefined}
       />
     ),
+  },
+  // ---------- U8：画布组件（容器尺寸 = 基准图 PNG 物理像素 ÷ 2） ----------
+  /* 步骤节点（C-Step_Node 382×160 → 191×80）：契约徽章 + 产物徽章 + ENTRY 标记 */
+  "step-node": {
+    width: 191,
+    height: 80,
+    background: "var(--bg-base)",
+    render: () => (
+      <StepNode
+        name="step_id"
+        stepType="agent"
+        target="provider · agent"
+        contract="badge"
+        artifact="out"
+      />
+    ),
+  },
+  /* 列表编辑器（C-List_Editor 642×172 → 321×86）：两行值 + 底部新增行 */
+  "list-editor": {
+    width: 321,
+    height: 86,
+    background: "var(--bg-base)",
+    render: () => <ListEditor values={["Value A", "Value B"]} onChange={() => undefined} />,
   },
   /* 排队条目行（C-Queue_Row 1400×56 → 700×28） */
   "queue-row": {

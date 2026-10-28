@@ -1,0 +1,100 @@
+.node {
+  width: 190px;
+  height: 79px;
+  box-sizing: border-box;
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  padding: 9px 10px 8px;
+  background: var(--bg-panel);
+  border: 1px solid var(--border-subtle);
+  border-radius: 4px;
+  font-family: var(--font-mono);
+  overflow: hidden;
+}
+
+/* 选中态：accent 描边 + 柔光（S3.3 定稿图 clara_review 的高亮形态） */
+.node.selected {
+  border-color: var(--accent);
+  box-shadow:
+    0 0 0 1px var(--accent),
+    0 0 14px 0 color-mix(in srgb, var(--accent) 30%, transparent);
+}
+
+.head {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-height: 14px;
+}
+
+.icon {
+  display: inline-flex;
+  color: var(--text-secondary);
+  flex: none;
+}
+
+.name {
+  font-size: 12px;
+  font-weight: 700;
+  color: var(--text-primary);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  flex: 1;
+  min-width: 0;
+}
+
+/* ENTRY 标记：accent 实心小签（terminal 绿底深字；paper 深绿底浅字） */
+.entryTag {
+  flex: none;
+  padding: 1px 5px;
+  border-radius: 3px;
+  background: var(--accent);
+  color: var(--bg-base);
+  font-size: 8px;
+  font-weight: 700;
+  letter-spacing: 1px;
+}
+
+.target {
+  font-size: 9.5px;
+  color: var(--text-dim);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.badges {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  min-height: 18px;
+  overflow: hidden;
+}
+
+.badge {
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  height: 18px;
+  padding: 0 6px;
+  border-radius: 3px;
+  background: var(--bg-inset);
+  color: var(--text-secondary);
+  font-size: 9px;
+  letter-spacing: 0.3px;
+  white-space: nowrap;
+}
+
+.badgeGlyph {
+  color: var(--text-dim);
+  font-size: 8px;
+}
+
+/* 产物徽章：accent 软底（S3.3 定稿图的绿色高亮徽章） */
+.badge.artifact {
+  background: var(--accent-soft);
+  color: var(--accent);
+}
