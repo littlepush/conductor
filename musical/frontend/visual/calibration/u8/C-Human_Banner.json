@@ -1,0 +1,10 @@
+{
+  "benchmark": "designs/web/components/C-Human_Banner.png",
+  "ratio": 0.02852,
+  "diffCount": 11460,
+  "budget": 0.0385,
+  "deviation": null,
+  "structure": "pass",
+  "threshold": 0.1,
+  "archivedAt": "2026-10-28T09:12:47.467Z"
+}

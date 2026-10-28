@@ -1,0 +1,10 @@
+{
+  "benchmark": "designs/web/screens/S2-任务执行台-基准-waiting_human.png",
+  "ratio": 0.04587,
+  "diffCount": 237773,
+  "budget": 0.01,
+  "deviation": 0.049,
+  "structure": "pass",
+  "threshold": 0.1,
+  "archivedAt": "2026-10-28T09:12:47.465Z"
+}

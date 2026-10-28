@@ -1,0 +1,10 @@
+{
+  "benchmark": "designs/web/components/C-Session_Item.png",
+  "ratio": 0.11116,
+  "diffCount": 5796,
+  "budget": 0.1235,
+  "deviation": null,
+  "structure": "pass",
+  "threshold": 0.1,
+  "archivedAt": "2026-10-28T09:12:47.465Z"
+}

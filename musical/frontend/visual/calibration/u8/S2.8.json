@@ -1,0 +1,10 @@
+{
+  "benchmark": "designs/web/screens/S2.8-任务执行台-File_Viewer-Markdown预览.png",
+  "ratio": 0.03938,
+  "diffCount": 204171,
+  "budget": 0.01,
+  "deviation": 0.043,
+  "structure": "pass",
+  "threshold": 0.1,
+  "archivedAt": "2026-10-28T09:12:47.468Z"
+}

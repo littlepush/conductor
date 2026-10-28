@@ -1,0 +1,10 @@
+{
+  "benchmark": "designs/web/screens/S3.5-设置-Storage.png",
+  "ratio": 0.02485,
+  "diffCount": 128841,
+  "budget": 0.01,
+  "deviation": 0.027,
+  "structure": "pass",
+  "threshold": 0.1,
+  "archivedAt": "2026-10-28T09:12:47.462Z"
+}
