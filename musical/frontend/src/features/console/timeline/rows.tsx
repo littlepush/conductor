@@ -29,7 +29,7 @@ export function StatusMark({ status }: { status: string }) {
   if (status === "cancelled") {
     return <span className={styles.statusWarn}>■</span>;
   }
-  return <span className={styles.statusRunning}>●</span>;
+  return <span className={statusToneClass(status)}>●</span>;
 }
 
 /** 状态文字色调（running accent / waiting warn / failed err / 其余 dim）。 */
@@ -84,6 +84,27 @@ function summarize(value: unknown): string {
   return truncate(text.replace(/\s+/g, " ").trim(), 120);
 }
 
+/** edit 类动作的 +/- 行数（与 model.ts fileRows 同口径的局部实现）。 */
+function diffStatsLocal(tool: ToolCall): { added: number; removed: number } | null {
+  if (tool.action !== "edit_file") {
+    return null;
+  }
+  const text = extractContentText(tool.content);
+  if (!text) {
+    return null;
+  }
+  let added = 0;
+  let removed = 0;
+  for (const line of text.split("\n")) {
+    if (line.startsWith("+") && !line.startsWith("+++")) {
+      added += 1;
+    } else if (line.startsWith("-") && !line.startsWith("---")) {
+      removed += 1;
+    }
+  }
+  return added > 0 || removed > 0 ? { added, removed } : null;
+}
+
 function ToolCallRowInner({ server, sessionId, turnId, tool }: ToolCallRowProps) {
   const hints = useTimelineStore((s) => s.uiHints);
   const [expandedOverride, setExpandedOverride] = useState<boolean | null>(null);
@@ -119,6 +140,34 @@ function ToolCallRowInner({ server, sessionId, turnId, tool }: ToolCallRowProps)
   const inputSummary = raw ? summarize(raw.input) : "";
   const outputSummary = raw ? summarize(raw.output) : "";
 
+  // 无 raw 时的按动作推导摘要（raw 到达后以其为准）：
+  // write/edit/read 的 input/output 一句话（设计稿 S2 展开形态）
+  const target = Array.isArray(tool.targets) && tool.targets.length > 0 ? String(tool.targets[0]) : null;
+  const contentLines = contentText ? contentText.split("\n").length : 0;
+  const derivedInput =
+    !raw && target
+      ? tool.action === "write_file"
+        ? `{ path, bytes: ${contentText.length} }`
+        : `{ path }`
+      : null;
+  const stats = diffStatsLocal(tool);  const derivedOutput =
+    !raw && target
+      ? tool.action === "write_file"
+        ? `written · ${contentLines} lines`
+        : tool.action === "edit_file" && stats
+          ? `edited · +${stats.added} -${stats.removed}`
+          : tool.action === "read_file"
+            ? `${contentLines} lines`
+            : null
+      : null;
+
+  // 内容代码块预览：前 2 行（定稿图形态），超出补省略号
+  const contentLines2 = contentText.split("\n");
+  const codePreview =
+    contentLines2.length > 2
+      ? `${contentLines2.slice(0, 2).join("\n")} …`
+      : contentText;
+
   return (
     <div className={styles.card}>
       <div className={styles.toolRow} role="button" tabIndex={0} onClick={toggle}
@@ -141,19 +190,19 @@ function ToolCallRowInner({ server, sessionId, turnId, tool }: ToolCallRowProps)
       </div>
       {expanded && (
         <div className={styles.toolDetail}>
-          {inputSummary && (
+          {(inputSummary || derivedInput) && (
             <div className={styles.toolIo}>
-              <span className={styles.toolIoArrow}>→ input </span>
-              {inputSummary}
+              <span className={styles.toolIoArrow}>↳ input </span>
+              {inputSummary || derivedInput}
             </div>
           )}
-          {outputSummary && (
+          {(outputSummary || derivedOutput) && (
             <div className={styles.toolIo}>
-              <span className={styles.toolIoArrow}>← output </span>
-              {outputSummary}
+              <span className={styles.toolIoArrow}>↳ output </span>
+              {outputSummary || derivedOutput}
             </div>
           )}
-          {contentText && <pre className={styles.toolCode}>{truncate(contentText, 2000)}</pre>}
+          {codePreview && <pre className={styles.toolCode}>{codePreview}</pre>}
           <button type="button" className={styles.toolRawToggle} onClick={() => setRawOpen((v) => !v)}>
             {rawOpen ? "▾ raw" : "▸ raw"}
           </button>
@@ -181,21 +230,23 @@ interface ThinkingRowProps {
 
 function ThinkingRowInner({ durationSec, live, open, onToggle }: ThinkingRowProps) {
   return (
-    <div
-      className={styles.thinkingRow}
-      role="button"
-      tabIndex={-1}
-      onClick={onToggle}
-    >
-      <span className={styles.thinkingLabel}>THINKING</span>
-      {durationSec !== null && <span>· {(durationSec).toFixed(1)}s</span>}
-      <span className={styles.thinkingHint}>
-        {open ? "click to collapse" : "collapsed · click to expand"}
-      </span>
-      <span className={styles.thinkingChevron}>
-        <Icon name={open ? "chevron-down" : "chevron-right"} size={11} />
-      </span>
-      {live ? <span>●</span> : null}
+    <div className={styles.thinkingCard}>
+      <div
+        className={styles.thinkingRow}
+        role="button"
+        tabIndex={-1}
+        onClick={onToggle}
+      >
+        <span className={styles.thinkingLabel}>THINKING</span>
+        {durationSec !== null && <span>· {(durationSec).toFixed(1)}s</span>}
+        <span className={styles.thinkingHint}>
+          {open ? "click to collapse" : "collapsed · click to expand"}
+        </span>
+        <span className={styles.thinkingChevron}>
+          <Icon name={open ? "chevron-down" : "chevron-right"} size={11} />
+        </span>
+        {live ? <span>●</span> : null}
+      </div>
     </div>
   );
 }
@@ -227,10 +278,10 @@ function ArtifactRowInner({ artifact, actionIcon = "eye", note = null, defaultOp
   const size = formatArtifactSize(artifact);
 
   return (
-    <div className={styles.card}>
+    <div className={styles.artifactCard}>
       <div className={styles.artifactRow}>
         <span className={styles.artifactIcon}>
-          <Icon name="database" size={12} />
+          <Icon name="database" size={14} />
         </span>
         <span className={styles.artifactKind}>ARTIFACT</span>
         <span className={styles.artifactName}>{artifact.name}</span>
@@ -257,7 +308,6 @@ function ArtifactRowInner({ artifact, actionIcon = "eye", note = null, defaultOp
     </div>
   );
 }
-
 export const ArtifactRow = memo(ArtifactRowInner);
 
 // ---------- Formatter 行 ----------

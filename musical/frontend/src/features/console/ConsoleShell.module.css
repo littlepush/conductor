@@ -57,7 +57,9 @@
   border-left: 1px solid var(--border-subtle);
 }
 
-/* 右栏收起后的边条：只有一条 « 展开按钮（S0.2 C 状态） */
+/* 右栏收起后的边条：只有一条 « 展开按钮（S0.2 C 状态）。
+   按钮悬浮在主列右缘（S2.5 PNG 实测：图标右缘 ≈2850 物理 px、
+   垂直在会话头之下 ~112 逻辑 px），不占 12px 边条内部的居中位。 */
 .inspectorStrip {
   flex: none;
   width: 12px;
@@ -65,6 +67,10 @@
   border-left: 1px solid var(--border-subtle);
   display: flex;
   flex-direction: column;
-  align-items: center;
-  padding-top: 8px;
+  align-items: flex-end;
+  padding-top: 78px;
+}
+
+.inspectorStrip button {
+  margin-right: 30px;
 }

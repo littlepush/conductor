@@ -51,6 +51,14 @@ function statusTone(status: string | null): "ok" | "warn" | "err" | "dim" {
   return "ok";
 }
 
+/** mm:ss（右栏 duration 行：02:41）。 */
+function formatClock(ms: number): string {
+  const total = Math.max(0, Math.floor(ms / 1000));
+  const mm = String(Math.floor(total / 60)).padStart(2, "0");
+  const ss = String(total % 60).padStart(2, "0");
+  return `${mm}:${ss}`;
+}
+
 /** 定位到时间线里对应的 job 卡（navigation.md：JOBS 列表条目点击定位到对应消息）。 */
 function locateJob(jobId: string): void {
   const el = document.querySelector(`[data-job-id="${CSS.escape(jobId)}"]`);
@@ -191,7 +199,7 @@ function SessionTurnPanel({ entry }: { entry: TurnTimeline }) {
       <div className={`${styles.sectionTitle} text-section-title`}>TURN</div>
       <div className={styles.statusChip}>
         <span className={`${styles.chipDot} ${styles[`chipDot-${tone}`]}`} />
-        {(turn.wait_kind ? "waiting_human" : turn.status).toUpperCase()}
+        {(turn.wait_kind ? "waiting_human" : turn.status).replace(/_/g, " ").toUpperCase()}
       </div>
       <div className={styles.fieldRow}>
         <span className={styles.fieldLabel}>turn_id</span>
@@ -213,7 +221,7 @@ function SessionTurnPanel({ entry }: { entry: TurnTimeline }) {
         <span className={styles.fieldLabel}>duration</span>
         <span className={styles.fieldValue}>
           {turn.duration_ms != null
-            ? `${(turn.duration_ms / 1000).toFixed(1)}s · resumed_from ${turn.resumed_from ?? "–"}`
+            ? `${formatClock(turn.duration_ms)} · resumed_from ${turn.resumed_from ?? "–"}`
             : "–"}
         </span>
       </div>
@@ -226,7 +234,7 @@ function SessionTurnPanel({ entry }: { entry: TurnTimeline }) {
               <span className={styles.track}>
                 <span className={styles.fill} style={{ width: `${(input / usageMax) * 100}%` }} />
               </span>
-              <span className={styles.usageValue}>{formatTokenCount(input)}</span>
+              <span className={styles.usageValue}>{formatTokenCount(input).toLowerCase()}</span>
             </div>
           )}
           {output !== undefined && (
@@ -235,7 +243,7 @@ function SessionTurnPanel({ entry }: { entry: TurnTimeline }) {
               <span className={styles.track}>
                 <span className={styles.fill} style={{ width: `${(output / usageMax) * 100}%` }} />
               </span>
-              <span className={styles.usageValue}>{formatTokenCount(output)}</span>
+              <span className={styles.usageValue}>{formatTokenCount(output).toLowerCase()}</span>
             </div>
           )}
         </div>
@@ -319,14 +327,14 @@ function InspectorBody() {
                 <span className={styles.track}>
                   <span className={styles.fill} style={{ width: `${(fixtureInspector.usage.input / usageMax) * 100}%` }} />
                 </span>
-                <span className={styles.usageValue}>{formatTokenCount(fixtureInspector.usage.input)}</span>
+                <span className={styles.usageValue}>{formatTokenCount(fixtureInspector.usage.input).toLowerCase()}</span>
               </div>
               <div className={styles.usageRow}>
                 <span className={styles.usageLabel}>tokens out</span>
                 <span className={styles.track}>
                   <span className={styles.fill} style={{ width: `${(fixtureInspector.usage.output / usageMax) * 100}%` }} />
                 </span>
-                <span className={styles.usageValue}>{formatTokenCount(fixtureInspector.usage.output)}</span>
+                <span className={styles.usageValue}>{formatTokenCount(fixtureInspector.usage.output).toLowerCase()}</span>
               </div>
             </div>
           )}

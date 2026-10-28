@@ -568,6 +568,11 @@ export function buildItems(entry: TurnTimeline): TimelineItem[] {
   }
 
   for (const artifact of entry.artifacts ?? []) {
+    // 尚无内容的产物（pending）不在时间线占行，只在右栏 ARTIFACTS 呈现
+    //（S2 系列定稿图形态：时间线只画有内容的产物行）
+    if (!artifact.content) {
+      continue;
+    }
     items.push({
       key: timeKey(artifact.created_at),
       order: order += 1,

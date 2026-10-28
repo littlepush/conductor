@@ -4,9 +4,19 @@
   font-size: var(--fs-body);
   line-height: 1.6;
   color: var(--text-primary);
+  /* ❯ 提示符墨缘 2.5（C-Msg_User 基准实测） */
+  padding-left: 2px;
+}
+
+/* 终端式提示符（设计稿 C-Msg_User / S2.5 用户消息行实测：accent 绿 ❯，墨缘 2.5 逻辑 px） */
+.prompt {
+  color: var(--accent);
+  margin-right: 5px;
+  font-weight: 700;
 }
 
 .text {
+  display: inline;
   white-space: pre-wrap;
   word-break: break-word;
 }
@@ -15,16 +25,20 @@
   display: flex;
   flex-wrap: wrap;
   gap: 6px;
-  margin-top: 6px;
+  margin-top: 8px;
+  /* chip 对齐正文列（C-Msg_User 基准实测：chip 墨缘 18.5 逻辑 px ≈ 文本起点） */
+  padding-left: 17px;
 }
 
 .attachChip {
   display: inline-flex;
   align-items: center;
-  gap: 6px;
-  height: 22px;
-  padding: 0 10px;
-  background: var(--bg-panel);
+  gap: 5px;
+  height: 20px;
+  /* 左 15：文本列对齐基准（C-Msg_User 基准实测文本起点 50 逻辑 px）；
+     右 1：基准 chip 矩形贴文本墨缘（1px 余量） */
+  padding: 0 1px 0 15px;
+  background: var(--bg-elevated);
   border-radius: 3px;
   font-family: var(--font-mono);
   font-size: 10.5px;

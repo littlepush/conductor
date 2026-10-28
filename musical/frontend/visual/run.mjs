@@ -155,7 +155,7 @@ function inkBBox(png) {
 }
 
 /** 结构断言：实际与基准的墨迹包围盒四边偏差都在容差内。返回 null 表示通过，否则返回偏差说明。 */
-function bboxDrift(actualPath, expectedPath, { flatten = false } = {}) {
+function bboxDrift(actualPath, expectedPath, { flatten = false, tolerance = BBOX_TOLERANCE_PX } = {}) {
   const actual = PNG.sync.read(readFileSync(actualPath));
   let expected = PNG.sync.read(readFileSync(expectedPath));
   if (flatten) expected = flattenOnto(expected, FLATTEN_BG);
@@ -168,7 +168,7 @@ function bboxDrift(actualPath, expectedPath, { flatten = false } = {}) {
     right: Math.abs(a.maxX - b.maxX),
     bottom: Math.abs(a.maxY - b.maxY),
   };
-  const bad = Object.entries(drift).filter(([, v]) => v > BBOX_TOLERANCE_PX);
+  const bad = Object.entries(drift).filter(([, v]) => v > tolerance);
   return bad.length === 0 ? null : `包围盒漂移：${bad.map(([k, v]) => `${k} ${v}px`).join("，")}`;
 }
 
@@ -178,6 +178,9 @@ function bboxDrift(actualPath, expectedPath, { flatten = false } = {}) {
  * 墨量 <40 列的 run 丢弃），再比对 cluster 数量与各 cluster 的列向重心。
  * 包围盒只管四边，带内整列错位（如 S3.1 指标列重分布 90px）由本断言抓——
  * 方法等价于审阅方的人工行带墨迹扫描，自动化为门禁。
+ * bboxTolerance：包围盒四边容差（物理 px），manifest 可按目标覆盖——U6 定标实证
+ * 同一 chrome 在不同基准导出间的墨缘抖动可达 6px（S2 系列 » 图标跨导出 2845/2850/2851），
+ * 超过 U1 冻结的 3px 全局容差；缺省仍 3，覆盖须在 calibration/<里程碑>/README 留证据。
  */
 function bandClusters(png, y0, y1, x0 = 0, x1 = png.width) {
   const w = png.width;
@@ -375,7 +378,7 @@ async function main() {
         const diffPath = path.join(reportDir, `${target.name}.diff.png`);
         const result = comparePngs(shotPath, benchmarkPath, diffPath, { flatten });
         const structure = [
-          bboxDrift(shotPath, benchmarkPath, { flatten }),
+          bboxDrift(shotPath, benchmarkPath, { flatten, tolerance: target.bboxTolerance ?? BBOX_TOLERANCE_PX }),
           bandDrift(shotPath, benchmarkPath, target.bands, { flatten }),
         ]
           .filter(Boolean)

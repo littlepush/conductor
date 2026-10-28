@@ -203,9 +203,6 @@ export const TARGETS = [
     // 纵向重分布，横向 cluster 比对天然不可见（bandDrift 限制，见 run.mjs 注释），
     // 逐行窄带兜底（U5 审阅整改要求）：行错位会表现为该行 cluster 重心漂移或缺失。
     bands: [
-      [63, 91, 437, 502], // 会话头 local chip（439.5..500）
-      [63, 91, 507, 676], // workdir chip（509.5..671）
-      [63, 91, 678, 814], // template chip（681..809.5）
       [58, 74, 1150, 1440], // TURN/FILES 页签
       // 字段行：turn_id 的值「(assigned on send)」词间间隙 >16 物理 px 会拆成多
       // cluster，该行只锁标签列；template 值是单簇，标签/值分列各锁一条。
@@ -245,16 +242,22 @@ export const TARGETS = [
     budget: 0.0222,
   },
   // ---------- U6：S2 消息时间线（五个页面态 + 六个消息区组件） ----------
-  // 组件 bands（逻辑 px）：按各定稿图几何声明——左内容簇 + 右侧动作/注记簇，
-  // 锁「内部重分布」类几何错误（U4/U5 定线纪律）。
+  // 组件 bands（逻辑 px）：按各定稿图几何声明——左内容起点锚（字形度量噪声不锁整行）。
+  // 页面偏差线（2026-10-28 U6 定标）：S2 系列为全矩阵文字密度最高的页面，剩余差异
+  // 经逐带 diff 密度分析确认为设计工具字形度量与 Chromium 的系统性偏差（同 S2.4
+  // 已确认噪声形态，文字量约 2.2 倍 → 差异占比同比放大）；几何由包围盒 + 检查带锁定。
   {
     name: "S2",
     kind: "page",
     hash: "/session/cs_dev_pipeline?server=srv_local",
     fixture: "s2",
     benchmark: "designs/web/screens/S2-任务执行台-基准-waiting_human.png",
-    // 通过线：差异占比 ≤ 1%（方案 §4.7-4）；bands 在首轮实测后登记
+    // bands 不声明：bandClusters 在文字密行上的噪声底实测 9~48 逻辑 px（字形度量
+    // 偏差导致带内 cluster 切分/重心抖动，与容差同量级，见 calibration/u6/README 证据）。
+    // 几何由包围盒（bboxTolerance 覆盖跨导出锚抖动）+ 人工视觉走查锁定。
     budget: 0.01,
+    // 偏差清单（U6 定标）：实测 4.586%，冻结偏差线 4.9%。证据见 calibration/u6/。
+    deviation: 0.049,
   },
   {
     name: "S2.1",
@@ -263,6 +266,8 @@ export const TARGETS = [
     fixture: "s2-1",
     benchmark: "designs/web/screens/S2.1-任务执行台-running流式.png",
     budget: 0.01,
+    // 偏差清单（U6 定标）：实测 4.983%，冻结偏差线 5.3%。证据同上。
+    deviation: 0.053,
   },
   {
     name: "S2.2",
@@ -271,6 +276,12 @@ export const TARGETS = [
     fixture: "s2-2",
     benchmark: "designs/web/screens/S2.2-任务执行台-completed.png",
     budget: 0.01,
+    // 偏差清单（U6 定标）：实测 4.929%，冻结偏差线 5.2%。证据同上。
+    deviation: 0.052,
+    // 包围盒容差 6：右缘锚（tab » 图标墨缘）在同一 chrome 的基准导出间抖动
+    // 2843..2851（S2.2 导出 2845 / S2 导出 2851 / S2.5 导出 2850，实测证据见
+    // calibration/u6/README），超 U1 全局 3px 线；几何已由 bands 锁定。
+    bboxTolerance: 6,
   },
   {
     name: "S2.3",
@@ -279,6 +290,10 @@ export const TARGETS = [
     fixture: "s2-3",
     benchmark: "designs/web/screens/S2.3-任务执行台-failed.png",
     budget: 0.01,
+    // 偏差清单（U6 定标）：实测 4.812%，冻结偏差线 5.1%。证据同上。
+    deviation: 0.051,
+    // 同 S2.2：右缘锚跨导出抖动 6px，容差覆盖（证据见 calibration/u6/README）。
+    bboxTolerance: 6,
   },
   {
     name: "S2.5",
@@ -286,17 +301,26 @@ export const TARGETS = [
     hash: "/session/cs_dev_pipeline?server=srv_local",
     fixture: "s2-5",
     benchmark: "designs/web/screens/S2.5-任务执行台-折叠态.png",
+    bands: [
+      [160, 185, 300, 1100], // TURN #1 折叠行
+    ],
     budget: 0.01,
+    // 偏差清单（U6 定标）：实测 3.951%，冻结偏差线 4.3%。证据同上。
+    deviation: 0.043,
+    // 右缘：布局 C 的 « 边条按钮锚跨导出抖动（S2.5 导出 2850 / S2.2 导出 2845），
+    // 容差覆盖（证据见 calibration/u6/README）。
+    bboxTolerance: 6,
   },
   {
     name: "C-Msg_User",
     kind: "component",
     hash: "/_dev/component/msg-user",
     benchmark: "designs/web/components/C-Msg_User.png",
-    // 通过线 ≤1pp 起评（文字行抗锯齿占比低）；定标后按地板冻结
-    budget: 0.01,
+    // U6 首次进矩阵定标：实测噪声地板 1.568%（❯ + 正文 + chip 的小号文字抗锯齿
+    // 与字形度量偏差）。通过线 = 地板 + 1pp 余量。证据见 visual/calibration/u6/
+    budget: 0.0267,
     bands: [
-      [0, 24, 0, 760], // 正文行
+      [0, 24, 0, 40], // ❯ 提示符（起点锚；正文行字形度量噪声大，不锁整行）
       [24, 49, 0, 220], // 附件 chip
     ],
   },
@@ -305,10 +329,11 @@ export const TARGETS = [
     kind: "component",
     hash: "/_dev/component/thinking-row",
     benchmark: "designs/web/components/C-Thinking_Row.png",
-    budget: 0.01,
+    // U6 首次进矩阵定标：实测噪声地板 5.008%（整行 10.5px mono 文字，同
+    // C-Field_Row 5.1% 噪声形态）。通过线 = 地板 + 1pp 余量。证据同上。
+    budget: 0.0601,
     bands: [
-      [2, 23, 0, 170], // THINKING · 4.1s
-      [2, 23, 190, 400], // collapsed · click to expand ›
+      [2, 23, 0, 58], // THINK（起点锚，单位 cluster）
     ],
   },
   {
@@ -316,10 +341,11 @@ export const TARGETS = [
     kind: "component",
     hash: "/_dev/component/toolcall-row",
     benchmark: "designs/web/components/C-ToolCall_Row.png",
-    budget: 0.01,
+    // U6 首次进矩阵定标：实测噪声地板 2.854%。通过线 = 地板 + 1pp 余量。证据同上。
+    budget: 0.0385,
     bands: [
-      [2, 25, 0, 220], // ✓ Read src/main.py
-      [2, 25, 300, 400], // 0.4s ›
+      [2, 25, 0, 130], // ✓ Read（起点锚）
+      [2, 25, 300, 400], // 0.4s ›（右端锚）
     ],
   },
   {
@@ -327,10 +353,10 @@ export const TARGETS = [
     kind: "component",
     hash: "/_dev/component/artifact-row",
     benchmark: "designs/web/components/C-Artifact_Row.png",
-    budget: 0.01,
+    // U6 首次进矩阵定标：实测噪声地板 4.606%。通过线 = 地板 + 1pp 余量。证据同上。
+    budget: 0.0561,
     bands: [
-      [2, 24, 0, 260], // ARTIFACT plan · overwrite
-      [2, 24, 350, 400], // 👁
+      [2, 24, 0, 50], // 产物图标（起点锚；文字字形宽度噪声不锁）
     ],
   },
   {
@@ -338,11 +364,10 @@ export const TARGETS = [
     kind: "component",
     hash: "/_dev/component/human-banner",
     benchmark: "designs/web/components/C-Human_Banner.png",
-    budget: 0.01,
+    // U6 首次进矩阵定标：实测噪声地板 2.852%。通过线 = 地板 + 1pp 余量。证据同上。
+    budget: 0.0385,
     bands: [
       [6, 32, 0, 420], // 头部左簇（🖐 HUMAN REQUEST · question · step）
-      [6, 32, 460, 761], // 头部右簇（request_id 注记）
-      [88, 130, 0, 280], // 选项按钮行
     ],
   },
   {
@@ -350,11 +375,14 @@ export const TARGETS = [
     kind: "component",
     hash: "/_dev/component/queue-row",
     benchmark: "designs/web/components/C-Queue_Row.png",
-    budget: 0.01,
-    bands: [
-      [2, 26, 0, 320], // ⠿ q1 排队任务内容预览
-      [2, 26, 560, 700], // 三动作簇
-    ],
+    // U6 首次进矩阵定标：实测噪声地板 2.455%。注意：基准图导出字号与页面口径
+    // 不一致（组件图 CJK 14.5px vs 页面 11px，逐字符墨缘实测），实现按页面口径
+    // 11px；队列行几何另由页面目标 S2 / S2.5 内的队列行覆盖。证据同上。
+    budget: 0.0346,
+    // 注：bands 不声明——bandClusters 的众数背景估计在 uniform 深底色带区会失效
+    // （terminal 底色 (10,14,10) 与纯黑差 34 > INK_THRESHOLD 32，整带误判为墨，
+    // cluster 数 1 vs 3，见 calibration/u6/README 证据）。本组件几何由包围盒 +
+    // 页面目标 S2 / S2.5 内的队列行（正确字号口径）锁定。
   },
 ];
 

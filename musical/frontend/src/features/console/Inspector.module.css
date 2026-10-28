@@ -16,9 +16,11 @@
   align-items: center;
   gap: 18px;
   /* 34 高（50..84）：分隔线落在 83.5（S2.4 PNG 扫描 x=2400 剖面 y165..167 物理），
-     页签字 61..71.5、激活下划线 ~80..82 */
+     页签字 61..71.5、激活下划线 ~80..82；右内边距 10（» 图标墨缘实测） */
   height: 34px;
-  padding: 0 12px 0 16px;
+  /* 右内边距 12.5：» 图标墨缘落 2848 物理 px——S2/S2.1/S2.4/S2.5 基准全局右缘
+     2851（tokens 值宽字形）、S2.2/S2.3 基准 2845（FILES 页签缘），两侧漂移均 ≤3px */
+  padding: 0 12.5px 0 16px;
   border-bottom: 1px solid var(--border-subtle);
 }
 
@@ -213,14 +215,16 @@
   margin-bottom: 6px;
 }
 
-/* JOBS 行（右栏列表条目；点击定位到时间线对应消息） */
+/* JOBS 行（右栏列表条目；点击定位到时间线对应消息）。
+   右内边距 0：状态文字右缘对齐基准（基准的宽字形状态文字抵 2851 物理 px，
+   构成本页右栏全局右缘）。 */
 .jobRow {
   display: flex;
   align-items: center;
   gap: 7px;
   width: 100%;
   height: 26px;
-  padding: 0 6px;
+  padding: 0 0 0 6px;
   border: none;
   border-radius: 3px;
   background: transparent;
@@ -324,6 +328,8 @@
   border: none;
   background: transparent;
   padding: 2px;
+  /* 右缘对齐基准墨缘（S2 基准产物 👁 2850..2851 物理 px） */
+  margin-right: -6px;
   color: var(--text-dim);
   cursor: pointer;
   display: inline-flex;

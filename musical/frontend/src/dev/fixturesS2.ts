@@ -20,7 +20,7 @@ import type { UiHints } from "../features/console/timeline/store";
 const SESSION_ID = "cs_dev_pipeline";
 const TURN_ID = "tn_01J9X4KM";
 const WORKDIR = "/Users/dev/Projects/conductor";
-const STARTED = "2026-10-25T14:02:11";
+const STARTED = "2026-10-25T14:02:11Z";
 
 // ---------- 造数小工具 ----------
 
@@ -160,7 +160,18 @@ function makeTurnTimeline(overrides: Partial<TurnTimeline> & { turn: Turn }): Tu
 // 4.2 KB 的产物内容（plan 的 size 注记来自 content 长度）
 const PLAN_CONTENT = `${"# 支付模块重构方案\n## 1. 子模块划分 PaymentCore / ChannelAdapter / …\n".repeat(86)}`;
 // 212 行的写入内容（FILES 行 +212 -0 的推导来源）
-const REFACTOR_DOC = Array.from({ length: 212 }, (_, i) => `// plan line ${i + 1}`).join("\n");
+// 212 行共 4302 字节（设计稿 input { path, bytes: 4302 }、FILES +212、
+// 展开代码块前两行 = 文档头两行的口径）
+const REFACTOR_DOC_HEAD = [
+  "# 支付模块重构方案",
+  "## 1. 子模块划分 PaymentCore / ChannelAdapter / …",
+  ...Array.from({ length: 210 }, (_, i) => `// plan section ${i + 1} `.padEnd(19, "·").slice(0, 19)),
+].join("\n");
+// 末行补齐到总长 4302 字节（换行 211 个）
+const REFACTOR_DOC = REFACTOR_DOC_HEAD + "·".repeat(4302 - REFACTOR_DOC_HEAD.length);
+if (REFACTOR_DOC.length !== 4302) {
+  throw new Error("fixture REFACTOR_DOC length drift: " + REFACTOR_DOC.length);
+}
 
 function editDiff(added: number, removed: number): string {
   const lines = ["@@ -1,3 +1,3 @@"];
@@ -190,7 +201,7 @@ function queueItem(id: string, text: string, withAttachment: boolean): QueueItem
   return {
     queue_id: id,
     session_id: SESSION_ID,
-    created_at: "2026-10-25T14:02:40",
+    created_at: "2026-10-25T14:02:40Z",
     provider: "opencode",
     agent: null,
     thought_level: "high",
@@ -217,21 +228,21 @@ const S2_TURN = makeTurnTimeline({
   }),
   humanRequestId: "rq_7f2",
   jobs: [
-    makeJob({ job_id: "jb_archer", step_id: "archer", seq: 1, duration_ms: 38200, started_at: "2026-10-25T14:01:00", finished_at: "2026-10-25T14:01:38" }),
-    makeJob({ job_id: "jb_fmt", step_id: "archer__formatter", kind: "formatter", seq: 2, duration_ms: 3900, started_at: "2026-10-25T14:01:39", finished_at: "2026-10-25T14:01:43", agent: "archer__formatter" }),
+    makeJob({ job_id: "jb_archer", step_id: "archer", seq: 1, duration_ms: 38200, started_at: "2026-10-25T14:01:00Z", finished_at: "2026-10-25T14:01:38Z" }),
+    makeJob({ job_id: "jb_fmt", step_id: "archer__formatter", kind: "formatter", seq: 2, duration_ms: 3900, started_at: "2026-10-25T14:01:39Z", finished_at: "2026-10-25T14:01:43Z", agent: "archer__formatter" }),
     makeJob({ job_id: "jb_clara", step_id: "clara_review", seq: 3, status: "waiting_human", wait_kind: "agent_question", waiting_request: WAITING_REQUEST, started_at: STARTED, finished_at: null, agent: "clara" }),
   ],
   messages: [
-    makeMessage({ role: "reasoning", text: THINKING_CLARA, started_at: "2026-10-25T14:02:20", ended_at: "2026-10-25T14:02:27" }),
-    makeMessage({ role: "assistant", text: MSG_CLARA, started_at: "2026-10-25T14:02:28", ended_at: "2026-10-25T14:02:30" }),
+    makeMessage({ role: "reasoning", text: THINKING_CLARA, started_at: "2026-10-25T14:02:20Z", ended_at: "2026-10-25T14:02:26.800Z" }),
+    makeMessage({ role: "assistant", text: MSG_CLARA, started_at: "2026-10-25T14:02:28Z", ended_at: "2026-10-25T14:02:30Z" }),
   ],
   toolCalls: [
-    makeTool({ tool_call_id: "tc_read", title: "src/payment/core.py", name: "Read", action: "read_file", targets: [`${WORKDIR}/src/payment/core.py`], started_at: "2026-10-25T14:01:05", ended_at: "2026-10-25T14:01:05.400" }),
-    makeTool({ tool_call_id: "tc_write", title: ".opencode/plans/payment-refactor.md", name: "Write", kind: "edit", action: "write_file", targets: [`${WORKDIR}/.opencode/plans/payment-refactor.md`], started_at: "2026-10-25T14:01:10", ended_at: "2026-10-25T14:01:11.100", content: [{ type: "text", text: REFACTOR_DOC }] }),
+    makeTool({ tool_call_id: "tc_read", title: "src/payment/core.py", name: "Read", action: "read_file", targets: [`${WORKDIR}/src/payment/core.py`], started_at: "2026-10-25T14:01:05Z", ended_at: "2026-10-25T14:01:05.400" }),
+    makeTool({ tool_call_id: "tc_write", title: ".opencode/plans/payment-refactor.md", name: "Write", kind: "edit", action: "write_file", targets: [`${WORKDIR}/.opencode/plans/payment-refactor.md`], started_at: "2026-10-25T14:01:10Z", ended_at: "2026-10-25T14:01:11.100", content: [{ type: "text", text: REFACTOR_DOC }] }),
   ],
   artifacts: [
-    makeArtifact({ name: "plan", job_id: "jb_fmt", content: PLAN_CONTENT, created_at: "2026-10-25T14:01:42" }),
-    makeArtifact({ name: "review_verdict", job_id: "jb_clara", update_mode: "enum fmt", content: "", created_at: "2026-10-25T14:02:30" }),
+    makeArtifact({ name: "plan", job_id: "jb_fmt", format: "read downstream via extra_inputs", content: PLAN_CONTENT, created_at: "2026-10-25T14:01:42Z" }),
+    makeArtifact({ name: "review_verdict", job_id: "jb_clara", update_mode: "enum fmt", content: "", created_at: "2026-10-25T14:02:30Z" }),
   ],
 });
 
@@ -254,33 +265,33 @@ export const HINTS_S2: Partial<UiHints> = {
 const S21_TURN = makeTurnTimeline({
   turn: makeTurn({ status: "running", usage: USAGE, duration_ms: 47000 }),
   jobs: [
-    makeJob({ job_id: "jb1", step_id: "archer", seq: 1, duration_ms: 38200, started_at: "2026-10-25T14:00:00", finished_at: "2026-10-25T14:00:38" }),
-    makeJob({ job_id: "jb2", step_id: "archer__formatter", kind: "formatter", seq: 2, duration_ms: 3900, started_at: "2026-10-25T14:02:01", finished_at: "2026-10-25T14:02:05", agent: "archer__formatter" }),
-    makeJob({ job_id: "jb3", step_id: "clara_review", seq: 3, iteration: 1, duration_ms: 12400, started_at: "2026-10-25T14:00:40", finished_at: "2026-10-25T14:00:52", agent: "clara" }),
-    makeJob({ job_id: "jb4", step_id: "archer", seq: 4, iteration: 2, duration_ms: 9800, started_at: "2026-10-25T14:01:50", finished_at: "2026-10-25T14:02:00" }),
-    makeJob({ job_id: "jb5", step_id: "archer__formatter", kind: "formatter", seq: 5, iteration: 2, duration_ms: 2100, started_at: "2026-10-25T14:02:06", finished_at: "2026-10-25T14:02:08", agent: "archer__formatter" }),
+    makeJob({ job_id: "jb1", step_id: "archer", seq: 1, duration_ms: 38200, started_at: "2026-10-25T14:00:00Z", finished_at: "2026-10-25T14:00:38Z" }),
+    makeJob({ job_id: "jb2", step_id: "archer__formatter", kind: "formatter", seq: 2, duration_ms: 3900, started_at: "2026-10-25T14:02:01Z", finished_at: "2026-10-25T14:02:05Z", agent: "archer__formatter" }),
+    makeJob({ job_id: "jb3", step_id: "clara_review", seq: 3, iteration: 1, duration_ms: 12400, started_at: "2026-10-25T14:00:40Z", finished_at: "2026-10-25T14:00:52Z", agent: "clara" }),
+    makeJob({ job_id: "jb4", step_id: "archer", seq: 4, iteration: 2, duration_ms: 9800, started_at: "2026-10-25T14:01:50Z", finished_at: "2026-10-25T14:02:00Z" }),
+    makeJob({ job_id: "jb5", step_id: "archer__formatter", kind: "formatter", seq: 5, iteration: 2, duration_ms: 2100, started_at: "2026-10-25T14:02:06Z", finished_at: "2026-10-25T14:02:08Z", agent: "archer__formatter" }),
     makeJob({ job_id: "jb6", step_id: "clara_review", seq: 6, iteration: 2, status: "running", started_at: STARTED, finished_at: null, agent: "clara" }),
   ],
   messages: [
-    makeMessage({ role: "reasoning", text: "推演既有方案...", started_at: "2026-10-25T14:01:51", ended_at: "2026-10-25T14:01:55" }),
-    makeMessage({ role: "assistant", text: MSG_ARCHER, started_at: "2026-10-25T14:01:56", ended_at: "2026-10-25T14:01:59" }),
-    makeMessage({ role: "reasoning", text: "推演存储层假设：如果对账期间发生部分写入，补偿任务需要幂等键……", started_at: "2026-10-25T14:02:20", ended_at: "2026-10-25T14:02:27" }),
+    makeMessage({ role: "reasoning", text: "推演既有方案...", started_at: "2026-10-25T14:01:51Z", ended_at: "2026-10-25T14:01:55Z" }),
+    makeMessage({ role: "assistant", text: MSG_ARCHER, started_at: "2026-10-25T14:01:56Z", ended_at: "2026-10-25T14:01:59Z" }),
+    makeMessage({ role: "reasoning", text: "推演存储层假设：如果对账期间发生部分写入，补偿任务需要幂等键……", started_at: "2026-10-25T14:02:20Z", ended_at: "2026-10-25T14:02:26.800Z" }),
   ],
   live: {
     live_1: {
       messageId: "live_1",
       role: "assistant",
       text: "正在分析 Reconciliation 子模块的事务隔离方案，准备引入补偿任务表……",
-      startedAt: "2026-10-25T14:02:30",
+      startedAt: "2026-10-25T14:02:30Z",
     },
   },
   toolCalls: [
-    makeTool({ tool_call_id: "tc_read", title: "src/payment/core.py", name: "Read", action: "read_file", targets: [`${WORKDIR}/src/payment/core.py`], started_at: "2026-10-25T14:01:53", ended_at: "2026-10-25T14:01:53.400" }),
-    makeTool({ tool_call_id: "tc_write", title: ".opencode/plans/payment-refactor.md", name: "Write", kind: "edit", action: "write_file", targets: [`${WORKDIR}/.opencode/plans/payment-refactor.md`], started_at: "2026-10-25T14:01:55", ended_at: "2026-10-25T14:01:56.100", content: [{ type: "text", text: CODE_BLOCK }] }),
+    makeTool({ tool_call_id: "tc_read", title: "src/payment/core.py", name: "Read", action: "read_file", targets: [`${WORKDIR}/src/payment/core.py`], started_at: "2026-10-25T14:01:53Z", ended_at: "2026-10-25T14:01:53.400" }),
+    makeTool({ tool_call_id: "tc_write", title: ".opencode/plans/payment-refactor.md", name: "Write", kind: "edit", action: "write_file", targets: [`${WORKDIR}/.opencode/plans/payment-refactor.md`], started_at: "2026-10-25T14:01:55Z", ended_at: "2026-10-25T14:01:56.100", content: [{ type: "text", text: CODE_BLOCK }] }),
   ],
   artifacts: [
-    makeArtifact({ name: "plan", job_id: "jb2", content: PLAN_CONTENT, created_at: "2026-10-25T14:02:05" }),
-    makeArtifact({ name: "review_verdict", job_id: "jb6", update_mode: "enum fmt", content: "", created_at: "2026-10-25T14:02:30" }),
+    makeArtifact({ name: "plan", job_id: "jb2", content: PLAN_CONTENT, created_at: "2026-10-25T14:02:05Z" }),
+    makeArtifact({ name: "review_verdict", job_id: "jb6", update_mode: "enum fmt", content: "", created_at: "2026-10-25T14:02:30Z" }),
   ],
 });
 
@@ -308,7 +319,7 @@ const VERDICT_TRANSITIONS: TransitionRecord[] = [
     matched: 0,
     detail: { rules: [{ index: 0, when: "marker contract", to: "cody", eligible: true, matched: true }] },
     next_step_id: "cody",
-    created_at: "2026-10-25T14:03:52",
+    created_at: "2026-10-25T14:03:52Z",
   },
 ];
 
@@ -318,30 +329,30 @@ const S22_TURN = makeTurnTimeline({
     response: "交付完成：支付模块重构已实施并通过最终验证，MR 已提交等待合并。完整说明见交付报告。",
     usage: USAGE,
     duration_ms: 252000,
-    finished_at: "2026-10-25T14:06:23",
+    finished_at: "2026-10-25T14:06:23Z",
   }),
   jobs: [
-    makeJob({ job_id: "jb1", step_id: "archer", seq: 1, duration_ms: 38200, started_at: "2026-10-25T14:02:12", finished_at: "2026-10-25T14:02:50" }),
-    makeJob({ job_id: "jb2", step_id: "archer__formatter", kind: "formatter", seq: 2, duration_ms: 3900, started_at: "2026-10-25T14:02:51", finished_at: "2026-10-25T14:02:55", agent: "archer__formatter" }),
-    makeJob({ job_id: "jb3", step_id: "clara_review", seq: 3, duration_ms: 52100, started_at: "2026-10-25T14:03:00", finished_at: "2026-10-25T14:03:52", agent: "clara" }),
+    makeJob({ job_id: "jb1", step_id: "archer", seq: 1, duration_ms: 38200, started_at: "2026-10-25T14:02:12Z", finished_at: "2026-10-25T14:02:50Z" }),
+    makeJob({ job_id: "jb2", step_id: "archer__formatter", kind: "formatter", seq: 2, duration_ms: 3900, started_at: "2026-10-25T14:02:51Z", finished_at: "2026-10-25T14:02:55Z", agent: "archer__formatter" }),
+    makeJob({ job_id: "jb3", step_id: "clara_review", seq: 3, duration_ms: 52100, started_at: "2026-10-25T14:03:00Z", finished_at: "2026-10-25T14:03:52Z", agent: "clara" }),
   ],
   messages: [
-    makeMessage({ role: "reasoning", text: "推理过程...", started_at: "2026-10-25T14:02:13", ended_at: "2026-10-25T14:02:17" }),
-    makeMessage({ role: "assistant", text: MSG_ARCHER, started_at: "2026-10-25T14:02:18", ended_at: "2026-10-25T14:02:22" }),
-    makeMessage({ role: "reasoning", text: "推演存储层假设：补偿任务表需要幂等键；迁移章节的风险点已覆盖——结论：通过。", started_at: "2026-10-25T14:03:05", ended_at: "2026-10-25T14:03:12" }),
-    makeMessage({ role: "assistant", text: "方案评审通过：结构调整合理，补偿任务表设计可行，可以进入开发阶段。", started_at: "2026-10-25T14:03:13", ended_at: "2026-10-25T14:03:15" }),
+    makeMessage({ role: "reasoning", text: "推理过程...", started_at: "2026-10-25T14:02:13Z", ended_at: "2026-10-25T14:02:17Z" }),
+    makeMessage({ role: "assistant", text: MSG_ARCHER, started_at: "2026-10-25T14:02:18Z", ended_at: "2026-10-25T14:02:22Z" }),
+    makeMessage({ role: "reasoning", text: "推演存储层假设：补偿任务表需要幂等键；迁移章节的风险点已覆盖——结论：通过。", started_at: "2026-10-25T14:03:05Z", ended_at: "2026-10-25T14:03:12Z" }),
+    makeMessage({ role: "assistant", text: "方案评审通过：结构调整合理，补偿任务表设计可行，可以进入开发阶段。", started_at: "2026-10-25T14:03:13Z", ended_at: "2026-10-25T14:03:15Z" }),
   ],
   toolCalls: [
-    makeTool({ tool_call_id: "tc_read", title: "src/payment/core.py", name: "Read", action: "read_file", targets: [`${WORKDIR}/src/payment/core.py`], started_at: "2026-10-25T14:02:20", ended_at: "2026-10-25T14:02:20.400" }),
-    makeTool({ tool_call_id: "tc_write", title: ".opencode/plans/payment-refactor.md", name: "Write", kind: "edit", action: "write_file", targets: [`${WORKDIR}/.opencode/plans/payment-refactor.md`], started_at: "2026-10-25T14:02:25", ended_at: "2026-10-25T14:02:26.100", content: [{ type: "text", text: CODE_BLOCK }] }),
-    makeTool({ tool_call_id: "tc_edit_core", title: "src/payment/core.py", name: "Edit", kind: "edit", action: "edit_file", targets: [`${WORKDIR}/src/payment/core.py`], started_at: "2026-10-25T14:03:10", ended_at: "2026-10-25T14:03:15", content: [{ type: "text", text: editDiff(86, 41) }] }),
-    makeTool({ tool_call_id: "tc_write_recon", title: "src/payment/reconciliation.py", name: "Write", kind: "edit", action: "edit_file", targets: [`${WORKDIR}/src/payment/reconciliation.py`], started_at: "2026-10-25T14:03:30", ended_at: "2026-10-25T14:03:35", content: [{ type: "text", text: editDiff(54, 12) }] }),
-    makeTool({ tool_call_id: "tc_edit_readme", title: "README.md", name: "Edit", kind: "edit", action: "edit_file", targets: [`${WORKDIR}/README.md`], started_at: "2026-10-25T14:03:45", ended_at: "2026-10-25T14:03:47", content: [{ type: "text", text: editDiff(9, 2) }] }),
+    makeTool({ tool_call_id: "tc_read", title: "src/payment/core.py", name: "Read", action: "read_file", targets: [`${WORKDIR}/src/payment/core.py`], started_at: "2026-10-25T14:02:20Z", ended_at: "2026-10-25T14:02:20.400" }),
+    makeTool({ tool_call_id: "tc_write", title: ".opencode/plans/payment-refactor.md", name: "Write", kind: "edit", action: "write_file", targets: [`${WORKDIR}/.opencode/plans/payment-refactor.md`], started_at: "2026-10-25T14:02:25Z", ended_at: "2026-10-25T14:02:26.100", content: [{ type: "text", text: CODE_BLOCK }] }),
+    makeTool({ tool_call_id: "tc_edit_core", title: "src/payment/core.py", name: "Edit", kind: "edit", action: "edit_file", targets: [`${WORKDIR}/src/payment/core.py`], started_at: "2026-10-25T14:03:10Z", ended_at: "2026-10-25T14:03:15Z", content: [{ type: "text", text: editDiff(86, 41) }] }),
+    makeTool({ tool_call_id: "tc_write_recon", title: "src/payment/reconciliation.py", name: "Write", kind: "edit", action: "edit_file", targets: [`${WORKDIR}/src/payment/reconciliation.py`], started_at: "2026-10-25T14:03:30Z", ended_at: "2026-10-25T14:03:35Z", content: [{ type: "text", text: editDiff(54, 12) }] }),
+    makeTool({ tool_call_id: "tc_edit_readme", title: "README.md", name: "Edit", kind: "edit", action: "edit_file", targets: [`${WORKDIR}/README.md`], started_at: "2026-10-25T14:03:45Z", ended_at: "2026-10-25T14:03:47Z", content: [{ type: "text", text: editDiff(9, 2) }] }),
   ],
   artifacts: [
-    makeArtifact({ name: "plan", job_id: "jb2", content: PLAN_CONTENT, created_at: "2026-10-25T14:02:55" }),
-    makeArtifact({ name: "review_verdict", job_id: "jb3", update_mode: "enum fmt", content: "", created_at: "2026-10-25T14:03:52" }),
-    makeArtifact({ name: "delivery_report", job_id: "jb3", update_mode: "formatted", formatted: true, content: "# 交付报告\n\n支付模块重构已实施并通过最终验证。", created_at: "2026-10-25T14:06:20" }),
+    makeArtifact({ name: "plan", job_id: "jb2", content: PLAN_CONTENT, created_at: "2026-10-25T14:02:55Z" }),
+    makeArtifact({ name: "review_verdict", job_id: "jb3", update_mode: "enum fmt", content: "", created_at: "2026-10-25T14:03:52Z" }),
+    makeArtifact({ name: "delivery_report", job_id: "jb3", update_mode: "formatted", formatted: true, content: "# 交付报告\n\n支付模块重构已实施并通过最终验证。", created_at: "2026-10-25T14:06:20Z" }),
   ],
   transitions: VERDICT_TRANSITIONS,
 });
@@ -369,25 +380,25 @@ const S23_TURN = makeTurnTimeline({
     status: "failed",
     error_code: "output_format_error",
     error_message: "flow terminated: clara_review output contract validation failed · rerun budget exhausted",
-    finished_at: "2026-10-25T14:02:32",
+    finished_at: "2026-10-25T14:02:32Z",
     duration_ms: 21300,
   }),
   jobs: [
-    makeJob({ job_id: "jb1", step_id: "archer", seq: 1, duration_ms: 38200, started_at: "2026-10-25T14:01:00", finished_at: "2026-10-25T14:01:38" }),
-    makeJob({ job_id: "jb2", step_id: "archer__formatter", kind: "formatter", seq: 2, duration_ms: 3900, started_at: "2026-10-25T14:01:39", finished_at: "2026-10-25T14:01:43", agent: "archer__formatter" }),
-    makeJob({ job_id: "jb3", step_id: "clara_review", seq: 3, status: "failed", error_code: "output_format_error", error_message: "after two format-repair reruns, the reply still lacks the marker the orchestrator needs", format_retry_count: 2, duration_ms: 21300, started_at: "2026-10-25T14:02:11", finished_at: "2026-10-25T14:02:32", agent: "clara" }),
+    makeJob({ job_id: "jb1", step_id: "archer", seq: 1, duration_ms: 38200, started_at: "2026-10-25T14:01:00Z", finished_at: "2026-10-25T14:01:38Z" }),
+    makeJob({ job_id: "jb2", step_id: "archer__formatter", kind: "formatter", seq: 2, duration_ms: 3900, started_at: "2026-10-25T14:01:39Z", finished_at: "2026-10-25T14:01:43Z", agent: "archer__formatter" }),
+    makeJob({ job_id: "jb3", step_id: "clara_review", seq: 3, status: "failed", error_code: "output_format_error", error_message: "after two format-repair reruns, the reply still lacks the marker the orchestrator needs", format_retry_count: 2, duration_ms: 21300, started_at: "2026-10-25T14:02:11Z", finished_at: "2026-10-25T14:02:32Z", agent: "clara" }),
   ],
   messages: [
-    makeMessage({ role: "reasoning", text: "推理过程...", started_at: "2026-10-25T14:01:05", ended_at: "2026-10-25T14:01:09" }),
-    makeMessage({ role: "assistant", text: MSG_ARCHER, started_at: "2026-10-25T14:01:10", ended_at: "2026-10-25T14:01:14" }),
+    makeMessage({ role: "reasoning", text: "推理过程...", started_at: "2026-10-25T14:01:05Z", ended_at: "2026-10-25T14:01:09Z" }),
+    makeMessage({ role: "assistant", text: MSG_ARCHER, started_at: "2026-10-25T14:01:10Z", ended_at: "2026-10-25T14:01:14Z" }),
   ],
   toolCalls: [
-    makeTool({ tool_call_id: "tc_read", title: "src/payment/core.py", name: "Read", action: "read_file", targets: [`${WORKDIR}/src/payment/core.py`], started_at: "2026-10-25T14:01:05", ended_at: "2026-10-25T14:01:05.400" }),
-    makeTool({ tool_call_id: "tc_write", title: ".opencode/plans/payment-refactor.md", name: "Write", kind: "edit", action: "write_file", targets: [`${WORKDIR}/.opencode/plans/payment-refactor.md`], started_at: "2026-10-25T14:01:10", ended_at: "2026-10-25T14:01:11.100", content: [{ type: "text", text: CODE_BLOCK }] }),
+    makeTool({ tool_call_id: "tc_read", title: "src/payment/core.py", name: "Read", action: "read_file", targets: [`${WORKDIR}/src/payment/core.py`], started_at: "2026-10-25T14:01:05Z", ended_at: "2026-10-25T14:01:05.400" }),
+    makeTool({ tool_call_id: "tc_write", title: ".opencode/plans/payment-refactor.md", name: "Write", kind: "edit", action: "write_file", targets: [`${WORKDIR}/.opencode/plans/payment-refactor.md`], started_at: "2026-10-25T14:01:10Z", ended_at: "2026-10-25T14:01:11.100", content: [{ type: "text", text: CODE_BLOCK }] }),
   ],
   artifacts: [
-    makeArtifact({ name: "plan", job_id: "jb2", content: PLAN_CONTENT, created_at: "2026-10-25T14:01:42" }),
-    makeArtifact({ name: "review_verdict", job_id: "jb3", update_mode: "enum fmt", content: "", created_at: "2026-10-25T14:02:30" }),
+    makeArtifact({ name: "plan", job_id: "jb2", content: PLAN_CONTENT, created_at: "2026-10-25T14:01:42Z" }),
+    makeArtifact({ name: "review_verdict", job_id: "jb3", update_mode: "enum fmt", content: "", created_at: "2026-10-25T14:02:30Z" }),
   ],
 });
 
@@ -414,16 +425,16 @@ const S25_TURN1 = makeTurnTimeline({
     status: "completed",
     duration_ms: 42100,
     prompt_summary: "把对账模块的存储引擎改为 PostgreSQL 方案",
-    created_at: "2026-10-25T13:00:00",
-    started_at: "2026-10-25T13:00:00",
-    finished_at: "2026-10-25T13:00:42",
+    created_at: "2026-10-25T13:00:00Z",
+    started_at: "2026-10-25T13:00:00Z",
+    finished_at: "2026-10-25T13:00:42Z",
     template_name: "dev-pipeline",
     template_version: 3,
   }),
   collapsed: true,
   jobs: [
-    makeJob({ job_id: "jb_t1a", turn_id: TURN1_ID, step_id: "archer", seq: 1, duration_ms: 38200, started_at: "2026-10-25T13:00:01", finished_at: "2026-10-25T13:00:39" }),
-    makeJob({ job_id: "jb_t1b", turn_id: TURN1_ID, step_id: "archer__formatter", kind: "formatter", seq: 2, duration_ms: 3900, started_at: "2026-10-25T13:00:40", finished_at: "2026-10-25T13:00:44", agent: "archer__formatter" }),
+    makeJob({ job_id: "jb_t1a", turn_id: TURN1_ID, step_id: "archer", seq: 1, duration_ms: 38200, started_at: "2026-10-25T13:00:01Z", finished_at: "2026-10-25T13:00:39Z" }),
+    makeJob({ job_id: "jb_t1b", turn_id: TURN1_ID, step_id: "archer__formatter", kind: "formatter", seq: 2, duration_ms: 3900, started_at: "2026-10-25T13:00:40Z", finished_at: "2026-10-25T13:00:44Z", agent: "archer__formatter" }),
   ],
 });
 
@@ -439,7 +450,7 @@ const S25_TURN2 = makeTurnTimeline({
   humanRequestId: "rq_7f2",
   jobs: S2_TURN.jobs,
   messages: [
-    makeMessage({ role: "user", origin: "podium", text: "补充：数据库选型确定后更新迁移章节", started_at: "2026-10-25T14:02:11", ended_at: "2026-10-25T14:02:11" }),
+    makeMessage({ role: "user", origin: "podium", text: "补充：数据库选型确定后更新迁移章节", started_at: "2026-10-25T14:02:11Z", ended_at: "2026-10-25T14:02:11Z" }),
     ...S2_TURN.messages,
   ],
   toolCalls: [],

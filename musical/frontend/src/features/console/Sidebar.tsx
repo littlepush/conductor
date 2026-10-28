@@ -110,13 +110,38 @@ export function Sidebar() {
 
   if (sidebarCollapsed) {
     return (
-      <div className={styles.rail}>
+      <div className={styles.rail} data-layout="sidebar-rail">
+        <span className={styles.railDivider} />
         <IconButton
           icon="chevrons-right"
           size={14}
           label="Expand sidebar"
           onClick={() => activeServerId && toggleSidebar(activeServerId)}
         />
+        <button
+          type="button"
+          className={styles.railNew}
+          aria-label="New session"
+          onClick={() => openModal()}
+        >
+          <Icon name="plus" size={14} />
+        </button>
+        <div className={styles.railGroups}>
+          {servers.map((server, index) => {
+            const online = health[index]?.kind === "ok";
+            const count = sessionsByServer[server.id]?.length ?? 0;
+            return (
+              <span
+                key={server.id}
+                className={`${styles.railGroup} ${online ? "" : styles.railGroupOffline}`}
+                title={`${server.name} · ${count} sessions`}
+              >
+                <span className={`${styles.railGroupDot} ${online ? "" : styles.railGroupDotOffline}`} />
+                <span className={styles.railGroupCount}>{count}</span>
+              </span>
+            );
+          })}
+        </div>
       </div>
     );
   }

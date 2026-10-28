@@ -1,5 +1,5 @@
-/* JobCard：step job 条目卡。描边只表达语义（design-tokens §五）：
-   running accent / waiting_human warn / failed err；completed 无描边。
+/* JobCard：step job 条目卡。S2 系列基准图实测卡无边框——状态语义由
+   芯片色调与状态文字色承担；失败的 err 描边在卡内错误盒与 TURN FAILED 卡上。
    头部 chip（JOB #n · step_id）：accent-soft 底 + accent 字；失败为 err 色系。 */
 
 .card {
@@ -7,18 +7,6 @@
   border: 1px solid transparent;
   border-radius: 3px;
   padding: 10px 12px;
-}
-
-.cardRunning {
-  border-color: var(--accent);
-}
-
-.cardWaiting {
-  border-color: var(--warn);
-}
-
-.cardFailed {
-  border-color: var(--err);
 }
 
 .head {

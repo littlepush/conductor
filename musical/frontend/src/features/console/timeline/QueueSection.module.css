@@ -54,13 +54,16 @@
 .queueRow {
   display: flex;
   align-items: center;
-  gap: 8px;
+  gap: 10px;
   height: 28px;
-  padding: 0 8px;
-  background: var(--bg-elevated);
-  border-radius: 3px;
+  padding: 0 6px 0 12px;
   font-family: var(--font-mono);
   font-size: 11px;
+}
+
+.queueRow:hover {
+  background: var(--bg-elevated);
+  border-radius: 3px;
 }
 
 .grip {

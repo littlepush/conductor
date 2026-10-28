@@ -538,11 +538,11 @@ function seedS2Draft(): void {
 
 // ---------- U6：S2 系列时间线 fixture 的数据种子辅助 ----------
 
-/** S2 会话页的输入区草稿种子（附件 chip 复刻设计稿）。 */
+/** S2 会话页的输入区草稿种子（附件 chip 复刻设计稿；键 = 会话 id，会话页输入区读它）。 */
 function seedS2ComposerDraft(text: string, withAttachments: boolean): void {
   useDraftStore.setState({
     drafts: {
-      [DRAFT_KEY_BLANK]: {
+      cs_dev_pipeline: {
         text,
         attachments: withAttachments
           ? [

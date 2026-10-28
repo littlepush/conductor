@@ -119,14 +119,18 @@ function TurnItems({
                 tool={item.tool}
               />
             );
-          case "artifact":
+          case "artifact": {
+            const note =
+              typeof item.artifact.format === "string" ? item.artifact.format : null;
             return (
               <ArtifactRow
                 key={`a${item.artifact.name}`}
                 artifact={item.artifact}
+                note={note}
                 actionIcon={downloadArtifacts.includes(item.artifact.name) ? "download" : "eye"}
               />
             );
+          }
           case "final":
             return <FinalResponse key="final" item={item} />;
           case "turnError":
@@ -138,8 +142,9 @@ function TurnItems({
 }
 
 function TimelineInner({ server, sessionId, timeline, draftKey, onQueueChanged, onError }: TimelineProps) {
+  // 贴底默认关：打开会话从顶部开始（S2 定稿图形态）；发送新 turn / 出队时跳底并恢复跟随。
   const viewportRef = useRef<HTMLDivElement>(null);
-  const stickToBottom = useRef(true);
+  const stickToBottom = useRef(false);
   const order = timeline.order;
   const multiTurn = order.length > 1;
 
@@ -160,7 +165,9 @@ function TimelineInner({ server, sessionId, timeline, draftKey, onQueueChanged, 
   const request = waitingJob?.waiting_request ?? waitingEntry?.turn.waiting_request ?? null;
   const waitKind = waitingJob?.wait_kind ?? waitingEntry?.turn.wait_kind ?? null;
 
-  // 贴底跟随：用户上翻后停住，回到底部附近恢复
+  // 贴底跟随：用户上翻后停住，回到底部附近恢复。
+  // 首帧不滚动（打开历史会话从顶部开始，S2 定稿图形态）；新 turn 到达时跳到底部
+  //（用户刚发送，要看新 turn）；同 turn 内流式更新只在贴底时跟随。
   const handleScroll = () => {
     const el = viewportRef.current;
     if (!el) {
@@ -169,15 +176,33 @@ function TimelineInner({ server, sessionId, timeline, draftKey, onQueueChanged, 
     stickToBottom.current = el.scrollHeight - el.scrollTop - el.clientHeight < 40;
   };
 
+  const mountedRef = useRef(false);
+  const prevTurnCount = useRef(0);
   const lastKey = order[order.length - 1] ?? "";
   const lastItemCount = timeline.turns[lastKey] ? buildItems(timeline.turns[lastKey]).length : 0;
   useEffect(() => {
     const el = viewportRef.current;
-    if (el && stickToBottom.current) {
+    if (!el) {
+      return;
+    }
+    if (!mountedRef.current) {
+      mountedRef.current = true;
+      prevTurnCount.current = order.length;
+      return;
+    }
+    // 首次填充（0→1，含 fixture 种子 / 历史同步首轮）不跳动——打开会话从顶部开始；
+    // 其后新 turn 到达（用户发送 / 出队）跳到底部
+    if (order.length > prevTurnCount.current && prevTurnCount.current > 0) {
+      prevTurnCount.current = order.length;
+      stickToBottom.current = true;
+      el.scrollTop = el.scrollHeight;
+      return;
+    }
+    prevTurnCount.current = order.length;
+    if (stickToBottom.current) {
       el.scrollTop = el.scrollHeight;
     }
-    // lastItemCount / queue 变化即可能长内容
-  }, [lastKey, lastItemCount, timeline.queue.length]);
+  }, [lastKey, lastItemCount, timeline.queue.length, order.length]);
 
   return (
     <div className={`${styles.timeline} overlay-scroll`} ref={viewportRef} onScroll={handleScroll}>

@@ -1,11 +1,12 @@
-// S2 时间线的条目卡（design-spec §一.3：条目卡统一 bg-panel 底色、无描边、
-// 圆角 r3、内边距 [6,10]；折叠箭头一律放右侧；描边只表达语义）。
-// 行高几何证据来自 S2 PNG 扫描（单行工具行卡高 27 逻辑 px）。
+/* S2 时间线的条目卡（design-spec §一.3：条目卡统一 bg-panel 底色、无描边、
+   圆角 r3、内边距 [6,10]；折叠箭头一律放右侧；描边只表达语义）。
+   行高几何证据来自 S2 PNG 扫描（单行工具行卡高 27 逻辑 px）。 */
 
 .card {
   background: var(--bg-panel);
   border-radius: 3px;
-  padding: 6px 10px;
+  /* 内边距按基准墨缘实测：左 8 / 上 7 / 右 10 / 下 5（单行卡高 27） */
+  padding: 7px 10px 5px 8px;
 }
 
 /* ---------- ToolCall Row（C-ToolCall_Row 400×27）----------
@@ -17,6 +18,8 @@
   min-height: 15px;
   font-family: var(--font-mono);
   font-size: 11px;
+  /* 字距 0.5：基准图逐字符墨缘实测（advance 13 vs 12 物理 px） */
+  letter-spacing: 0.5px;
   line-height: 15px;
   cursor: pointer;
 }
@@ -62,14 +65,16 @@
   display: inline-flex;
 }
 
-/* 展开详情（input / output 摘要 + 内容代码块 + raw） */
+/* 展开详情（input / output 摘要 + 内容代码块 + raw）。
+   raw 收纳为详情区右上角的行内小开关（不占行高，S2 定稿图无独立 raw 行）。 */
 .toolDetail {
-  margin-top: 6px;
-  padding-top: 6px;
+  position: relative;
+  margin-top: 4px;
+  padding-top: 4px;
   border-top: 1px solid var(--border-subtle);
   font-family: var(--font-mono);
   font-size: 10.5px;
-  line-height: 16px;
+  line-height: 15px;
 }
 
 .toolIo {
@@ -87,24 +92,27 @@
 }
 
 .toolCode {
-  margin-top: 6px;
+  margin-top: 4px;
   background: var(--bg-inset);
   border-radius: 3px;
-  padding: 6px 10px;
+  padding: 5px 10px;
   overflow-x: auto;
   white-space: pre;
   color: var(--text-secondary);
   font-size: 10.5px;
-  line-height: 16px;
+  line-height: 14px;
 }
 
 .toolRawToggle {
-  margin-top: 6px;
+  position: absolute;
+  top: 2px;
+  right: 0;
+  margin: 0;
   border: none;
   background: transparent;
-  padding: 0;
+  padding: 0 2px;
   font-family: var(--font-mono);
-  font-size: 10px;
+  font-size: 9px;
   color: var(--text-dim);
   cursor: pointer;
 }
@@ -128,7 +136,15 @@
 }
 
 /* ---------- Thinking Row（C-Thinking_Row 400×25）----------
-   标签 + 分隔空白 + 说明文字 + 折叠箭头（卡片内的 inset 行，无独立卡底）。 */
+   标签 + 分隔空白 + 说明文字 + 折叠箭头；条目卡形态（bg-panel r3），
+   左内边距 20（基准实测 THINKING 墨缘 20 逻辑 px，卡内嵌套缩进）。 */
+.thinkingCard {
+  background: var(--bg-panel);
+  border-radius: 3px;
+  /* 卡高 25（容器 400×25）：上 6 + 行 14 + 下 5，防底缘溢出 */
+  padding: 6px 10px 5px 10px;
+}
+
 .thinkingRow {
   display: flex;
   align-items: center;
@@ -167,6 +183,13 @@
 
 /* ---------- Artifact Row（C-Artifact_Row 400×26）----------
    文件图标 + 产物文字 + 分隔空白 + 下载/查看图标。 */
+.artifactCard {
+  background: var(--bg-panel);
+  border-radius: 3px;
+  /* 基准墨缘：左 11 / 上 7.5 / 右 11 / 下 7.5（卡高 26） */
+  padding: 5px 8px 5px 10px;
+}
+
 .artifactRow {
   display: flex;
   align-items: center;
@@ -186,7 +209,6 @@
 .artifactKind {
   flex: none;
   color: var(--text-secondary);
-  letter-spacing: 1px;
 }
 
 .artifactName {

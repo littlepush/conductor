@@ -137,8 +137,11 @@ export function Composer({ server, session, draftKey }: ComposerProps) {
   const hasRunningTurn = timelineLoaded
     ? latestTurn !== null && turnActive
     : session?.active_turn != null;
-  const hasInput = draft.text.trim() !== "" || draft.attachments.length > 0;
-  const buttonState = sendButtonState(hasRunningTurn, hasInput);
+  // 按钮四态（design-spec §二）：执行中只看文本（附件不促变 QUEUE，S2 定稿图
+  // STOP + 附件并存形态）；空闲时文本或附件任一可 SEND
+  const hasText = draft.text.trim() !== "";
+  const hasAnyInput = hasText || draft.attachments.length > 0;
+  const buttonState = sendButtonState(hasRunningTurn, hasRunningTurn ? hasText : hasAnyInput);
 
   const invalidateSessions = () =>
     queryClientHook.invalidateQueries({ queryKey: [server.id, "sessions"] });

@@ -31,7 +31,8 @@ function MsgUserInner({ message }: MsgUserProps) {
 
   return (
     <div className={styles.msgUser}>
-      {message.text && <div className={styles.text}>{message.text}</div>}
+      <span className={styles.prompt}>❯</span>
+      {message.text && <span className={styles.text}>{message.text}</span>}
       {attachments.length > 0 && (
         <div className={styles.attachRow}>
           {attachments.map((uri) => (

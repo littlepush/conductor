@@ -80,7 +80,7 @@ const COMPONENTS: Record<string, ComponentSpec> = {
     ),
   },
   // ---------- U6：消息区六个组件（容器尺寸 = 基准图 PNG 物理像素 ÷ 2） ----------
-  /* 用户消息（C-Msg_User 1520×99 → 760×49.5）：正文 + 附件 chip */
+  /* 用户消息（C-Msg_User 1520×99 → 760×49.5）：❯ 提示符 + 正文 + 附件 chip */
   "msg-user": {
     width: 760,
     height: 49.5,
@@ -95,7 +95,7 @@ const COMPONENTS: Record<string, ComponentSpec> = {
           subagent: null,
           origin: "podium",
           content: [{ type: "resource_link", uri: "file:///Users/dev/Documents/file.txt" }],
-          text: "把 README 安装章节也一并更新",
+          text: "用户消息内容",
           synthetic_message_id: false,
           started_at: "2026-10-25T14:02:11",
           ended_at: "2026-10-25T14:02:11",
@@ -173,7 +173,7 @@ const COMPONENTS: Record<string, ComponentSpec> = {
           options: ["选项 A", "选项 B"],
         }}
         requestId="rq_xx"
-        waitKind="agent_question"
+        waitKind={null}
         stepLabel="step"
         onSubmitted={() => undefined}
         onError={() => undefined}

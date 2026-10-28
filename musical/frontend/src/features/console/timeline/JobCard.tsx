@@ -50,26 +50,15 @@ function JobCardInner({ item, now }: JobCardProps) {
   const live = job.status === "running" || job.status === "waiting_human" || job.status === "pending";
   useElapsed(live);
 
-  const tone =
-    job.status === "failed" || job.status === "error"
-      ? styles.cardFailed
-      : job.status === "waiting_human"
-        ? styles.cardWaiting
-        : job.status === "running" || job.status === "pending"
-          ? styles.cardRunning
-          : "";
-  const chipTone =
-    job.status === "failed" || job.status === "error"
-      ? styles.chipFailed
-      : job.status === "waiting_human"
-        ? styles.chipWaiting
-        : "";
+  // 卡无边框（S2 系列基准实测）；芯片与状态文字色承担状态语义。
+  // 芯片底：waiting/running/completed 均 accent-soft（基准实测），仅失败为 err 色系
+  const chipTone = job.status === "failed" || job.status === "error" ? styles.chipFailed : "";
 
   const durationText = jobDurationText(job, now);
   const iteration = job.iteration != null && job.iteration > 1 ? ` · i${job.iteration}` : "";
 
   return (
-    <div className={`${styles.card} ${tone}`} data-job-id={job.job_id}>
+    <div className={styles.card} data-job-id={job.job_id}>
       <div
         className={styles.head}
         role="button"
