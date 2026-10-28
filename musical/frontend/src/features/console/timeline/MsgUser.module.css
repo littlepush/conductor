@@ -1,0 +1,32 @@
+/* Msg User（C-Msg_User 760×49）：正文散文不套卡；附件 chip 圆角 r3 暗底。 */
+
+.msgUser {
+  font-size: var(--fs-body);
+  line-height: 1.6;
+  color: var(--text-primary);
+}
+
+.text {
+  white-space: pre-wrap;
+  word-break: break-word;
+}
+
+.attachRow {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-top: 6px;
+}
+
+.attachChip {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  height: 22px;
+  padding: 0 10px;
+  background: var(--bg-panel);
+  border-radius: 3px;
+  font-family: var(--font-mono);
+  font-size: 10.5px;
+  color: var(--text-secondary);
+}

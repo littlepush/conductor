@@ -7,6 +7,10 @@ import { LogoConductor } from "../components/logo/LogoConductor";
 import { LogoMark17 } from "../components/logo/LogoMark17";
 import { LogoMark40 } from "../components/logo/LogoMark40";
 import { SessionItem } from "../features/console/SessionItem";
+import { HumanBanner } from "../features/console/timeline/HumanBanner";
+import { MsgUser } from "../features/console/timeline/MsgUser";
+import { QueueRow } from "../features/console/timeline/QueueSection";
+import { ArtifactRow, ThinkingRow, ToolCallRow } from "../features/console/timeline/rows";
 import { applyFixtureMode } from "../lib/fixture";
 
 // #/_dev/component/<名>：组件预览路由（仅 DEV 构建注册）。
@@ -72,6 +76,135 @@ const COMPONENTS: Record<string, ComponentSpec> = {
         workdir="~/Projects/conductor"
         updatedAt={new Date(Date.now() - 2 * 60_000).toISOString()}
         framed
+      />
+    ),
+  },
+  // ---------- U6：消息区六个组件（容器尺寸 = 基准图 PNG 物理像素 ÷ 2） ----------
+  /* 用户消息（C-Msg_User 1520×99 → 760×49.5）：正文 + 附件 chip */
+  "msg-user": {
+    width: 760,
+    height: 49.5,
+    render: () => (
+      <MsgUser
+        message={{
+          id: 1,
+          turn_id: "tn_preview",
+          session_id: "cs_preview",
+          message_id: "m_1",
+          role: "user",
+          subagent: null,
+          origin: "podium",
+          content: [{ type: "resource_link", uri: "file:///Users/dev/Documents/file.txt" }],
+          text: "把 README 安装章节也一并更新",
+          synthetic_message_id: false,
+          started_at: "2026-10-25T14:02:11",
+          ended_at: "2026-10-25T14:02:11",
+        }}
+      />
+    ),
+  },
+  /* 推理块行（C-Thinking_Row 800×50 → 400×25）：collapsed 态 */
+  "thinking-row": {
+    width: 400,
+    height: 25,
+    render: () => <ThinkingRow durationSec={4.1} live={false} open={false} onToggle={() => undefined} />,
+  },
+  /* 工具调用行（C-ToolCall_Row 800×54 → 400×27）：collapsed 态 */
+  "toolcall-row": {
+    width: 400,
+    height: 27,
+    render: () => (
+      <ToolCallRow
+        server={{ id: "preview", name: "preview", baseUrl: "http://127.0.0.1:9", auth: { type: "none" }, createdAt: "" }}
+        sessionId="cs_preview"
+        turnId="tn_preview"
+        tool={{
+          turn_id: "tn_preview",
+          tool_call_id: "tc_1",
+          session_id: "cs_preview",
+          title: "src/main.py",
+          name: "Read",
+          kind: "execute",
+          action: "read_file",
+          targets: ["/repo/src/main.py"],
+          status: "completed",
+          background: false,
+          content: null,
+          locations: null,
+          started_at: "2026-10-25T14:00:00",
+          ended_at: "2026-10-25T14:00:00.400",
+        }}
+      />
+    ),
+  },
+  /* 产物行（C-Artifact_Row 800×52 → 400×26）：预览 👁 */
+  "artifact-row": {
+    width: 400,
+    height: 26,
+    render: () => (
+      <ArtifactRow
+        artifact={{
+          turn_id: "tn_preview",
+          session_id: "cs_preview",
+          name: "plan",
+          job_id: "jb_1",
+          formatted: false,
+          format: null,
+          update_mode: "overwrite",
+          content: "# 内容",
+          created_at: "2026-10-25T14:00:00",
+        }}
+      />
+    ),
+  },
+  /* 人工请求横幅（C-Human_Banner 1522×264 → 761×132）：question 态 */
+  "human-banner": {
+    width: 761,
+    height: 132,
+    render: () => (
+      <HumanBanner
+        server={{ id: "preview", name: "preview", baseUrl: "http://127.0.0.1:9", auth: { type: "none" }, createdAt: "" }}
+        sessionId="cs_preview"
+        turnId="tn_preview"
+        request={{
+          kind: "question",
+          title: "问题标题",
+          description: "问题描述",
+          options: ["选项 A", "选项 B"],
+        }}
+        requestId="rq_xx"
+        waitKind="agent_question"
+        stepLabel="step"
+        onSubmitted={() => undefined}
+        onError={() => undefined}
+      />
+    ),
+  },
+  /* 排队条目行（C-Queue_Row 1400×56 → 700×28） */
+  "queue-row": {
+    width: 700,
+    height: 28,
+    render: () => (
+      <QueueRow
+        server={{ id: "preview", name: "preview", baseUrl: "http://127.0.0.1:9", auth: { type: "none" }, createdAt: "" }}
+        sessionId="cs_preview"
+        item={{
+          queue_id: "qu_1",
+          session_id: "cs_preview",
+          created_at: "2026-10-25T14:02:40",
+          provider: null,
+          agent: null,
+          thought_level: null,
+          workdir: "/repo",
+          prompt: [{ type: "text", text: "排队任务内容预览" }],
+          conductor_template: null,
+          preferred: false,
+        }}
+        index={0}
+        busy={false}
+        onRun={() => undefined}
+        onEdit={() => undefined}
+        onWithdraw={() => undefined}
       />
     ),
   },

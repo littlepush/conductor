@@ -1,0 +1,118 @@
+/* Human Banner（C-Human_Banner 760×131）：人工请求 = warn 描边（design-tokens §五）。 */
+
+.banner {
+  background: var(--bg-panel);
+  border: 1px solid var(--warn);
+  border-radius: 4px;
+  padding: 12px 14px;
+}
+
+.head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+}
+
+.kind {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  font-family: var(--font-mono);
+  font-size: 10px;
+  font-weight: 700;
+  letter-spacing: 1.5px;
+  color: var(--warn);
+}
+
+.meta {
+  font-family: var(--font-mono);
+  font-size: 9.5px;
+  color: var(--text-dim);
+}
+
+.title {
+  margin-top: 10px;
+  font-size: 14px;
+  font-weight: 700;
+  color: var(--text-primary);
+}
+
+.description {
+  margin-top: 6px;
+  color: var(--text-secondary);
+  white-space: pre-wrap;
+  word-break: break-word;
+}
+
+.options {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-top: 12px;
+}
+
+.option {
+  height: 27px;
+  padding: 0 14px;
+  background: transparent;
+  border: 1px solid var(--border-strong);
+  border-radius: 4px;
+  font-family: var(--font-mono);
+  font-size: 11px;
+  color: var(--text-primary);
+  cursor: pointer;
+}
+
+.option:hover {
+  border-color: var(--warn);
+  color: var(--warn);
+}
+
+.optionActive,
+.optionActive:hover {
+  border-color: var(--warn);
+  color: var(--warn);
+  background: color-mix(in srgb, var(--warn) 12%, transparent);
+}
+
+.textRow {
+  display: flex;
+  gap: 8px;
+  margin-top: 12px;
+}
+
+.textInput {
+  flex: 1;
+  height: 27px;
+  padding: 0 10px;
+  background: var(--bg-inset);
+  border: 1px solid var(--border-subtle);
+  border-radius: 4px;
+  color: var(--text-primary);
+  font-family: var(--font-body), var(--font);
+  font-size: var(--fs-body);
+}
+
+.textInput:focus {
+  outline: none;
+  border-color: var(--border-strong);
+}
+
+.submit {
+  height: 27px;
+  padding: 0 14px;
+  background: var(--accent);
+  border: none;
+  border-radius: 4px;
+  font-family: var(--font-mono);
+  font-size: 10.5px;
+  font-weight: 700;
+  color: var(--bg-base);
+  cursor: pointer;
+}
+
+.submit:disabled {
+  opacity: 0.4;
+  cursor: default;
+}

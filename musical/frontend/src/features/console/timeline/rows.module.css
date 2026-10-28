@@ -1,0 +1,330 @@
+// S2 时间线的条目卡（design-spec §一.3：条目卡统一 bg-panel 底色、无描边、
+// 圆角 r3、内边距 [6,10]；折叠箭头一律放右侧；描边只表达语义）。
+// 行高几何证据来自 S2 PNG 扫描（单行工具行卡高 27 逻辑 px）。
+
+.card {
+  background: var(--bg-panel);
+  border-radius: 3px;
+  padding: 6px 10px;
+}
+
+/* ---------- ToolCall Row（C-ToolCall_Row 400×27）----------
+   glyph 字符 + 名称 + 标题 + 分隔空白 + 耗时 + 折叠箭头。 */
+.toolRow {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  min-height: 15px;
+  font-family: var(--font-mono);
+  font-size: 11px;
+  line-height: 15px;
+  cursor: pointer;
+}
+
+.toolGlyph {
+  flex: none;
+  width: 13px;
+  text-align: center;
+  color: var(--ok);
+}
+
+.toolGlyphRunning {
+  color: var(--accent);
+}
+
+.toolGlyphFailed {
+  color: var(--err);
+}
+
+.toolName {
+  flex: none;
+  color: var(--text-primary);
+}
+
+.toolTitle {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  color: var(--text-secondary);
+}
+
+.toolTime {
+  flex: none;
+  color: var(--text-dim);
+  font-size: 10px;
+}
+
+.toolChevron {
+  flex: none;
+  color: var(--text-dim);
+  display: inline-flex;
+}
+
+/* 展开详情（input / output 摘要 + 内容代码块 + raw） */
+.toolDetail {
+  margin-top: 6px;
+  padding-top: 6px;
+  border-top: 1px solid var(--border-subtle);
+  font-family: var(--font-mono);
+  font-size: 10.5px;
+  line-height: 16px;
+}
+
+.toolIo {
+  color: var(--text-secondary);
+  white-space: pre-wrap;
+  word-break: break-all;
+}
+
+.toolIo + .toolIo {
+  margin-top: 2px;
+}
+
+.toolIoArrow {
+  color: var(--text-dim);
+}
+
+.toolCode {
+  margin-top: 6px;
+  background: var(--bg-inset);
+  border-radius: 3px;
+  padding: 6px 10px;
+  overflow-x: auto;
+  white-space: pre;
+  color: var(--text-secondary);
+  font-size: 10.5px;
+  line-height: 16px;
+}
+
+.toolRawToggle {
+  margin-top: 6px;
+  border: none;
+  background: transparent;
+  padding: 0;
+  font-family: var(--font-mono);
+  font-size: 10px;
+  color: var(--text-dim);
+  cursor: pointer;
+}
+
+.toolRawToggle:hover {
+  color: var(--text-secondary);
+}
+
+.toolRaw {
+  margin-top: 4px;
+  max-height: 180px;
+  overflow: auto;
+  background: var(--bg-inset);
+  border-radius: 3px;
+  padding: 6px 10px;
+  white-space: pre-wrap;
+  word-break: break-all;
+  color: var(--text-dim);
+  font-size: 10px;
+  line-height: 15px;
+}
+
+/* ---------- Thinking Row（C-Thinking_Row 400×25）----------
+   标签 + 分隔空白 + 说明文字 + 折叠箭头（卡片内的 inset 行，无独立卡底）。 */
+.thinkingRow {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-family: var(--font-mono);
+  font-size: 10.5px;
+  line-height: 14px;
+  color: var(--text-dim);
+  cursor: pointer;
+  user-select: none;
+}
+
+.thinkingLabel {
+  color: var(--text-secondary);
+  letter-spacing: 1px;
+}
+
+.thinkingHint {
+  flex: 1;
+  text-align: right;
+}
+
+.thinkingChevron {
+  display: inline-flex;
+  color: var(--text-dim);
+}
+
+/* 推理内容：斜体、次文字色（S2 定稿图形态） */
+.thinkingBody {
+  margin-top: 8px;
+  font-style: italic;
+  color: var(--text-secondary);
+  white-space: pre-wrap;
+  word-break: break-word;
+}
+
+/* ---------- Artifact Row（C-Artifact_Row 400×26）----------
+   文件图标 + 产物文字 + 分隔空白 + 下载/查看图标。 */
+.artifactRow {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  min-height: 14px;
+  font-family: var(--font-mono);
+  font-size: 11px;
+  line-height: 14px;
+}
+
+.artifactIcon {
+  flex: none;
+  color: var(--info);
+  display: inline-flex;
+}
+
+.artifactKind {
+  flex: none;
+  color: var(--text-secondary);
+  letter-spacing: 1px;
+}
+
+.artifactName {
+  color: var(--text-primary);
+}
+
+.artifactMeta {
+  color: var(--text-dim);
+}
+
+.artifactNote {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  color: var(--text-dim);
+}
+
+.artifactSize {
+  margin-left: auto;
+  color: var(--text-dim);
+  font-size: 10px;
+}
+
+.artifactAction {
+  flex: none;
+  border: none;
+  background: transparent;
+  padding: 2px;
+  color: var(--text-dim);
+  cursor: pointer;
+  display: inline-flex;
+}
+
+.artifactAction:hover {
+  color: var(--text-secondary);
+}
+
+/* 产物行内预览（U7 抽屉前的合理呈现：下拉展开） */
+.artifactPreview {
+  margin-top: 6px;
+  padding-top: 6px;
+  border-top: 1px solid var(--border-subtle);
+}
+
+.artifactPreview pre {
+  margin: 0;
+  max-height: 240px;
+  overflow: auto;
+  background: var(--bg-inset);
+  border-radius: 3px;
+  padding: 8px 10px;
+  white-space: pre-wrap;
+  word-break: break-word;
+  font-family: var(--font-mono);
+  font-size: 10.5px;
+  line-height: 16px;
+  color: var(--text-secondary);
+}
+
+/* ---------- Formatter 行（⌞ JOB #n name · kind=formatter） ----------
+   step job 的格式化执行，平级条目里的普通一行。 */
+.formatterRow {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  min-height: 11px;
+  font-family: var(--font-mono);
+  font-size: 10.5px;
+  line-height: 11px;
+  color: var(--text-dim);
+}
+
+.formatterGlyph {
+  flex: none;
+  color: var(--text-dim);
+}
+
+.formatterName {
+  color: var(--text-secondary);
+}
+
+.formatterKind {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+
+.formatterStatus {
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  font-size: 10px;
+}
+
+.statusOk {
+  color: var(--ok);
+}
+
+.statusErr {
+  color: var(--err);
+}
+
+.statusRunning {
+  color: var(--accent);
+}
+
+.statusWarn {
+  color: var(--warn);
+}
+
+/* ---------- VERDICT 行（transitions W8：命中规则与去向） ---------- */
+.verdictRow {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 1px 0;
+  font-family: var(--font-mono);
+  font-size: 10.5px;
+}
+
+.verdictChip {
+  flex: none;
+  padding: 1px 7px;
+  border: 1px solid var(--accent);
+  border-radius: 3px;
+  color: var(--accent);
+  background: var(--accent-soft);
+  font-weight: 700;
+}
+
+.verdictDetail {
+  color: var(--text-dim);
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}

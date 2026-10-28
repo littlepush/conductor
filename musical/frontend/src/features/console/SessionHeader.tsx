@@ -1,21 +1,26 @@
-import { useEffect, useRef, useState } from "react";
-import { useNavigate } from "react-router";
+import { useEffect, useMemo, useRef, useState } from "react";
+import { useMutation, useQueryClient } from "@tanstack/react-query";
+import { useLocation, useNavigate } from "react-router";
 
 import { IconButton } from "../../components/IconButton";
 import { Icon } from "../../components/icons";
 import { useServersHealth } from "../settings/hooks";
+import { deleteSession, renameSession } from "../../lib/api/sessions";
 import type { ServerEntry, SessionDetail } from "../../lib/api/types";
 import { useFixture } from "../../lib/fixture";
+import { queryKeys } from "../../lib/query";
 import type { ConsoleFixture } from "./consoleFixture";
+import { stepProgress, buildTranscript, type TurnTimeline } from "./timeline/model";
+import { useTimelineStore, timelineNow } from "./timeline/store";
 import styles from "./SessionHeader.module.css";
 
 // S2 会话头（navigation.md「S2 会话头」）：
-// - workdir chip：点击复制路径到剪贴板（短暂勾反馈）；
-// - server tag：会话归属服务器的只读标识；
-// - template chip：点击进 S3.3 载入该模板（#/settings/templates/:name?server=，携带归属服务器）；
-// - 右侧：空白草稿显示 "draft · not created"；会话显示在途 turn 摘要（时间线本体 U6）；
-// - ⋯ 菜单壳：Rename / Copy session_id / Export Transcript / Delete 是 U6 内容，
-//   本期按禁用态呈现（设计稿 S2.4 只有关闭的 ⋯ 按钮，无展开形态）。
+// - workdir chip：点击复制路径；server tag：只读标识；template chip → S3.3；
+// - 右侧状态文：在途 turn 实时状态（时间线 store 的最新 turn）：
+//   waiting_human / RUNNING（elapsed 走动）/ COMPLETED · duration / FAILED +
+//   编排 turn 追加 " · STEP n/m"（steps_total > 1，§4.2b 口径）；
+// - ⋯ 菜单四动作：Rename（就地输入 → PATCH，列表标题刷新）/ Copy session_id /
+//   Export Transcript（纯前端 markdown 拼接下载）/ Delete（行内确认 → 删后回空态）。
 
 interface SessionHeaderProps {
   server: ServerEntry;
@@ -28,10 +33,78 @@ interface SessionHeaderProps {
   draftTitle?: string;
 }
 
+/** 从路由取会话归属（与侧栏同一口径）。 */
+function useRouteSession(): { sid: string | null; serverId: string | null } {
+  const location = useLocation();
+  const match = /^\/session\/([^/]+)$/.exec(location.pathname);
+  const serverId = new URLSearchParams(location.search).get("server");
+  return { sid: match ? decodeURIComponent(match[1]) : null, serverId };
+}
+
+const TERMINAL = new Set(["completed", "failed", "cancelled", "error"]);
+
+function formatClock(totalSeconds: number): string {
+  const s = Math.max(0, Math.floor(totalSeconds));
+  const mm = String(Math.floor(s / 60)).padStart(2, "0");
+  const ss = String(s % 60).padStart(2, "0");
+  return `${mm}:${ss}`;
+}
+
+interface StatusRender {
+  text: string;
+  tone: "ok" | "warn" | "err" | "dim" | "accent";
+  live: boolean;
+}
+
+/** turn → 会话头状态文（elapsed 用传入的 now 计算）。 */
+export function turnStatusRender(entry: TurnTimeline | null, now: number): StatusRender | null {
+  if (!entry) {
+    return null;
+  }
+  const turn = entry.turn;
+  const elapsed = turn.started_at
+    ? formatClock(((turn.finished_at ? new Date(turn.finished_at).getTime() : now) - new Date(turn.started_at).getTime()) / 1000)
+    : null;
+  const duration =
+    turn.duration_ms != null ? formatClock(turn.duration_ms / 1000).replace(/^00:/, "") : elapsed;
+  const step =
+    turn.steps_total > 1
+      ? ` · STEP ${stepProgress(turn, entry.jobs).n}/${turn.steps_total}`
+      : "";
+
+  if (turn.wait_kind || turn.waiting_request) {
+    return { text: `${turn.turn_id} · WAITING HUMAN ${elapsed ?? ""}${step}`, tone: "warn", live: true };
+  }
+  switch (turn.status) {
+    case "running":
+    case "pending":
+      return { text: `${turn.turn_id} · RUNNING ${elapsed ?? ""}${step}`, tone: "accent", live: true };
+    case "completed":
+      return { text: `${turn.turn_id} · COMPLETED · ${duration ?? "–"}${step}`, tone: "ok", live: false };
+    case "failed":
+    case "error":
+      return { text: `${turn.turn_id} · FAILED${step}`, tone: "err", live: false };
+    case "cancelled":
+      return { text: `${turn.turn_id} · CANCELLED${step}`, tone: "dim", live: false };
+    default:
+      return TERMINAL.has(turn.status)
+        ? { text: `${turn.turn_id} · ${turn.status.toUpperCase()}${step}`, tone: "dim", live: false }
+        : { text: `${turn.turn_id} · ${turn.status.toUpperCase()} ${elapsed ?? ""}${step}`, tone: "accent", live: true };
+  }
+}
+
 export function SessionHeader({ server, session, draftTemplate, draftWorkdir = "", draftTitle }: SessionHeaderProps) {
   const navigate = useNavigate();
-  const [menuOpen, setMenuOpen] = useState(false);
+  const queryClient = useQueryClient();
+  const route = useRouteSession();
+  const menuHint = useTimelineStore((s) => s.uiHints.menuOpen);
+  const [menuOpenState, setMenuOpen] = useState<boolean | null>(null);
+  const menuOpen = menuOpenState ?? menuHint;
   const [copied, setCopied] = useState(false);
+  const [renaming, setRenaming] = useState(false);
+  const [renameValue, setRenameValue] = useState("");
+  const [confirmingDelete, setConfirmingDelete] = useState(false);
+  const [menuError, setMenuError] = useState<string | null>(null);
   const menuRef = useRef<HTMLDivElement>(null);
 
   const fx = useFixture<ConsoleFixture>();
@@ -39,13 +112,40 @@ export function SessionHeader({ server, session, draftTemplate, draftWorkdir = "
   const health = useServersHealth([server], fixtureHealth);
   const online = health[0]?.kind === "ok";
 
+  // 时间线 store：最新 turn 驱动状态文（会话头实时状态）
+  const now = useTimelineStore((s) => timelineNow(s));
+  const timeline = useTimelineStore((s) =>
+    route.sid && route.serverId ? s.sessions[`${route.serverId}/${route.sid}`] : undefined,
+  );
+  const latestTurnId = timeline?.order[timeline.order.length - 1] ?? null;
+  const latestEntry = latestTurnId ? (timeline?.turns[latestTurnId] ?? null) : null;
+  const status = turnStatusRender(latestEntry, now);
+
+  // running / waiting 的 elapsed 每秒跳动
+  useEffect(() => {
+    if (!status?.live) {
+      return;
+    }
+    const timer = window.setInterval(() => {
+      useTimelineStore.setState({ clock: Date.now() });
+    }, 1000);
+    return () => window.clearInterval(timer);
+  }, [status?.live]);
+
+  const closeMenu = () => {
+    setMenuOpen(false);
+    setRenaming(false);
+    setConfirmingDelete(false);
+    setMenuError(null);
+  };
+
   useEffect(() => {
     if (!menuOpen) {
       return;
     }
     const onPointerDown = (event: PointerEvent) => {
       if (menuRef.current && !menuRef.current.contains(event.target as Node)) {
-        setMenuOpen(false);
+        closeMenu();
       }
     };
     document.addEventListener("pointerdown", onPointerDown);
@@ -54,15 +154,21 @@ export function SessionHeader({ server, session, draftTemplate, draftWorkdir = "
 
   const workdir = session?.default_workdir ?? draftWorkdir;
   const title = session ? session.title || "(untitled)" : (draftTitle ?? "blank session · draft");
-  const templateName = session?.active_turn?.template_name ?? draftTemplate;
+  // 模板 chip：时间线最新 turn 的模板快照优先（终态会话 active_turn 为 null，
+  // 设计稿 completed 态仍展示模板 chip），其次在途 turn 快照，再次草稿选择
+  const templateName =
+    latestEntry?.turn.template_name ?? session?.active_turn?.template_name ?? draftTemplate;
+  const templateVersion =
+    latestEntry?.turn.template_name != null
+      ? latestEntry.turn.template_version
+      : session?.active_turn?.template_name != null
+        ? session.active_turn.template_version
+        : null;
   const templateLabel = templateName
-    ? session?.active_turn?.template_name
-      ? `${templateName} v${session.active_turn.template_version ?? "?"}`
+    ? templateVersion != null
+      ? `${templateName} v${templateVersion}`
       : templateName
     : null;
-
-  const activeTurn = session?.active_turn ?? null;
-  const running = activeTurn !== null;
 
   const copyWorkdir = () => {
     if (!workdir) {
@@ -73,6 +179,62 @@ export function SessionHeader({ server, session, draftTemplate, draftWorkdir = "
       window.setTimeout(() => setCopied(false), 1200);
     });
   };
+
+  const invalidateSession = () => {
+    if (route.serverId && route.sid) {
+      void queryClient.invalidateQueries({ queryKey: queryKeys.session(route.serverId, route.sid) });
+    }
+    void queryClient.invalidateQueries({ queryKey: [server.id, "sessions"] });
+  };
+
+  const renameMutation = useMutation({
+    mutationFn: (value: string) => renameSession(server, session?.session_id ?? "", value),
+    onSuccess: () => {
+      setRenaming(false);
+      setMenuOpen(false);
+      invalidateSession();
+    },
+    onError: (error) => setMenuError(error instanceof Error ? error.message : String(error)),
+  });
+
+  const deleteMutation = useMutation({
+    mutationFn: () => deleteSession(server, session?.session_id ?? ""),
+    onSuccess: () => {
+      setMenuOpen(false);
+      invalidateSession();
+      navigate("/");
+    },
+    onError: (error) => setMenuError(error instanceof Error ? error.message : String(error)),
+  });
+
+  const exportTranscript = () => {
+    if (!timeline) {
+      return;
+    }
+    const markdown = buildTranscript(title, timeline);
+    const blob = new Blob([markdown], { type: "text/markdown" });
+    const url = URL.createObjectURL(blob);
+    const anchor = document.createElement("a");
+    anchor.href = url;
+    anchor.download = `${session?.session_id ?? "session"}-transcript.md`;
+    anchor.click();
+    URL.revokeObjectURL(url);
+    setMenuOpen(false);
+  };
+
+  const statusClass = useMemo(() => {
+    switch (status?.tone) {
+      case "warn":
+        return styles.statusTextWarn;
+      case "err":
+        return styles.statusTextErr;
+      case "ok":
+      case "accent":
+        return styles.statusTextRunning;
+      default:
+        return "";
+    }
+  }, [status?.tone]);
 
   return (
     <div className={styles.header}>
@@ -112,10 +274,8 @@ export function SessionHeader({ server, session, draftTemplate, draftWorkdir = "
         {!session ? (
           <span className={styles.statusText}>draft · not created</span>
         ) : (
-          <span className={`${styles.statusText} ${running ? styles.statusTextRunning : ""}`}>
-            {activeTurn
-              ? `${activeTurn.turn_id} · ${activeTurn.status.toUpperCase()}`
-              : "idle"}
+          <span className={`${styles.statusText} ${statusClass}`}>
+            {status?.text ?? "idle"}
             {!online ? " · server offline" : ""}
           </span>
         )}
@@ -129,23 +289,97 @@ export function SessionHeader({ server, session, draftTemplate, draftWorkdir = "
           />
           {menuOpen && (
             <div className={styles.menu}>
-              <div className={`${styles.menuHint} text-note`}>session actions</div>
-              <button type="button" className={styles.menuItem} disabled>
-                <Icon name="pencil" size={12} />
-                Rename
-              </button>
-              <button type="button" className={styles.menuItem} disabled>
-                <Icon name="copy" size={12} />
-                Copy session_id
-              </button>
-              <button type="button" className={styles.menuItem} disabled>
-                <Icon name="download" size={12} />
-                Export Transcript
-              </button>
-              <button type="button" className={styles.menuItem} disabled>
-                <Icon name="trash-2" size={12} />
-                Delete
-              </button>
+              {menuError && (
+                <div className={styles.menuError} role="alert">
+                  ✕ {menuError}
+                </div>
+              )}
+              {renaming ? (
+                <div className={styles.renameRow}>
+                  <input
+                    className={styles.renameInput}
+                    autoFocus
+                    value={renameValue}
+                    maxLength={100}
+                    aria-label="New session title"
+                    onChange={(event) => setRenameValue(event.target.value)}
+                    onKeyDown={(event) => {
+                      if (event.key === "Enter" && renameValue.trim()) {
+                        renameMutation.mutate(renameValue.trim());
+                      }
+                      if (event.key === "Escape") {
+                        setRenaming(false);
+                      }
+                    }}
+                  />
+                  <button
+                    type="button"
+                    className={styles.renameSave}
+                    disabled={!renameValue.trim() || renameMutation.isPending}
+                    onClick={() => renameMutation.mutate(renameValue.trim())}
+                  >
+                    SAVE
+                  </button>
+                </div>
+              ) : confirmingDelete ? (
+                <div className={styles.confirmRow} role="alertdialog" aria-label="Confirm delete session">
+                  <span className={styles.confirmText}>delete this session?</span>
+                  <button
+                    type="button"
+                    className={styles.confirmYes}
+                    disabled={deleteMutation.isPending}
+                    onClick={() => deleteMutation.mutate()}
+                  >
+                    yes
+                  </button>
+                  <button type="button" className={styles.confirmNo} onClick={() => setConfirmingDelete(false)}>
+                    no
+                  </button>
+                </div>
+              ) : (
+                <>
+                  <div className={`${styles.menuHint} text-note`}>session actions</div>
+                  <button
+                    type="button"
+                    className={styles.menuItem}
+                    onClick={() => {
+                      setRenameValue(session?.title ?? "");
+                      setRenaming(true);
+                    }}
+                  >
+                    <Icon name="pencil" size={12} />
+                    Rename
+                  </button>
+                  <button
+                    type="button"
+                    className={styles.menuItem}
+                    onClick={() => {
+                      void navigator.clipboard?.writeText(session?.session_id ?? "");
+                      setMenuOpen(false);
+                    }}
+                  >
+                    <Icon name="copy" size={12} />
+                    Copy session_id
+                  </button>
+                  <button
+                    type="button"
+                    className={styles.menuItem}
+                    disabled={!timeline}
+                    onClick={exportTranscript}
+                  >
+                    <Icon name="download" size={12} />
+                    Export transcript (markdown)
+                  </button>
+                  <button
+                    type="button"
+                    className={`${styles.menuItem} ${styles.menuItemDanger}`}
+                    onClick={() => setConfirmingDelete(true)}
+                  >
+                    <Icon name="trash-2" size={12} />
+                    Delete session
+                  </button>
+                </>
+              )}
             </div>
           )}
         </div>

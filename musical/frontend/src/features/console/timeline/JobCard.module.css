@@ -1,0 +1,124 @@
+/* JobCard：step job 条目卡。描边只表达语义（design-tokens §五）：
+   running accent / waiting_human warn / failed err；completed 无描边。
+   头部 chip（JOB #n · step_id）：accent-soft 底 + accent 字；失败为 err 色系。 */
+
+.card {
+  background: var(--bg-panel);
+  border: 1px solid transparent;
+  border-radius: 3px;
+  padding: 10px 12px;
+}
+
+.cardRunning {
+  border-color: var(--accent);
+}
+
+.cardWaiting {
+  border-color: var(--warn);
+}
+
+.cardFailed {
+  border-color: var(--err);
+}
+
+.head {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-height: 16px;
+  cursor: pointer;
+  user-select: none;
+}
+
+.chip {
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  padding: 2px 8px;
+  background: var(--accent-soft);
+  border-radius: 3px;
+  font-family: var(--font-mono);
+  font-size: 10.5px;
+  font-weight: 700;
+  color: var(--accent);
+}
+
+.chipWaiting {
+  background: color-mix(in srgb, var(--warn) 14%, transparent);
+  color: var(--warn);
+}
+
+.chipFailed {
+  background: var(--err-soft);
+  color: var(--err);
+}
+
+.agent {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  font-family: var(--font-mono);
+  font-size: 10.5px;
+  color: var(--text-secondary);
+}
+
+.status {
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  font-family: var(--font-mono);
+  font-size: 10.5px;
+  color: var(--text-dim);
+}
+
+.chevron {
+  flex: none;
+  display: inline-flex;
+  color: var(--text-dim);
+}
+
+.body {
+  margin-top: 10px;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.thinkingBody {
+  font-style: italic;
+  color: var(--text-secondary);
+  white-space: pre-wrap;
+  word-break: break-word;
+}
+
+.assistant {
+  color: var(--text-primary);
+  white-space: pre-wrap;
+  word-break: break-word;
+}
+
+.cursor {
+  color: var(--accent);
+}
+
+/* 失败错误盒（S2.3：卡内 err 描边 inset 盒） */
+.errorBox {
+  border: 1px solid var(--err);
+  border-radius: 3px;
+  padding: 8px 10px;
+  font-family: var(--font-mono);
+  font-size: 10.5px;
+  line-height: 16px;
+}
+
+.errorMessage {
+  color: var(--text-secondary);
+}
+
+.errorCode {
+  margin-top: 2px;
+  color: var(--err);
+}

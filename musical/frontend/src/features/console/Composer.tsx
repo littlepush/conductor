@@ -13,6 +13,7 @@ import { uploadFiles } from "../../lib/api/uploads";
 import type { MetadataProviderEntry, ServerEntry, SessionDetail, Template } from "../../lib/api/types";
 import { useFixture } from "../../lib/fixture";
 import { queryKeys } from "../../lib/query";
+import { useTimelineStore } from "./timeline/store";
 import { EMPTY_DRAFT, useDraftStore, type Draft } from "../../stores/draft";
 import type { ConsoleFixture } from "./consoleFixture";
 import {
@@ -119,7 +120,23 @@ export function Composer({ server, session, draftKey }: ComposerProps) {
   };
 
   // ---------- 发送 ----------
-  const hasRunningTurn = session?.active_turn != null;
+  // 在途判定优先看时间线 store（比会话查询更实时；§4.4 活动数据以 store 为准），
+  // store 未加载时回退会话详情的 active_turn
+  const routeServerId = server.id;
+  const latestTurn = useTimelineStore((s) => {
+    const timeline = s.sessions[`${routeServerId}/${session?.session_id ?? ""}`];
+    const lastId = timeline?.order[timeline.order.length - 1] ?? null;
+    return lastId ? (timeline?.turns[lastId]?.turn ?? null) : null;
+  });
+  const timelineLoaded = useTimelineStore(
+    (s) => s.sessions[`${routeServerId}/${session?.session_id ?? ""}`] !== undefined,
+  );
+  const turnActive =
+    latestTurn !== null &&
+    !["completed", "failed", "cancelled", "error"].includes(latestTurn.status);
+  const hasRunningTurn = timelineLoaded
+    ? latestTurn !== null && turnActive
+    : session?.active_turn != null;
   const hasInput = draft.text.trim() !== "" || draft.attachments.length > 0;
   const buttonState = sendButtonState(hasRunningTurn, hasInput);
 
@@ -220,7 +237,11 @@ export function Composer({ server, session, draftKey }: ComposerProps) {
   };
 
   const placeholder = fixturePlaceholder ??
-    (session ? "Type a message… turn running · send queues it" : "Type the first message… ⏎ send creates the session");
+    (session
+      ? hasRunningTurn
+        ? "Type a message… turn running · send queues it"
+        : "Type a message… ⏎ send · ⇧⏎ newline · paste or drop files to attach"
+      : "Type the first message… ⏎ send creates the session");
 
   return (
     <div className={styles.composer}>

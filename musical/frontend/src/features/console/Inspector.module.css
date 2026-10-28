@@ -196,3 +196,214 @@
 .filesEmpty {
   padding-top: 8px;
 }
+
+/* ---------- U6：JOBS / ARTIFACTS / FILES 区块 ---------- */
+
+.block {
+  margin-top: 14px;
+  padding-top: 10px;
+  border-top: 1px solid var(--border-subtle);
+}
+
+.blockTitle {
+  margin-bottom: 6px;
+}
+
+.blockNote {
+  margin-bottom: 6px;
+}
+
+/* JOBS 行（右栏列表条目；点击定位到时间线对应消息） */
+.jobRow {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  width: 100%;
+  height: 26px;
+  padding: 0 6px;
+  border: none;
+  border-radius: 3px;
+  background: transparent;
+  font-family: var(--font-mono);
+  font-size: 10.5px;
+  text-align: left;
+  cursor: pointer;
+}
+
+.jobRow:hover {
+  background: var(--bg-elevated);
+}
+
+.jobOrdinal {
+  flex: none;
+  color: var(--text-dim);
+  width: 18px;
+}
+
+.jobName {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  color: var(--text-primary);
+}
+
+.jobKind {
+  flex: none;
+  padding: 0 6px;
+  height: 14px;
+  line-height: 14px;
+  background: var(--bg-elevated);
+  border-radius: 3px;
+  color: var(--text-dim);
+  font-size: 9px;
+}
+
+.jobStatus {
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  color: var(--text-dim);
+  font-size: 10px;
+}
+
+.dotOk { color: var(--ok); }
+.dotErr { color: var(--err); }
+.dotWarn { color: var(--warn); }
+.dotRunning { color: var(--accent); }
+
+/* ARTIFACTS 行 */
+.artifactRowWrap {
+  border-radius: 3px;
+}
+
+.artifactRow {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  height: 26px;
+  padding: 0 6px;
+  font-family: var(--font-mono);
+  font-size: 10.5px;
+}
+
+.artifactRow:hover {
+  background: var(--bg-elevated);
+}
+
+.artifactIcon {
+  flex: none;
+  color: var(--info);
+  display: inline-flex;
+}
+
+.artifactName {
+  flex: none;
+  color: var(--text-primary);
+}
+
+.artifactMode {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  color: var(--text-dim);
+}
+
+.artifactSize {
+  flex: none;
+  color: var(--text-dim);
+  font-size: 10px;
+}
+
+.artifactEye {
+  flex: none;
+  border: none;
+  background: transparent;
+  padding: 2px;
+  color: var(--text-dim);
+  cursor: pointer;
+  display: inline-flex;
+}
+
+.artifactEye:hover {
+  color: var(--text-secondary);
+}
+
+.artifactPreview {
+  margin: 4px 6px 8px;
+  max-height: 220px;
+  overflow: auto;
+  background: var(--bg-inset);
+  border-radius: 3px;
+  padding: 8px 10px;
+  white-space: pre-wrap;
+  word-break: break-word;
+  font-family: var(--font-mono);
+  font-size: 10px;
+  line-height: 15px;
+  color: var(--text-secondary);
+}
+
+/* FILES 行（根外路径置灰不可点，api.md §13.4） */
+.fileRow {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  height: 26px;
+  padding: 0 6px;
+  border-radius: 3px;
+  font-family: var(--font-mono);
+  font-size: 10.5px;
+}
+
+.fileRow:hover:not(.fileRowOutside) {
+  background: var(--bg-elevated);
+}
+
+.fileRowOutside,
+.fileRowOutside .filePath,
+.fileRowOutside .fileIcon {
+  color: var(--text-dim);
+  opacity: 0.6;
+  cursor: not-allowed;
+}
+
+.fileIcon {
+  flex: none;
+  color: var(--info);
+  display: inline-flex;
+}
+
+.filePath {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  color: var(--text-primary);
+}
+
+.fileStats {
+  flex: none;
+  display: inline-flex;
+  gap: 6px;
+  font-size: 10px;
+}
+
+.fileAdded {
+  color: var(--ok);
+}
+
+.fileRemoved {
+  color: var(--err);
+}
+
+.fileJob {
+  flex: none;
+  color: var(--text-dim);
+  font-size: 10px;
+}

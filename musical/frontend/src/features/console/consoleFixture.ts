@@ -1,11 +1,13 @@
 // S2 执行台各组件共用的 fixture 数据形态（?fixture=s2-4 激活，像素对比的确定性状态）。
-// 结构遵循 U3/U4 先例：health 供顶栏版本号与在线徽章 / 侧栏分组状态；
+// 结构遵循 U3/U4/U5 先例：health 供顶栏版本号与在线徽章 / 侧栏分组状态；
 // sessionsByServer 供侧栏列表；metadata 供输入区四下拉；templates 供 TEMPLATE 下拉与会话头 chip；
-// draft 供空白草稿态；inspector 供右栏 TURN 面板（设计稿 S2.4 的示例数值）。
+// draft 供空白草稿态；inspector 供右栏 TURN 面板（设计稿 S2.4 的示例数值）；
+// timeline 供 U6 时间线（五个页面态的确定性数据，含冻结时钟）。
 
-import type { MetadataEnvelope, SessionItem, Template } from "../../lib/api/types";
+import type { MetadataEnvelope, QueueItem, SessionItem, Template } from "../../lib/api/types";
 import type { FixtureHealth } from "../settings/hooks";
 import type { Draft } from "../../stores/draft";
+import type { TurnTimeline } from "./timeline/model";
 
 /** 右栏 TURN 面板的定稿示例值（S2.4：DRAFT 态字段 + tokens 条）。 */
 export interface InspectorFixtureData {
@@ -31,4 +33,18 @@ export interface ConsoleFixture {
   draftTemplateChip: string | null;
   /** 输入框占位提示（设计稿："Type the first message… ⤶ send creates the session"） */
   composerPlaceholder: string | null;
+  /** U6 时间线：会话页的确定性数据（?fixture=s2 / s2-1 / … 激活） */
+  timeline: TimelineFixtureData | null;
+}
+
+/** 时间线 fixture：一组 turn 的完整时间线 + 队列 + 冻结时钟 + UI 默认值。 */
+export interface TimelineFixtureData {
+  /** 该 fixture 对应的会话路由 id（#/session/<sessionId>?server=srv_local） */
+  sessionId: string;
+  turns: TurnTimeline[];
+  queue: QueueItem[];
+  /** 冻结时钟（ISO 字符串）；running / waiting 的 elapsed 由它推导，保证截图确定性 */
+  now: string | null;
+  /** UI 默认值（卡折叠 / 工具行展开 / 菜单开 / 页签 / 产物行图标） */
+  hints?: Partial<import("./timeline/store").UiHints>;
 }

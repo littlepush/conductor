@@ -244,6 +244,118 @@ export const TARGETS = [
     // 通过线 = 地板 + 1pp 余量。证据见 visual/calibration/u5/
     budget: 0.0222,
   },
+  // ---------- U6：S2 消息时间线（五个页面态 + 六个消息区组件） ----------
+  // 组件 bands（逻辑 px）：按各定稿图几何声明——左内容簇 + 右侧动作/注记簇，
+  // 锁「内部重分布」类几何错误（U4/U5 定线纪律）。
+  {
+    name: "S2",
+    kind: "page",
+    hash: "/session/cs_dev_pipeline?server=srv_local",
+    fixture: "s2",
+    benchmark: "designs/web/screens/S2-任务执行台-基准-waiting_human.png",
+    // 通过线：差异占比 ≤ 1%（方案 §4.7-4）；bands 在首轮实测后登记
+    budget: 0.01,
+  },
+  {
+    name: "S2.1",
+    kind: "page",
+    hash: "/session/cs_dev_pipeline?server=srv_local",
+    fixture: "s2-1",
+    benchmark: "designs/web/screens/S2.1-任务执行台-running流式.png",
+    budget: 0.01,
+  },
+  {
+    name: "S2.2",
+    kind: "page",
+    hash: "/session/cs_dev_pipeline?server=srv_local",
+    fixture: "s2-2",
+    benchmark: "designs/web/screens/S2.2-任务执行台-completed.png",
+    budget: 0.01,
+  },
+  {
+    name: "S2.3",
+    kind: "page",
+    hash: "/session/cs_dev_pipeline?server=srv_local",
+    fixture: "s2-3",
+    benchmark: "designs/web/screens/S2.3-任务执行台-failed.png",
+    budget: 0.01,
+  },
+  {
+    name: "S2.5",
+    kind: "page",
+    hash: "/session/cs_dev_pipeline?server=srv_local",
+    fixture: "s2-5",
+    benchmark: "designs/web/screens/S2.5-任务执行台-折叠态.png",
+    budget: 0.01,
+  },
+  {
+    name: "C-Msg_User",
+    kind: "component",
+    hash: "/_dev/component/msg-user",
+    benchmark: "designs/web/components/C-Msg_User.png",
+    // 通过线 ≤1pp 起评（文字行抗锯齿占比低）；定标后按地板冻结
+    budget: 0.01,
+    bands: [
+      [0, 24, 0, 760], // 正文行
+      [24, 49, 0, 220], // 附件 chip
+    ],
+  },
+  {
+    name: "C-Thinking_Row",
+    kind: "component",
+    hash: "/_dev/component/thinking-row",
+    benchmark: "designs/web/components/C-Thinking_Row.png",
+    budget: 0.01,
+    bands: [
+      [2, 23, 0, 170], // THINKING · 4.1s
+      [2, 23, 190, 400], // collapsed · click to expand ›
+    ],
+  },
+  {
+    name: "C-ToolCall_Row",
+    kind: "component",
+    hash: "/_dev/component/toolcall-row",
+    benchmark: "designs/web/components/C-ToolCall_Row.png",
+    budget: 0.01,
+    bands: [
+      [2, 25, 0, 220], // ✓ Read src/main.py
+      [2, 25, 300, 400], // 0.4s ›
+    ],
+  },
+  {
+    name: "C-Artifact_Row",
+    kind: "component",
+    hash: "/_dev/component/artifact-row",
+    benchmark: "designs/web/components/C-Artifact_Row.png",
+    budget: 0.01,
+    bands: [
+      [2, 24, 0, 260], // ARTIFACT plan · overwrite
+      [2, 24, 350, 400], // 👁
+    ],
+  },
+  {
+    name: "C-Human_Banner",
+    kind: "component",
+    hash: "/_dev/component/human-banner",
+    benchmark: "designs/web/components/C-Human_Banner.png",
+    budget: 0.01,
+    bands: [
+      [6, 32, 0, 420], // 头部左簇（🖐 HUMAN REQUEST · question · step）
+      [6, 32, 460, 761], // 头部右簇（request_id 注记）
+      [88, 130, 0, 280], // 选项按钮行
+    ],
+  },
+  {
+    name: "C-Queue_Row",
+    kind: "component",
+    hash: "/_dev/component/queue-row",
+    benchmark: "designs/web/components/C-Queue_Row.png",
+    budget: 0.01,
+    bands: [
+      [2, 26, 0, 320], // ⠿ q1 排队任务内容预览
+      [2, 26, 560, 700], // 三动作簇
+    ],
+  },
 ];
 
 // 自身基线回归（visual:self）：三套皮肤各自一张基线，存

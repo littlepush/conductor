@@ -1,9 +1,9 @@
-import { useMemo, useState } from "react";
+import { useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { useLocation } from "react-router";
 
 import { IconButton } from "../../components/IconButton";
-import { getSession } from "../../lib/api/sessions";
+import { Icon } from "../../components/icons";
 import { listTemplates } from "../../lib/api/templates";
 import { useFixture } from "../../lib/fixture";
 import { formatTokenCount } from "../../lib/format";
@@ -12,14 +12,20 @@ import { DRAFT_KEY_BLANK, EMPTY_DRAFT, useDraftStore } from "../../stores/draft"
 import { useServersStore } from "../../stores/servers";
 import { usePanelsStore } from "../../stores/panels";
 import type { ConsoleFixture } from "./consoleFixture";
+import { fileRows, type TurnTimeline } from "./timeline/model";
+import { useTimelineStore } from "./timeline/store";
 import styles from "./Inspector.module.css";
 
 // S2 右栏 inspector（navigation.md「S2 消息区与右侧面板」）：
-// TURN / FILES 页签切换 + » 收起（收起态边条由 ConsoleShell 渲染）。
-// TURN 面板内容：
-// - 空白草稿（#/）：DRAFT 芯片 + 字段占位（turn_id 发送时才分配）+ 草稿模板名；
-//   tokens 条只在有数据时渲染（fixture 态复刻设计稿示例数值；真实草稿无用量数据，整块隐藏）。
-// - 会话（#/session/:sid）：取会话详情的在途 turn 摘要（时间线本体与完整数据是 U6）。
+// TURN / FILES 页签 + » 收起。
+// TURN 面板（U6 完整数据，来源 = 时间线 store 的最新 turn）：
+// - 状态芯片 + 字段（turn_id / template / started / duration · resumed_from）；
+// - tokens in/out 条：turn.usage 有 input_tokens / output_tokens 才渲染对应行
+//   （api.md §4.2b：agent 未上报时整体 null，前端隐藏该两行）；
+// - JOBS · n：#序号 step_id · iN kind 状态耗时，点击定位到时间线对应 job 卡；
+// - ARTIFACTS · n：产物行（名 · update_mode · 大小/pending · 👁 行内预览）。
+// FILES 页签：turn 内改动文件（tool_call targets），根外路径置灰不可点带提示
+//（api.md §13.4）。空白草稿（S2.4）面板维持 U5 定稿形态。
 
 /** 从 URL 解析当前会话归属（与 Sidebar 同一口径）。 */
 function useRouteRef(): { sid: string | null; serverId: string | null } {
@@ -29,6 +35,220 @@ function useRouteRef(): { sid: string | null; serverId: string | null } {
   return { sid: match ? decodeURIComponent(match[1]) : null, serverId };
 }
 
+function statusTone(status: string | null): "ok" | "warn" | "err" | "dim" {
+  if (!status) {
+    return "dim";
+  }
+  if (status === "failed" || status === "error") {
+    return "err";
+  }
+  if (status === "waiting_human") {
+    return "warn";
+  }
+  if (status === "running" || status === "pending") {
+    return "ok";
+  }
+  return "ok";
+}
+
+/** 定位到时间线里对应的 job 卡（navigation.md：JOBS 列表条目点击定位到对应消息）。 */
+function locateJob(jobId: string): void {
+  const el = document.querySelector(`[data-job-id="${CSS.escape(jobId)}"]`);
+  el?.scrollIntoView({ behavior: "smooth", block: "center" });
+}
+
+// ---------- JOBS / ARTIFACTS / FILES 列表 ----------
+
+function JobList({ entry }: { entry: TurnTimeline }) {
+  const now = useTimelineStore((s) => s.nowOverride ?? s.clock);
+  return (
+    <div className={styles.block}>
+      <div className={`${styles.blockTitle} text-section-title`}>JOBS · {entry.jobs.length}</div>
+      {entry.jobs.map((job, index) => {
+        const tone =
+          job.status === "failed" || job.status === "error"
+            ? styles.dotErr
+            : job.status === "waiting_human"
+              ? styles.dotWarn
+              : job.status === "running" || job.status === "pending"
+                ? styles.dotRunning
+                : styles.dotOk;
+        const elapsed =
+          job.duration_ms != null
+            ? `${(job.duration_ms / 1000).toFixed(1)}s`
+            : job.started_at
+              ? (() => {
+                  const end = job.finished_at ? new Date(job.finished_at).getTime() : now;
+                  const total = Math.max(0, Math.floor((end - new Date(job.started_at).getTime()) / 1000));
+                  return `${String(Math.floor(total / 60)).padStart(2, "0")}:${String(total % 60).padStart(2, "0")}`;
+                })()
+              : null;
+        return (
+          <button
+            key={job.job_id}
+            type="button"
+            className={styles.jobRow}
+            onClick={() => locateJob(job.job_id)}
+            title="Locate in timeline"
+          >
+            <span className={styles.jobOrdinal}>#{index + 1}</span>
+            <span className={styles.jobName}>
+              {job.step_id ?? job.job_id}
+              {job.iteration != null && job.iteration > 1 ? ` · i${job.iteration}` : ""}
+            </span>
+            <span className={styles.jobKind}>{job.kind}</span>
+            <span className={`${styles.jobStatus} ${tone}`}>
+              {job.status === "completed" ? "✓" : job.status === "failed" || job.status === "error" ? "✗" : "●"}
+              {elapsed && <span>{elapsed}</span>}
+            </span>
+          </button>
+        );
+      })}
+    </div>
+  );
+}
+
+function ArtifactList({ entry }: { entry: TurnTimeline }) {
+  const [openName, setOpenName] = useState<string | null>(null);
+  const artifacts = entry.artifacts ?? [];
+  return (
+    <div className={styles.block}>
+      <div className={`${styles.blockTitle} text-section-title`}>ARTIFACTS · {artifacts.length}</div>
+      {artifacts.map((artifact) => {
+        const size = artifact.content?.length ?? 0;
+        const open = openName === artifact.name;
+        return (
+          <div key={artifact.name} className={styles.artifactRowWrap}>
+            <div className={styles.artifactRow}>
+              <span className={styles.artifactIcon}>
+                <Icon name="database" size={11} />
+              </span>
+              <span className={styles.artifactName}>{artifact.name}</span>
+              <span className={styles.artifactMode}>{artifact.update_mode}</span>
+              <span className={styles.artifactSize}>
+                {size > 0 ? (size >= 1024 ? `${(size / 1024).toFixed(1)} KB` : `${size} B`) : "pending"}
+              </span>
+              <button
+                type="button"
+                className={styles.artifactEye}
+                aria-label={`Preview ${artifact.name}`}
+                onClick={() => setOpenName(open ? null : artifact.name)}
+              >
+                <Icon name="eye" size={12} />
+              </button>
+            </div>
+            {open && (
+              <pre className={styles.artifactPreview}>{artifact.content || "(empty)"}</pre>
+            )}
+          </div>
+        );
+      })}
+    </div>
+  );
+}
+
+function FilesList({ entry }: { entry: TurnTimeline }) {
+  const rows = fileRows(entry);
+  return (
+    <div className={styles.block}>
+      <div className={`${styles.blockTitle} text-section-title`}>FILES · {rows.length}</div>
+      <div className={`${styles.blockNote} text-note`}>files changed this turn (from tool_call targets)</div>
+      {rows.map((row, index) => (
+        <div
+          key={`${row.path}-${index}`}
+          className={`${styles.fileRow} ${row.outsideRoot ? styles.fileRowOutside : ""}`}
+          title={row.outsideRoot ? "outside workdir · file viewer unavailable" : row.path}
+        >
+          <span className={styles.fileIcon}>
+            <Icon name="file-text" size={11} />
+          </span>
+          <span className={styles.filePath}>{row.path}</span>
+          {row.added !== null && row.removed !== null && (
+            <span className={styles.fileStats}>
+              <span className={styles.fileAdded}>+{row.added}</span>
+              <span className={styles.fileRemoved}>-{row.removed}</span>
+            </span>
+          )}
+          {row.jobOrdinal !== null && <span className={styles.fileJob}>#{row.jobOrdinal}</span>}
+        </div>
+      ))}
+    </div>
+  );
+}
+
+// ---------- 会话 TURN 面板 ----------
+
+function SessionTurnPanel({ entry }: { entry: TurnTimeline }) {
+  const turn = entry.turn;
+  const tone = statusTone(turn.wait_kind ? "waiting_human" : turn.status);
+  const usage = turn.usage;
+  const input = usage?.input_tokens;
+  const output = usage?.output_tokens;
+  const usageMax = Math.max(input ?? 0, output ?? 0, 1);
+
+  return (
+    <div>
+      <div className={`${styles.sectionTitle} text-section-title`}>TURN</div>
+      <div className={styles.statusChip}>
+        <span className={`${styles.chipDot} ${styles[`chipDot-${tone}`]}`} />
+        {(turn.wait_kind ? "waiting_human" : turn.status).toUpperCase()}
+      </div>
+      <div className={styles.fieldRow}>
+        <span className={styles.fieldLabel}>turn_id</span>
+        <span className={styles.fieldValue}>{turn.turn_id}</span>
+      </div>
+      <div className={styles.fieldRow}>
+        <span className={styles.fieldLabel}>template</span>
+        <span className={styles.fieldValue}>
+          {turn.template_name ? `${turn.template_name} v${turn.template_version ?? "?"}` : "–"}
+        </span>
+      </div>
+      <div className={styles.fieldRow}>
+        <span className={styles.fieldLabel}>started</span>
+        <span className={`${styles.fieldValue} ${styles.dim}`}>
+          {turn.started_at ? turn.started_at.slice(0, 19).replace("T", " ") : "–"}
+        </span>
+      </div>
+      <div className={styles.fieldRow}>
+        <span className={styles.fieldLabel}>duration</span>
+        <span className={styles.fieldValue}>
+          {turn.duration_ms != null
+            ? `${(turn.duration_ms / 1000).toFixed(1)}s · resumed_from ${turn.resumed_from ?? "–"}`
+            : "–"}
+        </span>
+      </div>
+
+      {(input !== undefined || output !== undefined) && (
+        <div className={styles.usage}>
+          {input !== undefined && (
+            <div className={styles.usageRow}>
+              <span className={styles.usageLabel}>tokens in</span>
+              <span className={styles.track}>
+                <span className={styles.fill} style={{ width: `${(input / usageMax) * 100}%` }} />
+              </span>
+              <span className={styles.usageValue}>{formatTokenCount(input)}</span>
+            </div>
+          )}
+          {output !== undefined && (
+            <div className={styles.usageRow}>
+              <span className={styles.usageLabel}>tokens out</span>
+              <span className={styles.track}>
+                <span className={styles.fill} style={{ width: `${(output / usageMax) * 100}%` }} />
+              </span>
+              <span className={styles.usageValue}>{formatTokenCount(output)}</span>
+            </div>
+          )}
+        </div>
+      )}
+
+      <JobList entry={entry} />
+      <ArtifactList entry={entry} />
+    </div>
+  );
+}
+
+// ---------- 面板主体 ----------
+
 function InspectorBody() {
   const route = useRouteRef();
   const servers = useServersStore((s) => s.servers);
@@ -37,10 +257,18 @@ function InspectorBody() {
 
   const fx = useFixture<ConsoleFixture>();
   const fixtureInspector = fx.kind === "on" ? (fx.data.inspector ?? null) : null;
+  const fixtureTemplates = fx.kind === "on" ? (fx.data.templates ?? null) : null;
 
   const serverId = route.serverId ?? activeServerId;
   const server = servers.find((item) => item.id === serverId) ?? null;
   const isDraft = route.sid === null;
+
+  // 时间线 store：最新 turn（右栏 TURN / FILES 页签的数据源）
+  const timeline = useTimelineStore((s) =>
+    route.sid && serverId ? s.sessions[`${serverId}/${route.sid}`] : undefined,
+  );
+  const latestTurnId = timeline?.order[timeline.order.length - 1] ?? null;
+  const latestEntry = latestTurnId ? (timeline?.turns[latestTurnId] ?? null) : null;
 
   // 草稿模板 chip 值：模板名 + 版本（GET /api/templates，fixture 态用固定数据）
   const templatesQuery = useQuery({
@@ -48,23 +276,14 @@ function InspectorBody() {
     enabled: server !== null && isDraft && fixtureInspector === null && draft.template !== null,
     queryFn: () => listTemplates(server as NonNullable<typeof server>),
   });
-  const fixtureTemplates = fx.kind === "on" ? (fx.data.templates ?? null) : null;
-  const draftTemplateLabel = useMemo(() => {
+  const draftTemplateLabel = (() => {
     if (!draft.template) {
       return null;
     }
     const templates = fixtureTemplates ?? templatesQuery.data?.items ?? [];
     const found = templates.find((item) => item.name === draft.template);
     return found ? `${found.name} v${found.version}` : draft.template;
-  }, [draft.template, fixtureTemplates, templatesQuery.data]);
-
-  // 会话详情（在途 turn 摘要；U6 接管完整字段）
-  const sessionQuery = useQuery({
-    queryKey: queryKeys.session(serverId ?? "", route.sid ?? ""),
-    enabled: server !== null && route.sid !== null && fixtureInspector === null,
-    queryFn: () => getSession(server as NonNullable<typeof server>, route.sid as string),
-  });
-  const activeTurn = sessionQuery.data?.active_turn ?? null;
+  })();
 
   // ---------- 空白草稿面板（S2.4 定稿形态） ----------
   if (isDraft) {
@@ -141,37 +360,16 @@ function InspectorBody() {
     );
   }
 
-  // ---------- 会话面板（骨架：在途 turn 摘要；完整渲染 U6） ----------
-  const status = activeTurn?.status ?? null;
-  const statusTone = !status ? "dim" : status === "failed" || status === "error" ? "err" : "ok";
+  // ---------- 会话面板（时间线 store 数据；未加载时占位） ----------
+  if (latestEntry) {
+    return <SessionTurnPanel entry={latestEntry} />;
+  }
   return (
     <div>
       <div className={`${styles.sectionTitle} text-section-title`}>TURN</div>
       <div className={styles.statusChip}>
-        <span className={`${styles.chipDot} ${styles[`chipDot-${statusTone}`]}`} />
-        {(status ?? "idle").toUpperCase()}
-      </div>
-      <div className={styles.fieldRow}>
-        <span className={styles.fieldLabel}>turn_id</span>
-        <span className={styles.fieldValue}>{activeTurn?.turn_id ?? "–"}</span>
-      </div>
-      <div className={styles.fieldRow}>
-        <span className={styles.fieldLabel}>template</span>
-        <span className={styles.fieldValue}>
-          {activeTurn?.template_name
-            ? `v${activeTurn.template_version ?? "?"}`
-            : "–"}
-        </span>
-      </div>
-      <div className={styles.fieldRow}>
-        <span className={styles.fieldLabel}>started</span>
-        <span className={styles.fieldValue}>{activeTurn?.started_at?.slice(0, 19).replace("T", " ") ?? "–"}</span>
-      </div>
-      <div className={styles.fieldRow}>
-        <span className={styles.fieldLabel}>duration</span>
-        <span className={styles.fieldValue}>
-          {activeTurn?.duration_ms != null ? `${(activeTurn.duration_ms / 1000).toFixed(1)}s` : "–"}
-        </span>
+        <span className={styles.chipDot} />
+        LOADING
       </div>
     </div>
   );
@@ -181,7 +379,17 @@ export function Inspector() {
   const activeServerId = useServersStore((s) => s.activeServerId);
   const collapsedServerId = activeServerId;
   const toggleInspector = usePanelsStore((s) => s.toggleInspector);
-  const [tab, setTab] = useState<"turn" | "files">("turn");
+  const [tabOverride, setTab] = useState<"turn" | "files" | null>(null);
+  const hintTab = useTimelineStore((s) => s.uiHints.inspectorTab);
+  const tab = tabOverride ?? hintTab;
+  const route = useRouteRef();
+  const activeServerIdForRoute = useServersStore((s) => s.activeServerId);
+  const serverId = route.serverId ?? activeServerIdForRoute;
+  const timeline = useTimelineStore((s) =>
+    route.sid && serverId ? s.sessions[`${serverId}/${route.sid}`] : undefined,
+  );
+  const latestTurnId = timeline?.order[timeline.order.length - 1] ?? null;
+  const latestEntry = latestTurnId ? (timeline?.turns[latestTurnId] ?? null) : null;
 
   return (
     <div className={styles.panel}>
@@ -214,7 +422,13 @@ export function Inspector() {
         />
       </div>
       <div className={`${styles.content} overlay-scroll`}>
-        {tab === "turn" ? <InspectorBody /> : <div className={styles.filesEmpty} />}
+        {tab === "turn" ? (
+          <InspectorBody />
+        ) : latestEntry ? (
+          <FilesList entry={latestEntry} />
+        ) : (
+          <div className={styles.filesEmpty} />
+        )}
       </div>
     </div>
   );

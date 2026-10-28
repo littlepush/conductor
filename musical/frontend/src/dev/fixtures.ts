@@ -14,8 +14,21 @@ import type { ServersPageFixture } from "../pages/settings/ServersPage";
 import { saveRecentWorkdirs } from "../lib/storage/recentWorkdirs";
 import { DRAFT_KEY_BLANK, useDraftStore } from "../stores/draft";
 import { useOpenSessionStore } from "../stores/openSession";
+import { usePanelsStore } from "../stores/panels";
 import { useServersStore } from "../stores/servers";
 import { useUiStore } from "../stores/ui";
+import {
+  FIXTURE_S2,
+  FIXTURE_S2_1,
+  FIXTURE_S2_2,
+  FIXTURE_S2_3,
+  FIXTURE_S2_5,
+  HINTS_S2,
+  HINTS_S2_1,
+  HINTS_S2_2,
+  HINTS_S2_3,
+  HINTS_S2_5,
+} from "./fixturesS2";
 
 export interface FixtureEntry<T> {
   data: T;
@@ -523,6 +536,66 @@ function seedS2Draft(): void {
 
 // ---------- fixture 注册表 ----------
 
+// ---------- U6：S2 系列时间线 fixture 的数据种子辅助 ----------
+
+/** S2 会话页的输入区草稿种子（附件 chip 复刻设计稿）。 */
+function seedS2ComposerDraft(text: string, withAttachments: boolean): void {
+  useDraftStore.setState({
+    drafts: {
+      [DRAFT_KEY_BLANK]: {
+        text,
+        attachments: withAttachments
+          ? [
+              { name: "notes.txt", uri: "file:///uploads/staging/notes.txt", size: 12288 },
+              { name: "payment-spec.pdf", uri: "file:///uploads/staging/payment-spec.pdf", size: 356352 },
+            ]
+          : [],
+        provider: "opencode",
+        agent: null,
+        thoughtLevel: "high",
+        template: "dev-pipeline",
+        workdir: "~/Projects/conductor",
+        updatedAt: Date.now(),
+      },
+    },
+  });
+}
+
+/** 侧栏 cs_dev_pipeline 条目：active_turn 决定圆点（running 橙 / 终态快照保持高亮）。 */
+function s2SessionWith(activeTurn: import("../lib/api/types").Turn | null): import("../lib/api/types").SessionItem {
+  return {
+    session_id: "cs_dev_pipeline",
+    title: "dev-pipeline: 支付模块重构",
+    default_provider: "opencode",
+    default_workdir: "~/Projects/conductor",
+    created_at: "2026-10-25T13:58:00",
+    updated_at: "2026-10-25T14:02:11",
+    active_turn: activeTurn,
+  };
+}
+
+/** S2 系列侧栏会话（替换 cs_dev_pipeline 的 active_turn，其余复用 U5 数据）。 */
+function s2Sessions(activeTurn: import("../lib/api/types").Turn | null): Record<string, import("../lib/api/types").SessionItem[]> {
+  const base = FIXTURE_S2_SESSIONS.srv_local.filter((item) => item.session_id !== "cs_dev_pipeline");
+  return {
+    ...FIXTURE_S2_SESSIONS,
+    srv_local: [s2SessionWith(activeTurn), ...base],
+  };
+}
+
+/** 双栏收起（S2.5 布局 C 状态，面板折叠按服务器记忆）。 */
+function seedPanelsCollapsed(): void {
+  usePanelsStore.setState({
+    byServer: {
+      srv_local: { sidebarCollapsed: true, inspectorCollapsed: true, terminalOpen: false },
+    },
+  });
+}
+
+const S2_ACTIVE_RUNNING = makeTurn({ turn_id: "tn_01J9X4KM", status: "running", template_name: "dev-pipeline", template_version: 3 });
+const S2_ACTIVE_COMPLETED = makeTurn({ turn_id: "tn_01J9X4KM", status: "completed", template_name: "dev-pipeline", template_version: 3, duration_ms: 252000, finished_at: "2026-10-25T14:06:23" });
+const S2_ACTIVE_FAILED = makeTurn({ turn_id: "tn_01J9X4KM", status: "failed", template_name: "dev-pipeline", template_version: 3, error_code: "output_format_error", duration_ms: 21300, finished_at: "2026-10-25T14:02:32" });
+
 const FIXTURES: Record<FixtureName, () => FixtureEntry<unknown>> = {
   about: () => ({
     // health 供外壳顶栏版本号 / chips 状态点；info 是版本卡本体数据
@@ -645,10 +718,100 @@ const FIXTURES: Record<FixtureName, () => FixtureEntry<unknown>> = {
         usage: { input: 12400, output: 3100 },
       },
       composerPlaceholder: "Type the first message… ⏎ send creates the session",
+      timeline: null,
     } satisfies ConsoleFixture,
     apply: () => {
       seedServersU4();
       seedS2Draft();
+    },
+  }),
+  // ---------- U6：S2 任务执行台五个状态变体 ----------
+  // 时间线数据 + UI 默认值在 fixturesS2.ts；侧栏会话的 active_turn 按状态替换
+  //（决定圆点与输入区按钮），输入区草稿复刻设计稿附件 chip。
+  s2: () => ({
+    data: {
+      health: FIXTURE_HEALTH_U4,
+      sessionsByServer: s2Sessions(S2_ACTIVE_RUNNING),
+      metadata: FIXTURE_S2_METADATA,
+      templates: FIXTURE_S2_TEMPLATES,
+      draft: null,
+      draftTemplateChip: null,
+      inspector: null,
+      composerPlaceholder: null,
+      timeline: { ...FIXTURE_S2, hints: HINTS_S2 },
+    } satisfies ConsoleFixture,
+    apply: () => {
+      seedServersU4();
+      seedS2ComposerDraft("", true);
+    },
+  }),
+  "s2-1": () => ({
+    data: {
+      health: FIXTURE_HEALTH_U4,
+      sessionsByServer: s2Sessions(S2_ACTIVE_RUNNING),
+      metadata: FIXTURE_S2_METADATA,
+      templates: FIXTURE_S2_TEMPLATES,
+      draft: null,
+      draftTemplateChip: null,
+      inspector: null,
+      composerPlaceholder: null,
+      timeline: { ...FIXTURE_S2_1, hints: HINTS_S2_1 },
+    } satisfies ConsoleFixture,
+    apply: () => {
+      seedServersU4();
+      seedS2ComposerDraft("把 README 安装章节也一并更新", false);
+    },
+  }),
+  "s2-2": () => ({
+    data: {
+      health: FIXTURE_HEALTH_U4,
+      sessionsByServer: s2Sessions(S2_ACTIVE_COMPLETED),
+      metadata: FIXTURE_S2_METADATA,
+      templates: FIXTURE_S2_TEMPLATES,
+      draft: null,
+      draftTemplateChip: null,
+      inspector: null,
+      composerPlaceholder: null,
+      timeline: { ...FIXTURE_S2_2, hints: HINTS_S2_2 },
+    } satisfies ConsoleFixture,
+    apply: () => {
+      seedServersU4();
+      seedS2ComposerDraft("", true);
+    },
+  }),
+  "s2-3": () => ({
+    data: {
+      health: FIXTURE_HEALTH_U4,
+      sessionsByServer: s2Sessions(S2_ACTIVE_FAILED),
+      metadata: FIXTURE_S2_METADATA,
+      templates: FIXTURE_S2_TEMPLATES,
+      draft: null,
+      draftTemplateChip: null,
+      inspector: null,
+      composerPlaceholder: null,
+      timeline: { ...FIXTURE_S2_3, hints: HINTS_S2_3 },
+    } satisfies ConsoleFixture,
+    apply: () => {
+      seedServersU4();
+      seedS2ComposerDraft("", true);
+    },
+  }),
+  "s2-5": () => ({
+    data: {
+      health: FIXTURE_HEALTH_U4,
+      sessionsByServer: s2Sessions(S2_ACTIVE_RUNNING),
+      metadata: FIXTURE_S2_METADATA,
+      templates: FIXTURE_S2_TEMPLATES,
+      draft: null,
+      draftTemplateChip: null,
+      inspector: null,
+      composerPlaceholder: null,
+      timeline: { ...FIXTURE_S2_5, hints: HINTS_S2_5 },
+    } satisfies ConsoleFixture,
+    apply: () => {
+      seedServersU4();
+      seedS2ComposerDraft("", true);
+      seedPanelsCollapsed();
     },
   }),
 };

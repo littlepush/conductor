@@ -1,0 +1,229 @@
+// S2 消息时间线容器（design-spec §一.3：消息事件平级排列，turn 为组按序平铺）：
+// - 多 turn 时每组带折叠行（S2.5：TURN #n + status + jobs 数 + duration +
+//   prompt_summary；展开行 = TURN #n · status · turn_id）；
+// - 组内条目按 buildItems 装配结果平铺（user / job 卡 / formatter / tool / artifact /
+//   FINAL RESPONSE / TURN FAILED）；
+// - 组尾：等待人工 → Human Banner（在 QUEUED 区之后，S2 定稿图序）；
+// - 列尾：QueueSection（排队区在输入区上方）。
+// 滚动行为：流式期间贴底跟随（用户在底部时才自动滚）。
+
+import { memo, useEffect, useRef } from "react";
+
+import { Icon } from "../../../components/icons";
+import type { ServerEntry } from "../../../lib/api/types";
+import { buildItems, foldInfo, type SessionTimeline, type TurnTimeline } from "./model";
+import { HumanBanner } from "./HumanBanner";
+import { JobCard } from "./JobCard";
+import { MsgUser } from "./MsgUser";
+import { QueueSection } from "./QueueSection";
+import { ArtifactRow, FormatterRow, ToolCallRow } from "./rows";
+import { useTimelineStore, timelineNow } from "./store";
+import { FinalResponse, TurnFailed } from "./TurnEnd";
+import styles from "./Timeline.module.css";
+
+interface TimelineProps {
+  server: ServerEntry;
+  sessionId: string;
+  timeline: SessionTimeline;
+  draftKey: string;
+  onQueueChanged: () => void;
+  onError: (message: string) => void;
+}
+
+/** 折叠行 / 展开行头（多 turn 时分组用）。 */
+function TurnHeader({
+  entry,
+  index,
+  serverId,
+  sessionId,
+}: {
+  entry: TurnTimeline;
+  index: number;
+  serverId: string;
+  sessionId: string;
+}) {
+  const toggle = useTimelineStore((s) => s.toggleTurn);
+  const info = foldInfo(entry, index + 1);
+  const statusTone =
+    entry.turn.status === "failed" || entry.turn.status === "error"
+      ? styles.statusErr
+      : entry.turn.status === "waiting_human"
+        ? styles.statusWarn
+        : entry.turn.status === "running" || entry.turn.status === "pending"
+          ? styles.statusRunning
+          : styles.statusOk;
+
+  return (
+    <button
+      type="button"
+      className={styles.turnHeader}
+      onClick={() => toggle(serverId, sessionId, entry.turn.turn_id)}
+    >
+      {entry.collapsed ? (
+        <>
+          <span className={styles.turnTitle}>TURN #{info.index}</span>
+          <span className={`${styles.turnStatus} ${statusTone}`}>· {info.status}</span>
+          <span className={styles.turnMeta}>
+            · {info.jobCount} jobs
+            {info.durationText && <span> · {info.durationText}</span>}
+          </span>
+          {info.promptSummary && <span className={styles.turnPrompt}>{info.promptSummary}</span>}
+          <span className={styles.turnChevron}>
+            <Icon name="chevron-right" size={12} />
+          </span>
+        </>
+      ) : (
+        <>
+          <span className={styles.turnTitle}>TURN #{info.index}</span>
+          <span className={`${styles.turnStatus} ${statusTone}`}>· {info.status}</span>
+          <span className={styles.turnMeta}>· {entry.turn.turn_id}</span>
+          <span className={styles.turnChevron}>
+            <Icon name="chevron-down" size={12} />
+          </span>
+        </>
+      )}
+    </button>
+  );
+}
+
+/** 单个 turn 组的平铺条目。 */
+function TurnItems({
+  server,
+  sessionId,
+  entry,
+}: {
+  server: ServerEntry;
+  sessionId: string;
+  entry: TurnTimeline;
+}) {
+  const now = useTimelineStore((s) => timelineNow(s));
+  const downloadArtifacts = useTimelineStore((s) => s.uiHints.downloadArtifacts);
+  const items = buildItems(entry);
+  return (
+    <>
+      {items.map((item) => {
+        switch (item.kind) {
+          case "user":
+            return <MsgUser key={`u${item.message.id}`} message={item.message} />;
+          case "job":
+            return <JobCard key={`j${item.job.job_id}`} item={item} now={now} />;
+          case "formatter":
+            return <FormatterRow key={`f${item.job.job_id}`} job={item.job} ordinal={item.ordinal} />;
+          case "tool":
+            return (
+              <ToolCallRow
+                key={`t${item.tool.tool_call_id}`}
+                server={server}
+                sessionId={sessionId}
+                turnId={entry.turn.turn_id}
+                tool={item.tool}
+              />
+            );
+          case "artifact":
+            return (
+              <ArtifactRow
+                key={`a${item.artifact.name}`}
+                artifact={item.artifact}
+                actionIcon={downloadArtifacts.includes(item.artifact.name) ? "download" : "eye"}
+              />
+            );
+          case "final":
+            return <FinalResponse key="final" item={item} />;
+          case "turnError":
+            return <TurnFailed key="failed" item={item} />;
+        }
+      })}
+    </>
+  );
+}
+
+function TimelineInner({ server, sessionId, timeline, draftKey, onQueueChanged, onError }: TimelineProps) {
+  const viewportRef = useRef<HTMLDivElement>(null);
+  const stickToBottom = useRef(true);
+  const order = timeline.order;
+  const multiTurn = order.length > 1;
+
+  // 等待人工的横幅数据：取最新非终态 turn 的 waiting_request（api.md §4.2f）
+  const waitingEntry = (() => {
+    for (let i = order.length - 1; i >= 0; i -= 1) {
+      const entry = timeline.turns[order[i]];
+      if (entry?.turn.waiting_request) {
+        return entry;
+      }
+      if (entry && !["completed", "failed", "cancelled"].includes(entry.turn.status)) {
+        return null;
+      }
+    }
+    return null;
+  })();
+  const waitingJob = waitingEntry?.jobs.find((job) => job.status === "waiting_human") ?? null;
+  const request = waitingJob?.waiting_request ?? waitingEntry?.turn.waiting_request ?? null;
+  const waitKind = waitingJob?.wait_kind ?? waitingEntry?.turn.wait_kind ?? null;
+
+  // 贴底跟随：用户上翻后停住，回到底部附近恢复
+  const handleScroll = () => {
+    const el = viewportRef.current;
+    if (!el) {
+      return;
+    }
+    stickToBottom.current = el.scrollHeight - el.scrollTop - el.clientHeight < 40;
+  };
+
+  const lastKey = order[order.length - 1] ?? "";
+  const lastItemCount = timeline.turns[lastKey] ? buildItems(timeline.turns[lastKey]).length : 0;
+  useEffect(() => {
+    const el = viewportRef.current;
+    if (el && stickToBottom.current) {
+      el.scrollTop = el.scrollHeight;
+    }
+    // lastItemCount / queue 变化即可能长内容
+  }, [lastKey, lastItemCount, timeline.queue.length]);
+
+  return (
+    <div className={`${styles.timeline} overlay-scroll`} ref={viewportRef} onScroll={handleScroll}>
+      <div className={styles.contentCol}>
+        {order.map((turnId, index) => {
+          const entry = timeline.turns[turnId];
+          if (!entry) {
+            return null;
+          }
+          return (
+            <section key={turnId} className={styles.turnGroup}>
+              {multiTurn && (
+                <TurnHeader entry={entry} index={index} serverId={server.id} sessionId={sessionId} />
+              )}
+              {!entry.collapsed && <TurnItems server={server} sessionId={sessionId} entry={entry} />}
+            </section>
+          );
+        })}
+
+        {timeline.queue.length > 0 && (
+          <QueueSection
+            server={server}
+            sessionId={sessionId}
+            queue={timeline.queue}
+            draftKey={draftKey}
+            onChanged={onQueueChanged}
+            onError={onError}
+          />
+        )}
+
+        {waitingEntry && request && (
+          <HumanBanner
+            server={server}
+            sessionId={sessionId}
+            turnId={waitingEntry.turn.turn_id}
+            request={request}
+            requestId={waitingEntry.humanRequestId}
+            waitKind={waitKind}
+            stepLabel={waitingJob?.step_id ?? null}
+            onSubmitted={onQueueChanged}
+            onError={onError}
+          />
+        )}
+      </div>
+    </div>
+  );
+}
+
+export const Timeline = memo(TimelineInner);

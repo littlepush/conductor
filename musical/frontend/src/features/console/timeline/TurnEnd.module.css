@@ -1,0 +1,58 @@
+/* TurnEnd：FINAL RESPONSE（最终交付 = accent 描边，design-tokens §五）与
+   TURN FAILED（失败 = err 描边）卡。 */
+
+.card {
+  background: var(--bg-panel);
+  border: 1px solid transparent;
+  border-radius: 3px;
+  padding: 12px 14px;
+}
+
+.cardFinal {
+  border-color: var(--accent);
+}
+
+.cardFailed {
+  border-color: var(--err);
+}
+
+.label {
+  font-family: var(--font-mono);
+  font-size: 10px;
+  font-weight: 700;
+  letter-spacing: 2px;
+  color: var(--accent);
+  margin-bottom: 8px;
+}
+
+.response {
+  color: var(--text-primary);
+  white-space: pre-wrap;
+  word-break: break-word;
+}
+
+.artifact {
+  margin-top: 8px;
+}
+
+.failedLabel {
+  font-family: var(--font-mono);
+  font-size: 10px;
+  font-weight: 700;
+  letter-spacing: 2px;
+  color: var(--err);
+  margin-bottom: 8px;
+}
+
+.failedMessage {
+  color: var(--text-primary);
+  white-space: pre-wrap;
+  word-break: break-word;
+}
+
+.failedHint {
+  margin-top: 6px;
+  font-family: var(--font-mono);
+  font-size: 10px;
+  color: var(--text-dim);
+}

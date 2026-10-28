@@ -132,6 +132,14 @@
   color: var(--warn);
 }
 
+.statusTextWarn {
+  color: var(--warn);
+}
+
+.statusTextErr {
+  color: var(--err);
+}
+
 /* ⋯ 菜单壳（浮层；四动作 U6 落地，本期禁用态按设计稿呈现） */
 .menuTrigger {
   position: relative;
@@ -162,10 +170,109 @@
   background: transparent;
   font-family: var(--font-mono);
   font-size: 11px;
-  color: var(--text-dim);
+  color: var(--text-secondary);
   text-align: left;
-  cursor: default;
+  cursor: pointer;
+}
+
+.menuItem:hover:not(:disabled) {
+  background: var(--accent-soft);
+  color: var(--text-primary);
+}
+
+.menuItem:disabled {
   opacity: 0.55;
+  cursor: default;
+}
+
+.menuItemDanger,
+.menuItemDanger:hover:not(:disabled) {
+  color: var(--err);
+}
+
+.menuError {
+  padding: 6px 10px;
+  font-family: var(--font-mono);
+  font-size: 10px;
+  color: var(--err);
+}
+
+.renameRow {
+  display: flex;
+  gap: 6px;
+  padding: 4px 6px;
+}
+
+.renameInput {
+  flex: 1;
+  min-width: 0;
+  height: 26px;
+  padding: 0 8px;
+  background: var(--bg-inset);
+  border: 1px solid var(--border-strong);
+  border-radius: 3px;
+  color: var(--text-primary);
+  font-family: var(--font-body), var(--font);
+  font-size: 12px;
+}
+
+.renameInput:focus {
+  outline: none;
+}
+
+.renameSave {
+  height: 26px;
+  padding: 0 10px;
+  border: none;
+  border-radius: 3px;
+  background: var(--accent);
+  font-family: var(--font-mono);
+  font-size: 10px;
+  font-weight: 700;
+  color: var(--bg-base);
+  cursor: pointer;
+}
+
+.renameSave:disabled {
+  opacity: 0.4;
+  cursor: default;
+}
+
+.confirmRow {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 8px 10px;
+  font-family: var(--font-mono);
+  font-size: 10.5px;
+}
+
+.confirmText {
+  flex: 1;
+  color: var(--err);
+}
+
+.confirmYes,
+.confirmNo {
+  height: 22px;
+  padding: 0 10px;
+  border-radius: 3px;
+  font-family: var(--font-mono);
+  font-size: 10px;
+  font-weight: 700;
+  cursor: pointer;
+}
+
+.confirmYes {
+  border: none;
+  background: var(--err);
+  color: var(--bg-base);
+}
+
+.confirmNo {
+  border: 1px solid var(--border-strong);
+  background: transparent;
+  color: var(--text-secondary);
 }
 
 .menuHint {

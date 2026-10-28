@@ -160,9 +160,10 @@ export interface ToolCall {
   turn_id: string;
   tool_call_id: string;
   session_id: string;
-  title: string;
-  name: string;
-  kind: string;
+  /** 标题 / 名称 / 类型：baton 未上报时可为 null（podium 原样透传） */
+  title: string | null;
+  name: string | null;
+  kind: string | null;
   action: string;
   targets: unknown;
   status: string;
