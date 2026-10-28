@@ -135,6 +135,71 @@ async def wait_terminal(store: Store, turn_id: str) -> dict:
 
 
 @pytest.mark.asyncio
+async def test_declared_wait_fills_waiting_request(store) -> None:
+    """declared 等待写入 waiting_request_json：title = 步骤 config 摘要、
+    options = marker 枚举（api.md §4.2d/§4.2f 契约；U9 缺陷归位）。"""
+    turn_id = new_turn_id()
+    await make_turn(store, turn_id)
+    template = gate_template()
+    task, engine = await run_engine(store, template, turn_id)
+    job = await wait_for_waiting(store, turn_id)
+    payload = json.loads(job["waiting_request_json"])
+    assert payload["kind"] == "verdict"
+    assert payload["title"] == "等待人工确认"  # 步骤 config 摘要
+    assert payload["description"] == ""
+    assert payload["options"] == ["通过", "驳回"]  # marker pattern 枚举
+    # 对外呈现（job 帧 / jobs API 同源）：四字段对象，不带 request_id
+    from podium.serializers import job_to_api
+
+    api = job_to_api(job)
+    assert api["waiting_request"] == {
+        "kind": "verdict",
+        "title": "等待人工确认",
+        "description": "",
+        "options": ["通过", "驳回"],
+    }
+    # 正常提交收尾，不留悬挂任务
+    job_id = await materialize_submission(
+        store,
+        turn_id,
+        text="同意发布",
+        verdict="通过",
+        contract=template["steps"]["gate"]["output"],
+    )
+    assert engine.resolve_human_input(turn_id, {"text": "同意发布", "verdict": "通过"})
+    await asyncio.wait_for(task, timeout=5)
+    row = await store.get_turn(turn_id)
+    assert row["status"] == "completed"
+    assert job_id == job["job_id"]
+
+
+@pytest.mark.asyncio
+async def test_declared_wait_without_contract_is_free_text(store) -> None:
+    """未声明 marker 契约的 human 步骤：kind = "input"、options 为空，
+    客户端渲染纯文本提交（verdict 仍不允许提交，端点校验不变）。"""
+    turn_id = new_turn_id()
+    await make_turn(store, turn_id)
+    template = gate_template(
+        entry="note",
+        steps={"note": {"type": "human", "config": "请写明诉求"}},
+        transitions=[{"from": "note", "when": {"status": "completed"}, "to": None}],
+    )
+    task, engine = await run_engine(store, template, turn_id)
+    job = await wait_for_waiting(store, turn_id)
+    payload = json.loads(job["waiting_request_json"])
+    assert payload["kind"] == "input"
+    assert payload["title"] == "请写明诉求"
+    assert payload["options"] == []
+    await materialize_submission(
+        store, turn_id, text="请自动修复登录问题", verdict=None, contract=None
+    )
+    assert engine.resolve_human_input(turn_id, {"text": "请自动修复登录问题", "verdict": None})
+    await asyncio.wait_for(task, timeout=5)
+    row = await store.get_turn(turn_id)
+    assert row["status"] == "completed"
+
+
+@pytest.mark.asyncio
 async def test_human_wait_submit_complete(store) -> None:
     """等待 → 提交 → completed：契约值 = verdict、物化消息、转移放行。"""
     turn_id = new_turn_id()

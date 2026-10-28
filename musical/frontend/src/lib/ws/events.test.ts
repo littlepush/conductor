@@ -54,4 +54,22 @@ describe("EventDeduper", () => {
     deduper.mergeBackfill([event(1, "e1")]);
     expect(deduper.mergeBackfill([event(1, "e1")])).toEqual([]);
   });
+
+  it("seen 集合 FIFO 封顶：最老 id 被挤出后重发只多收一次（幂等）", () => {
+    const deduper = new EventDeduper();
+    // 注满上限（10000）：e0 最老
+    for (let i = 0; i < 10000; i += 1) {
+      deduper.noteLive(`e${i}`);
+    }
+    expect(deduper.size).toBe(10000);
+    expect(deduper.has("e0")).toBe(true);
+    // 再来一条：e0 被挤出，集合大小不回涨
+    expect(deduper.noteLive("e_new")).toBe(true);
+    expect(deduper.size).toBe(10000);
+    expect(deduper.has("e0")).toBe(false);
+    expect(deduper.has("e1")).toBe(true);
+    // 被挤出的 e0 重发 → 当成新事件多收一次（消费方按键更新，无害）
+    expect(deduper.noteLive("e0")).toBe(true);
+    expect(deduper.size).toBe(10000);
+  });
 });

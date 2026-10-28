@@ -553,17 +553,20 @@ class Store:
         conversation: str | None = None,
         thought_level: str | None = None,
         wait_kind: str | None = None,
+        waiting_request_json: str | None = None,
     ) -> None:
         """插入 job 行（pending 起步；prompt 原文存 JSON，复现依据）。
 
         wait_kind 只在等待中的 job 上有值（declared = 模板声明的人工步骤
-        等待；agent_question = agent 请求暂停）。
+        等待；agent_question = agent 请求暂停）；waiting_request_json 同
+        理——等待中的人工请求原文（declared 路径由引擎从步骤 config 与
+        marker 契约合成，agent_question 路径由 baton 事件原文写入）。
         """
         await self._conn.execute(
             "INSERT INTO jobs(job_id, turn_id, session_id, kind, step_id, iteration,"
             " seq, provider, agent, workdir, conversation, thought_level, prompt_json,"
-            " status, created_at, wait_kind)"
-            " VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+            " status, created_at, wait_kind, waiting_request_json)"
+            " VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
             (
                 job_id,
                 turn_id,
@@ -581,6 +584,7 @@ class Store:
                 status,
                 created_at,
                 wait_kind,
+                waiting_request_json,
             ),
         )
         await self._commit()

@@ -63,6 +63,16 @@ export function Composer({ server, session, draftKey }: ComposerProps) {
   const fileInputRef = useRef<HTMLInputElement>(null);
   const textareaRef = useRef<HTMLTextAreaElement>(null);
 
+  // 语音输入是纯浏览器端能力（差距分析只记录、本期不实施）：浏览器完全
+  // 不具备语音能力（无 getUserMedia 也无语音识别 API）时按 U9 走查要求
+  // 隐藏麦克风图标；具备能力但功能未实施，点击仍提示不可用（U9 走查确认项）
+  const voiceCapable = Boolean(
+    typeof navigator !== "undefined" &&
+      ((typeof navigator.mediaDevices?.getUserMedia === "function") ||
+        "SpeechRecognition" in window ||
+        "webkitSpeechRecognition" in window),
+  );
+
   const fx = useFixture<ConsoleFixture>();
   const fixtureMetadata = fx.kind === "on" ? (fx.data.metadata ?? null) : null;
   const fixtureTemplates = fx.kind === "on" ? (fx.data.templates ?? null) : null;
@@ -362,15 +372,17 @@ export function Composer({ server, session, draftKey }: ComposerProps) {
               }}
             />
             <IconButton icon="paperclip" size={15} label="Attach files" onClick={() => fileInputRef.current?.click()} />
-            <IconButton
-              icon="mic"
-              size={15}
-              label="Voice input"
-              onClick={() => {
-                setVoiceHint(true);
-                window.setTimeout(() => setVoiceHint(false), 3000);
-              }}
-            />
+            {voiceCapable && (
+              <IconButton
+                icon="mic"
+                size={15}
+                label="Voice input"
+                onClick={() => {
+                  setVoiceHint(true);
+                  window.setTimeout(() => setVoiceHint(false), 3000);
+                }}
+              />
+            )}
             <span className={styles.sendSlot}>
               {buttonState === "stop" ? (
                 <button

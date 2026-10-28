@@ -11,15 +11,33 @@
 import type { StoredEvent } from "../api/types";
 
 export class EventDeduper {
+  // seen 集合上限：FIFO 封顶。长会话的 event_id 无限增长会把集合顶成内存
+  // 泄漏；到达上限后最老的 id 被挤出——补洞 / 重连重发到被挤出的远古 id
+  // 会被当成新事件多收一次，而消费方对事件帧是按键更新（tool_call 按
+  // tool_call_id 快照、chunk 按消息累积、human_request 按 request_id），
+  // 多收一次幂等无害（U2 审阅结论）。
+  private static readonly SEEN_CAP = 10000;
+
   private readonly seen = new Set<string>();
   private maxSeq = 0;
+
+  /** 登记一条 event_id：超过上限时挤出最老的一条（Set 迭代序 = 插入序）。 */
+  private addSeen(eventId: string): void {
+    this.seen.add(eventId);
+    if (this.seen.size > EventDeduper.SEEN_CAP) {
+      const oldest = this.seen.values().next().value;
+      if (oldest !== undefined) {
+        this.seen.delete(oldest);
+      }
+    }
+  }
 
   /** 登记一条实时帧事件：event_id 已见过返回 false（重复帧安静丢弃）。 */
   noteLive(eventId: string): boolean {
     if (this.seen.has(eventId)) {
       return false;
     }
-    this.seen.add(eventId);
+    this.addSeen(eventId);
     return true;
   }
 
@@ -39,7 +57,7 @@ export class EventDeduper {
       if (this.seen.has(event.event_id)) {
         continue;
       }
-      this.seen.add(event.event_id);
+      this.addSeen(event.event_id);
       fresh.push(event);
     }
     this.maxSeq = batchMax;

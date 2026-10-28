@@ -112,6 +112,34 @@ def waiting_request_payload(
     }
 
 
+def declared_waiting_request(step: dict) -> dict:
+    """declared 等待（模板声明的人工步骤）的 waiting_request 载荷。
+
+    没有 baton 进程与请求事件，请求原文由步骤配置合成：
+
+    - title 取步骤 config 摘要（human 步骤的说明文字，如「请写明诉求」）；
+    - 声明了 marker 输出契约时 options 取枚举值（pattern 按 | 拆分），
+      kind = "verdict"（客户端据此渲染结论选项）；未声明契约时
+      options 为空、kind = "input"（纯自由文本提交）；
+    - request_id 留空字符串——declared 等待没有 baton 侧请求标识，
+      对外呈现也不带这个字段（见 waiting_request_view）。
+    """
+    contract = step.get("output")
+    options: list[str] = []
+    if isinstance(contract, dict) and contract.get("type") == "marker":
+        options = [
+            part.strip() for part in str(contract.get("pattern", "")).split("|") if part.strip()
+        ]
+    title = str(step.get("config") or "").strip()
+    return waiting_request_payload(
+        request_id="",
+        kind="verdict" if options else "input",
+        title=title,
+        description="",
+        options=options,
+    )
+
+
 def waiting_request_view(payload: dict | None) -> dict | None:
     """等待中的人工请求对外呈现的形态（客户端据此渲染提问界面）。
 

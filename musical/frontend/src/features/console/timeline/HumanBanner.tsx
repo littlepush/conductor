@@ -3,7 +3,10 @@
 // 头部：手掌图标 + 类型 + 请求编号（右侧 dim 注记：request_id · wait_kind）；
 // 标题、说明文字、选项按钮。提交闭环（api.md §5 human-input）：
 // - agent_question：{choice}（必属于 options），提交后 job 回 running；
-// - declared：{text, verdict?}（自由文本 + 可选契约结论），提交后 job completed。
+// - declared + marker 契约：{text, verdict}（意见全文 + 结论选项，两者必填），
+//   提交后 job completed；declared 无契约：{text} 纯自由文本。
+// declared 等待的 waiting_request 由服务端从步骤 config 与 marker 枚举合成
+//（api.md §4.2d；podium U9 缺陷归位后 kind = "verdict" / "input"）。
 
 import { memo, useState } from "react";
 
@@ -16,8 +19,8 @@ interface HumanBannerProps {
   server: ServerEntry;
   sessionId: string;
   turnId: string;
-  /** 等待中的人工请求原文（agent_question 必有；declared 等待当前服务端
-   * 不填该字段——api.md §4.2d/§4.2f 与实现不符，已留档反馈——此时为 null，
+  /** 等待中的人工请求原文（agent_question 为问题原文；declared 为步骤
+   * config 摘要 + marker 枚举选项；老服务端可能不填该字段，此时为 null，
    * 横幅退化为纯文本提交壳，不虚构标题与选项） */
   request: WaitingRequest | null;
   /** human_request 事件的 request_id（declared 等待为 null，不渲染该段） */
@@ -45,18 +48,19 @@ function HumanBannerInner({
   const [submitting, setSubmitting] = useState(false);
 
   const isQuestion = request !== null && (request.kind === "question" || waitKind === "agent_question");
+  // declared + marker 契约：options = 结论枚举，渲染选项 + 意见输入
+  const isVerdict = request !== null && !isQuestion && request.options.length > 0;
 
-  const submit = (value: string | null) => {
+  const submit = (verdict: string | null) => {
     if (submitting) {
       return;
     }
+    const trimmed = text.trim();
+    if (isVerdict && (!trimmed || !verdict)) {
+      return; // 契约步骤：意见全文与结论选项都必填（服务端同样 400 兜底）
+    }
     setSubmitting(true);
-    // declared（无请求原文）：只送 text；agent_question：choice 必属于 options
-    const body = request
-      ? isQuestion
-        ? { choice: value ?? "" }
-        : { text: value ?? text.trim() }
-      : { text: value ?? text.trim() };
+    const body = isQuestion ? { choice: verdict ?? "" } : { text: trimmed, ...(verdict ? { verdict } : {}) };
     submitHumanInput(server, sessionId, turnId, body)
       .then(() => {
         onSubmitted();
@@ -103,28 +107,47 @@ function HumanBannerInner({
           ))}
         </div>
       ) : (
-        <div className={styles.textRow}>
-          <input
-            className={styles.textInput}
-            value={text}
-            placeholder={request ? "Type the instruction…" : "Type your input…"}
-            disabled={submitting}
-            onChange={(event) => setText(event.target.value)}
-            onKeyDown={(event) => {
-              if (event.key === "Enter" && text.trim()) {
-                submit(null);
-              }
-            }}
-          />
-          <button
-            type="button"
-            className={styles.submit}
-            disabled={submitting || !text.trim()}
-            onClick={() => submit(null)}
-          >
-            SUBMIT
-          </button>
-        </div>
+        <>
+          {isVerdict && (
+            <div className={styles.options}>
+              {request.options.map((option) => (
+                <button
+                  key={option}
+                  type="button"
+                  className={`${styles.option} ${choice === option ? styles.optionActive : ""}`}
+                  disabled={submitting}
+                  onClick={() => {
+                    setChoice((current) => (current === option ? null : option));
+                  }}
+                >
+                  {option}
+                </button>
+              ))}
+            </div>
+          )}
+          <div className={styles.textRow}>
+            <input
+              className={styles.textInput}
+              value={text}
+              placeholder={request ? "Type the instruction…" : "Type your input…"}
+              disabled={submitting}
+              onChange={(event) => setText(event.target.value)}
+              onKeyDown={(event) => {
+                if (event.key === "Enter" && text.trim() && (!isVerdict || choice)) {
+                  submit(choice);
+                }
+              }}
+            />
+            <button
+              type="button"
+              className={styles.submit}
+              disabled={submitting || !text.trim() || (isVerdict && !choice)}
+              onClick={() => submit(choice)}
+            >
+              SUBMIT
+            </button>
+          </div>
+        </>
       )}
     </div>
   );

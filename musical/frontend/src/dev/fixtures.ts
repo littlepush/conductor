@@ -696,13 +696,15 @@ const FIXTURES: Record<FixtureName, () => FixtureEntry<unknown>> = {
         ...FIXTURE_SERVERS_PAGE_BASE,
         highlightServerId: "srv_devbox",
         // 设计稿 S3.1.2：表单为 TOKEN 型（与卡片 BASIC 徽章并存，按定稿图复刻）；
-        // 探测结果只有 REST 一行——设计稿早于 §3.3-④「REST / WS 两行」定稿，
-        // ws: null 表示不渲染 WS 行（真实探测永远两行，ws 不会为 null）
+        // 探测结果 REST / WS 两行（§3.3-④ 定稿；S3.1.2 PNG 已重导出补 WS 行）
         panel: {
           mode: "edit",
           serverId: "srv_devbox",
           values: { name: "devbox", baseUrl: "https://devbox.lan:4099", authType: "token", credential: "fixture99" },
-          testResult: { rest: { ok: true, line: "✓ GET /api/health · v0.1.0 · protocol 1" }, ws: null },
+          testResult: {
+            rest: { ok: true, line: "✓ GET /api/health · v0.1.0 · protocol 1" },
+            ws: { ok: true, line: "✓ WS /ws/client · connected" },
+          },
         },
       },
     } satisfies ServersPageFixture,

@@ -1,0 +1,10 @@
+{
+  "benchmark": "designs/web/screens/S2.7-任务执行台-Terminal_dock.png",
+  "ratio": 0.04074,
+  "diffCount": 211210,
+  "budget": 0.01,
+  "deviation": 0.044,
+  "structure": "pass",
+  "threshold": 0.1,
+  "archivedAt": "2026-10-28T10:14:34.618Z"
+}

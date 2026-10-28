@@ -49,6 +49,7 @@ from podium.conductor.human_request import (
     HUMAN_REQUEST_STOP_REASON,
     ON_HUMAN_REQUEST_TERMINATE,
     WAIT_KIND_DECLARED,
+    declared_waiting_request,
     question_reply,
 )
 from podium.conductor.jobs import ActiveTurn
@@ -581,8 +582,15 @@ class Engine:
                         status="waiting_human",
                         created_at=now,
                         # 等待类型：declared = 模板声明的人工步骤等待
-                        # （没有进程，可跨重启保持；§4.4 的两类等待之一）
+                        # （没有进程，可跨重启保持；§4.4 的两类等待之一）。
+                        # 请求原文同 agent_question 路径写进
+                        # waiting_request_json（title = 步骤 config 摘要、
+                        # options = marker 枚举），客户端据此渲染完整横幅；
+                        # 见 human_request.declared_waiting_request
                         wait_kind=WAIT_KIND_DECLARED,
+                        waiting_request_json=json.dumps(
+                            declared_waiting_request(step), ensure_ascii=False
+                        ),
                     )
                     # turn 保持 running（§4.10.3：等待期间会话占用语义）
                     await self._store.update_turn(turn_id, status="running")

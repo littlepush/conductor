@@ -168,6 +168,12 @@ GET /api/sessions/{sid}/turns/{tid}/transitions    # 转移评估记录（分页
 `waiting_human`，等待人工经 `POST …/human-input` 提交输入后继续推进。
 
 - 提交协议与校验矩阵见 §5 端点表；契约值直接取 `verdict`（无文本提取）；
+- **等待期间的 `waiting_request`**（§4.2f 同名字段，等待中才有值）：declared
+  路径没有 baton 请求事件，请求原文由步骤配置合成——`title` = 步骤 `config`
+  摘要，`options` = marker 输出契约的枚举值（pattern 按 `|` 拆分），此时
+  `kind = "verdict"`；未声明契约的步骤 `options` 为空、`kind = "input"`
+  （纯自由文本提交）。客户端据此渲染完整横幅（标题 + 结论选项 + 意见输入），
+  marker 枚举不再需要前端从别处推导；
 - 人工输入物化为归因消息（role=user / origin=human），下游步骤的「上一步骤
   输出」、artifact 与 final_response 统一从该记录取值；
 - 等待期间：turn 保持 running、会话占用（无法发起新 turn，D13）；步骤级

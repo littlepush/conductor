@@ -157,8 +157,8 @@ function TimelineInner({ server, sessionId, timeline, draftKey, onQueueChanged, 
   const multiTurn = order.length > 1;
 
   // 等待人工的横幅数据：最新非终态 turn 里 status=waiting_human 的 job
-  //（declared 等待的 waiting_request 当前服务端不填——api.md §4.2d 与实现
-  // 不符，已留档反馈——横幅按 wait_kind 退化为纯文本提交壳）
+  //（declared 等待的 waiting_request 由服务端从步骤 config + marker 枚举
+  // 合成，api.md §4.2d；podium U9 缺陷归位后两种等待都有请求原文）
   const waitingEntry = (() => {
     for (let i = order.length - 1; i >= 0; i -= 1) {
       const entry = timeline.turns[order[i]];
