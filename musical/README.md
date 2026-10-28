@@ -102,15 +102,15 @@ musical/
 | hash 路由 | 页面 |
 | --- | --- |
 | `#/` | 任务执行台空白 draft 空态（S2.4） |
-| `#/session/:sid` | 任务执行台（显示会话标识，后续接 `/api/sessions/{sid}`） |
+| `#/session/:sid?server=` | 任务执行台（S2 全系列状态；server 参数携带归属服务器，缺省取当前服务器） |
 | `#/settings` | 无独立页面：**替换当前历史记录**重定向到 `#/settings/appearance`（浏览器后退不多出一步）。重定向只表示「默认打开第一个子页」，将来 settings 有了独立首页，去掉重定向挂自己的页面即可 |
-| `#/settings/appearance` | 设置中心 - 外观（S3，U3 实施：皮肤卡 ×3 + CUSTOM 禁用卡 + 密度切换） |
-| `#/settings/servers` | 设置 - 服务器管理（S3.1，U4 实施：服务器卡 + 探活/延迟/会话数/providers + CONNECT 切换 + ADD/EDIT 抽屉 + 行内删除确认 + ALL ACTIVE TURNS 聚合） |
-| `#/settings/templates` | 设置 - 模板列表（S3.2，占位，U8 实施） |
-| `#/settings/templates/:name` | 设置 - 编排画布（S3.3，占位，U8 实施） |
-| `#/settings/providers` | 设置 - Providers（S3.4，U3 实施：metadata 信封表 + REFRESH + 缓存头） |
-| `#/settings/storage` | 设置 - 存储（S3.5，U3 实施：本地键位清理 + stats 七组指标） |
-| `#/settings/about` | 设置 - 关于（S3.6，U3 实施：真实 health 的 version / protocol） |
+| `#/settings/appearance` | 设置中心 - 外观（S3：皮肤卡 ×3 + CUSTOM 禁用卡 + 密度切换） |
+| `#/settings/servers` | 设置 - 服务器管理（S3.1：服务器卡 + 探活/延迟/会话数/providers + CONNECT 切换 + ADD/EDIT 抽屉 + 行内删除确认 + ALL ACTIVE TURNS 聚合） |
+| `#/settings/templates` | 设置 - 模板列表（S3.2：字段 + NEW TEMPLATE + ✎ / 🗑 行内确认） |
+| `#/settings/templates/:name?server=` | 设置 - 编排画布（S3.3：Step Node / 转移连线 / STEP INSPECTOR 三页签 / 模板设置抽屉 / 客户端校验 / SAVE 版本自增） |
+| `#/settings/providers` | 设置 - Providers（S3.4：metadata 信封表 + REFRESH + 缓存头） |
+| `#/settings/storage` | 设置 - 存储（S3.5：本地键位清理 + stats 七组指标） |
+| `#/settings/about` | 设置 - 关于（S3.6：真实 health 的 version / protocol） |
 | `#/_dev/controls`、`#/_dev/component/<名>`、`#/_dev/page/s3-6` | 开发专用：控件预览、组件截图、定标静态壳（**仅 DEV 构建注册**，不进生产产物） |
 
 皮肤切换写浏览器本地存储（键 `conductor.skin`），存 `terminal` / `phantom` / `paper`；密度写 `conductor.density`，存 `standard` / `compact`；都通过 `<html data-skin="..." data-density="...">` 属性即时生效，服务端不参与。
@@ -156,9 +156,9 @@ REST / WS 客户端、本地存储与状态分界的实施约定，代码在 `sr
   - **粒度不同**：轮询通道不发 event 帧（§3.3-④ 轮询集本就不含 events），Basic 服务器没有时间线流式中间态，只有 3 秒粒度的快照刷新——这不是漏接线，是降级的固有形态；
 - 断线补洞（NONE / TOKEN）：重连后重新订阅，按每 turn 的 `event_id` 去重游标经 `GET …/events?after_seq=` 翻页拉齐（实时帧不推进游标，缺口由补洞填齐）；queue 帧不进补洞序列，重连后以 `GET …/queue` 快照重建。
 
-### 路由 server 参数（U5 预留，U2 不改路由）
+### 路由 server 参数（U5 起生效）
 
-会话 id（`cs_*`）由各服务器独立生成、跨服务器可能重名。定稿： `#/session/:sid?server=<serverId>`（search 参数携带归属服务器，缺省取当前服务器）；同理 `#/settings/templates/:name?server=<serverId>`。U5 实施路由改造时生效，U2 阶段路由表不变。
+会话 id（`cs_*`）由各服务器独立生成、跨服务器可能重名。定稿： `#/session/:sid?server=<serverId>`（search 参数携带归属服务器，缺省取当前服务器）；同理 `#/settings/templates/:name?server=<serverId>`。U5 已实施生效。
 
 ### S2 侧栏交互语义（U5 实施，待 U9 走查确认）
 
@@ -170,13 +170,13 @@ REST / WS 客户端、本地存储与状态分界的实施约定，代码在 `sr
 
 | 项 | 现状 | 来源 |
 | --- | --- | --- |
-| S3.1.2 探测结果单行 | 定稿图早于 §3.3-④「REST / WS 两行」定稿，fixture 按图复刻单行；真实探测永远两行 | U4 已登记（方案 §11） |
-| 会话圆点灰态 | 列表接口无「最近 turn 终态」信号，灰态不可推导；现按「无在途即绿」落地 | U5（见上节） |
-| 解剖图列内行距 = 统一密度 | S3.3.1/2/3 解剖定稿图的列内字段行距是设计工具逐行手调值，实现按统一表单密度（gap 7~8）排布（列锚与检查带几何已锁定，列底累计差 ~30 逻辑 px 由 bboxTolerance 留档）。设计二选一：① 接受统一密度（.pen 改版时解剖图重导出对齐）；② Inspector 按图逐行调行距（放弃统一密度）。 | U8 登记（calibration/u8/README §四/§五） |
+| S3.1.2 探测结果单行 | **已闭环（U9）**：定稿图早于 §3.3-④「REST / WS 两行」定稿；U9 已从 conductor-web.pen 源改版重导出（补 WS 行）并替换 `designs/web/screens/` 定稿图，fixture / 三皮肤基线 / 偏差记录同步更新（两行基准复测 1.874%，偏差线维持 2.2%） | U4 已登记（方案 §11） |
+| 会话圆点灰态 | 列表接口无「最近 turn 终态」信号，灰态不可推导；现按「无在途即绿」落地 | U5（见上节）；**列入 U9 走查确认清单** |
+| 解剖图列内行距 = 统一密度 | S3.3.1/2/3 解剖定稿图的列内字段行距是设计工具逐行手调值，实现按统一表单密度（gap 7~8）排布（列锚与检查带几何已锁定，列底累计差 ~30 逻辑 px 由 bboxTolerance 留档）。设计二选一：① 接受统一密度（.pen 改版时解剖图重导出对齐）；② Inspector 按图逐行调行距（放弃统一密度）。 | U8 登记（calibration/u8/README §四/§五）；**列入 U9 走查确认清单** |
 
 ### DEV 控制台句柄
 
-仅 DEV 构建（`import.meta.env.DEV`，不进生产产物）：`window.__conductor` 暴露 servers / draft store、REST 出口、WS 订阅与 storage 读件，供数据层手动冒烟（对真实 podium 增删服务器条目、验 localStorage 落盘）与后续里程碑的浏览器端调试。
+仅 DEV 构建（`import.meta.env.DEV`，不进生产产物）：`window.__conductor` 暴露 servers / draft / **timeline** store、**QueryClient**、REST 出口、WS 订阅与 storage 读件，供数据层手动冒烟（对真实 podium 增删服务器条目、验 localStorage 落盘）、浏览器端调试与 U9 长会话性能复核（seedSession / ingestFrame 注入合成时间线）。
 
 ## npm scripts
 
@@ -251,6 +251,26 @@ Logo 三件套与图标集的图形**一律从设计稿源文件导出**，不�
 - **visual:self 独立判定线**：自回归不复用对设计稿的通过线，统一 ≤0.1%（零漂移只允许亚像素级抖动），三皮肤任一超标即失败——皮肤间轻度串色无处藏身。超出通过线（对设计稿或对基线）必须在 MR 里走偏差清单：图名、差异、原因、是否需回流设计，经确认后方可合并；
 - **报告**：`npm run visual [-- --milestone <名>]`，报告按模式分文件（`summary.designs.json` / `summary.self.json`，互不覆盖），每图差异比例 + diff 叠层图输出到 `<仓库>/.opencode/tmp/visual/<里程碑>/`，不进版本库；
 - **visual:self**：三套皮肤（terminal / phantom / paper）对 `visual/baselines/<skin>/` 下的自身基线回归（防皮肤间串色与布局漂移），基线**入库**、跨 MR 存活；每里程碑首次合入时对该里程碑新增或变更的页面执行 `npm run visual:self -- --update` 生成或更新基线，更新必须随源码同提交，diff 报告仍落临时目录。
+- **U9 全量像素回归（2026-10-28）**：24 张页面图 + 14 张组件图全部通过（页面图按各里程碑已确认偏差线，组件图按各定标线；逐图实测占比与 diff 叠层归档 `visual/calibration/u9/`）；`visual:self` 三皮肤基线零漂移（S3.1.2 因基准重导出 + fixture 两行化，三皮肤基线按纪律同步刷新后归零）。
+
+## U9 走查留档（2026-10-28，端到端验收）
+
+一次性 playwright 脚本（`.opencode/tmp/u9-e2e/walkthrough.mjs`，不进 npm 测试工程）对真实 podium + dev 构建跑全量走查，**80/80 通过**（结果 JSON 与截图在 `.opencode/tmp/u9-e2e/`）：
+
+- **全页面 × 三皮肤 × 两密度矩阵**（9 路由 × 6 组合 = 54 项）：`<html data-skin/data-density>` 全部即时生效，三皮肤 accent 变量实测不同值（#4aff8a / #5ae0ff / #0e7a3d），刷新后经 localStorage 还原；外观页 UI 点选皮肤 / 密度无刷新即时生效。
+- **键盘走查**：S1 空白页签 ⏎ 建立草稿并关弹窗；S1 历史页签 ⏎ 打开第一条会话；Composer ⏎ 触发发送请求；declared Human Banner 输入框 ⏎ 提交。
+- **declared Human Banner 端到端**（服务端缺陷归位的真实验证）：横幅渲染 waiting_request（标题 = 步骤 config 摘要「请确认方案」、选项 = marker 枚举「通过 / 驳回」）→ 点选结论 + 意见 + ⏎ → human-input 提交 → job completed、turn 推进到 completed。
+- **离线态**：当前服务器离线时 S3.2 / S3.4 / S3.5 / S3.6 数据区一律离线提示（`deadbox offline · data unavailable` + RETRY），不展示过期数据；侧栏离线分组置灰（offlineGroup 样式 + `offline` 标注），展开后展示缓存会话条目（定稿图形态：离线分组默认收起，见 `Sidebar.tsx` isExpanded 注释）。
+- **长会话性能复核**：80 turns ×（3 jobs + 3 messages + 3 tool_calls）注入首屏渲染 145ms；3000 条 message_chunk 流式帧 burst 处理 + 渲染 134ms；滚动帧间隔与同等行数朴素文本基线同档（timeline avg 121.7ms vs plain 148.9ms，max 同为 216.7ms——headless 软件渲染的平台基线，非组件瓶颈）。**结论：时间线无卡顿，不引入虚拟滚动**；EventDeduper seen 集合已按 U2 审阅建议 FIFO 封顶 10000（被挤出的远古 id 重发只多收一次，消费方按键更新幂等无害）。
+- **发布链路端到端**：`npm run build` 产物提交 → pyinstaller（podium / baton）→ `make-release.sh` 组装 → `install.sh` 真实安装（LaunchAgent 服务注册，health 探活通过）→ 浏览器直开 `/` 跳 `/web/`，安装态冒烟 **20/20**（8 页面渲染无错误、三皮肤 × 两密度生效、生产产物无 DEV 句柄与 `#/_dev/*` 路由、侧栏真实数据点开历史会话；截图 `.opencode/tmp/u9-e2e/installed/`）→ `uninstall.sh` 卸载，服务注销、端口释放、本机恢复原状。
+- **U9 修复的真实缺陷**：探活双形态缓存撞键——S3 外壳批量探活（`{info, latencyMs}` 包装形态）与 About 页（原始 HealthInfo 形态）共用 `queryKeys.health` 同键不同形态，SPA 导航 about → 外观时缓存互相污染导致崩溃；修复为探活挂 `healthProbe` 子键（`[serverId, "health", "probe"]`），按 health 前缀的失效同时覆盖两形态。
+
+**走查确认清单（待用户确认项）**：
+
+1. 会话圆点灰态语义：列表接口无「最近 turn 终态」信号，现按「无在途即绿」落地（见「设计债」）；
+2. 解剖图统一密度决策（设计二选一，见「设计债」）；
+3. S3.1.1（ADD 态）探测结果仍为单行定稿图：真实探测永远两行（§3.3-④），与 S3.1.2 同源；本次按授权范围只重导出 S3.1.2，S3.1.1 是否同样改版重导出待确认；
+4. 语音输入图标：浏览器完全不具备语音能力（无 getUserMedia 且无语音识别 API）时隐藏；具备能力但功能未实施（差距分析只记录不实施），点击提示「voice input is not available in this browser」。
 
 ## 已知缺陷与反馈清单（待服务端 / 设计回流）
 
@@ -259,7 +279,7 @@ Logo 三件套与图标集的图形**一律从设计稿源文件导出**，不�
 
 | 登记日期 | 缺陷 | 影响面 | 建议修复（服务端） | 归位时点 | 前端兜底现状 |
 | --- | --- | --- | --- | --- | --- |
-| 2026-10-28（U6） | **declared 等待不填 waiting_request_json**：podium `conductor/engine.py` 的模板 human 步骤等待路径只置 `wait_kind=declared`，`waiting_request_json` 仅 agent_question 路径（`internal/baton_ws.py`）写入——api.md §4.2d/§4.2f「等待中的人工请求原文（问题原文与选项）」与实现不符；且 marker 契约的 verdict 枚举不经任何 API 暴露 | Human Banner 在 declared 等待下拿不到标题 / 说明 / 选项，带 marker 契约的步骤无法从界面给出 verdict（提交必 400） | declared 路径写入 waiting_request_json（title 取步骤 config 摘要、options 取 marker 枚举）；模板快照中的 marker 枚举经 turn/jobs API 暴露 | **U9 验收前归位** | `HumanBanner` 按 wait_kind 自适应：agent_question 走完整横幅（标题/说明/选项按钮），declared 退化为纯文本提交壳（`HUMAN REQUEST · step + wait_kind=declared`，不虚构标题与选项）；提交 400 时行内呈现服务端错误 |
+| 2026-10-28（U6） | **declared 等待不填 waiting_request_json**：podium `conductor/engine.py` 的模板 human 步骤等待路径只置 `wait_kind=declared`，`waiting_request_json` 仅 agent_question 路径（`internal/baton_ws.py`）写入——api.md §4.2d/§4.2f「等待中的人工请求原文（问题原文与选项）」与实现不符；且 marker 契约的 verdict 枚举不经任何 API 暴露 | Human Banner 在 declared 等待下拿不到标题 / 说明 / 选项，带 marker 契约的步骤无法从界面给出 verdict（提交必 400） | declared 路径写入 waiting_request_json（title 取步骤 config 摘要、options 取 marker 枚举）；模板快照中的 marker 枚举经 turn/jobs API 暴露 | **已归位（U9）**：engine 写入 + api.md §4.2d 补形态说明；Human Banner 恢复完整横幅（结论选项 + 意见输入，`{text, verdict}` 提交）；uv run pytest 全量回归通过；浏览器端到端实测（横幅渲染 → ⏎ 提交 → turn completed） |
 
 ## 开发流程（前端）
 
