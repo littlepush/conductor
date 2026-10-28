@@ -235,14 +235,24 @@ Logo 三件套与图标集的图形**一律从设计稿源文件导出**，不�
 - **U5 组件定标（2026-10-28，U5）**：C-Session_Item 实测地板 11.348%（通过线 = 地板 + 1pp = 12.35%）、C-Logo_Mark_40 实测地板 1.219%（通过线 2.22%）。依据与证据见 `visual/calibration/u5/README.md`；
 - **U5 偏差清单（已确认 2026-10-28，U5）**：S2.4 整改后实测 2.439%（冻结偏差线 2.7%）。审阅整改（右栏字段行距按 PNG 实测 21.5 落值、会话头 chip 链去多余复制图标并级联对位、补齐检查带）后结构断言全过（包围盒 + chip 链/页签/字段/tokens 共 12 条 band）；剩余差异为 CJK 标题字形度量（同 U4 S3.1 已确认形态）与 13–16px 英文标题的字重抗锯齿覆盖度。证据、整改记录与逐值对位见 `visual/calibration/u5/README.md`；
 - **U6 组件定标（2026-10-28，U6）**：C-Msg_User 实测地板 1.692%（通过线 2.67%）、C-Thinking_Row 5.008%（6.01%）、C-ToolCall_Row 2.854%（3.85%）、C-Artifact_Row 4.606%（5.61%）、C-Human_Banner 2.852%（3.85%）、C-Queue_Row 2.455%（3.46%）。通过线 = 地板 + 1pp 余量。证据见 `visual/calibration/u6/README.md`；
-- **U6 偏差清单（2026-10-28，U6）**：S2 实测 4.586%（冻结偏差线 4.9%）、S2.1 4.983%（5.3%）、S2.2 4.929%（5.2%）、S2.3 4.812%（5.1%）、S2.5 3.951%（4.3%）。S2 系列为全矩阵文字密度最高的页面（S2.4 的约 2.2 倍），剩余差异经逐带 diff 密度分析确认为设计工具字形度量与 Chromium 的系统性偏差（同 S2.4 已确认噪声形态按文字量同比放大），无单点热点；几何由包围盒锁定（S2.2/S2.3/S2.5 右缘锚跨基准导出抖动 2843–2851 物理 px，按目标覆盖 `bboxTolerance: 6`，缺省仍 3px 不动存量目标——run.mjs 支持 manifest per-target 覆盖，实证见 `visual/calibration/u6/README.md`）。C-Queue_Row 组件定稿图导出字号与页面口径不一致（组件图 CJK 14.5px vs 页面 11px，逐字符墨缘实测），实现按页面口径 11px，几何另由页面目标覆盖；
-- **实施反馈留档（2026-10-28，U6 真机验证）**：api.md §4.2d/§4.2f 称 waiting_request 携带「问题原文与选项」，但 **declared 等待（模板 human 步骤）服务端不填该字段**（podium `conductor/engine.py` 只置 wait_kind，waiting_request_json 仅 agent_question 路径写入），且 marker 契约的 verdict 枚举不经 API 暴露——前端对 declared 等待退化为纯文本提交壳（不虚构标题/选项，HumanBanner 按 wait_kind 自适应），待 podium 补齐后恢复完整横幅形态；
+- **U6 偏差清单（已确认 2026-10-28，U6）**：S2 实测 4.586%（冻结偏差线 4.9%）、S2.1 4.983%（5.3%）、S2.2 4.929%（5.2%）、S2.3 4.812%（5.1%）、S2.5 3.951%（4.3%）。S2 系列为全矩阵文字密度最高的页面（S2.4 的约 2.2 倍），剩余差异经逐带 diff 密度分析确认为设计工具字形度量与 Chromium 的系统性偏差（同 S2.4 已确认噪声形态按文字量同比放大），无单点热点；左/上/下三边包围盒漂移 ≤2px，几何由包围盒锁定——S2.2/S2.3/S2.5 右缘按目标覆盖 `bboxTolerance: 6`（四边实测归因：实现侧 tab » 墨缘 2848~2849，基准右缘锚互差 6px——S2/S2.1 由 tokens 值列承担 2851、S2.2/S2.3 由顶栏徽章承担 2845、S2.5 由 « 边条承担 2850，单一布局值数学上无法同时满足，缺省仍 3px 不动存量目标）。C-Queue_Row 组件定稿图导出字号与页面口径不一致（组件图 CJK 14.5px vs 页面 11px，逐字符墨缘实测），实现按页面口径 11px，几何另由页面目标覆盖；
+- **实施反馈留档（2026-10-28，U6 真机验证）**：declared 等待（模板 human 步骤）的 waiting_request 缺陷已移入「已知缺陷与反馈清单」专门小节（见下），本节不再重复；
+- **检查带纪律（2026-10-28，U6 成文）**：**bandClusters 带内墨迹噪声底实测 ≥ cluster 容差（12 物理 px）时，该目标可不声明 bands**——继续声明只会把字形度量噪声冻进断言；豁免必须满足两条：① 噪声证据留档 `visual/calibration/<里程碑>/README`（逐带 cluster 漂移的实测记录，U6 实证 9~48 逻辑 px）；② 几何改由包围盒（必要时按目标覆盖 `bboxTolerance` 并留四边实测归因）+ diff 叠层人工核对锁定。bandClusters 众数背景估计在 uniform 深底色带区会失效（terminal 底色 (10,14,10) 与纯黑重建底差 34 > INK_THRESHOLD 32，整带误判为墨——U6 C-Queue_Row 实证），修法涉及既有断言行为一律回滚，不在里程碑内改工具；
 - **设计债登记（2026-10-28，U4）**：**S3.1.2 探测结果 PNG 从 conductor-web.pen 源改版重新导出**——补 §3.3-④「REST / WS 两行」定稿的 WS 行（设计稿 PNG 早于该定稿；2026-10-28 审阅裁决：两行实现正确，fixture 复刻单行态仅为过渡，像素对比长期对着产品永不展示的单行态会失去验收意义），重导出后复测并更新该图基准与偏差线。**最迟 U9 前完成**；
 - **结构断言（几何错误兜底）**：占比线只管颜色漂移；run.mjs 对每个目标额外做非背景像素包围盒比对（四边容差 3px，U1 实测抗锯齿噪声上限；缺元素、整段错位等真几何错误 ≥8px，躲不掉）。**2026-10-28（U4 审阅整改）新增检查带 cluster 断言**：manifest 目标可声明 `bands`（水平检查带，逻辑 y 区间，可带 x 区间），带内墨迹聚成 cluster 后比对数量与重心（容差 12 物理 px = 6 逻辑 px）——全图包围盒对「内部重分布但四边不变」天然失明（S3.1 列重分布 90px 而四边全过的实证），内部几何（如 S3.1 指标列锚点 570.5/677/745.5/820.5/900.5）由检查带锁定；断言定标证据与 CJK/双色文本的排除依据见 `visual/calibration/u4/README.md`。定标时的关键证据（diff 叠层 + 判定结论）随里程碑入库 `visual/calibration/<里程碑>/` 留档，复现命令见该目录 README；
 - **几何证据纪律（2026-10-28 审阅裁定）**：几何对位证据一律来自设计稿 PNG 的像素扫描（`calibration/u4/scan-geometry.mjs` 同法入库），**禁止转抄文字文档尺寸表**；文档与 PNG 冲突以 PNG 为准并记录；
 - **visual:self 独立判定线**：自回归不复用对设计稿的通过线，统一 ≤0.1%（零漂移只允许亚像素级抖动），三皮肤任一超标即失败——皮肤间轻度串色无处藏身。超出通过线（对设计稿或对基线）必须在 MR 里走偏差清单：图名、差异、原因、是否需回流设计，经确认后方可合并；
 - **报告**：`npm run visual [-- --milestone <名>]`，报告按模式分文件（`summary.designs.json` / `summary.self.json`，互不覆盖），每图差异比例 + diff 叠层图输出到 `<仓库>/.opencode/tmp/visual/<里程碑>/`，不进版本库；
 - **visual:self**：三套皮肤（terminal / phantom / paper）对 `visual/baselines/<skin>/` 下的自身基线回归（防皮肤间串色与布局漂移），基线**入库**、跨 MR 存活；每里程碑首次合入时对该里程碑新增或变更的页面执行 `npm run visual:self -- --update` 生成或更新基线，更新必须随源码同提交，diff 报告仍落临时目录。
+
+## 已知缺陷与反馈清单（待服务端 / 设计回流）
+
+前端实施中发现的**非前端可控缺陷**，统一登记在此：影响面、建议修复、归位时点。
+不擅自修改服务端实现；归位后由对应里程碑恢复完整形态并复测。
+
+| 登记日期 | 缺陷 | 影响面 | 建议修复（服务端） | 归位时点 | 前端兜底现状 |
+| --- | --- | --- | --- | --- | --- |
+| 2026-10-28（U6） | **declared 等待不填 waiting_request_json**：podium `conductor/engine.py` 的模板 human 步骤等待路径只置 `wait_kind=declared`，`waiting_request_json` 仅 agent_question 路径（`internal/baton_ws.py`）写入——api.md §4.2d/§4.2f「等待中的人工请求原文（问题原文与选项）」与实现不符；且 marker 契约的 verdict 枚举不经任何 API 暴露 | Human Banner 在 declared 等待下拿不到标题 / 说明 / 选项，带 marker 契约的步骤无法从界面给出 verdict（提交必 400） | declared 路径写入 waiting_request_json（title 取步骤 config 摘要、options 取 marker 枚举）；模板快照中的 marker 枚举经 turn/jobs API 暴露 | **U9 验收前归位** | `HumanBanner` 按 wait_kind 自适应：agent_question 走完整横幅（标题/说明/选项按钮），declared 退化为纯文本提交壳（`HUMAN REQUEST · step + wait_kind=declared`，不虚构标题与选项）；提交 400 时行内呈现服务端错误 |
 
 ## 开发流程（前端）
 

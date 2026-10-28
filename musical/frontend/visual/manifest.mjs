@@ -256,7 +256,8 @@ export const TARGETS = [
     // 偏差导致带内 cluster 切分/重心抖动，与容差同量级，见 calibration/u6/README 证据）。
     // 几何由包围盒（bboxTolerance 覆盖跨导出锚抖动）+ 人工视觉走查锁定。
     budget: 0.01,
-    // 偏差清单（U6 定标）：实测 4.586%，冻结偏差线 4.9%。证据见 calibration/u6/。
+    // 偏差清单（已确认 2026-10-28，U6）：实测 4.586%，冻结偏差线 4.9%。
+    // 依据与证据见 visual/calibration/u6/README.md；上调须走新的偏差清单，不得直接改数值。
     deviation: 0.049,
   },
   {
@@ -266,7 +267,8 @@ export const TARGETS = [
     fixture: "s2-1",
     benchmark: "designs/web/screens/S2.1-任务执行台-running流式.png",
     budget: 0.01,
-    // 偏差清单（U6 定标）：实测 4.983%，冻结偏差线 5.3%。证据同上。
+    // 偏差清单（已确认 2026-10-28，U6）：实测 4.983%，冻结偏差线 5.3%。
+    // 依据与证据见 visual/calibration/u6/README.md；上调须走新的偏差清单，不得直接改数值。
     deviation: 0.053,
   },
   {
@@ -276,11 +278,14 @@ export const TARGETS = [
     fixture: "s2-2",
     benchmark: "designs/web/screens/S2.2-任务执行台-completed.png",
     budget: 0.01,
-    // 偏差清单（U6 定标）：实测 4.929%，冻结偏差线 5.2%。证据同上。
+    // 偏差清单（已确认 2026-10-28，U6）：实测 4.929%，冻结偏差线 5.2%。
+    // 依据与证据见 visual/calibration/u6/README.md；上调须走新的偏差清单，不得直接改数值。
     deviation: 0.052,
-    // 包围盒容差 6：右缘锚（tab » 图标墨缘）在同一 chrome 的基准导出间抖动
-    // 2843..2851（S2.2 导出 2845 / S2 导出 2851 / S2.5 导出 2850，实测证据见
-    // calibration/u6/README），超 U1 全局 3px 线；几何已由 bands 锁定。
+    // 包围盒容差 6（仅右边，2026-10-28 四边实测见 calibration/u6/README §四）：
+    // 基准右缘锚 = 顶栏徽章墨缘 2845；实际右缘锚 = tab » 图标墨缘 2849（漂移 4）。
+    // 同一实现的 tab » 在 2848~2849 间亚像素抖动，而 S2/S2.1 基准右缘由 tokens
+    // 值列承担（2851）、S2.5 由 « 边条承担（2850）——互差 6px，单一实现值无法
+    // 同时落在 ±3px 内；缺省容差仍 3px，不动存量目标。
     bboxTolerance: 6,
   },
   {
@@ -290,9 +295,10 @@ export const TARGETS = [
     fixture: "s2-3",
     benchmark: "designs/web/screens/S2.3-任务执行台-failed.png",
     budget: 0.01,
-    // 偏差清单（U6 定标）：实测 4.812%，冻结偏差线 5.1%。证据同上。
+    // 偏差清单（已确认 2026-10-28，U6）：实测 4.812%，冻结偏差线 5.1%。
+    // 依据与证据见 visual/calibration/u6/README.md；上调须走新的偏差清单，不得直接改数值。
     deviation: 0.051,
-    // 同 S2.2：右缘锚跨导出抖动 6px，容差覆盖（证据见 calibration/u6/README）。
+    // 同 S2.2（四边实测归因相同）：基准右缘锚 = 顶栏徽章 2845，实际 = tab » 2849。
     bboxTolerance: 6,
   },
   {
@@ -305,10 +311,12 @@ export const TARGETS = [
       [160, 185, 300, 1100], // TURN #1 折叠行
     ],
     budget: 0.01,
-    // 偏差清单（U6 定标）：实测 3.951%，冻结偏差线 4.3%。证据同上。
+    // 偏差清单（已确认 2026-10-28，U6）：实测 3.951%，冻结偏差线 4.3%。
+    // 依据与证据见 visual/calibration/u6/README.md；上调须走新的偏差清单，不得直接改数值。
     deviation: 0.043,
-    // 右缘：布局 C 的 « 边条按钮锚跨导出抖动（S2.5 导出 2850 / S2.2 导出 2845），
-    // 容差覆盖（证据见 calibration/u6/README）。
+    // 包围盒容差 6（仅右边，四边实测见 calibration/u6/README §四）：
+    // 基准右缘锚 = « 边条图标墨缘 2850（布局 C 导出）；实际右缘锚 = 顶栏徽章
+    // 墨缘 2845（实际侧 « 图标墨缘 2847 未成为全局右缘），漂移 5。
     bboxTolerance: 6,
   },
   {
