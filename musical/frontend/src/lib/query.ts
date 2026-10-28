@@ -19,6 +19,10 @@ export const queryClient = new QueryClient({
 export const queryKeys = {
   /** 健康检查（探活，S3.1 / S3.6） */
   health: (serverId: string) => [serverId, "health"] as const,
+  /** 带延迟测量的探活（S3 外壳批量探活；挂在 health 键的下一级，
+   * 使按 health 前缀的失效同时刷新本键，又不与 health 的原始
+   * HealthInfo 数据形态撞缓存——两种形态同一个键会互相污染） */
+  healthProbe: (serverId: string) => [serverId, "health", "probe"] as const,
   /** 会话列表（S2 侧栏，按服务器分组刷新） */
   sessions: (serverId: string) => [serverId, "sessions"] as const,
   /** 会话详情 */

@@ -9,13 +9,19 @@ import { loadServers, loadActiveServerId } from "../lib/storage/servers";
 import { loadRecentWorkdirs } from "../lib/storage/recentWorkdirs";
 import { useServersStore, selectActiveServer, initServers } from "../stores/servers";
 import { useDraftStore } from "../stores/draft";
+import { useTimelineStore } from "../features/console/timeline/store";
+import { queryClient } from "../lib/query";
 import { subscribeSession, kickChannel } from "../lib/ws/client";
 
 export interface ConductorDevHandle {
   stores: {
     servers: typeof useServersStore;
     draft: typeof useDraftStore;
+    /** 时间线 store（U9 长会话性能复核：seedSession / ingestFrame 注入合成帧） */
+    timeline: typeof useTimelineStore;
   };
+  /** QueryClient（U9 离线走查：翻转服务器条目后按产品路径失效探活缓存） */
+  queryClient: typeof queryClient;
   actions: {
     initServers: typeof initServers;
     selectActiveServer: typeof selectActiveServer;
@@ -42,7 +48,8 @@ export function installDevConsole(): void {
     return;
   }
   target.__conductor = {
-    stores: { servers: useServersStore, draft: useDraftStore },
+    stores: { servers: useServersStore, draft: useDraftStore, timeline: useTimelineStore },
+    queryClient,
     actions: { initServers, selectActiveServer },
     api: { fetchHealth, sessions: sessionsApi },
     ws: { subscribeSession, kickChannel },

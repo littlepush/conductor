@@ -30,7 +30,7 @@ export function useServersHealth(
 ): ServerHealth[] {
   const results = useQueries({
     queries: servers.map((server) => ({
-      queryKey: queryKeys.health(server.id),
+      queryKey: queryKeys.healthProbe(server.id),
       // 探活失败重试无意义（离线是常态），离线状态要尽快透出
       retry: 0,
       staleTime: 30_000,
