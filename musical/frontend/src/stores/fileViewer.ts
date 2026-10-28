@@ -1,0 +1,51 @@
+// 文件查看抽屉的全局开关（S2.6 / S2.8，navigation.md「S2 消息区与右侧面板」：
+// 文件路径链接 / artifact 行 / FILES 行 → 顶层右抽屉）。
+// 只放「打开目标」这一份真相：抽屉组件按目标自行取数（fs 接口或 artifact 内容），
+// 入口组件（时间线 / 右栏）不用关心抽屉内部状态。
+
+import { create } from "zustand";
+
+/** 编辑类 tool_call 携带的 before/after diff（tool content 文本）。 */
+export interface FileViewerDiff {
+  toolCallId: string;
+  /** 统一 diff 文本（+/- 行）；write_file 全文写入时 = 新文件全文 */
+  text: string;
+}
+
+/** 从会话 workdir 内路径打开（fs 接口取数）。path = 相对根目录的 posix 路径。 */
+export interface PathTarget {
+  kind: "path";
+  serverId: string;
+  sessionId: string;
+  /** 相对根目录路径（根为 ""） */
+  path: string;
+  /** 会话 workdir（抽屉头 chip 展示与根外判定口径） */
+  workdir: string;
+  /** 编辑类 tool_call 进入时携带的 diff；普通入口为 null（DIFF 页签禁用） */
+  diff: FileViewerDiff | null;
+}
+
+/** 从 artifact 行打开（内容已随列表在手，不走 fs 接口；navigation.md：
+ *  GET …/artifacts/{name}，步骤间数据缓存——内容已在时间线 store 里）。 */
+export interface ArtifactTarget {
+  kind: "artifact";
+  serverId: string;
+  sessionId: string;
+  name: string;
+  content: string;
+  workdir: string;
+}
+
+export type FileViewerTarget = PathTarget | ArtifactTarget;
+
+interface FileViewerState {
+  target: FileViewerTarget | null;
+  open: (target: FileViewerTarget) => void;
+  close: () => void;
+}
+
+export const useFileViewerStore = create<FileViewerState>((set) => ({
+  target: null,
+  open: (target) => set({ target }),
+  close: () => set({ target: null }),
+}));
