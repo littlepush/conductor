@@ -275,11 +275,13 @@ export function buildCanvasEdges(
         fromAnchor = { x: from.x + 95, y: from.y };
         toAnchor = { x: to.x + 95, y: to.y + STEP_NODE_HEIGHT };
       } else if (dx < 0) {
-        // 回边：左缘 → 右缘
-        sourceHandle = "out-right";
-        targetHandle = "in-left";
-        fromAnchor = { x: from.x, y: from.y + 39 };
-        toAnchor = { x: to.x + (terminalTo ? TERMINAL_SIZES[target].width : STEP_NODE_WIDTH), y: to.y + toHeight };
+        // 回边：上缘 → 上缘肘形，弧线从节点上方绕过（S3.3 定稿图口径），
+        // 与正向边（右缘 → 左缘直线）天然分开不重叠
+        sourceHandle = "out-top";
+        targetHandle = "in-top";
+        smooth = true;
+        fromAnchor = { x: from.x + 95, y: from.y };
+        toAnchor = { x: to.x + 95, y: to.y };
       }
       // 标签位置：平行边沿连线按 (index+1)/(total+1) 分布；单边在中点偏 42%
       const fraction = total === 1 ? 0.42 : (index + 1) / (total + 1);

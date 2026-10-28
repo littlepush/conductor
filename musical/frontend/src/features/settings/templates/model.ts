@@ -716,6 +716,31 @@ export function validateTemplate(draft: TemplateDraft): ValidationIssue[] {
     byFrom.set(transition.from, list);
   }
 
+  // 环：合法（配 max_loops），但提醒作者确认循环预算——排在 otherwise 之前，
+  // 状态栏一句话口径里环的优先级更高（画布上更直观）
+  if (draft.entry && stepById(draft, draft.entry)) {
+    const cycle = detectCycle(draft, draft.entry);
+    if (cycle) {
+      issues.push({ severity: "warning", message: `cycle detected: ${cycle.join(" → ")} (check max_loops budget)` });
+    }
+    // 从 entry 不可达的步骤
+    const reachable = new Set<string>();
+    const walk = (current: string) => {
+      if (reachable.has(current)) return;
+      reachable.add(current);
+      for (const transition of draft.transitions) {
+        if (transition.from !== current || transition.to.kind !== "steps") continue;
+        transition.to.ids.forEach(walk);
+      }
+    };
+    walk(draft.entry);
+    for (const step of draft.steps) {
+      if (!reachable.has(step.id)) {
+        issues.push({ severity: "warning", message: `${step.id} is unreachable from entry ${draft.entry}` });
+      }
+    }
+  }
+
   // otherwise 至多一条且必须位列最后（§4.1）；always 的约束（§4.1.1）
   for (const [from, list] of byFrom) {
     const otherwiseRules = list.filter((t) => t.when.kind === "otherwise");
@@ -739,30 +764,6 @@ export function validateTemplate(draft: TemplateDraft): ValidationIssue[] {
     // 缺 otherwise 兜底：有出向规则但无 otherwise → 运行期 no_transition 风险（§4.1.2）
     if (list.length > 0 && otherwiseRules.length === 0 && alwaysRules.length === 0) {
       issues.push({ severity: "warning", message: `${from} has no otherwise fallback (runtime no_transition risk)` });
-    }
-  }
-
-  // 环：合法（配 max_loops），但提醒作者确认循环预算
-  if (draft.entry && stepById(draft, draft.entry)) {
-    const cycle = detectCycle(draft, draft.entry);
-    if (cycle) {
-      issues.push({ severity: "warning", message: `cycle detected: ${cycle.join(" → ")} (check max_loops budget)` });
-    }
-    // 从 entry 不可达的步骤
-    const reachable = new Set<string>();
-    const walk = (current: string) => {
-      if (reachable.has(current)) return;
-      reachable.add(current);
-      for (const transition of draft.transitions) {
-        if (transition.from !== current || transition.to.kind !== "steps") continue;
-        transition.to.ids.forEach(walk);
-      }
-    };
-    walk(draft.entry);
-    for (const step of draft.steps) {
-      if (!reachable.has(step.id)) {
-        issues.push({ severity: "warning", message: `${step.id} is unreachable from entry ${draft.entry}` });
-      }
     }
   }
 
