@@ -762,7 +762,8 @@ export interface FileRow {
   outsideRoot: boolean;
 }
 
-const FILE_ACTIONS = new Set(["write_file", "edit_file", "delete_file", "move_file"]);
+/** file 类动作集合（FILES 行 / 文件查看入口共用同一口径） */
+export const FILE_ACTIONS = new Set(["write_file", "edit_file", "delete_file", "move_file"]);
 
 /**
  * FILES 行计算：取 turn 内 file 类 tool_call 的 targets（绝对路径），

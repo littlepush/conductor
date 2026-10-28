@@ -354,16 +354,28 @@
   color: var(--text-secondary);
 }
 
-/* FILES 行（根外路径置灰不可点，api.md §13.4） */
+/* FILES 行（根内可点 → 文件查看抽屉；根外置灰不可点，api.md §13.4） */
 .fileRow {
   display: flex;
   align-items: center;
   gap: 7px;
+  width: 100%;
   height: 26px;
   padding: 0 6px;
+  border: none;
   border-radius: 3px;
+  background: transparent;
   font-family: var(--font-mono);
   font-size: 10.5px;
+  text-align: left;
+}
+
+.fileRowButton {
+  cursor: pointer;
+}
+
+.fileRowButton:hover {
+  background: var(--bg-elevated);
 }
 
 .fileRow:hover:not(.fileRowOutside) {

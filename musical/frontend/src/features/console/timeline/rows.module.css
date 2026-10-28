@@ -350,3 +350,28 @@
   white-space: nowrap;
   text-overflow: ellipsis;
 }
+
+/* 文件类 tool_call 标题 = 文件查看抽屉入口（navigation.md「S2 消息区」）：
+   可点链接色同文本、悬浮提亮；根外目标置灰不可点（§13.4，与 FILES 行同口径） */
+.toolFileLink {
+  border: none;
+  background: transparent;
+  padding: 0;
+  font: inherit;
+  color: var(--text-dim);
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  cursor: pointer;
+}
+
+.toolFileLink:hover {
+  color: var(--text-primary);
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+
+.toolTitleOutside {
+  opacity: 0.6;
+  cursor: not-allowed;
+}

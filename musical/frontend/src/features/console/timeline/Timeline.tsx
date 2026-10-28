@@ -117,6 +117,7 @@ function TurnItems({
                 sessionId={sessionId}
                 turnId={entry.turn.turn_id}
                 tool={item.tool}
+                workdir={entry.turn.workdir}
               />
             );
           case "artifact": {
@@ -126,13 +127,20 @@ function TurnItems({
               <ArtifactRow
                 key={`a${item.artifact.name}`}
                 artifact={item.artifact}
+                viewer={{ serverId: server.id, sessionId, workdir: entry.turn.workdir }}
                 note={note}
                 actionIcon={downloadArtifacts.includes(item.artifact.name) ? "download" : "eye"}
               />
             );
           }
           case "final":
-            return <FinalResponse key="final" item={item} />;
+            return (
+              <FinalResponse
+                key="final"
+                item={item}
+                viewer={{ serverId: server.id, sessionId, workdir: entry.turn.workdir }}
+              />
+            );
           case "turnError":
             return <TurnFailed key="failed" item={item} />;
         }

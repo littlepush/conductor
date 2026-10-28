@@ -8,7 +8,8 @@ import { Icon } from "../../../components/icons";
 import type { Artifact, Job, ToolCall } from "../../../lib/api/types";
 import { listToolCalls } from "../../../lib/api/turns";
 import type { ServerEntry } from "../../../lib/api/types";
-import { extractContentText } from "./model";
+import { useFileViewerStore } from "../../../stores/fileViewer";
+import { extractContentText, FILE_ACTIONS, relativizePath } from "./model";
 import type { VerdictRender } from "./model";
 import { useTimelineStore } from "./store";
 import styles from "./rows.module.css";
@@ -69,6 +70,8 @@ interface ToolCallRowProps {
   sessionId: string;
   turnId: string;
   tool: ToolCall;
+  /** turn workdir（文件查看入口的根外判定与 chip 展示） */
+  workdir: string;
 }
 
 function truncate(text: string, max = 160): string {
@@ -105,13 +108,21 @@ function diffStatsLocal(tool: ToolCall): { added: number; removed: number } | nu
   return added > 0 || removed > 0 ? { added, removed } : null;
 }
 
-function ToolCallRowInner({ server, sessionId, turnId, tool }: ToolCallRowProps) {
+function ToolCallRowInner({ server, sessionId, turnId, tool, workdir }: ToolCallRowProps) {
   const hints = useTimelineStore((s) => s.uiHints);
   const [expandedOverride, setExpandedOverride] = useState<boolean | null>(null);
   const [raw, setRaw] = useState<{ input: unknown; output: unknown } | null>(null);
   const [rawOpen, setRawOpen] = useState(false);
   // fixture 种子可指定默认展开；真实态默认收起
   const expanded = expandedOverride ?? hints.expandedTools.includes(tool.tool_call_id);
+
+  // 文件类 tool_call 的标题 = 文件查看抽屉入口（navigation.md「S2 消息区」：
+  // 文件路径链接 → 顶层右抽屉；根外目标置灰不可点，与 FILES 行同一口径 §13.4）
+  const openFile = useFileViewerStore((s) => s.open);
+  const absoluteTarget =
+    Array.isArray(tool.targets) && tool.targets.length > 0 ? String(tool.targets[0]) : null;
+  const fileTarget = absoluteTarget && FILE_ACTIONS.has(tool.action) ? relativizePath(absoluteTarget, workdir) : null;
+  const diffText = tool.kind === "edit" ? extractContentText(tool.content) : "";
 
   const duration = toolDuration(tool);
   const running = tool.status === "in_progress" || tool.status === "pending";
@@ -182,7 +193,33 @@ function ToolCallRowInner({ server, sessionId, turnId, tool }: ToolCallRowProps)
           {failed ? "✗" : running ? "●" : <Icon name="check" size={11} />}
         </span>
         <span className={styles.toolName}>{tool.name ?? tool.title ?? "tool"}</span>
-        <span className={styles.toolTitle}>{tool.title ?? ""}</span>
+        {fileTarget && !fileTarget.outsideRoot ? (
+          <button
+            type="button"
+            className={styles.toolFileLink}
+            title={fileTarget.display}
+            onClick={(event) => {
+              event.stopPropagation();
+              openFile({
+                kind: "path",
+                serverId: server.id,
+                sessionId,
+                path: fileTarget.display,
+                workdir,
+                diff: diffText ? { toolCallId: tool.tool_call_id, text: diffText } : null,
+              });
+            }}
+          >
+            {tool.title ?? fileTarget.display}
+          </button>
+        ) : (
+          <span
+            className={`${styles.toolTitle} ${fileTarget?.outsideRoot ? styles.toolTitleOutside : ""}`}
+            title={fileTarget?.outsideRoot ? "outside workdir · file viewer unavailable" : tool.title ?? ""}
+          >
+            {tool.title ?? ""}
+          </span>
+        )}
         {duration && <span className={styles.toolTime}>{duration}</span>}
         <span className={styles.toolChevron}>
           <Icon name={expanded ? "chevron-down" : "chevron-right"} size={11} />
@@ -257,9 +294,10 @@ export const ThinkingRow = memo(ThinkingRowInner);
 
 interface ArtifactRowProps {
   artifact: Artifact;
+  /** 文件查看抽屉入口上下文（serverId / sessionId / workdir） */
+  viewer: { serverId: string; sessionId: string; workdir: string };
   actionIcon?: "eye" | "download";
   note?: string | null;
-  defaultOpen?: boolean;
 }
 
 function formatArtifactSize(artifact: Artifact): string | null {
@@ -273,9 +311,32 @@ function formatArtifactSize(artifact: Artifact): string | null {
   return `${size} B`;
 }
 
-function ArtifactRowInner({ artifact, actionIcon = "eye", note = null, defaultOpen = false }: ArtifactRowProps) {
-  const [open, setOpen] = useState(defaultOpen);
+function ArtifactRowInner({ artifact, viewer, actionIcon = "eye", note = null }: ArtifactRowProps) {
   const size = formatArtifactSize(artifact);
+  const openFile = useFileViewerStore((s) => s.open);
+
+  // 👁 → 文件查看抽屉（artifact 形态，内容已在手不走 fs；navigation.md：弹层演示见 S2.6）
+  // ⬇ → 真下载（blob 落盘，文件名 = artifact 名）
+  const onAction = () => {
+    if (actionIcon === "download") {
+      const blob = new Blob([artifact.content ?? ""], { type: "application/octet-stream" });
+      const url = URL.createObjectURL(blob);
+      const anchor = document.createElement("a");
+      anchor.href = url;
+      anchor.download = artifact.name;
+      anchor.click();
+      URL.revokeObjectURL(url);
+      return;
+    }
+    openFile({
+      kind: "artifact",
+      serverId: viewer.serverId,
+      sessionId: viewer.sessionId,
+      name: artifact.name,
+      content: artifact.content ?? "",
+      workdir: viewer.workdir,
+    });
+  };
 
   return (
     <div className={styles.artifactCard}>
@@ -294,17 +355,12 @@ function ArtifactRowInner({ artifact, actionIcon = "eye", note = null, defaultOp
         <button
           type="button"
           className={styles.artifactAction}
-          aria-label={`Preview ${artifact.name}`}
-          onClick={() => setOpen((v) => !v)}
+          aria-label={actionIcon === "download" ? `Download ${artifact.name}` : `Preview ${artifact.name}`}
+          onClick={onAction}
         >
           <Icon name={actionIcon} size={13} />
         </button>
       </div>
-      {open && (
-        <div className={styles.artifactPreview}>
-          <pre>{artifact.content || "(empty)"}</pre>
-        </div>
-      )}
     </div>
   );
 }

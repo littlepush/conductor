@@ -719,6 +719,8 @@ const FIXTURES: Record<FixtureName, () => FixtureEntry<unknown>> = {
       },
       composerPlaceholder: "Type the first message… ⏎ send creates the session",
       timeline: null,
+      fileViewer: null,
+      terminal: null,
     } satisfies ConsoleFixture,
     apply: () => {
       seedServersU4();
@@ -738,6 +740,8 @@ const FIXTURES: Record<FixtureName, () => FixtureEntry<unknown>> = {
       draftTemplateChip: null,
       inspector: null,
       composerPlaceholder: null,
+      fileViewer: null,
+      terminal: null,
       timeline: { ...FIXTURE_S2, hints: HINTS_S2 },
     } satisfies ConsoleFixture,
     apply: () => {
@@ -755,6 +759,8 @@ const FIXTURES: Record<FixtureName, () => FixtureEntry<unknown>> = {
       draftTemplateChip: null,
       inspector: null,
       composerPlaceholder: null,
+      fileViewer: null,
+      terminal: null,
       timeline: { ...FIXTURE_S2_1, hints: HINTS_S2_1 },
     } satisfies ConsoleFixture,
     apply: () => {
@@ -772,6 +778,8 @@ const FIXTURES: Record<FixtureName, () => FixtureEntry<unknown>> = {
       draftTemplateChip: null,
       inspector: null,
       composerPlaceholder: null,
+      fileViewer: null,
+      terminal: null,
       timeline: { ...FIXTURE_S2_2, hints: HINTS_S2_2 },
     } satisfies ConsoleFixture,
     apply: () => {
@@ -789,6 +797,8 @@ const FIXTURES: Record<FixtureName, () => FixtureEntry<unknown>> = {
       draftTemplateChip: null,
       inspector: null,
       composerPlaceholder: null,
+      fileViewer: null,
+      terminal: null,
       timeline: { ...FIXTURE_S2_3, hints: HINTS_S2_3 },
     } satisfies ConsoleFixture,
     apply: () => {
@@ -806,6 +816,8 @@ const FIXTURES: Record<FixtureName, () => FixtureEntry<unknown>> = {
       draftTemplateChip: null,
       inspector: null,
       composerPlaceholder: null,
+      fileViewer: null,
+      terminal: null,
       timeline: { ...FIXTURE_S2_5, hints: HINTS_S2_5 },
     } satisfies ConsoleFixture,
     apply: () => {

@@ -1,0 +1,460 @@
+// S2.6 / S2.8 文件查看抽屉（design-spec §一.5 + §二：顶层右侧全高抽屉、宽 720、
+// scrim-soft 背板；Explorer 目录树 + 内容区；只读）。
+//
+// 数据来源（podium api.md §13，workdir 只读）：
+// - 列目录 GET …/fs?path=          → Explorer 树（目录在前、同类型按名排序；
+//   单层 2000 条截断置 truncated）
+// - 读内容 GET …/fs/content?path=  → 内容区（2 MiB 截断置 truncated 不报错；
+//   前 8 KiB 含 NUL 判 binary，content 为 null 不预览）
+// - 根外路径服务端一律 400 path_outside_workdir（§13.4）——入口侧置灰不渲染为
+//   可点链接（与时序线 FILES 行同一口径），抽屉内正常撞不到
+//
+// 形态（design-spec §语法高亮）：
+// - md 文件 = PREVIEW（react-markdown 界面字体渲染）/ SOURCE 双模式
+// - code 文件 = SOURCE / DIFF；DIFF 仅编辑类 tool_call 进入时有数据，否则禁用
+// - 语法高亮 token 类映射皮肤变量（hljs-theme.css），三皮肤联动
+//
+// fixture 态（?fixture=s2-6 / s2-8）：fs 数据全部来自 fixture（假服务器没有
+// 文件系统），抽屉的打开种子由 SessionConsolePage 完成。
+
+import { useMemo, useState } from "react";
+import { useQuery } from "@tanstack/react-query";
+import ReactMarkdown from "react-markdown";
+
+import { Drawer } from "../../components/Drawer";
+import { Icon } from "../../components/icons";
+import { listFs, readFsContent } from "../../lib/api/fs";
+import { ApiError } from "../../lib/api/request";
+import type { FsListResponse } from "../../lib/api/types";
+import { useFixture } from "../../lib/fixture";
+import { highlightCode, languageForFile } from "../../lib/highlight";
+import { useFileViewerStore, type ArtifactTarget, type PathTarget } from "../../stores/fileViewer";
+import { useServersStore } from "../../stores/servers";
+import type { ConsoleFixture } from "../console/consoleFixture";
+import { parseUnifiedDiff } from "./diff";
+import "./hljs-theme.css";
+import styles from "./FileViewerDrawer.module.css";
+
+/** 字节数 → 设计稿口径（"4.1 kB" / "348 B"，1024 底、一位小数、小写 k）。 */
+export function formatSize(size: number): string {
+  if (size >= 1024) {
+    return `${(size / 1024).toFixed(1)} kB`;
+  }
+  return `${size} B`;
+}
+
+/** ApiError → 内容区错误态文案（§13.3/§13.4 口径）。 */
+function errorText(error: unknown): string {
+  if (error instanceof ApiError) {
+    if (error.code === "path_outside_workdir") {
+      return "path outside workdir — only files inside the session workdir are viewable";
+    }
+    if (error.code === "not_found") {
+      return "file not found";
+    }
+    if (error.code === "forbidden") {
+      return "permission denied";
+    }
+    return error.message;
+  }
+  return "failed to load";
+}
+
+/** 路径最后一节（posix 口径）。 */
+function baseName(path: string): string {
+  const index = path.lastIndexOf("/");
+  return index >= 0 ? path.slice(index + 1) : path;
+}
+
+function isMarkdownName(name: string): boolean {
+  return languageForFile(name) === "markdown";
+}
+
+/** 单目录取数：fixture 态读固定数据；真实态每目录一个 REST query。 */
+function useFsListing(
+  serverId: string,
+  sessionId: string,
+  dirPath: string,
+  enabled: boolean,
+  fixtureFs: ConsoleFixture["fileViewer"],
+) {
+  const server = useServersStore((s) => s.servers.find((item) => item.id === serverId) ?? null);
+  const query = useQuery({
+    queryKey: ["fs", serverId, sessionId, dirPath],
+    // fixture 态不发起请求；目录未展开也不请求（懒加载）
+    enabled: enabled && fixtureFs === null && server !== null,
+    retry: false,
+    queryFn: () => listFs(server as NonNullable<typeof server>, sessionId, dirPath),
+  });
+  if (fixtureFs) {
+    return {
+      listing: (dirPath in fixtureFs.tree ? fixtureFs.tree[dirPath] : null) as FsListResponse | null,
+      failed: !(dirPath in fixtureFs.tree),
+    };
+  }
+  return { listing: query.data ?? null, failed: query.isError };
+}
+
+/** 单文件内容取数：fixture 态读固定数据；真实态走 fs/content。 */
+function useFsContent(
+  serverId: string,
+  sessionId: string,
+  path: string | null,
+  fixtureFs: ConsoleFixture["fileViewer"],
+) {
+  const server = useServersStore((s) => s.servers.find((item) => item.id === serverId) ?? null);
+  const query = useQuery({
+    queryKey: ["fs-content", serverId, sessionId, path],
+    enabled: path !== null && fixtureFs === null && server !== null,
+    retry: false,
+    queryFn: () => readFsContent(server as NonNullable<typeof server>, sessionId, path as string),
+  });
+  if (fixtureFs) {
+    const payload = path !== null && path in fixtureFs.contents ? fixtureFs.contents[path] : null;
+    return {
+      payload,
+      loading: false,
+      error: payload ? null : new ApiError(404, "not_found", "file not found"),
+    };
+  }
+  return { payload: query.data ?? null, loading: query.isLoading, error: query.error };
+}
+
+// ---------- Explorer 目录树 ----------
+
+interface TreeDirProps {
+  serverId: string;
+  sessionId: string;
+  /** 相对根目录路径（根为 ""） */
+  dirPath: string;
+  /** 根节点的渲染深度（根的子项从 0 层缩进起） */
+  depth: number;
+  selectedPath: string | null;
+  onSelectFile: (path: string) => void;
+  fixtureFs: ConsoleFixture["fileViewer"];
+}
+
+function TreeDir({ serverId, sessionId, dirPath, depth, selectedPath, onSelectFile, fixtureFs }: TreeDirProps) {
+  const [expanded, setExpanded] = useState(dirPath === "");
+  const { listing, failed } = useFsListing(serverId, sessionId, dirPath, expanded, fixtureFs);
+
+  return (
+    <>
+      {dirPath !== "" && (
+        <button
+          type="button"
+          className={styles.treeRow}
+          style={{ paddingLeft: 8 + depth * 16 }}
+          onClick={() => setExpanded((value) => !value)}
+        >
+          <span className={styles.treeChevron}>
+            <Icon name={expanded ? "chevron-down" : "chevron-right"} size={11} />
+          </span>
+          <span className={styles.treeIcon}>
+            <Icon name={expanded ? "folder-open" : "folder"} size={13} />
+          </span>
+          <span className={styles.treeName}>{baseName(dirPath)}/</span>
+        </button>
+      )}
+      {expanded && listing && (
+        <>
+          {listing.entries.map((entry) => {
+            const childPath = dirPath ? `${dirPath}/${entry.name}` : entry.name;
+            if (entry.type === "dir") {
+              return (
+                <TreeDir
+                  key={childPath}
+                  serverId={serverId}
+                  sessionId={sessionId}
+                  dirPath={childPath}
+                  depth={dirPath === "" ? depth : depth + 1}
+                  selectedPath={selectedPath}
+                  onSelectFile={onSelectFile}
+                  fixtureFs={fixtureFs}
+                />
+              );
+            }
+            const selected = selectedPath === childPath;
+            return (
+              <button
+                key={childPath}
+                type="button"
+                className={`${styles.treeRow} ${selected ? styles.treeRowSelected : ""}`}
+                style={{ paddingLeft: 8 + (dirPath === "" ? depth + 1 : depth + 1) * 16 }}
+                onClick={() => onSelectFile(childPath)}
+              >
+                <span className={styles.treeChevron} />
+                <span className={`${styles.treeIcon} ${selected ? styles.treeIconSelected : ""}`}>
+                  <Icon name="file-text" size={13} />
+                </span>
+                <span className={`${styles.treeName} ${selected ? styles.treeNameSelected : ""}`}>{entry.name}</span>
+              </button>
+            );
+          })}
+          {failed && <div className={`${styles.treeNote} text-note`}>failed to load</div>}
+          {listing.truncated && <div className={`${styles.treeNote} text-note`}>truncated · 2000 entries</div>}
+        </>
+      )}
+    </>
+  );
+}
+
+// ---------- 内容区 ----------
+
+type ViewMode = "preview" | "source" | "diff";
+
+interface ContentPayload {
+  name: string;
+  size: number;
+  binary: boolean;
+  encoding: string | null;
+  lines: number;
+  truncated: boolean;
+  content: string | null;
+}
+
+function Notice({ children }: { children: React.ReactNode }) {
+  return <div className={styles.notice}>{children}</div>;
+}
+
+function SourceView({ content, name }: { content: string; name: string }) {
+  const language = languageForFile(name);
+  const highlighted = useMemo(() => highlightCode(content, language), [content, language]);
+  const lineCount = content.split("\n").length;
+  return (
+    <div className={styles.codeScroll}>
+      <pre className={styles.codeGutter} aria-hidden>
+        {Array.from({ length: lineCount }, (_, index) => index + 1).join("\n")}
+      </pre>
+      {/* hljs 输出的 HTML 由本进程生成（转义在 lib/highlight.ts 内完成），无注入面 */}
+      <pre className={`${styles.codeBody} hljs`}>
+        <code dangerouslySetInnerHTML={{ __html: highlighted }} />
+      </pre>
+    </div>
+  );
+}
+
+function DiffView({ diffText }: { diffText: string }) {
+  const lines = useMemo(() => parseUnifiedDiff(diffText), [diffText]);
+  return (
+    <div className={styles.codeScroll}>
+      <pre className={styles.diffBody}>
+        {lines.map((line, index) => (
+          <div key={index} className={`${styles.diffLine} ${styles[`diff-${line.kind}`]}`}>
+            {line.text}
+          </div>
+        ))}
+      </pre>
+    </div>
+  );
+}
+
+interface ContentViewProps {
+  payload: ContentPayload | null;
+  loading: boolean;
+  error: unknown;
+  /** 编辑类 tool_call 携带的 diff；null = DIFF 页签禁用 */
+  diffText: string | null;
+}
+
+function ContentView({ payload, loading, error, diffText }: ContentViewProps) {
+  const isMarkdown = payload ? isMarkdownName(payload.name) : false;
+  const [modeOverride, setMode] = useState<ViewMode | null>(null);
+  // md 默认 PREVIEW（S2.8 定稿形态），code 默认 SOURCE
+  const mode = modeOverride ?? (isMarkdown ? "preview" : "source");
+
+  const tabs: { key: ViewMode; label: string; disabled?: boolean }[] = isMarkdown
+    ? [
+        { key: "preview", label: "PREVIEW" },
+        { key: "source", label: "SOURCE" },
+      ]
+    : [
+        { key: "source", label: "SOURCE" },
+        { key: "diff", label: "DIFF", disabled: !diffText },
+      ];
+
+  const copy = () => {
+    if (payload?.content) {
+      void navigator.clipboard?.writeText(payload.content).catch(() => undefined);
+    }
+  };
+  const download = () => {
+    if (!payload?.content) {
+      return;
+    }
+    const blob = new Blob([payload.content], { type: "application/octet-stream" });
+    const url = URL.createObjectURL(blob);
+    const anchor = document.createElement("a");
+    anchor.href = url;
+    anchor.download = payload.name;
+    anchor.click();
+    URL.revokeObjectURL(url);
+  };
+
+  return (
+    <>
+      <div className={styles.contentHeader}>
+        <span className={styles.fileName}>{payload?.name ?? "…"}</span>
+        <div className={styles.modeTabs} role="tablist">
+          {tabs.map((tab) => (
+            <button
+              key={tab.key}
+              type="button"
+              role="tab"
+              aria-selected={mode === tab.key}
+              disabled={tab.disabled}
+              className={`${styles.modeTab} ${mode === tab.key ? styles.modeTabActive : ""}`}
+              onClick={() => setMode(tab.key)}
+            >
+              {tab.label}
+            </button>
+          ))}
+        </div>
+        <div className={styles.contentActions}>
+          <button type="button" className={styles.actionBtn} aria-label="Copy content" onClick={copy}>
+            <Icon name="copy" size={13} />
+          </button>
+          <button type="button" className={styles.actionBtn} aria-label="Download file" onClick={download}>
+            <Icon name="download" size={13} />
+          </button>
+        </div>
+      </div>
+      <div className={styles.meta}>
+        {payload &&
+          !error &&
+          `${payload.lines} lines · ${formatSize(payload.size)} · ${(payload.encoding ?? "unknown").toUpperCase()} · ${
+            isMarkdown ? "MARKDOWN" : "READ-ONLY"
+          }`}
+      </div>
+      <div className={styles.viewport}>
+        {loading && <div className={styles.stateNote}>loading…</div>}
+        {Boolean(error) && !loading && <Notice>⚠ {errorText(error)}</Notice>}
+        {payload?.binary && <Notice>⚠ binary file — preview unavailable (NUL bytes in first 8 KiB)</Notice>}
+        {payload?.truncated && !payload.binary && (
+          <Notice>⚠ truncated at 2 MiB preview limit · showing first {payload.lines} lines</Notice>
+        )}
+        {payload?.content != null && !error && mode === "source" && (
+          <SourceView content={payload.content} name={payload.name} />
+        )}
+        {payload?.content != null && !error && mode === "preview" && (
+          <div className={styles.mdScroll}>
+            <div className={styles.markdown}>
+              <ReactMarkdown>{payload.content}</ReactMarkdown>
+            </div>
+          </div>
+        )}
+        {payload?.content != null && !error && mode === "diff" && diffText && <DiffView diffText={diffText} />}
+      </div>
+    </>
+  );
+}
+
+// ---------- 抽屉主体 ----------
+
+interface DrawerBodyProps {
+  target: PathTarget | ArtifactTarget;
+  serverName: string;
+  fixtureFs: ConsoleFixture["fileViewer"];
+}
+
+function DrawerBody({ target, serverName, fixtureFs }: DrawerBodyProps) {
+  // 当前选中的文件（path 形态可在树里换文件；artifact 形态固定不可换）
+  const [selectedPath, setSelectedPath] = useState(target.kind === "path" ? target.path : null);
+  const { payload, loading, error } = useFsContent(
+    target.serverId,
+    target.sessionId,
+    target.kind === "path" ? selectedPath : null,
+    target.kind === "path" ? fixtureFs : null,
+  );
+  const diffText = target.kind === "path" && selectedPath === target.path ? (target.diff?.text ?? null) : null;
+
+  const chip = fixtureFs && target.kind === "path" ? fixtureFs.chip : `${serverName} · ${target.workdir}`;
+
+  return (
+    <div className={styles.drawerBody}>
+      <div className={styles.drawerHeader}>
+        <span className={styles.drawerTitleIcon}>
+          <Icon name="folder-open" size={14} />
+        </span>
+        <span className={styles.drawerTitle}>FILES</span>
+        <span className={styles.chip}>{chip}</span>
+        <div className={styles.headerSpacer} />
+        <button
+          type="button"
+          className={styles.actionBtn}
+          aria-label="Close file viewer"
+          onClick={() => useFileViewerStore.getState().close()}
+        >
+          <Icon name="x" size={14} />
+        </button>
+      </div>
+      <div className={styles.drawerMain}>
+        {target.kind === "artifact" ? (
+          <div className={styles.content}>
+            <ContentView
+              payload={{
+                name: target.name,
+                size: target.content.length,
+                binary: false,
+                encoding: "utf-8",
+                lines: target.content.split("\n").length,
+                truncated: false,
+                content: target.content,
+              }}
+              loading={false}
+              error={null}
+              diffText={null}
+            />
+          </div>
+        ) : (
+          <>
+            <div className={styles.treePane}>
+              <div className={styles.treeRootName}>{baseName(target.workdir) || "workdir"}/</div>
+              <div className={`${styles.treeScroll} overlay-scroll`}>
+                <TreeDir
+                  serverId={target.serverId}
+                  sessionId={target.sessionId}
+                  dirPath=""
+                  depth={0}
+                  selectedPath={selectedPath}
+                  onSelectFile={setSelectedPath}
+                  fixtureFs={fixtureFs}
+                />
+              </div>
+            </div>
+            <div className={styles.treeDivider} />
+            <div className={styles.content}>
+              <ContentView payload={payload} loading={loading} error={error} diffText={diffText} />
+            </div>
+          </>
+        )}
+      </div>
+    </div>
+  );
+}
+
+export function FileViewerDrawer() {
+  const target = useFileViewerStore((s) => s.target);
+  const close = useFileViewerStore((s) => s.close);
+  const servers = useServersStore((s) => s.servers);
+  const fx = useFixture<ConsoleFixture>();
+  const fixtureFs = fx.kind === "on" ? (fx.data.fileViewer ?? null) : null;
+
+  const server = target ? (servers.find((item) => item.id === target.serverId) ?? null) : null;
+
+  if (!target) {
+    return null;
+  }
+
+  return (
+    <Drawer open onClose={close} width={720}>
+      {/* key = 目标签名：换目标时树展开态 / 页签态 / 选中文件整体复位 */}
+      <DrawerBody
+        key={`${target.kind}:${target.kind === "path" ? target.path : target.name}:${target.sessionId}`}
+        target={target}
+        serverName={server?.name ?? target.serverId}
+        fixtureFs={fixtureFs}
+      />
+    </Drawer>
+  );
+}

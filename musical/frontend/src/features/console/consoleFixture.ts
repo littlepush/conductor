@@ -4,7 +4,7 @@
 // draft 供空白草稿态；inspector 供右栏 TURN 面板（设计稿 S2.4 的示例数值）；
 // timeline 供 U6 时间线（五个页面态的确定性数据，含冻结时钟）。
 
-import type { MetadataEnvelope, QueueItem, SessionItem, Template } from "../../lib/api/types";
+import type { MetadataEnvelope, QueueItem, SessionItem, Template, FsListResponse, FsContentResponse } from "../../lib/api/types";
 import type { FixtureHealth } from "../settings/hooks";
 import type { Draft } from "../../stores/draft";
 import type { TurnTimeline } from "./timeline/model";
@@ -35,6 +35,41 @@ export interface ConsoleFixture {
   composerPlaceholder: string | null;
   /** U6 时间线：会话页的确定性数据（?fixture=s2 / s2-1 / … 激活） */
   timeline: TimelineFixtureData | null;
+  /** U7 文件查看抽屉：确定性态（?fixture=s2-6 / s2-8 激活） */
+  fileViewer: FileViewerFixtureData | null;
+  /** U7 终端面板：确定性静态输出（?fixture=s2-7 激活；真实终端是 WS 通道，
+   *  无法对假服务器建连，fixture 态渲染静态文本替代 xterm canvas） */
+  terminal: TerminalFixtureData | null;
+}
+
+/** 文件查看抽屉 fixture：树 + 文件内容响应（fs 接口响应形态原样，
+ *  设计稿 meta 行「212 lines · 4.1 kB」与正文长度无关，可独立指定）。 */
+export interface FileViewerFixtureData {
+  /** 初始打开的文件（相对根目录） */
+  path: string;
+  /** 会话 workdir（树根名与 chip 展示） */
+  workdir: string;
+  /** 抽屉头 chip 文案（设计稿 "devbox · ~/Projects/conductor"） */
+  chip: string;
+  /** 目录树：相对路径 → 列目录响应（"" = 根） */
+  tree: Record<string, FsListResponse>;
+  /** 文件内容：相对路径 → 读内容响应 */
+  contents: Record<string, FsContentResponse>;
+}
+
+/** 终端静态输出行的一段（按定稿图配色：prompt 绿 / 路径蓝 / git 状态红）。 */
+export interface TerminalSegment {
+  text: string;
+  tone: "accent" | "info" | "err" | "primary" | "secondary" | "dim";
+}
+
+export interface TerminalFixtureData {
+  /** 页签文案（设计稿 "zsh · devbox"；真实态拿不到服务端 shell 名，见 README 留档） */
+  label: string;
+  /** SERVER chip 值（设计稿 "devbox"） */
+  serverChip: string;
+  /** 静态输出行（逐段着色）；最后一行后带光标块 */
+  lines: TerminalSegment[][];
 }
 
 /** 时间线 fixture：一组 turn 的完整时间线 + 队列 + 冻结时钟 + UI 默认值。 */

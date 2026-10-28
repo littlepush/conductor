@@ -1,0 +1,233 @@
+/* S2.7 终端面板（design-spec §二：全宽、顶栏和三栏之下、高 280）。
+   几何证据来自 S2.7 定稿图 PNG 像素扫描（drawer 与 dock 分区线、页签/chip 形态）：
+   - 面板头 ~44 高，bg-panel，上缘 border-subtle 线；
+   - 终端区 bg-inset（定稿图底色 (7,10,7) = --bg-inset），内边距 10×12；
+   - 输出行距 22（定稿图行距 44 物理 px ÷ 2）。 */
+
+.dock {
+  flex: none;
+  height: 280px;
+  display: flex;
+  flex-direction: column;
+  background: var(--bg-panel);
+  border-top: 1px solid var(--border-subtle);
+}
+
+/* ---------- 面板头 ---------- */
+
+.header {
+  flex: none;
+  height: 44px;
+  display: flex;
+  align-items: center;
+  gap: var(--space-xs);
+  padding: 0 var(--space-sm);
+}
+
+.tab {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  height: 28px;
+  padding: 0 12px;
+  border-radius: var(--radius-ctl);
+  background: var(--bg-elevated);
+  border: 1px solid var(--border-subtle);
+  font-family: var(--font-mono);
+  font-size: 12px;
+  color: var(--text-secondary);
+}
+
+.tabGlyph {
+  display: inline-flex;
+  color: var(--accent);
+}
+
+.headerSpacer {
+  flex: 1;
+}
+
+/* SERVER chip + 下拉 */
+
+.serverPicker {
+  position: relative;
+}
+
+.serverChip {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  height: 28px;
+  padding: 0 12px;
+  border-radius: var(--radius-ctl);
+  border: 1px solid var(--border-strong);
+  background: transparent;
+  font-family: var(--font-mono);
+  font-size: 12px;
+  color: var(--text-primary);
+  cursor: pointer;
+}
+
+.serverChipLabel {
+  color: var(--text-dim);
+}
+
+.serverChipChevron {
+  display: inline-flex;
+  margin-left: 4px;
+  color: var(--text-secondary);
+}
+
+.serverMenu {
+  position: absolute;
+  right: 0;
+  top: calc(100% + 4px);
+  min-width: 160px;
+  padding: 4px;
+  border-radius: var(--radius-ctl);
+  background: var(--bg-elevated);
+  border: 1px solid var(--border-strong);
+  box-shadow: 0 8px 24px var(--scrim);
+  z-index: 30;
+}
+
+.serverMenuRow {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+  height: var(--row-height);
+  padding: 0 10px;
+  border: none;
+  border-radius: 6px;
+  background: transparent;
+  font-family: var(--font-mono);
+  font-size: 12px;
+  color: var(--text-secondary);
+  cursor: pointer;
+}
+
+.serverMenuRow:hover {
+  background: var(--glass-fill);
+  color: var(--text-primary);
+}
+
+.serverMenuActive {
+  color: var(--text-primary);
+}
+
+.rowDot {
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: var(--ok);
+}
+
+/* ---------- 终端区 ---------- */
+
+.body {
+  flex: 1;
+  min-height: 0;
+  position: relative;
+  background: var(--bg-inset);
+}
+
+.termHost {
+  position: absolute;
+  inset: 0;
+  padding: 10px 12px;
+}
+
+.termHost :global(.xterm) {
+  height: 100%;
+}
+
+/* exit / 建连失败后的复位条（贴终端区底部，不遮挡输出） */
+
+.resetBar {
+  position: absolute;
+  left: 12px;
+  right: 12px;
+  bottom: 8px;
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 6px 12px;
+  border-radius: var(--radius-ctl);
+  background: var(--bg-elevated);
+  border: 1px solid var(--border-strong);
+  font-family: var(--font-mono);
+  font-size: 12px;
+  color: var(--text-secondary);
+}
+
+.resetError {
+  color: var(--err);
+}
+
+.resetButton {
+  margin-left: auto;
+  height: 24px;
+  padding: 0 12px;
+  border-radius: var(--radius-ctl);
+  border: 1px solid var(--border-strong);
+  background: var(--accent-soft);
+  font-family: var(--font-mono);
+  font-size: 12px;
+  color: var(--accent);
+  cursor: pointer;
+}
+
+/* ---------- fixture 态静态输出 ---------- */
+
+.fixtureBody {
+  position: absolute;
+  inset: 0;
+  padding: 10px 12px;
+  overflow: hidden;
+}
+
+.fixturePre {
+  margin: 0;
+  font-family: var(--font-mono);
+  font-size: 13px;
+  line-height: 22px;
+  color: var(--text-primary);
+}
+
+.fixtureLine {
+  white-space: pre-wrap;
+}
+
+.fixtureCursor {
+  display: inline-block;
+  width: 8px;
+  height: 15px;
+  margin-left: 2px;
+  vertical-align: -2px;
+  background: var(--accent);
+}
+
+.segAccent {
+  color: var(--accent);
+}
+
+.segInfo {
+  color: var(--info);
+}
+
+.segErr {
+  color: var(--err);
+}
+
+.segPrimary {
+  color: var(--text-primary);
+}
+
+.segSecondary {
+  color: var(--text-secondary);
+}
+
+.segDim {
+  color: var(--text-dim);
+}

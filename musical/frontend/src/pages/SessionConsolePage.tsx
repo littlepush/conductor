@@ -9,6 +9,7 @@ import type { ConsoleFixture } from "../features/console/consoleFixture";
 import { Timeline } from "../features/console/timeline/Timeline";
 import { useTimelineStore } from "../features/console/timeline/store";
 import { OfflineNotice } from "../features/settings/OfflineNotice";
+import { useFileViewerStore } from "../stores/fileViewer";
 import { useServersHealth } from "../features/settings/hooks";
 import { getSession } from "../lib/api/sessions";
 import type { ServerEntry } from "../lib/api/types";
@@ -90,6 +91,25 @@ export function SessionConsolePage() {
       useTimelineStore.getState().setNowOverride(new Date(fixtureTimeline.now).getTime());
     }
   }, [fx.kind, fixtureTimeline, server, sid, seedSession]);
+
+  // fixture 态：文件查看抽屉打开种子（?fixture=s2-6 / s2-8 的抽屉态）
+  const fixtureFileViewer = fx.kind === "on" ? (fx.data.fileViewer ?? null) : null;
+  useEffect(() => {
+    if (fx.kind !== "on" || !fixtureFileViewer || !server || !sid) {
+      return;
+    }
+    useFileViewerStore.getState().open({
+      kind: "path",
+      serverId: server.id,
+      sessionId: sid,
+      path: fixtureFileViewer.path,
+      workdir: fixtureFileViewer.workdir,
+      diff: null,
+    });
+    return () => {
+      useFileViewerStore.getState().close();
+    };
+  }, [fx.kind, fixtureFileViewer, server, sid]);
 
   // WS 订阅：帧 → store + 会话列表缓存失效（trailing 节流）
   const throttleRef = useRef<number | null>(null);

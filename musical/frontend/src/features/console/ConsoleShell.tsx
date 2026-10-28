@@ -3,9 +3,11 @@ import { Outlet } from "react-router";
 import { IconButton } from "../../components/IconButton";
 import { useServersStore, selectActiveServer } from "../../stores/servers";
 import { usePanelsStore, selectPanels } from "../../stores/panels";
+import { FileViewerDrawer } from "../file-viewer/FileViewerDrawer";
 import { Inspector } from "./Inspector";
 import { Sidebar } from "./Sidebar";
 import { TopBar } from "./TopBar";
+import { TerminalDock } from "../terminal-dock/TerminalDock";
 import styles from "./ConsoleShell.module.css";
 
 // S2 任务执行台外壳：顶栏 + 侧栏 + 中列（会话页 / 空白草稿页）+ 右栏 inspector。
@@ -61,6 +63,9 @@ export function ConsoleShell() {
         </main>
         <InspectorSlot />
       </div>
+      <TerminalDock />
+      {/* 文件查看抽屉：顶层全高（盖过顶栏），scrim-soft 背板 */}
+      <FileViewerDrawer />
     </div>
   );
 }

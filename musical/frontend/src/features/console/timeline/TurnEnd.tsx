@@ -8,16 +8,18 @@ import styles from "./TurnEnd.module.css";
 
 interface FinalResponseProps {
   item: FinalResponseItem;
+  /** 文件查看抽屉入口上下文（内嵌产物行 👁 用） */
+  viewer: { serverId: string; sessionId: string; workdir: string };
 }
 
-function FinalResponseInner({ item }: FinalResponseProps) {
+function FinalResponseInner({ item, viewer }: FinalResponseProps) {
   return (
     <div className={`${styles.card} ${styles.cardFinal}`}>
       <div className={styles.label}>FINAL RESPONSE</div>
       <div className={styles.response}>{item.turn.response}</div>
       {item.artifacts.map((artifact) => (
         <div key={artifact.name} className={styles.artifact}>
-          <ArtifactRow artifact={artifact} />
+          <ArtifactRow artifact={artifact} viewer={viewer} />
         </div>
       ))}
     </div>

@@ -1,0 +1,65 @@
+/* highlight.js token → 皮肤变量映射（全局样式，design-spec §语法高亮：
+   高亮颜色全部复用皮肤变量，不新增颜色）。
+     keyword → --info      string → --ok
+     type    → --warn      comment → --text-dim
+     punctuation → --text-secondary   默认 → --text-primary
+   文件由 FileViewerDrawer 组件引入一次，对抽屉内所有 .hljs 输出生效；
+   三皮肤切换随变量即时联动。 */
+
+.hljs {
+  color: var(--text-primary);
+  background: transparent;
+}
+
+.hljs-comment,
+.hljs-quote {
+  color: var(--text-dim);
+}
+
+.hljs-keyword,
+.hljs-selector-tag,
+.hljs-tag,
+.hljs-name,
+.hljs-section,
+.hljs-attribute {
+  color: var(--info);
+}
+
+.hljs-string,
+.hljs-regexp,
+.hljs-symbol,
+.hljs-link,
+.hljs-addition {
+  color: var(--ok);
+}
+
+.hljs-type,
+.hljs-class,
+.hljs-title,
+.hljs-built_in,
+.hljs-builtin-name,
+.hljs-number,
+.hljs-literal,
+.hljs-deletion {
+  color: var(--warn);
+}
+
+.hljs-punctuation,
+.hljs-operator,
+.hljs-params,
+.hljs-variable,
+.hljs-template-variable,
+.hljs-meta,
+.hljs-attr,
+.hljs-property,
+.hljs-attr-name {
+  color: var(--text-secondary);
+}
+
+.hljs-emphasis {
+  font-style: italic;
+}
+
+.hljs-strong {
+  font-weight: 700;
+}

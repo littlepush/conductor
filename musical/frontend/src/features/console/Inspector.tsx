@@ -9,6 +9,7 @@ import { useFixture } from "../../lib/fixture";
 import { formatTokenCount } from "../../lib/format";
 import { queryKeys } from "../../lib/query";
 import { DRAFT_KEY_BLANK, EMPTY_DRAFT, useDraftStore } from "../../stores/draft";
+import { useFileViewerStore } from "../../stores/fileViewer";
 import { useServersStore } from "../../stores/servers";
 import { usePanelsStore } from "../../stores/panels";
 import type { ConsoleFixture } from "./consoleFixture";
@@ -116,15 +117,14 @@ function JobList({ entry }: { entry: TurnTimeline }) {
   );
 }
 
-function ArtifactList({ entry }: { entry: TurnTimeline }) {
-  const [openName, setOpenName] = useState<string | null>(null);
+function ArtifactList({ entry, serverId, sessionId }: { entry: TurnTimeline; serverId: string; sessionId: string }) {
+  const openFile = useFileViewerStore((s) => s.open);
   const artifacts = entry.artifacts ?? [];
   return (
     <div className={styles.block}>
       <div className={`${styles.blockTitle} text-section-title`}>ARTIFACTS · {artifacts.length}</div>
       {artifacts.map((artifact) => {
         const size = artifact.content?.length ?? 0;
-        const open = openName === artifact.name;
         return (
           <div key={artifact.name} className={styles.artifactRowWrap}>
             <div className={styles.artifactRow}>
@@ -140,14 +140,20 @@ function ArtifactList({ entry }: { entry: TurnTimeline }) {
                 type="button"
                 className={styles.artifactEye}
                 aria-label={`Preview ${artifact.name}`}
-                onClick={() => setOpenName(open ? null : artifact.name)}
+                onClick={() =>
+                  openFile({
+                    kind: "artifact",
+                    serverId,
+                    sessionId,
+                    name: artifact.name,
+                    content: artifact.content ?? "",
+                    workdir: entry.turn.workdir,
+                  })
+                }
               >
                 <Icon name="eye" size={12} />
               </button>
             </div>
-            {open && (
-              <pre className={styles.artifactPreview}>{artifact.content || "(empty)"}</pre>
-            )}
           </div>
         );
       })}
@@ -155,38 +161,70 @@ function ArtifactList({ entry }: { entry: TurnTimeline }) {
   );
 }
 
-function FilesList({ entry }: { entry: TurnTimeline }) {
+function FilesList({ entry, serverId, sessionId }: { entry: TurnTimeline; serverId: string; sessionId: string }) {
   const rows = fileRows(entry);
+  const openFile = useFileViewerStore((s) => s.open);
   return (
     <div className={styles.block}>
       <div className={`${styles.blockTitle} text-section-title`}>FILES · {rows.length}</div>
       <div className={`${styles.blockNote} text-note`}>files changed this turn (from tool_call targets)</div>
-      {rows.map((row, index) => (
-        <div
-          key={`${row.path}-${index}`}
-          className={`${styles.fileRow} ${row.outsideRoot ? styles.fileRowOutside : ""}`}
-          title={row.outsideRoot ? "outside workdir · file viewer unavailable" : row.path}
-        >
-          <span className={styles.fileIcon}>
-            <Icon name="file-text" size={11} />
-          </span>
-          <span className={styles.filePath}>{row.path}</span>
-          {row.added !== null && row.removed !== null && (
-            <span className={styles.fileStats}>
-              <span className={styles.fileAdded}>+{row.added}</span>
-              <span className={styles.fileRemoved}>-{row.removed}</span>
+      {rows.map((row, index) =>
+        row.outsideRoot ? (
+          <div
+            key={`${row.path}-${index}`}
+            className={`${styles.fileRow} ${styles.fileRowOutside}`}
+            title="outside workdir · file viewer unavailable"
+          >
+            <span className={styles.fileIcon}>
+              <Icon name="file-text" size={11} />
             </span>
-          )}
-          {row.jobOrdinal !== null && <span className={styles.fileJob}>#{row.jobOrdinal}</span>}
-        </div>
-      ))}
+            <span className={styles.filePath}>{row.path}</span>
+            {row.added !== null && row.removed !== null && (
+              <span className={styles.fileStats}>
+                <span className={styles.fileAdded}>+{row.added}</span>
+                <span className={styles.fileRemoved}>-{row.removed}</span>
+              </span>
+            )}
+            {row.jobOrdinal !== null && <span className={styles.fileJob}>#{row.jobOrdinal}</span>}
+          </div>
+        ) : (
+          <button
+            key={`${row.path}-${index}`}
+            type="button"
+            className={`${styles.fileRow} ${styles.fileRowButton}`}
+            title={row.path}
+            onClick={() =>
+              openFile({
+                kind: "path",
+                serverId,
+                sessionId,
+                path: row.path,
+                workdir: entry.turn.workdir,
+                diff: null,
+              })
+            }
+          >
+            <span className={styles.fileIcon}>
+              <Icon name="file-text" size={11} />
+            </span>
+            <span className={styles.filePath}>{row.path}</span>
+            {row.added !== null && row.removed !== null && (
+              <span className={styles.fileStats}>
+                <span className={styles.fileAdded}>+{row.added}</span>
+                <span className={styles.fileRemoved}>-{row.removed}</span>
+              </span>
+            )}
+            {row.jobOrdinal !== null && <span className={styles.fileJob}>#{row.jobOrdinal}</span>}
+          </button>
+        ),
+      )}
     </div>
   );
 }
 
 // ---------- 会话 TURN 面板 ----------
 
-function SessionTurnPanel({ entry }: { entry: TurnTimeline }) {
+function SessionTurnPanel({ entry, serverId, sessionId }: { entry: TurnTimeline; serverId: string; sessionId: string }) {
   const turn = entry.turn;
   const tone = statusTone(turn.wait_kind ? "waiting_human" : turn.status);
   const usage = turn.usage;
@@ -250,7 +288,7 @@ function SessionTurnPanel({ entry }: { entry: TurnTimeline }) {
       )}
 
       <JobList entry={entry} />
-      <ArtifactList entry={entry} />
+      <ArtifactList entry={entry} serverId={serverId} sessionId={sessionId} />
     </div>
   );
 }
@@ -370,7 +408,13 @@ function InspectorBody() {
 
   // ---------- 会话面板（时间线 store 数据；未加载时占位） ----------
   if (latestEntry) {
-    return <SessionTurnPanel entry={latestEntry} />;
+    return (
+      <SessionTurnPanel
+        entry={latestEntry}
+        serverId={serverId ?? ""}
+        sessionId={route.sid ?? ""}
+      />
+    );
   }
   return (
     <div>
@@ -432,8 +476,8 @@ export function Inspector() {
       <div className={`${styles.content} overlay-scroll`}>
         {tab === "turn" ? (
           <InspectorBody />
-        ) : latestEntry ? (
-          <FilesList entry={latestEntry} />
+        ) : latestEntry && serverId && route.sid ? (
+          <FilesList entry={latestEntry} serverId={serverId} sessionId={route.sid} />
         ) : (
           <div className={styles.filesEmpty} />
         )}

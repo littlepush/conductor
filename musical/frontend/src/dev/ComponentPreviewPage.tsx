@@ -118,6 +118,7 @@ const COMPONENTS: Record<string, ComponentSpec> = {
         server={{ id: "preview", name: "preview", baseUrl: "http://127.0.0.1:9", auth: { type: "none" }, createdAt: "" }}
         sessionId="cs_preview"
         turnId="tn_preview"
+        workdir="/repo"
         tool={{
           turn_id: "tn_preview",
           tool_call_id: "tc_1",
@@ -143,6 +144,7 @@ const COMPONENTS: Record<string, ComponentSpec> = {
     height: 26,
     render: () => (
       <ArtifactRow
+        viewer={{ serverId: "preview", sessionId: "cs_preview", workdir: "/repo" }}
         artifact={{
           turn_id: "tn_preview",
           session_id: "cs_preview",
