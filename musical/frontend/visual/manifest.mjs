@@ -392,6 +392,32 @@ export const TARGETS = [
     // cluster 数 1 vs 3，见 calibration/u6/README 证据）。本组件几何由包围盒 +
     // 页面目标 S2 / S2.5 内的队列行（正确字号口径）锁定。
   },
+  // ---------- U7：文件查看抽屉 + 终端面板（抽屉/面板作为页面状态进截图） ----------
+  {
+    name: "S2.6",
+    kind: "page",
+    hash: "/session/cs_dev_pipeline?server=srv_local",
+    fixture: "s2-6",
+    benchmark: "designs/web/screens/S2.6-任务执行台-File_Viewer.png",
+    // 通过线：差异占比 ≤ 1%（方案 §4.7-4）；定标与偏差线见 calibration/u7/
+    budget: 0.01,
+  },
+  {
+    name: "S2.7",
+    kind: "page",
+    hash: "/session/cs_dev_pipeline?server=srv_local",
+    fixture: "s2-7",
+    benchmark: "designs/web/screens/S2.7-任务执行台-Terminal_dock.png",
+    budget: 0.01,
+  },
+  {
+    name: "S2.8",
+    kind: "page",
+    hash: "/session/cs_dev_pipeline?server=srv_local",
+    fixture: "s2-8",
+    benchmark: "designs/web/screens/S2.8-任务执行台-File_Viewer-Markdown预览.png",
+    budget: 0.01,
+  },
 ];
 
 // 自身基线回归（visual:self）：三套皮肤各自一张基线，存

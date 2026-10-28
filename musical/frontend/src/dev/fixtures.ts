@@ -29,6 +29,7 @@ import {
   HINTS_S2_3,
   HINTS_S2_5,
 } from "./fixturesS2";
+import { FILE_VIEWER_CODE, FILE_VIEWER_MD, TERMINAL, seedTerminalOpen } from "./fixturesS2U7";
 
 export interface FixtureEntry<T> {
   data: T;
@@ -824,6 +825,67 @@ const FIXTURES: Record<FixtureName, () => FixtureEntry<unknown>> = {
       seedServersU4();
       seedS2ComposerDraft("", true);
       seedPanelsCollapsed();
+    },
+  }),
+  // ---------- U7：文件查看抽屉 + 终端面板 ----------
+  // 三张图底层同为 S2 waiting_human 页（FIXTURE_S2）；s2-6 抽屉开代码文件、
+  // s2-8 抽屉开 README.md（PREVIEW 激活）、s2-7 终端面板开（静态输出复刻）。
+  "s2-6": () => ({
+    data: {
+      health: FIXTURE_HEALTH_U4,
+      sessionsByServer: s2Sessions(S2_ACTIVE_RUNNING),
+      metadata: FIXTURE_S2_METADATA,
+      templates: FIXTURE_S2_TEMPLATES,
+      draft: null,
+      draftTemplateChip: null,
+      inspector: null,
+      composerPlaceholder: null,
+      fileViewer: FILE_VIEWER_CODE,
+      terminal: null,
+      timeline: { ...FIXTURE_S2, hints: HINTS_S2 },
+    } satisfies ConsoleFixture,
+    apply: () => {
+      seedServersU4();
+      seedS2ComposerDraft("", true);
+    },
+  }),
+  "s2-7": () => ({
+    data: {
+      health: FIXTURE_HEALTH_U4,
+      sessionsByServer: s2Sessions(S2_ACTIVE_RUNNING),
+      metadata: FIXTURE_S2_METADATA,
+      templates: FIXTURE_S2_TEMPLATES,
+      draft: null,
+      draftTemplateChip: null,
+      inspector: null,
+      composerPlaceholder: null,
+      fileViewer: null,
+      terminal: TERMINAL,
+      timeline: { ...FIXTURE_S2, hints: HINTS_S2 },
+    } satisfies ConsoleFixture,
+    apply: () => {
+      seedServersU4();
+      seedS2ComposerDraft("", true);
+      seedTerminalOpen();
+    },
+  }),
+  "s2-8": () => ({
+    data: {
+      health: FIXTURE_HEALTH_U4,
+      sessionsByServer: s2Sessions(S2_ACTIVE_RUNNING),
+      metadata: FIXTURE_S2_METADATA,
+      templates: FIXTURE_S2_TEMPLATES,
+      draft: null,
+      draftTemplateChip: null,
+      inspector: null,
+      composerPlaceholder: null,
+      fileViewer: FILE_VIEWER_MD,
+      terminal: null,
+      timeline: { ...FIXTURE_S2, hints: HINTS_S2 },
+    } satisfies ConsoleFixture,
+    apply: () => {
+      seedServersU4();
+      seedS2ComposerDraft("", true);
     },
   }),
 };

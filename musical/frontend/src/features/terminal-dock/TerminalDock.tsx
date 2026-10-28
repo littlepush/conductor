@@ -11,8 +11,6 @@
 //（像素对比的确定性要求，真实终端输出不可能复现）。
 
 import { useEffect, useRef, useState } from "react";
-import { Terminal as XTerm } from "@xterm/xterm";
-import { FitAddon } from "@xterm/addon-fit";
 
 import "@xterm/xterm/css/xterm.css";
 
@@ -57,7 +55,9 @@ function FixtureTerminalBody({ lines }: { lines: TerminalSegment[][] }) {
   );
 }
 
-/** 真实终端：xterm + WS 会话（挂载即建连，卸载即挂断——重连即新终端）。 */
+/** 真实终端：xterm + WS 会话（挂载即建连，卸载即挂断——重连即新终端）。
+ *  xterm 本体按需动态 import（~250 kB，只有面板真正打开才下载，
+ *  方案 §4.6 风险表「xterm 与 highlight.js 按需引入控制体积」）。 */
 function RealTerminalBody({ server }: { server: ServerEntry }) {
   const containerRef = useRef<HTMLDivElement>(null);
   const [ended, setEnded] = useState<{ code: number } | null>(null);
@@ -73,63 +73,86 @@ function RealTerminalBody({ server }: { server: ServerEntry }) {
     setEnded(null);
     setFailed(null);
 
-    const term = new XTerm({
-      fontFamily: "var(--font-mono)",
-      fontSize: 13,
-      lineHeight: 1.4,
-      cursorBlink: true,
-      theme: buildXtermTheme(documentVarReader()),
-      scrollback: 5000,
-    });
-    const fit = new FitAddon();
-    term.loadAddon(fit);
-    term.open(el);
-    // 面板打开即把焦点送进终端（键盘直接可用）
-    term.focus();
+    let disposed = false;
+    let cleanup: (() => void) | null = null;
 
-    const session = new TerminalSession(server, {
-      onOutput: (data) => term.write(data),
-      onExit: (code) => {
-        setEnded({ code });
-        term.write(`\r\n[podium] process exited (code ${code}) — start a new session to continue\r\n`);
-      },
-      onError: (message) => {
-        setFailed(message);
-      },
-    });
-    session.connect();
-
-    // 按键 → PTY 输入（xterm 的 onData 已含回车/退格等原始序列）
-    const inputDisposable = term.onData((data) => session.sendInput(data));
-
-    // 面板尺寸变化 → 重算行列 → fit + resize 帧
-    const applyFit = () => {
-      try {
-        fit.fit();
-        session.resize(term.cols, term.rows);
-      } catch {
-        // 容器尺寸为零（隐藏/收起动画）时 fit 会抛错，忽略即可
+    void (async () => {
+      const [{ Terminal: XTerm }, { FitAddon }] = await Promise.all([
+        import("@xterm/xterm"),
+        import("@xterm/addon-fit"),
+      ]);
+      if (disposed || !containerRef.current) {
+        return;
       }
-    };
-    applyFit();
-    const observer = new ResizeObserver(applyFit);
-    observer.observe(el);
+      const host = containerRef.current;
 
-    // 皮肤联动：canvas 不识别 CSS 变量，切换后取新变量重建主题
-    const unsubscribeSkin = useUiStore.subscribe((state, previous) => {
-      if (state.skin !== previous.skin) {
-        term.options.theme = buildXtermTheme(documentVarReader());
+      const term = new XTerm({
+        fontFamily: "var(--font-mono)",
+        fontSize: 13,
+        lineHeight: 1.4,
+        cursorBlink: true,
+        theme: buildXtermTheme(documentVarReader()),
+        scrollback: 5000,
+      });
+      const fit = new FitAddon();
+      term.loadAddon(fit);
+      term.open(host);
+      // 面板打开即把焦点送进终端（键盘直接可用）
+      term.focus();
+
+      const session = new TerminalSession(server, {
+        onOutput: (data) => term.write(data),
+        onExit: (code) => {
+          setEnded({ code });
+          term.write(`\r\n[podium] process exited (code ${code}) — start a new session to continue\r\n`);
+        },
+        onError: (message) => {
+          setFailed(message);
+        },
+      });
+      session.connect();
+
+      // 按键 → PTY 输入（xterm 的 onData 已含回车/退格等原始序列）
+      const inputDisposable = term.onData((data) => session.sendInput(data));
+
+      // 面板尺寸变化 → 重算行列 → fit + resize 帧
+      const applyFit = () => {
+        try {
+          fit.fit();
+          session.resize(term.cols, term.rows);
+        } catch {
+          // 容器尺寸为零（隐藏/收起动画）时 fit 会抛错，忽略即可
+        }
+      };
+      applyFit();
+      const observer = new ResizeObserver(applyFit);
+      observer.observe(host);
+
+      // 皮肤联动：canvas 不识别 CSS 变量，切换后取新变量重建主题
+      const unsubscribeSkin = useUiStore.subscribe((state, previous) => {
+        if (state.skin !== previous.skin) {
+          term.options.theme = buildXtermTheme(documentVarReader());
+        }
+      });
+
+      cleanup = () => {
+        unsubscribeSkin();
+        observer.disconnect();
+        inputDisposable.dispose();
+        // 挂断：服务端随之回收 PTY 子进程（api.md §16.2）
+        session.close();
+        term.dispose();
+        host.replaceChildren();
+      };
+    })().catch(() => {
+      if (!disposed) {
+        setFailed("terminal frontend failed to load");
       }
     });
 
     return () => {
-      unsubscribeSkin();
-      observer.disconnect();
-      inputDisposable.dispose();
-      // 挂断：服务端随之回收 PTY 子进程（api.md §16.2）
-      session.close();
-      term.dispose();
-      el.replaceChildren();
+      disposed = true;
+      cleanup?.();
     };
   }, [server, generation]);
 
@@ -152,8 +175,9 @@ function RealTerminalBody({ server }: { server: ServerEntry }) {
   );
 }
 
-/** SERVER chip 下拉：切换当前服务器（终端随之换通道，等同 S3.1 CONNECT 语义）。 */
-function ServerPicker({ current }: { current: ServerEntry }) {
+/** SERVER chip 下拉：切换当前服务器（终端随之换通道，等同 S3.1 CONNECT 语义）。
+ *  fixture 态可传 displayName 复刻定稿图（真实态显示当前服务器名）。 */
+function ServerPicker({ current, displayName }: { current: ServerEntry; displayName?: string }) {
   const servers = useServersStore((s) => s.servers);
   const setActiveServer = useServersStore((s) => s.setActiveServer);
   const [open, setOpen] = useState(false);
@@ -181,7 +205,7 @@ function ServerPicker({ current }: { current: ServerEntry }) {
         onClick={() => setOpen((value) => !value)}
       >
         <span className={styles.serverChipLabel}>SERVER · </span>
-        {current.name.toLowerCase()}
+        {displayName ?? current.name.toLowerCase()}
         <span className={styles.serverChipChevron}>
           <Icon name="chevron-down" size={12} />
         </span>
@@ -240,7 +264,7 @@ export function TerminalDock() {
           onClick={() => setRestartSeed((value) => value + 1)}
         />
         <div className={styles.headerSpacer} />
-        <ServerPicker current={activeServer} />
+        <ServerPicker current={activeServer} displayName={fixtureTerminal?.serverChip} />
         <IconButton
           icon="x"
           size={14}
