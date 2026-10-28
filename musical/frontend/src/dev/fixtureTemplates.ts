@@ -142,3 +142,35 @@ export const FIXTURE_DEMO_BODY = {
   },
   transitions: [{ from: "a", when: { status: "completed" }, to: null }],
 };
+
+// Inspector 下拉选项源（S3.3.1 定稿口径：PROVIDER opencode / AGENT clara /
+// THOUGHT default）：dev-pipeline 用到的四个 agent + 五档 thought level。
+export const FIXTURE_CANVAS_METADATA: import("../lib/api/types").MetadataEnvelope = {
+  baton_version: "1.0.0",
+  generated_at: "2026-10-25T14:00:00",
+  providers: [
+    {
+      provider: "opencode",
+      ok: true,
+      agent: { name: "OpenCode", version: "2.0.18" },
+      scope: { mode: "global", workdir: null },
+      duration_ms: 1200,
+      models: [],
+      agents: [
+        { id: "archer", name: "archer", kind: "primary", description: "", source: "fixture" },
+        { id: "clara", name: "clara", kind: "primary", description: "", source: "fixture" },
+        { id: "cody", name: "cody", kind: "subagent", description: "", source: "fixture" },
+        { id: "saber", name: "saber", kind: "subagent", description: "", source: "fixture" },
+      ],
+      skills: [],
+      commands: [],
+      thought_levels: [
+        { value: "default", name: "default", source: "fixture" },
+        { value: "low", name: "low", source: "fixture" },
+        { value: "medium", name: "medium", source: "fixture" },
+        { value: "high", name: "high", source: "fixture" },
+        { value: "xhigh", name: "xhigh", source: "fixture" },
+      ],
+    },
+  ],
+};

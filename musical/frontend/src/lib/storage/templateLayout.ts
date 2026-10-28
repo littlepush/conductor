@@ -8,10 +8,19 @@ import { readJson, writeJson } from "./json";
 import { STORAGE_SCHEMA_VERSION, TEMPLATE_LAYOUT_KEY } from "./keys";
 import type { NodeLayout } from "../../features/settings/templates/model";
 
+/** 视口位置（React Flow viewport：平移 + 缩放）。 */
+export interface CanvasViewport {
+  x: number;
+  y: number;
+  zoom: number;
+}
+
 export interface TemplateLayoutEntry {
   serverId: string;
   template: string;
   positions: NodeLayout;
+  /** 画布视口（拖动画布后的缩放/平移位置）；旧数据没有时按缺省处理。 */
+  viewport?: CanvasViewport;
 }
 
 function isLayoutEntry(value: unknown): value is TemplateLayoutEntry {
@@ -47,15 +56,19 @@ function persist(items: TemplateLayoutEntry[]): void {
 }
 
 /** 取某服务器某模板的记忆位置；没有记忆返回 null（调用方走 autoLayout）。 */
-export function loadTemplateLayout(serverId: string, template: string): NodeLayout | null {
-  const entry = loadTemplateLayouts().find((item) => item.serverId === serverId && item.template === template);
-  return entry ? entry.positions : null;
+export function loadTemplateLayout(serverId: string, template: string): TemplateLayoutEntry | null {
+  return loadTemplateLayouts().find((item) => item.serverId === serverId && item.template === template) ?? null;
 }
 
-/** 写入（覆盖）某模板的记忆位置。 */
-export function saveTemplateLayout(serverId: string, template: string, positions: NodeLayout): void {
+/** 写入（覆盖）某模板的记忆位置与视口。 */
+export function saveTemplateLayout(
+  serverId: string,
+  template: string,
+  positions: NodeLayout,
+  viewport?: CanvasViewport,
+): void {
   const items = loadTemplateLayouts().filter((item) => !(item.serverId === serverId && item.template === template));
-  items.push({ serverId, template, positions });
+  items.push({ serverId, template, positions, viewport });
   persist(items);
 }
 

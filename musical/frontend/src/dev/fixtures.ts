@@ -12,6 +12,7 @@ import type { ConsoleFixture } from "../features/console/consoleFixture";
 import type { OpenSessionFixture } from "../features/open-session/OpenSessionModal";
 import type { ServersPageFixture } from "../pages/settings/ServersPage";
 import {
+  FIXTURE_CANVAS_METADATA,
   FIXTURE_DEMO_BODY,
   FIXTURE_CODE_REVIEW_BODY,
   FIXTURE_DEV_PIPELINE_BODY,
@@ -896,7 +897,9 @@ const FIXTURES: Record<FixtureName, () => FixtureEntry<unknown>> = {
   }),
   // ---------- U8：S3.2 模板列表 + S3.3 编排画布 ----------
   // s3-2 复刻设计稿四行列表（dev-pipeline / code-review / free-judge / demo，
-  // 计数与 UPDATED 逐值对齐定稿图）；s3-3 画布态在画布页 fixture 接口里消费。
+  // 计数与 UPDATED 逐值对齐定稿图）；s3-3 复刻画布定稿态：clara_review 选中、
+  // ROUTES 页签、+ADD STEP 浮层开、unsaved 标记。节点坐标 = 定稿图屏幕坐标
+  // ÷ 0.82（视口 zoom 0.82 / pan 0，几何证据 visual/calibration/u8/scan.mjs）。
   "s3-2": () => ({
     data: {
       health: FIXTURE_HEALTH_U4,
@@ -943,8 +946,36 @@ const FIXTURES: Record<FixtureName, () => FixtureEntry<unknown>> = {
   "s3-3": () => ({
     data: {
       health: FIXTURE_HEALTH_U4,
-      canvas: null,
-    },
+      metadata: FIXTURE_CANVAS_METADATA,
+      canvas: {
+        template: {
+          name: "dev-pipeline",
+          version: 3,
+          body: { ...FIXTURE_DEV_PIPELINE_BODY },
+          created_at: "2026-10-20T09:00:00",
+          updated_at: "2026-10-25T14:02:00",
+          warnings: [],
+        },
+        // 定稿图屏幕坐标 ÷ 0.82（zoom 0.82 / pan 0）
+        positions: {
+          archer: { x: 38 / 0.82, y: 190 / 0.82 },
+          clara_review: { x: 292 / 0.82, y: 190 / 0.82 },
+          cody: { x: 546 / 0.82, y: 190 / 0.82 },
+          manual_review: { x: 38 / 0.82, y: 430 / 0.82 },
+          saber: { x: 292 / 0.82, y: 430 / 0.82 },
+          clara_code_review: { x: 546 / 0.82, y: 430 / 0.82 },
+          verify: { x: 546 / 0.82, y: 670 / 0.82 },
+          $end: { x: 295 / 0.82, y: 690 / 0.82 },
+          $failed: { x: 41 / 0.82, y: 690 / 0.82 },
+        },
+        viewport: { x: 0, y: 0, zoom: 0.82 },
+        selectedStep: "clara_review",
+        tab: "routes",
+        addStepOpen: true,
+        settingsOpen: false,
+        dirty: true,
+      },
+    } satisfies import("../pages/settings/TemplateCanvasPage").TemplateCanvasFixture,
     apply: seedServersU4,
   }),
   "s3-3-1": () => ({

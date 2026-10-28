@@ -1,19 +1,122 @@
-import { useParams } from "react-router";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
+import { useNavigate, useParams, useSearchParams } from "react-router";
 
-import { PlaceholderPage } from "../PlaceholderPage";
+import { Button } from "../../components/Button";
+import {
+  TemplateEditor,
+  TemplateMissing,
+  type CanvasFixtureState,
+  type CanvasSource,
+} from "../../features/settings/templates/TemplateEditor";
+import type { FixtureHealth } from "../../features/settings/hooks";
+import { useServersHealth } from "../../features/settings/hooks";
+import { fetchMetadata } from "../../lib/api/providers";
+import { getTemplate } from "../../lib/api/templates";
+import type { MetadataEnvelope } from "../../lib/api/types";
+import { useFixture } from "../../lib/fixture";
+import { queryKeys } from "../../lib/query";
+import { selectActiveServer, useServersStore } from "../../stores/servers";
+import { NEW_TEMPLATE_ROUTE } from "./TemplatesPage";
 
-/** S3.3 设置 - 编排画布（模板编辑器），占位；显示当前模板名。 */
+// S3.3 编排画布（模板编辑器）路由壳：按 §3.3-② 解析服务器（?server= 缺省当前
+// 服务器），加载模板（api.md §11 GET /api/templates/{name}）与 provider metadata
+// （Inspector 的 provider/agent/thought 选项源），把数据和 fixture 态交给
+// TemplateEditor。模板不存在 → TemplateMissing 占位。
+
+/** fixture 态（?fixture=s3-3）注入的页面数据。 */
+export interface TemplateCanvasFixture {
+  health: Record<string, FixtureHealth>;
+  canvas: CanvasFixtureState | null;
+  /** Inspector 下拉选项源（provider / agent / thought）。 */
+  metadata?: MetadataEnvelope;
+}
+
 export function TemplateCanvasPage() {
   const { name } = useParams();
+  const [searchParams] = useSearchParams();
+  const navigate = useNavigate();
+  const queryClient = useQueryClient();
+  const servers = useServersStore((s) => s.servers);
+  const activeServer = useServersStore(selectActiveServer);
+
+  const fx = useFixture<TemplateCanvasFixture>();
+  const fixtureCanvas = fx.kind === "on" ? (fx.data.canvas ?? null) : null;
+  const fixtureHealth = fx.kind === "on" ? (fx.data.health ?? null) : null;
+
+  const serverId = searchParams.get("server");
+  const server = servers.find((item) => item.id === serverId) ?? activeServer;
+  const routeName = name ?? NEW_TEMPLATE_ROUTE;
+  const isNew = routeName === NEW_TEMPLATE_ROUTE;
+
+  const health = useServersHealth(server ? [server] : [], fixtureHealth);
+  const online = (health[0]?.kind ?? "pending") === "ok";
+
+  const templateQuery = useQuery({
+    queryKey: queryKeys.template(server?.id ?? "", routeName),
+    enabled: fixtureCanvas === null && online && !isNew && server !== null,
+    retry: 0,
+    staleTime: 5_000,
+    queryFn: () => getTemplate(server!, routeName),
+  });
+
+  const metadataQuery = useQuery({
+    queryKey: queryKeys.metadata(server?.id ?? "", undefined),
+    enabled: fixtureCanvas === null && online && server !== null,
+    staleTime: 30_000,
+    queryFn: () => fetchMetadata(server!, undefined).then((result) => result.data),
+  });
+
+  if (!server) {
+    return null;
+  }
+
+  if (fx.kind === "loading") {
+    return null;
+  }
+
+  if (!online && fixtureCanvas === null) {
+    return (
+      <div style={{ position: "absolute", inset: 0, display: "flex", alignItems: "center", justifyContent: "center" }}>
+        <div style={{ display: "flex", alignItems: "center", gap: 12, fontFamily: "var(--font-mono)", fontSize: 11, color: "var(--text-dim)" }}>
+          <span>
+            <strong style={{ color: "var(--text-primary)" }}>{server.name.toLowerCase()} offline</strong> · template editor unavailable
+          </span>
+          <Button variant="ghost" onClick={() => void queryClient.invalidateQueries({ queryKey: queryKeys.health(server.id) })}>
+            RETRY
+          </Button>
+          <Button variant="ghost" onClick={() => navigate("/settings/templates")}>
+            back
+          </Button>
+        </div>
+      </div>
+    );
+  }
+
+  // fixture 态：数据全部来自注入；真实态：查询结果
+  let source: CanvasSource;
+  if (isNew) {
+    source = { kind: "new" };
+  } else if (fixtureCanvas) {
+    source = { kind: "template", template: fixtureCanvas.template };
+  } else if (templateQuery.data) {
+    source = { kind: "template", template: templateQuery.data };
+  } else if (templateQuery.isError) {
+    source = { kind: "missing" };
+  } else {
+    return null; // 载入中
+  }
+
+  if (source.kind === "missing") {
+    return <TemplateMissing name={routeName} />;
+  }
+
   return (
-    <PlaceholderPage
-      title="TEMPLATE EDITOR"
-      designRef="S3.3"
-      note={
-        name
-          ? `Editing template "${name}". The canvas arrives in the WebUI phase.`
-          : "New template canvas. The editor arrives in the WebUI phase."
-      }
+    <TemplateEditor
+      server={server}
+      routeName={routeName}
+      source={source}
+      metadata={fx.kind === "on" ? (fx.data.metadata ?? null) : (metadataQuery.data ?? null)}
+      fixture={fixtureCanvas}
     />
   );
 }

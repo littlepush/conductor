@@ -1,0 +1,46 @@
+/* 模板级设置抽屉：右侧滑出浮层（420 宽，scrim-soft 背板走 Drawer 控件），
+   六组字段分区（IDENTITY / DELIVERABLES / FINAL RESPONSE / LIMITS /
+   ON ABNORMAL EXIT / FORMATTER），与 S3.3.1 右栏的版式一致。 */
+
+.drawer {
+  background: var(--bg-panel);
+  display: flex;
+  flex-direction: column;
+  border-left: 1px solid var(--border-strong);
+}
+
+.head {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 18px 20px 12px;
+  border-bottom: 1px solid var(--border-subtle);
+}
+
+.headNote {
+  font-family: var(--font-mono);
+  font-size: 8.5px;
+  color: var(--text-dim);
+}
+
+.body {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  padding: 14px 20px 24px;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.field {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  min-width: 0;
+}
+
+.hint {
+  line-height: 1.5;
+}

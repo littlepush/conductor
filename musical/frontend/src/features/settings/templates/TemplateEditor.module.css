@@ -1,0 +1,236 @@
+/* S3.3 编排画布（designs/web/screens/S3.3 定稿）：
+   顶栏 48（← back · TEMPLATES / 模板名 · unsaved/version · + ADD STEP · SAVE）、
+   画布区（网格底、缩放控件左下、小地图右下）、右栏 Inspector 296、
+   底部状态栏（计数 + 校验）。画布是自由平移区，没有滚动条（design-spec §三）。 */
+
+.editor {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  flex-direction: column;
+  background: var(--bg-base);
+}
+
+.topbar {
+  height: 48px;
+  flex: none;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 0 14px;
+  border-bottom: 1px solid var(--border-subtle);
+}
+
+.title {
+  display: inline-flex;
+  align-items: baseline;
+  gap: 8px;
+  padding: 4px 6px;
+  border: none;
+  background: none;
+  cursor: pointer;
+  font-family: var(--font-mono);
+}
+
+.titleDim {
+  font-size: 10px;
+  letter-spacing: 2px;
+  color: var(--text-dim);
+}
+
+.titleSep {
+  font-size: 10px;
+  color: var(--text-dim);
+}
+
+.titleName {
+  font-size: 12px;
+  font-weight: 700;
+  color: var(--text-primary);
+}
+
+.unsaved {
+  font-family: var(--font-mono);
+  font-size: 9px;
+  color: var(--warn);
+}
+
+.version {
+  font-family: var(--font-mono);
+  font-size: 9px;
+  color: var(--text-dim);
+}
+
+.spacer {
+  flex: 1;
+}
+
+.addStepAnchor {
+  position: relative;
+}
+
+.saveLabel {
+  margin-left: 6px;
+}
+
+/* 服务端错误（400 template_invalid 等）顶栏下横幅 */
+.saveError {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 6px 14px;
+  background: var(--err-soft);
+  border-bottom: 1px solid var(--err);
+  font-family: var(--font-mono);
+  font-size: 9.5px;
+}
+
+.saveErrorText {
+  flex: 1;
+  min-width: 0;
+  color: var(--err);
+  white-space: normal;
+  word-break: break-all;
+}
+
+.saveErrorClose {
+  display: inline-flex;
+  padding: 2px;
+  border: none;
+  background: none;
+  color: var(--err);
+  cursor: pointer;
+}
+
+.main {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+}
+
+/* ---------- 画布区 ---------- */
+
+.canvasWrap {
+  position: relative;
+  flex: 1;
+  min-width: 0;
+  --canvas-grid: color-mix(in srgb, var(--border-subtle) 65%, transparent);
+  /* 网格底：S3.3 定稿图的细线网格，颜色随皮肤（border-subtle 压一层透明） */
+  background-color: var(--bg-base);
+  background-image:
+    linear-gradient(to right, var(--canvas-grid) 1px, transparent 1px),
+    linear-gradient(to bottom, var(--canvas-grid) 1px, transparent 1px);
+  background-size: 31px 31px;
+}
+
+.canvas {
+  width: 100%;
+  height: 100%;
+  /* React Flow 自带样式的皮肤化（节点选中、连线默认色等走 tokens） */
+  --xy-edge-stroke: var(--border-strong);
+  --xy-edge-stroke-selected: var(--accent);
+  --xy-connectionline-stroke: var(--accent);
+  --xy-minimap-background-color: var(--bg-base);
+  --xy-controls-button-background-color: var(--bg-panel);
+  --xy-controls-button-background-color-hover: var(--bg-elevated);
+  --xy-controls-button-border-color: var(--border-strong);
+  --xy-controls-button-color: var(--text-secondary);
+}
+
+/* 连线标签：凹槽底 mono 小字（buildCanvasEdges 的 labelBg / labelStyle 已配） */
+.canvas :global(.react-flow__edge-text) {
+  font-family: var(--font-mono);
+}
+
+/* 连线悬浮 / 选中提亮 */
+.canvas :global(.react-flow__edge:hover .react-flow__edge-path) {
+  stroke: var(--accent);
+}
+
+/* 缩放控件（S3.3 左下：− 82% + ⛶） */
+.zoomControls {
+  position: absolute;
+  left: 14px;
+  bottom: 14px;
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  padding: 3px 6px;
+  background: var(--bg-panel);
+  border: 1px solid var(--border-strong);
+  border-radius: 4px;
+  z-index: 10;
+}
+
+.zoomLabel {
+  min-width: 38px;
+  text-align: center;
+  font-family: var(--font-mono);
+  font-size: 9.5px;
+  color: var(--text-secondary);
+}
+
+/* 小地图（S3.3 右下）：面板底 + 细边 + 节点块 */
+.minimap {
+  border: 1px solid var(--border-strong);
+  border-radius: 4px;
+  overflow: hidden;
+}
+
+/* ---------- 右栏 ---------- */
+
+.inspectorEmpty {
+  width: 296px;
+  flex: none;
+  display: flex;
+  align-items: flex-start;
+  justify-content: center;
+  padding: 40px 20px;
+  background: var(--bg-panel);
+  border-left: 1px solid var(--border-subtle);
+}
+
+/* ---------- 底部状态栏 ---------- */
+
+.statusbar {
+  height: 30px;
+  flex: none;
+  display: flex;
+  align-items: center;
+  gap: 18px;
+  padding: 0 14px;
+  border-top: 1px solid var(--border-subtle);
+  font-family: var(--font-mono);
+}
+
+.counts {
+  font-size: 9.5px;
+  letter-spacing: 1px;
+  color: var(--text-dim);
+}
+
+.statusOk {
+  font-size: 9.5px;
+  letter-spacing: 1px;
+  color: var(--ok);
+}
+
+.statusError {
+  font-size: 9.5px;
+  color: var(--err);
+}
+
+.statusWarn {
+  font-size: 9.5px;
+  color: var(--warn);
+}
+
+/* 404 占位 */
+.missing {
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 12px;
+}

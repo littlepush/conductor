@@ -1,0 +1,173 @@
+/* STEP INSPECTOR 右侧栏（S3.3.1 / S3.3.2 定稿）：
+   页头（STEP INSPECTOR · type=xx）+ BASIC / I/O / ROUTES 页签 + 滚动内容区。
+   字段标签取全局 .text-field-label，区块标题取 .text-section-title。 */
+
+.inspector {
+  width: 296px;
+  flex: none;
+  display: flex;
+  flex-direction: column;
+  background: var(--bg-panel);
+  border-left: 1px solid var(--border-subtle);
+  min-height: 0;
+}
+
+.head {
+  padding: 14px 16px 10px;
+}
+
+.headTitle {
+  font-family: var(--font-mono);
+  font-size: 10px;
+  font-weight: 700;
+  letter-spacing: 2px;
+  color: var(--text-secondary);
+}
+
+.headType {
+  color: var(--text-dim);
+  font-weight: 400;
+  letter-spacing: 1px;
+}
+
+.tabs {
+  margin: 0 16px;
+}
+
+.body {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  padding: 14px 16px 20px;
+}
+
+.tabBody {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.field {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  min-width: 0;
+}
+
+.fieldPair {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 8px;
+}
+
+.hint {
+  line-height: 1.5;
+}
+
+.textarea {
+  width: 100%;
+  box-sizing: border-box;
+  padding: 8px 10px;
+  background: var(--bg-inset);
+  border: 1px solid var(--border-subtle);
+  border-radius: 4px;
+  color: var(--text-primary);
+  font-family: var(--font-mono);
+  font-size: 11px;
+  line-height: 1.6;
+  resize: vertical;
+  min-height: 72px;
+}
+
+.textarea:focus {
+  outline: none;
+  border-color: var(--border-strong);
+  box-shadow: 0 0 0 1px var(--border-strong);
+}
+
+/* type=human 差异注记盒（S3.3.2）：首行 warn 色，正文 dim，细边框 */
+.typeNote {
+  padding: 10px 12px;
+  border: 1px solid var(--border-strong);
+  border-radius: 4px;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.typeNoteHead {
+  font-family: var(--font-mono);
+  font-size: 10px;
+  color: var(--warn);
+}
+
+/* 危险区（DELETE STEP）：右对齐 danger 按钮，行内确认框原地替换 */
+.dangerZone {
+  margin-top: 8px;
+  padding-top: 12px;
+  border-top: 1px solid var(--border-subtle);
+  display: flex;
+  justify-content: flex-end;
+}
+
+.dangerZone button {
+  font-size: 9.5px;
+  padding: 4px 10px;
+}
+
+/* ---------- ROUTES ---------- */
+
+.ruleList {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.ruleRow {
+  position: relative;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-height: 28px;
+  padding: 0 8px;
+  background: var(--bg-inset);
+  border: 1px solid var(--border-subtle);
+  border-radius: 4px;
+}
+
+.ruleSummary {
+  flex: 1;
+  min-width: 0;
+  font-family: var(--font-mono);
+  font-size: 10.5px;
+  color: var(--text-primary);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.ruleActions {
+  flex: none;
+  display: inline-flex;
+}
+
+.addRule {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  height: 28px;
+  border: 1px dashed var(--border-strong);
+  border-radius: 4px;
+  background: none;
+  color: var(--text-dim);
+  font-family: var(--font-mono);
+  font-size: 9.5px;
+  letter-spacing: 1px;
+  cursor: pointer;
+}
+
+.addRule:hover {
+  color: var(--text-secondary);
+  background: var(--bg-elevated);
+}

@@ -1,0 +1,56 @@
+/* 画布节点包装样式：连接点（Handle）与终态伪节点（END / FAILED 胶囊）。
+   连接点在悬浮节点前保持低调（border-strong 小点），悬浮 / 连线时提亮。 */
+
+.wrap {
+  position: relative;
+}
+
+.handle {
+  width: 7px !important;
+  height: 7px !important;
+  background: var(--bg-base) !important;
+  border: 1px solid var(--border-strong) !important;
+  border-radius: 50%;
+  opacity: 0;
+  transition: opacity 0.12s ease;
+}
+
+/* 悬浮 / 拖动节点时连接点可见（设计稿节点上不画常显连接点） */
+.wrap:hover .handle,
+.handle:hover {
+  opacity: 1;
+}
+
+.handle:hover {
+  border-color: var(--accent) !important;
+}
+
+/* 终态伪节点：胶囊描边（END = accent 绿，FAILED = err 红，S3.3 定稿图） */
+.terminal {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  height: 34px;
+  padding: 0 18px;
+  border-radius: 99px;
+  background: var(--bg-base);
+  font-family: var(--font-mono);
+  font-size: 11px;
+  font-weight: 700;
+  letter-spacing: 2px;
+}
+
+.terminalGlyph {
+  font-size: 12px;
+}
+
+.terminal.end {
+  border: 1px solid var(--accent);
+  color: var(--accent);
+  box-shadow: 0 0 10px 0 color-mix(in srgb, var(--accent) 25%, transparent);
+}
+
+.terminal.failed {
+  border: 1px solid var(--err);
+  color: var(--err);
+}

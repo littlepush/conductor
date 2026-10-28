@@ -609,6 +609,15 @@ export function validateTemplate(draft: TemplateDraft): ValidationIssue[] {
     if (step.type === "agent" && (step.provider === undefined || step.provider === "")) {
       issues.push({ severity: "error", message: `${step.id}: agent steps require a provider` });
     }
+    if (step.timeoutSeconds !== undefined && step.timeoutSeconds !== null && step.timeoutSeconds <= 0) {
+      issues.push({ severity: "error", message: `${step.id}: timeout_seconds must be positive` });
+    }
+    if (step.formatRetries !== undefined && (!Number.isInteger(step.formatRetries) || step.formatRetries < 0 || step.formatRetries > 2)) {
+      issues.push({ severity: "error", message: `${step.id}: format_retries must be 0-2` });
+    }
+    if (step.maxHumanRequests !== undefined && (!Number.isInteger(step.maxHumanRequests) || step.maxHumanRequests < 1 || step.maxHumanRequests > 10)) {
+      issues.push({ severity: "error", message: `${step.id}: max_human_requests must be 1-10` });
+    }
     if (step.output !== null && step.output.kind === "marker") {
       if (step.output.pattern.length === 0) {
         issues.push({ severity: "error", message: `${step.id}: marker pattern needs at least one value` });
@@ -641,6 +650,23 @@ export function validateTemplate(draft: TemplateDraft): ValidationIssue[] {
   }
   if (draft.finalResponse.kind === "artifact" && !artifactKeys.has(draft.finalResponse.key)) {
     issues.push({ severity: "error", message: `final_response key "${draft.finalResponse.key}" has no writer step` });
+  }
+
+  // 模板级数值范围（§9 分流 / 接续 / 超时类规则）
+  if (draft.timeoutSeconds !== null && draft.timeoutSeconds <= 0) {
+    issues.push({ severity: "error", message: "timeout_seconds must be positive" });
+  }
+  if (draft.maxParallel !== null && (!Number.isInteger(draft.maxParallel) || draft.maxParallel < 1 || draft.maxParallel > 8)) {
+    issues.push({ severity: "error", message: "max_parallel must be 1-8" });
+  }
+  if (draft.maxResumeDepth !== null && (!Number.isInteger(draft.maxResumeDepth) || draft.maxResumeDepth < 1 || draft.maxResumeDepth > 10)) {
+    issues.push({ severity: "error", message: "max_resume_depth must be 1-10" });
+  }
+  if (draft.formatter !== null && draft.formatter.provider.trim() === "") {
+    issues.push({ severity: "error", message: "formatter provider is required" });
+  }
+  if (draft.onAbnormalExit === "resume" && draft.steps.some((step) => step.mode === "parallel")) {
+    issues.push({ severity: "error", message: "parallel templates cannot use resume (use restart or serial mode)" });
   }
 
   // 转移级

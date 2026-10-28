@@ -1,0 +1,112 @@
+.editor {
+  position: absolute;
+  top: calc(100% + 4px);
+  right: 0;
+  width: 300px;
+  padding: 12px;
+  background: var(--bg-elevated);
+  border: 1px solid var(--border-strong);
+  border-radius: 4px;
+  box-shadow: 0 8px 24px 0 rgb(0 0 0 / 45%);
+  z-index: 30;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  font-family: var(--font-mono);
+}
+
+.head {
+  display: flex;
+  align-items: center;
+}
+
+.spacer {
+  flex: 1;
+}
+
+.close {
+  display: inline-flex;
+  padding: 2px;
+  border: none;
+  background: none;
+  color: var(--text-dim);
+  cursor: pointer;
+}
+
+.field {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  min-width: 0;
+}
+
+.fieldPair {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 8px;
+}
+
+.condition {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding: 6px;
+  border: 1px solid var(--border-subtle);
+  border-radius: 4px;
+}
+
+.conditionRow {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+}
+
+.conditionField {
+  flex: 1;
+  min-width: 0;
+}
+
+.conditionOp {
+  width: 108px;
+  flex: none;
+}
+
+.conditionRemove {
+  display: inline-flex;
+  padding: 3px;
+  border: none;
+  background: none;
+  color: var(--text-dim);
+  cursor: pointer;
+  flex: none;
+}
+
+.conditionRemove:hover {
+  color: var(--err);
+}
+
+.addCondition {
+  align-self: flex-start;
+  font-size: 9.5px;
+  padding: 3px 8px;
+}
+
+.targets {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+}
+
+.dangerZone {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding-top: 8px;
+  border-top: 1px solid var(--border-subtle);
+}
+
+.dangerZone button {
+  font-size: 9.5px;
+  padding: 4px 10px;
+}
