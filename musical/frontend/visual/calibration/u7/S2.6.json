@@ -1,0 +1,10 @@
+{
+  "benchmark": "designs/web/screens/S2.6-任务执行台-File_Viewer.png",
+  "ratio": 0.03694,
+  "diffCount": 191522,
+  "budget": 0.01,
+  "deviation": 0.04,
+  "structure": "pass",
+  "threshold": 0.1,
+  "archivedAt": "2026-10-28T04:53:37.932Z"
+}

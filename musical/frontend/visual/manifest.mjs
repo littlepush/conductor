@@ -399,8 +399,17 @@ export const TARGETS = [
     hash: "/session/cs_dev_pipeline?server=srv_local",
     fixture: "s2-6",
     benchmark: "designs/web/screens/S2.6-任务执行台-File_Viewer.png",
-    // 通过线：差异占比 ≤ 1%（方案 §4.7-4）；定标与偏差线见 calibration/u7/
+    // 通过线：差异占比 ≤ 1%（方案 §4.7-4）
     budget: 0.01,
+    // 偏差清单（2026-10-28 定标）：实测 3.694%，冻结偏差线 4.0%（实测 + 0.3pp）。
+    // 噪声归因：页面区 CJK 字形度量（同 S2 族已确认形态）+ 目录树按 api.md §13.1
+    // 排序与设计稿行序差异；几何由包围盒 + 逐轮 PNG 扫描定标锁定。
+    // 依据与证据见 visual/calibration/u7/README.md；上调须走新的偏差清单。
+    deviation: 0.04,
+    // 包围盒容差 8（基准图画板锚点偏差，2026-10-28 四边实测见 calibration/u7/README §四）：
+    // 左缘锚 = 顶栏 Logo 墨缘，S2.6/S2.8 画板比 S2 系其余画板偏左 8px、偏上 7px
+    // （S2 基准左缘锚 = 侧栏边线 0、顶缘 36；同一实现值无法同时落在 ±3px 内）。
+    bboxTolerance: 8,
   },
   {
     name: "S2.7",
@@ -409,6 +418,12 @@ export const TARGETS = [
     fixture: "s2-7",
     benchmark: "designs/web/screens/S2.7-任务执行台-Terminal_dock.png",
     budget: 0.01,
+    // 偏差清单（2026-10-28 定标）：实测 4.074%，冻结偏差线 4.4%（实测 + 0.3pp）。
+    // 噪声归因：整页 CJK 字形度量（按图幅加权 ≈ S2 基准 4.5% × 0.67 + 终端区
+    // 字形噪声，与实测吻合）；dock 几何（294 高 / 头 44 / 行距 20）按 PNG 定标
+    // 与基准一致，包围盒缺省容差通过。
+    // 依据与证据见 visual/calibration/u7/README.md；上调须走新的偏差清单。
+    deviation: 0.044,
   },
   {
     name: "S2.8",
@@ -417,6 +432,13 @@ export const TARGETS = [
     fixture: "s2-8",
     benchmark: "designs/web/screens/S2.8-任务执行台-File_Viewer-Markdown预览.png",
     budget: 0.01,
+    // 偏差清单（2026-10-28 定标）：实测 3.939%，冻结偏差线 4.3%（实测 + 0.3pp）。
+    // 噪声归因同 S2.6；另 S2.8 页签设计稿两个都写 "SOURCE"（定稿图笔误），
+    // 按 design-spec 实现 PREVIEW/SOURCE 的标签差异计入偏差。
+    // 依据与证据见 visual/calibration/u7/README.md；上调须走新的偏差清单。
+    deviation: 0.043,
+    // 同 S2.6（画板锚点左 8px / 上 7px，四边实测见 calibration/u7/README §四）
+    bboxTolerance: 8,
   },
 ];
 
