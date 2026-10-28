@@ -1,5 +1,5 @@
 import { useMemo } from "react";
-import { NavLink, Outlet, useLocation, useNavigate } from "react-router";
+import { NavLink, Outlet, useLocation, useMatch, useNavigate } from "react-router";
 
 import { Icon } from "../../components/icons";
 import { IconButton } from "../../components/IconButton";
@@ -12,7 +12,7 @@ import styles from "./SettingsShell.module.css";
 // S3 设置中心外壳（designs/web/screens/S3-设置中心.png）：
 // 左导航常驻全系列（APPEARANCE / SERVERS / TEMPLATES / PROVIDERS / STORAGE / ABOUT），
 // 顶栏 = Logo（Mark17 + CONDUCTOR + 当前服务器 podium 版本）+ 面包屑 + × 回 S2。
-// U4 / U8 的子页（servers / templates）目前仍是占位页，但走同一个外壳。
+// 例外：S3.3 编排画布子路由全幅呈现（画布自带顶栏与 Inspector，见组件内注释）。
 
 const NAV_ITEMS = [
   { key: "appearance", label: "APPEARANCE" },
@@ -33,6 +33,9 @@ export function SettingsShell() {
   const location = useLocation();
   const servers = useServersStore((s) => s.servers);
   const activeServer = useServersStore(selectActiveServer);
+  // S3.3 编排画布（templates/:name）全幅呈现：画布自带顶栏（← back / 模板名 /
+  // + ADD STEP / SAVE）与右侧 Inspector，不套设置中心的外壳（左导航 + 面包屑）。
+  const canvasMatch = useMatch("/settings/templates/:name");
 
   // fixture 加载期间整壳不渲染：避免顶栏版本号从占位闪成定稿值，保证截图确定性
   const fx = useFixture<FixtureDataWithHealth>();
@@ -40,6 +43,10 @@ export function SettingsShell() {
     return null;
   }
   const fixtureHealth = fx.kind === "on" && fx.data ? (fx.data.health ?? null) : null;
+
+  if (canvasMatch) {
+    return <Outlet />;
+  }
 
   return (
     <SettingsShellBody

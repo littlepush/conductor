@@ -11,6 +11,12 @@ import type { FixtureHealth } from "../features/settings/hooks";
 import type { ConsoleFixture } from "../features/console/consoleFixture";
 import type { OpenSessionFixture } from "../features/open-session/OpenSessionModal";
 import type { ServersPageFixture } from "../pages/settings/ServersPage";
+import {
+  FIXTURE_DEMO_BODY,
+  FIXTURE_CODE_REVIEW_BODY,
+  FIXTURE_DEV_PIPELINE_BODY,
+  FIXTURE_FREE_JUDGE_BODY,
+} from "./fixtureTemplates";
 import { saveRecentWorkdirs } from "../lib/storage/recentWorkdirs";
 import { DRAFT_KEY_BLANK, useDraftStore } from "../stores/draft";
 import { useOpenSessionStore } from "../stores/openSession";
@@ -887,6 +893,71 @@ const FIXTURES: Record<FixtureName, () => FixtureEntry<unknown>> = {
       seedServersU4();
       seedS2ComposerDraft("", true);
     },
+  }),
+  // ---------- U8：S3.2 模板列表 + S3.3 编排画布 ----------
+  // s3-2 复刻设计稿四行列表（dev-pipeline / code-review / free-judge / demo，
+  // 计数与 UPDATED 逐值对齐定稿图）；s3-3 画布态在画布页 fixture 接口里消费。
+  "s3-2": () => ({
+    data: {
+      health: FIXTURE_HEALTH_U4,
+      templates: {
+        items: [
+          {
+            name: "dev-pipeline",
+            version: 3,
+            body: { ...FIXTURE_DEV_PIPELINE_BODY },
+            created_at: "2026-10-20T09:00:00",
+            updated_at: "2026-10-25T14:02:00",
+            warnings: [],
+          },
+          {
+            name: "code-review",
+            version: 2,
+            body: { ...FIXTURE_CODE_REVIEW_BODY },
+            created_at: "2026-10-22T10:30:00",
+            updated_at: "2026-10-24T18:40:00",
+            warnings: [],
+          },
+          {
+            name: "free-judge",
+            version: 1,
+            body: { ...FIXTURE_FREE_JUDGE_BODY },
+            created_at: "2026-10-21T09:00:00",
+            updated_at: "2026-10-22T09:15:00",
+            warnings: [],
+          },
+          {
+            name: "demo",
+            version: 1,
+            body: { ...FIXTURE_DEMO_BODY },
+            created_at: "2026-10-20T16:00:00",
+            updated_at: "2026-10-20T16:03:00",
+            warnings: [],
+          },
+        ],
+        total: 4,
+      },
+    } satisfies import("../pages/settings/TemplatesPage").TemplatesPageFixture,
+    apply: seedServersU4,
+  }),
+  "s3-3": () => ({
+    data: {
+      health: FIXTURE_HEALTH_U4,
+      canvas: null,
+    },
+    apply: seedServersU4,
+  }),
+  "s3-3-1": () => ({
+    data: { health: FIXTURE_HEALTH_U4, anatomy: null },
+    apply: seedServersU4,
+  }),
+  "s3-3-2": () => ({
+    data: { health: FIXTURE_HEALTH_U4, anatomy: null },
+    apply: seedServersU4,
+  }),
+  "s3-3-3": () => ({
+    data: { health: FIXTURE_HEALTH_U4, anatomy: null },
+    apply: seedServersU4,
   }),
 };
 

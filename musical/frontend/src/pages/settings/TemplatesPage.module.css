@@ -1,0 +1,129 @@
+/* S3.2 模板列表页（designs/web/screens/S3.2 定稿）：
+   标题行（TEMPLATES + 计数 + 右侧 NEW TEMPLATE）、列头（NAME/ENTRY · STEPS ·
+   RULES · UPDATED · ACTIONS）、模板行（名字 + entry、计数、更新时间、行内操作）。
+   行高 36、行距 11、圆角 4（几何逐值取自定稿图，像素对比走 S3.2 目标）。 */
+
+.page {
+  /* 与 U3 / U4 各页一致：内容区 padding 22/28 */
+  padding: 22px 28px;
+  display: flex;
+  flex-direction: column;
+}
+
+.header {
+  display: flex;
+  align-items: center;
+  height: 28px;
+  margin-bottom: 8.5px;
+}
+
+.title {
+  font-family: var(--font-mono);
+  font-size: 15px;
+  line-height: 20px;
+  font-weight: 700;
+  letter-spacing: 2px;
+  color: var(--text-primary);
+}
+
+.count {
+  color: var(--text-dim);
+  font-weight: 400;
+  margin-left: 6px;
+}
+
+.spacer {
+  flex: 1;
+}
+
+.newLabel {
+  margin-left: 6px;
+}
+
+.table {
+  display: flex;
+  flex-direction: column;
+  gap: 11px;
+}
+
+.headRow {
+  display: flex;
+  align-items: center;
+  height: 22px;
+  padding: 0 16px;
+}
+
+.row {
+  display: flex;
+  align-items: center;
+  height: 36px;
+  padding: 0 16px;
+  background: var(--bg-panel);
+  border: 1px solid var(--border-subtle);
+  border-radius: 4px;
+  transition: background 0.12s ease;
+}
+
+/* 列表行悬浮整行提亮（design-spec §三 链接一节） */
+.row:hover {
+  background: var(--bg-elevated);
+}
+
+.cellName {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  align-items: baseline;
+  gap: 10px;
+}
+
+.name {
+  font-family: var(--font-mono);
+  font-size: 13px;
+  color: var(--text-primary);
+}
+
+.entry {
+  font-family: var(--font-mono);
+  font-size: 9.5px;
+  color: var(--text-dim);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.cellSteps {
+  width: 90px;
+  text-align: right;
+}
+
+.cellRules {
+  width: 90px;
+  text-align: right;
+}
+
+.cellUpdated {
+  width: 110px;
+  text-align: right;
+}
+
+.cellActions {
+  width: 90px;
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 8px;
+}
+
+.metric {
+  font-family: var(--font-mono);
+  font-size: 10.5px;
+  color: var(--text-secondary);
+}
+
+.empty {
+  padding: 24px 16px;
+  font-family: var(--font-mono);
+  font-size: 10.5px;
+  color: var(--text-dim);
+}

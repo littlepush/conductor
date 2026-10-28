@@ -26,6 +26,11 @@ export const FIXTURE_NAMES = [
   "s2-6",
   "s2-7",
   "s2-8",
+  "s3-2",
+  "s3-3",
+  "s3-3-1",
+  "s3-3-2",
+  "s3-3-3",
 ] as const;
 export type FixtureName = (typeof FIXTURE_NAMES)[number];
 
