@@ -1,99 +1,34 @@
 
-/* S2 顶栏（50 高，bg-panel + 下边线；几何证据来自 S2.4 PNG 扫描）：
-   Logo Mark17 + CONDUCTOR + / podium 版本号（dim）；
-   右侧：在线徽章（聚合浮层 → S3.1）、调色板皮肤下拉、>_ 终端开关占位（U7 接终端）、⚙ 进 S3。 */
+/* S2 顶栏右侧动作区（外壳与 Logo 组见共享组件 AppTopBar，U10 改版统一规格）：
+   在线徽章（聚合浮层 → S3.1）、调色板皮肤下拉、>_ 终端开关、⚙ 进 S3。
+   徽章：accent-soft 底、圆角 3、高 21（内边距 4/9），与图标组同一垂直居中线 25
+   （几何证据：S2 定稿图 U10 重导出像素扫描，徽章盒 90×21 @ y14.5..35）。 */
 
-.topbar {
-  flex: none;
-  display: flex;
-  align-items: center;
-  gap: 10px;
-  height: 50px;
-  padding: 0 14px;
-  background: var(--bg-panel);
-  border-bottom: 1px solid var(--border-subtle);
-}
-
-.brand {
-  display: flex;
-  align-items: center;
-  gap: 9px;
-  min-width: 0;
-  /* 定稿图顶栏墨迹基线：Logo ink 18..35 逻辑 px（S2.4 PNG 扫描），
-     比垂直居中低 ~6px，整组下移对齐 */
-  padding-top: 6px;
-}
-
-.logo {
-  flex: none;
-  color: var(--accent);
-  display: inline-flex;
-}
-
-.brandName {
-  font-family: var(--font-display);
-  font-size: 13px;
-  font-weight: 700;
-  letter-spacing: 3px;
-  color: var(--text-primary);
-}
-
-.version {
-  font-family: var(--font-mono);
-  font-size: 10.5px;
-  color: var(--text-dim);
-}
-
-.spacer {
-  flex: 1;
-}
-
-.actions {
-  display: flex;
-  align-items: center;
-  gap: 6px;
-}
-
-/* 在线徽章：绿点 + n/m ONLINE 胶囊（S2.4 顶栏右缘）。
-   定稿图里徽章比图标组低 ~10px（18..44，非垂直居中），S2.4 PNG 扫描落值。 */
+/* 在线徽章：绿点 + n/m ONLINE（accent-soft 底盒；全部离线切 err 配色）。 */
 .onlineBadge {
   display: inline-flex;
   align-items: center;
-  gap: 7px;
-  height: 26px;
-  margin-top: 10px;
-  padding: 0 10px;
-  border: 1px solid var(--border-strong);
-  border-radius: var(--radius-pill);
-  background: transparent;
+  gap: 6px;
+  padding: 4px 9px;
+  border: none;
+  border-radius: 3px;
+  background: var(--accent-soft);
   font-family: var(--font-mono);
   font-size: 10px;
-  font-weight: 700;
-  letter-spacing: 1px;
-  color: var(--ok);
+  font-weight: 600;
+  color: var(--accent);
   cursor: pointer;
 }
 
-.onlineBadge:hover {
-  border-color: var(--ok);
-}
-
 .badgeDot {
-  width: 7px;
-  height: 7px;
+  width: 6px;
+  height: 6px;
   border-radius: 50%;
-  background: var(--ok);
-}
-
-.onlineBadge.partial {
-  color: var(--warn);
-}
-
-.onlineBadge.partial .badgeDot {
-  background: var(--warn);
+  background: var(--accent);
 }
 
 .onlineBadge.none {
+  background: var(--err-soft);
   color: var(--err);
 }
 

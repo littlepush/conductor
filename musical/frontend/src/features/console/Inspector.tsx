@@ -18,9 +18,10 @@ import { useTimelineStore } from "./timeline/store";
 import styles from "./Inspector.module.css";
 
 // S2 右栏 inspector（navigation.md「S2 消息区与右侧面板」）：
-// TURN / FILES 页签 + » 收起。
+// TURN / FILES 页签 + » 收起（页签行高 48，与侧栏头 / 会话头线同一水平面）。
 // TURN 面板（U6 完整数据，来源 = 时间线 store 的最新 turn）：
-// - 状态芯片 + 字段（turn_id / template / started / duration · resumed_from）；
+// - 状态芯片置顶（页签即标题，内容区不再重复 TURN 区块标题，U10 改版）；
+// - 字段（turn_id / template / started / duration · resumed_from）；
 // - tokens in/out 条：turn.usage 有 input_tokens / output_tokens 才渲染对应行
 //   （api.md §4.2b：agent 未上报时整体 null，前端隐藏该两行）；
 // - JOBS · n：#序号 step_id · iN kind 状态耗时，点击定位到时间线对应 job 卡；
@@ -234,7 +235,6 @@ function SessionTurnPanel({ entry, serverId, sessionId }: { entry: TurnTimeline;
 
   return (
     <div>
-      <div className={`${styles.sectionTitle} text-section-title`}>TURN</div>
       <div className={styles.statusChip}>
         <span className={`${styles.chipDot} ${styles[`chipDot-${tone}`]}`} />
         {(turn.wait_kind ? "waiting_human" : turn.status).replace(/_/g, " ").toUpperCase()}
@@ -337,7 +337,6 @@ function InspectorBody() {
       const usageMax = Math.max(fixtureInspector.usage?.input ?? 0, fixtureInspector.usage?.output ?? 0, 1);
       return (
         <div>
-          <div className={`${styles.sectionTitle} text-section-title`}>TURN</div>
           <div className={styles.statusChip}>
             <span className={`${styles.chipDot} ${styles[`chipDot-${fixtureInspector.status.tone}`]}`} />
             {fixtureInspector.status.label}
@@ -381,7 +380,6 @@ function InspectorBody() {
     }
     return (
       <div>
-        <div className={`${styles.sectionTitle} text-section-title`}>TURN</div>
         <div className={styles.statusChip}>
           <span className={styles.chipDot} />
           DRAFT
@@ -418,7 +416,6 @@ function InspectorBody() {
   }
   return (
     <div>
-      <div className={`${styles.sectionTitle} text-section-title`}>TURN</div>
       <div className={styles.statusChip}>
         <span className={styles.chipDot} />
         LOADING

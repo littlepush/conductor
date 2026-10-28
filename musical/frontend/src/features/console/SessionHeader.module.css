@@ -1,7 +1,9 @@
 
-/* S2 会话头（56 高，bg-base + 下边线；几何证据来自 S2.4 PNG 扫描）：
-   标题 + 服务器 tag + workdir chip（点击复制）+ 模板 chip（→ S3.3）+
-   右侧状态文 + ⋯ 菜单壳（四动作 U6 落地，本期禁用态）。 */
+/* S2 会话头（高 48，bg-base + 下边线；几何证据来自 S2 定稿图 U10 重导出像素扫描）：
+   三栏头线对齐——侧栏头 / 会话头 / 面板页签行同高 48，分隔线同一水平面；
+   左右内边距 20（定稿图会话头 padding [0,20]）。
+   内容：标题 + 服务器 tag + workdir chip（点击复制）+ 模板 chip（→ S3.3）+
+   右侧状态文 + ⋯ 菜单。 */
 
 .header {
   flex: none;
@@ -9,8 +11,8 @@
   align-items: center;
   /* chip 链间距 10（S2.4 PNG 扫描：chip 盒间 ~19 物理 px = 9.5 逻辑） */
   gap: 10px;
-  height: 56px;
-  padding: 0 14px 0 19px;
+  height: 48px;
+  padding: 0 20px;
   background: var(--bg-base);
   border-bottom: 1px solid var(--border-subtle);
 }

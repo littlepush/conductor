@@ -1,9 +1,9 @@
 import { useMemo } from "react";
 import { NavLink, Outlet, useLocation, useMatch, useNavigate } from "react-router";
 
+import { AppTopBar } from "../../components/AppTopBar";
 import { Icon } from "../../components/icons";
 import { IconButton } from "../../components/IconButton";
-import { LogoMark17 } from "../../components/logo/LogoMark17";
 import { useFixture } from "../../lib/fixture";
 import { selectActiveServer, useServersStore } from "../../stores/servers";
 import { useServersHealth } from "./hooks";
@@ -84,21 +84,16 @@ function SettingsShellBody({ servers, activeServerId, fixtureHealth, pathname, o
 
   return (
     <div className={styles.shell}>
-      <header className={styles.topbar}>
-        <div className={styles.logo}>
-          <LogoMark17 />
-          <span className={styles.logoWord}>CONDUCTOR</span>
-          <span className={styles.logoSub}>
-            / podium{activeHealth?.kind === "ok" ? ` v${activeHealth.info.version}` : ""}
-          </span>
-        </div>
-        <div className={styles.crumb}>
-          <Icon name={activeNav?.key === "appearance" ? "settings" : "server"} size={11} />
-          <span className={styles.crumbPath}>{crumbText}</span>
-        </div>
-        <div className={styles.spacer} />
-        <IconButton icon="x" size={15} label="Close settings" className={styles.close} onClick={onClose} />
-      </header>
+      <AppTopBar
+        versionText={activeHealth?.kind === "ok" ? `/ podium v${activeHealth.info.version}` : "/ podium"}
+        middle={
+          <div className={styles.crumb}>
+            <Icon name={activeNav?.key === "appearance" ? "settings" : "server"} size={11} />
+            <span className={styles.crumbPath}>{crumbText}</span>
+          </div>
+        }
+        actions={<IconButton icon="x" size={15} label="Close settings" className={styles.close} onClick={onClose} />}
+      />
       <div className={styles.body}>
         <nav className={styles.nav}>
           <div className={styles.navLabel}>SETTINGS</div>

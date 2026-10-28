@@ -1,6 +1,9 @@
 
-/* S2 右栏 inspector（296 宽；几何证据来自 S2.4 PNG 扫描）：
-   TURN / FILES 页签 + » 收起；TURN 面板 = 区块标题 + 状态芯片 + 字段行 + tokens 条。
+/* S2 右栏 inspector（296 宽；几何证据来自 S2/S2.4 定稿图 U10 重导出像素扫描）：
+   TURN / FILES 页签（行高 48——三栏头线对齐，与侧栏头 / 会话头同一水平面；
+   激活下划线 2px accent 宽 34、贴行底）+ » 收起；
+   TURN 面板 = 状态芯片 + 字段行 + tokens 条（页签即标题，内容区不再重复
+   TURN 区块标题，U10 改版消除同词三层堆叠）。
    FILES 页签壳 U7 才有内容（文件查看），本期空列表。 */
 
 .panel {
@@ -10,36 +13,38 @@
   min-height: 0;
 }
 
+/* 页签行：高 48（分隔线落在 49.5/50 逻辑，与侧栏头 / 会话头线同一水平面），
+   左右内边距 14（定稿图 Tabs padding [0,14]） */
 .tabRow {
   flex: none;
   display: flex;
   align-items: center;
-  gap: 18px;
-  /* 34 高（50..84）：分隔线落在 83.5（S2.4 PNG 扫描 x=2400 剖面 y165..167 物理），
-     页签字 61..71.5、激活下划线 ~80..82；右内边距 10（» 图标墨缘实测） */
-  height: 34px;
-  /* 右内边距 12.5：» 图标墨缘落 2848 物理 px——S2/S2.1/S2.4/S2.5 基准全局右缘
-     2851（tokens 值宽字形）、S2.2/S2.3 基准 2845（FILES 页签缘），两侧漂移均 ≤3px */
-  padding: 0 12.5px 0 16px;
+  gap: 14px;
+  height: 48px;
+  padding: 0 14px;
   border-bottom: 1px solid var(--border-subtle);
 }
 
+/* 页签组：页签间距 14（定稿图 Gap 节点），页签拉伸充满行高（下划线贴行底） */
 .tabs {
   display: flex;
-  align-items: center;
-  gap: 18px;
+  align-items: stretch;
+  gap: 14px;
   flex: 1;
+  height: 100%;
 }
 
 .tab {
   position: relative;
+  display: flex;
+  flex-direction: column;
   border: none;
   background: transparent;
-  padding: 4px 0;
+  padding: 12px 4px 0;
   font-family: var(--font-mono);
   font-size: 10px;
   font-weight: 700;
-  letter-spacing: 2px;
+  letter-spacing: 1px;
   color: var(--text-dim);
   cursor: pointer;
 }
@@ -53,34 +58,30 @@
   color: var(--accent);
 }
 
-/* 激活页签的下划线（S2.4：TURN 下方 2px accent 线，~80..82 逻辑 px，
-   页签行高 34、页签字 61..71.5，线下移约 10） */
+/* 激活页签的下划线（S2.4 定稿图：TURN 下方 34×2 accent 线，贴页签行底 96..98） */
 .tabActive::after {
   content: "";
   position: absolute;
-  left: 0;
-  right: 0;
-  bottom: -9px;
+  left: 50%;
+  transform: translateX(-50%);
+  bottom: 0;
+  width: 34px;
   height: 2px;
   background: var(--accent);
 }
 
-/* 内容区起始与字段块位置（S2.4 PNG 扫描，逻辑 px）：
-   分隔线 83.5 → TURN 标题 97.5..106 → chip 盒 117.5..139 →
-   字段行 pitch 21.5、首行（turn_id）150..160 → tokens in 242..250 / out 260..266.5 */
+/* 内容区起始与字段块位置（S2/S2.4 定稿图 U10 重导出扫描，逻辑 px）：
+   分隔线 49.5 → 芯片盒 62 起（内容区上内边距 12）→
+   字段行 pitch 21、页签行 48（U10 改版定标） */
 .content {
   flex: 1;
   min-height: 0;
   overflow-y: auto;
-  padding: 10px 16px;
+  padding: 12px 14px;
 }
 
-.sectionTitle {
-  height: 12px;
-  margin-bottom: 8px;
-}
-
-/* 状态芯片：圆点 + 文字，描边盒（S2.4 的 ● DRAFT；盒高 22，S2.4 PNG 扫描） */
+/* 状态芯片：圆点 + 文字（设计稿 S2.4 的 ● DRAFT；盒高 22）。
+   芯片与首个字段行间距 9（定稿图芯片底 → 字段行首行文字顶） */
 .statusChip {
   display: inline-flex;
   align-items: center;
@@ -94,7 +95,7 @@
   font-weight: 700;
   letter-spacing: 1px;
   color: var(--text-secondary);
-  margin-bottom: 11px;
+  margin-bottom: 9px;
 }
 
 .chipDot {
@@ -145,9 +146,9 @@
 }
 
 /* tokens 条区块（设计稿 S2.4：inset 底色圆角块，两行条）。
-   盒顶 232 逻辑 px（duration 行 213..219.5 之下 ~19）、行内文字 pitch ≈18（S2.4 PNG 扫描） */
+   盒顶 = 末字段行底（设计稿 Sec TURN 子项等距 8，行高 pitch 21 落位），
+   与字段区间距由行高自然落位，不再额外加 margin */
 .usage {
-  margin-top: 5px;
   background: var(--bg-inset);
   border-radius: var(--radius-ctl);
   padding: 6px 12px;

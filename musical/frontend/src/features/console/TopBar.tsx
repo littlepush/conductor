@@ -1,9 +1,9 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { useNavigate } from "react-router";
 
+import { AppTopBar } from "../../components/AppTopBar";
 import { IconButton } from "../../components/IconButton";
 import { Icon } from "../../components/icons";
-import { LogoMark17 } from "../../components/logo/LogoMark17";
 import { useServersHealth } from "../settings/hooks";
 import { useFixture } from "../../lib/fixture";
 import { SKINS, useUiStore, type Skin } from "../../stores/ui";
@@ -12,11 +12,11 @@ import { usePanelsStore, selectPanels } from "../../stores/panels";
 import type { ConsoleFixture } from "./consoleFixture";
 import styles from "./TopBar.module.css";
 
-// S2 顶栏（navigation.md「S2 顶栏」）：
-// - CONDUCTOR logo + podium 版本号（当前服务器 health，离线则只留名字）；
+// S2 顶栏（navigation.md「S2 顶栏」）：外壳与 Logo 组与 S3 共用 AppTopBar（U10 改版统一规格），
+// 本组件只装 S2 右侧动作——
 // - 在线徽章：聚合各服务器连接状态的浮层，行点击进 S3.1；
 // - 调色板：皮肤下拉（terminal / phantom / paper），存 conductor.skin；
-// - >_：全局终端面板开关占位——U5 只落 conductor.panels 键位记忆，终端本体 U7 接入；
+// - >_：全局终端面板开关（conductor.panels 键位记忆，服务器级共享）；
 // - ⚙：进 S3 设置中心。
 
 /** 点浮层外部关闭：挂在 popover 容器上的 effect（open 变化时绑定 document 监听）。 */
@@ -54,7 +54,7 @@ export function TopBar() {
   const health = useServersHealth(servers, fixtureHealth);
 
   const online = health.filter((h) => h.kind === "ok").length;
-  // 在线徽章配色：全部离线才红（设计稿 S2.4 为 2/3 仍绿色）；部分在线保持绿
+  // 在线徽章配色：全部离线才红（设计稿 S2 为 2/3 仍绿色）；部分在线保持绿
   const badgeKind = online === 0 ? "none" : "all";
 
   const version = activeServer
@@ -73,97 +73,90 @@ export function TopBar() {
   useCloseOnOutside(skinOpen, skinRef, closeSkin);
 
   return (
-    <header className={styles.topbar}>
-      <div className={styles.brand}>
-        <span className={styles.logo}>
-          <LogoMark17 />
-        </span>
-        <span className={styles.brandName}>CONDUCTOR</span>
-        <span className={styles.version}>{versionText}</span>
-      </div>
+    <AppTopBar
+      versionText={versionText}
+      actions={
+        <>
+          <div className={styles.trigger} ref={onlineRef}>
+            <button
+              type="button"
+              className={`${styles.onlineBadge} ${badgeKind === "none" ? styles.none : ""}`}
+              aria-expanded={onlineOpen}
+              onClick={() => setOnlineOpen((v) => !v)}
+            >
+              <span className={styles.badgeDot} />
+              {online}/{servers.length} ONLINE
+            </button>
+            {onlineOpen && (
+              <div className={styles.popover}>
+                <div className={`${styles.popoverTitle} text-section-title`}>SERVERS</div>
+                {servers.map((server, index) => {
+                  const state = health[index];
+                  const ok = state?.kind === "ok";
+                  return (
+                    <button
+                      key={server.id}
+                      type="button"
+                      className={styles.popoverRow}
+                      onClick={() => {
+                        setOnlineOpen(false);
+                        navigate("/settings/servers");
+                      }}
+                    >
+                      <span className={`${styles.rowDot} ${ok ? "" : styles.offline}`} />
+                      <span className={styles.rowName}>{server.name.toLowerCase()}</span>
+                      <span className={`${styles.rowMeta} ${ok ? "" : styles.offline}`}>
+                        {ok ? `${state.latencyMs}ms` : "offline"}
+                      </span>
+                    </button>
+                  );
+                })}
+              </div>
+            )}
+          </div>
 
-      <div className={styles.spacer} />
-
-      <div className={styles.actions}>
-        <div className={styles.trigger} ref={onlineRef}>
-          <button
-            type="button"
-            className={`${styles.onlineBadge} ${badgeKind === "none" ? styles.none : ""}`}
-            aria-expanded={onlineOpen}
-            onClick={() => setOnlineOpen((v) => !v)}
-          >
-            <span className={styles.badgeDot} />
-            {online}/{servers.length} ONLINE
-          </button>
-          {onlineOpen && (
-            <div className={styles.popover}>
-              <div className={`${styles.popoverTitle} text-section-title`}>SERVERS</div>
-              {servers.map((server, index) => {
-                const state = health[index];
-                const ok = state?.kind === "ok";
-                return (
+          <div className={styles.trigger} ref={skinRef}>
+            <IconButton
+              icon="palette"
+              size={15}
+              label="Switch skin"
+              aria-expanded={skinOpen}
+              onClick={() => setSkinOpen((v) => !v)}
+            />
+            {skinOpen && (
+              <div className={styles.popover}>
+                <div className={`${styles.popoverTitle} text-section-title`}>SKIN</div>
+                {SKINS.map((name) => (
                   <button
-                    key={server.id}
+                    key={name}
                     type="button"
-                    className={styles.popoverRow}
+                    className={`${styles.skinRow} ${skin === name ? styles.active : ""}`}
                     onClick={() => {
-                      setOnlineOpen(false);
-                      navigate("/settings/servers");
+                      setSkin(name);
+                      setSkinOpen(false);
                     }}
                   >
-                    <span className={`${styles.rowDot} ${ok ? "" : styles.offline}`} />
-                    <span className={styles.rowName}>{server.name.toLowerCase()}</span>
-                    <span className={`${styles.rowMeta} ${ok ? "" : styles.offline}`}>
-                      {ok ? `${state.latencyMs}ms` : "offline"}
+                    <span className={styles.skinCheck}>
+                      {skin === name && <Icon name="check" size={11} />}
                     </span>
+                    {SKIN_LABELS[name]}
                   </button>
-                );
-              })}
-            </div>
-          )}
-        </div>
+                ))}
+              </div>
+            )}
+          </div>
 
-        <div className={styles.trigger} ref={skinRef}>
           <IconButton
-            icon="palette"
+            icon="terminal"
             size={15}
-            label="Switch skin"
-            aria-expanded={skinOpen}
-            onClick={() => setSkinOpen((v) => !v)}
+            label="Toggle terminal panel"
+            className={terminalOpen ? styles.terminalActive : ""}
+            onClick={() => activeServerId && toggleTerminal(activeServerId)}
           />
-          {skinOpen && (
-            <div className={styles.popover}>
-              <div className={`${styles.popoverTitle} text-section-title`}>SKIN</div>
-              {SKINS.map((name) => (
-                <button
-                  key={name}
-                  type="button"
-                  className={`${styles.skinRow} ${skin === name ? styles.active : ""}`}
-                  onClick={() => {
-                    setSkin(name);
-                    setSkinOpen(false);
-                  }}
-                >
-                  <span className={styles.skinCheck}>
-                    {skin === name && <Icon name="check" size={11} />}
-                  </span>
-                  {SKIN_LABELS[name]}
-                </button>
-              ))}
-            </div>
-          )}
-        </div>
 
-        <IconButton
-          icon="terminal"
-          size={15}
-          label="Toggle terminal panel"
-          className={terminalOpen ? styles.terminalActive : ""}
-          onClick={() => activeServerId && toggleTerminal(activeServerId)}
-        />
-
-        <IconButton icon="settings" size={15} label="Settings" onClick={() => navigate("/settings")} />
-      </div>
-    </header>
+          <IconButton icon="settings" size={15} label="Settings" onClick={() => navigate("/settings")} />
+        </>
+      }
+    />
   );
 }

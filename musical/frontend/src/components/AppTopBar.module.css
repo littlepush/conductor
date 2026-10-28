@@ -1,0 +1,58 @@
+/* 全局顶栏（高 50，bg-panel + 下边线；S2 任务执行台与 S3 设置中心共用）。
+   几何口径来自 designs/web/screens/ S2/S3 系列定稿图（U10 改版定标）：
+   左内边距 16、项间距 14，右内边距 14（字形承载校准，见 .topbar 注释），
+   Logo 组（Mark17 + CONDUCTOR 14/700/字距 2.5 + / podium 版本号 mono 10）
+   垂直居中，徽章与图标按钮同一居中线。 */
+
+.topbar {
+  flex: none;
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  height: 50px;
+  /* 左 16 / 右 14：右缘按定稿图墨迹校准——Lucide 字形在 15px 盒内右承载
+     比设计稿图标节点深 ~2px（定稿图 ×/设置 墨迹右缘 2841/2845 物理），
+     右内边距 14 落值后墨迹右缘对齐（证据见 visual/calibration/u10/） */
+  padding: 0 14px 0 16px;
+  background: var(--bg-panel);
+  border-bottom: 1px solid var(--border-subtle);
+}
+
+.brand {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  min-width: 0;
+}
+
+.logo {
+  flex: none;
+  color: var(--accent);
+  display: inline-flex;
+}
+
+.brandName {
+  font-family: var(--font-display);
+  font-size: 14px;
+  font-weight: 700;
+  letter-spacing: 2.5px;
+  color: var(--text-primary);
+}
+
+/* "/ podium v0.1.0"：当前服务器 health 的 version；探活失败退化为 "/ podium" */
+.version {
+  font-family: var(--font-mono);
+  font-size: 10px;
+  color: var(--text-dim);
+}
+
+.spacer {
+  flex: 1;
+}
+
+/* 右侧动作区（S2 徽章 + 图标组；S3 × 关闭）：项间距 14（定稿图顶栏逐项等距） */
+.actions {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+}

@@ -111,13 +111,14 @@ export function Sidebar() {
   if (sidebarCollapsed) {
     return (
       <div className={styles.rail} data-layout="sidebar-rail">
-        <span className={styles.railDivider} />
-        <IconButton
-          icon="chevrons-right"
-          size={14}
-          label="Expand sidebar"
-          onClick={() => activeServerId && toggleSidebar(activeServerId)}
-        />
+        <div className={styles.railHead}>
+          <IconButton
+            icon="chevrons-right"
+            size={14}
+            label="Expand sidebar"
+            onClick={() => activeServerId && toggleSidebar(activeServerId)}
+          />
+        </div>
         <button
           type="button"
           className={styles.railNew}

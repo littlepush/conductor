@@ -1,6 +1,6 @@
-/* S3 设置中心外壳：左导航常驻全系列 + 顶栏（Logo / 面包屑 / × 回 S2）。
-   布局逐值取自设计稿 S3 系列定稿图（顶栏高 50、左导航 224、内容区内边距
-   22/28，U1 S3.6 静态壳定标同源）。 */
+/* S3 设置中心外壳：左导航常驻全系列 + 顶栏（顶栏外壳与 Logo 组与 S2 共用
+   AppTopBar，U10 改版统一规格；本文件只留面包屑与 × 的局部样式）。
+   布局逐值取自设计稿 S3 系列定稿图（左导航 224、内容区内边距 22/28）。 */
 
 .shell {
   height: 100%;
@@ -10,43 +10,7 @@
   overflow: hidden;
 }
 
-/* ---------- 顶栏（高 50） ---------- */
-
-.topbar {
-  height: 50px;
-  flex: none;
-  display: flex;
-  align-items: center;
-  gap: 14px;
-  /* 右缘 14：设计稿 × 按钮的墨迹右缘在 1420.5（实测），16 会差 2px */
-  padding: 0 14px 0 16px;
-  background: var(--bg-panel);
-  border-bottom: 1px solid var(--border-subtle);
-}
-
-.logo {
-  display: flex;
-  align-items: center;
-  gap: 9px;
-  color: var(--accent);
-}
-
-.logoWord {
-  font-family: var(--font-display);
-  font-size: 14px;
-  line-height: 18px;
-  font-weight: 700;
-  letter-spacing: 2.5px;
-  color: var(--text-primary);
-}
-
-/* "/ podium v0.1.0"：当前服务器 health 的 version；探活失败退化为 "podium" */
-.logoSub {
-  font-family: var(--font-mono);
-  font-size: 10px;
-  line-height: 13px;
-  color: var(--text-dim);
-}
+/* ---------- 顶栏中段：面包屑 ---------- */
 
 .crumb {
   display: flex;
@@ -64,10 +28,6 @@
   font-size: 10.5px;
   line-height: 14px;
   color: var(--text-secondary);
-}
-
-.spacer {
-  flex: 1;
 }
 
 .close {
