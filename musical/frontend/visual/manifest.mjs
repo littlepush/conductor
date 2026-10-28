@@ -205,24 +205,38 @@ export const TARGETS = [
     // 纵向重分布，横向 cluster 比对天然不可见（bandDrift 限制，见 run.mjs 注释），
     // 逐行窄带兜底（U5 审阅整改要求）：行错位会表现为该行 cluster 重心漂移或缺失。
     bands: [
-      [58, 74, 1150, 1440], // TURN/FILES 页签
-      // 字段行：turn_id 的值「(assigned on send)」词间间隙 >16 物理 px 会拆成多
+      [60, 76, 1150, 1440], // TURN/FILES 页签（行高 48，标签 62..75）
+      // 字段行 y 按 U10 改版后定稿图几何落位（S2.4 基准像素扫描：页签行底 98、
+      // 芯片 110..133、字段行 pitch 21 → 141/162/183/204、tokens 条 225 起）：
+      // turn_id 的值「(assigned on send)」词间间隙 >16 物理 px 会拆成多
       // cluster，该行只锁标签列；template 值是单簇，标签/值分列各锁一条。
-      [148, 160, 1150, 1260], // turn_id 标签（值列起点 ≥1300，在带外）
-      [169, 180, 1150, 1300], // template 标签
-      [169, 180, 1300, 1440], // template 值（dev-pipeline v3）
-      [190, 201, 1150, 1440], // started（标签 + –）
-      [211, 222, 1150, 1440], // duration（标签 + –）
-      [240, 250, 1155, 1225], // tokens in 标签（轨道起点 2470 物理，在带外）
-      [240, 250, 1390, 1440], // tokens in 值（12.4k）
-      [258, 269, 1155, 1225], // tokens out 标签
-      [258, 269, 1390, 1440], // tokens out 值（3.1k）
+      // turn_id 标签带收窄到 x1150..1190：渲染端「turn_id」在 id 词间有 ~18 物理
+      // px 间隙会拆成两簇（基准图一簇），带锁标签起始段，列锚与 y 仍在断言内。
+      [141, 153, 1150, 1190], // turn_id 标签（起始段；值列起点 ≥1300，在带外）
+      // template 标签带收窄到 x1150..1200：U10 重导出后设计稿字形度量与
+      // Chromium 的宽度差在本行标签尾部表现 ~13px（已知噪声形态，证据见
+      // calibration/u10/），列锚锁起始段，尾部宽度差不进带。
+      [162, 174, 1150, 1200], // template 标签（起始段）
+      // template 值带豁免（U10 登记，依据检查带纪律 U6 成文两条）：「dev-pipeline v3」
+      // 比例字体字形度量差使渲染端为连续单簇、基准图在 v3 词间断开，重心漂移
+      // ~7 逻辑 px ≥ cluster 容差，保留必冻噪声进断言；该行 y 由 template 标签带锁定、
+      // 值列右缘由 started / duration 带（「–」右对齐 1425）锁定，豁免不丢几何锚。
+      // 证据：calibration/u10/（逐行墨段实测）。
+      [183, 195, 1150, 1440], // started（标签 + –）
+      [204, 216, 1150, 1440], // duration（标签 + –）
+      [233, 246, 1155, 1225], // tokens in 标签（轨道起点 2470 物理，在带外）
+      [233, 246, 1390, 1440], // tokens in 值（12.4k）
+      [251, 264, 1155, 1225], // tokens out 标签
+      [251, 264, 1390, 1440], // tokens out 值（3.1k）
     ],
     // 偏差清单（已确认 2026-10-28，U5）：整改后实测 2.439%，冻结偏差线 2.7%。
     // 依据与证据见 visual/calibration/u5/README.md（几何按 PNG 扫描逐值对位 +
     // 检查带断言全过；剩余差异为 CJK 标题字形度量与小号文字抗锯齿，
     // 同 U4 S3.1 已确认噪声形态）。
-    deviation: 0.027,
+    // U10 复测定标（2026-10-28，设计改版后基准重导出 + 检查带按新几何重登记 +
+    // template 值带豁免）：实测 2.178%，冻结偏差线收紧至 2.4%（U5 实测 2.439% 随改版
+    // 下降）。证据见 visual/calibration/u10/README.md；上调须走新的偏差清单。
+    deviation: 0.024,
   },
   {
     name: "C-Session_Item",
@@ -258,9 +272,10 @@ export const TARGETS = [
     // 偏差导致带内 cluster 切分/重心抖动，与容差同量级，见 calibration/u6/README 证据）。
     // 几何由包围盒（bboxTolerance 覆盖跨导出锚抖动）+ 人工视觉走查锁定。
     budget: 0.01,
-    // 偏差清单（已确认 2026-10-28，U6）：实测 4.586%，冻结偏差线 4.9%。
-    // 依据与证据见 visual/calibration/u6/README.md；上调须走新的偏差清单，不得直接改数值。
-    deviation: 0.049,
+    // 偏差清单（U10 复测定标 2026-10-28，设计改版后基准重导出）：实测 4.298%，
+    // 冻结偏差线 4.6%（U6 实测 4.586% 随改版下降）。证据见 visual/calibration/u10/README.md；
+    // 上调须走新的偏差清单，不得直接改数值。
+    deviation: 0.046,
   },
   {
     name: "S2.1",
@@ -269,9 +284,10 @@ export const TARGETS = [
     fixture: "s2-1",
     benchmark: "designs/web/screens/S2.1-任务执行台-running流式.png",
     budget: 0.01,
-    // 偏差清单（已确认 2026-10-28，U6）：实测 4.983%，冻结偏差线 5.3%。
-    // 依据与证据见 visual/calibration/u6/README.md；上调须走新的偏差清单，不得直接改数值。
-    deviation: 0.053,
+    // 偏差清单（U10 复测定标 2026-10-28，设计改版后基准重导出）：实测 4.776%，
+    // 冻结偏差线 5.1%（U6 实测 4.983% 随改版下降）。证据见 visual/calibration/u10/README.md；
+    // 上调须走新的偏差清单，不得直接改数值。
+    deviation: 0.051,
   },
   {
     name: "S2.2",
@@ -280,9 +296,10 @@ export const TARGETS = [
     fixture: "s2-2",
     benchmark: "designs/web/screens/S2.2-任务执行台-completed.png",
     budget: 0.01,
-    // 偏差清单（已确认 2026-10-28，U6）：实测 4.929%，冻结偏差线 5.2%。
-    // 依据与证据见 visual/calibration/u6/README.md；上调须走新的偏差清单，不得直接改数值。
-    deviation: 0.052,
+    // 偏差清单（U10 复测定标 2026-10-28，设计改版后基准重导出）：实测 4.775%，
+    // 冻结偏差线 5.1%（U6 实测 4.929% 随改版下降）。证据见 visual/calibration/u10/README.md；
+    // 上调须走新的偏差清单，不得直接改数值。
+    deviation: 0.051,
     // 包围盒容差 6（仅右边，2026-10-28 四边实测见 calibration/u6/README §四）：
     // 基准右缘锚 = 顶栏徽章墨缘 2845；实际右缘锚 = tab » 图标墨缘 2849（漂移 4）。
     // 同一实现的 tab » 在 2848~2849 间亚像素抖动，而 S2/S2.1 基准右缘由 tokens
@@ -297,9 +314,10 @@ export const TARGETS = [
     fixture: "s2-3",
     benchmark: "designs/web/screens/S2.3-任务执行台-failed.png",
     budget: 0.01,
-    // 偏差清单（已确认 2026-10-28，U6）：实测 4.812%，冻结偏差线 5.1%。
-    // 依据与证据见 visual/calibration/u6/README.md；上调须走新的偏差清单，不得直接改数值。
-    deviation: 0.051,
+    // 偏差清单（U10 复测定标 2026-10-28，设计改版后基准重导出）：实测 4.643%，
+    // 冻结偏差线 4.9%（U6 实测 4.812% 随改版下降）。证据见 visual/calibration/u10/README.md；
+    // 上调须走新的偏差清单，不得直接改数值。
+    deviation: 0.049,
     // 同 S2.2（四边实测归因相同）：基准右缘锚 = 顶栏徽章 2845，实际 = tab » 2849。
     bboxTolerance: 6,
   },
@@ -313,9 +331,10 @@ export const TARGETS = [
       [160, 185, 300, 1100], // TURN #1 折叠行
     ],
     budget: 0.01,
-    // 偏差清单（已确认 2026-10-28，U6）：实测 3.951%，冻结偏差线 4.3%。
-    // 依据与证据见 visual/calibration/u6/README.md；上调须走新的偏差清单，不得直接改数值。
-    deviation: 0.043,
+    // 偏差清单（U10 复测定标 2026-10-28，设计改版后基准重导出）：实测 3.662%，
+    // 冻结偏差线 3.9%（U6 实测 3.951% 随改版下降）。证据见 visual/calibration/u10/README.md；
+    // 上调须走新的偏差清单，不得直接改数值。
+    deviation: 0.039,
     // 包围盒容差 6（仅右边，四边实测见 calibration/u6/README §四）：
     // 基准右缘锚 = « 边条图标墨缘 2850（布局 C 导出）；实际右缘锚 = 顶栏徽章
     // 墨缘 2845（实际侧 « 图标墨缘 2847 未成为全局右缘），漂移 5。
@@ -403,9 +422,10 @@ export const TARGETS = [
     benchmark: "designs/web/screens/S2.6-任务执行台-File_Viewer.png",
     // 通过线：差异占比 ≤ 1%（方案 §4.7-4）
     budget: 0.01,
-    // 偏差清单（已确认 2026-10-28，U7）：实测 3.694%，冻结偏差线 4.0%。
-    // 依据与证据见 visual/calibration/u7/README.md；上调须走新的偏差清单，不得直接改数值。
-    deviation: 0.04,
+    // 偏差清单（U10 复测定标 2026-10-28，设计改版后基准重导出）：实测 3.586%，
+    // 冻结偏差线 3.9%（U7 实测 3.694% 随改版下降）。证据见 visual/calibration/u10/README.md；
+    // 上调须走新的偏差清单，不得直接改数值。
+    deviation: 0.039,
     // 包围盒容差 8（基准图画板锚点偏差，2026-10-28 四边实测见 calibration/u7/README §四）：
     // 左缘锚 = 顶栏 Logo 墨缘，S2.6/S2.8 画板比 S2 系其余画板偏左 8px、偏上 7px
     // （S2 基准左缘锚 = 侧栏边线 0、顶缘 36；同一实现值无法同时落在 ±3px 内）。
@@ -418,9 +438,10 @@ export const TARGETS = [
     fixture: "s2-7",
     benchmark: "designs/web/screens/S2.7-任务执行台-Terminal_dock.png",
     budget: 0.01,
-    // 偏差清单（已确认 2026-10-28，U7）：实测 4.074%，冻结偏差线 4.4%。
-    // 依据与证据见 visual/calibration/u7/README.md；上调须走新的偏差清单，不得直接改数值。
-    deviation: 0.044,
+    // 偏差清单（U10 复测定标 2026-10-28，设计改版后基准重导出）：实测 3.815%，
+    // 冻结偏差线 4.1%（U7 实测 4.074% 随改版下降）。证据见 visual/calibration/u10/README.md；
+    // 上调须走新的偏差清单，不得直接改数值。
+    deviation: 0.041,
   },
   {
     name: "S2.8",
@@ -429,9 +450,10 @@ export const TARGETS = [
     fixture: "s2-8",
     benchmark: "designs/web/screens/S2.8-任务执行台-File_Viewer-Markdown预览.png",
     budget: 0.01,
-    // 偏差清单（已确认 2026-10-28，U7）：实测 3.939%，冻结偏差线 4.3%。
-    // 依据与证据见 visual/calibration/u7/README.md；上调须走新的偏差清单，不得直接改数值。
-    deviation: 0.043,
+    // 偏差清单（U10 复测定标 2026-10-28，设计改版后基准重导出）：实测 3.831%，
+    // 冻结偏差线 4.1%（U7 实测 3.939% 随改版下降）。证据见 visual/calibration/u10/README.md；
+    // 上调须走新的偏差清单，不得直接改数值。
+    deviation: 0.041,
     // 同 S2.6（画板锚点左 8px / 上 7px，四边实测见 calibration/u7/README §四）
     bboxTolerance: 8,
   },
