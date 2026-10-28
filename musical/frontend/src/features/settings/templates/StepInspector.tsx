@@ -114,7 +114,7 @@ export function StepInspector({
 
 // ---------- BASIC ----------
 
-interface BasicTabProps {
+export interface BasicTabProps {
   step: StepDraft;
   isHuman: boolean;
   metadata: MetadataEnvelope | null;
@@ -122,9 +122,12 @@ interface BasicTabProps {
   confirmingDelete: boolean;
   onToggleConfirmDelete: () => void;
   onRemoveStep: () => void;
+  /** 是否渲染底部 DELETE STEP 危险区（S3.3.1 解剖图不含，页内 Inspector 含）。 */
+  showDangerZone?: boolean;
 }
 
-function BasicTab({ step, isHuman, metadata, onPatchStep, confirmingDelete, onToggleConfirmDelete, onRemoveStep }: BasicTabProps) {
+/** BASIC 页签内容（S3.3.1 解剖壳与页内 Inspector 共用）。 */
+export function BasicTab({ step, isHuman, metadata, onPatchStep, confirmingDelete, onToggleConfirmDelete, onRemoveStep, showDangerZone = true }: BasicTabProps) {
   return (
     <div className={styles.tabBody}>
       <div className="text-section-title">STEP</div>
@@ -263,28 +266,31 @@ function BasicTab({ step, isHuman, metadata, onPatchStep, confirmingDelete, onTo
         </>
       )}
 
-      <div className={styles.dangerZone}>
-        {confirmingDelete ? (
-          <InlineConfirm label="delete step?" onYes={onRemoveStep} onNo={onToggleConfirmDelete} />
-        ) : (
-          <Button variant="danger" onClick={onToggleConfirmDelete}>
-            <Icon name="trash-2" size={11} /> DELETE STEP
-          </Button>
-        )}
-      </div>
+      {showDangerZone && (
+        <div className={styles.dangerZone}>
+          {confirmingDelete ? (
+            <InlineConfirm label="delete step?" onYes={onRemoveStep} onNo={onToggleConfirmDelete} />
+          ) : (
+            <Button variant="danger" onClick={onToggleConfirmDelete}>
+              <Icon name="trash-2" size={11} /> DELETE STEP
+            </Button>
+          )}
+        </div>
+      )}
     </div>
   );
 }
 
 // ---------- I/O ----------
 
-interface IoTabProps {
+export interface IoTabProps {
   step: StepDraft;
   isHuman: boolean;
   onPatchStep: (patch: Partial<StepDraft>) => void;
 }
 
-function IoTab({ step, isHuman, onPatchStep }: IoTabProps) {
+/** I/O 页签内容（S3.3.1 / S3.3.2 解剖壳与页内 Inspector 共用）。 */
+export function IoTab({ step, isHuman, onPatchStep }: IoTabProps) {
   const output = step.output;
   const artifact = step.artifact;
   const format = artifact?.format ?? null;
@@ -305,7 +311,7 @@ function IoTab({ step, isHuman, onPatchStep }: IoTabProps) {
       <textarea
         className={styles.textarea}
         value={step.config}
-        rows={4}
+        rows={3}
         onChange={(event) => onPatchStep({ config: event.target.value })}
         aria-label="instruction"
       />
@@ -353,7 +359,7 @@ function IoTab({ step, isHuman, onPatchStep }: IoTabProps) {
               <ListEditor
                 values={output.pattern}
                 onChange={(pattern) => patchOutput({ pattern })}
-                placeholder="+ value + ⏎ to add…"
+                placeholder="value + ⏎ to add…"
                 ariaLabel="marker pattern"
               />
             </>
@@ -363,7 +369,7 @@ function IoTab({ step, isHuman, onPatchStep }: IoTabProps) {
               <ListEditor
                 values={output.fields}
                 onChange={(fields) => patchOutput({ fields })}
-                placeholder="+ field + ⏎ to add…"
+                placeholder="field + ⏎ to add…"
                 ariaLabel="json fields"
               />
             </>
@@ -488,7 +494,7 @@ function FormatFields({ format, onPatch }: { format: FormatSchema; onPatch: (pat
           <ListEditor
             values={format.values ?? []}
             onChange={(values) => onPatch({ values })}
-            placeholder="+ value + ⏎ to add…"
+            placeholder="value + ⏎ to add…"
             ariaLabel="enum values"
           />
         </>
@@ -560,7 +566,7 @@ function FormatFields({ format, onPatch }: { format: FormatSchema; onPatch: (pat
             <ListEditor
               values={format.items.values ?? []}
               onChange={(values) => onPatch({ items: { type: "enum", values } })}
-              placeholder="+ value + ⏎ to add…"
+              placeholder="value + ⏎ to add…"
               ariaLabel="list item enum values"
             />
           )}
@@ -595,7 +601,7 @@ function FormatFields({ format, onPatch }: { format: FormatSchema; onPatch: (pat
 
 // ---------- ROUTES ----------
 
-interface RoutesTabProps {
+export interface RoutesTabProps {
   step: StepDraft;
   isHuman: boolean;
   transitions: TransitionDraft[];
@@ -607,7 +613,8 @@ interface RoutesTabProps {
   onRemoveTransition: (id: string) => void;
 }
 
-function RoutesTab({
+/** ROUTES 页签内容（S3.3.1 / S3.3.2 解剖壳与页内 Inspector 共用）。 */
+export function RoutesTab({
   step,
   isHuman,
   transitions,

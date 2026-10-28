@@ -1,13 +1,12 @@
 .node {
   width: 190px;
-  height: 79px;
+  height: 78px;
   box-sizing: border-box;
   display: flex;
   flex-direction: column;
-  gap: 5px;
-  padding: 9px 10px 8px;
+  padding: 13px 12px 8px;
   background: var(--bg-panel);
-  border: 1px solid var(--border-subtle);
+  border: 1px solid var(--border-strong);
   border-radius: 4px;
   font-family: var(--font-mono);
   overflow: hidden;
@@ -21,11 +20,12 @@
     0 0 14px 0 color-mix(in srgb, var(--accent) 30%, transparent);
 }
 
+/* 头行：图标 + 步骤名（C-Step_Node 定稿图内版式：头行 13px 高、上垫 13） */
 .head {
   display: flex;
   align-items: center;
   gap: 6px;
-  min-height: 14px;
+  height: 13px;
 }
 
 .icon {
@@ -37,6 +37,7 @@
 .name {
   font-size: 12px;
   font-weight: 700;
+  line-height: 13px;
   color: var(--text-primary);
   white-space: nowrap;
   overflow: hidden;
@@ -57,7 +58,11 @@
   letter-spacing: 1px;
 }
 
+/* 目标行：provider · agent / type: human（定稿图：头行下 11px，行高 12） */
 .target {
+  margin-top: 11px;
+  height: 12px;
+  line-height: 12px;
   font-size: 9.5px;
   color: var(--text-dim);
   white-space: nowrap;
@@ -65,11 +70,13 @@
   text-overflow: ellipsis;
 }
 
+/* 徽章行：高 18，紧贴目标行下 3px（定稿图三行内容带：13..26 / 37..49 / 52..70） */
 .badges {
   display: flex;
   align-items: center;
   gap: 4px;
-  min-height: 18px;
+  margin-top: 3px;
+  height: 18px;
   overflow: hidden;
 }
 
@@ -81,7 +88,7 @@
   height: 18px;
   padding: 0 6px;
   border-radius: 3px;
-  background: var(--bg-inset);
+  background: var(--bg-elevated);
   color: var(--text-secondary);
   font-size: 9px;
   letter-spacing: 0.3px;

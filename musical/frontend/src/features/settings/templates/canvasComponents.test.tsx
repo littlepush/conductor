@@ -10,20 +10,20 @@ describe("ListEditor", () => {
   it("底部行 ⏎ 提交为新行并继续等待下一个", () => {
     const onChange = vi.fn();
     render(<ListEditor values={["通过"]} onChange={onChange} />);
-    fireEvent.click(screen.getByText("+ type + ⏎ to add…"));
-    const input = screen.getByPlaceholderText("+ type + ⏎ to add…");
+    fireEvent.click(screen.getByText("type + ⏎ to add…"));
+    const input = screen.getByPlaceholderText("type + ⏎ to add…");
     fireEvent.change(input, { target: { value: "需修改" } });
     fireEvent.keyDown(input, { key: "Enter" });
     expect(onChange).toHaveBeenCalledWith(["通过", "需修改"]);
     // 提交后输入框还在（继续等待下一个）
-    expect(screen.getByPlaceholderText("+ type + ⏎ to add…")).toBeTruthy();
+    expect(screen.getByPlaceholderText("type + ⏎ to add…")).toBeTruthy();
   });
 
   it("重名提交被拒绝：不触发 onChange", () => {
     const onChange = vi.fn();
     render(<ListEditor values={["通过"]} onChange={onChange} />);
-    fireEvent.click(screen.getByText("+ type + ⏎ to add…"));
-    const input = screen.getByPlaceholderText("+ type + ⏎ to add…");
+    fireEvent.click(screen.getByText("type + ⏎ to add…"));
+    const input = screen.getByPlaceholderText("type + ⏎ to add…");
     fireEvent.change(input, { target: { value: "通过" } });
     fireEvent.keyDown(input, { key: "Enter" });
     expect(onChange).not.toHaveBeenCalled();

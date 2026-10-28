@@ -308,7 +308,8 @@ async function shootTarget(browser, serverOrigin, target, reportDir, skin) {
   const context = await browser.newContext({
     viewport:
       target.kind === "page"
-        ? PAGE_VIEWPORT
+        ? // 解剖规范图（S3.3.1/2/3）非标视口：manifest 可按目标覆盖，缺省 1440×900
+          (target.viewport ?? PAGE_VIEWPORT)
         : {
             width: Math.ceil(benchmarkPng.width / 2),
             height: Math.ceil(benchmarkPng.height / 2),

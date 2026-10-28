@@ -72,6 +72,28 @@ export const router = createHashRouter([
             return { Component: S36ShellPage };
           },
         },
+        // U8 解剖定标壳：S3.3.1（agent 字段全集）/ S3.3.2（human 差异）/ S3.3.3（List Editor 五态）
+        {
+          path: "_dev/page/s3-3-1",
+          lazy: async () => {
+            const { S331AnatomyPage } = await import("./dev/S33AnatomyPage");
+            return { Component: S331AnatomyPage };
+          },
+        },
+        {
+          path: "_dev/page/s3-3-2",
+          lazy: async () => {
+            const { S332AnatomyPage } = await import("./dev/S33AnatomyPage");
+            return { Component: S332AnatomyPage };
+          },
+        },
+        {
+          path: "_dev/page/s3-3-3",
+          lazy: async () => {
+            const { S333AnatomyPage } = await import("./dev/S33AnatomyPage");
+            return { Component: S333AnatomyPage };
+          },
+        },
       ]
     : []),
 ]);

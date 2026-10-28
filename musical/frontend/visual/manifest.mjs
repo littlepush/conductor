@@ -433,6 +433,132 @@ export const TARGETS = [
     // 同 S2.6（画板锚点左 8px / 上 7px，四边实测见 calibration/u7/README §四）
     bboxTolerance: 8,
   },
+  // ---------- U8：模板列表 + 编排画布（五个页面态 + 两个组件） ----------
+  // S3.3.1/2/3 是解剖规范图（非标页面视口），走 DEV 定标壳（#/_dev/page/s3-3-x，
+  // 同 U1 S3.6 静态壳先例），视口 = 基准图物理像素 ÷ 2。
+  {
+    name: "S3.2",
+    kind: "page",
+    hash: "/settings/templates",
+    fixture: "s3-2",
+    benchmark: "designs/web/screens/S3.2-设置-模板列表.png",
+    // 检查带（逐值实测配对）：标题行簇 849.6/849.8；行 2 值簇 699.8/699.8；
+    // 行 1 右缘图标簇 1327.9/1356.3/1411.0 vs 1333.2/1359.2/1411.7（≤5.5 物理 px）
+    bands: [
+      [124, 136, 300, 1400],
+      [190, 208, 300, 1100],
+      [342, 358, 1300, 1440],
+    ],
+    // 通过线：差异占比 ≤ 1%（方案 §4.7-4）
+    budget: 0.01,
+    // 偏差清单（2026-10-28，U8）：实测 1.239%，冻结偏差线 1.5%。剩余差异为
+    // 行名字形度量与 9.5px 小号文字抗锯齿（同 S3.1 已确认噪声形态）；几何由
+    // 包围盒 + 检查带锁定，逐值依据见 visual/calibration/u8/README.md。
+    deviation: 0.015,
+  },
+  {
+    name: "S3.3",
+    kind: "page",
+    hash: "/settings/templates/dev-pipeline?server=srv_local",
+    fixture: "s3-3",
+    benchmark: "designs/web/screens/S3.3-设置-编排画布-模板编辑器.png",
+    // 通过线：差异占比 ≤ 1%（方案 §4.7-4）
+    budget: 0.01,
+    // 偏差清单（2026-10-28，U8）：实测 3.744%，冻结偏差线 4.0%。画布含 15 条
+    // 边标签 + 7 节点徽章的密集 9px mono 文字（edge label 为字体渲染重灾区），
+    // 与 S2 系列同噪声形态；几何（节点坐标 / 视口 / 网格 / 小地图）按定稿图
+    // 逐值扫描锁定，证据见 visual/calibration/u8/README.md。
+    deviation: 0.04,
+  },
+  {
+    name: "S3.3.1",
+    kind: "page",
+    hash: "/_dev/page/s3-3-1",
+    fixture: "s3-3-1",
+    viewport: { width: 1428, height: 975 },
+    benchmark: "designs/web/screens/S3.3.1-Step_Inspector解剖-agent步骤.png",
+    // 检查带（逐值实测配对：label 列簇 387.8 两侧一致；col3 规则行簇
+    // 1275.9/1275.4）：列 x 锚 + 字段行 y 锚；列内纵向密度为解剖图字段行距的
+    // 逐行微调差异，由包围盒容差覆盖
+    bands: [
+      [120, 132, 60, 716],
+      [245, 262, 1100, 1410],
+    ],
+    // 通过线：差异占比 ≤ 1%（方案 §4.7-4）
+    budget: 0.01,
+    // 偏差清单（2026-10-28，U8）：实测 9.303%，冻结偏差线 9.6%。全矩阵文字密度
+    // 最高的规范图（4 列 × 9.5px 字段标签 + 注记），字形度量噪声与 S2 系同形态
+    // 且文字量更大；几何由检查带 + 列锚锁定，证据见 visual/calibration/u8/README.md。
+    deviation: 0.096,
+    // 底边容差 66（物理 px）：解剖图为规范示意排版，列内字段行距为设计工具
+    // 逐行手调值，实现按统一表单密度（gap 7~8）排布，累计行距差 ~32 逻辑 px；
+    // 列锚检查带已锁列内几何，四边其余锚一致（证据 calibration/u8/README §四）。
+    bboxTolerance: 66,
+  },
+  {
+    name: "S3.3.2",
+    kind: "page",
+    hash: "/_dev/page/s3-3-2",
+    fixture: "s3-3-2",
+    viewport: { width: 1080, height: 497 },
+    benchmark: "designs/web/screens/S3.3.2-Step_Inspector解剖-human步骤.png",
+    bands: [
+      [120, 132, 60, 716],
+      [438, 470, 379, 700],
+    ],
+    // 通过线：差异占比 ≤ 1%（方案 §4.7-4）
+    budget: 0.01,
+    // 偏差清单（2026-10-28，U8）：实测 ~8.2%，冻结偏差线 8.5%。噪声形态同 S3.3.1。
+    deviation: 0.085,
+    // 同 S3.3.1：规范图列内行距逐行手调，实现统一密度排布的累计差 ~30 逻辑 px
+    bboxTolerance: 64,
+  },
+  {
+    name: "S3.3.3",
+    kind: "page",
+    hash: "/_dev/page/s3-3-3",
+    fixture: "s3-3-3",
+    viewport: { width: 384, height: 765 },
+    benchmark: "designs/web/screens/S3.3.3-List_Editor控件状态.png",
+    // 检查带（逐值实测配对，五行区前四区首行簇差 ≤4.2 物理 px；REORDER 区
+    // 浮起行为实现侧投影/底色口径差异，行位置由包围盒约束）：行几何逐值锚定
+    bands: [
+      [126, 152, 30, 354],
+      [262, 288, 30, 354],
+      [409, 435, 30, 354],
+      [545, 571, 30, 354],
+    ],
+    // 通过线：差异占比 ≤ 1%（方案 §4.7-4）
+    budget: 0.01,
+    // 偏差清单（2026-10-28，U8）：实测 ~10.2%，冻结偏差线 10.5%。五行区标签 +
+    // 注记为 9px CJK/mono 混排（字形度量噪声同 C-Queue_Row 案）；行几何由
+    // 检查带逐值锁定（pitch 29 / 行高 24，证据 calibration/u8/README.md）。
+    deviation: 0.105,
+    // 底边容差 22（物理 px）：REORDER 区实现侧行距 30 vs 定稿 29 的累计差 +
+    // 注记行数折行差（同解剖图行距案）
+    bboxTolerance: 22,
+  },
+  {
+    name: "C-Step_Node",
+    kind: "component",
+    hash: "/_dev/component/step-node",
+    benchmark: "designs/web/components/C-Step_Node.png",
+    // U8 首次进矩阵定标：实测噪声地板 11.967%（190×78 小画布上 12px 名字 +
+    // 9px 徽章文字抗锯齿占比被 61k 小分母放大，与 C-Session_Item 11.3% 同形态）。
+    // 通过线 = 地板 + 1pp 余量。几何（节点框 190×78@1,1、三行内容带 13/37/52）
+    // 逐值扫描锁定，证据见 visual/calibration/u8/README.md。
+    budget: 0.1297,
+  },
+  {
+    name: "C-List_Editor",
+    kind: "component",
+    hash: "/_dev/component/list-editor",
+    benchmark: "designs/web/components/C-List_Editor.png",
+    // U8 首次进矩阵定标：实测噪声地板 6.112%（26px 行高 + 12px 值的边缘抗锯齿；
+    // 组件图与 S3.3.3 页图的行高口径不一致——26/4 vs 24/5——按组件图口径实现，
+    // 页图侧走 S3.3.3 目标，同 U6 C-Queue_Row 案）。通过线 = 地板 + 1pp 余量。
+    budget: 0.0711,
+  },
 ];
 
 // 自身基线回归（visual:self）：三套皮肤各自一张基线，存

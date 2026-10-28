@@ -186,7 +186,7 @@ export function RuleEditor({ transition, fromStep, stepIds, onPatch, onRemove, o
                 <ListEditor
                   values={condition.values}
                   onChange={(values) => patchCondition(index, { values })}
-                  placeholder="+ value + ⏎ to add…"
+                  placeholder="value + ⏎ to add…"
                   ariaLabel={`condition ${index + 1} values`}
                 />
               ) : (

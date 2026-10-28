@@ -69,6 +69,11 @@
   position: relative;
 }
 
+/* 顶栏按钮定稿口径：高 26（SAVE / +ADD STEP，S3.3 定稿图 y12..37.5） */
+.topbar button {
+  height: 26px;
+}
+
 .saveLabel {
   margin-left: 6px;
 }
@@ -114,13 +119,9 @@
   position: relative;
   flex: 1;
   min-width: 0;
-  --canvas-grid: color-mix(in srgb, var(--border-subtle) 65%, transparent);
-  /* 网格底：S3.3 定稿图的细线网格，颜色随皮肤（border-subtle 压一层透明） */
-  background-color: var(--bg-base);
-  background-image:
-    linear-gradient(to right, var(--canvas-grid) 1px, transparent 1px),
-    linear-gradient(to bottom, var(--canvas-grid) 1px, transparent 1px);
-  background-size: 31px 31px;
+  /* 画布底 = bg-inset（S3.3 定稿图逐值扫描）；网格由 React Flow Background
+     绘制（随内容平移缩放），线色 / 间距见 useCanvasColors 与画布组件 */
+  background-color: var(--bg-inset);
 }
 
 .canvas {

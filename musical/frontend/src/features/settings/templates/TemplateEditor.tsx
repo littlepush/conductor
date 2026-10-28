@@ -1,5 +1,7 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
 import {
+  Background,
+  BackgroundVariant,
   MiniMap,
   ReactFlow,
   ReactFlowProvider,
@@ -23,7 +25,15 @@ import { queryKeys } from "../../../lib/query";
 import { loadTemplateLayout, saveTemplateLayout } from "../../../lib/storage/templateLayout";
 import { useUiStore } from "../../../stores/ui";
 import { AddStepMenu } from "./AddStepMenu";
-import { buildCanvasEdges, buildCanvasNodes, CANVAS_NODE_TYPES, parseEdgeId, type CanvasEdgeColors } from "./canvasNodes";
+import {
+  buildCanvasEdges,
+  buildCanvasNodes,
+  CANVAS_EDGE_TYPES,
+  CANVAS_NODE_TYPES,
+  parseEdgeId,
+  type CanvasColors,
+  mix,
+} from "./canvasNodes";
 import {
   autoLayout,
   END_NODE_ID,
@@ -60,6 +70,10 @@ export interface CanvasFixtureState {
   addStepOpen: boolean;
   settingsOpen: boolean;
   dirty: boolean;
+  /** 定稿图复刻开关：S3.3 定稿状态栏只有 ✓ VALID（其示例本身含环与缺 otherwise
+   * 的 warning，设计稿未画 warning 态）——截图时隐藏 warning 段，warning 渲染
+   * 走真实交互与单元测试验证。 */
+  hideWarnings?: boolean;
 }
 
 export type CanvasSource = { kind: "new" } | { kind: "template"; template: Template } | { kind: "missing" };
@@ -73,22 +87,26 @@ interface TemplateEditorProps {
   fixture: CanvasFixtureState | null;
 }
 
-/** SVG 属性不吃 CSS 变量，边 / 箭头 / 小地图的颜色取计算后的皮肤值（皮肤切换重建）。 */
-function useCanvasColors(): CanvasEdgeColors & { panel: string; base: string } {
+/** 画布配色（SVG 属性不吃 CSS 变量，取计算后的皮肤值，皮肤切换重建）。
+ *  取值口径（S3.3 定稿图逐值扫描，证据 calibration/u8）：画布底 = bg-inset，
+ *  网格线 = inset 45% 混 border-subtle（#11170F）间距 88，小地图块 = border-strong。 */
+function useCanvasColors(): CanvasColors {
   const skin = useUiStore((s) => s.skin);
-  // skin 在 memo 体内的读取走 getState（依赖数组保留 skin 作为重算触发器，
-  // exhaustive-deps 对「依赖只用于触发」的写法报警，这里按意图关闭）
   return useMemo(() => {
     void skin;
     const computed = getComputedStyle(document.documentElement);
     const value = (name: string) => computed.getPropertyValue(name).trim();
+    const edge = value("--border-strong") || "#2e4030";
+    const inset = value("--bg-inset") || "#070a07";
+    const subtle = value("--border-subtle") || "#1d281d";
     return {
-      edge: value("--border-strong") || "#2e4030",
+      edge,
       accent: value("--accent") || "#4aff8a",
       panel: value("--bg-panel") || "#0e140e",
       base: value("--bg-base") || "#0a0e0a",
+      canvasBg: inset,
+      grid: mix(inset, subtle, 0.45),
     };
-     
   }, [skin]);
 }
 
@@ -108,6 +126,8 @@ function TemplateEditorBody({ server, routeName, source, metadata, fixture }: Te
   // ---- 编辑草稿（服务端数据进 Query，编辑态是画布本地状态） ----
   // source 切换（打开另一模板 / 保存后跳路由）时整体重置：用渲染期状态调整
   // （React 推荐的派生重置模式），不用 effect——避免级联渲染 lint 违例。
+  // fixture 态由路由壳保证加载完成后再挂载（fx.kind === "loading" 返回 null），
+  // 所以初始 state 可以直接消费 fixture。
   const sourceKey = `${server.id}:${routeName}:${source.kind}:${source.kind === "template" ? `${source.template.name}@${source.template.version}` : "new"}`;
   const [draft, setDraft] = useState<TemplateDraft>(() =>
     source.kind === "template" ? parseTemplateBody(source.template.body) : newTemplateDraft(),
@@ -115,11 +135,11 @@ function TemplateEditorBody({ server, routeName, source, metadata, fixture }: Te
   const [savedVersion, setSavedVersion] = useState<number | null>(() =>
     source.kind === "template" ? source.template.version : null,
   );
-  const [dirty, setDirty] = useState(false);
-  const [selectedStep, setSelectedStep] = useState<string | null>(null);
-  const [tab, setTab] = useState<InspectorTab>("basic");
-  const [addStepOpen, setAddStepOpen] = useState(false);
-  const [settingsOpen, setSettingsOpen] = useState(false);
+  const [dirty, setDirty] = useState(() => fixture?.dirty ?? false);
+  const [selectedStep, setSelectedStep] = useState<string | null>(() => fixture?.selectedStep ?? null);
+  const [tab, setTab] = useState<InspectorTab>(() => fixture?.tab ?? "basic");
+  const [addStepOpen, setAddStepOpen] = useState(() => fixture?.addStepOpen ?? false);
+  const [settingsOpen, setSettingsOpen] = useState(() => fixture?.settingsOpen ?? false);
   const [saving, setSaving] = useState(false);
   const [saveError, setSaveError] = useState<string | null>(null);
   const [viewportLabel, setViewportLabel] = useState("100%");
@@ -150,7 +170,7 @@ function TemplateEditorBody({ server, routeName, source, metadata, fixture }: Te
 
   // ---- React Flow 节点 / 连线：全部由草稿派生（useMemo，无同步 effect） ----
   const nodes = useMemo(() => buildCanvasNodes(draft, positions), [draft, positions]);
-  const edges = useMemo(() => buildCanvasEdges(draft, colors), [draft, colors]);
+  const edges = useMemo(() => buildCanvasEdges(draft, colors, positions), [draft, colors, positions]);
 
   const onNodesChange = useCallback((changes: NodeChange[]) => {
     const moved: Record<string, { x: number; y: number }> = {};
@@ -459,6 +479,7 @@ function TemplateEditorBody({ server, routeName, source, metadata, fixture }: Te
             nodes={nodes}
             edges={edges}
             nodeTypes={CANVAS_NODE_TYPES}
+            edgeTypes={CANVAS_EDGE_TYPES}
             onNodesChange={onNodesChange}
             onNodesDelete={onNodesDelete}
             onEdgesDelete={onEdgesDelete}
@@ -478,10 +499,12 @@ function TemplateEditorBody({ server, routeName, source, metadata, fixture }: Te
               className={styles.minimap}
               pannable
               zoomable
-              nodeColor={colors.panel}
-              maskColor="rgba(0, 0, 0, 0.55)"
-              bgColor={colors.base}
+              nodeColor={colors.edge}
+              maskColor="rgba(10, 14, 10, 0.6)"
+              maskStrokeColor={colors.accent}
+              bgColor={colors.panel}
             />
+            <Background variant={BackgroundVariant.Lines} gap={88} size={1} color={colors.grid} />
           </ReactFlow>
           <div className={styles.zoomControls}>
             <IconButton icon="minus" size={12} label="zoom out" onClick={() => void reactFlow.zoomOut()} />
@@ -511,17 +534,20 @@ function TemplateEditorBody({ server, routeName, source, metadata, fixture }: Te
         )}
       </div>
 
-      {/* 底部状态栏：计数 + 客户端图校验（templates.md §9） */}
+      {/* 底部状态栏：计数 + 客户端图校验（templates.md §9）。
+          VALID = 无 error 硬违例（环 / 缺 otherwise 是运行期风险，只提示不阻断，
+          与定稿图示例口径一致）；fixture 复刻定稿图时可隐藏 warning 段。 */}
       <footer className={styles.statusbar}>
         <span className={styles.counts}>
           {draft.steps.length} STEPS · {draft.transitions.length} TRANSITIONS
         </span>
-        {blockingIssue ? (
-          <span className={blockingIssue.severity === "error" ? styles.statusError : styles.statusWarn}>
-            {blockingIssue.severity === "error" ? "✗" : "⚠"} {blockingIssue.message}
-          </span>
+        {issues.some((issue) => issue.severity === "error") ? (
+          <span className={styles.statusError}>✗ {blockingIssue?.message}</span>
         ) : (
           <span className={styles.statusOk}>✓ VALID</span>
+        )}
+        {!fixture?.hideWarnings && blockingIssue && blockingIssue.severity === "warning" && (
+          <span className={styles.statusWarn}>⚠ {blockingIssue.message}</span>
         )}
       </footer>
 

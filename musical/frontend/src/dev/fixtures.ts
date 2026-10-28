@@ -897,7 +897,8 @@ const FIXTURES: Record<FixtureName, () => FixtureEntry<unknown>> = {
   }),
   // ---------- U8：S3.2 模板列表 + S3.3 编排画布 ----------
   // s3-2 复刻设计稿四行列表（dev-pipeline / code-review / free-judge / demo，
-  // 计数与 UPDATED 逐值对齐定稿图）；s3-3 复刻画布定稿态：clara_review 选中、
+  // 计数与 UPDATED 逐值对齐定稿图；dev-pipeline 转移数 = templates.md §10
+  // 原文 15 条，即 S3.2/S3.3 定稿图的 15 / 64、15 TRANSITIONS 口径）；
   // ROUTES 页签、+ADD STEP 浮层开、unsaved 标记。节点坐标 = 定稿图屏幕坐标
   // ÷ 0.82（视口 zoom 0.82 / pan 0，几何证据 visual/calibration/u8/scan.mjs）。
   "s3-2": () => ({
@@ -956,17 +957,18 @@ const FIXTURES: Record<FixtureName, () => FixtureEntry<unknown>> = {
           updated_at: "2026-10-25T14:02:00",
           warnings: [],
         },
-        // 定稿图屏幕坐标 ÷ 0.82（zoom 0.82 / pan 0）
+        // 定稿图屏幕坐标 → flow 坐标：(y + 顶栏 48) ÷ 0.82（视口 zoom 0.82 /
+        // pan 0；几何证据 visual/calibration/u8/scan.mjs）
         positions: {
-          archer: { x: 38 / 0.82, y: 190 / 0.82 },
-          clara_review: { x: 292 / 0.82, y: 190 / 0.82 },
-          cody: { x: 546 / 0.82, y: 190 / 0.82 },
-          manual_review: { x: 38 / 0.82, y: 430 / 0.82 },
-          saber: { x: 292 / 0.82, y: 430 / 0.82 },
-          clara_code_review: { x: 546 / 0.82, y: 430 / 0.82 },
-          verify: { x: 546 / 0.82, y: 670 / 0.82 },
-          $end: { x: 295 / 0.82, y: 690 / 0.82 },
-          $failed: { x: 41 / 0.82, y: 690 / 0.82 },
+          archer: { x: 38 / 0.82, y: (190 + 48) / 0.82 },
+          clara_review: { x: 292 / 0.82, y: (190 + 48) / 0.82 },
+          cody: { x: 546 / 0.82, y: (190 + 48) / 0.82 },
+          manual_review: { x: 38 / 0.82, y: (430 + 48) / 0.82 },
+          saber: { x: 292 / 0.82, y: (430 + 48) / 0.82 },
+          clara_code_review: { x: 546 / 0.82, y: (430 + 48) / 0.82 },
+          verify: { x: 546 / 0.82, y: (670 + 48) / 0.82 },
+          $end: { x: 295 / 0.82, y: (690 + 48) / 0.82 },
+          $failed: { x: 41 / 0.82, y: (690 + 48) / 0.82 },
         },
         viewport: { x: 0, y: 0, zoom: 0.82 },
         selectedStep: "clara_review",
@@ -974,6 +976,8 @@ const FIXTURES: Record<FixtureName, () => FixtureEntry<unknown>> = {
         addStepOpen: true,
         settingsOpen: false,
         dirty: true,
+        // 定稿图状态栏只画 ✓ VALID（示例本身含环 / 缺 otherwise 的 warning）
+        hideWarnings: true,
       },
     } satisfies import("../pages/settings/TemplateCanvasPage").TemplateCanvasFixture,
     apply: seedServersU4,

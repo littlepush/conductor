@@ -71,7 +71,6 @@ export const FIXTURE_DEV_PIPELINE_BODY = {
     { from: "clara_code_review", when: "otherwise", to: "manual_review" },
     { from: "saber", when: { status: "failed" }, to: "manual_review" },
     { from: "saber", when: { status: "completed" }, to: "verify" },
-    { from: "saber", when: "otherwise", to: "manual_review" },
     { from: "verify", when: { "output.verdict": "通过" }, to: null },
     { from: "verify", when: "otherwise", to: "failed", message: "最终校验未通过" },
     { from: "manual_review", when: { status: "completed" }, to: "failed", message: "自动推进已停止，已由人工汇报步骤汇总进展，转入人工处理" },

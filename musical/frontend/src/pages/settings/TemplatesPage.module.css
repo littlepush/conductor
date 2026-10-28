@@ -1,26 +1,44 @@
-/* S3.2 模板列表页（designs/web/screens/S3.2 定稿）：
-   标题行（TEMPLATES + 计数 + 右侧 NEW TEMPLATE）、列头（NAME/ENTRY · STEPS ·
-   RULES · UPDATED · ACTIONS）、模板行（名字 + entry、计数、更新时间、行内操作）。
-   行高 36、行距 11、圆角 4（几何逐值取自定稿图，像素对比走 S3.2 目标）。 */
+/* S3.2 模板列表页（designs/web/screens/S3.2 定稿，几何逐值取自 PNG 扫描）：
+   NEW TEMPLATE 独立顶行（右对齐，y≈79）；标题 + 列头同一行（y≈124）；
+   分隔线（y≈140）；模板行高 40、行距 15（首行 y≈154.5）。
+   列网（右边缘，相对行左 320）：STEPS 1078.5 · RULES 1166.5 · UPDATED 1274
+   · ACTIONS 1364.5。 */
 
 .page {
-  /* 与 U3 / U4 各页一致：内容区 padding 22/28 */
-  padding: 22px 28px;
+  padding: 31px 28px 0;
   display: flex;
   flex-direction: column;
 }
 
-.header {
+.toolbar {
   display: flex;
-  align-items: center;
-  height: 28px;
-  margin-bottom: 8.5px;
+  justify-content: flex-end;
+  margin-top: -2px;
+}
+
+.newButton {
+  height: 26px;
+  padding: 0 13px;
+  font-size: 10.5px;
+}
+
+.newLabel {
+  margin-left: 6px;
+}
+
+.titleRow {
+  margin-top: 17px;
+  display: flex;
+  align-items: baseline;
+  gap: 24px;
 }
 
 .title {
+  margin: 0;
   font-family: var(--font-mono);
-  font-size: 15px;
-  line-height: 20px;
+  /* 定稿图标题字高 8px（cap）→ 12.5px 字号（S3.2 定稿图逐值扫描） */
+  font-size: 12.5px;
+  line-height: 16px;
   font-weight: 700;
   letter-spacing: 2px;
   color: var(--text-primary);
@@ -32,32 +50,34 @@
   margin-left: 6px;
 }
 
-.spacer {
+/* 标题右侧的列头与模板行共用同一列网（flex：右缘对齐，列间距 12/12/7.5/0.5
+   逐值取自定稿图 PNG 扫描） */
+.grid {
   flex: 1;
+  display: flex;
+  align-items: baseline;
+  padding: 0 46px 0 16px;
 }
 
-.newLabel {
-  margin-left: 6px;
+.divider {
+  /* 复刻定稿图：分隔线贴在标题行盒下缘（y≈140，标题字带下缘 131.5） */
+  margin-top: 4px;
+  height: 1px;
+  background: var(--border-subtle);
 }
 
-.table {
+.rows {
+  margin-top: 11px;
   display: flex;
   flex-direction: column;
-  gap: 11px;
-}
-
-.headRow {
-  display: flex;
-  align-items: center;
-  height: 22px;
-  padding: 0 16px;
+  gap: 15px;
 }
 
 .row {
   display: flex;
   align-items: center;
-  height: 36px;
-  padding: 0 16px;
+  height: 40px;
+  padding: 0 46px 0 16px;
   background: var(--bg-panel);
   border: 1px solid var(--border-subtle);
   border-radius: 4px;
@@ -93,22 +113,26 @@
 }
 
 .cellSteps {
-  width: 90px;
+  width: 76px;
+  margin-left: 12px;
   text-align: right;
 }
 
 .cellRules {
-  width: 90px;
+  width: 76px;
+  margin-left: 12px;
   text-align: right;
 }
 
 .cellUpdated {
-  width: 110px;
+  width: 100px;
+  margin-left: 7.5px;
   text-align: right;
 }
 
 .cellActions {
   width: 90px;
+  margin-left: 0.5px;
   display: flex;
   align-items: center;
   justify-content: flex-end;

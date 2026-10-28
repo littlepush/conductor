@@ -185,19 +185,16 @@ const COMPONENTS: Record<string, ComponentSpec> = {
     ),
   },
   // ---------- U8：画布组件（容器尺寸 = 基准图 PNG 物理像素 ÷ 2） ----------
-  /* 步骤节点（C-Step_Node 382×160 → 191×80）：契约徽章 + 产物徽章 + ENTRY 标记 */
+  /* 步骤节点（C-Step_Node 382×160 → 191×80）：定稿图里节点本体相对容器
+     偏 (1,1)（PNG 扫描证据 calibration/u8），包一层 1px 内边距复刻 */
   "step-node": {
     width: 191,
     height: 80,
     background: "var(--bg-base)",
     render: () => (
-      <StepNode
-        name="step_id"
-        stepType="agent"
-        target="provider · agent"
-        contract="badge"
-        artifact="out"
-      />
+      <div style={{ padding: 1 }}>
+        <StepNode name="step_id" stepType="agent" target="provider · agent" contract="badge" artifact="out" />
+      </div>
     ),
   },
   /* 列表编辑器（C-List_Editor 642×172 → 321×86）：两行值 + 底部新增行 */

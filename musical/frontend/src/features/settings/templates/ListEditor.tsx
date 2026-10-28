@@ -27,12 +27,18 @@ interface ListEditorProps {
   // ---- 视觉态强制（仅 DEV 定标截图用，正常交互不需要传） ----
   /** 强制某行悬浮态（HOVER）。 */
   forceHoverIndex?: number | null;
-  /** 强制某行进入编辑态（EDITING），初始文本取当前值。 */
+  /** 强制某行进入编辑态（EDITING）；forceEditingValue 可指定框内文本
+   * （复刻定稿图的「部分文本 + 光标」形态），缺省取当前值。 */
   forceEditingIndex?: number | null;
-  /** 强制底部新增行激活（ADD）。 */
+  forceEditingValue?: string;
+  /** 强制底部新增行激活（ADD）；forceAddText 指定框内文本。 */
   forceAddFocus?: boolean;
+  forceAddText?: string;
   /** 强制某行呈现拖拽浮起态（REORDER）。 */
   forceDragIndex?: number | null;
+  /** 隐藏底部新增行（S3.3.3 定标壳：DEFAULT / HOVER / EDITING / REORDER
+   *  四个区段不画新增行，只有 ADD 区段画）。 */
+  hideAddRow?: boolean;
 }
 
 /** 拖拽排序的纯函数（DnD 事件与测试共用）：把 from 位置的值挪到 to 位置。 */
@@ -49,15 +55,17 @@ export function reorderValues(values: string[], from: number, to: number): strin
 export function ListEditor({
   values,
   onChange,
-  placeholder = "+ type + ⏎ to add…",
+  placeholder = "type + ⏎ to add…",
   validate,
   ariaLabel,
   forceHoverIndex = null,
   forceEditingIndex = null,
+  forceEditingValue,
   forceAddFocus = false,
+  forceAddText,
   forceDragIndex = null,
+  hideAddRow = false,
 }: ListEditorProps) {
-  // 编辑态（点击值进入）与新增态（底部行激活）是两条独立输入流
   const [editingIndex, setEditingIndex] = useState<number | null>(null);
   const [editText, setEditText] = useState("");
   const [editError, setEditError] = useState(false);
@@ -67,6 +75,7 @@ export function ListEditor({
   const [dragIndex, setDragIndex] = useState<number | null>(null);
   const addInputRef = useRef<HTMLInputElement>(null);
 
+  // 重名 / 自定义校验：返回错误原因（非 null 即拒绝）
   const check = (raw: string, siblings: string[]): string | null => {
     const value = raw.trim();
     if (value === "") return "empty";
@@ -113,7 +122,9 @@ export function ListEditor({
   };
 
   const shownEditing = editingIndex ?? forceEditingIndex;
+  const shownEditText = editingIndex !== null ? editText : (forceEditingValue ?? (forceEditingIndex !== null ? values[forceEditingIndex] : ""));
   const shownAddOpen = addOpen || forceAddFocus;
+  const shownAddText = addOpen ? addText : (forceAddText ?? "");
   const shownHover = hoverIndex ?? forceHoverIndex;
   const shownDrag = dragIndex ?? forceDragIndex;
 
@@ -161,14 +172,19 @@ export function ListEditor({
             {isEditing ? (
               <input
                 className={`${styles.input} ${editError ? styles.inputError : ""}`}
-                value={editText}
+                value={shownEditText}
                 autoFocus
                 onChange={(event) => {
+                  // 强制视觉态（editingIndex === null）不接收编辑，但保留光标形态
+                  if (editingIndex === null) return;
                   setEditText(event.target.value);
                   setEditError(false);
                 }}
-                onBlur={() => commitEdit(index)}
+                onBlur={() => {
+                  if (editingIndex !== null) commitEdit(index);
+                }}
                 onKeyDown={(event) => {
+                  if (editingIndex === null) return;
                   if (event.key === "Enter") {
                     event.preventDefault();
                     commitEdit(index);
@@ -195,42 +211,50 @@ export function ListEditor({
           </div>
         );
       })}
-      <div
-        className={`${styles.row} ${styles.addRow} ${shownAddOpen ? styles.editing : ""} ${shownAddOpen && !forceAddFocus ? styles.hover : ""}`}
-        onClick={() => {
-          if (!addOpen) {
-            setAddOpen(true);
-            // 等 input 挂载后再聚焦
-            requestAnimationFrame(() => addInputRef.current?.focus());
-          }
-        }}
-      >
-        <span className={styles.grip}>
-          <Icon name="plus" size={11} />
-        </span>
-        {shownAddOpen ? (
-          <input
-            ref={addInputRef}
-            className={styles.input}
-            value={addText}
-            placeholder={placeholder}
-            onChange={(event) => setAddText(event.target.value)}
-            onBlur={closeAdd}
-            onKeyDown={(event) => {
-              if (event.key === "Enter") {
-                event.preventDefault();
-                commitAdd();
-              }
-              if (event.key === "Escape") {
-                setAddOpen(false);
-                setAddText("");
-              }
-            }}
-          />
-        ) : (
-          <span className={styles.addHint}>{placeholder}</span>
-        )}
-      </div>
+      {!hideAddRow && (
+        <div
+          className={`${styles.row} ${styles.addRow} ${shownAddOpen ? styles.editing : ""} ${shownAddOpen && !forceAddFocus ? styles.hover : ""}`}
+          onClick={() => {
+            if (!addOpen) {
+              setAddOpen(true);
+              // 等 input 挂载后再聚焦
+              requestAnimationFrame(() => addInputRef.current?.focus());
+            }
+          }}
+        >
+          <span className={styles.grip}>
+            <Icon name="plus" size={11} />
+          </span>
+          {shownAddOpen ? (
+            <input
+              ref={addInputRef}
+              className={styles.input}
+              value={shownAddText}
+              placeholder={placeholder}
+              onChange={(event) => {
+                // 强制视觉态（addOpen === false）不接收编辑，但保留光标形态
+                if (addOpen) setAddText(event.target.value);
+              }}
+              onBlur={() => {
+                if (addOpen) closeAdd();
+              }}
+              onKeyDown={(event) => {
+                if (!addOpen) return;
+                if (event.key === "Enter") {
+                  event.preventDefault();
+                  commitAdd();
+                }
+                if (event.key === "Escape") {
+                  setAddOpen(false);
+                  setAddText("");
+                }
+              }}
+            />
+          ) : (
+            <span className={styles.addHint}>{placeholder}</span>
+          )}
+        </div>
+      )}
     </div>
   );
 }

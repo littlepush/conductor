@@ -18,8 +18,10 @@ import { selectActiveServer, useServersStore } from "../../stores/servers";
 import styles from "./TemplatesPage.module.css";
 
 // S3.2 设置 - 编排模板列表（designs/web/screens/S3.2 定稿）：
-// 当前服务器的模板清单（api.md §11 GET /api/templates），字段 = NAME / ENTRY、
-// STEPS n/16、RULES n/64、UPDATED（updated_at 取月-日 时:分）、ACTIONS。
+// 当前服务器的模板清单（api.md §11 GET /api/templates）。版式（几何逐值取自
+// 定稿图 PNG 扫描，证据 visual/calibration/u8）：NEW TEMPLATE 按钮独立顶行右对齐；
+// 标题（TEMPLATES + 计数）与列头（NAME/ENTRY · STEPS · RULES · UPDATED · ACTIONS）
+// 同一行；下接分隔线与模板行（高 40、行距 15，字段右对齐列网）。
 // NEW TEMPLATE → S3.3 空白画布；✎ → S3.3 载入；🗑 行内确认 DELETE（唯一删除入口）。
 
 /** fixture 态（?fixture=s3-2）注入的页面数据。 */
@@ -98,16 +100,26 @@ export function TemplatesPage() {
 
   return (
     <div className={styles.page}>
-      <header className={styles.header}>
-        <h1 className={styles.title}>
-          TEMPLATES <span className={styles.count}>{rows.length}</span>
-        </h1>
-        <span className={styles.spacer} />
-        <Button onClick={() => navigate(`/settings/templates/${NEW_TEMPLATE_ROUTE}`)}>
+      <div className={styles.toolbar}>
+        <Button className={styles.newButton} onClick={() => navigate(`/settings/templates/${NEW_TEMPLATE_ROUTE}`)}>
           <Icon name="plus" size={12} />
           <span className={styles.newLabel}>NEW TEMPLATE</span>
         </Button>
-      </header>
+      </div>
+
+      <div className={styles.titleRow}>
+        <h1 className={styles.title}>
+          TEMPLATES <span className={styles.count}>{rows.length}</span>
+        </h1>
+        <div className={styles.grid}>
+          <span className={`${styles.cellName} text-field-label`}>NAME / ENTRY</span>
+          <span className={`${styles.cellSteps} text-field-label`}>STEPS</span>
+          <span className={`${styles.cellRules} text-field-label`}>RULES</span>
+          <span className={`${styles.cellUpdated} text-field-label`}>UPDATED</span>
+          <span className={`${styles.cellActions} text-field-label`}>ACTIONS</span>
+        </div>
+      </div>
+      <div className={styles.divider} />
 
       {!online && activeServer ? (
         <OfflineNotice
@@ -117,26 +129,15 @@ export function TemplatesPage() {
           }}
         />
       ) : (
-        <div className={styles.table} role="table" aria-label="templates">
-          <div className={styles.headRow} role="row">
-            <span className={`${styles.cellName} text-field-label`}>NAME / ENTRY</span>
-            <span className={`${styles.cellSteps} text-field-label`}>STEPS</span>
-            <span className={`${styles.cellRules} text-field-label`}>RULES</span>
-            <span className={`${styles.cellUpdated} text-field-label`}>UPDATED</span>
-            <span className={`${styles.cellActions} text-field-label`}>ACTIONS</span>
-          </div>
+        <div className={styles.rows}>
           {rows.map((row) => (
             <div key={row.name} className={styles.row} role="row">
               <span className={styles.cellName}>
                 <span className={styles.name}>{row.name}</span>
                 <span className={styles.entry}>entry: {row.entry}</span>
               </span>
-              <span className={`${styles.cellSteps} ${styles.metric}`}>
-                {row.steps} / 16
-              </span>
-              <span className={`${styles.cellRules} ${styles.metric}`}>
-                {row.rules} / 64
-              </span>
+              <span className={`${styles.cellSteps} ${styles.metric}`}>{row.steps} / 16</span>
+              <span className={`${styles.cellRules} ${styles.metric}`}>{row.rules} / 64</span>
               <span className={`${styles.cellUpdated} ${styles.metric}`}>{row.updatedAt}</span>
               <span className={styles.cellActions}>
                 {confirming === row.name ? (
@@ -156,7 +157,6 @@ export function TemplatesPage() {
                     <IconButton
                       icon="trash-2"
                       size={13}
-                      danger
                       label={`delete ${row.name}`}
                       onClick={() => setConfirming(row.name)}
                     />
