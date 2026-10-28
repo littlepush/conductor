@@ -20,13 +20,15 @@ S2 消息区由这些组件拼装：Msg User、Thinking Row、ToolCall Row、Art
 
 ## S2 顶栏
 
+S2 与 S3 顶栏同一规格（高 50、bg-panel + 下边线）：Logo 组（`C / Logo Mark 17` + CONDUCTOR 14/700/字距 2.5 + `/ podium` 版本号 mono 10）垂直居中，右侧徽章与图标按钮同一垂直居中线。S2 右侧动作见下表，S3 系列顶栏只保留 Logo + 面包屑 + × 关闭（回 S2），不重复在线状态、皮肤。
+
 | 控件 | 去向 · 结果 |
 | --- | --- |
 | CONDUCTOR logo | Logo 三件套：`C / Logo Conductor`（400 主稿，展示用）、`C / Logo Mark 17`（顶栏用）、`C / Logo Mark 40`（空态用）。注意：组件实例不支持缩放渲染，必须按目标尺寸出原生组件；图标颜色取 `accent`，随皮肤变化 |
-| 在线徽章（如 2/3 ONLINE） | 浮层：聚合各服务器连接状态，点击进 S3.1 |
+| 在线徽章（如 2/3 ONLINE） | 浮层：聚合各服务器连接状态，点击进 S3.1；accent-soft 底、圆角 3 |
 | 调色板图标 | 动作：皮肤下拉（terminal / phantom / paper），存浏览器本地，只在 S2 顶栏出现 |
 | >_ 终端图标 | 状态：开关全局底部终端面板（服务器级，跨会话共享，不随 workdir 变化；已实现——WS /ws/terminal，帧协议见 podium api.md §16） |
-| ⚙ settings | 页面：S2 进 S3；S3 系列顶栏只保留 Logo + 面包屑 + × 关闭（回 S2），不重复在线状态、皮肤 |
+| ⚙ settings | 页面：S2 进 S3 |
 
 ## S2 侧栏
 
@@ -59,6 +61,7 @@ S2 消息区由这些组件拼装：Msg User、Thinking Row、ToolCall Row、Art
 | 人工请求横幅选项 | 动作：POST …/human-input {choice, text?} |
 | 右侧面板 TURN / FILES 页签 | 状态：切换右侧内容 |
 | 右侧面板 » | 状态：面板收起为边条 |
+| TURN 页签内容区 | 状态芯片置顶（页签即区块标题，内容区不再重复 TURN 标题） |
 | job / artifact 行 | 弹层：详情预览 |
 
 ## S2 输入区
