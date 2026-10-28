@@ -10,6 +10,7 @@ import { listToolCalls } from "../../../lib/api/turns";
 import type { ServerEntry } from "../../../lib/api/types";
 import { useFileViewerStore } from "../../../stores/fileViewer";
 import { extractContentText, FILE_ACTIONS, relativizePath } from "./model";
+import { coerceDiffText } from "../../file-viewer/diff";
 import type { VerdictRender } from "./model";
 import { useTimelineStore } from "./store";
 import styles from "./rows.module.css";
@@ -117,12 +118,14 @@ function ToolCallRowInner({ server, sessionId, turnId, tool, workdir }: ToolCall
   const expanded = expandedOverride ?? hints.expandedTools.includes(tool.tool_call_id);
 
   // 文件类 tool_call 的标题 = 文件查看抽屉入口（navigation.md「S2 消息区」：
-  // 文件路径链接 → 顶层右抽屉；根外目标置灰不可点，与 FILES 行同一口径 §13.4）
+  // 文件路径链接 → 顶层右抽屉；根外目标置灰不可点，与 FILES 行同一口径 §13.4）。
+  // 可点动作 = 读取 + 改动（FILES 行只列改动，读文件从消息链接进——同一抽屉）。
   const openFile = useFileViewerStore((s) => s.open);
   const absoluteTarget =
     Array.isArray(tool.targets) && tool.targets.length > 0 ? String(tool.targets[0]) : null;
-  const fileTarget = absoluteTarget && FILE_ACTIONS.has(tool.action) ? relativizePath(absoluteTarget, workdir) : null;
-  const diffText = tool.kind === "edit" ? extractContentText(tool.content) : "";
+  const viewableAction = absoluteTarget !== null && (tool.action === "read_file" || FILE_ACTIONS.has(tool.action));
+  const fileTarget = viewableAction && absoluteTarget ? relativizePath(absoluteTarget, workdir) : null;
+  const diffText = tool.kind === "edit" ? coerceDiffText(extractContentText(tool.content)) : "";
 
   const duration = toolDuration(tool);
   const running = tool.status === "in_progress" || tool.status === "pending";
@@ -210,7 +213,13 @@ function ToolCallRowInner({ server, sessionId, turnId, tool, workdir }: ToolCall
               });
             }}
           >
-            {tool.title ?? fileTarget.display}
+            {/* 部分 provider（zcode）的 title 只给工具名（"Read"）——title 不像
+                路径时回退到相对路径，链接必须有明确去向（design-spec §一） */}
+            {(() => {
+              const base = fileTarget.display.split("/").pop() ?? "";
+              const useful = tool.title && (tool.title.includes("/") || (base !== "" && tool.title.endsWith(base)));
+              return useful ? tool.title : fileTarget.display;
+            })()}
           </button>
         ) : (
           <span

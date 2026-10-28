@@ -276,7 +276,9 @@ function applyChunk(state: SessionTimeline, event: BatonEvent): SessionTimeline 
   };
 }
 
-/** MCP ContentBlock / 字符串块 → 纯文本（取 text 字段，其他类型忽略）。 */
+/** MCP ContentBlock / 字符串块 → 纯文本（取 text 字段，其他类型忽略）。
+ *  兼容两种嵌套形态：{type:"text", text} 与 {type:"content", content:{type:"text", text}}
+ *  （zcode 的 tool_call content 用后者包一层）。 */
 export function extractChunkText(block: unknown): string {
   if (typeof block === "string") {
     return block;
@@ -285,6 +287,10 @@ export function extractChunkText(block: unknown): string {
     const text = (block as Record<string, unknown>).text;
     if (typeof text === "string") {
       return text;
+    }
+    const inner = (block as Record<string, unknown>).content;
+    if (inner !== undefined && inner !== block) {
+      return extractChunkText(inner);
     }
   }
   return "";

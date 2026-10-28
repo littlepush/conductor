@@ -32,8 +32,7 @@ export function registerProviderRoutes(app: Hono) {
       generated_at: meta.generated_at,
       providers: meta.providers.map(toLightEntry),
     })
-  })
-}`;
+  })`;
 
 /** 目录树（api.md §13.1 排序：目录在前、同类型按名称）。 */
 function fsTree(): Record<string, FsListResponse> {
@@ -107,8 +106,7 @@ $ uv sync
 $ uv run podium serve --port 7890
 \`\`\`
 
-打开 http://localhost:7890 进入本界面。
-`;
+打开 http://localhost:7890 进入本界面。`;
 
 const FILE_VIEWER_MD: FileViewerFixtureData = {
   path: "README.md",

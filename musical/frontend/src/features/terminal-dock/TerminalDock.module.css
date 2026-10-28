@@ -1,12 +1,10 @@
-/* S2.7 终端面板（design-spec §二：全宽、顶栏和三栏之下、高 280）。
-   几何证据来自 S2.7 定稿图 PNG 像素扫描（drawer 与 dock 分区线、页签/chip 形态）：
-   - 面板头 ~44 高，bg-panel，上缘 border-subtle 线；
-   - 终端区 bg-inset（定稿图底色 (7,10,7) = --bg-inset），内边距 10×12；
-   - 输出行距 22（定稿图行距 44 物理 px ÷ 2）。 */
+/* S2.7 终端面板（design-spec §二 写 280，S2.7 定稿图实测 294——
+   顶部边框在 1211 物理 px，按 PNG 像素扫描口径取 294，差异留档 calibration/u7）。
+   几何证据：面板头 44、终端区 bg-inset、首行输出在终端区顶下 8、行距 22.5。 */
 
 .dock {
   flex: none;
-  height: 280px;
+  height: 294px;
   display: flex;
   flex-direction: column;
   background: var(--bg-panel);
@@ -183,15 +181,16 @@
 .fixtureBody {
   position: absolute;
   inset: 0;
-  padding: 10px 12px;
+  padding: 6px 12px;
   overflow: hidden;
 }
 
+/* 输出行距 20（基准图实测 40 物理 px ÷ 2） */
 .fixturePre {
   margin: 0;
   font-family: var(--font-mono);
   font-size: 13px;
-  line-height: 22px;
+  line-height: 20px;
   color: var(--text-primary);
 }
 
@@ -199,11 +198,12 @@
   white-space: pre-wrap;
 }
 
+/* 块状光标（基准图 16×18 物理 px ≈ 8×9 逻辑，取 9×16） */
 .fixtureCursor {
   display: inline-block;
-  width: 8px;
-  height: 15px;
-  margin-left: 2px;
+  width: 9px;
+  height: 16px;
+  margin-left: 3px;
   vertical-align: -2px;
   background: var(--accent);
 }

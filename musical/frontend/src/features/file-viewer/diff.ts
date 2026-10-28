@@ -34,3 +34,37 @@ export function parseUnifiedDiff(text: string): DiffLine[] {
     return { kind: "context", text: line };
   });
 }
+
+/**
+ * 把 tool_call content 提取出的文本规整成可展示的 diff 文本：
+ * 有的 provider（zcode）把 diff 包在 JSON 信封里（display.structuredPatch[].lines，
+ * 行间已带 +/- 前缀）——能解析就取 patch 行，否则原样返回（opencode 等直接给
+ * 统一 diff 文本）。解析失败一律回退原文，抽屉只展示、不做语义合并。
+ */
+export function coerceDiffText(raw: string): string {
+  if (!raw || !raw.trimStart().startsWith("{")) {
+    return raw;
+  }
+  try {
+    const parsed = JSON.parse(raw) as {
+      display?: { structuredPatch?: { lines?: unknown }[] };
+    };
+    const patches = parsed?.display?.structuredPatch;
+    if (!Array.isArray(patches)) {
+      return raw;
+    }
+    const lines: string[] = [];
+    for (const patch of patches) {
+      if (Array.isArray(patch?.lines)) {
+        for (const line of patch.lines) {
+          if (typeof line === "string") {
+            lines.push(line);
+          }
+        }
+      }
+    }
+    return lines.length > 0 ? lines.join("\n") : raw;
+  } catch {
+    return raw;
+  }
+}

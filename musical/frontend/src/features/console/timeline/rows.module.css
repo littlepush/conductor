@@ -359,6 +359,11 @@
   padding: 0;
   font: inherit;
   color: var(--text-dim);
+  /* 与 .toolTitle 同一伸缩口径（flex:1 把耗时/箭头推到行右缘）；
+     button 的 min-width 默认 auto 不收缩，须显式置 0（C-ToolCall_Row 组件基准 400 宽） */
+  flex: 1 1 0;
+  min-width: 0;
+  text-align: left;
   overflow: hidden;
   white-space: nowrap;
   text-overflow: ellipsis;

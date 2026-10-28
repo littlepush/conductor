@@ -493,3 +493,19 @@ describe("setQueue：快照重建", () => {
     expect(state.queue).toEqual([]);
   });
 });
+
+describe("extractChunkText / extractContentText：嵌套形态", () => {
+  it("{type:content, content:{type:text, text}} 递归取文本（zcode tool_call 信封）", async () => {
+    const { extractChunkText, extractContentText } = await import("./model");
+    const nested = { type: "content", content: { type: "text", text: "hello-diff" } };
+    expect(extractChunkText(nested)).toBe("hello-diff");
+    expect(extractContentText([nested])).toBe("hello-diff");
+  });
+
+  it("扁平 {type:text, text} 与字符串形态不变", async () => {
+    const { extractChunkText } = await import("./model");
+    expect(extractChunkText({ type: "text", text: "a" })).toBe("a");
+    expect(extractChunkText("raw")).toBe("raw");
+    expect(extractChunkText({ type: "image" })).toBe("");
+  });
+});
