@@ -21,5 +21,11 @@ export const SKIN_CUSTOM_KEY = "conductor.skin.custom";
  */
 export const PANELS_KEY = "conductor.panels";
 
+/**
+ * 编排画布节点位置记忆（服务器 × 模板名 → 节点坐标；U8 落地，读写见
+ * lib/storage/templateLayout.ts）。DSL 无坐标，位置只是浏览器本地的编辑体验记忆。
+ */
+export const TEMPLATE_LAYOUT_KEY = "conductor.templateLayout";
+
 /** 存储信封的版本号：当前为 1。读到大版本不一致或形态损坏时按坏数据处理。 */
 export const STORAGE_SCHEMA_VERSION = 1;
