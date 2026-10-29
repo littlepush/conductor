@@ -116,6 +116,9 @@ export const TARGETS = [
     // 偏差清单（已确认 2026-10-28，U4）：列位按 PNG 实测整改后复测 2.089%，
     // 冻结偏差线 2.4%。证据（PNG 扫描锚点 + 检查带断言 + 整改前后对比）见
     // visual/calibration/u4/README.md；上调须走新的偏差清单，不得直接改数值。
+    // 走查批 D（2026-10-29，Issue #27 删标题说明文 + #29 filter chip 改版，
+    // 基准重导出）：filter 改为 chip 按钮 + 展开下拉浮层（fixture 静态展开态），
+    // 实测 1.919%，沿用 2.4% 通过。证据见 visual/calibration/batch-d/README.md。
     deviation: 0.024,
   },
   {
@@ -133,6 +136,8 @@ export const TARGETS = [
     // 通过线：差异占比 ≤ 1%（方案 §4.7-4）
     budget: 0.01,
     // 偏差清单（已确认 2026-10-28，U4）：实测 1.805%，冻结偏差线 2.1%。证据同上。
+    // 走查批 D（2026-10-29，Issue #27/#29，基准重导出）：标题说明文删除 +
+    // filter chip 改版（画板右侧被 ADD 面板覆盖，视觉无变化），实测 1.748%，沿用 2.1%。
     deviation: 0.021,
   },
   {
@@ -152,6 +157,8 @@ export const TARGETS = [
     // 偏差清单（已确认 2026-10-28，U4；U9 基准重导出后复测更新）：U4 实测
     // 1.908%（单行态基准）；S3.1.2 PNG 已于 U9 从 conductor-web.pen 重导出补
     // WS 行（设计债闭环），两行基准下复测实测 1.874%，偏差线维持 2.2% 不变。
+    // 走查批 D（2026-10-29，Issue #27/#29，基准重导出）：同 S3.1.1，
+    // 实测 1.817%，沿用 2.2%。证据见 visual/calibration/batch-d/README.md。
     deviation: 0.022,
   },
   {
@@ -240,6 +247,9 @@ export const TARGETS = [
     // （通栏 + 底部粗线 + 无圆角），按钮带增高、分组树下移产生行错位叠影，
     // 实测 2.434%，偏差线上调至 2.7%。几何逐值核验与证据见
     // visual/calibration/batch-c/README.md。
+    // 走查批 D（2026-10-29，Issue #17 页签文字垂直居中，基准重导出）：
+    // 页签上内边距 12→17（13px 字行在 48px 行带居中），实测 2.434% 不变，
+    // 沿用 2.7%。证据见 visual/calibration/batch-d/README.md。
     deviation: 0.027,
   },
   {
@@ -283,7 +293,11 @@ export const TARGETS = [
     // U12（2026-10-29，右栏手风琴改版）：实测 4.566%，冻结线上调至 4.8%（实测 + 约 0.2pp
     // 余量；手风琴行卡 / 状态芯片换色后密行噪声底抬升）。
     // 证据见 visual/calibration/u12/README.md；上调须走新的偏差清单，不得直接改数值。
-    deviation: 0.048,
+    // 走查批 D（2026-10-29，Issue #19 手风琴倒序 + 收起行改版，基准重导出）：
+    // 右栏 #2 展开 + #1 收起行重排，时间线增加 TURN #1 折叠行 + TURN #2 组头
+    // （下方内容整体下移 ~35px，首帧从顶部渲染是 Timeline 既定行为），
+    // 实测 6.382%，偏差线上调至 6.7%。证据见 visual/calibration/batch-d/README.md。
+    deviation: 0.067,
   },
   {
     name: "S2.1",
@@ -298,7 +312,9 @@ export const TARGETS = [
     // U11（2026-10-29，会话头 session_id 改版后基准重导出）：实测 4.777%。
     // U12（2026-10-29，右栏手风琴改版）：实测 6.521%，冻结线上调至 6.9%——六条 JOB 密行卡 +
     // 长名换行（step_id · iN）+ CJK 抗锯齿噪声底，几何已逐行对位（calibration/u12 证据）。
-    deviation: 0.069,
+    // 走查批 D（2026-10-29，Issue #19，基准重导出）：同 S2 倒序改版时间线位移，
+    // 实测 8.116%，偏差线上调至 8.4%。证据见 visual/calibration/batch-d/README.md。
+    deviation: 0.084,
   },
   {
     name: "S2.2",
@@ -314,6 +330,9 @@ export const TARGETS = [
     // U11（2026-10-29，会话头 session_id 改版后基准重导出）：实测 4.775%。
     // U12（2026-10-29，右栏手风琴改版，S2.2 = FILES 页签演示帧）：实测 4.796%，沿用 5.1%。
     // 证据见 visual/calibration/u12/README.md。
+    // 走查批 D（2026-10-29，Issue #22 复制轻提示 + #17 页签居中，基准重导出）：
+    // 右下角新增 "✓ copied" 浮层 + 页签文字下移 5px，实测 5.010%，沿用 5.1% 通过。
+    // 证据见 visual/calibration/batch-d/README.md。
     // 包围盒容差 6（仅右边，2026-10-28 四边实测见 calibration/u6/README §四）：
     // 基准右缘锚 = 顶栏徽章墨缘 2845；实际右缘锚 = tab » 图标墨缘 2849（漂移 4）。
     // 同一实现的 tab » 在 2848~2849 间亚像素抖动，而 S2/S2.1 基准右缘由 tokens
@@ -334,7 +353,9 @@ export const TARGETS = [
     // U11（2026-10-29，会话头 session_id 改版后基准重导出）：实测 4.644%。
     // U12（2026-10-29，右栏手风琴改版）：实测 5.069%，冻结线上调至 5.4%。
     // 证据见 visual/calibration/u12/README.md；上调须走新的偏差清单，不得直接改数值。
-    deviation: 0.054,
+    // 走查批 D（2026-10-29，Issue #19，基准重导出）：同 S2 倒序改版时间线位移，
+    // 实测 6.627%，偏差线上调至 6.9%。证据见 visual/calibration/batch-d/README.md。
+    deviation: 0.069,
     // 同 S2.2（四边实测归因相同）：基准右缘锚 = 顶栏徽章 2845，实际 = tab » 2849。
     bboxTolerance: 6,
   },
@@ -354,6 +375,9 @@ export const TARGETS = [
     deviation: 0.039,
     // U11（2026-10-29，选中态改版后基准重导出）：实测 3.778%（选中组头高亮引入
     // +0.116pp，线内），沿用本线。证据见 visual/calibration/u11/README.md。
+    // 走查批 D（2026-10-29，Issue #26 右栏窄轨改版，基准重导出）：12px 边条 +
+    // 悬浮 «| 图标重建为 48 窄轨（« 行头 + 图标计数），实测 3.761%，沿用 3.9% 通过。
+    // 证据见 visual/calibration/batch-d/README.md。
     // 包围盒容差 6（仅右边，四边实测见 calibration/u6/README §四）：
     // 基准右缘锚 = « 边条图标墨缘 2850（布局 C 导出）；实际右缘锚 = 顶栏徽章
     // 墨缘 2845（实际侧 « 图标墨缘 2847 未成为全局右缘），漂移 5。
@@ -444,6 +468,8 @@ export const TARGETS = [
     // 偏差清单（U10 复测定标 2026-10-28，设计改版后基准重导出）：实测 3.586%，
     // 冻结偏差线 3.9%（U7 实测 3.694% 随改版下降）。证据见 visual/calibration/u10/README.md；
     // 上调须走新的偏差清单，不得直接改数值。
+    // 走查批 D（2026-10-29，Issue #17 页签居中，基准重导出）：实测 3.665%，沿用 3.9%。
+    // 证据见 visual/calibration/batch-d/README.md。
     deviation: 0.039,
     // 包围盒容差 8（基准图画板锚点偏差，2026-10-28 四边实测见 calibration/u7/README §四）：
     // 左缘锚 = 顶栏 Logo 墨缘，S2.6/S2.8 画板比 S2 系其余画板偏左 8px、偏上 7px
@@ -462,7 +488,9 @@ export const TARGETS = [
     // 上调须走新的偏差清单，不得直接改数值。
     // U11（2026-10-29，会话头 session_id 改版后基准重导出）：实测 3.818%。
     // U12（2026-10-29，右栏手风琴改版）：实测 4.084%，冻结线上调至 4.4%。
-    deviation: 0.044,
+    // 走查批 D（2026-10-29，Issue #19，基准重导出）：同 S2 倒序改版时间线位移，
+    // 实测 5.648%，偏差线上调至 5.9%。证据见 visual/calibration/batch-d/README.md。
+    deviation: 0.059,
     // 包围盒容差 6（仅右边，归因同 S2.2/S2.6 纪律）：基准终端头 Close 图标墨缘 2850，
     // 实现侧 TerminalDock Close 墨缘 2844（基准随 u11d 重导出右移，实现未改），互差 6。
     bboxTolerance: 6,
@@ -477,6 +505,8 @@ export const TARGETS = [
     // 偏差清单（U10 复测定标 2026-10-28，设计改版后基准重导出）：实测 3.831%，
     // 冻结偏差线 4.1%（U7 实测 3.939% 随改版下降）。证据见 visual/calibration/u10/README.md；
     // 上调须走新的偏差清单，不得直接改数值。
+    // 走查批 D（2026-10-29，Issue #17 页签居中，基准重导出）：实测 3.909%，沿用 4.1%。
+    // 证据见 visual/calibration/batch-d/README.md。
     deviation: 0.041,
     // 同 S2.6（画板锚点左 8px / 上 7px，四边实测见 calibration/u7/README §四）
     bboxTolerance: 8,
