@@ -1,27 +1,31 @@
 PASS P3-1 打开面板：当前服务器（LOCAL）终端出现
-PASS P3-1 终端可用并拿到 shell pid — pid=94892
+PASS P3-1 终端可用并拿到 shell pid — pid=99548
 PASS P3-1 切到 B 会话：B 的终端体出现（新 PTY）
 PASS P3-1 面板头跟随当前服务器（B）
 PASS P3-1 A 的终端体保持挂载隐藏（display:none）
-PASS P3-1 保活表 = [LOCAL, B] — ["srv_local","srv_81eda7ac61cb"]
+PASS P3-1 保活表 = [LOCAL, B] — ["srv_local","srv_03bb9d720dad"]
 PASS P3-1 切回 A：回滚内容保留（P3AMARKER 还在）
-PASS P3-1 切回 A：PTY 未断（shell pid 不变） — 94892 vs 94892
+PASS P3-1 切回 A：PTY 未断（shell pid 不变） — 99548 vs 99548
 PASS P3-5 切回后终端重绘正确（xterm-screen 有尺寸） — {"width":1396,"height":220}
-PASS P3-2 第四台 ensure：保活表收敛到上限 3（最久未用的 B 被挂断） — ["srv_local","srv_b794a58e94f2","srv_1a779f4833ea"]
+PASS P3-2 第四台 ensure：保活表收敛到上限 3（最久未用的 B 被挂断） — ["srv_local","srv_2951f8ab95ca","srv_9cb7588ceb84"]
 PASS P3-2 B 的终端体已卸载
-PASS P3-2 B 的服务器子进程已消失（ps 查不到 pid） — pid=95082
+PASS P3-2 B 的服务器子进程已消失（ps 查不到 pid） — pid=99738
 PASS P3-2 其余终端不受影响（A/C/D 的 pid 都活着）
 PASS P3-3 收起面板：open=false、保活表清空 — {"open":false,"sessions":[]}
-PASS P3-3 全部终端子进程已消失（A/C/D） — A=94892 C=95290 D=95485
-PASS P3-3 重开面板：只对当前服务器（D）新建终端 — ["srv_1a779f4833ea"]
-PASS P3-3 重开是新 PTY（pid 与挂断前不同） — 95485 -> 95713
+PASS P3-3 全部终端子进程已消失（A/C/D） — A=99548 C=99925 D=401
+PASS P3-3 重开面板：只对当前服务器（D）新建终端 — ["srv_9cb7588ceb84"]
+PASS P3-3 重开是新 PTY（pid 与挂断前不同） — 401 -> 758
 PASS P3-4 刷新后面板默认收起（终端面板不在 DOM）
 PASS P3-4 刷新后开合状态复位（open=false）
 PASS P3-4 conductor.panels 不再携带 terminalOpen（开合不持久化） — null
 PASS P3-6 删除服务器：保活表移除该服务器的终端 — ["srv_local"]
 PASS P3-6 删除服务器：终端体卸载
-PASS P3-6 删除服务器：PTY 子进程被回收（ps 查不到 pid） — pid=95900
+PASS P3-6 删除服务器：PTY 子进程被回收（ps 查不到 pid） — pid=1031
 PASS P3-6 删除后当前服务器回退，其终端仍在保活表 — ["srv_local"]
+PASS P3-7 无参直达：URL 被规范化补写 ?server=srv_local（replace） — #/session/cs_01m64fahda1bkge82gqz0f0xn3?server=srv_local
+PASS P3-7 前置：右栏窄轨统计已按会话渲染 — turns=1
+PASS P3-7 chip 切服务器：URL 参数不被带偏（仍 srv_local） — #/session/cs_01m64fahda1bkge82gqz0f0xn3?server=srv_local
+PASS P3-7 chip 切服务器：右栏窄轨统计不漂移（键仍命中该会话） — before=1 after=1
 PASS P3-5 全程控制台无异常噪音（含 display:none 期间的 ResizeObserver/fit）
 
-走查断言：25/25 通过
+走查断言：29/29 通过

@@ -14,6 +14,7 @@
 | P3-4 刷新页面：面板默认收起（不在 DOM）、开合状态复位；`conductor.panels` 不再携带 `terminalOpen` | 阶段 3 走查 4（开合不持久化，terminalOpen 废弃） |
 | P3-5 隐藏-显示一轮后终端重绘正确（可见 pane 的 xterm-screen 有实际尺寸，fit 生效）；全程控制台无异常噪音（display:none 期间 ResizeObserver / fit 不炸控制台） | 阶段 3 走查 5 + §4.7「隐藏期间的输出写入」审阅提示 |
 | P3-6 删除服务器（D）：保活表移除其终端、终端体卸载、PTY 子进程被回收；当前服务器回退后其终端补上 | 阶段 3 WBS「服务器删除挂断终端」 |
+| P3-7 无参直达 `#/session/cs_x`：URL 被 replace 规范化补写 `?server=`；终端 SERVER chip 显式切服务器（D2 不动路由）后 URL 参数不被带偏、右栏窄轨统计不漂移（键仍命中该会话） | 阶段 2 审阅 P2 修复（并入本分支） |
 
 ## 环境
 
@@ -33,4 +34,4 @@ node visual/calibration/multi-instance-p3/walkthrough.cjs   # 另一个终端（
 
 ## 结果
 
-见 `walkthrough-results.txt`：**25/25 条断言通过**（2026-10-30，Chromium，真实 podium × 4 + 真实 PTY 子进程复核）。
+见 `walkthrough-results.txt`：**29/29 条断言通过**（2026-10-30，Chromium，真实 podium × 4 + 真实 PTY 子进程复核）。

@@ -11,9 +11,13 @@
 //   P3-5 隐藏-显示一轮后重绘正确（xterm-screen 有尺寸）+ 全程控制台
 //        无异常噪音（display:none 期间 ResizeObserver / fit 不炸控制台）
 //   P3-6 服务器删除挂断终端：保活表移除该服务器、终端体卸载、PTY 回收
+//   P3-7 无参 URL 规范化（阶段 2 审阅 P2 修复）：#/session/cs_x 无 ?server=
+//        直达 → URL 被 replace 补写参数 → 终端 SERVER chip 显式切服务器后
+//        右栏窄轨统计不漂移、URL 参数不被带偏
 //
 // 前置：vite dev 跑在 5199（npm run dev -- --port 5199）；四台 podium 由
-// 本脚本自举（4099/4098/4097/4096，临时 home 在 .opencode/tmp）。
+// 本脚本自举（4099/4098/4097/4095，临时 home 在 .opencode/tmp；4096 被本机
+// opencode 占用故跳过）。
 //
 // 运行：node visual/calibration/multi-instance-p3/walkthrough.cjs
 // 产物：walkthrough-results.txt + 关键截图（本目录，提交进 git 作证据）。
@@ -148,6 +152,7 @@ async function main() {
     page.evaluate((h) => {
       window.location.hash = h;
     }, hash);
+  const currentHash = () => page.evaluate(() => window.location.hash);
   const termStore = () =>
     page.evaluate(() => {
       const state = window.__conductor.stores.terminalSessions.getState();
@@ -380,6 +385,54 @@ async function main() {
     JSON.stringify(storeAfterRemoval2.sessions),
   );
   await page.screenshot({ path: `${OUT}/p3-w3-server-removal.png` });
+
+  // ---------- P3-7 无参 URL 规范化：chip 切服务器右栏键不漂移（阶段 2 审阅 P2） ----------
+  // 手输 / 书签式无参直达：进入后 URL 应被规范化补写 ?server=（replace）
+  await gotoHash(`/session/${sessionOf.a}`);
+  await page.waitForFunction(
+    () => window.location.hash.includes("/session/") && window.location.hash.includes("server=srv_local"),
+    { timeout: 10_000 },
+  );
+  check("P3-7 无参直达：URL 被规范化补写 ?server=srv_local（replace）", true, await currentHash());
+  await page.waitForFunction(
+    () => [...document.querySelectorAll("[data-turn-id]")].some((el) => el.offsetHeight > 0),
+    { timeout: 30_000 },
+  );
+  // 收起右栏 → 窄轨统计（turn 数）渲染；随后用终端 SERVER chip 显式切服务器
+  //（D2：只动 activeServer 不动路由）——规范化后键推导只吃参数，统计不漂移。
+  // 注意：railStat 是 CSS 模块类名（DOM 里是哈希名），按结构取 span 文本
+  const railTurnCount = () =>
+    page.evaluate(() => {
+      const strip = document.querySelector('[data-layout="inspector-strip"]');
+      if (!strip) return null;
+      const stat = strip.querySelector("span");
+      const text = stat ? stat.textContent.trim() : "";
+      return /^\d+$/.test(text) ? text : null;
+    });
+  await page.getByRole("button", { name: "Collapse panel" }).click();
+  await page.waitForSelector('[data-layout="inspector-strip"]');
+  const railStatBefore = await railTurnCount();
+  check("P3-7 前置：右栏窄轨统计已按会话渲染", railStatBefore !== null, `turns=${railStatBefore}`);
+
+  await page.getByRole("button", { name: /SERVER/ }).click();
+  await page.getByRole("button", { name: /^p3b$/ }).click();
+  await page.waitForTimeout(800); // 等 activeServer 切换与重渲染落定
+  check(
+    "P3-7 chip 切服务器：URL 参数不被带偏（仍 srv_local）",
+    (await currentHash()).includes("server=srv_local"),
+    await currentHash(),
+  );
+  const railStatAfter = await railTurnCount();
+  check(
+    "P3-7 chip 切服务器：右栏窄轨统计不漂移（键仍命中该会话）",
+    railStatAfter !== null && railStatBefore !== null && railStatAfter === railStatBefore,
+    `before=${railStatBefore} after=${railStatAfter}`,
+  );
+  // 切回 LOCAL，恢复现场
+  await page.getByRole("button", { name: /SERVER/ }).click();
+  await page.getByRole("button", { name: /^local$/ }).click();
+  await page.getByRole("button", { name: "Expand panel" }).click();
+  await page.screenshot({ path: `${OUT}/p3-w4-url-normalized.png` });
 
   // ---------- P3-5 控制台噪音总断言 ----------
   check(
