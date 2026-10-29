@@ -17,6 +17,7 @@ import { useFixture } from "../lib/fixture";
 import { queryKeys } from "../lib/query";
 import { kickChannel, subscribeSession, type SessionChannel } from "../lib/ws/client";
 import { DRAFT_KEY_BLANK, EMPTY_DRAFT, useDraftStore } from "../stores/draft";
+import { instanceUiKey, useInstanceUiStore } from "../stores/instanceUi";
 import { useServersStore } from "../stores/servers";
 import { useSessionInstancesStore } from "../stores/sessionInstances";
 import styles from "./SessionConsolePage.module.css";
@@ -211,13 +212,15 @@ function SessionConsoleInstance({
   }, [server, sid, serverOnline, fixtureTimeline, ingestFrame, queryClient]);
 
   // 实例卸载清理（组件卸载层，方案 §4.3）：× 关闭 / LRU 淘汰 / 进设置中心 /
-  // 刷新导致实例组件真正卸载时，整组时间线数据 + 补拉缓存一起清掉。
+  // 刷新导致实例组件真正卸载时，整组时间线数据 + 补拉缓存 + 实例界面状态一起清掉。
   // 实例身份（serverId/sid）由 key 固定，组件生命周期内不变，清理只在卸载时执行。
   useEffect(() => {
     return () => {
       if (serverId && sid) {
         resetSession(serverId, sid);
       }
+      // instanceUi 随实例生命周期：卸载即清（含丢弃挂起中的滚动写入）
+      useInstanceUiStore.getState().clear(instanceUiKey(serverId, sid));
       if (throttleRef.current !== null) {
         window.clearTimeout(throttleRef.current);
         throttleRef.current = null;
@@ -264,6 +267,7 @@ function SessionConsoleInstance({
           server={server}
           sessionId={sid as string}
           draftKey={draftKey}
+          visible={visible}
           fixtureActive={fixtureTimeline !== null}
           onQueueChanged={afterWrite}
           onError={setTimelineError}
@@ -296,6 +300,7 @@ function TimelineView({
   server,
   sessionId,
   draftKey,
+  visible,
   fixtureActive,
   onQueueChanged,
   onError,
@@ -304,6 +309,7 @@ function TimelineView({
   server: ServerEntry;
   sessionId: string;
   draftKey: string;
+  visible: boolean;
   fixtureActive: boolean;
   onQueueChanged: () => void;
   onError: (message: string) => void;
@@ -325,6 +331,7 @@ function TimelineView({
         sessionId={sessionId}
         timeline={timeline ?? { turns: {}, order: [], queue: [] }}
         draftKey={draftKey}
+        visible={visible}
         onQueueChanged={onQueueChanged}
         onError={onError}
       />

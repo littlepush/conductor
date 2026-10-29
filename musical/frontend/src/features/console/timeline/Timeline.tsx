@@ -8,10 +8,16 @@
 // - 列尾：QueueSection（排队区在输入区上方）。
 // 滚动行为：流式期间贴底跟随（用户在底部时才自动滚）。
 
-import { memo, useEffect, useRef } from "react";
+import { memo, useEffect, useLayoutEffect, useRef } from "react";
 
 import { Icon } from "../../../components/icons";
 import type { ServerEntry } from "../../../lib/api/types";
+import {
+  flushScroll,
+  saveScrollThrottled,
+  selectInstanceUi,
+  useInstanceUiStore,
+} from "../../../stores/instanceUi";
 import { buildItems, foldInfo, type SessionTimeline, type TurnTimeline } from "./model";
 import { HumanBanner } from "./HumanBanner";
 import { JobCard } from "./JobCard";
@@ -27,6 +33,8 @@ interface TimelineProps {
   sessionId: string;
   timeline: SessionTimeline;
   draftKey: string;
+  /** 实例是否可见（display:none 隐藏的实例也在挂载中）：驱动滚动位置的显式保存 / 恢复 */
+  visible: boolean;
   onQueueChanged: () => void;
   onError: (message: string) => void;
 }
@@ -161,12 +169,20 @@ function TurnItems({
   );
 }
 
-function TimelineInner({ server, sessionId, timeline, draftKey, onQueueChanged, onError }: TimelineProps) {
+function TimelineInner({ server, sessionId, timeline, draftKey, visible, onQueueChanged, onError }: TimelineProps) {
   // 贴底默认关：打开会话从顶部开始（S2 定稿图形态）；发送新 turn / 出队时跳底并恢复跟随。
   const viewportRef = useRef<HTMLDivElement>(null);
   const stickToBottom = useRef(false);
   const order = timeline.order;
   const multiTurn = order.length > 1;
+  const instanceKey = `${server.id}/${sessionId}`;
+  // 滚动处理器经 ref 读最新 visible：display:none 清零 scrollTop 可能触发滚动
+  // 事件，隐藏期间的这些事件不能覆盖已保存的位置（也不参与贴底判定）。
+  // ref 在 layoutEffect 里同步（渲染期写 ref 违反 react-hooks/refs 规则）。
+  const visibleRef = useRef(visible);
+  useLayoutEffect(() => {
+    visibleRef.current = visible;
+  }, [visible]);
 
   // 等待人工的横幅数据：最新非终态 turn 里 status=waiting_human 的 job
   //（declared 等待的 waiting_request 由服务端从步骤 config + marker 枚举
@@ -189,11 +205,35 @@ function TimelineInner({ server, sessionId, timeline, draftKey, onQueueChanged, 
   //（用户刚发送，要看新 turn）；同 turn 内流式更新只在贴底时跟随。
   const handleScroll = () => {
     const el = viewportRef.current;
-    if (!el) {
+    if (!el || !visibleRef.current) {
       return;
     }
     stickToBottom.current = el.scrollHeight - el.scrollTop - el.clientHeight < 40;
+    // 滚动位置节流存 instanceUi（方案 §4.5）：切回实例时显式恢复，不依赖浏览器
+    // 对 display:none 滚动容器的隐式保留（Firefox / Safari 不保证，G1 归位）
+    saveScrollThrottled(instanceKey, "timelineScroll", el.scrollTop);
   };
+
+  // 滚动位置显式恢复（方案 §4.5）：实例由隐藏转显示时从 instanceUi 设回
+  // scrollTop——useLayoutEffect 设一次，requestAnimationFrame 再补设一次
+  //（display:none 切回后布局要一帧才恢复高度，两次设置是必要保护）。
+  // 转隐藏瞬间只冲刷节流的挂起值，不读 DOM：同一帧内 scrollTop 可能已被清零。
+  useLayoutEffect(() => {
+    if (!visible) {
+      flushScroll(instanceKey, "timelineScroll");
+      return;
+    }
+    const el = viewportRef.current;
+    if (!el) {
+      return;
+    }
+    const restore = () => {
+      el.scrollTop = selectInstanceUi(useInstanceUiStore.getState(), instanceKey).timelineScroll;
+    };
+    restore();
+    const raf = requestAnimationFrame(restore);
+    return () => cancelAnimationFrame(raf);
+  }, [visible, instanceKey]);
 
   const mountedRef = useRef(false);
   const prevTurnCount = useRef(0);
