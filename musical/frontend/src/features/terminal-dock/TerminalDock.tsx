@@ -100,7 +100,7 @@ function RealTerminalBody({ server }: { server: ServerEntry }) {
       const term = new XTerm({
         fontFamily: resolveMonoFontFamily(),
         fontSize: 13,
-        lineHeight: 1.4,
+        lineHeight: 1.2,
         cursorBlink: true,
         theme: buildXtermTheme(documentVarReader()),
         scrollback: 5000,
