@@ -5,16 +5,21 @@
 
 ```
 conductor-<版本>-<平台>-<架构>/
-├── podium              # 单文件二进制（Windows 为 podium.exe）
-├── baton               # 单文件二进制（Windows 为 baton.exe）
+├── podium/             # PyInstaller onedir 应用目录（可执行文件在 podium/podium；Windows 为 podium/podium.exe）
+├── baton/              # onedir 应用目录（可执行文件在 baton/baton）
 ├── web/                # 前端静态资源（musical 构建产物，含 .musical-version 版本文件）
 ├── install.sh / uninstall.sh    # macOS / Linux
 ├── install.ps1 / uninstall.ps1 / podium-start.ps1   # Windows
 └── README.txt          # 发布包自带的上手说明（三步：解压 → 安装 → 打开界面）
 ```
 
+podium 与 baton 用 PyInstaller onedir（目录式）打包：依赖文件直接随目录分发，
+运行时不往临时目录解包，`--version` / `-h` 瞬间返回，也不会在系统临时目录
+留下 `_MEI*` 残留。
+
 安装做的事（幂等，重复执行安全，可作为升级手段）：环境检查（端口占用身份判定）→
-部署二进制到 `~/.local/bin`（覆盖前留 `.old` 回退，macOS 移除 quarantine 属性）→
+部署应用目录到 `~/.local/lib/conductor` 并在 `~/.local/bin` 建符号链接
+（覆盖前留 `.old` 供回退，macOS 递归移除 quarantine 属性）→
 初始化数据目录 → 复制 web 资产到 `<home>/share/web` → 生成凭证载体 → 生成服务配置 →
 注册并启动用户级服务 → 轮询 `/api/health` 验证（最多 30 秒）并输出结果。
 
@@ -29,7 +34,7 @@ installer/make-release.sh                       # 组装当前平台的 tar.gz
 installer/make-release.sh --platform windows    # 交叉组装 Windows 的 zip
 ```
 
-- 输入：`dist/podium`、`dist/baton`（本机平台二进制，缺失时报错并提示
+- 输入：`dist/podium/`、`dist/baton/`（本机平台的 onedir 应用目录，缺失时报错并提示
   pyinstaller 命令；podium 打包时设 `PODIUM_WEBROOT=musical/src/conductor/musical`
   才会内置 web 资产）、`musical/src/conductor/musical/`（web 构建产物，
   缺失时报错）、本目录的安装脚本；
@@ -75,7 +80,7 @@ macOS / Linux 执行 `install.sh`，Windows 执行 `install.ps1`（PowerShell �
 
 | 参数（sh） | 参数（ps1） | 说明 |
 | --- | --- | --- |
-| `--remove-binaries` | `-RemoveBinaries` | 连同删除 `~/.local/bin` 下的 podium / baton（默认保留） |
+| `--remove-binaries` | `-RemoveBinaries` | 连同删除 `~/.local/bin` 下的符号链接与 `~/.local/lib/conductor` 下的应用目录（默认保留） |
 | `--purge` | `-Purge` | 删除整个数据目录（默认保留数据；执行前二次确认） |
 
 卸载脚本的数据目录位置优先从现有服务配置里反查（自定义 `--home` 安装也能
@@ -87,7 +92,8 @@ macOS / Linux 执行 `install.sh`，Windows 执行 `install.ps1`（PowerShell �
 
 1. 安装脚本会先识别出本脚本管理的旧实例正在运行，停止旧服务（外来进程占用
    端口会阻断并提示，绝不误停外来进程）；
-2. 覆盖 `~/.local/bin` 二进制（旧的留 `.old`，可手动回退）；
+2. 覆盖 `~/.local/lib/conductor` 下的应用目录并重建 `~/.local/bin` 符号链接
+   （旧的留 `.old`，可手动回退）；
 3. 清空重建 `<home>/share/web` 并刷新版本标记 `.podium-web-version`；
 4. 重新生成服务配置并重启，结束时输出新旧版本对比。
 
@@ -163,8 +169,8 @@ loginctl enable-linger $USER
 
 ## macOS 说明
 
-- 浏览器下载的发布包带 quarantine 属性，安装脚本部署二进制时会主动移除
-  （`xattr -d com.apple.quarantine`），否则首次运行会被系统拦截；
+- 浏览器下载的发布包带 quarantine 属性，安装脚本部署时会递归移除
+  （`xattr -dr com.apple.quarantine`），否则首次运行会被系统拦截；
 - 服务日志在 `<home>/logs/launchd.out.log` / `launchd.err.log`。
 
 ## 平台实测状态

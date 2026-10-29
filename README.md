@@ -64,11 +64,13 @@ http://127.0.0.1:4099/web/ 即可使用。鉴权账号、端口等安装参数�
 
 ### 方式二：下载二进制手动放置（进阶用法）
 
-发布包内的 podium 与 baton 是单文件二进制，也可以不用安装脚本，手动放进
-PATH 目录自行管理：
+发布包内的 podium 与 baton 是 PyInstaller onedir 应用目录（目录内含可执行文件
+与全部依赖），也可以不用安装脚本，手动放进本机自行管理：
 
 ```bash
-mv podium baton ~/.local/bin/
+mv podium baton ~/.local/lib/conductor/
+ln -s ~/.local/lib/conductor/podium/podium ~/.local/bin/podium
+ln -s ~/.local/lib/conductor/baton/baton ~/.local/bin/baton
 ```
 
 手动放置时不初始化数据目录、不配置系统服务：开机自启与崩溃自动重启只有
@@ -91,8 +93,8 @@ uv sync
 uv run pyinstaller baton.spec
 uv run pyinstaller podium.spec
 
-# 打包产物在 dist/ 目录下
-./dist/podium --help
+# 打包产物在 dist/ 目录下（onedir 目录形态，可执行文件在目录内部）
+./dist/podium/podium --help
 ```
 
 发布包由 `installer/make-release.sh` 从构建产物组装，见

@@ -1,20 +1,23 @@
-# uninstall.ps1 — podium / baton 用户级卸载脚本（Windows）
+# uninstall.ps1 - user-level uninstaller for podium / baton (Windows).
 #
-# 用法：
-#     .\uninstall.ps1                   # 停任务、删计划任务，数据目录保留
-#     .\uninstall.ps1 -RemoveBinaries   # 连同删除 %USERPROFILE%\.local\bin 下的 podium / baton
-#     .\uninstall.ps1 -Purge            # 删除整个数据目录（执行前二次确认）
+# Usage:
+#     .\uninstall.ps1                   # stop and delete the scheduled task; keep data
+#     .\uninstall.ps1 -RemoveBinaries   # also remove podium / baton from %USERPROFILE%\.local\bin
+#     .\uninstall.ps1 -Purge            # also delete the whole data directory
+#                                       # (asks for confirmation first)
 #
-# 说明：
-# - 默认只清任务与配置，数据库、日志、share\web 一律保留，防止误删数据；
-# - 数据目录的位置优先从计划任务的启动命令里反查（自定义 -HomeDir 安装也能正确卸载），
-#   查不到时退回默认值 %USERPROFILE%\.conductor\podium。
+# Notes:
+# - By default only the task and its config are removed; the database, logs
+#   and share\web are always kept, to prevent accidental data loss;
+# - The data directory location is discovered from the scheduled task's
+#   launch command first (works for custom -HomeDir installs), falling back
+#   to the default %USERPROFILE%\.conductor\podium.
 
 [CmdletBinding()]
 param(
-    # 连同删除 %USERPROFILE%\.local\bin 下的 podium / baton（默认保留）
+    # Also remove podium / baton from %USERPROFILE%\.local\bin (kept by default)
     [switch]$RemoveBinaries,
-    # 删除整个数据目录（默认保留；执行前二次确认）
+    # Delete the whole data directory (kept by default; asks for confirmation first)
     [switch]$Purge
 )
 
@@ -24,7 +27,8 @@ $TaskName = 'ConductorPodium'
 $BinDir = Join-Path $env:USERPROFILE '.local\bin'
 $DefaultHome = Join-Path $env:USERPROFILE '.conductor\podium'
 
-# 从计划任务的启动命令里反查数据目录（启动器就放在 $PODIUM_HOME 下）
+# Discover the data directory from the scheduled task's launch command (the
+# launcher lives directly in $PODIUM_HOME)
 function Find-HomeDir {
     $task = Get-ScheduledTask -TaskName $TaskName -ErrorAction SilentlyContinue
     if ($null -ne $task) {
@@ -38,37 +42,37 @@ function Find-HomeDir {
 
 $homeDir = Find-HomeDir
 
-Write-Host "==> 停止并注销计划任务 $TaskName"
+Write-Host "==> Stop and delete scheduled task $TaskName"
 & schtasks.exe /End /TN $TaskName 2>$null | Out-Null
 & schtasks.exe /Delete /F /TN $TaskName 2>$null | Out-Null
-Write-Host '计划任务已注销'
+Write-Host 'Scheduled task removed'
 
 if ($RemoveBinaries) {
-    Write-Host '==> 删除二进制（-RemoveBinaries）'
+    Write-Host '==> Remove binaries (-RemoveBinaries)'
     foreach ($name in @('podium.exe', 'podium.exe.old', 'podium', 'podium.old', 'baton.exe', 'baton.exe.old', 'baton', 'baton.old')) {
         $f = Join-Path $BinDir $name
         if (Test-Path $f) {
             Remove-Item -Force $f
-            Write-Host "已删除 $f"
+            Write-Host "Removed $f"
         }
     }
 } else {
-    Write-Host "==> 保留二进制（默认）：$BinDir 下的 podium / baton 未删除，如不需要请手动清理"
+    Write-Host "==> Binaries kept (default): podium / baton under $BinDir are kept; clean them up manually if not needed"
 }
 
 if ($Purge) {
-    Write-Host '==> 删除数据目录（-Purge）'
-    $answer = Read-Host "确认删除整个数据目录 $homeDir ？该操作不可恢复，输入 yes 继续"
+    Write-Host '==> Delete data directory (-Purge)'
+    $answer = Read-Host "Delete the whole data directory $homeDir ? This cannot be undone, type yes to continue"
     if ($answer -ne 'yes') {
-        Write-Host '已取消删除，数据目录保留。'
+        Write-Host 'Cancelled; data directory kept.'
     } else {
         Remove-Item -Recurse -Force $homeDir
-        Write-Host "已删除 $homeDir"
+        Write-Host "Deleted $homeDir"
     }
 } else {
-    Write-Host "==> 数据目录保留（默认）：$homeDir（含数据库、日志、share\web）"
-    Write-Host '    如确认不再需要，加 -Purge 参数删除'
+    Write-Host "==> Data directory kept (default): $homeDir (database, logs, share\web)"
+    Write-Host '    Add -Purge to delete it once you are sure it is no longer needed'
 }
 
 Write-Host ''
-Write-Host '卸载完成。'
+Write-Host 'Uninstall complete.'

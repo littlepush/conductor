@@ -1,37 +1,46 @@
 #!/bin/sh
-# install.sh — podium / baton 用户级安装脚本（macOS / Linux 通用）
+# install.sh - user-level installer for podium / baton (macOS / Linux).
 #
-# 用法（在发布包解压后的目录里执行，包内应有 podium、baton、web/ 与本脚本）：
-#     ./install.sh                          # 全新安装（无凭证时输出警告）
+# Usage (run inside the extracted release package, which must contain the
+# podium/ and baton/ app directories, web/ and this script):
+#     ./install.sh                          # fresh install (warns if no credentials)
 #     ./install.sh --auth-user alice --auth-password *** --api-token tok123
 #     ./install.sh --home ~/.conductor/podium --port 4099
-#     ./install.sh --append-path            # 自动把 ~/.local/bin 写进 shell 配置
+#     ./install.sh --append-path            # add ~/.local/bin to the shell config
 #
-# 说明：
-# - 全程不需要管理员权限：二进制装到 ~/.local/bin，数据放 $PODIUM_HOME，
-#   服务注册为用户级服务（macOS LaunchAgent / Linux systemd 用户单元）；
-# - 幂等：重复执行会先停掉旧服务再覆盖安装（升级场景），不会产生重复服务；
-# - 凭证（Basic / API Token）只写进权限受限的服务配置，不出现在进程命令行里；
-# - 安装即验证：脚本会轮询 /api/health（最多 30 秒）确认服务真正起来了。
+# Notes:
+# - No admin rights needed: the app directories are copied to
+#   ~/.local/lib/conductor, ~/.local/bin holds symlinks into them, data lives
+#   in ${PODIUM_HOME}, and the service is registered per-user
+#   (macOS LaunchAgent / Linux systemd user unit);
+# - Idempotent: re-running stops the old service first and overwrites
+#   everything (upgrade scenario), leaving .old copies for rollback;
+# - Credentials (Basic / API Token) only go into a permission-restricted
+#   service config and never appear on any process command line;
+# - Install-time verification: the script polls /api/health (up to 30 s) to
+#   confirm the service is actually up.
 #
-# 本脚本按 POSIX 子集编写（不用 bash 扩展语法），macOS 自带 bash 3.2 可直接执行。
+# Written in the POSIX sh subset (no bash extensions); works with the
+# bash 3.2 shipped by macOS.
 
 set -eu
 
 # ---------------------------------------------------------------------------
-# 常量（服务名、安装位置在三平台上保持一致，文档与卸载脚本都依赖这些名字）
+# Constants (service names and install locations are identical across the
+# three platforms; docs and the uninstaller rely on these names)
 # ---------------------------------------------------------------------------
 
-LABEL="cc.impush.podium"          # macOS LaunchAgent 标签
-UNIT_NAME="podium.service"        # Linux systemd 用户单元名
-BIN_DIR="$HOME/.local/bin"        # 用户级程序目录（三平台统一）
-DEFAULT_HOME="$HOME/.conductor/podium"
+LABEL="cc.impush.podium"          # macOS LaunchAgent label
+UNIT_NAME="podium.service"        # Linux systemd user unit name
+BIN_DIR="${HOME}/.local/bin"      # user-level bin dir (same on all platforms)
+LIB_DIR="${HOME}/.local/lib/conductor"  # app directories live here
+DEFAULT_HOME="${HOME}/.conductor/podium"
 DEFAULT_PORT=4099
 
 SCRIPT_DIR=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)
 
 # ---------------------------------------------------------------------------
-# 命令行参数解析
+# Command-line argument parsing
 # ---------------------------------------------------------------------------
 
 HOME_DIR=""
@@ -42,34 +51,34 @@ API_TOKEN=""
 APPEND_PATH="no"
 
 usage() {
-    sed -n '2,16p' "$0"
+    sed -n '2,17p' "$0"
     exit "${1:-0}"
 }
 
 while [ "$#" -gt 0 ]; do
     case "$1" in
         --home)
-            [ "$#" -ge 2 ] || { echo "错误：--home 缺少参数值" >&2; exit 2; }
+            [ "$#" -ge 2 ] || { echo "error: --home requires a value" >&2; exit 2; }
             HOME_DIR=$2
             shift 2
             ;;
         --port)
-            [ "$#" -ge 2 ] || { echo "错误：--port 缺少参数值" >&2; exit 2; }
+            [ "$#" -ge 2 ] || { echo "error: --port requires a value" >&2; exit 2; }
             PORT=$2
             shift 2
             ;;
         --auth-user)
-            [ "$#" -ge 2 ] || { echo "错误：--auth-user 缺少参数值" >&2; exit 2; }
+            [ "$#" -ge 2 ] || { echo "error: --auth-user requires a value" >&2; exit 2; }
             AUTH_USER=$2
             shift 2
             ;;
         --auth-password)
-            [ "$#" -ge 2 ] || { echo "错误：--auth-password 缺少参数值" >&2; exit 2; }
+            [ "$#" -ge 2 ] || { echo "error: --auth-password requires a value" >&2; exit 2; }
             AUTH_PASSWORD=$2
             shift 2
             ;;
         --api-token)
-            [ "$#" -ge 2 ] || { echo "错误：--api-token 缺少参数值" >&2; exit 2; }
+            [ "$#" -ge 2 ] || { echo "error: --api-token requires a value" >&2; exit 2; }
             API_TOKEN=$2
             shift 2
             ;;
@@ -81,14 +90,14 @@ while [ "$#" -gt 0 ]; do
             usage 0
             ;;
         *)
-            echo "错误：未知参数 $1（用 --help 查看用法）" >&2
+            echo "error: unknown argument $1 (see --help)" >&2
             exit 2
             ;;
     esac
 done
 
 # ---------------------------------------------------------------------------
-# 小工具函数
+# Small helper functions
 # ---------------------------------------------------------------------------
 
 step() {
@@ -97,22 +106,22 @@ step() {
 }
 
 die() {
-    echo "错误：$1" >&2
+    echo "error: $1" >&2
     exit 1
 }
 
-# 把文本转成可以安全写进 XML 文本节点的形式（& < > 三个字符必须转义）
+# Escape text for safe inclusion in an XML text node (& < > must be escaped)
 xml_escape() {
     printf '%s' "$1" | sed -e 's/&/\&amp;/g' -e 's/</\&lt;/g' -e 's/>/\&gt;/g'
 }
 
-# 把文本转成可以安全写进 systemd EnvironmentFile 的双引号字符串
+# Escape text for safe inclusion in a double-quoted systemd EnvironmentFile value
 env_escape() {
     printf '%s' "$1" | sed -e 's/\\/\\\\/g' -e 's/"/\\"/g'
 }
 
 health_ok() {
-    # /api/health 永不鉴权，返回 200 且带 status 才算本服务在应答
+    # /api/health is never authenticated; 200 plus a status field means our service
     body=$(curl -fsS -m 2 "http://127.0.0.1:${PORT}/api/health" 2>/dev/null) || return 1
     printf '%s' "$body" | grep -q '"status"'
 }
@@ -122,32 +131,33 @@ port_busy() {
 }
 
 # ---------------------------------------------------------------------------
-# 平台判断与平台相关函数
+# Platform detection and platform-specific helpers
 # ---------------------------------------------------------------------------
 
 PLATFORM=$(uname -s)
 case "$PLATFORM" in
     Darwin|Linux) ;;
     *)
-        echo "错误：install.sh 只支持 macOS（Darwin）与 Linux，当前是 $PLATFORM。" >&2
-        echo "Windows 请使用发布包里的 install.ps1。" >&2
+        echo "error: install.sh only supports macOS (Darwin) and Linux; got ${PLATFORM}." >&2
+        echo "On Windows use install.ps1 from the release package." >&2
         exit 1
         ;;
 esac
 
-PLIST=""       # macOS 服务配置文件路径
-UNIT_FILE=""   # Linux 单元文件路径
+PLIST=""       # macOS service config path
+UNIT_FILE=""   # Linux unit file path
 
 if [ "$PLATFORM" = "Darwin" ]; then
-    PLIST="$HOME/Library/LaunchAgents/$LABEL.plist"
+    PLIST="${HOME}/Library/LaunchAgents/${LABEL}.plist"
 else
-    UNIT_FILE="${XDG_CONFIG_HOME:-$HOME/.config}/systemd/user/$UNIT_NAME"
+    UNIT_FILE="${XDG_CONFIG_HOME:-${HOME}/.config}/systemd/user/${UNIT_NAME}"
 fi
 
-# 本脚本管理的服务是否「已注册且正在运行」
+# Whether the service managed by this script is "registered and running"
 own_service_running() {
     if [ "$PLATFORM" = "Darwin" ]; then
-        # launchctl list <标签> 只有注册过才会输出；运行中才有 "PID" = 数字
+        # launchctl list <label> only prints anything once registered;
+        # a running instance has "PID" = <number>
         launchctl list "$LABEL" 2>/dev/null | grep -Eq '"PID" = [0-9]+'
     else
         [ -f "$UNIT_FILE" ] || return 1
@@ -157,8 +167,8 @@ own_service_running() {
 
 stop_own_service() {
     if [ "$PLATFORM" = "Darwin" ]; then
-        # bootout 会同时停掉进程并注销服务；没注册过时忽略报错
-        launchctl bootout "gui/$(id -u)/$LABEL" 2>/dev/null || true
+        # bootout stops the process and unregisters; ignore errors when not registered
+        launchctl bootout "gui/$(id -u)/${LABEL}" 2>/dev/null || true
     else
         systemctl --user disable --now "$UNIT_NAME" >/dev/null 2>&1 || true
     fi
@@ -167,161 +177,184 @@ stop_own_service() {
 register_and_start() {
     if [ "$PLATFORM" = "Darwin" ]; then
         if launchctl help 2>&1 | grep -qw bootout; then
-            # 先注销再注册，保证重复执行（升级 / 重跑）结果一致
-            launchctl bootout "gui/$(id -u)/$LABEL" 2>/dev/null || true
+            # unregister before registering so re-runs (upgrade / retry) are consistent
+            launchctl bootout "gui/$(id -u)/${LABEL}" 2>/dev/null || true
             launchctl bootstrap "gui/$(id -u)" "$PLIST" \
-                || die "launchctl bootstrap 失败，可以用 launchctl print gui/$(id -u)/$LABEL 查看原因"
+                || die "launchctl bootstrap failed; run launchctl print gui/$(id -u)/${LABEL} for details"
         else
-            # 旧系统（10.10 之前）没有 bootstrap/bootout，退回 load/unload
+            # old systems (pre-10.10) lack bootstrap/bootout; fall back to load/unload
             launchctl unload "$PLIST" 2>/dev/null || true
             launchctl load -w "$PLIST" \
-                || die "launchctl load 失败"
+                || die "launchctl load failed"
         fi
     else
         systemctl --user daemon-reload \
-            || die "systemctl --user 不可用（需要在登录会话里执行，如经 SSH 登录请先确认 XDG_RUNTIME_DIR）"
+            || die "systemctl --user unavailable (run inside a login session; check XDG_RUNTIME_DIR when logged in via SSH)"
         systemctl --user enable --now "$UNIT_NAME" \
-            || die "服务启动失败，可以用 systemctl --user status $UNIT_NAME 查看原因"
+            || die "service start failed; run systemctl --user status ${UNIT_NAME} for details"
     fi
 }
 
 # ---------------------------------------------------------------------------
-# 步骤 1：环境检查（平台、发布包完整性、端口占用与身份判定、交互式询问凭证）
+# Step 1: environment check (platform, package integrity, port ownership,
+# interactive credential prompts)
 # ---------------------------------------------------------------------------
 
-step "1/8 环境检查"
+step "1/8 Environment check"
 
-[ -n "$HOME" ] || die "HOME 环境变量未设置"
-command -v curl >/dev/null 2>&1 || die "找不到 curl"
-command -v nc >/dev/null 2>&1 || die "找不到 nc"
+[ -n "$HOME" ] || die "HOME is not set"
+command -v curl >/dev/null 2>&1 || die "curl not found"
+command -v nc >/dev/null 2>&1 || die "nc not found"
 
 PORT=${PORT:-$DEFAULT_PORT}
 case "$PORT" in
-    *[!0-9]*) die "--port 必须是数字，收到：$PORT" ;;
+    *[!0-9]*) die "--port must be a number, got: $PORT" ;;
 esac
-[ "$PORT" -ge 1 ] && [ "$PORT" -le 65535 ] || die "--port 超出范围（1-65535）：$PORT"
+[ "$PORT" -ge 1 ] && [ "$PORT" -le 65535 ] || die "--port out of range (1-65535): $PORT"
 
 HOME_DIR=${HOME_DIR:-$DEFAULT_HOME}
-# 数据目录统一用绝对路径（服务配置里写相对路径会在不同工作目录下失效）
+# Data dir must be absolute (a relative path in the service config breaks
+# when the service starts in a different working directory)
 case "$HOME_DIR" in
-    ~*) HOME_DIR="$HOME${HOME_DIR#\~}" ;;
+    ~*) HOME_DIR="${HOME}${HOME_DIR#\~}" ;;
 esac
 case "$HOME_DIR" in
     /*) ;;
-    *) HOME_DIR="$PWD/$HOME_DIR" ;;
+    *) HOME_DIR="${PWD}/${HOME_DIR}" ;;
 esac
 
-# 发布包完整性：podium、baton、web/ 缺一不可
-[ -f "$SCRIPT_DIR/podium" ] || die "发布包里找不到 podium 二进制（本脚本应与 podium 同目录）"
-[ -f "$SCRIPT_DIR/baton" ] || die "发布包里找不到 baton 二进制（本脚本应与 baton 同目录）"
-[ -f "$SCRIPT_DIR/web/index.html" ] || die "发布包里找不到 web/index.html，包不完整"
+# Package integrity: the onedir app directories podium/ and baton/ plus web/ are required
+[ -d "${SCRIPT_DIR}/podium" ] || die "podium app directory not found in this package (run inside the extracted release package)"
+[ -x "${SCRIPT_DIR}/podium/podium" ] || die "${SCRIPT_DIR}/podium/podium not found or not executable; package is incomplete"
+[ -d "${SCRIPT_DIR}/baton" ] || die "baton app directory not found in this package (run inside the extracted release package)"
+[ -x "${SCRIPT_DIR}/baton/baton" ] || die "${SCRIPT_DIR}/baton/baton not found or not executable; package is incomplete"
+[ -f "${SCRIPT_DIR}/web/index.html" ] || die "web/index.html not found in this package; package is incomplete"
 
-# 端口身份判定：/api/health 有应答时，先分清是「自己管理的旧实例」还是「别人占了端口」
+# Port ownership: when /api/health answers, distinguish "our own old instance"
+# from "someone else is on the port"
 OLD_VERSION=""
 if health_ok; then
     if own_service_running; then
-        echo "检测到本脚本管理的旧实例正在运行（升级 / 重跑场景），先停止旧服务再继续安装"
+        echo "An old instance managed by this script is running (upgrade / re-run); stopping it first"
         OLD_VERSION=$(curl -fsS -m 2 "http://127.0.0.1:${PORT}/api/health" 2>/dev/null \
             | sed -n 's/.*"version": *"\([^"]*\)".*/\1/p')
         stop_own_service
         sleep 1
         if health_ok; then
-            die "旧服务已停止但端口仍被应答，请人工确认 127.0.0.1:$PORT 上的进程"
+            die "old service stopped but the port still answers; inspect the process on 127.0.0.1:${PORT} manually"
         fi
     else
-        die "127.0.0.1:$PORT 已有其他服务在运行且不是本脚本安装的，安装已阻断。
-请先处理占用端口的进程（例如换个端口用 --port 安装，或停止对方服务后重试）。
-本脚本不会动外来进程。"
+        die "127.0.0.1:${PORT} already serves another non-podium process; installation blocked.
+Free the port first (pick another one with --port, or stop the other service and retry).
+This script never touches foreign processes."
     fi
 elif port_busy; then
-    die "127.0.0.1:$PORT 已被占用且没有 podium 的健康应答，疑似外来进程。
-请先释放端口，或换个端口用 --port 安装。"
+    die "127.0.0.1:${PORT} is occupied without a podium health answer; a foreign process is suspected.
+Free the port first, or pick another one with --port."
 fi
-echo "端口 $PORT 可用"
+echo "Port ${PORT} is available"
 
-# 凭证：命令行没给全且是交互式终端时，逐个询问（均可回车跳过）
+# Credentials: when not fully given on the command line and running on a
+# terminal, prompt one by one (each prompt can be skipped with Enter)
 if [ -t 0 ]; then
     if [ -z "$AUTH_USER" ] && [ -z "$AUTH_PASSWORD" ] && [ -z "$API_TOKEN" ]; then
-        printf '可选：Basic 鉴权账号（回车跳过）：'
+        printf 'Optional: Basic auth user (Enter to skip): '
         read -r AUTH_USER || true
     fi
     if [ -n "$AUTH_USER" ] && [ -z "$AUTH_PASSWORD" ]; then
-        printf 'Basic 鉴权密码（输入时不显示）：'
+        printf 'Basic auth password (input hidden): '
         stty -echo
         read -r AUTH_PASSWORD || true
         stty echo
         printf '\n'
     fi
     if [ -z "$API_TOKEN" ]; then
-        printf '可选：API Token（回车跳过）：'
+        printf 'Optional: API token (Enter to skip): '
         read -r API_TOKEN || true
     fi
 fi
-[ -n "$AUTH_USER" ] && [ -z "$AUTH_PASSWORD" ] && die "已提供 --auth-user 但未提供 --auth-password，且无法交互输入"
-[ -z "$AUTH_USER" ] && [ -n "$AUTH_PASSWORD" ] && die "已提供 --auth-password 但未提供 --auth-user"
+[ -n "$AUTH_USER" ] && [ -z "$AUTH_PASSWORD" ] && die "--auth-user given without --auth-password, and no interactive input possible"
+[ -z "$AUTH_USER" ] && [ -n "$AUTH_PASSWORD" ] && die "--auth-password given without --auth-user"
 if [ -n "$AUTH_USER" ]; then
-    echo "凭证：Basic 鉴权已配置"
+    echo "Credentials: Basic auth configured"
 elif [ -n "$API_TOKEN" ]; then
-    echo "凭证：API Token 已配置"
+    echo "Credentials: API token configured"
 else
-    echo "凭证：未配置（安装完成后会打印风险提示）"
+    echo "Credentials: none (a risk warning is printed after installation)"
 fi
 
 # ---------------------------------------------------------------------------
-# 步骤 2：部署二进制到 ~/.local/bin（覆盖前留 .old 供回退；macOS 移除 quarantine）
+# Step 2: deploy the app directories to ~/.local/lib/conductor and link
+# them into ~/.local/bin (previous copies are kept as .old for rollback)
 # ---------------------------------------------------------------------------
 
-step "2/8 部署二进制到 $BIN_DIR"
-mkdir -p "$BIN_DIR"
+step "2/8 Deploy binaries to ${LIB_DIR} (linked into ${BIN_DIR})"
+mkdir -p "$LIB_DIR" "$BIN_DIR"
 for name in podium baton; do
-    target="$BIN_DIR/$name"
-    if [ -f "$target" ]; then
-        rm -f "$target.old"
-        mv "$target" "$target.old"
-        echo "已保留旧版 $name 为 $target.old（回退时手动改回即可）"
+    src="${SCRIPT_DIR}/${name}"
+    target_dir="${LIB_DIR}/${name}"
+    link="${BIN_DIR}/${name}"
+    # Keep the previous app directory for rollback
+    if [ -e "${target_dir}.old" ] || [ -L "${target_dir}.old" ]; then
+        rm -rf "${target_dir}.old"
     fi
-    cp -f "$SCRIPT_DIR/$name" "$target"
-    chmod +x "$target"
+    if [ -e "$target_dir" ] || [ -L "$target_dir" ]; then
+        mv "$target_dir" "${target_dir}.old"
+        echo "Kept previous ${name} app directory as ${target_dir}.old (swap back manually to roll back)"
+    fi
+    cp -R "$src" "$target_dir"
+    chmod +x "${target_dir}/${name}"
     if [ "$PLATFORM" = "Darwin" ]; then
-        # 浏览器下载来的包会带 quarantine 属性，不移除的话首次运行会被系统拦截
-        xattr -d com.apple.quarantine "$target" 2>/dev/null || true
+        # Archives extracted from browser downloads may carry the quarantine
+        # attribute; without removing it macOS blocks the first launch
+        xattr -dr com.apple.quarantine "$target_dir" 2>/dev/null || true
     fi
+    # Recreate the bin symlink; the old link (or a legacy onefile binary) is
+    # kept as .old
+    rm -f "${link}.old"
+    if [ -e "$link" ] || [ -L "$link" ]; then
+        mv "$link" "${link}.old"
+    fi
+    ln -s "${target_dir}/${name}" "$link"
 done
+echo "Symlinks created: ${BIN_DIR}/podium, ${BIN_DIR}/baton"
 
 # ---------------------------------------------------------------------------
-# 步骤 3：初始化数据目录
+# Step 3: initialize the data directory
 # ---------------------------------------------------------------------------
 
-step "3/8 初始化数据目录 $HOME_DIR"
-mkdir -p "$HOME_DIR/logs" "$HOME_DIR/uploads" "$HOME_DIR/share"
+step "3/8 Initialize data directory ${HOME_DIR}"
+mkdir -p "${HOME_DIR}/logs" "${HOME_DIR}/uploads" "${HOME_DIR}/share"
 
 # ---------------------------------------------------------------------------
-# 步骤 4：复制 web 资产到 share/web（清空重建 = 覆盖式刷新），写版本标记
+# Step 4: copy web assets to share/web (wipe and recreate = full refresh)
+# and write the version marker
 # ---------------------------------------------------------------------------
 
-step "4/8 复制 web 资产到 $HOME_DIR/share/web"
-rm -rf "$HOME_DIR/share/web"
-mkdir -p "$HOME_DIR/share/web"
-cp -R "$SCRIPT_DIR/web/." "$HOME_DIR/share/web/"
+step "4/8 Copy web assets to ${HOME_DIR}/share/web"
+rm -rf "${HOME_DIR}/share/web"
+mkdir -p "${HOME_DIR}/share/web"
+cp -R "${SCRIPT_DIR}/web/." "${HOME_DIR}/share/web/"
 
-PODIUM_NEW_VERSION=$("$BIN_DIR/podium" --version 2>/dev/null | awk '{print $NF}')
+PODIUM_NEW_VERSION=$("${BIN_DIR}/podium" --version 2>/dev/null | awk '{print $NF}')
 PODIUM_NEW_VERSION=${PODIUM_NEW_VERSION:-unknown}
 MUSICAL_VERSION=unknown
-if [ -f "$SCRIPT_DIR/web/.musical-version" ]; then
-    MUSICAL_VERSION=$(head -n 1 "$SCRIPT_DIR/web/.musical-version")
+if [ -f "${SCRIPT_DIR}/web/.musical-version" ]; then
+    MUSICAL_VERSION=$(head -n 1 "${SCRIPT_DIR}/web/.musical-version")
 fi
 {
-    echo "podium $PODIUM_NEW_VERSION"
-    echo "musical $MUSICAL_VERSION"
-} > "$HOME_DIR/share/web/.podium-web-version"
-echo "版本标记：podium $PODIUM_NEW_VERSION / musical $MUSICAL_VERSION"
+    echo "podium ${PODIUM_NEW_VERSION}"
+    echo "musical ${MUSICAL_VERSION}"
+} > "${HOME_DIR}/share/web/.podium-web-version"
+echo "Version marker: podium ${PODIUM_NEW_VERSION} / musical ${MUSICAL_VERSION}"
 
 # ---------------------------------------------------------------------------
-# 步骤 5：生成凭证载体（macOS 进 plist 的环境变量；Linux 写 podium.env 0600）
+# Step 5: build the credential carrier (env vars inside the plist on macOS;
+# a podium.env file with mode 0600 on Linux)
 # ---------------------------------------------------------------------------
 
-step "5/8 生成凭证载体"
-ENV_FILE="$HOME_DIR/podium.env"
+step "5/8 Build credential carrier"
+ENV_FILE="${HOME_DIR}/podium.env"
 rm -f "$ENV_FILE"
 if [ -n "$AUTH_USER" ] || [ -n "$API_TOKEN" ]; then
     if [ "$PLATFORM" = "Linux" ]; then
@@ -331,46 +364,49 @@ if [ -n "$AUTH_USER" ] || [ -n "$API_TOKEN" ]; then
             [ -n "$API_TOKEN" ] && printf 'PODIUM_API_TOKEN="%s"\n' "$(env_escape "$API_TOKEN")"
         } > "$ENV_FILE"
         chmod 600 "$ENV_FILE"
-        echo "凭证已写入 $ENV_FILE（权限 600）"
+        echo "Credentials written to ${ENV_FILE} (mode 600)"
     else
-        echo "凭证将内嵌到 plist 的 EnvironmentVariables（plist 权限 600）"
+        echo "Credentials will be embedded in the plist EnvironmentVariables (plist mode 600)"
     fi
 else
-    # 本次没给凭证：清掉旧的凭证文件，避免残留旧凭证被服务继续读取
-    echo "未提供凭证（旧的凭证文件如有也已清除）"
+    # No credentials this time: drop any old credential file so a stale one
+    # cannot be picked up by the service
+    echo "No credentials given (any previous credential file has been removed)"
 fi
 
 # ---------------------------------------------------------------------------
-# 步骤 6：生成服务配置（显式传 --home / --webroot / --port；PATH 取安装时快照）
+# Step 6: generate the service config (explicit --home / --webroot / --port;
+# PATH snapshot taken at install time)
 # ---------------------------------------------------------------------------
 
-step "6/8 生成服务配置"
+step "6/8 Generate service config"
 
-# PATH 快照：launchd / systemd 用户服务不读 ~/.profile，必须用安装时的 PATH，
-# 服务里的 baton 子进程要靠它找用户装的 agent 命令行程序。
-# 把 ~ 换成绝对路径，并保证 ~/.local/bin 在快照里。
-PATH_SNAPSHOT=$(printf '%s' "$PATH" | sed "s|~|$HOME|g")
-case ":$PATH_SNAPSHOT:" in
-    *":$BIN_DIR:"*) ;;
-    *) PATH_SNAPSHOT="$PATH_SNAPSHOT:$BIN_DIR" ;;
+# PATH snapshot: launchd / systemd user services do not read ~/.profile, so
+# the baton child process relies on the PATH captured here to find the user's
+# agent command-line tools. Expand ~ to the absolute path and make sure the
+# bin dir is in the snapshot.
+PATH_SNAPSHOT=$(printf '%s' "$PATH" | sed "s|~|${HOME}|g")
+case ":${PATH_SNAPSHOT}:" in
+    *":${BIN_DIR}:"*) ;;
+    *) PATH_SNAPSHOT="${PATH_SNAPSHOT}:${BIN_DIR}" ;;
 esac
 
 if [ "$PLATFORM" = "Darwin" ]; then
-    mkdir -p "$HOME/Library/LaunchAgents"
-    # 凭证逐个转成 plist 的 key/value 片段
+    mkdir -p "${HOME}/Library/LaunchAgents"
+    # Turn each credential into a plist key/value fragment
     CREDS_XML=""
     if [ -n "$AUTH_USER" ]; then
-        CREDS_XML="$CREDS_XML
+        CREDS_XML="${CREDS_XML}
     <key>PODIUM_AUTH_USER</key>
     <string>$(xml_escape "$AUTH_USER")</string>"
     fi
     if [ -n "$AUTH_PASSWORD" ]; then
-        CREDS_XML="$CREDS_XML
+        CREDS_XML="${CREDS_XML}
     <key>PODIUM_AUTH_PASSWORD</key>
     <string>$(xml_escape "$AUTH_PASSWORD")</string>"
     fi
     if [ -n "$API_TOKEN" ]; then
-        CREDS_XML="$CREDS_XML
+        CREDS_XML="${CREDS_XML}
     <key>PODIUM_API_TOKEN</key>
     <string>$(xml_escape "$API_TOKEN")</string>"
     fi
@@ -380,17 +416,17 @@ if [ "$PLATFORM" = "Darwin" ]; then
 <plist version="1.0">
 <dict>
     <key>Label</key>
-    <string>$LABEL</string>
+    <string>${LABEL}</string>
     <key>ProgramArguments</key>
     <array>
-        <string>$BIN_DIR/podium</string>
+        <string>${BIN_DIR}/podium</string>
         <string>serve</string>
         <string>--home</string>
-        <string>$HOME_DIR</string>
+        <string>${HOME_DIR}</string>
         <string>--webroot</string>
-        <string>$HOME_DIR/share/web</string>
+        <string>${HOME_DIR}/share/web</string>
         <string>--port</string>
-        <string>$PORT</string>
+        <string>${PORT}</string>
     </array>
     <key>RunAtLoad</key>
     <true/>
@@ -402,56 +438,56 @@ if [ "$PLATFORM" = "Darwin" ]; then
     <key>EnvironmentVariables</key>
     <dict>
         <key>PATH</key>
-        <string>$PATH_SNAPSHOT</string>
+        <string>${PATH_SNAPSHOT}</string>
         <key>PODIUM_BATON_EXEC</key>
-        <string>$BIN_DIR/baton</string>$CREDS_XML
+        <string>${BIN_DIR}/baton</string>${CREDS_XML}
     </dict>
     <key>WorkingDirectory</key>
-    <string>$HOME_DIR</string>
+    <string>${HOME_DIR}</string>
     <key>StandardOutPath</key>
-    <string>$HOME_DIR/logs/launchd.out.log</string>
+    <string>${HOME_DIR}/logs/launchd.out.log</string>
     <key>StandardErrorPath</key>
-    <string>$HOME_DIR/logs/launchd.err.log</string>
+    <string>${HOME_DIR}/logs/launchd.err.log</string>
 </dict>
 </plist>
 EOF
     chmod 600 "$PLIST"
-    echo "服务配置已写入 $PLIST（权限 600）"
+    echo "Service config written to ${PLIST} (mode 600)"
 else
     mkdir -p "$(dirname "$UNIT_FILE")"
     ENV_LINE=""
-    [ -f "$ENV_FILE" ] && ENV_LINE="EnvironmentFile=$ENV_FILE"
+    [ -f "$ENV_FILE" ] && ENV_LINE="EnvironmentFile=${ENV_FILE}"
     cat > "$UNIT_FILE" <<EOF
 [Unit]
-Description=podium — conductor 的本地服务端（讲台）
+Description=podium - local server of conductor
 
 [Service]
 Type=exec
-ExecStart=$BIN_DIR/podium serve --home $HOME_DIR --webroot $HOME_DIR/share/web --port $PORT
+ExecStart=${BIN_DIR}/podium serve --home ${HOME_DIR} --webroot ${HOME_DIR}/share/web --port ${PORT}
 Restart=on-failure
 RestartSec=3
-$ENV_LINE
-Environment=PATH=$PATH_SNAPSHOT
-Environment=PODIUM_BATON_EXEC=$BIN_DIR/baton
+${ENV_LINE}
+Environment=PATH=${PATH_SNAPSHOT}
+Environment=PODIUM_BATON_EXEC=${BIN_DIR}/baton
 
 [Install]
 WantedBy=default.target
 EOF
-    echo "服务配置已写入 $UNIT_FILE"
+    echo "Service config written to ${UNIT_FILE}"
 fi
 
 # ---------------------------------------------------------------------------
-# 步骤 7：注册并启动服务
+# Step 7: register and start the service
 # ---------------------------------------------------------------------------
 
-step "7/8 注册并启动服务"
+step "7/8 Register and start service"
 register_and_start
 
 # ---------------------------------------------------------------------------
-# 步骤 8：安装即验证（轮询 /api/health 最多 30 秒），输出结果
+# Step 8: install-time verification (poll /api/health up to 30 s) and result
 # ---------------------------------------------------------------------------
 
-step "8/8 验证服务"
+step "8/8 Verify service"
 VERIFIED="no"
 i=0
 while [ "$i" -lt 30 ]; do
@@ -464,55 +500,56 @@ while [ "$i" -lt 30 ]; do
 done
 
 if [ "$VERIFIED" != "yes" ]; then
-    echo "错误：服务已注册但 30 秒内健康检查无应答。" >&2
+    echo "error: service registered but no health answer within 30 s." >&2
     if [ "$PLATFORM" = "Darwin" ]; then
-        echo "排查：launchctl print gui/$(id -u)/$LABEL；日志 $HOME_DIR/logs/launchd.err.log" >&2
+        echo "Inspect: launchctl print gui/$(id -u)/${LABEL}; log ${HOME_DIR}/logs/launchd.err.log" >&2
     else
-        echo "排查：systemctl --user status $UNIT_NAME；日志 $HOME_DIR/logs/podium.log" >&2
+        echo "Inspect: systemctl --user status ${UNIT_NAME}; log ${HOME_DIR}/logs/podium.log" >&2
     fi
     exit 1
 fi
 
 echo ""
-echo "安装完成："
-echo "  服务：$LABEL（launchctl list | grep podium 查看）"
-echo "  界面：http://127.0.0.1:$PORT/web/"
-echo "  数据目录：$HOME_DIR"
+echo "Installation complete:"
+echo "  Service: ${LABEL} (launchctl list | grep podium)"
+echo "  Web UI: http://127.0.0.1:${PORT}/web/"
+echo "  Data directory: ${HOME_DIR}"
 if [ -n "$OLD_VERSION" ]; then
-    echo "  版本：$OLD_VERSION -> $PODIUM_NEW_VERSION"
+    echo "  Version: ${OLD_VERSION} -> ${PODIUM_NEW_VERSION}"
 else
-    echo "  版本：$PODIUM_NEW_VERSION"
+    echo "  Version: ${PODIUM_NEW_VERSION}"
 fi
 
 if [ -z "$AUTH_USER" ] && [ -z "$API_TOKEN" ]; then
     echo ""
     echo "=========================================="
-    echo "警告：本次安装未配置任何凭证（Basic / API Token）"
-    echo "  服务将对监听地址 0.0.0.0:$PORT 放行所有请求，"
-    echo "  终端通道 /ws/terminal 允许任何能连上的人执行命令。"
-    echo "  如需补配凭证，重新执行本脚本并带上"
-    echo "  --auth-user / --auth-password / --api-token 即可。"
+    echo "WARNING: no credentials configured for this install"
+    echo "  The service allows all requests on 0.0.0.0:${PORT},"
+    echo "  and the terminal channel /ws/terminal lets anyone"
+    echo "  who can connect execute commands."
+    echo "  To add credentials later, re-run this script with"
+    echo "  --auth-user / --auth-password / --api-token."
     echo "=========================================="
 fi
 
 # ---------------------------------------------------------------------------
-# 可选：把 ~/.local/bin 追加进 shell 配置（macOS 默认 PATH 不含它）
+# Optional: append ~/.local/bin to the shell config (macOS PATH omits it by default)
 # ---------------------------------------------------------------------------
 
 if [ "$APPEND_PATH" = "yes" ]; then
     case "${SHELL:-}" in
-        */zsh) RC_FILE="$HOME/.zshrc" ;;
-        */bash) RC_FILE="$HOME/.bash_profile" ;;
-        *) RC_FILE="$HOME/.profile" ;;
+        */zsh) RC_FILE="${HOME}/.zshrc" ;;
+        */bash) RC_FILE="${HOME}/.bash_profile" ;;
+        *) RC_FILE="${HOME}/.profile" ;;
     esac
     LINE="export PATH=\"\$HOME/.local/bin:\$PATH\""
     if grep -qsF "$LINE" "$RC_FILE" 2>/dev/null; then
-        echo "$RC_FILE 已包含 ~/.local/bin，跳过追加"
+        echo "${RC_FILE} already contains ~/.local/bin; skipping"
     else
         printf '%s\n' "$LINE" >> "$RC_FILE"
-        echo "已把 ~/.local/bin 追加到 $RC_FILE（重开终端后生效）"
+        echo "Appended ~/.local/bin to ${RC_FILE} (takes effect in new terminals)"
     fi
-elif ! printf '%s' ":$PATH:" | grep -qs ":$BIN_DIR:"; then
-    echo "提示：当前 PATH 不含 $BIN_DIR，建议加 --append-path 参数，"
-    echo "      或手动在 shell 配置里追加：export PATH=\"\$HOME/.local/bin:\$PATH\""
+elif ! printf '%s' ":${PATH}:" | grep -qs ":${BIN_DIR}:"; then
+    echo "Note: ${BIN_DIR} is not on your current PATH; consider re-running with"
+    echo "      --append-path, or add manually to the shell config: export PATH=\"\$HOME/.local/bin:\$PATH\""
 fi

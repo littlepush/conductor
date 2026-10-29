@@ -166,7 +166,7 @@ scope 两视角：缺省用
   probe 遗漏；`--thought-level` 同步支持，错误语义与 run 完全一致）；
 - 本地覆盖（`~/.config/baton/baton.toml`）：仅允许覆盖 command / 追加
   extra_args / 设置 output_mode，不能新增 catalog 外 provider；
-- 交付形态：PyInstaller 单文件二进制（`dist/baton`），由 server 按 turn spawn；
+- 交付形态：PyInstaller onedir 应用目录（`dist/baton/`，可执行文件 `dist/baton/baton`），由 server 按 turn spawn；
 - 日志：`~/.conductor/baton/logs/baton.log`（5MiB × 3 轮转）；
 - 环境变量：`BATON_SERVER_URL`（server 地址）、`BATON_AUTH_TOKEN`（可选，
   spawn 注入的 turn 级传输层鉴权令牌，协议 v1「传输层鉴权」节）、`BATON_HOME`（本地数据根，

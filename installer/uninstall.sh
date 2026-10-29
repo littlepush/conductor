@@ -1,23 +1,28 @@
 #!/bin/sh
-# uninstall.sh — podium / baton 用户级卸载脚本（macOS / Linux 通用）
+# uninstall.sh - user-level uninstaller for podium / baton (macOS / Linux).
 #
-# 用法：
-#     ./uninstall.sh                      # 停服务、删服务配置，数据目录保留
-#     ./uninstall.sh --remove-binaries    # 连同删除 ~/.local/bin 下的 podium / baton
-#     ./uninstall.sh --purge              # 删除整个数据目录（执行前二次确认）
+# Usage:
+#     ./uninstall.sh                      # stop and unregister the service; keep data
+#     ./uninstall.sh --remove-binaries    # also remove ~/.local/bin links and app dirs
+#     ./uninstall.sh --purge              # also delete the whole data directory
+#                                         # (asks for confirmation first)
 #
-# 说明：
-# - 默认只清服务与配置，数据库、日志、share/web 一律保留，防止误删数据；
-# - 数据目录的位置优先从现有服务配置里反查（自定义 --home 安装也能正确卸载），
-#   查不到时退回默认值 ~/.conductor/podium；
-# - 本脚本按 POSIX 子集编写（不用 bash 扩展语法），macOS 自带 bash 3.2 可直接执行。
+# Notes:
+# - By default only the service and its config are removed; the database,
+#   logs and share/web are always kept, to prevent accidental data loss;
+# - The data directory location is discovered from the existing service
+#   config first (works for custom --home installs), falling back to the
+#   default ~/.conductor/podium;
+# - Written in the POSIX sh subset (no bash extensions); works with the
+#   bash 3.2 shipped by macOS.
 
 set -eu
 
 LABEL="cc.impush.podium"
 UNIT_NAME="podium.service"
-BIN_DIR="$HOME/.local/bin"
-DEFAULT_HOME="$HOME/.conductor/podium"
+BIN_DIR="${HOME}/.local/bin"
+LIB_DIR="${HOME}/.local/lib/conductor"
+DEFAULT_HOME="${HOME}/.conductor/podium"
 
 REMOVE_BINARIES="no"
 PURGE="no"
@@ -41,7 +46,7 @@ while [ "$#" -gt 0 ]; do
             usage 0
             ;;
         *)
-            echo "错误：未知参数 $1（用 --help 查看用法）" >&2
+            echo "error: unknown argument $1 (see --help)" >&2
             exit 2
             ;;
     esac
@@ -51,25 +56,26 @@ PLATFORM=$(uname -s)
 case "$PLATFORM" in
     Darwin|Linux) ;;
     *)
-        echo "错误：uninstall.sh 只支持 macOS（Darwin）与 Linux，当前是 $PLATFORM。" >&2
-        echo "Windows 请使用发布包里的 uninstall.ps1。" >&2
+        echo "error: uninstall.sh only supports macOS (Darwin) and Linux; got ${PLATFORM}." >&2
+        echo "On Windows use uninstall.ps1 from the release package." >&2
         exit 1
         ;;
 esac
 
-PLIST="$HOME/Library/LaunchAgents/$LABEL.plist"
-UNIT_FILE="${XDG_CONFIG_HOME:-$HOME/.config}/systemd/user/$UNIT_NAME"
+PLIST="${HOME}/Library/LaunchAgents/${LABEL}.plist"
+UNIT_FILE="${XDG_CONFIG_HOME:-${HOME}/.config}/systemd/user/${UNIT_NAME}"
 
 die() {
-    echo "错误：$1" >&2
+    echo "error: $1" >&2
     exit 1
 }
 
-# 从现有服务配置反查数据目录（安装时 --home 自定义过也能找到）
+# Discover the data directory from the existing service config (works for
+# custom --home installs too)
 detect_home() {
     if [ "$PLATFORM" = "Darwin" ] && [ -f "$PLIST" ]; then
-        # ProgramArguments 转成一行一个参数，取 --home 后面的值
-        #（plutil 输出的 JSON 会把 / 转义成 \/，先还原）
+        # Turn ProgramArguments into one argument per line and take the value
+        # after --home (plutil JSON escapes / as \/, restore it first)
         home=$(plutil -extract ProgramArguments json -o - "$PLIST" 2>/dev/null \
             | sed -e 's|\\/|/|g' | tr -d '[]"' | tr ',' '\n' \
             | sed -n 's/^ *//;s/ *$//;/^--home$/{n;p;q;}')
@@ -90,52 +96,62 @@ detect_home() {
 
 HOME_DIR=$(detect_home)
 
-echo "==> 停止并注销服务（$LABEL）"
+echo "==> Stop and unregister service (${LABEL})"
 if [ "$PLATFORM" = "Darwin" ]; then
     if launchctl help 2>&1 | grep -qw bootout; then
-        launchctl bootout "gui/$(id -u)/$LABEL" 2>/dev/null || true
+        launchctl bootout "gui/$(id -u)/${LABEL}" 2>/dev/null || true
     else
         launchctl unload "$PLIST" 2>/dev/null || true
     fi
     if [ -f "$PLIST" ]; then
         rm -f "$PLIST"
-        echo "已删除服务配置 $PLIST"
+        echo "Service config removed: ${PLIST}"
     fi
 else
     systemctl --user disable --now "$UNIT_NAME" >/dev/null 2>&1 || true
     if [ -f "$UNIT_FILE" ]; then
         rm -f "$UNIT_FILE"
         systemctl --user daemon-reload >/dev/null 2>&1 || true
-        echo "已删除服务配置 $UNIT_FILE"
+        echo "Service config removed: ${UNIT_FILE}"
     fi
 fi
 
 if [ "$REMOVE_BINARIES" = "yes" ]; then
-    echo "==> 删除二进制（--remove-binaries）"
-    for f in "$BIN_DIR/podium" "$BIN_DIR/podium.old" "$BIN_DIR/baton" "$BIN_DIR/baton.old"; do
-        if [ -f "$f" ]; then
+    echo "==> Remove binaries (--remove-binaries)"
+    # bin entries are symlinks (or legacy onefile files); lib entries are the
+    # onedir app directories; both may exist as .old rollback copies
+    for f in "${BIN_DIR}/podium" "${BIN_DIR}/podium.old" \
+             "${BIN_DIR}/baton" "${BIN_DIR}/baton.old"; do
+        if [ -e "$f" ] || [ -L "$f" ]; then
             rm -f "$f"
-            echo "已删除 $f"
+            echo "Removed ${f}"
+        fi
+    done
+    for d in "${LIB_DIR}/podium" "${LIB_DIR}/podium.old" \
+             "${LIB_DIR}/baton" "${LIB_DIR}/baton.old"; do
+        if [ -e "$d" ] || [ -L "$d" ]; then
+            rm -rf "$d"
+            echo "Removed ${d}"
         fi
     done
 else
-    echo "==> 保留二进制（默认）：$BIN_DIR 下的 podium / baton 未删除，如不需要请手动清理"
+    echo "==> Binaries kept (default): ${BIN_DIR} symlinks and ${LIB_DIR} app directories are kept; clean them up manually if not needed"
 fi
 
 if [ "$PURGE" = "yes" ]; then
-    echo "==> 删除数据目录（--purge）"
-    printf '确认删除整个数据目录 %s ？该操作不可恢复，输入 yes 继续：' "$HOME_DIR"
+    echo "==> Delete data directory (--purge)"
+    printf 'Delete the whole data directory %s ? This cannot be undone, type yes to continue: ' "$HOME_DIR"
     read -r answer || true
     if [ "$answer" != "yes" ]; then
-        echo "已取消删除，数据目录保留。"
+        echo "Cancelled; data directory kept."
     else
         rm -rf "$HOME_DIR"
-        echo "已删除 $HOME_DIR"
+        echo "Deleted ${HOME_DIR}"
     fi
 else
-    echo "==> 数据目录保留（默认）：$HOME_DIR（含数据库、日志、share/web）"
-    echo "    如确认不再需要，加 --purge 参数删除"
+    echo "==> Data directory kept (default): ${HOME_DIR} (database, logs, share/web)"
+    echo "    Add --purge to delete it once you are sure it is no longer needed"
 fi
 
 echo ""
-echo "卸载完成。"
+echo "Uninstall complete."
