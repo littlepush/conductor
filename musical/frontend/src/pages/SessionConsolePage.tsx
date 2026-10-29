@@ -18,6 +18,7 @@ import { queryKeys } from "../lib/query";
 import { kickChannel, subscribeSession, type SessionChannel } from "../lib/ws/client";
 import { DRAFT_KEY_BLANK, EMPTY_DRAFT, useDraftStore } from "../stores/draft";
 import { useServersStore } from "../stores/servers";
+import { useSessionInstancesStore } from "../stores/sessionInstances";
 import styles from "./SessionConsolePage.module.css";
 
 // S2 任务执行台页面（两条路由共用）：
@@ -27,6 +28,12 @@ import styles from "./SessionConsolePage.module.css";
 // 会话数据通道（lib/ws/client）：五类业务帧 → 时间线 store（消息本体）；
 // 任何业务帧到达同时作废该服务器的会话列表缓存（trailing 节流 2s）；
 // 写操作（发送 / 排队动作 / 人工提交）完成后 kick 轮询通道（Basic 降级用）。
+//
+// 会话页多实例（Issue #24）：会话路由的内容区按 服务器/会话 多实例常驻挂载，
+// 切换会话只是显隐（display:none），每实例保留各自的滚动位置、展开 turn、
+// 选中态与输入区内联状态；实例上限见 stores/sessionInstances.ts（超出卸载
+// 最久没看的），侧栏 × 关闭页签 = 立即卸载。实例从页面消失时它自己的
+// cleanup（关 WS 通道 + resetSession 清时间线数据）跟着执行。
 
 /** WS 帧失效的节流间隔：流式期间帧很密，失效 trailing 合并到 2s 一次。 */
 const INVALIDATE_THROTTLE_MS = 2_000;
@@ -34,10 +41,75 @@ const INVALIDATE_THROTTLE_MS = 2_000;
 export function SessionConsolePage() {
   const { sid } = useParams();
   const [searchParams] = useSearchParams();
-  const servers = useServersStore((s) => s.servers);
-  const activeServerId = useServersStore((s) => s.activeServerId);
   const serverParam = searchParams.get("server");
+  const activeServerId = useServersStore((s) => s.activeServerId);
   const serverId = serverParam ?? activeServerId;
+
+  if (sid === undefined) {
+    // 空白草稿页：单实例不缓存（没有时间线数据；草稿本体在 draft store 按 sid 存）
+    return <SessionConsoleInstance serverId={serverId} sid={null} visible />;
+  }
+  return <SessionInstances serverId={serverId} sid={sid} />;
+}
+
+/** 多实例容器：路由指向的会话保持挂载，之前看过的会话实例常驻、隐藏保留状态。 */
+function SessionInstances({ serverId, sid }: { serverId: string | null; sid: string }) {
+  const servers = useServersStore((s) => s.servers);
+  const server = servers.find((item) => item.id === serverId) ?? null;
+  const instances = useSessionInstancesStore((s) => s.instances);
+  const touch = useSessionInstancesStore((s) => s.touch);
+
+  // 路由指向的会话保持挂载（touch 幂等：已挂载的移到最近使用，超出上限卸最旧的）
+  useEffect(() => {
+    if (serverId) {
+      touch({ serverId, sessionId: sid });
+    }
+  }, [serverId, sid, touch]);
+
+  if (!server) {
+    return (
+      <div className={styles.page}>
+        <div className={styles.routeNotice} role="alert">
+          unknown server · {serverId ?? "current"} not in the server list
+        </div>
+      </div>
+    );
+  }
+
+  const currentKey = `${server.id}/${sid}`;
+  // 首帧实例表还没写入（touch 在 effect 里跑）：把当前会话并进渲染列表，避免闪空
+  const refs = instances.some((item) => `${item.serverId}/${item.sessionId}` === currentKey)
+    ? instances
+    : [...instances, { serverId: server.id, sessionId: sid }];
+
+  return (
+    <div className={styles.instanceStack}>
+      {refs.map((ref) => {
+        const key = `${ref.serverId}/${ref.sessionId}`;
+        return (
+          <SessionConsoleInstance
+            key={key}
+            serverId={ref.serverId}
+            sid={ref.sessionId}
+            visible={key === currentKey}
+          />
+        );
+      })}
+    </div>
+  );
+}
+
+/** 单个会话页实例：身份（serverId/sid）由 props 固定，不随路由变化。 */
+function SessionConsoleInstance({
+  serverId,
+  sid,
+  visible,
+}: {
+  serverId: string | null;
+  sid: string | null;
+  visible: boolean;
+}) {
+  const servers = useServersStore((s) => s.servers);
   const server = servers.find((item) => item.id === serverId) ?? null;
 
   const fx = useFixture<ConsoleFixture>();
@@ -52,7 +124,7 @@ export function SessionConsolePage() {
   const sessionQuery = useQuery({
     queryKey: queryKeys.session(serverId ?? "", sid ?? ""),
     // 离线不取数（§4.4 不展示过期数据）；fixture 态用固定数据（此处会话页不进 s2-4 目标）
-    enabled: server !== null && sid !== undefined && serverOnline && fixtureHealth === null,
+    enabled: server !== null && sid !== null && serverOnline && fixtureHealth === null,
     queryFn: () => getSession(server as NonNullable<typeof server>, sid as string),
     retry: 0,
   });
@@ -111,7 +183,8 @@ export function SessionConsolePage() {
     };
   }, [fx.kind, fixtureFileViewer, server, sid]);
 
-  // WS 订阅：帧 → store + 会话列表缓存失效（trailing 节流）
+  // WS 订阅：帧 → store + 会话列表缓存失效（trailing 节流）。
+  // 实例隐藏（切换走别的会话）时订阅保持：数据继续增量更新，切回不重拉全量。
   const throttleRef = useRef<number | null>(null);
   useEffect(() => {
     if (!server || !sid || !serverOnline || fixtureTimeline) {
@@ -132,6 +205,7 @@ export function SessionConsolePage() {
     return () => {
       channel.close();
       channelRef.current = null;
+      // 实例卸载（关页签 / LRU 超出）：整组时间线数据 + 补拉缓存一起清掉
       resetSession(server.id, sid);
       if (throttleRef.current !== null) {
         window.clearTimeout(throttleRef.current);
@@ -157,17 +231,17 @@ export function SessionConsolePage() {
     return (
       <div className={styles.page}>
         <div className={styles.routeNotice} role="alert">
-          unknown server · {serverParam ?? "current"} not in the server list
+          unknown server · {serverId ?? "current"} not in the server list
         </div>
       </div>
     );
   }
 
   const fixtureTemplateChip = fx.kind === "on" ? (fx.data.draftTemplateChip ?? null) : null;
-  const showTimeline = sid !== undefined && (serverOnline || fixtureTimeline !== null);
+  const showTimeline = sid !== null && (serverOnline || fixtureTimeline !== null);
 
   return (
-    <div className={styles.page}>
+    <div className={`${styles.page} ${visible ? "" : styles.instanceHidden}`}>
       <SessionHeader
         server={server}
         session={effectiveSession}

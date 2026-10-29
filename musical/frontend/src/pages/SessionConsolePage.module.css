@@ -23,6 +23,24 @@
   padding: 0 16px;
 }
 
+/* 会话多实例容器（Issue #24）：实例绝对定位填满中列，当前实例显示、
+   其余 display:none 隐藏但保持挂载（滚动位置 / 展开态 / 选中态全保留；
+   实测 Chromium 对 display:none 的滚动容器保留 scrollTop，切回不丢滚动位置） */
+.instanceStack {
+  flex: 1;
+  min-height: 0;
+  position: relative;
+}
+
+.instanceStack > * {
+  position: absolute;
+  inset: 0;
+}
+
+.instanceHidden {
+  display: none;
+}
+
 /* 路由级错误（server 参数不存在 / 服务器离线）：内容区顶部提示条 */
 .routeNotice {
   padding: 14px 16px;

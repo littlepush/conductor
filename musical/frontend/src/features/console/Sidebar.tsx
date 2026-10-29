@@ -12,6 +12,7 @@ import { queryKeys } from "../../lib/query";
 import { DRAFT_KEY_BLANK, EMPTY_DRAFT, useDraftStore } from "../../stores/draft";
 import { useServersStore } from "../../stores/servers";
 import { usePanelsStore, selectPanels } from "../../stores/panels";
+import { useSessionInstancesStore } from "../../stores/sessionInstances";
 import type { ConsoleFixture } from "./consoleFixture";
 import { SessionItem } from "./SessionItem";
 import { sessionDot } from "./sessionStatus";
@@ -100,6 +101,8 @@ export function Sidebar() {
   const closeTab = (_serverId: string, sid: string | null) => {
     if (sid) {
       clearDraft(sid);
+      // 页签 × = 立即卸载该会话页实例（它卸载时的 cleanup 会关 WS 通道并清时间线数据）
+      useSessionInstancesStore.getState().evict({ serverId: _serverId, sessionId: sid });
     } else {
       updateDraft(DRAFT_KEY_BLANK, { text: "", attachments: [], workdir: "", provider: null, agent: null, thoughtLevel: null, template: null });
     }
