@@ -353,7 +353,8 @@ export function Composer({ server, session, draftKey }: ComposerProps) {
               autoGrow();
             }}
             onKeyDown={(event) => {
-              if (event.key === "Enter" && !event.shiftKey) {
+              // 输入法选词回车 isComposing 为 true，不能当发送键（否则选词变发送）
+              if (event.key === "Enter" && !event.shiftKey && !event.nativeEvent.isComposing) {
                 event.preventDefault();
                 handleSend();
               }
