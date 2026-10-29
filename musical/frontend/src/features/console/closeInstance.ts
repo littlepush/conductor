@@ -8,12 +8,16 @@
 // 剩余实例（nextActivate），全部关完才回空白草稿页（#/）；关的不是当前实例
 // → 路由不动。
 
-import type { NavigateFunction } from "react-router";
-
 import { useDraftStore } from "../../stores/draft";
 import { useFileViewerStore } from "../../stores/fileViewer";
 import { useServersStore } from "../../stores/servers";
 import { useSessionInstancesStore, type SessionInstanceRef } from "../../stores/sessionInstances";
+
+/**
+ * 导航出口：只发会话路径字符串。react-router 的 navigate 参数面更宽
+ * （兼容本类型），测试里直接喂 spy。
+ */
+export type CloseNavigate = (to: string) => void;
 
 /** 当前路由指向的实例（由调用方从路由解析；不在会话页时为 null）。 */
 export interface CurrentInstanceRef {
@@ -46,7 +50,7 @@ function purgeInstance(ref: SessionInstanceRef): void {
   useSessionInstancesStore.getState().evict(ref);
 }
 
-function navigateToNext(excluding: SessionInstanceRef, navigate: NavigateFunction): void {
+function navigateToNext(excluding: SessionInstanceRef, navigate: CloseNavigate): void {
   const next = useSessionInstancesStore.getState().nextActivate(excluding);
   if (next) {
     navigate(`/session/${encodeURIComponent(next.sessionId)}?server=${next.serverId}`);
@@ -59,7 +63,7 @@ function navigateToNext(excluding: SessionInstanceRef, navigate: NavigateFunctio
 export function closeInstance(
   ref: SessionInstanceRef,
   current: CurrentInstanceRef | null,
-  navigate: NavigateFunction,
+  navigate: CloseNavigate,
 ): void {
   const wasCurrent =
     current !== null && current.serverId === ref.serverId && current.sessionId === ref.sessionId;
@@ -78,7 +82,7 @@ export function closeInstance(
 export function closeServerInstances(
   serverId: string,
   current: CurrentInstanceRef | null,
-  navigate: NavigateFunction,
+  navigate: CloseNavigate,
 ): void {
   const instances = useSessionInstancesStore
     .getState()

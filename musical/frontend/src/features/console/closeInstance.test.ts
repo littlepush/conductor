@@ -3,8 +3,6 @@
 
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
-import type { NavigateFunction } from "react-router";
-
 import { closeInstance, closeServerInstances, currentInstanceFromLocation } from "./closeInstance";
 import type { ServerEntry } from "../../lib/api/types";
 import { useDraftStore } from "../../stores/draft";
@@ -20,8 +18,8 @@ const SERVER_A: ServerEntry = {
   createdAt: "2026-10-29T00:00:00.000Z",
 };
 
-function fakeNavigate(): NavigateFunction {
-  return vi.fn() as unknown as NavigateFunction;
+function fakeNavigate() {
+  return vi.fn<(to: string) => void>();
 }
 
 describe("closeInstance（× 关闭页签）", () => {
@@ -57,7 +55,7 @@ describe("closeInstance（× 关闭页签）", () => {
 
     closeInstance({ serverId: "srv_a", sessionId: "cs_1" }, { serverId: "srv_a", sessionId: "cs_1" }, navigate);
 
-    expect(navigate as unknown as ReturnType<typeof vi.fn>).toHaveBeenCalledWith("/");
+    expect(navigate).toHaveBeenCalledWith("/");
   });
 
   it("关闭非当前实例：清草稿 + 卸载，路由不动（不导航）", () => {
@@ -73,7 +71,7 @@ describe("closeInstance（× 关闭页签）", () => {
       navigate,
     );
 
-    expect(navigate as unknown as ReturnType<typeof vi.fn>).not.toHaveBeenCalled();
+    expect(navigate).not.toHaveBeenCalled();
     expect(useSessionInstancesStore.getState().instances.map((i) => i.sessionId)).toEqual(["cs_2"]);
     expect(useDraftStore.getState().drafts["cs_1"]).toBeUndefined();
   });
@@ -128,7 +126,7 @@ describe("closeServerInstances（服务器删除联动）", () => {
     expect(useDraftStore.getState().drafts["cs_2"]).toBeUndefined();
     // 其他服务器的草稿不动
     expect(useDraftStore.getState().drafts["cs_9"]).toBeDefined();
-    expect(navigate as unknown as ReturnType<typeof vi.fn>).not.toHaveBeenCalled();
+    expect(navigate).not.toHaveBeenCalled();
   });
 
   it("激活实例在被删服务器中：导航到剩余最近使用实例", () => {
@@ -141,7 +139,7 @@ describe("closeServerInstances（服务器删除联动）", () => {
     closeServerInstances("srv_a", { serverId: "srv_a", sessionId: "cs_2" }, navigate);
 
     // cs_1 / cs_2 全部出表，剩余最末位是 srv_b/cs_8
-    expect(navigate as unknown as ReturnType<typeof vi.fn>).toHaveBeenCalledWith(
+    expect(navigate).toHaveBeenCalledWith(
       "/session/cs_8?server=srv_b",
     );
   });
@@ -152,7 +150,7 @@ describe("closeServerInstances（服务器删除联动）", () => {
 
     closeServerInstances("srv_a", { serverId: "srv_a", sessionId: "cs_1" }, navigate);
 
-    expect(navigate as unknown as ReturnType<typeof vi.fn>).toHaveBeenCalledWith("/");
+    expect(navigate).toHaveBeenCalledWith("/");
   });
 
   it("当前路由指向被删服务器但实例未挂载（离线直达）：仍导航离开该路由", () => {
@@ -160,7 +158,7 @@ describe("closeServerInstances（服务器删除联动）", () => {
 
     closeServerInstances("srv_a", { serverId: "srv_a", sessionId: "cs_x" }, navigate);
 
-    expect(navigate as unknown as ReturnType<typeof vi.fn>).toHaveBeenCalledWith("/");
+    expect(navigate).toHaveBeenCalledWith("/");
   });
 });
 

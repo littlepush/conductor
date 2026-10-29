@@ -191,6 +191,57 @@ describe("applyFrame：job / message 按键 upsert", () => {
   });
 });
 
+describe("applyFrame：流式块按事件编号去重（重订阅历史重放幂等）", () => {
+  const chunk = (eventId: string, text: string, messageId = "m_live"): ClientFrame => ({
+    frame: "event",
+    turn_id: "tn_1",
+    event: {
+      ...envelope("message_chunk", {
+        message_id: messageId,
+        role: "assistant",
+        content: { type: "text", text },
+      }),
+      event_id: eventId,
+    },
+  });
+  const seedOpenTurn = () => {
+    const turn = makeTurn({ turn_id: "tn_1", status: "running" });
+    return applyFrame(emptyTimeline(), { frame: "turn", turn_id: "tn_1", turn });
+  };
+
+  it("同一（消息 id + 事件 id）重放不追加文本", () => {
+    let state = seedOpenTurn();
+    state = applyFrame(state, chunk("ev_1", "你好"));
+    state = applyFrame(state, chunk("ev_2", "，世界"));
+    expect(state.turns.tn_1.live.m_live.text).toBe("你好，世界");
+    // 重订阅后连接层按游标完整重放历史（含已应用的块）：ev_1 再次到达
+    state = applyFrame(state, chunk("ev_1", "你好"));
+    expect(state.turns.tn_1.live.m_live.text).toBe("你好，世界");
+    // 新块照常追加
+    state = applyFrame(state, chunk("ev_3", "！"));
+    expect(state.turns.tn_1.live.m_live.text).toBe("你好，世界！");
+  });
+
+  it("同事件 id 属于不同消息时互不干扰（去重按消息 id + 事件 id）", () => {
+    let state = seedOpenTurn();
+    state = applyFrame(state, chunk("ev_1", "A", "m_1"));
+    state = applyFrame(state, chunk("ev_1", "B", "m_2"));
+    expect(state.turns.tn_1.live.m_1.text).toBe("A");
+    expect(state.turns.tn_1.live.m_2.text).toBe("B");
+  });
+
+  it("消息闭合后 live 项连同去重集合一起删除（内存有界）", () => {
+    let state = seedOpenTurn();
+    state = applyFrame(state, chunk("ev_1", "想"));
+    const closed = makeMessage({ turn_id: "tn_1", message_id: "m_live", id: 7, role: "assistant", text: "想完了" });
+    state = applyFrame(state, { frame: "message", turn_id: "tn_1", message: closed });
+    expect(state.turns.tn_1.live.m_live).toBeUndefined();
+    // 闭合后的 message_id 重新起流（新一轮聚合）不受旧去重集合影响
+    state = applyFrame(state, chunk("ev_1", "新轮次"));
+    expect(state.turns.tn_1.live.m_live.text).toBe("新轮次");
+  });
+});
+
 describe("applyFrame：event（tool_call / human_request）", () => {
   it("tool_call 事件累积成全量快照（重复 upsert 不重复）", () => {
     const turn = makeTurn({ turn_id: "tn_1" });

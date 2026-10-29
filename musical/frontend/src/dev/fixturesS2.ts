@@ -312,6 +312,7 @@ const S21_TURN = makeTurnTimeline({
       role: "assistant",
       text: "正在分析 Reconciliation 子模块的事务隔离方案，准备引入补偿任务表……",
       startedAt: "2026-10-25T14:02:30Z",
+      appliedEventIds: {},
     },
   },
   toolCalls: [

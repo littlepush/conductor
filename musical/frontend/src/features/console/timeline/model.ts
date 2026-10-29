@@ -30,6 +30,15 @@ export interface LiveMessage {
   text: string;
   /** 首块事件时间（thinking 时长的起点） */
   startedAt: string;
+  /**
+   * 已应用的 chunk 事件编号集合。流式块是纯追加聚合：重订阅时连接层按游标
+   * 完整重放历史事件（含进行中 turn 的 message_chunk），store 里的累积文本
+   * 已包含重放前的块，直接再追加会拼接两遍。块级按事件编号去重是最后防线——
+   * 连接层 EventDeduper 的 seen 集合是 FIFO 封顶的（长会话挤出最老编号，见
+   * lib/ws/events.ts），挡不住「对 store 只交付一次」的要求。消息闭合
+   * （message 帧到达）时 live 项连同本集合一起删除，内存有界。
+   */
+  appliedEventIds: Record<string, true>;
 }
 
 /** 一个 turn 的时间线状态（按 turn_id upsert）。 */
@@ -267,9 +276,21 @@ function applyChunk(state: SessionTimeline, event: BatonEvent): SessionTimeline 
   }
   const entry = state.turns[turnId];
   const existing = entry.live[messageId];
-  const live: LiveMessage = existing
-    ? { ...existing, text: existing.text + text }
-    : { messageId, role, text, startedAt: event.ts };
+  let live: LiveMessage;
+  if (existing) {
+    // 重放 / 重复投递的块（重订阅历史重放、补洞与实时重叠）按事件编号跳过，
+    // 保证进行中 turn 的流式文本不重不漏（LiveMessage.appliedEventIds 注释）
+    if (existing.appliedEventIds[event.event_id]) {
+      return state;
+    }
+    live = {
+      ...existing,
+      text: existing.text + text,
+      appliedEventIds: { ...existing.appliedEventIds, [event.event_id]: true },
+    };
+  } else {
+    live = { messageId, role, text, startedAt: event.ts, appliedEventIds: { [event.event_id]: true } };
+  }
   return {
     ...state,
     turns: { ...state.turns, [turnId]: { ...entry, live: { ...entry.live, [messageId]: live } } },
