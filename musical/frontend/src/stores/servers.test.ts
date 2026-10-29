@@ -66,6 +66,20 @@ describe("addServer / setActiveServer", () => {
     useServersStore.getState().setActiveServer("srv_nope");
     expect(useServersStore.getState().activeServerId).toBe("srv_local");
   });
+
+  it("切到当前服务器：相等短路，不重复持久化保存", () => {
+    initServers(ORIGIN);
+    const entry = useServersStore.getState().addServer({ name: "B", baseUrl: "http://h:9", auth: { type: "none" } });
+    useServersStore.getState().setActiveServer(entry.id);
+    // 回到 srv_local 后，再把 activeServerId 直接拨回 entry.id（绕过持久化保存），
+    // 验证 setActiveServer 对「已是当前」的调用完全无副作用
+    localStorage.setItem("conductor.activeServer", "srv_local");
+    useServersStore.setState({ activeServerId: entry.id });
+    const before = localStorage.getItem("conductor.activeServer");
+    useServersStore.getState().setActiveServer(entry.id);
+    expect(useServersStore.getState().activeServerId).toBe(entry.id);
+    expect(localStorage.getItem("conductor.activeServer")).toBe(before);
+  });
 });
 
 describe("removeServer（删除回退）", () => {

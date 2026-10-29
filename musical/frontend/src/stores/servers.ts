@@ -116,6 +116,11 @@ export const useServersStore = create<ServersState>((set, get) => ({
     if (!get().servers.some((server) => server.id === id)) {
       return;
     }
+    // 相等短路（阶段 1 审阅顺手项）：路由同步在每次切会话时都会跟随调用本方法，
+    // 同服务器的会话互切时避免反复整表持久化保存
+    if (get().activeServerId === id) {
+      return;
+    }
     persist(get().servers, id);
     set({ activeServerId: id });
   },
