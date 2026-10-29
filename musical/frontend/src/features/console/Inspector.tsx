@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useEffect, useLayoutEffect, useRef } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { useLocation } from "react-router";
 
@@ -11,7 +11,13 @@ import { queryKeys } from "../../lib/query";
 import { DRAFT_KEY_BLANK, EMPTY_DRAFT, useDraftStore } from "../../stores/draft";
 import { useFileViewerStore } from "../../stores/fileViewer";
 import { useServersStore } from "../../stores/servers";
-import { usePanelsStore } from "../../stores/panels";
+import {
+  flushScroll,
+  instanceUiKey,
+  saveScrollThrottled,
+  selectInstanceUi,
+  useInstanceUiStore,
+} from "../../stores/instanceUi";
 import type { ConsoleFixture } from "./consoleFixture";
 import { sessionFileRows, type SessionTimeline, type TurnTimeline } from "./timeline/model";
 import { useTimelineStore, timelineNow } from "./timeline/store";
@@ -19,6 +25,10 @@ import styles from "./Inspector.module.css";
 
 // S2 右栏 inspector（navigation.md「S2 消息区与右侧面板」）：
 // TURN / FILES 页签 + » 收起（页签行高 48，与侧栏头 / 会话头线同一水平面）。
+// 右栏是跨实例共享的单一 DOM（多实例方案 §4.6）：页签 / 内容滚动 / 折叠
+// 三态外置 instanceUi store 按当前路由实例分键，切换实例只是换键读写，
+// 内容随数据分键零重建；折叠取值 = 实例值 → 服务器持久化旧偏好 → 默认展开
+//（ConsoleShell 的 InspectorSlot 解析）。
 // TURN 页签 = 手风琴（定稿，无计数标题，最新在上倒序——#n 最新排第一）：
 // - 每行一个 turn：#n + input 前 n 字符单行截断 + 状态标识 + 耗时；
 //   收起行 bg-elevated 浮起底 + 圆角 3、序号加粗 text-secondary（Issue #19
@@ -513,19 +523,56 @@ function InspectorBody() {
 }
 
 export function Inspector() {
-  const activeServerId = useServersStore((s) => s.activeServerId);
-  const collapsedServerId = activeServerId;
-  const toggleInspector = usePanelsStore((s) => s.toggleInspector);
-  const [tabOverride, setTab] = useState<"turn" | "files" | null>(null);
-  const hintTab = useTimelineStore((s) => s.uiHints.inspectorTab);
-  const tab = tabOverride ?? hintTab;
   const route = useRouteRef();
   const activeServerIdForRoute = useServersStore((s) => s.activeServerId);
   const serverId = route.serverId ?? activeServerIdForRoute;
+  // 右栏是跨实例共享的单一 DOM：页签 / 内容滚动按当前路由实例的键读写
+  // instanceUi（方案 §4.6），切换实例 = 换键，内容与状态零重建
+  const instanceKey = instanceUiKey(serverId, route.sid);
+  const saveInstanceUi = useInstanceUiStore((s) => s.save);
+  const storedTab = useInstanceUiStore((s) => s.byKey[instanceKey]?.inspectorTab ?? null);
+  const hintTab = useTimelineStore((s) => s.uiHints.inspectorTab);
+  // 页签三级取值：用户点过的实例记忆优先；没点过回退 uiHints（fixture 种子），缺省 turn
+  const tab = storedTab ?? hintTab;
   // FILES 页签 = 会话级 files 汇总，数据源为整条会话时间线（不按 turn 归属）
   const timeline = useTimelineStore((s) =>
     route.sid && serverId ? s.sessions[`${serverId}/${route.sid}`] : undefined,
   );
+
+  // 右栏内容滚动：滚动事件节流存 instanceUi（trailing 200ms）；路由切到别的
+  // 实例时冲刷上一键的挂起值再恢复新键的位置（layoutEffect + rAF 各设一次）。
+  // 收起成窄轨时组件卸载，冲刷由下方卸载副作用执行；重新展开时按记忆恢复。
+  const contentRef = useRef<HTMLDivElement>(null);
+  const prevKeyRef = useRef<string | null>(null);
+  const handleContentScroll = () => {
+    const el = contentRef.current;
+    if (!el) {
+      return;
+    }
+    saveScrollThrottled(instanceKey, "inspectorScroll", el.scrollTop);
+  };
+  useLayoutEffect(() => {
+    const el = contentRef.current;
+    if (!el) {
+      return;
+    }
+    if (prevKeyRef.current !== null && prevKeyRef.current !== instanceKey) {
+      flushScroll(prevKeyRef.current, "inspectorScroll");
+    }
+    prevKeyRef.current = instanceKey;
+    const restore = () => {
+      el.scrollTop = selectInstanceUi(useInstanceUiStore.getState(), instanceKey).inspectorScroll;
+    };
+    restore();
+    const raf = requestAnimationFrame(restore);
+    return () => cancelAnimationFrame(raf);
+  }, [instanceKey]);
+  // 卸载（右栏收起 / 离开控制台）时把挂起值写入 store，重新展开才能恢复到原位
+  useEffect(() => {
+    return () => {
+      flushScroll(instanceKey, "inspectorScroll");
+    };
+  }, [instanceKey]);
 
   return (
     <div className={styles.panel}>
@@ -536,7 +583,7 @@ export function Inspector() {
             role="tab"
             aria-selected={tab === "turn"}
             className={`${styles.tab} ${tab === "turn" ? styles.tabActive : ""}`}
-            onClick={() => setTab("turn")}
+            onClick={() => saveInstanceUi(instanceKey, { inspectorTab: "turn" })}
           >
             TURN
           </button>
@@ -545,7 +592,7 @@ export function Inspector() {
             role="tab"
             aria-selected={tab === "files"}
             className={`${styles.tab} ${tab === "files" ? styles.tabActive : ""}`}
-            onClick={() => setTab("files")}
+            onClick={() => saveInstanceUi(instanceKey, { inspectorTab: "files" })}
           >
             FILES
           </button>
@@ -554,10 +601,10 @@ export function Inspector() {
           icon="panel-right-close"
           size={14}
           label="Collapse panel"
-          onClick={() => collapsedServerId && toggleInspector(collapsedServerId)}
+          onClick={() => saveInstanceUi(instanceKey, { inspectorCollapsed: true })}
         />
       </div>
-      <div className={`${styles.content} overlay-scroll`}>
+      <div className={`${styles.content} overlay-scroll`} ref={contentRef} onScroll={handleContentScroll}>
         {tab === "turn" ? (
           <InspectorBody />
         ) : timeline && serverId && route.sid ? (
