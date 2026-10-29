@@ -45,10 +45,18 @@ interface TimelineStoreState {
   clock: number;
   /** UI 默认值提示（fixture 种子用；真实态恒空）：卡的折叠、工具行展开、菜单开等 */
   uiHints: UiHints;
+  /**
+   * 右栏 TURN / FILES 页签的选中 turn（key = `${serverId}/${sessionId}`）。
+   * 缺省（未选或选中 turn 已不在列表）回退最新 turn；用户选过历史 turn 后
+   * 新 turn 到达不打断（只有选中的是原最新 turn 或未选时才跟随新 turn）。
+   */
+  selection: Record<string, string>;
 
   ingestFrame: (server: ServerEntry, sessionId: string, frame: ClientFrame) => void;
   hydrateTurn: (server: ServerEntry, sessionId: string, turnId: string) => void;
   toggleTurn: (serverId: string, sessionId: string, turnId: string) => void;
+  /** 点击时间线 turn 组头选中该 turn（右栏随之切换） */
+  selectTurn: (serverId: string, sessionId: string, turnId: string) => void;
   resetSession: (serverId: string, sessionId: string) => void;
   setNowOverride: (ts: number | null) => void;
   /** fixture 种子：整组写入一个会话时间线 + UI 默认值 */
@@ -107,15 +115,27 @@ export const useTimelineStore = create<TimelineStoreState>((set, get) => ({
   nowOverride: null,
   clock: Date.now(),
   uiHints: EMPTY_HINTS,
+  selection: {},
 
   ingestFrame: (server, sessionId, frame) => {
     const key = sessionKey(server.id, sessionId);
     const current = get().sessions[key] ?? emptyTimeline();
+    const previousLast = current.order[current.order.length - 1] ?? null;
     const next = applyFrame(current, frame);
     if (next === current) {
       return;
     }
     set({ sessions: { ...get().sessions, [key]: next } });
+
+    // 新 turn 到达：选中的是原最新 turn（或未选）→ 跟随切到新 turn；
+    // 用户特意回看历史 turn 时不打断
+    const newLast = next.order[next.order.length - 1] ?? null;
+    if (newLast && newLast !== previousLast) {
+      const selected = get().selection[key];
+      if (!selected || selected === previousLast) {
+        set({ selection: { ...get().selection, [key]: newLast } });
+      }
+    }
 
     // REST 补齐触发：新 turn 到达 → jobs/tool_calls；终态 → artifacts/transitions
     if (frame.frame === "turn") {
@@ -169,11 +189,34 @@ export const useTimelineStore = create<TimelineStoreState>((set, get) => ({
     set({ sessions: { ...get().sessions, [key]: toggleCollapsed(current, turnId) } });
   },
 
+  selectTurn: (serverId, sessionId, turnId) => {
+    const key = sessionKey(serverId, sessionId);
+    set({ selection: { ...get().selection, [key]: turnId } });
+  },
+
   resetSession: (serverId, sessionId) => {
     const key = sessionKey(serverId, sessionId);
     const sessions = { ...get().sessions };
     delete sessions[key];
-    set({ sessions });
+    const selection = { ...get().selection };
+    delete selection[key];
+    // 同会话的补拉缓存（hydrated / enriched / inflight，键 = server/session/turn 前缀）
+    // 一并清掉：页面内关闭再打开同一会话时，hydrateTurn 会因缓存已置位跳过
+    // jobs / tool_calls 补拉，时间线 job 卡与右栏 JOBS 为空（hugo 走查复现）
+    const prefix = `${key}/`;
+    const hydrated: Record<string, true> = {};
+    for (const [cacheKey, flag] of Object.entries(get().hydrated)) {
+      if (!cacheKey.startsWith(prefix)) hydrated[cacheKey] = flag;
+    }
+    const enriched: Record<string, true> = {};
+    for (const [cacheKey, flag] of Object.entries(get().enriched)) {
+      if (!cacheKey.startsWith(prefix)) enriched[cacheKey] = flag;
+    }
+    const inflight: Record<string, boolean> = {};
+    for (const [cacheKey, flag] of Object.entries(get().inflight)) {
+      if (!cacheKey.startsWith(prefix)) inflight[cacheKey] = flag;
+    }
+    set({ sessions, selection, hydrated, enriched, inflight });
   },
 
   setNowOverride: (ts) => {
@@ -188,11 +231,14 @@ export const useTimelineStore = create<TimelineStoreState>((set, get) => ({
       timeline = seedTurn(timeline, turn);
     }
     timeline = setQueue(timeline, queue);
+    const seedKey = sessionKey(serverId, sessionId);
     set({
-      sessions: { ...get().sessions, [sessionKey(serverId, sessionId)]: timeline },
+      sessions: { ...get().sessions, [seedKey]: timeline },
       hydrated: {},
       enriched: {},
       uiHints: hints ? { ...EMPTY_HINTS, ...hints } : EMPTY_HINTS,
+      // 选中回退最新 turn：显式置最新，避免同 key 旧选中残留（fixture 确定性）
+      selection: { ...get().selection, [seedKey]: timeline.order[timeline.order.length - 1] ?? "" },
     });
   },
 }));
