@@ -317,10 +317,12 @@ async def test_terminal_risk_warning_logged_without_auth(podium_config, caplog) 
         async with running_podium(podium_config):
             pass
     texts = [record.getMessage() for record in caplog.records]
-    assert any("鉴权关闭" in text for text in texts), "缺既有鉴权关闭警告"
-    assert any("/ws/terminal" in text and "任意命令执行" in text for text in texts), (
-        "缺终端专属风险提示行"
+    assert any("auth is disabled" in text for text in texts), (
+        "missing the existing auth-disabled warning"
     )
+    assert any(
+        "/ws/terminal" in text and "arbitrary command execution" in text for text in texts
+    ), "missing the terminal-specific risk notice line"
 
 
 @pytest.mark.asyncio

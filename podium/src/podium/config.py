@@ -1,21 +1,22 @@
-"""配置读取与优先级合并（设计文档 D4 / D5 / §6.7）。
+"""Config loading and precedence merging (design doc D4 / D5 / §6.7).
 
-优先级：命令行参数 > 环境变量 > 默认值。
+Precedence: CLI argument > environment variable > default value.
 
-- 环境变量：PODIUM_HOME / PODIUM_HOST / PODIUM_PORT / PODIUM_AUTH_USER /
-  PODIUM_AUTH_PASSWORD / PODIUM_API_TOKEN / PODIUM_BATON_EXEC /
-  PODIUM_WEBROOT / PODIUM_CORS_ORIGIN；
-- 默认值：监听 0.0.0.0:4099，数据根目录 $HOME/.conductor/podium，
-  baton 可执行文件从 PATH 查找；webroot 未配置时自动推导
-  （$PODIUM_HOME/share/web，缺目录则扫描 sys.path 探测 musical
-  的 conductor/musical 产物目录），cors_origin 缺省关闭。
+- Environment variables: PODIUM_HOME / PODIUM_HOST / PODIUM_PORT /
+  PODIUM_AUTH_USER / PODIUM_AUTH_PASSWORD / PODIUM_API_TOKEN /
+  PODIUM_BATON_EXEC / PODIUM_WEBROOT / PODIUM_CORS_ORIGIN;
+- Defaults: listen on 0.0.0.0:4099, data root $HOME/.conductor/podium,
+  baton executable looked up next to the podium executable and then on PATH;
+  when webroot is not configured it is derived automatically
+  ($PODIUM_HOME/share/web, otherwise scan sys.path for the bundled musical
+  build under conductor/musical); cors_origin is off by default.
 
-用法示例：
+Usage examples:
     config = load_config(cli_host=None, cli_port=None, cli_home=None)
-    config.ensure_dirs()  # 建数据目录与日志目录
+    config.ensure_dirs()  # create the data directory and the log directory
     config.db_path        # <home>/podium.db
     config.log_file       # <home>/logs/podium.log
-    config.effective_webroot  # 静态资源实际使用的目录
+    config.effective_webroot  # the static asset directory actually used
 """
 
 from __future__ import annotations
@@ -41,19 +42,19 @@ DEFAULT_BATON_EXEC = "baton"
 
 
 def default_home() -> Path:
-    """默认数据根目录：$HOME/.conductor/podium（macOS 沙盒下 $HOME 即容器目录）。"""
+    """Default data root: $HOME/.conductor/podium."""
     return Path.home() / ".conductor" / "podium"
 
 
 def musical_webroot() -> Path | None:
-    """扫描 sys.path 找 musical 的静态产物目录（第一个含 index.html 的 <入口>/conductor/musical）。
+    """Scan sys.path for the musical static build (first <entry>/conductor/musical containing index.html).
 
-    这一种探测同时覆盖全部运行形态：workspace 可编辑安装（musical/src 在
-    sys.path 上）、musical wheel 安装（site-packages 在 sys.path 上）、
-    PyInstaller 单一二进制（_MEIPASS 在 sys.path 上）。命中条件是
-    「目录存在且含 index.html」，避免被同名空目录误命中；sys.path 里的
-    zip 条目（如 PyInstaller 的 base_library.zip）拼接后不是目录，
-    判定自然失败，无需特判。
+    This single probe covers every runtime shape: workspace editable install
+    (musical/src on sys.path), musical wheel install (site-packages on
+    sys.path), and the PyInstaller single binary (_MEIPASS on sys.path). A
+    hit requires the directory to exist and contain index.html, so same-named
+    empty directories do not false-positive; zip entries on sys.path (such as
+    PyInstaller's base_library.zip) simply fail the is_dir() check.
     """
     for entry in sys.path:
         candidate = Path(entry) / "conductor" / "musical"
@@ -62,13 +63,36 @@ def musical_webroot() -> Path | None:
     return None
 
 
+def _default_baton_exec(argv0: str | None = None) -> str:
+    """Resolve the default baton executable: sibling of the podium program, else PATH.
+
+    Lookup order when neither --baton-exec nor PODIUM_BATON_EXEC is set:
+    first "baton" (or "baton.exe" on Windows) in the directory that holds the
+    podium executable itself, then the bare name DEFAULT_BATON_EXEC which the
+    operating system resolves through PATH.
+
+    Under PyInstaller, sys.argv[0] is the podium binary, so a baton shipped
+    next to it (the release layout) is found. When running from source
+    ("python -m podium"), sys.argv[0] is __main__.py inside the package; the
+    sibling check misses there and we fall back to PATH.
+    """
+    argv0 = sys.argv[0] if argv0 is None else argv0
+    if not argv0:
+        return DEFAULT_BATON_EXEC
+    name = "baton.exe" if sys.platform == "win32" else "baton"
+    sibling = Path(argv0).resolve().parent / name
+    if sibling.is_file():
+        return str(sibling)
+    return DEFAULT_BATON_EXEC
+
+
 @dataclass(frozen=True)
 class Config:
-    """podium 运行配置（已按优先级合并后的最终值）。
+    """Runtime configuration of podium (final values after precedence merging).
 
-    webroot 为 None 表示未显式配置，由 effective_webroot 按
-    「$home/share/web（存在）→ musical 探测」顺序自动推导；
-    cors_origin 为 None 表示关闭开发跨域。
+    webroot None means "not configured explicitly"; effective_webroot then
+    derives it in the order "$home/share/web (if it exists) -> musical
+    probe". cors_origin None means the development CORS header is off.
     """
 
     host: str
@@ -83,10 +107,11 @@ class Config:
 
     @property
     def effective_webroot(self) -> Path:
-        """静态资源实际使用的目录：显式配置 > $home/share/web（存在）> musical 探测。
+        """The static asset directory actually used: explicit config > $home/share/web (if it exists) > musical probe.
 
-        三个来源都不存在时返回 $home/share/web（缺省路径），由挂载方按 is_dir()
-        判定后不挂载并打日志说明。
+        Returns $home/share/web (the default path) when none of the three
+        sources exists; the mount point then checks is_dir(), skips mounting,
+        and logs a note.
         """
         if self.webroot is not None:
             return self.webroot
@@ -98,46 +123,46 @@ class Config:
 
     @property
     def db_path(self) -> Path:
-        """SQLite 数据库路径（WAL 模式）。"""
+        """SQLite database path (WAL mode)."""
         return self.home / "podium.db"
 
     @property
     def log_dir(self) -> Path:
-        """日志目录。"""
+        """Log directory."""
         return self.home / "logs"
 
     @property
     def log_file(self) -> Path:
-        """当前日志文件路径。"""
+        """Current log file path."""
         return self.log_dir / "podium.log"
 
     @property
     def basic_ready(self) -> bool:
-        """Basic 鉴权是否配置完整（账号与密码都在才算）。"""
+        """Whether Basic auth is fully configured (both username and password)."""
         return bool(self.auth_user) and bool(self.auth_password)
 
     def has_auth(self) -> bool:
-        """是否配置了任一凭证（Basic 或 API Token）。"""
+        """Whether any credential is configured (Basic or API token)."""
         return self.basic_ready or bool(self.api_token)
 
     def auth_summary(self) -> str:
-        """鉴权模式的一句话描述（控制台启动信息用）。"""
+        """One-line description of the auth mode (printed in the console startup info)."""
         if self.basic_ready and self.api_token:
             return "Basic + API Token"
         if self.basic_ready:
-            return "Basic（账号密码）"
+            return "Basic (username and password)"
         if self.api_token:
             return "API Token"
-        return "无鉴权（未配置凭证，放行所有请求）"
+        return "No auth (no credentials configured; all requests are allowed)"
 
     def ensure_dirs(self) -> None:
-        """确保数据目录与日志目录存在（幂等，启动时调用）。"""
+        """Make sure the data directory and the log directory exist (idempotent, called at startup)."""
         self.home.mkdir(parents=True, exist_ok=True)
         self.log_dir.mkdir(parents=True, exist_ok=True)
 
 
 def _env(name: str) -> str | None:
-    """读环境变量，空串视为未设置，两侧去空白。"""
+    """Read an environment variable; empty string counts as unset; strip whitespace."""
     value = os.environ.get(name)
     if value is None:
         return None
@@ -157,10 +182,11 @@ def load_config(
     cli_webroot: str | None = None,
     cli_cors_origin: str | None = None,
 ) -> Config:
-    """按「参数 > 环境变量 > 默认值」合并出最终配置。
+    """Merge the final config in the order "argument > environment variable > default".
 
-    cli_* 传 None 表示命令行未提供。环境变量端口不合法时抛 ValueError
-    （消息里带环境变量名，cli 层转为人类可读的报错退出）。
+    A cli_* value of None means "not given on the command line". An invalid
+    port in the environment raises ValueError (the message names the variable;
+    the cli layer turns it into a human-readable error exit).
     """
     host = cli_host or _env(ENV_HOST) or DEFAULT_HOST
 
@@ -171,7 +197,9 @@ def load_config(
             try:
                 port = int(env_port)
             except ValueError:
-                raise ValueError(f"环境变量 {ENV_PORT} 不是合法端口：{env_port!r}") from None
+                raise ValueError(
+                    f"environment variable {ENV_PORT} is not a valid port: {env_port!r}"
+                ) from None
     port = port if port is not None else DEFAULT_PORT
 
     if cli_home:
@@ -183,7 +211,7 @@ def load_config(
     auth_user = cli_auth_user or _env(ENV_AUTH_USER)
     auth_password = cli_auth_password or _env(ENV_AUTH_PASSWORD)
     api_token = cli_api_token or _env(ENV_API_TOKEN)
-    baton_exec = cli_baton_exec or _env(ENV_BATON_EXEC) or DEFAULT_BATON_EXEC
+    baton_exec = cli_baton_exec or _env(ENV_BATON_EXEC) or _default_baton_exec()
 
     webroot_raw = cli_webroot or _env(ENV_WEBROOT)
     webroot = Path(webroot_raw).expanduser() if webroot_raw else None

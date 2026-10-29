@@ -1,14 +1,17 @@
-"""podium 日志设施（设计文档 D4 / §8.1 通用约定 P8）。
+"""podium logging facilities (design doc D4 / §8.1 convention P8).
 
-- 文件：<home>/logs/podium.log，单文件 5 MiB，保留 3 个备份（与 baton 同规格）；
-- 控制台：只输出人类可读的启动信息与状态（print），不混日志格式；
-- 访问日志：自定义格式，只记方法、路径（不含查询串）、状态码、耗时——
-  `?token=` 永不落日志文件。
+- File: <home>/logs/podium.log, a single 5 MiB file with 3 backups (same
+  policy as baton);
+- Console: only human-readable startup and status info (print), never the
+  log format;
+- Access log: custom format logging method, path, status code, and duration
+  only (the query string is never included) — `?token=` never lands in the
+  log file.
 
-用法示例：
+Usage examples:
     config = load_config()
-    path = configure_logging(config)   # 返回日志文件路径
-    logging.getLogger("podium").info("启动完成")
+    path = configure_logging(config)   # returns the log file path
+    logging.getLogger("podium").info("startup complete")
 """
 
 from __future__ import annotations
@@ -28,10 +31,12 @@ LOG_BACKUP_COUNT = 3
 
 
 def configure_logging(config: Config, level: int = logging.INFO) -> Path:
-    """给 podium 根 logger 挂轮转文件 handler，返回日志文件路径。
+    """Attach a rotating file handler to the podium root logger; return the log file path.
 
-    幂等：同一文件路径已挂接则直接返回；路径变化（如 --home 改变）时重挂。
-    访问日志用的 podium.access 是 podium 的子 logger，自动落进同一文件。
+    Idempotent: if a RotatingFileHandler for the same file is already attached
+    it is returned as-is; when the path changes (for example via --home) the
+    handler is re-attached. The access log uses podium.access, a child of
+    podium, so it lands in the same file automatically.
     """
     path = config.log_file
     root = logging.getLogger("podium")
@@ -52,10 +57,11 @@ def configure_logging(config: Config, level: int = logging.INFO) -> Path:
 
 
 class AccessLogger(AbstractAccessLogger):
-    """访问日志：不含查询串（设计文档 §8.1 P8，`?token=` 不落日志）。
+    """Access log without the query string (design doc §8.1 P8: `?token=` never logged).
 
-    一行格式：`GET /api/health 200 3ms`——方法、路径、状态码、耗时。
-    只取 request.path（不含查询串），绝不用 request.query_string / raw_path。
+    One line per request: `GET /api/health 200 3ms` — method, path, status
+    code, duration. Only request.path is used (never request.query_string or
+    raw_path).
     """
 
     def log(self, request, response, time: float) -> None:
@@ -63,32 +69,35 @@ class AccessLogger(AbstractAccessLogger):
         self.logger.info(
             "%s %s %s %.0fms",
             request.method,
-            request.path,  # 只取路径，查询串（如 ?token=）不落日志
+            request.path,  # path only; the query string (e.g. ?token=) is never logged
             response.status,
             duration_ms,
         )
 
 
 def print_startup_info(config: Config, *, log_path: Path, baton_version: str | None) -> None:
-    """控制台启动信息（人类可读，设计文档 §2.4：不打印裸 JSON）。"""
+    """Console startup info (human readable, design doc §2.4: never raw JSON)."""
     lines = [
-        f"podium v{__version__} 已启动",
-        f"  监听地址：http://{config.host}:{config.port}",
-        f"  存储：{config.db_path}",
-        f"  日志：{log_path}",
-        f"  鉴权：{config.auth_summary()}",
+        f"podium v{__version__} started",
+        f"  Listen: http://{config.host}:{config.port}",
+        f"  Storage: {config.db_path}",
+        f"  Log: {log_path}",
+        f"  Auth: {config.auth_summary()}",
     ]
     if baton_version:
-        lines.append(f"  baton：{baton_version}")
+        lines.append(f"  baton: {baton_version}")
     else:
-        lines.append("  baton：未探测到（不影响启动；发布任务时需要，可经 --baton-exec 指定路径）")
+        lines.append(
+            "  baton: not detected (does not block startup; required to publish turns, "
+            "set --baton-exec to specify a path)"
+        )
     if config.effective_webroot.is_dir():
         lines.append(
-            f"  Web 界面：http://{config.host}:{config.port}/web/（静态目录 {config.effective_webroot}）"
+            f"  Web UI: http://{config.host}:{config.port}/web/ (dir {config.effective_webroot})"
         )
     print("\n".join(lines), flush=True)
 
 
 def print_shutdown_info() -> None:
-    """控制台关停信息。"""
-    print("podium 已停止", flush=True)
+    """Console shutdown info."""
+    print("podium stopped", flush=True)

@@ -1,12 +1,12 @@
-"""podium 命令行入口（设计文档 §5.2 cli.py）。
+"""podium command-line entry (design doc §5.2 cli.py).
 
-用法示例：
-    podium serve                        # 默认 0.0.0.0:4099
+Usage examples:
+    podium serve                        # default 0.0.0.0:4099
     podium serve --host 127.0.0.1 --port 8080 --home ~/.conductor/podium-dev
-    PODIUM_PORT=8080 podium serve       # 环境变量与参数同义（参数优先）
+    PODIUM_PORT=8080 podium serve       # environment variables mirror the flags (flags win)
     podium serve --auth-user alice --auth-password *** --api-token tok123
-    podium serve --webroot ./web-dist                 # 托管 Web 界面静态资源
-    podium serve --cors-origin http://localhost:5173  # 开发期允许独立前端跨域调 API
+    podium serve --webroot ./web-dist                 # serve the Web UI static assets
+    podium serve --cors-origin http://localhost:5173  # allow a standalone dev frontend to call the API
 """
 
 from __future__ import annotations
@@ -21,62 +21,68 @@ from podium.server import serve
 
 
 def build_parser() -> argparse.ArgumentParser:
-    """构建命令行解析器（serve 子命令的参数与环境变量一一对应）。"""
+    """Build the command-line parser (each serve flag mirrors one environment variable)."""
     parser = argparse.ArgumentParser(
         prog="podium",
-        description="podium —— conductor 的本地服务端（讲台）：SQLite 存储，HTTP + WebSocket，按 turn spawn baton",
+        description=(
+            "podium — the local server of conductor: SQLite storage, HTTP + WebSocket, "
+            'spawns a baton per turn. Run "podium serve -h" for server options.'
+        ),
     )
     parser.add_argument("--version", action="version", version=f"podium {__version__}")
-    subparsers = parser.add_subparsers(dest="command", required=True, metavar="命令")
+    subparsers = parser.add_subparsers(dest="command", required=True, metavar="command")
 
-    serve_parser = subparsers.add_parser("serve", help="启动 podium 服务端（HTTP + WebSocket）")
+    serve_parser = subparsers.add_parser("serve", help="Start the podium server (HTTP + WebSocket)")
     serve_parser.add_argument(
         "--host",
-        help=f"监听地址（默认 {DEFAULT_HOST}；环境变量 PODIUM_HOST）",
+        help=f"Listen address (default {DEFAULT_HOST}; environment variable PODIUM_HOST)",
     )
     serve_parser.add_argument(
         "--port",
         type=int,
-        help=f"监听端口（默认 {DEFAULT_PORT}；环境变量 PODIUM_PORT）",
+        help=f"Listen port (default {DEFAULT_PORT}; environment variable PODIUM_PORT)",
     )
     serve_parser.add_argument(
         "--home",
-        help="数据根目录（默认 $HOME/.conductor/podium；环境变量 PODIUM_HOME）",
+        help="Data root directory (default $HOME/.conductor/podium; environment variable PODIUM_HOME)",
     )
     serve_parser.add_argument(
         "--auth-user",
-        help="Basic 鉴权账号（环境变量 PODIUM_AUTH_USER）",
+        help="Basic auth username (environment variable PODIUM_AUTH_USER)",
     )
     serve_parser.add_argument(
         "--auth-password",
-        help="Basic 鉴权密码（环境变量 PODIUM_AUTH_PASSWORD）",
+        help="Basic auth password (environment variable PODIUM_AUTH_PASSWORD)",
     )
     serve_parser.add_argument(
         "--api-token",
-        help="API Token（Bearer 鉴权；环境变量 PODIUM_API_TOKEN）",
+        help="API token for Bearer auth (environment variable PODIUM_API_TOKEN)",
     )
     serve_parser.add_argument(
         "--baton-exec",
-        help=f"baton 可执行文件路径（默认从 PATH 查找 {DEFAULT_BATON_EXEC}；环境变量 PODIUM_BATON_EXEC）",
+        help="Path to the baton executable. Default lookup order: the baton next to the "
+        f"podium executable, then PATH lookup of {DEFAULT_BATON_EXEC!r}. "
+        "(environment variable PODIUM_BATON_EXEC)",
     )
     serve_parser.add_argument(
         "--webroot",
-        help="Web 界面静态资源目录（默认自动推导 $PODIUM_HOME/share/web，缺目录再尝试打包内置；"
-        "目录不存在则不挂载；环境变量 PODIUM_WEBROOT）",
+        help="Directory of the Web UI static assets (default: derive $PODIUM_HOME/share/web, "
+        "then fall back to the bundled musical build; not mounted when neither exists; "
+        "environment variable PODIUM_WEBROOT)",
     )
     serve_parser.add_argument(
         "--cors-origin",
-        help="开发跨域允许的来源（如 http://localhost:5173；缺省关闭；只作用于 /api/*；"
-        "环境变量 PODIUM_CORS_ORIGIN）",
+        help="Allowed CORS origin for development (e.g. http://localhost:5173; off by default; "
+        "applies to /api/* only; environment variable PODIUM_CORS_ORIGIN)",
     )
     return parser
 
 
 def main(argv: list[str] | None = None) -> int:
-    """命令行入口：解析参数 → 合并配置 → 启动 serve。返回进程退出码。"""
+    """Command-line entry: parse flags, merge config, run serve. Returns the process exit code."""
     args = build_parser().parse_args(argv)
-    if args.command != "serve":  # pragma: no cover —— 子命令 required=True 已兜底
-        build_parser().error(f"未知命令：{args.command}")
+    if args.command != "serve":  # pragma: no cover — argparse required=True already rejects this
+        build_parser().error(f"unknown command: {args.command}")
     try:
         config = load_config(
             cli_host=args.host,
@@ -90,13 +96,13 @@ def main(argv: list[str] | None = None) -> int:
             cli_cors_origin=args.cors_origin,
         )
     except ValueError as exc:
-        print(f"podium：配置错误：{exc}", file=sys.stderr)
+        print(f"podium: configuration error: {exc}", file=sys.stderr)
         return 2
     try:
         asyncio.run(serve(config))
     except KeyboardInterrupt:
         pass
-    except OSError as exc:  # 常见：端口被占用 / 地址不可绑定
-        print(f"podium：启动失败：{exc}", file=sys.stderr)
+    except OSError as exc:  # common cases: port already in use / address not bindable
+        print(f"podium: failed to start: {exc}", file=sys.stderr)
         return 1
     return 0
