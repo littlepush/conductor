@@ -8,8 +8,22 @@
   overflow-y: auto;
 }
 
+/* 设计稿 S3.1.1 / S3.1.2：抽屉从顶栏（50px）下方开始，不盖顶栏——
+   顶栏右侧的关闭图标保持可见，标题也不再压着一条死空白带。
+   旧实现抽屉全高覆盖顶栏，靠 .head 上内边距 65px 把标题推到设计稿的
+   绝对纵坐标来凑位置（那是把标题绝对坐标误当成了内边距），标题上方
+   因此出现大片空白（Issue #28）。类名写两遍是为了压过 Drawer 组件
+   .drawer 的 top:0（同特异性时模块顺序不保证）。 */
+.drawerPanel.drawerPanel {
+  top: 50px;
+}
+
 .head {
-  padding: 65px 16px 6px;
+  /* 上内边距 14px（.pen 源 S3.1.2 Head 节点 padding [14,16]）。
+     下内边距 7px：实现标题行高 18px（.pen 字 10.5px / 行 14px），50+14+18+7
+     让标题分隔线与 SAVE 按钮的绝对纵坐标和通过基准一致（抽屉起点从视口顶
+     改为顶栏下 50px 后，标题区总高须保持 89px 不变） */
+  padding: 14px 16px 7px;
   border-bottom: 1px solid var(--border-subtle);
   display: flex;
   align-items: center;
