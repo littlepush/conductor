@@ -180,10 +180,9 @@
   min-height: 0;
   overflow-y: auto;
   padding: 6px 10px 12px;
-  margin-top: 1px;
-  /* NEW SESSION 与分组树之间的分隔线：border-strong、全侧栏宽（ bleeding 到边缘，
-     S2.4 PNG 扫描 y≈123 逻辑 px 的 x=0..527 实线） */
-  border-top: 1px solid var(--border-strong);
+  /* NEW SESSION 与分组树之间的分隔线留在 .newSession 的 border-bottom 上
+     （.pen 源 New Session 节点自带 bottom stroke）；本元素不再描边，
+     避免改版后两条 border-strong 平行线相距 1px（Issue #33） */
 }
 
 .group {
