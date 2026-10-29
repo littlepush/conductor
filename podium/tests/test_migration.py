@@ -1,11 +1,14 @@
-"""schema 迁移测试（设计文档 §4.5 / §7 / §10 C0 + C4 schema v3 + P1.5 schema v4）。
+"""Schema migration tests (design doc §4.5 / §7 / §10 C0 + C4 schema v3 + P1.5 schema v4).
 
-覆盖：v1 旧库升级后（schema v2）再演进到 v3（messages 去重唯一索引纳入 job_id）、
-再到 v4（jobs.wait_kind / jobs.waiting_request_json / turns.resumed_from 三列
-可空新增）、再到 v5（新增 job_activations 表）；turns / bindings 建新表复制
-数据完整（行数与内容一致、新列取缺省值）、provider 解除 NOT NULL、
-bindings 主键含 conversation（存量行为 main）、新表存在、messages / events 有
-job_id 列、迁移幂等（再启动不变化）、新库直接建出 v5。
+Coverage: a v1 database upgrades to v2, then evolves to v3 (the messages
+dedup unique index takes job_id in), then to v4 (three nullable columns added:
+jobs.wait_kind / jobs.waiting_request_json / turns.resumed_from), then to v5
+(the job_activations table added); turns / bindings are rebuilt with data
+intact (row counts and content match, new columns take defaults), provider
+loses its NOT NULL constraint, the bindings primary key includes conversation
+(legacy rows get 'main'), the new tables exist, messages / events have a
+job_id column, migrations are idempotent (a second startup changes nothing),
+and a fresh database is created directly at the latest schema.
 """
 
 from __future__ import annotations
@@ -17,7 +20,7 @@ import pytest
 
 from podium.db import _SCHEMA_SQL, Database, read_schema_version
 
-# v1 的建表语句（与 schema v1 定版一致；用于先造一个 v1 旧库）
+# v1 DDL (identical to the finalized schema v1; used to build a v1 database first)
 _V1_SCHEMA = """
 CREATE TABLE meta (key TEXT PRIMARY KEY, value TEXT NOT NULL);
 CREATE TABLE sessions (
@@ -76,8 +79,9 @@ OLD_TABLES = (
     "metadata_snapshots",
 )
 
-# v3 的建表语句（只列 turns / jobs 两张表——schema v4 只动这两张表的列；
-# 其余表由 init_schema 的完整 schema 按 IF NOT EXISTS 补建，不影响迁移路径的验证）
+# v3 DDL (only the turns / jobs tables are listed — schema v4 only adds columns
+# to these two tables; the remaining tables are created by init_schema's full
+# schema with IF NOT EXISTS and do not affect the migration path under test)
 _V3_SCHEMA = """
 CREATE TABLE meta (key TEXT PRIMARY KEY, value TEXT NOT NULL);
 CREATE TABLE turns (
@@ -156,7 +160,7 @@ async def _columns(conn: aiosqlite.Connection, table: str) -> list[str]:
 
 
 async def _make_v1_db(path: Path) -> dict[str, list[tuple]]:
-    """造一个带存量数据的 v1 库，返回复制前用于比对的原始行。"""
+    """Build a v1 database with existing data; returns the original rows used for comparison before the copy."""
     async with aiosqlite.connect(path) as conn:
         await conn.executescript(_V1_SCHEMA)
         await conn.execute("INSERT INTO meta(key, value) VALUES ('schema_version', '1')")
@@ -230,7 +234,7 @@ async def _make_v1_db(path: Path) -> dict[str, list[tuple]]:
 
 
 async def _make_v3_db(path: Path) -> None:
-    """造一个 v3 形态的库（turns / jobs 缺 schema v4 的三列），带存量数据。"""
+    """Build a v3-shaped database (turns / jobs missing the three schema v4 columns) with existing data."""
     async with aiosqlite.connect(path) as conn:
         await conn.executescript(_V3_SCHEMA)
         await conn.execute("INSERT INTO meta(key, value) VALUES ('schema_version', '3')")
@@ -249,8 +253,9 @@ async def _make_v3_db(path: Path) -> None:
 
 
 async def _make_v4_db(path: Path) -> None:
-    """造一个 v4 形态的库：按当前完整 schema 建齐后，移除 v5 才有的
-    job_activations（表与索引）并把版本号写回 4，插入一条存量 turn 数据。"""
+    """Build a v4-shaped database: create the full current schema, then drop the
+    job_activations table (and its index) that only exists in v5, write the
+    version back to 4, and insert one existing turn row."""
     async with aiosqlite.connect(path) as conn:
         await conn.executescript(_SCHEMA_SQL)
         await conn.execute("DROP TABLE IF EXISTS job_activations")
@@ -265,8 +270,9 @@ async def _make_v4_db(path: Path) -> None:
 
 
 async def _make_v5_db(path: Path) -> None:
-    """造一个 v5 形态的库：按当前完整 schema 建齐后，移除 v6 才有的
-    queued_tasks（表与索引）并把版本号写回 5，插入一条存量 turn 数据。"""
+    """Build a v5-shaped database: create the full current schema, then drop the
+    queued_tasks table (and its index) that only exists in v6, write the
+    version back to 5, and insert one existing turn row."""
     async with aiosqlite.connect(path) as conn:
         await conn.executescript(_SCHEMA_SQL)
         await conn.execute("DROP TABLE IF EXISTS queued_tasks")
@@ -282,8 +288,8 @@ async def _make_v5_db(path: Path) -> None:
 
 @pytest.mark.asyncio
 async def test_v5_migration_adds_job_activations(tmp_path: Path) -> None:
-    """v4 → v5：新增 job_activations 表（激活登记），存量数据原样保留、
-    再启动幂等。"""
+    """v4 -> v5: the job_activations table (activation registry) is added, existing data is
+    preserved as-is, and a second startup is idempotent."""
     path = tmp_path / "v4.db"
     await _make_v4_db(path)
     db = Database(path)
@@ -292,7 +298,7 @@ async def test_v5_migration_adds_job_activations(tmp_path: Path) -> None:
     conn = db.connection
     assert await read_schema_version(path) == 6
     assert "job_activations" in await _table_names(conn)
-    # 建表形态：state 枚举承载列与登记字段齐全
+    # Table shape: the state enum carrier column and the registry fields are all present
     columns = await _columns(conn, "job_activations")
     for name in (
         "seq",
@@ -303,10 +309,10 @@ async def test_v5_migration_adds_job_activations(tmp_path: Path) -> None:
         "created_at",
     ):
         assert name in columns
-    # 存量数据没被改动（v4 的 turn 行原样在）
+    # Existing data untouched (the v4 turn row is still there as-is)
     async with conn.execute("SELECT turn_id, status FROM turns") as cursor:
         assert await cursor.fetchall() == [("tn_v4", "completed")]
-    # 幂等：再次 init_schema 不变化
+    # Idempotent: a second init_schema changes nothing
     await db.init_schema()
     assert await read_schema_version(path) == 6
     await db.close()
@@ -314,8 +320,8 @@ async def test_v5_migration_adds_job_activations(tmp_path: Path) -> None:
 
 @pytest.mark.asyncio
 async def test_v6_migration_adds_queued_tasks(tmp_path: Path) -> None:
-    """v5 → v6：新增 queued_tasks 表（会话内任务排队队列），存量数据原样
-    保留、再启动幂等。"""
+    """v5 -> v6: the queued_tasks table (the per-session task queue) is added, existing data is
+    preserved as-is, and a second startup is idempotent."""
     path = tmp_path / "v5.db"
     await _make_v5_db(path)
     db = Database(path)
@@ -324,7 +330,7 @@ async def test_v6_migration_adds_queued_tasks(tmp_path: Path) -> None:
     conn = db.connection
     assert await read_schema_version(path) == 6
     assert "queued_tasks" in await _table_names(conn)
-    # 建表形态：发布参数、原始 prompt 块、模板快照与排序键齐全
+    # Table shape: publish parameters, original prompt blocks, template snapshot and sort key all present
     columns = await _columns(conn, "queued_tasks")
     for name in (
         "queue_id",
@@ -340,15 +346,15 @@ async def test_v6_migration_adds_queued_tasks(tmp_path: Path) -> None:
         "created_at",
     ):
         assert name in columns
-    # 会话索引建出
+    # The per-session index is created
     async with conn.execute(
         "SELECT name FROM sqlite_master WHERE type = 'index' AND name = 'idx_queued_tasks_session'"
     ) as cursor:
         assert await cursor.fetchone() is not None
-    # 存量数据没被改动（v5 的 turn 行原样在）
+    # Existing data untouched (the v5 turn row is still there as-is)
     async with conn.execute("SELECT turn_id, status FROM turns") as cursor:
         assert await cursor.fetchall() == [("tn_v5", "completed")]
-    # 幂等：再次 init_schema 不变化
+    # Idempotent: a second init_schema changes nothing
     await db.init_schema()
     assert await read_schema_version(path) == 6
     await db.close()
@@ -356,7 +362,7 @@ async def test_v6_migration_adds_queued_tasks(tmp_path: Path) -> None:
 
 @pytest.mark.asyncio
 async def test_fresh_db_is_latest(tmp_path: Path) -> None:
-    """新库直接建出最新 schema（14 张表 + schema_version=6 + 三列新字段）。"""
+    """A fresh database is created directly at the latest schema (14 tables + schema_version=6 + the three new columns)."""
     path = tmp_path / "fresh.db"
     db = Database(path)
     await db.connect()
@@ -374,7 +380,7 @@ async def test_fresh_db_is_latest(tmp_path: Path) -> None:
 
 @pytest.mark.asyncio
 async def test_v1_migration_preserves_data(tmp_path: Path) -> None:
-    """v1 升 v2：turns / bindings 行数与内容一致，新列取缺省值，provider 可空。"""
+    """v1 -> v2: turns / bindings row counts and content match, new columns take defaults, provider is nullable."""
     path = tmp_path / "v1.db"
     original = await _make_v1_db(path)
     db = Database(path)
@@ -383,7 +389,7 @@ async def test_v1_migration_preserves_data(tmp_path: Path) -> None:
     conn = db.connection
     assert await read_schema_version(path) == 6
     assert set(NEW_TABLES) <= await _table_names(conn)
-    # turns：行数与旧行内容逐列一致；新列取缺省值
+    # turns: row count and old row content match column by column; new columns take defaults
     async with conn.execute("SELECT * FROM turns ORDER BY turn_id") as cursor:
         keys = [d[0] for d in cursor.description]
         rows = await cursor.fetchall()
@@ -392,14 +398,14 @@ async def test_v1_migration_preserves_data(tmp_path: Path) -> None:
         got = dict(zip(keys, row, strict=True))
         want = dict(zip(keys[:21], old, strict=True))
         for key in keys[:21]:
-            assert got[key] == want[key], f"列 {key} 迁移后不一致"
+            assert got[key] == want[key], f"column {key} differs after migration"
         assert got["mode"] == "single"
         assert got["template_name"] is None
         assert got["template_version"] is None
         assert got["template_json"] is None
         assert got["response_text"] is None
     assert "mode" in keys and "response_text" in keys
-    # bindings：存量行 conversation='main'，行数一致
+    # bindings: existing rows get conversation='main', row counts match
     async with conn.execute(
         "SELECT session_id, provider, agent_session_id, updated_at, conversation"
         " FROM bindings ORDER BY provider"
@@ -409,17 +415,17 @@ async def test_v1_migration_preserves_data(tmp_path: Path) -> None:
         ("cs_a", "fake", "ag_1", "t1", "main"),
         ("cs_a", "other", "ag_2", "t2", "main"),
     ]
-    # 新主键允许同 (session, provider) 不同槽位
+    # The new primary key allows the same (session, provider) in different slots
     await conn.execute(
         "INSERT INTO bindings VALUES ('cs_a', 'fake', 'ag_slot', 't3', 'step_archer')"
     )
-    # provider 列可空（编排 turn 的存储前提）
+    # The provider column is nullable (the storage premise of orchestrated turns)
     await conn.execute(
         "INSERT INTO turns(turn_id, session_id, provider, workdir, prompt_json,"
         " status, created_at) VALUES ('tn_orch', 'cs_a', NULL, '/w', '[]',"
         " 'completed', 't9')"
     )
-    # messages / events 有 job_id 列
+    # messages / events have a job_id column
     assert "job_id" in await _columns(conn, "messages")
     assert "job_id" in await _columns(conn, "events")
     await db.close()
@@ -427,7 +433,7 @@ async def test_v1_migration_preserves_data(tmp_path: Path) -> None:
 
 @pytest.mark.asyncio
 async def test_v1_migration_idempotent(tmp_path: Path) -> None:
-    """迁移幂等：升级后再启动，版本与数据都不变化。"""
+    """Migration idempotency: after the upgrade, a second startup leaves the version and the data unchanged."""
     path = tmp_path / "v1.db"
     await _make_v1_db(path)
     db = Database(path)
@@ -442,7 +448,7 @@ async def test_v1_migration_idempotent(tmp_path: Path) -> None:
             bindings_before = (await cursor.fetchone())[0]
         async with conn.execute("SELECT COUNT(*) FROM messages") as cursor:
             messages_before = (await cursor.fetchone())[0]
-    # 第二次启动
+    # Second startup
     db2 = Database(path)
     await db2.connect()
     await db2.init_schema()
@@ -460,10 +466,12 @@ async def test_v1_migration_idempotent(tmp_path: Path) -> None:
 
 @pytest.mark.asyncio
 async def test_v1_migration_failure_leaves_db_intact(tmp_path: Path, monkeypatch) -> None:
-    """迁移中途失败：事务整体回滚，库保持 v1 原样，下次启动可重新迁移成功。
+    """A migration failure midway: the transaction rolls back as a whole, the database stays as v1,
+    and the next startup can migrate successfully again.
 
-    用「DROP TABLE turns 时抛错」模拟复制做到一半崩溃——若迁移没有包裹
-    事务，此刻 turns 已被删除、RENAME 未执行，库就损坏了。
+    Raising during "DROP TABLE turns" simulates a crash halfway through the copy —
+    if the migration were not wrapped in a transaction, turns would already be
+    dropped and the RENAME not executed, and the database would be corrupted.
     """
     path = tmp_path / "v1.db"
     await _make_v1_db(path)
@@ -474,23 +482,23 @@ async def test_v1_migration_failure_leaves_db_intact(tmp_path: Path, monkeypatch
 
     def fail_on_drop(self, sql, *args, **kwargs):  # type: ignore[no-untyped-def]
         if sql.startswith("DROP TABLE turns"):
-            raise RuntimeError("模拟迁移中途失败")
+            raise RuntimeError("simulated mid-migration failure")
         return original_execute(self, sql, *args, **kwargs)
 
     monkeypatch.setattr(type(conn), "execute", fail_on_drop)
-    with pytest.raises(RuntimeError, match="模拟迁移中途失败"):
+    with pytest.raises(RuntimeError, match="simulated mid-migration failure"):
         await db.init_schema()
     monkeypatch.undo()
-    # 库未被破坏：turns 表还在、数据完整、版本号仍是 1
+    # The database is not corrupted: the turns table still exists, the data is intact, the version is still 1
     async with conn.execute("SELECT COUNT(*) FROM turns") as cursor:
         assert (await cursor.fetchone())[0] == 2
     async with conn.execute(
         "SELECT name FROM sqlite_master WHERE type = 'table' AND name = 'bindings_v2'"
     ) as cursor:
-        assert await cursor.fetchone() is None  # 半成品表被回滚
+        assert await cursor.fetchone() is None  # the half-finished table was rolled back
     assert await read_schema_version(path) == 1
     await db.close()
-    # 下次启动：重新迁移成功，数据完整升到 v2
+    # Next startup: the migration succeeds again, the data upgrades intact to v2
     db2 = Database(path)
     await db2.connect()
     await db2.init_schema()
@@ -502,12 +510,13 @@ async def test_v1_migration_failure_leaves_db_intact(tmp_path: Path, monkeypatch
 
 @pytest.mark.asyncio
 async def test_messages_dedup_index_includes_job_id(tmp_path: Path) -> None:
-    """schema v3 回归（C4 e2e 发现）：去重唯一索引含 job_id。
+    """Schema v3 regression (found in C4 e2e): the dedup unique index includes job_id.
 
-    - 不同 job 的相同 (turn_id, message_id, role, subagent) 共存（编排 turn
-      内各 agent 会话独立生成 message_id，按 job 归因互不覆盖）；
-    - 同 job 内重复 message_id 仍拦截（IntegrityError）；
-    - job_id 为 NULL 的旧行为不变：同键重复仍拦截。
+    - Identical (turn_id, message_id, role, subagent) from different jobs coexist (inside an
+      orchestrated turn each agent session generates message_ids independently and attribution
+      by job prevents overwriting);
+    - duplicates with the same job_id are still rejected (IntegrityError);
+    - NULL job_id keeps the old behavior: same-key duplicates are still rejected.
     """
     path = tmp_path / "v3.db"
     db = Database(path)
@@ -524,17 +533,17 @@ async def test_messages_dedup_index_includes_job_id(tmp_path: Path) -> None:
             (turn_id, message_id, job_id),
         )
 
-    # 不同 job：相同 message_id 共存
+    # Different jobs: the same message_id coexists
     await insert("m_1", "jb_a")
     await insert("m_1", "jb_b")
-    # 同 job：重复拦截
+    # Same job: duplicates rejected
     with pytest.raises(aiosqlite.IntegrityError):
         await insert("m_1", "jb_a")
-    # job_id 为 NULL：重复仍拦截（旧行为不变）
+    # NULL job_id: duplicates still rejected (old behavior unchanged)
     await insert("m_null", None)
     with pytest.raises(aiosqlite.IntegrityError):
         await insert("m_null", None)
-    # 索引定义含 job_id 归一
+    # The index definition normalizes job_id
     async with conn.execute(
         "SELECT sql FROM sqlite_master WHERE type = 'index' AND name = 'idx_messages_dedup'"
     ) as cursor:
@@ -545,7 +554,7 @@ async def test_messages_dedup_index_includes_job_id(tmp_path: Path) -> None:
 
 @pytest.mark.asyncio
 async def test_v1_upgrade_rebuilds_dedup_index_with_job_id(tmp_path: Path) -> None:
-    """v1 升级后 idx_messages_dedup 重建为含 ifnull(job_id 的新形态（建议 3）。"""
+    """After the v1 upgrade, idx_messages_dedup is rebuilt in the form including ifnull(job_id (suggestion 3)."""
     path = tmp_path / "v1.db"
     await _make_v1_db(path)
     db = Database(path)
@@ -561,7 +570,7 @@ async def test_v1_upgrade_rebuilds_dedup_index_with_job_id(tmp_path: Path) -> No
 
 @pytest.mark.asyncio
 async def test_v3_migration_adds_three_columns(tmp_path: Path) -> None:
-    """v3 → v4：三列可空新增，存量行原样保留、新列为 NULL（缺省）。"""
+    """v3 -> v4: three nullable columns added, existing rows preserved as-is, new columns NULL (the default)."""
     path = tmp_path / "v3.db"
     await _make_v3_db(path)
     db = Database(path)
@@ -574,7 +583,7 @@ async def test_v3_migration_adds_three_columns(tmp_path: Path) -> None:
     assert "wait_kind" in job_columns
     assert "waiting_request_json" in job_columns
     assert "resumed_from" in turn_columns
-    # 存量行没被改动，新列取缺省值 NULL
+    # Existing rows untouched, new columns default to NULL
     async with conn.execute(
         "SELECT status, wait_kind, waiting_request_json FROM jobs WHERE job_id = 'jb_v3'"
     ) as cursor:
@@ -585,7 +594,7 @@ async def test_v3_migration_adds_three_columns(tmp_path: Path) -> None:
     ) as cursor:
         turn_row = await cursor.fetchone()
     assert turn_row == ("completed", None)
-    # 新列可写可读（后续阶段写入等待类型与接续来源时用）
+    # The new columns are writable and readable (used by later phases to write the wait type and the resume source)
     await conn.execute(
         "UPDATE jobs SET wait_kind = 'agent_question', waiting_request_json = ?"
         " WHERE job_id = 'jb_v3'",
@@ -607,7 +616,7 @@ async def test_v3_migration_adds_three_columns(tmp_path: Path) -> None:
 
 @pytest.mark.asyncio
 async def test_v3_migration_idempotent(tmp_path: Path) -> None:
-    """迁移幂等：再启动一次不加重复列、版本与存量数据不变。"""
+    """Migration idempotency: a second startup adds no duplicate columns; the version and the existing data are unchanged."""
     path = tmp_path / "v3.db"
     await _make_v3_db(path)
     db = Database(path)
@@ -616,7 +625,7 @@ async def test_v3_migration_idempotent(tmp_path: Path) -> None:
     job_columns = await _columns(db.connection, "jobs")
     turn_columns = await _columns(db.connection, "turns")
     await db.close()
-    # 第二次启动
+    # Second startup
     db2 = Database(path)
     await db2.connect()
     await db2.init_schema()
@@ -624,7 +633,7 @@ async def test_v3_migration_idempotent(tmp_path: Path) -> None:
     assert await read_schema_version(path) == 6
     assert await _columns(conn, "jobs") == job_columns
     assert await _columns(conn, "turns") == turn_columns
-    # 每列只出现一次（没有重复加列）
+    # Each column appears exactly once (no duplicate column additions)
     assert len(job_columns) == len(set(job_columns))
     assert len(turn_columns) == len(set(turn_columns))
     async with conn.execute("SELECT COUNT(*) FROM jobs") as cursor:
@@ -636,7 +645,7 @@ async def test_v3_migration_idempotent(tmp_path: Path) -> None:
 
 @pytest.mark.asyncio
 async def test_v1_upgrade_also_gets_three_columns(tmp_path: Path) -> None:
-    """v1 旧库一路升到 v4 也拿到三列（v1→v2 重建表后由 v3→v4 加列补齐）。"""
+    """A v1 database upgraded all the way to v4 also gets the three columns (after the v1->v2 table rebuild, the v3->v4 column additions fill them in)."""
     path = tmp_path / "v1.db"
     await _make_v1_db(path)
     db = Database(path)
@@ -649,7 +658,7 @@ async def test_v1_upgrade_also_gets_three_columns(tmp_path: Path) -> None:
     assert "wait_kind" in job_columns
     assert "waiting_request_json" in job_columns
     assert "resumed_from" in turn_columns
-    # 存量 turn 行仍在，新列为 NULL
+    # Existing turn rows are still there, new columns are NULL
     async with conn.execute("SELECT COUNT(*) FROM turns") as cursor:
         assert (await cursor.fetchone())[0] == 2
     async with conn.execute("SELECT COUNT(*) FROM turns WHERE resumed_from IS NOT NULL") as cursor:
@@ -659,7 +668,7 @@ async def test_v1_upgrade_also_gets_three_columns(tmp_path: Path) -> None:
 
 @pytest.mark.asyncio
 async def test_migrated_db_columns_match_fresh_db(tmp_path: Path) -> None:
-    """存量库升级后的列顺序与新建库一致（两处都按同一份 schema 追加新列）。"""
+    """The column order of an upgraded database matches a fresh database (both append new columns following the same schema)."""
     fresh_path = tmp_path / "fresh.db"
     fresh = Database(fresh_path)
     await fresh.connect()

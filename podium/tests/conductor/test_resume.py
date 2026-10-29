@@ -1,9 +1,13 @@
-"""维度二接续（resume）的单测（WBS P4；设计文档 §4.6）。
+"""Unit tests for dimension-two resume (WBS P4; design doc §4.6).
 
-覆盖：接续判定（模板声明 / 异常收尾 / 断开步骤 / 模板快照一致 / 接续链
-上限 / 声明的 key 有值）、断开步骤的推导（目标未达成且尚有出向转移）、
-接续链的读取（产物继承、循环预算跨环累计、来源 job 输出）、以及引擎从
-断开步骤起跑的行为（四段拼接、job 序列、append 产物链上连续累积）。
+Coverage: the resume decision (template declaration / abnormal wrap-up /
+disconnected step / template snapshot consistency / the resume-chain limit /
+declared keys having values), the disconnected-step derivation (the goal not
+achieved and outgoing transitions still present), resume-chain reads (artifact
+inheritance, loop budgets accumulating across the chain, the source job's
+output), and the engine's behavior when starting from a disconnected step
+(four-section assembly, job sequences, append artifacts accumulating
+consecutively on the chain).
 """
 
 from __future__ import annotations
@@ -32,7 +36,7 @@ from podium.store import Store
 
 @pytest_asyncio.fixture
 async def store(tmp_path):
-    """接续单测的存储（测试结束关闭连接）。"""
+    """Storage for the resume unit tests (the connection is closed at the end of the test)."""
     db = Database(tmp_path / "resume.db")
     await db.connect()
     await db.init_schema()
@@ -42,7 +46,7 @@ async def store(tmp_path):
 
 
 def make_template(**overrides) -> dict:
-    """接续测试用的模板：a → b → c（c 是终态步骤）。"""
+    """The template used by resume tests: a -> b -> c (c is the terminal step)."""
     body: dict = {
         "name": "t",
         "version": 1,
@@ -81,7 +85,7 @@ async def make_turn(
     stop_reason: str | None = None,
     resumed_from: str | None = None,
 ) -> dict:
-    """登记一个 turn 行（编排 turn，带模板快照）。"""
+    """Register a turn row (an orchestrated turn with its template snapshot)."""
     await store.insert_turn(
         turn_id=turn_id,
         session_id=session_id,
@@ -118,7 +122,7 @@ async def add_job(
     texts: list[str] | None = None,
     session_id: str = "cs_r",
 ) -> str:
-    """登记一个 job 行（附带 agent 的最终消息）。"""
+    """Register a job row (with the agent's final messages attached)."""
     job_id = new_job_id()
     await store.insert_job(
         job_id=job_id,
@@ -163,7 +167,7 @@ async def add_transition(
     matched: int | None,
     next_step_id: str | None,
 ) -> None:
-    """登记一条转移审计行。"""
+    """Register a transition-audit row."""
     await store.insert_job_transition(
         turn_id=turn_id,
         from_job_id=from_job_id,
@@ -175,27 +179,27 @@ async def add_transition(
     )
 
 
-# ---- 属性取值 ----
+# ---- Attribute values ----
 
 
 def test_resolve_on_abnormal_exit_default_is_restart() -> None:
-    """模板不声明时缺省 restart（不声明新字段的模板行为与现状一致）。"""
+    """Without a template declaration the default is restart (templates not declaring the new field behave as before)."""
     assert resolve_on_abnormal_exit({}) == "restart"
     assert resolve_on_abnormal_exit({"on_abnormal_exit": "resume"}) == "resume"
 
 
 def test_resolve_max_resume_depth_default_is_three() -> None:
-    """接续链长度上限缺省 3。"""
+    """The resume-chain length limit defaults to 3."""
     assert resolve_max_resume_depth({}) == 3
     assert resolve_max_resume_depth({"max_resume_depth": 5}) == 5
 
 
-# ---- 接续链读取 ----
+# ---- Resume-chain reads ----
 
 
 @pytest.mark.asyncio
 async def test_chain_turn_ids_follows_resumed_from(store) -> None:
-    """接续链：顺着 resumed_from 往回走，新的在前。"""
+    """The resume chain: walk backwards along resumed_from, newest first."""
     await make_session(store)
     await make_turn(store, "t1")
     await make_turn(store, "t2", resumed_from="t1")
@@ -206,7 +210,7 @@ async def test_chain_turn_ids_follows_resumed_from(store) -> None:
 
 @pytest.mark.asyncio
 async def test_rebuild_rule_usage_accumulates_across_chain(store) -> None:
-    """循环预算：链上全部环节累计（逐环只取最近一环会丢掉更早的计数）。"""
+    """Loop budgets: accumulated across every link of the chain (taking only the newest link per step would lose earlier counts)."""
     await make_session(store)
     await make_turn(store, "t1")
     await make_turn(store, "t2", resumed_from="t1")
@@ -216,7 +220,7 @@ async def test_rebuild_rule_usage_accumulates_across_chain(store) -> None:
     await add_transition(store, "t2", from_job_id=job2, step_id="a", matched=0, next_step_id="a")
     usage = await rebuild_rule_usage(store, ["t2", "t1"])
     assert usage == {("a", 0): 2}
-    # 命中但没转向的记录不计数（与既有恢复路径同口径）
+    # A hit that did not move on is not counted (same accounting as the existing recovery path)
     await add_transition(store, "t2", from_job_id=job2, step_id="a", matched=1, next_step_id=None)
     usage = await rebuild_rule_usage(store, ["t2", "t1"])
     assert usage == {("a", 0): 2}
@@ -224,8 +228,8 @@ async def test_rebuild_rule_usage_accumulates_across_chain(store) -> None:
 
 @pytest.mark.asyncio
 async def test_rebuild_rule_usage_counts_to_list_targets(store) -> None:
-    """to 列表规则的命中同样消耗预算（非空列表即转向步骤）；
-    to:null / "failed" 命中不计数。"""
+    """Hits on to-list rules also consume the budget (a non-empty list means moving to steps);
+    to:null / "failed" hits do not count."""
     await make_session(store)
     await make_turn(store, "t1")
     job1 = await add_job(store, "t1", step_id="a")
@@ -247,7 +251,7 @@ async def test_rebuild_rule_usage_counts_to_list_targets(store) -> None:
         next_step_id="b",
         created_at=now_ts(),
     )
-    # 命中且转向（to 列表）→ 计数；matched=false 不计
+    # A hit that moved on (to list) -> counted; matched=false not counted
     assert await rebuild_rule_usage(store, ["t1"]) == {("a", 0): 1}
     detail_hit_failed = json.dumps({"rules": [{"index": 2, "to": "failed", "matched": True}]})
     await store.insert_job_transition(
@@ -264,7 +268,7 @@ async def test_rebuild_rule_usage_counts_to_list_targets(store) -> None:
 
 @pytest.mark.asyncio
 async def test_rebuild_iterations_takes_max_per_step(store) -> None:
-    """迭代次数按链上全部环节取最大值。"""
+    """Iteration counts take the maximum across all links of the chain."""
     await make_session(store)
     await make_turn(store, "t1")
     await make_turn(store, "t2", resumed_from="t1")
@@ -305,12 +309,12 @@ async def test_rebuild_iterations_takes_max_per_step(store) -> None:
     assert await rebuild_iterations(store, ["t2", "t1"]) == {"a": 3}
 
 
-# ---- 接续判定 ----
+# ---- Resume decision ----
 
 
 @pytest.mark.asyncio
 async def test_decide_resume_requires_template_declaration(store) -> None:
-    """模板没声明 on_abnormal_exit=resume：一律按 restart 处理。"""
+    """Without on_abnormal_exit=resume declared by the template: always treated as restart."""
     await make_session(store)
     template = make_template()
     template.pop("on_abnormal_exit")
@@ -322,7 +326,7 @@ async def test_decide_resume_requires_template_declaration(store) -> None:
 
 @pytest.mark.asyncio
 async def test_decide_resume_requires_abnormal_exit(store) -> None:
-    """上一环 turn 正常收尾：不可接续。"""
+    """The previous turn wrapped up normally: not resumable."""
     await make_session(store)
     template = make_template()
     prev = await make_turn(store, "t1", template=template, status="completed", error_code=None)
@@ -334,7 +338,7 @@ async def test_decide_resume_requires_abnormal_exit(store) -> None:
 
 @pytest.mark.asyncio
 async def test_decide_resume_rejects_changed_template_snapshot(store) -> None:
-    """模板被修订（版本不同）→ 快照不一致 → 按 restart 处理。"""
+    """The template was revised (a different version) -> snapshot mismatch -> treated as restart."""
     await make_session(store)
     template = make_template()
     prev = await make_turn(store, "t1", template=template)
@@ -347,7 +351,7 @@ async def test_decide_resume_rejects_changed_template_snapshot(store) -> None:
 
 @pytest.mark.asyncio
 async def test_decide_resume_rejects_explicit_failed_termination(store) -> None:
-    """to:"failed" 规则的显式失败终止（error_code=terminated）不可接续。"""
+    """An explicit failed termination by a to:"failed" rule (error_code=terminated) is not resumable."""
     await make_session(store)
     template = make_template()
     prev = await make_turn(store, "t1", template=template, error_code="terminated")
@@ -359,11 +363,11 @@ async def test_decide_resume_rejects_explicit_failed_termination(store) -> None:
 
 @pytest.mark.asyncio
 async def test_decide_resume_rejects_terminal_step(store) -> None:
-    """断开步骤必须尚有后续路径：终态步骤（没有出向转移）不可接续。"""
+    """A disconnected step must still have a following path: a terminal step (no outgoing transitions) is not resumable."""
     await make_session(store)
     template = make_template()
     prev = await make_turn(store, "t1", template=template)
-    # c 是终态步骤（to: null），流程停在 c → 没有后续路径
+    # c is the terminal step (to: null); the flow stops at c -> no following path
     job = await add_job(store, "t1", step_id="c", status="failed")
     await add_transition(store, "t1", from_job_id=job, step_id="a", matched=0, next_step_id="c")
     plan, reason = await decide_resume(store, template=template, prev_turn=prev, new_turn_id="t2")
@@ -373,7 +377,7 @@ async def test_decide_resume_rejects_terminal_step(store) -> None:
 
 @pytest.mark.asyncio
 async def test_decide_resume_rejects_completed_goal(store) -> None:
-    """job 完成即目标达成（不是断开步骤）：不可接续。"""
+    """A completed job means the goal was achieved (not a disconnected step): not resumable."""
     await make_session(store)
     template = make_template()
     prev = await make_turn(store, "t1", template=template)
@@ -385,8 +389,8 @@ async def test_decide_resume_rejects_completed_goal(store) -> None:
 
 @pytest.mark.asyncio
 async def test_decide_resume_fanout_source_step_to_list_outgoing(store) -> None:
-    """扇出来源步骤（to 列表规则）中断：to 列表算出边，不误判 restart，
-    从该步骤接续（§8.3 项 15：误判 restart 为 0）。"""
+    """A fan-out source step (to-list rule) interrupted: the to list yields outgoing edges, restart is not
+    misjudged, and the resume starts from that step (§8.3 item 15: zero restart misjudgments)."""
     await make_session(store)
     template = make_template(
         final_response={"artifact": "out"},
@@ -410,7 +414,7 @@ async def test_decide_resume_fanout_source_step_to_list_outgoing(store) -> None:
 
 @pytest.mark.asyncio
 async def test_decide_resume_rejects_chain_over_limit(store) -> None:
-    """接续链长度超上限：按 restart 处理。"""
+    """A resume chain beyond the length limit: treated as restart."""
     await make_session(store)
     template = make_template(max_resume_depth=2)
     await make_turn(store, "t1", template=template)
@@ -424,7 +428,7 @@ async def test_decide_resume_rejects_chain_over_limit(store) -> None:
 
 @pytest.mark.asyncio
 async def test_decide_resume_rejects_missing_extra_key(store) -> None:
-    """断开步骤声明的 key 在链上没有值：按 restart 处理（防御性检查）。"""
+    """A key declared by the disconnected step has no value on the chain: treated as restart (a defensive check)."""
     await make_session(store)
     template = make_template(
         steps={
@@ -442,8 +446,8 @@ async def test_decide_resume_rejects_missing_extra_key(store) -> None:
 
 @pytest.mark.asyncio
 async def test_decide_resume_plans_from_disconnected_step(store) -> None:
-    """条件齐备：从断开步骤接续，「上一步骤输出」取进入它那条规则的来源
-    job 的输出。"""
+    """All conditions met: resume from the disconnected step, and the "previous step output" takes the
+    output of the source job of the rule that entered it."""
     await make_session(store)
     template = make_template()
     prev = await make_turn(store, "t1", template=template)
@@ -459,7 +463,7 @@ async def test_decide_resume_plans_from_disconnected_step(store) -> None:
 
 @pytest.mark.asyncio
 async def test_decide_resume_entry_step_has_no_previous_output(store) -> None:
-    """断开步骤恰是入口步骤：没有来源规则，「上一步骤输出」段整段省略。"""
+    """The disconnected step happens to be the entry step: there is no source rule, and the "previous step output" section is omitted entirely."""
     await make_session(store)
     template = make_template()
     prev = await make_turn(store, "t1", template=template)
@@ -472,7 +476,7 @@ async def test_decide_resume_entry_step_has_no_previous_output(store) -> None:
 
 @pytest.mark.asyncio
 async def test_decide_resume_human_request_termination_is_disconnected(store) -> None:
-    """人工请求收尾：产出只是问题原文，步骤的目标未达成 → 可接续。"""
+    """A human-request wrap-up: the output is only the question text and the step's goal was not achieved -> resumable."""
     await make_session(store)
     template = make_template()
     prev = await make_turn(
@@ -489,11 +493,11 @@ async def test_decide_resume_human_request_termination_is_disconnected(store) ->
     assert plan.start_step == "a"
 
 
-# ---- 引擎：从断开步骤起跑 ----
+# ---- Engine: starting from a disconnected step ----
 
 
 class FakeRunner:
-    """脚本化 runner：按步骤给文本与终态，并记录每次执行的提示词。"""
+    """Scripted runner: gives texts and terminal states per step, and records the prompt of every execution."""
 
     def __init__(self, store: Store):
         self.store = store
@@ -532,8 +536,8 @@ class FakeRunner:
 
 @pytest.mark.asyncio
 async def test_engine_resumes_from_disconnected_step(store) -> None:
-    """引擎从断开步骤起跑：新 turn 只跑断开步骤及其后续，「用户输入」是新
-    输入，「上一步骤输出」是来源 job 的输出。"""
+    """The engine starts from the disconnected step: the new turn runs only the disconnected step and
+    what follows it; the "user input" is the new input and the "previous step output" is the source job's output."""
     await make_session(store)
     template = make_template()
     prev = await make_turn(store, "t1", template=template)
@@ -560,21 +564,21 @@ async def test_engine_resumes_from_disconnected_step(store) -> None:
     )
     row = await store.get_turn("t2")
     assert row is not None and row["status"] == "completed"
-    # 入口步骤不重跑：从断开步骤起
+    # The entry step is not rerun: starting from the disconnected step
     assert [step for step, _ in runner.prompts] == ["b", "c"]
     prompt = runner.prompts[0][1]
     assert "# 用户输入\n新的答案" in prompt
     assert "# 上一步骤输出\nA 的输出" in prompt
-    # 断开步骤之后的路径照常推进（来源 job 输出换成上一步的输出）
+    # The path after the disconnected step advances as usual (the source job's output becomes the previous step's output)
     assert "# 上一步骤输出\nB 的输出" in runner.prompts[1][1]
-    # 新 turn 的 job 从 seq 1 重新记
+    # The new turn's jobs are numbered from seq 1 again
     jobs = await store.list_jobs_by_turn("t2")
     assert [(job["step_id"], job["seq"]) for job in jobs] == [("b", 1), ("c", 2)]
 
 
 @pytest.mark.asyncio
 async def test_engine_resume_entry_step_omits_previous_output(store) -> None:
-    """断开步骤是入口步骤：「上一步骤输出」段整段省略。"""
+    """The disconnected step is the entry step: the "previous step output" section is omitted entirely."""
     await make_session(store)
     template = make_template()
     prev = await make_turn(store, "t1", template=template)
@@ -604,7 +608,7 @@ async def test_engine_resume_entry_step_omits_previous_output(store) -> None:
 
 @pytest.mark.asyncio
 async def test_engine_resume_inherits_artifact_and_accumulates_append(store) -> None:
-    """产物跨 turn 继承；append 的累积范围是本接续链内（链上连续累积）。"""
+    """Artifacts are inherited across turns; the append accumulation scope is within this resume chain (consecutive accumulation on the chain)."""
     await make_session(store)
     template = make_template(
         steps={
@@ -656,15 +660,15 @@ async def test_engine_resume_inherits_artifact_and_accumulates_append(store) -> 
         default_provider="fake",
         resume_plan=plan,
     )
-    # 断开步骤拿到链上继承的产物值
+    # The disconnected step receives the artifact value inherited from the chain
     assert "## plan\nA 的产出" in runner.prompts[0][1]
-    # append 在链上连续累积（新 turn 的产物行 = 上一环的值 + 本次产出）
+    # append accumulates consecutively on the chain (the new turn's artifact row = the previous link's value + this run's output)
     row = await store.get_artifact("t2", "plan")
     assert row is not None
     assert row["content"] == "A 的产出\n\n---\n\nB 的产出"
 
 
-# ---- 汇聚断点的多来源重建（§4.4 #21；进入边界切分） ----
+# ---- Multi-source rebuild at convergence breakpoints (§4.4 #21; entering-boundary split) ----
 
 
 async def add_activation(
@@ -677,8 +681,8 @@ async def add_activation(
     target_step_id: str,
     state: str,
 ) -> None:
-    """登记一条激活行（直接插入，测试构造用）。"""
-    await store._conn.execute(  # noqa: SLF001 - 测试直连：构造激活登记行
+    """Register an activation row (direct insert, for test construction)."""
+    await store._conn.execute(  # noqa: SLF001 - test direct access: builds an activation registry row
         "INSERT INTO job_activations(turn_id, seq, wave_seq, source_job_id,"
         " target_step_id, state, created_at) VALUES (?, ?, ?, ?, ?, ?, ?)",
         (turn_id, seq, wave_seq, source_job_id, target_step_id, state, now_ts()),
@@ -688,8 +692,8 @@ async def add_activation(
 
 @pytest.mark.asyncio
 async def test_entering_upstream_sources_take_latest_entering_round(store) -> None:
-    """汇聚步骤多次进入时只取最近一轮进入的到达（进入边界切分），
-    历史到达不再重复渲染。"""
+    """When a convergence step is entered multiple times, only the arrivals of the most recent entering
+    round are taken (the entering-boundary split); historical arrivals are not rendered again."""
     await make_session(store)
     await make_turn(store, "t1")
     job1 = await add_job(store, "t1", step_id="x", seq=1, texts=["第一轮 X"])
@@ -718,8 +722,9 @@ async def test_entering_upstream_sources_take_latest_entering_round(store) -> No
 
 @pytest.mark.asyncio
 async def test_decide_resume_rebuilds_join_arrivals_from_pending_activations(store) -> None:
-    """汇聚步骤的 pending 激活恢复渲染路径（R3）：断开步骤是汇聚步骤时，
-    「上一步骤输出」按激活登记重建多来源（登记顺序、completed 到达）。"""
+    """The pending-activation recovery rendering path for a convergence step (R3): when the disconnected step
+    is a convergence step, the "previous step output" rebuilds the multi-source view from the activation
+    registry (registration order, completed arrivals)."""
     await make_session(store)
     template = make_template(
         final_response={"artifact": "out"},
@@ -744,7 +749,7 @@ async def test_decide_resume_rebuilds_join_arrivals_from_pending_activations(sto
     )
     prev = await make_turn(store, "t1", template=template)
     job_brief = await add_job(store, "t1", step_id="brief", texts=["任务书全文"])
-    # 激活登记：plan_a / plan_b 两条 pending（分支间隙中断，judge 尚无到达）
+    # Activation registry: two pending rows for plan_a / plan_b (interrupted in the branch gap, judge has no arrivals yet)
     await store.record_transition_with_activations(
         turn_id="t1",
         from_job_id=job_brief,
@@ -775,14 +780,15 @@ async def test_decide_resume_rebuilds_join_arrivals_from_pending_activations(sto
     plan, reason = await decide_resume(store, template=template, prev_turn=prev, new_turn_id="t2")
     assert plan is not None, reason
     assert plan.start_step == "plan_a"
-    # 汇聚断点场景沿用既有断开步骤（plan_a 单到达）口径：单来源转 prev_output
+    # The convergence-breakpoint scenario follows the existing disconnected-step definition (plan_a's single arrival): a single source becomes prev_output
     assert plan.prev_output == "任务书全文"
 
 
 @pytest.mark.asyncio
 async def test_entering_upstream_sources_renders_pending_join_arrivals(store) -> None:
-    """汇聚步骤自身的 pending 激活恢复渲染路径（R3）：指向汇聚步骤的两条
-    pending 激活（同轮、来源各一）按登记重建多来源。"""
+    """The pending-activation recovery rendering path of the convergence step itself (R3): two pending
+    activations pointing at the convergence step (same wave, one per source) rebuild the multi-source view
+    in registration order."""
     await make_session(store)
     template = make_template()
     _ = template

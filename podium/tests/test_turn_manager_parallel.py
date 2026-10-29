@@ -129,7 +129,9 @@ async def test_cancel_multicasts_to_all_contexts(env) -> None:
     manager.adopt_job_context(branch_b)
     via = await manager.cancel(branch_a)
     assert handle.user_cancel_requested is True
-    assert via == "command"  # the branch with a connection takes the command path (highest priority)
+    assert (
+        via == "command"
+    )  # the branch with a connection takes the command path (highest priority)
     assert branch_a.connection.sent[0]["cmd"] == "cancel_turn"
     assert branch_b.process.killed is True  # the branch without a connection falls back to SIGTERM
 

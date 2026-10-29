@@ -442,7 +442,10 @@ async def _submit_agent_answer(
             request["delivered"] = True
     else:
         # The WS is down: the answer is stored in the context and resent after baton reconnects
-        logger.warning("turn %s human answer cannot be delivered yet (no active connection), resending after reconnect", turn_id)
+        logger.warning(
+            "turn %s human answer cannot be delivered yet (no active connection), resending after reconnect",
+            turn_id,
+        )
     return web.json_response({"job_id": job["job_id"], "status": "running"}, status=202)
 
 

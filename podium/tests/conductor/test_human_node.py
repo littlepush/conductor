@@ -1,8 +1,10 @@
-"""human 人工确认节点引擎矩阵（WBS C5；设计文档 §4.10）。
+"""Engine matrix for the human confirmation node (WBS C5; design doc §4.10).
 
-覆盖：等待态（job waiting_human、turn running、不 spawn）、提交（契约值 =
-verdict、物化消息取值、转移路由）、自由文本 + 判断步骤组合、超时 → cancelled
-路由、turn 级超时打在等待上、artifact / final_response 从人工输入取值。
+Coverage: the waiting state (job waiting_human, turn running, no spawn),
+submission (contract value = verdict, materialized message values, transition
+routing), the free-text + judge-step combination, timeout -> cancelled
+routing, the turn-level deadline firing during a wait, and artifact /
+final_response taking their values from the human input.
 """
 
 from __future__ import annotations
@@ -66,13 +68,13 @@ async def make_turn(store: Store, turn_id: str, *, status: str = "running") -> N
 
 
 async def wait_for_waiting(store: Store, turn_id: str) -> dict:
-    """轮询等待 human job 进入 waiting_human（引擎异步推进）。"""
+    """Poll until the human job enters waiting_human (the engine advances asynchronously)."""
     for _ in range(200):
         job = await store.get_waiting_human_job(turn_id)
         if job is not None:
             return job
         await asyncio.sleep(0.02)
-    raise AssertionError("human job 未进入 waiting_human")
+    raise AssertionError("the human job did not enter waiting_human")
 
 
 async def run_engine(
@@ -98,9 +100,9 @@ async def run_engine(
 async def materialize_submission(
     store: Store, turn_id: str, *, text: str, verdict: str | None, contract: dict | None
 ) -> str:
-    """复刻提交端点的落定动作：job completed + 人工消息物化。返回 job_id。"""
+    """Replicate the submission endpoint's settling actions: job completed + the human message materialized. Returns the job_id."""
     job = await store.get_waiting_human_job(turn_id)
-    assert job is not None, "human job 应处于 waiting_human"
+    assert job is not None, "the human job should be waiting_human"
     output_json = None
     if contract is not None and verdict is not None:
         output_json = json.dumps({str(contract["name"]): verdict}, ensure_ascii=False)
@@ -128,16 +130,16 @@ async def wait_terminal(store: Store, turn_id: str) -> dict:
         if row is not None and row["status"] not in ("pending", "running"):
             return row
         await asyncio.sleep(0.02)
-    raise AssertionError("turn 未在期限内进入终态")
+    raise AssertionError("the turn did not reach a terminal state in time")
 
 
-# ---- 等待 → 提交 → 完成 ----
+# ---- Wait -> submit -> complete ----
 
 
 @pytest.mark.asyncio
 async def test_declared_wait_fills_waiting_request(store) -> None:
-    """declared 等待写入 waiting_request_json：title = 步骤 config 摘要、
-    options = marker 枚举（api.md §4.2d/§4.2f 契约；U9 缺陷归位）。"""
+    """The declared wait writes waiting_request_json: title = the step config summary,
+    options = the marker enum (api.md §4.2d/§4.2f contract; U9 defect put back in place)."""
     turn_id = new_turn_id()
     await make_turn(store, turn_id)
     template = gate_template()
@@ -145,10 +147,10 @@ async def test_declared_wait_fills_waiting_request(store) -> None:
     job = await wait_for_waiting(store, turn_id)
     payload = json.loads(job["waiting_request_json"])
     assert payload["kind"] == "verdict"
-    assert payload["title"] == "等待人工确认"  # 步骤 config 摘要
+    assert payload["title"] == "等待人工确认"  # step config summary
     assert payload["description"] == ""
-    assert payload["options"] == ["通过", "驳回"]  # marker pattern 枚举
-    # 对外呈现（job 帧 / jobs API 同源）：四字段对象，不带 request_id
+    assert payload["options"] == ["通过", "驳回"]  # the marker pattern enum
+    # External presentation (job frames / jobs API share the same source): a four-field object without request_id
     from podium.serializers import job_to_api
 
     api = job_to_api(job)
@@ -158,7 +160,7 @@ async def test_declared_wait_fills_waiting_request(store) -> None:
         "description": "",
         "options": ["通过", "驳回"],
     }
-    # 正常提交收尾，不留悬挂任务
+    # A normal submission wraps up without leaving a dangling task
     job_id = await materialize_submission(
         store,
         turn_id,
@@ -175,8 +177,8 @@ async def test_declared_wait_fills_waiting_request(store) -> None:
 
 @pytest.mark.asyncio
 async def test_declared_wait_without_contract_is_free_text(store) -> None:
-    """未声明 marker 契约的 human 步骤：kind = "input"、options 为空，
-    客户端渲染纯文本提交（verdict 仍不允许提交，端点校验不变）。"""
+    """A human step without a declared marker contract: kind = "input", empty options,
+    the client renders a plain-text submission (verdict is still not accepted — endpoint validation unchanged)."""
     turn_id = new_turn_id()
     await make_turn(store, turn_id)
     template = gate_template(
@@ -201,7 +203,7 @@ async def test_declared_wait_without_contract_is_free_text(store) -> None:
 
 @pytest.mark.asyncio
 async def test_human_wait_submit_complete(store) -> None:
-    """等待 → 提交 → completed：契约值 = verdict、物化消息、转移放行。"""
+    """Wait -> submit -> completed: contract value = verdict, materialized message, transition lets through."""
     turn_id = new_turn_id()
     await make_turn(store, turn_id)
     template = gate_template()
@@ -209,7 +211,7 @@ async def test_human_wait_submit_complete(store) -> None:
     job = await wait_for_waiting(store, turn_id)
     assert job["status"] == "waiting_human"
     row = await store.get_turn(turn_id)
-    assert row["status"] == "running"  # turn 保持 running（会话占用语义）
+    assert row["status"] == "running"  # the turn stays running (the session-busy semantics)
     job_id = await materialize_submission(
         store,
         turn_id,
@@ -221,7 +223,7 @@ async def test_human_wait_submit_complete(store) -> None:
     await asyncio.wait_for(task, timeout=5)
     row = await store.get_turn(turn_id)
     assert row["status"] == "completed"
-    assert row["response_text"] == "同意发布"  # 缺省回复 = human 物化消息
+    assert row["response_text"] == "同意发布"  # default reply = the human materialized message
     jobs = await store.list_jobs_by_turn(turn_id)
     assert jobs[0]["status"] == "completed"
     assert jobs[0]["job_id"] == job_id
@@ -234,12 +236,12 @@ async def test_human_wait_submit_complete(store) -> None:
         assert await cursor.fetchall() == [(0, None)]
 
 
-# ---- 自由文本 + 判断步骤组合 ----
+# ---- Free text + judge-step combination ----
 
 
 @pytest.mark.asyncio
 async def test_human_free_text_then_judge_step(store) -> None:
-    """自由文本（无契约）→ 判断步骤（marker 契约）→ 分支路由。"""
+    """Free text (no contract) -> judge step (marker contract) -> branch routing."""
     turn_id = new_turn_id()
     await make_turn(store, turn_id)
     scripts = {"judge": (["判断：通过\nVERDICT: 通过"], "completed")}
@@ -264,7 +266,7 @@ async def test_human_free_text_then_judge_step(store) -> None:
                 await store.update_job(ctx.job_id, status=status, finished_at=now_ts())
             from podium.conductor.jobs import JobOutcome
 
-            # 契约提取由 runner 循环触发（与真实 JobRunner 一致）
+            # Contract extraction is triggered by the runner loop (consistent with the real JobRunner)
             if retry_decider is not None:
                 await retry_decider(ctx)
             return JobOutcome(status=status)
@@ -295,7 +297,7 @@ async def test_human_free_text_then_judge_step(store) -> None:
     row = await wait_terminal(store, turn_id)
     assert row["status"] == "completed"
     assert row["response_text"] == "判断：通过\nVERDICT: 通过"
-    # 判断步骤的「上一步骤输出」= 人工意见全文
+    # The judge step's "previous step output" = the full human opinion text
     jobs = await store.list_jobs_by_turn(turn_id)
     assert [(j["step_id"], j["status"]) for j in jobs] == [
         ("note", "completed"),
@@ -305,7 +307,7 @@ async def test_human_free_text_then_judge_step(store) -> None:
 
 @pytest.mark.asyncio
 async def test_human_step_timeout_routes_cancelled(store) -> None:
-    """步骤超时无人提交 → job cancelled → status 条件路由（§4.10.3）。"""
+    """Step timeout with no submission -> job cancelled -> status condition routing (§4.10.3)."""
     turn_id = new_turn_id()
     await make_turn(store, turn_id)
     template = gate_template(
@@ -322,8 +324,8 @@ async def test_human_step_timeout_routes_cancelled(store) -> None:
     task, _ = await run_engine(store, template, turn_id)
     await asyncio.wait_for(task, timeout=5)
     row = await wait_terminal(store, turn_id)
-    # 超时收口为 cancelled 的 job 经 status 条件路由 to=None：turn 成功收尾
-    # （转人工/降级分支的正常形态）
+    # The job wrapped up as cancelled on timeout and routed to to=None via the status condition: the turn completes successfully
+    # (the normal shape of a to-human / degraded branch)
     assert row["status"] == "completed"
     jobs = await store.list_jobs_by_turn(turn_id)
     assert jobs[0]["status"] == "cancelled"
@@ -331,7 +333,7 @@ async def test_human_step_timeout_routes_cancelled(store) -> None:
 
 @pytest.mark.asyncio
 async def test_turn_deadline_covers_human_wait(store) -> None:
-    """turn 级超时对 waiting_human 照常生效：failed(turn_timeout)（§4.10.3）。"""
+    """The turn-level deadline applies during waiting_human as usual: failed(turn_timeout) (§4.10.3)."""
     turn_id = new_turn_id()
     await make_turn(store, turn_id)
     template = gate_template(timeout_seconds=0.2)
@@ -346,7 +348,7 @@ async def test_turn_deadline_covers_human_wait(store) -> None:
 
 @pytest.mark.asyncio
 async def test_human_artifact_and_final_response(store) -> None:
-    """人工输入写入 artifact 并可作 final_response（§4.10.3 取值统一）。"""
+    """Human input is written into the artifact and can serve as final_response (§4.10.3 unified value sourcing)."""
     turn_id = new_turn_id()
     await make_turn(store, turn_id)
     template = gate_template(
@@ -378,19 +380,19 @@ async def test_human_artifact_and_final_response(store) -> None:
     assert row["response_text"] == "确认内容全文"
 
 
-# ---- C5 审查修复回归 ----
+# ---- C5 review-fix regressions ----
 
 
 @pytest.mark.asyncio
 async def test_cancel_during_human_wait(store) -> None:
-    """等待期取消（§4.10.3）：cancel 哨兵唤醒 → job cancelled → turn cancelled。"""
+    """Cancel during the wait (§4.10.3): the cancel sentinel wakes it -> job cancelled -> turn cancelled."""
     turn_id = new_turn_id()
     await make_turn(store, turn_id)
     handle = OrchestrationHandle()
     template = gate_template()
     task, engine = await run_engine(store, template, turn_id, handle=handle)
     await wait_for_waiting(store, turn_id)
-    # 模拟 TurnManager.cancel 的两步：置位标记 + 哨兵唤醒
+    # Simulate the two steps of TurnManager.cancel: set the flag + wake the sentinel
     handle.user_cancel_requested = True
     assert engine.cancel_human_wait(turn_id) is True
     await asyncio.wait_for(task, timeout=5)
@@ -403,8 +405,9 @@ async def test_cancel_during_human_wait(store) -> None:
 
 @pytest.mark.asyncio
 async def test_submit_wins_race_over_timeout(store) -> None:
-    """超时与提交并发竞态：提交已落定（completed）时守卫式取消不生效，
-    job 保持 completed、引擎按提交结果继续（忽略超时标记）。"""
+    """The timeout vs submission race: when the submission has already settled (completed), the guarded
+    cancel does not take effect — the job stays completed and the engine continues per the submission
+    (ignoring the timeout flag)."""
     turn_id = new_turn_id()
     await make_turn(store, turn_id)
     template = gate_template(
@@ -420,14 +423,14 @@ async def test_submit_wins_race_over_timeout(store) -> None:
     )
     task, engine = await run_engine(store, template, turn_id)
     job = await wait_for_waiting(store, turn_id)
-    # 提交先落定（complete），resolve 刻意延后到超时触发之后——
-    # 复刻「超时与提交并发」：超时分支的守卫式取消必须不生效
+    # The submission settles first (complete); resolve is deliberately delayed until after the timeout fires —
+    # replicating "timeout racing submission": the guarded cancel in the timeout branch must not take effect
     await store.complete_human_job(
         job["job_id"],
         output_json=json.dumps({"verdict": "通过"}, ensure_ascii=False),
         finished_at=now_ts(),
     )
-    await asyncio.sleep(0.3)  # 越过 0.15s 超时点
+    await asyncio.sleep(0.3)  # pass the 0.15s timeout point
     await store.insert_message(
         turn_id=turn_id,
         session_id="cs_h",
@@ -445,20 +448,20 @@ async def test_submit_wins_race_over_timeout(store) -> None:
     row = await wait_terminal(store, turn_id)
     assert row["status"] == "completed"
     jobs = await store.list_jobs_by_turn(turn_id)
-    assert jobs[0]["status"] == "completed"  # 未被超时覆盖回 cancelled
+    assert jobs[0]["status"] == "completed"  # not overwritten back to cancelled by the timeout
     assert json.loads(jobs[0]["output_json"]) == {"verdict": "通过"}
 
 
 @pytest.mark.asyncio
 async def test_cancel_after_submission_completed_wins(store) -> None:
-    """取消哨兵唤醒时提交已落定：守卫不生效，按 completed 继续。"""
+    """When the cancel sentinel wakes after the submission has settled: the guard does not take effect and it continues per completed."""
     turn_id = new_turn_id()
     await make_turn(store, turn_id)
     template = gate_template()
     task, engine = await run_engine(store, template, turn_id)
     job = await wait_for_waiting(store, turn_id)
-    # 提交落定（completed）+ 物化消息，但不 resolve——模拟取消与提交竞态中
-    # 取消侧先唤醒（None 哨兵）
+    # Submission settled (completed) + materialized message, but not resolved — simulating a cancel-vs-submit
+    # race where the cancel side wakes first (the None sentinel)
     await store.complete_human_job(
         job["job_id"],
         output_json=json.dumps({"verdict": "通过"}, ensure_ascii=False),
@@ -476,10 +479,10 @@ async def test_cancel_after_submission_completed_wins(store) -> None:
         ended_at=now_ts(),
         job_id=job["job_id"],
     )
-    assert engine.cancel_human_wait(turn_id) is True  # None 哨兵唤醒
+    assert engine.cancel_human_wait(turn_id) is True  # the None sentinel wakes
     await asyncio.wait_for(task, timeout=5)
     row = await wait_terminal(store, turn_id)
-    # 提交已落定：守卫不生效 → 按 completed 继续（转移放行）
+    # The submission has settled: the guard does not take effect -> continues per completed (transition lets through)
     assert row["status"] == "completed"
     jobs = await store.list_jobs_by_turn(turn_id)
     assert jobs[0]["status"] == "completed"

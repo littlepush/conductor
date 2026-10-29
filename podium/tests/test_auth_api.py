@@ -37,7 +37,9 @@ async def test_no_credentials_all_pass(podium_config) -> None:
         async with session.get(f"{pod.base_url}/api/sessions") as resp:
             assert resp.status == 200
         async with session.post(f"{pod.base_url}/api/sessions", json={}) as resp:
-            assert resp.status == 400  # parameter validation error, not 401 (the request reached the business layer)
+            assert (
+                resp.status == 400
+            )  # parameter validation error, not 401 (the request reached the business layer)
 
 
 @pytest.mark.asyncio
@@ -67,7 +69,10 @@ async def test_health_never_authenticated(podium_config) -> None:
         ({"headers": {"Authorization": "Bearer wrong"}}, 401),  # Bearer wrong
         ({"headers": {"Authorization": "Basic !not-base64!"}}, 401),  # Basic malformed
         ({}, 401),  # no credentials
-        ({"params": {"token": TOKEN}}, 200),  # ?token= query parameter (same origin as the WebSocket case)
+        (
+            {"params": {"token": TOKEN}},
+            200,
+        ),  # ?token= query parameter (same origin as the WebSocket case)
         ({"params": {"token": "wrong"}}, 401),  # ?token= wrong
     ],
 )
@@ -152,4 +157,6 @@ async def test_internal_endpoints_unaffected_by_external_credentials(podium_conf
                 assert resp.status == 401
             # turn token -> admitted
             async with session.get(url, headers={"Authorization": f"Bearer {ctx.token}"}) as resp:
-                assert resp.status == 404  # auth passed (the business layer finds no binding -> 404)
+                assert (
+                    resp.status == 404
+                )  # auth passed (the business layer finds no binding -> 404)

@@ -1,10 +1,14 @@
-"""拼接器与 formatter 提示词生成测试（设计文档 §4.1 / §4.4.3 / §10 C0）。
+"""Assembler and formatter prompt generation tests (design doc §4.1 / §4.4.3 / §10 C0).
 
-覆盖：四段取值与固定标题、入口步骤省略第二段、无 extra_inputs 省略第三段、
-第四段多 key 按声明顺序渲染 content 全文、上一步骤输出逐字带入（含格式修复
-重跑后取重跑后消息的取值口径由引擎保证，这里断言拼接逐字保真）、1 MiB 超限
-失败（prompt_assembly_error）、formatter 提示词权威原文逐字断言、instruction
-省略行、五种类型的结构说明文本。
+Coverage: the four sections' values and fixed headings, the entry step omitting
+the second section, no extra_inputs omitting the third section, multiple keys
+of the fourth section rendered in declaration order with the full content, the
+previous step output carried in verbatim (the value-sourcing definition —
+taking the final message of the rerun after a format-retry rerun — is
+guaranteed by the engine; this test only asserts the assembler passes the given
+text through verbatim), the 1 MiB oversize failure (prompt_assembly_error),
+the authoritative formatter prompt text asserted verbatim, the omitted
+instruction line, and the structure description text of the five types.
 """
 
 from __future__ import annotations
@@ -23,7 +27,7 @@ CONFIG = "请审查上述需求并给出修改方案"
 
 
 def test_full_four_sections_exact_layout() -> None:
-    """四段全量：标题固定、段间空行、内容逐字。"""
+    """All four sections: fixed headings, blank lines between sections, verbatim content."""
     prompt = render_step_prompt(
         user_input=USER_INPUT,
         config=CONFIG,
@@ -47,23 +51,23 @@ def test_full_four_sections_exact_layout() -> None:
 
 
 def test_entry_step_omits_previous_output() -> None:
-    """入口步骤没有来源 job：第二段整段省略（不留空标题）。"""
+    """The entry step has no source job: the second section is omitted entirely (no dangling heading)."""
     prompt = render_step_prompt(user_input=USER_INPUT, config=CONFIG)
     assert prompt == f"# 用户输入\n{USER_INPUT}\n\n# 你要做的事情\n{CONFIG}"
     assert "上一步骤输出" not in prompt
 
 
 def test_no_extra_inputs_omits_third_section() -> None:
-    """无 extra_inputs 声明：第三段整段省略。"""
+    """Without an extra_inputs declaration: the third section is omitted entirely."""
     prompt = render_step_prompt(user_input=USER_INPUT, config=CONFIG, previous_output="x")
     assert "额外补充的信息" not in prompt
-    # 显式空列表同样省略
+    # An explicit empty list is omitted as well
     prompt2 = render_step_prompt(user_input=USER_INPUT, config=CONFIG, extra_inputs=[])
     assert "额外补充的信息" not in prompt2
 
 
 def test_extra_inputs_multiple_keys_in_declared_order() -> None:
-    """第四段多 key 按声明顺序排列，每个 key 一个 ## 子标题，渲染 content 全文。"""
+    """Multiple keys of the fourth section are ordered by declaration, each key getting one ## subheading, rendering the full content."""
     prompt = render_step_prompt(
         user_input=USER_INPUT,
         config=CONFIG,
@@ -78,20 +82,24 @@ def test_extra_inputs_multiple_keys_in_declared_order() -> None:
 
 
 def test_previous_output_verbatim() -> None:
-    """上一步骤输出逐字保真。
+    """The previous step output is carried in verbatim.
 
-    取值口径（取触发转移的来源 job 的最终消息全文；格式修复重跑后取重跑后的
-    最终消息）由引擎在 C3 阶段实现；本测试只覆盖 renderer 对传入文本的逐字
-    透传。"""
+    The value-sourcing definition (take the full final message of the source job
+    that triggered the transition; after a format-retry rerun, take the rerun's
+    final message) is implemented by the engine in the C3 phase; this test only
+    covers the renderer passing the given text through verbatim.
+    """
     final_message = "审查结论：需修改\n\nVERDICT: 需修改"
     prompt = render_step_prompt(user_input=USER_INPUT, config=CONFIG, previous_output=final_message)
     assert final_message in prompt
 
 
 def test_oversize_prompt_names_offending_section() -> None:
-    """拼接结果超过 1 MiB → PromptAssemblyError，错误信息定位超限的段与体积。"""
-    big = "字" * (1024 * 1024)  # 1 MiB 的内容本体已超限（还有标题与空行）
-    # 单段超限：错误信息含该段名（用户输入 / 你要做的事情）与体积
+    """An assembled prompt over 1 MiB -> PromptAssemblyError whose message locates the oversize section and its size."""
+    big = "字" * (
+        1024 * 1024
+    )  # a 1 MiB body alone is already over the limit (headings and blank lines add more)
+    # A single oversize section: the message contains that section's name (用户输入 / 你要做的事情) and its size
     with pytest.raises(PromptAssemblyError) as exc_info:
         render_step_prompt(user_input=big, config=CONFIG)
     assert "用户输入" in exc_info.value.message
@@ -102,28 +110,30 @@ def test_oversize_prompt_names_offending_section() -> None:
     with pytest.raises(PromptAssemblyError) as exc_info:
         render_step_prompt(user_input="x", config="c", previous_output=big)
     assert "上一步骤输出" in exc_info.value.message
-    # formatter 提示词超限同样定位到段（待格式化的原始内容）
+    # A formatter prompt over the limit also locates the section (the raw content to format)
     with pytest.raises(PromptAssemblyError) as exc_info:
         render_formatter_prompt(response_text=big, format_spec={"type": "boolean"})
     assert "待格式化的原始内容" in exc_info.value.message
-    # 各段都在限内但总体积超限：报整体超限并给出最大段
+    # Each section within the limit but the total over: reports the overall oversize and names the largest section
     head = "字" * (400 * 1024)
     with pytest.raises(PromptAssemblyError) as exc_info:
         render_step_prompt(user_input=head, config=head, previous_output=head)
     assert "整体" in exc_info.value.message or "总体积" in exc_info.value.message
-    assert "上一步骤输出" in exc_info.value.message  # 三段等大，取其一即含段名
-    # 恰好不超限的边界：1 MiB 以内正常返回
+    assert (
+        "上一步骤输出" in exc_info.value.message
+    )  # the three sections are equal; any one of them is named
+    # The exact boundary under the limit: within 1 MiB returns normally
     ok = render_step_prompt(user_input="字" * 1000, config="c")
     assert len(ok.encode("utf-8")) <= 1024 * 1024
 
 
-# ---- formatter 提示词 ----
+# ---- Formatter prompt ----
 
 RESPONSE = "这是步骤的原始输出全文。"
 
 
 def test_formatter_prompt_verbatim_with_instruction() -> None:
-    """formatter 提示词权威原文逐字断言（含 instruction 行）。"""
+    """The authoritative formatter prompt text asserted verbatim (including the instruction line)."""
     spec = {
         "type": "enum",
         "values": ["通过", "需修改"],
@@ -145,7 +155,7 @@ def test_formatter_prompt_verbatim_with_instruction() -> None:
 
 
 def test_formatter_prompt_omits_instruction_line() -> None:
-    """instruction 缺省 / 空白：该行整行省略。"""
+    """instruction missing / blank: the whole line is omitted."""
     for spec in ({"type": "boolean"}, {"type": "string", "instruction": "  "}):
         prompt = render_formatter_prompt(response_text=RESPONSE, format_spec=spec)
         assert "整理为「格式化要求」所描述的结果。\n你的输出" in prompt
@@ -153,7 +163,7 @@ def test_formatter_prompt_omits_instruction_line() -> None:
 
 
 def test_structure_description_five_types() -> None:
-    """五种类型的结构说明文本（逐类型生成规则）。"""
+    """The structure description text of the five types (per-type generation rules)."""
     assert describe_format_schema({"type": "number"}) == "一个数字"
     assert (
         describe_format_schema({"type": "number", "min": 0, "max": 100})
@@ -192,11 +202,11 @@ def test_formatter_prompt_oversize_fails() -> None:
         render_formatter_prompt(response_text="字" * (1024 * 1024), format_spec={"type": "boolean"})
 
 
-# ---- C6：编排切换桥接段 ----
+# ---- C6: orchestration-switch bridge sections ----
 
 
 def test_bridge_sections_with_prev_response() -> None:
-    """桥接段权威格式逐字断言（含上一轮结果 + 背景说明 + 历史查询指引）。"""
+    """The bridge sections' authoritative format asserted verbatim (including the previous result + background note + history query hint)."""
     from podium.conductor.renderer import render_bridge_sections
 
     assert render_bridge_sections(
@@ -211,7 +221,7 @@ def test_bridge_sections_with_prev_response() -> None:
 
 
 def test_bridge_sections_omits_empty_result() -> None:
-    """上一轮结果为空（失败 / 中断终态）：结果段整段省略，仅背景说明。"""
+    """An empty previous result (failed / interrupted terminal): the result section is omitted entirely, leaving only the background note."""
     from podium.conductor.renderer import render_bridge_sections
 
     assert render_bridge_sections(
@@ -224,7 +234,7 @@ def test_bridge_sections_omits_empty_result() -> None:
 
 
 def test_sugared_single_prompt_layout() -> None:
-    """糖化 single 桥接 prompt：用户输入 + 上一轮任务的结果 + 背景说明（无 config 段）。"""
+    """The sugared single bridge prompt: user input + the previous turn's result + the background note (no config section)."""
     from podium.conductor.renderer import render_sugared_single_prompt
 
     assert render_sugared_single_prompt(
@@ -241,7 +251,7 @@ def test_sugared_single_prompt_layout() -> None:
 
 
 def test_step_prompt_bridge_inserted_after_user_input() -> None:
-    """编排入口桥接：桥接段插在「用户输入」之后、「上一步骤输出 / 额外补充」之前。"""
+    """Orchestrated entry bridging: the bridge sections are inserted after "用户输入" and before "上一步骤输出 / 额外补充"."""
     prompt = render_step_prompt(
         user_input="编排输入",
         config="做 A",
@@ -254,12 +264,12 @@ def test_step_prompt_bridge_inserted_after_user_input() -> None:
     )
 
 
-# ---- 多来源第二段（编排汇聚 T1） ----
+# ---- Multi-source second section (orchestration convergence T1) ----
 
 
 def test_multi_source_upstream_section() -> None:
-    """到达来源大于 1：第二段标题「上游步骤输出」，按到达顺序每来源一个
-    ## <步骤名> 小节（与第三段多 key 排版一致）。"""
+    """More than one arrival source: the second section's heading is "上游步骤输出", with one
+    ## <step name> subsection per source in arrival order (the same layout as the multi-key third section)."""
     prompt = render_step_prompt(
         user_input=USER_INPUT,
         config=CONFIG,
@@ -279,13 +289,13 @@ def test_multi_source_upstream_section() -> None:
         "# 你要做的事情\n"
         f"{CONFIG}"
     )
-    # 到达顺序即小节顺序
+    # Arrival order is the subsection order
     assert prompt.index("## research") < prompt.index("## draft")
 
 
 def test_single_source_keeps_legacy_format() -> None:
-    """来源等于 1：保持现状格式（标题「上一步骤输出」+ 全文，无小节），
-    与存量模板字节级一致；「上游步骤输出」标题不出现。"""
+    """Exactly one source: the current format is kept (the heading "上一步骤输出" + the full text, no subsections),
+    byte-identical with existing templates; the "上游步骤输出" heading does not appear."""
     legacy = render_step_prompt(
         user_input=USER_INPUT, config=CONFIG, previous_output="上一步的输出全文"
     )

@@ -1,15 +1,18 @@
-"""维度二接续（resume）的端到端测试（WBS P4；设计文档 §4.6 / §8）。
+"""End-to-end tests for dimension-two resume (WBS P4; design doc §4.6 / §8).
 
-覆盖：取消后接续、失败后接续、重启后接续、terminate→回答→接续全链路、
-`to:"failed"` 终止不可接续、断开步骤为入口步骤（上一步骤输出省略）、
-断开步骤为 human 步骤（重新等待）、模板快照不一致拒绝接续转 restart、
-声明的 key 无值转 restart、接续链预算跨多环累计、接续链超限转 restart、
-同模板槽位续接、append 产物链上连续累积。
+Coverage: resume after cancel, resume after failure, resume after restart, the full terminate -> answer -> resume
+chain, a `to:"failed"` termination not being resumable, the disconnected step being the entry step (the previous
+step output omitted), the disconnected step being a human step (re-waiting), a template-snapshot mismatch refusing
+the resume and falling back to restart, a declared key with no value falling back to restart, resume-chain budgets
+accumulating across multiple links, the resume chain beyond the limit falling back to restart, same-template slot
+continuation, and append artifacts accumulating consecutively on the chain.
 
-另含上一阶段（P3）遗留的一条：WS 断开期间提交答案 → 重连后补发。
+Also includes one leftover from the previous phase (P3): an answer submitted during a WS disconnect -> redelivered
+after the reconnect.
 
-断言口径与既有 e2e 一致：turn 终态 / jobs 序列 / 产物一律走 HTTP API；
-store 直查仅保留无 API 的场景（binding 表、转移审计表）。
+The assertion style matches the existing e2e: turn terminal states / job sequences / artifacts always go through the
+HTTP API; direct store queries are kept only for scenarios without an API (the bindings table, the transition audit
+table).
 """
 
 from __future__ import annotations
@@ -35,7 +38,7 @@ QUESTION_REQUEST = {
     "options": ["PostgreSQL", "MySQL"],
 }
 
-# 基本流水线：ask（入口）→ next；ask 失败即断开
+# The basic pipeline: ask (entry) -> next; ask failing means disconnected
 RESUME_PIPELINE = {
     "name": "resume-pipeline",
     "entry": "ask",
@@ -50,7 +53,7 @@ RESUME_PIPELINE = {
     ],
 }
 
-# 提问步骤不在入口：接续时「上一步骤输出」取进入它那条规则的来源 job 输出
+# The asking step is not at the entry: on resume, the "previous step output" takes the source job's output of the rule that entered it
 ASK_PIPELINE = {
     "name": "ask-pipeline",
     "entry": "prep",
@@ -67,7 +70,7 @@ ASK_PIPELINE = {
     ],
 }
 
-# 显式失败终止：to:"failed" 的规则不属于可接续范围
+# Explicit failed termination: to:"failed" rules are not within the resumable scope
 FAILED_PIPELINE = {
     "name": "failed-pipeline",
     "entry": "ask",
@@ -82,7 +85,7 @@ FAILED_PIPELINE = {
     ],
 }
 
-# 断开步骤是 human 步骤：接续后重新进入等待
+# The disconnected step is a human step: it re-enters waiting after the resume
 HUMAN_PIPELINE = {
     "name": "human-pipeline",
     "entry": "ask",
@@ -99,7 +102,7 @@ HUMAN_PIPELINE = {
     ],
 }
 
-# 断开步骤声明的 key 在链上没有值：接续条件不满足，转 restart
+# A key declared by the disconnected step has no value on the chain: the resume condition is not met, falling back to restart
 KEY_PIPELINE = {
     "name": "key-pipeline",
     "entry": "a",
@@ -116,7 +119,7 @@ KEY_PIPELINE = {
     ],
 }
 
-# 返工循环：循环预算跨接续链累计（review 失败 → 回到 work，额度用完为止）
+# The rework loop: the loop budget accumulates across the resume chain (review fails -> back to work, until the budget runs out)
 LOOP_PIPELINE = {
     "name": "loop-pipeline",
     "entry": "work",
@@ -134,7 +137,7 @@ LOOP_PIPELINE = {
     ],
 }
 
-# append 产物：累积范围是本接续链内（同一个写入步骤跨环再写一次）
+# The append artifact: the accumulation scope is within this resume chain (the same writer step writes once more across the links)
 APPEND_PIPELINE = {
     "name": "append-pipeline",
     "entry": "w",
@@ -155,7 +158,7 @@ APPEND_PIPELINE = {
     ],
 }
 
-# pause 等待：WS 断开期间提交答案 → 重连后补发
+# The pause wait: an answer submitted during a WS disconnect -> redelivered after the reconnect
 PAUSE_PIPELINE = {
     "name": "pause-pipeline",
     "entry": "ask",
@@ -235,7 +238,7 @@ async def get_artifacts(pod, session_id: str, turn_id: str) -> dict:
 async def wait_turn_terminal(
     pod, session_id: str, turn_id: str, timeout: float = TURN_TIMEOUT
 ) -> dict:
-    """轮询 turn 详情（HTTP API）直到终态，返回详情。"""
+    """Poll the turn detail (HTTP API) until a terminal state; returns the detail."""
     deadline = asyncio.get_running_loop().time() + timeout
     while asyncio.get_running_loop().time() < deadline:
         detail = await get_turn_detail(pod, session_id, turn_id)
@@ -248,7 +251,7 @@ async def wait_turn_terminal(
 async def wait_job_status(
     pod, session_id: str, turn_id: str, status: str, timeout: float = TURN_TIMEOUT
 ) -> dict:
-    """轮询 job 列表直到某个 job 到达指定状态。"""
+    """Poll the job list until a job reaches the given status."""
     deadline = asyncio.get_running_loop().time() + timeout
     while asyncio.get_running_loop().time() < deadline:
         for job in await get_jobs(pod, session_id, turn_id):
@@ -267,12 +270,12 @@ def write_scripts(script_dir: Path, scripts: dict[str, dict]) -> None:
 
 
 def read_prompt(prompt_dir: Path, slot: str) -> str:
-    """读某个槽位收到的 prompt 全文（fake baton 写在文件里）。"""
+    """Read the full prompt a slot received (written to a file by the fake baton)."""
     return (prompt_dir / f"{slot}.prompt.json").read_text(encoding="utf-8")
 
 
 async def wait_file(path: Path, timeout: float = 30.0) -> None:
-    """等某个文件出现（fake baton 写的标记）。"""
+    """Wait for a file to appear (a marker written by the fake baton)."""
     deadline = asyncio.get_running_loop().time() + timeout
     while asyncio.get_running_loop().time() < deadline:
         if path.exists():
@@ -281,7 +284,7 @@ async def wait_file(path: Path, timeout: float = 30.0) -> None:
     raise AssertionError(f"文件未在 {timeout}s 内出现：{path}")
 
 
-# 同模板槽位续接：接续前后同一个步骤用同一个对话槽位
+# Same-template slot continuation: the same step uses the same conversation slot before and after the resume
 SLOT_PIPELINE = {
     "name": "slot-pipeline",
     "entry": "a",
@@ -298,12 +301,12 @@ SLOT_PIPELINE = {
     ],
 }
 
-# ---- 取消后接续 ----
+# ---- Resume after cancel ----
 
 
 @pytest.mark.asyncio
 async def test_resume_after_cancel(podium_config, tmp_path) -> None:
-    """取消后接续：新 turn 从断开步骤（入口步骤）起跑，接续链可查。"""
+    """Resume after cancel: the new turn starts from the disconnected step (the entry step), and the resume chain is queryable."""
     script_dir = tmp_path / "orch-scripts"
     prompt_dir = tmp_path / "orch-prompts"
     write_scripts(
@@ -324,9 +327,9 @@ async def test_resume_after_cancel(podium_config, tmp_path) -> None:
         await create_template(pod, RESUME_PIPELINE)
         session_id = await make_session(pod.store, default_provider="fake")
         turn_id = await publish(pod, session_id, tmp_path, "resume-pipeline")
-        # 等 baton 收到 prompt（连接已建立，取消命令才送得到）
+        # Wait for baton to receive the prompt (the connection is established, so the cancel command can be delivered)
         await wait_file(prompt_dir / "ask.prompt.json")
-        # 取消：job 与 turn 都收尾为 cancelled
+        # Cancel: both the job and the turn wrap up as cancelled
         status, _ = await http_json(
             "POST", f"{pod.base_url}/api/sessions/{session_id}/turns/{turn_id}/cancel"
         )
@@ -335,27 +338,27 @@ async def test_resume_after_cancel(podium_config, tmp_path) -> None:
         assert detail["status"] == "cancelled"
         jobs = await get_jobs(pod, session_id, turn_id)
         assert jobs[0]["status"] == "cancelled"
-        # 用户新输入 → 接续
+        # The user's new input -> resume
         turn2 = await publish(pod, session_id, tmp_path, "resume-pipeline", text="再来一次")
         detail2 = await wait_turn_terminal(pod, session_id, turn2)
         assert detail2["status"] == "completed"
         assert detail2["response"] == "做完了"
-        # 接续链：新 turn 指向上一环 turn
+        # The resume chain: the new turn points at the previous turn
         assert detail2["resumed_from"] == turn_id
         assert detail["resumed_from"] is None
-        # 从断开步骤（入口步骤 ask）起跑
+        # Starting from the disconnected step (the entry step ask)
         jobs = await get_jobs(pod, session_id, turn2)
         assert [j["step_id"] for j in jobs] == ["ask", "next"]
         assert [j["seq"] for j in jobs] == [1, 2]
 
 
-# ---- 失败后接续 ----
+# ---- Resume after failure ----
 
 
 @pytest.mark.asyncio
 async def test_resume_after_failure(podium_config, tmp_path) -> None:
-    """失败后接续：从断开步骤起跑；断开步骤是入口步骤时「上一步骤输出」
-    整段省略。"""
+    """Resume after failure: starting from the disconnected step; when the disconnected step is the entry step, the
+    "previous step output" section is omitted entirely."""
     script_dir = tmp_path / "orch-scripts"
     prompt_dir = tmp_path / "orch-prompts"
     write_scripts(
@@ -387,20 +390,20 @@ async def test_resume_after_failure(podium_config, tmp_path) -> None:
         assert detail2["resumed_from"] == turn_id
         jobs = await get_jobs(pod, session_id, turn2)
         assert [j["step_id"] for j in jobs] == ["ask", "next"]
-        # 断开步骤是入口步骤：没有来源 job，「上一步骤输出」段整段省略
+        # The disconnected step is the entry step: there is no source job, and the "previous step output" section is omitted entirely
         prompt = read_prompt(prompt_dir, "ask")
         assert "上一步骤输出" not in prompt
         assert "用户输入" in prompt
         assert "再来一次" in prompt
 
 
-# ---- 重启后接续 ----
+# ---- Resume after restart ----
 
 
 @pytest.mark.asyncio
 async def test_resume_after_restart_incomplete(podium_config, tmp_path) -> None:
-    """重启后接续：重启恢复把未完成的 turn 置 incomplete（异常收尾的一种），
-    用户新输入从断开步骤接着跑。"""
+    """Resume after restart: the restart recovery marks unfinished turns as incomplete (a kind of abnormal wrap-up),
+    and the user's new input continues from the disconnected step."""
     script_dir = tmp_path / "orch-scripts"
     write_scripts(
         script_dir,
@@ -413,7 +416,7 @@ async def test_resume_after_restart_incomplete(podium_config, tmp_path) -> None:
     async with running_podium(podium_config, spawn_env={"ORCH_SCRIPT_DIR": str(script_dir)}) as pod:
         await create_template(pod, RESUME_PIPELINE)
         session_id = await make_session(pod.store, default_provider="fake")
-        # 模拟重启恢复后的库内状态：turn 与 job 置 incomplete
+        # Simulate the in-database state after restart recovery: the turn and the job are marked incomplete
         template_row = await pod.store.get_template("resume-pipeline")
         body = json.loads(template_row["body_json"])
         body["version"] = template_row["version"]
@@ -453,7 +456,7 @@ async def test_resume_after_restart_incomplete(podium_config, tmp_path) -> None:
         )
         await pod.store.update_turn(old_turn, status="incomplete", error_code="server_restarted")
         await pod.store.update_job(old_job, status="incomplete", error_code="server_restarted")
-        # 用户新输入 → 从断开步骤（ask）接续
+        # The user's new input -> resumes from the disconnected step (ask)
         turn_id = await publish(pod, session_id, tmp_path, "resume-pipeline", text="继续")
         detail = await wait_turn_terminal(pod, session_id, turn_id)
         assert detail["status"] == "completed"
@@ -462,12 +465,12 @@ async def test_resume_after_restart_incomplete(podium_config, tmp_path) -> None:
         assert [j["step_id"] for j in jobs] == ["ask", "next"]
 
 
-# ---- terminate → 回答 → 接续 ----
+# ---- terminate -> answer -> resume ----
 
 
 @pytest.mark.asyncio
 async def test_resume_after_human_request_terminate(podium_config, tmp_path) -> None:
-    """terminate 收尾后接续：用户回答作为新输入，新 turn 从提问步骤起跑。"""
+    """Resume after a terminate wrap-up: the user's answer is the new input, and the new turn starts from the asking step."""
     script_dir = tmp_path / "orch-scripts"
     write_scripts(
         script_dir,
@@ -489,11 +492,11 @@ async def test_resume_after_human_request_terminate(podium_config, tmp_path) -> 
         session_id = await make_session(pod.store, default_provider="fake")
         turn_id = await publish(pod, session_id, tmp_path, "resume-pipeline")
         detail = await wait_turn_terminal(pod, session_id, turn_id)
-        # 人工请求收尾：completed + stop_reason=human_request，回复是问题原文
+        # The human-request wrap-up: completed + stop_reason=human_request, and the reply is the question text
         assert detail["status"] == "completed"
         assert detail["stop_reason"] == "human_request"
         assert detail["response"] == "请确认数据库类型"
-        # 用户回答 → 接续
+        # The user's answer -> resume
         turn2 = await publish(pod, session_id, tmp_path, "resume-pipeline", text="用 PostgreSQL")
         detail2 = await wait_turn_terminal(pod, session_id, turn2)
         assert detail2["status"] == "completed"
@@ -504,8 +507,8 @@ async def test_resume_after_human_request_terminate(podium_config, tmp_path) -> 
 
 @pytest.mark.asyncio
 async def test_resume_terminate_does_not_carry_question_output(podium_config, tmp_path) -> None:
-    """提问步骤自己的输出（问题原文）不进入重跑拼接：「上一步骤输出」取的是
-    进入提问步骤那条规则的来源 job 输出。"""
+    """The asking step's own output (the question text) does not enter the rerun assembly: the "previous step output"
+    takes the source job's output of the rule that entered the asking step."""
     script_dir = tmp_path / "orch-scripts"
     prompt_dir = tmp_path / "orch-prompts"
     write_scripts(
@@ -540,7 +543,7 @@ async def test_resume_terminate_does_not_carry_question_output(podium_config, tm
         detail2 = await wait_turn_terminal(pod, session_id, turn2)
         assert detail2["status"] == "completed"
         assert detail2["resumed_from"] == turn_id
-        # 提问步骤在第二轮收到的 prompt：来源是 prep 的输出，不是问题原文
+        # The prompt the asking step receives in round 2: the source is prep's output, not the question text
         prompt = read_prompt(prompt_dir, "ask")
         assert "上一步骤输出" in prompt
         assert "准备完成" in prompt
@@ -548,12 +551,12 @@ async def test_resume_terminate_does_not_carry_question_output(podium_config, tm
         assert "用 PostgreSQL" in prompt
 
 
-# ---- to:"failed" 终止不可接续 ----
+# ---- A to:"failed" termination is not resumable ----
 
 
 @pytest.mark.asyncio
 async def test_explicit_failed_termination_is_not_resumable(podium_config, tmp_path) -> None:
-    """to:"failed" 规则的显式失败终止不是异常收尾：不可接续，按 restart 处理。"""
+    """An explicit failed termination by a to:"failed" rule is not an abnormal wrap-up: not resumable, treated as restart."""
     script_dir = tmp_path / "orch-scripts"
     write_scripts(
         script_dir,
@@ -570,7 +573,7 @@ async def test_explicit_failed_termination_is_not_resumable(podium_config, tmp_p
         detail = await wait_turn_terminal(pod, session_id, turn_id)
         assert detail["status"] == "failed"
         assert detail["error_code"] == "terminated"
-        # 新输入 → 按 restart 处理（从入口步骤重跑）
+        # The new input -> treated as restart (rerunning from the entry step)
         turn2 = await publish(pod, session_id, tmp_path, "failed-pipeline", text="再来一次")
         detail2 = await wait_turn_terminal(pod, session_id, turn2)
         assert detail2["resumed_from"] is None
@@ -578,13 +581,13 @@ async def test_explicit_failed_termination_is_not_resumable(podium_config, tmp_p
         assert [j["step_id"] for j in jobs] == ["ask", "verify"]
 
 
-# ---- 断开步骤为 human 步骤：重新等待 ----
+# ---- The disconnected step is a human step: re-waiting ----
 
 
 @pytest.mark.asyncio
 async def test_resume_human_step_waits_again(podium_config, tmp_path) -> None:
-    """断开步骤是 human 步骤：接续后重新进入等待（用户新输入不自动当作该
-    步骤的提交）。"""
+    """The disconnected step is a human step: it re-enters waiting after the resume (the user's new input is not
+    automatically treated as that step's submission)."""
     script_dir = tmp_path / "orch-scripts"
     write_scripts(
         script_dir,
@@ -598,7 +601,7 @@ async def test_resume_human_step_waits_again(podium_config, tmp_path) -> None:
         await create_template(pod, HUMAN_PIPELINE)
         session_id = await make_session(pod.store, default_provider="fake")
         turn_id = await publish(pod, session_id, tmp_path, "human-pipeline")
-        # human 步骤等待中 → 取消（异常收尾，断开步骤 = human 步骤）
+        # The human step is waiting -> cancel (an abnormal wrap-up; the disconnected step = the human step)
         await wait_job_status(pod, session_id, turn_id, "waiting_human")
         status, _ = await http_json(
             "POST", f"{pod.base_url}/api/sessions/{session_id}/turns/{turn_id}/cancel"
@@ -606,7 +609,7 @@ async def test_resume_human_step_waits_again(podium_config, tmp_path) -> None:
         assert status == 202
         detail = await wait_turn_terminal(pod, session_id, turn_id)
         assert detail["status"] == "cancelled"
-        # 新输入 → 从 human 步骤接续，重新进入等待
+        # The new input -> resumes from the human step and re-enters waiting
         turn2 = await publish(pod, session_id, tmp_path, "human-pipeline", text="继续")
         job = await wait_job_status(pod, session_id, turn2, "waiting_human")
         assert job["step_id"] == "gate"
@@ -614,7 +617,7 @@ async def test_resume_human_step_waits_again(podium_config, tmp_path) -> None:
         detail2 = await get_turn_detail(pod, session_id, turn2)
         assert detail2["status"] == "running"
         assert detail2["resumed_from"] == turn_id
-        # 人工提交后流程继续
+        # The flow continues after the human submission
         status, body = await http_json(
             "POST",
             f"{pod.base_url}/api/sessions/{session_id}/turns/{turn2}/human-input",
@@ -627,12 +630,12 @@ async def test_resume_human_step_waits_again(podium_config, tmp_path) -> None:
         assert [j["step_id"] for j in jobs] == ["gate", "next"]
 
 
-# ---- 模板快照不一致 → 转 restart ----
+# ---- Template snapshot mismatch -> restart ----
 
 
 @pytest.mark.asyncio
 async def test_template_change_blocks_resume(podium_config, tmp_path) -> None:
-    """模板被修订（版本不同）→ 快照不一致 → 拒绝接续，按 restart 处理。"""
+    """The template was revised (a different version) -> snapshot mismatch -> the resume is refused and treated as restart."""
     script_dir = tmp_path / "orch-scripts"
     write_scripts(
         script_dir,
@@ -648,11 +651,11 @@ async def test_template_change_blocks_resume(podium_config, tmp_path) -> None:
         turn_id = await publish(pod, session_id, tmp_path, "resume-pipeline")
         detail = await wait_turn_terminal(pod, session_id, turn_id)
         assert detail["status"] == "failed"
-        # 修订模板（版本自增 → 快照不同）
+        # Revise the template (the version increments -> the snapshot differs)
         revised = {**RESUME_PIPELINE, "steps": {**RESUME_PIPELINE["steps"]}}
         revised["steps"]["ask"] = {**RESUME_PIPELINE["steps"]["ask"], "config": "换个说法"}
         await update_template(pod, "resume-pipeline", revised)
-        # 新输入 → 按 restart 处理
+        # The new input -> treated as restart
         turn2 = await publish(pod, session_id, tmp_path, "resume-pipeline", text="再来一次")
         detail2 = await wait_turn_terminal(pod, session_id, turn2)
         assert detail2["resumed_from"] is None
@@ -660,13 +663,14 @@ async def test_template_change_blocks_resume(podium_config, tmp_path) -> None:
         assert [j["step_id"] for j in jobs] == ["ask", "next"]
 
 
-# ---- 声明的 key 无值 → 转 restart ----
+# ---- A declared key with no value -> restart ----
 
 
 @pytest.mark.asyncio
 async def test_missing_extra_key_blocks_resume(podium_config, tmp_path) -> None:
-    """断开步骤声明的 key 在接续链上没有值 → 接续条件不满足，按 restart
-    处理（防御性检查：正常流程不会发生，这里直接构造该状态）。"""
+    """A key declared by the disconnected step has no value on the resume chain -> the resume condition is not met and
+    it is treated as restart (a defensive check: it does not happen in the normal flow; the state is constructed
+    directly here)."""
     script_dir = tmp_path / "orch-scripts"
     write_scripts(
         script_dir,
@@ -680,7 +684,7 @@ async def test_missing_extra_key_blocks_resume(podium_config, tmp_path) -> None:
     async with running_podium(podium_config, spawn_env={"ORCH_SCRIPT_DIR": str(script_dir)}) as pod:
         await create_template(pod, KEY_PIPELINE)
         session_id = await make_session(pod.store, default_provider="fake")
-        # 构造上一环 turn：流程停在 b（b 的 job 失败），但产物 plan 从未写入
+        # Construct the previous turn: the flow stops at b (b's job failed), but the artifact plan was never written
         template_row = await pod.store.get_template("key-pipeline")
         body = json.loads(template_row["body_json"])
         body["version"] = template_row["version"]
@@ -720,7 +724,7 @@ async def test_missing_extra_key_blocks_resume(podium_config, tmp_path) -> None:
         )
         await pod.store.update_turn(old_turn, status="failed", error_code="no_transition")
         await pod.store.update_job(old_job, status="failed", error_code="job_failed")
-        # 用户新输入 → 链上找不到 plan → 按 restart 处理
+        # The user's new input -> plan is not found on the chain -> treated as restart
         turn_id = await publish(pod, session_id, tmp_path, "key-pipeline", text="再来一次")
         detail = await wait_turn_terminal(pod, session_id, turn_id)
         assert detail["resumed_from"] is None
@@ -728,13 +732,13 @@ async def test_missing_extra_key_blocks_resume(podium_config, tmp_path) -> None:
         assert [j["step_id"] for j in jobs] == ["a", "b", "c"]
 
 
-# ---- 循环预算跨接续链累计 ----
+# ---- Loop budgets accumulating across the resume chain ----
 
 
 @pytest.mark.asyncio
 async def test_resume_budget_accumulates_across_chain(podium_config, tmp_path) -> None:
-    """循环预算跨接续连续消耗：三环链上，最早一环用掉的额度仍然生效
-    （逐环只取最近一环会丢掉更早环节的计数）。"""
+    """Loop budgets are consumed consecutively across the resume: on a three-link chain, the budget spent by the
+    earliest link still takes effect (taking only the newest link per step would lose the earlier links' counts)."""
     script_dir = tmp_path / "orch-scripts"
     write_scripts(
         script_dir,
@@ -752,20 +756,20 @@ async def test_resume_budget_accumulates_across_chain(podium_config, tmp_path) -
     async with running_podium(podium_config, spawn_env={"ORCH_SCRIPT_DIR": str(script_dir)}) as pod:
         await create_template(pod, LOOP_PIPELINE)
         session_id = await make_session(pod.store, default_provider="fake")
-        # 第一环：work → review（需修改，消耗返工额度）→ work → review 失败
+        # Link 1: work -> review (需修改, consuming the rework budget) -> work -> review fails
         turn1 = await publish(pod, session_id, tmp_path, "loop-pipeline")
         detail = await wait_turn_terminal(pod, session_id, turn1)
         assert detail["status"] == "failed"
         jobs = await get_jobs(pod, session_id, turn1)
         assert [j["step_id"] for j in jobs] == ["work", "review", "work", "review"]
-        # 第二环：从 review 接续；返工额度已在第一环用完 → 不再回到 work
+        # Link 2: resumes from review; the rework budget was already exhausted in link 1 -> no return to work
         turn2 = await publish(pod, session_id, tmp_path, "loop-pipeline", text="再来一次")
         detail2 = await wait_turn_terminal(pod, session_id, turn2)
         assert detail2["status"] == "failed"
         assert detail2["resumed_from"] == turn1
         jobs2 = await get_jobs(pod, session_id, turn2)
         assert [j["step_id"] for j in jobs2] == ["review"]
-        # 第三环：额度仍生效（最早一环的计数没有被丢掉）
+        # Link 3: the budget still takes effect (the earliest link's count was not lost)
         turn3 = await publish(pod, session_id, tmp_path, "loop-pipeline", text="再来一次")
         detail3 = await wait_turn_terminal(pod, session_id, turn3)
         assert detail3["status"] == "failed"
@@ -774,12 +778,13 @@ async def test_resume_budget_accumulates_across_chain(podium_config, tmp_path) -
         assert [j["step_id"] for j in jobs3] == ["review"]
 
 
-# ---- 接续链超限 → 转 restart ----
+# ---- Resume chain beyond the limit -> restart ----
 
 
 @pytest.mark.asyncio
 async def test_resume_chain_limit_blocks_resume(podium_config, tmp_path) -> None:
-    """接续链长度超上限：按 restart 处理（上限 = 链上的 turn 个数，含新
+    """A resume chain beyond the length limit: treated as restart (the limit = the number of turns on the chain,
+    including the new
     turn）。"""
     script_dir = tmp_path / "orch-scripts"
     write_scripts(
@@ -796,11 +801,11 @@ async def test_resume_chain_limit_blocks_resume(podium_config, tmp_path) -> None
         session_id = await make_session(pod.store, default_provider="fake")
         turn1 = await publish(pod, session_id, tmp_path, "resume-pipeline")
         await wait_turn_terminal(pod, session_id, turn1)
-        # 第二环：链上有 2 个 turn，未超上限 → 接续
+        # Link 2: the chain has 2 turns, within the limit -> resume
         turn2 = await publish(pod, session_id, tmp_path, "resume-pipeline", text="再来一次")
         detail2 = await wait_turn_terminal(pod, session_id, turn2)
         assert detail2["resumed_from"] == turn1
-        # 第三环：链上将有 3 个 turn，超上限 → 按 restart 处理
+        # Link 3: the chain would have 3 turns, beyond the limit -> treated as restart
         turn3 = await publish(pod, session_id, tmp_path, "resume-pipeline", text="再来一次")
         detail3 = await wait_turn_terminal(pod, session_id, turn3)
         assert detail3["resumed_from"] is None
@@ -808,13 +813,13 @@ async def test_resume_chain_limit_blocks_resume(podium_config, tmp_path) -> None
         assert [j["step_id"] for j in jobs] == ["ask", "next"]
 
 
-# ---- 同模板槽位续接 ----
+# ---- Same-template slot continuation ----
 
 
 @pytest.mark.asyncio
 async def test_resume_keeps_conversation_slot(podium_config, tmp_path) -> None:
-    """同模板同步骤同 provider：接续沿用同一个对话槽位（agent 会话续接，
-    记得自己上一轮说过与问过什么）。"""
+    """The same template, step, and provider: the resume reuses the same conversation slot (the agent session
+    continues, remembering what it said and asked in the previous round)."""
     script_dir = tmp_path / "orch-scripts"
     write_scripts(
         script_dir,
@@ -839,19 +844,19 @@ async def test_resume_keeps_conversation_slot(podium_config, tmp_path) -> None:
         jobs2 = await get_jobs(pod, session_id, turn2)
         b1 = next(job for job in jobs1 if job["step_id"] == "b")
         b2 = next(job for job in jobs2 if job["step_id"] == "b")
-        # 同一槽位（步骤 id）→ 同一个 agent 会话
+        # The same slot (the step id) -> the same agent session
         assert b1["conversation"] == b2["conversation"] == "b"
         assert b1["agent_session_id"] == b2["agent_session_id"] == "sess_b"
-        # binding 按槽位写回（store 直查：binding 无对外查询 API）
+        # The binding is written back per slot (direct store query: bindings have no external query API)
         assert await pod.store.get_binding(session_id, "fake", "b") == "sess_b"
 
 
-# ---- append 产物链上连续累积 ----
+# ---- Append artifacts accumulating consecutively on the chain ----
 
 
 @pytest.mark.asyncio
 async def test_append_artifact_accumulates_on_chain(podium_config, tmp_path) -> None:
-    """append 产物在接续链上连续累积（累积范围是本接续链内）。"""
+    """Append artifacts accumulate consecutively on the resume chain (the accumulation scope is within this resume chain)."""
     script_dir = tmp_path / "orch-scripts"
     write_scripts(
         script_dir,
@@ -872,7 +877,7 @@ async def test_append_artifact_accumulates_on_chain(podium_config, tmp_path) -> 
         assert detail["status"] == "failed"
         arts1 = await get_artifacts(pod, session_id, turn1)
         assert arts1["log"]["content"] == "干了活\nVERDICT: 需修改"
-        # 接续：n 重跑后流程回到 w，append 在链上继续累积
+        # Resume: after n reruns the flow returns to w, and the append keeps accumulating on the chain
         turn2 = await publish(pod, session_id, tmp_path, "append-pipeline", text="再来一次")
         detail2 = await wait_turn_terminal(pod, session_id, turn2)
         assert detail2["status"] == "completed"
@@ -881,17 +886,17 @@ async def test_append_artifact_accumulates_on_chain(podium_config, tmp_path) -> 
         assert arts2["log"]["content"] == (
             "干了活\nVERDICT: 需修改\n\n---\n\n又干了活\nVERDICT: 通过"
         )
-        # 上一环的产物原样保留（可查）
+        # The previous link's artifact is preserved as-is (queryable)
         arts1 = await get_artifacts(pod, session_id, turn1)
         assert arts1["log"]["content"] == "干了活\nVERDICT: 需修改"
 
 
-# ---- P3 遗留：WS 断开期间提交答案 → 重连后补发 ----
+# ---- P3 leftover: an answer submitted during a WS disconnect -> redelivered after the reconnect ----
 
 
 @pytest.mark.asyncio
 async def test_pause_answer_delivered_after_reconnect(podium_config, tmp_path) -> None:
-    """WS 断开期间提交的回答不能丢：baton 重连后服务端补发，agent 继续执行。"""
+    """An answer submitted during a WS disconnect must not be lost: the server redelivers it after baton reconnects, and the agent continues."""
     script_dir = tmp_path / "orch-scripts"
     resolve_dir = tmp_path / "resolves"
     write_scripts(
@@ -920,7 +925,7 @@ async def test_pause_answer_delivered_after_reconnect(podium_config, tmp_path) -
         session_id = await make_session(pod.store, default_provider="fake")
         turn_id = await publish(pod, session_id, tmp_path, "pause-pipeline")
         await wait_job_status(pod, session_id, turn_id, "waiting_human")
-        # 等 baton 断开 WS（fake baton 写标记文件）
+        # Wait for baton to disconnect the WS (the fake baton writes a marker file)
         marker = resolve_dir / "ask.disconnected"
         for _ in range(200):
             if marker.exists():
@@ -928,14 +933,14 @@ async def test_pause_answer_delivered_after_reconnect(podium_config, tmp_path) -
             await asyncio.sleep(0.1)
         else:
             raise AssertionError("baton 未在预期时间内断开 WS")
-        # 断线期间提交答案：提交成功，但命令送不出去（暂存在上下文里）
+        # Submit the answer during the disconnect: the submission succeeds, but the command cannot be delivered (staged in the context)
         status, body = await http_json(
             "POST",
             f"{pod.base_url}/api/sessions/{session_id}/turns/{turn_id}/human-input",
             json={"choice": "PostgreSQL", "text": "用 PostgreSQL"},
         )
         assert status == 202, body
-        # 重连后补发：agent 收到答案并继续执行 → turn 正常收尾
+        # Redelivery after the reconnect: the agent receives the answer and continues -> the turn wraps up normally
         detail = await wait_turn_terminal(pod, session_id, turn_id, timeout=40)
         assert detail["status"] == "completed"
         assert detail["response"] == "做完了"
@@ -946,7 +951,7 @@ async def test_pause_answer_delivered_after_reconnect(podium_config, tmp_path) -
         assert frame["action"] == "answer"
         assert frame["choice"] == "PostgreSQL"
         assert frame["text"] == "用 PostgreSQL"
-        # 等待信息随 job 终态清空
+        # The waiting info is cleared with the job's terminal state
         jobs = await get_jobs(pod, session_id, turn_id)
         assert [j["step_id"] for j in jobs] == ["ask", "next"]
         assert jobs[0]["wait_kind"] is None

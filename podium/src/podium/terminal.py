@@ -432,7 +432,9 @@ class TerminalSession:
                 await self._outbound_event.wait()
         except (TimeoutError, ConnectionError, OSError):
             # A slow consumer / the connection already dropped: close the connection and let the handler go down the unified close-out (drop and reap the subprocess)
-            logger.info("terminal connection stalled or dropped, reaping the corresponding PTY subprocess")
+            logger.info(
+                "terminal connection stalled or dropped, reaping the corresponding PTY subprocess"
+            )
             with contextlib.suppress(Exception):
                 await self.ws.close(code=1013)
             raise _SessionClosed from None
@@ -464,7 +466,9 @@ class TerminalSession:
         _, status = await loop.run_in_executor(None, os.waitpid, pid, 0)
         self._drain_remaining_output()
         code = os.waitstatus_to_exitcode(status)
-        if code < 0:  # terminated by a signal: report 128 + the signal number per the shell convention
+        if (
+            code < 0
+        ):  # terminated by a signal: report 128 + the signal number per the shell convention
             code = 128 + (-code)
         self._exit_frame_text = json.dumps({"frame": "exit", "code": code})
         self._enqueue_frame(self._exit_frame_text)

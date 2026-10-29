@@ -1,14 +1,16 @@
-"""编排发布与对外契约测试（WBS C3；引擎执行体用脚本化 runner 替身）。
+"""Orchestrated publish and external contract tests (WBS C3; the engine's executor is a scripted runner stand-in).
 
-覆盖（§10 C3）：
-- 发布体 conductor_template：202 / 模板不存在 404 / 步骤缺 provider 400 指名
-  （provider 回退会话缺省值）；
-- turn 详情扩展：mode / provider=null / response / jobs / deliverables；
-- ?provider= 只匹配单一 turn、?mode= 过滤编排 turn、非法 mode 400；
-- jobs / artifacts 查询端点（含 404 与归属校验）；
-- WS job 帧（step job 的 pending → running → 终态全生命周期）与 turn 终态帧
-  携带 response；
-- 取消传播：cancel API 置位用户取消标记 → 当前 job 收口 → turn cancelled。
+Coverage (§10 C3):
+- publish body conductor_template: 202 / template missing 404 / step missing
+  provider 400 naming the step (provider falls back to the session default);
+- turn detail extensions: mode / provider=null / response / jobs / deliverables;
+- ?provider= matches single turns only, ?mode= filters orchestrated turns,
+  invalid mode 400;
+- jobs / artifacts query endpoints (including 404 and ownership checks);
+- WS job frames (the pending -> running -> terminal lifecycle of a step job)
+  and the terminal turn frame carrying the response;
+- cancel propagation: the cancel API sets the user-cancel flag -> the current
+  job wraps up -> the turn is cancelled.
 """
 
 from __future__ import annotations
@@ -45,10 +47,11 @@ TEMPLATE = {
 
 
 class ScriptedRunner:
-    """脚本化 runner：每个 step 输出固定文本，回复即 turn 内容。
+    """Scripted runner: every step outputs a fixed text, and the reply becomes the turn content.
 
-    复刻 JobRunner 的 job 行状态落库（running → 终态）与 job 帧（经
-    _publish_job_frame），供 WS job 帧断言走真实发布路径。
+    It replicates JobRunner's job-row state persistence (running -> terminal)
+    and the job frames (via _publish_job_frame), so the WS job frame
+    assertions exercise the real publish path.
     """
 
     def __init__(self, real_runner, outputs: dict[str, str], status: str = "completed"):
@@ -58,12 +61,12 @@ class ScriptedRunner:
         self.server_base_url = real_runner.server_base_url
 
     async def run_job(self, ctx, *, retry_decider=None):
-        store = self.real._store  # noqa: SLF001 - 测试布线
+        store = self.real._store  # noqa: SLF001 - test wiring
         if ctx.job_id is not None:
             await store.update_job(ctx.job_id, status="running", started_at=ctx.created_at)
             await self.real._publish_job_frame(ctx)  # noqa: SLF001
         text = self.outputs.get(ctx.conversation or "_main", "默认输出")
-        # 用户取消标记（cancel API 置位）→ 当前 job 收口为 cancelled
+        # The user-cancel flag (set by the cancel API) -> the current job wraps up as cancelled
         status = self.status
         if ctx.orchestration is not None and ctx.orchestration.user_cancel_requested:
             status = "cancelled"
@@ -102,7 +105,7 @@ async def wait_turn(store, turn_id: str) -> dict:
         if row is not None and row["status"] not in ("pending", "running"):
             return row
         await asyncio.sleep(0.05)
-    raise AssertionError("turn 未在期限内进入终态")
+    raise AssertionError("the turn did not reach a terminal state in time")
 
 
 def install_runner(pod, outputs: dict[str, str], status: str = "completed") -> ScriptedRunner:
@@ -112,12 +115,12 @@ def install_runner(pod, outputs: dict[str, str], status: str = "completed") -> S
     return scripted
 
 
-# ---- 发布体 conductor_template ----
+# ---- Publish body conductor_template ----
 
 
 @pytest.mark.asyncio
 async def test_publish_orchestrated_turn_end_to_end(podium_config, tmp_path) -> None:
-    """编排发布 → 引擎执行 → turn completed + 产物 + jobs / deliverables / 端点。"""
+    """Orchestrated publish -> engine execution -> turn completed + artifact + jobs / deliverables / endpoints."""
     async with running_podium(podium_config) as pod:
         await create_template(pod, TEMPLATE)
         install_runner(pod, {"a": "方案正文 OUT", "b": "完成"})
@@ -135,10 +138,12 @@ async def test_publish_orchestrated_turn_end_to_end(podium_config, tmp_path) -> 
         row = await wait_turn(pod.store, turn_id)
         assert row["status"] == "completed"
         assert row["mode"] == "orchestrated"
-        assert row["provider"] == "fake"  # C6 收敛：统一记 entry 步骤 provider
+        assert (
+            row["provider"] == "fake"
+        )  # C6 convergence: recorded uniformly as the entry step provider
         assert row["template_name"] == "demo-pipeline"
-        assert row["response_text"] == "完成"  # 缺省回复 = 最后执行的 step 输出
-        # turn 详情：jobs / deliverables / response
+        assert row["response_text"] == "完成"  # default reply = the last executed step's output
+        # turn detail: jobs / deliverables / response
         status, detail = await http_json(
             "GET", f"{pod.base_url}/api/sessions/{session_id}/turns/{turn_id}"
         )
@@ -147,7 +152,7 @@ async def test_publish_orchestrated_turn_end_to_end(podium_config, tmp_path) -> 
         assert detail["response"] == "完成"
         assert [j["step_id"] for j in detail["jobs"]] == ["a", "b"]
         assert detail["deliverables"] == ["out"]
-        # jobs 端点与单查
+        # jobs endpoint and single lookup
         status, jobs = await http_json(
             "GET", f"{pod.base_url}/api/sessions/{session_id}/turns/{turn_id}/jobs"
         )
@@ -161,7 +166,7 @@ async def test_publish_orchestrated_turn_end_to_end(podium_config, tmp_path) -> 
             "GET", f"{pod.base_url}/api/sessions/{session_id}/turns/{turn_id}/jobs/jb_missing"
         )
         assert status == 404
-        # artifacts 端点
+        # artifacts endpoint
         status, arts = await http_json(
             "GET", f"{pod.base_url}/api/sessions/{session_id}/turns/{turn_id}/artifacts"
         )
@@ -179,7 +184,7 @@ async def test_publish_orchestrated_turn_end_to_end(podium_config, tmp_path) -> 
 
 @pytest.mark.asyncio
 async def test_publish_template_not_found(podium_config, tmp_path) -> None:
-    """conductor_template 查无 → 404。"""
+    """conductor_template missing -> 404."""
     async with running_podium(podium_config) as pod:
         status, body = await http_json(
             "POST",
@@ -196,11 +201,11 @@ async def test_publish_template_not_found(podium_config, tmp_path) -> None:
 
 @pytest.mark.asyncio
 async def test_publish_missing_step_provider_400_named(podium_config, tmp_path) -> None:
-    """步骤缺 provider 且会话无缺省值 → 400 指明步骤名；会话缺省可回退。"""
+    """A step missing a provider with no session default -> 400 naming the step; the session default can be fallen back to."""
     async with running_podium(podium_config) as pod:
         await create_template(pod, TEMPLATE)
         install_runner(pod, {"a": "A", "b": "B"})
-        # 无会话缺省 provider：TEMPLATE 步骤已声明 provider，先做缺 provider 模板
+        # Without a session default provider: TEMPLATE steps declare a provider, so build a no-provider template first
         no_provider_template = {
             **TEMPLATE,
             "name": "no-provider",
@@ -211,7 +216,7 @@ async def test_publish_missing_step_provider_400_named(podium_config, tmp_path) 
             },
         }
         await create_template(pod, no_provider_template)
-        # 创建会话（首 turn 也是编排发布，provider 未给 → 400 指名 a）
+        # Create a session (the first turn is also an orchestrated publish; provider not given -> 400 naming a)
         status, body = await http_json(
             "POST",
             f"{pod.base_url}/api/sessions",
@@ -219,7 +224,7 @@ async def test_publish_missing_step_provider_400_named(podium_config, tmp_path) 
         )
         assert status == 400
         assert body["error"]["code"] == "template_invalid" or "a" in body["error"]["message"]
-        # 追加到已有会话：会话无缺省 → 400 指名
+        # Append to an existing session: no session default -> 400 naming it
         session_id = await make_session(pod.store, default_provider=None)
         status, body = await http_json(
             "POST",
@@ -228,7 +233,7 @@ async def test_publish_missing_step_provider_400_named(podium_config, tmp_path) 
         )
         assert status == 400
         assert "a" in body["error"]["message"]
-        # 会话有缺省 provider → 回退成功发布
+        # The session has a default provider -> fallback publishes successfully
         session_id2 = await make_session(pod.store, default_provider="fake")
         install_runner(pod, {"a": "A", "b": "B"})
         status, body = await http_json(
@@ -244,17 +249,17 @@ async def test_publish_missing_step_provider_400_named(podium_config, tmp_path) 
         await wait_turn(pod.store, body["turn_id"])
 
 
-# ---- 过滤语义 ----
+# ---- Filter semantics ----
 
 
 @pytest.mark.asyncio
 async def test_turn_list_filters_provider_and_mode(podium_config, tmp_path) -> None:
-    """?provider= 只匹配单一 turn；?mode= 过滤；非法 mode 400。"""
+    """?provider= matches single turns only; ?mode= filters; invalid mode 400."""
     async with running_podium(podium_config) as pod:
         await create_template(pod, TEMPLATE)
         install_runner(pod, {"a": "A", "b": "B"})
         session_id = await make_session(pod.store, default_provider="fake")
-        # 一个单一 turn（workdir 显式给出，避开会话缺省目录不存在的 400）
+        # One single turn (workdir given explicitly, avoiding the 400 for a missing session default directory)
         status, body = await http_json(
             "POST",
             f"{pod.base_url}/api/sessions/{session_id}/turns",
@@ -262,7 +267,7 @@ async def test_turn_list_filters_provider_and_mode(podium_config, tmp_path) -> N
         )
         assert status == 202
         await wait_turn_terminal(pod.store, body["turn_id"])
-        # 一个编排 turn
+        # One orchestrated turn
         status, body = await http_json(
             "POST",
             f"{pod.base_url}/api/sessions/{session_id}/turns",
@@ -277,8 +282,8 @@ async def test_turn_list_filters_provider_and_mode(podium_config, tmp_path) -> N
         base = f"{pod.base_url}/api/sessions/{session_id}/turns"
         status, listing = await http_json("GET", f"{base}?provider=fake")
         assert status == 200
-        # C6 收敛：编排 turn 的 provider = entry 步骤 provider，?provider= 对
-        # 全部 turn 生效（单一 + 编排各 1）
+        # C6 convergence: an orchestrated turn's provider = the entry step's provider, so ?provider=
+        # works across all turns (one single + one orchestrated)
         assert listing["total"] == 2
         assert {i["mode"] for i in listing["items"]} == {"single", "orchestrated"}
         status, listing = await http_json("GET", f"{base}?provider=ghost")
@@ -292,12 +297,12 @@ async def test_turn_list_filters_provider_and_mode(podium_config, tmp_path) -> N
         assert status == 400
 
 
-# ---- WS job 帧 ----
+# ---- WS job frames ----
 
 
 @pytest.mark.asyncio
 async def test_ws_job_frames_and_terminal_response(podium_config, tmp_path) -> None:
-    """订阅编排 turn：收到 job 帧（pending / running / 终态）；终态 turn 帧带 response。"""
+    """Subscribing to an orchestrated turn: job frames arrive (pending / running / terminal); the terminal turn frame carries the response."""
     async with running_podium(podium_config) as pod:
         await create_template(pod, TEMPLATE)
         install_runner(pod, {"a": "A 输出", "b": "B 输出"})
@@ -322,7 +327,7 @@ async def test_ws_job_frames_and_terminal_response(podium_config, tmp_path) -> N
         turn_id = body["turn_id"]
         row = await wait_turn(pod.store, turn_id)
         assert row["status"] == "completed"
-        # 收集帧（有限时间）
+        # Collect frames (for a limited time)
         job_frames: list[dict] = []
         turn_terminal = None
         try:
@@ -337,24 +342,24 @@ async def test_ws_job_frames_and_terminal_response(podium_config, tmp_path) -> N
                     turn_terminal = data["turn"]
         except TimeoutError:
             pass
-        # job 帧：a 的 pending / running / completed 全生命周期可见
+        # Job frames: the full pending / running / completed lifecycle of a is visible
         statuses = [(f["step_id"], f["status"]) for f in job_frames]
         assert ("a", "pending") in statuses
         assert ("a", "running") in statuses
         assert ("a", "completed") in statuses
         assert ("b", "completed") in statuses
-        # 终态 turn 帧携带 response
+        # The terminal turn frame carries the response
         assert turn_terminal is not None and turn_terminal["response"] == "B 输出"
         await ws.close()
         await session.close()
 
 
-# ---- 取消传播 ----
+# ---- Cancel propagation ----
 
 
 @pytest.mark.asyncio
 async def test_cancel_orchestrated_turn_propagates(podium_config, tmp_path) -> None:
-    """cancel API：置位用户取消标记 → 当前 job 收口 → turn cancelled、回复为空。"""
+    """cancel API: sets the user-cancel flag -> the current job wraps up -> the turn is cancelled with an empty reply."""
     async with running_podium(podium_config) as pod:
         await create_template(pod, TEMPLATE)
 
@@ -399,8 +404,9 @@ async def test_cancel_orchestrated_turn_propagates(podium_config, tmp_path) -> N
 
 @pytest.mark.asyncio
 async def test_cancel_publish_window_via_placeholder_handle(podium_config, tmp_path) -> None:
-    """发布空窗取消（P2）：占位上下文携带句柄，cancel API 置位标记后引擎
-    在推进前检查——当前 job 收口为 cancelled，turn 终态 cancelled。"""
+    """Cancel in the publish window (P2): the placeholder context carries a handle; after the cancel API
+    sets the flag the engine checks before advancing — the current job wraps up as cancelled and the
+    turn ends cancelled."""
     async with running_podium(podium_config) as pod:
         await create_template(pod, TEMPLATE)
 
@@ -446,8 +452,8 @@ async def test_cancel_publish_window_via_placeholder_handle(podium_config, tmp_p
         )
         assert status == 202
         turn_id = body["turn_id"]
-        # 立即取消：无论落在发布空窗（占位上下文）还是首个 job 在途，
-        # 引擎都会在推进前 / job 终态后收口为 cancelled
+        # Cancel immediately: whether it lands in the publish window (placeholder context) or the first
+        # job is in flight, the engine wraps up as cancelled before advancing / after the job ends
         status, _ = await http_json(
             "POST", f"{pod.base_url}/api/sessions/{session_id}/turns/{turn_id}/cancel"
         )
@@ -455,7 +461,9 @@ async def test_cancel_publish_window_via_placeholder_handle(podium_config, tmp_p
         row = await wait_turn(pod.store, turn_id)
         assert row["status"] == "cancelled"
         assert row["response_text"] is None
-        # 发布空窗即取消：占位上下文的句柄标记已被置位（cancel API 传播）
+        # Cancelling in the publish window: the placeholder context's handle flag was set (cancel API propagation)
         placeholder = pod.turn_manager._orchestrations.get(turn_id)
-        if placeholder is not None:  # 引擎终态释放后为 None，属正常路径
+        if (
+            placeholder is not None
+        ):  # None after the engine releases the terminal state — a normal path
             assert placeholder.orchestration.user_cancel_requested is True

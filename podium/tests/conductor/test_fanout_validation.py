@@ -1,6 +1,7 @@
-"""T2 分流静态校验矩阵（设计文档 §8.3 验证项 1 / 2 / 13 的校验部分）。
+"""T2 fan-out static validation matrix (the validation part of design doc §8.3 verification items 1 / 2 / 13).
 
-覆盖 §4.2.5 全部静态拒绝项与提示级 warnings（不阻断）。
+Coverage: every static rejection item of §4.2.5 and the advisory-level warnings
+(non-blocking).
 """
 
 from __future__ import annotations
@@ -11,7 +12,7 @@ from podium.conductor.templates import TemplateInvalid, compute_warnings, valida
 
 
 def valid_fanout_body(**overrides) -> dict:
-    """合法的固定分流模板（§4.2.6 竞争模式的骨架）。"""
+    """A valid fixed fan-out template (the skeleton of §4.2.6 competition mode)."""
     body: dict = {
         "name": "compete",
         "entry": "brief",
@@ -53,12 +54,12 @@ def assert_rejected(body: dict, fragment: str) -> None:
     assert any(fragment in e for e in errors), errors
 
 
-# ---- to 列表 ----
+# ---- to lists ----
 
 
 def test_to_list_ok_and_single_string_shorthand_ok() -> None:
-    validate_template(valid_fanout_body())  # 目标列表模板合法
-    # 单元素列表同样是合法语法形态（fan-out 判定按语法，不按归一化语义）
+    validate_template(valid_fanout_body())  # a target-list template is valid
+    # A single-element list is also a valid syntactic form (fan-out is determined by syntax, not by normalized semantics)
     body = {
         "name": "t1",
         "entry": "brief",
@@ -95,7 +96,7 @@ def test_to_list_rejections() -> None:
         assert_rejected(body, fragment)
 
 
-# ---- continue 与 always / otherwise 结构 ----
+# ---- continue and always / otherwise structure ----
 
 
 def loop_body() -> dict:
@@ -147,14 +148,14 @@ def test_otherwise_must_be_last_and_no_continue() -> None:
 
 
 def test_always_structure_rejections() -> None:
-    # always 未声明 continue 且其后还有规则 → 拒绝
+    # always without continue followed by more rules -> rejected
     body = loop_body()
     body["transitions"] = [
         {"from": "a", "when": "always", "to": "b"},
         {"from": "a", "when": {"output.v": "通过"}, "to": None},
     ]
     assert_rejected(body, "always 规则之后不允许再有规则")
-    # 声明 always 的步骤同时声明 otherwise → 拒绝（永假死规则）
+    # A step declaring always also declaring otherwise -> rejected (an always-false dead rule)
     body = loop_body()
     body["transitions"] = [
         {"from": "a", "when": "always", "to": "b"},
@@ -163,7 +164,7 @@ def test_always_structure_rejections() -> None:
     assert_rejected(body, "otherwise")
 
 
-# ---- 条件操作符 ----
+# ---- Condition operators ----
 
 
 def json_step_body(output: dict, when: dict) -> dict:
@@ -181,21 +182,21 @@ def json_step_body(output: dict, when: dict) -> dict:
 
 def test_operator_object_rejections() -> None:
     output = {"type": "json", "name": "r", "fields": ["tags[]", "summary"]}
-    # 多个操作符键
+    # Multiple operator keys
     assert_rejected(
         json_step_body(output, {"output.tags": {"contains": "x", "in": ["y"]}}),
         "恰好一个操作符键",
     )
-    # 未知操作符
+    # Unknown operator
     assert_rejected(json_step_body(output, {"output.tags": {"includes": "x"}}), "操作符只允许")
-    # match / in 用于清单字段
+    # match / in on a list field
     assert_rejected(json_step_body(output, {"output.tags": "风险"}), "清单字段")
     assert_rejected(json_step_body(output, {"output.tags": {"match": "风险"}}), "清单字段")
     assert_rejected(json_step_body(output, {"output.tags": {"in": ["风险"]}}), "清单字段")
-    # contains / contains_any 用于标量字段
+    # contains / contains_any on a scalar field
     assert_rejected(json_step_body(output, {"output.summary": {"contains": "x"}}), "标量字段")
     assert_rejected(json_step_body(output, {"output.summary": {"contains_any": ["x"]}}), "标量字段")
-    # 清单字段裸值条件拒绝（必须显式声明清单操作符）
+    # A bare-value condition on a list field is rejected (a list operator must be declared explicitly)
     assert_rejected(json_step_body(output, {"output.tags": "风险"}), "清单字段")
 
 
@@ -210,11 +211,11 @@ def test_operand_list_rejections() -> None:
         assert_rejected(
             json_step_body(output, {"output.tags": {"contains_any": operand}}), fragment
         )
-    # status 的 in 含非法终态
+    # status in containing an illegal terminal state
     assert_rejected(
         json_step_body(output, {"status": {"in": ["failed", "running"]}}), "in 取值只允许"
     )
-    # status 不允许 contains
+    # contains is not allowed on status
     assert_rejected(json_step_body(output, {"status": {"contains": "failed"}}), "裸值 / match / in")
 
 
@@ -228,11 +229,11 @@ def test_marker_condition_enum_checks() -> None:
     validate_template(json_step_body(output, {"output.verdict": {"in": ["通过", "需修改"]}}))
 
 
-# ---- mode / fan-out final_response / 兄弟读取 ----
+# ---- mode / fan-out final_response / sibling reads ----
 
 
 def test_mode_serial_ok_and_parallel_delivered() -> None:
-    """mode=serial 缺省合法；parallel 自 T3 起交付（校验放行）。"""
+    """mode=serial is the valid default; parallel is delivered since T3 (allowed by validation)."""
     body = valid_fanout_body()
     body["steps"]["brief"]["mode"] = "serial"
     validate_template(body)
@@ -241,7 +242,7 @@ def test_mode_serial_ok_and_parallel_delivered() -> None:
 
 
 def test_max_parallel_range() -> None:
-    """max_parallel 必须是 [1, 8] 内的整数；越界 / 非整数拒绝。"""
+    """max_parallel must be an integer within [1, 8]; out-of-range / non-integer values are rejected."""
     body = valid_fanout_body()
     body["max_parallel"] = 2
     validate_template(body)
@@ -252,15 +253,15 @@ def test_max_parallel_range() -> None:
 
 
 def test_parallel_resume_combination_rejected() -> None:
-    """parallel × resume 互斥（§4.3.4 首版限制）：静态拒绝且信息指明替代。"""
+    """parallel x resume are mutually exclusive (§4.3.4 first-version limitation): rejected statically with the alternative named."""
     body = valid_fanout_body()
     body["steps"]["brief"]["mode"] = "parallel"
-    validate_template(body)  # 未声明 resume：合法
+    validate_template(body)  # no resume declared: valid
     body["on_abnormal_exit"] = "restart"
-    validate_template(body)  # restart：合法
+    validate_template(body)  # restart: valid
     body["on_abnormal_exit"] = "resume"
     assert_rejected(body, "resume")
-    # serial 模板 × resume：照常支持
+    # serial templates x resume: supported as usual
     body = valid_fanout_body()
     body["on_abnormal_exit"] = "resume"
     validate_template(body)
@@ -270,7 +271,7 @@ def test_fanout_requires_final_response() -> None:
     body = valid_fanout_body()
     body.pop("final_response")
     assert_rejected(body, "final_response")
-    # 单值简写不算 fan-out：普通模板无 final_response 仍然合法
+    # A single-value shorthand is not a fan-out: plain templates without final_response stay valid
     plain = loop_body()
     plain.pop("final_response")
     plain["steps"]["a"].pop("artifact")
@@ -279,14 +280,15 @@ def test_fanout_requires_final_response() -> None:
 
 def test_sibling_cross_read_rejected() -> None:
     body = valid_fanout_body()
-    # plan_a 读取同波目标 plan_b 写入的 key → 拒绝
+    # plan_a reading a key written by same-wave target plan_b -> rejected
     body["steps"]["plan_a"]["extra_inputs"] = ["pb"]
     assert_rejected(body, "同一分流轮的目标之间不允许互相")
 
 
 def test_continue_chain_sibling_read_rejected() -> None:
-    """continue 链两规则可同命中（区间 [i, j) 全部声明 continue）：两目标的
-    互相读取同属一轮，同样拒绝（决议 #17：同一分流轮的目标之间）。"""
+    """Two rules of a continue chain can hit together (the whole interval [i, j) declares continue):
+    cross-reading between the two targets belongs to the same fan-out wave and is rejected as well
+    (resolution #17: between the targets of one fan-out wave)."""
     body = {
         "name": "chain",
         "entry": "a",
@@ -316,8 +318,8 @@ def test_continue_chain_sibling_read_rejected() -> None:
 
 
 def test_sequential_rules_sibling_read_not_sibling_rejected() -> None:
-    """两规则无 continue 不可同命中（不同轮）：不做同波拒绝（可被
-    「路径必经」等其他检查拒绝，但不是分流轮互读）。"""
+    """Two rules without continue cannot hit together (different waves): the same-wave rejection does not
+    apply (it may still be rejected by other checks such as "path required", but not as fan-out cross-read)."""
     body = {
         "name": "seq",
         "entry": "a",
@@ -349,12 +351,12 @@ def test_sequential_rules_sibling_read_not_sibling_rejected() -> None:
 
 
 def test_delete_semantics_upgrade_allows_fixed_branch_read() -> None:
-    """§4.2.6 模板（judge 读固定分流分支产物）过校验器——旧删除口径会误拒。"""
+    """A §4.2.6 template (the judge reads fixed fan-out branch artifacts) passes the validator — the old deletion definition would have rejected it wrongly."""
     validate_template(valid_fanout_body())
 
 
 def test_conditional_branch_artifact_read_still_rejected() -> None:
-    """读取条件激活分支的产物仍被拒（读取保证不被条件激活破坏）。"""
+    """Reading an artifact of a conditionally activated branch is still rejected (the read guarantee must not be broken by conditional activation)."""
     body = {
         "name": "t",
         "entry": "a",
@@ -383,7 +385,7 @@ def test_conditional_branch_artifact_read_still_rejected() -> None:
     assert_rejected(body, "绕过 key")
 
 
-# ---- 提示级 warnings（不阻断） ----
+# ---- Advisory-level warnings (non-blocking) ----
 
 
 def test_warnings_contract_condition_without_otherwise() -> None:
@@ -392,10 +394,10 @@ def test_warnings_contract_condition_without_otherwise() -> None:
         {"from": "brief", "when": {"status": "completed"}, "to": ["plan_a", "plan_b"]},
         {"from": "plan_a", "when": {"status": "completed"}, "to": "judge"},
         {"from": "plan_b", "when": {"status": "completed"}, "to": "judge"},
-        # judge 有输出契约条件规则但无 otherwise → 提示
+        # judge has an output-contract condition rule but no otherwise -> warning
         {"from": "judge", "when": {"output.verdict": "已选定"}, "to": None},
     ]
-    assert validate_template(body) is None  # 不阻断
+    assert validate_template(body) is None  # non-blocking
     warnings = compute_warnings(body)
     assert any("judge" in w and "otherwise" in w for w in warnings)
 
@@ -407,7 +409,7 @@ def test_warnings_status_conditions_incomplete() -> None:
         {"from": "brief", "when": {"status": "completed"}, "to": ["plan_a", "plan_b"]},
         {"from": "plan_a", "when": {"status": "completed"}, "to": "judge"},
         {"from": "plan_b", "when": {"status": "completed"}, "to": "judge"},
-        # 仅 status 条件（只覆盖 completed）且无 otherwise → 提示
+        # Only status conditions (covering completed alone) with no otherwise -> warning
         {"from": "judge", "when": {"status": "completed"}, "to": None},
     ]
     warnings = compute_warnings(body)
@@ -415,8 +417,8 @@ def test_warnings_status_conditions_incomplete() -> None:
 
 
 def test_warnings_status_in_operator_expanded_not_crash() -> None:
-    """status 条件为 in 操作符形态：按操作数展开归一（不崩溃）；只覆盖部分
-    终态且无 otherwise → 提示而非运行期异常。"""
+    """A status condition in the in-operator form: expanded per operand for normalization (no crash);
+    covering only part of the terminal states with no otherwise -> a warning instead of a runtime exception."""
     body = valid_fanout_body()
     body["steps"]["judge"].pop("output")
     body["steps"]["judge"].pop("extra_inputs")
@@ -432,13 +434,13 @@ def test_warnings_status_in_operator_expanded_not_crash() -> None:
             "to": None,
         },
     ]
-    validate_template(body)  # 合法模板，不阻断
+    validate_template(body)  # a valid template, non-blocking
     warnings = compute_warnings(body)
     assert any("judge" in w and "status" in w for w in warnings)
 
 
 def test_warnings_status_in_full_coverage_no_warning() -> None:
-    """status 的 in 覆盖全部四种终态：不再提示未覆盖。"""
+    """A status in covering all four terminal states: no uncovered warning anymore."""
     body = valid_fanout_body()
     body["steps"]["judge"].pop("output")
     body["transitions"] = [
@@ -456,7 +458,7 @@ def test_warnings_status_in_full_coverage_no_warning() -> None:
 
 def test_warnings_absent_for_well_formed_fanout() -> None:
     warnings = compute_warnings(valid_fanout_body())
-    # judge / manual 类出口已用 otherwise 收敛，不再提示；plan_a / plan_b
-    # 仅有 status:completed 单规则属提示范围（出口风险提示，不阻断）
+    # The judge / manual-style exits are already converged with otherwise, so no warning; plan_a / plan_b
+    # only having a status:completed single rule is within the warning scope (exit-risk advisory, non-blocking)
     assert not any("judge" in w for w in warnings)
     assert compute_warnings(loop_body()) == []

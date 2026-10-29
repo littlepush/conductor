@@ -1,9 +1,11 @@
-"""turn 接口测试（设计文档 §8.3 / §10 S2）。
+"""Turn API tests (design doc §8.3 / §10 S2).
 
-覆盖：追加（404 / 409 / 缺省回退 + 缺省值固定不刷新）、agent 透传（含与不含）、
-turn 详情全字段、turn_id 归属校验、/api/turns* 不存在、会话 turn 列表倒序、
-messages（user prompt 可见 + 跨 turn 排序）、取消矩阵（命令 / SIGTERM / 终态 409、
-409 后可再追加）、tool_calls 的 ?include=raw 开关、events 翻页。
+Coverage: append (404 / 409 / default fallback with defaults fixed and not
+refreshed), agent passthrough (with and without), turn detail with all
+fields, turn_id ownership checks, /api/turns* not existing, session turn list
+in descending order, messages (user prompt visible + cross-turn ordering),
+cancel matrix (command / SIGTERM / 409 when terminal, appendable again after
+409), tool_calls ?include=raw switch, events paging.
 """
 
 import asyncio
@@ -29,7 +31,7 @@ def observe_path(pod, name: str):
 
 
 async def create_session_http(pod, **body_overrides) -> dict:
-    """经 HTTP 创建会话，返回响应体（202）。"""
+    """Create a session over HTTP and return the response body (202)."""
     body = {"provider": "opencode", "workdir": WORKDIR, "text": "第一个任务"}
     body.update(body_overrides)
     async with (
@@ -40,13 +42,13 @@ async def create_session_http(pod, **body_overrides) -> dict:
         return await resp.json()
 
 
-# ---- 追加：404 / 忙时入队（§4.9 破坏性变更：原 409 改 202 queued） ----
+# ---- Append: 404 / enqueue when busy (§4.9 breaking change: the old 409 became 202 queued) ----
 
 
 @pytest.mark.asyncio
 async def test_append_turn_404_and_queued(podium_config) -> None:
-    """追加：查无会话 404；忙时 202 queued 形态（不再 409）；当前任务完成后
-    排队任务自动接续执行；空闲追加回归 202 pending 形态。"""
+    """Append: 404 when the session is missing; 202 queued when busy (no longer 409); the queued
+    task starts automatically after the current one finishes; idle append falls back to the 202 pending form."""
     async with running_podium(fake_config(podium_config)) as pod:
         async with (
             aiohttp.ClientSession() as session,
@@ -64,7 +66,7 @@ async def test_append_turn_404_and_queued(podium_config) -> None:
                 workdir=WORKDIR,
                 prompt_blocks=[{"type": "text", "text": "占位"}],
             )
-            # 忙时追加：202 queued 形态（202 + queue_id，无 turn_id）
+            # Append while busy: 202 queued form (202 + queue_id, no turn_id)
             async with (
                 aiohttp.ClientSession() as session,
                 session.post(
@@ -79,15 +81,16 @@ async def test_append_turn_404_and_queued(podium_config) -> None:
                 assert await pod.store.count_queued_tasks(session_id) == 1
             assert ctx.task is not None
             await asyncio.wait_for(ctx.task, timeout=15)
-            # 原 turn 完成后排队任务自动接续执行（终态钩子排空）
+            # The queued task starts automatically after the original turn finishes (terminal-hook drain)
             queued_turn = await find_turn_by_prompt(pod.store, session_id, "第二个")
             assert queued_turn is not None
             row = await wait_turn_terminal(pod.store, queued_turn["turn_id"])
-            # 受控 baton 无 WS 握手直接退出（exit 0 无 turn_finished），对账
-            # 可能落 incomplete——两种终态都算接续成功，时序不稳定非本用例关注点
+            # The controlled baton exits without a WS handshake (exit 0, no turn_finished), so
+            # reconciliation may land on incomplete — either terminal state counts as a successful
+            # handover; timing flakiness is not the concern of this case
             assert row["status"] in ("completed", "incomplete")
             assert await pod.store.count_queued_tasks(session_id) == 0
-            # 空闲追加：回归 pending 形态（新 turn，与最初占位 turn 不同）
+            # Idle append: back to the pending form (a new turn, different from the initial placeholder turn)
             async with (
                 aiohttp.ClientSession() as session,
                 session.post(
@@ -106,13 +109,13 @@ async def test_append_turn_404_and_queued(podium_config) -> None:
 
 @pytest.mark.asyncio
 async def test_append_default_fallback_fixed_not_refreshed(podium_config) -> None:
-    """缺省回退 + 缺省值固定不刷新（D6 回归）：
-    首 turn opencode → 第二 turn 显式 claude → 第三 turn 省略 → 仍为 opencode。"""
+    """Default fallback + defaults fixed and not refreshed (D6 regression):
+    first turn opencode -> second turn explicitly claude -> third turn omitted -> still opencode."""
     async with running_podium(fake_config(podium_config)) as pod:
         created = await create_session_http(pod, provider="opencode")
         session_id = created["session_id"]
         await wait_turn_terminal(pod.store, created["turn_id"])
-        # 第二 turn 显式换 provider
+        # Second turn switches provider explicitly
         async with (
             aiohttp.ClientSession() as session,
             session.post(
@@ -125,7 +128,7 @@ async def test_append_default_fallback_fixed_not_refreshed(podium_config) -> Non
         await wait_turn_terminal(pod.store, second_turn)
         first_row = await pod.store.get_turn(created["turn_id"])
         second_row = await pod.store.get_turn(second_turn)
-        # 第三 turn 省略 provider → 回退会话缺省值（仍为 opencode，不被 claude 刷新）
+        # Third turn omits provider -> falls back to the session default (still opencode, not refreshed by claude)
         async with (
             aiohttp.ClientSession() as session,
             session.post(
@@ -137,14 +140,14 @@ async def test_append_default_fallback_fixed_not_refreshed(podium_config) -> Non
         third = await pod.store.get_turn(third_turn)
         assert [r["provider"] for r in (first_row, second_row)] == ["opencode", "claude"]
         assert third["provider"] == "opencode"
-        # 会话缺省值固定：session 行未被第二 turn 刷新
+        # Session default fixed: the session row was not refreshed by the second turn
         session_row = await pod.store.get_session(session_id)
         assert session_row["default_provider"] == "opencode"
 
 
 @pytest.mark.asyncio
 async def test_append_validation(podium_config) -> None:
-    """追加校验：workdir 不存在 400；text 与 prompt 同给 400。"""
+    """Append validation: missing workdir 400; text and prompt together 400."""
     async with running_podium(fake_config(podium_config)) as pod:
         created = await create_session_http(pod)
         session_id = created["session_id"]
@@ -161,13 +164,13 @@ async def test_append_validation(podium_config) -> None:
                 assert resp.status == 400
 
 
-# ---- agent 透传（决策 11 的 HTTP 层体现） ----
+# ---- Agent passthrough (HTTP-layer reflection of decision 11) ----
 
 
 @pytest.mark.asyncio
 async def test_agent_passthrough_via_http(podium_config) -> None:
-    """带 agent 的创建 / 追加 → spawn argv 含 --agent 且 turns.agent 落库；
-    不带 → argv 无该参数、turns.agent 为 NULL。"""
+    """Creation / append with an agent -> spawn argv contains --agent and turns.agent is persisted;
+    without -> argv has no such parameter and turns.agent is NULL."""
     async with running_podium(fake_config(podium_config)) as pod:
         observe = observe_path(pod, "create")
         os.environ["FAKE_OBSERVE_FILE"] = str(observe)
@@ -183,7 +186,7 @@ async def test_agent_passthrough_via_http(podium_config) -> None:
         argv = json.loads(observe.read_text(encoding="utf-8"))["argv"]
         assert argv[argv.index("--agent") + 1] == "plan"
 
-        # 不带 agent 的追加
+        # Append without an agent
         observe2 = observe_path(pod, "append")
         os.environ["FAKE_OBSERVE_FILE"] = str(observe2)
         try:
@@ -206,13 +209,13 @@ async def test_agent_passthrough_via_http(podium_config) -> None:
         assert "--agent" not in argv2
 
 
-# ---- 详情 / 归属校验 / 列表 / /api/turns 不存在 ----
+# ---- Detail / ownership checks / list / /api/turns does not exist ----
 
 
 @pytest.mark.asyncio
 async def test_thought_level_passthrough_via_http(podium_config) -> None:
-    """thought_level（设计 D5/D7）：创建/追加 → spawn argv 含等号形式参数且落库回显；
-    不带 → argv 无该参数、turns.thought_level 为 NULL。"""
+    """thought_level (design D5/D7): create/append -> spawn argv contains the equals-form parameter and it is
+    persisted and echoed; without -> argv has no such parameter and turns.thought_level is NULL."""
     async with running_podium(fake_config(podium_config)) as pod:
         observe = observe_path(pod, "tl-create")
         os.environ["FAKE_OBSERVE_FILE"] = str(observe)
@@ -226,12 +229,12 @@ async def test_thought_level_passthrough_via_http(podium_config) -> None:
         assert row["thought_level"] == "high"
         observation = json.loads(observe.read_text(encoding="utf-8"))
         argv = observation["argv"]
-        # 等号形式（硬指标，设计 D5）
+        # The equals form (a hard requirement, design D5)
         assert "--thought-level=high" in argv
-        # fake_baton 侧按等号语义解析正确
+        # The fake_baton side parses the equals semantics correctly
         assert observation["thought_level"] == "high"
 
-        # 追加带值 → 详情回显；不带 → argv 无参数、列为 NULL
+        # Append with a value -> echoed in the detail; without -> argv has no parameter, column is NULL
         observe2 = observe_path(pod, "tl-append")
         os.environ["FAKE_OBSERVE_FILE"] = str(observe2)
         try:
@@ -275,7 +278,7 @@ async def test_thought_level_passthrough_via_http(podium_config) -> None:
 
 @pytest.mark.asyncio
 async def test_turn_detail_and_ownership(podium_config) -> None:
-    """turn 详情返回全部业务字段；tid 不属于该会话 → 404；会话不存在 → 404。"""
+    """Turn detail returns all business fields; a tid belonging to another session -> 404; missing session -> 404."""
     async with running_podium(fake_config(podium_config)) as pod:
         created = await create_session_http(pod)
         session_id, turn_id = created["session_id"], created["turn_id"]
@@ -306,21 +309,21 @@ async def test_turn_detail_and_ownership(podium_config) -> None:
                     "usage",
                     "prompt_summary",
                 ):
-                    assert key in detail, f"缺字段：{key}"
+                    assert key in detail, f"missing field: {key}"
                 assert detail["turn_id"] == turn_id
-            # tid 属于其他会话 → 404
+            # A tid belonging to another session -> 404
             async with session.get(
                 f"{pod.base_url}/api/sessions/{other_session}/turns/{turn_id}"
             ) as resp:
                 assert resp.status == 404
-            # 会话不存在 → 404
+            # Missing session -> 404
             async with session.get(f"{pod.base_url}/api/sessions/cs_ghost/turns/{turn_id}") as resp:
                 assert resp.status == 404
 
 
 @pytest.mark.asyncio
 async def test_api_turns_path_does_not_exist(podium_config) -> None:
-    """/api/turns 路径不存在（评审决策 8）：任意 /api/turns* → 404。"""
+    """The /api/turns path does not exist (review decision 8): any /api/turns* -> 404."""
     async with (
         running_podium(fake_config(podium_config)) as pod,
         aiohttp.ClientSession() as session,
@@ -341,7 +344,7 @@ async def test_api_turns_path_does_not_exist(podium_config) -> None:
 
 @pytest.mark.asyncio
 async def test_session_turns_list_ordered_desc(podium_config) -> None:
-    """会话 turn 列表：只返回该会话的 turn、按创建时间倒序；查无会话 → 404。"""
+    """Session turn list: returns only this session's turns, ordered by creation time descending; missing session -> 404."""
     async with running_podium(fake_config(podium_config)) as pod:
         created = await create_session_http(pod)
         session_id, first_turn = created["session_id"], created["turn_id"]
@@ -352,7 +355,7 @@ async def test_session_turns_list_ordered_desc(podium_config) -> None:
             ) as resp:
                 assert resp.status == 202
                 second_turn = (await resp.json())["turn_id"]
-            # 其他会话的 turn 不应混入
+            # Other sessions' turns must not leak in
             other = await make_session(pod.store)
             await pod.turn_manager.open_turn(
                 session_id=other,
@@ -365,22 +368,22 @@ async def test_session_turns_list_ordered_desc(podium_config) -> None:
                 body = await resp.json()
                 ids = [item["turn_id"] for item in body["items"]]
                 assert body["total"] == 2
-                assert ids == [second_turn, first_turn]  # 倒序
+                assert ids == [second_turn, first_turn]  # descending order
             async with session.get(f"{pod.base_url}/api/sessions/cs_ghost/turns") as resp:
                 assert resp.status == 404
 
 
-# ---- messages（user prompt 可见 / 跨 turn 排序） ----
+# ---- Messages (user prompt visible / cross-turn ordering) ----
 
 
 @pytest.mark.asyncio
 async def test_turn_and_session_messages(podium_config) -> None:
-    """turn 历史：首位是 user prompt（origin=podium）；会话历史跨 turn 按 id 排序。"""
+    """Turn history: the first entry is the user prompt (origin=podium); session history orders across turns by id."""
     async with running_podium(fake_config(podium_config)) as pod:
         created = await create_session_http(pod, text="第一个问题")
         session_id, first_turn = created["session_id"], created["turn_id"]
         await wait_turn_terminal(pod.store, first_turn)
-        # 附一条 assistant 消息（模拟聚合结果，S3 前直接落库）
+        # Attach an assistant message (simulating an aggregation result; before S3 it is inserted directly)
         await pod.store.insert_message(
             turn_id=first_turn,
             session_id=session_id,
@@ -391,7 +394,7 @@ async def test_turn_and_session_messages(podium_config) -> None:
             content_text="第一个回答",
             started_at="2026-10-16T00:00:01.000Z",
         )
-        # 第二个 turn 的 user prompt
+        # The second turn's user prompt
         async with (
             aiohttp.ClientSession() as session,
             session.post(
@@ -403,7 +406,7 @@ async def test_turn_and_session_messages(podium_config) -> None:
             second_turn = (await resp.json())["turn_id"]
 
         async with aiohttp.ClientSession() as session:
-            # turn 历史：user prompt 在首位，assistant 在后
+            # Turn history: the user prompt is first, the assistant message after
             async with session.get(
                 f"{pod.base_url}/api/sessions/{session_id}/turns/{first_turn}/messages"
             ) as resp:
@@ -414,7 +417,7 @@ async def test_turn_and_session_messages(podium_config) -> None:
                 assert items[0]["text"] == "第一个问题"
                 assert items[0]["content"] == [{"type": "text", "text": "第一个问题"}]
                 assert items[0]["synthetic_message_id"] is False
-            # 会话全量历史：跨 turn 按消息 id 排序（user1, assistant1, user2）
+            # Full session history: ordered across turns by message id (user1, assistant1, user2)
             async with session.get(f"{pod.base_url}/api/sessions/{session_id}/messages") as resp:
                 assert resp.status == 200
                 items = (await resp.json())["items"]
@@ -424,7 +427,7 @@ async def test_turn_and_session_messages(podium_config) -> None:
                     "第二个问题",
                 ]
                 assert items[-1]["turn_id"] == second_turn
-            # 查无会话 → 404
+            # Missing session -> 404
             async with session.get(f"{pod.base_url}/api/sessions/cs_ghost/messages") as resp:
                 assert resp.status == 404
             async with session.get(
@@ -433,15 +436,15 @@ async def test_turn_and_session_messages(podium_config) -> None:
                 assert resp.status == 404
 
 
-# ---- 取消矩阵（命令 / SIGTERM / 终态 409） ----
+# ---- Cancel matrix (command / SIGTERM / 409 when terminal) ----
 
 
 @pytest.mark.asyncio
 async def test_cancel_via_command_with_active_connection(podium_config) -> None:
-    """取消：有活动 baton 连接 → 走 cancel_turn 命令（202 cancel_via=command）。"""
+    """Cancel: with an active baton connection -> goes through the cancel_turn command (202 cancel_via=command)."""
     async with running_podium(fake_config(podium_config)) as pod:
         session_id = await make_session(pod.store, default_workdir=WORKDIR)
-        # 直接 open_turn（不 spawn）：专注验证「有连接 → 命令」这一段
+        # open_turn directly (no spawn): focuses on verifying the "has connection -> command" segment
         ctx = await pod.turn_manager.open_turn(
             session_id=session_id,
             provider="fake",
@@ -473,7 +476,7 @@ async def test_cancel_via_command_with_active_connection(podium_config) -> None:
 
 @pytest.mark.asyncio
 async def test_cancel_via_sigterm_without_connection(podium_config) -> None:
-    """取消：无活动连接 → SIGTERM 兜底 → turn 终态 cancelled；终态后再取消 → 409。"""
+    """Cancel: without an active connection -> SIGTERM fallback -> the turn ends cancelled; cancelling again after terminal -> 409."""
     os.environ["FAKE_SLEEP"] = "30"
     try:
         async with running_podium(fake_config(podium_config)) as pod:
@@ -487,8 +490,9 @@ async def test_cancel_via_sigterm_without_connection(podium_config) -> None:
                 ) as resp:
                     assert resp.status == 202
                     assert (await resp.json())["cancel_via"] == "sigterm"
-                # 等待对账完成：baton 收到 SIGTERM 优雅收尾 → exit 0 + 无 turn_finished
-                # → incomplete？——fake 脚本被 SIGTERM 杀死 → 退出码 -15 → incomplete
+                # Wait for reconciliation: the baton receives SIGTERM and wraps up gracefully ->
+                # exit 0 + no turn_finished -> incomplete? — the fake script is killed by SIGTERM ->
+                # exit code -15 -> incomplete
                 deadline = asyncio.get_running_loop().time() + 15
                 status = None
                 while asyncio.get_running_loop().time() < deadline:
@@ -498,7 +502,7 @@ async def test_cancel_via_sigterm_without_connection(podium_config) -> None:
                         break
                     await asyncio.sleep(0.05)
                 assert status in ("cancelled", "incomplete")
-                # 终态后再取消 → 409 turn_not_cancellable
+                # Cancelling again after the terminal state -> 409 turn_not_cancellable
                 async with session.post(
                     f"{pod.base_url}/api/sessions/{session_id}/turns/{turn_id}/cancel"
                 ) as resp:
@@ -508,16 +512,16 @@ async def test_cancel_via_sigterm_without_connection(podium_config) -> None:
         os.environ.pop("FAKE_SLEEP", None)
 
 
-# ---- tool_calls 的 ?include=raw 开关 / events 翻页 ----
+# ---- tool_calls ?include=raw switch / events paging ----
 
 
 @pytest.mark.asyncio
 async def test_tool_calls_include_raw_switch(podium_config) -> None:
-    """tool_calls：默认不含 raw；?include=raw 才含。"""
+    """tool_calls: no raw by default; ?include=raw includes it."""
     async with running_podium(fake_config(podium_config)) as pod:
         created = await create_session_http(pod)
         session_id, turn_id = created["session_id"], created["turn_id"]
-        await pod.store._conn.execute(  # noqa: SLF001 - 测试直接造工具调用行
+        await pod.store._conn.execute(  # noqa: SLF001 - the test inserts the tool_call row directly
             "INSERT INTO tool_calls(turn_id, tool_call_id, session_id, name, status,"
             " raw_json) VALUES (?, ?, ?, ?, ?, ?)",
             (
@@ -543,22 +547,23 @@ async def test_tool_calls_include_raw_switch(podium_config) -> None:
             ) as resp:
                 item = (await resp.json())["items"][0]
                 assert item["raw"] == {"rawInput": {"file_path": "x"}}
-            # 归属校验
+            # Ownership check
             async with session.get(
                 f"{pod.base_url}/api/sessions/cs_ghost/turns/{turn_id}/tool_calls"
             ) as resp:
                 assert resp.status == 404
 
 
-# ---- job 详情的 ?include=prompt_history 开关（W10 / G10） ----
+# ---- Job detail ?include=prompt_history switch (W10 / G10) ----
 
 
 @pytest.mark.asyncio
 async def test_job_include_prompt_history_switch(podium_config) -> None:
-    """job 详情：默认不含 prompt_history；?include=prompt_history 才附加。
+    """Job detail: no prompt_history by default; ?include=prompt_history attaches it.
 
-    库里 prompt_history_json 为 NULL（从未纠正）时含参返回 []；
-    有纠正记录时按序返回字符串数组。列表接口与缺省形态不受参数影响。
+    When prompt_history_json is NULL in the database (never corrected), the
+    with-parameter form returns []; with correction records, a string array in
+    order. The list endpoint and the default form are unaffected by the parameter.
     """
     async with running_podium(fake_config(podium_config)) as pod:
         created = await create_session_http(pod)
@@ -571,7 +576,7 @@ async def test_job_include_prompt_history_switch(podium_config) -> None:
                 assert resp.status == 200
                 job_id = (await resp.json())["items"][0]["job_id"]
 
-            # 缺省：详情不含 prompt_history；列表条目同样不含
+            # Default: the detail has no prompt_history; list items neither
             async with session.get(
                 f"{pod.base_url}/api/sessions/{session_id}/turns/{turn_id}/jobs/{job_id}"
             ) as resp:
@@ -584,7 +589,7 @@ async def test_job_include_prompt_history_switch(podium_config) -> None:
                 item = (await resp.json())["items"][0]
                 assert "prompt_history" not in item
 
-            # 从未纠正（NULL）+ include → []
+            # Never corrected (NULL) + include -> []
             async with session.get(
                 f"{pod.base_url}/api/sessions/{session_id}/turns/{turn_id}/jobs/{job_id}"
                 "?include=prompt_history"
@@ -593,7 +598,7 @@ async def test_job_include_prompt_history_switch(podium_config) -> None:
                 detail = await resp.json()
                 assert detail["prompt_history"] == []
 
-            # 模拟两次格式修复重跑的纠正提示（与 engine._append_prompt_history 同口径）
+            # Simulate two format-retry correction prompts (same shape as engine._append_prompt_history)
             await pod.store.update_job(
                 job_id,
                 prompt_history_json=json.dumps(["第一次纠正提示", "第二次纠正提示"]),
@@ -604,7 +609,7 @@ async def test_job_include_prompt_history_switch(podium_config) -> None:
             ) as resp:
                 detail = await resp.json()
                 assert detail["prompt_history"] == ["第一次纠正提示", "第二次纠正提示"]
-            # 无参依旧不含（写库后回归）
+            # Without the parameter still excluded (regression after writing to the database)
             async with session.get(
                 f"{pod.base_url}/api/sessions/{session_id}/turns/{turn_id}/jobs/{job_id}"
             ) as resp:
@@ -614,7 +619,7 @@ async def test_job_include_prompt_history_switch(podium_config) -> None:
 
 @pytest.mark.asyncio
 async def test_events_paging_after_seq(podium_config) -> None:
-    """events：?after_seq= 顺序翻页；归属校验 404。"""
+    """events: ?after_seq= sequential paging; ownership check 404."""
     async with running_podium(fake_config(podium_config)) as pod:
         created = await create_session_http(pod)
         session_id, turn_id = created["session_id"], created["turn_id"]

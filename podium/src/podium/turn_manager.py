@@ -294,7 +294,9 @@ class TurnManager:
             proc = target.process
             if proc is not None and proc.returncode is None:
                 proc.terminate()
-                logger.info("turn %s cancel: no active connection, SIGTERM sent to baton", ctx.turn_id)
+                logger.info(
+                    "turn %s cancel: no active connection, SIGTERM sent to baton", ctx.turn_id
+                )
                 used_sigterm = True
         if used_command:
             return "command"
@@ -1092,7 +1094,9 @@ class TurnManager:
             async with asyncio.timeout(timeout):
                 await asyncio.gather(*(proc.wait() for proc in procs))
         except TimeoutError:
-            logger.warning("shutdown timed out after %.0fs, hard-killing remaining baton processes", timeout)
+            logger.warning(
+                "shutdown timed out after %.0fs, hard-killing remaining baton processes", timeout
+            )
             for proc in procs:
                 if proc.returncode is None:
                     proc.kill()

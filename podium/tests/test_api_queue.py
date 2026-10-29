@@ -1,10 +1,12 @@
-"""排队队列接口与 WS 帧测试（设计文档 §4.9 / §4.10 / §8.1 Q4）。
+"""Queue API and WS frame tests (design doc §4.9 / §4.10 / §8.1 Q4).
 
-覆盖：POST turns 忙时 202 queued / 空闲 202 pending 双形态；GET queue 的
-FIFO 顺序、item 字段（完整 prompt 块、preferred 合并）与全量无分页；
-run / DELETE 的 202 / 204 / 404 全分支（含空闲发布失败的 failed 形态）；
-会话详情 queued_count；queue 四种 action 帧的触发、字段与顺序（终态帧 →
-dequeue 帧 → 新 turn pending 帧）；turn 作用域订阅者收不到 queue 帧。
+Coverage: POST turns returns 202 queued when busy / 202 pending when idle;
+GET queue FIFO order, item fields (full prompt blocks, preferred merged) and
+full listing without paging; run / DELETE 202 / 204 / 404 branches (including
+the failed form of an idle publish failure); session detail queued_count;
+the four queue action frames — triggers, fields and order (terminal frame ->
+dequeue frame -> new turn pending frame); turn-scoped subscribers receive no
+queue frames.
 """
 
 from __future__ import annotations
@@ -24,7 +26,7 @@ from test_queue_manager import (
     subscribe,
 )
 
-WORKDIR = os.getcwd()  # 真实存在的目录（HTTP 层 workdir 存在性校验用）
+WORKDIR = os.getcwd()  # a real directory (used by the HTTP layer workdir existence check)
 
 
 async def http_json(method: str, url: str, **kwargs) -> tuple[int, dict]:
@@ -42,13 +44,13 @@ async def post_turn(pod, session_id: str, text: str) -> tuple[int, dict]:
     )
 
 
-# ---- 响应矩阵：GET queue 顺序 / item 字段 / 全量无分页 ----
+# ---- Response matrix: GET queue order / item fields / no paging ----
 
 
 @pytest.mark.asyncio
 async def test_queue_list_order_fields_and_no_paging(podium_config) -> None:
-    """GET queue：FIFO 顺序（队首在前）、item 字段齐备（完整 prompt 块）、
-    全量返回无分页（total=N，limit/offset 参数不存在也不影响）。"""
+    """GET queue: FIFO order (head first), complete item fields (full prompt blocks),
+    full listing without paging (total=N; limit/offset are not supported and do not affect it)."""
     async with running_podium(fake_config(podium_config)) as pod:
         sid = await make_session(pod.store)
         await make_busy(pod, sid, "A")
@@ -73,32 +75,32 @@ async def test_queue_list_order_fields_and_no_paging(podium_config) -> None:
         assert item["conductor_template"] is None
         assert item["preferred"] is False
         assert item["created_at"]
-        # 无分页语义：不存在 limit/offset 参数（传入也不影响全量返回）
+        # No paging semantics: limit/offset do not exist (passing them does not affect the full listing)
         status, body = await http_json(
             "GET", f"{pod.base_url}/api/sessions/{sid}/queue?limit=1&offset=1"
         )
         assert body["total"] == 3
         assert len(body["items"]) == 3
-        # 查无会话 → 404
+        # Missing session -> 404
         status, _ = await http_json("GET", f"{pod.base_url}/api/sessions/cs_ghost/queue")
         assert status == 404
 
 
-# ---- run / DELETE 全分支 ----
+# ---- run / DELETE branches ----
 
 
 @pytest.mark.asyncio
 async def test_run_and_withdraw_http_branches(podium_config) -> None:
-    """run：空闲 → 202 pending 形态；忙 → 202 preempting 形态（GET 合并
-    preferred）；查无 / 跨会话 → 404。DELETE：204；已出队 / 查无 → 404。"""
+    """run: idle -> 202 pending form; busy -> 202 preempting form (GET merges
+    preferred); missing / other-session -> 404. DELETE: 204; dequeued / missing -> 404."""
     async with running_podium(fake_config(podium_config)) as pod:
         sid = await make_session(pod.store)
         base = f"{pod.base_url}/api/sessions/{sid}/queue"
-        # 空队列：run / DELETE → 404
+        # Empty queue: run / DELETE -> 404
         assert (await http_json("POST", f"{base}/qu_missing/run"))[0] == 404
         assert (await http_json("DELETE", f"{base}/qu_missing"))[0] == 404
 
-        # 空闲：run → 202 pending 形态，排队任务立即执行
+        # Idle: run -> 202 pending form, the queued task starts immediately
         queue_id = await insert_queued(pod, sid, "空闲的X")
         status, body = await http_json("POST", f"{base}/{queue_id}/run")
         assert status == 202
@@ -109,11 +111,11 @@ async def test_run_and_withdraw_http_branches(podium_config) -> None:
         }
         assert body["turn_id"].startswith("tn_")
         await wait_turn_terminal(pod.store, body["turn_id"])
-        # 已出队：再 run / 再 DELETE → 404
+        # Dequeued: running / deleting again -> 404
         assert (await http_json("POST", f"{base}/{queue_id}/run"))[0] == 404
         assert (await http_json("DELETE", f"{base}/{queue_id}"))[0] == 404
 
-        # 忙时：run → 202 preempting 形态；GET 合并 preferred
+        # Busy: run -> 202 preempting form; GET merges preferred
         ctx_a = await make_busy(pod, sid, "A")
         await insert_queued(pod, sid, "任务X")
         queue_y = await insert_queued(pod, sid, "任务Y")
@@ -127,17 +129,17 @@ async def test_run_and_withdraw_http_branches(podium_config) -> None:
         _, listing = await http_json("GET", base)
         preferred_items = [i for i in listing["items"] if i["preferred"]]
         assert [i["queue_id"] for i in preferred_items] == [queue_y]
-        # 忙时 DELETE 撤销优先项 → 204，preferred 回落（无优先项）
+        # Busy DELETE withdraws the preferred item -> 204, preferred falls back (none left)
         assert (await http_json("DELETE", f"{base}/{queue_y}"))[0] == 204
         _, listing = await http_json("GET", base)
         assert all(not i["preferred"] for i in listing["items"])
-        # A 终态 → 队首 X 出队执行
+        # A terminal -> head X dequeues and runs
         await pod.turn_manager._finalize(ctx_a, status="cancelled")  # noqa: SLF001
         turn_x = await _head_turn(pod, sid)
         row = await wait_turn_terminal(pod.store, turn_x)
         assert row["prompt_json"] == '[{"type": "text", "text": "任务X"}]'
 
-        # 跨会话：别的会话的 queue_id 不可操作
+        # Other session: another session's queue_id cannot be operated on
         other = await make_session(pod.store)
         other_queue = await insert_queued(pod, other, "别的会话的")
         assert (await http_json("POST", f"{base}/{other_queue}/run"))[0] == 404
@@ -145,7 +147,7 @@ async def test_run_and_withdraw_http_branches(podium_config) -> None:
 
 
 async def _head_turn(pod, session_id: str) -> str:
-    """等待队首出队成 turn 并返回其 turn_id（出队是终态钩子里的异步过程）。"""
+    """Wait for the head of the queue to dequeue into a turn and return its turn_id (dequeuing is an async process in the terminal hook)."""
     from test_queue_manager import eventually
 
     async def find():
@@ -158,13 +160,13 @@ async def _head_turn(pod, session_id: str) -> str:
     return await eventually(find)
 
 
-# ---- run 空闲发布失败：failed 形态（不当作 pending 透传） ----
+# ---- run idle publish failure: the failed form (not passed through as pending) ----
 
 
 @pytest.mark.asyncio
 async def test_run_idle_publish_failure_returns_failed_form(podium_config, monkeypatch) -> None:
-    """空闲 run 发布失败：202 但 status=failed（带 failed turn 的 turn_id），
-    客户端可据 turn 详情展示失败原因。"""
+    """Idle run publish failure: 202 but status=failed (with the failed turn's turn_id),
+    so the client can show the failure reason from the turn detail."""
     async with running_podium(fake_config(podium_config)) as pod:
         sid = await make_session(pod.store)
         queue_id = await insert_queued(pod, sid, "会失败的B")
@@ -186,8 +188,9 @@ async def test_run_idle_publish_failure_returns_failed_form(podium_config, monke
 
 @pytest.mark.asyncio
 async def test_run_failure_frames_and_queue_continues(podium_config, monkeypatch) -> None:
-    """发布失败（预置两项，首项失败）：① 订阅者收到 dequeue 帧（带 failed
-    turn 的 turn_id）与该 turn 的 failed 帧；② 队列继续推进到第二项执行。"""
+    """Publish failure (two items preset, the first fails): (1) subscribers receive the dequeue
+    frame (with the failed turn's turn_id) and that turn's failed frame; (2) the queue advances
+    to the second item."""
     async with running_podium(fake_config(podium_config)) as pod:
         sid = await make_session(pod.store)
         session_sub = subscribe(pod, sid)
@@ -209,14 +212,14 @@ async def test_run_failure_frames_and_queue_continues(podium_config, monkeypatch
         status, body = await http_json(
             "POST", f"{pod.base_url}/api/sessions/{sid}/queue/{queue_b}/run"
         )
-        # 首项失败：failed 形态 + failed turn
+        # The first item fails: failed form + failed turn
         assert status == 202
         assert body["status"] == "failed"
         failed = await pod.store.get_turn(body["turn_id"])
         assert failed["status"] == "failed"
         assert failed["error_code"] == "dequeue_failed"
 
-        # ② 队列继续推进：第二项 C 出队执行
+        # (2) The queue advances: the second item C dequeues and runs
         from test_queue_manager import eventually
 
         async def find_c():
@@ -228,7 +231,7 @@ async def test_run_failure_frames_and_queue_continues(podium_config, monkeypatch
         assert row_c["status"] in ("completed", "incomplete")
         assert await pod.store.count_queued_tasks(sid) == 0
 
-        # ① 帧：B 的 dequeue（turn_id = failed turn）→ B 的 failed 帧 → C 的 dequeue
+        # (1) Frames: B's dequeue (turn_id = failed turn) -> B's failed frame -> C's dequeue
         frames = drain_frames(session_sub)
         seq = [
             (
@@ -244,17 +247,17 @@ async def test_run_failure_frames_and_queue_continues(podium_config, monkeypatch
         assert dequeue_b < failed_at < dequeue_c
 
 
-# ---- 会话详情 queued_count ----
+# ---- Session detail queued_count ----
 
 
 @pytest.mark.asyncio
 async def test_session_detail_queued_count(podium_config) -> None:
-    """GET /api/sessions/{sid}：queued_count 随入队 / 排空正确变化。"""
+    """GET /api/sessions/{sid}: queued_count changes correctly as items enqueue and drain."""
     async with running_podium(fake_config(podium_config)) as pod:
         sid = await make_session(pod.store)
         _, detail = await http_json("GET", f"{pod.base_url}/api/sessions/{sid}")
         assert detail["queued_count"] == 0
-        # 列表场景不输出 queued_count（避免每项带恒为 0 的假数据）
+        # The listing response omits queued_count (avoids fake per-item zeros)
         _, listing = await http_json("GET", f"{pod.base_url}/api/sessions")
         assert listing["items"]
         assert all("queued_count" not in item for item in listing["items"])
@@ -274,37 +277,38 @@ async def test_session_detail_queued_count(podium_config) -> None:
         await eventually(drained)
 
 
-# ---- WS：四种 action 帧、字段、顺序、作用域隔离 ----
+# ---- WS: the four action frames, fields, order, scope isolation ----
 
 
 @pytest.mark.asyncio
 async def test_ws_queue_frames_actions_order_and_scope(podium_config) -> None:
-    """四种 action 帧齐备且字段正确；会话作用域顺序「终态帧 → dequeue 帧 →
-    新 turn pending 帧」；turn 作用域订阅者收不到 queue 帧。"""
+    """All four action frames present with correct fields; session-scope order is
+    "terminal frame -> dequeue frame -> new turn pending frame"; turn-scoped
+    subscribers receive no queue frames."""
     async with running_podium(fake_config(podium_config)) as pod:
         sid = await make_session(pod.store)
         session_sub = subscribe(pod, sid)
         turn_sub: Subscriber = Subscriber(maxsize=200, on_overflow=lambda: None)
         ctx_a = await make_busy(pod, sid, "A")
         pod.bus.subscribe(subscriber=turn_sub, turn_id=ctx_a.turn_id, sub_id="turn-scope")
-        drain_frames(session_sub)  # 清掉 A 的 pending 帧
+        drain_frames(session_sub)  # drop A's pending frame
 
-        # enqueue（HTTP POST turns 忙时入队）
+        # enqueue (HTTP POST turns enqueues when busy)
         status, body = await post_turn(pod, sid, "任务B")
         queue_id = body["queue_id"]
-        # prefer（忙时 run → 抢占）
+        # prefer (busy run -> preempt)
         status, run_body = await http_json(
             "POST", f"{pod.base_url}/api/sessions/{sid}/queue/{queue_id}/run"
         )
         assert run_body["status"] == "preempting"
-        # withdraw（入队另一项再撤销）
+        # withdraw (enqueue another item, then withdraw it)
         _, other = await post_turn(pod, sid, "任务C")
         assert (
             await http_json(
                 "DELETE", f"{pod.base_url}/api/sessions/{sid}/queue/{other['queue_id']}"
             )
         )[0] == 204
-        # dequeue（A 终态钩子排空）
+        # dequeue (drained by A's terminal hook)
         await pod.turn_manager._finalize(ctx_a, status="cancelled")  # noqa: SLF001
 
         frames = drain_frames(session_sub)
@@ -317,7 +321,7 @@ async def test_ws_queue_frames_actions_order_and_scope(podium_config) -> None:
         assert enqueue["queued_count"] == 1
         prefer = frames[[f.get("action") for f in frames].index("prefer")]
         assert prefer["queue_id"] == queue_id
-        assert prefer["queued_count"] == 1  # 队列里只有 B
+        assert prefer["queued_count"] == 1  # only B is in the queue
         withdraw = frames[[f.get("action") for f in frames].index("withdraw")]
         assert withdraw["queue_id"] == other["queue_id"]
         assert withdraw["queued_count"] == 1
@@ -325,7 +329,7 @@ async def test_ws_queue_frames_actions_order_and_scope(podium_config) -> None:
         assert dequeue["queue_id"] == queue_id
         assert dequeue["turn_id"].startswith("tn_")
 
-        # 顺序：A 终态帧 → dequeue 帧 → 新 turn pending 帧
+        # Order: A's terminal frame -> dequeue frame -> new turn pending frame
         seq = [
             (
                 f["frame"],
@@ -338,8 +342,8 @@ async def test_ws_queue_frames_actions_order_and_scope(podium_config) -> None:
         pending_at = seq.index(("turn", "pending"))
         assert terminal_at < dequeue_at < pending_at
 
-        # turn 作用域订阅者：收得到 A 的 turn 帧，收不到任何 queue 帧
+        # Turn-scoped subscriber: receives A's turn frames, no queue frames at all
         turn_frames = drain_frames(turn_sub)
-        assert turn_frames, "turn 作用域应收到 A 的 turn 帧"
+        assert turn_frames, "the turn scope should receive A's turn frames"
         assert all(f.get("frame") != "queue" for f in turn_frames)
         await wait_turn_terminal(pod.store, dequeue["turn_id"])

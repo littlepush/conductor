@@ -1,10 +1,13 @@
-"""T2 分流引擎全矩阵（设计文档 §4.2.2 / §4.2.3 / §8.3 验证项 4–15、17–19）。
+"""T2 fan-out engine full matrix (design doc §4.2.2 / §4.2.3 / §8.3 verification items 4-15, 17-19).
 
-覆盖：连续评估矩阵、多命中去重、串行遍历次序与扫描式取用、前向等待判定、
-运行期死锁防护、到达终态口径（含 0-completed 变体）、同名来源渲染、
-轮收尾判定、分支失败路由（voided）、审计多命中与未命中、筛选不阻塞
-（静态前驱未激活 / 前驱转向别处 / join 零到达）、接续判定与重建、
-wave_seq 语义。
+Coverage: the consecutive-evaluation matrix, multi-hit deduplication, serial
+traversal order and scan-based dispatch, the forward-waiting decision, the
+runtime deadlock guard, the terminal-state definition of arrivals (including
+the 0-completed variant), same-name source rendering, the wave wrap-up
+decision, branch failure routing (voided), auditing of multi-hits and misses,
+filtering not blocking (statically inactive predecessors / predecessors
+routing elsewhere / join with zero arrivals), the resume decision and rebuild,
+and the wave_seq semantics.
 """
 
 from __future__ import annotations
@@ -35,7 +38,7 @@ async def store(tmp_path):
 
 
 async def make_turn_row(store: Store, turn_id: str) -> None:
-    await store._conn.execute(  # noqa: SLF001 - 测试直连：会话已存在则跳过
+    await store._conn.execute(  # noqa: SLF001 - test direct access: skip if the session already exists
         "INSERT OR IGNORE INTO sessions(session_id, created_at) VALUES (?, ?)",
         ("cs_f", now_ts()),
     )
@@ -76,11 +79,11 @@ def script_all(runner: FakeRunner, texts: dict[str, str], status: str = "complet
         runner.script("step", step, ([text] if status == "completed" else []), status)
 
 
-# ---- 连续评估矩阵（§8.3 项 4） ----
+# ---- Consecutive-evaluation matrix (§8.3 item 4) ----
 
 
 def tag_dispatch_template(always_variant: bool = False) -> dict:
-    """§4.2.7 标签路由（引擎单测版）。"""
+    """§4.2.7 tag routing (engine unit-test version)."""
     steps = {
         "analyze": {
             "provider": "fake",
@@ -140,8 +143,8 @@ def analyze_json(tags: list[str]) -> str:
 
 @pytest.mark.asyncio
 async def test_continue_chain_full_hit(store) -> None:
-    """continue 链全命中：两条 contains 规则先后命中，激活集合构成一轮；
-    sum 以双来源进入（两个到达小节）。"""
+    """A continue chain with all rules hit: the two contains rules hit one after another and the activation
+    set forms one wave; sum is entered with two sources (two arrival subsections)."""
     runner = FakeRunner(store)
     runner.script("step", "analyze", ([analyze_json(["风险", "合规"])], "completed"))
     runner.script("step", "risk", (["R"], "completed"))
@@ -157,7 +160,7 @@ async def test_continue_chain_full_hit(store) -> None:
 
 @pytest.mark.asyncio
 async def test_continue_partial_then_stop(store) -> None:
-    """continue 链部分命中：只命中一条 → 单分支轮，sum 第二段为该分支输出。"""
+    """A partially hit continue chain: only one rule hits -> a single-branch wave, and sum's second section is that branch's output."""
     runner = FakeRunner(store)
     runner.script("step", "analyze", ([analyze_json(["风险"])], "completed"))
     runner.script("step", "risk", (["风险报告"], "completed"))
@@ -166,16 +169,16 @@ async def test_continue_partial_then_stop(store) -> None:
     assert row["status"] == "completed"
     jobs = await store.list_jobs_by_turn(turn_id)
     assert [j["step_id"] for j in jobs] == ["analyze", "risk", "sum"]
-    # 单来源现状格式（风险分支的输出，不含 analyze）
+    # The single-source current format (the risk branch's output, excluding analyze)
     sum_prompt = runner.executions[2]["prompt"]
     assert "# 上一步骤输出\n风险报告" in sum_prompt
 
 
 @pytest.mark.asyncio
 async def test_continue_no_hit_falls_to_status_chain(store) -> None:
-    """tags 为空：无 contains 命中 → 无 otherwise（本模板无）→ risk/comp 不激活；
-    analyze 无后续命中 → no_transition 失败（原模板以 otherwise 收敛，此处
-    验证连续评估下无命中的行为）。"""
+    """Empty tags: no contains hit -> no otherwise (this template has none) -> risk/comp are not activated;
+    analyze has no follow-up hit -> no_transition failure (the original template converges with otherwise;
+    this verifies the no-hit behavior under consecutive evaluation)."""
     runner = FakeRunner(store)
     runner.script("step", "analyze", ([analyze_json([])], "completed"))
     body = tag_dispatch_template()
@@ -194,7 +197,7 @@ async def test_continue_no_hit_falls_to_status_chain(store) -> None:
     ],
 )
 async def test_tag_dispatch_execution_orders(store, tags, expected) -> None:
-    """激活顺序 = 执行顺序（规则声明顺序）；两种 tags 形态的执行序列。"""
+    """The activation order = the execution order (rule declaration order); the execution sequences of the two tag shapes."""
     runner = FakeRunner(store)
     runner.script("step", "analyze", ([analyze_json(tags)], "completed"))
     runner.script("step", "risk", (["R"], "completed"))
@@ -208,8 +211,8 @@ async def test_tag_dispatch_execution_orders(store, tags, expected) -> None:
 
 @pytest.mark.asyncio
 async def test_always_variant_executes_unconditionally(store) -> None:
-    """always 归档变体：tags 为空也必执行 archive 分支（always 在链首，
-    声明 continue 后续规则照常评估）。"""
+    """The always-archive variant: even with empty tags the archive branch must execute (always is at the chain head,
+    and the rules after it are evaluated as usual since it declares continue)."""
     runner = FakeRunner(store)
     runner.script("step", "analyze", ([analyze_json([])], "completed"))
     runner.script("step", "archive", (["已归档"], "completed"))
@@ -222,7 +225,7 @@ async def test_always_variant_executes_unconditionally(store) -> None:
 
 @pytest.mark.asyncio
 async def test_always_mid_chain_with_continue_keeps_evaluating(store) -> None:
-    """always 在链中（声明 continue）：命中后继续评估其后的规则（§8.3 项 4）。"""
+    """An always mid-chain (declaring continue): after hitting, the rules after it are still evaluated (§8.3 item 4)."""
     runner = FakeRunner(store)
     runner.script("step", "analyze", ([analyze_json(["风险", "合规"])], "completed"))
     runner.script("step", "risk", (["R"], "completed"))
@@ -231,7 +234,7 @@ async def test_always_mid_chain_with_continue_keeps_evaluating(store) -> None:
     runner.script("step", "sum", (["S"], "completed"))
     body = tag_dispatch_template()
     body["steps"]["archive"] = {"provider": "fake", "config": "归档"}
-    # 插在两条 contains 之间：always（continue）→ 其后的合规规则仍被评估
+    # Inserted between the two contains rules: always (continue) -> the compliance rule after it is still evaluated
     body["transitions"] = (
         [body["transitions"][0]]
         + [{"from": "analyze", "when": "always", "continue": True, "to": "archive"}]
@@ -250,9 +253,9 @@ async def test_always_mid_chain_with_continue_keeps_evaluating(store) -> None:
 
 @pytest.mark.asyncio
 async def test_always_tail_without_continue_stops_evaluation(store) -> None:
-    """always 在链尾（无 continue）：无条件命中并终止评估（§8.3 项 4）。"""
+    """An always at the chain tail (no continue): hits unconditionally and terminates the evaluation (§8.3 item 4)."""
     runner = FakeRunner(store)
-    # tags 为空：两条 contains 都不命中，always 兜底命中 → 只激活 sum
+    # Empty tags: neither contains rule hits, always hits as the fallback -> only sum is activated
     runner.script("step", "analyze", ([analyze_json([])], "completed"))
     runner.script("step", "risk", (["R"], "completed"))
     runner.script("step", "sum", (["S"], "completed"))
@@ -275,9 +278,9 @@ async def test_always_tail_without_continue_stops_evaluation(store) -> None:
 
 @pytest.mark.asyncio
 async def test_budget_exhausted_rule_skips_and_continues(store) -> None:
-    """预算耗尽的规则跳过、不中断连续评估（后续规则照常评估）。"""
+    """A budget-exhausted rule is skipped without interrupting the consecutive evaluation (the following rules are evaluated as usual)."""
     runner = FakeRunner(store)
-    # analyze 返工一次（max_loops=1）后第二轮命中 continue 链
+    # analyze reworks once (max_loops=1), then hits the continue chain on the second round
     runner.script("step", "analyze", ([analyze_json(["风险"])], "completed"))
     runner.script("step", "risk", (["R"], "completed"))
     runner.script("step", "sum", (["S"], "completed"))
@@ -296,14 +299,14 @@ async def test_budget_exhausted_rule_skips_and_continues(store) -> None:
             "sum": {"provider": "fake", "config": "汇总", "artifact": {"name": "out"}},
         },
         "transitions": [
-            # 第一条：预算 1，命中后返工（无 continue → 命中即停）
+            # First rule: budget 1, reworks after hitting (no continue -> the hit stops the evaluation)
             {
                 "from": "analyze",
                 "when": {"output.tags": {"contains": "风险"}},
                 "to": "analyze",
                 "max_loops": 1,
             },
-            # 预算耗尽后跳过；continue 链的规则不受前一条预算影响
+            # Skipped after the budget is exhausted; the continue-chain rules are unaffected by the previous rule's budget
             {
                 "from": "analyze",
                 "when": {"output.tags": {"contains": "风险"}},
@@ -314,7 +317,7 @@ async def test_budget_exhausted_rule_skips_and_continues(store) -> None:
             {"from": "risk", "when": {"status": "completed"}, "to": "sum"},
         ],
     }
-    # 第二轮 analyze：tags 已消费第一条预算 → 跳过；第二条命中 → risk
+    # analyze round 2: the tags already consumed the first rule's budget -> skipped; the second rule hits -> risk
     runner.script(
         "step",
         "analyze",
@@ -327,19 +330,19 @@ async def test_budget_exhausted_rule_skips_and_continues(store) -> None:
     assert [j["step_id"] for j in jobs] == ["analyze", "analyze", "risk", "sum"]
 
 
-# ---- 多命中去重（§8.3 项 5） ----
+# ---- Multi-hit deduplication (§8.3 item 5) ----
 
 
 @pytest.mark.asyncio
 async def test_multi_hit_same_target_dedup(store) -> None:
-    """两条命中规则指向同一步骤：只激活一次；第二段渲染其余到达来源。"""
+    """Two hit rules pointing at the same step: activated only once; the second section renders the other arrival sources."""
     runner = FakeRunner(store)
     runner.script("step", "analyze", ([analyze_json(["风险"])], "completed"))
     runner.script("step", "risk", (["R1"], "completed"))
     runner.script("step", "comp", (["C1"], "completed"))
     runner.script("step", "sum", (["S"], "completed"))
     body = tag_dispatch_template()
-    # comp 规则也指向 risk（与 risk 规则命中同一步骤）……改为两条规则同目标：
+    # The comp rule also points at risk (hitting the same step as the risk rule) ... changed to two rules with the same target:
     body["transitions"][1] = {
         "from": "analyze",
         "when": {"output.tags": {"contains_any": ["风险", "合规"]}},
@@ -349,18 +352,18 @@ async def test_multi_hit_same_target_dedup(store) -> None:
     turn_id, row = await run_engine(store, body, runner)
     assert row["status"] == "completed"
     jobs = await store.list_jobs_by_turn(turn_id)
-    # risk 只进入一次（两条命中规则同目标去重），comp 不再激活
+    # risk is entered only once (deduplicated across the two hit rules with the same target), and comp is not activated
     assert [j["step_id"] for j in jobs] == ["analyze", "risk", "sum"]
     activations = await store.list_job_activations_by_turn(turn_id)
     risk_activations = [a for a in activations if a["target_step_id"] == "risk"]
     assert len(risk_activations) == 1
 
 
-# ---- 固定分流：串行次序、join 等待、多来源渲染（§8.3 项 6 / 7 / 10） ----
+# ---- Fixed fan-out: serial order, join waiting, multi-source rendering (§8.3 items 6 / 7 / 10) ----
 
 
 def compete_template() -> dict:
-    """§4.2.6 竞争模式（引擎单测版）。"""
+    """§4.2.6 competition mode (engine unit-test version)."""
     return {
         "name": "compete",
         "entry": "brief",
@@ -389,8 +392,8 @@ def compete_template() -> dict:
 
 @pytest.mark.asyncio
 async def test_fanout_serial_order_and_join_render(store) -> None:
-    """执行序 = 激活顺序（to 列表声明顺序）；judge 第二段按到达顺序渲染两个
-    小节；两分支均完成转移评估后 judge 才进入（前向等待）。"""
+    """The execution order = the activation order (the to-list declaration order); judge's second section renders two
+    subsections in arrival order; judge enters only after both branches finish their transition evaluation (forward waiting)."""
     runner = FakeRunner(store)
     runner.script("step", "brief", (["任务书全文"], "completed"))
     runner.script("step", "plan_a", (["方案 A 全文\nVERDICT: 通过"], "completed"))
@@ -405,8 +408,8 @@ async def test_fanout_serial_order_and_join_render(store) -> None:
     assert "## plan_a\n方案 A 全文\nVERDICT: 通过" in judge_prompt
     assert "## plan_b\n方案 B 全文" in judge_prompt
     assert judge_prompt.index("## plan_a") < judge_prompt.index("## plan_b")
-    # wave 语义：brief 的分流评估创建轮 1，两个目标同轮；judge 的两次到达
-    # （每次到达一行激活登记）同轮，进入时合并（两行都 entered）
+    # Wave semantics: brief's fan-out evaluation creates wave 1 with both targets in the same wave; judge's two arrivals
+    # (one activation-registry row per arrival) are in the same wave and merge on entry (both rows become entered)
     activations = await store.list_job_activations_by_turn(turn_id)
     assert [(a["target_step_id"], a["wave_seq"]) for a in activations] == [
         ("plan_a", 1),
@@ -419,8 +422,9 @@ async def test_fanout_serial_order_and_join_render(store) -> None:
 
 @pytest.mark.asyncio
 async def test_scan_queue_skips_unready_join_head(store) -> None:
-    """前向等待判定：队首的汇聚步骤未就绪（x 等待 s 的转移评估）时扫描
-    跳过它先执行 s；s 评估完成后 x 以双来源进入（无死锁）。"""
+    """The forward-waiting decision: when the convergence step at the head of the queue is not ready (x waits for s's
+    transition evaluation), the scan skips it and executes s first; after s's evaluation completes, x is entered with two
+    sources (no deadlock)."""
     runner = FakeRunner(store)
     runner.script("step", "a", (["A"], "completed"))
     runner.script("step", "s", (["S"], "completed"))
@@ -438,7 +442,7 @@ async def test_scan_queue_skips_unready_join_head(store) -> None:
         },
         "transitions": [
             {"from": "a", "when": {"status": "completed"}, "to": ["x", "s"]},
-            # x 是汇聚步骤：a 的直接到达 + s 的到达（s → x）
+            # x is a convergence step: a's direct arrival + s's arrival (s -> x)
             {"from": "s", "when": {"status": "completed"}, "to": "x"},
             {"from": "x", "when": {"status": "completed"}, "to": "out_step"},
             {"from": "out_step", "when": {"status": "completed"}, "to": None},
@@ -447,7 +451,7 @@ async def test_scan_queue_skips_unready_join_head(store) -> None:
     turn_id, row = await run_engine(store, body, runner)
     assert row["status"] == "completed"
     jobs = await store.list_jobs_by_turn(turn_id)
-    # x 未就绪（s 在途且 s → x）被扫描跳过，s 先执行
+    # x is not ready (s is in flight and s -> x) and is skipped by the scan; s executes first
     assert [j["step_id"] for j in jobs] == ["a", "s", "x", "out_step"]
     x_prompt = runner.executions[2]["prompt"]
     assert "## a\nA" in x_prompt and "## s\nS" in x_prompt
@@ -455,8 +459,8 @@ async def test_scan_queue_skips_unready_join_head(store) -> None:
 
 @pytest.mark.asyncio
 async def test_forward_join_branch_downstream_convergence(store) -> None:
-    """分流目标同时是兄弟分支下游汇聚（brief→[research, draft]、
-    research→draft）：draft 双来源正常进入、无死锁。"""
+    """A fan-out target that is also a downstream convergence of its sibling branch (brief->[research, draft],
+    research->draft): draft is entered normally with two sources, no deadlock."""
     runner = FakeRunner(store)
     runner.script("step", "brief", (["B"], "completed"))
     runner.script("step", "research", (["R"], "completed"))
@@ -487,8 +491,8 @@ async def test_forward_join_branch_downstream_convergence(store) -> None:
 
 @pytest.mark.asyncio
 async def test_deadlock_detection_join_deadlock(store) -> None:
-    """互相等待环（A→[X, S]、X→S、S→X）→ turn failed(join_deadlock)，
-    错误信息列出等待中的步骤。"""
+    """A mutual-waiting cycle (A->[X, S], X->S, S->X) -> turn failed(join_deadlock),
+    and the error message lists the waiting steps."""
     runner = FakeRunner(store)
     runner.script("step", "a", (["A"], "completed"))
     body = {
@@ -510,21 +514,23 @@ async def test_deadlock_detection_join_deadlock(store) -> None:
     assert row["status"] == "failed"
     assert row["error_code"] == "join_deadlock"
     assert "x" in (row["error_message"] or "") and "s" in (row["error_message"] or "")
-    # 剩余未进入激活登记 voided
+    # The remaining unentered activation registrations are voided
     activations = await store.list_job_activations_by_turn(turn_id)
     assert all(a["state"] == "voided" for a in activations)
 
 
-# ---- 到达终态口径（§8.3 项 9） ----
+# ---- The terminal-state definition of arrivals (§8.3 item 9) ----
 
 
 @pytest.mark.asyncio
 async def test_failed_arrival_counts_but_not_rendered(store) -> None:
-    """失败到达计入等待不阻塞；第二段只渲染 completed 到达。"""
+    """Failed arrivals count toward waiting without blocking; the second section renders only completed arrivals."""
     runner = FakeRunner(store)
     runner.script("step", "brief", (["B"], "completed"))
     runner.script("step", "good", (["GOOD"], "completed"))
-    runner.script("step", "bad", ([], "failed"))  # 失败分支经 status 条件到汇聚
+    runner.script(
+        "step", "bad", ([], "failed")
+    )  # the failed branch reaches the convergence via a status condition
     runner.script("step", "join", (["J"], "completed"))
     body = {
         "name": "term",
@@ -546,15 +552,15 @@ async def test_failed_arrival_counts_but_not_rendered(store) -> None:
     turn_id, row = await run_engine(store, body, runner)
     assert row["status"] == "completed"
     join_prompt = runner.executions[3]["prompt"]
-    # 只渲染 completed 到达（good）；唯一 completed 到达走现状单来源格式
+    # Only the completed arrival is rendered (good); the single completed arrival uses the current single-source format
     assert "# 上一步骤输出\nGOOD" in join_prompt
     assert "## good" not in join_prompt
 
 
 @pytest.mark.asyncio
 async def test_zero_completed_arrivals_omit_section(store) -> None:
-    """0-completed 变体：全部到达均为 failed → 第二段整段省略（不留空标题），
-    join 照常进入执行。"""
+    """The 0-completed variant: all arrivals are failed -> the second section is omitted entirely (no dangling heading),
+    and join enters and executes as usual."""
     runner = FakeRunner(store)
     runner.script("step", "brief", (["B"], "completed"))
     runner.script("step", "bad1", ([], "failed"))
@@ -585,15 +591,15 @@ async def test_zero_completed_arrivals_omit_section(store) -> None:
     assert "# 你要做的事情" in join_prompt
 
 
-# ---- 同名来源渲染（§8.3 项 10） ----
+# ---- Same-name source rendering (§8.3 item 10) ----
 
 
 @pytest.mark.asyncio
 async def test_same_name_sources_get_iteration_suffix(store) -> None:
-    """同名来源双到达：小节标题带迭代号（## x 与 ## x（第 2 次），
-    仅同名时追加）。构造：analyze 分流 [x, s]；x 自返工并到达 join，
-    s 到达 join（使 join 在 x 二次到达前保持未就绪……按扫描序 s 先执行）；
-    join 进入时等待集合含 x 的两次到达（同名）与 s 的一次到达。"""
+    """Two arrivals from same-named sources: the subsection titles carry iteration numbers (## x and ## x（第 2 次）,
+    appended only for same names). Construction: analyze fans out to [x, s]; x reworks itself and arrives at join,
+    s arrives at join (keeping join not-ready before x's second arrival ... by scan order s executes first);
+    when join enters, its waiting set contains x's two arrivals (same name) and s's one arrival."""
     marker = {"type": "marker", "name": "verdict", "pattern": "通过|需修改"}
     runner = FakeRunner(store)
     runner.script("step", "analyze", (["A"], "completed"))
@@ -614,7 +620,7 @@ async def test_same_name_sources_get_iteration_suffix(store) -> None:
         },
         "transitions": [
             {"from": "analyze", "when": {"status": "completed"}, "to": ["x", "s"]},
-            # x#1：自返工（预算 1 次）并到达 join（连续评估，同波双到达）
+            # x#1: reworks itself (budget 1) and arrives at join (consecutive evaluation, two same-wave arrivals)
             {
                 "from": "x",
                 "when": {"output.verdict": "需修改"},
@@ -637,12 +643,12 @@ async def test_same_name_sources_get_iteration_suffix(store) -> None:
     assert "## x（第 2 次）\nX2\nVERDICT: 需修改" in join_prompt
 
 
-# ---- 轮收尾判定与失败路由（§8.3 项 11 / 12） ----
+# ---- Wave wrap-up decision and failure routing (§8.3 items 11 / 12) ----
 
 
 @pytest.mark.asyncio
 async def test_turn_does_not_finalize_on_first_branch_success(store) -> None:
-    """单分支先到成功终态、另一分支在途：turn 不提前收尾。"""
+    """One branch reaches a success terminal first while the other is in flight: the turn does not wrap up early."""
     runner = FakeRunner(store)
     runner.script("step", "brief", (["B"], "completed"))
     runner.script("step", "fast", (["F"], "completed"))
@@ -653,7 +659,7 @@ async def test_turn_does_not_finalize_on_first_branch_success(store) -> None:
         "final_response": {"artifact": "out"},
         "steps": {
             "brief": {"provider": "fake", "config": "b"},
-            "fast": {"provider": "fake", "config": "f"},  # fast 直接 to:null 成功
+            "fast": {"provider": "fake", "config": "f"},  # fast succeeds directly via to:null
             "slow": {"provider": "fake", "config": "s", "artifact": {"name": "out"}},
         },
         "transitions": [
@@ -663,7 +669,7 @@ async def test_turn_does_not_finalize_on_first_branch_success(store) -> None:
         ],
     }
     turn_id, row = await run_engine(store, body, runner)
-    # 两个分支都走到成功终态后才收尾
+    # The wrap-up happens only after both branches reach success terminals
     jobs = await store.list_jobs_by_turn(turn_id)
     assert [j["step_id"] for j in jobs] == ["brief", "fast", "slow"]
     assert row["status"] == "completed"
@@ -671,7 +677,7 @@ async def test_turn_does_not_finalize_on_first_branch_success(store) -> None:
 
 @pytest.mark.asyncio
 async def test_branch_failed_terminates_and_voids_remaining(store) -> None:
-    """to:"failed" 命中 → 立即失败终止，剩余未执行激活登记 voided。"""
+    """A to:"failed" hit -> immediate failure termination, and the remaining unexecuted activation registrations are voided."""
     runner = FakeRunner(store)
     runner.script("step", "brief", (["B"], "completed"))
     runner.script("step", "boom", (["判定失败"], "completed"))
@@ -701,8 +707,8 @@ async def test_branch_failed_terminates_and_voids_remaining(store) -> None:
     assert row["error_code"] == "terminated"
     assert row["error_message"] == "首发分支失败"
     jobs = await store.list_jobs_by_turn(turn_id)
-    # boom（激活顺序在后）先执行——不：激活顺序 never、boom，串行执行 never 在前。
-    # never 完成后成功终结已登记，但 boom 命中 to:failed → 立即失败
+    # boom (later in activation order) executes first — no: the activation order is never, boom, and serial execution runs never first.
+    # After never completes its success termination is registered, but boom hits to:failed -> immediate failure
     assert [j["step_id"] for j in jobs] == ["brief", "never", "boom"]
     activations = await store.list_job_activations_by_turn(turn_id)
     states = {a["target_step_id"]: a["state"] for a in activations}
@@ -710,13 +716,13 @@ async def test_branch_failed_terminates_and_voids_remaining(store) -> None:
     assert states["boom"] == "entered"
 
 
-# ---- 审计多命中与未命中（§8.3 项 14） ----
+# ---- Auditing of multi-hits and misses (§8.3 item 14) ----
 
 
 @pytest.mark.asyncio
 async def test_audit_multi_match_and_unmatched_rules(store) -> None:
-    """连续评估多命中：明细命中为逐规则 matched；next_step_id 记激活顺序
-    第一个；未命中规则 matched=false。"""
+    """Consecutive-evaluation multi-hits: the detail records matched per rule; next_step_id records the first in
+    activation order; unmatched rules get matched=false."""
     runner = FakeRunner(store)
     runner.script("step", "analyze", ([analyze_json(["风险", "合规"])], "completed"))
     runner.script("step", "risk", (["R"], "completed"))
@@ -729,13 +735,13 @@ async def test_audit_multi_match_and_unmatched_rules(store) -> None:
     detail = json.loads(first["detail_json"])
     matched_rules = [r for r in detail["rules"] if r["matched"]]
     assert [r["index"] for r in matched_rules] == [0, 1]
-    assert first["matched"] == 0  # 激活顺序第一个
+    assert first["matched"] == 0  # the first in activation order
     assert first["next_step_id"] == "risk"
     activations = await store.list_job_activations_by_turn(turn_id)
     assert [a["target_step_id"] for a in activations][:2] == ["risk", "comp"]
 
 
-# ---- 筛选不阻塞（§8.3 项 17 / 18 / 19） ----
+# ---- Filtering not blocking (§8.3 items 17 / 18 / 19) ----
 
 
 def filter_template() -> dict:
@@ -777,8 +783,8 @@ def filter_template() -> dict:
 
 @pytest.mark.asyncio
 async def test_filter_static_predecessor_not_activated(store) -> None:
-    """验证项 17：条件命中只激活 plan_a → join 不等待 plan_b，以单来源进入；
-    plan_b 零 job 产生。"""
+    """Verification item 17: the conditional hit activates only plan_a -> join does not wait for plan_b and enters with
+    a single source; plan_b produces zero jobs."""
     runner = FakeRunner(store)
     runner.script("step", "analyze", ([analyze_json(["甲"])], "completed"))
     runner.script("step", "plan_a", (["PA"], "completed"))
@@ -788,12 +794,12 @@ async def test_filter_static_predecessor_not_activated(store) -> None:
     jobs = await store.list_jobs_by_turn(turn_id)
     assert [j["step_id"] for j in jobs] == ["analyze", "plan_a", "join"]
     join_prompt = runner.executions[2]["prompt"]
-    assert "# 上一步骤输出\nPA" in join_prompt  # 单来源现状格式
+    assert "# 上一步骤输出\nPA" in join_prompt  # the single-source current format
 
 
 @pytest.mark.asyncio
 async def test_filter_predecessor_routes_elsewhere(store) -> None:
-    """验证项 18：plan_b 执行但转向 discard → join 不等待其"潜在到达"。"""
+    """Verification item 18: plan_b executes but routes to discard -> join does not wait for its "potential arrival"."""
     body = filter_template()
     body["transitions"][3] = {
         "from": "plan_b",
@@ -809,8 +815,8 @@ async def test_filter_predecessor_routes_elsewhere(store) -> None:
     turn_id, row = await run_engine(store, body, runner)
     assert row["status"] == "completed"
     jobs = await store.list_jobs_by_turn(turn_id)
-    # join 在 plan_b 完成转移评估后即就绪（前向口径：不等其下游走线终结），
-    # 先于 discard 执行；join 的到达只有 plan_a（plan_b 转向别处）
+    # join becomes ready as soon as plan_b finishes its transition evaluation (forward definition: it does not wait for
+    # the downstream path to terminate), and executes before discard; join's only arrival is plan_a (plan_b routed elsewhere)
     assert [j["step_id"] for j in jobs] == ["analyze", "plan_a", "plan_b", "join", "discard"]
     join_prompt = runner.executions[3]["prompt"]
     assert "# 上一步骤输出\nPA" in join_prompt
@@ -819,8 +825,8 @@ async def test_filter_predecessor_routes_elsewhere(store) -> None:
 
 @pytest.mark.asyncio
 async def test_filter_join_zero_arrivals_not_failed(store) -> None:
-    """验证项 19：X 的全部上游被筛选 → X 不激活、不进入、不失败；
-    turn 按轮收尾判定收尾。"""
+    """Verification item 19: all of X's upstream is filtered out -> X is not activated, not entered, and does not fail;
+    the turn wraps up per the wave wrap-up decision."""
     body = filter_template()
     body["transitions"][2] = {
         "from": "plan_a",
@@ -838,8 +844,8 @@ async def test_filter_join_zero_arrivals_not_failed(store) -> None:
     runner = FakeRunner(store)
     runner.script("step", "analyze", ([analyze_json([])], "completed"))
     turn_id, row = await run_engine(store, body, runner)
-    # 无 contains 命中、无 otherwise → no_transition（analyze 自身的失败）；
-    # 构造有命中但都不指向 join 的形态验证"join 零到达不失败"
+    # No contains hit and no otherwise -> no_transition (analyze's own failure);
+    # the shape with hits that point elsewhere verifies "join with zero arrivals does not fail"
     _ = turn_id, row
     body2 = {
         "name": "zero2",
@@ -865,17 +871,17 @@ async def test_filter_join_zero_arrivals_not_failed(store) -> None:
     turn_id2, row2 = await run_engine(store, body2, runner2)
     assert row2["status"] == "completed"
     jobs = await store.list_jobs_by_turn(turn_id2)
-    # join 不激活、不进入、不产生失败
+    # join is not activated, not entered, and produces no failure
     assert [j["step_id"] for j in jobs] == ["analyze", "plan_a"]
 
 
-# ---- 接续判定与重建（§8.3 项 15） ----
+# ---- Resume decision and rebuild (§8.3 item 15) ----
 
 
 @pytest.mark.asyncio
 async def test_decide_resume_after_branch_gap_pending_activation(store) -> None:
-    """fan-out 模板在分支间隙中断（全部 job 终态但有未消费 pending 激活）
-    后的接续判定：不误判 restart；从 pending 激活目标起跑。"""
+    """The resume decision after a fan-out template is interrupted in the branch gap (all jobs terminal but with
+    unconsumed pending activations): restart is not misjudged; the resume starts from the pending-activation target."""
     from podium.conductor.resume import decide_resume
 
     template = compete_template()
@@ -885,10 +891,10 @@ async def test_decide_resume_after_branch_gap_pending_activation(store) -> None:
     runner.script("step", "plan_a", (["PA"], "completed"))
     turn_id, row = await run_engine(store, template, runner)
     _ = row
-    # 手工取消场景不易构造，直接构造"pending 激活"的上一环 turn（模板快照
-    # 必须与新 turn 的模板完全一致，接续判定才通过）
+    # A manual-cancel scenario is hard to construct, so build the previous turn with "pending activations" directly
+    # (the template snapshot must be identical to the new turn's template for the resume decision to pass)
     prev_turn_id = new_turn_id()
-    await store._conn.execute(  # noqa: SLF001 - 测试直连：会话已存在则跳过
+    await store._conn.execute(  # noqa: SLF001 - test direct access: skip if the session already exists
         "INSERT OR IGNORE INTO sessions(session_id, created_at) VALUES (?, ?)",
         ("cs_f", now_ts()),
     )
@@ -965,15 +971,16 @@ async def test_decide_resume_after_branch_gap_pending_activation(store) -> None:
 
 @pytest.mark.asyncio
 async def test_engine_resume_restores_all_pending_activations(store) -> None:
-    """接续重建（§8.3 项 15 / 决议 #21）：旧 turn 有两条 pending 兄弟激活时
-    全部恢复进就绪队列（不再只恢复起跑项、静默丢弃兄弟分支），等待集合按
-    激活登记重建，汇聚步骤的到达从激活行的来源 job 回查。"""
+    """Resume rebuild (§8.3 item 15 / resolution #21): when the old turn has two pending sibling activations, all of
+    them are restored into the ready queue (no longer restoring only the starting item and silently dropping sibling
+    branches); the waiting set is rebuilt from the activation registry, and the convergence step's arrivals are looked
+    up from the activation rows' source jobs."""
     from podium.conductor.resume import decide_resume
 
     template = compete_template()
     template["on_abnormal_exit"] = "resume"
-    # 上一环 turn：brief 完成（输出"任务书全文"），分流登记 plan_a / plan_b
-    # 两条 pending 激活后异常收尾
+    # The previous turn: brief completes (output "任务书全文"), the fan-out registers plan_a / plan_b,
+    # and an abnormal wrap-up follows the two pending activations
     prev_turn_id = new_turn_id()
     await store.insert_turn(
         turn_id=prev_turn_id,
@@ -1051,7 +1058,7 @@ async def test_engine_resume_restores_all_pending_activations(store) -> None:
     assert plan is not None, reason
     assert plan.start_step == "plan_a"
 
-    # 新 turn 接续：两条 pending 激活都要执行，judge 汇聚后成功收尾
+    # The new turn resumes: both pending activations execute, and judge converges into a successful wrap-up
     new_turn_id_row = new_turn_id()
     await store.insert_turn(
         turn_id=new_turn_id_row,
@@ -1082,19 +1089,19 @@ async def test_engine_resume_restores_all_pending_activations(store) -> None:
     )
     row = await store.get_turn(new_turn_id_row)
     assert row is not None and row["status"] == "completed"
-    # plan_a 与 plan_b 都执行（兄弟分支不丢），judge 汇聚
+    # Both plan_a and plan_b execute (no sibling branch is lost), and judge converges
     assert [j["step_id"] for j in await store.list_jobs_by_turn(new_turn_id_row)] == [
         "plan_a",
         "plan_b",
         "judge",
     ]
-    # 起跑步骤的「上一步骤输出」来自旧激活行的来源 job（brief）
+    # The starting step's "previous step output" comes from the old activation row's source job (brief)
     assert "# 上一步骤输出\n任务书全文" in runner.executions[0]["prompt"]
-    # 兄弟恢复项（plan_b）同样以旧激活行的来源 job 输出进入
+    # The sibling restore item (plan_b) also enters with the old activation row's source job output
     assert "# 上一步骤输出\n任务书全文" in runner.executions[1]["prompt"]
-    # judge 的到达含两次新评估（plan_a / plan_b）
+    # judge's arrivals contain the two new evaluations (plan_a / plan_b)
     judge_prompt = runner.executions[2]["prompt"]
     assert "## plan_a" in judge_prompt and "## plan_b" in judge_prompt
-    # 旧激活行全部消费：两条 pending 都标 entered，无残留 pending
+    # All old activation rows are consumed: both pending rows are marked entered, with no leftover pending
     old_rows = await store.list_job_activations_by_turn(prev_turn_id)
     assert all(a["state"] == "entered" for a in old_rows)

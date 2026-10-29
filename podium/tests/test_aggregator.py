@@ -1,13 +1,15 @@
-"""聚合器测试（协议 v1 §5.5 服务端实现；与 baton 侧 output_mode 同规范）。
+"""Aggregator tests (protocol v1 §5.5 server-side implementation; same spec as the baton-side output_mode).
 
-用例与 baton 侧 normalizer fixtures 同源（new_flow 场景的 chunk 流形态）：
-- 分片拼接（用户示例逐字："现在"+"时间"+"是"+"2026-10-16"）；
-- block_index 分组（同 message 多块、块间独立）；
-- role 切换闭合（同 message_id 而 role 变化 → 两条消息共存，唯一索引回归）；
-- subagent 分流（子代理消息与主流程互不混流）；
-- message 直通（自带闭合语义，先冲刷当前缓冲）；
-- message_end 显式闭合；
-- turn_finished / 进程退出冲刷（未闭合 → ended_at=None）。
+The cases share their source with the baton-side normalizer fixtures (the
+chunk stream shape of the new_flow scenario):
+- chunk concatenation (user example verbatim: "现在"+"时间"+"是"+"2026-10-16");
+- block_index grouping (multiple blocks per message, independent per block);
+- role-switch closing (same message_id with a role change -> two coexisting
+  rows, unique-index regression);
+- subagent separation (subagent messages never mix with the main flow);
+- message passthrough (carries its own closing semantics, flushes the current buffer first);
+- message_end explicit closing;
+- turn_finished / process-exit flush (unclosed -> ended_at=None).
 """
 
 import pytest
@@ -18,7 +20,7 @@ TS_BASE = 0
 
 
 def ts(ms: int) -> str:
-    """构造测试用 ISO 8601 UTC 毫秒时间。"""
+    """Build a test ISO 8601 UTC millisecond timestamp."""
     return f"2026-10-16T08:30:{ms // 1000:02d}.{ms % 1000:03d}Z"
 
 
@@ -35,7 +37,7 @@ def chunk(message_id, role, text, *, ms, block_index=0, subagent=None, synthetic
 
 
 def row_of(msg):
-    """聚合行 → (message_id, role, subagent, text, synthetic, started_at, ended_at)。"""
+    """Aggregation row -> (message_id, role, subagent, text, synthetic, started_at, ended_at)."""
     return (
         msg.message_id,
         msg.role,
@@ -48,13 +50,13 @@ def row_of(msg):
 
 
 def test_user_example_verbatim_concatenation():
-    """用户示例逐字：四个分片拼接为完整字符串；started/ended 取首末 chunk。"""
+    """User example verbatim: four chunks concatenate into the full string; started/ended take the first/last chunk ts."""
     agg = TurnAggregator()
     assert agg.feed_chunk(**chunk("m1", "assistant", "现在", ms=12345)) is None
     assert agg.feed_chunk(**chunk("m1", "assistant", "时间", ms=12400)) is None
     assert agg.feed_chunk(**chunk("m1", "assistant", "是", ms=12500)) is None
     assert agg.feed_chunk(**chunk("m1", "assistant", "2026-10-16", ms=13990)) is None
-    # 闭合：message_end 显式触发（ended_at = 闭合触发帧的 ts，§7.2）
+    # Closing: message_end triggers explicitly (ended_at = the closing frame's ts, §7.2)
     closed = agg.feed_message_end(ts(14000))
     assert closed is not None
     assert row_of(closed) == (
@@ -70,39 +72,40 @@ def test_user_example_verbatim_concatenation():
 
 
 def test_block_index_grouping():
-    """block_index 分组：同 message 多块独立拼装，按 index 顺序产出。"""
+    """block_index grouping: multiple blocks of one message assemble independently, produced in index order."""
     agg = TurnAggregator()
     agg.feed_chunk(**chunk("m1", "assistant", "第二块", ms=100, block_index=1))
     agg.feed_chunk(**chunk("m1", "assistant", "第一块", ms=200, block_index=0))
     closed = agg.feed_chunk(**chunk("m2", "assistant", "下一条", ms=300))
     assert closed is not None
-    # content 按 block_index 排序：块 0 在前、块 1 在后；text 按块序拼接
+    # content is sorted by block_index: block 0 first, block 1 after; text concatenates in block order
     assert closed.message_id == "m1"
     assert [b["text"] for b in closed.content] == ["第一块", "第二块"]
     assert closed.text == "第一块第二块"
 
 
 def test_role_switch_same_message_id_two_rows():
-    """同 message_id 而 role 变化：键切换闭合旧行、开新行——两条消息共存互不覆盖
-    （messages 唯一索引含 role 的回归；DB 级共存断言见 test_aggregator_db_level）。"""
+    """Same message_id with a role change: the key switch closes the old row and opens a new one —
+    the two messages coexist without overwriting each other (regression for the unique index
+    including role; the DB-level coexistence assertion is in test_aggregator_db_level)."""
     agg = TurnAggregator()
     assert agg.feed_chunk(**chunk("m1", "assistant", "回答", ms=100)) is None
-    # role 变化：返回被闭合的 assistant 行，reasoning 进入缓冲
+    # Role change: returns the closed assistant row, reasoning enters the buffer
     closed_assistant = agg.feed_chunk(**chunk("m1", "reasoning", "思考", ms=200))
     assert closed_assistant is not None
     assert closed_assistant.role == "assistant"
     assert closed_assistant.text == "回答"
-    # 再变化：闭合 reasoning 行
+    # Change again: closes the reasoning row
     closed_reasoning = agg.feed_chunk(**chunk("m1", "user", "回显", ms=300))
     assert closed_reasoning is not None
     assert closed_reasoning.role == "reasoning"
     assert closed_reasoning.text == "思考"
-    # 三条同 message_id 的消息（assistant / reasoning / user）互不覆盖：序列完整
+    # Three messages with the same message_id (assistant / reasoning / user) coexist: the sequence is complete
     assert (closed_assistant.text, closed_reasoning.text) == ("回答", "思考")
 
 
 def test_subagent_separation():
-    """subagent 分流：同 message_id 不同 subagent → 键不同 → 闭合切换。"""
+    """Subagent separation: same message_id with different subagents -> different keys -> close-and-switch."""
     agg = TurnAggregator()
     assert agg.feed_chunk(**chunk("m1", "assistant", "主流程", ms=100)) is None
     closed = agg.feed_chunk(**chunk("m1", "assistant", "子代理", ms=200, subagent="sub-1"))
@@ -116,7 +119,7 @@ def test_subagent_separation():
 
 
 def test_non_text_block_preserved():
-    """非 text 块原样保留在 content（不进 text 拼接）。"""
+    """Non-text blocks are preserved as-is in content (not joined into the text concatenation)."""
     agg = TurnAggregator()
     agg.feed_chunk(
         message_id="m1",
@@ -136,7 +139,7 @@ def test_non_text_block_preserved():
 
 
 def test_message_passthrough_flushes_buffer():
-    """message 直通：先冲刷当前缓冲，再产出完整消息行（synthetic 透传）。"""
+    """Message passthrough: flushes the current buffer first, then produces the complete message row (synthetic passed through)."""
     agg = TurnAggregator()
     agg.feed_chunk(**chunk("m1", "assistant", "流式", ms=100, synthetic=True))
     closed, direct = agg.feed_message(
@@ -154,12 +157,12 @@ def test_message_passthrough_flushes_buffer():
     assert direct.message_id == "m2"
     assert direct.text == "完整消息"
     assert direct.started_at == direct.ended_at == ts(200)
-    # 直通后缓冲已空：turn_finished 冲刷不再产出
+    # After the passthrough the buffer is empty: the turn_finished flush produces nothing
     assert agg.flush(ts(300)) is None
 
 
 def test_message_end_explicit_close():
-    """message_end 显式闭合；无缓冲时为空操作。"""
+    """message_end closes explicitly; a no-op when the buffer is empty."""
     agg = TurnAggregator()
     assert agg.feed_message_end(ts(100)) is None
     agg.feed_chunk(**chunk("m1", "assistant", "内容", ms=150))
@@ -170,25 +173,25 @@ def test_message_end_explicit_close():
 
 
 def test_flush_on_turn_finished_and_process_exit():
-    """turn_finished 冲刷：ended_at = 其 ts；进程退出兜底：ended_at = None（未闭合）。"""
+    """turn_finished flush: ended_at = its ts; process-exit fallback: ended_at = None (unclosed)."""
     agg = TurnAggregator()
     agg.feed_chunk(**chunk("m1", "assistant", "未完成", ms=100))
     closed = agg.flush(ts(500))  # turn_finished
     assert closed is not None
     assert closed.text == "未完成"
     assert closed.ended_at == ts(500)
-    assert agg.flush(ts(600)) is None  # 冲刷后缓冲为空
+    assert agg.flush(ts(600)) is None  # buffer empty after the flush
 
     agg2 = TurnAggregator()
     agg2.feed_chunk(**chunk("m2", "assistant", "被杀", ms=100))
-    crashed = agg2.flush(None)  # 进程退出兜底
+    crashed = agg2.flush(None)  # process-exit fallback
     assert crashed is not None
     assert crashed.ended_at is None
     assert crashed.text == "被杀"
 
 
 def test_synthetic_flag_from_first_chunk():
-    """synthetic_message_id 取首 chunk 的透传值（合成 ID 与 agent 自带 ID 区分）。"""
+    """synthetic_message_id takes the passthrough value of the first chunk (distinguishing synthetic IDs from agent-native IDs)."""
     agg = TurnAggregator()
     agg.feed_chunk(**chunk("baton_000001", "assistant", "合成", ms=100, synthetic=True))
     closed = agg.feed_message_end(ts(200))
@@ -202,7 +205,7 @@ def test_synthetic_flag_from_first_chunk():
 
 
 def test_tool_call_row_from_event():
-    """tool_call 快照映射：字段直取 + 终态标记；缺 tool_call_id 丢弃。"""
+    """tool_call snapshot mapping: fields taken directly + terminal flag; missing tool_call_id is dropped."""
     row = tool_call_row_from_event(
         turn_id="tn_1",
         session_id="cs_1",
@@ -226,7 +229,7 @@ def test_tool_call_row_from_event():
     assert row["action"] == "read_file"
     assert row["terminal"] is True
     assert row["raw"] == {"rawInput": {"file_path": "/x/README.md"}, "rawOutput": None}
-    # 缺 id → None（丢弃）
+    # Missing id -> None (dropped)
     assert (
         tool_call_row_from_event(turn_id="tn_1", session_id="cs_1", data={"title": "x"}, ts=ts(1))
         is None
@@ -235,7 +238,7 @@ def test_tool_call_row_from_event():
 
 @pytest.mark.asyncio
 async def test_role_switch_rows_coexist_in_db(tmp_path):
-    """DB 级回归：同 message_id 不同 role 的两条消息共存（唯一索引含 role）。"""
+    """DB-level regression: two messages with the same message_id and different roles coexist (unique index includes role)."""
     from podium.db import Database
     from podium.store import Store
 
@@ -246,7 +249,7 @@ async def test_role_switch_rows_coexist_in_db(tmp_path):
     try:
         agg = TurnAggregator()
         closed = agg.feed_chunk(**chunk("m1", "assistant", "回答", ms=100))
-        assert closed is None  # 第一条还在缓冲
+        assert closed is None  # the first one is still buffered
         closed = agg.feed_chunk(**chunk("m1", "reasoning", "思考", ms=200))
         assert closed is not None and closed.role == "assistant"
 
@@ -276,4 +279,6 @@ async def test_role_switch_rows_coexist_in_db(tmp_path):
             ("m1", "reasoning", "思考"),
         ]
     finally:
-        await db.close()  # aiosqlite 线程必须关闭，否则 pytest 进程无法退出
+        await (
+            db.close()
+        )  # the aiosqlite thread must be closed, otherwise the pytest process cannot exit

@@ -1,17 +1,21 @@
-"""W11 e2e：附件上传 → 发布时归属重写 → 暂存 / 会话目录生命周期。
+"""W11 e2e: attachment upload -> ownership rewrite at publish time -> the staging / session-directory lifecycle.
 
-断言口径与 W3 一致（test_attachment_hint.py）：下发 prompt 经 fake baton 写入文件
-逐字断言；job 行 prompt_json 经 store 直查；turn 行 prompt_json 与 messages
-经 store / 历史 API 断言（W11 唯一例外：三处一致使用重写后的 uri）。
+The assertion style matches W3 (test_attachment_hint.py): every delivered prompt is asserted verbatim against the
+file the fake baton wrote; the job-row prompt_json is queried directly through the store; the turn-row prompt_json
+and messages are asserted through the store / the history API (the only W11 exception: all three places
+consistently use the rewritten uri).
 
-覆盖（计划 §9 T12）：
-- 简单 turn：上传（多文件）→ 发布引用暂存 uri → 文件移入
-  uploads/sessions/<sid>/、暂存条目清空移除；turn 行 / messages / 下发块
-  三处一致重写；W3 附加段引用最终路径（重写先于拼接的顺序断言）；
-- 编排 turn：同一发布内核的归属重写（step 下发与历史三处一致）；
-- 引用缺失暂存文件 → 400 bad_request（消息指名文件，不写入任何行）；
-- 排队出队路径对称用例：入队时 prompt 引用暂存附件（队列项保持原始
-  uri）→ 出队发布时归属重写同样生效（附加段引用最终路径）。
+Coverage (plan §9 T12):
+- Simple turn: upload (multiple files) -> the publish references the staged uri -> the files move into
+  uploads/sessions/<sid>/ and the staging entry is emptied and removed; the turn row / messages / delivered blocks
+  are rewritten consistently in all three places; the W3 appended section references the final path (an ordering
+  assertion that the rewrite precedes the assembly);
+- Orchestrated turn: the same publish-kernel ownership rewrite (the step delivery and the history are consistent in
+  all three places);
+- Referencing a missing staged file -> 400 bad_request (the message names the file, and no row is written);
+- The symmetric queue-dequeue case: the prompt references a staged attachment at enqueue time (the queue item keeps
+  the original uri) -> the ownership rewrite takes effect the same way at the dequeued publish (the appended section
+  references the final path).
 """
 
 from __future__ import annotations
@@ -42,7 +46,7 @@ def uploads_store(config) -> UploadStore:
 
 
 async def upload_files(pod, fields: list[tuple[str, bytes, str]]) -> dict:
-    """POST /api/uploads（multipart）→ 201 响应体。"""
+    """POST /api/uploads (multipart) -> the 201 response body."""
     data = aiohttp.FormData()
     for name, content, filename in fields:
         data.add_field(name, content, filename=filename)
@@ -60,7 +64,7 @@ async def publish_blocks(pod, session_id: str, workdir: Path, body: dict) -> tup
 
 
 async def get_user_message(pod, session_id: str, turn_id: str) -> dict:
-    """该 turn 的最后一条 origin=podium 的 user 消息（历史 API）。"""
+    """The turn's last origin=podium user message (history API)."""
     status, msgs = await http_json(
         "GET", f"{pod.base_url}/api/sessions/{session_id}/turns/{turn_id}/messages"
     )
@@ -71,7 +75,7 @@ async def get_user_message(pod, session_id: str, turn_id: str) -> dict:
 
 
 async def find_turn_by_blocks_async(store, session_id: str, blocks: list[dict]):
-    """按 prompt 块（JSON 归一后）找 turn 行（无则 None）。"""
+    """Find the turn row by the prompt blocks (after JSON normalization); None if absent."""
     wanted = json.dumps(blocks, ensure_ascii=False)
     rows, _ = await store.list_turns(session_id, 50, 0)
     for row in rows:
@@ -80,7 +84,7 @@ async def find_turn_by_blocks_async(store, session_id: str, blocks: list[dict]):
     return None
 
 
-# ---- 简单 turn：上传 → 发布 → 归属重写 + 三处一致 + 拼接段引用最终路径 ----
+# ---- Simple turn: upload -> publish -> ownership rewrite + three-place consistency + the assembled section referencing the final path ----
 
 
 @pytest.mark.asyncio
@@ -93,7 +97,7 @@ async def test_simple_turn_upload_claims_and_rewrites(podium_config, tmp_path) -
         spawn_env={"ORCH_SCRIPT_DIR": str(prompt_dir), "ORCH_PROMPT_DIR": str(prompt_dir)},
     ) as pod:
         session_id = await make_session(pod.store, default_provider="fake")
-        # 一次上传两个文件（同请求一个暂存条目）
+        # Upload two files in one request (one staging entry per request)
         uploaded = await upload_files(
             pod,
             [("f1", "附件一".encode(), "notes.txt"), ("f2", b"PDF", "spec.pdf")],
@@ -113,7 +117,7 @@ async def test_simple_turn_upload_claims_and_rewrites(podium_config, tmp_path) -
         row = await wait_turn(pod.store, turn_id)
         assert row["status"] == "completed"
 
-        # 归属：文件移入会话目录，暂存条目清空移除
+        # Ownership: the files move into the session directory, and the staging entry is emptied and removed
         store = uploads_store(podium_config)
         session_dir = store.sessions_dir / session_id
         final_notes = (session_dir / "notes.txt").resolve().as_uri()
@@ -122,7 +126,7 @@ async def test_simple_turn_upload_claims_and_rewrites(podium_config, tmp_path) -
         assert (session_dir / "spec.pdf").read_bytes() == b"PDF"
         assert not staging_entry.exists()
 
-        # 三处一致：turn 行 / messages 使用重写后的 uri（W11 唯一例外）
+        # Three-place consistency: the turn row / messages use the rewritten uri (the only W11 exception)
         rewritten = [
             {"type": "resource_link", "uri": final_notes},
             {"type": "resource_link", "uri": final_spec},
@@ -133,7 +137,7 @@ async def test_simple_turn_upload_claims_and_rewrites(podium_config, tmp_path) -
         message = await get_user_message(pod, session_id, turn_id)
         assert message["content"] == rewritten
 
-        # 下发块 = 重写后的块 + 附加段；附加段引用最终路径（重写先于 W3 拼接）
+        # The delivered blocks = the rewritten blocks + the appended section; the appended section references the final path (the rewrite precedes the W3 assembly)
         hint = {
             "type": "text",
             "text": f"{ATTACHMENT_HINT_HEADER}\n{ATTACHMENT_HINT_LEAD}"
@@ -146,7 +150,7 @@ async def test_simple_turn_upload_claims_and_rewrites(podium_config, tmp_path) -
         assert json.loads(job_row["prompt_json"]) == dispatched
 
 
-# ---- 编排 turn：同一归属重写内核 ----
+# ---- Orchestrated turn: the same ownership-rewrite kernel ----
 
 
 @pytest.mark.asyncio
@@ -177,7 +181,7 @@ async def test_orchestrated_turn_upload_claims(podium_config, tmp_path) -> None:
         store = uploads_store(podium_config)
         final_uri = (store.sessions_dir / session_id / "orch.txt").resolve().as_uri()
         assert (store.sessions_dir / session_id / "orch.txt").read_bytes() == "编排附件".encode()
-        # 三处一致
+        # Three-place consistency
         rewritten = [
             {"type": "resource_link", "uri": final_uri},
             {"type": "text", "text": "按模板推进"},
@@ -186,8 +190,8 @@ async def test_orchestrated_turn_upload_claims(podium_config, tmp_path) -> None:
         assert json.loads(row["prompt_json"]) == rewritten
         message = await get_user_message(pod, session_id, turn_id)
         assert message["content"] == rewritten
-        # step 下发 = 四段初始文本块 + 附加段（引用最终路径）；用户输入段按
-        # 重写后的 uri 渲染
+        # The step delivery = the four-section initial text block + the appended section (referencing the final path); the user-input section is
+        # rendered with the rewritten uri
         dispatched = read_prompt(prompt_dir, "a")
         assert len(dispatched) == 2
         assert dispatched[0]["text"].startswith(f"# 用户输入\n{final_uri}\n按模板推进")
@@ -200,7 +204,7 @@ async def test_orchestrated_turn_upload_claims(podium_config, tmp_path) -> None:
         assert json.loads(job_row["prompt_json"]) == dispatched
 
 
-# ---- 引用缺失暂存文件 → 400 ----
+# ---- Referencing a missing staged file -> 400 ----
 
 
 @pytest.mark.asyncio
@@ -215,7 +219,7 @@ async def test_publish_missing_staging_file_400(podium_config, tmp_path) -> None
         session_id = await make_session(pod.store, default_provider="fake")
         uploaded = await upload_files(pod, [("f", "内容".encode(), "ghost.txt")])
         staging_path = Path(uploaded["items"][0]["uri"].removeprefix("file://"))
-        # 模拟超时清理 / 被其他会话取走：暂存文件消失
+        # Simulate a timeout cleanup / being taken by another session: the staged file disappears
         staging_path.unlink()
         status, body = await publish_blocks(
             pod,
@@ -232,19 +236,20 @@ async def test_publish_missing_staging_file_400(podium_config, tmp_path) -> None
         assert status == 400
         assert body["error"]["code"] == "bad_request"
         assert "ghost.txt" in body["error"]["message"]
-        # 不写入任何行：无 turn、无消息
+        # Nothing is written: no turn, no message
         turns, _ = await pod.store.list_turns(session_id, 50, 0)
         assert turns == []
 
 
-# ---- 排队出队路径的对称用例 ----
+# ---- The symmetric queue-dequeue case ----
 
 
 @pytest.mark.asyncio
 async def test_queue_dequeue_claims_staging_attachment(podium_config, tmp_path) -> None:
-    """A（fake）运行中入队 B（fake2），B 的 prompt 引用暂存附件：
-    入队期间队列项保持原始 uri；A 完成 → B 出队发布，归属重写同样生效
-    （附加段引用最终路径，turn 行 / messages / 下发块三处一致）。"""
+    """B (fake2), whose prompt references a staged attachment, is enqueued while A (fake) is running:
+    the queue item keeps the original uri while queued; A completes -> B dequeues and publishes, and the ownership
+    rewrite takes effect the same way (the appended section references the final path, and the turn row / messages /
+    delivered blocks are consistent in all three places)."""
     prompt_dir = tmp_path / "prompts"
     podium_config = orch_config(podium_config)
     write_scripts_local(
@@ -276,7 +281,7 @@ async def test_queue_dequeue_claims_staging_attachment(podium_config, tmp_path) 
             pod, session_id, tmp_path, {"provider": "fake2", "prompt": blocks_b}
         )
         assert status == 202 and b["status"] == "queued"
-        # 反向断言：入队期间队列项保持用户原始块（含暂存 uri，未重写未拼接）
+        # Reverse assertion: the queue item keeps the user's original blocks while queued (including the staged uri, neither rewritten nor assembled)
         status, listing = await http_json("GET", f"{pod.base_url}/api/sessions/{session_id}/queue")
         assert status == 200
         assert listing["items"][0]["prompt"] == blocks_b
@@ -296,10 +301,10 @@ async def test_queue_dequeue_claims_staging_attachment(podium_config, tmp_path) 
         row_b = await wait_turn(pod.store, turn_b["turn_id"])
         assert row_b["status"] == "completed"
 
-        # 出队发布：归属重写生效（文件已移入会话目录）
+        # The dequeued publish: the ownership rewrite takes effect (the files have moved into the session directory)
         assert (store.sessions_dir / session_id / "queued.txt").read_bytes() == "排队附件".encode()
         assert not Path(staging_uri.removeprefix("file://")).exists()
-        # 下发：B 桥接（fake→fake2）= 桥接文本块 + 附加段（引用最终路径）
+        # Delivery: B is bridged (fake->fake2) = the bridged text block + the appended section (referencing the final path)
         dispatched = read_prompt(prompt_dir, "main")
         assert len(dispatched) == 2
         assert dispatched[0]["text"].startswith("# 用户输入\n任务B")
@@ -308,7 +313,7 @@ async def test_queue_dequeue_claims_staging_attachment(podium_config, tmp_path) 
             "type": "text",
             "text": f"{ATTACHMENT_HINT_HEADER}\n{ATTACHMENT_HINT_LEAD}\n- {final_uri}",
         }
-        # 三处一致
+        # Three-place consistency
         jobs = await get_jobs(pod, session_id, turn_b["turn_id"])
         job_row = await pod.store.get_job(jobs[0]["job_id"])
         assert json.loads(job_row["prompt_json"]) == dispatched

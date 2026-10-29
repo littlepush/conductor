@@ -1,12 +1,13 @@
-"""e2e：真实 baton + fake agent 全链路（设计文档 §10 S1 交付物）。
+"""e2e: the real baton + fake agent full chain (design doc §10 S1 deliverable).
 
-链路：podium（进程内实例）→ spawn 真实 baton（uv venv 内二进制）→
-fake agent（HOME 覆盖法：临时 HOME 下 .config/baton/baton.toml 把 opencode
-的 command 指向 fake_agent 脚本）→ token 经 env 注入生效 → attach / prompt
-时机 / 事件流 / binding 写回 / 退出码对账全走真实通道。
+The chain: podium (an in-process instance) -> spawn the real baton (the binary inside the uv venv) ->
+the fake agent (via the HOME override: .config/baton/baton.toml under a temporary HOME points opencode's
+command at the fake_agent script) -> the token takes effect through env injection -> attach / prompt
+timing / the event stream / the binding write-back / the exit-code reconciliation all go through the real
+channel.
 
-断言（通过标准）：完整 turn 跑通，events / turns / bindings 落库正确；
-未知 agent 由真实 baton 拒绝（exit 2 → turn failed）。
+Assertions (the pass criteria): a complete turn runs through, and events / turns / bindings are persisted
+correctly; an unknown agent is rejected by the real baton (exit 2 -> turn failed).
 """
 
 import asyncio
@@ -19,7 +20,7 @@ import pytest
 from conftest import make_session, running_podium
 
 TESTS_DIR = Path(__file__).parent  # podium/tests/e2e
-REPO_ROOT = Path(__file__).parents[3]  # 仓库根
+REPO_ROOT = Path(__file__).parents[3]  # the repository root
 BATON_TESTS_DIR = REPO_ROOT / "baton" / "tests"
 FAKE_AGENT = BATON_TESTS_DIR / "fake_agent" / "agent.py"
 NEW_FLOW = BATON_TESTS_DIR / "fixtures" / "scenarios" / "new_flow.jsonl"
@@ -27,7 +28,7 @@ TURN_TIMEOUT = 60.0
 
 
 def baton_executable() -> Path:
-    """uv venv 内的 baton 二进制（uv run pytest 时 sys.executable 同目录）。"""
+    """The baton binary inside the uv venv (the same directory as sys.executable under uv run pytest)."""
     candidate = Path(sys.executable).parent / "baton"
     if not candidate.exists():
         pytest.skip("baton 可执行文件不在虚拟环境（先 uv sync）")
@@ -35,13 +36,14 @@ def baton_executable() -> Path:
 
 
 def build_fake_home(tmp_path: Path) -> Path:
-    """构造覆盖 opencode command 指向 fake_agent 的临时 HOME。
+    """Build a temporary HOME whose override points opencode's command at the fake_agent.
 
-    catalog 条目 args=["acp"] 恒在前（覆盖只追加），fake_agent 以自身为 command
-    （带 shebang 可直执），多出来的 "acp" 位置参数由其隐藏 _ignore 参数吸收。
+    A catalog entry's args=["acp"] always come first (the override only appends), the fake_agent uses itself as the
+    command (its shebang makes it directly executable), and the extra "acp" positional argument is absorbed by its
+    hidden _ignore parameter.
     """
-    # 前置断言：覆盖目标必须存在且可执行——否则 baton 静默回退真实 agent，
-    # e2e 会在无 opencode 的环境误失败 / 在有 opencode 的环境假通过
+    # Pre-assertion: the override target must exist and be executable — otherwise baton silently falls back to the
+    # real agent, and the e2e fails by mistake in an environment without opencode / passes falsely in one with opencode
     assert FAKE_AGENT.is_file(), f"fake_agent 不存在：{FAKE_AGENT}"
     assert os.access(FAKE_AGENT, os.X_OK), f"fake_agent 不可执行（e2e 覆盖会失效）：{FAKE_AGENT}"
     home = tmp_path / "agent-home"
@@ -54,7 +56,7 @@ def build_fake_home(tmp_path: Path) -> Path:
         f'extra_args = ["--script", "{NEW_FLOW}"]\n',
         encoding="utf-8",
     )
-    # 覆盖文件已落盘（HOME 覆盖生效的必要条件）
+    # The override file is on disk (a necessary condition for the HOME override to take effect)
     assert config_file.is_file() and config_file.stat().st_size > 0
     return home
 
@@ -69,7 +71,7 @@ def publish_kwargs(session_id: str, workdir: str) -> dict:
 
 
 async def wait_terminal(pod, turn_id: str, timeout: float = TURN_TIMEOUT):
-    """轮询等待 turn 进入终态（baton 子进程退出对账完成）。"""
+    """Poll until the turn reaches a terminal state (the baton child process exits and the reconciliation completes)."""
     deadline = asyncio.get_running_loop().time() + timeout
     while asyncio.get_running_loop().time() < deadline:
         row = await pod.store.get_turn(turn_id)
@@ -81,11 +83,11 @@ async def wait_terminal(pod, turn_id: str, timeout: float = TURN_TIMEOUT):
 
 @pytest.mark.asyncio
 async def test_full_turn_with_real_baton(podium_config, tmp_path) -> None:
-    """完整 turn：发布 → 真实 baton（token 注入）→ 事件流 → 对账落库。"""
+    """A complete turn: publish -> the real baton (token injection) -> the event stream -> reconciliation persistence."""
     fake_home = build_fake_home(tmp_path)
     workdir = tmp_path / "project"
     workdir.mkdir()
-    # spawn 注入 HOME 覆盖（fake agent 接管 opencode provider）；baton 用真实二进制
+    # The spawn injects the HOME override (the fake agent takes over the opencode provider); baton uses the real binary
     from dataclasses import replace
 
     config = replace(podium_config, baton_exec=str(baton_executable()))
@@ -97,36 +99,36 @@ async def test_full_turn_with_real_baton(podium_config, tmp_path) -> None:
         assert ctx.task is not None
         row = await wait_terminal(pod, ctx.turn_id)
 
-        # 对账：baton exit 0 + turn_finished(end_turn) → completed
+        # Reconciliation: baton exit 0 + turn_finished(end_turn) -> completed
         assert row["status"] == "completed"
         assert row["stop_reason"] == "end_turn"
         assert row["exit_code"] == 0
         assert row["started_at"] is not None
         assert row["finished_at"] is not None
-        # attach 信息落库（真实 baton 的 instance / 版本 / provider 会话 id）
+        # The attach info is persisted (the real baton's instance / version / provider session id)
         assert row["baton_instance"] and row["baton_instance"].startswith("baton@")
         assert row["agent_session_id"] == "sess_fake_1"
-        # binding 写回（baton 经 PUT，带令牌，走真实 binding 端点）
+        # The binding write-back (baton via PUT, carrying the token, through the real binding endpoint)
         assert await pod.store.get_binding(session_id, "opencode") == "sess_fake_1"
-        # 事件流落库：session_started 打头、turn_finished 收尾、含工具调用与分片
+        # The event stream persisted: session_started first, turn_finished last, containing tool calls and chunks
         events = await pod.store.get_events(ctx.turn_id)
         types = [e["event"] for e in events]
         assert types[0] == "session_started"
         assert types[-1] == "turn_finished"
         assert "message_chunk" in types
         assert "tool_call" in types
-        # 聚合落库（S3）：user prompt 在首位、reasoning 合成行 + assistant 直供行
+        # The aggregation persisted (S3): the user prompt first, a synthesized reasoning row + a directly supplied assistant row
         messages, total = await pod.store.list_messages_by_turn(ctx.turn_id, 50, 0)
         assert total == 3
         assert messages[0]["role"] == "user"
         assert messages[0]["origin"] == "podium"
-        # reasoning：无 messageId → baton 合成（synthetic true），thought 分片拼接
+        # reasoning: no messageId -> synthesized by baton (synthetic true), the thought chunks concatenated
         reasoning = messages[1]
         assert reasoning["role"] == "reasoning"
         assert reasoning["message_id"] == "baton_000001"
         assert reasoning["synthetic_message_id"] == 1
         assert reasoning["content_text"] == "先看一眼"
-        # assistant：agent 直供 message_id m9 → synthetic false；分片拼接完整字符串
+        # assistant: the message_id m9 supplied directly by the agent -> synthetic false; the chunks concatenate into the full string
         assistant = messages[2]
         assert assistant["role"] == "assistant"
         assert assistant["origin"] == "agent"
@@ -135,22 +137,23 @@ async def test_full_turn_with_real_baton(podium_config, tmp_path) -> None:
         assert assistant["content_text"] == "搞定"
         assert assistant["started_at"] is not None
         assert assistant["ended_at"] is not None
-        # 工具调用快照（tool_call 事件覆盖写）
+        # The tool-call snapshot (overwritten by the tool_call event)
         tool_calls = await pod.store.list_tool_calls(ctx.turn_id)
         assert len(tool_calls) == 1
         assert tool_calls[0]["tool_call_id"] == "t1"
         assert tool_calls[0]["status"] == "completed"
         assert tool_calls[0]["action"] == "read_file"
-        assert tool_calls[0]["ended_at"] is not None  # 终态记账
-        # 令牌不在任何原始事件 payload 里（令牌不落库）
+        assert tool_calls[0]["ended_at"] is not None  # terminal-state bookkeeping
+        # The token is in no raw event payload (the token is never persisted)
         assert ctx.token not in "".join(e["payload_json"] for e in events)
 
 
 @pytest.mark.asyncio
 async def test_thought_level_passthrough_with_real_baton(podium_config, tmp_path) -> None:
-    """thought_level（设计 D5/D7）：发布带值 → spawn argv 等号形式透传真实 baton →
-    turn 详情与 WS turn 帧回显该字段；fake agent 无该选项 → baton 降级不阻断，
-    turn 仍 completed 且事件流含 thought_level_apply_failed。"""
+    """thought_level (design D5/D7): publishing with a value -> the spawn argv passes it through to the real baton in
+    the equals form -> the turn detail and the WS turn frames echo the field; the fake agent lacks this option ->
+    baton degrades without blocking, the turn is still completed, and the event stream contains
+    thought_level_apply_failed."""
     fake_home = build_fake_home(tmp_path)
     workdir = tmp_path / "project"
     workdir.mkdir()
@@ -159,7 +162,7 @@ async def test_thought_level_passthrough_with_real_baton(podium_config, tmp_path
     config = replace(podium_config, baton_exec=str(baton_executable()))
 
     class FrameCapture:
-        """bus 订阅者替身：收帧入列表（WS turn 帧断言用）。"""
+        """A bus subscriber stand-in: collects frames into a list (for the WS turn frame assertions)."""
 
         def __init__(self) -> None:
             from podium.bus import Subscriber
@@ -184,19 +187,19 @@ async def test_thought_level_passthrough_with_real_baton(podium_config, tmp_path
         assert ctx.task is not None
         row = await wait_terminal(pod, ctx.turn_id)
 
-        # 降级不阻断（D4）：fake agent 无 thought_level 选项，turn 仍 completed
+        # The degradation does not block (D4): the fake agent lacks the thought_level option, and the turn is still completed
         assert row["status"] == "completed"
         assert row["exit_code"] == 0
-        # 详情回显发布值（turns.thought_level 落列，SELECT * 透传）
+        # The detail echoes the published value (turns.thought_level lands in the column, passed through by SELECT *)
         assert row["thought_level"] == "low"
-        # 事件流含降级 error（先于 session_started）与 session_started
+        # The event stream contains the degradation error (before session_started) and session_started
         events = await pod.store.get_events(ctx.turn_id)
         types = [e["event"] for e in events]
         assert "error" in types
         assert types.index("error") < types.index("session_started")
         assert "turn_finished" in types
 
-        # WS turn 帧（bus 扇出与 WS 同源）含 thought_level 字段
+        # The WS turn frames (the bus fan-out shares the source with the WS) contain the thought_level field
         frames = await capture.drain()
         turn_frames = [f for f in frames if f.get("frame") == "turn"]
         assert turn_frames, "应至少广播一次 turn 帧"
@@ -206,7 +209,7 @@ async def test_thought_level_passthrough_with_real_baton(podium_config, tmp_path
 
 @pytest.mark.asyncio
 async def test_unknown_agent_rejected_by_real_baton(podium_config, tmp_path) -> None:
-    """未知 agent：真实 baton 启动自检失败（exit 2）→ turn failed(startup_check_failed)。"""
+    """An unknown agent: the real baton's startup self-check fails (exit 2) -> turn failed(startup_check_failed)."""
     fake_home = build_fake_home(tmp_path)
     workdir = tmp_path / "project"
     workdir.mkdir()

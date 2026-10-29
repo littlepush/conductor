@@ -1,13 +1,16 @@
-"""/ws/client 实时订阅测试（设计文档 §6.3 / §8.4 / §10 S4）。
+"""/ws/client realtime subscription tests (design doc §6.3 / §8.4 / §10 S4).
 
-覆盖：
-- 生命周期：连接即发 hello；subscribe → sub_ack（sub_id / scope）；ping → pong；
-  unsubscribe 停止推送；未知帧 → protocol_error；
-- session 订阅收到该会话全部 turn 的 event / message / turn 三类帧
-  （turn 帧覆盖 pending → running → 终态全生命周期）；
-- turn 订阅只收本 turn；
-- 慢消费者：队列灌满 → slow_consumer 错误帧后断开（close 1013）；
-- 断线重连「先订阅再拉历史」：按 event_id 合并无重无漏。
+Coverage:
+- lifecycle: hello on connect; subscribe -> sub_ack (sub_id / scope); ping -> pong;
+  unsubscribe stops pushes; unknown frames -> protocol_error;
+- a session subscription receives all three frame kinds (event / message / turn)
+  for every turn of that session (turn frames cover the pending -> running ->
+  terminal lifecycle);
+- a turn subscription receives only that turn;
+- slow consumers: once the queue fills -> a slow_consumer error frame, then
+  disconnection (close 1013);
+- reconnect "subscribe first, then pull history": merged by event_id with no
+  duplicates and no gaps.
 """
 
 import asyncio
@@ -34,7 +37,7 @@ def fake_config(podium_config):
 
 
 async def connect_client(pod):
-    """连 /ws/client，返回 (ws, session)，并断言首帧 hello。"""
+    """Connect to /ws/client, return (ws, session), and assert the first frame is hello."""
     session = aiohttp.ClientSession()
     ws = await session.ws_connect(
         f"ws://127.0.0.1:{pod.port}/ws/client", max_msg_size=32 * 1024 * 1024
@@ -54,7 +57,7 @@ async def send(ws, frame: dict) -> None:
 
 async def recv_frame(ws, timeout: float = 5.0) -> dict:
     msg = await asyncio.wait_for(ws.receive(), timeout=timeout)
-    assert msg.type == aiohttp.WSMsgType.TEXT, f"预期文本帧，得到 {msg.type}"
+    assert msg.type == aiohttp.WSMsgType.TEXT, f"expected a text frame, got {msg.type}"
     return json.loads(msg.data)
 
 
@@ -65,7 +68,7 @@ async def close_client(ws_session) -> None:
 
 
 async def attach_baton(pod, session_id: str, ctx):
-    """baton 侧连 /ws/baton 并 attach，返回 (ws, session)。"""
+    """The baton side connects to /ws/baton and attaches; returns (ws, session)."""
     session = aiohttp.ClientSession()
     ws = await session.ws_connect(
         f"ws://127.0.0.1:{pod.port}/ws/baton",
@@ -85,7 +88,7 @@ async def attach_baton(pod, session_id: str, ctx):
     )
     reply = await asyncio.wait_for(ws.receive(), timeout=5)
     assert reply.type == aiohttp.WSMsgType.TEXT, (
-        f"attach 被拒：type={reply.type} code={getattr(reply, 'data', None)} "
+        f"attach rejected: type={reply.type} code={getattr(reply, 'data', None)} "
         f"extra={getattr(reply, 'extra', None)}"
     )
     assert json.loads(reply.data)["cmd"] == "attach_ack"
@@ -106,33 +109,33 @@ def event_frame(event_id: str, event: str, ms: int, **data) -> dict:
     }
 
 
-# ---- 生命周期 ----
+# ---- Lifecycle ----
 
 
 @pytest.mark.asyncio
 async def test_subscribe_unsubscribe_ping_lifecycle(podium_config) -> None:
-    """hello / sub_ack / pong / 退订停止推送 / 未知帧 protocol_error。"""
+    """hello / sub_ack / pong / unsubscribe stops pushes / unknown frames protocol_error."""
     async with running_podium(podium_config) as pod:
         session_id = await make_session(pod.store, default_workdir=WORKDIR)
         ws_session = await connect_client(pod)
         ws = ws_session[0]
         try:
-            # subscribe → sub_ack（sub_id + scope）
+            # subscribe -> sub_ack (sub_id + scope)
             await send(ws, {"frame": "subscribe", "session_id": session_id})
             ack = await recv_frame(ws)
             assert ack["frame"] == "sub_ack"
             assert ack["sub_id"].startswith("sub_")
             assert ack["scope"] == {"session_id": session_id}
-            # ping → pong
+            # ping -> pong
             await send(ws, {"frame": "ping"})
             pong = await recv_frame(ws)
             assert pong == {"frame": "pong"}
-            # 未知帧 → protocol_error
+            # Unknown frame -> protocol_error
             await send(ws, {"frame": "whatever"})
             err = await recv_frame(ws)
             assert err["frame"] == "error"
             assert err["code"] == "protocol_error"
-            # unsubscribe → 停止推送（制造事件无帧）
+            # unsubscribe -> pushes stop (an event produces no frame)
             await send(ws, {"frame": "unsubscribe", "sub_id": ack["sub_id"]})
             ctx = await pod.turn_manager.open_turn(
                 session_id=session_id,
@@ -161,7 +164,7 @@ async def test_subscribe_unsubscribe_ping_lifecycle(podium_config) -> None:
 
 @pytest.mark.asyncio
 async def test_subscribe_requires_scope(podium_config) -> None:
-    """subscribe 缺 session_id / turn_id → protocol_error。"""
+    """subscribe without a session_id / turn_id -> protocol_error."""
     async with running_podium(podium_config) as pod:
         ws_session = await connect_client(pod)
         try:
@@ -173,13 +176,13 @@ async def test_subscribe_requires_scope(podium_config) -> None:
             await close_client(ws_session)
 
 
-# ---- 三类帧接线（session 订阅收全部 turn） ----
+# ---- Wiring of the three frame kinds (a session subscription receives every turn) ----
 
 
 @pytest.mark.asyncio
 async def test_session_subscription_receives_all_frame_kinds(podium_config) -> None:
-    """session 订阅：turn 帧（pending→running→终态）+ event 帧 + message 帧全收到；
-    event 帧携带 baton envelope 原样。"""
+    """Session subscription: turn frames (pending -> running -> terminal) + event frames + message frames all arrive;
+    event frames carry the baton envelope as-is."""
     os.environ["FAKE_SLEEP"] = "2"
     try:
         async with running_podium(fake_config(podium_config)) as pod:
@@ -191,14 +194,14 @@ async def test_session_subscription_receives_all_frame_kinds(podium_config) -> N
             try:
                 await send(ws, {"frame": "subscribe", "session_id": session_id})
                 await recv_frame(ws)  # sub_ack
-                # 发布（pending 帧在锁内即推，订阅须先行——这里已先行）
+                # Publish (the pending frame is pushed inside the lock, so the subscription must come first — it does)
                 ctx = await pod.turn_manager.publish_turn(
                     session_id=session_id,
                     provider="fake",
                     workdir=WORKDIR,
                     prompt_blocks=[{"type": "text", "text": "hi"}],
                 )
-                # baton 侧 attach + 喂流
+                # Baton side attaches and feeds the stream
                 bws_session = await attach_baton(pod, session_id, ctx)
                 bws = bws_session[0]
 
@@ -245,10 +248,10 @@ async def test_session_subscription_receives_all_frame_kinds(podium_config) -> N
                     )
 
                 await feed()
-                # session_started 触发 server 下发 prompt（baton 连接上收）
+                # session_started triggers the server to send down the prompt (received on the baton connection)
                 prompt = await asyncio.wait_for(bws.receive(), timeout=5)
                 assert json.loads(prompt.data)["cmd"] == "prompt"
-                # 收集客户端帧直到 turn 终态（带超时保护）
+                # Collect client frames until the turn reaches a terminal state (with a timeout guard)
                 frames = []
                 turn_terminal = False
                 deadline = asyncio.get_running_loop().time() + 10
@@ -263,20 +266,20 @@ async def test_session_subscription_receives_all_frame_kinds(podium_config) -> N
                         "running",
                     ):
                         turn_terminal = True
-                assert turn_terminal, "未收到终态 turn 帧"
-                # turn 帧全生命周期：pending / running / 终态
+                assert turn_terminal, "no terminal turn frame received"
+                # Turn frames cover the full lifecycle: pending / running / terminal
                 turn_statuses = [f["turn"]["status"] for f in frames if f["frame"] == "turn"]
                 assert "pending" in turn_statuses
                 assert "running" in turn_statuses
                 assert turn_statuses[-1] not in ("pending", "running")
-                # event 帧原样转发（envelope 字段可核对）
+                # Event frames are forwarded as-is (the envelope fields are checkable)
                 ev_frames = [f for f in frames if f["frame"] == "event"]
                 ev_ids = [f["event"]["event_id"] for f in ev_frames]
                 assert {"ev_start", "ev_c0", "ev_end", "ev_finish"} <= set(ev_ids)
                 started = next(f for f in ev_frames if f["event"]["event_id"] == "ev_start")
                 assert started["event"]["data"]["agent_session_id"] == "s1"
                 assert started["turn_id"] == ctx.turn_id
-                # message 帧：聚合闭合即推，形态同历史接口条目
+                # Message frames: pushed as soon as the aggregation closes, shaped like the history endpoint items
                 msg_frames = [f for f in frames if f["frame"] == "message"]
                 assert len(msg_frames) == 1
                 payload = msg_frames[0]["message"]
@@ -285,7 +288,7 @@ async def test_session_subscription_receives_all_frame_kinds(podium_config) -> N
                 assert payload["origin"] == "agent"
                 assert payload["text"] == "聚合"
                 assert payload["id"] > 0
-                await ctx.task  # 进程收尾
+                await ctx.task  # process wrap-up
             finally:
                 await close_client(bws_session)
                 await close_client(ws_session)
@@ -295,7 +298,7 @@ async def test_session_subscription_receives_all_frame_kinds(podium_config) -> N
 
 @pytest.mark.asyncio
 async def test_turn_scope_filtering(podium_config) -> None:
-    """turn 作用域过滤：session 键的帧不进 turn 订阅队列；turn 键的帧进。"""
+    """Turn-scope filtering: frames with a session key do not enter a turn subscription queue; frames with a turn key do."""
     async with running_podium(podium_config) as pod:
         session_id = await make_session(pod.store, default_workdir=WORKDIR)
         ctx_a = await pod.turn_manager.open_turn(
@@ -309,13 +312,13 @@ async def test_turn_scope_filtering(podium_config) -> None:
         try:
             await send(ws, {"frame": "subscribe", "turn_id": ctx_a.turn_id})
             await recv_frame(ws)  # sub_ack
-            # 同 session 另一 turn 的帧（作用域 session + turn_b）——都不该进 turn_a 队列
+            # Frames of another turn of the same session (scoped session + turn_b) — none should enter turn_a's queue
             pod.bus.publish(
                 session_id=session_id,
                 turn_id="tn_other",
                 frame={"frame": "event", "turn_id": "tn_other", "event": {"event_id": "x"}},
             )
-            # 本 turn 的帧 → 收到
+            # A frame of this turn -> received
             pod.bus.publish(
                 session_id=session_id,
                 turn_id=ctx_a.turn_id,
@@ -329,12 +332,12 @@ async def test_turn_scope_filtering(podium_config) -> None:
             await close_client(ws_session)
 
 
-# ---- 慢消费者 ----
+# ---- Slow consumers ----
 
 
 @pytest.mark.asyncio
 async def test_slow_consumer_disconnected_with_error_frame(podium_config) -> None:
-    """慢消费者：队列灌满 → 收到 slow_consumer 错误帧 → 连接被断开（1013）。"""
+    """Slow consumer: once the queue fills -> a slow_consumer error frame is received -> the connection is closed (1013)."""
     async with running_podium(podium_config) as pod:
         session_id = await make_session(pod.store, default_workdir=WORKDIR)
         ws_session = await connect_client(pod)
@@ -342,15 +345,15 @@ async def test_slow_consumer_disconnected_with_error_frame(podium_config) -> Non
         try:
             await send(ws, {"frame": "subscribe", "session_id": session_id})
             await recv_frame(ws)  # sub_ack
-            # 客户端不读，快速灌入 1001 条（队列上限 1000）：
-            # 前 1000 条经泵写入出站缓冲，第 1001 条触发溢出回调
+            # The client does not read; push 1001 frames quickly (the queue cap is 1000):
+            # the first 1000 go through the pump into the outbound buffer, the 1001st triggers the overflow callback
             for i in range(1001):
                 pod.bus.publish(
                     session_id=session_id,
                     turn_id="tn_x",
                     frame={"frame": "event", "turn_id": "tn_x", "event": {"n": i}},
                 )
-            # 客户端按 TCP 序先读到泵已写出的 event 帧，最终读到断开前告知
+            # The client reads the events the pump already wrote in TCP order, and eventually the pre-disconnect notice
             received = 0
             err = None
             close_arrived = False
@@ -364,9 +367,11 @@ async def test_slow_consumer_disconnected_with_error_frame(podium_config) -> Non
                 frame = json.loads(msg.data)
                 if frame.get("frame") == "error" and frame.get("code") == "slow_consumer":
                     err = frame
-            assert err is not None, f"未收到 slow_consumer 错误帧（读了 {received} 帧）"
-            assert close_arrived, "slow_consumer 帧后连接未关闭"
-            # 随后连接被服务端关闭（close code 1013 或已进入 CLOSED 终态）
+            assert err is not None, (
+                f"no slow_consumer error frame received (read {received} frames)"
+            )
+            assert close_arrived, "the connection was not closed after the slow_consumer frame"
+            # The connection is then closed by the server (close code 1013 or already in the CLOSED terminal state)
             close_msg = await asyncio.wait_for(ws.receive(), timeout=10)
             assert close_msg.type in (aiohttp.WSMsgType.CLOSE, aiohttp.WSMsgType.CLOSED)
             if close_msg.type == aiohttp.WSMsgType.CLOSE:
@@ -375,21 +380,23 @@ async def test_slow_consumer_disconnected_with_error_frame(podium_config) -> Non
             await close_client(ws_session)
 
 
-# ---- 断线重连「先订阅再拉历史」 ----
+# ---- Reconnect: "subscribe first, then pull history" ----
 
 
 @pytest.mark.asyncio
 async def test_reconnect_subscribe_then_history_no_gap_no_dup(podium_config) -> None:
-    """断线补洞（第一阶段定案）：先订阅、再拉历史，event_id 合并无重无漏。
+    """Gap filling after a disconnect (phase-1 final decision): subscribe first, then pull history,
+    merging by event_id with no duplicates and no gaps.
 
-    场景：turn 1 完成（4 条事件在库）→ 客户端重连订阅 → turn 2 的新事件实时到 →
-    拉 history 合并 event_id：实时 ∪ 历史 = 全集且无重复。
-    fake baton 睡 3 秒保证 attach 时 turn 2 仍在途。
+    Scenario: turn 1 completes (4 events in the database) -> the client reconnects and subscribes ->
+    turn 2's new events arrive in realtime -> pull history and merge event_ids: realtime ∪ history =
+    the full set with no duplicates.
+    The fake baton sleeps 3 seconds so turn 2 is still in flight at attach time.
     """
     os.environ["FAKE_SLEEP"] = "3"
     try:
         async with running_podium(fake_config(podium_config)) as pod:
-            # 会话与 turn 全走 HTTP（嵌套归属：attach / 订阅都用同一会话）
+            # The session and the turns all go over HTTP (nested ownership: attach / subscribe both use the same session)
             async with (
                 aiohttp.ClientSession() as http,
                 http.post(
@@ -414,7 +421,7 @@ async def test_reconnect_subscribe_then_history_no_gap_no_dup(podium_config) -> 
             assert row1["status"] == "completed"
             old_ids = {"ev_old_1", "ev_old_2", "ev_old_3", "ev_finish_1"}
 
-            # 重连客户端：先订阅（此刻起实时），turn 2 的新事件随后发生
+            # The reconnecting client subscribes first (realtime starts now); turn 2's new events happen afterwards
             ws_session = await connect_client(pod)
             ws = ws_session[0]
             try:
@@ -442,12 +449,14 @@ async def test_reconnect_subscribe_then_history_no_gap_no_dup(podium_config) -> 
                 await close_client(bws2_session)
                 await wait_turn_terminal(pod.store, turn2)
 
-                # 实时阶段：只收到订阅之后的新事件
+                # Realtime phase: only the new events after the subscription are received
                 realtime_ids: set[str] = set()
                 deadline = asyncio.get_running_loop().time() + 5
                 while "ev_finish_2" not in realtime_ids:
                     remain = deadline - asyncio.get_running_loop().time()
-                    assert remain > 0, "未在超时内收齐 turn 2 实时事件"
+                    assert remain > 0, (
+                        "did not collect all of turn 2's realtime events within the timeout"
+                    )
                     try:
                         frame = await recv_frame(ws, timeout=0.5)
                     except TimeoutError:
@@ -456,7 +465,7 @@ async def test_reconnect_subscribe_then_history_no_gap_no_dup(podium_config) -> 
                         realtime_ids.add(frame["event"]["event_id"])
                 assert realtime_ids == {"ev_new_1", "ev_new_2", "ev_finish_2"}
 
-                # 拉历史（turn 级 events 接口），合并：无重无漏
+                # Pull history (the turn-level events endpoint) and merge: no duplicates, no gaps
                 history_ids: set[str] = set()
                 async with aiohttp.ClientSession() as http:
                     for tid in (turn1, turn2):
@@ -468,10 +477,12 @@ async def test_reconnect_subscribe_then_history_no_gap_no_dup(podium_config) -> 
                                 item["event_id"] for item in (await resp.json())["items"]
                             }
                 assert old_ids <= history_ids
-                # 实时事件均已落库（无漏）；客户端按 event_id 去重合并后每条恰一次
+                # The realtime events are all persisted (no gaps); after the client dedups by event_id each appears exactly once
                 assert realtime_ids <= history_ids
                 merged = realtime_ids | history_ids
-                assert merged == old_ids | realtime_ids  # 全集（并集不引入额外项）
+                assert (
+                    merged == old_ids | realtime_ids
+                )  # the full set (the union introduces no extra items)
             finally:
                 await close_client(ws_session)
     finally:

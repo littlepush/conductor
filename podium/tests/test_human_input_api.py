@@ -1,8 +1,10 @@
-"""human-input 提交端点与恢复链路测试（WBS C5；§4.10.2 / §4.10.3）。
+"""human-input submission endpoint and recovery chain tests (WBS C5; §4.10.2 / §4.10.3).
 
-覆盖：提交校验矩阵（text 必填 / verdict 必填与枚举 / 无契约禁 verdict /
-409 三态）、提交流（物化消息 / 契约值 / 转移）、启动恢复例外（waiting_human
-保持等待、turn 保持 running、提交后经 resume 接续完成）。
+Coverage: submission validation matrix (text required / verdict required and
+enum-checked / no-contract templates forbid verdict / 409 in three states),
+the submission flow (materialized message / contract value / transition),
+and the startup-recovery exception (waiting_human stays waiting, the turn
+stays running, and submission after a restart resumes to completion).
 """
 
 from __future__ import annotations
@@ -69,7 +71,7 @@ DUAL_HUMAN_TEMPLATE = {
 
 
 class ScriptRunner:
-    """agent 步骤替身：done 步骤输出固定文本（经真实 spawn 的场景为 fake agent）。"""
+    """Stand-in for agent steps: the done step outputs a fixed text (the real-spawn scenario uses the fake agent)."""
 
     def __init__(self, real, store: Store):
         self.real = real
@@ -116,7 +118,7 @@ async def wait_turn(pod, turn_id: str) -> dict:
         if row is not None and row["status"] not in ("pending", "running"):
             return row
         await asyncio.sleep(0.05)
-    raise AssertionError("turn 未在期限内进入终态")
+    raise AssertionError("the turn did not reach a terminal state in time")
 
 
 async def wait_waiting(pod, turn_id: str) -> dict:
@@ -125,7 +127,7 @@ async def wait_waiting(pod, turn_id: str) -> dict:
         if job is not None:
             return job
         await asyncio.sleep(0.05)
-    raise AssertionError("human job 未进入 waiting_human")
+    raise AssertionError("the human job did not enter waiting_human")
 
 
 def install_runner(pod) -> ScriptRunner:
@@ -137,7 +139,7 @@ def install_runner(pod) -> ScriptRunner:
 
 @pytest.mark.asyncio
 async def test_human_input_submission_flow(podium_config, tmp_path) -> None:
-    """提交 → 物化消息 / 契约值 / 转移 → done 完成；重复提交 409。"""
+    """Submission -> materialized message / contract value / transition -> done completes; resubmission 409."""
     async with running_podium(podium_config) as pod:
         await create_template(pod, GATE_TEMPLATE)
         install_runner(pod)
@@ -150,7 +152,7 @@ async def test_human_input_submission_flow(podium_config, tmp_path) -> None:
         assert status == 202
         turn_id = body["turn_id"]
         job = await wait_waiting(pod, turn_id)
-        # 提交
+        # Submit
         status, resp = await http_json(
             "POST",
             f"{pod.base_url}/api/sessions/{session_id}/turns/{turn_id}/human-input",
@@ -167,12 +169,12 @@ async def test_human_input_submission_flow(podium_config, tmp_path) -> None:
             ("done", "completed"),
         ]
         assert json.loads(jobs[0]["output_json"]) == {"verdict": "通过"}
-        # 物化消息：role=user / origin=human
+        # Materialized message: role=user / origin=human
         human_msgs = await pod.store.list_job_messages(
             turn_id, job["job_id"], role="user", origin="human"
         )
         assert human_msgs and human_msgs[0]["content_text"] == "同意发布"
-        # 重复 / 迟到提交 → 409
+        # Duplicate / late submission -> 409
         status, resp = await http_json(
             "POST",
             f"{pod.base_url}/api/sessions/{session_id}/turns/{turn_id}/human-input",
@@ -183,14 +185,14 @@ async def test_human_input_submission_flow(podium_config, tmp_path) -> None:
 
 @pytest.mark.asyncio
 async def test_human_input_validation_matrix(podium_config, tmp_path) -> None:
-    """校验矩阵：text 缺失 / verdict 缺失 / verdict 越枚举 / 无契约禁 verdict。"""
+    """Validation matrix: text missing / verdict missing / verdict outside the enum / no-contract templates forbid verdict."""
     async with running_podium(podium_config) as pod:
         await create_template(pod, GATE_TEMPLATE)
         install_runner(pod)
-        # 无契约模板（提交 verdict → 400）
+        # No-contract template (submitting verdict -> 400)
         await create_template(pod, FREE_TEMPLATE)
         session_id = await make_session(pod.store, default_provider="fake")
-        # free-api 发到独立会话（gate turn 占用原会话，D13）
+        # free-api goes to its own session (the gate turn occupies the original session, D13)
         session_free = await make_session(pod.store, default_provider="fake")
         status, body = await http_json(
             "POST",
@@ -199,30 +201,30 @@ async def test_human_input_validation_matrix(podium_config, tmp_path) -> None:
         )
         turn_id = body["turn_id"]
         url = f"{pod.base_url}/api/sessions/{session_id}/turns/{turn_id}/human-input"
-        # 无等待中人工确认的其它 turn → 409
+        # Another turn without a waiting human confirmation -> 409
         status, resp = await http_json(
             "POST",
             f"{pod.base_url}/api/sessions/{session_id}/turns/{turn_id}/human-input",
             json={"text": "x"},
         )
-        # 此时 gate 正在等待——用另一个不存在的 turn 校验 404
+        # The gate is waiting at this point — use another nonexistent turn to check 404
         status, resp = await http_json(
             "POST",
             f"{pod.base_url}/api/sessions/{session_id}/turns/tn_missing/human-input",
             json={"text": "x"},
         )
         assert status == 404
-        # text 缺失 / 空白
+        # text missing / blank
         for payload in ({}, {"text": "  "}, {"verdict": "通过"}):
             status, resp = await http_json("POST", url, json=payload)
             assert status == 400, payload
-        # verdict 缺失（契约必填）
+        # verdict missing (required by the contract)
         status, resp = await http_json("POST", url, json={"text": "同意"})
         assert status == 400
-        # verdict 越枚举
+        # verdict outside the enum
         status, resp = await http_json("POST", url, json={"text": "同意", "verdict": "随便"})
         assert status == 400
-        # 合法提交前：无契约模板的另一 turn（独立会话）校验「禁 verdict」
+        # Before a valid submission: another turn of the no-contract template (own session) checks "verdict forbidden"
         status, body2 = await http_json(
             "POST",
             f"{pod.base_url}/api/sessions/{session_free}/turns",
@@ -234,13 +236,13 @@ async def test_human_input_validation_matrix(podium_config, tmp_path) -> None:
         await wait_waiting(pod, free_turn)
         status, resp = await http_json("POST", free_url, json={"text": "意见", "verdict": "通过"})
         assert status == 400
-        # 合法（无契约，纯文本）
+        # Valid (no contract, plain text)
         status, _ = await http_json("POST", free_url, json={"text": "意见全文"})
         assert status == 202
         row = await wait_turn(pod, free_turn)
         assert row["status"] == "completed"
         assert row["response_text"] == "意见全文"
-        # gate turn 此时仍在等待（两 turn 互不影响）；提交合法值收口
+        # The gate turn is still waiting at this point (the two turns do not affect each other); submit the valid value to close it out
         status, _ = await http_json("POST", url, json={"text": "同意发布", "verdict": "通过"})
         assert status == 202
         row = await wait_turn(pod, turn_id)
@@ -249,7 +251,7 @@ async def test_human_input_validation_matrix(podium_config, tmp_path) -> None:
 
 @pytest.mark.asyncio
 async def test_recovery_keeps_waiting_human_and_resumes(podium_config, tmp_path) -> None:
-    """启动恢复例外：waiting_human 保持等待、turn 保持 running；提交后 resume 接续。"""
+    """Startup-recovery exception: waiting_human stays waiting, the turn stays running; submission resumes afterwards."""
     async with running_podium(podium_config) as pod:
         await create_template(pod, GATE_TEMPLATE)
         install_runner(pod)
@@ -261,16 +263,16 @@ async def test_recovery_keeps_waiting_human_and_resumes(podium_config, tmp_path)
         )
         turn_id = body["turn_id"]
         await wait_waiting(pod, turn_id)
-        # 模拟进程重启：恢复逻辑不触碰 waiting_human 与其 turn
+        # Simulate a process restart: the recovery logic does not touch waiting_human or its turn
         count = await pod.store.mark_nonterminal_incomplete("server_restarted", "t")
-        assert count == 0  # 含 waiting_human 的 turn 不被置 incomplete
+        assert count == 0  # turns containing a waiting_human job are not marked incomplete
         job_count = await pod.store.mark_nonterminal_jobs_incomplete("server_restarted", "t")
         assert job_count == 0
         row = await pod.store.get_turn(turn_id)
         assert row["status"] == "running"
-        # 引擎随进程死亡（占位句柄失效）：提交走 resume 路径
-        # ——用一个全新的 Engine 实例替换（等待器清空），模拟重启后的服务；
-        # runner 复用既有的 ScriptedRunner（已绑定 store）
+        # The engine died with the process (the placeholder handle is stale): submission goes through the resume path
+        # —— replace it with a brand-new Engine instance (waiters cleared), simulating the restarted service;
+        # the runner keeps the existing ScriptedRunner (already bound to the store)
         fresh_engine = Engine(
             store=pod.store,
             bus=pod.bus,
@@ -296,7 +298,7 @@ async def test_recovery_keeps_waiting_human_and_resumes(podium_config, tmp_path)
 
 @pytest.mark.asyncio
 async def test_cancel_api_during_human_wait(podium_config, tmp_path) -> None:
-    """等待期取消（API 级，§4.10.3）：cancel → job/turn 均 cancelled。"""
+    """Cancel during the wait (API level, §4.10.3): cancel -> both the job and the turn are cancelled."""
     async with running_podium(podium_config) as pod:
         await create_template(pod, GATE_TEMPLATE)
         install_runner(pod)
@@ -322,9 +324,9 @@ async def test_cancel_api_during_human_wait(podium_config, tmp_path) -> None:
 async def test_dual_human_parallel_steps_each_submit_wakes_its_own_waiter(
     podium_config, tmp_path
 ) -> None:
-    """并行双人工步骤（§8.4 项 12 / T3 多在途）：两个 human 分支同时等待，
-    逐个经端点提交——每次提交按 job 精确唤醒各自的等待器，turn 正常完成
-    （不会被「候选等待器多于一个」卡成永久 running）。"""
+    """Parallel dual human steps (§8.4 item 12 / T3 multi in-flight): both human branches wait at the
+    same time; submitting one by one through the endpoint wakes each own waiter precisely, and the turn
+    completes normally (not stuck running forever by "more than one candidate waiter")."""
     async with running_podium(podium_config) as pod:
         await create_template(pod, DUAL_HUMAN_TEMPLATE)
         install_runner(pod)
@@ -336,7 +338,7 @@ async def test_dual_human_parallel_steps_each_submit_wakes_its_own_waiter(
         )
         assert status == 202
         turn_id = body["turn_id"]
-        # 等两个 human job 都进入等待（并行波各自等待）
+        # Wait until both human jobs are waiting (each parallel wave waits on its own)
         for _ in range(200):
             jobs = await pod.store.list_jobs_by_turn(turn_id)
             waiting = [j for j in jobs if j["status"] == "waiting_human"]
@@ -344,12 +346,12 @@ async def test_dual_human_parallel_steps_each_submit_wakes_its_own_waiter(
                 break
             await asyncio.sleep(0.05)
         else:
-            raise AssertionError("两个人工步骤未同时进入等待")
+            raise AssertionError("the two human steps did not enter waiting at the same time")
         url = f"{pod.base_url}/api/sessions/{session_id}/turns/{turn_id}/human-input"
-        # 第一次提交：唤醒其中一个等待器（端点按 job 精确归属）
+        # First submission: wakes one of the waiters (the endpoint attributes by job precisely)
         status, _ = await http_json("POST", url, json={"text": "同意一", "verdict": "通过"})
         assert status == 202
-        # 第二次提交：唤醒另一个等待器
+        # Second submission: wakes the other waiter
         status, _ = await http_json("POST", url, json={"text": "同意二", "verdict": "通过"})
         assert status == 202
         row = await wait_turn(pod, turn_id)
@@ -358,7 +360,7 @@ async def test_dual_human_parallel_steps_each_submit_wakes_its_own_waiter(
         by_step = {j["step_id"]: j["status"] for j in jobs}
         assert by_step["ask1"] == "completed" and by_step["ask2"] == "completed"
         assert by_step["join"] == "completed"
-        # 各自的物化消息归因各自的 job（互不串扰）
+        # Each materialized message is attributed to its own job (no cross-talk)
         ask_jobs = [j for j in jobs if j["step_id"] in ("ask1", "ask2")]
         texts = {}
         for job in ask_jobs:
@@ -371,7 +373,7 @@ async def test_dual_human_parallel_steps_each_submit_wakes_its_own_waiter(
 
 @pytest.mark.asyncio
 async def test_resume_rejects_duplicate_start(podium_config, tmp_path) -> None:
-    """接续竞态（P1-3）：在途时再次 resume 拒绝重复启动（不双开 _drive）。"""
+    """Resume race (P1-3): resuming again while in flight refuses to start a duplicate (no double _drive)."""
     async with running_podium(podium_config) as pod:
         await create_template(pod, GATE_TEMPLATE)
         install_runner(pod)
@@ -383,7 +385,7 @@ async def test_resume_rejects_duplicate_start(podium_config, tmp_path) -> None:
         )
         turn_id = body["turn_id"]
         await wait_waiting(pod, turn_id)
-        # 提交落定（复刻提交端点的落定动作：job completed + 物化消息）
+        # Settle the submission (replicating the submission endpoint's settling actions: job completed + materialized message)
         job = await pod.store.get_waiting_human_job(turn_id)
         await pod.store.complete_human_job(
             job["job_id"],
@@ -402,9 +404,9 @@ async def test_resume_rejects_duplicate_start(podium_config, tmp_path) -> None:
             ended_at="t",
             job_id=job["job_id"],
         )
-        # 模拟重启后提交接续（第一次 resume：接管在途登记并启动任务）
+        # Simulate post-restart submission resume (the first resume: takes over the in-flight registration and starts the task)
         assert await pod.turn_manager.resume_orchestrated_turn(turn_id, job["job_id"]) is True
         task1 = pod.turn_manager._orchestrations[turn_id].task
-        # 第二次 resume：在途 → 拒绝重复启动（占位任务不变）
+        # Second resume: in flight -> refuses to start a duplicate (the placeholder task is unchanged)
         assert await pod.turn_manager.resume_orchestrated_turn(turn_id, job["job_id"]) is True
         assert pod.turn_manager._orchestrations[turn_id].task is task1

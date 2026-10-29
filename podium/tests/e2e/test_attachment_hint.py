@@ -1,19 +1,24 @@
-"""W3：附件路径拼接进提示词 e2e（docs/api.md §10.4 口径定稿）。
+"""W3: attachment paths appended into the prompt e2e (docs/api.md §10.4 definition finalized).
 
-断言口径：下发 prompt 一律经 fake baton 落盘的 prompt 块逐字断言；job 行 /
-turn 行 prompt_json 经 store 直查（job 全文不进 API 帧，§4.2c）；messages
-经历史 API 断言。
+Assertion style: every delivered prompt is asserted verbatim against the prompt blocks the fake baton wrote to
+disk; the job-row / turn-row prompt_json is queried directly through the store (the full job text does not enter
+an API frame, §4.2c); messages are asserted through the history API.
 
-覆盖（计划 §5.3 / §9 T3）：
-- 简单 turn（非桥接）：下发 = 原始块 + 附加段；resource_link 原样保留；
-  job 行 prompt_json = 下发全文；turn 行与 messages 记用户原始块；
-- 简单 turn（桥接）：下发 = 桥接文本块 + 附加段（独立块，不并入桥接文本）；
-- 编排 turn：下发 = 四段初始文本块 + 附加段（只随初始块列表下发）；
-- 排队出队路径：入队时带附件 → 出队下发含附加段（入队期间队列项 prompt
-  仍是用户原始块，反向断言）；
-- 格式修复重跑的纠正提示不含附加段（同 job 续接，agent 此前已读过附件）；
-- 无附件等价回归：本文件的无附件断言 + C6 用例（test_c6_bridge.py 的精确
-  块断言）共同保证下发内容与旧版逐字节一致。
+Coverage (plan §5.3 / §9 T3):
+- Simple turn (no bridging): the delivery = the original blocks + the appended section; resource_link blocks are
+  kept as-is; the job-row prompt_json = the full delivered text; the turn row and messages record the user's
+  original blocks;
+- Simple turn (bridged): the delivery = the bridged text block + the appended section (an independent block, not
+  merged into the bridged text);
+- Orchestrated turn: the delivery = the four-section initial text block + the appended section (delivered only
+  with the initial block list);
+- The queue-dequeue path: enqueueing with an attachment -> the dequeued delivery contains the appended section
+  (while queued, the queue item's prompt is still the user's original blocks — a reverse assertion);
+- The format-retry correction prompt does not contain the appended section (same-job continuation; the agent has
+  already read the attachment);
+- The no-attachment equivalence regression: the no-attachment assertions in this file plus the C6 cases (the
+  exact block assertions in test_c6_bridge.py) together guarantee the delivered content is byte-identical with
+  the old version.
 """
 
 from __future__ import annotations
@@ -69,7 +74,7 @@ async def wait_for(check, timeout: float = 20.0):
 
 
 async def find_turn_by_blocks(store, session_id: str, blocks: list[dict]) -> dict | None:
-    """按用户原始块（JSON 归一后）找 turn 行（无则 None）。"""
+    """Find the turn row by the user's original blocks (after JSON normalization); None if absent."""
     wanted = json.dumps(blocks, ensure_ascii=False)
     turns, _ = await store.list_turns(session_id, 50, 0)
     for row in turns:
@@ -89,7 +94,7 @@ async def publish_blocks(pod, session_id: str, workdir: Path, body: dict) -> dic
 
 
 async def assert_history_keeps_original(pod, session_id: str, turn_id: str) -> None:
-    """历史口径：turn 行 prompt_json 与 messages user 消息均为用户原始块。"""
+    """The history definition: the turn-row prompt_json and the messages' user messages are both the user's original blocks."""
     row = await pod.store.get_turn(turn_id)
     assert json.loads(row["prompt_json"]) == ORIGINAL_BLOCKS
     status, msgs = await http_json(
@@ -101,13 +106,13 @@ async def assert_history_keeps_original(pod, session_id: str, turn_id: str) -> N
     assert user_messages[-1]["content"] == ORIGINAL_BLOCKS
 
 
-# ---- 简单 turn（非桥接） ----
+# ---- Simple turn (no bridging) ----
 
 
 @pytest.mark.asyncio
 async def test_simple_turn_with_attachment(podium_config, tmp_path) -> None:
-    """简单 turn 带附件：下发 = 原始块 + 附加段（resource_link 原样保留）；
-    job 行 = 下发全文；turn 行 / messages = 用户原始块。"""
+    """A simple turn with an attachment: the delivery = the original blocks + the appended section (resource_link
+    kept as-is); the job row = the full delivered text; the turn row / messages = the user's original blocks."""
     prompt_dir = tmp_path / "prompts"
     podium_config = orch_config(podium_config)
     write_scripts_local(prompt_dir, {"main": [{"texts": ["已读取附件"]}]})
@@ -122,20 +127,20 @@ async def test_simple_turn_with_attachment(podium_config, tmp_path) -> None:
         turn_id = body["turn_id"]
         row = await wait_turn(pod.store, turn_id)
         assert row["status"] == "completed"
-        # 下发：原始块原样保留 + 末尾追加附加段（独立文本块）
+        # Delivery: the original blocks are kept as-is + the appended section is appended at the end (an independent text block)
         dispatched = read_prompt(prompt_dir, "main")
         assert dispatched == [*ORIGINAL_BLOCKS, EXPECTED_HINT_BLOCK]
-        # job 行 prompt_json = 下发全文
+        # The job-row prompt_json = the full delivered text
         jobs = await get_jobs(pod, session_id, turn_id)
         job_row = await pod.store.get_job(jobs[0]["job_id"])
         assert json.loads(job_row["prompt_json"]) == dispatched
-        # turn 行与 messages 记用户原始块
+        # The turn row and messages record the user's original blocks
         await assert_history_keeps_original(pod, session_id, turn_id)
 
 
 @pytest.mark.asyncio
 async def test_simple_turn_without_attachment_verbatim(podium_config, tmp_path) -> None:
-    """无附件等价回归：下发块与旧版逐字节一致（无附加段）。"""
+    """The no-attachment equivalence regression: the delivered blocks are byte-identical with the old version (no appended section)."""
     prompt_dir = tmp_path / "prompts"
     podium_config = orch_config(podium_config)
     write_scripts_local(prompt_dir, {"main": [{"texts": ["收到"]}]})
@@ -151,13 +156,13 @@ async def test_simple_turn_without_attachment_verbatim(podium_config, tmp_path) 
         assert read_prompt(prompt_dir, "main") == [{"type": "text", "text": "纯文本输入"}]
 
 
-# ---- 简单 turn（桥接） ----
+# ---- Simple turn (bridged) ----
 
 
 @pytest.mark.asyncio
 async def test_bridge_turn_with_attachment(podium_config, tmp_path) -> None:
-    """single(A)→single(B) 桥接 + 附件：下发 = 桥接文本块 + 附加段（独立块，
-    不并入桥接文本）；历史仍记用户原始块。"""
+    """single(A)->single(B) bridging + an attachment: the delivery = the bridged text block + the appended section
+    (an independent block, not merged into the bridged text); the history still records the user's original blocks."""
     prompt_dir = tmp_path / "prompts"
     podium_config = orch_config(podium_config)
     write_scripts_local(
@@ -185,22 +190,22 @@ async def test_bridge_turn_with_attachment(podium_config, tmp_path) -> None:
         row = await wait_turn(pod.store, turn_id)
         assert row["status"] == "completed"
         dispatched = read_prompt(prompt_dir, "main")
-        # 桥接文本块在前，附加段是独立文本块（不并入桥接文本）
+        # The bridged text block comes first; the appended section is an independent text block (not merged into the bridged text)
         assert len(dispatched) == 2
         assert dispatched[1] == EXPECTED_HINT_BLOCK
         bridge_text = dispatched[0]["text"]
         assert bridge_text.startswith("# 用户输入\n读取附件并复述第一行")
         assert "# 上一轮任务的结果\nA 的工作结果" in bridge_text
-        # 附加段未并入桥接文本
+        # The appended section is not merged into the bridged text
         assert ATTACHMENT_HINT_HEADER not in bridge_text
-        # job 行 = 下发全文；历史 = 用户原始块
+        # The job row = the full delivered text; the history = the user's original blocks
         jobs = await get_jobs(pod, session_id, turn_id)
         job_row = await pod.store.get_job(jobs[0]["job_id"])
         assert json.loads(job_row["prompt_json"]) == dispatched
         await assert_history_keeps_original(pod, session_id, turn_id)
 
 
-# ---- 编排 turn ----
+# ---- Orchestrated turn ----
 
 ORCH_SIMPLE = {
     "name": "orch-att",
@@ -212,8 +217,8 @@ ORCH_SIMPLE = {
 
 @pytest.mark.asyncio
 async def test_orchestrated_turn_with_attachment(podium_config, tmp_path) -> None:
-    """编排 turn 带附件：下发 = 四段初始文本块 + 附加段；job 行 = 下发全文；
-    turn 行 / messages = 用户原始块。"""
+    """An orchestrated turn with an attachment: the delivery = the four-section initial text block + the appended
+    section; the job row = the full delivered text; the turn row / messages = the user's original blocks."""
     prompt_dir = tmp_path / "prompts"
     podium_config = orch_config(podium_config)
     write_scripts_local(prompt_dir, {"a": [{"texts": ["编排完成"]}]})
@@ -233,11 +238,11 @@ async def test_orchestrated_turn_with_attachment(podium_config, tmp_path) -> Non
         row = await wait_turn(pod.store, turn_id)
         assert row["status"] == "completed"
         dispatched = read_prompt(prompt_dir, "a")
-        # 初始块 = 单文本块（四段式）；附加段追加其后（独立文本块）
+        # The initial block = a single text block (the four-section form); the appended section follows it (an independent text block)
         assert len(dispatched) == 2
         assert dispatched[1] == EXPECTED_HINT_BLOCK
         step_text = dispatched[0]["text"]
-        # 用户输入段按块顺序渲染（resource_link 渲染为 file:// 路径行）
+        # The user-input section is rendered in block order (the resource_link is rendered as a file:// path line)
         assert step_text.startswith(
             "# 用户输入\nfile:///abs/path/to/notes.txt\n读取附件并复述第一行"
         )
@@ -248,7 +253,7 @@ async def test_orchestrated_turn_with_attachment(podium_config, tmp_path) -> Non
         await assert_history_keeps_original(pod, session_id, turn_id)
 
 
-# ---- 格式修复重跑：纠正提示不含附加段 ----
+# ---- Format-retry rerun: the correction prompt has no appended section ----
 
 MARKER_TEMPLATE = {
     "name": "marker-fix",
@@ -269,9 +274,9 @@ MARKER_TEMPLATE = {
 
 @pytest.mark.asyncio
 async def test_correction_rerun_prompt_without_attachment(podium_config, tmp_path) -> None:
-    """编排 turn 带附件 + 首轮输出缺标记 → 同 job 纠正重跑：重跑收到的
-    prompt 只有纠正提示（不含附加段——同槽位续接，agent 此前已读过附件）；
-    job 行 prompt_json 仍是初始下发全文。"""
+    """An orchestrated turn with an attachment + a first-round output missing the marker -> same-job correction
+    rerun: the rerun's prompt contains only the correction prompt (no appended section — the same slot continues,
+    and the agent has already read the attachment); the job-row prompt_json is still the initial full delivered text."""
     prompt_dir = tmp_path / "prompts"
     podium_config = orch_config(podium_config)
     write_scripts_local(
@@ -298,13 +303,13 @@ async def test_correction_rerun_prompt_without_attachment(podium_config, tmp_pat
         turn_id = body["turn_id"]
         row = await wait_turn(pod.store, turn_id)
         assert row["status"] == "completed"
-        # 落盘的最后一份 prompt = 重跑（第二次 spawn）收到的纠正提示：
-        # 只有纠正提示一个文本块，不含附加段
+        # The last prompt written to disk = the correction prompt received by the rerun (the second spawn):
+        # a single correction-prompt text block, without the appended section
         last_prompt = read_prompt(prompt_dir, "a")
         assert last_prompt == [{"type": "text", "text": STEP_CORRECTION_HINT}]
         assert ATTACHMENT_HINT_HEADER not in STEP_CORRECTION_HINT
-        # job 行 prompt_json 仍是初始下发全文（附加段只随初始块列表下发，
-        # 纠正提示只追加进 prompt_history_json）
+        # The job-row prompt_json is still the initial full delivered text (the appended section is delivered only with
+        # the initial block list, and the correction prompt is only appended into prompt_history_json)
         jobs = await get_jobs(pod, session_id, turn_id)
         job_row = await pod.store.get_job(jobs[0]["job_id"])
         dispatched = json.loads(job_row["prompt_json"])
@@ -313,14 +318,15 @@ async def test_correction_rerun_prompt_without_attachment(podium_config, tmp_pat
         await assert_history_keeps_original(pod, session_id, turn_id)
 
 
-# ---- 排队出队路径 ----
+# ---- The queue-dequeue path ----
 
 
 @pytest.mark.asyncio
 async def test_queue_dequeue_with_attachment(podium_config, tmp_path) -> None:
-    """A（fake）运行中入队 B（fake2）带附件 → A 完成 → B 出队执行：
-    下发含附加段（B 走桥接分支：桥接文本块 + 附加段）；入队期间队列项
-    prompt 仍是用户原始块（无拼接内容，反向断言）。"""
+    """B (fake2) with an attachment is enqueued while A (fake) is running -> A completes -> B dequeues and executes:
+    the delivery contains the appended section (B takes the bridging branch: the bridged text block + the appended
+    section); while queued, the queue item's prompt is still the user's original blocks (no assembled content, a
+    reverse assertion)."""
     prompt_dir = tmp_path / "prompts"
     podium_config = orch_config(podium_config)
     write_scripts_local(
@@ -343,22 +349,22 @@ async def test_queue_dequeue_with_attachment(podium_config, tmp_path) -> None:
             pod, session_id, tmp_path, {"provider": "fake2", "prompt": ORIGINAL_BLOCKS}
         )
         assert b["status"] == "queued"
-        # 反向断言：队列项 prompt = 用户原始块（无附加段）
+        # Reverse assertion: the queue item's prompt = the user's original blocks (no appended section)
         status, listing = await http_json("GET", f"{pod.base_url}/api/sessions/{session_id}/queue")
         assert status == 200
         assert listing["items"][0]["prompt"] == ORIGINAL_BLOCKS
-        # A 自然完成 → B 出队执行
+        # A completes naturally -> B dequeues and executes
         row_a = await wait_turn(pod.store, a["turn_id"])
         assert row_a["status"] == "completed"
         turn_b = await wait_for(lambda: find_turn_by_blocks(pod.store, session_id, ORIGINAL_BLOCKS))
         row_b = await wait_turn(pod.store, turn_b["turn_id"])
         assert row_b["status"] == "completed"
-        # 出队下发含附加段：B 桥接（fake→fake2）= 桥接文本块 + 附加段
+        # The dequeued delivery contains the appended section: B is bridged (fake->fake2) = the bridged text block + the appended section
         dispatched = read_prompt(prompt_dir, "main")
         assert len(dispatched) == 2
         assert dispatched[1] == EXPECTED_HINT_BLOCK
         assert "# 上一轮任务的结果\nA 的工作结果" in dispatched[0]["text"]
-        # job 行 = 下发全文；历史 = 用户原始块
+        # The job row = the full delivered text; the history = the user's original blocks
         jobs = await get_jobs(pod, session_id, row_b["turn_id"])
         job_row = await pod.store.get_job(jobs[0]["job_id"])
         assert json.loads(job_row["prompt_json"]) == dispatched

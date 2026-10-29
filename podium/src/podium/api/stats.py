@@ -105,7 +105,9 @@ async def get_stats(request: web.Request) -> web.Response:
     sessions = await store.stats_session_snapshot()
 
     cur_start = now - timedelta(days=TURNS_WINDOW_DAYS)  # the start of the current 7-day window
-    prev_start = now - timedelta(days=2 * TURNS_WINDOW_DAYS)  # the start of the previous 7-day window
+    prev_start = now - timedelta(
+        days=2 * TURNS_WINDOW_DAYS
+    )  # the start of the previous 7-day window
     days = [(now - timedelta(days=i)).date().isoformat() for i in range(daily_days - 1, -1, -1)]
 
     cur_turns = 0

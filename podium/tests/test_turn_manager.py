@@ -1,18 +1,25 @@
-"""turn_manager 测试：发布互斥 / spawn / 对账矩阵 / 启动恢复 / agent 透传（§10 S1）。
+"""turn_manager tests: publish mutual exclusion / spawn / the reconciliation matrix /
+startup recovery / agent passthrough (§10 S1).
 
-覆盖：
-- 对账矩阵（§6.4 权威表，纯函数穷举）：exit 0（有/无 turn_finished、各 stop_reason）/
-  2 / 3 / 4 / 130 / 负数信号 → completed / cancelled / error / incomplete /
-  failed(startup_check_failed + stderr) / failed(attach_rejected)；
-- spawn 失败（baton_exec 不存在）→ turn failed（error_code=spawn_failed）；
-- 受控脚本扮演 baton 的退出码矩阵（exit 2 带 stderr / 3 / 4 / 130 / 0）；
-- **启动恢复**（D14）：预置 running / pending turn 行 → 实例启动后全部置
-  incomplete（error_code=server_restarted），对应 session 可再发布不 409；
-- **并发互斥**（D13）：进程内并发调用发布入口，同 session 恰好一成一拒；
-  不同 session 并行不受影响；
-- **agent 透传**（决策 11）：带 agent 的发布 → spawn argv 含 --agent 且
-  turns.agent 落库；不带 → argv 无该参数、turns.agent 为 NULL；
-- spawn 注入观测：BATON_AUTH_TOKEN / BATON_SERVER_URL（回环 + 实际端口）。
+Coverage:
+- the reconciliation matrix (§6.4 authoritative table, pure-function exhaustive):
+  exit 0 (with/without turn_finished, each stop_reason) / 2 / 3 / 4 / 130 /
+  negative signal -> completed / cancelled / error / incomplete /
+  failed(startup_check_failed + stderr) / failed(attach_rejected);
+- spawn failure (baton_exec does not exist) -> turn failed (error_code=spawn_failed);
+- the exit-code matrix with a controlled script playing baton (exit 2 with
+  stderr / 3 / 4 / 130 / 0);
+- **startup recovery** (D14): preset running / pending turn rows -> after the
+  instance starts they are all marked incomplete (error_code=server_restarted)
+  and the corresponding session can publish again without a 409;
+- **concurrent mutual exclusion** (D13): concurrent calls to the publish entry
+  from one process — exactly one wins and one is rejected for the same session;
+  different sessions are unaffected in parallel;
+- **agent passthrough** (decision 11): publishing with an agent -> spawn argv
+  contains --agent and turns.agent is persisted; without -> argv has no such
+  parameter and turns.agent is NULL;
+- spawn injection observation: BATON_AUTH_TOKEN / BATON_SERVER_URL (loopback +
+  the actual port).
 """
 
 import asyncio
@@ -33,11 +40,11 @@ FAKE_BATON = __import__("pathlib").Path(__file__).parent / "fake_baton.py"
 
 
 def fake_config(podium_config, tmp_path, *, extra_env=None):
-    """把 baton_exec 换成受控脚本的配置（观测文件随测试临时目录）。"""
+    """Config with baton_exec swapped to the controlled script (the observation file lives in the test's tmp directory)."""
     return replace(podium_config, baton_exec=str(FAKE_BATON))
 
 
-# ---- 对账矩阵（纯函数穷举，§6.4 权威表） ----
+# ---- Reconciliation matrix (pure-function exhaustive, §6.4 authoritative table) ----
 
 
 @pytest.mark.parametrize(
@@ -46,13 +53,13 @@ def fake_config(podium_config, tmp_path, *, extra_env=None):
         (0, "end_turn", "completed", None),
         (0, "cancelled", "cancelled", None),
         (0, "error", "error", None),
-        (0, None, "incomplete", None),  # exit 0 无 turn_finished → incomplete
+        (0, None, "incomplete", None),  # exit 0 without turn_finished -> incomplete
         (2, None, "failed", "startup_check_failed"),
         (3, None, "failed", "attach_rejected"),
         (4, None, "error", None),
-        (130, None, "incomplete", None),  # 信号杀死
+        (130, None, "incomplete", None),  # killed by a signal
         (-9, None, "incomplete", None),  # SIGKILL
-        (1, None, "incomplete", None),  # 未定义退出码兜底
+        (1, None, "incomplete", None),  # fallback for undefined exit codes
     ],
 )
 def test_reconcile_exit_matrix(
@@ -64,14 +71,14 @@ def test_reconcile_exit_matrix(
 
 
 def test_reconcile_exit_stderr_tail_into_error_message() -> None:
-    """exit 2：stderr 尾巴进 error_message（≤4KB 由调用方截断）。"""
+    """exit 2: the stderr tail goes into error_message (truncated to 4KB by the caller)."""
     _, error_code, message = reconcile_exit(2, None, "  catalog 未命中：nope  \n")
     assert error_code == "startup_check_failed"
     assert message == "catalog 未命中：nope"
 
 
 def test_validate_prompt_blocks() -> None:
-    """块白名单：text / resource_link 通过；空列表 / 非白名单 / 非块拒绝。"""
+    """Block whitelist: text / resource_link pass; empty lists / non-whitelist / non-blocks are rejected."""
     validate_prompt_blocks([{"type": "text", "text": "hi"}])
     validate_prompt_blocks([{"type": "resource_link", "uri": "file:///x"}])
     with pytest.raises(Exception, match="不能为空"):
@@ -82,12 +89,12 @@ def test_validate_prompt_blocks() -> None:
         validate_prompt_blocks(["text"])
 
 
-# ---- spawn 失败 ----
+# ---- Spawn failure ----
 
 
 @pytest.mark.asyncio
 async def test_spawn_failure_marks_failed(podium_config) -> None:
-    """baton_exec 不存在 → turn failed（error_code=spawn_failed）+ 释放活跃映射。"""
+    """baton_exec does not exist -> turn failed (error_code=spawn_failed) + the active mapping is released."""
     from dataclasses import replace as dc_replace
 
     config = dc_replace(podium_config, baton_exec="/nonexistent/baton")
@@ -106,7 +113,7 @@ async def test_spawn_failure_marks_failed(podium_config) -> None:
         assert row["error_code"] == "spawn_failed"
         assert row["error_message"]
         assert row["finished_at"] is not None
-        # 活跃映射已释放：同 session 可立即再发布
+        # The active mapping is released: the same session can publish again immediately
         ctx2 = await pod.turn_manager.publish_turn(
             session_id=session_id,
             provider="fake",
@@ -117,11 +124,11 @@ async def test_spawn_failure_marks_failed(podium_config) -> None:
         await asyncio.wait_for(ctx2.task, timeout=10)
 
 
-# ---- 受控脚本退出码矩阵 ----
+# ---- Controlled script exit-code matrix ----
 
 
 async def _run_fake_exit(pod, session_id: str, exit_code: int, stderr: str = ""):
-    """以指定退出码跑一次受控 baton，返回 turn 行。"""
+    """Run the controlled baton once with the given exit code; returns the turn row."""
     import os
 
     observe = pod.config.home / f"observe-{session_id}.json"
@@ -138,7 +145,9 @@ async def _run_fake_exit(pod, session_id: str, exit_code: int, stderr: str = "")
         assert ctx.task is not None
         await asyncio.wait_for(ctx.task, timeout=15)
         row = await pod.store.get_turn(ctx.turn_id)
-        assert observe.exists(), "fake baton 未写观测文件（spawn 未发生？）"
+        assert observe.exists(), (
+            "the fake baton did not write the observation file (did the spawn happen?)"
+        )
         observation = json.loads(observe.read_text(encoding="utf-8"))
         return row, ctx, observation
     finally:
@@ -148,7 +157,7 @@ async def _run_fake_exit(pod, session_id: str, exit_code: int, stderr: str = "")
 
 @pytest.mark.asyncio
 async def test_exit_2_startup_check_failed_with_stderr(podium_config) -> None:
-    """exit 2 → failed(startup_check_failed)，stderr 尾巴进 error_message。"""
+    """exit 2 -> failed(startup_check_failed), the stderr tail goes into error_message."""
     async with running_podium(fake_config(podium_config, None)) as pod:
         session_id = await make_session(pod.store)
         row, _, _ = await _run_fake_exit(pod, session_id, 2, stderr="自检失败：provider 未安装\n")
@@ -160,7 +169,7 @@ async def test_exit_2_startup_check_failed_with_stderr(podium_config) -> None:
 
 @pytest.mark.asyncio
 async def test_exit_3_attach_rejected(podium_config) -> None:
-    """exit 3 → failed(attach_rejected)。"""
+    """exit 3 -> failed(attach_rejected)."""
     async with running_podium(fake_config(podium_config, None)) as pod:
         session_id = await make_session(pod.store)
         row, _, _ = await _run_fake_exit(pod, session_id, 3)
@@ -179,7 +188,7 @@ async def test_exit_4_error(podium_config) -> None:
 
 @pytest.mark.asyncio
 async def test_exit_130_incomplete(podium_config) -> None:
-    """exit 130 → incomplete（结果未知，人工裁决）。"""
+    """exit 130 -> incomplete (the result is unknown, for a human to decide)."""
     async with running_podium(fake_config(podium_config, None)) as pod:
         session_id = await make_session(pod.store)
         row, _, _ = await _run_fake_exit(pod, session_id, 130)
@@ -188,23 +197,23 @@ async def test_exit_130_incomplete(podium_config) -> None:
 
 @pytest.mark.asyncio
 async def test_exit_0_without_turn_finished_incomplete(podium_config) -> None:
-    """exit 0 无 turn_finished → incomplete（对账兜底）。"""
+    """exit 0 without turn_finished -> incomplete (the reconciliation fallback)."""
     async with running_podium(fake_config(podium_config, None)) as pod:
         session_id = await make_session(pod.store)
         row, _, _ = await _run_fake_exit(pod, session_id, 0)
         assert row["status"] == "incomplete"
 
 
-# ---- 启动恢复（D14） ----
+# ---- Startup recovery (D14) ----
 
 
 @pytest.mark.asyncio
 async def test_startup_recovery_marks_nonterminal_incomplete(podium_config, tmp_path) -> None:
-    """预置 running / pending turn 行 → 实例启动后全部 incomplete(server_restarted)；
-    对应 session 可再发布不 409。"""
+    """Preset running / pending turn rows -> after the instance starts they are all incomplete(server_restarted);
+    the corresponding session can publish again without a 409."""
     from podium.ids import new_turn_id, now_ts
 
-    # 预置：直接往 home 的库写两个非终态 turn（模拟上次进程死亡时的残留）
+    # Preset: write two non-terminal turns directly into the home database (simulating leftovers from the last process death)
     config = podium_config
     config.ensure_dirs()
     from podium.db import Database
@@ -238,12 +247,12 @@ async def test_startup_recovery_marks_nonterminal_incomplete(podium_config, tmp_
     )
     await db.close()
 
-    # 实例启动（恢复发生在起监听之前）
+    # The instance starts (recovery happens before the listener comes up)
     async with running_podium(config) as pod:
         for session_id in (session_a, session_b):
             active = await pod.store.get_active_turn(session_id)
-            assert active is None, "启动恢复后不应再有在途 turn"
-        # session_a 可再发布不 409
+            assert active is None, "no in-flight turn should remain after startup recovery"
+        # session_a can publish again without a 409
         ctx = await pod.turn_manager.publish_turn(
             session_id=session_a,
             provider="fake",
@@ -252,7 +261,7 @@ async def test_startup_recovery_marks_nonterminal_incomplete(podium_config, tmp_
         )
         assert ctx.task is not None
         await asyncio.wait_for(ctx.task, timeout=15)
-        # 库里能看到 incomplete + server_restarted 的历史行
+        # The history rows with incomplete + server_restarted are visible in the database
         import aiosqlite
 
         async with (
@@ -263,22 +272,22 @@ async def test_startup_recovery_marks_nonterminal_incomplete(podium_config, tmp_
             ) as cursor,
         ):
             count = (await cursor.fetchone())[0]
-        assert count == 3  # 2 个 running + 1 个 pending
+        assert count == 3  # 2 running + 1 pending
 
 
 def Database_store_wrapper(db):
-    """测试辅助：由 Database 连接构造 Store（避免在模块顶部引 Store 混淆阅读）。"""
+    """Test helper: build a Store from a Database connection (avoiding a Store import at the module top that would confuse reading)."""
     from podium.store import Store
 
     return Store(db.connection)
 
 
-# ---- 并发互斥（D13） ----
+# ---- Concurrent mutual exclusion (D13) ----
 
 
 @pytest.mark.asyncio
 async def test_concurrent_publish_same_session_exactly_one_wins(podium_config) -> None:
-    """同 session 并发发布：恰好一成一拒（SessionBusy）；锁条目随后被清理。"""
+    """Concurrent publishes to the same session: exactly one wins and one is rejected (SessionBusy); the lock entry is cleaned up afterwards."""
     import os
 
     os.environ["FAKE_SLEEP"] = "0.5"
@@ -307,9 +316,9 @@ async def test_concurrent_publish_same_session_exactly_one_wins(podium_config) -
             assert len(busy) == 1
             assert pod.turn_manager.active_count == 1
             await asyncio.wait_for(ok[0].task, timeout=15)
-            # turn 结束后锁条目清理（D13）
+            # The lock entry is cleaned up after the turn ends (D13)
             await asyncio.sleep(0.1)
-            assert session_id not in pod.turn_manager._locks  # noqa: SLF001 - 断言内部约定
+            assert session_id not in pod.turn_manager._locks  # noqa: SLF001 - asserts an internal convention
     finally:
         os.environ.pop("FAKE_SLEEP", None)
         os.environ.pop("FAKE_EXIT_CODE", None)
@@ -317,7 +326,7 @@ async def test_concurrent_publish_same_session_exactly_one_wins(podium_config) -
 
 @pytest.mark.asyncio
 async def test_concurrent_publish_different_sessions_parallel(podium_config) -> None:
-    """不同 session 并行发布：互不影响（各自成功）。"""
+    """Concurrent publishes to different sessions: unaffected in parallel (each succeeds)."""
     import os
 
     os.environ["FAKE_SLEEP"] = "0.3"
@@ -348,13 +357,13 @@ async def test_concurrent_publish_different_sessions_parallel(podium_config) -> 
         os.environ.pop("FAKE_EXIT_CODE", None)
 
 
-# ---- agent 透传（决策 11）+ spawn 注入观测 ----
+# ---- Agent passthrough (decision 11) + spawn injection observation ----
 
 
 @pytest.mark.asyncio
 async def test_agent_passthrough_and_env_injection(podium_config) -> None:
-    """带 agent → argv 含 --agent 且 turns.agent 落库；不带 → 两者皆无；
-    BATON_AUTH_TOKEN / BATON_SERVER_URL（回环 + 实际端口）注入子进程。"""
+    """With an agent -> argv contains --agent and turns.agent is persisted; without -> neither;
+    BATON_AUTH_TOKEN / BATON_SERVER_URL (loopback + the actual port) are injected into the child process."""
     async with running_podium(fake_config(podium_config, None)) as pod:
         session_id = await make_session(pod.store)
         row, ctx, observation = await _run_fake_exit(pod, session_id, 0)
@@ -362,13 +371,13 @@ async def test_agent_passthrough_and_env_injection(podium_config) -> None:
         assert "--agent" not in argv
         assert row["agent"] is None
         assert observation["env"]["BATON_AUTH_TOKEN"] == ctx.token
-        # server-url 经 argv 注入（§8.2 覆盖表）：回环 + 实际端口
+        # server-url is injected via argv (§8.2 coverage table): loopback + the actual port
         assert "--server-url" in argv
         server_url = argv[argv.index("--server-url") + 1]
         assert server_url.startswith("http://127.0.0.1:")
         assert server_url.endswith(f":{pod.port}")
 
-        # 带 agent 的发布
+        # Publishing with an agent
         import os
 
         os.environ["FAKE_OBSERVE_FILE"] = str(pod.config.home / "observe-2.json")
@@ -396,8 +405,8 @@ async def test_agent_passthrough_and_env_injection(podium_config) -> None:
 
 @pytest.mark.asyncio
 async def test_thought_level_equals_form_and_injection_safe(podium_config) -> None:
-    """thought_level 透传（设计 D5）：argv 一律等号形式；值含前导 - 时仍安全，
-    fake_baton 侧按同一语义解析（argparse 把 = 后整体视为值）。"""
+    """thought_level passthrough (design D5): argv always uses the equals form; a value with a leading - is still safe,
+    and the fake_baton side parses it with the same semantics (argparse treats everything after = as the value)."""
     async with running_podium(fake_config(podium_config, None)) as pod:
         session_id = await make_session(pod.store)
         os.environ["FAKE_OBSERVE_FILE"] = str(pod.config.home / "observe-tl.json")
@@ -418,11 +427,11 @@ async def test_thought_level_equals_form_and_injection_safe(podium_config) -> No
         observation = json.loads((pod.config.home / "observe-tl.json").read_text(encoding="utf-8"))
         argv = observation["argv"]
         assert "--thought-level=--foo" in argv
-        # 值没有被解析成旗标：argv 里不存在独立的 "--foo" 项
+        # The value was not parsed as a flag: no standalone "--foo" item exists in argv
         assert "--foo" not in argv
         assert observation["thought_level"] == "--foo"
 
-        # 省略 → argv 无该参数、列为 NULL
+        # Omitted -> argv has no such parameter, the column is NULL
         os.environ["FAKE_OBSERVE_FILE"] = str(pod.config.home / "observe-tl-omit.json")
         try:
             ctx2 = await pod.turn_manager.publish_turn(
@@ -446,7 +455,7 @@ async def test_thought_level_equals_form_and_injection_safe(podium_config) -> No
 
 @pytest.mark.asyncio
 async def test_turn_running_status_after_spawn(podium_config) -> None:
-    """spawn 成功即置 running；进程驻留期间 turn 在途（再次发布被拒）。"""
+    """A successful spawn sets running immediately; while the process stays alive the turn is in flight (publishing again is rejected)."""
     import os
 
     os.environ["FAKE_SLEEP"] = "1.5"
@@ -477,24 +486,24 @@ async def test_turn_running_status_after_spawn(podium_config) -> None:
 
 
 async def _wait_turn_status(store, turn_id: str, status: str, timeout: float = 5.0):
-    """轮询等待 turn 进入指定状态（spawn / 对账是异步任务，存在毫秒级窗口）。"""
+    """Poll until the turn enters the given status (spawn / reconciliation are async tasks with a millisecond-scale window)."""
     deadline = asyncio.get_running_loop().time() + timeout
     while asyncio.get_running_loop().time() < deadline:
         row = await store.get_turn(turn_id)
         if row is not None and row["status"] == status:
             return row
         await asyncio.sleep(0.05)
-    raise AssertionError(f"turn {turn_id} 未在 {timeout}s 内进入 {status}")
+    raise AssertionError(f"turn {turn_id} did not enter {status} within {timeout}s")
 
 
-# ---- 人工请求（agent 发起） ----
+# ---- Human requests (initiated by the agent) ----
 
 
 @pytest.mark.asyncio
 async def test_simple_turn_human_request_closes_with_question(podium_config, tmp_path) -> None:
-    """简单 turn 遇到 agent 人工请求：终态 = completed +
-    stop_reason=human_request，回复 = 问题原文（简单 turn 没有模板，缺省就是
-    terminate）。"""
+    """A simple turn meeting an agent human request: the terminal state = completed +
+    stop_reason=human_request, and the reply = the question text verbatim (a simple turn has no
+    template, and the default is terminate)."""
     script_dir = tmp_path / "scripts"
     script_dir.mkdir(parents=True, exist_ok=True)
     (script_dir / "main.json").write_text(

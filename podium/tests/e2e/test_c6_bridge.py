@@ -1,23 +1,24 @@
-"""C6：single 归一等价回归与编排切换桥接 e2e（设计文档 §4.11 / §10 C6）。
+"""C6: single normalization-equivalence regression and orchestration-switch bridging e2e (design doc §4.11 / §10 C6).
 
-断言口径：prompt 一律经 fake baton 落盘的 prompt 块逐字断言。
+Assertion style: every prompt is asserted verbatim against the prompt blocks the fake baton wrote to disk.
 
-- 糖化等价回归：同 provider 连续 single——prompt 块原样下发（逐字等价），
-  无桥接段（硬红线）；
-- 桥接触发矩阵（七情形全覆盖）：
-  情形 1（不触发）：同 provider 连续 single——prompt 块原样下发（逐字等
-  价，硬红线）；
-  情形 2（触发）：single(A)→single(B)——prompt 为「用户输入 + 上一轮任务
-  的结果 + 背景说明」权威格式（无 config 段）；
-  情形 3（触发）：single→编排——入口 prompt 含桥接段 + config；
-  情形 4（触发）：编排→single——single prompt 含编排 final response；
-  情形 5（触发）：编排 T→编排 U（不同模板名，走 turn_identity 的
-  name:version:provider 分支）；
-  情形 6（不触发）：同模板连续（同 entry provider）；
-  情形 7（触发）：同模板 entry provider 不同（per-turn 覆盖）；
-- 结果段省略：上一轮失败 / 中断终态（response 为 null）→ 切换编排时桥接
-  prompt 无「上一轮任务的结果」段（背景说明仍在）；
-- 收敛断言：编排 turn 的 provider 列 = entry provider（无 NULL）。
+- Sugared-equivalence regression: consecutive singles with the same provider — the prompt blocks are delivered
+  as-is (verbatim equivalence), with no bridging section (a hard red line);
+- The bridging trigger matrix (all seven cases covered):
+  case 1 (not triggered): consecutive singles with the same provider — the prompt blocks are delivered as-is
+  (verbatim equivalence, hard red line);
+  case 2 (triggered): single(A)->single(B) — the prompt is the authoritative format of "user input + the previous
+  turn's result + background note" (no config section);
+  case 3 (triggered): single -> orchestrated — the entry prompt contains the bridging sections + config;
+  case 4 (triggered): orchestrated -> single — the single prompt contains the orchestrated final response;
+  case 5 (triggered): orchestrated T -> orchestrated U (different template names, taking the
+  name:version:provider branch of turn_identity);
+  case 6 (not triggered): consecutive runs of the same template (same entry provider);
+  case 7 (triggered): same template with a different entry provider (per-turn override);
+- Result-section omission: a failed / interrupted terminal state on the previous turn (response is null) -> when
+  switching to an orchestrated turn the bridged prompt has no "previous turn's result" section (the background note
+  remains);
+- Convergence assertion: an orchestrated turn's provider column = the entry provider (no NULL).
 """
 
 from __future__ import annotations
@@ -89,8 +90,9 @@ SIMPLE_TWICE_SCRIPTS = {
 
 @pytest.mark.asyncio
 async def test_same_provider_single_prompt_verbatim_no_bridge(podium_config, tmp_path) -> None:
-    """糖化等价回归（硬红线）：同 provider 连续 single——prompt 块原样下发
-    （逐字等价，无桥接段）；跨 turn 仍走 main 槽轮次脚本。"""
+    """The sugared-equivalence regression (hard red line): consecutive singles with the same provider — the prompt
+    blocks are delivered as-is (verbatim equivalence, no bridging section); across turns the main slot's round
+    script is still used."""
     prompt_dir = tmp_path / "prompts"
     podium_config = orch_config(podium_config)
     scripts = {
@@ -114,7 +116,7 @@ async def test_same_provider_single_prompt_verbatim_no_bridge(podium_config, tmp
             assert status == 202
             await wait_turn(pod.store, await _latest_turn_id(pod, session_id))
         prompt = read_prompt(prompt_dir, "main")
-        # 逐字等价：块原样透传（无四段拼接、无桥接段）
+        # Verbatim equivalence: the blocks pass through as-is (no four-section assembly, no bridging section)
         assert prompt == [{"type": "text", "text": "第二轮输入"}]
 
 
@@ -142,7 +144,7 @@ ORCH_SIMPLE = {
 
 @pytest.mark.asyncio
 async def test_single_to_single_provider_switch_bridges(podium_config, tmp_path) -> None:
-    """single(A)→single(B)：编排标识不同 → 桥接（权威格式逐字断言，无 config 段）。"""
+    """single(A)->single(B): the orchestration identities differ -> bridging (the authoritative format asserted verbatim, no config section)."""
     prompt_dir = tmp_path / "prompts"
     podium_config = orch_config(podium_config)
     scripts = {
@@ -157,7 +159,7 @@ async def test_single_to_single_provider_switch_bridges(podium_config, tmp_path)
         spawn_env={"ORCH_SCRIPT_DIR": str(prompt_dir), "ORCH_PROMPT_DIR": str(prompt_dir)},
     ) as pod:
         session_id = await make_session(pod.store, default_provider="fake")
-        # single(A)：完成并产生 final response
+        # single(A): completes and produces a final response
         status, _ = await http_json(
             "POST",
             f"{pod.base_url}/api/sessions/{session_id}/turns",
@@ -165,7 +167,7 @@ async def test_single_to_single_provider_switch_bridges(podium_config, tmp_path)
         )
         assert status == 202
         await wait_turn(pod.store, await _latest_turn_id(pod, session_id))
-        # single(B)：换 provider → 编排标识 __single__:fake → __single__:fake2
+        # single(B): switching the provider -> the orchestration identity __single__:fake -> __single__:fake2
         status, _ = await http_json(
             "POST",
             f"{pod.base_url}/api/sessions/{session_id}/turns",
@@ -177,7 +179,7 @@ async def test_single_to_single_provider_switch_bridges(podium_config, tmp_path)
         prompt = read_prompt(prompt_dir, "main")
         assert len(prompt) == 1 and prompt[0]["type"] == "text"
         text = prompt[0]["text"]
-        # 权威格式逐字断言：用户输入 + 上一轮任务的结果 + 背景说明（无 config 段）
+        # The authoritative format asserted verbatim: user input + the previous turn's result + background note (no config section)
         assert text == (
             "# 用户输入\n换人后的输入\n"
             "\n# 上一轮任务的结果\nA 的工作结果\n"
@@ -185,8 +187,8 @@ async def test_single_to_single_provider_switch_bridges(podium_config, tmp_path)
             f"如需了解本轮之前的完整对话历史，可调用 GET {pod.base_url}"
             f"/api/sessions/{session_id}/messages（分页查询本会话的历史消息）。"
         )
-        # 历史消息记录口径（C6）：user 消息记用户原话（非桥接全文）——
-        # 历史 API 与下发 prompt 解耦
+        # The history-message recording definition (C6): user messages record the user's original words (not the full
+        # bridged text) — the history API and the delivered prompt are decoupled
         status, msgs = await http_json(
             "GET", f"{pod.base_url}/api/sessions/{session_id}/turns/{turn_id}/messages"
         )
@@ -200,7 +202,7 @@ async def test_single_to_single_provider_switch_bridges(podium_config, tmp_path)
 
 @pytest.mark.asyncio
 async def test_single_to_orchestration_bridges(podium_config, tmp_path) -> None:
-    """single→编排：标识不同 → 入口 prompt 含上一轮结果与背景说明 + config。"""
+    """single -> orchestrated: the identities differ -> the entry prompt contains the previous result and the background note + config."""
     prompt_dir = tmp_path / "prompts"
     podium_config = orch_config(podium_config)
     scripts = {
@@ -241,7 +243,7 @@ async def test_single_to_orchestration_bridges(podium_config, tmp_path) -> None:
 
 @pytest.mark.asyncio
 async def test_orchestration_to_single_bridges(podium_config, tmp_path) -> None:
-    """编排→single：标识不同 → single 桥接（含编排 final response）。"""
+    """orchestrated -> single: the identities differ -> single bridging (containing the orchestrated final response)."""
     prompt_dir = tmp_path / "prompts"
     podium_config = orch_config(podium_config)
     scripts = {
@@ -289,7 +291,7 @@ ORCH_TWICE = {
 
 @pytest.mark.asyncio
 async def test_same_template_consecutive_no_bridge(podium_config, tmp_path) -> None:
-    """同模板连续（同 entry provider）：标识相同 → 入口 prompt 不桥接。"""
+    """Consecutive runs of the same template (same entry provider): the identities match -> the entry prompt is not bridged."""
     prompt_dir = tmp_path / "prompts"
     podium_config = orch_config(podium_config)
     scripts = {"a": [{"texts": ["第一次"]}, {"texts": ["第二次"]}]}
@@ -304,21 +306,23 @@ async def test_same_template_consecutive_no_bridge(podium_config, tmp_path) -> N
             turn_id = await publish_orchestrated(pod, session_id, tmp_path, "orch-twice")
             await wait_turn(pod.store, turn_id)
         prompt = read_prompt(prompt_dir, "a")
-        # 第二次入口 prompt：四段式入口形态（仅用户输入 + config，无桥接段）
+        # The second entry prompt: the four-section entry form (only user input + config, no bridging section)
         assert prompt == [{"type": "text", "text": "# 用户输入\n编排输入\n\n# 你要做的事情\n做 A"}]
 
 
 ORCH_NO_PROVIDER = {
     "name": "orch-np",
     "entry": "a",
-    "steps": {"a": {"config": "做 A"}},  # provider 省略 → 回退发布 provider
+    "steps": {
+        "a": {"config": "做 A"}
+    },  # provider omitted -> falls back to the publish-time provider
     "transitions": [{"from": "a", "when": {"status": "completed"}, "to": None}],
 }
 
 
 @pytest.mark.asyncio
 async def test_same_template_entry_provider_change_bridges(podium_config, tmp_path) -> None:
-    """同模板 entry provider 不同（per-turn provider 覆盖）：标识不同 → 桥接。"""
+    """The same template with a different entry provider (per-turn provider override): the identities differ -> bridging."""
     prompt_dir = tmp_path / "prompts"
     podium_config = orch_config(podium_config)
     scripts = {"a": [{"texts": ["fake 执行"]}, {"texts": ["fake2 执行"]}]}
@@ -334,15 +338,15 @@ async def test_same_template_entry_provider_change_bridges(podium_config, tmp_pa
         turn_id = await publish_orchestrated(pod, session_id, tmp_path, "orch-np", provider="fake2")
         await wait_turn(pod.store, turn_id)
         prompt = read_prompt(prompt_dir, "a")
-        # entry provider fake → fake2：编排标识不同 → 桥接
+        # The entry provider changes fake -> fake2: the orchestration identities differ -> bridging
         assert "# 上一轮任务的结果" in prompt[0]["text"]
         assert "# 背景说明" in prompt[0]["text"]
-        # provider 列收敛：统一记 entry provider（第二次 = fake2）
+        # The provider column converges: recorded uniformly as the entry provider (the second run = fake2)
         row = await pod.store.get_turn(turn_id)
         assert row["provider"] == "fake2"
 
 
-# ---- 情形 5：编排 T → 编排 U（不同模板名） ----
+# ---- Case 5: orchestrated T -> orchestrated U (different template names) ----
 
 ORCH_T = {
     "name": "orch-t",
@@ -360,8 +364,8 @@ ORCH_U = {
 
 @pytest.mark.asyncio
 async def test_orchestration_t_to_u_bridges(podium_config, tmp_path) -> None:
-    """编排 T→编排 U（不同模板名）：走 turn_identity 的 name:version:provider
-    分支——U 的入口 prompt 桥接 T 的 final response。"""
+    """Orchestrated T -> orchestrated U (different template names): takes the name:version:provider branch of
+    turn_identity — U's entry prompt bridges T's final response."""
     prompt_dir = tmp_path / "prompts"
     podium_config = orch_config(podium_config)
     write_scripts_local(
@@ -399,7 +403,7 @@ async def test_orchestration_t_to_u_bridges(podium_config, tmp_path) -> None:
         ]
 
 
-# ---- 上一轮失败 / 中断终态 → 结果段省略 ----
+# ---- A failed / interrupted terminal state on the previous turn -> the result section is omitted ----
 
 FAIL_PIPELINE = {
     "name": "fail-pipeline",
@@ -422,8 +426,9 @@ FAIL_PIPELINE = {
 
 @pytest.mark.asyncio
 async def test_failed_prev_turn_omits_result_segment(podium_config, tmp_path) -> None:
-    """上一轮失败终态（response 为 null）→ 切换编排时桥接 prompt 无结果段
-    （背景说明仍在）；prev turn 的 response 断言为 null。"""
+    """A failed terminal state on the previous turn (response is null) -> when switching to an orchestrated turn the
+    bridged prompt has no result section (the background note remains); the previous turn's response is asserted to
+    be null."""
     prompt_dir = tmp_path / "prompts"
     script_dir = tmp_path / "orch-scripts"
     podium_config = orch_config(podium_config)
@@ -446,12 +451,12 @@ async def test_failed_prev_turn_omits_result_segment(podium_config, tmp_path) ->
         row_f = await wait_turn(pod.store, turn_id_f)
         assert row_f["status"] == "failed"
         assert row_f["error_code"] == "terminated"
-        # 失败终态：response 为 null
+        # The failed terminal state: response is null
         status, detail = await http_json(
             "GET", f"{pod.base_url}/api/sessions/{session_id}/turns/{turn_id_f}"
         )
         assert detail["response"] is None
-        # 切换编排 U：桥接 prompt 无「上一轮任务的结果」段（结果省略），背景说明仍在
+        # Switching to orchestrated U: the bridged prompt has no "previous turn's result" section (the result is omitted), and the background note remains
         turn_id_u = await publish_orchestrated(pod, session_id, tmp_path, "orch-u")
         detail_u = await wait_turn_terminal(pod, session_id, turn_id_u)
         assert detail_u["status"] == "completed"

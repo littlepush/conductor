@@ -139,7 +139,9 @@ async def test_list_sessions_active_turn_shapes(podium_config) -> None:
 @pytest.mark.asyncio
 async def test_updated_at_refreshes_on_simple_publish_and_terminal(podium_config) -> None:
     """Simple turn: updated_at refreshes at both publish (pending established) and terminal state."""
-    os.environ["FAKE_SLEEP"] = "2"  # stay in flight for 2 seconds, leaving a window for "set back to old value"
+    os.environ["FAKE_SLEEP"] = (
+        "2"  # stay in flight for 2 seconds, leaving a window for "set back to old value"
+    )
     config = fake_config(podium_config)
     try:
         async with running_podium(config) as pod:
@@ -166,7 +168,9 @@ async def test_updated_at_refreshes_on_orchestrated_publish_and_terminal(
     podium_config,
 ) -> None:
     """Orchestrated turn: both publish (before the Engine drives) and terminal state (Engine._finalize_turn) refresh."""
-    os.environ["FAKE_SLEEP"] = "2"  # stay in flight for 2 seconds, leaving a window for "set back to old value"
+    os.environ["FAKE_SLEEP"] = (
+        "2"  # stay in flight for 2 seconds, leaving a window for "set back to old value"
+    )
     config = fake_config(podium_config)
     try:
         async with running_podium(config) as pod:

@@ -41,7 +41,9 @@ def new_ulid() -> str:
             _ULID_LAST_RAND = int.from_bytes(os.urandom(10), "big")
         value = (_ULID_LAST_TIME << 80) | _ULID_LAST_RAND
         chars = []
-        for shift in range(125, -1, -5):  # 128 bits -> 26 groups of 5 bits (the top group only takes 3 bits)
+        for shift in range(
+            125, -1, -5
+        ):  # 128 bits -> 26 groups of 5 bits (the top group only takes 3 bits)
             chars.append(_CROCKFORD_ALPHABET[(value >> shift) & 0x1F])
         return "".join(chars)
 

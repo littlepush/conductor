@@ -1,12 +1,12 @@
-"""T2 分流端到端测试（设计文档 §4.2.6 / §4.2.7 / §8.3 验证项 16）。
+"""T2 fan-out end-to-end tests (design doc §4.2.6 / §4.2.7 / §8.3 verification item 16).
 
-真实 baton 进程 + WS 版受控 baton 全链路：
-- §4.2.6 竞争模式（to 列表固定分流）：brief → [plan_a, plan_b] → judge 汇聚
-  （双来源第二段）→ 择优收尾；
-- §4.2.7 标签路由（contains + continue，数据决定子集）：三种 tags 形态各跑
-  一次（双命中 / 单命中 / 空清单落 otherwise）+ always 归档变体；
-- four-party 审查场景改写为 fan-out 表达：archer 规划 → [faker_review,
-  dalaran_review] → clara 仲裁。
+The real baton process + the WS-controlled baton full chain:
+- §4.2.6 competition mode (fixed fan-out via to lists): brief -> [plan_a, plan_b] -> judge convergence
+  (the two-source second section) -> best-pick wrap-up;
+- §4.2.7 tag routing (contains + continue, the data decides the subset): each of the three tag shapes runs once
+  (double hit / single hit / empty list falling to otherwise) + the always-archive variant;
+- the four-party review scenario rewritten as a fan-out expression: archer plans -> [faker_review,
+  dalaran_review] -> clara arbitrates.
 """
 
 from __future__ import annotations
@@ -28,12 +28,12 @@ from .test_orchestration_e2e import (
 
 
 def job_prompt_text(row: dict) -> str:
-    """step job 的 prompt_json 为下发块列表（W3 起）：全部文本块拼接后断言。"""
+    """A step job's prompt_json is the list of delivered blocks (since W3): all text blocks are concatenated for the assertion."""
     blocks = json.loads(row["prompt_json"])
     return "\n".join(str(b.get("text", "")) for b in blocks if b.get("type") == "text")
 
 
-# ---- §4.2.6 竞争模式 ----
+# ---- §4.2.6 competition mode ----
 
 COMPETE = {
     "name": "compete-serial",
@@ -79,7 +79,7 @@ COMPETE = {
 
 @pytest.mark.asyncio
 async def test_compete_fanout_e2e(podium_config, tmp_path) -> None:
-    """竞争模式全流程：固定分流 → 串行执行两分支 → judge 双来源汇聚 → 择优。"""
+    """The competition-mode full flow: fixed fan-out -> the two branches execute serially -> judge converges with two sources -> best pick."""
     script_dir = tmp_path / "compete-scripts"
     write_scripts(
         script_dir,
@@ -100,9 +100,9 @@ async def test_compete_fanout_e2e(podium_config, tmp_path) -> None:
         turn_id = await publish(pod, session_id, tmp_path, "compete-serial")
         detail = await wait_turn_terminal(pod, session_id, turn_id)
         assert detail["status"] == "completed", detail
-        # final_response = judge 的产物（择优结论）
+        # final_response = judge's artifact (the best-pick conclusion)
         assert detail["response"] == "评审：已选定方案 A\nVERDICT: 已选定"
-        # 串行执行序 = 激活顺序（to 列表声明顺序：plan_a 先于 plan_b）
+        # The serial execution order = the activation order (the to-list declaration order: plan_a before plan_b)
         jobs = await get_jobs(pod, session_id, turn_id)
         assert [(j["step_id"], j["iteration"]) for j in jobs] == [
             ("brief", 1),
@@ -110,14 +110,14 @@ async def test_compete_fanout_e2e(podium_config, tmp_path) -> None:
             ("plan_b", 1),
             ("judge", 1),
         ]
-        # 产物：两个候选方案 + 择优结论
+        # The artifacts: two candidate plans + the best-pick conclusion
         status, arts = await http_json(
             "GET", f"{pod.base_url}/api/sessions/{session_id}/turns/{turn_id}/artifacts"
         )
         by_name = {a["name"]: a for a in arts["items"]}
         assert by_name["proposal_a"]["content"] == "方案 A 全文"
         assert by_name["proposal_b"]["content"] == "方案 B 全文"
-        # 激活登记：分流轮（wave 1）两目标 + judge 两次到达（每次一行）
+        # The activation registry: the two targets of the fan-out wave (wave 1) + judge's two arrivals (one row each)
         rows = await pod.store.list_job_activations_by_turn(turn_id)
         assert [(r["target_step_id"], r["wave_seq"], r["state"]) for r in rows] == [
             ("plan_a", 1, "entered"),
@@ -125,7 +125,7 @@ async def test_compete_fanout_e2e(podium_config, tmp_path) -> None:
             ("judge", 1, "entered"),
             ("judge", 1, "entered"),
         ]
-        # judge 的 prompt（store 直查）：双来源第二段「上游步骤输出」
+        # judge's prompt (queried directly from the store): the two-source second section "上游步骤输出"
         judge_row = await pod.store.get_job(jobs[3]["job_id"])
         judge_prompt = job_prompt_text(judge_row)
         assert "# 上游步骤输出" in judge_prompt
@@ -133,7 +133,7 @@ async def test_compete_fanout_e2e(podium_config, tmp_path) -> None:
         assert "## plan_b\n方案 B 全文" in judge_prompt
 
 
-# ---- §4.2.7 标签路由 ----
+# ---- §4.2.7 tag routing ----
 
 
 def tag_dispatch_template(always_variant: bool = False) -> dict:
@@ -221,7 +221,7 @@ async def run_tag_dispatch(podium_config, tmp_path, *, tags: list[str], always: 
         turn_id = await publish(pod, session_id, tmp_path, template["name"])
         detail = await wait_turn_terminal(pod, session_id, turn_id)
         jobs = await get_jobs(pod, session_id, turn_id)
-        # prompt 不进 API 帧（体积大），store 直查
+        # The prompt does not enter an API frame (too large); query the store directly
         prompts = {
             job["step_id"]: job_prompt_text(await pod.store.get_job(job["job_id"])) for job in jobs
         }
@@ -230,7 +230,7 @@ async def run_tag_dispatch(podium_config, tmp_path, *, tags: list[str], always: 
 
 @pytest.mark.asyncio
 async def test_tag_dispatch_both_tags(podium_config, tmp_path) -> None:
-    """tags = [风险, 合规]：两条 contains 规则命中（continue），双分支一轮。"""
+    """tags = [风险, 合规]: the two contains rules hit (continue), both branches in one wave."""
     detail, jobs, prompts = await run_tag_dispatch(podium_config, tmp_path, tags=["风险", "合规"])
     assert detail["status"] == "completed", detail
     assert detail["response"] == "最终处理建议"
@@ -248,7 +248,7 @@ async def test_tag_dispatch_both_tags(podium_config, tmp_path) -> None:
 
 @pytest.mark.asyncio
 async def test_tag_dispatch_single_tag(podium_config, tmp_path) -> None:
-    """tags = [风险]：只激活 risk_check，summarize 单来源现状格式。"""
+    """tags = [风险]: only risk_check is activated, and summarize takes the single-source current format."""
     detail, jobs, prompts = await run_tag_dispatch(podium_config, tmp_path, tags=["风险"])
     assert detail["status"] == "completed", detail
     assert [(j["step_id"], j["iteration"]) for j in jobs] == [
@@ -263,7 +263,7 @@ async def test_tag_dispatch_single_tag(podium_config, tmp_path) -> None:
 
 @pytest.mark.asyncio
 async def test_tag_dispatch_empty_tags_otherwise(podium_config, tmp_path) -> None:
-    """tags = []：无 contains 命中 → otherwise → summarize（第二段为 analyze）。"""
+    """tags = []: no contains hit -> otherwise -> summarize (the second section is analyze)."""
     detail, jobs, prompts = await run_tag_dispatch(podium_config, tmp_path, tags=[])
     assert detail["status"] == "completed", detail
     assert [(j["step_id"], j["iteration"]) for j in jobs] == [("analyze", 1), ("summarize", 1)]
@@ -273,7 +273,7 @@ async def test_tag_dispatch_empty_tags_otherwise(podium_config, tmp_path) -> Non
 
 @pytest.mark.asyncio
 async def test_tag_dispatch_always_variant(podium_config, tmp_path) -> None:
-    """always 归档变体：tags = [] 也必执行 archive 分支（无条件必执行分支）。"""
+    """The always-archive variant: even with tags = [] the archive branch must execute (an unconditional must-run branch)."""
     detail, jobs, prompts = await run_tag_dispatch(podium_config, tmp_path, tags=[], always=True)
     assert detail["status"] == "completed", detail
     assert [(j["step_id"], j["iteration"]) for j in jobs] == [
@@ -283,7 +283,7 @@ async def test_tag_dispatch_always_variant(podium_config, tmp_path) -> None:
     ]
 
 
-# ---- four-party 改写为 fan-out 表达 ----
+# ---- The four-party scenario rewritten as a fan-out expression ----
 
 
 FOUR_PARTY_FANOUT = {
@@ -328,7 +328,7 @@ FOUR_PARTY_FANOUT = {
 
 @pytest.mark.asyncio
 async def test_four_party_fanout_rewrite(podium_config, tmp_path) -> None:
-    """four-party 审查场景的 fan-out 改写：规划 → 双审查分流 → 仲裁汇聚。"""
+    """The fan-out rewrite of the four-party review scenario: planning -> dual-review fan-out -> arbitration convergence."""
     script_dir = tmp_path / "four-party-scripts"
     write_scripts(
         script_dir,
@@ -363,7 +363,7 @@ async def test_four_party_fanout_rewrite(podium_config, tmp_path) -> None:
         assert "## dalaran_review\n严谨性意见" in clara_prompt
 
 
-# ---- T3 并行（§8.4 项 1 / 2 / 10：真并发时间区间重叠） ----
+# ---- T3 parallelism (§8.4 items 1 / 2 / 10: overlapping true-concurrency intervals) ----
 
 COMPETE_PARALLEL = {
     "name": "compete-parallel",
@@ -372,7 +372,7 @@ COMPETE_PARALLEL = {
     "deliverables": ["proposal_a", "proposal_b", "chosen"],
     "final_response": {"artifact": "chosen"},
     "steps": {
-        # mode=parallel：brief 的分流轮内两分支同时在途（真实 baton 进程）
+        # mode=parallel: both branches of brief's fan-out wave are in flight at the same time (real baton processes)
         "brief": {"provider": "fake", "config": "请整理任务书", "mode": "parallel"},
         "plan_a": {
             "provider": "fake",
@@ -403,15 +403,16 @@ COMPETE_PARALLEL = {
 
 @pytest.mark.asyncio
 async def test_compete_parallel_branches_overlap(podium_config, tmp_path) -> None:
-    """并行版竞争模式（真实 baton 进程，§8.4 项 1 / 2）：两分支同时在途
-    （started_at / finished_at 时间区间重叠）；多来源小节顺序非确定（预期
-    行为，只断言两个来源都渲染，不作顺序断言——项 10）。"""
+    """The parallel version of competition mode (real baton processes, §8.4 items 1 / 2): both branches are in flight
+    at the same time (the started_at / finished_at intervals overlap); the multi-source subsection order is
+    nondeterministic (expected behavior — only assert that both sources are rendered, with no order assertion —
+    item 10)."""
     script_dir = tmp_path / "parallel-scripts"
     write_scripts(
         script_dir,
         {
             "brief": [{"texts": ["任务书全文"], "usage": {"total_tokens": 5}}],
-            # 两分支各睡 0.6 秒：真实进程的执行区间必然重叠
+            # Each branch sleeps 0.6 seconds: the real processes' execution intervals must overlap
             "plan_a": [{"texts": ["方案 A 全文"], "sleep": 0.6, "usage": {"total_tokens": 7}}],
             "plan_b": [{"texts": ["方案 B 全文"], "sleep": 0.6, "usage": {"total_tokens": 6}}],
             "judge": [
@@ -436,8 +437,8 @@ async def test_compete_parallel_branches_overlap(podium_config, tmp_path) -> Non
         a_finish = by_step["plan_a"]["finished_at"]
         b_start = by_step["plan_b"]["started_at"]
         b_finish = by_step["plan_b"]["finished_at"]
-        assert a_start < b_finish and b_start < a_finish  # 时间区间重叠 = 真并发
-        # judge 双来源都渲染（并行下小节顺序 = 完成评估顺序，非确定）
+        assert a_start < b_finish and b_start < a_finish  # overlapping intervals = true concurrency
+        # judge renders both sources (under parallelism the subsection order = the completion-evaluation order, nondeterministic)
         judge_row = await pod.store.get_job(by_step["judge"]["job_id"])
         judge_prompt = job_prompt_text(judge_row)
         assert "## plan_a\n方案 A 全文" in judge_prompt

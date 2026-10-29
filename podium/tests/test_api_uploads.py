@@ -65,7 +65,9 @@ async def test_upload_multiple_files(podium_config) -> None:
             assert item["uri"].startswith("file://")
             assert "/uploads/staging/up_" in item["uri"]
             assert item["uri"].endswith(f"/{item['name']}")
-            assert Path(item["uri"].removeprefix("file://")).read_bytes()  # the file is actually written
+            assert Path(
+                item["uri"].removeprefix("file://")
+            ).read_bytes()  # the file is actually written
         # both files live in the same upload_id directory (one request = one staging entry)
         dirs = list(staging_root(podium_config).iterdir())
         assert len(dirs) == 1

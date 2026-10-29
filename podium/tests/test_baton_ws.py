@@ -1,13 +1,17 @@
-"""/ws/baton 内部通道测试（协议 §1-§3，设计文档 §10 S1）。
+"""/ws/baton internal channel tests (protocol §1-§3, design doc §10 S1).
 
-覆盖：
-- attach：protocol≠1 拒 1008 / 未知 session 拒 1008 / 在途时不同 instance 拒 1008 /
-  同 instance 重连映射回原 turn / attach_ack 帧字段；
-- prompt：session_started 后下发、**帧含 session_id**、每连接一条；
-- 事件：重复 event_id 只落一条、顺序保持；
-- 大帧：5 MiB 事件帧（> aiohttp 默认 4 MiB、< 协议 16 MiB）正常接收不断连；
-- cancel_turn 命令下发（帧含 session_id 与 cmd_id）；
-- 令牌生命周期：turn 结束后旧 token 失效（握手 403）。
+Coverage:
+- attach: protocol!=1 rejected with 1008 / unknown session rejected with 1008 /
+  a different instance while busy rejected with 1008 / reconnect with the same
+  instance maps back to the original turn / attach_ack frame fields;
+- prompt: delivered after session_started, **the frame carries session_id**,
+  one per connection;
+- events: duplicate event_id persisted only once, order preserved;
+- large frames: a 5 MiB event frame (> aiohttp's default 4 MiB, < the
+  protocol's 16 MiB) is received without disconnecting;
+- cancel_turn command downlink (the frame carries session_id and cmd_id);
+- token lifecycle: the old token stops working after the turn finishes
+  (handshake 403).
 """
 
 import asyncio
@@ -24,7 +28,7 @@ FAKE_BATON = __import__("pathlib").Path(__file__).parent / "fake_baton.py"
 
 
 async def open_active_turn(pod, session_id: str, provider: str = "fake"):
-    """开一个在途 turn（不 spawn），返回上下文。"""
+    """Open an in-flight turn (no spawn) and return the context."""
     return await pod.turn_manager.open_turn(
         session_id=session_id,
         provider=provider,
@@ -34,7 +38,7 @@ async def open_active_turn(pod, session_id: str, provider: str = "fake"):
 
 
 async def connect_ws(pod, token: str):
-    """以指定令牌连 /ws/baton（回环 + Bearer）。返回 (ws, client_session)。"""
+    """Connect to /ws/baton with the given token (loopback + Bearer). Returns (ws, client_session)."""
     session = aiohttp.ClientSession()
     ws = await session.ws_connect(
         f"ws://127.0.0.1:{pod.port}/ws/baton",
@@ -51,7 +55,7 @@ async def close_ws(ws_session) -> None:
 
 
 async def attach(ws, ctx, *, instance: str, **overrides):
-    """发 attach 帧，返回 server 应答的首帧（attach_ack 或 close）。"""
+    """Send an attach frame and return the server's first reply frame (attach_ack or close)."""
     frame = {
         "frame": "attach",
         "protocol": 1,
@@ -71,7 +75,7 @@ async def send_event(ws, event: dict) -> None:
 
 @pytest.mark.asyncio
 async def test_attach_ack_frame_fields(podium_config) -> None:
-    """正常 attach：attach_ack 含 server_version 与 protocol=1。"""
+    """Normal attach: attach_ack carries server_version and protocol=1."""
     async with running_podium(podium_config) as pod:
         session_id = await make_session(pod.store)
         ctx = await open_active_turn(pod, session_id)
@@ -89,7 +93,7 @@ async def test_attach_ack_frame_fields(podium_config) -> None:
 
 @pytest.mark.asyncio
 async def test_attach_wrong_protocol_close_1008(podium_config) -> None:
-    """protocol≠1 → close 1008。"""
+    """protocol!=1 -> close 1008."""
     async with running_podium(podium_config) as pod:
         session_id = await make_session(pod.store)
         ctx = await open_active_turn(pod, session_id)
@@ -104,7 +108,7 @@ async def test_attach_wrong_protocol_close_1008(podium_config) -> None:
 
 @pytest.mark.asyncio
 async def test_attach_unknown_session_close_1008(podium_config) -> None:
-    """attach 声明未建过的 session → close 1008（令牌归属一致性复核）。"""
+    """An attach declaring a session that was never created -> close 1008 (token ownership consistency recheck)."""
     async with running_podium(podium_config) as pod:
         session_id = await make_session(pod.store)
         ctx = await open_active_turn(pod, session_id)
@@ -121,29 +125,30 @@ async def test_attach_unknown_session_close_1008(podium_config) -> None:
 
 @pytest.mark.asyncio
 async def test_attach_instance_mapping_and_reconnect(podium_config) -> None:
-    """活跃映射：首连认领 instance；同 session 在途时不同 instance → 1008；
-    同 instance 重连 → 映射回原 turn（attach_ack 再次到达）。"""
+    """Active mapping: the first connection claims the instance; a different instance while the same
+    session is busy -> 1008; reconnecting with the same instance -> maps back to the original turn
+    (attach_ack arrives again)."""
     async with running_podium(podium_config) as pod:
         session_id = await make_session(pod.store)
         ctx = await open_active_turn(pod, session_id)
-        # 首连认领 instance-a
+        # The first connection claims instance-a
         ws_session = await connect_ws(pod, ctx.token)
         reply = await attach(ws_session[0], ctx, instance="baton@test/instance-a")
         assert reply.type == aiohttp.WSMsgType.TEXT  # attach_ack
-        await close_ws(ws_session)  # 断连但 turn 仍在途
-        # 不同 instance → 1008
+        await close_ws(ws_session)  # disconnected but the turn is still in flight
+        # A different instance -> 1008
         ws_session = await connect_ws(pod, ctx.token)
         reply = await attach(ws_session[0], ctx, instance="baton@test/instance-b")
         assert reply.type == aiohttp.WSMsgType.CLOSE
         assert reply.data == 1008
         await close_ws(ws_session)
-        # 同 instance 重连 → 映射回原 turn
+        # Reconnecting with the same instance -> maps back to the original turn
         ws_session = await connect_ws(pod, ctx.token)
         reply = await attach(ws_session[0], ctx, instance="baton@test/instance-a")
         assert reply.type == aiohttp.WSMsgType.TEXT
         assert json.loads(reply.data)["cmd"] == "attach_ack"
         await close_ws(ws_session)
-        # 库里记录了 baton_instance 与 baton_version
+        # The database records baton_instance and baton_version
         row = await pod.store.get_turn(ctx.turn_id)
         assert row["baton_instance"] == "baton@test/instance-a"
         assert row["baton_version"] == "1.0.0"
@@ -151,8 +156,8 @@ async def test_attach_instance_mapping_and_reconnect(podium_config) -> None:
 
 @pytest.mark.asyncio
 async def test_prompt_delivered_after_session_started(podium_config) -> None:
-    """prompt 时机：session_started 后下发；帧含 session_id / cmd_id / 下发块；
-    每连接只发一条（第二条 session_started 不再触发）。"""
+    """Prompt timing: delivered after session_started; the frame carries session_id / cmd_id / the
+    delivered blocks; only one per connection (a second session_started does not trigger again)."""
     async with running_podium(podium_config) as pod:
         session_id = await make_session(pod.store)
         ctx = await open_active_turn(pod, session_id)
@@ -161,11 +166,11 @@ async def test_prompt_delivered_after_session_started(podium_config) -> None:
         try:
             reply = await attach(ws, ctx, instance="baton@test/aaaaaa")
             assert reply.type == aiohttp.WSMsgType.TEXT
-            # 与 prompt 无关的事件不触发 prompt（无回复即证明）
+            # Events unrelated to the prompt do not trigger it (no reply is the proof)
             await send_event(ws, make_event("notice", event_id="ev_notice", session_id=session_id))
             with pytest.raises(asyncio.TimeoutError):
                 await asyncio.wait_for(ws.receive(), timeout=0.3)
-            # session_started → prompt 命令（帧含 session_id）
+            # session_started -> prompt command (the frame carries session_id)
             await send_event(
                 ws,
                 make_event(
@@ -182,7 +187,7 @@ async def test_prompt_delivered_after_session_started(podium_config) -> None:
             assert prompt["session_id"] == session_id
             assert prompt["cmd_id"]
             assert prompt["prompt"] == [{"type": "text", "text": "测试 prompt"}]
-            # 第二条 session_started（违约流）不再下发 prompt；turn_finished 也不回帧
+            # A second session_started (protocol violation) does not deliver the prompt again; turn_finished gets no reply frame either
             await send_event(
                 ws, make_event("session_started", event_id="ev_start2", session_id=session_id)
             )
@@ -205,15 +210,17 @@ async def test_prompt_delivered_after_session_started(podium_config) -> None:
         assert row["agent_session_id"] == "sess_provider_1"
         assert row["stop_reason"] == "end_turn"
         assert row["duration_ms"] == 100
-        # binding 冗余补记（session_started 的 agent_session_id）
+        # binding redundancy note (the agent_session_id from session_started)
         assert await pod.store.get_binding(session_id, "fake") == "sess_provider_1"
 
 
 async def open_orchestrated_job_turn(pod, session_id: str, template: dict, step_id: str = "a"):
-    """登记一个编排 turn 的在途 job 上下文（WS 通道测试用）。
+    """Register an in-flight job context of an orchestrated turn (for WS channel tests).
 
-    编排 turn 的 job 上下文由引擎创建（引擎调 adopt_job_context 登记令牌与
-    活跃映射）；这里手工搭一条，等价于「模板快照里的步骤属性可被解析」。
+    An orchestrated turn's job context is created by the engine (the engine
+    calls adopt_job_context to register the token and the active mapping);
+    here one is assembled by hand, equivalent to "the step attributes in the
+    template snapshot can be resolved".
     """
     from podium.conductor.jobs import ActiveTurn
     from podium.ids import new_job_id, new_turn_id, now_ts
@@ -269,7 +276,7 @@ async def open_orchestrated_job_turn(pod, session_id: str, template: dict, step_
 
 
 def human_request_event(session_id: str, event_id: str, **data) -> dict:
-    """人工请求事件帧（协议 §5.2 的载荷形态）。"""
+    """Human-request event frame (the payload shape of protocol §5.2)."""
     payload = {
         "request_id": "hr_1",
         "kind": "question",
@@ -283,7 +290,7 @@ def human_request_event(session_id: str, event_id: str, **data) -> dict:
 
 @pytest.mark.asyncio
 async def test_human_request_dispatches_terminate_decision(podium_config) -> None:
-    """人工请求事件 → server 下发 human_request_resolve（action=terminate）。"""
+    """A human_request event -> the server sends down human_request_resolve (action=terminate)."""
     async with running_podium(podium_config) as pod:
         session_id = await make_session(pod.store)
         ctx = await open_active_turn(pod, session_id)
@@ -304,7 +311,7 @@ async def test_human_request_dispatches_terminate_decision(podium_config) -> Non
             assert frame["cmd_id"]
         finally:
             await close_ws(ws_session)
-        # 决定与请求原文记在 job 上下文上（引擎据此写终态与回复）
+        # The decision and the request text are recorded on the job context (the engine writes the terminal state and the reply from it)
         assert ctx.human_request["action"] == "terminate"
         assert ctx.human_request["title"] == "请确认数据库类型"
         assert ctx.human_request["description"] == "PostgreSQL 还是 MySQL"
@@ -312,9 +319,9 @@ async def test_human_request_dispatches_terminate_decision(podium_config) -> Non
 
 @pytest.mark.asyncio
 async def test_human_request_uses_step_attribute(podium_config) -> None:
-    """步骤属性 on_human_request 决定处理方式：声明 terminate 时下发终止
-    决定；声明 pause 时 job 进入等待（不下发决定命令——等人工提交后才
-    下发 answer）。"""
+    """The step attribute on_human_request decides the handling: when declared terminate the terminate
+    decision is sent; when declared pause the job enters waiting (no decision command is sent — the
+    answer goes down only after a human submits it)."""
     template = {
         "name": "t",
         "entry": "a",
@@ -340,8 +347,9 @@ async def test_human_request_uses_step_attribute(podium_config) -> None:
 
 @pytest.mark.asyncio
 async def test_human_request_pause_enters_waiting(podium_config) -> None:
-    """pause：job 从 running 改成 waiting_human（wait_kind=agent_question），
-    请求原文写进 waiting_request_json；此时不下发决定命令（等人工提交）。"""
+    """pause: the job changes from running to waiting_human (wait_kind=agent_question),
+    the request text is written into waiting_request_json; no decision command is sent at
+    this point (waits for a human submission)."""
     template = {
         "name": "t",
         "entry": "a",
@@ -357,7 +365,7 @@ async def test_human_request_pause_enters_waiting(podium_config) -> None:
             reply = await attach(ws, ctx, instance="baton@test/aaaaaa")
             assert reply.type == aiohttp.WSMsgType.TEXT
             await send_event(ws, human_request_event(session_id, "ev_hr_1"))
-            # 等待期间不下发决定命令
+            # No decision command is sent during the wait
             with pytest.raises(asyncio.TimeoutError):
                 await asyncio.wait_for(ws.receive(), timeout=0.5)
         finally:
@@ -371,14 +379,14 @@ async def test_human_request_pause_enters_waiting(podium_config) -> None:
         assert payload["title"] == "请确认数据库类型"
         assert payload["description"] == "PostgreSQL 还是 MySQL"
         assert payload["options"] == ["PostgreSQL", "MySQL"]
-        # 上下文里记着请求原文（等人工提交后据此下发 answer）
+        # The context records the request text (used to send the answer after a human submits it)
         assert ctx.human_request["action"] == "pause"
         assert ctx.human_request["request_id"] == "hr_1"
 
 
 @pytest.mark.asyncio
 async def test_human_request_pause_over_limit_terminates(podium_config) -> None:
-    """pause 的提问次数超限：podium 直接下发终止决定（不再等待）。"""
+    """pause beyond the question limit: podium sends the terminate decision directly (no more waiting)."""
     template = {
         "name": "t",
         "entry": "a",
@@ -400,11 +408,11 @@ async def test_human_request_pause_over_limit_terminates(podium_config) -> None:
         try:
             reply = await attach(ws, ctx, instance="baton@test/aaaaaa")
             assert reply.type == aiohttp.WSMsgType.TEXT
-            # 第 1 次提问 → 进入等待
+            # 1st question -> enters waiting
             await send_event(ws, human_request_event(session_id, "ev_hr_1"))
             with pytest.raises(asyncio.TimeoutError):
                 await asyncio.wait_for(ws.receive(), timeout=0.5)
-            # 第 2 次提问 → 超过上限 1 次 → 下发终止决定
+            # 2nd question -> exceeds the limit of 1 -> the terminate decision is sent
             await send_event(ws, human_request_event(session_id, "ev_hr_2", request_id="hr_2"))
             reply = await asyncio.wait_for(ws.receive(), timeout=5)
             frame = json.loads(reply.data)
@@ -420,7 +428,7 @@ async def test_human_request_pause_over_limit_terminates(podium_config) -> None:
 
 @pytest.mark.asyncio
 async def test_human_request_resent_does_not_count_twice(podium_config) -> None:
-    """断线重连重发的同一条请求：计数不重复，也不重复进入等待。"""
+    """The same request resent after a reconnect: the count does not double, and it does not re-enter waiting."""
     template = {
         "name": "t",
         "entry": "a",
@@ -449,7 +457,7 @@ async def test_human_request_resent_does_not_count_twice(podium_config) -> None:
             await close_ws(ws_session)
         job_row = await pod.store.get_job(ctx.job_id)
         assert job_row["status"] == "waiting_human"
-        # 同一条请求重发（断线重连）：仍然是等待，不下发决定
+        # The same request resent (reconnect): still waiting, no decision sent
         ws_session = await connect_ws(pod, ctx.token)
         ws = ws_session[0]
         try:
@@ -467,8 +475,8 @@ async def test_human_request_resent_does_not_count_twice(podium_config) -> None:
 
 @pytest.mark.asyncio
 async def test_human_request_turn_finished_writes_stop_reason(podium_config) -> None:
-    """人工请求收尾：turn 与 job 的 stop_reason 写 human_request（podium 的
-    判定值，与 agent 自己上报的取值是两个来源）。"""
+    """Human-request wrap-up: the turn's and the job's stop_reason is written as human_request
+    (podium's own decision value — a different source from the value the agent reports)."""
     async with running_podium(podium_config) as pod:
         session_id = await make_session(pod.store)
         ctx = await open_active_turn(pod, session_id)
@@ -478,7 +486,7 @@ async def test_human_request_turn_finished_writes_stop_reason(podium_config) -> 
             reply = await attach(ws, ctx, instance="baton@test/aaaaaa")
             assert reply.type == aiohttp.WSMsgType.TEXT
             await send_event(ws, human_request_event(session_id, "ev_hr_1"))
-            await asyncio.wait_for(ws.receive(), timeout=5)  # 决定帧
+            await asyncio.wait_for(ws.receive(), timeout=5)  # the decision frame
             await send_event(
                 ws,
                 make_event(
@@ -502,7 +510,7 @@ async def test_human_request_turn_finished_writes_stop_reason(podium_config) -> 
 async def test_turn_finished_without_human_request_keeps_agent_stop_reason(
     podium_config,
 ) -> None:
-    """没有人工请求时，stop_reason 照 agent 上报的值写（既有行为不变）。"""
+    """Without a human request, stop_reason is written as the agent reported (existing behavior unchanged)."""
     async with running_podium(podium_config) as pod:
         session_id = await make_session(pod.store)
         ctx = await open_active_turn(pod, session_id)
@@ -530,7 +538,7 @@ async def test_turn_finished_without_human_request_keeps_agent_stop_reason(
 
 @pytest.mark.asyncio
 async def test_prompt_block_whitelist_rejected_at_publish(podium_config) -> None:
-    """块白名单：发布时非 text / resource_link 块 → 拒绝（InvalidPromptBlock）。"""
+    """Block whitelist: non text / resource_link blocks at publish time -> rejected (InvalidPromptBlock)."""
     from podium.turn_manager import InvalidPromptBlock
 
     async with running_podium(podium_config) as pod:
@@ -546,7 +554,7 @@ async def test_prompt_block_whitelist_rejected_at_publish(podium_config) -> None
 
 @pytest.mark.asyncio
 async def test_event_dedup_and_order(podium_config) -> None:
-    """重复 event_id 只落一条（重发安静丢弃）；落库顺序 = 到达顺序。"""
+    """Duplicate event_id is persisted only once (resend silently dropped); persistence order = arrival order."""
     async with running_podium(podium_config) as pod:
         session_id = await make_session(pod.store)
         ctx = await open_active_turn(pod, session_id)
@@ -555,7 +563,9 @@ async def test_event_dedup_and_order(podium_config) -> None:
         try:
             reply = await attach(ws, ctx, instance="baton@test/aaaaaa")
             assert reply.type == aiohttp.WSMsgType.TEXT
-            for i, event_id in enumerate(["ev_1", "ev_2", "ev_3", "ev_2"]):  # 末位是重发
+            for i, event_id in enumerate(
+                ["ev_1", "ev_2", "ev_3", "ev_2"]
+            ):  # the last one is a resend
                 await send_event(
                     ws, make_event("notice", event_id=event_id, session_id=session_id, seq=i)
                 )
@@ -563,13 +573,13 @@ async def test_event_dedup_and_order(podium_config) -> None:
             await close_ws(ws_session)
         events = await pod.store.get_events(ctx.turn_id)
         assert [e["event_id"] for e in events] == ["ev_1", "ev_2", "ev_3"]
-        # 顺序保持：payload 里的 seq 递增（重发帧未入库）
+        # Order preserved: the seq in the payload increases (the resent frame was not persisted)
         assert [json.loads(e["payload_json"])["data"]["seq"] for e in events] == [0, 1, 2]
 
 
 @pytest.mark.asyncio
 async def test_large_frame_5mib(podium_config) -> None:
-    """大帧：5 MiB 事件帧（> aiohttp 默认 4 MiB、< 协议 16 MiB）正常接收不断连。"""
+    """Large frames: a 5 MiB event frame (> aiohttp's default 4 MiB, < the protocol's 16 MiB) is received without disconnecting."""
     big_text = "x" * (5 * 1024 * 1024)
     async with running_podium(podium_config) as pod:
         session_id = await make_session(pod.store)
@@ -585,7 +595,7 @@ async def test_large_frame_5mib(podium_config) -> None:
                     "message_chunk", event_id="ev_big", session_id=session_id, text=big_text
                 ),
             )
-            # 连接未断：后续小事件照常处理
+            # The connection stays up: subsequent small events are handled normally
             await send_event(ws, make_event("notice", event_id="ev_after", session_id=session_id))
         finally:
             await close_ws(ws_session)
@@ -596,7 +606,7 @@ async def test_large_frame_5mib(podium_config) -> None:
 
 @pytest.mark.asyncio
 async def test_cancel_turn_command_downlink(podium_config) -> None:
-    """cancel_turn 命令下发：经活动连接发送，帧含 session_id 与 cmd_id。"""
+    """cancel_turn command downlink: sent over the active connection; the frame carries session_id and cmd_id."""
     async with running_podium(podium_config) as pod:
         session_id = await make_session(pod.store)
         ctx = await open_active_turn(pod, session_id)
@@ -617,7 +627,7 @@ async def test_cancel_turn_command_downlink(podium_config) -> None:
 
 @pytest.mark.asyncio
 async def test_token_invalid_after_turn_finish(podium_config, tmp_path, monkeypatch) -> None:
-    """令牌生命周期：turn 结束（对账完成）后旧 token 失效（握手 403）。"""
+    """Token lifecycle: after the turn finishes (reconciliation complete) the old token stops working (handshake 403)."""
     for name in ("FAKE_EXIT_CODE", "FAKE_SLEEP", "FAKE_STDERR", "FAKE_OBSERVE_FILE"):
         monkeypatch.delenv(name, raising=False)
     config = replace(podium_config, baton_exec=str(FAKE_BATON))
@@ -631,9 +641,11 @@ async def test_token_invalid_after_turn_finish(podium_config, tmp_path, monkeypa
         )
         token = ctx.token
         assert ctx.task is not None
-        await asyncio.wait_for(ctx.task, timeout=10)  # 进程退出 → 对账完成 → 令牌作废
+        await asyncio.wait_for(
+            ctx.task, timeout=10
+        )  # process exit -> reconciliation complete -> token invalidated
         row = await pod.store.get_turn(ctx.turn_id)
-        assert row["status"] == "incomplete"  # exit 0 无 turn_finished → incomplete
+        assert row["status"] == "incomplete"  # exit 0 without turn_finished -> incomplete
         async with aiohttp.ClientSession() as session:
             with pytest.raises(aiohttp.WSServerHandshakeError) as exc_info:
                 await session.ws_connect(

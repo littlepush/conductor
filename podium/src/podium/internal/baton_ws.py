@@ -291,7 +291,10 @@ async def _enter_human_wait(
         ctx.job_id, waiting_request_json=json.dumps(payload, ensure_ascii=False)
     )
     if not entered:
-        logger.info("the job of turn %s is no longer running; the agent human request does not enter the wait", ctx.turn_id)
+        logger.info(
+            "the job of turn %s is no longer running; the agent human request does not enter the wait",
+            ctx.turn_id,
+        )
         return
     row = await store.get_job(ctx.job_id)
     if row is not None:
@@ -415,7 +418,9 @@ async def _handle_human_request(app: web.Application, ctx: ActiveTurn, data: dic
         },
     )
     if not delivered:
-        logger.warning("turn %s human request decision delivery failed (no active connection)", ctx.turn_id)
+        logger.warning(
+            "turn %s human request decision delivery failed (no active connection)", ctx.turn_id
+        )
     if ctx.human_request.get("request_id") == request_id:
         ctx.human_request["delivered"] = delivered
 

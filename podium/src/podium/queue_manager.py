@@ -179,7 +179,10 @@ class QueueManager:
             item = await self._store.get_queued_task(preferred)
             if item is not None:
                 return item
-            logger.info("session %s preferred mark points at a row that no longer exists, falling back to the head", session_id)
+            logger.info(
+                "session %s preferred mark points at a row that no longer exists, falling back to the head",
+                session_id,
+            )
             self._preferred_next.pop(session_id, None)
         return await self._store.get_head_queued_task(session_id)
 

@@ -1,21 +1,21 @@
-"""编排端到端测试（WBS C4）：真实 baton 进程 + WS 版受控 baton 全链路。
+"""Orchestration end-to-end tests (WBS C4): the real baton process + the WS-controlled baton full chain.
 
-以设计文档 §8.3 dev-pipeline 为蓝本（archer → clara_review（marker 契约、
-返工循环）→ saber（artifact + final_response）），经 HTTP 发布 → 真实
-spawn → 真实 /ws/baton 通道 → 聚合 / 归因 / 对账 → 引擎转移评估 → 终态。
+Modeled on the design doc §8.3 dev-pipeline (archer -> clara_review (marker contract, rework loop) -> saber
+(artifact + final_response)), published over HTTP -> real spawn -> the real /ws/baton channel -> aggregation /
+attribution / reconciliation -> engine transition evaluation -> terminal state.
 
-断言口径（clara 建议 5）：turn 终态 / jobs 序列 / 产物一律走 HTTP API
-（turn 详情 / jobs 端点 / artifacts 端点）；store 直查仅保留无 API 的场景
-（binding 表、job_transitions 审计表）。
+Assertion style (clara's suggestion 5): turn terminal states / job sequences / artifacts always go through the
+HTTP API (the turn detail / jobs endpoint / artifacts endpoint); direct store queries are kept only for scenarios
+without an API (the bindings table, the job_transitions audit table).
 
-覆盖（§10 C4 / §13）：
-- 成功收尾：含一次契约驱动的返工循环（archer 迭代 2 次）、artifact 写入、
-  final_response 取交付报告（而非中间审阅输出）、会话槽位 binding、
-  消息归因；各步骤脚本配相同 message_id 前缀——真实复现「跨 job 同
-  message_id」场景（schema v3 去重索引回归，clara 建议 1b）；
-- 失败终止：verify 类步骤 otherwise → to=failed（terminated）；
-- 取消：cancel API 打在编排 turn 在途 → turn cancelled、回复为空；
-- 超时：模板 timeout_seconds 到点 → failed(turn_timeout)。
+Coverage (§10 C4 / §13):
+- Successful wrap-up: including one contract-driven rework loop (archer iterating twice), artifact writes,
+  final_response taking the delivery report (instead of the intermediate review output), per-slot conversation
+  bindings, message attribution; every step's script uses the same message_id prefix — faithfully reproducing the
+  "same message_id across jobs" scenario (the schema v3 dedup-index regression, clara's suggestion 1b);
+- Failed termination: a verify-style step's otherwise -> to=failed (terminated);
+- Cancel: the cancel API hits an in-flight orchestrated turn -> turn cancelled, reply empty;
+- Timeout: the template's timeout_seconds fires -> failed(turn_timeout).
 """
 
 from __future__ import annotations
@@ -138,7 +138,7 @@ async def get_jobs(pod, session_id: str, turn_id: str) -> list[dict]:
 async def wait_turn_terminal(
     pod, session_id: str, turn_id: str, timeout: float = TURN_TIMEOUT
 ) -> dict:
-    """轮询 turn 详情（HTTP API）直到终态，返回详情。"""
+    """Poll the turn detail (HTTP API) until a terminal state; returns the detail."""
     deadline = asyncio.get_running_loop().time() + timeout
     while asyncio.get_running_loop().time() < deadline:
         detail = await get_turn_detail(pod, session_id, turn_id)
@@ -156,15 +156,16 @@ def write_scripts(script_dir: Path, scripts: dict[str, dict]) -> None:
         )
 
 
-# ---- 成功收尾（含契约驱动的返工循环） ----
+# ---- Successful wrap-up (including a contract-driven rework loop) ----
 
 
 @pytest.mark.asyncio
 async def test_dev_pipeline_full_success_with_rework(podium_config, tmp_path) -> None:
-    """dev-pipeline：clara 一次「需修改」返工 → 通过 → saber 交付 → 成功收尾。
+    """dev-pipeline: clara returns "需修改" once for rework -> passes -> saber delivers -> successful wrap-up.
 
-    各步骤脚本配相同 message_id 前缀（跨 job 同 message_id，schema v3 去重
-    索引回归——旧四列索引在本场景会 IntegrityError 使第二个 job 落库失败）。
+    Every step's script uses the same message_id prefix (the same message_id across jobs — the schema v3 dedup
+    index regression: the old four-column index would raise an IntegrityError in this scenario and fail the second
+    job's persistence).
     """
     script_dir = tmp_path / "orch-scripts"
     write_scripts(
@@ -209,12 +210,12 @@ async def test_dev_pipeline_full_success_with_rework(podium_config, tmp_path) ->
         session_id = await make_session(pod.store, default_provider="fake")
         turn_id = await publish(pod, session_id, tmp_path, "dev-pipeline")
         detail = await wait_turn_terminal(pod, session_id, turn_id)
-        # 成功收尾；final_response = saber 的交付报告（而非中间审阅输出）
+        # Successful wrap-up; final_response = saber's delivery report (not the intermediate review output)
         assert detail["status"] == "completed"
         assert detail["response"] == "交付报告全文"
         assert detail["mode"] == "orchestrated"
         assert detail["deliverables"] == ["delivery_report"]
-        # jobs 序列（HTTP 端点）：archer 迭代 2 次（返工）、clara 迭代 2 次、saber 1 次
+        # The job sequence (HTTP endpoint): archer iterates twice (rework), clara iterates twice, saber once
         jobs = await get_jobs(pod, session_id, turn_id)
         assert [(j["step_id"], j["iteration"], j["status"]) for j in jobs] == [
             ("archer", 1, "completed"),
@@ -223,7 +224,7 @@ async def test_dev_pipeline_full_success_with_rework(podium_config, tmp_path) ->
             ("clara_review", 2, "completed"),
             ("saber", 1, "completed"),
         ]
-        # 对话槽位 = step id（每步骤独立续接）
+        # The conversation slot = the step id (each step continues independently)
         assert [j["conversation"] for j in jobs] == [
             "archer",
             "clara_review",
@@ -231,24 +232,24 @@ async def test_dev_pipeline_full_success_with_rework(podium_config, tmp_path) ->
             "clara_review",
             "saber",
         ]
-        # usage 汇总 = 各 job 累加
+        # The usage aggregation = accumulated across the jobs
         assert detail["usage"]["total_tokens"] == 10 + 8 + 6 + 4 + 3
-        # artifacts（HTTP 端点）：plan 为 archer 最新一轮；交付报告入 deliverable
+        # The artifacts (HTTP endpoint): plan is archer's latest round; the delivery report lands in the deliverable
         status, arts = await http_json(
             "GET", f"{pod.base_url}/api/sessions/{session_id}/turns/{turn_id}/artifacts"
         )
         by_name = {a["name"]: a for a in arts["items"]}
         assert by_name["plan"]["content"] == "方案 v2 修订版"
         assert by_name["delivery_report"]["content"] == "交付报告全文"
-        # 消息按 job 归因（store 直查：消息 API 不区分 job，归因是 jobs 语义）
+        # Messages attributed by job (direct store query: the messages API does not distinguish jobs; attribution is jobs semantics)
         archer2 = jobs[2]
         msgs = await pod.store.list_job_messages(turn_id, archer2["job_id"], role="assistant")
         assert msgs[0]["content_text"] == "方案 v2 修订版"
-        # binding 按槽位写回（store 直查：binding 无对外查询 API）
+        # The binding is written back per slot (direct store query: bindings have no external query API)
         for slot in ("archer", "clara_review", "saber"):
             assert await pod.store.get_binding(session_id, "fake", slot) == f"sess_{slot}"
-        # 转移审计（store 直查：审计表无 API）——5 次评估含一次返工回跳
-        async with pod.store._conn.execute(  # noqa: SLF001 - 测试直查审计表
+        # The transition audit (direct store query: the audit table has no API) — 5 evaluations including one rework jump
+        async with pod.store._conn.execute(  # noqa: SLF001 - test direct access to the audit table
             "SELECT step_id, matched, next_step_id FROM job_transitions"
             " WHERE turn_id = ? ORDER BY id",
             (turn_id,),
@@ -263,12 +264,12 @@ async def test_dev_pipeline_full_success_with_rework(podium_config, tmp_path) ->
         ]
 
 
-# ---- 失败终止 ----
+# ---- Failed termination ----
 
 
 @pytest.mark.asyncio
 async def test_verify_failure_terminates_turn(podium_config, tmp_path) -> None:
-    """verify 不通过 → otherwise 命中 to=failed → turn failed(terminated)。"""
+    """verify fails -> otherwise hits to=failed -> turn failed(terminated)."""
     script_dir = tmp_path / "orch-scripts"
     write_scripts(
         script_dir,
@@ -286,15 +287,15 @@ async def test_verify_failure_terminates_turn(podium_config, tmp_path) -> None:
         assert detail["status"] == "failed"
         assert detail["error_code"] == "terminated"
         assert detail["error_message"] == "最终校验未通过"
-        assert detail["response"] is None  # 失败终态回复恒为空
+        assert detail["response"] is None  # the reply is always empty on failure terminals
 
 
-# ---- 取消传播 ----
+# ---- Cancel propagation ----
 
 
 @pytest.mark.asyncio
 async def test_cancel_orchestrated_turn_e2e(podium_config, tmp_path) -> None:
-    """cancel API 打在编排 turn 在途：当前 job cancelled、turn 终态 cancelled。"""
+    """The cancel API hits an in-flight orchestrated turn: the current job is cancelled, and the turn's terminal state is cancelled."""
     script_dir = tmp_path / "orch-scripts"
     write_scripts(
         script_dir,
@@ -309,7 +310,7 @@ async def test_cancel_orchestrated_turn_e2e(podium_config, tmp_path) -> None:
         await create_template(pod, DEV_PIPELINE)
         session_id = await make_session(pod.store, default_provider="fake")
         turn_id = await publish(pod, session_id, tmp_path, "dev-pipeline")
-        # 等 archer 的 fake baton attach（job 经 jobs 端点观察为 running）
+        # Wait for archer's fake baton to attach (the job is observed as running via the jobs endpoint)
         for _ in range(100):
             jobs = await get_jobs(pod, session_id, turn_id)
             if jobs and jobs[0]["status"] == "running":
@@ -322,18 +323,18 @@ async def test_cancel_orchestrated_turn_e2e(podium_config, tmp_path) -> None:
         detail = await wait_turn_terminal(pod, session_id, turn_id)
         assert detail["status"] == "cancelled"
         assert detail["response"] is None
-        # 当前 job（archer）收口为 cancelled；无后续步骤（jobs 端点断言）
+        # The current job (archer) wraps up as cancelled; no later steps (asserted via the jobs endpoint)
         jobs = await get_jobs(pod, session_id, turn_id)
         assert [j["step_id"] for j in jobs] == ["archer"]
         assert jobs[0]["status"] == "cancelled"
 
 
-# ---- turn 级超时 ----
+# ---- Turn-level timeout ----
 
 
 @pytest.mark.asyncio
 async def test_turn_timeout_e2e(podium_config, tmp_path) -> None:
-    """模板 timeout_seconds 到点：停止推进，turn failed(turn_timeout)。"""
+    """The template's timeout_seconds fires: advancement stops, and the turn lands failed(turn_timeout)."""
     script_dir = tmp_path / "orch-scripts"
     write_scripts(
         script_dir,
@@ -353,12 +354,12 @@ async def test_turn_timeout_e2e(podium_config, tmp_path) -> None:
         assert detail["status"] == "failed"
         assert detail["error_code"] == "turn_timeout"
         assert detail["response"] is None
-        # 后续步骤（clara_review / saber）未执行
+        # The later steps (clara_review / saber) do not execute
         jobs = await get_jobs(pod, session_id, turn_id)
         assert [j["step_id"] for j in jobs] == ["archer"]
 
 
-# ---- 人工请求（agent 发起，terminate 收尾） ----
+# ---- Human request (initiated by the agent, terminate wrap-up) ----
 
 QUESTION_PIPELINE = {
     "name": "question-pipeline",
@@ -390,14 +391,14 @@ QUESTION_REQUEST = {
 
 @pytest.mark.asyncio
 async def test_human_request_terminate_delivers_question(podium_config, tmp_path) -> None:
-    """agent 发起人工请求（terminate）：turn 收尾为 completed +
-    stop_reason=human_request（无错误码），回复 = 问题原文；配了 final_response
-    也交付问题而不是产物；流程停在提问的步骤。"""
+    """An agent-initiated human request (terminate): the turn wraps up as completed +
+    stop_reason=human_request (no error code), and the reply = the question text; even with final_response
+    configured, the question is delivered instead of the artifact; the flow stops at the asking step."""
     script_dir = tmp_path / "orch-scripts"
     write_scripts(
         script_dir,
         {
-            # agent 收到终止错误码后没有任何输出（实测：opencode 的表现）
+            # The agent produced no output after receiving the terminate error code (observed: opencode's behavior)
             "ask": [
                 {
                     "human_request": QUESTION_REQUEST,
@@ -417,12 +418,12 @@ async def test_human_request_terminate_delivers_question(podium_config, tmp_path
         assert detail["status"] == "completed"
         assert detail["stop_reason"] == "human_request"
         assert detail["error_code"] is None
-        # 回复 = 问题原文（事件里的标题与正文合成）
+        # The reply = the question text (composed from the title and body in the event)
         assert detail["response"] == "请确认数据库类型\nPostgreSQL 还是 MySQL"
-        # 流程停在提问的步骤：后续步骤不执行
+        # The flow stops at the asking step: later steps do not execute
         jobs = await get_jobs(pod, session_id, turn_id)
         assert [j["step_id"] for j in jobs] == ["ask"]
-        # 提问的步骤没达成目标 → 不写产物
+        # The asking step did not achieve its goal -> no artifact is written
         status, arts = await http_json(
             "GET", f"{pod.base_url}/api/sessions/{session_id}/turns/{turn_id}/artifacts"
         )
@@ -433,7 +434,7 @@ async def test_human_request_terminate_delivers_question(podium_config, tmp_path
 async def test_human_request_terminate_keeps_agent_reply_with_question(
     podium_config, tmp_path
 ) -> None:
-    """agent 自己把问题写进了最终回复 → 回复就是它的原文（不合成）。"""
+    """The agent wrote the question into its own final reply -> the reply is that text verbatim (no composition)."""
     script_dir = tmp_path / "orch-scripts"
     write_scripts(
         script_dir,
@@ -461,8 +462,8 @@ async def test_human_request_terminate_keeps_agent_reply_with_question(
 
 @pytest.mark.asyncio
 async def test_cancel_while_human_request_pending_exits_baton(podium_config, tmp_path) -> None:
-    """挂起中取消：决定已送达但 agent 还没收尾时取消 → baton 退出，turn 收口
-    为 cancelled（不悬挂）。"""
+    """Cancel while suspended: the decision was delivered but the cancel arrives before the agent wraps up -> baton
+    exits and the turn wraps up as cancelled (no hang)."""
     script_dir = tmp_path / "orch-scripts"
     resolve_dir = tmp_path / "resolves"
     write_scripts(
@@ -472,7 +473,7 @@ async def test_cancel_while_human_request_pending_exits_baton(podium_config, tmp
                 {
                     "human_request": QUESTION_REQUEST,
                     "texts": [],
-                    # 决定送达后仍等着不收尾（等取消）
+                    # Still waiting without wrapping up after the decision was delivered (waiting for the cancel)
                     "human_request_wait": 30,
                 }
             ],
@@ -490,7 +491,7 @@ async def test_cancel_while_human_request_pending_exits_baton(podium_config, tmp
         await create_template(pod, QUESTION_PIPELINE)
         session_id = await make_session(pod.store, default_provider="fake")
         turn_id = await publish(pod, session_id, tmp_path, "question-pipeline")
-        # 等决定送达（baton 记盘）——此刻 baton 挂在等待收尾的状态
+        # Wait for the decision to be delivered (recorded on disk by baton) — at this moment baton is stuck in the waiting-to-wrap-up state
         resolve_file = resolve_dir / "ask.resolve.json"
         for _ in range(100):
             if resolve_file.exists():
@@ -502,7 +503,7 @@ async def test_cancel_while_human_request_pending_exits_baton(podium_config, tmp
             "POST", f"{pod.base_url}/api/sessions/{session_id}/turns/{turn_id}/cancel"
         )
         assert status == 202
-        # baton 退出、turn 收口为 cancelled（15s 内收不到就是悬挂了）
+        # baton exits and the turn wraps up as cancelled (if it does not arrive within 15s, it is hung)
         detail = await wait_turn_terminal(pod, session_id, turn_id, timeout=15)
         assert detail["status"] == "cancelled"
         jobs = await get_jobs(pod, session_id, turn_id)
@@ -510,7 +511,7 @@ async def test_cancel_while_human_request_pending_exits_baton(podium_config, tmp
         assert jobs[0]["status"] == "cancelled"
 
 
-# ---- C5：human + 判断步骤组合路由（自由文本 → 判断步骤契约 → 分支） ----
+# ---- C5: human + judge-step combination routing (free text -> judge-step contract -> branch) ----
 HUMAN_JUDGE_PIPELINE = {
     "name": "human-judge",
     "entry": "note",
@@ -534,10 +535,11 @@ HUMAN_JUDGE_PIPELINE = {
 
 @pytest.mark.asyncio
 async def test_human_node_with_judge_step_e2e(podium_config, tmp_path) -> None:
-    """human（自由文本，无契约）→ 判断步骤（真实 baton，marker 契约）→ 分支。
+    """human (free text, no contract) -> judge step (real baton, marker contract) -> branch.
 
-    人工意见全文经物化消息成为判断步骤的「上一步骤输出」；提交后引擎接续，
-    判断为「需修改」路由到 fix；turn 成功收尾（fix 为终态步骤）。
+    The full human opinion becomes the judge step's "previous step output" through the materialized message; after
+    the submission the engine continues, judges "需修改", and routes to fix; the turn wraps up successfully (fix is
+    the terminal step).
     """
     script_dir = tmp_path / "orch-scripts"
     write_scripts(
@@ -582,7 +584,7 @@ async def test_human_node_with_judge_step_e2e(podium_config, tmp_path) -> None:
             1
         ]
         assert row["status"] == "running"
-        # 人工提交（自由文本，无 verdict——note 未声明契约）
+        # The human submission (free text, no verdict — note declares no contract)
         status, resp = await http_json(
             "POST",
             f"{pod.base_url}/api/sessions/{session_id}/turns/{turn_id}/human-input",
@@ -600,11 +602,11 @@ async def test_human_node_with_judge_step_e2e(podium_config, tmp_path) -> None:
             ("judge", "completed"),
             ("fix", "completed"),
         ]
-        # 判断步骤经槽位 binding 续接（store 直查：binding 无对外查询 API）
+        # The judge step continues via the slot binding (direct store query: bindings have no external query API)
         assert await pod.store.get_binding(session_id, "fake", "judge") == "sess_judge"
 
 
-# ---- usage 键级汇总（W7 / T8）：含 formatter 同 job 重跑的累加路径 ----
+# ---- Usage key-level aggregation (W7 / T8): including the same-job rerun accumulation path of the formatter ----
 
 FMT_PIPELINE = {
     "name": "fmt-pipeline",
@@ -624,12 +626,13 @@ FMT_PIPELINE = {
 
 @pytest.mark.asyncio
 async def test_usage_aggregation_includes_formatter_retry(podium_config, tmp_path) -> None:
-    """turn.usage = 各 job 键级累加，formatter 重跑并入同一 job 行后再汇总。
+    """turn.usage = key-level accumulation across the jobs, with the formatter's rerun merged into the same job row
+    before the aggregation.
 
-    writer step 执行一次（input 1000 / output 500）；formatter 首轮输出没有
-    ```json 围栏块 → 同 job 重跑（首轮 input 200 / output 100，次轮 input
-    300 / output 150）——formatter job.usage 是两轮累加，turn.usage 是
-    step + formatter 的累加。
+    The writer step executes once (input 1000 / output 500); the formatter's first-round output has no
+    ```json fenced block -> same-job rerun (first round input 200 / output 100, second round input
+    300 / output 150) — the formatter's job.usage is the two-round accumulation, and turn.usage is the
+    step + formatter accumulation.
     """
     script_dir = tmp_path / "orch-scripts"
     write_scripts(
@@ -665,7 +668,7 @@ async def test_usage_aggregation_includes_formatter_retry(podium_config, tmp_pat
         ]
         step_job, formatter_job = jobs
         assert step_job["usage"] == {"input_tokens": 1000, "output_tokens": 500}
-        # formatter 重跑并入同一 job 行：两轮 usage 键级累加
+        # The formatter's rerun merges into the same job row: the two rounds' usage accumulates key by key
         assert formatter_job["usage"] == {"input_tokens": 500, "output_tokens": 250}
-        # turn 终态汇总 = step + formatter 各 job 行累加
+        # The turn's terminal aggregation = the step + formatter job rows accumulated
         assert detail["usage"] == {"input_tokens": 1500, "output_tokens": 750}

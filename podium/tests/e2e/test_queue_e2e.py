@@ -1,15 +1,16 @@
-"""排队队列 e2e（设计文档 §8.1 Q5：真实 baton 协议链路四路径）。
+"""Queue e2e (design doc §8.1 Q5: the four paths of the real baton protocol chain).
 
-- 主路径：A 运行中经 HTTP 入队 B → A 自然完成 → B 自动执行且下发 prompt
-  为桥接格式（含 A 的 response_text——验证 get_last_turn 语义经队列透明）；
-  入队期间 GET /queue 的 B 项 prompt 为用户原始输入（无桥接 / 拼接内容，
-  反向断言）；
-- 抢占路径：run_now → A cancelled → 选中项（非队首）优先执行；
-- 撤销路径：DELETE 后 A 完成 → 队首执行的不是被撤销项；
-- 重启路径：排队行持久化在数据库（D-Q2），重启后启动排空自动执行队首
-  （入队动作由主路径覆盖；本路径验证重启语义）。
+- The main path: B is enqueued over HTTP while A is running -> A completes naturally -> B executes automatically and
+  its delivered prompt is in the bridged format (containing A's response_text — verifying that the get_last_turn
+  semantics are transparent through the queue); while queued, the B item's prompt from GET /queue is the user's
+  original input (no bridging / assembled content — a reverse assertion);
+- The preemption path: run_now -> A cancelled -> the selected item (not the head) executes first;
+- The withdrawal path: after a DELETE and A completes, what executes at the head is not the withdrawn item;
+- The restart path: queued rows are persisted in the database (D-Q2); after a restart, the startup drain executes the
+  head automatically (the enqueue action is covered by the main path; this path verifies the restart semantics).
 
-断言口径与 C6 一致：下发 prompt 经 fake baton（fake_baton_ws）落盘逐字断言。
+The assertion style matches C6: every delivered prompt is asserted verbatim against what the fake baton
+(fake_baton_ws) wrote to disk.
 """
 
 from __future__ import annotations
@@ -63,17 +64,17 @@ async def wait_for(check, timeout: float = 20.0):
         await asyncio.sleep(0.1)
 
 
-# ---- 主路径：忙时入队 → 自然完成 → 队首自动执行且桥接透明 ----
+# ---- Main path: enqueue while busy -> natural completion -> the head executes automatically with bridging transparency ----
 
 
 @pytest.mark.asyncio
 async def test_enqueue_then_auto_dequeue_with_bridge(podium_config, tmp_path) -> None:
-    """A（fake）运行中入队 B（fake2）→ A 自然完成 → B 自动执行；
-    B 的下发 prompt 为桥接格式（含 A 的 response_text）；入队期间队列里的
-    B 项 prompt 为用户原始输入。"""
+    """B (fake2) is enqueued while A (fake) is running -> A completes naturally -> B executes automatically;
+    B's delivered prompt is in the bridged format (containing A's response_text); while queued, the B item's prompt
+    in the queue is the user's original input."""
     prompt_dir = tmp_path / "prompts"
     podium_config = orch_config(podium_config)
-    # 槽位脚本轮次共享计数：A 用第 1 轮（睡 3 秒模拟在途），B 用第 2 轮
+    # The slot script's rounds share one counter: A uses round 1 (sleeping 3 seconds to simulate being in flight), B uses round 2
     write_scripts_local(
         prompt_dir,
         {
@@ -88,55 +89,55 @@ async def test_enqueue_then_auto_dequeue_with_bridge(podium_config, tmp_path) ->
         spawn_env={"ORCH_SCRIPT_DIR": str(prompt_dir), "ORCH_PROMPT_DIR": str(prompt_dir)},
     ) as pod:
         session_id = await make_session(pod.store, default_provider="fake")
-        # A：直接开始执行（202 pending 形态）
+        # A: starts executing directly (the 202 pending form)
         a = await post_turn(pod, session_id, "fake", tmp_path, "第一轮输入")
         assert a["status"] == "pending"
-        # A 运行中入队 B：202 queued 形态
+        # Enqueueing B while A is running: the 202 queued form
         b = await post_turn(pod, session_id, "fake2", tmp_path, "任务B")
         assert b["status"] == "queued"
         assert b["queue_id"].startswith("qu_")
 
-        # 反向断言：队列里的 B 项 prompt = 用户原始输入（无桥接 / 拼接内容）
+        # Reverse assertion: the B item's prompt in the queue = the user's original input (no bridging / assembled content)
         status, listing = await http_json("GET", f"{pod.base_url}/api/sessions/{session_id}/queue")
         assert status == 200
         assert listing["total"] == 1
         assert listing["items"][0]["prompt"] == [{"type": "text", "text": "任务B"}]
         assert "A 的工作结果" not in listing["items"][0]["prompt"][0]["text"]
 
-        # A 自然完成 → 队首 B 自动执行
+        # A completes naturally -> the head B executes automatically
         row_a = await wait_turn(pod.store, a["turn_id"])
         assert row_a["status"] == "completed"
         turn_b = await wait_for(lambda: find_turn_by_prompt(pod.store, session_id, "任务B"))
         row_b = await wait_turn(pod.store, turn_b["turn_id"])
         assert row_b["status"] == "completed"
-        # 队列已清空
+        # The queue is drained
         _, listing = await http_json("GET", f"{pod.base_url}/api/sessions/{session_id}/queue")
         assert listing["total"] == 0
 
-        # 桥接透明：B 的下发 prompt 含用户输入 + A 的 response_text（get_last_turn
-        # 取到的是刚执行完的 A，排队行不在 turns 表）
+        # Bridging transparency: B's delivered prompt contains the user input + A's response_text (get_last_turn
+        # returns the just-finished A; queued rows are not in the turns table)
         prompt = read_prompt(prompt_dir, "main")
         text = prompt[0]["text"]
-        assert "任务B" in text  # 用户原始输入
-        assert "A 的工作结果" in text  # 上一轮（A）的 final response
-        # 桥接格式细节（四段标题的完整形态与拼接顺序）以 C6 用例
-        # （e2e/test_c6_bridge.py）为准，此处只验内容来源正确
+        assert "任务B" in text  # the user's original input
+        assert "A 的工作结果" in text  # the previous turn's (A) final response
+        # The bridged-format details (the full shape of the four-section headings and the assembly order) are
+        # governed by the C6 cases (e2e/test_c6_bridge.py); here only the content sourcing is verified
         assert "# 用户输入" in text and "# 上一轮任务的结果" in text and "# 背景说明" in text
 
 
-# ---- 抢占路径：run_now → A cancelled → 选中项（非队首）优先执行 ----
+# ---- Preemption path: run_now -> A cancelled -> the selected item (not the head) executes first ----
 
 
 @pytest.mark.asyncio
 async def test_run_now_preempts_running_turn(podium_config, tmp_path) -> None:
-    """A 运行中、队列 [X, Y]：run(Y) → A cancelled → Y（非队首）先执行，
-    X 等 Y 终态后再执行。"""
+    """A is running with the queue [X, Y]: run(Y) -> A cancelled -> Y (not the head) executes first,
+    and X executes after Y reaches a terminal state."""
     prompt_dir = tmp_path / "prompts"
     podium_config = orch_config(podium_config)
-    # 轮次与 turn 的对应关系：槽位脚本按「每个 baton 进程恰消耗一轮」计数，
-    # A 的取消收尾（emit turn_finished(cancelled)）不额外消耗脚本轮——
-    # 即 A=第 1 轮、Y=第 2 轮、X=第 3 轮。下面的结果断言钉死这一对应，
-    # 防止掩盖「取消后 baton 多跑 / 少跑一轮」的行为假设。
+    # The round-to-turn correspondence: the slot script counts one round consumed per baton process exactly, and
+    # A's cancel wrap-up (emitting turn_finished(cancelled)) does not consume an extra script round —
+    # that is, A = round 1, Y = round 2, X = round 3. The result assertions below pin down this correspondence
+    # so the "baton runs an extra / missing round after the cancel" behavior assumption cannot be masked.
     write_scripts_local(
         prompt_dir,
         {
@@ -157,15 +158,15 @@ async def test_run_now_preempts_running_turn(podium_config, tmp_path) -> None:
         y = await post_turn(pod, session_id, "fake2", tmp_path, "任务Y")
         assert x["status"] == "queued" and y["status"] == "queued"
 
-        # 等 A 的 baton WS attach 完成（否则取消走 SIGTERM 兜底，终态是
-        # incomplete 而不是 cancelled——命令路径才是本用例要验证的语义）
+        # Wait for A's baton WS attach to complete (otherwise the cancel falls back to SIGTERM and the terminal
+        # state is incomplete instead of cancelled — the command path is the semantics this case verifies)
         async def attached():
             ctx = pod.turn_manager.active_turn_by_id(a["turn_id"])
             return ctx is not None and ctx.connection is not None
 
         await wait_for(attached)
 
-        # run Y（非队首）→ 抢占形态 + A 被取消
+        # run Y (not the head) -> the preempting form + A is cancelled
         status, body = await http_json(
             "POST", f"{pod.base_url}/api/sessions/{session_id}/queue/{y['queue_id']}/run"
         )
@@ -175,18 +176,18 @@ async def test_run_now_preempts_running_turn(podium_config, tmp_path) -> None:
         row_a = await wait_turn(pod.store, a["turn_id"])
         assert row_a["status"] == "cancelled"
 
-        # 选中项 Y（非队首）优先出队执行
+        # The selected item Y (not the head) dequeues and executes first
         turn_y = await wait_for(lambda: find_turn_by_prompt(pod.store, session_id, "任务Y"))
-        assert await pod.store.count_queued_tasks(session_id) == 1  # X 还在队列
+        assert await pod.store.count_queued_tasks(session_id) == 1  # X is still in the queue
         await wait_turn(pod.store, turn_y["turn_id"])
-        # 落盘结果断言：Y 恰好消费自己的那轮脚本（钉死轮次与 turn 的对应，
-        # 见上方脚本注释——A 的取消收尾不多耗一轮）
+        # The on-disk result assertion: Y consumes exactly its own script round (pinning down the round-to-turn
+        # correspondence; see the script comment above — A's cancel wrap-up does not consume an extra round)
         job_y = (await pod.store.list_jobs_by_turn(turn_y["turn_id"]))[0]
         assert (
             await pod.store.get_job_response_text(turn_y["turn_id"], job_y["job_id"])
             == "Y 的工作结果"
         )
-        # Y 终态 → X 出队
+        # Y reaches a terminal state -> X dequeues
         turn_x = await wait_for(lambda: find_turn_by_prompt(pod.store, session_id, "任务X"))
         await wait_turn(pod.store, turn_x["turn_id"])
         job_x = (await pod.store.list_jobs_by_turn(turn_x["turn_id"]))[0]
@@ -198,13 +199,13 @@ async def test_run_now_preempts_running_turn(podium_config, tmp_path) -> None:
         assert listing["total"] == 0
 
 
-# ---- 撤销路径：DELETE 后队首执行的不是被撤销项 ----
+# ---- Withdrawal path: after a DELETE, what executes at the head is not the withdrawn item ----
 
 
 @pytest.mark.asyncio
 async def test_withdrawn_item_never_executes(podium_config, tmp_path) -> None:
-    """A 运行中、队列 [B, C]：撤销 B → A 完成后队首执行的是 C，B 永不出现在
-    turn 列表（历史无残留）。"""
+    """A is running with the queue [B, C]: withdraw B -> after A completes, what executes at the head is C, and B
+    never appears in the turn list (no leftover in the history)."""
     prompt_dir = tmp_path / "prompts"
     podium_config = orch_config(podium_config)
     write_scripts_local(
@@ -229,7 +230,7 @@ async def test_withdrawn_item_never_executes(podium_config, tmp_path) -> None:
             "DELETE", f"{pod.base_url}/api/sessions/{session_id}/queue/{b['queue_id']}"
         )
         assert status == 204
-        # 已出队 / 查无 → 404
+        # Dequeued / missing -> 404
         status, _ = await http_json(
             "DELETE", f"{pod.base_url}/api/sessions/{session_id}/queue/{b['queue_id']}"
         )
@@ -237,7 +238,7 @@ async def test_withdrawn_item_never_executes(podium_config, tmp_path) -> None:
 
         row_a = await wait_turn(pod.store, a["turn_id"])
         assert row_a["status"] == "completed"
-        # 队首执行的是 C，不是被撤销的 B
+        # What executes at the head is C, not the withdrawn B
         turn_c = await wait_for(lambda: find_turn_by_prompt(pod.store, session_id, "任务C"))
         await wait_turn(pod.store, turn_c["turn_id"])
         assert await find_turn_by_prompt(pod.store, session_id, "被撤销的B") is None
@@ -245,24 +246,25 @@ async def test_withdrawn_item_never_executes(podium_config, tmp_path) -> None:
         assert listing["total"] == 0
 
 
-# ---- 重启路径：排队行持久化，重启后启动排空自动执行队首 ----
+# ---- Restart path: queued rows are persisted, and after a restart the startup drain executes the head automatically ----
 
 
 @pytest.mark.asyncio
 async def test_restart_drains_queued_head(podium_config, tmp_path) -> None:
-    """排队行持久化在数据库（D-Q2：行在 = 在等）：重启后启动排空对「有排队
-    且无在途」的会话自动执行队首。入队动作本身由主路径覆盖；本路径验证
-    重启语义（优雅关停期间终态钩子会排空队列，故用持久化行构造确定性场景）。"""
+    """Queued rows are persisted in the database (D-Q2: a row present = something is waiting): after a restart, the
+    startup drain executes the head automatically for sessions that "have queued rows and nothing in flight". The
+    enqueue action itself is covered by the main path; this path verifies the restart semantics (during a graceful
+    shutdown the terminal hooks drain the queue, so persisted rows are used to construct a deterministic scenario)."""
     prompt_dir = tmp_path / "prompts"
     podium_config = orch_config(podium_config)
     write_scripts_local(prompt_dir, {"main": [{"texts": ["重启后的工作结果"]}]})
-    # 两实例共用同一 home（数据库持久化）
+    # Both instances share the same home (database persistence)
     async with running_podium(
         podium_config,
         spawn_env={"ORCH_SCRIPT_DIR": str(prompt_dir), "ORCH_PROMPT_DIR": str(prompt_dir)},
     ) as pod:
         session_id = await make_session(pod.store, default_provider="fake")
-        # 直接落一条排队行（跨重启存续的数据形态；等价于重启前经 HTTP 入队）
+        # Insert a queued row directly (the data shape that survives a restart; equivalent to enqueueing over HTTP before the restart)
         await pod.store.insert_queued_task(
             queue_id="qu_restart",
             session_id=session_id,
@@ -271,13 +273,13 @@ async def test_restart_drains_queued_head(podium_config, tmp_path) -> None:
             prompt_blocks=[{"type": "text", "text": "重启前的任务"}],
             created_at="2026-10-26T00:00:00.000Z",
         )
-        # 排队行的持久化载体是数据库文件：重启前先确认它真实存在（第一个
-        # 断言冗余但直观），否则第二个实例起的是空库、启动排空无行可排
-        # （用例失去意义）
+        # The persistence carrier of a queued row is the database file: confirm before the restart that it really
+        # exists (the first assertion is redundant but intuitive), otherwise the second instance starts with an empty
+        # database and the startup drain has nothing to drain (the case loses its meaning)
         assert podium_config.home.exists()
         assert (podium_config.home / "podium.db").exists()
 
-    # 重启：第二个实例——启动排空（D14 恢复之后）自动执行队首
+    # Restart: the second instance — the startup drain (after the D14 recovery) executes the head automatically
     async with running_podium(
         podium_config,
         spawn_env={"ORCH_SCRIPT_DIR": str(prompt_dir), "ORCH_PROMPT_DIR": str(prompt_dir)},
@@ -285,7 +287,7 @@ async def test_restart_drains_queued_head(podium_config, tmp_path) -> None:
         turn = await wait_for(lambda: find_turn_by_prompt(pod.store, session_id, "重启前的任务"))
         row = await wait_turn(pod.store, turn["turn_id"])
         assert row["status"] == "completed"
-        # 排队行已被出队删除
+        # The queued row has been dequeued and deleted
         assert await pod.store.get_queued_task("qu_restart") is None
         _, listing = await http_json("GET", f"{pod.base_url}/api/sessions/{session_id}/queue")
         assert listing["total"] == 0

@@ -1,9 +1,12 @@
-"""会话接口测试（设计文档 §8.3 / §10 S2）。
+"""Session API tests (design doc §8.3 / §10 S2).
 
-覆盖：创建（必带首 turn、202 响应、缺省值派生、标题截断、400 矩阵、
-workdir 不存在）、列表分页、详情（active_turn）、重命名（200 且详情 / 列表一致、
-400 矩阵、404、不刷新 updated_at）、删除（级联清空 / 在途 409 /
-查无 404 / 取消后可删 / 删除后追加 404）、并发删除与追加互斥（D13）。
+Coverage: creation (first turn always included, 202 response, default value
+derivation, title truncation, 400 matrix, missing workdir), list paging,
+detail (active_turn), rename (200 with detail / listing consistency, 400
+matrix, 404, updated_at not refreshed), deletion (cascade cleanup / 409 with
+an active turn / 404 when missing / deletable after cancel / 404 when
+appending after deletion), and concurrent delete vs append mutual exclusion
+(D13).
 """
 
 import asyncio
@@ -16,11 +19,11 @@ import pytest
 from conftest import make_session, running_podium
 
 FAKE_BATON = __import__("pathlib").Path(__file__).parent / "fake_baton.py"
-WORKDIR = os.getcwd()  # 真实存在的目录（workdir 存在性校验用）
+WORKDIR = os.getcwd()  # a real directory (for the workdir existence check)
 
 
 def fake_config(podium_config):
-    """baton_exec 指向受控脚本（默认立即退出 0）。"""
+    """baton_exec points at the controlled script (exits 0 immediately by default)."""
     return replace(podium_config, baton_exec=str(FAKE_BATON))
 
 
@@ -32,7 +35,7 @@ def create_body(**overrides) -> dict:
 
 @pytest.mark.asyncio
 async def test_create_session_with_first_turn(podium_config) -> None:
-    """创建：202 且同时含 session_id 与 turn_id；缺省值 = 首 turn；标题截断 50 字。"""
+    """Create: 202 with both session_id and turn_id; defaults come from the first turn; title truncated to 50 characters."""
     from conftest import wait_turn_terminal
 
     async with running_podium(fake_config(podium_config)) as pod:
@@ -48,12 +51,15 @@ async def test_create_session_with_first_turn(podium_config) -> None:
             assert body["turn_id"].startswith("tn_")
             session_id, turn_id = body["session_id"], body["turn_id"]
         row = await wait_turn_terminal(pod.store, turn_id)
-        assert row["status"] in ("completed", "incomplete")  # 受控 baton 立即退出
+        assert row["status"] in (
+            "completed",
+            "incomplete",
+        )  # the controlled baton exits immediately
         session_row = await pod.store.get_session(session_id)
         assert session_row["default_provider"] == "opencode"
         assert session_row["default_workdir"] == WORKDIR
         assert session_row["title"] == long_text[:50]
-        # user prompt 同步入库（202 返回前完成，§7.3）
+        # user prompt persisted synchronously (completed before the 202 returns, §7.3)
         messages, total = await pod.store.list_messages_by_turn(turn_id, 50, 0)
         assert total == 1
         assert len(messages) == 1
@@ -64,8 +70,8 @@ async def test_create_session_with_first_turn(podium_config) -> None:
 
 @pytest.mark.asyncio
 async def test_create_session_validation_400(podium_config) -> None:
-    """创建 400 矩阵：缺 provider / 缺 workdir / 无 prompt / text+prompt 同给 /
-    workdir 不存在 / 非 JSON / prompt 块白名单。"""
+    """Create 400 matrix: missing provider / missing workdir / no prompt / text+prompt together /
+    missing workdir / non-JSON body / prompt block whitelist."""
     async with running_podium(fake_config(podium_config)) as pod:
         cases = [
             create_body(provider=None),
@@ -82,22 +88,22 @@ async def test_create_session_validation_400(podium_config) -> None:
                     assert resp.status == 400, f"body={body}"
                     error = (await resp.json())["error"]
                     assert error["code"] == "bad_request"
-            # 非 JSON
+            # Non-JSON body
             async with session.post(f"{pod.base_url}/api/sessions", data="not-json") as resp:
                 assert resp.status == 400
-        # 无空会话创建：上述失败不留会话行
+        # No empty-session creation: the failures above leave no session rows
         rows, total = await pod.store.list_sessions(50, 0)
         assert total == 0
 
 
 @pytest.mark.asyncio
 async def test_create_session_thought_level(podium_config) -> None:
-    """thought_level（设计 D5/D7）：合法 → 202 + 详情回显；空串/非字符串 → 400；省略 → NULL。"""
+    """thought_level (design D5/D7): valid -> 202 + echoed in the detail; empty string / non-string -> 400; omitted -> NULL."""
     from conftest import wait_turn_terminal
 
     async with running_podium(fake_config(podium_config)) as pod:
         async with aiohttp.ClientSession() as session:
-            # 合法值：202 + turn 详情回显
+            # Valid value: 202 + echoed in the turn detail
             async with session.post(
                 f"{pod.base_url}/api/sessions", json=create_body(thought_level="low")
             ) as resp:
@@ -110,7 +116,7 @@ async def test_create_session_thought_level(podium_config) -> None:
                 assert resp.status == 200
                 assert (await resp.json())["thought_level"] == "low"
 
-            # 400 矩阵：空串 / 纯空白 / 非字符串
+            # 400 matrix: empty string / whitespace only / non-string
             for bad in ("", "   ", 123, ["low"], {"value": "low"}):
                 async with session.post(
                     f"{pod.base_url}/api/sessions", json=create_body(thought_level=bad)
@@ -119,21 +125,21 @@ async def test_create_session_thought_level(podium_config) -> None:
                     error = (await resp.json())["error"]
                     assert error["code"] == "bad_request"
 
-            # 省略 → 详情 thought_level 为 NULL
+            # Omitted -> NULL in the turn detail
             async with session.post(f"{pod.base_url}/api/sessions", json=create_body()) as resp:
                 assert resp.status == 202
                 omitted = await resp.json()
             await wait_turn_terminal(pod.store, omitted["turn_id"])
             row = await pod.store.get_turn(omitted["turn_id"])
             assert row["thought_level"] is None
-        # 400 的请求不留 turn 行
+        # The 400 requests leave no turn rows
         _, total = await pod.store.list_turns(created["session_id"], 50, 0)
         assert total == 1
 
 
 @pytest.mark.asyncio
 async def test_create_session_empty_title_boundary(podium_config) -> None:
-    """标题空文本边界：首条 prompt 纯 resource_link → 空标题（NOT NULL DEFAULT ''）。"""
+    """Title empty-text boundary: a first prompt block that is pure resource_link -> empty title (NOT NULL DEFAULT '')."""
     async with running_podium(fake_config(podium_config)) as pod:
         body = create_body(text=None, prompt=[{"type": "resource_link", "uri": "file:///x.pdf"}])
         async with (
@@ -148,7 +154,7 @@ async def test_create_session_empty_title_boundary(podium_config) -> None:
 
 @pytest.mark.asyncio
 async def test_list_and_get_session(podium_config) -> None:
-    """列表分页（{items,total}）；详情含 active_turn（无在途 null / 有在途快照）。"""
+    """List paging ({items,total}); detail includes active_turn (null when idle / snapshot when busy)."""
     async with running_podium(fake_config(podium_config)) as pod:
         sid_a = await make_session(pod.store)
         sid_b = await make_session(pod.store)
@@ -160,13 +166,13 @@ async def test_list_and_get_session(podium_config) -> None:
             body = await resp.json()
             assert body["total"] == 2
             assert len(body["items"]) == 1
-            assert body["items"][0]["session_id"] == sid_b  # 插入倒序
+            assert body["items"][0]["session_id"] == sid_b  # reverse insertion order
             async with session.get(f"{pod.base_url}/api/sessions/{sid_a}") as resp:
                 assert resp.status == 200
                 detail = await resp.json()
                 assert detail["session_id"] == sid_a
-                assert detail["active_turn"] is None  # 无在途
-            # 有在途：开一个在途 turn 后详情能看到快照
+                assert detail["active_turn"] is None  # idle
+            # With an active turn: the detail shows the snapshot
             ctx = await pod.turn_manager.open_turn(
                 session_id=sid_a,
                 provider="fake",
@@ -176,19 +182,19 @@ async def test_list_and_get_session(podium_config) -> None:
             async with session.get(f"{pod.base_url}/api/sessions/{sid_a}") as resp:
                 detail = await resp.json()
                 assert detail["active_turn"]["turn_id"] == ctx.turn_id
-            # 查无 → 404
+            # Missing -> 404
             async with session.get(f"{pod.base_url}/api/sessions/cs_ghost") as resp:
                 assert resp.status == 404
 
 
 @pytest.mark.asyncio
 async def test_delete_session_cascade(podium_config) -> None:
-    """删除：无在途 204 且级联清空；查无 404；删除后再追加 → 404。"""
+    """Delete: 204 with cascade cleanup when idle; 404 when missing; appending after deletion -> 404."""
     from conftest import wait_turn_terminal
 
     async with running_podium(fake_config(podium_config)) as pod:
         session_id = await make_session(pod.store, default_workdir=WORKDIR)
-        # 造全套关联数据：turn（已终态）/ 消息 / 工具调用 / 事件 / binding
+        # Build the full set of related data: turn (terminal) / messages / tool calls / events / binding
         ctx = await pod.turn_manager.publish_turn(
             session_id=session_id,
             provider="fake",
@@ -206,7 +212,7 @@ async def test_delete_session_cascade(podium_config) -> None:
             content_text="done",
             started_at="2026-10-16T00:00:00.000Z",
         )
-        await pod.store._conn.execute(  # noqa: SLF001 - 测试直接造工具调用行
+        await pod.store._conn.execute(  # noqa: SLF001 - the test inserts the tool_call row directly
             "INSERT INTO tool_calls(turn_id, tool_call_id, session_id) VALUES (?, ?, ?)",
             (ctx.turn_id, "t1", session_id),
         )
@@ -226,16 +232,16 @@ async def test_delete_session_cascade(podium_config) -> None:
             session.delete(f"{pod.base_url}/api/sessions/{session_id}") as resp,
         ):
             assert resp.status == 204
-            # 查无 → 404
+            # Missing -> 404
             async with session.delete(f"{pod.base_url}/api/sessions/{session_id}") as resp:
                 assert resp.status == 404
-            # 删除后再向该 session_id 追加 → 404
+            # Appending to the deleted session_id -> 404
             async with session.post(
                 f"{pod.base_url}/api/sessions/{session_id}/turns",
                 json={"text": "hi"},
             ) as resp:
                 assert resp.status == 404
-        # 级联清空：会话 / turn / 消息 / 工具调用 / 事件 / binding 全部无痕
+        # Cascade cleanup: sessions / turns / messages / tool calls / events / bindings all gone without a trace
         assert await pod.store.get_session(session_id) is None
         assert await pod.store.get_turn(ctx.turn_id) is None
         assert (await pod.store.list_messages_by_turn(ctx.turn_id, 50, 0))[0] == []
@@ -246,8 +252,8 @@ async def test_delete_session_cascade(podium_config) -> None:
 
 @pytest.mark.asyncio
 async def test_delete_session_with_active_turn_409(podium_config) -> None:
-    """有在途 turn → 409 session_busy（先取消再删）；取消后可删。"""
-    import signal  # noqa: F401 - fake baton 需要响应 SIGTERM
+    """With an active turn -> 409 session_busy (cancel first, then delete); deletable after cancellation."""
+    import signal  # noqa: F401 - the fake baton needs to respond to SIGTERM
 
     os.environ["FAKE_SLEEP"] = "30"
     config = fake_config(podium_config)
@@ -266,7 +272,7 @@ async def test_delete_session_with_active_turn_409(podium_config) -> None:
             ):
                 assert resp.status == 409
                 assert (await resp.json())["error"]["code"] == "session_busy"
-            # 取消（SIGTERM 兜底）→ 终态 → 可删
+            # Cancel (SIGTERM fallback) -> terminal -> deletable
             async with (
                 aiohttp.ClientSession() as session,
                 session.post(
@@ -288,8 +294,9 @@ async def test_delete_session_with_active_turn_409(podium_config) -> None:
 
 @pytest.mark.asyncio
 async def test_concurrent_delete_and_append_mutually_exclusive(podium_config) -> None:
-    """并发删除 / 追加（D13）：严格串行——删除先完成（POST 404）或
-    追加先完成（DELETE 409），不出现孤儿 turn 或部分表残留。"""
+    """Concurrent delete / append (D13): strictly serialized — either the delete finishes
+    first (POST 404) or the append finishes first (DELETE 409); no orphan turns or
+    partial table leftovers."""
     os.environ["FAKE_SLEEP"] = "30"
     config = fake_config(podium_config)
     try:
@@ -315,14 +322,14 @@ async def test_concurrent_delete_and_append_mutually_exclusive(podium_config) ->
                     return resp.status, body.get("turn_id")
 
             delete_status, (append_status, turn_id) = await asyncio.gather(do_delete(), do_append())
-            # 合法组合：删先（204 + 404）或追先（202 + 409）
+            # Legal combinations: delete first (204 + 404) or append first (202 + 409)
             assert (delete_status, append_status) in ((204, 404), (409, 202))
             if delete_status == 204:
-                # 删除先完成：无孤儿（turn / 消息无残留）
+                # Delete finished first: no orphans (no turn / message leftovers)
                 assert await pod.store.get_turn(turn_id) is None
                 assert (await pod.store.list_messages_by_turn(turn_id, 50, 0))[0] == []
             else:
-                # 追加先完成：在途 turn 完整存在，删除被 409 拦下
+                # Append finished first: the active turn exists intact, the delete was blocked by 409
                 row = await pod.store.get_turn(turn_id)
                 assert row is not None and row["session_id"] == session_id
                 assert pod.turn_manager.active_turn_by_id(turn_id) is not None
@@ -332,8 +339,9 @@ async def test_concurrent_delete_and_append_mutually_exclusive(podium_config) ->
 
 @pytest.mark.asyncio
 async def test_rename_session_ok(podium_config) -> None:
-    """重命名：200 返回详情同构对象（含 active_turn / queued_count）；标题存去空白后的值；
-    updated_at 不刷新（口径：最近任务活动时间，重命名不算任务活动）；详情 / 列表一致。"""
+    """Rename: 200 returns the detail-shaped object (including active_turn / queued_count); the title
+    is stored whitespace-trimmed; updated_at is not refreshed (by definition: the most recent task
+    activity time; a rename is not task activity); detail / listing consistent."""
     async with running_podium(fake_config(podium_config)) as pod:
         sid = await make_session(pod.store)
         before = await pod.store.get_session(sid)
@@ -348,7 +356,7 @@ async def test_rename_session_ok(podium_config) -> None:
             assert body["updated_at"] == before["updated_at"]
             assert body["active_turn"] is None
             assert body["queued_count"] == 0
-            # 详情一致
+            # Detail consistent
             async with session.get(f"{pod.base_url}/api/sessions/{sid}") as resp:
                 assert resp.status == 200
                 detail = await resp.json()
@@ -356,7 +364,7 @@ async def test_rename_session_ok(podium_config) -> None:
             assert detail["updated_at"] == before["updated_at"]
             assert detail["active_turn"] is None
             assert detail["queued_count"] == 0
-            # 列表一致
+            # Listing consistent
             async with session.get(f"{pod.base_url}/api/sessions") as resp:
                 assert resp.status == 200
                 listed = await resp.json()
@@ -367,7 +375,7 @@ async def test_rename_session_ok(podium_config) -> None:
 
 @pytest.mark.asyncio
 async def test_rename_session_validation_400(podium_config) -> None:
-    """重命名 400 矩阵：title 缺省 / 非字符串 / 去空白后为空 / 超长（>100）；请求体非 JSON。"""
+    """Rename 400 matrix: title missing / non-string / empty after trimming / too long (>100); non-JSON body."""
     async with running_podium(fake_config(podium_config)) as pod:
         sid = await make_session(pod.store)
         original = (await pod.store.get_session(sid))["title"]
@@ -381,13 +389,13 @@ async def test_rename_session_validation_400(podium_config) -> None:
                     assert error["code"] == "bad_request"
             async with session.patch(f"{pod.base_url}/api/sessions/{sid}", data="not-json") as resp:
                 assert resp.status == 400
-        # 全部失败：标题未被改动
+        # All failures: the title was not changed
         assert (await pod.store.get_session(sid))["title"] == original
 
 
 @pytest.mark.asyncio
 async def test_rename_session_not_found_404(podium_config) -> None:
-    """重命名查无会话 → 404 not_found；已有会话不受影响。"""
+    """Rename with a missing session -> 404 not_found; existing sessions are unaffected."""
     async with running_podium(fake_config(podium_config)) as pod:
         sid = await make_session(pod.store)
         async with (
@@ -404,8 +412,8 @@ async def test_rename_session_not_found_404(podium_config) -> None:
 
 @pytest.mark.asyncio
 async def test_rename_session_created_via_api(podium_config) -> None:
-    """经 API 创建的会话（标题按首条 prompt 前 50 字符派生）重命名后，
-    创建派生规则不受影响，重命名覆盖派生标题。"""
+    """A session created via the API (title derived from the first 50 characters of the first prompt) keeps its
+    derivation rule unaffected after a rename; the rename overrides the derived title."""
     from conftest import wait_turn_terminal
 
     async with running_podium(fake_config(podium_config)) as pod:

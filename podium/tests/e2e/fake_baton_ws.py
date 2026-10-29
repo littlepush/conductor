@@ -59,15 +59,15 @@ PROTOCOL_VERSION = 1
 
 
 class CancelledByServer(Exception):
-    """收到 cancel_turn 命令（已发 turn_finished(cancelled)）。"""
+    """A cancel_turn command was received (turn_finished(cancelled) already sent)."""
 
 
 class AttachRejected(Exception):
-    """attach 被拒（服务端回了非 attach_ack 的帧）。"""
+    """The attach was rejected (the server replied with a frame other than attach_ack)."""
 
 
 def load_round(conversation: str, script_dir: str) -> dict:
-    """读槽位脚本的下一轮（计数持久化；缺省 = 单轮「默认输出」）。"""
+    """Read the next round of the slot script (the count is persisted; default = a single round of "默认输出")."""
     name = conversation or "main"
     script_path = os.path.join(script_dir, f"{name}.json")
     count_path = os.path.join(script_dir, f"{name}.count")
@@ -107,11 +107,12 @@ def make_event(
 
 
 async def emit_round(ws, round_spec: dict, args: argparse.Namespace, instance: str) -> None:
-    """发一轮 assistant 消息 + turn_finished。
+    """Send one round of assistant messages + turn_finished.
 
-    message_id_prefix（可选脚本字段）：固定 message_id 前缀——用于 e2e 真实
-    复现「编排 turn 内不同 job 的 message_id 相同」场景（schema v3 前会被
-    去重唯一索引误判冲突）。缺省 = 实例级随机前缀（互不相同）。
+    message_id_prefix (optional script field): a fixed message_id prefix — used by e2e to
+    faithfully reproduce the "different jobs of one orchestrated turn share the same message_id" scenario
+    (before schema v3 it was misjudged as a conflict by the dedup unique index). Default = a per-instance
+    random prefix (all distinct).
     """
     prefix = round_spec.get("message_id_prefix", f"m_{instance}_")
     for index, text in enumerate(round_spec.get("texts", [])):
@@ -152,8 +153,8 @@ async def emit_round(ws, round_spec: dict, args: argparse.Namespace, instance: s
 async def sleep_or_cancel(
     ws, seconds: float, args: argparse.Namespace, instance: str, cancelled: asyncio.Event
 ) -> None:
-    """睡眠等待；期间收到 cancel_turn 或 SIGTERM → 立即 cancelled 收尾并抛
-    标记异常。"""
+    """Sleep and wait; if a cancel_turn or SIGTERM arrives during the wait, wrap up as cancelled immediately and
+    raise the marker exception."""
     remaining = seconds
     while remaining > 0:
         if cancelled.is_set():
@@ -173,7 +174,7 @@ async def sleep_or_cancel(
 
 
 def record_resolve(frame: dict, conversation: str) -> None:
-    """把收到的决定命令记到盘（测试据此确认决定已送达）。"""
+    """Record the received decision command to disk (the tests use this to confirm the decision was delivered)."""
     directory = os.environ.get("ORCH_RESOLVE_DIR")
     if not directory:
         return
@@ -187,7 +188,7 @@ def record_resolve(frame: dict, conversation: str) -> None:
 
 
 def record_disconnected(conversation: str) -> None:
-    """记下「WS 已断开」（测试据此在断线期间提交答案）。"""
+    """Record "WS disconnected" (the tests use this to submit the answer while the connection is down)."""
     directory = os.environ.get("ORCH_RESOLVE_DIR")
     if not directory:
         return
@@ -201,7 +202,7 @@ def record_disconnected(conversation: str) -> None:
 
 
 def save_prompt(frame: dict, conversation: str) -> None:
-    """把收到的 prompt 块写到文件（C6 e2e 的桥接 / 等价断言用）。"""
+    """Write the received prompt blocks to a file (for the C6 e2e bridging / equivalence assertions)."""
     prompt_dir = os.environ.get("ORCH_PROMPT_DIR")
     if not prompt_dir:
         return
@@ -215,7 +216,7 @@ def save_prompt(frame: dict, conversation: str) -> None:
 
 
 async def next_command(ws, timeout: float) -> dict | None:
-    """等下一条命令帧（超时 / 非文本帧返回 None）。"""
+    """Wait for the next command frame (return None on timeout or a non-text frame)."""
     try:
         msg = await asyncio.wait_for(ws.receive(), timeout=timeout)
     except TimeoutError:
@@ -230,7 +231,7 @@ async def next_command(ws, timeout: float) -> dict | None:
 
 
 async def open_session(session, args, instance: str, conversation: str):
-    """连上 podium 的内部通道并完成 attach（首连与重连走同一条路）。"""
+    """Connect to podium's internal channel and complete the attach (the first connection and reconnects take the same path)."""
     headers = {"Authorization": f"Bearer {os.environ.get('BATON_AUTH_TOKEN', '')}"}
     ws = await session.ws_connect(f"{args.server_url.rstrip('/')}/ws/baton", headers=headers)
     await ws.send_str(
@@ -263,10 +264,10 @@ async def open_session(session, args, instance: str, conversation: str):
 
 
 async def wait_prompt(ws, args, instance: str, conversation: str) -> tuple[bool, dict | None]:
-    """等 prompt 命令。返回 (是否正常, 期间收到的决定命令帧)。
+    """Wait for the prompt command. Returns (whether it went well, the decision command frames received meanwhile).
 
-    期间可能先收到 human_request_resolve——重连时服务端在 attach 之后会
-    补发还没送达的人工回答，那条命令不能丢，原样带回给调用方。
+    A human_request_resolve may arrive first — on a reconnect the server redelivers the human answers not yet
+    delivered after the attach; that command must not be lost and is brought back to the caller as-is.
     """
     pending: dict | None = None
     while True:
@@ -287,7 +288,7 @@ async def wait_prompt(ws, args, instance: str, conversation: str) -> tuple[bool,
 async def wait_for_cancel(
     ws, seconds: float, args: argparse.Namespace, instance: str, cancelled: asyncio.Event
 ) -> bool:
-    """等 cancel_turn 命令（最多 seconds 秒）。返回 True = 收到取消。"""
+    """Wait for the cancel_turn command (up to seconds). Returns True = the cancel was received."""
     remaining = seconds
     while remaining > 0:
         if cancelled.is_set():
@@ -310,7 +311,7 @@ async def wait_for_cancel(
 async def send_human_request(
     ws, request: dict, round_spec: dict, args: argparse.Namespace, instance: str
 ) -> str:
-    """发人工请求事件（返回事件标识，重发时用同一个标识）。"""
+    """Send a human-request event (returns the event id; reuse the same id when resending)."""
     event_id = uuid.uuid4().hex
     await ws.send_str(
         json.dumps(
@@ -324,8 +325,8 @@ async def send_human_request(
             )
         )
     )
-    # 连续多次提问（脚本字段 human_request_repeat）：每一条的请求标识
-    # 不同（否则会被当成断线重连重发的同一条）
+    # Repeated questions in a row (script field human_request_repeat): each one gets a different request id
+    # (otherwise it would be treated as the same request resent after a reconnect)
     for index in range(1, int(round_spec.get("human_request_repeat", 1))):
         repeated = dict(request)
         repeated["request_id"] = f"{request.get('request_id', 'hr_1')}_{index + 1}"
@@ -351,10 +352,10 @@ async def wait_decision(
     cancelled: asyncio.Event,
     pending: dict | None = None,
 ) -> bool:
-    """等 server 的决定命令。
+    """Wait for the server's decision command.
 
-    返回 True = 本轮以取消收尾（进程随即退出）；False = 正常继续（按 texts
-    收尾）。pending 是重连期间已经收到的决定命令（有就直接用）。
+    Returns True = this round wraps up as cancelled (the process then exits); False = continue normally (wrap up
+    per texts). pending holds the decision commands already received during the reconnect (use them directly if any).
     """
     if pending is not None:
         record_resolve(pending, args.conversation or "main")
@@ -381,7 +382,7 @@ async def wait_decision(
             wait = float(round_spec.get("human_request_wait", 0))
             if wait <= 0:
                 return False
-            # 决定已送达但 agent 迟迟不收尾：等取消（模拟真实等待窗口）
+            # The decision was delivered but the agent never wraps up: wait for the cancel (simulating the real waiting window)
             return await wait_for_cancel(ws, wait, args, instance, cancelled)
         if cmd == "cancel_turn":
             await emit_round(ws, {"texts": [], "stop_reason": "cancelled"}, args, instance)
@@ -399,12 +400,12 @@ async def run(args: argparse.Namespace) -> int:
         return int(round_spec["exit_code"])
 
     instance = f"fake-orch-{uuid.uuid4().hex[:8]}"
-    # SIGTERM（步骤级 / turn 级超时、取消时服务端发的信号）按真实 baton 的
-    # 做法处理：转成取消通知，以 turn_finished(cancelled) 收尾并正常退出
+    # A SIGTERM (the signal the server sends on step-level / turn-level timeouts and cancels) is handled the way a
+    # real baton handles it: turn it into a cancel notification, wrap up with turn_finished(cancelled), and exit normally
     cancelled = asyncio.Event()
     loop = asyncio.get_running_loop()
     for sig in (signal.SIGTERM, signal.SIGINT):
-        # 有的平台不支持信号处理（NotImplementedError）——不影响主流程
+        # Some platforms do not support signal handling (NotImplementedError) — does not affect the main flow
         with contextlib.suppress(NotImplementedError, RuntimeError):
             loop.add_signal_handler(sig, cancelled.set)
     async with aiohttp.ClientSession() as session:
@@ -413,8 +414,8 @@ async def run(args: argparse.Namespace) -> int:
         except AttachRejected:
             return 3
         try:
-            # 等 prompt 命令（server 在 session_started 后下发）；此前的
-            # cancel_turn 也按取消收尾
+            # Wait for the prompt command (the server sends it after session_started); a cancel_turn received
+            # before that also wraps up as cancelled
             ok, _ = await wait_prompt(ws, args, instance, conversation)
             if not ok:
                 return 0
@@ -424,18 +425,18 @@ async def run(args: argparse.Namespace) -> int:
                 )
                 request = round_spec.get("human_request")
                 if request:
-                    # agent 发起人工请求：发事件 → 等决定 → （按脚本）收尾
+                    # The agent initiates a human request: send the event -> wait for the decision -> wrap up (per the script)
                     event_id = await send_human_request(ws, request, round_spec, args, instance)
                     if round_spec.get("human_request_self_finish"):
-                        # agent 等不及，自己收尾：不等决定，直接发本轮的最终
-                        # 消息与 turn_finished（迟到的决定由 baton 幂等回拒）
+                        # The agent cannot wait and wraps up by itself: without waiting for the decision, send this
+                        # round's final message and turn_finished (a late-arriving decision is rejected idempotently by baton)
                         await emit_round(ws, round_spec, args, instance)
                         return 0
                     pending = None
                     disconnect_wait = float(round_spec.get("human_request_disconnect_wait") or 0)
                     if disconnect_wait > 0:
-                        # 模拟 WS 断开：关掉连接，等一会儿连回来并重发同一条
-                        # 请求（同一事件标识）——服务端按重连规则处理
+                        # Simulate a WS disconnect: close the connection, wait a moment, reconnect and resend the same
+                        # request (with the same event id) — the server handles it per the reconnect rules
                         await ws.close()
                         record_disconnected(conversation)
                         await asyncio.sleep(disconnect_wait)

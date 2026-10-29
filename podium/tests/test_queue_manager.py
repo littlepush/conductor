@@ -1,14 +1,20 @@
-"""排队队列调度核心测试（设计文档 §4 / §8.1 Q3）。
+"""Queue scheduling core tests (design doc §4 / §8.1 Q3).
 
-覆盖：忙时入队（行落库、turns 表无新行、enqueue 帧）、排空（队首出队、
-简单与编排两条终态钩子路径）、FIFO 不变量（空闲 + 队列非空的竞态分支）、
-抢占（run_now 优先标记 / 后点优先 / 幂等 / 撤销优先项回落队首 / 失效标记
-自动清除）、出队失败（create_failed_turn 显式构造 + 继续下一项）、启动
-排空（含 D14 恢复后场景）、级联删除清排队行与优先标记、queue 帧顺序。
+Coverage: enqueueing when busy (row persisted, no new turn row, enqueue
+frame), draining (head dequeues, both terminal-hook paths for single and
+orchestrated turns), the FIFO invariant (the race branch of idle + non-empty
+queue), preemption (run_now preferred flag / the later click wins / idempotency
+/ withdrawing the preferred item falls back to the head / stale flags cleared
+automatically), dequeue failure (create_failed_turn constructs explicitly +
+the queue advances to the next item), startup drain (including after D14
+recovery), cascade delete clearing queued rows and the preferred flag, and
+queue frame ordering.
 
-「会话忙」的伪造方式：直接用无锁内核 _open_turn_locked 登记一个没有进程、
-没有执行任务的在途上下文——会话被占用（get_active_turn 命中）但没有任何
-异步行为，终态由测试显式调 _finalize 触发，完全确定性、不依赖睡眠时序。
+How "session busy" is faked: _open_turn_locked is called directly to register
+an in-flight context with no process and no running task — the session is
+occupied (get_active_turn hits) but nothing asynchronous happens, and the
+terminal state is triggered explicitly by the test calling _finalize: fully
+deterministic, no dependence on sleep timing.
 """
 
 from __future__ import annotations
@@ -30,12 +36,12 @@ FAKE_BATON = __import__("pathlib").Path(__file__).parent / "fake_baton.py"
 
 
 def fake_config(podium_config):
-    """baton_exec 指向受控脚本（默认立即退出 0）。"""
+    """baton_exec points at the controlled script (exits 0 immediately by default)."""
     return replace(podium_config, baton_exec=str(FAKE_BATON))
 
 
 def subscribe(pod, session_id: str) -> Subscriber:
-    """订阅会话作用域，收集全部下行帧（queue / turn 帧顺序断言用）。"""
+    """Subscribe at session scope and collect all downlink frames (for queue / turn frame order assertions)."""
     sub: Subscriber = Subscriber(maxsize=500, on_overflow=lambda: None)
     pod.bus.subscribe(subscriber=sub, session_id=session_id, sub_id=f"test-{session_id}")
     return sub
@@ -49,7 +55,7 @@ def drain_frames(sub: Subscriber) -> list[dict]:
 
 
 async def eventually(check, timeout: float = 10.0):
-    """轮询等待 check() 为真并返回其值（超时断言失败）。"""
+    """Poll until check() is truthy and return its value (assertion failure on timeout)."""
     loop = asyncio.get_running_loop()
     deadline = loop.time() + timeout
     while True:
@@ -57,13 +63,13 @@ async def eventually(check, timeout: float = 10.0):
         if result:
             return result
         if loop.time() > deadline:
-            raise AssertionError("条件在期限内未满足")
+            raise AssertionError("condition not met within the deadline")
         await asyncio.sleep(0.05)
 
 
 async def make_busy(pod, session_id: str, text: str = "A"):
-    """伪造会话忙：登记一个无进程无任务的在途上下文（终态由测试显式触发）。"""
-    return await pod.turn_manager._open_turn_locked(  # noqa: SLF001 - 测试伪造在途
+    """Fake a busy session: register an in-flight context with no process and no task (the terminal state is triggered explicitly by the test)."""
+    return await pod.turn_manager._open_turn_locked(  # noqa: SLF001 - faking an in-flight turn for the test
         session_id=session_id,
         provider="fake",
         workdir="/tmp/x",
@@ -73,7 +79,7 @@ async def make_busy(pod, session_id: str, text: str = "A"):
 
 
 async def insert_queued(pod, session_id: str, text: str, **overrides) -> str:
-    """直接经 store 插入一条排队行（返回 queue_id）。"""
+    """Insert a queued row directly through the store (returns the queue_id)."""
     queue_id = overrides.pop("queue_id", new_queue_id())
     await pod.store.insert_queued_task(
         queue_id=queue_id,
@@ -99,12 +105,12 @@ async def publish_or_enqueue(pod, session_id: str, text: str):
     )
 
 
-# ---- 忙时入队 ----
+# ---- Enqueue when busy ----
 
 
 @pytest.mark.asyncio
 async def test_busy_publish_enqueues(podium_config) -> None:
-    """忙时 publish_or_enqueue：返回入队结果、行落库、turns 表无新行、enqueue 帧。"""
+    """publish_or_enqueue when busy: returns the enqueue result, the row is persisted, no new turn row, enqueue frame."""
     async with running_podium(fake_config(podium_config)) as pod:
         sid = await make_session(pod.store)
         sub = subscribe(pod, sid)
@@ -118,17 +124,17 @@ async def test_busy_publish_enqueues(podium_config) -> None:
         assert row["provider"] == "fake"
         assert row["workdir"] == "/tmp/x"
         assert json.loads(row["prompt_json"]) == [{"type": "text", "text": "任务B"}]
-        # 排队行不是 turn：turns 表只有 A 一行
+        # A queued row is not a turn: the turns table has only A
         _, total = await pod.store.list_turns(sid, 50, 0)
         assert total == 1
-        # enqueue 帧广播（item 含完整 prompt 块）
+        # The enqueue frame is broadcast (the item carries the full prompt blocks)
         frames = drain_frames(sub)
         enqueue = [f for f in frames if f.get("frame") == "queue" and f["action"] == "enqueue"]
         assert len(enqueue) == 1
         assert enqueue[0]["item"]["prompt"] == [{"type": "text", "text": "任务B"}]
         assert enqueue[0]["queued_count"] == 1
 
-        # A 终态 → 钩子排空 → B 自动开始执行
+        # A terminal -> the hook drains -> B starts automatically
         await pod.turn_manager._finalize(ctx_a, status="cancelled")  # noqa: SLF001
         turns, total = await eventually(lambda: _two_turns(pod, sid))
         assert total == 2
@@ -136,8 +142,11 @@ async def test_busy_publish_enqueues(podium_config) -> None:
             t for t in turns if t["prompt_json"] == '[{"type": "text", "text": "任务B"}]'
         )
         row_b = await wait_turn_terminal(pod.store, turn_b_row["turn_id"])
-        assert row_b["status"] in ("completed", "incomplete")  # 受控 baton 无握手 → 可能 incomplete
-        # 队列已清空
+        assert row_b["status"] in (
+            "completed",
+            "incomplete",
+        )  # no handshake from the controlled baton -> possibly incomplete
+        # The queue is drained
         assert await pod.store.count_queued_tasks(sid) == 0
 
 
@@ -146,12 +155,12 @@ async def _two_turns(pod, session_id: str):
     return (turns, 2) if total == 2 else (None, total)
 
 
-# ---- 排空：队首出队、其余保留 ----
+# ---- Drain: head dequeues, the rest stay in order ----
 
 
 @pytest.mark.asyncio
 async def test_drain_dequeues_head_keeps_rest_in_order(podium_config) -> None:
-    """队列 [B, C]：A 终态后 B 先出队执行，C 等 B 终态后再执行（FIFO）。"""
+    """Queue [B, C]: after A goes terminal, B dequeues and runs first, and C waits until B is terminal (FIFO)."""
     async with running_podium(fake_config(podium_config)) as pod:
         sid = await make_session(pod.store)
         ctx_a = await make_busy(pod, sid, "A")
@@ -160,25 +169,25 @@ async def test_drain_dequeues_head_keeps_rest_in_order(podium_config) -> None:
         assert await pod.store.count_queued_tasks(sid) == 2
 
         await pod.turn_manager._finalize(ctx_a, status="cancelled")  # noqa: SLF001
-        # B 先出队（队列剩 C 一行）
+        # B dequeues first (one row left: C)
         row_b = await eventually(lambda: find_turn_by_prompt(pod.store, sid, "任务B"))
         assert await pod.store.count_queued_tasks(sid) == 1
         await wait_turn_terminal(pod.store, row_b["turn_id"])
-        # B 终态 → C 出队
+        # B terminal -> C dequeues
         row_c = await eventually(lambda: find_turn_by_prompt(pod.store, sid, "任务C"))
         await wait_turn_terminal(pod.store, row_c["turn_id"])
         assert await pod.store.count_queued_tasks(sid) == 0
-        # FIFO：B 的创建时刻早于 C
+        # FIFO: B was created before C
         assert row_b["created_at"] <= row_c["created_at"]
 
 
-# ---- 两条终态路径都触发钩子 ----
+# ---- Both terminal paths trigger the hook ----
 
 
 @pytest.mark.asyncio
 async def test_orchestrated_finalize_triggers_drain(podium_config) -> None:
-    """编排 turn 终态（Engine._finalize_turn）同样排空队列：预置的排队编排
-    任务在编排 turn 终态后自动出队并以模板快照执行。"""
+    """An orchestrated turn going terminal (Engine._finalize_turn) also drains the queue: the preset queued
+    orchestrated task dequeues automatically after the orchestrated turn ends and executes with its template snapshot."""
     async with running_podium(podium_config) as pod:
         sid = await make_session(pod.store)
         body = dict(TEMPLATE, name="queued-orch")
@@ -197,7 +206,7 @@ async def test_orchestrated_finalize_triggers_drain(podium_config) -> None:
             template_version=2,
             template_json=json.dumps(body, ensure_ascii=False),
         )
-        install_runner(pod, {"a": "OUT", "b": "完成"})  # noqa: SLF001 - 测试布线
+        install_runner(pod, {"a": "OUT", "b": "完成"})  # noqa: SLF001 - test wiring
         template_row = await pod.store.get_template("queued-orch")
         ctx = await pod.turn_manager.publish_orchestrated_turn(
             session_id=sid,
@@ -213,42 +222,42 @@ async def test_orchestrated_finalize_triggers_drain(podium_config) -> None:
         assert queued_turn["template_version"] == 2
         row = await wait_turn_terminal(pod.store, queued_turn["turn_id"])
         assert row["status"] == "completed"
-        # 队列清空
+        # The queue is drained
         assert await pod.store.count_queued_tasks(sid) == 0
 
 
-# ---- FIFO 不变量：空闲 + 队列非空 → 后来者入队、队首启动 ----
+# ---- FIFO invariant: idle + non-empty queue -> newcomers enqueue, the head starts ----
 
 
 @pytest.mark.asyncio
 async def test_publish_when_idle_but_queue_nonempty_keeps_fifo(podium_config) -> None:
-    """空闲但队列非空时发布：新输入排到队尾，队首立刻开始（竞态分支）。"""
+    """Publishing while idle but with a non-empty queue: the new input goes to the tail and the head starts immediately (race branch)."""
     async with running_podium(fake_config(podium_config)) as pod:
         sid = await make_session(pod.store)
         await insert_queued(pod, sid, "排队的B")
 
         result = await publish_or_enqueue(pod, sid, "后来的C")
         assert isinstance(result, PublishEnqueued)
-        # 队首 B 立即开始执行
+        # The head B starts immediately
         row_b = await eventually(lambda: find_turn_by_prompt(pod.store, sid, "排队的B"))
         assert row_b["status"] in ("pending", "running")
-        # C 留在队列（唯一一行）
+        # C stays in the queue (the only row)
         rows = await pod.store.list_queued_tasks(sid)
         assert len(rows) == 1
         assert json.loads(rows[0]["prompt_json"]) == [{"type": "text", "text": "后来的C"}]
         await wait_turn_terminal(pod.store, row_b["turn_id"])
-        # B 终态 → C 出队执行
+        # B terminal -> C dequeues and runs
         row_c = await eventually(lambda: find_turn_by_prompt(pod.store, sid, "后来的C"))
         await wait_turn_terminal(pod.store, row_c["turn_id"])
 
 
-# ---- 抢占（run_now） ----
+# ---- Preemption (run_now) ----
 
 
 @pytest.mark.asyncio
 async def test_run_now_preempts_and_preferred_dequeues_first(podium_config) -> None:
-    """忙时 run_now：优先标记置位 + 当前 turn 收到取消；当前 turn 终态后
-    优先项（非队首）出队，出队后标记立即清除。"""
+    """run_now while busy: the preferred flag is set and the current turn receives a cancel; after the current
+    turn ends, the preferred item (not the head) dequeues, and the flag is cleared immediately after dequeuing."""
     async with running_podium(fake_config(podium_config)) as pod:
         sid = await make_session(pod.store)
         ctx_a = await make_busy(pod, sid, "A")
@@ -259,19 +268,19 @@ async def test_run_now_preempts_and_preferred_dequeues_first(podium_config) -> N
         assert result["status"] == "preempting"
         assert result["preempting_turn_id"] == ctx_a.turn_id
         assert pod.turn_manager.queue_manager.preferred_next(sid) == queue_y.queue_id
-        # 重复 run_now 同一项：幂等（标记不变）
+        # run_now on the same item again: idempotent (the flag is unchanged)
         again = await pod.turn_manager.queue_manager.run_now(sid, queue_y.queue_id)
         assert again["status"] == "preempting"
         assert pod.turn_manager.queue_manager.preferred_next(sid) == queue_y.queue_id
 
-        # A 终态 → 优先项 Y（非队首 X）出队
+        # A terminal -> the preferred item Y (not the head X) dequeues
         await pod.turn_manager._finalize(ctx_a, status="cancelled")  # noqa: SLF001
         row_y = await eventually(lambda: find_turn_by_prompt(pod.store, sid, "任务Y"))
-        # 出队后标记立即清除
+        # The flag is cleared immediately after dequeuing
         assert pod.turn_manager.queue_manager.preferred_next(sid) is None
-        assert await pod.store.count_queued_tasks(sid) == 1  # X 还在队列
+        assert await pod.store.count_queued_tasks(sid) == 1  # X is still in the queue
         await wait_turn_terminal(pod.store, row_y["turn_id"])
-        # Y 终态 → X 出队
+        # Y terminal -> X dequeues
         row_x = await eventually(lambda: find_turn_by_prompt(pod.store, sid, "任务X"))
         await wait_turn_terminal(pod.store, row_x["turn_id"])
         assert await pod.store.count_queued_tasks(sid) == 0
@@ -279,7 +288,7 @@ async def test_run_now_preempts_and_preferred_dequeues_first(podium_config) -> N
 
 @pytest.mark.asyncio
 async def test_run_now_later_click_wins(podium_config) -> None:
-    """对不同项连续 run_now：后点优先（标记被覆盖，前一项退回普通排队）。"""
+    """Consecutive run_now on different items: the later click wins (the flag is overwritten, the former item falls back to normal queueing)."""
     async with running_podium(fake_config(podium_config)) as pod:
         sid = await make_session(pod.store)
         await make_busy(pod, sid, "A")
@@ -290,13 +299,13 @@ async def test_run_now_later_click_wins(podium_config) -> None:
         assert qm.preferred_next(sid) == queue_x.queue_id
         await qm.run_now(sid, queue_y.queue_id)
         assert qm.preferred_next(sid) == queue_y.queue_id
-        # 两行都还在队列（排队行保留到真正出队）
+        # Both rows are still in the queue (queued rows stay until actually dequeued)
         assert await pod.store.count_queued_tasks(sid) == 2
 
 
 @pytest.mark.asyncio
 async def test_withdraw_preferred_falls_back_to_head(podium_config) -> None:
-    """撤销优先项：标记清除，排空回落队首。"""
+    """Withdrawing the preferred item: the flag is cleared, and draining falls back to the head."""
     async with running_podium(fake_config(podium_config)) as pod:
         sid = await make_session(pod.store)
         ctx_a = await make_busy(pod, sid, "A")
@@ -313,19 +322,19 @@ async def test_withdraw_preferred_falls_back_to_head(podium_config) -> None:
         await pod.turn_manager._finalize(ctx_a, status="cancelled")  # noqa: SLF001
         row_x = await eventually(lambda: find_turn_by_prompt(pod.store, sid, "任务X"))
         await wait_turn_terminal(pod.store, row_x["turn_id"])
-        # 队列里没有 Y 的任何痕迹
+        # No trace of Y anywhere in the queue
         assert await find_turn_by_prompt(pod.store, sid, "任务Y") is None
 
 
 @pytest.mark.asyncio
 async def test_stale_preferred_mark_falls_back_to_head(podium_config) -> None:
-    """标记指向已不存在的行：排空时自动清除并回落队首。"""
+    """A flag pointing at a row that no longer exists: cleared automatically during draining, falling back to the head."""
     async with running_podium(fake_config(podium_config)) as pod:
         sid = await make_session(pod.store)
         ctx_a = await make_busy(pod, sid, "A")
         await publish_or_enqueue(pod, sid, "任务X")
         qm = pod.turn_manager.queue_manager
-        qm._preferred_next[sid] = "qu_not_exists"  # noqa: SLF001 - 构造失效标记
+        qm._preferred_next[sid] = "qu_not_exists"  # noqa: SLF001 - build a stale flag
         await pod.turn_manager._finalize(ctx_a, status="cancelled")  # noqa: SLF001
         row_x = await eventually(lambda: find_turn_by_prompt(pod.store, sid, "任务X"))
         await wait_turn_terminal(pod.store, row_x["turn_id"])
@@ -334,29 +343,31 @@ async def test_stale_preferred_mark_falls_back_to_head(podium_config) -> None:
 
 @pytest.mark.asyncio
 async def test_run_now_not_found(podium_config) -> None:
-    """排队行查无 / 已出队 → not_found（API 层转 404）。"""
+    """A queued row missing / already dequeued -> not_found (the API layer turns it into 404)."""
     async with running_podium(fake_config(podium_config)) as pod:
         sid = await make_session(pod.store)
         qm = pod.turn_manager.queue_manager
         assert (await qm.run_now(sid, "qu_missing"))["status"] == "not_found"
         queue_x = await insert_queued(pod, sid, "任务X")
-        # 不属于该会话
+        # Belonging to another session
         other = await make_session(pod.store)
         assert (await qm.run_now(other, queue_x))["status"] == "not_found"
         assert (await qm.withdraw(other, queue_x)) is False
         assert (await qm.withdraw(sid, queue_x)) is True
-        assert (await qm.withdraw(sid, queue_x)) is False  # 已撤销，再撤落空
+        assert (
+            await qm.withdraw(sid, queue_x)
+        ) is False  # already withdrawn, withdrawing again is a no-op
 
 
-# ---- 出队失败 ----
+# ---- Dequeue failure ----
 
 
 @pytest.mark.asyncio
 async def test_dequeue_failure_creates_failed_turn_and_continues(
     podium_config, monkeypatch
 ) -> None:
-    """出队发布失败：经 create_failed_turn 显式构造 failed turn
-    （error_code=dequeue_failed + 物化 user 消息），标记已清，队列继续下一项。"""
+    """A dequeue publish failure: a failed turn is constructed explicitly via create_failed_turn
+    (error_code=dequeue_failed + a materialized user message), the flag is cleared, and the queue advances to the next item."""
     async with running_podium(fake_config(podium_config)) as pod:
         sid = await make_session(pod.store)
         sub = subscribe(pod, sid)
@@ -364,7 +375,7 @@ async def test_dequeue_failure_creates_failed_turn_and_continues(
         queue_b = await publish_or_enqueue(pod, sid, "会失败的B")
         await publish_or_enqueue(pod, sid, "任务C")
         qm = pod.turn_manager.queue_manager
-        # B 置为优先项：出队失败同样要清标记
+        # B is the preferred item: a dequeue failure must still clear the flag
         qm._preferred_next[sid] = queue_b.queue_id  # noqa: SLF001
 
         orig = qm._publish_dequeued  # noqa: SLF001
@@ -380,7 +391,7 @@ async def test_dequeue_failure_creates_failed_turn_and_continues(
 
         await pod.turn_manager._finalize(ctx_a, status="cancelled")  # noqa: SLF001
 
-        # B：failed turn + user 消息物化 + 错误码
+        # B: failed turn + materialized user message + error code
         failed = await eventually(lambda: find_turn_by_prompt(pod.store, sid, "会失败的B"))
         assert failed["status"] == "failed"
         assert failed["error_code"] == "dequeue_failed"
@@ -389,23 +400,23 @@ async def test_dequeue_failure_creates_failed_turn_and_continues(
         assert total == 1
         assert messages[0]["role"] == "user"
         assert messages[0]["content_text"] == "会失败的B"
-        # 标记已清 + 队列继续：C 正常出队执行
+        # The flag is cleared + the queue advances: C dequeues and runs normally
         assert qm.preferred_next(sid) is None
         row_c = await eventually(lambda: find_turn_by_prompt(pod.store, sid, "任务C"))
         await wait_turn_terminal(pod.store, row_c["turn_id"])
         assert await pod.store.count_queued_tasks(sid) == 0
-        # 帧：dequeue（B 的 turn_id = failed turn）+ failed turn 帧
+        # Frames: the dequeue (B's turn_id = the failed turn) + the failed turn frame
         frames = drain_frames(sub)
         dequeues = [f for f in frames if f.get("action") == "dequeue"]
         assert dequeues[0]["turn_id"] == failed["turn_id"]
 
 
-# ---- 启动排空 ----
+# ---- Startup drain ----
 
 
 @pytest.mark.asyncio
 async def test_startup_drain_runs_head_when_idle(podium_config) -> None:
-    """库内预置排队行 + 无在途：启动排空后队首自动执行。"""
+    """A queued row preset in the database with nothing in flight: startup drain runs the head automatically."""
     async with running_podium(fake_config(podium_config)) as pod:
         sid = await make_session(pod.store)
         await insert_queued(pod, sid, "排队的B")
@@ -419,10 +430,10 @@ async def test_startup_drain_runs_head_when_idle(podium_config) -> None:
 
 @pytest.mark.asyncio
 async def test_startup_drain_after_d14_recovery(podium_config) -> None:
-    """D14 恢复（非终态 turn 置 incomplete → 无在途）后排空照常。"""
+    """After D14 recovery (non-terminal turns marked incomplete -> nothing in flight), draining works as usual."""
     async with running_podium(fake_config(podium_config)) as pod:
         sid = await make_session(pod.store)
-        # 预置一条「重启前遗留」的 running turn 行与一条排队行
+        # Preset one "leftover from before the restart" running turn row and one queued row
         await pod.store.insert_turn(
             turn_id="tn_stale",
             session_id=sid,
@@ -443,12 +454,12 @@ async def test_startup_drain_after_d14_recovery(podium_config) -> None:
         await wait_turn_terminal(pod.store, row_b["turn_id"])
 
 
-# ---- 级联删除 ----
+# ---- Cascade delete ----
 
 
 @pytest.mark.asyncio
 async def test_delete_session_cascades_queue_and_preferred(podium_config) -> None:
-    """删除会话：排队行级联清掉，优先标记一并清除。"""
+    """Deleting a session: queued rows are cascade-deleted, and the preferred flag is cleared along with them."""
     async with running_podium(fake_config(podium_config)) as pod:
         sid = await make_session(pod.store)
         queue_x = await insert_queued(pod, sid, "任务X")
@@ -463,13 +474,13 @@ async def test_delete_session_cascades_queue_and_preferred(podium_config) -> Non
         assert qm.preferred_next(sid) is None
 
 
-# ---- 审阅修正：run_now 空闲路径发布失败 / 入队 provider 缺省回退 ----
+# ---- Review fixes: run_now idle-path publish failure / enqueue provider default fallback ----
 
 
 @pytest.mark.asyncio
 async def test_run_now_idle_publish_failure_returns_failed(podium_config, monkeypatch) -> None:
-    """空闲路径 run_now 发布失败：返回 failed 形态（不是失真的 pending），
-    turn 已按 dequeue_failed 收尾，队列继续推进下一项。"""
+    """An idle-path run_now publish failure: returns the failed form (not a distorted pending),
+    the turn has already wrapped up as dequeue_failed, and the queue advances to the next item."""
     async with running_podium(fake_config(podium_config)) as pod:
         sid = await make_session(pod.store)
         qm = pod.turn_manager.queue_manager
@@ -485,19 +496,19 @@ async def test_run_now_idle_publish_failure_returns_failed(podium_config, monkey
         failed = await pod.store.get_turn(result["turn_id"])
         assert failed["status"] == "failed"
         assert failed["error_code"] == "dequeue_failed"
-        # 队列继续推进：C 出队（同样失败收尾，但队列清空、每项各有 failed turn）
+        # The queue advances: C dequeues (also wraps up as failed, but the queue is drained and each item gets its own failed turn)
         assert await pod.store.count_queued_tasks(sid) == 0
 
 
 @pytest.mark.asyncio
 async def test_enqueue_resolves_provider_default_and_fails_fast(podium_config) -> None:
-    """入队 provider 缺省回退（设计 §4.2）：会话缺省值解析后入队；缺 provider
-    且会话无缺省 → 入队即 fail-fast（不产生排队行）；编排模板步骤缺 provider
-    同样 fail-fast。"""
+    """Enqueue provider default fallback (design §4.2): resolved against the session default before enqueueing;
+    missing provider with no session default -> fail-fast at enqueue time (no queued row produced); template
+    steps missing a provider fail fast the same way."""
     async with running_podium(fake_config(podium_config)) as pod:
         from podium.turn_manager import OrchestrationPublishError, ProviderMissing
 
-        # 会话无缺省 provider
+        # A session without a default provider
         sid = await make_session(pod.store, default_provider=None)
         await make_busy(pod, sid, "A")
         with pytest.raises(ProviderMissing):
@@ -507,9 +518,9 @@ async def test_enqueue_resolves_provider_default_and_fails_fast(podium_config) -
                 workdir="/tmp/x",
                 prompt_blocks=[{"type": "text", "text": "任务B"}],
             )
-        assert await pod.store.count_queued_tasks(sid) == 0  # fail-fast，无排队行
+        assert await pod.store.count_queued_tasks(sid) == 0  # fail-fast, no queued row
 
-        # 会话有缺省 provider：解析后入队（排队行存解析值）
+        # The session has a default provider: resolved before enqueueing (the queued row stores the resolved value)
         sid_default = await make_session(pod.store)  # default_provider="fake"
         await make_busy(pod, sid_default, "A")
         result = await pod.turn_manager.publish_or_enqueue(
@@ -522,7 +533,7 @@ async def test_enqueue_resolves_provider_default_and_fails_fast(podium_config) -
         row = await pod.store.get_queued_task(result.queue_id)
         assert row["provider"] == "fake"
 
-        # 编排：模板步骤与缺省都解析不出 provider → 入队即 fail-fast
+        # Orchestrated: when neither the template steps nor the default resolve a provider -> fail-fast at enqueue time
         body = {
             "name": "no-provider",
             "entry": "a",
@@ -538,7 +549,7 @@ async def test_enqueue_resolves_provider_default_and_fails_fast(podium_config) -
             updated_at="t",
         )
         template_row = await pod.store.get_template("no-provider")
-        # 用无缺省 provider 的会话（sid）：步骤与缺省都解析不出 → fail-fast
+        # Using the session without a default provider (sid): neither steps nor default resolve -> fail-fast
         with pytest.raises(OrchestrationPublishError):
             await pod.turn_manager.publish_or_enqueue(
                 session_id=sid,
@@ -547,26 +558,28 @@ async def test_enqueue_resolves_provider_default_and_fails_fast(podium_config) -
                 prompt_blocks=[{"type": "text", "text": "编排B"}],
                 template_row=template_row,
             )
-        assert await pod.store.count_queued_tasks(sid_default) == 1  # 仍是简单任务那条
+        assert (
+            await pod.store.count_queued_tasks(sid_default) == 1
+        )  # still just the single-task row
 
 
-# ---- 帧顺序：终态帧 → dequeue 帧 → 新 turn pending 帧 ----
+# ---- Frame order: terminal frame -> dequeue frame -> new turn pending frame ----
 
 
 @pytest.mark.asyncio
 async def test_frame_order_terminal_then_dequeue_then_pending(podium_config) -> None:
-    """出队场景的帧顺序：上一个 turn 终态帧 → dequeue 帧 → 新 turn pending 帧。"""
+    """Frame order in the dequeue scenario: the previous turn's terminal frame -> dequeue frame -> new turn pending frame."""
     async with running_podium(fake_config(podium_config)) as pod:
         sid = await make_session(pod.store)
         sub = subscribe(pod, sid)
         ctx_a = await make_busy(pod, sid, "A")
         queue_b = await publish_or_enqueue(pod, sid, "任务B")
-        drain_frames(sub)  # 清掉此前的 pending / enqueue 帧
+        drain_frames(sub)  # drop the pending / enqueue frames from before
 
         await pod.turn_manager._finalize(ctx_a, status="cancelled")  # noqa: SLF001
         await eventually(lambda: find_turn_by_prompt(pod.store, sid, "任务B"))
         frames = drain_frames(sub)
-        # 直接按序找三个关键帧：上一个 turn 终态 → dequeue → 新 turn pending
+        # Find the three key frames in order: previous turn terminal -> dequeue -> new turn pending
         seq = [
             (
                 f["frame"],
@@ -579,18 +592,18 @@ async def test_frame_order_terminal_then_dequeue_then_pending(podium_config) -> 
         dequeue_at = next(i for i, f in enumerate(frames) if f.get("action") == "dequeue")
         assert dequeue_at > terminal_at
         dequeue_frame = frames[dequeue_at]
-        # dequeue 帧带 queue_id → turn_id 映射
+        # The dequeue frame carries the queue_id -> turn_id mapping
         assert dequeue_frame["queue_id"] == queue_b.queue_id
         pending_at = seq.index(("turn", "pending", dequeue_frame["turn_id"]))
         assert pending_at > dequeue_at
 
 
-# ---- 直接发布结果形态回归 ----
+# ---- Direct publish result shape regression ----
 
 
 @pytest.mark.asyncio
 async def test_publish_or_enqueue_starts_when_idle(podium_config) -> None:
-    """空闲且队列空：publish_or_enqueue 直接执行（PublishStarted），行为不变。"""
+    """Idle with an empty queue: publish_or_enqueue executes directly (PublishStarted), behavior unchanged."""
     async with running_podium(fake_config(podium_config)) as pod:
         sid = await make_session(pod.store)
         result = await publish_or_enqueue(pod, sid, "任务A")

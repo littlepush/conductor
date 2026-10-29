@@ -382,7 +382,9 @@ class Engine:
         wave_box = {"value": 0}
         activation_seq_box = {"value": 0}
         ledger = ActivationLedger()
-        jobs: list[dict] = []  # executed job rows (usage aggregation and the default final_response value)
+        jobs: list[
+            dict
+        ] = []  # executed job rows (usage aggregation and the default final_response value)
         # Continuation chain (newest first): an ordinary turn is just itself; a
         # continuation turn is the whole chain. Artifact reads, append
         # accumulation, and loop budget rebuilds all follow this chain.
@@ -1092,7 +1094,9 @@ class Engine:
             reap completed branches -> register activations / trigger any -> admit -> wait for a completion event;
             with nothing in flight and nothing admittable, close out per the wave completion decision or the deadlock guard (§4.2.3)."""
             nonlocal success_seen
-            halt: dict | None = None  # the first settled terminal state (the first-finishing branch wins)
+            halt: dict | None = (
+                None  # the first settled terminal state (the first-finishing branch wins)
+            )
             activation_rows: list[dict] = []
             start_step: str = template["entry"]
             resume_job = None
@@ -2045,7 +2049,9 @@ class Engine:
                 else await self._final_response_text(turn_id, jobs, template, chain)
             )
         else:
-            fields["response_text"] = None  # failed / interrupted terminal states always have an empty reply (§4.2)
+            fields["response_text"] = (
+                None  # failed / interrupted terminal states always have an empty reply (§4.2)
+            )
         if stop_reason:
             fields["stop_reason"] = stop_reason
         if error_code:

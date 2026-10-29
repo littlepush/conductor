@@ -1,19 +1,27 @@
-"""/ws/terminal 服务器终端通道测试（W9 / G9，api.md §16）。
+"""/ws/terminal server terminal channel tests (W9 / G9, api.md §16).
 
-覆盖（对应 T10 验证清单）：
-- 输入 / 回显 / 调整窗口尺寸（stty size 实证）/ 退出（exit 帧 + 退出码）
-  全流程；
-- 子进程无残留：断开后断言进程回收（hello 帧的 pid 消失）；
-- 全局鉴权矩阵：未配置放行；配置 token 后 Bearer / ?token= / Basic 放行、
-  无凭证与错凭证 401——与其他对外端点一致，无终端专属限制；
-- 未配置凭证启动：启动日志在既有「鉴权关闭」警告之外含终端专属风险行；
-- 并发上限：缺省 4 路在连，第 5 路握手 503（terminal_limit）；
-- 协议错误形态：未知帧 / input 非字符串 / resize 非法值 → error 帧
-  （连接保持）；ping → pong；
-- 输出环形缓冲丢旧：小上限下大量输出触发「已丢弃最早的 N 字节」提示行；
-- 慢消费者保护：发送停滞超时即断开并回收子进程。
+Coverage (mapping to the T10 verification checklist):
+- the full flow of input / echo / resize (verified with stty size) / exit
+  (exit frame + exit code);
+- no leftover child processes: after disconnect, process reaping is asserted
+  (the pid from the hello frame disappears);
+- the global auth matrix: allowed when unconfigured; after configuring a
+  token, Bearer / ?token= / Basic are allowed, missing or wrong credentials
+  get 401 — consistent with all other external endpoints, no terminal-specific
+  restrictions;
+- startup without credentials: the startup log contains a terminal-specific
+  risk line in addition to the existing "auth disabled" warning;
+- concurrency limit: 4 connections by default, the 5th handshake gets 503
+  (terminal_limit);
+- protocol error shapes: unknown frames / non-string input / invalid resize
+  values -> error frames (the connection stays up); ping -> pong;
+- output ring buffer dropping oldest: heavy output under a small cap triggers
+  the "N oldest bytes dropped" notice line;
+- slow-consumer protection: a send stall beyond the timeout disconnects and
+  reaps the child process.
 
-平台：POSIX 专属，Windows 直接跳过（模块本身对非 POSIX 返回 501）。
+Platform: POSIX only; skipped on Windows (the module itself returns 501 on
+non-POSIX platforms).
 """
 
 from __future__ import annotations
@@ -33,7 +41,7 @@ import pytest
 from conftest import running_podium
 from podium.appkeys import KEY_TERMINAL
 
-pytestmark = pytest.mark.skipif(sys.platform == "win32", reason="终端通道仅 POSIX")
+pytestmark = pytest.mark.skipif(sys.platform == "win32", reason="terminal channel is POSIX only")
 
 USER = "alice"
 PASSWORD = "wonderland"
@@ -41,14 +49,14 @@ TOKEN = "api-token-0123456789abcdef"
 
 
 def authed_config(podium_config):
-    """同时配置 Basic 与 API Token 的配置。"""
+    """Config with both Basic and API Token configured."""
     return replace(podium_config, auth_user=USER, auth_password=PASSWORD, api_token=TOKEN)
 
 
 async def connect_terminal(pod, *, headers: dict | None = None, params: dict | None = None):
-    """连 /ws/terminal；成功返回 (ws, session, None)，握手被拒返回 (None, session, status)。
+    """Connect to /ws/terminal; on success returns (ws, session, None), on a rejected handshake returns (None, session, status).
 
-    调用方必须关闭返回的 ClientSession。
+    The caller must close the returned ClientSession.
     """
     session = aiohttp.ClientSession()
     try:
@@ -64,17 +72,19 @@ async def connect_terminal(pod, *, headers: dict | None = None, params: dict | N
 
 async def recv_frame(ws, timeout: float = 10.0) -> dict:
     msg = await asyncio.wait_for(ws.receive(), timeout=timeout)
-    assert msg.type == aiohttp.WSMsgType.TEXT, f"预期文本帧，得到 {msg.type}"
+    assert msg.type == aiohttp.WSMsgType.TEXT, f"expected a text frame, got {msg.type}"
     return json.loads(msg.data)
 
 
 async def read_output_until(ws, needle: str, timeout: float = 15.0) -> str:
-    """收集 output 帧拼成文本，直到包含 needle（超时即失败）。"""
+    """Collect output frames into text until it contains needle (fails on timeout)."""
     collected = ""
     deadline = time.monotonic() + timeout
     while needle not in collected:
         remain = deadline - time.monotonic()
-        assert remain > 0, f"超时未等到 {needle!r}（已收 {len(collected)} 字符）"
+        assert remain > 0, (
+            f"timed out waiting for {needle!r} ({len(collected)} characters received)"
+        )
         frame = await recv_frame(ws, timeout=remain)
         if frame["frame"] == "output":
             collected += frame["data"]
@@ -82,18 +92,18 @@ async def read_output_until(ws, needle: str, timeout: float = 15.0) -> str:
 
 
 async def recv_error_until(ws, timeout: float = 15.0) -> dict:
-    """读到 error 帧为止（跳过无关 output 帧——shell 提示语等随时可能插入）。"""
+    """Read until an error frame (skipping unrelated output frames — shell prompts can interleave at any time)."""
     deadline = time.monotonic() + timeout
     while True:
         remain = deadline - time.monotonic()
-        assert remain > 0, "超时未等到 error 帧"
+        assert remain > 0, "timed out waiting for the error frame"
         frame = await recv_frame(ws, timeout=remain)
         if frame["frame"] == "error":
             return frame
 
 
 async def wait_pid_gone(pid: int, timeout: float = 10.0) -> None:
-    """轮询等子进程真正消失（信号送达 + waitpid 收尸之后）。"""
+    """Poll until the child process is really gone (after the signal is delivered and waitpid reaps it)."""
     deadline = time.monotonic() + timeout
     while time.monotonic() < deadline:
         try:
@@ -101,47 +111,47 @@ async def wait_pid_gone(pid: int, timeout: float = 10.0) -> None:
         except ProcessLookupError:
             return
         await asyncio.sleep(0.05)
-    raise AssertionError(f"子进程 {pid} 未在 {timeout}s 内被回收")
+    raise AssertionError(f"child process {pid} was not reaped within {timeout}s")
 
 
-# ---- 全流程：输入 / 回显 / 尺寸 / 退出 ----
+# ---- Full flow: input / echo / resize / exit ----
 
 
 @pytest.mark.asyncio
 async def test_terminal_echo_resize_exit_full_flow(podium_config) -> None:
-    """hello → 输入回显 → resize 生效（stty size）→ exit 帧 + 退出码 0。"""
+    """hello -> input echo -> resize takes effect (stty size) -> exit frame + exit code 0."""
     async with running_podium(podium_config) as pod:
         ws, session, fail = await connect_terminal(pod)
-        assert fail is None, f"握手失败：{fail}"
+        assert fail is None, f"handshake failed: {fail}"
         try:
             hello = await recv_frame(ws)
             assert hello["frame"] == "hello"
             assert hello["protocol"] == 1
             assert isinstance(hello["pid"], int) and hello["pid"] > 0
             pid = hello["pid"]
-            os.kill(pid, 0)  # 子进程活着
+            os.kill(pid, 0)  # the child process is alive
 
-            # 输入 / 回显（pty 行回显 + echo 输出都能收到）
+            # Input / echo (both the pty line echo and the echo output are received)
             await ws.send_str(json.dumps({"frame": "input", "data": "echo t10-marker-42\n"}))
             echoed = await read_output_until(ws, "t10-marker-42")
-            assert "echo t10-marker-42" in echoed  # 行回显
+            assert "echo t10-marker-42" in echoed  # line echo
 
-            # 调整窗口尺寸并实证：stty size 输出 "rows cols"
+            # Resize the window and verify: stty size prints "rows cols"
             await ws.send_str(json.dumps({"frame": "resize", "cols": 120, "rows": 40}))
             await ws.send_str(json.dumps({"frame": "input", "data": "stty size\n"}))
             sized = await read_output_until(ws, "40 120")
             assert "40 120" in sized
 
-            # 退出：exit 帧，code 0
+            # Exit: the exit frame, code 0
             await ws.send_str(json.dumps({"frame": "input", "data": "exit\n"}))
             exit_frame = await recv_frame(ws, timeout=15)
-            # 子进程退出前先读完残留输出（_drain_remaining_output），
-            # exit 帧前可能还有 output 帧，顺序收到 exit 即可
+            # The remaining output is drained before the child exits (_drain_remaining_output),
+            # so output frames may still precede the exit frame — just receive until exit
             while exit_frame["frame"] != "exit":
                 assert exit_frame["frame"] == "output"
                 exit_frame = await recv_frame(ws, timeout=15)
             assert exit_frame["code"] == 0
-            # 服务端随后关连接
+            # The server closes the connection afterwards
             close_msg = await asyncio.wait_for(ws.receive(), timeout=10)
             assert close_msg.type in (
                 aiohttp.WSMsgType.CLOSE,
@@ -156,7 +166,7 @@ async def test_terminal_echo_resize_exit_full_flow(podium_config) -> None:
 
 @pytest.mark.asyncio
 async def test_terminal_exit_code_passthrough(podium_config) -> None:
-    """退出码如实上报：exit 7 → 7；被信号杀掉 → 128 + 信号号。"""
+    """Exit codes are reported faithfully: exit 7 -> 7; killed by a signal -> 128 + the signal number."""
     async with running_podium(podium_config) as pod:
         ws, session, fail = await connect_terminal(pod)
         assert fail is None
@@ -187,16 +197,17 @@ async def test_terminal_exit_code_passthrough(podium_config) -> None:
             await session.close()
 
 
-# ---- login shell 语义（Issue #5） ----
+# ---- login shell semantics (Issue #5) ----
 
 
 @pytest.mark.asyncio
 async def test_terminal_spawn_is_login_shell(podium_config) -> None:
-    r"""PTY 子进程以 login shell 启动：echo $0 回显以 - 开头（跨 shell 通用）。
+    r"""The PTY child process starts as a login shell: echo $0 echoes a leading dash (common across shells).
 
-    argv[0] 前导横杠是各 shell 共同遵守的 login shell 约定（dash(1)
-    明述参数 0 以 - 开头视为 login shell；bash(1) INVOCATION、zsh(1)
-    同述）——/etc/profile、~/.profile、~/.zprofile 等登录启动文件会执行。
+    A leading dash in argv[0] is the login-shell convention all shells follow (dash(1)
+    documents that an argument 0 starting with - is treated as a login shell; bash(1)
+    INVOCATION and zsh(1) say the same) — login startup files such as /etc/profile,
+    ~/.profile and ~/.zprofile get executed.
     """
     async with running_podium(podium_config) as pod:
         ws, session, fail = await connect_terminal(pod)
@@ -206,32 +217,34 @@ async def test_terminal_spawn_is_login_shell(podium_config) -> None:
             await ws.send_str(json.dumps({"frame": "input", "data": "echo $0\n"}))
             collected = ""
             deadline = time.monotonic() + 15
-            # 精确匹配预期值：bash login 且未导出 PS1 时，缺省提示符
-            # \s-\v\$ 的 \s 展开为含前导横杠的 $0 basename（如
-            # -bash-5.2$），提示符行先于 $0 展开值出现——前缀匹配会
-            # 提前命中提示符行，必须精确比对（Linux 无 PS1 导出的
-            # 干净环境稳定复现）
+            # Match the expected value exactly: for a bash login shell without PS1 exported, the
+            # default prompt \s-\v\$ expands \s to the $0 basename with a leading dash (e.g.
+            # -bash-5.2$), and the prompt line appears before the $0 expansion — a prefix match
+            # would hit the prompt line early, so an exact comparison is required (reproduces
+            # stably in a clean Linux environment without PS1 exported)
             expected = "-" + os.path.basename(os.environ.get("SHELL", "/bin/sh"))
             while not any(line.strip() == expected for line in collected.splitlines()):
                 remain = deadline - time.monotonic()
-                assert remain > 0, f"超时未见 login shell 的 $0（已收 {collected!r}）"
+                assert remain > 0, (
+                    f"timed out waiting for the login shell $0 (received {collected!r})"
+                )
                 frame = await recv_frame(ws, timeout=remain)
                 if frame["frame"] == "output":
                     collected += frame["data"]
             assert any(line.strip() == expected for line in collected.splitlines()), (
-                f"未见 login shell 的 $0（期望 {expected!r}，已收 {collected!r}）"
+                f"login shell $0 not seen (expected {expected!r}, received {collected!r})"
             )
         finally:
             await ws.close()
             await session.close()
 
 
-# ---- 子进程回收：断开无残留 ----
+# ---- Child reaping: no leftovers after disconnect ----
 
 
 @pytest.mark.asyncio
 async def test_terminal_child_reaped_on_disconnect(podium_config) -> None:
-    """客户端断开 → SIGHUP / SIGTERM 回收 → 子进程消失、管理器登记清零。"""
+    """Client disconnect -> reaped via SIGHUP / SIGTERM -> the child disappears and the manager registry is cleared."""
     async with running_podium(podium_config) as pod:
         manager = pod.app[KEY_TERMINAL]
         ws, session, fail = await connect_terminal(pod)
@@ -242,7 +255,7 @@ async def test_terminal_child_reaped_on_disconnect(podium_config) -> None:
         await ws.close()
         await session.close()
         await wait_pid_gone(pid)
-        # 注销登记在服务端事件循环里异步收尾：轮询等清零（与收尸竞态无关）
+        # Unregistration finishes asynchronously in the server event loop: poll until it reaches zero (independent of the reap race)
         deadline = time.monotonic() + 10
         while manager.active_count != 0 and time.monotonic() < deadline:
             await asyncio.sleep(0.05)
@@ -250,12 +263,12 @@ async def test_terminal_child_reaped_on_disconnect(podium_config) -> None:
         assert manager.child_pids() == []
 
 
-# ---- 鉴权矩阵（跟随全局对外策略，无终端专属限制） ----
+# ---- Auth matrix (follows the global external policy, no terminal-specific restrictions) ----
 
 
 @pytest.mark.asyncio
 async def test_terminal_no_credentials_allowed(podium_config) -> None:
-    """未配置凭证：终端照常放行（与 /api、/ws/client 同一策略）。"""
+    """Without credentials configured: the terminal is allowed as usual (same policy as /api and /ws/client)."""
     async with running_podium(podium_config) as pod:
         ws, session, fail = await connect_terminal(pod)
         assert fail is None
@@ -271,46 +284,46 @@ async def test_terminal_no_credentials_allowed(podium_config) -> None:
 @pytest.mark.parametrize(
     ("headers", "params", "expected_ok"),
     [
-        ({"Authorization": "Bearer api-token-0123456789abcdef"}, None, True),  # Bearer 对
-        ({"Authorization": "Bearer wrong"}, None, False),  # Bearer 错
-        (None, {"token": "api-token-0123456789abcdef"}, True),  # ?token= 对
-        (None, {"token": "wrong"}, False),  # ?token= 错
+        ({"Authorization": "Bearer api-token-0123456789abcdef"}, None, True),  # Bearer correct
+        ({"Authorization": "Bearer wrong"}, None, False),  # Bearer wrong
+        (None, {"token": "api-token-0123456789abcdef"}, True),  # ?token= correct
+        (None, {"token": "wrong"}, False),  # ?token= wrong
         (
             {"Authorization": "Basic " + base64.b64encode(b"alice:wonderland").decode()},
             None,
             True,
-        ),  # Basic 对
+        ),  # Basic correct
         (
             {"Authorization": "Basic " + base64.b64encode(b"alice:wrong").decode()},
             None,
             False,
-        ),  # Basic 密码错
-        (None, None, False),  # 配置凭证但完全不带
+        ),  # Basic wrong password
+        (None, None, False),  # credentials configured but none provided
     ],
 )
 async def test_terminal_auth_matrix(podium_config, headers, params, expected_ok) -> None:
-    """鉴权矩阵：配置 token / Basic 后终端端点按全局策略校验。"""
+    """Auth matrix: after configuring a token / Basic, the terminal endpoint validates per the global policy."""
     async with running_podium(authed_config(podium_config)) as pod:
         ws, session, fail = await connect_terminal(pod, headers=headers, params=params)
         try:
             if expected_ok:
-                assert fail is None, f"预期放行，握手被拒：{fail}"
+                assert fail is None, f"expected to be allowed, handshake rejected: {fail}"
                 hello = await recv_frame(ws)
                 assert hello["frame"] == "hello"
             else:
-                assert fail == 401, f"预期 401，得到 {fail}"
+                assert fail == 401, f"expected 401, got {fail}"
         finally:
             if ws is not None:
                 await ws.close()
             await session.close()
 
 
-# ---- 启动日志风险告知 ----
+# ---- Startup log risk notice ----
 
 
 @pytest.mark.asyncio
 async def test_terminal_risk_warning_logged_without_auth(podium_config, caplog) -> None:
-    """未配置凭证启动：终端专属风险行在既有「鉴权关闭」警告之外。"""
+    """Startup without credentials: the terminal-specific risk line appears in addition to the existing "auth disabled" warning."""
     import logging
 
     with caplog.at_level(logging.WARNING, logger="podium"):
@@ -327,7 +340,7 @@ async def test_terminal_risk_warning_logged_without_auth(podium_config, caplog) 
 
 @pytest.mark.asyncio
 async def test_terminal_no_risk_warning_with_auth(podium_config, caplog) -> None:
-    """配置了凭证：终端风险行不出现（风险已被凭证覆盖）。"""
+    """With credentials configured: the terminal risk line does not appear (the risk is already covered by the credentials)."""
     import logging
 
     with caplog.at_level(logging.WARNING, logger="podium"):
@@ -337,15 +350,15 @@ async def test_terminal_no_risk_warning_with_auth(podium_config, caplog) -> None
     assert not any("/ws/terminal" in text for text in texts)
 
 
-# ---- 并发上限 ----
+# ---- Concurrency limit ----
 
 
 @pytest.mark.asyncio
 async def test_terminal_concurrency_limit(podium_config, monkeypatch) -> None:
-    """缺省 4 路并发：第 5 路握手 503 terminal_limit；关闭一路后让出名额。"""
+    """4 connections by default: the 5th handshake gets 503 terminal_limit; closing one frees a slot."""
     from podium import terminal as terminal_module
 
-    monkeypatch.setattr(terminal_module, "MAX_TERMINALS", 2)  # 小上限，快速验证
+    monkeypatch.setattr(terminal_module, "MAX_TERMINALS", 2)  # a small cap for a fast check
     async with running_podium(podium_config) as pod:
         manager = pod.app[KEY_TERMINAL]
         ws1, sess1, fail1 = await connect_terminal(pod)
@@ -357,7 +370,7 @@ async def test_terminal_concurrency_limit(podium_config, monkeypatch) -> None:
             assert ws3 is None
             assert fail3 == 503
             await sess3.close()
-            # 关闭一路 → 名额让出，新连接成功
+            # Closing one connection -> a slot frees up, the new connection succeeds
             await ws1.close()
             await sess1.close()
             deadline = time.monotonic() + 10
@@ -373,44 +386,44 @@ async def test_terminal_concurrency_limit(podium_config, monkeypatch) -> None:
             await sess2.close()
 
 
-# ---- 协议错误形态 ----
+# ---- Protocol error shapes ----
 
 
 @pytest.mark.asyncio
 async def test_terminal_protocol_errors_and_ping(podium_config) -> None:
-    """未知帧 / input 非字符串 / resize 非法 → error 帧且连接保持；ping → pong。"""
+    """Unknown frames / non-string input / invalid resize -> error frames with the connection kept up; ping -> pong."""
     async with running_podium(podium_config) as pod:
         ws, session, fail = await connect_terminal(pod)
         assert fail is None
         try:
             await recv_frame(ws)  # hello
-            # ping → pong（pong 直发，与 error 同通道；shell 提示语不插队这一帧前）
+            # ping -> pong (pong is sent directly, on the same channel as errors; a shell prompt does not jump ahead of this frame)
             await ws.send_str(json.dumps({"frame": "ping"}))
             frame = await recv_frame(ws)
             while frame["frame"] != "pong":
-                assert frame["frame"] == "output"  # 连接初见的 shell 提示语
+                assert frame["frame"] == "output"  # the shell prompt seen when the connection opens
                 frame = await recv_frame(ws)
             assert frame == {"frame": "pong"}
-            # 未知帧
+            # Unknown frame
             await ws.send_str(json.dumps({"frame": "whatever"}))
             err = await recv_error_until(ws)
             assert err["code"] == "protocol_error"
-            # 非 JSON 帧
+            # Non-JSON frame
             await ws.send_str("not-json")
             err = await recv_error_until(ws)
             assert err["code"] == "protocol_error"
-            # input 的 data 非字符串
+            # input data not a string
             await ws.send_str(json.dumps({"frame": "input", "data": 123}))
             err = await recv_error_until(ws)
             assert err["code"] == "protocol_error"
-            # resize 非法值
+            # Invalid resize values
             await ws.send_str(json.dumps({"frame": "resize", "cols": 0, "rows": 40}))
             err = await recv_error_until(ws)
             assert err["code"] == "protocol_error"
             await ws.send_str(json.dumps({"frame": "resize", "cols": "120", "rows": 40}))
             err = await recv_error_until(ws)
             assert err["code"] == "protocol_error"
-            # 连接保持：错误帧之后 echo 仍可用
+            # The connection stays up: echo still works after the error frames
             await ws.send_str(json.dumps({"frame": "input", "data": "echo t10-alive\n"}))
             await read_output_until(ws, "t10-alive")
         finally:
@@ -418,16 +431,18 @@ async def test_terminal_protocol_errors_and_ping(podium_config) -> None:
             await session.close()
 
 
-# ---- 输出环形缓冲丢旧 ----
+# ---- Output ring buffer drops oldest ----
 
 
 @pytest.mark.asyncio
 async def test_terminal_ring_buffer_drops_oldest(monkeypatch) -> None:
-    """环形缓冲超上限：丢弃最早帧并补提示行（小上限直测缓冲逻辑）。
+    """Ring buffer over its cap: the oldest frames are dropped and a notice line is appended (the buffer logic tested directly with a small cap).
 
-    直测 _enqueue_output：集成路径下发送泵与孩子产出的相对速度决定
-    缓冲堆积量，丢旧出现时点不可控；缓冲截断与提示行逻辑在这里确定
-    性验证（输出帧的端到端转发由全流程用例覆盖）。
+    _enqueue_output is exercised directly: in the integration path the relative
+    speed of the send pump and the child output decides how much the buffer
+    accumulates, so the drop timing is not controllable; the buffer truncation
+    and the notice line are verified deterministically here (the end-to-end
+    forwarding of output frames is covered by the full-flow case).
     """
     from aiohttp import web
 
@@ -435,28 +450,32 @@ async def test_terminal_ring_buffer_drops_oldest(monkeypatch) -> None:
 
     monkeypatch.setattr(terminal_module, "RING_BUFFER_BYTES", 4096)
     session = terminal_module.TerminalSession(web.WebSocketResponse())
-    for _ in range(10):  # 合计约 10 KB（含整帧 JSON 开销），超出 4096 上限
+    for _ in range(
+        10
+    ):  # about 10 KB in total (including the whole-frame JSON overhead), over the 4096 cap
         session._enqueue_output("x" * 1000)
     payloads = [json.loads(frame)["data"] for frame in session._outbound]
     notices = [data for data in payloads if "已丢弃最早的" in data and "字节输出" in data]
-    assert len(notices) >= 1, f"丢旧后应有提示行：{payloads[:3]!r}"
-    # 计数器与队列内容同口径：入队按整帧 JSON 字节计，缓冲不超上限
-    # （单帧超限入队的余量以单帧大小为界）
+    assert len(notices) >= 1, f"a notice line is expected after drops: {payloads[:3]!r}"
+    # The counter and the queue contents use the same accounting: enqueue counts the whole-frame
+    # JSON bytes, and the buffer stays under the cap (the slack for an over-limit single frame is bounded by that frame's size)
     assert session._outbound_bytes == sum(len(f.encode("utf-8")) for f in session._outbound)
     assert session._outbound_bytes <= 4096 + 1100
     kept_x = sum(len(data.encode("utf-8")) for data in payloads if set(data) == {"x"})
-    # 提示行报出的丢弃量如实（报出的 ⊆ 实际丢的）
+    # The drop count reported by the notice line is truthful (reported <= actually dropped)
     reported = sum(int(data.split("已丢弃最早的 ")[1].split(" 字节")[0]) for data in notices)
     assert kept_x + reported <= 10 * len(json.dumps({"frame": "output", "data": "x" * 1000}))
 
 
 @pytest.mark.asyncio
 async def test_terminal_ring_buffer_counter_consistent_through_pump(monkeypatch) -> None:
-    """回归（审阅 1）：计数 / 丢旧 / 泵扣减同一口径，走发送泵后计数归零不亏空。
+    """Regression (review 1): counting / dropping / pump deduction use the same accounting; after the send pump the counter returns to zero without going negative.
 
-    旧实现入队只计 data 字节、泵扣减整帧 JSON 字节，计数器随发送持续
-    走低转负、丢旧保护失效；本用例驱动真实 _pump_outbound 路径验证
-    计数器全程与队列实际字节一致。
+    The old implementation counted only the data bytes on enqueue while the
+    pump deducted the whole-frame JSON bytes, so the counter kept sinking below
+    zero as sending went on and the drop protection stopped working; this case
+    drives the real _pump_outbound path and verifies the counter matches the
+    queue's actual bytes at every moment.
     """
     import contextlib
 
@@ -466,45 +485,48 @@ async def test_terminal_ring_buffer_counter_consistent_through_pump(monkeypatch)
     sent: list[str] = []
 
     class FakeWs:
-        """只收不堵的假连接：send_str 记录发出的帧。"""
+        """A fake connection that receives without backpressure: send_str records the frames sent."""
 
         async def send_str(self, data, compress=None):
             sent.append(data)
 
     session = terminal_module.TerminalSession(FakeWs())  # type: ignore[arg-type]
-    for i in range(20):  # 约 11 KB（含帧开销），触发丢旧与提示行
+    for i in range(20):  # about 11 KB (including frame overhead), triggering drops and notice lines
         session._enqueue_output(f"chunk-{i:02d}-" + "x" * 500)
-    # 泵启动前：计数器与队列内容逐字节一致
+    # Before the pump starts: the counter matches the queue contents byte for byte
     assert session._outbound_bytes == sum(len(f.encode("utf-8")) for f in session._outbound)
     pump = asyncio.create_task(session._pump_outbound())
     try:
         deadline = time.monotonic() + 10
         while session._outbound and time.monotonic() < deadline:
             await asyncio.sleep(0.02)
-        assert not session._outbound, f"泵未发完：剩 {len(session._outbound)} 帧"
+        assert not session._outbound, (
+            f"the pump did not finish sending: {len(session._outbound)} frames left"
+        )
         frames = [json.loads(f) for f in sent]
         assert frames and all(f["frame"] == "output" for f in frames)
-        assert any("已丢弃最早的" in f["data"] for f in frames), "应有丢旧提示行发出"
+        assert any("已丢弃最早的" in f["data"] for f in frames), "a drop notice line should be sent"
     finally:
         pump.cancel()
         with contextlib.suppress(asyncio.CancelledError):
             await pump
-    # 走泵之后：计数器归零不为负（旧口径下此处为负、丢旧失效）
+    # After the pump: the counter returns to zero without going negative (under the old accounting it went negative here and drops stopped working)
     assert session._outbound_bytes == 0
     assert session._dropped_bytes == 0
 
 
-# ---- 慢消费者保护 ----
+# ---- Slow-consumer protection ----
 
 
 @pytest.mark.asyncio
 async def test_terminal_slow_consumer_stall_disconnect(podium_config, monkeypatch) -> None:
-    """发送停滞超时即断开并回收子进程；客户端重连是新终端。
+    """A send stall beyond the timeout disconnects and reaps the child process; a client reconnect is a new terminal.
 
-    aiohttp 客户端传输层会持续把入站数据读进内存（不等 receive()），
-    真实 TCP 背压在测试里构建不出来——改为把服务端 send_str 打桩成
-    发送停滞（hello 之后的帧全部写不出），走同一条「停滞 → 超时 →
-    断开回收」路径。
+    The aiohttp client transport keeps reading inbound data into memory (it
+    does not wait for receive()), so real TCP backpressure cannot be built in a
+    test — instead the server's send_str is stubbed into a send stall (every
+    frame after hello fails to be written), exercising the same
+    "stall -> timeout -> disconnect and reap" path.
     """
     from podium import terminal as terminal_module
 
@@ -514,7 +536,9 @@ async def test_terminal_slow_consumer_stall_disconnect(podium_config, monkeypatc
 
     async def stuck_send_str(self, data, compress=None):
         sent["count"] += 1
-        if sent["count"] >= 2:  # hello 放行，其后的帧全部写不出（模拟停滞对端）
+        if (
+            sent["count"] >= 2
+        ):  # hello goes through, every frame after it fails to be written (simulating a stalled peer)
             await asyncio.sleep(60)
         return await original_send_str(self, data, compress=compress)
 
@@ -527,7 +551,7 @@ async def test_terminal_slow_consumer_stall_disconnect(podium_config, monkeypatc
         pid = hello["pid"]
         try:
             await ws.send_str(json.dumps({"frame": "input", "data": "echo t10-stall\n"}))
-            # 等服务端断开（慢消费者断开，close 1013）
+            # Wait for the server to disconnect (slow-consumer disconnect, close 1013)
             deadline = time.monotonic() + 15
             closed = False
             while time.monotonic() < deadline and not closed:
@@ -537,13 +561,13 @@ async def test_terminal_slow_consumer_stall_disconnect(podium_config, monkeypatc
                     continue
                 if msg.type != aiohttp.WSMsgType.TEXT:
                     closed = True
-            assert closed, "慢消费者未被断开"
+            assert closed, "the slow consumer was not disconnected"
             await wait_pid_gone(pid)
             deadline = time.monotonic() + 10
             while manager.active_count != 0 and time.monotonic() < deadline:
                 await asyncio.sleep(0.05)
             assert manager.active_count == 0
-            # 重连即新终端：新 pid、shell 可用（打桩只影响旧实例所在的会话）
+            # Reconnecting is a new terminal: a new pid, the shell works (the stub only affects the session of the old instance)
             monkeypatch.setattr(
                 terminal_module.web.WebSocketResponse, "send_str", original_send_str
             )
