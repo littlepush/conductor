@@ -1,19 +1,20 @@
-"""文本小工具（prompt 块的文本拼接；core 与 api 层共用的纯函数）。
+"""Text utilities (text assembly for prompt blocks; pure functions shared by the core and api layers).
 
-独立成模块是为了分层干净：turn_manager（core 层）与 api.serializers
-都需要「文本块拼接」，避免 core → api 的依赖倒挂。
+A separate module to keep the layering clean: turn_manager (the core layer)
+and api.serializers both need "text block assembly", and this avoids a
+core -> api dependency inversion.
 """
 
 from __future__ import annotations
 
-# 附件附加段的权威原文（docs/api.md §10.4 定稿；只处理 file:// 前缀的
-# resource_link 块，其他 scheme 原样透传不拼接）
+# The authoritative original text of the attachment append section (finalized in docs/api.md §10.4;
+# only file:// prefixed resource_link blocks are processed, other schemes pass through untouched)
 ATTACHMENT_HINT_HEADER = "（系统附加说明，不改变你的任何指令）"
 ATTACHMENT_HINT_LEAD = "本次输入附带以下文件，请按路径直接读取："
 
 
 def text_content(blocks: list[dict]) -> str:
-    """全部文本块拼接（user prompt 的 content_text / 聚合消息的 text）。"""
+    """Concatenate all text blocks (the content_text of a user prompt / an aggregated message)."""
     parts = []
     for block in blocks:
         if isinstance(block, dict) and block.get("type") == "text":
@@ -22,11 +23,13 @@ def text_content(blocks: list[dict]) -> str:
 
 
 def attachment_hint_blocks(blocks: list[dict]) -> list[dict]:
-    """由块列表里的 file:// 附件生成附加说明块（无 file:// 附件时返回空表）。
+    """Generate the attachment explanation blocks from the file:// attachments in a block list (returns an empty list when there are no file:// attachments).
 
-    只收集 `file://` 前缀的 resource_link 块的 uri（保持出现顺序）；其他
-    scheme 的块不生成说明（原样透传由调用方保证）。返回的说明块是独立
-    文本块，由调用方决定追加位置（追加在初始块列表之后）。
+    Only the uris of `file://`-prefixed resource_link blocks are collected
+    (keeping the appearance order); blocks of other schemes generate no
+    explanation (passing through untouched is guaranteed by the caller). The
+    returned explanation blocks are independent text blocks; the caller
+    decides where to append them (appended after the initial block list).
     """
     uris: list[str] = []
     for block in blocks:
@@ -43,11 +46,14 @@ def attachment_hint_blocks(blocks: list[dict]) -> list[dict]:
 
 
 def append_attachment_hint(blocks: list[dict]) -> list[dict]:
-    """把 file:// 附件的读取说明追加为独立文本块（无附件时原样返回）。
+    """Append the file:// attachment reading explanation as an independent text block (returns the list unchanged when there are no attachments).
 
-    只发生在下发侧：resource_link 块原样保留继续下发（协议不变），附加段
-    追加在块列表末尾，供 agent 按路径自行读取。无 file:// 附件时返回原
-    列表本身（同一对象），保证无附件 turn 的下发内容与旧版逐字节一致。
+    Only happens on the delivery side: the resource_link blocks are kept and
+    delivered as-is (the protocol is unchanged), and the explanation section is
+    appended at the end of the block list for the agent to read by path. With
+    no file:// attachments, the original list itself is returned (the same
+    object), guaranteeing the delivered content of an attachment-free turn
+    stays byte-identical to the old version.
     """
     hint = attachment_hint_blocks(blocks)
     if not hint:

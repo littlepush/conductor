@@ -1,24 +1,29 @@
-"""queue_manager：排队队列生命周期的唯一管理方（设计文档 §4）。
+"""queue_manager: the single owner of the queued-task lifecycle (design doc §4).
 
-排队任务是 queued_tasks 表里的一行「待发布的发布请求」：行在 = 在等，
-出队与撤销都是删行。职责：入队、排空（优先标记 → 队首）、立刻执行
-（抢占）、撤销、出队失败的显式收尾（经 store.create_failed_turn 构造
-failed turn，不走正常发布路径）。
+A queued task is one row in the queued_tasks table — a "publish request waiting
+to be published": the row existing = waiting; dequeue and withdrawal are both
+row deletions. Responsibilities: enqueue, drain (preferred mark -> head), run
+now (preemption), withdraw, and the explicit close-out of a failed dequeue (a
+failed turn constructed via store.create_failed_turn, not through the normal
+publish path).
 
-排空触发点：turn 终态钩子（简单 turn 在 TurnManager._finalize、编排 turn
-在 Engine._finalize_turn，均经 drain_queue 取会话锁）、发布入口的空闲竞态
-分支（publish_or_enqueue 锁内直接调 drain_locked）、启动排空（server 启动
-序列，drain_startup_queues）。
+Drain triggers: the turn terminal-state hook (simple turns in
+TurnManager._finalize, orchestration turns in Engine._finalize_turn, both
+taking the session lock via drain_queue), the idle race branch of the publish
+entry (publish_or_enqueue calling drain_locked directly inside the lock), and
+the startup drain (the server startup sequence, drain_startup_queues).
 
-抢占优先标记（preferred_next）是进程内内存态：单值覆盖实现「后点优先」；
-出队（含失败转 failed turn 的删行场景）与撤销时清除；标记指向的行已不
-存在时自动清除并回落队首。
+The preempt preferred mark (preferred_next) is an in-process memory state:
+single-value overwrite implements "last click wins"; it is cleared on dequeue
+(including the row-deletion scenario of a failure turned into a failed turn)
+and on withdrawal; when the row it points at no longer exists, it clears
+automatically and falls back to the head.
 
-用法示例：
+Usage examples:
     result = await manager.publish_or_enqueue(session_id=..., provider=...,
                                               workdir=..., prompt_blocks=[...])
     if isinstance(result, PublishEnqueued):
-        ...  # 忙时入队：result.queue_id
+        ...  # enqueued while busy: result.queue_id
 """
 
 from __future__ import annotations
@@ -41,31 +46,33 @@ logger = logging.getLogger("podium.queue")
 
 
 class QueueManager:
-    """排队队列管理：入队 / 排空 / 抢占 / 撤销 / 出队失败收尾。
+    """Queued-task management: enqueue / drain / preempt / withdraw / failed-dequeue close-out.
 
-    构造方式与 Engine 同款（TurnManager 创建并注入自身引用），避免循环导入；
-    出队发布复用 TurnManager 的无锁内核（_open_turn_locked /
-    _publish_orchestrated_locked），与直接发布走完全相同的登记与执行链路。
+    Constructed the same way as Engine (created by TurnManager with a self
+    reference injected) to avoid circular imports; a dequeue publish reuses the
+    lock-free kernels of TurnManager (_open_turn_locked /
+    _publish_orchestrated_locked), going through exactly the same registration
+    and execution chain as a direct publish.
     """
 
     def __init__(self, store: Store, bus: Bus, manager: TurnManager) -> None:
         self._store = store
         self._bus = bus
         self._manager = manager
-        # 抢占优先标记（会话 → queue_id；内存态，重启丢失后按 FIFO 排空）
+        # Preempt preferred mark (session -> queue_id; memory state, lost on restart, then drained by FIFO)
         self._preferred_next: dict[str, str] = {}
 
-    # ---- 优先标记 ----
+    # ---- preferred mark ----
 
     def preferred_next(self, session_id: str) -> str | None:
-        """会话当前的抢占优先项（无则 None；测试与后续 API 层合并 preferred 用）。"""
+        """The session's current preempt-preferred item (None when absent; used by tests and a later API layer merging preferred)."""
         return self._preferred_next.get(session_id)
 
     def clear_preferred(self, session_id: str) -> None:
-        """清除会话的优先标记（DELETE 会话级联时一并清理）。"""
+        """Clear the session's preferred mark (also cleaned up when the session is cascade-deleted)."""
         self._preferred_next.pop(session_id, None)
 
-    # ---- 入队 ----
+    # ---- enqueue ----
 
     async def enqueue(
         self,
@@ -78,10 +85,11 @@ class QueueManager:
         thought_level: str | None = None,
         template_row: dict | None = None,
     ) -> str:
-        """把一条发布请求写成排队行（调用方必须已持有会话锁），返回 queue_id。
+        """Write one publish request as a queued row (the caller must already hold the session lock); returns queue_id.
 
-        编排任务经 template_row 冻结模板快照（name / version / body_json 全文），
-        简单任务三列全 NULL。入队即广播 queue{enqueue} 帧。
+        Orchestration tasks freeze the template snapshot via template_row (the
+        full name / version / body_json); simple tasks have all three columns
+        NULL. Enqueueing immediately broadcasts the queue{enqueue} frame.
         """
         queue_id = new_queue_id()
         await self._store.insert_queued_task(
@@ -102,16 +110,17 @@ class QueueManager:
         item = queued_task_to_api(row)
         item["preferred"] = False
         await self._emit("enqueue", session_id, item=item)
-        logger.info("session %s 入队排队任务 %s", session_id, queue_id)
+        logger.info("session %s enqueued queued task %s", session_id, queue_id)
         return queue_id
 
-    # ---- 排空 ----
+    # ---- drain ----
 
     async def drain_queue(self, session_id: str) -> bool:
-        """排空入口（外部触发：终态钩子 / 启动排空）：取会话锁后排空一次。
+        """The drain entry (external triggers: terminal-state hook / startup drain): take the session lock and drain once.
 
-        排空结束且会话空闲时顺手清掉锁字典条目（D13 防无限增长；出队发布
-        会重建活跃映射，空闲判定不受影响）。
+        When the drain finishes and the session is idle, the lock dictionary
+        entry is cleaned up on the way out (D13 prevents unbounded growth; a
+        dequeue publish rebuilds the active map, the idle judgment is unaffected).
         """
         async with self._manager.session_lock(session_id):
             result = await self.drain_locked(session_id)
@@ -119,13 +128,18 @@ class QueueManager:
         return result
 
     async def drain_locked(self, session_id: str) -> bool:
-        """会话锁内的排空（调用方必须已持有锁）：忙则不动；否则出队一项执行。
+        """The drain inside the session lock (the caller must already hold the lock): do nothing when busy; otherwise dequeue one item and execute it.
 
-        会话忙（有在途 turn）时不动队列——调用方是终态钩子时在途登记尚未
-        摘除的窗口由调用方顺序保证（终态落库 → 释放 → 钩子）。出队即删行
-        并清除命中的优先标记（发布成败都算已出队）；发布失败经
-        create_failed_turn 显式构造 failed turn 后继续尝试下一项（队列单调
-        缩短，while 循环有界）。返回 True = 有排队项成功出队并开始执行。
+        When the session is busy (has an in-flight turn), the queue is left
+        untouched — when the caller is the terminal-state hook, the window where
+        the in-flight registration has not been removed yet is sealed by the
+        caller's ordering (terminal-state write -> release -> hook). Dequeue
+        deletes the row and clears the hit preferred mark (a dequeue counts as
+        dequeued regardless of publish success); when the publish fails, a
+        failed turn is constructed explicitly via create_failed_turn and the
+        loop tries the next item (the queue shrinks monotonically, the while
+        loop is bounded). Returns True = a queued item was successfully dequeued
+        and started executing.
         """
         while True:
             if await self._store.get_active_turn(session_id) is not None:
@@ -135,44 +149,49 @@ class QueueManager:
                 return False
             queue_id = item["queue_id"]
             await self._store.delete_queued_task(queue_id)
-            # 出队即清优先标记（含失败场景：删行即清，不依赖发布成败）
+            # Clear the preferred mark on dequeue (including the failure scenario: deletion clears it, independent of publish success)
             if self._preferred_next.get(session_id) == queue_id:
                 self._preferred_next.pop(session_id, None)
             turn_id = new_turn_id()
-            # 先广播 dequeue 帧（带 turn_id 映射），订阅者随后收到新 turn 的
-            # pending 帧（§4.10 帧顺序：终态帧 → dequeue 帧 → pending 帧）
+            # Broadcast the dequeue frame first (carrying the turn_id mapping); subscribers then receive the new turn's
+            # pending frame (§4.10 frame order: terminal-state frame -> dequeue frame -> pending frame)
             await self._emit("dequeue", session_id, queue_id=queue_id, turn_id=turn_id)
             try:
                 await self._publish_dequeued(item, turn_id=turn_id)
             except Exception as exc:
-                # 完整堆栈进日志（编程错误不能被吞成 dequeue_failed 后无从
-                # 排查）；失败原因仍写入 failed turn 的 error_message
-                logger.exception("排队任务 %s 出队发布失败", queue_id)
+                # The full stack goes into the log (a programming error must not be
+                # swallowed into a dequeue_failed with no way to investigate); the
+                # failure reason is still written into the failed turn's error_message
+                logger.exception("queued task %s failed to publish on dequeue", queue_id)
                 await self._finalize_dequeue_failure(item, turn_id=turn_id, reason=str(exc))
-                continue  # 队列已缩短，继续下一项
+                continue  # the queue has shrunk, keep going with the next item
             return True
 
     async def _take_preferred_or_head(self, session_id: str) -> dict[str, Any] | None:
-        """取本次出队的行：优先标记指向的行优先，否则队首。
+        """Take the row to dequeue this round: the row the preferred mark points at wins, otherwise the head.
 
-        标记指向的行已不存在（撤销 / 级联删除后的残留）→ 自动清除标记并
-        回落队首。
+        When the row the mark points at no longer exists (a leftover after
+        withdrawal / cascade deletion) -> clear the mark automatically and fall
+        back to the head.
         """
         preferred = self._preferred_next.get(session_id)
         if preferred is not None:
             item = await self._store.get_queued_task(preferred)
             if item is not None:
                 return item
-            logger.info("session %s 的优先标记指向已不存在的行，回落队首", session_id)
+            logger.info("session %s preferred mark points at a row that no longer exists, falling back to the head", session_id)
             self._preferred_next.pop(session_id, None)
         return await self._store.get_head_queued_task(session_id)
 
     async def _publish_dequeued(self, item: dict[str, Any], *, turn_id: str) -> ActiveTurn:
-        """以排队行存储的参数走正常发布流程（出队 = 删行 + 复用无锁内核）。
+        """Run the normal publish flow with the parameters stored in the queued row (dequeue = row deletion + reusing the lock-free kernel).
 
-        编排任务用入队时冻结的模板快照（不再读 templates 表——模板被删或
-        改版不影响已排队任务）；简单任务与直接发布同口径（含桥接糖化）。
-        turn_id 由调用方预生成传入，保证 dequeue 帧先于 pending 帧到达。
+        Orchestration tasks use the template snapshot frozen at enqueue time
+        (the templates table is not read anymore — a template being deleted or
+        revised does not affect already-queued tasks); simple tasks are of the
+        same reading as a direct publish (including the bridge sugaring).
+        turn_id is pre-generated and passed in by the caller, guaranteeing the
+        dequeue frame arrives before the pending frame.
         """
         session_id = item["session_id"]
         prompt_blocks = json.loads(item["prompt_json"])
@@ -206,10 +225,11 @@ class QueueManager:
     async def _finalize_dequeue_failure(
         self, item: dict[str, Any], *, turn_id: str, reason: str
     ) -> None:
-        """出队发布失败的显式收尾（§4.7）：不经发布路径构造 failed turn。
+        """The explicit close-out of a failed dequeue publish (§4.7): construct a failed turn without going through the publish path.
 
-        写 failed turn 行（error_code=dequeue_failed）+ 物化 user 消息，
-        并广播该 turn 的 failed 帧——失败可见于历史而不是无声消失。
+        Write the failed turn row (error_code=dequeue_failed) + materialize the
+        user message, and broadcast the turn's failed frame — the failure is
+        visible in history instead of disappearing silently.
         """
         await self._store.create_failed_turn(
             turn_id=turn_id,
@@ -233,17 +253,20 @@ class QueueManager:
                 frame={"frame": "turn", "turn_id": turn_id, "turn": turn_to_api(row)},
             )
 
-    # ---- 立刻执行（抢占，§4.5） ----
+    # ---- run now (preemption, §4.5) ----
 
     async def run_now(self, session_id: str, queue_id: str) -> dict[str, Any]:
-        """立刻执行一个排队任务。
+        """Run one queued task right now.
 
-        空闲：删行 + 立即发布，返回 {"status": "pending", "turn_id"}；
-        忙（常态）：锁内置优先标记（后点优先=覆盖，重复点击=幂等）→ 锁外
-        对当前 turn 触发既有取消流程；当前 turn 终态后终态钩子按标记把该项
-        优先出队，返回 {"status": "preempting", "preempting_turn_id"}。
-        排队行保留到真正出队，期间仍可撤销。查无 / 不属于该会话返回
-        {"status": "not_found"}（API 层转 404）。
+        Idle: delete the row + publish immediately, returning {"status": "pending", "turn_id"};
+        busy (the common case): set the preferred mark inside the lock (last
+        click wins = overwrite, repeated clicks = idempotent) -> outside the
+        lock, trigger the existing cancel flow on the current turn; after the
+        current turn reaches its terminal state, the terminal-state hook dequeues
+        the item per the mark first, returning {"status": "preempting", "preempting_turn_id"}.
+        The queued row is kept until the actual dequeue and can still be withdrawn
+        meanwhile. Not found / not belonging to the session returns
+        {"status": "not_found"} (the API layer turns it into 404).
         """
         async with self._manager.session_lock(session_id):
             item = await self._store.get_queued_task(queue_id)
@@ -251,7 +274,7 @@ class QueueManager:
                 return {"status": "not_found"}
             active = await self._store.get_active_turn(session_id)
             if active is None:
-                # 空闲：出队即发布（语义与 drain 一致；出队前清掉指向本项的标记）
+                # Idle: publish on dequeue (same semantics as drain; clear the mark pointing at this item before dequeuing)
                 if self._preferred_next.get(session_id) == queue_id:
                     self._preferred_next.pop(session_id, None)
                 await self._store.delete_queued_task(queue_id)
@@ -260,19 +283,22 @@ class QueueManager:
                 try:
                     ctx = await self._publish_dequeued(item, turn_id=turn_id)
                 except Exception as exc:
-                    # 发布失败：turn 已按 dequeue_failed 显式收尾，队列可能已被
-                    # 排空推进——如实返回 failed 形态，不给调用方失真的 pending
-                    logger.exception("排队任务 %s 立刻执行失败", queue_id)
+                    # Publish failed: the turn has already been explicitly closed as
+                    # dequeue_failed and the queue may have been advanced by the
+                    # drain — report the failed shape faithfully instead of a
+                    # misleading pending
+                    logger.exception("queued task %s failed to run now", queue_id)
                     await self._finalize_dequeue_failure(item, turn_id=turn_id, reason=str(exc))
                     await self.drain_locked(session_id)
                     return {"status": "failed", "queue_id": queue_id, "turn_id": turn_id}
                 return {"status": "pending", "queue_id": queue_id, "turn_id": ctx.turn_id}
-            # 忙：置抢占优先标记（锁内置位；覆盖即后点优先，重复置位即幂等）
+            # Busy: set the preempt preferred mark (set inside the lock; overwrite = last click wins, repeated sets = idempotent)
             self._preferred_next[session_id] = queue_id
             preempting_turn_id = active["turn_id"]
             await self._emit("prefer", session_id, queue_id=queue_id)
-        # 取消动作在锁外执行（取消链路不取会话锁）；当前 turn 恰好自然终态时
-        # 活跃映射已摘除，cancel 走 "none" 分支，无害（§4.5 竞态容忍）
+        # The cancel action runs outside the lock (the cancel path does not take the session lock); when the current
+        # turn happens to end naturally, the active map has already been removed and cancel takes the "none"
+        # branch, which is harmless (§4.5 race tolerance)
         ctx = self._manager.active_turn_by_id(preempting_turn_id)
         if ctx is not None:
             await self._manager.cancel(ctx)
@@ -282,30 +308,30 @@ class QueueManager:
             "preempting_turn_id": preempting_turn_id,
         }
 
-    # ---- 撤销（§4.6） ----
+    # ---- withdraw (§4.6) ----
 
     async def withdraw(self, session_id: str, queue_id: str) -> bool:
-        """撤销一个排队任务：锁内删行；命中优先项时同时清除标记。
+        """Withdraw one queued task: delete the row inside the lock; when the preferred item is hit, clear the mark at the same time.
 
-        返回 False = 行不存在或不属于该会话（已出队 / 查无，API 层转 404）。
-        排队行从未产生 turn / 消息，撤销后历史中不留任何记录。
+        Returns False = the row does not exist or does not belong to the session (already dequeued / not found, the API layer turns it into 404).
+        A queued row never produced a turn / message; after the withdrawal, no record remains in history.
         """
         async with self._manager.session_lock(session_id):
             item = await self._store.get_queued_task(queue_id)
             if item is None or item["session_id"] != session_id:
                 return False
             deleted = await self._store.delete_queued_task(queue_id)
-            if not deleted:  # pragma: no cover —— 存在性已校验，竞态兜底
+            if not deleted:  # pragma: no cover — existence already validated, race fallback
                 return False
             if self._preferred_next.get(session_id) == queue_id:
                 self._preferred_next.pop(session_id, None)
             await self._emit("withdraw", session_id, queue_id=queue_id)
             return True
 
-    # ---- 帧广播 ----
+    # ---- frame broadcast ----
 
     async def _emit(self, action: str, session_id: str, **extra: Any) -> None:
-        """queue 帧广播（会话作用域：turn_id 不传即只扇出 session 订阅者）。"""
+        """The queue frame broadcast (session scope: without turn_id it only fans out to session subscribers)."""
         frame: dict[str, Any] = {
             "frame": "queue",
             "session_id": session_id,

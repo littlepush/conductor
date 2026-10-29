@@ -1,7 +1,8 @@
-"""应用级状态键的唯一定义处（aiohttp web.AppKey，全仓库统一从这里取键）。
+"""The single definition point of the application-level state keys (aiohttp web.AppKey; the whole repository takes keys from here).
 
-单独成模块是为了避免循环导入：路由模块（internal/、auth）与组装方（server）
-都要用同一批键对象，键本身不依赖任何业务类型。
+A separate module to avoid circular imports: both the route modules
+(internal/, auth) and the assembler (server) need the same batch of key
+objects, and the keys themselves do not depend on any business types.
 """
 
 from __future__ import annotations
@@ -26,5 +27,5 @@ KEY_METADATA: web.AppKey = web.AppKey("podium.metadata", object)
 KEY_WEBROOT: web.AppKey[Path] = web.AppKey("podium.webroot", Path)
 KEY_TERMINAL: web.AppKey = web.AppKey("podium.terminal", object)
 
-# request 级状态键（auth 中间件 → /ws/baton 预关联的 turn 上下文）
+# Request-level state keys (auth middleware -> the turn context pre-associated by /ws/baton)
 REQUEST_TURN_CTX: web.RequestKey = web.RequestKey("podium.turn_ctx", object)

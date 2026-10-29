@@ -1,15 +1,22 @@
-"""产物读写与 format 校验（设计文档 §4.4）。
+"""Artifact read/write and format validation (design doc §4.4).
 
-- 产物 = 编排内各 step 产出的 response（可选先经 formatter 格式化），
-  以 key 标识、turn 级生命周期；与文件系统无关（不读写任何磁盘文件）；
-- 写入：overwrite 覆盖 / append 以权威分隔符累积；内容（含 append 累计）
-  超 2 MiB → ArtifactOverflow（turn 终态 failed(artifact_overflow)）；
-- format 声明的运行期校验：formatter 输出的解析值逐项对照 schema
-  （类型 / 枚举 / 边界），失败原因作为纠正提示与 format_failed 错误信息；
-- 接续链内的读取与累积：接续链是同一逻辑流程的分段执行，产物跨 turn
-  继承（仅限接续链内），append 的累积范围是「本接续链内」。
+- An artifact = the response produced by a step in an orchestration
+  (optionally formatted by a formatter first), identified by key, with a
+  turn-level lifecycle; unrelated to the file system (no disk files are read
+  or written);
+- Write: overwrite replaces / append accumulates with the authoritative
+  separator; content (including the append accumulation) over 2 MiB ->
+  ArtifactOverflow (the turn ends as failed(artifact_overflow));
+- Runtime validation of the format declaration: the parsed value of the
+  formatter output is checked item by item against the schema (type / enum /
+  boundary); the failure reason goes into the correction hint and the
+  format_failed error message;
+- Reads and accumulation within a continuation chain: a continuation chain is
+  the segmented execution of the same logical flow, artifacts inherit across
+  turns (within a chain only), and the accumulation scope of append is
+  "within this continuation chain".
 
-用法示例：
+Usage examples:
     await write_artifact(store, turn_id=..., session_id=..., name="plan",
                          job_id=..., content=response_text,
                          formatted=False, format_spec=None, update_mode="overwrite")
@@ -24,18 +31,18 @@ from typing import Any
 
 from podium.store import Store
 
-# 写入产物的内容上限（§4.4.4：含 append 累计；截断会静默破坏数据，严格失败）
+# The content cap of a written artifact (§4.4.4: including the append accumulation; truncation would silently corrupt data, so it fails strictly)
 MAX_ARTIFACT_BYTES = 2 * 1024 * 1024
-# append 模式的权威分隔符（templates.md 保存原文）
+# The authoritative separator of the append mode (the original text is kept in templates.md)
 APPEND_SEPARATOR = "\n\n---\n\n"
 
 
 class ArtifactOverflow(Exception):
-    """产物内容超过 2 MiB（error_code=artifact_overflow）。"""
+    """The artifact content exceeds 2 MiB (error_code=artifact_overflow)."""
 
 
 def merge_append(existing: str | None, new_content: str) -> str:
-    """append 累积：权威分隔符拼接（existing 为空即首次写入）。"""
+    """Append accumulation: joined with the authoritative separator (an empty existing value means the first write)."""
     if not existing:
         return new_content
     return f"{existing}{APPEND_SEPARATOR}{new_content}"
@@ -55,15 +62,20 @@ async def write_artifact(
     created_at: str,
     chain_turn_ids: list[str] | None = None,
 ) -> None:
-    """写入产物（§4.4.1 / §4.4.6）。
+    """Write an artifact (§4.4.1 / §4.4.6).
 
-    update_mode=overwrite 覆盖写；append 读现值按分隔符累积后整体写回。
-    超过 2 MiB 抛 ArtifactOverflow（调用方转 turn failed(artifact_overflow)，
-    错误信息含 key 与体积）。
+    update_mode=overwrite replaces; append reads the current value,
+    accumulates with the separator, and writes the whole back. Over 2 MiB
+    raises ArtifactOverflow (the caller turns it into turn
+    failed(artifact_overflow); the error message contains the key and the
+    size).
 
-    chain_turn_ids：接续链上的 turn 标识（新的在前）。append 的累积范围
-    是「本接续链内」——接续链是同一逻辑流程的分段执行，append 产物在
-    链上连续累积。缺省（普通 turn）只有本 turn，累积范围即本 turn 内。
+    chain_turn_ids: the turn identifiers on the continuation chain (newest
+    first). The accumulation scope of append is "within this continuation
+    chain" — a continuation chain is the segmented execution of the same
+    logical flow, and append artifacts accumulate continuously along the
+    chain. By default (an ordinary turn) there is only this turn, and the
+    accumulation scope is within this turn.
     """
     if update_mode == "append":
         existing = await read_artifact_chain(store, chain_turn_ids or [turn_id], name)
@@ -87,16 +99,17 @@ async def write_artifact(
 
 
 async def read_artifact(store: Store, turn_id: str, name: str) -> str | None:
-    """读取产物当前值（§4.4.6 读取时机：overwrite 最新一次 / append 全部累积）。"""
+    """Read the current value of an artifact (§4.4.6 read timing: the latest one for overwrite / the full accumulation for append)."""
     row = await store.get_artifact(turn_id, name)
     return row["content"] if row is not None else None
 
 
 async def read_artifact_chain(store: Store, chain_turn_ids: list[str], name: str) -> str | None:
-    """读取产物在接续链上的当前值（新的在前，最近一次写入的算数）。
+    """Read the current value of an artifact along the continuation chain (newest first; the most recent write counts).
 
-    普通 turn 的链只有它自己，行为与 `read_artifact` 一致；接续链上的
-    读取跨 turn 生效（产物跨 turn 继承，仅限接续链内）。
+    An ordinary turn's chain is just itself, behavior identical to
+    `read_artifact`; on a continuation chain the read takes effect across
+    turns (artifacts inherit across turns within a chain only).
     """
     for turn_id in chain_turn_ids:
         row = await store.get_artifact(turn_id, name)
@@ -106,7 +119,7 @@ async def read_artifact_chain(store: Store, chain_turn_ids: list[str], name: str
 
 
 def _check_scalar(spec: dict[str, Any], value: Any, where: str) -> str | None:
-    """标量类型校验（number / boolean / enum / string），返回错误说明或 None。"""
+    """The scalar type validation (number / boolean / enum / string); returns an error description or None."""
     ftype = spec.get("type")
     if ftype == "number":
         if isinstance(value, bool) or not isinstance(value, (int, float)):
@@ -138,10 +151,11 @@ def _check_scalar(spec: dict[str, Any], value: Any, where: str) -> str | None:
 
 
 def check_format_value(format_spec: dict[str, Any], value: Any) -> str | None:
-    """格式化结果对照 format schema 逐项校验（§4.4.2）。
+    """Validate the formatted result item by item against the format schema (§4.4.2).
 
-    返回错误说明（None = 通过）；错误说明进入纠正提示与 format_failed
-    错误信息（含具体校验错误）。
+    Returns an error description (None = passed); the error description goes
+    into the correction hint and the format_failed error message (containing
+    the concrete validation error).
     """
     ftype = format_spec.get("type")
     if ftype == "list":

@@ -1,17 +1,20 @@
-"""turn 终态的分类：哪些终态属于「异常收尾」。
+"""The classification of turn terminal states: which terminal states count as an "abnormal ending".
 
-异常收尾 = turn 在流程未走完时结束，共四种：
+An abnormal ending = the turn ends before the flow has run through, four kinds in total:
 
-- `cancelled`：用户取消；
-- `failed`：步骤失败等导致流程走不下去（**不含** `to:"failed"` 规则的显式
-  失败终止——那是模板作者显式声明的「此路不通」）；
-- `incomplete`：进程重启导致未完成；
-- `completed` + `stop_reason=human_request`：agent 人工请求按 terminate 收尾
-  （流程语义上走到了「把问题交给用户」，但该步骤的业务目标没有达成）。
+- `cancelled`: user cancel;
+- `failed`: a step failure etc. makes the flow unable to continue (**excluding**
+  the explicit failed termination of a `to:"failed"` rule — that is the "no
+  path here" declared explicitly by the template author);
+- `incomplete`: unfinished because of a process restart;
+- `completed` + `stop_reason=human_request`: an agent human request closed by
+  terminate (semantically the flow reached "hand the question to the user",
+  but the business goal of that step was not achieved).
 
-标记落在 turn 行的既有列上（`status` / `stop_reason` / `error_code`），不新增
-数据层字段。`to:"failed"` 的显式失败终止以 `error_code=terminated` 标识，
-不计入异常收尾。
+The flags land on the existing columns of the turn row (`status` /
+`stop_reason` / `error_code`); no new data-layer fields. The explicit failed
+termination of a `to:"failed"` rule is identified by
+`error_code=terminated` and does not count as an abnormal ending.
 """
 
 from __future__ import annotations
@@ -20,18 +23,18 @@ from typing import Any
 
 from podium.conductor.human_request import HUMAN_REQUEST_STOP_REASON
 
-# 异常收尾的四种种类
+# The four kinds of abnormal endings
 ABNORMAL_EXIT_CANCELLED = "cancelled"
 ABNORMAL_EXIT_FAILED = "failed"
 ABNORMAL_EXIT_INCOMPLETE = "incomplete"
 ABNORMAL_EXIT_HUMAN_REQUEST = "human_request"
 
-# to:"failed" 规则的显式失败终止的错误码（不计入异常收尾）
+# The error code of the explicit failed termination of a to:"failed" rule (not counted as an abnormal ending)
 TERMINATED_ERROR_CODE = "terminated"
 
 
 def classify_turn_exit(row: dict[str, Any]) -> str | None:
-    """turn 行 → 异常收尾的种类；None = 不是异常收尾。"""
+    """Turn row -> the kind of the abnormal ending; None = not an abnormal ending."""
     status = row.get("status")
     if status == "cancelled":
         return ABNORMAL_EXIT_CANCELLED
@@ -47,5 +50,5 @@ def classify_turn_exit(row: dict[str, Any]) -> str | None:
 
 
 def is_abnormal_exit(row: dict[str, Any]) -> bool:
-    """该 turn 是否异常收尾。"""
+    """Whether the turn ended abnormally."""
     return classify_turn_exit(row) is not None

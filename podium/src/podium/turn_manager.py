@@ -1,21 +1,29 @@
-"""turn_manager：发布 → 登记 → 委派 JobRunner / Engine 执行（设计文档 D3 / D13 / D14 / D16 / §6.4）。
+"""turn_manager: publish -> register -> delegate to JobRunner / Engine for execution (design doc D3 / D13 / D14 / D16 / §6.4).
 
-职责边界（§5.2）：本模块管 turn 生命周期——发布校验、per-session 锁
-（D13）、turn 行登记、令牌索引（D16）、取消 API、启动恢复、优雅关停；
-「spawn → 监控 → 对账 → 冲刷」的执行细节委托 conductor.jobs.JobRunner
-按 job 粒度执行；编排 turn（C3）委托 conductor.engine.Engine 驱动状态机。
+Responsibility boundary (§5.2): this module owns the turn lifecycle — publish
+validation, the per-session lock (D13), turn row registration, the token index
+(D16), the cancel API, startup recovery, graceful shutdown; the execution
+details of "spawn -> monitor -> reconcile -> flush" are delegated to
+conductor.jobs.JobRunner at job granularity; orchestration turns (C3) are
+driven by conductor.engine.Engine as the state machine.
 
-- **发布**：校验 prompt 块白名单 → per-session 锁内「查在途 → 插行 → 登记」
-  （D13：锁只覆盖毫秒级临界区，第二个并发请求随即因在途校验失败被拒）；
-- **隐式 job**：每个简单 turn 登记时同步插入一条 `_main` job 行
-  （kind=step，conversation 为 NULL 等价主槽），messages / events 按
-  job_id 归因；
-- **编排 turn**：publish_orchestrated_turn（conductor_template 发布体）→
-  turn 行（provider NULL + 模板快照）→ Engine 按模板逐步调度；每个 job
-  的上下文经 adopt/release 登记进令牌与活跃映射（attach / 取消共用）；
-- **启动恢复**（D14）：起监听之前把全部非终态 turn 与非终态 job 批量置
-  incomplete（error_code=server_restarted），防止崩溃重启后 session 永久 409；
-- **关停**（§6.7）：对在途 baton 发 SIGTERM，最多等 10 秒收尸（无孤儿双保险之一）。
+- **Publish**: validate the prompt block whitelist -> inside the per-session
+  lock, "check in-flight -> insert row -> register" (D13: the lock only covers
+  a millisecond-scale critical section; a second concurrent request is then
+  rejected by the in-flight check);
+- **Implicit job**: each simple turn synchronously inserts one `_main` job row
+  on registration (kind=step, conversation NULL equivalent to the main slot);
+  messages / events are attributed by job_id;
+- **Orchestration turn**: publish_orchestrated_turn (the conductor_template
+  publish body) -> turn row (provider NULL + template snapshot) -> the Engine
+  schedules step by step per the template; each job's context is registered
+  into the token and active maps via adopt/release (shared by attach / cancel);
+- **Startup recovery** (D14): before listening starts, batch-mark all
+  non-terminal turns and non-terminal jobs as incomplete
+  (error_code=server_restarted), preventing a session from being permanently
+  409 after a crash restart;
+- **Shutdown** (§6.7): SIGTERM to in-flight baton processes, reaping for at
+  most 10 seconds (one of the two no-orphan safeguards).
 """
 
 from __future__ import annotations
@@ -55,12 +63,12 @@ from podium.uploads import StagingFileMissing, UploadStore
 
 logger = logging.getLogger("podium.turn")
 
-# 协议 §3：prompt[] 只允许 text / resource_link 两类块
+# Protocol §3: prompt[] only allows text / resource_link blocks
 ALLOWED_PROMPT_BLOCK_TYPES = {"text", "resource_link"}
 SHUTDOWN_GRACE_SECONDS = 10.0
 
-# 重导出：ActiveTurn / CommandChannel 从此前的 turn_manager 位置迁移到
-# conductor.jobs（既有导入路径保持可用）
+# Re-exports: ActiveTurn / CommandChannel moved from the former turn_manager
+# location to conductor.jobs (existing import paths keep working)
 __all__ = [
     "ActiveTurn",
     "CommandChannel",
@@ -77,41 +85,41 @@ __all__ = [
 
 
 class SessionBusy(Exception):
-    """会话已有在途 turn（D13 互斥）。"""
+    """The session already has an in-flight turn (D13 mutual exclusion)."""
 
 
 class SessionNotFound(Exception):
-    """会话不存在（发布锁内校验；API 层转 404，封堵与删除的交错竞态）。"""
+    """The session does not exist (validated inside the publish lock; the API layer turns it into 404, sealing the interleaving race with deletion)."""
 
 
 class InvalidPromptBlock(ValueError):
-    """prompt 块类型不在白名单（协议 §3 只允许 text / resource_link）。"""
+    """The prompt block type is not in the whitelist (protocol §3 only allows text / resource_link)."""
 
 
 class OrchestrationPublishError(ValueError):
-    """编排发布失败（可转 400 指名步骤；如 entry 步骤 provider 解析失败）。"""
+    """Orchestration publish failure (can be turned into a 400 naming the step; e.g. the entry step failing to resolve a provider)."""
 
 
 class ProviderMissing(ValueError):
-    """provider 缺失且会话无缺省值（入队 fail-fast 用，可转 400；设计 §4.2）。"""
+    """The provider is missing and the session has no default (fail-fast on enqueue, can be turned into 400; design §4.2)."""
 
 
 @dataclass
 class PublishStarted:
-    """publish_or_enqueue 的结果：直接开始执行（与既有直接发布同形态）。"""
+    """The result of publish_or_enqueue: starts executing directly (same shape as the existing direct publish)."""
 
     ctx: ActiveTurn
 
 
 @dataclass
 class PublishEnqueued:
-    """publish_or_enqueue 的结果：会话忙（或队列非空），请求已入排队队列。"""
+    """The result of publish_or_enqueue: the session is busy (or the queue is non-empty) and the request has been enqueued."""
 
     queue_id: str
 
 
 def validate_prompt_blocks(prompt_blocks: list[dict]) -> None:
-    """prompt 块白名单校验：非空列表 + 每块是 dict 且 type ∈ {text, resource_link}。"""
+    """The prompt block whitelist validation: a non-empty list + every block is a dict with type ∈ {text, resource_link}."""
     if not isinstance(prompt_blocks, list) or not prompt_blocks:
         raise InvalidPromptBlock("prompt 不能为空（必须至少一个块）")
     for block in prompt_blocks:
@@ -122,7 +130,7 @@ def validate_prompt_blocks(prompt_blocks: list[dict]) -> None:
 
 
 class TurnManager:
-    """turn 生命周期管理：发布 / 登记 / 取消 / 恢复 / 关停（执行委托 JobRunner / Engine）。"""
+    """Turn lifecycle management: publish / register / cancel / recover / shutdown (execution delegated to JobRunner / Engine)."""
 
     def __init__(
         self,
@@ -137,36 +145,38 @@ class TurnManager:
         self._bus = bus
         self._runner = JobRunner(store, bus, baton_exec, spawn_env=spawn_env)
         self._engine = Engine(store=store, bus=bus, runner=self._runner, manager=self)
-        # W11 附件归属重写：None = 未接线（直接构造的测试实例等），发布时
-        # 跳过暂存归属逻辑；server 组装时传 config.home / "uploads"
+        # W11 attachment ownership rewrite: None = not wired (directly constructed
+        # test instances etc.), the staging ownership logic is skipped at publish;
+        # the server assembly passes config.home / "uploads"
         self._uploads = UploadStore(uploads_home) if uploads_home is not None else None
-        # 排队队列管理方（设计 §4）：注入自身引用（与 Engine 同款，避免循环导入）
+        # The queue manager (design §4): self reference injected (same as Engine, to avoid circular imports)
         from podium.queue_manager import QueueManager
 
         self.queue_manager = QueueManager(store, bus, manager=self)
         self._locks: dict[str, asyncio.Lock] = {}
-        # T3 多在途（§4.3.3）：会话 → 在途上下文集合（simple turn 一个、
-        # 编排 turn 为占位 + 各分支 job 上下文）；adopt 追加、release 移除
+        # T3 multiple in flight (§4.3.3): session -> set of in-flight contexts
+        # (one simple turn; an orchestration turn is the placeholder + each
+        # branch job context); adopt appends, release removes
         self._active: dict[str, set[ActiveTurn]] = {}
-        self._tokens: dict[str, ActiveTurn] = {}  # token -> ctx（D16 握手比对集合）
-        # 编排 turn 的占位上下文（turn_id -> ctx；取消传播与终态释放的登记处）
+        self._tokens: dict[str, ActiveTurn] = {}  # token -> ctx (the D16 handshake comparison set)
+        # The placeholder contexts of orchestration turns (turn_id -> ctx; where cancel propagation and terminal-state release are registered)
         self._orchestrations: dict[str, ActiveTurn] = {}
-        # 人工请求的提问次数计数（按 turn + 步骤分别记）
+        # Human-request question count (recorded per turn + step)
         self._human_requests = HumanRequestCounter()
 
     @property
     def server_base_url(self) -> str:
-        """spawn 注入的 server 地址（透传给 JobRunner）。"""
+        """The server address injected into spawns (passed through to JobRunner)."""
         return self._runner.server_base_url
 
     @server_base_url.setter
     def server_base_url(self, value: str) -> None:
         self._runner.server_base_url = value
 
-    # ---- D16：令牌 ----
+    # ---- D16: tokens ----
 
     def resolve_token(self, token: str | None) -> ActiveTurn | None:
-        """令牌 → turn 上下文（对在途 turn 令牌全集逐个恒定时间比对）。"""
+        """Token -> turn context (constant-time comparison against every in-flight turn token)."""
         if not token:
             return None
         for expected, ctx in self._tokens.items():
@@ -174,16 +184,16 @@ class TurnManager:
                 return ctx
         return None
 
-    # ---- 编排 job 上下文的登记 / 释放（Engine 调用） ----
+    # ---- registration / release of orchestration job contexts (called by the Engine) ----
 
     def adopt_job_context(self, jctx: ActiveTurn) -> None:
-        """编排 job 的上下文进入令牌与活跃映射（WS 握手预关联 / 取消可达）。
-        T3 多在途：追加进会话的上下文集合（并行分支互不覆盖）。"""
+        """An orchestration job's context enters the token and active maps (WS handshake pre-association / reachable for cancellation).
+        T3 multiple in flight: appended to the session's context set (parallel branches do not overwrite each other)."""
         self._tokens[jctx.token] = jctx
         self._active.setdefault(jctx.session_id, set()).add(jctx)
 
     def release_job_context(self, jctx: ActiveTurn) -> None:
-        """job 上下文退出映射（幂等；终态后由引擎统一释放）。"""
+        """A job context leaves the maps (idempotent; released uniformly by the engine after the terminal state)."""
         self._tokens.pop(jctx.token, None)
         contexts = self._active.get(jctx.session_id)
         if contexts is not None:
@@ -193,7 +203,7 @@ class TurnManager:
         self._cleanup_lock_if_idle(jctx.session_id)
 
     def release_orchestration(self, turn_id: str) -> None:
-        """编排终态：释放占位上下文并清理锁字典（D13 防无限增长）。"""
+        """Orchestration terminal state: release the placeholder context and clean up the lock dictionary (D13 prevents unbounded growth)."""
         self._human_requests.forget_turn(turn_id)
         placeholder = self._orchestrations.pop(turn_id, None)
         if placeholder is None:
@@ -211,19 +221,19 @@ class TurnManager:
         if lock is not None and not lock.locked() and not self._active.get(session_id):
             self._locks.pop(session_id, None)
 
-    # ---- 连接管理（/ws/baton 用） ----
+    # ---- connection management (for /ws/baton) ----
 
     def attach_connection(self, ctx: ActiveTurn, connection) -> None:
-        """attach 完成后挂上活动连接（命令下发的通道）。"""
+        """Hang the active connection after attach completes (the channel for command delivery)."""
         ctx.connection = connection
 
     def detach_connection(self, ctx: ActiveTurn, connection) -> None:
-        """连接断开后摘除（幂等；重连会挂新连接）。"""
+        """Remove after the connection drops (idempotent; a reconnect hangs a new connection)."""
         if ctx.connection is connection:
             ctx.connection = None
 
     async def send_command(self, ctx: ActiveTurn, cmd: str, extra: dict | None = None) -> bool:
-        """经活动连接下发命令帧（无活动连接返回 False，由调用方走兜底路径）。"""
+        """Deliver a command frame over the active connection (returns False when there is no active connection; the caller goes down the fallback path)."""
         connection = ctx.connection
         if connection is None:
             return False
@@ -238,13 +248,13 @@ class TurnManager:
         return True
 
     async def cancel_turn(self, ctx: ActiveTurn) -> bool:
-        """下发 cancel_turn 命令（S2 取消 API 的命令路径；无连接由调用方 SIGTERM 兜底）。"""
+        """Deliver the cancel_turn command (the command path of the S2 cancel API; the caller falls back to SIGTERM when there is no connection)."""
         return await self.send_command(ctx, "cancel_turn")
 
-    # ---- 取消 API（§6.5：命令优先 / SIGTERM 兜底；T3 多播） ----
+    # ---- cancel API (§6.5: command first / SIGTERM fallback; T3 multicast) ----
 
     def active_contexts_by_turn(self, turn_id: str) -> list[ActiveTurn]:
-        """一个 turn 的全部在途上下文（T3 多在途：占位 + 各分支 job）。"""
+        """All in-flight contexts of one turn (T3 multiple in flight: placeholder + each branch job)."""
         result: list[ActiveTurn] = []
         for contexts in self._active.values():
             for ctx in contexts:
@@ -253,31 +263,27 @@ class TurnManager:
         return result
 
     def job_context(self, turn_id: str, job_id: str) -> ActiveTurn | None:
-        """按 turn + job 找在途上下文（agent 应答提交的归属判定用）。"""
+        """Find the in-flight context by turn + job (for the attribution of agent answer submits)."""
         for ctx in self.active_contexts_by_turn(turn_id):
             if ctx.job_id == job_id:
                 return ctx
         return None
 
     def active_turn_by_id(self, turn_id: str) -> ActiveTurn | None:
-        """按 turn id 找在途上下文（在途数量级极小，线性查找无碍）。"""
+        """Find an in-flight context by turn id (the in-flight count is tiny; a linear scan is fine)."""
         contexts = self.active_contexts_by_turn(turn_id)
         return contexts[0] if contexts else None
 
     async def cancel(self, ctx: ActiveTurn) -> str:
-        """取消在途 turn（§6.5）：有活动连接优先发命令，无连接向进程发
-        SIGTERM。T3 多播（§4.3.3）：对该 turn 的全部在途上下文逐个下发
-        取消命令 / 终止进程；编排 turn 置位用户取消标记并放弃其全部人工
-        等待器（引擎在当前各 job 终态后停止推进，turn 终态 cancelled）。
-        返回实际采取的手段："command" | "sigterm" | "none"（多播取最高
-        优先级：任一上下文走了命令通道即报 "command"，与上下文遍历顺序
-        无关）。
+        """Cancel an in-flight turn (§6.5): with an active connection, deliver the command first; without one, SIGTERM the process. T3 multicast (§4.3.3): deliver the cancel command / terminate the process to every in-flight context of the turn one by one; for an orchestration turn, set the user-cancel flag and abandon all its human waiters (the engine stops advancing after the current jobs reach their terminal states, and the turn ends as cancelled).
+        Returns the means actually taken: "command" | "sigterm" | "none" (multicast takes the highest priority: if any context went down the command channel it reports "command", regardless of the context traversal order).
         """
         orchestration = ctx.orchestration
         if orchestration is not None:
             orchestration.user_cancel_requested = True
-            # human 等待态（C5）：无提交无超时时取消不会自行唤醒——以哨兵
-            # 值唤醒该 turn 的全部等待器，引擎按 user_cancel_requested 收口
+            # Human wait state (C5): without a submit or a timeout, a cancel does
+            # not wake by itself — wake all waiters of the turn with the sentinel
+            # value and the engine closes per user_cancel_requested
             self._engine.cancel_human_wait(ctx.turn_id)
         used_command = False
         used_sigterm = False
@@ -288,7 +294,7 @@ class TurnManager:
             proc = target.process
             if proc is not None and proc.returncode is None:
                 proc.terminate()
-                logger.info("turn %s 取消：无活动连接，已向 baton 发送 SIGTERM", ctx.turn_id)
+                logger.info("turn %s cancel: no active connection, SIGTERM sent to baton", ctx.turn_id)
                 used_sigterm = True
         if used_command:
             return "command"
@@ -296,16 +302,17 @@ class TurnManager:
             return "sigterm"
         return "none"
 
-    # ---- 发布 ----
+    # ---- publish ----
 
-    # ---- 编排标识与跨编排桥接（C6 §4.11.3） ----
+    # ---- orchestration identity and cross-orchestration bridging (C6 §4.11.3) ----
 
     @staticmethod
     def turn_identity(row) -> str:
-        """turn 的编排标识 = 模板名 + 版本 + entry 步骤 provider（§4.11.3）。
+        """The orchestration identity of a turn = template name + version + entry-step provider (§4.11.3).
 
-        糖化 single 的标识特例 = `__single__:<provider>`（name 恒 __single__、
-        version 0，仅作标识，不落 templates 表）。
+        The identity special case of a sugared single = `__single__:<provider>`
+        (name is always __single__, version 0, only as an identity, never lands
+        in the templates table).
         """
         if row["mode"] == "orchestrated":
             name = row["template_name"] or ""
@@ -314,11 +321,12 @@ class TurnManager:
         return f"__single__:{row['provider']}"
 
     def bridge_payload_for(self, prev_row) -> dict | None:
-        """判定本 turn 相对上一 turn 是否桥接（标识不同即桥接）。
+        """Decide whether this turn bridges relative to the previous turn (a different identity means bridging).
 
-        返回桥接载荷 {"prev_response", "history_url"}；不桥接返回 None。
-        prev_response 为上一 turn 的 final response（失败 / 中断终态为空，
-        结果段整段省略，背景说明仍提供）。
+        Returns the bridge payload {"prev_response", "history_url"}; None when not bridging.
+        prev_response is the final response of the previous turn (empty for
+        failed / interrupted terminal states; the result section is omitted
+        entirely while the background explanation is still provided).
         """
         prev_response = prev_row.get("response_text") or None
         return {
@@ -338,11 +346,14 @@ class TurnManager:
         agent: str | None = None,
         thought_level: str | None = None,
     ) -> ActiveTurn:
-        """发布一个 turn：校验 → 登记（锁内）→ 异步执行。返回在途上下文。
+        """Publish one turn: validate -> register (inside the lock) -> execute asynchronously. Returns the in-flight context.
 
-        C6 桥接：与上一 turn 编排标识不同（如换 provider 的 single→single）
-        时，prompt 糖化为桥接格式（用户输入 + 上一轮任务的结果 + 背景说明）；
-        标识相同（同 provider 连续 single）→ prompt 块原样下发，逐字等价。
+        C6 bridging: when the orchestration identity differs from the previous
+        turn (such as provider-switched single->single), the prompt is sugared
+        into the bridge format (user input + the previous task's result +
+        background explanation); with the same identity (same-provider
+        consecutive singles), the prompt blocks are delivered as-is, byte-for-byte
+        equivalent.
         """
         validate_prompt_blocks(prompt_blocks)
         ctx = await self.open_turn(
@@ -358,21 +369,23 @@ class TurnManager:
         return ctx
 
     def resolve_human_input(self, turn_id: str, payload: dict, job_id: str | None = None) -> bool:
-        """人工提交唤醒在途等待（C5）。False = 无等待器（重启后走 resume）。
+        """A human submit wakes an in-flight wait (C5). False = no waiter (after a restart, goes down the resume path).
 
-        T3：job_id 给定时精确唤醒该 job 的等待器（并行双人工步骤各自
-        提交各自唤醒，见引擎同名方法的说明）。"""
+        T3: with a job_id given, exactly that job's waiter is woken (parallel
+        double human steps each submit and each get woken; see the engine's
+        same-named method for details)."""
         return self._engine.resolve_human_input(turn_id, payload, job_id=job_id)
 
-    # ---- agent 人工请求（维度一） ----
+    # ---- agent human requests (dimension one) ----
 
     def count_human_request(
         self, *, turn_id: str, step_id: str, job_id: str | None, request_id: str
     ) -> tuple[int, bool]:
-        """记一次人工请求 → (本步骤累计次数, 是否首次计数)。
+        """Record one human request -> (accumulated count of this step, whether this is the first count).
 
-        同一步骤内多次提问共用一个额度，不同步骤各自计数；断线重连重发的
-        同一条请求不重复计数。
+        Multiple questions within the same step share one budget; different
+        steps are counted separately; the same request resent after a
+        disconnect-and-reconnect is not counted again.
         """
         return self._human_requests.record(
             turn_id=turn_id, step_id=step_id, job_id=job_id, request_id=request_id
@@ -381,10 +394,10 @@ class TurnManager:
     async def deliver_human_answer(
         self, ctx: ActiveTurn, *, request_id: str, choice: str, text: str
     ) -> bool:
-        """下发回答决定（action=answer）：把人工的回答送回正在等待的 agent。
+        """Deliver the answer decision (action=answer): send the human's answer back to the waiting agent.
 
-        返回 False = 没有活动连接（WS 断开），回答暂存在上下文里，重连后
-        由 flush_pending_answer 补发。
+        Returns False = no active connection (WS dropped); the answer is stored
+        in the context and resent by flush_pending_answer after reconnect.
         """
         return await self.send_command(
             ctx,
@@ -399,10 +412,11 @@ class TurnManager:
         )
 
     async def flush_pending_answer(self, ctx: ActiveTurn) -> bool:
-        """重连后补发还没送达的回答（WS 断开期间提交的回答不能丢）。
+        """Resend an answer that has not been delivered yet after a reconnect (an answer submitted while the WS was down must not be lost).
 
-        返回 True = 这次补发送达。job 已经结束（取消 / 超时 / agent 自行
-        收尾）时不再送——迟到的回答由 baton 幂等回拒。
+        Returns True = this resend was delivered. When the job has already ended
+        (cancelled / timed out / the agent closed by itself), it is not delivered
+        anymore — a late answer is idempotently rejected by baton.
         """
         answer = ctx.human_answer
         if not answer or answer.get("delivered"):
@@ -425,24 +439,28 @@ class TurnManager:
         return delivered
 
     async def resume_orchestrated_turn(self, turn_id: str, resume_job_id: str) -> bool:
-        """重启后从已提交的 human job 接续（C5 §4.10.3，提交端点调用）。
+        """Continue from a submitted human job after a restart (C5 §4.10.3, called by the submit endpoint).
 
-        重建占位上下文（取消 / 终态释放登记）并启动 resume 任务。
-        返回 False = turn 不满足接续条件（非 running 编排 / 仍在等待提交）。
+        Rebuild the placeholder context (where cancel / terminal-state release
+        is registered) and start the resume task. Returns False = the turn does
+        not meet the continuation conditions (not a running orchestration /
+        still waiting for the submit).
         """
         row = await self._store.get_turn(turn_id)
         if row is None or row["status"] != "running" or row["mode"] != "orchestrated":
             return False
         waiting = await self._store.get_waiting_human_job(turn_id)
         if waiting is not None:
-            return False  # 仍在等待（提交未落定），不接续
+            return False  # still waiting (the submit has not landed), no continuation
         session = await self._store.get_session(row["session_id"])
-        # ---- 以下为同步段（无 await），杜绝接续竞态 ----
+        # ---- the following is a synchronous section (no await), ruling out continuation races ----
         if turn_id in self._orchestrations:
             if self._engine.has_human_waiter(turn_id):
-                return True  # 在途且等待中：拒绝重复接续
-            # 在途登记存在但引擎已无等待器（同进程引擎被替换等场景）→
-            # 接管：清掉残留登记，旧任务随后取消，启动 resume
+                return True  # in flight and waiting: reject a duplicate continuation
+            # The in-flight registration exists but the engine has no waiter anymore
+            # (scenarios like the engine being replaced in the same process) ->
+            # takeover: clear the leftover registration, the old task is cancelled
+            # shortly, and the resume starts
             stale = self._orchestrations.pop(turn_id)
             self._tokens.pop(stale.token, None)
             contexts = self._active.get(stale.session_id)
@@ -494,17 +512,24 @@ class TurnManager:
         template_row: dict,
         default_provider: str | None = None,
     ) -> ActiveTurn:
-        """发布编排 turn（§4.5 / §6.1，conductor_template 发布体）。
+        """Publish an orchestration turn (§4.5 / §6.1, the conductor_template publish body).
 
-        锁内登记：turn 行（mode=orchestrated + 模板快照 + provider=解析出的
-        entry 步骤 provider，C6 §4.11.4 消除 NULL）+ user 消息（不归因到任何
-        job）；占位上下文登记活跃映射（取消 / session 占用语义与简单 turn
-        一致），编排任务异步启动（Engine 驱动）。C6 桥接：与上一 turn 编排
-        标识不同时，入口步骤经桥接段获得上一轮交付（§4.11.3）。
+        Registration inside the lock: the turn row (mode=orchestrated + template
+        snapshot + provider=the resolved entry-step provider, C6 §4.11.4
+        eliminating NULL) + the user message (not attributed to any job); the
+        placeholder context registers the active map (cancel / session-occupied
+        semantics identical to a simple turn), the orchestration task starts
+        asynchronously (driven by the Engine). C6 bridging: when the
+        orchestration identity differs from the previous turn, the entry step
+        receives the previous turn's delivery through the bridge sections
+        (§4.11.3).
 
-        维度二接续：模板声明 `on_abnormal_exit: "resume"` 且上一环 turn 异常
-        收尾时，新 turn 从断开步骤接着跑（`resumed_from` 指向上一环 turn），
-        产物与循环预算在接续链上继承；条件不满足一律按 restart 处理。
+        Dimension-two continuation: when the template declares
+        `on_abnormal_exit: "resume"` and the previous link turn ended abnormally,
+        the new turn keeps running from the broken step (`resumed_from` points
+        at the previous link turn), with artifacts and loop budgets inherited
+        along the continuation chain; whenever the conditions are not met, it is
+        handled as restart.
         """
         validate_prompt_blocks(prompt_blocks)
         lock = self._locks.setdefault(session_id, asyncio.Lock())
@@ -527,48 +552,52 @@ class TurnManager:
         default_provider: str | None = None,
         turn_id: str | None = None,
     ) -> ActiveTurn:
-        """publish_orchestrated_turn 的无锁内核（调用方必须已持有该会话的
-        发布锁，D13）。
+        """The lock-free kernel of publish_orchestrated_turn (the caller must already hold the session's publish lock, D13).
 
-        行为与公开方法完全一致：查会话 → 查在途 → 插行 → 物化消息 →
-        登记占位 → 启动引擎任务。单独拆出是为了后续排队发布入口能在同一把
-        锁内复用登记逻辑（本阶段不改任何对外行为）。turn_id 可由调用方
-        预生成传入（排队出队要先广播带 turn_id 的 dequeue 帧）；缺省进程内
-        生成。
+        The behavior is fully identical to the public method: check the session
+        -> check in-flight -> insert row -> materialize message -> register the
+        placeholder -> start the engine task. Split out so that a later queued
+        publish entry can reuse the registration logic within the same lock
+        (this phase changes no external behavior). turn_id may be pre-generated
+        by the caller (a queue dequeue broadcasts the dequeue frame with the
+        turn_id first); generated in-process by default.
         """
         if not await self._store.session_exists(session_id):
             raise SessionNotFound(f"session 不存在：{session_id}")
         active = await self._store.get_active_turn(session_id)
         if active is not None:
             raise SessionBusy(f"session 已有在途 turn：{active['turn_id']}")
-        # W11 归属重写：暂存附件移入本会话目录、块里的 uri 改写为最终路径。
-        # 在查在途之后、插行之前——会话忙不搬运文件；暂存缺失（超时清理或
-        # 已被取走）抛 StagingFileMissing 由 API 层转 400，不落任何行。
-        # 此后本函数的 insert_turn / insert_message / 引擎初始块与下发块
-        # 同源，三处一致；重写先于 W3 附件拼接（附加段引用最终路径）。
+        # W11 ownership rewrite: staged attachments move into this session's directory and the uris in the blocks are rewritten to the final paths.
+        # After the in-flight check and before the row insertion — a busy session
+        # does not move files; a missing staging entry (cleaned up by timeout or
+        # already taken) raises StagingFileMissing for the API layer to turn into
+        # 400, and no row is written.
+        # From here on, insert_turn / insert_message / the engine's initial blocks
+        # and the delivered blocks are same-source, consistent in all three places;
+        # the rewrite precedes the W3 attachment assembly (the attachment section references the final paths).
         if self._uploads is not None:
             prompt_blocks = self._uploads.claim(session_id, prompt_blocks)
         turn_id = turn_id or new_turn_id()
         now = now_ts()
-        # 上一 turn（桥接判定与接续判定用；必须在插入本 turn 之前取）
+        # The previous turn (for the bridge decision and the continuation decision; must be read before inserting this turn)
         prev = await self._store.get_last_turn(session_id)
         body: dict = json.loads(template_row["body_json"])
         body["version"] = template_row["version"]
-        # entry 步骤 provider 解析（§4.5：步骤回退发布缺省，仍缺则 400）
+        # The entry-step provider resolution (§4.5: falls back to the publish default, and a 400 when still missing)
         entry_provider = (
             (body.get("steps") or {}).get(body.get("entry"), {}).get("provider")
         ) or default_provider
         if not entry_provider:
             raise OrchestrationPublishError(f"步骤 {body.get('entry')} 无法解析出 provider")
-        # 接续判定（维度二）：条件不满足即按 restart 处理（原因写日志）
+        # Continuation decision (dimension two): when the conditions are not met, handle as restart (reason written to the log)
         resume_plan, resume_reason = await decide_resume(
             self._store, template=body, prev_turn=prev, new_turn_id=turn_id
         )
-        logger.info("turn %s 的接续判定：%s", turn_id, resume_reason)
+        logger.info("turn %s continuation decision: %s", turn_id, resume_reason)
         await self._store.insert_turn(
             turn_id=turn_id,
             session_id=session_id,
-            provider=entry_provider,  # C6 §4.11.4：统一记 entry provider
+            provider=entry_provider,  # C6 §4.11.4: uniformly record the entry provider
             agent=None,
             thought_level=None,
             workdir=workdir,
@@ -579,12 +608,12 @@ class TurnManager:
             template_name=template_row["name"],
             template_version=template_row["version"],
             template_json=json.dumps(body, ensure_ascii=False),
-            # 接续链：指向上一环 turn（NULL = 不是接续出来的 turn）
+            # Continuation chain: points at the previous link turn (NULL = not a continuation turn)
             resumed_from=prev["turn_id"] if resume_plan is not None else None,
         )
-        # 「最近任务活动时间」口径的第一个刷新点：turn 发布（pending 建立）
+        # The first refresh point of the "most recent task activity" semantics: the turn publish (pending established)
         await self._store.touch_session_activity(session_id, now)
-        # user prompt 落库（不归因到任何 job：编排 turn 无隐式 _main job）
+        # The user prompt lands in the database (not attributed to any job: an orchestration turn has no implicit _main job)
         await self._store.insert_message(
             turn_id=turn_id,
             session_id=session_id,
@@ -596,9 +625,10 @@ class TurnManager:
             started_at=now,
             ended_at=now,
         )
-        # 占位上下文：session 占用 / 取消入口（真实 baton 上下文由 Engine
-        # 逐 job 登记与释放）。句柄在发布时就创建并挂上——发布与引擎启动
-        # 之间的取消经它生效（引擎循环每次推进前检查该标记）
+        # Placeholder context: session occupation / cancel entry (real baton contexts
+        # are registered and released per job by the Engine). The handle is created
+        # and hung at publish time — a cancel between publishing and engine start
+        # takes effect through it (the engine loop checks the flag before every advance)
         handle = OrchestrationHandle()
         bridge = None
         if prev is not None:
@@ -647,16 +677,21 @@ class TurnManager:
         template_row: dict | None = None,
         default_provider: str | None = None,
     ) -> PublishStarted | PublishEnqueued:
-        """统一发布入口（设计 §4.3）：空闲直接执行；忙或队列非空 → 入队。
+        """The unified publish entry (design §4.3): run directly when idle; enqueue when busy or the queue is non-empty.
 
-        锁内判定：有在途 turn → 入队（202 queued 语义）；空闲但队列非空 →
-        保 FIFO——后来者排到队尾、队首立刻启动（封堵「终态落库与排空之间」
-        的竞态窗口）；空闲且队列空 → 走既有无锁内核直接发布，行为与原
-        publish_turn / publish_orchestrated_turn 完全一致。
-        template_row 给定时为编排发布（缺省 provider 经 default_provider 回退）。
-        入队前完成与直接发布同口径的 provider 缺省回退解析（设计 §4.2）：
-        解析失败入队即 fail-fast（ProviderMissing / OrchestrationPublishError，
-        API 层转 400），不产生排队行。
+        Judged inside the lock: with an in-flight turn -> enqueue (the 202 queued
+        semantics); idle but the queue non-empty -> keep FIFO — latecomers go to
+        the tail and the head starts immediately (sealing the race window
+        "between the terminal-state write and the drain"); idle and the queue
+        empty -> go through the existing lock-free kernel for a direct publish,
+        behavior fully identical to the original publish_turn /
+        publish_orchestrated_turn. With a template_row given it is an
+        orchestration publish (the default provider falls back via
+        default_provider). The provider default fallback resolution of the same
+        reading as a direct publish is done before enqueueing (design §4.2): when
+        the resolution fails, the enqueue fails fast (ProviderMissing /
+        OrchestrationPublishError, the API layer turns it into 400) and no queue
+        row is produced.
         """
         validate_prompt_blocks(prompt_blocks)
         lock = self._locks.setdefault(session_id, asyncio.Lock())
@@ -665,7 +700,7 @@ class TurnManager:
                 raise SessionNotFound(f"session 不存在：{session_id}")
             active = await self._store.get_active_turn(session_id)
             if active is None and await self._store.count_queued_tasks(session_id) == 0:
-                # 空闲且队列空：直接发布（既有路径，行为不变）
+                # Idle and the queue empty: direct publish (the existing path, behavior unchanged)
                 if template_row is not None:
                     ctx = await self._publish_orchestrated_locked(
                         session_id=session_id,
@@ -686,17 +721,18 @@ class TurnManager:
                     )
                     ctx.task = asyncio.get_running_loop().create_task(self._run_turn(ctx))
                 return PublishStarted(ctx)
-            # 忙，或空闲但队列非空：入队（模板快照在入队时冻结）。
-            # 入队校验与直接发布同口径（设计 §4.2）：provider 缺省回退解析
-            # 前置——解析失败入队即 fail-fast，不产生排队行；解析结果存入
-            # 排队行（出队路径无需重复解析）
+            # Busy, or idle but the queue non-empty: enqueue (the template snapshot is frozen at enqueue time).
+            # The enqueue validation is of the same reading as a direct publish (design §4.2): the provider
+            # default fallback resolution is done upfront — when it fails, the enqueue fails fast and no queue
+            # row is produced; the resolution result is stored into the queue row (the dequeue path does not resolve again)
             resolved_provider = provider
             if not resolved_provider:
                 session = await self._store.get_session(session_id)
                 resolved_provider = session.get("default_provider") if session else None
             if template_row is not None:
-                # 编排：entry 步骤 provider 必须在入队时就能解析（与无锁内核
-                # 同口径；出队不再读 templates 表，快照即最终依据）
+                # Orchestration: the entry-step provider must be resolvable at
+                # enqueue time (same reading as the lock-free kernel; the dequeue
+                # no longer reads the templates table — the snapshot is the final basis)
                 body: dict = json.loads(template_row["body_json"])
                 entry_provider = (
                     (body.get("steps") or {}).get(body.get("entry"), {}).get("provider")
@@ -715,19 +751,20 @@ class TurnManager:
                 template_row=template_row,
             )
             if active is None:
-                # 空闲但队列非空的竞态分支（§4.3）：队首立刻启动，FIFO 不变量保持
+                # The race branch of idle-but-queue-non-empty (§4.3): the head starts immediately, the FIFO invariant holds
                 await self.queue_manager.drain_locked(session_id)
             return PublishEnqueued(queue_id)
 
     async def drain_session_queue(self, session_id: str) -> bool:
-        """编排 turn 终态的排空委派（Engine._finalize_turn 末尾调用，§4.4）。"""
+        """The drain delegation at an orchestration turn terminal state (called at the end of Engine._finalize_turn, §4.4)."""
         return await self.queue_manager.drain_queue(session_id)
 
     async def drain_startup_queues(self) -> int:
-        """启动排空（§4.4-3）：对「有排队行且无在途 turn」的会话各排空一次。
+        """Startup drain (§4.4-3): drain once for every session that "has queued rows and no in-flight turn".
 
-        在启动恢复（D14）之后调用：被重启中断的会话已空闲，队首自动开始。
-        返回启动即开始执行的会话数。
+        Called after the startup recovery (D14): sessions interrupted by the
+        restart are idle now, and the queue head starts automatically. Returns
+        the number of sessions that started executing at startup.
         """
         started = 0
         for session_id in await self._store.list_queued_task_sessions():
@@ -747,13 +784,15 @@ class TurnManager:
         ensure_session: bool = True,
         single_identity: str | None = None,
     ) -> ActiveTurn:
-        """登记在途 turn（不 spawn）：锁内「查会话 → 查在途 → 插行 → 登记」。
+        """Register an in-flight turn (no spawn): "check session -> check in-flight -> insert row -> register" inside the lock.
 
-        同时插入隐式 `_main` job 行（C1：简单 turn 的执行单位；messages /
-        events 按其 job_id 归因）。ensure_session=True 时在锁内校验会话存在
-        （SessionNotFound）——与 DELETE 共用同一把锁（D13），封堵「校验存在 /
-        无在途」与删除之间的交错竞态。测试与 /ws/baton 单测可直接用它拿到
-        令牌与上下文（不经过真实子进程）。
+        Also inserts the implicit `_main` job row (C1: the execution unit of a
+        simple turn; messages / events are attributed by its job_id). With
+        ensure_session=True, the session existence is validated inside the lock
+        (SessionNotFound) — sharing the same lock with DELETE (D13), sealing the
+        interleaving race between "validate existence / no in-flight" and
+        deletion. Tests and the /ws/baton unit tests can call it directly to get
+        the token and context (bypassing real subprocesses).
         """
         lock = self._locks.setdefault(session_id, asyncio.Lock())
         async with lock:
@@ -781,38 +820,47 @@ class TurnManager:
         single_identity: str | None = None,
         turn_id: str | None = None,
     ) -> ActiveTurn:
-        """open_turn 的无锁内核（调用方必须已持有该会话的发布锁，D13）。
+        """The lock-free kernel of open_turn (the caller must already hold the session's publish lock, D13).
 
-        行为与 open_turn 完全一致：查会话 → 查在途 → 插行 → 登记。单独
-        拆出是为了后续排队发布入口能在同一把锁内复用登记逻辑（本阶段
-        不改任何对外行为）。turn_id 可由调用方预生成传入（排队出队要先
-        广播带 turn_id 的 dequeue 帧）；缺省进程内生成。
+        The behavior is fully identical to open_turn: check the session -> check
+        in-flight -> insert row -> register. Split out so that a later queued
+        publish entry can reuse the registration logic within the same lock (this
+        phase changes no external behavior). turn_id may be pre-generated by the
+        caller (a queue dequeue broadcasts the dequeue frame with the turn_id
+        first); generated in-process by default.
         """
         if ensure_session and not await self._store.session_exists(session_id):
             raise SessionNotFound(f"session 不存在：{session_id}")
         active = await self._store.get_active_turn(session_id)
         if active is not None:
             raise SessionBusy(f"session 已有在途 turn：{active['turn_id']}")
-        # W11 归属重写：暂存附件移入本会话目录、块里的 uri 改写为最终路径。
-        # 在查在途之后、插行之前——会话忙不搬运文件；暂存缺失（超时清理或
-        # 已被取走）抛 StagingFileMissing 由 API 层转 400，不落任何行。
-        # 此后 insert_turn / insert_message 与下发块同源（三处一致），重写
-        # 先于 W3 附件拼接（附加段引用最终路径）。
+        # W11 ownership rewrite: staged attachments move into this session's directory and the uris in the blocks are rewritten to the final paths.
+        # After the in-flight check and before the row insertion — a busy session
+        # does not move files; a missing staging entry (cleaned up by timeout or
+        # already taken) raises StagingFileMissing for the API layer to turn into
+        # 400, and no row is written.
+        # From here on insert_turn / insert_message and the delivered blocks are same-source
+        # (consistent in all three places); the rewrite precedes the W3 attachment
+        # assembly (the attachment section references the final paths).
         if self._uploads is not None:
             prompt_blocks = self._uploads.claim(session_id, prompt_blocks)
         turn_id = turn_id or new_turn_id()
         job_id = new_job_id()
         now = now_ts()
-        # C6 桥接判定（锁内，与编排发布同口径）：与上一 turn 编排标识
-        # 不同时，下发侧 prompt 糖化为桥接格式（用户输入 + 上一轮任务的
-        # 结果 + 背景说明）；用户消息仍记录用户原始输入（历史 API 记用户
-        # 原话，prompt_json / 下发为桥接全文，§4.10.3 同款解耦）
-        # W3 附件路径拼接：非桥接分支在原始块列表后追加附加块；桥接分支
-        # 在桥接文本块后追加（独立文本块，不并入桥接文本；附加段由原始块
-        # 里的 file:// resource_link 生成）。turn 行与 user 消息记用户块
-        # （见下方 insert_turn / insert_message），只有 job 行与 ctx 用加工
-        # 后的下发块（§10.4 口径）；唯一例外：块列表经上方 W11 归属重写后，
-        # 上传附件的 uri 三处一致已是最终路径
+        # C6 bridge decision (inside the lock, same reading as the orchestration publish): when the
+        # orchestration identity differs from the previous turn, the delivered prompt is sugared into the
+        # bridge format (user input + the previous task's result + background explanation); the user
+        # message still records the user's original input (the history API records the user's own words,
+        # prompt_json / the delivery is the full bridge text, same decoupling as §4.10.3)
+        # W3 attachment path assembly: the non-bridge branch appends attachment
+        # blocks after the original block list; the bridge branch appends them
+        # after the bridge text block (independent text blocks, not merged into
+        # the bridge text; the attachment section is generated from the file://
+        # resource_link blocks in the original blocks). The turn row and the user
+        # message record the user blocks (see insert_turn / insert_message below);
+        # only the job row and ctx use the processed delivery blocks (the §10.4
+        # reading); the only exception: after the W11 ownership rewrite above,
+        # the uris of uploaded attachments are the final paths in all three places
         job_prompt_blocks = append_attachment_hint(prompt_blocks)
         prev = await self._store.get_last_turn(session_id)
         if (
@@ -841,10 +889,9 @@ class TurnManager:
             status="pending",
             created_at=now,
         )
-        # 「最近任务活动时间」口径的第一个刷新点：turn 发布（pending 建立）
+        # The first refresh point of the "most recent task activity" semantics: the turn publish (pending established)
         await self._store.touch_session_activity(session_id, now)
-        # 隐式 `_main` job（§4.0 不变量：每个 turn 至少有一个 job；
-        # conversation 为 NULL，等价主槽）
+        # The implicit `_main` job (§4.0 invariant: every turn has at least one job; conversation is NULL, equivalent to the main slot)
         await self._store.insert_job(
             job_id=job_id,
             turn_id=turn_id,
@@ -862,9 +909,9 @@ class TurnManager:
             status="pending",
             created_at=now,
         )
-        # user prompt 落库（§7.3：发布请求内同步完成，保证历史可见；
-        # origin=podium，message_id 由 podium 合成，发布即闭合；
-        # 归因到隐式 _main job）
+        # The user prompt lands in the database (§7.3: completed synchronously within the publish request, guaranteeing history visibility;
+        # origin=podium, the message_id is synthesized by podium, closed at publish time;
+        # attributed to the implicit _main job)
         await self._store.insert_message(
             turn_id=turn_id,
             session_id=session_id,
@@ -892,24 +939,24 @@ class TurnManager:
         )
         self._active.setdefault(session_id, set()).add(ctx)
         self._tokens[ctx.token] = ctx
-        # turn 帧：pending（创建）即推（订阅者先于 spawn 收到创建快照）
+        # The turn frame: pushed as soon as pending (created) (subscribers receive the creation snapshot before the spawn)
         await self._publish_turn_frame(ctx)
         return ctx
 
     def session_lock(self, session_id: str) -> asyncio.Lock:
-        """会话的发布锁（D13：DELETE 与发布共用，调用方显式 async with）。"""
+        """The session's publish lock (D13: shared by DELETE and publish, the caller uses explicit async with)."""
         return self._locks.setdefault(session_id, asyncio.Lock())
 
-    # ---- 执行（委派 JobRunner）与终态 ----
+    # ---- execution (delegated to JobRunner) and terminal state ----
 
     async def _run_turn(self, ctx: ActiveTurn) -> None:
-        """执行隐式 _main job（spawn/监控/对账/冲刷在 JobRunner）→ turn 终态落库。"""
+        """Execute the implicit _main job (spawn/monitor/reconcile/flush in JobRunner) -> write the turn terminal state."""
         outcome: JobOutcome = await self._runner.run_job(ctx)
         request = ctx.human_request
         if request is not None and request.get("action") == ON_HUMAN_REQUEST_TERMINATE:
-            # 人工请求收尾（terminate）：turn 终态 = completed +
-            # stop_reason=human_request（无错误码），回复 = 问题原文。
-            # 简单 turn 没有模板，缺省就是 terminate。
+            # Human-request close (terminate): the turn terminal state = completed +
+            # stop_reason=human_request (no error code), the reply = the question text.
+            # A simple turn has no template; terminate is the default.
             await self._finalize(
                 ctx,
                 status="completed",
@@ -928,7 +975,7 @@ class TurnManager:
         )
 
     async def _publish_turn_frame(self, ctx: ActiveTurn) -> None:
-        """turn 帧广播（§8.4：创建 / 运行 / 终态每次变更推全量快照）。"""
+        """The turn frame broadcast (§8.4: a full snapshot pushed on every create / run / terminal-state change)."""
         row = await self._store.get_turn(ctx.turn_id)
         if row is not None:
             self._bus.publish(
@@ -948,12 +995,14 @@ class TurnManager:
         stop_reason: str | None = None,
         response_text: str | None = None,
     ) -> None:
-        """终态落库 + 释放活跃映射 / 令牌 + 总线广播（唯一释放出口）。
+        """Terminal-state write + release of the active map / token + bus broadcast (the only release exit).
 
-        stop_reason：人工请求收尾时写 human_request（podium 的判定值，与
-        agent 自己上报的 stop_reason 是两个来源）。
-        response_text：显式给定回复时用它（人工请求收尾：问题原文）；不给则
-        按既有规则取该 turn 最终 assistant 消息。
+        stop_reason: written as human_request on a human-request close (a
+        podium-side decision value; different source from the stop_reason the
+        agent reports itself).
+        response_text: when a reply is given explicitly, it is used (human-request
+        close: the question text); when not given, the turn's final assistant
+        message is taken per the existing rule.
         """
         fields: dict[str, Any] = {"status": status, "finished_at": now_ts()}
         if exit_code is not None:
@@ -967,15 +1016,16 @@ class TurnManager:
         if response_text is not None:
             fields["response_text"] = response_text
         elif status == "completed" and ctx.job_id is not None:
-            # C6 收敛（§4.11.4）：simple turn 的 final_response 缺省自动对齐
-            # ——回复 = 该 turn 最终 assistant 消息全文（失败 / 中断终态为空）
+            # C6 convergence (§4.11.4): the default final_response of a simple turn
+            # aligns automatically — the reply = the full final assistant message of
+            # the turn (empty for failed / interrupted terminal states)
             messages = await self._store.list_job_messages(
                 ctx.turn_id, ctx.job_id, role="assistant"
             )
             if messages:
                 fields["response_text"] = messages[-1]["content_text"]
         await self._store.update_turn(ctx.turn_id, **fields)
-        # 「最近任务活动时间」口径的第二个刷新点：turn 终态写入
+        # The second refresh point of the "most recent task activity" semantics: the turn terminal-state write
         await self._store.touch_session_activity(ctx.session_id, fields["finished_at"])
 
         contexts = self._active.get(ctx.session_id)
@@ -984,38 +1034,42 @@ class TurnManager:
             if not contexts:
                 self._active.pop(ctx.session_id, None)
         self._tokens.pop(ctx.token, None)
-        # D13：session 无在途 turn 后清理锁字典条目（防无限增长）
+        # D13: clean up the lock dictionary entry once the session has no in-flight turn (prevents unbounded growth)
         self._cleanup_lock_if_idle(ctx.session_id)
 
-        # turn 帧：终态（对账后全量快照）
+        # The turn frame: terminal state (full snapshot after the reconciliation)
         await self._publish_turn_frame(ctx)
 
-        # 排队队列的终态钩子（设计 §4.4）：终态落库、映射释放、终态帧广播
-        # 之后排空一次——队列非空则队首（或抢占优先项）自动开始执行
+        # The terminal-state hook of the queue (design §4.4): after the
+        # terminal-state write, the map release, and the terminal-state frame
+        # broadcast, drain once — if the queue is non-empty, its head (or the
+        # preempt-priority item) starts executing automatically
         await self.queue_manager.drain_queue(ctx.session_id)
 
-    # ---- 生命周期 ----
+    # ---- lifecycle ----
 
     async def recover_on_startup(self) -> int:
-        """启动恢复（D14）：全部非终态 turn 与非终态 job 置 incomplete。
+        """Startup recovery (D14): mark all non-terminal turns and non-terminal jobs as incomplete.
 
-        必须在起监听之前调用。
+        Must be called before listening starts.
         """
         count = await self._store.mark_nonterminal_incomplete("server_restarted", now_ts())
         job_count = await self._store.mark_nonterminal_jobs_incomplete("server_restarted", now_ts())
         if count or job_count:
             logger.warning(
-                "启动恢复：%s 个非终态 turn、%s 个非终态 job 置 incomplete（server_restarted）",
+                "startup recovery: %s non-terminal turns and %s non-terminal jobs marked incomplete (server_restarted)",
                 count,
                 job_count,
             )
         return count
 
     async def shutdown_gracefully(self, timeout: float = SHUTDOWN_GRACE_SECONDS) -> None:
-        """关停（§6.7）：对在途 baton 发 SIGTERM，最多等 timeout 秒收尸，超时硬杀。
+        """Shutdown (§6.7): SIGTERM to in-flight baton processes, reap for at most `timeout` seconds, hard-kill on timeout.
 
-        进程退出后还要等对账任务跑完（finalize 落库必须在关库之前完成）；
-        编排 turn 等其引擎任务收尾（含当前 job 的对账与 turn 终态落库）。
+        After the processes exit, the reconciliation tasks must still finish
+        (the finalize write must complete before the database closes); for
+        orchestration turns, wait for their engine tasks to close (including the
+        current job's reconciliation and the turn terminal-state write).
         """
         active = [ctx for contexts in self._active.values() for ctx in contexts]
         if not active:
@@ -1027,9 +1081,10 @@ class TurnManager:
         ]
         for proc in procs:
             proc.terminate()
-        # 人工等待（C5）：等待器不会自行唤醒——关停时以 None 唤醒全部编排
-        # turn 的等待器，引擎按各自路径收口（等待 job 落 cancelled / 已提交
-        # 则按提交结果继续），保证下面的收尾等待有界
+        # Human waits (C5): waiters do not wake by themselves — at shutdown, wake
+        # the waiters of all orchestration turns with None, and each engine closes
+        # per its own path (the waiting job lands cancelled / a submitted one
+        # continues with the submit result), keeping the close-out wait below bounded
         for ctx in active:
             if ctx.orchestration is not None:
                 self._engine.abandon_human_waiters(ctx.turn_id)
@@ -1037,30 +1092,29 @@ class TurnManager:
             async with asyncio.timeout(timeout):
                 await asyncio.gather(*(proc.wait() for proc in procs))
         except TimeoutError:
-            logger.warning("关停超时（%.0fs），对残余 baton 硬杀", timeout)
+            logger.warning("shutdown timed out after %.0fs, hard-killing remaining baton processes", timeout)
             for proc in procs:
                 if proc.returncode is None:
                     proc.kill()
-        # 对账任务收尾（kill 后 proc.wait 立即返回，任务会很快跑完）
+        # Reconciliation task close-out (proc.wait returns immediately after the kill, the tasks finish quickly)
         tasks = [ctx.task for ctx in active if ctx.task is not None and not ctx.task.done()]
         if tasks:
             await asyncio.gather(*tasks, return_exceptions=True)
 
-    # ---- 查询 ----
+    # ---- queries ----
 
     def active_turn(self, session_id: str) -> ActiveTurn | None:
-        """会话的在途上下文（无则 None；多在途时任取其一——占位上下文或
-        某个分支上下文，仅供"会话是否在途"类判定）。"""
+        """The session's in-flight context (None when absent; with multiple in flight any one is returned — the placeholder or some branch context, only for "is the session occupied" style judgments)."""
         contexts = self._active.get(session_id)
         return next(iter(contexts)) if contexts else None
 
     def active_contexts(self, session_id: str) -> list[ActiveTurn]:
-        """会话的全部在途上下文（T3 多在途）。"""
+        """All in-flight contexts of the session (T3 multiple in flight)."""
         return list(self._active.get(session_id) or ())
 
     @property
     def active_count(self) -> int:
-        """在途上下文总数（跨会话累计）。"""
+        """The total number of in-flight contexts (accumulated across sessions)."""
         return sum(len(contexts) for contexts in self._active.values())
 
     @staticmethod

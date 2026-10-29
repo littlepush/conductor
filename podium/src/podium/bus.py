@@ -1,14 +1,16 @@
-"""进程内分发总线（设计文档 §5.2 bus.py / §6.3 慢消费者自保）。
+"""The in-process distribution bus (design doc §5.2 bus.py / §6.3 slow-consumer self-protection).
 
-按 session / turn 两级键把帧扇出到订阅者；每个订阅者一条有界队列，
-溢出时调用订阅者的 on_overflow()（ws_client 据此发 slow_consumer 错误帧
-并断开连接，§8.4）；无订阅者时发布即丢弃。
+Fans frames out to subscribers by the two-level keys session / turn; each
+subscriber gets one bounded queue, and on overflow the subscriber's
+on_overflow() is called (ws_client uses it to send a slow_consumer error frame
+and drop the connection, §8.4); when there are no subscribers, publishing
+drops the frame.
 
-本模块是纯逻辑（不碰 SQL、不做 IO），可穷举单测。
+This module is pure logic (no SQL, no IO) and can be exhaustively unit tested.
 
-用法示例：
+Usage examples:
     bus = Bus(maxsize=1000)
-    subscriber = MySubscriber()   # 需有 queue 与 on_overflow()
+    subscriber = MySubscriber()   # needs a queue and an on_overflow()
     bus.subscribe(session_id="cs_x", subscriber=subscriber)
     bus.publish(session_id="cs_x", turn_id="tn_x", frame={"frame": "turn", ...})
 """
@@ -20,14 +22,14 @@ from dataclasses import dataclass, field
 
 
 class Subscriber:
-    """订阅者：一条有界接收队列 + 溢出回调（由连接层实现断开语义）。"""
+    """A subscriber: one bounded receive queue + an overflow callback (the connection layer implements the disconnect semantics)."""
 
     def __init__(self, maxsize: int, on_overflow) -> None:
         self.queue: asyncio.Queue = asyncio.Queue(maxsize=maxsize)
         self._on_overflow = on_overflow
 
     def enqueue(self, frame: dict) -> bool:
-        """入队一帧；队列满触发溢出回调并返回 False（不阻塞发布方）。"""
+        """Enqueue one frame; a full queue triggers the overflow callback and returns False (the publisher never blocks)."""
         try:
             self.queue.put_nowait(frame)
             return True
@@ -36,7 +38,7 @@ class Subscriber:
             return False
 
     def on_overflow(self) -> None:
-        """溢出回调（默认无操作；连接层覆写为「发 slow_consumer 帧后断开」）。"""
+        """The overflow callback (no-op by default; the connection layer overrides it with "send a slow_consumer frame, then disconnect")."""
 
 
 @dataclass
@@ -47,7 +49,7 @@ class _Subscription:
 
 
 class Bus:
-    """进程内扇出总线：订阅 = (作用域, 订阅者)；发布按键匹配扇出。"""
+    """The in-process fan-out bus: a subscription = (scope, subscriber); publishing matches keys and fans out."""
 
     def __init__(self, maxsize: int = 1000) -> None:
         self._maxsize = maxsize
@@ -62,22 +64,22 @@ class Bus:
         turn_id: str | None = None,
         sub_id: str,
     ) -> str:
-        """订阅一个作用域（session 或 turn 二选一，都给按 session 收全量）。
+        """Subscribe to one scope (choose one of session or turn; giving both subscribes to the session scope for the full volume).
 
-        返回 sub_id（调用方在 sub_ack 帧里回给客户端，退订时凭它注销）。
+        Returns sub_id (the caller echoes it back to the client in the sub_ack frame; unsubscribing uses it for deregistration).
         """
         if session_id:
             scope = ("session", session_id)
         elif turn_id:
             scope = ("turn", turn_id)
-        else:  # pragma: no cover —— 路由层已保证二选一
+        else:  # pragma: no cover — the routing layer already guarantees one of the two
             raise ValueError("subscribe 需要 session_id 或 turn_id")
         self._subs.setdefault(scope, []).append(subscriber)
         self._by_id[sub_id] = (scope, subscriber)
         return sub_id
 
     def unsubscribe(self, sub_id: str) -> None:
-        """按 sub_id 退订（幂等；连接断开时对其全部订阅调用）。"""
+        """Unsubscribe by sub_id (idempotent; called for all subscriptions of a connection when it drops)."""
         entry = self._by_id.pop(sub_id, None)
         if entry is None:
             return
@@ -89,15 +91,15 @@ class Bus:
                 self._subs.pop(scope, None)
 
     def unsubscribe_all(self, subscriber: Subscriber) -> None:
-        """注销某订阅者的全部订阅（连接断开时调用，幂等）。"""
+        """Deregister all subscriptions of one subscriber (called when the connection drops; idempotent)."""
         for sub_id in [sid for sid, (_, sub) in self._by_id.items() if sub is subscriber]:
             self.unsubscribe(sub_id)
 
     def publish(self, *, session_id: str, turn_id: str | None = None, frame: dict) -> None:
-        """向 session 与 turn 两个作用域的订阅者扇出（溢出交给订阅者回调）。
+        """Fan out to the subscribers of both the session and the turn scopes (overflow is left to the subscriber callbacks).
 
-        turn_id 缺省时只向 session 作用域扇出（queue 帧属会话作用域：
-        排队任务出队前没有 turn_id）。
+        Without turn_id, only the session scope is fanned out (queue frames belong
+        to the session scope: a queued task has no turn_id before it is dequeued).
         """
         keys = [("session", session_id)]
         if turn_id is not None:

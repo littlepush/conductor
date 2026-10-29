@@ -1,17 +1,20 @@
-"""编排模板的数据模型与静态校验（设计文档 §4.5 / §8.1 / §8.2）。
+"""Orchestration template data model and static validation (design doc §4.5 / §8.1 / §8.2).
 
-模板是声明式工作流定义：步骤 + 转移规则 + 产物声明。本模块负责：
-- 模板结构校验（validate_template）：全部规则违例时抛 TemplateInvalid，
-  携带全部错误信息（供 API 转成 400 template_invalid）；
-- 读写 key 的图检查：extra_inputs 的存在性与「路径必经」、final_response
-  引用 key 的「成功类终态路径不可达」检查；
-- 版本管理归存储层（templates 表 version 自增），本模块不管持久化。
+A template is a declarative workflow definition: steps + transition rules +
+artifact declarations. This module is responsible for:
+- template structure validation (validate_template): raises TemplateInvalid
+  with all rule violations (for the API to turn into 400 template_invalid);
+- graph checks for read/write keys: existence and "must-pass" path checks
+  for extra_inputs, and the "success-class terminal path unreachable" check
+  for final_response artifact references;
+- version management belongs to the storage layer (the templates table with
+  an auto-incrementing version); this module does not handle persistence.
 
-用法示例：
+Usage examples:
     try:
         validate_template(body)
     except TemplateInvalid as exc:
-        print(exc.errors)  # 全部违例说明
+        print(exc.errors)  # all violation descriptions
 """
 
 from __future__ import annotations
@@ -29,46 +32,46 @@ from podium.conductor.resume import (
     SUPPORTED_ON_ABNORMAL_EXIT_MODES,
 )
 
-# ---- 命名与规模限制（§8.2） ----
+# ---- naming and size limits (§8.2) ----
 
 STEP_ID_PATTERN = re.compile(r"^[a-z][a-z0-9_]{0,31}$")
-# 步骤名保留字：main / _main 是对话槽位保留名，failed 是失败终止保留字
+# Reserved step names: main / _main are reserved conversation slot names, failed is the failed-termination reserved word
 RESERVED_STEP_IDS = frozenset({"main", "_main", "failed"})
-# __formatter 后缀保留给格式化执行的槽位命名（<step_id>__formatter）
+# The __formatter suffix is reserved for the slot naming of formatter executions (<step_id>__formatter)
 FORMATTER_SLOT_SUFFIX = "__formatter"
 MAX_STEPS = 16
 MAX_TRANSITIONS = 64
 MAX_LOOPS_RANGE = (1, 10)
 FORMAT_RETRIES_RANGE = (0, 2)
 
-# ---- 值域 ----
+# ---- value domains ----
 
 STEP_TYPES = ("agent", "human")
 UPDATE_MODES = ("overwrite", "append")
 FORMAT_TYPES = ("number", "boolean", "enum", "string", "list")
-# list 元素只允许四种标量（不允许 list 套 list）
+# list items only allow the four scalar types (no list inside a list)
 FORMAT_SCALAR_TYPES = ("number", "boolean", "enum", "string")
 JOB_TERMINAL_STATUSES = ("completed", "failed", "error", "cancelled")
-# to 的三类取值：步骤 id / null（成功收尾）/ "failed"（失败终止）
+# The three kinds of to values: a step id / null (successful ending) / "failed" (failed termination)
 FAILED_LITERAL = "failed"
-# join 的取值：all（缺省，全部到达即进入）/ any（任一到达即进入，保留给
-# 第三层"并行"，当前静态校验拒绝，防止半支持状态）
+# The values of join: all (default, enter when every arrival arrives) / any (enter on any arrival,
+# reserved for the layer-3 "parallel" and currently rejected by static validation to avoid a half-supported state)
 JOIN_VALUES = ("all", "any")
-# 步骤级执行方式（分流轮的属性，T2 分流）：serial 缺省；parallel 保留给
-# 第三层"并行"，当前静态校验拒绝
+# Step-level execution mode (an attribute of fan-out waves, T2 split): serial by default; parallel is
+# reserved for the layer-3 "parallel" and currently rejected by static validation
 MODE_VALUES = ("serial", "parallel")
-# 条件操作符体系（T2 分流，§4.2.1）：match 是裸值的显式写法
+# The condition operator system (T2 split, §4.2.1): match is the explicit spelling of a bare value
 CONDITION_OPERATORS = ("match", "in", "contains", "contains_any")
-# in / contains_any 操作数清单的长度上限
+# The length cap of the operand list of in / contains_any
 MAX_OPERAND_ITEMS = 32
-# max_parallel 取值范围（T3，§4.3.1：单 turn 并发在途 job 上限，缺省 3）
+# The value range of max_parallel (T3, §4.3.1: the in-flight job cap per turn, default 3)
 MAX_PARALLEL_RANGE = (1, 8)
 DEFAULT_MAX_PARALLEL = 3
 STRING_MAX_LENGTH_RANGE = (1, 65536)
 
 
 class TemplateInvalid(Exception):
-    """模板校验失败（携带全部违例说明，API 层转 400 template_invalid）。"""
+    """Template validation failure (carries all violation descriptions; the API layer turns it into 400 template_invalid)."""
 
     def __init__(self, errors: list[str]) -> None:
         self.errors = errors
@@ -76,7 +79,7 @@ class TemplateInvalid(Exception):
 
 
 def _type_name(value: Any) -> str:
-    """错误信息用的类型名（大白话）。"""
+    """The type name used in error messages (plain words)."""
     return type(value).__name__
 
 
@@ -85,7 +88,7 @@ def _is_blank(value: Any) -> bool:
 
 
 def _validate_format_schema(format_spec: Any, errors: list[str], where: str) -> None:
-    """format 声明校验（§4.4.2）：五种类型与各自的约束字段。"""
+    """The format declaration validation (§4.4.2): the five types and their constraint fields."""
     if not isinstance(format_spec, dict):
         errors.append(f"{where}: format 必须是对象，实际是 {_type_name(format_spec)}")
         return
@@ -143,7 +146,7 @@ def _validate_format_schema(format_spec: Any, errors: list[str], where: str) -> 
 
 
 def _validate_output_contract(output: Any, errors: list[str], where: str) -> str | None:
-    """输出契约校验（§4.3）。返回契约名（name 字段，供条件引用检查）；声明非法返回 None。"""
+    """The output contract validation (§4.3). Returns the contract name (the name field, for condition reference checks); returns None when the declaration is invalid."""
     if not isinstance(output, dict):
         errors.append(f"{where}: output 必须是对象")
         return None
@@ -171,17 +174,17 @@ def _validate_output_contract(output: Any, errors: list[str], where: str) -> str
 
 
 def _marker_enum(pattern: str) -> list[str]:
-    """marker pattern 的枚举值列表（校验已保证非空枚举）。"""
+    """The enum value list of a marker pattern (validation guarantees a non-empty enum)."""
     return [part.strip() for part in pattern.split("|")]
 
 
 def _json_field_names(fields: list[Any]) -> set[str]:
-    """json 契约的字段名集合（fields 项允许 fields[] 形态，取 [] 前的名字）。"""
+    """The field name set of a json contract (a fields item may be in the fields[] form; take the name before [])"""
     return {str(f).split("[", 1)[0] for f in fields}
 
 
 def _operand_list(value: Any, *, where: str, label: str, errors: list[str]) -> list[str] | None:
-    """in / contains_any 的操作数清单校验：非空、不重复、每项字符串、≤32。"""
+    """The operand list validation of in / contains_any: non-empty, no duplicates, every item a string, ≤32."""
     if not isinstance(value, list) or not value:
         errors.append(f"{where}: {label} 的操作数必须是非空字符串列表")
         return None
@@ -204,12 +207,14 @@ def _validate_transition_condition(
     errors: list[str],
     where: str,
 ) -> None:
-    """单条转移规则的条件校验（§4.2.5 第 3 条）。
+    """The condition validation of a single transition rule (§4.2.5 item 3).
 
-    when 取值三种：字符串 "otherwise" / "always"（规则级无条件），或对象
-    （键为 status / output.<名>；值为裸值 = match 简写，或恰好一个操作符
-    键的操作符对象）。形态与操作符的匹配在此强制：match / in 只用于标量
-    字段，contains / contains_any 只用于清单字段，清单字段不允许裸值。
+    when takes three forms: the string "otherwise" / "always" (rule-level
+    unconditional), or an object (keys are status / output.<name>; the value
+    is a bare value = the match shorthand, or an operator object with exactly
+    one operator key). The form-operator matching is enforced here: match / in
+    are only for scalar fields, contains / contains_any are only for list
+    fields, and list fields do not allow bare values.
     """
     if when in ("otherwise", "always"):
         return
@@ -231,7 +236,7 @@ def _validate_transition_condition(
             marker_enums = _marker_enum(output["pattern"])
         if output.get("type") == "json" and isinstance(output.get("fields"), list):
             json_fields = _json_field_names(output["fields"])
-            # 清单字段：声明为 <名>[] 形态的字段
+            # List fields: fields declared in the <name>[] form
             list_fields = {
                 str(f)[:-2] for f in output["fields"] if isinstance(f, str) and f.endswith("[]")
             }
@@ -239,7 +244,7 @@ def _validate_transition_condition(
         if not (key == "status" or key.startswith("output.")):
             errors.append(f"{where}: when 的键只允许 status / output.<名>，实际是 {key!r}")
             continue
-        # 条件值形态：裸值或操作符对象（恰好一个操作符键）
+        # Condition value form: a bare value or an operator object (exactly one operator key)
         if isinstance(spec, dict):
             if len(spec) != 1:
                 errors.append(
@@ -255,7 +260,7 @@ def _validate_transition_condition(
                 )
                 continue
         else:
-            operator = "match"  # 裸值 = match 简写
+            operator = "match"  # a bare value = the match shorthand
             operand = spec
 
         if key == "status":
@@ -281,7 +286,7 @@ def _validate_transition_condition(
                 )
             continue
 
-        # ---- output.<名> 键 ----
+        # ---- output.<name> keys ----
         contract_name = key[len("output.") :]
         if output is None:
             errors.append(f"{where}: 条件 {key!r} 引用了输出契约值，但步骤未声明 output 契约")
@@ -300,7 +305,7 @@ def _validate_transition_condition(
             continue
 
         def _check_scalar_value(v: Any, label: str, *, cond_key: str = key) -> None:
-            """标量字段的取值检查（marker 枚举成员 / json 字符串）。"""
+            """The value check of a scalar field (a marker enum member / a json string)."""
             if marker_enums is not None:
                 if v not in marker_enums:
                     errors.append(
@@ -311,7 +316,7 @@ def _validate_transition_condition(
                 errors.append(f"{where}: 条件 {cond_key!r} 的{label}值必须是字符串")
 
         if is_list_field:
-            # 清单字段：必须显式声明清单操作符，裸值 / match / in 一律拒绝
+            # List fields: must declare a list operator explicitly; bare value / match / in are all rejected
             if operator in ("match", "in") or not isinstance(spec, dict):
                 errors.append(
                     f"{where}: 条件 {key!r} 是清单字段，只允许 contains / contains_any"
@@ -327,7 +332,7 @@ def _validate_transition_condition(
                 )
             continue
 
-        # 标量字段（marker 值 / json 标量）：match / in（或裸值）
+        # Scalar fields (marker values / json scalars): match / in (or a bare value)
         if operator == "contains_any":
             errors.append(
                 f"{where}: 条件 {key!r} 是标量字段，只允许裸值 / match / in"
@@ -347,7 +352,7 @@ def _validate_transition_condition(
 
 
 def _reachable_steps(entry: str, edges: dict[str, set[str]]) -> set[str]:
-    """从 entry 出发沿转移图可达的全部步骤（含 entry 自身）。"""
+    """All steps reachable from entry along the transition graph (including entry itself)."""
     seen: set[str] = set()
     stack = [entry]
     while stack:
@@ -360,14 +365,13 @@ def _reachable_steps(entry: str, edges: dict[str, set[str]]) -> set[str]:
 
 
 def rule_to_is_list(rule: dict[str, Any]) -> bool:
-    """规则的 to 是否为列表形态（fan-out 判定按语法：数组即算，单元素也算，
-    单值字符串简写不算——§4.2.5 第 1 条）。"""
+    """Whether the to of a rule is in list form (fan-out is judged by syntax: an array counts, a single-element array counts too,
+    a single-value string shorthand does not — §4.2.5 item 1)."""
     return isinstance(rule.get("to"), list)
 
 
 def rule_step_targets(rule: dict[str, Any]) -> list[str]:
-    """规则的步骤目标列表（不含 null / "failed" 终态目标；校验保证列表形态
-    合法，单值字符串归一为单元素列表）。"""
+    """The step target list of a rule (excluding the null / "failed" terminal targets; validation guarantees the list form is legal, and a single-value string is normalized to a single-element list)."""
     to = rule.get("to")
     if isinstance(to, list):
         return [t for t in to if isinstance(t, str)]
@@ -377,18 +381,19 @@ def rule_step_targets(rule: dict[str, Any]) -> list[str]:
 
 
 def is_fanout_rule(rule: dict[str, Any]) -> bool:
-    """fan-out 规则判定（§4.2.5 第 1 / 5 条）：to 为数组即算（单元素也算），
-    或声明了 continue（连续评估会产生多命中并集）。"""
+    """The fan-out rule judgment (§4.2.5 items 1 / 5): to is an array (single-element counts),
+    or continue is declared (the continuous evaluation would produce a multi-hit union)."""
     return rule_to_is_list(rule) or bool(rule.get("continue"))
 
 
 def _pruned_edges(
     rules_by_from: dict[str, list[dict[str, Any]]], removed_steps: set[str]
 ) -> dict[str, set[str]]:
-    """按删除语义移除步骤后的转移图（T2 升级口径，§4.2.5 第 6 条）。
+    """The transition graph after removing steps per the deletion semantics (the T2-upgraded reading, §4.2.5 item 6).
 
-    目标列表包含被删步骤的规则整条移除（目标不可分割）；单目标规则只移除
-    该目标（规则保留，但不再产生出边）。
+    A rule whose target list contains a deleted step is removed wholesale
+    (targets are indivisible); a single-target rule only loses that target
+    (the rule stays but produces no outgoing edge).
     """
     edges: dict[str, set[str]] = {}
     for from_id, rules in rules_by_from.items():
@@ -398,7 +403,7 @@ def _pruned_edges(
                 continue
             if rule_to_is_list(rule):
                 if any(t in removed_steps for t in targets):
-                    continue  # 整条规则移除
+                    continue  # the whole rule is removed
                 edges.setdefault(from_id, set()).update(targets)
             else:
                 target = targets[0]
@@ -409,8 +414,7 @@ def _pruned_edges(
 
 
 def _status_covered_values(when: dict[str, Any]) -> set[str]:
-    """单条规则 status 条件覆盖的终态集合（in 展开操作数清单；裸值 / match
-    取标量）。与运行期条件求值同口径。"""
+    """The terminal-state set covered by the status condition of a single rule (in expands the operand list; a bare value / match takes the scalar). Same reading as the runtime condition evaluation."""
     spec = when.get("status")
     operator, operand = spec, None
     if isinstance(spec, dict) and spec:
@@ -423,15 +427,18 @@ def _status_covered_values(when: dict[str, Any]) -> set[str]:
 
 
 def compute_warnings(body: dict[str, Any]) -> list[str]:
-    """提示级分支出口检查（§4.2.5 第 7 条，不阻断创建）。
+    """The hint-level branch-exit check (§4.2.5 item 7, does not block creation).
 
-    分流目标（fan-out 规则的目标）的可达子图中，存在以下任一情形的步骤时
-    给出提示，引导作者把分支出口收敛到四类合法出口（§4.2.1 第 6 点）：
-    a) 声明了输出契约条件规则但无 otherwise——条件不命中时可能 no_transition；
-    b) 仅有 status 条件规则、未覆盖全部四种终态且无 otherwise——失败 / 取消
-       终态可能 no_transition。
-    status 条件统一按操作符形态归一（in 展开操作数清单并入覆盖集合，
-    裸值 / match 取标量），与运行期求值口径一致。
+    Gives a hint when a step in the reachable subgraph of a fan-out target (the
+    targets of a fan-out rule) matches any of the following, guiding the author
+    to converge branch exits to the four legal exit kinds (§4.2.1 item 6):
+    a) declares output-contract condition rules but has no otherwise — a missed
+       condition may end in no_transition;
+    b) only status condition rules, not covering all four terminal states and
+       without otherwise — failed / cancelled terminals may hit no_transition.
+    Status conditions are normalized by operator form (in expands the operand
+    list into the covered set, bare value / match takes the scalar), consistent
+    with the runtime evaluation.
     """
     steps = body.get("steps") or {}
     transitions = body.get("transitions") or []
@@ -495,14 +502,16 @@ def _check_key_writers_reachability(
     readers: dict[str, list[str]],
     errors: list[str],
 ) -> None:
-    """extra_inputs 的两条静态保证（§8.2 读写）：
-    1. 存在性：读取的 key 必须存在同名 artifact 写入声明；
-    2. 路径必经：删除该 key 的全部写入步骤后，entry 不可达读取步骤。
-    （entry 自身是写入步骤时，任何路径都必经它，第二条天然成立。）
+    """The two static guarantees of extra_inputs (§8.2 read/write):
+    1. existence: a key being read must have an artifact write declaration of the same name;
+    2. must-pass: after deleting all writer steps of the key, entry must not reach the reader step.
+    (When entry itself is a writer step, every path passes it and the second guarantee holds trivially.)
 
-    删除语义（T2 分流升级，§4.2.5 第 6 条）：目标列表包含被删步骤的转移
-    规则整条移除（目标不可分割——汇聚步骤必然等到全部分支，删除部分分支
-    后其余分支经该规则不可达）；单目标规则只移除该目标。
+    Deletion semantics (the T2-split upgrade, §4.2.5 item 6): a transition
+    rule whose target list contains a deleted step is removed wholesale
+    (targets are indivisible — a join step necessarily waits for all
+    branches, and after deleting some branches the rest cannot reach through
+    that rule); a single-target rule only loses that target.
     """
     for key, reader_steps in readers.items():
         writer_steps = writers.get(key, [])
@@ -534,12 +543,13 @@ def _check_final_response(
     writers: dict[str, list[str]],
     errors: list[str],
 ) -> None:
-    """final_response 校验（§4.2 / §8.2）：
-    - 只允许 {"artifact": "<key>"} 形态；
-    - key 必须存在写入声明；
-    - 删除该 key 的全部写入步骤后，entry 不可达任何成功类终态路径
-      （to:null 规则的来源步骤、无转移规则的终态步骤；to:"failed" 不算）。
-    删除语义按 T2 升级口径（目标列表规则整条移除，§4.2.5 第 6 条）。
+    """The final_response validation (§4.2 / §8.2):
+    - only the {"artifact": "<key>"} form is allowed;
+    - the key must have a write declaration;
+    - after deleting all writer steps of the key, entry must not reach any
+      success-class terminal path (the source steps of to:null rules and
+      terminal steps without transition rules; to:"failed" does not count).
+    The deletion semantics follow the T2-upgraded reading (target-list rules are removed wholesale, §4.2.5 item 6).
     """
     if not isinstance(final_response, dict) or set(final_response) != {"artifact"}:
         errors.append(
@@ -555,9 +565,9 @@ def _check_final_response(
         errors.append(f"final_response 引用的 key {key!r} 没有任何 artifact 写入声明")
         return
     if entry in writer_steps:
-        # entry 自身是写入步骤：任何路径都必经它，检查天然成立
+        # entry itself is a writer step: every path passes it, the check holds trivially
         return
-    # 成功类终态路径：to:null 规则的来源步骤 + 无转移规则的步骤
+    # Success-class terminal paths: the source steps of to:null rules + steps without transition rules
     success_terminals = {
         step_id
         for step_id in steps
@@ -576,12 +586,12 @@ def _check_final_response(
 
 
 def validate_template(body: Any) -> None:
-    """模板全量静态校验（§8.2）。违例抛 TemplateInvalid（errors 为全部违例说明）。"""
+    """The full static validation of a template (§8.2). Violations raise TemplateInvalid (errors = all violation descriptions)."""
     errors: list[str] = []
     if not isinstance(body, dict):
         raise TemplateInvalid([f"模板必须是 JSON 对象，实际是 {_type_name(body)}"])
 
-    # ---- 模板名（__ 前缀保留给系统隐式模板命名空间） ----
+    # ---- template name (the __ prefix is reserved for the system implicit-template namespace) ----
     name = body.get("name")
     if not isinstance(name, str) or name == "":
         errors.append("name 必须是非空字符串")
@@ -591,7 +601,7 @@ def validate_template(body: Any) -> None:
     # ---- entry ----
     entry = body.get("entry")
 
-    # ---- 步骤 ----
+    # ---- steps ----
     steps = body.get("steps")
     if not isinstance(steps, dict) or not steps:
         errors.append("steps 必须是非空对象")
@@ -599,9 +609,9 @@ def validate_template(body: Any) -> None:
     elif len(steps) > MAX_STEPS:
         errors.append(f"步骤数不允许超过 {MAX_STEPS}，实际是 {len(steps)}")
 
-    artifact_writers: dict[str, list[str]] = {}  # key → 写入步骤列表
-    artifact_owner: dict[str, str] = {}  # key → 首个声明步骤（查重用）
-    readers: dict[str, list[str]] = {}  # key → 读取步骤列表
+    artifact_writers: dict[str, list[str]] = {}  # key -> writer step list
+    artifact_owner: dict[str, str] = {}  # key -> first declaring step (for duplicate checks)
+    readers: dict[str, list[str]] = {}  # key -> reader step list
 
     for step_id, step in steps.items():
         if not isinstance(step_id, str) or not STEP_ID_PATTERN.match(step_id):
@@ -619,10 +629,10 @@ def validate_template(body: Any) -> None:
         if step_type not in STEP_TYPES:
             errors.append(f"{where}: type 只允许 {'/'.join(STEP_TYPES)}，实际是 {step_type!r}")
             step_type = "agent"
-        # config 必填且非空
+        # config is required and non-blank
         if _is_blank(step.get("config")):
             errors.append(f"{where}: config 必填且不能是空白")
-        # human 步骤不声明 provider / agent / thought_level，只允许 marker 契约
+        # human steps do not declare provider / agent / thought_level, and only allow a marker contract
         if step_type == "human":
             for field in ("provider", "agent", "thought_level"):
                 if step.get(field) is not None:
@@ -633,32 +643,32 @@ def validate_template(body: Any) -> None:
             ):
                 errors.append(f"{where}: human 步骤只允许声明 marker 输出契约")
         else:
-            # provider 可省略（§4.5：发布时回退会话缺省值，仍缺则发布 400 指名）
+            # provider may be omitted (§4.5: it falls back to the session default at publish time, and a 400 naming the step is returned when still missing)
             if step.get("provider") is not None and (
                 not isinstance(step.get("provider"), str) or step.get("provider") == ""
             ):
                 errors.append(f"{where}: provider 必须是非空字符串或省略")
-        # 其余可选项的形态检查
+        # Form checks of the remaining optional fields
         if step.get("agent") is not None and not isinstance(step.get("agent"), str):
             errors.append(f"{where}: agent 必须是字符串或 null")
         if step.get("workdir") is not None and not isinstance(step.get("workdir"), str):
             errors.append(f"{where}: workdir 必须是字符串或 null")
         if step.get("thought_level") is not None and not isinstance(step.get("thought_level"), str):
             errors.append(f"{where}: thought_level 必须是字符串或 null")
-        # join：汇聚声明（缺省 all，无需写）；join="any" 自 T3 起交付——
-        # 轮内首个 completed 到达即进入（语义校验（entry / 来源数）在转移
-        # 图解析完之后统一做）
+        # join: the join declaration (default all, no need to write it); join="any" is delivered since T3 —
+        # the first completed arrival within the wave enters (the semantic validation
+        # (entry / number of sources) happens after the transition graph is parsed)
         join = step.get("join")
         if join is not None and join not in JOIN_VALUES:
             errors.append(f"{where}: join 只允许 {'/'.join(JOIN_VALUES)}，实际是 {join!r}")
-        # mode：步骤级执行方式（分流轮的属性；缺省 serial；parallel 自 T3
-        # 起交付——该步骤转移评估产生的分流轮内多分支同时在途）
+        # mode: the step-level execution mode (an attribute of fan-out waves; default serial; parallel is delivered
+        # since T3 — multiple branches of the fan-out wave produced by this step's transition evaluation are in flight at the same time)
         step_mode = step.get("mode")
         if step_mode is not None and step_mode not in MODE_VALUES:
             errors.append(f"{where}: mode 只允许 {'/'.join(MODE_VALUES)}，实际是 {step_mode!r}")
-        # on_human_request：agent 步骤收到 agent 发起的人工请求时的处理方式
-        # （缺省 terminate：问题直接作为回复交付给用户，不等待应答；
-        #  pause：挂起等待人工应答，同一 turn 从等待处继续）
+        # on_human_request: how an agent step handles an agent-initiated human request
+        # (default terminate: the question is delivered directly as the reply without waiting;
+        #  pause: suspend and wait for a human answer, continuing the same turn from the wait point)
         mode = step.get("on_human_request")
         if mode is not None:
             if step_type == "human":
@@ -668,8 +678,8 @@ def validate_template(body: Any) -> None:
                     f"{where}: on_human_request 只允许 "
                     f"{' / '.join(SUPPORTED_ON_HUMAN_REQUEST_MODES)}，实际是 {mode!r}"
                 )
-        # max_human_requests：同一步骤内允许的人工请求次数（只在 pause 下
-        # 有意义——超限后不再等待，直接终止本轮）
+        # max_human_requests: the number of human requests allowed within one step (only meaningful
+        # under pause — once exceeded, no more waiting and the wave is terminated directly)
         limit = step.get("max_human_requests")
         if limit is not None:
             low, high = MAX_HUMAN_REQUESTS_RANGE
@@ -691,10 +701,10 @@ def validate_template(body: Any) -> None:
                 or not low <= retries <= high
             ):
                 errors.append(f"{where}: format_retries 必须在 [{low}, {high}] 内")
-        # 输出契约
+        # Output contract
         if step.get("output") is not None:
             _validate_output_contract(step["output"], errors, where)
-        # artifact 写入声明
+        # Artifact write declaration
         artifact = step.get("artifact")
         if artifact is not None:
             if not isinstance(artifact, dict):
@@ -721,7 +731,7 @@ def validate_template(body: Any) -> None:
                 fmt = artifact.get("format")
                 if fmt is not None:
                     _validate_format_schema(fmt, errors, where)
-        # extra_inputs 读取声明
+        # extra_inputs read declarations
         extra_inputs = step.get("extra_inputs")
         if extra_inputs is not None:
             if not isinstance(extra_inputs, list) or any(
@@ -734,7 +744,7 @@ def validate_template(body: Any) -> None:
                 for key in extra_inputs:
                     readers.setdefault(key, []).append(step_id)
 
-    # deliverables 必须是已声明的 artifact key
+    # deliverables must be declared artifact keys
     deliverables = body.get("deliverables")
     if deliverables is not None:
         if not isinstance(deliverables, list) or any(
@@ -746,7 +756,7 @@ def validate_template(body: Any) -> None:
                 if key not in artifact_owner:
                     errors.append(f"deliverables 引用的 key {key!r} 没有任何写入声明")
 
-    # ---- 转移规则 ----
+    # ---- transition rules ----
     transitions = body.get("transitions", [])
     if not isinstance(transitions, list):
         errors.append("transitions 必须是列表")
@@ -756,7 +766,7 @@ def validate_template(body: Any) -> None:
 
     rules_by_from: dict[str, list[dict[str, Any]]] = {}
     edges: dict[str, set[str]] = {}
-    fanout_rules: list[tuple[str, dict[str, Any]]] = []  # (from_id, rule) fan-out 规则
+    fanout_rules: list[tuple[str, dict[str, Any]]] = []  # (from_id, rule) fan-out rules
     for index, rule in enumerate(transitions):
         where = f"转移规则[{index}]"
         if not isinstance(rule, dict):
@@ -768,16 +778,16 @@ def validate_template(body: Any) -> None:
             continue
         from_step = steps.get(from_id) or {}
         rules_by_from.setdefault(from_id, []).append(rule)
-        # when 条件
+        # when condition
         _validate_transition_condition(
             rule.get("when"), from_step=from_step, errors=errors, where=where
         )
-        # continue：布尔取值；声明 continue 的规则其 to 不得为 null / "failed"
-        # （终态目标与"继续评估"矛盾，§4.2.5 第 2 条）
+        # continue: a boolean; a rule declaring continue must not have to as null / "failed"
+        # (a terminal target contradicts "keep evaluating", §4.2.5 item 2)
         continue_flag = rule.get("continue")
         if continue_flag is not None and not isinstance(continue_flag, bool):
             errors.append(f"{where}: continue 必须是布尔值，实际是 {_type_name(continue_flag)}")
-        # to 三类取值：单值字符串（简写）/ null / "failed" / 步骤 id 列表
+        # The three kinds of to values: a single-value string (shorthand) / null / "failed" / a list of step ids
         target = rule.get("to", ...)
         to_is_list = isinstance(target, list)
         if target is ...:
@@ -789,7 +799,7 @@ def validate_template(body: Any) -> None:
                     "（命中即收尾，不存在后续）"
                 )
         elif to_is_list:
-            # 目标列表（固定多路）：非空、无重复、不混 null / "failed"
+            # A target list (fixed fan-out): non-empty, no duplicates, no mixing of null / "failed"
             if not target:
                 errors.append(f"{where}: to 列表不允许为空")
             else:
@@ -818,11 +828,11 @@ def validate_template(body: Any) -> None:
                 f"{where}: to 只允许已声明步骤 id / 步骤 id 列表 / null（成功收尾）/"
                 f'"failed"（失败终止），实际是 {target!r}'
             )
-        # fan-out 规则登记（目标列表或 continue，按语法口径判定）；
-        # continue × 终态目标已被上面的校验拒绝，这里只登记进入步骤的形态
+        # Fan-out rule registration (a target list or continue, judged by the syntax reading);
+        # continue x terminal targets are already rejected by the validation above; only the step-entering form is registered here
         if is_fanout_rule(rule) and target is not None and target != FAILED_LITERAL:
             fanout_rules.append((from_id, rule))
-        # failed 终止的可选 message
+        # The optional message of a failed termination
         if (
             target == FAILED_LITERAL
             and "message" in rule
@@ -836,12 +846,12 @@ def validate_template(body: Any) -> None:
             if not isinstance(loops, int) or isinstance(loops, bool) or not low <= loops <= high:
                 errors.append(f"{where}: max_loops 必须在 [{low}, {high}] 内")
 
-    # otherwise / always 的结构强制（§4.2.5 第 2 条）：
-    # - otherwise 每步骤至多一条且必须位列最后（现行）；
-    # - otherwise 上不得声明 continue（必须最后，continue 无意义）；
-    # - always 未声明 continue 时其后不得再有任何规则（必命中且终止评估，
-    #   其后全部规则永远不会被评估到）；
-    # - 声明 always 的步骤不得再声明 otherwise（永假死规则）。
+    # The structural enforcement of otherwise / always (§4.2.5 item 2):
+    # - at most one otherwise rule per step and it must be the last one (current behavior);
+    # - otherwise must not declare continue (it must be last; continue is meaningless);
+    # - an always without continue must not be followed by any rule (it always hits and ends the evaluation,
+    #   so no rule after it will ever be evaluated);
+    # - a step declaring always must not also declare otherwise (a forever-dead rule).
     for from_id, rules in rules_by_from.items():
         positions = [i for i, rule in enumerate(rules) if rule.get("when") == "otherwise"]
         if len(positions) > 1:
@@ -864,22 +874,26 @@ def validate_template(body: Any) -> None:
                     "（always 无条件命中且终止评估，其后的规则永远不会被评估到）"
                 )
 
-    # fan-out 模板必须显式声明 final_response（§4.2.1 第 5 点："最后执行的
-    # step"缺省取值在多分支下不明确）
+    # A fan-out template must declare final_response explicitly (§4.2.1 item 5: the
+    # "last executed step" default value is ambiguous under multiple branches)
     if fanout_rules and body.get("final_response") is None:
         errors.append(
             "模板存在目标列表 / continue 规则（fan-out），必须显式声明 final_response"
             "（多分支下回复取值不允许缺省）"
         )
 
-    # 同波兄弟读取拒绝（§4.2.5 第 6 条补充）：同一分流轮的目标之间互相
-    # extra_inputs 读取——串行下正确性完全依赖 to 声明顺序，直接拒绝；
-    # 需要兄弟结果时由汇聚步骤经到达读取。
-    # 同波判定（决议 #17）：规则 i、j（i<j）可同命中，当且仅当区间 [i, j)
-    # 的规则全部声明 continue。对每条规则 i 取"从 i 出发的连续评估窗口"
-    # （i 起连续声明 continue 的最大区间），窗口内全部目标属同一潜在分流轮。
-    # otherwise 只在此前无任何命中时才命中，不与前面的规则同轮，窗口在
-    # otherwise 处截断。单条目标列表规则本身就是一窗，一并覆盖。
+    # Same-wave sibling read rejection (§4.2.5 item 6 supplement): targets of the same
+    # fan-out wave reading each other via extra_inputs — under serial execution,
+    # correctness fully depends on the declaration order of to, so it is rejected
+    # outright; when sibling results are needed, the join step reads them from arrivals.
+    # Same-wave judgment (decision #17): rules i, j (i<j) can hit in the same wave if
+    # and only if every rule in the interval [i, j) declares continue. For each rule i,
+    # take the "continuous evaluation window from i" (the maximal interval of
+    # consecutive continue declarations starting at i); all targets in the window belong
+    # to the same potential fan-out wave.
+    # An otherwise only hits when nothing has hit before, so it is not in the same wave
+    # as the preceding rules and the window is truncated at otherwise. A single
+    # target-list rule is itself one window and is covered as well.
     sibling_reads: set[tuple[str, str, str]] = set()
     for rules in rules_by_from.values():
         for start in range(len(rules)):
@@ -907,12 +921,12 @@ def validate_template(body: Any) -> None:
             "需要兄弟结果时由汇聚步骤经到达读取"
         )
 
-    # ---- 图检查：entry 存在、可达终态路径、key 路径必经、final_response ----
+    # ---- graph checks: entry exists, a terminal path is reachable, keys are must-pass, final_response ----
     if entry not in steps:
         errors.append(f"entry 引用了未声明的步骤 {entry!r}")
     else:
-        # 从 entry 可达至少一个终态路径（无转移规则的步骤、to:null 规则、
-        # to:"failed" 规则）
+        # At least one terminal path is reachable from entry (a step without
+        # transition rules, a to:null rule, a to:"failed" rule)
         reachable = _reachable_steps(entry, edges)
         terminal_reachable = any(
             step_id in reachable
@@ -925,9 +939,11 @@ def validate_template(body: Any) -> None:
         )
         if not terminal_reachable:
             errors.append("从 entry 出发不可达任何终态路径（终态步骤 / to:null / to:failed）")
-        # join 的语义校验（§4.1 T1）：entry 步骤不允许声明；可能来源步骤数
-        # （只计 entry 可达的 from，不可达步骤的规则不计——直接计数会虚高）
-        # 少于 2 时声明 join 没有意义（等待集合永远只有一条到达）
+        # The semantic validation of join (§4.1 T1): the entry step must not declare
+        # it; when the number of possible source steps (counting only from steps
+        # reachable from entry — unreachable steps' rules are not counted, direct
+        # counting would inflate it) is fewer than 2, declaring join is meaningless
+        # (the wait set would always have only one arrival)
         join_steps = {
             step_id
             for step_id, step in steps.items()
@@ -967,13 +983,13 @@ def validate_template(body: Any) -> None:
                 errors=errors,
             )
 
-    # ---- 模板级可选项 ----
+    # ---- template-level optional fields ----
     timeout = body.get("timeout_seconds")
     if timeout is not None and (
         not isinstance(timeout, (int, float)) or isinstance(timeout, bool) or timeout <= 0
     ):
         errors.append("timeout_seconds 必须是正数或 null")
-    # max_parallel：单 turn 并发在途 job 上限（T3，§4.3.1；formatter 计入）
+    # max_parallel: the in-flight job cap per turn (T3, §4.3.1; formatters count)
     parallel_limit = body.get("max_parallel")
     if parallel_limit is not None:
         low, high = MAX_PARALLEL_RANGE
@@ -983,16 +999,18 @@ def validate_template(body: Any) -> None:
             or not low <= parallel_limit <= high
         ):
             errors.append(f"max_parallel 必须是 [{low}, {high}] 内的整数")
-    # on_abnormal_exit：异常收尾后用户再输入时的处理方式（缺省 restart）
+    # on_abnormal_exit: how a follow-up user input is handled after an abnormal ending (default restart)
     exit_mode = body.get("on_abnormal_exit")
     if exit_mode is not None and exit_mode not in SUPPORTED_ON_ABNORMAL_EXIT_MODES:
         errors.append(
             f"on_abnormal_exit 只允许 {' / '.join(SUPPORTED_ON_ABNORMAL_EXIT_MODES)}，"
             f"实际是 {exit_mode!r}"
         )
-    # parallel × resume 互斥（T3 首版限制，§4.3.4）：多分支同时中断会产生
-    # 多个断点，接续语义需要更深设计——静态拒绝；serial 分流模板的接续
-    # 照常支持（错误信息指明可改用 restart 或改串行）
+    # parallel x resume mutual exclusion (T3 first-version limit, §4.3.4): multiple
+    # branches interrupting at the same time would produce multiple breakpoints, and
+    # the continuation semantics need deeper design — statically rejected; continuations
+    # of serial fan-out templates remain supported (the error message points to using
+    # restart or going serial)
     has_parallel_step = any(
         (step or {}).get("mode") == "parallel" for step in steps.values() if isinstance(step, dict)
     )
@@ -1002,7 +1020,7 @@ def validate_template(body: Any) -> None:
             "（多分支同时中断会产生多个断点，接续语义待设计）；"
             '可改用 on_abnormal_exit="restart"，或把分流来源步骤改为 serial'
         )
-    # max_resume_depth：接续链长度上限（链上的 turn 个数，含新 turn）
+    # max_resume_depth: the continuation chain length cap (the number of turns on the chain, including the new turn)
     depth = body.get("max_resume_depth")
     if depth is not None:
         low, high = MAX_RESUME_DEPTH_RANGE

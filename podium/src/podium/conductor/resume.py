@@ -1,34 +1,45 @@
-"""维度二：异常收尾后的接续（resume）。
+"""Dimension two: continuation (resume) after an abnormal ending.
 
-turn 在流程没走完时异常收尾（用户取消 / 步骤失败 / 进程重启未完成 /
-agent 人工请求收尾）之后，用户在同一个会话里再次输入时，模板可以用
-`on_abnormal_exit` 声明这次输入怎么处理：
+After a turn ends abnormally before the flow has run through (user cancel /
+step failure / unfinished due to a process restart / an agent human-request
+close), when the user inputs again in the same session, the template can
+declare how this input is handled via `on_abnormal_exit`:
 
-- `restart`（缺省）：新 turn 从入口步骤从头跑（现状行为，属性不声明时
-  行为完全不变）；
-- `resume`：新 turn 从断开步骤接着跑，产物与循环预算在接续链上继承。
+- `restart` (default): the new turn runs from the entry step from the
+  beginning (the current behavior; behavior is fully unchanged when the
+  attribute is not declared);
+- `resume`: the new turn keeps running from the broken step, with artifacts
+  and loop budgets inherited along the continuation chain.
 
-本模块是接续语义的集中地：属性取值、断开步骤的推导、接续链的读取
-（产物 / 转移审计），以及「接续还是重来」的判定。
+This module is the concentrated place of the continuation semantics: the
+attribute values, the derivation of the broken step, the reads of the
+continuation chain (artifacts / transition audit), and the "continue or
+restart" decision.
 
-术语（与设计文档一致）：
+Terminology (consistent with the design doc):
 
-- **异常收尾**：turn 在流程未走完时结束，判定见
-  `turn_exit.classify_turn_exit`（`to:"failed"` 规则的显式失败终止不在
-  其中——那是模板作者显式声明的「此路不通」）；
-- **断开步骤**：异常收尾时目标未达成、且尚有后续路径（至少一条声明的
-  出向转移）的步骤；目标未达成 = job 失败 / 取消 / 未完成，或 job 完成
-  但因人工请求终止（产出只是问题原文，步骤的业务目标没达成）；
-- **接续链**：新 turn 的 `resumed_from` 指向上一环 turn，形成的一条链。
-  链上最新的 turn 在前。接续链长度 = 链上的 turn 个数（含新 turn），
-  模板级上限 `max_resume_depth` 缺省 3，超限按 restart 处理。
+- **abnormal ending**: the turn ends before the flow has run through; the
+  judgment is in `turn_exit.classify_turn_exit` (the explicit failed
+  termination of a `to:"failed"` rule is not among them — that is the "no
+  path here" declared explicitly by the template author);
+- **broken step**: a step whose goal was not reached at the abnormal ending
+  and that still has a follow-up path (at least one declared outgoing
+  transition); "goal not reached" = the job failed / was cancelled / is
+  unfinished, or the job completed but was terminated by a human request
+  (the output is only the question text, and the business goal of the step
+  was not achieved);
+- **continuation chain**: the chain formed by the new turn's `resumed_from`
+  pointing at the previous link turn. The newest turn on the chain comes
+  first. The continuation chain length = the number of turns on the chain
+  (including the new turn); the template-level cap `max_resume_depth`
+  defaults to 3, and exceeding it is handled as restart.
 
-用法示例：
+Usage examples:
     plan, reason = await decide_resume(
         store, template=body, prev_turn=prev_row, new_turn_id=turn_id
     )
     if plan is not None:
-        ...  # 从 plan.start_step 起跑，plan.prev_output 是「上一步骤输出」段
+        ...  # start running from plan.start_step; plan.prev_output is the "previous step output" section
 """
 
 from __future__ import annotations
@@ -43,22 +54,22 @@ from podium.conductor.turn_exit import ABNORMAL_EXIT_HUMAN_REQUEST, classify_tur
 
 logger = logging.getLogger("podium.resume")
 
-# 模板级属性 on_abnormal_exit 的两种取值
+# The two values of the template-level on_abnormal_exit attribute
 ON_ABNORMAL_EXIT_RESTART = "restart"
 ON_ABNORMAL_EXIT_RESUME = "resume"
-# 缺省：restart（不声明该属性的模板行为与现状完全一致）
+# Default: restart (templates not declaring the attribute behave exactly as before)
 DEFAULT_ON_ABNORMAL_EXIT = ON_ABNORMAL_EXIT_RESTART
-# 静态校验按这个集合放行
+# The static validation admits against this set
 SUPPORTED_ON_ABNORMAL_EXIT_MODES = (ON_ABNORMAL_EXIT_RESTART, ON_ABNORMAL_EXIT_RESUME)
 
-# 接续链长度上限（模板级可配；缺省 3）
+# The continuation chain length cap (configurable at the template level; default 3)
 DEFAULT_MAX_RESUME_DEPTH = 3
-# 接续链长度上限的取值范围（静态校验按这个范围放行）
+# The value range of the continuation chain length cap (the static validation admits against this range)
 MAX_RESUME_DEPTH_RANGE = (1, 10)
 
 
 def resolve_on_abnormal_exit(template: dict) -> str:
-    """模板声明的异常收尾处理方式（缺省 restart）。"""
+    """The abnormal-ending handling mode declared by the template (default restart)."""
     mode = template.get("on_abnormal_exit")
     if isinstance(mode, str) and mode:
         return mode
@@ -66,7 +77,7 @@ def resolve_on_abnormal_exit(template: dict) -> str:
 
 
 def resolve_max_resume_depth(template: dict) -> int:
-    """模板声明的接续链长度上限（缺省 3）。"""
+    """The continuation chain length cap declared by the template (default 3)."""
     value = template.get("max_resume_depth")
     if isinstance(value, int) and not isinstance(value, bool) and value > 0:
         return value
@@ -75,27 +86,31 @@ def resolve_max_resume_depth(template: dict) -> int:
 
 @dataclass
 class ResumePlan:
-    """接续方案：新 turn 从哪个步骤起、「上一步骤输出」段是什么。
+    """The continuation plan: from which step the new turn starts, and what the "previous step output" section is.
 
-    产物与循环预算不在方案里带着——引擎按接续链现读现用，链的构成由
-    `turns.resumed_from` 决定（`chain_turn_ids`），方案与实际读取不会
-    出偏差。
+    Artifacts and loop budgets do not travel with the plan — the engine reads
+    them on the fly along the continuation chain, and the chain's composition
+    is decided by `turns.resumed_from` (`chain_turn_ids`), so the plan and the
+    actual reads cannot diverge.
     """
 
     start_step: str
     prev_output: str | None = None
     reason: str = ""
     extra_values: dict[str, str] = field(default_factory=dict)
-    # 汇聚断点的多来源「上一步骤输出」（T2 分流，§4.4 #21）：按激活登记
-    # 重建的到达来源列表（来源步骤名, 输出全文），只含 completed 到达；
-    # 长度恰为 1 时走 prev_output（单来源现状格式），为空时整段省略
+    # The multi-source "previous step output" of a join broken point (T2 split, §4.4 #21): the arrival
+    # source list rebuilt from the activation registrations (source step name,
+    # full output text), containing only completed arrivals; when the length is
+    # exactly 1, prev_output is used instead (the single-source current format),
+    # and when it is empty, the whole section is omitted
     upstream_sources: list[tuple[str, str]] = field(default_factory=list)
 
 
 async def chain_turn_ids(store, turn_id: str) -> list[str]:
-    """接续链上的 turn 标识列表（新的在前）。
+    """The list of turn identifiers on the continuation chain (newest first).
 
-    顺着 `resumed_from` 往回走；遇到环（数据异常）就停，不死循环。
+    Walk back along `resumed_from`; stop on a cycle (a data anomaly) instead of
+    looping forever.
     """
     result: list[str] = []
     seen: set[str] = set()
@@ -112,11 +127,14 @@ async def chain_turn_ids(store, turn_id: str) -> list[str]:
 
 
 async def rebuild_rule_usage(store, chain: list[str]) -> dict[tuple[str, int], int]:
-    """循环预算：按接续链上全部环节的转移审计累计重建。
+    """The loop budgets: rebuilt by accumulating the transition audits of every link on the continuation chain.
 
-    计数口径与运行期一致：每条命中且转向步骤的规则各计一次。T2 分流起
-    一次评估可能多条规则命中（连续评估），预算从审计明细的逐规则
-    matched 标记重建；旧格式明细（无 to 字段）回退到"matched 列 + next_step_id 非空计一次"的现行口径。
+    The counting reading is consistent with the runtime: each hit rule that
+    turns to a step counts once. Since the T2 split, one evaluation may have
+    multiple rules hit (continuous evaluation), and the budgets are rebuilt
+    from the per-rule matched marks of the audit detail; for the old-format
+    detail (without the to field), fall back to the current reading of
+    "matched column + a non-empty next_step_id counts once".
     """
     usage: dict[tuple[str, int], int] = {}
     for turn_id in chain:
@@ -132,8 +150,8 @@ async def rebuild_rule_usage(store, chain: list[str]) -> dict[tuple[str, int], i
                 if not isinstance(entry, dict) or not entry.get("matched"):
                     continue
                 to = entry.get("to")
-                # 只有转向步骤的命中消耗预算（to:null / "failed" 不计；
-                # to 列表形态非空即转向步骤，同样计一次）
+                # Only hits that turn to a step consume the budget (to:null / "failed" do not;
+                # a non-empty to in list form also turns to a step and counts once)
                 to_step = (isinstance(to, str) and to != "failed") or (
                     isinstance(to, list) and bool(to)
                 )
@@ -142,14 +160,14 @@ async def rebuild_rule_usage(store, chain: list[str]) -> dict[tuple[str, int], i
                     usage[key] = usage.get(key, 0) + 1
                     counted = True
             if not counted and matched is not None and row.get("next_step_id") is not None:
-                # 旧格式明细回退：单命中口径
+                # Old-format detail fallback: the single-hit reading
                 key = (step_id, int(matched))
                 usage[key] = usage.get(key, 0) + 1
     return usage
 
 
 async def rebuild_iterations(store, chain: list[str]) -> dict[str, int]:
-    """各步骤的迭代次数（按接续链上全部环节的 job 行累计，取最大值）。"""
+    """The iteration count of each step (accumulated over the job rows of every link on the continuation chain, taking the maximum)."""
     iterations: dict[str, int] = {}
     for turn_id in chain:
         for job in await store.list_jobs_by_turn(turn_id):
@@ -161,14 +179,17 @@ async def rebuild_iterations(store, chain: list[str]) -> dict[str, int]:
 
 
 def has_outgoing_transition(template: dict, step_id: str) -> bool:
-    """该步骤是否还有后续路径（至少一条声明的出向转移）。
+    """Whether the step still has a follow-up path (at least one declared outgoing transition).
 
-    `to: null`（成功收尾）与 `to: "failed"`（失败终止）都不是后续路径；
-    to 列表与单值简写统一经 `rule_step_targets` 归一判定（目标列表规则
-    同样算出边——扇出来源步骤中断不是终态）。
+    `to: null` (successful ending) and `to: "failed"` (failed termination) are
+    both not follow-up paths; the list form and the single-value shorthand of to
+    are uniformly normalized and judged via `rule_step_targets` (target-list
+    rules also produce outgoing edges — a fan-out source step being interrupted
+    is not a terminal state).
     """
     steps = template.get("steps") or {}
-    # 函数内导入：templates 模块反向引用本模块的常量，顶层导入会成环
+    # Import inside the function: the templates module references this module's
+    # constants back, and a top-level import would form a cycle
     from podium.conductor.templates import rule_step_targets
 
     for rule in template.get("transitions") or []:
@@ -180,10 +201,12 @@ def has_outgoing_transition(template: dict, step_id: str) -> bool:
 
 
 def goal_reached(job: dict[str, Any], exit_kind: str | None) -> bool:
-    """该 job 所在步骤的目标是否达成（断开步骤的判据之一）。
+    """Whether the goal of the step the job belongs to was reached (one of the criteria of the broken step).
 
-    job 是否 completed 不是判据，目标是否达成为判据：人工请求收尾时
-    job 可能是 completed，但产出只是问题原文，步骤的业务目标没达成。
+    Whether the job is completed is not the criterion; whether the goal was
+    reached is: on a human-request close, the job may be completed, but the
+    output is only the question text and the business goal of the step was not
+    reached.
     """
     if exit_kind == ABNORMAL_EXIT_HUMAN_REQUEST:
         return False
@@ -191,11 +214,13 @@ def goal_reached(job: dict[str, Any], exit_kind: str | None) -> bool:
 
 
 def same_template_snapshot(prev_turn: dict[str, Any], template: dict) -> bool:
-    """模板快照是否与上一环 turn 完全一致。
+    """Whether the template snapshot is fully identical to the previous link turn.
 
-    上一环 turn 行里存的是发布时的模板快照（模板本体 + 版本号）。模板
-    被修订过（版本自增）即视为不一致——旧流程不接续，避免快照可复现性
-    被破坏。
+    What is stored in the previous link turn row is the template snapshot at
+    publish time (the template body + the version number). Once the template
+    has been revised (the version auto-increments), it is treated as
+    inconsistent — the old flow is not continued, avoiding the snapshot
+    reproducibility being broken.
     """
     raw = prev_turn.get("template_json")
     if not raw:
@@ -212,14 +237,17 @@ def same_template_snapshot(prev_turn: dict[str, Any], template: dict) -> bool:
 async def find_disconnected_step(
     store, prev_turn: dict[str, Any], template: dict, exit_kind: str | None
 ) -> str | None:
-    """推导断开步骤（没有则 None = 不可接续）。
+    """Derive the broken step (None when there is none = not continuable).
 
-    T2 分流扩展（§4.2.4）：断开步骤 = 未完成（目标未达成）的步骤 ∪ 存在
-    未消费 pending 激活的目标步骤。后者覆盖"分支间隙中断"——最后一个步骤
-    job 已完成评估，但其分流轮里还有未进入的分支激活（voided 忽略），
-    流程停在这些分支上，照常可接续，不误判 restart。
+    The T2-split extension (§4.2.4): the broken step = the step that is
+    unfinished (goal not reached) ∪ the target steps of unconsumed pending
+    activations. The latter covers "interrupted in a branch gap" — the last
+    step job has finished its evaluation, but there are still unentered branch
+    activations in its fan-out wave (voided ignored), the flow is parked on
+    these branches, can still be continued as usual, and is not misjudged as
+    restart.
     """
-    # 1) 未消费 pending 激活的目标（voided 忽略；按登记顺序取第一条可接续的）
+    # 1) Targets of unconsumed pending activations (voided ignored; take the first continuable one in registration order)
     rows = await store.list_job_activations_by_turn(prev_turn["turn_id"])
     for row in rows:
         if row.get("state") != "pending":
@@ -227,7 +255,7 @@ async def find_disconnected_step(
         step_id = str(row.get("target_step_id") or "")
         if step_id and has_outgoing_transition(template, step_id):
             return step_id
-    # 2) 既有口径：异常收尾时目标未达成、且尚有后续路径的步骤
+    # 2) The existing reading: a step whose goal was not reached at the abnormal ending and that still has a follow-up path
     jobs = await store.list_jobs_by_turn(prev_turn["turn_id"])
     if not jobs:
         return None
@@ -244,12 +272,15 @@ async def find_disconnected_step(
 
 
 async def missing_extra_keys(store, chain: list[str], template: dict, step_id: str) -> list[str]:
-    """断开步骤声明的产物 key 里，接续链上没有值的那些。
+    """Among the artifact keys declared by the broken step, the ones that have no value on the continuation chain.
 
-    静态校验保证「路径必经」（写入步骤在必经路径上），接续场景下该保证
-    依然成立（模板结构未变，写入者在本模板内，只是实际执行发生在链上的
-    前一个 turn）。这里是运行期的防御检查：某个声明的 key 在链上确实
-    没有值时，接续条件不满足，按 restart 处理。
+    The static validation guarantees the "must-pass" (the writer step is on the
+    must-pass path), and the guarantee still holds in a continuation scenario
+    (the template structure is unchanged and the writer is within this
+    template; only the actual execution happened in an earlier turn on the
+    chain). This is a runtime defensive check: when a declared key indeed has
+    no value on the chain, the continuation conditions are not met and it is
+    handled as restart.
     """
     step = (template.get("steps") or {}).get(step_id) or {}
     missing: list[str] = []
@@ -260,16 +291,22 @@ async def missing_extra_keys(store, chain: list[str], template: dict, step_id: s
 
 
 async def entering_upstream_sources(store, chain: list[str], step_id: str) -> list[tuple[str, str]]:
-    """进入断开步骤的到达来源列表（多来源「上一步骤输出」重建，§4.4 #21）。
+    """The arrival source list entering the broken step (the multi-source "previous step output" rebuild, §4.4 #21).
 
-    在接续链上找指向断开步骤的激活登记（voided 忽略），按进入边界取最近
-    一轮进入（同一 turn 内取最大 wave_seq 的那组激活——汇聚步骤多次进入
-    时，历史到达不再重复渲染）；来源 job 的最终输出只保留 completed 到达
-    （失败 / 取消到达不渲染，与运行期口径一致）。来源步骤名取 job 行的
-    step_id。最近一轮到达全部为失败 / 取消时以空列表收口（不穿透到更早的
-    turn——更早的进入轮是历史，不属于本次进入的输入）；链上完全没有指向
-    行时回退转移审计（T1 之前的旧数据没有激活登记行），仍无则返回空列表
-    ——该段整段省略。
+    Find the activation registrations pointing at the broken step on the
+    continuation chain (voided ignored), and take the most recent round of
+    entries at the entry boundary (within the same turn, take the group of
+    activations with the largest wave_seq — when a join step enters multiple
+    times, historical arrivals are not rendered again); only the completed
+    arrivals of the source jobs' final outputs are kept (failed / cancelled
+    arrivals are not rendered, consistent with the runtime reading). The source
+    step name takes the job row's step_id. When the most recent round of
+    arrivals are all failed / cancelled, it closes with an empty list (not
+    penetrating to an earlier turn — earlier entry rounds are history, not part
+    of this entry's input); when there are no pointing rows at all on the
+    chain, fall back to the transition audit (old data from before T1 has no
+    activation registration rows); when still nothing, return the empty list —
+    the whole section is omitted.
     """
     sources: list[tuple[str, str]] = []
     saw_pointing = False
@@ -295,14 +332,14 @@ async def entering_upstream_sources(store, chain: list[str], step_id: str) -> li
             text = await store.get_job_response_text(turn_id, str(job_id))
             if text is not None:
                 sources.append((str(job.get("step_id") or ""), text))
-        # 只取最近一个有指向行的 turn（不穿透到更早的 turn——历史进入轮
-        # 不属于本次进入的输入）
+        # Only take the most recent turn with pointing rows (do not penetrate
+        # to an earlier turn — historical entry rounds are not part of this entry's input)
         break
     if saw_pointing:
-        # 最近一轮进入的到达全部为失败 / 取消：不渲染该段
+        # The most recent round of entry arrivals are all failed / cancelled: the section is not rendered
         return sources
-    # 回退（T1 之前的旧数据没有激活登记行）：按转移审计取"转向断开步骤"
-    # 的来源 job 输出，单来源
+    # Fallback (old data from before T1 has no activation registration rows): take the output of the
+    # source job that "turned to the broken step" from the transition audit, single source
     for turn_id in chain:
         rows = await store.list_job_transitions_by_turn(turn_id)
         for row in reversed(rows):
@@ -324,17 +361,19 @@ async def decide_resume(
     prev_turn: dict[str, Any] | None,
     new_turn_id: str,
 ) -> tuple[ResumePlan | None, str]:
-    """判定这次新输入是接续还是重来。
+    """Decide whether this new input continues or restarts.
 
-    返回 (方案, 说明)。方案为 None 表示按 restart 处理（说明里写清原因，
-    便于排障）。触发条件（全部满足才接续，任一不满足即按 restart 处理）：
+    Returns (plan, explanation). A None plan means handling as restart (the
+    reason is spelled out in the explanation for troubleshooting). The trigger
+    conditions (a continuation requires all of them; any unmet one means
+    restart):
 
-    1. 模板声明 `on_abnormal_exit: "resume"`；
-    2. 会话内最近一个 turn 是异常收尾；
-    3. 存在断开步骤（目标未达成且尚有出向转移）；
-    4. 模板快照与上一环 turn 完全一致；
-    5. 接续链长度未超上限；
-    6. 断开步骤声明的产物 key 在链上都有值（防御性检查）。
+    1. the template declares `on_abnormal_exit: "resume"`;
+    2. the most recent turn in the session ended abnormally;
+    3. a broken step exists (goal not reached and still has outgoing transitions);
+    4. the template snapshot is fully identical to the previous link turn;
+    5. the continuation chain length has not exceeded the cap;
+    6. the artifact keys declared by the broken step all have values on the chain (a defensive check).
     """
     if resolve_on_abnormal_exit(template) != ON_ABNORMAL_EXIT_RESUME:
         return None, "模板没有声明 on_abnormal_exit=resume"
@@ -369,7 +408,7 @@ async def decide_resume(
         if content is not None:
             extra_values[str(key)] = content
     reason = f"从断开步骤 {step_id} 接续（上一环 turn {prev_turn['turn_id']}）"
-    logger.info("turn %s 判定为接续：%s", new_turn_id, reason)
+    logger.info("turn %s decided as continuation: %s", new_turn_id, reason)
     return (
         ResumePlan(
             start_step=step_id,

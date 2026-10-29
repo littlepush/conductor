@@ -1,4 +1,4 @@
-"""python -m podium 的程序入口（PyInstaller 打包也指向这里）。"""
+"""The program entry of `python -m podium` (PyInstaller packaging also points here)."""
 
 import sys
 

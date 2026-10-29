@@ -1,25 +1,35 @@
-"""JobRunner：按 job 粒度执行一个 baton 进程（设计文档 §4.0 / §5.2 / WBS C1）。
+"""JobRunner: execute one baton process per job (design doc §4.0 / §5.2 / WBS C1).
 
-从 turn_manager 抽出的「spawn → 监控 → 对账 → 冲刷」执行体，一个 job =
-一段连续执行（初始执行 + 至多 format_retries 次格式修复重跑；重跑是同一个
-job 的再次执行，不新增 job 行）。简单 turn 的隐式 `_main` job 也走同一条
-路径（行为保持：turn 状态机、退出码对账矩阵、WS 帧序与重构前完全一致）。
+The "spawn -> monitor -> reconcile -> flush" execution body extracted from
+turn_manager; one job = one continuous execution (the initial execution + up
+to format_retries format-repair reruns; a rerun is another execution of the
+same job and does not add a job row). The implicit `_main` job of a simple
+turn also goes through the same path (behavior preserved: the turn state
+machine, the exit-code reconciliation matrix, and the WS frame order are
+fully identical to before the refactor).
 
-- **spawn**：每 job 一个 `baton run` 子进程，注入 job 级一次性令牌
-  （BATON_AUTH_TOKEN，D16）与回环 server-url，按需附加 `--agent`（决策 11）；
-- **对账**（§6.4）：进程退出是权威终态信号——turn_finished 事件先行置态
-  （stop_reason），reconcile_exit 做最终校验与补态。对账之前先等 baton 的
-  事件流排空（连接摘除），避免把「事件还没处理」当成「事件没来」；
-- **格式修复重跑的执行框架**：run_job 的重跑循环已就位（同 job 重跑、
-  format_retry_count 递增），重跑的触发判定（输出契约解析）属 C3 交付，
-  C1 阶段 retry_decider 恒不触发。**重跑的完整语义随 C3 交付**：纠正提示
-  增量下发（不重发完整原文）、prompt_history_json 记录、usage 累加——
-  C1 的重跑仅验证「同一 job 再次执行」的执行框架本身（状态重置、计数、
-  不新增行）。
+- **spawn**: one `baton run` subprocess per job, injecting the job-level
+  one-time token (BATON_AUTH_TOKEN, D16) and the loopback server-url,
+  attaching `--agent` as needed (decision 11);
+- **reconciliation** (§6.4): the process exit is the authoritative terminal
+  signal — the turn_finished event sets the state first (stop_reason), and
+  reconcile_exit does the final validation and backfill. Before reconciling,
+  wait for the baton event stream to drain (connection detached), avoiding
+  mistaking "the events have not been handled yet" for "the events never
+  came";
+- **The execution framework of format-repair reruns**: the rerun loop of
+  run_job is in place (same-job rerun, format_retry_count increments); the
+  rerun trigger decision (output contract parsing) belongs to the C3
+  delivery, and the retry_decider never triggers in the C1 phase. **The full
+  semantics of reruns are delivered with C3**: the correction hint delivered
+  incrementally (the full original text is not resent), the
+  prompt_history_json record, and the usage accumulation — the C1 rerun only
+  validates the execution framework itself of "executing the same job again"
+  (state reset, counting, no new rows).
 
-用法示例：
+Usage examples:
     runner = JobRunner(store=store, bus=bus, baton_exec="baton")
-    outcome = await runner.run_job(ctx)   # ctx: ActiveTurn（含 job_id）
+    outcome = await runner.run_job(ctx)   # ctx: ActiveTurn (with job_id)
 """
 
 from __future__ import annotations
@@ -39,37 +49,40 @@ from podium.store import Store
 
 logger = logging.getLogger("podium.jobs")
 
-# 退出码 2 时 error_message 携带的 stderr 尾巴上限（§6.4：≤4KB）
+# The stderr tail cap carried by error_message on exit code 2 (§6.4: ≤4KB)
 STDERR_TAIL_MAX = 4096
-# stderr 持续排空的累积上限（防止管道写满阻塞子进程）
+# The cumulative cap of the continuous stderr draining (prevents the pipe from filling up and blocking the subprocess)
 STDERR_DRAIN_CAP = 64 * 1024
-# format_retries 允许的配置上限（设计 §4.3：可配 0-2；重跑预算的执行侧硬上限）
+# The configurable cap of format_retries allowed (design §4.3: configurable 0-2; the execution-side hard cap of the rerun budget)
 MAX_FORMAT_RETRIES = 2
-# 退出码对账前等 baton 事件流排空的上限（秒）：连接异常时不能把对账卡死
+# The cap in seconds of waiting for the baton event stream to drain before the exit-code reconciliation (a connection anomaly must not deadlock the reconciliation)
 EVENT_STREAM_DRAIN_TIMEOUT = 2.0
-# 等事件流排空时的轮询间隔（秒）：连接摘除是毫秒级的事，间隔小一点更准
+# The poll interval in seconds while waiting for the event stream to drain (connection detachment is a millisecond-scale event; a smaller interval is more accurate)
 EVENT_STREAM_DRAIN_POLL_INTERVAL = 0.01
 
 
 class CommandChannel(Protocol):
-    """可下发命令帧的连接通道（internal/baton_ws.BatonConnection 实现）。"""
+    """A connection channel that command frames can be delivered over (implemented by internal/baton_ws.BatonConnection)."""
 
     async def send_json(self, frame: dict) -> None:
-        """把一帧命令序列化后写入 WS（协议 §3 命令下行）。"""
+        """Serialize one command frame and write it into the WS (protocol §3 command downlink)."""
         ...
 
 
-# eq=False：上下文按对象身份参与集合 / 字典（T3 多在途的会话 → 上下文
-# 集合需要可哈希）；字段相等不构成同一上下文
+# eq=False: contexts participate in sets / dictionaries by object identity (the session ->
+# context set of T3 multiple in flight needs them hashable); field equality does not make the same context
 @dataclass(eq=False)
 class ActiveTurn:
-    """一个在途 turn / 在途 job 的内存上下文（token / 连接 / 进程只在内存，不落库）。
+    """The in-memory context of an in-flight turn / in-flight job (token / connection / process live in memory only, never landing in the database).
 
-    简单 turn 的在途执行就是它的隐式 `_main` job：job_id 指向 jobs 表行，
-    job_provider 是当前在途 job 的 provider（attach 校验依据；简单 turn
-    与 turn 的 provider 相同）。conversation 是对话槽位（§4.7，None = 主槽
-    main；编排步骤的槽位 = step id）。orchestration 指向所属编排的句柄
-    （编排 turn 的用户取消标记经它传递，引擎在 job 终态后检查）。
+    The in-flight execution of a simple turn is its implicit `_main` job:
+    job_id points at the jobs table row, and job_provider is the provider of
+    the current in-flight job (the attach validation basis; the same as the
+    turn's provider for a simple turn). conversation is the conversation slot
+    (§4.7, None = the main slot main; the slot of an orchestration step = the
+    step id). orchestration points at the owning orchestration's handle (the
+    user-cancel flag of an orchestration turn is passed through it, and the
+    engine checks after the job terminal state).
     """
 
     turn_id: str
@@ -83,40 +96,41 @@ class ActiveTurn:
     thought_level: str | None = None
     job_id: str | None = None
     job_provider: str | None = None
-    # 对话槽位（设计 §4.7，C2）：None = 主槽 main（简单 turn，spawn 不传参，
-    # 行为与旧版逐字一致）；编排步骤的槽位 = step id
+    # Conversation slot (design §4.7, C2): None = the main slot main (a simple turn, no argument passed on spawn,
+    # behavior byte-identical to the old version); the slot of an orchestration step = the step id
     conversation: str | None = None
-    # 格式修复重跑计数（同 job 重跑不新增行；重跑触发判定在 JobRunner）
+    # Format-repair rerun count (a same-job rerun adds no row; the rerun trigger decision is in JobRunner)
     format_retry_count: int = 0
     baton_instance: str | None = None
     process: asyncio.subprocess.Process | None = None
-    stop_reason: str | None = None  # turn_finished 事件先行置态
+    stop_reason: str | None = None  # the turn_finished event sets the state first
     task: asyncio.Task | None = field(default=None, repr=False)
-    # 活动 WS 连接（/ws/baton attach 后由 baton_ws 挂上）
+    # The active WS connection (hung by baton_ws after a /ws/baton attach)
     connection: CommandChannel | None = None
-    # 消息聚合器（§5.5；job 生命周期 = 聚合器生命周期，进程退出兜底冲刷）
+    # The message aggregator (§5.5; the job lifecycle = the aggregator lifecycle, with a fallback flush on process exit)
     aggregator: TurnAggregator = field(default_factory=TurnAggregator, repr=False)
-    # 所属编排句柄（编排 turn 的 job 上下文携带；简单 turn 为 None）
+    # The owning orchestration handle (carried by the job contexts of an orchestration turn; None for a simple turn)
     orchestration: Any | None = None
-    # 契约提取结果（decider 写入，引擎转移评估读取；§4.3）
+    # The contract extraction result (written by the decider, read by the engine's transition evaluation; §4.3)
     extracted_output: dict | None = None
-    # 人工请求（agent 运行中发起，需要人应答）：决定与请求原文。
-    # baton_ws 收到 human_request 事件后按步骤属性决定并下发命令，决定与
-    # 原文记在这里；引擎与 turn 管理器据此写终态（stop_reason=human_request）
-    # 与回复（问题原文）。
+    # A human request (initiated by the agent mid-run, needing a human answer): the decision and the request text.
+    # After baton_ws receives the human_request event, it decides per the step attribute and delivers the command;
+    # the decision and the text are recorded here; the engine and the turn manager write the terminal state
+    # (stop_reason=human_request) and the reply (the question text) accordingly.
     human_request: dict[str, Any] | None = None
-    # 已提交但还没送达 baton 的回答（pause 等待期间 WS 断开时暂存；
-    # 重连后补发，delivered 标记是否已送达）
+    # An answer that has been submitted but not yet delivered to baton (stored while the WS is down during a pause wait;
+    # resent after reconnect, the delivered flag marks whether it has been delivered)
     human_answer: dict[str, Any] | None = None
 
 
 def reconcile_exit(
     exit_code: int, stop_reason: str | None, stderr_tail: str
 ) -> tuple[str, str | None, str | None]:
-    """退出码对账矩阵（§6.4 权威表）。返回 (终态, error_code, error_message)。
+    """The exit-code reconciliation matrix (§6.4 authoritative table). Returns (terminal state, error_code, error_message).
 
-    进程退出是权威终态信号：turn_finished 事件先行置态（stop_reason），
-    这里做最终校验与补态。
+    The process exit is the authoritative terminal signal: the turn_finished
+    event sets the state first (stop_reason), and this does the final
+    validation and backfill.
     """
     if exit_code == 0:
         if stop_reason == "cancelled":
@@ -125,7 +139,7 @@ def reconcile_exit(
             return "error", None, None
         if stop_reason is not None:
             return "completed", None, None
-        # exit 0 但 turn_finished 未达（对账兜底）
+        # exit 0 but turn_finished never arrived (reconciliation fallback)
         return "incomplete", None, None
     if exit_code == 2:
         return "failed", "startup_check_failed", (stderr_tail.strip() or None)
@@ -133,12 +147,12 @@ def reconcile_exit(
         return "failed", "attach_rejected", None
     if exit_code == 4:
         return "error", None, None
-    # 130（信号杀死）/ 其他异常退出：结果未知，人工裁决
+    # 130 (killed by a signal) / other abnormal exits: the result is unknown, pending manual adjudication
     return "incomplete", None, None
 
 
 async def drain_stderr(stream: asyncio.StreamReader | None, cap: int = STDERR_DRAIN_CAP) -> bytes:
-    """持续排空 stderr（防管道写满阻塞子进程），保留末尾 cap 字节。"""
+    """Drain stderr continuously (prevents the pipe from filling up and blocking the subprocess), keeping the last `cap` bytes."""
     if stream is None:
         return b""
     tail = bytearray()
@@ -154,7 +168,7 @@ async def drain_stderr(stream: asyncio.StreamReader | None, cap: int = STDERR_DR
 
 @dataclass
 class JobOutcome:
-    """一次 job 执行的对账结果（调用方据此落终态）。"""
+    """The reconciliation result of one job execution (the caller lands the terminal state from it)."""
 
     status: str
     error_code: str | None = None
@@ -163,14 +177,14 @@ class JobOutcome:
 
 
 class _JobLike(Protocol):
-    """重跑判定可见的执行上下文最小面（ActiveTurn 满足此形态）。"""
+    """The minimal surface of an execution context visible to the rerun decision (ActiveTurn satisfies this shape)."""
 
     job_id: str | None
     format_retry_count: int
 
 
 class JobRunner:
-    """按 job 粒度的执行体：spawn / 监控 / 对账 / 冲刷（唯一 spawn 与对账的地方）。"""
+    """The per-job execution body: spawn / monitor / reconcile / flush (the only place that spawns and reconciles)."""
 
     def __init__(
         self,
@@ -184,20 +198,21 @@ class JobRunner:
         self._bus = bus
         self._baton_exec = baton_exec
         self._spawn_env = dict(spawn_env or {})
-        # spawn 注入的 server 地址（起监听后由 serve() 设置为实际回环地址）
+        # The server address injected into spawns (set by serve() to the actual loopback address after listening starts)
         self.server_base_url = ""
-        # 格式修复重跑的触发判定（C3 的契约解析接线处）：签名
-        # async def decide(ctx) -> bool；C1 阶段恒为 None（不触发重跑）
+        # The rerun trigger decision of format-repair reruns (the contract parsing wiring point of C3): the signature is
+        # async def decide(ctx) -> bool; always None in the C1 phase (no rerun triggered)
         self.retry_decider: Callable[[_JobLike], Awaitable[bool]] | None = None
 
     # ---- spawn ----
 
     def build_spawn_argv(self, ctx) -> list[str]:
-        """组装 spawn argv（--agent / --thought-level 按需附加；server-url 注入回环地址）。
+        """Assemble the spawn argv (--agent / --thought-level attached as needed; the loopback address injected as server-url).
 
-        --thought-level 一律等号形式（设计 D5）：argparse 对 --opt=value 把
-        = 后整体视为值，值以 - 开头（如 -x、--foo）也不会被解析成旗标，
-        杜绝 argv 值注入。
+        --thought-level is always in the equals form (design D5): for --opt=value
+        argparse treats everything after = as the value, so a value starting with
+        - (like -x, --foo) will not be parsed as a flag either, ruling out argv
+        value injection.
         """
         argv = [
             self._baton_exec,
@@ -213,15 +228,15 @@ class JobRunner:
             argv += ["--agent", ctx.agent]
         if ctx.thought_level:
             argv.append(f"--thought-level={ctx.thought_level}")
-        # 对话槽位（设计 §4.7）：仅显式槽位才传参（缺省不传 = 主槽 main，
-        # 与旧版 baton / 旧版 argv 逐字一致）
+        # Conversation slot (design §4.7): only an explicit slot is passed (omitting it = the main slot main,
+        # byte-identical to the old baton / the old argv)
         if getattr(ctx, "conversation", None):
             argv += ["--conversation", ctx.conversation]
         argv += ["--server-url", self.server_base_url]
         return argv
 
     async def spawn(self, ctx) -> tuple[asyncio.subprocess.Process | None, str | None]:
-        """spawn baton 子进程（注入 job 级令牌）。失败返回 (None, 错误消息)。"""
+        """Spawn the baton subprocess (injecting the job-level token). On failure returns (None, error message)."""
         env = {**os.environ, **self._spawn_env, "BATON_AUTH_TOKEN": ctx.token}
         try:
             proc = await asyncio.create_subprocess_exec(
@@ -234,14 +249,16 @@ class JobRunner:
             return None, str(exc)
         return proc, None
 
-    # ---- 执行（spawn → 置 running → 等退出 → 对账） ----
+    # ---- execution (spawn -> set running -> wait for exit -> reconcile) ----
 
     async def run_job(self, ctx, *, retry_decider=None) -> JobOutcome:
-        """执行一个 job：初始执行 + 至多 MAX_FORMAT_RETRIES 次同 job 重跑。
+        """Execute one job: the initial execution + up to MAX_FORMAT_RETRIES same-job reruns.
 
-        重跑不新增 job 行（同一 job_id），format_retry_count 递增；是否重跑
-        由 retry_decider 判定（参数优先，缺省回落实例属性——C1 测试用属性
-        注入；C3 引擎按每次调用传入，避免并发编排互相覆盖判定器）。
+        A rerun adds no job row (the same job_id) and format_retry_count
+        increments; whether to rerun is decided by retry_decider (the parameter
+        wins, falling back to the instance attribute — injected via the
+        attribute for C1 tests; the C3 engine passes it per call to avoid
+        concurrent orchestrations overwriting each other's decider).
         """
         decider = retry_decider if retry_decider is not None else self.retry_decider
         outcome = await self._execute_once(ctx)
@@ -251,26 +268,26 @@ class JobRunner:
             and await decider(ctx)
         ):
             ctx.format_retry_count += 1
-            # 重跑前重置上一轮遗留的可变执行态：stop_reason 是先行置态信号，
-            # 不清掉会让第二轮 reconcile_exit 直接误判为上轮的终态；
-            # process / baton_instance 属于上一轮的进程与连接归属
+            # Reset the mutable execution state left by the previous round before rerunning: stop_reason is a
+            # set-first signal, and not clearing it would make the second round's reconcile_exit misjudge it as the
+            # previous round's terminal state; process / baton_instance belong to the previous round's process and connection ownership
             ctx.stop_reason = None
             ctx.process = None
             ctx.baton_instance = None
             if ctx.job_id is not None:
                 await self._store.update_job(ctx.job_id, format_retry_count=ctx.format_retry_count)
-            logger.info("job %s 格式修复重跑（第 %s 次）", ctx.job_id, ctx.format_retry_count)
+            logger.info("job %s format-repair rerun (round %s)", ctx.job_id, ctx.format_retry_count)
             outcome = await self._execute_once(ctx)
         return outcome
 
     async def _execute_once(self, ctx) -> JobOutcome:
-        """单次执行：spawn → 置 running → 等退出 → 等事件排空 → 冲刷 → 对账。
+        """A single execution: spawn -> set running -> wait for exit -> wait for the event stream to drain -> flush -> reconcile.
 
-        对账前等事件流排空的原因见 _wait_event_stream_drained 的说明。
+        See the note on _wait_event_stream_drained for why the reconciliation waits for the event stream to drain.
         """
         proc, spawn_error = await self.spawn(ctx)
         if proc is None:
-            logger.warning("job %s spawn 失败：%s", ctx.job_id, spawn_error)
+            logger.warning("job %s spawn failed: %s", ctx.job_id, spawn_error)
             if ctx.job_id is not None:
                 await self._store.update_job(
                     ctx.job_id,
@@ -288,26 +305,27 @@ class JobRunner:
         ctx.process = proc
         await self._store.update_turn(ctx.turn_id, status="running")
         if ctx.job_id is not None:
-            # started_at 取首次开始时间（job 整体生命周期归因）：重跑不覆盖
+            # started_at takes the first start time (attributed to the job's whole lifecycle): a rerun does not overwrite it
             fields: dict[str, object] = {"status": "running"}
             if ctx.format_retry_count == 0:
                 fields["started_at"] = now_ts()
             await self._store.update_job(ctx.job_id, **fields)
             await self._publish_job_frame(ctx)
-        # turn 帧：running（spawn 成功）
+        # The turn frame: running (spawn succeeded)
         await self._publish_turn_frame(ctx)
         stderr_task = asyncio.get_running_loop().create_task(drain_stderr(proc.stderr))
         exit_code = await proc.wait()
-        # 进程退出被观测到，不等于 baton 上报的事件已经处理完：事件帧可能还
-        # 留在 socket 里等着被读。先等事件流排空，再做退出码对账（见
-        # _wait_event_stream_drained 的说明）。
+        # Observing the process exit does not mean the events reported by baton have been
+        # handled: event frames may still be sitting in the socket waiting to be read. Wait
+        # for the event stream to drain first, then do the exit-code reconciliation (see
+        # the note on _wait_event_stream_drained).
         await self._wait_event_stream_drained(ctx)
         stderr_tail = (await stderr_task).decode("utf-8", errors="replace")
-        # 进程退出兜底冲刷（§7.3：聚合缓冲不丢；未闭合 → ended_at=None）
+        # Fallback flush on process exit (§7.3: the aggregation buffer is not lost; unclosed -> ended_at=None)
         await self.flush_aggregator(ctx, None)
         status, error_code, error_message = reconcile_exit(exit_code, ctx.stop_reason, stderr_tail)
         logger.info(
-            "job %s 进程退出：exit=%s → %s（stop_reason=%s）",
+            "job %s process exited: exit=%s -> %s（stop_reason=%s）",
             ctx.job_id,
             exit_code,
             status,
@@ -321,7 +339,7 @@ class JobRunner:
                 error_code=error_code,
                 error_message=None if error_message is None else error_message[:STDERR_TAIL_MAX],
                 finished_at=now_ts(),
-                # 等待信息只在 waiting_human 状态有意义：job 进终态即清空
+                # The wait information is only meaningful in the waiting_human state: cleared as soon as the job reaches a terminal state
                 wait_kind=None,
                 waiting_request_json=None,
             )
@@ -333,48 +351,52 @@ class JobRunner:
             exit_code=exit_code,
         )
 
-    # ---- 事件流排空 ----
+    # ---- event stream drain ----
 
     async def _wait_event_stream_drained(
         self, ctx, timeout: float = EVENT_STREAM_DRAIN_TIMEOUT
     ) -> None:
-        """等 baton 的事件流排空（连接摘除）之后再做退出码对账。
+        """Wait for the baton event stream to drain (connection detached) before doing the exit-code reconciliation.
 
-        为什么必须等：baton 通过 WebSocket 上报 `turn_finished`，podium 收到
-        这个事件时才会把 stop_reason 写进上下文（设计文档说的「先行置态」）。
-        进程退出被观测到（proc.wait() 返回）并不代表这个事件已经处理完——
-        事件帧可能还留在 socket 里等着被读。少了这一环就会把「还没处理」
-        当成「没有」：读到的 stop_reason 是空，退出码 0 会被判成
-        incomplete，模板里按 cancelled 做的转移就不命中，turn 被记成
-        failed(no_transition)。
+        Why the wait is necessary: baton reports `turn_finished` over the
+        WebSocket, and only when podium receives this event does it write the
+        stop_reason into the context (the "set state first" of the design doc).
+        Observing the process exit (proc.wait() returning) does not mean this
+        event has been handled — the event frame may still be sitting in the
+        socket waiting to be read. Without this step, "not handled yet" is
+        mistaken for "never came": the stop_reason read is empty, exit code 0
+        is judged as incomplete, transitions routed on cancelled in templates
+        do not hit, and the turn is recorded as failed(no_transition).
 
-        怎么知道排空：服务端的 WebSocket 连接是在事件循环收尾时摘除的
-        （internal/baton_ws 的 finally 里摘连接），连接摘除就等于这条连接
-        上的帧全部处理完了，所以等连接摘除即可。
+        How to know the stream has drained: the server's WebSocket connection
+        is detached in the event loop close-out (in the finally of
+        internal/baton_ws), and the connection being detached means every
+        frame on this connection has been fully handled, so waiting for the
+        connection detachment is enough.
 
-        边界：
-        - 等要有上限：连接异常时不能把对账卡死，超时就按现状继续对账；
-        - baton 根本没连上来时上下文里没有连接，直接跳过等待；
-        - 重连时连接会被换成新的，最后一条连接关闭即摘除，等待自然结束。
+        Edge cases:
+        - the wait must have a cap: a connection anomaly must not deadlock the reconciliation; on timeout, reconcile as-is;
+        - when baton never connected at all, there is no connection in the context and the wait is skipped;
+        - on reconnect the connection is swapped for a new one, and the wait ends naturally once the last connection closes.
         """
         loop = asyncio.get_running_loop()
         deadline = loop.time() + timeout
         while ctx.connection is not None:
             if loop.time() >= deadline:
                 logger.warning(
-                    "job %s 等 baton 事件流排空超过 %.1f 秒，继续按现状对账",
+                    "job %s waiting for the baton event stream to drain exceeded %.1f seconds, continuing to reconcile as-is",
                     ctx.job_id,
                     timeout,
                 )
                 return
             await asyncio.sleep(EVENT_STREAM_DRAIN_POLL_INTERVAL)
 
-    # ---- 冲刷与帧 ----
+    # ---- flush and frames ----
 
     async def flush_aggregator(self, ctx, ts: str | None) -> None:
-        """冲刷聚合缓冲并落库（turn_finished / 进程退出兜底；§7.3 消息不丢）。
+        """Flush the aggregation buffer into the database (turn_finished / fallback flush on process exit; §7.3 no message loss).
 
-        消息按 job 归因（job_id = 在途 job；简单 turn 为隐式 _main job）。
+        Messages are attributed by job (job_id = the in-flight job; a simple turn's implicit _main job).
         """
         closed = ctx.aggregator.flush(ts)
         if closed is not None:
@@ -392,11 +414,11 @@ class JobRunner:
                 ended_at=closed.ended_at,
                 job_id=ctx.job_id,
             )
-            # message 帧：聚合闭合即推（兜底冲刷的消息同样推给订阅者）
+            # The message frame: pushed as soon as the aggregation closes (fallback-flushed messages are pushed to subscribers too)
             self._publish_message_frame(ctx, row_id, closed)
 
     async def _publish_turn_frame(self, ctx) -> None:
-        """turn 帧广播（§8.4：创建 / 运行 / 终态每次变更推全量快照）。"""
+        """The turn frame broadcast (§8.4: a full snapshot pushed on every create / run / terminal-state change)."""
         row = await self._store.get_turn(ctx.turn_id)
         if row is not None:
             self._bus.publish(
@@ -406,7 +428,7 @@ class JobRunner:
             )
 
     async def _publish_job_frame(self, ctx) -> None:
-        """job 帧广播（§8.4 C3：job 状态每次变更推全量快照，含 formatter job）。"""
+        """The job frame broadcast (§8.4 C3: a full snapshot pushed on every job status change, including formatter jobs)."""
         if ctx.job_id is None:
             return
         row = await self._store.get_job(ctx.job_id)
@@ -418,7 +440,7 @@ class JobRunner:
             )
 
     def _publish_message_frame(self, ctx, row_id: int, msg: AggregatedMessage) -> None:
-        """message 帧广播（§8.4：聚合闭合即推，形态同历史接口条目）。"""
+        """The message frame broadcast (§8.4: pushed as soon as the aggregation closes, same shape as a history endpoint entry)."""
         self._bus.publish(
             session_id=ctx.session_id,
             turn_id=ctx.turn_id,

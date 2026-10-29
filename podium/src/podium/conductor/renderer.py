@@ -1,14 +1,17 @@
-"""四段式提示词拼接器与 formatter 提示词生成（设计文档 §4.1 / §4.4.3）。
+"""The four-part prompt assembler and the formatter prompt generation (design doc §4.1 / §4.4.3).
 
-纯函数集合，不做任何 IO：
-- render_step_prompt：固定四段拼接（用户输入 + 上一步骤输出 + 额外补充的
-  信息 + 你要做的事情），两段各自有省略规则，拼接结果超过 1 MiB 抛
-  PromptAssemblyError（error_code=prompt_assembly_error）；
-- render_formatter_prompt：formatter（格式化执行）的提示词，由「待格式化的
-  原始内容 + 格式化要求 + 你要做的事情」三段组成；
-- describe_format_schema：format 声明 → 结构说明文本（逐类型生成规则）。
+A collection of pure functions, doing no IO at all:
+- render_step_prompt: the fixed four-part assembly (user input + previous step
+  output + additionally supplied information + what you are to do), each part
+  with its own omission rule; an assembled result over 1 MiB raises
+  PromptAssemblyError (error_code=prompt_assembly_error);
+- render_formatter_prompt: the prompt of the formatter (the formatting
+  execution), composed of three parts: "the raw content to format + the
+  formatting requirement + what you are to do";
+- describe_format_schema: a format declaration -> the structural description
+  text (generation rules per type).
 
-用法示例：
+Usage examples:
     prompt = render_step_prompt(
         user_input="把登录页改一下",
         config="请审查上一条方案",
@@ -21,20 +24,20 @@ from __future__ import annotations
 
 from typing import Any
 
-# 拼接结果的整体长度上限：1 MiB（§4.1 长度保护，超限即失败不截断）
+# The overall length cap of the assembled result: 1 MiB (§4.1 length protection; over the cap fails instead of truncating)
 MAX_PROMPT_BYTES = 1024 * 1024
 
 PROMPT_ASSEMBLY_ERROR = "prompt_assembly_error"
 
-# 固定段标题（§4.1 权威格式，templates.md 保存原文）
+# The fixed section headings (§4.1 authoritative format; the original text is kept in templates.md)
 HEADING_USER_INPUT = "# 用户输入"
 HEADING_PREVIOUS_OUTPUT = "# 上一步骤输出"
-# 多来源第二段的标题（到达来源大于 1 时启用；单来源保持上面的现状标题）
+# The heading of the multi-source second section (enabled when there is more than one arrival source; a single source keeps the current heading above)
 HEADING_UPSTREAM_OUTPUTS = "# 上游步骤输出"
 HEADING_EXTRA_INPUTS = "# 额外补充的信息"
 HEADING_TASK = "# 你要做的事情"
 
-# formatter 提示词的固定段标题与固定指令行（§4.4.3 权威原文）
+# The fixed section headings and the fixed instruction lines of the formatter prompt (§4.4.3 authoritative original text)
 HEADING_RAW_CONTENT = "# 待格式化的原始内容"
 HEADING_FORMAT_REQUIREMENT = "# 格式化要求"
 FORMATTER_TASK_INTRO = "请把「待格式化的原始内容」整理为「格式化要求」所描述的结果。"
@@ -45,7 +48,7 @@ FORMATTER_TASK_CLOSING = (
 
 
 class PromptAssemblyError(Exception):
-    """提示词拼接失败（当前只有超限一种；error_code 固定 prompt_assembly_error）。"""
+    """Prompt assembly failure (currently only the over-limit case; the error_code is fixed to prompt_assembly_error)."""
 
     error_code = PROMPT_ASSEMBLY_ERROR
 
@@ -55,15 +58,16 @@ class PromptAssemblyError(Exception):
 
 
 def _join_sections(sections: list[str]) -> str:
-    """段与段之间空一行拼接。"""
+    """Join the sections with a blank line between every two sections."""
     return "\n\n".join(sections)
 
 
 def ensure_prompt_size(prompt: str) -> None:
-    """完整 prompt（含契约追加文本）的 1 MiB 长度检查（§4.1 长度保护）。
+    """The 1 MiB length check of the full prompt (including the contract append text) (§4.1 length protection).
 
-    超限抛 PromptAssemblyError（不做截断）。契约追加文本由调用方在
-    append_contract 之后纳入本检查。
+    Over the limit raises PromptAssemblyError (no truncation). The contract
+    append text is included in this check by the caller after
+    append_contract.
     """
     size = len(prompt.encode("utf-8"))
     if size > MAX_PROMPT_BYTES:
@@ -73,10 +77,13 @@ def ensure_prompt_size(prompt: str) -> None:
 
 
 def _check_size(sections: list[tuple[str, str]]) -> str:
-    """超 1 MiB 即失败（不做截断；utf-8 字节数计）。
+    """Over 1 MiB fails (no truncation; counted in UTF-8 bytes).
 
-    sections 为 (段名, 已含标题的段文本) 列表；超限时定位说明是哪一段：
-    某一段自身超限 → 报该段名与体积；否则报整体超限与最大段的段名、体积。
+    sections is a list of (section name, section text including the heading);
+    when over the limit, the explanation locates which section is at fault:
+    a section over the limit by itself -> report that section's name and size;
+    otherwise report the overall over-limit with the name and size of the
+    biggest section.
     """
     prompt = _join_sections([text for _, text in sections])
     size = len(prompt.encode("utf-8"))
@@ -94,7 +101,7 @@ def _check_size(sections: list[tuple[str, str]]) -> str:
     )
 
 
-# turn 级桥接的背景说明权威原文（§4.11.3，C6；{history_url} 为会话历史查询端点）
+# The authoritative original text of the turn-level bridge background note (§4.11.3, C6; {history_url} is the session history query endpoint)
 BRIDGE_NOTE_LINES = (
     "本轮之前的对话由另一个不同的工作流处理，本轮按新的安排执行。",
     "如需了解本轮之前的完整对话历史，可调用 GET {history_url}（分页查询本会话的历史消息）。",
@@ -104,11 +111,12 @@ HEADING_BRIDGE_NOTE = "# 背景说明"
 
 
 def render_bridge_sections(*, prev_response: str | None, history_url: str) -> str:
-    """编排切换桥接段（§4.11.3，插在「用户输入」段之后）。
+    """The orchestration-switch bridge sections (§4.11.3, inserted after the "user input" section).
 
-    - prev_response 非空：「上一轮任务的结果」段（上一 turn 的 final
-      response 全文）+「背景说明」段；
-    - prev_response 为空（失败 / 中断终态）：结果段整段省略，仅背景说明。
+    - prev_response non-empty: the "previous task result" section (the full
+      final response of the previous turn) + the "background note" section;
+    - prev_response empty (a failed / interrupted terminal state): the result
+      section is omitted entirely, only the background note remains.
     """
     note = "\n".join(line.replace("{history_url}", history_url) for line in BRIDGE_NOTE_LINES)
     if prev_response:
@@ -119,8 +127,7 @@ def render_bridge_sections(*, prev_response: str | None, history_url: str) -> st
 def render_sugared_single_prompt(
     *, user_input: str, prev_response: str | None, history_url: str
 ) -> str:
-    """糖化 single 的桥接 prompt（§4.11.3：用户输入 + 上一轮任务的结果 +
-    背景说明；糖化 single 无 config 段）。超过 1 MiB 抛 PromptAssemblyError。"""
+    """The bridge prompt of a sugared single (§4.11.3: user input + the previous task result + background note; a sugared single has no config section). Over 1 MiB raises PromptAssemblyError."""
     sections = [f"{HEADING_USER_INPUT}\n{user_input}"]
     if prev_response:
         sections.append(f"{HEADING_PREV_TURN_RESULT}\n{prev_response}")
@@ -132,10 +139,12 @@ def render_sugared_single_prompt(
 def annotate_same_names(
     sources: list[tuple[str, str]],
 ) -> list[tuple[str, str]]:
-    """同名来源小节标题带迭代号（T2 分流，§4.2.3 跨轮合并渲染）。
+    """Same-named source subsection headings carry the iteration number (T2 split, §4.2.3 cross-wave merged rendering).
 
-    仅同名时追加：某个来源步骤名出现多次时，第 2 次及以后的小节标题变为
-    `<名>（第 N 次）`（N 为该名的出现序号）；只出现一次的来源保持原名。
+    Appended only for same names: when a source step name appears multiple
+    times, the subsection headings from the 2nd occurrence on become
+    `<name>（第 N 次）` (N is the occurrence ordinal of that name); a source
+    appearing only once keeps its original name.
     """
     counts: dict[str, int] = {}
     for name, _ in sources:
@@ -160,31 +169,42 @@ def render_step_prompt(
     extra_inputs: list[tuple[str, str]] | None = None,
     bridge_text: str | None = None,
 ) -> str:
-    """四段式拼接一个步骤执行的完整 prompt（§4.1）。
+    """Assemble the full prompt of one step execution in the four-part style (§4.1).
 
-    - user_input：本次 turn 的用户输入全文（每步骤恒定携带）；
-    - bridge_text：编排切换桥接段（§4.11.3，C6；仅入口步骤且编排标识变化
-      时由调用方提供，插在「用户输入」段之后；None = 不桥接）；
-    - previous_output：触发本次转移的来源 job 的最终消息全文；None 时整段省略
-      （入口步骤没有来源 job）。单来源现状格式（无小节），与存量模板字节级一致；
-    - upstream_sources：多到达来源列表（(来源步骤名, 输出全文)，按到达顺序）。
-      长度大于 1 时第二段改用「上游步骤输出」标题、每个来源一个
-      `## <步骤名>` 小节（与第三段多 key 排版一致）；长度恰为 1 时不走多来源
-      格式，调用方应转走 previous_output（单来源现状格式）。单来源场景一律走
-      previous_output，不要与 upstream_sources 同时给；两者同时给且列表长度
-      大于 1 时以多来源为准；
-    - extra_inputs：(key, content) 列表，按声明顺序渲染为 `## <key>` 小节、
-      content 全文；空列表 / None 时整段省略；
-    - config：步骤指令原文（最后一段，贴近结尾利于遵照执行）。
-    超过 1 MiB 抛 PromptAssemblyError。
+    - user_input: the full user input of this turn (carried by every step);
+    - bridge_text: the orchestration-switch bridge sections (§4.11.3, C6;
+      provided by the caller only for the entry step and only when the
+      orchestration identity changed, inserted after the "user input"
+      section; None = no bridging);
+    - previous_output: the full final message of the source job that triggered
+      this transition; None omits the whole section (the entry step has no
+      source job). The single-source current format (no subsections), byte-identical
+      to the existing templates;
+    - upstream_sources: the multi-arrival source list ((source step name, full
+      output text), in arrival order). When the length is greater than 1, the
+      second section switches to the "上游步骤输出" heading with one
+      `## <step name>` subsection per source (consistent with the multi-key
+      layout of the third section); when the length is exactly 1, the
+      multi-source format is not used and the caller should have gone through
+      previous_output (the single-source current format). Single-source
+      scenarios always go through previous_output; do not give both at once;
+      when both are given and the list length is greater than 1, the
+      multi-source one wins;
+    - extra_inputs: a (key, content) list, rendered as `## <key>` subsections
+      in declaration order with the full content; an empty list / None omits
+      the whole section;
+    - config: the step instructions as-is (the last section, close to the end
+      for better compliance).
+    Over 1 MiB raises PromptAssemblyError.
     """
     sections: list[tuple[str, str]] = [("用户输入", f"{HEADING_USER_INPUT}\n{user_input}")]
     if bridge_text:
         sections.append(("编排切换桥接", bridge_text))
     if upstream_sources is not None and upstream_sources:
         if len(upstream_sources) == 1:
-            # 加固（T2-2 补充登记 B）：来源恰为 1 时按单来源现状格式渲染，
-            # 不静默丢段（调用方通常已转走 previous_output，这里补全渲染）
+            # Hardening (T2-2 supplementary registration B): when there is exactly 1 source, render in the
+            # single-source current format without silently dropping the section
+            # (the caller usually already went through previous_output; this completes the rendering)
             sections.append(
                 ("上一步骤输出", f"{HEADING_PREVIOUS_OUTPUT}\n{upstream_sources[0][1]}")
             )
@@ -201,9 +221,10 @@ def render_step_prompt(
 
 
 def describe_format_schema(format_spec: dict[str, Any]) -> str:
-    """format 声明 → 结构说明文本（§4.4.3 逐类型生成规则）。
+    """A format declaration -> the structural description text (§4.4.3 generation rules per type).
 
-    调用方应先经 templates.validate_template 校验声明合法性。
+    The caller should have validated the declaration's legality via
+    templates.validate_template first.
     """
     ftype = format_spec.get("type")
     if ftype == "number":
@@ -232,7 +253,7 @@ def describe_format_schema(format_spec: dict[str, Any]) -> str:
         if format_spec.get("max_items") is not None:
             bounds.append(f"≤ {format_spec['max_items']} 项")
         return f"{text}（{' / '.join(bounds)}）" if bounds else text
-    # 校验过的声明不会走到这里；作为保护返回类型名，保证函数总返回字符串
+    # A validated declaration never reaches here; as a safeguard return the type name, guaranteeing the function always returns a string
     return f"类型 {ftype!r} 的结果"
 
 
@@ -241,12 +262,13 @@ def render_formatter_prompt(
     response_text: str,
     format_spec: dict[str, Any],
 ) -> str:
-    """formatter（格式化执行）的提示词（§4.4.3 权威原文）。
+    """The prompt of the formatter (the formatting execution) (§4.4.3 authoritative original text).
 
-    - response_text：该次 step 执行的 response 全文；
-    - format_spec：format 声明（其中可选的 instruction 为模板作者的补充指令，
-      声明为空 / 缺省时该行整行省略）。
-    超过 1 MiB 抛 PromptAssemblyError。
+    - response_text: the full response of that step execution;
+    - format_spec: the format declaration (the optional instruction in it is
+      supplementary instructions from the template author; when declared empty
+      / missing, the whole line is omitted).
+    Over 1 MiB raises PromptAssemblyError.
     """
     instruction = format_spec.get("instruction") or ""
     task_lines = [FORMATTER_TASK_INTRO]
