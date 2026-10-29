@@ -196,6 +196,12 @@ export interface SessionItem {
   updated_at: string;
   /** 在途 turn 快照或 null（列表与详情同口径） */
   active_turn: Turn | null;
+  /**
+   * 该会话最新一条 turn 的 status（服务端权威读数，api.md §4.3，Issue #12）：
+   * 有在途即在途 turn 的 status，无在途即最后一条终态 turn 的 status；无 turn 为 null。
+   * 老版本 podium 不返回该字段（undefined），圆点推导退回 active_turn 旧口径作为备用。
+   */
+  last_turn_status?: string | null;
 }
 
 /** 会话详情（比列表项多 queued_count，api.md §4.3）。 */

@@ -18,6 +18,14 @@ function makeSession(activeTurn: Partial<Turn> | null): SessionItem {
   };
 }
 
+/** 带服务端权威字段 last_turn_status 的会话（Issue #12 新口径）。 */
+function makeSessionWithLastStatus(
+  lastTurnStatus: string | null,
+  activeTurn: Partial<Turn> | null = null,
+): SessionItem {
+  return { ...makeSession(activeTurn), last_turn_status: lastTurnStatus };
+}
+
 describe("sessionDot", () => {
   it("空白草稿 → warn（设计稿 S2.4 橙色圆点）", () => {
     expect(sessionDot(null, true)).toBe("warn");
@@ -38,6 +46,45 @@ describe("sessionDot", () => {
 
   it("无在途 turn → ok", () => {
     expect(sessionDot(makeSession(null), false)).toBe("ok");
+  });
+});
+
+describe("sessionDot · last_turn_status 服务端权威口径（Issue #12）", () => {
+  it("最新 turn 终态 failed → err（失败回绿修复：不再因无在途推导回绿）", () => {
+    expect(sessionDot(makeSessionWithLastStatus("failed"), false)).toBe("err");
+  });
+
+  it("最新 turn 终态 error / incomplete（异常收尾）→ err", () => {
+    expect(sessionDot(makeSessionWithLastStatus("error"), false)).toBe("err");
+    expect(sessionDot(makeSessionWithLastStatus("incomplete"), false)).toBe("err");
+  });
+
+  it("最新 turn 终态 completed / cancelled → ok", () => {
+    expect(sessionDot(makeSessionWithLastStatus("completed"), false)).toBe("ok");
+    expect(sessionDot(makeSessionWithLastStatus("cancelled"), false)).toBe("ok");
+  });
+
+  it("最新 turn 在途 pending / running / waiting_human → warn", () => {
+    expect(sessionDot(makeSessionWithLastStatus("pending"), false)).toBe("warn");
+    expect(sessionDot(makeSessionWithLastStatus("running"), false)).toBe("warn");
+    expect(sessionDot(makeSessionWithLastStatus("waiting_human"), false)).toBe("warn");
+  });
+
+  it("在途时与 active_turn 快照一致（双口径对齐）", () => {
+    const session = makeSessionWithLastStatus("running", { status: "running" });
+    expect(session.active_turn?.status).toBe("running");
+    expect(sessionDot(session, false)).toBe("warn");
+  });
+
+  it("last_turn_status 优先于 active_turn：终态 failed + 在途快照缺失不回绿", () => {
+    // 快照滞后场景：列表项的 active_turn 已清空、last_turn_status 仍为 failed
+    const session = makeSessionWithLastStatus("failed", null);
+    expect(session.active_turn).toBeNull();
+    expect(sessionDot(session, false)).toBe("err");
+  });
+
+  it("无 turn 的会话（last_turn_status 为 null）→ ok", () => {
+    expect(sessionDot(makeSessionWithLastStatus(null), false)).toBe("ok");
   });
 });
 
