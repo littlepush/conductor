@@ -125,6 +125,17 @@
 
 /* ---------- 终端区 ---------- */
 
+/* 每台保活终端体一层：当前服务器可见，其余 display:none（PTY 不断、回滚保留，
+   转可见时 ResizeObserver 触发 fit 重算行列，多实例方案 §4.7） */
+.pane {
+  position: absolute;
+  inset: 0;
+}
+
+.paneHidden {
+  display: none;
+}
+
 .body {
   flex: 1;
   min-height: 0;

@@ -8,7 +8,7 @@ import { useServersHealth } from "../settings/hooks";
 import { useFixture } from "../../lib/fixture";
 import { SKINS, useUiStore, type Skin } from "../../stores/ui";
 import { useServersStore, selectActiveServer } from "../../stores/servers";
-import { usePanelsStore, selectPanels } from "../../stores/panels";
+import { useTerminalSessionsStore } from "../../stores/terminalSessions";
 import type { ConsoleFixture } from "./consoleFixture";
 import styles from "./TopBar.module.css";
 
@@ -16,7 +16,8 @@ import styles from "./TopBar.module.css";
 // 本组件只装 S2 右侧动作——
 // - 在线徽章：聚合各服务器连接状态的浮层，行点击进 S3.1；
 // - 调色板：皮肤下拉（terminal / phantom / paper），存 conductor.skin；
-// - >_：全局终端面板开关（conductor.panels 键位记忆，服务器级共享）；
+// - >_：全局终端面板开关（terminalSessions store 内存态，不持久化，
+//   刷新默认收起；多实例方案 §4.7）；
 // - ⚙：进 S3 设置中心。
 
 /** 点浮层外部关闭：挂在 popover 容器上的 effect（open 变化时绑定 document 监听）。 */
@@ -42,9 +43,8 @@ const SKIN_LABELS: Record<Skin, string> = {
 export function TopBar() {
   const servers = useServersStore((s) => s.servers);
   const activeServer = useServersStore(selectActiveServer);
-  const activeServerId = activeServer?.id ?? null;
-  const terminalOpen = usePanelsStore((s) => selectPanels(s, activeServerId).terminalOpen);
-  const toggleTerminal = usePanelsStore((s) => s.toggleTerminal);
+  const terminalOpen = useTerminalSessionsStore((s) => s.open);
+  const setTerminalOpen = useTerminalSessionsStore((s) => s.setOpen);
   const skin = useUiStore((s) => s.skin);
   const setSkin = useUiStore((s) => s.setSkin);
   const navigate = useNavigate();
@@ -151,7 +151,7 @@ export function TopBar() {
             size={15}
             label="Toggle terminal panel"
             className={terminalOpen ? styles.terminalActive : ""}
-            onClick={() => activeServerId && toggleTerminal(activeServerId)}
+            onClick={() => setTerminalOpen(!terminalOpen)}
           />
 
           <IconButton icon="settings" size={15} label="Settings" onClick={() => navigate("/settings")} />

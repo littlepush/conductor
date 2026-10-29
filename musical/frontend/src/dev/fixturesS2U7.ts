@@ -12,7 +12,7 @@
 
 import type { FsContentResponse, FsListResponse } from "../lib/api/types";
 import type { FileViewerFixtureData, TerminalFixtureData } from "../features/console/consoleFixture";
-import { usePanelsStore } from "../stores/panels";
+import { useTerminalSessionsStore } from "../stores/terminalSessions";
 
 const WORKDIR = "~/Projects/conductor";
 const CHIP = "devbox · ~/Projects/conductor";
@@ -157,13 +157,10 @@ const TERMINAL: TerminalFixtureData = {
   ],
 };
 
-/** 终端面板开（S2.7：>_ 开关状态按服务器记忆，conductor.panels 键位）。 */
+/** 终端面板开（S2.7）：terminalSessions store 内存态（多实例方案 §4.7，
+ *  开合不持久化；fixture 态直接置 open，面板渲染静态输出复刻定稿图）。 */
 export function seedTerminalOpen(): void {
-  usePanelsStore.setState({
-    byServer: {
-      srv_local: { sidebarCollapsed: false, inspectorCollapsed: false, terminalOpen: true },
-    },
-  });
+  useTerminalSessionsStore.setState({ open: true });
 }
 
 export { FILE_VIEWER_CODE, FILE_VIEWER_MD, TERMINAL };

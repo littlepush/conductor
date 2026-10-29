@@ -2,12 +2,18 @@
 // - 数据通道 WS /ws/terminal（api.md §16，帧协议见 lib/ws/terminal.ts）；
 // - @xterm/xterm + fit addon：面板尺寸变化重算行列并下发 resize；
 // - 皮肤切换即时重设主题（canvas 渲染不识别 CSS 变量，从 getComputedStyle
-//   取变量重建，见 xtermTheme.ts）；
+//   取变量重建，见 xtermTheme.ts）；主题订阅挂在每个终端体上，隐藏的终端
+//   同样跟着换肤（恢复显示即正确配色，多实例方案 §4.7）；
 // - 字体同样不吃 CSS 变量：fontFamily 必须从 getComputedStyle 解出真实字体
 //   族名再喂给 xterm（Issue #31），且 @fontsource 字体异步加载，初始化 fit
 //   用的可能是 fallback 字宽——document.fonts.ready 后重测并重 fit；
 // - exit 后界面复位：结束横幅 + 显式重启（重连即新终端，不自动重连）；
-// - 收起面板 = 挂断终端（关 WS，服务端随之回收 PTY），再打开是新会话；
+// - 终端按服务器保活（多实例方案 §4.7）：面板开着时每台服务器的终端体保持
+//   挂载（当前服务器可见、其余 display:none——PTY 不断、回滚保留），保活表
+//   见 stores/terminalSessions.ts（LRU 上限 3，超出挂断最久未用）；
+//   挂断的唯一动作是终端体组件卸载（关 WS，服务端随之回收 PTY）；
+// - 收起面板 = 全部挂断（定稿语义），再打开对当前服务器新建；开合是内存态
+//   不持久化（terminalOpen 键位已废弃）；
 // - SERVER chip：终端是服务器级通道，下拉切换当前服务器（等同 CONNECT 语义）。
 //
 // fixture 态（?fixture=s2-7）：渲染确定性静态文本，不建 WS、不起 xterm
@@ -21,7 +27,7 @@ import { IconButton } from "../../components/IconButton";
 import { Icon } from "../../components/icons";
 import { useFixture } from "../../lib/fixture";
 import { useServersStore, selectActiveServer } from "../../stores/servers";
-import { usePanelsStore, selectPanels } from "../../stores/panels";
+import { useTerminalSessionsStore } from "../../stores/terminalSessions";
 import { useUiStore } from "../../stores/ui";
 import type { ServerEntry } from "../../lib/api/types";
 import type { ConsoleFixture, TerminalSegment } from "../console/consoleFixture";
@@ -46,6 +52,18 @@ function resolveMonoFontFamily(): string {
   return stack || 'ui-monospace, Menlo, Consolas, monospace';
 }
 
+type XtermModules = [typeof import("@xterm/xterm"), typeof import("@xterm/addon-fit")];
+
+/** xterm 本体 + fit addon 的共享加载 promise：按服务器保活后多个终端体可能
+ *  并发挂载，动态 import 只触发一次（浏览器模块缓存本就只下载一份；共享
+ *  promise 还避开并发 import 解析的测试 mock 竞态）。面板从没开过时
+ *  本函数不会被调用，懒加载语义不变。 */
+let xtermModulesReady: Promise<XtermModules> | null = null;
+function loadXtermModules(): Promise<XtermModules> {
+  xtermModulesReady ??= Promise.all([import("@xterm/xterm"), import("@xterm/addon-fit")]);
+  return xtermModulesReady;
+}
+
 /** fixture 态静态终端输出（末行带块状光标）。 */
 function FixtureTerminalBody({ lines }: { lines: TerminalSegment[][] }) {
   return (
@@ -66,15 +84,26 @@ function FixtureTerminalBody({ lines }: { lines: TerminalSegment[][] }) {
   );
 }
 
-/** 真实终端：xterm + WS 会话（挂载即建连，卸载即挂断——重连即新终端）。
- *  xterm 本体按需动态 import（~250 kB，只有面板真正打开才下载，
- *  方案 §4.6 风险表「xterm 与 highlight.js 按需引入控制体积」）。 */
-function RealTerminalBody({ server }: { server: ServerEntry }) {
+/** 单个服务器的真实终端体：xterm + WS 会话（挂载即建连，卸载即挂断——
+ *  重连即新终端）。xterm 本体按需动态 import（~250 kB，只有面板真正打开
+ *  才下载，方案 §4.6 风险表「xterm 与 highlight.js 按需引入控制体积」）。
+ *  visible 控制焦点：隐藏实例不抢焦点，转为可见时送回（保活显隐切换的
+ *  对价——组件不再随切换重建，焦点时机改由 visible 驱动）。 */
+function RealTerminalBody({ server, visible }: { server: ServerEntry; visible: boolean }) {
   const containerRef = useRef<HTMLDivElement>(null);
+  const termRef = useRef<{ focus: () => void } | null>(null);
   const [ended, setEnded] = useState<{ code: number } | null>(null);
   const [failed, setFailed] = useState<string | null>(null);
   /** 显式重启计数：+1 重跑 effect（关掉旧 PTY 建新 PTY）。 */
   const [generation, setGeneration] = useState(0);
+
+  // 可见性驱动焦点：切回该服务器的终端时把焦点送进去（等价旧实现「重建即
+  // 聚焦」的语义）；隐藏期间不动作，绝不从输入框抢焦点
+  useEffect(() => {
+    if (visible) {
+      termRef.current?.focus();
+    }
+  }, [visible]);
 
   useEffect(() => {
     const el = containerRef.current;
@@ -88,10 +117,7 @@ function RealTerminalBody({ server }: { server: ServerEntry }) {
     let cleanup: (() => void) | null = null;
 
     void (async () => {
-      const [{ Terminal: XTerm }, { FitAddon }] = await Promise.all([
-        import("@xterm/xterm"),
-        import("@xterm/addon-fit"),
-      ]);
+      const [{ Terminal: XTerm }, { FitAddon }] = await loadXtermModules();
       if (disposed || !containerRef.current) {
         return;
       }
@@ -108,8 +134,12 @@ function RealTerminalBody({ server }: { server: ServerEntry }) {
       const fit = new FitAddon();
       term.loadAddon(fit);
       term.open(host);
-      // 面板打开即把焦点送进终端（键盘直接可用）
-      term.focus();
+      // 面板打开即把焦点送进终端（键盘直接可用）；可见性 effect 负责
+      // 保活显隐切换后的聚焦，这里只管挂载瞬间
+      if (visible) {
+        term.focus();
+      }
+      termRef.current = term;
 
       const session = new TerminalSession(server, {
         onOutput: (data) => term.write(data),
@@ -126,7 +156,8 @@ function RealTerminalBody({ server }: { server: ServerEntry }) {
       // 按键 → PTY 输入（xterm 的 onData 已含回车/退格等原始序列）
       const inputDisposable = term.onData((data) => session.sendInput(data));
 
-      // 面板尺寸变化 → 重算行列 → fit + resize 帧
+      // 面板尺寸变化 → 重算行列 → fit + resize 帧。保活显隐切换靠这条：
+      // display:none 的容器尺寸为零，转可见时 ResizeObserver 触发重算行列
       const applyFit = () => {
         try {
           fit.fit();
@@ -151,7 +182,9 @@ function RealTerminalBody({ server }: { server: ServerEntry }) {
         applyFit();
       });
 
-      // 皮肤联动：canvas 不识别 CSS 变量，切换后取新变量重建主题
+      // 皮肤联动：canvas 不识别 CSS 变量，切换后取新变量重建主题。
+      // 每个保活终端体各挂一份订阅——隐藏的实例也跟着换肤，
+      // 恢复显示即正确配色（多实例方案 §4.7「xterm 主题与实例化管理的联动」）
       const unsubscribeSkin = useUiStore.subscribe((state, previous) => {
         if (state.skin !== previous.skin) {
           term.options.theme = buildXtermTheme(documentVarReader());
@@ -162,9 +195,10 @@ function RealTerminalBody({ server }: { server: ServerEntry }) {
         unsubscribeSkin();
         observer.disconnect();
         inputDisposable.dispose();
-        // 挂断：服务端随之回收 PTY 子进程（api.md §16.2）
+        // 挂断：服务端随之回收 PTY 子进程（api.md §16.2）——这是唯一的挂断动作
         session.close();
         term.dispose();
+        termRef.current = null;
         host.replaceChildren();
       };
     })().catch(() => {
@@ -177,6 +211,9 @@ function RealTerminalBody({ server }: { server: ServerEntry }) {
       disposed = true;
       cleanup?.();
     };
+    // visible 不进依赖：显隐只影响焦点（上面的 effect 负责），
+    // 挂载/挂断只认服务器与重启代际
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [server, generation]);
 
   return (
@@ -256,19 +293,32 @@ function ServerPicker({ current, displayName }: { current: ServerEntry; displayN
 }
 
 export function TerminalDock() {
+  const open = useTerminalSessionsStore((s) => s.open);
+  const sessions = useTerminalSessionsStore((s) => s.sessions);
+  const setOpen = useTerminalSessionsStore((s) => s.setOpen);
+  const ensure = useTerminalSessionsStore((s) => s.ensure);
   const activeServer = useServersStore(selectActiveServer);
   const activeServerId = activeServer?.id ?? null;
-  const terminalOpen = usePanelsStore((s) => selectPanels(s, activeServerId).terminalOpen);
-  const toggleTerminal = usePanelsStore((s) => s.toggleTerminal);
-  /** "+" 新会话：key 变化卸载重建 RealTerminalBody（重连即新终端）。 */
-  const [restartSeed, setRestartSeed] = useState(0);
+  const servers = useServersStore((s) => s.servers);
+  /** "+" 新会话：按服务器记重启代际，key 变化卸载重建该服务器的终端体（重连即新终端）。 */
+  const [seeds, setSeeds] = useState<Record<string, number>>({});
+
+  // 面板开着：当前服务器的终端必在保活表内（已在表内纯显隐，不在则新建；
+  // 超上限的淘汰由 ensure 返回，终端体随列表变化卸载挂断）
+  useEffect(() => {
+    if (open && activeServerId) {
+      ensure(activeServerId);
+    }
+  }, [open, activeServerId, ensure]);
 
   const fx = useFixture<ConsoleFixture>();
   const fixtureTerminal = fx.kind === "on" ? (fx.data.terminal ?? null) : null;
 
-  if (!terminalOpen || !activeServer) {
+  if (!open) {
     return null;
   }
+
+  const serversById = new Map(servers.map((server) => [server.id, server]));
 
   return (
     <div className={styles.dock} data-layout="terminal-dock">
@@ -277,29 +327,42 @@ export function TerminalDock() {
           <span className={styles.tabGlyph}>
             <Icon name="terminal" size={13} />
           </span>
-          {fixtureTerminal ? fixtureTerminal.label : activeServer.name.toLowerCase()}
+          {fixtureTerminal ? fixtureTerminal.label : (activeServer?.name.toLowerCase() ?? "")}
         </div>
         <IconButton
           icon="plus"
           size={13}
           label="New terminal session"
           disabled={fixtureTerminal !== null}
-          onClick={() => setRestartSeed((value) => value + 1)}
+          onClick={() =>
+            activeServerId &&
+            setSeeds((prev) => ({ ...prev, [activeServerId]: (prev[activeServerId] ?? 0) + 1 }))
+          }
         />
         <div className={styles.headerSpacer} />
-        <ServerPicker current={activeServer} displayName={fixtureTerminal?.serverChip} />
-        <IconButton
-          icon="x"
-          size={14}
-          label="Close terminal"
-          onClick={() => activeServerId && toggleTerminal(activeServerId)}
-        />
+        {activeServer && <ServerPicker current={activeServer} displayName={fixtureTerminal?.serverChip} />}
+        <IconButton icon="x" size={14} label="Close terminal" onClick={() => setOpen(false)} />
       </div>
       <div className={styles.body}>
         {fixtureTerminal ? (
           <FixtureTerminalBody lines={fixtureTerminal.lines} />
         ) : (
-          <RealTerminalBody key={restartSeed} server={activeServer} />
+          sessions.map((serverId) => {
+            const server = serversById.get(serverId);
+            if (!server) {
+              return null;
+            }
+            const visible = serverId === activeServerId;
+            return (
+              <div
+                key={`${serverId}:${seeds[serverId] ?? 0}`}
+                className={`${styles.pane} ${visible ? "" : styles.paneHidden}`}
+                data-server-id={serverId}
+              >
+                <RealTerminalBody server={server} visible={visible} />
+              </div>
+            );
+          })
         )}
       </div>
     </div>
