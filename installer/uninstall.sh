@@ -28,7 +28,7 @@ REMOVE_BINARIES="no"
 PURGE="no"
 
 usage() {
-    sed -n '2,13p' "$0"
+    sed -n '2,17p' "$0"
     exit "${1:-0}"
 }
 

@@ -51,10 +51,12 @@ def musical_webroot() -> Path | None:
 
     This single probe covers every runtime shape: workspace editable install
     (musical/src on sys.path), musical wheel install (site-packages on
-    sys.path), and the PyInstaller single binary (_MEIPASS on sys.path). A
-    hit requires the directory to exist and contain index.html, so same-named
-    empty directories do not false-positive; zip entries on sys.path (such as
-    PyInstaller's base_library.zip) simply fail the is_dir() check.
+    sys.path), and the PyInstaller bundle (onefile puts _MEIPASS on
+    sys.path; onedir puts the dependency directory _internal on sys.path).
+    A hit requires the directory to exist and contain index.html, so
+    same-named empty directories do not false-positive; zip entries on
+    sys.path (such as PyInstaller's base_library.zip) simply fail the
+    is_dir() check.
     """
     for entry in sys.path:
         candidate = Path(entry) / "conductor" / "musical"

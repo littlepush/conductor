@@ -51,7 +51,7 @@ API_TOKEN=""
 APPEND_PATH="no"
 
 usage() {
-    sed -n '2,17p' "$0"
+    sed -n '2,24p' "$0"
     exit "${1:-0}"
 }
 
