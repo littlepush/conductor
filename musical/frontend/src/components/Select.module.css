@@ -45,7 +45,10 @@
   position: absolute;
   top: 100%;
   left: 0;
-  right: 0;
+  /* 宽度取触发器宽与内容所需宽的较大者：窄触发器（如 filter by server）
+     选中后字段盒收缩到内容宽，浮层不再跟着挤没（Issue #29） */
+  min-width: 100%;
+  width: max-content;
   z-index: 30;
   margin-top: 4px;
   background: var(--bg-elevated);
