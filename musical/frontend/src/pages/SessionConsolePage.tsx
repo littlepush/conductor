@@ -184,6 +184,9 @@ function SessionConsoleInstance({
 
   // WS 订阅：帧 → store + 会话列表缓存失效（trailing 节流）。
   // 实例隐藏（切换走别的会话）时订阅保持：数据继续增量更新，切回不重拉全量。
+  // 依赖 serverOnline：离线不订阅（既有离线态呈现），恢复在线 effect 重跑自动
+  // 重订阅补拉——离线打开与闪断恢复同一条规则（方案 §4.3 规则表「服务器闪断」行）。
+  // 清理只退订（channel.close），不动时间线数据：闪断期间数据保留在 store 里。
   const throttleRef = useRef<number | null>(null);
   useEffect(() => {
     if (!server || !sid || !serverOnline || fixtureTimeline) {
@@ -204,14 +207,23 @@ function SessionConsoleInstance({
     return () => {
       channel.close();
       channelRef.current = null;
-      // 实例卸载（关页签 / LRU 超出）：整组时间线数据 + 补拉缓存一起清掉
-      resetSession(server.id, sid);
+    };
+  }, [server, sid, serverOnline, fixtureTimeline, ingestFrame, queryClient]);
+
+  // 实例卸载清理（组件卸载层，方案 §4.3）：× 关闭 / LRU 淘汰 / 进设置中心 /
+  // 刷新导致实例组件真正卸载时，整组时间线数据 + 补拉缓存一起清掉。
+  // 实例身份（serverId/sid）由 key 固定，组件生命周期内不变，清理只在卸载时执行。
+  useEffect(() => {
+    return () => {
+      if (serverId && sid) {
+        resetSession(serverId, sid);
+      }
       if (throttleRef.current !== null) {
         window.clearTimeout(throttleRef.current);
         throttleRef.current = null;
       }
     };
-  }, [server, sid, serverOnline, fixtureTimeline, ingestFrame, resetSession, queryClient]);
+  }, [serverId, sid, resetSession]);
 
   // 写操作后的统一动作：kick 轮询通道 + 失效会话查询（排队动作 / 人工提交共用）
   const afterWrite = useCallback(() => {
