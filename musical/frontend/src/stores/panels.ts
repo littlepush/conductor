@@ -53,12 +53,14 @@ export function selectPanels(state: PanelsState, serverId: string | null): Serve
 }
 
 function persist(byServer: Record<string, ServerPanels>): void {
-  // 只写仍在维护的侧栏折叠字段：右栏折叠已是实例级（instanceUi）、终端开关
-  // 已是内存态（terminalSessions），旧持久化值随下次整表写入自然消失
-  //（方案 §4.6「旧数据里的多余字段忽略」）
+  // 只写仍在维护的字段 + 透传保留旧右栏折叠偏好（修订说明见方案 §4.6，
+  // 2026-10-30 采纳阶段 2 审阅建议）：inspectorCollapsed 随整表写回保留，
+  // 让老用户的折叠初值来源活到后续统一清理——不再更新、只读透传；
+  // terminalOpen 已是内存态（terminalSessions），不再携带
   const items = Object.entries(byServer).map(([serverId, value]) => ({
     serverId,
     sidebarCollapsed: value.sidebarCollapsed,
+    inspectorCollapsed: value.inspectorCollapsed,
   }));
   savePanelStates(items);
 }

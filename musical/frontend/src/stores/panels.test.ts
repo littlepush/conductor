@@ -20,16 +20,15 @@ describe("panels store", () => {
     });
   });
 
-  it("侧栏折叠切换按服务器隔离并持久化（写回不含右栏折叠字段）", () => {
+  it("侧栏折叠切换按服务器隔离并持久化（旧右栏偏好透传保留）", () => {
     usePanelsStore.getState().toggleSidebar("srv_a");
     expect(selectPanels(usePanelsStore.getState(), "srv_a").sidebarCollapsed).toBe(true);
     // 另一台不受影响
     expect(selectPanels(usePanelsStore.getState(), "srv_b").sidebarCollapsed).toBe(false);
-    // 持久化保存到 conductor.panels（版本外层结构）
+    // 持久化保存到 conductor.panels（版本外层结构）；无旧右栏偏好的条目按 false 透传
     const stored = loadPanelStates();
     expect(stored).toHaveLength(1);
-    expect(stored[0]).toMatchObject({ serverId: "srv_a", sidebarCollapsed: true });
-    expect(stored[0].inspectorCollapsed).toBeUndefined();
+    expect(stored[0]).toMatchObject({ serverId: "srv_a", sidebarCollapsed: true, inspectorCollapsed: false });
   });
 
   it("initPanels 读回本地存储（含旧右栏折叠偏好作初值）", () => {
@@ -43,7 +42,7 @@ describe("panels store", () => {
     });
   });
 
-  it("旧数据含 inspectorCollapsed / terminalOpen：读取兼容（右栏初值保留、终端字段忽略），写回均丢弃", () => {
+  it("旧数据含 inspectorCollapsed / terminalOpen：右栏偏好读取兼容并透传保留，终端字段忽略丢弃", () => {
     // 模拟阶段 3 之前写入的旧外层结构（终端开关按服务器持久化时代的完整形态）
     localStorage.setItem(
       "conductor.panels",
@@ -58,11 +57,15 @@ describe("panels store", () => {
       sidebarCollapsed: true,
       inspectorCollapsed: true,
     });
-    // 任意折叠动作触发整表写回：右栏与终端旧字段都不再写回，自然消失
+    // 任意折叠动作触发整表写回：右栏偏好透传保留（修订说明见方案 §4.6），
+    // terminalOpen 不再携带
     usePanelsStore.getState().toggleSidebar("srv_old");
     const stored = loadPanelStates();
-    expect(stored[0]).toMatchObject({ serverId: "srv_old", sidebarCollapsed: false });
-    expect(stored[0].inspectorCollapsed).toBeUndefined();
+    expect(stored[0]).toMatchObject({
+      serverId: "srv_old",
+      sidebarCollapsed: false,
+      inspectorCollapsed: true,
+    });
     expect("terminalOpen" in stored[0]).toBe(false);
   });
 });
