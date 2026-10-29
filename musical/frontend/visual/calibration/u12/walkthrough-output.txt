@@ -1,0 +1,14 @@
+PASS 手风琴两行（双 turn） — count=2
+PASS 默认展开最新 turn — row2=true
+PASS 同时只展开一个（默认第 1 行收起）
+PASS 展开详情 = 最新 turn（waiting_human + tn_01J9X4KM）
+PASS 展开详情 JOBS = 该 turn（clara_review）
+PASS 点击第 1 行后展开互斥切换
+PASS 详情切换为 turn 1（COMPLETED + tn_turn1 + archer）
+PASS 左侧时间线对应组头高亮联动 — TURN #1· completed· 2 jobs · 4
+PASS FILES 页签为会话级汇总（aggregated across turns） — TURNFILES  FILES · 0files changed this session (from tool_ca
+PASS 控件页存在下拉选择器 — count=3
+PASS 底部下拉向上展开（drop-up，面板底贴字段顶） — {"top":144.40625,"bottom":287.59375,"fieldTop":291.59375,"vh":400}
+PASS 下拉条目完整可见（未超出视口）
+PASS resetSession 清空 hydrated/enriched/inflight — {"hydrated":[],"enriched":[],"inflight":[]}
+PASS 会话数据已丢弃（重开将重新补拉）

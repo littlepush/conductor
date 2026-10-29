@@ -1,0 +1,12 @@
+PASS S2 头部含 session_id 短格式 cs_dev_pipe — dev-pipeline: 支付模块重构   local~/Projects/conductor  dev-pipeline v3cs_dev_pipe · WAITING HUMAN 01:12  
+PASS S2 头部不含 tn_ 前缀
+PASS FILES 页签展示选中 turn 的文件列表 — TURNFILES  
+PASS 单 turn 缺省选中唯一 turn — selection=tn_01J9X4KM
+PASS S2.5 有两个 turn 组头 — count=2
+PASS 默认选中最新 turn（TURN #2 aria-pressed=true） — turn2=true
+PASS TURN #1 默认未选中 — turn1=false
+PASS store 选中 = 最新 turn（tn_01J9X4KM） — selection=tn_01J9X4KM
+PASS 选中组头有 accent-soft 高亮底色 — bg=rgb(22, 48, 31)
+PASS 点击 TURN #1 后其选中
+PASS 点击 TURN #1 后 TURN #2 取消选中
+PASS store 选中切换为 tn_turn1 — selection=tn_turn1
