@@ -144,7 +144,7 @@ REST / WS 客户端、本地存储与状态分界的实施约定，代码在 `sr
 - **离线行为**：当前服务器离线（health 失败）→ S3.2–S3.5 数据区显示离线提示与重试（不展示过期数据，U3 起实施）；S2 侧栏离线服务器分组保留并置灰，会话条目展示最近一次成功拉取的缓存（U5 起实施）；
 - TanStack Query 的 queryKey 统一以 **serverId 开头**（`[serverId, "sessions"]` 等，见 lib/query.ts），天然隔离多服务器缓存；zustand 只放客户端状态，服务端数据一律进 Query，不复制进 store（防两份真相）。
 
-### 会话页多实例（正式方案阶段 1 + 2 + 3：注册表与生命周期、实例级界面状态、终端按服务器保活）
+### 会话页多实例（多实例正式方案：注册表与生命周期、实例级界面状态、终端按服务器保活）
 
 方案：`.opencode/plans/req-musical-session-multi-instance-design.md`（5 项关键决策已与用户确认）。代码：实例注册表 `src/stores/sessionInstances.ts`、路由同步 `src/app/sessionRouteSync.ts`、统一关闭 `src/features/console/closeInstance.ts`、删除联动 `src/app/serverRemovalSync.ts`、界面状态 `src/stores/instanceUi.ts`、终端保活 `src/stores/terminalSessions.ts`。
 
@@ -156,6 +156,7 @@ REST / WS 客户端、本地存储与状态分界的实施约定，代码在 `sr
 - **闪断 / 离线打开**：实例保持挂载、时间线数据保留，订阅只退订；恢复在线自动重订阅补拉；流式块按（消息 id + 事件 id）去重，重放不重不漏。
 - **实例级界面状态（阶段 2，instanceUi store）**：时间线滚动位置、右栏页签 / 折叠 / 内容滚动、输入框焦点，全部按 instanceKey 分键。滚动保存走 200ms trailing 节流（实例隐藏 / 路由切走时冲刷），切回时 layoutEffect + rAF 双设恢复——**不依赖浏览器对 display:none 滚动容器的隐式保留**（G1 归位：Chromium 保留、Firefox / Safari 不保证）；右栏 Inspector 维持单一 DOM，三态换键读写、内容零重建；折叠取值 = 实例值 → 服务器持久化旧偏好（`conductor.panels` 旧数据只读兼容）→ 默认展开；焦点在输入区时切走、切回自动回输入框（光标位置随组件保持挂载保留）。实例卸载（× 关闭 / LRU 淘汰 / 服务器删除 / 进设置中心）时 instanceUi 随组件卸载层一并清理。
 - **终端按服务器保活（阶段 3，terminalSessions store）**：终端面板按**服务器**保活（不是按会话）——面板开着时每台服务器的终端体保持挂载，当前服务器的可见、其余 `display:none`（PTY 连接不断、回滚内容保留）；保活表 LRU **上限 3**，超出挂断最久未使用的（挂断的唯一动作是终端体组件卸载 → 关 WS，服务端回收 PTY 子进程）。**收起面板 = 全部挂断**（定稿语义），重开只对当前服务器新建；开合是内存态**不持久化**（`terminalOpen` 键位废弃，刷新默认收起）。顶栏 >_ 是全局开关；终端 SERVER chip 显式切换仍只切当前服务器不动路由。xterm 主题订阅挂在每个终端体上，隐藏的实例跟着换肤，恢复显示即正确配色；皮肤切换经 `getComputedStyle` 重建主题（canvas 不识别 CSS 变量）。服务器删除挂断其终端（并入 `closeServerInstances` 删除联动）。
+- **阶段 4 收官验证（2026-10-30，方案 §7 阶段 4 / §11 验收 11–12 项）**：组合场景走查 **47/47**——8 实例上限 × 3 终端保活 × 抽屉归属 × 断网恢复同现场叠加（真实 podium × 4 + 真实 PTY 子进程 `ps` 复核，证据 `visual/calibration/multi-instance-p4/`：walkthrough.cjs + walkthrough-results.txt + 截图）。内存实测（CDP 强制 GC 后 3 次取中位数）：空白页 10.6 MB → 1 实例 11.9 MB → 8 实例 13.9 MB → **8 实例 + 3 终端 16.9 MB**，通过线 ≤150 MB 余量近 9 倍（单实例增量 ~0.3 MB，实测场为单 turn 轻量会话；方案 §4.9 的 1–3 MB/实例口径按真实内容会话留档）。抽屉是顶层全屏 scrim 模态：打开时侧栏 × 指针不可达，「× 关闭 + 抽屉开着」在真实浏览器走不到——× 路径的归属清理由 `closeInstance.test.ts` 单测覆盖，走查用两条可达路径（LRU 淘汰、服务器删除）验证同一规则；切换实例抽屉不动（§4.8）逐跳断言。
 
 ### WS 与 Basic 型服务器降级（§3.3-④）
 
