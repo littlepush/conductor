@@ -135,6 +135,7 @@
 }
 
 .turnDetail .fill {
+  display: block;
   border-radius: 2px;
   background: var(--accent);
 }
@@ -211,6 +212,9 @@
 }
 
 .fill {
+  /* span 缺省是行内元素，width / height 不生效，绿色填充从未渲染；
+     块级化后内联 width 百分比才作用到轨道里 */
+  display: block;
   height: 100%;
   border-radius: var(--radius-pill);
   background: var(--ok);
