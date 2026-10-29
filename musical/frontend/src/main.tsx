@@ -3,6 +3,7 @@ import { createRoot } from "react-dom/client";
 import { RouterProvider } from "react-router";
 
 import { AppProviders } from "./app/providers";
+import { installSessionRouteSync } from "./app/sessionRouteSync";
 import { installDevConsole } from "./dev/console";
 import { router } from "./router";
 import { initPanels } from "./stores/panels";
@@ -18,6 +19,9 @@ initUiPrefs();
 initServers(window.location.origin);
 // 渲染前读入面板折叠记忆（conductor.panels，S2 侧栏 / 右栏 / 终端开关）
 initPanels();
+// 渲染前注册路由订阅同步激活：#/session/:sid 在渲染前 touch 实例注册表 +
+// 当前服务器跟随（会话页多实例方案 §4.4）
+installSessionRouteSync(router);
 // DEV 构建暴露控制台句柄，供数据层手动冒烟（不进生产产物）
 if (import.meta.env.DEV) {
   installDevConsole();

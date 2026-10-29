@@ -29,11 +29,14 @@ import styles from "./SessionConsolePage.module.css";
 // 任何业务帧到达同时作废该服务器的会话列表缓存（trailing 节流 2s）；
 // 写操作（发送 / 排队动作 / 人工提交）完成后 kick 轮询通道（Basic 降级用）。
 //
-// 会话页多实例（Issue #24）：内容区按 服务器/会话 多实例常驻挂载，
+// 会话页多实例（正式方案 §4.2/§4.3）：内容区按 服务器/会话 多实例常驻挂载，
 // 切换会话 / 草稿只是显隐（display:none），每实例保留各自的滚动位置、
-// 展开 turn、选中态与输入区内联状态；实例上限见 stores/sessionInstances.ts
-// （超出卸载最久没看的），侧栏 × 关闭页签 = 立即卸载。实例从页面消失时它
-// 自己的 cleanup（关 WS 通道 + resetSession 清时间线数据）跟着执行。
+// 展开 turn、选中态与输入区内联状态；实例注册表（stores/sessionInstances.ts）
+// 由路由订阅在渲染前同步 touch（app/sessionRouteSync.ts），上限 8（LRU，
+// 超出卸载最久没看的，草稿保留）；× 关闭走统一关闭函数（features/console/
+// closeInstance.ts），清草稿 + 抽屉归属清理 + 切到最近使用的剩余实例。
+// 实例组件卸载时无差别执行组件卸载层清理（WS 退订 + resetSession 清时间线
+// 数据）；服务器闪断只退订、保留数据，恢复在线自动重订阅补拉。
 
 /** WS 帧失效的节流间隔：流式期间帧很密，失效 trailing 合并到 2s 一次。 */
 const INVALIDATE_THROTTLE_MS = 2_000;
@@ -63,15 +66,6 @@ function SessionInstances({ serverId, sid }: { serverId: string | null; sid: str
   const servers = useServersStore((s) => s.servers);
   const server = servers.find((item) => item.id === serverId) ?? null;
   const instances = useSessionInstancesStore((s) => s.instances);
-  const touch = useSessionInstancesStore((s) => s.touch);
-
-  // 路由指向的会话保持挂载（touch 幂等：已挂载的移到最近使用，超出上限卸最旧的）；
-  // sid 为 null（空白草稿页）时不增删实例，已挂载实例全部隐藏保留
-  useEffect(() => {
-    if (serverId && sid) {
-      touch({ serverId, sessionId: sid });
-    }
-  }, [serverId, sid, touch]);
 
   // 路由指向的会话归属服务器不存在：整组实例卸载（极端情况，服务器已删），
   // 路由级提示；草稿页（sid=null）的未知服务器提示由草稿实例自己渲染
@@ -86,15 +80,10 @@ function SessionInstances({ serverId, sid }: { serverId: string | null; sid: str
   }
 
   const currentKey = server && sid ? `${server.id}/${sid}` : null;
-  // 首帧实例表还没写入（touch 在 effect 里跑）：把当前会话并进渲染列表，避免闪空
-  const refs =
-    currentKey && server && !instances.some((item) => `${item.serverId}/${item.sessionId}` === currentKey)
-      ? [...instances, { serverId: server.id, sessionId: sid as string }]
-      : instances;
 
   return (
     <>
-      {refs.map((ref) => {
+      {instances.map((ref) => {
         const key = `${ref.serverId}/${ref.sessionId}`;
         return (
           <SessionConsoleInstance
