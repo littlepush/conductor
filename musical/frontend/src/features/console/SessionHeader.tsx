@@ -4,6 +4,7 @@ import { useLocation, useNavigate } from "react-router";
 
 import { IconButton } from "../../components/IconButton";
 import { Icon } from "../../components/icons";
+import { showToast } from "../../components/toastStore";
 import { useServersHealth } from "../settings/hooks";
 import { deleteSession, renameSession } from "../../lib/api/sessions";
 import type { ServerEntry, SessionDetail } from "../../lib/api/types";
@@ -110,7 +111,6 @@ export function SessionHeader({ server, session, draftTemplate, draftWorkdir = "
   const menuHint = useTimelineStore((s) => s.uiHints.menuOpen);
   const [menuOpenState, setMenuOpen] = useState<boolean | null>(null);
   const menuOpen = menuOpenState ?? menuHint;
-  const [copied, setCopied] = useState(false);
   const [renaming, setRenaming] = useState(false);
   const [renameValue, setRenameValue] = useState("");
   const [confirmingDelete, setConfirmingDelete] = useState(false);
@@ -183,14 +183,13 @@ export function SessionHeader({ server, session, draftTemplate, draftWorkdir = "
       : templateName
     : null;
 
+  // 复制反馈统一走全局轻提示（右下角 "✓ copied" 浮层，Issue #22 定稿），
+  // 不再用 chip 描边变色（原 copied 态已移除）
   const copyWorkdir = () => {
     if (!workdir) {
       return;
     }
-    void navigator.clipboard?.writeText(workdir).then(() => {
-      setCopied(true);
-      window.setTimeout(() => setCopied(false), 1200);
-    });
+    void navigator.clipboard?.writeText(workdir).then(() => showToast("copied"));
   };
 
   const invalidateSession = () => {
@@ -260,7 +259,7 @@ export function SessionHeader({ server, session, draftTemplate, draftWorkdir = "
 
       <button
         type="button"
-        className={`${styles.workdirChip} ${copied ? styles.copied : ""}`}
+        className={styles.workdirChip}
         title={workdir ? `Copy ${workdir}` : "no workdir"}
         disabled={!workdir}
         onClick={copyWorkdir}
@@ -367,7 +366,7 @@ export function SessionHeader({ server, session, draftTemplate, draftWorkdir = "
                     type="button"
                     className={styles.menuItem}
                     onClick={() => {
-                      void navigator.clipboard?.writeText(session?.session_id ?? "");
+                      void navigator.clipboard?.writeText(session?.session_id ?? "").then(() => showToast("copied"));
                       setMenuOpen(false);
                     }}
                   >

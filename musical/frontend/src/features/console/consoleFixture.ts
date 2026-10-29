@@ -40,6 +40,8 @@ export interface ConsoleFixture {
   /** U7 终端面板：确定性静态输出（?fixture=s2-7 激活；真实终端是 WS 通道，
    *  无法对假服务器建连，fixture 态渲染静态文本替代 xterm canvas） */
   terminal: TerminalFixtureData | null;
+  /** 复制轻提示静态复刻（?fixture=s2-2 激活：设计稿 S2.2 右下角 "✓ copied"） */
+  toast: string | null;
 }
 
 /** 文件查看抽屉 fixture：树 + 文件内容响应（fs 接口响应形态原样，

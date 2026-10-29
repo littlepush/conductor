@@ -1,7 +1,8 @@
 /* S3.1 服务器管理页（设计稿 S3.1 / S3.1.1 / S3.1.2 定稿，几何逐值取自定稿图）：
-   标题行（SERVERS + 计数 + 右侧说明 + ADD SERVER）、服务器卡列表
+   标题行（SERVERS + 计数 + ADD SERVER）、服务器卡列表
    （探活状态点 / 版本·延迟·会话数·providers·鉴权徽章 / 右缘 baton 版本与
-   行内操作）、ALL ACTIVE TURNS 跨服务器聚合区。卡片高 67、圆角 8、间距 11。 */
+   行内操作）、ALL ACTIVE TURNS 跨服务器聚合区（filter chip + 展开浮层，
+   Issue #29 定稿）。卡片高 67、圆角 8、间距 11。 */
 
 .page {
   /* 与 U3 各页一致：内容区 padding 22/28（设计稿标题字顶 = 顶栏 50 + 22 + 字偏移） */
@@ -33,13 +34,6 @@
 
 .spacer {
   flex: 1;
-}
-
-.headNote {
-  font-family: var(--font-mono);
-  font-size: 9.5px;
-  color: var(--text-dim);
-  margin-right: 12px;
 }
 
 .addButton {
@@ -341,21 +335,88 @@
 
 .turnNote {
   font-family: var(--font-mono);
-  font-size: 9px;
+  font-size: 9.5px;
   line-height: 11px;
   color: var(--text-dim);
-  margin-right: 6px;
+  margin-right: 8px;
 }
 
-/* filter by server 下拉：无框文本形态（控件本体仍是 Select；
-   未选时显示占位文案 "filter by server ▾"，即定稿图形态） */
-.filterSelect {
+/* filter by server chip（Issue #29 定稿：与左侧说明文分层级的按钮形态，
+   漏斗图标 + 文字 + 下箭头；bg-inset 底、圆角 3、高 24） */
+.filterWrap {
+  position: relative;
+}
+
+.filterChip {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  height: 24px;
+  padding: 0 10px;
+  background: var(--bg-inset);
+  border: none;
+  border-radius: 3px;
+  font-family: var(--font-body), var(--font);
+  font-size: 11px;
+  color: var(--text-primary);
+  cursor: pointer;
+  user-select: none;
+}
+
+.filterChip:hover {
+  background: var(--bg-elevated);
+}
+
+.filterMenu {
+  position: absolute;
+  /* 设计稿 chip 底 → 菜单顶间距 11（下拉浮层不压触发器） */
+  top: calc(100% + 11px);
+  right: 0;
+  width: 180px;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  padding: 6px;
+  background: var(--bg-elevated);
+  border: 1px solid var(--border-strong);
+  border-radius: 4px;
+  box-shadow: 0 2px 8px rgb(0 0 0 / 0.4);
+  z-index: 20;
+}
+
+/* 选项行高 23（设计稿行距 pitch 25 = 23 + gap 2，整单高 110） */
+.filterOption {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  width: 100%;
+  height: 23px;
+  padding: 0 8px;
+  border: none;
+  border-radius: 3px;
   background: transparent;
-  border-color: transparent;
-  padding: 0 2px;
-  width: auto;
-  font-size: 9px;
-  line-height: 11px;
+  font-family: var(--font-body), var(--font);
+  font-size: 11px;
+  color: var(--text-primary);
+  text-align: left;
+  cursor: pointer;
+  user-select: none;
+}
+
+.filterOption:hover {
+  background: var(--bg-inset);
+}
+
+.filterOptionSelected,
+.filterOptionSelected:hover {
+  background: var(--accent-soft);
+  color: var(--accent);
+}
+
+.filterOptionOffline,
+.filterOptionOffline:hover {
+  color: var(--text-dim);
 }
 
 .turnRows {

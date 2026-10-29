@@ -3,7 +3,7 @@
    S2.4 定稿图 PNG 像素扫描，见 visual/calibration/u5/）：
    - 顶栏 50 高，全局区域，不含布局按钮；
    - 侧栏 264 宽（收起为 52 图标窄栏），右边线 border-subtle；
-   - 右栏 inspector 296 宽（收起为 12 宽边条），左边线 border-subtle；
+   - 右栏 inspector 296 宽（收起为 48 窄轨：« 行头 + 图标计数，Issue #26），左边线 border-subtle；
    - 中列 bg-base 全宽，内容列（消息 / 输入）max 800 在列内水平居中；
    - 折叠只扩留白，内容列宽度不变（S0.2 D：超宽屏 chrome 全宽、内容 800 居中）。 */
 
@@ -57,20 +57,42 @@
   border-left: 1px solid var(--border-subtle);
 }
 
-/* 右栏收起后的边条：只有一条 « 展开按钮（S0.2 C 状态）。
-   按钮悬浮在主列右缘（S2.5 PNG 实测：图标右缘 ≈2850 物理 px、
-   垂直在会话头之下 ~112 逻辑 px），不占 12px 边条内部的居中位。 */
+/* 右栏收起窄轨（Issue #26 定稿，与左栏 52 窄轨同一形态语言）：
+   48 宽、bg-panel + 左边线；顶部 48 行头居中 « 展开图标；
+   下方紧跟两组「图标 + 计数」（行头下 20 起排、组间距 14），
+   无会话（空白草稿）时不渲染计数组。 */
 .inspectorStrip {
   flex: none;
-  width: 12px;
+  width: 48px;
   background: var(--bg-panel);
   border-left: 1px solid var(--border-subtle);
   display: flex;
   flex-direction: column;
-  align-items: flex-end;
-  padding-top: 78px;
+  align-items: center;
 }
 
-.inspectorStrip button {
-  margin-right: 30px;
+.railHead {
+  flex: none;
+  width: 100%;
+  height: 48px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.railStats {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 14px;
+  margin-top: 20px;
+}
+
+.railStat {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  font-family: var(--font-mono);
+  font-size: 9.5px;
+  color: var(--text-dim);
 }

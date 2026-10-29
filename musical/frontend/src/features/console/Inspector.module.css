@@ -40,7 +40,9 @@
   flex-direction: column;
   border: none;
   background: transparent;
-  padding: 12px 4px 0;
+  /* 上内边距 17：13px 字行在 48px 行带内垂直居中（34px 行带旧规格是 12，
+     行带拉齐 48 后按设计稿改为 17；下划线仍贴行底） */
+  padding: 17px 4px 0;
   font-family: var(--font-mono);
   font-size: 10px;
   font-weight: 700;
@@ -275,7 +277,8 @@
   background: var(--bg-elevated);
 }
 
-/* ---------- TURNS 手风琴（右栏 TURN 页签定稿：无计数标题，一次只展开一个） ---------- */
+/* ---------- TURNS 手风琴（右栏 TURN 页签定稿：无计数标题，一次只展开一个，
+   列表最新在上（倒序，#n 最新排第一，Issue #19 定稿）） ---------- */
 
 .turnAccordion {
   display: flex;
@@ -283,11 +286,11 @@
   gap: 8px;
 }
 
-/* 收起的 turn 行：job 行同款卡样式（bg-inset 底 + 描边） */
+/* 收起的 turn 行（Issue #19 强化对比定稿）：bg-elevated 浮起底（旧版 bg-inset
+   凹陷底 + dim 序号被误读成全收起 / 禁用），无描边，圆角 3 */
 .turnItem {
   border-radius: 3px;
-  background: var(--bg-inset);
-  box-shadow: inset 0 0 0 1px var(--border-subtle);
+  background: var(--bg-elevated);
 }
 
 /* 展开的 turn：accent-soft 底 + accent 左边线（选中态令牌，同 S2.5 组头高亮） */
@@ -296,13 +299,14 @@
   box-shadow: inset 2px 0 0 var(--accent);
 }
 
+/* 收起行高 31、水平内边距 10（.pen 源 padding [9,10] + 13px 字行） */
 .turnRow {
   display: flex;
   align-items: center;
   gap: 7px;
   width: 100%;
-  height: 26px;
-  padding: 0 8px;
+  height: 31px;
+  padding: 0 10px;
   border: none;
   background: transparent;
   font-family: var(--font-mono);
@@ -314,16 +318,26 @@
 
 .turnRow:hover {
   background: var(--bg-elevated);
+  filter: brightness(1.15);
 }
 
 .turnItemExpanded .turnRow:hover {
   background: transparent;
+  filter: none;
 }
 
+/* 展开块的行头保持 U12 定标几何（高 26、内边距 8） */
+.turnItemExpanded .turnRow {
+  height: 26px;
+  padding: 0 8px;
+}
+
+/* 序号：收起行 text-secondary 加粗（旧版 dim 对比过弱）；展开行 accent 加粗 */
 .turnOrdinal {
   flex: none;
   width: 18px;
-  color: var(--text-dim);
+  color: var(--text-secondary);
+  font-weight: 700;
 }
 
 .turnItemExpanded .turnOrdinal {

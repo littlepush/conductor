@@ -157,6 +157,33 @@ function makeTurnTimeline(overrides: Partial<TurnTimeline> & { turn: Turn }): Tu
   };
 }
 
+// ---------- 走查批 D：右栏手风琴倒序共用的更早 turn（#1 收起行数据源） ----------
+
+const TURN_PREV_ID = "tn_turn1";
+
+/** 更早完成的 turn #1（设计稿右栏 #1 收起行：把对账模块… / completed / 42.1s；
+ *  时间线排在当前 turn 之前，右栏倒序后排在最底下）。S2 / S2.1 / S2.3 共用。 */
+function makePrevTurn(): TurnTimeline {
+  return makeTurnTimeline({
+    // 时间线里收起（25px 折叠行）：设计稿 S2 时间线顶部恰为裁剪区，
+    // 实现首帧从顶部渲染（Timeline 注释：S2 定稿图形态），收起把位移压到最小
+    collapsed: true,
+    turn: makeTurn({
+      turn_id: TURN_PREV_ID,
+      status: "completed",
+      duration_ms: 42100,
+      prompt_summary: "把对账模块的存储引擎改为 PostgreSQL 方案",
+      created_at: "2026-10-25T13:00:00Z",
+      started_at: "2026-10-25T13:00:00Z",
+      finished_at: "2026-10-25T13:00:42Z",
+    }),
+    jobs: [
+      makeJob({ job_id: "jb_prev1", turn_id: TURN_PREV_ID, step_id: "archer", seq: 1, duration_ms: 38200, started_at: "2026-10-25T13:00:01Z", finished_at: "2026-10-25T13:00:39Z" }),
+      makeJob({ job_id: "jb_prev2", turn_id: TURN_PREV_ID, step_id: "archer__formatter", kind: "formatter", seq: 2, duration_ms: 3900, started_at: "2026-10-25T13:00:40Z", finished_at: "2026-10-25T13:00:44Z", agent: "archer__formatter" }),
+    ],
+  });
+}
+
 // 4.2 KB 的产物内容（plan 的 size 注记来自 content 长度）
 const PLAN_CONTENT = `${"# 支付模块重构方案\n## 1. 子模块划分 PaymentCore / ChannelAdapter / …\n".repeat(86)}`;
 // 212 行的写入内容（FILES 行 +212 -0 的推导来源）
@@ -248,7 +275,9 @@ const S2_TURN = makeTurnTimeline({
 
 export const FIXTURE_S2: TimelineFixtureData = {
   sessionId: SESSION_ID,
-  turns: [S2_TURN],
+  // 走查批 D（Issue #19）：右栏手风琴倒序演示——更早完成的 turn #1 排最底，
+  // #2（waiting_human）展开排第一
+  turns: [makePrevTurn(), S2_TURN],
   queue: [
     queueItem("qu_q1", "把对账模块的存储引擎改为 PostgreSQL 方案", true),
     queueItem("qu_q2", "更新 README 安装章节（附带截图）", false),
@@ -297,7 +326,7 @@ const S21_TURN = makeTurnTimeline({
 
 export const FIXTURE_S2_1: TimelineFixtureData = {
   sessionId: SESSION_ID,
-  turns: [S21_TURN],
+  turns: [makePrevTurn(), S21_TURN],
   queue: [queueItem("qu_q1", "补充：数据库选型确定后更新迁移章节", true)],
   now: "2026-10-25T14:02:58Z",
 };
@@ -406,7 +435,7 @@ const S23_TURN = makeTurnTimeline({
 
 export const FIXTURE_S2_3: TimelineFixtureData = {
   sessionId: SESSION_ID,
-  turns: [S23_TURN],
+  turns: [makePrevTurn(), S23_TURN],
   queue: [],
   now: "2026-10-25T14:06:23Z",
 };
@@ -437,6 +466,12 @@ const S25_TURN1 = makeTurnTimeline({
   jobs: [
     makeJob({ job_id: "jb_t1a", turn_id: TURN1_ID, step_id: "archer", seq: 1, duration_ms: 38200, started_at: "2026-10-25T13:00:01Z", finished_at: "2026-10-25T13:00:39Z" }),
     makeJob({ job_id: "jb_t1b", turn_id: TURN1_ID, step_id: "archer__formatter", kind: "formatter", seq: 2, duration_ms: 3900, started_at: "2026-10-25T13:00:40Z", finished_at: "2026-10-25T13:00:44Z", agent: "archer__formatter" }),
+  ],
+  // 两个文件改动：右栏窄轨 file 计数 = 2（设计稿 S2.5）；turn 在时间线里
+  // 收起，这些 tool_call 行不渲染，不影响时间线像素
+  toolCalls: [
+    makeTool({ tool_call_id: "tc_t1_edit", turn_id: TURN1_ID, title: "src/payment/core.py", name: "Edit", kind: "edit", action: "edit_file", targets: [`${WORKDIR}/src/payment/core.py`], started_at: "2026-10-25T13:00:02Z", ended_at: "2026-10-25T13:00:02.400", content: [{ type: "text", text: editDiff(86, 41) }] }),
+    makeTool({ tool_call_id: "tc_t1_write", turn_id: TURN1_ID, title: ".opencode/plans/payment-refactor.md", name: "Write", kind: "edit", action: "write_file", targets: [`${WORKDIR}/.opencode/plans/payment-refactor.md`], started_at: "2026-10-25T13:00:20Z", ended_at: "2026-10-25T13:00:21.100", content: [{ type: "text", text: "plan v1" }] }),
   ],
 });
 

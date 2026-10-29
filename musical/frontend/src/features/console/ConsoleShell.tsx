@@ -1,13 +1,19 @@
-import { Outlet } from "react-router";
+import { Outlet, useLocation } from "react-router";
 
+import { Icon } from "../../components/icons";
 import { IconButton } from "../../components/IconButton";
+import { ToastViewport } from "../../components/Toast";
 import { useServersStore, selectActiveServer } from "../../stores/servers";
 import { usePanelsStore, selectPanels } from "../../stores/panels";
+import { useFixture } from "../../lib/fixture";
 import { FileViewerDrawer } from "../file-viewer/FileViewerDrawer";
 import { Inspector } from "./Inspector";
 import { Sidebar } from "./Sidebar";
 import { TopBar } from "./TopBar";
 import { TerminalDock } from "../terminal-dock/TerminalDock";
+import { sessionFileRows } from "./timeline/model";
+import { useTimelineStore } from "./timeline/store";
+import type { ConsoleFixture } from "./consoleFixture";
 import styles from "./ConsoleShell.module.css";
 
 // S2 任务执行台外壳：顶栏 + 侧栏 + 中列（会话页 / 空白草稿页）+ 右栏 inspector。
@@ -17,22 +23,48 @@ import styles from "./ConsoleShell.module.css";
 // 折叠状态按服务器记忆（§3.3-③）。
 
 /**
- * 右栏：展开时渲染 Inspector；收起时渲染 12px 边条（S0.2 C 状态的 « 展开位）。
+ * 右栏收起窄轨（Issue #26 定稿，与左栏窄轨对称语言）：48 宽（同左栏窄轨），
+ * 顶部 48 行头居中 « 展开图标，紧跟行头下方两组「图标 + 计数」
+ * （activity = turn 数 / file-text = FILES 变更数，行头下 20 起排、间距 14）。
+ * 展开时渲染 Inspector。主列 flex 自适应，内容列随轨宽自动重新居中。
  */
 function InspectorSlot() {
   const activeServerId = useServersStore((s) => s.activeServerId);
   const collapsed = usePanelsStore((s) => selectPanels(s, activeServerId).inspectorCollapsed);
   const toggleInspector = usePanelsStore((s) => s.toggleInspector);
+  const location = useLocation();
+  const match = /^\/session\/([^/]+)$/.exec(location.pathname);
+  const sid = match ? decodeURIComponent(match[1]) : null;
+  const serverId = new URLSearchParams(location.search).get("server") ?? activeServerId;
+  const timeline = useTimelineStore((s) =>
+    sid && serverId ? s.sessions[`${serverId}/${sid}`] : undefined,
+  );
+  const turnCount = timeline?.order.length ?? 0;
+  const fileCount = timeline ? sessionFileRows(timeline).length : 0;
 
   if (collapsed) {
     return (
       <div className={styles.inspectorStrip} data-layout="inspector-strip">
-        <IconButton
-          icon="panel-right-open"
-          size={13}
-          label="Expand panel"
-          onClick={() => activeServerId && toggleInspector(activeServerId)}
-        />
+        <div className={styles.railHead}>
+          <IconButton
+            icon="chevrons-left"
+            size={13}
+            label="Expand panel"
+            onClick={() => activeServerId && toggleInspector(activeServerId)}
+          />
+        </div>
+        {timeline && (
+          <div className={styles.railStats}>
+            <span className={styles.railStat}>
+              <Icon name="activity" size={10} />
+              {turnCount}
+            </span>
+            <span className={styles.railStat}>
+              <Icon name="file-text" size={10} />
+              {fileCount}
+            </span>
+          </div>
+        )}
       </div>
     );
   }
@@ -47,6 +79,9 @@ export function ConsoleShell() {
   const activeServer = useServersStore(selectActiveServer);
   const activeServerId = activeServer?.id ?? null;
   const sidebarCollapsed = usePanelsStore((s) => selectPanels(s, activeServerId).sidebarCollapsed);
+  // fixture 态静态复刻设计稿 S2.2 的复制轻提示（"✓ copied" 浮层），运行态走 showToast
+  const fx = useFixture<ConsoleFixture>();
+  const pinnedToast = fx.kind === "on" ? (fx.data.toast ?? null) : null;
 
   return (
     <div className={styles.shell}>
@@ -66,6 +101,8 @@ export function ConsoleShell() {
       <TerminalDock />
       {/* 文件查看抽屉：顶层全高（盖过顶栏），scrim-soft 背板 */}
       <FileViewerDrawer />
+      {/* 全局复制轻提示（右下角浮层；fixture 态可静态复刻） */}
+      <ToastViewport pinned={pinnedToast} />
     </div>
   );
 }

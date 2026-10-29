@@ -23,6 +23,7 @@ import ReactMarkdown from "react-markdown";
 
 import { Drawer } from "../../components/Drawer";
 import { Icon } from "../../components/icons";
+import { showToast } from "../../components/toastStore";
 import { listFs, readFsContent } from "../../lib/api/fs";
 import { ApiError } from "../../lib/api/request";
 import type { FsListResponse } from "../../lib/api/types";
@@ -280,7 +281,8 @@ function ContentView({ payload, loading, error, diffText, title }: ContentViewPr
 
   const copy = () => {
     if (payload?.content) {
-      void navigator.clipboard?.writeText(payload.content).catch(() => undefined);
+      // 复制反馈统一走全局轻提示（右下角 "✓ copied"，Issue #22 定稿）
+      void navigator.clipboard?.writeText(payload.content).then(() => showToast("copied")).catch(() => undefined);
     }
   };
   const download = () => {

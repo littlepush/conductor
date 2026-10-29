@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { useQueries, useQueryClient } from "@tanstack/react-query";
 import { useNavigate } from "react-router";
 
@@ -6,7 +6,6 @@ import { Button } from "../../components/Button";
 import { Icon } from "../../components/icons";
 import { IconButton } from "../../components/IconButton";
 import { InlineConfirm } from "../../components/InlineConfirm";
-import { Select } from "../../components/Select";
 import {
   ServerFormDrawer,
   authFromForm,
@@ -53,6 +52,8 @@ export interface ServersPageFixture {
       elapsed: string | null;
     }[];
     lastSeenText?: Record<string, string>;
+    /** filter chip 下拉静态展开（s3-1 复刻设计稿展开态）。 */
+    filterOpen?: boolean;
     /** ADD / EDIT 面板状态（s3-1-1 / s3-1-2）。 */
     panel?: {
       mode: "add" | "edit";
@@ -248,6 +249,35 @@ export function ServersPage() {
   const [turnFilter, setTurnFilter] = useState<string>("all");
   const visibleTurnRows = turnRows.filter((row) => turnFilter === "all" || row.serverId === turnFilter);
 
+  // filter chip 下拉（Issue #29 定稿：chip 按钮 + 浮层，替换旧的无框文本下拉）；
+  // fixture 态（s3-1）静态展开复刻设计稿（渲染期派生 state，同 seededPanel 模式）
+  const [filterOpen, setFilterOpen] = useState(false);
+  const filterWrapRef = useRef<HTMLDivElement>(null);
+  const [seededFilterOpen, setSeededFilterOpen] = useState<unknown>(null);
+  const fixtureFilterOpen = fixtureData?.filterOpen ?? null;
+  if (fixtureFilterOpen !== seededFilterOpen) {
+    setSeededFilterOpen(fixtureFilterOpen);
+    if (fixtureFilterOpen) {
+      setFilterOpen(true);
+    }
+  }
+  useEffect(() => {
+    if (!filterOpen) {
+      return;
+    }
+    const onPointerDown = (event: PointerEvent) => {
+      if (filterWrapRef.current && !filterWrapRef.current.contains(event.target as Node)) {
+        setFilterOpen(false);
+      }
+    };
+    document.addEventListener("pointerdown", onPointerDown);
+    return () => document.removeEventListener("pointerdown", onPointerDown);
+  }, [filterOpen]);
+  const serverOnline = (serverId: string): boolean => {
+    const index = servers.findIndex((s) => s.id === serverId);
+    return index >= 0 && health[index]?.kind === "ok";
+  };
+
   const turnStatusLabel = (status: string): string => status.toUpperCase().replace(/_/g, " ");
 
   const openSession = (serverId: string, sessionId: string) => {
@@ -268,7 +298,6 @@ export function ServersPage() {
           SERVERS<span className={styles.titleCount}>{servers.length}</span>
         </span>
         <span className={styles.spacer} />
-        <span className={styles.headNote}>each server auths + subscribes independently</span>
         <Button variant="primary" className={styles.addButton} onClick={openAdd}>
           <Icon name="plus" size={12} />
           {"\u00a0"}ADD SERVER
@@ -409,17 +438,60 @@ export function ServersPage() {
             ALL ACTIVE TURNS<span className={styles.turnCount}>{turnRows.length}</span>
           </span>
           <span className={styles.spacer} />
-          <span className={styles.turnNote}>cross-server aggregate ·</span>
-          <Select
-            className={styles.filterSelect}
-            value={turnFilter === "all" ? null : turnFilter}
-            placeholder="filter by server"
-            options={[
-              { value: "all", label: "all servers" },
-              ...servers.map((server) => ({ value: server.id, label: server.name.toLowerCase() })),
-            ]}
-            onChange={setTurnFilter}
-          />
+          <span className={styles.turnNote}>cross-server aggregate</span>
+          <div className={styles.filterWrap} ref={filterWrapRef}>
+            <button
+              type="button"
+              className={styles.filterChip}
+              aria-expanded={filterOpen}
+              aria-haspopup="listbox"
+              onClick={() => setFilterOpen((v) => !v)}
+            >
+              <Icon name="funnel" size={10} />
+              <span>filter by server</span>
+              <Icon name="chevron-down" size={10} />
+            </button>
+            {filterOpen && (
+              <div className={styles.filterMenu} role="listbox" aria-label="filter by server">
+                <button
+                  type="button"
+                  role="option"
+                  aria-selected={turnFilter === "all"}
+                  className={`${styles.filterOption} ${turnFilter === "all" ? styles.filterOptionSelected : ""}`}
+                  onClick={() => {
+                    setTurnFilter("all");
+                    setFilterOpen(false);
+                  }}
+                >
+                  <span>all servers</span>
+                  {turnFilter === "all" && <Icon name="check" size={10} />}
+                </button>
+                {servers.map((server) => {
+                  const online = serverOnline(server.id);
+                  const selected = turnFilter === server.id;
+                  return (
+                    <button
+                      key={server.id}
+                      type="button"
+                      role="option"
+                      aria-selected={selected}
+                      className={`${styles.filterOption} ${selected ? styles.filterOptionSelected : ""} ${online ? "" : styles.filterOptionOffline}`}
+                      onClick={() => {
+                        setTurnFilter(server.id);
+                        setFilterOpen(false);
+                      }}
+                    >
+                      <span>
+                        {server.name.toLowerCase()}
+                        {online ? "" : " (offline)"}
+                      </span>
+                      {selected && <Icon name="check" size={10} />}
+                    </button>
+                  );
+                })}
+              </div>
+            )}
+          </div>
         </div>
         <div className={styles.turnRows}>
           {visibleTurnRows.length === 0 ? (

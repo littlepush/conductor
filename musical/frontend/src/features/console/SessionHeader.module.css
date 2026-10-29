@@ -73,12 +73,6 @@
   color: var(--text-primary);
 }
 
-/* 复制成功的瞬时反馈：accent 描边（无独立图标，定稿图无此元素） */
-.workdirChip.copied {
-  border-color: var(--accent);
-  color: var(--accent);
-}
-
 .workdirPath {
   overflow: hidden;
   white-space: nowrap;

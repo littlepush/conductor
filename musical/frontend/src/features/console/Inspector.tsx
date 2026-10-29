@@ -19,8 +19,10 @@ import styles from "./Inspector.module.css";
 
 // S2 右栏 inspector（navigation.md「S2 消息区与右侧面板」）：
 // TURN / FILES 页签 + » 收起（页签行高 48，与侧栏头 / 会话头线同一水平面）。
-// TURN 页签 = 手风琴（定稿，无计数标题）：
+// TURN 页签 = 手风琴（定稿，无计数标题，最新在上倒序——#n 最新排第一）：
 // - 每行一个 turn：#n + input 前 n 字符单行截断 + 状态标识 + 耗时；
+//   收起行 bg-elevated 浮起底 + 圆角 3、序号加粗 text-secondary（Issue #19
+//   强化对比定稿，旧版 bg-inset + dim 序号像全收起 / 禁用）；
 // - 点击 turn 行 = 展开该 turn 的详情（状态芯片置顶、字段、tokens、JOBS、
 //   ARTIFACTS 均归属该 turn），同时只展开一个；默认展开最新 turn；
 //   展开块 accent-soft 底 + accent 左边线，块内行头 / 详情统一左缘对齐；
@@ -85,9 +87,12 @@ function TurnAccordion({
   const now = useTimelineStore((s) => timelineNow(s));
   const order = timeline.order;
   const expandedId = stored && timeline.turns[stored] ? stored : (order[order.length - 1] ?? null);
+  // 倒序展示：最新 turn 排第一（#n 编号仍按时间正序，最新号最大），
+  // 一屏先看到展开的最新 turn，而不是整片收起灰行（Issue #19 定稿）
+  const display = order.map((turnId, index) => ({ turnId, ordinal: index + 1 })).reverse();
   return (
     <div className={styles.turnAccordion}>
-      {order.map((turnId, index) => {
+      {display.map(({ turnId, ordinal }) => {
         const entry = timeline.turns[turnId];
         const turn = entry.turn;
         const userText = entry.messages.find((message) => message.role === "user")?.text ?? "";
@@ -95,9 +100,12 @@ function TurnAccordion({
         // CSS 单行截断（text-overflow: ellipsis），n 以设计稿单行宽度为准
         const prompt = turn.prompt_summary ?? userText ?? "–";
         const { glyph, tone } = turnGlyph(turn);
+        // 耗时：1 分钟内的 turn 用 "42.1s"（设计稿收起行口径），以上用 mm:ss
         const elapsed =
           turn.duration_ms != null
-            ? formatClock(turn.duration_ms)
+            ? turn.duration_ms < 60_000
+              ? `${(turn.duration_ms / 1000).toFixed(1)}s`
+              : formatClock(turn.duration_ms)
             : turn.started_at
               ? formatClock(now - new Date(turn.started_at).getTime())
               : "–";
@@ -118,7 +126,7 @@ function TurnAccordion({
                 locateTurn(turnId);
               }}
             >
-              <span className={styles.turnOrdinal}>#{index + 1}</span>
+              <span className={styles.turnOrdinal}>#{ordinal}</span>
               <span className={styles.turnPrompt}>{prompt}</span>
               <span className={`${styles.turnGlyph} ${tone}`}>{glyph}</span>
               <span className={styles.turnElapsed}>{elapsed}</span>

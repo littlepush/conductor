@@ -673,7 +673,10 @@ const FIXTURES: Record<FixtureName, () => FixtureEntry<unknown>> = {
   }),
   // ---------- U4：S3.1 服务器管理（s3-1 列表 / s3-1-1 ADD / s3-1-2 EDIT） ----------
   "s3-1": () => ({
-    data: { health: FIXTURE_HEALTH_U4, serversPage: { ...FIXTURE_SERVERS_PAGE_BASE } } satisfies ServersPageFixture,
+    data: {
+      health: FIXTURE_HEALTH_U4,
+      serversPage: { ...FIXTURE_SERVERS_PAGE_BASE, filterOpen: true },
+    } satisfies ServersPageFixture,
     apply: seedServersU4,
   }),
   "s3-1-1": () => ({
@@ -731,6 +734,7 @@ const FIXTURES: Record<FixtureName, () => FixtureEntry<unknown>> = {
       timeline: null,
       fileViewer: null,
       terminal: null,
+      toast: null,
     } satisfies ConsoleFixture,
     apply: () => {
       seedServersU4();
@@ -753,6 +757,7 @@ const FIXTURES: Record<FixtureName, () => FixtureEntry<unknown>> = {
       fileViewer: null,
       terminal: null,
       timeline: { ...FIXTURE_S2, hints: HINTS_S2 },
+      toast: null,
     } satisfies ConsoleFixture,
     apply: () => {
       seedServersU4();
@@ -772,6 +777,7 @@ const FIXTURES: Record<FixtureName, () => FixtureEntry<unknown>> = {
       fileViewer: null,
       terminal: null,
       timeline: { ...FIXTURE_S2_1, hints: HINTS_S2_1 },
+      toast: null,
     } satisfies ConsoleFixture,
     apply: () => {
       seedServersU4();
@@ -791,6 +797,7 @@ const FIXTURES: Record<FixtureName, () => FixtureEntry<unknown>> = {
       fileViewer: null,
       terminal: null,
       timeline: { ...FIXTURE_S2_2, hints: HINTS_S2_2 },
+      toast: "copied",
     } satisfies ConsoleFixture,
     apply: () => {
       seedServersU4();
@@ -810,6 +817,7 @@ const FIXTURES: Record<FixtureName, () => FixtureEntry<unknown>> = {
       fileViewer: null,
       terminal: null,
       timeline: { ...FIXTURE_S2_3, hints: HINTS_S2_3 },
+      toast: null,
     } satisfies ConsoleFixture,
     apply: () => {
       seedServersU4();
@@ -829,6 +837,7 @@ const FIXTURES: Record<FixtureName, () => FixtureEntry<unknown>> = {
       fileViewer: null,
       terminal: null,
       timeline: { ...FIXTURE_S2_5, hints: HINTS_S2_5 },
+      toast: null,
     } satisfies ConsoleFixture,
     apply: () => {
       seedServersU4();
@@ -851,6 +860,7 @@ const FIXTURES: Record<FixtureName, () => FixtureEntry<unknown>> = {
       fileViewer: null,
       terminal: null,
       timeline: { ...FIXTURE_S2_5, hints: HINTS_S2_5 },
+      toast: null,
     } satisfies ConsoleFixture,
     apply: () => {
       seedServersU4();
@@ -873,6 +883,7 @@ const FIXTURES: Record<FixtureName, () => FixtureEntry<unknown>> = {
       fileViewer: FILE_VIEWER_CODE,
       terminal: null,
       timeline: { ...FIXTURE_S2, hints: HINTS_S2 },
+      toast: null,
     } satisfies ConsoleFixture,
     apply: () => {
       seedServersU4();
@@ -892,6 +903,7 @@ const FIXTURES: Record<FixtureName, () => FixtureEntry<unknown>> = {
       fileViewer: null,
       terminal: TERMINAL,
       timeline: { ...FIXTURE_S2, hints: HINTS_S2 },
+      toast: null,
     } satisfies ConsoleFixture,
     apply: () => {
       seedServersU4();
@@ -912,6 +924,7 @@ const FIXTURES: Record<FixtureName, () => FixtureEntry<unknown>> = {
       fileViewer: FILE_VIEWER_MD,
       terminal: null,
       timeline: { ...FIXTURE_S2, hints: HINTS_S2 },
+      toast: null,
     } satisfies ConsoleFixture,
     apply: () => {
       seedServersU4();

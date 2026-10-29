@@ -119,6 +119,12 @@ const FolderOpen = (
   </>
 );
 
+const Funnel = (
+  <>
+    <path d="M10 20a1 1 0 0 0 .553.895l2 1A1 1 0 0 0 14 21v-7a2 2 0 0 1 .517-1.341L21.74 4.67A1 1 0 0 0 21 3H3a1 1 0 0 0-.742 1.67l7.225 7.989A2 2 0 0 1 10 14z" />
+  </>
+);
+
 const GripVertical = (
   <>
     <circle cx="9" cy="12" r="1" /> <circle cx="9" cy="5" r="1" /> <circle cx="9" cy="19" r="1" /> <circle cx="15" cy="12" r="1" /> <circle cx="15" cy="5" r="1" /> <circle cx="15" cy="19" r="1" />
@@ -275,7 +281,7 @@ const X = (
   </>
 );
 
-export const ICON_NAMES = ["activity", "arrow-left", "arrow-right", "bot", "check", "chevron-down", "chevron-right", "chevron-up", "chevrons-left", "chevrons-right", "copy", "database", "download", "ellipsis", "eye", "file-diff", "file-text", "folder", "folder-open", "grip-vertical", "hand", "maximize", "mic", "minus", "palette", "panel-right-close", "panel-right-open", "paperclip", "pencil", "pen-line", "play", "plug", "plus", "refresh-cw", "save", "search", "send-horizontal", "server", "settings", "square", "terminal", "trash-2", "user-check", "workflow", "x"] as const;
+export const ICON_NAMES = ["activity", "arrow-left", "arrow-right", "bot", "check", "chevron-down", "chevron-right", "chevron-up", "chevrons-left", "chevrons-right", "copy", "database", "download", "ellipsis", "eye", "file-diff", "file-text", "folder", "folder-open", "funnel", "grip-vertical", "hand", "maximize", "mic", "minus", "palette", "panel-right-close", "panel-right-open", "paperclip", "pencil", "pen-line", "play", "plug", "plus", "refresh-cw", "save", "search", "send-horizontal", "server", "settings", "square", "terminal", "trash-2", "user-check", "workflow", "x"] as const;
 export type IconName = (typeof ICON_NAMES)[number];
 
 const PATHS: Record<IconName, ReactNode> = {
@@ -298,6 +304,7 @@ const PATHS: Record<IconName, ReactNode> = {
   "file-text": FileText,
   "folder": Folder,
   "folder-open": FolderOpen,
+  "funnel": Funnel,
   "grip-vertical": GripVertical,
   "hand": Hand,
   "maximize": Maximize,
