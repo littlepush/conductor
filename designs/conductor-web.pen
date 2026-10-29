@@ -3104,7 +3104,7 @@
                       "layout": "vertical",
                       "gap": 6,
                       "padding": [
-                        12,
+                        17,
                         4,
                         0,
                         4
@@ -3148,7 +3148,7 @@
                       "layout": "vertical",
                       "gap": 6,
                       "padding": [
-                        12,
+                        17,
                         4,
                         0,
                         4
@@ -3232,7 +3232,7 @@
                         {
                           "type": "frame",
                           "id": "qgYmP",
-                          "name": "Turn #1 · Expanded",
+                          "name": "Turn #2 · Expanded",
                           "width": "fill_container",
                           "fill": "$accent-soft",
                           "cornerRadius": 3,
@@ -3261,7 +3261,7 @@
                                   "id": "ptx9x",
                                   "name": "Seq",
                                   "fill": "$accent",
-                                  "content": "#1",
+                                  "content": "#2",
                                   "fontFamily": "$font-mono",
                                   "fontSize": 9.5,
                                   "fontWeight": "700"
@@ -3357,7 +3357,7 @@
                                   "id": "fQ1xA",
                                   "name": "V",
                                   "fill": "$text-secondary",
-                                  "content": "tn_01J9X4KM",
+                                  "content": "tn_01J9X5QR",
                                   "fontFamily": "$font-mono",
                                   "fontSize": 10,
                                   "fontWeight": "normal"
@@ -4043,6 +4043,69 @@
                                   "fill": "$text-dim"
                                 }
                               ]
+                            }
+                          ]
+                        },
+                        {
+                          "type": "frame",
+                          "id": "SMB1i",
+                          "name": "Turn #1 · Collapsed",
+                          "width": "fill_container",
+                          "fill": "$bg-elevated",
+                          "cornerRadius": 3,
+                          "gap": 8,
+                          "padding": [
+                            9,
+                            10
+                          ],
+                          "alignItems": "center",
+                          "children": [
+                            {
+                              "type": "text",
+                              "id": "b02aUz",
+                              "name": "Seq",
+                              "fill": "$text-secondary",
+                              "content": "#1",
+                              "fontFamily": "$font-mono",
+                              "fontSize": 9.5,
+                              "fontWeight": "700"
+                            },
+                            {
+                              "type": "text",
+                              "id": "vuTGo",
+                              "name": "Prompt",
+                              "fill": "$text-primary",
+                              "content": "把对账模块的存储引擎改为 Post…",
+                              "fontFamily": "$font-body",
+                              "fontSize": 10,
+                              "fontWeight": "normal"
+                            },
+                            {
+                              "type": "frame",
+                              "id": "pUfKH",
+                              "name": "S",
+                              "width": "fill_container",
+                              "height": 1
+                            },
+                            {
+                              "type": "text",
+                              "id": "gHOyz",
+                              "name": "G",
+                              "fill": "$ok",
+                              "content": "✓",
+                              "fontFamily": "$font-mono",
+                              "fontSize": 10,
+                              "fontWeight": "normal"
+                            },
+                            {
+                              "type": "text",
+                              "id": "cdVYt",
+                              "name": "D",
+                              "fill": "$text-dim",
+                              "content": "42.1s",
+                              "fontFamily": "$font-mono",
+                              "fontSize": 9.5,
+                              "fontWeight": "normal"
                             }
                           ]
                         }
@@ -7300,16 +7363,6 @@
                       "height": 1
                     },
                     {
-                      "type": "text",
-                      "id": "z9Z7Bw",
-                      "name": "Hint",
-                      "fill": "$text-dim",
-                      "content": "each server auths + subscribes independently",
-                      "fontFamily": "$font-mono",
-                      "fontSize": 9.5,
-                      "fontWeight": "normal"
-                    },
-                    {
                       "type": "frame",
                       "id": "gB7fb",
                       "name": "Add Server Btn",
@@ -8330,14 +8383,68 @@
                           "height": 1
                         },
                         {
-                          "type": "text",
-                          "id": "vmi5F",
-                          "name": "F",
-                          "fill": "$text-dim",
-                          "content": "cross-server aggregate · filter by server ▾",
-                          "fontFamily": "$font-mono",
-                          "fontSize": 9,
-                          "fontWeight": "normal"
+                          "type": "frame",
+                          "id": "duH4Q",
+                          "name": "Filter Group",
+                          "gap": 8,
+                          "alignItems": "center",
+                          "children": [
+                            {
+                              "type": "text",
+                              "id": "z7yzAr",
+                              "name": "Note",
+                              "fill": "$text-dim",
+                              "content": "cross-server aggregate",
+                              "fontFamily": "$font-body",
+                              "fontSize": 9.5,
+                              "fontWeight": "normal"
+                            },
+                            {
+                              "type": "frame",
+                              "id": "ITiIn",
+                              "name": "Filter Chip",
+                              "fill": "$bg-inset",
+                              "cornerRadius": 3,
+                              "gap": 6,
+                              "padding": [
+                                4,
+                                10
+                              ],
+                              "alignItems": "center",
+                              "children": [
+                                {
+                                  "type": "icon",
+                                  "id": "O7fsrq",
+                                  "name": "I",
+                                  "width": 10,
+                                  "height": 10,
+                                  "icon": "funnel",
+                                  "library": "lucide",
+                                  "fill": "$text-secondary"
+                                },
+                                {
+                                  "type": "text",
+                                  "id": "OSDzo",
+                                  "name": "T",
+                                  "fill": "$text-primary",
+                                  "content": "filter by server",
+                                  "fontFamily": "$font-body",
+                                  "fontSize": 11,
+                                  "fontWeight": "normal"
+                                },
+                                {
+                                  "type": "icon",
+                                  "id": "T5LQ7l",
+                                  "name": "Caret",
+                                  "width": 10,
+                                  "height": 10,
+                                  "icon": "chevron-down",
+                                  "library": "lucide",
+                                  "fill": "$text-dim"
+                                }
+                              ]
+                            }
+                          ]
                         }
                       ]
                     },
@@ -8578,6 +8685,141 @@
                           "icon": "arrow-right",
                           "library": "lucide",
                           "fill": "$text-dim"
+                        }
+                      ]
+                    },
+                    {
+                      "type": "frame",
+                      "id": "zwF6M",
+                      "layoutPosition": "absolute",
+                      "x": 966,
+                      "y": 44,
+                      "name": "Filter Dropdown",
+                      "width": 180,
+                      "fill": "$bg-elevated",
+                      "cornerRadius": 4,
+                      "stroke": "$border-strong",
+                      "strokeWidth": 1,
+                      "effect": {
+                        "type": "shadow",
+                        "shadowType": "outer",
+                        "color": "#00000066",
+                        "offset": {
+                          "x": 0,
+                          "y": 2
+                        },
+                        "blur": 8
+                      },
+                      "layout": "vertical",
+                      "gap": 2,
+                      "padding": 6,
+                      "children": [
+                        {
+                          "type": "frame",
+                          "id": "v986wo",
+                          "name": "Opt all servers",
+                          "width": "fill_container",
+                          "fill": "$accent-soft",
+                          "cornerRadius": 3,
+                          "padding": [
+                            5,
+                            8
+                          ],
+                          "alignItems": "center",
+                          "children": [
+                            {
+                              "type": "text",
+                              "id": "HI7ex",
+                              "name": "T",
+                              "fill": "$accent",
+                              "content": "all servers",
+                              "fontFamily": "$font-body",
+                              "fontSize": 11,
+                              "fontWeight": "normal"
+                            },
+                            {
+                              "type": "icon",
+                              "id": "B74GH",
+                              "name": "Check",
+                              "width": 10,
+                              "height": 10,
+                              "icon": "check",
+                              "library": "lucide",
+                              "fill": "$accent"
+                            }
+                          ]
+                        },
+                        {
+                          "type": "frame",
+                          "id": "ymta9",
+                          "name": "Opt local",
+                          "width": "fill_container",
+                          "cornerRadius": 3,
+                          "padding": [
+                            5,
+                            8
+                          ],
+                          "alignItems": "center",
+                          "children": [
+                            {
+                              "type": "text",
+                              "id": "fEYWy",
+                              "name": "T",
+                              "fill": "$text-primary",
+                              "content": "local",
+                              "fontFamily": "$font-body",
+                              "fontSize": 11,
+                              "fontWeight": "normal"
+                            }
+                          ]
+                        },
+                        {
+                          "type": "frame",
+                          "id": "cbI5G",
+                          "name": "Opt devbox",
+                          "width": "fill_container",
+                          "cornerRadius": 3,
+                          "padding": [
+                            5,
+                            8
+                          ],
+                          "alignItems": "center",
+                          "children": [
+                            {
+                              "type": "text",
+                              "id": "c8PLEs",
+                              "name": "T",
+                              "fill": "$text-primary",
+                              "content": "devbox",
+                              "fontFamily": "$font-body",
+                              "fontSize": 11,
+                              "fontWeight": "normal"
+                            }
+                          ]
+                        },
+                        {
+                          "type": "frame",
+                          "id": "NpdXr",
+                          "name": "Opt gpu-01 (offline)",
+                          "width": "fill_container",
+                          "cornerRadius": 3,
+                          "padding": [
+                            5,
+                            8
+                          ],
+                          "alignItems": "center",
+                          "children": [
+                            {
+                              "type": "text",
+                              "id": "TzAlp",
+                              "name": "T",
+                              "fill": "$text-dim",
+                              "content": "gpu-01 (offline)",
+                              "fontFamily": "$font-body",
+                              "fontSize": 11,
+                              "fontWeight": "normal"
+                            }
+                          ]
                         }
                       ]
                     }
@@ -18859,7 +19101,7 @@
                       "layout": "vertical",
                       "gap": 6,
                       "padding": [
-                        12,
+                        17,
                         4,
                         0,
                         4
@@ -18903,7 +19145,7 @@
                       "layout": "vertical",
                       "gap": 6,
                       "padding": [
-                        12,
+                        17,
                         4,
                         0,
                         4
@@ -18987,7 +19229,7 @@
                         {
                           "type": "frame",
                           "id": "K8Fs0T",
-                          "name": "Turn #1 · Expanded",
+                          "name": "Turn #2 · Expanded",
                           "width": "fill_container",
                           "fill": "$accent-soft",
                           "cornerRadius": 3,
@@ -19016,7 +19258,7 @@
                                   "id": "nJeIX",
                                   "name": "Seq",
                                   "fill": "$accent",
-                                  "content": "#1",
+                                  "content": "#2",
                                   "fontFamily": "$font-mono",
                                   "fontSize": 9.5,
                                   "fontWeight": "700"
@@ -19112,7 +19354,7 @@
                                   "id": "RrAOo",
                                   "name": "V",
                                   "fill": "$text-secondary",
-                                  "content": "tn_01J9X4KM",
+                                  "content": "tn_01J9X5QR",
                                   "fontFamily": "$font-mono",
                                   "fontSize": 10,
                                   "fontWeight": "normal"
@@ -20057,6 +20299,69 @@
                                   "fill": "$text-dim"
                                 }
                               ]
+                            }
+                          ]
+                        },
+                        {
+                          "type": "frame",
+                          "id": "YWFvz",
+                          "name": "Turn #1 · Collapsed",
+                          "width": "fill_container",
+                          "fill": "$bg-elevated",
+                          "cornerRadius": 3,
+                          "gap": 8,
+                          "padding": [
+                            9,
+                            10
+                          ],
+                          "alignItems": "center",
+                          "children": [
+                            {
+                              "type": "text",
+                              "id": "j38Ma",
+                              "name": "Seq",
+                              "fill": "$text-secondary",
+                              "content": "#1",
+                              "fontFamily": "$font-mono",
+                              "fontSize": 9.5,
+                              "fontWeight": "700"
+                            },
+                            {
+                              "type": "text",
+                              "id": "uHqLF",
+                              "name": "Prompt",
+                              "fill": "$text-primary",
+                              "content": "把对账模块的存储引擎改为 Post…",
+                              "fontFamily": "$font-body",
+                              "fontSize": 10,
+                              "fontWeight": "normal"
+                            },
+                            {
+                              "type": "frame",
+                              "id": "GYVSs",
+                              "name": "S",
+                              "width": "fill_container",
+                              "height": 1
+                            },
+                            {
+                              "type": "text",
+                              "id": "g8DN62",
+                              "name": "G",
+                              "fill": "$ok",
+                              "content": "✓",
+                              "fontFamily": "$font-mono",
+                              "fontSize": 10,
+                              "fontWeight": "normal"
+                            },
+                            {
+                              "type": "text",
+                              "id": "CQcI7",
+                              "name": "D",
+                              "fill": "$text-dim",
+                              "content": "42.1s",
+                              "fontFamily": "$font-mono",
+                              "fontSize": 9.5,
+                              "fontWeight": "normal"
                             }
                           ]
                         }
@@ -22493,7 +22798,7 @@
                       "layout": "vertical",
                       "gap": 6,
                       "padding": [
-                        12,
+                        17,
                         4,
                         0,
                         4
@@ -22537,7 +22842,7 @@
                       "layout": "vertical",
                       "gap": 6,
                       "padding": [
-                        12,
+                        17,
                         4,
                         0,
                         4
@@ -22951,6 +23256,56 @@
                   ]
                 }
               ]
+            }
+          ]
+        },
+        {
+          "type": "frame",
+          "id": "nWlvP",
+          "layoutPosition": "absolute",
+          "x": 1236,
+          "y": 838,
+          "name": "Copy Toast",
+          "fill": "$bg-elevated",
+          "cornerRadius": 10,
+          "stroke": "$border-strong",
+          "strokeWidth": 1,
+          "effect": {
+            "type": "shadow",
+            "shadowType": "outer",
+            "color": "#00000066",
+            "offset": {
+              "x": 0,
+              "y": 2
+            },
+            "blur": 8
+          },
+          "gap": 8,
+          "padding": [
+            10,
+            14
+          ],
+          "alignItems": "center",
+          "children": [
+            {
+              "type": "icon",
+              "id": "J6HznC",
+              "name": "Check",
+              "width": 12,
+              "height": 12,
+              "icon": "check",
+              "library": "lucide",
+              "fill": "$accent"
+            },
+            {
+              "type": "text",
+              "id": "wA6x3",
+              "name": "Lbl",
+              "fill": "$text-primary",
+              "content": "copied",
+              "fontFamily": "$font-body",
+              "fontSize": 12,
+              "fontWeight": "normal"
             }
           ]
         }
@@ -25097,7 +25452,7 @@
                       "layout": "vertical",
                       "gap": 6,
                       "padding": [
-                        12,
+                        17,
                         4,
                         0,
                         4
@@ -25141,7 +25496,7 @@
                       "layout": "vertical",
                       "gap": 6,
                       "padding": [
-                        12,
+                        17,
                         4,
                         0,
                         4
@@ -25225,7 +25580,7 @@
                         {
                           "type": "frame",
                           "id": "xaamM",
-                          "name": "Turn #1 · Expanded",
+                          "name": "Turn #2 · Expanded",
                           "width": "fill_container",
                           "fill": "$accent-soft",
                           "cornerRadius": 3,
@@ -25254,7 +25609,7 @@
                                   "id": "aB0o8",
                                   "name": "Seq",
                                   "fill": "$accent",
-                                  "content": "#1",
+                                  "content": "#2",
                                   "fontFamily": "$font-mono",
                                   "fontSize": 9.5,
                                   "fontWeight": "700"
@@ -25350,7 +25705,7 @@
                                   "id": "dS2Pz",
                                   "name": "V",
                                   "fill": "$text-secondary",
-                                  "content": "tn_01J9X4KM",
+                                  "content": "tn_01J9X5QR",
                                   "fontFamily": "$font-mono",
                                   "fontSize": 10,
                                   "fontWeight": "normal"
@@ -26036,6 +26391,69 @@
                                   "fill": "$text-dim"
                                 }
                               ]
+                            }
+                          ]
+                        },
+                        {
+                          "type": "frame",
+                          "id": "r6d5O4",
+                          "name": "Turn #1 · Collapsed",
+                          "width": "fill_container",
+                          "fill": "$bg-elevated",
+                          "cornerRadius": 3,
+                          "gap": 8,
+                          "padding": [
+                            9,
+                            10
+                          ],
+                          "alignItems": "center",
+                          "children": [
+                            {
+                              "type": "text",
+                              "id": "yvfai",
+                              "name": "Seq",
+                              "fill": "$text-secondary",
+                              "content": "#1",
+                              "fontFamily": "$font-mono",
+                              "fontSize": 9.5,
+                              "fontWeight": "700"
+                            },
+                            {
+                              "type": "text",
+                              "id": "SeivK",
+                              "name": "Prompt",
+                              "fill": "$text-primary",
+                              "content": "把对账模块的存储引擎改为 Post…",
+                              "fontFamily": "$font-body",
+                              "fontSize": 10,
+                              "fontWeight": "normal"
+                            },
+                            {
+                              "type": "frame",
+                              "id": "Bpv7p",
+                              "name": "S",
+                              "width": "fill_container",
+                              "height": 1
+                            },
+                            {
+                              "type": "text",
+                              "id": "febaM",
+                              "name": "G",
+                              "fill": "$ok",
+                              "content": "✓",
+                              "fontFamily": "$font-mono",
+                              "fontSize": 10,
+                              "fontWeight": "normal"
+                            },
+                            {
+                              "type": "text",
+                              "id": "AqSCu",
+                              "name": "D",
+                              "fill": "$text-dim",
+                              "content": "42.1s",
+                              "fontFamily": "$font-mono",
+                              "fontSize": 9.5,
+                              "fontWeight": "normal"
                             }
                           ]
                         }
@@ -28159,7 +28577,7 @@
                       "layout": "vertical",
                       "gap": 6,
                       "padding": [
-                        12,
+                        17,
                         4,
                         0,
                         4
@@ -28203,7 +28621,7 @@
                       "layout": "vertical",
                       "gap": 6,
                       "padding": [
-                        12,
+                        17,
                         4,
                         0,
                         4
@@ -33133,16 +33551,6 @@
                       "height": 1
                     },
                     {
-                      "type": "text",
-                      "id": "K2AgF",
-                      "name": "Hint",
-                      "fill": "$text-dim",
-                      "content": "each server auths + subscribes independently",
-                      "fontFamily": "$font-mono",
-                      "fontSize": 9.5,
-                      "fontWeight": "normal"
-                    },
-                    {
                       "type": "frame",
                       "id": "NBJm5",
                       "name": "Add Server Btn",
@@ -34163,14 +34571,68 @@
                           "height": 1
                         },
                         {
-                          "type": "text",
-                          "id": "J8jgdw",
-                          "name": "F",
-                          "fill": "$text-dim",
-                          "content": "cross-server aggregate · filter by server ▾",
-                          "fontFamily": "$font-mono",
-                          "fontSize": 9,
-                          "fontWeight": "normal"
+                          "type": "frame",
+                          "id": "eRltA",
+                          "name": "Filter Group",
+                          "gap": 8,
+                          "alignItems": "center",
+                          "children": [
+                            {
+                              "type": "text",
+                              "id": "Taul4",
+                              "name": "Note",
+                              "fill": "$text-dim",
+                              "content": "cross-server aggregate",
+                              "fontFamily": "$font-body",
+                              "fontSize": 9.5,
+                              "fontWeight": "normal"
+                            },
+                            {
+                              "type": "frame",
+                              "id": "z3VFZ",
+                              "name": "Filter Chip",
+                              "fill": "$bg-inset",
+                              "cornerRadius": 3,
+                              "gap": 6,
+                              "padding": [
+                                4,
+                                10
+                              ],
+                              "alignItems": "center",
+                              "children": [
+                                {
+                                  "type": "icon",
+                                  "id": "u0bOV",
+                                  "name": "I",
+                                  "width": 10,
+                                  "height": 10,
+                                  "icon": "funnel",
+                                  "library": "lucide",
+                                  "fill": "$text-secondary"
+                                },
+                                {
+                                  "type": "text",
+                                  "id": "iDWHp",
+                                  "name": "T",
+                                  "fill": "$text-primary",
+                                  "content": "filter by server",
+                                  "fontFamily": "$font-body",
+                                  "fontSize": 11,
+                                  "fontWeight": "normal"
+                                },
+                                {
+                                  "type": "icon",
+                                  "id": "eHXUN",
+                                  "name": "Caret",
+                                  "width": 10,
+                                  "height": 10,
+                                  "icon": "chevron-down",
+                                  "library": "lucide",
+                                  "fill": "$text-dim"
+                                }
+                              ]
+                            }
+                          ]
                         }
                       ]
                     },
@@ -38471,16 +38933,6 @@
                       "height": 1
                     },
                     {
-                      "type": "text",
-                      "id": "CwSGO",
-                      "name": "Hint",
-                      "fill": "$text-dim",
-                      "content": "each server auths + subscribes independently",
-                      "fontFamily": "$font-mono",
-                      "fontSize": 9.5,
-                      "fontWeight": "normal"
-                    },
-                    {
                       "type": "frame",
                       "id": "TCtfz",
                       "name": "Add Server Btn",
@@ -39503,14 +39955,68 @@
                           "height": 1
                         },
                         {
-                          "type": "text",
-                          "id": "ur2GE",
-                          "name": "F",
-                          "fill": "$text-dim",
-                          "content": "cross-server aggregate · filter by server ▾",
-                          "fontFamily": "$font-mono",
-                          "fontSize": 9,
-                          "fontWeight": "normal"
+                          "type": "frame",
+                          "id": "mcQHB",
+                          "name": "Filter Group",
+                          "gap": 8,
+                          "alignItems": "center",
+                          "children": [
+                            {
+                              "type": "text",
+                              "id": "Ti07n",
+                              "name": "Note",
+                              "fill": "$text-dim",
+                              "content": "cross-server aggregate",
+                              "fontFamily": "$font-body",
+                              "fontSize": 9.5,
+                              "fontWeight": "normal"
+                            },
+                            {
+                              "type": "frame",
+                              "id": "RmLXt",
+                              "name": "Filter Chip",
+                              "fill": "$bg-inset",
+                              "cornerRadius": 3,
+                              "gap": 6,
+                              "padding": [
+                                4,
+                                10
+                              ],
+                              "alignItems": "center",
+                              "children": [
+                                {
+                                  "type": "icon",
+                                  "id": "SVVx0",
+                                  "name": "I",
+                                  "width": 10,
+                                  "height": 10,
+                                  "icon": "funnel",
+                                  "library": "lucide",
+                                  "fill": "$text-secondary"
+                                },
+                                {
+                                  "type": "text",
+                                  "id": "bGsdx",
+                                  "name": "T",
+                                  "fill": "$text-primary",
+                                  "content": "filter by server",
+                                  "fontFamily": "$font-body",
+                                  "fontSize": 11,
+                                  "fontWeight": "normal"
+                                },
+                                {
+                                  "type": "icon",
+                                  "id": "jEMnI",
+                                  "name": "Caret",
+                                  "width": 10,
+                                  "height": 10,
+                                  "icon": "chevron-down",
+                                  "library": "lucide",
+                                  "fill": "$text-dim"
+                                }
+                              ]
+                            }
+                          ]
                         }
                       ]
                     },
@@ -50521,7 +51027,7 @@
                       "type": "frame",
                       "id": "h3L3vG",
                       "name": "Spacer",
-                      "width": "fill_container",
+                      "width": 481,
                       "height": 1
                     },
                     {
@@ -50558,7 +51064,7 @@
                     {
                       "type": "frame",
                       "id": "MZdkO",
-                      "x": 276,
+                      "x": 272,
                       "y": 116,
                       "name": "Step · clara_review",
                       "width": 800,
@@ -50748,7 +51254,7 @@
                     {
                       "type": "frame",
                       "id": "T6rsfA",
-                      "x": 276,
+                      "x": 272,
                       "y": 8,
                       "name": "Turn 1 Collapsed",
                       "width": 800,
@@ -50798,7 +51304,7 @@
                     {
                       "type": "frame",
                       "id": "E5PId",
-                      "x": 276,
+                      "x": 272,
                       "y": 43,
                       "name": "Turn 2 Header · Selected",
                       "width": 800,
@@ -50848,7 +51354,7 @@
                     {
                       "type": "text",
                       "id": "jphut",
-                      "x": 276,
+                      "x": 272,
                       "y": 78,
                       "name": "User Prompt",
                       "fill": "$text-primary",
@@ -51731,7 +52237,7 @@
               "type": "frame",
               "id": "s11ETe",
               "name": "Inspector",
-              "width": 40,
+              "width": 48,
               "height": "fill_container",
               "fill": "$bg-panel",
               "stroke": "$border-subtle",
@@ -51740,31 +52246,24 @@
               },
               "layout": "vertical",
               "gap": 14,
-              "padding": [
-                12,
-                0
-              ],
               "alignItems": "center",
               "children": [
                 {
                   "type": "frame",
-                  "id": "ubXjT",
-                  "name": "Tabs",
+                  "id": "bDxDS",
+                  "name": "Rail Head",
                   "width": "fill_container",
-                  "stroke": "$border-subtle",
-                  "strokeWidth": {
-                    "bottom": 1
-                  },
+                  "height": 48,
                   "justifyContent": "center",
                   "alignItems": "center",
                   "children": [
                     {
                       "type": "icon",
-                      "id": "mPBdS",
+                      "id": "f9aLm",
                       "name": "Expand",
                       "width": 13,
                       "height": 13,
-                      "icon": "panel-right-open",
+                      "icon": "chevrons-left",
                       "library": "lucide",
                       "fill": "$text-secondary"
                     }
@@ -51772,61 +52271,74 @@
                 },
                 {
                   "type": "frame",
-                  "id": "yNiYZ",
-                  "name": "Mini Stat",
+                  "id": "diAH2",
+                  "name": "Rail Stats",
+                  "width": "fill_container",
                   "layout": "vertical",
-                  "gap": 3,
+                  "gap": 14,
+                  "padding": [
+                    20,
+                    0
+                  ],
                   "alignItems": "center",
                   "children": [
                     {
-                      "type": "icon",
-                      "id": "Q7hlKk",
-                      "name": "I",
-                      "width": 12,
-                      "height": 12,
-                      "icon": "activity",
-                      "library": "lucide",
-                      "fill": "$text-dim"
+                      "type": "frame",
+                      "id": "GbcY7",
+                      "name": "Mini TURNS",
+                      "gap": 3,
+                      "alignItems": "center",
+                      "children": [
+                        {
+                          "type": "icon",
+                          "id": "h04qD",
+                          "name": "I",
+                          "width": 10,
+                          "height": 10,
+                          "icon": "activity",
+                          "library": "lucide",
+                          "fill": "$text-dim"
+                        },
+                        {
+                          "type": "text",
+                          "id": "mcxPy",
+                          "name": "C",
+                          "fill": "$text-dim",
+                          "content": "3",
+                          "fontFamily": "$font-mono",
+                          "fontSize": 9.5,
+                          "fontWeight": "normal"
+                        }
+                      ]
                     },
                     {
-                      "type": "text",
-                      "id": "Fnc5c",
-                      "name": "C",
-                      "fill": "$text-dim",
-                      "content": "3",
-                      "fontFamily": "$font-mono",
-                      "fontSize": 9,
-                      "fontWeight": "normal"
-                    }
-                  ]
-                },
-                {
-                  "type": "frame",
-                  "id": "gX668",
-                  "name": "Mini Stat",
-                  "layout": "vertical",
-                  "gap": 3,
-                  "alignItems": "center",
-                  "children": [
-                    {
-                      "type": "icon",
-                      "id": "BIPql",
-                      "name": "I",
-                      "width": 12,
-                      "height": 12,
-                      "icon": "file-text",
-                      "library": "lucide",
-                      "fill": "$text-dim"
-                    },
-                    {
-                      "type": "text",
-                      "id": "PtBSZ",
-                      "name": "C",
-                      "fill": "$text-dim",
-                      "content": "2",
-                      "fontFamily": "$font-mono",
-                      "fontSize": 9,
-                      "fontWeight": "normal"
+                      "type": "frame",
+                      "id": "bKbbk",
+                      "name": "Mini FILES",
+                      "gap": 3,
+                      "alignItems": "center",
+                      "children": [
+                        {
+                          "type": "icon",
+                          "id": "famMU",
+                          "name": "I",
+                          "width": 10,
+                          "height": 10,
+                          "icon": "file-text",
+                          "library": "lucide",
+                          "fill": "$text-dim"
+                        },
+                        {
+                          "type": "text",
+                          "id": "C1WzPf",
+                          "name": "C",
+                          "fill": "$text-dim",
+                          "content": "2",
+                          "fontFamily": "$font-mono",
+                          "fontSize": 9.5,
+                          "fontWeight": "normal"
+                        }
+                      ]
                     }
                   ]
                 }
@@ -54385,7 +54897,7 @@
                       "layout": "vertical",
                       "gap": 6,
                       "padding": [
-                        12,
+                        17,
                         4,
                         0,
                         4
@@ -54429,7 +54941,7 @@
                       "layout": "vertical",
                       "gap": 6,
                       "padding": [
-                        12,
+                        17,
                         4,
                         0,
                         4
@@ -59537,7 +60049,7 @@
                       "layout": "vertical",
                       "gap": 6,
                       "padding": [
-                        12,
+                        17,
                         4,
                         0,
                         4
@@ -59581,7 +60093,7 @@
                       "layout": "vertical",
                       "gap": 6,
                       "padding": [
-                        12,
+                        17,
                         4,
                         0,
                         4
@@ -59665,7 +60177,7 @@
                         {
                           "type": "frame",
                           "id": "Cr5ed",
-                          "name": "Turn #1 · Expanded",
+                          "name": "Turn #2 · Expanded",
                           "width": "fill_container",
                           "fill": "$accent-soft",
                           "cornerRadius": 3,
@@ -59694,7 +60206,7 @@
                                   "id": "ViRVp",
                                   "name": "Seq",
                                   "fill": "$accent",
-                                  "content": "#1",
+                                  "content": "#2",
                                   "fontFamily": "$font-mono",
                                   "fontSize": 9.5,
                                   "fontWeight": "700"
@@ -59790,7 +60302,7 @@
                                   "id": "LBUhC",
                                   "name": "V",
                                   "fill": "$text-secondary",
-                                  "content": "tn_01J9X4KM",
+                                  "content": "tn_01J9X5QR",
                                   "fontFamily": "$font-mono",
                                   "fontSize": 10,
                                   "fontWeight": "normal"
@@ -60476,6 +60988,69 @@
                                   "fill": "$text-dim"
                                 }
                               ]
+                            }
+                          ]
+                        },
+                        {
+                          "type": "frame",
+                          "id": "L7HbJ",
+                          "name": "Turn #1 · Collapsed",
+                          "width": "fill_container",
+                          "fill": "$bg-elevated",
+                          "cornerRadius": 3,
+                          "gap": 8,
+                          "padding": [
+                            9,
+                            10
+                          ],
+                          "alignItems": "center",
+                          "children": [
+                            {
+                              "type": "text",
+                              "id": "m29G00",
+                              "name": "Seq",
+                              "fill": "$text-secondary",
+                              "content": "#1",
+                              "fontFamily": "$font-mono",
+                              "fontSize": 9.5,
+                              "fontWeight": "700"
+                            },
+                            {
+                              "type": "text",
+                              "id": "q0PhWt",
+                              "name": "Prompt",
+                              "fill": "$text-primary",
+                              "content": "把对账模块的存储引擎改为 Post…",
+                              "fontFamily": "$font-body",
+                              "fontSize": 10,
+                              "fontWeight": "normal"
+                            },
+                            {
+                              "type": "frame",
+                              "id": "Pc7c0",
+                              "name": "S",
+                              "width": "fill_container",
+                              "height": 1
+                            },
+                            {
+                              "type": "text",
+                              "id": "d6ITv6",
+                              "name": "G",
+                              "fill": "$ok",
+                              "content": "✓",
+                              "fontFamily": "$font-mono",
+                              "fontSize": 10,
+                              "fontWeight": "normal"
+                            },
+                            {
+                              "type": "text",
+                              "id": "X2nhl",
+                              "name": "D",
+                              "fill": "$text-dim",
+                              "content": "42.1s",
+                              "fontFamily": "$font-mono",
+                              "fontSize": 9.5,
+                              "fontWeight": "normal"
                             }
                           ]
                         }
@@ -63308,7 +63883,7 @@
                       "layout": "vertical",
                       "gap": 6,
                       "padding": [
-                        12,
+                        17,
                         4,
                         0,
                         4
@@ -63352,7 +63927,7 @@
                       "layout": "vertical",
                       "gap": 6,
                       "padding": [
-                        12,
+                        17,
                         4,
                         0,
                         4
@@ -65419,6 +65994,16 @@
           ]
         }
       ]
+    },
+    {
+      "type": "note",
+      "id": "gAviE",
+      "x": 3040,
+      "y": 3971,
+      "name": "Spec · 复制轻提示",
+      "width": 440,
+      "height": 0,
+      "content": "复制轻提示（全局 toast）规格\n- 位置：窗口右下角浮层，距右、下边各 20。\n- 形态：底色 $bg-elevated，描边 $border-strong，圆角 radius-ctl(10)，内边距 [10,14]，外投影。\n- 内容：✓（$accent）+ 文字 12px $text-primary，例：copied。\n- 节奏：150ms 淡入并上移 4px，停留 1600ms，150ms 淡出。\n- 触发：Copy session_id、workdir chip 等一切复制操作共用。\n- 皮肤：颜色全取变量，terminal / phantom / paper 自动联动。"
     }
   ],
   "themes": {

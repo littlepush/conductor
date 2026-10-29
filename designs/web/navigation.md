@@ -45,7 +45,7 @@ S2 与 S3 顶栏同一规格（高 50、bg-panel + 下边线）：Logo 组（`C 
 
 | 控件 | 去向 · 结果 |
 | --- | --- |
-| workdir chip | 动作：复制路径 |
+| workdir chip | 动作：复制路径（复制成功出全局轻提示，见「其他」表） |
 | server tag | 状态：当前会话所属服务器的只读标识（没有切换含义；切换在侧栏分组树或 S3.1） |
 | template chip | 页面：S3.3 载入该模板 |
 | 右侧状态文 | 状态：session_id 短格式（前缀 + 8 位，如 `cs_01J9X4KM`）+ 在途 turn 实时状态（WAITING HUMAN / RUNNING 走时 / COMPLETED · 耗时 / FAILED）；不展示 turn_id（⋯ 菜单有 Copy session_id，URL hash 也带 session_id） |
@@ -61,9 +61,9 @@ S2 与 S3 顶栏同一规格（高 50、bg-panel + 下边线）：Logo 组（`C 
 | artifact 行 ⬇ | 弹层：文件查看右抽屉（GET …/artifacts/{name}，步骤间数据缓存，不是附件），演示见 S2.6 |
 | 人工请求横幅选项 | 动作：POST …/human-input {choice, text?} |
 | 右侧面板 TURN / FILES 页签 | 状态：切换右侧内容。TURN 页签 = 手风琴 turn 列表（见下两行）；FILES 页签 = **整个会话**的 files 变更汇总（tool_call targets 聚合，不按 turn 归属），演示见 S2.2 |
-| 右侧面板 » | 状态：面板收起为边条 |
+| 右侧面板 » | 状态：面板收起为 48 宽窄轨，与左栏窄轨对称：顶部居中 « 图标展开，紧跟行头下方两组图标 + 计数（turn 数 / file 数，间距 14），演示见 S2.5 |
 | turn 折叠行 ▸ / ▾（多 turn 时） | 动作：点击 = 选中该 turn（右栏随之切换其详情）+ 折叠/展开；默认选中最新 turn；选中态 accent-soft 底色 + accent 左边线高亮（演示见 S2.5 的 TURN #2）。不随左侧滚动联动——滚不到触发位置的 turn 也能点选查看 |
-| 右栏 turn 列表（TURN 页签，手风琴） | 状态：**无计数标题**，列表直接从第一行 turn 开始；会话全部 turn 一行一个（`#n` + 该 turn input 的前 n 字符单行截断 + 状态标识 + 耗时）；动作：点击 turn 行 = 展开该 turn（**同时只展开一个**，手风琴形态），左侧时间线定位到对应 turn 组并高亮；默认展开最新 turn；展开块 accent-soft 底 + accent 左边线，块内行头 / info / JOBS / ARTIFACTS 同一左缘对齐 |
+| 右栏 turn 列表（TURN 页签，手风琴） | 状态：**无计数标题**，列表**最新在上（倒序，#n 最新排第一）**；会话全部 turn 一行一个；收起行：底 `bg-elevated`、圆角 3、序号 `#n` 用 `text-secondary` 加粗、prompt 截断用 `text-primary`、右侧状态符号 + 耗时；动作：点击 turn 行 = 展开该 turn（**同时只展开一个**，手风琴形态），左侧时间线定位到对应 turn 组并高亮；默认展开最新 turn；展开块 accent-soft 底 + accent 左边线，块内行头 / info / JOBS / ARTIFACTS 同一左缘对齐 |
 | TURN 页签展开块 | 展开 turn 的行头之下 = 该 turn 的 info（状态芯片置顶，页签即区块标题，内容区不再重复 TURN 标题；字段 / tokens 用量）→ JOBS · n（**该展开 turn** 的 job 列表，点击定位到时间线对应 job 卡）→ ARTIFACTS · n（该 turn 的产物行）；全部区块描述展开的这个 turn，不展示全局信息 |
 | job / artifact 行 | 弹层：详情预览 |
 
@@ -99,6 +99,7 @@ S2 与 S3 顶栏同一规格（高 50、bg-panel + 下边线）：Logo 组（`C 
 | 控件 | 去向 · 结果 |
 | --- | --- |
 | CONNECT | 动作：切换当前服务器 |
+| ALL ACTIVE TURNS 行右侧 filter chip | 状态：按服务器过滤在途 turn；收起 = chip 按钮（漏斗图标 + `filter by server` + 下箭头，底 `bg-inset` 圆角 3），左侧 `cross-server aggregate` 为 9.5px 灰色说明文；展开 = 下拉单选（all servers 选中高亮 / 各服务器，offline 置灰），两态见 S3.1 / S3.1.2 |
 | ✎ / 🗑 | 弹层：编辑载入右栏表单 / 删除确认 |
 | + ADD SERVER | 面板：展开右侧新增面板浮层（absolute + 遮罩，不挤压列表；空表单；auth 默认 NONE + token 禁用），× 关闭，见 S3.1.1 |
 | server 卡 ⚡ / ✎ / 🗑 | 弹层：⚡ test 探活；✎ 同一面板预填为 EDIT 态（S3.1.2，只编辑不删除，SAVE 满宽表单提交）；🗑 行内危险确认（删除唯一入口）。面板 = 右侧滑出浮层（absolute + 遮罩，贴页面右缘全高） |
@@ -136,5 +137,6 @@ S2 与 S3 顶栏同一规格（高 50、bg-panel + 下边线）：Logo 组（`C 
 | 位置 | 控件 | 去向 · 结果 |
 | --- | --- | --- |
 | S2 消息区 | turn 折叠行 ▸ / ▾ | 状态：折叠 = TURN #n + status + jobs 数 + duration + prompt_summary 单行卡；展开显示该 turn 完整事件流，演示见 S2.5。动作：点击 = 选中该 turn（右栏随之切换）+ 折叠/展开，默认选中最新 turn，选中态高亮 |
+| 全局 | 复制操作（Copy session_id、workdir chip 等） | 动作：右下角浮层轻提示 `copied`（✓ accent + 文字 12px；底色 `bg-elevated` + 描边 `border-strong`，圆角 radius-ctl；淡入 150ms 上移 4px，停留 1600ms，淡出 150ms；颜色全取变量随三皮肤联动），出现位置示意见 S2.2 |
 | S2 消息区 | 文件路径链接（tool_call / FILES 行） | 弹层：文件查看顶层右抽屉（全高、720 宽、Explorer + 内容区、语法高亮、md = PREVIEW/SOURCE、code = SOURCE/DIFF、只读；workdir 文件浏览已实现：列目录 GET …/fs?path=…、读内容 GET …/fs/content?path=…，见 podium api.md §13），演示见 S2.6 / S2.8 |
 | S3.4 | providers 表 | 页面：字段 = GET /api/providers（ok / collected_at）+ metadata 信封（agent.name + version、models / agents / skills / commands / thought 计数、error.code）；没有 AUTH 列；REFRESH 带 refresh=true |
