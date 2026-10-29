@@ -3231,68 +3231,8 @@
                       "children": [
                         {
                           "type": "frame",
-                          "id": "EsXJF",
-                          "name": "Turn #1",
-                          "width": "fill_container",
-                          "fill": "$bg-inset",
-                          "cornerRadius": 3,
-                          "stroke": "$border-subtle",
-                          "strokeWidth": 1,
-                          "gap": 7,
-                          "padding": [
-                            6,
-                            8
-                          ],
-                          "alignItems": "center",
-                          "children": [
-                            {
-                              "type": "text",
-                              "id": "hNAqA",
-                              "name": "Seq",
-                              "fill": "$text-dim",
-                              "content": "#1",
-                              "fontFamily": "$font-mono",
-                              "fontSize": 9.5,
-                              "fontWeight": "normal"
-                            },
-                            {
-                              "type": "text",
-                              "id": "rBIk3",
-                              "name": "Prompt",
-                              "fill": "$text-primary",
-                              "textGrowth": "fixed-width",
-                              "width": "fill_container",
-                              "content": "把对账模块存储引擎改为 PostgreSQL…",
-                              "fontFamily": "$font-body",
-                              "fontSize": 10,
-                              "fontWeight": "normal"
-                            },
-                            {
-                              "type": "text",
-                              "id": "a2Ev8d",
-                              "name": "G",
-                              "fill": "$ok",
-                              "content": "✓",
-                              "fontFamily": "$font-mono",
-                              "fontSize": 10,
-                              "fontWeight": "normal"
-                            },
-                            {
-                              "type": "text",
-                              "id": "EIoNS",
-                              "name": "D",
-                              "fill": "$text-dim",
-                              "content": "42.1s",
-                              "fontFamily": "$font-mono",
-                              "fontSize": 9.5,
-                              "fontWeight": "normal"
-                            }
-                          ]
-                        },
-                        {
-                          "type": "frame",
                           "id": "qgYmP",
-                          "name": "Turn #2 · Expanded",
+                          "name": "Turn #1 · Expanded",
                           "width": "fill_container",
                           "fill": "$accent-soft",
                           "cornerRadius": 3,
@@ -3321,7 +3261,7 @@
                                   "id": "ptx9x",
                                   "name": "Seq",
                                   "fill": "$accent",
-                                  "content": "#2",
+                                  "content": "#1",
                                   "fontFamily": "$font-mono",
                                   "fontSize": 9.5,
                                   "fontWeight": "700"
@@ -19046,68 +18986,8 @@
                       "children": [
                         {
                           "type": "frame",
-                          "id": "ueTYu",
-                          "name": "Turn #1",
-                          "width": "fill_container",
-                          "fill": "$bg-inset",
-                          "cornerRadius": 3,
-                          "stroke": "$border-subtle",
-                          "strokeWidth": 1,
-                          "gap": 7,
-                          "padding": [
-                            6,
-                            8
-                          ],
-                          "alignItems": "center",
-                          "children": [
-                            {
-                              "type": "text",
-                              "id": "O1ZnV",
-                              "name": "Seq",
-                              "fill": "$text-dim",
-                              "content": "#1",
-                              "fontFamily": "$font-mono",
-                              "fontSize": 9.5,
-                              "fontWeight": "normal"
-                            },
-                            {
-                              "type": "text",
-                              "id": "ozdLM",
-                              "name": "Prompt",
-                              "fill": "$text-primary",
-                              "textGrowth": "fixed-width",
-                              "width": "fill_container",
-                              "content": "把对账模块存储引擎改为 PostgreSQL…",
-                              "fontFamily": "$font-body",
-                              "fontSize": 10,
-                              "fontWeight": "normal"
-                            },
-                            {
-                              "type": "text",
-                              "id": "ZeK2g",
-                              "name": "G",
-                              "fill": "$ok",
-                              "content": "✓",
-                              "fontFamily": "$font-mono",
-                              "fontSize": 10,
-                              "fontWeight": "normal"
-                            },
-                            {
-                              "type": "text",
-                              "id": "bwKAH",
-                              "name": "D",
-                              "fill": "$text-dim",
-                              "content": "42.1s",
-                              "fontFamily": "$font-mono",
-                              "fontSize": 9.5,
-                              "fontWeight": "normal"
-                            }
-                          ]
-                        },
-                        {
-                          "type": "frame",
                           "id": "K8Fs0T",
-                          "name": "Turn #2 · Expanded",
+                          "name": "Turn #1 · Expanded",
                           "width": "fill_container",
                           "fill": "$accent-soft",
                           "cornerRadius": 3,
@@ -19136,7 +19016,7 @@
                                   "id": "nJeIX",
                                   "name": "Seq",
                                   "fill": "$accent",
-                                  "content": "#2",
+                                  "content": "#1",
                                   "fontFamily": "$font-mono",
                                   "fontSize": 9.5,
                                   "fontWeight": "700"
@@ -25344,68 +25224,8 @@
                       "children": [
                         {
                           "type": "frame",
-                          "id": "F824j",
-                          "name": "Turn #1",
-                          "width": "fill_container",
-                          "fill": "$bg-inset",
-                          "cornerRadius": 3,
-                          "stroke": "$border-subtle",
-                          "strokeWidth": 1,
-                          "gap": 7,
-                          "padding": [
-                            6,
-                            8
-                          ],
-                          "alignItems": "center",
-                          "children": [
-                            {
-                              "type": "text",
-                              "id": "UZwRx",
-                              "name": "Seq",
-                              "fill": "$text-dim",
-                              "content": "#1",
-                              "fontFamily": "$font-mono",
-                              "fontSize": 9.5,
-                              "fontWeight": "normal"
-                            },
-                            {
-                              "type": "text",
-                              "id": "vrN4V",
-                              "name": "Prompt",
-                              "fill": "$text-primary",
-                              "textGrowth": "fixed-width",
-                              "width": "fill_container",
-                              "content": "把对账模块存储引擎改为 PostgreSQL…",
-                              "fontFamily": "$font-body",
-                              "fontSize": 10,
-                              "fontWeight": "normal"
-                            },
-                            {
-                              "type": "text",
-                              "id": "r05AmY",
-                              "name": "G",
-                              "fill": "$ok",
-                              "content": "✓",
-                              "fontFamily": "$font-mono",
-                              "fontSize": 10,
-                              "fontWeight": "normal"
-                            },
-                            {
-                              "type": "text",
-                              "id": "LsOWO",
-                              "name": "D",
-                              "fill": "$text-dim",
-                              "content": "42.1s",
-                              "fontFamily": "$font-mono",
-                              "fontSize": 9.5,
-                              "fontWeight": "normal"
-                            }
-                          ]
-                        },
-                        {
-                          "type": "frame",
                           "id": "xaamM",
-                          "name": "Turn #2 · Expanded",
+                          "name": "Turn #1 · Expanded",
                           "width": "fill_container",
                           "fill": "$accent-soft",
                           "cornerRadius": 3,
@@ -25434,7 +25254,7 @@
                                   "id": "aB0o8",
                                   "name": "Seq",
                                   "fill": "$accent",
-                                  "content": "#2",
+                                  "content": "#1",
                                   "fontFamily": "$font-mono",
                                   "fontSize": 9.5,
                                   "fontWeight": "700"
@@ -25466,7 +25286,7 @@
                                   "id": "B8qEV",
                                   "name": "D",
                                   "fill": "$text-dim",
-                                  "content": "21.3s",
+                                  "content": "01:53",
                                   "fontFamily": "$font-mono",
                                   "fontSize": 9.5,
                                   "fontWeight": "normal"
@@ -59844,68 +59664,8 @@
                       "children": [
                         {
                           "type": "frame",
-                          "id": "c3Qx6",
-                          "name": "Turn #1",
-                          "width": "fill_container",
-                          "fill": "$bg-inset",
-                          "cornerRadius": 3,
-                          "stroke": "$border-subtle",
-                          "strokeWidth": 1,
-                          "gap": 7,
-                          "padding": [
-                            6,
-                            8
-                          ],
-                          "alignItems": "center",
-                          "children": [
-                            {
-                              "type": "text",
-                              "id": "sQMS8",
-                              "name": "Seq",
-                              "fill": "$text-dim",
-                              "content": "#1",
-                              "fontFamily": "$font-mono",
-                              "fontSize": 9.5,
-                              "fontWeight": "normal"
-                            },
-                            {
-                              "type": "text",
-                              "id": "lXlk2",
-                              "name": "Prompt",
-                              "fill": "$text-primary",
-                              "textGrowth": "fixed-width",
-                              "width": "fill_container",
-                              "content": "把对账模块存储引擎改为 PostgreSQL…",
-                              "fontFamily": "$font-body",
-                              "fontSize": 10,
-                              "fontWeight": "normal"
-                            },
-                            {
-                              "type": "text",
-                              "id": "nLIX3",
-                              "name": "G",
-                              "fill": "$ok",
-                              "content": "✓",
-                              "fontFamily": "$font-mono",
-                              "fontSize": 10,
-                              "fontWeight": "normal"
-                            },
-                            {
-                              "type": "text",
-                              "id": "VPXYc",
-                              "name": "D",
-                              "fill": "$text-dim",
-                              "content": "42.1s",
-                              "fontFamily": "$font-mono",
-                              "fontSize": 9.5,
-                              "fontWeight": "normal"
-                            }
-                          ]
-                        },
-                        {
-                          "type": "frame",
                           "id": "Cr5ed",
-                          "name": "Turn #2 · Expanded",
+                          "name": "Turn #1 · Expanded",
                           "width": "fill_container",
                           "fill": "$accent-soft",
                           "cornerRadius": 3,
@@ -59934,7 +59694,7 @@
                                   "id": "ViRVp",
                                   "name": "Seq",
                                   "fill": "$accent",
-                                  "content": "#2",
+                                  "content": "#1",
                                   "fontFamily": "$font-mono",
                                   "fontSize": 9.5,
                                   "fontWeight": "700"
