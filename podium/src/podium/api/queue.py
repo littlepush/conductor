@@ -1,14 +1,17 @@
-"""排队队列接口（设计文档 §4.9，嵌套于 session → queue 层级）。
+"""The queue endpoints (design doc §4.9, nested under the session -> queue hierarchy).
 
-- GET /api/sessions/{sid}/queue：队列查询（FIFO 队首在前，全量返回、
-  无分页——本地单用户前提，队列长度受输入频率自然约束）；
-- POST /api/sessions/{sid}/queue/{queue_id}/run：立刻执行（空闲直接发布；
-  忙时抢占——取消当前 turn，选中项在其终态后优先出队）；
-- DELETE /api/sessions/{sid}/queue/{queue_id}：撤销（204；已出队 / 查无
-  → 404；历史中不留任何记录）。
+- GET /api/sessions/{sid}/queue: the queue query (FIFO, head first, returned in
+  full, no pagination — a local single-user premise keeps the queue length
+  naturally bounded by the input rate);
+- POST /api/sessions/{sid}/queue/{queue_id}/run: run now (publish directly when
+  idle; preempt when busy — cancel the current turn, and the selected item is
+  dequeued first after that turn reaches a terminal state);
+- DELETE /api/sessions/{sid}/queue/{queue_id}: withdraw (204; already dequeued /
+  not found -> 404; nothing is left in the history).
 
-修改排队任务不提供接口——约定前端模式为「撤销 → 回填输入框 → 编辑 →
-重新发布」（GET 列表的 item 含完整 prompt 块，为用户原始输入）。
+There is no endpoint for editing a queued task — the agreed frontend pattern is
+"withdraw -> refill the input box -> edit -> publish again" (the item of the
+GET list carries the full prompt blocks, which is the user's original input).
 """
 
 from __future__ import annotations
@@ -21,10 +24,11 @@ from podium.serializers import queued_task_to_api
 
 
 async def list_queue(request: web.Request) -> web.Response:
-    """GET /api/sessions/{sid}/queue：队列查询（FIFO 顺序，全量、无分页）。
+    """GET /api/sessions/{sid}/queue: the queue query (FIFO order, in full, no pagination).
 
-    item 含完整 prompt 块（前端回填输入框的数据源）与 preferred（该项是否
-    被立刻执行选中——QueueManager 内存态在此合并）。
+    The item carries the full prompt blocks (the data source for the frontend
+    refilling the input box) and preferred (whether this item is selected by
+    run now — the QueueManager memory state is merged in here).
     """
     session_id = request.match_info["session_id"]
     store = request.app[KEY_STORE]
@@ -42,16 +46,18 @@ async def list_queue(request: web.Request) -> web.Response:
 
 
 async def run_queued(request: web.Request) -> web.Response:
-    """POST /api/sessions/{sid}/queue/{queue_id}/run：立刻执行（§4.5 抢占语义）。
+    """POST /api/sessions/{sid}/queue/{queue_id}/run: run now (§4.5 preempt semantics).
 
-    响应三形态（均 202）：
-    - 空闲直接发布成功：{"queue_id", "turn_id", "status": "pending"}；
-    - 忙时抢占：{"queue_id", "status": "preempting", "preempting_turn_id"}
-      （排队行保留到真正出队，期间仍可撤销；连续 run 后点优先）；
-    - 空闲发布失败（turn 已按 dequeue_failed 收尾）：{"queue_id", "turn_id",
-      "status": "failed"}——如实告知失败，客户端按 turn 详情展示失败原因，
-      不当作 pending 透传。
-    排队行查无或不属于该会话 → 404 not_found。
+    Three response shapes (all 202):
+    - published directly when idle: {"queue_id", "turn_id", "status": "pending"};
+    - preempting when busy: {"queue_id", "status": "preempting", "preempting_turn_id"}
+      (the queued row stays until it is actually dequeued and can still be
+      withdrawn meanwhile; consecutive run calls make the latest one preferred);
+    - the idle publish failed (the turn already closed as dequeue_failed):
+      {"queue_id", "turn_id", "status": "failed"} — the failure is reported
+      faithfully and the client shows the reason from the turn detail, instead
+      of passing it through as pending.
+    A queued row not found or not belonging to the session -> 404 not_found.
     """
     session_id = request.match_info["session_id"]
     queue_id = request.match_info["queue_id"]
@@ -68,10 +74,11 @@ async def run_queued(request: web.Request) -> web.Response:
 
 
 async def withdraw_queued(request: web.Request) -> web.Response:
-    """DELETE /api/sessions/{sid}/queue/{queue_id}：撤销 → 204；已出队 / 查无 → 404。
+    """DELETE /api/sessions/{sid}/queue/{queue_id}: withdraw -> 204; already dequeued / not found -> 404.
 
-    排队行从未产生 turn / 消息，撤销后历史中不留任何记录——支撑前端
-    「撤销 → 回填 → 编辑 → 重发」的修改模式。
+    A queued row never produced a turn / message, so nothing is left in the
+    history after a withdraw — backing the frontend edit pattern of "withdraw
+    -> refill -> edit -> republish".
     """
     session_id = request.match_info["session_id"]
     queue_id = request.match_info["queue_id"]
@@ -82,7 +89,7 @@ async def withdraw_queued(request: web.Request) -> web.Response:
 
 
 def register_routes(app: web.Application) -> None:
-    """挂排队队列路由（/api/sessions/{sid}/queue 层级）。"""
+    """Mount the queue routes (the /api/sessions/{sid}/queue hierarchy)."""
     app.router.add_get("/api/sessions/{session_id}/queue", list_queue)
     app.router.add_post("/api/sessions/{session_id}/queue/{queue_id}/run", run_queued)
     app.router.add_delete("/api/sessions/{session_id}/queue/{queue_id}", withdraw_queued)

@@ -1,8 +1,9 @@
-"""历史查询接口（设计文档 §5.2 api/history.py / §7.2 / §8.3）。
+"""The history endpoints (design doc §5.2 api/history.py / §7.2 / §8.3).
 
-归一化历史的出口：turn 消息、会话全量消息（跨 turn 按序）、工具调用
-（?include=raw 开关）、原始事件（?after_seq=&limit= 顺序翻页）。
-全部嵌套于 session → turn 层级，turn_id 归属校验不符 → 404。
+The exit of the normalized history: turn messages, the full session messages
+(in order across turns), tool calls (?include=raw switch), and raw events
+(?after_seq=&limit= sequential paging). Everything is nested under the
+session -> turn hierarchy; a turn_id ownership mismatch -> 404.
 """
 
 from __future__ import annotations
@@ -17,7 +18,7 @@ from podium.serializers import message_to_api, tool_call_to_api
 
 
 async def _owned_turn(store, session_id: str, turn_id: str) -> dict | None:
-    """归属校验：turn 存在且属于该会话（路径即归属断言，不符 → None → 404）。"""
+    """The ownership check: the turn exists and belongs to the session (the path is the ownership assertion; a mismatch -> None -> 404)."""
     row = await store.get_turn(turn_id)
     if row is None or row["session_id"] != session_id:
         return None
@@ -25,7 +26,7 @@ async def _owned_turn(store, session_id: str, turn_id: str) -> dict | None:
 
 
 async def get_turn_messages(request: web.Request) -> web.Response:
-    """GET .../messages：turn 历史（归一化消息；ended_at 为 null 表示未闭合；分页）。"""
+    """GET .../messages: the turn history (normalized messages; ended_at null means unclosed; paginated)."""
     session_id = request.match_info["session_id"]
     turn_id = request.match_info["turn_id"]
     store = request.app[KEY_STORE]
@@ -37,7 +38,7 @@ async def get_turn_messages(request: web.Request) -> web.Response:
 
 
 async def get_session_messages(request: web.Request) -> web.Response:
-    """GET /api/sessions/{sid}/messages：会话全量历史（跨 turn 按消息 id 排序；分页）。"""
+    """GET /api/sessions/{sid}/messages: the full session history (ordered by message id across turns; paginated)."""
     session_id = request.match_info["session_id"]
     store = request.app[KEY_STORE]
     if not await store.session_exists(session_id):
@@ -48,7 +49,7 @@ async def get_session_messages(request: web.Request) -> web.Response:
 
 
 async def get_turn_tool_calls(request: web.Request) -> web.Response:
-    """GET .../tool_calls：turn 的工具调用（?include=raw 才含 raw 字段，§8.1）。"""
+    """GET .../tool_calls: the tool calls of the turn (the raw field only with ?include=raw, §8.1)."""
     session_id = request.match_info["session_id"]
     turn_id = request.match_info["turn_id"]
     store = request.app[KEY_STORE]
@@ -62,7 +63,7 @@ async def get_turn_tool_calls(request: web.Request) -> web.Response:
 
 
 async def get_turn_events(request: web.Request) -> web.Response:
-    """GET .../events：turn 的原始事件（?after_seq=&limit= 顺序翻页，排障 / 联调）。"""
+    """GET .../events: the raw events of the turn (?after_seq=&limit= sequential paging; for troubleshooting / integration)."""
     session_id = request.match_info["session_id"]
     turn_id = request.match_info["turn_id"]
     store = request.app[KEY_STORE]

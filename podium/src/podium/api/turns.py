@@ -1,13 +1,12 @@
-"""turn 接口（设计文档 §8.3，嵌套于 session → turn 层级，评审决策 8-9）。
+"""The turn endpoints (design doc §8.3, nested under the session -> turn hierarchy, review decisions 8-9).
 
-- POST /api/sessions/{sid}/turns：追加 turn（缺省回退且缺省值固定不刷新，D6）；
-- GET /api/sessions/{sid}/turns：会话的 turn 列表（子资源读取，分页倒序）；
-- GET /api/sessions/{sid}/turns/{tid}：turn 详情（归属校验，不符 → 404）；
-- POST /api/sessions/{sid}/turns/{tid}/cancel：取消（命令优先 / SIGTERM 兜底）；
-- GET /api/sessions/{sid}/turns/{tid}/transitions：转移评估记录（W8，审计
-  只读，分页）；
-- messages / tool_calls / events 历史查询在 api/history.py（S3 起数据源 =
-  聚合器落库的归一化消息与工具调用快照）。
+- POST /api/sessions/{sid}/turns: append a turn (the default fallback, and the default values are fixed and not refreshed, D6);
+- GET /api/sessions/{sid}/turns: the session's turn list (a sub-resource read, paginated in reverse order);
+- GET /api/sessions/{sid}/turns/{tid}: the turn detail (the ownership check; a mismatch -> 404);
+- POST /api/sessions/{sid}/turns/{tid}/cancel: cancel (the command first / SIGTERM fallback);
+- GET /api/sessions/{sid}/turns/{tid}/transitions: the transition evaluation records (W8, audit read-only, paginated);
+- The messages / tool_calls / events history queries are in api/history.py (the data source since S3 =
+  the normalized messages landed by the aggregator and the tool call snapshots).
 """
 
 from __future__ import annotations
@@ -52,7 +51,7 @@ logger = logging.getLogger("podium.api.turns")
 
 
 async def _owned_turn(store, session_id: str, turn_id: str) -> dict | None:
-    """归属校验：turn 存在且属于该会话（路径即归属断言，不符 → None → 404）。"""
+    """The ownership check: the turn exists and belongs to the session (the path is the ownership assertion; a mismatch -> None -> 404)."""
     row = await store.get_turn(turn_id)
     if row is None or row["session_id"] != session_id:
         return None
@@ -60,7 +59,7 @@ async def _owned_turn(store, session_id: str, turn_id: str) -> dict | None:
 
 
 async def append_turn(request: web.Request) -> web.Response:
-    """POST /api/sessions/{sid}/turns：追加 turn（404 / 缺省回退；忙时入队）。"""
+    """POST /api/sessions/{sid}/turns: append a turn (404 / default fallback; enqueued when busy)."""
     session_id = request.match_info["session_id"]
     body = await parse_json_body(request)
     if body is None:
@@ -71,18 +70,18 @@ async def append_turn(request: web.Request) -> web.Response:
 
     store = request.app[KEY_STORE]
     turn_manager = request.app[KEY_TURN_MANAGER]
-    # 查无会话 → 404（优先于缺省解析；最终一致性仍由 publish 锁内校验兜底，D13）
+    # No such session -> 404 (taking precedence over the default resolution; the final consistency is still backstopped by the publish-lock validation, D13)
     session = await store.get_session(session_id)
     if session is None:
         return not_found(f"session 不存在：{session_id}")
-    # 缺省回退：provider / workdir 缺省取会话缺省值（显式传入仅覆盖本 turn，
-    # 缺省值固定不刷新——D6，会话行创建后不再改写）
+    # Default fallback: the provider / workdir defaults take the session defaults (an explicit value only overrides this turn,
+    # the default values are fixed and not refreshed — D6, not rewritten after the session row is created)
     provider = params["provider"] or session.get("default_provider")
     try:
-        # publish 锁内校验会话存在（SessionNotFound）——与 DELETE 互斥（D13）
+        # The publish-lock validation confirms the session exists (SessionNotFound) — mutually exclusive with DELETE (D13)
         if params["conductor_template"]:
-            # 编排发布（§4.5）：模板读取 + 步骤 provider 解析检查（先于
-            # workdir 校验，保证「缺少 provider 的步骤名」指名 400 优先）
+            # Orchestration publish (§4.5): template read + the step provider resolution check (running before
+            # the workdir validation, ensuring the "step missing a provider" 400 naming takes precedence)
             template_row = await store.get_template(params["conductor_template"])
             if template_row is None:
                 return not_found(f"模板不存在：{params['conductor_template']}")
@@ -93,9 +92,9 @@ async def append_turn(request: web.Request) -> web.Response:
         workdir, err = resolve_workdir(params["workdir"], session.get("default_workdir"))
         if err is not None:
             return err
-        # 统一发布入口（设计 §4.3）：空闲直接执行；忙（或队列非空）→ 入队。
-        # provider / workdir 的缺省回退与编排步骤 provider 检查保持在本层
-        # 预先完成（权威路径）；publish_or_enqueue 内的解析仅是防御性兜底。
+        # The unified publish entry (design §4.3): run directly when idle; enqueue when busy (or the queue is non-empty).
+        # The provider / workdir default fallback and the orchestration step provider check are completed
+        # upfront in this layer (the authoritative path); the resolution inside publish_or_enqueue is only a defensive fallback.
         result = await turn_manager.publish_or_enqueue(
             session_id=session_id,
             provider=provider,
@@ -114,21 +113,21 @@ async def append_turn(request: web.Request) -> web.Response:
     ) as exc:
         return bad_request(str(exc))
     except UploadNameConflict as exc:
-        # 会话目录内重名去重连续失败（目录异常，非请求本身的问题）
+        # The duplicate-name deduplication within the session directory keeps failing (an anomalous directory, not a problem of the request itself)
         return error_response(500, "internal", str(exc))
     except SessionNotFound:
         return not_found(f"session 不存在：{session_id}")
-    # 双形态响应（§4.9）：直接执行 → pending 形态（既有客户端兼容）；入队 → queued 形态
+    # The dual-shape response (§4.9): direct execution -> the pending shape (compatible with existing clients); enqueued -> the queued shape
     if isinstance(result, PublishEnqueued):
         return web.json_response({"status": "queued", "queue_id": result.queue_id}, status=202)
     return web.json_response({"turn_id": result.ctx.turn_id, "status": "pending"}, status=202)
 
 
 async def list_turns(request: web.Request) -> web.Response:
-    """GET /api/sessions/{sid}/turns：会话的 turn 列表（分页，创建时间倒序）。
+    """GET /api/sessions/{sid}/turns: the session's turn list (paginated, in reverse creation order).
 
-    过滤语义（§4.5）：?provider= 只匹配单一 turn（编排 turn 的 provider 为
-    NULL，不参与该过滤）；?mode=single|orchestrated 按模式过滤。
+    The filtering semantics (§4.5): ?provider= only matches single turns (the provider of an orchestration turn is
+    NULL and does not participate in that filter); ?mode=single|orchestrated filters by mode.
     """
     session_id = request.match_info["session_id"]
     store = request.app[KEY_STORE]
@@ -144,13 +143,14 @@ async def list_turns(request: web.Request) -> web.Response:
 
 
 async def get_turn(request: web.Request) -> web.Response:
-    """GET /api/sessions/{sid}/turns/{tid}：turn 详情（归属校验）。
+    """GET /api/sessions/{sid}/turns/{tid}: the turn detail (the ownership check).
 
-    C3 扩展（§4.5）：附 jobs（全部 job 行）与 deliverables（模板声明的交付
-    key 清单；单一 turn 为空列表）。
-    等待期间（§4.4）：turn 保持 running，另给 wait_kind 与 waiting_request
-    ——客户端据此判断「需要人工介入」（判据看 job 的等待类型，不是 turn
-    状态）。
+    The C3 extension (§4.5): attaches jobs (all job rows) and deliverables (the
+    delivery key list declared by the template; an empty list for a single
+    turn). During a wait (§4.4): the turn stays running, with wait_kind and
+    waiting_request given additionally — the client judges "human intervention
+    needed" from them (the criterion is the wait kind of the job, not the turn
+    state).
     """
     session_id = request.match_info["session_id"]
     turn_id = request.match_info["turn_id"]
@@ -174,9 +174,9 @@ async def get_turn(request: web.Request) -> web.Response:
 
 
 async def cancel_turn(request: web.Request) -> web.Response:
-    """POST /api/sessions/{sid}/turns/{tid}/cancel：取消在途 turn（§6.5）。
+    """POST /api/sessions/{sid}/turns/{tid}/cancel: cancel an in-flight turn (§6.5).
 
-    命令优先（活动连接），无连接 SIGTERM 兜底；终态 → 409 turn_not_cancellable。
+    The command first (an active connection), SIGTERM as the fallback without one; a terminal state -> 409 turn_not_cancellable.
     """
     session_id = request.match_info["session_id"]
     turn_id = request.match_info["turn_id"]
@@ -197,7 +197,7 @@ async def cancel_turn(request: web.Request) -> web.Response:
 
 
 async def list_jobs(request: web.Request) -> web.Response:
-    """GET /api/sessions/{sid}/turns/{tid}/jobs：turn 的 job 列表（seq 升序）。"""
+    """GET /api/sessions/{sid}/turns/{tid}/jobs: the job list of the turn (in ascending seq)."""
     session_id = request.match_info["session_id"]
     turn_id = request.match_info["turn_id"]
     store = request.app[KEY_STORE]
@@ -208,10 +208,11 @@ async def list_jobs(request: web.Request) -> web.Response:
 
 
 async def get_job(request: web.Request) -> web.Response:
-    """GET /api/sessions/{sid}/turns/{tid}/jobs/{job_id}：job 详情（归属校验）。
+    """GET /api/sessions/{sid}/turns/{tid}/jobs/{job_id}: the job detail (the ownership check).
 
-    ?include=prompt_history 才附加 prompt_history（纠正提示历史，默认不含，
-    与 tool_calls 的 ?include=raw 同先例）。
+    Only ?include=prompt_history attaches prompt_history (the correction hint
+    history, not included by default, same precedent as ?include=raw of
+    tool_calls).
     """
     session_id = request.match_info["session_id"]
     turn_id = request.match_info["turn_id"]
@@ -227,7 +228,7 @@ async def get_job(request: web.Request) -> web.Response:
 
 
 async def list_artifacts(request: web.Request) -> web.Response:
-    """GET /api/sessions/{sid}/turns/{tid}/artifacts：turn 的产物列表（按名排序）。"""
+    """GET /api/sessions/{sid}/turns/{tid}/artifacts: the artifact list of the turn (sorted by name)."""
     session_id = request.match_info["session_id"]
     turn_id = request.match_info["turn_id"]
     store = request.app[KEY_STORE]
@@ -238,7 +239,7 @@ async def list_artifacts(request: web.Request) -> web.Response:
 
 
 async def get_artifact(request: web.Request) -> web.Response:
-    """GET /api/sessions/{sid}/turns/{tid}/artifacts/{name}：单个产物（无则 404）。"""
+    """GET /api/sessions/{sid}/turns/{tid}/artifacts/{name}: a single artifact (404 when absent)."""
     session_id = request.match_info["session_id"]
     turn_id = request.match_info["turn_id"]
     name = request.match_info["name"]
@@ -252,11 +253,14 @@ async def get_artifact(request: web.Request) -> web.Response:
 
 
 async def list_transitions(request: web.Request) -> web.Response:
-    """GET /api/sessions/{sid}/turns/{tid}/transitions：转移评估记录（W8 / G8）。
+    """GET /api/sessions/{sid}/turns/{tid}/transitions: the transition evaluation records (W8 / G8).
 
-    数据来自 job_transitions 审计表（编排引擎每次转移评估写一行，含未命
-    中规则的逐条明细）；按 id 升序（= 评估顺序）分页返回，detail_json 解
-    析为对象。分流 / 并行场景下前端据此显示每条规则的命中与去向。
+    The data comes from the job_transitions audit table (the orchestration
+    engine writes one row per transition evaluation, including the per-rule
+    detail of non-hit rules); returned paginated in ascending id (= the
+    evaluation order), with detail_json parsed into an object. Under fan-out /
+    parallel scenarios, the frontend shows the hit and the target of every rule
+    from this.
     """
     session_id = request.match_info["session_id"]
     turn_id = request.match_info["turn_id"]
@@ -271,18 +275,22 @@ async def list_transitions(request: web.Request) -> web.Response:
 
 
 async def submit_human_input(request: web.Request) -> web.Response:
-    """POST /api/sessions/{sid}/turns/{tid}/human-input：人工应答（C5 §4.10 / 维度一）。
+    """POST /api/sessions/{sid}/turns/{tid}/human-input: the human answer (C5 §4.10 / dimension one).
 
-    端点按等待类型（jobs.wait_kind）分成两条处理路径：
+    The endpoint splits into two processing paths by the wait kind (jobs.wait_kind):
 
-    - `declared`（模板声明的人工步骤等待）：走现状路径——契约校验 + text
-      物化为 origin=human 消息 + job 写 completed + 唤醒等待器；
-    - `agent_question`（agent 请求暂停）：走透传路径——choice 必须属于该
-      请求的选项（校验 400）+ job 回写 running + 下发 action=answer 的
-      决定命令；不物化消息、不做契约校验、不参与转移判定。
+    - `declared` (the wait of a template-declared human step): the current
+      path — contract validation + text materialized as an origin=human message
+      + the job written completed + the waiter woken;
+    - `agent_question` (an agent-requested pause): the passthrough path —
+      choice must belong to the options of the request (400 on validation
+      failure) + the job written back to running + the action=answer decision
+      command delivered; no message materialization, no contract validation, no
+      participation in the transition decision.
 
-    两条路径各自有一个必填字段（declared 要 text、agent_question 要
-    choice），这里先做通用校验：两个都没有 → 400。
+    Each path has one required field (declared requires text, agent_question
+    requires choice); the generic validation runs first here: neither present
+    -> 400.
     """
     session_id = request.match_info["session_id"]
     turn_id = request.match_info["turn_id"]
@@ -305,7 +313,7 @@ async def submit_human_input(request: web.Request) -> web.Response:
     job = await store.get_waiting_human_job(turn_id)
     if job is None:
         return error_response(409, "not_waiting", "该 turn 没有等待中的人工确认节点")
-    # 等待类型（wait_kind）：老数据没有这个字段（NULL）时按 declared 处理
+    # The wait kind (wait_kind): old data without this field (NULL) is handled as declared
     wait_kind = job.get("wait_kind") or WAIT_KIND_DECLARED
     if wait_kind == WAIT_KIND_AGENT_QUESTION:
         return await _submit_agent_answer(request, store, turn_manager, job, body)
@@ -313,20 +321,22 @@ async def submit_human_input(request: web.Request) -> web.Response:
 
 
 def _has_content(value: object) -> bool:
-    """应答内容是否为非空字符串。"""
+    """Whether the answer content is a non-empty string."""
     return isinstance(value, str) and bool(value.strip())
 
 
 async def _submit_declared_human_input(
     request: web.Request, store, turn_manager, row: dict, job: dict, body: dict
 ) -> web.Response:
-    """declared 等待的提交（模板声明的人工步骤）：现状路径。
+    """The submit of a declared wait (a template-declared human step): the current path.
 
-    - text 必填非空；声明 marker 契约的步骤 verdict 必填且 ∈ 枚举（否则
-      400），未声明契约的步骤不允许提交 verdict；
-    - 提交成功：text 全文物化为归因于 human job 的消息（role=user /
-      origin=human），job completed（契约值 = verdict，无文本提取）；
-    - 无等待中的人工确认 → 409（重复 / 迟到提交）。
+    - text is required and non-empty; for a step declaring a marker contract,
+      verdict is required and ∈ the enum (otherwise 400); a step without a
+      declared contract does not allow submitting a verdict;
+    - on a successful submit: the full text is materialized as a message
+      attributed to the human job (role=user / origin=human), and the job is
+      completed (the contract value = verdict, no text extraction);
+    - no waiting human confirmation -> 409 (a duplicate / late submit).
     """
     session_id = request.match_info["session_id"]
     turn_id = request.match_info["turn_id"]
@@ -336,7 +346,7 @@ async def _submit_declared_human_input(
         return bad_request("text 必填且不能是空白")
     verdict = verdict.strip() if isinstance(verdict, str) else None
 
-    # 契约校验（§4.10.2）：verdict 直接取提交参数，无文本提取
+    # Contract validation (§4.10.2): verdict is taken directly from the submit parameters, no text extraction
     template_body = json.loads(row["template_json"]) if row.get("template_json") else {}
     step = (template_body.get("steps") or {}).get(job["step_id"]) or {}
     contract = step.get("output")
@@ -356,8 +366,8 @@ async def _submit_declared_human_input(
     now = now_ts()
     if not await store.complete_human_job(job["job_id"], output_json=output_json, finished_at=now):
         return error_response(409, "not_waiting", "该人工确认已提交")
-    # 人工输入物化（§4.10.3）：text 全文写入归因于 human job 的消息记录，
-    # 下游「上一步骤输出」/ final_response / artifact 统一从该记录取值
+    # The human input materialization (§4.10.3): the full text is written into the message record attributed to the human job;
+    # "previous step output" / final_response / artifact downstream uniformly take their values from this record
     await store.insert_message(
         turn_id=turn_id,
         session_id=session_id,
@@ -371,10 +381,10 @@ async def _submit_declared_human_input(
         job_id=job["job_id"],
     )
     payload = {"text": text, "verdict": verdict}
-    # T3 多在途：按 job 精确唤醒（并行双人工步骤同时等待时，各次提交
-    # 唤醒各自对应的那一个，不靠「turn 内唯一等待器」的歧义推断）
+    # T3 multiple in flight: wake precisely by job (when parallel double human steps wait at the same time, each submit
+    # wakes its own corresponding one, without the ambiguous inference of "the unique waiter within the turn")
     if not turn_manager.resolve_human_input(turn_id, payload, job_id=job["job_id"]):
-        # 无在途等待器（进程重启）：从已提交 job 接续流程
+        # No in-flight waiter (a process restart): continue the flow from the submitted job
         await turn_manager.resume_orchestrated_turn(turn_id, job["job_id"])
     return web.json_response({"job_id": job["job_id"], "status": "completed"}, status=202)
 
@@ -382,13 +392,16 @@ async def _submit_declared_human_input(
 async def _submit_agent_answer(
     request: web.Request, store, turn_manager, job: dict, body: dict
 ) -> web.Response:
-    """agent_question 等待的提交（agent 请求暂停）：透传路径。
+    """The submit of an agent_question wait (an agent-requested pause): the passthrough path.
 
-    - choice 必填，且必须属于该请求的选项（否则 400）；text 是可选补充；
-    - 提交成功：job 回写 running（等待解除）+ 下发 action=answer 的决定
-      命令，把答案送回正在等待的 agent；
-    - 不物化消息、不做契约校验、不参与转移判定——答案只给这个 agent；
-    - job 已不在等待（重复提交 / 已被取消）→ 409。
+    - choice is required and must belong to the options of the request
+      (otherwise 400); text is an optional supplement;
+    - on a successful submit: the job is written back to running (the wait
+      released) + the action=answer decision command is delivered, sending the
+      answer back to the waiting agent;
+    - no message materialization, no contract validation, no participation in
+      the transition decision — the answer only goes to this agent;
+    - the job is no longer waiting (a duplicate submit / already cancelled) -> 409.
     """
     turn_id = request.match_info["turn_id"]
     choice = body.get("choice")
@@ -404,12 +417,12 @@ async def _submit_agent_answer(
         return bad_request(f"choice 必须是该请求的选项之一：{options}")
     request_id = str(request_payload.get("request_id") or "")
 
-    # 在途上下文：决定命令要经它下发（没有它 = 这次等待已经失效）。
-    # T3 多在途：按 turn + job 精确归属（并行分支各自持有上下文）
+    # The in-flight context: the decision command is delivered through it (without it = this wait has already gone stale).
+    # T3 multiple in flight: precise attribution by turn + job (each parallel branch holds its own context)
     ctx = turn_manager.job_context(turn_id, job["job_id"])
     if ctx is None or ctx.job_id != job["job_id"]:
         return error_response(409, "not_waiting", "该 turn 没有在途的执行上下文，这次等待已失效")
-    # 落定：等待解除，job 回到运行中（状态守卫——并发提交只有一个生效）
+    # Land: the wait is released and the job goes back to running (a state guard — only one of concurrent submits takes effect)
     if not await store.resume_waiting_agent_job(job["job_id"]):
         return error_response(409, "not_waiting", "该人工请求已被处理")
     answer = {
@@ -428,13 +441,13 @@ async def _submit_agent_answer(
         if request and request.get("request_id") == request_id:
             request["delivered"] = True
     else:
-        # WS 断开：答案暂存在上下文里，baton 重连后补发
-        logger.warning("turn %s 的人工回答暂时送不出去（无活动连接），等重连后补发", turn_id)
+        # The WS is down: the answer is stored in the context and resent after baton reconnects
+        logger.warning("turn %s human answer cannot be delivered yet (no active connection), resending after reconnect", turn_id)
     return web.json_response({"job_id": job["job_id"], "status": "running"}, status=202)
 
 
 def _waiting_request_payload(job: dict) -> dict:
-    """job 行里等待中的人工请求原文（库里是 JSON 文本）。"""
+    """The original text of the waiting human request in the job row (JSON text in the database)."""
     raw = job.get("waiting_request_json")
     if not raw:
         return {}
@@ -446,7 +459,7 @@ def _waiting_request_payload(job: dict) -> dict:
 
 
 def register_routes(app: web.Application) -> None:
-    """挂 turn 路由（/api/turns 路径不存在——一切经 session 层级导航）。"""
+    """Mount the turn routes (the /api/turns path does not exist — everything is navigated through the session hierarchy)."""
     app.router.add_post("/api/sessions/{session_id}/turns", append_turn)
     app.router.add_get("/api/sessions/{session_id}/turns", list_turns)
     app.router.add_get("/api/sessions/{session_id}/turns/{turn_id}", get_turn)

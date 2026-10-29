@@ -1,16 +1,21 @@
-"""附件上传接口（W11）：POST /api/uploads。
+"""The attachment upload endpoint (W11): POST /api/uploads.
 
-multipart/form-data，一次可传多个文件（字段名不限，只看带文件名的部分）→
-201 ``{"items": [{"name", "size", "uri"}]}``。文件写入
-``$PODIUM_HOME/uploads/staging/<upload_id>/``（暂存区，发布前归属未定）；
-返回的 uri 即前端构造 resource_link 块的数据源，发布时经
-``uploads.UploadStore.claim`` 归属到会话目录并把块里的 uri 重写为最终路
-径（见 podium/uploads.py 与 api.md §15）。
+multipart/form-data, multiple files in one request (the field name does not
+matter; only parts carrying a file name count) -> 201
+``{"items": [{"name", "size", "uri"}]}``. Files are written to
+``$PODIUM_HOME/uploads/staging/<upload_id>/`` (the staging area; ownership
+undecided before publishing); the returned uri is the data source from which
+the frontend builds the resource_link blocks, and publishing attributes them
+to the session directory via ``uploads.UploadStore.claim`` while rewriting the
+uri in the blocks to the final path (see podium/uploads.py and api.md §15).
 
-- 单文件上限 50 MiB（超出 400 bad_request，消息指名文件；整个请求一起
-  拒绝，已写入的暂存文件一并清理——响应不带 uri，留下就是孤儿）；
-- 文件名只保留最后一段（去路径分隔符），重名追加短随机后缀；
-- 鉴权同对外 API（access_control 中间件统一处理，本模块不特殊对待）。
+- Single file cap 50 MiB (beyond it 400 bad_request naming the file; the whole
+  request is rejected together and the already written staging files are
+  cleaned up — the response carries no uri, leaving one would be an orphan);
+- The file name keeps only the last segment (path separators stripped); a
+  duplicate name gets a short random suffix appended;
+- Auth follows the public API policy (handled uniformly by the access_control
+  middleware; this module does not treat it specially).
 """
 
 from __future__ import annotations
@@ -37,21 +42,21 @@ logger = logging.getLogger("podium.api.uploads")
 
 
 class _BadFileName(Exception):
-    """文件名去掉路径后为空（转 400 bad_request）。"""
+    """The file name is empty after stripping the path (turned into 400 bad_request)."""
 
     def __init__(self, raw: str) -> None:
         self.raw = raw
 
 
 class _FileTooLarge(Exception):
-    """单文件超出 50 MiB 上限（转 400 bad_request）。"""
+    """A single file exceeds the 50 MiB cap (turned into 400 bad_request)."""
 
     def __init__(self, name: str) -> None:
         self.name = name
 
 
 async def create_upload(request: web.Request) -> web.Response:
-    """POST /api/uploads：multipart 多文件上传 → 暂存区（201）。"""
+    """POST /api/uploads: multipart multi-file upload -> the staging area (201)."""
     if request.content_type != "multipart/form-data":
         return bad_request("请求必须是 multipart/form-data（一次可传多个文件）")
     store = UploadStore(Path(request.app[KEY_CONFIG].home) / "uploads")
@@ -64,10 +69,11 @@ async def create_upload(request: web.Request) -> web.Response:
         async for part in reader:
             filename = getattr(part, "filename", None)
             if not filename:
-                continue  # 普通表单字段（无文件名）直接跳过
-            # 部分客户端（aiohttp 等）把文件名百分号编码后放进
-            # Content-Disposition，这里先解码再清洗；原始文件名（浏览器 /
-            # curl 直发）不含 %XX 序列时 unquote 原样返回
+                continue  # Ordinary form fields (no file name) are skipped directly
+            # Some clients (aiohttp etc.) percent-encode the file name into
+            # Content-Disposition; decode first, then sanitize. An original
+            # file name (straight from a browser / curl) containing no %XX
+            # sequence comes out of unquote unchanged
             name = sanitize_filename(unquote(filename))
             if not name:
                 raise _BadFileName(filename)
@@ -84,14 +90,16 @@ async def create_upload(request: web.Request) -> web.Response:
         shutil.rmtree(target_dir, ignore_errors=True)
         return bad_request(f"文件名不合法（去掉路径后为空）：{exc.raw!r}")
     except UploadNameConflict as exc:
-        # 暂存目录内重名去重连续失败（目录异常，非请求本身的问题）
+        # The duplicate-name deduplication within the staging directory keeps failing (an anomalous directory, not a problem of the request itself)
         shutil.rmtree(target_dir, ignore_errors=True)
         logger.error("%s", exc)
         return web.json_response({"error": {"code": "internal", "message": str(exc)}}, status=500)
     except Exception as exc:
-        # 解析期异常统一转 400：aiohttp 对畸形 boundary / 截断包体抛
-        # ValueError，其他未预见的类型同理按客户端请求 malformed 处理；
-        # 日志留痕（带异常类型），编程错误不会无声消失
+        # Parse-time exceptions uniformly become 400: aiohttp raises ValueError
+        # on a malformed boundary / a truncated body, and any other unforeseen
+        # type is likewise treated as a malformed client request; the log
+        # keeps a trace (with the exception type) so a programming error does
+        # not vanish silently
         shutil.rmtree(target_dir, ignore_errors=True)
         logger.warning("multipart 解析失败（%s）：%s", type(exc).__name__, exc)
         return bad_request(f"multipart 解析失败：{exc}")
@@ -101,7 +109,7 @@ async def create_upload(request: web.Request) -> web.Response:
 
 
 async def _save_part(part: web.BodyPartReader, path: Path) -> int:
-    """把分块流写入 path 并计数；超上限立即抛 _FileTooLarge（残留由调用方清理）。"""
+    """Write the chunked stream to path and count the bytes; raise _FileTooLarge immediately beyond the cap (the caller cleans up the leftover)."""
     size = 0
     with path.open("wb") as f:
         while True:
@@ -116,5 +124,5 @@ async def _save_part(part: web.BodyPartReader, path: Path) -> int:
 
 
 def register_routes(app: web.Application) -> None:
-    """挂上传路由（/api/uploads）。"""
+    """Mount the upload route (/api/uploads)."""
     app.router.add_post("/api/uploads", create_upload)

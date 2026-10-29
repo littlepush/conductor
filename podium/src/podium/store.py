@@ -1,13 +1,15 @@
-"""仓储层：七张表的读写（唯一碰 SQL 的模块，设计文档 §5.2）。
+"""The repository layer: reads and writes of the seven tables (the only module that touches SQL, design doc §5.2).
 
-覆盖内部通道与客户端 API 所需的全部读写：会话（含分页列表）、turn
-（行读写、分页）、消息（user prompt 落库 + 历史）、工具调用、事件
-（去重落库 + 翻页）、binding、启动恢复批量置态、会话级联硬删。
+Covers all reads and writes needed by the internal channels and the client
+APIs: sessions (including the paginated list), turns (row reads/writes,
+pagination), messages (the user prompt landing + history), tool calls, events
+(deduplicated writes + paging), bindings, the batch state marking of startup
+recovery, and the cascade hard deletion of a session.
 
-用法示例：
+Usage examples:
     store = Store(db.connection)
     await store.insert_turn(turn_id=..., session_id=..., provider=..., ...)
-    ok = await store.insert_event(event_id=..., ...)  # False = 重复（去重）
+    ok = await store.insert_event(event_id=..., ...)  # False = duplicate (deduplicated)
 """
 
 from __future__ import annotations
@@ -23,10 +25,10 @@ import aiosqlite
 from podium.conductor.human_request import WAIT_KIND_AGENT_QUESTION, WAIT_KIND_DECLARED
 from podium.textutil import text_content
 
-# turn 的非终态集合（启动恢复 D14 的扫描范围）
+# The non-terminal state set of turns (the scan range of the startup recovery D14)
 NONTERMINAL_STATUSES = ("pending", "running")
 
-# turn 表允许更新的列白名单（update_turn 的强约束，杜绝动态拼列引入未知列）
+# The updatable column whitelist of the turn table (the hard constraint of update_turn, ruling out unknown columns from dynamic column composition)
 TURN_UPDATABLE_COLUMNS = frozenset(
     {
         "status",
@@ -47,7 +49,7 @@ TURN_UPDATABLE_COLUMNS = frozenset(
     }
 )
 
-# job 表允许更新的列白名单（update_job 的强约束，同 update_turn）
+# The updatable column whitelist of the job table (the hard constraint of update_job, same as update_turn)
 JOB_UPDATABLE_COLUMNS = frozenset(
     {
         "status",
@@ -72,7 +74,7 @@ JOB_UPDATABLE_COLUMNS = frozenset(
 
 
 def _parse_iso_ts(value: str) -> datetime:
-    """解析 ISO 8601 时间戳（含 Z 后缀）为 aware datetime（TTL 判定用）。"""
+    """Parse an ISO 8601 timestamp (with the Z suffix) into an aware datetime (for TTL judgments)."""
     return datetime.fromisoformat(value.replace("Z", "+00:00"))
 
 
@@ -83,26 +85,26 @@ def _row_to_dict(row: aiosqlite.Row, cursor: aiosqlite.Cursor) -> dict[str, Any]
 
 
 class Store:
-    """SQL 读写集合：持有一个 aiosqlite 连接，全部方法为薄 SQL 封装。"""
+    """The SQL read/write collection: holds one aiosqlite connection; every method is a thin SQL wrapper."""
 
     def __init__(self, conn: aiosqlite.Connection) -> None:
         self._conn = conn
-        # 显式事务的串行化锁（T3：并行分支同时完成评估时 BEGIN 不嵌套）
+        # The serialization lock of explicit transactions (T3: parallel branches finishing evaluations at the same time do not nest BEGIN)
         self._txn_lock = asyncio.Lock()
-        # 显式事务在途标记：事务内的其它 commit 一律跳过（防止并行分支的
-        # 普通写入把审计 + 激活的成组事务提前提交）
+        # The in-flight flag of an explicit transaction: every other commit inside the transaction is skipped
+        # (preventing ordinary writes of parallel branches from committing the grouped audit + activation transaction early)
         self._in_explicit_txn = False
 
     async def _commit(self) -> None:
-        """提交（显式事务在途时跳过——由事务自身的 COMMIT 收口）。"""
+        """Commit (skipped while an explicit transaction is in flight — closed by the transaction's own COMMIT)."""
         if self._in_explicit_txn:
             return
         await self._conn.commit()
 
-    # ---- 会话 ----
+    # ---- sessions ----
 
     async def session_exists(self, session_id: str) -> bool:
-        """会话是否存在（attach 校验用）。"""
+        """Whether the session exists (for the attach validation)."""
         async with self._conn.execute(
             "SELECT 1 FROM sessions WHERE session_id = ?", (session_id,)
         ) as cursor:
@@ -117,7 +119,7 @@ class Store:
         default_workdir: str | None = None,
         created_at: str,
     ) -> None:
-        """插入会话行（测试与 S2 创建接口用）。"""
+        """Insert a session row (for tests and the S2 creation endpoint)."""
         await self._conn.execute(
             "INSERT INTO sessions(session_id, title, default_provider, default_workdir,"
             " created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?)",
@@ -126,7 +128,7 @@ class Store:
         await self._commit()
 
     async def get_session(self, session_id: str) -> dict[str, Any] | None:
-        """按 id 取会话行（无则 None；详情接口与缺省值回退用）。"""
+        """Take the session row by id (None when absent; for the detail endpoint and the default value fallback)."""
         async with self._conn.execute(
             "SELECT * FROM sessions WHERE session_id = ?", (session_id,)
         ) as cursor:
@@ -134,11 +136,13 @@ class Store:
         return _row_to_dict(row, cursor) if row is not None else None
 
     async def rename_session(self, session_id: str, title: str) -> bool:
-        """改会话标题（只动 title，不刷新 updated_at）。
+        """Change the session title (only title is touched; updated_at is not refreshed).
 
-        updated_at 的约定是「最近任务活动时间」，只有 turn 发布与 turn 终态
-        两个刷新点；重命名是元数据修改，不算任务活动。返回是否有该行
-        （False = 会话不存在，供上层判 404）。
+        The convention of updated_at is "the most recent task activity time",
+        with only two refresh points: the turn publish and the turn terminal
+        state. Renaming is a metadata change and does not count as task
+        activity. Returns whether the row exists (False = the session does not
+        exist, for the upper layer to turn into 404).
         """
         cursor = await self._conn.execute(
             "UPDATE sessions SET title = ? WHERE session_id = ?", (title, session_id)
@@ -147,10 +151,11 @@ class Store:
         return cursor.rowcount > 0
 
     async def touch_session_activity(self, session_id: str, ts: str) -> None:
-        """刷新会话的 updated_at（统一口径：最近任务活动时间）。
+        """Refresh the session's updated_at (unified reading: the most recent task activity time).
 
-        只有两个调用时机：turn 发布（pending 建立）与 turn 终态写入。
-        重命名等元数据修改不调用（不刷新）。
+        There are only two call timings: the turn publish (pending established)
+        and the turn terminal-state write. Metadata changes like renaming are
+        not called (no refresh).
         """
         await self._conn.execute(
             "UPDATE sessions SET updated_at = ? WHERE session_id = ?", (ts, session_id)
@@ -160,11 +165,14 @@ class Store:
     async def list_sessions(
         self, limit: int, offset: int
     ) -> tuple[list[tuple[dict[str, Any], dict[str, Any] | None]], int]:
-        """会话列表（按插入倒序），返回 (当前页 [(会话行, 在途 turn 行或 None)], 总数)。
+        """The session list (in reverse insertion order), returning (the current page [(session row, the in-flight turn row or None)], the total).
 
-        每会话左连接至多一条在途 turn（status IN pending/running）：D13 发布
-        互斥锁保证每会话至多一条在途，关联子查询按 created_at 取最新一条
-        作防御（不变量被破坏时也不会让会话在列表里重复出现、破坏分页）。
+        Each session left-joins at most one in-flight turn (status IN
+        pending/running): the D13 publish mutual exclusion lock guarantees at
+        most one in-flight turn per session, and the correlated subquery takes
+        the latest one by created_at as a defense (when the invariant is
+        broken, a session still does not appear repeatedly in the list or break
+        the pagination).
         """
         async with self._conn.execute("SELECT COUNT(*) FROM sessions") as cursor:
             total = (await cursor.fetchone())[0]
@@ -185,7 +193,7 @@ class Store:
             item = _row_to_dict(row, cursor)
             active_turn_ids.append(item.pop("_active_turn_id"))
             sessions.append(item)
-        # 批量取在途 turn 行（每会话至多一条；IN 查询一次拿全当前页）
+        # Batch-fetch the in-flight turn rows (at most one per session; one IN query fetches the whole current page)
         actives: dict[str, dict[str, Any]] = {}
         wanted = [turn_id for turn_id in active_turn_ids if turn_id is not None]
         if wanted:
@@ -203,10 +211,12 @@ class Store:
         return pairs, total
 
     async def delete_session_cascade(self, session_id: str) -> int:
-        """级联硬删会话（turn / 消息 / 工具调用 / 事件 / binding / 排队任务一并清）。
+        """Cascade hard-delete a session (turns / messages / tool calls / events / bindings / queued tasks are cleaned together).
 
-        调用方必须已持有该 session 的发布锁（D13）并确认无在途 turn。
-        返回删除的 turn 行数（0 = 会话不存在，供上层判 404）。
+        The caller must already hold the publish lock of this session (D13) and
+        have confirmed there is no in-flight turn. Returns the number of
+        deleted turn rows (0 = the session does not exist, for the upper layer
+        to turn into 404).
         """
         cursor = await self._conn.execute(
             "SELECT COUNT(*) FROM turns WHERE session_id = ?", (session_id,)
@@ -214,8 +224,8 @@ class Store:
         turn_count = (await cursor.fetchone())[0]
         for table in ("messages", "tool_calls", "events", "jobs", "artifacts", "queued_tasks"):
             await self._conn.execute(f"DELETE FROM {table} WHERE session_id = ?", (session_id,))
-        # job_transitions 没有 session_id 列（§7），按本会话的 turn 行级联清
-        # （必须在删 turns 之前做子查询；NOT IN 一并清掉孤儿行）
+        # job_transitions has no session_id column (§7); cascade-clean by this session's turn rows
+        # (the subquery must run before deleting turns; NOT IN also cleans orphan rows)
         await self._conn.execute(
             "DELETE FROM job_transitions WHERE turn_id IN"
             " (SELECT turn_id FROM turns WHERE session_id = ?)"
@@ -227,7 +237,7 @@ class Store:
         await self._commit()
         return turn_count
 
-    # ---- 排队任务（queued_tasks；会话忙时的待发布请求，设计 §4.2） ----
+    # ---- queued tasks (queued_tasks; publish requests waiting while the session is busy, design §4.2) ----
 
     async def insert_queued_task(
         self,
@@ -244,11 +254,13 @@ class Store:
         template_version: int | None = None,
         template_json: str | None = None,
     ) -> None:
-        """插入排队任务行（出队前不是 turn、不产生消息）。
+        """Insert a queued-task row (before dequeue it is not a turn and produces no messages).
 
-        prompt_blocks 存用户原始输入的 prompt 块（内容不加工）；模板三列
-        为入队时冻结的快照（简单任务全 NULL）。一个会话可同时持有任意多个
-        排队行（主键是 queue_id，session_id 不设唯一约束）。
+        prompt_blocks stores the user's original input prompt blocks
+        (unprocessed content); the three template columns are the snapshot
+        frozen at enqueue time (all NULL for simple tasks). One session can
+        hold any number of queued rows at the same time (the primary key is
+        queue_id, and session_id has no unique constraint).
         """
         await self._conn.execute(
             "INSERT INTO queued_tasks(queue_id, session_id, provider, agent, thought_level,"
@@ -271,7 +283,7 @@ class Store:
         await self._commit()
 
     async def get_queued_task(self, queue_id: str) -> dict[str, Any] | None:
-        """按 id 取排队任务行（无则 None）。"""
+        """Take the queued-task row by id (None when absent)."""
         async with self._conn.execute(
             "SELECT * FROM queued_tasks WHERE queue_id = ?", (queue_id,)
         ) as cursor:
@@ -279,9 +291,10 @@ class Store:
         return _row_to_dict(row, cursor) if row is not None else None
 
     async def list_queued_tasks(self, session_id: str) -> list[dict[str, Any]]:
-        """会话的排队任务全量列表（FIFO：队首在前；ORDER BY created_at, rowid）。
+        """The full list of a session's queued tasks (FIFO: the head first; ORDER BY created_at, rowid).
 
-        rowid 作为同一毫秒内多条入队的稳定排序依据（设计 §4.2）。
+        rowid serves as the stable ordering basis for multiple enqueues within
+        the same millisecond (design §4.2).
         """
         async with self._conn.execute(
             "SELECT * FROM queued_tasks WHERE session_id = ? ORDER BY created_at ASC, rowid ASC",
@@ -291,14 +304,14 @@ class Store:
         return [_row_to_dict(row, cursor) for row in rows]
 
     async def count_queued_tasks(self, session_id: str) -> int:
-        """会话的排队任务数量（队列非空判定与 queued_count 字段用）。"""
+        """The number of a session's queued tasks (for the queue-non-empty judgment and the queued_count field)."""
         async with self._conn.execute(
             "SELECT COUNT(*) FROM queued_tasks WHERE session_id = ?", (session_id,)
         ) as cursor:
             return (await cursor.fetchone())[0]
 
     async def get_head_queued_task(self, session_id: str) -> dict[str, Any] | None:
-        """会话排队队列的队首（出队候选；队列空返回 None）。"""
+        """The head of a session's queue (the dequeue candidate; None when the queue is empty)."""
         async with self._conn.execute(
             "SELECT * FROM queued_tasks WHERE session_id = ?"
             " ORDER BY created_at ASC, rowid ASC LIMIT 1",
@@ -308,7 +321,7 @@ class Store:
         return _row_to_dict(row, cursor) if row is not None else None
 
     async def delete_queued_task(self, queue_id: str) -> bool:
-        """删除排队任务行（出队与撤销都是删行；行不存在返回 False）。"""
+        """Delete the queued-task row (both dequeue and withdrawal delete the row; False when the row does not exist)."""
         cursor = await self._conn.execute(
             "DELETE FROM queued_tasks WHERE queue_id = ?", (queue_id,)
         )
@@ -318,7 +331,7 @@ class Store:
     # ---- turn ----
 
     async def list_queued_task_sessions(self) -> list[str]:
-        """有排队任务的会话清单（去重；启动排空的扫描范围，§4.4-3）。"""
+        """The list of sessions with queued tasks (deduplicated; the scan range of the startup drain, §4.4-3)."""
         async with self._conn.execute("SELECT DISTINCT session_id FROM queued_tasks") as cursor:
             return [row[0] for row in await cursor.fetchall()]
 
@@ -336,14 +349,19 @@ class Store:
         agent: str | None = None,
         thought_level: str | None = None,
     ) -> None:
-        """出队失败的显式收尾（设计 §4.7）：不经发布路径直接构造 failed turn。
+        """The explicit close-out of a failed dequeue (design §4.7): construct a failed turn directly without going through the publish path.
 
-        正常发布路径失败时只会抛异常、不会自动产生 failed turn；排队任务
-        出队后发布失败（如 workdir 在排队期间被删）由排空逻辑调本方法收尾：
-        写 failed turn 行（error_code=dequeue_failed）+ 物化 user prompt 消息
-        （不归因到任何 job——没有 job 行），让失败可见于会话历史而不是无声
-        消失。turn 帧广播由调用方完成。三步写（turn 行 + 消息行）包在一个
-        事务里，与 store 其余复合写一致：要么都在、要么都不在。
+        A failure of the normal publish path only raises an exception and does
+        not automatically produce a failed turn; when a queued task fails to
+        publish after being dequeued (e.g. the workdir was deleted while
+        waiting), the drain logic calls this method to close it out: write the
+        failed turn row (error_code=dequeue_failed) + materialize the user
+        prompt message (not attributed to any job — there is no job row),
+        making the failure visible in the session history instead of
+        disappearing silently. The turn frame broadcast is done by the caller.
+        The three-step write (turn row + message row) is wrapped in one
+        transaction, consistent with the other compound writes of the store:
+        either both are in or neither is.
         """
         conn = self._conn
         async with self._txn_lock:
@@ -372,8 +390,8 @@ class Store:
                         created_at,
                     ),
                 )
-                # 终态 turn 直接建立：按「最近任务活动时间」口径同步刷新会话
-                # （显式事务在途时 _commit 跳过，由事务 COMMIT 完成提交）
+                # A terminal-state turn is established directly: refresh the session per the "most recent task activity" reading
+                # (_commit is skipped while the explicit transaction is in flight; the transaction COMMIT completes the commit)
                 await self.touch_session_activity(session_id, created_at)
                 await conn.execute(
                     "INSERT INTO messages(turn_id, session_id, message_id, role, origin,"
@@ -393,7 +411,7 @@ class Store:
                 )
             except BaseException:
                 self._in_explicit_txn = False
-                # 无活动事务时回滚会再抛——吞掉，不掩盖原始异常
+                # Rolling back without an active transaction raises again — swallow it, not masking the original exception
                 with contextlib.suppress(Exception):
                     await conn.execute("ROLLBACK")
                 raise
@@ -418,12 +436,14 @@ class Store:
         template_json: str | None = None,
         resumed_from: str | None = None,
     ) -> None:
-        """插入 turn 行（pending 起步；prompt 块列表原文存 JSON）。
+        """Insert the turn row (starting at pending; the prompt block list is stored as JSON verbatim).
 
-        provider 为 None 表示编排 turn（mode='orchestrated'，§4.5：不使用
-        保留字标记值，模式语义由 mode 列承载）；template_* 为发布时的模板
-        快照（复现依据）；resumed_from 是接续链上的上一环 turn 标识
-        （NULL = 不是接续出来的 turn）。
+        provider None means an orchestration turn (mode='orchestrated', §4.5:
+        no reserved-word marker value is used, and the mode semantics are
+        carried by the mode column); template_* is the template snapshot at
+        publish time (the reproduction basis); resumed_from is the previous
+        link turn identifier on the continuation chain (NULL = not a
+        continuation turn).
         """
         await self._conn.execute(
             "INSERT INTO turns(turn_id, session_id, provider, agent, thought_level, workdir,"
@@ -449,7 +469,7 @@ class Store:
         await self._commit()
 
     async def get_turn(self, turn_id: str) -> dict[str, Any] | None:
-        """按 id 取 turn 行（无则 None）。"""
+        """Take the turn row by id (None when absent)."""
         async with self._conn.execute(
             "SELECT * FROM turns WHERE turn_id = ?", (turn_id,)
         ) as cursor:
@@ -457,7 +477,7 @@ class Store:
         return _row_to_dict(row, cursor) if row is not None else None
 
     async def get_active_turn(self, session_id: str) -> dict[str, Any] | None:
-        """会话的在途 turn（pending/running，取最新一条；无则 None）。"""
+        """The session's in-flight turn (pending/running, taking the latest one; None when absent)."""
         async with self._conn.execute(
             "SELECT * FROM turns WHERE session_id = ? AND status IN (?, ?)"
             " ORDER BY created_at DESC LIMIT 1",
@@ -475,11 +495,13 @@ class Store:
         provider: str | None = None,
         mode: str | None = None,
     ) -> tuple[list[dict[str, Any]], int]:
-        """会话的 turn 列表（按插入倒序，§8.3），返回 (当前页行, 总数)。
+        """The session's turn list (in reverse insertion order, §8.3), returning (the current page rows, the total).
 
-        过滤语义（C6 §4.11.4 收敛）：?provider= 对全部 turn 生效（编排
-        turn 的 provider 统一记 entry 步骤 provider）；?mode= 按模式过滤
-        （single / orchestrated；字段已废弃标注，迁移期保留）。
+        The filtering semantics (C6 §4.11.4 convergence): ?provider= applies
+        to all turns (the provider of an orchestration turn is uniformly
+        recorded as the entry-step provider); ?mode= filters by mode (single /
+        orchestrated; the field is marked deprecated and kept during the
+        migration).
         """
         where = ["session_id = ?"]
         values: list[Any] = [session_id]
@@ -503,7 +525,7 @@ class Store:
         return [_row_to_dict(row, cursor) for row in rows], total
 
     async def update_turn(self, turn_id: str, **fields: Any) -> None:
-        """按字段更新 turn 行（列名经白名单强校验，动态拼列只拼白名单内的列）。"""
+        """Update the turn row by fields (column names are hard-validated against the whitelist; dynamic column composition only composes whitelisted columns)."""
         if not fields:
             return
         unknown = set(fields) - TURN_UPDATABLE_COLUMNS
@@ -515,11 +537,12 @@ class Store:
         await self._commit()
 
     async def mark_nonterminal_incomplete(self, error_code: str, finished_at: str) -> int:
-        """启动恢复（D14）：非终态 turn 批量置 incomplete，返回受影响行数。
+        """Startup recovery (D14): batch-mark non-terminal turns as incomplete, returning the number of affected rows.
 
-        例外（§4.10.3）：含 declared 等待的 turn 保持 running——人工仍可
-        提交、流程继续。agent_question 的等待有进程（重启后进程必然死
-        掉），不在例外内 → 置 incomplete。
+        The exception (§4.10.3): turns containing a declared wait stay running
+        — a human can still submit and the flow continues. An agent_question
+        wait has a process (which is necessarily dead after a restart) and is
+        not in the exception -> marked as incomplete.
         """
         cursor = await self._conn.execute(
             "UPDATE turns SET status = 'incomplete', error_code = ?, finished_at = ?"
@@ -532,7 +555,7 @@ class Store:
         await self._commit()
         return cursor.rowcount or 0
 
-    # ---- job（步骤执行行；C1 起简单 turn 也有隐式 _main job） ----
+    # ---- job (step execution row; simple turns also have an implicit _main job since C1) ----
 
     async def insert_job(
         self,
@@ -555,12 +578,14 @@ class Store:
         wait_kind: str | None = None,
         waiting_request_json: str | None = None,
     ) -> None:
-        """插入 job 行（pending 起步；prompt 原文存 JSON，复现依据）。
+        """Insert the job row (starting at pending; the prompt original text is stored as JSON, the reproduction basis).
 
-        wait_kind 只在等待中的 job 上有值（declared = 模板声明的人工步骤
-        等待；agent_question = agent 请求暂停）；waiting_request_json 同
-        理——等待中的人工请求原文（declared 路径由引擎从步骤 config 与
-        marker 契约合成，agent_question 路径由 baton 事件原文写入）。
+        wait_kind only has a value on a waiting job (declared = the wait of a
+        template-declared human step; agent_question = an agent-requested
+        pause); the same for waiting_request_json — the original text of the
+        waiting human request (the declared path is composed by the engine from
+        the step config and the marker contract; the agent_question path is
+        written verbatim from the baton event).
         """
         await self._conn.execute(
             "INSERT INTO jobs(job_id, turn_id, session_id, kind, step_id, iteration,"
@@ -590,13 +615,13 @@ class Store:
         await self._commit()
 
     async def get_job(self, job_id: str) -> dict[str, Any] | None:
-        """按 id 取 job 行（无则 None）。"""
+        """Take the job row by id (None when absent)."""
         async with self._conn.execute("SELECT * FROM jobs WHERE job_id = ?", (job_id,)) as cursor:
             row = await cursor.fetchone()
         return _row_to_dict(row, cursor) if row is not None else None
 
     async def list_jobs_by_turn(self, turn_id: str) -> list[dict[str, Any]]:
-        """turn 的 job 行列表（按 seq 升序；执行顺序即 seq 顺序）。"""
+        """The job row list of a turn (in ascending seq; the execution order is the seq order)."""
         async with self._conn.execute(
             "SELECT * FROM jobs WHERE turn_id = ? ORDER BY seq", (turn_id,)
         ) as cursor:
@@ -604,7 +629,7 @@ class Store:
         return [_row_to_dict(row, cursor) for row in rows]
 
     async def update_job(self, job_id: str, **fields: Any) -> None:
-        """按字段更新 job 行（列名经白名单强校验，同 update_turn）。"""
+        """Update the job row by fields (column names are hard-validated against the whitelist, same as update_turn)."""
         if not fields:
             return
         unknown = set(fields) - JOB_UPDATABLE_COLUMNS
@@ -616,11 +641,13 @@ class Store:
         await self._commit()
 
     async def mark_nonterminal_jobs_incomplete(self, error_code: str, finished_at: str) -> int:
-        """启动恢复：非终态 job 批量置 incomplete，返回受影响行数。
+        """Startup recovery: batch-mark non-terminal jobs as incomplete, returning the number of affected rows.
 
-        例外（§4.10.3）：declared 等待的 job 没有进程、没有在途计算，
-        重启后保持等待。agent_question 等待的 job 有进程（重启后必然死
-        掉）→ 置 incomplete，等待信息同时清空。
+        The exception (§4.10.3): a declared-waiting job has no process and no
+        in-flight computation, and stays waiting after a restart. An
+        agent_question-waiting job has a process (necessarily dead after a
+        restart) -> marked as incomplete, with the wait information cleared at
+        the same time.
         """
         cursor = await self._conn.execute(
             "UPDATE jobs SET status = 'incomplete', error_code = ?, finished_at = ?,"
@@ -632,7 +659,7 @@ class Store:
         return cursor.rowcount or 0
 
     async def get_last_turn(self, session_id: str) -> dict[str, Any] | None:
-        """会话最近的一个 turn（桥接判定用；无则 None）。"""
+        """The session's most recent turn (for the bridge decision; None when absent)."""
         async with self._conn.execute(
             "SELECT * FROM turns WHERE session_id = ? ORDER BY created_at DESC, rowid DESC LIMIT 1",
             (session_id,),
@@ -641,7 +668,7 @@ class Store:
         return _row_to_dict(row, cursor) if row is not None else None
 
     async def get_waiting_human_job(self, turn_id: str) -> dict[str, Any] | None:
-        """turn 的 waiting_human job（人工确认节点的在途等待；无则 None）。"""
+        """The turn's waiting_human job (the in-flight wait of a human confirmation node; None when absent)."""
         async with self._conn.execute(
             "SELECT * FROM jobs WHERE turn_id = ? AND kind = 'step'"
             " AND status = 'waiting_human' ORDER BY seq DESC LIMIT 1",
@@ -653,9 +680,9 @@ class Store:
     async def complete_human_job(
         self, job_id: str, *, output_json: str | None, finished_at: str
     ) -> bool:
-        """人工提交落定：waiting_human → completed（状态守卫防重复提交）。
+        """A human submit lands: waiting_human -> completed (a state guard against duplicate submits).
 
-        返回 False 表示该 job 已不在等待（重复 / 迟到提交）。
+        Returns False when the job is no longer waiting (a duplicate / late submit).
         """
         cursor = await self._conn.execute(
             "UPDATE jobs SET status = 'completed', output_json = ?, finished_at = ?,"
@@ -667,10 +694,11 @@ class Store:
         return bool(cursor.rowcount)
 
     async def cancel_waiting_human_job(self, job_id: str, *, finished_at: str) -> bool:
-        """等待取消落定：waiting_human → cancelled（状态守卫，§4.10.3）。
+        """A wait cancellation lands: waiting_human -> cancelled (a state guard, §4.10.3).
 
-        返回 False 表示该 job 已被并发提交落定（completed）——调用方应忽略
-        超时 / 取消标记，按 completed 继续。
+        Returns False when the job has already been landed by a concurrent
+        submit (completed) — the caller should ignore the timeout / cancel
+        flag and continue as completed.
         """
         cursor = await self._conn.execute(
             "UPDATE jobs SET status = 'cancelled', finished_at = ?,"
@@ -682,11 +710,12 @@ class Store:
         return bool(cursor.rowcount)
 
     async def resume_waiting_agent_job(self, job_id: str) -> bool:
-        """agent 提问的等待被应答：waiting_human → running（状态守卫）。
+        """The wait of an agent question is answered: waiting_human -> running (a state guard).
 
-        只处理 wait_kind=agent_question 的等待（模板声明的人工步骤等待不
-        走这条路径——它由 complete_human_job 落定为 completed）。
-        返回 False 表示该 job 已不在等待（重复提交 / 已被取消）。
+        Only handles waits with wait_kind=agent_question (the wait of a
+        template-declared human step does not go through this path — it is
+        landed as completed by complete_human_job). Returns False when the job
+        is no longer waiting (a duplicate submit / already cancelled).
         """
         cursor = await self._conn.execute(
             "UPDATE jobs SET status = 'running', wait_kind = NULL,"
@@ -698,10 +727,11 @@ class Store:
         return bool(cursor.rowcount)
 
     async def enter_waiting_agent_job(self, job_id: str, *, waiting_request_json: str) -> bool:
-        """agent 提问的等待：running → waiting_human（状态守卫）。
+        """The wait of an agent question: running -> waiting_human (a state guard).
 
-        只有还在运行中的 job 才能进入等待——agent 已经自行收尾（终态已
-        写入）时不再进入等待。返回 False 表示没有进入等待。
+        Only a job still running can enter the wait — when the agent has
+        already closed by itself (the terminal state is written), it no longer
+        enters the wait. Returns False when it did not enter the wait.
         """
         cursor = await self._conn.execute(
             "UPDATE jobs SET status = 'waiting_human', wait_kind = ?,"
@@ -713,10 +743,11 @@ class Store:
         return bool(cursor.rowcount)
 
     async def leave_waiting_agent_job(self, job_id: str) -> bool:
-        """不再等人工：waiting_human → running（状态守卫）。
+        """No longer waiting for a human: waiting_human -> running (a state guard).
 
-        提问次数超限改走终止决定时用得上。返回 False 表示该 job 已经不在
-        等待（agent 已自行收尾）。
+        Used when the question budget is exceeded and the flow switches to the
+        terminate decision. Returns False when the job is no longer waiting
+        (the agent has already closed by itself).
         """
         cursor = await self._conn.execute(
             "UPDATE jobs SET status = 'running', wait_kind = NULL,"
@@ -730,7 +761,7 @@ class Store:
     async def list_job_messages(
         self, turn_id: str, job_id: str, *, role: str | None = None, origin: str | None = None
     ) -> list[dict[str, Any]]:
-        """job 归因的消息（按全局 id 升序；契约提取与人工输入的取数来源）。"""
+        """The messages attributed to a job (in ascending global id; the data source of contract extraction and human input)."""
         query = "SELECT * FROM messages WHERE turn_id = ? AND job_id = ?"
         values: list[Any] = [turn_id, job_id]
         if role is not None:
@@ -745,10 +776,11 @@ class Store:
         return [_row_to_dict(row, cursor) for row in rows]
 
     async def get_job_response_text(self, turn_id: str, job_id: str) -> str | None:
-        """job 的最终 response 全文。
+        """The full final response text of a job.
 
-        agent 步骤取最终 assistant 消息；human 步骤取其物化记录
-        （role=user、origin=human 的归因消息）。都没有则 None。
+        An agent step takes the final assistant message; a human step takes its
+        materialized record (the attributed message with role=user,
+        origin=human). None when there is neither.
         """
         messages = await self.list_job_messages(turn_id, job_id, role="assistant")
         if messages:
@@ -756,7 +788,7 @@ class Store:
         human_messages = await self.list_job_messages(turn_id, job_id, role="user", origin="human")
         return human_messages[-1]["content_text"] if human_messages else None
 
-    # ---- artifact（产物；行键 (turn, name)，§4.4 / §7） ----
+    # ---- artifacts (row key (turn, name), §4.4 / §7) ----
 
     async def upsert_artifact(
         self,
@@ -771,7 +803,7 @@ class Store:
         content: str,
         created_at: str,
     ) -> None:
-        """写入产物：overwrite 覆盖该行；append 由调用方读旧值拼接后整体写回。"""
+        """Write an artifact: overwrite replaces the row; append reads the old value, joins, and writes the whole back (done by the caller)."""
         await self._conn.execute(
             "INSERT INTO artifacts(turn_id, session_id, name, job_id, formatted,"
             " format_json, update_mode, content, created_at)"
@@ -795,7 +827,7 @@ class Store:
         await self._commit()
 
     async def get_artifact(self, turn_id: str, name: str) -> dict[str, Any] | None:
-        """按 (turn, name) 取产物行（无则 None）。"""
+        """Take the artifact row by (turn, name) (None when absent)."""
         async with self._conn.execute(
             "SELECT * FROM artifacts WHERE turn_id = ? AND name = ?",
             (turn_id, name),
@@ -804,14 +836,14 @@ class Store:
         return _row_to_dict(row, cursor) if row is not None else None
 
     async def list_artifacts(self, turn_id: str) -> list[dict[str, Any]]:
-        """turn 的产物行（按 name 排序）。"""
+        """The artifact rows of a turn (sorted by name)."""
         async with self._conn.execute(
             "SELECT * FROM artifacts WHERE turn_id = ? ORDER BY name", (turn_id,)
         ) as cursor:
             rows = await cursor.fetchall()
         return [_row_to_dict(row, cursor) for row in rows]
 
-    # ---- job_transitions（转移决策审计，§7） ----
+    # ---- job_transitions (transition decision audit, §7) ----
 
     async def insert_job_transition(
         self,
@@ -824,10 +856,12 @@ class Store:
         next_step_id: str | None,
         created_at: str,
     ) -> None:
-        """插入一次转移评估记录（审计与排障；无命中 matched=NULL）。
+        """Insert one transition evaluation record (audit and troubleshooting; matched=NULL when there is no hit).
 
-        测试夹具用（test_resume.py 造转移审计行）；运行期一律走
-        record_transition_with_activations（转移审计与激活登记同事务）。
+        Used by test fixtures (test_resume.py creates transition audit rows);
+        the runtime always goes through
+        record_transition_with_activations (the transition audit and the
+        activation registration in one transaction).
         """
         await self._conn.execute(
             "INSERT INTO job_transitions(turn_id, from_job_id, step_id, matched,"
@@ -837,7 +871,7 @@ class Store:
         await self._commit()
 
     async def list_job_transitions_by_turn(self, turn_id: str) -> list[dict[str, Any]]:
-        """turn 的转移审计行（按 id 升序 = 评估顺序）。"""
+        """The transition audit rows of a turn (in ascending id = the evaluation order)."""
         async with self._conn.execute(
             "SELECT * FROM job_transitions WHERE turn_id = ? ORDER BY id", (turn_id,)
         ) as cursor:
@@ -847,9 +881,10 @@ class Store:
     async def list_job_transitions_page(
         self, turn_id: str, limit: int, offset: int
     ) -> tuple[list[dict[str, Any]], int]:
-        """turn 的转移审计行（按 id 升序 = 评估顺序，分页），返回 (当前页行, 总数)。
+        """The transition audit rows of a turn (in ascending id = the evaluation order, paginated), returning (the current page rows, the total).
 
-        W8 查询端点用；引擎内部接续仍用全量版 list_job_transitions_by_turn。
+        Used by the W8 query endpoint; the engine's internal continuation still
+        uses the full-volume version list_job_transitions_by_turn.
         """
         async with self._conn.execute(
             "SELECT COUNT(*) FROM job_transitions WHERE turn_id = ?", (turn_id,)
@@ -862,7 +897,7 @@ class Store:
             rows = await cursor.fetchall()
         return [_row_to_dict(row, cursor) for row in rows], total
 
-    # ---- job_activations（激活登记，编排汇聚 T1） ----
+    # ---- job_activations (activation registrations, orchestration join T1) ----
 
     async def record_transition_with_activations(
         self,
@@ -876,15 +911,19 @@ class Store:
         created_at: str,
         activations: list[dict[str, Any]],
     ) -> list[int]:
-        """转移审计行 + 本次评估产生的激活登记行，同一事务提交。
+        """The transition audit row + the activation registration rows produced by this evaluation, committed in the same transaction.
 
-        两笔记录要么都在、要么都不在（BEGIN IMMEDIATE … COMMIT，中途异常
-        整体回滚）——消除"审计已写、激活未写"的崩溃窗口。activations 每项
-        含 wave_seq / source_job_id / target_step_id / state / created_at。
-        返回激活登记行的 id 列表（按传入顺序）。
+        The two records are either both in or neither is in (BEGIN IMMEDIATE …
+        COMMIT, a mid-way exception rolls back the whole) — eliminating the
+        crash window of "the audit is written but the activation is not". Each
+        item of activations contains wave_seq / source_job_id /
+        target_step_id / state / created_at. Returns the id list of the
+        activation registration rows (in the passed order).
 
-        T3：并行轮的多个分支可能同时完成评估——显式事务经 asyncio 锁串行
-        化（单连接单线程，锁只保证 BEGIN/COMMIT 不嵌套）。
+        T3: multiple branches of a parallel wave may finish their evaluations at
+        the same time — explicit transactions are serialized through the
+        asyncio lock (a single connection, single thread; the lock only
+        guarantees BEGIN/COMMIT do not nest).
         """
         conn = self._conn
         async with self._txn_lock:
@@ -926,7 +965,7 @@ class Store:
                     ids.append(cursor.lastrowid)
             except BaseException:
                 self._in_explicit_txn = False
-                # 无活动事务时回滚会再抛——吞掉，不掩盖原始异常
+                # Rolling back without an active transaction raises again — swallow it, not masking the original exception
                 with contextlib.suppress(Exception):
                     await conn.execute("ROLLBACK")
                 raise
@@ -935,7 +974,7 @@ class Store:
             return ids
 
     async def list_job_activations_by_turn(self, turn_id: str) -> list[dict[str, Any]]:
-        """turn 的激活登记行（按 seq 升序 = 登记顺序）。"""
+        """The activation registration rows of a turn (in ascending seq = the registration order)."""
         async with self._conn.execute(
             "SELECT * FROM job_activations WHERE turn_id = ? ORDER BY seq", (turn_id,)
         ) as cursor:
@@ -943,13 +982,13 @@ class Store:
         return [_row_to_dict(row, cursor) for row in rows]
 
     async def update_job_activation_state(self, activation_id: int, state: str) -> None:
-        """更新激活登记的状态（pending → entered；voided 自 T2 使用）。"""
+        """Update the state of an activation registration (pending -> entered; voided in use since T2)."""
         await self._conn.execute(
             "UPDATE job_activations SET state = ? WHERE id = ?", (state, activation_id)
         )
         await self._commit()
 
-    # ---- 事件 ----
+    # ---- events ----
 
     async def insert_event(
         self,
@@ -962,7 +1001,7 @@ class Store:
         payload: dict,
         job_id: str | None = None,
     ) -> bool:
-        """事件去重落库：event_id 唯一约束兜底。返回 False 表示重复（安静丢弃）。"""
+        """Deduplicated event write: the event_id unique constraint is the backstop. Returns False when duplicate (silently dropped)."""
         try:
             await self._conn.execute(
                 "INSERT INTO events(event_id, turn_id, session_id, event, ts,"
@@ -984,7 +1023,7 @@ class Store:
         return True
 
     async def get_events(self, turn_id: str) -> list[dict[str, Any]]:
-        """按到达序（seq）取 turn 的全部原始事件（测试与排障用）。"""
+        """Take all raw events of a turn in arrival order (seq) (for tests and troubleshooting)."""
         async with self._conn.execute(
             "SELECT * FROM events WHERE turn_id = ? ORDER BY seq", (turn_id,)
         ) as cursor:
@@ -994,7 +1033,7 @@ class Store:
     async def list_events(
         self, turn_id: str, *, after_seq: int = 0, limit: int
     ) -> list[dict[str, Any]]:
-        """turn 的原始事件顺序翻页（seq > after_seq，升序；§8.3 events 接口）。"""
+        """Sequential paging of the raw events of a turn (seq > after_seq, ascending; §8.3 events endpoint)."""
         async with self._conn.execute(
             "SELECT * FROM events WHERE turn_id = ? AND seq > ? ORDER BY seq LIMIT ?",
             (turn_id, after_seq, limit),
@@ -1002,7 +1041,7 @@ class Store:
             rows = await cursor.fetchall()
         return [_row_to_dict(row, cursor) for row in rows]
 
-    # ---- 消息 / 工具调用（S2 历史接口读取；user prompt 发布时落库） ----
+    # ---- messages / tool calls (read by the S2 history endpoints; the user prompt lands at publish) ----
 
     async def insert_message(
         self,
@@ -1020,9 +1059,10 @@ class Store:
         ended_at: str | None = None,
         job_id: str | None = None,
     ) -> None:
-        """插入消息行（user prompt：origin=podium；聚合闭合：origin=agent）。
+        """Insert a message row (user prompt: origin=podium; aggregation close: origin=agent).
 
-        返回消息行 id（推送帧 / 历史条目的主键）。
+        Returns the message row id (the primary key of the pushed frame /
+        history entry).
         """
         cursor = await self._conn.execute(
             "INSERT INTO messages(turn_id, session_id, message_id, role, subagent, origin,"
@@ -1049,7 +1089,7 @@ class Store:
     async def list_messages_by_turn(
         self, turn_id: str, limit: int, offset: int
     ) -> tuple[list[dict[str, Any]], int]:
-        """turn 的消息（按全局 id 升序，分页），返回 (当前页行, 总数)。"""
+        """The messages of a turn (in ascending global id, paginated), returning (the current page rows, the total)."""
         async with self._conn.execute(
             "SELECT COUNT(*) FROM messages WHERE turn_id = ?", (turn_id,)
         ) as cursor:
@@ -1064,7 +1104,7 @@ class Store:
     async def list_messages_by_session(
         self, session_id: str, limit: int, offset: int
     ) -> tuple[list[dict[str, Any]], int]:
-        """会话全量历史（跨 turn 按消息 id 排序，分页），返回 (当前页行, 总数)。"""
+        """The full history of a session (sorted by message id across turns, paginated), returning (the current page rows, the total)."""
         async with self._conn.execute(
             "SELECT COUNT(*) FROM messages WHERE session_id = ?", (session_id,)
         ) as cursor:
@@ -1077,20 +1117,22 @@ class Store:
         return [_row_to_dict(row, cursor) for row in rows], total
 
     async def list_tool_calls(self, turn_id: str) -> list[dict[str, Any]]:
-        """turn 的工具调用快照（按主键序）。"""
+        """The tool call snapshot of a turn (in primary key order)."""
         async with self._conn.execute(
             "SELECT * FROM tool_calls WHERE turn_id = ? ORDER BY tool_call_id", (turn_id,)
         ) as cursor:
             rows = await cursor.fetchall()
         return [_row_to_dict(row, cursor) for row in rows]
 
-    # ---- 用量统计（W7 / T8：GET /api/stats 的取数；聚合计算在 api/stats.py） ----
+    # ---- usage statistics (W7 / T8: the data source of GET /api/stats; the aggregation is computed in api/stats.py) ----
 
     async def stats_turn_rows(self, since: str) -> list[dict[str, Any]]:
-        """统计用 turn 行（created_at >= since，上限 30 天窗口用）：只取四列。
+        """Turn rows for statistics (created_at >= since, for the 30-day window cap): only four columns are taken.
 
-        只取统计需要的四列；窗口过滤在 SQL 侧做（created_at 有索引），
-        分组与求和在 Python 侧做（不依赖 SQLite 的 JSON 函数）。
+        Only the four columns needed for statistics are taken; the window
+        filtering is done on the SQL side (created_at is indexed), and the
+        grouping and summing are done on the Python side (not relying on
+        SQLite's JSON functions).
         """
         async with self._conn.execute(
             "SELECT created_at, status, provider, usage_json FROM turns WHERE created_at >= ?",
@@ -1107,18 +1149,19 @@ class Store:
             ]
 
     async def stats_job_rows(self, since: str) -> list[dict[str, Any]]:
-        """统计用 job 行（created_at >= since，7 天窗口用）：只取 kind / created_at 两列。"""
+        """Job rows for statistics (created_at >= since, for the 7-day window): only the kind / created_at columns are taken."""
         async with self._conn.execute(
             "SELECT kind, created_at FROM jobs WHERE created_at >= ?", (since,)
         ) as cursor:
             return [{"kind": row[0], "created_at": row[1]} for row in await cursor.fetchall()]
 
     async def stats_session_snapshot(self) -> dict[str, int]:
-        """会话在途状态快照（当前时点，无窗口）。
+        """The in-flight state snapshot of sessions (at the current moment, no window).
 
-        total = 会话表行数；active = 有在途 turn（pending / running）的会话数；
-        waiting = 在途 turn 且任一 job 处于 waiting_human（wait_kind 非空）的
-        会话数（waiting 是 active 的子集）。
+        total = the number of session table rows; active = the number of
+        sessions with an in-flight turn (pending / running); waiting = the
+        number of sessions with an in-flight turn and any job in
+        waiting_human (a non-empty wait_kind) (waiting is a subset of active).
         """
         async with self._conn.execute("SELECT COUNT(*) FROM sessions") as cursor:
             total = (await cursor.fetchone())[0]
@@ -1137,12 +1180,12 @@ class Store:
             waiting = (await cursor.fetchone())[0]
         return {"total": total, "active": active, "waiting": waiting}
 
-    # ---- metadata 缓存（S5：provider metadata 采集落库，§7.1） ----
+    # ---- metadata cache (S5: provider metadata collection landing, §7.1) ----
 
     async def get_fresh_metadata_snapshot(
         self, cache_key: str, *, ttl: int, now: str
     ) -> dict[str, Any] | None:
-        """读缓存：TTL 内返回 payload（已解析）；无 / 过期返回 None。"""
+        """Read the cache: within the TTL, returns the payload (already parsed); None when absent / expired."""
         async with self._conn.execute(
             "SELECT payload_json, collected_at FROM metadata_snapshots WHERE cache_key = ?",
             (cache_key,),
@@ -1157,7 +1200,7 @@ class Store:
         return json.loads(row[0])
 
     async def upsert_metadata_snapshots(self, rows: list[dict[str, Any]]) -> None:
-        """批量覆盖写缓存行（全量行 + 逐条目行，§7.3）。"""
+        """Batch overwrite the cache rows (the full-volume row + the per-entry rows, §7.3)."""
         for row in rows:
             await self._conn.execute(
                 "INSERT INTO metadata_snapshots(cache_key, provider, workdir, payload_json,"
@@ -1176,7 +1219,7 @@ class Store:
         await self._commit()
 
     async def list_provider_summaries(self) -> list[dict[str, Any]]:
-        """provider 清单汇总（每 provider 取最新一条，按名排序；§8.3 轻量接口）。"""
+        """The provider list summary (take the latest row per provider, sorted by name; §8.3 lightweight endpoint)."""
         async with self._conn.execute(
             "SELECT provider, payload_json, collected_at FROM metadata_snapshots"
             " WHERE provider != ''"
@@ -1195,9 +1238,10 @@ class Store:
         ]
 
     async def upsert_tool_call(self, row: dict[str, Any]) -> None:
-        """工具调用覆盖写（§7.3：每条 tool_call 事件就是完整快照）。
+        """The tool call overwrite write (§7.3: every tool_call event is a complete snapshot).
 
-        started_at 取首见时刻（COALESCE 保留）；ended_at 只在快照到达终态时记账。
+        started_at takes the first-seen moment (COALESCE preserves it);
+        ended_at is only recorded when the snapshot reaches a terminal state.
         """
         import json as json_module
 
@@ -1241,12 +1285,12 @@ class Store:
         )
         await self._commit()
 
-    # ---- 模板（编排定义，数据库为权威来源；§4.5 / §7） ----
+    # ---- templates (orchestration definitions; the database is the authoritative source; §4.5 / §7) ----
 
     async def insert_template(
         self, *, name: str, version: int, body_json: str, created_at: str, updated_at: str
     ) -> None:
-        """插入模板行（创建时 version=1；重名由主键约束拒绝，调用方先查重）。"""
+        """Insert a template row (version=1 at creation; a duplicate name is rejected by the primary key constraint, the caller checks duplicates first)."""
         await self._conn.execute(
             "INSERT INTO templates(name, version, body_json, created_at, updated_at)"
             " VALUES (?, ?, ?, ?, ?)",
@@ -1255,13 +1299,13 @@ class Store:
         await self._commit()
 
     async def get_template(self, name: str) -> dict[str, Any] | None:
-        """按名取模板行（无则 None）。"""
+        """Take the template row by name (None when absent)."""
         async with self._conn.execute("SELECT * FROM templates WHERE name = ?", (name,)) as cursor:
             row = await cursor.fetchone()
         return _row_to_dict(row, cursor) if row is not None else None
 
     async def list_templates(self, limit: int, offset: int) -> tuple[list[dict[str, Any]], int]:
-        """模板列表（按名排序，分页），返回 (当前页行, 总数)。"""
+        """The template list (sorted by name, paginated), returning (the current page rows, the total)."""
         async with self._conn.execute("SELECT COUNT(*) FROM templates") as cursor:
             total = (await cursor.fetchone())[0]
         async with self._conn.execute(
@@ -1273,7 +1317,7 @@ class Store:
     async def update_template(
         self, *, name: str, version: int, body_json: str, updated_at: str
     ) -> bool:
-        """覆盖更新模板（version 自增由调用方传入；行不存在返回 False）。"""
+        """Overwrite-update a template (the version increment is passed in by the caller; False when the row does not exist)."""
         cursor = await self._conn.execute(
             "UPDATE templates SET version = ?, body_json = ?, updated_at = ? WHERE name = ?",
             (version, body_json, updated_at, name),
@@ -1282,7 +1326,7 @@ class Store:
         return bool(cursor.rowcount)
 
     async def delete_template(self, name: str) -> bool:
-        """删除模板（行不存在返回 False）。"""
+        """Delete a template (False when the row does not exist)."""
         cursor = await self._conn.execute("DELETE FROM templates WHERE name = ?", (name,))
         await self._commit()
         return bool(cursor.rowcount)
@@ -1292,9 +1336,10 @@ class Store:
     async def get_binding(
         self, session_id: str, provider: str, conversation: str = "main"
     ) -> str | None:
-        """查询 binding：命中返回 agent_session_id；查无返回 None。
+        """Query the binding: returns agent_session_id on a hit; None when not found.
 
-        conversation 是对话槽位（schema v2）；不传即主槽 main，行为与 v1 一致。
+        conversation is the conversation slot (schema v2); omitting it means the
+        main slot main, behavior identical to v1.
         """
         async with self._conn.execute(
             "SELECT agent_session_id FROM bindings"
@@ -1312,7 +1357,7 @@ class Store:
         updated_at: str,
         conversation: str = "main",
     ) -> None:
-        """写回 binding（键 = (session_id, provider, conversation)，覆盖写）。"""
+        """Write back the binding (key = (session_id, provider, conversation), overwrite)."""
         await self._conn.execute(
             "INSERT INTO bindings(session_id, provider, agent_session_id, updated_at,"
             " conversation) VALUES (?, ?, ?, ?, ?)"

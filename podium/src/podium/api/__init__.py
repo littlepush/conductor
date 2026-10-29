@@ -1,1 +1,1 @@
-"""对外 HTTP API 包（只面向客户端：会话 / turn / 历史；设计文档 §5.2）。"""
+"""The public HTTP API package (facing clients only: sessions / turns / history; design doc §5.2)."""

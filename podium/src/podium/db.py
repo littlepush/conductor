@@ -1,24 +1,35 @@
-"""SQLite 存储底座（设计文档 D4 / §7.1）。
+"""The SQLite storage foundation (design doc D4 / §7.1).
 
-aiosqlite 单连接 + WAL；schema_version 记录在 meta 表。新库一次建齐完整
-的 v4 形态（全部 IF NOT EXISTS，重复启动无害）；v1 旧库启动时做一次
-v1→v2 迁移：新增 4 张编排表（templates / jobs / artifacts /
-job_transitions），turns 与 bindings 因约束变更走「建新表复制」
-（provider 解除 NOT NULL、bindings 主键扩展 conversation 槽位，存量数据
-完整保留），messages / events 直接加列。迁移整体包在一个事务里执行，
-中途失败整体回滚、不损坏库；版本号守卫保证只跑一次，可重复启动。
+A single aiosqlite connection + WAL; the schema_version is recorded in the
+meta table. A new database gets the complete v4 shape created in one go (all
+IF NOT EXISTS, harmless on repeated startups); a v1 legacy database gets one
+v1→v2 migration at startup: 4 new orchestration tables (templates / jobs /
+artifacts / job_transitions), and turns / bindings go through "create a new
+table and copy" due to constraint changes (provider drops NOT NULL, the
+bindings primary key extends with the conversation slot; existing data is
+fully preserved), while messages / events get new columns directly. The
+migration runs inside one transaction: a mid-way failure rolls back the whole
+and does not corrupt the database; the version guard guarantees it runs only
+once and startups are repeatable.
 
-v2 旧库启动时补建 messages 去重唯一索引（v2→v3）；v3 旧库启动时补三列
-可空字段（v3→v4）：jobs.wait_kind、jobs.waiting_request_json、
-turns.resumed_from。三列都可空，旧行 NULL 即缺省值，无破坏性迁移。
-v4 旧库启动时补建 job_activations 表（v4→v5，编排汇聚的激活登记）：纯新表、
-不碰存量数据，建表语句在上面的完整 schema 里（IF NOT EXISTS，重复执行无害）。
-v5 旧库启动时补建 queued_tasks 表（v5→v6，会话内任务排队队列）：同样是纯新表，
-不碰存量数据，建表语句在上面的完整 schema 里（IF NOT EXISTS，重复执行无害）。
+A v2 legacy database gets the messages dedup unique index added at startup
+(v2→v3); a v3 legacy database gets three nullable columns added at startup
+(v3→v4): jobs.wait_kind, jobs.waiting_request_json, and turns.resumed_from.
+All three columns are nullable; NULL on old rows is the default value, a
+non-destructive migration. A v4 legacy database gets the job_activations table
+added at startup (v4→v5, the activation registration of the orchestration
+join): a pure new table that does not touch existing data; the CREATE TABLE
+statement is in the complete schema above (IF NOT EXISTS, harmless when run
+repeatedly). A v5 legacy database gets the queued_tasks table added at
+startup (v5→v6, the in-session task queue): likewise a pure new table that
+does not touch existing data; the CREATE TABLE statement is in the complete
+schema above (IF NOT EXISTS, harmless when run repeatedly).
 
-本模块只管连接、建表与迁移；业务表读写属于 store 仓储层（唯一碰 SQL 的模块）。
+This module only handles connecting, creating tables, and migrations; the
+business table reads and writes belong to the store repository layer (the
+only module that touches SQL).
 
-用法示例：
+Usage examples:
     db = Database(config.db_path)
     await db.connect()
     await db.init_schema()
@@ -86,7 +97,7 @@ CREATE TABLE IF NOT EXISTS turns (
     template_version  INTEGER,
     template_json     TEXT,
     response_text     TEXT,
-    -- schema v4：接续链上指向的上一环 turn 标识（NULL = 不是接续出来的 turn）
+    -- schema v4: the previous link turn identifier on the continuation chain (NULL = not a continuation turn)
     resumed_from      TEXT
 );
 CREATE INDEX IF NOT EXISTS idx_turns_session ON turns(session_id, created_at);
@@ -112,10 +123,10 @@ CREATE TABLE IF NOT EXISTS jobs (
     workdir             TEXT NOT NULL,
     conversation        TEXT,
     thought_level       TEXT,
-    -- prompt_json 格式按 kind 区分（W3 起；T11 消费 prompt_history 前必读）：
-    -- kind='step'（含简单 turn 的隐式 _main）= 下发块列表的 JSON 文本
-    -- （加工后的初始块列表：四段文本块 + 可选附件附加段，job 行 = 下发全文）；
-    -- kind='formatter' 与人工确认节点（waiting_human）= 提示词纯文本
+    -- the prompt_json format differs by kind (since W3; must read before T11 consumes prompt_history):
+    -- kind='step' (including the implicit _main of a simple turn) = the JSON text of the delivered block list
+    -- (the processed initial block list: the four-part text block + the optional attachment section; the job row = the full delivered text);
+    -- kind='formatter' and a human confirmation node (waiting_human) = the plain prompt text
     prompt_json         TEXT NOT NULL,
     prompt_history_json TEXT,
     format_retry_count  INTEGER NOT NULL DEFAULT 0,
@@ -133,11 +144,11 @@ CREATE TABLE IF NOT EXISTS jobs (
     created_at          TEXT NOT NULL,
     started_at          TEXT,
     finished_at         TEXT,
-    -- schema v4：等待类型（declared = 模板声明的人工步骤等待；
-    -- agent_question = agent 提问触发的等待；NULL = 不在等待中）
+    -- schema v4: the wait kind (declared = the wait of a template-declared human step;
+    -- agent_question = the wait triggered by an agent question; NULL = not waiting)
     wait_kind           TEXT,
-    -- schema v4：等待中的人工请求原文（kind / title / description /
-    -- options 的 JSON 文本；等待时写入、解决时清空）
+    -- schema v4: the original text of the waiting human request (the JSON text of
+    -- kind / title / description / options; written while waiting, cleared when resolved)
     waiting_request_json TEXT
 );
 CREATE INDEX IF NOT EXISTS idx_jobs_turn ON jobs(turn_id, seq);
@@ -174,26 +185,26 @@ CREATE TABLE IF NOT EXISTS job_activations (
     wave_seq       INTEGER NOT NULL,
     source_job_id  TEXT NOT NULL,
     target_step_id TEXT NOT NULL,
-    -- state 枚举：pending（已登记未进入）→ entered（已进入执行）；
-    -- voided（作废，分流阶段 T2 起使用，建表即定义）
+    -- the state enum: pending (registered, not yet entered) -> entered (entered execution);
+    -- voided (voided, in use since the T2 split phase, defined with the table)
     state          TEXT NOT NULL,
     created_at     TEXT NOT NULL
 );
 CREATE INDEX IF NOT EXISTS idx_job_activations_turn ON job_activations(turn_id, seq);
 
 CREATE TABLE IF NOT EXISTS queued_tasks (
-    queue_id        TEXT PRIMARY KEY,   -- qu_ + 小写 ULID
+    queue_id        TEXT PRIMARY KEY,   -- qu_ + lowercase ULID
     session_id      TEXT NOT NULL,
-    provider        TEXT,               -- 已解析（发布参数或缺省回退后的值）
+    provider        TEXT,               -- resolved (after the publish argument or the default fallback)
     agent           TEXT,
     thought_level   TEXT,
-    workdir         TEXT NOT NULL,      -- 已解析并校验存在的目录
-    prompt_json     TEXT NOT NULL,      -- 用户原始输入的 prompt 块（内容不加工）
-    -- 编排模板快照（入队时冻结；简单任务三列全 NULL）
+    workdir         TEXT NOT NULL,      -- resolved and verified to exist
+    prompt_json     TEXT NOT NULL,      -- the user's original input prompt blocks (content unprocessed)
+    -- the orchestration template snapshot (frozen at enqueue; all three columns NULL for simple tasks)
     template_name     TEXT,
     template_version  INTEGER,
     template_json     TEXT,
-    created_at      TEXT NOT NULL       -- FIFO 排序键
+    created_at      TEXT NOT NULL       -- the FIFO sort key
 );
 CREATE INDEX IF NOT EXISTS idx_queued_tasks_session ON queued_tasks(session_id, created_at);
 
@@ -212,10 +223,10 @@ CREATE TABLE IF NOT EXISTS messages (
     ended_at             TEXT,
     job_id               TEXT
 );
--- 唯一索引必须含 role：协议闭合判定允许「role 变化而 message_id 不变」的合法流，
--- 与聚合键 (session_id, message_id, subagent) + role 严格一致。
--- job_id 纳入唯一索引（schema v3，C4 e2e 发现）：编排 turn 内不同 job 的
--- message_id 可能相同（各 agent 会话独立生成），按 job 归因共存互不覆盖。
+-- the unique index must include role: the protocol close judgment allows the legal flow of "role changing while message_id stays the same",
+-- strictly consistent with the aggregation key (session_id, message_id, subagent) + role.
+-- job_id is included in the unique index (schema v3, found by C4 e2e): within an orchestration turn, different jobs may have
+-- the same message_id (each agent session generates independently); they coexist by job attribution without overwriting each other.
 CREATE UNIQUE INDEX IF NOT EXISTS idx_messages_dedup
     ON messages(turn_id, message_id, role, ifnull(subagent, ''), ifnull(job_id, ''));
 CREATE INDEX IF NOT EXISTS idx_messages_session ON messages(session_id, id);
@@ -260,10 +271,12 @@ CREATE TABLE IF NOT EXISTS metadata_snapshots (
 );
 """
 
-# v1 → v2 迁移：4 张新表 + turns / bindings 建新表复制（messages / events 的
-# job_id 列由 init_schema 的 pragma 补列完成）。复制语句按列名显式映射，存量行
-# 完整保留（provider 原值照搬；turns 新列取缺省值 single / NULL，bindings
-# 存量行 conversation 统一为 'main'）。只在 meta.schema_version == 1 时执行。
+# v1 → v2 migration: 4 new tables + turns / bindings copied via new tables (the
+# job_id columns of messages / events are added by the pragma in init_schema).
+# The copy statements map columns explicitly by name and keep existing rows
+# complete (the provider original values are copied as-is; the new turns columns
+# take the default values single / NULL, and the conversation of existing
+# bindings rows is uniformly 'main'). Runs only when meta.schema_version == 1.
 _MIGRATE_V1_TO_V2_SQL = """
 CREATE TABLE IF NOT EXISTS templates (
     name        TEXT PRIMARY KEY,
@@ -391,7 +404,7 @@ ALTER TABLE bindings_v2 RENAME TO bindings;
 
 
 class Database:
-    """aiosqlite 连接的薄封装：connect → init_schema → 使用 → close。"""
+    """A thin wrapper over the aiosqlite connection: connect -> init_schema -> use -> close."""
 
     def __init__(self, path: Path) -> None:
         self._path = path
@@ -399,39 +412,41 @@ class Database:
 
     @property
     def connection(self) -> aiosqlite.Connection:
-        """底层连接（业务仓储层用；未连接时抛 RuntimeError）。"""
+        """The underlying connection (used by the business repository layer; raises RuntimeError when not connected)."""
         if self._conn is None:
             raise RuntimeError("数据库尚未连接（先调用 connect()）")
         return self._conn
 
     async def connect(self) -> None:
-        """打开连接并启用 WAL（单进程本地服务，WAL 兼顾读写并发）。
+        """Open the connection and enable WAL (a single-process local service; WAL balances read/write concurrency).
 
-        isolation_level=None（自动提交模式）：每条语句即时落库；显式事务
-        （record_transition_with_activations 的审计 + 激活同事务）经
-        BEGIN IMMEDIATE … COMMIT 自行控制。T3 并行分支会交错执行仓储
-        调用——隐式事务下别处的 commit() 会把在途显式事务一并提交，自动
-        提交模式消除这一交错。
+        isolation_level=None (autocommit mode): every statement lands
+        immediately; explicit transactions (the audit + activation transaction
+        of record_transition_with_activations) are controlled via BEGIN
+        IMMEDIATE … COMMIT. T3 parallel branches interleave repository calls —
+        under implicit transactions, a commit() elsewhere would commit the
+        in-flight explicit transaction along; autocommit mode eliminates this
+        interleaving.
         """
         self._conn = await aiosqlite.connect(self._path, isolation_level=None)
         await self._conn.execute("PRAGMA journal_mode = WAL")
 
     async def init_schema(self) -> None:
-        """建齐全部表与索引；v1 / v2 / v3 旧库做对应迁移（版本号守卫，只跑一次）。"""
+        """Create all tables and indexes; v1 / v2 / v3 legacy databases get the corresponding migrations (the version guard runs them only once)."""
         conn = self.connection
         version = await self._read_version()
         if version == 1:
-            # 只有 v1 旧库才走迁移（新库的 turns / bindings 由下面的完整
-            # schema 直接建出 v2 形态，不需要也不允许跑复制语句）
+            # Only a v1 legacy database goes through the migration (the turns / bindings of a new database are created
+            # directly in the v2 shape by the complete schema below, and do not need and must not run the copy statements)
             await self._run_migration()
-            # job_id 归因列先补齐（v1 迁移路径），再建 messages 上的去重唯一
-            # 索引（索引定义含 job_id，列必须先存在）
+            # The job_id attribution column is added first (the v1 migration path), then the messages dedup unique
+            # index is created (the index definition includes job_id, so the column must exist first)
             for table in ("messages", "events"):
                 await self._add_column_if_missing(table, "job_id", "TEXT")
         await conn.executescript(_SCHEMA_SQL)
         if version is not None and version < 3:
-            # v2 → v3：messages 去重唯一索引纳入 job_id（C4 e2e 发现：编排
-            # turn 内不同 job 的 message_id 可能相同，按 job 归因共存）
+            # v2 -> v3: the messages dedup unique index includes job_id (found by C4 e2e: within an
+            # orchestration turn, different jobs may have the same message_id and coexist by job attribution)
             await conn.execute("DROP INDEX IF EXISTS idx_messages_dedup")
             await conn.execute(
                 "CREATE UNIQUE INDEX IF NOT EXISTS idx_messages_dedup"
@@ -439,26 +454,27 @@ class Database:
                 " ifnull(job_id, ''))"
             )
         if version is not None and version < 4:
-            # v3 → v4：加三列可空字段（agent 人工请求与异常收尾接续共用）：
-            # jobs.wait_kind（等待类型）、jobs.waiting_request_json（等待中的
-            # 人工请求原文）、turns.resumed_from（接续链上的上一环 turn）。
-            # 三列都可空，旧行 NULL 即缺省值，不改存量数据。
-            # 逐列加、每列都先查存在与否：中途失败留下的半成品列下次启动
-            # 会被跳过（幂等），版本号没写回就还会重跑一遍，不会重复加列。
+            # v3 -> v4: add three nullable columns (shared by agent human requests and abnormal-ending continuations):
+            # jobs.wait_kind (the wait kind), jobs.waiting_request_json (the original text of the waiting human request),
+            # turns.resumed_from (the previous link turn on the continuation chain).
+            # All three columns are nullable; NULL on old rows is the default value, existing data untouched.
+            # Columns are added one by one, each checking existence first: a half-done column left by a mid-way
+            # failure is skipped on the next startup (idempotent), and the version number not being written back means
+            # it runs again without adding the column twice.
             await self._add_column_if_missing("jobs", "wait_kind", "TEXT")
             await self._add_column_if_missing("jobs", "waiting_request_json", "TEXT")
             await self._add_column_if_missing("turns", "resumed_from", "TEXT")
         if version is not None and version < 5:
-            # v4 → v5：新增 job_activations 表（激活登记，编排汇聚 T1）。
-            # 纯新表、不碰存量数据：建表语句在上面的完整 schema 里
-            # （IF NOT EXISTS，重复执行无害），这里无需额外迁移语句，
-            # 版本号在函数末尾统一写回。
+            # v4 -> v5: the job_activations table is added (activation registration, orchestration join T1).
+            # A pure new table that does not touch existing data: the CREATE TABLE statement is in the complete
+            # schema above (IF NOT EXISTS, harmless when run repeatedly); no extra migration statements are
+            # needed here, and the version number is written back at the end of the function.
             pass
         if version is not None and version < 6:
-            # v5 → v6：新增 queued_tasks 表（会话内任务排队队列，设计 §4.2）。
-            # 纯新表、不碰存量数据：建表语句在上面的完整 schema 里
-            # （IF NOT EXISTS，重复执行无害），这里无需额外迁移语句，
-            # 版本号在函数末尾统一写回。
+            # v5 -> v6: the queued_tasks table is added (the in-session task queue, design §4.2).
+            # A pure new table that does not touch existing data: the CREATE TABLE statement is in the complete
+            # schema above (IF NOT EXISTS, harmless when run repeatedly); no extra migration statements are
+            # needed here, and the version number is written back at the end of the function.
             pass
         await conn.execute(
             "INSERT INTO meta(key, value) VALUES ('schema_version', ?)"
@@ -468,12 +484,15 @@ class Database:
         await conn.commit()
 
     async def _run_migration(self) -> None:
-        """执行 v1→v2 迁移：逐语句跑在一个事务里（BEGIN IMMEDIATE … COMMIT）。
+        """Run the v1→v2 migration: statement by statement inside one transaction (BEGIN IMMEDIATE … COMMIT).
 
-        不能用 executescript：它会在执行前隐式提交并逐句自动提交，复制做到
-        一半（如 DROP TABLE 之后、RENAME 之前）崩溃会留下损坏的库，且版本号
-        守卫会让下次启动无法重跑。整体事务保证中途失败全部回滚、库保持 v1
-        原样、下次启动可重新迁移。
+        executescript cannot be used: it implicitly commits before running and
+        auto-commits statement by statement — a crash mid-copy (e.g. after DROP
+        TABLE but before RENAME) would leave a corrupted database, and the
+        version guard would make the next startup unable to rerun it. The whole
+        transaction guarantees a mid-way failure rolls back completely, the
+        database stays as the v1 original, and the next startup can migrate
+        again.
         """
         conn = self.connection
         statements = [
@@ -489,7 +508,7 @@ class Database:
         await conn.execute("COMMIT")
 
     async def _read_version(self) -> int | None:
-        """读取 meta 表里的 schema_version（表不存在或未记录返回 None）。"""
+        """Read the schema_version in the meta table (None when the table does not exist or nothing is recorded)."""
         conn = self.connection
         async with conn.execute(
             "SELECT name FROM sqlite_master WHERE type = 'table' AND name = 'meta'"
@@ -501,7 +520,7 @@ class Database:
         return int(row[0]) if row is not None else None
 
     async def _add_column_if_missing(self, table: str, column: str, decl: str) -> None:
-        """表缺该列时用 ALTER TABLE 补上（幂等；v1 迁移路径与 v3→v4 加列使用）。"""
+        """Add the column with ALTER TABLE when the table lacks it (idempotent; used by the v1 migration path and the v3→v4 column additions)."""
         conn = self.connection
         async with conn.execute(f"PRAGMA table_info({table})") as cursor:
             columns = {row[1] for row in await cursor.fetchall()}
@@ -509,14 +528,14 @@ class Database:
             await conn.execute(f"ALTER TABLE {table} ADD COLUMN {column} {decl}")
 
     async def close(self) -> None:
-        """关闭连接（幂等）。"""
+        """Close the connection (idempotent)."""
         if self._conn is not None:
             await self._conn.close()
             self._conn = None
 
 
 async def read_schema_version(path: Path) -> int | None:
-    """读取库文件里的 schema_version（未记录返回 None；排障与测试用）。"""
+    """Read the schema_version in a database file (None when not recorded; for troubleshooting and tests)."""
     async with (
         aiosqlite.connect(path) as conn,
         conn.execute("SELECT value FROM meta WHERE key = 'schema_version'") as cursor,

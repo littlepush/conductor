@@ -1,40 +1,41 @@
-"""消息聚合器（协议 v1 §5.5 聚合规范的服务端实现，设计文档 D7 / §6.2）。
+"""The message aggregator (the server-side implementation of the aggregation spec of protocol v1 §5.5, design doc D7 / §6.2).
 
-规范（与 baton/src/baton/output_mode.py 同一份，实现位置不同）：
-- 聚合键 = `(message_id, role, subagent)`（turn 内 session 恒定，键退化为三元组）；
-- 同 message 内按 `block_index` 分组、同块 text 顺序追加；
-- 闭合判定：新 message_id / role 变化 / 显式 message_end / turn_finished /
-  进程退出兜底冲刷；
-- 单缓冲（行为与 baton MessageAggregator 对齐）：同一时刻只有一条消息在流，
-  键变化即闭合旧消息、开新缓冲——「同 message_id 而 role 变化」因此产出两条
-  消息行（messages 唯一索引含 role，二者共存互不覆盖）；
-- `synthetic_message_id` 取首 chunk 的透传值（区分 baton 合成 ID 与 agent 自带 ID）；
-- 非 text 块（resource_link 等）原样保留在 content；text = 全部 text 块拼接；
-- started_at = 首 chunk 的 ts；ended_at = 闭合触发 chunk 的 ts；
-  进程退出兜底冲刷时 ended_at = None（未闭合，§7.1）。
+The spec (the same document as baton/src/baton/output_mode.py, implemented in
+a different place):
+- the aggregation key = `(message_id, role, subagent)` (the session is constant within a turn, so the key degenerates to a triple);
+- within the same message, group by `block_index` and append text of the same block in order;
+- close judgment: a new message_id / a role change / an explicit message_end / turn_finished /
+  the fallback flush on process exit;
+- single buffer (behavior aligned with the baton MessageAggregator): only one message is streaming at any moment,
+  a key change closes the old message and opens a new buffer — "the same message_id with a role change" therefore
+  produces two message rows (the messages unique index includes role, and the two coexist without overwriting each other);
+- `synthetic_message_id` takes the passthrough value of the first chunk (distinguishing a baton-synthesized ID from an agent's own ID);
+- non-text blocks (resource_link etc.) are kept as-is in content; text = the concatenation of all text blocks;
+- started_at = the ts of the first chunk; ended_at = the ts of the chunk that triggered the close;
+  on the fallback flush at process exit, ended_at = None (unclosed, §7.1).
 
-本模块是纯逻辑（不碰 SQL、不做 IO），可穷举单测。
+This module is pure logic (no SQL, no IO) and can be exhaustively unit tested.
 
-用法示例：
+Usage examples:
     agg = TurnAggregator()
     closed = agg.feed_chunk(message_id="m1", role="assistant", subagent=None,
-                            block_index=0, content={"type": "text", "text": "现在"},
+                            block_index=0, content={"type": "text", "text": "hello"},
                             ts="2026-10-16T08:30:12.345Z", synthetic=False)
     ...
-    row = agg.flush(ts=None)  # 进程退出兜底：未闭合消息冲刷，ended_at=None
+    row = agg.flush(ts=None)  # fallback flush on process exit: the unclosed message is flushed, ended_at=None
 """
 
 from __future__ import annotations
 
 from dataclasses import dataclass, field
 
-# 工具调用的终态集合（ended_at 记账用）
+# The terminal state set of tool calls (for the ended_at bookkeeping)
 TOOL_TERMINAL_STATUSES = frozenset({"completed", "failed", "cancelled"})
 
 
 @dataclass
 class AggregatedMessage:
-    """一条闭合的消息（store.insert_message 的入参载体）。"""
+    """One closed message (the parameter carrier of store.insert_message)."""
 
     message_id: str
     role: str
@@ -46,7 +47,7 @@ class AggregatedMessage:
     ended_at: str | None
 
     def to_api(self, *, id: int, turn_id: str, session_id: str, origin: str) -> dict:
-        """聚合行 → API/推送帧形态（同历史接口条目，§7.2）。"""
+        """The aggregated row -> the API/push frame shape (same as a history endpoint entry, §7.2)."""
         return {
             "id": id,
             "turn_id": turn_id,
@@ -65,7 +66,7 @@ class AggregatedMessage:
 
 @dataclass
 class _Buffer:
-    """单缓冲：一条正在流式拼接的消息。"""
+    """The single buffer: one message being streamed and assembled."""
 
     message_id: str
     role: str
@@ -80,7 +81,7 @@ class _Buffer:
 
 
 def _block_text(blocks: dict[int, dict]) -> tuple[list[dict], str]:
-    """按 block_index 顺序产出 content 列表与 text 拼接。"""
+    """Produce the content list and the text concatenation in block_index order."""
     content: list[dict] = []
     for index in sorted(blocks):
         block = blocks[index]
@@ -97,12 +98,12 @@ def _block_text(blocks: dict[int, dict]) -> tuple[list[dict], str]:
 
 
 class TurnAggregator:
-    """单 turn 的聚合器：chunk 流进、闭合消息行出（store 落库由调用方做）。"""
+    """The aggregator of a single turn: chunks flow in, closed message rows flow out (the store landing is done by the caller)."""
 
     def __init__(self) -> None:
         self._buf: _Buffer | None = None
 
-    # ---- 喂入 ----
+    # ---- feeding ----
 
     def feed_chunk(
         self,
@@ -115,7 +116,7 @@ class TurnAggregator:
         ts: str,
         synthetic: bool,
     ) -> AggregatedMessage | None:
-        """喂一条 message_chunk；键切换时返回被闭合的旧消息（否则 None）。"""
+        """Feed one message_chunk; returns the closed old message on a key switch (None otherwise)."""
         key = (message_id, role, subagent)
         closed: AggregatedMessage | None = None
         if self._buf is not None and key != self._buf.key:
@@ -128,7 +129,7 @@ class TurnAggregator:
                 synthetic=synthetic,
                 started_at=ts,
             )
-        # 共同路径：本 chunk 写入当前缓冲（切换后本 chunk 属于新消息）
+        # The common path: write this chunk into the current buffer (after a switch, this chunk belongs to the new message)
         try:
             index = int(block_index)
         except (TypeError, ValueError):
@@ -159,7 +160,7 @@ class TurnAggregator:
         ts: str,
         synthetic: bool,
     ) -> tuple[AggregatedMessage | None, AggregatedMessage]:
-        """message 事件直通（自带闭合语义）：先冲刷当前缓冲，再产出完整消息行。"""
+        """The message event passes straight through (carrying its own close semantics): flush the current buffer first, then produce the complete message row."""
         closed = self._flush(ts)
         if not isinstance(content, list):
             content = []
@@ -180,14 +181,14 @@ class TurnAggregator:
         )
 
     def feed_message_end(self, ts: str) -> AggregatedMessage | None:
-        """显式闭合（message_end）：产出当前缓冲（无缓冲返回 None）。"""
+        """Explicit close (message_end): produce the current buffer (None when there is no buffer)."""
         return self._flush(ts)
 
     def flush(self, ts: str | None) -> AggregatedMessage | None:
-        """turn_finished / 进程退出兜底冲刷：ts=None 表示未闭合（ended_at=None）。"""
+        """turn_finished / the fallback flush on process exit: ts=None means unclosed (ended_at=None)."""
         return self._flush(ts)
 
-    # ---- 内部 ----
+    # ---- internals ----
 
     def _flush(self, ts: str | None) -> AggregatedMessage | None:
         if self._buf is None:
@@ -208,7 +209,7 @@ class TurnAggregator:
 
 
 def tool_call_row_from_event(*, turn_id: str, session_id: str, data: dict, ts: str) -> dict | None:
-    """tool_call 事件快照 → tool_calls 行（覆盖写；缺 tool_call_id 返回 None）。"""
+    """A tool_call event snapshot -> the tool_calls row (overwrite; None when tool_call_id is missing)."""
     tool_call_id = data.get("tool_call_id") or data.get("toolCallId")
     if not isinstance(tool_call_id, str) or not tool_call_id:
         return None

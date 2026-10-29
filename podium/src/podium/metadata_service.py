@@ -1,21 +1,26 @@
-"""provider metadata 采集与缓存（设计文档 D10 / §6.6 / §7.1）。
+"""Provider metadata collection and caching (design doc D10 / §6.6 / §7.1).
 
-- 采集：spawn `<baton_exec> metadata [provider] [--workdir <dir>] --json`，
-  stdout 解析 JSON 信封（baton_version / generated_at / providers[]）；
-- 兜底优先级（§6.6 从上到下）：信封合法 → 透传（退出码非 0 仅记日志，覆盖
-  baton「单 provider 形态 exit 2 配 --json 输出完整信封」契约）；无信封且
-  退出码非 0 → metadata_failed；超时硬杀（单 30s / 全量 120s）→
-  metadata_timeout；baton 不可用 → metadata_unavailable；
-- 缓存：metadata_snapshots 表，TTL 300s；cache_key 归一
-  `"{provider|空}|{workdir 绝对路径}"`（全量形态 provider 列存空串，
-  payload 存完整信封；单 provider 行 payload 存该条目）；refresh=true 跳过读；
-- 并发合并：相同 cache_key 的并发采集只 spawn 一次（in-flight Future 合并）。
+- Collection: spawn `<baton_exec> metadata [provider] [--workdir <dir>] --json`,
+  parse the JSON envelope on stdout (baton_version / generated_at / providers[]);
+- Fallback priority (§6.6 from top to bottom): a valid envelope -> pass through
+  (a non-zero exit code is only logged, covering the baton contract of "the
+  single-provider form exits 2 with --json while printing the full envelope");
+  no envelope and a non-zero exit code -> metadata_failed; a timeout hard kill
+  (30s single / 120s full) -> metadata_timeout; baton unavailable ->
+  metadata_unavailable;
+- Cache: the metadata_snapshots table, TTL 300s; the cache_key is normalized
+  `"{provider|empty}|{workdir absolute path}"` (the full-volume form stores an
+  empty string in the provider column and the full envelope in the payload;
+  the single-provider row stores the entry in the payload); refresh=true skips
+  the read;
+- Concurrent merging: concurrent collections with the same cache_key only
+  spawn once (in-flight Future merging).
 
-用法示例：
+Usage examples:
     service = MetadataService(store=store, baton_exec="baton")
     result = await service.collect(provider="opencode", workdir="/p")
     result.cache_status   # "hit" | "miss"
-    result.envelope       # 信封 / 条目原样 dict
+    result.envelope       # the envelope / the entry as-is dict
 """
 
 from __future__ import annotations
@@ -38,8 +43,8 @@ ALL_TIMEOUT_SECONDS = 120.0
 
 
 class MetadataCollectError(Exception):
-    """采集失败（API 层转 502；code ∈ metadata_failed / metadata_timeout /
-    metadata_unavailable，§8.1 错误码枚举）。"""
+    """Collection failure (the API layer turns it into 502; code ∈ metadata_failed / metadata_timeout /
+    metadata_unavailable, §8.1 error code enum)."""
 
     def __init__(self, code: str, message: str) -> None:
         super().__init__(message)
@@ -49,14 +54,14 @@ class MetadataCollectError(Exception):
 
 @dataclass
 class CollectResult:
-    """一次采集 / 命中的结果。"""
+    """The result of one collection / hit."""
 
     cache_status: str  # "hit" | "miss"
-    envelope: dict  # 信封或条目原样（透传给客户端）
+    envelope: dict  # the envelope or the entry as-is (passed through to the client)
 
 
 def cache_key(provider: str | None, workdir: str | None) -> str:
-    """归一 cache_key：`"{provider|空}|{workdir 绝对路径或空}"`（§7.1）。"""
+    """The normalized cache_key: `"{provider|empty}|{workdir absolute path or empty}"` (§7.1)."""
     wd = os.path.abspath(os.path.expanduser(workdir)) if workdir else ""
     return f"{provider or ''}|{wd}"
 
@@ -66,7 +71,7 @@ def _parse_iso(value: str) -> datetime:
 
 
 def parse_envelope(stdout: bytes) -> dict | None:
-    """stdout → 合法信封（dict 且 providers 为 list）；否则 None。"""
+    """stdout -> a valid envelope (a dict with providers as a list); otherwise None."""
     try:
         envelope = json.loads(stdout.decode("utf-8", errors="replace"))
     except (json.JSONDecodeError, UnicodeDecodeError):
@@ -77,7 +82,7 @@ def parse_envelope(stdout: bytes) -> dict | None:
 
 
 class MetadataService:
-    """metadata 采集编排：缓存命中 → in-flight 合并 → spawn → 落缓存。"""
+    """The metadata collection orchestration: cache hit -> in-flight merging -> spawn -> land in the cache."""
 
     def __init__(
         self,
@@ -98,13 +103,13 @@ class MetadataService:
     async def collect(
         self, *, provider: str | None = None, workdir: str | None = None, refresh: bool = False
     ) -> CollectResult:
-        """采集（或命中缓存）。失败抛 MetadataCollectError（API 层转 502）。"""
+        """Collect (or hit the cache). Failures raise MetadataCollectError (the API layer turns it into 502)."""
         key = cache_key(provider, workdir)
         if not refresh:
             payload = await self._store.get_fresh_metadata_snapshot(key, ttl=self.ttl, now=now_ts())
             if payload is not None:
                 return CollectResult(cache_status="hit", envelope=payload)
-        # 并发合并：相同 cache_key 的在途采集直接挂等（只 spawn 一次，D10）
+        # Concurrent merging: an in-flight collection with the same cache_key is awaited directly (only one spawn, D10)
         inflight = self._inflight.get(key)
         if inflight is not None:
             envelope = await inflight
@@ -123,10 +128,10 @@ class MetadataService:
         finally:
             self._inflight.pop(key, None)
 
-    # ---- 采集子进程 ----
+    # ---- collection subprocess ----
 
     def build_argv(self, provider: str | None, workdir: str | None) -> list[str]:
-        """组装采集 argv：`metadata [provider] [--workdir <dir>] --json`（§2.2 契约）。"""
+        """Assemble the collection argv: `metadata [provider] [--workdir <dir>] --json` (§2.2 contract)."""
         argv = [self._baton_exec, "metadata"]
         if provider:
             argv.append(provider)
@@ -150,7 +155,7 @@ class MetadataService:
         try:
             stdout, stderr = await asyncio.wait_for(proc.communicate(), timeout)
         except TimeoutError:
-            proc.kill()  # 硬杀
+            proc.kill()  # hard kill
             await proc.wait()
             raise MetadataCollectError(
                 "metadata_timeout",
@@ -165,9 +170,9 @@ class MetadataService:
                 + (f"：{stderr_tail}" if stderr_tail else ""),
             )
         if proc.returncode != 0:
-            # 信封合法 → 按信封透传，退出码仅记日志（§6.6 覆盖 baton 单形态 exit 2 契约）
+            # A valid envelope -> pass through per the envelope, the exit code only logged (§6.6 covers the baton single-form exit 2 contract)
             logger.warning(
-                "metadata 采集退出码 %s（信封合法，按信封透传）：%s",
+                "metadata collection exited with code %s (valid envelope, passing through per the envelope): %s",
                 proc.returncode,
                 stderr.decode("utf-8", errors="replace").strip()[:500],
             )
@@ -176,11 +181,13 @@ class MetadataService:
     async def _store_snapshots(
         self, provider: str | None, workdir: str | None, envelope: dict
     ) -> None:
-        """采集结果落缓存（§7.3）。
+        """Land the collection result in the cache (§7.3).
 
-        全量形态（provider 为空）：写全量行（payload = 完整信封）+ 逐条目行；
-        单 provider 形态：只写条目行（单条目信封不进全量行，避免全量请求
-        命中残缺信封）。
+        The full-volume form (provider empty): write the full-volume row
+        (payload = the full envelope) + the per-entry rows; the single-provider
+        form: only the entry row (a single-entry envelope does not enter the
+        full-volume row, avoiding a full-volume request hitting an incomplete
+        envelope).
         """
         wd_abs = os.path.abspath(os.path.expanduser(workdir)) if workdir else ""
         collected_at = now_ts()

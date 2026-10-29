@@ -1,7 +1,8 @@
-"""行序列化（DB 行 → API/推送帧形态；internal 与 api 层共用的纯函数）。
+"""Row serialization (DB rows -> API/push frame shapes; pure functions shared by the internal and api layers).
 
-独立成模块：internal/baton_ws（message / turn 推送帧）与 api 层
-（历史接口）需要同一套行序列化，避免 internal → api 的跨层依赖。
+A separate module: internal/baton_ws (message / turn push frames) and the api
+layer (history endpoints) need the same set of row serializations, avoiding an
+internal -> api cross-layer dependency.
 """
 
 from __future__ import annotations
@@ -13,10 +14,11 @@ from podium.conductor.human_request import waiting_request_view
 
 
 def _steps_total_from_template(template_json: Any) -> int | None:
-    """从模板快照求步骤总数（m 口径）；快照缺失或形态异常返回 None。
+    """Derive the total step count from the template snapshot (the m reading); None when the snapshot is missing or malformed.
 
-    口径（api.md §4.2b）：m = 模板快照 steps 总数（含未执行步骤，
-    human 步骤也计入）；模板改版不影响历史 turn（快照口径）。
+    The reading (api.md §4.2b): m = the total number of steps in the template
+    snapshot (including steps not executed; human steps count as well); a
+    template revision does not affect historical turns (the snapshot reading).
     """
     if not template_json or not isinstance(template_json, str):
         return None
@@ -25,19 +27,22 @@ def _steps_total_from_template(template_json: Any) -> int | None:
     except (json.JSONDecodeError, TypeError):
         return None
     steps = template.get("steps") if isinstance(template, dict) else None
-    # 空 steps 视为快照形态异常，统一走兜底 1（与简单 turn / 坏快照口径一致）
+    # Empty steps is treated as a malformed snapshot, uniformly falling back to 1 (consistent with the simple-turn / bad-snapshot reading)
     return len(steps) if isinstance(steps, dict) and steps else None
 
 
 def turn_to_api(row: dict[str, Any]) -> dict[str, Any]:
-    """turn 行 → API 形态（§8.3：全部业务字段；JSON 列解析为对象）。
+    """Turn row -> the API shape (§8.3: all business fields; JSON columns parsed into objects).
 
-    prompt_json 不返回（prompt 内容经 messages 接口按 user 消息读取，
-    避免在详情里重复大块内容）；template_json 不返回（发布时的模板快照
-    仅作复现依据，模板本体经 /api/templates 读取）；response_text 以
-    "response" 呈现（C3：终态回复，失败 / 中断终态为 null）。
-    新增 steps_total：编排 turn = 模板快照 steps 总数；简单 turn 恒为 1
-    （序列化时从快照求值，无数据库列，见 api.md §4.2b）。
+    prompt_json is not returned (the prompt content is read as the user
+    message via the messages endpoint, avoiding repeating a large block in
+    the detail); template_json is not returned (the template snapshot at
+    publish time is only the reproduction basis; the template body is read
+    via /api/templates); response_text is presented as "response" (C3: the
+    terminal reply, null for failed / interrupted terminal states).
+    Added steps_total: an orchestration turn = the total number of steps in
+    the template snapshot; a simple turn is always 1 (derived from the
+    snapshot at serialization time, no database column, see api.md §4.2b).
     """
     result: dict[str, Any] = {}
     for key, value in row.items():
@@ -57,12 +62,13 @@ def turn_to_api(row: dict[str, Any]) -> dict[str, Any]:
 
 
 def job_to_api(row: dict[str, Any], *, include_prompt_history: bool = False) -> dict[str, Any]:
-    """job 行 → API / WS job 帧形态（§8.3 jobs 接口；JSON 列解析为对象）。
+    """Job row -> the API / WS job frame shape (§8.3 jobs endpoint; JSON columns parsed into objects).
 
-    prompt_history 默认不返回（体积大；列表帧与 WS job 帧不含）。
-    显式 ?include=prompt_history（仅 job 详情端点支持）才附加：
-    prompt_history_json 解析为字符串数组（一次格式修复重跑 = 一条纠正
-    提示）；库里为 NULL（从未纠正）时为 []。
+    prompt_history is not returned by default (large; list frames and WS job
+    frames do not include it). Only an explicit ?include=prompt_history
+    (supported by the job detail endpoint only) attaches it:
+    prompt_history_json parsed as a string array (one format-repair rerun =
+    one correction hint); [] when it is NULL in the database (never corrected).
     """
     result: dict[str, Any] = {}
     for key, value in row.items():
@@ -73,7 +79,7 @@ def job_to_api(row: dict[str, Any], *, include_prompt_history: bool = False) -> 
         elif key == "output_json":
             result["output"] = json.loads(value) if value else None
         elif key == "waiting_request_json":
-            # 等待中的人工请求原文：库里存的是 JSON 文本，对外是对象
+            # The original text of a waiting human request: stored as JSON text in the database, exposed as an object
             result["waiting_request"] = waiting_request_to_api(value)
         else:
             result[key] = value
@@ -84,10 +90,11 @@ def job_to_api(row: dict[str, Any], *, include_prompt_history: bool = False) -> 
 
 
 def waiting_request_to_api(value: Any) -> dict[str, Any] | None:
-    """等待中的人工请求原文（库内 JSON 文本 → 对外对象）。
+    """The original text of a waiting human request (the JSON text in the database -> the external object).
 
-    对外只给 kind / title / description / options 四个字段（客户端据此
-    渲染提问界面）；内部用的 request_id 不对外呈现。
+    Only the four fields kind / title / description / options are exposed
+    externally (the client renders the question UI from them); the internal
+    request_id is not exposed.
     """
     if not value:
         return None
@@ -99,7 +106,7 @@ def waiting_request_to_api(value: Any) -> dict[str, Any] | None:
 
 
 def artifact_to_api(row: dict[str, Any]) -> dict[str, Any]:
-    """artifact 行 → API 形态（format_json 解析为 format 对象）。"""
+    """Artifact row -> the API shape (format_json parsed into the format object)."""
     return {
         "turn_id": row["turn_id"],
         "session_id": row["session_id"],
@@ -114,10 +121,11 @@ def artifact_to_api(row: dict[str, Any]) -> dict[str, Any]:
 
 
 def job_transition_to_api(row: dict[str, Any]) -> dict[str, Any]:
-    """job_transitions 行 → API 形态（detail_json 解析为 detail 对象）。
+    """job_transitions row -> the API shape (detail_json parsed into the detail object).
 
-    matched 是首个命中规则的下标（无命中为 null）；detail 是评估明细
-    （job_status + 逐规则 eligible / matched 记录，engine 落库口径）。
+    matched is the index of the first hit rule (null when there is no hit);
+    detail is the evaluation detail (job_status + per-rule eligible / matched
+    records, the landing reading of the engine).
     """
     return {
         "id": row["id"],
@@ -131,7 +139,7 @@ def job_transition_to_api(row: dict[str, Any]) -> dict[str, Any]:
 
 
 def message_to_api(row: dict[str, Any]) -> dict[str, Any]:
-    """消息行 → API 形态（§7.2：content 结构化块 + text 拼接文本）。"""
+    """Message row -> the API shape (§7.2: content structured blocks + text concatenated text)."""
     return {
         "id": row["id"],
         "turn_id": row["turn_id"],
@@ -149,11 +157,12 @@ def message_to_api(row: dict[str, Any]) -> dict[str, Any]:
 
 
 def queued_task_to_api(row: dict[str, Any]) -> dict[str, Any]:
-    """排队任务行 → API 形态（§4.9 item；prompt 返回用户原始输入的完整块）。
+    """Queued-task row -> the API shape (§4.9 item; the prompt returns the user's original input blocks in full).
 
-    prompt_json 解析为块数组（前端回填输入框的数据源）；模板只给快照标识
-    conductor_template = {name, version}（模板本体不外露，与 turn 详情同
-    口径），简单任务为 null。
+    prompt_json is parsed as the block array (the data source for the
+    frontend to refill the input box); the template only exposes the snapshot
+    identity conductor_template = {name, version} (the template body is not
+    exposed, same reading as the turn detail), null for simple tasks.
     """
     return {
         "queue_id": row["queue_id"],
@@ -173,7 +182,7 @@ def queued_task_to_api(row: dict[str, Any]) -> dict[str, Any]:
 
 
 def tool_call_to_api(row: dict[str, Any], *, include_raw: bool) -> dict[str, Any]:
-    """工具调用行 → API 形态（raw 默认不返回，显式 ?include=raw 才含，§8.1）。"""
+    """Tool call row -> the API shape (raw is not returned by default; only an explicit ?include=raw includes it, §8.1)."""
     result = {
         "turn_id": row["turn_id"],
         "tool_call_id": row["tool_call_id"],

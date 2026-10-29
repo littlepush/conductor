@@ -1,28 +1,38 @@
-"""附件上传的存储生命周期（W11）：暂存区、发布时归属重写、级联删除、定时清理。
+"""The storage lifecycle of attachment uploads (W11): the staging area, the ownership rewrite at publish, cascade deletion, and periodic cleanup.
 
-存储布局（纯文件系统，不动数据库，维持零结构变更原则）：
+The storage layout (pure file system, no database touches, keeping the
+zero-schema-change principle):
 
     $PODIUM_HOME/uploads/
-    ├── staging/<upload_id>/<原文件名>     # 上传暂存（发布前归属未定）
-    └── sessions/<session_id>/<原文件名>   # 会话归属（与该会话的记录同生命周期）
+    ├── staging/<upload_id>/<original filename>     # upload staging (ownership undecided before publishing)
+    └── sessions/<session_id>/<original filename>   # session ownership (same lifecycle as the session's records)
 
-- 上传（api/uploads.py 的 POST /api/uploads）一律写入暂存区：首次发送前会话
-  尚不存在（设计约定「首次发送才 POST /api/sessions」），暂存区让草稿附件
-  与已有会话附件走同一条路径；
-- **发布时归属重写**（claim）：turn 发布内核（简单与编排共用，含排队出队）
-  解析块列表时，凡 resource_link 的 uri 指向暂存区 → 文件移动到
-  ``uploads/sessions/<sid>/`` 并把块里的 uri 重写为最终路径。turn 行
-  prompt_json、messages、下发块三处一致使用重写后的 uri；重写发生在 W3
-  附件拼接之前（附加段引用最终路径）。被引用的暂存文件已不存在（超时清
-  理或已被其他会话取走）→ 抛 StagingFileMissing（API 层转 400，消息指名
-  文件）；
-- **级联删除**：DELETE /api/sessions/{sid} 一并移除该会话的上传目录；
-- **暂存区清理**：启动时与每日定时删除创建超过 24 小时的暂存条目（按目录
-  修改时间判定，无数据库登记）。
+- Uploads (POST /api/uploads of api/uploads.py) always write into the staging
+  area: the session does not exist yet before the first send (the design
+  convention "POST /api/sessions only on the first send"), and the staging
+  area lets draft attachments and existing-session attachments go through the
+  same path;
+- **The ownership rewrite at publish** (claim): the turn publish kernel
+  (shared by simple and orchestrated turns, including queue dequeues), while
+  resolving the block list, moves every file whose resource_link uri points
+  into the staging area to ``uploads/sessions/<sid>/`` and rewrites the uri in
+  the block to the final path. The turn row prompt_json, the messages, and the
+  delivered blocks all consistently use the rewritten uri; the rewrite happens
+  before the W3 attachment assembly (the attachment section references the
+  final path). When a referenced staged file no longer exists (cleaned up by
+  timeout or already taken by another session) -> raise StagingFileMissing
+  (the API layer turns it into 400, the message names the file);
+- **Cascade deletion**: DELETE /api/sessions/{sid} also removes the session's
+  upload directory;
+- **Staging cleanup**: entries whose creation is more than 24 hours old are
+  deleted at startup and on a daily timer (judged by the directory mtime, no
+  database registration).
 
-上传文件对 W3 拼接与 W6 文件接口天然兼容：上传文件在 podium 本机，
-baton / agent 与 podium 同机运行，file:// 路径可直接读取——远程服务器
-场景的附件送达问题随上传接口一并解决。
+Uploaded files are naturally compatible with the W3 assembly and the W6 file
+endpoints: uploaded files live on the podium machine, baton / agents run on
+the same machine as podium, and the file:// paths can be read directly — the
+attachment delivery problem of remote server scenarios is solved along with
+the upload endpoint.
 """
 
 from __future__ import annotations
@@ -34,40 +44,43 @@ import time
 from pathlib import Path
 from urllib.parse import unquote, urlparse
 
-# 单文件上传上限 50 MiB（超出 400 bad_request）
+# The per-file upload cap of 50 MiB (400 bad_request beyond it)
 MAX_UPLOAD_BYTES = 50 * 1024 * 1024
-# 暂存条目保留时长：最后写入（= 创建）超过 24 小时即清理
+# The retention of a staging entry: cleaned up once the last write (= creation) is over 24 hours old
 STAGING_MAX_AGE_SECONDS = 24 * 3600
-# 定时清理的检查间隔：启动时先跑一次，之后每 24 小时一次
+# The check interval of the periodic cleanup: run once at startup, then every 24 hours
 CLEANUP_INTERVAL_SECONDS = 24 * 3600
 
 
 class StagingFileMissing(ValueError):
-    """发布时引用的暂存附件已不存在（超时清理或已被其他会话取走）。
+    """The staged attachment referenced at publish no longer exists (cleaned up by timeout or already taken by another session).
 
-    消息指名文件名；API 层转 400 bad_request。
+    The message names the file; the API layer turns it into 400 bad_request.
     """
 
 
 class UploadNameConflict(RuntimeError):
-    """重名去重的随机后缀连续撞名（有界重试后仍冲突）。
+    """The random suffixes for duplicate-name deduplication keep colliding (still conflicting after bounded retries).
 
-    6 位十六进制取值超过 1600 万，正常目录规模下不会发生；真发生时说明
-    目标目录异常，报错由调用方转 500——绝不能静默覆盖既有附件（POSIX
-    上 shutil.move 对已有目标是静默覆盖语义）。
+    A 6-digit hexadecimal has over 16 million values and does not happen under
+    a normal directory scale; when it really happens, the target directory is
+    anomalous and the caller turns the error into a 500 — an existing
+    attachment must never be silently overwritten (on POSIX, shutil.move
+    silently overwrites an existing target).
     """
 
 
-# 重名后缀的最大重试次数（取值空间 16,777,216，连续 8 次撞名概率可忽略）
+# The maximum retry count of the duplicate-name suffix (a value space of 16,777,216; the probability of 8 consecutive collisions is negligible)
 NAME_RETRY_LIMIT = 8
 
 
 def sanitize_filename(name: str) -> str:
-    """文件名只保留最后一段（去路径分隔符，Windows 反斜杠也算）。
+    """Keep only the last segment of a file name (removing path separators, Windows backslashes included).
 
-    浏览器可能把选择框里的完整路径放进 Content-Disposition 的文件名
-    （历史上 IE 会传 ``C:\\fakepath\\notes.txt``），multipart 解析出来
-    的 filename 只按段保护，这里统一取最后一段并去首尾空白。
+    A browser may put the full path of the file picker into the filename of
+    Content-Disposition (historically IE sent ``C:\\fakepath\\notes.txt``);
+    the filename parsed out of multipart only protects by segments, so take
+    the last segment uniformly here and strip leading/trailing whitespace.
     """
     for sep in ("/", "\\"):
         name = name.rsplit(sep, 1)[-1]
@@ -75,12 +88,16 @@ def sanitize_filename(name: str) -> str:
 
 
 def unique_name(name: str, taken: set[str]) -> str:
-    """重名追加短随机后缀（``主干-<6 位十六进制>.扩展名``，扩展名可见）。
+    """Append a short random suffix on a duplicate name (``stem-<6 hex digits>.extension``, the extension visible).
 
-    首次出现原样返回；候选生成后检查是否仍撞名，撞了重试（上限
-    NAME_RETRY_LIMIT 次），仍撞抛 UploadNameConflict。taken 是目标位置
-    已占用的名字集合（同一次上传的多文件之间也要去重——它们落在同一个
-    upload_id 目录里；会话目录侧取自目录列举，防覆盖已归属附件）。
+    The first occurrence is returned as-is; after a candidate is generated,
+    check whether it still collides and retry on a collision (capped at
+    NAME_RETRY_LIMIT times), raising UploadNameConflict when still colliding.
+    taken is the set of names already occupied at the target location
+    (multiple files of the same upload also deduplicate among themselves —
+    they land in the same upload_id directory; on the session directory side
+    it is taken from the directory listing, preventing overwriting of
+    already-attached attachments).
     """
     if name not in taken:
         return name
@@ -93,28 +110,30 @@ def unique_name(name: str, taken: set[str]) -> str:
 
 
 class UploadStore:
-    """上传存储（staging + sessions 两棵目录树，全部按路径推导）。"""
+    """The upload storage (the staging + sessions directory trees, all derived by path)."""
 
     def __init__(self, home: Path) -> None:
         self._home = Path(home)
 
     @property
     def staging_dir(self) -> Path:
-        """暂存区根目录（uploads/staging/）。"""
+        """The staging area root directory (uploads/staging/)."""
         return self._home / "staging"
 
     @property
     def sessions_dir(self) -> Path:
-        """会话归属根目录（uploads/sessions/）。"""
+        """The session ownership root directory (uploads/sessions/)."""
         return self._home / "sessions"
 
     def staging_path_from_uri(self, uri: str) -> Path | None:
-        """uri 指向本暂存区内的文件 → 解析后的绝对路径；否则 None。
+        """When the uri points at a file inside this staging area -> the resolved absolute path; otherwise None.
 
-        只认 file://（空 host 或 localhost）且解析结果严格落在暂存区内的
-        路径——构造的 uri（绝对路径、路径穿越、其他 scheme）一律当作普通
-        file:// 链接透传，由 W3 拼接与 agent 读取自行处理，本模块不搬运
-        暂存区之外的任何文件。
+        Only file:// (an empty host or localhost) whose resolution lands
+        strictly inside the staging area is recognized — a constructed uri (an
+        absolute path, path traversal, another scheme) is uniformly passed
+        through as an ordinary file:// link, left to the W3 assembly and the
+        agent's own read; this module never moves any file outside the staging
+        area.
         """
         parsed = urlparse(uri)
         if parsed.scheme != "file" or parsed.netloc not in ("", "localhost"):
@@ -129,16 +148,21 @@ class UploadStore:
         return target
 
     def claim(self, session_id: str, blocks: list[dict]) -> list[dict]:
-        """发布时归属重写：暂存附件移入会话目录，块里的 uri 改写为最终路径。
+        """The ownership rewrite at publish: staged attachments move into the session directory, and the uris in the blocks are rewritten to the final paths.
 
-        只处理 resource_link 且 uri 指向本暂存区的块；其余块（含其他
-        scheme 与暂存区之外的 file:// 链接）原样保留。返回新列表（未改动
-        时返回原列表本身，与 textutil 的等价性约定一致）；被引用的暂存文件
-        已不存在时抛 StagingFileMissing，目标目录重名去重连续失败时抛
-        UploadNameConflict（调用方须在任何写入之前调用本方法，保证失败不落
-        turn / message / job 行）。注意本方法逐块搬运：中途抛错时前面的块
-        已移入会话目录，成为无引用的残留（有界，随会话删除清理，口径见
-        api.md §15）。
+        Only resource_link blocks whose uri points into this staging area are
+        processed; the other blocks (including other schemes and file:// links
+        outside the staging area) are kept as-is. Returns the new list (the
+        original list itself when nothing changed, consistent with the
+        equivalence convention of textutil); raises StagingFileMissing when a
+        referenced staged file no longer exists, and UploadNameConflict when
+        the duplicate-name deduplication of the target directory keeps failing
+        (the caller must call this method before any write, guaranteeing a
+        failure lands no turn / message / job rows). Note that this method
+        moves files block by block: when an error is raised mid-way, the
+        earlier blocks have already moved into the session directory and become
+        unreferenced leftovers (bounded, cleaned up with the session deletion;
+        the reading is in api.md §15).
         """
         rewritten: list[dict] | None = None
         for index, block in enumerate(blocks):
@@ -155,7 +179,7 @@ class UploadStore:
             dest_name = unique_name(target.name, {p.name for p in dest_dir.iterdir()})
             dest = dest_dir / dest_name
             shutil.move(str(target), str(dest))
-            # 暂存条目（upload_id 目录）清空即顺手移除，保持暂存区整洁
+            # Remove the staging entry (the upload_id directory) once it is empty, keeping the staging area tidy
             self._prune_empty_dir(target.parent)
             if rewritten is None:
                 rewritten = list(blocks)
@@ -163,16 +187,18 @@ class UploadStore:
         return rewritten if rewritten is not None else blocks
 
     def remove_session_uploads(self, session_id: str) -> None:
-        """级联删除：移除该会话的上传目录（目录不存在是常态，静默跳过）。"""
+        """Cascade deletion: remove the session's upload directory (a missing directory is the common case, skipped silently)."""
         shutil.rmtree(self.sessions_dir / session_id, ignore_errors=True)
 
     def cleanup_staging(
         self, *, now: float | None = None, max_age: float = STAGING_MAX_AGE_SECONDS
     ) -> int:
-        """删除最后写入超过 max_age 秒的暂存条目（按 upload_id 目录修改时间判定）。
+        """Delete staging entries whose last write is more than max_age seconds ago (judged by the upload_id directory mtime).
 
-        无数据库登记：目录修改时间 ≈ 创建时间（上传即写文件，暂存区只进不出，
-        归属重写会把整目录取空后顺手移除）。返回删除的条目数。
+        No database registration: the directory mtime ≈ the creation time (the
+        upload writes files immediately, the staging area only grows until the
+        ownership rewrite empties and removes the whole directory). Returns the
+        number of deleted entries.
         """
         cutoff = (time.time() if now is None else now) - max_age
         staging = self.staging_dir
@@ -186,12 +212,12 @@ class UploadStore:
                 shutil.rmtree(entry, ignore_errors=True)
                 removed += 1
             except OSError:
-                continue  # 单个条目读不动（竞态删除 / 权限）不阻断整体清理
+                continue  # a single unreadable entry (a racy deletion / permissions) does not block the overall cleanup
         return removed
 
     @staticmethod
     def _prune_empty_dir(directory: Path) -> None:
-        """目录已空即移除（顺手优化，失败不影响发布主流程）。"""
+        """Remove the directory once it is empty (a opportunistic optimization; a failure does not affect the publish main flow)."""
         try:
             if directory.is_dir() and not any(directory.iterdir()):
                 directory.rmdir()

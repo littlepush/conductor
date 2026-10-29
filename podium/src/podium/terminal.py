@@ -1,47 +1,57 @@
-"""服务器终端通道 /ws/terminal（W9 / G9，api.md §16）。
+"""The server terminal channel /ws/terminal (W9 / G9, api.md §16).
 
-连接即创建伪终端（PTY）子进程（`$SHELL`，缺省 `/bin/sh`；工作目录
-`$HOME`；服务器级，不绑定会话——跨会话共享、不随 workdir 变化，与设计稿
-S2.7 终端面板一致）。
+A connection creates a pseudo-terminal (PTY) subprocess immediately (`$SHELL`,
+defaulting to `/bin/sh`; the working directory is `$HOME`; server-level, not
+bound to a session — shared across sessions and not varying with workdir,
+consistent with the terminal panel of design draft S2.7).
 
-帧协议（对齐 /ws/client 的风格）：
+The frame protocol (aligned with the style of /ws/client):
 
-- C→S `{"frame":"input","data":"…"}`：按键写入子进程；data 必须是非空
-  字符串（空串按 no-op 忽略，不报错）；
-- C→S `{"frame":"resize","cols":N,"rows":M}`：调整 PTY 窗口尺寸
-  （ioctl TIOCSWINSZ；cols / rows 为 1–999 的整数）；
-- C→S `{"frame":"ping"}` → S→C `{"frame":"pong"}`；
-- S→C `{"frame":"hello","version":…,"protocol":1,"pid":…}`：连接建立即发
-  （pid 为 PTY 子进程号，供客户端展示与排障）；
-- S→C `{"frame":"output","data":…}`：PTY 输出（按读取块分片转发）；
-- S→C `{"frame":"exit","code":N}`：子进程退出（随后服务端关连接）；
-- S→C `{"frame":"error","code":…,"message":…}`：协议错误（连接保持，
-  形态同 /ws/client）。
+- C→S `{"frame":"input","data":"…"}`: keystrokes are written into the subprocess; data must be a non-empty
+  string (an empty string is ignored as a no-op, no error);
+- C→S `{"frame":"resize","cols":N,"rows":M}`: resize the PTY window
+  (ioctl TIOCSWINSZ; cols / rows are integers of 1–999);
+- C→S `{"frame":"ping"}` -> S→C `{"frame":"pong"}`;
+- S→C `{"frame":"hello","version":…,"protocol":1,"pid":…}`: sent as soon as the connection is established
+  (pid is the PTY subprocess id, for the client to display and troubleshoot);
+- S→C `{"frame":"output","data":…}`: PTY output (forwarded in read-chunk slices);
+- S→C `{"frame":"exit","code":N}`: the subprocess exited (the server closes the connection afterwards);
+- S→C `{"frame":"error","code":…,"message":…}`: protocol error (the connection stays open,
+  same shape as /ws/client).
 
-鉴权：不做终端专属限制，跟随全局对外端点策略——auth 中间件对 /ws/*
-路径按 Basic / Bearer / `?token=` 校验，未配置凭证则放行（与其他 /api、
-/ws 端点完全一致）。未配置凭证时的终端风险提示见 server.py 启动警告。
+Auth: no terminal-specific restriction; it follows the global public endpoint
+policy — the auth middleware validates /ws/* paths by Basic / Bearer /
+`?token=`, and allows everything when no credential is configured (fully
+identical to the other /api and /ws endpoints). See the server.py startup
+warning for the terminal risk notice when no credential is configured.
 
-资源管理（资源上限，非安全限制）：
+Resource management (resource caps, not security restrictions):
 
-- 并发终端连接上限 MAX_TERMINALS（缺省 4），超出在 WS 握手阶段拒绝
-  （503，错误码 `terminal_limit`）；
-- 输出环形缓冲上限 RING_BUFFER_BYTES（缺省 1 MiB，按整帧 JSON 字节
-  计——入队 / 丢旧 / 泵扣减同一口径）：超限丢弃最早的输出帧，并在丢弃
-  位置补一行提示；
-- 慢消费者保护（不复用 /ws/client 的订阅队列机制）：单次出站发送连续
-  SEND_STALL_SECONDS（缺省 30 秒）未能写出即断开并回收子进程——
-  客户端重连即新终端；
-- 连接断开或子进程退出即回收：关主 fd + SIGHUP / SIGTERM，宽限
-  REAP_GRACE_SECONDS 后仍未退出则 SIGKILL（最后手段），waitpid 收尸
-  不留孤儿进程（收尾做法对齐 baton 补充通道：信号回收 + 超时后备用 kill）。
+- the concurrent terminal connection cap MAX_TERMINALS (default 4); beyond it,
+  the WS handshake is rejected (503, error code `terminal_limit`);
+- the output ring buffer cap RING_BUFFER_BYTES (default 1 MiB, counted by the
+  whole-frame JSON bytes — enqueue / drop-oldest / pump deduction share the
+  same reading): beyond it, the earliest output frames are dropped, and a
+  notice line is added at the drop position;
+- slow-consumer protection (not reusing the subscription queue mechanism of
+  /ws/client): a single outbound send failing to write for SEND_STALL_SECONDS
+  consecutive seconds (default 30) drops the connection and reaps the
+  subprocess — a client reconnect gets a new terminal;
+- a connection drop or subprocess exit reaps immediately: close the master fd
+  + SIGHUP / SIGTERM, then SIGKILL after REAP_GRACE_SECONDS if still running
+  (the last resort), and waitpid reaps with no orphan processes left (the
+  close-out approach aligns with the baton supplementary channel: signal
+  reap + the fallback kill after a timeout).
 
-单帧上限适用 api.md §1.4 的 16 MiB（WS_MAX_MSG_SIZE，与 /ws/baton、
-/ws/client 一致）：output 按 PTY 读取块分片转发、input 单次提交，实际
-远小于上限；超限帧 aiohttp 在传输层断开（协议错误的一种形态）。
+The per-frame cap follows the 16 MiB of api.md §1.4 (WS_MAX_MSG_SIZE, same as
+/ws/baton and /ws/client): output is forwarded in PTY read-chunk slices and
+input is submitted in single requests, both far below the cap in practice; an
+over-limit frame is dropped at the transport layer by aiohttp (a form of
+protocol error).
 
-平台：POSIX（macOS / Linux）标准库 pty 模块；Windows 不在本期——
-handler 对非 POSIX 平台直接返回 501（api.md §16 有明示）。
+Platform: the POSIX (macOS / Linux) standard library pty module; Windows is
+out of this phase — the handler answers 501 directly on a non-POSIX platform
+(stated explicitly in api.md §16).
 """
 
 from __future__ import annotations
@@ -62,7 +72,7 @@ from aiohttp import WSMsgType, web
 from podium import __version__
 from podium.appkeys import KEY_TERMINAL
 
-if sys.platform == "win32":  # fcntl / termios 仅 POSIX 有，Windows 占位 None
+if sys.platform == "win32":  # fcntl / termios are POSIX-only; None placeholders on Windows
     fcntl = None  # type: ignore[assignment]
     termios = None  # type: ignore[assignment]
 else:
@@ -72,95 +82,99 @@ else:
 logger = logging.getLogger("podium.terminal")
 
 PROTOCOL_VERSION = 1
-# 单帧上限（api.md §1.4，与 /ws/baton、/ws/client 一致）
+# The per-frame cap (api.md §1.4, same as /ws/baton and /ws/client)
 WS_MAX_MSG_SIZE = 16 * 1024 * 1024
-# 并发终端连接上限（超出在握手阶段 503 拒绝）
+# The concurrent terminal connection cap (rejected with 503 at the handshake stage beyond it)
 MAX_TERMINALS = 4
-# 输出环形缓冲上限（字节，按待发 output 帧的 data 字节计；超限丢旧）
+# The output ring buffer cap (in bytes, counted by the data bytes of pending output frames; drop-oldest beyond it)
 RING_BUFFER_BYTES = 1 * 1024 * 1024
-# 慢消费者保护：单次出站发送连续未能写出的秒数，超时断开并回收子进程
+# Slow-consumer protection: the seconds of a single outbound send failing to write consecutively before dropping the connection and reaping the subprocess
 SEND_STALL_SECONDS = 30.0
-# 回收宽限：SIGHUP / SIGTERM 之后 REAP_GRACE_SECONDS 仍未退出 → SIGKILL
+# The reap grace: SIGHUP / SIGTERM first, then SIGKILL when still running after REAP_GRACE_SECONDS
 REAP_GRACE_SECONDS = 3.0
-# PTY 单次读取块（output 按此分片转发，实际帧远小于 16 MiB 上限）
+# A single PTY read chunk (output is forwarded in these slices; actual frames are far below the 16 MiB cap)
 PTY_READ_CHUNK = 65536
-# resize 的合法窗口尺寸范围
+# The valid window size range of resize
 MIN_WINSIZE = 1
 MAX_WINSIZE = 999
 
 
 def register_routes(app: web.Application) -> None:
-    """挂 /ws/terminal 路由，并在 app 上建终端会话管理器。"""
+    """Mount the /ws/terminal route and create the terminal session manager on the app."""
     app[KEY_TERMINAL] = TerminalManager()
     app.router.add_get("/ws/terminal", terminal_handler)
 
 
 class TerminalManager:
-    """终端会话登记处：并发上限判定与活动会话查询（测试与排障用）。"""
+    """The terminal session registry: the concurrency cap judgment and active session queries (for tests and troubleshooting)."""
 
     def __init__(self, max_terminals: int | None = None) -> None:
-        # 缺省值在运行期取模块常量：测试可 monkeypatch MAX_TERMINALS 生效
+        # The default takes the module constant at runtime: tests can monkeypatch MAX_TERMINALS into effect
         self._max = max_terminals if max_terminals is not None else MAX_TERMINALS
         self._active: set[TerminalSession] = set()
 
     @property
     def max_terminals(self) -> int:
-        """并发上限（超出即握手拒绝，消息里展示用）。"""
+        """The concurrency cap (rejected at the handshake beyond it; shown in the message)."""
         return self._max
 
     def try_acquire(self, session: TerminalSession) -> bool:
-        """登记新会话：达上限返回 False（调用方拒绝连接）。"""
+        """Register a new session: False at the cap (the caller rejects the connection)."""
         if len(self._active) >= self._max:
             return False
         self._active.add(session)
         return True
 
     def release(self, session: TerminalSession) -> None:
-        """注销会话（关闭路径必须走到，finally 里调用）。"""
+        """Deregister the session (the close path must reach this; called in a finally)."""
         self._active.discard(session)
 
     @property
     def active_count(self) -> int:
-        """当前在连的终端数。"""
+        """The number of currently connected terminals."""
         return len(self._active)
 
     def child_pids(self) -> list[int]:
-        """在连终端的子进程号列表（测试断言进程回收用）。"""
+        """The subprocess ids of the connected terminals (for the process-reap assertions of tests)."""
         return [s.pid for s in self._active if s.pid is not None]
 
 
 class _SessionClosed(Exception):
-    """会话终态信号：发送失败 / 慢消费者超时 / 子进程已回收。
+    """The terminal-state signal of a session: a send failure / a slow-consumer timeout / the subprocess already reaped.
 
-    由收尸任务与出站泵在各自任务内抛出——handler 捕获它是正常收尾，
-    close() 里取任务结果时吞掉它，不算未取回的异常。
+    Raised inside the reaping task and the outbound pump within their own
+    tasks — the handler catching it is the normal close-out, and close()
+    swallows it when taking the task results; it does not count as an
+    unretrieved exception.
     """
 
 
 class TerminalSession:
-    """一条终端连接的生命周期：PTY 子进程 + 双向转发 + 出站环形缓冲。
+    """The lifecycle of one terminal connection: the PTY subprocess + bidirectional forwarding + the outbound ring buffer.
 
-    事件来源三路：客户端收循环（input / resize / ping）、PTY 读回调
-    （output）、waitpid 收尸任务（exit）。三路都收敛到 close()，保证
-    回收动作（信号 + 关 fd + 收尸）恰好做一次。
+    Three event sources: the client receive loop (input / resize / ping), the
+    PTY read callback (output), and the waitpid reaping task (exit). All three
+    converge into close(), guaranteeing the reap actions (signals + fd close +
+    reap) happen exactly once.
     """
 
     def __init__(self, ws: web.WebSocketResponse) -> None:
         self.ws = ws
         self.pid: int | None = None
         self.master_fd: int | None = None
-        # 待写子进程的输入缓冲（非阻塞 fd + add_writer 排空）
+        # The input buffer pending to be written into the subprocess (a non-blocking fd + add_writer draining)
         self._stdin_pending: deque[bytearray] = deque()
         self._writer_armed = False
-        # 待发 WS 的出站环形缓冲（帧 JSON 字符串）与字节计数——计数、
-        # 丢旧、发送泵扣减统一按整帧 JSON 字节（同一口径，计数器才不虚）
+        # The outbound ring buffer of pending WS frames (frame JSON strings) and the byte counter — counting,
+        # dropping the oldest, and the send pump deduction all count by the whole-frame JSON bytes
+        # (the same reading, so the counter is not inflated)
         self._outbound: deque[str] = deque()
         self._outbound_bytes = 0
         self._dropped_bytes = 0
         self._last_frame_is_notice = False
         self._exit_frame_text: str | None = None
         self._outbound_event = asyncio.Event()
-        # PTY 输出按 UTF-8 增量解码：多字节字符跨读取块不拆碎
+        # PTY output is decoded incrementally as UTF-8: multibyte characters are not split across read chunks
         self._decoder = codecs.getincrementaldecoder("utf-8")("replace")
         self._loop = asyncio.get_running_loop()
         self._closed = False
@@ -168,38 +182,38 @@ class TerminalSession:
         self._pump_task: asyncio.Task | None = None
         self._kill_tasks: list[asyncio.Task] = []
 
-    # ---- 生命周期 ----
+    # ---- lifecycle ----
 
     def spawn(self) -> None:
-        """fork PTY 子进程并启动三路事件（调用前必须先过并发上限）。"""
-        import pty  # POSIX 专属：延迟到运行时（Windows 不装该模块）
+        """Fork the PTY subprocess and start the three event paths (the concurrency cap must be passed before calling)."""
+        import pty  # POSIX-only: deferred to runtime (the module does not exist on Windows)
         import warnings
 
         shell = os.environ.get("SHELL") or "/bin/sh"
         home = os.environ.get("HOME") or "/"
         if not os.path.isdir(home):
-            # $HOME 不存在（如测试隔离环境）时退回根目录：cwd 语义取
-            # 「可用 home」，不能因为目录缺失让子进程起不来
+            # When $HOME does not exist (e.g. a test isolation environment), fall back to the root directory:
+            # the cwd semantics take the "available home", and a missing directory must not prevent the subprocess from starting
             home = "/"
-        # 子进程只做 chdir + execvpe（fork 后不打断点不碰锁），podium 是
-        # 多线程进程（baton spawn / 执行器线程），3.12+ 对此时 fork 会发
-        # 弃用警告——属本场景的既有用法，就地忽略不让它刷屏日志
+        # The child process only does chdir + execvpe (no breakpoints and no locks after fork); podium is a
+        # multithreaded process (baton spawns / executor threads), and 3.12+ emits a deprecation warning for
+        # fork at this point — an existing usage of this scenario, ignored in place to keep it from flooding the log
         with warnings.catch_warnings():
             warnings.simplefilter("ignore", DeprecationWarning)
             pid, master_fd = pty.fork()
-        if pid == 0:  # 子进程：fork 之后只许做 exec 前的最小动作
+        if pid == 0:  # child: only the minimal actions before exec are allowed after fork
             try:
                 os.chdir(home)
                 env = dict(os.environ)
                 env.setdefault("TERM", "xterm-256color")
-                # argv[0] 带前导横杠 = login shell 约定（dash(1) 明述 shell
-                # 检查参数 0，以 - 开头视为 login shell；bash(1) INVOCATION、
-                # zsh(1) 同述）：/etc/profile、~/.profile、~/.zprofile 等
-                # 登录启动文件会执行，$PATH 与系统终端一致（Issue #5）
+                # argv[0] with a leading dash = the login shell convention (dash(1) states explicitly that the
+                # shell inspects argument 0 and treats a leading - as a login shell; bash(1) INVOCATION and
+                # zsh(1) state the same): /etc/profile, ~/.profile, ~/.zprofile and other login startup files
+                # are executed, and $PATH matches a system terminal (Issue #5)
                 os.execvpe(shell, ["-" + os.path.basename(shell)], env)
-            except BaseException:  # pragma: no cover - exec 失败即退出
+            except BaseException:  # pragma: no cover - exit on an exec failure
                 os._exit(127)
-        # 父进程：非阻塞 + 读回调 + 收尸任务 + 出站泵
+        # Parent: non-blocking + read callback + reaping task + outbound pump
         os.set_blocking(master_fd, False)
         self.pid = pid
         self.master_fd = master_fd
@@ -208,7 +222,7 @@ class TerminalSession:
         self._pump_task = self._loop.create_task(self._pump_outbound())
 
     async def run_client_loop(self) -> None:
-        """客户端收循环：input / resize / ping；帧错误发 error 帧（连接保持）。"""
+        """The client receive loop: input / resize / ping; frame errors send an error frame (the connection stays open)."""
         async for msg in self.ws:
             if msg.type != WSMsgType.TEXT:
                 if msg.type in (WSMsgType.CLOSE, WSMsgType.CLOSING, WSMsgType.ERROR):
@@ -232,9 +246,10 @@ class TerminalSession:
                 await self._send_error("protocol_error", f"未知帧：{action}")
 
     async def close(self) -> None:
-        """统一收尾（幂等）：回收子进程、摘回调、停任务。
+        """The unified close-out (idempotent): reap the subprocess, detach callbacks, stop tasks.
 
-        连接断开与子进程退出两条路径都会走到这里；回收动作只做一次。
+        Both the connection-drop path and the subprocess-exit path reach here;
+        the reap actions run only once.
         """
         if self._closed:
             return
@@ -243,16 +258,16 @@ class TerminalSession:
             with contextlib.suppress(OSError):
                 self._loop.remove_reader(self.master_fd)
             self._disarm_writer()
-            # 关主 fd 会让子进程的终端侧读到 EOF（等价 SIGHUP 语义之一），
-            # 信号与最后手段的 kill 保证不留下孤儿进程
+            # Closing the master fd makes the terminal side of the subprocess read EOF
+            # (one of the SIGHUP semantics); the signals and the last-resort kill guarantee no orphan processes
             with contextlib.suppress(OSError):
                 os.close(self.master_fd)
             self.master_fd = None
         if self.pid is not None:
             self._reap_with_grace(self.pid)
             self.pid = None
-        # 取回任务结果：_SessionClosed 是正常终态信号，吞掉；
-        # kill 任务直接取消（回收只负责发信号，收尸归 waitpid）
+        # Take the task results: _SessionClosed is the normal terminal-state signal, swallowed;
+        # the kill tasks are cancelled directly (the close-out only sends signals; the reaping belongs to waitpid)
         for task in [self._reap_task, self._pump_task]:
             if task is not None:
                 task.cancel()
@@ -266,7 +281,7 @@ class TerminalSession:
     # ---- C→S ----
 
     def _handle_input(self, frame: dict) -> None:
-        """input 帧：写入待发送缓冲，由 writer 回调排空（空串按 no-op）。"""
+        """The input frame: write into the pending-send buffer, drained by the writer callback (an empty string is a no-op)."""
         data = frame.get("data")
         if not isinstance(data, str):
             asyncio.ensure_future(
@@ -283,7 +298,7 @@ class TerminalSession:
             self._loop.add_writer(self.master_fd, self._drain_stdin)
 
     def _drain_stdin(self) -> None:
-        """writer 回调：非阻塞写 PTY 主 fd，写完摘 writer。"""
+        """The writer callback: write the PTY master fd non-blockingly, detaching the writer when done."""
         if self.master_fd is None:
             return
         while self._stdin_pending:
@@ -291,7 +306,7 @@ class TerminalSession:
             try:
                 n = os.write(self.master_fd, buf)
             except BlockingIOError:
-                return  # 内核缓冲满：保持 writer 注册，下轮可写再排
+                return  # the kernel buffer is full: keep the writer registered, drain again when writable
             except OSError:
                 self._disarm_writer()
                 return
@@ -303,7 +318,7 @@ class TerminalSession:
         self._disarm_writer()
 
     def _disarm_writer(self) -> None:
-        """摘 writer 回调并清空输入缓冲（子进程已不可写时的收尾）。"""
+        """Detach the writer callback and clear the input buffer (the close-out when the subprocess is no longer writable)."""
         if self._writer_armed and self.master_fd is not None:
             with contextlib.suppress(OSError):
                 self._loop.remove_writer(self.master_fd)
@@ -311,7 +326,7 @@ class TerminalSession:
         self._stdin_pending.clear()
 
     def _handle_resize(self, frame: dict) -> None:
-        """resize 帧：ioctl TIOCSWINSZ 调整 PTY 窗口尺寸。"""
+        """The resize frame: ioctl TIOCSWINSZ to resize the PTY window."""
         cols, rows = frame.get("cols"), frame.get("rows")
         valid = (
             isinstance(cols, int)
@@ -335,7 +350,7 @@ class TerminalSession:
     # ---- S→C ----
 
     def _on_pty_readable(self) -> None:
-        """读回调：排空 PTY 主 fd 本次可读数据，解码后入出站环形缓冲。"""
+        """The read callback: drain the readable data of the PTY master fd this round, decode it, and enqueue it into the outbound ring buffer."""
         if self.master_fd is None:
             return
         while True:
@@ -346,7 +361,7 @@ class TerminalSession:
             except OSError:
                 chunk = b""
             if not chunk:
-                # EOF：子进程即将退出（exit 帧由收尸任务统一发），摘掉读回调
+                # EOF: the subprocess is about to exit (the exit frame is sent uniformly by the reaping task); detach the read callback
                 with contextlib.suppress(OSError):
                     self._loop.remove_reader(self.master_fd)
                 return
@@ -355,17 +370,19 @@ class TerminalSession:
                 self._enqueue_output(text)
 
     def _enqueue_frame(self, frame_text: str) -> None:
-        """帧入队并按整帧 JSON 字节计入缓冲（丢旧与发送泵扣减同口径）。"""
+        """Enqueue a frame and count it into the buffer by the whole-frame JSON bytes (drop-oldest and the send pump deduction share the same reading)."""
         self._outbound.append(frame_text)
         self._outbound_bytes += len(frame_text.encode("utf-8"))
         self._outbound_event.set()
 
     def _enqueue_output(self, text: str) -> None:
-        """出站环形缓冲：超限丢弃最早的帧并在丢弃位置补提示行。
+        """The outbound ring buffer: drop the earliest frames beyond the cap and add a notice line at the drop position.
 
-        计数按整帧 JSON 字节（与丢旧、发送泵扣减同一口径）。丢旧提示行
-        防背靠背连发：_last_frame_is_notice 只保证两次提示之间至少隔
-        一个数据帧——数据帧入队即复位，下一轮丢旧事件允许再提示。
+        The counting is by the whole-frame JSON bytes (the same reading as
+        drop-oldest and the send pump deduction). The drop notice line guards
+        against back-to-back bursts: _last_frame_is_notice only guarantees at
+        least one data frame between two notices — a data frame resets it on
+        enqueue, allowing another notice on the next drop round.
         """
         frame_text = json.dumps({"frame": "output", "data": text}, ensure_ascii=False)
         data_len = len(frame_text.encode("utf-8"))
@@ -373,8 +390,9 @@ class TerminalSession:
             oldest = self._outbound.popleft()
             self._outbound_bytes -= len(oldest.encode("utf-8"))
             self._dropped_bytes += len(oldest.encode("utf-8"))
-        # 单帧本身大于上限时（实际读取块 64 KiB 远小于 1 MiB，仅小上限
-        # 测试场景可触发）：旧帧丢光后该大帧仍整体入队，超出量以单帧为界
+        # When a single frame is larger than the cap itself (in practice a 64 KiB read chunk is far below 1 MiB; only
+        # triggerable with a small cap in tests): after all old frames are dropped, the large frame is still enqueued
+        # whole, bounded by the single frame
         if self._dropped_bytes and not self._last_frame_is_notice:
             if RING_BUFFER_BYTES >= 1024 * 1024:
                 limit_desc = f"{RING_BUFFER_BYTES // (1024 * 1024)} MiB"
@@ -393,10 +411,11 @@ class TerminalSession:
         self._last_frame_is_notice = False
 
     async def _pump_outbound(self) -> None:
-        """出站泵：顺序发出站缓冲；连续 SEND_STALL_SECONDS 写不出 → 断开回收。
+        """The outbound pump: send the outbound buffer in order; a consecutive SEND_STALL_SECONDS write failure -> drop and reap.
 
-        exit 帧与普通帧同队列发出——发出 exit 后即关连接（exit 严格
-        排在全部 output / 提示行之后，背压场景不跳队）。
+        The exit frame is sent through the same queue as ordinary frames — after
+        the exit is sent, the connection closes (the exit strictly sits behind
+        all output / notice lines, not jumping the queue under backpressure).
         """
         try:
             while True:
@@ -412,29 +431,32 @@ class TerminalSession:
                 self._outbound_event.clear()
                 await self._outbound_event.wait()
         except (TimeoutError, ConnectionError, OSError):
-            # 慢消费者 / 连接已断：关闭连接，让 handler 走统一收尾（断开并回收子进程）
-            logger.info("终端连接发送停滞或已断开，回收对应 PTY 子进程")
+            # A slow consumer / the connection already dropped: close the connection and let the handler go down the unified close-out (drop and reap the subprocess)
+            logger.info("terminal connection stalled or dropped, reaping the corresponding PTY subprocess")
             with contextlib.suppress(Exception):
                 await self.ws.close(code=1013)
             raise _SessionClosed from None
 
     async def _send_frame(self, frame: dict) -> None:
-        """直接发送一帧（hello / pong / error；不进环形缓冲）。"""
+        """Send one frame directly (hello / pong / error; not through the ring buffer)."""
         await self.ws.send_str(json.dumps(frame, ensure_ascii=False))
 
     async def _send_error(self, code: str, message: str) -> None:
         with contextlib.suppress(ConnectionError, OSError):
             await self._send_frame({"frame": "error", "code": code, "message": message})
 
-    # ---- 子进程回收 ----
+    # ---- subprocess reaping ----
 
     async def _reap(self) -> None:
-        """收尸任务：阻塞 waitpid 放线程执行器；子进程退出后发 exit 帧。
+        """The reaping task: the blocking waitpid runs in the thread executor; after the subprocess exits, send the exit frame.
 
-        退出前先把 PTY 里残留的输出排空（waitpid 返回时子进程已死，缓冲
-        里剩余数据一次性可读完）；exit 帧与 output 进同一出站队列、由
-        发送泵按序发出——背压场景下 exit 也严格排在全部 output 之后，
-        泵发完 exit 自行关连接，收尸任务随之收尾。
+        Before exiting, drain the residual output in the PTY first (when
+        waitpid returns, the subprocess is already dead and the remaining data
+        in the buffer is readable at once); the exit frame enters the same
+        outbound queue as the output and is sent in order by the pump — under
+        backpressure the exit also strictly sits behind all output, and the
+        pump closes the connection after sending the exit, closing out the
+        reaping task.
         """
         assert self.pid is not None
         pid = self.pid
@@ -442,17 +464,17 @@ class TerminalSession:
         _, status = await loop.run_in_executor(None, os.waitpid, pid, 0)
         self._drain_remaining_output()
         code = os.waitstatus_to_exitcode(status)
-        if code < 0:  # 被信号终止：按 shell 惯例报 128 + 信号号
+        if code < 0:  # terminated by a signal: report 128 + the signal number per the shell convention
             code = 128 + (-code)
         self._exit_frame_text = json.dumps({"frame": "exit", "code": code})
         self._enqueue_frame(self._exit_frame_text)
         if self._pump_task is not None:
-            # 等泵发完 exit 帧（与 output 同队列，含背压等待）再收尾
+            # Wait for the pump to finish sending the exit frame (same queue as the output, including the backpressure wait) before closing out
             await self._pump_task
         raise _SessionClosed
 
     def _drain_remaining_output(self) -> None:
-        """收尸前最后排空：非阻塞读到 EOF，把残留输出补进环形缓冲。"""
+        """The final drain before reaping: read non-blockingly to EOF and add the residual output into the ring buffer."""
         if self.master_fd is None:
             return
         while True:
@@ -467,10 +489,11 @@ class TerminalSession:
                 self._enqueue_output(text)
 
     def _reap_with_grace(self, pid: int) -> None:
-        """连接断开侧的回收：SIGHUP + SIGTERM，宽限后仍不退出则 SIGKILL。
+        """The connection-drop-side reap: SIGHUP + SIGTERM, then SIGKILL after the grace period.
 
-        收尸仍由 _reap 任务的 waitpid 完成（全进程 waitpid 只此一处）；
-        SIGKILL 是最后手段：防 shell 屏蔽信号后回收卡死。
+        The reaping is still done by the waitpid of the _reap task (waitpid
+        exists only there in the whole process); SIGKILL is the last resort,
+        preventing a signal-blocking shell from deadlocking the reap.
         """
         self._kill_tasks.append(self._loop.create_task(self._kill_with_grace(pid)))
 
@@ -485,9 +508,10 @@ class TerminalSession:
 
 
 async def terminal_handler(request: web.Request) -> web.StreamResponse:
-    """/ws/terminal 入口：并发上限 → fork PTY → hello → 双向转发。
+    """The /ws/terminal entry: the concurrency cap -> fork the PTY -> hello -> bidirectional forwarding.
 
-    鉴权不在这里做：auth 中间件对 /ws/* 已按全局对外策略校验完毕。
+    Auth is not done here: the auth middleware has already validated /ws/*
+    paths per the global public policy.
     """
     manager: TerminalManager = request.app[KEY_TERMINAL]
     if sys.platform == "win32" or not hasattr(os, "fork"):
@@ -516,7 +540,7 @@ async def terminal_handler(request: web.Request) -> web.StreamResponse:
             session.spawn()
         except OSError:
             manager.release(session)
-            logger.exception("终端子进程创建失败")
+            logger.exception("failed to create the terminal subprocess")
             return web.json_response(
                 {"error": {"code": "internal_error", "message": "终端子进程创建失败"}},
                 status=500,
@@ -534,8 +558,8 @@ async def terminal_handler(request: web.Request) -> web.StreamResponse:
         try:
             await session.run_client_loop()
         except _SessionClosed:
-            # 出站泵 / 收尸任务先走到终态（慢消费者断开或子进程退出），
-            # 收循环这里安静退出
+            # The outbound pump / the reaping task reached the terminal state first (a slow-consumer drop or a subprocess exit);
+            # the receive loop exits quietly here
             pass
         finally:
             await session.close()

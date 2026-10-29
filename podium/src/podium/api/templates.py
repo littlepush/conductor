@@ -1,13 +1,14 @@
-"""模板 CRUD 接口（设计文档 §4.5 / §8.2；api.md「模板」一节）。
+"""The template CRUD endpoints (design doc §4.5 / §8.2; the "templates" section of api.md).
 
-- GET    /api/templates：模板列表（分页，按名排序）；
-- POST   /api/templates：创建模板（version=1；重名 409 template_exists）；
-- GET    /api/templates/{name}：读取单个模板（无则 404）；
-- PUT    /api/templates/{name}：覆盖更新（version 自增；无则 404）；
-- DELETE /api/templates/{name}：删除模板（无则 404）。
+- GET    /api/templates: the template list (paginated, sorted by name);
+- POST   /api/templates: create a template (version=1; a duplicate name 409 template_exists);
+- GET    /api/templates/{name}: read one template (404 when absent);
+- PUT    /api/templates/{name}: overwrite update (version incremented; 404 when absent);
+- DELETE /api/templates/{name}: delete a template (404 when absent).
 
-模板体经 conductor.templates.validate_template 全量静态校验，
-违例统一 400 template_invalid（message 为全部违例说明的拼接）。
+The template body goes through the full static validation of
+conductor.templates.validate_template; violations uniformly answer 400
+template_invalid (the message is the concatenation of all violation notes).
 """
 
 from __future__ import annotations
@@ -30,10 +31,11 @@ from podium.ids import now_ts
 
 
 def _serialize(row: dict) -> dict:
-    """模板行 → 响应体（body_json 解析回对象；version 同步回 body 内）。
+    """The template row -> the response body (body_json parsed back to an object; version written back into the body).
 
-    warnings：提示级分支出口检查（T2 分流，§4.2.5 第 7 条）——不阻断创建 /
-    更新，随响应返回，引导作者收敛分支出口。
+    warnings: the hint-level branch exit check (T2 fan-out, §4.2.5 item 7) — it
+    does not block creating / updating; it is returned with the response to
+    guide the author to converge the branch exits.
     """
     body = json.loads(row["body_json"])
     body["version"] = row["version"]
@@ -48,7 +50,7 @@ def _serialize(row: dict) -> dict:
 
 
 async def list_templates(request: web.Request) -> web.Response:
-    """GET /api/templates：模板列表。"""
+    """GET /api/templates: the template list."""
     store = request.app[KEY_STORE]
     limit, offset = parse_paging(request)
     rows, total = await store.list_templates(limit, offset)
@@ -56,7 +58,7 @@ async def list_templates(request: web.Request) -> web.Response:
 
 
 async def create_template(request: web.Request) -> web.Response:
-    """POST /api/templates：创建模板（version=1，name 以请求体为准）。"""
+    """POST /api/templates: create a template (version=1, the name taken from the request body)."""
     body = await parse_body(request)
     if isinstance(body, web.Response):
         return body
@@ -74,14 +76,14 @@ async def create_template(request: web.Request) -> web.Response:
             updated_at=ts,
         )
     except aiosqlite.IntegrityError:
-        # 查重与插入之间的并发插入由主键约束拒绝，统一转 409
+        # A concurrent insert between the duplicate check and the insert is rejected by the primary key constraint, uniformly turned into 409
         return error_response(409, "template_exists", f"模板已存在：{name}")
     row = await store.get_template(name)
     return web.json_response(_serialize(row), status=201)
 
 
 async def get_template(request: web.Request) -> web.Response:
-    """GET /api/templates/{name}：读取单个模板。"""
+    """GET /api/templates/{name}: read one template."""
     store = request.app[KEY_STORE]
     row = await store.get_template(request.match_info["name"])
     if row is None:
@@ -90,7 +92,7 @@ async def get_template(request: web.Request) -> web.Response:
 
 
 async def update_template(request: web.Request) -> web.Response:
-    """PUT /api/templates/{name}：覆盖更新（version 自增；无则 404）。"""
+    """PUT /api/templates/{name}: overwrite update (version incremented; 404 when absent)."""
     name = request.match_info["name"]
     store = request.app[KEY_STORE]
     row = await store.get_template(name)
@@ -109,7 +111,7 @@ async def update_template(request: web.Request) -> web.Response:
 
 
 async def delete_template(request: web.Request) -> web.Response:
-    """DELETE /api/templates/{name}：删除模板（无则 404）。"""
+    """DELETE /api/templates/{name}: delete a template (404 when absent)."""
     store = request.app[KEY_STORE]
     name = request.match_info["name"]
     if not await store.delete_template(name):
@@ -118,10 +120,12 @@ async def delete_template(request: web.Request) -> web.Response:
 
 
 async def parse_body(request: web.Request, *, default_name: str | None = None):
-    """解析并校验请求体；返回 dict 或错误 Response。
+    """Parse and validate the request body; returns a dict or an error Response.
 
-    name 处理：请求体缺 name 时用 default_name（PUT 路径名）补上，两者都在时必须一致。
-    version 是服务端管理的字段：请求体里的 version 一律忽略（序列化时以列值为准回填）。
+    name handling: when the request body lacks name, default_name (the PUT path
+    name) fills it in; when both are present they must match. version is a
+    server-managed field: any version in the request body is ignored (the
+    serialized response writes back the column value).
     """
     body = await parse_json_body(request)
     if body is None:
@@ -143,7 +147,7 @@ async def parse_body(request: web.Request, *, default_name: str | None = None):
 
 
 def register_routes(app: web.Application) -> None:
-    """挂模板 CRUD 路由。"""
+    """Mount the template CRUD routes."""
     app.router.add_get("/api/templates", list_templates)
     app.router.add_post("/api/templates", create_template)
     app.router.add_get("/api/templates/{name}", get_template)

@@ -13,10 +13,10 @@ A collection of pure functions, doing no IO at all:
 
 Usage examples:
     prompt = render_step_prompt(
-        user_input="把登录页改一下",
-        config="请审查上一条方案",
-        previous_output="方案全文……",
-        extra_inputs=[("plan", "方案正文……")],
+        user_input="tweak the login page",
+        config="please review the previous proposal",
+        previous_output="the full proposal text...",
+        extra_inputs=[("plan", "the proposal body...")],
     )
 """
 

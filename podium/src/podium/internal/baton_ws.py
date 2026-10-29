@@ -1,17 +1,23 @@
-"""内部 WS 通道 /ws/baton（协议 v1 权威实现的 server 侧）。
+"""The internal WS channel /ws/baton (the server side of the protocol v1 authoritative implementation).
 
-连接生命周期（协议 §1-§3，每 turn 一进程一连接）：
-1. 握手期（升级前）：auth 中间件已完成 D15 回环校验 + D16 令牌比对，
-   命中令牌即预关联 turn 上下文（request 上取得）；
-2. attach 首帧（10 秒超时）：protocol=1 / session 存在 / 与令牌归属一致 /
-   在途 turn 匹配 / baton_instance 活跃映射（首连认领、同 instance 重连映射回
-   原 turn、不同 instance → close 1008）；
-3. attach_ack 应答（server_version + protocol）；
-4. 事件上行：event_id 去重落库（重发安静丢弃、顺序保持）；session_started
-   → 记开始时刻 + binding 冗余补记 + 下发 prompt 命令（帧含 session_id，
-   每连接只发一条）；turn_finished → 先行置态（供进程退出对账）；
-   error → 记 error_code / error_message；
-5. 单帧上限 16 MiB（协议 §1，aiohttp 默认 4 MiB 不够）。
+Connection lifecycle (protocol §1-§3, one process one connection per turn):
+1. Handshake phase (before the upgrade): the auth middleware has completed
+   the D15 loopback validation + the D16 token comparison; hitting the token
+   pre-associates the turn context (obtained on the request);
+2. The attach first frame (10-second timeout): protocol=1 / the session
+   exists / consistent with the token ownership / the in-flight turn matches /
+   the baton_instance active mapping (first connection claims it, a reconnect
+   with the same instance maps back to the original turn, a different
+   instance -> close 1008);
+3. The attach_ack reply (server_version + protocol);
+4. Event uplink: event_id deduplicated writes (resends are silently dropped,
+   the order is preserved); session_started -> record the start time +
+   redundant binding backfill + deliver the prompt command (the frame carries
+   the session_id; only one per connection); turn_finished -> set the state
+   first (for the process-exit reconciliation); error -> record error_code /
+   error_message;
+5. The per-frame cap is 16 MiB (protocol §1; the aiohttp default of 4 MiB is
+   not enough).
 """
 
 from __future__ import annotations
@@ -41,38 +47,39 @@ from podium.turn_manager import ActiveTurn
 
 logger = logging.getLogger("podium.baton_ws")
 
-# 协议 v1（与 baton events.py 同源常量；podium 不 import baton 包）
+# Protocol v1 (constants of the same source as baton events.py; podium does not import the baton package)
 PROTOCOL_VERSION = 1
-# 单帧上限（协议 §1）：显式配置 16 MiB（aiohttp 默认 4 MiB 会静默断大帧）
+# The per-frame cap (protocol §1): explicitly configured to 16 MiB (the aiohttp default of 4 MiB silently drops large frames)
 WS_MAX_MSG_SIZE = 16 * 1024 * 1024
-# attach 首帧等待超时
+# The wait timeout of the attach first frame
 ATTACH_TIMEOUT = 10.0
-# attach 被拒的 WS 关闭码（policy violation）
+# The WS close code of a rejected attach (policy violation)
 REJECT_CLOSE_CODE = 1008
 
 
 @dataclass
 class BatonConnection:
-    """一条 baton 连接的会话状态（prompt 每连接只发一条）。
+    """The session state of one baton connection (only one prompt per connection).
 
-    实现 turn_manager.CommandChannel 协议（send_json 下行命令帧）。
+    Implements the turn_manager.CommandChannel protocol (send_json for
+    downlink command frames).
     """
 
     ws: web.WebSocketResponse
     prompt_sent: bool = False
 
     async def send_json(self, frame: dict) -> None:
-        """把一帧命令序列化后写入 WS。"""
+        """Serialize one command frame and write it into the WS."""
         await self.ws.send_str(json.dumps(frame, ensure_ascii=False))
 
 
 def register_routes(app: web.Application) -> None:
-    """挂 /ws/baton 路由。"""
+    """Mount the /ws/baton route."""
     app.router.add_get("/ws/baton", ws_baton_handler)
 
 
 async def ws_baton_handler(request: web.Request) -> web.WebSocketResponse:
-    """/ws/baton 入口：attach 校验 → attach_ack → 事件摄取去重落库。"""
+    """The /ws/baton entry: attach validation -> attach_ack -> event ingestion with deduplicated writes."""
     store = request.app[KEY_STORE]
     turn_manager = request.app[KEY_TURN_MANAGER]
     ctx: ActiveTurn = request[REQUEST_TURN_CTX]
@@ -80,11 +87,11 @@ async def ws_baton_handler(request: web.Request) -> web.WebSocketResponse:
     await ws.prepare(request)
     conn = BatonConnection(ws=ws)
 
-    # ---- attach 首帧（超时 / 非 JSON / 校验失败 → 断连或 1008）----
+    # ---- the attach first frame (a timeout / non-JSON / validation failure -> disconnect or 1008) ----
     try:
         first = await asyncio.wait_for(ws.receive(), timeout=ATTACH_TIMEOUT)
     except TimeoutError:
-        logger.warning("turn %s attach 超时，断开", ctx.turn_id)
+        logger.warning("turn %s attach timed out, dropping the connection", ctx.turn_id)
         return ws
     if first.type != WSMsgType.TEXT:
         return ws
@@ -94,7 +101,7 @@ async def ws_baton_handler(request: web.Request) -> web.WebSocketResponse:
         return ws
     problem = await _validate_attach(store, ctx, frame)
     if problem is not None:
-        logger.warning("turn %s attach 被拒：%s", ctx.turn_id, problem)
+        logger.warning("turn %s attach rejected: %s", ctx.turn_id, problem)
         await ws.close(code=REJECT_CLOSE_CODE, message=problem.encode("utf-8"))
         return ws
     instance = str(frame.get("baton_instance"))
@@ -122,10 +129,10 @@ async def ws_baton_handler(request: web.Request) -> web.WebSocketResponse:
         )
     )
     turn_manager.attach_connection(ctx, conn)
-    # 重连后补发还没送达的人工回答（WS 断开期间提交的回答不能丢）
+    # Resend the human answers that have not been delivered after a reconnect (answers submitted while the WS was down must not be lost)
     await turn_manager.flush_pending_answer(ctx)
 
-    # ---- 事件上行循环（单连接顺序处理保证事件有序）----
+    # ---- the event uplink loop (a single connection processes sequentially to keep the event order) ----
     try:
         async for msg in ws:
             if msg.type != WSMsgType.TEXT:
@@ -135,7 +142,7 @@ async def ws_baton_handler(request: web.Request) -> web.WebSocketResponse:
             try:
                 message = json.loads(msg.data)
             except (json.JSONDecodeError, TypeError):
-                logger.warning("收到非 JSON 事件帧，忽略")
+                logger.warning("received a non-JSON event frame, ignoring it")
                 continue
             if not isinstance(message, dict) or message.get("frame") != "event":
                 continue
@@ -146,10 +153,12 @@ async def ws_baton_handler(request: web.Request) -> web.WebSocketResponse:
 
 
 async def _validate_attach(store, ctx: ActiveTurn, frame: dict) -> str | None:
-    """attach 校验（协议 §2.1 + D16 复核）。返回 None = 通过，否则为拒绝原因。
+    """The attach validation (protocol §2.1 + the D16 recheck). Returns None = passed, otherwise the rejection reason.
 
-    provider 比对对象是当前在途 job 的 provider（C1 起 job 是执行单位；
-    简单 turn 的隐式 _main job 与 turn 同 provider，行为与此前一致）。
+    The provider comparison target is the provider of the current in-flight
+    job (since C1 the job is the execution unit; the implicit _main job of a
+    simple turn has the same provider as the turn, behavior identical to
+    before).
     """
     if frame.get("frame") != "attach":
         return "首帧必须是 attach"
@@ -167,7 +176,7 @@ async def _validate_attach(store, ctx: ActiveTurn, frame: dict) -> str | None:
     active = await store.get_active_turn(ctx.session_id)
     if active is None or active["turn_id"] != ctx.turn_id:
         return "session 无在途 turn"
-    # baton_instance 活跃映射：首连认领；同 instance 重连映射回原 turn；不同 → 拒
+    # The baton_instance active mapping: first connection claims it; a reconnect with the same instance maps back to the original turn; a different one -> reject
     if ctx.baton_instance is None:
         ctx.baton_instance = instance
     elif ctx.baton_instance != instance:
@@ -176,7 +185,7 @@ async def _validate_attach(store, ctx: ActiveTurn, frame: dict) -> str | None:
 
 
 async def _insert_aggregated(store, bus, ctx: ActiveTurn, msg: AggregatedMessage) -> None:
-    """聚合闭合消息落库（origin=agent，归因到在途 job）+ message 帧广播（§8.4）。"""
+    """Land the aggregated closed message (origin=agent, attributed to the in-flight job) + the message frame broadcast (§8.4)."""
     row_id = await store.insert_message(
         turn_id=ctx.turn_id,
         session_id=ctx.session_id,
@@ -205,16 +214,17 @@ async def _insert_aggregated(store, bus, ctx: ActiveTurn, msg: AggregatedMessage
 
 
 def _human_request_terminated(ctx: ActiveTurn) -> bool:
-    """本 job 是否按 terminate 收尾（人工请求 → 决定下发 → agent 收尾）。"""
+    """Whether this job is closing by terminate (a human request -> the decision delivered -> the agent closes)."""
     request = ctx.human_request
     return bool(request) and request.get("action") == ON_HUMAN_REQUEST_TERMINATE
 
 
 async def _resolve_step_policy(store, ctx: ActiveTurn) -> tuple[str, int, str]:
-    """按当前 job 所在步骤解析人工请求的处理方式、提问次数上限与步骤名。
+    """Resolve the human-request handling mode, the question count cap, and the step name of the step the current job belongs to.
 
-    模板快照取自 turn 行（发布时的快照，复现依据）；简单 turn 没有模板，
-    走缺省值（terminate，次数上限取缺省 3 次）。
+    The template snapshot is taken from the turn row (the snapshot at publish
+    time, the reproduction basis); a simple turn has no template and goes with
+    the defaults (terminate, the cap defaults to 3).
     """
     if ctx.job_id is None:
         return ON_HUMAN_REQUEST_TERMINATE, DEFAULT_MAX_HUMAN_REQUESTS, ""
@@ -246,11 +256,13 @@ async def _enter_human_wait(
     description: str,
     options: list[str],
 ) -> None:
-    """pause 等待：job 从 running 改成 waiting_human（wait_kind=agent_question）。
+    """The pause wait: the job changes from running to waiting_human (wait_kind=agent_question).
 
-    进程与 agent 都保持存活（挂起不是退出）：baton 与 agent 的应答通道
-    保持打开，人工提交后决定命令直接送回正在等待的 agent。等待期间
-    turn 保持 running（等待不算退出），会话照常被占用。
+    Both the process and the agent stay alive (a suspension is not an exit):
+    the answer channels of baton and the agent stay open, and after a human
+    submit, the decision command is sent straight back to the waiting agent.
+    During the wait, the turn stays running (a wait does not count as an
+    exit), and the session stays occupied as usual.
     """
     store = app[KEY_STORE]
     bus = app[KEY_BUS]
@@ -261,8 +273,9 @@ async def _enter_human_wait(
         description=description,
         options=options,
     )
-    # 先把请求原文记在 job 上下文上，再写数据库：期间可能处理到
-    # turn_finished（agent 自行收尾），上下文里的标记要一致。
+    # Record the request text on the job context first, then write the database: a
+    # turn_finished (the agent closing by itself) may be handled in between, and the
+    # mark in the context must be consistent.
     ctx.human_request = {
         "request_id": request_id,
         "kind": kind,
@@ -272,13 +285,13 @@ async def _enter_human_wait(
         "action": ON_HUMAN_REQUEST_PAUSE,
         "delivered": False,
     }
-    # 只有还在运行中的 job 才进入等待：agent 已经自行收尾时（终态已写入）
-    # 不再进入等待，等待状态也不会盖掉终态。
+    # Only a job still running can enter the wait: when the agent has already closed by itself (the terminal state written),
+    # it no longer enters the wait, and the wait state does not overwrite the terminal state.
     entered = await store.enter_waiting_agent_job(
         ctx.job_id, waiting_request_json=json.dumps(payload, ensure_ascii=False)
     )
     if not entered:
-        logger.info("turn %s 的 job 已不在运行中，agent 的人工请求不再进入等待", ctx.turn_id)
+        logger.info("the job of turn %s is no longer running; the agent human request does not enter the wait", ctx.turn_id)
         return
     row = await store.get_job(ctx.job_id)
     if row is not None:
@@ -290,10 +303,12 @@ async def _enter_human_wait(
 
 
 async def _leave_human_wait(app: web.Application, ctx: ActiveTurn) -> None:
-    """不再等待人工：把 agent_question 的等待状态撤掉（job 回到运行中）。
+    """No longer waiting for a human: withdraw the agent_question wait state (the job goes back to running).
 
-    提问次数超限改走终止决定时用得上：那条请求不再等人工回答，等待信息
-    （wait_kind / waiting_request_json）要跟着清掉。
+    Used when the question count cap is exceeded and the flow switches to the
+    terminate decision: that request no longer waits for a human answer, and
+    the wait information (wait_kind / waiting_request_json) must be cleared
+    along.
     """
     store = app[KEY_STORE]
     bus = app[KEY_BUS]
@@ -311,19 +326,22 @@ async def _leave_human_wait(app: web.Application, ctx: ActiveTurn) -> None:
 
 
 async def _handle_human_request(app: web.Application, ctx: ActiveTurn, data: dict) -> None:
-    """agent 发起的人工请求：按步骤属性决定并下发（协议 §3 / §7.1）。
+    """A human request initiated by the agent: decide per the step attribute and deliver (protocol §3 / §7.1).
 
-    baton 收到反向请求后一律挂起（不应答 agent）并上报，等本函数下发决定
-    命令。决定只有两种：
-    - terminate：baton 以专用错误码应答 agent，agent 收尾，本轮结束；
-    - answer：把人工的回答回传给 agent，agent 继续执行（pause 的等待语义）。
+    After baton receives a reverse request, it always suspends (not answering
+    the agent) and reports it, waiting for this function to deliver the
+    decision command. There are only two kinds of decisions:
+    - terminate: baton answers the agent with a dedicated error code, the agent closes, and the wave ends;
+    - answer: send the human's answer back to the agent, and the agent continues (the pause wait semantics).
 
-    pause 的等待过程：本函数把 job 改成 waiting_human（wait_kind=
-    agent_question）并记下请求原文；人工经 human-input 端点提交后由那条
-    路径下发 action=answer 的决定命令。
+    The pause wait process: this function changes the job to waiting_human
+    (wait_kind=agent_question) and records the request text; after a human
+    submits via the human-input endpoint, that path delivers the action=answer
+    decision command.
 
-    决定与请求原文记在 job 上下文上：引擎与 turn 管理器据此写终态
-    （completed + stop_reason=human_request）与回复（问题原文）。
+    The decision and the request text are recorded on the job context: the
+    engine and the turn manager write the terminal state (completed +
+    stop_reason=human_request) and the reply (the question text) accordingly.
     """
     store = app[KEY_STORE]
     turn_manager = app[KEY_TURN_MANAGER]
@@ -335,7 +353,7 @@ async def _handle_human_request(app: web.Application, ctx: ActiveTurn, data: dic
     options = [str(item) for item in raw_options] if isinstance(raw_options, list) else []
     existing = ctx.human_request
     if existing and existing.get("request_id") == request_id and existing.get("delivered"):
-        # 同一请求的决定已送达（terminate 决定 / pause 的回答），不重复下发
+        # The decision of the same request has already been delivered (a terminate decision / a pause answer); do not deliver again
         return
     mode, limit, step_id = await _resolve_step_policy(store, ctx)
     if mode == ON_HUMAN_REQUEST_PAUSE:
@@ -346,14 +364,14 @@ async def _handle_human_request(app: web.Application, ctx: ActiveTurn, data: dic
             request_id=request_id,
         )
         if not first:
-            # 断线重连时 baton 整体重发事件：同一条请求不重复计数，也不重复
-            # 进入等待。回答还没送达的话在这里补发（WS 断开期间提交的回答
-            # 不能丢）。
+            # baton resends the whole event on a disconnect-and-reconnect: the same request is not counted again and does not
+            # enter the wait again. If the answer has not been delivered yet, resend it here (answers submitted while the
+            # WS was down must not be lost).
             await turn_manager.flush_pending_answer(ctx)
             return
         if count > limit:
             logger.warning(
-                "turn %s 步骤 %s 的人工请求次数 %s 超过上限 %s，本轮按终止处理",
+                "turn %s step %s human request count %s exceeds the cap %s, the wave is handled as terminated",
                 ctx.turn_id,
                 step_id,
                 count,
@@ -372,11 +390,11 @@ async def _handle_human_request(app: web.Application, ctx: ActiveTurn, data: dic
             )
             return
     action = ON_HUMAN_REQUEST_TERMINATE
-    # 终止决定 = 不再等人工：此前的等待状态要撤掉
+    # The terminate decision = no longer waiting for a human: the previous wait state must be withdrawn
     await _leave_human_wait(app, ctx)
-    # 先把决定与请求原文记在 job 上下文上，再下发命令：命令下发要 await，
-    # 期间可能处理到 turn_finished——先记标记，那边看到的才是人工请求收尾
-    # （否则 job 行与 turn 行的 stop_reason 会不一致）。
+    # Record the decision and the request text on the job context first, then deliver the command: the command delivery awaits,
+    # and a turn_finished may be handled in between — record the mark first so that side sees a human-request close
+    # (otherwise the stop_reason of the job row and the turn row would be inconsistent).
     ctx.human_request = {
         "request_id": request_id,
         "kind": kind,
@@ -397,7 +415,7 @@ async def _handle_human_request(app: web.Application, ctx: ActiveTurn, data: dic
         },
     )
     if not delivered:
-        logger.warning("turn %s 的人工请求决定下发失败（无活动连接）", ctx.turn_id)
+        logger.warning("turn %s human request decision delivery failed (no active connection)", ctx.turn_id)
     if ctx.human_request.get("request_id") == request_id:
         ctx.human_request["delivered"] = delivered
 
@@ -405,8 +423,8 @@ async def _handle_human_request(app: web.Application, ctx: ActiveTurn, data: dic
 async def _handle_event(
     app: web.Application, conn: BatonConnection, ctx: ActiveTurn, message: dict
 ) -> None:
-    """一条首次出现的事件：落库 + 按类型接线（session_started / turn_finished /
-    human_request / error）。"""
+    """One first-seen event: land in the database + wire by type (session_started / turn_finished /
+    human_request / error)."""
     store = app[KEY_STORE]
     bus = app[KEY_BUS]
 
@@ -414,10 +432,10 @@ async def _handle_event(
     event_id = str(message.get("event_id", ""))
     ts = str(message.get("ts", ""))
     if not event_id:
-        logger.warning("turn %s 收到缺 event_id 的事件帧，忽略", ctx.turn_id)
+        logger.warning("turn %s received an event frame missing event_id, ignoring it", ctx.turn_id)
         return
     data = message.get("data") if isinstance(message.get("data"), dict) else {}
-    # 去重唯一依据 = event_id（数据库唯一约束兜底）；重复 = 断线重发，安静丢弃
+    # The dedup basis = event_id (the database unique constraint is the backstop); a duplicate = a resend after a disconnect, silently dropped
     inserted = await store.insert_event(
         event_id=event_id,
         turn_id=ctx.turn_id,
@@ -428,22 +446,23 @@ async def _handle_event(
         job_id=ctx.job_id,
     )
     if not inserted:
-        # 重复事件（断线重连时 baton 整体重发）：人工请求的决定下发不能被
-        # 去重挡掉——baton 收到重发的事件后会重新等决定，不下发就一直挂着。
+        # A duplicate event (baton resends the whole event on a disconnect-and-reconnect): the decision delivery of a
+        # human request must not be blocked by dedup — baton re-waits for the decision after receiving the resent event,
+        # and stays suspended forever without the delivery.
         if event == "human_request":
             await _handle_human_request(app, ctx, data)
         return
     if event == "session_started" and not conn.prompt_sent:
-        # prompt 时机契约（协议 §3）：收到 session_started 后下发，每连接只发一条
+        # The prompt timing contract (protocol §3): delivered after session_started, only one per connection
         conn.prompt_sent = True
         agent_session_id = data.get("agent_session_id")
         await store.update_turn(ctx.turn_id, started_at=ts, agent_session_id=agent_session_id)
         if ctx.job_id is not None and isinstance(agent_session_id, str) and agent_session_id:
             await store.update_job(ctx.job_id, agent_session_id=agent_session_id)
         if isinstance(agent_session_id, str) and agent_session_id:
-            # binding 冗余补记（协议 §4：双通道互为冗余）。键按在途 job 的
-            # provider（C3 编排步骤的 provider 可能与 turn 的不同）+ 在途
-            # job 的对话槽位（None 等价主槽 main）
+            # The binding redundant backfill (protocol §4: the two channels are redundant to each other). The key follows the
+            # provider of the in-flight job (the provider of a C3 orchestration step may differ from the turn's) + the
+            # conversation slot of the in-flight job (None equivalent to the main slot main)
             await store.put_binding(
                 ctx.session_id,
                 ctx.job_provider or ctx.provider,
@@ -460,7 +479,7 @@ async def _handle_event(
         }
         await conn.send_json(prompt_frame)
     elif event == "message_chunk":
-        # 聚合（§5.5 服务端正式路径）：收到即拼，键切换时闭合旧消息落库
+        # Aggregation (§5.5 server formal path): assemble on arrival; close the old message and land it on a key switch
         closed = ctx.aggregator.feed_chunk(
             message_id=data.get("message_id"),
             role=data.get("role"),
@@ -473,7 +492,7 @@ async def _handle_event(
         if closed is not None:
             await _insert_aggregated(store, bus, ctx, closed)
     elif event == "message":
-        # 完整消息直通（自带闭合语义）：先冲刷当前缓冲，再落直通行
+        # The complete message passes straight through (carrying its own close semantics): flush the current buffer first, then land the passthrough row
         closed, direct = ctx.aggregator.feed_message(
             message_id=data.get("message_id"),
             role=data.get("role"),
@@ -486,27 +505,27 @@ async def _handle_event(
             await _insert_aggregated(store, bus, ctx, closed)
         await _insert_aggregated(store, bus, ctx, direct)
     elif event == "message_end":
-        # 显式闭合：产出当前缓冲
+        # Explicit close: produce the current buffer
         closed = ctx.aggregator.feed_message_end(ts)
         if closed is not None:
             await _insert_aggregated(store, bus, ctx, closed)
     elif event == "tool_call":
-        # 工具调用快照覆盖写（§7.3：事件本身就是完整快照）
+        # The tool call snapshot overwrite write (§7.3: the event itself is the complete snapshot)
         row = tool_call_row_from_event(
             turn_id=ctx.turn_id, session_id=ctx.session_id, data=data, ts=ts
         )
         if row is not None:
             await store.upsert_tool_call(row)
     elif event == "human_request":
-        # agent 发起的人工请求：按步骤属性决定并下发（协议 §3 / §7.1）
+        # A human request initiated by the agent: decide per the step attribute and deliver (protocol §3 / §7.1)
         await _handle_human_request(app, ctx, data)
     elif event == "turn_finished":
-        # 先冲刷聚合缓冲（闭合消息 ended_at = turn_finished 的 ts），再先行置态
+        # Flush the aggregation buffer first (the closed message ended_at = the ts of turn_finished), then set the state first
         closed = ctx.aggregator.flush(ts)
         if closed is not None:
             await _insert_aggregated(store, bus, ctx, closed)
-        # agent 自己上报的 stop_reason（枚举不变）；人工请求收尾时 podium 写
-        # 自己的判定值 human_request——两者来源不同，不要混用。
+        # The stop_reason reported by the agent itself (the enum is unchanged); on a human-request close, podium writes
+        # its own decision value human_request — the two are different sources, do not mix them.
         raw_stop_reason = data.get("stop_reason")
         ctx.stop_reason = raw_stop_reason
         stop_reason = (
@@ -522,7 +541,7 @@ async def _handle_event(
             usage_json=usage_json,
         )
         if ctx.job_id is not None:
-            # usage 按 job 累加（§4.3(2)/§4.8：格式修复重跑的用量并入同一 job）
+            # The usage accumulates per job (§4.3(2)/§4.8: the usage of format-repair reruns merges into the same job)
             job_row = await store.get_job(ctx.job_id)
             from podium.conductor.engine import merge_usage
 

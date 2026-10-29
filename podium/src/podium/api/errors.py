@@ -1,8 +1,8 @@
-"""统一 JSON 错误形态与请求体解析（设计文档 §5.2 api/errors.py / §8.1）。
+"""The uniform JSON error shape and request body parsing (design doc §5.2 api/errors.py / §8.1).
 
-错误形态：{"error": {"code": "...", "message": "..."}}
-状态码语义：400 bad_request / 401 unauthorized / 404 not_found /
-409 conflict（session_busy / turn_not_cancellable）/ 500 internal。
+Error shape: {"error": {"code": "...", "message": "..."}}
+Status code semantics: 400 bad_request / 401 unauthorized / 404 not_found /
+409 conflict (session_busy / turn_not_cancellable) / 500 internal.
 """
 
 from __future__ import annotations
@@ -14,7 +14,7 @@ MAX_PAGE_LIMIT = 1000
 
 
 def error_response(status: int, code: str, message: str) -> web.Response:
-    """构造统一错误响应。"""
+    """Construct the uniform error response."""
     return web.json_response({"error": {"code": code, "message": message}}, status=status)
 
 
@@ -27,7 +27,7 @@ def bad_request(message: str) -> web.Response:
 
 
 async def parse_json_body(request: web.Request) -> dict | None:
-    """解析 JSON 请求体；非法或非对象返回 None（调用方转 400）。"""
+    """Parse the JSON request body; None when invalid or not an object (the caller turns it into 400)."""
     try:
         body = await request.json()
     except Exception:
@@ -36,7 +36,7 @@ async def parse_json_body(request: web.Request) -> dict | None:
 
 
 def parse_paging(request: web.Request) -> tuple[int, int]:
-    """解析 ?limit= 与 ?offset=（默认 50 / 0；limit 上限 1000；非法取默认）。"""
+    """Parse ?limit= and ?offset= (defaulting to 50 / 0; the limit caps at 1000; invalid values take the defaults)."""
 
     def _int(name: str, default: int) -> int:
         raw = request.query.get(name)

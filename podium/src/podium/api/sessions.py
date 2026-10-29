@@ -1,11 +1,11 @@
-"""会话接口（设计文档 §8.3，全嵌套范式：session 是聚合根，评审决策 7-10）。
+"""The session endpoints (design doc §8.3, the full nesting paradigm: the session is the aggregate root, review decisions 7-10).
 
-- POST /api/sessions：创建会话（必须携带首个 turn，无空会话）→ 202；
-- GET /api/sessions：列表（分页；每项含 active_turn 在途摘要）；
-- GET /api/sessions/{sid}：详情（含 active_turn）；
-- PATCH /api/sessions/{sid}：重命名（只改 title，不刷新 updated_at）；
-- DELETE /api/sessions/{sid}：级联硬删（在途 409；「校验无在途 → 删除」与
-  发布共用同一把 per-session 锁，D13）。
+- POST /api/sessions: create a session (must carry the first turn; no empty sessions) -> 202;
+- GET /api/sessions: the list (paginated; every item carries the active_turn in-flight summary);
+- GET /api/sessions/{sid}: the detail (with active_turn);
+- PATCH /api/sessions/{sid}: rename (only title is changed; updated_at is not refreshed);
+- DELETE /api/sessions/{sid}: cascade hard delete (409 when in flight; "validate no in-flight -> delete" shares
+  the same per-session lock with publishing, D13).
 """
 
 from __future__ import annotations
@@ -28,12 +28,12 @@ from podium.ids import new_session_id, now_ts
 from podium.turn_manager import InvalidPromptBlock, OrchestrationPublishError, StagingFileMissing
 from podium.uploads import UploadNameConflict, UploadStore
 
-# 会话标题长度上限（重命名校验用；创建时的标题派生仍是首条 prompt 前 50 字符）
+# The session title length cap (for the rename validation; the title derivation at creation remains the first 50 characters of the first prompt)
 MAX_SESSION_TITLE_LENGTH = 100
 
 
 async def create_session(request: web.Request) -> web.Response:
-    """POST /api/sessions：创建会话 + 首个 turn（缺省值派生自首 turn），创建即启动。"""
+    """POST /api/sessions: create a session + the first turn (the defaults are derived from the first turn), starting at creation."""
     body = await parse_json_body(request)
     if body is None:
         return bad_request("请求体不是合法 JSON 对象")
@@ -57,7 +57,7 @@ async def create_session(request: web.Request) -> web.Response:
             created_at=now_ts(),
         )
         if params["conductor_template"]:
-            # 编排发布（§4.5）：provider 可缺省（步骤回退会话缺省值）
+            # Orchestration publish (§4.5): the provider may be omitted (the steps fall back to the session default)
             template_row = await store.get_template(params["conductor_template"])
             if template_row is None:
                 return not_found(f"模板不存在：{params['conductor_template']}")
@@ -84,7 +84,7 @@ async def create_session(request: web.Request) -> web.Response:
     except (InvalidPromptBlock, OrchestrationPublishError, StagingFileMissing) as exc:
         return bad_request(str(exc))
     except UploadNameConflict as exc:
-        # 会话目录内重名去重连续失败（目录异常，非请求本身的问题）
+        # The duplicate-name deduplication within the session directory keeps failing (an anomalous directory, not a problem of the request itself)
         return error_response(500, "internal", str(exc))
     return web.json_response(
         {"session_id": session_id, "turn_id": ctx.turn_id, "status": "pending"}, status=202
@@ -92,7 +92,7 @@ async def create_session(request: web.Request) -> web.Response:
 
 
 async def list_sessions(request: web.Request) -> web.Response:
-    """GET /api/sessions：会话列表（分页，插入倒序；每项含 active_turn）。"""
+    """GET /api/sessions: the session list (paginated, in reverse insertion order; every item carries active_turn)."""
     limit, offset = parse_paging(request)
     store = request.app[KEY_STORE]
     rows, total = await store.list_sessions(limit, offset)
@@ -101,7 +101,7 @@ async def list_sessions(request: web.Request) -> web.Response:
 
 
 async def get_session(request: web.Request) -> web.Response:
-    """GET /api/sessions/{sid}：会话详情（含 active_turn 与 queued_count）。"""
+    """GET /api/sessions/{sid}: the session detail (with active_turn and queued_count)."""
     store = request.app[KEY_STORE]
     session_id = request.match_info["session_id"]
     row = await store.get_session(session_id)
@@ -113,12 +113,14 @@ async def get_session(request: web.Request) -> web.Response:
 
 
 async def rename_session(request: web.Request) -> web.Response:
-    """PATCH /api/sessions/{sid}：重命名（只改 title，不刷新 updated_at）。
+    """PATCH /api/sessions/{sid}: rename (only title is changed; updated_at is not refreshed).
 
-    请求体 {"title": "新标题"}；title 去首尾空白后非空、长度 ≤ 100（400
-    bad_request）；会话不存在 404。响应 200，形态与会话详情一致
-    （含 active_turn / queued_count）。不提供 WS 推送——会话列表按刷新
-    模式获取，多窗口同步靠重新拉列表。
+    The request body {"title": "new title"}; title is non-empty after stripping
+    leading/trailing whitespace and ≤ 100 characters (400 bad_request); 404
+    when the session does not exist. The response is 200, same shape as the
+    session detail (including active_turn / queued_count). No WS push — the
+    session list is fetched in a refresh mode, and multi-window sync relies on
+    refetching the list.
     """
     session_id = request.match_info["session_id"]
     body = await parse_json_body(request)
@@ -142,14 +144,14 @@ async def rename_session(request: web.Request) -> web.Response:
 
 
 async def delete_session(request: web.Request) -> web.Response:
-    """DELETE /api/sessions/{sid}：级联硬删（与发布共用锁，D13）。
+    """DELETE /api/sessions/{sid}: cascade hard delete (shares the lock with publishing, D13).
 
-    有在途 turn → 409 session_busy（先取消再删）；查无 → 404。
+    With an in-flight turn -> 409 session_busy (cancel it before deleting); not found -> 404.
     """
     session_id = request.match_info["session_id"]
     store = request.app[KEY_STORE]
     turn_manager = request.app[KEY_TURN_MANAGER]
-    # 「校验无在途 → 级联删除」整段在发布锁内（D13），与追加 / 创建严格互斥
+    # The whole "validate no in-flight -> cascade delete" section runs inside the publish lock (D13), strictly mutually exclusive with append / create
     async with turn_manager.session_lock(session_id):
         if not await store.session_exists(session_id):
             return not_found(f"session 不存在：{session_id}")
@@ -161,9 +163,9 @@ async def delete_session(request: web.Request) -> web.Response:
                 f"session 有在途 turn（{active['turn_id']}），先取消再删除",
             )
         await store.delete_session_cascade(session_id)
-        # 排队行已随级联删除消亡，一并清掉该会话的抢占优先标记（内存态残留）
+        # The queued rows are gone with the cascade deletion; clear the preempt preferred mark of the session at the same time (a memory-state leftover)
         turn_manager.queue_manager.clear_preferred(session_id)
-        # W11 级联删除：该会话的上传目录（uploads/sessions/<sid>/）一并移除
+        # W11 cascade deletion: the session's upload directory (uploads/sessions/<sid>/) is removed together
         UploadStore(Path(request.app[KEY_CONFIG].home) / "uploads").remove_session_uploads(
             session_id
         )
@@ -171,7 +173,7 @@ async def delete_session(request: web.Request) -> web.Response:
 
 
 def register_routes(app: web.Application) -> None:
-    """挂会话路由（/api/sessions）。"""
+    """Mount the session routes (/api/sessions)."""
     app.router.add_post("/api/sessions", create_session)
     app.router.add_get("/api/sessions", list_sessions)
     app.router.add_get("/api/sessions/{session_id}", get_session)

@@ -1,15 +1,20 @@
-"""用量统计接口（W7 / T8）：GET /api/stats 只读聚合。
+"""The usage stats endpoint (W7 / T8): the read-only aggregation of GET /api/stats.
 
-设计稿 S3.5 Storage 页七组指标的数据来源。口径（api.md §14）：
+The data source of the seven metric groups of the Storage page of design S3.5.
+Readings (api.md §14):
 
-- 时间窗口全部按 UTC 计算；turn / job 归属窗口看 created_at；
-- ``daily_days`` 只作用于 daily_turns（设计稿中仅 DAILY TURNS 卡片有
-  7d / 30d 切换），缺省 7，只接受 7 / 30，其余值 400；
-- 其余指标为固定窗口，不收参数：turns_7d / jobs_7d 固定 7 天，
-  tokens_30d / provider_share_30d / outcomes_30d 固定 30 天，
-  sessions 为当前时点状态（无窗口）；
-- 单机个人数据量小：store 只取统计需要的几列，分组与求和在本模块的
-  Python 侧做，不依赖 SQLite 的 JSON 函数。
+- All time windows are computed in UTC; a turn / job belongs to a window by created_at;
+- ``daily_days`` only applies to daily_turns (only the DAILY TURNS card of the
+  design has the 7d / 30d switch); it defaults to 7 and only accepts 7 / 30,
+  any other value -> 400;
+- The other metrics use fixed windows and take no parameters: turns_7d /
+  jobs_7d are fixed at 7 days, tokens_30d / provider_share_30d /
+  outcomes_30d are fixed at 30 days, and sessions is the state at the current
+  moment (no window);
+- The data volume of a single-machine personal deployment is small: the store
+  fetches only the few columns the stats need, and the grouping and summing
+  are done in Python in this module, without relying on the SQLite JSON
+  functions.
 """
 
 from __future__ import annotations
@@ -22,16 +27,16 @@ from aiohttp import web
 from podium.api.errors import bad_request
 from podium.appkeys import KEY_STORE
 
-# daily_days 只接受的两个取值（设计稿的 7d / 30d 切换）
+# The only two values daily_days accepts (the 7d / 30d switch of the design)
 DAILY_DAYS_DEFAULT = 7
 DAILY_DAYS_CHOICES = (7, 30)
-# 固定窗口：turns / jobs 7 天，tokens / provider_share / outcomes 30 天
+# Fixed windows: turns / jobs 7 days, tokens / provider_share / outcomes 30 days
 TURNS_WINDOW_DAYS = 7
 TOKENS_WINDOW_DAYS = 30
 
 
 def _parse_daily_days(request: web.Request) -> int | web.Response:
-    """解析 ?daily_days=（缺省 7；只接受 7 / 30，其余 400）。"""
+    """Parse ?daily_days= (default 7; only 7 / 30 accepted, anything else 400)."""
     raw = request.query.get("daily_days")
     if raw is None:
         return DAILY_DAYS_DEFAULT
@@ -45,27 +50,27 @@ def _parse_daily_days(request: web.Request) -> int | web.Response:
 
 
 def _iso(dt: datetime) -> str:
-    """datetime → 库内 created_at 同格式的 UTC 毫秒字符串（字典序可比）。"""
+    """datetime -> the UTC millisecond string in the same format as the in-database created_at (lexicographically comparable)."""
     return dt.isoformat(timespec="milliseconds").replace("+00:00", "Z")
 
 
 def _parse_ts(value: str) -> datetime:
-    """库内 ISO 8601 时间戳 → aware datetime。"""
+    """An in-database ISO 8601 timestamp -> an aware datetime."""
     return datetime.fromisoformat(value.replace("Z", "+00:00"))
 
 
 def _round_pct(part: int | float, total: int | float) -> int:
-    """占比百分数取整（四舍五入；total 为 0 时 0）。"""
+    """The percentage rounded (round half up; 0 when total is 0)."""
     if not total:
         return 0
     return int(part * 100 / total + 0.5)
 
 
 def _usage_tokens(usage_json: str | None) -> tuple[float, float, bool]:
-    """turn 行 usage_json → (input_tokens, output_tokens, 是否带 token 数据)。
+    """The usage_json of a turn row -> (input_tokens, output_tokens, whether token data is present).
 
-    不带 token 数据的行（usage 为 null、或只有 used / size / cost 等
-    上下文占用键）返回 (0, 0, False)。
+    A row without token data (usage null, or only context occupation keys such
+    as used / size / cost) returns (0, 0, False).
     """
     if not usage_json:
         return 0, 0, False
@@ -86,20 +91,21 @@ def _usage_tokens(usage_json: str | None) -> tuple[float, float, bool]:
 
 
 async def get_stats(request: web.Request) -> web.Response:
-    """GET /api/stats：七组指标的只读聚合（响应结构见 api.md §14）。"""
+    """GET /api/stats: the read-only aggregation of the seven metric groups (the response structure is api.md §14)."""
     daily_days = _parse_daily_days(request)
     if isinstance(daily_days, web.Response):
         return daily_days
     store = request.app[KEY_STORE]
     now = datetime.now(UTC)
-    # turn 行一次取回 30 天（覆盖全部 30 天窗口指标；7 天环比的上一窗口
-    # [now-14d, now-7d) 也在其中）；job 行只需 7 天
+    # The turn rows are fetched for 30 days in one go (covering all 30-day
+    # window metrics; the previous window of the 7-day comparison,
+    # [now-14d, now-7d), is included); the job rows only need 7 days
     turn_rows = await store.stats_turn_rows(_iso(now - timedelta(days=TOKENS_WINDOW_DAYS)))
     job_rows = await store.stats_job_rows(_iso(now - timedelta(days=TURNS_WINDOW_DAYS)))
     sessions = await store.stats_session_snapshot()
 
-    cur_start = now - timedelta(days=TURNS_WINDOW_DAYS)  # 本 7 天窗口起点
-    prev_start = now - timedelta(days=2 * TURNS_WINDOW_DAYS)  # 上 7 天窗口起点
+    cur_start = now - timedelta(days=TURNS_WINDOW_DAYS)  # the start of the current 7-day window
+    prev_start = now - timedelta(days=2 * TURNS_WINDOW_DAYS)  # the start of the previous 7-day window
     days = [(now - timedelta(days=i)).date().isoformat() for i in range(daily_days - 1, -1, -1)]
 
     cur_turns = 0
@@ -144,7 +150,7 @@ async def get_stats(request: web.Request) -> web.Response:
             "turns_7d": {
                 "count": cur_turns,
                 "prev_count": prev_turns,
-                # 环比保留 1 位小数；上一窗口为 0 时无法计算，如实 null
+                # The comparison keeps 1 decimal place; null faithfully when the previous window is 0
                 "delta_pct": (
                     round((cur_turns - prev_turns) * 100 / prev_turns, 1) if prev_turns else None
                 ),
@@ -176,5 +182,5 @@ async def get_stats(request: web.Request) -> web.Response:
 
 
 def register_routes(app: web.Application) -> None:
-    """挂用量统计路由（GET /api/stats）。"""
+    """Mount the usage stats routes (GET /api/stats)."""
     app.router.add_get("/api/stats", get_stats)

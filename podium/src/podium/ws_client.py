@@ -1,19 +1,18 @@
-"""客户端实时订阅通道 /ws/client（设计文档 §6.3 / §8.4）。
+"""The client real-time subscription channel /ws/client (design doc §6.3 / §8.4).
 
-连接协议（连接建立即发 hello）：
-- C→S subscribe {session_id | turn_id} → S→C sub_ack {sub_id, scope}（可多次订阅）；
-- C→S unsubscribe {sub_id}（无需应答，停止推送即生效）；
-- C→S ping → S→C pong；
-- S→C 推送三类帧：event（baton envelope 原样）/ message（聚合闭合的完整消息）/
-  turn（状态快照全量）；
-- 协议错误 → error 帧（连接保持）；队列溢出 → error slow_consumer 帧后断开
-  （§6.3 慢消费者自保，客户端重连走「订阅 + 历史」恢复）。
+Connection protocol (hello is sent as soon as the connection is established):
+- C→S subscribe {session_id | turn_id} -> S→C sub_ack {sub_id, scope} (multiple subscriptions allowed);
+- C→S unsubscribe {sub_id} (no answer needed; takes effect when the pushes stop);
+- C→S ping -> S→C pong;
+- S→C pushes three kinds of frames: event (the baton envelope as-is) / message (the complete message of a closed aggregation) /
+  turn (a full state snapshot);
+- a protocol error -> an error frame (the connection stays open); a queue overflow -> an error slow_consumer frame, then the connection drops
+  (§6.3 slow-consumer self-protection; the client recovers via "subscribe + history" after reconnecting).
 
-鉴权：auth 中间件对外策略已覆盖（Basic / Bearer / ?token= / 未配置放行）。
-单帧上限 16 MiB（协议 §1，与 /ws/baton 对齐）。
+Auth: covered by the auth middleware's public policy (Basic / Bearer / ?token= / allowed when unconfigured).
+The per-frame cap is 16 MiB (protocol §1, aligned with /ws/baton).
 
-断线补洞（第一阶段定案）：先订阅、再拉历史，客户端按 event_id 去重合并——
-服务端不做补发游标。
+Gap filling after a disconnect (phase-one decision): subscribe first, then pull history; the client deduplicates and merges by event_id — the server does not resend from a cursor.
 """
 
 from __future__ import annotations
@@ -33,19 +32,19 @@ from podium.ids import new_subscription_id
 logger = logging.getLogger("podium.ws_client")
 
 PROTOCOL_VERSION = 1
-# 单帧上限（协议 §1）：与 /ws/baton 对齐，显式配置 16 MiB
+# The per-frame cap (protocol §1): aligned with /ws/baton, explicitly configured to 16 MiB
 WS_MAX_MSG_SIZE = 16 * 1024 * 1024
-# 每订阅连接的有界队列上限（§6.3：1000 条）
+# The bounded queue cap per subscription connection (§6.3: 1000 entries)
 SUBSCRIBE_QUEUE_MAX = 1000
 
 
 def register_routes(app: web.Application) -> None:
-    """挂 /ws/client 路由。"""
+    """Mount the /ws/client route."""
     app.router.add_get("/ws/client", ws_client_handler)
 
 
 class ClientConnection(Subscriber):
-    """一条客户端订阅连接：有界队列 + 出站泵 + 溢出断开。"""
+    """One client subscription connection: a bounded queue + an outbound pump + overflow disconnect."""
 
     def __init__(self, ws: web.WebSocketResponse) -> None:
         super().__init__(maxsize=SUBSCRIBE_QUEUE_MAX, on_overflow=self._on_overflow)
@@ -54,7 +53,7 @@ class ClientConnection(Subscriber):
         self._overflowed = False
 
     def start(self) -> None:
-        """启动出站泵：把队列帧顺序写到 WS。"""
+        """Start the outbound pump: write the queue frames to the WS in order."""
         self._pump_task = asyncio.get_running_loop().create_task(self._pump())
 
     async def _pump(self) -> None:
@@ -63,15 +62,15 @@ class ClientConnection(Subscriber):
                 frame = await self.queue.get()
                 await self.ws.send_str(json.dumps(frame, ensure_ascii=False))
         except (ConnectionError, OSError):
-            # 客户端先断开：泵安静退出（handler finally 统一收尾订阅与任务）
+            # The client dropped first: the pump exits quietly (the handler finally closes out the subscriptions and tasks uniformly)
             pass
 
     def _on_overflow(self) -> None:
-        """慢消费者自保（§6.3）：发 slow_consumer 错误帧后断开（只触发一次）。"""
+        """Slow-consumer self-protection (§6.3): send a slow_consumer error frame, then disconnect (triggers only once)."""
         if self._overflowed:
             return
         self._overflowed = True
-        logger.warning("ws_client 慢消费者：队列溢出，断开连接")
+        logger.warning("ws_client slow consumer: queue overflow, dropping the connection")
 
         async def _close() -> None:
             with_text = json.dumps(
@@ -89,12 +88,12 @@ class ClientConnection(Subscriber):
 
 
 async def ws_client_handler(request: web.Request) -> web.WebSocketResponse:
-    """/ws/client 入口：hello → 订阅生命周期 → 推送泵。"""
+    """The /ws/client entry: hello -> subscription lifecycle -> push pump."""
     bus: Bus = request.app[KEY_BUS]
     ws = web.WebSocketResponse(max_msg_size=WS_MAX_MSG_SIZE)
     await ws.prepare(request)
     connection = ClientConnection(ws)
-    # 收循环先跑起来（泵在 hello 之后启动，避免与首帧竞争）
+    # Start the receive loop first (the pump starts after hello, avoiding racing the first frame)
     hello = json.dumps({"frame": "hello", "version": __version__, "protocol": PROTOCOL_VERSION})
     await ws.send_str(hello)
     connection.start()
@@ -123,7 +122,7 @@ async def ws_client_handler(request: web.Request) -> web.WebSocketResponse:
                 await _send_error(ws, "protocol_error", f"未知帧：{action}")
     finally:
         bus.unsubscribe_all(connection)
-        if connection._pump_task is not None:  # noqa: SLF001 - 同模块内收尾
+        if connection._pump_task is not None:  # noqa: SLF001 - same-module close-out
             connection._pump_task.cancel()
             with contextlib.suppress(asyncio.CancelledError):
                 await connection._pump_task
@@ -133,7 +132,7 @@ async def ws_client_handler(request: web.Request) -> web.WebSocketResponse:
 async def _handle_subscribe(
     bus: Bus, ws: web.WebSocketResponse, connection: ClientConnection, frame: dict
 ) -> None:
-    """subscribe：session_id / turn_id 二选一 → 登记订阅 → sub_ack。"""
+    """subscribe: choose one of session_id / turn_id -> register the subscription -> sub_ack."""
     session_id = frame.get("session_id")
     turn_id = frame.get("turn_id")
     if not isinstance(session_id, str) and not isinstance(turn_id, str):
