@@ -197,7 +197,9 @@
   height: 30px;
   padding: 0 11px;
   border: none;
-  border-radius: var(--radius-ctl);
+  /* 无圆角：hover 高亮用右栏手风琴 turn 选中态同款（Issue #34，
+     .turnItemExpanded 同款令牌），圆角浮块形态废弃 */
+  border-radius: 0;
   background: transparent;
   cursor: pointer;
   color: var(--text-primary);
@@ -206,7 +208,8 @@
 }
 
 .groupHead:hover {
-  background: var(--glass-fill);
+  background: var(--accent-soft);
+  box-shadow: inset 2px 0 0 var(--accent);
 }
 
 .chevron {
