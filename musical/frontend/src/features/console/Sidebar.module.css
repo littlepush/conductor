@@ -148,20 +148,22 @@
 
 /* ---------- NEW SESSION ---------- */
 
+/* .pen 源（S2 frame「New Session」节点）：通栏、底部一条 border-strong 粗线、
+   上下内边距 9、无圆角、无背景、字重 600；hover 底色保留 accent-soft */
 .newSession {
   flex: none;
   display: flex;
   align-items: center;
   justify-content: center;
   gap: 8px;
-  height: 27px;
-  margin: 2px 10px 0;
+  padding: 9px 0;
   border: none;
-  border-radius: var(--radius-ctl);
+  border-bottom: 1px solid var(--border-strong);
+  border-radius: 0;
   background: transparent;
   font-family: var(--font-mono);
   font-size: 11px;
-  font-weight: 700;
+  font-weight: 600;
   letter-spacing: 2px;
   color: var(--accent);
   cursor: pointer;
