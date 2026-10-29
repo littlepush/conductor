@@ -39,7 +39,7 @@ S2 与 S3 顶栏同一规格（高 50、bg-panel + 下边线）：Logo 组（`C 
 | NEW SESSION | 弹窗：S1 打开会话弹窗（纯浏览器侧） |
 | « | 状态：侧栏收起为窄栏 |
 | session 条目 | 页面：打开、加载历史会话进 S2（GET …/messages + 订阅） |
-| session 条目 ×（悬浮出现） | 动作：关闭页签（纯浏览器侧，服务端会话保留；删除走 ⋯ 菜单） |
+| session 条目 ×（悬浮出现） | 动作：关闭该会话的内容实例（纯浏览器侧，服务端会话保留；删除走 ⋯ 菜单）；关的是当前会话时，切到最近使用的其他打开实例，没有则回空白草稿页 |
 
 ## S2 会话头
 
@@ -61,7 +61,7 @@ S2 与 S3 顶栏同一规格（高 50、bg-panel + 下边线）：Logo 组（`C 
 | artifact 行 ⬇ | 弹层：文件查看右抽屉（GET …/artifacts/{name}，步骤间数据缓存，不是附件），演示见 S2.6 |
 | 人工请求横幅选项 | 动作：POST …/human-input {choice, text?} |
 | 右侧面板 TURN / FILES 页签 | 状态：切换右侧内容。TURN 页签 = 手风琴 turn 列表（见下两行）；FILES 页签 = **整个会话**的 files 变更汇总（tool_call targets 聚合，不按 turn 归属），演示见 S2.2 |
-| 右侧面板 » | 状态：面板收起为 48 宽窄轨，与左栏窄轨对称：顶部居中 « 图标展开，紧跟行头下方两组图标 + 计数（turn 数 / file 数，间距 14），演示见 S2.5 |
+| 右侧面板 » | 状态：面板收起为 48 宽窄轨，与左栏窄轨对称：顶部居中 « 图标展开，紧跟行头下方两组图标 + 计数（turn 数 / file 数，间距 14），演示见 S2.5。折叠状态按会话实例记忆（新实例初值取该服务器的历史偏好） |
 | turn 折叠行 ▸ / ▾（多 turn 时） | 动作：点击 = 选中该 turn（右栏随之切换其详情）+ 折叠/展开；默认选中最新 turn；选中态 accent-soft 底色 + accent 左边线高亮（演示见 S2.5 的 TURN #2）。不随左侧滚动联动——滚不到触发位置的 turn 也能点选查看 |
 | 右栏 turn 列表（TURN 页签，手风琴） | 状态：**无计数标题**，列表**最新在上（倒序，#n 最新排第一）**；会话全部 turn 一行一个；收起行：底 `bg-elevated`、圆角 3、序号 `#n` 用 `text-secondary` 加粗、prompt 截断用 `text-primary`、右侧状态符号 + 耗时；动作：点击 turn 行 = 展开该 turn（**同时只展开一个**，手风琴形态），左侧时间线定位到对应 turn 组并高亮；默认展开最新 turn；展开块 accent-soft 底 + accent 左边线，块内行头 / info / JOBS / ARTIFACTS 同一左缘对齐 |
 | TURN 页签展开块 | 展开 turn 的行头之下 = 该 turn 的 info（状态芯片置顶，页签即区块标题，内容区不再重复 TURN 标题；字段 / tokens 用量）→ JOBS · n（**该展开 turn** 的 job 列表，点击定位到时间线对应 job 卡）→ ARTIFACTS · n（该 turn 的产物行）；全部区块描述展开的这个 turn，不展示全局信息 |
@@ -140,3 +140,9 @@ S2 与 S3 顶栏同一规格（高 50、bg-panel + 下边线）：Logo 组（`C 
 | 全局 | 复制操作（Copy session_id、workdir chip 等） | 动作：右下角浮层轻提示 `copied`（✓ accent + 文字 12px；底色 `bg-elevated` + 描边 `border-strong`，圆角 radius-ctl；淡入 150ms 上移 4px，停留 1600ms，淡出 150ms；颜色全取变量随三皮肤联动），出现位置示意见 S2.2 |
 | S2 消息区 | 文件路径链接（tool_call / FILES 行） | 弹层：文件查看顶层右抽屉（全高、720 宽、Explorer + 内容区、语法高亮、md = PREVIEW/SOURCE、code = SOURCE/DIFF、只读；workdir 文件浏览已实现：列目录 GET …/fs?path=…、读内容 GET …/fs/content?path=…，见 podium api.md §13），演示见 S2.6 / S2.8 |
 | S3.4 | providers 表 | 页面：字段 = GET /api/providers（ok / collected_at）+ metadata 信封（agent.name + version、models / agents / skills / commands / thought 计数、error.code）；没有 AUTH 列；REFRESH 带 refresh=true |
+
+## 修订记录
+
+| 日期 | 条目 | 口径来源 |
+| --- | --- | --- |
+| 2026-10-29 | 「S2 侧栏」session 条目 × 行：关闭去向改为「关当前会话时切到最近使用的其他打开实例，没有则回空白草稿页」；「S2 消息区与右侧面板」右侧面板 » 行：折叠状态补充「按会话实例记忆（新实例初值取该服务器的历史偏好）」 | 会话页多实例正式方案 §2.3 用户确认决策（D1 / D3）+ 方案 §9.2 文档清单；实现见方案 §7 阶段 1（实例注册表与生命周期） |
