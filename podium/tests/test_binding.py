@@ -1,8 +1,8 @@
-"""binding HTTP 端点测试（协议 §4，设计文档 §10 S1）。
+"""binding HTTP endpoint tests (protocol §4, design doc §10 S1).
 
-覆盖：GET 200 / 404、PUT 204（body 校验 400）、**重启后仍在（持久化）**、
-路径与协议冻结形态一致（无 /api 前缀）。鉴权矩阵（回环 + 令牌）在
-test_auth.py 覆盖，这里统一带正确令牌走通业务语义。
+Covers: GET 200 / 404, PUT 204 (body validation 400), **still there after a restart (persistence)**,
+frozen protocol path shape (no /api prefix). The auth matrix (loopback + token) is covered in
+test_auth.py; here every request carries a correct token to exercise the business semantics.
 """
 
 import aiohttp
@@ -17,7 +17,7 @@ def binding_url(base: str, session_id: str, provider: str = "fake") -> str:
 
 @pytest.mark.asyncio
 async def test_binding_get_200_and_404(podium_config) -> None:
-    """GET：命中 200 {"agent_session_id"}；查无 404。"""
+    """GET: hit answers 200 {"agent_session_id"}; miss answers 404."""
     async with running_podium(podium_config) as pod:
         session_id = await make_session(pod.store)
         ctx = await pod.turn_manager.open_turn(
@@ -32,7 +32,7 @@ async def test_binding_get_200_and_404(podium_config) -> None:
             async with session.get(binding_url(pod.base_url, session_id), headers=headers) as resp:
                 assert resp.status == 200
                 assert (await resp.json())["agent_session_id"] == "sess_abc"
-            # 换 provider → 查无（键含 provider）
+            # a different provider -> not found (the key includes the provider)
             async with session.get(
                 binding_url(pod.base_url, session_id, provider="other"), headers=headers
             ) as resp:
@@ -43,7 +43,7 @@ async def test_binding_get_200_and_404(podium_config) -> None:
 
 @pytest.mark.asyncio
 async def test_binding_put_204_and_body_validation(podium_config) -> None:
-    """PUT：body {"agent_session_id"} → 204（覆盖写）；缺字段 / 非 JSON → 400。"""
+    """PUT: body {"agent_session_id"} -> 204 (overwrite); missing field / non-JSON body -> 400."""
     async with running_podium(podium_config) as pod:
         session_id = await make_session(pod.store)
         ctx = await pod.turn_manager.open_turn(
@@ -64,17 +64,17 @@ async def test_binding_put_204_and_body_validation(podium_config) -> None:
             ) as resp:
                 assert resp.status == 204
             assert await pod.store.get_binding(session_id, "fake") == "sess_2"
-            # 缺字段
+            # missing field
             async with session.put(url, json={}, headers=headers) as resp:
                 assert resp.status == 400
-            # 非 JSON
+            # non-JSON body
             async with session.put(url, data="not-json", headers=headers) as resp:
                 assert resp.status == 400
 
 
 @pytest.mark.asyncio
 async def test_binding_persists_across_restart(podium_config) -> None:
-    """持久化（协议三前提之一）：PUT 后重启（新 app 同 home），GET 仍在。"""
+    """Persistence (one of the protocol's three premises): PUT, restart (a new app on the same home), GET still answers."""
     async with running_podium(podium_config) as pod:
         session_id = await make_session(pod.store)
         ctx = await pod.turn_manager.open_turn(
@@ -94,7 +94,7 @@ async def test_binding_persists_across_restart(podium_config) -> None:
         ):
             assert resp.status == 204
 
-    # 重启：同一 home、新进程内实例（turn 已随第一个实例收尸，重新开一个在途）
+    # restart: same home, a new in-process instance (the turn was reaped with the first instance, open a new in-flight one)
     async with running_podium(podium_config) as pod2:
         ctx = await pod2.turn_manager.open_turn(
             session_id=session_id,

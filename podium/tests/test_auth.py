@@ -1,16 +1,16 @@
-"""内部端点访问控制测试（D15 回环校验 + D16 turn 令牌，设计文档 §10 S1）。
+"""Internal endpoint access-control tests (D15 loopback check + D16 turn token, design doc §10 S1).
 
-覆盖：
-- 单元：地址归一化（IPv4-mapped IPv6）/ 回环判定 / 内部路径识别；
-- 中间件（构造非回环 remote）：非回环 → 403；**伪造头不生效**（红线回归：
-  非回环 + X-Forwarded-For: 127.0.0.1 仍 403）；回环 + 无 token → WS 403 /
-  binding 401；错 token 同拒；正确 token 放行（request 挂上 turn 上下文）；
-  对外路径不受限；
-- 挂载后路由行为（真实回环连接）：binding 无 token 401 / 带 token 200；
-  WS 无 token 握手 403；
-- 本地伪造路径封堵（v1.3 核心验证）：回环 + 无 token = 本地进程/浏览器 JS
-  路径，被令牌层拒绝；
-- 令牌不落日志。
+Covers:
+- unit: address normalization (IPv4-mapped IPv6) / loopback judgment / internal path recognition;
+- middleware (with a constructed non-loopback remote): non-loopback -> 403; **forged headers do not work**
+  (red-line regression: non-loopback + X-Forwarded-For: 127.0.0.1 is still 403); loopback + no token ->
+  WS 403 / binding 401; a wrong token is rejected the same way; a correct token passes (the request
+  carries the turn context); external paths are unrestricted;
+- mounted route behavior (a real loopback connection): binding without token 401 / with token 200;
+  WS handshake without token 403;
+- local forgery path sealed (v1.3 core verification): loopback + no token = a local process / browser
+  JS path, rejected by the token layer;
+- tokens never reach the logs.
 """
 
 import asyncio
@@ -37,7 +37,7 @@ TOKEN = "turn-token-0123456789abcdef"
 
 
 def make_turn_manager_with_token(token: str) -> TurnManager:
-    """构造带一个在途 turn 的 TurnManager（不走真实存储，仅注入令牌索引）。"""
+    """Build a TurnManager with one in-flight turn (no real storage; only the token index is injected)."""
     tm = TurnManager(store=None, bus=Bus(), baton_exec="fake-baton")
     ctx = ActiveTurn(
         turn_id="tn_test",
@@ -49,11 +49,11 @@ def make_turn_manager_with_token(token: str) -> TurnManager:
         token=token,
         created_at="2026-10-16T00:00:00.000Z",
     )
-    tm._tokens[token] = ctx  # noqa: SLF001 - 单元测试直接布线
+    tm._tokens[token] = ctx  # noqa: SLF001 - direct unit-test wiring
     return tm
 
 
-# ---- 单元：地址归一化 / 回环判定 / 内部路径 ----
+# ---- unit: address normalization / loopback judgment / internal paths ----
 
 
 @pytest.mark.parametrize(
@@ -61,7 +61,7 @@ def make_turn_manager_with_token(token: str) -> TurnManager:
     [
         ("127.0.0.1", "127.0.0.1"),
         ("::1", "::1"),
-        ("::ffff:127.0.0.1", "127.0.0.1"),  # IPv4-mapped IPv6 归一化（D15）
+        ("::ffff:127.0.0.1", "127.0.0.1"),  # IPv4-mapped IPv6 normalization (D15)
         ("10.1.2.3", "10.1.2.3"),
         ("", ""),
     ],
@@ -75,7 +75,7 @@ def test_normalize_remote(remote: str, expected: str) -> None:
     [
         ("127.0.0.1", True),
         ("::1", True),
-        ("::ffff:127.0.0.1", True),  # 双栈配置回归：归一化后放行
+        ("::ffff:127.0.0.1", True),  # dual-stack regression: admitted after normalization
         ("10.1.2.3", False),
         ("192.168.1.5", False),
         ("", False),
@@ -100,23 +100,23 @@ def test_is_internal_path(path: str, expected: bool) -> None:
     assert is_internal_path(path) is expected
 
 
-# ---- 中间件单元（构造 remote，不建真实连接） ----
+# ---- middleware unit (constructed remote, no real connection) ----
 
 
 class _FakeTransport:
-    """假传输层：让 make_mocked_request 的 request.remote 呈现为指定对端地址。"""
+    """Fake transport: makes request.remote of make_mocked_request present as the given peer address."""
 
     def __init__(self, peername: tuple[str, int]) -> None:
         self._peername = peername
 
-    def get_extra_info(self, name: str, default=None):  # noqa: ANN001 - 测试桩
+    def get_extra_info(self, name: str, default=None):  # noqa: ANN001 - test stub
         if name == "peername":
             return self._peername
         return default
 
 
 def _run_middleware(remote: str, path: str, headers: dict | None, token: str):
-    """在构造的请求上跑中间件，返回 (响应, handler 是否到达, handler 看到的 turn)。"""
+    """Run the middleware on a constructed request; returns (response, whether the handler was reached, the turn the handler saw)."""
     app = web.Application()
     app[KEY_TURN_MANAGER] = make_turn_manager_with_token(token)
     reached = False
@@ -143,14 +143,14 @@ def _run_middleware(remote: str, path: str, headers: dict | None, token: str):
 
 
 def test_middleware_non_loopback_forbidden() -> None:
-    """非回环来源 → 403，handler 不到达。"""
+    """A non-loopback source -> 403, the handler is not reached."""
     response, reached, _ = _run_middleware("10.1.2.3", WS_BATON_PATH, {}, TOKEN)
     assert response.status == 403
     assert reached is False
 
 
 def test_middleware_non_loopback_forwarded_header_ignored() -> None:
-    """红线回归：非回环请求携带 X-Forwarded-For: 127.0.0.1 仍 403（只认传输层对端）。"""
+    """Red-line regression: a non-loopback request carrying X-Forwarded-For: 127.0.0.1 is still 403 (only the transport peer counts)."""
     response, reached, _ = _run_middleware(
         "10.1.2.3", WS_BATON_PATH, {"X-Forwarded-For": "127.0.0.1"}, None
     )
@@ -159,7 +159,7 @@ def test_middleware_non_loopback_forwarded_header_ignored() -> None:
 
 
 def test_middleware_loopback_without_token() -> None:
-    """回环 + 无 token：WS 握手 403 / binding 401（本地伪造路径封堵）。"""
+    """Loopback + no token: WS handshake 403 / binding 401 (the local forgery path is sealed)."""
     response, reached, _ = _run_middleware("127.0.0.1", WS_BATON_PATH, {}, TOKEN)
     assert response.status == 403
     assert reached is False
@@ -171,7 +171,7 @@ def test_middleware_loopback_without_token() -> None:
 
 
 def test_middleware_loopback_wrong_token_rejected() -> None:
-    """回环 + 错 token → 同拒（恒定时间比对不通过）。"""
+    """Loopback + wrong token -> rejected the same way (the constant-time comparison fails)."""
     response, reached, _ = _run_middleware("127.0.0.1", WS_BATON_PATH, {}, TOKEN)
     assert response.status == 403
     response, _, _ = _run_middleware(
@@ -184,7 +184,7 @@ def test_middleware_loopback_wrong_token_rejected() -> None:
 
 
 def test_middleware_loopback_correct_token_passes() -> None:
-    """回环 + 正确 token → 放行，且 request 挂上 turn 上下文（预关联）。"""
+    """Loopback + correct token -> admitted, and the request carries the turn context (pre-bound)."""
     response, reached, ctx_seen = _run_middleware(
         "127.0.0.1",
         "/sessions/cs_test/providers/opencode/binding",
@@ -197,18 +197,18 @@ def test_middleware_loopback_correct_token_passes() -> None:
 
 
 def test_middleware_external_path_unrestricted() -> None:
-    """对外路径（/api/*）不受内部访问控制限制。"""
+    """External paths (/api/*) are not restricted by the internal access control."""
     response, reached, _ = _run_middleware("10.1.2.3", "/api/health", {}, None)
     assert response.status == 200
     assert reached is True
 
 
-# ---- 挂载后路由行为（真实回环连接） ----
+# ---- mounted route behavior (real loopback connection) ----
 
 
 @pytest.mark.asyncio
 async def test_binding_endpoints_enforce_token(podium_config) -> None:
-    """binding：无 token 401 / 错 token 401 / 正确 token 走通 GET-PUT-GET。"""
+    """binding: no token 401 / wrong token 401 / correct token completes GET-PUT-GET."""
     async with running_podium(podium_config) as pod:
         session_id = await make_session(pod.store)
         ctx = await pod.turn_manager.open_turn(
@@ -219,13 +219,13 @@ async def test_binding_endpoints_enforce_token(podium_config) -> None:
         )
         binding_url = f"{pod.base_url}/sessions/{session_id}/providers/fake/binding"
         async with aiohttp.ClientSession() as session:
-            # 无 token（本地进程 / 浏览器 JS 路径）
+            # no token (the local process / browser JS path)
             async with session.get(binding_url) as resp:
                 assert resp.status == 401
-            # 错 token
+            # wrong token
             async with session.get(binding_url, headers={"Authorization": "Bearer wrong"}) as resp:
                 assert resp.status == 401
-            # 正确 token：查无 → 404；PUT → 204；GET → 200
+            # correct token: not found -> 404; PUT -> 204; GET -> 200
             auth = {"Authorization": f"Bearer {ctx.token}"}
             async with session.get(binding_url, headers=auth) as resp:
                 assert resp.status == 404
@@ -240,7 +240,7 @@ async def test_binding_endpoints_enforce_token(podium_config) -> None:
 
 @pytest.mark.asyncio
 async def test_ws_handshake_rejects_without_token(podium_config) -> None:
-    """WS 握手：无 token → HTTP 403（终态，baton 侧退出码 3 语义）。"""
+    """WS handshake: no token -> HTTP 403 (terminal state; the baton exit-code-3 semantics)."""
     async with running_podium(podium_config) as pod:
         session_id = await make_session(pod.store)
         await pod.turn_manager.open_turn(
@@ -257,7 +257,7 @@ async def test_ws_handshake_rejects_without_token(podium_config) -> None:
 
 @pytest.mark.asyncio
 async def test_ws_handshake_with_token_connects(podium_config) -> None:
-    """WS 握手：正确 token → 连接建立（升级成功）；随后干净关闭。"""
+    """WS handshake: correct token -> the connection is established (upgrade succeeds); then closes cleanly."""
     async with running_podium(podium_config) as pod:
         session_id = await make_session(pod.store)
         ctx = await pod.turn_manager.open_turn(
@@ -278,7 +278,7 @@ async def test_ws_handshake_with_token_connects(podium_config) -> None:
 
 @pytest.mark.asyncio
 async def test_token_never_lands_in_log(podium_config) -> None:
-    """令牌不落日志：带 token 的请求之后，日志文件里找不到 token（S0 访问日志纪律延续）。"""
+    """Tokens never reach the logs: after a request carrying a token, the token is not found in the log file (the S0 access-log discipline continues)."""
     from podium.logging_setup import configure_logging
 
     config = podium_config
@@ -295,10 +295,10 @@ async def test_token_never_lands_in_log(podium_config) -> None:
             binding_url = f"{pod.base_url}/sessions/{session_id}/providers/fake/binding"
             await session.get(binding_url, headers={"Authorization": f"Bearer {ctx.token}"})
             with pytest.raises(aiohttp.WSServerHandshakeError):
-                await session.ws_connect(f"{pod.base_url}/ws/baton")  # 无 token → 403
+                await session.ws_connect(f"{pod.base_url}/ws/baton")  # no token -> 403
     for handler in logging.getLogger("podium").handlers:
         handler.flush()
     log_content = config.log_file.read_text(encoding="utf-8")
     assert ctx.token not in log_content
-    # 路径在日志里（不含查询串的访问日志纪律在 S0 已断言，这里确认 binding 路径有记录）
+    # the path is in the log (the no-query-string access-log discipline was asserted in S0; here we confirm the binding path is recorded)
     assert "/sessions/" in log_content

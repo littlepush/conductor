@@ -1,15 +1,15 @@
-"""会话列表在途摘要（W2 / G2）与 sessions.updated_at 刷新点测试。
+"""Session-list in-flight summary (W2 / G2) and sessions.updated_at refresh-point tests.
 
-覆盖：
-- 列表项 active_turn 三种形态：无在途 null / 有在途为完整序列化快照
-  （prompt_json / template_json 不返回）/ 等待人工（在途 turn 挂着
-  waiting_human job，快照照常给出）；
-- 终态 turn 不算在途（只认 pending / running）；
-- updated_at 两个刷新点：turn 发布（简单与编排两条发布路径）与 turn
-  终态写入（TurnManager._finalize 与 Engine._finalize_turn 两条路径）；
-  重命名不刷新由 W1 既有测试覆盖（本文件不重复）；
-- 既有列表行为回归：分页 total、插入倒序、旧字段不变（列表仍不带
-  queued_count）。
+Covers:
+- the three active_turn shapes of a list item: null when nothing is in flight / a full serialization
+  snapshot when in flight (prompt_json / template_json not returned) / waiting-human (the in-flight turn
+  carries a waiting_human job and the snapshot is still given);
+- a terminal turn does not count as in flight (only pending / running);
+- the two updated_at refresh points: turn publish (both the simple and the orchestrated publish paths)
+  and turn final-state write (the TurnManager._finalize and Engine._finalize_turn paths); rename not
+  refreshing is covered by the existing W1 tests (not repeated here);
+- existing list behavior regression: pagination total, descending insertion order, old fields unchanged
+  (the list still carries no queued_count).
 """
 
 from __future__ import annotations
@@ -25,10 +25,10 @@ from conftest import make_session, running_podium, wait_turn_terminal
 from podium.ids import now_ts
 
 FAKE_BATON = __import__("pathlib").Path(__file__).parent / "fake_baton.py"
-WORKDIR = os.getcwd()  # 真实存在的目录（workdir 存在性校验用）
-OLD_TS = "2020-01-01T00:00:00.000Z"  # 固定旧时间戳（隔离单个刷新点用）
+WORKDIR = os.getcwd()  # a real existing directory (for the workdir existence validation)
+OLD_TS = "2020-01-01T00:00:00.000Z"  # fixed old timestamp (to isolate a single refresh point)
 
-# 单步即收的编排模板（entry 完成后 transitions 指向 None，turn 收尾）
+# an orchestration template whose single step finishes immediately (transitions point to None, the turn closes)
 TEMPLATE_ONE = {
     "entry": "a",
     "deliverables": [],
@@ -38,13 +38,13 @@ TEMPLATE_ONE = {
 
 
 def fake_config(podium_config):
-    """baton_exec 指向受控脚本。"""
+    """baton_exec points at the controlled script."""
     return replace(podium_config, baton_exec=str(FAKE_BATON))
 
 
 async def _set_session_updated_at(store, session_id: str, ts: str) -> None:
-    """把会话 updated_at 打回固定旧值（隔离「发布 / 终态」单个刷新点的断言）。"""
-    await store._conn.execute(  # noqa: SLF001 - 测试直接造数据
+    """Set the session updated_at back to a fixed old value (to isolate a single "publish / terminal" refresh point)."""
+    await store._conn.execute(  # noqa: SLF001 - the test constructs data directly
         "UPDATE sessions SET updated_at = ? WHERE session_id = ?", (ts, session_id)
     )
     await store._conn.commit()
@@ -52,20 +52,20 @@ async def _set_session_updated_at(store, session_id: str, ts: str) -> None:
 
 @pytest.mark.asyncio
 async def test_list_sessions_active_turn_shapes(podium_config) -> None:
-    """列表项 active_turn：无在途 null / 有在途完整快照 / 等待人工快照 /
-    终态 turn 不算在途；分页与插入倒序不变。"""
+    """List item active_turn: null when nothing in flight / full snapshot when in flight / waiting-human snapshot /
+    a terminal turn does not count as in flight; pagination and descending insertion order unchanged."""
     async with running_podium(fake_config(podium_config)) as pod:
-        sid_idle = await make_session(pod.store)  # 无 turn
-        sid_running = await make_session(pod.store)  # 有在途（pending）
-        sid_waiting = await make_session(pod.store)  # 在途 + waiting_human job
-        sid_terminal = await make_session(pod.store)  # 只有终态 turn
+        sid_idle = await make_session(pod.store)  # no turn
+        sid_running = await make_session(pod.store)  # in flight (pending)
+        sid_waiting = await make_session(pod.store)  # in flight + waiting_human job
+        sid_terminal = await make_session(pod.store)  # only a terminal turn
         ctx = await pod.turn_manager.open_turn(
             session_id=sid_running,
             provider="fake",
             workdir=WORKDIR,
             prompt_blocks=[{"type": "text", "text": "hi"}],
         )
-        # 等待人工：在途 turn + waiting_human job（wait_kind 非空即等待口径）
+        # waiting-human: in-flight turn + waiting_human job (a nonempty wait_kind marks the waiting state)
         await pod.store.insert_turn(
             turn_id="tn_wait",
             session_id=sid_waiting,
@@ -92,7 +92,7 @@ async def test_list_sessions_active_turn_shapes(podium_config) -> None:
             created_at=now_ts(),
             wait_kind="declared",
         )
-        # 终态 turn（completed 不算在途）
+        # terminal turn (completed does not count as in flight)
         await pod.store.insert_turn(
             turn_id="tn_done",
             session_id=sid_terminal,
@@ -110,7 +110,7 @@ async def test_list_sessions_active_turn_shapes(podium_config) -> None:
             assert resp.status == 200
             body = await resp.json()
         assert body["total"] == 4
-        # 插入倒序不变
+        # descending insertion order unchanged
         assert [item["session_id"] for item in body["items"]] == [
             sid_terminal,
             sid_waiting,
@@ -118,11 +118,11 @@ async def test_list_sessions_active_turn_shapes(podium_config) -> None:
             sid_idle,
         ]
         items = {item["session_id"]: item for item in body["items"]}
-        # 无在途：null；旧字段不变；列表仍不带 queued_count
+        # nothing in flight: null; old fields unchanged; the list still carries no queued_count
         assert items[sid_idle]["active_turn"] is None
         assert items[sid_idle]["title"] == "测试会话"
         assert "queued_count" not in items[sid_idle]
-        # 有在途：完整序列化快照（prompt_json / template_json 不返回）
+        # in flight: full serialization snapshot (prompt_json / template_json not returned)
         active = items[sid_running]["active_turn"]
         assert active["turn_id"] == ctx.turn_id
         assert active["status"] == "pending"
@@ -130,16 +130,16 @@ async def test_list_sessions_active_turn_shapes(podium_config) -> None:
         assert active["created_at"]
         assert "prompt_json" not in active
         assert "template_json" not in active
-        # 等待人工：在途 turn 快照照常给出（waiting 口径由 job 的 wait_kind 承载）
+        # waiting-human: the in-flight turn snapshot is still given (the waiting state is carried by the job's wait_kind)
         assert items[sid_waiting]["active_turn"]["turn_id"] == "tn_wait"
-        # 终态 turn 不算在途
+        # a terminal turn does not count as in flight
         assert items[sid_terminal]["active_turn"] is None
 
 
 @pytest.mark.asyncio
 async def test_updated_at_refreshes_on_simple_publish_and_terminal(podium_config) -> None:
-    """简单 turn：updated_at 在发布（pending 建立）与终态两个时点都刷新。"""
-    os.environ["FAKE_SLEEP"] = "2"  # 在途停留 2 秒，给「打回旧值」留出窗口
+    """Simple turn: updated_at refreshes at both publish (pending established) and terminal state."""
+    os.environ["FAKE_SLEEP"] = "2"  # stay in flight for 2 seconds, leaving a window for "set back to old value"
     config = fake_config(podium_config)
     try:
         async with running_podium(config) as pod:
@@ -151,9 +151,9 @@ async def test_updated_at_refreshes_on_simple_publish_and_terminal(podium_config
                 workdir=WORKDIR,
                 prompt_blocks=[{"type": "text", "text": "hi"}],
             )
-            # 刷新点一：turn 发布
+            # refresh point one: turn publish
             assert (await pod.store.get_session(sid))["updated_at"] != OLD_TS
-            # 隔离刷新点二：turn 写入终态前把时间戳打回旧值
+            # isolate refresh point two: set the timestamp back to the old value before the turn is written terminal
             await _set_session_updated_at(pod.store, sid, OLD_TS)
             await wait_turn_terminal(pod.store, ctx.turn_id)
             assert (await pod.store.get_session(sid))["updated_at"] != OLD_TS
@@ -165,8 +165,8 @@ async def test_updated_at_refreshes_on_simple_publish_and_terminal(podium_config
 async def test_updated_at_refreshes_on_orchestrated_publish_and_terminal(
     podium_config,
 ) -> None:
-    """编排 turn：发布（Engine 驱动前）与终态（Engine._finalize_turn）都刷新。"""
-    os.environ["FAKE_SLEEP"] = "2"  # 在途停留 2 秒，给「打回旧值」留出窗口
+    """Orchestrated turn: both publish (before the Engine drives) and terminal state (Engine._finalize_turn) refresh."""
+    os.environ["FAKE_SLEEP"] = "2"  # stay in flight for 2 seconds, leaving a window for "set back to old value"
     config = fake_config(podium_config)
     try:
         async with running_podium(config) as pod:
@@ -187,9 +187,9 @@ async def test_updated_at_refreshes_on_orchestrated_publish_and_terminal(
                 prompt_blocks=[{"type": "text", "text": "hi"}],
                 template_row=template_row,
             )
-            # 刷新点一：turn 发布（编排路径同样在 pending 建立时刷新）
+            # refresh point one: turn publish (the orchestrated path also refreshes when pending is established)
             assert (await pod.store.get_session(sid))["updated_at"] != OLD_TS
-            # 隔离刷新点二：turn 写入终态前把时间戳打回旧值
+            # isolate refresh point two: set the timestamp back to the old value before the turn is written terminal
             await _set_session_updated_at(pod.store, sid, OLD_TS)
             await wait_turn_terminal(pod.store, placeholder.turn_id)
             assert (await pod.store.get_session(sid))["updated_at"] != OLD_TS

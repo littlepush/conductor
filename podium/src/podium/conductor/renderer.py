@@ -142,8 +142,8 @@ def annotate_same_names(
     """Same-named source subsection headings carry the iteration number (T2 split, §4.2.3 cross-wave merged rendering).
 
     Appended only for same names: when a source step name appears multiple
-    times, the subsection headings from the 2nd occurrence on become
-    `<name>（第 N 次）` (N is the occurrence ordinal of that name); a source
+    times, an occurrence counter is appended to the subsection headings from
+    the 2nd occurrence on (N is the occurrence ordinal of that name); a source
     appearing only once keeps its original name.
     """
     counts: dict[str, int] = {}

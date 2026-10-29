@@ -1,13 +1,14 @@
-"""turn 步骤总数 steps_total 测试（W5 / G5）。
+"""turn step-total steps_total tests (W5 / G5).
 
-口径（api.md §4.2b）：
-- m = 模板快照 steps 总数（含未执行步骤，human 步骤计入）。turn 详情与
-  WS turn 帧新增 steps_total 字段：编排 turn 序列化时从 template_json
-  快照求值，简单 turn 恒为 1；不新增数据库列；模板改版不影响历史 turn
-  （快照口径）。
-- n = 不重复的已执行步骤数：由前端从 jobs 数据计算——kind='step' 的 job
-  按 step_id 去重计数（formatter job 是步骤的格式化执行，不算独立步骤；
-  同一步骤多次迭代 / 返工只计 1）。本文件用同一口径对真实 job 行做断言。
+Semantics (api.md §4.2b):
+- m = the total number of steps in the template snapshot (including steps not yet executed; human steps
+  count). The turn detail and the WS turn frame gain a steps_total field: for an orchestrated turn it is
+  evaluated from the template_json snapshot at serialization time, for a simple turn it is always 1; no new
+  database column is added; a template revision does not affect historical turns (snapshot semantics).
+- n = the number of distinct executed steps: computed by the frontend from the jobs data — kind='step' jobs
+  deduplicated by step_id (a formatter job is the format validation execution of a step and does not count
+  as an independent step; multiple iterations / reworks of the same step count once). This file asserts the
+  same semantics against real job rows.
 """
 
 from __future__ import annotations
@@ -24,10 +25,10 @@ from test_publish_orchestrated import TEMPLATE, ScriptedRunner, create_template,
 
 
 class FormatAwareRunner(ScriptedRunner):
-    """会调用 retry_decider 的 runner：formatter 的格式校验回调需要它触发。
+    """A runner that calls retry_decider: the formatter format-validation callback needs it to fire.
 
-    真实 JobRunner 在 job 每次执行后调用判定回调（格式校验 / 修复重跑）；
-    基础 ScriptedRunner 不调用，formatter 场景必须补上。
+    The real JobRunner calls the decision callback after every job execution (format validation / fix rerun);
+    the base ScriptedRunner does not, and the formatter scenarios must add it.
     """
 
     async def run_job(self, ctx, *, retry_decider=None):
@@ -44,11 +45,11 @@ async def http_json(method: str, url: str, **kwargs) -> tuple[int, dict]:
 
 
 def executed_step_count(jobs: list[dict]) -> int:
-    """n 口径：kind='step' 的 job 按 step_id 去重计数（与前端同规则）。"""
+    """The n semantics: kind='step' jobs deduplicated by step_id (same rule as the frontend)."""
     return len({j["step_id"] for j in jobs if j["kind"] == "step"})
 
 
-# ---- 序列化单测（m 口径，不启动服务器） ----
+# ---- serialization unit tests (the m semantics, no server) ----
 
 
 def _turn_row(**overrides) -> dict:
@@ -69,12 +70,12 @@ def _turn_row(**overrides) -> dict:
 
 
 def test_simple_turn_steps_total_is_one() -> None:
-    """简单 turn 无模板快照：steps_total 恒为 1。"""
+    """A simple turn without a template snapshot: steps_total is always 1."""
     assert turn_to_api(_turn_row())["steps_total"] == 1
 
 
 def test_orchestrated_steps_total_counts_snapshot_steps() -> None:
-    """编排 turn：steps_total = 模板快照 steps 总数（含 human 步骤）。"""
+    """An orchestrated turn: steps_total = the total number of steps in the template snapshot (human steps included)."""
     template = {
         "name": "t",
         "version": 1,
@@ -87,12 +88,12 @@ def test_orchestrated_steps_total_counts_snapshot_steps() -> None:
     }
     row = _turn_row(mode="orchestrated", template_json=json.dumps(template, ensure_ascii=False))
     assert turn_to_api(row)["steps_total"] == 3
-    # template_json 本身仍不返回（G5 之前的行为不变）
+    # template_json itself is still not returned (behavior before G5 unchanged)
     assert "template_json" not in turn_to_api(row)
 
 
 def test_steps_total_falls_back_to_one_on_bad_snapshot() -> None:
-    """快照缺失 / 非法 JSON / steps 缺失或为空：兜底为 1，序列化不炸。"""
+    """Snapshot missing / illegal JSON / steps missing or empty: falls back to 1, serialization does not blow up."""
     assert turn_to_api(_turn_row(mode="orchestrated", template_json="{oops"))["steps_total"] == 1
     assert turn_to_api(_turn_row(mode="orchestrated", template_json='"str"'))["steps_total"] == 1
     assert turn_to_api(_turn_row(mode="orchestrated", template_json="{}"))["steps_total"] == 1
@@ -102,12 +103,12 @@ def test_steps_total_falls_back_to_one_on_bad_snapshot() -> None:
     )
 
 
-# ---- 端到端：turn 详情与 WS turn 帧 ----
+# ---- end-to-end: turn detail and WS turn frame ----
 
 
 @pytest.mark.asyncio
 async def test_orchestrated_detail_and_ws_frame_steps_total(podium_config, tmp_path) -> None:
-    """编排 turn：详情与 WS turn 帧的 steps_total = 模板快照 steps 数。"""
+    """Orchestrated turn: steps_total = the snapshot step count in both the detail and the WS turn frame."""
     async with running_podium(podium_config) as pod:
         await create_template(pod, TEMPLATE)
         install_runner(pod, {"a": "A 输出", "b": "B 输出"})
@@ -130,13 +131,13 @@ async def test_orchestrated_detail_and_ws_frame_steps_total(podium_config, tmp_p
         turn_id = body["turn_id"]
         row = await wait_turn_terminal(pod.store, turn_id)
         assert row["status"] == "completed"
-        # turn 详情：steps_total = 快照 steps 数（TEMPLATE 两个步骤）
+        # turn detail: steps_total = the snapshot step count (TEMPLATE has two steps)
         status, detail = await http_json(
             "GET", f"{pod.base_url}/api/sessions/{session_id}/turns/{turn_id}"
         )
         assert status == 200
         assert detail["steps_total"] == 2
-        # WS turn 帧（pending / running / completed 全生命周期）带同一值
+        # the WS turn frame (pending / running / completed, the full lifecycle) carries the same value
         seen: list[int] = []
         try:
             while True:
@@ -148,7 +149,7 @@ async def test_orchestrated_detail_and_ws_frame_steps_total(podium_config, tmp_p
                     seen.append(data["turn"]["steps_total"])
         except TimeoutError:
             pass
-        assert seen, "未收到 turn 帧"
+        assert seen, "no turn frame received"
         assert all(v == 2 for v in seen)
         await ws.close()
         await session.close()
@@ -156,7 +157,7 @@ async def test_orchestrated_detail_and_ws_frame_steps_total(podium_config, tmp_p
 
 @pytest.mark.asyncio
 async def test_simple_turn_detail_steps_total_is_one(podium_config, tmp_path) -> None:
-    """简单 turn：详情 steps_total 恒为 1。"""
+    """Simple turn: the detail steps_total is always 1."""
     async with running_podium(podium_config) as pod:
         session_id = await make_session(pod.store, default_provider="fake")
         status, body = await http_json(
@@ -175,7 +176,7 @@ async def test_simple_turn_detail_steps_total_is_one(podium_config, tmp_path) ->
 
 @pytest.mark.asyncio
 async def test_steps_total_follows_snapshot_after_template_revise(podium_config, tmp_path) -> None:
-    """模板改版（PUT version 自增）后：新 turn 取新快照，旧 turn 数值不变。"""
+    """After a template revision (PUT, version auto-increments): a new turn takes the new snapshot, an old turn's value is unchanged."""
     async with running_podium(podium_config) as pod:
         await create_template(pod, TEMPLATE)
         install_runner(pod, {"a": "A", "b": "B"})
@@ -192,7 +193,7 @@ async def test_steps_total_follows_snapshot_after_template_revise(podium_config,
         assert status == 202
         first_turn = first["turn_id"]
         await wait_turn_terminal(pod.store, first_turn)
-        # 改版：加一个步骤 c，version 自增
+        # revision: add a step c, version auto-increments
         revised = {
             **TEMPLATE,
             "steps": {
@@ -221,7 +222,7 @@ async def test_steps_total_follows_snapshot_after_template_revise(podium_config,
         assert status == 202
         second_turn = second["turn_id"]
         await wait_turn_terminal(pod.store, second_turn)
-        # 旧 turn 仍是改版前的快照（2 步）；新 turn 是新快照（3 步）
+        # the old turn still holds the pre-revision snapshot (2 steps); the new turn has the new snapshot (3 steps)
         status, first_detail = await http_json(
             "GET", f"{pod.base_url}/api/sessions/{session_id}/turns/{first_turn}"
         )
@@ -232,7 +233,7 @@ async def test_steps_total_follows_snapshot_after_template_revise(podium_config,
         assert status == 200 and second_detail["steps_total"] == 3
 
 
-# ---- n 口径：kind='step' 按 step_id 去重（formatter 与多次迭代不计） ----
+# ---- the n semantics: kind='step' deduplicated by step_id (formatter and multiple iterations do not count) ----
 
 LOOP_TEMPLATE = {
     "name": "review-loop",
@@ -261,22 +262,22 @@ LOOP_TEMPLATE = {
 
 @pytest.mark.asyncio
 async def test_step_progress_n_dedup_step_jobs(podium_config, tmp_path) -> None:
-    """n 口径：review 迭代两轮 + formatter + manual——去重后 n=2（m=2）。
+    """The n semantics: review iterates twice + formatter + manual — deduplicated n=2 (m=2).
 
-    formatter job 不算独立步骤；同一步骤多次迭代只计 1。
+    A formatter job is not an independent step; multiple iterations of the same step count once.
     """
     async with running_podium(podium_config) as pod:
         await create_template(pod, LOOP_TEMPLATE)
         scripted = FormatAwareRunner(
-            pod.turn_manager._runner,  # noqa: SLF001 - 测试布线
+            pod.turn_manager._runner,  # noqa: SLF001 - test wiring
             {
                 "review": "初稿\nVERDICT: 需修改",
                 "review__formatter": '```json\n"需修改"\n```',
                 "manual": "人工报告",
             },
         )
-        pod.turn_manager._runner = scripted  # noqa: SLF001 - 测试布线
-        pod.turn_manager._engine._runner = scripted  # noqa: SLF001 - 测试布线
+        pod.turn_manager._runner = scripted  # noqa: SLF001 - test wiring
+        pod.turn_manager._engine._runner = scripted  # noqa: SLF001 - test wiring
         session_id = await make_session(pod.store, default_provider="fake")
         status, body = await http_json(
             "POST",
@@ -296,8 +297,8 @@ async def test_step_progress_n_dedup_step_jobs(podium_config, tmp_path) -> None:
         )
         assert status == 200
         jobs = detail["jobs"]
-        # 数据形态：review 迭代两轮（同 step_id 两个 kind='step' job），
-        # 每轮各有一个 formatter job（step_id 也是 review）
+        # data shape: review iterates twice (two kind='step' jobs with the same step_id),
+        # each round has one formatter job (whose step_id is also review)
         step_jobs = [j for j in jobs if j["kind"] == "step"]
         assert sorted((j["step_id"], j["iteration"]) for j in step_jobs) == [
             ("manual", 1),
@@ -306,6 +307,6 @@ async def test_step_progress_n_dedup_step_jobs(podium_config, tmp_path) -> None:
         ]
         formatter_jobs = [j for j in jobs if j["kind"] == "formatter"]
         assert len(formatter_jobs) == 2
-        # m = 快照 steps 总数；n = kind='step' 按 step_id 去重
+        # m = the total snapshot step count; n = kind='step' deduplicated by step_id
         assert detail["steps_total"] == 2
         assert executed_step_count(jobs) == 2

@@ -1,14 +1,15 @@
-"""历史归一化接线测试（设计文档 §7.2 / §10 S3）：WS 事件流 → 聚合落库 → 历史接口。
+"""History normalization wiring tests (design doc §7.2 / §10 S3): WS event stream -> aggregation persistence -> history endpoints.
 
-链路：/ws/baton 喂真实事件流（含 message_chunk / message_end / tool_call /
-turn_finished）→ 聚合器闭合落库 → messages / tool_calls 接口逐字断言。
+Chain: feed a real event stream over /ws/baton (including message_chunk / message_end / tool_call /
+turn_finished) -> the aggregator closes and persists -> the messages / tool_calls endpoints are asserted
+verbatim.
 
-覆盖：
-- 用户示例逐字（"现在"+"时间"+"是"+"2026-10-16" → text == "现在时间是2026-10-16"，
-  started_at / ended_at 正确），user prompt 在首位；
-- user 回显：origin=podium 与 origin=agent 的 user 消息并存（P5）；
-- tool_call 快照经事件覆盖写（?include=raw 开关联动 S2 接口）；
-- 进程退出兜底冲刷：未闭合消息 ended_at = null。
+Covers:
+- the user example verbatim ("现在"+"时间"+"是"+"2026-10-16" -> text == "现在时间是2026-10-16",
+  started_at / ended_at correct), the user prompt in the first position;
+- user echo: user messages with origin=podium and origin=agent coexist (P5);
+- tool_call snapshots overwritten by events (?include=raw switch interlocked with the S2 endpoint);
+- exit fallback flush: an unclosed message has ended_at = null.
 """
 
 import asyncio
@@ -51,7 +52,7 @@ def chunk_event(event_id: str, message_id: str, role: str, text: str, ms: int) -
 
 
 async def open_ws_and_attach(pod, session_id: str, ctx):
-    """以令牌连 /ws/baton 并完成 attach，返回 (ws, client_session)。"""
+    """Connect to /ws/baton with the token and complete attach; returns (ws, client_session)."""
     session = aiohttp.ClientSession()
     ws = await session.ws_connect(
         f"ws://127.0.0.1:{pod.port}/ws/baton",
@@ -83,11 +84,11 @@ async def close_ws(ws_session) -> None:
 
 
 async def feed_user_example(pod, session_id: str, ctx):
-    """喂用户示例流：session_started → 四分片 → 回显 user → message_end →
-    turn_finished（SSE 式分片 + role 切换 + 显式闭合全触发）。"""
+    """Feed the user-example stream: session_started -> four chunks -> user echo -> message_end ->
+    turn_finished (SSE-style chunking + role switching + explicit closing all fire)."""
     ws_session = await open_ws_and_attach(pod, session_id, ctx)
     ws = ws_session[0]
-    # attach_ack 之后 server 会在 session_started 时下发 prompt；先吞掉 prompt 帧
+    # after attach_ack the server sends down the prompt at session_started; swallow the prompt frame first
     await send_event(
         ws,
         {
@@ -103,12 +104,12 @@ async def feed_user_example(pod, session_id: str, ctx):
     )
     prompt = await asyncio.wait_for(ws.receive(), timeout=5)
     assert json.loads(prompt.data)["cmd"] == "prompt"
-    # 用户示例：四个分片（SSE 式）
+    # the user example: four chunks (SSE style)
     for i, text in enumerate(("现在", "时间", "是", "2026-10-16")):
         await send_event(ws, chunk_event(f"ev_c{i}", "m1", "assistant", text, ms=2000 + i * 100))
-    # user 回显（baton 合成新 message_id 上报）：role=user、origin=agent
+    # user echo (baton synthesizes a new message_id when reporting): role=user, origin=agent
     await send_event(ws, chunk_event("ev_echo", "m_echo", "user", "现在时间是什么", ms=2500))
-    # 显式闭合回显行
+    # close the echo row explicitly
     await send_event(
         ws,
         {
@@ -122,7 +123,7 @@ async def feed_user_example(pod, session_id: str, ctx):
             "data": {},
         },
     )
-    # tool_call 快照
+    # tool_call snapshot
     await send_event(
         ws,
         {
@@ -148,7 +149,7 @@ async def feed_user_example(pod, session_id: str, ctx):
             },
         },
     )
-    # turn_finished：冲刷 m1（ended_at = 其 ts）
+    # turn_finished: flushes m1 (ended_at = its ts)
     await send_event(
         ws,
         {
@@ -167,8 +168,8 @@ async def feed_user_example(pod, session_id: str, ctx):
 
 @pytest.mark.asyncio
 async def test_history_user_example_verbatim(podium_config) -> None:
-    """用户示例逐字：GET messages 返回拼接完整字符串 + 开始/结束时间；
-    user prompt 在首位；user 回显并存；tool_call 快照与 raw 开关。"""
+    """The user example verbatim: GET messages returns the concatenated full string + start/end times;
+    the user prompt in the first position; user echo coexists; tool_call snapshots and the raw switch."""
     async with running_podium(podium_config) as pod:
         session_id = await make_session(pod.store, default_workdir=WORKDIR, default_provider="fake")
         ctx = await pod.turn_manager.open_turn(
@@ -187,13 +188,13 @@ async def test_history_user_example_verbatim(podium_config) -> None:
                 body = await resp.json()
             items = body["items"]
             assert body["total"] == 3
-            # user prompt 在首位（origin=podium，发布时同步落库）
+            # the user prompt in the first position (origin=podium, persisted synchronously at publish time)
             assert items[0]["role"] == "user"
             assert items[0]["origin"] == "podium"
             assert items[0]["text"] == "现在时间是什么"
             assert items[0]["synthetic_message_id"] is False
             assert items[0]["content"] == [{"type": "text", "text": "现在时间是什么"}]
-            # agent 聚合行：用户示例逐字断言
+            # agent aggregation row: the user example asserted verbatim
             assistant = items[1]
             assert assistant["message_id"] == "m1"
             assert assistant["role"] == "assistant"
@@ -201,16 +202,16 @@ async def test_history_user_example_verbatim(podium_config) -> None:
             assert assistant["text"] == "现在时间是2026-10-16"
             assert assistant["content"] == [{"type": "text", "text": "现在时间是2026-10-16"}]
             assert assistant["started_at"] == ts(2000)
-            # 闭合触发者 = 回显 user chunk（键切换），ended_at = 其 ts（§7.2）
+            # the closing trigger is the echo user chunk (key switch), ended_at = its ts (§7.2)
             assert assistant["ended_at"] == ts(2500)
-            # user 回显并存（P5：不做删除去重，origin 区分）
+            # user echo coexists (P5: no delete-dedup, origin distinguishes)
             echo = items[2]
             assert echo["role"] == "user"
             assert echo["origin"] == "agent"
             assert echo["message_id"] == "m_echo"
             assert echo["text"] == "现在时间是什么"
-            assert echo["ended_at"] == ts(2600)  # message_end 闭合
-            # 工具调用快照 + raw 开关
+            assert echo["ended_at"] == ts(2600)  # closed by message_end
+            # tool_call snapshot + raw switch
             async with session.get(
                 f"{pod.base_url}/api/sessions/{session_id}/turns/{turn_id}/tool_calls"
             ) as resp:
@@ -229,7 +230,7 @@ async def test_history_user_example_verbatim(podium_config) -> None:
 
 @pytest.mark.asyncio
 async def test_history_messages_paging(podium_config) -> None:
-    """messages 接口分页（clara S2 提示）：limit / offset + total。"""
+    """messages endpoint pagination (clara S2 hint): limit / offset + total."""
     async with running_podium(podium_config) as pod:
         session_id = await make_session(pod.store, default_workdir=WORKDIR)
         ctx = await pod.turn_manager.open_turn(
@@ -239,7 +240,7 @@ async def test_history_messages_paging(podium_config) -> None:
             prompt_blocks=[{"type": "text", "text": "hi"}],
         )
         turn_id = ctx.turn_id
-        # 造 3 条消息（user 已有 1 条 + 2 条 agent）
+        # create 3 messages (1 existing user + 2 agent)
         for i in range(2):
             await pod.store.insert_message(
                 turn_id=turn_id,
@@ -270,7 +271,7 @@ async def test_history_messages_paging(podium_config) -> None:
 
 @pytest.mark.asyncio
 async def test_history_flush_on_process_exit(podium_config) -> None:
-    """进程退出兜底冲刷：未闭合消息落库且 ended_at = null，消息不丢。"""
+    """Exit fallback flush: an unclosed message is persisted with ended_at = null, no message lost."""
     os.environ["FAKE_SLEEP"] = "3"
     config = replace(podium_config, baton_exec=str(FAKE_BATON))
     try:
@@ -287,13 +288,13 @@ async def test_history_flush_on_process_exit(podium_config) -> None:
             turn_id = ctx.turn_id
             ws_session = await open_ws_and_attach(pod, session_id, ctx)
             ws = ws_session[0]
-            # 只喂 chunk，不喂 session_started / turn_finished；
-            # 随后 fake baton 进程退出（sleep 3s）触发兜底冲刷
+            # only feed a chunk, no session_started / turn_finished;
+            # then the fake baton process exits (sleep 3s), triggering the fallback flush
             await send_event(ws, chunk_event("ev_c0", "m_lost", "assistant", "写到一半", ms=1500))
             await asyncio.wait_for(ctx.task, timeout=20)
             await close_ws(ws_session)
             row = await wait_turn_terminal(pod.store, turn_id)
-            assert row["status"] == "incomplete"  # exit 0 无 turn_finished
+            assert row["status"] == "incomplete"  # exit 0 without turn_finished
             async with (
                 aiohttp.ClientSession() as session,
                 session.get(
@@ -302,9 +303,9 @@ async def test_history_flush_on_process_exit(podium_config) -> None:
             ):
                 items = (await resp.json())["items"]
             texts = [item["text"] for item in items if item["origin"] == "agent"]
-            assert texts == ["写到一半"]  # 兜底冲刷：消息不丢
+            assert texts == ["写到一半"]  # fallback flush: no message lost
             lost = next(item for item in items if item["origin"] == "agent")
-            assert lost["ended_at"] is None  # 未闭合
+            assert lost["ended_at"] is None  # unclosed
             assert lost["started_at"] == ts(1500)
     finally:
         os.environ.pop("FAKE_SLEEP", None)

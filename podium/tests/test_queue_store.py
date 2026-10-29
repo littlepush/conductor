@@ -1,8 +1,8 @@
-"""排队任务存储层测试（设计文档 §4.2 / §8.1 Q1）。
+"""Queued-task storage-layer tests (design doc §4.2 / §8.1 Q1).
 
-覆盖：插入 / FIFO 排序（含同毫秒多行的 rowid 稳定序）/ 计数 / 删除 /
-队首读取；级联删除清掉排队行；序列化（queued_task_to_api）的 prompt 块
-与模板快照标识。
+Covers: insert / FIFO ordering (rowid-stable order for multiple rows with the same millisecond) / count /
+delete / head read; cascade delete clears the queued rows; the serialization (queued_task_to_api) prompt
+blocks and template snapshot marker.
 """
 
 from __future__ import annotations
@@ -19,7 +19,7 @@ from podium.store import Store
 
 @pytest.mark.asyncio
 async def test_queued_task_crud_and_fifo(tmp_path: Path) -> None:
-    """插入 / FIFO 列表 / 计数 / 删除 / 队首读取。"""
+    """Insert / FIFO list / count / delete / head read."""
     db = Database(tmp_path / "t.db")
     await db.connect()
     await db.init_schema()
@@ -27,12 +27,12 @@ async def test_queued_task_crud_and_fifo(tmp_path: Path) -> None:
     session_id = new_session_id()
     await store.insert_session(session_id=session_id, created_at="t0")
 
-    # 空队列：列表空、计数 0、队首 None
+    # empty queue: empty list, count 0, head None
     assert await store.list_queued_tasks(session_id) == []
     assert await store.count_queued_tasks(session_id) == 0
     assert await store.get_head_queued_task(session_id) is None
 
-    # 依次入队三条（created_at 全部相同——同毫秒多条入队走 rowid 稳定序）
+    # enqueue three in order (all created_at identical — multiple enqueues in the same millisecond use rowid-stable order)
     for text in ("任务B", "任务C", "任务D"):
         await store.insert_queued_task(
             queue_id=new_queue_id(),
@@ -49,16 +49,16 @@ async def test_queued_task_crud_and_fifo(tmp_path: Path) -> None:
     ]
     assert await store.count_queued_tasks(session_id) == 3
 
-    # 队首 = 最早入队的一条
+    # head = the earliest enqueued row
     head = await store.get_head_queued_task(session_id)
     assert head is not None
     assert head["queue_id"] == rows[0]["queue_id"]
 
-    # 单行读取 + 删除队首后次序前移
+    # single-row read + order shifts forward after deleting the head
     got = await store.get_queued_task(rows[0]["queue_id"])
     assert got is not None and got["queue_id"] == rows[0]["queue_id"]
     assert await store.delete_queued_task(rows[0]["queue_id"]) is True
-    assert await store.delete_queued_task(rows[0]["queue_id"]) is False  # 再删落空
+    assert await store.delete_queued_task(rows[0]["queue_id"]) is False  # deleting again misses
     assert await store.count_queued_tasks(session_id) == 2
     head = await store.get_head_queued_task(session_id)
     assert head is not None
@@ -68,14 +68,14 @@ async def test_queued_task_crud_and_fifo(tmp_path: Path) -> None:
 
 @pytest.mark.asyncio
 async def test_queued_task_fifo_orders_by_created_at_first(tmp_path: Path) -> None:
-    """created_at 更早的行排在前面（rowid 只作同毫秒内的次序依据）。"""
+    """A row with an earlier created_at sorts first (rowid is only the order basis within the same millisecond)."""
     db = Database(tmp_path / "t.db")
     await db.connect()
     await db.init_schema()
     store = Store(db.connection)
     session_id = new_session_id()
     await store.insert_session(session_id=session_id, created_at="t0")
-    # 后插入但 created_at 更早的行应排在前
+    # a row inserted later but with an earlier created_at should sort first
     await store.insert_queued_task(
         queue_id="qu_late",
         session_id=session_id,
@@ -97,7 +97,7 @@ async def test_queued_task_fifo_orders_by_created_at_first(tmp_path: Path) -> No
 
 @pytest.mark.asyncio
 async def test_queued_task_session_isolation(tmp_path: Path) -> None:
-    """一个会话可持有多条排队行；不同会话互不可见。"""
+    """One session can hold multiple queued rows; different sessions do not see each other."""
     db = Database(tmp_path / "t.db")
     await db.connect()
     await db.init_schema()
@@ -137,7 +137,7 @@ async def test_queued_task_session_isolation(tmp_path: Path) -> None:
 
 @pytest.mark.asyncio
 async def test_delete_session_cascade_clears_queued_tasks(tmp_path: Path) -> None:
-    """级联删除会话清掉该会话的排队行。"""
+    """Cascading a session delete clears that session's queued rows."""
     db = Database(tmp_path / "t.db")
     await db.connect()
     await db.init_schema()
@@ -162,12 +162,12 @@ async def test_delete_session_cascade_clears_queued_tasks(tmp_path: Path) -> Non
     )
     await store.delete_session_cascade(session_id)
     assert await store.count_queued_tasks(session_id) == 0
-    assert await store.count_queued_tasks(other_id) == 1  # 别的会话不受影响
+    assert await store.count_queued_tasks(other_id) == 1  # the other session is unaffected
     await db.close()
 
 
 def test_queued_task_to_api() -> None:
-    """序列化：prompt 块解析为数组；模板只给快照标识；简单任务为 null。"""
+    """Serialization: prompt blocks parsed as an array; the template gives only a snapshot marker; a simple task is null."""
     orchestration_row = {
         "queue_id": "qu_1",
         "session_id": "cs_1",

@@ -1,10 +1,10 @@
-"""等待类型（wait_kind）的两类等待与恢复规则（WBS P3；设计文档 §4.4）。
+"""The two wait kinds (wait_kind) and their recovery rules (WBS P3; design doc §4.4).
 
-覆盖：
-- 重启恢复按 wait_kind 分流——declared 保持等待（没有进程，可跨重启保持）、
-  agent_question 置 incomplete（有进程，重启必然死亡）；
-- 序列化层的解析映射——库里的 waiting_request_json 对外是 waiting_request
-  对象（问题原文与选项）。
+Covers:
+- restart recovery splits by wait_kind — declared stays waiting (there is no process, so it can
+  survive a restart), agent_question becomes incomplete (there is a process, which necessarily dies on restart);
+- the parsing mapping at the serialization layer — waiting_request_json in the database is exposed
+  externally as the waiting_request object (question text and options).
 """
 
 from __future__ import annotations
@@ -24,7 +24,7 @@ from podium.serializers import job_to_api
 
 
 async def _insert_waiting_job(store, session_id: str, wait_kind: str) -> tuple[str, str]:
-    """造一条等待中的 job（及其 turn），返回 (turn_id, job_id)。"""
+    """Create a waiting job (and its turn); returns (turn_id, job_id)."""
     turn_id = new_turn_id()
     job_id = new_job_id()
     now = now_ts()
@@ -69,8 +69,8 @@ async def _insert_waiting_job(store, session_id: str, wait_kind: str) -> tuple[s
 
 @pytest.mark.asyncio
 async def test_restart_recovery_splits_by_wait_kind(podium_config) -> None:
-    """重启恢复按 wait_kind 分流：declared 保持等待；agent_question 置
-    incomplete（有进程，重启必然死亡）。"""
+    """Restart recovery splits by wait_kind: declared stays waiting; agent_question becomes
+    incomplete (there is a process, which necessarily dies on restart)."""
     async with running_podium(podium_config) as pod:
         store = pod.store
         session_id = await make_session(store)
@@ -80,15 +80,15 @@ async def test_restart_recovery_splits_by_wait_kind(podium_config) -> None:
         question_turn, question_job = await _insert_waiting_job(
             store, session_id, WAIT_KIND_AGENT_QUESTION
         )
-        # 启动恢复（与真实启动走同一条路径）
+        # startup recovery (same code path as a real startup)
         await pod.turn_manager.recover_on_startup()
-        # declared：等待保持，turn 继续 running（人工仍可提交）
+        # declared: the wait is kept and the turn stays running (a human can still submit)
         declared_job_row = await store.get_job(declared_job)
         assert declared_job_row["status"] == "waiting_human"
         assert declared_job_row["wait_kind"] == WAIT_KIND_DECLARED
         declared_turn_row = await store.get_turn(declared_turn)
         assert declared_turn_row["status"] == "running"
-        # agent_question：置 incomplete，等待信息清空
+        # agent_question: becomes incomplete and the waiting info is cleared
         question_job_row = await store.get_job(question_job)
         assert question_job_row["status"] == "incomplete"
         assert question_job_row["error_code"] == "server_restarted"
@@ -100,7 +100,7 @@ async def test_restart_recovery_splits_by_wait_kind(podium_config) -> None:
 
 @pytest.mark.asyncio
 async def test_legacy_waiting_job_without_wait_kind_keeps_waiting(podium_config) -> None:
-    """老数据没有 wait_kind（NULL）的等待：按 declared 处理，保持等待。"""
+    """A legacy waiting job without wait_kind (NULL) is treated as declared and keeps waiting."""
     async with running_podium(podium_config) as pod:
         store = pod.store
         session_id = await make_session(store)
@@ -115,15 +115,15 @@ async def test_legacy_waiting_job_without_wait_kind_keeps_waiting(podium_config)
 
 @pytest.mark.asyncio
 async def test_job_to_api_maps_waiting_request(podium_config) -> None:
-    """序列化层的解析映射：库里的 waiting_request_json 对外是
-    waiting_request 对象（kind / title / description / options）。"""
+    """The parsing mapping at the serialization layer: waiting_request_json in the database is exposed
+    externally as the waiting_request object (kind / title / description / options)."""
     async with running_podium(podium_config) as pod:
         store = pod.store
         session_id = await make_session(store)
         _, job_id = await _insert_waiting_job(store, session_id, WAIT_KIND_AGENT_QUESTION)
         row = await store.get_job(job_id)
         api = job_to_api(row)
-        # 对外是对象，不是 JSON 文本；内部用的 request_id 不对外呈现
+        # externally an object, not a JSON text; the internal request_id is not exposed
         assert api["waiting_request"] == {
             "kind": "question",
             "title": "请确认数据库类型",

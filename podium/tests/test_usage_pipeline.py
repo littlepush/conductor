@@ -1,13 +1,15 @@
-"""usage 管道验证（W7 / T8）：turn_finished.usage 新键（input_tokens /
-output_tokens / used / size / cost）在既有聚合管道里的键级累加正确性。
+"""Usage pipeline verification (W7 / T8): key-level accumulation correctness of the turn_finished.usage
+new keys (input_tokens / output_tokens / used / size / cost) in the existing aggregation pipeline.
 
-管道本身无改动（T7 baton 侧只加键），本文件补验证：
+The pipeline itself is unchanged (T7 only adds keys on the baton side); this file adds verification:
 
-- job 行键级累加：同一 job 连续两次 turn_finished（格式修复重跑的形态——
-  重跑不新增 job 行，每次执行各上报一次 usage），第二次的数值键并入
-  第一次的既有值，第二次没有的键保留第一次的值；
-- TURN 面板数据就绪：简单 turn 一次 turn_finished 后，turn 详情与 job
-  详情的 usage 直接带新键（无数据时前端隐藏，服务端如实给 null）。
+- key-level accumulation on the job row: two consecutive turn_finished events for the same job (the
+  format-fix rerun shape — a rerun does not add a job row and each execution reports usage once); the
+  second event's numeric keys merge into the first event's existing values, and keys absent from the
+  second event keep the first event's values;
+- TURN panel data readiness: after a single turn_finished on a simple turn, the turn detail and the job
+  detail expose usage with the new keys directly (the server returns null when there is no data, and
+  the frontend hides the rows).
 """
 
 from __future__ import annotations
@@ -38,11 +40,11 @@ async def send_turn_finished(ws, session_id: str, event_id: str, usage: dict | N
 
 @pytest.mark.asyncio
 async def test_turn_finished_usage_merges_key_level_into_job_row(podium_config) -> None:
-    """同一 job 两次 turn_finished（重跑形态）：job.usage 键级累加。
+    """Two turn_finished events for the same job (the rerun shape): job.usage accumulates key by key.
 
-    首轮 {input 100, output 40, used 1000, size 2000, cost 0.05}，
-    次轮 {input 60, output 30, used 500, size 800}（无 cost 键）——
-    期望 {input 160, output 70, used 1500, size 2800, cost 0.05}。
+    First round {input 100, output 40, used 1000, size 2000, cost 0.05},
+    second round {input 60, output 30, used 500, size 800} (no cost key) —
+    expected {input 160, output 70, used 1500, size 2800, cost 0.05}.
     """
     async with running_podium(podium_config) as pod:
         session_id = await make_session(pod.store)
@@ -73,7 +75,7 @@ async def test_turn_finished_usage_merges_key_level_into_job_row(podium_config) 
                 "size": 2000,
                 "cost": 0.05,
             }
-            # 重跑（同 job 行）再报一次：数值键并入既有值，缺的键保留
+            # rerun (same job row) reports once more: numeric keys merge into the existing values, missing keys are kept
             await send_turn_finished(
                 ws,
                 session_id,
@@ -95,10 +97,10 @@ async def test_turn_finished_usage_merges_key_level_into_job_row(podium_config) 
 
 @pytest.mark.asyncio
 async def test_simple_turn_usage_exposed_with_new_keys(podium_config) -> None:
-    """简单 turn 的 turn_finished.usage 带新键：turn 详情 / job 详情如实暴露。
+    """A simple turn's turn_finished.usage carries the new keys: turn detail / job detail expose them as-is.
 
-    TURN 面板的 tokens in / out 直接读 turn.usage——本用例保证键级数据就绪；
-    usage 为 null 时两个详情字段如实为 null（前端据此隐藏两行）。
+    The TURN panel's tokens in / out read turn.usage directly — this case guarantees the key-level data is
+    ready; when usage is null both detail fields are null as-is (the frontend hides the two rows based on that).
     """
     async with running_podium(podium_config) as pod:
         session_id = await make_session(pod.store)
@@ -123,7 +125,7 @@ async def test_simple_turn_usage_exposed_with_new_keys(podium_config) -> None:
             ) as resp:
                 assert resp.status == 200
                 detail = await resp.json()
-            # turn.usage 带新键（简单 turn = turn_finished 上报值）
+            # turn.usage carries the new keys (a simple turn = the turn_finished reported value)
             assert detail["usage"] == {"input_tokens": 1234, "output_tokens": 567}
             async with session.get(
                 f"{pod.base_url}/api/sessions/{session_id}/turns/{ctx.turn_id}/jobs"
@@ -135,7 +137,7 @@ async def test_simple_turn_usage_exposed_with_new_keys(podium_config) -> None:
 
 @pytest.mark.asyncio
 async def test_turn_and_job_usage_null_without_usage(podium_config) -> None:
-    """agent 未上报 usage（事件无 usage 键）：turn / job 的 usage 如实为 null。"""
+    """When the agent reports no usage (the event has no usage key), the turn / job usage stays null as-is."""
     async with running_podium(podium_config) as pod:
         session_id = await make_session(pod.store)
         ctx = await open_active_turn(pod, session_id)

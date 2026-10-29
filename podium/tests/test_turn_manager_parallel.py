@@ -1,8 +1,8 @@
-"""T3 管理层多在途单测（§4.3.3 / §8.4 项 3 / 4 / 12 的管理层部分）。
+"""T3 management-layer multi-in-flight unit tests (§4.3.3 / §8.4 items 3 / 4 / 12, the management-layer part).
 
-覆盖：_active 多值化（会话 → 上下文集合；adopt 追加 / release 移除 / 空闲
-清理）、attach 按令牌归属（resolve_token）、取消多播（全部上下文下发命令
-或终止进程）、人工等待器按 job 存放（两个分支各自等待、各自应答）。
+Covers: multi-value _active (session -> set of contexts; adopt appends / release removes / idle cleanup),
+attach attribution by token (resolve_token), cancel multicast (command frames to all contexts or process
+termination), human waiters stored per job (each branch waits and answers independently).
 """
 
 from __future__ import annotations
@@ -54,7 +54,7 @@ def make_ctx(
 
 
 class _FakeConnection:
-    """桩连接：记录下发的命令帧。"""
+    """Stub connection: records the command frames sent down."""
 
     def __init__(self) -> None:
         self.sent: list[dict] = []
@@ -64,7 +64,7 @@ class _FakeConnection:
 
 
 class _FakeProcess:
-    """桩进程：terminate 标记被杀。"""
+    """Stub process: terminate marks it killed."""
 
     def __init__(self) -> None:
         self.returncode: int | None = None
@@ -76,8 +76,8 @@ class _FakeProcess:
 
 @pytest.mark.asyncio
 async def test_active_map_multivalue_adopt_release(env) -> None:
-    """_active 多值化：同会话多个在途上下文并存（占位 + 并行分支），
-    adopt 追加、release 移除、全部释放后锁字典清理。"""
+    """Multi-value _active: multiple in-flight contexts of the same session coexist (placeholder + parallel
+    branches); adopt appends, release removes, and the lock dict is cleaned up once all are released."""
     store, manager = env
     handle = OrchestrationHandle()
     placeholder = make_ctx("tn_1", None, handle)
@@ -90,7 +90,7 @@ async def test_active_map_multivalue_adopt_release(env) -> None:
     assert manager.active_count == 3
     assert manager.active_turn_by_id("tn_1") is not None
     assert manager.job_context("tn_1", "job_b") is branch_b
-    # 逐个释放：互不覆盖（T3 前的单值映射会在这里丢上下文）
+    # release one by one: no overwriting (the pre-T3 single-value mapping would lose contexts here)
     manager.release_job_context(branch_a)
     assert manager.job_context("tn_1", "job_a") is None
     assert manager.job_context("tn_1", "job_b") is branch_b
@@ -98,12 +98,12 @@ async def test_active_map_multivalue_adopt_release(env) -> None:
     manager.release_job_context(placeholder)
     assert manager.active_contexts("cs_m") == []
     assert manager.active_count == 0
-    assert "cs_m" not in manager._locks  # noqa: SLF001 - 空闲清理
+    assert "cs_m" not in manager._locks  # noqa: SLF001 - idle cleanup
 
 
 @pytest.mark.asyncio
 async def test_resolve_token_per_branch(env) -> None:
-    """attach 按令牌归属：两个同 provider 分支各持令牌，互不覆盖。"""
+    """attach attributes by token: two branches of the same provider each hold a token, no overwriting."""
     _store, manager = env
     handle = OrchestrationHandle()
     branch_a = make_ctx("tn_1", "job_a", handle)
@@ -116,9 +116,9 @@ async def test_resolve_token_per_branch(env) -> None:
 
 @pytest.mark.asyncio
 async def test_cancel_multicasts_to_all_contexts(env) -> None:
-    """取消多播：置位编排句柄标记 + 全部在途上下文逐个下发命令 / 终止进程；
-    返回手段取最高优先级（任一上下文走了命令通道即报 "command"，与遍历
-    顺序无关）。"""
+    """Cancel multicast: sets the orchestration-handle flag + sends command frames to every in-flight context
+    one by one / terminates processes; the returned means takes the highest priority (once any context used
+    the command channel it reports "command", regardless of traversal order)."""
     _store, manager = env
     handle = OrchestrationHandle()
     branch_a = make_ctx("tn_1", "job_a", handle)
@@ -129,14 +129,14 @@ async def test_cancel_multicasts_to_all_contexts(env) -> None:
     manager.adopt_job_context(branch_b)
     via = await manager.cancel(branch_a)
     assert handle.user_cancel_requested is True
-    assert via == "command"  # 有连接的分支走命令路径（优先级最高）
+    assert via == "command"  # the branch with a connection takes the command path (highest priority)
     assert branch_a.connection.sent[0]["cmd"] == "cancel_turn"
-    assert branch_b.process.killed is True  # 无连接分支 SIGTERM 兜底
+    assert branch_b.process.killed is True  # the branch without a connection falls back to SIGTERM
 
 
 @pytest.mark.asyncio
 async def test_cancel_via_sigterm_when_no_connection(env) -> None:
-    """全部上下文均无活动连接：多播 SIGTERM 兜底，返回 "sigterm"。"""
+    """No context has an active connection: multicast SIGTERM fallback, returns "sigterm"."""
     _store, manager = env
     handle = OrchestrationHandle()
     branch_a = make_ctx("tn_1", "job_a", handle)
@@ -152,10 +152,10 @@ async def test_cancel_via_sigterm_when_no_connection(env) -> None:
 
 @pytest.mark.asyncio
 async def test_human_waiters_keyed_by_job(env) -> None:
-    """人工等待器按 job 存放：两个分支同时等待，各自提交各自唤醒，
-    互不串扰；取消 / 放弃按 turn 多播。"""
+    """Human waiters stored per job: two branches wait at the same time, each submission wakes only its own,
+    no cross-talk; cancel / give-up multicasts by turn."""
     store, manager = env
-    _engine = manager._engine  # noqa: SLF001 - 等待器登记在引擎上
+    _engine = manager._engine  # noqa: SLF001 - the waiters are registered on the engine
     engine = _engine
     loop = asyncio.get_running_loop()
     fut_a: asyncio.Future = loop.create_future()
@@ -163,11 +163,11 @@ async def test_human_waiters_keyed_by_job(env) -> None:
     engine._human_waiters["job_a"] = ("tn_1", fut_a)  # noqa: SLF001
     engine._human_waiters["job_b"] = ("tn_1", fut_b)  # noqa: SLF001
     assert engine.has_human_waiter("tn_1")
-    # 精确提交：只唤醒对应 job 的等待器
+    # exact submission: wakes only the waiter of the matching job
     assert engine.resolve_human_input("tn_1", {"text": "给 a"}, job_id="job_a")
     assert fut_a.result() == {"text": "给 a"}
     assert not fut_b.done()
-    # 放弃等待按 turn 多播（取消 / 关停路径）
+    # give-up multicasts by turn (cancel / shutdown path)
     engine.abandon_human_waiters("tn_1")
     assert fut_b.result() is None
     assert not engine.has_human_waiter("tn_1")

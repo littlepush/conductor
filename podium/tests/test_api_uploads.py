@@ -1,9 +1,9 @@
-"""W11 上传接口 API 层测试（POST /api/uploads 与级联删除、暂存清理）。
+"""W11 upload endpoint API-layer tests (POST /api/uploads, cascade delete, staging cleanup).
 
-覆盖（计划 §9 T12）：多文件上传（201 形态 / 保存位置）、重名加后缀、
-文件名去路径、超 50 MiB 拒绝（400 且清理半成品）、空请求与非 multipart
-拒绝、鉴权同对外 API、DELETE 会话级联删除上传目录、启动时清理过期暂存
-条目（构造过期目录断言）。
+Covers (plan §9 T12): multi-file upload (201 shape / storage location), duplicate-name suffixing,
+path stripping from file names, over-50 MiB rejection (400 and half-products cleaned), empty request and
+non-multipart rejection, same auth as the external API, DELETE session cascade-removes the upload directory,
+expired staging entries cleaned at startup (an expired directory is constructed and asserted).
 """
 
 from __future__ import annotations
@@ -23,7 +23,7 @@ API = "http://127.0.0.1:{port}/api/uploads"
 
 
 async def raw_upload(port: int, content_type: str, body: bytes) -> tuple[int, str]:
-    """不走 HTTP 客户端，直接发原始字节（构造客户端不肯发的畸形请求）。"""
+    """Send raw bytes without an HTTP client (to construct malformed requests a client would refuse to send)."""
     reader, writer = await asyncio.open_connection("127.0.0.1", port)
     head = (
         f"POST /api/uploads HTTP/1.1\r\nHost: 127.0.0.1\r\n"
@@ -39,7 +39,7 @@ async def raw_upload(port: int, content_type: str, body: bytes) -> tuple[int, st
 
 
 def form(*fields: tuple[str, bytes, str]) -> aiohttp.FormData:
-    """构造 multipart 请求体：[(字段名, 内容, 文件名)]。"""
+    """Build a multipart request body: [(field name, content, file name)]."""
     data = aiohttp.FormData()
     for name, content, filename in fields:
         data.add_field(name, content, filename=filename)
@@ -52,7 +52,7 @@ def staging_root(config) -> Path:
 
 @pytest.mark.asyncio
 async def test_upload_multiple_files(podium_config) -> None:
-    """一次传多个文件 → 201；items 带 name/size/uri，落在同一暂存条目里。"""
+    """Multiple files in one request -> 201; items carry name/size/uri and land in the same staging entry."""
     async with running_podium(podium_config) as pod, aiohttp.ClientSession() as session:
         data = form(("f1", b"hello", "notes.txt"), ("f2", "说明".encode(), "spec.pdf"))
         async with session.post(API.format(port=pod.port), data=data) as resp:
@@ -65,8 +65,8 @@ async def test_upload_multiple_files(podium_config) -> None:
             assert item["uri"].startswith("file://")
             assert "/uploads/staging/up_" in item["uri"]
             assert item["uri"].endswith(f"/{item['name']}")
-            assert Path(item["uri"].removeprefix("file://")).read_bytes()  # 文件真实写入
-        # 两个文件在同一个 upload_id 目录（同一次请求一个暂存条目）
+            assert Path(item["uri"].removeprefix("file://")).read_bytes()  # the file is actually written
+        # both files live in the same upload_id directory (one request = one staging entry)
         dirs = list(staging_root(podium_config).iterdir())
         assert len(dirs) == 1
         assert {p.name for p in dirs[0].iterdir()} == {"notes.txt", "spec.pdf"}
@@ -74,7 +74,7 @@ async def test_upload_multiple_files(podium_config) -> None:
 
 @pytest.mark.asyncio
 async def test_upload_duplicate_names_get_suffix(podium_config) -> None:
-    """同请求重名：第二个追加短随机后缀，两个文件都写入。"""
+    """Duplicate names in one request: the second gets a short random suffix and both files are written."""
     async with running_podium(podium_config) as pod, aiohttp.ClientSession() as session:
         data = form(("f", b"1", "notes.txt"), ("f", b"22", "notes.txt"))
         async with session.post(API.format(port=pod.port), data=data) as resp:
@@ -89,7 +89,7 @@ async def test_upload_duplicate_names_get_suffix(podium_config) -> None:
 
 @pytest.mark.asyncio
 async def test_upload_strips_path_from_filename(podium_config) -> None:
-    """文件名只保留最后一段（正斜杠 / 反斜杠都剥掉）。"""
+    """Only the last path segment is kept as the file name (both forward and back slashes stripped)."""
     async with running_podium(podium_config) as pod, aiohttp.ClientSession() as session:
         data = form(
             ("f", b"x", "../../evil.txt"),
@@ -103,7 +103,7 @@ async def test_upload_strips_path_from_filename(podium_config) -> None:
 
 @pytest.mark.asyncio
 async def test_upload_over_limit_rejected(podium_config) -> None:
-    """单文件超 50 MiB → 400 bad_request（消息指名文件），半成品目录被清理。"""
+    """A single file over 50 MiB -> 400 bad_request (the message names the file); the half-product directory is cleaned."""
     async with running_podium(podium_config) as pod, aiohttp.ClientSession() as session:
         data = form(("small", b"ok", "ok.txt"), ("big", b"x" * (50 * 1024 * 1024 + 1), "big.bin"))
         async with session.post(API.format(port=pod.port), data=data) as resp:
@@ -112,7 +112,7 @@ async def test_upload_over_limit_rejected(podium_config) -> None:
         assert body["error"]["code"] == "bad_request"
         assert "big.bin" in body["error"]["message"]
         assert "50 MiB" in body["error"]["message"]
-        # 整个请求被拒绝：暂存区不留任何半成品（含先写入的小文件）
+        # the whole request is rejected: no half-products remain in the staging area (including the small file written earlier)
         assert not staging_root(podium_config).exists() or not list(
             staging_root(podium_config).iterdir()
         )
@@ -120,7 +120,7 @@ async def test_upload_over_limit_rejected(podium_config) -> None:
 
 @pytest.mark.asyncio
 async def test_upload_empty_and_non_multipart_rejected(podium_config) -> None:
-    """无文件的 multipart 与 JSON 请求体 → 400。"""
+    """A multipart request without files and a JSON request body -> 400."""
     async with running_podium(podium_config) as pod, aiohttp.ClientSession() as session:
         async with session.post(API.format(port=pod.port), data=aiohttp.FormData()) as resp:
             assert resp.status == 400
@@ -130,7 +130,7 @@ async def test_upload_empty_and_non_multipart_rejected(podium_config) -> None:
 
 @pytest.mark.asyncio
 async def test_upload_requires_auth_when_configured(podium_config) -> None:
-    """鉴权同对外 API：配置 token 后无凭证 401，带 Bearer 放行。"""
+    """Auth matches the external API: with a token configured, no credentials answer 401 and a Bearer token passes."""
     config = replace(podium_config, api_token="tok-0123456789abcdef")
     async with running_podium(config) as pod, aiohttp.ClientSession() as session:
         data = form(("f", b"hello", "notes.txt"))
@@ -146,7 +146,7 @@ async def test_upload_requires_auth_when_configured(podium_config) -> None:
 
 @pytest.mark.asyncio
 async def test_delete_session_cascades_upload_dir(podium_config) -> None:
-    """DELETE /api/sessions/{sid} 级联移除 uploads/sessions/<sid>/。"""
+    """DELETE /api/sessions/{sid} cascade-removes uploads/sessions/<sid>/."""
     async with running_podium(podium_config) as pod, aiohttp.ClientSession() as session:
         sid = await make_session(pod.store)
         session_dir = Path(podium_config.home) / "uploads" / "sessions" / sid
@@ -155,7 +155,7 @@ async def test_delete_session_cascades_upload_dir(podium_config) -> None:
         async with session.delete(f"{pod.base_url}/api/sessions/{sid}") as resp:
             assert resp.status == 204
         assert not session_dir.exists()
-        # 目录不存在时删除也是 204（幂等语义不变）
+        # deleting when the directory does not exist is still 204 (idempotency semantics unchanged)
         sid2 = await make_session(pod.store)
         async with session.delete(f"{pod.base_url}/api/sessions/{sid2}") as resp:
             assert resp.status == 204
@@ -163,8 +163,8 @@ async def test_delete_session_cascades_upload_dir(podium_config) -> None:
 
 @pytest.mark.asyncio
 async def test_malformed_multipart_rejected_400(podium_config) -> None:
-    """畸形 multipart（boundary 不符 / 截断包体）→ 400 bad_request，
-    不留暂存半成品（解析期异常统一转 400，不冒 500）。"""
+    """Malformed multipart (boundary mismatch / truncated body) -> 400 bad_request,
+    with no half-products left in staging (parse-time exceptions uniformly become 400, never a 500)."""
     boundary = "testboundary"
     body = (
         f"--{boundary}\r\n"
@@ -172,16 +172,16 @@ async def test_malformed_multipart_rejected_400(podium_config) -> None:
         f"hi\r\n--{boundary}--\r\n"
     ).encode()
     async with running_podium(podium_config) as pod:
-        # boundary 与实际不符
+        # boundary does not match the actual body
         status, payload = await raw_upload(pod.port, "multipart/form-data; boundary=other", body)
         assert status == 400
         assert '"bad_request"' in payload
-        # 截断的包体（boundary 未闭合）
+        # truncated body (boundary not closed)
         status, _ = await raw_upload(
             pod.port, f"multipart/form-data; boundary={boundary}", body[:-10]
         )
         assert status == 400
-        # 两种失败都不留暂存半成品
+        # neither failure leaves half-products in staging
         assert not staging_root(podium_config).exists() or not list(
             staging_root(podium_config).iterdir()
         )
@@ -189,8 +189,8 @@ async def test_malformed_multipart_rejected_400(podium_config) -> None:
 
 @pytest.mark.asyncio
 async def test_startup_cleanup_removes_expired_staging(podium_config) -> None:
-    """启动时的暂存清理：构造一个过期条目（mtime > 24h）→ 启动即被删除；
-    新鲜条目保留。"""
+    """Staging cleanup at startup: an expired entry is constructed (mtime > 24h) -> deleted at startup;
+    fresh entries are kept."""
     expired = staging_root(podium_config) / "up_expired"
     expired.mkdir(parents=True)
     (expired / "old.txt").write_bytes(b"old")

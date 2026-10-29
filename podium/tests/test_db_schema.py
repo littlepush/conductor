@@ -1,6 +1,6 @@
-"""db schema 测试（设计 D7）：turns 表 thought_level 列 + schema_version 标注。
+"""db schema tests (design D7): the turns table thought_level column + the schema_version marker.
 
-开发阶段约定：无迁移机制——建表语句直接加列，存量旧库由用户删除重建。
+Development-stage convention: no migration mechanism — new columns are added directly to the CREATE TABLE statements, and an existing old database is deleted and rebuilt by the user.
 """
 
 from pathlib import Path
@@ -13,7 +13,7 @@ from podium.db import SCHEMA_VERSION, Database, read_schema_version
 
 @pytest.mark.asyncio
 async def test_turns_table_has_thought_level_column(tmp_path: Path) -> None:
-    """新建库 init_schema 后 turns 含 thought_level 列（nullable），meta.schema_version 与常量一致。"""
+    """After init_schema on a fresh database, turns has the nullable thought_level column and meta.schema_version matches the constant."""
     db_path = tmp_path / "podium.db"
     db = Database(db_path)
     await db.connect()
@@ -32,7 +32,7 @@ async def test_turns_table_has_thought_level_column(tmp_path: Path) -> None:
 
 @pytest.mark.asyncio
 async def test_thought_level_column_is_nullable(tmp_path: Path) -> None:
-    """省略 thought_level 插入 → 列为 NULL（NULL = 未指定）。"""
+    """Omitting thought_level on insert leaves the column NULL (NULL = unspecified)."""
     db_path = tmp_path / "podium.db"
     db = Database(db_path)
     await db.connect()

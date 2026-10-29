@@ -1,10 +1,10 @@
-"""provider metadata 接口测试（设计文档 §6.6 / §8.3 / §10 S5）。
+"""Provider metadata endpoint tests (design doc §6.6 / §8.3 / §10 S5).
 
-覆盖：采集落缓存（miss）→ 命中（hit，不重复 spawn）→ TTL 过期重采 →
-refresh=true 强制 → 并发相同 key 只 spawn 一次 → 退出码非 0 有信封透传 →
-无信封且非 0 → 502 metadata_failed → 超时硬杀 → 502 metadata_timeout →
-baton 不可用 → 502 metadata_unavailable → 清单接口 / 单 provider 404 /
-cache_key 归一。
+Covers: collect lands in cache (miss) -> hit (no respawn) -> TTL expiry re-collect ->
+refresh=true forces -> concurrent identical keys spawn only once -> nonzero exit code with an envelope
+passes through -> no envelope and nonzero -> 502 metadata_failed -> timeout hard-kill -> 502 metadata_timeout ->
+baton unavailable -> 502 metadata_unavailable -> list endpoint / single-provider 404 /
+cache_key normalization.
 """
 
 import asyncio
@@ -55,17 +55,17 @@ def spawn_count(observe_path: Path) -> int:
 
 
 async def get_json(url: str, **kwargs) -> tuple[int, dict, dict]:
-    """GET 一个 URL，返回 (status, body, headers)。统一出口避免嵌套 with。"""
+    """GET a URL and return (status, body, headers). A single exit point to avoid nested with blocks."""
     async with aiohttp.ClientSession() as session, session.get(url, **kwargs) as resp:
         return resp.status, await resp.json(), dict(resp.headers)
 
 
-# ---- 采集 / 缓存 / 合并 ----
+# ---- collection / cache / merge ----
 
 
 @pytest.mark.asyncio
 async def test_collect_miss_then_hit(podium_config, monkeypatch, tmp_path) -> None:
-    """首采 miss 并落缓存（条目行；单形态不写全量行）；二采 hit 不重复 spawn。"""
+    """First collect answers miss and lands in cache (the entries row; the single-provider shape writes no full row); the second collect hits without respawning."""
     for name in FAKE_VARS:
         monkeypatch.delenv(name, raising=False)
     observe = tmp_path / "observe.jsonl"
@@ -79,7 +79,7 @@ async def test_collect_miss_then_hit(podium_config, monkeypatch, tmp_path) -> No
         assert entry["provider"] == "opencode"
         assert entry["ok"] is True
         assert entry["models"][0]["id"] == "m"
-        # 落库：条目行已写；单 provider 形态不写全量行（残缺信封防护）
+        # persistence: the entries row is written; the single-provider shape writes no full row (incomplete-envelope protection)
         entry_payload = await pod.store.get_fresh_metadata_snapshot(
             meta_cache_key("opencode", None), ttl=300, now=now_ts()
         )
@@ -90,7 +90,7 @@ async def test_collect_miss_then_hit(podium_config, monkeypatch, tmp_path) -> No
             )
             is None
         )
-        # 二采：hit 且 spawn 计数不变
+        # second collect: hit and the spawn count is unchanged
         status, entry, headers = await get_json(url)
         assert status == 200
         assert headers["X-Podium-Cache"] == "hit"
@@ -100,7 +100,7 @@ async def test_collect_miss_then_hit(podium_config, monkeypatch, tmp_path) -> No
 
 @pytest.mark.asyncio
 async def test_metadata_ttl_expiry_forces_recollect(podium_config, monkeypatch, tmp_path) -> None:
-    """TTL 过期重采：ttl 调小 → 首采 hit 后等过期 → 再采 miss（spawn 计数 +1）。"""
+    """TTL expiry re-collect: shrink ttl -> hit on the first collect, wait for expiry -> miss on the next (spawn count +1)."""
     for name in FAKE_VARS:
         monkeypatch.delenv(name, raising=False)
     observe = tmp_path / "observe.jsonl"
@@ -115,7 +115,7 @@ async def test_metadata_ttl_expiry_forces_recollect(podium_config, monkeypatch, 
         assert headers["X-Podium-Cache"] == "miss"
         status, _body, headers = await get_json(url)
         assert headers["X-Podium-Cache"] == "hit"
-        await asyncio.sleep(1.2)  # 越过 TTL=1s
+        await asyncio.sleep(1.2)  # pass TTL=1s
         status, _body, headers = await get_json(url)
         assert headers["X-Podium-Cache"] == "miss"
         assert spawn_count(observe) == 2
@@ -123,7 +123,7 @@ async def test_metadata_ttl_expiry_forces_recollect(podium_config, monkeypatch, 
 
 @pytest.mark.asyncio
 async def test_metadata_refresh_forces_recollect(podium_config, monkeypatch, tmp_path) -> None:
-    """refresh=true 强制重采（跳过缓存读，spawn 计数 +1）。"""
+    """refresh=true forces a re-collect (skips the cache read, spawn count +1)."""
     for name in FAKE_VARS:
         monkeypatch.delenv(name, raising=False)
     observe = tmp_path / "observe.jsonl"
@@ -140,7 +140,7 @@ async def test_metadata_refresh_forces_recollect(podium_config, monkeypatch, tmp
 
 @pytest.mark.asyncio
 async def test_concurrent_same_key_spawns_once(podium_config, monkeypatch, tmp_path) -> None:
-    """并发相同 cache_key：只 spawn 一次（in-flight 合并，D10）。"""
+    """Concurrent identical cache_key: spawned only once (in-flight merging, D10)."""
     for name in FAKE_VARS:
         monkeypatch.delenv(name, raising=False)
     observe = tmp_path / "observe.jsonl"
@@ -158,12 +158,12 @@ async def test_concurrent_same_key_spawns_once(podium_config, monkeypatch, tmp_p
         assert spawn_count(observe) == 1
 
 
-# ---- 兜底优先级（§6.6） ----
+# ---- fallback priorities (§6.6) ----
 
 
 @pytest.mark.asyncio
 async def test_envelope_with_nonzero_exit_passes_through(podium_config, monkeypatch) -> None:
-    """退出码非 0 但 stdout 有合法信封 → 按信封透传（退出码仅记日志）。"""
+    """Nonzero exit code but a valid envelope on stdout -> passed through per the envelope (the exit code is only logged)."""
     for name in FAKE_VARS:
         monkeypatch.delenv(name, raising=False)
     monkeypatch.setenv("FAKE_EXIT_CODE", "2")
@@ -176,7 +176,7 @@ async def test_envelope_with_nonzero_exit_passes_through(podium_config, monkeypa
 
 @pytest.mark.asyncio
 async def test_no_envelope_nonzero_exit_502_failed(podium_config, monkeypatch) -> None:
-    """stdout 无信封且退出码非 0 → 502 metadata_failed（附 stderr 尾巴）。"""
+    """No envelope on stdout and a nonzero exit code -> 502 metadata_failed (with a stderr tail attached)."""
     for name in FAKE_VARS:
         monkeypatch.delenv(name, raising=False)
     monkeypatch.setenv("FAKE_EXIT_CODE", "2")
@@ -190,7 +190,7 @@ async def test_no_envelope_nonzero_exit_502_failed(podium_config, monkeypatch) -
 
 @pytest.mark.asyncio
 async def test_timeout_hard_kill_502(podium_config, monkeypatch) -> None:
-    """采集超时 → 硬杀 → 502 metadata_timeout（timeout 经实例属性调小）。"""
+    """Collection timeout -> hard kill -> 502 metadata_timeout (timeout shrunk via an instance attribute)."""
     for name in FAKE_VARS:
         monkeypatch.delenv(name, raising=False)
     monkeypatch.setenv("FAKE_SLEEP", "10")
@@ -205,7 +205,7 @@ async def test_timeout_hard_kill_502(podium_config, monkeypatch) -> None:
 
 @pytest.mark.asyncio
 async def test_baton_unavailable_502(podium_config) -> None:
-    """baton 不可用（可执行文件缺失）→ 502 metadata_unavailable。"""
+    """baton unavailable (the executable is missing) -> 502 metadata_unavailable."""
     config = replace(podium_config, baton_exec="/nonexistent/baton")
     async with running_podium(config) as pod:
         status, error, _headers = await get_json(f"{pod.base_url}/api/providers/opencode/metadata")
@@ -213,12 +213,12 @@ async def test_baton_unavailable_502(podium_config) -> None:
         assert error["error"]["code"] == "metadata_unavailable"
 
 
-# ---- 清单 / 404 / cache_key 归一 ----
+# ---- list / 404 / cache_key normalization ----
 
 
 @pytest.mark.asyncio
 async def test_provider_list_empty_then_filled(podium_config, monkeypatch) -> None:
-    """清单接口：无缓存空列表；采集后含 provider / ok / collected_at。"""
+    """List endpoint: an empty list when nothing is cached; after collection it contains provider / ok / collected_at."""
     for name in FAKE_VARS:
         monkeypatch.delenv(name, raising=False)
     monkeypatch.setenv("FAKE_STDOUT", json.dumps(ENVELOPE))
@@ -237,7 +237,7 @@ async def test_provider_list_empty_then_filled(podium_config, monkeypatch) -> No
 
 @pytest.mark.asyncio
 async def test_single_provider_missing_entry_404(podium_config, monkeypatch) -> None:
-    """单 provider 采集：信封中无该条目 → 404。"""
+    """Single-provider collect: no such entry in the envelope -> 404."""
     for name in FAKE_VARS:
         monkeypatch.delenv(name, raising=False)
     other = dict(ENVELOPE, providers=[{"provider": "someone-else", "ok": True}])
@@ -250,7 +250,7 @@ async def test_single_provider_missing_entry_404(podium_config, monkeypatch) -> 
 
 @pytest.mark.asyncio
 async def test_cache_key_normalizes_workdir(podium_config, monkeypatch, tmp_path) -> None:
-    """cache_key 归一：workdir 相对 / 绝对 / 冗余形态命中同一条缓存。"""
+    """cache_key normalization: relative / absolute / redundant workdir forms hit the same cache entry."""
     for name in FAKE_VARS:
         monkeypatch.delenv(name, raising=False)
     observe = tmp_path / "observe.jsonl"
@@ -260,7 +260,7 @@ async def test_cache_key_normalizes_workdir(podium_config, monkeypatch, tmp_path
         url = f"{pod.base_url}/api/providers/opencode/metadata"
         status, _body, headers = await get_json(url, params={"workdir": str(tmp_path)})
         assert headers["X-Podium-Cache"] == "miss"
-        # 同目录的冗余形态（尾斜杠 + /./）归一后命中同一缓存
+        # redundant forms of the same directory (trailing slash + /./) hit the same cache entry after normalization
         redundant = str(tmp_path) + "/./"
         status, _body, headers = await get_json(url, params={"workdir": redundant})
         assert headers["X-Podium-Cache"] == "hit"

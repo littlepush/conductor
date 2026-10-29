@@ -1,10 +1,10 @@
-"""隐式 `_main` job 与归因测试（WBS C1 新增行为）。
+"""Implicit `_main` job and attribution tests (WBS C1 new behavior).
 
-覆盖：简单 turn 产生一条隐式 `_main` job 行（kind=step、conversation 为
-NULL、prompt_json 存原文）；messages（user prompt 与聚合闭合的 agent 消息）
-与 events 全部按该 job 的 job_id 归因；启动恢复把非终态 job 置 incomplete；
-attach 校验比对当前在途 job 的 provider；格式修复重跑的执行框架（同 job
-重跑不新增行、format_retry_count 递增）。
+Covers: a simple turn produces one implicit `_main` job row (kind=step, conversation NULL, prompt_json
+holding the raw text); messages (the user prompt and the agent messages closed by aggregation) and events
+are all attributed to that job's job_id; startup recovery marks non-terminal jobs incomplete; attach
+validation compares the provider of the currently in-flight job; the format-fix rerun execution framework
+(a rerun of the same job adds no row, format_retry_count increments).
 """
 
 from __future__ import annotations
@@ -48,7 +48,7 @@ def make_event(event_id: str, event: str, ms: int, data: dict) -> dict:
 
 
 async def open_ws_and_attach(pod, session_id: str, ctx):
-    """以令牌连 /ws/baton 并完成 attach，返回 (ws, client_session)。"""
+    """Connect to /ws/baton with the token and complete attach; returns (ws, client_session)."""
     session = aiohttp.ClientSession()
     ws = await session.ws_connect(
         f"ws://127.0.0.1:{pod.port}/ws/baton",
@@ -70,8 +70,8 @@ async def open_ws_and_attach(pod, session_id: str, ctx):
 
 
 async def feed_message_stream(pod, session_id: str, ctx) -> None:
-    """经 /ws/baton 喂一段消息流：session_started → 两个 assistant 分片 →
-    message_end → turn_finished（聚合闭合 + 先行置态全触发）。"""
+    """Feed a message stream over /ws/baton: session_started -> two assistant chunks ->
+    message_end -> turn_finished (aggregation closure + the ahead-of-time state setting all fire)."""
     ws, session = await open_ws_and_attach(pod, session_id, ctx)
     try:
         await ws.send_str(
@@ -125,7 +125,7 @@ async def feed_message_stream(pod, session_id: str, ctx) -> None:
 
 @pytest.mark.asyncio
 async def test_simple_turn_creates_main_job_with_attribution(podium_config) -> None:
-    """简单 turn：一条隐式 _main job 行；messages / events 全部归因到它。"""
+    """Simple turn: one implicit _main job row; messages / events are all attributed to it."""
     async with running_podium(podium_config) as pod:
         session_id = await make_session(pod.store)
         ctx = await pod.turn_manager.open_turn(
@@ -135,7 +135,7 @@ async def test_simple_turn_creates_main_job_with_attribution(podium_config) -> N
             prompt_blocks=[{"type": "text", "text": "hi"}],
         )
         await feed_message_stream(pod, session_id, ctx)
-        # 隐式 job 行：形态（执行未 spawn，状态由启动恢复或对账负责，此处不断言）
+        # implicit job row: shape (no spawn has run, the state is owned by startup recovery or reconciliation; not asserted here)
         job = await pod.store.get_job(ctx.job_id)
         assert job is not None
         assert job["kind"] == "step"
@@ -149,20 +149,20 @@ async def test_simple_turn_creates_main_job_with_attribution(podium_config) -> N
         assert job["agent_session_id"] == "sess_p1"
         assert job["baton_instance"] == "baton@test/000001"
         assert json.loads(job["prompt_json"]) == [{"type": "text", "text": "hi"}]
-        # 该 turn 只有这一条 job
+        # this turn has only this one job
         jobs = await pod.store.list_jobs_by_turn(ctx.turn_id)
         assert len(jobs) == 1
         assert jobs[0]["job_id"] == ctx.job_id
-        # messages：user prompt 与聚合闭合的 agent 消息都归因到 _main job
+        # messages: both the user prompt and the aggregation-closed agent messages are attributed to the _main job
         messages, total = await pod.store.list_messages_by_turn(ctx.turn_id, 50, 0)
         assert total >= 2
         assert {m["role"] for m in messages} >= {"user", "assistant"}
         assert all(m["job_id"] == ctx.job_id for m in messages)
-        # events：全部归因到 _main job
+        # events: all attributed to the _main job
         events = await pod.store.get_events(ctx.turn_id)
         assert events
         assert all(e["job_id"] == ctx.job_id for e in events)
-        # turn_finished 的用量 / 时长同步到 job 行
+        # turn_finished's usage / duration sync to the job row
         job = await pod.store.get_job(ctx.job_id)
         assert job["stop_reason"] == "end_turn"
         assert job["duration_ms"] == 1400
@@ -170,7 +170,7 @@ async def test_simple_turn_creates_main_job_with_attribution(podium_config) -> N
 
 @pytest.mark.asyncio
 async def test_spawn_failure_marks_job_failed(podium_config) -> None:
-    """spawn 失败：隐式 job 行与 turn 同步落 failed（spawn_failed）。"""
+    """Spawn failure: the implicit job row and the turn land on failed together (spawn_failed)."""
     from dataclasses import replace as dc_replace
 
     config = dc_replace(podium_config, baton_exec="/nonexistent/baton")
@@ -193,7 +193,7 @@ async def test_spawn_failure_marks_job_failed(podium_config) -> None:
 
 @pytest.mark.asyncio
 async def test_startup_recovery_marks_nonterminal_jobs_incomplete(podium_config) -> None:
-    """启动恢复：非终态 job 与 turn 一并置 incomplete（server_restarted）。"""
+    """Startup recovery: non-terminal jobs and their turns are set to incomplete together (server_restarted)."""
     async with running_podium(podium_config) as pod:
         session_id = await make_session(pod.store)
         ctx = await pod.turn_manager.open_turn(
@@ -212,7 +212,7 @@ async def test_startup_recovery_marks_nonterminal_jobs_incomplete(podium_config)
 
 @pytest.mark.asyncio
 async def test_attach_provider_must_match_current_job(podium_config) -> None:
-    """attach 校验：provider 与当前在途 job 不一致被拒；一致通过。"""
+    """Attach validation: a provider differing from the currently in-flight job is rejected; a match passes."""
     async with running_podium(podium_config) as pod:
         session_id = await make_session(pod.store)
         ctx = await pod.turn_manager.open_turn(
@@ -228,9 +228,9 @@ async def test_attach_provider_must_match_current_job(podium_config) -> None:
             "provider": "fake",
             "baton_instance": "baton@test/000001",
         }
-        # 简单 turn：job provider == turn provider，等价现状（通过）
+        # simple turn: job provider == turn provider, equivalent to the current behavior (passes)
         assert await baton_ws._validate_attach(pod.store, ctx, frame) is None
-        # 在途 job 换了 provider（编排场景的前提）：不一致被拒
+        # the in-flight job switched provider (the premise of the orchestration scenario): the mismatch is rejected
         mismatched = ActiveTurn(
             turn_id=ctx.turn_id,
             session_id=session_id,
@@ -249,7 +249,7 @@ async def test_attach_provider_must_match_current_job(podium_config) -> None:
 
 @pytest.mark.asyncio
 async def test_format_retry_framework_reruns_same_job(podium_config, monkeypatch) -> None:
-    """重跑框架：判定命中 → 同 job 重跑（不新增 job 行，format_retry_count 递增）。"""
+    """Rerun framework: a hit decision -> rerun on the same job (no new job row, format_retry_count increments)."""
     observe = podium_config.home / "observe-retry.jsonl"
     monkeypatch.setenv("FAKE_APPEND_OBSERVE_FILE", str(observe))
     async with running_podium(fake_config(podium_config)) as pod:
@@ -262,8 +262,8 @@ async def test_format_retry_framework_reruns_same_job(podium_config, monkeypatch
                 return True
             return False
 
-        pod.turn_manager._runner.retry_decider = decide  # noqa: SLF001 - 单元测试布线
-        # 监听 update_job 调用：started_at 只允许写一次（首次开始时间，重跑不覆盖）
+        pod.turn_manager._runner.retry_decider = decide  # noqa: SLF001 - unit-test wiring
+        # watch update_job calls: started_at may only be written once (the first start time; a rerun does not overwrite it)
         update_calls: list[dict] = []
         original_update_job = pod.store.update_job
 
@@ -271,7 +271,7 @@ async def test_format_retry_framework_reruns_same_job(podium_config, monkeypatch
             update_calls.append(fields)
             await original_update_job(job_id, **fields)
 
-        pod.store.update_job = spy_update_job  # noqa: SLF001 - 单元测试布线
+        pod.store.update_job = spy_update_job  # noqa: SLF001 - unit-test wiring
         ctx = await pod.turn_manager.publish_turn(
             session_id=session_id,
             provider="fake",
@@ -280,30 +280,31 @@ async def test_format_retry_framework_reruns_same_job(podium_config, monkeypatch
         )
         assert ctx.task is not None
         await asyncio.wait_for(ctx.task, timeout=15)
-        # 只有一条 job 行：重跑是同一个 job 的再次执行
+        # only one job row: the rerun is another execution of the same job
         jobs = await pod.store.list_jobs_by_turn(ctx.turn_id)
         assert len(jobs) == 1
         job = jobs[0]
         assert job["job_id"] == ctx.job_id
         assert job["format_retry_count"] == 1
         assert job["started_at"] is not None
-        # started_at 只在首轮写入（重跑不覆盖，取首次开始时间）
+        # started_at is written only in the first round (a rerun does not overwrite it; the first start time wins)
         assert sum("started_at" in fields for fields in update_calls) == 1
-        # spawn 确实发生了两次（追加式观测文件每 spawn 一行）
+        # the spawn really happened twice (the append-style observation file appends one line per spawn)
         assert observe.exists()
         assert len(observe.read_text(encoding="utf-8").splitlines()) == 2
 
 
 @pytest.mark.asyncio
 async def test_rerun_resets_mutable_execution_state(podium_config) -> None:
-    """重跑前重置可变执行态：第二轮 reconcile 不读上一轮遗留的 stop_reason。
+    """Mutable execution state is reset before a rerun: the second round's reconciliation does not read the
+    previous round's leftover stop_reason.
 
-    用桩替换 _execute_once：桩在进入时记录 ctx 的执行态（应已被重置），
-    返回前注入上一轮的执行态残留（stop_reason / process / baton_instance）。
+    _execute_once is replaced with a stub: the stub records ctx's execution state on entry (it should have
+    been reset) and injects the previous round's leftovers (stop_reason / process / baton_instance) before returning.
     """
     async with running_podium(podium_config) as pod:
         session_id = await make_session(pod.store)
-        runner = pod.turn_manager._runner  # noqa: SLF001 - 单元测试布线
+        runner = pod.turn_manager._runner  # noqa: SLF001 - unit-test wiring
         observed: list[dict] = []
 
         class _FakeProc:
@@ -317,7 +318,7 @@ async def test_rerun_resets_mutable_execution_state(podium_config) -> None:
                     "baton_instance": ctx.baton_instance,
                 }
             )
-            # 模拟一轮执行留下的可变执行态
+            # simulate the mutable execution state left by one round of execution
             ctx.stop_reason = "end_turn"
             ctx.process = _FakeProc()
             ctx.baton_instance = "baton@test/round"
@@ -325,7 +326,7 @@ async def test_rerun_resets_mutable_execution_state(podium_config) -> None:
                 return JobOutcome(status="completed", exit_code=0)
             return JobOutcome(status="incomplete")
 
-        runner._execute_once = fake_execute_once  # noqa: SLF001 - 单元测试布线
+        runner._execute_once = fake_execute_once  # noqa: SLF001 - unit-test wiring
         state = {"allowed": 1}
 
         async def decide(ctx) -> bool:
@@ -343,11 +344,11 @@ async def test_rerun_resets_mutable_execution_state(podium_config) -> None:
         )
         assert ctx.task is not None
         await asyncio.wait_for(ctx.task, timeout=10)
-        # 第一轮进入时无遗留；第二轮进入时 stop_reason / process / baton_instance
-        # 均已被重置（否则第二轮 reconcile 会误判为 end_turn → completed）
+        # round 1 enters with no leftovers; on round 2 entry stop_reason / process / baton_instance
+        # have all been reset (otherwise round 2's reconciliation would misjudge it as end_turn -> completed)
         assert observed[0] == {"stop_reason": None, "process": None, "baton_instance": None}
         assert observed[1] == {"stop_reason": None, "process": None, "baton_instance": None}
-        # 第二轮的对账结果独立生效（turn 落 incomplete，而非误判为 completed）
+        # round 2's reconciliation takes effect independently (the turn lands on incomplete, not misjudged as completed)
         job = await pod.store.get_job(ctx.job_id)
         assert job is not None
         assert job["format_retry_count"] == 1

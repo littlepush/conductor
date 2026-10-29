@@ -273,7 +273,7 @@ async def test_webroot_missing_not_mounted(podium_config, monkeypatch) -> None:
         assert resp.status == 200
     _flush_log_handlers()
     content = podium_config.log_file.read_text(encoding="utf-8")
-    assert "不挂载" in content
+    assert "not mounted" in content
 
 
 # ---- 顺序约束与双保险 ----

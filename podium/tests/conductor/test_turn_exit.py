@@ -1,7 +1,8 @@
-"""turn 终态分类的单测：哪些终态属于「异常收尾」。
+"""Unit tests for the turn terminal-state classification: which terminal states count as an abnormal exit.
 
-覆盖：取消 / 步骤失败 / 未完成 / 人工请求收尾四种异常收尾；`to:"failed"` 规则的
-显式失败终止不算异常收尾；正常收尾与在途状态都不算。
+Covers: the four abnormal exits — cancelled / step failed / incomplete / human-request end; an explicit
+failed termination from a `to:"failed"` rule is not an abnormal exit; normal completion and in-flight
+states are not abnormal either.
 """
 
 from __future__ import annotations
@@ -17,7 +18,7 @@ from podium.conductor.turn_exit import (
 
 
 def test_classify_turn_exit_kinds() -> None:
-    """异常收尾的四种：取消 / 步骤失败 / 未完成 / 人工请求收尾。"""
+    """The four abnormal exits: cancelled / step failed / incomplete / human-request end."""
     assert classify_turn_exit({"status": "cancelled"}) == ABNORMAL_EXIT_CANCELLED
     assert classify_turn_exit({"status": "failed", "error_code": "no_transition"}) == (
         ABNORMAL_EXIT_FAILED
@@ -32,14 +33,14 @@ def test_classify_turn_exit_kinds() -> None:
 
 
 def test_classify_turn_exit_excludes_explicit_failed_termination() -> None:
-    """to:"failed" 规则的显式失败终止（error_code=terminated）不是异常收尾。"""
+    """An explicit failed termination from a `to:"failed"` rule (error_code=terminated) is not an abnormal exit."""
     row = {"status": "failed", "error_code": "terminated", "error_message": "此路不通"}
     assert classify_turn_exit(row) is None
     assert is_abnormal_exit(row) is False
 
 
 def test_classify_turn_exit_normal_completion() -> None:
-    """正常收尾（completed 且 stop_reason 不是 human_request）不是异常收尾。"""
+    """Normal completion (completed with a stop_reason other than human_request) is not an abnormal exit."""
     assert classify_turn_exit({"status": "completed", "stop_reason": "end_turn"}) is None
     assert classify_turn_exit({"status": "running"}) is None
     assert classify_turn_exit({"status": "pending"}) is None
