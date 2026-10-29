@@ -14,7 +14,12 @@ import type { MetadataProviderEntry, ServerEntry, SessionDetail, Template } from
 import { useFixture } from "../../lib/fixture";
 import { queryKeys } from "../../lib/query";
 import { useTimelineStore } from "./timeline/store";
-import { EMPTY_DRAFT, useDraftStore, type Draft } from "../../stores/draft";
+import { EMPTY_DRAFT, useDraftStore, DRAFT_KEY_BLANK, type Draft } from "../../stores/draft";
+import {
+  BLANK_INSTANCE_KEY,
+  instanceUiKey,
+  useInstanceUiStore,
+} from "../../stores/instanceUi";
 import type { ConsoleFixture } from "./consoleFixture";
 import {
   buildTurnParams,
@@ -58,11 +63,22 @@ export function Composer({ server, session, draftKey }: ComposerProps) {
   const draft = useDraftStore((s) => s.drafts[draftKey]) ?? EMPTY_DRAFT;
   const updateDraft = useDraftStore((s) => s.updateDraft);
   const clearDraft = useDraftStore((s) => s.clearDraft);
+  // 本实例的界面状态键：空白草稿页 "blank"，会话实例 服务器id/会话id。
+  // 由 draftKey 推导（组件生命周期内不变），不能用 session——历史会话详情
+  // 查询未返回时 session 为 null，键会错算成 blank
+  const uiKey =
+    draftKey === DRAFT_KEY_BLANK ? BLANK_INSTANCE_KEY : instanceUiKey(server.id, draftKey);
+  const saveInstanceUi = useInstanceUiStore((s) => s.save);
 
   const [inlineError, setInlineError] = useState<string | null>(null);
   const [voiceHint, setVoiceHint] = useState(false);
   const fileInputRef = useRef<HTMLInputElement>(null);
   const textareaRef = useRef<HTMLTextAreaElement>(null);
+  // 焦点记忆（方案 §4.5 / G13）：焦点在输入区时记 true；blur 时若焦点只是
+  // 挪到本实例内的其它控件（下拉 / 按钮）记 false，挪到实例外（点侧栏切实例）
+  // 则保留 true——切回该实例时把焦点送回输入框，光标位置与选中范围随
+  // 组件保持挂载自然保留
+  const composerRef = useRef<HTMLDivElement>(null);
 
   // 语音输入是纯浏览器端能力（差距分析只记录、本期不实施）：浏览器完全
   // 不具备语音能力（无 getUserMedia 也无语音识别 API）时按 U9 走查要求
@@ -267,7 +283,7 @@ export function Composer({ server, session, draftKey }: ComposerProps) {
       : "Type the first message… ⏎ send creates the session");
 
   return (
-    <div className={styles.composer}>
+    <div className={styles.composer} ref={composerRef}>
       <div className={styles.inner} data-layout="content-col">
         {inlineError && (
           <div className={styles.inlineError} role="alert">
@@ -361,6 +377,14 @@ export function Composer({ server, session, draftKey }: ComposerProps) {
             onChange={(event) => {
               patchDraft({ text: event.target.value });
               autoGrow();
+            }}
+            onFocus={() => saveInstanceUi(uiKey, { composerFocused: true })}
+            onBlur={() => {
+              // 焦点挪到本实例内其它控件 = 用户有意离开输入区；挪到实例外
+              // （侧栏 / 顶栏 / 另一实例）保留 true，切回时恢复焦点
+              if (composerRef.current?.contains(document.activeElement)) {
+                saveInstanceUi(uiKey, { composerFocused: false });
+              }
             }}
             onKeyDown={(event) => {
               // 输入法选词回车 isComposing 为 true，不能当发送键（否则选词变发送）

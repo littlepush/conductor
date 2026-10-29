@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useLocation, useSearchParams } from "react-router";
 
@@ -17,7 +17,7 @@ import { useFixture } from "../lib/fixture";
 import { queryKeys } from "../lib/query";
 import { kickChannel, subscribeSession, type SessionChannel } from "../lib/ws/client";
 import { DRAFT_KEY_BLANK, EMPTY_DRAFT, useDraftStore } from "../stores/draft";
-import { instanceUiKey, useInstanceUiStore } from "../stores/instanceUi";
+import { instanceUiKey, selectInstanceUi, useInstanceUiStore } from "../stores/instanceUi";
 import { useServersStore } from "../stores/servers";
 import { useSessionInstancesStore } from "../stores/sessionInstances";
 import styles from "./SessionConsolePage.module.css";
@@ -111,6 +111,24 @@ function SessionConsoleInstance({
 }) {
   const servers = useServersStore((s) => s.servers);
   const server = servers.find((item) => item.id === serverId) ?? null;
+  const instanceRootRef = useRef<HTMLDivElement>(null);
+
+  // 切回自动恢复输入焦点（方案 §4.5 / G13）：实例隐藏前焦点在输入区的
+  // （Composer 持续记录进 instanceUi），转显示时把焦点送回输入框。
+  // useLayoutEffect 与显示切换同一帧执行，用户无感知不闪。
+  useLayoutEffect(() => {
+    if (!visible) {
+      return;
+    }
+    const key = instanceUiKey(serverId, sid);
+    if (!selectInstanceUi(useInstanceUiStore.getState(), key).composerFocused) {
+      return;
+    }
+    const textarea = instanceRootRef.current?.querySelector("textarea");
+    if (textarea instanceof HTMLTextAreaElement) {
+      textarea.focus();
+    }
+  }, [visible, serverId, sid]);
 
   const fx = useFixture<ConsoleFixture>();
   const fixtureHealth = fx.kind === "on" ? (fx.data.health ?? null) : null;
@@ -255,7 +273,7 @@ function SessionConsoleInstance({
   const showTimeline = sid !== null && (serverOnline || fixtureTimeline !== null);
 
   return (
-    <div className={`${styles.instance} ${visible ? "" : styles.instanceHidden}`}>
+    <div ref={instanceRootRef} className={`${styles.instance} ${visible ? "" : styles.instanceHidden}`}>
       <SessionHeader
         server={server}
         session={effectiveSession}
