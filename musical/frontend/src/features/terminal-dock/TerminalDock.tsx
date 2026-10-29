@@ -3,6 +3,9 @@
 // - @xterm/xterm + fit addon：面板尺寸变化重算行列并下发 resize；
 // - 皮肤切换即时重设主题（canvas 渲染不识别 CSS 变量，从 getComputedStyle
 //   取变量重建，见 xtermTheme.ts）；
+// - 字体同样不吃 CSS 变量：fontFamily 必须从 getComputedStyle 解出真实字体
+//   族名再喂给 xterm（Issue #31），且 @fontsource 字体异步加载，初始化 fit
+//   用的可能是 fallback 字宽——document.fonts.ready 后重测并重 fit；
 // - exit 后界面复位：结束横幅 + 显式重启（重连即新终端，不自动重连）；
 // - 收起面板 = 挂断终端（关 WS，服务端随之回收 PTY），再打开是新会话；
 // - SERVER chip：终端是服务器级通道，下拉切换当前服务器（等同 CONNECT 语义）。
@@ -34,6 +37,14 @@ const SEGMENT_CLASS: Record<TerminalSegment["tone"], string> = {
   secondary: styles.segSecondary,
   dim: styles.segDim,
 };
+
+/** 从计算样式解出 --font-mono 的真实字体族名单。
+ *  xterm 把 fontFamily 直接拼进 canvas 字体设置，"var(--font-mono)" 不是合法
+ *  字体族名会被静默回退成浏览器默认字体（Issue #31）——必须喂展开后的字体栈。 */
+function resolveMonoFontFamily(): string {
+  const stack = getComputedStyle(document.documentElement).getPropertyValue("--font-mono").trim();
+  return stack || 'ui-monospace, Menlo, Consolas, monospace';
+}
 
 /** fixture 态静态终端输出（末行带块状光标）。 */
 function FixtureTerminalBody({ lines }: { lines: TerminalSegment[][] }) {
@@ -87,7 +98,7 @@ function RealTerminalBody({ server }: { server: ServerEntry }) {
       const host = containerRef.current;
 
       const term = new XTerm({
-        fontFamily: "var(--font-mono)",
+        fontFamily: resolveMonoFontFamily(),
         fontSize: 13,
         lineHeight: 1.4,
         cursorBlink: true,
@@ -127,6 +138,18 @@ function RealTerminalBody({ server }: { server: ServerEntry }) {
       applyFit();
       const observer = new ResizeObserver(applyFit);
       observer.observe(host);
+
+      // 字体就绪后重测：@fontsource 异步加载，上面初始化 fit 用的可能是 fallback
+      // 字宽；fonts.ready 后重新赋 fontFamily 触发 xterm 重测量（CharSizeService
+      // 监听 fontFamily 变更），再 fit + resize 把行列修正回来（Issue #31）。
+      // 重新赋值相同字符串也会触发 onOptionChange，xterm 不判等。
+      void document.fonts.ready.then(() => {
+        if (disposed) {
+          return;
+        }
+        term.options.fontFamily = resolveMonoFontFamily();
+        applyFit();
+      });
 
       // 皮肤联动：canvas 不识别 CSS 变量，切换后取新变量重建主题
       const unsubscribeSkin = useUiStore.subscribe((state, previous) => {
