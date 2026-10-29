@@ -236,7 +236,11 @@ export const TARGETS = [
     // U10 复测定标（2026-10-28，设计改版后基准重导出 + 检查带按新几何重登记 +
     // template 值带豁免）：实测 2.178%，冻结偏差线收紧至 2.4%（U5 实测 2.439% 随改版
     // 下降）。证据见 visual/calibration/u10/README.md；上调须走新的偏差清单。
-    deviation: 0.024,
+    // 走查批 C 重登记（2026-10-29，Issue #25）：NEW SESSION 按 .pen 源改版
+    // （通栏 + 底部粗线 + 无圆角），按钮带增高、分组树下移产生行错位叠影，
+    // 实测 2.434%，偏差线上调至 2.7%。几何逐值核验与证据见
+    // visual/calibration/batch-c/README.md。
+    deviation: 0.027,
   },
   {
     name: "C-Session_Item",
