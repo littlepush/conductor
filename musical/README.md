@@ -131,7 +131,7 @@ REST / WS 客户端、本地存储与状态分界的实施约定，代码在 `sr
 | `conductor.servers` | 服务器清单： `{id, name, baseUrl, auth: {type: "none"\|"token"\|"basic", ...}, createdAt}`（S3.1 管理，U4 实施） |
 | `conductor.activeServer` | 当前服务器 id（JSON 字符串） |
 | `conductor.recentWorkdirs` | `{serverId, workdir, usedAt}[]`，上限 20 条，最新在前 |
-| `conductor.panels` | 面板折叠状态（S2 侧栏 / 右栏 inspector / >_ 终端开关，服务器级记忆）：`{serverId, sidebarCollapsed, inspectorCollapsed, terminalOpen}[]`。写入方 U5 已落地（`src/stores/panels.ts`），S3.5 Storage 页先行提供 CLEAR；U5 之前写入的旧数据缺 `terminalOpen` 字段，读取时按 false 兜底 |
+| `conductor.panels` | 面板折叠状态（服务器级记忆）：`{serverId, sidebarCollapsed, terminalOpen}[]`。**右栏折叠已改为按会话实例记忆**（多实例方案 §4.6，instanceUi store，内存态），本键位只持久化侧栏折叠 + 终端开关（`terminalOpen` 阶段 3 随终端保活改造移除）；旧版本写入的 `inspectorCollapsed` 字段读取时保留（作该服务器新实例的折叠初值），写回时自然丢弃；S3.5 Storage 页 CLEAR 行为不变 |
 | `conductor.templateLayout` | 编排画布节点位置与视口记忆（U8 落地）：`{serverId, template, positions: {节点id: {x,y}}, viewport?}[]`。模板 DSL 无坐标（服务端不存布局），位置只是浏览器本地的编辑体验记忆；首次打开走确定性 autoLayout，新建模板的暂存键为 `(new)`（`src/lib/storage/templateLayout.ts`） |
 
 鉴权凭证按设计存浏览器本地（S3.1）；代码、文档、示例一律不得硬编码真实凭证。
@@ -144,9 +144,9 @@ REST / WS 客户端、本地存储与状态分界的实施约定，代码在 `sr
 - **离线行为**：当前服务器离线（health 失败）→ S3.2–S3.5 数据区显示离线提示与重试（不展示过期数据，U3 起实施）；S2 侧栏离线服务器分组保留并置灰，会话条目展示最近一次成功拉取的缓存（U5 起实施）；
 - TanStack Query 的 queryKey 统一以 **serverId 开头**（`[serverId, "sessions"]` 等，见 lib/query.ts），天然隔离多服务器缓存；zustand 只放客户端状态，服务端数据一律进 Query，不复制进 store（防两份真相）。
 
-### 会话页多实例（正式方案阶段 1：实例注册表与生命周期）
+### 会话页多实例（正式方案阶段 1 + 2：注册表与生命周期、实例级界面状态）
 
-方案：`.opencode/plans/req-musical-session-multi-instance-design.md`（5 项关键决策已与用户确认）。代码：实例注册表 `src/stores/sessionInstances.ts`、路由同步 `src/app/sessionRouteSync.ts`、统一关闭 `src/features/console/closeInstance.ts`、删除联动 `src/app/serverRemovalSync.ts`。
+方案：`.opencode/plans/req-musical-session-multi-instance-design.md`（5 项关键决策已与用户确认）。代码：实例注册表 `src/stores/sessionInstances.ts`、路由同步 `src/app/sessionRouteSync.ts`、统一关闭 `src/features/console/closeInstance.ts`、删除联动 `src/app/serverRemovalSync.ts`、界面状态 `src/stores/instanceUi.ts`。
 
 - **实例模型**：instanceKey = `服务器id/会话id`，空白草稿实例键 `blank`；内容区按实例常驻挂载（显示/隐藏切换），实例上限 8（LRU，超出卸载最久未看的，**草稿保留**；当前实例刚被 touch 到表尾不会被卸）。
 - **激活入口唯一**：路由订阅在 React 渲染前同步 touch 注册表 + 当前服务器跟随（决策 D2：看哪台服务器的会话，终端面板 / 顶栏版本号 / 面板折叠记忆跟到哪台）；终端 SERVER chip 显式切换仍只切服务器不动路由。
@@ -154,7 +154,8 @@ REST / WS 客户端、本地存储与状态分界的实施约定，代码在 `sr
 - **LRU 淘汰**：只卸载 + 抽屉归属清理，**不清草稿**（用户输入优先保护）。
 - **服务器删除**：启动级联动把该服务器全部实例关闭（清草稿 / 抽屉归属 / 卸载）、当前路由指向被删服务器时导航到剩余最近使用实例（无则空白页）。
 - **闪断 / 离线打开**：实例保持挂载、时间线数据保留，订阅只退订；恢复在线自动重订阅补拉；流式块按（消息 id + 事件 id）去重，重放不重不漏。
-- 右栏滚动 / 页签 / 折叠 / 输入焦点按实例隔离（instanceUi store）与终端按服务器保活（上限 3、收起全挂断）属后续阶段（方案 §7 阶段 2 / 3）。
+- **实例级界面状态（阶段 2，instanceUi store）**：时间线滚动位置、右栏页签 / 折叠 / 内容滚动、输入框焦点，全部按 instanceKey 分键。滚动保存走 200ms trailing 节流（实例隐藏 / 路由切走时冲刷），切回时 layoutEffect + rAF 双设恢复——**不依赖浏览器对 display:none 滚动容器的隐式保留**（G1 归位：Chromium 保留、Firefox / Safari 不保证）；右栏 Inspector 维持单一 DOM，三态换键读写、内容零重建；折叠取值 = 实例值 → 服务器持久化旧偏好（`conductor.panels` 旧数据只读兼容）→ 默认展开；焦点在输入区时切走、切回自动回输入框（光标位置随组件保持挂载保留）。实例卸载（× 关闭 / LRU 淘汰 / 服务器删除 / 进设置中心）时 instanceUi 随组件卸载层一并清理。
+- 终端按服务器保活（上限 3、收起全挂断）属阶段 3（方案 §7）。
 
 ### WS 与 Basic 型服务器降级（§3.3-④）
 
