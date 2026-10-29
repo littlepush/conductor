@@ -135,11 +135,14 @@
 .termHost {
   position: absolute;
   inset: 0;
-  padding: 10px 12px;
+  /* 视觉内边距挂在 .xterm 元素上（见下条规则）：FitAddon 用「父元素高 −
+     xterm 自身 padding」算行列，padding 挂在本元素上会被重复计入，
+     末行溢出 xterm 盒被 overflow hidden 截断（Issue #32 截行残留） */
 }
 
 .termHost :global(.xterm) {
   height: 100%;
+  padding: 10px 12px;
 }
 
 /* exit / 建连失败后的复位条（贴终端区底部，不遮挡输出） */
