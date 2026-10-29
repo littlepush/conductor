@@ -1,0 +1,344 @@
+[
+  {
+    "name": "S3",
+    "status": "pass-deviation",
+    "ratio": 0.01328,
+    "diffCount": 68859,
+    "budget": 0.01,
+    "deviation": 0.015,
+    "structure": "pass"
+  },
+  {
+    "name": "S3.4",
+    "status": "pass",
+    "ratio": 0.007,
+    "diffCount": 36292,
+    "budget": 0.01,
+    "deviation": null,
+    "structure": "pass"
+  },
+  {
+    "name": "S3.5",
+    "status": "pass-deviation",
+    "ratio": 0.02493,
+    "diffCount": 129259,
+    "budget": 0.01,
+    "deviation": 0.027,
+    "structure": "pass"
+  },
+  {
+    "name": "S3.6",
+    "status": "pass",
+    "ratio": 0.00788,
+    "diffCount": 40863,
+    "budget": 0.01,
+    "deviation": null,
+    "structure": "pass"
+  },
+  {
+    "name": "S1",
+    "status": "pass-deviation",
+    "ratio": 0.01155,
+    "diffCount": 59880,
+    "budget": 0.01,
+    "deviation": 0.015,
+    "structure": "pass"
+  },
+  {
+    "name": "S1.1",
+    "status": "pass-deviation",
+    "ratio": 0.01021,
+    "diffCount": 52917,
+    "budget": 0.01,
+    "deviation": 0.013,
+    "structure": "pass"
+  },
+  {
+    "name": "S1.2",
+    "status": "pass-deviation",
+    "ratio": 0.01182,
+    "diffCount": 61286,
+    "budget": 0.01,
+    "deviation": 0.015,
+    "structure": "pass"
+  },
+  {
+    "name": "S3.1",
+    "status": "pass-deviation",
+    "ratio": 0.01919,
+    "diffCount": 99482,
+    "budget": 0.01,
+    "deviation": 0.024,
+    "structure": "pass"
+  },
+  {
+    "name": "S3.1.1",
+    "status": "pass-deviation",
+    "ratio": 0.01748,
+    "diffCount": 90591,
+    "budget": 0.01,
+    "deviation": 0.021,
+    "structure": "pass"
+  },
+  {
+    "name": "S3.1.2",
+    "status": "pass-deviation",
+    "ratio": 0.01817,
+    "diffCount": 94198,
+    "budget": 0.01,
+    "deviation": 0.022,
+    "structure": "pass"
+  },
+  {
+    "name": "C-Skin_Preview",
+    "status": "pass",
+    "ratio": 0.08468,
+    "diffCount": 9055,
+    "budget": 0.0947,
+    "deviation": null,
+    "structure": "pass"
+  },
+  {
+    "name": "C-Logo_Conductor",
+    "status": "pass",
+    "ratio": 0.00037,
+    "diffCount": 236,
+    "budget": 0.0104,
+    "deviation": null,
+    "structure": "pass"
+  },
+  {
+    "name": "C-Field_Row",
+    "status": "pass",
+    "ratio": 0.05076,
+    "diffCount": 2200,
+    "budget": 0.06,
+    "deviation": null,
+    "structure": "pass"
+  },
+  {
+    "name": "C-Logo_Mark_17",
+    "status": "pass",
+    "ratio": 0.02682,
+    "diffCount": 31,
+    "budget": 0.03,
+    "deviation": null,
+    "structure": "pass"
+  },
+  {
+    "name": "S2.4",
+    "status": "pass-deviation",
+    "ratio": 0.02298,
+    "diffCount": 119112,
+    "budget": 0.01,
+    "deviation": 0.027,
+    "structure": "pass"
+  },
+  {
+    "name": "C-Session_Item",
+    "status": "pass",
+    "ratio": 0.11116,
+    "diffCount": 5796,
+    "budget": 0.1235,
+    "deviation": null,
+    "structure": "pass"
+  },
+  {
+    "name": "C-Logo_Mark_40",
+    "status": "pass",
+    "ratio": 0.01219,
+    "diffCount": 78,
+    "budget": 0.0222,
+    "deviation": null,
+    "structure": "pass"
+  },
+  {
+    "name": "S2",
+    "status": "pass-deviation",
+    "ratio": 0.06275,
+    "diffCount": 325287,
+    "budget": 0.01,
+    "deviation": 0.067,
+    "structure": "pass"
+  },
+  {
+    "name": "S2.1",
+    "status": "pass-deviation",
+    "ratio": 0.08,
+    "diffCount": 414710,
+    "budget": 0.01,
+    "deviation": 0.084,
+    "structure": "pass"
+  },
+  {
+    "name": "S2.2",
+    "status": "pass-deviation",
+    "ratio": 0.04911,
+    "diffCount": 254569,
+    "budget": 0.01,
+    "deviation": 0.051,
+    "structure": "pass"
+  },
+  {
+    "name": "S2.3",
+    "status": "pass-deviation",
+    "ratio": 0.06521,
+    "diffCount": 338074,
+    "budget": 0.01,
+    "deviation": 0.069,
+    "structure": "pass"
+  },
+  {
+    "name": "S2.5",
+    "status": "pass-deviation",
+    "ratio": 0.03763,
+    "diffCount": 195051,
+    "budget": 0.01,
+    "deviation": 0.039,
+    "structure": "pass"
+  },
+  {
+    "name": "C-Msg_User",
+    "status": "pass",
+    "ratio": 0.01692,
+    "diffCount": 2546,
+    "budget": 0.0267,
+    "deviation": null,
+    "structure": "pass"
+  },
+  {
+    "name": "C-Thinking_Row",
+    "status": "pass",
+    "ratio": 0.05008,
+    "diffCount": 2003,
+    "budget": 0.0601,
+    "deviation": null,
+    "structure": "pass"
+  },
+  {
+    "name": "C-ToolCall_Row",
+    "status": "pass",
+    "ratio": 0.02637,
+    "diffCount": 1139,
+    "budget": 0.0385,
+    "deviation": null,
+    "structure": "pass"
+  },
+  {
+    "name": "C-Artifact_Row",
+    "status": "pass",
+    "ratio": 0.04606,
+    "diffCount": 1916,
+    "budget": 0.0561,
+    "deviation": null,
+    "structure": "pass"
+  },
+  {
+    "name": "C-Human_Banner",
+    "status": "pass",
+    "ratio": 0.02852,
+    "diffCount": 11460,
+    "budget": 0.0385,
+    "deviation": null,
+    "structure": "pass"
+  },
+  {
+    "name": "C-Queue_Row",
+    "status": "pass",
+    "ratio": 0.02455,
+    "diffCount": 1925,
+    "budget": 0.0346,
+    "deviation": null,
+    "structure": "pass"
+  },
+  {
+    "name": "S2.6",
+    "status": "pass-deviation",
+    "ratio": 0.03643,
+    "diffCount": 188872,
+    "budget": 0.01,
+    "deviation": 0.039,
+    "structure": "pass"
+  },
+  {
+    "name": "S2.7",
+    "status": "pass-deviation",
+    "ratio": 0.05538,
+    "diffCount": 287091,
+    "budget": 0.01,
+    "deviation": 0.059,
+    "structure": "pass"
+  },
+  {
+    "name": "S2.8",
+    "status": "pass-deviation",
+    "ratio": 0.03888,
+    "diffCount": 201549,
+    "budget": 0.01,
+    "deviation": 0.041,
+    "structure": "pass"
+  },
+  {
+    "name": "S3.2",
+    "status": "pass-deviation",
+    "ratio": 0.01247,
+    "diffCount": 64634,
+    "budget": 0.01,
+    "deviation": 0.015,
+    "structure": "pass"
+  },
+  {
+    "name": "S3.3",
+    "status": "pass-deviation",
+    "ratio": 0.03791,
+    "diffCount": 196529,
+    "budget": 0.01,
+    "deviation": 0.04,
+    "structure": "pass"
+  },
+  {
+    "name": "S3.3.1",
+    "status": "pass-deviation",
+    "ratio": 0.09303,
+    "diffCount": 518085,
+    "budget": 0.01,
+    "deviation": 0.096,
+    "structure": "pass"
+  },
+  {
+    "name": "S3.3.2",
+    "status": "pass-deviation",
+    "ratio": 0.08168,
+    "diffCount": 175363,
+    "budget": 0.01,
+    "deviation": 0.085,
+    "structure": "pass"
+  },
+  {
+    "name": "S3.3.3",
+    "status": "pass-deviation",
+    "ratio": 0.10231,
+    "diffCount": 120216,
+    "budget": 0.01,
+    "deviation": 0.105,
+    "structure": "pass"
+  },
+  {
+    "name": "C-Step_Node",
+    "status": "pass",
+    "ratio": 0.11967,
+    "diffCount": 7314,
+    "budget": 0.1297,
+    "deviation": null,
+    "structure": "pass"
+  },
+  {
+    "name": "C-List_Editor",
+    "status": "pass",
+    "ratio": 0.06112,
+    "diffCount": 6749,
+    "budget": 0.0711,
+    "deviation": null,
+    "structure": "pass"
+  }
+]

@@ -250,6 +250,9 @@ export const TARGETS = [
     // 走查批 D（2026-10-29，Issue #17 页签文字垂直居中，基准重导出）：
     // 页签上内边距 12→17（13px 字行在 48px 行带居中），实测 2.434% 不变，
     // 沿用 2.7%。证据见 visual/calibration/batch-d/README.md。
+    // 走查批 E（2026-10-29，Issue #33 双线合一 + #35 输入区改版，纯实现）：
+    // NEW SESSION 下方少一条线、输入盒 SEND 排改版，实测 2.298%，线内下降
+    // 沿用 2.7%。证据见 visual/calibration/batch-e/README.md。
     deviation: 0.027,
   },
   {
@@ -297,6 +300,9 @@ export const TARGETS = [
     // 右栏 #2 展开 + #1 收起行重排，时间线增加 TURN #1 折叠行 + TURN #2 组头
     // （下方内容整体下移 ~35px，首帧从顶部渲染是 Timeline 既定行为），
     // 实测 6.382%，偏差线上调至 6.7%。证据见 visual/calibration/batch-d/README.md。
+    // 走查批 E（2026-10-29，Issue #35 输入区改版，纯实现）：SEND 排 bottom-right +
+    // 输入盒 5 行上限，实测 6.275%，线内下降沿用 6.7%。证据见
+    // visual/calibration/batch-e/README.md。
     deviation: 0.067,
   },
   {
@@ -314,6 +320,7 @@ export const TARGETS = [
     // 长名换行（step_id · iN）+ CJK 抗锯齿噪声底，几何已逐行对位（calibration/u12 证据）。
     // 走查批 D（2026-10-29，Issue #19，基准重导出）：同 S2 倒序改版时间线位移，
     // 实测 8.116%，偏差线上调至 8.4%。证据见 visual/calibration/batch-d/README.md。
+    // 走查批 E（2026-10-29，Issue #35，纯实现）：实测 8.000%，线内沿用 8.4%。
     deviation: 0.084,
   },
   {
@@ -333,6 +340,7 @@ export const TARGETS = [
     // 走查批 D（2026-10-29，Issue #22 复制轻提示 + #17 页签居中，基准重导出）：
     // 右下角新增 "✓ copied" 浮层 + 页签文字下移 5px，实测 5.010%，沿用 5.1% 通过。
     // 证据见 visual/calibration/batch-d/README.md。
+    // 走查批 E（2026-10-29，Issue #35，纯实现）：实测 4.911%，线内沿用 5.1%。
     // 包围盒容差 6（仅右边，2026-10-28 四边实测见 calibration/u6/README §四）：
     // 基准右缘锚 = 顶栏徽章墨缘 2845；实际右缘锚 = tab » 图标墨缘 2849（漂移 4）。
     // 同一实现的 tab » 在 2848~2849 间亚像素抖动，而 S2/S2.1 基准右缘由 tokens
@@ -355,6 +363,7 @@ export const TARGETS = [
     // 证据见 visual/calibration/u12/README.md；上调须走新的偏差清单，不得直接改数值。
     // 走查批 D（2026-10-29，Issue #19，基准重导出）：同 S2 倒序改版时间线位移，
     // 实测 6.627%，偏差线上调至 6.9%。证据见 visual/calibration/batch-d/README.md。
+    // 走查批 E（2026-10-29，Issue #35，纯实现）：实测 6.521%，线内沿用 6.9%。
     deviation: 0.069,
     // 同 S2.2（四边实测归因相同）：基准右缘锚 = 顶栏徽章 2845，实际 = tab » 2849。
     bboxTolerance: 6,
@@ -378,6 +387,7 @@ export const TARGETS = [
     // 走查批 D（2026-10-29，Issue #26 右栏窄轨改版，基准重导出）：12px 边条 +
     // 悬浮 «| 图标重建为 48 窄轨（« 行头 + 图标计数），实测 3.761%，沿用 3.9% 通过。
     // 证据见 visual/calibration/batch-d/README.md。
+    // 走查批 E（2026-10-29，Issue #35，纯实现）：实测 3.763%，线内沿用 3.9%。
     // 包围盒容差 6（仅右边，四边实测见 calibration/u6/README §四）：
     // 基准右缘锚 = « 边条图标墨缘 2850（布局 C 导出）；实际右缘锚 = 顶栏徽章
     // 墨缘 2845（实际侧 « 图标墨缘 2847 未成为全局右缘），漂移 5。
@@ -470,6 +480,7 @@ export const TARGETS = [
     // 上调须走新的偏差清单，不得直接改数值。
     // 走查批 D（2026-10-29，Issue #17 页签居中，基准重导出）：实测 3.665%，沿用 3.9%。
     // 证据见 visual/calibration/batch-d/README.md。
+    // 走查批 E（2026-10-29，Issue #35，纯实现）：实测 3.643%，线内沿用 3.9%。
     deviation: 0.039,
     // 包围盒容差 8（基准图画板锚点偏差，2026-10-28 四边实测见 calibration/u7/README §四）：
     // 左缘锚 = 顶栏 Logo 墨缘，S2.6/S2.8 画板比 S2 系其余画板偏左 8px、偏上 7px
@@ -490,6 +501,9 @@ export const TARGETS = [
     // U12（2026-10-29，右栏手风琴改版）：实测 4.084%，冻结线上调至 4.4%。
     // 走查批 D（2026-10-29，Issue #19，基准重导出）：同 S2 倒序改版时间线位移，
     // 实测 5.648%，偏差线上调至 5.9%。证据见 visual/calibration/batch-d/README.md。
+    // 走查批 E（2026-10-29，Issue #31/#32 终端字体 + 行高 + fit 口径，纯实现）：
+    // 真实终端路径，fixture 静态体行距 20 未动；实测 5.538%，线内下降沿用 5.9%。
+    // 证据见 visual/calibration/batch-e/README.md。
     deviation: 0.059,
     // 包围盒容差 6（仅右边，归因同 S2.2/S2.6 纪律）：基准终端头 Close 图标墨缘 2850，
     // 实现侧 TerminalDock Close 墨缘 2844（基准随 u11d 重导出右移，实现未改），互差 6。
@@ -507,6 +521,7 @@ export const TARGETS = [
     // 上调须走新的偏差清单，不得直接改数值。
     // 走查批 D（2026-10-29，Issue #17 页签居中，基准重导出）：实测 3.909%，沿用 4.1%。
     // 证据见 visual/calibration/batch-d/README.md。
+    // 走查批 E（2026-10-29，Issue #35，纯实现）：实测 3.888%，线内沿用 4.1%。
     deviation: 0.041,
     // 同 S2.6（画板锚点左 8px / 上 7px，四边实测见 calibration/u7/README §四）
     bboxTolerance: 8,

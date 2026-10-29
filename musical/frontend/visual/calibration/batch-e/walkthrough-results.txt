@@ -1,0 +1,21 @@
+PASS #33 NEW SESSION 带 border-bottom 粗线 — 1px solid
+PASS #33 .groups 无 border-top — 0px none
+PASS #33 .groups 无 margin-top — 0px
+PASS #33 NEW SESSION 与分组树之间无 1px 缝隙 — gap=0
+PASS #34 hover 底 accent-soft — rgb(22, 48, 31)
+PASS #34 hover 左边线 inset 2px 0 0 accent — rgb(74, 255, 138) 2px 0px 0px 0px inset
+PASS #34 hover 无圆角 — 0px
+PASS #35 单行输入盒高 50 — rowH=50
+PASS #35 单行 SEND 排垂直居中（偏差≤2px） — {"rowH":50,"rowCenter":861,"actionsCenter":862.5,"taHeight":35,"taMinH":"35px","overflowY":"auto"}
+PASS #35 输入盒封定 5 行（≤110px） — clientH=110
+PASS #35 8 行内容出现滚动 — scrollH=168
+PASS #35 SEND 排底缘贴输入盒底（≤2px） — {"taClientH":110,"taScrollH":168,"rowBottom":886,"actionsBottom":879,"actionsRight":1079,"rowRight":1088,"taBottom":879}
+PASS #35 SEND 排右对齐（±2px） — right=1079/1088
+PASS #31 xterm 字体族含 JetBrains Mono — "JetBrains Mono", ui-monospace, "SF Mono", SFMono-Regular, M
+PASS #31 字体就绪（document.fonts.check）
+PASS #31 字宽 = JetBrains Mono 7.8px（量元 32 个 W） — charW=7.8125
+PASS #32 行距 cell = 20px — [20,20,20,20,20,20]
+PASS #32 行数 11（230 ÷ 20） — rows=11
+PASS #32 marker 行完整可见（不截） — {"total":11,"screenH":220,"screenW":1396,"xtermContentH":229,"xtermContentW":1416,"markerVisible":true,"lastRowBottom":881,"contentBottom":890,"screenInside":true}
+PASS #32 屏幕不溢出 xterm 内容盒（纵横双向） — {"total":11,"screenH":220,"screenW":1396,"xtermContentH":229,"xtermContentW":1416,"markerVisible":true,"lastRowBottom":881,"contentBottom":890,"screenInside":true}
+PASS #32 可见行 11 行 × 20 = 220 ≤ 内容盒 230 — {"total":11,"screenH":220,"screenW":1396,"xtermContentH":229,"xtermContentW":1416,"markerVisible":true,"lastRowBottom":881,"contentBottom":890,"screenInside":true}
