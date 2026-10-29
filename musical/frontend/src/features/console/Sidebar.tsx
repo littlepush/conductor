@@ -12,11 +12,11 @@ import { queryKeys } from "../../lib/query";
 import { DRAFT_KEY_BLANK, EMPTY_DRAFT, useDraftStore } from "../../stores/draft";
 import { useServersStore } from "../../stores/servers";
 import { usePanelsStore, selectPanels } from "../../stores/panels";
-import { useSessionInstancesStore } from "../../stores/sessionInstances";
+import { useOpenSessionStore } from "../../stores/openSession";
+import { closeInstance, currentInstanceFromLocation } from "./closeInstance";
 import type { ConsoleFixture } from "./consoleFixture";
 import { SessionItem } from "./SessionItem";
 import { sessionDot } from "./sessionStatus";
-import { useOpenSessionStore } from "../../stores/openSession";
 import styles from "./Sidebar.module.css";
 
 // S2 侧栏（navigation.md「S2 侧栏」）：
@@ -28,8 +28,10 @@ import styles from "./Sidebar.module.css";
 // - 会话列表刷新：WS 帧触发失效（打开会话的数据通道，见 SessionConsolePage）
 //   + 15s 轮询兜底，数据全部走 TanStack Query 缓存（离线服务器保留最近成功数据）。
 //
-// × 关闭页签是纯浏览器侧动作（navigation.md）：清掉该页签的草稿；
-// 关的是当前打开的会话时同时退回空白草稿页。服务端会话保留，删除走会话头 ⋯ 菜单（U6）。
+// × 关闭页签是纯浏览器侧动作（navigation.md）：× 走统一关闭函数
+// closeInstance——清掉该页签草稿并卸载其内容实例；关的是当前打开的会话时切到
+// 最近使用的剩余打开实例（没有则回空白草稿页，D1 页签式语义）。服务端会话保留，
+// 删除走会话头 ⋯ 菜单（U6）。
 
 /** 从当前 URL 取打开的会话标识（侧栏与会话页共用同一 hash 路由）。 */
 function useOpenSessionRef(): { sid: string | null; serverId: string | null } {
@@ -51,7 +53,6 @@ export function Sidebar() {
 
   const draft = useDraftStore((s) => s.drafts[DRAFT_KEY_BLANK]) ?? EMPTY_DRAFT;
   const updateDraft = useDraftStore((s) => s.updateDraft);
-  const clearDraft = useDraftStore((s) => s.clearDraft);
 
   const fx = useFixture<ConsoleFixture>();
   const fixtureHealth = fx.kind === "on" ? (fx.data.health ?? null) : null;
@@ -98,16 +99,16 @@ export function Sidebar() {
     return expandOverride[server.id] ?? online;
   };
 
-  const closeTab = (_serverId: string, sid: string | null) => {
+  const closeTab = (serverId: string, sid: string | null) => {
     if (sid) {
-      clearDraft(sid);
-      // 页签 × = 立即卸载该会话页实例（它卸载时的 cleanup 会关 WS 通道并清时间线数据）
-      useSessionInstancesStore.getState().evict({ serverId: _serverId, sessionId: sid });
+      // 关闭动作层（方案 §4.3）：清草稿 + 抽屉归属清理 + 卸载实例；
+      // 关当前 → 切最近使用的剩余实例，无则空白草稿页（D1）
+      closeInstance({ serverId, sessionId: sid }, currentInstanceFromLocation(location), navigate);
     } else {
       updateDraft(DRAFT_KEY_BLANK, { text: "", attachments: [], workdir: "", provider: null, agent: null, thoughtLevel: null, template: null });
-    }
-    if (openRef.sid === sid || (sid === null && location.pathname === "/")) {
-      navigate("/");
+      if (location.pathname === "/") {
+        navigate("/");
+      }
     }
   };
 
