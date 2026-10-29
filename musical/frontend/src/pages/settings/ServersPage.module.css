@@ -97,12 +97,11 @@
   background: var(--text-dim);
 }
 
-/* 左块：名称行 + url 行（靠上排，定稿图名称字顶 = 卡顶 +19.5）；点击 = CONNECT 切当前服务器 */
+/* 左块：名称行 + url 行（.pen 源卡片 alignItems center：整个左块在卡内垂直居中） */
 .nameBlock {
   display: flex;
   flex-direction: column;
-  justify-content: flex-start;
-  padding-top: 15px;
+  justify-content: center;
   /* 名称/ url 行距 3（PNG 实测：名称行 125-143，url 行 146-159）；
      宽度 = 指标列锚定 nameBlock 尾端（x+宽 = VERSION 列位 570.5），x 左移 4、宽 +4 补偿 */
   gap: 3px;
@@ -165,14 +164,12 @@
   text-overflow: ellipsis;
 }
 
-/* 指标列（标签行 + 数值行；靠上排：标签字顶 = 卡顶 +12.5）。
-   align-self: stretch 关键：卡片是 align-items center，不设的话这个块
-   会按内容高度（约 41px）在卡里垂直居中，整列下移。 */
+/* 指标列（标签行 + 数值行；.pen 源 Stats 节点 alignItems center：整行在卡内
+   垂直居中，与左块 / 右簇同一条中心线）。AUTH 徽章是第 5 个指标列
+   （.pen 源 Auth 节点就在 Stats 里，K 标签 + chip 纵向排列），不在右簇 */
 .metrics {
   display: flex;
-  align-items: flex-start;
-  align-self: stretch;
-  padding-top: 12px;
+  align-items: center;
   flex: 1;
   min-width: 0;
 }
@@ -268,14 +265,14 @@
   border-color: var(--border-subtle);
 }
 
-/* 右缘：baton 版本 / 离线说明 + 三个行内图标按钮（靠上排，字顶 = 卡顶 +25.5）。
-   右簇几何逐值取自 PNG 扫描：文本→首图标间隙 19.5、图标 ink pitch ≈25
-   （iconGroup gap 10）、图标右缘对齐卡内缘 1392（右对齐自然满足） */
+/* 右缘：baton 版本 / 离线说明 + 三个行内图标按钮（.pen 源 Actions 节点
+   alignItems center、padding-left 16：图标组在卡内垂直居中，与左块 / 指标行
+   同一条中心线；不再手推 padding-top）。右簇几何逐值取自 PNG 扫描：
+   文本→首图标间隙 19.5、图标 ink pitch ≈25（iconGroup gap 10）、
+   图标右缘对齐卡内缘 1392（右对齐自然满足） */
 .actions {
   display: flex;
-  align-items: flex-start;
-  align-self: stretch;
-  padding-top: 25px;
+  align-items: center;
   flex: none;
   margin-left: 16px;
 }
