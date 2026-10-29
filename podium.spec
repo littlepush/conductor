@@ -1,12 +1,19 @@
 # -*- mode: python ; coding: utf-8 -*-
-# podium 单一二进制打包配置（与 baton.spec 同款形态；入口 podium.cli:main）。
+# podium onedir packaging config (same shape as baton.spec; entry podium.cli:main).
 #
-# 前端静态资源（可选）：构建二进制前设置环境变量 PODIUM_WEBROOT 指向 musical
-# 的构建产物目录（musical/src/conductor/musical），该目录会以 conductor/musical
-# 打进二进制（onefile 运行时解包到 sys._MEIPASS，_MEIPASS 本身在 sys.path
-# 上），podium 启动时经 config.musical_webroot() 扫描 sys.path 自动发现并
-# 提供 Web 界面。未设置时不打进任何东西，运行时按 --webroot /
-# $PODIUM_HOME/share/web / musical 探测的既有规则挂载。
+# onedir means `pyinstaller podium.spec` produces a directory dist/podium/
+# containing the launcher (dist/podium/podium) plus a _internal/ folder with
+# all dependencies. Unlike onefile, nothing is unpacked to a temp directory
+# at startup, so `podium --version` and `podium -h` return instantly and no
+# _MEI* temp directories are left behind.
+#
+# Frontend static assets (optional): set PODIUM_WEBROOT before building to
+# the musical build output directory (musical/src/conductor/musical). The
+# directory is bundled as conductor/musical. At runtime the _internal
+# directory is on sys.path, so config.musical_webroot() discovers it
+# automatically and serves the web UI. When unset, nothing is bundled and
+# the existing --webroot / $PODIUM_HOME/share/web / musical probing rules
+# apply at runtime.
 
 import os
 from pathlib import Path
@@ -35,9 +42,8 @@ pyz = PYZ(a.pure)
 exe = EXE(
     pyz,
     a.scripts,
-    a.binaries,
-    a.datas,
     [],
+    exclude_binaries=True,
     name='podium',
     debug=False,
     bootloader_ignore_signals=False,
@@ -51,4 +57,14 @@ exe = EXE(
     target_arch=None,
     codesign_identity=None,
     entitlements_file=None,
+)
+
+coll = COLLECT(
+    exe,
+    a.binaries,
+    a.datas,
+    strip=False,
+    upx=True,
+    upx_exclude=[],
+    name='podium',
 )

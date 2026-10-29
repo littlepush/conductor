@@ -1,5 +1,11 @@
 # -*- mode: python ; coding: utf-8 -*-
-
+# baton onedir packaging config (same shape as podium.spec).
+#
+# onedir means `pyinstaller baton.spec` produces a directory dist/baton/
+# containing the launcher (dist/baton/baton) plus a _internal/ folder with
+# all dependencies. Unlike onefile, nothing is unpacked to a temp directory
+# at startup, so `baton --version` and `baton -h` return instantly and no
+# _MEI* temp directories are left behind.
 
 a = Analysis(
     ['baton/src/baton/__main__.py'],
@@ -19,9 +25,8 @@ pyz = PYZ(a.pure)
 exe = EXE(
     pyz,
     a.scripts,
-    a.binaries,
-    a.datas,
     [],
+    exclude_binaries=True,
     name='baton',
     debug=False,
     bootloader_ignore_signals=False,
@@ -35,4 +40,14 @@ exe = EXE(
     target_arch=None,
     codesign_identity=None,
     entitlements_file=None,
+)
+
+coll = COLLECT(
+    exe,
+    a.binaries,
+    a.datas,
+    strip=False,
+    upx=True,
+    upx_exclude=[],
+    name='baton',
 )
