@@ -58,6 +58,14 @@
   gap: 2px;
 }
 
+/* 视口底部空间不足时向上展开（Issue #10：输入区 / 设置表单底部的下拉） */
+.panelUp {
+  top: auto;
+  bottom: 100%;
+  margin-top: 0;
+  margin-bottom: 4px;
+}
+
 .item {
   display: flex;
   align-items: center;

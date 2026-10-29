@@ -29,7 +29,9 @@ interface SelectProps {
 
 export function Select({ value, options, onChange, disabled = false, placeholder, prefix, forceFocus = false, className, style }: SelectProps) {
   const [open, setOpen] = useState(false);
+  const [dropUp, setDropUp] = useState(false);
   const rootRef = useRef<HTMLDivElement>(null);
+  const fieldRef = useRef<HTMLDivElement>(null);
 
   // 点击面板外部时关闭
   useEffect(() => {
@@ -42,6 +44,16 @@ export function Select({ value, options, onChange, disabled = false, placeholder
     document.addEventListener("pointerdown", onPointerDown);
     return () => document.removeEventListener("pointerdown", onPointerDown);
   }, [open]);
+
+  // 视口边界检测（Issue #10）：面板默认向下展开；下方空间不足（输入区 /
+  // 设置表单底部）时改为向上展开（drop-up），保证条目完整可见
+  useEffect(() => {
+    if (!open) return;
+    const rect = fieldRef.current?.getBoundingClientRect();
+    if (!rect) return;
+    const estimate = options.length * 26 + 16;
+    setDropUp(rect.bottom + estimate > window.innerHeight);
+  }, [open, options.length]);
 
   const current = options.find((o) => o.value === value) ?? null;
   const fieldClasses = [
@@ -56,6 +68,7 @@ export function Select({ value, options, onChange, disabled = false, placeholder
   return (
     <div ref={rootRef} style={{ position: "relative", ...style }}>
       <div
+        ref={fieldRef}
         className={fieldClasses}
         role="combobox"
         aria-expanded={open}
@@ -71,7 +84,7 @@ export function Select({ value, options, onChange, disabled = false, placeholder
         <Icon name="chevron-down" size={11} />
       </div>
       {open && (
-        <div className={styles.panel} role="listbox">
+        <div className={`${styles.panel} ${dropUp ? styles.panelUp : ""}`} role="listbox">
           {options.map((option) => {
             const selected = option.value === value;
             const itemClasses = [
