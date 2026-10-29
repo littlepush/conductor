@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { useParams, useSearchParams } from "react-router";
+import { useLocation, useSearchParams } from "react-router";
 
 import { Composer } from "../features/console/Composer";
 import { EmptyState } from "../features/console/EmptyState";
@@ -21,7 +21,7 @@ import { useServersStore } from "../stores/servers";
 import { useSessionInstancesStore } from "../stores/sessionInstances";
 import styles from "./SessionConsolePage.module.css";
 
-// S2 任务执行台页面（两条路由共用）：
+// S2 任务执行台页面（控制台通配路由 * 的唯一元素，控制台内部导航不卸载）：
 // - #/：S2.4 空白草稿空态（草稿在内存，未建会话）；
 // - #/session/:sid?server=：历史会话直开（§3.3-②：server 参数解析归属服务器，
 //   缺省取当前服务器；校验服务器存在且在线后取该服务器会话数据）。
@@ -29,46 +29,55 @@ import styles from "./SessionConsolePage.module.css";
 // 任何业务帧到达同时作废该服务器的会话列表缓存（trailing 节流 2s）；
 // 写操作（发送 / 排队动作 / 人工提交）完成后 kick 轮询通道（Basic 降级用）。
 //
-// 会话页多实例（Issue #24）：会话路由的内容区按 服务器/会话 多实例常驻挂载，
-// 切换会话只是显隐（display:none），每实例保留各自的滚动位置、展开 turn、
-// 选中态与输入区内联状态；实例上限见 stores/sessionInstances.ts（超出卸载
-// 最久没看的），侧栏 × 关闭页签 = 立即卸载。实例从页面消失时它自己的
-// cleanup（关 WS 通道 + resetSession 清时间线数据）跟着执行。
+// 会话页多实例（Issue #24）：内容区按 服务器/会话 多实例常驻挂载，
+// 切换会话 / 草稿只是显隐（display:none），每实例保留各自的滚动位置、
+// 展开 turn、选中态与输入区内联状态；实例上限见 stores/sessionInstances.ts
+// （超出卸载最久没看的），侧栏 × 关闭页签 = 立即卸载。实例从页面消失时它
+// 自己的 cleanup（关 WS 通道 + resetSession 清时间线数据）跟着执行。
 
 /** WS 帧失效的节流间隔：流式期间帧很密，失效 trailing 合并到 2s 一次。 */
 const INVALIDATE_THROTTLE_MS = 2_000;
 
 export function SessionConsolePage() {
-  const { sid } = useParams();
+  const location = useLocation();
   const [searchParams] = useSearchParams();
   const serverParam = searchParams.get("server");
   const activeServerId = useServersStore((s) => s.activeServerId);
   const serverId = serverParam ?? activeServerId;
 
-  if (sid === undefined) {
-    // 空白草稿页：单实例不缓存（没有时间线数据；草稿本体在 draft store 按 sid 存）
-    return <SessionConsoleInstance serverId={serverId} sid={null} visible />;
-  }
-  return <SessionInstances serverId={serverId} sid={sid} />;
+  // 路由指到 #/session/:sid 时打开对应实例；其它路径（空白草稿 / 未知路径）
+  // 只显示空白草稿实例（会话实例保持挂载隐藏）
+  const match = /^\/session\/([^/]+)$/.exec(location.pathname);
+  const sid = match ? decodeURIComponent(match[1]) : null;
+
+  return (
+    <div className={styles.page}>
+      <SessionConsoleInstance serverId={serverId} sid={null} visible={sid === null} />
+      <SessionInstances serverId={serverId} sid={sid} />
+    </div>
+  );
 }
 
 /** 多实例容器：路由指向的会话保持挂载，之前看过的会话实例常驻、隐藏保留状态。 */
-function SessionInstances({ serverId, sid }: { serverId: string | null; sid: string }) {
+function SessionInstances({ serverId, sid }: { serverId: string | null; sid: string | null }) {
   const servers = useServersStore((s) => s.servers);
   const server = servers.find((item) => item.id === serverId) ?? null;
   const instances = useSessionInstancesStore((s) => s.instances);
   const touch = useSessionInstancesStore((s) => s.touch);
 
-  // 路由指向的会话保持挂载（touch 幂等：已挂载的移到最近使用，超出上限卸最旧的）
+  // 路由指向的会话保持挂载（touch 幂等：已挂载的移到最近使用，超出上限卸最旧的）；
+  // sid 为 null（空白草稿页）时不增删实例，已挂载实例全部隐藏保留
   useEffect(() => {
-    if (serverId) {
+    if (serverId && sid) {
       touch({ serverId, sessionId: sid });
     }
   }, [serverId, sid, touch]);
 
-  if (!server) {
+  // 路由指向的会话归属服务器不存在：整组实例卸载（极端情况，服务器已删），
+  // 路由级提示；草稿页（sid=null）的未知服务器提示由草稿实例自己渲染
+  if (!server && sid !== null) {
     return (
-      <div className={styles.page}>
+      <div className={`${styles.instance} ${styles.instanceHidden}`}>
         <div className={styles.routeNotice} role="alert">
           unknown server · {serverId ?? "current"} not in the server list
         </div>
@@ -76,14 +85,15 @@ function SessionInstances({ serverId, sid }: { serverId: string | null; sid: str
     );
   }
 
-  const currentKey = `${server.id}/${sid}`;
+  const currentKey = server && sid ? `${server.id}/${sid}` : null;
   // 首帧实例表还没写入（touch 在 effect 里跑）：把当前会话并进渲染列表，避免闪空
-  const refs = instances.some((item) => `${item.serverId}/${item.sessionId}` === currentKey)
-    ? instances
-    : [...instances, { serverId: server.id, sessionId: sid }];
+  const refs =
+    currentKey && server && !instances.some((item) => `${item.serverId}/${item.sessionId}` === currentKey)
+      ? [...instances, { serverId: server.id, sessionId: sid as string }]
+      : instances;
 
   return (
-    <div className={styles.instanceStack}>
+    <>
       {refs.map((ref) => {
         const key = `${ref.serverId}/${ref.sessionId}`;
         return (
@@ -95,7 +105,7 @@ function SessionInstances({ serverId, sid }: { serverId: string | null; sid: str
           />
         );
       })}
-    </div>
+    </>
   );
 }
 
@@ -229,7 +239,7 @@ function SessionConsoleInstance({
 
   if (!server) {
     return (
-      <div className={styles.page}>
+      <div className={`${styles.instance} ${visible ? "" : styles.instanceHidden}`}>
         <div className={styles.routeNotice} role="alert">
           unknown server · {serverId ?? "current"} not in the server list
         </div>
@@ -241,7 +251,7 @@ function SessionConsoleInstance({
   const showTimeline = sid !== null && (serverOnline || fixtureTimeline !== null);
 
   return (
-    <div className={`${styles.page} ${visible ? "" : styles.instanceHidden}`}>
+    <div className={`${styles.instance} ${visible ? "" : styles.instanceHidden}`}>
       <SessionHeader
         server={server}
         session={effectiveSession}

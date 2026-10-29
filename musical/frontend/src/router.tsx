@@ -21,10 +21,14 @@ export const router = createHashRouter([
     path: "/",
     element: <AppShell />,
     children: [
-      // S2.4 空白 draft 空态：没有选中会话
+      // S2 执行台（AppShell）：index（空白草稿）+ 通配（会话页等）挂同一个
+      // SessionConsolePage 元素。同组件同位置，React 复用实例——控制台内部
+      // 导航（会话 ↔ 草稿、会话 ↔ 会话）不卸载组件，内容区多实例常驻、
+      // 切换只是显隐（Issue #24）。
+      // 控制台以外的路径（/settings 系列、DEV 的 /_dev/*）是平级分支，
+      // 精确路径优先级高于 *，不受影响。
       { index: true, element: <SessionConsolePage /> },
-      // S2 任务执行台占位（显示会话标识）
-      { path: "session/:sid", element: <SessionConsolePage /> },
+      { path: "*", element: <SessionConsolePage /> },
     ],
   },
   {

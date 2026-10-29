@@ -23,18 +23,15 @@
   padding: 0 16px;
 }
 
-/* 会话多实例容器（Issue #24）：实例绝对定位填满中列，当前实例显示、
-   其余 display:none 隐藏但保持挂载（滚动位置 / 展开态 / 选中态全保留；
-   实测 Chromium 对 display:none 的滚动容器保留 scrollTop，切回不丢滚动位置） */
-.instanceStack {
+/* 单个实例（草稿页 / 会话页共用）：外层 .page 的 flex 列里各占一份，
+   当前实例显示、隐藏实例 display:none 但保持挂载——滚动位置 / 展开态 /
+   选中态全保留（实测 Chromium 对 display:none 的滚动容器保留 scrollTop，
+   切回不丢滚动位置） */
+.instance {
   flex: 1;
   min-height: 0;
-  position: relative;
-}
-
-.instanceStack > * {
-  position: absolute;
-  inset: 0;
+  display: flex;
+  flex-direction: column;
 }
 
 .instanceHidden {
