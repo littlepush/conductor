@@ -1,6 +1,7 @@
 """podium test fixtures and the in-process start/stop helpers (design doc §5.2 tests/conftest.py).
 
-- podium_config: an isolated config with a temporary home (clears PODIUM_* env vars and points HOME at a temp dir);
+- podium_config: an isolated config with a temporary home (clears PODIUM_* env vars, points HOME at a temp dir, and
+  pins sys.argv so the default baton sibling lookup stays deterministic);
 - running_podium: starts an in-process instance along the production path (AppRunner + middleware + turn_manager),
   binds 127.0.0.1 on an ephemeral port, and runs the full app teardown on exit (including baton reaping and DB close);
 - make_session: creates a session row directly through the store (S1 has no HTTP creation endpoint yet).
@@ -9,6 +10,7 @@
 from __future__ import annotations
 
 import logging
+import sys
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
 from dataclasses import dataclass
@@ -40,6 +42,10 @@ def podium_config(tmp_path, monkeypatch) -> Config:
     for name in PODIUM_ENV_VARS:
         monkeypatch.delenv(name, raising=False)
     monkeypatch.setenv("HOME", str(tmp_path / "home"))
+    # Pin argv: the default baton lookup derives the sibling directory from sys.argv[0],
+    # which under pytest points at the pytest binary — an unrelated directory the tests
+    # must never probe.
+    monkeypatch.setattr(sys, "argv", ["podium"])
     return load_config(cli_home=str(tmp_path / "podium"))
 
 

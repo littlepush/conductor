@@ -71,19 +71,33 @@ def _default_baton_exec(argv0: str | None = None) -> str:
     podium executable itself, then the bare name DEFAULT_BATON_EXEC which the
     operating system resolves through PATH.
 
-    Under PyInstaller, sys.argv[0] is the podium binary, so a baton shipped
-    next to it (the release layout) is found. When running from source
-    ("python -m podium"), sys.argv[0] is __main__.py inside the package; the
-    sibling check misses there and we fall back to PATH.
+    Only an argv0 that carries directory information (contains a path
+    separator) is used for the sibling check. A bare command name such as
+    "podium" — how subprocess.run(["podium"]) or a shell PATH lookup passes
+    argv0 — would otherwise resolve against the current working directory and
+    could silently pick up an unrelated "baton" file sitting there. The
+    sibling must also be executable: an existing but non-executable file is
+    skipped and the lookup falls back to PATH (Windows has no executable bit,
+    so the check is POSIX-only).
+
+    Under PyInstaller, sys.argv[0] is the podium binary (invoked as
+    "./podium" or "dist/podium"), so a baton shipped next to it (the release
+    layout) is found. When running from source ("python -m podium"),
+    sys.argv[0] is __main__.py inside the package; the sibling check misses
+    there and we fall back to PATH.
     """
     argv0 = sys.argv[0] if argv0 is None else argv0
     if not argv0:
         return DEFAULT_BATON_EXEC
+    if os.sep not in argv0 and (os.altsep is None or os.altsep not in argv0):
+        return DEFAULT_BATON_EXEC  # a bare command name carries no directory information
     name = "baton.exe" if sys.platform == "win32" else "baton"
     sibling = Path(argv0).resolve().parent / name
-    if sibling.is_file():
-        return str(sibling)
-    return DEFAULT_BATON_EXEC
+    if not sibling.is_file():
+        return DEFAULT_BATON_EXEC
+    if sys.platform != "win32" and not os.access(sibling, os.X_OK):
+        return DEFAULT_BATON_EXEC  # an existing but non-executable sibling must not be picked up
+    return str(sibling)
 
 
 @dataclass(frozen=True)

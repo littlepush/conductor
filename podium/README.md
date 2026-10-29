@@ -52,7 +52,7 @@ podium v0.1.0 started
 | `--home` | `PODIUM_HOME` | `$HOME/.conductor/podium` | 数据根目录（数据库与日志都在这下面） |
 | `--auth-user` / `--auth-password` | `PODIUM_AUTH_USER` / `PODIUM_AUTH_PASSWORD` | 无 | Basic 鉴权账号密码 |
 | `--api-token` | `PODIUM_API_TOKEN` | 无 | API Token（Bearer 鉴权） |
-| `--baton-exec` | `PODIUM_BATON_EXEC` | 先找 podium 同目录的 `baton`，再 PATH 查找 | baton 可执行文件路径（显式参数 > 同目录 > PATH） |
+| `--baton-exec` | `PODIUM_BATON_EXEC` | 先找 podium 同目录的 `baton`，再 PATH 查找 | baton 可执行文件路径（显式参数 > 环境变量 > 同目录 > PATH） |
 | `--webroot` | `PODIUM_WEBROOT` | 自动推导 | Web 界面静态资源目录（缺省 `$PODIUM_HOME/share/web`，再扫描 sys.path 探测 musical 的 `conductor/musical` 产物目录；都不存在则不挂载） |
 | `--cors-origin` | `PODIUM_CORS_ORIGIN` | 关闭 | 开发跨域允许的来源（如 `http://localhost:5173`，只作用于 `/api/*`） |
 

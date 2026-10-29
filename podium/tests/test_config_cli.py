@@ -185,6 +185,7 @@ def test_baton_exec_sibling_hit(clean_env, monkeypatch, tmp_path):
     (bin_dir / "podium").write_text("", encoding="utf-8")
     sibling = bin_dir / "baton"
     sibling.write_text("", encoding="utf-8")
+    sibling.chmod(0o755)
     monkeypatch.setattr(sys, "argv", [str(bin_dir / "podium"), "serve"])
     config = load_config()
     assert config.baton_exec == str(sibling)
@@ -219,6 +220,32 @@ def test_baton_exec_source_run_falls_back_to_path(clean_env, monkeypatch, tmp_pa
     package_dir = tmp_path / "src" / "podium"
     package_dir.mkdir(parents=True)
     monkeypatch.setattr(sys, "argv", [str(package_dir / "__main__.py")])
+    config = load_config()
+    assert config.baton_exec == "baton"
+
+
+def test_baton_exec_bare_argv0_falls_back_to_path(clean_env, monkeypatch, tmp_path):
+    """A bare argv0 ("podium" as passed by subprocess.run / a PATH lookup) carries no
+    directory information: even with a "baton" file in the current working directory,
+    the lookup must not resolve against the CWD and falls back to PATH."""
+    (tmp_path / "baton").write_text("", encoding="utf-8")  # an unrelated baton sitting in the CWD
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setattr(sys, "argv", ["podium", "serve"])
+    config = load_config()
+    assert config.baton_exec == "baton"
+
+
+@pytest.mark.skipif(
+    sys.platform == "win32", reason="Windows has no executable bit; the check is POSIX-only"
+)
+def test_baton_exec_sibling_not_executable_falls_back_to_path(clean_env, monkeypatch, tmp_path):
+    """A sibling that exists but is not executable must not be picked up silently: fall back to PATH."""
+    bin_dir = tmp_path / "dist"
+    bin_dir.mkdir()
+    (bin_dir / "podium").write_text("", encoding="utf-8")
+    sibling = bin_dir / "baton"
+    sibling.write_text("", encoding="utf-8")  # default mode 0o644: present but not executable
+    monkeypatch.setattr(sys, "argv", [str(bin_dir / "podium"), "serve"])
     config = load_config()
     assert config.baton_exec == "baton"
 
