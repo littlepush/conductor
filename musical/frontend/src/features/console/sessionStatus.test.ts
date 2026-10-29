@@ -4,6 +4,7 @@ import { describe, expect, it } from "vitest";
 
 import type { SessionItem, Turn } from "../../lib/api/types";
 import { sessionDot } from "./sessionStatus";
+import { shortId, turnStatusRender } from "./SessionHeader";
 
 function makeSession(activeTurn: Partial<Turn> | null): SessionItem {
   return {
@@ -37,5 +38,60 @@ describe("sessionDot", () => {
 
   it("无在途 turn → ok", () => {
     expect(sessionDot(makeSession(null), false)).toBe("ok");
+  });
+});
+
+describe("会话头状态文（Issue #11：头部展示 session_id 而非 turn_id）", () => {
+  it("shortId 截成前缀 + 8 位（设计稿 cs_01J9X4KM 口径）", () => {
+    expect(shortId("cs_01jbj0q4wfhp4s8f6pz87jmvy3")).toBe("cs_01jbj0q4");
+    expect(shortId("tn_01J9X4KM8W2H3J4K5L6M7N8")).toBe("tn_01J9X4KM");
+  });
+
+  it("状态文前缀 = session_id 短格式，不含 turn_id", () => {
+    const base = makeSession({}).active_turn as Turn;
+    const entry = {
+      turn: {
+        ...base,
+        turn_id: "tn_zzzzzz999",
+        status: "waiting_human",
+        wait_kind: "agent_question" as const,
+        started_at: "2026-10-25T14:00:00",
+      },
+      jobs: [],
+      messages: [],
+      toolCalls: [],
+      live: {},
+      humanRequestId: null,
+      artifacts: null,
+      transitions: null,
+      collapsed: false,
+    };
+    const render = turnStatusRender(entry, new Date("2026-10-25T14:01:12").getTime(), "cs_01jbj0q4wfhp4s8f6pz87jmvy3");
+    expect(render?.text.startsWith("cs_01jbj0q4 · WAITING HUMAN")).toBe(true);
+    expect(render?.text).not.toContain("tn_");
+  });
+
+  it("终态 turn 的状态文同样带 session_id 前缀", () => {
+    const base = makeSession({}).active_turn as Turn;
+    const entry = {
+      turn: {
+        ...base,
+        turn_id: "tn_x",
+        status: "completed",
+        started_at: "2026-10-25T14:00:00",
+        finished_at: "2026-10-25T14:04:12",
+        duration_ms: 252000,
+      },
+      jobs: [],
+      messages: [],
+      toolCalls: [],
+      live: {},
+      humanRequestId: null,
+      artifacts: null,
+      transitions: null,
+      collapsed: false,
+    };
+    const render = turnStatusRender(entry, Date.now(), "cs_abc");
+    expect(render?.text).toBe("cs_abc · COMPLETED · 04:12");
   });
 });

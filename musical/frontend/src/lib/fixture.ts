@@ -23,6 +23,7 @@ export const FIXTURE_NAMES = [
   "s2-2",
   "s2-3",
   "s2-5",
+  "s2-9",
   "s2-6",
   "s2-7",
   "s2-8",

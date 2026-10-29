@@ -263,7 +263,7 @@ export const HINTS_S2: Partial<UiHints> = {
 // ---------- S2.1：running 流式态 ----------
 
 const S21_TURN = makeTurnTimeline({
-  turn: makeTurn({ status: "running", usage: USAGE, duration_ms: 47000 }),
+  turn: makeTurn({ status: "running", usage: USAGE, duration_ms: 47000, prompt_summary: "补充：数据库选型确定后更新迁移章节" }),
   jobs: [
     makeJob({ job_id: "jb1", step_id: "archer", seq: 1, duration_ms: 38200, started_at: "2026-10-25T14:00:00Z", finished_at: "2026-10-25T14:00:38Z" }),
     makeJob({ job_id: "jb2", step_id: "archer__formatter", kind: "formatter", seq: 2, duration_ms: 3900, started_at: "2026-10-25T14:02:01Z", finished_at: "2026-10-25T14:02:05Z", agent: "archer__formatter" }),
@@ -378,10 +378,12 @@ export const HINTS_S2_2: Partial<UiHints> = {
 const S23_TURN = makeTurnTimeline({
   turn: makeTurn({
     status: "failed",
+    prompt_summary: "补充：数据库选型确定后更新迁移章节",
+    usage: USAGE,
     error_code: "output_format_error",
     error_message: "flow terminated: clara_review output contract validation failed · rerun budget exhausted",
     finished_at: "2026-10-25T14:02:32Z",
-    duration_ms: 21300,
+    duration_ms: 113000,
   }),
   jobs: [
     makeJob({ job_id: "jb1", step_id: "archer", seq: 1, duration_ms: 38200, started_at: "2026-10-25T14:01:00Z", finished_at: "2026-10-25T14:01:38Z" }),

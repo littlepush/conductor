@@ -108,6 +108,36 @@
 .chipDot-ok { background: var(--ok); }
 .chipDot-warn { background: var(--warn); }
 .chipDot-err { background: var(--err); }
+.chipDot-accent { background: var(--accent); }
+
+/* 手风琴展开块的状态芯片（设计稿 Status Pill）：透明底 + 状态色描边 / 文字 / 圆点 */
+.turnDetail .statusChip {
+  height: 23px;
+  margin-bottom: 0;
+  padding: 0 10px;
+  gap: 6px;
+  background: transparent;
+  border-radius: 3px;
+  font-size: 10px;
+  align-self: flex-start;
+}
+
+.chip-ok { border-color: var(--ok); color: var(--ok); }
+.chip-warn { border-color: var(--warn); color: var(--warn); }
+.chip-err { border-color: var(--err); color: var(--err); }
+.chip-accent { border-color: var(--accent); color: var(--accent); }
+.chip-dim { border-color: var(--text-dim); color: var(--text-dim); }
+
+/* 展开块 tokens 条（设计稿：轨道 bg-elevated 高 4 r2，填充 accent） */
+.turnDetail .track {
+  height: 4px;
+  border-radius: 2px;
+}
+
+.turnDetail .fill {
+  border-radius: 2px;
+  background: var(--accent);
+}
 
 /* 字段行：标签左、值右（值省略号截断）。
    行距 21.5 逻辑 px（S2.4 PNG 扫描：turn_id 149..158.5 / template 170.5..179 /
@@ -224,19 +254,147 @@
   align-items: center;
   gap: 7px;
   width: 100%;
-  height: 26px;
-  padding: 0 0 0 6px;
-  border: none;
+  /* min-height：长名换行（step_id · iN）时行卡撑高（S2.1 Job #5 两行） */
+  min-height: 26px;
+  padding: 0 6px;
+  border: 1px solid var(--border-subtle);
   border-radius: 3px;
-  background: transparent;
+  background: var(--bg-inset);
   font-family: var(--font-mono);
-  font-size: 10.5px;
+  font-size: 9.5px;
   text-align: left;
   cursor: pointer;
+  user-select: none;
 }
 
 .jobRow:hover {
   background: var(--bg-elevated);
+}
+
+/* ---------- TURNS 手风琴（右栏 TURN 页签定稿：无计数标题，一次只展开一个） ---------- */
+
+.turnAccordion {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+/* 收起的 turn 行：job 行同款卡样式（bg-inset 底 + 描边） */
+.turnItem {
+  border-radius: 3px;
+  background: var(--bg-inset);
+  box-shadow: inset 0 0 0 1px var(--border-subtle);
+}
+
+/* 展开的 turn：accent-soft 底 + accent 左边线（选中态令牌，同 S2.5 组头高亮） */
+.turnItemExpanded {
+  background: var(--accent-soft);
+  box-shadow: inset 2px 0 0 var(--accent);
+}
+
+.turnRow {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  width: 100%;
+  height: 26px;
+  padding: 0 8px;
+  border: none;
+  background: transparent;
+  font-family: var(--font-mono);
+  font-size: 9.5px;
+  text-align: left;
+  cursor: pointer;
+  user-select: none;
+}
+
+.turnRow:hover {
+  background: var(--bg-elevated);
+}
+
+.turnItemExpanded .turnRow:hover {
+  background: transparent;
+}
+
+.turnOrdinal {
+  flex: none;
+  width: 18px;
+  color: var(--text-dim);
+}
+
+.turnItemExpanded .turnOrdinal {
+  color: var(--accent);
+  font-weight: 700;
+}
+
+.turnPrompt {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  color: var(--text-primary);
+  font-family: var(--font-body);
+  font-size: 10px;
+}
+
+.turnGlyph {
+  flex: none;
+}
+
+.turnElapsed {
+  flex: none;
+  color: var(--text-dim);
+}
+
+/* 展开块详情：与行头统一左缘（8px，对齐设计稿块内边距）；
+   内部统一 10px 节奏（设计稿 Turn 块 gap 10）——详情根（SessionTurnPanel）
+   改 flex 纵列统一落位；JOBS / ARTIFACTS 区块在手风琴内不带分隔线与
+   额外外边距；字段行 / 状态芯片 / 区块标题落设计稿行高（KV pitch 23、
+   芯片 23、标题 13），与定稿图逐行对位 */
+.turnDetail {
+  padding: 7px 8px 12px;
+}
+
+.turnDetail > div {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.turnDetail .block {
+  margin-top: 0;
+  padding-top: 0;
+  border-top: none;
+}
+
+.turnDetail .blockTitle {
+  margin-bottom: 0;
+  height: 13px;
+  display: flex;
+  align-items: center;
+}
+
+.turnDetail .fieldRow {
+  height: 13px;
+  align-items: center;
+}
+
+.turnDetail .statusChip {
+  height: 23px;
+  margin-bottom: 0;
+}
+
+.turnDetail .usage {
+  padding: 6px 12px;
+  gap: 8px;
+}
+
+/* JOBS / ARTIFACTS 区块内部也统一 10px 节奏（标题 → 首行同距） */
+.turnDetail .block {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
 }
 
 .jobOrdinal {
@@ -248,9 +406,8 @@
 .jobName {
   flex: 1;
   min-width: 0;
-  overflow: hidden;
-  white-space: nowrap;
-  text-overflow: ellipsis;
+  /* 设计稿 JOB 行：长名（step_id · iN）超宽时换行成多行卡，不做省略号截断 */
+  overflow-wrap: anywhere;
   color: var(--text-primary);
 }
 
@@ -274,6 +431,11 @@
   font-size: 10px;
 }
 
+/* 耗时注记恒为 dim（设计稿 JOB 行：✓/✗/● 状态色 + 时长 text-dim） */
+.jobElapsed {
+  color: var(--text-dim);
+}
+
 .dotOk { color: var(--ok); }
 .dotErr { color: var(--err); }
 .dotWarn { color: var(--warn); }
@@ -290,6 +452,9 @@
   gap: 7px;
   height: 26px;
   padding: 0 6px;
+  border: 1px solid var(--border-subtle);
+  border-radius: 3px;
+  background: var(--bg-inset);
   font-family: var(--font-mono);
   font-size: 10.5px;
 }

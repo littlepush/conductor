@@ -15,6 +15,7 @@ import {
   foldInfo,
   relativizePath,
   seedTurn,
+  sessionFileRows,
   setJobs,
   setQueue,
   stepProgress,
@@ -436,6 +437,88 @@ describe("fileRows：FILES 行", () => {
     expect(relativizePath("/repo", "/repo")).toEqual({ display: "/repo", outsideRoot: false });
     expect(relativizePath("/repo2/x", "/repo")).toEqual({ display: "/repo2/x", outsideRoot: true });
     expect(relativizePath("/repo/x", "/repo/")).toEqual({ display: "x", outsideRoot: false });
+  });
+});
+
+describe("sessionFileRows：会话级 FILES 汇总（Files 页签定稿口径）", () => {
+  const editTool = (id: string, targets: string[], text: string, startedAt: string | null): ToolCall => ({
+    turn_id: "tn_x",
+    tool_call_id: id,
+    session_id: "cs_1",
+    title: "Edit",
+    name: "Edit",
+    kind: "edit",
+    action: "edit_file",
+    targets,
+    status: "completed",
+    background: false,
+    content: [{ type: "text", text }],
+    locations: null,
+    started_at: startedAt,
+    ended_at: null,
+  });
+
+  it("跨 turn 按路径合并（stats 累加、job 序号会话级连续编号）", () => {
+    const job = (jobId: string, step: string, startedAt: string, finishedAt: string): Job => ({
+      job_id: jobId,
+      turn_id: "tn_x",
+      session_id: "cs_1",
+      kind: "step",
+      step_id: step,
+      iteration: null,
+      seq: 1,
+      provider: "opencode",
+      agent: null,
+      conversation: null,
+      status: "completed",
+      exit_code: 0,
+      error_code: null,
+      error_message: null,
+      output: null,
+      usage: null,
+      format_retry_count: null,
+      duration_ms: null,
+      created_at: "2026-10-25T14:00:00",
+      started_at: startedAt,
+      finished_at: finishedAt,
+      waiting_request: null,
+      wait_kind: null,
+    });
+    const turnA = makeTurn({ turn_id: "tn_a", workdir: "/repo", created_at: "2026-10-25T14:00:00" });
+    const turnB = makeTurn({ turn_id: "tn_b", workdir: "/repo", created_at: "2026-10-25T14:10:00" });
+    const entryA = makeEntry(turnA, {
+      jobs: [
+        job("jb_a1", "archer", "2026-10-25T14:00:00Z", "2026-10-25T14:00:30Z"),
+        job("jb_a2", "clara_review", "2026-10-25T14:00:31Z", "2026-10-25T14:01:00Z"),
+      ],
+      toolCalls: [
+        editTool("tc_a1", ["/repo/src/a.py"], "+new\n ctx", "2026-10-25T14:00:10Z"),
+        editTool("tc_a2", ["/repo/docs/plan.md"], "+l1\n+l2\n-l0", "2026-10-25T14:00:40Z"),
+      ],
+    });
+    const entryB = makeEntry(turnB, {
+      jobs: [job("jb_b1", "archer", "2026-10-25T14:10:00Z", "2026-10-25T14:10:30Z")],
+      toolCalls: [editTool("tc_b1", ["/repo/src/a.py"], "+m1\n+m2\n+m3\n-m4\n-m5", "2026-10-25T14:10:10Z")],
+    });
+    const timeline = seedTurn(seedTurn(emptyTimeline(), entryA), entryB);
+    const rows = sessionFileRows(timeline);
+    expect(rows).toHaveLength(2); // src/a.py 跨 turn 合并为一行
+    const plan = rows.find((row) => row.path === "docs/plan.md");
+    const a = rows.find((row) => row.path === "src/a.py");
+    expect(plan).toMatchObject({ added: 2, removed: 1, jobOrdinal: 2, outsideRoot: false });
+    // a.py：turn A job#1 改 +1/−0，turn B 全局 job#3 再改 +3/−2 → 累计 +4/−2，序号取最近改动
+    expect(a).toMatchObject({ added: 4, removed: 2, jobOrdinal: 3, outsideRoot: false });
+  });
+
+  it("统计缺失（null）时回退为已知值，不强行累加", () => {
+    const turn = makeTurn({ turn_id: "tn_1", workdir: "/repo" });
+    const withStats = editTool("tc_1", ["/repo/a.py"], "+x\n-y", null);
+    const noStats = { ...editTool("tc_2", ["/repo/a.py"], "no diff info", null), content: null };
+    const entry = makeEntry(turn, { toolCalls: [withStats, noStats] });
+    const rows = sessionFileRows(seedTurn(emptyTimeline(), entry));
+    expect(rows).toHaveLength(1);
+    expect(rows[0].added).toBe(1);
+    expect(rows[0].removed).toBe(1);
   });
 });
 

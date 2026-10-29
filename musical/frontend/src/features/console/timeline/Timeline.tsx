@@ -1,6 +1,7 @@
 // S2 消息时间线容器（design-spec §一.3：消息事件平级排列，turn 为组按序平铺）：
 // - 多 turn 时每组带折叠行（S2.5：TURN #n + status + jobs 数 + duration +
-//   prompt_summary；展开行 = TURN #n · status · turn_id）；
+//   prompt_summary；展开行 = TURN #n · status · turn_id）；点击行头 = 选中该 turn
+//   （右栏随之切换）+ 折叠/展开，选中态 accent-soft 高亮，默认选中最新 turn；
 // - 组内条目按 buildItems 装配结果平铺（user / job 卡 / formatter / tool / artifact /
 //   FINAL RESPONSE / TURN FAILED）；
 // - 组尾：等待人工 → Human Banner（在 QUEUED 区之后，S2 定稿图序）；
@@ -30,19 +31,26 @@ interface TimelineProps {
   onError: (message: string) => void;
 }
 
-/** 折叠行 / 展开行头（多 turn 时分组用）。 */
+/** 折叠行 / 展开行头（多 turn 时分组用）。点击 = 选中该 turn（右栏 TURN / FILES
+ * 随之切换）+ 折叠/展开；选中态高亮（accent-soft 底 + accent 左边线），
+ * 默认选中最新 turn（未显式选择时最新组带选中态）。 */
 function TurnHeader({
   entry,
   index,
+  isLast,
   serverId,
   sessionId,
 }: {
   entry: TurnTimeline;
   index: number;
+  isLast: boolean;
   serverId: string;
   sessionId: string;
 }) {
   const toggle = useTimelineStore((s) => s.toggleTurn);
+  const selectTurn = useTimelineStore((s) => s.selectTurn);
+  const storedSelection = useTimelineStore((s) => s.selection[`${serverId}/${sessionId}`]);
+  const selected = storedSelection ? storedSelection === entry.turn.turn_id : isLast;
   const info = foldInfo(entry, index + 1);
   const statusTone =
     entry.turn.status === "failed" || entry.turn.status === "error"
@@ -56,8 +64,12 @@ function TurnHeader({
   return (
     <button
       type="button"
-      className={styles.turnHeader}
-      onClick={() => toggle(serverId, sessionId, entry.turn.turn_id)}
+      className={`${styles.turnHeader} ${selected ? styles.turnHeaderSelected : ""}`}
+      aria-pressed={selected}
+      onClick={() => {
+        selectTurn(serverId, sessionId, entry.turn.turn_id);
+        toggle(serverId, sessionId, entry.turn.turn_id);
+      }}
     >
       {entry.collapsed ? (
         <>
@@ -220,9 +232,15 @@ function TimelineInner({ server, sessionId, timeline, draftKey, onQueueChanged, 
             return null;
           }
           return (
-            <section key={turnId} className={styles.turnGroup}>
+            <section key={turnId} data-turn-id={turnId} className={styles.turnGroup}>
               {multiTurn && (
-                <TurnHeader entry={entry} index={index} serverId={server.id} sessionId={sessionId} />
+                <TurnHeader
+                  entry={entry}
+                  index={index}
+                  isLast={index === order.length - 1}
+                  serverId={server.id}
+                  sessionId={sessionId}
+                />
               )}
               {!entry.collapsed && <TurnItems server={server} sessionId={sessionId} entry={entry} />}
             </section>

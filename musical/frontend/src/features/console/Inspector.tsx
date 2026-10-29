@@ -13,21 +13,22 @@ import { useFileViewerStore } from "../../stores/fileViewer";
 import { useServersStore } from "../../stores/servers";
 import { usePanelsStore } from "../../stores/panels";
 import type { ConsoleFixture } from "./consoleFixture";
-import { fileRows, type TurnTimeline } from "./timeline/model";
-import { useTimelineStore } from "./timeline/store";
+import { sessionFileRows, type SessionTimeline, type TurnTimeline } from "./timeline/model";
+import { useTimelineStore, timelineNow } from "./timeline/store";
 import styles from "./Inspector.module.css";
 
 // S2 右栏 inspector（navigation.md「S2 消息区与右侧面板」）：
 // TURN / FILES 页签 + » 收起（页签行高 48，与侧栏头 / 会话头线同一水平面）。
-// TURN 面板（U6 完整数据，来源 = 时间线 store 的最新 turn）：
-// - 状态芯片置顶（页签即标题，内容区不再重复 TURN 区块标题，U10 改版）；
-// - 字段（turn_id / template / started / duration · resumed_from）；
-// - tokens in/out 条：turn.usage 有 input_tokens / output_tokens 才渲染对应行
-//   （api.md §4.2b：agent 未上报时整体 null，前端隐藏该两行）；
-// - JOBS · n：#序号 step_id · iN kind 状态耗时，点击定位到时间线对应 job 卡；
-// - ARTIFACTS · n：产物行（名 · update_mode · 大小/pending · 👁 行内预览）。
-// FILES 页签：turn 内改动文件（tool_call targets），根外路径置灰不可点带提示
-//（api.md §13.4）。空白草稿（S2.4）面板维持 U5 定稿形态。
+// TURN 页签 = 手风琴（定稿，无计数标题）：
+// - 每行一个 turn：#n + input 前 n 字符单行截断 + 状态标识 + 耗时；
+// - 点击 turn 行 = 展开该 turn 的详情（状态芯片置顶、字段、tokens、JOBS、
+//   ARTIFACTS 均归属该 turn），同时只展开一个；默认展开最新 turn；
+//   展开块 accent-soft 底 + accent 左边线，块内行头 / 详情统一左缘对齐；
+// - 点击同时联动左侧：时间线定位到对应 turn 组并高亮（数据 = store selection，
+//   新 turn 到达时未回看历史 turn 则跟随最新）。
+// FILES 页签 = 整个会话的 files 变更汇总（tool_call targets 聚合，不按 turn
+// 归属，api.md §13.4 口径不变：根外路径置灰不可点带提示）。
+// 空白草稿（S2.4）面板维持 U5 定稿形态。
 
 /** 从 URL 解析当前会话归属（与 Sidebar 同一口径）。 */
 function useRouteRef(): { sid: string | null; serverId: string | null } {
@@ -37,20 +38,101 @@ function useRouteRef(): { sid: string | null; serverId: string | null } {
   return { sid: match ? decodeURIComponent(match[1]) : null, serverId };
 }
 
-function statusTone(status: string | null): "ok" | "warn" | "err" | "dim" {
-  if (!status) {
-    return "dim";
+/** 定位到时间线里对应的 job 卡（navigation.md：JOBS 列表条目点击定位到对应消息）。 */
+function locateJob(jobId: string): void {
+  const el = document.querySelector(`[data-job-id="${CSS.escape(jobId)}"]`);
+  el?.scrollIntoView({ behavior: "smooth", block: "center" });
+}
+
+/** 定位到时间线里对应的 turn 组（右栏手风琴行点击选中时联动左侧内容区）。 */
+function locateTurn(turnId: string): void {
+  const el = document.querySelector(`[data-turn-id="${CSS.escape(turnId)}"]`);
+  el?.scrollIntoView({ behavior: "smooth", block: "nearest" });
+}
+
+// ---------- TURNS 手风琴 / JOBS / ARTIFACTS / FILES 列表 ----------
+
+/** 右栏 turn 行的状态标识（✓ 完成 / ✗ 失败 / ● 在途，配色同 JOBS 状态点口径）。 */
+function turnGlyph(turn: TurnTimeline["turn"]): { glyph: string; tone: string } {
+  const stylesRef = styles;
+  if (turn.status === "completed") {
+    return { glyph: "✓", tone: stylesRef.dotOk };
   }
-  if (status === "failed" || status === "error") {
-    return "err";
+  if (turn.status === "failed" || turn.status === "error") {
+    return { glyph: "✗", tone: stylesRef.dotErr };
   }
-  if (status === "waiting_human") {
-    return "warn";
+  if (turn.wait_kind || turn.status === "waiting_human") {
+    return { glyph: "●", tone: stylesRef.dotWarn };
   }
-  if (status === "running" || status === "pending") {
-    return "ok";
+  if (turn.status === "running" || turn.status === "pending") {
+    return { glyph: "●", tone: stylesRef.dotRunning };
   }
-  return "ok";
+  return { glyph: "●", tone: stylesRef.dotOk };
+}
+
+/** 右栏 TURNS 手风琴：每行一个 turn，点击展开该 turn 详情（同时只展开一个）。 */
+function TurnAccordion({
+  timeline,
+  serverId,
+  sessionId,
+}: {
+  timeline: SessionTimeline;
+  serverId: string;
+  sessionId: string;
+}) {
+  const stored = useTimelineStore((s) => s.selection[`${serverId}/${sessionId}`]);
+  const selectTurn = useTimelineStore((s) => s.selectTurn);
+  const now = useTimelineStore((s) => timelineNow(s));
+  const order = timeline.order;
+  const expandedId = stored && timeline.turns[stored] ? stored : (order[order.length - 1] ?? null);
+  return (
+    <div className={styles.turnAccordion}>
+      {order.map((turnId, index) => {
+        const entry = timeline.turns[turnId];
+        const turn = entry.turn;
+        const userText = entry.messages.find((message) => message.role === "user")?.text ?? "";
+        // 行内容 = input 前 n 字符（prompt_summary 优先，其次 user 消息原文），
+        // CSS 单行截断（text-overflow: ellipsis），n 以设计稿单行宽度为准
+        const prompt = turn.prompt_summary ?? userText ?? "–";
+        const { glyph, tone } = turnGlyph(turn);
+        const elapsed =
+          turn.duration_ms != null
+            ? formatClock(turn.duration_ms)
+            : turn.started_at
+              ? formatClock(now - new Date(turn.started_at).getTime())
+              : "–";
+        const expanded = turnId === expandedId;
+        return (
+          <div
+            key={turnId}
+            data-turn-item={turnId}
+            className={`${styles.turnItem} ${expanded ? styles.turnItemExpanded : ""}`}
+          >
+            <button
+              type="button"
+              className={styles.turnRow}
+              aria-expanded={expanded}
+              title={prompt}
+              onClick={() => {
+                selectTurn(serverId, sessionId, turnId);
+                locateTurn(turnId);
+              }}
+            >
+              <span className={styles.turnOrdinal}>#{index + 1}</span>
+              <span className={styles.turnPrompt}>{prompt}</span>
+              <span className={`${styles.turnGlyph} ${tone}`}>{glyph}</span>
+              <span className={styles.turnElapsed}>{elapsed}</span>
+            </button>
+            {expanded && (
+              <div className={styles.turnDetail}>
+                <SessionTurnPanel entry={entry} serverId={serverId} sessionId={sessionId} />
+              </div>
+            )}
+          </div>
+        );
+      })}
+    </div>
+  );
 }
 
 /** mm:ss（右栏 duration 行：02:41）。 */
@@ -60,14 +142,6 @@ function formatClock(ms: number): string {
   const ss = String(total % 60).padStart(2, "0");
   return `${mm}:${ss}`;
 }
-
-/** 定位到时间线里对应的 job 卡（navigation.md：JOBS 列表条目点击定位到对应消息）。 */
-function locateJob(jobId: string): void {
-  const el = document.querySelector(`[data-job-id="${CSS.escape(jobId)}"]`);
-  el?.scrollIntoView({ behavior: "smooth", block: "center" });
-}
-
-// ---------- JOBS / ARTIFACTS / FILES 列表 ----------
 
 function JobList({ entry }: { entry: TurnTimeline }) {
   const now = useTimelineStore((s) => s.nowOverride ?? s.clock);
@@ -107,9 +181,9 @@ function JobList({ entry }: { entry: TurnTimeline }) {
               {job.iteration != null && job.iteration > 1 ? ` · i${job.iteration}` : ""}
             </span>
             <span className={styles.jobKind}>{job.kind}</span>
-            <span className={`${styles.jobStatus} ${tone}`}>
-              {job.status === "completed" ? "✓" : job.status === "failed" || job.status === "error" ? "✗" : "●"}
-              {elapsed && <span>{elapsed}</span>}
+            <span className={styles.jobStatus}>
+              <span className={tone}>{job.status === "completed" ? "✓" : job.status === "failed" || job.status === "error" ? "✗" : "●"}</span>
+              {elapsed && <span className={styles.jobElapsed}>{elapsed}</span>}
             </span>
           </button>
         );
@@ -162,13 +236,16 @@ function ArtifactList({ entry, serverId, sessionId }: { entry: TurnTimeline; ser
   );
 }
 
-function FilesList({ entry, serverId, sessionId }: { entry: TurnTimeline; serverId: string; sessionId: string }) {
-  const rows = fileRows(entry);
+function FilesList({ timeline, serverId, sessionId }: { timeline: SessionTimeline; serverId: string; sessionId: string }) {
+  // 会话级汇总：整个 chat session 的 files 变更（不按 turn 归属，同文件多次改动合并）
+  const rows = sessionFileRows(timeline);
+  const lastTurn = timeline.turns[timeline.order[timeline.order.length - 1]];
+  const workdir = lastTurn?.turn.workdir ?? "";
   const openFile = useFileViewerStore((s) => s.open);
   return (
     <div className={styles.block}>
       <div className={`${styles.blockTitle} text-section-title`}>FILES · {rows.length}</div>
-      <div className={`${styles.blockNote} text-note`}>files changed this turn (from tool_call targets)</div>
+      <div className={`${styles.blockNote} text-note`}>files changed this session (from tool_call targets, aggregated across turns)</div>
       {rows.map((row, index) =>
         row.outsideRoot ? (
           <div
@@ -200,7 +277,7 @@ function FilesList({ entry, serverId, sessionId }: { entry: TurnTimeline; server
                 serverId,
                 sessionId,
                 path: row.path,
-                workdir: entry.turn.workdir,
+                workdir,
                 diff: null,
               })
             }
@@ -227,7 +304,18 @@ function FilesList({ entry, serverId, sessionId }: { entry: TurnTimeline; server
 
 function SessionTurnPanel({ entry, serverId, sessionId }: { entry: TurnTimeline; serverId: string; sessionId: string }) {
   const turn = entry.turn;
-  const tone = statusTone(turn.wait_kind ? "waiting_human" : turn.status);
+  // 状态芯片着色（设计稿 Status Pill：透明底 + 状态色描边/文字/圆点）：
+  // failed/err 红、waiting 橙、running/pending 强调绿、completed 绿、其余 dim
+  const chipTone =
+    turn.status === "failed" || turn.status === "error"
+      ? "err"
+      : turn.wait_kind || turn.status === "waiting_human"
+        ? "warn"
+        : turn.status === "running" || turn.status === "pending"
+          ? "accent"
+          : turn.status === "completed"
+            ? "ok"
+            : "dim";
   const usage = turn.usage;
   const input = usage?.input_tokens;
   const output = usage?.output_tokens;
@@ -235,8 +323,8 @@ function SessionTurnPanel({ entry, serverId, sessionId }: { entry: TurnTimeline;
 
   return (
     <div>
-      <div className={styles.statusChip}>
-        <span className={`${styles.chipDot} ${styles[`chipDot-${tone}`]}`} />
+      <div className={`${styles.statusChip} ${styles[`chip-${chipTone}`]}`}>
+        <span className={`${styles.chipDot} ${styles[`chipDot-${chipTone}`]}`} />
         {(turn.wait_kind ? "waiting_human" : turn.status).replace(/_/g, " ").toUpperCase()}
       </div>
       <div className={styles.fieldRow}>
@@ -309,12 +397,10 @@ function InspectorBody() {
   const server = servers.find((item) => item.id === serverId) ?? null;
   const isDraft = route.sid === null;
 
-  // 时间线 store：最新 turn（右栏 TURN / FILES 页签的数据源）
+  // 时间线 store：会话时间线（右栏 TURN 手风琴 / FILES 页签的数据源）
   const timeline = useTimelineStore((s) =>
     route.sid && serverId ? s.sessions[`${serverId}/${route.sid}`] : undefined,
   );
-  const latestTurnId = timeline?.order[timeline.order.length - 1] ?? null;
-  const latestEntry = latestTurnId ? (timeline?.turns[latestTurnId] ?? null) : null;
 
   // 草稿模板 chip 值：模板名 + 版本（GET /api/templates，fixture 态用固定数据）
   const templatesQuery = useQuery({
@@ -405,14 +491,8 @@ function InspectorBody() {
   }
 
   // ---------- 会话面板（时间线 store 数据；未加载时占位） ----------
-  if (latestEntry) {
-    return (
-      <SessionTurnPanel
-        entry={latestEntry}
-        serverId={serverId ?? ""}
-        sessionId={route.sid ?? ""}
-      />
-    );
+  if (timeline && timeline.order.length > 0 && serverId && route.sid) {
+    return <TurnAccordion timeline={timeline} serverId={serverId} sessionId={route.sid} />;
   }
   return (
     <div>
@@ -434,11 +514,10 @@ export function Inspector() {
   const route = useRouteRef();
   const activeServerIdForRoute = useServersStore((s) => s.activeServerId);
   const serverId = route.serverId ?? activeServerIdForRoute;
+  // FILES 页签 = 会话级 files 汇总，数据源为整条会话时间线（不按 turn 归属）
   const timeline = useTimelineStore((s) =>
     route.sid && serverId ? s.sessions[`${serverId}/${route.sid}`] : undefined,
   );
-  const latestTurnId = timeline?.order[timeline.order.length - 1] ?? null;
-  const latestEntry = latestTurnId ? (timeline?.turns[latestTurnId] ?? null) : null;
 
   return (
     <div className={styles.panel}>
@@ -473,8 +552,8 @@ export function Inspector() {
       <div className={`${styles.content} overlay-scroll`}>
         {tab === "turn" ? (
           <InspectorBody />
-        ) : latestEntry && serverId && route.sid ? (
-          <FilesList entry={latestEntry} serverId={serverId} sessionId={route.sid} />
+        ) : timeline && serverId && route.sid ? (
+          <FilesList timeline={timeline} serverId={serverId} sessionId={route.sid} />
         ) : (
           <div className={styles.filesEmpty} />
         )}

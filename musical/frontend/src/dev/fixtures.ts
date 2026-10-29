@@ -836,6 +836,27 @@ const FIXTURES: Record<FixtureName, () => FixtureEntry<unknown>> = {
       seedPanelsCollapsed();
     },
   }),
+  // 走查专用：双 turn + 右栏展开（S2.5 的时间线数据，面板不收起），
+  // 验证右栏手风琴点选 → 左侧定位高亮 + 详情 / JOBS / ARTIFACTS 联动。
+  "s2-9": () => ({
+    data: {
+      health: FIXTURE_HEALTH_U4,
+      sessionsByServer: s2Sessions(S2_ACTIVE_RUNNING),
+      metadata: FIXTURE_S2_METADATA,
+      templates: FIXTURE_S2_TEMPLATES,
+      draft: null,
+      draftTemplateChip: null,
+      inspector: null,
+      composerPlaceholder: null,
+      fileViewer: null,
+      terminal: null,
+      timeline: { ...FIXTURE_S2_5, hints: HINTS_S2_5 },
+    } satisfies ConsoleFixture,
+    apply: () => {
+      seedServersU4();
+      seedS2ComposerDraft("", true);
+    },
+  }),
   // ---------- U7：文件查看抽屉 + 终端面板 ----------
   // 三张图底层同为 S2 waiting_human 页（FIXTURE_S2）；s2-6 抽屉开代码文件、
   // s2-8 抽屉开 README.md（PREVIEW 激活）、s2-7 终端面板开（静态输出复刻）。

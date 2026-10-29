@@ -17,9 +17,11 @@ import styles from "./SessionHeader.module.css";
 
 // S2 会话头（navigation.md「S2 会话头」）：
 // - workdir chip：点击复制路径；server tag：只读标识；template chip → S3.3；
-// - 右侧状态文：在途 turn 实时状态（时间线 store 的最新 turn）：
-//   waiting_human / RUNNING（elapsed 走动）/ COMPLETED · duration / FAILED +
-//   编排 turn 追加 " · STEP n/m"（steps_total > 1，§4.2b 口径）；
+// - 右侧状态文：session_id 短格式（前缀 + 8 位，如 cs_01J9X4KM）+ 在途 turn 实时
+//   状态（时间线 store 的最新 turn）：waiting_human / RUNNING（elapsed 走动）/
+//   COMPLETED · duration / FAILED + 编排 turn 追加 " · STEP n/m"（steps_total > 1，
+//   §4.2b 口径）；turn_id 不在头部展示（⋯ 菜单有 Copy session_id，URL hash 也带），
+//   per-turn 详情看右栏 TURN 页签（选中 turn，见 timeline store selection）；
 // - ⋯ 菜单四动作：Rename（就地输入 → PATCH，列表标题刷新）/ Copy session_id /
 //   Export Transcript（纯前端 markdown 拼接下载）/ Delete（行内确认 → 删后回空态）。
 
@@ -57,12 +59,19 @@ interface StatusRender {
   live: boolean;
 }
 
-/** turn → 会话头状态文（elapsed 用传入的 now 计算）。 */
-export function turnStatusRender(entry: TurnTimeline | null, now: number): StatusRender | null {
+/** 头部状态文的 id 短格式：前缀 + 8 位（设计稿 "cs_01J9X4KM" 口径，全 ULID 太长）。 */
+export function shortId(id: string): string {
+  const underscore = id.indexOf("_");
+  return underscore >= 0 ? id.slice(0, underscore + 1 + 8) : id.slice(0, 11);
+}
+
+/** turn → 会话头状态文（elapsed 用传入的 now 计算；前缀 = session_id 短格式）。 */
+export function turnStatusRender(entry: TurnTimeline | null, now: number, sessionId: string): StatusRender | null {
   if (!entry) {
     return null;
   }
   const turn = entry.turn;
+  const id = shortId(sessionId);
   const elapsed = turn.started_at
     ? formatClock(((turn.finished_at ? new Date(turn.finished_at).getTime() : now) - new Date(turn.started_at).getTime()) / 1000)
     : null;
@@ -74,23 +83,23 @@ export function turnStatusRender(entry: TurnTimeline | null, now: number): Statu
       : "";
 
   if (turn.wait_kind || turn.waiting_request) {
-    return { text: `${turn.turn_id} · WAITING HUMAN ${elapsed ?? ""}${step}`, tone: "warn", live: true };
+    return { text: `${id} · WAITING HUMAN ${elapsed ?? ""}${step}`, tone: "warn", live: true };
   }
   switch (turn.status) {
     case "running":
     case "pending":
-      return { text: `${turn.turn_id} · RUNNING ${elapsed ?? ""}${step}`, tone: "accent", live: true };
+      return { text: `${id} · RUNNING ${elapsed ?? ""}${step}`, tone: "accent", live: true };
     case "completed":
-      return { text: `${turn.turn_id} · COMPLETED · ${duration ?? "–"}${step}`, tone: "ok", live: false };
+      return { text: `${id} · COMPLETED · ${duration ?? "–"}${step}`, tone: "ok", live: false };
     case "failed":
     case "error":
-      return { text: `${turn.turn_id} · FAILED${step}`, tone: "err", live: false };
+      return { text: `${id} · FAILED${step}`, tone: "err", live: false };
     case "cancelled":
-      return { text: `${turn.turn_id} · CANCELLED${step}`, tone: "dim", live: false };
+      return { text: `${id} · CANCELLED${step}`, tone: "dim", live: false };
     default:
       return TERMINAL.has(turn.status)
-        ? { text: `${turn.turn_id} · ${turn.status.toUpperCase()}${step}`, tone: "dim", live: false }
-        : { text: `${turn.turn_id} · ${turn.status.toUpperCase()} ${elapsed ?? ""}${step}`, tone: "accent", live: true };
+        ? { text: `${id} · ${turn.status.toUpperCase()}${step}`, tone: "dim", live: false }
+        : { text: `${id} · ${turn.status.toUpperCase()} ${elapsed ?? ""}${step}`, tone: "accent", live: true };
   }
 }
 
@@ -123,7 +132,7 @@ export function SessionHeader({ server, session, draftTemplate, draftWorkdir = "
   );
   const latestTurnId = timeline?.order[timeline.order.length - 1] ?? null;
   const latestEntry = latestTurnId ? (timeline?.turns[latestTurnId] ?? null) : null;
-  const status = turnStatusRender(latestEntry, now);
+  const status = turnStatusRender(latestEntry, now, session?.session_id ?? route.sid ?? "");
 
   // running / waiting 的 elapsed 每秒跳动
   useEffect(() => {

@@ -40,6 +40,16 @@
   user-select: none;
 }
 
+/* 选中 turn 组头（设计稿 S2.5：accent-soft 底 + accent 左边线 + TURN #n accent 字） */
+.turnHeaderSelected {
+  background: var(--accent-soft);
+  box-shadow: inset 2px 0 0 var(--accent);
+}
+
+.turnHeaderSelected .turnTitle {
+  color: var(--accent);
+}
+
 .turnTitle {
   font-weight: 700;
   letter-spacing: 1px;

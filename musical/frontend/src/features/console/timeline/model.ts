@@ -776,6 +776,7 @@ export const FILE_ACTIONS = new Set(["write_file", "edit_file", "delete_file", "
  * 相对 turn.workdir 展示；根外置灰。增删行数从 content 文本尽力推导
  * （write = 行数/删 0；edit 含统一 diff 时数 +/- 行），推导不出为 null。
  */
+/** 单 turn 的 FILES 行（右栏旧口径，保留给单元测试与单 turn 场景）。 */
 export function fileRows(entry: TurnTimeline): FileRow[] {
   const rows: FileRow[] = [];
   const ordinals = new Map<string, number>();
@@ -803,6 +804,36 @@ export function fileRows(entry: TurnTimeline): FileRow[] {
     }
   }
   return rows;
+}
+
+/**
+ * 会话级 FILES 行（Files 页签定稿口径）：整个 chat session 的 files 变更汇总，
+ * 不按 turn 归属。同一文件多次改动合并为一行（added / removed 累加，
+ * 任一为 null 时回退为已知值），job 序号按 turn 顺序连续编号（会话级 #n）。
+ */
+export function sessionFileRows(timeline: SessionTimeline): FileRow[] {
+  const merged = new Map<string, FileRow>();
+  let ordinalOffset = 0;
+  for (const turnId of timeline.order) {
+    const entry = timeline.turns[turnId];
+    if (!entry) {
+      continue;
+    }
+    for (const row of fileRows(entry)) {
+      const globalOrdinal = row.jobOrdinal !== null ? ordinalOffset + row.jobOrdinal : null;
+      const existing = merged.get(row.path);
+      if (!existing) {
+        merged.set(row.path, { ...row, jobOrdinal: globalOrdinal });
+        continue;
+      }
+      existing.added = existing.added !== null && row.added !== null ? existing.added + row.added : (existing.added ?? row.added);
+      existing.removed = existing.removed !== null && row.removed !== null ? existing.removed + row.removed : (existing.removed ?? row.removed);
+      existing.jobOrdinal = globalOrdinal ?? existing.jobOrdinal;
+      existing.outsideRoot = existing.outsideRoot || row.outsideRoot;
+    }
+    ordinalOffset += entry.jobs.length;
+  }
+  return [...merged.values()];
 }
 
 /** 绝对路径 → 相对 workdir 展示；根外原样返回并标记。 */
