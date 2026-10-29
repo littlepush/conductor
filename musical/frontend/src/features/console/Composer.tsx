@@ -19,6 +19,7 @@ import type { ConsoleFixture } from "./consoleFixture";
 import {
   buildTurnParams,
   findOversizedFiles,
+  inputMaxHeight,
   sendButtonState,
   uploadLimitMessage,
 } from "./sendLogic";
@@ -240,13 +241,22 @@ export function Composer({ server, session, draftKey }: ComposerProps) {
   };
 
   // ---------- 输入盒自动长高 ----------
+  // 上限 5 行（MAX_INPUT_LINES，走查批 E 用户决策）：超出后盒高封定、滚轮滚动，
+  // 不能无限制增高。line-height 与上下内边距从计算样式取，密度切换也正确。
   const autoGrow = () => {
     const el = textareaRef.current;
     if (!el) {
       return;
     }
     el.style.height = "0";
-    el.style.height = `${Math.min(el.scrollHeight, 132)}px`;
+    const computed = window.getComputedStyle(el);
+    const lineHeight = Number.parseFloat(computed.lineHeight);
+    const padY =
+      (Number.parseFloat(computed.paddingTop) + Number.parseFloat(computed.paddingBottom)) || 0;
+    el.style.height = `${Math.min(
+      el.scrollHeight,
+      inputMaxHeight(Number.isFinite(lineHeight) ? lineHeight : 19.5, padY),
+    )}px`;
   };
 
   const placeholder = fixturePlaceholder ??

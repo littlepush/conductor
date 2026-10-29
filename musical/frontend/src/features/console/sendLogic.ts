@@ -57,6 +57,14 @@ export function buildTurnParams(draft: Draft): TurnParams | null {
 /** 发送按钮四态（design-spec §二：同一个槽位定宽 88×29 单槽变形）。 */
 export type SendButtonState = "disabled" | "send" | "stop" | "queue";
 
+/** 输入盒自动长高的行数上限（走查批 E 用户决策：最多 5 行，超出滚轮滚动）。 */
+export const MAX_INPUT_LINES = 5;
+
+/** 输入盒高度上限（px）= 行数上限 × line-height + 上下内边距之和。 */
+export function inputMaxHeight(lineHeight: number, padY: number): number {
+  return lineHeight * MAX_INPUT_LINES + padY;
+}
+
 /**
  * 发送按钮状态推导：
  * - 有在途 turn：输入框有内容 → QUEUE（发送进排队），无内容 → STOP；

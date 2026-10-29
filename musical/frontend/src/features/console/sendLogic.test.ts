@@ -1,4 +1,5 @@
-// S2 输入区发送链路纯函数（sendLogic.ts）：发布参数构造、50 MiB 前置拦截、按钮四态。
+// S2 输入区发送链路纯函数（sendLogic.ts）：发布参数构造、50 MiB 前置拦截、
+// 按钮四态、输入盒自动长高上限（5 行）。
 
 import { describe, expect, it } from "vitest";
 
@@ -6,6 +7,8 @@ import type { Draft } from "../../stores/draft";
 import {
   buildTurnParams,
   findOversizedFiles,
+  inputMaxHeight,
+  MAX_INPUT_LINES,
   MAX_UPLOAD_BYTES,
   sendButtonState,
   uploadLimitMessage,
@@ -94,5 +97,16 @@ describe("sendButtonState", () => {
   it("有在途：无输入 STOP、有输入 QUEUE", () => {
     expect(sendButtonState(true, false)).toBe("stop");
     expect(sendButtonState(true, true)).toBe("queue");
+  });
+});
+
+describe("inputMaxHeight", () => {
+  it("上限 = 5 行 × line-height + 上下内边距", () => {
+    expect(MAX_INPUT_LINES).toBe(5);
+    expect(inputMaxHeight(19.5, 12)).toBe(109.5);
+  });
+
+  it("密度切换（line-height 变化）上限跟着变", () => {
+    expect(inputMaxHeight(18.75, 12)).toBe(105.75);
   });
 });

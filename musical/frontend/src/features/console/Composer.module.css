@@ -96,7 +96,9 @@
 .inputRow {
   position: relative;
   display: flex;
-  align-items: center;
+  /* SEND / 附件一排贴底右对齐（走查批 E 用户决策）：多行时按钮在输入盒右下角，
+     单行时因 .input 的 min-height 与 .inputActions 的底内边距，视觉上仍是垂直居中 */
+  align-items: flex-end;
   background: var(--bg-inset);
   border: 1px solid var(--border-strong);
   border-radius: var(--radius-ctl);
@@ -119,7 +121,11 @@
   font-size: var(--fs-body);
   line-height: 1.5;
   color: var(--text-primary);
-  max-height: 132px;
+  /* 单行时撑到 35：盒（50 高、底内边距 6）里文字中心 = 44-35+6+半行高 ≈ 25，
+     与 S2.4 定稿图单行垂直居中一致；高度上限由 autoGrow 按 5 行计算（JS），
+     超出滚动 */
+  min-height: 35px;
+  overflow-y: auto;
   padding: 6px 0;
 }
 
@@ -133,6 +139,9 @@
   align-items: center;
   gap: 4px;
   padding-left: 8px;
+  /* 底内边距 4：单行时 SEND 中心 ≈ 25（与输入文字同行中轴，S2.4 定稿图形态）；
+     多行时整排落在输入盒右下角（底缘与文字底缘齐平） */
+  padding-bottom: 4px;
 }
 
 /* 行内错误（附件超限 / 发布失败）：输入区上方红字提示 */
