@@ -2,10 +2,13 @@
 // 设计稿 S3.5 Storage 页 BROWSER 区有「Panel states」一行（CLEAR 单独清这个键）。
 // 存形如 {"version": 1, "items": [...]} 的外层结构（与 §3.3-③ 列表键位同口径）。
 //
-// 多实例正式方案 §4.6 后本键位只承载侧栏折叠（+ 终端开关至阶段 3）：
-// 右栏 inspector 折叠改为按会话实例记忆（instanceUi store），旧版本写入的
-// inspectorCollapsed 字段读取时保留（作该服务器新实例的折叠初值，只读），
-// 写回时自然丢弃；S3.5 Storage 页「Panel states」行的清除行为不变。
+// 多实例正式方案后本键位只承载侧栏折叠（§4.6 + 阶段 3）：
+// - 右栏 inspector 折叠改为按会话实例记忆（instanceUi store），旧版本写入的
+//   inspectorCollapsed 字段读取时保留（作该服务器新实例的折叠初值，只读），
+//   写回时自然丢弃；
+// - >_ 终端开关（terminalOpen）已废弃（terminalSessions store 内存态，
+//   刷新默认收起）：旧版本写入的该字段读取时忽略，写回时不再携带；
+// - S3.5 Storage 页「Panel states」行的清除行为不变。
 
 import { readJson, unwrapItems, wrapItems, writeJson } from "./json";
 import { PANELS_KEY } from "./keys";
@@ -18,8 +21,6 @@ export interface PanelState {
    * 作为该服务器新会话实例的折叠初值（方案 §4.6 三级取值），写回时丢弃。
    */
   inspectorCollapsed?: boolean;
-  /** >_ 终端面板开关（阶段 3 terminalSessions 落地后移除；旧数据缺该字段按 false 处理） */
-  terminalOpen: boolean;
 }
 
 function isPanelState(value: unknown): value is PanelState {
@@ -31,15 +32,16 @@ function isPanelState(value: unknown): value is PanelState {
 }
 
 /**
- * 读面板状态列表：坏数据返回空数组；旧条目缺 terminalOpen 补 false；
- * inspectorCollapsed 缺省 undefined（调用方按「无旧偏好」处理）。
+ * 读面板状态列表：坏数据返回空数组；旧版本写入的多余字段
+ * （inspectorCollapsed 除外的 terminalOpen 等）读取时忽略。
  */
 export function loadPanelStates(): PanelState[] {
   const items = unwrapItems(readJson<unknown>(PANELS_KEY, null), isPanelState) ?? [];
   return items.map((item) => ({
-    ...item,
-    // 旧版本数据没有 terminalOpen 字段（U5 才加入），运行时缺省按 false 处理
-    terminalOpen: typeof item.terminalOpen === "boolean" ? item.terminalOpen : false,
+    serverId: item.serverId,
+    sidebarCollapsed: item.sidebarCollapsed,
+    // 旧右栏偏好只读兼容（作新实例折叠初值）；terminalOpen 等旧字段不落内存
+    ...(typeof item.inspectorCollapsed === "boolean" ? { inspectorCollapsed: item.inspectorCollapsed } : {}),
   }));
 }
 

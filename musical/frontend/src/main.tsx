@@ -18,7 +18,8 @@ import "./styles/base.css";
 initUiPrefs();
 // 渲染前初始化服务器清单：首次打开登记同源 LOCAL 并设为当前（§3.3-①）
 initServers(window.location.origin);
-// 渲染前读入面板折叠记忆（conductor.panels，S2 侧栏 / 右栏 / 终端开关）
+// 渲染前读入面板折叠记忆（conductor.panels 只剩侧栏折叠 + 旧右栏偏好初值；
+// 终端开合是内存态，见 terminalSessions store）
 initPanels();
 // 渲染前注册路由订阅同步激活：#/session/:sid 在渲染前 touch 实例注册表 +
 // 当前服务器跟随（会话页多实例方案 §4.4）

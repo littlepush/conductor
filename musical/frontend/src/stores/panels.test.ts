@@ -1,5 +1,6 @@
-// panels store（S2 面板折叠记忆）：只持久化侧栏折叠 + 终端开关；旧数据的
-// 右栏折叠偏好读取兼容（作新实例折叠初值），写回时丢弃；整存整取。
+// panels store（S2 面板折叠记忆）：只持久化侧栏折叠；旧数据的右栏折叠偏好
+// 读取兼容（作新实例折叠初值），旧终端开关字段（terminalOpen）读取忽略；
+// 两者写回时均丢弃；整存整取。
 
 import { beforeEach, describe, expect, it } from "vitest";
 
@@ -12,11 +13,10 @@ describe("panels store", () => {
     usePanelsStore.setState({ byServer: {} });
   });
 
-  it("缺省全展开、终端关", () => {
+  it("缺省侧栏展开、无旧右栏偏好", () => {
     expect(selectPanels(usePanelsStore.getState(), "srv_a")).toEqual({
       sidebarCollapsed: false,
       inspectorCollapsed: false,
-      terminalOpen: false,
     });
   });
 
@@ -32,46 +32,37 @@ describe("panels store", () => {
     expect(stored[0].inspectorCollapsed).toBeUndefined();
   });
 
-  it("终端开关仍持久化（阶段 3 才移除）", () => {
-    usePanelsStore.getState().toggleTerminal("srv_a");
-    expect(selectPanels(usePanelsStore.getState(), "srv_a").terminalOpen).toBe(true);
-    const stored = loadPanelStates();
-    expect(stored[0]).toMatchObject({ serverId: "srv_a", terminalOpen: true });
-  });
-
   it("initPanels 读回本地存储（含旧右栏折叠偏好作初值）", () => {
     savePanelStates([
-      { serverId: "srv_x", sidebarCollapsed: true, inspectorCollapsed: true, terminalOpen: false },
+      { serverId: "srv_x", sidebarCollapsed: true, inspectorCollapsed: true },
     ]);
     initPanels();
     expect(selectPanels(usePanelsStore.getState(), "srv_x")).toEqual({
       sidebarCollapsed: true,
       inspectorCollapsed: true,
-      terminalOpen: false,
     });
   });
 
-  it("旧数据含 inspectorCollapsed / 缺 terminalOpen：读取兼容，写回丢弃右栏字段", () => {
-    // 模拟方案落地前写入的旧外层结构（右栏折叠按服务器记忆时代的完整形态）
+  it("旧数据含 inspectorCollapsed / terminalOpen：读取兼容（右栏初值保留、终端字段忽略），写回均丢弃", () => {
+    // 模拟阶段 3 之前写入的旧外层结构（终端开关按服务器持久化时代的完整形态）
     localStorage.setItem(
       "conductor.panels",
       JSON.stringify({
         version: 1,
-        items: [{ serverId: "srv_old", sidebarCollapsed: true, inspectorCollapsed: true }],
+        items: [{ serverId: "srv_old", sidebarCollapsed: true, inspectorCollapsed: true, terminalOpen: true }],
       }),
     );
     initPanels();
-    // 旧右栏偏好可读（新实例折叠初值），terminalOpen 缺省按 false
+    // 旧右栏偏好可读（新实例折叠初值）；terminalOpen 不再进内存
     expect(selectPanels(usePanelsStore.getState(), "srv_old")).toEqual({
       sidebarCollapsed: true,
       inspectorCollapsed: true,
-      terminalOpen: false,
     });
-    // 任意折叠动作触发整表写回：右栏字段不再写回，自然消失
+    // 任意折叠动作触发整表写回：右栏与终端旧字段都不再写回，自然消失
     usePanelsStore.getState().toggleSidebar("srv_old");
     const stored = loadPanelStates();
     expect(stored[0]).toMatchObject({ serverId: "srv_old", sidebarCollapsed: false });
     expect(stored[0].inspectorCollapsed).toBeUndefined();
-    expect(stored[0].terminalOpen).toBe(false);
+    expect("terminalOpen" in stored[0]).toBe(false);
   });
 });

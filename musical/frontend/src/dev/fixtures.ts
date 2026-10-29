@@ -591,11 +591,11 @@ function s2Sessions(activeTurn: import("../lib/api/types").Turn | null): Record<
   };
 }
 
-/** 双栏收起（S2.5 布局 C 状态，面板折叠按服务器记忆）。 */
+/** 双栏收起（S2.5 布局 C 状态，侧栏折叠按服务器记忆）。 */
 function seedPanelsCollapsed(): void {
   usePanelsStore.setState({
     byServer: {
-      srv_local: { sidebarCollapsed: true, inspectorCollapsed: true, terminalOpen: false },
+      srv_local: { sidebarCollapsed: true, inspectorCollapsed: true },
     },
   });
 }
