@@ -5,8 +5,8 @@
 //
 // 装在应用启动级（main.tsx，渲染前注册一次），不挂在控制台外壳里——
 // 删除操作发生在 S3.1 设置页，此时控制台外壳已卸载，挂在外壳里会收不到；
-// 实例注册表是内存态全局存在，与外壳是否挂载无关。终端挂断在阶段 3
-// 并入 closeServerInstances（方案阶段 3 WBS「服务器删除挂断终端」）。
+// 实例注册表是内存态全局存在，与外壳是否挂载无关。终端挂断随
+// closeServerInstances 一并处理（方案阶段 3 WBS「服务器删除挂断终端」）。
 
 import { closeServerInstances, currentInstanceFromLocation } from "../features/console/closeInstance";
 import { router } from "../router";

@@ -12,6 +12,7 @@ import { useDraftStore } from "../../stores/draft";
 import { useFileViewerStore } from "../../stores/fileViewer";
 import { useServersStore } from "../../stores/servers";
 import { useSessionInstancesStore, type SessionInstanceRef } from "../../stores/sessionInstances";
+import { useTerminalSessionsStore } from "../../stores/terminalSessions";
 
 /**
  * 导航出口：只发会话路径字符串。react-router 的 navigate 参数面更宽
@@ -77,13 +78,17 @@ export function closeInstance(
  * 服务器删除（方案 §4.3 规则表「服务器删除」行）：该服务器全部实例卸载
  * （清草稿、抽屉归属清理、退订与清数据走各实例卸载副作用）；激活实例在
  * 其中时导航到剩余最近使用实例，无则空白草稿页。
- * 终端挂断在阶段 3 并入本路径（方案阶段 3 WBS「服务器删除挂断终端」）。
+ * 终端挂断并在此处（方案阶段 3 WBS「服务器删除挂断终端」）：保活表移除
+ * 该服务器，终端体随之卸载、关 WS（服务端回收 PTY 子进程）。
  */
 export function closeServerInstances(
   serverId: string,
   current: CurrentInstanceRef | null,
   navigate: CloseNavigate,
 ): void {
+  // 先挂断终端：保活表缩编触发终端体卸载（实例卸载副作用在 React 渲染后
+  // 才跑，顺序无关；这里先清表，面板立刻不再显示该服务器的终端）
+  useTerminalSessionsStore.getState().hangupServer(serverId);
   const instances = useSessionInstancesStore
     .getState()
     .instances.filter((item) => item.serverId === serverId);

@@ -9,6 +9,7 @@ import { useDraftStore } from "../../stores/draft";
 import { useFileViewerStore } from "../../stores/fileViewer";
 import { useServersStore } from "../../stores/servers";
 import { useSessionInstancesStore } from "../../stores/sessionInstances";
+import { useTerminalSessionsStore } from "../../stores/terminalSessions";
 
 const SERVER_A: ServerEntry = {
   id: "srv_a",
@@ -105,6 +106,18 @@ describe("closeServerInstances（服务器删除联动）", () => {
     useSessionInstancesStore.setState({ instances: [] });
     useDraftStore.setState({ drafts: {} });
     useFileViewerStore.setState({ target: null });
+    useTerminalSessionsStore.setState({ open: false, sessions: [] });
+  });
+
+  it("删除服务器：该服务器的终端从保活表挂断，其他服务器的终端保留", () => {
+    const store = useTerminalSessionsStore.getState();
+    store.ensure("srv_a");
+    store.ensure("srv_b");
+    store.ensure("srv_c");
+
+    closeServerInstances("srv_a", null, fakeNavigate());
+
+    expect(useTerminalSessionsStore.getState().sessions).toEqual(["srv_b", "srv_c"]);
   });
 
   it("删除服务器：该服务器全部实例出表、草稿清除", () => {
