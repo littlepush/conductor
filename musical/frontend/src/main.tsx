@@ -3,6 +3,7 @@ import { createRoot } from "react-dom/client";
 import { RouterProvider } from "react-router";
 
 import { AppProviders } from "./app/providers";
+import { installServerRemovalSync } from "./app/serverRemovalSync";
 import { installSessionRouteSync } from "./app/sessionRouteSync";
 import { installDevConsole } from "./dev/console";
 import { router } from "./router";
@@ -22,6 +23,8 @@ initPanels();
 // 渲染前注册路由订阅同步激活：#/session/:sid 在渲染前 touch 实例注册表 +
 // 当前服务器跟随（会话页多实例方案 §4.4）
 installSessionRouteSync(router);
+// 渲染前注册服务器删除联动：清单里消失的服务器 → 其全部实例关闭（方案 §4.3）
+installServerRemovalSync();
 // DEV 构建暴露控制台句柄，供数据层手动冒烟（不进生产产物）
 if (import.meta.env.DEV) {
   installDevConsole();
