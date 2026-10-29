@@ -48,6 +48,7 @@ S2 与 S3 顶栏同一规格（高 50、bg-panel + 下边线）：Logo 组（`C 
 | workdir chip | 动作：复制路径 |
 | server tag | 状态：当前会话所属服务器的只读标识（没有切换含义；切换在侧栏分组树或 S3.1） |
 | template chip | 页面：S3.3 载入该模板 |
+| 右侧状态文 | 状态：session_id 短格式（前缀 + 8 位，如 `cs_01J9X4KM`）+ 在途 turn 实时状态（WAITING HUMAN / RUNNING 走时 / COMPLETED · 耗时 / FAILED）；不展示 turn_id（⋯ 菜单有 Copy session_id，URL hash 也带 session_id） |
 | ⋯ | 弹层：Rename / Copy session_id / Export Transcript（纯前端实现：由已加载消息本地生成 markdown，服务端没有这个接口）/ Delete |
 
 ## S2 消息区与右侧面板
@@ -59,9 +60,11 @@ S2 与 S3 顶栏同一规格（高 50、bg-panel + 下边线）：Logo 组（`C 
 | ToolCall › / ▾ | 状态：展开、收起工具调用详情 |
 | artifact 行 ⬇ | 弹层：文件查看右抽屉（GET …/artifacts/{name}，步骤间数据缓存，不是附件），演示见 S2.6 |
 | 人工请求横幅选项 | 动作：POST …/human-input {choice, text?} |
-| 右侧面板 TURN / FILES 页签 | 状态：切换右侧内容 |
+| 右侧面板 TURN / FILES 页签 | 状态：切换右侧内容。TURN 页签 = 手风琴 turn 列表（见下两行）；FILES 页签 = **整个会话**的 files 变更汇总（tool_call targets 聚合，不按 turn 归属），演示见 S2.2 |
 | 右侧面板 » | 状态：面板收起为边条 |
-| TURN 页签内容区 | 状态芯片置顶（页签即区块标题，内容区不再重复 TURN 标题） |
+| turn 折叠行 ▸ / ▾（多 turn 时） | 动作：点击 = 选中该 turn（右栏随之切换其详情）+ 折叠/展开；默认选中最新 turn；选中态 accent-soft 底色 + accent 左边线高亮（演示见 S2.5 的 TURN #2）。不随左侧滚动联动——滚不到触发位置的 turn 也能点选查看 |
+| 右栏 turn 列表（TURN 页签，手风琴） | 状态：**无计数标题**，列表直接从第一行 turn 开始；会话全部 turn 一行一个（`#n` + 该 turn input 的前 n 字符单行截断 + 状态标识 + 耗时）；动作：点击 turn 行 = 展开该 turn（**同时只展开一个**，手风琴形态），左侧时间线定位到对应 turn 组并高亮；默认展开最新 turn；展开块 accent-soft 底 + accent 左边线，块内行头 / info / JOBS / ARTIFACTS 同一左缘对齐 |
+| TURN 页签展开块 | 展开 turn 的行头之下 = 该 turn 的 info（状态芯片置顶，页签即区块标题，内容区不再重复 TURN 标题；字段 / tokens 用量）→ JOBS · n（**该展开 turn** 的 job 列表，点击定位到时间线对应 job 卡）→ ARTIFACTS · n（该 turn 的产物行）；全部区块描述展开的这个 turn，不展示全局信息 |
 | job / artifact 行 | 弹层：详情预览 |
 
 ## S2 输入区
@@ -132,6 +135,6 @@ S2 与 S3 顶栏同一规格（高 50、bg-panel + 下边线）：Logo 组（`C 
 
 | 位置 | 控件 | 去向 · 结果 |
 | --- | --- | --- |
-| S2 消息区 | turn 折叠行 ▸ / ▾ | 状态：折叠 = TURN #n + status + jobs 数 + duration + prompt_summary 单行卡；展开显示该 turn 完整事件流，演示见 S2.5 |
+| S2 消息区 | turn 折叠行 ▸ / ▾ | 状态：折叠 = TURN #n + status + jobs 数 + duration + prompt_summary 单行卡；展开显示该 turn 完整事件流，演示见 S2.5。动作：点击 = 选中该 turn（右栏随之切换）+ 折叠/展开，默认选中最新 turn，选中态高亮 |
 | S2 消息区 | 文件路径链接（tool_call / FILES 行） | 弹层：文件查看顶层右抽屉（全高、720 宽、Explorer + 内容区、语法高亮、md = PREVIEW/SOURCE、code = SOURCE/DIFF、只读；workdir 文件浏览已实现：列目录 GET …/fs?path=…、读内容 GET …/fs/content?path=…，见 podium api.md §13），演示见 S2.6 / S2.8 |
 | S3.4 | providers 表 | 页面：字段 = GET /api/providers（ok / collected_at）+ metadata 信封（agent.name + version、models / agents / skills / commands / thought 计数、error.code）；没有 AUTH 列；REFRESH 带 refresh=true |
