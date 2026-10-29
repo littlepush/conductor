@@ -5,7 +5,7 @@
 // 四布局状态（design-spec §二）逐项断言：
 //   A 默认        视口 1440×900：侧栏 264、右面板 296、内容列 800
 //   B 侧栏收起    侧栏 52、内容列仍为 800
-//   C 双栏收起    右栏收成 12 宽边条、内容列仍为 800
+//   C 双栏收起    右栏收成 48 宽窄轨、内容列仍为 800
 //   D 超宽屏      视口 2100×900：侧栏 264 / 面板 296 不变、内容列 800 且水平居中
 // U7 尺寸（方案 U7 验证表）：
 //   文件抽屉 720 宽全高（fixture=s2-6 抽屉态断言）
@@ -66,7 +66,7 @@ async function main() {
     // C 双栏收起
     await page.getByRole("button", { name: "Collapse panel" }).click();
     check("C 侧栏 52", await sidebarWidth(), 52);
-    check("C 右栏边条 12", await stripWidth(), 12);
+    check("C 右栏窄轨 48", await stripWidth(), 48);
     check("C 内容列 800（不变）", await contentCol(), 800);
 
     // 展开复原（同时验证展开按钮可用）
