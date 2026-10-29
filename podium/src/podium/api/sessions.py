@@ -1,7 +1,8 @@
 """The session endpoints (design doc §8.3, the full nesting paradigm: the session is the aggregate root, review decisions 7-10).
 
 - POST /api/sessions: create a session (must carry the first turn; no empty sessions) -> 202;
-- GET /api/sessions: the list (paginated; every item carries the active_turn in-flight summary);
+- GET /api/sessions: the list (paginated; every item carries the active_turn in-flight summary
+  and the last_turn_status latest-turn reading);
 - GET /api/sessions/{sid}: the detail (with active_turn);
 - PATCH /api/sessions/{sid}: rename (only title is changed; updated_at is not refreshed);
 - DELETE /api/sessions/{sid}: cascade hard delete (409 when in flight; "validate no in-flight -> delete" shares
@@ -96,7 +97,10 @@ async def list_sessions(request: web.Request) -> web.Response:
     limit, offset = parse_paging(request)
     store = request.app[KEY_STORE]
     rows, total = await store.list_sessions(limit, offset)
-    items = [session_to_api(row, active_turn=active) for row, active in rows]
+    items = [
+        session_to_api(row, active_turn=active, last_turn_status=last_turn_status)
+        for row, active, last_turn_status in rows
+    ]
     return web.json_response({"items": items, "total": total})
 
 
@@ -109,7 +113,12 @@ async def get_session(request: web.Request) -> web.Response:
         return not_found(f"session 不存在：{session_id}")
     active = await store.get_active_turn(session_id)
     queued_count = await store.count_queued_tasks(session_id)
-    return web.json_response(session_to_api(row, active_turn=active, queued_count=queued_count))
+    last_turn_status = await store.get_last_turn_status(session_id)
+    return web.json_response(
+        session_to_api(
+            row, active_turn=active, last_turn_status=last_turn_status, queued_count=queued_count
+        )
+    )
 
 
 async def rename_session(request: web.Request) -> web.Response:
@@ -118,7 +127,7 @@ async def rename_session(request: web.Request) -> web.Response:
     The request body {"title": "new title"}; title is non-empty after stripping
     leading/trailing whitespace and ≤ 100 characters (400 bad_request); 404
     when the session does not exist. The response is 200, same shape as the
-    session detail (including active_turn / queued_count). No WS push — the
+    session detail (including active_turn / last_turn_status / queued_count). No WS push — the
     session list is fetched in a refresh mode, and multi-window sync relies on
     refetching the list.
     """
@@ -140,7 +149,12 @@ async def rename_session(request: web.Request) -> web.Response:
     row = await store.get_session(session_id)
     active = await store.get_active_turn(session_id)
     queued_count = await store.count_queued_tasks(session_id)
-    return web.json_response(session_to_api(row, active_turn=active, queued_count=queued_count))
+    last_turn_status = await store.get_last_turn_status(session_id)
+    return web.json_response(
+        session_to_api(
+            row, active_turn=active, last_turn_status=last_turn_status, queued_count=queued_count
+        )
+    )
 
 
 async def delete_session(request: web.Request) -> web.Response:

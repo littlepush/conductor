@@ -164,15 +164,20 @@ class Store:
 
     async def list_sessions(
         self, limit: int, offset: int
-    ) -> tuple[list[tuple[dict[str, Any], dict[str, Any] | None]], int]:
-        """The session list (in reverse insertion order), returning (the current page [(session row, the in-flight turn row or None)], the total).
+    ) -> tuple[list[tuple[dict[str, Any], dict[str, Any] | None, str | None]], int]:
+        """The session list (in reverse insertion order), returning (the current page [(session row, the in-flight turn row or None, the latest turn status or None)], the total).
 
         Each session left-joins at most one in-flight turn (status IN
         pending/running): the D13 publish mutual exclusion lock guarantees at
         most one in-flight turn per session, and the correlated subquery takes
         the latest one by created_at as a defense (when the invariant is
         broken, a session still does not appear repeatedly in the list or break
-        the pagination).
+        the pagination). The latest-turn status is another correlated
+        subquery in the same SQL (no per-session query, the list stays one
+        round-trip for the whole page): when a turn is in flight it is that
+        turn's status (aligned with active_turn), otherwise the last
+        terminal state — the frontend sidebar dot reads it as the
+        server-side authority to avoid "a failed turn falls back to green".
         """
         async with self._conn.execute("SELECT COUNT(*) FROM sessions") as cursor:
             total = (await cursor.fetchone())[0]
@@ -181,7 +186,11 @@ class Store:
             " SELECT t.turn_id FROM turns t"
             " WHERE t.session_id = s.session_id AND t.status IN (?, ?)"
             " ORDER BY t.created_at DESC, t.rowid DESC LIMIT 1"
-            ") AS _active_turn_id"
+            ") AS _active_turn_id, ("
+            " SELECT t.status FROM turns t"
+            " WHERE t.session_id = s.session_id"
+            " ORDER BY t.created_at DESC, t.rowid DESC LIMIT 1"
+            ") AS _last_turn_status"
             " FROM sessions s"
             " ORDER BY s.rowid DESC LIMIT ? OFFSET ?",
             (*NONTERMINAL_STATUSES, limit, offset),
@@ -189,9 +198,11 @@ class Store:
             fetched = await cursor.fetchall()
         sessions: list[dict[str, Any]] = []
         active_turn_ids: list[str | None] = []
+        last_turn_statuses: list[str | None] = []
         for row in fetched:
             item = _row_to_dict(row, cursor)
             active_turn_ids.append(item.pop("_active_turn_id"))
+            last_turn_statuses.append(item.pop("_last_turn_status"))
             sessions.append(item)
         # Batch-fetch the in-flight turn rows (at most one per session; one IN query fetches the whole current page)
         actives: dict[str, dict[str, Any]] = {}
@@ -205,10 +216,26 @@ class Store:
                     turn_row = _row_to_dict(row, cursor)
                     actives[turn_row["turn_id"]] = turn_row
         pairs = [
-            (session, actives.get(turn_id))
-            for session, turn_id in zip(sessions, active_turn_ids, strict=True)
+            (session, actives.get(turn_id), last_turn_status)
+            for session, turn_id, last_turn_status in zip(
+                sessions, active_turn_ids, last_turn_statuses, strict=True
+            )
         ]
         return pairs, total
+
+    async def get_last_turn_status(self, session_id: str) -> str | None:
+        """The status of the session's latest turn (in flight or terminal; None when the session has no turn).
+
+        The detail / rename endpoints share the list's reading so the session
+        object keeps one shape everywhere.
+        """
+        async with self._conn.execute(
+            "SELECT status FROM turns WHERE session_id = ?"
+            " ORDER BY created_at DESC, rowid DESC LIMIT 1",
+            (session_id,),
+        ) as cursor:
+            row = await cursor.fetchone()
+        return row[0] if row is not None else None
 
     async def delete_session_cascade(self, session_id: str) -> int:
         """Cascade hard-delete a session (turns / messages / tool calls / events / bindings / queued tasks are cleaned together).

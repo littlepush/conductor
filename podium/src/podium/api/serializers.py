@@ -21,18 +21,22 @@ def session_to_api(
     row: dict[str, Any],
     *,
     active_turn: dict[str, Any] | None = None,
+    last_turn_status: str | None = None,
     queued_count: int | None = None,
 ) -> dict[str, Any]:
     """Session row -> the API shape.
 
     active_turn: the in-flight turn snapshot or null (same reading for the
-    list and the detail); queued_count: the number of queued tasks (only the
-    session detail passes a real value — the list scenario defaults to None
-    and does not output the field, avoiding fake data that is constantly 0 on
-    every item).
+    list and the detail); last_turn_status: the status of the session's
+    latest turn (in flight or terminal; null when the session has no turn —
+    same reading for the list and the detail); queued_count: the number of
+    queued tasks (only the session detail passes a real value — the list
+    scenario defaults to None and does not output the field, avoiding fake
+    data that is constantly 0 on every item).
     """
     result = dict(row)
     result["active_turn"] = turn_to_api(active_turn) if active_turn else None
+    result["last_turn_status"] = last_turn_status
     if queued_count is not None:
         result["queued_count"] = queued_count
     return result
