@@ -3,7 +3,7 @@
 
 import { beforeEach, describe, expect, it } from "vitest";
 
-import { syncSessionRoute } from "./sessionRouteSync";
+import { sessionRouteWithServerParam, syncSessionRoute } from "./sessionRouteSync";
 import type { ServerEntry } from "../lib/api/types";
 import { useFileViewerStore } from "../stores/fileViewer";
 import { useServersStore } from "../stores/servers";
@@ -116,5 +116,44 @@ describe("syncSessionRoute（路由订阅同步激活）", () => {
     syncSessionRoute({ pathname: "/session/cs_new", search: "?server=srv_a" });
     // 被淘汰的是 cs_0，抽屉属于 cs_kept → 不动
     expect(useFileViewerStore.getState().target?.sessionId).toBe("cs_kept");
+  });
+});
+
+describe("sessionRouteWithServerParam（无参 URL 规范化，阶段 2 审阅 P2 修复）", () => {
+  beforeEach(() => {
+    useServersStore.setState({ servers: [SERVER_A, SERVER_B], activeServerId: "srv_a" });
+    useSessionInstancesStore.setState({ instances: [] });
+  });
+
+  it("无 server 参数的会话路由：补写当前服务器返回替换路径", () => {
+    expect(sessionRouteWithServerParam({ pathname: "/session/cs_1", search: "" })).toBe(
+      "/session/cs_1?server=srv_a",
+    );
+  });
+
+  it("已有 server 参数：不动（null）", () => {
+    expect(sessionRouteWithServerParam({ pathname: "/session/cs_1", search: "?server=srv_b" })).toBeNull();
+  });
+
+  it("非会话路由 / 空白页：不动（null）", () => {
+    expect(sessionRouteWithServerParam({ pathname: "/", search: "" })).toBeNull();
+    expect(sessionRouteWithServerParam({ pathname: "/settings/servers", search: "" })).toBeNull();
+  });
+
+  it("当前服务器不在清单内：不补参（not-found 口径，路由级提示由页面渲染）", () => {
+    useServersStore.setState({ activeServerId: "srv_fake" });
+    expect(sessionRouteWithServerParam({ pathname: "/session/cs_1", search: "" })).toBeNull();
+    useServersStore.setState({ activeServerId: null });
+    expect(sessionRouteWithServerParam({ pathname: "/session/cs_1", search: "" })).toBeNull();
+  });
+
+  it("补参不改变行为：补写的服务器与 syncSessionRoute 缺省回退的解析一致", () => {
+    const target = sessionRouteWithServerParam({ pathname: "/session/cs_1", search: "" });
+    expect(target).toBe("/session/cs_1?server=srv_a");
+    // 用规范化后的 URL 再走一次同步，touch 的服务器与无参直达相同
+    syncSessionRoute({ pathname: "/session/cs_1", search: "?server=srv_a" });
+    expect(useSessionInstancesStore.getState().instances).toEqual([
+      { serverId: "srv_a", sessionId: "cs_1" },
+    ]);
   });
 });

@@ -13,6 +13,14 @@
 // - 空白草稿页（/）与其余路径：不 touch、不淘汰，已挂载实例全部隐藏保留；
 // - 离线服务器的会话照常挂载（审阅补充的离线打开规则），呈现既有离线态，
 //   恢复在线后由实例组件的订阅副作用自动重订阅补拉。
+//
+// URL 规范化（阶段 2 审阅 P2 修复）：无 ?server= 参数的会话路由由本模块
+// 做一次 replace 导航把参数补写进 URL——手输 / 书签 / 无参直达进来的地址
+// 与「参数 ?? activeServerId」的下游键推导（Inspector / 右栏窄轨统计等）
+// 存在漂移窗口：终端 SERVER chip 显式切服务器只动 activeServer 不动路由，
+// 无参 URL 的键推导会从 s1/cs_x 漂成 s2/cs_x（右栏空白直到下次路由导航）。
+// 规范化后所有下游只吃参数，整类漂移消除；无效服务器（不在清单）不补参
+// （not-found 口径不动），replace 不污染历史。
 
 import { useFileViewerStore } from "../stores/fileViewer";
 import { useServersStore } from "../stores/servers";
@@ -61,6 +69,31 @@ export function syncSessionRoute(location: RouteLocation): boolean {
   return true;
 }
 
+/**
+ * URL 规范化（阶段 2 审阅 P2 修复）：会话路由缺 ?server= 参数时，返回把
+ * 当前服务器补写进 search 的替换路径（replace 导航用）；已有参数 /
+ * 非会话路由 / 当前服务器不在清单内返回 null（不动 URL）。
+ * 补写的服务器与 syncSessionRoute 缺省回退的解析口径一致，所以规范化
+ * 不改变任何行为，只是让下游键推导从此只吃参数。
+ */
+export function sessionRouteWithServerParam(location: RouteLocation): string | null {
+  const match = SESSION_PATH.exec(location.pathname);
+  if (!match) {
+    return null;
+  }
+  const search = new URLSearchParams(location.search);
+  if (search.get("server")) {
+    return null;
+  }
+  const servers = useServersStore.getState();
+  if (!servers.activeServerId || !servers.servers.some((item) => item.id === servers.activeServerId)) {
+    // 无效当前服务器：不补参（与 not-found 口径一致，路由级提示由页面渲染）
+    return null;
+  }
+  search.set("server", servers.activeServerId);
+  return `${location.pathname}?${search.toString()}`;
+}
+
 /** 解析 window.location（hash 路由）：# 之后第一段为 pathname，其余为 search。 */
 export function currentRouteLocation(): RouteLocation {
   const raw = window.location.hash.replace(/^#/, "");
@@ -74,12 +107,22 @@ export function currentRouteLocation(): RouteLocation {
 /**
  * 应用启动时调用一次（渲染前）：先同步当前 URL（直达 / 刷新场景），
  * 再订阅后续路由变化。先于 RouterProvider 注册，回调先于 React 渲染执行。
+ * 订阅回调里顺带做 URL 规范化（无参会话路由补写 ?server=，replace 不污染历史）。
  */
 export function installSessionRouteSync(router: {
   subscribe: (listener: (args: { location: RouteLocation }) => void) => () => void;
+  navigate: (to: string, options?: { replace?: boolean }) => unknown;
 }): void {
+  const normalize = (location: RouteLocation) => {
+    const target = sessionRouteWithServerParam(location);
+    if (target) {
+      void router.navigate(target, { replace: true });
+    }
+  };
   syncSessionRoute(currentRouteLocation());
+  normalize(currentRouteLocation());
   router.subscribe(({ location }) => {
     syncSessionRoute(location);
+    normalize(location);
   });
 }
