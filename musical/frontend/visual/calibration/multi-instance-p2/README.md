@@ -14,7 +14,7 @@
 | P2-4 输入框有文字且光标在中段 → 切 B 输入 → 切回 A：文字、光标位置、焦点俱在 | 阶段 2 走查 4（G13 焦点恢复） |
 | P2-5 开 9 个会话：LRU 淘汰最久未看实例，其 instanceUi 条目清理，其余实例保留 | 阶段 2 验证「淘汰清理」+ 阶段 1 走查 4 合并 |
 | P2-6 × 关闭当前实例：被关实例的 instanceUi 清理，导航到最近使用的剩余实例（D1） | 阶段 2 验证「× 关闭清理」 |
-| P2-7 老用户升级：localStorage 旧 conductor.panels（含 inspectorCollapsed）读取兼容——新实例折叠初值 = 服务器持久化偏好；实例内切换只写 instanceUi，整表写回丢弃旧字段 | 阶段 2 走查 6 + 单测「旧数据兼容」 |
+| P2-7 老用户升级：localStorage 旧 conductor.panels（含 inspectorCollapsed）读取兼容——新实例折叠初值 = 服务器持久化偏好；实例内切换只写 instanceUi，整表写回按 §4.6 修订口径（2026-10-30 阶段 2 审阅 P3）透传保留右栏旧字段、丢弃 terminalOpen | 阶段 2 走查 6 + 单测「旧数据兼容」 |
 
 ## 环境
 

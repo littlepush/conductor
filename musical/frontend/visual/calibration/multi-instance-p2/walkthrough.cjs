@@ -360,14 +360,15 @@ async function main() {
   await openSession(Y);
   await page.waitForTimeout(1000);
   check("P2-7 新实例 Y 不受影响：仍取旧偏好（收起）", await panelCollapsed());
-  // 任意折叠动作触发整表写回：旧右栏字段不再写回（自然消失）
+  // 任意折叠动作触发整表写回：右栏旧字段随修订口径透传保留（方案 §4.6 修订
+  // 说明 2026-10-30，阶段 2 审阅 P3），终端旧字段不再写回
   await page.getByRole("button", { name: "Collapse sidebar" }).click();
   await page.waitForTimeout(300);
   const written = await page.evaluate(() => JSON.parse(localStorage.getItem("conductor.panels")));
   const row = written?.items?.find((item) => item.serverId === "srv_local");
   check(
-    "P2-7 整表写回丢弃 inspectorCollapsed 旧字段",
-    row !== undefined && !("inspectorCollapsed" in row) && row.sidebarCollapsed === true && row.terminalOpen === false,
+    "P2-7 整表写回透传保留 inspectorCollapsed（修订口径）、丢弃 terminalOpen",
+    row !== undefined && row.inspectorCollapsed === true && row.sidebarCollapsed === true && !("terminalOpen" in row),
     JSON.stringify(row),
   );
 

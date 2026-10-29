@@ -17,12 +17,12 @@ PASS P2-4 切回 A：光标位置保留 — selectionStart=6
 PASS P2-5 开 9 个会话：实例数收敛到上限 8（turn DOM 8 个） — turnNodes=8
 PASS P2-5 LRU 淘汰 TALL：instanceUi 条目已清理
 PASS P2-5 其余实例的 instanceUi 保留（A）
-PASS P2-5 第 9 开落定后路由在最新打开的实例（未受淘汰干扰） — #/session/cs_01m648k69xmsajkctz38nhw0fy?server=srv_local
+PASS P2-5 第 9 开落定后路由在最新打开的实例（未受淘汰干扰） — #/session/cs_01m64fdqp3pr3x9ajnamvrhepv?server=srv_local
 PASS P2-6 × 关闭 A：instanceUi 条目已清理
-PASS P2-6 × 关闭当前 A：导航到最近使用的剩余实例（D1） — #/session/cs_01m648k69xmsajkctz38nhw0fy?server=srv_local
+PASS P2-6 × 关闭当前 A：导航到最近使用的剩余实例（D1） — #/session/cs_01m64fdqp3pr3x9ajnamvrhepv?server=srv_local
 PASS P2-7 旧数据兼容：新实例 X 折叠初值 = 服务器持久化偏好（收起）
 PASS P2-7 X 展开只写实例值（instanceUi collapsed=false）
 PASS P2-7 新实例 Y 不受影响：仍取旧偏好（收起）
-PASS P2-7 整表写回丢弃 inspectorCollapsed 旧字段 — {"serverId":"srv_local","sidebarCollapsed":true,"terminalOpen":false}
+PASS P2-7 整表写回透传保留 inspectorCollapsed（修订口径）、丢弃 terminalOpen — {"serverId":"srv_local","sidebarCollapsed":true,"inspectorCollapsed":true}
 
 走查断言：26/26 通过
