@@ -49,4 +49,55 @@ describe("sessionInstances store", () => {
     evict({ serverId: "srv_a", sessionId: "s1" });
     expect(useSessionInstancesStore.getState().instances.map((i) => i.sessionId)).toEqual(["s2"]);
   });
+
+  it("touch 返回 LRU 淘汰的实例（无淘汰返回 null）", () => {
+    const { touch } = useSessionInstancesStore.getState();
+    expect(touch({ serverId: "srv_a", sessionId: "s0" })).toBeNull();
+    for (let i = 1; i < MAX_SESSION_INSTANCES; i += 1) {
+      expect(touch({ serverId: "srv_a", sessionId: `s${i}` })).toBeNull();
+    }
+    const evicted = touch({ serverId: "srv_a", sessionId: "s_new" });
+    expect(evicted).toEqual({ serverId: "srv_a", sessionId: "s0" });
+  });
+
+  it("nextActivate：关闭表尾（当前）后返回新表尾（最近使用的剩余实例）", () => {
+    const { touch, nextActivate } = useSessionInstancesStore.getState();
+    touch({ serverId: "srv_a", sessionId: "s1" });
+    touch({ serverId: "srv_a", sessionId: "s2" });
+    touch({ serverId: "srv_a", sessionId: "s3" });
+    // 关的是当前（表尾 s3）：激活剩余里最晚使用的 s2
+    expect(nextActivate({ serverId: "srv_a", sessionId: "s3" })).toEqual({
+      serverId: "srv_a",
+      sessionId: "s2",
+    });
+  });
+
+  it("nextActivate：表空（只开了一个再关它）返回 null（回空白草稿页）", () => {
+    const { touch, nextActivate } = useSessionInstancesStore.getState();
+    touch({ serverId: "srv_a", sessionId: "s1" });
+    expect(nextActivate({ serverId: "srv_a", sessionId: "s1" })).toBeNull();
+  });
+
+  it("nextActivate：排除目标自身，不受同名干扰", () => {
+    const { touch, nextActivate } = useSessionInstancesStore.getState();
+    touch({ serverId: "srv_a", sessionId: "s1" });
+    touch({ serverId: "srv_b", sessionId: "s1" });
+    touch({ serverId: "srv_a", sessionId: "s2" });
+    // 关闭 srv_a/s1：排除它之后的最末位是 srv_a/s2（不是同会话的 srv_b/s1）
+    expect(nextActivate({ serverId: "srv_a", sessionId: "s1" })).toEqual({
+      serverId: "srv_a",
+      sessionId: "s2",
+    });
+  });
+
+  it("nextActivate：不修改实例表（纯查询）", () => {
+    const { touch, nextActivate } = useSessionInstancesStore.getState();
+    touch({ serverId: "srv_a", sessionId: "s1" });
+    touch({ serverId: "srv_a", sessionId: "s2" });
+    nextActivate({ serverId: "srv_a", sessionId: "s2" });
+    expect(useSessionInstancesStore.getState().instances.map((i) => i.sessionId)).toEqual([
+      "s1",
+      "s2",
+    ]);
+  });
 });
