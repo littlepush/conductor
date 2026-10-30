@@ -27,9 +27,10 @@ KEY_METADATA: web.AppKey = web.AppKey("podium.metadata", object)
 KEY_WEBROOT: web.AppKey[Path] = web.AppKey("podium.webroot", Path)
 KEY_TERMINAL: web.AppKey = web.AppKey("podium.terminal", object)
 
-# 活跃的 WebSocket 连接集合：服务快速关停时靠它们逐个通知并等待收尾，
-# handler 在 ws.prepare() 成功后加入，在 finally 中移除。
-# 这里刻意用 set 而不是业务类型，避免 appkeys 反向依赖路由模块造成循环导入。
+# The active WebSocket connection registries: shutdown walks them to close every
+# connection; each handler adds itself once ws.prepare() succeeds and removes itself
+# in the finally. The type is a plain set on purpose (not the business types), so
+# appkeys does not depend on the route modules and no circular import appears.
 KEY_WS_CLIENTS: web.AppKey = web.AppKey("podium.ws_clients", set)
 KEY_WS_BATON_CONNS: web.AppKey = web.AppKey("podium.ws_baton_conns", set)
 

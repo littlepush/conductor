@@ -51,6 +51,7 @@ from podium.conductor.human_request import (
 from podium.ids import new_command_id, now_ts
 from podium.serializers import job_to_api
 from podium.turn_manager import ActiveTurn
+from podium.ws_shutdown import WS_CLOSE_CODE, WS_CLOSE_REASON, WS_CLOSE_TIMEOUT_SECONDS
 
 logger = logging.getLogger("podium.baton_ws")
 
@@ -62,11 +63,6 @@ WS_MAX_MSG_SIZE = 16 * 1024 * 1024
 ATTACH_TIMEOUT = 10.0
 # The WS close code of a rejected attach (policy violation)
 REJECT_CLOSE_CODE = 1008
-# The shutdown active-close parameters: code 1001 (Going Away) + a readable reason
-SHUTDOWN_CLOSE_CODE = 1001
-SHUTDOWN_CLOSE_REASON = "server shutting down"
-# 单个连接的关闭调用上限 3 秒：慢客户端不读数据时，TCP 写缓冲可能把 close 帧堵住，不能拖住整轮关停
-SHUTDOWN_CLOSE_TIMEOUT = 3.0
 
 
 @dataclass(eq=False)
@@ -88,7 +84,7 @@ class BatonConnection:
 
 
 def register_routes(app: web.Application) -> None:
-    """Mount the /ws/baton route + 建关停登记表（活跃连接集合，含尚未 attach 的等待期连接，close_all 靠它主动断开）。"""
+    """Mount the /ws/baton route and create the shutdown registry (the set of active connections, including ones still waiting to attach, that close_all closes)."""
     app[KEY_WS_BATON_CONNS] = set()
     app.router.add_get("/ws/baton", ws_baton_handler)
 
@@ -101,7 +97,7 @@ async def ws_baton_handler(request: web.Request) -> web.WebSocketResponse:
     ws = web.WebSocketResponse(max_msg_size=WS_MAX_MSG_SIZE)
     await ws.prepare(request)
     conn = BatonConnection(ws=ws)
-    # 登记进关停登记表：ws.prepare() 成功后加入（含尚未 attach 的等待期连接），finally 中移除
+    # Register in the shutdown registry: added once ws.prepare() succeeds (covering the not-yet-attached waiting period), removed in the finally below
     connections: set[BatonConnection] = request.app[KEY_WS_BATON_CONNS]
     connections.add(conn)
 
@@ -174,12 +170,14 @@ async def ws_baton_handler(request: web.Request) -> web.WebSocketResponse:
 
 
 async def close_all(app: web.Application) -> None:
-    """关停时主动断开全部 /ws/baton 连接（关闭码 1001 Going Away + 可读原因）。
+    """Actively close every /ws/baton connection at shutdown (code 1001 Going Away + a readable reason).
 
-    遍历前先对集合做快照：close 会让各 handler 的 finally 并发执行集合移除，
-    直接遍历集合会触发"遍历中被修改"的 RuntimeError。每个关闭调用单独限 3 秒
-    （防单个慢客户端的 TCP 写缓冲阻塞整轮关闭），全部并发执行；异常只计数记日志，
-    不向上抛（on_shutdown 要求单步失败不阻塞后续步骤）。
+    Snapshot the set before iterating: the close makes each handler's finally remove its
+    entry concurrently, and iterating the set while it shrinks would raise "Set changed
+    size during iteration". Each close is capped at WS_CLOSE_TIMEOUT_SECONDS on its own
+    (a slow client's TCP write buffer can block the close frame and must not stall the
+    whole round), and all closes run concurrently. Exceptions are only counted and
+    logged, never raised (on_shutdown requires one failing step not to block the rest).
     """
     connections: set[BatonConnection] = app[KEY_WS_BATON_CONNS]
     snapshot = list(connections)
@@ -187,10 +185,8 @@ async def close_all(app: web.Application) -> None:
         return
 
     async def _close_one(conn: BatonConnection) -> None:
-        async with asyncio.timeout(SHUTDOWN_CLOSE_TIMEOUT):
-            await conn.ws.close(
-                code=SHUTDOWN_CLOSE_CODE, message=SHUTDOWN_CLOSE_REASON.encode("utf-8")
-            )
+        async with asyncio.timeout(WS_CLOSE_TIMEOUT_SECONDS):
+            await conn.ws.close(code=WS_CLOSE_CODE, message=WS_CLOSE_REASON.encode("utf-8"))
 
     results = await asyncio.gather(*(_close_one(c) for c in snapshot), return_exceptions=True)
     failures = [r for r in results if isinstance(r, BaseException)]
