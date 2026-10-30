@@ -31,7 +31,7 @@ KEY_TERMINAL: web.AppKey = web.AppKey("podium.terminal", object)
 # handler 在 ws.prepare() 成功后加入，在 finally 中移除。
 # 这里刻意用 set 而不是业务类型，避免 appkeys 反向依赖路由模块造成循环导入。
 KEY_WS_CLIENTS: web.AppKey = web.AppKey("podium.ws_clients", set)
-KEY_BATON_CONNS: web.AppKey = web.AppKey("podium.baton_conns", set)
+KEY_WS_BATON_CONNS: web.AppKey = web.AppKey("podium.ws_baton_conns", set)
 
 # Request-level state keys (auth middleware -> the turn context pre-associated by /ws/baton)
 REQUEST_TURN_CTX: web.RequestKey = web.RequestKey("podium.turn_ctx", object)
