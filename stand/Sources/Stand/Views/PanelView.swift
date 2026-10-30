@@ -36,7 +36,7 @@ struct PanelView: View {
     private var statusSection: some View {
         VStack(alignment: .leading, spacing: 4) {
             HStack(spacing: 8) {
-                Image(systemName: appState.status.iconName)
+                MenuBarMark.plainLabelImage()
                     .foregroundStyle(appState.status == .error ? Color.red : Color.secondary)
                 Text(appState.status.label)
                     .font(.headline)

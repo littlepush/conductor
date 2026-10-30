@@ -204,3 +204,47 @@ stand.json 的字段），不进设置窗口。
 - `.app` 内嵌 podium / baton 的 PyInstaller onedir 产物（一份产物一份管理，升级 =
   替换 .app）；数据目录跨版本沿用在 `~/.conductor/podium`（数据库、日志、上传、
   stand.json、stand.lock），DMG 升级不触碰数据。
+
+## 视觉资源管线
+
+图标资产只有一份权威源，两处使用，禁止手绘新图：
+
+```
+musical LogoMark17 组件坐标（designs/conductor-web.pen 经 pencil 导出）
+  → stand/Resources/logo/conductor-mark.svg   （合并为单个 SVG，只转格式不改坐标）
+    → scripts/make-icons.sh（uv run --with cairosvg 按需拉取）
+      → Sources/Stand/Resources/MenuBarMark.pdf  菜单栏 template 矢量图（18pt，纯黑）
+      → Resources/logo/AppIcon.icns              应用图标（暗底 #0E140E + 绿 #4AFF8A）
+```
+
+- SVG 合并说明：pencil 导出在本期不可用（pen.dev 额度限制），走计划文档 §4.1 的备选
+  路径——把 LogoMark17.tsx 的 div 定位 + 嵌套 svg（preserveAspectRatio=none）映射为
+  单个 SVG 的等价路径坐标：绝对命令做完整仿射变换（缩放 + 平移），相对命令只缩放、
+  不平移；描边粗细（1.2）、圆角、透明度（0.12）原样保留；17×17 几何 1:1 平移置于
+  18×18 画布正中。验证：与 musical dev 预览页真实组件（`_dev/component/logo-mark-17`）
+  在 Chromium 里同参数渲染，alpha 形状逐像素差异为 0；
+- 菜单栏 PDF 根单位为 pt（18pt），cairosvg 生成。注意 cairosvg 在 PDF 里嵌生成时间，
+  字节不逐次一致，属预期；`make-icons.sh --check` 对 PDF 用 sips 渲染成 BMP 比哈希，
+  对 icns 直接比字节；
+- AppIcon：1024 基底上画圆角矩形底（圆角半径 229）+ 剪影按内容区（约占画布 80%）
+  居中放大；10 个规格 PNG 经 iconutil 组包。icns 与 PDF 都随仓库提交，没有 cairosvg
+  也能正常构建 .app。
+
+### 菜单栏状态图标（MenuBarMark.swift）
+
+一份 template 剪影 + 视图叠加出六种状态，整图保持纯黑 + alpha（template），
+深浅菜单栏由系统自动反色，角标不用彩色（彩色的「注意」语义由面板状态条与系统通知承载）：
+
+| StandStatus | 剪影透明度 | 右上角角标 | 语义 |
+| --- | --- | --- | --- |
+| running / observing | 实色 | 无 | 服务可用（自托管运行与只观察同形，细节看面板） |
+| starting | 45% | 无 | 过渡态 |
+| stopped | 30% | 无 | 服务不可用 |
+| waitingHuman | 实色 | 实心圆点（约 4pt） | 有任务等待人工输入 |
+| error | 45% | 圆内叹号 | 需要处理（如端口被占用），原因在面板状态行 |
+
+Supervisor 的 `restartPending`（崩溃后退避等待重启）在 AppState 里归并进
+`starting` 展示（同样 45% 透明）：它表达的是「正在起来但还没好」，与 starting
+同义；等退避结束真正重启后回到 running。角标用 evenOdd 填充镂空（叹号挖洞），
+保持单图层 template。合成图按状态缓存（`MenuBarMark.cache`），透明度用
+NSImage draw 的 fraction 绘制。

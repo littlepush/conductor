@@ -21,24 +21,6 @@ enum StandStatus {
     /// 错误（例如端口被外来进程占用）
     case error
 
-    /// 菜单栏图标用的 SF Symbol 名
-    var iconName: String {
-        switch self {
-        case .stopped:
-            return "circle"
-        case .starting:
-            return "circle.dashed"
-        case .running:
-            return "circle.fill"
-        case .waitingHuman:
-            return "exclamationmark.circle.fill"
-        case .observing:
-            return "binoculars.fill"
-        case .error:
-            return "exclamationmark.triangle.fill"
-        }
-    }
-
     /// 面板状态行显示的文字
     var label: String {
         switch self {

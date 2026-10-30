@@ -108,9 +108,27 @@ mkdir -p "${APP_DIR}/Contents/MacOS" "${APP_DIR}/Contents/Resources"
 
 cp "${BINARY}" "${APP_DIR}/Contents/MacOS/${APP_NAME}"
 
+# SwiftPM 资源包：菜单栏剪影矢量图（MenuBarMark.pdf）经 Bundle.module 读取，
+# 找不到会直接崩溃，所以是必须产物
+RESOURCE_BUNDLE="${STAND_ROOT}/.build/release/Stand_Stand.bundle"
+if [[ ! -d "${RESOURCE_BUNDLE}" ]]; then
+    echo "错误：找不到 SwiftPM 资源包 ${RESOURCE_BUNDLE}" >&2
+    exit 1
+fi
+cp -R "${RESOURCE_BUNDLE}" "${APP_DIR}/Contents/Resources/Stand_Stand.bundle"
+
 echo "==> 内嵌 podium / baton 产物"
 cp -R "${PODIUM_DIR}" "${APP_DIR}/Contents/Resources/podium"
 cp -R "${BATON_DIR}" "${APP_DIR}/Contents/Resources/baton"
+
+# 应用图标：由 conductor-mark.svg 经 make-icons.sh 再生的 icns
+ICON_SRC="${STAND_ROOT}/Resources/logo/AppIcon.icns"
+if [[ ! -f "${ICON_SRC}" ]]; then
+    echo "错误：找不到 ${ICON_SRC}" >&2
+    echo "请先运行 stand/scripts/make-icons.sh 生成应用图标" >&2
+    exit 1
+fi
+cp "${ICON_SRC}" "${APP_DIR}/Contents/Resources/AppIcon.icns"
 
 cat > "${APP_DIR}/Contents/Info.plist" <<EOF
 <?xml version="1.0" encoding="UTF-8"?>
@@ -135,6 +153,9 @@ cat > "${APP_DIR}/Contents/Info.plist" <<EOF
     <string>${VERSION}</string>
     <key>CFBundleVersion</key>
     <string>1</string>
+    <!-- 应用图标（make-icons.sh 从 conductor-mark.svg 再生的 AppIcon.icns） -->
+    <key>CFBundleIconFile</key>
+    <string>AppIcon</string>
     <key>LSMinimumSystemVersion</key>
     <string>${MIN_MACOS}</string>
     <!-- 常驻菜单栏应用：不在 Dock 显示图标 -->

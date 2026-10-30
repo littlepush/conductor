@@ -68,17 +68,25 @@ cd stand && swift test
 - [x] P3 统计与实时：统计摘要与在途任务轮询（`/api/stats`、 `/api/sessions?limit=1000`）、点击直达会话页、等待人工输入与崩溃重启两类系统通知、musical 启动时 `?token=` 引导（§4.12）
 - [x] P4 设置窗口与自启：独立设置窗口（全字段表单 + 行内校验 + 应用 / 还原 + 按运行状态分别处理）、SMAppService 开机自启开关、单实例文件锁、首次保存修复（SettingsStore.save 目标不存在时改走移动）
 - [x] P5 发布与文档：build-app.sh 版本号改读根 pyproject.toml 并产出 DMG、make-release.sh 的 macOS 产物改 DMG、install.sh / uninstall.sh 移除 Darwin 支持、stand 文档（本文件 + docs/architecture.md）、根 README / installer 文档 / AGENTS.md 同步
+- [x] UI-1 图标资产与管线：conductor-mark.svg 权威源（musical LogoMark17 坐标合并，与真实组件渲染逐像素一致）、make-icons.sh 再生脚本（cairosvg 按需拉取）、AppIcon.icns（暗底绿剪影）与 MenuBarMark.pdf（template 矢量图）随仓库提交、菜单栏图标换为剪影六状态合成（透明度 + 角标，template 自动适配明暗）、build-app.sh 拷 icns 并写 CFBundleIconFile
 
 ## 遗留项（最终验收前需人工走查）
 
 - **干净环境全功能走查**：本阶段以「临时 HOME + 隔离数据目录」做了等价验证（DMG 结构、全新数据目录首启、托管、清理链，见下）；新用户账户下的真实走查（挂载 DMG → 拖入应用程序 → 右键打开 → 全功能）需人工执行；
 - 面板与设置窗口的视觉确认：本开发环境无录屏权限、无法截图比对，P3 面板与 P4 设置窗口的界面显示与交互（窗口布局、行内校验提示、应用结果回显、在途任务中断确认弹窗、只观察模式按钮禁用、凭证不匹配降级文案）需人工打开核对；
 - 面板二次打开是否立即刷新：MenuBarExtra（window 样式）二次打开时面板视图只隐藏不卸载，onAppear 不会重复触发，已改用窗口可见通知兜底；需人工确认每次点开面板统计与在途任务都立即更新；
-- 开机自启的「重启机器 → 登录后自动就绪」验证：需真实重启，未在本环境执行；可先在「系统设置 → 通用 → 登录项」确认 Conductor 出现且开关状态与面板一致。
+- 开机自启的「重启机器 → 登录后自动就绪」验证：需真实重启，未在本环境执行；可先在「系统设置 → 通用 → 登录项」确认 Conductor 出现且开关状态与面板一致；
+- 图标实机走查：六状态图标已离屏渲染比对（见 docs/architecture.md「视觉资源管线」），但真实菜单栏在明 / 暗两种外观与默认 / 放大辅助功能两档缩放下是否清晰可辨、以及 .app 在 Finder / 系统设置登录项 / 通知中心是否显示品牌图标，需人工在实机确认。
+
+## 图标与视觉资源
+
+- **权威源**：`stand/Resources/logo/conductor-mark.svg`，指挥家剪影单色矢量图，颜色用 `currentColor`。坐标来自 musical 的 `LogoMark17` 组件（`designs/conductor-web.pen` 设计稿经 pencil 导出的机器生成坐标），pencil 导出不可用时的合并备选路径已做过逐像素比对（与 musical dev 页真实组件渲染差异为 0）。**改图形只改这个 SVG，禁止手绘新图**；
+- **菜单栏图标**：`stand/Sources/Stand/Resources/MenuBarMark.pdf`（上面 SVG 的纯黑矢量导出，18pt，随包嵌入），运行时由 `MenuBarMark.swift` 按状态合成 template 图：透明度与角标规则见 docs/architecture.md 的状态表。template 图（纯黑 + 透明）由系统自动适配明 / 暗菜单栏，所以角标不用彩色；
+- **应用图标**：`stand/Resources/logo/AppIcon.icns`（暗底 `#0E140E` + 绿 `#4AFF8A` 剪影圆角矩形，颜色取自 `designs/web/design-tokens.md`），由 `build-app.sh` 拷进 .app 并写 `CFBundleIconFile`；
+- **再生**：改了 SVG 后跑 `stand/scripts/make-icons.sh` 重新生成两份产物（cairosvg 用 `uv run --with` 按需拉取，不进依赖树）；`stand/scripts/make-icons.sh --check` 可验证提交产物与 SVG 再生结果一致。
 
 ## 已知限制
 
-- 应用图标暂为系统默认空白图标（.app 未带图标资源，菜单栏图标为 SF Symbol 占位）；
 - 测试与面板 Preview 的中间产物使用系统临时目录（`FileManager.default.temporaryDirectory` / `/tmp` 前缀路径），属规范豁免场景：由系统自动清理、不落项目目录；运行期与构建产物仍严格遵守临时文件只写 `.opencode/tmp/` 的要求；
 - 登录环境解析不支持多行取值的环境变量（printenv 输出里没 = 号的行直接丢弃）；
 - shell 配置文件里的调试输出（例如遗留的 echo）会被当成环境变量注入给 podium，请保持 shell 配置文件无杂散输出；

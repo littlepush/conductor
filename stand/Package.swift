@@ -19,7 +19,10 @@ let package = Package(
         .executableTarget(
             name: "Stand",
             dependencies: ["StandKit"],
-            path: "Sources/Stand"
+            path: "Sources/Stand",
+            // 菜单栏剪影图（MenuBarMark.pdf，template 矢量图）随包嵌入，
+            // 运行时经 Bundle.module 读取（见 MenuBarMark.swift）
+            resources: [.process("Resources")]
         ),
         .target(
             name: "StandKit",

@@ -38,7 +38,7 @@ struct StandApp: App {
             PanelView()
                 .environmentObject(appState)
         } label: {
-            Image(systemName: appState.status.iconName)
+            MenuBarMark.labelImage(for: appState.status)
         }
         .menuBarExtraStyle(.window)
     }
