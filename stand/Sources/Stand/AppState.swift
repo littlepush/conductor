@@ -1,3 +1,4 @@
+import AppKit
 import Combine
 import Foundation
 import StandKit
@@ -56,27 +57,70 @@ enum StandStatus {
     }
 }
 
-/// 应用级状态：持有配置与托管器，把 Supervisor 的进程状态翻译成面板展示。
+/// 应用级状态：持有配置、托管器、轮询器与通知器，把进程与 API 事实翻译成面板展示。
 final class StandAppState: ObservableObject {
     /// 当前状态，驱动菜单栏图标与面板状态行
     @Published private(set) var status: StandStatus = .stopped
     /// 状态行附加文字（版本号、地址、错误说明等）
     @Published private(set) var statusDetail: String = ""
+    /// 统计摘要（nil = 还没取到；凭证不匹配时看 apiUnauthorized）
+    @Published private(set) var stats: StatsSnapshot?
+    /// 在途任务列表（15 秒轮询）
+    @Published private(set) var tasks: [ActiveTask] = []
+    /// /api/stats 或 /api/sessions 返回 401（只观察模式下凭证与外部实例不匹配）
+    @Published private(set) var apiUnauthorized = false
 
     let settingsStore: SettingsStore
     let supervisor: Supervisor
+    let poller: StatusPoller
+    let notifier: Notifier
 
+    /// 有任务等待人工输入时菜单栏图标升级；Supervisor 回到运行状态时撤下
+    private var waitingHumanActive = false
     private var cancellables = Set<AnyCancellable>()
 
-    init(settingsStore: SettingsStore, supervisor: Supervisor) {
+    init(settingsStore: SettingsStore, supervisor: Supervisor, poller: StatusPoller, notifier: Notifier) {
         self.settingsStore = settingsStore
         self.supervisor = supervisor
+        self.poller = poller
+        self.notifier = notifier
         supervisor.$state
             .receive(on: DispatchQueue.main)
             .sink { [weak self] state in
                 self?.apply(supervisorState: state)
             }
             .store(in: &cancellables)
+        poller.$stats
+            .receive(on: DispatchQueue.main)
+            .sink { [weak self] snapshot in
+                guard let self else { return }
+                self.stats = snapshot
+                // 等待人工输入的标记挂在「运行中」上；退出等待后回到普通运行态
+                if let snapshot, snapshot.sessions.waiting > 0 {
+                    self.waitingHumanActive = true
+                } else {
+                    self.waitingHumanActive = false
+                }
+                self.reapplyStatus()
+            }
+            .store(in: &cancellables)
+        poller.$tasks
+            .receive(on: DispatchQueue.main)
+            .assign(to: &$tasks)
+        poller.$apiUnauthorized
+            .receive(on: DispatchQueue.main)
+            .assign(to: &$apiUnauthorized)
+        poller.onWaitingHuman = { [weak self] waiting in
+            guard let self, self.supervisor.settingsProvider().notifyWaitingHuman else { return }
+            self.notifier.notifyWaitingHuman(
+                sessionID: waiting.first?.sessionId,
+                waitingCount: waiting.count
+            )
+        }
+        notifier.onOpenSession = { [weak self] sessionID in
+            guard let self, let url = self.consoleURL(sessionID: sessionID) else { return }
+            NSWorkspace.shared.open(url)
+        }
     }
 
     /// 「启动」按钮可用：已停止或错误（错误时用来重试）
@@ -86,21 +130,29 @@ final class StandAppState: ObservableObject {
 
     /// 「停止 / 重启」按钮可用：托管中的状态
     var canStop: Bool {
-        status == .running || status == .starting
+        status == .running || status == .starting || status == .waitingHuman
     }
 
-    /// 打开 Web 控制台可用：运行中或只观察
+    /// 打开 Web 控制台可用：运行中、等待人工或只观察
     var canOpenConsole: Bool {
-        status == .running || status == .observing
+        switch status {
+        case .running, .waitingHuman, .observing:
+            return true
+        default:
+            return false
+        }
     }
 
-    /// Web 控制台地址。0.0.0.0 / :: 在浏览器里打不开，换成回环地址访问自己。
-    /// 凭证衔接（?token=）在 P3 接入，这里先给基础地址。
-    var consoleURL: URL? {
+    /// Web 控制台地址，按凭证状态构建（§4.7 规则表：api_token 模式带 ?token=，
+    /// 由 musical §4.12 启动引导消费并清除；Basic 交给浏览器原生密码框）。
+    func consoleURL(sessionID: String? = nil) -> URL? {
         let settings = supervisor.settingsProvider()
-        let host = (settings.host == "0.0.0.0" || settings.host == "::") ? "127.0.0.1" : settings.host
-        let formattedHost = host.contains(":") ? "[\(host)]" : host
-        return URL(string: "http://\(formattedHost):\(settings.port)/web/")
+        return WebConsoleURL.make(
+            host: settings.host,
+            port: settings.port,
+            settings: settings,
+            sessionID: sessionID
+        )
     }
 
     private func apply(supervisorState: SupervisorState) {
@@ -108,25 +160,46 @@ final class StandAppState: ObservableObject {
         let address = "\(settings.host):\(settings.port)"
         switch supervisorState {
         case .stopped:
-            status = .stopped
-            statusDetail = ""
+            waitingHumanActive = false
+            poller.resetTracking()
+            applyStatus(.stopped, detail: "")
         case .starting:
-            status = .starting
-            statusDetail = "正在启动"
+            applyStatus(.starting, detail: "正在启动")
         case .running(let version, _):
-            status = .running
-            statusDetail = [version.map { "podium \($0)" }, address]
-                .compactMap { $0 }
-                .joined(separator: " · ")
+            applyStatus(
+                .running,
+                detail: [version.map { "podium \($0)" }, address].compactMap { $0 }.joined(separator: " · ")
+            )
         case .restartPending(let attempt, let delay):
-            status = .starting
-            statusDetail = "podium 意外退出，\(Int(delay.rounded())) 秒后第 \(attempt) 次重启"
+            // 崩溃自动重启：发异常类通知（§4.8 触发二）
+            notifier.notifyCrashRestart(attempt: attempt)
+            applyStatus(.starting, detail: "podium 意外退出，\(Int(delay.rounded())) 秒后第 \(attempt) 次重启")
         case .observing(let version):
-            status = .observing
-            statusDetail = "检测到外部 podium \(version)，不托管"
+            applyStatus(.observing, detail: "检测到外部 podium \(version)，不托管")
         case .error(let message):
-            status = .error
-            statusDetail = message
+            waitingHumanActive = false
+            applyStatus(.error, detail: message)
+        }
+    }
+
+    /// 状态写入口：等待人工标记只叠加在运行态上
+    private func applyStatus(_ base: StandStatus, detail: String) {
+        status = (base == .running && waitingHumanActive) ? .waitingHuman : base
+        statusDetail = detail
+    }
+
+    /// 等待人工标记变化后按 Supervisor 最新状态重算展示状态
+    private func reapplyStatus() {
+        switch supervisor.state {
+        case .running(let version, _):
+            let settings = supervisor.settingsProvider()
+            let address = "\(settings.host):\(settings.port)"
+            applyStatus(
+                .running,
+                detail: [version.map { "podium \($0)" }, address].compactMap { $0 }.joined(separator: " · ")
+            )
+        default:
+            break
         }
     }
 }

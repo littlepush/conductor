@@ -18,7 +18,16 @@ struct StandApp: App {
             batonExecutable: StandPaths.batonExecutable(),
             dataDirectory: StandPaths.dataDirectory
         )
-        let state = StandAppState(settingsStore: settingsStore, supervisor: supervisor)
+        let notifier = Notifier()
+        let poller = StatusPoller(
+            settingsProvider: { (try? settingsStore.load()) ?? .default }
+        )
+        let state = StandAppState(
+            settingsStore: settingsStore,
+            supervisor: supervisor,
+            poller: poller,
+            notifier: notifier
+        )
         _appState = StateObject(wrappedValue: state)
         _appDelegate = NSApplicationDelegateAdaptor(AppDelegate.self)
         appDelegate.appState = state

@@ -26,6 +26,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         if !appState.settingsStore.exists {
             try? appState.settingsStore.save(.default)
         }
+        // 通知授权与统计 / 在途任务轮询：podium 不在线时错误静默，起来后自动有数据
+        appState.notifier.prepare()
+        appState.poller.start()
         if appState.supervisor.settingsProvider().autoStartPodium {
             appState.supervisor.start()
         }
