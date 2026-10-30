@@ -87,8 +87,13 @@ async def _connect_ws(port: int, path: str):
 
 
 async def _pid_reaped(pid: int) -> bool:
-    """Poll until the child pid disappears (reaped, no orphan processes)."""
-    for _ in range(50):
+    """Poll until the child pid disappears (reaped, no orphan processes).
+
+    The window is wider than REAP_GRACE_SECONDS on purpose: after the grace the
+    reaping waitpid runs in a thread executor, and a slow machine may need the
+    extra beats before the pid actually disappears.
+    """
+    for _ in range(90):
         with contextlib.suppress(ProcessLookupError):
             os.kill(pid, 0)
             await asyncio.sleep(0.1)
@@ -129,8 +134,13 @@ async def test_t1_cleanup_with_live_connections(podium_config, caplog) -> None:
             await session.close()
         # the terminal PTY child is reaped by the handler close-out
         assert await _pid_reaped(terminal_pid), f"terminal child {terminal_pid} survived"
-        # no unfinished-reconciliation warning
-        leftovers = [r for r in caplog.records if "did not finish" in r.getMessage()]
+        # no leftover-process warnings: neither an unfinished reconciliation nor a
+        # hard-kill of a baton that would not die (both mean the shutdown left something behind)
+        leftovers = [
+            r
+            for r in caplog.records
+            if any(marker in r.getMessage() for marker in ("did not finish", "hard-killing"))
+        ]
         assert not leftovers, [r.getMessage() for r in leftovers]
     finally:
         if not exited:
@@ -223,7 +233,9 @@ async def test_t3_shutdown_marker_and_entry_guards(podium_config) -> None:
 
         assert manager.shutting_down
         assert handle.user_cancel_requested, "the orchestration handle should carry the cancel flag"
-        # the queue stops draining: no row is consumed, the queued row survives
+        # The queue stops draining. The shutdown marker intercepts at the drain_locked entry,
+        # so no lock is needed here: the call is only to verify the False return and that the
+        # queued row is not consumed (the plan's T3 asserts exactly these two)
         assert await manager.queue_manager.drain_locked(session_id) is False
         assert await store.count_queued_tasks(session_id) == 1
         # run now is rejected and the idle-branch shutdown re-check keeps the row
@@ -234,6 +246,46 @@ async def test_t3_shutdown_marker_and_entry_guards(podium_config) -> None:
         started = time.monotonic()
         await manager.shutdown_gracefully()
         assert time.monotonic() - started < 1.0
+    finally:
+        await db.close()
+
+
+# ---- T3: run_now idle-branch shutdown re-check ----
+
+
+@pytest.mark.asyncio
+async def test_t3_run_now_idle_branch_shutdown_recheck(podium_config, monkeypatch) -> None:
+    """run_now re-checks the shutdown marker after the entry check: the row deletion is abandoned, the row stays.
+
+    Deterministic trigger: the entry check passes (marker still unset), then the
+    marker is set during the in-lock awaits — right where the idle branch reads
+    the active turn, the last await before the row deletion.
+    """
+    config = podium_config
+    config.ensure_dirs()
+    db = Database(config.db_path)
+    await db.connect()
+    await db.init_schema()
+    store = Store(db.connection)
+    manager = TurnManager(store, Bus(), baton_exec=str(FAKE_BATON))
+    try:
+        session_id = await make_session(store)
+        queue_id = await manager.queue_manager.enqueue(
+            session_id=session_id, provider="fake", workdir="/tmp", prompt_blocks=PROMPT
+        )
+
+        original_get_active = store.get_active_turn
+
+        async def flip_marker_then_answer(session_id_arg: str):
+            manager._shutting_down = True  # the shutdown lands mid-request
+            return await original_get_active(session_id_arg)
+
+        monkeypatch.setattr(store, "get_active_turn", flip_marker_then_answer)
+
+        with pytest.raises(ServerShuttingDown):
+            await manager.queue_manager.run_now(session_id, queue_id)
+        # the idle branch abandoned the deletion: the queued row survives
+        assert await store.count_queued_tasks(session_id) == 1
     finally:
         await db.close()
 
