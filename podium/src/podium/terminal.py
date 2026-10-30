@@ -71,6 +71,7 @@ from aiohttp import WSMsgType, web
 
 from podium import __version__
 from podium.appkeys import KEY_TERMINAL
+from podium.ws_shutdown import WS_CLOSE_CODE, WS_CLOSE_REASON, WS_CLOSE_TIMEOUT_SECONDS
 
 if sys.platform == "win32":  # fcntl / termios are POSIX-only; None placeholders on Windows
     fcntl = None  # type: ignore[assignment]
@@ -137,6 +138,40 @@ class TerminalManager:
     def child_pids(self) -> list[int]:
         """The subprocess ids of the connected terminals (for the process-reap assertions of tests)."""
         return [s.pid for s in self._active if s.pid is not None]
+
+    async def close_all(self) -> None:
+        """Actively close every active terminal connection at shutdown (code 1001 Going Away + a readable reason).
+
+        Snapshot the set before iterating: the close makes each handler's finally run
+        manager.release(session) concurrently, and iterating the set while it shrinks
+        would raise "Set changed size during iteration". Each close is capped at
+        WS_CLOSE_TIMEOUT_SECONDS on its own (a slow client's TCP write buffer can
+        block the close frame and must not stall the whole round), and all closes run
+        concurrently. Exceptions are only counted and logged, never raised
+        (on_shutdown requires one failing step not to block the rest).
+
+        Only the WS close happens here: after the disconnect each handler's receive
+        loop exits and its existing finally performs session.close() — closing the
+        master fd, SIGHUP / SIGTERM, task cancellation — so the PTY subprocess reaping
+        is reused as-is and not duplicated here.
+        """
+        snapshot = list(self._active)
+        if not snapshot:
+            return
+
+        async def _close_one(session: TerminalSession) -> None:
+            async with asyncio.timeout(WS_CLOSE_TIMEOUT_SECONDS):
+                await session.ws.close(code=WS_CLOSE_CODE, message=WS_CLOSE_REASON.encode("utf-8"))
+
+        results = await asyncio.gather(*(_close_one(s) for s in snapshot), return_exceptions=True)
+        failures = [r for r in results if isinstance(r, BaseException)]
+        for failure in failures:
+            logger.warning("terminal shutdown close of one connection failed: %r", failure)
+        logger.info(
+            "terminal shutdown close: %s connection(s) closed, %s failure(s)",
+            len(snapshot) - len(failures),
+            len(failures),
+        )
 
 
 class _SessionClosed(Exception):

@@ -84,7 +84,8 @@ class BatonConnection:
 
 
 def register_routes(app: web.Application) -> None:
-    """Mount the /ws/baton route and create the shutdown registry (the set of active connections, including ones still waiting to attach, that close_all closes)."""
+    """Mount the /ws/baton route and create the shutdown registry (the set of active
+    connections, including ones still waiting to attach, that close_all closes)."""
     app[KEY_WS_BATON_CONNS] = set()
     app.router.add_get("/ws/baton", ws_baton_handler)
 

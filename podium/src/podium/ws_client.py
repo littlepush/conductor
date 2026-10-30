@@ -40,7 +40,8 @@ SUBSCRIBE_QUEUE_MAX = 1000
 
 
 def register_routes(app: web.Application) -> None:
-    """Mount the /ws/client route and create the shutdown registry (the set of active connections close_all closes)."""
+    """Mount the /ws/client route and create the shutdown registry (the set of active
+    connections that close_all closes)."""
     app[KEY_WS_CLIENTS] = set()
     app.router.add_get("/ws/client", ws_client_handler)
 

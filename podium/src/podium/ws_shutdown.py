@@ -6,8 +6,6 @@ and the per-connection cap are the same everywhere, so they are defined once
 here instead of being duplicated per module.
 """
 
-from __future__ import annotations
-
 # The WS close code of the shutdown active close (1001 = Going Away, RFC 6455)
 WS_CLOSE_CODE = 1001
 # A human-readable close reason sent along with the close frame
