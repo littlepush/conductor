@@ -4,6 +4,7 @@ import { RouterProvider } from "react-router";
 
 import { AppProviders } from "./app/providers";
 import { installServerRemovalSync } from "./app/serverRemovalSync";
+import { applyTokenBootstrap } from "./app/tokenBootstrap";
 import { installSessionRouteSync } from "./app/sessionRouteSync";
 import { installDevConsole } from "./dev/console";
 import { router } from "./router";
@@ -16,6 +17,10 @@ import "./styles/base.css";
 
 // 渲染前先应用本地存储的皮肤与密度（默认 terminal + standard），避免首屏闪烁
 initUiPrefs();
+// 渲染前先消费页面级 ?token=（stand 打开控制台的鉴权衔接，stand 方案 §4.12）：
+// 升级 LOCAL 条目鉴权 → replaceState 清除地址栏，必须在 initServers 之前，
+// 这样 initServers 读到的就是升级后的清单
+applyTokenBootstrap();
 // 渲染前初始化服务器清单：首次打开登记同源 LOCAL 并设为当前（§3.3-①）
 initServers(window.location.origin);
 // 渲染前读入面板折叠记忆（conductor.panels 只剩侧栏折叠 + 旧右栏偏好初值；
