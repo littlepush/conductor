@@ -3,12 +3,12 @@
 # (conductor-<version>-<platform>-<arch>).
 #
 # Usage (run from the repo root or anywhere):
-#     installer/make-release.sh                       # tar.gz for the current platform
+#     installer/make-release.sh                       # DMG on macOS, tar.gz on Linux
 #     installer/make-release.sh --platform windows    # cross-assemble a Windows zip
 #     installer/make-release.sh --output-dir dist
 #
 # Inputs (a clear error is given when anything is missing; the script never
-# builds for you):
+# builds the PyInstaller binaries for you):
 # - dist/podium/, dist/baton/             onedir app directories for the current
 #                                         platform (run pyinstaller first, see below)
 # - dist/windows/podium/, dist/windows/baton/  only for --platform windows
@@ -21,11 +21,14 @@
 #     uv run pyinstaller baton.spec
 #
 # Outputs:
-# - macOS / Linux: dist/conductor-<version>-<platform>-<arch>.tar.gz
-# - Windows:       dist/conductor-<version>-<platform>-<arch>.zip
+# - macOS:   dist/Conductor-<version>-macos-<arch>.dmg  (menu-bar app DMG, produced
+#            by stand/scripts/build-app.sh; install.sh is not used on macOS)
+# - Linux:   dist/conductor-<version>-linux-<arch>.tar.gz
+# - Windows: dist/conductor-<version>-windows-<arch>.zip
 #
 # Package layout (the Windows package ships install.ps1 / uninstall.ps1 /
-# podium-start.ps1 instead of install.sh / uninstall.sh):
+# podium-start.ps1 instead of install.sh / uninstall.sh; macOS ships the DMG
+# instead of this directory, see stand/README.md):
 #     conductor-<version>-<platform>-<arch>/
 #     |-- podium/                # PyInstaller onedir directory (launcher at podium/podium)
 #     |-- baton/                 # onedir directory (launcher at baton/baton)
@@ -204,6 +207,39 @@ mkdir -p "$OUTPUT_DIR"
 OUTPUT_DIR=$(CDPATH= cd -- "$OUTPUT_DIR" && pwd)
 
 # ---------------------------------------------------------------------------
+# macOS: the release artifact is the DMG (Conductor.app), built by stand's
+# build-app.sh (Swift build, app assembly, ad-hoc signature, hdiutil). The
+# tar.gz staging below is skipped entirely.
+# ---------------------------------------------------------------------------
+
+if [ "$PLATFORM" = "macos" ]; then
+    if [ "$CURRENT_PLATFORM" != "macos" ]; then
+        die "the macOS DMG must be built on a macOS build machine (needs the Swift toolchain, codesign and hdiutil)"
+    fi
+    # A DMG always matches the build machine architecture; refuse a misleading name
+    BUILD_ARCH=$(uname -m)
+    case "$BUILD_ARCH" in
+        aarch64|arm64)  BUILD_ARCH="arm64" ;;
+        x86_64|amd64)   BUILD_ARCH="x86_64" ;;
+    esac
+    [ "$BUILD_ARCH" = "$ARCH" ] \
+        || die "--arch ${ARCH} does not match this build machine (${BUILD_ARCH}); a macOS DMG always carries the build machine architecture"
+    DMG="Conductor-${VERSION}-macos-${ARCH}.dmg"
+    ARCHIVE="${OUTPUT_DIR}/${DMG}"
+    rm -f "$ARCHIVE"
+    echo "==> Building Conductor.app + DMG (stand/scripts/build-app.sh)"
+    "${REPO_ROOT}/stand/scripts/build-app.sh" \
+        --podium-dir "$PODIUM_APP" --baton-dir "$BATON_APP" \
+        --version "$VERSION" --output "$ARCHIVE"
+    echo ""
+    echo "Release package created: ${ARCHIVE}"
+    echo "  Version: podium ${PODIUM_VERSION} / musical ${MUSICAL_VERSION}"
+    echo "  Platform: ${PLATFORM}-${ARCH}"
+    echo "  Contents: Conductor.app (menu-bar app with embedded podium / baton / web assets)"
+    exit 0
+fi
+
+# ---------------------------------------------------------------------------
 # Assemble the package contents
 # ---------------------------------------------------------------------------
 
@@ -251,7 +287,9 @@ Notes:
   - No admin rights needed: app directories go to ~/.local/lib/conductor,
     ~/.local/bin holds symlinks into them, data goes to ~/.conductor/podium;
   - The installer registers a per-user service with autostart
-    (macOS LaunchAgent / Linux systemd user unit / Windows logon scheduled task);
+    (Linux systemd user unit / Windows logon scheduled task);
+  - On macOS use the DMG package instead (Conductor.app, drag into
+    Applications; see stand/README.md);
   - Run the uninstall script from this package to remove (data is kept by
     default; use its flag to purge everything);
   - Upgrade: re-run the installer from a newer release package;
