@@ -1,6 +1,11 @@
 // swift-tools-version: 5.9
 // stand（谱架）：conductor 的 macOS 菜单栏应用。
 // 这是一个独立的 Swift Package，不参与 uv workspace，构建走自身的 build-app.sh。
+//
+// 代码分三个目标：
+// - StandKit（库）：登录环境解析、配置读写、进程托管等不含界面的逻辑，单元测试直接测这里；
+// - Stand（可执行文件）：SwiftUI 入口与菜单栏面板；
+// - StandTests（测试）：StandKit 的单元测试。
 
 import PackageDescription
 
@@ -13,7 +18,17 @@ let package = Package(
     targets: [
         .executableTarget(
             name: "Stand",
+            dependencies: ["StandKit"],
             path: "Sources/Stand"
+        ),
+        .target(
+            name: "StandKit",
+            path: "Sources/StandKit"
+        ),
+        .testTarget(
+            name: "StandTests",
+            dependencies: ["StandKit"],
+            path: "Tests/StandTests"
         ),
     ]
 )
