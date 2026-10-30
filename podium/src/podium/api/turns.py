@@ -398,6 +398,10 @@ async def _submit_declared_human_input(
     # wakes its own corresponding one, without the ambiguous inference of "the unique waiter within the turn")
     if not turn_manager.resolve_human_input(turn_id, payload, job_id=job["job_id"]):
         # No in-flight waiter (a process restart): continue the flow from the submitted job
+        # Shutdown-window note: the submit above has already landed (the job is completed and
+        # the message is materialized) — when resume_orchestrated_turn raises ServerShuttingDown
+        # the API answers 503 while the data is saved, and a client retry gets 409 (already
+        # submitted). This combination is expected, not a half-written state
         await turn_manager.resume_orchestrated_turn(turn_id, job["job_id"])
     return web.json_response({"job_id": job["job_id"], "status": "completed"}, status=202)
 

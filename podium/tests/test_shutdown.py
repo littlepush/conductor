@@ -1,0 +1,342 @@
+"""Shutdown regression tests (the 2026-10-29 fast-shutdown fix, plan §8.1 T1-T4).
+
+Coverage:
+- T1: two /ws/client subscriptions + one /ws/terminal attached, then runner.cleanup():
+  the cleanup finishes within 10 seconds, every connection closes with code 1001,
+  the terminal PTY child is reaped, no "unfinished reconciliation" warning;
+- T2: one in-flight long-running turn (fake_baton + FAKE_SLEEP), then cleanup:
+  the baton process is terminated, the turn reaches a terminal state
+  (incomplete or cancelled), the database file stays readable after the close;
+- T3: unit test of shutdown_gracefully: the marker is set, the orchestration handle
+  gets user_cancel_requested, drain_locked returns False without consuming the queued
+  row, run_now raises ServerShuttingDown (the row stays), a second call returns
+  immediately (idempotent);
+- T4: unit test of the reconciliation join cap: a never-ending close-out task makes
+  shutdown_gracefully return at the cap, logging the unfinished turn ids;
+- TerminalManager.close_all: closes with the shared code/reason, caps one hanging
+  session at WS_CLOSE_TIMEOUT_SECONDS, counts and logs a failing close, and leaves
+  deregistration to the handler.
+
+Client note: every held WebSocket runs a concurrent reader. A not-reading aiohttp
+client can record the shutdown close as 1006 (it processes the received close frame
+after the transport is gone); a reading client — the real-world behavior, browsers
+always read — observes 1001.
+"""
+
+from __future__ import annotations
+
+import asyncio
+import contextlib
+import json
+import logging
+import os
+import time
+from dataclasses import replace
+from pathlib import Path
+
+import aiohttp
+import aiosqlite
+import pytest
+
+from conftest import make_session, running_podium
+from podium.bus import Bus
+from podium.conductor.engine import OrchestrationHandle
+from podium.conductor.jobs import ActiveTurn
+from podium.db import Database
+from podium.ids import new_turn_id, now_ts
+from podium.store import Store
+from podium.terminal import TerminalManager, TerminalSession
+from podium.turn_manager import (
+    RECONCILE_TASK_TIMEOUT_SECONDS,
+    ServerShuttingDown,
+    TurnManager,
+)
+from podium.ws_shutdown import WS_CLOSE_CODE, WS_CLOSE_REASON, WS_CLOSE_TIMEOUT_SECONDS
+
+FAKE_BATON = Path(__file__).parent / "fake_baton.py"
+PROMPT = [{"type": "text", "text": "hi"}]
+
+CLOSED_TYPES = (
+    aiohttp.WSMsgType.CLOSE,
+    aiohttp.WSMsgType.CLOSED,
+    aiohttp.WSMsgType.CLOSING,
+)
+
+
+def _fake_config(config):
+    """Point the config at the controlled baton stand-in."""
+    return replace(config, baton_exec=str(FAKE_BATON))
+
+
+async def _connect_ws(port: int, path: str):
+    """Connect a WS and hold it with a concurrent reader (a real client reads all the time).
+
+    Returns (session, ws, done, hello_frame).
+    """
+    session = aiohttp.ClientSession()
+    ws = await session.ws_connect(f"ws://127.0.0.1:{port}{path}")
+    hello = json.loads((await asyncio.wait_for(ws.receive(), timeout=5)).data)
+    assert hello["frame"] == "hello"
+
+    async def read_until_closed():
+        async for _ in ws:
+            pass
+
+    done = asyncio.create_task(read_until_closed())
+    return session, ws, done, hello
+
+
+async def _pid_reaped(pid: int) -> bool:
+    """Poll until the child pid disappears (reaped, no orphan processes)."""
+    for _ in range(50):
+        with contextlib.suppress(ProcessLookupError):
+            os.kill(pid, 0)
+            await asyncio.sleep(0.1)
+            continue
+        return True
+    return False
+
+
+# ---- T1 ----
+
+
+@pytest.mark.asyncio
+async def test_t1_cleanup_with_live_connections(podium_config, caplog) -> None:
+    """T1: 2 client subscriptions + 1 terminal attached; cleanup is fast, every connection closes with 1001."""
+    config = _fake_config(podium_config)
+    cm = running_podium(config)
+    pod = await cm.__aenter__()
+    held = []
+    exited = False
+    try:
+        for _ in range(2):
+            held.append(await _connect_ws(pod.port, "/ws/client"))
+        held.append(await _connect_ws(pod.port, "/ws/terminal"))
+        terminal_pid = held[-1][3]["pid"]
+        assert isinstance(terminal_pid, int) and terminal_pid > 0
+        await asyncio.sleep(0.2)
+
+        with caplog.at_level(logging.WARNING, logger="podium.turn"):
+            started = time.monotonic()
+            await cm.__aexit__(None, None, None)
+            exited = True
+        elapsed = time.monotonic() - started
+        assert elapsed < 10, f"cleanup took {elapsed:.1f}s"
+
+        for session, ws, done, _ in held:
+            await asyncio.wait_for(done, timeout=5)
+            assert ws.close_code == WS_CLOSE_CODE, f"expected {WS_CLOSE_CODE}, got {ws.close_code}"
+            await session.close()
+        # the terminal PTY child is reaped by the handler close-out
+        assert await _pid_reaped(terminal_pid), f"terminal child {terminal_pid} survived"
+        # no unfinished-reconciliation warning
+        leftovers = [r for r in caplog.records if "did not finish" in r.getMessage()]
+        assert not leftovers, [r.getMessage() for r in leftovers]
+    finally:
+        if not exited:
+            await cm.__aexit__(None, None, None)
+        for session, *_ in held:
+            await session.close()
+
+
+# ---- T2 ----
+
+
+@pytest.mark.asyncio
+async def test_t2_cleanup_with_in_flight_turn(podium_config, monkeypatch) -> None:
+    """T2: a long-running in-flight turn; cleanup terminates the baton, the turn reaches a terminal state, the DB file stays readable."""
+    monkeypatch.setenv("FAKE_SLEEP", "30")
+    monkeypatch.setenv("FAKE_EXIT_CODE", "0")
+    config = _fake_config(podium_config)
+    cm = running_podium(config)
+    pod = await cm.__aenter__()
+    exited = False
+    try:
+        session_id = await make_session(pod.store)
+        ctx = await pod.turn_manager.publish_turn(
+            session_id=session_id,
+            provider="fake",
+            workdir="/tmp",
+            prompt_blocks=PROMPT,
+        )
+        for _ in range(100):
+            if ctx.process is not None and ctx.process.returncode is None:
+                break
+            await asyncio.sleep(0.05)
+        else:
+            raise AssertionError("the fake baton did not come in flight")
+
+        started = time.monotonic()
+        await cm.__aexit__(None, None, None)
+        exited = True
+        elapsed = time.monotonic() - started
+        assert elapsed < 15, f"cleanup took {elapsed:.1f}s"
+        assert ctx.process.returncode is not None, "the baton process survived the shutdown"
+        assert pod.turn_manager.active_count == 0
+        # the terminal state is persisted and the database file is readable after the close
+        async with (
+            aiosqlite.connect(config.db_path) as conn,
+            conn.execute("SELECT status FROM turns WHERE turn_id = ?", (ctx.turn_id,)) as cursor,
+        ):
+            row = await cursor.fetchone()
+        assert row is not None, "the turn row is missing after the shutdown"
+        assert row[0] in ("incomplete", "cancelled"), row[0]
+    finally:
+        if not exited:
+            await cm.__aexit__(None, None, None)
+
+
+# ---- T3 ----
+
+
+@pytest.mark.asyncio
+async def test_t3_shutdown_marker_and_entry_guards(podium_config) -> None:
+    """T3: the marker, the orchestration cancel flag, the queue guards, and the idempotent second call."""
+    config = podium_config
+    config.ensure_dirs()
+    db = Database(config.db_path)
+    await db.connect()
+    await db.init_schema()
+    store = Store(db.connection)
+    manager = TurnManager(store, Bus(), baton_exec=str(FAKE_BATON))
+    try:
+        session_id = await make_session(store)
+        queue_id = await manager.queue_manager.enqueue(
+            session_id=session_id, provider="fake", workdir="/tmp", prompt_blocks=PROMPT
+        )
+        handle = OrchestrationHandle()
+        placeholder = ActiveTurn(
+            turn_id=new_turn_id(),
+            session_id=session_id,
+            provider="",
+            agent=None,
+            workdir="/tmp",
+            prompt_blocks=PROMPT,
+            token="tok-t3",
+            created_at=now_ts(),
+            orchestration=handle,
+        )
+        manager._active.setdefault(session_id, set()).add(placeholder)
+        manager._tokens[placeholder.token] = placeholder
+
+        await manager.shutdown_gracefully()
+
+        assert manager.shutting_down
+        assert handle.user_cancel_requested, "the orchestration handle should carry the cancel flag"
+        # the queue stops draining: no row is consumed, the queued row survives
+        assert await manager.queue_manager.drain_locked(session_id) is False
+        assert await store.count_queued_tasks(session_id) == 1
+        # run now is rejected and the idle-branch shutdown re-check keeps the row
+        with pytest.raises(ServerShuttingDown):
+            await manager.queue_manager.run_now(session_id, queue_id)
+        assert await store.count_queued_tasks(session_id) == 1
+        # idempotent: the second call returns immediately
+        started = time.monotonic()
+        await manager.shutdown_gracefully()
+        assert time.monotonic() - started < 1.0
+    finally:
+        await db.close()
+
+
+# ---- T4 ----
+
+
+@pytest.mark.asyncio
+async def test_t4_reconciliation_join_cap(podium_config, caplog) -> None:
+    """T4: a never-ending close-out task; shutdown_gracefully returns at the cap and logs the unfinished turn ids."""
+    config = podium_config
+    config.ensure_dirs()
+    db = Database(config.db_path)
+    await db.connect()
+    await db.init_schema()
+    store = Store(db.connection)
+    manager = TurnManager(store, Bus(), baton_exec=str(FAKE_BATON))
+    try:
+        session_id = await make_session(store)
+        placeholder = ActiveTurn(
+            turn_id=new_turn_id(),
+            session_id=session_id,
+            provider="fake",
+            agent=None,
+            workdir="/tmp",
+            prompt_blocks=PROMPT,
+            token="tok-t4",
+            created_at=now_ts(),
+        )
+        manager._active.setdefault(session_id, set()).add(placeholder)
+
+        async def never_ends() -> None:
+            await asyncio.sleep(3600)
+
+        placeholder.task = asyncio.get_running_loop().create_task(never_ends())
+
+        started = time.monotonic()
+        with caplog.at_level(logging.WARNING, logger="podium.turn"):
+            await manager.shutdown_gracefully()
+        elapsed = time.monotonic() - started
+        assert RECONCILE_TASK_TIMEOUT_SECONDS <= elapsed < RECONCILE_TASK_TIMEOUT_SECONDS + 5, (
+            f"expected the join cap near {RECONCILE_TASK_TIMEOUT_SECONDS}s, took {elapsed:.1f}s"
+        )
+        # the unfinished task is not cancelled (its writes may still land)
+        assert not placeholder.task.done()
+        placeholder.task.cancel()
+        warnings = [r for r in caplog.records if "did not finish" in r.getMessage()]
+        assert warnings, "the cap breach warning is missing"
+        assert placeholder.turn_id in warnings[0].getMessage()
+    finally:
+        await db.close()
+
+
+# ---- TerminalManager.close_all ----
+
+
+class _FakeTerminalWS:
+    """A TerminalSession WS stand-in: records close() calls, can hang (slow client) or raise."""
+
+    def __init__(self, *, hang: bool = False, raise_exc: bool = False) -> None:
+        self.hang = hang
+        self.raise_exc = raise_exc
+        self.close_calls: list[tuple[int, bytes]] = []
+
+    async def close(self, *, code: int, message: bytes) -> bool:
+        if self.hang:
+            await asyncio.sleep(3600)
+        if self.raise_exc:
+            raise ConnectionError("client gone")
+        self.close_calls.append((code, message))
+        return True
+
+
+@pytest.mark.asyncio
+async def test_terminal_manager_close_all_empty(podium_config) -> None:
+    """close_all on an empty manager is a no-op."""
+    manager = TerminalManager()
+    await manager.close_all()
+    assert manager.active_count == 0
+
+
+@pytest.mark.asyncio
+async def test_terminal_manager_close_all_closes_caps_counts(podium_config, caplog) -> None:
+    """close_all: the shared close code/reason, the per-session cap on a hanging client, failure counting and logging."""
+    manager = TerminalManager()
+    good = TerminalSession(_FakeTerminalWS())
+    slow = TerminalSession(_FakeTerminalWS(hang=True))
+    bad = TerminalSession(_FakeTerminalWS(raise_exc=True))
+    for session in (good, slow, bad):
+        assert manager.try_acquire(session)
+    assert manager.active_count == 3
+
+    started = time.monotonic()
+    with caplog.at_level(logging.WARNING, logger="podium.terminal"):
+        await manager.close_all()
+    elapsed = time.monotonic() - started
+
+    # the hanging session caps the whole round at the per-connection timeout
+    assert WS_CLOSE_TIMEOUT_SECONDS <= elapsed < WS_CLOSE_TIMEOUT_SECONDS + 5
+    assert good.ws.close_calls == [(WS_CLOSE_CODE, WS_CLOSE_REASON.encode("utf-8"))]
+    assert slow.ws.close_calls == [], "the capped session must not record a close write"
+    # both failures are counted and logged, none propagates
+    failures = [r for r in caplog.records if "failed" in r.getMessage()]
+    assert len(failures) == 2, [r.getMessage() for r in failures]
+    # close_all only closes: deregistering stays the handler's job (release in the finally)
+    assert manager.active_count == 3

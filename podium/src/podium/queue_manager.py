@@ -295,6 +295,12 @@ class QueueManager:
                 return {"status": "not_found"}
             active = await self._store.get_active_turn(session_id)
             if active is None:
+                # Shutdown re-check: the entry check above and this point are separated by
+                # awaits (taking the lock, reading the row) — the marker may be set in between.
+                # Deleting the row + publishing must be abandoned (the row stays, same semantics
+                # as the entry interception)
+                if self._manager.shutting_down:
+                    raise ServerShuttingDown()
                 # Idle: publish on dequeue (same semantics as drain; clear the mark pointing at this item before dequeuing)
                 if self._preferred_next.get(session_id) == queue_id:
                     self._preferred_next.pop(session_id, None)
