@@ -1,9 +1,10 @@
+import StandKit
 import SwiftUI
 
 /// 菜单栏面板。
 ///
-/// P1 阶段全部是静态布局：状态行、打开 Web 控制台（占位）、统计摘要（占位）、
-/// 在途任务（占位）、退出。数据接入在 P2/P3 完成。
+/// P2 范围：状态行、打开 Web 控制台、启动 / 停止 / 重启操作、退出。
+/// 统计摘要与在途任务在 P3 接入，当前为占位区。
 struct PanelView: View {
     @EnvironmentObject private var appState: StandAppState
 
@@ -16,29 +17,39 @@ struct PanelView: View {
             Divider()
             tasksSection
             Divider()
+            actionSection
             quitButton
         }
         .padding(16)
-        .frame(width: 300)
+        .frame(width: 320)
     }
 
-    /// 状态行：三态图标 + 文字
+    /// 状态行：状态图标 + 文字 + 附加说明（版本号、地址、错误原因）
     private var statusSection: some View {
-        HStack(spacing: 8) {
-            Image(systemName: appState.status.iconName)
-                .foregroundStyle(.secondary)
-            Text(appState.status.label)
-                .font(.headline)
-            Spacer()
+        VStack(alignment: .leading, spacing: 4) {
+            HStack(spacing: 8) {
+                Image(systemName: appState.status.iconName)
+                    .foregroundStyle(appState.status == .error ? Color.red : Color.secondary)
+                Text(appState.status.label)
+                    .font(.headline)
+                Spacer()
+            }
+            if !appState.statusDetail.isEmpty {
+                Text(appState.statusDetail)
+                    .font(.caption)
+                    .foregroundStyle(appState.status == .error ? Color.red : Color.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
         }
     }
 
-    /// 打开 Web 控制台（P1 为占位按钮：podium 尚未内嵌，按钮先置灰）
+    /// 打开 Web 控制台
     private var consoleButton: some View {
         Button("打开 Web 控制台") {
-            // P2 接入：按凭证状态构建 URL 并用 NSWorkspace 打开
+            guard let url = appState.consoleURL else { return }
+            NSWorkspace.shared.open(url)
         }
-        .disabled(true)
+        .disabled(!appState.canOpenConsole)
         .frame(maxWidth: .infinity)
     }
 
@@ -77,7 +88,31 @@ struct PanelView: View {
         }
     }
 
-    /// 退出：走 AppKit 终止流程，P1 没有子进程需要清理
+    /// 托管操作：只观察模式下不显示（不托管外部实例）；错误状态只给「启动」用于重试
+    private var actionSection: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            if appState.canStart {
+                Button("启动 podium") {
+                    appState.supervisor.start()
+                }
+                .frame(maxWidth: .infinity)
+            }
+            if appState.canStop {
+                HStack(spacing: 8) {
+                    Button("停止") {
+                        appState.supervisor.stop()
+                    }
+                    .frame(maxWidth: .infinity)
+                    Button("重启") {
+                        appState.supervisor.restart()
+                    }
+                    .frame(maxWidth: .infinity)
+                }
+            }
+        }
+    }
+
+    /// 退出：走统一清理链（先停 podium 再退出），与信号处理共用
     private var quitButton: some View {
         Button("退出 Conductor") {
             NSApplication.shared.terminate(nil)
@@ -88,5 +123,13 @@ struct PanelView: View {
 
 #Preview {
     PanelView()
-        .environmentObject(StandAppState())
+        .environmentObject(StandAppState(
+            settingsStore: SettingsStore(fileURL: URL(fileURLWithPath: "/tmp/stand-preview/stand.json")),
+            supervisor: Supervisor(
+                settingsProvider: { .default },
+                podiumExecutable: nil,
+                batonExecutable: nil,
+                dataDirectory: URL(fileURLWithPath: "/tmp/stand-preview")
+            )
+        ))
 }

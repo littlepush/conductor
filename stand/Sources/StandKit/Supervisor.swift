@@ -32,10 +32,10 @@ public final class Supervisor: ObservableObject {
     /// 配置来源：每次启动重新读，保证用上最新保存的值
     public var settingsProvider: () -> StandSettings
 
-    /// podium 的可执行文件（.app 内嵌产物）
-    public let podiumExecutable: URL
-    /// baton 的可执行文件（经 PODIUM_BATON_EXEC 注入，绝对路径）
-    public let batonExecutable: URL
+    /// podium 的可执行文件（.app 内嵌产物）；为空表示产物缺失，启动时进错误状态
+    public let podiumExecutable: URL?
+    /// baton 的可执行文件（经 PODIUM_BATON_EXEC 注入，绝对路径）；为空表示产物缺失
+    public let batonExecutable: URL?
     /// 数据目录（cwd；不存在时先创建，内容由 podium 自己初始化）
     public let dataDirectory: URL
 
@@ -72,8 +72,8 @@ public final class Supervisor: ObservableObject {
 
     public init(
         settingsProvider: @escaping () -> StandSettings,
-        podiumExecutable: URL,
-        batonExecutable: URL,
+        podiumExecutable: URL?,
+        batonExecutable: URL?,
         dataDirectory: URL,
         environmentResolver: @escaping () -> ShellEnv.Resolved = { ShellEnv.resolve() },
         prober: HealthProber = HealthProber(),
@@ -161,6 +161,10 @@ public final class Supervisor: ObservableObject {
 
     /// 解析登录环境并拉起子进程
     private func spawn(with settings: StandSettings) {
+        guard let podiumExecutable, let batonExecutable else {
+            transition(to: .error("未找到内嵌的 podium / baton 产物"))
+            return
+        }
         let resolved = environmentResolver()
         let env = PodiumEnvironment.make(
             base: resolved.variables,

@@ -1,3 +1,4 @@
+import StandKit
 import SwiftUI
 
 /// stand 程序入口。
@@ -6,7 +7,22 @@ import SwiftUI
 /// Info.plist 里的 LSUIElement=true 让应用没有 Dock 图标、常驻菜单栏。
 @main
 struct StandApp: App {
-    @StateObject private var appState = StandAppState()
+    @StateObject private var appState: StandAppState
+    @NSApplicationDelegateAdaptor private var appDelegate: AppDelegate
+
+    init() {
+        let settingsStore = SettingsStore(fileURL: StandPaths.settingsFile)
+        let supervisor = Supervisor(
+            settingsProvider: { (try? settingsStore.load()) ?? .default },
+            podiumExecutable: StandPaths.podiumExecutable(),
+            batonExecutable: StandPaths.batonExecutable(),
+            dataDirectory: StandPaths.dataDirectory
+        )
+        let state = StandAppState(settingsStore: settingsStore, supervisor: supervisor)
+        _appState = StateObject(wrappedValue: state)
+        _appDelegate = NSApplicationDelegateAdaptor(AppDelegate.self)
+        appDelegate.appState = state
+    }
 
     var body: some Scene {
         MenuBarExtra {
