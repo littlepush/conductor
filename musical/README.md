@@ -22,8 +22,8 @@ musical/
 │   ├── eslint.config.js          # ESLint（typescript-eslint + react-hooks 核心规则）
 │   ├── vite.config.ts            # base '/web/'；构建输出到 ../src/conductor/musical；vitest 配置
 │   ├── tsconfig.json
-│   ├── index.html                # Vite 入口（图标显式指向 /web/favicon.ico）
-│   ├── public/                   # 原样拷贝的静态文件（favicon.ico）
+│   ├── index.html                # Vite 入口（图标显式指向 /web/favicon.ico 与 /web/favicon-180.png）
+│   ├── public/                   # 原样拷贝的静态文件（favicon.ico、favicon-180.png）
 │   ├── scripts/
 │   │   └── postbuild.mjs         # vite 清空输出目录后恢复 __init__.py
 │   ├── visual/                   # 像素对比工程（仅开发期，不进产物）
@@ -76,7 +76,8 @@ musical/
 ├── src/conductor/musical/        # 构建输出目录（提交进 git），同时也是 wheel 的打包内容
 │   ├── __init__.py               # 只有版本号与定位说明（postbuild 恢复）
 │   ├── index.html                # 首页（vite 输出）
-│   ├── favicon.ico               # vite public 拷贝
+│   ├── favicon.ico               # vite public 拷贝（16/32/48 三档 PNG）
+│   ├── favicon-180.png           # vite public 拷贝（苹果收藏 / 现代浏览器）
 │   └── assets/                   # vite 输出（带哈希的 js / css / woff2 字体）
 └── tests/
     └── test_web_assets.py        # 布局校验：输出目录必须含 index.html、__init__.py、assets/
