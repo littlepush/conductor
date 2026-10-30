@@ -27,12 +27,12 @@ podium/
 │   ├── __main__.py           # python -m podium（PyInstaller 入口）
 │   ├── cli.py                # serve 子命令：参数 / 环境变量解析 → asyncio.run(serve)
 │   ├── config.py             # 配置合并（参数 > 环境变量 > 默认值），home 推导，webroot 推导（显式 > $home/share/web > musical 探测）/ cors_origin
-│   ├── server.py             # Application 组装、路由表、生命周期（启动恢复 / 优雅关停）；W4 开发跨域，W12 /web 前缀静态托管（/ 与 /web 归一跳转）与统一 404 兜底通配
+│   ├── server.py             # Application 组装、路由表、生命周期（启动恢复 / 优雅关停；on_shutdown 主动断开长连接 + 关闭总预算）；W4 开发跨域，W12 /web 前缀静态托管（/ 与 /web 归一跳转）与统一 404 兜底通配
 │   ├── appkeys.py            # aiohttp AppKey/RequestKey 集中定义（设计树外新增，见偏差表）
 │   ├── auth.py               # 访问控制中间件：health 放行 → 内部端点 D15+D16 → 对外 D5
 │   ├── bus.py                # 进程内分发总线（订阅者对象 + 溢出回调）
 │   ├── aggregator.py         # §5.5 聚合规范服务端实现 + tool_call 快照映射
-│   ├── turn_manager.py       # 发布 / 登记 / 取消 / 启动恢复 / 关停（执行委托 conductor.jobs / engine）；publish_or_enqueue 统一发布入口与终态排空钩子
+│   ├── turn_manager.py       # 发布 / 登记 / 取消 / 启动恢复 / 关停（执行委托 conductor.jobs / engine）；publish_or_enqueue 统一发布入口与终态排空钩子；关停标记（发布入口拒绝 + 队列排空抑制 + 编排取消标记）
 │   ├── queue_manager.py      # 排队队列管理（设计 §4）：入队 / 排空 / 立刻执行（抢占）/ 撤销 / 优先标记 / 出队失败收尾
 │   ├── conductor/            # 编排执行体（WBS C0–C3）
 │   │   ├── engine.py         # 编排状态机：四段拼接 → 就绪队列调度（T2 分流轮：扫描式取用 / join 前向等待 / 轮收尾 / 死锁防护）→ 契约提取 → 转移评估（操作符体系 / continue 连续评估）→ 终态（C3；T2 分流交付）
@@ -52,10 +52,11 @@ podium/
 │   ├── serializers.py        # 行序列化（DB 行 → API/推送帧；internal 与 api 共用）
 │   ├── textutil.py           # 文本块拼接纯函数（core 与 api 共用）
 │   ├── uploads.py            # W11：附件上传存储生命周期（暂存区 / 发布时归属重写 UploadStore.claim / 级联删除 / 24 小时定时清理）
-│   ├── ws_client.py          # /ws/client 实时订阅（hello/subscribe/推送/慢消费者断开）
-│   ├── terminal.py           # W9：/ws/terminal 服务器终端通道（PTY 子进程生命周期、input/resize/output/exit 帧协议、并发上限与环形缓冲背压）
+│   ├── ws_client.py          # /ws/client 实时订阅（hello/subscribe/推送/慢消费者断开）；关停登记表与 close_all
+│   ├── ws_shutdown.py        # 关停主动断开的共用常量（关闭码 1001 / 原因 / 单连接 3 秒上限），ws_client / baton_ws / terminal 共用
+│   ├── terminal.py           # W9：/ws/terminal 服务器终端通道（PTY 子进程生命周期、input/resize/output/exit 帧协议、并发上限与环形缓冲背压）；关停 close_all（快照并发关闭 1001）
 │   ├── internal/
-│   │   ├── baton_ws.py       # /ws/baton：attach 校验 / prompt 时机 / 事件摄取去重 / 人工请求决定下发（模板步骤缺省 terminate / 无模板轮次固定 pause 等待）
+│   │   ├── baton_ws.py       # /ws/baton：attach 校验 / prompt 时机 / 事件摄取去重 / 人工请求决定下发（模板步骤缺省 terminate / 无模板轮次固定 pause 等待）；关停登记表与 close_all
 │   │   └── binding.py        # binding GET/PUT（冻结路径）
 │   └── api/
 │       ├── errors.py         # 统一错误形态与分页解析
@@ -89,6 +90,7 @@ podium/
     ├── test_uploads.py       # W11：存储生命周期单测（文件名清洗 / 重名后缀 / 归属判定 / claim 重写 / 24 小时清理）
     ├── test_api_uploads.py   # W11：POST /api/uploads（多文件 / 50 MiB 拒绝 / 鉴权）/ 级联删除 / 启动清理
     ├── test_terminal.py      # W9：/ws/terminal 全流程（输入回显 / resize / 退出）/ 进程回收 / 鉴权矩阵 / 并发上限 / 环形缓冲丢旧 / 慢消费者断开
+    ├── test_shutdown.py      # 关停修复回归（T1 进程内多连接关闭 / T2 在途 turn 收尾 / T3 关停标记与入口防护 / T4 对账汇合上限 / TerminalManager.close_all）
     └── e2e/
         ├── test_e2e_baton.py # S1 起：真实 baton + fake agent 全链路写入
         └── test_upload_lifecycle.py # W11：上传 → 发布归属重写（简单 / 编排 / 排队出队）三处一致 + 拼接段引用最终路径
@@ -129,7 +131,10 @@ turn 在 `Engine._finalize_turn`，均经 `drain_queue` 取会话锁）；② �
 空闲竞态分支（终态落库与排空之间的窗口，保 FIFO）；③ 启动排空（D14 恢复之后，
 对「有排队且无在途」的会话各排空一次）。出队 = 删行 + 以存储参数复用无锁内核
 走正常发布流程；立刻执行（run_now）忙时置内存态优先标记并触发既有取消，撤销
-（withdraw）删行。
+（withdraw）删行。**服务关停期间**：终态钩子的排空被关停标记抑制
+（`drain_locked` 入口直接返回 False，不删行、不发布），排队行保留至下次
+启动排空（Q5 行所述「优雅关停期间终态钩子会排空队列」的副作用随之消除，
+见偏差表关停修复行）。
 
 ## 4. turn 状态机与退出码对账
 
@@ -287,6 +292,8 @@ pause 等待（步骤声明 `on_human_request: "pause"`）：baton 挂起上报
 | W9 | **服务器终端通道（G9，默认开启）** | 新增顶层 `terminal.py`（PTY 通道与路由同层，WS 模块都在顶层）：`pty.fork()` 建子进程（`$SHELL` 缺省 `/bin/sh`，cwd `$HOME`），非阻塞主 fd 挂 `loop.add_reader` / `add_writer` 双向转发；`TerminalManager` 进程内并发登记（缺省 4，握手 503 `terminal_limit`）；背压不复用 /ws/client 订阅队列——出站独立环形缓冲 1 MiB 丢旧补提示行 + 单次发送 30 秒停滞即断开回收；回收对齐 baton 补充通道收尾规则（关主 fd + SIGHUP/SIGTERM → 3 秒宽限后仍不退出则 SIGKILL，waitpid 在线程执行器收尸）；waitpid 放线程执行器而非 asyncio 子进程监视器（不引入 child watcher 依赖，Python 3.12+ 该 API 已弃用）；macOS / Linux 多线程进程 fork 的弃用警告就地忽略（子进程只做 chdir + execvpe）；单帧上限 16 MiB 适用 §1.4 不另设；Windows 不在本期（非 POSIX 返 501）；鉴权零终端专属代码——auth 中间件对 /ws/* 统一处理；未配置凭证启动时 `_lifecycle` 在既有「鉴权关闭」警告之外追加终端专属风险提示行（告知义务） |
 | W10 | **job 纠正提示历史查看（G10）** | `GET …/jobs/{job_id}?include=prompt_history`（对照 tool_calls `?include=raw` 先例，默认不含）：`job_to_api` 加 `include_prompt_history` 开关参数，`prompt_history_json` 解析为字符串数组（一次格式修复重跑 = 一条，按追加顺序），库里 NULL（从未纠正）时为 `[]`；仅 job 详情端点支持，jobs 列表与 WS job 帧不含；改动集中在序列化开关与单端点，无存储变更 |
 | W9 修复 | **终端子进程改 login shell 启动（Issue #5）** | `spawn()` exec 的 argv[0] 加前导横杠（`["-" + os.path.basename(shell)]`）——argv[0] 前导横杠是各 shell 共同遵守的 login shell 约定（dash(1) 明述参数 0 以 `-` 开头视为 login shell；bash(1) INVOCATION、zsh(1) 同述），/etc/profile、~/.profile、~/.zprofile 等登录启动文件随之执行，macOS 上 path_helper（/etc/paths）执行后 `$PATH` 与系统终端一致。login / 非 login 是面向用户的可见行为差异：api.md §16 已把 login shell 语义**定稿**写明（补齐设计未覆盖点的语义决定，不是可回退的实现细节）。baton 由 `asyncio.create_subprocess_exec` 拉起，与本问题无关，未改动 |
+
+| 关停修复（2026-10-29 问题报告） | **关闭流程重构：on_shutdown 主动断开 + 分段上限 + 总预算强退** | 根因：`/ws/client`、`/ws/terminal` 长连接使 aiohttp `server.shutdown` 两段 60 秒等待叠加（实测 123 秒）。修复：① `create_app` 注册 `on_shutdown` 回调（每步独立异常隔离），按「客户端订阅连接 → 终端会话 → baton 回收与对账 → 残留 baton 连接」顺序主动关闭（关闭码 1001，遍历前做集合快照）；② `AppRunner` 显式 `shutdown_timeout=5`；③ `shutdown_gracefully` 置关停标记（新任务入口全拦截：发布 3 入口 + `resume_orchestrated_turn` 抛 `ServerShuttingDown` → API 503 `server_shutting_down`（append / human-input / queue run 三端点）；`QueueManager.drain_locked` / `run_now` 抑制出队，排队行保留至启动排空）、编排 turn 置 `user_cancel_requested`（引擎不再推进新步骤，终态 cancelled）、对账任务汇合加上限 10 秒；④ `serve()` 总预算 45 秒，超时记 critical 日志后 `os._exit(1)`；⑤ 控制台先打印 `podium stopping`（含在途任务数），`podium stopped` 移到清理完成后。验收：挂 2 个 `/ws/client` 发 SIGTERM 10 秒内退出（修复前 123 秒） |
 
 ## 8. 与 baton 的依赖边界
 

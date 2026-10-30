@@ -35,6 +35,7 @@
 | 409 | `session_busy` | **仅删除会话时返回**（会话有在途 turn，先取消再删）；发布 / 追加忙时不再返回此错误——改为入队（§4.2h） |
 | 409 | `turn_not_cancellable` | 取消已终态 turn |
 | 502 | `metadata_failed` / `metadata_timeout` / `metadata_unavailable` | metadata 采集失败（边界见 §6） |
+| 503 | `server_shutting_down` | 服务关停窗口内的发布 / 立刻执行 / 人工接续提交（§4.2 / §4.2h / §5） |
 | 403 | `forbidden` | 内部端点非回环来源 / WS 握手令牌缺失或无效 |
 | 400 | `template_invalid` | 编排模板静态校验失败（§11，违例说明随 message 返回） |
 | 409 | `template_exists` | 创建模板时重名（§11） |
@@ -121,7 +122,8 @@ curl -X POST http://127.0.0.1:4099/api/sessions/$SID/turns \
 ```
 
 - body：`{provider?, workdir?, text? | prompt?, agent?, thought_level?, model?, conductor_template?}`——缺省回退会话缺省值；显式传入仅覆盖本 turn，**缺省值固定不刷新**（D6）；`thought_level` 语义同 §4.1（非空字符串校验，值内容透传不校验）；`model` 语义同 §4.1（会话缺省值回退，仅单一 turn 生效；编排 turn 忽略——模型选择由步骤配置承载，Issue #21）；`conductor_template` 语义同 §4.1（C3：编排 turn，`provider` 可省略，各步骤回退会话缺省值，仍缺 → 400 指名步骤；模板查无 → 404）；
-- 查无会话 → 404；**会话有在途 turn（或队列非空）→ 不再 409，改为进入排队队列**（202 `{"status": "queued", "queue_id": …}`，见 §4.2h）；会话空闲且队列空 → 直接执行，响应 `202 {"turn_id": "…", "status": "pending"}`（双形态响应，§4.2h）。
+- 查无会话 → 404；**会话有在途 turn（或队列非空）→ 不再 409，改为进入排队队列**（202 `{"status": "queued", "queue_id": …}`，见 §4.2h）；会话空闲且队列空 → 直接执行，响应 `202 {"turn_id": "…", "status": "pending"}`（双形态响应，§4.2h）；
+- **服务关停**：关停窗口内收到发布请求 → 503 `server_shutting_down`（§1.2），不写入排队行。
 
 ### 4.2a turn 列表过滤（C3）
 
@@ -347,6 +349,10 @@ item 形态（`GET …/queue` 的元素）：
   退化为 FIFO（选中项仍在队列，不丢）；
 - 出队失败处理（如 workdir 在排队期间被删）：不经发布流程，直接构造 failed
   turn（`error_code=dequeue_failed`，prompt 物化为 user 消息）并继续尝试下一项；
+- **服务关停**：关停窗口内 run 端点返回 503 `server_shutting_down`（含空闲直接
+  发布分支——删行 + 发布被放弃，排队行保留）；撤销（DELETE）照常允许（只删行、
+  不发起执行）；关停期间终态钩子不触发排空，排队行原样保留，服务重启后由
+  启动排空继续执行；
 - 队列不设容量上限；服务重启后排队行保留，启动时对「有排队且无在途」的会话
   自动排空队首；
 - 删除会话：排队行级联删除（优先标记一并清除）；409 仍只由在途 turn 触发。
@@ -416,6 +422,11 @@ curl -X DELETE http://127.0.0.1:4099/api/sessions/$SID    # 204
 - `ended_at: null` 表示未闭合（进程异常退出的兜底冲刷，消息不丢）；
 - `synthetic_message_id=true` 表示 message_id 为 baton 合成（agent 未直供）。
 
+**服务关停**：关停窗口内的人工接续提交（human-input）返回 503
+`server_shutting_down`（§1.2）；declared 路径的提交落库（job 完成 + 消息
+物化）先于接续执行，可能出现「数据已保存但应答 503、客户端重试得 409
+（not_waiting）」的组合，属预期行为。
+
 ## 6. provider metadata 三接口（§6.6）
 
 | 接口 | 说明 |
@@ -483,6 +494,11 @@ baton 事件流、不进断线补洞序列——重连后以 `GET …/queue` 的
 
 **慢消费者自保**：每订阅连接一条有界队列（1000 条）；溢出时服务端发 `{"frame":"error","code":"slow_consumer",…}` 后断开（close 1013）。**断线补洞**（第一阶段定案）：先订阅、再拉历史，客户端按 `event_id` 去重合并——服务端不做补发游标。
 
+**服务关停**：podium 收到 SIGTERM / SIGINT 后不再接受新连接（监听关闭，
+TCP 层拒绝），并主动断开全部 `/ws/client` 连接——关闭码 **1001（Going
+Away）**，不发送额外帧。客户端按既有的断线重连退避处理即可：服务未恢复
+期间重连会被拒绝，恢复后重连并按「先订阅、再拉历史」补齐。
+
 ## 8. 内部端点（面向 baton，冻结契约）
 
 | 端点 | 说明 |
@@ -503,6 +519,10 @@ baton 事件流、不进断线补洞序列——重连后以 `GET …/queue` 的
 
 - **prompt 命令必带 `session_id`**（协议 §3；不符 baton 回 `session_mismatch`）；prompt 在收到 `session_started` 事件后下发，每连接只发一条；
 - attach 校验：`protocol=1`、session 存在、session / provider 与**令牌归属的 job** 一致（编排场景按令牌定位其 job 的 provider 比对——T3 并行分支各持令牌，互不混淆）、在途 turn 匹配、`baton_instance` 活跃映射（首连认领 / 同 instance 重连映射回原 turn / 不同 instance → close 1008）。
+- **服务关停**：先 SIGTERM 在途 baton 进程并等待事件确认写入（对账任务汇合
+  有 10 秒上限），之后关闭残留连接（关闭码 1001；正常情况下 baton 进程退出
+  时连接已自然关闭，此步是最后手段）；被关停打断的 turn 以 cancelled 终态
+  留存。
 
 ## 9. 任务参数与 baton 启动参数覆盖表（§8.2）
 
@@ -1058,6 +1078,9 @@ S: {"frame":"exit","code":0}
 - **子进程回收**：连接断开或子进程退出即回收——关主 fd + SIGHUP /
   SIGTERM，宽限 3 秒后仍未退出则 SIGKILL，waitpid 收尸，不留孤儿进程
   （客户端断线等于挂断终端，shell 及其前台进程一并结束）；
+- **服务关停**：服务关停时全部终端连接以 1001（Going Away）断开，PTY
+  子进程按上述既有回收规则终止（关主 fd + SIGHUP / SIGTERM → 宽限 →
+  SIGKILL，waitpid 收尸）；
 - **客户端重连即新终端**：每个连接一个全新 PTY 子进程，无会话恢复语义。
 
 ### 16.3 帧上限与慢消费者保护的处理决定
