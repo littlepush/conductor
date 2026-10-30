@@ -2,24 +2,44 @@
 
 conductor 的 macOS 菜单栏应用，对外名称 **Conductor（Conductor.app）**。常驻菜单栏，负责托管 podium 子进程（开机自启、环境解析、崩溃重启）、提供 Web 控制台入口与统计 / 实时状态查看。
 
-设计文档：`.opencode/plans/req-macos-menubar-stand-design.md`
+设计文档：`.opencode/plans/req-macos-menubar-stand-design.md`；内部架构详见 [docs/architecture.md](docs/architecture.md)。
 
 ## 与其他子项目的关系
 
 - 独立 Swift Package，**不参与 uv workspace**，构建走自身的 `scripts/build-app.sh`；
 - 通过 podium 现有 HTTP API 交互，podium / baton 源码零改动；
+- macOS 的正式发布形态是 **DMG 镜像**（`Conductor-<版本>-macos-<架构>.dmg`），由 `installer/make-release.sh` 在 macOS 构建机上产出；Linux / Windows 发布流程不受影响；
 - 本目录只放源码与构建脚本，打包产物（.app / DMG）输出到 `dist/`（已被 `.gitignore` 忽略）。
 
-## 构建
+## 安装（用户视角）
+
+1. 下载对应架构的 DMG（arm64 或 x86_64，发布页面标注）；
+2. 双击挂载，把 **Conductor.app 拖进「应用程序」文件夹**（卷内有替身，拖一下即完成安装）；
+3. 首次打开：构建产物为临时签名（无 Apple 开发者账号），且下载的 DMG 带系统隔离属性——**右键 → 打开**，在弹出的确认框里点「打开」放行一次即可（之后双击正常）；
+4. 菜单栏出现 Conductor 图标，podium 由应用自动托管启动；需要开机自启的话在面板里打开「开机自启」开关（「系统设置 → 通用 → 登录项」里也能管理）。
+
+卸载：菜单栏退出 Conductor → 删除「应用程序」里的 Conductor.app →（可选）删除数据目录 `~/.conductor/podium`。面板「打开数据目录」可直达。
+
+系统要求：macOS 13 Ventura 及以上（MenuBarExtra 与 SMAppService 的最低版本要求）；Xcode 15+ 命令行工具仅为**构建**要求，使用安装不需要。
+
+## 构建（开发者视角）
 
 前置：macOS 13+，Xcode 15+ 命令行工具（`xcode-select --install`）；podium / baton 的 PyInstaller 产物（构建方法见 `installer/make-release.sh` 头部说明）。
 
 ```bash
-stand/scripts/build-app.sh                              # 内嵌仓库 dist/podium、dist/baton
+stand/scripts/build-app.sh                              # 内嵌仓库 dist/podium、dist/baton，产出 .app + DMG
+stand/scripts/build-app.sh --app-only                   # 只组 .app，不打 DMG（开发调试用）
 stand/scripts/build-app.sh --podium-dir <dir> --baton-dir <dir>
+stand/scripts/build-app.sh --output <dmg路径>           # 指定 DMG 输出位置
+stand/scripts/build-app.sh --version <版本号>           # 覆盖版本号（默认读仓库根 pyproject.toml，单一来源）
 ```
 
-产出 `stand/dist/Conductor.app`，双击即可运行。无 Apple 开发者账号，构建脚本对 .app 做临时签名；从网上下载的构建产物首次打开需「右键 → 打开」放行一次。
+产出：
+
+- `stand/dist/Conductor.app`——可直接运行的 .app（内嵌 podium / baton 的 PyInstaller 产物，临时签名）；
+- `stand/dist/Conductor-<版本>-macos-<架构>.dmg`——发布镜像（`--app-only` 时不产出）；卷内含 Conductor.app 与「应用程序」文件夹替身，UDZO 压缩。版本号与文件名中的架构跟随构建机。
+
+无 Apple 开发者账号，构建脚本对 .app 做临时签名（`codesign -`，Apple Silicon 运行的硬性要求），**签名不含 App Sandbox entitlement（有意不启用，见下文已知限制）**；将来申请开发者账号后补正式签名与公证，属后续可选项。
 
 测试（纯逻辑单元测试，不依赖界面）：
 
@@ -34,7 +54,9 @@ cd stand && swift test
 - **端口身份判定**：启动前探测 `/api/health`——已有 podium 在跑则进入只观察模式（不重复启动、不做托管操作）；端口被外来进程占用则进入错误状态，绝不去动那个进程；
 - **崩溃自动重启**：子进程意外退出按 1 → 2 → 5 → 10 秒间隔逐次加长重启，稳定运行满 60 秒计数清零；运行中每 5 秒健康轮询，连续 3 次失败判定卡死并按崩溃处理；
 - **退出清理链**：面板「退出」、Cmd+Q、直接对应用发 `kill -TERM` / `kill -INT` 都走同一条链——先向 podium 发 SIGTERM（最多等 10 秒，仍在则 SIGKILL），再退出应用，不留孤儿进程；
+- **统计与实时**：面板轮询 `/api/stats`（30 秒）与 `/api/sessions?limit=1000`（15 秒）展示统计摘要与在途任务列表，点击直达会话页；「等待人工输入」经系统通知提醒，点击通知直达对应会话；
 - **设置窗口**（面板「设置…」）：可视化编辑 stand.json 全部字段（监听地址 / 端口、Basic 与 API Token 凭证、行为开关），行内校验（端口范围、非回环地址必须已配凭证、Basic 用户名与密码成对），「应用」保存后按运行状态分别处理——只改行为开关不重启；托管运行中先查在途任务、有在途任务先弹中断确认；已停止只保存；只观察 / 错误状态对新地址重新判定端口；崩溃退避等待中取消排队立即重启。密码与 token 用安全输入框，不回显明文；
+- **打开 Web 控制台**：按凭证状态构建 URL——无凭证 / 仅 Basic 直接开 `/web/`（Basic 由浏览器原生密码框处理）；配置了 api_token 时拼 `?token=` 放在 `#` 之前（musical 启动引导消费并清除地址栏，见 musical/README「启动时 `?token=` 引导」）；
 - **开机自启**（面板开关）：SMAppService 登录项，注册后出现在「系统设置 → 通用 → 登录项」，两处状态互通；应用需放在稳定位置（建议 `/Applications`），移动 .app 会导致自启失效，重新打开开关即可；
 - **单实例**：启动时对 `stand.lock` 加排他文件锁，拿不到说明已有实例在跑——弹提示后退出；锁随进程退出自动释放，不留残留；
 - 开发调试可用 `STAND_PODIUM_EXEC` / `STAND_BATON_EXEC` 环境变量覆盖内嵌产物路径。
@@ -45,18 +67,23 @@ cd stand && swift test
 - [x] P2 子进程托管：ShellEnv 登录环境解析、SettingsStore（stand.json 读写）、Supervisor（启动 / 停止 / 崩溃重启 / 健康轮询 / 端口身份判定 / 只观察模式）、信号清理链、.app 内嵌 podium + baton、面板托管操作与控制台打开
 - [x] P3 统计与实时：统计摘要与在途任务轮询（`/api/stats`、 `/api/sessions?limit=1000`）、点击直达会话页、等待人工输入与崩溃重启两类系统通知、musical 启动时 `?token=` 引导（§4.12）
 - [x] P4 设置窗口与自启：独立设置窗口（全字段表单 + 行内校验 + 应用 / 还原 + 按运行状态分别处理）、SMAppService 开机自启开关、单实例文件锁、首次保存修复（SettingsStore.save 目标不存在时改走移动）
+- [x] P5 发布与文档：build-app.sh 版本号改读根 pyproject.toml 并产出 DMG、make-release.sh 的 macOS 产物改 DMG、install.sh / uninstall.sh 移除 Darwin 支持、stand 文档（本文件 + docs/architecture.md）、根 README / installer 文档 / AGENTS.md 同步
 
 ## 遗留项（最终验收前需人工走查）
 
+- **干净环境全功能走查**：本阶段以「临时 HOME + 隔离数据目录」做了等价验证（DMG 结构、全新数据目录首启、托管、清理链，见下）；新用户账户下的真实走查（挂载 DMG → 拖入应用程序 → 右键打开 → 全功能）需人工执行；
 - 面板与设置窗口的视觉确认：本开发环境无录屏权限、无法截图比对，P3 面板与 P4 设置窗口的界面显示与交互（窗口布局、行内校验提示、应用结果回显、在途任务中断确认弹窗、只观察模式按钮禁用、凭证不匹配降级文案）需人工打开核对；
 - 面板二次打开是否立即刷新：MenuBarExtra（window 样式）二次打开时面板视图只隐藏不卸载，onAppear 不会重复触发，已改用窗口可见通知兜底；需人工确认每次点开面板统计与在途任务都立即更新；
 - 开机自启的「重启机器 → 登录后自动就绪」验证：需真实重启，未在本环境执行；可先在「系统设置 → 通用 → 登录项」确认 Conductor 出现且开关状态与面板一致。
 
-## 已知限制（当前阶段）
+## 已知限制
 
-- DMG 发布、make-release.sh 接入、install.sh 移除 Darwin 支持（P5）；
 - 应用图标暂为系统默认空白图标（.app 未带图标资源，菜单栏图标为 SF Symbol 占位）；
 - 测试与面板 Preview 的中间产物使用系统临时目录（`FileManager.default.temporaryDirectory` / `/tmp` 前缀路径），属规范豁免场景：由系统自动清理、不落项目目录；运行期与构建产物仍严格遵守临时文件只写 `.opencode/tmp/` 的要求；
 - 登录环境解析不支持多行取值的环境变量（printenv 输出里没 = 号的行直接丢弃）；
 - shell 配置文件里的调试输出（例如遗留的 echo）会被当成环境变量注入给 podium，请保持 shell 配置文件无杂散输出；
-- 临时签名不含 App Sandbox（有意不启用：沙盒会被子进程继承，agent 将无法读写用户项目目录；详见设计文档 §4.3）。
+- **有意不启用 App Sandbox**（签名不含 sandbox entitlement）：沙盒会被子进程继承，podium、baton、agent 命令行程序全部关进容器后将无法读写用户的任意项目目录、无法正常使用用户自装的命令行程序（homebrew 等），核心功能会全部失效（VS Code、iTerm2、Docker Desktop 等需要横跨用户文件系统的开发工具都不沙盒，同理）。对应措施：默认回环监听 + 非回环地址在设置里强制要求凭证、临时签名（将来正式签名 + 公证，公证不要求沙盒）；
+- 数据目录放在真实 `$HOME/.conductor/podium`（不进 App Sandbox 容器）：与「终端里手动 `podium serve`」共用同一个数据库与会话历史（只观察模式也依赖这一点），目录三平台统一、Time Machine 正常备份；
+- 非沙盒应用的已知行为：首次访问「桌面 / 文稿 / 下载」等受 TCC 保护的目录时，macOS 会弹授权框（归属 Conductor.app），属正常现象；
+- 登录项按路径注册：移动 .app 会导致开机自启失效，在面板重新打开开关即可；
+- 临时签名 + 隔离属性：下载的 DMG 首次打开需「右键 → 打开」放行一次（上文「安装」一节有步骤）。
