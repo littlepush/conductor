@@ -4,10 +4,21 @@ import StandKit
 /// 应用运行路径：数据目录、配置文件、.app 内嵌的 podium / baton 产物。
 enum StandPaths {
 
+    /// 用户主目录：优先取 $HOME 环境变量（与 login shell、子进程语义一致），
+    /// 取不到再退回系统接口。不能直接用 homeDirectoryForCurrentUser——
+    /// 它在进程运行期间可能从 $HOME 漂移回账户数据库的值（P3 实机验证实测：
+    /// 进程初始化时解析到 $HOME，applicationDidFinishLaunching 时再读变成了
+    /// /Users/<用户名>），会让数据目录与配置文件解析到两个不同的地方。
+    static var userHomeDirectory: URL {
+        if let home = ProcessInfo.processInfo.environment["HOME"], !home.isEmpty {
+            return URL(fileURLWithPath: home)
+        }
+        return FileManager.default.homeDirectoryForCurrentUser
+    }
+
     /// 数据目录，与现行安装方案一致（$HOME/.conductor/podium）
     static var dataDirectory: URL {
-        FileManager.default.homeDirectoryForCurrentUser
-            .appendingPathComponent(".conductor/podium")
+        userHomeDirectory.appendingPathComponent(".conductor/podium")
     }
 
     /// 应用配置文件 stand.json
