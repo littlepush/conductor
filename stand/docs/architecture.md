@@ -246,5 +246,37 @@ musical LogoMark17 组件坐标（designs/conductor-web.pen 经 pencil 导出）
 Supervisor 的 `restartPending`（崩溃后退避等待重启）在 AppState 里归并进
 `starting` 展示（同样 45% 透明）：它表达的是「正在起来但还没好」，与 starting
 同义；等退避结束真正重启后回到 running。角标用 evenOdd 填充镂空（叹号挖洞），
-保持单图层 template。合成图按状态缓存（`MenuBarMark.cache`），透明度用
-NSImage draw 的 fraction 绘制。
+保持单图层 template。合成图按状态缓存（`MenuBarMark.cache`），无角标剪影单独
+缓存一份（`plainCache`，面板头部与空态共用），透明度用 NSImage draw 的
+fraction 绘制。透明度与角标映射由 `MenuBarMarkTests` 按六状态逐条断言。
+
+### 面板视觉规格（PanelView.swift）
+
+面板宽 360pt、内边距 16pt、区块间距 14pt，hairline 分隔线（系统 Divider，
+leading 与文字对齐）只在主操作 / 统计+任务 / 操作行 / 底部四组之间出现：
+
+- **按钮三档层级**（对应三档使用频率）：全面板唯一 prominent 按钮是「打开 Web
+  控制台」（borderedProminent · accent · large · 整宽）；启动 / 停止 / 重启是
+  bordered 紧凑按钮三等分占位（显隐规则不变：只观察模式整行不出现、错误状态只
+  剩「启动」重试）；数据目录 / 日志目录 / 设置 / 退出是 caption 文字按钮收在底部；
+- **统计三列数字卡片**：17pt semibold，全部 `.monospacedDigit()`（轮询刷新时
+  宽度不跳动）；token 大数缩写（1.4M / 820k，完整千分数放 help 提示）；
+  `available=false` 时 token 列隐藏，剩两列平分宽度；
+- **在途任务行**：40pt 行高，provider 胶囊（accentSoft 底 accent 字）+ 会话名
+  13pt 截断 + 状态（等待人工 = warn 色 + 暂停符号）+ 等宽数字时长；行悬停高亮
+  并给手型光标，点击直达会话页（行为语义不变）；空态为 24pt 剪影
+  （secondary 30% 透明）+ 文案；
+- **配色**：五个品牌令牌集中定义在 `Palette.swift`（NSColor dynamicProvider
+  明暗映射），取值与 `designs/web/design-tokens.md` 一致，禁止取新值：
+
+| 令牌 | 浅色（paper） | 深色（terminal） | 用途 |
+| --- | --- | --- | --- |
+| accent | `#0E7A3D` | `#4AFF8A` | 主按钮、provider 胶囊文字、logo 点缀 |
+| accentSoft | `#DDEEDD` | `#16301F` | provider 胶囊底色 |
+| ok | `#1D8A4C` | `#4AFF8A` | 运行 / 只观察状态圆点 |
+| warn | `#B06900` | `#FFB84A` | 启动中 / 等待人工状态圆点与文字 |
+| err | `#C23A3A` | `#FF5F5F` | 错误状态圆点与说明文字 |
+
+状态条为 8pt 状态圆点 + 13pt medium 状态名 + 附加说明（版本、地址、错误原因，
+错误时 err 色、截断时悬停看全文）；头部为 20pt accent 剪影 + 名称 + 右侧版本号
+（caption2）。文案与交互语义全部沿用 UI 迭代前规则，本次只改视觉。
