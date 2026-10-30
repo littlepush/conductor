@@ -32,6 +32,13 @@ conductor/
 │   ├── frontend/         # 前端源码（React + Vite + TypeScript，npm 工程）
 │   ├── src/conductor/musical/  # 构建产物（提交 git）+ __init__.py，wheel 安装到 conductor/musical/
 │   └── tests/            # musical 测试（产物布局校验）
+├── stand/                # stand 子项目：macOS 菜单栏应用（谱架），Swift 工程，不参与 uv workspace，构建走自身脚本（详见 stand/README.md）
+│   ├── Package.swift     # Swift Package 定义（最低 macOS 13，Stand/StandKit/StandTests 三个目标）
+│   ├── README.md
+│   ├── Sources/Stand/    # 应用入口与面板（SwiftUI）
+│   ├── Sources/StandKit/ # 核心逻辑（环境解析、配置读写、进程托管）
+│   ├── Tests/StandTests/ # 单元测试（swift test）
+│   └── scripts/          # build-app.sh 等构建脚本
 ├── src/
 │   └── conductor/        # 根包源码（src 布局，避免打包安装前的导入歧义）
 │       ├── __init__.py
