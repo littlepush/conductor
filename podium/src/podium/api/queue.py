@@ -18,9 +18,10 @@ from __future__ import annotations
 
 from aiohttp import web
 
-from podium.api.errors import not_found
+from podium.api.errors import error_response, not_found
 from podium.appkeys import KEY_QUEUE_MANAGER, KEY_STORE
 from podium.serializers import queued_task_to_api
+from podium.turn_manager import ServerShuttingDown
 
 
 async def list_queue(request: web.Request) -> web.Response:
@@ -62,7 +63,11 @@ async def run_queued(request: web.Request) -> web.Response:
     session_id = request.match_info["session_id"]
     queue_id = request.match_info["queue_id"]
     queue_manager = request.app[KEY_QUEUE_MANAGER]
-    result = await queue_manager.run_now(session_id, queue_id)
+    try:
+        result = await queue_manager.run_now(session_id, queue_id)
+    except ServerShuttingDown as exc:
+        # The shutdown marker is set: the idle branch (delete row + publish) must not run
+        return error_response(503, "server_shutting_down", str(exc))
     if result["status"] == "not_found":
         return not_found(f"排队任务不存在或已出队：{queue_id}")
     body: dict = {"queue_id": result.get("queue_id", queue_id), "status": result["status"]}

@@ -42,6 +42,7 @@ from podium.turn_manager import (
     OrchestrationPublishError,
     ProviderMissing,
     PublishEnqueued,
+    ServerShuttingDown,
     SessionNotFound,
     StagingFileMissing,
 )
@@ -116,6 +117,9 @@ async def append_turn(request: web.Request) -> web.Response:
         StagingFileMissing,
     ) as exc:
         return bad_request(str(exc))
+    except ServerShuttingDown as exc:
+        # The shutdown marker is set: no new turn is accepted (the uniform 503 shape, design §5.2)
+        return error_response(503, "server_shutting_down", str(exc))
     except UploadNameConflict as exc:
         # The duplicate-name deduplication within the session directory keeps failing (an anomalous directory, not a problem of the request itself)
         return error_response(500, "internal", str(exc))
@@ -319,9 +323,14 @@ async def submit_human_input(request: web.Request) -> web.Response:
         return error_response(409, "not_waiting", "该 turn 没有等待中的人工确认节点")
     # The wait kind (wait_kind): old data without this field (NULL) is handled as declared
     wait_kind = job.get("wait_kind") or WAIT_KIND_DECLARED
-    if wait_kind == WAIT_KIND_AGENT_QUESTION:
-        return await _submit_agent_answer(request, store, turn_manager, job, body)
-    return await _submit_declared_human_input(request, store, turn_manager, row, job, body)
+    try:
+        if wait_kind == WAIT_KIND_AGENT_QUESTION:
+            return await _submit_agent_answer(request, store, turn_manager, job, body)
+        return await _submit_declared_human_input(request, store, turn_manager, row, job, body)
+    except ServerShuttingDown as exc:
+        # Caught at the entry layer: covers both branches (the declared branch resumes
+        # the orchestration via resume_orchestrated_turn, which raises the exception)
+        return error_response(503, "server_shutting_down", str(exc))
 
 
 def _has_content(value: object) -> bool:
