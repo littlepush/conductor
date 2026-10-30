@@ -10,12 +10,17 @@ import SwiftUI
 enum MenuBarMark {
     /// 合成图缓存：状态数固定且很少，字典足够；访问都在主线程
     private static var cache: [StandStatus: NSImage] = [:]
+    /// 无角标剪影的缓存（面板头部与空态共用一张图，UI-1 审阅：没必要每次重绘）
+    private static var plainCache: NSImage?
 
-    /// 不带角标的剪影（template），供面板状态行按 foregroundStyle 着色
+    /// 不带角标的剪影（template），供面板按 foregroundStyle 着色
     static func plainImage() -> NSImage {
-        makeTemplateImage { mark in
+        if let plainCache { return plainCache }
+        let image = makeTemplateImage { mark in
             mark.draw(in: markRect)
         }
+        plainCache = image
+        return image
     }
 
     /// 菜单栏用的状态合成图（template）：透明度按状态，角标按状态
@@ -40,8 +45,9 @@ enum MenuBarMark {
 
     private static let markRect = NSRect(x: 0, y: 0, width: 18, height: 18)
 
-    /// 剪影透明度：实色 = 服务可用；半透 = 过渡或需要处理；最淡 = 已停止
-    private static func markOpacity(_ status: StandStatus) -> CGFloat {
+    /// 剪影透明度：实色 = 服务可用；半透 = 过渡或需要处理；最淡 = 已停止。
+    /// 可见性放宽到内部级：六状态映射由 MenuBarMarkTests 逐条断言（UI-1 审阅意见）
+    static func markOpacity(_ status: StandStatus) -> CGFloat {
         switch status {
         case .running, .waitingHuman, .observing:
             return 1.0
@@ -52,7 +58,8 @@ enum MenuBarMark {
         }
     }
 
-    private enum Badge {
+    /// 角标形态。可见性放宽到内部级：与 markOpacity 一起被六状态断言测试覆盖
+    enum Badge {
         case none
         /// 等待人工输入：右上角实心小圆点（约 4pt）
         case dot
@@ -60,7 +67,7 @@ enum MenuBarMark {
         case exclamation
     }
 
-    private static func badge(for status: StandStatus) -> Badge {
+    static func badge(for status: StandStatus) -> Badge {
         switch status {
         case .waitingHuman:
             return .dot

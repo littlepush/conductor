@@ -30,7 +30,9 @@ let package = Package(
         ),
         .testTarget(
             name: "StandTests",
-            dependencies: ["StandKit"],
+            // StandKit：纯逻辑的单元测试；Stand：菜单栏图标合成参数
+            // （markOpacity / badge）的六状态断言需要 @testable import Stand
+            dependencies: ["StandKit", "Stand"],
             path: "Tests/StandTests"
         ),
     ]
