@@ -64,9 +64,8 @@ public struct HealthProber {
         var result = PortProbeResult.free
         URLSession.shared.dataTask(with: request) { data, response, _ in
             defer { done.signal() }
-            if let http = response as? HTTPURLResponse, let data {
+            if let data, response is HTTPURLResponse {
                 result = parseHealthPayload(data).map { .podium(version: $0) } ?? .foreign
-                _ = http
             } else {
                 result = .free
             }

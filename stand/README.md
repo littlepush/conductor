@@ -47,6 +47,7 @@ cd stand && swift test
 - 设置窗口与开机自启开关未接入（P4）；单实例锁未接入（P4）；
 - DMG 发布、make-release.sh 接入、install.sh 移除 Darwin 支持（P5）；
 - 应用图标暂为系统默认空白图标（.app 未带图标资源，菜单栏图标为 SF Symbol 占位）；
+- 测试与面板 Preview 的中间产物使用系统临时目录（`FileManager.default.temporaryDirectory` / `/tmp` 前缀路径），属规范豁免场景：由系统自动清理、不落项目目录；运行期与构建产物仍严格遵守临时文件只写 `.opencode/tmp/` 的要求；
 - 登录环境解析不支持多行取值的环境变量（printenv 输出里没 = 号的行直接丢弃）；
 - shell 配置文件里的调试输出（例如遗留的 echo）会被当成环境变量注入给 podium，请保持 shell 配置文件无杂散输出；
 - 临时签名不含 App Sandbox（有意不启用：沙盒会被子进程继承，agent 将无法读写用户项目目录；详见设计文档 §4.3）。
