@@ -66,6 +66,9 @@ logger = logging.getLogger("podium.turn")
 # Protocol §3: prompt[] only allows text / resource_link blocks
 ALLOWED_PROMPT_BLOCK_TYPES = {"text", "resource_link"}
 SHUTDOWN_GRACE_SECONDS = 10.0
+# The reconciliation task join cap of shutdown_gracefully (§4.3): the writes after a dead
+# process are usually far faster than the 2-second event drain cap, 10 seconds is the ceiling
+RECONCILE_TASK_TIMEOUT_SECONDS = 10.0
 
 # Re-exports: ActiveTurn / CommandChannel moved from the former turn_manager
 # location to conductor.jobs (existing import paths keep working)
@@ -74,6 +77,7 @@ __all__ = [
     "CommandChannel",
     "InvalidPromptBlock",
     "ProviderMissing",
+    "ServerShuttingDown",
     "SessionBusy",
     "SessionNotFound",
     "StagingFileMissing",
@@ -102,6 +106,16 @@ class OrchestrationPublishError(ValueError):
 
 class ProviderMissing(ValueError):
     """The provider is missing and the session has no default (fail-fast on enqueue, can be turned into 400; design §4.2)."""
+
+
+class ServerShuttingDown(Exception):
+    """The shutdown marker is set: every entry that can start a new turn rejects the request (the API layer turns it into 503 server_shutting_down).
+
+    The default message is the single source of the rejection text.
+    """
+
+    def __init__(self, message: str = "服务器正在关停，不再接受新任务") -> None:
+        super().__init__(message)
 
 
 @dataclass
@@ -163,6 +177,20 @@ class TurnManager:
         self._orchestrations: dict[str, ActiveTurn] = {}
         # Human-request question count (recorded per turn + step)
         self._human_requests = HumanRequestCounter()
+        # The shutdown marker (set by shutdown_gracefully at entry): while True, every
+        # entry that can start a new turn rejects with ServerShuttingDown, and the
+        # queue stays untouched (queued rows survive to the next startup drain)
+        self._shutting_down = False
+
+    @property
+    def shutting_down(self) -> bool:
+        """The shutdown marker (QueueManager reads it at the drain / run-now checkpoints)."""
+        return self._shutting_down
+
+    def _raise_if_shutting_down(self) -> None:
+        """The common checkpoint of the new-task entries: reject while the shutdown marker is set."""
+        if self._shutting_down:
+            raise ServerShuttingDown()
 
     @property
     def server_base_url(self) -> str:
@@ -358,6 +386,7 @@ class TurnManager:
         consecutive singles), the prompt blocks are delivered as-is, byte-for-byte
         equivalent.
         """
+        self._raise_if_shutting_down()
         validate_prompt_blocks(prompt_blocks)
         ctx = await self.open_turn(
             session_id=session_id,
@@ -450,6 +479,7 @@ class TurnManager:
         not meet the continuation conditions (not a running orchestration /
         still waiting for the submit).
         """
+        self._raise_if_shutting_down()
         row = await self._store.get_turn(turn_id)
         if row is None or row["status"] != "running" or row["mode"] != "orchestrated":
             return False
@@ -535,6 +565,7 @@ class TurnManager:
         along the continuation chain; whenever the conditions are not met, it is
         handled as restart.
         """
+        self._raise_if_shutting_down()
         validate_prompt_blocks(prompt_blocks)
         lock = self._locks.setdefault(session_id, asyncio.Lock())
         async with lock:
@@ -703,6 +734,7 @@ class TurnManager:
         OrchestrationPublishError, the API layer turns it into 400) and no queue
         row is produced.
         """
+        self._raise_if_shutting_down()
         validate_prompt_blocks(prompt_blocks)
         lock = self._locks.setdefault(session_id, asyncio.Lock())
         async with lock:
@@ -1112,13 +1144,26 @@ class TurnManager:
         return count
 
     async def shutdown_gracefully(self, timeout: float = SHUTDOWN_GRACE_SECONDS) -> None:
-        """Shutdown (§6.7): SIGTERM to in-flight baton processes, reap for at most `timeout` seconds, hard-kill on timeout.
+        """Shutdown (§6.7): set the shutdown marker, SIGTERM to in-flight baton processes, reap for at most `timeout` seconds, hard-kill on timeout.
+
+        The marker rejects every new-task entry (publish / resume / run-now throw
+        ServerShuttingDown, the queue stops draining — queued rows survive to the
+        next startup drain) and makes a second call return immediately
+        (idempotent). Orchestration turns additionally get user_cancel_requested
+        on their handles: after the current job's reconciliation the engine stops
+        evaluating transitions and the turn ends as cancelled (the existing cancel
+        path, zero engine changes).
 
         After the processes exit, the reconciliation tasks must still finish
-        (the finalize write must complete before the database closes); for
-        orchestration turns, wait for their engine tasks to close (including the
-        current job's reconciliation and the turn terminal-state write).
+        (the finalize write must complete before the database closes), joined
+        with a cap of RECONCILE_TASK_TIMEOUT_SECONDS; on timeout the unfinished
+        turn ids are logged and the shutdown continues — the leftover non-terminal
+        turns are marked incomplete by the next startup recovery (D14), and the
+        data integrity is guaranteed by the SQLite WAL.
         """
+        if self._shutting_down:
+            return  # idempotent: the second call returns immediately
+        self._shutting_down = True
         active = [ctx for contexts in self._active.values() for ctx in contexts]
         if not active:
             return
@@ -1132,9 +1177,12 @@ class TurnManager:
         # Human waits (C5): waiters do not wake by themselves — at shutdown, wake
         # the waiters of all orchestration turns with None, and each engine closes
         # per its own path (the waiting job lands cancelled / a submitted one
-        # continues with the submit result), keeping the close-out wait below bounded
+        # continues with the submit result), keeping the close-out wait below bounded.
+        # The same loop sets the user-cancel flag on the orchestration handles: the
+        # engine stops advancing after the current jobs reach their terminal states
         for ctx in active:
             if ctx.orchestration is not None:
+                ctx.orchestration.user_cancel_requested = True
                 self._engine.abandon_human_waiters(ctx.turn_id)
         try:
             async with asyncio.timeout(timeout):
@@ -1146,10 +1194,26 @@ class TurnManager:
             for proc in procs:
                 if proc.returncode is None:
                     proc.kill()
-        # Reconciliation task close-out (proc.wait returns immediately after the kill, the tasks finish quickly)
-        tasks = [ctx.task for ctx in active if ctx.task is not None and not ctx.task.done()]
-        if tasks:
-            await asyncio.gather(*tasks, return_exceptions=True)
+        # Reconciliation task close-out (proc.wait returns immediately after the kill, the tasks finish quickly).
+        # asyncio.wait with a cap instead of a cancellable gather: on timeout the unfinished tasks are not
+        # cancelled (their finalize writes still land, or the next startup recovery marks the turns incomplete),
+        # and the warning can still name them
+        pairs = [(ctx, ctx.task) for ctx in active if ctx.task is not None and not ctx.task.done()]
+        if pairs:
+            done, _pending = await asyncio.wait(
+                [task for _, task in pairs], timeout=RECONCILE_TASK_TIMEOUT_SECONDS
+            )
+            # Consume the results the way gather(return_exceptions=True) did before (no "never retrieved" noise)
+            for task in done:
+                if not task.cancelled():
+                    task.exception()
+            unfinished = sorted({ctx.turn_id for ctx, task in pairs if not task.done()})
+            if unfinished:
+                logger.warning(
+                    "shutdown: reconciliation tasks did not finish within %.0fs, unfinished turns: %s",
+                    RECONCILE_TASK_TIMEOUT_SECONDS,
+                    ", ".join(unfinished),
+                )
 
     # ---- queries ----
 

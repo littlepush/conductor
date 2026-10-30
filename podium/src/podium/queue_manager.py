@@ -37,6 +37,7 @@ from podium.bus import Bus
 from podium.ids import new_queue_id, new_turn_id, now_ts
 from podium.serializers import queued_task_to_api
 from podium.store import Store
+from podium.turn_manager import ServerShuttingDown
 
 if TYPE_CHECKING:
     from podium.conductor.jobs import ActiveTurn
@@ -142,7 +143,14 @@ class QueueManager:
         loop tries the next item (the queue shrinks monotonically, the while
         loop is bounded). Returns True = a queued item was successfully dequeued
         and started executing.
+
+        The shutdown checkpoint at the kernel entry covers every drain path at
+        once (the terminal-state hooks, the publish idle-race branch, the run-now
+        failure branch): while shutting down no row is deleted and nothing is
+        published — the queued rows stay as-is for the next startup drain.
         """
+        if self._manager.shutting_down:
+            return False
         while True:
             if await self._store.get_active_turn(session_id) is not None:
                 return False
@@ -274,7 +282,13 @@ class QueueManager:
         The queued row is kept until the actual dequeue and can still be withdrawn
         meanwhile. Not found / not belonging to the session returns
         {"status": "not_found"} (the API layer turns it into 404).
+
+        The shutdown checkpoint at the entry rejects the call with
+        ServerShuttingDown: the idle branch deletes the row and publishes (must
+        not run while shutting down), and the busy branch is rejected uniformly.
         """
+        if self._manager.shutting_down:
+            raise ServerShuttingDown()
         async with self._manager.session_lock(session_id):
             item = await self._store.get_queued_task(queue_id)
             if item is None or item["session_id"] != session_id:
