@@ -31,15 +31,15 @@ final class SettingsValidationTests: XCTestCase {
         settings.host = ""
         let result = SettingsValidation.validate(settings)
         XCTAssertFalse(result.isValid)
-        XCTAssertEqual(result.host, "监听地址不能为空")
+        XCTAssertEqual(result.host, "Host must not be empty")
     }
 
     func testPortRange() {
         var settings = StandSettings.default
         settings.port = 0
-        XCTAssertEqual(SettingsValidation.validate(settings).port, "端口需在 1–65535 之间")
+        XCTAssertEqual(SettingsValidation.validate(settings).port, "Port must be 1–65535")
         settings.port = 65536
-        XCTAssertEqual(SettingsValidation.validate(settings).port, "端口需在 1–65535 之间")
+        XCTAssertEqual(SettingsValidation.validate(settings).port, "Port must be 1–65535")
         settings.port = 1
         XCTAssertTrue(SettingsValidation.validate(settings).isValid)
         settings.port = 65535
@@ -52,7 +52,7 @@ final class SettingsValidationTests: XCTestCase {
         settings.host = "192.168.1.1"
         let result = SettingsValidation.validate(settings)
         XCTAssertFalse(result.isValid)
-        XCTAssertEqual(result.host, "非回环地址需要配置凭证（Basic 或 API Token）")
+        XCTAssertEqual(result.host, "Non-loopback host requires credentials")
     }
 
     // 非回环地址 + Basic 成对：合法
@@ -78,7 +78,7 @@ final class SettingsValidationTests: XCTestCase {
         settings.authUser = "alice"
         let result = SettingsValidation.validate(settings)
         XCTAssertFalse(result.isValid)
-        XCTAssertEqual(result.credentials, "Basic 用户名与密码需要同时填写")
+        XCTAssertEqual(result.credentials, "Username and password must be set together")
     }
 
     // MARK: - 字段分层
@@ -129,7 +129,7 @@ final class SettingsValidationTests: XCTestCase {
         behaviorOnly.notifyWaitingHuman = false
         for state: SupervisorState in [.stopped, .running(version: "0.1.0", pid: 1), .starting, .observing(version: "9"), .error("x"), .restartPending(attempt: 1, delay: 1)] {
             let action = SettingsValidation.decideApply(old: .default, new: behaviorOnly, state: state)
-            XCTAssertEqual(action, .saveOnly(message: "已保存"), "状态 \(state) 下只改行为开关应只保存")
+            XCTAssertEqual(action, .saveOnly(message: "Saved"), "状态 \(state) 下只改行为开关应只保存")
         }
     }
 
@@ -152,7 +152,7 @@ final class SettingsValidationTests: XCTestCase {
         var changed = StandSettings.default
         changed.port = 5000
         let action = SettingsValidation.decideApply(old: .default, new: changed, state: .stopped)
-        XCTAssertEqual(action, .keepStopped(message: "已保存 · podium 已停止"))
+        XCTAssertEqual(action, .keepStopped(message: "Saved — podium is stopped"))
     }
 
     // 改了重启生效字段 + 只观察 / 错误：重新判定端口
@@ -174,6 +174,6 @@ final class SettingsValidationTests: XCTestCase {
         var changed = StandSettings.default
         changed.port = 5000
         let action = SettingsValidation.decideApply(old: .default, new: changed, state: .restartPending(attempt: 2, delay: 5))
-        XCTAssertEqual(action, .restartNow(message: "已保存，正在按新配置重启…"))
+        XCTAssertEqual(action, .restartNow(message: "Saved — restarting with new settings…"))
     }
 }

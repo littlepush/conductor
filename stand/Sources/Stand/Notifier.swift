@@ -23,8 +23,10 @@ final class Notifier: NSObject, UNUserNotificationCenterDelegate {
     /// 有任务等待人工输入。sessionID 非空时点击直达该会话页。
     func notifyWaitingHuman(sessionID: String?, waitingCount: Int) {
         let content = UNMutableNotificationContent()
-        content.title = "有任务等待人工输入"
-        content.body = waitingCount > 1 ? "\(waitingCount) 个任务在等待人工确认" : "点击直达对应会话"
+        content.title = "Waiting for human input"
+        content.body = waitingCount > 1
+            ? "\(waitingCount) turns need your decision — click to open"
+            : "A turn needs your decision — click to open"
         if let sessionID {
             content.userInfo = [Self.sessionIDKey: sessionID]
         }
@@ -34,8 +36,8 @@ final class Notifier: NSObject, UNUserNotificationCenterDelegate {
     /// podium 意外退出、正在自动重启
     func notifyCrashRestart(attempt: Int) {
         let content = UNMutableNotificationContent()
-        content.title = "podium 意外退出"
-        content.body = "正在自动重启（第 \(attempt) 次）"
+        content.title = "podium exited unexpectedly"
+        content.body = "Restarting automatically…"
         post(content)
     }
 

@@ -53,17 +53,17 @@ public enum SettingsValidation {
     public static func validate(_ settings: StandSettings) -> SettingsValidationResult {
         var result = SettingsValidationResult()
         if settings.host.isEmpty {
-            result.host = "监听地址不能为空"
+            result.host = "Host must not be empty"
         } else if !isLoopback(settings.host) && !hasCredentials(settings) {
-            result.host = "非回环地址需要配置凭证（Basic 或 API Token）"
+            result.host = "Non-loopback host requires credentials"
         }
         if !(1...65535).contains(settings.port) {
-            result.port = "端口需在 1–65535 之间"
+            result.port = "Port must be 1–65535"
         }
         let userSet = settings.authUser?.isEmpty == false
         let passwordSet = settings.authPassword?.isEmpty == false
         if userSet != passwordSet {
-            result.credentials = "Basic 用户名与密码需要同时填写"
+            result.credentials = "Username and password must be set together"
         }
         return result
     }
@@ -88,17 +88,17 @@ public enum SettingsValidation {
         state: SupervisorState
     ) -> SettingsApplyAction {
         guard restartRelevantChanged(old, new) else {
-            return .saveOnly(message: "已保存")
+            return .saveOnly(message: "Saved")
         }
         switch state {
         case .running, .starting:
             return .restartManaged
         case .stopped:
-            return .keepStopped(message: "已保存 · podium 已停止")
+            return .keepStopped(message: "Saved — podium is stopped")
         case .observing, .error:
             return .reassess
         case .restartPending:
-            return .restartNow(message: "已保存，正在按新配置重启…")
+            return .restartNow(message: "Saved — restarting with new settings…")
         }
     }
 }

@@ -8,6 +8,8 @@ Covers (api.md §14 semantics):
 - daily_days defaults to 7, applies only to daily_turns (all other fields identical to the 30-day
   request), illegal values -> 400;
 - tokens_30d.available=false (no token data on turns within the window);
+- mixed availability: tokens_7d.available=false while tokens_30d.available=true
+  (token data only on turns outside the 7-day window);
 - the sessions three-value semantics: active = has an in-flight turn, waiting = in flight and any job
   in waiting_human (nonempty wait_kind).
 
@@ -354,3 +356,44 @@ async def test_stats_tokens_unavailable_without_token_data(podium_config) -> Non
             "available": False,
         }
         assert body["provider_share_30d"] == []
+
+
+@pytest.mark.asyncio
+async def test_stats_tokens_7d_unavailable_but_30d_available(podium_config) -> None:
+    """Mixed availability: tokens_7d.available=false while tokens_30d.available=true.
+
+    The only token data lives on a turn outside the 7-day window (20 days ago, inside the
+    30-day one); the turn inside the 7-day window carries only context-occupancy keys
+    (used / size / cost). The two windows must judge availability independently.
+    """
+    async with running_podium(podium_config) as pod:
+        store = pod.store
+        sid = await make_session(store)
+        # inside the 7-day window but only context occupancy: 7-day tokens unavailable
+        await add_turn(
+            store,
+            session_id=sid,
+            created_at=days_ago(2),
+            usage={"used": 100, "size": 50, "cost": 0.01},
+        )
+        # real token data 20 days ago: inside the 30-day window, outside the 7-day one
+        await add_turn(
+            store,
+            session_id=sid,
+            created_at=days_ago(20),
+            usage={"input_tokens": 500, "output_tokens": 200},
+        )
+        status, body = await get_stats(pod)
+        assert status == 200
+        assert body["tokens_7d"] == {
+            "input": 0,
+            "output": 0,
+            "total": 0,
+            "available": False,
+        }
+        assert body["tokens_30d"] == {
+            "input": 500,
+            "output": 200,
+            "total": 700,
+            "available": True,
+        }

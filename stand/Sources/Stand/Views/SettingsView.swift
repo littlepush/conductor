@@ -102,23 +102,23 @@ struct SettingsView: View {
     private var formFields: some View {
         Form {
             Section {
-                TextField("监听地址", text: $form.host)
-                TextField("端口", text: $form.port)
+                TextField("Host", text: $form.host)
+                TextField("Port", text: $form.port)
             } header: {
-                sectionHeader("服务")
+                sectionHeader("Service")
             }
             Section {
-                TextField("Basic 用户名", text: $form.authUser)
-                SecureField("Basic 密码", text: $form.authPassword)
+                TextField("Basic Auth Username", text: $form.authUser)
+                SecureField("Basic Auth Password", text: $form.authPassword)
                 SecureField("API Token", text: $form.apiToken)
             } header: {
-                sectionHeader("凭证")
+                sectionHeader("Credentials")
             }
             Section {
-                Toggle("应用启动时自动拉起 podium", isOn: $form.autoStartPodium)
-                Toggle("等待人工输入时发系统通知", isOn: $form.notifyWaitingHuman)
+                Toggle("Start podium when Conductor launches", isOn: $form.autoStartPodium)
+                Toggle("Notify when a turn waits for input", isOn: $form.notifyWaitingHuman)
             } header: {
-                sectionHeader("行为")
+                sectionHeader("Behavior")
             }
         }
         .formStyle(.grouped)
@@ -160,7 +160,7 @@ struct SettingsView: View {
 
     private var buttonRow: some View {
         HStack {
-            Button("还原") {
+            Button("Revert") {
                 form.reload()
                 resultMessage = nil
                 awaitingReassess = false
@@ -168,7 +168,7 @@ struct SettingsView: View {
             }
             .disabled(!form.hasChanges)
             Spacer()
-            Button("应用") {
+            Button("Apply") {
                 apply()
             }
             // 主按钮用 accent 强调色（Palette 令牌）
@@ -191,7 +191,7 @@ struct SettingsView: View {
         do {
             try appState.settingsStore.save(newSettings)
         } catch {
-            resultMessage = "保存失败：\(error.localizedDescription)"
+            resultMessage = "Save failed: \(error.localizedDescription)"
             return
         }
         // 保存成功：基准值对齐到当前表单，「应用」按钮随之失效
@@ -209,7 +209,7 @@ struct SettingsView: View {
             resultMessage = message
             hintIfPortOccupied(settings: newSettings)
         case .reassess:
-            resultMessage = "已保存，正在检测端口…"
+            resultMessage = "Saved — checking port…"
             awaitingReassess = true
             appState.supervisor.reassessAfterSettingsChange()
         case .restartNow(let message):
@@ -217,7 +217,7 @@ struct SettingsView: View {
             awaitingRestart = true
             appState.supervisor.restart()
         case .restartManaged:
-            resultMessage = "已保存，正在确认在途任务…"
+            resultMessage = "Saved — checking active turns…"
             appState.fetchActiveSessionCount(oldSettings: oldSettings) { activeCount in
                 if activeCount > 0 {
                     confirmInterrupt(activeCount: activeCount)
@@ -230,7 +230,7 @@ struct SettingsView: View {
 
     /// 托管运行中：没有（或用户不在意）在途任务时直接按新配置重启
     private func restartManaged() {
-        resultMessage = "已保存，正在按新配置重启…"
+        resultMessage = "Saved — restarting with new settings…"
         awaitingRestart = true
         appState.supervisor.restart()
     }
@@ -238,14 +238,14 @@ struct SettingsView: View {
     /// 有在途任务时先弹中断确认；取消则不重启，配置已保存、下次重启时生效
     private func confirmInterrupt(activeCount: Int) {
         let alert = NSAlert()
-        alert.messageText = "重启 podium"
-        alert.informativeText = "有 \(activeCount) 个在途任务，重启会中断它们，是否继续？"
-        alert.addButton(withTitle: "继续重启")
-        alert.addButton(withTitle: "取消")
+        alert.messageText = "Restart podium"
+        alert.informativeText = "\(activeCount) active turn(s) will be interrupted. Apply anyway?"
+        alert.addButton(withTitle: "Apply")
+        alert.addButton(withTitle: "Cancel")
         if alert.runModal() == .alertFirstButtonReturn {
             restartManaged()
         } else {
-            resultMessage = "已保存 · 已取消重启，配置将在下次重启 podium 时生效"
+            resultMessage = "Saved — restart cancelled; changes take effect on the next restart"
         }
     }
 
@@ -256,7 +256,7 @@ struct SettingsView: View {
         DispatchQueue.global().async {
             guard case .foreign = HealthProber().probe(settings.host, settings.port) else { return }
             DispatchQueue.main.async {
-                self.resultMessage = "已保存 · 注意：端口 \(settings.port) 已被其他进程占用"
+                self.resultMessage = "Saved — note: port \(settings.port) appears to be in use"
             }
         }
     }
@@ -268,13 +268,13 @@ struct SettingsView: View {
         if awaitingReassess {
             switch state {
             case .observing(let version):
-                resultMessage = "已保存 · 检测到外部 podium \(version)，继续只观察"
+                resultMessage = "Saved — detected external podium \(version); continuing to observe"
                 awaitingReassess = false
             case .error(let message):
-                resultMessage = "已保存 · \(message)"
+                resultMessage = "Saved — \(message)"
                 awaitingReassess = false
             case .stopped:
-                resultMessage = "已保存 · 端口空闲，可从菜单 Operator 子菜单启动 podium"
+                resultMessage = "Saved — port is free; start podium from the Operator submenu"
                 awaitingReassess = false
             default:
                 awaitingReassess = false
@@ -283,13 +283,13 @@ struct SettingsView: View {
         if awaitingRestart {
             switch state {
             case .running:
-                resultMessage = "已重启 · 运行中"
+                resultMessage = "Restarted — running"
                 awaitingRestart = false
             case .observing(let version):
-                resultMessage = "已保存 · 检测到外部 podium \(version)，继续只观察"
+                resultMessage = "Saved — detected external podium \(version); continuing to observe"
                 awaitingRestart = false
             case .error(let message):
-                resultMessage = "已保存 · \(message)"
+                resultMessage = "Saved — \(message)"
                 awaitingRestart = false
             case .stopped, .starting:
                 break // 重启过程的中间状态，继续等最终结果

@@ -59,8 +59,12 @@ cd stand && swift test
 - **设置窗口**（菜单「Settings…」）：可视化编辑 stand.json 全部字段（监听地址 / 端口、Basic 与 API Token 凭证、行为开关），行内校验（端口范围、非回环地址必须已配凭证、Basic 用户名与密码成对），「应用」保存后按运行状态分别处理——只改行为开关不重启；托管运行中先查在途任务、有在途任务先弹中断确认；已停止只保存；只观察 / 错误状态对新地址重新判定端口；崩溃退避等待中取消排队立即重启。密码与 token 用安全输入框，不回显明文；
 - **打开 Web 控制台**：按凭证状态构建 URL——无凭证 / 仅 Basic 直接开 `/web/`（Basic 由浏览器原生密码框处理）；配置了 api_token 时拼 `?token=` 放在 `#` 之前（musical 启动引导消费并清除地址栏，见 musical/README「启动时 `?token=` 引导」）；
 - **开机自启**：首次启动自动注册 SMAppService 登录项一次（注册失败只发一条系统通知，不打断启动），之后任何启动不再注册——在「系统设置 → 通用 → 登录项」移除后应用尊重选择、不反复注册；应用内没有任何自启开关。应用需放在稳定位置（建议 `/Applications`），移动 .app 会导致登录项失效，在系统设置里重新添加即可；
-- **单实例**：启动时对 `stand.lock` 加排他文件锁，拿不到说明已有实例在跑——弹提示后退出；锁随进程退出自动释放，不留残留；
+- **单实例**：启动时对 `stand.lock` 加排他文件锁，拿不到说明已有实例在跑——弹提示（"Conductor is already running."）后退出；锁随进程退出自动释放，不留残留；
 - 开发调试可用 `STAND_PODIUM_EXEC` / `STAND_BATON_EXEC` 环境变量覆盖内嵌产物路径。
+
+## 界面文案
+
+stand 的**用户可见文案一律英文**：菜单（M-2）、设置窗口（标题 "Conductor Settings"）、系统通知、在途任务中断确认框、单实例提示、打包事故 fatalError 文案（M-3 清场）。代码注释与仓库文档（含本文件）仍按仓库现行中文规范，不在英文化范围。验证用 grep 断言：`grep -rn "[一-龥]" stand/Sources` 仅命中注释（macOS grep 的多字节区间会把 em-dash / 省略号误判为命中，权威检查用 perl 按 U+4E00–U+9FFF 扫字符串字面量，见 M-3 提交说明）。
 
 ## 当前进度
 
@@ -74,10 +78,12 @@ cd stand && swift test
 - [x] UI-3 设置窗口统一与走查收口：设置窗口与面板共用 Palette（区块标题 caption secondary、「应用」accent tint、校验错误 err 色，§4.5）、swift test 全量复验通过、build-app.sh --app-only 组装通过、make-icons.sh --check 产物与 SVG 再生一致；无录屏权限无法自动化的视觉走查项登记在下方「遗留项」
 - [x] M-1 podium tokens_7d：`/api/stats` 新增 7 天窗口 token 聚合（口径与 tokens_30d 同款），api.md §14 登记，7 天内/外构造数据对比测试
 - [x] M-2 菜单重写：MenuBarExtra 切 `.menu` 系统原生样式，8 项固定结构（头行 / 状态行 / 两行统计 / Open Web Console / Operator 子菜单 / Settings / Quit），英文状态词与统计行（取不到显示「—」），Operator 规则（运行中 Stop+Restart、已停止/错误 Start+禁用 Restart、只观察不出现），开机自启改为首次启动一次性注册（应用内开关与关联状态全部删除），UI-2 的窗口可见通知刷新机制随面板移除，状态行 / Operator / 统计行断言测试 20 例；六种状态菜单走查登记在下方「遗留项」
+- [x] M-3 文案清场与走查：设置窗口（标题 Conductor Settings，字段占位 / 分组 / 按钮 / 行内校验 / 应用结果回显 / 中断确认框）、系统通知（等待人工 / 崩溃重启 / 自启注册失败）、单实例提示、打包事故 fatalError 全部英文化；`grep "[一-龥]" stand/Sources` 断言仅剩注释；设置入口走查断言测试 3 例（窗口标题英文、关窗再点复用同一窗口、重开重新回读 stand.json）；M-1 审阅两条不阻塞建议闭环（test_api_stats.py 补 tokens_30d.available=true 且 tokens_7d.available=false 混合场景、api.md §14.1 末条措辞改为「窗口边界与 turns_7d 一致（7 天），求和口径与 tokens_30d 同款」）；swift test 103 例与 uv run pytest 1127 例全绿
 
 ## 遗留项（最终验收前需人工走查）
 
 - **菜单六状态走查**：代码层已由 `MenuContentTests` 断言（状态行六态文案、Operator 四规则、统计行缩写与「—」），实际渲染需人工点开菜单核对——系统原生下拉（正常宽度、原生高亮、无自定义面板痕迹）、头行 logo 灰化、六种状态的状态行与图标角标、Operator 子菜单显隐与禁用、错误状态 `Error — port 4099 already in use` 类文案；
+- **设置窗口英文化走查（M-3）**：代码层已由 `SettingsWindowTests` 断言（窗口标题 "Conductor Settings"、重开复用同一窗口、重开重新回读 stand.json），`SettingsValidationTests` 断言英文校验文案与保存分流消息；需人工打开核对：菜单点 Settings… → 窗口立即出现并获得焦点、字段占位（Host / Port / Basic Auth Username / Basic Auth Password / API Token）、分组标题（Service / Credentials / Behavior）、按钮（Apply / Revert）、行内校验提示、应用结果回显、在途任务中断确认（"N active turn(s) will be interrupted. Apply anyway?"，Apply / Cancel）、单实例提示（"Conductor is already running."）与两类系统通知文案；
 - **干净环境全功能走查**：本阶段以「临时 HOME + 隔离数据目录」做了等价验证（DMG 结构、全新数据目录首启、托管、清理链，见下）；新用户账户下的真实走查（挂载 DMG → 拖入应用程序 → 右键打开 → 全功能）需人工执行；
 - 设置窗口的视觉确认（UI-3 走查清单，本开发环境无录屏权限、无法截图比对，均已在代码层核对、观感项需人工确认）——已代码核对：设置窗口与菜单共用 Palette（区块标题 caption secondary、「应用」accent tint、校验错误 err 色）；需人工打开核对：设置窗口（P4）窗口布局、行内校验提示、应用结果回显、在途任务中断确认弹窗、明 / 暗两种外观；
 - 开机自启的系统设置移除验证：首启注册已在隔离数据目录实机验证（登录项出现、重启不重复注册、幂等）；「系统设置里移除登录项 → 重启应用不再出现」与「重启机器 → 登录后自动就绪」需人工执行；

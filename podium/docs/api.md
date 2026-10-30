@@ -818,9 +818,9 @@ stand 菜单栏新增的字段，口径与 `tokens_30d` 同款、窗口收窄为
   固定 7 天（`turns_7d` 的 `prev_count` 是再往前一个 7 天窗口）；
   `tokens_30d` / `provider_share_30d` / `outcomes_30d` 固定 30 天；
   `sessions` 为当前时点状态（无窗口）；
-- `tokens_7d` 是既有 7 天窗口的同款口径，最初为 macOS 菜单栏应用
-  （stand）的 Tokens in 7 days 菜单行提供数据；设计稿 S3.5 Storage
-  页本身只用 `tokens_30d`；
+- `tokens_7d`：窗口边界与 `turns_7d` 一致（7 天），求和口径与
+  `tokens_30d` 同款；最初为 macOS 菜单栏应用（stand）的 Tokens in
+  7 days 菜单行提供数据；设计稿 S3.5 Storage 页本身只用 `tokens_30d`；
 
 ### 14.2 口径定义
 

@@ -27,8 +27,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         // 单实例：拿不到锁说明已有实例在运行，提示后退出（§4.10），不碰已有实例的 podium
         guard instanceLock.acquire(at: StandPaths.lockFile) else {
             let alert = NSAlert()
-            alert.messageText = "Conductor 已在运行"
-            alert.informativeText = "菜单栏上已有 Conductor 在运行，本实例将退出。"
+            alert.messageText = "Conductor is already running"
+            alert.informativeText = "Conductor is already running in the menu bar. This instance will quit."
             alert.alertStyle = .informational
             alert.runModal()
             NSApplication.shared.terminate(nil)

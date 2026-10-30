@@ -7,8 +7,10 @@ import SwiftUI
 /// 关窗保留不销毁，重开复用并重新回读 stand.json。
 final class SettingsWindowController {
     private let appState: StandAppState
-    private let form: SettingsFormModel
-    private var window: NSWindow?
+    /// 表单模型：测试经 @testable 读取，核对重开窗口时重新回读了 stand.json
+    let form: SettingsFormModel
+    /// 窗口：懒创建、关窗复用；测试经 @testable 核对标题与复用
+    private(set) var window: NSWindow?
 
     init(appState: StandAppState) {
         self.appState = appState
@@ -22,7 +24,7 @@ final class SettingsWindowController {
                 .environmentObject(appState)
             let hosting = NSHostingController(rootView: content)
             let window = NSWindow(contentViewController: hosting)
-            window.title = "Conductor 设置"
+            window.title = "Conductor Settings"
             window.styleMask = [.titled, .closable, .miniaturizable]
             // 关窗只隐藏不销毁，重开时复用
             window.isReleasedWhenClosed = false

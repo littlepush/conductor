@@ -94,10 +94,10 @@ enum MenuBarMark {
     /// 不能静默画个空白图标让状态不可见
     private static func loadMark() -> NSImage {
         guard let url = Bundle.module.url(forResource: "MenuBarMark", withExtension: "pdf") else {
-            fatalError("MenuBarMark.pdf 没有打进包：请检查 Package.swift 的 resources 声明与 build-app.sh 的 Stand_Stand.bundle 拷贝")
+            fatalError("MenuBarMark.pdf is missing from the bundle: check the resources declaration in Package.swift and the Stand_Stand.bundle copy step in build-app.sh")
         }
         guard let image = NSImage(contentsOf: url) else {
-            fatalError("MenuBarMark.pdf 读不出来：图标资产已损坏，请重跑 stand/scripts/make-icons.sh 重新生成")
+            fatalError("MenuBarMark.pdf cannot be read: the icon asset is corrupt, rerun stand/scripts/make-icons.sh to regenerate it")
         }
         return image
     }
