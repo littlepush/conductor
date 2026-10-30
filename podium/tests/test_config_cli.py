@@ -12,6 +12,7 @@ Run: uv run pytest podium/tests/test_config_cli.py
 
 from __future__ import annotations
 
+import asyncio
 import json
 import logging
 import os
@@ -410,6 +411,85 @@ def test_sigterm_graceful_exit_and_startup_banner(clean_env, tmp_path):
     # the no-credentials warning lands in the log file
     log_content = (home / "logs" / "podium.log").read_text(encoding="utf-8")
     assert "no credentials configured" in log_content
+
+
+@pytest.mark.asyncio
+async def test_sigterm_fast_shutdown_with_client_connections(clean_env, tmp_path):
+    """T5 (the problem-report reproduction): a real podium subprocess holds two /ws/client connections; SIGTERM.
+
+    The process exits within 10 seconds with code 0; the console prints
+    "podium stopping" and "podium stopped"; both clients receive the close frame
+    with code 1001. Every held connection runs a concurrent reader — a real
+    client (browser) always reads; a not-reading aiohttp client can record the
+    shutdown close as 1006 instead of 1001.
+    """
+    home = tmp_path / "podium"
+    port = _free_port()
+    env = dict(os.environ)
+    for name in PODIUM_ENV_VARS:
+        env.pop(name, None)
+    env["HOME"] = str(tmp_path / "home")
+    proc = subprocess.Popen(
+        [
+            sys.executable,
+            "-m",
+            "podium",
+            "serve",
+            "--host",
+            "127.0.0.1",
+            "--port",
+            str(port),
+            "--home",
+            str(home),
+        ],
+        stdout=subprocess.PIPE,
+        stderr=subprocess.STDOUT,
+        text=True,
+        env=env,
+    )
+    try:
+        body = await asyncio.to_thread(_wait_health, port)
+        assert body["status"] == "ok"
+
+        async with aiohttp.ClientSession() as session:
+
+            async def hold_client():
+                """Connect /ws/client and keep reading until the server closes (the real-client behavior)."""
+                ws = await session.ws_connect(f"ws://127.0.0.1:{port}/ws/client")
+                hello = await asyncio.wait_for(ws.receive(), timeout=5)
+                assert json.loads(hello.data)["frame"] == "hello"
+
+                async def read_until_closed():
+                    async for _ in ws:
+                        pass
+
+                return ws, asyncio.create_task(read_until_closed())
+
+            ws1, done1 = await hold_client()
+            ws2, done2 = await hold_client()
+
+            proc.send_signal(signal.SIGTERM)
+            started = time.monotonic()
+            try:
+                output, _ = await asyncio.to_thread(proc.communicate, timeout=10)
+            except subprocess.TimeoutExpired:
+                proc.kill()
+                proc.communicate()
+                raise AssertionError("podium did not exit within 10s of SIGTERM") from None
+            elapsed = time.monotonic() - started
+            assert elapsed < 10, f"podium took {elapsed:.1f}s to exit"
+            assert proc.returncode == 0, f"expected exit code 0, got {proc.returncode}"
+            # both connections observe the active close (1001 Going Away)
+            await asyncio.wait_for(done1, timeout=5)
+            await asyncio.wait_for(done2, timeout=5)
+            assert ws1.close_code == 1001, f"client 1 got {ws1.close_code}"
+            assert ws2.close_code == 1001, f"client 2 got {ws2.close_code}"
+    finally:
+        if proc.poll() is None:
+            proc.kill()
+            proc.communicate()
+    assert "podium stopping" in output
+    assert "podium stopped" in output
 
 
 def test_cli_config_error_exit_code(clean_env, monkeypatch):
