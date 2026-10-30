@@ -31,7 +31,13 @@ from aiohttp import WSMsgType, web
 
 from podium import __version__
 from podium.aggregator import AggregatedMessage, tool_call_row_from_event
-from podium.appkeys import KEY_BUS, KEY_STORE, KEY_TURN_MANAGER, REQUEST_TURN_CTX
+from podium.appkeys import (
+    KEY_BUS,
+    KEY_STORE,
+    KEY_TURN_MANAGER,
+    KEY_WS_BATON_CONNS,
+    REQUEST_TURN_CTX,
+)
 from podium.conductor.human_request import (
     DEFAULT_MAX_HUMAN_REQUESTS,
     HUMAN_REQUEST_STOP_REASON,
@@ -56,14 +62,21 @@ WS_MAX_MSG_SIZE = 16 * 1024 * 1024
 ATTACH_TIMEOUT = 10.0
 # The WS close code of a rejected attach (policy violation)
 REJECT_CLOSE_CODE = 1008
+# The shutdown active-close parameters: code 1001 (Going Away) + a readable reason
+SHUTDOWN_CLOSE_CODE = 1001
+SHUTDOWN_CLOSE_REASON = "server shutting down"
+# 单个连接的关闭调用上限 3 秒：慢客户端不读数据时，TCP 写缓冲可能把 close 帧堵住，不能拖住整轮关停
+SHUTDOWN_CLOSE_TIMEOUT = 3.0
 
 
-@dataclass
+@dataclass(eq=False)
 class BatonConnection:
     """The session state of one baton connection (only one prompt per connection).
 
     Implements the turn_manager.CommandChannel protocol (send_json for
-    downlink command frames).
+    downlink command frames). eq=False keeps the dataclass hashable by
+    identity (the default dataclass __eq__ would make it unhashable), so
+    instances can live in the shutdown connection registry set.
     """
 
     ws: web.WebSocketResponse
@@ -75,7 +88,8 @@ class BatonConnection:
 
 
 def register_routes(app: web.Application) -> None:
-    """Mount the /ws/baton route."""
+    """Mount the /ws/baton route + 建关停登记表（活跃连接集合，含尚未 attach 的等待期连接，close_all 靠它主动断开）。"""
+    app[KEY_WS_BATON_CONNS] = set()
     app.router.add_get("/ws/baton", ws_baton_handler)
 
 
@@ -87,70 +101,106 @@ async def ws_baton_handler(request: web.Request) -> web.WebSocketResponse:
     ws = web.WebSocketResponse(max_msg_size=WS_MAX_MSG_SIZE)
     await ws.prepare(request)
     conn = BatonConnection(ws=ws)
+    # 登记进关停登记表：ws.prepare() 成功后加入（含尚未 attach 的等待期连接），finally 中移除
+    connections: set[BatonConnection] = request.app[KEY_WS_BATON_CONNS]
+    connections.add(conn)
 
-    # ---- the attach first frame (a timeout / non-JSON / validation failure -> disconnect or 1008) ----
     try:
-        first = await asyncio.wait_for(ws.receive(), timeout=ATTACH_TIMEOUT)
-    except TimeoutError:
-        logger.warning("turn %s attach timed out, dropping the connection", ctx.turn_id)
-        return ws
-    if first.type != WSMsgType.TEXT:
-        return ws
-    try:
-        frame = json.loads(first.data)
-    except (json.JSONDecodeError, TypeError):
-        return ws
-    problem = await _validate_attach(store, ctx, frame)
-    if problem is not None:
-        logger.warning("turn %s attach rejected: %s", ctx.turn_id, problem)
-        await ws.close(code=REJECT_CLOSE_CODE, message=problem.encode("utf-8"))
-        return ws
-    instance = str(frame.get("baton_instance"))
-    await store.update_turn(
-        ctx.turn_id,
-        baton_instance=instance,
-        baton_version=frame.get("baton_version"),
-    )
-    if ctx.job_id is not None:
-        await store.update_job(
-            ctx.job_id,
+        # ---- the attach first frame (a timeout / non-JSON / validation failure -> disconnect or 1008) ----
+        try:
+            first = await asyncio.wait_for(ws.receive(), timeout=ATTACH_TIMEOUT)
+        except TimeoutError:
+            logger.warning("turn %s attach timed out, dropping the connection", ctx.turn_id)
+            return ws
+        if first.type != WSMsgType.TEXT:
+            return ws
+        try:
+            frame = json.loads(first.data)
+        except (json.JSONDecodeError, TypeError):
+            return ws
+        problem = await _validate_attach(store, ctx, frame)
+        if problem is not None:
+            logger.warning("turn %s attach rejected: %s", ctx.turn_id, problem)
+            await ws.close(code=REJECT_CLOSE_CODE, message=problem.encode("utf-8"))
+            return ws
+        instance = str(frame.get("baton_instance"))
+        await store.update_turn(
+            ctx.turn_id,
             baton_instance=instance,
             baton_version=frame.get("baton_version"),
         )
+        if ctx.job_id is not None:
+            await store.update_job(
+                ctx.job_id,
+                baton_instance=instance,
+                baton_version=frame.get("baton_version"),
+            )
 
-    await ws.send_str(
-        json.dumps(
-            {
-                "frame": "command",
-                "cmd": "attach_ack",
-                "cmd_id": None,
-                "server_version": __version__,
-                "protocol": PROTOCOL_VERSION,
-            }
+        await ws.send_str(
+            json.dumps(
+                {
+                    "frame": "command",
+                    "cmd": "attach_ack",
+                    "cmd_id": None,
+                    "server_version": __version__,
+                    "protocol": PROTOCOL_VERSION,
+                }
+            )
         )
-    )
-    turn_manager.attach_connection(ctx, conn)
-    # Resend the human answers that have not been delivered after a reconnect (answers submitted while the WS was down must not be lost)
-    await turn_manager.flush_pending_answer(ctx)
+        turn_manager.attach_connection(ctx, conn)
+        # Resend the human answers that have not been delivered after a reconnect (answers submitted while the WS was down must not be lost)
+        await turn_manager.flush_pending_answer(ctx)
 
-    # ---- the event uplink loop (a single connection processes sequentially to keep the event order) ----
-    try:
-        async for msg in ws:
-            if msg.type != WSMsgType.TEXT:
-                if msg.type in (WSMsgType.CLOSE, WSMsgType.CLOSING, WSMsgType.ERROR):
-                    break
-                continue
-            try:
-                message = json.loads(msg.data)
-            except (json.JSONDecodeError, TypeError):
-                logger.warning("received a non-JSON event frame, ignoring it")
-                continue
-            if not isinstance(message, dict) or message.get("frame") != "event":
-                continue
-            await _handle_event(request.app, conn, ctx, message)
+        # ---- the event uplink loop (a single connection processes sequentially to keep the event order) ----
+        try:
+            async for msg in ws:
+                if msg.type != WSMsgType.TEXT:
+                    if msg.type in (WSMsgType.CLOSE, WSMsgType.CLOSING, WSMsgType.ERROR):
+                        break
+                    continue
+                try:
+                    message = json.loads(msg.data)
+                except (json.JSONDecodeError, TypeError):
+                    logger.warning("received a non-JSON event frame, ignoring it")
+                    continue
+                if not isinstance(message, dict) or message.get("frame") != "event":
+                    continue
+                await _handle_event(request.app, conn, ctx, message)
+        finally:
+            turn_manager.detach_connection(ctx, conn)
     finally:
-        turn_manager.detach_connection(ctx, conn)
+        connections.discard(conn)
     return ws
+
+
+async def close_all(app: web.Application) -> None:
+    """关停时主动断开全部 /ws/baton 连接（关闭码 1001 Going Away + 可读原因）。
+
+    遍历前先对集合做快照：close 会让各 handler 的 finally 并发执行集合移除，
+    直接遍历集合会触发"遍历中被修改"的 RuntimeError。每个关闭调用单独限 3 秒
+    （防单个慢客户端的 TCP 写缓冲阻塞整轮关闭），全部并发执行；异常只计数记日志，
+    不向上抛（on_shutdown 要求单步失败不阻塞后续步骤）。
+    """
+    connections: set[BatonConnection] = app[KEY_WS_BATON_CONNS]
+    snapshot = list(connections)
+    if not snapshot:
+        return
+
+    async def _close_one(conn: BatonConnection) -> None:
+        async with asyncio.timeout(SHUTDOWN_CLOSE_TIMEOUT):
+            await conn.ws.close(
+                code=SHUTDOWN_CLOSE_CODE, message=SHUTDOWN_CLOSE_REASON.encode("utf-8")
+            )
+
+    results = await asyncio.gather(*(_close_one(c) for c in snapshot), return_exceptions=True)
+    failures = [r for r in results if isinstance(r, BaseException)]
+    for failure in failures:
+        logger.warning("baton_ws shutdown close of one connection failed: %r", failure)
+    logger.info(
+        "baton_ws shutdown close: %s connection(s) closed, %s failure(s)",
+        len(snapshot) - len(failures),
+        len(failures),
+    )
 
 
 async def _validate_attach(store, ctx: ActiveTurn, frame: dict) -> str | None:

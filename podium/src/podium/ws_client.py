@@ -25,7 +25,7 @@ import logging
 from aiohttp import WSMsgType, web
 
 from podium import __version__
-from podium.appkeys import KEY_BUS
+from podium.appkeys import KEY_BUS, KEY_WS_CLIENTS
 from podium.bus import Bus, Subscriber
 from podium.ids import new_subscription_id
 
@@ -36,10 +36,16 @@ PROTOCOL_VERSION = 1
 WS_MAX_MSG_SIZE = 16 * 1024 * 1024
 # The bounded queue cap per subscription connection (§6.3: 1000 entries)
 SUBSCRIBE_QUEUE_MAX = 1000
+# The shutdown active-close parameters: code 1001 (Going Away) + a readable reason
+SHUTDOWN_CLOSE_CODE = 1001
+SHUTDOWN_CLOSE_REASON = "server shutting down"
+# 单个连接的关闭调用上限 3 秒：慢客户端不读数据时，TCP 写缓冲可能把 close 帧堵住，不能拖住整轮关停
+SHUTDOWN_CLOSE_TIMEOUT = 3.0
 
 
 def register_routes(app: web.Application) -> None:
-    """Mount the /ws/client route."""
+    """Mount the /ws/client route + 建关停登记表（活跃连接集合，close_all 靠它主动断开）。"""
+    app[KEY_WS_CLIENTS] = set()
     app.router.add_get("/ws/client", ws_client_handler)
 
 
@@ -93,6 +99,9 @@ async def ws_client_handler(request: web.Request) -> web.WebSocketResponse:
     ws = web.WebSocketResponse(max_msg_size=WS_MAX_MSG_SIZE)
     await ws.prepare(request)
     connection = ClientConnection(ws)
+    # 登记进关停登记表：ws.prepare() 成功后加入，finally 中移除
+    connections: set[ClientConnection] = request.app[KEY_WS_CLIENTS]
+    connections.add(connection)
     # Start the receive loop first (the pump starts after hello, avoiding racing the first frame)
     hello = json.dumps({"frame": "hello", "version": __version__, "protocol": PROTOCOL_VERSION})
     await ws.send_str(hello)
@@ -121,6 +130,7 @@ async def ws_client_handler(request: web.Request) -> web.WebSocketResponse:
             else:
                 await _send_error(ws, "protocol_error", f"未知帧：{action}")
     finally:
+        connections.discard(connection)
         bus.unsubscribe_all(connection)
         if connection._pump_task is not None:  # noqa: SLF001 - same-module close-out
             connection._pump_task.cancel()
@@ -153,3 +163,33 @@ async def _handle_subscribe(
 
 async def _send_error(ws: web.WebSocketResponse, code: str, message: str) -> None:
     await ws.send_str(json.dumps({"frame": "error", "code": code, "message": message}))
+
+
+async def close_all(app: web.Application) -> None:
+    """关停时主动断开全部 /ws/client 连接（关闭码 1001 Going Away + 可读原因）。
+
+    遍历前先对集合做快照：close 会让各 handler 的 finally 并发执行集合移除，
+    直接遍历集合会触发"遍历中被修改"的 RuntimeError。每个关闭调用单独限 3 秒
+    （防单个慢客户端的 TCP 写缓冲阻塞整轮关闭），全部并发执行；异常只计数记日志，
+    不向上抛（on_shutdown 要求单步失败不阻塞后续步骤）。
+    """
+    connections: set[ClientConnection] = app[KEY_WS_CLIENTS]
+    snapshot = list(connections)
+    if not snapshot:
+        return
+
+    async def _close_one(connection: ClientConnection) -> None:
+        async with asyncio.timeout(SHUTDOWN_CLOSE_TIMEOUT):
+            await connection.ws.close(
+                code=SHUTDOWN_CLOSE_CODE, message=SHUTDOWN_CLOSE_REASON.encode("utf-8")
+            )
+
+    results = await asyncio.gather(*(_close_one(c) for c in snapshot), return_exceptions=True)
+    failures = [r for r in results if isinstance(r, BaseException)]
+    for failure in failures:
+        logger.warning("ws_client shutdown close of one connection failed: %r", failure)
+    logger.info(
+        "ws_client shutdown close: %s connection(s) closed, %s failure(s)",
+        len(snapshot) - len(failures),
+        len(failures),
+    )
