@@ -1,12 +1,15 @@
 import AppKit
 import Foundation
+import StandKit
 
-/// 应用委托：两件事——开机后按配置自动拉起 podium；把「退出」和外部信号收进同一条清理链。
+/// 应用委托：开机后按配置自动拉起 podium；单实例检查；把「退出」和外部信号收进同一条清理链。
 final class AppDelegate: NSObject, NSApplicationDelegate {
 
     /// 应用状态由 StandApp.init 创建完成后注入
     var appState: StandAppState!
     private var signalSources: [DispatchSourceSignal] = []
+    /// 单实例文件锁：拿不到说明已有实例在跑
+    private var instanceLock = SingleInstanceLock()
 
     /// 最近一次收到的信号编号，只作记录；信号的本职处理走统一清理链
     private(set) var lastReceivedSignal: Int32?
@@ -21,6 +24,16 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         guard let appState else { return }
+        // 单实例：拿不到锁说明已有实例在运行，提示后退出（§4.10），不碰已有实例的 podium
+        guard instanceLock.acquire(at: StandPaths.lockFile) else {
+            let alert = NSAlert()
+            alert.messageText = "Conductor 已在运行"
+            alert.informativeText = "菜单栏上已有 Conductor 在运行，本实例将退出。"
+            alert.alertStyle = .informational
+            alert.runModal()
+            NSApplication.shared.terminate(nil)
+            return
+        }
         installSignalHandlers()
         // 首次启动生成默认配置文件（人可读写，之后可手工编辑）
         if !appState.settingsStore.exists {
@@ -44,6 +57,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
         guard let appState else { return .terminateNow }
         signalSources.forEach { $0.cancel() }
+        instanceLock.release()
         let stopped = DispatchSemaphore(value: 0)
         appState.supervisor.stop {
             stopped.signal()

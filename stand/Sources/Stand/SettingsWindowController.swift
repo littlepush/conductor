@@ -1,0 +1,37 @@
+import AppKit
+import SwiftUI
+
+/// 独立设置窗口的控制器（§4.13）。
+/// 不声明 SwiftUI Window 场景：LSUIElement 常驻应用在 macOS 13 / 14 上
+/// Window 场景会随启动自动弹出窗口，改用自管理的 NSWindow——需要时才创建，
+/// 关窗保留不销毁，重开复用并重新回读 stand.json。
+final class SettingsWindowController {
+    private let appState: StandAppState
+    private let form: SettingsFormModel
+    private var window: NSWindow?
+
+    init(appState: StandAppState) {
+        self.appState = appState
+        self.form = SettingsFormModel(store: appState.settingsStore)
+    }
+
+    /// 打开设置窗口：回读 stand.json 当前值，置于前台
+    func show() {
+        if window == nil {
+            let content = SettingsView(form: form)
+                .environmentObject(appState)
+            let hosting = NSHostingController(rootView: content)
+            let window = NSWindow(contentViewController: hosting)
+            window.title = "Conductor 设置"
+            window.styleMask = [.titled, .closable, .miniaturizable]
+            // 关窗只隐藏不销毁，重开时复用
+            window.isReleasedWhenClosed = false
+            window.center()
+            self.window = window
+        }
+        // 每次打开都重新回读 stand.json：手工编辑或其他入口的改动在此生效
+        form.reload()
+        window?.makeKeyAndOrderFront(nil)
+        NSApp.activate(ignoringOtherApps: true)
+    }
+}

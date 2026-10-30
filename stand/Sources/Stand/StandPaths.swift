@@ -26,6 +26,11 @@ enum StandPaths {
         dataDirectory.appendingPathComponent("stand.json")
     }
 
+    /// 单实例锁文件（flock 排他锁，进程退出自动释放）
+    static var lockFile: URL {
+        dataDirectory.appendingPathComponent("stand.lock")
+    }
+
     /// 内嵌的 podium 可执行文件。
     /// 查找顺序：STAND_PODIUM_EXEC 环境变量（开发调试覆盖）→ .app 内嵌产物。
     static func podiumExecutable() -> URL? {

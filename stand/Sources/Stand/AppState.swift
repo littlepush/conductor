@@ -1,6 +1,7 @@
 import AppKit
 import Combine
 import Foundation
+import ServiceManagement
 import StandKit
 
 /// stand 的运行状态。菜单栏图标与面板状态行都从这里取。
@@ -75,6 +76,14 @@ final class StandAppState: ObservableObject {
     let poller: StatusPoller
     let notifier: Notifier
 
+    /// 开机自启开关状态（SMAppService，§4.9）；用户也可能在系统设置里改，面板打开时重新同步
+    @Published private(set) var launchAtLogin = false
+    /// 自启开关的错误说明（注册失败、需要用户在系统设置里批准等）
+    @Published private(set) var launchAtLoginError: String?
+
+    /// 设置窗口控制器：懒创建，避免初始化时互相引用
+    private(set) lazy var settingsWindowController = SettingsWindowController(appState: self)
+
     /// 有任务等待人工输入时菜单栏图标升级；Supervisor 回到运行状态时撤下
     private var waitingHumanActive = false
     private var cancellables = Set<AnyCancellable>()
@@ -140,6 +149,58 @@ final class StandAppState: ObservableObject {
             return true
         default:
             return false
+        }
+    }
+
+    /// 打开设置窗口（面板「设置…」入口）
+    func openSettings() {
+        settingsWindowController.show()
+    }
+
+    /// 打开面板时从 SMAppService 重新读自启状态：用户可能在系统设置里改过
+    func refreshLaunchAtLogin() {
+        switch SMAppService.mainApp.status {
+        case .enabled:
+            launchAtLogin = true
+            launchAtLoginError = nil
+        case .requiresApproval:
+            launchAtLogin = true
+            launchAtLoginError = "请前往 系统设置 → 通用 → 登录项 允许 Conductor 开机启动"
+        case .notRegistered:
+            launchAtLogin = false
+            launchAtLoginError = nil
+        default:
+            launchAtLogin = false
+            launchAtLoginError = "当前环境不支持开机自启"
+        }
+    }
+
+    /// 设置自启开关。失败时回滚展示状态并留下错误说明，不静默（§4.9）。
+    func setLaunchAtLogin(_ enabled: Bool) {
+        do {
+            if enabled {
+                try SMAppService.mainApp.register()
+            } else {
+                try SMAppService.mainApp.unregister()
+            }
+        } catch {
+            launchAtLoginError = "开机自启设置失败：\(error.localizedDescription)"
+        }
+        refreshLaunchAtLogin()
+    }
+
+    /// 查询当前在途会话数（设置窗口应用前的中断确认用，§4.13）。
+    /// 用变更前的配置查：运行中的实例监听的是旧地址。
+    /// 查询失败（podium 没起来等）按 0 处理——宁可少打断，不在确认环节卡住。
+    func fetchActiveSessionCount(oldSettings: StandSettings, completion: @escaping (Int) -> Void) {
+        DispatchQueue.global().async {
+            let host = (oldSettings.host == "0.0.0.0" || oldSettings.host == "::")
+                ? "127.0.0.1" : oldSettings.host
+            let result = PodiumClient().fetchStats(host: host, port: oldSettings.port, settings: oldSettings)
+            let count = (try? result.get())?.sessions.active ?? 0
+            DispatchQueue.main.async {
+                completion(count)
+            }
         }
     }
 

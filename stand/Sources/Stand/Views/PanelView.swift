@@ -18,10 +18,18 @@ struct PanelView: View {
             tasksSection
             Divider()
             actionSection
+            Divider()
+            settingsSection
             quitButton
         }
         .padding(16)
         .frame(width: 320)
+        .onAppear {
+            // 面板打开瞬间立即拉取一次统计与在途任务；
+            // 开机自启状态也重新同步（用户可能在系统设置里改过）
+            appState.poller.refreshNow()
+            appState.refreshLaunchAtLogin()
+        }
     }
 
     /// 状态行：状态图标 + 文字 + 附加说明（版本号、地址、错误原因）
@@ -159,6 +167,26 @@ struct PanelView: View {
                     .frame(maxWidth: .infinity)
                 }
             }
+        }
+    }
+
+    /// 设置与工具：开机自启开关（SMAppService，状态与系统设置互通）与设置窗口入口
+    private var settingsSection: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            Toggle("开机时自动启动", isOn: Binding(
+                get: { appState.launchAtLogin },
+                set: { appState.setLaunchAtLogin($0) }
+            ))
+            if let error = appState.launchAtLoginError {
+                Text(error)
+                    .font(.caption)
+                    .foregroundStyle(.red)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+            Button("设置…") {
+                appState.openSettings()
+            }
+            .frame(maxWidth: .infinity)
         }
     }
 
