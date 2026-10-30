@@ -1,14 +1,26 @@
 #!/bin/bash
-# 组装 Conductor.app：Swift 编译 release → 内嵌 podium / baton 的 PyInstaller 产物 → 临时签名。
-# 输出位置：stand/dist/Conductor.app（dist/ 已被 .gitignore 忽略）。
+# 组装 Conductor.app 并打出 DMG 发布镜像。
+#
+# 流程：Swift 编译 release → 内嵌 podium / baton 的 PyInstaller 产物 → 临时签名
+# → hdiutil 打 DMG（UDZO 压缩，卷内含 Conductor.app 与「应用程序」文件夹替身，
+# 用户拖进应用程序即完成安装）。
 #
 # 用法：
 #   stand/scripts/build-app.sh                              # 内嵌仓库 dist/podium、dist/baton
 #   stand/scripts/build-app.sh --podium-dir <dir> --baton-dir <dir>
+#   stand/scripts/build-app.sh --app-only                   # 只组 .app，不打 DMG（开发调试用）
+#   stand/scripts/build-app.sh --output <dmg路径>           # 指定 DMG 输出位置
+#   stand/scripts/build-app.sh --version <版本号>           # 覆盖版本号（默认读根 pyproject.toml）
+#
+# 产物：
+#   stand/dist/Conductor.app                                # 可直接运行的 .app
+#   stand/dist/Conductor-<版本>-macos-<架构>.dmg            # 发布镜像（--app-only 时不产出）
+#
+# 版本号单一来源：根 pyproject.toml 的 version 字段（与 make-release.sh 的
+# 发布包版本一致时才由后者显式传入 --version）。
 #
 # podium / baton 的 PyInstaller 产物由 installer/make-release.sh 的既有流程构建
 # （见 installer/make-release.sh 头部说明），本脚本只负责把它们拷进 .app。
-# 不产出 DMG（P5 接入）。
 set -euo pipefail
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
@@ -16,11 +28,24 @@ STAND_ROOT="$(cd "${SCRIPT_DIR}/.." && pwd)"
 REPO_ROOT="$(cd "${STAND_ROOT}/.." && pwd)"
 APP_NAME="Conductor"
 BUNDLE_ID="cc.impush.stand"
-VERSION="0.1.0"
 MIN_MACOS="13.0"
+
+# 版本号从根 pyproject.toml 读取（单一来源），--version 可覆盖
+read_toml_version() {
+    sed -n 's/^version *= *"\([^"]*\)".*/\1/p' "$1" | head -n 1
+}
+ROOT_PYPROJECT="${REPO_ROOT}/pyproject.toml"
+VERSION="$(read_toml_version "${ROOT_PYPROJECT}")"
+[ -n "${VERSION}" ] || { echo "错误：${ROOT_PYPROJECT} 里读不到 version" >&2; exit 1; }
 
 PODIUM_DIR=""
 BATON_DIR=""
+DMG_OUTPUT=""
+APP_ONLY="no"
+
+usage() {
+    echo "用法：build-app.sh [--podium-dir <dir>] [--baton-dir <dir>] [--app-only] [--output <dmg路径>] [--version <版本号>]" >&2
+}
 
 while [[ $# -gt 0 ]]; do
     case "$1" in
@@ -28,9 +53,17 @@ while [[ $# -gt 0 ]]; do
             PODIUM_DIR="$2"; shift 2 ;;
         --baton-dir)
             BATON_DIR="$2"; shift 2 ;;
+        --app-only)
+            APP_ONLY="yes"; shift ;;
+        --output)
+            DMG_OUTPUT="$2"; shift 2 ;;
+        --version)
+            VERSION="$2"; shift 2 ;;
+        -h|--help)
+            usage; exit 0 ;;
         *)
             echo "错误：未知参数 $1" >&2
-            echo "用法：build-app.sh [--podium-dir <dir>] [--baton-dir <dir>]" >&2
+            usage
             exit 1 ;;
     esac
 done
@@ -48,8 +81,17 @@ for pair in "podium:${PODIUM_DIR}" "baton:${BATON_DIR}"; do
     fi
 done
 
+# 架构跟随构建机（与 installer/make-release.sh 的命名规则一致）
+ARCH="$(uname -m)"
+case "${ARCH}" in
+    aarch64|arm64)  ARCH="arm64" ;;
+    x86_64|amd64)   ARCH="x86_64" ;;
+esac
+
 DIST_DIR="${STAND_ROOT}/dist"
 APP_DIR="${DIST_DIR}/${APP_NAME}.app"
+DMG_NAME="${APP_NAME}-${VERSION}-macos-${ARCH}.dmg"
+DMG_PATH="${DMG_OUTPUT:-${DIST_DIR}/${DMG_NAME}}"
 
 echo "==> 编译 Swift release"
 swift build --package-path "${STAND_ROOT}" -c release
@@ -106,3 +148,28 @@ echo "==> 临时签名（无 Apple 开发者账号的过渡方案，将来换正
 codesign --force --sign - "${APP_DIR}"
 
 echo "完成：${APP_DIR}"
+
+if [[ "${APP_ONLY}" = "yes" ]]; then
+    exit 0
+fi
+
+# ---- DMG：staging 放 .app + 「应用程序」替身，hdiutil 压成 UDZO ----
+# 临时目录按项目规范放 .opencode/tmp（不存在时先创建，脚本可能被拷贝到别处单独跑）
+TMP_BASE="${REPO_ROOT}/.opencode/tmp"
+mkdir -p "${TMP_BASE}"
+DMG_STAGE="$(mktemp -d "${TMP_BASE}/build-app-dmg.XXXXXX")"
+cleanup() {
+    rm -rf "${DMG_STAGE}"
+}
+trap cleanup EXIT
+
+echo "==> 打 DMG：${DMG_NAME}"
+cp -R "${APP_DIR}" "${DMG_STAGE}/"
+ln -s /Applications "${DMG_STAGE}/Applications"
+
+mkdir -p "$(dirname "${DMG_PATH}")"
+rm -f "${DMG_PATH}"
+hdiutil create -volname "${APP_NAME}" -srcfolder "${DMG_STAGE}" \
+    -ov -format UDZO -fs APFS -o "${DMG_PATH}"
+
+echo "完成：${DMG_PATH}"
