@@ -36,10 +36,10 @@ struct PanelView: View {
         }
     }
 
-    /// 分隔线：leading 与文字对齐（容器内边距 16pt），trailing 通到面板边缘
+    /// 分隔线：系统 Divider。容器的 16pt 内边距已让起点与文字左对齐，
+    /// 终点到内容区右缘；不要再加 leading 内边距，否则会缩进 16pt
     private var sectionDivider: some View {
         Divider()
-            .padding(.leading, 16)
     }
 
     // MARK: - 头部与状态条
@@ -356,20 +356,6 @@ struct PanelView: View {
         formatter.numberStyle = .decimal
         return formatter.string(from: NSNumber(value: value)) ?? "\(value)"
     }
-
-    /// 已运行时长：N 秒 / N 分钟 / N 小时 N 分钟。
-    /// 内部级可见性：任务行（TaskRow）也要用
-    static func elapsedText(_ interval: TimeInterval) -> String {
-        let seconds = Int(interval)
-        if seconds < 60 {
-            return "\(seconds) 秒"
-        }
-        let minutes = seconds / 60
-        if minutes < 60 {
-            return "\(minutes) 分钟"
-        }
-        return "\(minutes / 60) 小时 \(minutes % 60) 分钟"
-    }
 }
 
 /// 在途任务行：provider 胶囊 + 会话名 + 状态与时长，悬停高亮
@@ -402,7 +388,7 @@ private struct TaskRow: View {
                     if task.waitingHuman {
                         Image(systemName: "pause.fill")
                     }
-                    Text("\(task.status) \(PanelView.elapsedText(task.elapsed(now: now)))")
+                    Text("\(task.status) \(Self.elapsedText(task.elapsed(now: now)))")
                         .monospacedDigit()
                 }
                 .font(.caption)
@@ -428,17 +414,40 @@ private struct TaskRow: View {
     private var hoverBackground: Color {
         hovered ? Color.primary.opacity(0.05) : Color.clear
     }
+
+    /// 已运行时长：N 秒 / N 分钟 / N 小时 N 分钟
+    private static func elapsedText(_ interval: TimeInterval) -> String {
+        let seconds = Int(interval)
+        if seconds < 60 {
+            return "\(seconds) 秒"
+        }
+        let minutes = seconds / 60
+        if minutes < 60 {
+            return "\(minutes) 分钟"
+        }
+        return "\(minutes / 60) 小时 \(minutes % 60) 分钟"
+    }
 }
 
 #Preview {
+    // 预览的中间路径放仓库的 .opencode/tmp（规范要求的临时文件位置）：
+    // 按本文件在源码树里的位置向上推到仓库根，预览只在开发环境跑，源树必然存在
+    let repoRoot = URL(fileURLWithPath: #filePath)
+        .deletingLastPathComponent() // Views
+        .deletingLastPathComponent() // Stand
+        .deletingLastPathComponent() // Sources
+        .deletingLastPathComponent() // stand
+        .deletingLastPathComponent() // 仓库根
+    let previewDir = repoRoot.appendingPathComponent(".opencode/tmp/stand-preview")
+
     PanelView()
         .environmentObject(StandAppState(
-            settingsStore: SettingsStore(fileURL: URL(fileURLWithPath: "/tmp/stand-preview/stand.json")),
+            settingsStore: SettingsStore(fileURL: previewDir.appendingPathComponent("stand.json")),
             supervisor: Supervisor(
                 settingsProvider: { .default },
                 podiumExecutable: nil,
                 batonExecutable: nil,
-                dataDirectory: URL(fileURLWithPath: "/tmp/stand-preview")
+                dataDirectory: previewDir
             ),
             poller: StatusPoller(settingsProvider: { .default }),
             notifier: Notifier()
