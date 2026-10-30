@@ -25,7 +25,8 @@ musical/
 │   ├── index.html                # Vite 入口（图标显式指向 /web/favicon.ico 与 /web/favicon-180.png）
 │   ├── public/                   # 原样拷贝的静态文件（favicon.ico、favicon-180.png）
 │   ├── scripts/
-│   │   └── postbuild.mjs         # vite 清空输出目录后恢复 __init__.py
+│   │   ├── postbuild.mjs         # vite 清空输出目录后恢复 __init__.py
+│   │   └── generate-favicon.mjs  # 生成 favicon.ico（16/32/48 三档）与 favicon-180.png（npm run favicon）
 │   ├── visual/                   # 像素对比工程（仅开发期，不进产物）
 │   │   ├── manifest.mjs          # 对比目标清单（名字 → 路由 / 基准图 / 通过线）
 │   │   ├── run.mjs               # playwright 驱动 + pixelmatch 判定（visual / visual:self）
@@ -80,7 +81,7 @@ musical/
 │   ├── favicon-180.png           # vite public 拷贝（苹果收藏 / 现代浏览器）
 │   └── assets/                   # vite 输出（带哈希的 js / css / woff2 字体）
 └── tests/
-    └── test_web_assets.py        # 布局校验：输出目录必须含 index.html、__init__.py、assets/
+    └── test_web_assets.py        # 布局校验：输出目录必须含 index.html、__init__.py、assets/，favicon.ico 含 16/32/48 三档
 ```
 
 两个目录的分工：

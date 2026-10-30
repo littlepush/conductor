@@ -64,12 +64,12 @@
 
 浏览器标签页、书签、收藏用的图标，图形取 Logo Mark（指挥家），与页面内 Logo 保持一致：
 
-- 图形：Logo Mark（指挥家）原生盒子整体作为图标，不缩放（S0 设计原则：组件按目标尺寸原生渲染，禁止拉伸）。
+- 图形：取 Logo Mark 组件的原生盒子，整体等比缩放到目标画布（宽和高按同一比例缩，不单独拉伸某个方向；盒内图形的相对位置不变）。
 - 颜色：图形取 `accent`，背景取 `bg-base`，随皮肤（terminal / phantom / paper）变化。
-- 落盘文件是静态的，只能选一套皮肤：用默认皮肤 terminal（图形 `#4AFF8A`，背景 `#0A0E0A`）。换肤只影响页面内 Logo，不影响 favicon。
-- 形状：圆角方块，圆角半径取边长的 22.5%；标签页用版本圆角外透明，`apple-touch-icon`（180 × 180）用满幅不透明方块（系统自己裁圆角）。
+- 文件是静态的，只能选一套皮肤：用默认皮肤 terminal（图形 `#4AFF8A`，背景 `#0A0E0A`）。换肤只影响页面内 Logo，不影响 favicon。
+- 形状：圆角方块，圆角半径取 `radius-icon`（边长的 22.5%，见 design-tokens.md 圆角一节）；标签页用版本圆角外透明，`apple-touch-icon`（180 × 180）用满幅不透明方块（系统自己裁圆角）。
 - 尺寸：`favicon.ico` 内含 16 / 32 / 48 三档 PNG；16px 小档用 Logo Mark 17（小尺寸原生档）渲染，32 / 48 用 Logo Mark 40；`favicon-180.png` 给现代浏览器和苹果收藏用。
-- 源文件：`musical/frontend/public/`，由 LogoMark40 组件按上述规范渲染生成，生成脚本与中间产物不入库。
+- 生成与再生成：生成脚本 `musical/frontend/scripts/generate-favicon.mjs`（已入库），在 `musical/frontend/` 下执行 `npm run favicon` 即可按上述规范重新生成。脚本用无头浏览器渲染组件出图，并自检每一档的图形包围盒与组件原生位置等比一致（任一边偏差超过 1.5px 就报错退出）；中间产物不写入版本库。
 
 ## 编辑器组件
 

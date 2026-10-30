@@ -14,7 +14,8 @@
     "test": "vitest run",
     "visual": "node visual/run.mjs --mode=designs",
     "visual:self": "node visual/run.mjs --mode=self",
-    "visual:layout": "node visual/layout-check.mjs"
+    "visual:layout": "node visual/layout-check.mjs",
+    "favicon": "node scripts/generate-favicon.mjs"
   },
   "dependencies": {
     "@fontsource/inter": "^5.3.0",

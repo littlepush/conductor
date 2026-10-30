@@ -40,3 +40,28 @@ def test_assets_dir_has_bundled_assets() -> None:
     assert assets.is_dir(), f"assets/ 目录缺失：{assets}"
     bundled = [p for p in assets.iterdir() if p.is_file()]
     assert bundled, f"assets/ 目录为空：{assets}"
+
+
+def test_favicon_ico_has_three_sizes() -> None:
+    """favicon.ico 必须包含 16 / 32 / 48 三档。
+
+    ICO 文件开头 6 字节是目录头（保留 2 字节 + 类型 2 字节 + 条目数 2 字节），
+    随后每条目录项 16 字节，第 0、1 字节分别是宽和高（0 表示 256）。
+    三档齐全，浏览器才能在不同显示场景选到合适尺寸；这是现有测试和
+    视觉基线都没覆盖到的环节（重新生成图标的脚本自检只验证图形位置，
+    不验证 ICO 结构）。
+    """
+    ico = ASSETS_DIR / "favicon.ico"
+    assert ico.is_file(), f"favicon.ico 缺失：{ico}"
+    raw = ico.read_bytes()
+    assert len(raw) >= 6, "favicon.ico 太小，不是合法 ICO"
+    count = int.from_bytes(raw[4:6], "little")
+    assert count >= 3, f"favicon.ico 条目数不足 3：{count}"
+    sizes = set()
+    for i in range(count):
+        entry = raw[6 + i * 16 : 6 + (i + 1) * 16]
+        assert len(entry) == 16, "favicon.ico 目录项被截断"
+        sizes.add((entry[0] or 256, entry[1] or 256))
+    assert {(16, 16), (32, 32), (48, 48)} <= sizes, (
+        f"favicon.ico 缺少 16/32/48 档，实际条目：{sorted(sizes)}"
+    )

@@ -88,6 +88,7 @@
 | `radius-card` | 16 |
 | `radius-ctl` | 10 |
 | `radius-pill` | 99（胶囊，全圆角） |
+| `radius-icon` | 边长的 22.5%（仅 favicon 这类静态图标按边长百分比取圆角，页面内控件不用） |
 
 控件规范里的圆角档位：
 
