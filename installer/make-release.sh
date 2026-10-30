@@ -257,7 +257,8 @@ chmod +x "${PKG_DIR}/podium/${PODIUM_EXE_NAME}" "${PKG_DIR}/baton/${BATON_EXE_NA
 cp -R "${MUSICAL_WEB_SRC}/." "${PKG_DIR}/web/"
 printf '%s\n' "$MUSICAL_VERSION" > "${PKG_DIR}/web/.musical-version"
 
-# 3) Install scripts: shell scripts for macOS / Linux, PowerShell for Windows
+# 3) Install scripts: shell scripts for Linux, PowerShell for Windows
+#    (the macOS branch exited above with the DMG)
 if [ "$PLATFORM" = "windows" ]; then
     cp "${REPO_ROOT}/installer/install.ps1" "${REPO_ROOT}/installer/uninstall.ps1" \
         "${REPO_ROOT}/installer/podium-start.ps1" "${PKG_DIR}/"

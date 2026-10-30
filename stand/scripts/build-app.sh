@@ -10,14 +10,14 @@
 #   stand/scripts/build-app.sh --podium-dir <dir> --baton-dir <dir>
 #   stand/scripts/build-app.sh --app-only                   # 只组 .app，不打 DMG（开发调试用）
 #   stand/scripts/build-app.sh --output <dmg路径>           # 指定 DMG 输出位置
-#   stand/scripts/build-app.sh --version <版本号>           # 覆盖版本号（默认读根 pyproject.toml）
+#   stand/scripts/build-app.sh --version <版本号>           # 覆盖版本号（默认读 podium/pyproject.toml）
 #
 # 产物：
 #   stand/dist/Conductor.app                                # 可直接运行的 .app
 #   stand/dist/Conductor-<版本>-macos-<架构>.dmg            # 发布镜像（--app-only 时不产出）
 #
-# 版本号单一来源：根 pyproject.toml 的 version 字段（与 make-release.sh 的
-# 发布包版本一致时才由后者显式传入 --version）。
+# 版本号单一来源：podium/pyproject.toml 的 version 字段——与 make-release.sh
+# 的发布包版本同源（根 pyproject.toml 只是 workspace 元数据，podium 才是发布版本源）。
 #
 # podium / baton 的 PyInstaller 产物由 installer/make-release.sh 的既有流程构建
 # （见 installer/make-release.sh 头部说明），本脚本只负责把它们拷进 .app。
@@ -30,13 +30,13 @@ APP_NAME="Conductor"
 BUNDLE_ID="cc.impush.stand"
 MIN_MACOS="13.0"
 
-# 版本号从根 pyproject.toml 读取（单一来源），--version 可覆盖
+# 版本号从 podium/pyproject.toml 读取（与 make-release.sh 同源），--version 可覆盖
 read_toml_version() {
     sed -n 's/^version *= *"\([^"]*\)".*/\1/p' "$1" | head -n 1
 }
-ROOT_PYPROJECT="${REPO_ROOT}/pyproject.toml"
-VERSION="$(read_toml_version "${ROOT_PYPROJECT}")"
-[ -n "${VERSION}" ] || { echo "错误：${ROOT_PYPROJECT} 里读不到 version" >&2; exit 1; }
+PODIUM_PYPROJECT="${REPO_ROOT}/podium/pyproject.toml"
+VERSION="$(read_toml_version "${PODIUM_PYPROJECT}")"
+[ -n "${VERSION}" ] || { echo "错误：${PODIUM_PYPROJECT} 里读不到 version" >&2; exit 1; }
 
 PODIUM_DIR=""
 BATON_DIR=""

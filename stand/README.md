@@ -31,7 +31,7 @@ stand/scripts/build-app.sh                              # 内嵌仓库 dist/podi
 stand/scripts/build-app.sh --app-only                   # 只组 .app，不打 DMG（开发调试用）
 stand/scripts/build-app.sh --podium-dir <dir> --baton-dir <dir>
 stand/scripts/build-app.sh --output <dmg路径>           # 指定 DMG 输出位置
-stand/scripts/build-app.sh --version <版本号>           # 覆盖版本号（默认读仓库根 pyproject.toml，单一来源）
+stand/scripts/build-app.sh --version <版本号>           # 覆盖版本号（默认读 podium/pyproject.toml，与 make-release.sh 同源）
 ```
 
 产出：
