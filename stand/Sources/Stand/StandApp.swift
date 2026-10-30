@@ -1,0 +1,20 @@
+import SwiftUI
+
+/// stand 程序入口。
+///
+/// MenuBarExtra 挂在菜单栏图标上，window 样式表示点开图标弹出的是 SwiftUI 面板（而不是传统下拉菜单）。
+/// Info.plist 里的 LSUIElement=true 让应用没有 Dock 图标、常驻菜单栏。
+@main
+struct StandApp: App {
+    @StateObject private var appState = StandAppState()
+
+    var body: some Scene {
+        MenuBarExtra {
+            PanelView()
+                .environmentObject(appState)
+        } label: {
+            Image(systemName: appState.status.iconName)
+        }
+        .menuBarExtraStyle(.window)
+    }
+}
