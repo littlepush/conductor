@@ -1,7 +1,7 @@
 # install.ps1 - user-level installer for podium / baton (Windows).
 #
 # Usage (run inside the extracted release package, which must contain
-# podium.exe / baton.exe / web/ and this script):
+# podium.exe / baton.exe / musical\ and this script):
 #     .\install.ps1                                              # fresh install (warns if no credentials)
 #     .\install.ps1 -AuthUser alice -AuthPassword *** -ApiToken tok123
 #     .\install.ps1 -HomeDir "$env:USERPROFILE\.conductor\podium" -Port 4099
@@ -101,7 +101,7 @@ $batonSrc = Join-Path $ScriptDir 'baton.exe'
 if (-not (Test-Path $batonSrc)) { $batonSrc = Join-Path $ScriptDir 'baton' }
 if (-not (Test-Path $podiumSrc)) { throw "podium binary not found in this package (run inside the extracted release package)" }
 if (-not (Test-Path $batonSrc)) { throw "baton binary not found in this package (run inside the extracted release package)" }
-if (-not (Test-Path (Join-Path $ScriptDir 'web\index.html'))) { throw "web\index.html not found in this package; package is incomplete" }
+if (-not (Test-Path (Join-Path $ScriptDir 'musical\index.html'))) { throw "musical\index.html not found in this package; package is incomplete" }
 
 $oldVersion = ''
 if (Test-Health) {
@@ -175,21 +175,21 @@ New-Item -ItemType Directory -Force -Path (Join-Path $HomeDir 'uploads') | Out-N
 New-Item -ItemType Directory -Force -Path (Join-Path $HomeDir 'share') | Out-Null
 
 # ---------------------------------------------------------------------------
-# Step 4: copy web assets to share\web (wipe and recreate = full refresh)
-# and write the version marker
+# Step 4: copy the musical product to share\web (wipe and recreate = full
+# refresh) and write the version marker
 # ---------------------------------------------------------------------------
 
 Write-Step "4/8 Copy web assets to $(Join-Path $HomeDir 'share\web')"
 $webTarget = Join-Path $HomeDir 'share\web'
 if (Test-Path $webTarget) { Remove-Item -Recurse -Force $webTarget }
-Copy-Item -Recurse (Join-Path $ScriptDir 'web') $webTarget
+Copy-Item -Recurse (Join-Path $ScriptDir 'musical') $webTarget
 
 $podiumNewVersion = 'unknown'
 try {
     $podiumNewVersion = (& (Join-Path $BinDir 'podium.exe') --version 2>$null | Select-Object -Last 1) -replace '^podium\s+', ''
 } catch { }
 $musicalVersion = 'unknown'
-$mvFile = Join-Path $ScriptDir 'web\.musical-version'
+$mvFile = Join-Path $ScriptDir 'musical\.musical-version'
 if (Test-Path $mvFile) { $musicalVersion = (Get-Content $mvFile -TotalCount 1) }
 Set-Content -Path (Join-Path $webTarget '.podium-web-version') -Value @(
     "podium $podiumNewVersion", "musical $musicalVersion")

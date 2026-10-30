@@ -61,7 +61,8 @@ podium 即生效）、崩溃自动重启、退出即优雅关停，不再需要 
 
 从项目的发布页面（Releases）下载对应平台的发布包
 （`conductor-<版本>-<平台>-<架构>.tar.gz`，Windows 为 `.zip`），解压后执行
-安装脚本：
+安装脚本。发布包内是三个独立产物：`podium/`（服务端）、`baton/`
+（agent 封装）、`musical/`（Web 界面），安装脚本把它们装到各自位置：
 
 ```bash
 # Linux
@@ -72,9 +73,10 @@ cd conductor-<版本>-<平台>-<架构>
 
 Windows 解压 zip 后，在 PowerShell 里执行 `.\install.ps1`。
 
-安装脚本会自动完成：把 podium 与 baton 部署到 `~/.local/bin`、初始化数据
-目录（默认 `~/.conductor/podium`）、把 Web 界面文件复制到数据目录的
-`share/web`、注册并启动用户级系统服务（全程不需要管理员权限）。装完打开
+安装脚本会自动完成：把 podium 与 baton 部署到 `~/.local/bin`、把发布包内
+独立的 musical 目录（Web 界面产物）复制到数据目录的 `share/web`、初始化数据
+目录（默认 `~/.conductor/podium`）、注册并启动用户级系统服务（全程不需要
+管理员权限）。装完打开
 http://127.0.0.1:4099/web/ 即可使用。鉴权账号、端口等安装参数与平台服务
 细节见 [installer/README.md](installer/README.md)。
 
@@ -90,8 +92,10 @@ ln -s ~/.local/lib/conductor/baton/baton ~/.local/bin/baton
 ```
 
 手动放置时不初始化数据目录、不配置系统服务：开机自启与崩溃自动重启只有
-安装脚本配置的服务才有。Web 界面文件放到 `<数据目录>/share/web` 也能被
-podium 自动发现，见 [podium/docs/api.md](podium/docs/api.md) §12。
+安装脚本配置的服务才有。podium 的 PyInstaller 二进制不内嵌 Web 界面：
+把发布包的 `musical/` 目录（或任意 musical 构建产物）放到
+`<数据目录>/share/web` 即能被自动发现，见
+[podium/docs/api.md](podium/docs/api.md) §12。
 
 ### 从源码构建
 

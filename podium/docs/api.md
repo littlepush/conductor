@@ -2,7 +2,7 @@
 
 | 项目 | 内容 |
 | --- | --- |
-| 文档状态 | 定稿（**podium API 的唯一权威源**，自 S6 起接替设计文档 §8）；2026-10-17 更新：发布参数新增 `thought_level`（W5）；2026-10-26 更新：会话内任务排队队列（queued tasks，§4.2h）——**破坏性变更：忙时 POST turns 由 409 改为 202 入队**；2026-10-26 更新：新增会话重命名 `PATCH /api/sessions/{sid}`（§4.3），并约定 `sessions.updated_at` 口径（最近任务活动时间，重命名不刷新）；2026-10-26 更新：会话列表项新增 `active_turn`（在途 turn 快照，§4.3，G2）；2026-10-27 更新：新增服务器终端通道 `WS /ws/terminal`（§16，G9）；2026-10-29 更新：会话对象（列表与详情同口径）新增 `last_turn_status`（该会话最新 turn 的状态，§4.3，Issue #12） |
+| 文档状态 | 定稿（**podium API 的唯一权威源**，自 S6 起接替设计文档 §8）；2026-10-17 更新：发布参数新增 `thought_level`（W5）；2026-10-26 更新：会话内任务排队队列（queued tasks，§4.2h）——**破坏性变更：忙时 POST turns 由 409 改为 202 入队**；2026-10-26 更新：新增会话重命名 `PATCH /api/sessions/{sid}`（§4.3），并约定 `sessions.updated_at` 口径（最近任务活动时间，重命名不刷新）；2026-10-26 更新：会话列表项新增 `active_turn`（在途 turn 快照，§4.3，G2）；2026-10-27 更新：新增服务器终端通道 `WS /ws/terminal`（§16，G9）；2026-10-29 更新：会话对象（列表与详情同口径）新增 `last_turn_status`（该会话最新 turn 的状态，§4.3，Issue #12）；2026-10-31 更新：§12 同步 musical 独立成包——podium.spec 内嵌机制移除，sys.path 探测只剩开发工作区与 wheel 安装两种形态 |
 | 基地址 | `http://<host>:<port>`，默认 `0.0.0.0:4099` |
 | 时间 | 全部 ISO 8601 UTC 毫秒（`2026-10-16T08:30:12.345Z`） |
 
@@ -646,11 +646,11 @@ podium 把产物目录挂载到 `/web/` 路径前缀下：浏览器打开
 webroot 推导顺序：
 
 1. 显式配置（`--webroot` / `PODIUM_WEBROOT`）优先；
-2. 否则用 `$PODIUM_HOME/share/web`（目录存在时）；
+2. 否则用 `$PODIUM_HOME/share/web`（目录存在时；发布包安装由安装脚本
+   把包内 `musical/` 目录复制到这里）；
 3. 否则扫描 `sys.path` 探测已安装的 musical：返回第一个含 `index.html`
    的 `<入口>/conductor/musical` 目录——可编辑安装命中 `musical/src`，
-   wheel 安装命中 `site-packages`，PyInstaller 二进制命中 `_MEIPASS`，
-   四种运行形态同一条查找逻辑；
+   wheel 安装命中 `site-packages`，两种运行形态同一条查找逻辑；
 4. 都不存在则不挂载：启动日志打一条说明，其余功能不受影响
    （对未配置 webroot 的既有部署零影响）。
 
@@ -686,11 +686,13 @@ webroot 推导顺序：
 
 ### 12.3 PyInstaller 打包
 
-`podium.spec` 构建时把 `PODIUM_WEBROOT` 指向
-`musical/src/conductor/musical`（musical 的构建产物目录），datas 目标
-名为 `conductor/musical`——二进制运行时 `_MEIPASS` 本身在 `sys.path`
-上，被推导顺序第 3 步的 musical 探测统一命中，二进制与安装态走同一条
-查找逻辑。
+podium 的 PyInstaller 二进制**不内嵌 musical**：musical 是与 podium
+各自独立发布、独立安装的产物（macOS 进 Conductor.app 的 Resources，
+Linux / Windows 随发布包的 `musical/` 目录由安装脚本装进
+`$PODIUM_HOME/share/web`）。推导顺序第 3 步的 sys.path 探测只覆盖
+开发工作区（`musical/src`）与 wheel 安装（`site-packages`）两种形态；
+直接运行裸 podium 二进制且未安装 musical 时按第 2 / 4 步处理（命中
+`share/web` 或不挂载）。
 
 ### 12.4 开发跨域（cors_origin）
 

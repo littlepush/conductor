@@ -2,7 +2,7 @@
 # install.sh - user-level installer for podium / baton (Linux).
 #
 # Usage (run inside the extracted release package, which must contain the
-# podium/ and baton/ app directories, web/ and this script):
+# podium/ and baton/ app directories, musical/ and this script):
 #     ./install.sh                          # fresh install (warns if no credentials)
 #     ./install.sh --auth-user alice --auth-password *** --api-token tok123
 #     ./install.sh --home ~/.conductor/podium --port 4099
@@ -192,12 +192,13 @@ case "$HOME_DIR" in
     *) HOME_DIR="${PWD}/${HOME_DIR}" ;;
 esac
 
-# Package integrity: the onedir app directories podium/ and baton/ plus web/ are required
+# Package integrity: the onedir app directories podium/ and baton/ plus
+# musical/ (the standalone Web UI product) are required
 [ -d "${SCRIPT_DIR}/podium" ] || die "podium app directory not found in this package (run inside the extracted release package)"
 [ -x "${SCRIPT_DIR}/podium/podium" ] || die "${SCRIPT_DIR}/podium/podium not found or not executable; package is incomplete"
 [ -d "${SCRIPT_DIR}/baton" ] || die "baton app directory not found in this package (run inside the extracted release package)"
 [ -x "${SCRIPT_DIR}/baton/baton" ] || die "${SCRIPT_DIR}/baton/baton not found or not executable; package is incomplete"
-[ -f "${SCRIPT_DIR}/web/index.html" ] || die "web/index.html not found in this package; package is incomplete"
+[ -f "${SCRIPT_DIR}/musical/index.html" ] || die "musical/index.html not found in this package; package is incomplete"
 
 # Port ownership: when /api/health answers, distinguish "our own old instance"
 # from "someone else is on the port"
@@ -291,20 +292,20 @@ step "3/8 Initialize data directory ${HOME_DIR}"
 mkdir -p "${HOME_DIR}/logs" "${HOME_DIR}/uploads" "${HOME_DIR}/share"
 
 # ---------------------------------------------------------------------------
-# Step 4: copy web assets to share/web (wipe and recreate = full refresh)
-# and write the version marker
+# Step 4: copy the musical product to share/web (wipe and recreate = full
+# refresh) and write the version marker
 # ---------------------------------------------------------------------------
 
 step "4/8 Copy web assets to ${HOME_DIR}/share/web"
 rm -rf "${HOME_DIR}/share/web"
 mkdir -p "${HOME_DIR}/share/web"
-cp -R "${SCRIPT_DIR}/web/." "${HOME_DIR}/share/web/"
+cp -R "${SCRIPT_DIR}/musical/." "${HOME_DIR}/share/web/"
 
 PODIUM_NEW_VERSION=$("${BIN_DIR}/podium" --version 2>/dev/null | awk '{print $NF}')
 PODIUM_NEW_VERSION=${PODIUM_NEW_VERSION:-unknown}
 MUSICAL_VERSION=unknown
-if [ -f "${SCRIPT_DIR}/web/.musical-version" ]; then
-    MUSICAL_VERSION=$(head -n 1 "${SCRIPT_DIR}/web/.musical-version")
+if [ -f "${SCRIPT_DIR}/musical/.musical-version" ]; then
+    MUSICAL_VERSION=$(head -n 1 "${SCRIPT_DIR}/musical/.musical-version")
 fi
 {
     echo "podium ${PODIUM_NEW_VERSION}"

@@ -10,9 +10,9 @@
 
 ```
 conductor-<版本>-<平台>-<架构>/
-├── podium/             # PyInstaller onedir 应用目录（可执行文件在 podium/podium；Windows 为 podium/podium.exe）
+├── podium/             # PyInstaller onedir 应用目录（可执行文件在 podium/podium；Windows 为 podium/podium.exe；不内嵌 musical）
 ├── baton/              # onedir 应用目录（可执行文件在 baton/baton）
-├── web/                # 前端静态资源（musical 构建产物，含 .musical-version 版本文件）
+├── musical/            # musical 独立产物目录（Web 界面构建产物，含 .musical-version 版本文件）
 ├── install.sh / uninstall.sh    # Linux（macOS 请使用 DMG，见上方说明）
 ├── install.ps1 / uninstall.ps1 / podium-start.ps1   # Windows
 └── README.txt          # 发布包自带的上手说明（三步：解压 → 安装 → 打开界面）
@@ -48,14 +48,13 @@ installer/make-release.sh --platform windows    # 交叉组装 Windows 的 zip
   DMG 架构恒等于构建机架构；构建机需要 uv、Node ≥ 20.19 与 Xcode 命令行工具，
   不需要任何预构建产物）；
 - 输入（Linux / Windows；macOS 全链构建不需要）：`dist/podium/`、`dist/baton/`（本机平台的 onedir 应用目录，缺失时报错并提示
-  pyinstaller 命令；podium 打包时设 `PODIUM_WEBROOT=musical/src/conductor/musical`
-  才会内置 web 资产）、`musical/src/conductor/musical/`（web 构建产物，
+  pyinstaller 命令）、`musical/src/conductor/musical/`（musical 构建产物，
   缺失时报错）、本目录的安装脚本；
-- `--platform windows` 走交叉组装：脚本与 web 资产在本机打包成 zip，
+- `--platform windows` 走交叉组装：脚本与 musical 目录在本机打包成 zip，
   Windows 二进制需要在 Windows 机器上构建后放进 `dist/windows/`
   （可用环境变量 `WINDOWS_DIST_DIR` 改目录）；
 - 版本号取自 `podium/pyproject.toml`（发布包版本）与 `musical/pyproject.toml`
-  （写入 `web/.musical-version`），可用 `--version` 覆盖；
+  （写入 `musical/.musical-version`），可用 `--version` 覆盖；
 - 输出：`dist/Conductor-<版本>-macos-<架构>.dmg`（macOS）、
   `dist/conductor-<版本>-linux-<架构>.tar.gz`（Linux）或
   `.zip`（Windows）。
@@ -160,8 +159,9 @@ Linux 的 systemd 用户会话默认已含 `~/.local/bin`，一般不需要 `--a
 
 ## share/web 职责边界
 
-- `<home>/share/web` 由 podium 管理：安装时从发布包复制、升级时覆盖刷新，
-  里面放 `.podium-web-version` 版本标记。用户手工改这里的文件，升级时会被覆盖；
+- `<home>/share/web` 由 podium 管理：安装时从发布包的 `musical/` 目录复制、
+  升级时覆盖刷新，里面放 `.podium-web-version` 版本标记。用户手工改这里的文件，
+  升级时会被覆盖；
 - 要自定义界面，不要把文件放进 `share/web`，而是用 `--webroot` 指向自己的目录
   （本地开发 `uv run podium serve` 走自动探测，也不受影响）；
 - 服务配置显式传 `--webroot <home>/share/web`；即使服务配置丢了该参数，

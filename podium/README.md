@@ -56,6 +56,12 @@ podium v0.1.0 started
 | `--webroot` | `PODIUM_WEBROOT` | 自动推导 | Web 界面静态资源目录（缺省 `$PODIUM_HOME/share/web`，再扫描 sys.path 探测 musical 的 `conductor/musical` 产物目录；都不存在则不挂载） |
 | `--cors-origin` | `PODIUM_CORS_ORIGIN` | 关闭 | 开发跨域允许的来源（如 `http://localhost:5173`，只作用于 `/api/*`） |
 
+> musical 与 podium 是两个独立发布、独立安装的产物：podium 的 PyInstaller
+> 二进制不内嵌 musical（`podium.spec` 无内嵌逻辑）。裸二进制直接
+> `podium serve` 时，Web 界面来自 `$PODIUM_HOME/share/web`（发布包安装
+> 由安装脚本把包内 `musical/` 复制到这里）或 musical 的 wheel / 开发
+> 工作区安装；两者都没有时服务照常运行，只是不挂载界面。
+
 终端通道（`/ws/terminal`）没有专属开关，默认开启——鉴权跟随上表凭证
 配置，未配置凭证时详见下方「鉴权」一节的显著警告。
 

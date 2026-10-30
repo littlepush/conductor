@@ -23,7 +23,7 @@
 #
 # How to build missing binaries (Linux / Windows, on the build machine, from
 # the repo root):
-#     PODIUM_WEBROOT=musical/src/conductor/musical uv run pyinstaller podium.spec
+#     uv run pyinstaller podium.spec
 #     uv run pyinstaller baton.spec
 #
 # Outputs:
@@ -36,9 +36,10 @@
 # podium-start.ps1 instead of install.sh / uninstall.sh; macOS ships the DMG
 # instead of this directory, see stand/README.md):
 #     conductor-<version>-<platform>-<arch>/
-#     |-- podium/                # PyInstaller onedir directory (launcher at podium/podium)
+#     |-- podium/                # PyInstaller onedir directory (launcher at podium/podium;
+#     |                          #   no musical embedded - three independent products)
 #     |-- baton/                 # onedir directory (launcher at baton/baton)
-#     |-- web/                   # musical build output (same content the binary bundles)
+#     |-- musical/               # musical build output (index.html + assets)
 #     |   `-- .musical-version   # musical version (read by the installer for its marker)
 #     |-- install.sh / uninstall.sh
 #     `-- README.txt             # quick-start instructions
@@ -240,7 +241,7 @@ fi
 
 [ -d "$PODIUM_APP" ] || die "${PODIUM_APP} not found (onedir app directory).
 Build the binaries on the build machine first:
-    PODIUM_WEBROOT=musical/src/conductor/musical uv run pyinstaller podium.spec
+    uv run pyinstaller podium.spec
     uv run pyinstaller baton.spec"
 [ -x "${PODIUM_APP}/${PODIUM_EXE_NAME}" ] || die "${PODIUM_APP}/${PODIUM_EXE_NAME} not found or not executable; onedir directory is incomplete"
 [ -d "$BATON_APP" ] || die "${BATON_APP} not found (onedir app directory).
@@ -258,17 +259,18 @@ Web assets are missing; build the musical frontend first (see musical/README.md)
 
 PKG="conductor-${VERSION}-${PLATFORM}-${ARCH}"
 PKG_DIR="${STAGE}/${PKG}"
-mkdir -p "${PKG_DIR}/web"
+mkdir -p "${PKG_DIR}/musical"
 
 # 1) App directories (PyInstaller onedir output, copied with the executable bit)
 cp -R "$PODIUM_APP" "${PKG_DIR}/podium"
 cp -R "$BATON_APP" "${PKG_DIR}/baton"
 chmod +x "${PKG_DIR}/podium/${PODIUM_EXE_NAME}" "${PKG_DIR}/baton/${BATON_EXE_NAME}"
 
-# 2) Web assets: the musical build output copied as-is (same content the binary
-#    bundles); .musical-version is generated here for the installer marker
-cp -R "${MUSICAL_WEB_SRC}/." "${PKG_DIR}/web/"
-printf '%s\n' "$MUSICAL_VERSION" > "${PKG_DIR}/web/.musical-version"
+# 2) musical: the musical build output copied as-is (a standalone product in
+#    the package, installed by the installer to $home/share/web);
+#    .musical-version is generated here for the installer marker
+cp -R "${MUSICAL_WEB_SRC}/." "${PKG_DIR}/musical/"
+printf '%s\n' "$MUSICAL_VERSION" > "${PKG_DIR}/musical/.musical-version"
 
 # 3) Install scripts: shell scripts for Linux, PowerShell for Windows
 #    (the macOS branch exited above with the DMG)
@@ -342,4 +344,4 @@ echo ""
 echo "Release package created: ${ARCHIVE}"
 echo "  Version: podium ${PODIUM_VERSION} / musical ${MUSICAL_VERSION}"
 echo "  Platform: ${PLATFORM}-${ARCH}"
-echo "  Contents: podium/ and baton/ (onedir apps), web/ (with .musical-version), install scripts, README.txt"
+echo "  Contents: podium/ and baton/ (onedir apps), musical/ (with .musical-version), install scripts, README.txt"
