@@ -270,6 +270,131 @@ final class SupervisorTests: XCTestCase {
         }
         XCTAssertNotNil(state)
     }
+
+    // MARK: - 配置变更后重新判定端口（§4.13）
+
+    /// 配置盒子：可改配置的引用类型，模拟「保存后重新读配置」
+    private final class SettingsBox {
+        var settings: StandSettings
+        init(_ settings: StandSettings) { self.settings = settings }
+    }
+
+    /// 组装一个可改配置的 Supervisor
+    private func makeReassessableSupervisor(
+        fakePodium: URL,
+        settings: SettingsBox,
+        probe: @escaping (String, Int) -> PortProbeResult
+    ) -> Supervisor {
+        let referenceUptime = ProcessInfo.processInfo.systemUptime
+        let supervisor = Supervisor(
+            settingsProvider: { settings.settings },
+            podiumExecutable: fakePodium,
+            batonExecutable: tempDir.appendingPathComponent("baton"),
+            dataDirectory: tempDir.appendingPathComponent("data"),
+            environmentResolver: { ShellEnv.Resolved(variables: ["PATH": "/usr/bin"], fromLoginShell: true) },
+            prober: HealthProber(probe: probe),
+            uptimeClock: { ProcessInfo.processInfo.systemUptime - referenceUptime },
+            healthPollInterval: 0.05,
+            startupGracePeriod: 0.1,
+            healthFailureThreshold: 2,
+            stopTimeout: 5,
+            restartPolicy: RestartPolicy(intervals: [0.05, 0.1, 0.2, 0.3])
+        )
+        addTeardownBlock {
+            let done = XCTestExpectation(description: "teardown stop")
+            supervisor.stop { done.fulfill() }
+            _ = XCTWaiter.wait(for: [done], timeout: 10)
+        }
+        return supervisor
+    }
+
+    // 只观察状态下端口变空闲 → 回到已停止，等手动启动（不自动拉起）
+    func testReassessFromObservingGoesStoppedWhenPortFree() throws {
+        let fake = try makeFakePodium(name: "podium-sleep", body: "exec /bin/sleep 600")
+        let settings = SettingsBox(.default)
+        var occupied = true
+        let supervisor = makeReassessableSupervisor(fakePodium: fake, settings: settings) { _, _ in
+            occupied ? .podium(version: "9.9.9") : .free
+        }
+        supervisor.start()
+        waitForState(supervisor, "只观察") { $0 == .observing(version: "9.9.9") }
+
+        occupied = false
+        supervisor.reassessAfterSettingsChange()
+        waitForState(supervisor, "重新判定为已停止") { $0 == .stopped }
+        XCTAssertNil(supervisor.managedPID, "重新判定不拉起子进程")
+    }
+
+    // 只观察状态下仍是外部 podium → 继续只观察（版本号更新）
+    func testReassessFromObservingKeepsObserving() throws {
+        let fake = try makeFakePodium(name: "podium-sleep", body: "exec /bin/sleep 600")
+        let settings = SettingsBox(.default)
+        var version = "9.9.9"
+        let supervisor = makeReassessableSupervisor(fakePodium: fake, settings: settings) { _, _ in
+            .podium(version: version)
+        }
+        supervisor.start()
+        waitForState(supervisor, "只观察") { $0 == .observing(version: "9.9.9") }
+
+        version = "10.0.0"
+        supervisor.reassessAfterSettingsChange()
+        waitForState(supervisor, "继续只观察") { $0 == .observing(version: "10.0.0") }
+        XCTAssertNil(supervisor.managedPID)
+    }
+
+    // 错误状态下改端口再重新判定：提示指向新端口；新端口空闲则回到已停止
+    func testReassessFromErrorUsesNewPort() throws {
+        let fake = try makeFakePodium(name: "podium-sleep", body: "exec /bin/sleep 600")
+        let settings = SettingsBox(StandSettings(port: 4099))
+        var occupied = true
+        let supervisor = makeReassessableSupervisor(fakePodium: fake, settings: settings) { _, _ in
+            occupied ? .foreign : .free
+        }
+        supervisor.start()
+        waitForState(supervisor, "错误状态") {
+            if case .error = $0 { return true }
+            return false
+        }
+
+        // 改端口（保存配置的语义：settingsProvider 随后读到新值）
+        settings.settings.port = 4199
+        supervisor.reassessAfterSettingsChange()
+        let stillError = waitForState(supervisor, "新端口仍被占用") { state in
+            guard case .error(let message) = state else { return false }
+            return message.contains("4199")
+        }
+        XCTAssertNotNil(stillError)
+
+        occupied = false
+        supervisor.reassessAfterSettingsChange()
+        waitForState(supervisor, "新端口空闲回已停止") { $0 == .stopped }
+    }
+
+    // 运行中调用重新判定：不动（保存流程只在只观察 / 错误状态下用它）
+    func testReassessIgnoredWhenRunning() throws {
+        let fake = try makeFakePodium(name: "podium-sleep", body: "exec /bin/sleep 600")
+        let settings = SettingsBox(.default)
+        var answering = false
+        let supervisor = makeReassessableSupervisor(fakePodium: fake, settings: settings) { _, _ in
+            answering ? .podium(version: "0.1.0") : .free
+        }
+        supervisor.start()
+        waitFor("子进程已拉起") { supervisor.managedPID != nil }
+        answering = true
+        waitForState(supervisor, "运行中") { ifRunningWithVersion($0, "0.1.0") }
+        let pid = supervisor.managedPID
+        XCTAssertNotNil(pid)
+
+        supervisor.reassessAfterSettingsChange()
+        // 给状态变化留时间：不应重启（pid 不变）、不应停止、版本号不回退
+        Thread.sleep(forTimeInterval: 0.5)
+        guard case .running(let version, let currentPID) = supervisor.state else {
+            XCTFail("运行中重新判定后应保持运行中，实际 \(supervisor.state)")
+            return
+        }
+        XCTAssertEqual(version, "0.1.0")
+        XCTAssertEqual(currentPID, pid)
+    }
 }
 
 // 状态判断小工具

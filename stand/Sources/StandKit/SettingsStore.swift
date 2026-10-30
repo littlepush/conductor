@@ -98,7 +98,13 @@ public struct SettingsStore {
         let tempURL = directory.appendingPathComponent(".\(fileURL.lastPathComponent).tmp-\(ProcessInfo.processInfo.processIdentifier)")
         try data.write(to: tempURL, options: .atomic)
         try FileManager.default.setAttributes([.posixPermissions: 0o600], ofItemAtPath: tempURL.path)
-        _ = try FileManager.default.replaceItemAt(fileURL, withItemAt: tempURL)
+        if FileManager.default.fileExists(atPath: fileURL.path) {
+            _ = try FileManager.default.replaceItemAt(fileURL, withItemAt: tempURL)
+        } else {
+            // 目标不存在时 replaceItemAt 会抛错，首次保存（全新数据目录）因此静默失败；
+            // 目标缺失时直接把临时文件移过去，效果同样是完整替换
+            try FileManager.default.moveItem(at: tempURL, to: fileURL)
+        }
     }
 
     /// 文件是否存在（应用首次启动时据此决定是否生成默认配置）

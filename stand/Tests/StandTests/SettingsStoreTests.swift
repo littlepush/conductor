@@ -99,4 +99,15 @@ final class SettingsStoreTests: XCTestCase {
         settings.host = ""
         XCTAssertFalse(settings.isValid)
     }
+
+    // 回归：全新数据目录下首次保存必须成功（目标文件不存在时走移动，不能静默失败）
+    func testSaveCreatesFileWhenMissing() throws {
+        let store = makeStore()
+        XCTAssertFalse(store.exists)
+        try store.save(.default)
+        XCTAssertTrue(store.exists, "首次保存后文件必须存在")
+        XCTAssertEqual(try store.load(), .default)
+        let attributes = try FileManager.default.attributesOfItem(atPath: store.fileURL.path)
+        XCTAssertEqual(attributes[.posixPermissions] as? Int, 0o600)
+    }
 }

@@ -127,6 +127,21 @@ public final class Supervisor: ObservableObject {
         }
     }
 
+    /// 只观察 / 错误状态下，配置变更后重新执行端口判定（§4.13）：
+    /// 仍是外部 podium 则继续只观察；仍被占用则保持错误状态（提示更新为新端口）；
+    /// 端口空闲则回到已停止，由用户手动「启动」——保存配置不等于启动服务。
+    /// 其他状态（运行中 / 已停止 / 重启等待）由保存流程另行处理，这里不动。
+    public func reassessAfterSettingsChange() {
+        queue.async {
+            switch self.internalState {
+            case .observing, .error:
+                self.reevaluatePort()
+            default:
+                break
+            }
+        }
+    }
+
     /// 当前子进程号（运行中时才有）
     public var managedPID: pid_t? {
         queue.sync { process?.processIdentifier }
@@ -156,6 +171,24 @@ public final class Supervisor: ObservableObject {
             transition(to: .error("端口 \(settings.port) 被其他进程占用，请修改端口"))
         case .free:
             spawn(with: settings)
+        }
+    }
+
+    /// 重新探测一次端口并按结果落状态（只观察 / 错误 / 已停止，不拉起子进程）。
+    /// 配置里的 host / port 是刚保存的新值，提示信息自然指向新端口。
+    private func reevaluatePort() {
+        let settings = settingsProvider()
+        guard settings.isValid else {
+            transition(to: .error("配置不合法：host 为空或端口超出 1–65535"))
+            return
+        }
+        switch prober.probe(settings.host, settings.port) {
+        case .podium(let version):
+            transition(to: .observing(version: version))
+        case .foreign:
+            transition(to: .error("端口 \(settings.port) 被其他进程占用，请修改端口"))
+        case .free:
+            transition(to: .stopped)
         }
     }
 
