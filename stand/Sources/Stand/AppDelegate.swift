@@ -11,6 +11,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     /// 最近一次收到的信号编号，只作记录；信号的本职处理走统一清理链
     private(set) var lastReceivedSignal: Int32?
 
+    override init() {
+        super.init()
+    }
+
     init(appState: StandAppState) {
         self.appState = appState
     }
@@ -31,18 +35,18 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     /// 先优雅停止 podium（SIGTERM → 最多等 10 秒 → SIGKILL），再退出，不留孤儿进程。
     /// 注销 / 关机场景由系统终止流程触发到这里，目标是尽力优雅关停；宽限期内没清完，
     /// podium 会被系统直接 SIGKILL，由 SQLite WAL 的崩溃安全保证数据不受损。
+    ///
+    /// 这里同步等待停止完成：terminateLater 等待期间 Swift 并发的 Task 不会被调度
+    /// （实测信号触发后 Task 一直不执行），只能阻塞主线程等 stop 完成再回复终止。
     func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
         guard let appState else { return .terminateNow }
         signalSources.forEach { $0.cancel() }
-        Task { [appState] in
-            await withCheckedContinuation { continuation in
-                appState.supervisor.stop {
-                    continuation.resume()
-                }
-            }
-            sender.reply(toApplicationShouldTerminate: true)
+        let stopped = DispatchSemaphore(value: 0)
+        appState.supervisor.stop {
+            stopped.signal()
         }
-        return .terminateLater
+        _ = stopped.wait(timeout: .now() + 15)
+        return .terminateNow
     }
 
     /// 安装 SIGTERM / SIGINT 处理器。

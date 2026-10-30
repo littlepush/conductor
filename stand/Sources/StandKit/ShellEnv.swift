@@ -75,6 +75,10 @@ public enum ShellEnv {
     /// 执行命令并捕获标准输出，超时或退出码非 0 时返回 nil。
     /// 读输出放在后台线程：如果 shell 配置文件输出超过管道缓冲，读线程会持续消费，
     /// 主等待只用信号量控制超时，两边不互相阻塞。
+    ///
+    /// 等待顺序是先等进程退出、再等管道读完：管道的 EOF 只表示 stdout 写端关了
+    /// （shell 可能 fork 出子进程代跑，stdout 先关、进程后退），反过来先读 EOF
+    /// 就去读 terminationStatus 会抛异常。
     public static func defaultCapture(_ launchPath: String, _ arguments: [String], _ timeout: TimeInterval) -> String? {
         let process = Process()
         let pipe = Pipe()
@@ -82,6 +86,9 @@ public enum ShellEnv {
         process.arguments = arguments
         process.standardOutput = pipe
         process.standardError = FileHandle.nullDevice
+
+        let exited = DispatchSemaphore(value: 0)
+        process.terminationHandler = { _ in exited.signal() }
 
         let readDone = DispatchSemaphore(value: 0)
         var outputData = Data()
@@ -96,11 +103,13 @@ public enum ShellEnv {
             return nil
         }
 
-        if readDone.wait(timeout: .now() + timeout) == .timedOut {
+        if exited.wait(timeout: .now() + timeout) == .timedOut {
             process.terminate()
-            _ = readDone.wait(timeout: .now() + 2)
+            _ = exited.wait(timeout: .now() + 2)
             return nil
         }
+        // 进程已退出，给后台读线程最多 2 秒收尾
+        _ = readDone.wait(timeout: .now() + 2)
         guard process.terminationStatus == 0 else { return nil }
         return String(data: outputData, encoding: .utf8)
     }
