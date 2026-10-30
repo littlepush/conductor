@@ -81,4 +81,18 @@ final class ShellEnvTests: XCTestCase {
         XCTAssertNil(resolved.variables["PWD"])
         XCTAssertNil(resolved.variables["_"])
     }
+
+    // 真实执行：正常输出能读到
+    func testDefaultCaptureReadsOutput() {
+        let result = ShellEnv.defaultCapture("/bin/sh", ["-c", "echo FOO=bar"], 2)
+        XCTAssertEqual(result, "FOO=bar\n")
+    }
+
+    // 真实执行：超时返回 nil（不卡死）
+    func testDefaultCaptureTimesOut() {
+        let start = Date()
+        let result = ShellEnv.defaultCapture("/bin/sh", ["-c", "sleep 10"], 0.2)
+        XCTAssertNil(result)
+        XCTAssertLessThan(Date().timeIntervalSince(start), 3)
+    }
 }
