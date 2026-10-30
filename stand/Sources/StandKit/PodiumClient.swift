@@ -1,6 +1,6 @@
 import Foundation
 
-/// GET /api/stats 应答（api.md §14）里面板统计摘要用到的三组指标。
+/// GET /api/stats 应答（api.md §14）里菜单统计行与等待人工判定用到的指标。
 /// 没用到的组（jobs_7d / daily_turns / provider_share_30d / outcomes_30d）不解析，
 /// podium 多返回字段不影响解码。
 public struct StatsSnapshot: Decodable, Equatable {
@@ -15,7 +15,7 @@ public struct StatsSnapshot: Decodable, Equatable {
         }
     }
 
-    /// 30 天 token 用量；available=false 表示窗口内没有 token 数据，面板整行隐藏
+    /// 30 天 token 用量；available=false 表示窗口内没有 token 数据
     public struct Tokens: Decodable, Equatable {
         public let input: Int
         public let output: Int
@@ -31,11 +31,15 @@ public struct StatsSnapshot: Decodable, Equatable {
     }
 
     public let turns7d: TurnWindow
+    /// 7 天 token 用量（M-1 新增，口径与 tokens_30d 同款、窗口收窄为 7 天）；
+    /// 菜单第二行统计「Tokens in 7 days」消费这里
+    public let tokens7d: Tokens
     public let tokens30d: Tokens
     public let sessions: Sessions
 
     enum CodingKeys: String, CodingKey {
         case turns7d = "turns_7d"
+        case tokens7d = "tokens_7d"
         case tokens30d = "tokens_30d"
         case sessions
     }
@@ -56,7 +60,7 @@ public struct TurnDetail: Decodable, Equatable {
 }
 
 /// 会话列表项（api.md §4.3）：只取在途任务展示与直达链接需要的字段。
-/// title 缺省（空或 null）时面板显示 session_id 前 8 位。
+/// title 缺省（空或 null）时显示 session_id 前 8 位。
 public struct SessionListItem: Decodable, Equatable {
     public let sessionId: String
     public let title: String?
@@ -92,7 +96,7 @@ public struct ActiveTurnSnapshot: Decodable, Equatable {
     }
 }
 
-/// 面板上的一行在途任务（由 SessionListItem 推导）
+/// 一条在途任务（由 SessionListItem 推导；等待人工通知取明细用）
 public struct ActiveTask: Equatable, Identifiable {
     /// 用会话 id 做行 id：每会话至多一条在途 turn（api.md §4.3）
     public var id: String { sessionId }
@@ -110,7 +114,7 @@ public struct ActiveTask: Equatable, Identifiable {
     /// 由 turn 详情的 wait_kind 判定（列表快照不含该字段）
     public let waitingHuman: Bool
 
-    /// 已运行时长（秒），供面板格式化成「N 分钟」这类文案
+    /// 已运行时长（秒）
     public func elapsed(now: Date) -> TimeInterval {
         max(0, now.timeIntervalSince(startedAt))
     }
@@ -205,7 +209,7 @@ public struct PodiumClient {
         return nil
     }
 
-    /// GET /api/stats：七组指标里取面板要的三组（api.md §14）
+    /// GET /api/stats：七组指标里取菜单统计与等待判定要的四组（api.md §14）
     public func fetchStats(host: String, port: Int, settings: StandSettings) -> Result<StatsSnapshot, Error> {
         guard let url = Self.apiURL(host: host, port: port, path: "/api/stats") else {
             return .failure(.unreachable)

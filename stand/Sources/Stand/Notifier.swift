@@ -3,7 +3,7 @@ import Foundation
 import UserNotifications
 
 /// 系统通知（设计方案 §4.8）：两类——「有任务等待人工输入」与「podium 意外退出正在重启」。
-/// 首次发通知前请求授权（拒绝则面板照常、只是没有通知）；点击通知经 userInfo 里的
+/// 首次发通知前请求授权（拒绝则菜单照常、只是没有通知）；点击通知经 userInfo 里的
 /// 会话 id 直达对应会话页，没有 id（崩溃类）则打开控制台首页。
 final class Notifier: NSObject, UNUserNotificationCenterDelegate {
     /// 通知 userInfo 的键：等待人工类通知携带的会话 id
@@ -16,7 +16,7 @@ final class Notifier: NSObject, UNUserNotificationCenterDelegate {
     func prepare() {
         UNUserNotificationCenter.current().delegate = self
         UNUserNotificationCenter.current().requestAuthorization(options: [.alert, .sound]) { _, _ in
-            // 拒绝只意味着没有通知，面板与轮询照常
+            // 拒绝只意味着没有通知，菜单与轮询照常
         }
     }
 
@@ -36,6 +36,14 @@ final class Notifier: NSObject, UNUserNotificationCenterDelegate {
         let content = UNMutableNotificationContent()
         content.title = "podium 意外退出"
         content.body = "正在自动重启（第 \(attempt) 次）"
+        post(content)
+    }
+
+    /// 首次启动注册开机自启失败（§3.3）：不打断启动，只提醒用户去系统设置手动添加
+    func notifyLaunchAtLoginRegistrationFailed() {
+        let content = UNMutableNotificationContent()
+        content.title = "Could not enable launch at login"
+        content.body = "Add Conductor in System Settings › Login Items"
         post(content)
     }
 

@@ -10,8 +10,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private var signalSources: [DispatchSourceSignal] = []
     /// 单实例文件锁：拿不到说明已有实例在跑
     private var instanceLock = SingleInstanceLock()
-    /// 面板窗口可见信号的观察令牌（持有它们通知才一直有效）
-    private var panelVisibilityObservers: [NSObjectProtocol] = []
 
     /// 最近一次收到的信号编号，只作记录；信号的本职处理走统一清理链
     private(set) var lastReceivedSignal: Int32?
@@ -37,10 +35,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             return
         }
         installSignalHandlers()
-        installPanelVisibilityObserver()
-        // 首次启动生成默认配置文件（人可读写，之后可手工编辑）
-        if !appState.settingsStore.exists {
+        // 首次启动生成默认配置文件（人可读写，之后可手工编辑）。
+        // 这一次启动同时把登录项注册进系统（§3.3 一次性注册）：
+        // 之后任何启动都不再注册——用户在系统设置里移除登录项后，应用尊重选择。
+        let firstLaunch = !appState.settingsStore.exists
+        if firstLaunch {
             try? appState.settingsStore.save(.default)
+            appState.registerLaunchAtLoginOnFirstLaunch()
         }
         // 通知授权与统计 / 在途任务轮询：podium 不在线时错误静默，起来后自动有数据
         appState.notifier.prepare()
@@ -50,7 +51,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         }
     }
 
-    /// 统一清理链：面板「退出」、Cmd+Q、SIGTERM、SIGINT 都走到这里。
+    /// 统一清理链：菜单「Quit Conductor」、Cmd+Q、SIGTERM、SIGINT 都走到这里。
     /// 先优雅停止 podium（SIGTERM → 最多等 10 秒 → SIGKILL），再退出，不留孤儿进程。
     /// 注销 / 关机场景由系统终止流程触发到这里，目标是尽力优雅关停；宽限期内没清完，
     /// podium 会被系统直接 SIGKILL，由 SQLite WAL 的崩溃安全保证数据不受损。
@@ -72,7 +73,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
     /// 安装 SIGTERM / SIGINT 处理器。
     /// 外部信号到达时不能假设主线程还能正常跑 AppKit 事件循环，所以处理器本体只做置标志，
-    /// 再转发 terminate 让主上下文执行与面板退出完全相同的清理链。
+    /// 再转发 terminate 让主上下文执行与菜单退出完全相同的清理链。
     private func installSignalHandlers() {
         for signo in [SIGTERM, SIGINT] {
             signal(signo, SIG_IGN) // 屏蔽默认动作，交给 DispatchSource 接收
@@ -85,33 +86,5 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             source.resume()
             signalSources.append(source)
         }
-    }
-
-    /// 面板每次打开都立即刷新一次统计与在途任务。
-    /// AppKit 没有「窗口变为可见」通知，用两个最接近的信号兜底：
-    /// didBecomeKey（菜单栏面板每次打开都会拿到键盘焦点）与
-    /// didChangeOcclusionState（可见性变化，配合 isVisible 判断）。
-    /// MenuBarExtra（window 样式）二次打开时面板视图只隐藏不卸载，
-    /// PanelView.onAppear 不会重复触发，靠这里补上每次打开的刷新。
-    private func installPanelVisibilityObserver() {
-        let refresh: (Notification) -> Void = { [weak self] notification in
-            // 遮挡状态变化时只对「真的可见」的窗口刷新
-            if let window = notification.object as? NSWindow, !window.isVisible { return }
-            self?.appState?.poller.refreshNow()
-        }
-        panelVisibilityObservers = [
-            NotificationCenter.default.addObserver(
-                forName: NSWindow.didBecomeKeyNotification,
-                object: nil,
-                queue: .main,
-                using: refresh
-            ),
-            NotificationCenter.default.addObserver(
-                forName: NSWindow.didChangeOcclusionStateNotification,
-                object: nil,
-                queue: .main,
-                using: refresh
-            ),
-        ]
     }
 }

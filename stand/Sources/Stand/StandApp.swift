@@ -3,7 +3,8 @@ import SwiftUI
 
 /// stand 程序入口。
 ///
-/// MenuBarExtra 挂在菜单栏图标上，window 样式表示点开图标弹出的是 SwiftUI 面板（而不是传统下拉菜单）。
+/// MenuBarExtra 挂在菜单栏图标上，menu 样式表示点开图标弹出的是系统原生下拉菜单
+/// （宽度、字体、高亮全部系统标准），而不是自定义面板。
 /// Info.plist 里的 LSUIElement=true 让应用没有 Dock 图标、常驻菜单栏。
 @main
 struct StandApp: App {
@@ -35,11 +36,11 @@ struct StandApp: App {
 
     var body: some Scene {
         MenuBarExtra {
-            PanelView()
+            MenuContent()
                 .environmentObject(appState)
         } label: {
             MenuBarMark.labelImage(for: appState.status)
         }
-        .menuBarExtraStyle(.window)
+        .menuBarExtraStyle(.menu)
     }
 }

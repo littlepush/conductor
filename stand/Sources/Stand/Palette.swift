@@ -1,7 +1,7 @@
 import AppKit
 import SwiftUI
 
-/// 面板与设置窗口共用的品牌色令牌（UI 迭代计划 §4.3）。
+/// 设置窗口在用的品牌色令牌（UI 迭代计划 §4.3；菜单是系统原生渲染，不用 Palette）。
 ///
 /// 取值只来自 `designs/web/design-tokens.md` 的两套皮肤，禁止取新值：
 /// - 浅色（系统亮色外观）对齐 paper 皮肤；

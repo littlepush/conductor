@@ -10,10 +10,10 @@ import SwiftUI
 enum MenuBarMark {
     /// 合成图缓存：状态数固定且很少，字典足够；访问都在主线程
     private static var cache: [StandStatus: NSImage] = [:]
-    /// 无角标剪影的缓存（面板头部与空态共用一张图，UI-1 审阅：没必要每次重绘）
+    /// 无角标剪影的缓存（菜单头行用，UI-1 审阅：没必要每次重绘）
     private static var plainCache: NSImage?
 
-    /// 不带角标的剪影（template），供面板按 foregroundStyle 着色
+    /// 不带角标的剪影（template），供菜单头行按系统菜单样式着色
     static func plainImage() -> NSImage {
         if let plainCache { return plainCache }
         let image = makeTemplateImage { mark in
@@ -131,10 +131,5 @@ extension MenuBarMark {
     /// 菜单栏 label 用的状态图标 Image
     static func labelImage(for status: StandStatus) -> Image {
         Image(nsImage: statusImage(for: status))
-    }
-
-    /// 面板状态行用的剪影 Image（template，由 foregroundStyle 着色）
-    static func plainLabelImage() -> Image {
-        Image(nsImage: plainImage())
     }
 }

@@ -65,7 +65,7 @@ final class SettingsFormModel: ObservableObject {
 
 /// 独立设置窗口（§4.13）：stand.json 全字段可视化编辑 + 行内校验 + 应用 / 还原。
 /// 保存后按字段分层与当前运行状态决定后续动作（重启 / 只保存 / 重新判定端口）。
-/// 视觉与面板共用 Palette（UI 迭代计划 §4.5）：区块标题 caption secondary、
+/// 视觉用 Palette 令牌（UI 迭代计划 §4.5）：区块标题 caption secondary、
 /// 「应用」accent tint、校验错误 err 色；布局与交互语义不动。
 struct SettingsView: View {
     @EnvironmentObject private var appState: StandAppState
@@ -98,7 +98,7 @@ struct SettingsView: View {
 
     /// stand.json 全部字段：服务（host / port）、凭证（Basic 成对 + API Token）、行为开关。
     /// 密码与 token 用安全输入框，不回显明文。
-    /// 区块标题样式与面板一致（caption secondary，UI 迭代计划 §4.5）。
+    /// 区块标题：caption secondary（UI 迭代计划 §4.5）
     private var formFields: some View {
         Form {
             Section {
@@ -124,7 +124,7 @@ struct SettingsView: View {
         .formStyle(.grouped)
     }
 
-    /// 区块标题：与面板区块标题同规格（caption secondary）
+    /// 区块标题：caption secondary
     private func sectionHeader(_ title: String) -> some View {
         Text(title)
             .font(.caption)
@@ -171,7 +171,7 @@ struct SettingsView: View {
             Button("应用") {
                 apply()
             }
-            // 主按钮用 accent 强调色，与面板「打开 Web 控制台」同令牌
+            // 主按钮用 accent 强调色（Palette 令牌）
             .tint(Palette.accent)
             .keyboardShortcut(.defaultAction)
             .disabled(!form.hasChanges || !form.isValid)
@@ -274,7 +274,7 @@ struct SettingsView: View {
                 resultMessage = "已保存 · \(message)"
                 awaitingReassess = false
             case .stopped:
-                resultMessage = "已保存 · 端口空闲，可在面板手动启动 podium"
+                resultMessage = "已保存 · 端口空闲，可从菜单 Operator 子菜单启动 podium"
                 awaitingReassess = false
             default:
                 awaitingReassess = false

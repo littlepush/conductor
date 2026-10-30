@@ -4,7 +4,7 @@ import Foundation
 import ServiceManagement
 import StandKit
 
-/// stand 的运行状态。菜单栏图标与面板状态行都从这里取。
+/// stand 的运行状态。菜单栏图标与菜单状态行都从这里取。
 ///
 /// 由 Supervisor 的状态驱动切换：Supervisor 管进程事实，这里管展示口径。
 enum StandStatus {
@@ -21,47 +21,63 @@ enum StandStatus {
     /// 错误（例如端口被外来进程占用）
     case error
 
-    /// 面板状态行显示的文字
+    /// 状态词（§3.2：用户可见文案一律英文），菜单状态行从这里取词
     var label: String {
         switch self {
         case .stopped:
-            return "已停止"
+            return "Stopped"
         case .starting:
-            return "启动中"
+            return "Starting"
         case .running:
-            return "运行中"
+            return "Running"
         case .waitingHuman:
-            return "等待人工输入"
+            return "Waiting for input"
         case .observing:
-            return "只观察模式"
+            return "Observing"
         case .error:
-            return "错误"
+            return "Error"
         }
     }
 }
 
-/// 应用级状态：持有配置、托管器、轮询器与通知器，把进程与 API 事实翻译成面板展示。
+/// Operator 子菜单的一条候选操作（§3.1）：
+/// 运行中给 Stop + Restart（可用）；已停止 / 错误给 Start + Restart（禁用）；
+/// 只观察模式下整个子菜单不出现（`operatorEntries` 返回空数组）。
+enum OperatorEntry: Equatable {
+    /// 已停止 / 错误时显示，错误时即重试
+    case start(enabled: Bool)
+    /// 托管运行中显示
+    case stop
+    /// 停止 / 错误时禁用
+    case restart(enabled: Bool)
+
+    /// 条目推导规则（§3.1）：托管运行中（含启动中 / 等待人工）给 Stop + Restart；
+    /// 已停止 / 错误给 Start + Restart（禁用）；只观察（既不可启动也不可托管）给空
+    static func operatorEntries(canStart: Bool, canStop: Bool) -> [OperatorEntry] {
+        if canStop {
+            return [.stop, .restart(enabled: true)]
+        }
+        if canStart {
+            return [.start(enabled: true), .restart(enabled: false)]
+        }
+        return []
+    }
+}
+
+/// 应用级状态：持有配置、托管器、轮询器与通知器，把进程与 API 事实翻译成菜单展示。
 final class StandAppState: ObservableObject {
-    /// 当前状态，驱动菜单栏图标与面板状态行
+    /// 当前状态，驱动菜单栏图标与菜单状态行
     @Published private(set) var status: StandStatus = .stopped
-    /// 状态行附加文字（版本号、地址、错误说明等）
+    /// 状态行附加说明（版本号、错误原因等），悬停状态行时经 help 提示展示
     @Published private(set) var statusDetail: String = ""
-    /// 统计摘要（nil = 还没取到；凭证不匹配时看 apiUnauthorized）
+    /// 统计快照（nil = 还没取到或取数失败，如只观察模式凭证不匹配返回 401）；
+    /// 取不到时菜单统计行显示「—」
     @Published private(set) var stats: StatsSnapshot?
-    /// 在途任务列表（15 秒轮询）
-    @Published private(set) var tasks: [ActiveTask] = []
-    /// /api/stats 或 /api/sessions 返回 401（只观察模式下凭证与外部实例不匹配）
-    @Published private(set) var apiUnauthorized = false
 
     let settingsStore: SettingsStore
     let supervisor: Supervisor
     let poller: StatusPoller
     let notifier: Notifier
-
-    /// 开机自启开关状态（SMAppService，§4.9）；用户也可能在系统设置里改，面板打开时重新同步
-    @Published private(set) var launchAtLogin = false
-    /// 自启开关的错误说明（注册失败、需要用户在系统设置里批准等）
-    @Published private(set) var launchAtLoginError: String?
 
     /// 设置窗口控制器：懒创建，避免初始化时互相引用
     private(set) lazy var settingsWindowController = SettingsWindowController(appState: self)
@@ -95,12 +111,6 @@ final class StandAppState: ObservableObject {
                 self.reapplyStatus()
             }
             .store(in: &cancellables)
-        poller.$tasks
-            .receive(on: DispatchQueue.main)
-            .assign(to: &$tasks)
-        poller.$apiUnauthorized
-            .receive(on: DispatchQueue.main)
-            .assign(to: &$apiUnauthorized)
         poller.onWaitingHuman = { [weak self] waiting in
             guard let self, self.supervisor.settingsProvider().notifyWaitingHuman else { return }
             self.notifier.notifyWaitingHuman(
@@ -114,12 +124,12 @@ final class StandAppState: ObservableObject {
         }
     }
 
-    /// 「启动」按钮可用：已停止或错误（错误时用来重试）
+    /// 「启动」可用：已停止或错误（错误时用来重试）
     var canStart: Bool {
         status == .stopped || status == .error
     }
 
-    /// 「停止 / 重启」按钮可用：托管中的状态
+    /// 「停止 / 重启」可用：托管中的状态
     var canStop: Bool {
         status == .running || status == .starting || status == .waitingHuman
     }
@@ -134,41 +144,36 @@ final class StandAppState: ObservableObject {
         }
     }
 
-    /// 打开设置窗口（面板「设置…」入口）
+    /// 菜单状态行的完整文案（§3.1 状态文案表：Running — host:port / Stopped / Error — 原因 等）
+    var statusLine: String {
+        MenuLine.status(
+            status: status,
+            supervisorState: supervisor.state,
+            settings: supervisor.settingsProvider(),
+            detail: statusDetail
+        )
+    }
+
+    /// Operator 子菜单条目（§3.1）：只观察模式（既不可启动也不可托管）返回空数组——
+    /// 菜单里整个 Operator 子菜单不出现
+    var operatorEntries: [OperatorEntry] {
+        OperatorEntry.operatorEntries(canStart: canStart, canStop: canStop)
+    }
+
+    /// 打开设置窗口（菜单「Settings…」入口）
     func openSettings() {
         settingsWindowController.show()
     }
 
-    /// 打开面板时从 SMAppService 重新读自启状态：用户可能在系统设置里改过
-    func refreshLaunchAtLogin() {
-        switch SMAppService.mainApp.status {
-        case .enabled:
-            launchAtLogin = true
-            launchAtLoginError = nil
-        case .requiresApproval:
-            launchAtLogin = true
-            launchAtLoginError = "请前往 系统设置 → 通用 → 登录项 允许 Conductor 开机启动"
-        case .notRegistered:
-            launchAtLogin = false
-            launchAtLoginError = nil
-        default:
-            launchAtLogin = false
-            launchAtLoginError = "当前环境不支持开机自启"
-        }
-    }
-
-    /// 设置自启开关。失败时回滚展示状态并留下错误说明，不静默（§4.9）。
-    func setLaunchAtLogin(_ enabled: Bool) {
+    /// 首次启动一次性注册开机自启（§3.3）：只在 stand.json 首次创建的那次启动调用。
+    /// 之后任何启动都不再注册——用户在系统设置里移除登录项后，应用尊重选择、不反复注册。
+    /// 注册失败不打断启动，只发一条系统通知提示用户手动添加。
+    func registerLaunchAtLoginOnFirstLaunch() {
         do {
-            if enabled {
-                try SMAppService.mainApp.register()
-            } else {
-                try SMAppService.mainApp.unregister()
-            }
+            try SMAppService.mainApp.register()
         } catch {
-            launchAtLoginError = "开机自启设置失败：\(error.localizedDescription)"
+            notifier.notifyLaunchAtLoginRegistrationFailed()
         }
-        refreshLaunchAtLogin()
     }
 
     /// 查询当前在途会话数（设置窗口应用前的中断确认用，§4.13）。
@@ -199,26 +204,22 @@ final class StandAppState: ObservableObject {
     }
 
     private func apply(supervisorState: SupervisorState) {
-        let settings = supervisor.settingsProvider()
-        let address = "\(settings.host):\(settings.port)"
         switch supervisorState {
         case .stopped:
             waitingHumanActive = false
             poller.resetTracking()
             applyStatus(.stopped, detail: "")
         case .starting:
-            applyStatus(.starting, detail: "正在启动")
+            applyStatus(.starting, detail: "")
         case .running(let version, _):
-            applyStatus(
-                .running,
-                detail: [version.map { "podium \($0)" }, address].compactMap { $0 }.joined(separator: " · ")
-            )
+            applyStatus(.running, detail: version.map { "podium \($0)" } ?? "")
         case .restartPending(let attempt, let delay):
             // 崩溃自动重启：发异常类通知（§4.8 触发二）
             notifier.notifyCrashRestart(attempt: attempt)
-            applyStatus(.starting, detail: "podium 意外退出，\(Int(delay.rounded())) 秒后第 \(attempt) 次重启")
+            let seconds = Int(delay.rounded())
+            applyStatus(.starting, detail: "podium exited unexpectedly; restart #\(attempt) in \(seconds)s")
         case .observing(let version):
-            applyStatus(.observing, detail: "检测到外部 podium \(version)，不托管")
+            applyStatus(.observing, detail: "external podium \(version)")
         case .error(let message):
             waitingHumanActive = false
             applyStatus(.error, detail: message)
@@ -235,12 +236,7 @@ final class StandAppState: ObservableObject {
     private func reapplyStatus() {
         switch supervisor.state {
         case .running(let version, _):
-            let settings = supervisor.settingsProvider()
-            let address = "\(settings.host):\(settings.port)"
-            applyStatus(
-                .running,
-                detail: [version.map { "podium \($0)" }, address].compactMap { $0 }.joined(separator: " · ")
-            )
+            applyStatus(.running, detail: version.map { "podium \($0)" } ?? "")
         default:
             break
         }

@@ -164,7 +164,7 @@ public final class Supervisor: ObservableObject {
         transition(to: .starting)
         let settings = settingsProvider()
         guard settings.isValid else {
-            transition(to: .error("配置不合法：host 为空或端口超出 1–65535"))
+            transition(to: .error("invalid configuration: host is empty or port out of range 1-65535"))
             return
         }
         switch prober.probe(settings.host, settings.port) {
@@ -172,7 +172,7 @@ public final class Supervisor: ObservableObject {
             // 端口上已是外部 podium：只观察，不重复启动
             transition(to: .observing(version: version))
         case .foreign:
-            transition(to: .error("端口 \(settings.port) 被其他进程占用，请修改端口"))
+            transition(to: .error("port \(settings.port) already in use"))
         case .free:
             spawn(with: settings)
         }
@@ -183,14 +183,14 @@ public final class Supervisor: ObservableObject {
     private func reevaluatePort() {
         let settings = settingsProvider()
         guard settings.isValid else {
-            transition(to: .error("配置不合法：host 为空或端口超出 1–65535"))
+            transition(to: .error("invalid configuration: host is empty or port out of range 1-65535"))
             return
         }
         switch prober.probe(settings.host, settings.port) {
         case .podium(let version):
             transition(to: .observing(version: version))
         case .foreign:
-            transition(to: .error("端口 \(settings.port) 被其他进程占用，请修改端口"))
+            transition(to: .error("port \(settings.port) already in use"))
         case .free:
             transition(to: .stopped)
         }
@@ -199,7 +199,7 @@ public final class Supervisor: ObservableObject {
     /// 解析登录环境并拉起子进程
     private func spawn(with settings: StandSettings) {
         guard let podiumExecutable, let batonExecutable else {
-            transition(to: .error("未找到内嵌的 podium / baton 产物"))
+            transition(to: .error("bundled podium / baton executables not found"))
             return
         }
         let resolved = environmentResolver()
@@ -218,7 +218,7 @@ public final class Supervisor: ObservableObject {
         do {
             try child.run()
         } catch {
-            transition(to: .error("无法启动 podium：\(error.localizedDescription)"))
+            transition(to: .error("failed to start podium: \(error.localizedDescription)"))
             return
         }
 

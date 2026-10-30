@@ -3,19 +3,16 @@ import Foundation
 import StandKit
 
 /// 统计与在途任务的轮询器（设计方案 §4.2）：
-/// - /api/sessions?limit=1000 每 15 秒（在途任务列表）
-/// - /api/stats 每 30 秒（统计摘要 + 等待人工输入的上升沿检测）
+/// - /api/sessions?limit=1000 每 15 秒（等待人工通知取在途任务明细）
+/// - /api/stats 每 30 秒（菜单统计行 + 等待人工输入的上升沿检测）
 ///
-/// 全部跑在串行后台队列上，结果再跳主线程发布；面板打开时的立即刷新
-/// 走 refreshNow()。podium 不在线时错误静默丢弃（状态行已经说明原因），
-/// 只有 401 会上报——只观察模式下凭证不匹配要降级展示（§4.7）。
+/// 全部跑在串行后台队列上，结果再跳主线程发布。podium 不在线时错误静默丢弃
+/// （状态行已经说明原因）；取不到统计时菜单统计行显示「—」。
 final class StatusPoller {
-    /// 最新的统计摘要（nil = 还没取到或取数失败）
+    /// 最新的统计摘要（nil = 还没取到或取数失败，如只观察模式凭证不匹配返回 401）
     @Published private(set) var stats: StatsSnapshot?
     /// 最新的在途任务列表
     @Published private(set) var tasks: [ActiveTask] = []
-    /// 统计 / 会话接口返回 401（凭证缺失或不匹配）
-    @Published private(set) var apiUnauthorized = false
 
     /// 等待人工输入出现上升沿（0 → 大于 0）时的回调，参数为当前等待中的任务
     var onWaitingHuman: (([ActiveTask]) -> Void)?
@@ -76,21 +73,10 @@ final class StatusPoller {
         }
     }
 
-    /// 面板打开时的立即刷新：两个接口各拉一次（已在轮询中则只是提前一拍）
-    func refreshNow() {
-        queue.async { [weak self] in
-            self?.pollSessions()
-            self?.pollStats()
-        }
-    }
-
-    /// podium 重启后清空等待计数与 401 标记，重新计上升沿
+    /// podium 重启后清空等待计数，重新计上升沿
     func resetTracking() {
         queue.async { [weak self] in
             self?.tracker.reset()
-        }
-        publishMain { [weak self] in
-            self?.apiUnauthorized = false
         }
     }
 
@@ -103,7 +89,6 @@ final class StatusPoller {
             // 列表快照不含 wait_kind（podium 零改动，详情接口才带 §4.2f）：
             // 逐条在途 turn 查详情补全等待人工标记；失败保留列表值不阻断
             let tasks = makeActiveTasks(items)
-            var unauthorized = false
             let enriched = tasks.map { task -> ActiveTask in
                 switch client.fetchTurnDetail(
                     host: settings.host,
@@ -114,23 +99,16 @@ final class StatusPoller {
                 ) {
                 case .success(let detail):
                     return task.withWaitingHuman(detail.waitKind != nil)
-                case .failure(.unauthorized):
-                    unauthorized = true
-                    return task
                 case .failure:
                     return task
                 }
             }
             latestTasks = enriched
             publishMain { [weak self] in
-                guard let self else { return }
-                self.tasks = enriched
-                self.apiUnauthorized = unauthorized
+                self?.tasks = enriched
             }
-        case .failure(.unauthorized):
-            publishMain { [weak self] in self?.apiUnauthorized = true }
         case .failure:
-            break // 离线 / 形态不符：保留旧数据，状态行已经说明原因
+            break // 离线 / 形态不符 / 401：保留旧数据，状态行已经说明原因
         }
     }
 
@@ -149,11 +127,8 @@ final class StatusPoller {
                     self.onWaitingHuman?(waiting)
                 }
             }
-        case .failure(.unauthorized):
-            // 401 标记由 sessions 轮询统一维护（它做详情补全，知道确切结果）
-            break
         case .failure:
-            break
+            break // 离线 / 形态不符 / 401：保留旧数据，统计行显示「—」
         }
     }
 

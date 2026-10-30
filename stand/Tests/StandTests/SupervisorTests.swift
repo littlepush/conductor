@@ -278,7 +278,7 @@ final class SupervisorTests: XCTestCase {
             XCTFail("预期错误状态，实际 \(String(describing: state))")
             return
         }
-        XCTAssertTrue(message.contains("占用"), "错误说明应提示端口被占用：\(message)")
+        XCTAssertTrue(message.contains("already in use"), "错误说明应提示端口被占用：\(message)")
         XCTAssertNil(supervisor.managedPID, "错误状态下不应该拉起子进程")
     }
 
