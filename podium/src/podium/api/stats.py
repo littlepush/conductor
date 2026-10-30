@@ -8,7 +8,7 @@ Readings (api.md §14):
   design has the 7d / 30d switch); it defaults to 7 and only accepts 7 / 30,
   any other value -> 400;
 - The other metrics use fixed windows and take no parameters: turns_7d /
-  jobs_7d are fixed at 7 days, tokens_30d / provider_share_30d /
+  jobs_7d / tokens_7d are fixed at 7 days, tokens_30d / provider_share_30d /
   outcomes_30d are fixed at 30 days, and sessions is the state at the current
   moment (no window);
 - The data volume of a single-machine personal deployment is small: the store
@@ -91,7 +91,7 @@ def _usage_tokens(usage_json: str | None) -> tuple[float, float, bool]:
 
 
 async def get_stats(request: web.Request) -> web.Response:
-    """GET /api/stats: the read-only aggregation of the seven metric groups (the response structure is api.md §14)."""
+    """GET /api/stats: the read-only aggregation of the metric groups (the response structure is api.md §14)."""
     daily_days = _parse_daily_days(request)
     if isinstance(daily_days, web.Response):
         return daily_days
@@ -115,6 +115,9 @@ async def get_stats(request: web.Request) -> web.Response:
     tokens_input: float = 0
     tokens_output: float = 0
     tokens_available = False
+    tokens_7d_input: float = 0
+    tokens_7d_output: float = 0
+    tokens_7d_available = False
     provider_tokens: dict[str, float] = {}
     outcome_counts: dict[str, int] = {}
     daily_counts = {day: 0 for day in days}
@@ -137,6 +140,11 @@ async def get_stats(request: web.Request) -> web.Response:
                 provider_tokens[provider] = (
                     provider_tokens.get(provider, 0) + input_tokens + output_tokens
                 )
+            if ts >= cur_start:
+                # tokens_7d is the same summation as tokens_30d, only narrowed to the 7-day window
+                tokens_7d_available = True
+                tokens_7d_input += input_tokens
+                tokens_7d_output += output_tokens
         outcome_counts[row["status"]] = outcome_counts.get(row["status"], 0) + 1
 
     jobs_count = len(job_rows)
@@ -158,6 +166,12 @@ async def get_stats(request: web.Request) -> web.Response:
                 ),
             },
             "jobs_7d": {"count": jobs_count, "formatter_count": formatter_count},
+            "tokens_7d": {
+                "input": tokens_7d_input,
+                "output": tokens_7d_output,
+                "total": tokens_7d_input + tokens_7d_output,
+                "available": tokens_7d_available,
+            },
             "tokens_30d": {
                 "input": tokens_input,
                 "output": tokens_output,

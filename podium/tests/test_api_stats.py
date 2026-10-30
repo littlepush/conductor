@@ -1,8 +1,9 @@
 """GET /api/stats usage-statistics endpoint tests (W7 / T8).
 
 Covers (api.md §14 semantics):
-- each of the seven metric groups asserted against constructed data (turns_7d week-over-week, jobs_7d
-  formatter_count counting kind='formatter' rows, tokens_30d summation, provider_share_30d share,
+- each of the metric groups asserted against constructed data (turns_7d week-over-week, jobs_7d
+  formatter_count counting kind='formatter' rows, tokens_7d / tokens_30d summation with the 7-day
+  window compared against the 30-day one, provider_share_30d share,
   outcomes_30d full status set, daily_turns zero-filled per day);
 - daily_days defaults to 7, applies only to daily_turns (all other fields identical to the 30-day
   request), illegal values -> 400;
@@ -123,6 +124,12 @@ async def test_stats_empty(podium_config) -> None:
         assert status == 200
         assert body["turns_7d"] == {"count": 0, "prev_count": 0, "delta_pct": None}
         assert body["jobs_7d"] == {"count": 0, "formatter_count": 0}
+        assert body["tokens_7d"] == {
+            "input": 0,
+            "output": 0,
+            "total": 0,
+            "available": False,
+        }
         assert body["tokens_30d"] == {
             "input": 0,
             "output": 0,
@@ -225,6 +232,15 @@ async def test_stats_seven_groups_against_constructed_data(podium_config) -> Non
         # formatter counts 2 rows (not the sum of 5+0)
         assert body["jobs_7d"] == {"count": 5, "formatter_count": 2}
 
+        # tokens_7d: only the 2 turns with tokens inside the 7-day window (the 20-day one
+        # falls in the 30-day window but outside the 7-day one; the 40-day one in no window)
+        assert body["tokens_7d"] == {
+            "input": 3000,
+            "output": 1300,
+            "total": 4300,
+            "available": True,
+        }
+
         # tokens_30d: 3 rows with tokens within the 30-day window (the huge amount beyond 40 days not counted)
         assert body["tokens_30d"] == {
             "input": 3500,
@@ -292,6 +308,7 @@ async def test_stats_daily_days_only_affects_daily_turns(podium_config) -> None:
         for key in (
             "turns_7d",
             "jobs_7d",
+            "tokens_7d",
             "tokens_30d",
             "sessions",
             "provider_share_30d",
@@ -324,6 +341,12 @@ async def test_stats_tokens_unavailable_without_token_data(podium_config) -> Non
         )
         status, body = await get_stats(pod)
         assert status == 200
+        assert body["tokens_7d"] == {
+            "input": 0,
+            "output": 0,
+            "total": 0,
+            "available": False,
+        }
         assert body["tokens_30d"] == {
             "input": 0,
             "output": 0,

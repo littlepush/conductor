@@ -792,12 +792,14 @@ agent 的 tool_call 目标可以是服务器上任意绝对路径（workdir 之�
 设计稿 S3.5 Storage 页七组指标的数据来源；turn 的 token 数据来自
 `turn_finished.usage`（协议 §5.2，键级汇总口径见 §4.2b）。
 
-响应（七组指标与设计稿一一对应）：
+响应（指标组与设计稿一一对应；`tokens_7d` 为设计稿之外为
+stand 菜单栏新增的字段，口径与 `tokens_30d` 同款、窗口收窄为 7 天）：
 
 ```json
 {
   "turns_7d":     {"count": 128, "prev_count": 108, "delta_pct": 18.5},
   "jobs_7d":      {"count": 436, "formatter_count": 41},
+  "tokens_7d":    {"input": 213000, "output": 152000, "total": 365000, "available": true},
   "tokens_30d":   {"input": 812000, "output": 608000, "total": 1420000, "available": true},
   "sessions":     {"total": 8, "active": 1, "waiting": 1},
   "daily_turns":  [{"date": "2026-10-20", "count": 24}],
@@ -812,10 +814,13 @@ agent 的 tool_call 目标可以是服务器上任意绝对路径（workdir 之�
 - `daily_days` **只作用于 `daily_turns` 一个字段**（设计稿中仅 DAILY TURNS
   卡片有 7d / 30d 切换），缺省 7，只接受 7 / 30（其余值 400
   `bad_request`）；
-- 其余指标为**固定窗口**，不收参数：`turns_7d` / `jobs_7d` 固定 7 天
-  （`turns_7d` 的 `prev_count` 是再往前一个 7 天窗口）；
+- 其余指标为**固定窗口**，不收参数：`turns_7d` / `jobs_7d` / `tokens_7d`
+  固定 7 天（`turns_7d` 的 `prev_count` 是再往前一个 7 天窗口）；
   `tokens_30d` / `provider_share_30d` / `outcomes_30d` 固定 30 天；
-  `sessions` 为当前时点状态（无窗口）。
+  `sessions` 为当前时点状态（无窗口）；
+- `tokens_7d` 是既有 7 天窗口的同款口径，最初为 macOS 菜单栏应用
+  （stand）的 Tokens in 7 days 菜单行提供数据；设计稿 S3.5 Storage
+  页本身只用 `tokens_30d`；
 
 ### 14.2 口径定义
 
@@ -826,7 +831,7 @@ agent 的 tool_call 目标可以是服务器上任意绝对路径（workdir 之�
   都计，含在途与终态）；**`formatter_count` = 窗口内 `kind='formatter'`
   的 job 行数**——按 job 行计数，不是 `format_retry_count` 求和
   （格式修复重跑不新增 job 行，对应设计稿文案「incl. 41 formatter」）；
-- `tokens_30d`：30 天窗口内创建的 turn，对其 `usage_json` 的
+- `tokens_7d` / `tokens_30d`：窗口内创建的 turn，对其 `usage_json` 的
   `input_tokens` / `output_tokens` 求和（键缺失按 0）；`total` =
   input + output；`available` = 窗口内是否有任何 turn 带 token 数据——
   agent 只上报上下文占用（`used` / `size` / `cost`）或完全未上报时
