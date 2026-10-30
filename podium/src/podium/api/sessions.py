@@ -55,6 +55,7 @@ async def create_session(request: web.Request) -> web.Response:
             title=title_from_blocks(blocks),
             default_provider=params["provider"],
             default_workdir=workdir,
+            default_model=params["model"],
             created_at=now_ts(),
         )
         if params["conductor_template"]:
@@ -81,6 +82,7 @@ async def create_session(request: web.Request) -> web.Response:
                 prompt_blocks=blocks,
                 agent=params["agent"],
                 thought_level=params["thought_level"],
+                model=params["model"],
             )
     except (InvalidPromptBlock, OrchestrationPublishError, StagingFileMissing) as exc:
         return bad_request(str(exc))

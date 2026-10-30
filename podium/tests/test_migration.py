@@ -286,6 +286,74 @@ async def _make_v5_db(path: Path) -> None:
         await conn.commit()
 
 
+# v6 DDL of the four affected tables (without the model columns — schema v7 adds them;
+# the remaining tables are created by init_schema's full schema with IF NOT EXISTS)
+_V6_SCHEMA = """
+CREATE TABLE meta (key TEXT PRIMARY KEY, value TEXT NOT NULL);
+CREATE TABLE sessions (
+    session_id       TEXT PRIMARY KEY,
+    title            TEXT NOT NULL DEFAULT '',
+    default_provider TEXT,
+    default_workdir  TEXT,
+    created_at       TEXT NOT NULL,
+    updated_at       TEXT NOT NULL
+);
+CREATE TABLE turns (
+    turn_id           TEXT PRIMARY KEY,
+    session_id        TEXT NOT NULL,
+    provider          TEXT,
+    agent             TEXT,
+    thought_level     TEXT,
+    workdir           TEXT NOT NULL,
+    prompt_json       TEXT NOT NULL,
+    status            TEXT NOT NULL,
+    mode              TEXT NOT NULL DEFAULT 'single',
+    created_at        TEXT NOT NULL
+);
+CREATE TABLE jobs (
+    job_id              TEXT PRIMARY KEY,
+    turn_id             TEXT NOT NULL,
+    session_id          TEXT NOT NULL,
+    step_id             TEXT NOT NULL,
+    seq                 INTEGER NOT NULL,
+    provider            TEXT NOT NULL,
+    workdir             TEXT NOT NULL,
+    conversation        TEXT,
+    thought_level       TEXT,
+    prompt_json         TEXT NOT NULL,
+    status              TEXT NOT NULL,
+    created_at          TEXT NOT NULL
+);
+CREATE TABLE queued_tasks (
+    queue_id        TEXT PRIMARY KEY,
+    session_id      TEXT NOT NULL,
+    provider        TEXT,
+    agent           TEXT,
+    thought_level   TEXT,
+    workdir         TEXT NOT NULL,
+    prompt_json     TEXT NOT NULL,
+    created_at      TEXT NOT NULL
+);
+"""
+
+
+async def _make_v6_db(path: Path) -> None:
+    """Build a v6-shaped database (the four tables without the model columns) with existing data."""
+    async with aiosqlite.connect(path) as conn:
+        await conn.executescript(_V6_SCHEMA)
+        await conn.execute("INSERT INTO meta(key, value) VALUES ('schema_version', '6')")
+        await conn.execute(
+            "INSERT INTO sessions(session_id, title, default_provider, default_workdir,"
+            " created_at, updated_at) VALUES ('cs_v6', '会话', 'fake', '/w', 't1', 't1')"
+        )
+        await conn.execute(
+            "INSERT INTO turns(turn_id, session_id, provider, workdir, prompt_json,"
+            " status, created_at) VALUES ('tn_v6', 'cs_v6', 'fake', '/w', '[]',"
+            " 'completed', 't1')"
+        )
+        await conn.commit()
+
+
 @pytest.mark.asyncio
 async def test_v5_migration_adds_job_activations(tmp_path: Path) -> None:
     """v4 -> v5: the job_activations table (activation registry) is added, existing data is
@@ -296,7 +364,7 @@ async def test_v5_migration_adds_job_activations(tmp_path: Path) -> None:
     await db.connect()
     await db.init_schema()
     conn = db.connection
-    assert await read_schema_version(path) == 6
+    assert await read_schema_version(path) == 7
     assert "job_activations" in await _table_names(conn)
     # Table shape: the state enum carrier column and the registry fields are all present
     columns = await _columns(conn, "job_activations")
@@ -314,7 +382,7 @@ async def test_v5_migration_adds_job_activations(tmp_path: Path) -> None:
         assert await cursor.fetchall() == [("tn_v4", "completed")]
     # Idempotent: a second init_schema changes nothing
     await db.init_schema()
-    assert await read_schema_version(path) == 6
+    assert await read_schema_version(path) == 7
     await db.close()
 
 
@@ -328,7 +396,7 @@ async def test_v6_migration_adds_queued_tasks(tmp_path: Path) -> None:
     await db.connect()
     await db.init_schema()
     conn = db.connection
-    assert await read_schema_version(path) == 6
+    assert await read_schema_version(path) == 7
     assert "queued_tasks" in await _table_names(conn)
     # Table shape: publish parameters, original prompt blocks, template snapshot and sort key all present
     columns = await _columns(conn, "queued_tasks")
@@ -356,25 +424,68 @@ async def test_v6_migration_adds_queued_tasks(tmp_path: Path) -> None:
         assert await cursor.fetchall() == [("tn_v5", "completed")]
     # Idempotent: a second init_schema changes nothing
     await db.init_schema()
-    assert await read_schema_version(path) == 6
+    assert await read_schema_version(path) == 7
+    await db.close()
+
+
+@pytest.mark.asyncio
+async def test_v6_migration_adds_model_columns(tmp_path: Path) -> None:
+    """v6 -> v7 (Issue #21): four nullable model columns added (sessions.default_model /
+    turns.model / jobs.model / queued_tasks.model), existing rows preserved as-is
+    (new columns NULL), and a second startup is idempotent."""
+    path = tmp_path / "v6.db"
+    await _make_v6_db(path)
+    db = Database(path)
+    await db.connect()
+    await db.init_schema()
+    conn = db.connection
+    assert await read_schema_version(path) == 7
+    assert "default_model" in await _columns(conn, "sessions")
+    assert "model" in await _columns(conn, "turns")
+    assert "model" in await _columns(conn, "jobs")
+    assert "model" in await _columns(conn, "queued_tasks")
+    # Existing rows untouched, new columns default to NULL
+    async with conn.execute(
+        "SELECT default_model FROM sessions WHERE session_id = 'cs_v6'"
+    ) as cursor:
+        assert (await cursor.fetchone())[0] is None
+    async with conn.execute("SELECT model FROM turns WHERE turn_id = 'tn_v6'") as cursor:
+        assert (await cursor.fetchone())[0] is None
+    # The new columns are writable and readable
+    await conn.execute("UPDATE sessions SET default_model = 'p/m1' WHERE session_id = 'cs_v6'")
+    await conn.execute("UPDATE turns SET model = 'p/m1' WHERE turn_id = 'tn_v6'")
+    await conn.commit()
+    async with conn.execute(
+        "SELECT default_model FROM sessions WHERE session_id = 'cs_v6'"
+    ) as cursor:
+        assert (await cursor.fetchone())[0] == "p/m1"
+    # Idempotent: a second init_schema changes nothing
+    await db.init_schema()
+    assert await read_schema_version(path) == 7
     await db.close()
 
 
 @pytest.mark.asyncio
 async def test_fresh_db_is_latest(tmp_path: Path) -> None:
-    """A fresh database is created directly at the latest schema (14 tables + schema_version=6 + the three new columns)."""
+    """A fresh database is created directly at the latest schema (14 tables + schema_version=7 + the v4 wait columns and the v7 model columns)."""
     path = tmp_path / "fresh.db"
     db = Database(path)
     await db.connect()
     await db.init_schema()
     names = await _table_names(db.connection)
     assert set(OLD_TABLES) | set(NEW_TABLES) <= names
-    assert await read_schema_version(path) == 6
+    assert await read_schema_version(path) == 7
     job_columns = await _columns(db.connection, "jobs")
     turn_columns = await _columns(db.connection, "turns")
+    session_columns = await _columns(db.connection, "sessions")
+    queue_columns = await _columns(db.connection, "queued_tasks")
     assert "wait_kind" in job_columns
     assert "waiting_request_json" in job_columns
     assert "resumed_from" in turn_columns
+    assert "model" in job_columns
+    assert "model" in turn_columns
+    assert "model" in queue_columns
+    assert "default_model" in session_columns
     await db.close()
 
 
@@ -387,7 +498,7 @@ async def test_v1_migration_preserves_data(tmp_path: Path) -> None:
     await db.connect()
     await db.init_schema()
     conn = db.connection
-    assert await read_schema_version(path) == 6
+    assert await read_schema_version(path) == 7
     assert set(NEW_TABLES) <= await _table_names(conn)
     # turns: row count and old row content match column by column; new columns take defaults
     async with conn.execute("SELECT * FROM turns ORDER BY turn_id") as cursor:
@@ -453,7 +564,7 @@ async def test_v1_migration_idempotent(tmp_path: Path) -> None:
     await db2.connect()
     await db2.init_schema()
     conn = db2.connection
-    assert await read_schema_version(path) == 6
+    assert await read_schema_version(path) == 7
     assert await _table_names(conn) == names_before
     async with conn.execute("SELECT COUNT(*) FROM turns") as cursor:
         assert (await cursor.fetchone())[0] == turns_before
@@ -502,7 +613,7 @@ async def test_v1_migration_failure_leaves_db_intact(tmp_path: Path, monkeypatch
     db2 = Database(path)
     await db2.connect()
     await db2.init_schema()
-    assert await read_schema_version(path) == 6
+    assert await read_schema_version(path) == 7
     async with db2.connection.execute("SELECT COUNT(*) FROM turns") as cursor:
         assert (await cursor.fetchone())[0] == 2
     await db2.close()
@@ -577,7 +688,7 @@ async def test_v3_migration_adds_three_columns(tmp_path: Path) -> None:
     await db.connect()
     await db.init_schema()
     conn = db.connection
-    assert await read_schema_version(path) == 6
+    assert await read_schema_version(path) == 7
     job_columns = await _columns(conn, "jobs")
     turn_columns = await _columns(conn, "turns")
     assert "wait_kind" in job_columns
@@ -630,7 +741,7 @@ async def test_v3_migration_idempotent(tmp_path: Path) -> None:
     await db2.connect()
     await db2.init_schema()
     conn = db2.connection
-    assert await read_schema_version(path) == 6
+    assert await read_schema_version(path) == 7
     assert await _columns(conn, "jobs") == job_columns
     assert await _columns(conn, "turns") == turn_columns
     # Each column appears exactly once (no duplicate column additions)
@@ -652,7 +763,7 @@ async def test_v1_upgrade_also_gets_three_columns(tmp_path: Path) -> None:
     await db.connect()
     await db.init_schema()
     conn = db.connection
-    assert await read_schema_version(path) == 6
+    assert await read_schema_version(path) == 7
     job_columns = await _columns(conn, "jobs")
     turn_columns = await _columns(conn, "turns")
     assert "wait_kind" in job_columns

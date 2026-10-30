@@ -70,6 +70,7 @@ async def test_queue_list_order_fields_and_no_paging(podium_config) -> None:
         assert item["provider"] == "fake"
         assert item["agent"] is None
         assert item["thought_level"] is None
+        assert item["model"] is None
         assert item["workdir"] == WORKDIR
         assert item["prompt"] == [{"type": "text", "text": "任务B"}]
         assert item["conductor_template"] is None

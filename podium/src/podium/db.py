@@ -43,7 +43,7 @@ from pathlib import Path
 
 import aiosqlite
 
-SCHEMA_VERSION = 6
+SCHEMA_VERSION = 7
 
 _SCHEMA_SQL = """
 CREATE TABLE IF NOT EXISTS meta (
@@ -57,7 +57,9 @@ CREATE TABLE IF NOT EXISTS sessions (
     default_provider TEXT,
     default_workdir  TEXT,
     created_at       TEXT NOT NULL,
-    updated_at       TEXT NOT NULL
+    updated_at       TEXT NOT NULL,
+    -- schema v7: the session-level default model (Issue #21; single-mode turns fall back to it)
+    default_model    TEXT
 );
 
 CREATE TABLE IF NOT EXISTS bindings (
@@ -98,7 +100,9 @@ CREATE TABLE IF NOT EXISTS turns (
     template_json     TEXT,
     response_text     TEXT,
     -- schema v4: the previous link turn identifier on the continuation chain (NULL = not a continuation turn)
-    resumed_from      TEXT
+    resumed_from      TEXT,
+    -- schema v7: the resolved model of a single turn (NULL = unspecified; orchestration turns always NULL, Issue #21)
+    model             TEXT
 );
 CREATE INDEX IF NOT EXISTS idx_turns_session ON turns(session_id, created_at);
 
@@ -149,7 +153,9 @@ CREATE TABLE IF NOT EXISTS jobs (
     wait_kind           TEXT,
     -- schema v4: the original text of the waiting human request (the JSON text of
     -- kind / title / description / options; written while waiting, cleared when resolved)
-    waiting_request_json TEXT
+    waiting_request_json TEXT,
+    -- schema v7: the model the job spawns with (single turns; NULL for orchestration steps until the step-level model lands, Issue #21)
+    model               TEXT
 );
 CREATE INDEX IF NOT EXISTS idx_jobs_turn ON jobs(turn_id, seq);
 
@@ -204,7 +210,9 @@ CREATE TABLE IF NOT EXISTS queued_tasks (
     template_name     TEXT,
     template_version  INTEGER,
     template_json     TEXT,
-    created_at      TEXT NOT NULL       -- the FIFO sort key
+    created_at      TEXT NOT NULL,      -- the FIFO sort key
+    -- schema v7: the resolved model (single tasks; NULL for orchestration tasks, Issue #21)
+    model           TEXT
 );
 CREATE INDEX IF NOT EXISTS idx_queued_tasks_session ON queued_tasks(session_id, created_at);
 
@@ -476,6 +484,18 @@ class Database:
             # schema above (IF NOT EXISTS, harmless when run repeatedly); no extra migration statements are
             # needed here, and the version number is written back at the end of the function.
             pass
+        if version is not None and version < 7:
+            # v6 -> v7: the model selection parameter (Issue #21) — four nullable TEXT columns:
+            # sessions.default_model (the session-level default), turns.model (the resolved model of a single turn),
+            # jobs.model (the model the job spawns with), queued_tasks.model (the resolved model frozen at enqueue).
+            # All four columns are nullable; NULL on old rows is the default value, existing data untouched.
+            # Columns are added one by one, each checking existence first: a half-done column left by a mid-way
+            # failure is skipped on the next startup (idempotent), and the version number not being written back means
+            # it runs again without adding the column twice.
+            await self._add_column_if_missing("sessions", "default_model", "TEXT")
+            await self._add_column_if_missing("turns", "model", "TEXT")
+            await self._add_column_if_missing("jobs", "model", "TEXT")
+            await self._add_column_if_missing("queued_tasks", "model", "TEXT")
         await conn.execute(
             "INSERT INTO meta(key, value) VALUES ('schema_version', ?)"
             " ON CONFLICT(key) DO UPDATE SET value = excluded.value",

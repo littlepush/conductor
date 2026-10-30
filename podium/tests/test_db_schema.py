@@ -1,4 +1,4 @@
-"""db schema tests (design D7): the turns table thought_level column + the schema_version marker.
+"""db schema tests (design D7): the turns table thought_level / model columns + the schema_version marker.
 
 Development-stage convention: no migration mechanism — new columns are added directly to the CREATE TABLE statements, and an existing old database is deleted and rebuilt by the user.
 """
@@ -25,7 +25,8 @@ async def test_turns_table_has_thought_level_column(tmp_path: Path) -> None:
         ):
             columns = {row[1] for row in await cursor.fetchall()}
         assert "thought_level" in columns
-        assert await read_schema_version(db_path) == SCHEMA_VERSION == 6
+        assert "model" in columns
+        assert await read_schema_version(db_path) == SCHEMA_VERSION == 7
     finally:
         await db.close()
 

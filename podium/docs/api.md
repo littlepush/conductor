@@ -79,7 +79,7 @@ curl -X POST http://127.0.0.1:4099/api/sessions \
   -d '{"provider": "opencode", "workdir": "/path/to/project", "text": "把安装步骤整理成表格"}'
 ```
 
-- body：`{provider, workdir, text? | prompt?, agent?, thought_level?}`
+- body：`{provider, workdir, text? | prompt?, agent?, thought_level?, model?}`
   - `provider` / `workdir` 必填（workdir 须为存在的目录），并成为**会话缺省值**；
   - `text`（便捷字符串）与 `prompt[]`（结构化块，仅允许 `text` / `resource_link` 两类）**二选一**，同给 400；
   - `agent` 可选 = metadata 中 **mode 型（primary）条目的 id**（含 `default` 标记者即 provider 默认；补充通道的 subagent 条目 id 传入会被 baton exit 2 拒绝）；省略 = provider 默认，podium 透传不校验；
@@ -87,6 +87,13 @@ curl -X POST http://127.0.0.1:4099/api/sessions \
     `thought_levels`）；省略 = 不调整；podium 只校验非空字符串、值内容不校验
     （透传），无法生效时 baton 上报 `thought_level_apply_failed` error 事件降级，
     **turn 不阻断**；
+  - `model` 可选字符串（Issue #21）= metadata `models` 条目的 id（
+    `provider_id/model_id` 形态）；与 provider / workdir 同列**会话缺省值**（
+    `default_model`）；仅对**单一 turn** 生效——本 turn 带 `conductor_template`
+    （编排发布）时忽略（编排 turn 的模型选择由步骤配置承载，发布参数不消费），
+    取值形态只校验非空字符串、值内容不校验（透传），无法生效时 baton 上报
+    `model_apply_failed` error 事件降级，**turn 不阻断**；省略且会话亦无缺省
+    值 = 不传，baton 按 provider 自身缺省行为定模型
   - `conductor_template` 可选（C3）= 编排模板名（api.md §11 创建）。出现即本
     turn 为**编排 turn**（`mode=orchestrated`）：`provider` 变为可选（各步骤
     回退会话缺省值，仍缺的步骤 → 400 并指名步骤）；发布时对模板做完整快照
@@ -113,7 +120,7 @@ curl -X POST http://127.0.0.1:4099/api/sessions/$SID/turns \
   -d '{"text": "再补充一个章节"}'
 ```
 
-- body：`{provider?, workdir?, text? | prompt?, agent?, thought_level?, conductor_template?}`——缺省回退会话缺省值；显式传入仅覆盖本 turn，**缺省值固定不刷新**（D6）；`thought_level` 语义同 §4.1（非空字符串校验，值内容透传不校验）；`conductor_template` 语义同 §4.1（C3：编排 turn，`provider` 可省略，各步骤回退会话缺省值，仍缺 → 400 指名步骤；模板查无 → 404）；
+- body：`{provider?, workdir?, text? | prompt?, agent?, thought_level?, model?, conductor_template?}`——缺省回退会话缺省值；显式传入仅覆盖本 turn，**缺省值固定不刷新**（D6）；`thought_level` 语义同 §4.1（非空字符串校验，值内容透传不校验）；`model` 语义同 §4.1（会话缺省值回退，仅单一 turn 生效；编排 turn 忽略——模型选择由步骤配置承载，Issue #21）；`conductor_template` 语义同 §4.1（C3：编排 turn，`provider` 可省略，各步骤回退会话缺省值，仍缺 → 400 指名步骤；模板查无 → 404）；
 - 查无会话 → 404；**会话有在途 turn（或队列非空）→ 不再 409，改为进入排队队列**（202 `{"status": "queued", "queue_id": …}`，见 §4.2h）；会话空闲且队列空 → 直接执行，响应 `202 {"turn_id": "…", "status": "pending"}`（双形态响应，§4.2h）。
 
 ### 4.2a turn 列表过滤（C3）
@@ -303,6 +310,7 @@ item 形态（`GET …/queue` 的元素）：
   "provider": "opencode",
   "agent": null,
   "thought_level": null,
+  "model": null,
   "workdir": "/path/to/project",
   "prompt": [{"type": "text", "text": "再补充一个常见问题章节"}],
   "conductor_template": {"name": "demo", "version": 3},
@@ -311,6 +319,7 @@ item 形态（`GET …/queue` 的元素）：
 ```
 
 - `prompt`：完整块数组（用户原始输入，回填输入框的数据源）；
+- `model`：解析后的模型（单一任务；编排任务为 null——入队冻结，出队不重解析，Issue #21）；
 - `conductor_template`：编排任务为快照标识 `{name, version}`（模板本体不外露；
   入队时冻结，出队不重读 templates 表——模板删除 / 改版不影响已排队任务），
   简单任务为 null；
@@ -349,6 +358,7 @@ curl -X PATCH http://127.0.0.1:4099/api/sessions/$SID \
 - `active_turn`（列表与详情同口径）：会话在途 turn（status 为 pending / running，每会话至多一条，发布互斥锁 D13 保证）的完整序列化快照；无在途为 **null**（终态 turn 不算在途）。快照与 turn 详情同形态——`prompt_json` / `template_json` 不返回，单条体积可控；列表项与详情同口径含 `steps_total`（口径见 §4.2b）；
 - `last_turn_status`（列表与详情同口径，纯增量字段，向后兼容）：该会话**最新一条 turn** 的 status——有在途时即该在途 turn 的 status（与 `active_turn` 同一口径，不产生第二种读法），无在途时即最后一条终态 turn 的 status（completed / failed / cancelled 等）；会话尚无 turn 时为 **null**。前端侧栏状态圆点以此作为服务端权威读数（终态 failed 不再被「无在途」推导回绿色，Issue #12）；
 - `sessions.updated_at` 统一口径：**最近任务活动时间**——只有 turn 发布（pending 建立）与 turn 终态两个刷新点；重命名等元数据修改**不刷新**。侧栏「时间」展示的是活动时间；
+- 会话对象携带 `default_provider` / `default_workdir` / **`default_model`**（Issue #21，创建时由首个 turn 的发布参数固化，D6 固定不刷新）；`default_model` 为 null = 未指定——追加 turn 省略 `model` 时回退到它，再缺 = 不传，baton 按 provider 自身缺省行为定模型；
 - 重命名（`PATCH /api/sessions/{sid}`）：
   - 请求体 `{"title": "新标题"}`；title 去首尾空白后非空、长度 ≤ 100（违例 400 `bad_request`；非字符串 / 缺 title 同样 400）；查无会话 → 404；
   - 只改 title，存去首尾空白后的值；创建时的标题派生规则不变（首条 prompt 首段文本前 50 字符，§4.1）；
@@ -373,7 +383,7 @@ curl -X DELETE http://127.0.0.1:4099/api/sessions/$SID    # 204
 | 方法 路径 | 说明 |
 | --- | --- |
 | `GET /api/sessions/{sid}/turns` | 会话的 turn 列表（分页，创建时间倒序） |
-| `GET /api/sessions/{sid}/turns/{tid}` | turn 详情：status / stop_reason / exit_code / **agent** / **thought_level**（发布时指定的推理力度档位，NULL = 未指定）/ created_at / started_at / finished_at / duration_ms / usage / error_code / error_message / baton_instance / baton_version / agent_session_id / prompt_summary / open_tool_calls / wait_kind / waiting_request（等待中才有值，见 §4.2f） |
+| `GET /api/sessions/{sid}/turns/{tid}` | turn 详情：status / stop_reason / exit_code / **agent** / **thought_level**（发布时指定的推理力度档位，NULL = 未指定）/ **model**（解析后的模型，单一 turn；编排 turn 恒 NULL——模型选择由步骤配置承载，Issue #21）/ created_at / started_at / finished_at / duration_ms / usage / error_code / error_message / baton_instance / baton_version / agent_session_id / prompt_summary / open_tool_calls / wait_kind / waiting_request（等待中才有值，见 §4.2f） |
 | `POST /api/sessions/{sid}/turns/{tid}/cancel` | 取消在途 turn → 202 `{"turn_id","cancel_via":"command"\|"sigterm"}`；终态 → 409 `turn_not_cancellable`。T3 多播：对该 turn 的全部在途上下文逐个处理——有活动 baton 连接走 `cancel_turn` 命令，无连接向进程发 SIGTERM（协议声明二者等价）；并行轮的多个在途分支一并终止 |
 | `POST /api/sessions/{sid}/turns/{tid}/human-input` | 人工应答提交（C5 §4.2d / pause §4.2f）→ 按等待类型分流：`declared` 返回 202 `{"job_id","status":"completed"}`，body `{"text": "<意见全文>", "verdict": "<结论>"}`；`agent_question` 返回 202 `{"job_id","status":"running"}`，body `{"choice": "<选项>", "text": "<可选补充>"}`。校验：两个字段都没有 → 400；`declared` 路径 `text` 必填非空（400），声明 marker 契约的步骤 `verdict` 必填且 ∈ 枚举（400），未声明契约不允许 verdict（400）；`agent_question` 路径 `choice` 必填非空且属于该请求的选项（400），`text` 可选；无等待中的人工确认（重复 / 迟到提交）→ 409 `not_waiting`；turn 归属不符 → 404。`declared` 路径提交成功：text 全文物化为归因于 human job 的消息（role=user / origin=human），契约值直接取 verdict，引擎从该 job 接续推进（含进程重启后的 resume 路径）；`agent_question` 路径提交成功：答案透传给正在等待的 agent，job 回到 running，不物化消息 |
 | `GET /api/sessions/{sid}/turns/{tid}/messages` | turn 历史（归一化消息，分页） |
@@ -499,6 +509,7 @@ baton 事件流、不进断线补洞序列——重连后以 `GET …/queue` 的
 | `BATON_AUTH_TOKEN`（env） | podium spawn 生成注入的 turn 级一次性令牌（D16） |
 | `--agent`（可选） | 发布请求 `agent`（mode 型条目 id；省略 = provider 默认；podium 透传不校验，未知 id 由 baton exit 2 拒绝） |
 | `--thought-level`（可选） | 发布请求 `thought_level`（推理力度档位；省略 = 不调整；podium 透传不校验，无法生效由 baton 降级 error 事件；**一律等号形式拼接** `--thought-level=<value>`，值以 `-` 开头也不会被解析成旗标） |
+| `--model`（可选，Issue #21） | 发布请求 `model`（单一 turn；缺省取 session.default_model，编排 turn 不下发；省略 = 不传，baton 按 provider 自身缺省行为定模型；podium 透传不校验，无法生效由 baton 降级 error 事件；**一律等号形式拼接** `--model=<value>`，注入防护同 `--thought-level`） |
 | `--conversation`（可选，C2） | 在途 job 的对话槽位（设计 §4.7）：缺省不传 = 主槽 main（行为与旧版逐字一致，双向兼容——旧版 podium 不传参，旧版 baton 不识该参数）；编排步骤的槽位寻址（每步骤一个槽位）随编排引擎（C3）交付。binding 槽位端点：`GET/PUT /sessions/{sid}/providers/{provider}/conversations/{conversation}/binding`（内部端点，D15+D16 防护；既有无槽位路径冻结等价 main） |
 | prompt 内容 | 发布请求 `text` / `prompt[]`，经 WS prompt 命令在 session_started 后下发 |
 

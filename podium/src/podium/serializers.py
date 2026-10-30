@@ -171,6 +171,7 @@ def queued_task_to_api(row: dict[str, Any]) -> dict[str, Any]:
         "provider": row["provider"],
         "agent": row["agent"],
         "thought_level": row["thought_level"],
+        "model": row["model"],
         "workdir": row["workdir"],
         "prompt": json.loads(row["prompt_json"]),
         "conductor_template": (

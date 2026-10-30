@@ -45,7 +45,7 @@ def session_to_api(
 def extract_turn_params(
     body: dict[str, Any], *, require_all: bool
 ) -> tuple[dict[str, Any] | None, web.Response | None]:
-    """Parse the publish parameters: provider / workdir / agent / text|prompt -> the block list.
+    """Parse the publish parameters: provider / workdir / agent / thought_level / model / text|prompt -> the block list.
 
     require_all=True (session creation): provider and workdir are required;
     require_all=False (append): omissions are allowed (the caller falls back
@@ -60,6 +60,7 @@ def extract_turn_params(
     workdir = body.get("workdir")
     agent = body.get("agent")
     thought_level = body.get("thought_level")
+    model = body.get("model")
     conductor_template = body.get("conductor_template")
     text = body.get("text")
     prompt = body.get("prompt")
@@ -69,6 +70,7 @@ def extract_turn_params(
         ("workdir", workdir),
         ("agent", agent),
         ("thought_level", thought_level),
+        ("model", model),
         ("conductor_template", conductor_template),
     ):
         if value is not None and (not isinstance(value, str) or not value.strip()):
@@ -78,6 +80,9 @@ def extract_turn_params(
     agent = agent.strip() if isinstance(agent, str) else None
     # thought_level is only validated as a non-empty string; the value content is not validated (passthrough; an invalid value is degraded by baton, design D5)
     thought_level = thought_level.strip() if isinstance(thought_level, str) else None
+    # model is validated the same way as thought_level (Issue #21): a non-empty string, the value content is not
+    # validated (passthrough; an unusable value is degraded by baton with a model_apply_failed error event)
+    model = model.strip() if isinstance(model, str) else None
     conductor_template = conductor_template.strip() if isinstance(conductor_template, str) else None
 
     if require_all:
@@ -105,6 +110,7 @@ def extract_turn_params(
         "workdir": workdir,
         "agent": agent,
         "thought_level": thought_level,
+        "model": model,
         "conductor_template": conductor_template,
         "blocks": blocks,
     }, None

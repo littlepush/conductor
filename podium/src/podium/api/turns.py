@@ -77,6 +77,9 @@ async def append_turn(request: web.Request) -> web.Response:
     # Default fallback: the provider / workdir defaults take the session defaults (an explicit value only overrides this turn,
     # the default values are fixed and not refreshed — D6, not rewritten after the session row is created)
     provider = params["provider"] or session.get("default_provider")
+    # model (Issue #21): same default fallback reading as provider — an explicit value only overrides this turn;
+    # an orchestration turn ignores it (the step configuration carries the model choice; the publish argument is not consumed)
+    model = params["model"] or session.get("default_model")
     try:
         # The publish-lock validation confirms the session exists (SessionNotFound) — mutually exclusive with DELETE (D13)
         if params["conductor_template"]:
@@ -102,6 +105,7 @@ async def append_turn(request: web.Request) -> web.Response:
             prompt_blocks=params["blocks"],
             agent=params["agent"],
             thought_level=params["thought_level"],
+            model=model if not params["conductor_template"] else None,
             template_row=template_row if params["conductor_template"] else None,
             default_provider=provider,
         )

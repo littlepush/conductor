@@ -347,6 +347,7 @@ class TurnManager:
         prompt_blocks: list[dict],
         agent: str | None = None,
         thought_level: str | None = None,
+        model: str | None = None,
     ) -> ActiveTurn:
         """Publish one turn: validate -> register (inside the lock) -> execute asynchronously. Returns the in-flight context.
 
@@ -365,6 +366,7 @@ class TurnManager:
             prompt_blocks=prompt_blocks,
             agent=agent,
             thought_level=thought_level,
+            model=model,
             single_identity=f"__single__:{provider}",
         )
         ctx.task = asyncio.get_running_loop().create_task(self._run_turn(ctx))
@@ -676,6 +678,7 @@ class TurnManager:
         prompt_blocks: list[dict],
         agent: str | None = None,
         thought_level: str | None = None,
+        model: str | None = None,
         template_row: dict | None = None,
         default_provider: str | None = None,
     ) -> PublishStarted | PublishEnqueued:
@@ -689,7 +692,9 @@ class TurnManager:
         behavior fully identical to the original publish_turn /
         publish_orchestrated_turn. With a template_row given it is an
         orchestration publish (the default provider falls back via
-        default_provider). The provider default fallback resolution of the same
+        default_provider; a publish `model` is not consumed — the step
+        configuration carries the model choice, Issue #21). The provider default
+        fallback resolution of the same
         reading as a direct publish is done before enqueueing (design §4.2): when
         the resolution fails, the enqueue fails fast (ProviderMissing /
         OrchestrationPublishError, the API layer turns it into 400) and no queue
@@ -719,6 +724,7 @@ class TurnManager:
                         prompt_blocks=prompt_blocks,
                         agent=agent,
                         thought_level=thought_level,
+                        model=model,
                         single_identity=f"__single__:{provider}",
                     )
                     ctx.task = asyncio.get_running_loop().create_task(self._run_turn(ctx))
@@ -750,6 +756,7 @@ class TurnManager:
                 prompt_blocks=prompt_blocks,
                 agent=agent,
                 thought_level=thought_level,
+                model=model,
                 template_row=template_row,
             )
             if active is None:
@@ -783,6 +790,7 @@ class TurnManager:
         prompt_blocks: list[dict],
         agent: str | None = None,
         thought_level: str | None = None,
+        model: str | None = None,
         ensure_session: bool = True,
         single_identity: str | None = None,
     ) -> ActiveTurn:
@@ -805,6 +813,7 @@ class TurnManager:
                 prompt_blocks=prompt_blocks,
                 agent=agent,
                 thought_level=thought_level,
+                model=model,
                 ensure_session=ensure_session,
                 single_identity=single_identity,
             )
@@ -818,6 +827,7 @@ class TurnManager:
         prompt_blocks: list[dict],
         agent: str | None = None,
         thought_level: str | None = None,
+        model: str | None = None,
         ensure_session: bool = True,
         single_identity: str | None = None,
         turn_id: str | None = None,
@@ -886,6 +896,7 @@ class TurnManager:
             provider=provider,
             agent=agent,
             thought_level=thought_level,
+            model=model,
             workdir=workdir,
             prompt_blocks=prompt_blocks,
             status="pending",
@@ -907,6 +918,7 @@ class TurnManager:
             workdir=workdir,
             conversation=None,
             thought_level=thought_level,
+            model=model,
             prompt_json=json.dumps(job_prompt_blocks, ensure_ascii=False),
             status="pending",
             created_at=now,
@@ -936,6 +948,7 @@ class TurnManager:
             token=secrets.token_urlsafe(32),
             created_at=now,
             thought_level=thought_level,
+            model=model,
             job_id=job_id,
             job_provider=provider,
         )

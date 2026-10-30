@@ -3,7 +3,7 @@
 
 podium's reconciliation-matrix and metadata-collection tests use it to play the baton subprocess (real-baton
 e2e has its own scripts). The observation file (FAKE_OBSERVE_FILE) records the received argv, the parsed
---thought-level value, and the injected auth environment variables as JSON; FAKE_APPEND_OBSERVE_FILE
+--thought-level / --model values, and the injected auth environment variables as JSON; FAKE_APPEND_OBSERVE_FILE
 appends one line per execution (spawn counting).
 
 Environment variables:
@@ -36,6 +36,14 @@ def parse_thought_level(argv: list[str]) -> str | None:
     return None
 
 
+def parse_model(argv: list[str]) -> str | None:
+    """Parse --model=<value> from argv (equals-sign form only; None by default; the same reading as parse_thought_level)."""
+    for arg in argv:
+        if arg.startswith("--model="):
+            return arg[len("--model=") :]
+    return None
+
+
 def main() -> int:
     observe = os.environ.get("FAKE_OBSERVE_FILE")
     if observe:
@@ -44,6 +52,7 @@ def main() -> int:
                 {
                     "argv": sys.argv,
                     "thought_level": parse_thought_level(sys.argv),
+                    "model": parse_model(sys.argv),
                     "env": {
                         "BATON_AUTH_TOKEN": os.environ.get("BATON_AUTH_TOKEN"),
                         "BATON_SERVER_URL": os.environ.get("BATON_SERVER_URL"),

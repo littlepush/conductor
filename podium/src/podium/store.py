@@ -117,13 +117,22 @@ class Store:
         title: str = "",
         default_provider: str | None = None,
         default_workdir: str | None = None,
+        default_model: str | None = None,
         created_at: str,
     ) -> None:
         """Insert a session row (for tests and the S2 creation endpoint)."""
         await self._conn.execute(
             "INSERT INTO sessions(session_id, title, default_provider, default_workdir,"
-            " created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?)",
-            (session_id, title, default_provider, default_workdir, created_at, created_at),
+            " default_model, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?)",
+            (
+                session_id,
+                title,
+                default_provider,
+                default_workdir,
+                default_model,
+                created_at,
+                created_at,
+            ),
         )
         await self._commit()
 
@@ -277,6 +286,7 @@ class Store:
         provider: str | None = None,
         agent: str | None = None,
         thought_level: str | None = None,
+        model: str | None = None,
         template_name: str | None = None,
         template_version: int | None = None,
         template_json: str | None = None,
@@ -291,14 +301,15 @@ class Store:
         """
         await self._conn.execute(
             "INSERT INTO queued_tasks(queue_id, session_id, provider, agent, thought_level,"
-            " workdir, prompt_json, template_name, template_version, template_json, created_at)"
-            " VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+            " model, workdir, prompt_json, template_name, template_version, template_json, created_at)"
+            " VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
             (
                 queue_id,
                 session_id,
                 provider,
                 agent,
                 thought_level,
+                model,
                 workdir,
                 json.dumps(prompt_blocks, ensure_ascii=False),
                 template_name,
@@ -375,6 +386,7 @@ class Store:
         created_at: str,
         agent: str | None = None,
         thought_level: str | None = None,
+        model: str | None = None,
     ) -> None:
         """The explicit close-out of a failed dequeue (design §4.7): construct a failed turn directly without going through the publish path.
 
@@ -401,14 +413,15 @@ class Store:
             try:
                 await conn.execute(
                     "INSERT INTO turns(turn_id, session_id, provider, agent, thought_level,"
-                    " workdir, prompt_json, status, error_code, error_message, created_at)"
-                    " VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                    " model, workdir, prompt_json, status, error_code, error_message, created_at)"
+                    " VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
                     (
                         turn_id,
                         session_id,
                         provider,
                         agent,
                         thought_level,
+                        model,
                         workdir,
                         json.dumps(prompt_blocks, ensure_ascii=False),
                         "failed",
@@ -457,6 +470,7 @@ class Store:
         status: str,
         created_at: str,
         thought_level: str | None = None,
+        model: str | None = None,
         mode: str = "single",
         template_name: str | None = None,
         template_version: int | None = None,
@@ -470,18 +484,20 @@ class Store:
         carried by the mode column); template_* is the template snapshot at
         publish time (the reproduction basis); resumed_from is the previous
         link turn identifier on the continuation chain (NULL = not a
-        continuation turn).
+        continuation turn). model is the resolved model of a single turn
+        (NULL = unspecified; orchestration turns always NULL, Issue #21).
         """
         await self._conn.execute(
-            "INSERT INTO turns(turn_id, session_id, provider, agent, thought_level, workdir,"
+            "INSERT INTO turns(turn_id, session_id, provider, agent, thought_level, model, workdir,"
             " prompt_json, status, created_at, mode, template_name, template_version,"
-            " template_json, resumed_from) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+            " template_json, resumed_from) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
             (
                 turn_id,
                 session_id,
                 provider,
                 agent,
                 thought_level,
+                model,
                 workdir,
                 json.dumps(prompt_blocks, ensure_ascii=False),
                 status,
@@ -602,6 +618,7 @@ class Store:
         created_at: str,
         conversation: str | None = None,
         thought_level: str | None = None,
+        model: str | None = None,
         wait_kind: str | None = None,
         waiting_request_json: str | None = None,
     ) -> None:
@@ -612,13 +629,14 @@ class Store:
         pause); the same for waiting_request_json — the original text of the
         waiting human request (the declared path is composed by the engine from
         the step config and the marker contract; the agent_question path is
-        written verbatim from the baton event).
+        written verbatim from the baton event). model is the model the job
+        spawns with (single turns; NULL for orchestration steps, Issue #21).
         """
         await self._conn.execute(
             "INSERT INTO jobs(job_id, turn_id, session_id, kind, step_id, iteration,"
-            " seq, provider, agent, workdir, conversation, thought_level, prompt_json,"
+            " seq, provider, agent, workdir, conversation, thought_level, model, prompt_json,"
             " status, created_at, wait_kind, waiting_request_json)"
-            " VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+            " VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
             (
                 job_id,
                 turn_id,
@@ -632,6 +650,7 @@ class Store:
                 workdir,
                 conversation,
                 thought_level,
+                model,
                 prompt_json,
                 status,
                 created_at,

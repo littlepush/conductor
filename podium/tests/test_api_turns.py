@@ -277,6 +277,95 @@ async def test_thought_level_passthrough_via_http(podium_config) -> None:
 
 
 @pytest.mark.asyncio
+async def test_model_passthrough_via_http(podium_config) -> None:
+    """model (Issue #21): create/append -> spawn argv contains the equals-form parameter and it is persisted
+    and echoed; append omitting it falls back to the session default (fixed, not refreshed); an explicit
+    value overrides this turn only; orchestration turns ignore it (covered in test_publish_orchestrated.py)."""
+    async with running_podium(fake_config(podium_config)) as pod:
+        observe = observe_path(pod, "model-create")
+        os.environ["FAKE_OBSERVE_FILE"] = str(observe)
+        try:
+            created = await create_session_http(pod, model="acme/big-one")
+        finally:
+            os.environ.pop("FAKE_OBSERVE_FILE", None)
+        session_id = created["session_id"]
+        await wait_turn_terminal(pod.store, created["turn_id"])
+        row = await pod.store.get_turn(created["turn_id"])
+        assert row["model"] == "acme/big-one"
+        # The session default is fixed at creation (same reading as provider / workdir, D6)
+        session_row = await pod.store.get_session(session_id)
+        assert session_row["default_model"] == "acme/big-one"
+        observation = json.loads(observe.read_text(encoding="utf-8"))
+        # The equals form (the injection-protection rule, same as --thought-level)
+        assert "--model=acme/big-one" in observation["argv"]
+        assert observation["model"] == "acme/big-one"
+
+        # Append with an explicit model -> persisted + argv; the session default stays put
+        observe2 = observe_path(pod, "model-append")
+        os.environ["FAKE_OBSERVE_FILE"] = str(observe2)
+        try:
+            async with (
+                aiohttp.ClientSession() as session,
+                session.post(
+                    f"{pod.base_url}/api/sessions/{session_id}/turns",
+                    json={"text": "第二个", "model": "acme/small"},
+                ) as resp,
+            ):
+                assert resp.status == 202
+                second = (await resp.json())["turn_id"]
+        finally:
+            os.environ.pop("FAKE_OBSERVE_FILE", None)
+        await wait_turn_terminal(pod.store, second)
+        row2 = await pod.store.get_turn(second)
+        assert row2["model"] == "acme/small"
+        observation2 = json.loads(observe2.read_text(encoding="utf-8"))
+        assert "--model=acme/small" in observation2["argv"]
+        assert (await pod.store.get_session(session_id))["default_model"] == "acme/big-one"
+
+        # Append omitting the model -> falls back to the session default and spawns with it
+        observe3 = observe_path(pod, "model-omit")
+        os.environ["FAKE_OBSERVE_FILE"] = str(observe3)
+        try:
+            async with (
+                aiohttp.ClientSession() as session,
+                session.post(
+                    f"{pod.base_url}/api/sessions/{session_id}/turns",
+                    json={"text": "第三个"},
+                ) as resp,
+            ):
+                assert resp.status == 202
+                third = (await resp.json())["turn_id"]
+        finally:
+            os.environ.pop("FAKE_OBSERVE_FILE", None)
+        await wait_turn_terminal(pod.store, third)
+        row3 = await pod.store.get_turn(third)
+        assert row3["model"] == "acme/big-one"
+        observation3 = json.loads(observe3.read_text(encoding="utf-8"))
+        assert "--model=acme/big-one" in observation3["argv"]
+
+
+@pytest.mark.asyncio
+async def test_model_validation_400(podium_config) -> None:
+    """model: empty string / whitespace only / non-string -> 400 (the same non-empty-string validation as thought_level)."""
+    async with running_podium(fake_config(podium_config)) as pod:
+        async with aiohttp.ClientSession() as session:
+            for bad in ("", "   ", 123, ["m"], {"value": "m"}):
+                async with session.post(
+                    f"{pod.base_url}/api/sessions", json=create_session_http_body(model=bad)
+                ) as resp:
+                    assert resp.status == 400, f"model={bad!r}"
+                    assert (await resp.json())["error"]["code"] == "bad_request"
+        _, total = await pod.store.list_sessions(50, 0)
+        assert total == 0
+
+
+def create_session_http_body(**overrides) -> dict:
+    body = {"provider": "opencode", "workdir": WORKDIR, "text": "model 校验"}
+    body.update(overrides)
+    return body
+
+
+@pytest.mark.asyncio
 async def test_turn_detail_and_ownership(podium_config) -> None:
     """Turn detail returns all business fields; a tid belonging to another session -> 404; missing session -> 404."""
     async with running_podium(fake_config(podium_config)) as pod:

@@ -119,6 +119,44 @@ def install_runner(pod, outputs: dict[str, str], status: str = "completed") -> S
 
 
 @pytest.mark.asyncio
+async def test_publish_orchestrated_turn_ignores_model(podium_config, tmp_path) -> None:
+    """model (Issue #21): an orchestrated publish ignores the publish `model` — the turn row stores NULL
+    (the step configuration carries the model choice); the session default still records it like
+    provider / workdir, and a later single turn falls back to it."""
+    async with running_podium(podium_config) as pod:
+        await create_template(pod, TEMPLATE)
+        install_runner(pod, {"a": "方案正文 OUT", "b": "完成"})
+        status, body = await http_json(
+            "POST",
+            f"{pod.base_url}/api/sessions",
+            json={
+                "conductor_template": "demo-pipeline",
+                "workdir": str(tmp_path),
+                "text": "用户输入",
+                "model": "acme/big-one",
+            },
+        )
+        assert status == 202
+        session_id, turn_id = body["session_id"], body["turn_id"]
+        row = await wait_turn(pod.store, turn_id)
+        assert row["status"] == "completed"
+        # The orchestration turn does not consume the publish model
+        assert row["model"] is None
+        # The session default still records it (same reading as provider / workdir)
+        session_row = await pod.store.get_session(session_id)
+        assert session_row["default_model"] == "acme/big-one"
+        # A later single turn falls back to the session default
+        status, single = await http_json(
+            "POST",
+            f"{pod.base_url}/api/sessions/{session_id}/turns",
+            json={"text": "后续单步"},
+        )
+        assert status == 202
+        single_row = await wait_turn(pod.store, single["turn_id"])
+        assert single_row["model"] == "acme/big-one"
+
+
+@pytest.mark.asyncio
 async def test_publish_orchestrated_turn_end_to_end(podium_config, tmp_path) -> None:
     """Orchestrated publish -> engine execution -> turn completed + artifact + jobs / deliverables / endpoints."""
     async with running_podium(podium_config) as pod:

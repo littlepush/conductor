@@ -94,6 +94,11 @@ class ActiveTurn:
     token: str
     created_at: str
     thought_level: str | None = None
+    # The resolved model of a single turn (Issue #21): non-empty -> the spawn argv carries
+    # --model=<value> (equals form, same injection-protection reading as --thought-level); None -> not passed,
+    # baton settles the provider default. Orchestration step jobs keep it None (the step-level model
+    # field is a later template-DSL extension).
+    model: str | None = None
     job_id: str | None = None
     job_provider: str | None = None
     # Conversation slot (design §4.7, C2): None = the main slot main (a simple turn, no argument passed on spawn,
@@ -207,12 +212,12 @@ class JobRunner:
     # ---- spawn ----
 
     def build_spawn_argv(self, ctx) -> list[str]:
-        """Assemble the spawn argv (--agent / --thought-level attached as needed; the loopback address injected as server-url).
+        """Assemble the spawn argv (--agent / --thought-level / --model attached as needed; the loopback address injected as server-url).
 
         --thought-level is always in the equals form (design D5): for --opt=value
         argparse treats everything after = as the value, so a value starting with
         - (like -x, --foo) will not be parsed as a flag either, ruling out argv
-        value injection.
+        value injection. --model follows the same equals-form rule (Issue #21).
         """
         argv = [
             self._baton_exec,
@@ -228,6 +233,8 @@ class JobRunner:
             argv += ["--agent", ctx.agent]
         if ctx.thought_level:
             argv.append(f"--thought-level={ctx.thought_level}")
+        if getattr(ctx, "model", None):
+            argv.append(f"--model={ctx.model}")
         # Conversation slot (design §4.7): only an explicit slot is passed (omitting it = the main slot main,
         # byte-identical to the old baton / the old argv)
         if getattr(ctx, "conversation", None):

@@ -83,6 +83,7 @@ class QueueManager:
         prompt_blocks: list[dict],
         agent: str | None = None,
         thought_level: str | None = None,
+        model: str | None = None,
         template_row: dict | None = None,
     ) -> str:
         """Write one publish request as a queued row (the caller must already hold the session lock); returns queue_id.
@@ -98,6 +99,7 @@ class QueueManager:
             provider=provider,
             agent=agent,
             thought_level=thought_level,
+            model=model,
             workdir=workdir,
             prompt_blocks=prompt_blocks,
             created_at=now_ts(),
@@ -219,6 +221,7 @@ class QueueManager:
             prompt_blocks=prompt_blocks,
             agent=item["agent"],
             thought_level=item["thought_level"],
+            model=item["model"],
             single_identity=f"__single__:{item['provider']}",
             turn_id=turn_id,
         )
@@ -240,6 +243,7 @@ class QueueManager:
             provider=item["provider"],
             agent=item["agent"],
             thought_level=item["thought_level"],
+            model=item["model"],
             workdir=item["workdir"],
             prompt_blocks=json.loads(item["prompt_json"]),
             error_code="dequeue_failed",
