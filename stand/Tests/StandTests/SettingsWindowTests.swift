@@ -29,6 +29,7 @@ final class SettingsWindowTests: XCTestCase {
             settingsProvider: { .default },
             podiumExecutable: nil,
             batonExecutable: nil,
+            webrootDirectory: nil,
             dataDirectory: tempDir
         )
         let poller = StatusPoller(settingsProvider: { .default })

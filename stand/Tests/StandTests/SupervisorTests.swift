@@ -31,9 +31,21 @@ final class SupervisorTests: XCTestCase {
         return url
     }
 
+    /// 造一个可用的内嵌 musical 目录（Resources/musical 的替身）：必须有 index.html
+    private func makeWebroot(name: String = "musical", withIndex: Bool = true) throws -> URL {
+        let dir = tempDir.appendingPathComponent(name)
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        if withIndex {
+            try "<html>fake musical</html>".data(using: .utf8)!
+                .write(to: dir.appendingPathComponent("index.html"))
+        }
+        return dir
+    }
+
     /// 组装一个 Supervisor：探测与环境解析全部注入假实现，时间参数收紧让测试跑得快
     private func makeSupervisor(
         fakePodium: URL,
+        webroot: URL?,
         probe: @escaping (String, Int) -> PortProbeResult,
         restartPolicy: RestartPolicy = RestartPolicy(intervals: [0.05, 0.1, 0.2, 0.3])
     ) -> Supervisor {
@@ -43,6 +55,7 @@ final class SupervisorTests: XCTestCase {
             settingsProvider: { StandSettings.default },
             podiumExecutable: fakePodium,
             batonExecutable: tempDir.appendingPathComponent("baton"),
+            webrootDirectory: webroot,
             dataDirectory: tempDir.appendingPathComponent("data"),
             environmentResolver: { ShellEnv.Resolved(variables: ["PATH": "/usr/bin"], fromLoginShell: true) },
             prober: HealthProber(probe: probe),
@@ -106,7 +119,7 @@ final class SupervisorTests: XCTestCase {
         let fake = try makeFakePodium(name: "podium-sleep", body: "exec /bin/sleep 600")
         // 启动判定探端口时必须应答空闲；确认子进程已拉起后再应答 podium（模拟健康检查）
         var answering = false
-        let supervisor = makeSupervisor(fakePodium: fake, probe: { _, _ in
+        let supervisor = makeSupervisor(fakePodium: fake, webroot: try makeWebroot(), probe: { _, _ in
             answering ? .podium(version: "0.1.0") : .free
         })
 
@@ -129,7 +142,7 @@ final class SupervisorTests: XCTestCase {
     // 停止 = SIGTERM，子进程立即退出，远等不到 SIGKILL 时限
     func testStopTerminatesChildQuickly() throws {
         let fake = try makeFakePodium(name: "podium-sleep", body: "exec /bin/sleep 600")
-        let supervisor = makeSupervisor(fakePodium: fake, probe: { _, _ in .free })
+        let supervisor = makeSupervisor(fakePodium: fake, webroot: try makeWebroot(), probe: { _, _ in .free })
         supervisor.start()
         waitForState(supervisor, "运行中") { ifRunning($0) }
 
@@ -144,7 +157,7 @@ final class SupervisorTests: XCTestCase {
     // 子进程一拉起就退出 → 判定崩溃 → 按间隔自动重启（第 1 次等 0.05 秒）
     func testCrashAutoRestarts() throws {
         let fake = try makeFakePodium(name: "podium-crash", body: "exit 1")
-        let supervisor = makeSupervisor(fakePodium: fake, probe: { _, _ in .free })
+        let supervisor = makeSupervisor(fakePodium: fake, webroot: try makeWebroot(), probe: { _, _ in .free })
         supervisor.start()
         let pending = waitForState(supervisor, "重启等待") {
             if case .restartPending = $0 { return true }
@@ -169,7 +182,7 @@ final class SupervisorTests: XCTestCase {
         let fake = try makeFakePodium(name: "podium-sleep", body: "exec /bin/sleep 600")
         // 子进程活着时健康检查应答 podium；崩溃后端口真的空了，应答空闲让重启成功
         var answering = false
-        let supervisor = makeSupervisor(fakePodium: fake, probe: { _, _ in
+        let supervisor = makeSupervisor(fakePodium: fake, webroot: try makeWebroot(), probe: { _, _ in
             answering ? .podium(version: "0.1.0") : .free
         })
         supervisor.start()
@@ -206,7 +219,7 @@ final class SupervisorTests: XCTestCase {
     func testWedgedProcessTreatedAsCrash() throws {
         let fake = try makeFakePodium(name: "podium-sleep", body: "exec /bin/sleep 600")
         // 探测始终返回端口空闲：子进程在跑但不应答
-        let supervisor = makeSupervisor(fakePodium: fake, probe: { _, _ in .free })
+        let supervisor = makeSupervisor(fakePodium: fake, webroot: try makeWebroot(), probe: { _, _ in .free })
         supervisor.start()
         waitForState(supervisor, "运行中") { ifRunning($0) }
 
@@ -225,7 +238,7 @@ final class SupervisorTests: XCTestCase {
         let settings = SettingsBox(.default) // 旧端口 4099
         var answering = false
         // 只有旧端口有应答；新端口视为空闲（新进程还没被拉起来）
-        let supervisor = makeReassessableSupervisor(fakePodium: fake, settings: settings) { _, port in
+        let supervisor = makeReassessableSupervisor(fakePodium: fake, settings: settings, webroot: try makeWebroot()) { _, port in
             answering && port == 4099 ? .podium(version: "0.1.0") : .free
         }
         supervisor.start()
@@ -268,7 +281,7 @@ final class SupervisorTests: XCTestCase {
     // 端口被外来进程占用 → 错误状态，绝不去动那个进程（本进程没有拉起任何子进程）
     func testForeignPortGoesToError() throws {
         let fake = try makeFakePodium(name: "podium-sleep", body: "exec /bin/sleep 600")
-        let supervisor = makeSupervisor(fakePodium: fake, probe: { _, _ in .foreign })
+        let supervisor = makeSupervisor(fakePodium: fake, webroot: try makeWebroot(), probe: { _, _ in .foreign })
         supervisor.start()
         let state = waitForState(supervisor, "错误状态") {
             if case .error = $0 { return true }
@@ -285,11 +298,62 @@ final class SupervisorTests: XCTestCase {
     // 端口上已有外部 podium → 只观察模式，不重复启动
     func testExistingPodiumGoesToObserving() throws {
         let fake = try makeFakePodium(name: "podium-sleep", body: "exec /bin/sleep 600")
-        let supervisor = makeSupervisor(fakePodium: fake, probe: { _, _ in .podium(version: "9.9.9") })
+        let supervisor = makeSupervisor(fakePodium: fake, webroot: try makeWebroot(), probe: { _, _ in .podium(version: "9.9.9") })
         supervisor.start()
         let state = waitForState(supervisor, "只观察") { $0 == .observing(version: "9.9.9") }
         XCTAssertNotNil(state)
         XCTAssertNil(supervisor.managedPID, "只观察模式不应该拉起子进程")
+    }
+
+    // MARK: - 完整性守卫与 webroot 注入（M-4）
+
+    // webroot 目录解析不到（musical 整个缺失）→ 错误状态，不拉起子进程
+    func testMissingMusicalBundleGoesToError() throws {
+        let fake = try makeFakePodium(name: "podium-sleep", body: "exec /bin/sleep 600")
+        let supervisor = makeSupervisor(fakePodium: fake, webroot: nil, probe: { _, _ in .free })
+        supervisor.start()
+        let state = waitForState(supervisor, "错误状态") {
+            if case .error = $0 { return true }
+            return false
+        }
+        guard case .error(let message)? = state else {
+            XCTFail("预期错误状态，实际 \(String(describing: state))")
+            return
+        }
+        XCTAssertEqual(message, "app bundle incomplete (missing musical)")
+        XCTAssertNil(supervisor.managedPID, "musical 缺失时不应该拉起子进程")
+    }
+
+    // webroot 目录在但 index.html 不在（打包不完整）→ 同样错误状态，不静默降级
+    func testMusicalWithoutIndexHtmlGoesToError() throws {
+        let fake = try makeFakePodium(name: "podium-sleep", body: "exec /bin/sleep 600")
+        let broken = try makeWebroot(name: "musical-broken", withIndex: false)
+        let supervisor = makeSupervisor(fakePodium: fake, webroot: broken, probe: { _, _ in .free })
+        supervisor.start()
+        let state = waitForState(supervisor, "错误状态") {
+            if case .error(let message) = $0 {
+                return message == "app bundle incomplete (missing musical)"
+            }
+            return false
+        }
+        XCTAssertNotNil(state)
+        XCTAssertNil(supervisor.managedPID, "musical 不完整时不应该拉起子进程")
+    }
+
+    // 拉起子进程时把 PODIUM_WEBROOT 显式注入环境（绝对路径，指向内嵌 musical）
+    func testSpawnInjectsWebrootEnvironment() throws {
+        let dumpFile = tempDir.appendingPathComponent("env-dump.txt")
+        let fake = try makeFakePodium(
+            name: "podium-dump-env",
+            body: "printf '%s' \"$PODIUM_WEBROOT\" > '\(dumpFile.path)'\nexec /bin/sleep 600"
+        )
+        let webroot = try makeWebroot()
+        let supervisor = makeSupervisor(fakePodium: fake, webroot: webroot, probe: { _, _ in .free })
+        supervisor.start()
+        waitFor("运行中") { ifRunning(supervisor.state) }
+        waitFor("环境已落盘") { (try? String(contentsOf: dumpFile, encoding: .utf8))?.isEmpty == false }
+        let injected = try String(contentsOf: dumpFile, encoding: .utf8)
+        XCTAssertEqual(injected, webroot.path, "PODIUM_WEBROOT 应显式注入内嵌 musical 的绝对路径")
     }
 
     // MARK: - 重启
@@ -298,7 +362,7 @@ final class SupervisorTests: XCTestCase {
     func testRestartGetsNewChild() throws {
         let fake = try makeFakePodium(name: "podium-sleep", body: "exec /bin/sleep 600")
         var answering = false
-        let supervisor = makeSupervisor(fakePodium: fake, probe: { _, _ in
+        let supervisor = makeSupervisor(fakePodium: fake, webroot: try makeWebroot(), probe: { _, _ in
             answering ? .podium(version: "0.1.0") : .free
         })
         supervisor.start()
@@ -329,6 +393,7 @@ final class SupervisorTests: XCTestCase {
     private func makeReassessableSupervisor(
         fakePodium: URL,
         settings: SettingsBox,
+        webroot: URL?,
         probe: @escaping (String, Int) -> PortProbeResult
     ) -> Supervisor {
         let referenceUptime = ProcessInfo.processInfo.systemUptime
@@ -336,6 +401,7 @@ final class SupervisorTests: XCTestCase {
             settingsProvider: { settings.settings },
             podiumExecutable: fakePodium,
             batonExecutable: tempDir.appendingPathComponent("baton"),
+            webrootDirectory: webroot,
             dataDirectory: tempDir.appendingPathComponent("data"),
             environmentResolver: { ShellEnv.Resolved(variables: ["PATH": "/usr/bin"], fromLoginShell: true) },
             prober: HealthProber(probe: probe),
@@ -359,7 +425,7 @@ final class SupervisorTests: XCTestCase {
         let fake = try makeFakePodium(name: "podium-sleep", body: "exec /bin/sleep 600")
         let settings = SettingsBox(.default)
         var occupied = true
-        let supervisor = makeReassessableSupervisor(fakePodium: fake, settings: settings) { _, _ in
+        let supervisor = makeReassessableSupervisor(fakePodium: fake, settings: settings, webroot: try makeWebroot()) { _, _ in
             occupied ? .podium(version: "9.9.9") : .free
         }
         supervisor.start()
@@ -376,7 +442,7 @@ final class SupervisorTests: XCTestCase {
         let fake = try makeFakePodium(name: "podium-sleep", body: "exec /bin/sleep 600")
         let settings = SettingsBox(.default)
         var version = "9.9.9"
-        let supervisor = makeReassessableSupervisor(fakePodium: fake, settings: settings) { _, _ in
+        let supervisor = makeReassessableSupervisor(fakePodium: fake, settings: settings, webroot: try makeWebroot()) { _, _ in
             .podium(version: version)
         }
         supervisor.start()
@@ -393,7 +459,7 @@ final class SupervisorTests: XCTestCase {
         let fake = try makeFakePodium(name: "podium-sleep", body: "exec /bin/sleep 600")
         let settings = SettingsBox(StandSettings(port: 4099))
         var occupied = true
-        let supervisor = makeReassessableSupervisor(fakePodium: fake, settings: settings) { _, _ in
+        let supervisor = makeReassessableSupervisor(fakePodium: fake, settings: settings, webroot: try makeWebroot()) { _, _ in
             occupied ? .foreign : .free
         }
         supervisor.start()
@@ -421,7 +487,7 @@ final class SupervisorTests: XCTestCase {
         let fake = try makeFakePodium(name: "podium-sleep", body: "exec /bin/sleep 600")
         let settings = SettingsBox(.default)
         var answering = false
-        let supervisor = makeReassessableSupervisor(fakePodium: fake, settings: settings) { _, _ in
+        let supervisor = makeReassessableSupervisor(fakePodium: fake, settings: settings, webroot: try makeWebroot()) { _, _ in
             answering ? .podium(version: "0.1.0") : .free
         }
         supervisor.start()

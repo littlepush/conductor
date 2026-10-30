@@ -172,6 +172,7 @@ struct MenuContent: View {
                 settingsProvider: { .default },
                 podiumExecutable: nil,
                 batonExecutable: nil,
+                webrootDirectory: nil,
                 dataDirectory: previewDir
             ),
             poller: StatusPoller(settingsProvider: { .default }),

@@ -7,16 +7,22 @@
 #     installer/make-release.sh --platform windows    # cross-assemble a Windows zip
 #     installer/make-release.sh --output-dir dist
 #
-# Inputs (a clear error is given when anything is missing; the script never
-# builds the PyInstaller binaries for you):
-# - dist/podium/, dist/baton/             onedir app directories for the current
-#                                         platform (run pyinstaller first, see below)
-# - dist/windows/podium/, dist/windows/baton/  only for --platform windows
-#   (build the binaries on a Windows machine and put them there; override the
-#   location with the WINDOWS_DIST_DIR environment variable)
-# - musical/src/conductor/musical/        web build output (musical frontend)
+# Inputs (a clear error is given when anything is missing):
+# - macOS:    nothing prebuilt. The DMG is built from source end to end by
+#             stand/scripts/build-app.sh (baton -> podium -> musical -> app
+#             assembly -> DMG); the build machine needs uv, Node >= 20.19
+#             (Vite 7 requirement, only for the musical frontend build) and
+#             the Xcode command line tools.
+# - Linux:    dist/podium/, dist/baton/  onedir app directories for the current
+#             platform (run pyinstaller first, see below)
+# - Windows:  dist/windows/podium/, dist/windows/baton/  (build the binaries on
+#             a Windows machine and put them there; override the location with
+#             the WINDOWS_DIST_DIR environment variable)
+# - Linux/Windows additionally: musical/src/conductor/musical/  web build
+#   output (musical frontend)
 #
-# How to build missing binaries (on the build machine, from the repo root):
+# How to build missing binaries (Linux / Windows, on the build machine, from
+# the repo root):
 #     PODIUM_WEBROOT=musical/src/conductor/musical uv run pyinstaller podium.spec
 #     uv run pyinstaller baton.spec
 #
@@ -166,11 +172,57 @@ read_toml_version() {
 
 PODIUM_VERSION=$(read_toml_version "$PODIUM_PYPROJECT")
 MUSICAL_VERSION=$(read_toml_version "$MUSICAL_PYPROJECT")
+BATON_VERSION=$(read_toml_version "${REPO_ROOT}/baton/pyproject.toml")
 [ -n "$PODIUM_VERSION" ] || die "no version found in ${PODIUM_PYPROJECT}"
 [ -n "$MUSICAL_VERSION" ] || die "no version found in ${MUSICAL_PYPROJECT}"
+[ -n "$BATON_VERSION" ] || die "no version found in ${REPO_ROOT}/baton/pyproject.toml"
 
 # The release package version follows podium (the whole package ships with the server)
 VERSION=${VERSION_OVERRIDE:-$PODIUM_VERSION}
+
+OUTPUT_DIR=${OUTPUT_DIR:-${REPO_ROOT}/dist}
+mkdir -p "$OUTPUT_DIR"
+# Normalize to an absolute path: the zip step cds into the staging directory
+# first, where relative paths would break
+OUTPUT_DIR=$(CDPATH= cd -- "$OUTPUT_DIR" && pwd)
+
+# ---------------------------------------------------------------------------
+# macOS: the release artifact is the DMG (Conductor.app), built from source
+# end to end by stand's build-app.sh (baton -> podium -> musical -> Swift build,
+# app assembly, ad-hoc signature, hdiutil). No prebuilt inputs are required;
+# the tar.gz staging below is skipped entirely.
+# ---------------------------------------------------------------------------
+
+if [ "$PLATFORM" = "macos" ]; then
+    if [ "$CURRENT_PLATFORM" != "macos" ]; then
+        die "the macOS DMG must be built on a macOS build machine (needs the Swift toolchain, codesign and hdiutil)"
+    fi
+    # A DMG always matches the build machine architecture; refuse a misleading name
+    BUILD_ARCH=$(uname -m)
+    case "$BUILD_ARCH" in
+        aarch64|arm64)  BUILD_ARCH="arm64" ;;
+        x86_64|amd64)   BUILD_ARCH="x86_64" ;;
+    esac
+    [ "$BUILD_ARCH" = "$ARCH" ] \
+        || die "--arch ${ARCH} does not match this build machine (${BUILD_ARCH}); a macOS DMG always carries the build machine architecture"
+    DMG="Conductor-${VERSION}-macos-${ARCH}.dmg"
+    ARCHIVE="${OUTPUT_DIR}/${DMG}"
+    rm -f "$ARCHIVE"
+    echo "==> Building Conductor.app + DMG (stand/scripts/build-app.sh, full chain)"
+    "${REPO_ROOT}/stand/scripts/build-app.sh" \
+        --version "$VERSION" --output "$ARCHIVE"
+    echo ""
+    echo "Release package created: ${ARCHIVE}"
+    echo "  Version: podium ${PODIUM_VERSION} / baton ${BATON_VERSION} / musical ${MUSICAL_VERSION}"
+    echo "  Platform: ${PLATFORM}-${ARCH}"
+    echo "  Contents: Conductor.app (menu-bar app with embedded podium / baton / musical in Resources)"
+    exit 0
+fi
+
+# ---------------------------------------------------------------------------
+# Linux / Windows: the binaries and the web assets must exist beforehand
+# (the script never builds the PyInstaller binaries for you)
+# ---------------------------------------------------------------------------
 
 # Binary sources depend on the platform; both are PyInstaller onedir
 # directories whose inner launcher name differs on Windows (.exe)
@@ -199,45 +251,6 @@ Build the binaries on the build machine first:
 # Web assets: the musical frontend build output, copied alongside the package
 [ -f "${MUSICAL_WEB_SRC}/index.html" ] || die "${MUSICAL_WEB_SRC}/index.html not found.
 Web assets are missing; build the musical frontend first (see musical/README.md)."
-
-OUTPUT_DIR=${OUTPUT_DIR:-${REPO_ROOT}/dist}
-mkdir -p "$OUTPUT_DIR"
-# Normalize to an absolute path: the zip step cds into the staging directory
-# first, where relative paths would break
-OUTPUT_DIR=$(CDPATH= cd -- "$OUTPUT_DIR" && pwd)
-
-# ---------------------------------------------------------------------------
-# macOS: the release artifact is the DMG (Conductor.app), built by stand's
-# build-app.sh (Swift build, app assembly, ad-hoc signature, hdiutil). The
-# tar.gz staging below is skipped entirely.
-# ---------------------------------------------------------------------------
-
-if [ "$PLATFORM" = "macos" ]; then
-    if [ "$CURRENT_PLATFORM" != "macos" ]; then
-        die "the macOS DMG must be built on a macOS build machine (needs the Swift toolchain, codesign and hdiutil)"
-    fi
-    # A DMG always matches the build machine architecture; refuse a misleading name
-    BUILD_ARCH=$(uname -m)
-    case "$BUILD_ARCH" in
-        aarch64|arm64)  BUILD_ARCH="arm64" ;;
-        x86_64|amd64)   BUILD_ARCH="x86_64" ;;
-    esac
-    [ "$BUILD_ARCH" = "$ARCH" ] \
-        || die "--arch ${ARCH} does not match this build machine (${BUILD_ARCH}); a macOS DMG always carries the build machine architecture"
-    DMG="Conductor-${VERSION}-macos-${ARCH}.dmg"
-    ARCHIVE="${OUTPUT_DIR}/${DMG}"
-    rm -f "$ARCHIVE"
-    echo "==> Building Conductor.app + DMG (stand/scripts/build-app.sh)"
-    "${REPO_ROOT}/stand/scripts/build-app.sh" \
-        --podium-dir "$PODIUM_APP" --baton-dir "$BATON_APP" \
-        --version "$VERSION" --output "$ARCHIVE"
-    echo ""
-    echo "Release package created: ${ARCHIVE}"
-    echo "  Version: podium ${PODIUM_VERSION} / musical ${MUSICAL_VERSION}"
-    echo "  Platform: ${PLATFORM}-${ARCH}"
-    echo "  Contents: Conductor.app (menu-bar app with embedded podium / baton / web assets)"
-    exit 0
-fi
 
 # ---------------------------------------------------------------------------
 # Assemble the package contents

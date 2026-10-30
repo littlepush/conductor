@@ -106,9 +106,38 @@ flowchart TB
 | `PODIUM_HOST` / `PODIUM_PORT` | stand.json 的 host / port |
 | `PODIUM_AUTH_USER` / `PODIUM_AUTH_PASSWORD` / `PODIUM_API_TOKEN` | stand.json 凭证；**未配置时不仅不注入，还从基础环境里清掉同名残留**，避免用到旧值 |
 | `PODIUM_BATON_EXEC` | `<app>/Contents/Resources/baton/baton` 绝对路径，杜绝 PATH 查找歧义 |
+| `PODIUM_WEBROOT` | `<app>/Contents/Resources/musical` 绝对路径（M-4 起注入）。podium 推导 webroot 的顺序是「显式配置 > `$PODIUM_HOME/share/web` > sys.path 探测」，显式配置优先级最高——数据目录里残留的旧 `share/web` 永远被绕开，web console 永远等于 app 内嵌 musical。基础环境里残留的同名变量也会被这里覆盖 |
 
 子进程规格：argv 只有 `podium serve`（全部参数经环境变量，凭证不进命令行）；
 cwd = `~/.conductor/podium`（不存在时先创建，内容由 podium 自己初始化）。
+
+**完整性守卫（M-4）**：拉起子进程前校验 `Resources/musical/index.html` 存在
+（连同 podium / baton 可执行文件），缺失即进错误状态
+`app bundle incomplete (missing musical)`，不拉起子进程——musical 是 web console
+的唯一来源，缺失属于打包事故，必须大声失败，绝不静默降级到别的 webroot。
+
+## 构建管线（build-app.sh 全链编排）
+
+`stand/scripts/build-app.sh` 一条命令从源码产出 .app / DMG（make-release.sh 的
+macOS 分支直接调用它，不需要任何预构建产物）：
+
+```mermaid
+flowchart LR
+    S1["① baton<br/>uv run pyinstaller baton.spec<br/>→ dist/baton"] --> S4
+    S2["② podium<br/>uv run pyinstaller podium.spec<br/>（显式撤掉 PODIUM_WEBROOT）<br/>→ dist/podium"] --> S4
+    S3["③ musical<br/>npm ci + npm run build<br/>→ musical/src/conductor/musical"] --> S4
+    S4["④ 组装 Conductor.app<br/>Swift release + Resources 三件套<br/>podium / baton / musical + .musical-version"] --> S5["⑤ 临时签名<br/>→ hdiutil 打 DMG"]
+```
+
+- 每个阶段可用 `--podium-dir` / `--baton-dir` / `--musical-dir` 复用现成产物跳过
+  （只改 Swift 时秒级重组装）；缺省全链构建，产物永远新鲜；
+- **无双份是硬约束**：podium 构建时撤掉 `PODIUM_WEBROOT`，onedir 里不允许内嵌
+  `conductor/musical`；组装时校验 `Resources/podium/_internal/conductor/musical`
+  不存在，命中即报错拒绝；
+- 前置检查：`uv`、`node`（20.19+ 或 22.12+，Vite 7 要求，仅现场构建 musical 时
+  需要）、Xcode 命令行工具，缺失时报明确错误；
+- 版本号：发布版本读 `podium/pyproject.toml`（与 make-release.sh 同源），
+  `.musical-version` 取 `musical/pyproject.toml` 写入 `Resources/musical/`。
 
 ## 轮询周期表
 

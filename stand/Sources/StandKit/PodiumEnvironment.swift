@@ -8,10 +8,14 @@ import Foundation
 public enum PodiumEnvironment {
 
     /// 在基础环境之上覆盖写入 stand 的管理变量
+    /// - Parameter webroot: .app 内嵌的 musical 静态资源目录（Resources/musical），
+    ///   经 PODIUM_WEBROOT 显式注入。显式配置在 podium 的 webroot 推导顺序里
+    ///   优先级最高，数据目录里残留的旧 share/web 会被绕开
     public static func make(
         base: [String: String],
         settings: StandSettings,
-        batonExecutable: URL
+        batonExecutable: URL,
+        webroot: URL
     ) -> [String: String] {
         var env = base
         env["PODIUM_HOST"] = settings.host
@@ -21,6 +25,7 @@ public enum PodiumEnvironment {
         setOptional("PODIUM_API_TOKEN", settings.apiToken, in: &env)
         // 绝对路径注入，杜绝 PATH 查找歧义
         env["PODIUM_BATON_EXEC"] = batonExecutable.path
+        env["PODIUM_WEBROOT"] = webroot.path
         return env
     }
 

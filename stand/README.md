@@ -24,20 +24,54 @@ conductor 的 macOS 菜单栏应用，对外名称 **Conductor（Conductor.app�
 
 ## 构建（开发者视角）
 
-前置：macOS 13+，Xcode 15+ 命令行工具（`xcode-select --install`）；podium / baton 的 PyInstaller 产物（构建方法见 `installer/make-release.sh` 头部说明）。
+前置：macOS 13+，Xcode 15+ 命令行工具（`xcode-select --install`）；**uv**（baton / podium 的 PyInstaller 构建）；**Node ≥ 20.19 或 ≥ 22.12**（Vite 7 的硬性要求，仅 musical 前端构建需要，可用 `--musical-dir` 跳过）。
+
+`build-app.sh` 是**全链编排**：一条命令从源码产出 .app / DMG，产物永远新鲜（这正是「web console 不是最新 musical」的流程性根治）。
 
 ```bash
-stand/scripts/build-app.sh                              # 内嵌仓库 dist/podium、dist/baton，产出 .app + DMG
+stand/scripts/build-app.sh                              # 全链：baton → podium → musical → 组装 → DMG
 stand/scripts/build-app.sh --app-only                   # 只组 .app，不打 DMG（开发调试用）
-stand/scripts/build-app.sh --podium-dir <dir> --baton-dir <dir>
+stand/scripts/build-app.sh --podium-dir <dir> --baton-dir <dir> --musical-dir <dir>
+                                                        # 复用现成产物目录，跳过对应构建
+                                                        # （只改 Swift 时可全部复用，秒级重组装）
 stand/scripts/build-app.sh --output <dmg路径>           # 指定 DMG 输出位置
 stand/scripts/build-app.sh --version <版本号>           # 覆盖版本号（默认读 podium/pyproject.toml，与 make-release.sh 同源）
 ```
 
+五个阶段按序执行并各自打印组件版本号：
+
+1. **baton**：`uv run pyinstaller baton.spec` → `dist/baton`；
+2. **podium**：`uv run pyinstaller podium.spec` → `dist/podium`。**不设 `PODIUM_WEBROOT`**（脚本会显式撤掉该环境变量）：musical 独立进 .app 的 Resources，podium onedir 里不允许内嵌 musical（无双份是硬约束，组装时校验）；
+3. **musical**：`musical/frontend` 里 `npm ci + npm run build` → `musical/src/conductor/musical`；
+4. **组装**：Swift release 编译 + Resources 三件套 + 图标 + Info.plist；
+5. **临时签名** → hdiutil 打 DMG（UDZO 压缩）。
+
+发布走 `installer/make-release.sh`（macOS 分支直接调用上面的全链脚本，不需要任何预构建产物）：
+
+```bash
+installer/make-release.sh    # 产出 dist/Conductor-<版本>-macos-<架构>.dmg
+```
+
 产出：
 
-- `stand/dist/Conductor.app`——可直接运行的 .app（内嵌 podium / baton 的 PyInstaller 产物，临时签名）；
-- `stand/dist/Conductor-<版本>-macos-<架构>.dmg`——发布镜像（`--app-only` 时不产出）；卷内含 Conductor.app 与「应用程序」文件夹替身，UDZO 压缩。版本号与文件名中的架构跟随构建机。
+- `stand/dist/Conductor.app`——可直接运行的 .app（Resources 三件套自包含，见下节）；直接跑 `build-app.sh` 时 DMG 默认也输出到 `stand/dist/`（make-release.sh 显式指定到仓库根 `dist/`）；
+- `Conductor-<版本>-macos-<架构>.dmg`——发布镜像（`--app-only` 时不产出）；卷内含 Conductor.app 与「应用程序」文件夹替身，UDZO 压缩。版本号与文件名中的架构跟随构建机。
+
+### 打包结构：Resources 三件套 + 显式 webroot
+
+.app 完全自包含，不依赖本机任何已安装版本（不查 PATH、不读数据目录里的旧界面）：
+
+```
+Conductor.app/Contents/Resources/
+├── podium/      # PyInstaller onedir（无内嵌 musical）
+├── baton/       # PyInstaller onedir
+└── musical/     # musical 构建产物（index.html + assets + .musical-version 版本标记）
+```
+
+- **web console 永远来自 app 内嵌 musical**：Supervisor 拉起 podium 时经 `PODIUM_WEBROOT=<app>/Contents/Resources/musical` 显式注入绝对路径。podium 的 webroot 推导顺序是「显式配置 > `$PODIUM_HOME/share/web` > sys.path 探测」，显式配置优先级最高——数据目录里残留的旧 `share/web`（install.sh 时代复制的旧界面）被绕开，「web console 不是最新 musical」的根因就此消除；
+- **完整性守卫**：Supervisor 启动前校验 `Resources/musical/index.html` 存在（连同 podium / baton 可执行文件），缺失即进入错误状态，状态行显示 `app bundle incomplete (missing musical)`——绝不静默降级到别的 webroot；
+- **`.musical-version`**：构建时取 `musical/pyproject.toml` 的版本写入 `Resources/musical/`，供排查与将来诊断展示；
+- **进阶用法**：命令行直接跑 `Resources/podium/podium serve` 时不设 `PODIUM_WEBROOT`，webroot 会回落到 `$PODIUM_HOME/share/web`（有残留旧界面就会用到它）或 sys.path 探测；要界面就自行设 `PODIUM_WEBROOT=<app>/Contents/Resources/musical`。
 
 无 Apple 开发者账号，构建脚本对 .app 做临时签名（`codesign -`，Apple Silicon 运行的硬性要求），**签名不含 App Sandbox entitlement（有意不启用，见下文已知限制）**；将来申请开发者账号后补正式签名与公证，属后续可选项。
 
@@ -60,7 +94,7 @@ cd stand && swift test
 - **打开 Web 控制台**：按凭证状态构建 URL——无凭证 / 仅 Basic 直接开 `/web/`（Basic 由浏览器原生密码框处理）；配置了 api_token 时拼 `?token=` 放在 `#` 之前（musical 启动引导消费并清除地址栏，见 musical/README「启动时 `?token=` 引导」）；
 - **开机自启**：首次启动自动注册 SMAppService 登录项一次（注册失败只发一条系统通知，不打断启动），之后任何启动不再注册——在「系统设置 → 通用 → 登录项」移除后应用尊重选择、不反复注册；应用内没有任何自启开关。应用需放在稳定位置（建议 `/Applications`），移动 .app 会导致登录项失效，在系统设置里重新添加即可；
 - **单实例**：启动时对 `stand.lock` 加排他文件锁，拿不到说明已有实例在跑——弹提示（"Conductor is already running."）后退出；锁随进程退出自动释放，不留残留；
-- 开发调试可用 `STAND_PODIUM_EXEC` / `STAND_BATON_EXEC` 环境变量覆盖内嵌产物路径。
+- 开发调试可用 `STAND_PODIUM_EXEC` / `STAND_BATON_EXEC` / `STAND_MUSICAL_DIR` 环境变量覆盖内嵌产物路径（musical 覆盖目录里必须有 index.html 才算数）。
 
 ## 界面文案
 
@@ -79,6 +113,7 @@ stand 的**用户可见文案一律英文**：菜单（M-2）、设置窗口（�
 - [x] M-1 podium tokens_7d：`/api/stats` 新增 7 天窗口 token 聚合（口径与 tokens_30d 同款），api.md §14 登记，7 天内/外构造数据对比测试
 - [x] M-2 菜单重写：MenuBarExtra 切 `.menu` 系统原生样式，8 项固定结构（头行 / 状态行 / 两行统计 / Open Web Console / Operator 子菜单 / Settings / Quit），英文状态词与统计行（取不到显示「—」），Operator 规则（运行中 Stop+Restart、已停止/错误 Start+禁用 Restart、只观察不出现），开机自启改为首次启动一次性注册（应用内开关与关联状态全部删除），UI-2 的窗口可见通知刷新机制随面板移除，状态行 / Operator / 统计行断言测试 20 例；六种状态菜单走查登记在下方「遗留项」
 - [x] M-3 文案清场与走查：设置窗口（标题 Conductor Settings，字段占位 / 分组 / 按钮 / 行内校验 / 应用结果回显 / 中断确认框）、系统通知（等待人工 / 崩溃重启 / 自启注册失败）、单实例提示、打包事故 fatalError 全部英文化；`grep "[一-龥]" stand/Sources` 断言仅剩注释；设置入口走查断言测试 3 例（窗口标题英文、关窗再点复用同一窗口、重开重新回读 stand.json）；M-1 审阅两条不阻塞建议闭环（test_api_stats.py 补 tokens_30d.available=true 且 tokens_7d.available=false 混合场景、api.md §14.1 末条措辞改为「窗口边界与 turns_7d 一致（7 天），求和口径与 tokens_30d 同款」）；swift test 103 例与 uv run pytest 1127 例全绿
+- [x] M-4 自包含打包与构建编排：Supervisor 拉起 podium 前注入 `PODIUM_WEBROOT=<app>/Contents/Resources/musical`（显式配置优先级最高，数据目录残留的旧 share/web 被绕开，根因消除）+ `Resources/musical/index.html` 完整性守卫（缺失进错误状态 `app bundle incomplete (missing musical)`，不静默降级）；build-app.sh 全链编排（baton → podium → musical → 组装 → 临时签名 → DMG，`--podium-dir` / `--baton-dir` / `--musical-dir` 复用跳过，撤掉 PODIUM_WEBROOT 保证 podium onedir 无内嵌 musical + 组装时双份校验，Node 缺失清晰报错，`.musical-version` 写入 Resources/musical）；make-release.sh macOS 分支简化（去掉 dist 预检，直接全链调 build-app.sh）；`STAND_MUSICAL_DIR` 开发覆盖；新增测试 4 例（webroot 缺失 / 无 index.html 进错误状态不拉起子进程、PODIUM_WEBROOT 注入落盘断言、环境组装覆盖旧 webroot 残留）；进程级冒烟：bundle 内 podium 按 Supervisor 同款环境拉起，`/web/` 与 Resources/musical 逐字节一致、改标记文件即反映、旧 share/web 残留场景仍出 Resources 版本（对照组证实无显式 webroot 时残留确实会被命中）、干净树一条 make-release.sh 出 DMG
 
 ## 遗留项（最终验收前需人工走查）
 

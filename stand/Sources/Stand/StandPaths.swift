@@ -42,6 +42,30 @@ enum StandPaths {
         bundledExecutable(environmentKey: "STAND_BATON_EXEC", resourceRelativePath: "baton/baton")
     }
 
+    /// 内嵌的 musical 静态资源目录（Supervisor 把它经 PODIUM_WEBROOT 显式注入
+    /// podium 子进程，web console 永远来自这里）。
+    /// 查找顺序：STAND_MUSICAL_DIR 环境变量（开发调试覆盖）→ .app 内嵌产物
+    /// （目录里必须有 index.html 才算数，与 podium 的 webroot 判定同口径）
+    static func musicalDirectory() -> URL? {
+        if let override = ProcessInfo.processInfo.environment["STAND_MUSICAL_DIR"],
+           isMusicalDirectory(URL(fileURLWithPath: override)) {
+            return URL(fileURLWithPath: override)
+        }
+        if let bundled = Bundle.main.resourceURL?.appendingPathComponent("musical"),
+           isMusicalDirectory(bundled) {
+            return bundled
+        }
+        return nil
+    }
+
+    private static func isMusicalDirectory(_ url: URL) -> Bool {
+        var isDirectory: ObjCBool = false
+        let exists = FileManager.default.fileExists(atPath: url.path, isDirectory: &isDirectory)
+        return isDirectory.boolValue
+            && exists
+            && FileManager.default.fileExists(atPath: url.appendingPathComponent("index.html").path)
+    }
+
     private static func bundledExecutable(environmentKey: String, resourceRelativePath: String) -> URL? {
         if let override = ProcessInfo.processInfo.environment[environmentKey],
            FileManager.default.isExecutableFile(atPath: override) {

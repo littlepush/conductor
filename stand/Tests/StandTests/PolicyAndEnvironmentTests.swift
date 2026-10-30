@@ -51,12 +51,14 @@ final class PolicyAndEnvironmentTests: XCTestCase {
         let env = PodiumEnvironment.make(
             base: ["PATH": "/usr/bin", "MY_VAR": "keep", "PODIUM_PORT": "旧值"],
             settings: settings,
-            batonExecutable: baton
+            batonExecutable: baton,
+            webroot: URL(fileURLWithPath: "/app/Resources/musical")
         )
         XCTAssertEqual(env["PODIUM_HOST"], "0.0.0.0")
         XCTAssertEqual(env["PODIUM_PORT"], "4199")
         XCTAssertEqual(env["PODIUM_API_TOKEN"], "tok")
         XCTAssertEqual(env["PODIUM_BATON_EXEC"], "/app/Resources/baton/baton")
+        XCTAssertEqual(env["PODIUM_WEBROOT"], "/app/Resources/musical")
         XCTAssertEqual(env["PATH"], "/usr/bin", "用户环境变量原样保留")
         XCTAssertEqual(env["MY_VAR"], "keep")
     }
@@ -66,7 +68,8 @@ final class PolicyAndEnvironmentTests: XCTestCase {
         let env = PodiumEnvironment.make(
             base: ["PODIUM_AUTH_USER": "旧用户名", "PODIUM_API_TOKEN": "旧token"],
             settings: .default,
-            batonExecutable: URL(fileURLWithPath: "/baton")
+            batonExecutable: URL(fileURLWithPath: "/baton"),
+            webroot: URL(fileURLWithPath: "/app/Resources/musical")
         )
         XCTAssertNil(env["PODIUM_AUTH_USER"])
         XCTAssertNil(env["PODIUM_API_TOKEN"])
@@ -81,10 +84,23 @@ final class PolicyAndEnvironmentTests: XCTestCase {
         let env = PodiumEnvironment.make(
             base: [:],
             settings: settings,
-            batonExecutable: URL(fileURLWithPath: "/baton")
+            batonExecutable: URL(fileURLWithPath: "/baton"),
+            webroot: URL(fileURLWithPath: "/app/Resources/musical")
         )
         XCTAssertNil(env["PODIUM_AUTH_USER"])
         XCTAssertEqual(env["PODIUM_AUTH_PASSWORD"], "x")
+    }
+
+    // webroot 永远显式注入（M-4）：即使基础环境里残留旧的 PODIUM_WEBROOT 也被覆盖，
+    // web console 永远来自 .app 内嵌的 Resources/musical
+    func testPodiumEnvironmentOverridesStaleWebroot() {
+        let env = PodiumEnvironment.make(
+            base: ["PODIUM_WEBROOT": "/旧位置/share/web"],
+            settings: .default,
+            batonExecutable: URL(fileURLWithPath: "/baton"),
+            webroot: URL(fileURLWithPath: "/app/Resources/musical")
+        )
+        XCTAssertEqual(env["PODIUM_WEBROOT"], "/app/Resources/musical")
     }
 }
 

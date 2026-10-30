@@ -42,11 +42,12 @@ installer/make-release.sh                       # macOS 产出 DMG，Linux 产�
 installer/make-release.sh --platform windows    # 交叉组装 Windows 的 zip
 ```
 
-- macOS：产物为 `dist/Conductor-<版本>-macos-<架构>.dmg`，整体交给
-  `stand/scripts/build-app.sh` 产出（Swift 编译、.app 组装、临时签名、hdiutil 压
-  镜像；必须在 macOS 构建机上执行，DMG 架构恒等于构建机架构）。podium / baton 的
-  PyInstaller 产物仍由本流程的输入约定提供（`dist/podium/`、`dist/baton/`）；
-- 输入：`dist/podium/`、`dist/baton/`（本机平台的 onedir 应用目录，缺失时报错并提示
+- macOS：产物为 `dist/Conductor-<版本>-macos-<架构>.dmg`，由
+  `stand/scripts/build-app.sh` **从源码全链产出**（baton → podium → musical →
+  Swift 编译、.app 组装、临时签名、hdiutil 压镜像；必须在 macOS 构建机上执行，
+  DMG 架构恒等于构建机架构；构建机需要 uv、Node ≥ 20.19 与 Xcode 命令行工具，
+  不需要任何预构建产物）；
+- 输入（Linux / Windows；macOS 全链构建不需要）：`dist/podium/`、`dist/baton/`（本机平台的 onedir 应用目录，缺失时报错并提示
   pyinstaller 命令；podium 打包时设 `PODIUM_WEBROOT=musical/src/conductor/musical`
   才会内置 web 资产）、`musical/src/conductor/musical/`（web 构建产物，
   缺失时报错）、本目录的安装脚本；

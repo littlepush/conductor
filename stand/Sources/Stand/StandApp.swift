@@ -17,6 +17,7 @@ struct StandApp: App {
             settingsProvider: { (try? settingsStore.load()) ?? .default },
             podiumExecutable: StandPaths.podiumExecutable(),
             batonExecutable: StandPaths.batonExecutable(),
+            webrootDirectory: StandPaths.musicalDirectory(),
             dataDirectory: StandPaths.dataDirectory
         )
         let notifier = Notifier()

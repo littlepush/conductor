@@ -22,6 +22,10 @@ public enum SupervisorState: Equatable {
 /// 生命周期规则（设计文档 §4.6）：
 /// - 拉起子进程前先探一次 /api/health 做端口身份判定：已有 podium → 只观察模式；
 ///   外来进程 → 错误状态，绝不干扰外来进程；端口空闲 → 正常拉起；
+/// - 完整性守卫：内嵌 musical（Resources/musical）缺失时进错误状态
+///   `app bundle incomplete (missing musical)`，不静默降级；
+/// - web console 永远来自内嵌 musical：拉起时经 PODIUM_WEBROOT 显式注入绝对路径，
+///   podium 推导 webroot 时显式配置优先级最高，数据目录残留的旧 share/web 被绕开；
 /// - 运行中每 5 秒健康轮询，连续 3 次失败且子进程仍在 → 判定为卡死，按崩溃处理；
 /// - 子进程意外退出 → 自动重启，等待间隔 1 → 2 → 5 → 10 秒逐次加长，稳定运行满 60 秒计数清零；
 /// - 停止 = SIGTERM，最多等 10 秒，仍在则 SIGKILL。
@@ -36,6 +40,9 @@ public final class Supervisor: ObservableObject {
     public let podiumExecutable: URL?
     /// baton 的可执行文件（经 PODIUM_BATON_EXEC 注入，绝对路径）；为空表示产物缺失
     public let batonExecutable: URL?
+    /// musical 静态资源目录（经 PODIUM_WEBROOT 显式注入，web console 永远来自这里）；
+    /// 为空或缺 index.html 表示 app 打包不完整，启动时进错误状态，不静默降级
+    public let webrootDirectory: URL?
     /// 数据目录（cwd；不存在时先创建，内容由 podium 自己初始化）
     public let dataDirectory: URL
 
@@ -78,6 +85,7 @@ public final class Supervisor: ObservableObject {
         settingsProvider: @escaping () -> StandSettings,
         podiumExecutable: URL?,
         batonExecutable: URL?,
+        webrootDirectory: URL?,
         dataDirectory: URL,
         environmentResolver: @escaping () -> ShellEnv.Resolved = { ShellEnv.resolve() },
         prober: HealthProber = HealthProber(),
@@ -91,6 +99,7 @@ public final class Supervisor: ObservableObject {
         self.settingsProvider = settingsProvider
         self.podiumExecutable = podiumExecutable
         self.batonExecutable = batonExecutable
+        self.webrootDirectory = webrootDirectory
         self.dataDirectory = dataDirectory
         self.environmentResolver = environmentResolver
         self.prober = prober
@@ -202,11 +211,21 @@ public final class Supervisor: ObservableObject {
             transition(to: .error("bundled podium / baton executables not found"))
             return
         }
+        // 完整性守卫：musical 是 web console 的唯一来源，缺失 = 打包事故，
+        // 必须明确报错，绝不静默降级到数据目录里可能残留的旧 share/web
+        guard let webrootDirectory,
+              FileManager.default.fileExists(
+                  atPath: webrootDirectory.appendingPathComponent("index.html").path
+              ) else {
+            transition(to: .error("app bundle incomplete (missing musical)"))
+            return
+        }
         let resolved = environmentResolver()
         let env = PodiumEnvironment.make(
             base: resolved.variables,
             settings: settings,
-            batonExecutable: batonExecutable
+            batonExecutable: batonExecutable,
+            webroot: webrootDirectory
         )
         try? FileManager.default.createDirectory(at: dataDirectory, withIntermediateDirectories: true)
 
