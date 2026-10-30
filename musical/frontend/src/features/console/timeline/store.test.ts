@@ -29,6 +29,7 @@ function makeTurn(overrides: Partial<Turn> = {}): Turn {
     provider: "opencode",
     agent: null,
     thought_level: null,
+    model: null,
     workdir: "/repo",
     status: "running",
     stop_reason: null,

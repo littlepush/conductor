@@ -1,0 +1,10 @@
+{
+  "benchmark": "designs/web/screens/S3.1.2-设置-服务器-EDIT态.png",
+  "ratio": 0.01817,
+  "diffCount": 94198,
+  "budget": 0.01,
+  "deviation": 0.022,
+  "structure": "pass",
+  "threshold": 0.1,
+  "archivedAt": "2026-10-30T04:19:00.577Z"
+}

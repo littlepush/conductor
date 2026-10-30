@@ -12,6 +12,7 @@ function makeSession(activeTurn: Partial<Turn> | null): SessionItem {
     title: "t",
     default_provider: "opencode",
     default_workdir: "~/p",
+    default_model: null,
     created_at: "2026-10-27T10:00:00",
     updated_at: "2026-10-27T10:00:00",
     active_turn: activeTurn ? ({ status: "running", ...activeTurn } as Turn) : null,

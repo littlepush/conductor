@@ -48,6 +48,11 @@ export function buildTurnParams(draft: Draft): TurnParams | null {
   if (draft.thoughtLevel) {
     params.thought_level = draft.thoughtLevel;
   }
+  // model 仅在单一模式（TEMPLATE = none）下带：编排 turn 由步骤配置承载模型，
+  // 发布参数下发也会被服务端忽略（api.md §4.2，Issue #21）
+  if (draft.model && !draft.template) {
+    params.model = draft.model;
+  }
   if (draft.template) {
     params.conductor_template = draft.template;
   }

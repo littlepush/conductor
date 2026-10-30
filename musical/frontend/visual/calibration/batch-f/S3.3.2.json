@@ -1,0 +1,10 @@
+{
+  "benchmark": "designs/web/screens/S3.3.2-Step_Inspector解剖-human步骤.png",
+  "ratio": 0.08168,
+  "diffCount": 175363,
+  "budget": 0.01,
+  "deviation": 0.085,
+  "structure": "pass",
+  "threshold": 0.1,
+  "archivedAt": "2026-10-30T04:19:00.583Z"
+}

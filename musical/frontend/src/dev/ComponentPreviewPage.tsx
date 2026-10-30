@@ -219,6 +219,7 @@ const COMPONENTS: Record<string, ComponentSpec> = {
           provider: null,
           agent: null,
           thought_level: null,
+          model: null,
           workdir: "/repo",
           prompt: [{ type: "text", text: "排队任务内容预览" }],
           conductor_template: null,

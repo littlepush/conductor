@@ -1,0 +1,10 @@
+{
+  "benchmark": "designs/web/components/C-Msg_User.png",
+  "ratio": 0.01692,
+  "diffCount": 2546,
+  "budget": 0.0267,
+  "deviation": null,
+  "structure": "pass",
+  "threshold": 0.1,
+  "archivedAt": "2026-10-30T04:19:00.580Z"
+}

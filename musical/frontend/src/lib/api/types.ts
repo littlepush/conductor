@@ -35,6 +35,8 @@ export interface TurnParams {
   workdir?: string;
   agent?: string;
   thought_level?: string;
+  /** 模型（metadata models 条目 id）；仅单一 turn 生效，编排 turn 不下发（Issue #21） */
+  model?: string;
   conductor_template?: string;
   /** text 便捷形态；与 prompt 二选一 */
   text?: string;
@@ -68,6 +70,8 @@ export interface Turn {
   provider: string | null;
   agent: string | null;
   thought_level: string | null;
+  /** 解析后的模型（单一 turn；编排 turn 恒 null，Issue #21） */
+  model: string | null;
   workdir: string;
   status: string;
   stop_reason: string | null;
@@ -192,6 +196,8 @@ export interface SessionItem {
   title: string;
   default_provider: string | null;
   default_workdir: string | null;
+  /** 会话缺省模型（Issue #21；追加 turn 省略 model 时服务端回退到它） */
+  default_model: string | null;
   created_at: string;
   updated_at: string;
   /** 在途 turn 快照或 null（列表与详情同口径） */
@@ -217,6 +223,8 @@ export interface QueueItem {
   provider: string | null;
   agent: string | null;
   thought_level: string | null;
+  /** 解析后的模型（单一任务；编排任务为 null，Issue #21） */
+  model: string | null;
   workdir: string;
   prompt: PromptBlock[];
   conductor_template: { name: string; version: number } | null;

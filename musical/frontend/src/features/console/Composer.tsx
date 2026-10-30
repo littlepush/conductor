@@ -31,8 +31,12 @@ import {
 import styles from "./Composer.module.css";
 
 // S2 输入区（navigation.md「S2 输入区」）：
-// - 四下拉（PROVIDER / AGENT / THOUGHT / TEMPLATE）：选项来自 §6 metadata
+// - 五下拉（PROVIDER / AGENT / THOUGHT / TEMPLATE / MODELS）：选项来自 §6 metadata
 //   （带会话 workdir 视角；无会话带草稿/S1 所选 workdir）与 §11 templates；
+//   MODELS 仅 TEMPLATE = none（单一模式）渲染——编排 turn 的模型选择由步骤配置
+//   承载，发布参数不下发（api.md §4.2，Issue #21）；选项 = 当前 provider 的
+//   models 清单（随 PROVIDER 联动切换，metadata 查询按 serverId+workdir 缓存，
+//   模型清单从中按 provider 派生）；
 // - 📎 附件：单文件 >50 MiB 前置拦截行内提示、不发起请求（api.md §15）；
 //   正常文件 POST /api/uploads → chip（uri 记入草稿，发送时构造 resource_link 块）；
 // - 发送：首个 turn POST /api/sessions 建会话（S2.4 草稿态），之后追加 turn；
@@ -133,6 +137,13 @@ export function Composer({ server, session, draftKey }: ComposerProps) {
   const thoughtOptions: SelectOption[] = useMemo(() => {
     const entries = currentProvider?.thought_levels ?? [];
     return entries.map((t) => ({ value: t.value, label: t.name }));
+  }, [currentProvider]);
+
+  // MODELS 下拉（Issue #21）：选项 = 当前 provider 的 models 清单（id 即发布参数
+  // 的 model 值，provider_id/model_id 形态）；仅 TEMPLATE = none 渲染
+  const modelOptions: SelectOption[] = useMemo(() => {
+    const entries = currentProvider?.models ?? [];
+    return entries.map((m) => ({ value: m.id, label: m.name }));
   }, [currentProvider]);
 
   const templateOptions: SelectOption[] = useMemo(() => {
@@ -304,14 +315,16 @@ export function Composer({ server, session, draftKey }: ComposerProps) {
             placeholder="provider"
             prefix={<span className={`${styles.selectLabel} text-field-label`}>PROVIDER</span>}
             onChange={(value) => {
-              // 换 provider 后 agent / thought 回退到新 provider 的缺省
+              // 换 provider 后 agent / thought / model 回退到新 provider 的缺省
               const entry = providers.find((p) => p.provider === value) ?? null;
               const defaultAgent = entry?.agents?.find((a) => a.kind === "primary" && a.default) ?? null;
               const defaultThought = entry?.thought_levels?.find((t) => t.default) ?? null;
+              const defaultModel = entry?.models?.find((m) => m.default) ?? null;
               patchDraft({
                 provider: value,
                 agent: defaultAgent ? defaultAgent.id : null,
                 thoughtLevel: defaultThought ? defaultThought.value : null,
+                model: defaultModel ? defaultModel.id : null,
               });
             }}
           />
@@ -340,6 +353,19 @@ export function Composer({ server, session, draftKey }: ComposerProps) {
             prefix={<span className={`${styles.selectLabel} text-field-label`}>TEMPLATE</span>}
             onChange={(value) => patchDraft({ template: value === OPTION_NONE ? null : value })}
           />
+          {/* MODELS 仅单一模式（TEMPLATE = none）渲染；选中具体模板时隐藏且
+              发送不带 model（编排 turn 的模型选择由步骤配置承载，api.md §4.2） */}
+          {draft.template === null && (
+            <Select
+              className={styles.select}
+              value={draft.model ?? ""}
+              options={modelOptions}
+              placeholder="default"
+              disabled={!draft.provider}
+              prefix={<span className={`${styles.selectLabel} text-field-label`}>MODELS</span>}
+              onChange={(value) => patchDraft({ model: value })}
+            />
+          )}
         </div>
 
         {draft.attachments.length > 0 && (

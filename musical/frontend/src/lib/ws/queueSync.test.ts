@@ -15,6 +15,7 @@ function item(queueId: string, preferred = false): QueueItem {
     provider: "opencode",
     agent: null,
     thought_level: null,
+    model: null,
     workdir: "/repo",
     prompt: [{ type: "text", text: "hi" }],
     conductor_template: null,

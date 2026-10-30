@@ -31,6 +31,7 @@ function makeTurn(overrides: Partial<Turn>): Turn {
     provider: "opencode",
     agent: null,
     thought_level: "high",
+    model: "opencode/k2",
     workdir: WORKDIR,
     status: "running",
     stop_reason: null,
@@ -232,6 +233,7 @@ function queueItem(id: string, text: string, withAttachment: boolean): QueueItem
     provider: "opencode",
     agent: null,
     thought_level: "high",
+    model: "opencode/k2",
     workdir: WORKDIR,
     prompt: [
       ...(withAttachment ? [{ type: "resource_link", uri: "file:///Users/dev/Projects/conductor/docs/spec.txt" } as const] : []),

@@ -1,0 +1,10 @@
+{
+  "benchmark": "designs/web/screens/S2.2-任务执行台-completed.png",
+  "ratio": 0.04911,
+  "diffCount": 254569,
+  "budget": 0.01,
+  "deviation": 0.051,
+  "structure": "pass",
+  "threshold": 0.1,
+  "archivedAt": "2026-10-30T04:19:00.580Z"
+}

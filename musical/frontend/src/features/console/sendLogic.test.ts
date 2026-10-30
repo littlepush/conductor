@@ -21,6 +21,7 @@ function makeDraft(patch: Partial<Draft> = {}): Draft {
     provider: null,
     agent: null,
     thoughtLevel: null,
+    model: null,
     template: null,
     workdir: "",
     updatedAt: 0,
@@ -68,6 +69,20 @@ describe("buildTurnParams", () => {
     expect(minimal).not.toHaveProperty("agent");
     expect(minimal).not.toHaveProperty("thought_level");
     expect(minimal).not.toHaveProperty("conductor_template");
+  });
+
+  it("model 仅在单一模式（TEMPLATE = none）且草稿有值时带上（Issue #21）", () => {
+    // single 模式：带上（值 = metadata models 条目 id）
+    const single = buildTurnParams(makeDraft({ text: "x", model: "acme/big-one" }));
+    expect(single?.model).toBe("acme/big-one");
+    // 选中具体模板：不带（编排 turn 模型由步骤配置承载，服务端忽略发布参数）
+    const orchestrated = buildTurnParams(
+      makeDraft({ text: "x", model: "acme/big-one", template: "dev-pipeline" }),
+    );
+    expect(orchestrated).not.toHaveProperty("model");
+    // 未选模型：不带（服务端回退会话缺省值 / provider 缺省行为）
+    const omitted = buildTurnParams(makeDraft({ text: "x" }));
+    expect(omitted).not.toHaveProperty("model");
   });
 });
 
