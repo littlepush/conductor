@@ -69,7 +69,7 @@
 - 文件是静态的，只能选一套皮肤：用默认皮肤 terminal（图形 `#4AFF8A`，背景 `#0A0E0A`）。换肤只影响页面内 Logo，不影响 favicon。
 - 形状：圆角方块，圆角半径取 `radius-icon`（边长的 22.5%，见 design-tokens.md 圆角一节）；标签页用版本圆角外透明，`apple-touch-icon`（180 × 180）用满幅不透明方块（系统自己裁圆角）。
 - 尺寸：`favicon.ico` 内含 16 / 32 / 48 三档 PNG；16px 小档用 Logo Mark 17（小尺寸原生档）渲染，32 / 48 用 Logo Mark 40；`favicon-180.png` 给现代浏览器和苹果收藏用。
-- 生成与再生成：生成脚本 `musical/frontend/scripts/generate-favicon.mjs`（已入库），在 `musical/frontend/` 下执行 `npm run favicon` 即可按上述规范重新生成。脚本用无头浏览器渲染组件出图，并自检每一档的图形包围盒与组件原生位置等比一致（任一边偏差超过 1.5px 就报错退出）；中间产物不写入版本库。
+- 生成与再生成：生成脚本 `musical/frontend/scripts/generate-favicon.mjs`（已入库），在 `musical/frontend/` 下执行 `npm run favicon` 即可按上述规范重新生成。重新生成后还需执行 `npm run build` 把 `public/` 下的新图标同步到 `src/conductor/musical/` 构建产物目录，并随源码一起提交，否则构建出的包里仍是旧图标。脚本用无头浏览器渲染组件出图，并自检每一档的图形包围盒与组件原生位置等比一致（任一边偏差超过 1.5px 就报错退出）；中间产物不写入版本库。
 
 ## 编辑器组件
 
