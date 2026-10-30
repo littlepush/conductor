@@ -29,7 +29,7 @@ uv run baton --help
 ### run（正式入口）
 
 ```bash
-baton run --provider opencode --session cs_7f3e --workdir /path/to/project [--server-url URL] [--agent ID] [--thought-level VALUE]
+baton run --provider opencode --session cs_7f3e --workdir /path/to/project [--server-url URL] [--agent ID] [--thought-level VALUE] [--model ID]
 ```
 
 - 由 **server 按 turn spawn** 的内部子进程，用户不直接使用；server 把启动参数、收到的命令、baton 上报的事件与 turn 一一关联。
@@ -43,16 +43,20 @@ baton run --provider opencode --session cs_7f3e --workdir /path/to/project [--se
     省略 = 不做任何 mode 切换；未知 id → 启动自检失败（退出码 2）；
   - `--thought-level`（可选）：设置推理力度档位——合法取值 = metadata 的
     `thought_levels` 值域；省略 = 不调整；无法生效时上报
-    `thought_level_apply_failed` error 事件（含可用值域）后降级继续，不阻断 turn。
+    `thought_level_apply_failed` error 事件（含可用值域）后降级继续，不阻断 turn；
+  - `--model`（可选，Issue #21）：指定模型——合法取值 = metadata 的 `models`
+    清单条目的 id（`provider_id/model_id` 形态）；省略 = provider 自身缺省行为
+    （ACP 通道用 agent 配置里的当前模型，zcode 通道走默认模型绑定梯子）；
+    无法生效时上报 `model_apply_failed` error 事件后降级继续，不阻断 turn。
 - prompt 内容经协议交互下发：baton 上报 `session_started` 事件后，server 组织最终 prompt，经 WebSocket 命令下发本 turn 的 prompt（决策 11）。
 
 ### probe（调试入口）
 
 ```bash
-baton probe --provider opencode --session cs_t1 --workdir . --prompt "文本" [--fresh] [--agent ID] [--thought-level VALUE]
+baton probe --provider opencode --session cs_t1 --workdir . --prompt "文本" [--fresh] [--agent ID] [--thought-level VALUE] [--model ID]
 ```
 
-不连 server 的本地调试模式：输出全部打到 console，便于肉眼验证归一化结果。session 连续性靠本地 debug 缓存（`~/.conductor/baton/debug/`），`--fresh` 忽略并清除该 session 的缓存后全新开始。`--prompt` 是「argv 不传内容」规则的唯一调试例外。`--agent` 属补缺（当初评审决策 11 只给 run 实现，probe 遗漏）；`--thought-level` 与 run 同义同错（无法生效时打降级 error 行，不阻断）。
+不连 server 的本地调试模式：输出全部打到 console，便于肉眼验证归一化结果。session 连续性靠本地 debug 缓存（`~/.conductor/baton/debug/`），`--fresh` 忽略并清除该 session 的缓存后全新开始。`--prompt` 是「argv 不传内容」规则的唯一调试例外。`--agent` 属补缺（当初评审决策 11 只给 run 实现，probe 遗漏）；`--thought-level` / `--model` 与 run 同义同错（无法生效时打降级 error 行，不阻断）。
 
 ### providers
 

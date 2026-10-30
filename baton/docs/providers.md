@@ -236,7 +236,7 @@ zcode-acp 项目（github.com/martty/zcode-acp）已验证的事实规则，以�
 | 终态 | 应答到达即终态 | `turn.completed`（resultType=success → end_turn）/ `turn.failed` 事件 |
 | 取消 | `session/cancel` | `session/stop` 通知 |
 | 事件 | `session/update` + `update.sessionUpdate` | `session/event` + `type/payload`（model.streaming / tool.updated / turn.* / session.updated），事件外层带 turnId |
-| agent / 档位 | configOptions + set_config_option | `session/setMode` / `session/setThoughtLevel` / `session/setModel` |
+| agent / 档位 / 模型 | configOptions + set_config_option（mode / thought_level / model 三个 category） | `session/setMode` / `session/setThoughtLevel` / `session/setModel` |
 
 事件归一化完全复用 acp/normalizer：providers/zcode/events.py 把 zcode 事件翻
 译成 ACP 形态 update 字典（字段映射 + turn 归属 + 工具入参缓存 + 后台任务
@@ -259,6 +259,13 @@ turn 终态帧豁免）；后端内部 turn（换 turnId）事件丢弃直至其
   settings.model.available 第一项（账号快照 push 之后才有内容；无则回退磁盘
   模型清单），走 `session/setModel` 档位降级梯子：`--thought-level` → 不带档位
   → 逐个候选（声明了档位的模型必须带 options.reasoningLevel，否则后端拒绝）；
+- **显式 --model 注入**（Issue #21）：`--model` 给了时以上面的默认选择全部跳过，
+  以请求值为唯一候选走同一条 setModel 降级梯子（值 = metadata models 条目的
+  id，`provider_id/model_id` 形态；会话已绑定别的模型也照发覆盖）。形态非法
+  （无 `/`）不发请求直接降级；全部候选被拒把原因写入 model_apply_error 上报
+  `model_apply_failed` error 事件，turn 不阻断；exec 模式无注入能力，带
+  `--model` 恒降级留痕。编排（模板步骤）路径本期不下发 model——步骤级
+  model 字段是模板 DSL 的后续扩展，落地后由 podium 按步骤透传；
 - **反向请求应答**（两个方法应答形态互不相同，3.15.x 实测 schema）：
   `interaction/requestProviderRuntimeHeaders` →
   `{headersApplied: true, requestAuth: {apiKey}}` 或诚实拒绝

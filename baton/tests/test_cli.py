@@ -90,6 +90,43 @@ def test_probe_fresh_flag_accepted() -> None:
     assert code == 2
 
 
+def test_model_flag_parsed_on_run_and_probe() -> None:
+    """--model 在 run / probe 两个入口都注册且解析到同名属性（Issue #21）。"""
+    from baton.cli import build_parser
+
+    parser = build_parser()
+    run_args = parser.parse_args(
+        [
+            "run",
+            "--provider",
+            "opencode",
+            "--session",
+            "cs_1",
+            "--workdir",
+            ".",
+            "--model",
+            "acme/big-one",
+        ]
+    )
+    assert run_args.model == "acme/big-one"
+    probe_args = parser.parse_args(
+        [
+            "probe",
+            "--provider",
+            "opencode",
+            "--session",
+            "cs_1",
+            "--workdir",
+            ".",
+            "--prompt",
+            "hi",
+            "--model",
+            "acme/big-one",
+        ]
+    )
+    assert probe_args.model == "acme/big-one"
+
+
 def test_metadata_unknown_provider_exits_two(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:

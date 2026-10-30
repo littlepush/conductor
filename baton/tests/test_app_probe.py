@@ -124,6 +124,7 @@ class FakeProvider:
         binding: Binding | None,
         agent: str | None = None,
         thought_level: str | None = None,
+        model: str | None = None,
         *,
         human_request_wait: bool = True,
     ) -> FakeSession:
@@ -224,6 +225,7 @@ def test_probe_agent_unreachable_exit_code(monkeypatch, tmp_path: Path) -> None:
             binding: Binding | None,
             agent: str | None = None,
             thought_level: str | None = None,
+            model: str | None = None,
             *,
             human_request_wait: bool = True,
         ) -> FakeSession:

@@ -111,6 +111,12 @@ def build_parser() -> argparse.ArgumentParser:
                 "省略 = 不调整；无法生效降级 error 事件，不阻断 turn）",
             )
             sub.add_argument(
+                "--model",
+                default=None,
+                help="指定模型（metadata models 条目的 id，provider_id/model_id 形态，可选；"
+                "省略 = provider 自身缺省行为；无法生效降级 error 事件，不阻断 turn）",
+            )
+            sub.add_argument(
                 "--conversation",
                 default=None,
                 action=NoRepeatAction,
@@ -142,6 +148,11 @@ def build_parser() -> argparse.ArgumentParser:
                 "--thought-level",
                 default=None,
                 help="设置推理力度档位（与 run 同义；无法生效时打降级 error 行，不阻断）",
+            )
+            sub.add_argument(
+                "--model",
+                default=None,
+                help="指定模型（与 run 同义；无法生效时打降级 error 行，不阻断）",
             )
             sub.set_defaults(func=probe_entry)
         elif name == "providers":

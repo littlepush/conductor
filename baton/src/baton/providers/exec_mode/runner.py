@@ -78,14 +78,16 @@ class ExecProvider:
         binding: Binding | None,
         agent: str | None = None,
         thought_level: str | None = None,
+        model: str | None = None,
         *,
         human_request_wait: bool = True,
     ) -> ExecSession:
         """打开 exec 会话：无状态——binding 恒按 miss 处理（§3.5），resumed=new。
 
         exec 模式无 agent 概念（评审决策 11）：携带 --agent 即配置非法（退出码 2）。
-        exec 模式无 ACP 会话（设计 D4 情形④）：携带 thought_level 降级不抛异常，
-        原因记录在 session.thought_level_apply_error，turn 照常执行。
+        exec 模式无 ACP 会话（设计 D4 情形④）：携带 thought_level / model 降级
+        不抛异常，原因分别记录在 session.thought_level_apply_error /
+        session.model_apply_error，turn 照常执行。
         exec 模式没有反向请求通道，人工请求相关的参数不生效。
         """
         if agent:
@@ -101,6 +103,10 @@ class ExecProvider:
             session.thought_level_apply_error = (
                 "thought_level_apply_failed: exec 模式（无 ACP 会话），"
                 f"不支持设置推理力度档位：{thought_level}"
+            )
+        if model:
+            session.model_apply_error = (
+                f"model_apply_failed: exec 模式（无 ACP 会话），不支持指定模型：{model}"
             )
         return session
 
@@ -124,6 +130,8 @@ class ExecSession:
         self.resumed = "new"
         # thought_level 降级原因（设计 D4 情形④）：exec 模式恒无法设置，非空即降级
         self.thought_level_apply_error: str | None = None
+        # model 降级原因（Issue #21）：exec 模式恒无法指定，非空即降级
+        self.model_apply_error: str | None = None
 
     # ---- 属性 ----
 

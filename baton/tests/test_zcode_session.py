@@ -406,6 +406,60 @@ async def test_default_model_ladder_falls_back(
     await session.close()
 
 
+# ---- 显式 --model（Issue #21）：setModel 降级梯子以请求值为唯一候选 ----
+
+
+@pytest.mark.asyncio
+async def test_explicit_model_uses_requested_model(workdir: str, markers_path: Path) -> None:
+    """--model 指定清单内模型：setModel 以请求值为候选（档位缺省不带 options.reasoningLevel）。"""
+    provider = make_provider("zcode_new_flow.jsonl")  # create 已绑定 GLM-5.2
+    await provider.start()
+    session = await provider.open_session(workdir, Binding(None), model="account:glm/GLM-5.3")
+    assert session.model_apply_error is None
+    await session.close()
+    lines = markers_path.read_text(encoding="utf-8").splitlines()
+    # 档位缺省：不带 options.reasoningLevel（fake 记录为 "-"）
+    assert "setModel:account:glm\\GLM-5.3:-" in lines
+
+
+@pytest.mark.asyncio
+async def test_explicit_model_with_thought_level(workdir: str, markers_path: Path) -> None:
+    """--model + --thought-level：梯子首选显式档位（GLM-5.3 声明了 high 档位）。"""
+    provider = make_provider("zcode_new_flow.jsonl")
+    await provider.start()
+    session = await provider.open_session(
+        workdir, Binding(None), thought_level="high", model="account:glm/GLM-5.3"
+    )
+    assert session.model_apply_error is None
+    assert session.thought_level_apply_error is None
+    await session.close()
+    lines = markers_path.read_text(encoding="utf-8").splitlines()
+    assert "setModel:account:glm\\GLM-5.3:high" in lines
+
+
+@pytest.mark.asyncio
+async def test_explicit_model_malformed_id_degrades(workdir: str) -> None:
+    """--model 无 provider_id/model_id 形态 → 结构化降级，不发 setModel。"""
+    provider = make_provider("zcode_new_flow.jsonl")
+    await provider.start()
+    session = await provider.open_session(workdir, Binding(None), model="glm-5.3")
+    assert session.model_apply_error is not None
+    assert "provider_id/model_id 形态" in session.model_apply_error
+    await session.close()
+
+
+@pytest.mark.asyncio
+async def test_explicit_model_all_rejected_degrades(workdir: str, markers_path: Path) -> None:
+    """--model 的 setModel 全部候选被拒 → model_apply_error 记录（含请求模型名），不抛异常。"""
+    provider = make_provider("zcode_no_model_all_reject.jsonl")
+    await provider.start()
+    session = await provider.open_session(workdir, Binding(None), model="account:glm/GLM-5.3")
+    assert session.model_apply_error is not None
+    assert "account:glm/GLM-5.3" in session.model_apply_error
+    assert "设置被拒" in session.model_apply_error
+    await session.close()
+
+
 def test_serve_zcode_builtin_branches(tmp_path: Path) -> None:
     """非人工请求的反向请求按 3.15.x schema 分支应答；未知方法抛错（回方法不存在）。"""
     from baton.providers.zcode.session import _serve_zcode_builtin

@@ -93,13 +93,16 @@ class AcpProvider:
         binding: Binding | None,
         agent: str | None = None,
         thought_level: str | None = None,
+        model: str | None = None,
         *,
         human_request_wait: bool = True,
     ) -> AcpSession:
         """spawn → initialize → 按恢复策略建会话。
 
         agent 非空时随后切换 mode；thought_level 非空时随后设置推理力度档位
-        （失败降级不抛异常，原因记录在 session.thought_level_apply_error）。
+        （失败降级不抛异常，原因记录在 session.thought_level_apply_error）；
+        model 非空时随后指定模型（失败降级不抛异常，原因记录在
+        session.model_apply_error）。
         agent 为空且条目声明 default_mode 时，按设计 D2 语义应用默认模式
         （new 失败抛 StartupCheckError；resume / load 失败降级记入
         session.default_mode_apply_error）。
@@ -162,6 +165,10 @@ class AcpProvider:
             if thought_level:
                 # 档位设置同样在 session_started 之前；失败降级不阻断（设计 D3 / D4）
                 await session.apply_thought_level(thought_level)
+            if model:
+                # 模型指定同样在 session_started 之前；失败降级不阻断（Issue #21，
+                # 降级口径与 thought_level 完全同构）
+                await session.apply_model(model)
         except BaseException:
             await session.close()  # 切换失败不留 agent 孤儿进程
             raise
@@ -232,6 +239,9 @@ class AcpSession:
         # 非空 = 结构化原因文本（含错误码前缀），app 层据此上报 error 事件（W2 接线）。
         # open_session 不因此抛异常；仅 ConnectionError（传输层死亡）走既有 exit 4 路径。
         self.thought_level_apply_error: str | None = None
+        # model 降级原因（Issue #21）：None = 未尝试或已生效；非空 = 结构化原因文本，
+        # app 层据此上报 model_apply_failed error 事件。语义同 thought_level_apply_error。
+        self.model_apply_error: str | None = None
         # default_mode 降级原因（设计 D2）：仅 resume / load 建会话时可能非空
         # （new 失败直接抛 StartupCheckError，不会走到降级）。语义同 thought_level_apply_error。
         self.default_mode_apply_error: str | None = None
@@ -490,6 +500,62 @@ class AcpSession:
             # 情形③：agent 拒绝（实测 F3，如 -32602）；降级继续
             self.thought_level_apply_error = (
                 f"thought_level_apply_failed: agent 拒绝设置（{exc}）；可用值域：{values_text}"
+            )
+
+    async def apply_model(self, model: str) -> None:
+        """指定模型（Issue #21；在 session_started 上报前调用）。
+
+        流程与 apply_thought_level 同构：按 category="model" 检索 configOptions
+        （configId 动态获取）→ 值（provider_id/model_id 形态，与 metadata 采集层
+        的解析口径一致）在该选项 options 列表内才下发 session/set_config_option。
+
+        降级不抛异常：① 无 model 选项；② 值不在 options 列表；③ agent 应答
+        RpcError——三种情形都把结构化原因写入 self.model_apply_error 后返回；
+        传输层死亡（ConnectionError）不在捕获范围，仍向上抛。
+        """
+        result = getattr(self, "_establish_result", None)
+        config_options = result.get("configOptions") if isinstance(result, dict) else None
+        group: dict | None = None
+        if isinstance(config_options, list):
+            for item in config_options:
+                if isinstance(item, dict) and item.get("category") == "model":
+                    group = item
+                    break
+
+        options = group.get("options") if isinstance(group, dict) else None
+        config_id = str(group.get("id", "")) if isinstance(group, dict) else ""
+        if not isinstance(options, list) or not options or not config_id:
+            if group is None:
+                self.model_apply_error = (
+                    f"model_apply_failed: provider 未声明 model 选项，无法指定模型：{model}"
+                )
+            else:
+                self.model_apply_error = (
+                    "model_apply_failed: model 选项结构异常"
+                    f"（缺 id 或 options），无法指定模型：{model}"
+                )
+            return
+
+        values = [
+            str(item.get("value"))
+            for item in options
+            if isinstance(item, dict) and item.get("value") is not None
+        ]
+        values_text = ", ".join(values)
+        if model not in values:
+            self.model_apply_error = (
+                f"model_apply_failed: 模型 {model} 不在可用清单中（可用：{values_text}）"
+            )
+            return
+
+        try:
+            await self._rpc.request(
+                "session/set_config_option",
+                {"sessionId": self.agent_session_id, "configId": config_id, "value": model},
+            )
+        except RpcError as exc:
+            self.model_apply_error = (
+                f"model_apply_failed: agent 拒绝设置（{exc}）；可用清单：{values_text}"
             )
 
     # ---- 属性 ----

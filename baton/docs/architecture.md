@@ -159,11 +159,16 @@ scope 两视角：缺省用
   `--server-url` / `--agent`（可选，mode 型条目 id，省略 = provider 默认）/
   `--thought-level`（可选，取值 = metadata `thought_levels` 值域；省略 = 不调整；
   无法生效时降级上报 error 事件，不阻断 turn）/
+  `--model`（可选，Issue #21，取值 = metadata `models` 条目 id
+  `provider_id/model_id` 形态；省略 = provider 自身缺省行为；ACP 通道经
+  configOptions category=model 的 set_config_option 下发，zcode 通道经
+  session/setModel 降级梯子注入，exec 模式恒降级留痕；无法生效时降级上报
+  model_apply_failed error 事件，不阻断 turn）/
   `--conversation`（可选，C2 增补：对话槽位，binding 读写按槽位寻址——main 走
   既有冻结路径，其余槽位走带槽位形态；缺省不传 = 主槽 main，行为与旧版逐字一致；
   重复传值 / 取值不合法在参数解析阶段拒绝）），prompt 内容经 WS 命令下发；
 - probe 命令参数与 run 对齐（`--agent` 属补缺：当初评审决策 11 只给 run 实现，
-  probe 遗漏；`--thought-level` 同步支持，错误语义与 run 完全一致）；
+  probe 遗漏；`--thought-level` / `--model` 同步支持，错误语义与 run 完全一致）；
 - 本地覆盖（`~/.config/baton/baton.toml`）：仅允许覆盖 command / 追加
   extra_args / 设置 output_mode，不能新增 catalog 外 provider；
 - 交付形态：PyInstaller onedir 应用目录（`dist/baton/`，可执行文件 `dist/baton/baton`），由 server 按 turn spawn；

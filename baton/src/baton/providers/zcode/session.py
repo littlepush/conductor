@@ -119,10 +119,11 @@ class ZcodeProvider:
         binding: Binding | None,
         agent: str | None = None,
         thought_level: str | None = None,
+        model: str | None = None,
         *,
         human_request_wait: bool = True,
     ) -> ZcodeSession:
-        """spawn → create / resume → subscribe → setMode / setThoughtLevel。
+        """spawn → create / resume → subscribe → setMode / setThoughtLevel / setModel。
 
         human_request_wait 为 False 时表示没有 server 可询问（probe 调试模式）：
         人工请求照样上报，但不挂起等待，直接以终止语义应答。
@@ -165,10 +166,11 @@ class ZcodeProvider:
                 # mode 在 create 时已带上；resume 场景补切（对齐评审决策 11：
                 # 必须在 session_started 上报之前完成）
                 await session.apply_mode(agent)
-            # 模型与档位绑定：已设模型时仅在有显式档位时走 setThoughtLevel；
-            # 未设模型（真机 create 后的常态）走 setModel 降级梯子。参数为空时
+            # 模型与档位绑定：显式 --model 走指定模型的 setModel 降级梯子（Issue #21）；
+            # 否则维持既有行为——已设模型时仅在有显式档位时走 setThoughtLevel；
+            # 未设模型（真机 create 后的常态）走默认模型的 setModel 降级梯子。参数为空时
             # 也要执行——默认选模型这一步不可省。
-            await session._settle_model(thought_level)
+            await session._settle_model(thought_level, model)
         except BaseException:
             await session.close()  # 建会话失败不留 agent 孤儿进程
             raise
@@ -415,13 +417,16 @@ class ZcodeSession:
                 f"agent 未被接受：{agent}（zcode 词表：{known}；后端拒绝原因：{exc}）"
             ) from exc
 
-    async def _settle_model(self, thought_level: str | None) -> None:
+    async def _settle_model(self, thought_level: str | None, model: str | None = None) -> None:
         """绑定模型与档位（在 session_started 上报前调用）。
 
-        两条路径：
-        - 会话已绑定模型（settings.model.current 非空）且给了 --thought-level：
-          走 session/setThoughtLevel，值域预检 + 降级不抛（原路径不变）；
-        - 会话未绑定模型（真机 create 后的常见状态）：默认模型优先取会话应答
+        三条路径：
+        - 显式 --model（Issue #21）：以请求值为唯一候选走 session/setModel 降级梯子
+          （值是 metadata models 条目的 id，provider_id/model_id 形态）；全部候选
+          被拒时把原因写入 model_apply_error，不抛异常；
+        - 会话已绑定模型（settings.model.current 非空）且未给 --model：仅在有
+          --thought-level 时走 session/setThoughtLevel（原路径不变）；
+        - 会话未绑定模型（真机 create 后的常见状态）且未给 --model：默认模型优先取会话应答
           的 settings.model.available 第一项（后端注册表验证过可用的清单，
           账号快照 push 之后才有内容），为空再回退磁盘模型清单；走
           session/setModel 降级梯子——首选档位（--thought-level）→ 不带档位 →
@@ -431,6 +436,9 @@ class ZcodeSession:
         全部候选被拒时把原因写入 model_apply_error / thought_level_apply_error，
         不抛异常——turn 会随后被后端以可读错误拒绝收尾。
         """
+        if model:
+            await self._apply_requested_model(model, thought_level)
+            return
         current = self._current_model_ref()
         if current is not None:
             if thought_level:
@@ -450,6 +458,46 @@ class ZcodeSession:
             )
             return
         provider_id, model_id, variants = candidates[0]
+        await self._set_model_ladder(provider_id, model_id, variants, thought_level, explicit=False)
+
+    async def _apply_requested_model(self, model: str, thought_level: str | None) -> None:
+        """显式 --model 的注入路径（Issue #21）：以请求值为唯一候选走 setModel 降级梯子。
+
+        值取 metadata models 条目的 id（provider_id/model_id 形态）；无 "/" 前缀
+        的形态无法寻址 provider，按结构化原因降级。档位梯子首选 --thought-level
+        （给了的话），该模型声明了 variants 时逐个候选——全部候选被拒把原因写入
+        model_apply_error，不抛异常。
+        """
+        provider_id, sep, model_id = model.rpartition("/")
+        if not sep or not provider_id or not model_id:
+            self.model_apply_error = (
+                f"model_apply_failed: 模型 id 必须是 provider_id/model_id 形态，得到：{model}"
+            )
+            return
+        variants: list[str] = []
+        for pid, mid, levels in self._available_models():
+            if pid == provider_id and mid == model_id:
+                variants = levels
+                break
+        await self._set_model_ladder(provider_id, model_id, variants, thought_level, explicit=True)
+
+    async def _set_model_ladder(
+        self,
+        provider_id: str,
+        model_id: str,
+        variants: list[str],
+        thought_level: str | None,
+        *,
+        explicit: bool,
+    ) -> None:
+        """session/setModel 降级梯子（默认模型与显式 --model 共用的执行体）。
+
+        候选序 = 首选档位（--thought-level）→ 不带档位 → 逐个候选档位；档位相关
+        的拒绝换下一个候选继续，档位无关的失败立即终止。explicit=True（--model）
+        时全部候选被拒把原因写入 model_apply_error；explicit=False（默认模型）时
+        维持既有文案。用户显式指定的档位没能在梯子中生效时按设计 D4 降级上报
+        thought_level_apply_error。
+        """
         chosen_level: str | None = None
         last_error: Exception | None = None
         for attempt in _model_attempts(variants, thought_level):
@@ -476,9 +524,12 @@ class ZcodeSession:
             break
 
         if chosen_level is None and last_error is not None:
-            self.model_apply_error = (
-                f"model_apply_failed: 默认模型 {provider_id}/{model_id} 设置被拒（{last_error}）"
-            )
+            if explicit:
+                self.model_apply_error = (
+                    f"model_apply_failed: 模型 {provider_id}/{model_id} 设置被拒（{last_error}）"
+                )
+            else:
+                self.model_apply_error = f"model_apply_failed: 默认模型 {provider_id}/{model_id} 设置被拒（{last_error}）"
         if thought_level and thought_level != chosen_level:
             # 用户显式指定的档位没能在梯子中生效：按设计 D4 降级上报
             suffix = f"（实际生效：{chosen_level}）" if chosen_level else "（未生效）"

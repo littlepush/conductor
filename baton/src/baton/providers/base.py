@@ -54,6 +54,7 @@ class Provider(Protocol):
         binding: Binding | None,
         agent: str | None = None,
         thought_level: str | None = None,
+        model: str | None = None,
         *,
         human_request_wait: bool = True,
     ) -> AgentSession:
@@ -65,6 +66,8 @@ class Provider(Protocol):
         （评审决策 11；未知 agent → StartupCheckError，退出码 2）；
         thought_level 非空时同位设置推理力度档位（设计 D3/D4）：
         无法生效时降级不抛异常，原因记录在 session.thought_level_apply_error；
+        model 非空时同位指定模型（metadata models 条目的 id，Issue #21）：
+        无法生效时降级不抛异常，原因记录在 session.model_apply_error；
         human_request_wait 为 False 时表示没有 server 可询问（probe 调试模式）：
         人工请求照样上报，但不挂起等待，直接以终止语义应答 agent。
         """

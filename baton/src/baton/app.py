@@ -120,13 +120,15 @@ async def probe_main(
     out: TextIO | None = None,
     agent_cli: str | None = None,
     thought_level: str | None = None,
+    model: str | None = None,
 ) -> int:
     """probe 命令主体：不连 server 跑一个 turn，事件流全部打到 console。
 
     返回进程退出码：0 正常 / 2 启动自检失败 / 4 turn 以 error 收尾。
     out 为输出流（测试注入用，默认 stdout）。
-    agent_cli / thought_level 与 run 的 --agent / --thought-level 同义同错
-    （§6.3：--agent 失败走启动自检退出码 2；--thought-level 失败降级继续）。
+    agent_cli / thought_level / model 与 run 的 --agent / --thought-level /
+    --model 同义同错（§6.3：--agent 失败走启动自检退出码 2；--thought-level /
+    --model 失败降级继续）。
     """
     configure_logging()
     try:
@@ -150,6 +152,7 @@ async def probe_main(
             Binding(cached_id),
             agent=agent_cli,
             thought_level=thought_level,
+            model=model,
             human_request_wait=False,
         )
     except StartupCheckError as exc:
@@ -177,6 +180,12 @@ async def probe_main(
     )
     if tl_event is not None:
         renderer.render(tl_event)
+    # model 降级行：与 thought_level 降级行同位（binding 行之后、[turn] 开始之前）
+    model_event = model_error_event(
+        session, session_id, provider_name, session.baton_instance, session.agent_session_id
+    )
+    if model_event is not None:
+        renderer.render(model_event)
     dm_event = default_mode_error_event(
         session, session_id, provider_name, session.baton_instance, session.agent_session_id
     )
@@ -242,6 +251,33 @@ def thought_level_error_event(
     return make_event(
         EVENT_ERROR,
         {"code": "thought_level_apply_failed", "message": reason, "recoverable": True},
+        ctx_session_id=session_id,
+        provider=provider,
+        baton_instance=baton_instance,
+        agent_session_id=agent_session_id,
+    )
+
+
+def model_error_event(
+    session: Any,
+    session_id: str,
+    provider: str,
+    baton_instance: str,
+    agent_session_id: str,
+) -> BatonEvent | None:
+    """构造 model 降级 error 事件（run / probe 共用，Issue #21）。
+
+    session.model_apply_error 非空 → 返回 error 事件（code=
+    model_apply_failed，recoverable=true，message = 降级原因）；为空
+    （未传参或已生效）→ None。与 thought_level_error_event 同构，两个入口
+    共用本函数保证 run 事件流与 probe console 的消息内容一致。
+    """
+    reason = getattr(session, "model_apply_error", None)
+    if not reason:
+        return None
+    return make_event(
+        EVENT_ERROR,
+        {"code": "model_apply_failed", "message": reason, "recoverable": True},
         ctx_session_id=session_id,
         provider=provider,
         baton_instance=baton_instance,
@@ -385,6 +421,7 @@ def probe_entry(args: argparse.Namespace) -> int:
             fresh=bool(args.fresh),
             agent_cli=getattr(args, "agent", None),
             thought_level=getattr(args, "thought_level", None),
+            model=getattr(args, "model", None),
         )
     )
 
@@ -396,6 +433,7 @@ async def run_main(
     server_url_cli: str | None,
     agent_cli: str | None = None,
     thought_level_cli: str | None = None,
+    model_cli: str | None = None,
     conversation_cli: str | None = None,
 ) -> int:
     """run 命令主体：server 按 turn spawn 的正式入口（设计文档 §4.1 全生命周期）。
@@ -509,7 +547,11 @@ async def run_main(
                 )
                 agent_session_id = None
         session = await provider.open_session(
-            workdir, Binding(agent_session_id), agent=agent_cli, thought_level=thought_level_cli
+            workdir,
+            Binding(agent_session_id),
+            agent=agent_cli,
+            thought_level=thought_level_cli,
+            model=model_cli,
         )
         holder["session"] = session
         if entry.mode != "exec" and session.resumed == "new":
@@ -545,6 +587,17 @@ async def run_main(
         )
         if tl_event is not None:
             yield tl_event
+        # model 降级 error 先于 session_started 上行（同 thought_level 的硬指标位：
+        # session_started 时本 turn 全部 turn 级配置已生效或已降级上报）
+        model_event = model_error_event(
+            session,
+            session_id,
+            provider_name,
+            baton_instance,
+            session.agent_session_id,
+        )
+        if model_event is not None:
+            yield model_event
         dm_event = default_mode_error_event(
             session,
             session_id,
@@ -656,6 +709,7 @@ def run_entry(args: argparse.Namespace) -> int:
             server_url_cli=args.server_url,
             agent_cli=getattr(args, "agent", None),
             thought_level_cli=getattr(args, "thought_level", None),
+            model_cli=getattr(args, "model", None),
             conversation_cli=getattr(args, "conversation", None),
         )
     )
