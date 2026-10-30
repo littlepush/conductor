@@ -484,12 +484,12 @@ async def test_sigterm_fast_shutdown_with_client_connections(clean_env, tmp_path
             await asyncio.wait_for(done2, timeout=5)
             assert ws1.close_code == 1001, f"client 1 got {ws1.close_code}"
             assert ws2.close_code == 1001, f"client 2 got {ws2.close_code}"
+            assert "podium stopping" in output
+            assert "podium stopped" in output
     finally:
         if proc.poll() is None:
             proc.kill()
             proc.communicate()
-    assert "podium stopping" in output
-    assert "podium stopped" in output
 
 
 def test_cli_config_error_exit_code(clean_env, monkeypatch):
