@@ -8,13 +8,13 @@ import StandKit
 ///
 /// 由 Supervisor 的状态驱动切换：Supervisor 管进程事实，这里管展示口径。
 enum StandStatus {
-    /// 已停止：灰色空心圆
+    /// 已停止：剪影 30% 透明（最淡）
     case stopped
-    /// 正在启动或崩溃后等待自动重启
+    /// 正在启动或崩溃后等待自动重启（restartPending 归并到这里，剪影 45% 透明）
     case starting
-    /// 运行中：实心圆
+    /// 运行中：剪影实色
     case running
-    /// 有任务等待人工输入：带标记的圆（P3 接入统计轮询后才会出现）
+    /// 有任务等待人工输入：实色剪影 + 右上角圆点角标（P3 接入统计轮询后才会出现）
     case waitingHuman
     /// 端口上已有外部 podium：只观察不托管
     case observing

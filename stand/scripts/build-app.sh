@@ -108,8 +108,9 @@ mkdir -p "${APP_DIR}/Contents/MacOS" "${APP_DIR}/Contents/Resources"
 
 cp "${BINARY}" "${APP_DIR}/Contents/MacOS/${APP_NAME}"
 
-# SwiftPM 资源包：菜单栏剪影矢量图（MenuBarMark.pdf）经 Bundle.module 读取，
-# 找不到会直接崩溃，所以是必须产物
+# SwiftPM 资源包：菜单栏剪影矢量图（MenuBarMark.pdf）经 Bundle.module 读取。
+# 资产不在时 MenuBarMark.loadMark() 会 fatalError（菜单栏无图标属于打包事故，
+# 必须大声失败），所以这份资源是必须产物
 RESOURCE_BUNDLE="${STAND_ROOT}/.build/release/Stand_Stand.bundle"
 if [[ ! -d "${RESOURCE_BUNDLE}" ]]; then
     echo "错误：找不到 SwiftPM 资源包 ${RESOURCE_BUNDLE}" >&2

@@ -77,19 +77,22 @@ enum MenuBarMark {
     private static func makeTemplateImage(_ draw: (NSImage) -> Void) -> NSImage {
         let image = NSImage(size: markRect.size)
         image.lockFocus()
-        if let mark = loadMark() {
-            draw(mark)
-        }
+        draw(loadMark())
         image.unlockFocus()
         image.isTemplate = true
         return image
     }
 
-    private static func loadMark() -> NSImage? {
+    /// 图标资产缺失或损坏等于菜单栏没有图标，属于打包事故，必须大声失败（fatalError），
+    /// 不能静默画个空白图标让状态不可见
+    private static func loadMark() -> NSImage {
         guard let url = Bundle.module.url(forResource: "MenuBarMark", withExtension: "pdf") else {
-            return nil
+            fatalError("MenuBarMark.pdf 没有打进包：请检查 Package.swift 的 resources 声明与 build-app.sh 的 Stand_Stand.bundle 拷贝")
         }
-        return NSImage(contentsOf: url)
+        guard let image = NSImage(contentsOf: url) else {
+            fatalError("MenuBarMark.pdf 读不出来：图标资产已损坏，请重跑 stand/scripts/make-icons.sh 重新生成")
+        }
+        return image
     }
 
     /// 等待人工角标：直径 4pt 实心圆，贴右上角

@@ -90,9 +90,18 @@ except OSError:
 svg = open(svg_path, encoding="utf-8").read()
 
 # 内层图形（18 画布与 0.5 居中平移由外层重新给；组的填充/描边属性一并接管，
-# 因为切片会把原组的这些属性留在开标签里）
+# 因为切片会把原组的这些属性留在开标签里）。
+# 结构假设（README 约定「改图形只改这个 SVG」，改的时候必须保持这些结构）：
+#   - 全文件只有一个带 transform 的根 <g>，做的是 translate(0.5 0.5) 居中平移；
+#   - 其余 <g> 只允许作为根 <g> 内部的嵌套组（如透明度 0.12 的两条动线），
+#     其闭合标签必须出现在根的闭合标签之前；
+#   - 切片 = 根 <g> 开标签结束之后、最后一个 </g>（即根的闭合标签）之前的内容。
+# 任何一条不满足都说明 SVG 结构变了，直接断言失败，不猜着切。
+assert svg.count("<g transform") == 1, "conductor-mark.svg 应只有一个 transform 根 <g>"
+assert svg.count('translate(0.5 0.5)') == 1, "根 <g> 的居中平移应只有一处"
 _open_end = svg.index(">", svg.index("<g transform")) + 1
 _inner_end = svg.rindex("</g>")
+assert _inner_end > _open_end, "根 <g> 缺少闭合标签"
 inner = svg[_open_end:_inner_end]
 GROUP_ATTRS = ' fill="none" stroke="currentColor" stroke-width="1.2" stroke-linecap="round" stroke-linejoin="round"'
 
