@@ -254,9 +254,12 @@ export const TARGETS = [
     // NEW SESSION 下方少一条线、输入盒 SEND 排改版，实测 2.298%，线内下降
     // 沿用 2.7%。证据见 visual/calibration/batch-e/README.md。
     // 走查批 F（2026-10-30，Issue #21 MODELS 下拉，协议功能改版、设计稿待补）：
-    // 单一模式新增第 5 个下拉（设计稿漏画 4 下拉，定稿图待新设计平台迁移后补——
-    // 设计债已登记 README），实测 2.306%（+0.008pp），仍在 2.7% 冻结偏差线内，
-    // 不上调。证据见 visual/calibration/batch-f/README.md。
+    // S2.4 fixture 为单一模式（template: null），渲染第 5 个下拉 MODELS 并带
+    // 选中值——下拉存在；实测 2.306%（+0.008pp）仍在 2.7% 冻结偏差线内，成因
+    // 是深底暗色 select（--bg-inset 对 --bg-base 逐通道差 ≤0.016）与基准图重合
+    // 像素大多落在 pixelmatch threshold=0.1 之下，「阈值下不可见」而非「无下
+    // 拉」，不上调。基准图欠第 5 控件，待 .pen 改版重导出 S2.4 后重定基线
+    // （设计债见 musical README）。证据见 visual/calibration/batch-f/README.md。
     deviation: 0.027,
   },
   {
