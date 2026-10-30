@@ -65,6 +65,8 @@ final class SettingsFormModel: ObservableObject {
 
 /// 独立设置窗口（§4.13）：stand.json 全字段可视化编辑 + 行内校验 + 应用 / 还原。
 /// 保存后按字段分层与当前运行状态决定后续动作（重启 / 只保存 / 重新判定端口）。
+/// 视觉与面板共用 Palette（UI 迭代计划 §4.5）：区块标题 caption secondary、
+/// 「应用」accent tint、校验错误 err 色；布局与交互语义不动。
 struct SettingsView: View {
     @EnvironmentObject private var appState: StandAppState
     @ObservedObject private var form: SettingsFormModel
@@ -96,23 +98,37 @@ struct SettingsView: View {
 
     /// stand.json 全部字段：服务（host / port）、凭证（Basic 成对 + API Token）、行为开关。
     /// 密码与 token 用安全输入框，不回显明文。
+    /// 区块标题样式与面板一致（caption secondary，UI 迭代计划 §4.5）。
     private var formFields: some View {
         Form {
-            Section("服务") {
+            Section {
                 TextField("监听地址", text: $form.host)
                 TextField("端口", text: $form.port)
+            } header: {
+                sectionHeader("服务")
             }
-            Section("凭证") {
+            Section {
                 TextField("Basic 用户名", text: $form.authUser)
                 SecureField("Basic 密码", text: $form.authPassword)
                 SecureField("API Token", text: $form.apiToken)
+            } header: {
+                sectionHeader("凭证")
             }
-            Section("行为") {
+            Section {
                 Toggle("应用启动时自动拉起 podium", isOn: $form.autoStartPodium)
                 Toggle("等待人工输入时发系统通知", isOn: $form.notifyWaitingHuman)
+            } header: {
+                sectionHeader("行为")
             }
         }
         .formStyle(.grouped)
+    }
+
+    /// 区块标题：与面板区块标题同规格（caption secondary）
+    private func sectionHeader(_ title: String) -> some View {
+        Text(title)
+            .font(.caption)
+            .foregroundStyle(.secondary)
     }
 
     /// 行内校验的第一条错误说明；全部通过时不占位置
@@ -125,7 +141,7 @@ struct SettingsView: View {
                         .fixedSize(horizontal: false, vertical: true)
                 }
                 .font(.caption)
-                .foregroundStyle(.red)
+                .foregroundStyle(Palette.err)
             }
         }
     }
@@ -155,6 +171,8 @@ struct SettingsView: View {
             Button("应用") {
                 apply()
             }
+            // 主按钮用 accent 强调色，与面板「打开 Web 控制台」同令牌
+            .tint(Palette.accent)
             .keyboardShortcut(.defaultAction)
             .disabled(!form.hasChanges || !form.isValid)
         }

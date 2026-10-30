@@ -70,11 +70,12 @@ cd stand && swift test
 - [x] P5 发布与文档：build-app.sh 版本号改读根 pyproject.toml 并产出 DMG、make-release.sh 的 macOS 产物改 DMG、install.sh / uninstall.sh 移除 Darwin 支持、stand 文档（本文件 + docs/architecture.md）、根 README / installer 文档 / AGENTS.md 同步
 - [x] UI-1 图标资产与管线：conductor-mark.svg 权威源（musical LogoMark17 坐标合并，与真实组件渲染逐像素一致）、make-icons.sh 再生脚本（cairosvg 按需拉取）、AppIcon.icns（暗底绿剪影）与 MenuBarMark.pdf（template 矢量图）随仓库提交、菜单栏图标换为剪影六状态合成（透明度 + 角标，template 自动适配明暗）、build-app.sh 拷 icns 并写 CFBundleIconFile
 - [x] UI-2 面板重设计：Palette 令牌（NSColor dynamicProvider 明暗映射，取值对齐 designs/web/design-tokens.md 的 paper / terminal 皮肤）、面板按 §4.4 重写（360pt；头部品牌 + 版本、状态条状态色圆点、主操作唯一 prominent、统计三列数字卡片 monospacedDigit、在途任务行 provider 胶囊 + 悬停高亮、启动 / 停止 / 重启紧凑三等分、底部文字按钮含数据目录 / 日志目录、空态剪影）、MenuBarMark 六状态合成参数断言测试与 plainImage 缓存
+- [x] UI-3 设置窗口统一与走查收口：设置窗口与面板共用 Palette（区块标题 caption secondary、「应用」accent tint、校验错误 err 色，§4.5）、swift test 全量复验通过、build-app.sh --app-only 组装通过、make-icons.sh --check 产物与 SVG 再生一致；无录屏权限无法自动化的视觉走查项登记在下方「遗留项」
 
 ## 遗留项（最终验收前需人工走查）
 
 - **干净环境全功能走查**：本阶段以「临时 HOME + 隔离数据目录」做了等价验证（DMG 结构、全新数据目录首启、托管、清理链，见下）；新用户账户下的真实走查（挂载 DMG → 拖入应用程序 → 右键打开 → 全功能）需人工执行；
-- 面板与设置窗口的视觉确认：本开发环境无录屏权限、无法截图比对，需人工打开核对——设置窗口（P4）看窗口布局、行内校验提示、应用结果回显、在途任务中断确认弹窗；面板（UI-2）在明 / 暗两种外观下逐区块对照计划文档 §4.4 线框：主操作唯一 prominent、统计数字轮询刷新不跳动（monospacedDigit）、token 无数据列隐藏、任务行悬停高亮与点击直达、空态剪影呈现、401 降级与错误文案样式、数据目录 / 日志目录直达 Finder、分隔线起点与文字左对齐；
+- 面板与设置窗口的视觉确认（UI-3 走查清单，本开发环境无录屏权限、无法截图比对，均已在代码层核对、观感项需人工确认）——已代码核对：设置窗口与面板共用 Palette（区块标题 caption secondary、「应用」accent tint、校验错误 err 色）、统计数值全部 monospacedDigit（轮询不跳动）、token 无数据列隐藏、分隔线起点与文字左对齐（容器 16pt 统一内边距、Divider 通栏）、面板六状态图标离屏渲染断言；需人工打开核对：设置窗口（P4）窗口布局、行内校验提示、应用结果回显、在途任务中断确认弹窗；面板（UI-2）在明 / 暗两种外观下逐区块对照计划文档 §4.4 线框：主操作唯一 prominent、统计数字轮询刷新观感、任务行悬停高亮与点击直达、空态剪影呈现、401 降级与错误文案样式、数据目录 / 日志目录直达 Finder；设置窗口明 / 暗两种外观；
 - 面板二次打开是否立即刷新：MenuBarExtra（window 样式）二次打开时面板视图只隐藏不卸载，onAppear 不会重复触发，已改用窗口可见通知兜底；需人工确认每次点开面板统计与在途任务都立即更新；
 - 开机自启的「重启机器 → 登录后自动就绪」验证：需真实重启，未在本环境执行；可先在「系统设置 → 通用 → 登录项」确认 Conductor 出现且开关状态与面板一致；
 - 图标实机走查：六状态图标已离屏渲染比对（见 docs/architecture.md「视觉资源管线」），但真实菜单栏在明 / 暗两种外观与默认 / 放大辅助功能两档缩放下是否清晰可辨、以及 .app 在 Finder / 系统设置登录项 / 通知中心是否显示品牌图标，需人工在实机确认。
