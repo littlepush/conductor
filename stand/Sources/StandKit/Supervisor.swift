@@ -63,6 +63,10 @@ public final class Supervisor: ObservableObject {
 
     private let queue = DispatchQueue(label: "stand.supervisor")
     private var process: Process?
+    /// 拉起子进程时保存的配置快照。探活验证的是「我拉起的这个进程」，
+    /// 必须打它当时监听的地址——配置已保存新地址但重启尚未执行期间
+    /// （如用户停留在中断确认框），现读配置会把健康的旧进程误判为卡死。
+    private var spawnedSettings: StandSettings?
     private var restartWorkItem: DispatchWorkItem?
     private var healthTimer: DispatchSourceTimer?
     private var healthFailures = 0
@@ -219,6 +223,7 @@ public final class Supervisor: ObservableObject {
         }
 
         process = child
+        spawnedSettings = settings
         stoppingIntentionally = false
         healthFailures = 0
         spawnUptime = uptimeClock()
@@ -235,6 +240,7 @@ public final class Supervisor: ObservableObject {
         stopHealthPolling()
         let exited = process
         process = nil
+        spawnedSettings = nil
         if stoppingIntentionally {
             stoppingIntentionally = false
             transition(to: .stopped)
@@ -285,6 +291,7 @@ public final class Supervisor: ObservableObject {
             }
         }
         process = nil
+        spawnedSettings = nil
         transition(to: .stopped)
     }
 
@@ -309,7 +316,9 @@ public final class Supervisor: ObservableObject {
 
     private func healthTick() {
         guard let child = process, child.isRunning, case .running = internalState else { return }
-        let settings = settingsProvider()
+        // 用拉起时的配置快照探活：探活的本义是验证「我拉起的这个进程」是否正常，
+        // 它监听的是当时的地址；现读配置会打到新地址上，把健康的旧进程误判为卡死
+        let settings = spawnedSettings ?? settingsProvider()
         switch prober.probe(settings.host, settings.port) {
         case .podium(let version):
             healthFailures = 0

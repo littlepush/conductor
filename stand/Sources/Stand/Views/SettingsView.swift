@@ -164,6 +164,10 @@ struct SettingsView: View {
 
     /// 应用：写入 stand.json（保持 0600 权限）→ 按字段分层与运行状态决定后续动作。
     private func apply() {
+        // 重新进入应用：清掉上一轮的结果跟踪，避免上一轮等待中的过期状态迁移覆盖结果区
+        awaitingReassess = false
+        awaitingRestart = false
+
         let newSettings = form.current
         let oldSettings = form.baseline
         do {
@@ -240,7 +244,8 @@ struct SettingsView: View {
     }
 
     /// 把 Supervisor 的最新状态翻译成应用结果回显。
-    /// 只在「等重新判定结果 / 等重启完成」期间更新，平时不动回显。
+    /// 只在「等重新判定结果 / 等重启完成」期间更新，平时不动回显；
+    /// 出现预期外的状态迁移时复位标志，防止残留标志被后续过期状态覆盖结果区。
     private func handleOutcome(_ state: SupervisorState) {
         if awaitingReassess {
             switch state {
@@ -254,7 +259,7 @@ struct SettingsView: View {
                 resultMessage = "已保存 · 端口空闲，可在面板手动启动 podium"
                 awaitingReassess = false
             default:
-                break
+                awaitingReassess = false
             }
         }
         if awaitingRestart {
@@ -268,8 +273,10 @@ struct SettingsView: View {
             case .error(let message):
                 resultMessage = "已保存 · \(message)"
                 awaitingRestart = false
+            case .stopped, .starting:
+                break // 重启过程的中间状态，继续等最终结果
             default:
-                break
+                awaitingRestart = false
             }
         }
     }

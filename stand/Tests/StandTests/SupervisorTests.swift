@@ -217,6 +217,52 @@ final class SupervisorTests: XCTestCase {
         XCTAssertNotNil(crashed)
     }
 
+    // 回归（审阅缺陷 C）：设置已保存新端口但重启尚未执行期间（如用户停留在
+    // 中断确认框），探活必须仍打旧端口（拉起时的快照），不能把健康的旧进程
+    // 误判为卡死而 SIGTERM
+    func testHealthTickUsesSpawnedSettingsSnapshot() throws {
+        let fake = try makeFakePodium(name: "podium-sleep", body: "exec /bin/sleep 600")
+        let settings = SettingsBox(.default) // 旧端口 4099
+        var answering = false
+        // 只有旧端口有应答；新端口视为空闲（新进程还没被拉起来）
+        let supervisor = makeReassessableSupervisor(fakePodium: fake, settings: settings) { _, port in
+            answering && port == 4099 ? .podium(version: "0.1.0") : .free
+        }
+        supervisor.start()
+        waitFor("子进程已拉起") { supervisor.managedPID != nil }
+        answering = true
+        waitForState(supervisor, "运行中") { ifRunningWithVersion($0, "0.1.0") }
+        let pid = supervisor.managedPID
+        XCTAssertNotNil(pid)
+
+        // 模拟「保存了新端口、重启尚未执行」：配置源立刻读到新值
+        settings.settings.port = 5000
+
+        // 给足卡死判定的时间（轮询 0.05s × 阈值 2）。若探活打新端口，
+        // 旧进程会被判卡死：状态离开运行中、或换了新 pid。
+        // 这里「什么都不发生」才是预期，用 XCTWaiter 实例方法——
+        // 超时返回 .timedOut 不记失败（XCTest 的 wait(for:) 会把超时记为失败）。
+        let degradedExpectation = XCTestExpectation(description: "状态劣化")
+        var degraded: SupervisorState?
+        var matched = false
+        let cancellable = supervisor.$state.sink { state in
+            guard !matched else { return }
+            let isDegraded: Bool = {
+                guard case .running(_, let currentPID) = state else { return true }
+                return currentPID != pid
+            }()
+            if isDegraded {
+                matched = true
+                degraded = state
+                degradedExpectation.fulfill()
+            }
+        }
+        let outcome = XCTWaiter.wait(for: [degradedExpectation], timeout: 1.0)
+        cancellable.cancel()
+        XCTAssertEqual(outcome, .timedOut, "旧进程不应被误判卡死，实际状态 \(String(describing: degraded))")
+        XCTAssertEqual(supervisor.managedPID, pid, "旧进程应继续存活")
+    }
+
     // MARK: - 端口身份判定
 
     // 端口被外来进程占用 → 错误状态，绝不去动那个进程（本进程没有拉起任何子进程）
