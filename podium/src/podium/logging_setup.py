@@ -101,3 +101,11 @@ def print_startup_info(config: Config, *, log_path: Path, baton_version: str | N
 def print_shutdown_info() -> None:
     """Console shutdown info."""
     print("podium stopped", flush=True)
+
+
+def print_stopping_info(in_flight_turns: int = 0) -> None:
+    """Console stopping notice (printed before runner.cleanup starts; the in-flight count tells the user what the pause is for)."""
+    lines = ["podium stopping"]
+    if in_flight_turns:
+        lines.append(f"  {in_flight_turns} in-flight turn(s); cancelling and saving data")
+    print("\n".join(lines), flush=True)

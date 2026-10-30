@@ -45,6 +45,7 @@ from __future__ import annotations
 import asyncio
 import contextlib
 import logging
+import os
 import sys
 from pathlib import Path
 
@@ -68,8 +69,11 @@ from podium.appkeys import (
     KEY_QUEUE_MANAGER,
     KEY_SPAWN_ENV,
     KEY_STORE,
+    KEY_TERMINAL,
     KEY_TURN_MANAGER,
     KEY_WEBROOT,
+    KEY_WS_BATON_CONNS,
+    KEY_WS_CLIENTS,
 )
 from podium.auth import access_control, is_api_or_ws_path
 from podium.bus import Bus
@@ -81,6 +85,7 @@ from podium.logging_setup import (
     configure_logging,
     print_shutdown_info,
     print_startup_info,
+    print_stopping_info,
 )
 from podium.metadata_service import MetadataService
 from podium.store import Store
@@ -89,6 +94,10 @@ from podium.uploads import CLEANUP_INTERVAL_SECONDS, MAX_UPLOAD_BYTES, UploadSto
 
 PROTOCOL_VERSION = 1
 BATON_PROBE_TIMEOUT_SECONDS = 5.0
+# AppRunner.shutdown_timeout: the cap of the two connection-drain waits of server.shutdown (§4.3)
+HTTP_SHUTDOWN_TIMEOUT_SECONDS = 5.0
+# The total shutdown budget of serve(): a cleanup exceeding it logs critical and forces the exit (§4.3)
+SHUTDOWN_TOTAL_BUDGET_SECONDS = 45.0
 
 _logger = logging.getLogger("podium")
 
@@ -141,6 +150,45 @@ async def handle_health(request: web.Request) -> web.Response:
             "baton_version": request.app[KEY_BATON_VERSION],
         }
     )
+
+
+async def _shutdown_hook(app: web.Application) -> None:
+    """The on_shutdown active-close chain: client subscriptions -> terminal sessions -> baton reconcile -> leftover baton connections.
+
+    aiohttp fires on_shutdown right after the listening socket closes and before
+    the connection drain and the cleanup context: this is the earliest point
+    where the long-lived connections can be closed actively, so the two
+    server.shutdown drain waits (capped by HTTP_SHUTDOWN_TIMEOUT_SECONDS) get
+    nothing left to wait for. Every step is wrapped in its own try/except — an
+    on_shutdown exception propagates into runner.cleanup() and would break the
+    whole chain, so a single failing step is logged and skipped. All components
+    are taken with app.get(...): when startup did not finish, whichever is
+    missing is skipped. The order matters: the client / terminal connections
+    carry no data to save (history and state live in the database), so they
+    close first and give the "stopping" feedback early; the baton channel
+    carries the in-flight event uplink and must close only after the data is
+    confirmed saved.
+    """
+    if KEY_WS_CLIENTS in app:
+        try:
+            await ws_client.close_all(app)
+        except Exception:
+            _logger.exception("shutdown: closing the client subscription connections failed")
+    if KEY_TERMINAL in app:
+        try:
+            await app[KEY_TERMINAL].close_all()
+        except Exception:
+            _logger.exception("shutdown: closing the terminal sessions failed")
+    if KEY_TURN_MANAGER in app:
+        try:
+            await app[KEY_TURN_MANAGER].shutdown_gracefully()
+        except Exception:
+            _logger.exception("shutdown: the baton reconciliation failed")
+    if KEY_WS_BATON_CONNS in app:
+        try:
+            await baton_ws.close_all(app)
+        except Exception:
+            _logger.exception("shutdown: closing the leftover baton connections failed")
 
 
 async def _lifecycle(app: web.Application) -> None:
@@ -214,6 +262,8 @@ def create_app(
     app[KEY_BATON_VERSION] = baton_version
     app[KEY_SPAWN_ENV] = dict(spawn_env or {})
     app.cleanup_ctx.append(_lifecycle)
+    # The active-close chain of the shutdown (改动一): fires before the connection drain and the cleanup context
+    app.on_shutdown.append(_shutdown_hook)
     app.router.add_get("/api/health", handle_health)
     # /api/turns does not exist (review decision 8): any /api/turns* answers an explicit 404 (uniform error shape)
     app.router.add_route("*", "/api/turns{tail:.*}", _api_turns_not_found)
@@ -418,6 +468,7 @@ async def serve(config: Config) -> None:
         access_log_class=AccessLogger,
         access_log=logging.getLogger("podium.access"),
         handle_signals=False,  # signal handlers are installed below instead
+        shutdown_timeout=HTTP_SHUTDOWN_TIMEOUT_SECONDS,
     )
     await runner.setup()
     stop_event = asyncio.Event()
@@ -448,5 +499,24 @@ async def serve(config: Config) -> None:
     try:
         await stop_event.wait()
     finally:
+        # The stopping notice goes out before the cleanup starts (the user sees
+        # what the pause is for); "podium stopped" prints only after the cleanup
+        # actually completes. The total budget bounds the whole cleanup: on
+        # timeout the process forces exit with code 1 (a service manager reads
+        # a non-zero exit as an abnormal stop)
+        print_stopping_info(turn_manager.active_turn_count)
+        try:
+            async with asyncio.timeout(SHUTDOWN_TOTAL_BUDGET_SECONDS):
+                await runner.cleanup()
+        except TimeoutError:
+            _logger.critical(
+                "shutdown exceeded the total budget of %.0fs; forcing exit",
+                SHUTDOWN_TOTAL_BUDGET_SECONDS,
+            )
+            print(
+                f"podium shutdown timed out after {SHUTDOWN_TOTAL_BUDGET_SECONDS:.0f}s; forcing exit",
+                flush=True,
+            )
+            logging.shutdown()
+            os._exit(1)
         print_shutdown_info()
-        await runner.cleanup()

@@ -1231,6 +1231,11 @@ class TurnManager:
         """The total number of in-flight contexts (accumulated across sessions)."""
         return sum(len(contexts) for contexts in self._active.values())
 
+    @property
+    def active_turn_count(self) -> int:
+        """The number of in-flight turns (distinct turn ids; an orchestration turn counts once no matter how many branch contexts it holds — the stopping banner uses it)."""
+        return len({ctx.turn_id for contexts in self._active.values() for ctx in contexts})
+
     @staticmethod
     def nonterminal_statuses() -> tuple[str, ...]:
         return NONTERMINAL_STATUSES
