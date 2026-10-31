@@ -1,8 +1,8 @@
 #!/bin/sh
-# install.sh - user-level installer for podium / baton (macOS / Linux).
+# install.sh - user-level installer for podium / baton (Linux).
 #
 # Usage (run inside the extracted release package, which must contain the
-# podium/ and baton/ app directories, web/ and this script):
+# podium/ and baton/ app directories, musical/ and this script):
 #     ./install.sh                          # fresh install (warns if no credentials)
 #     ./install.sh --auth-user alice --auth-password *** --api-token tok123
 #     ./install.sh --home ~/.conductor/podium --port 4099
@@ -12,7 +12,9 @@
 # - No admin rights needed: the app directories are copied to
 #   ~/.local/lib/conductor, ~/.local/bin holds symlinks into them, data lives
 #   in ${PODIUM_HOME}, and the service is registered per-user
-#   (macOS LaunchAgent / Linux systemd user unit);
+#   (Linux systemd user unit);
+# - macOS is NOT supported here: macOS installs via the DMG package
+#   (Conductor.app, drag into Applications) - see stand/README.md;
 # - Idempotent: re-running stops the old service first and overwrites
 #   everything (upgrade scenario), leaving .old copies for rollback;
 # - Credentials (Basic / API Token) only go into a permission-restricted
@@ -20,17 +22,15 @@
 # - Install-time verification: the script polls /api/health (up to 30 s) to
 #   confirm the service is actually up.
 #
-# Written in the POSIX sh subset (no bash extensions); works with the
-# bash 3.2 shipped by macOS.
+# Written in the POSIX sh subset (no bash extensions).
 
 set -eu
 
 # ---------------------------------------------------------------------------
 # Constants (service names and install locations are identical across the
-# three platforms; docs and the uninstaller rely on these names)
+# supported platforms; docs and the uninstaller rely on these names)
 # ---------------------------------------------------------------------------
 
-LABEL="cc.impush.podium"          # macOS LaunchAgent label
 UNIT_NAME="podium.service"        # Linux systemd user unit name
 BIN_DIR="${HOME}/.local/bin"      # user-level bin dir (same on all platforms)
 LIB_DIR="${HOME}/.local/lib/conductor"  # app directories live here
@@ -110,11 +110,6 @@ die() {
     exit 1
 }
 
-# Escape text for safe inclusion in an XML text node (& < > must be escaped)
-xml_escape() {
-    printf '%s' "$1" | sed -e 's/&/\&amp;/g' -e 's/</\&lt;/g' -e 's/>/\&gt;/g'
-}
-
 # Escape text for safe inclusion in a double-quoted systemd EnvironmentFile value
 env_escape() {
     printf '%s' "$1" | sed -e 's/\\/\\\\/g' -e 's/"/\\"/g'
@@ -136,63 +131,37 @@ port_busy() {
 
 PLATFORM=$(uname -s)
 case "$PLATFORM" in
-    Darwin|Linux) ;;
+    Linux) ;;
+    Darwin)
+        echo "error: install.sh no longer supports macOS." >&2
+        echo "On macOS use the DMG package instead: open the DMG, drag Conductor.app" >&2
+        echo "into Applications (see stand/README.md)." >&2
+        exit 1
+        ;;
     *)
-        echo "error: install.sh only supports macOS (Darwin) and Linux; got ${PLATFORM}." >&2
+        echo "error: install.sh only supports Linux; got ${PLATFORM}." >&2
         echo "On Windows use install.ps1 from the release package." >&2
         exit 1
         ;;
 esac
 
-PLIST=""       # macOS service config path
-UNIT_FILE=""   # Linux unit file path
-
-if [ "$PLATFORM" = "Darwin" ]; then
-    PLIST="${HOME}/Library/LaunchAgents/${LABEL}.plist"
-else
-    UNIT_FILE="${XDG_CONFIG_HOME:-${HOME}/.config}/systemd/user/${UNIT_NAME}"
-fi
+UNIT_FILE="${XDG_CONFIG_HOME:-${HOME}/.config}/systemd/user/${UNIT_NAME}"
 
 # Whether the service managed by this script is "registered and running"
 own_service_running() {
-    if [ "$PLATFORM" = "Darwin" ]; then
-        # launchctl list <label> only prints anything once registered;
-        # a running instance has "PID" = <number>
-        launchctl list "$LABEL" 2>/dev/null | grep -Eq '"PID" = [0-9]+'
-    else
-        [ -f "$UNIT_FILE" ] || return 1
-        systemctl --user is-active --quiet "$UNIT_NAME" 2>/dev/null
-    fi
+    [ -f "$UNIT_FILE" ] || return 1
+    systemctl --user is-active --quiet "$UNIT_NAME" 2>/dev/null
 }
 
 stop_own_service() {
-    if [ "$PLATFORM" = "Darwin" ]; then
-        # bootout stops the process and unregisters; ignore errors when not registered
-        launchctl bootout "gui/$(id -u)/${LABEL}" 2>/dev/null || true
-    else
-        systemctl --user disable --now "$UNIT_NAME" >/dev/null 2>&1 || true
-    fi
+    systemctl --user disable --now "$UNIT_NAME" >/dev/null 2>&1 || true
 }
 
 register_and_start() {
-    if [ "$PLATFORM" = "Darwin" ]; then
-        if launchctl help 2>&1 | grep -qw bootout; then
-            # unregister before registering so re-runs (upgrade / retry) are consistent
-            launchctl bootout "gui/$(id -u)/${LABEL}" 2>/dev/null || true
-            launchctl bootstrap "gui/$(id -u)" "$PLIST" \
-                || die "launchctl bootstrap failed; run launchctl print gui/$(id -u)/${LABEL} for details"
-        else
-            # old systems (pre-10.10) lack bootstrap/bootout; fall back to load/unload
-            launchctl unload "$PLIST" 2>/dev/null || true
-            launchctl load -w "$PLIST" \
-                || die "launchctl load failed"
-        fi
-    else
-        systemctl --user daemon-reload \
-            || die "systemctl --user unavailable (run inside a login session; check XDG_RUNTIME_DIR when logged in via SSH)"
-        systemctl --user enable --now "$UNIT_NAME" \
-            || die "service start failed; run systemctl --user status ${UNIT_NAME} for details"
-    fi
+    systemctl --user daemon-reload \
+        || die "systemctl --user unavailable (run inside a login session; check XDG_RUNTIME_DIR when logged in via SSH)"
+    systemctl --user enable --now "$UNIT_NAME" \
+        || die "service start failed; run systemctl --user status ${UNIT_NAME} for details"
 }
 
 # ---------------------------------------------------------------------------
@@ -223,12 +192,13 @@ case "$HOME_DIR" in
     *) HOME_DIR="${PWD}/${HOME_DIR}" ;;
 esac
 
-# Package integrity: the onedir app directories podium/ and baton/ plus web/ are required
+# Package integrity: the onedir app directories podium/ and baton/ plus
+# musical/ (the standalone Web UI product) are required
 [ -d "${SCRIPT_DIR}/podium" ] || die "podium app directory not found in this package (run inside the extracted release package)"
 [ -x "${SCRIPT_DIR}/podium/podium" ] || die "${SCRIPT_DIR}/podium/podium not found or not executable; package is incomplete"
 [ -d "${SCRIPT_DIR}/baton" ] || die "baton app directory not found in this package (run inside the extracted release package)"
 [ -x "${SCRIPT_DIR}/baton/baton" ] || die "${SCRIPT_DIR}/baton/baton not found or not executable; package is incomplete"
-[ -f "${SCRIPT_DIR}/web/index.html" ] || die "web/index.html not found in this package; package is incomplete"
+[ -f "${SCRIPT_DIR}/musical/index.html" ] || die "musical/index.html not found in this package; package is incomplete"
 
 # Port ownership: when /api/health answers, distinguish "our own old instance"
 # from "someone else is on the port"
@@ -304,11 +274,6 @@ for name in podium baton; do
     fi
     cp -R "$src" "$target_dir"
     chmod +x "${target_dir}/${name}"
-    if [ "$PLATFORM" = "Darwin" ]; then
-        # Archives extracted from browser downloads may carry the quarantine
-        # attribute; without removing it macOS blocks the first launch
-        xattr -dr com.apple.quarantine "$target_dir" 2>/dev/null || true
-    fi
     # Recreate the bin symlink; the old link (or a legacy onefile binary) is
     # kept as .old
     rm -f "${link}.old"
@@ -327,20 +292,20 @@ step "3/8 Initialize data directory ${HOME_DIR}"
 mkdir -p "${HOME_DIR}/logs" "${HOME_DIR}/uploads" "${HOME_DIR}/share"
 
 # ---------------------------------------------------------------------------
-# Step 4: copy web assets to share/web (wipe and recreate = full refresh)
-# and write the version marker
+# Step 4: copy the musical product to share/web (wipe and recreate = full
+# refresh) and write the version marker
 # ---------------------------------------------------------------------------
 
 step "4/8 Copy web assets to ${HOME_DIR}/share/web"
 rm -rf "${HOME_DIR}/share/web"
 mkdir -p "${HOME_DIR}/share/web"
-cp -R "${SCRIPT_DIR}/web/." "${HOME_DIR}/share/web/"
+cp -R "${SCRIPT_DIR}/musical/." "${HOME_DIR}/share/web/"
 
 PODIUM_NEW_VERSION=$("${BIN_DIR}/podium" --version 2>/dev/null | awk '{print $NF}')
 PODIUM_NEW_VERSION=${PODIUM_NEW_VERSION:-unknown}
 MUSICAL_VERSION=unknown
-if [ -f "${SCRIPT_DIR}/web/.musical-version" ]; then
-    MUSICAL_VERSION=$(head -n 1 "${SCRIPT_DIR}/web/.musical-version")
+if [ -f "${SCRIPT_DIR}/musical/.musical-version" ]; then
+    MUSICAL_VERSION=$(head -n 1 "${SCRIPT_DIR}/musical/.musical-version")
 fi
 {
     echo "podium ${PODIUM_NEW_VERSION}"
@@ -349,25 +314,21 @@ fi
 echo "Version marker: podium ${PODIUM_NEW_VERSION} / musical ${MUSICAL_VERSION}"
 
 # ---------------------------------------------------------------------------
-# Step 5: build the credential carrier (env vars inside the plist on macOS;
-# a podium.env file with mode 0600 on Linux)
+# Step 5: build the credential carrier (a podium.env file with mode 0600,
+# read by the unit file's EnvironmentFile)
 # ---------------------------------------------------------------------------
 
 step "5/8 Build credential carrier"
 ENV_FILE="${HOME_DIR}/podium.env"
 rm -f "$ENV_FILE"
 if [ -n "$AUTH_USER" ] || [ -n "$API_TOKEN" ]; then
-    if [ "$PLATFORM" = "Linux" ]; then
-        {
-            [ -n "$AUTH_USER" ] && printf 'PODIUM_AUTH_USER="%s"\n' "$(env_escape "$AUTH_USER")"
-            [ -n "$AUTH_PASSWORD" ] && printf 'PODIUM_AUTH_PASSWORD="%s"\n' "$(env_escape "$AUTH_PASSWORD")"
-            [ -n "$API_TOKEN" ] && printf 'PODIUM_API_TOKEN="%s"\n' "$(env_escape "$API_TOKEN")"
-        } > "$ENV_FILE"
-        chmod 600 "$ENV_FILE"
-        echo "Credentials written to ${ENV_FILE} (mode 600)"
-    else
-        echo "Credentials will be embedded in the plist EnvironmentVariables (plist mode 600)"
-    fi
+    {
+        [ -n "$AUTH_USER" ] && printf 'PODIUM_AUTH_USER="%s"\n' "$(env_escape "$AUTH_USER")"
+        [ -n "$AUTH_PASSWORD" ] && printf 'PODIUM_AUTH_PASSWORD="%s"\n' "$(env_escape "$AUTH_PASSWORD")"
+        [ -n "$API_TOKEN" ] && printf 'PODIUM_API_TOKEN="%s"\n' "$(env_escape "$API_TOKEN")"
+    } > "$ENV_FILE"
+    chmod 600 "$ENV_FILE"
+    echo "Credentials written to ${ENV_FILE} (mode 600)"
 else
     # No credentials this time: drop any old credential file so a stale one
     # cannot be picked up by the service
@@ -381,83 +342,20 @@ fi
 
 step "6/8 Generate service config"
 
-# PATH snapshot: launchd / systemd user services do not read ~/.profile, so
-# the baton child process relies on the PATH captured here to find the user's
-# agent command-line tools. Expand ~ to the absolute path and make sure the
-# bin dir is in the snapshot.
+# PATH snapshot: systemd user services do not read ~/.profile, so the baton
+# child process relies on the PATH captured here to find the user's agent
+# command-line tools. Expand ~ to the absolute path and make sure the bin dir
+# is in the snapshot.
 PATH_SNAPSHOT=$(printf '%s' "$PATH" | sed "s|~|${HOME}|g")
 case ":${PATH_SNAPSHOT}:" in
     *":${BIN_DIR}:"*) ;;
     *) PATH_SNAPSHOT="${PATH_SNAPSHOT}:${BIN_DIR}" ;;
 esac
 
-if [ "$PLATFORM" = "Darwin" ]; then
-    mkdir -p "${HOME}/Library/LaunchAgents"
-    # Turn each credential into a plist key/value fragment
-    CREDS_XML=""
-    if [ -n "$AUTH_USER" ]; then
-        CREDS_XML="${CREDS_XML}
-    <key>PODIUM_AUTH_USER</key>
-    <string>$(xml_escape "$AUTH_USER")</string>"
-    fi
-    if [ -n "$AUTH_PASSWORD" ]; then
-        CREDS_XML="${CREDS_XML}
-    <key>PODIUM_AUTH_PASSWORD</key>
-    <string>$(xml_escape "$AUTH_PASSWORD")</string>"
-    fi
-    if [ -n "$API_TOKEN" ]; then
-        CREDS_XML="${CREDS_XML}
-    <key>PODIUM_API_TOKEN</key>
-    <string>$(xml_escape "$API_TOKEN")</string>"
-    fi
-    cat > "$PLIST" <<EOF
-<?xml version="1.0" encoding="UTF-8"?>
-<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
-<plist version="1.0">
-<dict>
-    <key>Label</key>
-    <string>${LABEL}</string>
-    <key>ProgramArguments</key>
-    <array>
-        <string>${BIN_DIR}/podium</string>
-        <string>serve</string>
-        <string>--home</string>
-        <string>${HOME_DIR}</string>
-        <string>--webroot</string>
-        <string>${HOME_DIR}/share/web</string>
-        <string>--port</string>
-        <string>${PORT}</string>
-    </array>
-    <key>RunAtLoad</key>
-    <true/>
-    <key>KeepAlive</key>
-    <dict>
-        <key>SuccessfulExit</key>
-        <false/>
-    </dict>
-    <key>EnvironmentVariables</key>
-    <dict>
-        <key>PATH</key>
-        <string>${PATH_SNAPSHOT}</string>
-        <key>PODIUM_BATON_EXEC</key>
-        <string>${BIN_DIR}/baton</string>${CREDS_XML}
-    </dict>
-    <key>WorkingDirectory</key>
-    <string>${HOME_DIR}</string>
-    <key>StandardOutPath</key>
-    <string>${HOME_DIR}/logs/launchd.out.log</string>
-    <key>StandardErrorPath</key>
-    <string>${HOME_DIR}/logs/launchd.err.log</string>
-</dict>
-</plist>
-EOF
-    chmod 600 "$PLIST"
-    echo "Service config written to ${PLIST} (mode 600)"
-else
-    mkdir -p "$(dirname "$UNIT_FILE")"
-    ENV_LINE=""
-    [ -f "$ENV_FILE" ] && ENV_LINE="EnvironmentFile=${ENV_FILE}"
-    cat > "$UNIT_FILE" <<EOF
+mkdir -p "$(dirname "$UNIT_FILE")"
+ENV_LINE=""
+[ -f "$ENV_FILE" ] && ENV_LINE="EnvironmentFile=${ENV_FILE}"
+cat > "$UNIT_FILE" <<EOF
 [Unit]
 Description=podium - local server of conductor
 
@@ -473,8 +371,7 @@ Environment=PODIUM_BATON_EXEC=${BIN_DIR}/baton
 [Install]
 WantedBy=default.target
 EOF
-    echo "Service config written to ${UNIT_FILE}"
-fi
+echo "Service config written to ${UNIT_FILE}"
 
 # ---------------------------------------------------------------------------
 # Step 7: register and start the service
@@ -501,17 +398,13 @@ done
 
 if [ "$VERIFIED" != "yes" ]; then
     echo "error: service registered but no health answer within 30 s." >&2
-    if [ "$PLATFORM" = "Darwin" ]; then
-        echo "Inspect: launchctl print gui/$(id -u)/${LABEL}; log ${HOME_DIR}/logs/launchd.err.log" >&2
-    else
-        echo "Inspect: systemctl --user status ${UNIT_NAME}; log ${HOME_DIR}/logs/podium.log" >&2
-    fi
+    echo "Inspect: systemctl --user status ${UNIT_NAME}; log ${HOME_DIR}/logs/podium.log" >&2
     exit 1
 fi
 
 echo ""
 echo "Installation complete:"
-echo "  Service: ${LABEL} (launchctl list | grep podium)"
+echo "  Service: ${UNIT_NAME} (systemctl --user status podium)"
 echo "  Web UI: http://127.0.0.1:${PORT}/web/"
 echo "  Data directory: ${HOME_DIR}"
 if [ -n "$OLD_VERSION" ]; then
@@ -533,7 +426,8 @@ if [ -z "$AUTH_USER" ] && [ -z "$API_TOKEN" ]; then
 fi
 
 # ---------------------------------------------------------------------------
-# Optional: append ~/.local/bin to the shell config (macOS PATH omits it by default)
+# Optional: append ~/.local/bin to the shell config (some login environments
+# do not include it by default)
 # ---------------------------------------------------------------------------
 
 if [ "$APPEND_PATH" = "yes" ]; then

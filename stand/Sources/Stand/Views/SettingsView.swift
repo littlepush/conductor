@@ -1,0 +1,316 @@
+import StandKit
+import SwiftUI
+
+/// 设置窗口的表单状态：字段绑定、与基准值比对得到「有改动」、行内校验。
+/// 密码与 token 用空串表示「未配置」——清空输入框即删除凭证。
+final class SettingsFormModel: ObservableObject {
+    @Published var host: String = ""
+    @Published var port: String = ""
+    @Published var authUser: String = ""
+    @Published var authPassword: String = ""
+    @Published var apiToken: String = ""
+    @Published var autoStartPodium: Bool = true
+    @Published var notifyWaitingHuman: Bool = true
+
+    /// 窗口打开时从 stand.json 读入的基准值；hasChanges 拿当前表单与它比
+    private(set) var baseline: StandSettings = .default
+
+    private let store: SettingsStore
+
+    init(store: SettingsStore) {
+        self.store = store
+        reload()
+    }
+
+    /// 放弃改动，重读 stand.json 当前值（「还原」按钮与每次打开窗口时调用）
+    func reload() {
+        let settings = (try? store.load()) ?? .default
+        baseline = settings
+        host = settings.host
+        port = String(settings.port)
+        authUser = settings.authUser ?? ""
+        authPassword = settings.authPassword ?? ""
+        apiToken = settings.apiToken ?? ""
+        autoStartPodium = settings.autoStartPodium
+        notifyWaitingHuman = settings.notifyWaitingHuman
+    }
+
+    /// 当前表单内容（空串凭证归一为 nil）
+    var current: StandSettings {
+        StandSettings(
+            host: host.trimmingCharacters(in: .whitespaces),
+            port: Int(port) ?? 0,
+            authUser: authUser.isEmpty ? nil : authUser,
+            authPassword: authPassword.isEmpty ? nil : authPassword,
+            apiToken: apiToken.isEmpty ? nil : apiToken,
+            autoStartPodium: autoStartPodium,
+            notifyWaitingHuman: notifyWaitingHuman
+        )
+    }
+
+    /// 表单是否与 stand.json 有出入
+    var hasChanges: Bool { current != baseline }
+
+    /// 保存成功后调用：基准值对齐到当前表单，「应用」按钮随之失效
+    func markSaved() {
+        baseline = current
+    }
+
+    /// 行内校验结果
+    var validation: SettingsValidationResult { SettingsValidation.validate(current) }
+
+    /// 校验是否全部通过（「应用」按钮可用的必要条件）
+    var isValid: Bool { validation.isValid }
+}
+
+/// 独立设置窗口（§4.13）：stand.json 全字段可视化编辑 + 行内校验 + 应用 / 还原。
+/// 保存后按字段分层与当前运行状态决定后续动作（重启 / 只保存 / 重新判定端口）。
+/// 视觉用 Palette 令牌（UI 迭代计划 §4.5）：区块标题 caption secondary、
+/// 「应用」accent tint、校验错误 err 色；布局与交互语义不动。
+struct SettingsView: View {
+    @EnvironmentObject private var appState: StandAppState
+    @ObservedObject private var form: SettingsFormModel
+
+    /// 应用结果回显（§4.13：让用户确认变更已生效）
+    @State private var resultMessage: String?
+    /// 点了应用、正在等重新判定端口的结果
+    @State private var awaitingReassess = false
+    /// 点了应用、正在等重启完成的结果
+    @State private var awaitingRestart = false
+
+    init(form: SettingsFormModel) {
+        _form = ObservedObject(wrappedValue: form)
+    }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 16) {
+            formFields
+            validationMessageArea
+            resultArea
+            buttonRow
+        }
+        .padding(20)
+        .frame(width: 460)
+        .onReceive(appState.supervisor.$state) { state in
+            handleOutcome(state)
+        }
+    }
+
+    /// stand.json 全部字段：服务（host / port）、凭证（Basic 成对 + API Token）、行为开关。
+    /// 密码与 token 用安全输入框，不回显明文。
+    /// 区块标题：caption secondary（UI 迭代计划 §4.5）
+    private var formFields: some View {
+        Form {
+            Section {
+                TextField("Host", text: $form.host)
+                TextField("Port", text: $form.port)
+            } header: {
+                sectionHeader("Service")
+            } footer: {
+                // 非回环地址 + 无凭证的暴露风险告知（§3.10）：只提示不阻断，
+                // 「应用」照常可用；配置任一凭证后这行消失
+                if let message = exposureWarning {
+                    Text(message)
+                }
+            }
+            Section {
+                TextField("Basic Auth Username", text: $form.authUser)
+                SecureField("Basic Auth Password", text: $form.authPassword)
+                SecureField("API Token", text: $form.apiToken)
+            } header: {
+                sectionHeader("Credentials")
+            }
+            Section {
+                Toggle("Start podium when Conductor launches", isOn: $form.autoStartPodium)
+                Toggle("Notify when a turn waits for input", isOn: $form.notifyWaitingHuman)
+            } header: {
+                sectionHeader("Behavior")
+            }
+        }
+        .formStyle(.grouped)
+        // Form 在 macOS 上是贪婪容器：窗口初始高度为 0 时它会接受 0 高并被锁死，
+        // 导致设置窗口只显示按钮、表单空白。固定纵向理想尺寸，让窗口按内容真实高度撑开。
+        .fixedSize(horizontal: false, vertical: true)
+    }
+
+    /// 非回环地址 + 未配置任一凭证时的提示行文案（§3.10，纯函数在 StandKit 便于测试）；
+    /// nil = 不需要提示（回环地址或已配置凭证）
+    private var exposureWarning: String? {
+        SettingsValidation.unauthenticatedExposureMessage(for: form.current)
+    }
+
+    /// 区块标题：caption secondary
+    private func sectionHeader(_ title: String) -> some View {
+        Text(title)
+            .font(.caption)
+            .foregroundStyle(.secondary)
+    }
+
+    /// 行内校验的第一条错误说明；全部通过时不占位置
+    private var validationMessageArea: some View {
+        Group {
+            if let message = form.validation.firstMessage {
+                HStack(alignment: .top, spacing: 6) {
+                    Image(systemName: "exclamationmark.triangle.fill")
+                    Text(message)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+                .font(.caption)
+                .foregroundStyle(Palette.err)
+            }
+        }
+    }
+
+    /// 应用结果回显
+    private var resultArea: some View {
+        Group {
+            if let resultMessage {
+                Text(resultMessage)
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+        }
+    }
+
+    private var buttonRow: some View {
+        HStack {
+            Button("Revert") {
+                form.reload()
+                resultMessage = nil
+                awaitingReassess = false
+                awaitingRestart = false
+            }
+            .disabled(!form.hasChanges)
+            Spacer()
+            Button("Apply") {
+                apply()
+            }
+            // 主按钮用 accent 强调色（Palette 令牌）
+            .tint(Palette.accent)
+            .keyboardShortcut(.defaultAction)
+            .disabled(!form.hasChanges || !form.isValid)
+        }
+    }
+
+    // MARK: - 应用（§4.13 保存语义）
+
+    /// 应用：写入 stand.json（保持 0600 权限）→ 按字段分层与运行状态决定后续动作。
+    private func apply() {
+        // 重新进入应用：清掉上一轮的结果跟踪，避免上一轮等待中的过期状态迁移覆盖结果区
+        awaitingReassess = false
+        awaitingRestart = false
+
+        let newSettings = form.current
+        let oldSettings = form.baseline
+        do {
+            try appState.settingsStore.save(newSettings)
+        } catch {
+            resultMessage = "Save failed: \(error.localizedDescription)"
+            return
+        }
+        // 保存成功：基准值对齐到当前表单，「应用」按钮随之失效
+        form.markSaved()
+
+        let decision = SettingsValidation.decideApply(
+            old: oldSettings,
+            new: newSettings,
+            state: appState.supervisor.state
+        )
+        switch decision {
+        case .saveOnly(let message):
+            resultMessage = message
+        case .keepStopped(let message):
+            resultMessage = message
+            hintIfPortOccupied(settings: newSettings)
+        case .reassess:
+            resultMessage = "Saved — checking port…"
+            awaitingReassess = true
+            appState.supervisor.reassessAfterSettingsChange()
+        case .restartNow(let message):
+            resultMessage = message
+            awaitingRestart = true
+            appState.supervisor.restart()
+        case .restartManaged:
+            resultMessage = "Saved — checking active turns…"
+            appState.fetchActiveSessionCount(oldSettings: oldSettings) { activeCount in
+                if activeCount > 0 {
+                    confirmInterrupt(activeCount: activeCount)
+                } else {
+                    restartManaged()
+                }
+            }
+        }
+    }
+
+    /// 托管运行中：没有（或用户不在意）在途任务时直接按新配置重启
+    private func restartManaged() {
+        resultMessage = "Saved — restarting with new settings…"
+        awaitingRestart = true
+        appState.supervisor.restart()
+    }
+
+    /// 有在途任务时先弹中断确认；取消则不重启，配置已保存、下次重启时生效
+    private func confirmInterrupt(activeCount: Int) {
+        let alert = NSAlert()
+        alert.messageText = "Restart podium"
+        alert.informativeText = "\(activeCount) active turn(s) will be interrupted. Apply anyway?"
+        alert.addButton(withTitle: "Apply")
+        alert.addButton(withTitle: "Cancel")
+        if alert.runModal() == .alertFirstButtonReturn {
+            restartManaged()
+        } else {
+            resultMessage = "Saved — restart cancelled; changes take effect on the next restart"
+        }
+    }
+
+    /// 已停止状态下保存了被占用的端口：仅提示不阻止（§4.13——用户可能打算稍后腾出端口，
+    /// 强行阻止反而无法保存）
+    private func hintIfPortOccupied(settings: StandSettings) {
+        guard settings.isValid else { return }
+        DispatchQueue.global().async {
+            guard case .foreign = HealthProber().probe(settings.host, settings.port) else { return }
+            DispatchQueue.main.async {
+                self.resultMessage = "Saved — note: port \(settings.port) appears to be in use"
+            }
+        }
+    }
+
+    /// 把 Supervisor 的最新状态翻译成应用结果回显。
+    /// 只在「等重新判定结果 / 等重启完成」期间更新，平时不动回显；
+    /// 出现预期外的状态迁移时复位标志，防止残留标志被后续过期状态覆盖结果区。
+    private func handleOutcome(_ state: SupervisorState) {
+        if awaitingReassess {
+            switch state {
+            case .observing(let version):
+                resultMessage = "Saved — detected external podium \(version); continuing to observe"
+                awaitingReassess = false
+            case .error(let message):
+                resultMessage = "Saved — \(message)"
+                awaitingReassess = false
+            case .stopped:
+                resultMessage = "Saved — port is free; start podium from the Operator submenu"
+                awaitingReassess = false
+            default:
+                awaitingReassess = false
+            }
+        }
+        if awaitingRestart {
+            switch state {
+            case .running:
+                resultMessage = "Restarted — running"
+                awaitingRestart = false
+            case .observing(let version):
+                resultMessage = "Saved — detected external podium \(version); continuing to observe"
+                awaitingRestart = false
+            case .error(let message):
+                resultMessage = "Saved — \(message)"
+                awaitingRestart = false
+            case .stopped, .starting:
+                break // 重启过程的中间状态，继续等最终结果
+            default:
+                awaitingRestart = false
+            }
+        }
+    }
+}

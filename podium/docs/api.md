@@ -2,7 +2,7 @@
 
 | 项目 | 内容 |
 | --- | --- |
-| 文档状态 | 定稿（**podium API 的唯一权威源**，自 S6 起接替设计文档 §8）；2026-10-17 更新：发布参数新增 `thought_level`（W5）；2026-10-26 更新：会话内任务排队队列（queued tasks，§4.2h）——**破坏性变更：忙时 POST turns 由 409 改为 202 入队**；2026-10-26 更新：新增会话重命名 `PATCH /api/sessions/{sid}`（§4.3），并约定 `sessions.updated_at` 口径（最近任务活动时间，重命名不刷新）；2026-10-26 更新：会话列表项新增 `active_turn`（在途 turn 快照，§4.3，G2）；2026-10-27 更新：新增服务器终端通道 `WS /ws/terminal`（§16，G9）；2026-10-29 更新：会话对象（列表与详情同口径）新增 `last_turn_status`（该会话最新 turn 的状态，§4.3，Issue #12） |
+| 文档状态 | 定稿（**podium API 的唯一权威源**，自 S6 起接替设计文档 §8）；2026-10-17 更新：发布参数新增 `thought_level`（W5）；2026-10-26 更新：会话内任务排队队列（queued tasks，§4.2h）——**破坏性变更：忙时 POST turns 由 409 改为 202 入队**；2026-10-26 更新：新增会话重命名 `PATCH /api/sessions/{sid}`（§4.3），并约定 `sessions.updated_at` 口径（最近任务活动时间，重命名不刷新）；2026-10-26 更新：会话列表项新增 `active_turn`（在途 turn 快照，§4.3，G2）；2026-10-27 更新：新增服务器终端通道 `WS /ws/terminal`（§16，G9）；2026-10-29 更新：会话对象（列表与详情同口径）新增 `last_turn_status`（该会话最新 turn 的状态，§4.3，Issue #12）；2026-10-31 更新：§12 同步 musical 独立成包——podium.spec 内嵌机制移除，sys.path 探测只剩开发工作区与 wheel 安装两种形态 |
 | 基地址 | `http://<host>:<port>`，默认 `0.0.0.0:4099` |
 | 时间 | 全部 ISO 8601 UTC 毫秒（`2026-10-16T08:30:12.345Z`） |
 
@@ -646,11 +646,11 @@ podium 把产物目录挂载到 `/web/` 路径前缀下：浏览器打开
 webroot 推导顺序：
 
 1. 显式配置（`--webroot` / `PODIUM_WEBROOT`）优先；
-2. 否则用 `$PODIUM_HOME/share/web`（目录存在时）；
+2. 否则用 `$PODIUM_HOME/share/web`（目录存在时；发布包安装由安装脚本
+   把包内 `musical/` 目录复制到这里）；
 3. 否则扫描 `sys.path` 探测已安装的 musical：返回第一个含 `index.html`
    的 `<入口>/conductor/musical` 目录——可编辑安装命中 `musical/src`，
-   wheel 安装命中 `site-packages`，PyInstaller 二进制命中 `_MEIPASS`，
-   四种运行形态同一条查找逻辑；
+   wheel 安装命中 `site-packages`，两种运行形态同一条查找逻辑；
 4. 都不存在则不挂载：启动日志打一条说明，其余功能不受影响
    （对未配置 webroot 的既有部署零影响）。
 
@@ -686,11 +686,13 @@ webroot 推导顺序：
 
 ### 12.3 PyInstaller 打包
 
-`podium.spec` 构建时把 `PODIUM_WEBROOT` 指向
-`musical/src/conductor/musical`（musical 的构建产物目录），datas 目标
-名为 `conductor/musical`——二进制运行时 `_MEIPASS` 本身在 `sys.path`
-上，被推导顺序第 3 步的 musical 探测统一命中，二进制与安装态走同一条
-查找逻辑。
+podium 的 PyInstaller 二进制**不内嵌 musical**：musical 是与 podium
+各自独立发布、独立安装的产物（macOS 进 Conductor.app 的 Resources，
+Linux / Windows 随发布包的 `musical/` 目录由安装脚本装进
+`$PODIUM_HOME/share/web`）。推导顺序第 3 步的 sys.path 探测只覆盖
+开发工作区（`musical/src`）与 wheel 安装（`site-packages`）两种形态；
+直接运行裸 podium 二进制且未安装 musical 时按第 2 / 4 步处理（命中
+`share/web` 或不挂载）。
 
 ### 12.4 开发跨域（cors_origin）
 
@@ -792,12 +794,14 @@ agent 的 tool_call 目标可以是服务器上任意绝对路径（workdir 之�
 设计稿 S3.5 Storage 页七组指标的数据来源；turn 的 token 数据来自
 `turn_finished.usage`（协议 §5.2，键级汇总口径见 §4.2b）。
 
-响应（七组指标与设计稿一一对应）：
+响应（指标组与设计稿一一对应；`tokens_7d` 为设计稿之外为
+stand 菜单栏新增的字段，口径与 `tokens_30d` 同款、窗口收窄为 7 天）：
 
 ```json
 {
   "turns_7d":     {"count": 128, "prev_count": 108, "delta_pct": 18.5},
   "jobs_7d":      {"count": 436, "formatter_count": 41},
+  "tokens_7d":    {"input": 213000, "output": 152000, "total": 365000, "available": true},
   "tokens_30d":   {"input": 812000, "output": 608000, "total": 1420000, "available": true},
   "sessions":     {"total": 8, "active": 1, "waiting": 1},
   "daily_turns":  [{"date": "2026-10-20", "count": 24}],
@@ -812,10 +816,13 @@ agent 的 tool_call 目标可以是服务器上任意绝对路径（workdir 之�
 - `daily_days` **只作用于 `daily_turns` 一个字段**（设计稿中仅 DAILY TURNS
   卡片有 7d / 30d 切换），缺省 7，只接受 7 / 30（其余值 400
   `bad_request`）；
-- 其余指标为**固定窗口**，不收参数：`turns_7d` / `jobs_7d` 固定 7 天
-  （`turns_7d` 的 `prev_count` 是再往前一个 7 天窗口）；
+- 其余指标为**固定窗口**，不收参数：`turns_7d` / `jobs_7d` / `tokens_7d`
+  固定 7 天（`turns_7d` 的 `prev_count` 是再往前一个 7 天窗口）；
   `tokens_30d` / `provider_share_30d` / `outcomes_30d` 固定 30 天；
-  `sessions` 为当前时点状态（无窗口）。
+  `sessions` 为当前时点状态（无窗口）；
+- `tokens_7d`：窗口边界与 `turns_7d` 一致（7 天），求和口径与
+  `tokens_30d` 同款；最初为 macOS 菜单栏应用（stand）的 Tokens in
+  7 days 菜单行提供数据；设计稿 S3.5 Storage 页本身只用 `tokens_30d`；
 
 ### 14.2 口径定义
 
@@ -826,7 +833,7 @@ agent 的 tool_call 目标可以是服务器上任意绝对路径（workdir 之�
   都计，含在途与终态）；**`formatter_count` = 窗口内 `kind='formatter'`
   的 job 行数**——按 job 行计数，不是 `format_retry_count` 求和
   （格式修复重跑不新增 job 行，对应设计稿文案「incl. 41 formatter」）；
-- `tokens_30d`：30 天窗口内创建的 turn，对其 `usage_json` 的
+- `tokens_7d` / `tokens_30d`：窗口内创建的 turn，对其 `usage_json` 的
   `input_tokens` / `output_tokens` 求和（键缺失按 0）；`total` =
   input + output；`available` = 窗口内是否有任何 turn 带 token 数据——
   agent 只上报上下文占用（`used` / `size` / `cost`）或完全未上报时

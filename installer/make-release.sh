@@ -3,33 +3,43 @@
 # (conductor-<version>-<platform>-<arch>).
 #
 # Usage (run from the repo root or anywhere):
-#     installer/make-release.sh                       # tar.gz for the current platform
+#     installer/make-release.sh                       # DMG on macOS, tar.gz on Linux
 #     installer/make-release.sh --platform windows    # cross-assemble a Windows zip
 #     installer/make-release.sh --output-dir dist
 #
-# Inputs (a clear error is given when anything is missing; the script never
-# builds for you):
-# - dist/podium/, dist/baton/             onedir app directories for the current
-#                                         platform (run pyinstaller first, see below)
-# - dist/windows/podium/, dist/windows/baton/  only for --platform windows
-#   (build the binaries on a Windows machine and put them there; override the
-#   location with the WINDOWS_DIST_DIR environment variable)
-# - musical/src/conductor/musical/        web build output (musical frontend)
+# Inputs (a clear error is given when anything is missing):
+# - macOS:    nothing prebuilt. The DMG is built from source end to end by
+#             stand/scripts/build-app.sh (baton -> podium -> musical -> app
+#             assembly -> DMG); the build machine needs uv, Node >= 20.19
+#             (Vite 7 requirement, only for the musical frontend build) and
+#             the Xcode command line tools.
+# - Linux:    dist/podium/, dist/baton/  onedir app directories for the current
+#             platform (run pyinstaller first, see below)
+# - Windows:  dist/windows/podium/, dist/windows/baton/  (build the binaries on
+#             a Windows machine and put them there; override the location with
+#             the WINDOWS_DIST_DIR environment variable)
+# - Linux/Windows additionally: musical/src/conductor/musical/  web build
+#   output (musical frontend)
 #
-# How to build missing binaries (on the build machine, from the repo root):
-#     PODIUM_WEBROOT=musical/src/conductor/musical uv run pyinstaller podium.spec
+# How to build missing binaries (Linux / Windows, on the build machine, from
+# the repo root):
+#     uv run pyinstaller podium.spec
 #     uv run pyinstaller baton.spec
 #
 # Outputs:
-# - macOS / Linux: dist/conductor-<version>-<platform>-<arch>.tar.gz
-# - Windows:       dist/conductor-<version>-<platform>-<arch>.zip
+# - macOS:   dist/Conductor-<version>-macos-<arch>.dmg  (menu-bar app DMG, produced
+#            by stand/scripts/build-app.sh; install.sh is not used on macOS)
+# - Linux:   dist/conductor-<version>-linux-<arch>.tar.gz
+# - Windows: dist/conductor-<version>-windows-<arch>.zip
 #
 # Package layout (the Windows package ships install.ps1 / uninstall.ps1 /
-# podium-start.ps1 instead of install.sh / uninstall.sh):
+# podium-start.ps1 instead of install.sh / uninstall.sh; macOS ships the DMG
+# instead of this directory, see stand/README.md):
 #     conductor-<version>-<platform>-<arch>/
-#     |-- podium/                # PyInstaller onedir directory (launcher at podium/podium)
+#     |-- podium/                # PyInstaller onedir directory (launcher at podium/podium;
+#     |                          #   no musical embedded - three independent products)
 #     |-- baton/                 # onedir directory (launcher at baton/baton)
-#     |-- web/                   # musical build output (same content the binary bundles)
+#     |-- musical/               # musical build output (index.html + assets)
 #     |   `-- .musical-version   # musical version (read by the installer for its marker)
 #     |-- install.sh / uninstall.sh
 #     `-- README.txt             # quick-start instructions
@@ -163,11 +173,57 @@ read_toml_version() {
 
 PODIUM_VERSION=$(read_toml_version "$PODIUM_PYPROJECT")
 MUSICAL_VERSION=$(read_toml_version "$MUSICAL_PYPROJECT")
+BATON_VERSION=$(read_toml_version "${REPO_ROOT}/baton/pyproject.toml")
 [ -n "$PODIUM_VERSION" ] || die "no version found in ${PODIUM_PYPROJECT}"
 [ -n "$MUSICAL_VERSION" ] || die "no version found in ${MUSICAL_PYPROJECT}"
+[ -n "$BATON_VERSION" ] || die "no version found in ${REPO_ROOT}/baton/pyproject.toml"
 
 # The release package version follows podium (the whole package ships with the server)
 VERSION=${VERSION_OVERRIDE:-$PODIUM_VERSION}
+
+OUTPUT_DIR=${OUTPUT_DIR:-${REPO_ROOT}/dist}
+mkdir -p "$OUTPUT_DIR"
+# Normalize to an absolute path: the zip step cds into the staging directory
+# first, where relative paths would break
+OUTPUT_DIR=$(CDPATH= cd -- "$OUTPUT_DIR" && pwd)
+
+# ---------------------------------------------------------------------------
+# macOS: the release artifact is the DMG (Conductor.app), built from source
+# end to end by stand's build-app.sh (baton -> podium -> musical -> Swift build,
+# app assembly, ad-hoc signature, hdiutil). No prebuilt inputs are required;
+# the tar.gz staging below is skipped entirely.
+# ---------------------------------------------------------------------------
+
+if [ "$PLATFORM" = "macos" ]; then
+    if [ "$CURRENT_PLATFORM" != "macos" ]; then
+        die "the macOS DMG must be built on a macOS build machine (needs the Swift toolchain, codesign and hdiutil)"
+    fi
+    # A DMG always matches the build machine architecture; refuse a misleading name
+    BUILD_ARCH=$(uname -m)
+    case "$BUILD_ARCH" in
+        aarch64|arm64)  BUILD_ARCH="arm64" ;;
+        x86_64|amd64)   BUILD_ARCH="x86_64" ;;
+    esac
+    [ "$BUILD_ARCH" = "$ARCH" ] \
+        || die "--arch ${ARCH} does not match this build machine (${BUILD_ARCH}); a macOS DMG always carries the build machine architecture"
+    DMG="Conductor-${VERSION}-macos-${ARCH}.dmg"
+    ARCHIVE="${OUTPUT_DIR}/${DMG}"
+    rm -f "$ARCHIVE"
+    echo "==> Building Conductor.app + DMG (stand/scripts/build-app.sh, full chain)"
+    "${REPO_ROOT}/stand/scripts/build-app.sh" \
+        --version "$VERSION" --output "$ARCHIVE"
+    echo ""
+    echo "Release package created: ${ARCHIVE}"
+    echo "  Version: podium ${PODIUM_VERSION} / baton ${BATON_VERSION} / musical ${MUSICAL_VERSION}"
+    echo "  Platform: ${PLATFORM}-${ARCH}"
+    echo "  Contents: Conductor.app (menu-bar app with embedded podium / baton / musical in Resources)"
+    exit 0
+fi
+
+# ---------------------------------------------------------------------------
+# Linux / Windows: the binaries and the web assets must exist beforehand
+# (the script never builds the PyInstaller binaries for you)
+# ---------------------------------------------------------------------------
 
 # Binary sources depend on the platform; both are PyInstaller onedir
 # directories whose inner launcher name differs on Windows (.exe)
@@ -185,7 +241,7 @@ fi
 
 [ -d "$PODIUM_APP" ] || die "${PODIUM_APP} not found (onedir app directory).
 Build the binaries on the build machine first:
-    PODIUM_WEBROOT=musical/src/conductor/musical uv run pyinstaller podium.spec
+    uv run pyinstaller podium.spec
     uv run pyinstaller baton.spec"
 [ -x "${PODIUM_APP}/${PODIUM_EXE_NAME}" ] || die "${PODIUM_APP}/${PODIUM_EXE_NAME} not found or not executable; onedir directory is incomplete"
 [ -d "$BATON_APP" ] || die "${BATON_APP} not found (onedir app directory).
@@ -197,31 +253,27 @@ Build the binaries on the build machine first:
 [ -f "${MUSICAL_WEB_SRC}/index.html" ] || die "${MUSICAL_WEB_SRC}/index.html not found.
 Web assets are missing; build the musical frontend first (see musical/README.md)."
 
-OUTPUT_DIR=${OUTPUT_DIR:-${REPO_ROOT}/dist}
-mkdir -p "$OUTPUT_DIR"
-# Normalize to an absolute path: the zip step cds into the staging directory
-# first, where relative paths would break
-OUTPUT_DIR=$(CDPATH= cd -- "$OUTPUT_DIR" && pwd)
-
 # ---------------------------------------------------------------------------
 # Assemble the package contents
 # ---------------------------------------------------------------------------
 
 PKG="conductor-${VERSION}-${PLATFORM}-${ARCH}"
 PKG_DIR="${STAGE}/${PKG}"
-mkdir -p "${PKG_DIR}/web"
+mkdir -p "${PKG_DIR}/musical"
 
 # 1) App directories (PyInstaller onedir output, copied with the executable bit)
 cp -R "$PODIUM_APP" "${PKG_DIR}/podium"
 cp -R "$BATON_APP" "${PKG_DIR}/baton"
 chmod +x "${PKG_DIR}/podium/${PODIUM_EXE_NAME}" "${PKG_DIR}/baton/${BATON_EXE_NAME}"
 
-# 2) Web assets: the musical build output copied as-is (same content the binary
-#    bundles); .musical-version is generated here for the installer marker
-cp -R "${MUSICAL_WEB_SRC}/." "${PKG_DIR}/web/"
-printf '%s\n' "$MUSICAL_VERSION" > "${PKG_DIR}/web/.musical-version"
+# 2) musical: the musical build output copied as-is (a standalone product in
+#    the package, installed by the installer to $home/share/web);
+#    .musical-version is generated here for the installer marker
+cp -R "${MUSICAL_WEB_SRC}/." "${PKG_DIR}/musical/"
+printf '%s\n' "$MUSICAL_VERSION" > "${PKG_DIR}/musical/.musical-version"
 
-# 3) Install scripts: shell scripts for macOS / Linux, PowerShell for Windows
+# 3) Install scripts: shell scripts for Linux, PowerShell for Windows
+#    (the macOS branch exited above with the DMG)
 if [ "$PLATFORM" = "windows" ]; then
     cp "${REPO_ROOT}/installer/install.ps1" "${REPO_ROOT}/installer/uninstall.ps1" \
         "${REPO_ROOT}/installer/podium-start.ps1" "${PKG_DIR}/"
@@ -251,7 +303,9 @@ Notes:
   - No admin rights needed: app directories go to ~/.local/lib/conductor,
     ~/.local/bin holds symlinks into them, data goes to ~/.conductor/podium;
   - The installer registers a per-user service with autostart
-    (macOS LaunchAgent / Linux systemd user unit / Windows logon scheduled task);
+    (Linux systemd user unit / Windows logon scheduled task);
+  - On macOS use the DMG package instead (Conductor.app, drag into
+    Applications; see stand/README.md);
   - Run the uninstall script from this package to remove (data is kept by
     default; use its flag to purge everything);
   - Upgrade: re-run the installer from a newer release package;
@@ -290,4 +344,4 @@ echo ""
 echo "Release package created: ${ARCHIVE}"
 echo "  Version: podium ${PODIUM_VERSION} / musical ${MUSICAL_VERSION}"
 echo "  Platform: ${PLATFORM}-${ARCH}"
-echo "  Contents: podium/ and baton/ (onedir apps), web/ (with .musical-version), install scripts, README.txt"
+echo "  Contents: podium/ and baton/ (onedir apps), musical/ (with .musical-version), install scripts, README.txt"

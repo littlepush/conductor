@@ -7,28 +7,18 @@
 # at startup, so `podium --version` and `podium -h` return instantly and no
 # _MEI* temp directories are left behind.
 #
-# Frontend static assets (optional): set PODIUM_WEBROOT before building to
-# the musical build output directory (musical/src/conductor/musical). The
-# directory is bundled as conductor/musical. At runtime the _internal
-# directory is on sys.path, so config.musical_webroot() discovers it
-# automatically and serves the web UI. When unset, nothing is bundled and
-# the existing --webroot / $PODIUM_HOME/share/web / musical probing rules
-# apply at runtime.
-
-import os
-from pathlib import Path
-
-_webroot_datas = []
-_env_webroot = os.environ.get("PODIUM_WEBROOT")
-if _env_webroot and Path(_env_webroot).is_dir():
-    _webroot_datas.append((str(Path(_env_webroot).resolve()), "conductor/musical"))
-
+# The Web UI (musical) is NOT bundled into this binary: musical is a separate,
+# independently released and installed product (same on every platform). At
+# runtime the web UI comes from an explicit --webroot / PODIUM_WEBROOT, from
+# $PODIUM_HOME/share/web (installed by the release installer), or from the
+# sys.path musical probe (dev workspace / wheel install). See
+# podium/docs/api.md §12 and the menu-revision plan §3.7/§3.9.
 
 a = Analysis(
     ['podium/src/podium/__main__.py'],
     pathex=['podium/src'],
     binaries=[],
-    datas=_webroot_datas,
+    datas=[],
     hiddenimports=[],
     hookspath=[],
     hooksconfig={},

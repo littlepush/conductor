@@ -8,16 +8,17 @@
 
 ## 整体架构
 
-Conductor 生态由四部分组成：
+Conductor 生态由五部分组成：
 
 | 组成 | 说明 | 代码位置 |
 | --- | --- | --- |
 | **podium** | 本地 server（讲台）：SQLite 存储，对外提供 HTTP + WebSocket，按 turn spawn baton | [`podium/`](podium/README.md) |
 | **baton** | agent wrapper：对接各种 agent（优先 ACP 协议），把有差异的输入输出归一化后上报给 server | [`baton/`](baton/README.md) |
 | **musical** | Web 界面：React + Vite 构建，产物随 musical 包安装到 conductor/musical，由 podium 经 /web 前缀托管（打开 / 自动跳转 /web/），开发期支持跨域（--cors-origin）。**页面全部实施完成（U1–U9）**：29 张页面定稿图 + 14 个组件按 designs/web 定稿落地，三皮肤 × 两密度，像素对比全量回归通过 | [`musical/`](musical/README.md) |
+| **stand** | macOS 菜单栏应用（谱架）：常驻菜单栏托管 podium（开机自启、登录环境解析、崩溃重启），一键打开 Web 控制台，查看统计与在途任务；macOS 发布形态为 DMG（Conductor.app，拖入应用程序即装） | [`stand/`](stand/README.md) |
 | 移动端 app | 手机端界面 | 范围外，另行立项 |
 
-仓库按 **uv workspace** 组织：根 [pyproject.toml](pyproject.toml) 定义 workspace 成员，各成员（`baton/`、`podium/`、`musical/`）拥有各自的 `pyproject.toml`，独立打包。baton 与 podium 各自以 PyInstaller 打包为单一二进制（`baton.spec` / `podium.spec` → `dist/`）；musical 以 hatchling 打包为 Python 包（静态产物安装到 `conductor/musical/`，podium 经 sys.path 探测发现）。podium 的 API 与架构文档见 [podium/docs/](podium/docs/)（api.md 为 API 权威源）。
+仓库按 **uv workspace** 组织：根 [pyproject.toml](pyproject.toml) 定义 workspace 成员，各成员（`baton/`、`podium/`、`musical/`）拥有各自的 `pyproject.toml`，独立打包（stand 是 Swift 工程，不参与 uv workspace，构建走 `stand/scripts/build-app.sh`）。baton 与 podium 各自以 PyInstaller 打包为单一二进制（`baton.spec` / `podium.spec` → `dist/`）；musical 以 hatchling 打包为 Python 包（静态产物安装到 `conductor/musical/`，podium 经 sys.path 探测发现）。podium 的 API 与架构文档见 [podium/docs/](podium/docs/)（api.md 为 API 权威源）。
 
 ## 功能
 
@@ -41,14 +42,30 @@ Conductor 生态由四部分组成：
 
 ## 安装
 
-### 方式一：下载发布包安装（推荐）
+### macOS：下载 DMG 安装（推荐）
+
+从项目的发布页面（Releases）下载对应架构的 DMG
+（`Conductor-<版本>-macos-<架构>.dmg`，Apple Silicon 选 arm64，Intel 选 x86_64）：
+
+1. 双击挂载 DMG，把 **Conductor.app 拖进「应用程序」文件夹**（卷内有替身，拖一下即完成安装）；
+2. 首次打开**右键 → 打开**，在确认框里点「打开」放行一次（临时签名 + 下载隔离属性，
+   之后双击正常）；
+3. 菜单栏出现 Conductor 图标，podium 由应用自动托管启动；需要开机自启在面板里打开
+   「开机自启」开关（「系统设置 → 通用 → 登录项」里也能管理）。
+
+菜单栏应用托管 podium：登录环境每次启动重新解析（新装 agent 命令行程序后重启
+podium 即生效）、崩溃自动重启、退出即优雅关停，不再需要 LaunchAgent / launchctl。
+功能与使用详见 [stand/README.md](stand/README.md)。
+
+### Linux / Windows：下载发布包安装
 
 从项目的发布页面（Releases）下载对应平台的发布包
 （`conductor-<版本>-<平台>-<架构>.tar.gz`，Windows 为 `.zip`），解压后执行
-安装脚本：
+安装脚本。发布包内是三个独立产物：`podium/`（服务端）、`baton/`
+（agent 封装）、`musical/`（Web 界面），安装脚本把它们装到各自位置：
 
 ```bash
-# macOS / Linux
+# Linux
 tar -xzf conductor-<版本>-<平台>-<架构>.tar.gz
 cd conductor-<版本>-<平台>-<架构>
 ./install.sh
@@ -56,13 +73,14 @@ cd conductor-<版本>-<平台>-<架构>
 
 Windows 解压 zip 后，在 PowerShell 里执行 `.\install.ps1`。
 
-安装脚本会自动完成：把 podium 与 baton 部署到 `~/.local/bin`、初始化数据
-目录（默认 `~/.conductor/podium`）、把 Web 界面文件复制到数据目录的
-`share/web`、注册并启动用户级系统服务（全程不需要管理员权限）。装完打开
-http://127.0.0.1:4099/web/ 即可使用。鉴权账号、端口等安装参数与三平台服务
+安装脚本会自动完成：把 podium 与 baton 部署到 `~/.local/bin`、把发布包内
+独立的 musical 目录（Web 界面产物）复制到数据目录的 `share/web`、初始化数据
+目录（默认 `~/.conductor/podium`）、注册并启动用户级系统服务（全程不需要
+管理员权限）。装完打开
+http://127.0.0.1:4099/web/ 即可使用。鉴权账号、端口等安装参数与平台服务
 细节见 [installer/README.md](installer/README.md)。
 
-### 方式二：下载二进制手动放置（进阶用法）
+### 手动放置二进制（进阶用法，Linux / Windows）
 
 发布包内的 podium 与 baton 是 PyInstaller onedir 应用目录（目录内含可执行文件
 与全部依赖），也可以不用安装脚本，手动放进本机自行管理：
@@ -74,10 +92,12 @@ ln -s ~/.local/lib/conductor/baton/baton ~/.local/bin/baton
 ```
 
 手动放置时不初始化数据目录、不配置系统服务：开机自启与崩溃自动重启只有
-安装脚本配置的服务才有。Web 界面文件放到 `<数据目录>/share/web` 也能被
-podium 自动发现，见 [podium/docs/api.md](podium/docs/api.md) §12。
+安装脚本配置的服务才有。podium 的 PyInstaller 二进制不内嵌 Web 界面：
+把发布包的 `musical/` 目录（或任意 musical 构建产物）放到
+`<数据目录>/share/web` 即能被自动发现，见
+[podium/docs/api.md](podium/docs/api.md) §12。
 
-### 方式三：从源码构建
+### 从源码构建
 
 需要本机已安装 Python 3.11+ 和 [uv](https://docs.astral.sh/uv/)：
 
@@ -102,19 +122,22 @@ uv run pyinstaller podium.spec
 
 ## 使用方式
 
-安装后 podium 作为用户级系统服务运行，登录后自动启动；打开
+**macOS**：Conductor 常驻菜单栏（安装 DMG 后）。点开菜单栏图标即可：打开 Web 控制台
+（一键直达 http://127.0.0.1:4099/web/）、查看运行状态与统计摘要、查看在途任务并点击
+直达会话页、停止 / 启动 / 重启 podium、打开「开机自启」开关、打开设置窗口改监听地址与凭证。
+任务进入「等待人工输入」时会发系统通知，点击直达对应会话。
+
+**Linux**：podium 作为用户级系统服务运行，登录后自动启动；打开
 http://127.0.0.1:4099/web/ 进入 Web 界面（浏览器访问 `/` 会自动跳转到
 `/web/`）。
 
-服务管理命令（三平台服务名：macOS `cc.impush.podium`、Linux
-`podium.service`、Windows 计划任务 `ConductorPodium`）：
+**Windows**：podium 由登录时触发的计划任务拉起，同样打开
+http://127.0.0.1:4099/web/ 使用。
+
+服务管理命令（服务名：Linux `podium.service`、Windows 计划任务
+`ConductorPodium`；macOS 的服务管理就是上面的菜单栏面板）：
 
 ```bash
-# macOS（launchctl）
-launchctl list | grep podium                     # 查看状态
-launchctl bootout gui/$(id -u)/cc.impush.podium  # 停止
-launchctl bootstrap gui/$(id -u) ~/Library/LaunchAgents/cc.impush.podium.plist  # 启动
-
 # Linux（systemd 用户单元）
 systemctl --user status podium
 systemctl --user stop podium
@@ -126,9 +149,10 @@ schtasks /End /TN ConductorPodium
 schtasks /Run /TN ConductorPodium
 ```
 
-升级：解压新发布包后重新执行安装脚本即可（数据目录不动，旧版本二进制保留
-为 `.old` 可回退）。卸载：执行 `uninstall.sh`（Windows 为 `uninstall.ps1`），
-默认保留数据目录，`--purge` 才删除数据。
+升级：macOS 拖入新版本的 Conductor.app 即可（数据目录不动）；Linux / Windows
+解压新发布包后重新执行安装脚本（数据目录不动，旧版本二进制保留为 `.old` 可回退）。
+卸载：macOS 菜单栏退出后删除 Conductor.app（数据目录按需自行删除）；Linux 执行
+`uninstall.sh`、Windows 执行 `uninstall.ps1`，默认保留数据目录，`--purge` 才删除数据。
 
 手动放置二进制、不带安装脚本的用法：
 

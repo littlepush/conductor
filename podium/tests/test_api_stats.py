@@ -1,12 +1,15 @@
 """GET /api/stats usage-statistics endpoint tests (W7 / T8).
 
 Covers (api.md §14 semantics):
-- each of the seven metric groups asserted against constructed data (turns_7d week-over-week, jobs_7d
-  formatter_count counting kind='formatter' rows, tokens_30d summation, provider_share_30d share,
+- each of the metric groups asserted against constructed data (turns_7d week-over-week, jobs_7d
+  formatter_count counting kind='formatter' rows, tokens_7d / tokens_30d summation with the 7-day
+  window compared against the 30-day one, provider_share_30d share,
   outcomes_30d full status set, daily_turns zero-filled per day);
 - daily_days defaults to 7, applies only to daily_turns (all other fields identical to the 30-day
   request), illegal values -> 400;
 - tokens_30d.available=false (no token data on turns within the window);
+- mixed availability: tokens_7d.available=false while tokens_30d.available=true
+  (token data only on turns outside the 7-day window);
 - the sessions three-value semantics: active = has an in-flight turn, waiting = in flight and any job
   in waiting_human (nonempty wait_kind).
 
@@ -123,6 +126,12 @@ async def test_stats_empty(podium_config) -> None:
         assert status == 200
         assert body["turns_7d"] == {"count": 0, "prev_count": 0, "delta_pct": None}
         assert body["jobs_7d"] == {"count": 0, "formatter_count": 0}
+        assert body["tokens_7d"] == {
+            "input": 0,
+            "output": 0,
+            "total": 0,
+            "available": False,
+        }
         assert body["tokens_30d"] == {
             "input": 0,
             "output": 0,
@@ -225,6 +234,15 @@ async def test_stats_seven_groups_against_constructed_data(podium_config) -> Non
         # formatter counts 2 rows (not the sum of 5+0)
         assert body["jobs_7d"] == {"count": 5, "formatter_count": 2}
 
+        # tokens_7d: only the 2 turns with tokens inside the 7-day window (the 20-day one
+        # falls in the 30-day window but outside the 7-day one; the 40-day one in no window)
+        assert body["tokens_7d"] == {
+            "input": 3000,
+            "output": 1300,
+            "total": 4300,
+            "available": True,
+        }
+
         # tokens_30d: 3 rows with tokens within the 30-day window (the huge amount beyond 40 days not counted)
         assert body["tokens_30d"] == {
             "input": 3500,
@@ -292,6 +310,7 @@ async def test_stats_daily_days_only_affects_daily_turns(podium_config) -> None:
         for key in (
             "turns_7d",
             "jobs_7d",
+            "tokens_7d",
             "tokens_30d",
             "sessions",
             "provider_share_30d",
@@ -324,6 +343,12 @@ async def test_stats_tokens_unavailable_without_token_data(podium_config) -> Non
         )
         status, body = await get_stats(pod)
         assert status == 200
+        assert body["tokens_7d"] == {
+            "input": 0,
+            "output": 0,
+            "total": 0,
+            "available": False,
+        }
         assert body["tokens_30d"] == {
             "input": 0,
             "output": 0,
@@ -331,3 +356,44 @@ async def test_stats_tokens_unavailable_without_token_data(podium_config) -> Non
             "available": False,
         }
         assert body["provider_share_30d"] == []
+
+
+@pytest.mark.asyncio
+async def test_stats_tokens_7d_unavailable_but_30d_available(podium_config) -> None:
+    """Mixed availability: tokens_7d.available=false while tokens_30d.available=true.
+
+    The only token data lives on a turn outside the 7-day window (20 days ago, inside the
+    30-day one); the turn inside the 7-day window carries only context-occupancy keys
+    (used / size / cost). The two windows must judge availability independently.
+    """
+    async with running_podium(podium_config) as pod:
+        store = pod.store
+        sid = await make_session(store)
+        # inside the 7-day window but only context occupancy: 7-day tokens unavailable
+        await add_turn(
+            store,
+            session_id=sid,
+            created_at=days_ago(2),
+            usage={"used": 100, "size": 50, "cost": 0.01},
+        )
+        # real token data 20 days ago: inside the 30-day window, outside the 7-day one
+        await add_turn(
+            store,
+            session_id=sid,
+            created_at=days_ago(20),
+            usage={"input_tokens": 500, "output_tokens": 200},
+        )
+        status, body = await get_stats(pod)
+        assert status == 200
+        assert body["tokens_7d"] == {
+            "input": 0,
+            "output": 0,
+            "total": 0,
+            "available": False,
+        }
+        assert body["tokens_30d"] == {
+            "input": 500,
+            "output": 200,
+            "total": 700,
+            "available": True,
+        }

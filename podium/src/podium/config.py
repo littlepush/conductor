@@ -8,8 +8,8 @@ Precedence: CLI argument > environment variable > default value.
 - Defaults: listen on 0.0.0.0:4099, data root $HOME/.conductor/podium,
   baton executable looked up next to the podium executable and then on PATH;
   when webroot is not configured it is derived automatically
-  ($PODIUM_HOME/share/web, otherwise scan sys.path for the bundled musical
-  build under conductor/musical); cors_origin is off by default.
+  ($PODIUM_HOME/share/web, otherwise scan sys.path for an installed musical
+  package under conductor/musical); cors_origin is off by default.
 
 Usage examples:
     config = load_config(cli_host=None, cli_port=None, cli_home=None)
@@ -49,10 +49,11 @@ def default_home() -> Path:
 def musical_webroot() -> Path | None:
     """Scan sys.path for the musical static build (first <entry>/conductor/musical containing index.html).
 
-    This single probe covers every runtime shape: workspace editable install
-    (musical/src on sys.path), musical wheel install (site-packages on
-    sys.path), and the PyInstaller bundle (onefile puts _MEIPASS on
-    sys.path; onedir puts the dependency directory _internal on sys.path).
+    This single probe covers the development / library shapes: workspace
+    editable install (musical/src on sys.path) and musical wheel install
+    (site-packages on sys.path). The PyInstaller podium binary never embeds
+    musical (musical is a separately released product), so release installs
+    resolve via $PODIUM_HOME/share/web instead.
     A hit requires the directory to exist and contain index.html, so
     same-named empty directories do not false-positive; zip entries on
     sys.path (such as PyInstaller's base_library.zip) simply fail the

@@ -1,17 +1,25 @@
 # installer — podium 安装与卸载脚本
 
+> **macOS 已改用 DMG 安装**：macOS 用户请下载 `Conductor-<版本>-macos-<架构>.dmg`，
+> 拖入应用程序即用（见 [stand/README.md](../stand/README.md)）。本目录的
+> `install.sh` / `uninstall.sh` **只服务 Linux**——在 macOS 上运行会明确报错退出并
+> 提示使用 DMG。Linux（tar.gz + install.sh）与 Windows（zip + 计划任务）流程不变。
+
 本目录是 podium 正式安装方案的脚本源码，发布时随发布包分发（见仓库根目录
 `podium.spec` / `baton.spec` 与发布包组装流程）。发布包解压后的结构：
 
 ```
 conductor-<版本>-<平台>-<架构>/
-├── podium/             # PyInstaller onedir 应用目录（可执行文件在 podium/podium；Windows 为 podium/podium.exe）
+├── podium/             # PyInstaller onedir 应用目录（可执行文件在 podium/podium；Windows 为 podium/podium.exe；不内嵌 musical）
 ├── baton/              # onedir 应用目录（可执行文件在 baton/baton）
-├── web/                # 前端静态资源（musical 构建产物，含 .musical-version 版本文件）
-├── install.sh / uninstall.sh    # macOS / Linux
+├── musical/            # musical 独立产物目录（Web 界面构建产物，含 .musical-version 版本文件）
+├── install.sh / uninstall.sh    # Linux（macOS 请使用 DMG，见上方说明）
 ├── install.ps1 / uninstall.ps1 / podium-start.ps1   # Windows
 └── README.txt          # 发布包自带的上手说明（三步：解压 → 安装 → 打开界面）
 ```
+
+macOS 的发布产物不是这个目录，而是 DMG 镜像（`Conductor-<版本>-macos-<架构>.dmg`，
+卷内含 Conductor.app 与「应用程序」替身），由 `stand/scripts/build-app.sh` 产出。
 
 podium 与 baton 用 PyInstaller onedir（目录式）打包：依赖文件直接随目录分发，
 运行时不往临时目录解包，`--version` / `-h` 瞬间返回，也不会在系统临时目录
@@ -19,7 +27,7 @@ podium 与 baton 用 PyInstaller onedir（目录式）打包：依赖文件直�
 
 安装做的事（幂等，重复执行安全，可作为升级手段）：环境检查（端口占用身份判定）→
 部署应用目录到 `~/.local/lib/conductor` 并在 `~/.local/bin` 建符号链接
-（覆盖前留 `.old` 供回退，macOS 递归移除 quarantine 属性）→
+（覆盖前留 `.old` 供回退）→
 初始化数据目录 → 复制 web 资产到 `<home>/share/web` → 生成凭证载体 → 生成服务配置 →
 注册并启动用户级服务 → 轮询 `/api/health` 验证（最多 30 秒）并输出结果。
 
@@ -30,37 +38,45 @@ podium 与 baton 用 PyInstaller onedir（目录式）打包：依赖文件直�
 构建机（装了 uv 与 Node 的开发机）上从构建产物组装发布包：
 
 ```
-installer/make-release.sh                       # 组装当前平台的 tar.gz
+installer/make-release.sh                       # macOS 产出 DMG，Linux 产出 tar.gz
 installer/make-release.sh --platform windows    # 交叉组装 Windows 的 zip
 ```
 
-- 输入：`dist/podium/`、`dist/baton/`（本机平台的 onedir 应用目录，缺失时报错并提示
-  pyinstaller 命令；podium 打包时设 `PODIUM_WEBROOT=musical/src/conductor/musical`
-  才会内置 web 资产）、`musical/src/conductor/musical/`（web 构建产物，
+- macOS：产物为 `dist/Conductor-<版本>-macos-<架构>.dmg`，由
+  `stand/scripts/build-app.sh` **从源码全链产出**（baton → podium → musical →
+  Swift 编译、.app 组装、临时签名、hdiutil 压镜像；必须在 macOS 构建机上执行，
+  DMG 架构恒等于构建机架构；构建机需要 uv、Node ≥ 20.19 与 Xcode 命令行工具，
+  不需要任何预构建产物）；
+- 输入（Linux / Windows；macOS 全链构建不需要）：`dist/podium/`、`dist/baton/`（本机平台的 onedir 应用目录，缺失时报错并提示
+  pyinstaller 命令）、`musical/src/conductor/musical/`（musical 构建产物，
   缺失时报错）、本目录的安装脚本；
-- `--platform windows` 走交叉组装：脚本与 web 资产在本机打包成 zip，
+- `--platform windows` 走交叉组装：脚本与 musical 目录在本机打包成 zip，
   Windows 二进制需要在 Windows 机器上构建后放进 `dist/windows/`
   （可用环境变量 `WINDOWS_DIST_DIR` 改目录）；
 - 版本号取自 `podium/pyproject.toml`（发布包版本）与 `musical/pyproject.toml`
-  （写入 `web/.musical-version`），可用 `--version` 覆盖；
-- 输出：`dist/conductor-<版本>-<平台>-<架构>.tar.gz`（macOS / Linux）或
+  （写入 `musical/.musical-version`），可用 `--version` 覆盖；
+- 输出：`dist/Conductor-<版本>-macos-<架构>.dmg`（macOS）、
+  `dist/conductor-<版本>-linux-<架构>.tar.gz`（Linux）或
   `.zip`（Windows）。
 
 ## 三平台服务对照
 
 | 项目 | macOS | Linux | Windows |
 | --- | --- | --- | --- |
-| 服务载体 | LaunchAgent | systemd 用户单元 | 计划任务（登录时触发） |
-| 服务名 | `cc.impush.podium` | `podium.service` | `ConductorPodium` |
-| 配置文件 | `~/Library/LaunchAgents/cc.impush.podium.plist`（0600） | `~/.config/systemd/user/podium.service` + `<home>/podium.env`（0600，凭证） | 计划任务定义 + `<home>\podium.env`（ACL 限当前用户） + `<home>\podium-start.ps1`（启动器） |
-| 开机自启 | `RunAtLoad` | `WantedBy=default.target` | `/SC ONLOGON` |
-| 崩溃重启 | `KeepAlive`（SuccessfulExit=false） | `Restart=on-failure`，`RestartSec=3` | **不支持**（见下文限制） |
-| 状态查看 | `launchctl list \| grep podium` | `systemctl --user status podium` | `schtasks /Query /TN ConductorPodium` |
-| 停止 / 启动 | `launchctl bootout gui/$(id -u)/cc.impush.podium` / `launchctl bootstrap gui/$(id -u) <plist>` | `systemctl --user stop podium` / `start podium` | `schtasks /End /TN ConductorPodium` / `schtasks /Run /TN ConductorPodium` |
+| 服务载体 | Conductor.app 托管子进程 + SMAppService 登录项（见 [stand/README.md](../stand/README.md)） | systemd 用户单元 | 计划任务（登录时触发） |
+| 服务名 | 登录项 `cc.impush.stand`（Conductor.app，bundle id） | `podium.service` | `ConductorPodium` |
+| 配置文件 | `~/.conductor/podium/stand.json`（0600，含凭证） | `~/.config/systemd/user/podium.service` + `<home>/podium.env`（0600，凭证） | 计划任务定义 + `<home>\podium.env`（ACL 限当前用户） + `<home>\podium-start.ps1`（启动器） |
+| 开机自启 | SMAppService 登录项（面板开关，系统设置里可管理） | `WantedBy=default.target` | `/SC ONLOGON` |
+| 崩溃重启 | 应用内自动重启（1 → 2 → 5 → 10 秒逐次加长） | `Restart=on-failure`，`RestartSec=3` | **不支持**（见下文限制） |
+| 状态查看 | 菜单栏面板 | `systemctl --user status podium` | `schtasks /Query /TN ConductorPodium` |
+| 停止 / 启动 | 菜单栏面板（或退出应用） | `systemctl --user stop podium` / `start podium` | `schtasks /End /TN ConductorPodium` / `schtasks /Run /TN ConductorPodium` |
+
+macOS 一列的细节（登录环境解析、端口身份判定、只观察模式、退出清理链等）见
+[stand/docs/architecture.md](../stand/docs/architecture.md)。
 
 ## 安装参数表
 
-macOS / Linux 执行 `install.sh`，Windows 执行 `install.ps1`（PowerShell 参数拼写
+Linux 执行 `install.sh`，Windows 执行 `install.ps1`（PowerShell 参数拼写
 与 shell 版一一对应，`-HomeDir` 对应 `--home`——PowerShell 里 `$Home` 是系统
 只读变量，参数名不能用 `Home`）：
 
@@ -99,11 +115,12 @@ macOS / Linux 执行 `install.sh`，Windows 执行 `install.ps1`（PowerShell �
 
 ## 凭证存放与安全
 
-- **凭证不进进程命令行**：三平台的服务启动命令只有
+- **凭证不进进程命令行**：服务启动命令只有
   `--home / --webroot <home>/share/web / --port <n>`。命令行对同机所有进程可列举
   （Windows 可用 `Get-CimInstance Win32_Process` 验证），不能携带凭证；
-- macOS：凭证内嵌 plist 的 `EnvironmentVariables`，plist 权限 0600；
 - Linux：凭证写 `<home>/podium.env`，权限 0600，由单元文件的 `EnvironmentFile` 读入；
+- macOS（DMG 路线，非本目录脚本）：凭证写 `~/.conductor/podium/stand.json`，权限
+  0600，由 Conductor.app 读入并经环境变量注入 podium 子进程（见 stand/README）；
 - Windows：凭证写 `<home>\podium.env`（ACL 限当前用户），由启动器
   `podium-start.ps1` 在自身进程内注入；任务定义里只有启动器路径，没有凭证；
 - **无凭证安装的风险提示**：未配置 Basic / API Token 时，podium 对所有请求放行，
@@ -122,27 +139,29 @@ macOS / Linux 执行 `install.sh`，Windows 执行 `install.ps1`（PowerShell �
   `schtasks /End` 会终止整棵进程树，启动器与 podium 一并退出，不留孤儿进程；
 - **Windows 限制**（本期接受）：计划任务不自动重启失败的进程，进程挂掉需手动
   `schtasks /Run` 或重新登录触发；`/End` 是作业对象直接终止，没有优雅停止信号
-  （对比 macOS / Linux 的 SIGTERM 优雅关停）。SQLite 是 WAL 模式，崩溃与直接
-  终止都是崩溃安全，数据不受损。
+  （对比 macOS Conductor.app 与 Linux 的 SIGTERM 优雅关停）。SQLite 是 WAL 模式，
+  崩溃与直接终止都是崩溃安全，数据不受损。
 
 ## PATH 快照约束（重要）
 
-launchd 与 systemd 用户服务都不读 `~/.profile`，计划任务环境也不读用户
-profile，而 baton 需要 PATH 里的 agent 命令行程序（kimi、opencode 等）。安装
-脚本把**执行安装时的 PATH 快照**写进服务配置（`~` 展开为绝对路径）。
+systemd 用户服务不读 `~/.profile`，计划任务环境也不读用户 profile，而 baton
+需要 PATH 里的 agent 命令行程序（kimi、opencode 等）。安装脚本把**执行安装时的
+PATH 快照**写进服务配置（`~` 展开为绝对路径）。
 
 **装了新的 agent 命令行程序后，需要重跑安装脚本刷新 PATH**（升级流程本身也会
-重写服务配置，所以随升级自然生效）。
+重写服务配置，所以随升级自然生效）。macOS 没有这个问题：Conductor.app 每次启动
+podium 前重新解析登录 shell 环境，新装的命令行程序重启 podium 即生效（见
+stand/README）。
 
-macOS 默认 PATH 不含 `~/.local/bin`：带 `--append-path` 让安装脚本把它追加进
-shell 配置（zsh 写 `~/.zshrc`，bash 写 `~/.bash_profile`）。Windows 用
-`-AppendPath` 追加用户 PATH（重开终端生效）；Linux 的 systemd 用户会话默认已含
-`~/.local/bin`，一般不需要。
+Linux 的 systemd 用户会话默认已含 `~/.local/bin`，一般不需要 `--append-path`；
+个别环境不含时可用它追加 shell 配置。Windows 用 `-AppendPath` 追加用户 PATH
+（重开终端生效）。
 
 ## share/web 职责边界
 
-- `<home>/share/web` 由 podium 管理：安装时从发布包复制、升级时覆盖刷新，
-  里面放 `.podium-web-version` 版本标记。用户手工改这里的文件，升级时会被覆盖；
+- `<home>/share/web` 由 podium 管理：安装时从发布包的 `musical/` 目录复制、
+  升级时覆盖刷新，里面放 `.podium-web-version` 版本标记。用户手工改这里的文件，
+  升级时会被覆盖；
 - 要自定义界面，不要把文件放进 `share/web`，而是用 `--webroot` 指向自己的目录
   （本地开发 `uv run podium serve` 走自动探测，也不受影响）；
 - 服务配置显式传 `--webroot <home>/share/web`；即使服务配置丢了该参数，
@@ -169,12 +188,18 @@ loginctl enable-linger $USER
 
 ## macOS 说明
 
-- 浏览器下载的发布包带 quarantine 属性，安装脚本部署时会递归移除
-  （`xattr -dr com.apple.quarantine`），否则首次运行会被系统拦截；
-- 服务日志在 `<home>/logs/launchd.out.log` / `launchd.err.log`。
+macOS 已改用 DMG 安装（Conductor.app 菜单栏应用），本目录脚本不参与：
+
+- 下载的 DMG 带 quarantine 属性，首次打开**右键 → 打开**放行一次即可
+  （应用为临时签名，无 Apple 开发者账号的过渡方案）；
+- 安装、开机自启、凭证配置、卸载全部在菜单栏应用内完成，详见
+  [stand/README.md](../stand/README.md)；
+- 本目录的 `install.sh` / `uninstall.sh` 在 macOS 上运行会明确报错退出并提示
+  使用 DMG。
 
 ## 平台实测状态
 
-- macOS / Linux 的 shell 脚本按 POSIX 子集编写（兼容 macOS 自带 bash 3.2）；
-- **Windows 与 Linux 用例待对应平台实测**（本仓库开发机为 macOS，已做语法检查
-  与静态审查）；Windows 脚本要求 PowerShell 5+（Windows 10+ 内置）。
+- Linux 的 shell 脚本按 POSIX 子集编写；macOS 上已实测脚本的 DMG 拒绝提示
+  （install.sh / uninstall.sh 报错退出并指引 DMG），Linux 实机安装用例待实测
+  （本仓库开发机为 macOS，已做语法检查与静态审查）；Windows 脚本要求
+  PowerShell 5+（Windows 10+ 内置），Windows 用例待实测。

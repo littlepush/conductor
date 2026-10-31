@@ -146,6 +146,24 @@ REST / WS 客户端、本地存储与状态分界的实施约定，代码在 `sr
 - **离线行为**：当前服务器离线（health 失败）→ S3.2–S3.5 数据区显示离线提示与重试（不展示过期数据，U3 起实施）；S2 侧栏离线服务器分组保留并置灰，会话条目展示最近一次成功拉取的缓存（U5 起实施）；
 - TanStack Query 的 queryKey 统一以 **serverId 开头**（`[serverId, "sessions"]` 等，见 lib/query.ts），天然隔离多服务器缓存；zustand 只放客户端状态，服务端数据一律进 Query，不复制进 store（防两份真相）。
 
+### 启动时 `?token=` 引导（stand「打开 Web 控制台」的配套机制）
+
+macOS 菜单栏应用 stand 在 API Token 凭证模式下打开控制台时，会在 URL 上携带
+`http://<host>:<port>/web/?token=<api_token>`（token 位于 `#` 之前；直达会话时为
+`…?token=<api_token>#/session/<sid>`）。musical 在渲染前消费这个页面级查询参数
+（`src/app/tokenBootstrap.ts`，`initServers()` 之前调用）：
+
+1. 读取 `location.search` 里的 `token`（与 hash 路由内部的 `?server=` 无关）；
+2. 非空时把 `LOCAL` 服务器条目的鉴权升级为 `{type: "token", token: <值>}`并持久化
+   （覆盖旧值——podium 侧换 token 后 stand 下次打开自然刷新）；清单里没有 `LOCAL`
+   （用户删过）时重建并升级；
+3. 用 `history.replaceState` 从地址栏清除 token（保留其余查询参数与 hash），
+   浏览器历史不残留凭证；podium 访问日志不记查询串（api.md §1.1），风险可控。
+
+之后从收藏夹直接打开 `/web/` 无需再配（localStorage 已持久）。参数为空时不做任何事，
+既有行为不变；设置页手工配置的其他服务器条目不受影响（本引导只动 `LOCAL` 条目）。
+
+
 ### 会话页多实例（多实例正式方案：注册表与生命周期、实例级界面状态、终端按服务器保活）
 
 方案：`.opencode/plans/req-musical-session-multi-instance-design.md`（5 项关键决策已与用户确认）。代码：实例注册表 `src/stores/sessionInstances.ts`、路由同步 `src/app/sessionRouteSync.ts`、统一关闭 `src/features/console/closeInstance.ts`、删除联动 `src/app/serverRemovalSync.ts`、界面状态 `src/stores/instanceUi.ts`、终端保活 `src/stores/terminalSessions.ts`。
