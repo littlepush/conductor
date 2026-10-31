@@ -15,6 +15,8 @@ export interface SelectOption {
   group?: string;
   /** 条目右侧的暗色注记（如账户/套餐名，S2.4.1 定稿口径）。 */
   hint?: string;
+  /** 组头右侧的条目注记（如 "2 plans"，来自 lib/models buildModelOptions）。 */
+  groupNote?: string;
 }
 
 interface SelectProps {
@@ -107,6 +109,7 @@ export function Select({ value, options, onChange, disabled = false, placeholder
                 {showGroup && (
                   <div className={styles.groupHead} role="presentation">
                     <span className={styles.groupName}>{option.group}</span>
+                    {option.groupNote && <span className={styles.groupNote}>{option.groupNote}</span>}
                     <span className={styles.groupSpacer} />
                   </div>
                 )}

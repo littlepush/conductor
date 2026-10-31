@@ -10,6 +10,7 @@ import type { SessionItem as SessionItemData } from "../../lib/api/types";
 import { useFixture } from "../../lib/fixture";
 import { queryKeys } from "../../lib/query";
 import { DRAFT_KEY_BLANK, EMPTY_DRAFT, useDraftStore } from "../../stores/draft";
+import { useOpenedSessionsStore } from "../../stores/openedSessions";
 import { useServersStore } from "../../stores/servers";
 import { usePanelsStore, selectPanels } from "../../stores/panels";
 import { useOpenSessionStore } from "../../stores/openSession";
@@ -19,19 +20,21 @@ import { SessionItem } from "./SessionItem";
 import { sessionDot } from "./sessionStatus";
 import styles from "./Sidebar.module.css";
 
-// S2 侧栏（navigation.md「S2 侧栏」）：
-// - SESSIONS 头：全部服务器会话总数 + search 过滤（点图标就地变输入框）+ « 收起；
-// - NEW SESSION：弹 S1 打开会话弹窗；
-// - 服务器分组树：在线分组默认展开、离线分组默认收起（展开可见置灰的最近缓存条目，
-//   分组本身不自动隐藏，§4.4 离线回退规则）；
-// - 空白草稿条目：有草稿内容时挂在当前服务器分组顶部（"(blank draft)" 斜体）；
-// - 会话列表刷新：WS 帧触发失效（打开会话的数据通道，见 SessionConsolePage）
-//   + 15s 轮询兜底，数据全部走 TanStack Query 缓存（离线服务器保留最近成功数据）。
+// S2 侧栏（navigation.md「S2 侧栏」，走查批 G3 数据源改版）：
+// - 只列「已打开的会话」（openedSessions store，localStorage 持久化，刷新不丢）；
+//   服务端全部会话的浏览与打开入口 = S1 弹窗 OPEN HISTORY 页签；
+// - × = 从已打开列表移除（closeInstance：清草稿 + 卸载实例 + 移出清单，
+//   服务端会话保留）；SESSIONS 计数 = 已打开数（空白草稿条目不计数）；
+// - 空清单态：S2.9 定稿（NO OPEN SESSIONS + 说明文）；
+// - 条目元数据（标题 / 服务商 / workdir / 状态点）：真实态取服务器会话查询缓存
+//   （重命名后随失效刷新；离线服务器保留最近成功数据，条目置灰）——查询在这
+//   只当元数据源，不再驱动列表；fixture 态直接把 sessionsByServer 当已打开
+//   清单（像素对比的确定性状态）；
+// - NEW SESSION：弹 S1 打开会话弹窗；空白草稿条目逻辑不变；
+// - × 关闭页签是纯浏览器侧动作：× 走统一关闭函数 closeInstance（D1 页签式语义）。
 //
-// × 关闭页签是纯浏览器侧动作（navigation.md）：× 走统一关闭函数
-// closeInstance——清掉该页签草稿并卸载其内容实例；关的是当前打开的会话时切到
-// 最近使用的剩余打开实例（没有则回空白草稿页，D1 页签式语义）。服务端会话保留，
-// 删除走会话头 ⋯ 菜单（U6）。
+// 服务端会话列表查询保留为元数据源：每台服务器一个查询；轮询兜底（WS 帧失效
+// 在会话页通道里触发）。fixture 态一个请求都不发。
 
 /** 从当前 URL 取打开的会话标识（侧栏与会话页共用同一 hash 路由）。 */
 function useOpenSessionRef(): { sid: string | null; serverId: string | null } {
@@ -59,8 +62,23 @@ export function Sidebar() {
   const fixtureSessions = fx.kind === "on" ? (fx.data.sessionsByServer ?? null) : null;
   const health = useServersHealth(servers, fixtureHealth);
 
-  // 会话列表：每台服务器一个查询；轮询兜底（WS 帧失效在会话页通道里触发）。
-  // fixture 态用固定数据，一个请求都不发。
+  // 走查批 G3：已打开清单（持久化）；fixture 态用固定数据充当已打开集合
+  const openedItems = useOpenedSessionsStore((s) => s.items);
+  const opened = useMemo(() => {
+    if (fixtureSessions !== null) {
+      const flattened: { serverId: string; sid: string; openedAt: string }[] = [];
+      for (const [serverId, sessions] of Object.entries(fixtureSessions)) {
+        for (const session of sessions) {
+          flattened.push({ serverId, sid: session.session_id, openedAt: session.updated_at });
+        }
+      }
+      return flattened;
+    }
+    return openedItems.map((item) => ({ serverId: item.serverId, sid: item.sid, openedAt: item.openedAt }));
+  }, [fixtureSessions, openedItems]);
+
+  // 元数据源：每台服务器一个会话查询（标题 / 服务商 / workdir / 状态点 / 时间）；
+  // 打开清单变化不再触发列表重查——这里只服务已打开条目的展示刷新。
   const sessionsQueries = useQueries({
     queries: servers.map((server) => ({
       queryKey: queryKeys.sessions(server.id),
@@ -80,16 +98,10 @@ export function Sidebar() {
     return map;
   }, [servers, fixtureSessions, sessionsQueries]);
 
-  const totalSessions = servers.reduce((sum, server) => sum + (sessionsByServer[server.id]?.length ?? 0), 0);
-
   // search：点图标就地变输入框（设计稿只给了图标，没有独立搜索区，这是最小落地形态）
   const [searchOpen, setSearchOpen] = useState(false);
   const [search, setSearch] = useState("");
   const searchQuery = search.trim().toLowerCase();
-  const matchesSearch = (item: SessionItemData) =>
-    !searchQuery ||
-    item.title.toLowerCase().includes(searchQuery) ||
-    item.session_id.toLowerCase().includes(searchQuery);
 
   // 分组展开状态：在线默认展开、离线默认收起（S2.4 定稿图形态）；用户操作记忆在组件内
   const [expandOverride, setExpandOverride] = useState<Record<string, boolean>>({});
@@ -101,8 +113,9 @@ export function Sidebar() {
 
   const closeTab = (serverId: string, sid: string | null) => {
     if (sid) {
-      // 关闭动作层（方案 §4.3）：清草稿 + 抽屉归属清理 + 卸载实例；
-      // 关当前 → 切最近使用的剩余实例，无则空白草稿页（D1）
+      // 走查批 G3：× = 从已打开列表移除 + 关闭动作层（清草稿 + 抽屉归属清理 +
+      // 卸载实例）；关当前 → 切最近使用的剩余实例，无则空白草稿页（D1）。
+      // 服务端会话保留，删除走会话头 ⋯ 菜单（U6）。
       closeInstance({ serverId, sessionId: sid }, currentInstanceFromLocation(location), navigate);
     } else {
       updateDraft(DRAFT_KEY_BLANK, { text: "", attachments: [], workdir: "", provider: null, agent: null, thoughtLevel: null, template: null });
@@ -110,6 +123,23 @@ export function Sidebar() {
         navigate("/");
       }
     }
+  };
+
+  // 展开态分组渲染用的条目模型：已打开清单 × 元数据（元数据缺失给占位，
+  // 离线 / 尚未拉到数据时标题退回 sid 短格式）
+  const itemsOf = (serverId: string) => {
+    const metadata = sessionsByServer[serverId] ?? [];
+    return opened
+      .filter((item) => item.serverId === serverId)
+      .map((item) => ({
+        entry: item,
+        meta: metadata.find((session) => session.session_id === item.sid) ?? null,
+      }))
+      .filter(({ entry, meta }) => {
+        if (!searchQuery) return true;
+        const title = meta?.title ?? entry.sid;
+        return title.toLowerCase().includes(searchQuery) || entry.sid.toLowerCase().includes(searchQuery);
+      });
   };
 
   if (sidebarCollapsed) {
@@ -134,12 +164,12 @@ export function Sidebar() {
         <div className={styles.railGroups}>
           {servers.map((server, index) => {
             const online = health[index]?.kind === "ok";
-            const count = sessionsByServer[server.id]?.length ?? 0;
+            const count = itemsOf(server.id).length;
             return (
               <span
                 key={server.id}
                 className={`${styles.railGroup} ${online ? "" : styles.railGroupOffline}`}
-                title={`${server.name} · ${count} sessions`}
+                title={`${server.name} · ${count} open sessions`}
               >
                 <span className={`${styles.railGroupDot} ${online ? "" : styles.railGroupDotOffline}`} />
                 <span className={styles.railGroupCount}>{count}</span>
@@ -154,6 +184,11 @@ export function Sidebar() {
   const blankOnTop = (serverId: string) =>
     serverId === activeServerId &&
     (draft.workdir.trim() !== "" || draft.text.trim() !== "" || draft.attachments.length > 0);
+
+  // 空清单态（S2.9 定稿）：没有任何已打开会话、草稿也没有内容
+  const totalOpened = opened.length;
+  const anyDraft = servers.some((server) => blankOnTop(server.id));
+  const showEmpty = totalOpened === 0 && !anyDraft && !searchQuery;
 
   return (
     <div className={styles.side}>
@@ -189,7 +224,7 @@ export function Sidebar() {
           <>
             <div className={styles.headTitle}>
               <span className={styles.sessionsLabel}>SESSIONS</span>
-              <span className={styles.sessionsCount}>{totalSessions}</span>
+              <span className={styles.sessionsCount}>{totalOpened}</span>
             </div>
             <div className={styles.headActions}>
               <IconButton icon="search" size={14} label="Filter sessions" onClick={() => setSearchOpen(true)} />
@@ -209,23 +244,55 @@ export function Sidebar() {
         NEW SESSION
       </button>
 
-      <div className={`${styles.groups} overlay-scroll`}>
-        {servers.map((server, index) => {
-          const state = health[index];
-          const online = state?.kind === "ok";
-          const expanded = isExpanded(index);
-          const items = (sessionsByServer[server.id] ?? []).filter(matchesSearch);
-          const showDraft = blankOnTop(server.id) && !searchQuery;
-          if (!expanded) {
+      {showEmpty ? (
+        <div className={styles.emptyState} data-layout="sidebar-empty">
+          <Icon name="folder-open" size={28} className={styles.emptyIcon} />
+          <div className={styles.emptyTitle}>NO OPEN SESSIONS</div>
+          <div className={styles.emptyNote}>
+            侧栏只列已打开的会话（本地保留 · 刷新不丢）· 点 × 从列表移除 · 服务端全部会话到 OPEN HISTORY 查看
+          </div>
+        </div>
+      ) : (
+        <div className={`${styles.groups} overlay-scroll`}>
+          {servers.map((server, index) => {
+            const state = health[index];
+            const online = state?.kind === "ok";
+            const expanded = isExpanded(index);
+            const items = itemsOf(server.id);
+            const showDraft = blankOnTop(server.id) && !searchQuery;
+            if (!expanded) {
+              return (
+                <div className={styles.group} key={server.id}>
+                  <button
+                    type="button"
+                    className={`${styles.groupHead} ${online ? "" : styles.offlineGroup}`}
+                    onClick={() => setExpandOverride((v) => ({ ...v, [server.id]: true }))}
+                  >
+                    <span className={styles.chevron}>
+                      <Icon name="chevron-right" size={12} />
+                    </span>
+                    <span className={styles.serverIcon}>
+                      <Icon name="server" size={14} />
+                    </span>
+                    <span className={styles.groupName}>{server.name.toLowerCase()}</span>
+                    <span className={`${styles.groupDot} ${online ? "" : styles.offline}`} />
+                    <span className={styles.groupCount}>{items.length}</span>
+                    <span className={`${styles.groupMeta} ${online ? "" : styles.offline}`}>
+                      {online ? `${state.latencyMs}ms` : "offline"}
+                    </span>
+                  </button>
+                </div>
+              );
+            }
             return (
               <div className={styles.group} key={server.id}>
                 <button
                   type="button"
                   className={`${styles.groupHead} ${online ? "" : styles.offlineGroup}`}
-                  onClick={() => setExpandOverride((v) => ({ ...v, [server.id]: true }))}
+                  onClick={() => setExpandOverride((v) => ({ ...v, [server.id]: false }))}
                 >
                   <span className={styles.chevron}>
-                    <Icon name="chevron-right" size={12} />
+                    <Icon name="chevron-down" size={12} />
                   </span>
                   <span className={styles.serverIcon}>
                     <Icon name="server" size={14} />
@@ -237,67 +304,45 @@ export function Sidebar() {
                     {online ? `${state.latencyMs}ms` : "offline"}
                   </span>
                 </button>
+                <div className={styles.items}>
+                  {showDraft && (
+                    <SessionItem
+                      dot={sessionDot(null, true)}
+                      title="(blank draft)"
+                      provider="draft"
+                      workdir={draft.workdir}
+                      updatedAt={new Date(draft.updatedAt).toISOString()}
+                      selected={location.pathname === "/"}
+                      draft
+                      onClick={() => navigate("/")}
+                      onClose={() => closeTab(server.id, null)}
+                    />
+                  )}
+                  {items.map(({ entry, meta }) => {
+                    const isOpen =
+                      openRef.sid === entry.sid &&
+                      (openRef.serverId ?? activeServerId) === server.id;
+                    return (
+                      <SessionItem
+                        key={entry.sid}
+                        dot={sessionDot(meta, false)}
+                        title={meta?.title || entry.sid}
+                        provider={meta?.default_provider ?? "—"}
+                        workdir={meta?.default_workdir ?? ""}
+                        updatedAt={meta?.updated_at ?? entry.openedAt}
+                        selected={isOpen}
+                        offline={!online}
+                        onClick={() => navigate(`/session/${encodeURIComponent(entry.sid)}?server=${server.id}`)}
+                        onClose={() => closeTab(server.id, entry.sid)}
+                      />
+                    );
+                  })}
+                </div>
               </div>
             );
-          }
-          return (
-            <div className={styles.group} key={server.id}>
-              <button
-                type="button"
-                className={`${styles.groupHead} ${online ? "" : styles.offlineGroup}`}
-                onClick={() => setExpandOverride((v) => ({ ...v, [server.id]: false }))}
-              >
-                <span className={styles.chevron}>
-                  <Icon name="chevron-down" size={12} />
-                </span>
-                <span className={styles.serverIcon}>
-                  <Icon name="server" size={14} />
-                </span>
-                <span className={styles.groupName}>{server.name.toLowerCase()}</span>
-                <span className={`${styles.groupDot} ${online ? "" : styles.offline}`} />
-                <span className={styles.groupCount}>{items.length}</span>
-                <span className={`${styles.groupMeta} ${online ? "" : styles.offline}`}>
-                  {online ? `${state.latencyMs}ms` : "offline"}
-                </span>
-              </button>
-              <div className={styles.items}>
-                {showDraft && (
-                  <SessionItem
-                    dot={sessionDot(null, true)}
-                    title="(blank draft)"
-                    provider="draft"
-                    workdir={draft.workdir}
-                    updatedAt={new Date(draft.updatedAt).toISOString()}
-                    selected={location.pathname === "/"}
-                    draft
-                    onClick={() => navigate("/")}
-                    onClose={() => closeTab(server.id, null)}
-                  />
-                )}
-                {items.map((item) => {
-                  const isOpen =
-                    openRef.sid === item.session_id &&
-                    (openRef.serverId ?? activeServerId) === server.id;
-                  return (
-                    <SessionItem
-                      key={item.session_id}
-                      dot={sessionDot(item, false)}
-                      title={item.title || "(untitled)"}
-                      provider={item.default_provider ?? "—"}
-                      workdir={item.default_workdir ?? ""}
-                      updatedAt={item.updated_at}
-                      selected={isOpen}
-                      offline={!online}
-                      onClick={() => navigate(`/session/${encodeURIComponent(item.session_id)}?server=${server.id}`)}
-                      onClose={() => closeTab(server.id, item.session_id)}
-                    />
-                  );
-                })}
-              </div>
-            </div>
-          );
-        })}
-      </div>
+          })}
+        </div>
+      )}
     </div>
   );
 }

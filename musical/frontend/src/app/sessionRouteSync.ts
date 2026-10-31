@@ -23,6 +23,7 @@
 // （not-found 口径不动），replace 不污染历史。
 
 import { useFileViewerStore } from "../stores/fileViewer";
+import { useOpenedSessionsStore } from "../stores/openedSessions";
 import { useServersStore } from "../stores/servers";
 import { useSessionInstancesStore, type SessionInstanceRef } from "../stores/sessionInstances";
 
@@ -53,6 +54,9 @@ export function syncSessionRoute(location: RouteLocation): boolean {
   }
   const ref: SessionInstanceRef = { serverId, sessionId };
   const evicted = useSessionInstancesStore.getState().touch(ref);
+  // 走查批 G3：路由命中会话 = 「打开」的唯一入口（侧栏 / S1 弹窗 / 发送新建 /
+  // URL 直达都汇到这里），登记进已打开清单（localStorage 持久化，侧栏数据源）
+  useOpenedSessionsStore.getState().register(serverId, sessionId);
   if (evicted) {
     // LRU 淘汰（打开第 9 个）：草稿保留（用户输入优先保护），
     // 只做抽屉归属清理——抽屉展示的文件属于被淘汰实例时关闭抽屉

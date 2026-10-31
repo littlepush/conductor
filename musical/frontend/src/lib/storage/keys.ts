@@ -27,5 +27,12 @@ export const PANELS_KEY = "conductor.panels";
  */
 export const TEMPLATE_LAYOUT_KEY = "conductor.templateLayout";
 
+/**
+ * 已打开的会话清单（走查批 G3 侧栏数据源改版）：侧栏只列已打开的会话，
+ * 这份清单持久化（刷新 / 重启不丢）；读写见 lib/storage/openedSessions.ts。
+ * 形如 {"version": 1, "items": [{serverId, sid, openedAt}]}。
+ */
+export const OPENED_SESSIONS_KEY = "conductor.openSessions";
+
 /** 存储信封的版本号：当前为 1。读到大版本不一致或形态损坏时按坏数据处理。 */
 export const STORAGE_SCHEMA_VERSION = 1;

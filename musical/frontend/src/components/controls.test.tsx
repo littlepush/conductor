@@ -46,6 +46,27 @@ describe("Select", () => {
     fireEvent.click(screen.getByRole("combobox"));
     expect(screen.queryByRole("listbox")).toBeNull();
   });
+
+  it("走查批 G17：相邻同组只渲染一次组头，hint 渲染为条目右侧注记", () => {
+    // MODELS 分组下拉的渲染口径：同名模型按账户/套餐归组（zcode 的
+    // account:<套餐>/<模型名> 形态），组头相邻同名折叠，套餐名走 hint。
+    const grouped = [
+      { value: "account:p1/GLM-5.3", label: "GLM-5.3", group: "GLM-5.3", hint: "p1" },
+      { value: "account:p2/GLM-5.3", label: "GLM-5.3", group: "GLM-5.3", hint: "p2" },
+      { value: "m1", label: "kimi-k3" },
+    ];
+    const { container } = render(
+      <Select value={null} options={grouped} onChange={() => undefined} placeholder="—" />,
+    );
+    fireEvent.click(screen.getByRole("combobox"));
+    // 相邻同组只出一次组头
+    expect(container.querySelectorAll('[role="presentation"]')).toHaveLength(1);
+    // 组内条目的套餐注记渲染
+    expect(screen.getByText("p1")).toBeTruthy();
+    expect(screen.getByText("p2")).toBeTruthy();
+    // 无组名的平铺条目照常渲染
+    expect(screen.getByRole("option", { name: "kimi-k3" })).toBeTruthy();
+  });
 });
 
 describe("Tabs / Chip", () => {

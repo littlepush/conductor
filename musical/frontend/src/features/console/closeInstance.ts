@@ -10,6 +10,7 @@
 
 import { useDraftStore } from "../../stores/draft";
 import { useFileViewerStore } from "../../stores/fileViewer";
+import { useOpenedSessionsStore } from "../../stores/openedSessions";
 import { useServersStore } from "../../stores/servers";
 import { useSessionInstancesStore, type SessionInstanceRef } from "../../stores/sessionInstances";
 import { useTerminalSessionsStore } from "../../stores/terminalSessions";
@@ -49,6 +50,8 @@ function purgeInstance(ref: SessionInstanceRef): void {
     useFileViewerStore.getState().close();
   }
   useSessionInstancesStore.getState().evict(ref);
+  // 走查批 G3：× = 从「已打开列表」移除（侧栏条目消失；服务端会话保留）
+  useOpenedSessionsStore.getState().remove(ref.serverId, ref.sessionId);
 }
 
 function navigateToNext(excluding: SessionInstanceRef, navigate: CloseNavigate): void {
@@ -89,6 +92,8 @@ export function closeServerInstances(
   // 先挂断终端：保活表缩编触发终端体卸载（实例卸载副作用在 React 渲染后
   // 才跑，顺序无关；这里先清表，面板立刻不再显示该服务器的终端）
   useTerminalSessionsStore.getState().hangupServer(serverId);
+  // 走查批 G3：该服务器「已打开清单」条目全部移除（含未挂载的登记）
+  useOpenedSessionsStore.getState().removeServer(serverId);
   const instances = useSessionInstancesStore
     .getState()
     .instances.filter((item) => item.serverId === serverId);

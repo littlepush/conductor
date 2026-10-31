@@ -125,6 +125,13 @@
   color: var(--text-secondary);
 }
 
+.groupNote {
+  font-family: var(--font-mono);
+  font-size: 8.5px;
+  line-height: 10px;
+  color: var(--text-dim);
+}
+
 .groupSpacer {
   flex: 1;
   height: 1px;

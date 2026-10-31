@@ -2,13 +2,8 @@
 // stats 响应 → 卡片/图表模型。与组件渲染分离，便于 vitest 直接覆盖
 // （字段口径以 api.md §6 / §14 为准）。
 
-import type {
-  MetadataEnvelope,
-  MetadataModelEntry,
-  MetadataProviderEntry,
-  ProviderSummary,
-  StatsResponse,
-} from "../../lib/api/types";
+import type { MetadataEnvelope, MetadataProviderEntry, ProviderSummary, StatsResponse } from "../../lib/api/types";
+import { groupModels } from "../../lib/models";
 import { formatDeltaPct, formatTokenCount } from "../../lib/format";
 
 /** S3.4 Providers 表格行（失败 provider 的计数列按设计稿显示 "–"）。 */
@@ -24,23 +19,6 @@ export interface ProviderRow {
   skills: number | null;
   commands: number | null;
   thought: number | null;
-}
-
-/**
- * 模型分组口径（走查批 G17 定稿）：同名模型按账户/套餐归组。
- * baton 上报的模型 id 形如 "account:<套餐>/<模型名>"（zcode 聚合全部账户配置），
- * 这类条目归入 <模型名> 组；无 account: 前缀的条目按自身名字归组。
- * 返回组数与条目数（Providers 页 MODELS 列与输入区 MODELS 下拉同一口径）。
- */
-export function groupModels(models: MetadataModelEntry[]): { groups: number; total: number } {
-  const baseName = (entry: MetadataModelEntry): string => {
-    if (entry.id.startsWith("account:")) {
-      const slash = entry.id.lastIndexOf("/");
-      if (slash >= 0) return entry.id.slice(slash + 1);
-    }
-    return entry.name;
-  };
-  return { groups: new Set(models.map(baseName)).size, total: models.length };
 }
 
 /** metadata 信封 → 表格行（保持信封内顺序）。 */

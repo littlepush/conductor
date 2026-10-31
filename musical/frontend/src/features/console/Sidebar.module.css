@@ -272,3 +272,35 @@
   gap: 6px;
   padding: 0 0 4px;
 }
+
+/* 空清单态（走查批 G3 / S2.9 定稿）：无已打开会话时的整块空态提示。 */
+.emptyState {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 10px;
+  padding: 24px;
+  text-align: center;
+  color: var(--text-dim);
+}
+
+.emptyIcon {
+  color: var(--text-dim);
+  opacity: 0.7;
+}
+
+.emptyTitle {
+  font-family: var(--font-mono);
+  font-size: 10.5px;
+  line-height: 13px;
+  font-weight: 700;
+  letter-spacing: 1px;
+  color: var(--text-secondary);
+}
+
+.emptyNote {
+  font-family: var(--font-mono);
+  font-size: 9px;
+  line-height: 1.6;
+  color: var(--text-dim);
+}
