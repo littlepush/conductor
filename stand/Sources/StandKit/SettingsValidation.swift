@@ -2,7 +2,7 @@ import Foundation
 
 /// 设置窗口的行内校验结果：每个分组一条错误说明（nil = 通过）。
 public struct SettingsValidationResult: Equatable {
-    /// 监听地址的问题（空地址、非回环地址未配凭证）
+    /// 监听地址的问题（空地址）
     public var host: String?
     /// 端口的问题（超出 1–65535）
     public var port: String?
@@ -35,7 +35,8 @@ public enum SettingsApplyAction: Equatable {
 /// 设置窗口的校验与保存决策（设计文档 §4.13），纯逻辑便于单元测试。
 public enum SettingsValidation {
 
-    /// 回环地址判定：localhost、127.x.x.x、::1。未配置凭证时只允许监听这些地址。
+    /// 回环地址判定：localhost、127.x.x.x、::1。
+    /// 只做地址形态判断，是否允许监听不由它决定（§3.10：非回环地址不再强制凭证）。
     public static func isLoopback(_ host: String) -> Bool {
         let normalized = host.lowercased()
         return normalized == "localhost" || normalized == "::1" || normalized.hasPrefix("127.")
@@ -49,13 +50,12 @@ public enum SettingsValidation {
         return basicComplete || tokenSet
     }
 
-    /// 行内校验（§4.13 表单字段与校验表）：host、port、凭证三个分组各一条错误说明。
+    /// 行内校验（§4.13 表单字段与校验表）：阻断性错误只剩端口范围与 Basic 成对两类
+    /// （§3.10：非回环地址不再强制凭证，改为设置窗口里的不阻断提示行）。
     public static func validate(_ settings: StandSettings) -> SettingsValidationResult {
         var result = SettingsValidationResult()
         if settings.host.isEmpty {
             result.host = "Host must not be empty"
-        } else if !isLoopback(settings.host) && !hasCredentials(settings) {
-            result.host = "Non-loopback host requires credentials"
         }
         if !(1...65535).contains(settings.port) {
             result.port = "Port must be 1–65535"
@@ -66,6 +66,17 @@ public enum SettingsValidation {
             result.credentials = "Username and password must be set together"
         }
         return result
+    }
+
+    /// 非回环地址 + 未配置任一凭证时的提示行文案（§3.10 告知不阻断）：
+    /// 让用户知道局域网内谁都能访问这个 podium（含 /ws/terminal 无鉴权命令执行），
+    /// 但允许照样保存生效；配置任一凭证（Basic 成对或 API Token）后提示行消失。
+    /// 返回 nil = 不需要提示（host 为空、回环地址或已配置凭证）。
+    public static func unauthenticatedExposureMessage(for settings: StandSettings) -> String? {
+        guard !settings.host.isEmpty,
+              !isLoopback(settings.host),
+              !hasCredentials(settings) else { return nil }
+        return "Listening on \(settings.host) without credentials — everyone on the network can access this podium, including the terminal channel"
     }
 
     /// 重启生效字段（host / port / 三类凭证）是否有变化（§4.13 字段分层）：

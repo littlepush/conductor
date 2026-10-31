@@ -46,13 +46,15 @@ final class SettingsValidationTests: XCTestCase {
         XCTAssertTrue(SettingsValidation.validate(settings).isValid)
     }
 
-    // 非回环地址且无凭证：拒绝（§4.4 安全默认）
-    func testNonLoopbackRequiresCredentials() {
+    // 非回环地址且无凭证：合法（§3.10 修订——用户明确否决「非回环必须配凭证」的
+    // 阻断性校验，podium 本身无凭证时也不阻断，stand 与 podium 对齐为告知不阻断，
+    // 风险经设置窗口提示行告知）
+    func testNonLoopbackWithoutCredentialsIsAllowed() {
         var settings = StandSettings.default
         settings.host = "192.168.1.1"
         let result = SettingsValidation.validate(settings)
-        XCTAssertFalse(result.isValid)
-        XCTAssertEqual(result.host, "Non-loopback host requires credentials")
+        XCTAssertTrue(result.isValid)
+        XCTAssertNil(result.host)
     }
 
     // 非回环地址 + Basic 成对：合法
@@ -79,6 +81,52 @@ final class SettingsValidationTests: XCTestCase {
         let result = SettingsValidation.validate(settings)
         XCTAssertFalse(result.isValid)
         XCTAssertEqual(result.credentials, "Username and password must be set together")
+    }
+
+    // MARK: - 暴露风险提示行（§3.10 告知不阻断）
+
+    // 非回环 + 无凭证：显示提示行，含 host 与风险提示
+    func testExposureWarningShownForNonLoopbackWithoutCredentials() {
+        var settings = StandSettings.default
+        settings.host = "0.0.0.0"
+        XCTAssertEqual(
+            SettingsValidation.unauthenticatedExposureMessage(for: settings),
+            "Listening on 0.0.0.0 without credentials — everyone on the network can access this podium, including the terminal channel"
+        )
+    }
+
+    // 回环地址（含各种写法）：不提示
+    func testExposureWarningHiddenForLoopback() {
+        for host in ["127.0.0.1", "localhost", "LOCALHOST", "::1"] {
+            var settings = StandSettings.default
+            settings.host = host
+            XCTAssertNil(
+                SettingsValidation.unauthenticatedExposureMessage(for: settings),
+                "回环地址 \(host) 不应显示暴露提示"
+            )
+        }
+    }
+
+    // 非回环 + Basic 成对 / API Token：提示行消失
+    func testExposureWarningHiddenOnceCredentialsSet() {
+        var withBasic = StandSettings.default
+        withBasic.host = "0.0.0.0"
+        withBasic.authUser = "alice"
+        withBasic.authPassword = "s3cret"
+        XCTAssertNil(SettingsValidation.unauthenticatedExposureMessage(for: withBasic))
+
+        var withToken = StandSettings.default
+        withToken.host = "0.0.0.0"
+        withToken.apiToken = "tok-123"
+        XCTAssertNil(SettingsValidation.unauthenticatedExposureMessage(for: withToken))
+    }
+
+    // 提示行不影响校验结论：提示出现时 Apply 依然可用
+    func testExposureWarningDoesNotBlockValidation() {
+        var settings = StandSettings.default
+        settings.host = "0.0.0.0"
+        XCTAssertNotNil(SettingsValidation.unauthenticatedExposureMessage(for: settings))
+        XCTAssertTrue(SettingsValidation.validate(settings).isValid)
     }
 
     // MARK: - 字段分层

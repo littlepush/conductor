@@ -204,8 +204,11 @@ flowchart LR
 
 ## 设置窗口保存语义
 
-字段分两层（`SettingsValidation` 行内校验：端口 1–65535、host 非回环必须已配凭证、
-Basic 用户名与密码成对、保存时对端口做占用探测仅提示不阻止）：
+字段分两层（`SettingsValidation` 行内校验，阻断性的只剩端口 1–65535 与
+Basic 用户名与密码成对两类；§3.10 修订后 host 非回环不再要求凭证，改为 Service 分组
+下方的告知行——非回环且无凭证时显示「Listening on <host> without credentials — everyone
+on the network can access this podium, including the terminal channel」，配置任一凭证后
+消失，Apply 保持可用；保存时对端口做占用探测仅提示不阻止）：
 
 - **重启生效字段**：host、port、auth_user、auth_password、api_token——改变 podium
   子进程的注入环境，必须重启才能生效；

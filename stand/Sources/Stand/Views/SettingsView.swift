@@ -106,6 +106,12 @@ struct SettingsView: View {
                 TextField("Port", text: $form.port)
             } header: {
                 sectionHeader("Service")
+            } footer: {
+                // 非回环地址 + 无凭证的暴露风险告知（§3.10）：只提示不阻断，
+                // 「应用」照常可用；配置任一凭证后这行消失
+                if let message = exposureWarning {
+                    Text(message)
+                }
             }
             Section {
                 TextField("Basic Auth Username", text: $form.authUser)
@@ -125,6 +131,12 @@ struct SettingsView: View {
         // Form 在 macOS 上是贪婪容器：窗口初始高度为 0 时它会接受 0 高并被锁死，
         // 导致设置窗口只显示按钮、表单空白。固定纵向理想尺寸，让窗口按内容真实高度撑开。
         .fixedSize(horizontal: false, vertical: true)
+    }
+
+    /// 非回环地址 + 未配置任一凭证时的提示行文案（§3.10，纯函数在 StandKit 便于测试）；
+    /// nil = 不需要提示（回环地址或已配置凭证）
+    private var exposureWarning: String? {
+        SettingsValidation.unauthenticatedExposureMessage(for: form.current)
     }
 
     /// 区块标题：caption secondary

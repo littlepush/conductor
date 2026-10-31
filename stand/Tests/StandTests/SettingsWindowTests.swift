@@ -91,8 +91,9 @@ final class SettingsWindowTests: XCTestCase {
         XCTAssertGreaterThan(scroll.frame.height, 100, "Form 滚动区可见高度必须能放下表单内容")
     }
 
-    /// 边界：人为制造校验错误（非回环地址且不填凭证），校验文案出现时窗口要自适应增高，
+    /// 边界：人为制造校验错误（端口超出 1–65535 范围），校验文案出现时窗口要自适应增高，
     /// 按钮不能被挤出可视区（仍完整落在窗口内容范围内）。
+    /// 注：§3.10 修订后「非回环无凭证」不再是错误，触发同场景改用端口超范围。
     func testValidationErrorExpandsWindowAndKeepsButtonsVisible() throws {
         let appState = makeAppState(storeURL: tempDir.appendingPathComponent("stand.json"))
         appState.openSettings()
@@ -101,12 +102,9 @@ final class SettingsWindowTests: XCTestCase {
         let contentView = try XCTUnwrap(window.contentView)
         let heightBefore = window.contentRect(forFrameRect: window.frame).height
 
-        // 触发「Non-loopback host requires credentials」
+        // 触发「Port must be 1–65535」
         let form = appState.settingsWindowController.form
-        form.host = "0.0.0.0"
-        form.authUser = ""
-        form.authPassword = ""
-        form.apiToken = ""
+        form.port = "70000"
         runRunLoop()
 
         XCTAssertNotNil(form.validation.firstMessage, "前置条件：校验错误应出现")
