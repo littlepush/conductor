@@ -4,7 +4,10 @@
 import { describe, expect, it } from "vitest";
 
 import type { Draft } from "../../stores/draft";
+import type { MetadataAgentEntry } from "../../lib/api/types";
 import {
+  AGENT_OPTION_NONE,
+  buildAgentOptions,
   buildTurnParams,
   findOversizedFiles,
   inputMaxHeight,
@@ -13,6 +16,17 @@ import {
   sendButtonState,
   uploadLimitMessage,
 } from "./sendLogic";
+
+function makeAgent(patch: Partial<MetadataAgentEntry> = {}): MetadataAgentEntry {
+  return {
+    id: "a_1",
+    name: "agent-1",
+    kind: "primary",
+    description: "",
+    source: "fixture",
+    ...patch,
+  };
+}
 
 function makeDraft(patch: Partial<Draft> = {}): Draft {
   return {
@@ -83,6 +97,33 @@ describe("buildTurnParams", () => {
     // 未选模型：不带（服务端回退会话缺省值 / provider 缺省行为）
     const omitted = buildTurnParams(makeDraft({ text: "x" }));
     expect(omitted).not.toHaveProperty("model");
+  });
+});
+
+describe("buildAgentOptions（G5 去重）", () => {
+  it("primary 里无 auto 条目时，头部合成一个 auto 选项", () => {
+    const options = buildAgentOptions([makeAgent(), makeAgent({ id: "a_2", name: "agent-2" })]);
+    expect(options[0]).toEqual({ value: AGENT_OPTION_NONE, label: "auto" });
+    expect(options).toHaveLength(3);
+  });
+
+  it("primary 已含 id=auto（忽略大小写）时不合成额外 auto", () => {
+    const options = buildAgentOptions([makeAgent({ id: "auto", name: "Auto" })]);
+    expect(options).toEqual([{ value: "auto", label: "Auto" }]);
+  });
+
+  it("primary 已含名称=auto（忽略大小写）时不合成额外 auto", () => {
+    const options = buildAgentOptions([makeAgent({ id: "a_1", name: "AUTO" })]);
+    expect(options).toEqual([{ value: "a_1", label: "AUTO" }]);
+  });
+
+  it("subagent 条目不进选项、也不参与 auto 判定", () => {
+    const options = buildAgentOptions([
+      makeAgent({ id: "auto", name: "auto", kind: "subagent" }),
+      makeAgent({ id: "a_1" }),
+    ]);
+    expect(options[0]).toEqual({ value: AGENT_OPTION_NONE, label: "auto" });
+    expect(options).toHaveLength(2);
   });
 });
 

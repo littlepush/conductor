@@ -1,4 +1,4 @@
-import { useMemo, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useNavigate } from "react-router";
 
@@ -22,6 +22,8 @@ import {
 } from "../../stores/instanceUi";
 import type { ConsoleFixture } from "./consoleFixture";
 import {
+  AGENT_OPTION_NONE,
+  buildAgentOptions,
   buildTurnParams,
   findOversizedFiles,
   inputMaxHeight,
@@ -66,7 +68,6 @@ export function Composer({ server, session, draftKey }: ComposerProps) {
   const queryClientHook = useQueryClient();
   const draft = useDraftStore((s) => s.drafts[draftKey]) ?? EMPTY_DRAFT;
   const updateDraft = useDraftStore((s) => s.updateDraft);
-  const clearDraft = useDraftStore((s) => s.clearDraft);
   // 本实例的界面状态键：空白草稿页 "blank"，会话实例 服务器id/会话id。
   // 由 draftKey 推导（组件生命周期内不变），不能用 session——历史会话详情
   // 查询未返回时 session 为 null，键会错算成 blank
@@ -78,6 +79,14 @@ export function Composer({ server, session, draftKey }: ComposerProps) {
   const [voiceHint, setVoiceHint] = useState(false);
   const fileInputRef = useRef<HTMLInputElement>(null);
   const textareaRef = useRef<HTMLTextAreaElement>(null);
+  // 输入盒浮动滚动条（design-spec §三：只有拇指没有轨道，滚动或悬停时淡入，
+  // 停止约 1 秒后淡出；规格与 components/ScrollViewport 同——文本域自身就是
+  // 滚动容器，不能直接套 ScrollViewport 的 div 结构，这里单独实现同规格拇指）
+  const inputThumbRef = useRef<HTMLDivElement>(null);
+  const inputFadeTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const inputDragging = useRef<{ startY: number; startScrollTop: number } | null>(null);
+  const [inputThumbVisible, setInputThumbVisible] = useState(false);
+  const [inputHovering, setInputHovering] = useState(false);
   // 焦点记忆（方案 §4.5 / G13）：焦点在输入区时记 true；blur 时若焦点只是
   // 挪到本实例内的其它控件（下拉 / 按钮）记 false，挪到实例外（点侧栏切实例）
   // 则保留 true——切回该实例时把焦点送回输入框，光标位置与选中范围随
@@ -128,11 +137,12 @@ export function Composer({ server, session, draftKey }: ComposerProps) {
     disabled: !p.ok,
   }));
 
-  const agentOptions: SelectOption[] = useMemo(() => {
-    const list: SelectOption[] = [{ value: OPTION_NONE, label: "auto" }];
-    const entries = (currentProvider?.agents ?? []).filter((a) => a.kind === "primary");
-    return list.concat(entries.map((a) => ({ value: a.id, label: a.name })));
-  }, [currentProvider]);
+  // AGENT 下拉（G5 去重）：服务商 primary agents 自带 auto 条目时不再合成额外
+  // auto 选项，具体规则见 sendLogic.buildAgentOptions
+  const agentOptions: SelectOption[] = useMemo(
+    () => buildAgentOptions(currentProvider?.agents ?? []),
+    [currentProvider],
+  );
 
   const thoughtOptions: SelectOption[] = useMemo(() => {
     const entries = currentProvider?.thought_levels ?? [];
@@ -178,6 +188,29 @@ export function Composer({ server, session, draftKey }: ComposerProps) {
   const hasRunningTurn = timelineLoaded
     ? latestTurn !== null && turnActive
     : session?.active_turn != null;
+
+  // 五下拉回显（走查批 G6 定稿规则）：打开已有会话且本地草稿五选择框全空时，
+  // 按最近一条 turn 的参数回填（provider / agent / thought / template / model）；
+  // 本地草稿已有任一选择值则不覆盖。时间线 store 加载完成后 latestTurn 才有值，
+  // 回填自然发生在会话数据就绪时。
+  const draftSelectsEmpty =
+    draft.provider === null &&
+    draft.agent === null &&
+    draft.thoughtLevel === null &&
+    draft.template === null &&
+    draft.model === null;
+  useEffect(() => {
+    if (!session || !latestTurn || !draftSelectsEmpty) {
+      return;
+    }
+    updateDraft(draftKey, {
+      provider: latestTurn.provider,
+      agent: latestTurn.agent,
+      thoughtLevel: latestTurn.thought_level,
+      template: latestTurn.template_name,
+      model: latestTurn.model,
+    });
+  }, [session, latestTurn, draftSelectsEmpty, draftKey, updateDraft]);
   // 按钮四态（design-spec §二）：执行中只看文本（附件不促变 QUEUE，S2 定稿图
   // STOP + 附件并存形态）；空闲时文本或附件任一可 SEND
   const hasText = draft.text.trim() !== "";
@@ -201,7 +234,8 @@ export function Composer({ server, session, draftKey }: ComposerProps) {
       return { session_id: session.session_id };
     },
     onSuccess: (result) => {
-      clearDraft(draftKey);
+      // 发送成功只清文本与附件，五个选择框保持选中不清空（走查批 G6 定稿规则）
+      updateDraft(draftKey, { text: "", attachments: [] });
       setInlineError(null);
       void invalidateSessions();
       if (!session) {
@@ -287,6 +321,81 @@ export function Composer({ server, session, draftKey }: ComposerProps) {
       el.scrollHeight,
       inputMaxHeight(Number.isFinite(lineHeight) ? lineHeight : 19.5, padY),
     )}px`;
+    syncInputThumb();
+  };
+
+  // ---------- 输入盒浮动拇指（design-spec §三，与 ScrollViewport 同规格） ----------
+  // 普通函数而非 useCallback：React Compiler 无法保留这里的手动 memoization
+  // （preserve-manual-memoization 报错），函数只碰 ref 与 DOM，每次渲染重建无开销。
+  const syncInputThumb = () => {
+    const el = textareaRef.current;
+    const thumb = inputThumbRef.current;
+    if (!el || !thumb) {
+      return;
+    }
+    if (el.scrollHeight <= el.clientHeight) {
+      thumb.style.display = "none";
+      return;
+    }
+    thumb.style.display = "block";
+    const trackHeight = el.clientHeight - 4; /* 上下各留 2px 内缩 */
+    const ratio = el.clientHeight / el.scrollHeight;
+    const thumbHeight = Math.max(24, trackHeight * ratio);
+    const maxScroll = el.scrollHeight - el.clientHeight;
+    const top = 2 + (el.scrollTop / maxScroll) * (trackHeight - thumbHeight);
+    thumb.style.height = `${thumbHeight}px`;
+    thumb.style.top = `${top}px`;
+  };
+
+  const revealInputThumb = () => {
+    if (inputFadeTimer.current) {
+      clearTimeout(inputFadeTimer.current);
+    }
+    setInputThumbVisible(true);
+    inputFadeTimer.current = setTimeout(() => setInputThumbVisible(false), 1000);
+  };
+
+  // 尺寸或内容变化时重新计算拇指（字体加载完也会触发一次）
+  useEffect(() => {
+    const el = textareaRef.current;
+    if (!el) {
+      return;
+    }
+    syncInputThumb();
+    const observer = new ResizeObserver(syncInputThumb);
+    observer.observe(el);
+    document.fonts?.ready.then(syncInputThumb).catch(() => undefined);
+    return () => observer.disconnect();
+  }, []);
+
+  const onInputThumbPointerDown = (event: React.PointerEvent<HTMLDivElement>) => {
+    const el = textareaRef.current;
+    if (!el) {
+      return;
+    }
+    event.preventDefault();
+    inputDragging.current = { startY: event.clientY, startScrollTop: el.scrollTop };
+    inputThumbRef.current?.classList.add(styles.dragging);
+    event.currentTarget.setPointerCapture(event.pointerId);
+  };
+
+  const onInputThumbPointerMove = (event: React.PointerEvent<HTMLDivElement>) => {
+    const el = textareaRef.current;
+    if (!el || !inputDragging.current) {
+      return;
+    }
+    const trackHeight = el.clientHeight - 4;
+    const ratio = el.clientHeight / el.scrollHeight;
+    const thumbHeight = Math.max(24, trackHeight * ratio);
+    const delta = event.clientY - inputDragging.current.startY;
+    const maxScroll = el.scrollHeight - el.clientHeight;
+    el.scrollTop = inputDragging.current.startScrollTop + (delta / (trackHeight - thumbHeight)) * maxScroll;
+  };
+
+  const onInputThumbPointerUp = (event: React.PointerEvent<HTMLDivElement>) => {
+    inputDragging.current = null;
+    inputThumbRef.current?.classList.remove(styles.dragging);
+    event.currentTarget.releasePointerCapture(event.pointerId);
   };
 
   const placeholder = fixturePlaceholder ??
@@ -333,11 +442,11 @@ export function Composer({ server, session, draftKey }: ComposerProps) {
           />
           <Select
             className={styles.select}
-            value={draft.agent ?? OPTION_NONE}
+            value={draft.agent ?? AGENT_OPTION_NONE}
             options={agentOptions}
             disabled={!draft.provider}
             prefix={<span className={`${styles.selectLabel} text-field-label`}>AGENT</span>}
-            onChange={(value) => patchDraft({ agent: value === OPTION_NONE ? null : value })}
+            onChange={(value) => patchDraft({ agent: value === AGENT_OPTION_NONE ? null : value })}
           />
           <Select
             className={styles.select}
@@ -396,33 +505,50 @@ export function Composer({ server, session, draftKey }: ComposerProps) {
         )}
 
         <div className={styles.inputRow}>
-          <textarea
-            ref={textareaRef}
-            className={styles.input}
-            rows={1}
-            value={draft.text}
-            placeholder={placeholder}
-            aria-label="Message"
-            onChange={(event) => {
-              patchDraft({ text: event.target.value });
-              autoGrow();
-            }}
-            onFocus={() => saveInstanceUi(uiKey, { composerFocused: true })}
-            onBlur={() => {
-              // 焦点挪到本实例内其它控件 = 用户有意离开输入区；挪到实例外
-              // （侧栏 / 顶栏 / 另一实例）保留 true，切回时恢复焦点
-              if (composerRef.current?.contains(document.activeElement)) {
-                saveInstanceUi(uiKey, { composerFocused: false });
-              }
-            }}
-            onKeyDown={(event) => {
-              // 输入法选词回车 isComposing 为 true，不能当发送键（否则选词变发送）
-              if (event.key === "Enter" && !event.shiftKey && !event.nativeEvent.isComposing) {
-                event.preventDefault();
-                handleSend();
-              }
-            }}
-          />
+          <div
+            className={styles.inputScroll}
+            onMouseEnter={() => setInputHovering(true)}
+            onMouseLeave={() => setInputHovering(false)}
+          >
+            <textarea
+              ref={textareaRef}
+              className={`${styles.input} overlay-scroll`}
+              rows={1}
+              value={draft.text}
+              placeholder={placeholder}
+              aria-label="Message"
+              onChange={(event) => {
+                patchDraft({ text: event.target.value });
+                autoGrow();
+              }}
+              onScroll={() => {
+                syncInputThumb();
+                revealInputThumb();
+              }}
+              onFocus={() => saveInstanceUi(uiKey, { composerFocused: true })}
+              onBlur={() => {
+                // 焦点挪到本实例内其它控件 = 用户有意离开输入区；挪到实例外
+                // （侧栏 / 顶栏 / 另一实例）保留 true，切回时恢复焦点
+                if (composerRef.current?.contains(document.activeElement)) {
+                  saveInstanceUi(uiKey, { composerFocused: false });
+                }
+              }}
+              onKeyDown={(event) => {
+                // 输入法选词回车 isComposing 为 true，不能当发送键（否则选词变发送）
+                if (event.key === "Enter" && !event.shiftKey && !event.nativeEvent.isComposing) {
+                  event.preventDefault();
+                  handleSend();
+                }
+              }}
+            />
+            <div
+              ref={inputThumbRef}
+              className={`${styles.inputThumb} ${inputThumbVisible || inputHovering ? "" : styles.thumbHidden}`}
+              onPointerDown={onInputThumbPointerDown}
+              onPointerMove={onInputThumbPointerMove}
+              onPointerUp={onInputThumbPointerUp}
+            />
+          </div>
           <div className={styles.inputActions}>
             <input
               ref={fileInputRef}

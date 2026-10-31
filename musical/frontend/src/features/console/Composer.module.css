@@ -116,6 +116,16 @@
   border-color: var(--accent);
 }
 
+/* 输入盒滚动容器：文本域自身是滚动容器，浮动拇指绝对定位贴其右缘
+   （design-spec §三「滚动条」规格，与 ScrollViewport 同：只有拇指没有轨道，
+   默认隐藏、滚动或悬停时淡入，宽 8 悬停/拖拽 10，圆角 4） */
+.inputScroll {
+  position: relative;
+  flex: 1;
+  min-width: 0;
+  display: flex;
+}
+
 .input {
   flex: 1;
   min-width: 0;
@@ -129,10 +139,31 @@
   color: var(--text-primary);
   /* 单行时撑到 35：盒（50 高、底内边距 6）里文字中心 = 44-35+6+半行高 ≈ 25，
      与 S2.4 定稿图单行垂直居中一致；高度上限由 autoGrow 按 5 行计算（JS），
-     超出滚动 */
+     超出滚动（原生滚动条由 .overlay-scroll 隐藏，走浮动拇指） */
   min-height: 35px;
   overflow-y: auto;
   padding: 6px 0;
+}
+
+.inputThumb {
+  position: absolute;
+  right: 2px;
+  width: 8px;
+  border-radius: 4px;
+  background: color-mix(in srgb, var(--border-strong) 60%, transparent);
+  z-index: 5;
+  transition: opacity 0.2s ease, width 0.15s ease, background-color 0.15s ease;
+}
+
+.inputThumb:hover,
+.inputThumb.dragging {
+  width: 10px;
+  background: var(--border-strong);
+}
+
+.thumbHidden {
+  opacity: 0;
+  pointer-events: none;
 }
 
 .input::placeholder {

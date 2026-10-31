@@ -3,11 +3,14 @@
 // - 附件 50 MiB 前置拦截判定（超限文件不发起上传请求，输入区行内提示）。
 // 纯函数便于 vitest 覆盖；网络侧在 Composer 组件里接线。
 
-import type { PromptBlock, TurnParams } from "../../lib/api/types";
+import type { MetadataAgentEntry, PromptBlock, TurnParams } from "../../lib/api/types";
 import type { Draft } from "../../stores/draft";
 
 /** 单文件大小上限（api.md §15 服务端 50 MiB；前端前置拦截，设计稿 S2 输入区）。 */
 export const MAX_UPLOAD_BYTES = 50 * 1024 * 1024;
+
+/** AGENT 下拉「auto」合成选项的 value（与 Composer 的 OPTION_NONE 同值）。 */
+export const AGENT_OPTION_NONE = "__none__";
 
 /** 附件超过上限时的行内提示文案。 */
 export function uploadLimitMessage(fileName: string): string {
@@ -57,6 +60,23 @@ export function buildTurnParams(draft: Draft): TurnParams | null {
     params.conductor_template = draft.template;
   }
   return params;
+}
+
+/**
+ * AGENT 下拉选项（走查批 G5 去重）：只取 primary 条目；当服务商自带的
+ * primary agents 已含 id 或名称等于 auto（忽略大小写）的条目时，不再合成
+ * 额外的 auto 选项，保留服务商自带条目（语义相同，避免下拉里并列出现
+ * auto 与 Auto 两项——实测 kimi 的 metadata 自带 id=auto / name=Auto）。
+ */
+export function buildAgentOptions(
+  entries: MetadataAgentEntry[],
+): { value: string; label: string }[] {
+  const primary = entries.filter((a) => a.kind === "primary");
+  const hasAuto = primary.some(
+    (a) => a.id.toLowerCase() === "auto" || a.name.toLowerCase() === "auto",
+  );
+  const head = hasAuto ? [] : [{ value: AGENT_OPTION_NONE, label: "auto" }];
+  return head.concat(primary.map((a) => ({ value: a.id, label: a.name })));
 }
 
 /** 发送按钮四态（design-spec §二：同一个槽位定宽 88×29 单槽变形）。 */
