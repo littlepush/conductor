@@ -1104,7 +1104,7 @@ class Store:
         synthetic: bool = False,
         ended_at: str | None = None,
         job_id: str | None = None,
-    ) -> None:
+    ) -> int:
         """Insert a message row (user prompt: origin=podium; aggregation close: origin=agent).
 
         Returns the message row id (the primary key of the pushed frame /
@@ -1131,6 +1131,12 @@ class Store:
         )
         await self._commit()
         return int(cursor.lastrowid or 0)
+
+    async def get_message(self, row_id: int) -> dict[str, Any] | None:
+        """Take the message row by primary key id (None when absent; used for the pushed frame payload)."""
+        async with self._conn.execute("SELECT * FROM messages WHERE id = ?", (row_id,)) as cursor:
+            row = await cursor.fetchone()
+        return _row_to_dict(row, cursor) if row is not None else None
 
     async def list_messages_by_turn(
         self, turn_id: str, limit: int, offset: int

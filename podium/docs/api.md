@@ -441,7 +441,7 @@ curl -X DELETE http://127.0.0.1:4099/api/sessions/$SID    # 204
 | C→S | `unsubscribe` | `sub_id` | 退订，无需应答 |
 | S→C | `turn` | `turn_id`, `turn`（全量快照） | turn 创建 / 运行 / 终态每次变更推全量；编排终态帧的 `turn.response` 为终态回复（失败 / 中断为 null，C3）；快照含 `steps_total`（口径见 §4.2b） |
 | S→C | `event` | `turn_id`, `event`（baton envelope 原样） | 实时事件转发 |
-| S→C | `message` | `turn_id`, `message`（同历史接口条目） | 聚合闭合即推 |
+| S→C | `message` | `turn_id`, `message`（同历史接口条目） | 用户输入（role=user / origin=podium）在该 turn 的 pending 帧之后立即推送；agent 消息聚合闭合即推 |
 | S→C | `job` | `turn_id`, `job`（全量快照，C3） | job 创建（pending）/ 运行 / 终态每次变更推全量；step 与 formatter 两类 job 均推 |
 | S→C | `queue` | `session_id`, `action`, `queued_count`, 按 action 另附字段（§4.2h） | 排队队列变更（**会话作用域**：turn 作用域订阅者收不到）。四种 action：`enqueue`（附 `item`，同 §4.2h item 形态）/ `prefer`（附 `queue_id`）/ `dequeue`（附 `queue_id` + `turn_id`——出队产生的新 turn，**queue_id → turn_id 映射的唯一出现点**，客户端据此把队列卡片转换为会话内任务）/ `withdraw`（附 `queue_id`） |
 | C→S | `ping` | — | S→C 回 `pong` |
@@ -455,6 +455,7 @@ C: {"frame":"subscribe","session_id":"cs_x"}
 S: {"frame":"sub_ack","sub_id":"sub_01j…","scope":{"session_id":"cs_x"}}
 C: POST /api/sessions …（HTTP）
 S: {"frame":"turn","turn_id":"tn_x","turn":{…,"status":"pending"}}
+S: {"frame":"message","turn_id":"tn_x","message":{… 用户输入，origin=podium …}}
 S: {"frame":"turn","turn_id":"tn_x","turn":{…,"status":"running"}}
 S: {"frame":"event","turn_id":"tn_x","event":{… baton envelope 原样 …}}
 S: {"frame":"message","turn_id":"tn_x","message":{… 同历史条目 …}}

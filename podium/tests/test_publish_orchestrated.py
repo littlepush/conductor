@@ -221,6 +221,44 @@ async def test_publish_orchestrated_turn_end_to_end(podium_config, tmp_path) -> 
 
 
 @pytest.mark.asyncio
+async def test_publish_orchestrated_broadcasts_user_message_frame(podium_config, tmp_path) -> None:
+    """An orchestrated publish also pushes the user input as a message frame right after the
+    pending turn frame (the simple path has the same guarantee; see test_turn_manager)."""
+    from podium.bus import Subscriber
+
+    async with running_podium(podium_config) as pod:
+        await create_template(pod, TEMPLATE)
+        install_runner(pod, {"a": "方案正文 OUT", "b": "完成"})
+        session_id = await make_session(pod.store)
+        sub: Subscriber = Subscriber(maxsize=500, on_overflow=lambda: None)
+        pod.bus.subscribe(subscriber=sub, session_id=session_id, sub_id=f"test-{session_id}")
+
+        status, body = await http_json(
+            "POST",
+            f"{pod.base_url}/api/sessions/{session_id}/turns",
+            json={
+                "conductor_template": "demo-pipeline",
+                "workdir": str(tmp_path),
+                "text": "用户输入",
+            },
+        )
+        assert status == 202
+        await wait_turn(pod.store, body["turn_id"])
+
+        frames = []
+        while not sub.queue.empty():
+            frames.append(sub.queue.get_nowait())
+        assert frames[0]["frame"] == "turn"
+        assert frames[0]["turn"]["status"] == "pending"
+        assert frames[1]["frame"] == "message"
+        message = frames[1]["message"]
+        assert message["turn_id"] == body["turn_id"]
+        assert message["role"] == "user"
+        assert message["origin"] == "podium"
+        assert message["text"] == "用户输入"
+
+
+@pytest.mark.asyncio
 async def test_publish_template_not_found(podium_config, tmp_path) -> None:
     """conductor_template missing -> 404."""
     async with running_podium(podium_config) as pod:

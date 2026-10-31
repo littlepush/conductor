@@ -204,6 +204,53 @@ async def test_exit_0_without_turn_finished_incomplete(podium_config) -> None:
         assert row["status"] == "incomplete"
 
 
+# ---- User-input message frame ----
+
+
+@pytest.mark.asyncio
+async def test_publish_broadcasts_user_message_frame_after_turn_frame(podium_config) -> None:
+    """The user input is pushed as a message frame right after the pending turn frame (§8.4):
+    payload matches the history endpoint entry exactly, so a live subscriber renders the
+    user input without waiting for a reconnect or a page refresh."""
+    from podium.bus import Subscriber
+    from podium.serializers import message_to_api
+
+    async with running_podium(fake_config(podium_config, None)) as pod:
+        session_id = await make_session(pod.store)
+        sub: Subscriber = Subscriber(maxsize=500, on_overflow=lambda: None)
+        pod.bus.subscribe(subscriber=sub, session_id=session_id, sub_id=f"test-{session_id}")
+
+        ctx = await pod.turn_manager.publish_turn(
+            session_id=session_id,
+            provider="fake",
+            workdir="/tmp/x",
+            prompt_blocks=[{"type": "text", "text": "hi"}],
+        )
+        assert ctx.task is not None
+        await asyncio.wait_for(ctx.task, timeout=15)
+
+        frames = []
+        while not sub.queue.empty():
+            frames.append(sub.queue.get_nowait())
+        # Frame order: the turn frame (pending) goes first, the user-input message frame follows.
+        # Reversing the order would drop the message at the client (the turn entry does not exist yet).
+        assert frames[0]["frame"] == "turn"
+        assert frames[0]["turn_id"] == ctx.turn_id
+        assert frames[0]["turn"]["status"] == "pending"
+        assert frames[1]["frame"] == "message"
+        message = frames[1]["message"]
+        assert message["turn_id"] == ctx.turn_id
+        assert message["session_id"] == session_id
+        assert message["role"] == "user"
+        assert message["origin"] == "podium"
+        assert message["message_id"] == f"p_{ctx.turn_id}"
+        assert message["text"] == "hi"
+        # Same payload shape as the history endpoint entry: built by the same
+        # serializer over the row read back from the database
+        rows, _total = await pod.store.list_messages_by_turn(ctx.turn_id, limit=10, offset=0)
+        assert [message_to_api(rows[0])] == [message]
+
+
 # ---- Startup recovery (D14) ----
 
 

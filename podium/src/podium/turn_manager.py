@@ -56,7 +56,7 @@ from podium.conductor.jobs import (
 from podium.conductor.renderer import render_sugared_single_prompt
 from podium.conductor.resume import decide_resume
 from podium.ids import new_command_id, new_job_id, new_turn_id, now_ts
-from podium.serializers import turn_to_api
+from podium.serializers import message_to_api, turn_to_api
 from podium.store import NONTERMINAL_STATUSES, Store
 from podium.textutil import append_attachment_hint, attachment_hint_blocks, text_content
 from podium.uploads import StagingFileMissing, UploadStore
@@ -618,7 +618,7 @@ class TurnManager:
         # The first refresh point of the "most recent task activity" semantics: the turn publish (pending established)
         await self._store.touch_session_activity(session_id, now)
         # The user prompt lands in the database (not attributed to any job: an orchestration turn has no implicit _main job)
-        await self._store.insert_message(
+        message_row_id = await self._store.insert_message(
             turn_id=turn_id,
             session_id=session_id,
             message_id=f"p_{turn_id}",
@@ -654,6 +654,9 @@ class TurnManager:
         self._tokens[placeholder.token] = placeholder
         self._orchestrations[turn_id] = placeholder
         await self._publish_turn_frame(placeholder)
+        # The user-input message frame: pushed right after the turn frame, so a live
+        # subscriber renders the user input without waiting for a reconnect or refresh
+        await self._publish_user_message_frame(session_id, turn_id, message_row_id)
         placeholder.task = asyncio.get_running_loop().create_task(
             self._engine.run_turn(
                 turn_id=turn_id,
@@ -926,7 +929,7 @@ class TurnManager:
         # The user prompt lands in the database (§7.3: completed synchronously within the publish request, guaranteeing history visibility;
         # origin=podium, the message_id is synthesized by podium, closed at publish time;
         # attributed to the implicit _main job)
-        await self._store.insert_message(
+        message_row_id = await self._store.insert_message(
             turn_id=turn_id,
             session_id=session_id,
             message_id=f"p_{turn_id}",
@@ -956,11 +959,33 @@ class TurnManager:
         self._tokens[ctx.token] = ctx
         # The turn frame: pushed as soon as pending (created) (subscribers receive the creation snapshot before the spawn)
         await self._publish_turn_frame(ctx)
+        # The user-input message frame: pushed right after the turn frame, so a live
+        # subscriber renders the user input without waiting for a reconnect or refresh
+        await self._publish_user_message_frame(session_id, turn_id, message_row_id)
         return ctx
 
     def session_lock(self, session_id: str) -> asyncio.Lock:
         """The session's publish lock (D13: shared by DELETE and publish, the caller uses explicit async with)."""
         return self._locks.setdefault(session_id, asyncio.Lock())
+
+    async def _publish_user_message_frame(self, session_id: str, turn_id: str, row_id: int) -> None:
+        """The user-input message frame broadcast.
+
+        Pushed right after that turn's pending turn frame: the client builds
+        the turn entry from the turn frame first, so the message frame can
+        attach to an existing turn (a message frame for an unknown turn would
+        be dropped by the client). Same payload shape as the history endpoint
+        entry; without it a live subscriber would only see the user input
+        after the next reconnect or page refresh.
+        """
+        row = await self._store.get_message(row_id)
+        if row is None:
+            return
+        self._bus.publish(
+            session_id=session_id,
+            turn_id=turn_id,
+            frame={"frame": "message", "turn_id": turn_id, "message": message_to_api(row)},
+        )
 
     # ---- execution (delegated to JobRunner) and terminal state ----
 

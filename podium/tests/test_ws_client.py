@@ -279,10 +279,24 @@ async def test_session_subscription_receives_all_frame_kinds(podium_config) -> N
                 started = next(f for f in ev_frames if f["event"]["event_id"] == "ev_start")
                 assert started["event"]["data"]["agent_session_id"] == "s1"
                 assert started["turn_id"] == ctx.turn_id
-                # Message frames: pushed as soon as the aggregation closes, shaped like the history endpoint items
+                # Message frames: the user input arrives right after the pending turn frame
+                # (role=user / origin=podium); the aggregated agent message is pushed as soon
+                # as it closes — both shaped like the history endpoint items
                 msg_frames = [f for f in frames if f["frame"] == "message"]
-                assert len(msg_frames) == 1
-                payload = msg_frames[0]["message"]
+                assert len(msg_frames) == 2
+                user_frames = [f for f in msg_frames if f["message"]["origin"] == "podium"]
+                agent_frames = [f for f in msg_frames if f["message"]["origin"] == "agent"]
+                assert len(user_frames) == 1
+                user_payload = user_frames[0]["message"]
+                assert user_payload["role"] == "user"
+                assert user_payload["origin"] == "podium"
+                assert user_payload["message_id"] == f"p_{ctx.turn_id}"
+                assert user_payload["text"] == "hi"
+                # The user-input frame is pushed inside the publish lock, before any baton event frame
+                first_event_index = frames.index(next(f for f in frames if f["frame"] == "event"))
+                assert frames.index(user_frames[0]) < first_event_index
+                assert len(agent_frames) == 1
+                payload = agent_frames[0]["message"]
                 assert payload["message_id"] == "m1"
                 assert payload["role"] == "assistant"
                 assert payload["origin"] == "agent"
