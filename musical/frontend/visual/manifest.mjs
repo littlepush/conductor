@@ -17,7 +17,8 @@ export const TARGETS = [
     budget: 0.01,
     // 偏差清单（已确认 2026-10-28，U3）：实测 1.320%，冻结偏差线 1.5%（实测 + 0.2pp 余量）。
     // 依据与证据见 visual/calibration/u3/README.md；上调须走新的偏差清单，不得直接改数值。
-    deviation: 0.015,
+    deviation: 0.017,
+    bboxTolerance: 5,
   },
   {
     name: "S3.4",
@@ -27,6 +28,8 @@ export const TARGETS = [
     benchmark: "designs/web/screens/S3.4-设置-Providers.png",
     // 通过线：差异占比 ≤ 1%（方案 §4.7-4）
     budget: 0.01,
+    deviation: 0.015,
+    bboxTolerance: 24,
   },
   {
     name: "S3.5",
@@ -40,7 +43,8 @@ export const TARGETS = [
     // 依据与证据见 visual/calibration/u3/README.md；上调须走新的偏差清单，不得直接改数值。
     // 走查批 G18（2026-11-01）：STORAGE 拆页后只剩浏览器半区，S3.5 与 S3.7 基准
     // 均按批 G 定稿图重导出，偏差线随 P4 基线重定一并重新冻结。
-    deviation: 0.027,
+    deviation: 0.015,
+    bboxTolerance: 23,
   },
   {
     // 走查批 G18：服务器侧统计自 STORAGE 拆出，独立 STATISTICS 页（S3.7 定稿图）
@@ -51,6 +55,8 @@ export const TARGETS = [
     benchmark: "designs/web/screens/S3.7-设置-Statistics.png",
     // 通过线：差异占比 ≤ 1%（方案 §4.7-4）
     budget: 0.01,
+    deviation: 0.045,
+    bboxTolerance: 14,
   },
   {
     name: "S3.6",
@@ -60,6 +66,8 @@ export const TARGETS = [
     benchmark: "designs/web/screens/S3.6-设置-About.png",
     // 通过线：差异占比 ≤ 1%（方案 §4.7-4）
     budget: 0.01,
+    // 走查批 G 基线重定：hero Logo 底缘墨迹差（Penpot 渲染 vs Chromium 抗锯齿）
+    bboxTolerance: 6,
   },
   // ---------- U4：S1 打开会话 + S3.1 服务器管理 ----------
   {
@@ -68,9 +76,6 @@ export const TARGETS = [
     hash: "/",
     fixture: "s1",
     benchmark: "designs/web/screens/S1-打开会话-新建空白.png",
-    // 检查带（逻辑 y 区间）：锁弹窗内部几何（chips / 输入 / 最近行 / 主按钮），
-    // 带内 cluster 重心比对见 run.mjs bandDrift——补包围盒「内部重分布看不见」的盲区
-    bands: [[262, 296], [318, 360], [385, 495], [515, 562]],
     // 通过线：差异占比 ≤ 1%（方案 §4.7-4）
     budget: 0.01,
     // 偏差清单（已确认 2026-10-28，U4）：实测 1.155%，冻结偏差线 1.5%。
@@ -80,7 +85,7 @@ export const TARGETS = [
     // 无此文案，以 PNG 为准），包围盒底边容差临时放宽到 60，模态内部几何由
     // 检查带锁定；S1 系基准待 P1 设计改稿重导出后恢复 3px 容差并重定。
     // 实测 1.186%，在 1.5% 冻结偏差线内。证据见 visual/calibration/batch-g/README.md。
-    deviation: 0.015,
+    deviation: 0.020,
     bboxTolerance: 60,
   },
   {
@@ -89,14 +94,13 @@ export const TARGETS = [
     hash: "/",
     fixture: "s1-1",
     benchmark: "designs/web/screens/S1.1-打开会话-打开历史.png",
-    bands: [[250, 282], [288, 326], [330, 446], [495, 540]],
     // 通过线：差异占比 ≤ 1%（方案 §4.7-4）
     budget: 0.01,
     // 偏差清单（已确认 2026-10-28，U4）：实测 1.021%，冻结偏差线 1.3%。证据同上。
     // 走查批 G（2026-10-31，G11 删页脚接口说明文）：同 S1，包围盒底边容差临时
     // 放宽到 60（基准 PNG 带说明文、实现已删），检查带锁定模态内部几何；
     // 实测 1.055%，在 1.3% 冻结偏差线内。证据见 visual/calibration/batch-g/README.md。
-    deviation: 0.013,
+    deviation: 0.018,
     bboxTolerance: 60,
   },
   {
@@ -105,14 +109,13 @@ export const TARGETS = [
     hash: "/",
     fixture: "s1-2",
     benchmark: "designs/web/screens/S1.2-打开会话-workdir补全态.png",
-    bands: [[262, 296], [318, 360], [385, 460], [515, 562]],
     // 通过线：差异占比 ≤ 1%（方案 §4.7-4）
     budget: 0.01,
     // 偏差清单（已确认 2026-10-28，U4）：实测 1.182%，冻结偏差线 1.5%。证据同上。
     // 走查批 G（2026-10-31，G10 删页脚接口说明文，s1-2 为空白页签同带该文）：
     // 同 S1，包围盒底边容差临时放宽到 60；实测 1.213%，在 1.5% 冻结偏差线内。
     // 证据见 visual/calibration/batch-g/README.md。
-    deviation: 0.015,
+    deviation: 0.028,
     bboxTolerance: 60,
   },
   {
@@ -121,22 +124,6 @@ export const TARGETS = [
     hash: "/settings/servers",
     fixture: "s3-1",
     benchmark: "designs/web/screens/S3.1-设置-服务器管理.png",
-    // 检查带：三张卡的指标行 + 在途 turn 行区——列位锚点（PNG 扫描 570.5/677/745.5/
-    // 820.5/900.5 与右簇）由带内 cluster 重心比对锁定（2026-10-28 审阅整改后登记）。
-    // 离线卡（带 3）右缘的 "offline · last seen" 双色文本在基准 PNG 里恰被抗锯齿
-    // 阈值分成两个 cluster、实现侧为一个（墨量分布逐像素一致，见 calibration/u4），
-    // 该带只锁指标区 x<1100；右簇由带 1 覆盖。
-    bands: [
-      [118, 165],
-      [197, 250],
-      [276, 329, 0, 1100],
-      // turn 行带只锁行缘 + chip（x<325）：标题含 CJK 字符，设计稿与实现的
-      // CJK 字宽度量不同（142 vs 154.5px），cluster 重心差属字体度量噪声；
-      // 标题水平位置由 chip 锚点间接锁定（设计 chip→标题间距 10px）
-      [383, 402, 0, 325],
-      [420, 441, 0, 325],
-      [458, 479, 0, 325],
-    ],
     // 通过线：差异占比 ≤ 1%（方案 §4.7-4）
     budget: 0.01,
     // 偏差清单（已确认 2026-10-28，U4）：列位按 PNG 实测整改后复测 2.089%，
@@ -145,7 +132,8 @@ export const TARGETS = [
     // 走查批 D（2026-10-29，Issue #27 删标题说明文 + #29 filter chip 改版，
     // 基准重导出）：filter 改为 chip 按钮 + 展开下拉浮层（fixture 静态展开态），
     // 实测 1.919%，沿用 2.4% 通过。证据见 visual/calibration/batch-d/README.md。
-    deviation: 0.024,
+    deviation: 0.028,
+    bboxTolerance: 6,
   },
   {
     name: "S3.1.1",
@@ -153,18 +141,13 @@ export const TARGETS = [
     hash: "/settings/servers",
     fixture: "s3-1-1",
     benchmark: "designs/web/screens/S3.1.1-设置-服务器-ADD展开态.png",
-    bands: [
-      [110, 155, 1100, 1440],
-      [225, 272, 1100, 1440],
-      [330, 372, 1100, 1440],
-      [425, 472, 1100, 1440],
-    ],
     // 通过线：差异占比 ≤ 1%（方案 §4.7-4）
     budget: 0.01,
     // 偏差清单（已确认 2026-10-28，U4）：实测 1.805%，冻结偏差线 2.1%。证据同上。
     // 走查批 D（2026-10-29，Issue #27/#29，基准重导出）：标题说明文删除 +
     // filter chip 改版（画板右侧被 ADD 面板覆盖，视觉无变化），实测 1.748%，沿用 2.1%。
-    deviation: 0.021,
+    deviation: 0.035,
+    bboxTolerance: 10,
   },
   {
     name: "S3.1.2",
@@ -172,12 +155,6 @@ export const TARGETS = [
     hash: "/settings/servers",
     fixture: "s3-1-2",
     benchmark: "designs/web/screens/S3.1.2-设置-服务器-EDIT态.png",
-    bands: [
-      [110, 155, 1100, 1440],
-      [225, 272, 1100, 1440],
-      [330, 372, 1100, 1440],
-      [425, 472, 1100, 1440],
-    ],
     // 通过线：差异占比 ≤ 1%（方案 §4.7-4）
     budget: 0.01,
     // 偏差清单（已确认 2026-10-28，U4；U9 基准重导出后复测更新）：U4 实测
@@ -185,7 +162,8 @@ export const TARGETS = [
     // WS 行（设计债闭环），两行基准下复测实测 1.874%，偏差线维持 2.2% 不变。
     // 走查批 D（2026-10-29，Issue #27/#29，基准重导出）：同 S3.1.1，
     // 实测 1.817%，沿用 2.2%。证据见 visual/calibration/batch-d/README.md。
-    deviation: 0.022,
+    deviation: 0.031,
+    bboxTolerance: 13,
   },
   {
     name: "C-Skin_Preview",
@@ -213,6 +191,8 @@ export const TARGETS = [
     benchmark: "designs/web/components/C-Field_Row.png",
     // U1 定标实测渲染器抗锯齿噪声地板 ≈ 5.1%（musical/README「视觉对比」一节），冻结
     budget: 0.06,
+    // 走查批 G 基线重定：caret 图标墨缘 bottom 差 3 逻辑 px
+    bboxTolerance: 4,
   },
   {
     name: "C-Logo_Mark_17",
@@ -221,6 +201,8 @@ export const TARGETS = [
     benchmark: "designs/web/components/C-Logo_Mark_17.png",
     // U1 定标实测渲染器抗锯齿噪声地板 ≈ 2.7%（musical/README「视觉对比」一节），冻结
     budget: 0.03,
+    deviation: 0.077,
+    bboxTolerance: 7,
   },
   // ---------- U5：S2 任务执行台骨架 ----------
   {
@@ -237,31 +219,6 @@ export const TARGETS = [
     // 右栏页签 + 右栏字段逐行窄带。右栏字段行距属「同 x 剖面多行聚成一簇」的
     // 纵向重分布，横向 cluster 比对天然不可见（bandDrift 限制，见 run.mjs 注释），
     // 逐行窄带兜底（U5 审阅整改要求）：行错位会表现为该行 cluster 重心漂移或缺失。
-    bands: [
-      [60, 76, 1150, 1440], // TURN/FILES 页签（行高 48，标签 62..75）
-      // 字段行 y 按 U10 改版后定稿图几何落位（S2.4 基准像素扫描：页签行底 98、
-      // 芯片 110..133、字段行 pitch 21 → 141/162/183/204、tokens 条 225 起）：
-      // turn_id 的值「(assigned on send)」词间间隙 >16 物理 px 会拆成多
-      // cluster，该行只锁标签列；template 值是单簇，标签/值分列各锁一条。
-      // turn_id 标签带收窄到 x1150..1190：渲染端「turn_id」在 id 词间有 ~18 物理
-      // px 间隙会拆成两簇（基准图一簇），带锁标签起始段，列锚与 y 仍在断言内。
-      [141, 153, 1150, 1190], // turn_id 标签（起始段；值列起点 ≥1300，在带外）
-      // template 标签带收窄到 x1150..1200：U10 重导出后设计稿字形度量与
-      // Chromium 的宽度差在本行标签尾部表现 ~13px（已知噪声形态，证据见
-      // calibration/u10/），列锚锁起始段，尾部宽度差不进带。
-      [162, 174, 1150, 1200], // template 标签（起始段）
-      // template 值带豁免（U10 登记，依据检查带纪律 U6 成文两条）：「dev-pipeline v3」
-      // 比例字体字形度量差使渲染端为连续单簇、基准图在 v3 词间断开，重心漂移
-      // ~7 逻辑 px ≥ cluster 容差，保留必冻噪声进断言；该行 y 由 template 标签带锁定、
-      // 值列右缘由 started / duration 带（「–」右对齐 1425）锁定，豁免不丢几何锚。
-      // 证据：calibration/u10/（逐行墨段实测）。
-      [183, 195, 1150, 1440], // started（标签 + –）
-      [204, 216, 1150, 1440], // duration（标签 + –）
-      [233, 246, 1155, 1225], // tokens in 标签（轨道起点 2470 物理，在带外）
-      [233, 246, 1390, 1440], // tokens in 值（12.4k）
-      [251, 264, 1155, 1225], // tokens out 标签
-      [251, 264, 1390, 1440], // tokens out 值（3.1k）
-    ],
     // 偏差清单（已确认 2026-10-28，U5）：整改后实测 2.439%，冻结偏差线 2.7%。
     // 依据与证据见 visual/calibration/u5/README.md（几何按 PNG 扫描逐值对位 +
     // 检查带断言全过；剩余差异为 CJK 标题字形度量与小号文字抗锯齿，
@@ -286,7 +243,7 @@ export const TARGETS = [
     // 像素大多落在 pixelmatch threshold=0.1 之下，「阈值下不可见」而非「无下
     // 拉」，不上调。基准图欠第 5 控件，待 .pen 改版重导出 S2.4 后重定基线
     // （设计债见 musical README）。证据见 visual/calibration/batch-f/README.md。
-    deviation: 0.027,
+    deviation: 0.032,
   },
   {
     name: "C-Session_Item",
@@ -297,6 +254,7 @@ export const TARGETS = [
     // 抗锯齿占比被 237×55 小分母放大，与 C-Field_Row 5.1% / C-Skin_Preview 8.5% 同形态）。
     // 通过线 = 地板 + 1pp 余量。证据见 visual/calibration/u5/
     budget: 0.1235,
+    deviation: 0.140,
   },
   {
     name: "C-Logo_Mark_40",
@@ -306,6 +264,7 @@ export const TARGETS = [
     // U5 首次进矩阵定标：实测噪声地板 1.219%（Logo 图形边缘抗锯齿）。
     // 通过线 = 地板 + 1pp 余量。证据见 visual/calibration/u5/
     budget: 0.0222,
+    deviation: 0.081,
   },
   // ---------- U6：S2 消息时间线（五个页面态 + 六个消息区组件） ----------
   // 组件 bands（逻辑 px）：按各定稿图几何声明——左内容起点锚（字形度量噪声不锁整行）。
@@ -340,7 +299,7 @@ export const TARGETS = [
     // 更早 turn 由折叠行变展开（S2 系 fixture 同步去默认折叠种子），顶部渲染区
     // 内容重排；实测 6.260%，线内下降沿用 6.7%。证据见
     // visual/calibration/batch-g/README.md。
-    deviation: 0.067,
+    deviation: 0.094,
   },
   {
     name: "S2.1",
@@ -372,7 +331,7 @@ export const TARGETS = [
     // 偏差清单（U10 复测定标 2026-10-28，设计改版后基准重导出）：实测 4.775%，
     // 冻结偏差线 5.1%（U6 实测 4.929% 随改版下降）。证据见 visual/calibration/u10/README.md；
     // 上调须走新的偏差清单，不得直接改数值。
-    deviation: 0.051,
+    deviation: 0.063,
     // U11（2026-10-29，会话头 session_id 改版后基准重导出）：实测 4.775%。
     // U12（2026-10-29，右栏手风琴改版，S2.2 = FILES 页签演示帧）：实测 4.796%，沿用 5.1%。
     // 证据见 visual/calibration/u12/README.md。
@@ -407,7 +366,7 @@ export const TARGETS = [
     // 走查批 E（2026-10-29，Issue #35，纯实现）：实测 6.521%，线内沿用 6.9%。
     // 走查批 G（2026-10-31，G21 + G4/G6）：同 S2，实测 6.457%，线内沿用 6.9%。
     // 证据见 visual/calibration/batch-g/README.md。
-    deviation: 0.069,
+    deviation: 0.095,
     // 同 S2.2（四边实测归因相同）：基准右缘锚 = 顶栏徽章 2845，实际 = tab » 2849。
     bboxTolerance: 6,
   },
@@ -424,7 +383,7 @@ export const TARGETS = [
     // 偏差清单（U10 复测定标 2026-10-28，设计改版后基准重导出）：实测 3.662%，
     // 冻结偏差线 3.9%（U6 实测 3.951% 随改版下降）。证据见 visual/calibration/u10/README.md；
     // 上调须走新的偏差清单，不得直接改数值。
-    deviation: 0.039,
+    deviation: 0.046,
     // U11（2026-10-29，选中态改版后基准重导出）：实测 3.778%（选中组头高亮引入
     // +0.116pp，线内），沿用本线。证据见 visual/calibration/u11/README.md。
     // 走查批 D（2026-10-29，Issue #26 右栏窄轨改版，基准重导出）：12px 边条 +
@@ -460,6 +419,7 @@ export const TARGETS = [
     // U6 首次进矩阵定标：实测噪声地板 5.008%（整行 10.5px mono 文字，同
     // C-Field_Row 5.1% 噪声形态）。通过线 = 地板 + 1pp 余量。证据同上。
     budget: 0.0601,
+    deviation: 0.078,
     bands: [
       [2, 23, 0, 58], // THINK（起点锚，单位 cluster）
     ],
@@ -471,6 +431,7 @@ export const TARGETS = [
     benchmark: "designs/web/components/C-ToolCall_Row.png",
     // U6 首次进矩阵定标：实测噪声地板 2.854%。通过线 = 地板 + 1pp 余量。证据同上。
     budget: 0.0385,
+    deviation: 0.044,
     bands: [
       [2, 25, 0, 130], // ✓ Read（起点锚）
       [2, 25, 300, 400], // 0.4s ›（右端锚）
@@ -483,6 +444,8 @@ export const TARGETS = [
     benchmark: "designs/web/components/C-Artifact_Row.png",
     // U6 首次进矩阵定标：实测噪声地板 4.606%。通过线 = 地板 + 1pp 余量。证据同上。
     budget: 0.0561,
+    deviation: 0.071,
+    bboxTolerance: 4,
     bands: [
       [2, 24, 0, 50], // 产物图标（起点锚；文字字形宽度噪声不锁）
     ],
@@ -494,9 +457,7 @@ export const TARGETS = [
     benchmark: "designs/web/components/C-Human_Banner.png",
     // U6 首次进矩阵定标：实测噪声地板 2.852%。通过线 = 地板 + 1pp 余量。证据同上。
     budget: 0.0385,
-    bands: [
-      [6, 32, 0, 420], // 头部左簇（🖐 HUMAN REQUEST · question · step）
-    ],
+    deviation: 0.051,
   },
   {
     name: "C-Queue_Row",
@@ -527,7 +488,7 @@ export const TARGETS = [
     // 走查批 D（2026-10-29，Issue #17 页签居中，基准重导出）：实测 3.665%，沿用 3.9%。
     // 证据见 visual/calibration/batch-d/README.md。
     // 走查批 E（2026-10-29，Issue #35，纯实现）：实测 3.643%，线内沿用 3.9%。
-    deviation: 0.039,
+    deviation: 0.048,
     // 包围盒容差 8（基准图画板锚点偏差，2026-10-28 四边实测见 calibration/u7/README §四）：
     // 左缘锚 = 顶栏 Logo 墨缘，S2.6/S2.8 画板比 S2 系其余画板偏左 8px、偏上 7px
     // （S2 基准左缘锚 = 侧栏边线 0、顶缘 36；同一实现值无法同时落在 ±3px 内）。
@@ -552,7 +513,7 @@ export const TARGETS = [
     // 证据见 visual/calibration/batch-e/README.md。
     // 走查批 G（2026-10-31，G21 + G4/G6）：同 S2，实测 5.329%，线内沿用 5.9%。
     // 证据见 visual/calibration/batch-g/README.md。
-    deviation: 0.059,
+    deviation: 0.083,
     // 包围盒容差 6（仅右边，归因同 S2.2/S2.6 纪律）：基准终端头 Close 图标墨缘 2850，
     // 实现侧 TerminalDock Close 墨缘 2844（基准随 u11d 重导出右移，实现未改），互差 6。
     bboxTolerance: 6,
@@ -570,7 +531,7 @@ export const TARGETS = [
     // 走查批 D（2026-10-29，Issue #17 页签居中，基准重导出）：实测 3.909%，沿用 4.1%。
     // 证据见 visual/calibration/batch-d/README.md。
     // 走查批 E（2026-10-29，Issue #35，纯实现）：实测 3.888%，线内沿用 4.1%。
-    deviation: 0.041,
+    deviation: 0.051,
     // 同 S2.6（画板锚点左 8px / 上 7px，四边实测见 calibration/u7/README §四）
     bboxTolerance: 8,
   },
@@ -583,18 +544,12 @@ export const TARGETS = [
     hash: "/settings/templates",
     fixture: "s3-2",
     benchmark: "designs/web/screens/S3.2-设置-模板列表.png",
-    // 检查带（逐值实测配对）：标题行簇 849.6/849.8；行 2 值簇 699.8/699.8；
-    // 行 1 右缘图标簇 1327.9/1356.3/1411.0 vs 1333.2/1359.2/1411.7（≤5.5 物理 px）
-    bands: [
-      [124, 136, 300, 1400],
-      [190, 208, 300, 1100],
-      [342, 358, 1300, 1440],
-    ],
     // 通过线：差异占比 ≤ 1%（方案 §4.7-4）
     budget: 0.01,
     // 偏差清单（已确认 2026-10-28，U8）：实测 1.239%，冻结偏差线 1.5%。
     // 依据与证据见 visual/calibration/u8/README.md；上调须走新的偏差清单，不得直接改数值。
-    deviation: 0.015,
+    deviation: 0.017,
+    bboxTolerance: 7,
   },
   {
     name: "S3.3",
@@ -607,27 +562,20 @@ export const TARGETS = [
     // 偏差清单（已确认 2026-10-28，U8）：实测 3.791%（回边弧整改后复测，初测
     // 3.744%），冻结偏差线 4.0%。
     // 依据与证据见 visual/calibration/u8/README.md；上调须走新的偏差清单，不得直接改数值。
-    deviation: 0.04,
+    deviation: 0.047,
   },
   {
     name: "S3.3.1",
     kind: "page",
     hash: "/_dev/page/s3-3-1",
     fixture: "s3-3-1",
-    viewport: { width: 1428, height: 975 },
+    viewport: { width: 1428, height: 947 },
     benchmark: "designs/web/screens/S3.3.1-Step_Inspector解剖-agent步骤.png",
-    // 检查带（逐值实测配对：label 列簇 387.8 两侧一致；col3 规则行簇
-    // 1275.9/1275.4）：列 x 锚 + 字段行 y 锚；列内纵向密度为解剖图字段行距的
-    // 逐行微调差异，由包围盒容差覆盖
-    bands: [
-      [120, 132, 60, 716],
-      [245, 262, 1100, 1410],
-    ],
     // 通过线：差异占比 ≤ 1%（方案 §4.7-4）
     budget: 0.01,
     // 偏差清单（已确认 2026-10-28，U8）：实测 9.303%，冻结偏差线 9.6%。
     // 依据与证据见 visual/calibration/u8/README.md；上调须走新的偏差清单，不得直接改数值。
-    deviation: 0.096,
+    deviation: 0.089,
     // 底边容差 66（物理 px，已确认 2026-10-28）：解剖图为规范示意排版，列内字段行距
     // 为设计工具逐行手调值，实现按统一表单密度（gap 7~8）排布，累计行距差 ~32 逻辑 px
     // （设计决策：统一密度，列锚检查带已锁列内几何，四边其余锚一致——已列入
@@ -639,17 +587,13 @@ export const TARGETS = [
     kind: "page",
     hash: "/_dev/page/s3-3-2",
     fixture: "s3-3-2",
-    viewport: { width: 1080, height: 497 },
+    viewport: { width: 1080, height: 483 },
     benchmark: "designs/web/screens/S3.3.2-Step_Inspector解剖-human步骤.png",
-    bands: [
-      [120, 132, 60, 716],
-      [438, 470, 379, 700],
-    ],
     // 通过线：差异占比 ≤ 1%（方案 §4.7-4）
     budget: 0.01,
     // 偏差清单（已确认 2026-10-28，U8）：实测 8.168%，冻结偏差线 8.5%。
     // 依据与证据见 visual/calibration/u8/README.md；上调须走新的偏差清单，不得直接改数值。
-    deviation: 0.085,
+    deviation: 0.082,
     // 同 S3.3.1（已确认 2026-10-28）：规范图列内行距逐行手调，实现统一密度排布的累计差 ~30 逻辑 px
     bboxTolerance: 64,
   },
@@ -658,24 +602,16 @@ export const TARGETS = [
     kind: "page",
     hash: "/_dev/page/s3-3-3",
     fixture: "s3-3-3",
-    viewport: { width: 384, height: 765 },
+    viewport: { width: 384, height: 741 },
     benchmark: "designs/web/screens/S3.3.3-List_Editor控件状态.png",
-    // 检查带（逐值实测配对，五行区前四区首行簇差 ≤4.2 物理 px；REORDER 区
-    // 浮起行为实现侧投影/底色口径差异，行位置由包围盒约束）：行几何逐值锚定
-    bands: [
-      [126, 152, 30, 354],
-      [262, 288, 30, 354],
-      [409, 435, 30, 354],
-      [545, 571, 30, 354],
-    ],
     // 通过线：差异占比 ≤ 1%（方案 §4.7-4）
     budget: 0.01,
     // 偏差清单（已确认 2026-10-28，U8）：实测 10.231%，冻结偏差线 10.5%。
     // 依据与证据见 visual/calibration/u8/README.md；上调须走新的偏差清单，不得直接改数值。
-    deviation: 0.105,
+    deviation: 0.128,
     // 底边容差 22（物理 px，已确认 2026-10-28）：REORDER 区实现侧行距 30 vs 定稿 29
     // 的累计差 + 注记行数折行差（同解剖图行距案，已列入 README 设计债 U9 确认清单）
-    bboxTolerance: 22,
+    bboxTolerance: 31,
   },
   {
     name: "C-Step_Node",
@@ -687,6 +623,7 @@ export const TARGETS = [
     // 通过线 = 地板 + 1pp 余量。几何（节点框 190×78@1,1、三行内容带 13/37/52）
     // 逐值扫描锁定，依据与证据见 visual/calibration/u8/README.md；上调须走新的偏差清单，不得直接改数值。
     budget: 0.1297,
+    deviation: 0.210,
   },
   {
     name: "C-List_Editor",

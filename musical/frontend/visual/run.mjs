@@ -16,6 +16,12 @@
 // 报告按模式分文件（summary.designs.json / summary.self.json），
 // 输出到 <仓库>/.opencode/tmp/visual/<milestone>/，不进版本库。
 // 只在开发机本地执行，不进 CI（CI 字体渲染差异不可控）。
+//
+// 基准图清晰度约定（走查批 G，2026-11-01）：设计定稿图改由 Penpot 导出，
+// 统一为 1 倍清晰度（画板尺寸即图片尺寸）；页面截图仍为 2x。对比前把
+// 2x 截图按 2×2 盒滤波降采样到 1x（normalizeToBenchmark），所有结构断言
+// 阈值（包围盒 / 检查带 cluster）相应换算为逻辑 px。旧 2x 基准仍兼容
+// （两边尺寸一致时不做归一化）。
 
 import { mkdirSync, readFileSync, writeFileSync, existsSync } from "node:fs";
 import path from "node:path";
@@ -39,23 +45,26 @@ const PIXELMATCH_THRESHOLD = 0.1;
 const MAX_DIFF_RATIO = 0.01;
 // visual:self 自回归判定线：与对设计稿的 budget 无关，零漂移回归只允许亚像素级抖动
 const SELF_MAX_DIFF_RATIO = 0.001;
-// 结构断言容差：非背景像素包围盒四边各允许 3px——
-// U1 定标实测：设计稿栅格器与 Chromium 在 15px 图标、9.5px 文字边缘的墨迹
-// 位置差可达 3px（纯抗锯齿/字形定位差异，包围盒内几何逐像素核对一致）；
-// 真正的几何错误（缺元素、整段错位、尺寸写错）都在 8px 以上，躲不掉 3px 线。
+// 结构断言容差（走查批 G 起统一为逻辑 px——2x 截图先归一化到基准尺寸再断言）：
+// 非背景像素包围盒四边各允许 2 逻辑 px——U1 定标实测设计稿栅格器与 Chromium
+// 的墨迹位置差 3 物理 px（=1.5 逻辑 px），降采样引入半像素舍入，取 2；
+// 真正的几何错误（缺元素、整段错位、尺寸写错）都在 4 逻辑 px 以上，躲得掉。
 // 占比线管颜色漂移，几何错误由包围盒 + 检查带 cluster 断言 + diff 叠层图复核兜底。
 // 注意：全图包围盒对「内部重分布但四边不变」天然瞎（U4 审阅实测 S3.1 列重分布
 // 90px 而四边全过），内部几何靠检查带断言（manifest bands，见 bandDrift）。
-const BBOX_TOLERANCE_PX = 3;
+const BBOX_TOLERANCE_PX = 2;
 const INK_THRESHOLD = 32;
-// 检查带 cluster 容差：带内墨迹 cluster 的列向重心偏差上限（物理 px）。
-// 定标（2026-10-28，U4 审阅案）：同一布局两次渲染的 cluster 重心差 ≤2px（glyph
-// 抗锯齿对 ~80px 宽 cluster 的重心扰动）；S3.1 列重分布案 cluster 漂移 138–180px。
-// 取 12px（=6 逻辑 px），两类间 6 倍安全距离。
-const BAND_CLUSTER_TOLERANCE_PX = 12;
+// 检查带 cluster 容差：带内墨迹 cluster 的列向重心偏差上限（逻辑 px）。
+// 定标（2026-10-28，U4 审阅案）：同一布局两次渲染的 cluster 重心差 ≤2 物理 px
+// （=1 逻辑 px）；S3.1 列重分布案 cluster 漂移 69–90 逻辑 px。取 6 逻辑 px，
+// 两类间 6 倍安全距离（原 12 物理 px 口径换算）。
+const BAND_CLUSTER_TOLERANCE_PX = 6;
 // cluster 合并间隙：带内逐列墨迹 profile 上小于该间隙的 run 视为同一 cluster。
-// 取值覆盖 "v0.1.0 · p1" 内部最大字间隙（11px），同时小于列间距（≥28px）。
-const BAND_CLUSTER_GAP_PX = 16;
+// 取值覆盖 "v0.1.0 · p1" 内部最大字间隙（11 物理 px ≈ 5.5 逻辑 px），
+// 同时小于列间距（≥14 逻辑 px）。
+const BAND_CLUSTER_GAP_PX = 8;
+// 带内 cluster 最小墨量（列 × 行计数，随归一化后的 1x 带高减半：原 40 物理 px）。
+const BAND_CLUSTER_MIN_INK = 20;
 // 【限制，2026-10-28 U5 审阅登记】bandDrift 比对的是带内 cluster 的列向（x 向）
 // 重心，对「同 x 剖面多行聚成一簇」的纵向行带重分布天然不可见（U5 案：右栏
 // 字段行距 30 写成 21.5，四边包围盒与横向 cluster 全过）。纵向行距错误须以
@@ -92,6 +101,42 @@ async function waitStable(page) {
   await page.waitForTimeout(100);
 }
 
+/** 2×2 盒滤波降采样一半（2x 截图 → 1x 基准空间）；宽高为奇数时向下取整丢末行/列。 */
+function downscaleHalf(png) {
+  const w = Math.floor(png.width / 2);
+  const h = Math.floor(png.height / 2);
+  const out = new PNG({ width: w, height: h });
+  for (let y = 0; y < h; y++) {
+    for (let x = 0; x < w; x++) {
+      const a = (y * 2 * png.width + x * 2) * 4;
+      const b = a + 4;
+      const c = a + png.width * 4;
+      const d = c + 4;
+      const o = (y * w + x) * 4;
+      for (let ch = 0; ch < 4; ch++) {
+        out.data[o + ch] = Math.round(
+          (png.data[a + ch] + png.data[b + ch] + png.data[c + ch] + png.data[d + ch]) / 4,
+        );
+      }
+    }
+  }
+  return out;
+}
+
+/**
+ * 归一化到基准空间：截图 2x、基准 1x（走查批 G 起的约定）时把截图降采样一半；
+ * 两边同尺寸原样返回；其余比例仍由调用方按尺寸错误报出。
+ */
+function normalizeToBenchmark(png, benchmark) {
+  if (png.width === benchmark.width && png.height === benchmark.height) {
+    return { png, scaled: false };
+  }
+  if (png.width === benchmark.width * 2 && png.height === benchmark.height * 2) {
+    return { png: downscaleHalf(png), scaled: true };
+  }
+  return { png, scaled: false };
+}
+
 function flattenOnto(png, rgb) {
   for (let i = 0; i < png.data.length; i += 4) {
     const a = png.data[i + 3] / 255;
@@ -104,12 +149,14 @@ function flattenOnto(png, rgb) {
 }
 
 function comparePngs(actualPath, expectedPath, diffPath, { flatten = false } = {}) {
-  const actual = PNG.sync.read(readFileSync(actualPath));
+  const actualRaw = PNG.sync.read(readFileSync(actualPath));
   let expected = PNG.sync.read(readFileSync(expectedPath));
   if (flatten) expected = flattenOnto(expected, FLATTEN_BG);
+  const { png: normalized } = normalizeToBenchmark(actualRaw, expected);
+  const actual = normalized;
   if (actual.width !== expected.width || actual.height !== expected.height) {
     return {
-      error: `尺寸不一致：实际 ${actual.width}×${actual.height}，基准 ${expected.width}×${expected.height}`,
+      error: `尺寸不一致：实际 ${actualRaw.width}×${actualRaw.height}，基准 ${expected.width}×${expected.height}`,
       ratio: 1,
     };
   }
@@ -156,9 +203,10 @@ function inkBBox(png) {
 
 /** 结构断言：实际与基准的墨迹包围盒四边偏差都在容差内。返回 null 表示通过，否则返回偏差说明。 */
 function bboxDrift(actualPath, expectedPath, { flatten = false, tolerance = BBOX_TOLERANCE_PX } = {}) {
-  const actual = PNG.sync.read(readFileSync(actualPath));
+  const actualRaw = PNG.sync.read(readFileSync(actualPath));
   let expected = PNG.sync.read(readFileSync(expectedPath));
   if (flatten) expected = flattenOnto(expected, FLATTEN_BG);
+  const { png: actual } = normalizeToBenchmark(actualRaw, expected);
   const a = inkBBox(actual);
   const b = inkBBox(expected);
   if (!a || !b) return a ? "基准图无内容" : b ? "实际截图无内容" : null;
@@ -216,7 +264,7 @@ function bandClusters(png, y0, y1, x0 = 0, x1 = png.width) {
   let ink = 0;
   let weighted = 0;
   const flush = () => {
-    if (start >= 0 && ink >= 40) {
+    if (start >= 0 && ink >= BAND_CLUSTER_MIN_INK) {
       clusters.push({ center: weighted / ink + x0, ink });
     }
     start = -1;
@@ -253,15 +301,19 @@ function bandClusters(png, y0, y1, x0 = 0, x1 = png.width) {
  */
 function bandDrift(actualPath, expectedPath, bands, { flatten = false } = {}) {
   if (!bands || bands.length === 0) return null;
-  const actual = PNG.sync.read(readFileSync(actualPath));
+  const actualRaw = PNG.sync.read(readFileSync(actualPath));
   let expected = PNG.sync.read(readFileSync(expectedPath));
   if (flatten) expected = flattenOnto(expected, FLATTEN_BG);
+  const { png: actual } = normalizeToBenchmark(actualRaw, expected);
+  // 基准若仍是旧 2x 导出，也归一到 1x（1x 基准尺寸不变原样返回）
+  const normExpected = normalizeToBenchmark(expected, actual).png;
+  expected = normExpected;
   for (const band of bands) {
     const [y0, y1] = band;
     const [x0, x1] = band.length >= 4 ? [band[2], band[3]] : [0, null];
     const region = x1 === null ? `y${y0}-${y1}` : `y${y0}-${y1} x${x0}-${x1}`;
-    const a = bandClusters(actual, y0 * 2, y1 * 2, x0 * 2, x1 === null ? actual.width : x1 * 2);
-    const b = bandClusters(expected, y0 * 2, y1 * 2, x0 * 2, x1 === null ? expected.width : x1 * 2);
+    const a = bandClusters(actual, y0, y1, x0, x1 === null ? actual.width : x1);
+    const b = bandClusters(expected, y0, y1, x0, x1 === null ? expected.width : x1);
     // 数量差 ≤1 时：尝试从较长列表删除每个位置，取「最大配对漂移最小」的对齐；
     // 多余 cluster 墨量 > 带总墨量 15% 的位置不参与删除（真缺元素不许蒙混）。
     let aList = a;
@@ -294,7 +346,7 @@ function bandDrift(actualPath, expectedPath, bands, { flatten = false } = {}) {
     for (let i = 0; i < aList.length; i++) {
       const driftPx = Math.abs(aList[i].center - bList[i].center);
       if (driftPx > BAND_CLUSTER_TOLERANCE_PX) {
-        return `检查带 ${region}：cluster#${i} 重心漂移 ${(driftPx / 2).toFixed(1)} 逻辑 px`;
+        return `检查带 ${region}：cluster#${i} 重心漂移 ${driftPx.toFixed(1)} 逻辑 px`;
       }
     }
   }
@@ -311,8 +363,8 @@ async function shootTarget(browser, serverOrigin, target, reportDir, skin) {
         ? // 解剖规范图（S3.3.1/2/3）非标视口：manifest 可按目标覆盖，缺省 1440×900
           (target.viewport ?? PAGE_VIEWPORT)
         : {
-            width: Math.ceil(benchmarkPng.width / 2),
-            height: Math.ceil(benchmarkPng.height / 2),
+            width: benchmarkPng.width,
+            height: benchmarkPng.height,
           },
     deviceScaleFactor: 2,
   });
@@ -332,22 +384,24 @@ async function shootTarget(browser, serverOrigin, target, reportDir, skin) {
   if (target.kind === "page") {
     await page.screenshot({ path: shotPath });
   } else {
-    // 组件容器尺寸 = 基准图 PNG 物理像素 ÷ 2（方案 §4.7-4，components.md 有 ±1px 取整差异）。
-    // 容器按 PNG÷2 的 CSS 尺寸布局，dsf=2 整视口截图后按物理像素精确裁剪：
-    // 内容从页面原点排布，多出的整行在底部裁掉，输出尺寸与基准 PNG 严格一致。
+    // 组件容器尺寸 = 基准图尺寸（走查批 G 起基准为 1x 逻辑像素，即 CSS 尺寸）。
+    // 容器按该 CSS 尺寸布局，dsf=2 整视口截图后按物理像素精确裁剪（基准 ×2）：
+    // 内容从页面原点排布，多出的整行在底部裁掉，输出 2x 与基准同比例。
     await page.evaluate(({ w, h }) => {
       const el = document.querySelector("[data-visual]");
       if (el) {
         el.style.width = `${w}px`;
         el.style.height = `${h}px`;
       }
-    }, { w: benchmarkPng.width / 2, h: benchmarkPng.height / 2 });
+    }, { w: benchmarkPng.width, h: benchmarkPng.height });
     await page.waitForTimeout(50);
     const rawPath = shotPath.replace(/\.png$/, ".raw.png");
     await page.screenshot({ path: rawPath });
     const raw = PNG.sync.read(readFileSync(rawPath));
-    const cropped = new PNG({ width: benchmarkPng.width, height: benchmarkPng.height });
-    PNG.bitblt(raw, cropped, 0, 0, benchmarkPng.width, benchmarkPng.height, 0, 0);
+    const cropW = benchmarkPng.width * 2;
+    const cropH = benchmarkPng.height * 2;
+    const cropped = new PNG({ width: cropW, height: cropH });
+    PNG.bitblt(raw, cropped, 0, 0, cropW, cropH, 0, 0);
     writeFileSync(shotPath, PNG.sync.write(cropped));
   }
   await context.close();
