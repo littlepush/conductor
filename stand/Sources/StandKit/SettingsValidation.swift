@@ -71,12 +71,13 @@ public enum SettingsValidation {
     /// 非回环地址 + 未配置任一凭证时的提示行文案（§3.10 告知不阻断）：
     /// 让用户知道局域网内谁都能访问这个 podium（含 /ws/terminal 无鉴权命令执行），
     /// 但允许照样保存生效；配置任一凭证（Basic 成对或 API Token）后提示行消失。
-    /// 返回 nil = 不需要提示（host 为空、回环地址或已配置凭证）。
+    /// 文案用将来时（Will listen）：表单编辑未保存时 podium 还在听旧地址，
+    /// 提示的是「应用后将要」生效的暴露面。返回 nil = 不需要提示（host 为空、回环地址或已配置凭证）。
     public static func unauthenticatedExposureMessage(for settings: StandSettings) -> String? {
         guard !settings.host.isEmpty,
               !isLoopback(settings.host),
               !hasCredentials(settings) else { return nil }
-        return "Listening on \(settings.host) without credentials — everyone on the network can access this podium, including the terminal channel"
+        return "Will listen on \(settings.host) without credentials — everyone on the network can access this podium, including the terminal channel"
     }
 
     /// 重启生效字段（host / port / 三类凭证）是否有变化（§4.13 字段分层）：

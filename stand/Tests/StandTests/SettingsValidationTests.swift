@@ -91,7 +91,7 @@ final class SettingsValidationTests: XCTestCase {
         settings.host = "0.0.0.0"
         XCTAssertEqual(
             SettingsValidation.unauthenticatedExposureMessage(for: settings),
-            "Listening on 0.0.0.0 without credentials — everyone on the network can access this podium, including the terminal channel"
+            "Will listen on 0.0.0.0 without credentials — everyone on the network can access this podium, including the terminal channel"
         )
     }
 
