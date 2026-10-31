@@ -181,8 +181,7 @@ final class StandAppState: ObservableObject {
     /// 查询失败（podium 没起来等）按 0 处理——宁可少打断，不在确认环节卡住。
     func fetchActiveSessionCount(oldSettings: StandSettings, completion: @escaping (Int) -> Void) {
         DispatchQueue.global().async {
-            let host = (oldSettings.host == "0.0.0.0" || oldSettings.host == "::")
-                ? "127.0.0.1" : oldSettings.host
+            let host = DialHost.dial(oldSettings.host)
             let result = PodiumClient().fetchStats(host: host, port: oldSettings.port, settings: oldSettings)
             let count = (try? result.get())?.sessions.active ?? 0
             DispatchQueue.main.async {

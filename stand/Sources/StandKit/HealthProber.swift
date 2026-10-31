@@ -36,8 +36,10 @@ public struct HealthProber {
     public static func healthURL(host: String, port: Int) -> URL? {
         var components = URLComponents()
         components.scheme = "http"
+        // 通配监听地址（0.0.0.0 / ::）不能直接访问，映射到回环地址再拨号
+        let dialHost = DialHost.dial(host)
         // IPv6 地址在 URL 里要加方括号
-        components.host = host.contains(":") ? "[\(host)]" : host
+        components.host = dialHost.contains(":") ? "[\(dialHost)]" : dialHost
         components.port = port
         components.path = "/api/health"
         return components.url

@@ -297,11 +297,12 @@ public struct PodiumClient {
         }
     }
 
-    /// 拼 API URL：IPv6 加方括号，可带一个查询参数
+    /// 拼 API URL：通配监听地址映射到回环地址，IPv6 加方括号，可带一个查询参数
     public static func apiURL(host: String, port: Int, path: String, query: String? = nil) -> URL? {
         var components = URLComponents()
         components.scheme = "http"
-        components.host = host.contains(":") ? "[\(host)]" : host
+        let dialHost = DialHost.dial(host)
+        components.host = dialHost.contains(":") ? "[\(dialHost)]" : dialHost
         components.port = port
         components.path = path
         components.query = query
@@ -339,7 +340,7 @@ public enum WebConsoleURL {
         settings: StandSettings,
         sessionID: String? = nil
     ) -> URL? {
-        let accessHost = (host == "0.0.0.0" || host == "::") ? "127.0.0.1" : host
+        let accessHost = DialHost.dial(host)
         var components = URLComponents()
         components.scheme = "http"
         components.host = accessHost.contains(":") ? "[\(accessHost)]" : accessHost
