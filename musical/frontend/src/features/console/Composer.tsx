@@ -22,11 +22,11 @@ import {
 } from "../../stores/instanceUi";
 import type { ConsoleFixture } from "./consoleFixture";
 import {
-  AGENT_OPTION_NONE,
   buildAgentOptions,
   buildTurnParams,
   findOversizedFiles,
   inputMaxHeight,
+  SELECT_NONE_OPTION,
   sendButtonState,
   uploadLimitMessage,
 } from "./sendLogic";
@@ -52,8 +52,6 @@ interface ComposerProps {
   session: SessionDetail | null;
   draftKey: string;
 }
-
-const OPTION_NONE = "__none__";
 
 /** 格式化文件大小（附件 chip）：12 KB / 348 KB / 2.1 MB。 */
 function formatFileSize(bytes: number): string {
@@ -161,7 +159,7 @@ export function Composer({ server, session, draftKey }: ComposerProps) {
     // none 即单一模式（无编排模板），选项只显示 "none"；模板没有版本概念，
     // 选项不带 " v<版本>" 后缀（用户决策，设计稿 S2.4 的 "none (single agent)" /
     // "dev-pipeline v3" 文案作废）
-    const base: SelectOption[] = [{ value: OPTION_NONE, label: "none" }];
+    const base: SelectOption[] = [{ value: SELECT_NONE_OPTION, label: "none" }];
     return base.concat(list.map((t) => ({ value: t.name, label: t.name })));
   }, [fixtureTemplates, templatesQuery.data]);
 
@@ -442,11 +440,11 @@ export function Composer({ server, session, draftKey }: ComposerProps) {
           />
           <Select
             className={styles.select}
-            value={draft.agent ?? AGENT_OPTION_NONE}
+            value={draft.agent ?? SELECT_NONE_OPTION}
             options={agentOptions}
             disabled={!draft.provider}
             prefix={<span className={`${styles.selectLabel} text-field-label`}>AGENT</span>}
-            onChange={(value) => patchDraft({ agent: value === AGENT_OPTION_NONE ? null : value })}
+            onChange={(value) => patchDraft({ agent: value === SELECT_NONE_OPTION ? null : value })}
           />
           <Select
             className={styles.select}
@@ -459,11 +457,11 @@ export function Composer({ server, session, draftKey }: ComposerProps) {
           />
           <Select
             className={styles.select}
-            value={draft.template ?? OPTION_NONE}
+            value={draft.template ?? SELECT_NONE_OPTION}
             options={templateOptions}
             forceFocus={fx.kind === "on"}
             prefix={<span className={`${styles.selectLabel} text-field-label`}>TEMPLATE</span>}
-            onChange={(value) => patchDraft({ template: value === OPTION_NONE ? null : value })}
+            onChange={(value) => patchDraft({ template: value === SELECT_NONE_OPTION ? null : value })}
           />
           {/* MODELS 仅单一模式（TEMPLATE = none）渲染；选中具体模板时隐藏且
               发送不带 model（编排 turn 的模型选择由步骤配置承载，api.md §4.2） */}

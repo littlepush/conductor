@@ -9,8 +9,8 @@ import type { Draft } from "../../stores/draft";
 /** 单文件大小上限（api.md §15 服务端 50 MiB；前端前置拦截，设计稿 S2 输入区）。 */
 export const MAX_UPLOAD_BYTES = 50 * 1024 * 1024;
 
-/** AGENT 下拉「auto」合成选项的 value（与 Composer 的 OPTION_NONE 同值）。 */
-export const AGENT_OPTION_NONE = "__none__";
+/** 下拉「none 类」合成选项的 value（AGENT 的 auto、TEMPLATE 的 none 共用同一占位值）。 */
+export const SELECT_NONE_OPTION = "__none__";
 
 /** 附件超过上限时的行内提示文案。 */
 export function uploadLimitMessage(fileName: string): string {
@@ -75,7 +75,7 @@ export function buildAgentOptions(
   const hasAuto = primary.some(
     (a) => a.id.toLowerCase() === "auto" || a.name.toLowerCase() === "auto",
   );
-  const head = hasAuto ? [] : [{ value: AGENT_OPTION_NONE, label: "auto" }];
+  const head = hasAuto ? [] : [{ value: SELECT_NONE_OPTION, label: "auto" }];
   return head.concat(primary.map((a) => ({ value: a.id, label: a.name })));
 }
 

@@ -6,7 +6,7 @@ import { describe, expect, it } from "vitest";
 import type { Draft } from "../../stores/draft";
 import type { MetadataAgentEntry } from "../../lib/api/types";
 import {
-  AGENT_OPTION_NONE,
+  SELECT_NONE_OPTION,
   buildAgentOptions,
   buildTurnParams,
   findOversizedFiles,
@@ -103,7 +103,7 @@ describe("buildTurnParams", () => {
 describe("buildAgentOptions（G5 去重）", () => {
   it("primary 里无 auto 条目时，头部合成一个 auto 选项", () => {
     const options = buildAgentOptions([makeAgent(), makeAgent({ id: "a_2", name: "agent-2" })]);
-    expect(options[0]).toEqual({ value: AGENT_OPTION_NONE, label: "auto" });
+    expect(options[0]).toEqual({ value: SELECT_NONE_OPTION, label: "auto" });
     expect(options).toHaveLength(3);
   });
 
@@ -122,7 +122,7 @@ describe("buildAgentOptions（G5 去重）", () => {
       makeAgent({ id: "auto", name: "auto", kind: "subagent" }),
       makeAgent({ id: "a_1" }),
     ]);
-    expect(options[0]).toEqual({ value: AGENT_OPTION_NONE, label: "auto" });
+    expect(options[0]).toEqual({ value: SELECT_NONE_OPTION, label: "auto" });
     expect(options).toHaveLength(2);
   });
 });

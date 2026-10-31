@@ -71,7 +71,7 @@ S2 与 S3 顶栏同一规格（高 50、bg-panel + 下边线）：Logo 组（`C 
 
 | 控件 | 去向 · 结果 |
 | --- | --- |
-| provider / agent / thought / template 下拉 | 弹层：选项来自 /api/providers/metadata、/api/templates。规则（走查批 G6 定稿）：发送成功后仅清空文本与附件，五个选择框保持选中不清空；打开已有会话且本地草稿为空时，按最近一条 turn 的参数（provider / agent / thought / template / model）回填 |
+| provider / agent / thought / template / model 五个选择框 | 弹层：选项来自 /api/providers/metadata、/api/templates。规则（走查批 G6 定稿）：发送成功后仅清空文本与附件，五个选择框保持选中不清空；打开已有会话且本地草稿为空时，按最近一条 turn 的参数（provider / agent / thought / template / model）回填 |
 | 📎 附件 | 系统：文件选择，进入输入区附件栏 chip，发送为 resource_link（上传走 POST /api/uploads，以返回的 uri 构造 resource_link 块；已实现，见 podium api.md §15） |
 | 🎙 语音 | 状态：录音，转写后回填输入框 |
 | SEND / QUEUE / STOP | 动作：空闲发送、进行中排队、STOP 取消当前 turn |
