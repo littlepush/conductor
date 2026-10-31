@@ -28,11 +28,18 @@ function StepNodeWrap({ data, selected }: NodeProps<Node<StepNodeData>>) {
   const inputs = contract === null && artifact === null ? step.extraInputs : [];
   return (
     <div className={styles.wrap}>
-      {/* 连接点按方向给 id：左右缘中点 + 上下缘中点（buildCanvasEdges 按相对方
-         位选边：正右直线、正左回边直线、下方 smoothstep 肘形、上方同理） */}
+      {/* 走查批 G16 连接点 8/4 规则（用户确认定稿）：小圆角矩形节点 8 个连接点
+         = 四条边中心（左进 / 右出 / 上进出 / 下进出）+ 四个角（进出复合点，
+         source + target 同位叠放，视觉一个圆点）。xyflow 的 Handle 只有四边
+         方位，角点用 style 覆盖定位到节点角上；buildCanvasEdges 的自动布线
+         仍走边中心，角点供手动拖新连线。 */}
       <Handle id="in-left" type="target" position={Position.Left} className={styles.handle} />
       <Handle id="in-top" type="target" position={Position.Top} className={styles.handle} />
       <Handle id="in-bottom" type="target" position={Position.Bottom} className={styles.handle} />
+      <Handle id="in-tl" type="target" position={Position.Top} className={`${styles.handle} ${styles.handleCorner}`} style={{ left: -4, top: -4 }} />
+      <Handle id="in-tr" type="target" position={Position.Top} className={`${styles.handle} ${styles.handleCorner}`} style={{ left: 186, top: -4 }} />
+      <Handle id="in-bl" type="target" position={Position.Bottom} className={`${styles.handle} ${styles.handleCorner}`} style={{ left: -4, bottom: -4 }} />
+      <Handle id="in-br" type="target" position={Position.Bottom} className={`${styles.handle} ${styles.handleCorner}`} style={{ left: 186, bottom: -4 }} />
       <StepNode
         name={step.id}
         stepType={step.type}
@@ -46,6 +53,10 @@ function StepNodeWrap({ data, selected }: NodeProps<Node<StepNodeData>>) {
       <Handle id="out-right" type="source" position={Position.Right} className={styles.handle} />
       <Handle id="out-top" type="source" position={Position.Top} className={styles.handle} />
       <Handle id="out-bottom" type="source" position={Position.Bottom} className={styles.handle} />
+      <Handle id="out-tl" type="source" position={Position.Top} className={`${styles.handle} ${styles.handleCorner}`} style={{ left: -4, top: -4 }} />
+      <Handle id="out-tr" type="source" position={Position.Top} className={`${styles.handle} ${styles.handleCorner}`} style={{ left: 186, top: -4 }} />
+      <Handle id="out-bl" type="source" position={Position.Bottom} className={`${styles.handle} ${styles.handleCorner}`} style={{ left: -4, bottom: -4 }} />
+      <Handle id="out-br" type="source" position={Position.Bottom} className={`${styles.handle} ${styles.handleCorner}`} style={{ left: 186, bottom: -4 }} />
     </div>
   );
 }
@@ -54,13 +65,15 @@ export interface TerminalNodeData extends Record<string, unknown> {
   kind: "end" | "failed";
 }
 
-/** 终态伪节点：✓ END（成功收尾，to null）/ ✕ FAILED（失败终止，to failed）。 */
+/** 终态伪节点：✓ END（成功收尾，to null）/ ✕ FAILED（失败终止，to failed）。
+ *  走查批 G16：胶囊形（大圆角）按 4/4 规则取四边中心、全部为入口（只进不出）。 */
 function TerminalNode({ data }: NodeProps<Node<TerminalNodeData>>) {
   return (
     <div className={styles.wrap}>
       <Handle id="in-left" type="target" position={Position.Left} className={styles.handle} />
       <Handle id="in-top" type="target" position={Position.Top} className={styles.handle} />
       <Handle id="in-bottom" type="target" position={Position.Bottom} className={styles.handle} />
+      <Handle id="in-right" type="target" position={Position.Right} className={styles.handle} />
       <div className={`${styles.terminal} ${data.kind === "end" ? styles.end : styles.failed}`}>
         <span className={styles.terminalGlyph}>{data.kind === "end" ? "✓" : "✕"}</span>
         {data.kind === "end" ? "END" : "FAILED"}

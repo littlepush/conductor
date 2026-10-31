@@ -21,6 +21,12 @@
   opacity: 1;
 }
 
+/* 走查批 G16 四角复合点：盖在角上（位置走内联 style），
+   source / target 同位叠放只呈现一个圆点 */
+.handleCorner {
+  z-index: 1;
+}
+
 .handle:hover {
   border-color: var(--accent) !important;
 }

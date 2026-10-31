@@ -3,7 +3,7 @@
 import { describe, expect, it } from "vitest";
 
 import type { RecentWorkdir } from "../../lib/storage/recentWorkdirs";
-import { completionNote, filterRecents, listAllRecents } from "./match";
+import { completionNote, filterRecents, lastSegmentOf, listAllRecents, parentDirectoryOf } from "./match";
 
 const RECENTS: RecentWorkdir[] = [
   { serverId: "srv_local", workdir: "~/Projects/conductor", usedAt: "2026-10-27T09:00:00.000Z" },
@@ -45,7 +45,26 @@ describe("BROWSE 降级", () => {
 });
 
 describe("completionNote", () => {
-  it("脚注文案带命中数", () => {
-    expect(completionNote(2)).toBe("2 local recents matched · podium has no FS API · history only");
+  it("服务器目录可用：两组候选口径说明（走查批 G8）", () => {
+    expect(completionNote(2, true)).toBe(
+      "candidates = server directories (dirs only) · local recents pinned on top",
+    );
+  });
+
+  it("服务器目录不可用：只剩本地组并说明（podium P3 落地前）", () => {
+    expect(completionNote(2, false)).toBe(
+      "2 local recents matched · server directory listing unavailable",
+    );
+  });
+});
+
+describe("parentDirectoryOf / lastSegmentOf", () => {
+  it("取输入前缀的父目录与最后一段", () => {
+    expect(parentDirectoryOf("~/Projects/con")).toBe("~/Projects");
+    expect(lastSegmentOf("~/Projects/con")).toBe("con");
+  });
+
+  it("没有分隔符时返回 null（不查服务器目录）", () => {
+    expect(parentDirectoryOf("proj")).toBeNull();
   });
 });

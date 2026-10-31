@@ -10,6 +10,7 @@ import { Tabs } from "../../components/Tabs";
 import type { FixtureHealth } from "../../features/settings/hooks";
 import { useServersHealth } from "../../features/settings/hooks";
 import { listSessions } from "../../lib/api/sessions";
+import { listServerDirectories } from "../../lib/api/fs";
 import type { ServerEntry, SessionItem } from "../../lib/api/types";
 import { useFixture } from "../../lib/fixture";
 import { formatSessionTime } from "../../lib/format";
@@ -18,7 +19,7 @@ import { loadRecentWorkdirs, touchRecentWorkdir, type RecentWorkdir } from "../.
 import { DRAFT_KEY_BLANK, useDraftStore } from "../../stores/draft";
 import { useServersStore } from "../../stores/servers";
 import { useOpenSessionStore } from "../../stores/openSession";
-import { completionNote, filterRecents } from "./match";
+import { completionNote, filterRecents, lastSegmentOf, parentDirectoryOf } from "./match";
 import styles from "./OpenSessionModal.module.css";
 
 // S1 打开会话弹窗（designs/web/screens/S1 / S1.1 / S1.2 定稿；navigation.md「S1 打开会话弹窗」）：
@@ -39,6 +40,9 @@ export interface OpenSessionFixture {
     workdir?: string;
     /** s1-2：补全浮层常开 + 输入值 "~/Proj"。 */
     completionOpen?: boolean;
+    /** 走查批 G8：s1-2 的服务器目录候选（fixture 直接给最终过滤后的清单）。
+     *  真实态走 GET /api/fs?path=（podium P3），按输入前缀父目录查询。 */
+    serverDirs?: string[];
     /** s1-1：历史列表固定数据（按服务器 id）。 */
     sessionsByServer?: Record<string, SessionItem[]>;
   };
@@ -104,7 +108,7 @@ export function OpenSessionModal() {
   }
 
   const matches = useMemo(() => filterRecents(recents, workdir), [recents, workdir]);
-  const completionVisible = browseOpen || matches.length > 0;
+
 
   const serverById = (id: string): ServerEntry | null => servers.find((server) => server.id === id) ?? null;
 
@@ -152,6 +156,36 @@ export function OpenSessionModal() {
     const state = index >= 0 ? health[index] : undefined;
     return state?.kind === "ok";
   };
+
+  // 走查批 G8：服务器目录候选（按输入前缀的父目录查列目录，只列目录）。
+  // fixture 态直接用注入的清单；真实态走 GET /api/fs?path=（podium P3 落地前
+  // 404 → query 失败 → 该组整体隐藏，浮层只剩本地最近组）。
+  const fixtureServerDirs = fixtureData?.serverDirs ?? null;
+  const parentDir = parentDirectoryOf(workdir);
+  const inputSegment = lastSegmentOf(workdir);
+  const dirsQuery = useQuery({
+    queryKey: [effectiveServerId ?? "", "server-fs-dirs", parentDir ?? ""],
+    enabled:
+      fixtureServerDirs === null &&
+      open &&
+      parentDir !== null &&
+      selectedServer !== null &&
+      serverOnline(selectedServer.id),
+    retry: 0,
+    staleTime: 60_000,
+    queryFn: () => listServerDirectories(selectedServer as ServerEntry, parentDir as string),
+  });
+  const serverDirs = useMemo((): string[] | null => {
+    if (fixtureServerDirs !== null) return fixtureServerDirs;
+    if (!dirsQuery.isSuccess) return null;
+    return dirsQuery.data.entries
+      .filter((entry) => entry.type === "dir")
+      .filter((entry) => !inputSegment || entry.name.toLowerCase().startsWith(inputSegment))
+      .map((entry) => `${parentDir}/${entry.name}`);
+  }, [fixtureServerDirs, dirsQuery.isSuccess, dirsQuery.data, inputSegment, parentDir]);
+
+  const completionVisible =
+    browseOpen || matches.length > 0 || (serverDirs !== null && serverDirs.length > 0);
 
   const blankDisabled = !selectedServer || !workdir.trim();
   const fixtureFocus = fixtureData?.tab === "blank";
@@ -226,12 +260,12 @@ export function OpenSessionModal() {
           onChange={(key) => setTab(key as "blank" | "history")}
         />
 
-        {tab === "blank" && (
-          <div className={styles.labelRow}>
-            <span className={styles.label}>SERVER</span>
-            <span className={styles.labelNote}>· host of the workdir</span>
-          </div>
-        )}
+        {/* 走查批 G9 统一框架：SERVER / WORKDIR 字段行两个页签共用，
+            切换页签只有内容区不同，不再有布局跳变 */}
+        <div className={styles.labelRow}>
+          <span className={styles.label}>SERVER</span>
+          <span className={styles.labelNote}>· host of the workdir</span>
+        </div>
         <div className={`${styles.chips} ${tab === "history" ? styles.chipsHistory : ""}`}>
           {servers.map((server) => {
             const index = serverHealthIndex(server.id);
@@ -250,44 +284,52 @@ export function OpenSessionModal() {
           })}
         </div>
 
+        {/* WORKDIR 字段：两页签共用（G9 统一框架），补全浮层挂在字段下方 */}
+        <div className={styles.labelRow}>
+          <span className={styles.label}>WORKDIR</span>
+          <span className={styles.labelNote}>· must exist on the selected server</span>
+        </div>
+        <div className={styles.workdirWrap}>
+          <div className={`${styles.workdirField} ${fixtureFocus ? styles.focused : ""}`}>
+            <Icon name="folder" size={13} className={styles.workdirIcon} />
+            <input
+              className={styles.workdirInput}
+              value={workdir}
+              placeholder=""
+              aria-label="workdir"
+              onChange={(event) => {
+                setWorkdir(event.target.value);
+                setBrowseOpen(false);
+              }}
+              onFocus={() => setBrowseOpen(false)}
+            />
+            <button
+              type="button"
+              className={styles.browseButton}
+              onClick={() => setBrowseOpen((current) => !current)}
+            >
+              BROWSE
+            </button>
+          </div>
+          {completionVisible && (
+            <CompletionPanel
+              recents={browseOpen ? recents : matches}
+              serverDirs={serverDirs}
+              activeCount={matches.length}
+              browseMode={browseOpen}
+              serverOnline={selectedServer ? serverOnline(selectedServer.id) : false}
+              serverById={serverById}
+              onPick={pickRecent}
+              onPickDir={(dir) => {
+                setWorkdir(dir);
+                setBrowseOpen(false);
+              }}
+            />
+          )}
+        </div>
+
         {tab === "blank" ? (
           <>
-            <div className={styles.labelRow}>
-              <span className={styles.label}>WORKDIR</span>
-              <span className={styles.labelNote}>· must exist on the selected server</span>
-            </div>
-            <div className={styles.workdirWrap}>
-              <div className={`${styles.workdirField} ${fixtureFocus ? styles.focused : ""}`}>
-                <Icon name="folder" size={13} className={styles.workdirIcon} />
-                <input
-                  className={styles.workdirInput}
-                  value={workdir}
-                  placeholder=""
-                  aria-label="workdir"
-                  onChange={(event) => {
-                    setWorkdir(event.target.value);
-                    setBrowseOpen(false);
-                  }}
-                  onFocus={() => setBrowseOpen(false)}
-                />
-                <button
-                  type="button"
-                  className={styles.browseButton}
-                  onClick={() => setBrowseOpen((current) => !current)}
-                >
-                  BROWSE
-                </button>
-              </div>
-              {completionVisible && (
-                <CompletionPanel
-                  items={browseOpen ? recents : matches}
-                  activeCount={matches.length}
-                  browseMode={browseOpen}
-                  serverById={serverById}
-                  onPick={pickRecent}
-                />
-              )}
-            </div>
             <div className={`${styles.labelRow} ${styles.recentLabel}`}>
               <span className={styles.label}>RECENT</span>
             </div>
@@ -317,23 +359,34 @@ export function OpenSessionModal() {
   );
 }
 
-/** S1.2 补全浮层：绝对定位在 workdir 输入下方，不挤压布局。 */
+/** S1.2 补全浮层（走查批 G8 定稿）：绝对定位在 workdir 输入下方，不挤压布局。
+ *  两组候选：RECENT · local（置顶）+ SERVER DIRS（接口可用时）。 */
 function CompletionPanel({
-  items,
+  recents,
+  serverDirs,
   activeCount,
   browseMode,
+  serverOnline,
   serverById,
   onPick,
+  onPickDir,
 }: {
-  items: RecentWorkdir[];
+  recents: RecentWorkdir[];
+  serverDirs: string[] | null;
   activeCount: number;
   browseMode: boolean;
+  serverOnline: boolean;
   serverById: (id: string) => ServerEntry | null;
   onPick: (item: RecentWorkdir) => void;
+  onPickDir: (dir: string) => void;
 }) {
+  const dirsAvailable = serverDirs !== null && serverOnline;
   return (
     <div className={styles.completion} role="listbox">
-      {items.map((item, index) => (
+      {(recents.length > 0 || !dirsAvailable) && (
+        <div className={styles.completionGroupHead}>RECENT · local · pinned</div>
+      )}
+      {recents.map((item, index) => (
         <button
           key={`${item.serverId}:${item.workdir}`}
           type="button"
@@ -347,8 +400,29 @@ function CompletionPanel({
           <span className={styles.serverTag}>{serverById(item.serverId)?.name.toLowerCase() ?? item.serverId}</span>
         </button>
       ))}
+      {dirsAvailable && serverDirs.length > 0 && (
+        <>
+          <div className={styles.completionGroupHead}>SERVER DIRS · dirs only</div>
+          {serverDirs.map((dir, index) => (
+            <button
+              key={dir}
+              type="button"
+              role="option"
+              aria-selected={recents.length === 0 && index === 0}
+              className={`${styles.completionRow} ${recents.length === 0 && index === 0 ? styles.active : ""}`}
+              onClick={() => onPickDir(dir)}
+            >
+              <Icon name="folder" size={13} className={styles.folderIcon} />
+              {dir}
+              <span className={styles.serverTag}>dir</span>
+            </button>
+          ))}
+        </>
+      )}
       <div className={styles.completionNote}>
-        {browseMode ? `${items.length} local recents · podium has no FS API · history only` : completionNote(activeCount)}
+        {browseMode
+          ? `${recents.length} local recents${dirsAvailable ? ` · ${serverDirs.length} server dirs` : ""}`
+          : completionNote(activeCount, dirsAvailable)}
       </div>
     </div>
   );
@@ -401,7 +475,7 @@ function HistoryTab({
           <div className={styles.historyNote}>{online ? "no sessions" : "offline = unavailable"}</div>
         )}
       </div>
-      <div className={styles.historyNote}>list = GET /api/sessions of selected server · offline = unavailable</div>
+      <div className={styles.historyNote}>all sessions on the selected server · offline = unavailable</div>
     </>
   );
 }

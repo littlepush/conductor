@@ -14,3 +14,12 @@ export function listFs(server: ServerEntry, sessionId: string, path = ""): Promi
 export function readFsContent(server: ServerEntry, sessionId: string, path: string): Promise<FsContentResponse> {
   return get<FsContentResponse>(server, `/api/sessions/${sessionId}/fs/content?path=${encodeURIComponent(path)}`);
 }
+
+/** GET /api/fs?path=（走查批 G8 依赖，api.md §13 扩展；podium P3 落地前该路由
+ *  404，前端据此隐藏「服务器目录候选」组）：服务器级目录列举，只列目录，
+ *  供 S1 workdir 补全使用。响应形态与会话级 fs 列表一致（path / parent /
+ *  entries / truncated）。 */
+export function listServerDirectories(server: ServerEntry, path = ""): Promise<FsListResponse> {
+  const query = path ? `?path=${encodeURIComponent(path)}` : "";
+  return get<FsListResponse>(server, `/api/fs${query}`);
+}
