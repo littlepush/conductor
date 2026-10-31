@@ -63,20 +63,48 @@ export function buildTurnParams(draft: Draft): TurnParams | null {
 }
 
 /**
+ * 找出服务商 primary agents 里自带的 auto 条目：id 或名称等于 auto
+ * （忽略大小写），如 kimi 的 id=auto / name=Auto。没有则返回 null。
+ * G5 去重（buildAgentOptions）与空态显示映射（agentSelectValue）共用这一条判定。
+ */
+export function findProviderAutoEntry(entries: MetadataAgentEntry[]): MetadataAgentEntry | null {
+  const primary = entries.filter((a) => a.kind === "primary");
+  return (
+    primary.find((a) => a.id.toLowerCase() === "auto" || a.name.toLowerCase() === "auto") ?? null
+  );
+}
+
+/**
  * AGENT 下拉选项（走查批 G5 去重）：只取 primary 条目；当服务商自带的
- * primary agents 已含 id 或名称等于 auto（忽略大小写）的条目时，不再合成
- * 额外的 auto 选项，保留服务商自带条目（语义相同，避免下拉里并列出现
- * auto 与 Auto 两项——实测 kimi 的 metadata 自带 id=auto / name=Auto）。
+ * primary agents 已含 auto 条目时，不再合成额外的 auto 选项，保留服务商
+ * 自带条目（语义相同，避免下拉里并列出现 auto 与 Auto 两项）。
  */
 export function buildAgentOptions(
   entries: MetadataAgentEntry[],
 ): { value: string; label: string }[] {
-  const primary = entries.filter((a) => a.kind === "primary");
-  const hasAuto = primary.some(
-    (a) => a.id.toLowerCase() === "auto" || a.name.toLowerCase() === "auto",
+  const autoEntry = findProviderAutoEntry(entries);
+  const head = autoEntry ? [] : [{ value: SELECT_NONE_OPTION, label: "auto" }];
+  return head.concat(
+    entries
+      .filter((a) => a.kind === "primary")
+      .map((a) => ({ value: a.id, label: a.name })),
   );
-  const head = hasAuto ? [] : [{ value: SELECT_NONE_OPTION, label: "auto" }];
-  return head.concat(primary.map((a) => ({ value: a.id, label: a.name })));
+}
+
+/**
+ * AGENT 下拉的空态显示值（G5 拍板方案 B）：
+ * - draft.agent 有值 → 原样返回；
+ * - draft.agent 为 null 且服务商自带 auto 条目 → 映射到该条目的 id，
+ *   下拉里显示「Auto」，看起来总是选中的；
+ * - 其余情况 → SELECT_NONE_OPTION（命中合成的 auto 选项，或交给 Select 占位符）。
+ * 仅影响显示与选中态：草稿里的 agent 仍是 null，发送时不带 agent 参数，
+ * 由服务端回退缺省行为（api.md §4.2），发送语义不变。
+ */
+export function agentSelectValue(entries: MetadataAgentEntry[], draftAgent: string | null): string {
+  if (draftAgent !== null) {
+    return draftAgent;
+  }
+  return findProviderAutoEntry(entries)?.id ?? SELECT_NONE_OPTION;
 }
 
 /** 发送按钮四态（design-spec §二：同一个槽位定宽 88×29 单槽变形）。 */

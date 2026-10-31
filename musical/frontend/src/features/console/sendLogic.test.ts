@@ -7,6 +7,7 @@ import type { Draft } from "../../stores/draft";
 import type { MetadataAgentEntry } from "../../lib/api/types";
 import {
   SELECT_NONE_OPTION,
+  agentSelectValue,
   buildAgentOptions,
   buildTurnParams,
   findOversizedFiles,
@@ -124,6 +125,37 @@ describe("buildAgentOptions（G5 去重）", () => {
     ]);
     expect(options[0]).toEqual({ value: SELECT_NONE_OPTION, label: "auto" });
     expect(options).toHaveLength(2);
+  });
+});
+
+describe("agentSelectValue（G5 空态显示映射，拍板方案 B）", () => {
+  it("draft.agent 有值时原样返回（不受 auto 条目影响）", () => {
+    expect(agentSelectValue([makeAgent({ id: "auto", name: "Auto" })], "build")).toBe("build");
+  });
+
+  it("空态 + 服务商自带 id=auto 条目 → 映射到该条目 id（显示「Auto」）", () => {
+    const entries = [makeAgent({ id: "auto", name: "Auto" }), makeAgent({ id: "a_2", name: "agent-2" })];
+    expect(agentSelectValue(entries, null)).toBe("auto");
+  });
+
+  it("空态 + 服务商仅名称=auto（忽略大小写）→ 映射到该条目 id", () => {
+    expect(agentSelectValue([makeAgent({ id: "a_1", name: "AUTO" })], null)).toBe("a_1");
+  });
+
+  it("空态 + 无自带 auto 条目 → 维持合成 auto 占位值", () => {
+    expect(agentSelectValue([makeAgent(), makeAgent({ id: "a_2", name: "agent-2" })], null)).toBe(
+      SELECT_NONE_OPTION,
+    );
+  });
+
+  it("空态 + subagent 的 auto 不参与映射（与选项去重同一口径）", () => {
+    const entries = [makeAgent({ id: "auto", name: "auto", kind: "subagent" }), makeAgent()];
+    expect(agentSelectValue(entries, null)).toBe(SELECT_NONE_OPTION);
+  });
+
+  it("发送语义不变：草稿 agent 为 null 时发布参数不带 agent（api.md §4.2）", () => {
+    const params = buildTurnParams(makeDraft({ text: "x", provider: "kimi" }));
+    expect(params).not.toHaveProperty("agent");
   });
 });
 

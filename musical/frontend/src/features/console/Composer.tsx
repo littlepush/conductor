@@ -22,6 +22,7 @@ import {
 } from "../../stores/instanceUi";
 import type { ConsoleFixture } from "./consoleFixture";
 import {
+  agentSelectValue,
   buildAgentOptions,
   buildTurnParams,
   findOversizedFiles,
@@ -440,7 +441,10 @@ export function Composer({ server, session, draftKey }: ComposerProps) {
           />
           <Select
             className={styles.select}
-            value={draft.agent ?? SELECT_NONE_OPTION}
+            // 空态显示映射（G5 拍板方案 B）：draft.agent 为 null 且选项里有服务商
+            // 自带 auto 条目时，显示值映射到该条目（显示「Auto」，看起来总是选中）；
+            // 只影响显示与选中态，草稿 agent 仍是 null，发送语义不变
+            value={agentSelectValue(currentProvider?.agents ?? [], draft.agent)}
             options={agentOptions}
             disabled={!draft.provider}
             prefix={<span className={`${styles.selectLabel} text-field-label`}>AGENT</span>}
