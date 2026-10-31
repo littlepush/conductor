@@ -29,7 +29,9 @@ export interface ConsoleFixture {
   draft: Draft | null;
   inspector: InspectorFixtureData | null;
   /** 草稿态会话头的模板 chip 展示值（S2.4 定稿：chip "dev-pipeline v3" 与
-   *  TEMPLATE 下拉 "none (single agent)" 并存；设计稿未说明两者关系，按图复刻） */
+   *  TEMPLATE 下拉 "none" 并存；设计稿未说明两者关系，按图复刻。注：TEMPLATE
+   *  下拉的 none 选项只显示 "none"、模板选项不带版本——用户决策，
+   *  chip 是否也去版本不在本期范围） */
   draftTemplateChip: string | null;
   /** 输入框占位提示（设计稿："Type the first message… ⤶ send creates the session"） */
   composerPlaceholder: string | null;

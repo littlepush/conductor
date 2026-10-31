@@ -148,8 +148,11 @@ export function Composer({ server, session, draftKey }: ComposerProps) {
 
   const templateOptions: SelectOption[] = useMemo(() => {
     const list: Template[] = fixtureTemplates ?? templatesQuery.data?.items ?? [];
-    const base: SelectOption[] = [{ value: OPTION_NONE, label: "none (single agent)" }];
-    return base.concat(list.map((t) => ({ value: t.name, label: `${t.name} v${t.version}` })));
+    // none 即单一模式（无编排模板），选项只显示 "none"；模板没有版本概念，
+    // 选项不带 " v<版本>" 后缀（用户决策，设计稿 S2.4 的 "none (single agent)" /
+    // "dev-pipeline v3" 文案作废）
+    const base: SelectOption[] = [{ value: OPTION_NONE, label: "none" }];
+    return base.concat(list.map((t) => ({ value: t.name, label: t.name })));
   }, [fixtureTemplates, templatesQuery.data]);
 
   const patchDraft = (patch: Partial<Omit<Draft, "updatedAt">>) => {

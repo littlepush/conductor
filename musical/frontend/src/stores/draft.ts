@@ -14,7 +14,7 @@ export interface Draft {
   thoughtLevel: string | null;
   /** 模型（metadata models 条目 id；null = 不指定，Issue #21）——按页签键（blank 或 sessionId）记录 */
   model: string | null;
-  /** 编排模板名（null = none (single agent)，api.md §4.1 conductor_template） */
+  /** 编排模板名（null = none 单一模式，api.md §4.1 conductor_template） */
   template: string | null;
   workdir: string;
   /** 更新时刻（毫秒时间戳），页签列表排序用 */

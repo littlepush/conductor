@@ -23,6 +23,7 @@ interface SelectProps {
   prefix?: React.ReactNode;
   /** 强制 focus 视觉态（accent 描边）：像素对比的 fixture 态复刻设计稿「打开中」形态用。 */
   forceFocus?: boolean;
+  /** 附加到外层容器的类名（flex 布局场景下外层才是布局子项，宽高等分写这里）。 */
   className?: string;
   style?: React.CSSProperties;
 }
@@ -60,13 +61,12 @@ export function Select({ value, options, onChange, disabled = false, placeholder
     styles.field,
     open || forceFocus ? styles.focus : "",
     disabled ? styles.disabled : "",
-    className ?? "",
   ]
     .filter(Boolean)
     .join(" ");
 
   return (
-    <div ref={rootRef} style={{ position: "relative", ...style }}>
+    <div ref={rootRef} className={className} style={{ position: "relative", ...style }}>
       <div
         ref={fieldRef}
         className={fieldClasses}
