@@ -122,6 +122,9 @@ struct SettingsView: View {
             }
         }
         .formStyle(.grouped)
+        // Form 在 macOS 上是贪婪容器：窗口初始高度为 0 时它会接受 0 高并被锁死，
+        // 导致设置窗口只显示按钮、表单空白。固定纵向理想尺寸，让窗口按内容真实高度撑开。
+        .fixedSize(horizontal: false, vertical: true)
     }
 
     /// 区块标题：caption secondary

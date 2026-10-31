@@ -71,4 +71,84 @@ final class SettingsWindowTests: XCTestCase {
         XCTAssertEqual(appState.settingsWindowController.form.host, "0.0.0.0")
         XCTAssertEqual(appState.settingsWindowController.form.port, "5000")
     }
+
+    /// 回归网（2026-10-31 设置窗口表单空白）：窗口内容区必须撑到表单真实高度，
+    /// Form 渲染成的滚动区（NSScrollView）可见高度必须足够。
+    /// 修复前 Form 被锁死在 0 高，窗口稳态只有 80 高（只剩两个按钮）。
+    func testWindowContentHeightFitsForm() throws {
+        let appState = makeAppState(storeURL: tempDir.appendingPathComponent("stand.json"))
+        appState.openSettings()
+        runRunLoop()
+        let window = try XCTUnwrap(appState.settingsWindowController.window)
+        XCTAssertGreaterThan(
+            window.contentRect(forFrameRect: window.frame).height, 300,
+            "窗口内容区高度必须容纳整个表单（修复前被锁死在 80）"
+        )
+        let scroll = try XCTUnwrap(
+            firstScrollView(under: try XCTUnwrap(window.contentView)),
+            "视图树里必须能找到 Form 渲染成的滚动区"
+        )
+        XCTAssertGreaterThan(scroll.frame.height, 100, "Form 滚动区可见高度必须能放下表单内容")
+    }
+
+    /// 边界：人为制造校验错误（非回环地址且不填凭证），校验文案出现时窗口要自适应增高，
+    /// 按钮不能被挤出可视区（仍完整落在窗口内容范围内）。
+    func testValidationErrorExpandsWindowAndKeepsButtonsVisible() throws {
+        let appState = makeAppState(storeURL: tempDir.appendingPathComponent("stand.json"))
+        appState.openSettings()
+        runRunLoop()
+        let window = try XCTUnwrap(appState.settingsWindowController.window)
+        let contentView = try XCTUnwrap(window.contentView)
+        let heightBefore = window.contentRect(forFrameRect: window.frame).height
+
+        // 触发「Non-loopback host requires credentials」
+        let form = appState.settingsWindowController.form
+        form.host = "0.0.0.0"
+        form.authUser = ""
+        form.authPassword = ""
+        form.apiToken = ""
+        runRunLoop()
+
+        XCTAssertNotNil(form.validation.firstMessage, "前置条件：校验错误应出现")
+        let heightAfter = window.contentRect(forFrameRect: window.frame).height
+        XCTAssertGreaterThan(heightAfter, heightBefore, "校验文案出现时窗口应自适应增高")
+
+        // 按钮区（SwiftUI 按钮在本系统渲染为 HostingView 直属的子视图）必须完整落在
+        // 窗口内容范围内——即没有被挤出可视区、仍然可点击。
+        let bounds = contentView.bounds
+        let directSubviews = contentView.subviews
+        XCTAssertGreaterThanOrEqual(directSubviews.count, 3, "表单容器 + Revert / Apply 按钮都应是 HostingView 直属子视图")
+        for subview in directSubviews {
+            XCTAssertTrue(
+                bounds.contains(subview.frame),
+                "直属子视图 \(type(of: subview)) 必须完整落在窗口内容范围内"
+            )
+        }
+        // 滚动区内容不能被压出滚动条：文档高度不得超过滚动区可见高度
+        let scroll = try XCTUnwrap(firstScrollView(under: contentView))
+        XCTAssertLessThanOrEqual(
+            scroll.documentView?.frame.height ?? .infinity,
+            scroll.frame.height + 1,
+            "校验文案出现时表单不应被压出滚动条"
+        )
+    }
+
+    // MARK: - 辅助
+
+    /// 跑一轮 runloop，让 SwiftUI / AppKit 完成布局与窗口尺寸撑开
+    private func runRunLoop(seconds: TimeInterval = 0.5) {
+        let deadline = Date().addingTimeInterval(seconds)
+        while Date() < deadline {
+            RunLoop.current.run(mode: .default, before: Date().addingTimeInterval(0.01))
+        }
+    }
+
+    /// 在视图树里按深度优先找第一个 NSScrollView（Form 在 macOS 上渲染成的滚动区）
+    private func firstScrollView(under view: NSView) -> NSScrollView? {
+        if let scroll = view as? NSScrollView { return scroll }
+        for subview in view.subviews {
+            if let found = firstScrollView(under: subview) { return found }
+        }
+        return nil
+    }
 }

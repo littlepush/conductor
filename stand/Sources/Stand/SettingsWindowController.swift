@@ -26,6 +26,11 @@ final class SettingsWindowController {
             let window = NSWindow(contentViewController: hosting)
             window.title = "Conductor Settings"
             window.styleMask = [.titled, .closable, .miniaturizable]
+            // NSWindow(contentViewController:) 创建那一刻 preferredContentSize 还是 (0,0)，
+            // 全靠后续 fitting size 二次撑开窗口，时序上不可靠。这里显式给内容尺寸并设
+            // 最小尺寸兜底，不依赖 AppKit 的异步撑开。
+            window.setContentSize(NSSize(width: 460, height: 505))
+            window.contentMinSize = NSSize(width: 460, height: 505)
             // 关窗只隐藏不销毁，重开时复用
             window.isReleasedWhenClosed = false
             window.center()
