@@ -8,13 +8,15 @@ import styles from "./canvasNodes.module.css";
 // 画布节点包装：React Flow 侧的连接点（Handle）与连线构建。
 // StepNode 组件本体不感知 React Flow（组件截图与预览直接渲染本体），
 // 这里用包装组件把左右连接点挂上；终态伪节点（END / FAILED）只有入口连接点。
+// xyflow 的选中态（selected）透传给 StepNode，让组件本体的 .selected
+// 高亮样式生效（走查批 G15 接线；样式口径以 StepNode.module.css 为准）。
 
 export interface StepNodeData extends Record<string, unknown> {
   step: StepDraft;
   entry: boolean;
 }
 
-function StepNodeWrap({ data }: NodeProps<Node<StepNodeData>>) {
+function StepNodeWrap({ data, selected }: NodeProps<Node<StepNodeData>>) {
   const { step, entry } = data;
   const target =
     step.type === "human"
@@ -39,6 +41,7 @@ function StepNodeWrap({ data }: NodeProps<Node<StepNodeData>>) {
         contract={contract}
         inputs={inputs}
         artifact={artifact}
+        selected={selected}
       />
       <Handle id="out-right" type="source" position={Position.Right} className={styles.handle} />
       <Handle id="out-top" type="source" position={Position.Top} className={styles.handle} />
