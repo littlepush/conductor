@@ -226,18 +226,18 @@ REST / WS 客户端、本地存储与状态分界的实施约定，代码在 `sr
 | 测试 | `vitest`、`@testing-library/react`、`@testing-library/dom`、`jsdom` |
 | 像素对比 | `playwright`、`pixelmatch`、`pngjs`（及 `@types/pixelmatch`、`@types/pngjs`） |
 | 静态检查 | `eslint`、`@eslint/js`、`typescript-eslint`、`eslint-plugin-react-hooks` |
-| 图标 | 内联 SVG，图形取自 lucide（ISC），与设计稿 `conductor-web.pen` 引用的图标库一致，**不引 npm 包**，见下文「图形资产」 |
+| 图标 | 内联 SVG，图形取自 lucide（ISC），与 Penpot 设计稿引用的图标库一致，**不引 npm 包**，见下文「图形资产」 |
 
 ## 图形资产
 
 Logo 三件套与图标集的图形**一律从设计稿源文件导出**，不看图临摹：
 
-- 设计稿源文件是 `designs/conductor-web.pen`（加密格式，只能通过 pencil 的 MCP 工具访问，禁止 read/grep 直读）；
-- Logo（Mark 17 / Mark 40 / Conductor）：用 pencil 的 `Export`（html-css）导出精确结构（含每个路径的 viewBox 与非缩放描边语义），再机械转换为 React 组件（`src/components/logo/`），颜色替换为 `currentColor` 随 accent；
+- 设计稿源文件在 Penpot 上：自建实例 `https://penpot.impush.cc`，团队 **PushLab**，项目 **conductor**，文件 **conductor-web**（2026-11-01 起，走查批 G 改稿完成；原 `designs/conductor-web.pen` 已删除，pencil 工具停止服务）。用浏览器登录后即可查看与编辑；
+- Logo（Mark 17 / Mark 40 / Conductor）：现用 React 组件（`src/components/logo/`）即从旧源文件按路径结构机械转换而来（颜色 `currentColor` 随 accent）。Penpot 上改 Logo 时，重新导出精确结构（含每个路径的 viewBox 与非缩放描边语义）再同步到组件；
 - 图标：设计稿的 icon 节点全部引用 lucide 库，把对应图标的 SVG 路径内联进 `src/components/icons.tsx`（`currentColor`），不引入图标 npm 包；
-- pencil 无法表达或取不到的部分，才对照 `designs/web/` 的 PNG 定稿图核对兜底。
+- 插件接口取不到的部分，才对照 `designs/web/` 的 PNG 定稿图核对，作为最后手段。
 
-**回流规则**：`conductor-web.pen` 源改版后，必须重新导出受影响的 Logo（转换脚本口径见 `src/components/logo/` 文件头注释）并复跑 `npm run visual`（Logo 相关组件图 + visual:self 基线）确认无漂移；只改源码不重导出视为资产失步。
+**回流规则**：Penpot 上的 conductor-web 改版后，必须重新导出受影响的定稿图替换 `designs/web/screens/`、`components/` 同名文件；涉及 Logo 时重新核对 `src/components/logo/` 组件结构，并复跑 `npm run visual`（Logo 相关组件图 + visual:self 基线）确认无漂移；只改源码不重导出视为资产失步。
 
 **图标核对留档（2026-10-28，U1）**：用 pencil 对 `conductor-web.pen` 做全文档 icon 节点统计，共 45 个去重图标名，与 `src/components/icons.tsx` 的 `ICON_NAMES` 逐一比对，**双向零差异**（核对方法：pencil `Get` 访问器收集 `type === "icon"` 节点的 `icon` 字段去重排序，与源文件中的 `ICON_NAMES` 常量集合比较）。后续设计稿新增图标时按同法核对。
 
