@@ -26,7 +26,10 @@ describe("mapProviderRows", () => {
           agent: { name: "OpenCode", version: "2.0.18" },
           scope: { mode: "global", workdir: null },
           duration_ms: 1,
-          models: [{}, {}] as never[],
+          models: [
+            { id: "m_1", provider_id: "p", model_id: "glm-4.7", name: "glm-4.7", variants: [], source: "fixture" },
+            { id: "m_2", provider_id: "p", model_id: "glm-5.3", name: "glm-5.3", variants: [], source: "fixture" },
+          ] as never[],
           agents: [{}] as never[],
           skills: [] as never[],
           commands: [{}] as never[],
@@ -40,13 +43,38 @@ describe("mapProviderRows", () => {
         status: "ok",
         statusOk: true,
         agent: "OpenCode 2.0.18",
-        models: 2,
+        models: "2/2",
         agents: 1,
         skills: 0,
         commands: 1,
         thought: 3,
       },
     ]);
+  });
+
+  it("走查批 G17：MODELS 列 = 组数/条目数（account 前缀条目按模型名归组）", () => {
+    const rows = mapProviderRows(
+      envelope([
+        {
+          provider: "zcode",
+          ok: true,
+          agent: { name: "zcode", version: "1.0" },
+          scope: { mode: "global", workdir: null },
+          duration_ms: 1,
+          models: [
+            { id: "account:bigmodel-individual-coding-plan/GLM-5.3", provider_id: "p", model_id: "GLM-5.3", name: "GLM-5.3", variants: [], source: "baton" },
+            { id: "account:bigmodel-offpeak-idle-plan/GLM-5.3", provider_id: "p", model_id: "GLM-5.3", name: "GLM-5.3", variants: [], source: "baton" },
+            { id: "m_3", provider_id: "p", model_id: "kimi-k3.1-pro", name: "kimi-k3.1-pro", variants: [], source: "baton" },
+          ] as never[],
+          agents: [] as never[],
+          skills: [] as never[],
+          commands: [] as never[],
+          thought_levels: [] as never[],
+        },
+      ]),
+    );
+    // 3 条 → 2 组（两条 GLM-5.3 同名归一组）
+    expect(rows[0]?.models).toBe("2/3");
   });
 
   it("agent 版本为 null 时只显示名字（不渲染 null）", () => {

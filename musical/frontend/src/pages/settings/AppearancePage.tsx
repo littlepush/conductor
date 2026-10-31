@@ -1,6 +1,6 @@
 import { Icon } from "../../components/icons";
+import { Segmented } from "../../components/Segmented";
 import { SkinPreview } from "../../components/SkinPreview";
-import { Tabs } from "../../components/Tabs";
 import { useFixture } from "../../lib/fixture";
 import { SKINS, useUiStore, type Density, type Skin } from "../../stores/ui";
 import styles from "./AppearancePage.module.css";
@@ -10,9 +10,10 @@ import styles from "./AppearancePage.module.css";
 // （键位 conductor.skin.custom 已预留，本期只渲染不写入，design-spec §四）+
 // 密度切换（standard / compact）。皮肤与密度都是纯前端设置（stores/ui.ts），
 // 切换即时生效、存 localStorage、刷新保持。
+// 走查批 G12：密度从页面级页签改为分段选择器（取值控件，不是两个子页面）。
 
-// 密度页签：设计稿顺序是 COMPACT 在前、STANDARD 在后
-const DENSITY_TABS = [
+// 密度分段：设计稿顺序是 COMPACT 在前、STANDARD 在后
+const DENSITY_ITEMS = [
   { key: "compact", label: "COMPACT" },
   { key: "standard", label: "STANDARD" },
 ];
@@ -43,11 +44,12 @@ export function AppearancePage() {
       </div>
 
       <div className={styles.densityLabel}>DENSITY</div>
-      <Tabs
-        tabs={DENSITY_TABS}
+      <Segmented
+        items={DENSITY_ITEMS}
         active={fx.kind === "on" ? "compact" : density}
         onChange={(key) => setDensity(key as Density)}
         className={styles.densityTabs}
+        ariaLabel="Density"
       />
     </div>
   );

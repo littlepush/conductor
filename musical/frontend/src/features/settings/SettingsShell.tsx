@@ -10,17 +10,19 @@ import { useServersHealth } from "./hooks";
 import styles from "./SettingsShell.module.css";
 
 // S3 设置中心外壳（designs/web/screens/S3-设置中心.png）：
-// 左导航常驻全系列（APPEARANCE / SERVERS / TEMPLATES / PROVIDERS / STORAGE / ABOUT），
+// 左导航常驻全系列（APPEARANCE / SERVERS / TEMPLATES / PROVIDERS / STORAGE /
+// STATISTICS / ABOUT，走查批 G13 每项配图标、G18 新增 STATISTICS 项），
 // 顶栏 = Logo（Mark17 + CONDUCTOR + 当前服务器 podium 版本）+ 面包屑 + × 回 S2。
 // 例外：S3.3 编排画布子路由全幅呈现（画布自带顶栏与 Inspector，见组件内注释）。
 
 const NAV_ITEMS = [
-  { key: "appearance", label: "APPEARANCE" },
-  { key: "servers", label: "SERVERS" },
-  { key: "templates", label: "TEMPLATES" },
-  { key: "providers", label: "PROVIDERS" },
-  { key: "storage", label: "STORAGE" },
-  { key: "about", label: "ABOUT" },
+  { key: "appearance", label: "APPEARANCE", icon: "palette" },
+  { key: "servers", label: "SERVERS", icon: "server" },
+  { key: "templates", label: "TEMPLATES", icon: "workflow" },
+  { key: "providers", label: "PROVIDERS", icon: "plug" },
+  { key: "storage", label: "STORAGE", icon: "database" },
+  { key: "statistics", label: "STATISTICS", icon: "chart-column" },
+  { key: "about", label: "ABOUT", icon: "info" },
 ] as const;
 
 /** 每个 fixture 数据都带 health 固定值（顶栏版本号 / chips 状态点共用）。 */
@@ -103,7 +105,10 @@ function SettingsShellBody({ servers, activeServerId, fixtureHealth, pathname, o
               to={`/settings/${item.key}`}
               className={({ isActive }) => `${styles.navItem} ${isActive ? styles.active : ""}`}
             >
-              {item.label}
+              <span className={styles.navItemInner}>
+                <Icon name={item.icon} size={12} />
+                {item.label}
+              </span>
             </NavLink>
           ))}
         </nav>

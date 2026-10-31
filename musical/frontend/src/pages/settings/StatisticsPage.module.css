@@ -1,0 +1,269 @@
+/* S3.7 Statistics 页（走查批 G18，自 S3.5 拆出的服务器侧统计）。
+   间距逐值沿用原 S3.5 服务端半区的定稿口径（指标卡高 72、图表面板间隙 6、
+   DAILY 柱区高 65）；段标题与 chips 间距按新定稿图 S3.7 微调。 */
+
+.page {
+  padding: 22px 28px;
+  display: flex;
+  flex-direction: column;
+}
+
+.title {
+  font-family: var(--font-mono);
+  font-size: 15px;
+  line-height: 20px;
+  font-weight: 700;
+  letter-spacing: 2px;
+  color: var(--text-primary);
+  margin-bottom: 7px;
+}
+
+.note {
+  font-family: var(--font-mono);
+  font-size: 9px;
+  line-height: 14px;
+  color: var(--text-dim);
+  margin-bottom: 11px;
+}
+
+.sectionTitle {
+  font-family: var(--font-mono);
+  font-size: 10px;
+  font-weight: 700;
+  letter-spacing: 2px;
+  color: var(--text-secondary);
+}
+
+.chips {
+  margin-top: 5.5px;
+  margin-bottom: 4px;
+}
+
+.cards {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(220px, 1fr));
+  gap: 12px;
+  margin-bottom: 6px;
+}
+
+.statCard {
+  background: var(--bg-panel);
+  border: 1px solid var(--border-subtle);
+  border-radius: 4px;
+  padding: 10px 16px 6px;
+  display: flex;
+  flex-direction: column;
+}
+
+.statLabel {
+  font-family: var(--font-mono);
+  font-size: 9.5px;
+  line-height: 13px;
+  letter-spacing: 1px;
+  color: var(--text-dim);
+}
+
+.statValue {
+  font-family: var(--font-mono);
+  font-size: 20px;
+  font-weight: 700;
+  line-height: 25px;
+  color: var(--text-primary);
+  margin-top: 4px;
+}
+
+.statSub {
+  font-family: var(--font-mono);
+  font-size: 9px;
+  line-height: 12px;
+  color: var(--text-dim);
+}
+
+.panel {
+  background: var(--bg-panel);
+  border: 1px solid var(--border-subtle);
+  border-radius: 4px;
+  padding: 14px 16px 27px;
+  display: flex;
+  flex-direction: column;
+  margin-bottom: 6px;
+}
+
+/* 底部小 padding 的面板（PROVIDER SHARE / TURN OUTCOMES）：
+   设计稿这两张面板上边距 14、下边距 8（DAILY 是 16 / 28） */
+.compactPanel {
+  padding-top: 14px;
+  padding-bottom: 8px;
+}
+
+.panelHead {
+  display: flex;
+  align-items: flex-start;
+  gap: 12px;
+}
+
+.panelLabel {
+  font-family: var(--font-mono);
+  font-size: 9.5px;
+  font-weight: 700;
+  line-height: 13px;
+  letter-spacing: 1.5px;
+  color: var(--text-dim);
+}
+
+.spacer {
+  flex: 1;
+}
+
+/* 7d / 30d 切换：小号页签（控件本体仍是 Tabs，只调尺寸） */
+.dailyTabs button {
+  padding: 5px 12px;
+  font-size: 10px;
+  line-height: 11px;
+}
+
+/* DAILY TURNS 柱状图（柱区高 65：数字 + 间隙 + 柱，最高 53） */
+.bars {
+  display: flex;
+  align-items: flex-end;
+  gap: 9px;
+  height: 65px;
+  margin-top: 5px;
+}
+
+.barCol {
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: flex-end;
+  height: 100%;
+}
+
+.barCount {
+  font-family: var(--font-mono);
+  font-size: 8.5px;
+  line-height: 9px;
+  color: var(--text-dim);
+  margin-bottom: 3px;
+}
+
+.bar {
+  width: 100%;
+  min-height: 2px;
+  border-radius: 4px;
+  /* 设计稿实测：accent-soft 底 + accent 1px 边（像素取色 16301f / 4aff8a） */
+  background: var(--accent-soft);
+  border: 1px solid var(--accent);
+}
+
+.barHighlight {
+  background: var(--accent);
+  border-color: var(--accent);
+}
+
+/* PROVIDER SHARE 条 */
+.shareRows {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  margin-top: 8px;
+}
+
+.shareRow {
+  display: flex;
+  align-items: flex-start;
+  gap: 12px;
+}
+
+.shareName {
+  font-family: var(--font-mono);
+  font-size: 10px;
+  line-height: 11px;
+  color: var(--text-primary);
+  flex: none;
+  width: 74px;
+}
+
+.shareTrack {
+  flex: 1;
+  height: 8px;
+  border-radius: var(--radius-pill);
+  background: var(--bg-inset);
+  overflow: hidden;
+}
+
+.shareFill {
+  display: block;
+  height: 8px;
+  border-radius: var(--radius-pill);
+}
+
+.sharePct {
+  font-family: var(--font-mono);
+  font-size: 9px;
+  line-height: 10px;
+  color: var(--text-dim);
+  flex: none;
+  width: 36px;
+  text-align: right;
+}
+
+/* TURN OUTCOMES 堆叠条（面板底 padding 小，覆盖类） */
+.outcomesPanel {
+  composes: compactPanel;
+  /* 堆叠条面板内容比 share 矮，底边距单独补到 12 */
+  padding-bottom: 12px;
+}
+
+.outcomeBar {
+  /* 设计稿堆叠条不是满宽（实测 266-924.5，宽 658） */
+  display: flex;
+  width: 658px;
+  max-width: 100%;
+  height: 10px;
+  border-radius: var(--radius-pill);
+  overflow: hidden;
+  margin-top: 3px;
+}
+
+.outcomeSegOk {
+  background: var(--ok);
+}
+
+.outcomeSegErr {
+  background: var(--err);
+}
+
+.outcomeSegDim {
+  background: var(--text-dim);
+}
+
+.legend {
+  display: flex;
+  align-items: center;
+  gap: 16px;
+  margin-top: 6px;
+}
+
+.legendItem {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-family: var(--font-mono);
+  font-size: 9px;
+  line-height: 10px;
+  color: var(--text-dim);
+}
+
+.legendDot {
+  width: 5px;
+  height: 5px;
+  border-radius: 50%;
+}
+
+.loading {
+  font-family: var(--font-mono);
+  font-size: 11px;
+  color: var(--text-dim);
+}

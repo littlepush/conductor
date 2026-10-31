@@ -38,7 +38,19 @@ export const TARGETS = [
     budget: 0.01,
     // 偏差清单（已确认 2026-10-28，U3）：实测 2.485%，冻结偏差线 2.7%（实测 + 约 0.3pp 余量）。
     // 依据与证据见 visual/calibration/u3/README.md；上调须走新的偏差清单，不得直接改数值。
+    // 走查批 G18（2026-11-01）：STORAGE 拆页后只剩浏览器半区，S3.5 与 S3.7 基准
+    // 均按批 G 定稿图重导出，偏差线随 P4 基线重定一并重新冻结。
     deviation: 0.027,
+  },
+  {
+    // 走查批 G18：服务器侧统计自 STORAGE 拆出，独立 STATISTICS 页（S3.7 定稿图）
+    name: "S3.7",
+    kind: "page",
+    hash: "/settings/statistics",
+    fixture: "storage",
+    benchmark: "designs/web/screens/S3.7-设置-Statistics.png",
+    // 通过线：差异占比 ≤ 1%（方案 §4.7-4）
+    budget: 0.01,
   },
   {
     name: "S3.6",

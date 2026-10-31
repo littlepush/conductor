@@ -2,7 +2,13 @@
 // stats 响应 → 卡片/图表模型。与组件渲染分离，便于 vitest 直接覆盖
 // （字段口径以 api.md §6 / §14 为准）。
 
-import type { MetadataEnvelope, MetadataProviderEntry, ProviderSummary, StatsResponse } from "../../lib/api/types";
+import type {
+  MetadataEnvelope,
+  MetadataModelEntry,
+  MetadataProviderEntry,
+  ProviderSummary,
+  StatsResponse,
+} from "../../lib/api/types";
 import { formatDeltaPct, formatTokenCount } from "../../lib/format";
 
 /** S3.4 Providers 表格行（失败 provider 的计数列按设计稿显示 "–"）。 */
@@ -12,11 +18,29 @@ export interface ProviderRow {
   status: string;
   statusOk: boolean;
   agent: string | null;
-  models: number | null;
+  /** 走查批 G17：MODELS 列 = 组数/条目数（如 "17/20"），同名模型按账户/套餐归组 */
+  models: string | null;
   agents: number | null;
   skills: number | null;
   commands: number | null;
   thought: number | null;
+}
+
+/**
+ * 模型分组口径（走查批 G17 定稿）：同名模型按账户/套餐归组。
+ * baton 上报的模型 id 形如 "account:<套餐>/<模型名>"（zcode 聚合全部账户配置），
+ * 这类条目归入 <模型名> 组；无 account: 前缀的条目按自身名字归组。
+ * 返回组数与条目数（Providers 页 MODELS 列与输入区 MODELS 下拉同一口径）。
+ */
+export function groupModels(models: MetadataModelEntry[]): { groups: number; total: number } {
+  const baseName = (entry: MetadataModelEntry): string => {
+    if (entry.id.startsWith("account:")) {
+      const slash = entry.id.lastIndexOf("/");
+      if (slash >= 0) return entry.id.slice(slash + 1);
+    }
+    return entry.name;
+  };
+  return { groups: new Set(models.map(baseName)).size, total: models.length };
 }
 
 /** metadata 信封 → 表格行（保持信封内顺序）。 */
@@ -38,13 +62,16 @@ function mapProviderEntry(entry: MetadataProviderEntry): ProviderRow {
       thought: null,
     };
   }
+  // 走查批 G17：MODELS 列 = 组数/条目数（同名模型按账户/套餐归组）；
+  // models 缺数据时与失败行一样显示 "–"
+  const grouped = entry.models ? groupModels(entry.models) : null;
   return {
     provider: entry.provider,
     status: "ok",
     statusOk: true,
     // agent 名必有，版本可能为 null（真实 metadata 出现过）——没有数据就不放
     agent: entry.agent ? (entry.agent.version ? `${entry.agent.name} ${entry.agent.version}` : entry.agent.name) : null,
-    models: entry.models?.length ?? null,
+    models: grouped ? `${grouped.groups}/${grouped.total}` : null,
     agents: entry.agents?.length ?? null,
     skills: entry.skills?.length ?? null,
     commands: entry.commands?.length ?? null,

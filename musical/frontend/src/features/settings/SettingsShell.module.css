@@ -78,6 +78,13 @@
   text-decoration: none;
 }
 
+/* 走查批 G13：导航项 = 图标 + 文字（图标随文字颜色 currentColor） */
+.navItemInner {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
 .navItem:hover {
   color: var(--text-primary);
 }

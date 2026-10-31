@@ -111,7 +111,10 @@ function ProvidersBody({
   return (
     <div className={styles.page}>
       <div className={styles.title}>PROVIDERS</div>
-      <div className={styles.note}>GET /api/providers · GET /api/providers/metadata?workdir=&refresh= · per server</div>
+      {/* 走查批 G10/G11 验收：界面不出现接口路径说明文；批 G17 补 MODELS 列口径 */}
+      <div className={styles.note}>
+        provider capability metadata · per server · refresh = re-probe · MODELS 列 = 组数/条目数（同名模型按账户/套餐归组）
+      </div>
 
       <div className={styles.chips}>
         <ServerChips servers={servers} health={health} activeServerId={activeServerId} onSelect={setActiveServer} />

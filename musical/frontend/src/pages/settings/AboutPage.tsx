@@ -1,5 +1,6 @@
 import { useQuery } from "@tanstack/react-query";
 
+import { LogoMark40 } from "../../components/logo/LogoMark40";
 import { OfflineNotice } from "../../features/settings/OfflineNotice";
 import { fetchHealth } from "../../lib/api/health";
 import type { HealthInfo } from "../../lib/api/types";
@@ -8,10 +9,11 @@ import { queryKeys } from "../../lib/query";
 import { selectActiveServer, useServersStore } from "../../stores/servers";
 import styles from "./AboutPage.module.css";
 
-// S3.6 设置 - 关于（designs/web/screens/S3.6-设置-About.png）：
+// S3.6 设置 - 关于（designs/web/screens/S3.6-设置-About.png，走查批 G19 改版）：
 // 版本卡的 version / protocol 来自 GET /api/health（api.md §3，永不鉴权），
 // 对当前服务器探活；探活失败显示离线提示与重试（不展示过期数据，§4.4）。
-// FROM README 两段文字是根 README 的项目简介原文（用户内容保持原文）。
+// 旧版的 FROM README 两段简介已按批 G19 移除，改为页面中部居中大 Logo
+// （Logo Mark 40 资产放大到 104 + CONDUCTOR 字标）。
 
 interface AboutFixtureData {
   health: Record<string, import("../../features/settings/hooks").FixtureHealth>;
@@ -62,17 +64,12 @@ function AboutBody({
               expects report protocol v{info.protocol} · compatible with protocol-{info.protocol} podium
             </div>
           </div>
-          <div className={styles.readme}>
-            <div className={styles.readmeTitle}>FROM README</div>
-            <p className={styles.readmeP1}>
-              一个串联多个 Agent 来编排 workflow（工作流）的项目。它把不同的 Agent
-              组织起来，在统一的编排下合作与竞争，最终完成用户交付的任务。
-            </p>
-            <p className={styles.readmeP2}>
-              Conductor（指挥家）—— 就像乐团指挥一样，它不亲自演奏每种乐器，而是协调所有
-              Agent，让它们按编排好的流程协同工作。podium = 指挥台（本地 server），baton =
-              指挥棒（agent wrapper）。
-            </p>
+          {/* 走查批 G19：居中大 Logo（Mark 40 资产 2.6 倍放大 = 104 + 字标） */}
+          <div className={styles.hero}>
+            <div className={styles.heroMark}>
+              <LogoMark40 className={styles.heroMarkSvg} />
+            </div>
+            <div className={styles.heroWord}>CONDUCTOR</div>
           </div>
         </>
       ) : health.isError ? (

@@ -1,4 +1,5 @@
-/* S3.6 About 页：标题 + 版本卡（真实 health 数据）+ FROM README（根 README 原文）。 */
+/* S3.6 About 页（走查批 G19 改版）：标题 + 版本卡（真实 health 数据）
+   + 居中大 Logo（Mark 40 资产放大 104 + CONDUCTOR 字标）。 */
 
 .page {
   padding: 22px 28px;
@@ -41,35 +42,38 @@
   color: var(--text-dim);
 }
 
-.readme {
+/* 走查批 G19：居中大 Logo。上边距 44 对应定稿图 hero 与版本卡的间距，
+   Logo 用 Mark 40 资产等比放大 2.6 倍（40 → 104，transform 不改组件内部布局）。 */
+.hero {
   display: flex;
   flex-direction: column;
-  gap: 10px;
+  align-items: center;
+  gap: 20px;
+  padding-top: 44px;
 }
 
-.readmeTitle {
+.heroMark {
+  width: 104px;
+  height: 104px;
+  overflow: hidden;
+  color: var(--accent);
+}
+
+/* Mark 40 组件固定 40×40，用 transform 放大到 104（40 × 2.6），缩放中心左上对齐 */
+.heroMarkSvg {
+  transform: scale(2.6);
+  transform-origin: top left;
+}
+
+.heroWord {
   font-family: var(--font-mono);
-  font-size: 10px;
-  line-height: 13px;
+  font-size: 30px;
+  line-height: 34px;
   font-weight: 700;
-  letter-spacing: 2px;
-  color: var(--text-secondary);
-}
-
-.readmeP1 {
-  margin: 0;
-  font-family: var(--font-body), var(--font);
-  font-size: 12px;
-  line-height: 1.7;
+  letter-spacing: 8px;
+  /* letter-spacing 会在末尾多出一个字距，左移回来保证视觉居中 */
+  margin-left: 8px;
   color: var(--text-primary);
-}
-
-.readmeP2 {
-  margin: 0;
-  font-family: var(--font-body), var(--font);
-  font-size: 12px;
-  line-height: 1.7;
-  color: var(--text-secondary);
 }
 
 .loading {

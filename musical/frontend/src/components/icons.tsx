@@ -1,6 +1,6 @@
 // 图标集：内联 SVG，颜色 currentColor 随 accent 变化。
 // 图形来自 lucide（ISC 协议，与本项目场景兼容），与设计稿使用的图标一致
-// （designs/conductor-web.pen 中的 icon 节点全部引用 lucide 库）。
+// （Penpot conductor-web 文件的 icon 节点全部引用 lucide 库）。
 // 用 <Icon name="chevron-down" size={11} /> 调用，尺寸默认 16（S0.3 图标按钮规范）。
 
 import type { ReactNode } from "react";
@@ -134,6 +134,20 @@ const GripVertical = (
 const Hand = (
   <>
     <path d="M18 11V6a2 2 0 0 0-2-2a2 2 0 0 0-2 2" /> <path d="M14 10V4a2 2 0 0 0-2-2a2 2 0 0 0-2 2v2" /> <path d="M10 10.5V6a2 2 0 0 0-2-2a2 2 0 0 0-2 2v8" /> <path d="M18 8a2 2 0 1 1 4 0v6a8 8 0 0 1-8 8h-2c-2.8 0-4.5-.86-5.99-2.34l-3.6-3.6a2 2 0 0 1 2.83-2.82L7 15" />
+  </>
+);
+
+// 图标说明：info（设置导航 ABOUT 项）与 chart-column（设置导航 STATISTICS 项）
+// 是走查批 G13/G18 新增的导航图标（lucide 同名图形，2026-11-01）。
+const Info = (
+  <>
+    <circle cx="12" cy="12" r="10" /> <path d="M12 16v-4" /> <path d="M12 8h.01" />
+  </>
+);
+
+const ChartColumn = (
+  <>
+    <path d="M3 3v16a2 2 0 0 0 2 2h16" /> <path d="M18 17V9" /> <path d="M13 17V5" /> <path d="M8 17v-3" />
   </>
 );
 
@@ -281,7 +295,7 @@ const X = (
   </>
 );
 
-export const ICON_NAMES = ["activity", "arrow-left", "arrow-right", "bot", "check", "chevron-down", "chevron-right", "chevron-up", "chevrons-left", "chevrons-right", "copy", "database", "download", "ellipsis", "eye", "file-diff", "file-text", "folder", "folder-open", "funnel", "grip-vertical", "hand", "maximize", "mic", "minus", "palette", "panel-right-close", "panel-right-open", "paperclip", "pencil", "pen-line", "play", "plug", "plus", "refresh-cw", "save", "search", "send-horizontal", "server", "settings", "square", "terminal", "trash-2", "user-check", "workflow", "x"] as const;
+export const ICON_NAMES = ["activity", "arrow-left", "arrow-right", "bot", "chart-column", "check", "chevron-down", "chevron-right", "chevron-up", "chevrons-left", "chevrons-right", "copy", "database", "download", "ellipsis", "eye", "file-diff", "file-text", "folder", "folder-open", "funnel", "grip-vertical", "hand", "info", "maximize", "mic", "minus", "palette", "panel-right-close", "panel-right-open", "paperclip", "pencil", "pen-line", "play", "plug", "plus", "refresh-cw", "save", "search", "send-horizontal", "server", "settings", "square", "terminal", "trash-2", "user-check", "workflow", "x"] as const;
 export type IconName = (typeof ICON_NAMES)[number];
 
 const PATHS: Record<IconName, ReactNode> = {
@@ -307,6 +321,8 @@ const PATHS: Record<IconName, ReactNode> = {
   "funnel": Funnel,
   "grip-vertical": GripVertical,
   "hand": Hand,
+  "info": Info,
+  "chart-column": ChartColumn,
   "maximize": Maximize,
   "mic": Mic,
   "minus": Minus,

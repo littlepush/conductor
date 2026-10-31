@@ -113,8 +113,14 @@ export function TemplatesPage() {
         </h1>
         <div className={styles.grid}>
           <span className={`${styles.cellName} text-field-label`}>NAME / ENTRY</span>
-          <span className={`${styles.cellSteps} text-field-label`}>STEPS</span>
-          <span className={`${styles.cellRules} text-field-label`}>RULES</span>
+          {/* 走查批 G14：列内只显示纯计数，「数量 / 上限」的旧写法被读成
+              「第 n 个 / 共 16 个」；上限挪到列头 tooltip（画布状态栏校验同口径） */}
+          <span className={`${styles.cellSteps} text-field-label`} title="steps · capacity 16">
+            STEPS
+          </span>
+          <span className={`${styles.cellRules} text-field-label`} title="transitions · capacity 64">
+            RULES
+          </span>
           <span className={`${styles.cellUpdated} text-field-label`}>UPDATED</span>
           <span className={`${styles.cellActions} text-field-label`}>ACTIONS</span>
         </div>
@@ -136,8 +142,8 @@ export function TemplatesPage() {
                 <span className={styles.name}>{row.name}</span>
                 <span className={styles.entry}>entry: {row.entry}</span>
               </span>
-              <span className={`${styles.cellSteps} ${styles.metric}`}>{row.steps} / 16</span>
-              <span className={`${styles.cellRules} ${styles.metric}`}>{row.rules} / 64</span>
+              <span className={`${styles.cellSteps} ${styles.metric}`}>{row.steps}</span>
+              <span className={`${styles.cellRules} ${styles.metric}`}>{row.rules}</span>
               <span className={`${styles.cellUpdated} ${styles.metric}`}>{row.updatedAt}</span>
               <span className={styles.cellActions}>
                 {confirming === row.name ? (

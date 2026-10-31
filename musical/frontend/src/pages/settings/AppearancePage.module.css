@@ -149,12 +149,12 @@
   margin-bottom: 7px;
 }
 
-/* 密度页签：设计稿每个页签宽约 176（两格共 352），控件本体仍是 Tabs。
-   容器必须 inline 化（否则页签控件被拉满整行）。 */
+/* 密度分段选择器（走查批 G12 改版）：设计稿每段宽约 128-138（两段共 ~272），
+   容器必须 inline 化（否则分段控件被拉满整行）。 */
 .densityTabs {
   align-self: flex-start;
 }
 
 .densityTabs button {
-  min-width: 176px;
+  min-width: 128px;
 }

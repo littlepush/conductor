@@ -102,15 +102,33 @@ function seedRecentWorkdirs(): void {
 
 // ---------- S3.4 Providers：metadata 信封（api.md §6，baton 信封原样形态） ----------
 
-function modelEntries(count: number): MetadataModelEntry[] {
-  return Array.from({ length: count }, (_, index) => ({
-    id: `m_${index + 1}`,
-    provider_id: "p",
-    model_id: `model-${index + 1}`,
-    name: `model-${index + 1}`,
-    variants: [],
-    source: "fixture",
-  }));
+function modelEntries(count: number, duplicateGroups = 0): MetadataModelEntry[] {
+  // duplicateGroups > 0 时，末尾若干条目改成 account 前缀的重复模型
+  // （走查批 G17：zcode 聚合全部账户/套餐配置的真实形态；opencode 示例 = 17 组 / 20 条）
+  return Array.from({ length: count }, (_, index) => {
+    const uniqueName = `model-${index + 1}`;
+    if (index >= count - duplicateGroups) {
+      const groupIndex = index - (count - duplicateGroups);
+      const base = `model-${groupIndex + 1}`;
+      const plan = ["bigmodel-individual-coding-plan", "bigmodel-offpeak-idle-plan", "team-plan"][groupIndex] ?? "team-plan";
+      return {
+        id: `account:${plan}/${base}`,
+        provider_id: "p",
+        model_id: base,
+        name: base,
+        variants: [],
+        source: "fixture",
+      };
+    }
+    return {
+      id: `m_${index + 1}`,
+      provider_id: "p",
+      model_id: uniqueName,
+      name: uniqueName,
+      variants: [],
+      source: "fixture",
+    };
+  });
 }
 
 function agentEntries(count: number): MetadataAgentEntry[] {
@@ -158,7 +176,7 @@ const FIXTURE_METADATA: MetadataEnvelope = {
       agent: { name: "OpenCode", version: "2.0.18" },
       scope: { mode: "global", workdir: null },
       duration_ms: 1200,
-      models: modelEntries(20),
+      models: modelEntries(20, 3),
       agents: agentEntries(13),
       skills: skillEntries(8),
       commands: commandEntries(2),
@@ -476,7 +494,7 @@ const FIXTURE_S2_METADATA: import("../lib/api/types").MetadataEnvelope = {
       agent: { name: "OpenCode", version: "2.0.18" },
       scope: { mode: "global", workdir: null },
       duration_ms: 1200,
-      models: modelEntries(20),
+      models: modelEntries(20, 3),
       agents: [
         { id: "build", name: "build", kind: "primary", description: "", source: "fixture", default: true },
         { id: "review", name: "review", kind: "primary", description: "", source: "fixture" },

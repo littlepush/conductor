@@ -70,3 +70,6 @@ npm-debug.log*
 # 打包配置入库（可复现构建）
 !podium.spec
 !baton.spec
+
+# 浏览器自动化工具的页面快照残片（playwright-cli 会话产物，不进版本库）
+.playwright-cli/
