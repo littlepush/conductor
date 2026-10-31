@@ -107,3 +107,38 @@
   text-overflow: ellipsis;
   white-space: nowrap;
 }
+
+/* 分组头（走查批 G17 MODELS 分组下拉，S2.4.1 定稿口径）：
+   组名 + 右延线，行高 20；条目右侧 hint 为账户/套餐暗色注记。 */
+.groupHead {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 5px 8px 3px;
+}
+
+.groupName {
+  font-family: var(--font-mono);
+  font-size: 10px;
+  line-height: 12px;
+  font-weight: 700;
+  color: var(--text-secondary);
+}
+
+.groupSpacer {
+  flex: 1;
+  height: 1px;
+  background: var(--border-subtle);
+}
+
+.itemHint {
+  flex: none;
+  max-width: 55%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-family: var(--font-mono);
+  font-size: 8.5px;
+  line-height: 10px;
+  color: var(--text-dim);
+}

@@ -5,6 +5,7 @@ import { useLocation, useNavigate } from "react-router";
 import { IconButton } from "../../components/IconButton";
 import { Icon } from "../../components/icons";
 import { showToast } from "../../components/toastStore";
+import { useFileViewerStore } from "../../stores/fileViewer";
 import { useServersHealth } from "../settings/hooks";
 import { deleteSession, renameSession } from "../../lib/api/sessions";
 import type { ServerEntry, SessionDetail } from "../../lib/api/types";
@@ -16,15 +17,18 @@ import { stepProgress, buildTranscript, type TurnTimeline } from "./timeline/mod
 import { useTimelineStore, timelineNow } from "./timeline/store";
 import styles from "./SessionHeader.module.css";
 
-// S2 会话头（navigation.md「S2 会话头」）：
-// - workdir chip：点击复制路径；server tag：只读标识；template chip → S3.3；
+// S2 会话头（navigation.md「S2 会话头」，走查批 G2 改版）：
+// - workdir chip：只保留 Folder 图标（完整路径走原生 tooltip），点击 = 打开文件
+//   查看抽屉（根目录即会话 workdir）；「复制路径」挪入 ⋯ 菜单（Copy workdir）；
+// - server tag：只读标识；template chip → S3.3；
 // - 右侧状态文：session_id 短格式（前缀 + 8 位，如 cs_01J9X4KM）+ 在途 turn 实时
 //   状态（时间线 store 的最新 turn）：waiting_human / RUNNING（elapsed 走动）/
 //   COMPLETED · duration / FAILED + 编排 turn 追加 " · STEP n/m"（steps_total > 1，
 //   §4.2b 口径）；turn_id 不在头部展示（⋯ 菜单有 Copy session_id，URL hash 也带），
 //   per-turn 详情看右栏 TURN 页签（选中 turn，见 timeline store selection）；
-// - ⋯ 菜单四动作：Rename（就地输入 → PATCH，列表标题刷新）/ Copy session_id /
-//   Export Transcript（纯前端 markdown 拼接下载）/ Delete（行内确认 → 删后回空态）。
+// - ⋯ 菜单动作：Rename（就地输入 → PATCH，列表标题刷新）/ Copy session_id /
+//   Copy workdir（G2 新增）/ Export Transcript（纯前端 markdown 拼接下载）/
+//   Delete（行内确认 → 删后回空态）。
 
 interface SessionHeaderProps {
   server: ServerEntry;
@@ -184,12 +188,31 @@ export function SessionHeader({ server, session, draftTemplate, draftWorkdir = "
     : null;
 
   // 复制反馈统一走全局轻提示（右下角 "✓ copied" 浮层，Issue #22 定稿），
-  // 不再用 chip 描边变色（原 copied 态已移除）
+  // 不再用 chip 描边变色（原 copied 态已移除）。
+  // 走查批 G2：「复制 workdir 路径」从 chip 点击挪入 ⋯ 菜单。
   const copyWorkdir = () => {
     if (!workdir) {
       return;
     }
     void navigator.clipboard?.writeText(workdir).then(() => showToast("copied"));
+    setMenuOpen(false);
+  };
+
+  // 走查批 G2：workdir chip 点击 = 打开文件查看抽屉（根目录即会话 workdir；
+  // 草稿态没有会话 id，fs 接口不可用，chip 保持禁用）。
+  const openWorkdirDrawer = () => {
+    const sid = session?.session_id ?? route.sid;
+    if (!workdir || !sid) {
+      return;
+    }
+    useFileViewerStore.getState().open({
+      kind: "path",
+      serverId: server.id,
+      sessionId: sid,
+      path: "",
+      workdir,
+      diff: null,
+    });
   };
 
   const invalidateSession = () => {
@@ -257,15 +280,15 @@ export function SessionHeader({ server, session, draftTemplate, draftWorkdir = "
         {server.name.toLowerCase()}
       </span>
 
+      {/* 走查批 G2：chip 只留 Folder 图标（完整路径走原生 tooltip），点击打开文件抽屉 */}
       <button
         type="button"
         className={styles.workdirChip}
-        title={workdir ? `Copy ${workdir}` : "no workdir"}
-        disabled={!workdir}
-        onClick={copyWorkdir}
+        title={workdir ?? "no workdir"}
+        disabled={!workdir || !session}
+        onClick={openWorkdirDrawer}
       >
         <Icon name="folder" size={12} />
-        <span className={styles.workdirPath}>{workdir || "–"}</span>
       </button>
 
       {templateLabel && (
@@ -372,6 +395,16 @@ export function SessionHeader({ server, session, draftTemplate, draftWorkdir = "
                   >
                     <Icon name="copy" size={12} />
                     Copy session_id
+                  </button>
+                  {/* 走查批 G2：复制路径从 workdir chip 点击挪入 ⋯ 菜单 */}
+                  <button
+                    type="button"
+                    className={styles.menuItem}
+                    disabled={!workdir}
+                    onClick={copyWorkdir}
+                  >
+                    <Icon name="folder" size={12} />
+                    Copy workdir path
                   </button>
                   <button
                     type="button"

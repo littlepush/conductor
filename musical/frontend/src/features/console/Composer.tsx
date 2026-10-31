@@ -149,10 +149,29 @@ export function Composer({ server, session, draftKey }: ComposerProps) {
   }, [currentProvider]);
 
   // MODELS 下拉（Issue #21）：选项 = 当前 provider 的 models 清单（id 即发布参数
-  // 的 model 值，provider_id/model_id 形态）；仅 TEMPLATE = none 渲染
+  // 的 model 值，provider_id/model_id 形态）；仅 TEMPLATE = none 渲染。
+  // 走查批 G17：同名模型按账户/套餐归组（S2.4.1 定稿）——id 形如
+  // "account:<套餐>/<模型名>" 的条目归入 <模型名> 组，组内条目右侧注记套餐名；
+  // 没有 account 前缀重复名的 provider 保持平铺（避免每条一组一头的噪音）。
   const modelOptions: SelectOption[] = useMemo(() => {
     const entries = currentProvider?.models ?? [];
-    return entries.map((m) => ({ value: m.id, label: m.name }));
+    const withMeta = entries.map((m) => {
+      const prefixed = m.id.startsWith("account:");
+      const slash = m.id.lastIndexOf("/");
+      const base = prefixed && slash >= 0 ? m.id.slice(slash + 1) : m.name;
+      const plan = prefixed && slash >= 0 ? m.id.slice("account:".length, slash) : null;
+      return { value: m.id, label: m.name, base, plan };
+    });
+    const groupCount = new Set(withMeta.map((m) => m.base)).size;
+    if (groupCount >= withMeta.length) {
+      return withMeta.map(({ value, label }) => ({ value, label }));
+    }
+    return withMeta.map(({ value, label, base, plan }) => ({
+      value,
+      label,
+      group: base,
+      hint: plan ?? undefined,
+    }));
   }, [currentProvider]);
 
   const templateOptions: SelectOption[] = useMemo(() => {

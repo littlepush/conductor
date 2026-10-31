@@ -11,6 +11,10 @@ export interface SelectOption {
   value: string;
   label: string;
   disabled?: boolean;
+  /** 走查批 G17：分组头文字。相邻条目组名相同只渲染一次组头（MODELS 分组下拉）。 */
+  group?: string;
+  /** 条目右侧的暗色注记（如账户/套餐名，S2.4.1 定稿口径）。 */
+  hint?: string;
 }
 
 interface SelectProps {
@@ -52,9 +56,11 @@ export function Select({ value, options, onChange, disabled = false, placeholder
     if (!open) return;
     const rect = fieldRef.current?.getBoundingClientRect();
     if (!rect) return;
-    const estimate = options.length * 26 + 16;
+    // 分组头每条约 20px（走查批 G17 MODELS 分组下拉），计入面板高度估算
+    const groupHeads = new Set(options.map((o) => o.group).filter((g) => g !== undefined)).size;
+    const estimate = options.length * 26 + groupHeads * 20 + 16;
     setDropUp(rect.bottom + estimate > window.innerHeight);
-  }, [open, options.length]);
+  }, [open, options]);
 
   const current = options.find((o) => o.value === value) ?? null;
   const fieldClasses = [
@@ -85,7 +91,7 @@ export function Select({ value, options, onChange, disabled = false, placeholder
       </div>
       {open && (
         <div className={`${styles.panel} ${dropUp ? styles.panelUp : ""}`} role="listbox">
-          {options.map((option) => {
+          {options.map((option, index) => {
             const selected = option.value === value;
             const itemClasses = [
               styles.item,
@@ -94,21 +100,31 @@ export function Select({ value, options, onChange, disabled = false, placeholder
             ]
               .filter(Boolean)
               .join(" ");
+            // 分组头：相邻条目组名相同只渲染一次（走查批 G17 MODELS 分组下拉）
+            const showGroup = option.group !== undefined && options[index - 1]?.group !== option.group;
             return (
-              <div
-                key={option.value}
-                role="option"
-                aria-selected={selected}
-                aria-disabled={option.disabled}
-                className={itemClasses}
-                onClick={() => {
-                  if (option.disabled) return;
-                  onChange(option.value);
-                  setOpen(false);
-                }}
-              >
-                <span className={styles.itemLabel}>{option.label}</span>
-                {selected && <Icon name="check" size={10} />}
+              <div key={option.value}>
+                {showGroup && (
+                  <div className={styles.groupHead} role="presentation">
+                    <span className={styles.groupName}>{option.group}</span>
+                    <span className={styles.groupSpacer} />
+                  </div>
+                )}
+                <div
+                  role="option"
+                  aria-selected={selected}
+                  aria-disabled={option.disabled}
+                  className={itemClasses}
+                  onClick={() => {
+                    if (option.disabled) return;
+                    onChange(option.value);
+                    setOpen(false);
+                  }}
+                >
+                  <span className={styles.itemLabel}>{option.label}</span>
+                  {option.hint && <span className={styles.itemHint}>{option.hint}</span>}
+                  {selected && <Icon name="check" size={10} />}
+                </div>
               </div>
             );
           })}

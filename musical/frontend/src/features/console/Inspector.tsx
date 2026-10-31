@@ -97,9 +97,9 @@ function TurnAccordion({
   const now = useTimelineStore((s) => timelineNow(s));
   const order = timeline.order;
   const expandedId = stored && timeline.turns[stored] ? stored : (order[order.length - 1] ?? null);
-  // 倒序展示：最新 turn 排第一（#n 编号仍按时间正序，最新号最大），
-  // 一屏先看到展开的最新 turn，而不是整片收起灰行（Issue #19 定稿）
-  const display = order.map((turnId, index) => ({ turnId, ordinal: index + 1 })).reverse();
+  // 正序展示（走查批 G7 改版，推翻 Issue #19 的倒序定稿）：#1 在顶、最新在底部，
+  // 与左侧时间线阅读方向一致；「默认展开最新 turn」语义保留（用户推翻倒序时确认）。
+  const display = order.map((turnId, index) => ({ turnId, ordinal: index + 1 }));
   return (
     <div className={styles.turnAccordion}>
       {display.map(({ turnId, ordinal }) => {

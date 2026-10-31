@@ -55,10 +55,11 @@
   flex: none;
   display: inline-flex;
   align-items: center;
-  gap: 7px;
-  max-width: 280px;
+  /* 走查批 G2：chip 只留 Folder 图标（完整路径走 tooltip），宽随图标收窄 */
+  width: 24px;
+  justify-content: center;
   height: 24px;
-  padding: 0 6px;
+  padding: 0;
   border: 1px solid var(--border-subtle);
   border-radius: var(--radius-ctl);
   background: var(--bg-panel);
@@ -71,12 +72,6 @@
 .workdirChip:hover {
   border-color: var(--border-strong);
   color: var(--text-primary);
-}
-
-.workdirPath {
-  overflow: hidden;
-  white-space: nowrap;
-  text-overflow: ellipsis;
 }
 
 /* 模板 chip：accent 描边（草稿已选模板时的焦点态，S2.4）。
