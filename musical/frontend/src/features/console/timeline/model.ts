@@ -58,7 +58,7 @@ export interface TurnTimeline {
   artifacts: Artifact[] | null;
   /** REST 补齐：转移评估（null = 尚未拉取） */
   transitions: TransitionRecord[] | null;
-  /** 折叠态（S2.5 折叠行；多 turn 时旧的默认折叠） */
+  /** 折叠态（S2.5 折叠行；全部 turn 默认展开，仅用户点行头手动折叠） */
   collapsed: boolean;
 }
 
@@ -128,15 +128,8 @@ function upsertTurn(state: SessionTimeline, turn: Turn): SessionTimeline {
         collapsed: false,
       };
   const turns = { ...state.turns, [turn.turn_id]: entry };
-  // 新 turn 到达：更早的终态 turn 自动折叠（S2.5 形态：最新 turn 展开、旧的折叠）
-  if (!existing) {
-    for (const id of state.order) {
-      const prior = turns[id];
-      if (prior && isTerminalStatus(prior.turn.status) && !prior.collapsed) {
-        turns[id] = { ...prior, collapsed: true };
-      }
-    }
-  }
+  // 新 turn 到达不再自动折叠更早终态 turn（走查批 G21 定稿规则：全部 turn 默认
+  // 展开、用户输入行打开即可见；折叠只由用户点行头手动触发，见 toggleCollapsed）
   const order = existing
     ? state.order
     : [...state.order, turn.turn_id].sort((a, b) => {

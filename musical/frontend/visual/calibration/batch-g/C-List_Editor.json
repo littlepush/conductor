@@ -1,0 +1,10 @@
+{
+  "benchmark": "designs/web/components/C-List_Editor.png",
+  "ratio": 0.06112,
+  "diffCount": 6749,
+  "budget": 0.0711,
+  "deviation": null,
+  "structure": "pass",
+  "threshold": 0.1,
+  "archivedAt": "2026-10-31T14:41:00.565Z"
+}

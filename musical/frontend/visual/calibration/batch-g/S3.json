@@ -1,0 +1,10 @@
+{
+  "benchmark": "designs/web/screens/S3-设置中心.png",
+  "ratio": 0.01328,
+  "diffCount": 68859,
+  "budget": 0.01,
+  "deviation": 0.015,
+  "structure": "pass",
+  "threshold": 0.1,
+  "archivedAt": "2026-10-31T14:41:00.549Z"
+}

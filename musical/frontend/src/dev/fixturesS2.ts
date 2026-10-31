@@ -163,12 +163,11 @@ function makeTurnTimeline(overrides: Partial<TurnTimeline> & { turn: Turn }): Tu
 const TURN_PREV_ID = "tn_turn1";
 
 /** 更早完成的 turn #1（设计稿右栏 #1 收起行：把对账模块… / completed / 42.1s；
- *  时间线排在当前 turn 之前，右栏倒序后排在最底下）。S2 / S2.1 / S2.3 共用。 */
+ *  时间线排在当前 turn 之前，右栏倒序后排在最底下）。S2 / S2.1 / S2.3 共用。
+ *  时间线内默认展开（走查批 G21：全部 turn 默认展开、新 turn 不自动折叠），
+ *  右栏收起行样式由手风琴自身承载，不依赖时间线折叠态。 */
 function makePrevTurn(): TurnTimeline {
   return makeTurnTimeline({
-    // 时间线里收起（25px 折叠行）：设计稿 S2 时间线顶部恰为裁剪区，
-    // 实现首帧从顶部渲染（Timeline 注释：S2 定稿图形态），收起把位移压到最小
-    collapsed: true,
     turn: makeTurn({
       turn_id: TURN_PREV_ID,
       status: "completed",
@@ -465,6 +464,8 @@ const S25_TURN1 = makeTurnTimeline({
     template_name: "dev-pipeline",
     template_version: 3,
   }),
+  // 显式收起 = 手动折叠演示（S2.5 折叠态；G21 后默认全部展开，这里的折叠
+  // 对应用户点行头的手动折叠，fixture 直接种子该态）
   collapsed: true,
   jobs: [
     makeJob({ job_id: "jb_t1a", turn_id: TURN1_ID, step_id: "archer", seq: 1, duration_ms: 38200, started_at: "2026-10-25T13:00:01Z", finished_at: "2026-10-25T13:00:39Z" }),

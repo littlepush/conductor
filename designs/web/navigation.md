@@ -71,7 +71,7 @@ S2 与 S3 顶栏同一规格（高 50、bg-panel + 下边线）：Logo 组（`C 
 
 | 控件 | 去向 · 结果 |
 | --- | --- |
-| provider / agent / thought / template 下拉 | 弹层：选项来自 /api/providers/metadata、/api/templates |
+| provider / agent / thought / template 下拉 | 弹层：选项来自 /api/providers/metadata、/api/templates。规则（走查批 G6 定稿）：发送成功后仅清空文本与附件，五个选择框保持选中不清空；打开已有会话且本地草稿为空时，按最近一条 turn 的参数（provider / agent / thought / template / model）回填 |
 | 📎 附件 | 系统：文件选择，进入输入区附件栏 chip，发送为 resource_link（上传走 POST /api/uploads，以返回的 uri 构造 resource_link 块；已实现，见 podium api.md §15） |
 | 🎙 语音 | 状态：录音，转写后回填输入框 |
 | SEND / QUEUE / STOP | 动作：空闲发送、进行中排队、STOP 取消当前 turn |
@@ -136,7 +136,7 @@ S2 与 S3 顶栏同一规格（高 50、bg-panel + 下边线）：Logo 组（`C 
 
 | 位置 | 控件 | 去向 · 结果 |
 | --- | --- | --- |
-| S2 消息区 | turn 折叠行 ▸ / ▾ | 状态：折叠 = TURN #n + status + jobs 数 + duration + prompt_summary 单行卡；展开显示该 turn 完整事件流，演示见 S2.5。动作：点击 = 选中该 turn（右栏随之切换）+ 折叠/展开，默认选中最新 turn，选中态高亮 |
+| S2 消息区 | turn 折叠行 ▸ / ▾ | 状态：折叠 = TURN #n + status + jobs 数 + duration + prompt_summary 单行卡；展开显示该 turn 完整事件流，演示见 S2.5。动作：点击 = 选中该 turn（右栏随之切换）+ 折叠/展开，默认选中最新 turn，选中态高亮。默认值口径（走查批 G21 定稿）：全部 turn 默认展开（新 turn 到达不自动折叠），用户输入行打开即可见；折叠只由手动点击触发 |
 | 全局 | 复制操作（Copy session_id、workdir chip 等） | 动作：右下角浮层轻提示 `copied`（✓ accent + 文字 12px；底色 `bg-elevated` + 描边 `border-strong`，圆角 radius-ctl；淡入 150ms 上移 4px，停留 1600ms，淡出 150ms；颜色全取变量随三皮肤联动），出现位置示意见 S2.2 |
 | S2 消息区 | 文件路径链接（tool_call / FILES 行） | 弹层：文件查看顶层右抽屉（全高、720 宽、Explorer + 内容区、语法高亮、md = PREVIEW/SOURCE、code = SOURCE/DIFF、只读；workdir 文件浏览已实现：列目录 GET …/fs?path=…、读内容 GET …/fs/content?path=…，见 podium api.md §13），演示见 S2.6 / S2.8 |
 | S3.4 | providers 表 | 页面：字段 = GET /api/providers（ok / collected_at）+ metadata 信封（agent.name + version、models / agents / skills / commands / thought 计数、error.code）；没有 AUTH 列；REFRESH 带 refresh=true |
@@ -145,4 +145,5 @@ S2 与 S3 顶栏同一规格（高 50、bg-panel + 下边线）：Logo 组（`C 
 
 | 日期 | 条目 | 口径来源 |
 | --- | --- | --- |
+| 2026-10-31 | 「S2 输入区」provider / agent / thought / template 下拉行补规则：发送后五选择框不清空、重开按最近一条 turn 回填（G6）；「其他」表 turn 折叠行默认值口径改为「全部 turn 默认展开、手动可折叠」（G21） | 走查批 G 变更报告（用户 2026-10-31 确认 G6 / G21 规则）；实现见批次 G P2 |
 | 2026-10-29 | 「S2 侧栏」session 条目 × 行：关闭去向改为「关当前会话时切到最近使用的其他打开实例，没有则回空白草稿页」；「S2 消息区与右侧面板」右侧面板 » 行：折叠状态补充「按会话实例记忆（新实例初值取该服务器的历史偏好）」 | 会话页多实例正式方案 §2.3 用户确认决策（D1 / D3）+ 方案 §9.2 文档清单；实现见方案 §7 阶段 1（实例注册表与生命周期） |

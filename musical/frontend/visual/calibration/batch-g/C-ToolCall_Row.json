@@ -1,0 +1,10 @@
+{
+  "benchmark": "designs/web/components/C-ToolCall_Row.png",
+  "ratio": 0.02637,
+  "diffCount": 1139,
+  "budget": 0.0385,
+  "deviation": null,
+  "structure": "pass",
+  "threshold": 0.1,
+  "archivedAt": "2026-10-31T14:41:00.561Z"
+}

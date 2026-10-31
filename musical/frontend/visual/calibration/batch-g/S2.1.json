@@ -1,0 +1,10 @@
+{
+  "benchmark": "designs/web/screens/S2.1-任务执行台-running流式.png",
+  "ratio": 0.0778,
+  "diffCount": 403312,
+  "budget": 0.01,
+  "deviation": 0.084,
+  "structure": "pass",
+  "threshold": 0.1,
+  "archivedAt": "2026-10-31T14:41:00.559Z"
+}

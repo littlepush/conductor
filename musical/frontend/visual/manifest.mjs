@@ -63,7 +63,13 @@ export const TARGETS = [
     budget: 0.01,
     // 偏差清单（已确认 2026-10-28，U4）：实测 1.155%，冻结偏差线 1.5%。
     // 依据与证据见 visual/calibration/u4/README.md；上调须走新的偏差清单，不得直接改数值。
+    // 走查批 G（2026-10-31，G10 删页脚接口说明文）：页脚说明文删除，弹窗卡片
+    // 底缘上移 ~51 物理 px——基准 PNG 重导出时带上了该说明文（文字检索 designs/
+    // 无此文案，以 PNG 为准），包围盒底边容差临时放宽到 60，模态内部几何由
+    // 检查带锁定；S1 系基准待 P1 设计改稿重导出后恢复 3px 容差并重定。
+    // 实测 1.186%，在 1.5% 冻结偏差线内。证据见 visual/calibration/batch-g/README.md。
     deviation: 0.015,
+    bboxTolerance: 60,
   },
   {
     name: "S1.1",
@@ -75,7 +81,11 @@ export const TARGETS = [
     // 通过线：差异占比 ≤ 1%（方案 §4.7-4）
     budget: 0.01,
     // 偏差清单（已确认 2026-10-28，U4）：实测 1.021%，冻结偏差线 1.3%。证据同上。
+    // 走查批 G（2026-10-31，G11 删页脚接口说明文）：同 S1，包围盒底边容差临时
+    // 放宽到 60（基准 PNG 带说明文、实现已删），检查带锁定模态内部几何；
+    // 实测 1.055%，在 1.3% 冻结偏差线内。证据见 visual/calibration/batch-g/README.md。
     deviation: 0.013,
+    bboxTolerance: 60,
   },
   {
     name: "S1.2",
@@ -87,7 +97,11 @@ export const TARGETS = [
     // 通过线：差异占比 ≤ 1%（方案 §4.7-4）
     budget: 0.01,
     // 偏差清单（已确认 2026-10-28，U4）：实测 1.182%，冻结偏差线 1.5%。证据同上。
+    // 走查批 G（2026-10-31，G10 删页脚接口说明文，s1-2 为空白页签同带该文）：
+    // 同 S1，包围盒底边容差临时放宽到 60；实测 1.213%，在 1.5% 冻结偏差线内。
+    // 证据见 visual/calibration/batch-g/README.md。
     deviation: 0.015,
+    bboxTolerance: 60,
   },
   {
     name: "S3.1",
@@ -310,6 +324,10 @@ export const TARGETS = [
     // 走查批 E（2026-10-29，Issue #35 输入区改版，纯实现）：SEND 排 bottom-right +
     // 输入盒 5 行上限，实测 6.275%，线内下降沿用 6.7%。证据见
     // visual/calibration/batch-e/README.md。
+    // 走查批 G（2026-10-31，G21 新 turn 默认不折叠 + G4/G6 输入区改版）：时间线
+    // 更早 turn 由折叠行变展开（S2 系 fixture 同步去默认折叠种子），顶部渲染区
+    // 内容重排；实测 6.260%，线内下降沿用 6.7%。证据见
+    // visual/calibration/batch-g/README.md。
     deviation: 0.067,
   },
   {
@@ -328,6 +346,8 @@ export const TARGETS = [
     // 走查批 D（2026-10-29，Issue #19，基准重导出）：同 S2 倒序改版时间线位移，
     // 实测 8.116%，偏差线上调至 8.4%。证据见 visual/calibration/batch-d/README.md。
     // 走查批 E（2026-10-29，Issue #35，纯实现）：实测 8.000%，线内沿用 8.4%。
+    // 走查批 G（2026-10-31，G21 + G4/G6）：同 S2，实测 7.780%，线内沿用 8.4%。
+    // 证据见 visual/calibration/batch-g/README.md。
     deviation: 0.084,
   },
   {
@@ -348,6 +368,8 @@ export const TARGETS = [
     // 右下角新增 "✓ copied" 浮层 + 页签文字下移 5px，实测 5.010%，沿用 5.1% 通过。
     // 证据见 visual/calibration/batch-d/README.md。
     // 走查批 E（2026-10-29，Issue #35，纯实现）：实测 4.911%，线内沿用 5.1%。
+    // 走查批 G（2026-10-31，G21 + G4/G6）：同 S2，实测 4.934%，线内沿用 5.1%。
+    // 证据见 visual/calibration/batch-g/README.md。
     // 包围盒容差 6（仅右边，2026-10-28 四边实测见 calibration/u6/README §四）：
     // 基准右缘锚 = 顶栏徽章墨缘 2845；实际右缘锚 = tab » 图标墨缘 2849（漂移 4）。
     // 同一实现的 tab » 在 2848~2849 间亚像素抖动，而 S2/S2.1 基准右缘由 tokens
@@ -371,6 +393,8 @@ export const TARGETS = [
     // 走查批 D（2026-10-29，Issue #19，基准重导出）：同 S2 倒序改版时间线位移，
     // 实测 6.627%，偏差线上调至 6.9%。证据见 visual/calibration/batch-d/README.md。
     // 走查批 E（2026-10-29，Issue #35，纯实现）：实测 6.521%，线内沿用 6.9%。
+    // 走查批 G（2026-10-31，G21 + G4/G6）：同 S2，实测 6.457%，线内沿用 6.9%。
+    // 证据见 visual/calibration/batch-g/README.md。
     deviation: 0.069,
     // 同 S2.2（四边实测归因相同）：基准右缘锚 = 顶栏徽章 2845，实际 = tab » 2849。
     bboxTolerance: 6,
@@ -395,6 +419,9 @@ export const TARGETS = [
     // 悬浮 «| 图标重建为 48 窄轨（« 行头 + 图标计数），实测 3.761%，沿用 3.9% 通过。
     // 证据见 visual/calibration/batch-d/README.md。
     // 走查批 E（2026-10-29，Issue #35，纯实现）：实测 3.763%，线内沿用 3.9%。
+    // 走查批 G（2026-10-31，G21 手动折叠保留 + G4/G6）：S2.5 折叠态 fixture 为显式
+    // 种子（手动折叠演示），渲染形态不变；实测 3.772%，线内沿用 3.9%。
+    // 证据见 visual/calibration/batch-g/README.md。
     // 包围盒容差 6（仅右边，四边实测见 calibration/u6/README §四）：
     // 基准右缘锚 = « 边条图标墨缘 2850（布局 C 导出）；实际右缘锚 = 顶栏徽章
     // 墨缘 2845（实际侧 « 图标墨缘 2847 未成为全局右缘），漂移 5。
@@ -511,6 +538,8 @@ export const TARGETS = [
     // 走查批 E（2026-10-29，Issue #31/#32 终端字体 + 行高 + fit 口径，纯实现）：
     // 真实终端路径，fixture 静态体行距 20 未动；实测 5.538%，线内下降沿用 5.9%。
     // 证据见 visual/calibration/batch-e/README.md。
+    // 走查批 G（2026-10-31，G21 + G4/G6）：同 S2，实测 5.329%，线内沿用 5.9%。
+    // 证据见 visual/calibration/batch-g/README.md。
     deviation: 0.059,
     // 包围盒容差 6（仅右边，归因同 S2.2/S2.6 纪律）：基准终端头 Close 图标墨缘 2850，
     // 实现侧 TerminalDock Close 墨缘 2844（基准随 u11d 重导出右移，实现未改），互差 6。

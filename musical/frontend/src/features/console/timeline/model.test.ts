@@ -157,6 +157,14 @@ describe("applyFrame：turn 按 turn_id upsert", () => {
     state = applyFrame(state, { frame: "turn", turn_id: "tn_old", turn: older });
     expect(state.order).toEqual(["tn_old", "tn_new"]);
   });
+
+  it("新 turn 到达不移折更早 turn（G21：全部默认展开，折叠只由手动触发）", () => {
+    const first = makeTurn({ turn_id: "tn_1", status: "completed" });
+    let state = applyFrame(emptyTimeline(), { frame: "turn", turn_id: "tn_1", turn: first });
+    state = applyFrame(state, { frame: "turn", turn_id: "tn_2", turn: makeTurn({ turn_id: "tn_2" }) });
+    expect(state.turns.tn_1.collapsed).toBe(false);
+    expect(state.turns.tn_2.collapsed).toBe(false);
+  });
 });
 
 describe("applyFrame：job / message 按键 upsert", () => {

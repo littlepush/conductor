@@ -1,0 +1,10 @@
+{
+  "benchmark": "designs/web/components/C-Step_Node.png",
+  "ratio": 0.11967,
+  "diffCount": 7314,
+  "budget": 0.1297,
+  "deviation": null,
+  "structure": "pass",
+  "threshold": 0.1,
+  "archivedAt": "2026-10-31T14:41:00.565Z"
+}

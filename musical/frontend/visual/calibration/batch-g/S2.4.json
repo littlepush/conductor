@@ -1,0 +1,10 @@
+{
+  "benchmark": "designs/web/screens/S2.4-任务执行台-空白draft.png",
+  "ratio": 0.02292,
+  "diffCount": 118809,
+  "budget": 0.01,
+  "deviation": 0.027,
+  "structure": "pass",
+  "threshold": 0.1,
+  "archivedAt": "2026-10-31T14:41:00.557Z"
+}

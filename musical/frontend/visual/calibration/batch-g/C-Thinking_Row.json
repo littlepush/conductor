@@ -1,0 +1,10 @@
+{
+  "benchmark": "designs/web/components/C-Thinking_Row.png",
+  "ratio": 0.05008,
+  "diffCount": 2003,
+  "budget": 0.0601,
+  "deviation": null,
+  "structure": "pass",
+  "threshold": 0.1,
+  "archivedAt": "2026-10-31T14:41:00.561Z"
+}
