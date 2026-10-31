@@ -16,15 +16,6 @@
   height: 35px;
 }
 
-.footCaption {
-  margin-top: 14px;
-  text-align: center;
-  font-family: var(--font-mono);
-  font-size: 9px;
-  line-height: 12px;
-  color: var(--text-dim);
-}
-
 /* 页签容器：定稿图为 border-subtle 底 + 无可见描边 */
 .tabsWrap {
   background: var(--border-subtle);
@@ -335,9 +326,4 @@
   font-size: 9px;
   line-height: 11px;
   color: var(--text-dim);
-}
-
-/* 历史页签页脚注释：定稿图比空白页签更贴按钮（间距 11 vs 14） */
-.historyCaption {
-  margin-top: 11px;
 }

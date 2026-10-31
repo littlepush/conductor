@@ -190,28 +190,22 @@ export function OpenSessionModal() {
       footClassName={styles.foot}
       footer={
         tab === "blank" ? (
-          <>
-            <Button block className={styles.primaryAction} disabled={blankDisabled} onClick={openBlank}>
-              OPEN BLANK SESSION ↵
-            </Button>
-            <div className={styles.footCaption}>browser-side only · no API until first send (POST /api/sessions)</div>
-          </>
+          <Button block className={styles.primaryAction} disabled={blankDisabled} onClick={openBlank}>
+            OPEN BLANK SESSION ↵
+          </Button>
         ) : (
-          <>
-            <Button
-              block
-              className={styles.primaryAction}
-              disabled={filteredSessions.length === 0}
-              onClick={() => {
-                if (!selectedServer) return;
-                const target = selectedSessionId ?? filteredSessions[0]?.session_id;
-                if (target) openSelected(target, selectedServer);
-              }}
-            >
-              OPEN SELECTED ↵
-            </Button>
-            <div className={`${styles.footCaption} ${styles.historyCaption}`}>loads GET …/messages · subscribes /ws/client</div>
-          </>
+          <Button
+            block
+            className={styles.primaryAction}
+            disabled={filteredSessions.length === 0}
+            onClick={() => {
+              if (!selectedServer) return;
+              const target = selectedSessionId ?? filteredSessions[0]?.session_id;
+              if (target) openSelected(target, selectedServer);
+            }}
+          >
+            OPEN SELECTED ↵
+          </Button>
         )
       }
     >
