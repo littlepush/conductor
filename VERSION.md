@@ -1,0 +1,17 @@
+# 版本方案
+
+- 发布版本只认 git tag，格式 vX.Y.Z（如 v0.1.1）。tag 打在 main 上。
+- CD 打包是手动任务：在 main 分支的流水线里点 bump-tag，它按下面的顺序
+  推导下一个版本并推送；tag 一推，流水线自动开始，mac 和 linux 两个 job
+  用这个版本打包，随后自动创建同版本的 GitLab Release，把 DMG 和 tar.gz
+  挂到 Release 页——安装包从 Releases 页下载，永久保存。
+- 版本推导顺序：
+  1. 填了流水线变量 RELEASE_VERSION（如 0.2.0）就用它——升 minor / major 时用；
+  2. 否则看已有的 tag，取最新的（如 v0.1.1），patch 位加一 → v0.1.2；
+  3. 一个 tag 都没有（首次发版）就用 podium/pyproject.toml 里的版本号，
+     不做加一，直接当第一个发布版本。
+- podium / musical 的 pyproject.toml 版本是本地手动构建的版本源，
+  按里程碑人工同步；CI 打包不回写 pyproject，只通过 --version 注入。
+- 发错了怎么办：删掉 tag（git push origin :refs/tags/vX.Y.Z）与对应
+  Release（项目 Releases 页可删），修正后重推重跑；流水线里的 artifacts
+  只是中间产物，7 天自动过期，正式下载入口永远是 Releases 页。

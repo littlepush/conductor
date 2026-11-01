@@ -1,24 +1,87 @@
-# 阶段 3a 最小版：只包含镜像制作 job。
-# 后续检查、打包、发版等 job 在阶段 3b 补充。
+# 完整版流水线：三个检查 job + 镜像制作 + 版本号升级 + 两个平台打包 + 发布 Release。
+# 三类流水线（见 workflow.rules）：
+# - 合并请求流水线：只跑三个检查 job（构建与测试通过性检查），不含任何打包与发版 job；
+# - main 分支流水线：三个检查 job 自动跑，另提供 build-builder-image 与 bump-tag 两个手动 job；
+# - tag 流水线（vX.Y.Z）：自动打包 mac / linux 两平台安装包，随后创建 GitLab Release。
+# 五个业务 Linux job 的镜像一律用内网私有镜像 registry.impush.cc/pushlab/conductor/builder:1，
+# 全程不从外网拉取 docker 镜像；镜像的重建方式见 ci/Dockerfile.linux-builder 文件头注释。
+
 stages:
+  - check
   - tools
+  - version
+  - package
+  - publish
 
 variables:
   DOCKER_HOST: tcp://docker:2375
   DOCKER_DRIVER: overlay2
   DOCKER_TLS_CERTDIR: ""
 
-# 本阶段只放行 main 流水线，避免合并请求流水线里出现没有任何可执行 job 的情况。
 workflow:
   rules:
+    # 合并请求流水线
+    - if: $CI_PIPELINE_SOURCE == "merge_request_event"
+    # main 分支 push 流水线
+    - if: $CI_COMMIT_BRANCH == "main"
+    # tag 推送流水线（发版）
+    - if: $CI_COMMIT_TAG
+
+# ---------------------------------------------------------------------------
+# check 阶段：三个检查 job，MR 与 main 流水线自动执行，MR 流水线只包含这三个
+# ---------------------------------------------------------------------------
+
+# Python 全量测试 + 静态检查
+check-python:
+  stage: check
+  image: registry.impush.cc/pushlab/conductor/builder:1
+  tags:
+    - linux
+    - x86_64
+  script:
+    - uv sync
+    - uv run pytest
+    - uv run ruff check .
+    - uv run ruff format --check .
+  rules:
+    - if: $CI_PIPELINE_SOURCE == "merge_request_event"
     - if: $CI_COMMIT_BRANCH == "main"
 
-# 制作 Linux 构建专用镜像（ci/Dockerfile.linux-builder）并推送内网 registry。
-# 手动触发、仅 main 流水线：一次性提前制作，不随每次构建重复执行；
-# 只在 Dockerfile 变更合入 main 后手动跑一次。
-# 镜像推两个 tag：:1（业务 job 引用的主 tag）与 :1-YYYYMMDD（日期 tag，用于回滚）。
-# 地址挂在 conductor 项目自身的镜像库下（GitLab 托管镜像库只接受
-# 已存在项目的路径，独立的项目名路径推不上去）。
+# musical 前端：依赖安装 + 代码检查 + 测试 + 类型检查 + 构建（构建产物只留在 job 工作区）
+check-musical:
+  stage: check
+  image: registry.impush.cc/pushlab/conductor/builder:1
+  tags:
+    - linux
+    - x86_64
+  script:
+    - cd musical/frontend
+    - npm ci
+    - npm run lint
+    - npm run test
+    - npm run check
+    - npm run build
+  rules:
+    - if: $CI_PIPELINE_SOURCE == "merge_request_event"
+    - if: $CI_COMMIT_BRANCH == "main"
+
+# stand（macOS 菜单栏应用）：编译 + 单元测试，跑在 macos runner 上
+check-stand:
+  stage: check
+  tags:
+    - macos
+  script:
+    - swift --version
+    - swift build --package-path stand
+    - swift test --package-path stand
+  rules:
+    - if: $CI_PIPELINE_SOURCE == "merge_request_event"
+    - if: $CI_COMMIT_BRANCH == "main"
+
+# ---------------------------------------------------------------------------
+# tools 阶段：镜像制作（手动，仅 main；一次性，仅 Dockerfile 变更后重跑）
+# ---------------------------------------------------------------------------
+
 build-builder-image:
   stage: tools
   image: $RUNNER_DOCKER_IMAGE
@@ -44,3 +107,81 @@ build-builder-image:
   rules:
     - if: $CI_COMMIT_BRANCH == "main"
       when: manual
+
+# ---------------------------------------------------------------------------
+# version 阶段：版本号推导与 tag 推送（手动，仅 main；发版的唯一入口）
+# ---------------------------------------------------------------------------
+
+bump-tag:
+  stage: version
+  image: registry.impush.cc/pushlab/conductor/builder:1
+  tags:
+    - linux
+    - x86_64
+  # GIT_DEPTH: 0 拉全量提交历史，保证 tag 历史完整
+  variables:
+    GIT_DEPTH: 0
+  script:
+    - ./ci/bump-tag.sh
+  rules:
+    - if: $CI_COMMIT_BRANCH == "main"
+      when: manual
+
+# ---------------------------------------------------------------------------
+# package 阶段：tag 流水线自动执行，两平台安装包（artifacts 只作中间载体，7 天过期）
+# ---------------------------------------------------------------------------
+
+# macOS 全链打包：预检工具链 → make-release.sh 出 DMG
+package-macos:
+  stage: package
+  tags:
+    - macos
+  script:
+    - ./ci/preflight-macos.sh
+    - ./installer/make-release.sh --version "${CI_COMMIT_TAG#v}"
+  artifacts:
+    paths:
+      - dist/Conductor-*.dmg
+    expire_in: 7 days
+  rules:
+    - if: $CI_COMMIT_TAG
+
+# Linux 打包：PyInstaller 两个二进制 → musical 前端构建 → make-release.sh 出 tar.gz
+package-linux:
+  stage: package
+  image: registry.impush.cc/pushlab/conductor/builder:1
+  tags:
+    - linux
+    - x86_64
+  script:
+    - uv run pyinstaller podium.spec
+    - uv run pyinstaller baton.spec
+    - cd musical/frontend && npm ci && npm run build && cd ../..
+    - ./installer/make-release.sh --version "${CI_COMMIT_TAG#v}"
+  artifacts:
+    paths:
+      - dist/conductor-*-linux-*.tar.gz
+    expire_in: 7 days
+  rules:
+    - if: $CI_COMMIT_TAG
+
+# ---------------------------------------------------------------------------
+# publish 阶段：创建 GitLab Release（最终交付物），两平台打包都成功后才执行
+# ---------------------------------------------------------------------------
+
+publish-release:
+  stage: publish
+  image: registry.impush.cc/pushlab/conductor/builder:1
+  tags:
+    - linux
+    - x86_64
+  # needs 依赖两个打包 job：全部成功才运行，并自动下载它们的 artifacts（dist/ 下两份安装包）
+  needs:
+    - job: package-macos
+      artifacts: true
+    - job: package-linux
+      artifacts: true
+  script:
+    - ./ci/publish-release.sh
+  rules:
+    - if: $CI_COMMIT_TAG

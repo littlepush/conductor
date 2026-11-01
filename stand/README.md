@@ -52,6 +52,9 @@ stand/scripts/build-app.sh --version <版本号>           # 覆盖版本号（�
 installer/make-release.sh    # 产出 dist/Conductor-<版本>-macos-<架构>.dmg
 ```
 
+正式发版走 CI 的自动打包与 Release 发布（入口与版本规则见根目录 `VERSION.md`）；
+本地随时仍可手动执行上面的命令打包。
+
 产出：
 
 - `stand/dist/Conductor.app`——可直接运行的 .app（Resources 三件套自包含，见下节）；直接跑 `build-app.sh` 时 DMG 默认也输出到 `stand/dist/`（make-release.sh 显式指定到仓库根 `dist/`）；

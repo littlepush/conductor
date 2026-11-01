@@ -120,6 +120,17 @@ uv run pyinstaller podium.spec
 发布包由 `installer/make-release.sh` 从构建产物组装，见
 [installer/README.md](installer/README.md)。
 
+## 发布与版本
+
+- **版本规则**：发布版本以 git tag（`vX.Y.Z`）为准，详见 [VERSION.md](VERSION.md)；
+- **流水线**：合并请求与 main 分支的流水线自动跑三个检查 job（Python 测试与静态检查、
+  musical 前端检查、stand 的 Swift 测试），只做构建与测试通过性检查，不打包；
+- **发版入口**：在 main 分支的流水线里手动点击 `bump-tag`，它按 VERSION.md 的推导
+  顺序算出下一个版本并推送 tag；tag 流水线自动打包 mac（DMG）与 linux（tar.gz）
+  两平台安装包，随后自动创建 GitLab Release 并把安装包挂为附件；
+- **下载安装包**：一律从项目的 Releases 页下载，长期保存；流水线里的 artifacts 只是
+  传递安装包的中间产物，7 天自动过期，不作为下载入口。
+
 ## 使用方式
 
 **macOS**：Conductor 常驻菜单栏（安装 DMG 后）。点开菜单栏图标即可：打开 Web 控制台
