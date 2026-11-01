@@ -123,6 +123,8 @@ def resolve_workdir(
     workdir = explicit or default_workdir
     if not workdir:
         return None, bad_request("缺少 workdir（本会话无缺省值，必须显式给出）")
+    # 先展开 ~ 和相对路径，保证入库的是绝对路径，后续启动 baton 拿到的也是可直接用的路径
+    workdir = os.path.abspath(os.path.expanduser(workdir))
     if not os.path.isdir(workdir):
         return None, bad_request(f"workdir 不是存在的目录：{workdir}")
     return workdir, None

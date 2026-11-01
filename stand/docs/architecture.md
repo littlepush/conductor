@@ -162,7 +162,7 @@ podium 零改动，stand 只消费现有接口（权威定义见 `podium/docs/ap
 | --- | --- | --- |
 | 端口身份判定 + 运行状态 + 版本号 | `GET /api/health` | 永不鉴权（api.md §3），返回 version / protocol / baton_version；有 podium 特征应答即判定「自己的或外部的 podium」 |
 | 等待人工通知的在途明细 | `GET /api/sessions?limit=1000` | 取列表里 `active_turn != null` 的会话（limit 取接口上限 1000，防漏报），逐条查 turn 详情补 wait_kind；点击通知直达 `#/session/<sid>` |
-| 菜单统计行 | `GET /api/stats` | Turns in 7 days（`turns_7d.count`）与 Tokens in 7 days（`tokens_7d.total`，M-1 新增、口径与 `tokens_30d` 同款窗口收窄 7 天；available=false 或取不到显示「—」） |
+| 菜单统计行 | `GET /api/stats` | Turns in 7 days（`turns_7d.count`）与 Tokens in 7 days（`tokens_7d.total`，窗口固定 7 天；available=false 或取不到显示「—」） |
 | 「等待人工输入」通知 | `GET /api/stats` 的 `sessions.waiting` | 0 → 大于 0 触发系统通知 |
 | 设置保存的在途任务确认 | `GET /api/stats` 的 `sessions.active` | 托管运行中保存重启生效字段时，大于 0 先弹中断确认 |
 | 打开 Web 控制台 | 浏览器直接访问 `/web/` | 静态资源不鉴权；数据请求的鉴权衔接见下表 |

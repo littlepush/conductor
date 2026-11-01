@@ -3,7 +3,7 @@ import { describe, expect, it, vi } from "vitest";
 
 import { Button } from "./Button";
 import { Chip } from "./Chip";
-import { Select } from "./Select";
+import { SELECT_PANEL_MAX_HEIGHT, Select } from "./Select";
 import { Tabs } from "./Tabs";
 
 // 控件库冒烟测试：渲染结构、禁用、下拉面板开合与选择、页签切换。
@@ -66,6 +66,19 @@ describe("Select", () => {
     expect(screen.getByText("p2")).toBeTruthy();
     // 无组名的平铺条目照常渲染
     expect(screen.getByRole("option", { name: "kimi-k3" })).toBeTruthy();
+  });
+
+  it("选项超过 10 个时面板限高且可滚动", () => {
+    // 通用标准：面板最高 10 行条目，多余的滚动查看，不再顶出屏幕。
+    // jsdom 不注入 CSS，无法断言实际样式，这里锁渲染结构与限高常量；
+    // CSS 侧 .panel 的 max-height / overflow-y 由视觉走查确认。
+    const many = Array.from({ length: 15 }, (_, i) => ({ value: `v${i}`, label: `Option ${i}` }));
+    const { container } = render(<Select value={null} options={many} onChange={() => undefined} />);
+    fireEvent.click(screen.getByRole("combobox"));
+    expect(container.querySelector('[role="listbox"]')).toBeTruthy();
+    expect(screen.getAllByRole("option")).toHaveLength(15);
+    // 限高口径：10 行条目 + 间距 + padding，与 CSS .panel 的 max-height 一致
+    expect(SELECT_PANEL_MAX_HEIGHT).toBe(310);
   });
 });
 

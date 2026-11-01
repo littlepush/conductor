@@ -846,34 +846,34 @@ curl "http://127.0.0.1:4099/api/fs?path=~%2Fprojects"
 `turn_finished.usage`（协议 §5.2，键级汇总口径见 §4.2b）。
 
 响应（指标组与设计稿一一对应；`tokens_7d` 为设计稿之外为
-stand 菜单栏新增的字段，口径与 `tokens_30d` 同款、窗口收窄为 7 天）：
+stand 菜单栏新增的字段，窗口固定 7 天，求和口径与 `tokens` 同款）：
 
 ```json
 {
   "turns_7d":     {"count": 128, "prev_count": 108, "delta_pct": 18.5},
   "jobs_7d":      {"count": 436, "formatter_count": 41},
   "tokens_7d":    {"input": 213000, "output": 152000, "total": 365000, "available": true},
-  "tokens_30d":   {"input": 812000, "output": 608000, "total": 1420000, "available": true},
+  "tokens":       {"input": 812000, "output": 608000, "total": 1420000, "available": true},
   "sessions":     {"total": 8, "active": 1, "waiting": 1},
   "daily_turns":  [{"date": "2026-10-20", "count": 24}],
-  "provider_share_30d": [{"provider": "opencode", "tokens": 823600, "pct": 58}],
-  "outcomes_30d": [{"status": "completed", "count": 89, "pct": 89}]
+  "provider_share": [{"provider": "opencode", "tokens": 823600, "pct": 58}],
+  "outcomes": [{"status": "completed", "count": 89, "pct": 89}]
 }
 ```
 
 ### 14.1 窗口与参数
 
 - 时间窗口全部按 **UTC** 计算；turn / job 归属窗口看 `created_at`；
-- `daily_days` **只作用于 `daily_turns` 一个字段**（设计稿中仅 DAILY TURNS
-  卡片有 7d / 30d 切换），缺省 7，只接受 7 / 30（其余值 400
-  `bad_request`）；
+- `daily_days` 决定**跟随页面 7d / 30d 切换的四个指标组**的窗口：
+  `daily_turns` / `tokens` / `provider_share` / `outcomes`，缺省 7，
+  只接受 7 / 30（其余值 400 `bad_request`）；
 - 其余指标为**固定窗口**，不收参数：`turns_7d` / `jobs_7d` / `tokens_7d`
   固定 7 天（`turns_7d` 的 `prev_count` 是再往前一个 7 天窗口）；
-  `tokens_30d` / `provider_share_30d` / `outcomes_30d` 固定 30 天；
   `sessions` 为当前时点状态（无窗口）；
 - `tokens_7d`：窗口边界与 `turns_7d` 一致（7 天），求和口径与
-  `tokens_30d` 同款；最初为 macOS 菜单栏应用（stand）的 Tokens in
-  7 days 菜单行提供数据；设计稿 S3.5 Storage 页本身只用 `tokens_30d`；
+  `tokens` 同款；为 macOS 菜单栏应用（stand）的 Tokens in
+  7 days 菜单行提供数据；Web 页 TOKENS 卡的窗口跟随 `daily_days`，
+  用 `tokens` 字段；
 
 ### 14.2 口径定义
 
@@ -884,7 +884,7 @@ stand 菜单栏新增的字段，口径与 `tokens_30d` 同款、窗口收窄为
   都计，含在途与终态）；**`formatter_count` = 窗口内 `kind='formatter'`
   的 job 行数**——按 job 行计数，不是 `format_retry_count` 求和
   （格式修复重跑不新增 job 行，对应设计稿文案「incl. 41 formatter」）；
-- `tokens_7d` / `tokens_30d`：窗口内创建的 turn，对其 `usage_json` 的
+- `tokens_7d` / `tokens`：窗口内创建的 turn，对其 `usage_json` 的
   `input_tokens` / `output_tokens` 求和（键缺失按 0）；`total` =
   input + output；`available` = 窗口内是否有任何 turn 带 token 数据——
   agent 只上报上下文占用（`used` / `size` / `cost`）或完全未上报时
@@ -895,10 +895,10 @@ stand 菜单栏新增的字段，口径与 `tokens_30d` 同款、窗口收窄为
   waiting 是 active 的子集；
 - `daily_turns`：最近 `daily_days` 天按天统计的 turn 数（UTC 日期），
   无数据的日期补 0，按日期升序填满整个窗口；
-- `provider_share_30d`：30 天窗口内各 turn 的 input + output 按
+- `provider_share`：`daily_days` 窗口内各 turn 的 input + output 按
   provider 求和，**只列出 token 合计 > 0 的 provider**，按 token 数降序；
   `pct` = 占窗口内 token 总数的百分比（四舍五入取整）；
-- `outcomes_30d`：30 天窗口内按 `turns.status` **全集分组**
+- `outcomes`：`daily_days` 窗口内按 `turns.status` **全集分组**
   （completed / failed / error / cancelled / incomplete / running /
   pending 如实出现），按数量降序；`pct` = 占窗口内 turn 总数的百分比
   （四舍五入取整）；页面主次展示由前端决定。

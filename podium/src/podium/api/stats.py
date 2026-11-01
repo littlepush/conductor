@@ -4,12 +4,11 @@ The data source of the seven metric groups of the Storage page of design S3.5.
 Readings (api.md §14):
 
 - All time windows are computed in UTC; a turn / job belongs to a window by created_at;
-- ``daily_days`` only applies to daily_turns (only the DAILY TURNS card of the
-  design has the 7d / 30d switch); it defaults to 7 and only accepts 7 / 30,
-  any other value -> 400;
-- The other metrics use fixed windows and take no parameters: turns_7d /
-  jobs_7d / tokens_7d are fixed at 7 days, tokens_30d / provider_share_30d /
-  outcomes_30d are fixed at 30 days, and sessions is the state at the current
+- ``daily_days`` governs every windowed metric that follows the page's
+  7d / 30d switch: daily_turns, tokens, provider_share and outcomes. It
+  defaults to 7 and only accepts 7 / 30, any other value -> 400;
+- The fixed-window metrics take no parameters: turns_7d / jobs_7d /
+  tokens_7d are fixed at 7 days, and sessions is the state at the current
   moment (no window);
 - The data volume of a single-machine personal deployment is small: the store
   fetches only the few columns the stats need, and the grouping and summing
@@ -30,9 +29,8 @@ from podium.appkeys import KEY_STORE
 # The only two values daily_days accepts (the 7d / 30d switch of the design)
 DAILY_DAYS_DEFAULT = 7
 DAILY_DAYS_CHOICES = (7, 30)
-# Fixed windows: turns / jobs 7 days, tokens / provider_share / outcomes 30 days
+# Fixed windows: turns / jobs / tokens_7d are fixed at 7 days
 TURNS_WINDOW_DAYS = 7
-TOKENS_WINDOW_DAYS = 30
 
 
 def _parse_daily_days(request: web.Request) -> int | web.Response:
@@ -97,10 +95,13 @@ async def get_stats(request: web.Request) -> web.Response:
         return daily_days
     store = request.app[KEY_STORE]
     now = datetime.now(UTC)
-    # The turn rows are fetched for 30 days in one go (covering all 30-day
-    # window metrics; the previous window of the 7-day comparison,
-    # [now-14d, now-7d), is included); the job rows only need 7 days
-    turn_rows = await store.stats_turn_rows(_iso(now - timedelta(days=TOKENS_WINDOW_DAYS)))
+    # The turn rows are fetched in one go, covering the widest window any
+    # metric needs: the 7-day comparison of turns_7d looks back 14 days, and
+    # the daily_days-governed windows (daily_turns / tokens / provider_share /
+    # outcomes) look back daily_days days; the job rows only need 7 days
+    turn_rows = await store.stats_turn_rows(
+        _iso(now - timedelta(days=max(daily_days, 2 * TURNS_WINDOW_DAYS)))
+    )
     job_rows = await store.stats_job_rows(_iso(now - timedelta(days=TURNS_WINDOW_DAYS)))
     sessions = await store.stats_session_snapshot()
 
@@ -108,6 +109,7 @@ async def get_stats(request: web.Request) -> web.Response:
     prev_start = now - timedelta(
         days=2 * TURNS_WINDOW_DAYS
     )  # the start of the previous 7-day window
+    window_start = now - timedelta(days=daily_days)  # the daily_days-governed window
     days = [(now - timedelta(days=i)).date().isoformat() for i in range(daily_days - 1, -1, -1)]
 
     cur_turns = 0
@@ -130,22 +132,23 @@ async def get_stats(request: web.Request) -> web.Response:
             cur_turns += 1
         elif ts >= prev_start:
             prev_turns += 1
-        input_tokens, output_tokens, has_tokens = _usage_tokens(row["usage_json"])
-        if has_tokens:
-            tokens_available = True
-            tokens_input += input_tokens
-            tokens_output += output_tokens
-            provider = row["provider"]
-            if provider:
-                provider_tokens[provider] = (
-                    provider_tokens.get(provider, 0) + input_tokens + output_tokens
-                )
-            if ts >= cur_start:
-                # tokens_7d is the same summation as tokens_30d, only narrowed to the 7-day window
+        if ts >= window_start:
+            input_tokens, output_tokens, has_tokens = _usage_tokens(row["usage_json"])
+            if has_tokens:
+                tokens_available = True
+                tokens_input += input_tokens
+                tokens_output += output_tokens
+                provider = row["provider"]
+                if provider:
+                    provider_tokens[provider] = (
+                        provider_tokens.get(provider, 0) + input_tokens + output_tokens
+                    )
+            outcome_counts[row["status"]] = outcome_counts.get(row["status"], 0) + 1
+            if has_tokens and ts >= cur_start:
+                # tokens_7d is fixed at 7 days regardless of daily_days
                 tokens_7d_available = True
                 tokens_7d_input += input_tokens
                 tokens_7d_output += output_tokens
-        outcome_counts[row["status"]] = outcome_counts.get(row["status"], 0) + 1
 
     jobs_count = len(job_rows)
     formatter_count = sum(1 for row in job_rows if row["kind"] == "formatter")
@@ -153,7 +156,7 @@ async def get_stats(request: web.Request) -> web.Response:
     total_tokens = tokens_input + tokens_output
     share_sorted = sorted(provider_tokens.items(), key=lambda kv: kv[1], reverse=True)
     outcomes_sorted = sorted(outcome_counts.items(), key=lambda kv: kv[1], reverse=True)
-    total_turns_30d = len(turn_rows)
+    total_turns_windowed = sum(outcome_counts.values())
 
     return web.json_response(
         {
@@ -172,7 +175,7 @@ async def get_stats(request: web.Request) -> web.Response:
                 "total": tokens_7d_input + tokens_7d_output,
                 "available": tokens_7d_available,
             },
-            "tokens_30d": {
+            "tokens": {
                 "input": tokens_input,
                 "output": tokens_output,
                 "total": total_tokens,
@@ -180,7 +183,7 @@ async def get_stats(request: web.Request) -> web.Response:
             },
             "sessions": sessions,
             "daily_turns": [{"date": day, "count": daily_counts[day]} for day in days],
-            "provider_share_30d": [
+            "provider_share": [
                 {
                     "provider": provider,
                     "tokens": tokens,
@@ -189,8 +192,8 @@ async def get_stats(request: web.Request) -> web.Response:
                 for provider, tokens in share_sorted
                 if tokens > 0
             ],
-            "outcomes_30d": [
-                {"status": status, "count": count, "pct": _round_pct(count, total_turns_30d)}
+            "outcomes": [
+                {"status": status, "count": count, "pct": _round_pct(count, total_turns_windowed)}
                 for status, count in outcomes_sorted
             ],
         }

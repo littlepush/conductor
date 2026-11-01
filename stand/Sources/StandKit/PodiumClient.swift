@@ -1,7 +1,7 @@
 import Foundation
 
 /// GET /api/stats 应答（api.md §14）里菜单统计行与等待人工判定用到的指标。
-/// 没用到的组（jobs_7d / daily_turns / provider_share_30d / outcomes_30d）不解析，
+/// 没用到的组（jobs_7d / daily_turns / tokens / provider_share / outcomes）不解析，
 /// podium 多返回字段不影响解码。
 public struct StatsSnapshot: Decodable, Equatable {
     /// 7 天任务数与环比（prev_count 为 0 时 delta_pct 如实为 null）
@@ -31,16 +31,14 @@ public struct StatsSnapshot: Decodable, Equatable {
     }
 
     public let turns7d: TurnWindow
-    /// 7 天 token 用量（M-1 新增，口径与 tokens_30d 同款、窗口收窄为 7 天）；
-    /// 菜单第二行统计「Tokens in 7 days」消费这里
+    /// 7 天 token 用量；菜单第二行统计「Tokens in 7 days」消费这里
+    /// （Web 页 TOKENS 卡的窗口跟随 daily_days 切换，用 `tokens` 字段，stand 不消费）
     public let tokens7d: Tokens
-    public let tokens30d: Tokens
     public let sessions: Sessions
 
     enum CodingKeys: String, CodingKey {
         case turns7d = "turns_7d"
         case tokens7d = "tokens_7d"
-        case tokens30d = "tokens_30d"
         case sessions
     }
 }

@@ -2,13 +2,13 @@
 
 Covers (api.md §14 semantics):
 - each of the metric groups asserted against constructed data (turns_7d week-over-week, jobs_7d
-  formatter_count counting kind='formatter' rows, tokens_7d / tokens_30d summation with the 7-day
-  window compared against the 30-day one, provider_share_30d share,
-  outcomes_30d full status set, daily_turns zero-filled per day);
-- daily_days defaults to 7, applies only to daily_turns (all other fields identical to the 30-day
-  request), illegal values -> 400;
-- tokens_30d.available=false (no token data on turns within the window);
-- mixed availability: tokens_7d.available=false while tokens_30d.available=true
+  formatter_count counting kind='formatter' rows, tokens_7d / tokens summation with the 7-day
+  window compared against the 30-day one, provider_share share,
+  outcomes full status set, daily_turns zero-filled per day);
+- daily_days defaults to 7 and governs the windowed groups (daily_turns / tokens /
+  provider_share / outcomes), illegal values -> 400;
+- tokens.available=false (no token data on turns within the window);
+- mixed availability: tokens_7d.available=false while tokens.available=true
   (token data only on turns outside the 7-day window);
 - the sessions three-value semantics: active = has an in-flight turn, waiting = in flight and any job
   in waiting_human (nonempty wait_kind).
@@ -132,7 +132,7 @@ async def test_stats_empty(podium_config) -> None:
             "total": 0,
             "available": False,
         }
-        assert body["tokens_30d"] == {
+        assert body["tokens"] == {
             "input": 0,
             "output": 0,
             "total": 0,
@@ -143,8 +143,8 @@ async def test_stats_empty(podium_config) -> None:
             {"date": (datetime.now(UTC) - timedelta(days=i)).date().isoformat(), "count": 0}
             for i in range(6, -1, -1)
         ]
-        assert body["provider_share_30d"] == []
-        assert body["outcomes_30d"] == []
+        assert body["provider_share"] == []
+        assert body["outcomes"] == []
 
 
 @pytest.mark.asyncio
@@ -227,6 +227,9 @@ async def test_stats_seven_groups_against_constructed_data(podium_config) -> Non
         status, body = await get_stats(pod)
         assert status == 200
 
+        # 默认 daily_days=7：tokens / provider_share / outcomes 的窗口都是 7 天；
+        # 7 天窗口内的数据用本请求断言，30 天窗口的用下面 daily_days=30 的请求断言
+
         # turns_7d: this window 6, previous window 2, week-over-week (6-2)/2 = 200.0
         assert body["turns_7d"] == {"count": 6, "prev_count": 2, "delta_pct": 200.0}
 
@@ -243,11 +246,11 @@ async def test_stats_seven_groups_against_constructed_data(podium_config) -> Non
             "available": True,
         }
 
-        # tokens_30d: 3 rows with tokens within the 30-day window (the huge amount beyond 40 days not counted)
-        assert body["tokens_30d"] == {
-            "input": 3500,
-            "output": 1500,
-            "total": 5000,
+        # tokens（7 天窗口，默认请求）: 与 tokens_7d 同窗口，数值一致
+        assert body["tokens"] == {
+            "input": 3000,
+            "output": 1300,
+            "total": 4300,
             "available": True,
         }
 
@@ -264,31 +267,68 @@ async def test_stats_seven_groups_against_constructed_data(podium_config) -> Non
             for i in range(6, -1, -1)
         ]
 
-        # provider_share_30d: opencode 3500 (including the 700 from 20 days ago), kimi 1500
-        # (fake carries no token and does not appear); the share rounds to an integer: 3500/5000=70, 1500/5000=30
-        assert body["provider_share_30d"] == [
+        # provider_share（7 天窗口，默认请求）: opencode 2800, kimi 1500
+        # (fake carries no token and does not appear); the share rounds to an integer: 2800/4300=65, 1500/4300=35
+        assert body["provider_share"] == [
+            {"provider": "opencode", "tokens": 2800, "pct": 65},
+            {"provider": "kimi", "tokens": 1500, "pct": 35},
+        ]
+
+        # outcomes（7 天窗口，默认请求）: 6 rows within the 7-day window,
+        # grouped by the full status set, count descending
+        outcomes = {item["status"]: item for item in body["outcomes"]}
+        assert sum(item["count"] for item in body["outcomes"]) == 6
+        assert outcomes["completed"] == {"status": "completed", "count": 3, "pct": 50}
+        assert outcomes["failed"]["count"] == 1
+        assert "cancelled" not in outcomes
+        assert outcomes["running"]["count"] == 1
+        assert outcomes["pending"]["count"] == 1
+
+        # ---- daily_days=30: the windowed groups widen to 30 days ----
+        status30, body30 = await get_stats(pod, "?daily_days=30")
+        assert status30 == 200
+
+        # tokens（30 天窗口）: 3 rows with tokens within the 30-day window
+        # (the huge amount beyond 40 days not counted)
+        assert body30["tokens"] == {
+            "input": 3500,
+            "output": 1500,
+            "total": 5000,
+            "available": True,
+        }
+
+        # provider_share（30 天窗口）: opencode 3500 (including the 700 from 20 days ago), kimi 1500
+        assert body30["provider_share"] == [
             {"provider": "opencode", "tokens": 3500, "pct": 70},
             {"provider": "kimi", "tokens": 1500, "pct": 30},
         ]
 
-        # outcomes_30d: 9 rows within the 30-day window, grouped by the full status set, count descending
-        outcomes = {item["status"]: item for item in body["outcomes_30d"]}
-        assert sum(item["count"] for item in body["outcomes_30d"]) == 9
-        assert outcomes["completed"] == {"status": "completed", "count": 5, "pct": 56}
-        assert outcomes["failed"]["count"] == 1
-        assert outcomes["cancelled"]["count"] == 1
-        assert outcomes["running"]["count"] == 1
-        assert outcomes["pending"]["count"] == 1
+        # outcomes（30 天窗口）: 9 rows within the 30-day window
+        outcomes30 = {item["status"]: item for item in body30["outcomes"]}
+        assert sum(item["count"] for item in body30["outcomes"]) == 9
+        assert outcomes30["completed"] == {"status": "completed", "count": 5, "pct": 56}
+        assert outcomes30["failed"]["count"] == 1
+        assert outcomes30["cancelled"]["count"] == 1
+        assert outcomes30["running"]["count"] == 1
+        assert outcomes30["pending"]["count"] == 1
+
+        # fixed-window groups do not take daily_days: field-by-field identical
+        for key in ("turns_7d", "jobs_7d", "tokens_7d", "sessions"):
+            assert body30[key] == body[key], key
 
 
 @pytest.mark.asyncio
-async def test_stats_daily_days_only_affects_daily_turns(podium_config) -> None:
-    """daily_days=30: daily_turns spans all 30 days zero-filled; all other fields are field-by-field identical with the default request."""
+async def test_stats_daily_days_governs_windowed_groups(podium_config) -> None:
+    """daily_days=30: daily_turns spans 30 days zero-filled; tokens / provider_share / outcomes widen to the 30-day window too.
+
+    turns_7d / jobs_7d / tokens_7d stay fixed at 7 days and are field-by-field identical
+    between the two requests.
+    """
     async with running_podium(podium_config) as pod:
         store = pod.store
         sid = await make_session(store)
-        # 1 row from 15 days ago: not in the list at daily_days=7, appears only at =30
-        await add_turn(store, session_id=sid, created_at=days_ago(15))
+        # 1 row from 15 days ago: outside every 7-day window, inside the 30-day one
+        await add_turn(store, session_id=sid, created_at=days_ago(15), status="cancelled")
 
         status7, body7 = await get_stats(pod)
         status30, body30 = await get_stats(pod, "?daily_days=30")
@@ -306,16 +346,14 @@ async def test_stats_daily_days_only_affects_daily_turns(podium_config) -> None:
             "date": (datetime.now(UTC) - timedelta(days=15)).date().isoformat(),
             "count": 1,
         }
-        # the other six metric groups do not take daily_days: the two requests are field-by-field identical
-        for key in (
-            "turns_7d",
-            "jobs_7d",
-            "tokens_7d",
-            "tokens_30d",
-            "sessions",
-            "provider_share_30d",
-            "outcomes_30d",
-        ):
+        # the 15-day turn is outside the 7-day windows: outcomes counts it only at daily_days=30
+        assert sum(item["count"] for item in body7["outcomes"]) == 0
+        assert {item["status"]: item["count"] for item in body30["outcomes"]} == {"cancelled": 1}
+        assert body7["tokens"]["available"] is False
+        assert body30["tokens"]["available"] is False
+        assert body7["provider_share"] == [] and body30["provider_share"] == []
+        # fixed-window groups do not take daily_days: field-by-field identical
+        for key in ("turns_7d", "jobs_7d", "tokens_7d", "sessions"):
             assert body30[key] == body7[key], key
 
 
@@ -331,7 +369,7 @@ async def test_stats_daily_days_invalid(podium_config) -> None:
 
 @pytest.mark.asyncio
 async def test_stats_tokens_unavailable_without_token_data(podium_config) -> None:
-    """A turn in the window carrying only the context-occupancy keys (used / size) gives tokens_30d.available=false."""
+    """A turn in the window carrying only the context-occupancy keys (used / size) gives tokens.available=false."""
     async with running_podium(podium_config) as pod:
         store = pod.store
         sid = await make_session(store)
@@ -349,18 +387,18 @@ async def test_stats_tokens_unavailable_without_token_data(podium_config) -> Non
             "total": 0,
             "available": False,
         }
-        assert body["tokens_30d"] == {
+        assert body["tokens"] == {
             "input": 0,
             "output": 0,
             "total": 0,
             "available": False,
         }
-        assert body["provider_share_30d"] == []
+        assert body["provider_share"] == []
 
 
 @pytest.mark.asyncio
-async def test_stats_tokens_7d_unavailable_but_30d_available(podium_config) -> None:
-    """Mixed availability: tokens_7d.available=false while tokens_30d.available=true.
+async def test_stats_tokens_7d_unavailable_but_windowed_available(podium_config) -> None:
+    """Mixed availability: tokens_7d.available=false while tokens.available=true at daily_days=30.
 
     The only token data lives on a turn outside the 7-day window (20 days ago, inside the
     30-day one); the turn inside the 7-day window carries only context-occupancy keys
@@ -383,15 +421,24 @@ async def test_stats_tokens_7d_unavailable_but_30d_available(podium_config) -> N
             created_at=days_ago(20),
             usage={"input_tokens": 500, "output_tokens": 200},
         )
-        status, body = await get_stats(pod)
-        assert status == 200
-        assert body["tokens_7d"] == {
+        status7, body7 = await get_stats(pod)
+        status30, body30 = await get_stats(pod, "?daily_days=30")
+        assert status7 == 200 and status30 == 200
+        assert body7["tokens_7d"] == {
             "input": 0,
             "output": 0,
             "total": 0,
             "available": False,
         }
-        assert body["tokens_30d"] == {
+        # 7 天窗口内没有真实 token 数据：默认请求的 tokens 不可用
+        assert body7["tokens"] == {
+            "input": 0,
+            "output": 0,
+            "total": 0,
+            "available": False,
+        }
+        # daily_days=30 后窗口扩到 30 天：20 天前的数据计入
+        assert body30["tokens"] == {
             "input": 500,
             "output": 200,
             "total": 700,

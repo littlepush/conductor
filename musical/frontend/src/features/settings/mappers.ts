@@ -73,9 +73,9 @@ export function mapStatCards(stats: StatsResponse): StatCardsModel {
       delta: formatDeltaPct(stats.turns_7d.delta_pct),
     },
     tokens: {
-      total: formatTokenCount(stats.tokens_30d.total),
-      input: formatTokenCount(stats.tokens_30d.input),
-      output: formatTokenCount(stats.tokens_30d.output),
+      total: formatTokenCount(stats.tokens.total),
+      input: formatTokenCount(stats.tokens.input),
+      output: formatTokenCount(stats.tokens.output),
     },
     jobs: {
       count: String(stats.jobs_7d.count),
@@ -115,7 +115,7 @@ export interface ShareBar {
   colorIndex: number;
 }
 
-export function mapShareBars(share: StatsResponse["provider_share_30d"]): ShareBar[] {
+export function mapShareBars(share: StatsResponse["provider_share"]): ShareBar[] {
   return share.map((entry, index) => ({
     provider: entry.provider,
     pct: entry.pct,
@@ -130,7 +130,7 @@ export interface OutcomeSegment {
   tone: "ok" | "err" | "dim";
 }
 
-export function mapOutcomeSegments(outcomes: StatsResponse["outcomes_30d"]): OutcomeSegment[] {
+export function mapOutcomeSegments(outcomes: StatsResponse["outcomes"]): OutcomeSegment[] {
   return outcomes.map((entry) => ({
     status: entry.status,
     pct: entry.pct,
