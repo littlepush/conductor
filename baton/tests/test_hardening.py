@@ -193,7 +193,25 @@ async def test_drill_parent_death_process_level(monkeypatch, tmp_path: Path) -> 
     try:
         monkeypatch.setenv("BATON_HOME", str(tmp_path))
 
-        # 中间父进程：spawn 真实 `baton run`（provider=opencode，catalog 随子进程自带）
+        # provider=opencode 经 baton 的本地覆盖指向仓库自带的脚本化 fake agent：
+        # 真实 opencode 只在 mac 开发机的 PATH 里有（CI 的 Linux 容器没有），
+        # 那是平台专有假设；baton 的本地覆盖机制（HOME/.config/baton/baton.toml
+        # 的 command 覆盖）本来就是给「PATH 里没有该命令」的场景用的，这里正是。
+        fake_home = tmp_path / "baton-home"
+        config_dir = fake_home / ".config" / "baton"
+        config_dir.mkdir(parents=True)
+        fake_bin = tmp_path / "fake-opencode"
+        scenario = SCENARIOS / "hang_until_cancel.jsonl"
+        fake_bin.write_text(
+            f'#!/bin/sh\nexec "{sys.executable}" "{AGENT}" --script "{scenario}"\n',
+            encoding="utf-8",
+        )
+        fake_bin.chmod(0o755)
+        (config_dir / "baton.toml").write_text(
+            f'[providers.opencode]\ncommand = "{fake_bin}"\n', encoding="utf-8"
+        )
+
+        # 中间父进程：spawn 真实 `baton run`（provider=opencode，配置覆盖到 fake agent）
         # 作为自己的子进程，打印其 pid，然后挂着
         intermediate_code = (
             "import subprocess, sys, time\n"
@@ -203,9 +221,11 @@ async def test_drill_parent_death_process_level(monkeypatch, tmp_path: Path) -> 
             "print(p.pid, flush=True)\n"
             "time.sleep(120)\n"
         )
+        # HOME 指向上面的假 home，子进程里的 baton 读的就是我们写的覆盖配置，
+        # 不会碰测试机上的真实用户配置
         subprocess_env = {
             **os.environ,
-            "PATH": f"/opt/homebrew/bin:{os.environ.get('PATH', '')}",
+            "HOME": str(fake_home),
             "BATON_HOME": str(tmp_path),
         }
         intermediate = await asyncio.create_subprocess_exec(

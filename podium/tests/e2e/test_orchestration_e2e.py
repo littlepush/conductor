@@ -310,11 +310,16 @@ async def test_cancel_orchestrated_turn_e2e(podium_config, tmp_path) -> None:
         await create_template(pod, DEV_PIPELINE)
         session_id = await make_session(pod.store, default_provider="fake")
         turn_id = await publish(pod, session_id, tmp_path, "dev-pipeline")
-        # Wait for archer's fake baton to attach (the job is observed as running via the jobs endpoint)
-        for _ in range(100):
+        # 等 archer 的 fake baton 拉起（jobs 端点观察到 running），必须真的等到：
+        # 没等到就取消会让后面的断言落在不确定的时序上
+        deadline = asyncio.get_running_loop().time() + 10
+        while True:
             jobs = await get_jobs(pod, session_id, turn_id)
             if jobs and jobs[0]["status"] == "running":
                 break
+            assert asyncio.get_running_loop().time() < deadline, (
+                f"archer 的 job 未进入 running（last={jobs}）"
+            )
             await asyncio.sleep(0.1)
         status, body = await http_json(
             "POST", f"{pod.base_url}/api/sessions/{session_id}/turns/{turn_id}/cancel"
@@ -323,10 +328,18 @@ async def test_cancel_orchestrated_turn_e2e(podium_config, tmp_path) -> None:
         detail = await wait_turn_terminal(pod, session_id, turn_id)
         assert detail["status"] == "cancelled"
         assert detail["response"] is None
-        # The current job (archer) wraps up as cancelled; no later steps (asserted via the jobs endpoint)
+        # The current job (archer) is the last one; no later steps (asserted via the jobs endpoint)
         jobs = await get_jobs(pod, session_id, turn_id)
         assert [j["step_id"] for j in jobs] == ["archer"]
-        assert jobs[0]["status"] == "cancelled"
+        # 取消送达时 baton 的 WS 连接未必已建立（CI 容器里 attach 比 spawn 慢），
+        # 两条取消路径都是设计的正常行为（§6.5 命令优先 / SIGTERM 兜底），终态判定
+        # 以 turn 为准（上面已断言 cancelled），job 终态按对账矩阵各归各：
+        # - command 路径：baton 自己以 turn_finished(cancelled) 收尾退出 0 → cancelled；
+        # - sigterm 兜底：进程被信号终止 → 对账矩阵记 incomplete（130）。
+        if body["cancel_via"] == "command":
+            assert jobs[0]["status"] == "cancelled"
+        else:
+            assert jobs[0]["status"] == "incomplete"
 
 
 # ---- Turn-level timeout ----

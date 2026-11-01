@@ -201,29 +201,36 @@ async def test_terminal_exit_code_passthrough(podium_config) -> None:
 
 
 @pytest.mark.asyncio
-async def test_terminal_spawn_is_login_shell(podium_config) -> None:
-    r"""The PTY child process starts as a login shell: echo $0 echoes a leading dash (common across shells).
+async def test_terminal_spawn_is_login_shell(podium_config, monkeypatch) -> None:
+    r"""The PTY child process starts as a login shell: $0 carries a leading dash (common across shells).
 
     A leading dash in argv[0] is the login-shell convention all shells follow (dash(1)
     documents that an argument 0 starting with - is treated as a login shell; bash(1)
     INVOCATION and zsh(1) say the same) — login startup files such as /etc/profile,
     ~/.profile and ~/.zprofile get executed.
+
+    SHELL is pinned to /bin/sh (the one shell POSIX guarantees to exist): the ambient
+    SHELL of a CI container is environment-specific (unset, or pointing at shells whose
+    login-mode output differs), which the test must not depend on. /bin/sh is bash-as-sh
+    on macOS (prints -sh) and dash on Debian (prints -sh) — verified on both.
     """
+    monkeypatch.setenv("SHELL", "/bin/sh")
     async with running_podium(podium_config) as pod:
         ws, session, fail = await connect_terminal(pod)
         assert fail is None
         try:
             await recv_frame(ws)  # hello
-            await ws.send_str(json.dumps({"frame": "input", "data": "echo $0\n"}))
+            # Marker probe: the marker travels with the $0 expansion in one output token,
+            # so the assertion does not depend on prompt lines or line-buffering quirks
+            # (an exact-line match on bare $0 broke when prompt output interleaved).
+            await ws.send_str(json.dumps({"frame": "input", "data": 'printf "M0[%s]\\n" "$0"\n'}))
             collected = ""
-            deadline = time.monotonic() + 15
-            # Match the expected value exactly: for a bash login shell without PS1 exported, the
-            # default prompt \s-\v\$ expands \s to the $0 basename with a leading dash (e.g.
-            # -bash-5.2$), and the prompt line appears before the $0 expansion — a prefix match
-            # would hit the prompt line early, so an exact comparison is required (reproduces
-            # stably in a clean Linux environment without PS1 exported)
-            expected = "-" + os.path.basename(os.environ.get("SHELL", "/bin/sh"))
-            while not any(line.strip() == expected for line in collected.splitlines()):
+            deadline = time.monotonic() + 30
+            # The tty echoes the typed command back verbatim (containing the literal
+            # `M0[%s]`); only the real execution output renders the expansion, so a
+            # match on `M0[-` is inherently immune to the echo — and its presence is
+            # exactly the login-shell contract: $0 starts with a dash.
+            while "M0[-" not in collected:
                 remain = deadline - time.monotonic()
                 assert remain > 0, (
                     f"timed out waiting for the login shell $0 (received {collected!r})"
@@ -231,9 +238,7 @@ async def test_terminal_spawn_is_login_shell(podium_config) -> None:
                 frame = await recv_frame(ws, timeout=remain)
                 if frame["frame"] == "output":
                     collected += frame["data"]
-            assert any(line.strip() == expected for line in collected.splitlines()), (
-                f"login shell $0 not seen (expected {expected!r}, received {collected!r})"
-            )
+            assert "M0[-" in collected
         finally:
             await ws.close()
             await session.close()

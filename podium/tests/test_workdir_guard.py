@@ -5,6 +5,7 @@ conftest 的 autouse 放宽会把临时根清空，这里的用例自行把临�
 """
 
 import json
+import os
 from pathlib import Path
 
 from podium.api.serializers import _temp_roots, is_temp_path, resolve_workdir
@@ -59,7 +60,9 @@ def test_default_temp_roots_cover_var_tmp(monkeypatch) -> None:
     monkeypatch.setattr("podium.api.serializers.tempfile.gettempdir", lambda: "/fake-tmp")
     monkeypatch.setattr("podium.api.serializers._temp_roots", _temp_roots)
     roots = _temp_roots()
-    assert "/private/var/tmp" in roots
+    # /var/tmp 在 macOS 上是符号链接（/private/var/tmp），守卫实现里存的是
+    # realpath 后的值，断言同样用 realpath，跨平台成立
+    assert os.path.realpath("/var/tmp") in roots
     assert "/fake-tmp" in roots
     assert is_temp_path("/var/tmp/x")
     assert not is_temp_path("/Users/someone/projects/conductor")
