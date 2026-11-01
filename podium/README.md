@@ -206,20 +206,21 @@ curl "http://127.0.0.1:4099/api/sessions/cs_xxx/fs/content?path=src/util.py"
 
 ### 用量统计（W7）
 
-Storage 页七组指标的聚合数据（只读；`daily_days` 只作用于
-`daily_turns`，缺省 7、只接受 7 / 30）：
+Storage 页七组指标的聚合数据（只读；`daily_days` 决定跟随页面
+7d / 30d 切换的四个指标组 `daily_turns` / `tokens` / `provider_share` /
+`outcomes` 的窗口，缺省 7、只接受 7 / 30）：
 
 ```bash
 curl "http://127.0.0.1:4099/api/stats"
 # {"turns_7d": {"count": 6, "prev_count": 2, "delta_pct": 200.0},
 #  "jobs_7d": {"count": 5, "formatter_count": 2},
-#  "tokens_30d": {"input": 3500, "output": 1500, "total": 5000, "available": true},
+#  "tokens": {"input": 3500, "output": 1500, "total": 5000, "available": true},
 #  "sessions": {"total": 3, "active": 2, "waiting": 1},
 #  "daily_turns": [{"date": "2026-10-20", "count": 1}, ...],
-#  "provider_share_30d": [{"provider": "opencode", "tokens": 3500, "pct": 70}],
-#  "outcomes_30d": [{"status": "completed", "count": 5, "pct": 56}, ...]}
+#  "provider_share": [{"provider": "opencode", "tokens": 3500, "pct": 70}],
+#  "outcomes": [{"status": "completed", "count": 5, "pct": 56}, ...]}
 
-curl "http://127.0.0.1:4099/api/stats?daily_days=30"   # 只把 daily_turns 拉满 30 天
+curl "http://127.0.0.1:4099/api/stats?daily_days=30"   # 把四个跟随切换的指标组拉满 30 天
 ```
 
 窗口与口径（formatter_count 按 job 行计数、available=false 语义、waiting
