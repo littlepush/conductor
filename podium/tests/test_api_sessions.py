@@ -97,6 +97,25 @@ async def test_create_session_validation_400(podium_config) -> None:
 
 
 @pytest.mark.asyncio
+async def test_create_session_workdir_tilde_expanded(podium_config, tmp_path, monkeypatch) -> None:
+    """workdir 支持 ~ 写法：入口处展开为绝对路径再校验和入库（Issue #37）。"""
+    target = tmp_path / "real-workdir"
+    target.mkdir()
+    monkeypatch.setenv("HOME", str(tmp_path))
+    async with running_podium(fake_config(podium_config)) as pod:
+        async with (
+            aiohttp.ClientSession() as session,
+            session.post(
+                f"{pod.base_url}/api/sessions", json=create_body(workdir="~/real-workdir")
+            ) as resp,
+        ):
+            assert resp.status == 202
+            body = await resp.json()
+        session_row = await pod.store.get_session(body["session_id"])
+        assert session_row["default_workdir"] == str(target)
+
+
+@pytest.mark.asyncio
 async def test_create_session_thought_level(podium_config) -> None:
     """thought_level (design D5/D7): valid -> 202 + echoed in the detail; empty string / non-string -> 400; omitted -> NULL."""
     from conftest import wait_turn_terminal
