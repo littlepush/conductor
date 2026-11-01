@@ -2,6 +2,9 @@
 # 制作方式：不用本地制作，统一在 CI 上制作——改本文件后提合并请求合入 main，
 # 然后在 main 流水线手动点击 build-builder-image job（用 DinD 制作并推送，
 # 打 :1 主 tag 和 :1-YYYYMMDD 日期 tag 两个标签），推送完成 CI 即生效。
+# 镜像地址挂在 conductor 项目自身的镜像库下（GitLab 托管镜像库只接受
+# 已存在项目的路径，独立的项目名路径推不上去）：
+#   registry.impush.cc/pushlab/conductor/builder:1
 # tag 约定：`:1` 是主 tag，可变，重建即覆盖；`:1-YYYYMMDD` 日期 tag 只增不改，
 # 用于比对与回滚（出问题时把 `:1` 重新指向历史日期 tag）。
 # 从外网拉基础镜像只发生在 build-builder-image job 执行这一次，

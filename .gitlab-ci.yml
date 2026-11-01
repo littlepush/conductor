@@ -17,6 +17,8 @@ workflow:
 # 手动触发、仅 main 流水线：一次性提前制作，不随每次构建重复执行；
 # 只在 Dockerfile 变更合入 main 后手动跑一次。
 # 镜像推两个 tag：:1（业务 job 引用的主 tag）与 :1-YYYYMMDD（日期 tag，用于回滚）。
+# 地址挂在 conductor 项目自身的镜像库下（GitLab 托管镜像库只接受
+# 已存在项目的路径，独立的项目名路径推不上去）。
 build-builder-image:
   stage: tools
   image: $RUNNER_DOCKER_IMAGE
@@ -34,11 +36,11 @@ build-builder-image:
     - echo "$DOCKER_AUTH_CONFIG" > "$DOCKER_CONFIG/config.json"
     # 从外网拉基础镜像（仅此 job 一次性发生），构建并打双 tag
     - docker build -f ci/Dockerfile.linux-builder
-        -t registry.impush.cc/pushlab/conductor-builder:1
-        -t registry.impush.cc/pushlab/conductor-builder:1-$(date +%Y%m%d)
+        -t registry.impush.cc/pushlab/conductor/builder:1
+        -t registry.impush.cc/pushlab/conductor/builder:1-$(date +%Y%m%d)
         ci/
-    - docker push registry.impush.cc/pushlab/conductor-builder:1
-    - docker push registry.impush.cc/pushlab/conductor-builder:1-$(date +%Y%m%d)
+    - docker push registry.impush.cc/pushlab/conductor/builder:1
+    - docker push registry.impush.cc/pushlab/conductor/builder:1-$(date +%Y%m%d)
   rules:
     - if: $CI_COMMIT_BRANCH == "main"
       when: manual
