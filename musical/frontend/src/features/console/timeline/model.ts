@@ -806,6 +806,10 @@ export function fileRows(entry: TurnTimeline): FileRow[] {
     // job 归属：工具调用时间落在哪个 step job 窗内（FILES 行的 #n 注记）
     const owner = tool.started_at ? findOwningJob(tool.started_at, stepJobs) : null;
     for (const target of targets) {
+      // 工作目录本身不是改动文件（Issue #40：shell 工具会把当前目录报成路径），跳过
+      if (target === workdir || target === workdir.replace(/\/+$/, "")) {
+        continue;
+      }
       const { display, outsideRoot } = relativizePath(target, workdir);
       const stats = diffStats(tool);
       rows.push({

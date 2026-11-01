@@ -39,8 +39,8 @@ from baton.events import (
     make_event,
 )
 from baton.providers.acp.patches import AgentCompatibilityPatch
+from baton.providers.acp.toolmap import clean_targets, to_absolute
 from baton.providers.acp.toolmap import resolve as resolve_tool_action
-from baton.providers.acp.toolmap import to_absolute
 
 if TYPE_CHECKING:
     from baton.providers.base import TurnContext
@@ -279,6 +279,8 @@ class Normalizer:
         for path in [*memory["targets"], *location_paths]:
             if path not in merged_targets:
                 merged_targets.append(path)
+        # 过滤目录与工作目录本身（shell 工具常把当前目录报成 location，不是文件）
+        merged_targets = clean_targets(merged_targets, workdir)
 
         # 兼容补丁翻译私有信号（subagent / background），P1 无补丁时恒为 None
         subagent = self._subagent_of(update)

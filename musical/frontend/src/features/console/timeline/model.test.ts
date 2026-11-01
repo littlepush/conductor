@@ -493,6 +493,29 @@ describe("fileRows：FILES 行", () => {
     expect(rows[2]).toMatchObject({ path: "/etc/hosts", outsideRoot: true });
   });
 
+  it("工作目录本身不生成 FILES 行（Issue #40：shell 工具把当前目录报成路径）", () => {
+    const turn = makeTurn({ turn_id: "tn_1", workdir: "/repo" });
+    const writeTool: ToolCall = {
+      turn_id: "tn_1",
+      tool_call_id: "tc_w",
+      session_id: "cs_1",
+      title: "Write",
+      name: "Write",
+      kind: "edit",
+      action: "write_file",
+      targets: ["/repo", "/repo/a.py"],
+      status: "completed",
+      background: false,
+      content: [{ type: "text", text: "a" }],
+      locations: null,
+      started_at: null,
+      ended_at: null,
+    };
+    const rows = fileRows(makeEntry(turn, { toolCalls: [writeTool] }));
+    expect(rows).toHaveLength(1);
+    expect(rows[0]).toMatchObject({ path: "a.py" });
+  });
+
   it("relativizePath：边界与尾斜杠", () => {
     expect(relativizePath("/repo/src/a.py", "/repo")).toEqual({ display: "src/a.py", outsideRoot: false });
     expect(relativizePath("/repo", "/repo")).toEqual({ display: "/repo", outsideRoot: false });

@@ -34,6 +34,7 @@ import { useServersStore } from "../../stores/servers";
 import type { ConsoleFixture } from "../console/consoleFixture";
 import { parseUnifiedDiff } from "./diff";
 import "./hljs-theme.css";
+import { shortenPath } from "./paths";
 import styles from "./FileViewerDrawer.module.css";
 
 /** 字节数 → 设计稿口径（"4.1 kB" / "348 B"，1024 底、一位小数、小写 k）。 */
@@ -386,7 +387,7 @@ function DrawerBody({ target, serverName, fixtureFs }: DrawerBodyProps) {
   );
   const diffText = target.kind === "path" && selectedPath === target.path ? (target.diff?.text ?? null) : null;
 
-  const chip = fixtureFs && target.kind === "path" ? fixtureFs.chip : `${serverName} · ${target.workdir}`;
+  const chip = fixtureFs && target.kind === "path" ? fixtureFs.chip : `${serverName} · ${shortenPath(target.workdir)}`;
 
   return (
     <div className={styles.drawerBody}>

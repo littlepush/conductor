@@ -244,6 +244,26 @@ def _find_command_string(raw_input: object) -> str | None:
     return None
 
 
+def clean_targets(targets: list[str], workdir: str) -> list[str]:
+    """过滤掉不能当"改动文件"上报的 targets：工作目录本身与目录路径。
+
+    背景（GitLab Issue #40）：opencode 的 shell 工具会把当前目录上报为 location，
+    合并进 targets 后展示端把它当"改动文件"列出，点击按文件读取必然 404。
+    目录本身（os.path.isdir 命中）同样不是文件，一并过滤。
+    """
+    workdir_abs = os.path.abspath(workdir)
+    cleaned: list[str] = []
+    for path in targets:
+        abs_path = os.path.abspath(path)
+        if abs_path == workdir_abs:
+            continue
+        if os.path.isdir(abs_path):
+            continue
+        if path not in cleaned:
+            cleaned.append(path)
+    return cleaned
+
+
 def extract_targets(raw_input: object, workdir: str) -> list[str]:
     """尽力从工具入参提取目标文件路径，统一解析为绝对路径，去重保序。"""
     paths: list[str] = []

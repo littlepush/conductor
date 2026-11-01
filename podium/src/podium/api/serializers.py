@@ -9,6 +9,8 @@ assembly and request body parsing.
 from __future__ import annotations
 
 import os
+import tempfile
+from pathlib import PurePosixPath
 from typing import Any
 
 from aiohttp import web
@@ -116,10 +118,37 @@ def extract_turn_params(
     }, None
 
 
+def _temp_roots() -> list[str]:
+    """当前生效的临时根目录列表（测试会替换本函数来放宽守卫，见 tests/conftest.py）。"""
+    return [os.path.realpath(tempfile.gettempdir()), os.path.realpath("/var/tmp")]
+
+
+def is_temp_path(path: str) -> bool:
+    """判断一个绝对路径是否位于临时目录里（临时目录不能当工作目录）。
+
+    覆盖三类位置：
+    - 系统临时目录（tempfile.gettempdir()，含 /tmp 与 macOS 的 $TMPDIR）；
+    - /var/tmp；
+    - 任意项目下的 .opencode/tmp/（conductor 自己的临时文件区）。
+    """
+    real = os.path.realpath(path)
+    if any(real == root or real.startswith(root + os.sep) for root in _temp_roots()):
+        return True
+    parts = PurePosixPath(real).parts
+    return any(
+        parts[i] == ".opencode" and i + 1 < len(parts) and parts[i + 1] == "tmp"
+        for i in range(len(parts) - 1)
+    )
+
+
 def resolve_workdir(
     explicit: str | None, default_workdir: str | None
 ) -> tuple[str | None, web.Response | None]:
-    """Resolve the final workdir and validate its existence (§8.2: it must be an existing directory, otherwise 400)."""
+    """Resolve the final workdir and validate its existence (§8.2: it must be an existing directory, otherwise 400).
+
+    临时目录（/tmp、$TMPDIR、.opencode/tmp 等）一律拒绝（400）：临时目录是一次性
+    的，写进会话 default_workdir 后目录被清掉，会话的文件面板与文件树就全部失效。
+    """
     workdir = explicit or default_workdir
     if not workdir:
         return None, bad_request("缺少 workdir（本会话无缺省值，必须显式给出）")
@@ -127,6 +156,10 @@ def resolve_workdir(
     workdir = os.path.abspath(os.path.expanduser(workdir))
     if not os.path.isdir(workdir):
         return None, bad_request(f"workdir 不是存在的目录：{workdir}")
+    if is_temp_path(workdir):
+        return None, bad_request(
+            f"workdir 不能是临时目录（{workdir}）：临时目录会被清理，请选一个稳定的项目目录"
+        )
     return workdir, None
 
 

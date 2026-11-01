@@ -33,6 +33,7 @@ from baton.events import (
     make_event,
 )
 from baton.providers.acp.session import new_baton_instance
+from baton.providers.acp.toolmap import clean_targets
 from baton.providers.acp.toolmap import resolve as resolve_tool_action
 from baton.providers.base import Binding, TurnContext
 from baton.providers.exec_mode.parsers import KIND_ERROR, KIND_TEXT, KIND_TOOL, build_parser
@@ -355,6 +356,7 @@ class ExecSession:
             name = str(payload.get("name") or payload.get("title") or "")
             raw_input = payload.get("rawInput")
             action, targets = resolve_tool_action(name, raw_input, None, self._workdir)
+            targets = clean_targets(targets, self._workdir)
             return [
                 make_event(
                     EVENT_TOOL_CALL,

@@ -85,3 +85,17 @@ def test_targets_dedup_preserve_order() -> None:
     """targets 去重保序。"""
     _, targets = resolve("Read", {"file_path": "a.py", "path": ["a.py", "b.py"]}, "read", "/ws")
     assert targets == ["/ws/a.py", "/ws/b.py"]
+
+
+def test_clean_targets_drops_workdir_and_dirs(tmp_path) -> None:
+    """clean_targets：工作目录本身与目录路径过滤掉（Issue #40）。"""
+    from baton.providers.acp.toolmap import clean_targets
+
+    workdir = str(tmp_path / "repo")
+    (tmp_path / "repo" / "src").mkdir(parents=True)
+    targets = [
+        workdir,  # 工作目录本身（shell 工具会把当前目录报成 location）
+        f"{workdir}/src",  # 目录
+        f"{workdir}/src/a.py",  # 文件，保留
+    ]
+    assert clean_targets(targets, workdir) == [f"{workdir}/src/a.py"]

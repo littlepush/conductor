@@ -28,7 +28,7 @@
 
 | HTTP | code | 场景 |
 | --- | --- | --- |
-| 400 | `bad_request` | 参数缺失 / text 与 prompt 同给 / workdir 不存在 / prompt 块白名单 |
+| 400 | `bad_request` | 参数缺失 / text 与 prompt 同给 / workdir 不存在或为临时目录 / prompt 块白名单 |
 | 400 | `path_outside_workdir` | 文件接口请求路径解析后落在会话工作目录之外（只允许工作目录内的相对路径，见 §13） |
 | 401 | `unauthorized` | 鉴权失败 |
 | 404 | `not_found` | 会话 / turn 不存在、turn_id 归属不符、metadata 无条目 |
@@ -80,7 +80,7 @@ curl -X POST http://127.0.0.1:4099/api/sessions \
 ```
 
 - body：`{provider, workdir, text? | prompt?, agent?, thought_level?, model?}`
-  - `provider` / `workdir` 必填（workdir 须为存在的目录），并成为**会话缺省值**；
+  - `provider` / `workdir` 必填（workdir 须为存在的目录，且不能是临时目录——/tmp、$TMPDIR、/var/tmp 与项目下的 .opencode/tmp/ 一律 400，避免一次性目录写进会话缺省值后失效），并成为**会话缺省值**；
   - `text`（便捷字符串）与 `prompt[]`（结构化块，仅允许 `text` / `resource_link` 两类）**二选一**，同给 400；
   - `agent` 可选 = metadata 中 **mode 型（primary）条目的 id**（含 `default` 标记者即 provider 默认；补充通道的 subagent 条目 id 传入会被 baton exit 2 拒绝）；省略 = provider 默认，podium 透传不校验；
   - `thought_level` 可选字符串 = provider 的推理力度档位值（合法取值见 metadata
@@ -505,7 +505,7 @@ baton 事件流、不进断线补洞序列——重连后以 `GET …/queue` 的
 | --- | --- |
 | `--provider` | 发布请求 `provider`（缺省取 session.default_provider，再无则 400） |
 | `--session` | 路径参数 `{sid}`（podium 生成并管理） |
-| `--workdir` | 发布请求 `workdir`（缺省取 session.default_workdir，再无则 400；须为存在的目录） |
+| `--workdir` | 发布请求 `workdir`（缺省取 session.default_workdir，再无则 400；须为存在的目录，且不能是临时目录） |
 | `--server-url` | podium 注入 `http://127.0.0.1:<port>`（回环恒为本机） |
 | `BATON_AUTH_TOKEN`（env） | podium spawn 生成注入的 turn 级一次性令牌（D16） |
 | `--agent`（可选） | 发布请求 `agent`（mode 型条目 id；省略 = provider 默认；podium 透传不校验，未知 id 由 baton exit 2 拒绝） |

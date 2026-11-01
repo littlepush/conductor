@@ -36,6 +36,20 @@ PODIUM_ENV_VARS = (
 )
 
 
+@pytest.fixture(autouse=True)
+def _relax_temp_workdir_guard(monkeypatch):
+    """测试放宽 workdir 的临时目录守卫（GitLab Issue #40）。
+
+    resolve_workdir 会拒绝系统临时目录下的工作目录；而测试的 tmp_path 本身就在
+    系统临时目录里，按生产语义全部会被 400。这里把临时根清空，让用例按
+    "稳定目录"语义跑。守卫自身的用例（test_workdir_guard.py）自行覆盖真实语义，
+    不依赖本放宽。
+    """
+    from podium.api import serializers as api_serializers
+
+    monkeypatch.setattr(api_serializers, "_temp_roots", lambda: [])
+
+
 @pytest.fixture
 def podium_config(tmp_path, monkeypatch) -> Config:
     """Config with an isolated environment and a temporary home (tests do not share data)."""
