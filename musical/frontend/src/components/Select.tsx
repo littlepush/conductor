@@ -19,6 +19,11 @@ export interface SelectOption {
   groupNote?: string;
 }
 
+// 面板最高显示 10 行条目，超出部分滚动（通用标准，防止选项过多时顶出屏幕）。
+// 高度口径与 CSS .panel 的 max-height 保持一致：
+// 10 行条目（每行约 28px）+ 条目间距 2px * 9 + 面板上下 padding 6px * 2。
+export const SELECT_PANEL_MAX_HEIGHT = 10 * 28 + 9 * 2 + 12;
+
 interface SelectProps {
   value: string | null;
   options: SelectOption[];
@@ -58,9 +63,10 @@ export function Select({ value, options, onChange, disabled = false, placeholder
     if (!open) return;
     const rect = fieldRef.current?.getBoundingClientRect();
     if (!rect) return;
-    // 分组头每条约 20px（走查批 G17 MODELS 分组下拉），计入面板高度估算
+    // 分组头每条约 20px（走查批 G17 MODELS 分组下拉），计入面板高度估算；
+    // 面板最高 10 行（SELECT_PANEL_MAX_HEIGHT），超出部分滚动，估算值封顶
     const groupHeads = new Set(options.map((o) => o.group).filter((g) => g !== undefined)).size;
-    const estimate = options.length * 26 + groupHeads * 20 + 16;
+    const estimate = Math.min(options.length * 26 + groupHeads * 20 + 16, SELECT_PANEL_MAX_HEIGHT);
     setDropUp(rect.bottom + estimate > window.innerHeight);
   }, [open, options]);
 
