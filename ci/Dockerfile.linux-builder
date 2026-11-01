@@ -1,14 +1,11 @@
-# Linux 构建专用镜像定义（CI 的五个 Linux job 统一引用它）。
-# 制作流程：本文件是镜像定义的权威源，谁改本文件谁负责本地重建并推送，
-# 推送后 CI 立即生效（改本文件后本地重建推送即生效）：
-#   docker build -f ci/Dockerfile.linux-builder \
-#       -t registry.impush.cc/pushlab/conductor-builder:1 \
-#       -t registry.impush.cc/pushlab/conductor-builder:1-$(date +%Y%m%d) ci/
-#   docker push registry.impush.cc/pushlab/conductor-builder:1
-#   docker push registry.impush.cc/pushlab/conductor-builder:1-$(date +%Y%m%d)
+# Linux 构建专用镜像定义（CI 的各个 Linux job 统一引用它）。
+# 制作方式：不用本地制作，统一在 CI 上制作——改本文件后提合并请求合入 main，
+# 然后在 main 流水线手动点击 build-builder-image job（用 DinD 制作并推送，
+# 打 :1 主 tag 和 :1-YYYYMMDD 日期 tag 两个标签），推送完成 CI 即生效。
 # tag 约定：`:1` 是主 tag，可变，重建即覆盖；`:1-YYYYMMDD` 日期 tag 只增不改，
 # 用于比对与回滚（出问题时把 `:1` 重新指向历史日期 tag）。
-# 从外网拉基础镜像只发生在本地制作这一次，CI 里只从内网 registry 拉本镜像。
+# 从外网拉基础镜像只发生在 build-builder-image job 执行这一次，
+# 其余 CI job 只从内网 registry 拉本镜像。
 
 # 第一阶段：从官方 node 镜像取 node / npm（Vite 7 要求 Node >= 20.19）
 FROM node:22-bullseye AS node-source

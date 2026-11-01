@@ -1,0 +1,42 @@
+# 阶段 3a 最小版：只包含镜像制作 job。
+# 后续检查、打包、发版等 job 在阶段 3b 补充。
+stages:
+  - tools
+
+variables:
+  DOCKER_HOST: tcp://docker:2375
+  DOCKER_DRIVER: overlay2
+  DOCKER_TLS_CERTDIR: ""
+
+# 本阶段只放行 main 流水线，避免合并请求流水线里出现没有任何可执行 job 的情况。
+workflow:
+  rules:
+    - if: $CI_COMMIT_BRANCH == "main"
+
+# 制作 Linux 构建专用镜像（ci/Dockerfile.linux-builder）并推送内网 registry。
+# 手动触发、仅 main 流水线：一次性提前制作，不随每次构建重复执行；
+# 只在 Dockerfile 变更合入 main 后手动跑一次。
+# 镜像推两个 tag：:1（业务 job 引用的主 tag）与 :1-YYYYMMDD（日期 tag，用于回滚）。
+build-builder-image:
+  stage: tools
+  image: $RUNNER_DOCKER_IMAGE
+  tags:
+    - DiD
+  services:
+    - name: $RUNNER_DIND_IMAGE
+      alias: docker
+      command: ["--tls=false"]
+  script:
+    # 内网 registry 的推送认证：CI 变量写进 docker 配置文件
+    - mkdir -p ~/.docker
+    - echo "$DOCKER_AUTH_CONFIG" > ~/.docker/config.json
+    # 从外网拉基础镜像（仅此 job 一次性发生），构建并打双 tag
+    - docker build -f ci/Dockerfile.linux-builder
+        -t registry.impush.cc/pushlab/conductor-builder:1
+        -t registry.impush.cc/pushlab/conductor-builder:1-$(date +%Y%m%d)
+        ci/
+    - docker push registry.impush.cc/pushlab/conductor-builder:1
+    - docker push registry.impush.cc/pushlab/conductor-builder:1-$(date +%Y%m%d)
+  rules:
+    - if: $CI_COMMIT_BRANCH == "main"
+      when: manual
