@@ -27,9 +27,11 @@ build-builder-image:
       alias: docker
       command: ["--tls=false"]
   script:
-    # 内网 registry 的推送认证：CI 变量写进 docker 配置文件
-    - mkdir -p ~/.docker
-    - echo "$DOCKER_AUTH_CONFIG" > ~/.docker/config.json
+    # 内网 registry 的推送认证：CI 变量写进 docker 配置文件。
+    # 不写 /root/.docker（该镜像里是只读文件系统），改用 job 工作区路径。
+    - export DOCKER_CONFIG="$CI_PROJECT_DIR/.docker"
+    - mkdir -p "$DOCKER_CONFIG"
+    - echo "$DOCKER_AUTH_CONFIG" > "$DOCKER_CONFIG/config.json"
     # 从外网拉基础镜像（仅此 job 一次性发生），构建并打双 tag
     - docker build -f ci/Dockerfile.linux-builder
         -t registry.impush.cc/pushlab/conductor-builder:1
