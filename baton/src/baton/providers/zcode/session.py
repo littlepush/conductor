@@ -384,22 +384,15 @@ class ZcodeSession:
 
         headless 启动没有宿主推 provider/updateAccountConfig，所有账号 provider
         保持 entitled:false，账号模型从注册表消失（setModel 报「Provider
-        Registry 中不存在 Model」）。推送失败不阻断建会话；老 CLI 不认识该
+        Registry 中不存在 Model」）。推送实现在 account.push_account_config
+        （metadata 主通道共用同一入口）：失败不阻断建会话；老 CLI 不认识该
         方法（-32601）是安静的空操作。
         """
-        from baton.providers.zcode.account import build_account_provider_config
+        from baton.providers.zcode.account import push_account_config
 
-        payload = build_account_provider_config(
-            launch.env.get(BUILTIN_PROVIDER_ENV), Path(_default_home())
+        await push_account_config(
+            self._rpc, launch.env.get(BUILTIN_PROVIDER_ENV), Path(_default_home())
         )
-        if payload is None:
-            return
-        try:
-            await self._rpc.request("provider/updateAccountConfig", payload)
-        except RpcError:
-            return  # 方法不存在（老 CLI）或被拒：账号模型缺席，照实降级
-        except ConnectionError:
-            raise
 
     async def apply_mode(self, agent: str) -> None:
         """切换执行模式（--agent，评审决策 11：在 session_started 上报前调用）。

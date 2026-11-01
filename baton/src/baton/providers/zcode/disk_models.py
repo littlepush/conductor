@@ -1,14 +1,15 @@
 """zcode 磁盘模型清单与档位词表（session 层与 metadata 补充通道共用的唯一来源）。
 
-三层磁盘来源的模型并集：
+两层磁盘来源的模型并集——语义都是「用户自己配置的第三方 provider」，后端
+会自行加载：
 1. v2/config.json：provider.<pid>.models 键集（传统层，无档位信息）；
-2. v2/provider_config.json：modelConfigRules 的个人自定义规则层；
-3. v2/runtime/provider/<平台>/<版本>/endpoint-*/zcode-builtin.json：
-   内置 provider 表（真机权威层，模型清单与档位值域的实际来源；
-   档位按 modelRules 的 modelMatch 正则匹配，文件顺序后者覆盖前者）。
+2. v2/provider_config.json：modelConfigRules 的个人自定义规则层。
 
-真机实测（3.12+ 桌面端）：session/create 应答的 settings.model.available
-常为空、settings.model.current 为 None，模型清单与档位实际由本层承担。
+内置静态套餐目录（runtime 内置表的 builtinProviderModelRules）是所有可能
+套餐的全量超集，不代表当前登录账号可用（enabled 只是目录默认值），不并入
+（Issue #38）；模型清单的权威来源是主通道账号快照推送后的 session/create
+应答（settings.model.available）。
+
 敏感红线：apiKey / baseURL / options 等字段不读不进输出。
 """
 
@@ -17,7 +18,6 @@ from __future__ import annotations
 import dataclasses
 import json
 import os
-import re
 from pathlib import Path
 
 from baton.metadata.model import ModelEntry, ThoughtLevelEntry
@@ -81,101 +81,8 @@ def _rule_thought_levels(rule_config: object) -> list[str]:
     return [value for value in values if isinstance(value, str) and value]
 
 
-def _builtin_table_path(home: Path) -> Path | None:
-    """runtime 内置 provider 表的路径（真机权威来源）。
-
-    布局：v2/runtime/provider/<平台>/<版本>/endpoint-<hash>/zcode-builtin.json。
-    版本目录取最新（数值比较），endpoint 目录有多个时取名字序最后一个。
-    """
-    runtime_root = home / "v2" / "runtime" / "provider"
-    if not runtime_root.is_dir():
-        return None
-    try:
-        platform_dirs = sorted(d for d in runtime_root.iterdir() if d.is_dir())
-    except OSError:
-        return None
-    for platform_dir in reversed(platform_dirs):
-        version = latest_version_dir(platform_dir)
-        if version is None:
-            continue
-        try:
-            endpoints = sorted(
-                d for d in version.iterdir() if d.is_dir() and d.name.startswith("endpoint-")
-            )
-        except OSError:
-            continue
-        if endpoints:
-            candidate = endpoints[-1] / "zcode-builtin.json"
-            if candidate.is_file():
-                return candidate
-    return None
-
-
-def _builtin_model_rules(home: Path) -> list[dict]:
-    """内置表 builtinProviderModelRules 列表（模型清单权威来源）。"""
-    table = _read_json(_builtin_table_path(home) or Path("/nonexistent"))
-    if not isinstance(table, dict):
-        return []
-    config_body = table.get("config")
-    if not isinstance(config_body, dict):
-        return []
-    model_rules = config_body.get("modelConfigRules")
-    if not isinstance(model_rules, dict):
-        return []
-    rules = model_rules.get("builtinProviderModelRules")
-    if not isinstance(rules, list):
-        return []
-    return [rule for rule in rules if isinstance(rule, dict)]
-
-
-def _model_level_rules(home: Path) -> list[tuple[object, list[str]]]:
-    """内置表 modelRules → (编译后的 modelMatch, 档位值) 列表（文件顺序）。
-
-    编译失败（非法正则）的条目跳过；调用方按顺序应用、后者覆盖前者。
-    """
-    table = _read_json(_builtin_table_path(home) or Path("/nonexistent"))
-    if not isinstance(table, dict):
-        return []
-    config_body = table.get("config")
-    if not isinstance(config_body, dict):
-        return []
-    model_rules = config_body.get("modelConfigRules")
-    if not isinstance(model_rules, dict):
-        return []
-    entries = model_rules.get("modelRules")
-    if not isinstance(entries, list):
-        return []
-    result: list[tuple[object, list[str]]] = []
-    for entry in entries:
-        if not isinstance(entry, dict):
-            continue
-        pattern = entry.get("modelMatch")
-        if not isinstance(pattern, str) or not pattern:
-            continue
-        try:
-            compiled = re.compile(pattern, re.IGNORECASE)
-        except re.error:
-            continue
-        levels = _rule_thought_levels(entry.get("config"))
-        result.append((compiled, levels))
-    return result
-
-
-def _match_model_levels(model_id: str, level_rules: list[tuple[object, list[str]]]) -> list[str]:
-    """按顺序应用 modelMatch 规则，后面的覆盖前面的，返回最终档位。"""
-    levels: list[str] = []
-    for compiled, values in level_rules:
-        if hasattr(compiled, "match"):
-            try:
-                if compiled.match(model_id) and values:
-                    levels = values
-            except (TypeError, ValueError):
-                continue
-    return levels
-
-
 def disk_models(home: Path) -> tuple[list[ModelEntry], list[ThoughtLevelEntry]]:
-    """三层磁盘来源的模型并集 + 档位词表（thought_levels 并集，不标默认档）。
+    """两层磁盘来源的模型并集 + 档位词表（thought_levels 并集，不标默认档）。
 
     层次见模块注释；同 id 以先到者为准，档位为空时用后来者的档位补齐。
     """
@@ -236,21 +143,6 @@ def disk_models(home: Path) -> tuple[list[ModelEntry], list[ThoughtLevelEntry]]:
                         continue
                     levels = _rule_thought_levels(rule_config)
                     _merge_model_entry(models, provider_id, model_id, levels, all_levels)
-
-    # 3. 真机权威层：runtime 内置 provider 表
-    level_rules = _model_level_rules(home)
-    for rule in _builtin_model_rules(home):
-        model_id = rule.get("modelId")
-        provider_id = rule.get("providerId")
-        if not isinstance(model_id, str) or not model_id:
-            continue
-        if not isinstance(provider_id, str) or not provider_id:
-            continue
-        rule_config = rule.get("config")
-        if isinstance(rule_config, dict) and rule_config.get("enabled") is False:
-            continue
-        levels = _match_model_levels(model_id, level_rules)
-        _merge_model_entry(models, provider_id, model_id, levels, all_levels)
 
     thought_levels = [ThoughtLevelEntry(value=value, name=value) for value in sorted(all_levels)]
     return list(models.values()), thought_levels

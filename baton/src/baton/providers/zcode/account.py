@@ -30,6 +30,7 @@ from pathlib import Path
 
 from cryptography.hazmat.primitives.ciphers.aead import AESGCM
 
+from baton.providers.acp.rpc import RpcConnection, RpcError
 from baton.providers.zcode.disk_models import _read_json
 
 # 加密凭据值的线格式前缀（无此前缀的条目是明文，原样返回）
@@ -322,6 +323,27 @@ def build_account_provider_config(injected_path: str | None, home: Path) -> dict
         "providers": providers,
         "states": states,
     }
+
+
+async def push_account_config(rpc: RpcConnection, builtin_env_path: str | None, home: Path) -> bool:
+    """把账号快照推给后端（provider/updateAccountConfig，尽力而为）。
+
+    run 链路与 metadata 主通道共用的唯一推送入口：快照由
+    build_account_provider_config 构造（五层权益证据 + builtinModelIds）。
+    推送成功返回 True；快照构造为 None（找不到内置表 / 无可推内容）或推送
+    被拒（老 CLI 不认识该方法，回 -32601）安静返回 False；连接断了
+    （ConnectionError）上抛——连接都没了，后续步骤必然失败。
+    """
+    payload = build_account_provider_config(builtin_env_path, home)
+    if payload is None:
+        return False
+    try:
+        await rpc.request("provider/updateAccountConfig", payload)
+    except RpcError:
+        return False  # 方法不存在（老 CLI）或被拒：账号模型缺席，照实降级
+    except ConnectionError:
+        raise
+    return True
 
 
 def coding_plan_request_auth(

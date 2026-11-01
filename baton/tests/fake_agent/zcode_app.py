@@ -22,7 +22,9 @@
     {"op":"crash"}                               模拟进程崩溃（立即退出码 1）
 
 行为：session/create 发 sess_fake_N（mode 参数记录进 marker）；session/resume
-按来参 id 接受；session/subscribe 应答 {eventSeq:0}；session/send 先应答
+按来参 id 接受；session/subscribe 应答 {eventSeq:0}；provider/updateAccountConfig
+应答 {receivedRevision, providerCount, status: "received"} 并记 marker
+accountConfig:<revision>:<供应商数>；session/send 先应答
 {accepted:true} 再按脚本推事件（对齐真实时序：接受确认先于事件流）；
 session/stop 使在途 send 以 turn.completed(resultType=cancelled) 收尾
 （wait_cancel 存在时以脚本事件替代）。
@@ -125,6 +127,19 @@ class FakeZcodeApp:
             level = options.get("reasoningLevel", "-")
             self._record(f"setModel:{model.get('providerId')}\\{model.get('modelId')}:{level}")
             self._respond(request_id, {})
+        elif method == "provider/updateAccountConfig":
+            # 账号快照推送（Issue #38）：按收到即确认的形态应答；先于 create
+            # 收到时 marker 里 accountConfig 行在 create 行之前（顺序断言用）
+            providers = params.get("providers") or {}
+            self._record(f"accountConfig:{params.get('revision')}:{len(providers)}")
+            self._respond(
+                request_id,
+                {
+                    "receivedRevision": params.get("revision"),
+                    "providerCount": len(providers),
+                    "status": "received",
+                },
+            )
         elif method == "session/send":
             # 接受确认先于事件流（对齐真实时序）；随后在主线程推送脚本事件
             self._record(f"send:{params.get('content')}")

@@ -15,7 +15,7 @@ from baton.metadata.collector import MetadataCollectError
 from baton.metadata.merge import merge_results
 from baton.metadata.zcode_fs import ZcodeFsCollector
 from baton.metadata.zcode_rpc import ZcodeRpcCollector
-from baton.providers.zcode.resolve import ZcodeLaunch
+from baton.providers.zcode.resolve import BUILTIN_PROVIDER_ENV, ZcodeLaunch
 
 TESTS_DIR = Path(__file__).parent
 FAKE_APP = TESTS_DIR / "fake_agent" / "zcode_app.py"
@@ -99,6 +99,111 @@ async def test_rpc_channel_failure_raises_collect_error(tmp_path: Path) -> None:
     collector = make_rpc_collector("zcode_reject_create.jsonl")
     with pytest.raises(MetadataCollectError):
         await collector.collect(str(tmp_path))
+
+
+def _write_builtin_table(home: Path) -> str:
+    """搭一个最小内置 provider 表（zhipu-account 规则 + 模型清单），返回路径。"""
+    table = {
+        "revision": 7,
+        "config": {
+            "providerConfigRules": {
+                "providerRules": [
+                    {
+                        "providerId": "account:glm-individual-coding-plan",
+                        "config": {
+                            "access": {
+                                "type": "zhipu-account",
+                                "accountType": "glm",
+                                "mode": "individual-coding-plan",
+                            },
+                            "builtinModelIds": ["GLM-5.2", "GLM-5.3"],
+                        },
+                    }
+                ]
+            }
+        },
+    }
+    path = home / "zcode-builtin.json"
+    path.write_text(json.dumps(table), encoding="utf-8")
+    return str(path)
+
+
+def make_hermetic_rpc_collector(
+    scenario: str, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> ZcodeRpcCollector:
+    """主通道收集器 + 全套磁盘隔离：内置表与 zcode home 都指向临时目录。"""
+    home = tmp_path / "zhome"
+    home.mkdir(parents=True, exist_ok=True)
+    monkeypatch.setenv("ZCODE_HOME", str(home))
+    builtin_path = _write_builtin_table(home)
+    launch = ZcodeLaunch(
+        argv=[sys.executable, str(FAKE_APP), "--script", str(SCENARIOS / scenario)],
+        env={BUILTIN_PROVIDER_ENV: builtin_path},
+        entry="fake-zcode",
+        node=None,
+    )
+    return ZcodeRpcCollector(ENTRY, launch_resolver=lambda: launch)
+
+
+@pytest.mark.asyncio
+async def test_rpc_channel_pushes_account_config_before_create(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """账号快照推送发生在 create 之前（marker 行序断言），且不读真机磁盘。"""
+    monkeypatch.chdir(tmp_path)
+    collector = make_hermetic_rpc_collector("zcode_new_flow.jsonl", tmp_path, monkeypatch)
+    result = await collector.collect(str(tmp_path))
+
+    # create 应答照常解析（推送不改变既有解析行为）
+    assert {m.id for m in result.models} == {"account:glm/GLM-5.2", "account:glm/GLM-5.3"}
+    assert result.warnings == []
+
+    lines = (tmp_path / "zcode_markers.txt").read_text(encoding="utf-8").splitlines()
+    account_pushes = [i for i, line in enumerate(lines) if line.startswith("accountConfig:")]
+    creates = [i for i, line in enumerate(lines) if line.startswith("create:")]
+    assert account_pushes and creates  # 推送确实到达了假后端
+    assert account_pushes[0] < creates[0]  # 顺序：先推送，后 create
+
+
+@pytest.mark.asyncio
+async def test_rpc_channel_push_rejected_is_best_effort(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """推送被拒（老 CLI 回 -32601）：安静跳过，create 照常，清单为空如实警告。"""
+    collector = make_hermetic_rpc_collector(
+        "zcode_reject_account_push.jsonl", tmp_path, monkeypatch
+    )
+    result = await collector.collect(str(tmp_path))
+    assert result.models == []
+    assert result.warnings == [
+        "模型清单为空：账号快照推送未生效或本机无可用模型（无登录套餐且无第三方 provider）"
+    ]
+
+
+@pytest.mark.asyncio
+async def test_rpc_channel_pusher_injection(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """推送实现可注入：注入后不读磁盘（ZCODE_HOME 指向空目录也不碰内置表）。"""
+    monkeypatch.setenv("ZCODE_HOME", str(tmp_path / "empty-home"))
+    (tmp_path / "empty-home").mkdir()
+    calls: list[tuple[object, str | None, Path]] = []
+
+    async def fake_pusher(rpc: object, builtin_path: str | None, home: Path) -> bool:
+        calls.append((rpc, builtin_path, home))
+        return True
+
+    launch = ZcodeLaunch(
+        argv=[sys.executable, str(FAKE_APP), "--script", str(SCENARIOS / "zcode_new_flow.jsonl")],
+        env={BUILTIN_PROVIDER_ENV: str(tmp_path / "no-such-table.json")},
+        entry="fake-zcode",
+        node=None,
+    )
+    collector = ZcodeRpcCollector(ENTRY, launch_resolver=lambda: launch, account_pusher=fake_pusher)
+    result = await collector.collect(str(tmp_path))
+    assert result.warnings == []
+    assert len(calls) == 1
+    assert calls[0][1] == str(tmp_path / "no-such-table.json")  # 注入路径原样透传
 
 
 # ---- 补充通道 ----
@@ -397,7 +502,12 @@ def test_merge_thought_levels_filled_when_primary_empty() -> None:
 
 @pytest.mark.asyncio
 async def test_fs_channel_runtime_builtin_table(fs_home: Path, tmp_path: Path) -> None:
-    """runtime 内置表（真机权威层）：模型清单 + modelMatch 正则档位（后者覆盖前者）。"""
+    """内置静态套餐目录（builtinProviderModelRules）不进模型清单（Issue #38）。
+
+    runtime 内置表是所有可能套餐的全量超集，enabled 只是目录默认值，不代表
+    当前登录账号可用——磁盘补充通道一律不并入；模型清单的权威来源是主通道
+    账号快照推送后的 create 应答。
+    """
     home = fs_home
     table_dir = (
         home / "v2" / "runtime" / "provider" / "darwin-aarch64" / "3.15.3" / "endpoint-abc123"
@@ -417,27 +527,14 @@ async def test_fs_channel_runtime_builtin_table(fs_home: Path, tmp_path: Path) -
                                 "config": {"enabled": True},
                             },
                             {
-                                "providerId": "account:glm",
-                                "modelId": "GLM-5.2",
+                                "providerId": "account:zai",
+                                "modelId": "ZAI-1",
                                 "config": {"enabled": True},
-                            },
-                            {
-                                "providerId": "account:glm",
-                                "modelId": "GLM-OLD",
-                                "config": {"enabled": False},
                             },
                         ],
                         "modelRules": [
                             {
                                 "modelMatch": ".*",
-                                "config": {
-                                    "optionSpecs": {
-                                        "reasoningLevel": {"values": ["disabled", "enabled"]}
-                                    }
-                                },
-                            },
-                            {
-                                "modelMatch": ".*glm-5\\.3(?:-flash)?(?:[.\\-:/\\[].*)?",
                                 "config": {
                                     "optionSpecs": {
                                         "reasoningLevel": {"values": ["low", "high", "max"]}
@@ -454,9 +551,6 @@ async def test_fs_channel_runtime_builtin_table(fs_home: Path, tmp_path: Path) -
 
     collector = ZcodeFsCollector(ENTRY, shared_agents_dir=home / "shared-agents")
     result = await collector.collect(str(tmp_path))
-    by_id = {m.id: m for m in result.models}
-    # enabled=false 的不出现；正则匹配大小写不敏感（模型 id 大写、规则小写）
-    assert set(by_id) == {"account:glm/GLM-5.3", "account:glm/GLM-5.2"}
-    assert by_id["account:glm/GLM-5.3"].variants == ["low", "high", "max"]  # 具体规则覆盖通配
-    assert by_id["account:glm/GLM-5.2"].variants == ["disabled", "enabled"]  # 只有通配命中
-    assert {t.value for t in result.thought_levels} == {"low", "high", "max", "disabled", "enabled"}
+    # 内置静态表整层不并入：无登录、无自配第三方 provider 时清单与档位皆为空
+    assert result.models == []
+    assert result.thought_levels == []

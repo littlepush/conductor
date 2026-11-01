@@ -1,0 +1,2 @@
+{"op":"settings", "settings":{"mode":{"current":"yolo"}}}
+{"op":"reject", "method":"provider/updateAccountConfig", "code":-32601, "message":"method not found"}

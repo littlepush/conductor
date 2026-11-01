@@ -15,9 +15,12 @@ user-invocable=false 的跳过；<home>/cli/config.json 的 skills 表（键为
 SKILL.md 绝对路径、enable=false）剔除；同名先到者优先。
 
 zcode 的斜杠命令就是 skills 的投影（命令名带 $ 前缀，上游事实），
-commands 与 skills 同步产出。models 从两份磁盘配置并集补齐（供合并层
-补主通道快照的缺口）：v2/config.json 的 provider.<pid>.models 键集 +
-v2/provider_config.json 的 modelConfigRules 启用项。
+commands 与 skills 同步产出。models 从两份磁盘配置并集补齐（语义都是用户
+自己配置的第三方 provider，供合并层补主通道的缺口）：v2/config.json 的
+provider.<pid>.models 键集 + v2/provider_config.json 的 modelConfigRules
+启用项；内置静态套餐目录（builtinProviderModelRules）是所有可能套餐的超集，
+不代表用户可用，不进清单（Issue #38）——模型清单的权威来源是主通道账号
+快照推送后的 create 应答。
 
 敏感红线：两份配置里的 apiKey / baseURL / options 等字段一律不读不进输出；
 SKILL.md 正文（frontmatter 之外的内容）不进输出。

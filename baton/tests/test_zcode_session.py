@@ -32,6 +32,19 @@ SCENARIOS = TESTS_DIR / "fixtures" / "scenarios"
 PROMPT = [{"type": "text", "text": "测试 prompt"}]
 
 
+@pytest.fixture(autouse=True)
+def isolate_builtin_table(monkeypatch: pytest.MonkeyPatch) -> None:
+    """把账号快照的内置表读取指向「表缺失」：本测试模块不读真机磁盘。
+
+    read_builtin_table 在注入路径未命中时会回退到安装包固定位置（真机存在、
+    CI 缺失），推送 payload 会随机器变化——统一打桩，推送链路的行为由
+    test_zcode_account 专用用例覆盖。
+    """
+    from baton.providers.zcode import account as zcode_account
+
+    monkeypatch.setattr(zcode_account, "read_builtin_table", lambda injected: None)
+
+
 def make_provider(scenario: str) -> ZcodeProvider:
     """以 fake zcode app 为后端构建 ZcodeProvider（绕过本机启动链路解析）。"""
     entry = ProviderEntry(
@@ -311,46 +324,16 @@ async def test_default_model_selected_when_unbound(
     workdir: str, markers_path: Path, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
 ) -> None:
     """会话未绑定模型（真机常态）：从磁盘清单选默认模型，setModel 首选档位生效。"""
-    # 搭一个最小磁盘模型清单（zcode-fs 共享模块的读取对象）
+    # 搭一个最小磁盘模型清单（用户自配第三方 provider 层，zcode-fs 共享模块
+    # 的读取对象；内置静态套餐目录已不进清单，Issue #38）
     (tmp_path / "v2").mkdir(parents=True, exist_ok=True)
-
-    class FakeHome:
-        """把 disk_models 的 home 指向 tmp 的桩（monkeypatch 环境变量实现）。"""
-
-    provider = make_provider("zcode_no_model.jsonl")
-    # 注入 ZCODE_HOME 让共享模块读到 tmp 清单
-    table = tmp_path / "v2" / "runtime" / "provider" / "test" / "1.0" / "endpoint-x"
-    table.mkdir(parents=True, exist_ok=True)
-    (table / "zcode-builtin.json").write_text(
-        json.dumps(
-            {
-                "config": {
-                    "modelConfigRules": {
-                        "builtinProviderModelRules": [
-                            {
-                                "providerId": "account:glm",
-                                "modelId": "GLM-5.3",
-                                "config": {"enabled": True},
-                            }
-                        ],
-                        "modelRules": [
-                            {
-                                "modelMatch": ".*glm-5\\.3.*",
-                                "config": {
-                                    "optionSpecs": {
-                                        "reasoningLevel": {"values": ["low", "high", "max"]}
-                                    }
-                                },
-                            }
-                        ],
-                    }
-                }
-            }
-        ),
+    (tmp_path / "v2" / "config.json").write_text(
+        json.dumps({"provider": {"account:glm": {"enabled": True, "models": {"GLM-5.3": {}}}}}),
         encoding="utf-8",
     )
     monkeypatch.setenv("ZCODE_HOME", str(tmp_path))
 
+    provider = make_provider("zcode_no_model.jsonl")
     session = await provider.open_session(workdir, Binding(None), thought_level="high")
     assert session.model_apply_error is None
     await session.close()
@@ -365,34 +348,9 @@ async def test_default_model_ladder_falls_back(
 ) -> None:
     """首选档位被拒（Reasoning level 类错误）：降级到不带档位的候选。"""
     provider = make_provider("zcode_no_model_all_reject.jsonl")
-    table = tmp_path / "v2" / "runtime" / "provider" / "test" / "1.0" / "endpoint-x"
-    table.mkdir(parents=True, exist_ok=True)
-    (table / "zcode-builtin.json").write_text(
-        json.dumps(
-            {
-                "config": {
-                    "modelConfigRules": {
-                        "builtinProviderModelRules": [
-                            {
-                                "providerId": "account:glm",
-                                "modelId": "GLM-5.3",
-                                "config": {"enabled": True},
-                            }
-                        ],
-                        "modelRules": [
-                            {
-                                "modelMatch": ".*glm-5\\.3.*",
-                                "config": {
-                                    "optionSpecs": {
-                                        "reasoningLevel": {"values": ["low", "high", "max"]}
-                                    }
-                                },
-                            }
-                        ],
-                    }
-                }
-            }
-        ),
+    (tmp_path / "v2").mkdir(parents=True, exist_ok=True)
+    (tmp_path / "v2" / "config.json").write_text(
+        json.dumps({"provider": {"account:glm": {"enabled": True, "models": {"GLM-5.3": {}}}}}),
         encoding="utf-8",
     )
     monkeypatch.setenv("ZCODE_HOME", str(tmp_path))

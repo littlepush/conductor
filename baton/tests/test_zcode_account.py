@@ -218,3 +218,86 @@ def test_probe_unavailable_when_table_absent_and_nothing_else(tmp_path: Path) ->
     home = make_home(tmp_path)
     ok, detail = probe_credential_availability(None, home)
     assert ok is False
+
+
+# ---- 账号快照推送（push_account_config，run 链路与 metadata 主通道共用）----
+
+
+class FakeRpc:
+    """记录请求的假 RpcConnection：应答脚本由 calls 逐项给出。"""
+
+    def __init__(self, outcomes: list[object]) -> None:
+        self.calls: list[tuple[str, dict]] = []
+        self._outcomes = outcomes
+
+    async def request(self, method: str, params: dict) -> object:
+        self.calls.append((method, params))
+        outcome = self._outcomes.pop(0)
+        if isinstance(outcome, Exception):
+            raise outcome
+        return outcome
+
+
+@pytest.mark.asyncio
+async def test_push_account_config_sends_snapshot(tmp_path: Path) -> None:
+    """推送成功：方法与快照载荷正确，返回 True。"""
+    from baton.providers.zcode.account import push_account_config
+
+    home = make_home(tmp_path)
+    table_path = write_table(tmp_path)
+    (home / "v2" / "config.json").write_text(
+        json.dumps(
+            {
+                "provider": {
+                    "builtin:bigmodel-coding-plan": {
+                        "enabled": True,
+                        "options": {"apiKey": "PLAN-API-KEY"},
+                    }
+                }
+            }
+        ),
+        encoding="utf-8",
+    )
+    rpc = FakeRpc([{"status": "received"}])
+    ok = await push_account_config(rpc, table_path, home)
+
+    assert ok is True
+    assert [method for method, _ in rpc.calls] == ["provider/updateAccountConfig"]
+    payload = rpc.calls[0][1]
+    assert payload["providers"]["account:bigmodel-individual-coding-plan"]["builtinModelIds"] == [
+        "GLM-5.3"
+    ]
+    assert payload["providers"]["account:bigmodel-individual-coding-plan"]["access"] == {
+        "type": "zhipu-account",
+        "entitled": True,
+    }
+    # 敏感红线：快照载荷不含任何密钥值
+    assert "PLAN-API-KEY" not in json.dumps(payload)
+
+
+@pytest.mark.asyncio
+async def test_push_account_config_rejected_is_quietly_skipped(tmp_path: Path) -> None:
+    """推送被拒（老 CLI 回 -32601）：安静返回 False，不抛异常。"""
+    from baton.providers.acp.rpc import RpcError
+    from baton.providers.zcode.account import push_account_config
+
+    home = make_home(tmp_path)
+    table_path = write_table(tmp_path)
+    rpc = FakeRpc([RpcError(-32601, "method not found")])
+    assert await push_account_config(rpc, table_path, home) is False
+
+
+@pytest.mark.asyncio
+async def test_push_account_config_no_payload_skips(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """内置表缺失（无可推内容）：不发请求，返回 False。"""
+    from baton.providers.zcode import account as zcode_account
+    from baton.providers.zcode.account import push_account_config
+
+    # 打桩隔离：不回退到真机安装包固定位置（机器相关）
+    monkeypatch.setattr(zcode_account, "read_builtin_table", lambda injected: None)
+    home = make_home(tmp_path)
+    rpc = FakeRpc([])
+    assert await push_account_config(rpc, None, home) is False
+    assert rpc.calls == []
