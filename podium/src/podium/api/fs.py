@@ -1,10 +1,21 @@
 """The workdir file endpoints (W6, read-only): list directories and read file content.
 
 - GET /api/sessions/{sid}/fs?path=<relative path>: list a directory (path omitted = the root);
-- GET /api/sessions/{sid}/fs/content?path=<relative path>: read file content (text preview).
+- GET /api/sessions/{sid}/fs/content?path=<relative path>: read file content (text preview);
+- GET /api/fs?path=<absolute or ~ path>: list a single level of directories on the
+  server machine (directories only). Purpose: the S1 open-session workdir
+  completion (listing real directories of the machine the server runs on).
+  The path is normalized with ``os.path.abspath(os.path.expanduser(path))`` —
+  the exact same normalization used for a session workdir at creation time
+  (metadata_service), so a completed path and a created workdir always mean
+  the same directory. Directories only (hidden ones and symlinks pointing to
+  directories included), sorted by name, a single level capped at 2000. No
+  path containment: the endpoint is meant to browse the whole machine, and
+  WS /ws/terminal already gives a full shell under the same auth, so this
+  endpoint does not widen the exposure.
 
-The endpoints are nested under the session (the session is the aggregate root);
-the root directory is the session default_workdir.
+The session endpoints are nested under the session (the session is the
+aggregate root); the root directory is the session default_workdir.
 
 Security boundaries (all handled in this module):
 
@@ -225,7 +236,60 @@ async def read_content(request: web.Request) -> web.Response:
     )
 
 
+async def list_server_dir(request: web.Request) -> web.Response:
+    """GET /api/fs: list one level of directories on the server machine (directories only).
+
+    The purpose is the S1 workdir completion: candidates come from the real
+    file system of the machine the server runs on, not from browser-local
+    history. The normalization (abspath + expanduser) is the same one the
+    session creation applies to workdir, so a completed path always opens as
+    displayed. Missing / not a directory -> 404; PermissionError -> 403.
+    """
+    raw = request.query.get("path") or ""
+    # 注意：os.path.expanduser("") 返回空串而不是家目录，缺省 / 空串必须显式按 ~ 处理
+    target = Path(os.path.abspath(os.path.expanduser(raw or "~")))
+    try:
+        entries = _scan(target)
+    except FileNotFoundError:
+        return not_found(f"路径不存在：{raw}")
+    except NotADirectoryError:
+        return not_found(f"目标不是目录：{raw}")
+    except PermissionError:
+        return error_response(403, "forbidden", "没有权限读取该目录")
+    names: list[str] = []
+    mtimes: dict[str, float] = {}
+    for entry in entries:
+        try:
+            if entry.is_dir():  # 跟随符号链接：指向目录的链接也计为目录
+                names.append(entry.name)
+                mtimes[entry.name] = entry.stat().st_mtime
+        except OSError:
+            continue  # 悬空链接等不可读条目直接跳过
+    names.sort()
+    truncated = len(names) > MAX_LIST_ENTRIES
+    parent: str | None = os.path.dirname(str(target))
+    if parent == str(target):  # 文件系统根（/）的上一级是自己，此时给 null
+        parent = None
+    return web.json_response(
+        {
+            "path": str(target),
+            "parent": parent,
+            "entries": [
+                {
+                    "name": name,
+                    "type": "dir",
+                    "size": None,
+                    "modified_at": _mtime_iso(mtimes[name]),
+                }
+                for name in names[:MAX_LIST_ENTRIES]
+            ],
+            "truncated": truncated,
+        }
+    )
+
+
 def register_routes(app: web.Application) -> None:
-    """Mount the workdir file endpoints (/api/sessions/{sid}/fs...)."""
+    """Mount the workdir file endpoints (/api/sessions/{sid}/fs... and /api/fs)."""
+    app.router.add_get("/api/fs", list_server_dir)
     app.router.add_get("/api/sessions/{session_id}/fs", list_dir)
     app.router.add_get("/api/sessions/{session_id}/fs/content", read_content)

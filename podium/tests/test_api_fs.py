@@ -11,6 +11,8 @@ assertions for tool_call target paths outside the workdir.
 from __future__ import annotations
 
 import base64
+import os
+import tempfile
 from dataclasses import replace
 from pathlib import Path
 
@@ -414,3 +416,159 @@ async def test_tool_call_target_outside_workdir_rejected(podium_config, workdir)
                 ) as resp:
                     assert resp.status == 400, target
                     assert (await resp.json())["error"]["code"] == "path_outside_workdir"
+
+
+# ---------------------------------------------------------------------------
+# GET /api/fs：服务器级目录列举（S1 workdir 补全的数据来源）
+# ---------------------------------------------------------------------------
+
+
+@pytest.fixture
+def server_fs_root(tmp_path: Path) -> Path:
+    """Build a plain directory tree for the server-level listing (dirs + files + hidden dir + symlink)."""
+    root = tmp_path / "srvfs"
+    root.mkdir()
+    (root / "beta").mkdir()
+    (root / "alpha").mkdir()
+    (root / ".hiddendir").mkdir()
+    (root / "plain.txt").write_text("file\n", encoding="utf-8")
+    target = tmp_path / "srvfs_target"
+    target.mkdir()
+    (root / "link_to_dir").symlink_to(target)
+    (root / "link_dangling").symlink_to(tmp_path / "no-such-target")
+    return root
+
+
+async def get_server_fs(pod, params: dict | None = None, **kwargs) -> tuple[int, dict]:
+    """GET /api/fs helper returning (status, body)."""
+    async with (
+        aiohttp.ClientSession() as session,
+        session.get(f"{pod.base_url}/api/fs", params=params, **kwargs) as resp,
+    ):
+        return resp.status, await resp.json()
+
+
+@pytest.mark.asyncio
+async def test_server_fs_defaults_to_home(podium_config, tmp_path) -> None:
+    """path 缺省 / 空串：等同 ~（podium 运行用户的家目录）。"""
+    (tmp_path / "home").mkdir()  # podium_config 已把 HOME 指到这里，~ 必须真实存在才能列
+    home = str(tmp_path / "home")
+    async with running_podium(podium_config) as pod:
+        for params in (None, {"path": ""}):
+            status, body = await get_server_fs(pod, params)
+            assert status == 200
+            assert body["path"] == home
+            assert all(entry["type"] == "dir" for entry in body["entries"])
+
+
+@pytest.mark.asyncio
+async def test_server_fs_normalization_matches_workdir(
+    podium_config, server_fs_root, tmp_path, monkeypatch
+) -> None:
+    """归一化口径与会话创建时 workdir 的处理（abspath + expanduser）完全同一套。
+
+    ~ 展开、相对路径（按进程工作目录）、. / .. / 尾斜杠，全部对齐
+    metadata_service 的 wd = os.path.abspath(os.path.expanduser(workdir))。
+    """
+    chdir = tempfile.TemporaryDirectory()
+    monkeypatch.chdir(chdir.name)
+    (tmp_path / "home").mkdir()
+    try:
+        (Path(chdir.name) / "relproj").mkdir()
+        (Path(chdir.name) / "relproj" / "inner").mkdir()
+        async with running_podium(podium_config) as pod:
+            # ~ 展开
+            status, body = await get_server_fs(pod, {"path": "~"})
+            assert status == 200
+            assert body["path"] == str(tmp_path / "home")
+            assert body["parent"] == str(tmp_path)
+            # 相对路径按进程工作目录归一化
+            status, body = await get_server_fs(pod, {"path": "relproj/inner"})
+            assert status == 200
+            assert body["path"] == str(Path(chdir.name).resolve() / "relproj" / "inner")
+            # . / .. / 尾斜杠
+            status, body = await get_server_fs(pod, {"path": f"{server_fs_root}/beta/.././"})
+            assert status == 200
+            assert body["path"] == str(server_fs_root)
+            # 根目录：parent 为 null
+            status, body = await get_server_fs(pod, {"path": "/"})
+            assert status == 200
+            assert body["path"] == "/"
+            assert body["parent"] is None
+    finally:
+        chdir.cleanup()
+
+
+@pytest.mark.asyncio
+async def test_server_fs_dirs_only_sorted(podium_config, server_fs_root) -> None:
+    """只列目录（隐藏目录在内、指向目录的符号链接计为 dir、悬空链接跳过），文件不出现，名称升序。"""
+    async with running_podium(podium_config) as pod:
+        status, body = await get_server_fs(pod, {"path": str(server_fs_root)})
+    assert status == 200
+    assert body["parent"] == str(server_fs_root.parent)
+    assert body["truncated"] is False
+    names = [entry["name"] for entry in body["entries"]]
+    assert names == sorted(names)
+    assert names == [".hiddendir", "alpha", "beta", "link_to_dir"]
+    entry = body["entries"][0]
+    assert set(entry) == {"name", "type", "size", "modified_at"}
+    assert entry["type"] == "dir"
+    assert entry["size"] is None
+    assert entry["modified_at"].endswith("Z")
+
+
+@pytest.mark.asyncio
+async def test_server_fs_truncated_at_2000(podium_config, tmp_path) -> None:
+    """单层 2000 条截断 + truncated 标记。"""
+    big = tmp_path / "bigdirs"
+    big.mkdir()
+    for i in range(2003):
+        (big / f"d{i:04d}").mkdir()
+    async with running_podium(podium_config) as pod:
+        status, body = await get_server_fs(pod, {"path": str(big)})
+    assert status == 200
+    assert len(body["entries"]) == 2000
+    assert body["truncated"] is True
+
+
+@pytest.mark.asyncio
+async def test_server_fs_error_mapping(podium_config, tmp_path) -> None:
+    """目标不存在 / 非目录 → 404 not_found；无权限 → 403 forbidden（统一错误形态）。"""
+    async with running_podium(podium_config) as pod:
+        status, body = await get_server_fs(pod, {"path": str(tmp_path / "missing")})
+        assert status == 404
+        assert body["error"]["code"] == "not_found"
+        status, body = await get_server_fs(pod, {"path": "~/.."})
+        # ~/.. 归一化到家目录的上一级，仍是目录（能列），换一个明确的非目录目标
+        status, body = await get_server_fs(pod, {"path": "/etc/hosts"})
+        assert status == 404
+        assert body["error"]["code"] == "not_found"
+        # 无权限目录：0o000
+        locked = tmp_path / "locked"
+        locked.mkdir()
+        locked.chmod(0o000)
+        try:
+            if os.getuid() != 0:
+                status, body = await get_server_fs(pod, {"path": str(locked)})
+                assert status == 403
+                assert body["error"]["code"] == "forbidden"
+        finally:
+            locked.chmod(0o755)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("kwargs", "expected"),
+    [
+        ({}, 401),  # no credentials
+        ({"headers": basic_header(USER, "wrong")}, 401),
+        ({"headers": basic_header(USER, PASSWORD)}, 200),
+        ({"headers": {"Authorization": f"Bearer {TOKEN}"}}, 200),
+    ],
+)
+async def test_server_fs_auth_matrix(podium_config, tmp_path, kwargs, expected) -> None:
+    """鉴权走全局中间件：与全部对外 API 同一套（无豁免）。"""
+    (tmp_path / "home").mkdir()
+    async with running_podium(authed_config(podium_config)) as pod:
+        status, _ = await get_server_fs(pod, {"path": "~"}, **kwargs)
+        assert status == expected
