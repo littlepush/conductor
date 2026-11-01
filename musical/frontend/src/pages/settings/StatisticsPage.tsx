@@ -151,10 +151,10 @@ function ServerStats({
           <span className={styles.statSub}>incl. {cards.jobs.formatterCount} formatter</span>
         </div>
         <div className={styles.statCard}>
-          <span className={styles.statLabel}>SESSIONS</span>
+          <span className={styles.statLabel}>SESSIONS · now</span>
           <span className={styles.statValue}>{cards.sessions.total}</span>
           <span className={styles.statSub}>
-            active {cards.sessions.active} · waiting {cards.sessions.waiting}
+            snapshot · active {cards.sessions.active} · waiting {cards.sessions.waiting}
           </span>
         </div>
       </div>
