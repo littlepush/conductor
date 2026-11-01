@@ -249,7 +249,9 @@ turn 终态帧豁免）；后端内部 turn（换 turnId）事件丢弃直至其
 
 - **账号快照 push**：headless 启动没有桌面宿主推 `provider/updateAccountConfig`，
   所有账号 provider 保持 entitled:false，模型清单为空。baton 在建会话前构造并
-  推送快照：revision 哈希 = `zcode-builtin:<revision>:<sha256(注入路径)>`
+  推送快照（推送实现在 `account.push_account_config`，metadata 主通道
+  zcode-rpc 自 2026-11 起在建会话前共用同一推送助手（Issue #38），create
+  应答即真实模型清单）：revision 哈希 = `zcode-builtin:<revision>:<sha256(注入路径)>`
   （哈希覆盖路径不是内容）；entitlement 证据分五层——桌面可用性判定
   （coding-plan-cache.json）→ config.json 的 builtin:* enabled+apiKey →
   加密凭据库（individual 计划 key）→ OAuth 登录态（oauth:active_provider，
@@ -326,6 +328,26 @@ node nvm v24.21.0。
   字段是 enabled（不是 enable），缺省按可用处理；
 - 列表条目只有 apiKey、应答只有 enabled 两种形态已钉进
   test_zcode_project_token.py。
+
+#### 修复复测（2026-11-02，Issue #38）
+
+环境：macOS arm64，桌面 3.17.1，本机账号 BigModel 个人版套餐。
+
+- 修复前实测（2026-11-01 排查）：`baton metadata zcode --json` 报 30 个模型、
+  分属 10 个 `account:*` 供应商——磁盘补充通道把内置静态套餐目录
+  （builtinProviderModelRules）当成了可用清单全量并入；桌面端真实界面只有
+  BigModel 个人版 1 个供应商 2 个模型；
+- 修复后：metadata 主通道在 create 前推送账号快照，`settings.model.available`
+  返回 2 条（`account:bigmodel-individual-coding-plan/GLM-5.3` 与
+  `/GLM-5.3-Flash`，各带 low/high/max 档位，GLM-5.3 带默认标记），
+  thought_levels 为 low/high/max（max 带默认标记），与桌面端界面逐项一致，
+  warnings 为空；
+- 对照脚本（推送前后各起一次 app-server）：不推快照 create 应答
+  available=0 条；推送后 available=2 条——证实清单来自账号快照推送；
+- run 链路回归：`baton probe` 一个真实 turn 正常收尾（会话建立、快照推送、
+  默认模型绑定、模型请求、turn 正常结束）；
+- 根因与方案详见 Issue #38；磁盘补充通道自本次修复起只保留用户自配第三方
+  provider 两层，内置静态套餐目录不再进模型清单。
 
 ## 实测记录：kimi 2.1.1（2026-10-20 复验）
 

@@ -139,6 +139,11 @@ opencode v2.0.18 实测注记：端点返回信封形态 `{"location": {...}, "d
 [...]}`，采集层统一解包取 `data`（裸 list 形态保留兼容）；`/api/model` 冷
 启动可能先返回空，轮询至非空。
 
+zcode 双通道注记（Issue #38）：模型清单以主通道（账号快照推送后的
+`settings.model.available`）为唯一权威；zcode-fs 只补 skills / commands 与
+个人自配第三方 provider 模型，内置静态套餐目录（builtinProviderModelRules）
+是所有可能套餐的超集，不代表用户可用，不进清单。
+
 ## 5. scope 语义（全局 / 项目）
 
 - **不传 `--workdir`**：两个通道都以**中立目录**为 location——
@@ -183,6 +188,8 @@ error.code 映射（两条路径分工，容易混淆，特此点明）：
 | --- | --- | --- | --- |
 | `acp` | `metadata/acp_collector.py` | 主通道 | `"acp"` |
 | `opencode-server` | `metadata/opencode_server.py` | 补充通道 | `"opencode-server"` |
+| `zcode-rpc` | `metadata/zcode_rpc.py` | 主通道 | `"zcode-rpc"`（create 前推账号快照） |
+| `zcode-fs` | `metadata/zcode_fs.py` | 补充通道 | `"zcode-fs"`（skills/commands + 用户自配第三方 provider 模型） |
 
 未知 / 未实现的通道名在 `build_metadata_collectors` 报 StartupCheckError
 （退出码 2）。

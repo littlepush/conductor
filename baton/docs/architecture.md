@@ -67,7 +67,7 @@ baton/src/baton/
     ├── zcode/             # zcode app-server 私有方言（无 ACP 支持；详见 providers.md）
     │   ├── resolve.py     # 启动链路解析（入口 / node 候选 / provider 表环境变量）
     │   ├── account.py     # 账号快照 push + 运行时凭据应答 + 加密凭据库读取
-    │   ├── disk_models.py # 磁盘模型清单与档位词表（session 与 metadata 共享来源）
+    │   ├── disk_models.py # 磁盘模型清单与档位词表（用户自配第三方 provider 两层；session 与 metadata 共享来源）
     │   ├── modes.py       # 执行模式词表（plan/build/edit/guarded/yolo）
     │   ├── project_token.py # OAuth 登录态换取项目令牌（urllib 同步；进程内缓存）
     │   ├── events.py      # zcode session/event → ACP 形态 update 翻译层 + 后台任务卡
@@ -140,13 +140,14 @@ provider 声明之外的方法一律回「方法不存在」（-32601），行�
   skills / commands）。models / commands 以 ACP 为基线，subagent 与 skills 只
   来自补充通道，thought_levels 主通道非空时只采信主通道，隐藏 agent 剔除；
   主通道模型条目 variants 为空时由补充通道同 id 条目字段级补齐。
-- **zcode 双通道**：主通道 zcode-rpc spawn app-server → session/create，解析
-  settings（models / 档位 / mode 词表 / slashCommands）；真机实测
-  settings.model.available 常为空（清单异步加载），置 warning 由补充通道补齐。
-  补充通道 zcode-fs 纯磁盘发现：skills 四层扫描（用户级 / 共享 agents 目录 /
-  启用插件最新版本 / 项目级），commands 为 skills 的 `$` 前缀投影，models 三层
-  磁盘并集（config.json / provider_config.json / runtime 内置表，档位按
-  modelRules 正则后者覆盖前者）。
+- **zcode 双通道**：主通道 zcode-rpc spawn app-server → 推账号快照
+  （provider/updateAccountConfig，与 run 链路共用 account 模块的推送助手）→
+  session/create，解析 settings（models / 档位 / mode 词表 / slashCommands）；
+  模型清单以主通道为唯一权威，推送未生效时为空并如实警告。补充通道 zcode-fs
+  纯磁盘发现：skills 四层扫描（用户级 / 共享 agents 目录 / 启用插件最新版本 /
+  项目级），commands 为 skills 的 `$` 前缀投影，models 两层磁盘并集
+  （config.json / provider_config.json，均为用户自配第三方 provider）；
+  内置静态套餐目录不进清单（Issue #38）。
 
 scope 两视角：缺省用
 中立目录（只加载全局配置），`--workdir` 项目叠加；spawn cwd 与协议 location
