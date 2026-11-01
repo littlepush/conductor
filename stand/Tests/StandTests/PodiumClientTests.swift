@@ -15,11 +15,11 @@ final class PodiumClientTests: XCTestCase {
           "turns_7d": {"count": 128, "prev_count": 108, "delta_pct": 18.5},
           "jobs_7d": {"count": 436, "formatter_count": 41},
           "tokens_7d": {"input": 180000, "output": 120000, "total": 300000, "available": true},
-          "tokens_30d": {"input": 812000, "output": 608000, "total": 1420000, "available": true},
+          "tokens": {"input": 812000, "output": 608000, "total": 1420000, "available": true},
           "sessions": {"total": 8, "active": 1, "waiting": 1},
           "daily_turns": [{"date": "2026-10-20", "count": 24}],
-          "provider_share_30d": [],
-          "outcomes_30d": []
+          "provider_share": [],
+          "outcomes": []
         }
         """
         let snapshot = try JSONDecoder().decode(StatsSnapshot.self, from: Data(json.utf8))
@@ -29,10 +29,6 @@ final class PodiumClientTests: XCTestCase {
         XCTAssertEqual(snapshot.tokens7d.output, 120000)
         XCTAssertEqual(snapshot.tokens7d.total, 300000)
         XCTAssertTrue(snapshot.tokens7d.available)
-        XCTAssertEqual(snapshot.tokens30d.input, 812000)
-        XCTAssertEqual(snapshot.tokens30d.output, 608000)
-        XCTAssertEqual(snapshot.tokens30d.total, 1420000)
-        XCTAssertTrue(snapshot.tokens30d.available)
         XCTAssertEqual(snapshot.sessions.total, 8)
         XCTAssertEqual(snapshot.sessions.active, 1)
         XCTAssertEqual(snapshot.sessions.waiting, 1)
@@ -42,13 +38,12 @@ final class PodiumClientTests: XCTestCase {
         let json = """
         {"turns_7d": {"count": 3, "prev_count": 0, "delta_pct": null},
          "tokens_7d": {"input": 0, "output": 0, "total": 0, "available": false},
-         "tokens_30d": {"input": 0, "output": 0, "total": 0, "available": false},
+         "tokens": {"input": 0, "output": 0, "total": 0, "available": false},
          "sessions": {"total": 1, "active": 0, "waiting": 0}}
         """
         let snapshot = try JSONDecoder().decode(StatsSnapshot.self, from: Data(json.utf8))
         XCTAssertNil(snapshot.turns7d.deltaPct)
         XCTAssertFalse(snapshot.tokens7d.available)
-        XCTAssertFalse(snapshot.tokens30d.available)
     }
 
     // MARK: - 鉴权头
