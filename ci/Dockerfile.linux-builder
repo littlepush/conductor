@@ -1,0 +1,35 @@
+# Linux 构建专用镜像定义（CI 的五个 Linux job 统一引用它）。
+# 制作流程：本文件是镜像定义的权威源，谁改本文件谁负责本地重建并推送，
+# 推送后 CI 立即生效（改本文件后本地重建推送即生效）：
+#   docker build -f ci/Dockerfile.linux-builder \
+#       -t registry.impush.cc/pushlab/conductor-builder:1 \
+#       -t registry.impush.cc/pushlab/conductor-builder:1-$(date +%Y%m%d) ci/
+#   docker push registry.impush.cc/pushlab/conductor-builder:1
+#   docker push registry.impush.cc/pushlab/conductor-builder:1-$(date +%Y%m%d)
+# tag 约定：`:1` 是主 tag，可变，重建即覆盖；`:1-YYYYMMDD` 日期 tag 只增不改，
+# 用于比对与回滚（出问题时把 `:1` 重新指向历史日期 tag）。
+# 从外网拉基础镜像只发生在本地制作这一次，CI 里只从内网 registry 拉本镜像。
+
+# 第一阶段：从官方 node 镜像取 node / npm（Vite 7 要求 Node >= 20.19）
+FROM node:22-bullseye AS node-source
+
+# 第二阶段：Python 3.11 + node + uv 的最终镜像
+# 用 bullseye（glibc 2.31）保证兼容 Debian 11 / Ubuntu 20.04 及以上用户环境
+FROM python:3.11-bullseye
+
+COPY --from=node-source /usr/local/bin/node /usr/local/bin/node
+COPY --from=node-source /usr/local/lib/node_modules /usr/local/lib/node_modules
+RUN ln -s /usr/local/lib/node_modules/npm/bin/npm-cli.js /usr/local/bin/npm \
+    && ln -s /usr/local/lib/node_modules/npm/bin/npx-cli.js /usr/local/bin/npx \
+    && ln -s /usr/local/bin/node /usr/local/bin/nodejs
+
+# uv / uvx 直接取官方镜像里的二进制
+COPY --from=ghcr.io/astral-sh/uv:latest /uv /usr/local/bin/uv
+COPY --from=ghcr.io/astral-sh/uv:latest /uvx /usr/local/bin/uvx
+
+# zip：发布打包脚本需要（基础镜像不带）
+RUN apt-get update \
+    && apt-get install -y --no-install-recommends zip \
+    && rm -rf /var/lib/apt/lists/*
+
+CMD ["bash"]
