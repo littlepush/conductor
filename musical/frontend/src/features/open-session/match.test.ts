@@ -3,7 +3,7 @@
 import { describe, expect, it } from "vitest";
 
 import type { RecentWorkdir } from "../../lib/storage/recentWorkdirs";
-import { completionNote, filterRecents, lastSegmentOf, listAllRecents, parentDirectoryOf } from "./match";
+import { completionNote, filterRecents, joinDirPath, lastSegmentOf, listAllRecents, parentDirectoryOf } from "./match";
 
 const RECENTS: RecentWorkdir[] = [
   { serverId: "srv_local", workdir: "~/Projects/conductor", usedAt: "2026-10-27T09:00:00.000Z" },
@@ -66,5 +66,32 @@ describe("parentDirectoryOf / lastSegmentOf", () => {
 
   it("没有分隔符时返回 null（不查服务器目录）", () => {
     expect(parentDirectoryOf("proj")).toBeNull();
+  });
+
+  it("一级绝对路径查文件系统根：/ho → 父目录 /、前缀 ho", () => {
+    expect(parentDirectoryOf("/ho")).toBe("/");
+    expect(lastSegmentOf("/ho")).toBe("ho");
+    expect(parentDirectoryOf("/home")).toBe("/");
+  });
+
+  it("单独的 ~ 查家目录：父目录 ~、前缀为空", () => {
+    expect(parentDirectoryOf("~")).toBe("~");
+    expect(lastSegmentOf("~")).toBe("");
+  });
+
+  it("~x 别名输入中返回 null（不做猜测式补全）", () => {
+    expect(parentDirectoryOf("~x")).toBeNull();
+  });
+});
+
+describe("joinDirPath", () => {
+  it("根目录拼接不出现双斜杠", () => {
+    expect(joinDirPath("/", "home")).toBe("/home");
+    expect(joinDirPath("/", "usr")).toBe("/usr");
+  });
+
+  it("非根目录正常拼接", () => {
+    expect(joinDirPath("~", "x")).toBe("~/x");
+    expect(joinDirPath("~/Projects", "conductor")).toBe("~/Projects/conductor");
   });
 });

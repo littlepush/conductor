@@ -19,7 +19,7 @@ import { loadRecentWorkdirs, touchRecentWorkdir, type RecentWorkdir } from "../.
 import { DRAFT_KEY_BLANK, useDraftStore } from "../../stores/draft";
 import { useServersStore } from "../../stores/servers";
 import { useOpenSessionStore } from "../../stores/openSession";
-import { completionNote, filterRecents, lastSegmentOf, parentDirectoryOf } from "./match";
+import { completionNote, filterRecents, joinDirPath, lastSegmentOf, parentDirectoryOf } from "./match";
 import styles from "./OpenSessionModal.module.css";
 
 // S1 打开会话弹窗（designs/web/screens/S1 / S1.1 / S1.2 定稿；navigation.md「S1 打开会话弹窗」）：
@@ -158,8 +158,9 @@ export function OpenSessionModal() {
   };
 
   // 走查批 G8：服务器目录候选（按输入前缀的父目录查列目录，只列目录）。
-  // fixture 态直接用注入的清单；真实态走 GET /api/fs?path=（podium P3 落地前
-  // 404 → query 失败 → 该组整体隐藏，浮层只剩本地最近组）。
+  // fixture 态直接用注入的清单；真实态走 GET /api/fs?path=（podium 已落地，
+  // 归一化与会话创建的 workdir 处理同一套）；接口失败 → query 失败 →
+  // 该组整体隐藏，浮层只剩本地最近组。
   const fixtureServerDirs = fixtureData?.serverDirs ?? null;
   const parentDir = parentDirectoryOf(workdir);
   const inputSegment = lastSegmentOf(workdir);
@@ -181,7 +182,7 @@ export function OpenSessionModal() {
     return dirsQuery.data.entries
       .filter((entry) => entry.type === "dir")
       .filter((entry) => !inputSegment || entry.name.toLowerCase().startsWith(inputSegment))
-      .map((entry) => `${parentDir}/${entry.name}`);
+      .map((entry) => joinDirPath(parentDir as string, entry.name));
   }, [fixtureServerDirs, dirsQuery.isSuccess, dirsQuery.data, inputSegment, parentDir]);
 
   const completionVisible =
