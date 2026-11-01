@@ -20,7 +20,8 @@ import styles from "./StatisticsPage.module.css";
 
 // S3.7 设置 - Statistics（designs/web/screens/S3.7-设置-Statistics.png，走查批 G18）：
 // 自 STORAGE 页拆出的服务器侧统计（浏览器本地数据留在 STORAGE 页）。
-// 当前服务器 GET /api/stats 七组指标（api.md §14，daily_days 只作用 DAILY TURNS），
+// 当前服务器 GET /api/stats 七组指标（api.md §14，daily_days 决定窗口：
+// daily_turns / tokens / provider_share / outcomes 跟随 7d/30d 切换），
 // tokens available=false 时该卡隐藏。
 
 interface StatisticsFixture {
@@ -122,8 +123,8 @@ function ServerStats({
 }) {
   const cards = mapStatCards(stats);
   const dailyBars = mapDailyBars(stats.daily_turns);
-  const shareBars = mapShareBars(stats.provider_share_30d);
-  const outcomeSegments = mapOutcomeSegments(stats.outcomes_30d);
+  const shareBars = mapShareBars(stats.provider_share);
+  const outcomeSegments = mapOutcomeSegments(stats.outcomes);
 
   return (
     <>
@@ -135,9 +136,9 @@ function ServerStats({
             <span className={styles.statSub}>↑ {cards.turns.delta}% vs prev 7d</span>
           )}
         </div>
-        {stats.tokens_30d.available && (
+        {stats.tokens.available && (
           <div className={styles.statCard}>
-            <span className={styles.statLabel}>TOKENS · 30d</span>
+            <span className={styles.statLabel}>TOKENS · {dailyDays}d</span>
             <span className={styles.statValue}>{cards.tokens.total}</span>
             <span className={styles.statSub}>
               in {cards.tokens.input} · out {cards.tokens.output}
@@ -185,17 +186,17 @@ function ServerStats({
 
       <div className={`${styles.panel} ${styles.compactPanel}`}>
         <div className={styles.panelHead}>
-          <span className={styles.panelLabel}>PROVIDER SHARE · tokens 30d</span>
+          <span className={styles.panelLabel}>PROVIDER SHARE · tokens {dailyDays}d</span>
         </div>
         <div className={styles.shareRows}>
           {shareBars.map((share) => (
             <div className={styles.shareRow} key={share.provider}>
               <span className={styles.shareName}>{share.provider}</span>
               <span className={styles.shareTrack}>
-                {/* 设计稿填充条宽 = 百分比 × 660px 固定参考宽（非轨道比例） */}
+                {/* 填充条宽 = 占轨道的百分比（pct 直接换算 width 百分比） */}
                 <span
                   className={styles.shareFill}
-                  style={{ width: `${Math.round(share.pct * 6.6)}px`, background: SHARE_COLORS[share.colorIndex] }}
+                  style={{ width: `${share.pct}%`, background: SHARE_COLORS[share.colorIndex] }}
                 />
               </span>
               <span className={styles.sharePct}>{share.pct}%</span>
@@ -206,7 +207,7 @@ function ServerStats({
 
       <div className={`${styles.panel} ${styles.outcomesPanel}`}>
         <div className={styles.panelHead}>
-          <span className={styles.panelLabel}>TURN OUTCOMES · 30d</span>
+          <span className={styles.panelLabel}>TURN OUTCOMES · {dailyDays}d</span>
         </div>
         <div className={styles.outcomeBar}>
           {outcomeSegments.map((segment) => (

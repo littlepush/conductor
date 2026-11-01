@@ -344,31 +344,56 @@ function dailyEntries(days: number, counts7: number[]): StatsResponse["daily_tur
   });
 }
 
-const FIXTURE_STATS_SHARED: Pick<
-  StatsResponse,
-  "turns_7d" | "jobs_7d" | "tokens_30d" | "sessions" | "provider_share_30d" | "outcomes_30d"
-> = {
+const FIXTURE_STATS_SHARED: Pick<StatsResponse, "turns_7d" | "jobs_7d" | "sessions"> = {
   turns_7d: { count: 128, prev_count: 108, delta_pct: 18.5 },
   jobs_7d: { count: 436, formatter_count: 41 },
-  tokens_30d: { input: 812000, output: 608000, total: 1420000, available: true },
   sessions: { total: 8, active: 1, waiting: 1 },
-  provider_share_30d: [
-    { provider: "opencode", tokens: 823600, pct: 58 },
-    { provider: "claude", tokens: 383400, pct: 27 },
-    { provider: "kimi", tokens: 213000, pct: 15 },
-  ],
-  outcomes_30d: [
-    { status: "completed", count: 89, pct: 89 },
-    { status: "failed", count: 7, pct: 7 },
-    { status: "cancelled", count: 4, pct: 4 },
-  ],
+};
+
+// tokens / provider_share / outcomes 跟随窗口切换：7 天窗口的数值明显小于 30 天窗口，
+// 复现切换后卡片与面板的形态差异
+const WINDOWED_STATS: Record<"7" | "30", Pick<StatsResponse, "tokens" | "provider_share" | "outcomes">> = {
+  "7": {
+    tokens: { input: 189000, output: 141000, total: 330000, available: true },
+    provider_share: [
+      { provider: "opencode", tokens: 191400, pct: 58 },
+      { provider: "claude", tokens: 89100, pct: 27 },
+      { provider: "kimi", tokens: 49500, pct: 15 },
+    ],
+    outcomes: [
+      { status: "completed", count: 96, pct: 90 },
+      { status: "failed", count: 6, pct: 6 },
+      { status: "cancelled", count: 5, pct: 4 },
+    ],
+  },
+  "30": {
+    tokens: { input: 812000, output: 608000, total: 1420000, available: true },
+    provider_share: [
+      { provider: "opencode", tokens: 823600, pct: 58 },
+      { provider: "claude", tokens: 383400, pct: 27 },
+      { provider: "kimi", tokens: 213000, pct: 15 },
+    ],
+    outcomes: [
+      { status: "completed", count: 389, pct: 90 },
+      { status: "failed", count: 25, pct: 6 },
+      { status: "cancelled", count: 18, pct: 4 },
+    ],
+  },
 };
 
 const DESIGN_DAILY_COUNTS = [18, 24, 12, 30, 26, 33, 21];
 
 const FIXTURE_STATS: Record<"7" | "30", StatsResponse> = {
-  "7": { ...FIXTURE_STATS_SHARED, daily_turns: dailyEntries(7, DESIGN_DAILY_COUNTS) },
-  "30": { ...FIXTURE_STATS_SHARED, daily_turns: dailyEntries(30, DESIGN_DAILY_COUNTS) },
+  "7": {
+    ...FIXTURE_STATS_SHARED,
+    ...WINDOWED_STATS["7"],
+    daily_turns: dailyEntries(7, DESIGN_DAILY_COUNTS),
+  },
+  "30": {
+    ...FIXTURE_STATS_SHARED,
+    ...WINDOWED_STATS["30"],
+    daily_turns: dailyEntries(30, DESIGN_DAILY_COUNTS),
+  },
 };
 
 export interface StorageFixtureData {

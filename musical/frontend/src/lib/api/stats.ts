@@ -1,5 +1,6 @@
 // api.md §14 用量统计：S3.5 Storage 页七组指标的数据来源。
-// daily_days 只作用于 daily_turns（缺省 7，只接受 7 / 30）。
+// daily_days 决定窗口：daily_turns / tokens / provider_share / outcomes 跟随切换
+// （缺省 7，只接受 7 / 30）。
 
 import { get } from "./request";
 import type { ServerEntry, StatsResponse } from "./types";

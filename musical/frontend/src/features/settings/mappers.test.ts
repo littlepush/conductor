@@ -133,20 +133,20 @@ describe("mapProviderRows", () => {
 const stats: StatsResponse = {
   turns_7d: { count: 128, prev_count: 108, delta_pct: 18.5 },
   jobs_7d: { count: 436, formatter_count: 41 },
-  tokens_30d: { input: 812000, output: 608000, total: 1420000, available: true },
+  tokens: { input: 812000, output: 608000, total: 1420000, available: true },
   sessions: { total: 8, active: 1, waiting: 1 },
   daily_turns: [
     { date: "2026-10-25", count: 18 },
     { date: "2026-10-26", count: 33 },
     { date: "2026-10-27", count: 21 },
   ],
-  provider_share_30d: [
+  provider_share: [
     { provider: "opencode", tokens: 823600, pct: 58 },
     { provider: "claude", tokens: 383400, pct: 27 },
     { provider: "kimi", tokens: 213000, pct: 15 },
     { provider: "again", tokens: 1, pct: 0 },
   ],
-  outcomes_30d: [
+  outcomes: [
     { status: "completed", count: 89, pct: 89 },
     { status: "failed", count: 7, pct: 7 },
     { status: "cancelled", count: 4, pct: 4 },
@@ -181,7 +181,7 @@ describe("mapDailyBars", () => {
 
 describe("mapShareBars", () => {
   it("颜色序号按行循环（ok / info / warn）", () => {
-    const bars = mapShareBars(stats.provider_share_30d);
+    const bars = mapShareBars(stats.provider_share);
     expect(bars.map((bar) => bar.colorIndex)).toEqual([0, 1, 2, 0]);
     expect(bars[0]).toMatchObject({ provider: "opencode", pct: 58 });
   });

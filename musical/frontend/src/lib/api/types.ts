@@ -352,11 +352,12 @@ export interface FsContentResponse {
 export interface StatsResponse {
   turns_7d: { count: number; prev_count: number; delta_pct: number | null };
   jobs_7d: { count: number; formatter_count: number };
-  tokens_30d: { input: number; output: number; total: number; available: boolean };
+  /** tokens / provider_share / outcomes 的窗口跟随 daily_days（7d / 30d 切换） */
+  tokens: { input: number; output: number; total: number; available: boolean };
   sessions: { total: number; active: number; waiting: number };
   daily_turns: { date: string; count: number }[];
-  provider_share_30d: { provider: string; tokens: number; pct: number }[];
-  outcomes_30d: { status: string; count: number; pct: number }[];
+  provider_share: { provider: string; tokens: number; pct: number }[];
+  outcomes: { status: string; count: number; pct: number }[];
 }
 
 /** 附件上传响应条目（api.md §15）。 */
