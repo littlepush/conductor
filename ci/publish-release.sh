@@ -66,17 +66,34 @@ api_post_check() {
 }
 
 # ---- 第一步：上传安装包到项目 uploads（永久保存，不随 artifacts 过期） ----
+# 拼安装包的长期下载地址：不同版本的 GitLab 返回字段不一样，按优先级依次取
+# path（老版）→ full_path（新版，以 /-/uploads/ 开头）→ url。
 upload_asset() {
     local file="$1"
-    local rel_path
-    rel_path=$(api_post_check 201 - "上传 $file" \
+    local resp rel_path asset_url
+    resp=$(api_post_check 201 - "上传 $file" \
         -F "file=@${file}" \
-        "$API/projects/${CI_PROJECT_ID}/uploads" | sed -n 's/.*"path":"\([^"]*\)".*/\1/p')
-    if [ -z "$rel_path" ]; then
-        echo "错误：上传 $file 失败，拿不到相对路径。" >&2
+        "$API/projects/${CI_PROJECT_ID}/uploads")
+    rel_path=$(echo "$resp" | sed -n 's/.*"path":"\([^"]*\)".*/\1/p')
+    if [ -n "$rel_path" ]; then
+        asset_url="https://code.impush.cc/pushlab/conductor/${rel_path}"
+    else
+        rel_path=$(echo "$resp" | sed -n 's/.*"full_path":"\([^"]*\)".*/\1/p')
+        if [ -n "$rel_path" ]; then
+            asset_url="https://code.impush.cc/pushlab/conductor${rel_path}"
+        else
+            rel_path=$(echo "$resp" | sed -n 's/.*"url":"\([^"]*\)".*/\1/p')
+            if [ -n "$rel_path" ]; then
+                asset_url="https://code.impush.cc${rel_path}"
+            fi
+        fi
+    fi
+    if [ -z "$asset_url" ]; then
+        echo "错误：上传 $file 失败，拿不到相对路径。原始响应如下：" >&2
+        echo "$resp" >&2
         exit 1
     fi
-    echo "https://code.impush.cc/pushlab/conductor/${rel_path}"
+    echo "$asset_url"
 }
 
 echo "== 上传 $DMG =="
