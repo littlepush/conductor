@@ -125,9 +125,14 @@ uv run pyinstaller podium.spec
 - **版本规则**：发布版本以 git tag（`vX.Y.Z`）为准，详见 [VERSION.md](VERSION.md)；
 - **流水线**：合并请求与 main 分支的流水线自动跑三个检查 job（Python 测试与静态检查、
   musical 前端检查、stand 的 Swift 测试），只做构建与测试通过性检查，不打包；
-- **发版入口**：在 main 分支的流水线里手动点击 `bump-tag`，它按 VERSION.md 的推导
-  顺序算出下一个版本并推送 tag；tag 流水线自动打包 mac（DMG）与 linux（tar.gz）
-  两平台安装包，随后自动创建 GitLab Release 并把安装包挂为附件；
+  所有流水线里的 job 全部自动执行，没有需要人工点击的节点；
+- **发版入口**：在本地 main 分支运行 `./ci/bump-tag.sh`（可带版本号参数，如
+  `./ci/bump-tag.sh 0.2.0`），它按 VERSION.md 的推导顺序算出下一个版本并推送 tag；
+  tag 流水线自动打包 mac（DMG）与 linux（tar.gz）两平台安装包，随后自动创建
+  GitLab Release 并把安装包挂为附件；
+- **构建镜像重建**：`ci/Dockerfile.linux-builder` 或依赖、工具变更合入 main 后，
+  用触发令牌命令重建一次 `registry.impush.cc/pushlab/conductor/builder:1`（构建
+  复用 registry 上的旧镜像做缓存，内容不变时秒级完成），细节见该文件头注释；
 - **下载安装包**：一律从项目的 Releases 页下载，长期保存；流水线里的 artifacts 只是
   传递安装包的中间产物，7 天自动过期，不作为下载入口。
 

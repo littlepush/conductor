@@ -1,15 +1,16 @@
-# 完整版流水线：三个检查 job + 镜像制作 + 版本号升级 + 两个平台打包 + 发布 Release。
-# 三类流水线（见 workflow.rules）：
-# - 合并请求流水线：只跑三个检查 job（构建与测试通过性检查），不含任何打包与发版 job；
-# - main 分支流水线：三个检查 job 自动跑，另提供 build-builder-image 与 bump-tag 两个手动 job；
-# - tag 流水线（vX.Y.Z）：自动打包 mac / linux 两平台安装包，随后创建 GitLab Release。
-# 五个业务 Linux job 的镜像一律用内网私有镜像 registry.impush.cc/pushlab/conductor/builder:1，
-# 全程不从外网拉取 docker 镜像；镜像的重建方式见 ci/Dockerfile.linux-builder 文件头注释。
+# 完整版流水线：三个检查 job + 镜像制作 + 两个平台打包 + 发布 Release。
+# 四类流水线（见 workflow.rules），所有 job 全部自动执行，没有任何需要人工点击的节点；
+# 「手动」指的只是手动创建整条流水线（推 tag、curl 触发令牌），不是流水线里等人点的 job：
+# - 合并请求 / main push 流水线：只跑三个检查 job（构建与测试通过性检查），不打包、不升版本；
+# - tag 流水线（vX.Y.Z）：自动打包 mac / linux 两平台安装包，随后创建 GitLab Release；
+# - 触发令牌流水线（BUILD_BUILDER_IMAGE=1）：只跑 build-builder-image 一个 job，重建构建镜像。
+# 发版入口是本地脚本 ./ci/bump-tag.sh（推 tag 即发版）；镜像仅在 Dockerfile 或依赖、工具
+# 变更后用触发令牌重建一次，平时直接复用 registry.impush.cc/pushlab/conductor/builder:1，
+# 重建命令见 ci/Dockerfile.linux-builder 文件头注释。
 
 stages:
   - check
   - tools
-  - version
   - package
   - publish
 
@@ -22,10 +23,12 @@ workflow:
   rules:
     # 合并请求流水线
     - if: $CI_PIPELINE_SOURCE == "merge_request_event"
-    # main 分支 push 流水线
-    - if: $CI_COMMIT_BRANCH == "main"
+    # main 分支 push 流水线（收紧到 push 来源，触发令牌流水线不重复跑检查）
+    - if: $CI_COMMIT_BRANCH == "main" && $CI_PIPELINE_SOURCE == "push"
     # tag 推送流水线（发版）
     - if: $CI_COMMIT_TAG
+    # 触发令牌流水线（重建构建镜像）
+    - if: $CI_PIPELINE_SOURCE == "trigger"
 
 # ---------------------------------------------------------------------------
 # check 阶段：三个检查 job，MR 与 main 流水线自动执行，MR 流水线只包含这三个
@@ -45,7 +48,7 @@ check-python:
     - uv run ruff format --check .
   rules:
     - if: $CI_PIPELINE_SOURCE == "merge_request_event"
-    - if: $CI_COMMIT_BRANCH == "main"
+    - if: $CI_COMMIT_BRANCH == "main" && $CI_PIPELINE_SOURCE == "push"
 
 # musical 前端：依赖安装 + 代码检查 + 测试 + 类型检查 + 构建（构建产物只留在 job 工作区）
 check-musical:
@@ -76,10 +79,12 @@ check-stand:
     - swift test --package-path stand
   rules:
     - if: $CI_PIPELINE_SOURCE == "merge_request_event"
-    - if: $CI_COMMIT_BRANCH == "main"
+    - if: $CI_COMMIT_BRANCH == "main" && $CI_PIPELINE_SOURCE == "push"
 
 # ---------------------------------------------------------------------------
-# tools 阶段：镜像制作（手动，仅 main；一次性，仅 Dockerfile 变更后重跑）
+# tools 阶段：镜像制作（触发令牌独立流水线，仅 main ref；自动执行，一次性动作）
+# 仅在 Dockerfile 或依赖、工具变更合入 main 后用触发令牌触发一次；利用内网
+# registry 上的旧 :1 镜像做构建缓存，内容不变时重复触发秒级完成（全层命中）。
 # ---------------------------------------------------------------------------
 
 build-builder-image:
@@ -97,35 +102,20 @@ build-builder-image:
     - export DOCKER_CONFIG="$CI_PROJECT_DIR/.docker"
     - mkdir -p "$DOCKER_CONFIG"
     - echo "$DOCKER_AUTH_CONFIG" > "$DOCKER_CONFIG/config.json"
-    # 从外网拉基础镜像（仅此 job 一次性发生），构建并打双 tag
-    - docker build -f ci/Dockerfile.linux-builder
+    # 拉旧镜像作为构建缓存（首次制作时还没有 :1，容错跳过）
+    - docker pull registry.impush.cc/pushlab/conductor/builder:1 || true
+    # --cache-from 指向 registry 上的旧 :1：Dockerfile 与依赖、工具不变时
+    # 各层全部命中缓存，秒级完成，不重复做实际构建
+    - docker build
+        --cache-from registry.impush.cc/pushlab/conductor/builder:1
+        -f ci/Dockerfile.linux-builder
         -t registry.impush.cc/pushlab/conductor/builder:1
         -t registry.impush.cc/pushlab/conductor/builder:1-$(date +%Y%m%d)
         ci/
     - docker push registry.impush.cc/pushlab/conductor/builder:1
     - docker push registry.impush.cc/pushlab/conductor/builder:1-$(date +%Y%m%d)
   rules:
-    - if: $CI_COMMIT_BRANCH == "main"
-      when: manual
-
-# ---------------------------------------------------------------------------
-# version 阶段：版本号推导与 tag 推送（手动，仅 main；发版的唯一入口）
-# ---------------------------------------------------------------------------
-
-bump-tag:
-  stage: version
-  image: registry.impush.cc/pushlab/conductor/builder:1
-  tags:
-    - linux
-    - x86_64
-  # GIT_DEPTH: 0 拉全量提交历史，保证 tag 历史完整
-  variables:
-    GIT_DEPTH: 0
-  script:
-    - ./ci/bump-tag.sh
-  rules:
-    - if: $CI_COMMIT_BRANCH == "main"
-      when: manual
+    - if: $CI_PIPELINE_SOURCE == "trigger" && $CI_COMMIT_BRANCH == "main" && $BUILD_BUILDER_IMAGE == "1"
 
 # ---------------------------------------------------------------------------
 # package 阶段：tag 流水线自动执行，两平台安装包（artifacts 只作中间载体，7 天过期）
