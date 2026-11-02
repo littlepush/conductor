@@ -81,13 +81,11 @@ async def test_collect_miss_then_hit(podium_config, monkeypatch, tmp_path) -> No
         assert entry["models"][0]["id"] == "m"
         # persistence: the entries row is written; the single-provider shape writes no full row (incomplete-envelope protection)
         entry_payload = await pod.store.get_fresh_metadata_snapshot(
-            meta_cache_key("opencode", None), ttl=300, now=now_ts()
+            meta_cache_key("opencode"), ttl=300, now=now_ts()
         )
         assert entry_payload is not None and entry_payload["provider"] == "opencode"
         assert (
-            await pod.store.get_fresh_metadata_snapshot(
-                meta_cache_key(None, None), ttl=300, now=now_ts()
-            )
+            await pod.store.get_fresh_metadata_snapshot(meta_cache_key(None), ttl=300, now=now_ts())
             is None
         )
         # second collect: hit and the spawn count is unchanged
@@ -249,19 +247,33 @@ async def test_single_provider_missing_entry_404(podium_config, monkeypatch) -> 
 
 
 @pytest.mark.asyncio
-async def test_cache_key_normalizes_workdir(podium_config, monkeypatch, tmp_path) -> None:
-    """cache_key normalization: relative / absolute / redundant workdir forms hit the same cache entry."""
+async def test_workdir_param_is_validation_only(podium_config, monkeypatch, tmp_path) -> None:
+    """workdir 参数只做存在性校验（GitLab Issue #47）：
+
+    - 带与不带 workdir（含不同目录 / 冗余写法）命中同一条全局缓存，只 spawn 一次；
+    - workdir 不存在 → 400 bad_request，不触发采集。
+    """
     for name in FAKE_VARS:
         monkeypatch.delenv(name, raising=False)
     observe = tmp_path / "observe.jsonl"
     monkeypatch.setenv("FAKE_STDOUT", json.dumps(ENVELOPE))
     monkeypatch.setenv("FAKE_APPEND_OBSERVE_FILE", str(observe))
+    real_dir = tmp_path / "proj"
+    real_dir.mkdir()
     async with running_podium(fake_config(podium_config)) as pod:
         url = f"{pod.base_url}/api/providers/opencode/metadata"
-        status, _body, headers = await get_json(url, params={"workdir": str(tmp_path)})
+        status, _body, headers = await get_json(url, params={"workdir": str(real_dir)})
+        assert status == 200
         assert headers["X-Podium-Cache"] == "miss"
-        # redundant forms of the same directory (trailing slash + /./) hit the same cache entry after normalization
-        redundant = str(tmp_path) + "/./"
-        status, _body, headers = await get_json(url, params={"workdir": redundant})
-        assert headers["X-Podium-Cache"] == "hit"
+        # 不带 workdir、换一个目录、冗余写法——全部命中同一条全局缓存
+        for params in ({}, {"workdir": str(tmp_path)}, {"workdir": str(real_dir) + "/./"}):
+            status, _body, headers = await get_json(url, params=params)
+            assert headers["X-Podium-Cache"] == "hit"
+        assert spawn_count(observe) == 1
+        # workdir 不存在 → 400 bad_request，不 spawn
+        status, error, _headers = await get_json(
+            url, params={"workdir": str(tmp_path / "no-such-dir")}
+        )
+        assert status == 400
+        assert error["error"]["code"] == "bad_request"
         assert spawn_count(observe) == 1

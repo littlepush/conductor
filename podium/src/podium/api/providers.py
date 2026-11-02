@@ -4,12 +4,20 @@
 - GET /api/providers/metadata: the full capability collection (?workdir=&refresh=);
 - GET /api/providers/{name}/metadata: the single provider capability collection (404 when no entry).
 
+The optional ?workdir= is validation-only (GitLab Issue #47): the catalogs do
+not depend on a workdir, so a given workdir must exist (400 bad_request
+otherwise) but never changes what is collected nor the cache key — one global
+result is shared by everyone. A per-workdir skills / commands differentiation
+is left for a future dedicated parameter.
+
 The X-Podium-Cache response header: hit / miss (§6.6 timing); a collection
 failure answers 502 (metadata_failed / metadata_timeout /
 metadata_unavailable, §8.1).
 """
 
 from __future__ import annotations
+
+import os
 
 from aiohttp import web
 
@@ -18,11 +26,26 @@ from podium.appkeys import KEY_METADATA, KEY_STORE
 from podium.metadata_service import MetadataCollectError
 
 
-def _query_params(request: web.Request) -> tuple[str | None, bool]:
-    """Parse ?workdir= and ?refresh= (refresh takes true / 1)."""
+def _validated_workdir(request: web.Request) -> web.Response | None:
+    """Parse ?workdir= (existence check only, GitLab Issue #47).
+
+    Returns None when absent or valid; returns a 400 bad_request response when
+    given but not an existing directory (~ expanded, relative paths resolved
+    against the process working directory — the same normalization as session
+    creation). The workdir never reaches the spawn nor the cache key.
+    """
     workdir = request.query.get("workdir") or None
-    refresh = request.query.get("refresh", "").lower() in ("true", "1")
-    return workdir, refresh
+    if workdir is None:
+        return None
+    resolved = os.path.abspath(os.path.expanduser(workdir))
+    if not os.path.isdir(resolved):
+        return error_response(400, "bad_request", f"workdir 不存在或不是目录：{workdir}")
+    return None
+
+
+def _query_param_refresh(request: web.Request) -> bool:
+    """Parse ?refresh= (takes true / 1)."""
+    return request.query.get("refresh", "").lower() in ("true", "1")
 
 
 async def list_providers(request: web.Request) -> web.Response:
@@ -34,10 +57,12 @@ async def list_providers(request: web.Request) -> web.Response:
 
 async def collect_all_metadata(request: web.Request) -> web.Response:
     """GET /api/providers/metadata: the full capability collection (the envelope returned as-is)."""
-    workdir, refresh = _query_params(request)
+    invalid = _validated_workdir(request)  # existence check only, never reaches the spawn
+    if invalid is not None:
+        return invalid
     service = request.app[KEY_METADATA]
     try:
-        result = await service.collect(workdir=workdir, refresh=refresh)
+        result = await service.collect(refresh=_query_param_refresh(request))
     except MetadataCollectError as exc:
         return error_response(502, exc.code, exc.message)
     return web.json_response(result.envelope, headers={"X-Podium-Cache": result.cache_status})
@@ -46,10 +71,12 @@ async def collect_all_metadata(request: web.Request) -> web.Response:
 async def collect_provider_metadata(request: web.Request) -> web.Response:
     """GET /api/providers/{name}/metadata: the single provider collection (take that entry; 404 when no entry)."""
     name = request.match_info["name"]
-    workdir, refresh = _query_params(request)
+    invalid = _validated_workdir(request)  # existence check only, never reaches the spawn
+    if invalid is not None:
+        return invalid
     service = request.app[KEY_METADATA]
     try:
-        result = await service.collect(provider=name, workdir=workdir, refresh=refresh)
+        result = await service.collect(provider=name, refresh=_query_param_refresh(request))
     except MetadataCollectError as exc:
         return error_response(502, exc.code, exc.message)
     envelope = result.envelope

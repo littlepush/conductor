@@ -36,10 +36,10 @@ import styles from "./Composer.module.css";
 
 // S2 输入区（navigation.md「S2 输入区」）：
 // - 五下拉（PROVIDER / AGENT / THOUGHT / TEMPLATE / MODELS）：选项来自 §6 metadata
-//   （带会话 workdir 视角；无会话带草稿/S1 所选 workdir）与 §11 templates；
+//   （与 workdir 无关，全局一份，GitLab Issue #47）与 §11 templates；
 //   MODELS 仅 TEMPLATE = none（单一模式）渲染——编排 turn 的模型选择由步骤配置
 //   承载，发布参数不下发（api.md §4.2，Issue #21）；选项 = 当前 provider 的
-//   models 清单（随 PROVIDER 联动切换，metadata 查询按 serverId+workdir 缓存，
+//   models 清单（随 PROVIDER 联动切换，metadata 查询按 serverId 缓存，
 //   模型清单从中按 provider 派生）；
 // - 📎 附件：单文件 >50 MiB 前置拦截行内提示、不发起请求（api.md §15）；
 //   正常文件 POST /api/uploads → chip（uri 记入草稿，发送时构造 resource_link 块）；
@@ -108,36 +108,17 @@ export function Composer({ server, session, draftKey }: ComposerProps) {
   const fixtureTemplates = fx.kind === "on" ? (fx.data.templates ?? null) : null;
   const fixturePlaceholder = fx.kind === "on" ? (fx.data.composerPlaceholder ?? null) : null;
 
-  // 会话 workdir 视角：会话页用会话缺省值，草稿页用草稿（S1 所选）workdir
-  const workdir = session?.default_workdir ?? draft.workdir;
-
   // metadata（§6：providers / agents / thought_levels；fixture 态用固定数据）。
-  // 空白草稿态（GitLab Issue #46）：带 workdir 的采集是现场执行 baton（缓存
-  // 未命中时耗时可达超时上限甚至 502 失败），provider / agent 的可用性不能
-  // 被它阻塞——所以同时保底一条无 workdir 的查询（选 workdir 前就在用的同一
-  // 份数据，react-query 按 key 去重，通常已有缓存），带 workdir 的数据到了
-  // 再无缝替换；采集进行中 / 失败时选项保持可用并给弱化提示。
+  // 采集与 workdir 无关（GitLab Issue #47）：provider / agent / model 清单来自
+  // 账号与全局配置，podium 侧全局采集一次全端复用——查询固定不带 workdir，
+  // 任何情况下（含空白草稿选了 workdir）选择都不会被采集阻塞，也无需提示。
   const metadataQuery = useQuery({
-    queryKey: queryKeys.metadata(server.id, workdir || undefined),
-    enabled: fixtureMetadata === null,
-    staleTime: 60_000,
-    queryFn: () => fetchMetadata(server, workdir || undefined).then((r) => r.data),
-  });
-  const baseMetadataQuery = useQuery({
     queryKey: queryKeys.metadata(server.id, undefined),
-    enabled: fixtureMetadata === null && Boolean(workdir),
+    enabled: fixtureMetadata === null,
     staleTime: 60_000,
     queryFn: () => fetchMetadata(server).then((r) => r.data),
   });
-  const metadata = fixtureMetadata ?? metadataQuery.data ?? baseMetadataQuery.data ?? null;
-  // 提示态：只在选了 workdir 且 workdir 视角的数据尚未就绪时出现
-  const metadataNote = !workdir || metadataQuery.data
-    ? null
-    : metadataQuery.isError
-      ? "workdir scan failed — showing default providers"
-      : metadataQuery.isPending
-        ? "scanning workdir — showing default providers"
-        : null;
+  const metadata = fixtureMetadata ?? metadataQuery.data ?? null;
 
   const templatesQuery = useQuery({
     queryKey: queryKeys.templates(server.id),
@@ -437,12 +418,6 @@ export function Composer({ server, session, draftKey }: ComposerProps) {
         {voiceHint && (
           <div className={styles.inlineError} role="status">
             voice input is not available in this browser
-          </div>
-        )}
-
-        {metadataNote && (
-          <div className={`${styles.metadataNote} text-note`} role="status">
-            {metadataNote}
           </div>
         )}
 

@@ -468,7 +468,7 @@ async def test_server_fs_normalization_matches_workdir(
     """归一化口径与会话创建时 workdir 的处理（abspath + expanduser）完全同一套。
 
     ~ 展开、相对路径（按进程工作目录）、. / .. / 尾斜杠，全部对齐
-    metadata_service 的 wd = os.path.abspath(os.path.expanduser(workdir))。
+    会话创建时对 workdir 的处理（os.path.abspath(os.path.expanduser(workdir))）。
     """
     chdir = tempfile.TemporaryDirectory()
     monkeypatch.chdir(chdir.name)

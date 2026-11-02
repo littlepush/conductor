@@ -188,13 +188,6 @@
   color: var(--err);
 }
 
-/* metadata 提示行（Issue #46）：workdir 采集进行中 / 失败时给一句说明，
-   选项此时来自无 workdir 的缺省数据，不算错误态，用弱化文本 */
-.metadataNote {
-  font-size: 10.5px;
-  color: var(--text-dim);
-}
-
 /* ---------- 发送按钮：四态共用 88×29 定宽槽 ---------- */
 
 .sendSlot {

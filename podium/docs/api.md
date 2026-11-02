@@ -421,7 +421,8 @@ curl -X DELETE http://127.0.0.1:4099/api/sessions/$SID    # 204
 | `GET /api/providers/{name}/metadata?workdir=&refresh=` | 单 provider 采集，返回该条目原样；无此条目 404 |
 
 - 响应头 `X-Podium-Cache: hit / miss`；缓存 TTL **300 秒**；`refresh=true` 跳过缓存读强制重采；
-- cache_key 归一：`"{provider|空}|{workdir 绝对路径}"`（workdir 相对 / 冗余写法归一后命中同一条缓存）；
+- **采集与 workdir 无关（GitLab Issue #47）**：provider / agent / model 清单来自账号与全局配置，采集固定不带 `--workdir`（baton 用自己的中立目录执行），一次全局采集全端复用；`workdir` 参数保留但**只做存在性校验**（`~` 展开、相对路径按进程工作目录归一，口径同会话创建；目录不存在 → 400 `bad_request`，且不触发采集），不影响采集结果与缓存键。将来要做项目级 skills / commands 差异化时另立独立参数，不动本接口语义；
+- cache_key：provider 名（全量形态为空串），**不含 workdir**——带与不带 `workdir` 命中同一条全局缓存；
 - **并发合并**：相同 cache_key 的并发请求只 spawn 一次采集子进程；
 - **兜底边界（对齐实现）**：
   - `502 metadata_unavailable`——baton **无法启动**（可执行文件缺失等，spawn 阶段失败）；
@@ -546,8 +547,8 @@ curl -X DELETE localhost:4099/api/sessions/$SID
 
 ```bash
 curl localhost:4099/api/providers                              # 清单（缓存汇总）
-curl "localhost:4099/api/providers/opencode/metadata?workdir=."          # 单 provider
-curl "localhost:4099/api/providers/metadata?workdir=.&refresh=true"      # 全量强刷
+curl "localhost:4099/api/providers/opencode/metadata"          # 单 provider（workdir 只做存在性校验）
+curl "localhost:4099/api/providers/metadata?refresh=true"      # 全量强刷
 ```
 
 ### 10.4 附件块（resource_link）往返

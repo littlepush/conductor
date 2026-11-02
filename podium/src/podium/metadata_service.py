@@ -1,24 +1,27 @@
 """Provider metadata collection and caching (design doc D10 / §6.6 / §7.1).
 
-- Collection: spawn `<baton_exec> metadata [provider] [--workdir <dir>] --json`,
-  parse the JSON envelope on stdout (baton_version / generated_at / providers[]);
+- Collection: spawn `<baton_exec> metadata [provider] --json`, parse the JSON
+  envelope on stdout (baton_version / generated_at / providers[]);
+- Workdir is NOT part of collection (GitLab Issue #47): the provider / agent /
+  model catalogs come from the account and the global config, not from a
+  workdir — the spawn never passes --workdir (baton runs in its own neutral
+  directory), so one collection result is shared globally;
 - Fallback priority (§6.6 from top to bottom): a valid envelope -> pass through
   (a non-zero exit code is only logged, covering the baton contract of "the
   single-provider form exits 2 with --json while printing the full envelope");
   no envelope and a non-zero exit code -> metadata_failed; a timeout hard kill
   (15s single / 45s full) -> metadata_timeout; baton unavailable ->
   metadata_unavailable;
-- Cache: the metadata_snapshots table, TTL 300s; the cache_key is normalized
-  `"{provider|empty}|{workdir absolute path}"` (the full-volume form stores an
-  empty string in the provider column and the full envelope in the payload;
-  the single-provider row stores the entry in the payload); refresh=true skips
-  the read;
+- Cache: the metadata_snapshots table, TTL 300s; the cache_key is the provider
+  name (empty string for the full-volume form, which stores the full envelope
+  in the payload; the single-provider row stores the entry in the payload);
+  refresh=true skips the read;
 - Concurrent merging: concurrent collections with the same cache_key only
   spawn once (in-flight Future merging).
 
 Usage examples:
     service = MetadataService(store=store, baton_exec="baton")
-    result = await service.collect(provider="opencode", workdir="/p")
+    result = await service.collect(provider="opencode")
     result.cache_status   # "hit" | "miss"
     result.envelope       # the envelope / the entry as-is dict
 """
@@ -28,7 +31,6 @@ from __future__ import annotations
 import asyncio
 import json
 import logging
-import os
 from dataclasses import dataclass
 from datetime import datetime
 
@@ -63,10 +65,13 @@ class CollectResult:
     envelope: dict  # the envelope or the entry as-is (passed through to the client)
 
 
-def cache_key(provider: str | None, workdir: str | None) -> str:
-    """The normalized cache_key: `"{provider|empty}|{workdir absolute path or empty}"` (§7.1)."""
-    wd = os.path.abspath(os.path.expanduser(workdir)) if workdir else ""
-    return f"{provider or ''}|{wd}"
+def cache_key(provider: str | None) -> str:
+    """The normalized cache_key: the provider name, empty string for the full-volume form.
+
+    workdir is not part of the key (GitLab Issue #47): collection is
+    workdir-independent, one global result is shared by everyone.
+    """
+    return provider or ""
 
 
 def _parse_iso(value: str) -> datetime:
@@ -103,11 +108,9 @@ class MetadataService:
         self.all_timeout = all_timeout
         self._inflight: dict[str, asyncio.Future] = {}
 
-    async def collect(
-        self, *, provider: str | None = None, workdir: str | None = None, refresh: bool = False
-    ) -> CollectResult:
+    async def collect(self, *, provider: str | None = None, refresh: bool = False) -> CollectResult:
         """Collect (or hit the cache). Failures raise MetadataCollectError (the API layer turns it into 502)."""
-        key = cache_key(provider, workdir)
+        key = cache_key(provider)
         if not refresh:
             payload = await self._store.get_fresh_metadata_snapshot(key, ttl=self.ttl, now=now_ts())
             if payload is not None:
@@ -121,8 +124,8 @@ class MetadataService:
         future: asyncio.Future = loop.create_future()
         self._inflight[key] = future
         try:
-            envelope = await self._spawn_collect(provider, workdir)
-            await self._store_snapshots(provider, workdir, envelope)
+            envelope = await self._spawn_collect(provider)
+            await self._store_snapshots(provider, envelope)
             future.set_result(envelope)
             return CollectResult(cache_status="miss", envelope=envelope)
         except MetadataCollectError as exc:
@@ -133,20 +136,22 @@ class MetadataService:
 
     # ---- collection subprocess ----
 
-    def build_argv(self, provider: str | None, workdir: str | None) -> list[str]:
-        """Assemble the collection argv: `metadata [provider] [--workdir <dir>] --json` (§2.2 contract)."""
+    def build_argv(self, provider: str | None) -> list[str]:
+        """Assemble the collection argv: `metadata [provider] --json` (§2.2 contract).
+
+        No --workdir (GitLab Issue #47): the catalogs do not depend on a
+        workdir, baton runs in its own neutral directory.
+        """
         argv = [self._baton_exec, "metadata"]
         if provider:
             argv.append(provider)
-        if workdir:
-            argv += ["--workdir", workdir]
         argv.append("--json")
         return argv
 
-    async def _spawn_collect(self, provider: str | None, workdir: str | None) -> dict:
+    async def _spawn_collect(self, provider: str | None) -> dict:
         try:
             proc = await asyncio.create_subprocess_exec(
-                *self.build_argv(provider, workdir),
+                *self.build_argv(provider),
                 stdout=asyncio.subprocess.PIPE,
                 stderr=asyncio.subprocess.PIPE,
             )
@@ -181,26 +186,24 @@ class MetadataService:
             )
         return envelope
 
-    async def _store_snapshots(
-        self, provider: str | None, workdir: str | None, envelope: dict
-    ) -> None:
+    async def _store_snapshots(self, provider: str | None, envelope: dict) -> None:
         """Land the collection result in the cache (§7.3).
 
         The full-volume form (provider empty): write the full-volume row
         (payload = the full envelope) + the per-entry rows; the single-provider
         form: only the entry row (a single-entry envelope does not enter the
         full-volume row, avoiding a full-volume request hitting an incomplete
-        envelope).
+        envelope). The workdir column is always empty: collection is
+        workdir-independent (GitLab Issue #47).
         """
-        wd_abs = os.path.abspath(os.path.expanduser(workdir)) if workdir else ""
         collected_at = now_ts()
         rows = []
         if provider is None:
             rows.append(
                 {
-                    "cache_key": cache_key(None, workdir),
+                    "cache_key": cache_key(None),
                     "provider": "",
-                    "workdir": wd_abs or None,
+                    "workdir": None,
                     "payload": envelope,
                     "collected_at": collected_at,
                 }
@@ -210,9 +213,9 @@ class MetadataService:
                 continue
             rows.append(
                 {
-                    "cache_key": cache_key(entry["provider"], workdir),
+                    "cache_key": cache_key(entry["provider"]),
                     "provider": entry["provider"],
-                    "workdir": wd_abs or None,
+                    "workdir": None,
                     "payload": entry,
                     "collected_at": collected_at,
                 }
