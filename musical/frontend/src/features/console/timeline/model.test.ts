@@ -236,8 +236,7 @@ describe("applyFrame：流式块按事件编号去重（重订阅历史重放幂
     return applyFrame(emptyTimeline(), { frame: "turn", turn_id: "tn_1", turn });
   };
 
-  it("同一（消息 id + 事件 id）重放不追加文本", () => {
-    let state = seedOpenTurn();
+  it("同一（消息 id + 事件 id）重放不追加文本", () => {    let state = seedOpenTurn();
     state = applyFrame(state, chunk("ev_1", "你好"));
     state = applyFrame(state, chunk("ev_2", "，世界"));
     expect(state.turns.tn_1.live[liveKey("m_live", "assistant", null)].text).toBe("你好，世界");
@@ -798,5 +797,26 @@ describe("extractChunkText / extractContentText：嵌套形态", () => {
     expect(extractChunkText({ type: "text", text: "a" })).toBe("a");
     expect(extractChunkText("raw")).toBe("raw");
     expect(extractChunkText({ type: "image" })).toBe("");
+  });
+});
+
+describe("applyFrame：补拉重放的 chunk 按帧 turn_id 归属（阶段 E 真机回归）", () => {
+  it("历史 turn 的 chunk 重放挂回原 turn，不串进最新的非终态 turn", () => {
+    const done = makeTurn({ turn_id: "tn_done", status: "completed", created_at: "2026-10-25T14:00:00" });
+    const open = makeTurn({ turn_id: "tn_open", status: "running", created_at: "2026-10-25T15:00:00" });
+    let state = applyFrame(emptyTimeline(), { frame: "turn", turn_id: "tn_done", turn: done });
+    state = applyFrame(state, { frame: "turn", turn_id: "tn_open", turn: open });
+    state = applyFrame(state, {
+      frame: "event",
+      turn_id: "tn_done",
+      event: envelope("message_chunk", {
+        message_id: "m_old",
+        role: "assistant",
+        content: { type: "text", text: "历史流式" },
+      }),
+    });
+    // 重放块归属帧里的原 turn；最新的未完结 turn 不被污染
+    expect(state.turns.tn_open.live).toEqual({});
+    expect(state.turns.tn_done.live[liveKey("m_old", "assistant", null)].text).toBe("历史流式");
   });
 });

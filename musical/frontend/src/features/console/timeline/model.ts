@@ -132,7 +132,7 @@ export function applyFrame(state: SessionTimeline, frame: ClientFrame): SessionT
     case "message":
       return upsertMessage(state, frame.message);
     case "event":
-      return applyEvent(state, frame.event);
+      return applyEvent(state, frame.event, frame.turn_id);
     case "queue":
       return applyQueueFrame(state, frame);
   }
@@ -255,9 +255,9 @@ export function humanRequestFromEvent(event: BatonEvent): HumanRequestRecord | n
   };
 }
 
-function applyEvent(state: SessionTimeline, event: BatonEvent): SessionTimeline {
+function applyEvent(state: SessionTimeline, event: BatonEvent, frameTurnId?: string): SessionTimeline {
   if (event.event === "message_chunk") {
-    return applyChunk(state, event);
+    return applyChunk(state, event, frameTurnId);
   }
   if (event.event === "tool_call") {
     const snapshot = toolCallFromEvent(event);
@@ -310,8 +310,14 @@ function upsertToolCall(state: SessionTimeline, snapshot: ToolCall): SessionTime
   return { ...state, turns: { ...state.turns, [turnId]: { ...entry, toolCalls } } };
 }
 
-/** 从 message_chunk 事件累积流式文本（按 message_id 追加 text 块）。 */
-function applyChunk(state: SessionTimeline, event: BatonEvent): SessionTimeline {
+/** 从 message_chunk 事件累积流式文本（按 message_id 追加 text 块）。
+ *
+ * 归属用帧携带的 turn_id：断线补拉会重放历史 turn 的 chunk 事件，按
+ * 「最新非终态 turn」归属会把历史流式文本串进当前 turn（阶段 E 真机复现）；
+ * 实时流式时帧的 turn_id 就是正在跑的 turn，两种场景同一条规则。
+ * 帧不带 turn_id（异常形态）才退回最新非终态 turn。
+ */
+function applyChunk(state: SessionTimeline, event: BatonEvent, frameTurnId?: string): SessionTimeline {
   const data = event.data ?? {};
   const messageId = data.message_id;
   if (typeof messageId !== "string" || !messageId) {
@@ -321,7 +327,10 @@ function applyChunk(state: SessionTimeline, event: BatonEvent): SessionTimeline 
   const subagent = typeof event.subagent === "string" ? event.subagent : null;
   const block = data.content;
   const text = extractChunkText(block);
-  const turnId = latestOpenTurn(state);
+  const turnId =
+    typeof frameTurnId === "string" && state.turns[frameTurnId]
+      ? frameTurnId
+      : latestOpenTurn(state);
   if (!turnId) {
     return state;
   }
