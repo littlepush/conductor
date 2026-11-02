@@ -1,6 +1,6 @@
 [project]
 name = "musical"
-version = "0.1.0"
+version = "0.1.1"
 description = "conductor 的 Web 界面（musical）：React + Vite 构建，静态资源随包安装到 conductor/musical"
 readme = "README.md"
 requires-python = ">=3.11"

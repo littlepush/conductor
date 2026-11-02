@@ -1,6 +1,6 @@
 [project]
 name = "podium"
-version = "0.1.0"
+version = "0.1.1"
 description = "conductor 的本地服务端（讲台）：SQLite 存储，HTTP + WebSocket，按 turn spawn baton"
 readme = "README.md"
 requires-python = ">=3.11"
