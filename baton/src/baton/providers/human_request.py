@@ -495,8 +495,10 @@ class HumanRequestGate:
     同一底层请求被重复上报时的处理（协议文档 §7.1.6 的去重规则）：带
     tool_call_id 的请求键 = (session_id, tool_call_id)；没有 tool_call_id 的
     请求（zcode）改走文本键 = (session_id, kind, title, description)——键相同
-    且已有终局决定时不再上报、不再问用户，直接复用那个决定。记忆随进程存活
-    （baton 每 turn 一个进程），不写入磁盘。
+    且已有终局决定时不再上报、不再问用户，直接复用那个决定。键相同但上一个
+    请求还在等决定（未决期间的重试，真机 zcode 实测会在一两秒内重发同一
+    问题）也不重复上报：两条请求共用同一个决定 Future，决定下来一起得到
+    应答。记忆随进程存活（baton 每 turn 一个进程），不写入磁盘。
     """
 
     def __init__(self, *, waiting: bool = True) -> None:
@@ -509,6 +511,8 @@ class HumanRequestGate:
         self._session_id = ""
         # 已有终局决定的键 → 决定（键见 _dedup_key）
         self._decided: dict[tuple[str, ...], HumanRequestDecision] = {}
+        # 未决中的键 → 当前挂起的 Future（未决期间的重复请求共用它，见 register）
+        self._pending_by_key: dict[tuple[str, ...], asyncio.Future] = {}
 
     @property
     def waiting(self) -> bool:
@@ -537,15 +541,32 @@ class HumanRequestGate:
         self._notices.put_nowait(request)
 
     def register(self, request: HumanRequest) -> asyncio.Future:
-        """登记一条挂起中的请求，返回等待决定的 Future。"""
+        """登记一条挂起中的请求，返回等待决定的 Future。
+
+        同一键已有未决中的请求时（agent 未拿到决定就重发了同一个问题），
+        不再排队第二条上报通知，直接复用那条请求的 Future——决定下来两条
+        请求得到同一个应答，server 侧只看到一次提问、只记一次数。
+        """
+        key = self._dedup_key(request)
+        shared = self._pending_by_key.get(key)
+        if shared is not None and not shared.done():
+            self._pending[request.request_id] = _PendingRequest(request=request, future=shared)
+            return shared
         future: asyncio.Future = asyncio.get_running_loop().create_future()
         self._pending[request.request_id] = _PendingRequest(request=request, future=future)
+        self._pending_by_key[key] = future
         self.report(request)
         return future
 
     def unregister(self, request_id: str) -> None:
         """请求已结束：从登记表里去掉。"""
-        self._pending.pop(request_id, None)
+        pending = self._pending.pop(request_id, None)
+        if pending is None:
+            return
+        key = self._dedup_key(pending.request)
+        still_shared = any(p.future is pending.future for p in self._pending.values())
+        if self._pending_by_key.get(key) is pending.future and not still_shared:
+            self._pending_by_key.pop(key, None)
 
     def _dedup_key(self, request: HumanRequest) -> tuple[str, ...]:
         """去重键（协议文档 §7.1.6）：带 tool_call_id 走标识键，否则走文本键。
@@ -613,6 +634,7 @@ class HumanRequestGate:
             if not pending.future.done():
                 pending.future.cancel()
         self._pending.clear()
+        self._pending_by_key.clear()
 
 
 def replay_decision(

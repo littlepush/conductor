@@ -282,7 +282,9 @@ turn 终态帧豁免）；后端内部 turn（换 turnId）事件丢弃直至其
   `human_request_resolve` 命令再应答（协议文档 §7.1）；其余
   `interaction/*` 方法一律回「方法不存在」，agent 走失败路径，不悬挂。
   去重与归属的两条口径（Issue #51 阶段 C）：zcode 的 `tool_call_id` 恒为
-  null，同一问题被拒后重试时按 §7.1.6 的文本键去重（同题只报一次）；
+  null，同一问题被拒后重试时按 §7.1.6 的文本键去重（同题只报一次）；决定
+  还没下来（未决期间）agent 就重发同一问题时同样只报一次（协议文档 §7.1.6
+  的未决重试规则，阶段 E 真机实测补）；
   请求载荷没有子代理信号，`human_request` 事件的 envelope `subagent` 如实
   为 null，不做假归属；
 - **OAuth 项目令牌换取**（providers/zcode/project_token.py）：磁盘上没有任何

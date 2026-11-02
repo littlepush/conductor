@@ -317,8 +317,9 @@ class ZcodeSession:
         - 没有 server 可询问（probe 模式）或本轮已结束：不挂起，直接以终止
           语义应答——agent 不悬挂。
 
-        zcode 的请求没有底层标识（tool_call_id 为空），不参与去重——下面
-        「复用上一次的决定」这一段对 zcode 恒不生效。
+        决定可能来自同键请求的复用（§7.1.6：已有终局决定的直接复用；未决
+        期间的重试与首个请求共用同一个决定）——应答前按 replay_decision 复核：
+        复用的回答选项已不在本次的选项里时以终止语义收尾，不硬套旧答案。
         """
         decided = self._human_gate.reuse_decision(request)
         if decided is not None:
@@ -338,7 +339,7 @@ class ZcodeSession:
             raise HumanRequestTerminated()
         if decision.action != "answer":
             raise HumanRequestAnswerInvalid(f"未知的决定动作：{decision.action}")
-        return translate(request, decision)
+        return replay_decision(request, decision, translate)
 
     # ---- 会话建立 ----
 

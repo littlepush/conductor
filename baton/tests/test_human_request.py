@@ -951,6 +951,84 @@ async def test_different_question_without_tool_call_id_is_not_deduplicated(
 
 
 @pytest.mark.asyncio
+async def test_pending_duplicate_shares_future_and_reports_once() -> None:
+    """未决期间的同键重试：不重复上报，两条请求共用同一个决定。
+
+    真机 zcode 实测（Issue #51 阶段 E）：agent 在等决定的这一两秒里会重发
+    同一个问题。若照实上报，server 侧会把每次重试都记进提问次数上限，几次
+    之后按超限终止——用户还没来得及回答问题就被收尾。改为未决期间同键请求
+    共用一个 Future：server 只看到一次提问、只记一次数，决定下来两条请求
+    一起得到应答。
+    """
+    from baton.providers.human_request import HumanRequest, HumanRequestGate
+
+    gate = HumanRequestGate()
+    gate.bind_session("cs_1")
+    first = HumanRequest(
+        request_id="hr_1",
+        kind="question",
+        title="t",
+        description="d",
+        options=("继续", "停止"),
+    )
+    future_1 = gate.register(first)
+
+    # 未决期间重发同一个问题：同一个 Future，不上报第二条通知
+    duplicate = HumanRequest(
+        request_id="hr_2",
+        kind="question",
+        title="t",
+        description="d",
+        options=("继续", "停止"),
+    )
+    future_2 = gate.register(duplicate)
+    assert future_2 is future_1
+    assert gate.take_notice() is not None
+    assert gate.take_notice() is None
+
+    # 决定只下发一次，两条请求一起被唤醒
+    assert gate.resolve("hr_2", "answer", "继续", "") is True
+    assert future_1.done() and future_2.done()
+    assert future_1.result().action == "answer"
+
+    # 决定落地后，下一个同键请求走既有的终局决定复用规则
+    third = HumanRequest(
+        request_id="hr_3", kind="question", title="t", description="d", options=("继续",)
+    )
+    assert gate.reuse_decision(third) is not None
+
+    gate.unregister("hr_1")
+    gate.unregister("hr_2")
+
+
+@pytest.mark.asyncio
+async def test_pending_duplicate_with_different_text_keeps_own_future() -> None:
+    """未决期间的重试若是不同的问题：各挂各的 Future，照常分别上报。"""
+    from baton.providers.human_request import HumanRequest, HumanRequestGate
+
+    gate = HumanRequestGate()
+    gate.bind_session("cs_1")
+    one = HumanRequest(
+        request_id="hr_1", kind="question", title="t", description="d1", options=("继续",)
+    )
+    two = HumanRequest(
+        request_id="hr_2", kind="question", title="t", description="d2", options=("停止",)
+    )
+    future_1 = gate.register(one)
+    future_2 = gate.register(two)
+
+    assert future_2 is not future_1
+    assert gate.take_notice() is not None
+    assert gate.take_notice() is not None
+    assert gate.take_notice() is None
+
+    assert gate.resolve("hr_1", "answer", "继续", "") is True
+    assert future_1.done() and not future_2.done()
+    gate.release_all()
+    assert future_2.cancelled()
+
+
+@pytest.mark.asyncio
 async def test_acp_question_subagent_is_passed_to_event_envelope(tmp_path: Path) -> None:
     """子代理的人工请求：请求载荷 _meta 里的子代理信号透传进事件 envelope。
 
