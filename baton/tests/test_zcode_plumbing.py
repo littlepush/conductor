@@ -102,13 +102,14 @@ async def _spawn_and_capture_env(
         env=env,
     )
     await transport.start()
-    await transport.wait()
-    # on_exit 是读循环在观察到 EOF 后才回调的，比 wait() 返回晚一步；
-    # 固定睡一小段在慢机器上会错过（CI 实测出现过），改成带截止时间的轮询
+    # 退出码以 wait() 的返回值为准：on_exit 回调读的 returncode 在 Linux 上
+    # 可能早于 wait() 完成回收（EOF 先于回收被观察到），会拿到 None
+    code = await transport.wait()
+    # 进程退出后读循环还要把最后一段输出交出来（EOF 收尾），轮询等它送达
     deadline = asyncio.get_running_loop().time() + 5
-    while not exit_holder and asyncio.get_running_loop().time() < deadline:
+    while not pieces and asyncio.get_running_loop().time() < deadline:
         await asyncio.sleep(0.05)
-    return "".join(pieces) or None, exit_holder[0] if exit_holder else None
+    return "".join(pieces) or None, code
 
 
 @pytest.mark.asyncio
