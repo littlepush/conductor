@@ -146,7 +146,7 @@ turn 在 `Engine._finalize_turn`，均经 `drain_queue` 取会话锁）；② �
 pending ──spawn 成功──▶ running ──┬─ turn_finished(end_turn) + exit 0 ──▶ completed
    │                              ├─ turn_finished(cancelled) + exit 0 ─▶ cancelled
    │                              ├─ turn_finished(error) ────────────▶ error
-   │                              ├─ exit 4 ──────────────────────────▶ error
+   │                              ├─ exit 4 ──────────────────────────▶ error（error_message=baton stderr≤4KB）
    ├─ spawn 失败 ──────────────────▶ failed（error_code=spawn_failed）
    │                              ├─ exit 2 ──▶ failed（startup_check_failed + stderr≤4KB）
    │                              ├─ exit 3 ──▶ failed（attach_rejected）

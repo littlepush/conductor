@@ -3,6 +3,8 @@
 覆盖（设计文档 §10 S1 / §11.2 acp-session 行）：
 - modes.availableModes 声明 → session/set_mode 切换（fake_agent 标记文件断言）；
 - configOptions category=mode → session/set_config_option 切换；
+- 组带 id 时按 configId 下发（opencode v2.1.2 新协议）；
+- 老 agent 拒绝 configId（-32602）→ 退回旧参数 {sessionId, category, value}；
 - 未知 agent（两种通道各一）→ StartupCheckError（run_main 退出码 2）；
 - provider 无 mode 能力 + 带 --agent → StartupCheckError；
 - 不传 --agent → 不发任何 mode 切换请求；
@@ -91,6 +93,27 @@ async def test_set_mode_via_available_modes(tmp_path) -> None:
 async def test_set_config_option_via_config_options(tmp_path) -> None:
     """无 modes、configOptions 含 category=mode → session/set_config_option。"""
     provider = make_provider("config_options_mode.jsonl")
+    await provider.start()
+    events = await run_prompt(provider, tmp_path, "build")
+    assert events[-1].data["stop_reason"] == "end_turn"
+    assert marker_text(tmp_path) == "set_config_option:mode:build\n"
+
+
+@pytest.mark.asyncio
+async def test_set_config_option_uses_config_id(tmp_path) -> None:
+    """组声明 id 时按 configId 下发（opencode v2.1.2 新协议；缺 configId 的
+    旧参数被 fake agent 以 -32602 拒绝，切换仍成功即为用到了 configId）。"""
+    provider = make_provider("config_options_mode_configid.jsonl")
+    await provider.start()
+    events = await run_prompt(provider, tmp_path, "build")
+    assert events[-1].data["stop_reason"] == "end_turn"
+    assert marker_text(tmp_path) == "set_config_option:mode:build\n"
+
+
+@pytest.mark.asyncio
+async def test_set_config_option_falls_back_to_legacy_params(tmp_path) -> None:
+    """老 agent 拒绝 configId（-32602）→ 退回旧参数 {sessionId, category, value} 再试。"""
+    provider = make_provider("config_options_mode_legacy_reject.jsonl")
     await provider.start()
     events = await run_prompt(provider, tmp_path, "build")
     assert events[-1].data["stop_reason"] == "end_turn"
