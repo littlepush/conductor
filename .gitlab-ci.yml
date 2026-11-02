@@ -1,9 +1,10 @@
 # 完整版流水线：三个检查 job + 镜像制作 + 两个平台打包 + 发布 Release。
-# 四类流水线（见 workflow.rules），所有 job 全部自动执行，没有任何需要人工点击的节点；
+# 三类流水线（见 workflow.rules），所有 job 全部自动执行，没有任何需要人工点击的节点；
 # 「手动」指的只是手动创建整条流水线（推 tag、curl 触发令牌），不是流水线里等人点的 job：
-# - 合并请求 / main push 流水线：只跑三个检查 job（构建与测试通过性检查），不打包、不升版本；
+# - 合并请求流水线：只跑三个检查 job（构建与测试通过性检查），不打包、不升版本；
 # - tag 流水线（vX.Y.Z）：自动打包 mac / linux 两平台安装包，随后创建 GitLab Release；
 # - 触发令牌流水线（BUILD_BUILDER_IMAGE=1）：只跑 build-builder-image 一个 job，重建构建镜像。
+# 检查只在合并请求流水线做；main 分支不创建流水线（代码经 MR 检查通过后才合入）。
 # 发版入口是本地脚本 ./ci/bump-tag.sh（推 tag 即发版）；镜像仅在 Dockerfile 或依赖、工具
 # 变更后用触发令牌重建一次，平时直接复用 registry.impush.cc/pushlab/conductor/builder:1，
 # 重建命令见 ci/Dockerfile.linux-builder 文件头注释。
@@ -21,17 +22,15 @@ variables:
 
 workflow:
   rules:
-    # 合并请求流水线
+    # 合并请求流水线（检查只在这里做）
     - if: $CI_PIPELINE_SOURCE == "merge_request_event"
-    # main 分支 push 流水线（收紧到 push 来源，触发令牌流水线不重复跑检查）
-    - if: $CI_COMMIT_BRANCH == "main" && $CI_PIPELINE_SOURCE == "push"
     # tag 推送流水线（发版）
     - if: $CI_COMMIT_TAG
     # 触发令牌流水线（重建构建镜像）
     - if: $CI_PIPELINE_SOURCE == "trigger"
 
 # ---------------------------------------------------------------------------
-# check 阶段：三个检查 job，MR 与 main 流水线自动执行，MR 流水线只包含这三个
+# check 阶段：三个检查 job，只在合并请求流水线自动执行（main 不创建流水线）
 # ---------------------------------------------------------------------------
 
 # Python 全量测试 + 静态检查
@@ -47,8 +46,8 @@ check-python:
     - uv run ruff check .
     - uv run ruff format --check .
   rules:
+    # 检查只在合并请求流水线做；main 分支不创建流水线
     - if: $CI_PIPELINE_SOURCE == "merge_request_event"
-    - if: $CI_COMMIT_BRANCH == "main" && $CI_PIPELINE_SOURCE == "push"
 
 # musical 前端：依赖安装 + 代码检查 + 测试 + 类型检查 + 构建（构建产物只留在 job 工作区）
 check-musical:
@@ -65,8 +64,8 @@ check-musical:
     - npm run check
     - npm run build
   rules:
+    # 检查只在合并请求流水线做；main 分支不创建流水线
     - if: $CI_PIPELINE_SOURCE == "merge_request_event"
-    - if: $CI_COMMIT_BRANCH == "main"
 
 # stand（macOS 菜单栏应用）：编译 + 单元测试，跑在 macos runner 上
 check-stand:
@@ -78,8 +77,8 @@ check-stand:
     - swift build --package-path stand
     - swift test --package-path stand
   rules:
+    # 检查只在合并请求流水线做；main 分支不创建流水线
     - if: $CI_PIPELINE_SOURCE == "merge_request_event"
-    - if: $CI_COMMIT_BRANCH == "main" && $CI_PIPELINE_SOURCE == "push"
 
 # ---------------------------------------------------------------------------
 # tools 阶段：镜像制作（触发令牌独立流水线，仅 main ref；自动执行，一次性动作）

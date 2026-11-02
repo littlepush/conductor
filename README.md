@@ -123,8 +123,9 @@ uv run pyinstaller podium.spec
 ## 发布与版本
 
 - **版本规则**：发布版本以 git tag（`vX.Y.Z`）为准，详见 [VERSION.md](VERSION.md)；
-- **流水线**：合并请求与 main 分支的流水线自动跑三个检查 job（Python 测试与静态检查、
-  musical 前端检查、stand 的 Swift 测试），只做构建与测试通过性检查，不打包；
+- **流水线**：合并请求的流水线自动跑三个检查 job（Python 测试与静态检查、musical 前端
+  检查、stand 的 Swift 测试），只做构建与测试通过性检查，不打包；检查只在合并请求
+  流水线做，main 分支不创建流水线（代码经 MR 检查通过后才合入）；
   所有流水线里的 job 全部自动执行，没有需要人工点击的节点；
 - **发版入口**：在本地 main 分支运行 `./ci/bump-tag.sh`（可带版本号参数，如
   `./ci/bump-tag.sh 0.2.0`），它按 VERSION.md 的推导顺序算出下一个版本并推送 tag；
