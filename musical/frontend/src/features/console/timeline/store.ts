@@ -11,21 +11,24 @@
 
 import { create } from "zustand";
 
-import { listJobs, listToolCalls, listArtifacts, listTransitions } from "../../../lib/api/turns";
+import { listJobs, listToolCalls, listArtifacts, listTransitions, listEvents } from "../../../lib/api/turns";
 import type { QueueItem, ServerEntry } from "../../../lib/api/types";
-import type { ClientFrame } from "../../../lib/ws/frames";
+import type { BatonEvent, ClientFrame } from "../../../lib/ws/frames";
 import {
   applyFrame,
   emptyTimeline,
+  humanRequestFromEvent,
   isJobTerminal,
   isTerminalStatus,
   seedTurn,
   setArtifacts,
+  setHumanRequests,
   setJobs,
   setQueue,
   setToolCalls,
   setTransitions,
   toggleCollapsed,
+  type HumanRequestRecord,
   type SessionTimeline,
   type TurnTimeline,
 } from "./model";
@@ -154,14 +157,25 @@ export const useTimelineStore = create<TimelineStoreState>((set, get) => ({
     set({ inflight: { ...get().inflight, [key]: true } });
     void (async () => {
       try {
-        const [jobs, toolCalls] = await Promise.all([
+        const [jobs, toolCalls, events] = await Promise.all([
           listJobs(server, sessionId, turnId),
           listToolCalls(server, sessionId, turnId),
+          // 提问记录历史重放（events 的 payload = baton 信封原样）：
+          // 只取 human_request 事件登记提问原文，提问行在历史 turn 也能回看
+          listEvents(server, sessionId, turnId, 0).catch(() => ({ items: [] })),
         ]);
+        const humanRequests = events.items
+          .map((stored) => {
+            // events 接口的 payload = baton 信封原样（api.md §5）；字段缺时从外层条目补
+            const envelope = { ...(stored.payload as Record<string, unknown>), event: stored.event, event_id: stored.event_id, ts: stored.ts };
+            return humanRequestFromEvent(envelope as BatonEvent);
+          })
+          .filter((record): record is HumanRequestRecord => record !== null);
         const sessionKeyFull = sessionKey(server.id, sessionId);
         const current = get().sessions[sessionKeyFull] ?? emptyTimeline();
         let next = setJobs(current, turnId, jobs.items);
         next = setToolCalls(next, turnId, toolCalls.items);
+        next = setHumanRequests(next, turnId, humanRequests);
         set({
           sessions: { ...get().sessions, [sessionKeyFull]: next },
           hydrated: { ...get().hydrated, [key]: true },

@@ -1,0 +1,89 @@
+/* job 分段头（C/Job Section Header 定稿）：折叠箭头 + JOB 芯片（accent-soft 底、
+   accent 字）+ 目标 + 分隔 + 状态 + 折叠箭头；错误附属行 err 12% 透明度底。
+   颜色、字号、间距全部取 design-tokens.md / tokens.css 变量。 */
+
+.section {
+  margin: 4px 0;
+}
+
+.head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-height: 20px;
+  font-family: var(--font-mono);
+  font-size: 11px;
+  line-height: 16px;
+  cursor: pointer;
+}
+
+.chevron {
+  flex: none;
+  color: var(--text-dim);
+}
+
+.chip {
+  flex: none;
+  padding: 1px 6px;
+  border-radius: 3px;
+  background: var(--accent-soft);
+  color: var(--accent);
+  font-weight: 700;
+  letter-spacing: 0.5px;
+}
+
+.agent {
+  flex: none;
+  color: var(--text-dim);
+}
+
+.count {
+  flex: none;
+  color: var(--text-dim);
+}
+
+.spacer {
+  flex: 1;
+}
+
+.status {
+  flex: none;
+  color: var(--text-secondary);
+}
+
+/* 错误附属行（定稿第三态：err 12% 透明度底色，✗ + 错误编号与提示文字） */
+.errorRow {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  margin-top: 3px;
+  padding: 4px 10px 4px 24px;
+  border-radius: 3px;
+  background: var(--err-soft);
+  font-family: var(--font-mono);
+  font-size: 11px;
+  line-height: 16px;
+}
+
+.errorMark {
+  flex: none;
+  color: var(--err);
+}
+
+.errorMessage {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  color: var(--err);
+}
+
+.errorHint {
+  flex: none;
+  color: var(--text-dim);
+}
+
+.body {
+  /* 分段内条目自然垂直排布，行间距由各行自带 */
+}

@@ -73,6 +73,9 @@ interface ToolCallRowProps {
   tool: ToolCall;
   /** turn workdir（文件查看入口的根外判定与 chip 展示） */
   workdir: string;
+  /** 展开区末尾的说明文字（如 spawn_subagent 的"提供者不提供子代理内部过程"，
+      C/Subagent Group Row 定稿的说明行形态） */
+  note?: string | null;
 }
 
 function truncate(text: string, max = 160): string {
@@ -109,7 +112,7 @@ function diffStatsLocal(tool: ToolCall): { added: number; removed: number } | nu
   return added > 0 || removed > 0 ? { added, removed } : null;
 }
 
-function ToolCallRowInner({ server, sessionId, turnId, tool, workdir }: ToolCallRowProps) {
+function ToolCallRowInner({ server, sessionId, turnId, tool, workdir, note = null }: ToolCallRowProps) {
   const hints = useTimelineStore((s) => s.uiHints);
   const [expandedOverride, setExpandedOverride] = useState<boolean | null>(null);
   const [raw, setRaw] = useState<{ input: unknown; output: unknown } | null>(null);
@@ -262,6 +265,7 @@ function ToolCallRowInner({ server, sessionId, turnId, tool, workdir }: ToolCall
               {raw === null ? "loading…" : JSON.stringify(raw, null, 2)}
             </pre>
           )}
+          {note && <div className={styles.toolNote}>ⓘ {note}</div>}
         </div>
       )}
     </div>
@@ -303,6 +307,45 @@ function ThinkingRowInner({ durationSec, live, open, onToggle }: ThinkingRowProp
 }
 
 export const ThinkingRow = memo(ThinkingRowInner);
+
+// ---------- Thinking 块（平级事件：行 + 可折叠正文） ----------
+
+interface ThinkingBlockProps {
+  text: string;
+  durationSec: number | null;
+  live: boolean;
+  /** fixture 种子可指定默认收起；真实态恒展开 */
+  defaultOpen?: boolean;
+}
+
+/** THINKING 行 + 推理正文（斜体）。原在 job 卡内使用，事件流模型下提升为
+    平级事件行（thinking 与 tool_call / message 同级）。 */
+export function ThinkingBlock({ text, durationSec, live, defaultOpen = true }: ThinkingBlockProps) {
+  const [open, setOpen] = useState(defaultOpen);
+  return (
+    <div className={styles.thinkingCard}>
+      <ThinkingRow durationSec={durationSec} live={live} open={open} onToggle={() => setOpen(!open)} />
+      {open && (
+        <div className={styles.thinkingBody}>
+          {text}
+          {live && <span className={styles.cursor}>▌</span>}
+        </div>
+      )}
+    </div>
+  );
+}
+
+// ---------- Assistant 正文（平级事件：散文不套卡） ----------
+
+/** assistant 正文散文行（design-spec §一.3：正文散文不套卡）。 */
+export function AssistantProse({ text, live }: { text: string; live: boolean }) {
+  return (
+    <div className={styles.assistantProse}>
+      {text}
+      {live && <span className={styles.cursor}>▌</span>}
+    </div>
+  );
+}
 
 // ---------- Artifact Row ----------
 

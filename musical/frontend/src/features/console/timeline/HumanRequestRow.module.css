@@ -1,0 +1,96 @@
+/* 提问记录行（C/Human Request Row 定稿）：条目卡统一形态（bg-panel 底、无描边、
+   圆角 r3、内边距 [6,10]）；只有等待态用警示描边（描边只表达语义）。 */
+
+.card {
+  background: var(--bg-panel);
+  border-radius: 3px;
+  padding: 7px 10px 6px 8px;
+  margin: 4px 0;
+}
+
+/* 等待中：警示色描边（唯一允许的语义描边） */
+.cardWaiting {
+  box-shadow: inset 0 0 0 1px var(--warn);
+}
+
+.head {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  font-family: var(--font-mono);
+  font-size: 10px;
+  line-height: 14px;
+}
+
+.icon {
+  flex: none;
+}
+
+.iconErr {
+  color: var(--err);
+}
+
+.label {
+  flex: none;
+  font-weight: 700;
+  letter-spacing: 1px;
+}
+
+.spacer {
+  flex: 1;
+}
+
+.requestId {
+  flex: none;
+  color: var(--text-dim);
+}
+
+.outcomeWaiting {
+  flex: none;
+  color: var(--warn);
+}
+
+.outcomeOk {
+  flex: none;
+  color: var(--ok);
+}
+
+.outcomeErr {
+  flex: none;
+  color: var(--err);
+}
+
+.outcomeDim {
+  flex: none;
+  color: var(--text-dim);
+}
+
+.title {
+  margin-top: 4px;
+  color: var(--text-primary);
+  font-size: 13px;
+  font-weight: 700;
+  line-height: 1.6;
+}
+
+.description {
+  color: var(--text-secondary);
+  font-size: 13px;
+  line-height: 1.6;
+}
+
+.options {
+  margin-top: 2px;
+  font-family: var(--font-mono);
+  font-size: 9px;
+  letter-spacing: 1px;
+  color: var(--text-dim);
+}
+
+.hint {
+  margin-top: 4px;
+  font-family: var(--font-mono);
+  font-size: 9px;
+  letter-spacing: 1px;
+  color: var(--warn);
+}

@@ -36,6 +36,7 @@ function readFileTool(): ToolCall {
   return {
     turn_id: "t1",
     tool_call_id: "tc1",
+    subagent: null,
     session_id: "s1",
     title: "src/a/b.ts",
     name: "read_file",

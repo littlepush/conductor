@@ -181,6 +181,30 @@
   word-break: break-word;
 }
 
+/* assistant 正文散文（平级事件，不套卡；design-spec §一.3） */
+.assistantProse {
+  margin: 4px 0;
+  color: var(--text-primary);
+  font-size: 13px;
+  line-height: 1.6;
+  white-space: pre-wrap;
+  word-break: break-word;
+}
+
+/* 流式光标 */
+.cursor {
+  color: var(--accent);
+}
+
+/* 工具行展开区末尾的说明文字（C/Subagent Group Row 说明行形态） */
+.toolNote {
+  margin-top: 6px;
+  font-family: var(--font-mono);
+  font-size: 9px;
+  letter-spacing: 1px;
+  color: var(--text-dim);
+}
+
 /* ---------- Artifact Row（C-Artifact_Row 400×26）----------
    文件图标 + 产物文字 + 分隔空白 + 下载/查看图标。 */
 .artifactCard {

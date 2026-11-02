@@ -27,6 +27,8 @@ import type { BatonEvent, ClientFrame, QueueFrame } from "../../../lib/ws/frames
 export interface LiveMessage {
   messageId: string;
   role: "assistant" | "reasoning";
+  /** 归属子代理（取首块事件信封的 subagent；聚合键的一部分，见 liveKey） */
+  subagent: string | null;
   text: string;
   /** 首块事件时间（thinking 时长的起点） */
   startedAt: string;
@@ -41,6 +43,28 @@ export interface LiveMessage {
   appliedEventIds: Record<string, true>;
 }
 
+/**
+ * 流式聚合键（message_id, role, subagent）三元组，与服务端协议 §5.5 的聚合键
+ * 逐字段一致（Issue #51-G2）：opencode 的子代理输出与主流程交错到达，只按
+ * message_id 聚合会让交错的子代理文本串进主 agent 的流式条目。
+ */
+export function liveKey(messageId: string, role: string, subagent: string | null): string {
+  return `${messageId}\u0000${role}\u0000${subagent ?? ""}`;
+}
+
+/** 代理提问记录（human_request 事件登记的完整原文，提问记录行的数据源）。 */
+export interface HumanRequestRecord {
+  requestId: string;
+  kind: string;
+  title: string;
+  description: string;
+  options: string[];
+  /** 事件时间（提问记录行的排序键） */
+  ts: string;
+  /** 发起提问的子代理（null = 主 agent） */
+  subagent: string | null;
+}
+
 /** 一个 turn 的时间线状态（按 turn_id upsert）。 */
 export interface TurnTimeline {
   turn: Turn;
@@ -50,10 +74,12 @@ export interface TurnTimeline {
   messages: MessageItem[];
   /** tool_call 事件累积的全量快照（首见顺序） */
   toolCalls: ToolCall[];
-  /** message_chunk 累积的未闭合消息 */
+  /** message_chunk 累积的未闭合消息（键 = liveKey 三元组） */
   live: Record<string, LiveMessage>;
   /** human_request 事件的 request_id（横幅头部展示；declared 等待为 null） */
   humanRequestId: string | null;
+  /** 代理提问记录（human_request 事件登记；历史 turn 由 REST events 重放补齐） */
+  humanRequests: HumanRequestRecord[];
   /** REST 补齐：产物（null = 尚未拉取） */
   artifacts: Artifact[] | null;
   /** REST 补齐：转移评估（null = 尚未拉取） */
@@ -123,6 +149,7 @@ function upsertTurn(state: SessionTimeline, turn: Turn): SessionTimeline {
         toolCalls: [],
         live: {},
         humanRequestId: null,
+        humanRequests: [],
         artifacts: null,
         transitions: null,
         collapsed: false,
@@ -171,9 +198,10 @@ function upsertMessage(state: SessionTimeline, message: MessageItem): SessionTim
       ? turnEntry.messages.map((item) => (item.id === message.id ? message : item))
       : [...turnEntry.messages, message];
   messages.sort((a, b) => a.id - b.id);
-  // 闭合消息取代同 message_id 的流式聚合
+  // 闭合消息取代同（message_id, role, subagent）的流式聚合（三元组键，
+  // 闭合帧只删自己的 live 项，不动别的角色 / 子代理的聚合）
   const live = { ...turnEntry.live };
-  delete live[message.message_id];
+  delete live[liveKey(message.message_id, message.role, message.subagent)];
   return { ...state, turns: { ...state.turns, [message.turn_id]: { ...turnEntry, messages, live } } };
 }
 
@@ -191,6 +219,7 @@ export function toolCallFromEvent(event: BatonEvent): ToolCall | null {
     turn_id: "",
     tool_call_id: toolCallId,
     session_id: event.session_id,
+    subagent: typeof event.subagent === "string" ? event.subagent : null,
     title: (data.title as string | null) ?? null,
     name: typeof data.name === "string" ? data.name : null,
     kind: typeof data.kind === "string" ? data.kind : null,
@@ -202,6 +231,27 @@ export function toolCallFromEvent(event: BatonEvent): ToolCall | null {
     locations: (data.locations as ToolCall["locations"]) ?? null,
     started_at: (data.started_at as string | null) ?? event.ts,
     ended_at: (data.ended_at as string | null) ?? null,
+  };
+}
+
+/** 从 human_request 事件提取提问记录（WS 与 REST 重放共用）。 */
+export function humanRequestFromEvent(event: BatonEvent): HumanRequestRecord | null {
+  if (event.event !== "human_request") {
+    return null;
+  }
+  const data = event.data ?? {};
+  const requestId = data.request_id;
+  if (typeof requestId !== "string" || !requestId) {
+    return null;
+  }
+  return {
+    requestId,
+    kind: typeof data.kind === "string" ? data.kind : "",
+    title: typeof data.title === "string" ? data.title : "",
+    description: typeof data.description === "string" ? data.description : "",
+    options: Array.isArray(data.options) ? data.options.filter((o): o is string => typeof o === "string") : [],
+    ts: event.ts,
+    subagent: typeof event.subagent === "string" ? event.subagent : null,
   };
 }
 
@@ -218,14 +268,21 @@ function applyEvent(state: SessionTimeline, event: BatonEvent): SessionTimeline 
     return upsertToolCall(state, snapshot);
   }
   if (event.event === "human_request") {
-    const requestId = event.data?.request_id as string | undefined;
+    const record = humanRequestFromEvent(event);
     // 等待中的 turn 至多一个：挂到最新的非终态 turn
     const target = latestOpenTurn(state);
-    if (!target || !requestId) {
+    if (!target || !record) {
       return state;
     }
     const entry = state.turns[target];
-    return { ...state, turns: { ...state.turns, [target]: { ...entry, humanRequestId: requestId } } };
+    // 同 request_id 幂等（补洞重放不重复登记）
+    const humanRequests = entry.humanRequests.some((item) => item.requestId === record.requestId)
+      ? entry.humanRequests
+      : [...entry.humanRequests, record];
+    return {
+      ...state,
+      turns: { ...state.turns, [target]: { ...entry, humanRequestId: record.requestId, humanRequests } },
+    };
   }
   return state;
 }
@@ -261,6 +318,7 @@ function applyChunk(state: SessionTimeline, event: BatonEvent): SessionTimeline 
     return state;
   }
   const role = data.role === "reasoning" ? "reasoning" : "assistant";
+  const subagent = typeof event.subagent === "string" ? event.subagent : null;
   const block = data.content;
   const text = extractChunkText(block);
   const turnId = latestOpenTurn(state);
@@ -268,7 +326,8 @@ function applyChunk(state: SessionTimeline, event: BatonEvent): SessionTimeline 
     return state;
   }
   const entry = state.turns[turnId];
-  const existing = entry.live[messageId];
+  const key = liveKey(messageId, role, subagent);
+  const existing = entry.live[key];
   let live: LiveMessage;
   if (existing) {
     // 重放 / 重复投递的块（重订阅历史重放、补洞与实时重叠）按事件编号跳过，
@@ -282,11 +341,11 @@ function applyChunk(state: SessionTimeline, event: BatonEvent): SessionTimeline 
       appliedEventIds: { ...existing.appliedEventIds, [event.event_id]: true },
     };
   } else {
-    live = { messageId, role, text, startedAt: event.ts, appliedEventIds: { [event.event_id]: true } };
+    live = { messageId, role, subagent, text, startedAt: event.ts, appliedEventIds: { [event.event_id]: true } };
   }
   return {
     ...state,
-    turns: { ...state.turns, [turnId]: { ...entry, live: { ...entry.live, [messageId]: live } } },
+    turns: { ...state.turns, [turnId]: { ...entry, live: { ...entry.live, [key]: live } } },
   };
 }
 
@@ -372,6 +431,21 @@ export function setToolCalls(state: SessionTimeline, turnId: string, toolCalls: 
   return { ...state, turns: { ...state.turns, [turnId]: { ...entry, toolCalls } } };
 }
 
+/** 整批合并某 turn 的提问记录（历史重放补齐；同 request_id 不重复）。 */
+export function setHumanRequests(state: SessionTimeline, turnId: string, records: HumanRequestRecord[]): SessionTimeline {
+  const entry = state.turns[turnId];
+  if (!entry) {
+    return state;
+  }
+  const merged = [...entry.humanRequests];
+  for (const record of records) {
+    if (!merged.some((item) => item.requestId === record.requestId)) {
+      merged.push(record);
+    }
+  }
+  return { ...state, turns: { ...state.turns, [turnId]: { ...entry, humanRequests: merged } } };
+}
+
 /** 写入产物（终态后拉取）。 */
 export function setArtifacts(state: SessionTimeline, turnId: string, artifacts: Artifact[]): SessionTimeline {
   const entry = state.turns[turnId];
@@ -439,34 +513,35 @@ export function stepProgress(turn: Turn, jobs: Job[]): { n: number; m: number } 
   return { n: seen.size, m: Math.max(turn.steps_total, 1) };
 }
 
-// ---------- 派生：平铺渲染条目 ----------
+// ---------- 派生：时间线事件流装配（有序事件实例列表模型） ----------
+//
+// 渲染模型（Issue #51 方案 v2 §4.1）：时间线是一个按时间排序的事件实例列表，
+// 每条事件自带 type（决定行组件）、sortTime（决定位置）、subagent（决定嵌套
+// 归属）。没有槽位、没有时间窗口归属计算：
+//   1. 实例化：把 messages / live / toolCalls / humanRequests / jobs /
+//      artifacts / transitions 各自实例化为事件；
+//   2. 排序：按 (sortTime, tieBreak, key) 全局排序；
+//   3. 嵌套：subagent 非空的事件按子代理名收拢（一个子代理一组，位置 = 首见
+//      事件时间，决策 D6）；
+//   4. 分段：job_header 按时间插入，分段归属 = 排序后的相邻关系；单 job 的
+//      直接对话轮次不渲染分段头（决策 D5）。
 
-/** 归属到 job 卡片内的消息（thinking 取 reasoning 的闭合或流式消息）。 */
-export interface JobMessages {
-  /**
-   * thinking 分条列表（reasoning 角色，按 started_at 排序）。一个 job 内可以有
-   * 多段 reasoning（provider 每段独立 message_id 分条输出，Issue #53），每段各占
-   * 一条：流式分段追加自己的新条，闭合消息只替换自己 message_id 对应的条，
-   * 不再挤同一个槽位互相覆盖。
-   */
-  thinking: ThinkingRender[];
-  /** assistant 正文（闭合 + 流式） */
-  assistant: MsgRender[];
-}
+/** 时间线事件实例（渲染最小单位；type 决定第一层的行组件）。 */
+export type TimelineEvent =
+  | { type: "user_input"; key: string; sortTime: string; subagent: null; message: MessageItem }
+  | { type: "thinking"; key: string; sortTime: string; subagent: string | null; text: string; durationSec: number | null; live: boolean }
+  | { type: "message"; key: string; sortTime: string; subagent: string | null; text: string; live: boolean }
+  | { type: "tool_call"; key: string; sortTime: string; subagent: string | null; tool: ToolCall }
+  | { type: "human_request"; key: string; sortTime: string; subagent: string | null; request: HumanRequestRecord }
+  | { type: "formatter"; key: string; sortTime: string; subagent: null; job: Job; ordinal: number }
+  | { type: "artifact"; key: string; sortTime: string; subagent: string | null; artifact: Artifact }
+  | { type: "verdict"; key: string; sortTime: string; subagent: null; verdict: VerdictRender }
+  | { type: "job_header"; key: string; sortTime: string; subagent: null; job: Job; ordinal: number };
 
-export interface ThinkingRender {
-  /** 消息 id（渲染 key；同一 id 的闭合帧只替换自己的条） */
-  messageId: string;
-  text: string;
-  /** 时长秒（闭合消息按 started→ended；流式按首块→now） */
-  durationSec: number | null;
-  live: boolean;
-}
-
-export interface MsgRender {
-  text: string;
-  live: boolean;
-}
+/** 顶层渲染节点：平级事件或一个子代理分组（嵌套层）。 */
+export type TimelineNode =
+  | TimelineEvent
+  | { type: "subagent_group"; key: string; sortTime: string; name: string; children: TimelineEvent[] };
 
 export interface VerdictRender {
   /** 命中规则下标（无命中为 null） */
@@ -476,122 +551,97 @@ export interface VerdictRender {
   nextStepId: string | null;
 }
 
-/** 一个 step job 的完整渲染块（卡片 + 归属消息 + VERDICT）。 */
-export interface JobItem {
-  kind: "job";
-  job: Job;
-  /** JOBS 面板与卡片头的序号（seq 升序 1 起） */
-  ordinal: number;
-  messages: JobMessages;
-  verdicts: VerdictRender[];
+/** 同刻事件的固定序（装配确定性；排序稳定性是测试断言对象）。 */
+const TIE_ORDER: Record<string, number> = {
+  job_header: 0,
+  user_input: 1,
+  thinking: 2,
+  tool_call: 3,
+  message: 4,
+  human_request: 5,
+  formatter: 6,
+  artifact: 7,
+  verdict: 8,
+  subagent_group: 9,
+};
+
+function nodeSortKey(node: TimelineNode): { time: string; tie: number; key: string } {
+  const tie = TIE_ORDER[node.type] ?? 99;
+  return { time: node.sortTime ?? "9999", tie, key: node.key };
 }
 
-export interface FormatterItem {
-  kind: "formatter";
-  job: Job;
-  ordinal: number;
-}
-
-export interface ToolItem {
-  kind: "tool";
-  tool: ToolCall;
-}
-
-export interface ArtifactItem {
-  kind: "artifact";
-  artifact: Artifact;
-}
-
-export interface UserItem {
-  kind: "user";
-  message: MessageItem;
-}
-
-export interface FinalResponseItem {
-  kind: "final";
-  turn: Turn;
-  artifacts: Artifact[];
-}
-
-export interface TurnFailedItem {
-  kind: "turnError";
-  turn: Turn;
-}
-
-/** turn 内按序平铺的一等条目（design-spec §一.3：同级平铺，禁止套分组容器）。 */
-export type TimelineItem =
-  | UserItem
-  | JobItem
-  | FormatterItem
-  | ToolItem
-  | ArtifactItem
-  | FinalResponseItem
-  | TurnFailedItem;
-
-/** 条目排序键：各数据形态的时间戳统一比较。 */
-function timeKey(iso: string | null | undefined): string {
-  return iso ?? "9999";
+function compareNodes(a: TimelineNode, b: TimelineNode): number {
+  const ka = nodeSortKey(a);
+  const kb = nodeSortKey(b);
+  if (ka.time !== kb.time) {
+    return ka.time < kb.time ? -1 : 1;
+  }
+  if (ka.tie !== kb.tie) {
+    return ka.tie - kb.tie;
+  }
+  return ka.key < kb.key ? -1 : 1;
 }
 
 /**
- * 装配一个 turn 的平铺条目（纯函数）：
- * - user 消息（origin=podium）平铺在最前按时间；
- * - step job → 卡片块（归属消息、VERDICT 吃进块内）；
- * - formatter job → ⌞ 行；tool_call → 工具行；artifact → 产物行；
- *   三者按时间混排（同刻按 kind 稳定序）；
- * - completed 且 response 非空 → FINAL RESPONSE 块；failed → TURN FAILED 块。
+ * 装配一个 turn 的事件流（纯函数）：实例化 → 全局排序 → 子代理收拢。
+ * job 分段头也在序列里（type = job_header）；单 job 轮次的分段头剥离在
+ * assembleSegments（决策 D5 在那里落）。
  */
-export function buildItems(entry: TurnTimeline): TimelineItem[] {
-  const items: { key: string; order: number; item: TimelineItem }[] = [];
-  let order = 0;
+export function assemble(entry: TurnTimeline): TimelineNode[] {
+  const events: TimelineEvent[] = [];
 
   for (const message of entry.messages) {
     if (message.role === "user" && message.origin === "podium") {
-      items.push({ key: timeKey(message.started_at), order: order += 1, item: { kind: "user", message } });
+      events.push({ type: "user_input", key: `u${message.id}`, sortTime: message.started_at, subagent: null, message });
+      continue;
     }
+    if (message.role === "reasoning" || message.role === "assistant") {
+      const common = { key: `m${message.id}`, sortTime: message.started_at, subagent: message.subagent };
+      if (message.role === "reasoning") {
+        events.push({
+          type: "thinking",
+          ...common,
+          text: message.text,
+          durationSec: durationSeconds(message.started_at, message.ended_at),
+          live: message.ended_at === null,
+        });
+      } else {
+        events.push({ type: "message", ...common, text: message.text, live: message.ended_at === null });
+      }
+    }
+  }
+
+  for (const liveMsg of Object.values(entry.live)) {
+    const common = {
+      key: `live${liveMsg.messageId}`,
+      sortTime: liveMsg.startedAt,
+      subagent: liveMsg.subagent,
+    };
+    if (liveMsg.role === "reasoning") {
+      events.push({ type: "thinking", ...common, text: liveMsg.text, durationSec: null, live: true });
+    } else {
+      events.push({ type: "message", ...common, text: liveMsg.text, live: true });
+    }
+  }
+
+  for (const tool of entry.toolCalls) {
+    events.push({ type: "tool_call", key: `t${tool.tool_call_id}`, sortTime: tool.started_at ?? "9999", subagent: tool.subagent, tool });
+  }
+
+  for (const request of entry.humanRequests) {
+    events.push({ type: "human_request", key: `hr${request.requestId}`, sortTime: request.ts, subagent: request.subagent, request });
   }
 
   const ordinals = new Map<string, number>();
   entry.jobs.forEach((job, index) => ordinals.set(job.job_id, index + 1));
 
-  // step job 卡片 + 归属消息 + VERDICT
-  const stepJobs = entry.jobs.filter((job) => job.kind === "step");
-  const formatters = entry.jobs.filter((job) => job.kind !== "step");
-  const messagesByJob = attributeMessages(entry, stepJobs);
-
-  for (const job of stepJobs) {
-    const attributed = messagesByJob.get(job.job_id) ?? { thinking: [], assistant: [] };
-    const verdicts = (entry.transitions ?? [])
-      .filter((record) => record.from_job_id === job.job_id)
-      .map(verdictRender);
-    const hasContent =
-      attributed.thinking.length > 0 || attributed.assistant.length > 0 || verdicts.length > 0;
-    // 没有任何归属内容且无 VERDICT 的已完成 step job 不渲染空卡
-    //（真实数据里完成的 step 必有输出消息；设计稿 S2 只画有内容的卡）
-    if (!hasContent && isJobTerminal(job.status)) {
-      continue;
+  for (const job of entry.jobs) {
+    const sortTime = job.started_at ?? job.created_at;
+    if (job.kind === "step") {
+      events.push({ type: "job_header", key: `j${job.job_id}`, sortTime, subagent: null, job, ordinal: ordinals.get(job.job_id) ?? 0 });
+    } else {
+      events.push({ type: "formatter", key: `f${job.job_id}`, sortTime, subagent: null, job, ordinal: ordinals.get(job.job_id) ?? 0 });
     }
-    items.push({
-      key: timeKey(job.started_at ?? job.created_at),
-      order: order += 1,
-      item: { kind: "job", job, ordinal: ordinals.get(job.job_id) ?? 0, messages: attributed, verdicts },
-    });
-  }
-
-  for (const job of formatters) {
-    items.push({
-      key: timeKey(job.started_at ?? job.created_at),
-      order: order += 1,
-      item: { kind: "formatter", job, ordinal: ordinals.get(job.job_id) ?? 0 },
-    });
-  }
-
-  for (const tool of entry.toolCalls) {
-    items.push({
-      key: timeKey(tool.started_at),
-      order: order += 1,
-      item: { kind: "tool", tool },
-    });
   }
 
   for (const artifact of entry.artifacts ?? []) {
@@ -600,102 +650,104 @@ export function buildItems(entry: TurnTimeline): TimelineItem[] {
     if (!artifact.content) {
       continue;
     }
-    items.push({
-      key: timeKey(artifact.created_at),
-      order: order += 1,
-      item: { kind: "artifact", artifact },
-    });
+    events.push({ type: "artifact", key: `a${artifact.name}`, sortTime: artifact.created_at, subagent: null, artifact });
   }
 
-  items.sort((a, b) => (a.key === b.key ? a.order - b.order : a.key < b.key ? -1 : 1));
+  for (const record of (entry.transitions ?? [])) {
+    events.push({ type: "verdict", key: `v${record.id}`, sortTime: record.created_at, subagent: null, verdict: verdictRender(record) });
+  }
 
-  const result = items.map((entryItem) => entryItem.item);
-  if (entry.turn.status === "completed" && entry.turn.response) {
-    result.push({
-      kind: "final",
-      turn: entry.turn,
-      artifacts: (entry.artifacts ?? []).filter((artifact) => artifact.formatted),
-    });
+  events.sort(compareNodes);
+
+  // 第二层：subagent 非空的事件按子代理名收拢（决策 D6：一个子代理一组，
+  // 位置 = 首见事件时间；组内保持时间序；live 态事件照常进组）
+  const top: TimelineNode[] = [];
+  const groups = new Map<string, TimelineEvent[]>();
+  for (const event of events) {
+    if (event.subagent) {
+      const bucket = groups.get(event.subagent);
+      if (bucket) {
+        bucket.push(event);
+      } else {
+        groups.set(event.subagent, [event]);
+      }
+    } else {
+      top.push(event);
+    }
   }
-  if (entry.turn.status === "failed" || entry.turn.status === "error") {
-    result.push({ kind: "turnError", turn: entry.turn });
+  for (const [name, children] of groups) {
+    top.push({ type: "subagent_group", key: `sub${name}`, sortTime: children[0].sortTime, name, children });
   }
-  return result;
+  top.sort(compareNodes);
+  return top;
 }
 
-/** 消息 → step job 归属：消息 started_at 落在 job [started, finished] 内；否则归入开始前最近的 job。 */
-function attributeMessages(entry: TurnTimeline, stepJobs: Job[]): Map<string, JobMessages> {
-  const result = new Map<string, JobMessages>();
-  if (stepJobs.length === 0) {
-    return result;
-  }
-  const candidates = entry.messages.filter(
-    (message) => message.role === "reasoning" || message.role === "assistant",
-  );
-  const liveList = Object.values(entry.live);
-
-  interface Acc {
-    /** thinking 按 message_id 分条（同 id 覆盖自己的条），最终按 started_at 排序输出 */
-    thinking: Map<string, { startedAt: string; render: ThinkingRender }>;
-    assistant: MsgRender[];
-  }
-  const accs = new Map<string, Acc>();
-  const acc = (jobId: string): Acc => {
-    if (!accs.has(jobId)) {
-      accs.set(jobId, { thinking: new Map(), assistant: [] });
-    }
-    return accs.get(jobId) as Acc;
-  };
-
-  for (const message of candidates) {
-    const job = findOwningJob(message.started_at, stepJobs);
-    if (!job) {
-      continue;
-    }
-    if (message.role === "reasoning") {
-      // 闭合消息只写自己 message_id 对应的分条（Issue #53：不再覆盖别的分段）
-      acc(job.job_id).thinking.set(message.message_id, {
-        startedAt: message.started_at,
-        render: {
-          messageId: message.message_id,
-          text: message.text,
-          durationSec: durationSeconds(message.started_at, message.ended_at),
-          live: message.ended_at === null,
-        },
-      });
-    } else {
-      acc(job.job_id).assistant.push({ text: message.text, live: message.ended_at === null });
-    }
-  }
-  for (const live of liveList) {
-    const job = findOwningJob(live.startedAt, stepJobs);
-    if (!job) {
-      continue;
-    }
-    if (live.role === "reasoning") {
-      // 流式分段独占自己的 message_id 分条：有同 id 的条就更新自己，没有就追加新条
-      acc(job.job_id).thinking.set(live.messageId, {
-        startedAt: live.startedAt,
-        render: { messageId: live.messageId, text: live.text, durationSec: null, live: true },
-      });
-    } else {
-      acc(job.job_id).assistant.push({ text: live.text, live: true });
-    }
-  }
-  for (const [jobId, item] of accs) {
-    const thinking = [...item.thinking.values()]
-      .sort((a, b) =>
-        a.startedAt === b.startedAt
-          ? a.render.messageId < b.render.messageId ? -1 : 1
-          : a.startedAt < b.startedAt ? -1 : 1,
-      )
-      .map((slot) => slot.render);
-    result.set(jobId, { thinking, assistant: item.assistant });
-  }
-  return result;
+/** 一个 job 分段：分段头 + 落在该分段内的条目（相邻关系即归属）。 */
+export interface TimelineSegment {
+  /** 分段头；null = 头部之前的公共区（或单 job 轮次无分段头） */
+  header: Extract<TimelineEvent, { type: "job_header" }> | null;
+  nodes: TimelineNode[];
 }
 
-function findOwningJob(startedAt: string, stepJobs: Job[]): Job | null {
+/**
+ * 装配 + 分段：多 job 的编排轮次按 job_header 切段（决策 D5：单 job 的直接
+ * 对话轮次不渲染分段头，全部条目落在一个无头分段里）。终态且分段内没有任何
+ * 条目、也没有失败信息的分段头不渲染（对应旧模型"空卡不渲染"口径）。
+ */
+export function assembleSegments(entry: TurnTimeline): TimelineSegment[] {
+  const nodes = assemble(entry);
+  const stepJobs = entry.jobs.filter((job) => job.kind === "step");
+  if (stepJobs.length <= 1) {
+    // 决策 D5：单 job 轮次不渲染分段头（job_header 事件剥离）
+    return [{ header: null, nodes: nodes.filter((node) => node.type !== "job_header") }];
+  }
+  const segments: TimelineSegment[] = [{ header: null, nodes: [] }];
+  for (const node of nodes) {
+    if (node.type === "job_header") {
+      segments.push({ header: node, nodes: [] });
+    } else {
+      segments[segments.length - 1].nodes.push(node);
+    }
+  }
+  return segments.filter((segment) => {
+    if (!segment.header) {
+      return segment.nodes.length > 0;
+    }
+    const job = segment.header.job;
+    return segment.nodes.length > 0 || !isJobTerminal(job.status) || Boolean(job.error_message);
+  });
+}
+
+/** 代理提问记录行的结局（纯前端推导，按顺序命中即停；方案 §4.2）：
+ *  WAITING：turn 非终态且该行就是当前挂起的请求；
+ *  TERMINATED（已拒绝）：turn 终态且 stop_reason = human_request；
+ *  CANCELLED（已取消）：turn 终态且 status = cancelled；
+ *  ANSWERED：其余全部情形。 */
+export type HumanRequestOutcome = "waiting" | "terminated" | "cancelled" | "answered";
+
+export function humanRequestOutcome(entry: TurnTimeline, record: HumanRequestRecord): HumanRequestOutcome {
+  if (!isTerminalStatus(entry.turn.status)) {
+    const pendingId = entry.turn.waiting_request !== null || entry.humanRequestId !== null
+      ? entry.humanRequestId
+      : null;
+    if (pendingId === record.requestId) {
+      return "waiting";
+    }
+  }
+  if (isTerminalStatus(entry.turn.status)) {
+    if (entry.turn.stop_reason === "human_request") {
+      return "terminated";
+    }
+    if (entry.turn.status === "cancelled") {
+      return "cancelled";
+    }
+  }
+  return "answered";
+}
+
+/** FILES 行 #n 注记专用的 job 归属（时间窗内 / 开始前最近）：只服务右栏
+ *  FILES 行的序号注记，与时间线装配无关。 */
+function fileOwningJob(startedAt: string, stepJobs: Job[]): Job | null {
   let owner: Job | null = null;
   for (const job of stepJobs) {
     const start = job.started_at ?? job.created_at;
@@ -703,20 +755,10 @@ function findOwningJob(startedAt: string, stepJobs: Job[]): Job | null {
     if (start <= startedAt && startedAt <= end) {
       owner = job;
     } else if (start <= startedAt && !job.finished_at) {
-      // 未闭合 job（等待中）：消息落在其开始之后即归属
-      if (!owner || timeKey(start) > timeKey(owner.started_at ?? owner.created_at)) {
+      // 未闭合 job（等待中）：工具落在其开始之后即归属
+      if (!owner || start > (owner.started_at ?? owner.created_at)) {
         owner = job;
       }
-    }
-  }
-  if (owner) {
-    return owner;
-  }
-  // 回落：开始前最近的一个
-  for (const job of stepJobs) {
-    const start = job.started_at ?? job.created_at;
-    if (start <= startedAt && (!owner || timeKey(start) > timeKey(owner.started_at ?? owner.created_at))) {
-      owner = job;
     }
   }
   return owner;
@@ -827,8 +869,9 @@ export function fileRows(entry: TurnTimeline): FileRow[] {
       continue;
     }
     const targets = Array.isArray(tool.targets) ? tool.targets.filter((t): t is string => typeof t === "string") : [];
-    // job 归属：工具调用时间落在哪个 step job 窗内（FILES 行的 #n 注记）
-    const owner = tool.started_at ? findOwningJob(tool.started_at, stepJobs) : null;
+    // job 归属：工具调用时间落在哪个 step job 窗内（FILES 行的 #n 注记；
+    // 仅右栏 FILES 行注记使用，时间线装配不再有任何时间窗口归属计算）
+    const owner = tool.started_at ? fileOwningJob(tool.started_at, stepJobs) : null;
     for (const target of targets) {
       // 工作目录本身不是改动文件（Issue #40：shell 工具会把当前目录报成路径），跳过
       if (target === workdir || target === workdir.replace(/\/+$/, "")) {
@@ -952,76 +995,102 @@ export function buildTranscript(title: string, timeline: SessionTimeline): strin
       lines.push(`> ${info.promptSummary}`);
     }
     lines.push("");
-    for (const item of buildItems(entry)) {
-      appendItem(lines, item);
+    for (const segment of assembleSegments(entry)) {
+      appendSegment(lines, segment);
     }
+    appendTail(lines, entry);
     lines.push("");
   });
   return lines.join("\n").trimEnd() + "\n";
 }
 
-function appendItem(lines: string[], item: TimelineItem): void {
-  switch (item.kind) {
-    case "user": {
-      lines.push(item.message.text, "");
+/** 一个分段（含分段头）→ markdown。 */
+function appendSegment(lines: string[], segment: TimelineSegment): void {
+  if (segment.header) {
+    const job = segment.header.job;
+    const status = job.status + (job.duration_ms != null ? ` · ${(job.duration_ms / 1000).toFixed(1)}s` : "");
+    lines.push(`### job #${segment.header.ordinal} ${job.step_id ?? job.job_id} (${job.kind}) — ${status}`, "");
+    if (job.error_message) {
+      lines.push(`> ${job.error_message}`);
+      lines.push("");
+    }
+  }
+  for (const node of segment.nodes) {
+    appendNode(lines, node, "");
+  }
+}
+
+/** 组尾：FINAL RESPONSE / TURN FAILED（与时间线一致）。 */
+function appendTail(lines: string[], entry: TurnTimeline): void {
+  if (entry.turn.status === "completed" && entry.turn.response) {
+    lines.push("**FINAL RESPONSE**", "", entry.turn.response ?? "", "");
+  }
+  if (entry.turn.status === "failed" || entry.turn.status === "error") {
+    lines.push(`**TURN FAILED** · error_code = ${entry.turn.error_code ?? "unknown"}`, "");
+    if (entry.turn.error_message) {
+      lines.push(entry.turn.error_message, "");
+    }
+  }
+}
+
+function appendNode(lines: string[], node: TimelineNode, indent: string): void {
+  switch (node.type) {
+    case "user_input": {
+      lines.push(node.message.text, "");
       break;
     }
-    case "job": {
-      const job = item.job;
-      const status = job.status + (job.duration_ms != null ? ` · ${(job.duration_ms / 1000).toFixed(1)}s` : "");
-      lines.push(`### job #${item.ordinal} ${job.step_id ?? job.job_id} (${job.kind}) — ${status}`, "");
-      if (job.error_message) {
-        lines.push(`> ${job.error_message}`);
-        lines.push("");
+    case "thinking": {
+      const suffix = node.durationSec != null ? ` (${node.durationSec.toFixed(1)}s)` : "";
+      lines.push(`${indent}**thinking${suffix}**`, "");
+      for (const text of node.text.split("\n")) {
+        lines.push(`${indent}> ${text}`);
       }
-      for (const thinking of item.messages.thinking) {
-        const suffix = thinking.durationSec != null ? ` (${thinking.durationSec.toFixed(1)}s)` : "";
-        lines.push(`**thinking${suffix}**`, "");
-        for (const text of thinking.text.split("\n")) {
-          lines.push(`> ${text}`);
-        }
-        lines.push("");
-      }
-      for (const msg of item.messages.assistant) {
-        lines.push(msg.text, "");
-      }
-      for (const verdict of item.verdicts) {
-        const label =
-          verdict.matched !== null && verdict.rule
-            ? `${verdict.rule.when} ⇒ ${verdict.rule.to}`
-            : "no rule matched";
-        lines.push(`**VERDICT**: ${label}`, "");
-      }
+      lines.push("");
       break;
     }
-    case "formatter": {
-      const job = item.job;
-      const status = job.status + (job.duration_ms != null ? ` · ${(job.duration_ms / 1000).toFixed(1)}s` : "");
-      lines.push(`- formatter #${item.ordinal} ${job.step_id ?? job.job_id} — ${status}`);
+    case "message": {
+      lines.push(node.text, "");
       break;
     }
-    case "tool": {
-      const tool = item.tool;
+    case "tool_call": {
+      const tool = node.tool;
       const target = Array.isArray(tool.targets) && tool.targets.length > 0 ? ` ${String(tool.targets[0])}` : "";
       const status = tool.status + (tool.ended_at && tool.started_at
         ? ` · ${((new Date(tool.ended_at).getTime() - new Date(tool.started_at).getTime()) / 1000).toFixed(1)}s`
         : "");
-      lines.push(`- ${tool.action}${target} — ${status}`);
+      lines.push(`${indent}- ${tool.action}${target} — ${status}`);
+      break;
+    }
+    case "human_request": {
+      lines.push(`${indent}- human request ${node.request.requestId} (${node.request.kind}) — ${node.request.title}`);
+      break;
+    }
+    case "formatter": {
+      const job = node.job;
+      const status = job.status + (job.duration_ms != null ? ` · ${(job.duration_ms / 1000).toFixed(1)}s` : "");
+      lines.push(`${indent}- formatter #${node.ordinal} ${job.step_id ?? job.job_id} — ${status}`);
       break;
     }
     case "artifact": {
-      lines.push(`- artifact ${item.artifact.name} (${item.artifact.update_mode})`);
+      lines.push(`${indent}- artifact ${node.artifact.name} (${node.artifact.update_mode})`);
       break;
     }
-    case "final": {
-      lines.push("**FINAL RESPONSE**", "", item.turn.response ?? "", "");
+    case "verdict": {
+      const label =
+        node.verdict.matched !== null && node.verdict.rule
+          ? `${node.verdict.rule.when} ⇒ ${node.verdict.rule.to}`
+          : "no rule matched";
+      lines.push(`${indent}**VERDICT**: ${label}`, "");
       break;
     }
-    case "turnError": {
-      const turn = item.turn;
-      lines.push(`**TURN FAILED** · error_code = ${turn.error_code ?? "unknown"}`, "");
-      if (turn.error_message) {
-        lines.push(turn.error_message, "");
+    case "job_header": {
+      // assembleSegments 已把分段头消费掉，正常不会走到
+      break;
+    }
+    case "subagent_group": {
+      lines.push(`${indent}**subagent: ${node.name}**`, "");
+      for (const child of node.children) {
+        appendNode(lines, child, `${indent}  `);
       }
       break;
     }

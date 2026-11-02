@@ -4,21 +4,25 @@
 
 import { describe, expect, it } from "vitest";
 
-import type { Artifact, Job, MessageItem, QueueItem, ToolCall, TransitionRecord, Turn } from "../../../lib/api/types";
+import type { Job, MessageItem, QueueItem, ToolCall, Turn } from "../../../lib/api/types";
 import type { BatonEvent, ClientFrame } from "../../../lib/ws/frames";
 import {
   applyFrame,
-  buildItems,
+  assemble,
+  assembleSegments,
   buildTranscript,
   emptyTimeline,
   fileRows,
   foldInfo,
+  humanRequestOutcome,
+  liveKey,
   relativizePath,
   seedTurn,
   sessionFileRows,
   setJobs,
   setQueue,
   stepProgress,
+  type HumanRequestRecord,
   type TurnTimeline,
 } from "./model";
 
@@ -117,9 +121,23 @@ function makeEntry(turn: Turn, overrides: Partial<TurnTimeline> = {}): TurnTimel
     toolCalls: [],
     live: {},
     humanRequestId: null,
+    humanRequests: [],
     artifacts: null,
     transitions: null,
     collapsed: false,
+    ...overrides,
+  };
+}
+
+function makeRequest(overrides: Partial<HumanRequestRecord> = {}): HumanRequestRecord {
+  return {
+    requestId: `rq_${seq}`,
+    kind: "question",
+    title: "请确认数据库类型",
+    description: "PostgreSQL 还是 MySQL？",
+    options: ["PostgreSQL", "MySQL"],
+    ts: "2026-10-25T14:00:20",
+    subagent: null,
     ...overrides,
   };
 }
@@ -192,10 +210,10 @@ describe("applyFrame：job / message 按键 upsert", () => {
         content: { type: "text", text: "想" },
       }),
     });
-    expect(state.turns.tn_1.live.m_live.text).toBe("想");
+    expect(state.turns.tn_1.live[liveKey("m_live", "reasoning", null)].text).toBe("想");
     const closed = makeMessage({ turn_id: "tn_1", message_id: "m_live", id: 7, role: "reasoning", text: "想完了" });
     state = applyFrame(state, { frame: "message", turn_id: "tn_1", message: closed });
-    expect(state.turns.tn_1.live.m_live).toBeUndefined();
+    expect(state.turns.tn_1.live[liveKey("m_live", "reasoning", null)]).toBeUndefined();
     expect(state.turns.tn_1.messages.map((m) => m.id)).toEqual([7]);
   });
 });
@@ -222,21 +240,21 @@ describe("applyFrame：流式块按事件编号去重（重订阅历史重放幂
     let state = seedOpenTurn();
     state = applyFrame(state, chunk("ev_1", "你好"));
     state = applyFrame(state, chunk("ev_2", "，世界"));
-    expect(state.turns.tn_1.live.m_live.text).toBe("你好，世界");
+    expect(state.turns.tn_1.live[liveKey("m_live", "assistant", null)].text).toBe("你好，世界");
     // 重订阅后连接层按游标完整重放历史（含已应用的块）：ev_1 再次到达
     state = applyFrame(state, chunk("ev_1", "你好"));
-    expect(state.turns.tn_1.live.m_live.text).toBe("你好，世界");
+    expect(state.turns.tn_1.live[liveKey("m_live", "assistant", null)].text).toBe("你好，世界");
     // 新块照常追加
     state = applyFrame(state, chunk("ev_3", "！"));
-    expect(state.turns.tn_1.live.m_live.text).toBe("你好，世界！");
+    expect(state.turns.tn_1.live[liveKey("m_live", "assistant", null)].text).toBe("你好，世界！");
   });
 
   it("同事件 id 属于不同消息时互不干扰（去重按消息 id + 事件 id）", () => {
     let state = seedOpenTurn();
     state = applyFrame(state, chunk("ev_1", "A", "m_1"));
     state = applyFrame(state, chunk("ev_1", "B", "m_2"));
-    expect(state.turns.tn_1.live.m_1.text).toBe("A");
-    expect(state.turns.tn_1.live.m_2.text).toBe("B");
+    expect(state.turns.tn_1.live[liveKey("m_1", "assistant", null)].text).toBe("A");
+    expect(state.turns.tn_1.live[liveKey("m_2", "assistant", null)].text).toBe("B");
   });
 
   it("消息闭合后 live 项连同去重集合一起删除（内存有界）", () => {
@@ -244,10 +262,10 @@ describe("applyFrame：流式块按事件编号去重（重订阅历史重放幂
     state = applyFrame(state, chunk("ev_1", "想"));
     const closed = makeMessage({ turn_id: "tn_1", message_id: "m_live", id: 7, role: "assistant", text: "想完了" });
     state = applyFrame(state, { frame: "message", turn_id: "tn_1", message: closed });
-    expect(state.turns.tn_1.live.m_live).toBeUndefined();
+    expect(state.turns.tn_1.live[liveKey("m_live", "assistant", null)]).toBeUndefined();
     // 闭合后的 message_id 重新起流（新一轮聚合）不受旧去重集合影响
     state = applyFrame(state, chunk("ev_1", "新轮次"));
-    expect(state.turns.tn_1.live.m_live.text).toBe("新轮次");
+    expect(state.turns.tn_1.live[liveKey("m_live", "assistant", null)].text).toBe("新轮次");
   });
 });
 
@@ -338,172 +356,198 @@ describe("stepProgress：STEP n/m 口径（§4.2b）", () => {
   });
 });
 
-describe("buildItems：平铺条目装配", () => {
-  it("user / tool / formatter / artifact / job 按时间混排，终态尾巴正确", () => {
-    const turn = makeTurn({
-      turn_id: "tn_1",
-      status: "completed",
-      response: "最终答复",
-      duration_ms: 1000,
-      prompt_summary: "做个东西",
-    });
-    const user = makeMessage({ id: 1, role: "user", origin: "podium", started_at: "2026-10-25T14:00:00" });
-    const job = makeJob({
-      job_id: "jb_1",
-      turn_id: "tn_1",
-      seq: 1,
-      kind: "step",
-      step_id: "archer",
-      started_at: "2026-10-25T14:00:01",
-      finished_at: "2026-10-25T14:00:30",
-    });
-    const reasoning = makeMessage({
-      id: 2,
-      turn_id: "tn_1",
-      role: "reasoning",
-      started_at: "2026-10-25T14:00:02",
-      ended_at: "2026-10-25T14:00:06",
-      text: "推理内容",
-    });
-    const assistant = makeMessage({
-      id: 3,
-      turn_id: "tn_1",
-      role: "assistant",
-      started_at: "2026-10-25T14:00:07",
-      ended_at: "2026-10-25T14:00:09",
-      text: "结论",
-    });
-    const tool: ToolCall = {
-      turn_id: "tn_1",
-      tool_call_id: "tc_1",
-      session_id: "cs_1",
-      title: "Read x",
-      name: "Read",
-      kind: "execute",
-      action: "read_file",
-      targets: ["/repo/x"],
-      status: "completed",
-      background: false,
-      content: null,
-      locations: null,
-      started_at: "2026-10-25T14:00:10",
-      ended_at: "2026-10-25T14:00:11",
-    };
-    const artifact: Artifact = {
-      turn_id: "tn_1",
-      session_id: "cs_1",
-      name: "plan",
-      job_id: "jb_1",
-      formatted: false,
-      format: null,
-      update_mode: "overwrite",
-      content: "内容",
-      created_at: "2026-10-25T14:00:20",
-    };
-    const transition: TransitionRecord = {
-      id: 1,
-      from_job_id: "jb_1",
-      step_id: "archer",
-      matched: 0,
-      detail: { rules: [{ index: 0, when: "marker", to: "cody" }] },
-      next_step_id: "cody",
-      created_at: "2026-10-25T14:00:31",
-    };
-
-    const entry = makeEntry(turn, {
-      jobs: [job],
-      messages: [user, reasoning, assistant],
-      toolCalls: [tool],
-      artifacts: [artifact],
-      transitions: [transition],
-    });
-    const items = buildItems(entry);
-    expect(items.map((item) => item.kind)).toEqual([
-      "user",
-      "job",
-      "tool",
-      "artifact",
-      "final",
-    ]);
-    const jobItem = items[1];
-    expect(jobItem.kind).toBe("job");
-    if (jobItem.kind === "job") {
-      expect(jobItem.messages.thinking[0]?.text).toBe("推理内容");
-      expect(jobItem.messages.thinking[0]?.durationSec).toBeCloseTo(4);
-      expect(jobItem.messages.assistant.map((m) => m.text)).toEqual(["结论"]);
-      expect(jobItem.verdicts).toEqual([{ matched: 0, rule: { when: "marker", to: "cody" }, nextStepId: "cody" }]);
-    }
-    const finalItem = items[4];
-    expect(finalItem.kind).toBe("final");
+describe("assemble：事件流装配（有序事件实例列表模型）", () => {
+  const tool = (id: string, startedAt: string, subagent: string | null = null, status = "completed"): ToolCall => ({
+    turn_id: "tn_1",
+    tool_call_id: id,
+    session_id: "cs_1",
+    subagent,
+    title: "Read x",
+    name: "Read",
+    kind: "execute",
+    action: "read_file",
+    targets: ["/repo/x"],
+    status,
+    background: false,
+    content: null,
+    locations: null,
+    started_at: startedAt,
+    ended_at: startedAt,
   });
 
-  it("failed turn 产生 TURN FAILED 条目", () => {
-    const turn = makeTurn({ turn_id: "tn_1", status: "failed", error_code: "output_format_error", error_message: "坏了" });
-    const items = buildItems(makeEntry(turn));
-    expect(items[items.length - 1]).toEqual({ kind: "turnError", turn });
-  });
-
-  // Issue #53 回归：同一 step job 内多段 reasoning（provider 逐段独立 message_id
-  // 输出，流式 chunk 与闭合 message 交替到达），每段应各占一条 thinking，
-  // 闭合帧只替换自己 message_id 那条，不把别的分段改写掉。
-  it("多段 reasoning 按 message_id 分条：闭合帧只替换自己的那条（Issue #53）", () => {
+  it("E9 交错形态：thinking → tool_call → thinking → message 逐行平铺，顺序与事件时间一致", () => {
     const turn = makeTurn({ turn_id: "tn_1", status: "running", created_at: "2026-10-25T14:00:00" });
-    const job = makeJob({
-      job_id: "jb_1",
-      turn_id: "tn_1",
-      kind: "step",
-      started_at: "2026-10-25T14:00:01",
-      finished_at: "2026-10-25T14:01:00",
+    const reasoning1 = makeMessage({ id: 1, turn_id: "tn_1", role: "reasoning", text: "第一段思考", started_at: "2026-10-25T14:00:01", ended_at: "2026-10-25T14:00:02" });
+    const reasoning2 = makeMessage({ id: 2, turn_id: "tn_1", role: "reasoning", text: "第二段思考", started_at: "2026-10-25T14:00:05", ended_at: "2026-10-25T14:00:06" });
+    const assistant = makeMessage({ id: 3, turn_id: "tn_1", role: "assistant", text: "结论", started_at: "2026-10-25T14:00:07", ended_at: "2026-10-25T14:00:08" });
+    const entry = makeEntry(turn, {
+      messages: [reasoning1, reasoning2, assistant],
+      toolCalls: [tool("tc_1", "2026-10-25T14:00:03")],
     });
-    let state = applyFrame(emptyTimeline(), { frame: "turn", turn_id: "tn_1", turn });
-    state = applyFrame(state, { frame: "job", turn_id: "tn_1", job });
+    const nodes = assemble(entry);
+    expect(nodes.map((node) => node.type)).toEqual([
+      "thinking",
+      "tool_call",
+      "thinking",
+      "message",
+    ]);
+  });
 
-    const chunkInto = (st: typeof state, messageId: string, text: string, ts: string) =>
-      applyFrame(st, {
+  it("装配确定性：同一输入序列装配结果稳定（排序 = (sortTime, tieBreak, key)）", () => {
+    const turn = makeTurn({ turn_id: "tn_1", status: "completed", created_at: "2026-10-25T14:00:00" });
+    const build = () =>
+      assemble(
+        makeEntry(turn, {
+          messages: [makeMessage({ id: 1, role: "user", origin: "podium", started_at: "2026-10-25T14:00:00" })],
+          toolCalls: [tool("tc_1", "2026-10-25T14:00:01")],
+          jobs: [makeJob({ job_id: "jb_1", turn_id: "tn_1", started_at: "2026-10-25T14:00:00" })],
+        }),
+      ).map((node) => node.type);
+    expect(build()).toEqual(build());
+  });
+
+  it("闭合消息与 live 项对同一（message_id, role, subagent）互斥，不双渲染", () => {
+    const turn = makeTurn({ turn_id: "tn_1", status: "running", created_at: "2026-10-25T14:00:00" });
+    let state = applyFrame(emptyTimeline(), { frame: "turn", turn_id: "tn_1", turn });
+    state = applyFrame(state, {
+      frame: "event",
+      turn_id: "tn_1",
+      event: envelope("message_chunk", { message_id: "m_x", role: "assistant", content: { type: "text", text: "流式中" } }),
+    });
+    const closed = makeMessage({ id: 1, turn_id: "tn_1", message_id: "m_x", role: "assistant", text: "闭合全文" });
+    state = applyFrame(state, { frame: "message", turn_id: "tn_1", message: closed });
+    const nodes = assemble(state.turns.tn_1).filter((node) => node.type === "message" || node.type === "thinking");
+    expect(nodes).toHaveLength(1);
+  });
+
+  it("G2 三元组聚合键：同 messageId 双 role 不串条；不同 subagent 各归各条", () => {
+    const turn = makeTurn({ turn_id: "tn_1", status: "running", created_at: "2026-10-25T14:00:00" });
+    let state = applyFrame(emptyTimeline(), { frame: "turn", turn_id: "tn_1", turn });
+    const chunk = (messageId: string, role: string, subagent: string | null, text: string) =>
+      applyFrame(state, {
         frame: "event",
         turn_id: "tn_1",
-        event: envelope("message_chunk", { message_id: messageId, role: "reasoning", content: { type: "text", text } }, ts),
+        event: { ...envelope("message_chunk", { message_id: messageId, role, content: { type: "text", text } }), subagent },
       });
-
-    // 真实事件顺序：段1 流式 → 段1 闭合 → 段2 流式 → 段2 闭合 → 段3 流式（未闭合）
-    state = chunkInto(state, "m_seg1", "第一段开头", "2026-10-25T14:00:02Z");
-    const closed1 = makeMessage({
-      turn_id: "tn_1",
-      id: 1,
-      message_id: "m_seg1",
-      role: "reasoning",
-      text: "第一段全文",
-      started_at: "2026-10-25T14:00:02",
-      ended_at: "2026-10-25T14:00:10",
-    });
-    state = applyFrame(state, { frame: "message", turn_id: "tn_1", message: closed1 });
-    state = chunkInto(state, "m_seg2", "第二段开头", "2026-10-25T14:00:12Z");
-    const closed2 = makeMessage({
-      turn_id: "tn_1",
-      id: 2,
-      message_id: "m_seg2",
-      role: "reasoning",
-      text: "第二段全文",
-      started_at: "2026-10-25T14:00:12",
-      ended_at: "2026-10-25T14:00:20",
-    });
-    state = applyFrame(state, { frame: "message", turn_id: "tn_1", message: closed2 });
-    state = chunkInto(state, "m_seg3", "第三段流式中", "2026-10-25T14:00:22Z");
-
-    const items = buildItems(state.turns.tn_1);
-    expect(items.some((item) => item.kind === "job")).toBe(true);
-    const jobItem = items.find((item) => item.kind === "job");
-    if (jobItem?.kind !== "job") {
-      throw new Error("missing job item");
+    state = chunk("m_x", "assistant", null, "主代理");
+    state = chunk("m_x", "reasoning", null, "主代理思考");
+    state = chunk("m_x", "assistant", "explorer", "子代理");
+    expect(Object.keys(state.turns.tn_1.live)).toHaveLength(3);
+    // 子代理 live 收进子代理分组
+    const nodes = assemble(state.turns.tn_1);
+    const group = nodes.find((node) => node.type === "subagent_group");
+    if (group?.type !== "subagent_group") {
+      throw new Error("missing subagent group");
     }
-    const thinking = jobItem.messages.thinking;
-    // 三段各占一条，按 started_at 排序，互不覆盖
-    expect(thinking.map((t) => t.messageId)).toEqual(["m_seg1", "m_seg2", "m_seg3"]);
-    expect(thinking.map((t) => t.text)).toEqual(["第一段全文", "第二段全文", "第三段流式中"]);
-    expect(thinking.map((t) => t.live)).toEqual([false, false, true]);
-    // 段2 闭合帧到达时，段1 的内容仍在（不再被回头改写成别的分段）
-    expect(thinking.find((t) => t.messageId === "m_seg1")?.text).toBe("第一段全文");
-    expect(thinking.find((t) => t.messageId === "m_seg2")?.durationSec).toBeCloseTo(8);
+    expect(group.name).toBe("explorer");
+    expect(group.children).toHaveLength(1);
+    expect(group.sortTime).toBe("2026-10-25T14:00:05.000Z"); // 位置 = 首见事件时间
+  });
+
+  it("G1 子代理归属：子代理的 tool_call / 闭合消息收进分组，组内保持时间序（决策 D6）", () => {
+    const turn = makeTurn({ turn_id: "tn_1", status: "completed", created_at: "2026-10-25T14:00:00" });
+    const subReasoning = makeMessage({ id: 1, turn_id: "tn_1", role: "reasoning", subagent: "explorer", text: "子代理思考", started_at: "2026-10-25T14:00:06", ended_at: "2026-10-25T14:00:07" });
+    const subAssistant = makeMessage({ id: 2, turn_id: "tn_1", role: "assistant", subagent: "explorer", text: "子代理结论", started_at: "2026-10-25T14:00:08", ended_at: "2026-10-25T14:00:09" });
+    const entry = makeEntry(turn, {
+      messages: [subReasoning, subAssistant],
+      toolCalls: [tool("tc_1", "2026-10-25T14:00:05", "explorer"), tool("tc_2", "2026-10-25T14:00:10")],
+    });
+    const nodes = assemble(entry);
+    expect(nodes.map((node) => node.type)).toEqual([
+      "subagent_group", // 位置 = 首见事件 14:00:05
+      "tool_call", // tc_2 主 agent
+    ]);
+    const group = nodes[0];
+    if (group.type !== "subagent_group") {
+      throw new Error("missing subagent group");
+    }
+    expect(group.children.map((child) => child.type)).toEqual(["tool_call", "thinking", "message"]);
+  });
+
+  it("E10 编排分段：多 job 轮次按 job_header 切段，分段归属 = 排序后的相邻关系", () => {
+    const turn = makeTurn({ turn_id: "tn_1", status: "completed", created_at: "2026-10-25T14:00:00" });
+    const job1 = makeJob({ job_id: "jb_1", turn_id: "tn_1", step_id: "archer", started_at: "2026-10-25T14:00:01", finished_at: "2026-10-25T14:00:30" });
+    const job2 = makeJob({ job_id: "jb_2", turn_id: "tn_1", step_id: "clara_review", started_at: "2026-10-25T14:00:31", finished_at: "2026-10-25T14:01:00" });
+    const m1 = makeMessage({ id: 1, turn_id: "tn_1", role: "assistant", text: "第一段输出", started_at: "2026-10-25T14:00:10", ended_at: "2026-10-25T14:00:11" });
+    const m2 = makeMessage({ id: 2, turn_id: "tn_1", role: "assistant", text: "第二段输出", started_at: "2026-10-25T14:00:40", ended_at: "2026-10-25T14:00:41" });
+    const segments = assembleSegments(makeEntry(turn, { jobs: [job1, job2], messages: [m1, m2] }));
+    expect(segments).toHaveLength(2); // 两条消息都落在各自 job 头之后：jb1 段 + jb2 段
+    expect(segments[0].header?.job.job_id).toBe("jb_1");
+    expect(segments[0].nodes.map((node) => node.type)).toEqual(["message"]);
+    expect(segments[1].header?.job.job_id).toBe("jb_2");
+    expect(segments[1].nodes.map((node) => node.type)).toEqual(["message"]);
+  });
+
+  it("E11 单 job 形态：直接对话轮次不渲染分段头（决策 D5）", () => {
+    const turn = makeTurn({ turn_id: "tn_1", status: "completed", created_at: "2026-10-25T14:00:00" });
+    const job = makeJob({ job_id: "jb_1", turn_id: "tn_1", started_at: "2026-10-25T14:00:01" });
+    const m1 = makeMessage({ id: 1, turn_id: "tn_1", role: "assistant", text: "输出", started_at: "2026-10-25T14:00:02", ended_at: "2026-10-25T14:00:03" });
+    const segments = assembleSegments(makeEntry(turn, { jobs: [job], messages: [m1] }));
+    expect(segments).toHaveLength(1);
+    expect(segments[0].header).toBeNull();
+    expect(segments[0].nodes.map((node) => node.type)).toEqual(["message"]);
+  });
+
+  it("终态且分段内无条目、无失败信息的分段头不渲染（旧空卡口径）", () => {
+    const turn = makeTurn({ turn_id: "tn_1", status: "completed", created_at: "2026-10-25T14:00:00" });
+    const job1 = makeJob({ job_id: "jb_1", turn_id: "tn_1", started_at: "2026-10-25T14:00:01" });
+    const job2 = makeJob({ job_id: "jb_2", turn_id: "tn_1", step_id: "clara_review", started_at: "2026-10-25T14:00:31", error_message: "坏了" });
+    const m1 = makeMessage({ id: 1, turn_id: "tn_1", role: "assistant", text: "输出", started_at: "2026-10-25T14:00:10", ended_at: "2026-10-25T14:00:11" });
+    const segments = assembleSegments(makeEntry(turn, { jobs: [job1, job2], messages: [m1] }));
+    // job1 段有条目保留；job2 段空但有 error_message，保留（错误附属行）
+    expect(segments.map((segment) => segment.header?.job.job_id ?? null)).toEqual(["jb_1", "jb_2"]);
+  });
+});
+
+describe("humanRequestOutcome：提问记录行结局推导", () => {
+  const record = (requestId: string): HumanRequestRecord => makeRequest({ requestId });
+  const base = (overrides: Partial<Turn> = {}): TurnTimeline =>
+    makeEntry(makeTurn({ turn_id: "tn_1", status: "running", ...overrides }), { humanRequestId: "rq_1" });
+
+  it("WAITING：turn 非终态且该行就是当前挂起的请求", () => {
+    expect(humanRequestOutcome(base(), record("rq_1"))).toBe("waiting");
+  });
+
+  it("非当前挂起请求、turn 未终态 → answered（历史提问回看）", () => {
+    expect(humanRequestOutcome(base(), record("rq_old"))).toBe("answered");
+  });
+
+  it("TERMINATED：turn 终态且 stop_reason = human_request（已拒绝）", () => {
+    const entry = base({ status: "completed", stop_reason: "human_request" });
+    expect(humanRequestOutcome(entry, record("rq_1"))).toBe("terminated");
+  });
+
+  it("CANCELLED：turn 终态且 status = cancelled", () => {
+    const entry = base({ status: "cancelled" });
+    expect(humanRequestOutcome(entry, record("rq_1"))).toBe("cancelled");
+  });
+
+  it("ANSWERED：其余全部情形", () => {
+    const entry = base({ status: "completed", stop_reason: null });
+    expect(humanRequestOutcome(entry, record("rq_1"))).toBe("answered");
+  });
+});
+
+describe("摄取层：human_request 事件登记与 tool_call subagent", () => {
+  it("human_request 事件登记完整记录（同 request_id 幂等）", () => {
+    const turn = makeTurn({ turn_id: "tn_1", status: "running" });
+    let state = applyFrame(emptyTimeline(), { frame: "turn", turn_id: "tn_1", turn });
+    const frame = {
+      frame: "event" as const,
+      turn_id: "tn_1",
+      event: envelope("human_request", { request_id: "rq_1", kind: "question", title: "T", description: "D", options: ["a"] }),
+    };
+    state = applyFrame(state, frame);
+    state = applyFrame(state, frame);
+    expect(state.turns.tn_1.humanRequests).toHaveLength(1);
+    expect(state.turns.tn_1.humanRequests[0]).toMatchObject({ requestId: "rq_1", kind: "question", title: "T" });
+  });
+
+  it("toolCallFromEvent 带信封 subagent（子代理归属，Issue #51 阶段 B 字段）", async () => {
+    const { toolCallFromEvent } = await import("./model");
+    const event = { ...envelope("tool_call", { tool_call_id: "tc_1", name: "Read" }), subagent: "explorer" };
+    expect(toolCallFromEvent(event)?.subagent).toBe("explorer");
+    expect(toolCallFromEvent(envelope("tool_call", { tool_call_id: "tc_2" }))?.subagent).toBeNull();
   });
 });
 
@@ -528,6 +572,7 @@ describe("fileRows：FILES 行", () => {
       turn_id: "tn_1",
       tool_call_id: "tc_w",
       session_id: "cs_1",
+    subagent: null,
       title: "Write",
       name: "Write",
       kind: "edit",
@@ -562,6 +607,7 @@ describe("fileRows：FILES 行", () => {
       turn_id: "tn_1",
       tool_call_id: "tc_w",
       session_id: "cs_1",
+    subagent: null,
       title: "Write",
       name: "Write",
       kind: "edit",
@@ -591,6 +637,7 @@ describe("sessionFileRows：会话级 FILES 汇总（Files 页签定稿口径）
   const editTool = (id: string, targets: string[], text: string, startedAt: string | null): ToolCall => ({
     turn_id: "tn_x",
     tool_call_id: id,
+    subagent: null,
     session_id: "cs_1",
     title: "Edit",
     name: "Edit",
@@ -679,28 +726,41 @@ describe("buildTranscript：Export Transcript", () => {
       prompt_summary: "改存储引擎",
     });
     const user = makeMessage({ id: 1, role: "user", origin: "podium", text: "改一下", started_at: "2026-10-25T14:00:00" });
-    const job = makeJob({ job_id: "jb_1", turn_id: "tn_1", seq: 1, step_id: "archer", duration_ms: 38200 });
+    const job = makeJob({ job_id: "jb_1", turn_id: "tn_1", seq: 1, step_id: "archer", duration_ms: 38200, started_at: "2026-10-25T14:00:00" });
+    const job2 = makeJob({ job_id: "jb_2", turn_id: "tn_1", seq: 2, step_id: "clara_review", duration_ms: 10000, started_at: "2026-10-25T14:00:20" });
     const reasoning = makeMessage({ id: 2, turn_id: "tn_1", role: "reasoning", text: "想一想", started_at: "2026-10-25T14:00:01", ended_at: "2026-10-25T14:00:05" });
     const entry = makeEntry(turn, {
-      jobs: [job],
+      jobs: [job, job2],
       messages: [user, reasoning],
       transitions: [
         { id: 1, from_job_id: "jb_1", step_id: "archer", matched: 0, detail: { rules: [{ index: 0, when: "ok", to: "done" }] }, next_step_id: "done", created_at: "2026-10-25T14:00:40" },
       ],
     });
     let timeline = seedTurn(emptyTimeline(), entry);
-    timeline = setJobs(timeline, "tn_1", [job]);
+    timeline = setJobs(timeline, "tn_1", [job, job2]);
     const md = buildTranscript("会话标题", timeline);
     expect(md).toContain("# 会话标题");
     expect(md).toContain("## TURN #1 · completed · 42.1s");
     expect(md).toContain("> 改存储引擎");
     expect(md).toContain("改一下");
+    // 多 job 轮次：分段头进 markdown（单 job 轮次按 D5 不渲染分段头）
     expect(md).toContain("### job #1 archer (step) — completed · 38.2s");
     expect(md).toContain("**thinking (4.0s)**");
     expect(md).toContain("**VERDICT**: ok ⇒ done");
     expect(md).toContain("**FINAL RESPONSE**");
     expect(md).toContain("交付完成");
     expect(md.endsWith("\n")).toBe(true);
+  });
+
+  it("单 job 轮次（D5）：markdown 无分段头，thinking 直接平铺", () => {
+    const turn = makeTurn({ turn_id: "tn_1", status: "completed", response: "完成" });
+    const job = makeJob({ job_id: "jb_1", turn_id: "tn_1", started_at: "2026-10-25T14:00:00" });
+    const reasoning = makeMessage({ id: 2, turn_id: "tn_1", role: "reasoning", text: "想一想", started_at: "2026-10-25T14:00:01", ended_at: "2026-10-25T14:00:05" });
+    const timeline = seedTurn(emptyTimeline(), makeEntry(turn, { jobs: [job], messages: [reasoning] }));
+    const md = buildTranscript("会话标题", timeline);
+    expect(md).not.toContain("### job");
+    expect(md).toContain("**thinking (4.0s)**");
+    expect(md).toContain("**FINAL RESPONSE**");
   });
 });
 

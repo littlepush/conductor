@@ -1,0 +1,66 @@
+// HumanRequestRow：代理提问记录行（C/Human Request Row 定稿，!145）。
+// 只做呈现、不接收输入（决策 D2：提交应答的唯一入口是 HumanBanner 横幅）。
+// 数据来自 human_request 事件登记的记录，turn 结束后仍可回看。构成：手掌图标
+// + HUMAN REQUEST · 类型标签 + 请求编号 + 结局标记 + 标题 + 描述 + 选项文字
+// （静态展示）。等待中显示警示描边，并附提示文字。
+// 结局三态由前端推导（model.humanRequestOutcome）：等待应答 / 已回答 / 已拒绝
+// / 已取消。
+
+import { memo } from "react";
+
+import type { HumanRequestOutcome } from "./model";
+import styles from "./HumanRequestRow.module.css";
+
+const OUTCOME_LABEL: Record<HumanRequestOutcome, string> = {
+  waiting: "等待应答",
+  answered: "已回答",
+  terminated: "已拒绝",
+  cancelled: "已取消",
+};
+
+interface HumanRequestRowProps {
+  requestId: string;
+  kind: string;
+  title: string;
+  description: string;
+  options: string[];
+  outcome: HumanRequestOutcome;
+}
+
+function HumanRequestRowInner({ requestId, kind, title, description, options, outcome }: HumanRequestRowProps) {
+  const waiting = outcome === "waiting";
+  return (
+    <div className={`${styles.card} ${waiting ? styles.cardWaiting : ""}`} data-outcome={outcome}>
+      <div className={styles.head}>
+        <span className={`${styles.icon} ${outcome === "terminated" ? styles.iconErr : ""}`}>✋</span>
+        <span className={`${styles.label} ${outcomeClass(styles, outcome)}`}>
+          HUMAN REQUEST{kind ? ` · ${kind}` : ""}
+        </span>
+        <span className={styles.spacer} />
+        <span className={styles.requestId}>request_id {requestId}</span>
+        <span className={outcomeClass(styles, outcome)}>● {OUTCOME_LABEL[outcome]}</span>
+      </div>
+      {title && <div className={styles.title}>{title}</div>}
+      {description && <div className={styles.description}>{description}</div>}
+      {options.length > 0 && (
+        <div className={styles.options}>选项 {options.join(" · ")}</div>
+      )}
+      {waiting && <div className={styles.hint}>请在上方横幅中提交应答，此处仅做记录</div>}
+    </div>
+  );
+}
+
+function outcomeClass(styles: Record<string, string>, outcome: HumanRequestOutcome): string {
+  if (outcome === "waiting") {
+    return styles.outcomeWaiting;
+  }
+  if (outcome === "answered") {
+    return styles.outcomeOk;
+  }
+  if (outcome === "terminated") {
+    return styles.outcomeErr;
+  }
+  return styles.outcomeDim;
+}
+
+export const HumanRequestRow = memo(HumanRequestRowInner);

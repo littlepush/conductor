@@ -1,0 +1,57 @@
+/* 子代理分组行（C/Subagent Group Row 定稿）：默认收起；名字 accent 700、
+   概要与计数 dim；组内条目缩进一层。颜色取 tokens.css 变量。 */
+
+.group {
+  margin: 4px 0;
+}
+
+.head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-height: 20px;
+  font-family: var(--font-mono);
+  font-size: 11px;
+  line-height: 16px;
+  cursor: pointer;
+}
+
+.chevron {
+  flex: none;
+  color: var(--text-dim);
+}
+
+.name {
+  flex: none;
+  color: var(--accent);
+  font-weight: 700;
+  letter-spacing: 0.5px;
+}
+
+.summary {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  color: var(--text-secondary);
+}
+
+.spacer {
+  flex: none;
+}
+
+.meta {
+  flex: none;
+  color: var(--text-dim);
+}
+
+.dot {
+  flex: none;
+  color: var(--accent);
+}
+
+.body {
+  /* 组内缩进一层（定稿展开态：行组件与主时间线同款、整体右缩进） */
+  padding-left: 16px;
+}

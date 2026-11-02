@@ -1,0 +1,104 @@
+// JobSectionHeader：job 分段头（C/Job Section Header 定稿，Issue #51 阶段 A）。
+// 时间线改为事件流模型后，job 不再是包着消息的卡片，而是按开始时间插进时间轴
+// 的分段标记：分段头之后、下一个分段头之前的条目就属于这个 job（装配层
+// assembleSegments 的相邻关系切段）。构成：折叠箭头 + JOB 芯片（accent-soft 底
+// accent 字）+ 目标（provider · agent）+ 收起态事件计数 + 状态 + 折叠箭头；
+// 分段头可带一条错误附属行（err 12% 透明度底色），呈现这个 job 的失败信息。
+
+import { memo, useState } from "react";
+
+import { Icon } from "../../../components/icons";
+import type { Job } from "../../../lib/api/types";
+import type { TimelineNode } from "./model";
+import { StatusMark, statusToneClass } from "./rows";
+import { useTimelineStore, timelineNow } from "./store";
+import { useElapsed } from "./useElapsed";
+import styles from "./JobSectionHeader.module.css";
+
+function formatElapsed(ms: number): string {
+  const total = Math.max(0, Math.floor(ms / 1000));
+  const mm = String(Math.floor(total / 60)).padStart(2, "0");
+  const ss = String(total % 60).padStart(2, "0");
+  return `${mm}:${ss}`;
+}
+
+function jobDurationText(job: Job, now: number): string | null {
+  if (job.duration_ms != null) {
+    return `${(job.duration_ms / 1000).toFixed(1)}s`;
+  }
+  if (job.started_at) {
+    const end = job.finished_at ? new Date(job.finished_at).getTime() : now;
+    return formatElapsed(end - new Date(job.started_at).getTime());
+  }
+  return null;
+}
+
+interface JobSectionProps {
+  header: Extract<TimelineNode, { type: "job_header" }>;
+  nodes: TimelineNode[];
+  /** 分段内条目渲染器（Timeline 提供，避免本组件反向依赖全部行组件） */
+  renderNode: (node: TimelineNode) => React.ReactNode;
+}
+
+function JobSectionInner({ header, nodes, renderNode }: JobSectionProps) {
+  const { job, ordinal } = header;
+  const hints = useTimelineStore((s) => s.uiHints);
+  const [openOverride, setOpenOverride] = useState<boolean | null>(null);
+  // fixture 种子可指定默认值；真实态恒为组件缺省（展开）
+  const open = openOverride ?? !hints.collapsedJobs.includes(job.job_id);
+
+  // running / waiting 的耗时会走动：订阅时钟（selector 隔离在分段级）
+  const live = job.status === "running" || job.status === "waiting_human" || job.status === "pending";
+  useElapsed(live);
+  const now = useTimelineStore(timelineNow);
+
+  const durationText = jobDurationText(job, now);
+  const iteration = job.iteration != null && job.iteration > 1 ? ` · i${job.iteration}` : "";
+
+  return (
+    <div className={styles.section} data-job-id={job.job_id}>
+      <div
+        className={styles.head}
+        role="button"
+        tabIndex={-1}
+        onClick={() => setOpenOverride(!open)}
+      >
+        <span className={styles.chevron}>
+          <Icon name={open ? "chevron-down" : "chevron-right"} size={11} />
+        </span>
+        <span className={styles.chip}>
+          JOB #{ordinal} · {job.step_id ?? job.job_id}
+          {iteration}
+        </span>
+        <span className={styles.agent}>
+          {job.provider}
+          {job.agent ? ` · ${job.agent}` : ""}
+        </span>
+        {!open && <span className={styles.count}>· {nodes.length} events</span>}
+        <span className={styles.spacer} />
+        <span className={`${styles.status} ${statusToneClass(job.status)}`}>
+          <StatusMark status={job.status} />
+          {job.status}
+          {durationText && <span>· {durationText}</span>}
+        </span>
+      </div>
+
+      {job.error_message && (
+        <div className={styles.errorRow}>
+          <span className={styles.errorMark}>✗</span>
+          <span className={styles.errorMessage}>
+            {job.error_code ? `error_code: ${job.error_code}` : job.error_message}
+            {job.format_retry_count != null && (
+              <span> · format_retry_count {job.format_retry_count}/2 exhausted</span>
+            )}
+          </span>
+          <span className={styles.errorHint}>prompt history → job.prompt_history_json</span>
+        </div>
+      )}
+
+      {open && <div className={styles.body}>{nodes.map(renderNode)}</div>}
+    </div>
+  );
+}
+
+export const JobSection = memo(JobSectionInner);

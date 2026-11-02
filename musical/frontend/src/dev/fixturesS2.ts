@@ -114,6 +114,7 @@ function makeTool(overrides: Partial<ToolCall>): ToolCall {
     turn_id: TURN_ID,
     tool_call_id: "tc_x",
     session_id: SESSION_ID,
+    subagent: null,
     title: "",
     name: "Read",
     kind: "execute",
@@ -151,6 +152,7 @@ function makeTurnTimeline(overrides: Partial<TurnTimeline> & { turn: Turn }): Tu
     toolCalls: [],
     live: {},
     humanRequestId: null,
+    humanRequests: [],
     artifacts: null,
     transitions: null,
     collapsed: false,
@@ -255,6 +257,17 @@ const S2_TURN = makeTurnTimeline({
     prompt_summary: "补充：数据库选型确定后更新迁移章节",
   }),
   humanRequestId: "rq_7f2",
+  humanRequests: [
+    {
+      requestId: "rq_7f2",
+      kind: "question",
+      title: WAITING_REQUEST.title,
+      description: WAITING_REQUEST.description,
+      options: WAITING_REQUEST.options,
+      ts: "2026-10-25T14:02:31Z",
+      subagent: null,
+    },
+  ],
   jobs: [
     makeJob({ job_id: "jb_archer", step_id: "archer", seq: 1, duration_ms: 38200, started_at: "2026-10-25T14:01:00Z", finished_at: "2026-10-25T14:01:38Z" }),
     makeJob({ job_id: "jb_fmt", step_id: "archer__formatter", kind: "formatter", seq: 2, duration_ms: 3900, started_at: "2026-10-25T14:01:39Z", finished_at: "2026-10-25T14:01:43Z", agent: "archer__formatter" }),
@@ -311,6 +324,7 @@ const S21_TURN = makeTurnTimeline({
     live_1: {
       messageId: "live_1",
       role: "assistant",
+      subagent: null,
       text: "正在分析 Reconciliation 子模块的事务隔离方案，准备引入补偿任务表……",
       startedAt: "2026-10-25T14:02:30Z",
       appliedEventIds: {},

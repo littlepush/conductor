@@ -2,22 +2,23 @@
 
 import { memo } from "react";
 
-import type { FinalResponseItem, TurnFailedItem } from "./model";
+import type { Artifact, Turn } from "../../../lib/api/types";
 import { ArtifactRow } from "./rows";
 import styles from "./TurnEnd.module.css";
 
 interface FinalResponseProps {
-  item: FinalResponseItem;
+  turn: Turn;
+  artifacts: Artifact[];
   /** 文件查看抽屉入口上下文（内嵌产物行 👁 用） */
   viewer: { serverId: string; sessionId: string; workdir: string };
 }
 
-function FinalResponseInner({ item, viewer }: FinalResponseProps) {
+function FinalResponseInner({ turn, artifacts, viewer }: FinalResponseProps) {
   return (
     <div className={`${styles.card} ${styles.cardFinal}`}>
       <div className={styles.label}>FINAL RESPONSE</div>
-      <div className={styles.response}>{item.turn.response}</div>
-      {item.artifacts.map((artifact) => (
+      <div className={styles.response}>{turn.response}</div>
+      {artifacts.map((artifact) => (
         <div key={artifact.name} className={styles.artifact}>
           <ArtifactRow artifact={artifact} viewer={viewer} />
         </div>
@@ -29,11 +30,10 @@ function FinalResponseInner({ item, viewer }: FinalResponseProps) {
 export const FinalResponse = memo(FinalResponseInner);
 
 interface TurnFailedProps {
-  item: TurnFailedItem;
+  turn: Turn;
 }
 
-function TurnFailedInner({ item }: TurnFailedProps) {
-  const { turn } = item;
+function TurnFailedInner({ turn }: TurnFailedProps) {
   return (
     <div className={`${styles.card} ${styles.cardFailed}`}>
       <div className={styles.failedLabel}>TURN FAILED · error_code = {turn.error_code ?? "unknown"}</div>

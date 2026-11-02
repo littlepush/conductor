@@ -125,6 +125,7 @@ const COMPONENTS: Record<string, ComponentSpec> = {
           turn_id: "tn_preview",
           tool_call_id: "tc_1",
           session_id: "cs_preview",
+          subagent: null,
           title: "src/main.py",
           name: "Read",
           kind: "execute",

@@ -18,13 +18,22 @@ import {
   selectInstanceUi,
   useInstanceUiStore,
 } from "../../../stores/instanceUi";
-import { buildItems, foldInfo, type SessionTimeline, type TurnTimeline } from "./model";
+import {
+  assembleSegments,
+  foldInfo,
+  humanRequestOutcome,
+  type SessionTimeline,
+  type TimelineNode,
+  type TurnTimeline,
+} from "./model";
 import { HumanBanner } from "./HumanBanner";
-import { JobCard } from "./JobCard";
+import { HumanRequestRow } from "./HumanRequestRow";
+import { JobSection } from "./JobSectionHeader";
 import { MsgUser } from "./MsgUser";
 import { QueueSection } from "./QueueSection";
-import { ArtifactRow, FormatterRow, ToolCallRow } from "./rows";
-import { useTimelineStore, timelineNow } from "./store";
+import { SubagentGroup } from "./SubagentGroupRow";
+import { ArtifactRow, AssistantProse, FormatterRow, ThinkingBlock, ToolCallRow, VerdictRow } from "./rows";
+import { useTimelineStore } from "./store";
 import { FinalResponse, TurnFailed } from "./TurnEnd";
 import styles from "./Timeline.module.css";
 
@@ -106,7 +115,8 @@ function TurnHeader({
   );
 }
 
-/** 单个 turn 组的平铺条目。 */
+/** 单个 turn 组的事件流条目（事件流模型三层渲染：type 选行组件 → subagent
+    嵌套 → job 分段头分段，见 model.assembleSegments）。 */
 function TurnItems({
   server,
   sessionId,
@@ -116,55 +126,111 @@ function TurnItems({
   sessionId: string;
   entry: TurnTimeline;
 }) {
-  const now = useTimelineStore((s) => timelineNow(s));
   const downloadArtifacts = useTimelineStore((s) => s.uiHints.downloadArtifacts);
-  const items = buildItems(entry);
+  const segments = assembleSegments(entry);
+  const viewer = { serverId: server.id, sessionId, workdir: entry.turn.workdir };
+
+  // spawn_subagent 说明行条件（C/Subagent Group Row 定稿）：该 turn 没有任何
+  // 子代理归属条目时，spawn_subagent 工具行展开区附说明文字
+  const hasSubagent = segments.some((segment) =>
+    segment.nodes.some((node) => node.type === "subagent_group"),
+  );
+
+  const renderNode = (node: TimelineNode): React.ReactNode => {
+    switch (node.type) {
+      case "user_input":
+        return <MsgUser key={node.key} message={node.message} />;
+      case "thinking":
+        return (
+          <ThinkingBlock
+            key={node.key}
+            text={node.text}
+            durationSec={node.durationSec}
+            live={node.live}
+          />
+        );
+      case "message":
+        return <AssistantProse key={node.key} text={node.text} live={node.live} />;
+      case "tool_call": {
+        const note =
+          !hasSubagent && (node.tool.name === "spawn_subagent" || node.tool.action === "spawn_subagent")
+            ? "此提供者不提供子代理内部过程，工具调用按到达顺序平铺"
+            : null;
+        return (
+          <ToolCallRow
+            key={node.key}
+            server={server}
+            sessionId={sessionId}
+            turnId={entry.turn.turn_id}
+            tool={node.tool}
+            workdir={entry.turn.workdir}
+            note={note}
+          />
+        );
+      }
+      case "human_request": {
+        const outcome = humanRequestOutcome(entry, node.request);
+        return (
+          <HumanRequestRow
+            key={node.key}
+            requestId={node.request.requestId}
+            kind={node.request.kind}
+            title={node.request.title}
+            description={node.request.description}
+            options={node.request.options}
+            outcome={outcome}
+          />
+        );
+      }
+      case "formatter":
+        return <FormatterRow key={node.key} job={node.job} ordinal={node.ordinal} />;
+      case "artifact": {
+        const note = typeof node.artifact.format === "string" ? node.artifact.format : null;
+        return (
+          <ArtifactRow
+            key={node.key}
+            artifact={node.artifact}
+            viewer={viewer}
+            note={note}
+            actionIcon={downloadArtifacts.includes(node.artifact.name) ? "download" : "eye"}
+          />
+        );
+      }
+      case "verdict":
+        return <VerdictRow key={node.key} verdict={node.verdict} />;
+      case "subagent_group":
+        return <SubagentGroup key={node.key} node={node} renderNode={renderNode} />;
+      case "job_header":
+        // 分段头由 JobSection 消费，不会走到这里
+        return null;
+    }
+  };
+
   return (
     <>
-      {items.map((item) => {
-        switch (item.kind) {
-          case "user":
-            return <MsgUser key={`u${item.message.id}`} message={item.message} />;
-          case "job":
-            return <JobCard key={`j${item.job.job_id}`} item={item} now={now} />;
-          case "formatter":
-            return <FormatterRow key={`f${item.job.job_id}`} job={item.job} ordinal={item.ordinal} />;
-          case "tool":
-            return (
-              <ToolCallRow
-                key={`t${item.tool.tool_call_id}`}
-                server={server}
-                sessionId={sessionId}
-                turnId={entry.turn.turn_id}
-                tool={item.tool}
-                workdir={entry.turn.workdir}
-              />
-            );
-          case "artifact": {
-            const note =
-              typeof item.artifact.format === "string" ? item.artifact.format : null;
-            return (
-              <ArtifactRow
-                key={`a${item.artifact.name}`}
-                artifact={item.artifact}
-                viewer={{ serverId: server.id, sessionId, workdir: entry.turn.workdir }}
-                note={note}
-                actionIcon={downloadArtifacts.includes(item.artifact.name) ? "download" : "eye"}
-              />
-            );
-          }
-          case "final":
-            return (
-              <FinalResponse
-                key="final"
-                item={item}
-                viewer={{ serverId: server.id, sessionId, workdir: entry.turn.workdir }}
-              />
-            );
-          case "turnError":
-            return <TurnFailed key="failed" item={item} />;
-        }
-      })}
+      {segments.map((segment, index) =>
+        segment.header ? (
+          <JobSection
+            key={segment.header.key}
+            header={segment.header}
+            nodes={segment.nodes}
+            renderNode={renderNode}
+          />
+        ) : (
+          <div key={`plain-${index}`}>{segment.nodes.map(renderNode)}</div>
+        ),
+      )}
+      {entry.turn.status === "completed" && entry.turn.response && (
+        <FinalResponse
+          key="final"
+          turn={entry.turn}
+          artifacts={(entry.artifacts ?? []).filter((artifact) => artifact.formatted)}
+          viewer={viewer}
+        />
+      )}
+      {(entry.turn.status === "failed" || entry.turn.status === "error") && (
+        <TurnFailed key="failed" turn={entry.turn} />
+      )}
     </>
   );
 }
@@ -238,7 +304,7 @@ function TimelineInner({ server, sessionId, timeline, draftKey, visible, onQueue
   const mountedRef = useRef(false);
   const prevTurnCount = useRef(0);
   const lastKey = order[order.length - 1] ?? "";
-  const lastItemCount = timeline.turns[lastKey] ? buildItems(timeline.turns[lastKey]).length : 0;
+  const lastItemCount = timeline.turns[lastKey] ? assembleSegments(timeline.turns[lastKey]).reduce((sum, segment) => sum + segment.nodes.length, 0) : 0;
   useEffect(() => {
     const el = viewportRef.current;
     if (!el) {
