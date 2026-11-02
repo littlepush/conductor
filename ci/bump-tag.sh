@@ -1,18 +1,59 @@
 #!/usr/bin/env bash
-# bump-tag：本地发版工具——推导下一个发布版本号并推送 git tag。
-# 在本地 main 分支运行；tag 一推送，tag 流水线自动开始打包并发布 Release。
+# bump-tag：本地发版工具——推导下一个发布版本号，用 glab 在 GitLab 上创建 tag。
+# 在本地 main 分支运行；tag 创建成功后，GitLab 会自动启动 tag 流水线打包并发布 Release。
+# 本脚本不直接用 git push 推 tag，统一走 glab（本机已配置 glab，
+# GitLab 地址 https://code.impush.cc），这样 tag 的创建与后续流水线查询
+# 都用同一套凭据，也方便直接拿到流水线链接。
 #
 # 用法：
-#   ./ci/bump-tag.sh            # 自动推导下一个版本（规则见下）
-#   ./ci/bump-tag.sh 0.2.0      # 显式指定版本（升 minor / major 时用）
+#   ./ci/bump-tag.sh                 # 自动推导：GitLab 最新 release 的 patch 位加一
+#   ./ci/bump-tag.sh --minor         # 自动推导：最新 release 的 minor 位加一（patch 归零）
+#   ./ci/bump-tag.sh 0.2.0           # 显式指定版本
+#   ./ci/bump-tag.sh --dry-run       # 干跑：只做前置检查和版本推导，不真正创建 tag
+#   ./ci/bump-tag.sh --dry-run 0.2.0
 #
 # 版本推导顺序（从高到低）：
 #   1. 命令行参数有值（可带 v 前缀）就直接使用；
-#   2. 否则查 git tag 历史取最新的 vX.Y.Z，patch 位加一；
-#   3. tag 历史为空（从未发过版）时，读 podium/pyproject.toml 的版本号
+#   2. 否则取 GitLab releases 里最新的版本，按 --major / --minor / --patch
+#      （默认 patch）指定的位加一，更低的位归零；
+#   3. 一个 release 都没有（首次发版）时，读 podium/pyproject.toml 的版本号
 #      直接作为第一个发布版本，不做加一。
 # 任何路径推出目标 tag 后统一守卫：tag 已存在就报错退出。
 set -euo pipefail
+
+# 干跑开关与升级位：--dry-run 只做检查和推导；--major / --minor / --patch
+# 指定从最新 release 起加哪一位（默认 patch）
+DRY_RUN=0
+BUMP_PART="patch"
+POSITIONAL=()
+for arg in "$@"; do
+    case "$arg" in
+        --dry-run) DRY_RUN=1 ;;
+        --major|--minor|--patch) BUMP_PART="${arg#--}" ;;
+        -*) echo "错误：未知参数 ${arg}，支持的参数：--dry-run、--major、--minor、--patch。" >&2; exit 1 ;;
+        *) POSITIONAL+=("$arg") ;;
+    esac
+done
+
+# 确认 glab 可用且已登录，避免检查全过之后才在创建 tag 这一步失败
+if ! command -v glab >/dev/null 2>&1; then
+    echo "错误：找不到 glab 命令，请先安装并登录 glab。" >&2
+    exit 1
+fi
+if ! glab auth status >/dev/null 2>&1; then
+    echo "错误：glab 未登录或凭据无效，请先执行 glab auth login。" >&2
+    exit 1
+fi
+
+# 从 origin 的远端地址解析 GitLab 项目路径（形如 pushlab/conductor），
+# 再转成 API 需要的编码形式（斜杠转 %2F）
+REMOTE_URL=$(git remote get-url origin)
+PROJECT_PATH=$(echo "$REMOTE_URL" | sed -E 's#.*[:/]([^/:]+/[^/]+)(\.git)?$#\1#; s#\.git$##')
+if [ -z "$PROJECT_PATH" ]; then
+    echo "错误：无法从远端地址解析出项目路径：${REMOTE_URL}。" >&2
+    exit 1
+fi
+PROJECT_ID_ENC=$(echo "$PROJECT_PATH" | sed 's#/#%2F#g')
 
 # 前置检查一：必须在 main 分支（发版 tag 只打在 main 上）
 CURRENT_BRANCH=$(git branch --show-current)
@@ -42,33 +83,43 @@ read_podium_version() {
     sed -n 's/^version *= *"\([^"]*\)".*/\1/p' podium/pyproject.toml | head -n 1
 }
 
-# 拉全量 tag 历史，保证推导基于完整历史
+# 拉全量 tag 历史，保证 tag 已存在等守卫基于完整历史
 git fetch --tags --force origin
 
 NEXT_VERSION=""
 
-if [ -n "${1:-}" ]; then
+if [ -n "${POSITIONAL[0]:-}" ]; then
     # 路径一：命令行参数显式指定版本（去掉可选的 v 前缀）
-    NEXT_VERSION="${1#v}"
+    NEXT_VERSION="${POSITIONAL[0]#v}"
+    if ! echo "$NEXT_VERSION" | grep -Eq '^[0-9]+\.[0-9]+\.[0-9]+$'; then
+        echo "错误：版本号格式应为 X.Y.Z（如 0.2.0），收到：${NEXT_VERSION}。" >&2
+        exit 1
+    fi
     echo "使用显式指定的版本：$NEXT_VERSION"
 else
-    # 路径二：tag 历史里取最新的 vX.Y.Z，patch 位加一
-    LATEST_TAG=$(git tag -l 'v*' --sort=-v:refname | head -n 1 || true)
-    if [ -n "$LATEST_TAG" ]; then
-        BASE="${LATEST_TAG#v}"
+    # 路径二：查 GitLab releases 取最新的版本号，按指定升级位加一
+    # （releases 接口默认按发布时间倒序，第一条就是最新）
+    LATEST_RELEASE=$(glab api "projects/$PROJECT_ID_ENC/releases?per_page=1" \
+        | sed -n 's/.*"tag_name" *: *"\([^"]*\)".*/\1/p' | head -n 1)
+    if [ -n "$LATEST_RELEASE" ]; then
+        BASE="${LATEST_RELEASE#v}"
         MAJOR=$(echo "$BASE" | cut -d. -f1)
         MINOR=$(echo "$BASE" | cut -d. -f2)
         PATCH=$(echo "$BASE" | cut -d. -f3)
-        NEXT_VERSION="$MAJOR.$MINOR.$((PATCH + 1))"
-        echo "tag 历史最新版本是 ${LATEST_TAG}，patch 位加一得：${NEXT_VERSION}"
+        case "$BUMP_PART" in
+            major) NEXT_VERSION="$((MAJOR + 1)).0.0" ;;
+            minor) NEXT_VERSION="$MAJOR.$((MINOR + 1)).0" ;;
+            patch) NEXT_VERSION="$MAJOR.$MINOR.$((PATCH + 1))" ;;
+        esac
+        echo "GitLab 最新 release 是 ${LATEST_RELEASE}，${BUMP_PART} 位加一得：${NEXT_VERSION}"
     else
-        # 路径三：没有历史 tag，回退用 podium 的版本号当第一个发布版本，不做加一
+        # 路径三：没有任何 release，回退用 podium 的版本号当第一个发布版本，不做加一
         NEXT_VERSION=$(read_podium_version)
         if [ -z "$NEXT_VERSION" ]; then
-            echo "错误：tag 历史为空，且 podium/pyproject.toml 里读不到版本号。" >&2
+            echo "错误：GitLab 上没有任何 release，且 podium/pyproject.toml 里读不到版本号。" >&2
             exit 1
         fi
-        echo "tag 历史为空，回退使用 podium/pyproject.toml 的版本号：$NEXT_VERSION"
+        echo "GitLab 上没有任何 release，回退使用 podium/pyproject.toml 的版本号：$NEXT_VERSION"
     fi
 fi
 
@@ -84,12 +135,66 @@ if git ls-remote --tags origin "refs/tags/$TAG" | grep -q "$TAG"; then
     exit 1
 fi
 
-# 打 annotated tag 并用当前用户自己的 git 凭据推送
-git tag -a "$TAG" -m "release $NEXT_VERSION"
+# 干跑模式：打印将要执行的创建动作与打 tag 的目标提交，到此结束
+if [ "$DRY_RUN" = "1" ]; then
+    echo "（干跑）前置检查全部通过，目标版本：$TAG，将基于 main 当前提交 ${LOCAL_HEAD:0:12} 创建。"
+    echo "（干跑）实际执行时将通过 glab 调用：POST /projects/:id/repository/tags（tag_name=$TAG, ref=$LOCAL_HEAD）"
+    exit 0
+fi
 
-if git push origin "$TAG"; then
-    echo "已推送 tag ${TAG}，tag 流水线将自动开始打包与发布。"
+# 用 glab 在 GitLab 上创建 tag：挂在本地 main 当前提交上，保证 tag 内容
+# 与刚检查过的本地代码完全一致
+echo "正在通过 glab 创建 tag ${TAG}（指向 ${LOCAL_HEAD:0:12}）..."
+CREATE_RESPONSE=$(glab api \
+    --method POST \
+    -f "tag_name=$TAG" \
+    -f "ref=$LOCAL_HEAD" \
+    -f "message=release $NEXT_VERSION" \
+    "projects/$PROJECT_ID_ENC/repository/tags")
+
+# 解析返回里的 commit id，确认 tag 确实打在了目标提交上
+CREATED_COMMIT=$(echo "$CREATE_RESPONSE" | sed -n 's/.*"commit"[^{]*{.*"id" *: *"\([0-9a-f]\{40\}\)".*/\1/p')
+if [ -n "$CREATED_COMMIT" ] && [ "$CREATED_COMMIT" != "$LOCAL_HEAD" ]; then
+    echo "错误：tag ${TAG} 创建在了 ${CREATED_COMMIT:0:12}，与预期的 ${LOCAL_HEAD:0:12} 不一致，请人工检查。" >&2
+    exit 1
+fi
+echo "tag ${TAG} 创建成功。"
+
+# 轮询等待 GitLab 为这个 tag 启动流水线，最多等 2 分钟
+echo "等待 tag 流水线启动..."
+PIPELINE_JSON=""
+for _ in $(seq 1 24); do
+    PIPELINE_JSON=$(glab api "projects/$PROJECT_ID_ENC/pipelines?ref=$TAG" || true)
+    if [ -n "$PIPELINE_JSON" ] && [ "$PIPELINE_JSON" != "[]" ]; then
+        break
+    fi
+    sleep 5
+done
+
+if [ -z "$PIPELINE_JSON" ] || [ "$PIPELINE_JSON" = "[]" ]; then
+    echo "警告：2 分钟内没有等到 tag 流水线，请去 GitLab 的 tags 页面确认。"
+    exit 0
+fi
+
+PIPELINE_ID=$(echo "$PIPELINE_JSON" | sed -n 's/.*"id" *: *\([0-9]*\).*/\1/p' | head -n 1)
+PIPELINE_URL=$(echo "$PIPELINE_JSON" | sed -n 's/.*"web_url" *: *"\([^"]*\)".*/\1/p' | head -n 1)
+echo "tag 流水线已启动：$PIPELINE_URL"
+
+# 持续打印流水线状态，直到结束（最多盯 30 分钟）
+STATUS=""
+for _ in $(seq 1 120); do
+    STATUS=$(glab api "projects/$PROJECT_ID_ENC/pipelines/$PIPELINE_ID" \
+        | sed -n 's/.*"status" *: *"\([a-z_]*\)".*/\1/p' | head -n 1)
+    echo "流水线状态：${STATUS:-未知}"
+    case "$STATUS" in
+        success|failed|canceled|skipped) break ;;
+    esac
+    sleep 15
+done
+
+if [ "$STATUS" = "success" ]; then
+    echo "tag ${TAG} 流水线全部通过，Release 已发布。"
 else
-    echo "错误：tag 推送失败，请检查本地 git 凭据。" >&2
+    echo "tag ${TAG} 流水线未成功（状态：${STATUS:-未知}），请打开链接查看失败原因：$PIPELINE_URL" >&2
     exit 1
 fi

@@ -128,9 +128,11 @@ uv run pyinstaller podium.spec
   流水线做，main 分支不创建流水线（代码经 MR 检查通过后才合入）；
   所有流水线里的 job 全部自动执行，没有需要人工点击的节点；
 - **发版入口**：在本地 main 分支运行 `./ci/bump-tag.sh`（可带版本号参数，如
-  `./ci/bump-tag.sh 0.2.0`），它按 VERSION.md 的推导顺序算出下一个版本并推送 tag；
-  tag 流水线自动打包 mac（DMG）与 linux（tar.gz）两平台安装包，随后自动创建
-  GitLab Release 并把安装包挂为附件；
+  `./ci/bump-tag.sh 0.2.0`；自动推导时可用 `--major` / `--minor` / `--patch`
+  （默认 patch）指定升哪一位；加 `--dry-run` 只做检查与推导、不真正建 tag），
+  它按 VERSION.md 的推导顺序算出下一个版本，用 glab 在 GitLab 上创建 tag，
+  然后持续打印 tag 流水线的链接与状态；tag 流水线自动打包 mac（DMG）与
+  linux（tar.gz）两平台安装包，随后自动创建 GitLab Release 并把安装包挂为附件；
 - **构建镜像重建**：`ci/Dockerfile.linux-builder` 或依赖、工具变更合入 main 后，
   用触发令牌命令重建一次 `registry.impush.cc/pushlab/conductor/builder:1`（构建
   复用 registry 上的旧镜像做缓存，内容不变时秒级完成），细节见该文件头注释；
