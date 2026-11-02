@@ -35,11 +35,41 @@ PODIUM_V=$(read_version podium/pyproject.toml)
 BATON_V=$(read_version baton/pyproject.toml)
 MUSICAL_V=$(read_version musical/pyproject.toml)
 
+# 上传并解析响应。runner 的 curl 版本较老（< 7.76）不支持 --fail-with-body，
+# 这里统一用「响应体加 HTTP 状态码」的方式拿结果：请求失败时既能输出 GitLab
+# 的错误信息，又能以非 0 退出。
+api_post() {
+    # 用法：api_post <接口路径> <curl 参数...>；输出「响应体 + 状态码」两段
+    curl -sS -w '\n%{http_code}' -H "$AUTH_HEADER" "$@"
+}
+
+api_post_check() {
+    # 用法：api_post_check <成功状态码> <可跳过的状态码（用 - 表示没有）> <错误说明>
+    #       <api_post 的全部参数...>
+    # 命中可跳过状态码时输出空行，由调用方决定跳过逻辑（比如 Release 已存在）
+    local ok_code="$1" skip_code="$2" what="$3"
+    shift 3
+    local resp code body
+    resp=$(api_post "$@")
+    code=$(echo "$resp" | tail -n 1)
+    body=$(echo "$resp" | sed '$d')
+    if [ "$code" = "$skip_code" ]; then
+        echo ""
+        return 0
+    fi
+    if [ "$code" != "$ok_code" ]; then
+        echo "错误：${what}失败（HTTP ${code}）：" >&2
+        echo "$body" >&2
+        exit 1
+    fi
+    echo "$body"
+}
+
 # ---- 第一步：上传安装包到项目 uploads（永久保存，不随 artifacts 过期） ----
 upload_asset() {
     local file="$1"
     local rel_path
-    rel_path=$(curl -sS --fail-with-body -H "$AUTH_HEADER" \
+    rel_path=$(api_post_check 201 - "上传 $file" \
         -F "file=@${file}" \
         "$API/projects/${CI_PROJECT_ID}/uploads" | sed -n 's/.*"path":"\([^"]*\)".*/\1/p')
     if [ -z "$rel_path" ]; then
@@ -74,21 +104,16 @@ EOF
 )
 
 echo "== 创建 Release $TAG =="
-CREATE_BODY=$(curl -sS -w '\n%{http_code}' -H "$AUTH_HEADER" \
+CREATE_RESP=$(api_post_check 201 409 "创建 Release" \
     -X POST "$API/projects/${CI_PROJECT_ID}/releases" \
     --data-urlencode "tag_name=${TAG}" \
     --data-urlencode "name=${TAG}" \
     --data-urlencode "description=${DESCRIPTION}")
-CREATE_CODE=$(echo "$CREATE_BODY" | tail -n 1)
-CREATE_RESP=$(echo "$CREATE_BODY" | head -n -1)
-if [ "$CREATE_CODE" = "201" ]; then
-    echo "Release $TAG 创建成功。"
-elif [ "$CREATE_CODE" = "409" ] || echo "$CREATE_RESP" | grep -q 'already exists'; then
+# 409 表示 Release 已存在，跳过创建，保证脚本可幂等重跑
+if [ -z "$CREATE_RESP" ]; then
     echo "Release $TAG 已存在，跳过创建。"
 else
-    echo "错误：创建 Release 失败（HTTP ${CREATE_CODE}）：" >&2
-    echo "$CREATE_RESP" >&2
-    exit 1
+    echo "Release $TAG 创建成功。"
 fi
 
 # ---- 第三步：把安装包挂为 Release assets links（已存在同地址的 link 就跳过） ----
@@ -103,7 +128,7 @@ add_link() {
     if link_exists "$url"; then
         echo "link 已存在，跳过：$name"
     else
-        curl -sS --fail-with-body -H "$AUTH_HEADER" \
+        api_post_check 201 - "挂载 link ${name}" \
             -X POST "$API/projects/${CI_PROJECT_ID}/releases/${TAG}/assets/links" \
             --data-urlencode "name=${name}" \
             --data-urlencode "url=${url}" >/dev/null
