@@ -213,6 +213,36 @@ async def test_zcode_question_answer_is_translated_to_accept(tmp_path: Path) -> 
 
 
 @pytest.mark.asyncio
+async def test_zcode_repeated_question_reports_once(tmp_path: Path) -> None:
+    """zcode 同题重试只报一次：tool_call_id 恒为 null，去重走文本键（Issue #51）。
+
+    zcode 被拒后退回老路用新的 requestId / toolCallId 再问同一个问题——文本键
+    (session_id, kind, title, description) 相同，复用上次的决定，不再问用户。
+    """
+    capture = tmp_path / "capture.jsonl"
+    scenario = _scenario_copy("zcode_repeat_question.jsonl", capture)
+    provider = _zcode_provider(scenario)
+    await provider.start()
+    session = await provider.open_session(str(tmp_path), Binding(None))
+    turn = TurnContext(session_id="cs_1", provider="zcode")
+    events = await _run_with_decision(session, turn, ("terminate", "", ""))
+    await session.close()
+
+    # 同一问题只上报了一条；agent 两次请求都收到了 -32001 专用错误码
+    requests = [event for event in events if event.event == EVENT_HUMAN_REQUEST]
+    assert len(requests) == 1
+    assert requests[0].data["tool_call_id"] is None
+    assert requests[0].subagent is None
+    records = _read_capture(capture)
+    assert len(records) == 2
+    for record in records:
+        response = record["response"]
+        assert response is not None
+        assert response["error"]["code"] == ERR_HUMAN_REQUEST_TERMINATED
+    assert events[-1].event == EVENT_TURN_FINISHED
+
+
+@pytest.mark.asyncio
 async def test_zcode_permission_answer_returns_option_response(tmp_path: Path) -> None:
     """zcode 授权类：决定是回答时，baton 回选中选项自带的 response 对象。"""
     capture = tmp_path / "capture.jsonl"
@@ -845,10 +875,12 @@ async def test_repeated_request_with_changed_options_replies_terminated(
 
 
 @pytest.mark.asyncio
-async def test_request_without_tool_call_id_is_not_deduplicated(tmp_path: Path) -> None:
-    """请求没有底层标识：不参与去重，两条都照常上报。
+async def test_repeated_request_without_tool_call_id_dedups_by_text(tmp_path: Path) -> None:
+    """没有底层标识的同一问题重复上报：按文本键去重，只报一次。
 
-    zcode 没有这个概念（tool_call_id 取 null），照旧每次都上报。
+    zcode 的 tool_call_id 恒为 null，标识键永远不命中——被拒后退回老路重试时
+    同一问题会被再问一次（Issue #51）。改为文本键 (session_id, kind, title,
+    description)：问题相同就认成同一个问题，复用上次的决定。
     """
     capture = tmp_path / "capture.jsonl"
     scenario = _scenario_copy("acp_repeat_without_tool_call_id.jsonl", capture)
@@ -859,11 +891,114 @@ async def test_request_without_tool_call_id_is_not_deduplicated(tmp_path: Path) 
     events = await _run_with_decision(session, turn, ("answer", "继续", ""))
     await session.close()
 
+    # 同一问题只上报了一条人工请求；agent 那边两次请求都收到了应答
+    requests = [event for event in events if event.event == EVENT_HUMAN_REQUEST]
+    assert len(requests) == 1
+    assert requests[0].data["tool_call_id"] is None
+    assert requests[0].subagent is None
+    records = _read_capture(capture)
+    assert len(records) == 2
+    for record in records:
+        response = record["response"]
+        assert response is not None
+        assert response["result"] == {"outcome": {"outcome": "selected", "optionId": "q0_opt_0"}}
+    assert events[-1].event == EVENT_TURN_FINISHED
+
+
+@pytest.mark.asyncio
+async def test_different_question_without_tool_call_id_is_not_deduplicated(
+    tmp_path: Path,
+) -> None:
+    """文本键不同的问题不去重：两条都照常上报，各问各的。
+
+    文本键含 kind / title / description——问题不同就不算同一个问题。
+    """
+    capture = tmp_path / "capture.jsonl"
+    scenario = _scenario_copy("acp_repeat_without_tool_call_id.jsonl", capture)
+    # 把第二条请求换成不同的问题文本
+    lines = scenario.read_text(encoding="utf-8").splitlines()
+    ops = [json.loads(line) for line in lines]
+    requests = [op for op in ops if op.get("op") == "server_request"]
+    requests[1]["params"]["toolCall"]["content"] = [
+        {"type": "content", "content": {"type": "text", "text": "换个问题：要停吗？"}}
+    ]
+    scenario.write_text(
+        "\n".join(json.dumps(op, ensure_ascii=False) for op in ops) + "\n",
+        encoding="utf-8",
+    )
+    provider = _acp_provider(scenario)
+    await provider.start()
+    session = await provider.open_session(str(tmp_path), Binding(None))
+    turn = TurnContext(session_id="cs_1", provider="fake")
+
+    # 两个不同的问题分别回答
+    events: list[Any] = []
+    answers = iter([("answer", "继续", ""), ("answer", "不停", "")])
+
+    async def answer_each(event: Any) -> None:
+        if event.event == EVENT_HUMAN_REQUEST:
+            action, choice, text = next(answers)
+            assert session.resolve_human_request(event.data["request_id"], action, choice, text)
+
+    async for event in session.prompt(turn, PROMPT):
+        events.append(event)
+        await answer_each(event)
+    await session.close()
+
     requests = [event for event in events if event.event == EVENT_HUMAN_REQUEST]
     assert len(requests) == 2
-    assert requests[0].data["tool_call_id"] is None
-    assert requests[1].data["tool_call_id"] is None
     assert len(_read_capture(capture)) == 2
+
+
+@pytest.mark.asyncio
+async def test_acp_question_subagent_is_passed_to_event_envelope(tmp_path: Path) -> None:
+    """子代理的人工请求：请求载荷 _meta 里的子代理信号透传进事件 envelope。
+
+    opencode 实测：子代理的 elicitation/create 带
+    _meta.opencode/child-session——补丁翻译后 human_request 事件的
+    envelope.subagent = title（Issue #51 的子代理归属）。
+    """
+    capture = tmp_path / "capture.jsonl"
+    scenario = _scenario_copy("acp_question_subagent.jsonl", capture)
+    provider = _acp_provider(scenario)
+    await provider.start()
+    session = await provider.open_session(str(tmp_path), Binding(None))
+    turn = TurnContext(session_id="cs_1", provider="fake")
+    events = await _run_with_decision(session, turn, ("answer", "继续", ""))
+    await session.close()
+
+    requests = [event for event in events if event.event == EVENT_HUMAN_REQUEST]
+    assert len(requests) == 1
+    # 子代理归属在 envelope 上，不在 data 里（与其他事件的口径一致）
+    assert requests[0].subagent == "explore"
+    assert events[-1].event == EVENT_TURN_FINISHED
+
+
+@pytest.mark.asyncio
+async def test_acp_question_without_subagent_signal_keeps_null(tmp_path: Path) -> None:
+    """请求载荷没有子代理信号：envelope.subagent 如实为 None，不做假归属。"""
+    capture = tmp_path / "capture.jsonl"
+    scenario = _scenario_copy("acp_question_subagent.jsonl", capture)
+    # 去掉 _meta：同样的 opencode 补丁，翻译不出归属
+    lines = scenario.read_text(encoding="utf-8").splitlines()
+    ops = [json.loads(line) for line in lines]
+    for op in ops:
+        if op.get("op") == "server_request":
+            op["params"].pop("_meta", None)
+    scenario.write_text(
+        "\n".join(json.dumps(op, ensure_ascii=False) for op in ops) + "\n",
+        encoding="utf-8",
+    )
+    provider = _acp_provider(scenario)
+    await provider.start()
+    session = await provider.open_session(str(tmp_path), Binding(None))
+    turn = TurnContext(session_id="cs_1", provider="fake")
+    events = await _run_with_decision(session, turn, ("answer", "继续", ""))
+    await session.close()
+
+    requests = [event for event in events if event.event == EVENT_HUMAN_REQUEST]
+    assert len(requests) == 1
+    assert requests[0].subagent is None
 
 
 # ---- 全链路（mock server 驱动）----

@@ -93,7 +93,9 @@ class HumanRequest:
     provider 原始选项条目——回选时要用它（如 ACP 的 optionId、zcode 的 response）。
     form 只在表单形态的请求（ACP elicitation/create）里有值，其余为 None。
     tool_call_id 是 provider 的底层请求标识（ACP 的 toolCallId）；zcode 没有
-    这个概念，取 None——按「(session_id, tool_call_id)」去重时也不参与。
+    这个概念，取 None——去重时改走文本键（§7.1.6 的替代键）。subagent 是
+    子代理归属（envelope 的 subagent 字段，决策 17）：只有能从请求载荷里
+    翻译出该信号的通道才有值（opencode 实测可用），取不到如实为 None。
     """
 
     request_id: str
@@ -104,6 +106,7 @@ class HumanRequest:
     raw_options: tuple[dict, ...] = ()
     form: FormFields | None = None
     tool_call_id: str | None = None
+    subagent: str | None = None
 
     def to_payload(self) -> dict:
         """human_request 事件的 data（协议文档 §4.2 的载荷形态）。"""
@@ -489,9 +492,11 @@ class HumanRequestGate:
     waiting 为 False 时表示「没有 server 可询问」（probe 调试模式）：
     请求照样上报，但不挂起等待，直接以终止语义应答。
 
-    同一底层请求被重复上报时的处理（协议文档 §7.1 的去重规则）：键 =
-    (session_id, tool_call_id)，键相同且已有终局决定时不再上报、不再问用户，
-    直接复用那个决定。记忆随进程存活（baton 每 turn 一个进程），不写入磁盘。
+    同一底层请求被重复上报时的处理（协议文档 §7.1.6 的去重规则）：带
+    tool_call_id 的请求键 = (session_id, tool_call_id)；没有 tool_call_id 的
+    请求（zcode）改走文本键 = (session_id, kind, title, description)——键相同
+    且已有终局决定时不再上报、不再问用户，直接复用那个决定。记忆随进程存活
+    （baton 每 turn 一个进程），不写入磁盘。
     """
 
     def __init__(self, *, waiting: bool = True) -> None:
@@ -502,8 +507,8 @@ class HumanRequestGate:
         # 本轮的 session id（去重的键要用它）：baton 每 turn 一个进程，
         # 同一进程内固定，prompt 开始时绑定一次。
         self._session_id = ""
-        # 已有终局决定的键 → 决定
-        self._decided: dict[tuple[str, str], HumanRequestDecision] = {}
+        # 已有终局决定的键 → 决定（键见 _dedup_key）
+        self._decided: dict[tuple[str, ...], HumanRequestDecision] = {}
 
     @property
     def waiting(self) -> bool:
@@ -511,7 +516,7 @@ class HumanRequestGate:
         return self._waiting
 
     def bind_session(self, session_id: str) -> None:
-        """绑定本轮的 session id（去重的键 = (session_id, tool_call_id)）。"""
+        """绑定本轮的 session id（去重键里都有它，见 _dedup_key）。"""
         self._session_id = session_id
 
     def next_request_id(self) -> str:
@@ -542,14 +547,24 @@ class HumanRequestGate:
         """请求已结束：从登记表里去掉。"""
         self._pending.pop(request_id, None)
 
-    def reuse_decision(self, request: HumanRequest) -> HumanRequestDecision | None:
-        """同一底层请求已有终局决定时，返回那个决定（没有则 None）。
+    def _dedup_key(self, request: HumanRequest) -> tuple[str, ...]:
+        """去重键（协议文档 §7.1.6）：带 tool_call_id 走标识键，否则走文本键。
 
-        没有 tool_call_id 的请求（zcode）不参与去重，一律返回 None。
+        - 标识键 ("tool", session_id, tool_call_id)：ACP 类请求，底层请求
+          标识是权威依据；
+        - 文本键 ("text", session_id, kind, title, description)：没有
+          tool_call_id 的请求（zcode）——zcode 的 tool_call_id 恒为 null，
+          标识键永远不命中，被拒后退回老路重试时同一问题会被再问一次；
+          问题文本相同就认成同一个问题。
         """
-        if not request.tool_call_id:
-            return None
-        return self._decided.get((self._session_id, request.tool_call_id))
+        if request.tool_call_id:
+            return ("tool", self._session_id, request.tool_call_id)
+        return ("text", self._session_id, request.kind, request.title, request.description)
+
+    def reuse_decision(self, request: HumanRequest) -> HumanRequestDecision | None:
+        """同一底层请求已有终局决定时，返回那个决定（没有则 None）。"""
+        key = self._dedup_key(request)
+        return self._decided.get(key)
 
     def remember_terminate(self, request: HumanRequest) -> None:
         """记下「以终止语义应答」这个终局决定（没有 server 可询问时用）。
@@ -587,9 +602,7 @@ class HumanRequestGate:
 
     def _remember(self, request: HumanRequest, decision: HumanRequestDecision) -> None:
         """记下这个键的终局决定，供同一底层请求的重复请求复用。"""
-        if not request.tool_call_id:
-            return
-        self._decided[(self._session_id, request.tool_call_id)] = decision
+        self._decided[self._dedup_key(request)] = decision
 
     def release_all(self) -> None:
         """释放全部挂起中的请求（agent 自行收尾或连接断开时调用）。

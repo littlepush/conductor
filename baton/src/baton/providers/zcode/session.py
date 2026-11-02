@@ -821,7 +821,10 @@ class ZcodeSession:
     # ---- 内部 ----
 
     def _human_request_event(self, request: HumanRequest, turn: TurnContext) -> BatonEvent:
-        """人工请求事件（协议文档 §4.2 的载荷形态）。"""
+        """人工请求事件（协议文档 §4.2 的载荷形态）。
+
+        zcode 的请求载荷没有子代理信号：subagent 如实保持 None，不做假归属。
+        """
         return make_event(
             EVENT_HUMAN_REQUEST,
             request.to_payload(),
@@ -829,6 +832,7 @@ class ZcodeSession:
             provider=self._entry.name,
             baton_instance=self._baton_instance,
             agent_session_id=self.agent_session_id,
+            subagent=request.subagent,
         )
 
     def _error_event(

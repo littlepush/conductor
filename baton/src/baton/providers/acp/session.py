@@ -270,13 +270,32 @@ class AcpSession:
         """
         if method == ACP_ELICITATION_CREATE:
             request = normalize_acp_elicitation(params, self._human_gate.next_request_id())
-            return await self._await_human_decision(request, translate_acp_elicitation_answer)
+            return await self._await_human_decision(
+                replace(request, subagent=self._request_subagent(params)),
+                translate_acp_elicitation_answer,
+            )
         if method != ACP_REQUEST_PERMISSION:
             raise LookupError(f"baton 不支持 {method}")
         if is_opencode_question_permission(params):
             return acp_allow_once_outcome(params)
         request = normalize_acp_request(params, self._human_gate.next_request_id())
-        return await self._await_human_decision(request, translate_acp_answer)
+        return await self._await_human_decision(
+            replace(request, subagent=self._request_subagent(params)),
+            translate_acp_answer,
+        )
+
+    def _request_subagent(self, params: dict) -> str | None:
+        """人工请求的子代理归属：请求载荷 _meta 里的私有信号经补丁翻译。
+
+        能拿到信号才有值（opencode 实测：子代理的请求带
+        _meta.opencode/child-session）；取不到如实为 None，不做假归属。
+        """
+        if self._patch is None:
+            return None
+        meta = params.get("_meta")
+        if not isinstance(meta, dict):
+            return None
+        return self._patch.interpret_meta(meta)
 
     def resolve_human_request(
         self,
@@ -303,8 +322,8 @@ class AcpSession:
         - 没有 server 可询问（probe 模式）或本轮已结束：不挂起，直接以终止
           语义应答——agent 不悬挂。
 
-        同一个底层请求（session + toolCallId）重复上报时：不再上报、不再问
-        用户，直接复用上一次的决定（协议文档 §7.1 的去重规则）。
+        同一个底层请求重复上报时（协议文档 §7.1.6 的去重规则：标识键或文本
+        键命中）：不再上报、不再问用户，直接复用上一次的决定。
         """
         decided = self._human_gate.reuse_decision(request)
         if decided is not None:
@@ -731,7 +750,11 @@ class AcpSession:
     # ---- 内部 ----
 
     def _human_request_event(self, request: HumanRequest, turn: TurnContext) -> BatonEvent:
-        """人工请求事件（协议文档 §4.2 的载荷形态）。"""
+        """人工请求事件（协议文档 §4.2 的载荷形态）。
+
+        子代理归属走 envelope 的 subagent 字段（决策 17）：请求自身带信号时
+        透传，取不到如实为 None。
+        """
         return make_event(
             EVENT_HUMAN_REQUEST,
             request.to_payload(),
@@ -739,6 +762,7 @@ class AcpSession:
             provider=self._entry.name,
             baton_instance=self._baton_instance,
             agent_session_id=self.agent_session_id,
+            subagent=request.subagent,
         )
 
     def _normalize(

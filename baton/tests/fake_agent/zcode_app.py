@@ -54,7 +54,7 @@ class FakeZcodeApp:
         cancel_op = next((o for o in ops if o.get("op") == "wait_cancel"), None)
         self._wait_cancel = cancel_op is not None
         self._cancel_events = (cancel_op or {}).get("events") or []
-        self._server_request = next((o for o in ops if o.get("op") == "server_request"), None)
+        self._server_requests = [o for o in ops if o.get("op") == "server_request"]
         self._raw_lines = [o.get("line", "") for o in ops if o.get("op") == "raw"]
         self._crash = any(o.get("op") == "crash" for o in ops)
 
@@ -144,8 +144,9 @@ class FakeZcodeApp:
             # 接受确认先于事件流（对齐真实时序）；随后在主线程推送脚本事件
             self._record(f"send:{params.get('content')}")
             self._respond(request_id, {"accepted": True})
-            if self._server_request is not None:
-                self._issue_server_request(self._server_request)
+            # 反向请求按脚本顺序逐条发起（多条时可演练重试 / 回退路径）
+            for server_request_op in self._server_requests:
+                self._issue_server_request(server_request_op)
             for line in self._raw_lines:
                 sys.stdout.write(str(line) + "\n")
                 sys.stdout.flush()

@@ -1,0 +1,3 @@
+{"op":"caps","resume":true,"loadSession":true,"agent_name":"opencode"}
+{"op":"server_request","method":"elicitation/create","timeout":30,"params":{"sessionId":"session_sub_1","message":"要继续吗？","requestedSchema":{"type":"object","properties":{"q0":{"type":"string","title":"要继续吗？","description":"继续还是停止","oneOf":[{"const":"继续","title":"继续"},{"const":"停止","title":"停止"}]}},"required":["q0"]},"_meta":{"opencode/child-session":{"id":"ses_child_1","parentID":"ses_main","depth":1,"title":"explore"}}}}
+{"op":"stop","stopReason":"end_turn"}
