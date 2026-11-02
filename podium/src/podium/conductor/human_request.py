@@ -23,6 +23,11 @@ ON_HUMAN_REQUEST_TERMINATE = "terminate"
 ON_HUMAN_REQUEST_PAUSE = "pause"
 # Default: terminate — the question is delivered directly as the reply without waiting for an answer
 DEFAULT_ON_HUMAN_REQUEST = ON_HUMAN_REQUEST_TERMINATE
+# A no-template turn (a simple direct conversation) always handles a human request as pause:
+# the agent stays alive waiting for the human answer (the existing pause path covers restart /
+# cancel / the count cap). A step inside a template that does not declare on_human_request
+# still falls back to terminate (DEFAULT_ON_HUMAN_REQUEST), the two defaults are different.
+SIMPLE_TURN_ON_HUMAN_REQUEST = ON_HUMAN_REQUEST_PAUSE
 # The two supported values (the static validation admits against this set)
 SUPPORTED_ON_HUMAN_REQUEST_MODES = (ON_HUMAN_REQUEST_TERMINATE, ON_HUMAN_REQUEST_PAUSE)
 

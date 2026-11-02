@@ -209,6 +209,7 @@ def test_tool_call_row_from_event():
     row = tool_call_row_from_event(
         turn_id="tn_1",
         session_id="cs_1",
+        subagent="explore",
         data={
             "tool_call_id": "t1",
             "title": "读取 README",
@@ -226,12 +227,15 @@ def test_tool_call_row_from_event():
     )
     assert row is not None
     assert row["tool_call_id"] == "t1"
+    assert row["subagent"] == "explore"
     assert row["action"] == "read_file"
     assert row["terminal"] is True
     assert row["raw"] == {"rawInput": {"file_path": "/x/README.md"}, "rawOutput": None}
     # Missing id -> None (dropped)
     assert (
-        tool_call_row_from_event(turn_id="tn_1", session_id="cs_1", data={"title": "x"}, ts=ts(1))
+        tool_call_row_from_event(
+            turn_id="tn_1", session_id="cs_1", subagent=None, data={"title": "x"}, ts=ts(1)
+        )
         is None
     )
 

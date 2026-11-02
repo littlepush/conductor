@@ -18,7 +18,7 @@ from pathlib import Path
 import aiosqlite
 import pytest
 
-from podium.db import _SCHEMA_SQL, Database, read_schema_version
+from podium.db import _SCHEMA_SQL, SCHEMA_VERSION, Database, read_schema_version
 
 # v1 DDL (identical to the finalized schema v1; used to build a v1 database first)
 _V1_SCHEMA = """
@@ -364,7 +364,7 @@ async def test_v5_migration_adds_job_activations(tmp_path: Path) -> None:
     await db.connect()
     await db.init_schema()
     conn = db.connection
-    assert await read_schema_version(path) == 7
+    assert await read_schema_version(path) == SCHEMA_VERSION
     assert "job_activations" in await _table_names(conn)
     # Table shape: the state enum carrier column and the registry fields are all present
     columns = await _columns(conn, "job_activations")
@@ -382,7 +382,7 @@ async def test_v5_migration_adds_job_activations(tmp_path: Path) -> None:
         assert await cursor.fetchall() == [("tn_v4", "completed")]
     # Idempotent: a second init_schema changes nothing
     await db.init_schema()
-    assert await read_schema_version(path) == 7
+    assert await read_schema_version(path) == SCHEMA_VERSION
     await db.close()
 
 
@@ -396,7 +396,7 @@ async def test_v6_migration_adds_queued_tasks(tmp_path: Path) -> None:
     await db.connect()
     await db.init_schema()
     conn = db.connection
-    assert await read_schema_version(path) == 7
+    assert await read_schema_version(path) == SCHEMA_VERSION
     assert "queued_tasks" in await _table_names(conn)
     # Table shape: publish parameters, original prompt blocks, template snapshot and sort key all present
     columns = await _columns(conn, "queued_tasks")
@@ -424,7 +424,7 @@ async def test_v6_migration_adds_queued_tasks(tmp_path: Path) -> None:
         assert await cursor.fetchall() == [("tn_v5", "completed")]
     # Idempotent: a second init_schema changes nothing
     await db.init_schema()
-    assert await read_schema_version(path) == 7
+    assert await read_schema_version(path) == SCHEMA_VERSION
     await db.close()
 
 
@@ -439,7 +439,7 @@ async def test_v6_migration_adds_model_columns(tmp_path: Path) -> None:
     await db.connect()
     await db.init_schema()
     conn = db.connection
-    assert await read_schema_version(path) == 7
+    assert await read_schema_version(path) == SCHEMA_VERSION
     assert "default_model" in await _columns(conn, "sessions")
     assert "model" in await _columns(conn, "turns")
     assert "model" in await _columns(conn, "jobs")
@@ -461,20 +461,95 @@ async def test_v6_migration_adds_model_columns(tmp_path: Path) -> None:
         assert (await cursor.fetchone())[0] == "p/m1"
     # Idempotent: a second init_schema changes nothing
     await db.init_schema()
-    assert await read_schema_version(path) == 7
+    assert await read_schema_version(path) == SCHEMA_VERSION
+    await db.close()
+
+
+# v7 DDL of tool_calls (without the subagent column — schema v8 adds it;
+# the remaining tables are created by init_schema's full schema with IF NOT EXISTS)
+_V7_TOOL_CALLS_DDL = """
+CREATE TABLE tool_calls (
+    turn_id       TEXT NOT NULL,
+    tool_call_id  TEXT NOT NULL,
+    session_id    TEXT NOT NULL,
+    title         TEXT,
+    name          TEXT,
+    kind          TEXT,
+    action        TEXT,
+    targets_json  TEXT,
+    status        TEXT,
+    background    INTEGER NOT NULL DEFAULT 0,
+    content_json  TEXT,
+    locations_json TEXT,
+    raw_json      TEXT,
+    started_at    TEXT,
+    ended_at      TEXT,
+    PRIMARY KEY (turn_id, tool_call_id)
+);
+"""
+
+
+async def _make_v7_db(path: Path) -> None:
+    """Build a v7-shaped database (tool_calls without the subagent column) with existing data."""
+    async with aiosqlite.connect(path) as conn:
+        await conn.executescript(_V6_SCHEMA)
+        await conn.executescript(_V7_TOOL_CALLS_DDL)
+        await conn.execute("INSERT INTO meta(key, value) VALUES ('schema_version', '7')")
+        await conn.execute(
+            "INSERT INTO sessions(session_id, title, default_provider, default_workdir,"
+            " created_at, updated_at) VALUES ('cs_v7', '会话', 'fake', '/w', 't1', 't1')"
+        )
+        await conn.execute(
+            "INSERT INTO turns(turn_id, session_id, provider, workdir, prompt_json,"
+            " status, created_at) VALUES ('tn_v7', 'cs_v7', 'fake', '/w', '[]',"
+            " 'completed', 't1')"
+        )
+        await conn.execute(
+            "INSERT INTO tool_calls(turn_id, tool_call_id, session_id, name, status,"
+            " started_at) VALUES ('tn_v7', 'call_1', 'cs_v7', 'read_file', 'completed', 't2')"
+        )
+        await conn.commit()
+
+
+@pytest.mark.asyncio
+async def test_v7_migration_adds_tool_calls_subagent(tmp_path: Path) -> None:
+    """v7 -> v8 (Issue #51): the tool_calls.subagent column added, existing rows preserved
+    as-is (the new column NULL = no subagent attribution), and a second startup is idempotent."""
+    path = tmp_path / "v7.db"
+    await _make_v7_db(path)
+    db = Database(path)
+    await db.connect()
+    await db.init_schema()
+    conn = db.connection
+    assert await read_schema_version(path) == SCHEMA_VERSION
+    assert "subagent" in await _columns(conn, "tool_calls")
+    # The existing row is untouched, the new column defaults to NULL
+    async with conn.execute(
+        "SELECT subagent, status FROM tool_calls WHERE turn_id = 'tn_v7'"
+    ) as cursor:
+        row = await cursor.fetchone()
+    assert row is not None and row[0] is None and row[1] == "completed"
+    # The new column is writable and readable
+    await conn.execute("UPDATE tool_calls SET subagent = 'explore' WHERE turn_id = 'tn_v7'")
+    await conn.commit()
+    async with conn.execute("SELECT subagent FROM tool_calls WHERE turn_id = 'tn_v7'") as cursor:
+        assert (await cursor.fetchone())[0] == "explore"
+    # Idempotent: a second init_schema changes nothing
+    await db.init_schema()
+    assert await read_schema_version(path) == SCHEMA_VERSION
     await db.close()
 
 
 @pytest.mark.asyncio
 async def test_fresh_db_is_latest(tmp_path: Path) -> None:
-    """A fresh database is created directly at the latest schema (14 tables + schema_version=7 + the v4 wait columns and the v7 model columns)."""
+    """A fresh database is created directly at the latest schema (14 tables + schema_version=8 + the v4 wait columns, the v7 model columns, and the v8 tool_calls.subagent column)."""
     path = tmp_path / "fresh.db"
     db = Database(path)
     await db.connect()
     await db.init_schema()
     names = await _table_names(db.connection)
     assert set(OLD_TABLES) | set(NEW_TABLES) <= names
-    assert await read_schema_version(path) == 7
+    assert await read_schema_version(path) == SCHEMA_VERSION
     job_columns = await _columns(db.connection, "jobs")
     turn_columns = await _columns(db.connection, "turns")
     session_columns = await _columns(db.connection, "sessions")
@@ -486,6 +561,8 @@ async def test_fresh_db_is_latest(tmp_path: Path) -> None:
     assert "model" in turn_columns
     assert "model" in queue_columns
     assert "default_model" in session_columns
+    tool_columns = await _columns(db.connection, "tool_calls")
+    assert "subagent" in tool_columns
     await db.close()
 
 
@@ -498,7 +575,7 @@ async def test_v1_migration_preserves_data(tmp_path: Path) -> None:
     await db.connect()
     await db.init_schema()
     conn = db.connection
-    assert await read_schema_version(path) == 7
+    assert await read_schema_version(path) == SCHEMA_VERSION
     assert set(NEW_TABLES) <= await _table_names(conn)
     # turns: row count and old row content match column by column; new columns take defaults
     async with conn.execute("SELECT * FROM turns ORDER BY turn_id") as cursor:
@@ -564,7 +641,7 @@ async def test_v1_migration_idempotent(tmp_path: Path) -> None:
     await db2.connect()
     await db2.init_schema()
     conn = db2.connection
-    assert await read_schema_version(path) == 7
+    assert await read_schema_version(path) == SCHEMA_VERSION
     assert await _table_names(conn) == names_before
     async with conn.execute("SELECT COUNT(*) FROM turns") as cursor:
         assert (await cursor.fetchone())[0] == turns_before
@@ -613,7 +690,7 @@ async def test_v1_migration_failure_leaves_db_intact(tmp_path: Path, monkeypatch
     db2 = Database(path)
     await db2.connect()
     await db2.init_schema()
-    assert await read_schema_version(path) == 7
+    assert await read_schema_version(path) == SCHEMA_VERSION
     async with db2.connection.execute("SELECT COUNT(*) FROM turns") as cursor:
         assert (await cursor.fetchone())[0] == 2
     await db2.close()
@@ -688,7 +765,7 @@ async def test_v3_migration_adds_three_columns(tmp_path: Path) -> None:
     await db.connect()
     await db.init_schema()
     conn = db.connection
-    assert await read_schema_version(path) == 7
+    assert await read_schema_version(path) == SCHEMA_VERSION
     job_columns = await _columns(conn, "jobs")
     turn_columns = await _columns(conn, "turns")
     assert "wait_kind" in job_columns
@@ -741,7 +818,7 @@ async def test_v3_migration_idempotent(tmp_path: Path) -> None:
     await db2.connect()
     await db2.init_schema()
     conn = db2.connection
-    assert await read_schema_version(path) == 7
+    assert await read_schema_version(path) == SCHEMA_VERSION
     assert await _columns(conn, "jobs") == job_columns
     assert await _columns(conn, "turns") == turn_columns
     # Each column appears exactly once (no duplicate column additions)
@@ -763,7 +840,7 @@ async def test_v1_upgrade_also_gets_three_columns(tmp_path: Path) -> None:
     await db.connect()
     await db.init_schema()
     conn = db.connection
-    assert await read_schema_version(path) == 7
+    assert await read_schema_version(path) == SCHEMA_VERSION
     job_columns = await _columns(conn, "jobs")
     turn_columns = await _columns(conn, "turns")
     assert "wait_kind" in job_columns

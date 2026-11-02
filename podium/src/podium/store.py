@@ -1109,28 +1109,64 @@ class Store:
 
         Returns the message row id (the primary key of the pushed frame /
         history entry).
+
+        Merge defense for a second close of the same key (Issue #51): with
+        zcode's interleaved output, a reconnect replay / a buffer key switch
+        can close the same (message_id, role, subagent, job_id) twice, and the
+        unique index would raise an exception and interrupt the event
+        handling. Here a unique conflict no longer raises: the row of the same
+        key is read out, the content blocks are appended and the texts are
+        concatenated (ended_at is refreshed by the new close), and the
+        existing row id is returned.
         """
-        cursor = await self._conn.execute(
-            "INSERT INTO messages(turn_id, session_id, message_id, role, subagent, origin,"
-            " content_json, content_text, synthetic_message_id, started_at, ended_at, job_id)"
-            " VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
-            (
-                turn_id,
-                session_id,
-                message_id,
-                role,
-                subagent,
-                origin,
-                json.dumps(content_blocks, ensure_ascii=False),
-                content_text,
-                1 if synthetic else 0,
-                started_at,
-                ended_at,
-                job_id,
-            ),
+        params = (
+            turn_id,
+            session_id,
+            message_id,
+            role,
+            subagent,
+            origin,
+            json.dumps(content_blocks, ensure_ascii=False),
+            content_text,
+            1 if synthetic else 0,
+            started_at,
+            ended_at,
+            job_id,
         )
-        await self._commit()
-        return int(cursor.lastrowid or 0)
+        try:
+            cursor = await self._conn.execute(
+                "INSERT INTO messages(turn_id, session_id, message_id, role, subagent, origin,"
+                " content_json, content_text, synthetic_message_id, started_at, ended_at, job_id)"
+                " VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                params,
+            )
+            await self._commit()
+            return int(cursor.lastrowid or 0)
+        except aiosqlite.IntegrityError:
+            async with self._conn.execute(
+                "SELECT id, content_json, content_text FROM messages"
+                " WHERE turn_id = ? AND message_id = ? AND role = ?"
+                " AND ifnull(subagent, '') = ifnull(?, '')"
+                " AND ifnull(job_id, '') = ifnull(?, '')",
+                (turn_id, message_id, role, subagent, job_id),
+            ) as cursor:
+                row = await cursor.fetchone()
+            if row is None:
+                raise
+            existing_blocks = json.loads(row[1]) if row[1] else []
+            existing_text = row[2] or ""
+            await self._conn.execute(
+                "UPDATE messages SET content_json = ?, content_text = ?,"
+                " ended_at = COALESCE(?, ended_at) WHERE id = ?",
+                (
+                    json.dumps(existing_blocks + list(content_blocks), ensure_ascii=False),
+                    existing_text + content_text,
+                    ended_at,
+                    int(row[0]),
+                ),
+            )
+            await self._commit()
+            return int(row[0])
 
     async def get_message(self, row_id: int) -> dict[str, Any] | None:
         """Take the message row by primary key id (None when absent; used for the pushed frame payload)."""
@@ -1298,16 +1334,16 @@ class Store:
         import json as json_module
 
         await self._conn.execute(
-            "INSERT INTO tool_calls(turn_id, tool_call_id, session_id, title, name, kind,"
-            " action, targets_json, status, background, content_json, locations_json,"
+            "INSERT INTO tool_calls(turn_id, tool_call_id, session_id, subagent, title, name,"
+            " kind, action, targets_json, status, background, content_json, locations_json,"
             " raw_json, started_at, ended_at)"
-            " VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)"
+            " VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)"
             " ON CONFLICT(turn_id, tool_call_id) DO UPDATE SET"
             " title = excluded.title, name = excluded.name, kind = excluded.kind,"
             " action = excluded.action, targets_json = excluded.targets_json,"
             " status = excluded.status, background = excluded.background,"
             " content_json = excluded.content_json, locations_json = excluded.locations_json,"
-            " raw_json = excluded.raw_json,"
+            " raw_json = excluded.raw_json, subagent = excluded.subagent,"
             " started_at = COALESCE(tool_calls.started_at, excluded.started_at),"
             " ended_at = CASE WHEN excluded.status IN ('completed', 'failed', 'cancelled')"
             " THEN excluded.started_at ELSE NULL END",
@@ -1315,6 +1351,7 @@ class Store:
                 row["turn_id"],
                 row["tool_call_id"],
                 row["session_id"],
+                row.get("subagent"),
                 row["title"],
                 row["name"],
                 row["kind"],
@@ -1336,6 +1373,32 @@ class Store:
             ),
         )
         await self._commit()
+
+    async def settle_open_tool_calls(self, turn_id: str | None, *, ended_at: str) -> int:
+        """Settle the tool calls that never reached a terminal state as cancelled (Issue #51).
+
+        Called when a turn wraps up (and during startup recovery): snapshots
+        that stay non-terminal keep the client rendering an eternal
+        "in-progress" mark; here they are written as cancelled with an
+        ended_at. turn_id=None settles the whole database (startup recovery
+        only: after a restart no turn is legitimately running, so every open
+        tool call can be settled safely). Returns the number of settled rows.
+        """
+        if turn_id is None:
+            cursor = await self._conn.execute(
+                "UPDATE tool_calls SET status = 'cancelled', ended_at = ?"
+                " WHERE status IS NULL OR status NOT IN ('completed', 'failed', 'cancelled')",
+                (ended_at,),
+            )
+        else:
+            cursor = await self._conn.execute(
+                "UPDATE tool_calls SET status = 'cancelled', ended_at = ?"
+                " WHERE turn_id = ? AND"
+                " (status IS NULL OR status NOT IN ('completed', 'failed', 'cancelled'))",
+                (ended_at, turn_id),
+            )
+        await self._commit()
+        return cursor.rowcount or 0
 
     # ---- templates (orchestration definitions; the database is the authoritative source; §4.5 / §7) ----
 

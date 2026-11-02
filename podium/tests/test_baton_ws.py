@@ -289,11 +289,13 @@ def human_request_event(session_id: str, event_id: str, **data) -> dict:
 
 
 @pytest.mark.asyncio
-async def test_human_request_dispatches_terminate_decision(podium_config) -> None:
-    """A human_request event -> the server sends down human_request_resolve (action=terminate)."""
+async def test_human_request_template_step_defaults_terminate(podium_config) -> None:
+    """A template step that does not declare on_human_request still falls back to terminate:
+    the server sends down human_request_resolve (action=terminate)."""
     async with running_podium(podium_config) as pod:
         session_id = await make_session(pod.store)
-        ctx = await open_active_turn(pod, session_id)
+        template = {"entry": "a", "steps": {"a": {"provider": "fake", "config": "c"}}}
+        ctx = await open_orchestrated_job_turn(pod, session_id, template)
         ws_session = await connect_ws(pod, ctx.token)
         ws = ws_session[0]
         try:
@@ -315,6 +317,36 @@ async def test_human_request_dispatches_terminate_decision(podium_config) -> Non
         assert ctx.human_request["action"] == "terminate"
         assert ctx.human_request["title"] == "请确认数据库类型"
         assert ctx.human_request["description"] == "PostgreSQL 还是 MySQL"
+
+
+@pytest.mark.asyncio
+async def test_simple_turn_human_request_enters_waiting(podium_config) -> None:
+    """A no-template turn (a simple direct conversation) always handles a human request as
+    pause waiting (Issue #51, no more auto-rejecting): the job goes to waiting_human
+    (wait_kind=agent_question) and the decision is not sent down before a human answers."""
+    async with running_podium(podium_config) as pod:
+        session_id = await make_session(pod.store)
+        ctx = await open_active_turn(pod, session_id)
+        # open_turn registers the implicit _main job as pending (no spawn); the pause wait
+        # guard requires running — align it with the real spawn state here
+        await pod.store.update_job(ctx.job_id, status="running")
+        ws_session = await connect_ws(pod, ctx.token)
+        ws = ws_session[0]
+        try:
+            reply = await attach(ws, ctx, instance="baton@test/aaaaaa")
+            assert reply.type == aiohttp.WSMsgType.TEXT
+            await send_event(ws, human_request_event(session_id, "ev_hr_1"))
+            # No decision command is sent down (the pause wait does not reply to baton)
+            with pytest.raises(asyncio.TimeoutError):
+                await asyncio.wait_for(ws.receive(), timeout=0.5)
+        finally:
+            await close_ws(ws_session)
+        job_row = await pod.store.get_job(ctx.job_id)
+        assert job_row["status"] == "waiting_human"
+        assert job_row["wait_kind"] == "agent_question"
+        request = json.loads(job_row["waiting_request_json"])
+        assert request["request_id"] == "hr_1"
+        assert ctx.human_request["action"] == "pause"
 
 
 @pytest.mark.asyncio
@@ -479,7 +511,11 @@ async def test_human_request_turn_finished_writes_stop_reason(podium_config) -> 
     (podium's own decision value — a different source from the value the agent reports)."""
     async with running_podium(podium_config) as pod:
         session_id = await make_session(pod.store)
-        ctx = await open_active_turn(pod, session_id)
+        template = {
+            "entry": "a",
+            "steps": {"a": {"provider": "fake", "config": "c", "on_human_request": "terminate"}},
+        }
+        ctx = await open_orchestrated_job_turn(pod, session_id, template)
         ws_session = await connect_ws(pod, ctx.token)
         ws = ws_session[0]
         try:
@@ -653,3 +689,54 @@ async def test_token_invalid_after_turn_finish(podium_config, tmp_path, monkeypa
                     headers={"Authorization": f"Bearer {token}"},
                 )
             assert exc_info.value.status == 403
+
+
+@pytest.mark.asyncio
+async def test_tool_call_event_persists_subagent(podium_config) -> None:
+    """The outer subagent of a tool_call event goes into the database and is returned by the
+    API serializer (Issue #51); without the outer field the row stays NULL (the main agent)."""
+    from podium.serializers import tool_call_to_api
+
+    async with running_podium(podium_config) as pod:
+        session_id = await make_session(pod.store)
+        ctx = await open_active_turn(pod, session_id)
+        ws_session = await connect_ws(pod, ctx.token)
+        ws = ws_session[0]
+        try:
+            reply = await attach(ws, ctx, instance="baton@test/aaaaaa")
+            assert reply.type == aiohttp.WSMsgType.TEXT
+            await send_event(
+                ws,
+                {
+                    **make_event(
+                        "tool_call",
+                        event_id="ev_tc_1",
+                        session_id=session_id,
+                        tool_call_id="call_1",
+                        name="read_file",
+                        status="running",
+                    ),
+                    # subagent is on the outer layer of the event frame (the same reading as the message frame)
+                    "subagent": "explore",
+                },
+            )
+            await send_event(
+                ws,
+                make_event(
+                    "tool_call",
+                    event_id="ev_tc_2",
+                    session_id=session_id,
+                    tool_call_id="call_2",
+                    name="run_cmd",
+                    status="completed",
+                ),
+            )
+            await asyncio.sleep(0.3)
+        finally:
+            await close_ws(ws_session)
+        rows = await pod.store.list_tool_calls(ctx.turn_id)
+        by_id = {row["tool_call_id"]: row for row in rows}
+        assert by_id["call_1"]["subagent"] == "explore"
+        assert by_id["call_2"]["subagent"] is None
+        api = tool_call_to_api(by_id["call_1"], include_raw=False)
+        assert api["subagent"] == "explore"

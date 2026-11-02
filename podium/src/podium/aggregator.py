@@ -208,8 +208,14 @@ class TurnAggregator:
         )
 
 
-def tool_call_row_from_event(*, turn_id: str, session_id: str, data: dict, ts: str) -> dict | None:
-    """A tool_call event snapshot -> the tool_calls row (overwrite; None when tool_call_id is missing)."""
+def tool_call_row_from_event(
+    *, turn_id: str, session_id: str, subagent: str | None, data: dict, ts: str
+) -> dict | None:
+    """A tool_call event snapshot -> the tool_calls row (overwrite; None when tool_call_id is missing).
+
+    subagent is taken from the outer layer of the event frame (the same
+    reading as the message frame; Issue #51): NULL = the main agent.
+    """
     tool_call_id = data.get("tool_call_id") or data.get("toolCallId")
     if not isinstance(tool_call_id, str) or not tool_call_id:
         return None
@@ -219,6 +225,7 @@ def tool_call_row_from_event(*, turn_id: str, session_id: str, data: dict, ts: s
         "turn_id": turn_id,
         "tool_call_id": tool_call_id,
         "session_id": session_id,
+        "subagent": subagent,
         "title": data.get("title"),
         "name": data.get("name"),
         "kind": data.get("kind"),

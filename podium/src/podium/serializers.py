@@ -188,6 +188,7 @@ def tool_call_to_api(row: dict[str, Any], *, include_raw: bool) -> dict[str, Any
         "turn_id": row["turn_id"],
         "tool_call_id": row["tool_call_id"],
         "session_id": row["session_id"],
+        "subagent": row["subagent"],
         "title": row["title"],
         "name": row["name"],
         "kind": row["kind"],

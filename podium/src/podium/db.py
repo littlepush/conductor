@@ -23,7 +23,12 @@ statement is in the complete schema above (IF NOT EXISTS, harmless when run
 repeatedly). A v5 legacy database gets the queued_tasks table added at
 startup (v5→v6, the in-session task queue): likewise a pure new table that
 does not touch existing data; the CREATE TABLE statement is in the complete
-schema above (IF NOT EXISTS, harmless when run repeatedly).
+schema above (IF NOT EXISTS, harmless when run repeatedly). A v6 legacy
+database gets four nullable model columns added at startup (v6→v7, Issue #21).
+A v7 legacy database gets the tool_calls.subagent column added at startup
+(v7→v8, Issue #51: the owning subagent of a tool call snapshot): nullable,
+NULL on old rows (a tool call without a subagent attribution), a
+non-destructive migration.
 
 This module only handles connecting, creating tables, and migrations; the
 business table reads and writes belong to the store repository layer (the
@@ -43,7 +48,7 @@ from pathlib import Path
 
 import aiosqlite
 
-SCHEMA_VERSION = 7
+SCHEMA_VERSION = 8
 
 _SCHEMA_SQL = """
 CREATE TABLE IF NOT EXISTS meta (
@@ -243,6 +248,8 @@ CREATE TABLE IF NOT EXISTS tool_calls (
     turn_id       TEXT NOT NULL,
     tool_call_id  TEXT NOT NULL,
     session_id    TEXT NOT NULL,
+    -- schema v8: the subagent that owns this tool call (NULL = the main agent; Issue #51)
+    subagent      TEXT,
     title         TEXT,
     name          TEXT,
     kind          TEXT,
@@ -496,6 +503,13 @@ class Database:
             await self._add_column_if_missing("turns", "model", "TEXT")
             await self._add_column_if_missing("jobs", "model", "TEXT")
             await self._add_column_if_missing("queued_tasks", "model", "TEXT")
+        if version is not None and version < 8:
+            # v7 -> v8: tool_calls.subagent (Issue #51) — the subagent that owns a tool call
+            # snapshot (NULL = the main agent). Nullable; NULL on old rows is the default
+            # value, existing data untouched. Added with an existence check first: a
+            # half-done column left by a mid-way failure is skipped on the next startup
+            # (idempotent).
+            await self._add_column_if_missing("tool_calls", "subagent", "TEXT")
         await conn.execute(
             "INSERT INTO meta(key, value) VALUES ('schema_version', ?)"
             " ON CONFLICT(key) DO UPDATE SET value = excluded.value",

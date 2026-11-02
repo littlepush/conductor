@@ -2074,6 +2074,9 @@ class Engine:
         if duration:
             fields["duration_ms"] = duration
         await self._store.update_turn(turn_id, **fields)
+        # Tool call wrap-up settlement (Issue #51): snapshots that never reached a terminal
+        # state are written as cancelled, so the client shows no eternal "in-progress" mark
+        await self._store.settle_open_tool_calls(turn_id, ended_at=fields["finished_at"])
         # The second refresh point of the "most recent task activity" semantics: the turn terminal state write
         await self._store.touch_session_activity(session_id, fields["finished_at"])
         row = await self._store.get_turn(turn_id)

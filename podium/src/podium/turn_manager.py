@@ -1065,6 +1065,9 @@ class TurnManager:
             if messages:
                 fields["response_text"] = messages[-1]["content_text"]
         await self._store.update_turn(ctx.turn_id, **fields)
+        # Tool call wrap-up settlement (Issue #51): snapshots that never reached a terminal state
+        # are written as cancelled, so the client shows no eternal "in-progress" mark
+        await self._store.settle_open_tool_calls(ctx.turn_id, ended_at=fields["finished_at"])
         # The second refresh point of the "most recent task activity" semantics: the turn terminal-state write
         await self._store.touch_session_activity(ctx.session_id, fields["finished_at"])
 
@@ -1095,11 +1098,16 @@ class TurnManager:
         """
         count = await self._store.mark_nonterminal_incomplete("server_restarted", now_ts())
         job_count = await self._store.mark_nonterminal_jobs_incomplete("server_restarted", now_ts())
-        if count or job_count:
+        # Tool call wrap-up settlement (Issue #51): after a restart no turn is legitimately
+        # running, so all open tool calls of the whole database are settled as cancelled
+        settled = await self._store.settle_open_tool_calls(None, ended_at=now_ts())
+        if count or job_count or settled:
             logger.warning(
-                "startup recovery: %s non-terminal turns and %s non-terminal jobs marked incomplete (server_restarted)",
+                "startup recovery: %s non-terminal turns and %s non-terminal jobs marked"
+                " incomplete (server_restarted); %s open tool calls settled as cancelled",
                 count,
                 job_count,
+                settled,
             )
         return count
 

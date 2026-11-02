@@ -26,7 +26,13 @@ async def test_turns_table_has_thought_level_column(tmp_path: Path) -> None:
             columns = {row[1] for row in await cursor.fetchall()}
         assert "thought_level" in columns
         assert "model" in columns
-        assert await read_schema_version(db_path) == SCHEMA_VERSION == 7
+        assert await read_schema_version(db_path) == SCHEMA_VERSION == 8
+        async with (
+            aiosqlite.connect(db_path) as conn,
+            conn.execute("PRAGMA table_info(tool_calls)") as cursor,
+        ):
+            tool_columns = {row[1] for row in await cursor.fetchall()}
+        assert "subagent" in tool_columns
     finally:
         await db.close()
 

@@ -27,6 +27,7 @@ import json
 import os
 from dataclasses import replace
 
+import aiohttp
 import pytest
 
 from conftest import make_session, running_podium
@@ -559,10 +560,12 @@ async def _wait_turn_status(store, turn_id: str, status: str, timeout: float = 5
 
 
 @pytest.mark.asyncio
-async def test_simple_turn_human_request_closes_with_question(podium_config, tmp_path) -> None:
-    """A simple turn meeting an agent human request: the terminal state = completed +
-    stop_reason=human_request, and the reply = the question text verbatim (a simple turn has no
-    template, and the default is terminate)."""
+async def test_simple_turn_human_request_pauses_then_answer_completes(
+    podium_config, tmp_path
+) -> None:
+    """A simple turn (no template) meeting an agent human request: the request pauses and
+    waits (Issue #51, no more auto-rejecting); after a human answer is submitted the agent
+    continues and the turn completes with the stop reason the agent reported."""
     script_dir = tmp_path / "scripts"
     script_dir.mkdir(parents=True, exist_ok=True)
     (script_dir / "main.json").write_text(
@@ -577,7 +580,8 @@ async def test_simple_turn_human_request_closes_with_question(podium_config, tmp
                             "description": "PostgreSQL 还是 MySQL",
                             "options": ["PostgreSQL", "MySQL"],
                         },
-                        "texts": [],
+                        "human_request_decision_timeout": 30,
+                        "texts": ["拿到答案了"],
                     }
                 ]
             },
@@ -596,9 +600,25 @@ async def test_simple_turn_human_request_closes_with_question(podium_config, tmp
             prompt_blocks=[{"type": "text", "text": "hi"}],
         )
         assert ctx.task is not None
+        # The question enters the pause wait: the implicit _main job goes to waiting_human
+        for _ in range(100):
+            job_row = await pod.store.get_job(ctx.job_id)
+            if job_row is not None and job_row["status"] == "waiting_human":
+                break
+            await asyncio.sleep(0.1)
+        else:
+            raise AssertionError("简单轮次的人工请求没有进入等待")
+        assert job_row["wait_kind"] == "agent_question"
+        # Submitting the human answer: the agent continues and the turn completes
+        async with aiohttp.ClientSession() as client:
+            resp = await client.post(
+                f"{pod.base_url}/api/sessions/{session_id}/turns/{ctx.turn_id}/human-input",
+                json={"choice": "PostgreSQL", "text": "用 PostgreSQL"},
+            )
+            assert resp.status == 202
         await asyncio.wait_for(ctx.task, timeout=15)
         row = await pod.store.get_turn(ctx.turn_id)
         assert row["status"] == "completed"
-        assert row["stop_reason"] == "human_request"
+        assert row["stop_reason"] == "end_turn"
         assert row["error_code"] is None
-        assert row["response_text"] == "请确认数据库类型\nPostgreSQL 还是 MySQL"
+        assert row["response_text"] == "拿到答案了"

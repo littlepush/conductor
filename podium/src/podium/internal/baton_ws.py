@@ -37,6 +37,7 @@ from podium.conductor.human_request import (
     HUMAN_REQUEST_STOP_REASON,
     ON_HUMAN_REQUEST_PAUSE,
     ON_HUMAN_REQUEST_TERMINATE,
+    SIMPLE_TURN_ON_HUMAN_REQUEST,
     resolve_max_human_requests,
     resolve_on_human_request,
     waiting_request_payload,
@@ -223,8 +224,10 @@ async def _resolve_step_policy(store, ctx: ActiveTurn) -> tuple[str, int, str]:
     """Resolve the human-request handling mode, the question count cap, and the step name of the step the current job belongs to.
 
     The template snapshot is taken from the turn row (the snapshot at publish
-    time, the reproduction basis); a simple turn has no template and goes with
-    the defaults (terminate, the cap defaults to 3).
+    time, the reproduction basis). A no-template turn (a simple direct
+    conversation) always handles a human request as pause waiting (Issue #51,
+    no more auto-rejecting); a step inside a template that does not declare
+    on_human_request still falls back to terminate.
     """
     if ctx.job_id is None:
         return ON_HUMAN_REQUEST_TERMINATE, DEFAULT_MAX_HUMAN_REQUESTS, ""
@@ -234,7 +237,7 @@ async def _resolve_step_policy(store, ctx: ActiveTurn) -> tuple[str, int, str]:
     step_id = str(job_row["step_id"] or "")
     turn_row = await store.get_turn(ctx.turn_id)
     if turn_row is None or not turn_row.get("template_json"):
-        return ON_HUMAN_REQUEST_TERMINATE, DEFAULT_MAX_HUMAN_REQUESTS, step_id
+        return SIMPLE_TURN_ON_HUMAN_REQUEST, DEFAULT_MAX_HUMAN_REQUESTS, step_id
     try:
         body = json.loads(turn_row["template_json"])
     except (json.JSONDecodeError, TypeError):
@@ -517,7 +520,11 @@ async def _handle_event(
     elif event == "tool_call":
         # The tool call snapshot overwrite write (§7.3: the event itself is the complete snapshot)
         row = tool_call_row_from_event(
-            turn_id=ctx.turn_id, session_id=ctx.session_id, data=data, ts=ts
+            turn_id=ctx.turn_id,
+            session_id=ctx.session_id,
+            subagent=message.get("subagent"),
+            data=data,
+            ts=ts,
         )
         if row is not None:
             await store.upsert_tool_call(row)
