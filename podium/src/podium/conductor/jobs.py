@@ -150,8 +150,10 @@ def reconcile_exit(
         return "failed", "startup_check_failed", (stderr_tail.strip() or None)
     if exit_code == 3:
         return "failed", "attach_rejected", None
+    # exit 4（turn error）：baton 的 stderr 尾巴是唯一的第一现场，带回 error_message
+    # （此前全空导致界面只能显示 unknown，排障无门）
     if exit_code == 4:
-        return "error", None, None
+        return "error", None, (stderr_tail.strip() or None)
     # 130 (killed by a signal) / other abnormal exits: the result is unknown, pending manual adjudication
     return "incomplete", None, None
 

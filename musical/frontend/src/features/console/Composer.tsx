@@ -30,6 +30,7 @@ import {
   inputMaxHeight,
   SELECT_NONE_OPTION,
   sendButtonState,
+  shouldClearDraftEntirely,
   uploadLimitMessage,
 } from "./sendLogic";
 import styles from "./Composer.module.css";
@@ -68,6 +69,7 @@ export function Composer({ server, session, draftKey }: ComposerProps) {
   const queryClientHook = useQueryClient();
   const draft = useDraftStore((s) => s.drafts[draftKey]) ?? EMPTY_DRAFT;
   const updateDraft = useDraftStore((s) => s.updateDraft);
+  const clearDraft = useDraftStore((s) => s.clearDraft);
   // 本实例的界面状态键：空白草稿页 "blank"，会话实例 服务器id/会话id。
   // 由 draftKey 推导（组件生命周期内不变），不能用 session——历史会话详情
   // 查询未返回时 session 为 null，键会错算成 blank
@@ -236,8 +238,14 @@ export function Composer({ server, session, draftKey }: ComposerProps) {
       return { session_id: session.session_id };
     },
     onSuccess: (result) => {
-      // 发送成功只清文本与附件，五个选择框保持选中不清空（走查批 G6 定稿规则）
-      updateDraft(draftKey, { text: "", attachments: [] });
+      if (shouldClearDraftEntirely(Boolean(session))) {
+        // 空白草稿首发成功：会话已经建立，草稿整份清掉（含 WORKDIR），
+        // 否则侧栏会残留一条 "(blank draft)"（Issue #48）
+        clearDraft(DRAFT_KEY_BLANK);
+      } else {
+        // 已有会话追加发送：只清文本与附件，五个选择框保持选中不清空（走查批 G6 定稿规则）
+        updateDraft(draftKey, { text: "", attachments: [] });
+      }
       setInlineError(null);
       void invalidateSessions();
       if (!session) {

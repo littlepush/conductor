@@ -12,9 +12,11 @@ import {
   buildTurnParams,
   findOversizedFiles,
   inputMaxHeight,
+  isBlankDraftVisible,
   MAX_INPUT_LINES,
   MAX_UPLOAD_BYTES,
   sendButtonState,
+  shouldClearDraftEntirely,
   uploadLimitMessage,
 } from "./sendLogic";
 
@@ -43,6 +45,33 @@ function makeDraft(patch: Partial<Draft> = {}): Draft {
     ...patch,
   };
 }
+
+describe("shouldClearDraftEntirely / isBlankDraftVisible（Issue #48 blank draft 残留）", () => {
+  it("空白草稿首发成功（此前无会话）→ 草稿要整份清掉", () => {
+    expect(shouldClearDraftEntirely(false)).toBe(true);
+  });
+
+  it("已有会话追加发送 → 只清文本附件，草稿不整份清（G6：选择框保留）", () => {
+    expect(shouldClearDraftEntirely(true)).toBe(false);
+  });
+
+  it("只有 WORKDIR 的草稿会在侧栏显示 blank draft 条目（复现残留场景）", () => {
+    expect(isBlankDraftVisible(makeDraft({ workdir: "/tmp/project" }))).toBe(true);
+  });
+
+  it("草稿整份清空后侧栏不再显示 blank draft 条目", () => {
+    expect(isBlankDraftVisible(makeDraft())).toBe(false);
+  });
+
+  it("文本或附件非空仍然显示 blank draft 条目（原显示条件不变）", () => {
+    expect(isBlankDraftVisible(makeDraft({ text: "hello" }))).toBe(true);
+    expect(
+      isBlankDraftVisible(
+        makeDraft({ attachments: [{ name: "a.txt", uri: "file:///a.txt", size: 1 }] }),
+      ),
+    ).toBe(true);
+  });
+});
 
 describe("buildTurnParams", () => {
   it("文本 + 附件 → resource_link 块在前、文本块在后", () => {

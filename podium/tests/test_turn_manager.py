@@ -77,6 +77,18 @@ def test_reconcile_exit_stderr_tail_into_error_message() -> None:
     assert message == "catalog 未命中：nope"
 
 
+def test_reconcile_exit_turn_error_carries_stderr_tail() -> None:
+    """exit 4 (turn error): the stderr tail goes into error_message so the UI no longer shows unknown with an empty reason (Issue #49)."""
+    status, error_code, message = reconcile_exit(
+        4, None, "agent 错误应答 code=-32602: Invalid params\n"
+    )
+    assert status == "error"
+    assert error_code is None
+    assert message == "agent 错误应答 code=-32602: Invalid params"
+    # Empty stderr: error_message stays None
+    assert reconcile_exit(4, None, "  \n")[2] is None
+
+
 def test_validate_prompt_blocks() -> None:
     """Block whitelist: text / resource_link pass; empty lists / non-whitelist / non-blocks are rejected."""
     validate_prompt_blocks([{"type": "text", "text": "hi"}])

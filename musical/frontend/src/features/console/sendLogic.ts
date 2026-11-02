@@ -23,6 +23,25 @@ export function findOversizedFiles(files: File[]): string[] {
 }
 
 /**
+ * 空白草稿发送成功后的草稿处理方式（Issue #48）：
+ * - 空白草稿首发成功（此前还没有会话）：会话已经建立，草稿要整份清掉
+ *   （含 WORKDIR），否则侧栏会残留一条 "(blank draft)"；
+ * - 已有会话追加发送：只清文本与附件，五个选择框保持选中（走查批 G6 定稿规则）。
+ */
+export function shouldClearDraftEntirely(hasSession: boolean): boolean {
+  return !hasSession;
+}
+
+/**
+ * 侧栏「blank draft 置顶条」的显示条件：WORKDIR、文本、附件任一非空
+ * 就显示。空白草稿整份清空后（见 shouldClearDraftEntirely），这条必须
+ * 消失（Issue #48）。
+ */
+export function isBlankDraftVisible(draft: Draft): boolean {
+  return draft.workdir.trim() !== "" || draft.text.trim() !== "" || draft.attachments.length > 0;
+}
+
+/**
  * 由草稿构造发布参数：
  * - prompt 块 = 附件 resource_link 块在前（api.md §6.3 拼接段口径）+ 文本块；
  * - 无文本且无附件 → null（发送按钮此时为禁用态，不该走到这里）；

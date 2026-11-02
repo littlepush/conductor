@@ -415,11 +415,14 @@ class AcpSession:
             return
 
         mode_ids: list[str] = []
+        config_id = ""
         config_options = result.get("configOptions")
         if isinstance(config_options, list):
             for group in config_options:
                 if not isinstance(group, dict) or group.get("category") != "mode":
                     continue
+                # 新协议要求按 configId（组的 id 字段）寻址，动态取值禁止硬编码
+                config_id = str(group.get("id", ""))
                 options = group.get("options")
                 if not isinstance(options, list):
                     continue
@@ -429,10 +432,28 @@ class AcpSession:
         if mode_ids:
             if mode_id not in mode_ids:
                 raise StartupCheckError(f"mode 未在可用列表中：{mode_id}（可用：{mode_ids}）")
-            await self._rpc.request(
-                "session/set_config_option",
-                {"sessionId": self.agent_session_id, "category": "mode", "value": mode_id},
+            # 新协议按 configId（组的 id 字段）寻址，动态取值禁止硬编码；
+            # 组没声明 id（旧 agent 形态）时直接用旧参数 category
+            params: dict = (
+                {"sessionId": self.agent_session_id, "configId": config_id, "value": mode_id}
+                if config_id
+                else {"sessionId": self.agent_session_id, "category": "mode", "value": mode_id}
             )
+            try:
+                await self._rpc.request("session/set_config_option", params)
+            except RpcError as exc:
+                # 旧版兼容：老 agent 不认识 configId 参数（-32602）时退回旧参数
+                # {sessionId, category, value} 再试一次；其余错误照常上抛
+                if exc.code != -32602 or "category" in params:
+                    raise
+                await self._rpc.request(
+                    "session/set_config_option",
+                    {
+                        "sessionId": self.agent_session_id,
+                        "category": "mode",
+                        "value": mode_id,
+                    },
+                )
             return
 
         raise StartupCheckError(

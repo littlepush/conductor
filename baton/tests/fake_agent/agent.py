@@ -12,6 +12,8 @@
     {"op":"commands", "commands":[...]}                session/new 应答「之前」发 available_commands_update 通知
     {"op":"commands_after_new", "commands":[...]}      session/new 应答「之后」发 available_commands_update 通知（kimi 实测时序；可选 "delay" 秒后再发）
     {"op":"reject", "method":"session/new", ...}       对指定方法回错误应答（code / message 可指定）
+    {"op":"set_config_option_legacy"}                  老 agent 演练：set_config_option 带 configId 一律回 -32602
+    {"op":"set_config_option_require_configid"}        opencode v2.1.2 演练：set_config_option 缺 configId 一律回 -32602
     {"op":"sleep", "seconds":5}                        处理下一条消息前先睡眠（慢应答 / 超时演练用，一次性）
     {"op":"cwd_marker", "filename":"marker.txt"}       session/new 时把收到的 cwd 写进当前目录下的文件（spawn cwd 一致性断言用）
     {"op":"notify", "update":{...}}                    prompt 期间发一条 session/update
@@ -74,6 +76,10 @@ class FakeAgent:
             float(commands_after_op.get("delay", 0)) if commands_after_op else 0.0
         )
         self._rejects = {o.get("method"): o for o in ops if o.get("op") == "reject"}
+        self._set_config_option_legacy = any(o.get("op") == "set_config_option_legacy" for o in ops)
+        self._set_config_option_require_configid = any(
+            o.get("op") == "set_config_option_require_configid" for o in ops
+        )
         self._sleep_seconds = next(
             (float(o.get("seconds", 0)) for o in ops if o.get("op") == "sleep"), 0.0
         )
@@ -167,6 +173,15 @@ class FakeAgent:
             self._record_mode(f"set_mode:{params.get('modeId')}")
             self._respond(request_id, {})
         elif method == "session/set_config_option":
+            # 演练开关：set_config_option_legacy 模拟老 agent——带 configId 的
+            # 新参数一律回 -32602；set_config_option_require_configid 模拟
+            # opencode v2.1.2——不带 configId 的旧参数一律回 -32602
+            if self._set_config_option_legacy and "configId" in params:
+                self._respond_error(request_id, -32602, "Invalid params: configId")
+                return
+            if self._set_config_option_require_configid and "configId" not in params:
+                self._respond_error(request_id, -32602, "Invalid params: configId required")
+                return
             # ACP 规范下 set_config_option 用 configId（thought_level 等类别）；
             # 既有 mode 路径用 category——两者取非空者记录，兼容两种调用形态
             key = params.get("configId") or params.get("category")
