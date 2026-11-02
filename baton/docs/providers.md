@@ -108,6 +108,7 @@ baton 启动 provider 时要能找到它的可执行文件。解析顺序固定�
 | read / write / edit | rawInput 键为 `path` / `{content, path}`；read 带 locations（**相对路径**，违反 ACP 绝对路径约定） | targets 按 workdir 绝对化（含 locations 归一） |
 | subagent 工具 | title `subagent`、kind `think`、rawInput `{agent, description, prompt}` | → `spawn_subagent`（kind 会误判为 think） |
 | 子代理归属 | 子代理的 chunk / tool_call 携带 `_meta.opencode/child-session: {id, parentID, depth, title}`；主代理无 _meta | → `envelope.subagent = title`（id 兜底）；实测 8 条子代理 chunk 全部正确归属 |
+| 子代理的人工请求 | 子代理发的提问 / 授权反向请求同样带 `_meta.opencode/child-session` | → `human_request` 事件的 envelope `subagent` 带同一归属（Issue #51 阶段 C；载荷无 _meta 时如实 null） |
 | 后台命令 | bash rawInput 含 `background: true`；启动器 tool_call 即时完成，进程留在后台，输出不回流 | → `background: true` 标注（决策 21）；`open_tool_calls` 如实为空（启动器已完成，不虚构长生命周期） |
 | messageId | 大多数 chunk 自带 messageId（含 `:reasoning:0` 形态变体） | agent 自带 ID 直接使用，synthetic_message_id=false |
 
@@ -279,7 +280,11 @@ turn 终态帧豁免）；后端内部 turn（换 turnId）事件丢弃直至其
   `interaction/requestPermission`）：与上面两个方法不同——这两个是人工请求，
   baton 收到后**挂起并上报 `human_request` 事件**，等 server 的
   `human_request_resolve` 命令再应答（协议文档 §7.1）；其余
-  `interaction/*` 方法一律回「方法不存在」，agent 走失败路径，不悬挂；
+  `interaction/*` 方法一律回「方法不存在」，agent 走失败路径，不悬挂。
+  去重与归属的两条口径（Issue #51 阶段 C）：zcode 的 `tool_call_id` 恒为
+  null，同一问题被拒后重试时按 §7.1.6 的文本键去重（同题只报一次）；
+  请求载荷没有子代理信号，`human_request` 事件的 envelope `subagent` 如实
+  为 null，不做假归属；
 - **OAuth 项目令牌换取**（providers/zcode/project_token.py）：磁盘上没有任何
   计划 API key 的机器（GUI 里 OAuth 登录的典型形态）也能出活。用凭据库里的
   `oauth:{family}:access_token` 走桌面端同一套换取协议（逆向 zcode.cjs 实测）：

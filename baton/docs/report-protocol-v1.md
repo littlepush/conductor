@@ -3,9 +3,9 @@
 | 项目 | 内容 |
 | --- | --- |
 | 协议版本 | 1（`protocol` 字段恒为 1） |
-| 状态 | **已冻结**（P6 定稿；baton 侧实现与本文件一一对应，server 侧按本文件实现）；2026-10-21 按 P0 实测结论增补 §7.1（各 provider 人工请求的触发方法集合、载荷归一与应答形态、应答 agent 的专用错误码）；同日按 P1 实现增补 §3 命令表（`human_request_resolve`）与 §5.2 事件表（`human_request`，移除 `permission_request` 占位条目），协议版本不变；同日按 opencode 提问问题的排查结论修正 §7.1（opencode 的提问类方法改为 `elicitation/create`，并给 opencode 的结论补上版本号），协议版本不变；2026-10-22 按真机复测结论更正 §7.1（zcode 授权类改成真机触发并写明触发条件；opencode v2.1.2 的提问类错误码反应补上实测结论），协议版本不变；2026-10-22 按 kimi 2.1.1 复测结论增补：`human_request` 事件增 `tool_call_id` 字段（§5.2）、新增 §7.1.6（同一底层请求重复上报时的去重与决定复用）、§7.1.1 与 §7.1.2 补上 kimi 的两条提问路径与表单形态差异，协议版本不变；2026-10-22 按审阅意见把 §7.1.6 与设计决定 D-6 对齐（去重键写法与规则编号两处一致，补上 D-6 编号与决策记录出处），协议版本不变；2026-10-26 按 turn 用量真机实测结论给 §5.2 `turn_finished.usage` 加键（`input_tokens` / `output_tokens` 可选键，只加不删，向后兼容），协议版本不变 |
+| 状态 | **已冻结**（P6 定稿；baton 侧实现与本文件一一对应，server 侧按本文件实现）；2026-10-21 按 P0 实测结论增补 §7.1（各 provider 人工请求的触发方法集合、载荷归一与应答形态、应答 agent 的专用错误码）；同日按 P1 实现增补 §3 命令表（`human_request_resolve`）与 §5.2 事件表（`human_request`，移除 `permission_request` 占位条目），协议版本不变；同日按 opencode 提问问题的排查结论修正 §7.1（opencode 的提问类方法改为 `elicitation/create`，并给 opencode 的结论补上版本号），协议版本不变；2026-10-22 按真机复测结论更正 §7.1（zcode 授权类改成真机触发并写明触发条件；opencode v2.1.2 的提问类错误码反应补上实测结论），协议版本不变；2026-10-22 按 kimi 2.1.1 复测结论增补：`human_request` 事件增 `tool_call_id` 字段（§5.2）、新增 §7.1.6（同一底层请求重复上报时的去重与决定复用）、§7.1.1 与 §7.1.2 补上 kimi 的两条提问路径与表单形态差异，协议版本不变；2026-10-22 按审阅意见把 §7.1.6 与设计决定 D-6 对齐（去重键写法与规则编号两处一致，补上 D-6 编号与决策记录出处），协议版本不变；2026-10-26 按 turn 用量真机实测结论给 §5.2 `turn_finished.usage` 加键（`input_tokens` / `output_tokens` 可选键，只加不删，向后兼容），协议版本不变；2026-11-03 按 Issue #51 的实施结论增补：§7.1.6 给没有 `tool_call_id` 的请求补文本替代键去重（zcode 被拒后重试同一问题不再被问第二次）、`human_request` 事件的 envelope `subagent` 字段可带子代理归属（能翻译出信号才带，其余如实 null），协议版本不变 |
 | 权威性 | 本文件是 baton ↔ server 交互的唯一权威规范；与设计文档冲突时以本文件 + 代码为准 |
-| 最后更新 | 2026-10-26（T7 审阅收尾：§5.2 键形说明补「时序边界」一条——晚于 prompt 应答 / turn 终态事件到达的 `usage_update` 不计入 `turn_finished.usage`，实现行为升级为协议承诺）。协议仍为 1，版本规则不变。2026-10-26（按 turn 用量真机实测结论给 §5.2 `turn_finished.usage` 加键：键形扩为 `{"input_tokens"?, "output_tokens"?, "used"?, "size"?, "cost"?}`，只加键不删键、旧消费方不受影响；数据来源按 provider 实测接入——ACP 类取 `session/prompt` 应答 usage 的 inputTokens / outputTokens，zcode 取 `turn.completed` 的 usage，kimi 2.1.1 不提供 input/output 与 cost（如实缺键，used / size 视会话协商），exec 模式恒 null；逐版本实测记录见 providers.md）。协议仍为 1，版本规则不变。2026-10-22（按审阅意见把 §7.1.6 与设计决定 D-6 对齐：去重键写法与规则编号两处一致——键一律写作 `(session_id, tool_call_id)`、命中规则三条的写法与代码一致，并写明 D-6 编号与决策记录出处）。协议仍为 1，版本规则不变。2026-10-22（按 kimi 2.1.1 复测结论增补：`human_request` 事件增 `tool_call_id` 字段（§5.2）、新增 §7.1.6「同一底层请求被重复上报时的处理」——kimi 被拒后退回老路时同一个问题只上报一次、不再问用户；§7.1.1 补上 kimi 的两条提问路径（取决于客户端能力声明）、§7.1.2 补上 kimi 的表单形态差异（没有自由填写字段、required 非空、字段没有 description、正文取 params.message）。协议仍为 1，版本规则不变。同日按真机复测结论更正 §7.1.1 / §7.1.2 / §7.1.3 / §7.1.4：zcode 授权类 `interaction/requestPermission` 从「源码推断」改成「真机触发」（zcode 3.15.3，会话执行模式 `build` / `guarded` 时触发，`yolo` 下不触发），并更正之前把 headless 自动放行范围说反的说法；opencode 提问类在 v2.1.2 上以专用错误码终止的收尾行为补上实测结论；表单字段的多选形态（`type` 是 `array`）如实记为待补。协议仍为 1，版本规则不变。2026-10-21（P1 审阅后补：§7.1.5 增「baton 侧不设内部超时」一条——超时与终止由 server 侧负责，避免 P2 / P3 的实现者误以为 baton 会自己计时；另修正测试注释里的用词。同日按 opencode 提问问题的排查结论修正 §7.1.1 / §7.1.2 / §7.1.3 / §7.1.4：opencode 的提问类请求改走 `elicitation/create`，所有 opencode 结论补上版本号。协议仍为 1，版本规则不变） |
+| 最后更新 | 2026-11-03（Issue #51 阶段 C：§7.1.6 增补无 `tool_call_id` 请求的文本替代键去重、`human_request` 事件 envelope `subagent` 可带子代理归属；协议仍为 1）。2026-10-26（T7 审阅收尾：§5.2 键形说明补「时序边界」一条——晚于 prompt 应答 / turn 终态事件到达的 `usage_update` 不计入 `turn_finished.usage`，实现行为升级为协议承诺）。协议仍为 1，版本规则不变。2026-10-26（按 turn 用量真机实测结论给 §5.2 `turn_finished.usage` 加键：键形扩为 `{"input_tokens"?, "output_tokens"?, "used"?, "size"?, "cost"?}`，只加键不删键、旧消费方不受影响；数据来源按 provider 实测接入——ACP 类取 `session/prompt` 应答 usage 的 inputTokens / outputTokens，zcode 取 `turn.completed` 的 usage，kimi 2.1.1 不提供 input/output 与 cost（如实缺键，used / size 视会话协商），exec 模式恒 null；逐版本实测记录见 providers.md）。协议仍为 1，版本规则不变。2026-10-22（按审阅意见把 §7.1.6 与设计决定 D-6 对齐：去重键写法与规则编号两处一致——键一律写作 `(session_id, tool_call_id)`、命中规则三条的写法与代码一致，并写明 D-6 编号与决策记录出处）。协议仍为 1，版本规则不变。2026-10-22（按 kimi 2.1.1 复测结论增补：`human_request` 事件增 `tool_call_id` 字段（§5.2）、新增 §7.1.6「同一底层请求被重复上报时的处理」——kimi 被拒后退回老路时同一个问题只上报一次、不再问用户；§7.1.1 补上 kimi 的两条提问路径（取决于客户端能力声明）、§7.1.2 补上 kimi 的表单形态差异（没有自由填写字段、required 非空、字段没有 description、正文取 params.message）。协议仍为 1，版本规则不变。同日按真机复测结论更正 §7.1.1 / §7.1.2 / §7.1.3 / §7.1.4：zcode 授权类 `interaction/requestPermission` 从「源码推断」改成「真机触发」（zcode 3.15.3，会话执行模式 `build` / `guarded` 时触发，`yolo` 下不触发），并更正之前把 headless 自动放行范围说反的说法；opencode 提问类在 v2.1.2 上以专用错误码终止的收尾行为补上实测结论；表单字段的多选形态（`type` 是 `array`）如实记为待补。协议仍为 1，版本规则不变。2026-10-21（P1 审阅后补：§7.1.5 增「baton 侧不设内部超时」一条——超时与终止由 server 侧负责，避免 P2 / P3 的实现者误以为 baton 会自己计时；另修正测试注释里的用词。同日按 opencode 提问问题的排查结论修正 §7.1.1 / §7.1.2 / §7.1.3 / §7.1.4：opencode 的提问类请求改走 `elicitation/create`，所有 opencode 结论补上版本号。协议仍为 1，版本规则不变） |
 
 > 版本规则：v1 阶段完全不考虑兼容性，字段随需增删；将来大规模发布时由用户明确
 > 通知再启用版本升级（`protocol` 字段届时递增）。
@@ -191,7 +191,7 @@ baton 侧行为（§2.3）：
 | `plan` | `entries[]`（content/priority/status） | P1 |
 | `usage` | `used`、`size`、`cost{amount,currency}` | P2 |
 | `notice` | `severity`、`title`、`description`（需客户端声明 notices 能力，baton 已声明） | P2 |
-| `human_request` | `request_id`（baton 进程内唯一标识）、`kind`（permission / question）、`title`、`description`、`options[]`（选项文字）、`tool_call_id`（底层请求标识：ACP 类请求带值，zcode 无此概念取 null）。**授权与提问合一**（靠 `kind` 区分）。baton 收到后**一律挂起**（不应答 agent）并上报，等 server 的 `human_request_resolve` 命令（§3）再应答。**同一个 `tool_call_id` 重复上报时 baton 不再上报、不再问用户**（§7.1.6） | P1 |
+| `human_request` | `request_id`（baton 进程内唯一标识）、`kind`（permission / question）、`title`、`description`、`options[]`（选项文字）、`tool_call_id`（底层请求标识：ACP 类请求带值，zcode 无此概念取 null）。**授权与提问合一**（靠 `kind` 区分）。baton 收到后**一律挂起**（不应答 agent）并上报，等 server 的 `human_request_resolve` 命令（§3）再应答。**同一底层请求重复上报时 baton 不再上报、不再问用户**（§7.1.6：带 `tool_call_id` 按标识键去重；没有 `tool_call_id` 的按文本键去重）。子代理发起的请求在 envelope 的 `subagent` 字段带归属（决策 17；只有能从请求载荷翻译出该信号的通道才有值，其余如实 null） | P1 |
 | `turn_finished` | `stop_reason`（end_turn/max_tokens/max_turn_requests/refusal/cancelled/error）、`usage`（可空对象，键形见表后说明）、`duration_ms`、`open_tool_calls[]` | P1 |
 | `session_closed` | 原因。**当前无产生点**：「收尾靠进程退出 + 退出码对账」模型取代显式关闭事件；保留类型定义 | 当前无产生点 |
 | `error` | `code`、`message`、`recoverable`（命令级失败回填 `cmd_id`；另有 `binding_query_failed` / `binding_write_failed` / `buffer_overflow` / `exec_exit_nonzero` / `agent_connection_lost` / `agent_error` / `exec_reported` / `thought_level_apply_failed` 等） | P1 |
@@ -463,9 +463,10 @@ opencode 上还没有对应的真实载荷可以验证，如实记为**待补**�
 「opencode 侧要能产出 `type` 是 `array` 的提问字段」。
 
 载荷里的 `sessionId` / `turnId` / `requestId` 等字段不进入归一形态，但需原样保留
-以便回指（zcode 的 `requestId` 是它自己生成的应答关联键）。**例外**：
-`toolCallId` 进归一形态，作为 `tool_call_id` 字段——同一个底层请求重复上报时
-靠它去重（§7.1.6）。
+以便回指（zcode 的 `requestId` 是它自己生成的应答关联键）。归一形态的
+`tool_call_id` 字段：ACP 类请求带 `toolCallId`，同一个底层请求重复上报时靠它
+去重（§7.1.6 的标识键）；zcode 的归一形态恒为 null，同一问题重复上报时改按
+文本键去重（§7.1.6 的替代键）。
 
 #### 7.1.3 应答形态
 
@@ -579,12 +580,18 @@ v2.0.18 – v2.0.21 不会（kimi 提问类被取消时，模型说的是「你�
 
 - **识别标识**：ACP 类请求的 `toolCallId`（`elicitation/create` 在 `params` 顶层，
   `session/request_permission` 在 `params.toolCall` 里；两种形态带的是同一个值）。
-  归一后作为 `human_request` 事件的 `tool_call_id` 字段上报（§5.2）；zcode 没有
-  这个概念，取 null、不参与去重；
-- **键**：`(session_id, tool_call_id)`——`session_id` 是本 turn 的聊天会话标识
-  （attach 帧里的 `session_id`；baton 每 turn 一个进程，同一进程内固定），
-  `tool_call_id` 是 §5.2 里 `human_request` 事件的字段。记忆随进程存活
-  （单 turn），不写入磁盘；
+  归一后作为 `human_request` 事件的 `tool_call_id` 字段上报（§5.2）；
+- **键**（2026-11-03 增补替代键）：
+  - **标识键** `(session_id, tool_call_id)`——带 `tool_call_id` 的请求走这个键，
+    底层请求标识是权威依据；
+  - **文本键** `(session_id, kind, title, description)`——没有 `tool_call_id`
+    的请求走这个键。zcode 的 `tool_call_id` 恒为 null，标识键永远不命中：
+    被拒后（例如默认策略自动拒绝）agent 退回老路换新的 `requestId` /
+    `toolCallId` 再问同一个问题时，会被当成新问题再问一次（Issue #51）。
+    问题文本（类别 + 标题 + 正文）相同就认成同一个问题；
+  - `session_id` 是本 turn 的聊天会话标识（attach 帧里的 `session_id`；
+    baton 每 turn 一个进程，同一进程内固定）。记忆随进程存活（单 turn），
+    不写入磁盘；
 - **命中规则**：新键 → 正常流程（挂起并上报）。命中已有终局决定的同键请求 →
   **不再上报、不再问用户**，直接复用那个决定：
   1. 上次是 `action=terminate` → 同样以专用错误码 `-32001` 应答（§7.1.4），
@@ -596,8 +603,13 @@ v2.0.18 – v2.0.21 不会（kimi 提问类被取消时，模型说的是「你�
      人工违背「不再问用户」的决定）；
 - **计数**：去重消化掉的请求不上报，天然不计入提问次数上限（server 记的次数，
   模板属性 `max_human_requests`）；
-- **缺省行为**：没有 `tool_call_id` 的请求（zcode）、首次出现的键，行为与此前
-  完全一致。
+- **缺省行为**：首次出现的键，行为与此前完全一致（问题文本不同的请求文本键
+  不同，照常各问各的）。
+
+**子代理归属**（2026-11-03 增补）：请求载荷里能翻译出子代理信号的（opencode
+的请求带 `_meta.opencode/child-session`，经补丁翻译），`human_request` 事件的
+envelope `subagent` 字段带上该归属（§4.1；决策 17）；翻译不出如实 null，不做
+假归属。子代理归属不参与去重键——同一问题是否重复只看 §7.1.6 的键。
 
 决策记录：设计文档《agent 发起的人工请求与异常收尾后的接续策略（设计）》§4.2
 「决定 D-6」（决策点汇总见该文档 §4.8 的 D-6 条）。本节是规则全文，baton 与
