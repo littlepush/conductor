@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 
 import { Icon } from "./icons";
+import { MENU_PANEL_MAX_HEIGHT } from "./menuPanel";
 import styles from "./Select.module.css";
 
 // 下拉选择器（S0.3：closed / focus 打开中 / disabled 三态；
@@ -19,10 +20,8 @@ export interface SelectOption {
   groupNote?: string;
 }
 
-// 面板最高显示 10 行条目，超出部分滚动（通用标准，防止选项过多时顶出屏幕）。
-// 高度口径与 CSS .panel 的 max-height 保持一致：
-// 10 行条目（每行约 28px）+ 条目间距 2px * 9 + 面板上下 padding 6px * 2。
-export const SELECT_PANEL_MAX_HEIGHT = 10 * 28 + 9 * 2 + 12;
+// 兼容旧引用：面板最大高度统一走共享常量 MENU_PANEL_MAX_HEIGHT（menuPanel.ts）。
+export const SELECT_PANEL_MAX_HEIGHT = MENU_PANEL_MAX_HEIGHT;
 
 interface SelectProps {
   value: string | null;

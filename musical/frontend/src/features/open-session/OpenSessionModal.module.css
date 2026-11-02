@@ -135,6 +135,15 @@
   border-radius: 4px;
   box-shadow: 0 8px 20px #000000aa;
   padding: 6px;
+  display: flex;
+  flex-direction: column;
+}
+
+/* 候选列表滚动区：最多显示 10 行条目，超出部分滚动（高度口径见 components/menuPanel.ts 的
+ * MENU_PANEL_MAX_HEIGHT，与通用 Select 面板一致）；底部脚注（completionNote）不卷进滚动区。 */
+.completionScroll {
+  flex: none;
+  overflow-y: auto;
 }
 
 .completionRow {
@@ -178,6 +187,7 @@
 }
 
 .completionNote {
+  flex: none;
   margin-top: 4px;
   padding: 3px 8px 2px;
   font-family: var(--font-mono);

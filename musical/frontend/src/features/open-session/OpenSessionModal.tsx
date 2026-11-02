@@ -19,6 +19,7 @@ import { loadRecentWorkdirs, touchRecentWorkdir, type RecentWorkdir } from "../.
 import { DRAFT_KEY_BLANK, useDraftStore } from "../../stores/draft";
 import { useServersStore } from "../../stores/servers";
 import { useOpenSessionStore } from "../../stores/openSession";
+import { MENU_PANEL_MAX_HEIGHT } from "../../components/menuPanel";
 import { completionNote, filterRecents, joinDirPath, lastSegmentOf, parentDirectoryOf } from "./match";
 import styles from "./OpenSessionModal.module.css";
 
@@ -384,42 +385,44 @@ function CompletionPanel({
   const dirsAvailable = serverDirs !== null && serverOnline;
   return (
     <div className={styles.completion} role="listbox">
-      {(recents.length > 0 || !dirsAvailable) && (
-        <div className={styles.completionGroupHead}>RECENT · local · pinned</div>
-      )}
-      {recents.map((item, index) => (
-        <button
-          key={`${item.serverId}:${item.workdir}`}
-          type="button"
-          role="option"
-          aria-selected={index === 0}
-          className={`${styles.completionRow} ${index === 0 ? styles.active : ""}`}
-          onClick={() => onPick(item)}
-        >
-          <Icon name="folder" size={13} className={styles.folderIcon} />
-          {item.workdir}
-          <span className={styles.serverTag}>{serverById(item.serverId)?.name.toLowerCase() ?? item.serverId}</span>
-        </button>
-      ))}
-      {dirsAvailable && serverDirs.length > 0 && (
-        <>
-          <div className={styles.completionGroupHead}>SERVER DIRS · dirs only</div>
-          {serverDirs.map((dir, index) => (
-            <button
-              key={dir}
-              type="button"
-              role="option"
-              aria-selected={recents.length === 0 && index === 0}
-              className={`${styles.completionRow} ${recents.length === 0 && index === 0 ? styles.active : ""}`}
-              onClick={() => onPickDir(dir)}
-            >
-              <Icon name="folder" size={13} className={styles.folderIcon} />
-              {dir}
-              <span className={styles.serverTag}>dir</span>
-            </button>
-          ))}
-        </>
-      )}
+      <div className={styles.completionScroll} style={{ maxHeight: MENU_PANEL_MAX_HEIGHT }}>
+        {(recents.length > 0 || !dirsAvailable) && (
+          <div className={styles.completionGroupHead}>RECENT · local · pinned</div>
+        )}
+        {recents.map((item, index) => (
+          <button
+            key={`${item.serverId}:${item.workdir}`}
+            type="button"
+            role="option"
+            aria-selected={index === 0}
+            className={`${styles.completionRow} ${index === 0 ? styles.active : ""}`}
+            onClick={() => onPick(item)}
+          >
+            <Icon name="folder" size={13} className={styles.folderIcon} />
+            {item.workdir}
+            <span className={styles.serverTag}>{serverById(item.serverId)?.name.toLowerCase() ?? item.serverId}</span>
+          </button>
+        ))}
+        {dirsAvailable && serverDirs.length > 0 && (
+          <>
+            <div className={styles.completionGroupHead}>SERVER DIRS · dirs only</div>
+            {serverDirs.map((dir, index) => (
+              <button
+                key={dir}
+                type="button"
+                role="option"
+                aria-selected={recents.length === 0 && index === 0}
+                className={`${styles.completionRow} ${recents.length === 0 && index === 0 ? styles.active : ""}`}
+                onClick={() => onPickDir(dir)}
+              >
+                <Icon name="folder" size={13} className={styles.folderIcon} />
+                {dir}
+                <span className={styles.serverTag}>dir</span>
+              </button>
+            ))}
+          </>
+        )}
+      </div>
       <div className={styles.completionNote}>
         {browseMode
           ? `${recents.length} local recents${dirsAvailable ? ` · ${serverDirs.length} server dirs` : ""}`
