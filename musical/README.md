@@ -246,6 +246,22 @@ macOS 菜单栏应用 stand 在 API Token 凭证模式下打开控制台时，�
 | 静态检查 | `eslint`、`@eslint/js`、`typescript-eslint`、`eslint-plugin-react-hooks` |
 | 图标 | 内联 SVG，图形取自 lucide（ISC），与 Penpot 设计稿引用的图标库一致，**不引 npm 包**，见下文「图形资产」 |
 
+## 时间线事件流装配模型（Issue #51 阶段 D）
+
+S2 时间线的渲染模型是**按时间排序的事件实例列表**（代码在 `features/console/timeline/model.ts` 的装配层）：没有槽位，每条事件自带 `type`（决定行组件）、`sortTime`（决定位置）、`subagent`（决定嵌套归属），三层渲染：
+
+1. **第一层 · 按 type 选行组件**：`user_input` / `thinking` / `message` / `tool_call` / `human_request` / `formatter` / `artifact` / `verdict` / `job_header` 各对应一行组件；thinking、message、tool_call 交错出现是 agent 的正常输出形态，按事件时间逐行平铺。
+2. **第二层 · 按 subagent 嵌套**：`subagent` 非空的事件按子代理名收拢为一个 `subagent_group`（一个子代理一组，位置 = 首见事件时间，决策 D6；默认收起，行组件见 !145 定稿）。zcode 等不提供子代理信号的 provider，事件如实平铺，`spawn_subagent` 工具行展开区附说明文字。
+3. **第三层 · 按 job 分段**：多 job 的编排轮次，`job_header`（C/Job Section Header 定稿）按开始时间插进时间轴，分段归属 = 排序后的相邻关系（分段头之后到下一个分段头之间的条目属于该分段）；单 job 的直接对话轮次不渲染分段头（决策 D5）。
+
+装配是纯函数：`assemble`（实例化 → 全局排序 `(sortTime, tieBreak, key)` → 子代理收拢）与 `assembleSegments`（分段切切 + D5 剥离），装配不变量（排序稳定、闭合消息与流式项互斥、组内时间序、分段边界只由分段头位置决定）由 `model.test.ts` 断言。
+
+摄取层口径：
+
+- live 流式聚合键为 `(message_id, role, subagent)` 三元组（与服务端协议 §5.5 一致），闭合消息帧按同一三元组删除对应 live 项；
+- `human_request` 事件登记完整提问记录（`humanRequests`），提问记录行只呈现不交互（横幅是唯一操作入口），结局三态由前端推导（`humanRequestOutcome`：等待 / 已拒绝 / 已取消 / 已回答），历史 turn 由 REST events 重放补齐；
+- Export Transcript 按同一事件序列输出 markdown。
+
 ## 图形资产
 
 Logo 三件套与图标集的图形**一律从设计稿源文件导出**，不看图临摹：
