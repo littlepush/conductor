@@ -14,6 +14,7 @@ import { useOpenedSessionsStore } from "../../stores/openedSessions";
 import { useServersStore } from "../../stores/servers";
 import { usePanelsStore, selectPanels } from "../../stores/panels";
 import { useOpenSessionStore } from "../../stores/openSession";
+import { isBlankDraftVisible } from "./sendLogic";
 import { closeInstance, currentInstanceFromLocation } from "./closeInstance";
 import type { ConsoleFixture } from "./consoleFixture";
 import { SessionItem } from "./SessionItem";
@@ -182,8 +183,7 @@ export function Sidebar() {
   }
 
   const blankOnTop = (serverId: string) =>
-    serverId === activeServerId &&
-    (draft.workdir.trim() !== "" || draft.text.trim() !== "" || draft.attachments.length > 0);
+    serverId === activeServerId && isBlankDraftVisible(draft);
 
   // 空清单态（S2.9 定稿）：没有任何已打开会话、草稿也没有内容
   const totalOpened = opened.length;
