@@ -352,28 +352,38 @@
 }
 
 /* 文件类 tool_call 标题 = 文件查看抽屉入口（navigation.md「S2 消息区」）：
-   可点链接色同文本、悬浮提亮；根外目标置灰不可点（§13.4，与 FILES 行同口径） */
+   可点链接色同文本、悬浮提亮；根外目标置灰不可点（§13.4，与 FILES 行同口径）
+   点击口径：行头整体点击展开（.toolRow 的 onClick），只有这段路径文字
+   本身可点开文件，因此链接只占文字实际宽度（flex: 0 1 auto），
+   右侧空白交给 .toolRowSpacer 占位，避免整条横条都成了链接点击区 */
 .toolFileLink {
   border: none;
   background: transparent;
   padding: 0;
   font: inherit;
   color: var(--text-dim);
-  /* 与 .toolTitle 同一伸缩口径（flex:1 把耗时/箭头推到行右缘）；
-     button 的 min-width 默认 auto 不收缩，须显式置 0（C-ToolCall_Row 组件基准 400 宽） */
-  flex: 1 1 0;
+  /* 只占文字实际宽度；button 的 min-width 默认 auto 不收缩，须显式置 0 */
+  flex: 0 1 auto;
   min-width: 0;
   text-align: left;
   overflow: hidden;
   white-space: nowrap;
   text-overflow: ellipsis;
   cursor: pointer;
+  /* 可点区域只有文字，加下划线让"这里能点"一眼可辨 */
+  text-decoration: underline;
+  text-decoration-color: color-mix(in srgb, var(--text-dim) 55%, transparent);
+  text-underline-offset: 3px;
 }
 
 .toolFileLink:hover {
   color: var(--text-primary);
-  text-decoration: underline;
-  text-underline-offset: 3px;
+  text-decoration-color: var(--text-primary);
+}
+
+/* 链接右侧的弹性空白：把耗时/箭头推到行右缘，点击落在行头（展开） */
+.toolRowSpacer {
+  flex: 1 1 0;
 }
 
 .toolTitleOutside {

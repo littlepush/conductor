@@ -197,7 +197,8 @@ function ToolCallRowInner({ server, sessionId, turnId, tool, workdir }: ToolCall
         </span>
         <span className={styles.toolName}>{tool.name ?? tool.title ?? "tool"}</span>
         {fileTarget && !fileTarget.outsideRoot ? (
-          <button
+          <>
+            <button
             type="button"
             className={styles.toolFileLink}
             title={fileTarget.display}
@@ -221,6 +222,10 @@ function ToolCallRowInner({ server, sessionId, turnId, tool, workdir }: ToolCall
               return useful ? tool.title : fileTarget.display;
             })()}
           </button>
+          {/* 纯占位弹性元素：把耗时/箭头推到行右缘。行头整体点击展开，
+              只有上面这段文件路径文字可点开文件，因此路径之外的空白不进链接 */}
+          <span className={styles.toolRowSpacer} />
+          </>
         ) : (
           <span
             className={`${styles.toolTitle} ${fileTarget?.outsideRoot ? styles.toolTitleOutside : ""}`}
