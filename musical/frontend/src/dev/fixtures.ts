@@ -330,7 +330,7 @@ const FIXTURE_S1_SESSIONS: Record<string, import("../lib/api/types").SessionItem
   ],
 };
 
-// ---------- S3.5 Storage：stats 七组指标（api.md §14，daily_days 7 与 30 两版） ----------
+// ---------- S3.7 Statistics：stats 指标组（api.md §14，daily_days 7 与 30 两版） ----------
 
 
 function dailyEntries(days: number, counts7: number[]): StatsResponse["daily_turns"] {
@@ -344,10 +344,16 @@ function dailyEntries(days: number, counts7: number[]): StatsResponse["daily_tur
   });
 }
 
-const FIXTURE_STATS_SHARED: Pick<StatsResponse, "turns_7d" | "jobs_7d" | "sessions"> = {
-  turns_7d: { count: 128, prev_count: 108, delta_pct: 18.5 },
-  jobs_7d: { count: 436, formatter_count: 41 },
-  sessions: { total: 8, active: 1, waiting: 1 },
+// sessions 是当前时点快照，不随窗口切换；turns / jobs 跟随窗口
+const FIXTURE_STATS_BY_WINDOW: Record<"7" | "30", Pick<StatsResponse, "turns" | "jobs">> = {
+  "7": {
+    turns: { count: 128, prev_count: 108, delta_pct: 18.5 },
+    jobs: { count: 436, formatter_count: 41 },
+  },
+  "30": {
+    turns: { count: 432, prev_count: 391, delta_pct: 10.5 },
+    jobs: { count: 1521, formatter_count: 133 },
+  },
 };
 
 // tokens / provider_share / outcomes 跟随窗口切换：7 天窗口的数值明显小于 30 天窗口，
@@ -383,14 +389,21 @@ const WINDOWED_STATS: Record<"7" | "30", Pick<StatsResponse, "tokens" | "provide
 
 const DESIGN_DAILY_COUNTS = [18, 24, 12, 30, 26, 33, 21];
 
+// sessions 是当前时点快照（api.md §14），两版共用
+const FIXTURE_SESSIONS: Pick<StatsResponse, "sessions"> = {
+  sessions: { total: 8, active: 1, waiting: 1 },
+};
+
 const FIXTURE_STATS: Record<"7" | "30", StatsResponse> = {
   "7": {
-    ...FIXTURE_STATS_SHARED,
+    ...FIXTURE_STATS_BY_WINDOW["7"],
+    ...FIXTURE_SESSIONS,
     ...WINDOWED_STATS["7"],
     daily_turns: dailyEntries(7, DESIGN_DAILY_COUNTS),
   },
   "30": {
-    ...FIXTURE_STATS_SHARED,
+    ...FIXTURE_STATS_BY_WINDOW["30"],
+    ...FIXTURE_SESSIONS,
     ...WINDOWED_STATS["30"],
     daily_turns: dailyEntries(30, DESIGN_DAILY_COUNTS),
   },

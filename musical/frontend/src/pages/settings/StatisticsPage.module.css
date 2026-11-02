@@ -217,10 +217,9 @@
 }
 
 .outcomeBar {
-  /* 设计稿堆叠条不是满宽（实测 266-924.5，宽 658） */
+  /* 堆叠条占满轨道（各段宽度按 pct 百分比，后端保证 pct 之和恰为 100） */
   display: flex;
-  width: 658px;
-  max-width: 100%;
+  width: 100%;
   height: 10px;
   border-radius: var(--radius-pill);
   overflow: hidden;

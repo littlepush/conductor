@@ -157,8 +157,8 @@ final class MenuContentTests: XCTestCase {
     /// 构造只带统计行关心字段的 /api/stats 应答快照
     private func makeStats(turns: Int, tokensTotal: Int, tokensAvailable: Bool) throws -> StatsSnapshot {
         let json = """
-        {"turns_7d": {"count": \(turns), "prev_count": 0, "delta_pct": null},
-         "tokens_7d": {"input": \(tokensTotal / 2), "output": \(tokensTotal / 2), "total": \(tokensTotal), "available": \(tokensAvailable)},
+        {"turns": {"count": \(turns), "prev_count": 0, "delta_pct": null},
+         "tokens": {"input": \(tokensTotal / 2), "output": \(tokensTotal / 2), "total": \(tokensTotal), "available": \(tokensAvailable)},
          "tokens": {"input": 0, "output": 0, "total": 0, "available": false},
          "sessions": {"total": 0, "active": 0, "waiting": 0}}
         """

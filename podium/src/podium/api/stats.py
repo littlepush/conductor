@@ -1,15 +1,13 @@
 """The usage stats endpoint (W7 / T8): the read-only aggregation of GET /api/stats.
 
-The data source of the seven metric groups of the Storage page of design S3.5.
+The data source of the metric groups of the Storage page of design S3.5.
 Readings (api.md §14):
 
 - All time windows are computed in UTC; a turn / job belongs to a window by created_at;
 - ``daily_days`` governs every windowed metric that follows the page's
-  7d / 30d switch: daily_turns, tokens, provider_share and outcomes. It
-  defaults to 7 and only accepts 7 / 30, any other value -> 400;
-- The fixed-window metrics take no parameters: turns_7d / jobs_7d /
-  tokens_7d are fixed at 7 days, and sessions is the state at the current
-  moment (no window);
+  7d / 30d switch: turns, jobs, daily_turns, tokens, provider_share and
+  outcomes. It defaults to 7 and only accepts 7 / 30, any other value -> 400;
+- sessions is the state at the current moment (no window);
 - The data volume of a single-machine personal deployment is small: the store
   fetches only the few columns the stats need, and the grouping and summing
   are done in Python in this module, without relying on the SQLite JSON
@@ -29,8 +27,6 @@ from podium.appkeys import KEY_STORE
 # The only two values daily_days accepts (the 7d / 30d switch of the design)
 DAILY_DAYS_DEFAULT = 7
 DAILY_DAYS_CHOICES = (7, 30)
-# Fixed windows: turns / jobs / tokens_7d are fixed at 7 days
-TURNS_WINDOW_DAYS = 7
 
 
 def _parse_daily_days(request: web.Request) -> int | web.Response:
@@ -62,6 +58,28 @@ def _round_pct(part: int | float, total: int | float) -> int:
     if not total:
         return 0
     return int(part * 100 / total + 0.5)
+
+
+def _round_pct_series(counts: list[int]) -> list[int]:
+    """Round a set of percentages by the largest remainder method, so they sum to exactly 100.
+
+    Rounding each segment on its own (``_round_pct``) can leave the sum one or two
+    points short of 100 and the stacked outcome bar would not fill the track. The
+    method: floor every segment first, then hand the leftover points to the
+    largest fractional remainders (ties go to the earlier entry, which is the
+    larger count because the caller sorts by count descending). When the total is
+    0 every segment is 0.
+    """
+    total = sum(counts)
+    if not total:
+        return [0] * len(counts)
+    exact = [count * 100 / total for count in counts]
+    floors = [int(value) for value in exact]
+    remaining = 100 - sum(floors)
+    order = sorted(range(len(counts)), key=lambda i: exact[i] - floors[i], reverse=True)
+    for i in order[:remaining]:
+        floors[i] += 1
+    return floors
 
 
 def _usage_tokens(usage_json: str | None) -> tuple[float, float, bool]:
@@ -96,20 +114,16 @@ async def get_stats(request: web.Request) -> web.Response:
     store = request.app[KEY_STORE]
     now = datetime.now(UTC)
     # The turn rows are fetched in one go, covering the widest window any
-    # metric needs: the 7-day comparison of turns_7d looks back 14 days, and
-    # the daily_days-governed windows (daily_turns / tokens / provider_share /
-    # outcomes) look back daily_days days; the job rows only need 7 days
-    turn_rows = await store.stats_turn_rows(
-        _iso(now - timedelta(days=max(daily_days, 2 * TURNS_WINDOW_DAYS)))
-    )
-    job_rows = await store.stats_job_rows(_iso(now - timedelta(days=TURNS_WINDOW_DAYS)))
+    # metric needs: the window-over-window comparison of turns looks back
+    # 2 * daily_days days, and the daily_days-governed windows (tokens /
+    # provider_share / outcomes) look back daily_days days; the job rows only
+    # need the daily_days window
+    turn_rows = await store.stats_turn_rows(_iso(now - timedelta(days=2 * daily_days)))
+    job_rows = await store.stats_job_rows(_iso(now - timedelta(days=daily_days)))
     sessions = await store.stats_session_snapshot()
 
-    cur_start = now - timedelta(days=TURNS_WINDOW_DAYS)  # the start of the current 7-day window
-    prev_start = now - timedelta(
-        days=2 * TURNS_WINDOW_DAYS
-    )  # the start of the previous 7-day window
-    window_start = now - timedelta(days=daily_days)  # the daily_days-governed window
+    cur_start = now - timedelta(days=daily_days)  # the start of the current window
+    prev_start = now - timedelta(days=2 * daily_days)  # the start of the previous window
     days = [(now - timedelta(days=i)).date().isoformat() for i in range(daily_days - 1, -1, -1)]
 
     cur_turns = 0
@@ -117,9 +131,6 @@ async def get_stats(request: web.Request) -> web.Response:
     tokens_input: float = 0
     tokens_output: float = 0
     tokens_available = False
-    tokens_7d_input: float = 0
-    tokens_7d_output: float = 0
-    tokens_7d_available = False
     provider_tokens: dict[str, float] = {}
     outcome_counts: dict[str, int] = {}
     daily_counts = {day: 0 for day in days}
@@ -130,9 +141,6 @@ async def get_stats(request: web.Request) -> web.Response:
             daily_counts[day] += 1
         if ts >= cur_start:
             cur_turns += 1
-        elif ts >= prev_start:
-            prev_turns += 1
-        if ts >= window_start:
             input_tokens, output_tokens, has_tokens = _usage_tokens(row["usage_json"])
             if has_tokens:
                 tokens_available = True
@@ -144,11 +152,8 @@ async def get_stats(request: web.Request) -> web.Response:
                         provider_tokens.get(provider, 0) + input_tokens + output_tokens
                     )
             outcome_counts[row["status"]] = outcome_counts.get(row["status"], 0) + 1
-            if has_tokens and ts >= cur_start:
-                # tokens_7d is fixed at 7 days regardless of daily_days
-                tokens_7d_available = True
-                tokens_7d_input += input_tokens
-                tokens_7d_output += output_tokens
+        elif ts >= prev_start:
+            prev_turns += 1
 
     jobs_count = len(job_rows)
     formatter_count = sum(1 for row in job_rows if row["kind"] == "formatter")
@@ -156,11 +161,11 @@ async def get_stats(request: web.Request) -> web.Response:
     total_tokens = tokens_input + tokens_output
     share_sorted = sorted(provider_tokens.items(), key=lambda kv: kv[1], reverse=True)
     outcomes_sorted = sorted(outcome_counts.items(), key=lambda kv: kv[1], reverse=True)
-    total_turns_windowed = sum(outcome_counts.values())
+    outcome_pcts = _round_pct_series([count for _, count in outcomes_sorted])
 
     return web.json_response(
         {
-            "turns_7d": {
+            "turns": {
                 "count": cur_turns,
                 "prev_count": prev_turns,
                 # The comparison keeps 1 decimal place; null faithfully when the previous window is 0
@@ -168,13 +173,7 @@ async def get_stats(request: web.Request) -> web.Response:
                     round((cur_turns - prev_turns) * 100 / prev_turns, 1) if prev_turns else None
                 ),
             },
-            "jobs_7d": {"count": jobs_count, "formatter_count": formatter_count},
-            "tokens_7d": {
-                "input": tokens_7d_input,
-                "output": tokens_7d_output,
-                "total": tokens_7d_input + tokens_7d_output,
-                "available": tokens_7d_available,
-            },
+            "jobs": {"count": jobs_count, "formatter_count": formatter_count},
             "tokens": {
                 "input": tokens_input,
                 "output": tokens_output,
@@ -193,8 +192,8 @@ async def get_stats(request: web.Request) -> web.Response:
                 if tokens > 0
             ],
             "outcomes": [
-                {"status": status, "count": count, "pct": _round_pct(count, total_turns_windowed)}
-                for status, count in outcomes_sorted
+                {"status": status, "count": count, "pct": outcome_pcts[index]}
+                for index, (status, count) in enumerate(outcomes_sorted)
             ],
         }
     )

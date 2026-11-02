@@ -1,8 +1,9 @@
 import Foundation
 
 /// GET /api/stats 应答（api.md §14）里菜单统计行与等待人工判定用到的指标。
-/// 没用到的组（jobs_7d / daily_turns / tokens / provider_share / outcomes）不解析，
-/// podium 多返回字段不影响解码。
+/// 没用到的组（jobs / daily_turns / provider_share / outcomes）不解析，
+/// podium 多返回字段不影响解码。stand 固定带 daily_days=7 请求，
+/// turns / tokens 就是 7 天窗口的口径（菜单行文案「in 7 days」由此而来）。
 public struct StatsSnapshot: Decodable, Equatable {
     /// 7 天任务数与环比（prev_count 为 0 时 delta_pct 如实为 null）
     public struct TurnWindow: Decodable, Equatable {
@@ -30,15 +31,15 @@ public struct StatsSnapshot: Decodable, Equatable {
         public let waiting: Int
     }
 
-    public let turns7d: TurnWindow
-    /// 7 天 token 用量；菜单第二行统计「Tokens in 7 days」消费这里
-    /// （Web 页 TOKENS 卡的窗口跟随 daily_days 切换，用 `tokens` 字段，stand 不消费）
-    public let tokens7d: Tokens
+    public let turns: TurnWindow
+    /// 窗口 token 用量；菜单第二行统计「Tokens in 7 days」消费这里
+    /// （stand 固定 daily_days=7 请求，窗口即 7 天）
+    public let tokens: Tokens
     public let sessions: Sessions
 
     enum CodingKeys: String, CodingKey {
-        case turns7d = "turns_7d"
-        case tokens7d = "tokens_7d"
+        case turns
+        case tokens
         case sessions
     }
 }
@@ -207,9 +208,10 @@ public struct PodiumClient {
         return nil
     }
 
-    /// GET /api/stats：七组指标里取菜单统计与等待判定要的四组（api.md §14）
+    /// GET /api/stats?daily_days=7：取菜单统计与等待判定要的组（api.md §14）；
+    /// stand 要的是固定 7 天口径，显式带 daily_days=7
     public func fetchStats(host: String, port: Int, settings: StandSettings) -> Result<StatsSnapshot, Error> {
-        guard let url = Self.apiURL(host: host, port: port, path: "/api/stats") else {
+        guard let url = Self.apiURL(host: host, port: port, path: "/api/stats", query: "daily_days=7") else {
             return .failure(.unreachable)
         }
         return Self.decoded(from: get(url, settings: settings)) { data in

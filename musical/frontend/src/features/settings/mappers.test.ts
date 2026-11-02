@@ -131,8 +131,8 @@ describe("mapProviderRows", () => {
 });
 
 const stats: StatsResponse = {
-  turns_7d: { count: 128, prev_count: 108, delta_pct: 18.5 },
-  jobs_7d: { count: 436, formatter_count: 41 },
+  turns: { count: 128, prev_count: 108, delta_pct: 18.5 },
+  jobs: { count: 436, formatter_count: 41 },
   tokens: { input: 812000, output: 608000, total: 1420000, available: true },
   sessions: { total: 8, active: 1, waiting: 1 },
   daily_turns: [

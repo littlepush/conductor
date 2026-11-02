@@ -12,9 +12,9 @@ final class PodiumClientTests: XCTestCase {
     func testParseStatsSnapshot() throws {
         let json = """
         {
-          "turns_7d": {"count": 128, "prev_count": 108, "delta_pct": 18.5},
-          "jobs_7d": {"count": 436, "formatter_count": 41},
-          "tokens_7d": {"input": 180000, "output": 120000, "total": 300000, "available": true},
+          "turns": {"count": 128, "prev_count": 108, "delta_pct": 18.5},
+          "jobs": {"count": 436, "formatter_count": 41},
+          "tokens": {"input": 180000, "output": 120000, "total": 300000, "available": true},
           "tokens": {"input": 812000, "output": 608000, "total": 1420000, "available": true},
           "sessions": {"total": 8, "active": 1, "waiting": 1},
           "daily_turns": [{"date": "2026-10-20", "count": 24}],
@@ -23,12 +23,12 @@ final class PodiumClientTests: XCTestCase {
         }
         """
         let snapshot = try JSONDecoder().decode(StatsSnapshot.self, from: Data(json.utf8))
-        XCTAssertEqual(snapshot.turns7d.count, 128)
-        XCTAssertEqual(snapshot.turns7d.deltaPct, 18.5)
-        XCTAssertEqual(snapshot.tokens7d.input, 180000)
-        XCTAssertEqual(snapshot.tokens7d.output, 120000)
-        XCTAssertEqual(snapshot.tokens7d.total, 300000)
-        XCTAssertTrue(snapshot.tokens7d.available)
+        XCTAssertEqual(snapshot.turns.count, 128)
+        XCTAssertEqual(snapshot.turns.deltaPct, 18.5)
+        XCTAssertEqual(snapshot.tokens.input, 180000)
+        XCTAssertEqual(snapshot.tokens.output, 120000)
+        XCTAssertEqual(snapshot.tokens.total, 300000)
+        XCTAssertTrue(snapshot.tokens.available)
         XCTAssertEqual(snapshot.sessions.total, 8)
         XCTAssertEqual(snapshot.sessions.active, 1)
         XCTAssertEqual(snapshot.sessions.waiting, 1)
@@ -36,14 +36,14 @@ final class PodiumClientTests: XCTestCase {
 
     func testParseStatsDeltaNullWhenPrevZero() throws {
         let json = """
-        {"turns_7d": {"count": 3, "prev_count": 0, "delta_pct": null},
-         "tokens_7d": {"input": 0, "output": 0, "total": 0, "available": false},
+        {"turns": {"count": 3, "prev_count": 0, "delta_pct": null},
+         "tokens": {"input": 0, "output": 0, "total": 0, "available": false},
          "tokens": {"input": 0, "output": 0, "total": 0, "available": false},
          "sessions": {"total": 1, "active": 0, "waiting": 0}}
         """
         let snapshot = try JSONDecoder().decode(StatsSnapshot.self, from: Data(json.utf8))
-        XCTAssertNil(snapshot.turns7d.deltaPct)
-        XCTAssertFalse(snapshot.tokens7d.available)
+        XCTAssertNil(snapshot.turns.deltaPct)
+        XCTAssertFalse(snapshot.tokens.available)
     }
 
     // MARK: - 鉴权头

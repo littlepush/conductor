@@ -34,19 +34,20 @@ enum MenuLine {
         }
     }
 
-    /// 统计行 1：Turns in 7 days（podium 既有 turns_7d，只显示数量不显示环比）。
-    /// 取不到数据（还没轮询到 / 401 凭证不匹配）显示「—」。
+    /// 统计行 1：Turns in 7 days（stand 固定 daily_days=7 请求，turns 即 7 天窗口，
+    /// 只显示数量不显示环比）。取不到数据（还没轮询到 / 401 凭证不匹配）显示「—」。
     static func turns(_ stats: StatsSnapshot?) -> String {
-        "Turns in 7 days: \(stats.map { String($0.turns7d.count) } ?? "—")"
+        "Turns in 7 days: \(stats.map { String($0.turns.count) } ?? "—")"
     }
 
-    /// 统计行 2：Tokens in 7 days（M-1 新增的 tokens_7d.total，大数缩写 k/M）。
+    /// 统计行 2：Tokens in 7 days（tokens.total，大数缩写 k/M；stand 固定
+    /// daily_days=7 请求，窗口即 7 天）。
     /// available=false（窗口内没有 token 数据）或取不到数据显示「—」。
     static func tokens(_ stats: StatsSnapshot?) -> String {
-        guard let stats, stats.tokens7d.available else {
+        guard let stats, stats.tokens.available else {
             return "Tokens in 7 days: —"
         }
-        return "Tokens in 7 days: \(abbreviated(stats.tokens7d.total))"
+        return "Tokens in 7 days: \(abbreviated(stats.tokens.total))"
     }
 
     /// 大数缩写：1,420,000 → 1.4M、820,000 → 820k

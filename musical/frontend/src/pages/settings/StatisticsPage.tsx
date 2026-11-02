@@ -20,8 +20,8 @@ import styles from "./StatisticsPage.module.css";
 
 // S3.7 设置 - Statistics（designs/web/screens/S3.7-设置-Statistics.png，走查批 G18）：
 // 自 STORAGE 页拆出的服务器侧统计（浏览器本地数据留在 STORAGE 页）。
-// 当前服务器 GET /api/stats 七组指标（api.md §14，daily_days 决定窗口：
-// daily_turns / tokens / provider_share / outcomes 跟随 7d/30d 切换），
+// 当前服务器 GET /api/stats 各组指标（api.md §14，daily_days 决定窗口：
+// turns / jobs / daily_turns / tokens / provider_share / outcomes 跟随 7d/30d 切换），
 // tokens available=false 时该卡隐藏。
 
 interface StatisticsFixture {
@@ -130,10 +130,10 @@ function ServerStats({
     <>
       <div className={styles.cards}>
         <div className={styles.statCard}>
-          <span className={styles.statLabel}>TURNS · 7d</span>
+          <span className={styles.statLabel}>TURNS · {dailyDays}d</span>
           <span className={styles.statValue}>{cards.turns.count}</span>
           {cards.turns.delta !== null && (
-            <span className={styles.statSub}>↑ {cards.turns.delta}% vs prev 7d</span>
+            <span className={styles.statSub}>↑ {cards.turns.delta}% vs prev {dailyDays}d</span>
           )}
         </div>
         {stats.tokens.available && (
@@ -146,7 +146,7 @@ function ServerStats({
           </div>
         )}
         <div className={styles.statCard}>
-          <span className={styles.statLabel}>JOBS · 7d</span>
+          <span className={styles.statLabel}>JOBS · {dailyDays}d</span>
           <span className={styles.statValue}>{cards.jobs.count}</span>
           <span className={styles.statSub}>incl. {cards.jobs.formatterCount} formatter</span>
         </div>

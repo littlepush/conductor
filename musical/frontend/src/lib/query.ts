@@ -41,7 +41,7 @@ export const queryKeys = {
   templates: (serverId: string) => [serverId, "templates"] as const,
   /** 模板详情（S3.3 画布） */
   template: (serverId: string, name: string) => [serverId, "templates", name] as const,
-  /** 用量统计（S3.5；daily_days 参与键，7d/30d 切换即换缓存） */
+  /** 用量统计（S3.7；daily_days 参与键，7d/30d 切换即换缓存） */
   stats: (serverId: string, dailyDays: 7 | 30) => [serverId, "stats", dailyDays] as const,
   /** 列目录（文件查看抽屉；path 参与键） */
   fsList: (serverId: string, sessionId: string, path: string) =>

@@ -69,8 +69,8 @@ export interface StatCardsModel {
 export function mapStatCards(stats: StatsResponse): StatCardsModel {
   return {
     turns: {
-      count: String(stats.turns_7d.count),
-      delta: formatDeltaPct(stats.turns_7d.delta_pct),
+      count: String(stats.turns.count),
+      delta: formatDeltaPct(stats.turns.delta_pct),
     },
     tokens: {
       total: formatTokenCount(stats.tokens.total),
@@ -78,8 +78,8 @@ export function mapStatCards(stats: StatsResponse): StatCardsModel {
       output: formatTokenCount(stats.tokens.output),
     },
     jobs: {
-      count: String(stats.jobs_7d.count),
-      formatterCount: stats.jobs_7d.formatter_count,
+      count: String(stats.jobs.count),
+      formatterCount: stats.jobs.formatter_count,
     },
     sessions: {
       total: stats.sessions.total,
