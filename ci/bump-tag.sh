@@ -48,7 +48,7 @@ else
         MINOR=$(echo "$BASE" | cut -d. -f2)
         PATCH=$(echo "$BASE" | cut -d. -f3)
         NEXT_VERSION="$MAJOR.$MINOR.$((PATCH + 1))"
-        echo "tag 历史最新版本是 $LATEST_TAG，patch 位加一得：$NEXT_VERSION"
+        echo "tag 历史最新版本是 ${LATEST_TAG}，patch 位加一得：${NEXT_VERSION}"
     else
         # 路径三：没有历史 tag，回退用 podium 的版本号当第一个发布版本，不做加一
         NEXT_VERSION=$(read_podium_version)
@@ -68,7 +68,7 @@ if git rev-parse -q --verify "refs/tags/$TAG" >/dev/null; then
     exit 1
 fi
 if git ls-remote --tags origin "refs/tags/$TAG" | grep -q "$TAG"; then
-    echo "错误：远程已存在 tag $TAG，不能重复发同一个版本。" >&2
+    echo "错误：远程已存在 tag ${TAG}，不能重复发同一个版本。" >&2
     exit 1
 fi
 
@@ -78,7 +78,7 @@ git config user.email "${GITLAB_USER_EMAIL:-ci@example.com}"
 git tag -a "$TAG" -m "release $NEXT_VERSION (pipeline ${CI_PIPELINE_ID:-local})"
 
 if git push "$PUSH_URL" "$TAG"; then
-    echo "已推送 tag $TAG，tag 流水线将自动开始打包与发布。"
+    echo "已推送 tag ${TAG}，tag 流水线将自动开始打包与发布。"
 else
     echo "错误：tag 推送失败，请检查 RELEASE_PUSH_TOKEN 的权限。" >&2
     exit 1

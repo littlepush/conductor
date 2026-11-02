@@ -9,9 +9,9 @@ FAILED=0
 check_cmd() {
     local name="$1"
     if command -v "$name" >/dev/null 2>&1; then
-        echo "[通过] $name：$(command -v "$name")"
+        echo "[通过] ${name}：$(command -v "$name")"
     else
-        echo "[缺失] $name：找不到该命令，请在 runner 机器上补装。" >&2
+        echo "[缺失] ${name}：找不到该命令，请在 runner 机器上补装。" >&2
         FAILED=1
     fi
 }

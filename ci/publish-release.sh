@@ -86,7 +86,7 @@ if [ "$CREATE_CODE" = "201" ]; then
 elif [ "$CREATE_CODE" = "409" ] || echo "$CREATE_RESP" | grep -q 'already exists'; then
     echo "Release $TAG 已存在，跳过创建。"
 else
-    echo "错误：创建 Release 失败（HTTP $CREATE_CODE）：" >&2
+    echo "错误：创建 Release 失败（HTTP ${CREATE_CODE}）：" >&2
     echo "$CREATE_RESP" >&2
     exit 1
 fi
