@@ -29,9 +29,10 @@ fi
 
 # 从上传响应里解析出相对路径。必须优先用 jq 解析 JSON；runner 没有 jq 时
 # 退回 sed，并用 [,{] 锚定字段开头，避免贪婪匹配命中 "full_path":" 里
-# 夹带的 "path":" 子串（v0.1.1 发布时曾因此拼出双重前缀的 404 链接）。
-# 相对路径统一取 url 字段（形如 /uploads/<secret>/<文件名>），它是
-# 项目 Web 地址下的永久下载路径；full_path 带 /-/ 前缀，不能当下载地址用。
+# 夹带的 "path":" 子串。
+# 相对路径统一取 full_path 字段（形如 /-/project/<项目ID>/uploads/<secret>/<文件名>）。
+# 实测（Issue #43）本实例浏览器能直接下载的是 full_path 拼站点根地址；响应里的
+# url 字段是项目 Web 地址下的相对路径，拼出来会 404，不能当下载地址用。
 extract_rel_path() {
     local resp="$1" field="$2"
     if command -v jq >/dev/null 2>&1; then
@@ -77,16 +78,16 @@ api_post_check() {
 }
 
 # ---- 第一步：上传安装包到项目 uploads（永久保存，不随 artifacts 过期） ----
-# 上传并解析响应，拼出永久下载地址（项目 Web 地址 + 响应里的 url 字段）。
+# 上传并解析响应，拼出永久下载地址（站点根地址 + 响应里的 full_path 字段）。
 upload_asset() {
     local file="$1"
     local resp rel_path asset_url
     resp=$(api_post_check 201 - "上传 $file" \
         -F "file=@${file}" \
         "$API/projects/${CI_PROJECT_ID}/uploads")
-    rel_path=$(extract_rel_path "$resp" "url")
+    rel_path=$(extract_rel_path "$resp" "full_path")
     if [ -n "$rel_path" ]; then
-        asset_url="${CI_PROJECT_URL}${rel_path}"
+        asset_url="${CI_SERVER_URL}${rel_path}"
     fi
     if [ -z "$asset_url" ]; then
         echo "错误：上传 $file 失败，拿不到相对路径。原始响应如下：" >&2
