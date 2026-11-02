@@ -30,7 +30,7 @@ function check(name, actual, expected, tol = 1) {
 async function main() {
   const server = await createServer({
     root: FRONTEND_DIR,
-    server: { port: 5199, strictPort: true },
+    server: { port: 5199, strictPort: true, host: "127.0.0.1" },
     logLevel: "warn",
   });
   await server.listen();

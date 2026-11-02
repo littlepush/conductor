@@ -416,7 +416,8 @@ async function main() {
 
   const server = await createServer({
     root: FRONTEND_DIR,
-    server: { port: 5199, strictPort: true },
+    // 显式绑 127.0.0.1：新版本 vite 默认只绑 localhost（::1），页面走 127.0.0.1 会拒连
+    server: { port: 5199, strictPort: true, host: "127.0.0.1" },
     logLevel: "warn",
   });
   await server.listen();
