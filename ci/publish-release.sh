@@ -27,6 +27,20 @@ if [ -z "$DMG" ] || [ -z "$TARGZ" ]; then
     exit 1
 fi
 
+# 从上传响应里解析出相对路径。必须优先用 jq 解析 JSON；runner 没有 jq 时
+# 退回 sed，并用 [,{] 锚定字段开头，避免贪婪匹配命中 "full_path":" 里
+# 夹带的 "path":" 子串（v0.1.1 发布时曾因此拼出双重前缀的 404 链接）。
+# 相对路径统一取 url 字段（形如 /uploads/<secret>/<文件名>），它是
+# 项目 Web 地址下的永久下载路径；full_path 带 /-/ 前缀，不能当下载地址用。
+extract_rel_path() {
+    local resp="$1" field="$2"
+    if command -v jq >/dev/null 2>&1; then
+        printf '%s' "$resp" | jq -r --arg f "$field" '.[$f] // empty'
+    else
+        printf '%s' "$resp" | sed -n "s/.*[,{]\"$field\":\"\\([^\"]*\\)\".*/\\1/p"
+    fi
+}
+
 # 从各组件的 pyproject.toml 读版本号，写进 Release 描述
 read_version() {
     sed -n 's/^version *= *"\([^"]*\)".*/\1/p' "$1" | head -n 1
@@ -35,9 +49,6 @@ PODIUM_V=$(read_version podium/pyproject.toml)
 BATON_V=$(read_version baton/pyproject.toml)
 MUSICAL_V=$(read_version musical/pyproject.toml)
 
-# 上传并解析响应。runner 的 curl 版本较老（< 7.76）不支持 --fail-with-body，
-# 这里统一用「响应体加 HTTP 状态码」的方式拿结果：请求失败时既能输出 GitLab
-# 的错误信息，又能以非 0 退出。
 api_post() {
     # 用法：api_post <接口路径> <curl 参数...>；输出「响应体 + 状态码」两段
     curl -sS -w '\n%{http_code}' -H "$AUTH_HEADER" "$@"
@@ -66,27 +77,16 @@ api_post_check() {
 }
 
 # ---- 第一步：上传安装包到项目 uploads（永久保存，不随 artifacts 过期） ----
-# 拼安装包的长期下载地址：不同版本的 GitLab 返回字段不一样，按优先级依次取
-# path（老版）→ full_path（新版，以 /-/uploads/ 开头）→ url。
+# 上传并解析响应，拼出永久下载地址（项目 Web 地址 + 响应里的 url 字段）。
 upload_asset() {
     local file="$1"
     local resp rel_path asset_url
     resp=$(api_post_check 201 - "上传 $file" \
         -F "file=@${file}" \
         "$API/projects/${CI_PROJECT_ID}/uploads")
-    rel_path=$(echo "$resp" | sed -n 's/.*"path":"\([^"]*\)".*/\1/p')
+    rel_path=$(extract_rel_path "$resp" "url")
     if [ -n "$rel_path" ]; then
-        asset_url="https://code.impush.cc/pushlab/conductor/${rel_path}"
-    else
-        rel_path=$(echo "$resp" | sed -n 's/.*"full_path":"\([^"]*\)".*/\1/p')
-        if [ -n "$rel_path" ]; then
-            asset_url="https://code.impush.cc/pushlab/conductor${rel_path}"
-        else
-            rel_path=$(echo "$resp" | sed -n 's/.*"url":"\([^"]*\)".*/\1/p')
-            if [ -n "$rel_path" ]; then
-                asset_url="https://code.impush.cc${rel_path}"
-            fi
-        fi
+        asset_url="${CI_PROJECT_URL}${rel_path}"
     fi
     if [ -z "$asset_url" ]; then
         echo "错误：上传 $file 失败，拿不到相对路径。原始响应如下：" >&2
