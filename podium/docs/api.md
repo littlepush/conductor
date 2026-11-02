@@ -197,6 +197,9 @@ agent 运行中发起人工请求（授权或提问）时，baton 挂起并上�
 `on_human_request` 下发决定（DSL 与收尾规则见 templates.md §8）。决定经内部
 通道 `/ws/baton` 下发，不对客户端暴露。
 
+处理方式按轮次分流：模板步骤缺省 `terminate`（步骤内未声明时），**无模板轮次
+（简单直接对话）固定 `pause`**（进 §4.2f 的等待，不再自动拒绝）。
+
 turn 收尾后的形态：
 
 | 字段 | 值 |
@@ -388,7 +391,7 @@ curl -X DELETE http://127.0.0.1:4099/api/sessions/$SID    # 204
 | `POST /api/sessions/{sid}/turns/{tid}/cancel` | 取消在途 turn → 202 `{"turn_id","cancel_via":"command"\|"sigterm"}`；终态 → 409 `turn_not_cancellable`。T3 多播：对该 turn 的全部在途上下文逐个处理——有活动 baton 连接走 `cancel_turn` 命令，无连接向进程发 SIGTERM（协议声明二者等价）；并行轮的多个在途分支一并终止 |
 | `POST /api/sessions/{sid}/turns/{tid}/human-input` | 人工应答提交（C5 §4.2d / pause §4.2f）→ 按等待类型分流：`declared` 返回 202 `{"job_id","status":"completed"}`，body `{"text": "<意见全文>", "verdict": "<结论>"}`；`agent_question` 返回 202 `{"job_id","status":"running"}`，body `{"choice": "<选项>", "text": "<可选补充>"}`。校验：两个字段都没有 → 400；`declared` 路径 `text` 必填非空（400），声明 marker 契约的步骤 `verdict` 必填且 ∈ 枚举（400），未声明契约不允许 verdict（400）；`agent_question` 路径 `choice` 必填非空且属于该请求的选项（400），`text` 可选；无等待中的人工确认（重复 / 迟到提交）→ 409 `not_waiting`；turn 归属不符 → 404。`declared` 路径提交成功：text 全文物化为归因于 human job 的消息（role=user / origin=human），契约值直接取 verdict，引擎从该 job 接续推进（含进程重启后的 resume 路径）；`agent_question` 路径提交成功：答案透传给正在等待的 agent，job 回到 running，不物化消息 |
 | `GET /api/sessions/{sid}/turns/{tid}/messages` | turn 历史（归一化消息，分页） |
-| `GET /api/sessions/{sid}/turns/{tid}/tool_calls[?include=raw]` | 工具调用快照；**`?include=raw` 才含 raw 字段** |
+| `GET /api/sessions/{sid}/turns/{tid}/tool_calls[?include=raw]` | 工具调用快照；条目含 `subagent`（归属子代理名，null = 主 agent，Issue #51）；**`?include=raw` 才含 raw 字段** |
 | `GET /api/sessions/{sid}/turns/{tid}/jobs/{job_id}[?include=prompt_history]` | job 详情（条目形态见 §4.2c）；**`?include=prompt_history` 才含 prompt_history**（纠正提示历史，W10），默认不含 |
 | `GET /api/sessions/{sid}/turns/{tid}/events?after_seq=&limit=` | 原始事件顺序翻页（排障 / 客户端补洞） |
 | `GET /api/sessions/{sid}/turns/{tid}/transitions` | 转移评估记录（W8 / G8，`job_transitions` 审计表只读查询，分页，id 升序 = 评估顺序）；条目形态与 detail 口径见 §4.2c；分流 / 并行场景下前端据此显示每条规则的命中与去向 |

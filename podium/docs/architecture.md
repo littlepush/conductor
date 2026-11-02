@@ -55,7 +55,7 @@ podium/
 │   ├── ws_client.py          # /ws/client 实时订阅（hello/subscribe/推送/慢消费者断开）
 │   ├── terminal.py           # W9：/ws/terminal 服务器终端通道（PTY 子进程生命周期、input/resize/output/exit 帧协议、并发上限与环形缓冲背压）
 │   ├── internal/
-│   │   ├── baton_ws.py       # /ws/baton：attach 校验 / prompt 时机 / 事件摄取去重 / 人工请求决定下发（terminate 决定 / pause 等待）
+│   │   ├── baton_ws.py       # /ws/baton：attach 校验 / prompt 时机 / 事件摄取去重 / 人工请求决定下发（模板步骤缺省 terminate / 无模板轮次固定 pause 等待）
 │   │   └── binding.py        # binding GET/PUT（冻结路径）
 │   └── api/
 │       ├── errors.py         # 统一错误形态与分页解析
@@ -193,7 +193,7 @@ pause 等待（步骤声明 `on_human_request: "pause"`）：baton 挂起上报
 
 ## 5. 数据模型与写入时机
 
-14 张表（13 张业务表 + meta 元信息表；`meta.schema_version=6`）：`meta` / `sessions` / `bindings` / `turns` / `messages` / `tool_calls` / `events` / `metadata_snapshots` / `templates` / `jobs` / `artifacts` / `job_transitions` / `job_activations`（编排 4 表见设计文档 §7）/ `queued_tasks`（排队任务，设计 §4.2）。
+14 张表（13 张业务表 + meta 元信息表；`meta.schema_version=8`）：`meta` / `sessions` / `bindings` / `turns` / `messages` / `tool_calls` / `events` / `metadata_snapshots` / `templates` / `jobs` / `artifacts` / `job_transitions` / `job_activations`（编排 4 表见设计文档 §7）/ `queued_tasks`（排队任务，设计 §4.2）。
 
 > schema 演进（启动时按版本号守卫自动迁移，可重复执行）：
 > - 1 → 2（2026-10-19，C0）：新增编排 4 表；`turns` 建新表复制（加 `mode` /
@@ -221,8 +221,8 @@ pause 等待（步骤声明 `on_human_request: "pause"`）：baton 挂起上报
 | jobs / artifacts / job_transitions | 编排引擎按步骤推进写入（C3）；pause 等待时 job 的 `wait_kind` 与 `waiting_request_json` 在进入等待时写入，等待解除或 job 进终态时清空 | job 行（step / formatter 两类）、产物（overwrite / append）、转移评估审计 |
 | job_activations | 编排引擎每次转移命中写入一行（与转移审计行同一事务提交，两笔要么都在、要么都不在）；进入步骤时 state 从 `pending` 补为 `entered`（`voided` 自 T2 分流使用：失败终止 / 死锁防护时队列摘除的未进入激活） | 激活登记：进入步骤的权威记录（轮编号 wave_seq 与来源 job）；接续重建与审计查询以此为准。T2 起 wave_seq 承载分流轮语义：轮仅由分流评估创建（目标列表规则命中或连续评估多命中），单目标到达归属来源 job 所在轮（entry 首 job 为 wave 0） |
 | events 原始行 | 每条首次出现的事件 | `event_id` UNIQUE 兜底去重，seq 保序；按 `job_id` 归因 |
-| messages（agent 产出） | 聚合闭合时（键切换 / message_end / turn_finished / 进程退出冲刷） | 单缓冲聚合，闭合一次性落库；`ended_at=NULL` = 未闭合；按 `job_id` 归因 |
-| tool_calls | 每条 tool_call 事件覆盖写 | `started_at` 首见记账，`ended_at` 终态记账 |
+| messages（agent 产出） | 聚合闭合时（键切换 / message_end / turn_finished / 进程退出冲刷） | 单缓冲聚合，闭合一次性落库；`ended_at=NULL` = 未闭合；按 `job_id` 归因；同键（message_id + role + subagent + job_id）二次闭合不报错，改为合并追加内容块（zcode 交错输出下的重放防御，Issue #51） |
+| tool_calls | 每条 tool_call 事件覆盖写 | `started_at` 首见记账，`ended_at` 终态记账；`subagent` 记归属子代理（null = 主 agent，Issue #51）；turn 收尾与启动恢复时无终态快照统一收口为 `cancelled`（消除常驻「进行中」标记） |
 | bindings | PUT + session_started 冗余补记 | 双通道互为冗余 |
 | turns 终态 | turn_finished 先行置态 + 进程退出对账（权威） | `finished_at` 取退出时刻；人工请求收尾另由引擎写终态与回复（completed + stop_reason=human_request） |
 | turns.resumed_from | 发布新 turn 时（接续判定通过才写） | 接续链上指向的上一环 turn 标识；不是接续出来的 turn 为 NULL（判定见 templates.md §8.5） |
