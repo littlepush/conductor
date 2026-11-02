@@ -820,3 +820,43 @@ describe("applyFrame：补拉重放的 chunk 按帧 turn_id 归属（阶段 E �
     expect(state.turns.tn_done.live[liveKey("m_old", "assistant", null)].text).toBe("历史流式");
   });
 });
+
+describe("applyFrame：补拉乱序的互斥与归属（阶段 E 真机回归）", () => {
+  it("闭合消息先在时，同三元组的 chunk 重放不再建 live 项", () => {
+    const turn = makeTurn({ turn_id: "tn_1", status: "completed", created_at: "2026-10-25T14:00:00" });
+    let state = applyFrame(emptyTimeline(), { frame: "turn", turn_id: "tn_1", turn });
+    const closed = makeMessage({ id: 1, turn_id: "tn_1", message_id: "m_1", role: "reasoning", text: "闭合全文" });
+    state = applyFrame(state, { frame: "message", turn_id: "tn_1", message: closed });
+    state = applyFrame(state, {
+      frame: "event",
+      turn_id: "tn_1",
+      event: envelope("message_chunk", {
+        message_id: "m_1",
+        role: "reasoning",
+        content: { type: "text", text: "闭合全文" },
+      }),
+    });
+    expect(state.turns.tn_1.live).toEqual({});
+  });
+
+  it("human_request 重放按帧 turn_id 挂回原 turn，不串到最新的未完结 turn", () => {
+    const done = makeTurn({ turn_id: "tn_done", status: "completed", created_at: "2026-10-25T14:00:00" });
+    const open = makeTurn({ turn_id: "tn_open", status: "running", created_at: "2026-10-25T15:00:00" });
+    let state = applyFrame(emptyTimeline(), { frame: "turn", turn_id: "tn_done", turn: done });
+    state = applyFrame(state, { frame: "turn", turn_id: "tn_open", turn: open });
+    state = applyFrame(state, {
+      frame: "event",
+      turn_id: "tn_done",
+      event: envelope("human_request", {
+        request_id: "hr_1",
+        kind: "question",
+        title: "要继续吗？",
+        description: "正文",
+        options: ["继续", "停止"],
+        tool_call_id: null,
+      }),
+    });
+    expect(state.turns.tn_open.humanRequests).toHaveLength(0);
+    expect(state.turns.tn_done.humanRequests.map((item) => item.requestId)).toEqual(["hr_1"]);
+  });
+});

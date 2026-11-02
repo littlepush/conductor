@@ -269,9 +269,17 @@ function applyEvent(state: SessionTimeline, event: BatonEvent, frameTurnId?: str
   }
   if (event.event === "human_request") {
     const record = humanRequestFromEvent(event);
-    // 等待中的 turn 至多一个：挂到最新的非终态 turn
-    const target = latestOpenTurn(state);
-    if (!target || !record) {
+    if (!record) {
+      return state;
+    }
+    // 归属用帧携带的 turn_id（补拉重放回到原 turn，不挂在最新的未完结
+    // turn 上——阶段 E 真机复现：历史提问行串到新 turn）；帧缺 turn_id
+    // 时退回「等待中的 turn 至多一个：挂到最新的非终态 turn」的既有口径
+    const target =
+      typeof frameTurnId === "string" && state.turns[frameTurnId]
+        ? frameTurnId
+        : latestOpenTurn(state);
+    if (!target) {
       return state;
     }
     const entry = state.turns[target];
@@ -335,6 +343,15 @@ function applyChunk(state: SessionTimeline, event: BatonEvent, frameTurnId?: str
     return state;
   }
   const entry = state.turns[turnId];
+  // 同三元组的闭合消息已在（补拉消息先到、chunk 重放后到的乱序形态）：
+  // 已终态的 turn 不再建流式聚合——闭合与 live 互斥；进行中的 turn 保留
+  // 「闭合后同 message_id 重新起流」的既有行为
+  const closed = entry.messages.some(
+    (item) => item.message_id === messageId && item.role === role && (item.subagent ?? null) === subagent,
+  );
+  if (closed && isTerminalStatus(entry.turn.status)) {
+    return state;
+  }
   const key = liveKey(messageId, role, subagent);
   const existing = entry.live[key];
   let live: LiveMessage;
