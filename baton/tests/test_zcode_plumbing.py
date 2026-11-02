@@ -103,7 +103,11 @@ async def _spawn_and_capture_env(
     )
     await transport.start()
     await transport.wait()
-    await asyncio.sleep(0.05)  # 等读循环把最后一段文本交给回调
+    # on_exit 是读循环在观察到 EOF 后才回调的，比 wait() 返回晚一步；
+    # 固定睡一小段在慢机器上会错过（CI 实测出现过），改成带截止时间的轮询
+    deadline = asyncio.get_running_loop().time() + 5
+    while not exit_holder and asyncio.get_running_loop().time() < deadline:
+        await asyncio.sleep(0.05)
     return "".join(pieces) or None, exit_holder[0] if exit_holder else None
 
 
