@@ -111,14 +111,33 @@ export function Composer({ server, session, draftKey }: ComposerProps) {
   // 会话 workdir 视角：会话页用会话缺省值，草稿页用草稿（S1 所选）workdir
   const workdir = session?.default_workdir ?? draft.workdir;
 
-  // metadata（§6：providers / agents / thought_levels；fixture 态用固定数据）
+  // metadata（§6：providers / agents / thought_levels；fixture 态用固定数据）。
+  // 空白草稿态（GitLab Issue #46）：带 workdir 的采集是现场执行 baton（缓存
+  // 未命中时耗时可达超时上限甚至 502 失败），provider / agent 的可用性不能
+  // 被它阻塞——所以同时保底一条无 workdir 的查询（选 workdir 前就在用的同一
+  // 份数据，react-query 按 key 去重，通常已有缓存），带 workdir 的数据到了
+  // 再无缝替换；采集进行中 / 失败时选项保持可用并给弱化提示。
   const metadataQuery = useQuery({
     queryKey: queryKeys.metadata(server.id, workdir || undefined),
     enabled: fixtureMetadata === null,
     staleTime: 60_000,
     queryFn: () => fetchMetadata(server, workdir || undefined).then((r) => r.data),
   });
-  const metadata = fixtureMetadata ?? metadataQuery.data ?? null;
+  const baseMetadataQuery = useQuery({
+    queryKey: queryKeys.metadata(server.id, undefined),
+    enabled: fixtureMetadata === null && Boolean(workdir),
+    staleTime: 60_000,
+    queryFn: () => fetchMetadata(server).then((r) => r.data),
+  });
+  const metadata = fixtureMetadata ?? metadataQuery.data ?? baseMetadataQuery.data ?? null;
+  // 提示态：只在选了 workdir 且 workdir 视角的数据尚未就绪时出现
+  const metadataNote = !workdir || metadataQuery.data
+    ? null
+    : metadataQuery.isError
+      ? "workdir scan failed — showing default providers"
+      : metadataQuery.isPending
+        ? "scanning workdir — showing default providers"
+        : null;
 
   const templatesQuery = useQuery({
     queryKey: queryKeys.templates(server.id),
@@ -418,6 +437,12 @@ export function Composer({ server, session, draftKey }: ComposerProps) {
         {voiceHint && (
           <div className={styles.inlineError} role="status">
             voice input is not available in this browser
+          </div>
+        )}
+
+        {metadataNote && (
+          <div className={`${styles.metadataNote} text-note`} role="status">
+            {metadataNote}
           </div>
         )}
 

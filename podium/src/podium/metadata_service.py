@@ -6,7 +6,7 @@
   (a non-zero exit code is only logged, covering the baton contract of "the
   single-provider form exits 2 with --json while printing the full envelope");
   no envelope and a non-zero exit code -> metadata_failed; a timeout hard kill
-  (30s single / 120s full) -> metadata_timeout; baton unavailable ->
+  (15s single / 45s full) -> metadata_timeout; baton unavailable ->
   metadata_unavailable;
 - Cache: the metadata_snapshots table, TTL 300s; the cache_key is normalized
   `"{provider|empty}|{workdir absolute path}"` (the full-volume form stores an
@@ -38,8 +38,11 @@ from podium.store import Store
 logger = logging.getLogger("podium.metadata")
 
 TTL_SECONDS = 300
-SINGLE_TIMEOUT_SECONDS = 30.0
-ALL_TIMEOUT_SECONDS = 120.0
+# 超时收紧（GitLab Issue #46）：首次进入新 workdir 的空白草稿页会现场采集，
+# 全量 120 秒太久——provider 下拉整段不可用窗口太长，前端已改为先用无 workdir
+# 的缺省数据兜底，这里把上限压到 45 / 15 秒，失败快速暴露给前端提示。
+SINGLE_TIMEOUT_SECONDS = 15.0
+ALL_TIMEOUT_SECONDS = 45.0
 
 
 class MetadataCollectError(Exception):

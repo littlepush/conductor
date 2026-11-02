@@ -4,7 +4,13 @@
 - GET /api/sessions/{sid}/fs/content?path=<relative path>: read file content (text preview);
 - GET /api/fs?path=<absolute or ~ path>: list a single level of directories on the
   server machine (directories only). Purpose: the S1 open-session workdir
-  completion (listing real directories of the machine the server runs on).
+  completion (listing real directories of the machine the server runs on);
+- GET /api/fs/browse?workdir=<absolute or ~ path>&path=<relative path>: list a
+  directory inside the given workdir (same response shape as the session
+  listing, §13.1). Purpose: browse files by workdir without a session (the
+  blank draft page has no session id yet, but a workdir was already chosen);
+- GET /api/fs/content?workdir=…&path=…: read file content inside the given
+  workdir (same response shape as the session content endpoint, §13.2).
   The path is normalized with ``os.path.abspath(os.path.expanduser(path))`` —
   the exact same normalization used for a session workdir at creation time
   (metadata_service), so a completed path and a created workdir always mean
@@ -119,6 +125,32 @@ def _decode(data: bytes) -> tuple[str, str]:
         return "latin-1", data.decode("latin-1")
 
 
+def _normalize_workdir(raw: str) -> Path:
+    """Normalize a raw workdir string the same way session creation does (abspath + expanduser)."""
+    return Path(os.path.abspath(os.path.expanduser(raw)))
+
+
+async def _resolve_root_and_target(
+    root_raw: str | None,
+    root_source: Path,
+    rel: str | None,
+    outside_message: str,
+) -> tuple[Path, Path] | web.Response:
+    """Resolve a root directory and a relative target inside it (shared by session / workdir modes).
+
+    Returns (root, target); any error is returned directly as an error response.
+    """
+    try:
+        root = _resolve_in_root(root_source, None)
+        target = _resolve_in_root(root, rel)
+    except _OutsideWorkdir:
+        return error_response(400, "path_outside_workdir", outside_message)
+    except OSError:
+        # The root directory itself is unreachable (deleted / no permission): treat as not found
+        return not_found(f"工作目录不可访问：{root_raw or root_source}")
+    return root, target
+
+
 async def _resolve_target(request: web.Request) -> tuple[Path, Path] | web.Response:
     """The unified resolution of session -> root directory -> target path (404 / 400 also returned here).
 
@@ -132,28 +164,13 @@ async def _resolve_target(request: web.Request) -> tuple[Path, Path] | web.Respo
     workdir = row.get("default_workdir")
     if not workdir:
         return not_found("该会话没有工作目录")
-    try:
-        root = _resolve_in_root(Path(workdir), None)
-        target = _resolve_in_root(root, request.query.get("path"))
-    except _OutsideWorkdir:
-        return error_response(
-            400,
-            "path_outside_workdir",
-            "只允许会话工作目录内的相对路径",
-        )
-    except OSError:
-        # The root directory itself is unreachable (deleted / no permission): treat as not found
-        return not_found(f"工作目录不可访问：{workdir}")
-    return root, target
+    return await _resolve_root_and_target(
+        workdir, Path(workdir), request.query.get("path"), "只允许会话工作目录内的相对路径"
+    )
 
 
-async def list_dir(request: web.Request) -> web.Response:
-    """GET /api/sessions/{sid}/fs: list a directory (hidden files included; directories first, same type sorted by name)."""
-    resolved = await _resolve_target(request)
-    if isinstance(resolved, web.Response):
-        return resolved
-    root, target = resolved
-    rel = request.query.get("path") or ""
+def _list_dir_payload(root: Path, target: Path, rel: str) -> web.Response:
+    """Build the directory listing response for a resolved (root, target) pair."""
     try:
         entries = _scan(target)
     except FileNotFoundError:
@@ -190,13 +207,8 @@ async def list_dir(request: web.Request) -> web.Response:
     )
 
 
-async def read_content(request: web.Request) -> web.Response:
-    """GET /api/sessions/{sid}/fs/content: read file content (2 MiB truncation + binary sniffing)."""
-    resolved = await _resolve_target(request)
-    if isinstance(resolved, web.Response):
-        return resolved
-    root, target = resolved
-    rel = request.query.get("path") or ""
+def _read_content_payload(root: Path, target: Path, rel: str) -> web.Response:
+    """Build the file content response for a resolved (root, target) pair."""
     try:
         st = target.stat()
     except FileNotFoundError:
@@ -234,6 +246,24 @@ async def read_content(request: web.Request) -> web.Response:
             "content": content,
         }
     )
+
+
+async def list_dir(request: web.Request) -> web.Response:
+    """GET /api/sessions/{sid}/fs: list a directory (hidden files included; directories first, same type sorted by name)."""
+    resolved = await _resolve_target(request)
+    if isinstance(resolved, web.Response):
+        return resolved
+    root, target = resolved
+    return _list_dir_payload(root, target, request.query.get("path") or "")
+
+
+async def read_content(request: web.Request) -> web.Response:
+    """GET /api/sessions/{sid}/fs/content: read file content (2 MiB truncation + binary sniffing)."""
+    resolved = await _resolve_target(request)
+    if isinstance(resolved, web.Response):
+        return resolved
+    root, target = resolved
+    return _read_content_payload(root, target, request.query.get("path") or "")
 
 
 async def list_server_dir(request: web.Request) -> web.Response:
@@ -288,8 +318,56 @@ async def list_server_dir(request: web.Request) -> web.Response:
     )
 
 
+async def list_workdir_dir(request: web.Request) -> web.Response:
+    """GET /api/fs/browse?workdir=<absolute or ~ path>&path=<relative path>: list a directory inside a workdir.
+
+    The session-less companion of the session listing (§13.1): the blank draft
+    page has no session id yet, but the workdir was already chosen, so the
+    FILES drawer can browse by workdir directly. Response shape is identical
+    to the session listing (path / parent relative to the workdir root, dirs
+    first, hidden entries included, 2000-entry cap with truncated=true).
+    Missing workdir parameter -> 400; missing / not a directory -> 404;
+    PermissionError -> 403; escape from the workdir -> 400 path_outside_workdir.
+    """
+    raw = request.query.get("workdir") or ""
+    if not raw:
+        return error_response(400, "bad_request", "缺少 workdir 参数")
+    root_source = _normalize_workdir(raw)
+    rel = request.query.get("path") or ""
+    resolved = await _resolve_root_and_target(
+        raw, root_source, rel, "只允许该 workdir 内的相对路径"
+    )
+    if isinstance(resolved, web.Response):
+        return resolved
+    root, target = resolved
+    return _list_dir_payload(root, target, rel)
+
+
+async def read_workdir_content(request: web.Request) -> web.Response:
+    """GET /api/fs/content?workdir=<absolute or ~ path>&path=<relative path>: read a file inside a workdir.
+
+    The session-less companion of the session content endpoint (§13.2): same
+    2 MiB truncation, same binary sniffing, same encoding fallback. Errors as
+    in list_workdir_dir; non-regular files -> 404 not_found.
+    """
+    raw = request.query.get("workdir") or ""
+    if not raw:
+        return error_response(400, "bad_request", "缺少 workdir 参数")
+    root_source = _normalize_workdir(raw)
+    rel = request.query.get("path") or ""
+    resolved = await _resolve_root_and_target(
+        raw, root_source, rel, "只允许该 workdir 内的相对路径"
+    )
+    if isinstance(resolved, web.Response):
+        return resolved
+    root, target = resolved
+    return _read_content_payload(root, target, rel)
+
+
 def register_routes(app: web.Application) -> None:
-    """Mount the workdir file endpoints (/api/sessions/{sid}/fs... and /api/fs)."""
+    """Mount the workdir file endpoints (/api/fs*, /api/sessions/{sid}/fs...)."""
     app.router.add_get("/api/fs", list_server_dir)
+    app.router.add_get("/api/fs/browse", list_workdir_dir)
+    app.router.add_get("/api/fs/content", read_workdir_content)
     app.router.add_get("/api/sessions/{session_id}/fs", list_dir)
     app.router.add_get("/api/sessions/{session_id}/fs/content", read_content)

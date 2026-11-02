@@ -572,3 +572,114 @@ async def test_server_fs_auth_matrix(podium_config, tmp_path, kwargs, expected) 
     async with running_podium(authed_config(podium_config)) as pod:
         status, _ = await get_server_fs(pod, {"path": "~"}, **kwargs)
         assert status == expected
+
+
+# ---------- /api/fs/browse 与 /api/fs/content（按 workdir，不需要会话 id，§13.6） ----------
+
+
+async def get_workdir_fs(pod, workdir: str, path: str | None = None) -> tuple[int, dict]:
+    """Call GET /api/fs/browse (with Basic auth omitted here — global auth is covered by the auth matrix)."""
+    params: dict[str, str] = {"workdir": workdir}
+    if path is not None:
+        params["path"] = path
+    async with (
+        aiohttp.ClientSession() as session,
+        session.get(f"{pod.base_url}/api/fs/browse", params=params) as resp,
+    ):
+        return resp.status, await resp.json()
+
+
+async def get_workdir_content(pod, workdir: str, path: str) -> tuple[int, dict]:
+    """Call GET /api/fs/content."""
+    async with (
+        aiohttp.ClientSession() as session,
+        session.get(
+            f"{pod.base_url}/api/fs/content", params={"workdir": workdir, "path": path}
+        ) as resp,
+    ):
+        return resp.status, await resp.json()
+
+
+@pytest.mark.asyncio
+async def test_workdir_browse_lists_files_and_dirs(podium_config, workdir) -> None:
+    """按 workdir 列目录：不需要会话 id；目录在前、隐藏文件照常、path/parent 相对 workdir 根。"""
+    async with running_podium(podium_config) as pod:
+        status, body = await get_workdir_fs(pod, str(workdir))
+        assert status == 200
+        assert body["path"] == ""
+        assert body["parent"] is None
+        names = [entry["name"] for entry in body["entries"]]
+        assert names[0] == "link_out"  # 目录在前（指向目录的链接也算目录）
+        assert ".hidden" in names and "notes.txt" in names
+        # 子目录按相对路径列出，并带文件条目（size 仅文件有值）
+        status, body = await get_workdir_fs(pod, str(workdir), "sub")
+        assert status == 200
+        assert body["path"] == "sub"
+        assert body["parent"] == ""
+        a_entry = next(entry for entry in body["entries"] if entry["name"] == "a.py")
+        assert a_entry == {
+            "name": "a.py",
+            "type": "file",
+            "size": len("print('hi')\n"),
+            "modified_at": a_entry["modified_at"],
+        }
+
+
+@pytest.mark.asyncio
+async def test_workdir_browse_path_normalization(podium_config, workdir) -> None:
+    """workdir 归一化同 /api/fs：~ 展开、相对路径、尾部斜杠都归一。"""
+    async with running_podium(podium_config) as pod:
+        status, body = await get_workdir_fs(pod, str(workdir) + "/")
+        assert status == 200
+        # 尾斜杠被归一掉（abspath），列表照常返回
+        assert body["path"] == ""
+        status, _ = await get_workdir_fs(pod, str(workdir / "no-such-dir"))
+        assert status == 404
+
+
+@pytest.mark.asyncio
+async def test_workdir_browse_containment(podium_config, workdir) -> None:
+    """路径包含规则同会话级：根外一律 400 path_outside_workdir。"""
+    async with running_podium(podium_config) as pod:
+        for target in ("../", "/etc", "link_out"):
+            status, body = await get_workdir_fs(pod, str(workdir), target)
+            assert status == 400
+            assert body["error"]["code"] == "path_outside_workdir"
+
+
+@pytest.mark.asyncio
+async def test_workdir_browse_missing_workdir_param(podium_config) -> None:
+    """缺 workdir 参数 → 400 bad_request。"""
+    async with running_podium(podium_config) as pod:
+        async with (
+            aiohttp.ClientSession() as session,
+            session.get(f"{pod.base_url}/api/fs/browse") as resp,
+        ):
+            assert resp.status == 400
+            body = await resp.json()
+        assert body["error"]["code"] == "bad_request"
+
+
+@pytest.mark.asyncio
+async def test_workdir_content_read_and_binary(podium_config, workdir) -> None:
+    """按 workdir 读文件：响应形态与会话级 §13.2 一致（编码 / 行数 / binary 判定）。"""
+    async with running_podium(podium_config) as pod:
+        status, body = await get_workdir_content(pod, str(workdir), "notes.txt")
+        assert status == 200
+        assert body["path"] == "notes.txt"
+        assert body["name"] == "notes.txt"
+        assert body["binary"] is False
+        assert body["encoding"] == "utf-8"
+        assert body["lines"] == 3
+        assert body["content"] == "第一行\n第二行\n第三行\n"
+        # 二进制文件：content 为 null
+        (workdir / "blob.bin").write_bytes(b"\x00\x01\x02")
+        status, body = await get_workdir_content(pod, str(workdir), "blob.bin")
+        assert status == 200
+        assert body["binary"] is True and body["content"] is None
+        # 根外路径与不存在路径
+        status, body = await get_workdir_content(pod, str(workdir), "../outside/secret.txt")
+        assert status == 400
+        assert body["error"]["code"] == "path_outside_workdir"
+        status, _ = await get_workdir_content(pod, str(workdir), "no-such.txt")
+        assert status == 404

@@ -426,7 +426,7 @@ curl -X DELETE http://127.0.0.1:4099/api/sessions/$SID    # 204
 - **兜底边界（对齐实现）**：
   - `502 metadata_unavailable`——baton **无法启动**（可执行文件缺失等，spawn 阶段失败）；
   - `502 metadata_failed`——子进程**已执行**但 stdout 无合法信封（附 stderr 尾巴）；
-  - `502 metadata_timeout`——超时硬杀（单 provider 30s / 全量 120s）；
+  - `502 metadata_timeout`——超时硬杀（单 provider 15s / 全量 45s）；
   - 退出码非 0 但 stdout 有合法信封 → **按信封透传**（退出码仅记日志；覆盖 baton「单 provider 形态 exit 2 配 --json 输出完整信封」的契约场景）。
 
 ## 7. WebSocket 客户端协议（/ws/client）
@@ -714,7 +714,8 @@ Linux / Windows 随发布包的 `musical/` 目录由安装脚本装进
 
 本章含两组只读文件接口：**会话级**（嵌套在会话下，§13.1–§13.4，根目录 =
 会话 `default_workdir`）与**服务器级**（§13.5，`GET /api/fs`，浏览服务器
-所在机器的真实目录）。只读：不提供写入、上传与二进制下载。鉴权同对外 API
+所在机器的真实目录；§13.6，按 workdir 浏览与读文件，不需要会话 id）。
+只读：不提供写入、上传与二进制下载。鉴权同对外 API
 （§1.1，Basic / Token）。
 
 ### 13.1 列目录
@@ -838,6 +839,37 @@ curl "http://127.0.0.1:4099/api/fs?path=~%2Fprojects"
    补全需要机器上的真实目录）；`WS /ws/terminal`（§16）已在同一套鉴权下
    提供完整 shell，本接口不扩大暴露范围；
 3. 鉴权必填，与全部对外 API 使用同一套鉴权。
+
+### 13.6 按 workdir 浏览与读文件（不需要会话 id）
+
+空白草稿页（blank draft）还没有会话 id，但 workdir 已选定；文件查看抽屉
+在这类场景走服务器级 `workdir` 根的两个接口，响应形态与会话级接口
+（§13.1 / §13.2）完全一致，复用同一套路径包含、截断与二进制判定规则。
+
+`GET /api/fs/browse?workdir=<绝对路径或 ~ 路径>&path=<相对路径>` —— 列出
+workdir 内一个目录（`path` 缺省 = 根目录）：
+
+```bash
+curl "http://127.0.0.1:4099/api/fs/browse?workdir=~%2Fprojects%2Fconductor&path=src"
+```
+
+`GET /api/fs/content?workdir=<绝对路径或 ~ 路径>&path=<相对路径>` —— 读
+workdir 内一个文件的内容：
+
+```bash
+curl "http://127.0.0.1:4099/api/fs/content?workdir=~%2Fprojects%2Fconductor&path=README.md"
+```
+
+- `workdir` 归一化同 §13.5（`os.path.abspath(os.path.expanduser(...))`），
+  与会话创建时对 workdir 的处理同一套；缺 `workdir` 参数 → 400
+  `bad_request`；
+- `path` 是相对 workdir 根的相对路径；响应里 `path` / `parent` 相对 workdir
+  根（§13.1 口径）；内容响应同 §13.2（2 MiB 截断、binary 嗅探、UTF-8 /
+  latin-1 编码标注）；
+- 路径包含规则同 §13.3（根换成归一化后的 workdir）：解析后落在 workdir 外
+  → 400 `path_outside_workdir`；
+- workdir 不存在 / 不是目录 → 404 `not_found`；权限错误 → 403 `forbidden`；
+- 安全口径同 §13.5：只读，不提供任何写操作；鉴权必填。
 
 ## 14. 用量统计（W7）
 

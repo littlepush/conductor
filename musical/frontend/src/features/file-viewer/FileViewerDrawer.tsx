@@ -24,7 +24,7 @@ import ReactMarkdown from "react-markdown";
 import { Drawer } from "../../components/Drawer";
 import { Icon } from "../../components/icons";
 import { showToast } from "../../components/toastStore";
-import { listFs, readFsContent } from "../../lib/api/fs";
+import { listFs, listWorkdirFs, readFsContent, readWorkdirFsContent } from "../../lib/api/fs";
 import { ApiError } from "../../lib/api/request";
 import type { FsListResponse } from "../../lib/api/types";
 import { useFixture } from "../../lib/fixture";
@@ -72,10 +72,12 @@ function isMarkdownName(name: string): boolean {
   return languageForFile(name) === "markdown";
 }
 
-/** 单目录取数：fixture 态读固定数据；真实态每目录一个 REST query。 */
+/** 单目录取数：fixture 态读固定数据；真实态每目录一个 REST query。
+ *  sessionId 为 null（空白草稿态）按 workdir 走 /api/fs/browse（§13.6）。 */
 function useFsListing(
   serverId: string,
-  sessionId: string,
+  sessionId: string | null,
+  workdir: string,
   dirPath: string,
   enabled: boolean,
   fixtureFs: ConsoleFixture["fileViewer"],
@@ -86,7 +88,10 @@ function useFsListing(
     // fixture 态不发起请求；目录未展开也不请求（懒加载）
     enabled: enabled && fixtureFs === null && server !== null,
     retry: false,
-    queryFn: () => listFs(server as NonNullable<typeof server>, sessionId, dirPath),
+    queryFn: () =>
+      sessionId !== null
+        ? listFs(server as NonNullable<typeof server>, sessionId, dirPath)
+        : listWorkdirFs(server as NonNullable<typeof server>, workdir, dirPath),
   });
   if (fixtureFs) {
     return {
@@ -97,10 +102,12 @@ function useFsListing(
   return { listing: query.data ?? null, failed: query.isError };
 }
 
-/** 单文件内容取数：fixture 态读固定数据；真实态走 fs/content。 */
+/** 单文件内容取数：fixture 态读固定数据；真实态走 fs/content（会话级）或
+ *  /api/fs/content（workdir 级，空白草稿态）。 */
 function useFsContent(
   serverId: string,
-  sessionId: string,
+  sessionId: string | null,
+  workdir: string,
   path: string | null,
   fixtureFs: ConsoleFixture["fileViewer"],
 ) {
@@ -109,7 +116,10 @@ function useFsContent(
     queryKey: ["fs-content", serverId, sessionId, path],
     enabled: path !== null && fixtureFs === null && server !== null,
     retry: false,
-    queryFn: () => readFsContent(server as NonNullable<typeof server>, sessionId, path as string),
+    queryFn: () =>
+      sessionId !== null
+        ? readFsContent(server as NonNullable<typeof server>, sessionId, path as string)
+        : readWorkdirFsContent(server as NonNullable<typeof server>, workdir, path as string),
   });
   if (fixtureFs) {
     const payload = path !== null && path in fixtureFs.contents ? fixtureFs.contents[path] : null;
@@ -126,7 +136,9 @@ function useFsContent(
 
 interface TreeDirProps {
   serverId: string;
-  sessionId: string;
+  sessionId: string | null;
+  /** 根目录（会话 workdir 或草稿 workdir，workdir 级取数用） */
+  workdir: string;
   /** 相对根目录路径（根为 ""） */
   dirPath: string;
   /** 根节点的渲染深度（根的子项从 0 层缩进起） */
@@ -138,9 +150,9 @@ interface TreeDirProps {
   defaultExpanded: Set<string>;
 }
 
-function TreeDir({ serverId, sessionId, dirPath, depth, selectedPath, onSelectFile, fixtureFs, defaultExpanded }: TreeDirProps) {
+function TreeDir({ serverId, sessionId, workdir, dirPath, depth, selectedPath, onSelectFile, fixtureFs, defaultExpanded }: TreeDirProps) {
   const [expanded, setExpanded] = useState(dirPath === "" || defaultExpanded.has(dirPath));
-  const { listing, failed } = useFsListing(serverId, sessionId, dirPath, expanded, fixtureFs);
+  const { listing, failed } = useFsListing(serverId, sessionId, workdir, dirPath, expanded, fixtureFs);
 
   return (
     <>
@@ -170,6 +182,7 @@ function TreeDir({ serverId, sessionId, dirPath, depth, selectedPath, onSelectFi
                   key={childPath}
                   serverId={serverId}
                   sessionId={sessionId}
+                  workdir={workdir}
                   dirPath={childPath}
                   depth={dirPath === "" ? depth : depth + 1}
                   selectedPath={selectedPath}
@@ -382,6 +395,7 @@ function DrawerBody({ target, serverName, fixtureFs }: DrawerBodyProps) {
   const { payload, loading, error } = useFsContent(
     target.serverId,
     target.sessionId,
+    target.workdir,
     target.kind === "path" ? selectedPath : null,
     target.kind === "path" ? fixtureFs : null,
   );
@@ -435,6 +449,7 @@ function DrawerBody({ target, serverName, fixtureFs }: DrawerBodyProps) {
                 <TreeDir
                   serverId={target.serverId}
                   sessionId={target.sessionId}
+                  workdir={target.workdir}
                   dirPath=""
                   depth={0}
                   selectedPath={selectedPath}

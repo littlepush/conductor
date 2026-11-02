@@ -23,3 +23,21 @@ export function listServerDirectories(server: ServerEntry, path = ""): Promise<F
   const query = path ? `?path=${encodeURIComponent(path)}` : "";
   return get<FsListResponse>(server, `/api/fs${query}`);
 }
+
+/** GET /api/fs/browse?workdir=&path=（api.md §13.6；podium 侧路径包含 / 截断
+ *  / 排序口径与会话级列表一致）：不需要会话 id、按 workdir 列目录，供空白
+ *  草稿页的文件抽屉使用。path 相对 workdir 根，缺省 = 根。 */
+export function listWorkdirFs(server: ServerEntry, workdir: string, path = ""): Promise<FsListResponse> {
+  const params = new URLSearchParams({ workdir });
+  if (path) {
+    params.set("path", path);
+  }
+  return get<FsListResponse>(server, `/api/fs/browse?${params.toString()}`);
+}
+
+/** GET /api/fs/content?workdir=&path=（api.md §13.6）：按 workdir 读文件内容
+ *  （2 MiB 截断、binary 嗅探与会话级读取同一口径）。 */
+export function readWorkdirFsContent(server: ServerEntry, workdir: string, path: string): Promise<FsContentResponse> {
+  const params = new URLSearchParams({ workdir, path });
+  return get<FsContentResponse>(server, `/api/fs/content?${params.toString()}`);
+}

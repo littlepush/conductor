@@ -198,17 +198,17 @@ export function SessionHeader({ server, session, draftTemplate, draftWorkdir = "
     setMenuOpen(false);
   };
 
-  // 走查批 G2：workdir chip 点击 = 打开文件查看抽屉（根目录即会话 workdir；
-  // 草稿态没有会话 id，fs 接口不可用，chip 保持禁用）。
+  // 走查批 G2 / GitLab Issue #46：workdir chip 点击 = 打开文件查看抽屉（根目录
+  // 即会话 workdir）。草稿态没有会话 id，改走服务器级 /api/fs/browse 按
+  // workdir 浏览（api.md §13.6），浏览能力与有会话时一致。
   const openWorkdirDrawer = () => {
-    const sid = session?.session_id ?? route.sid;
-    if (!workdir || !sid) {
+    if (!workdir) {
       return;
     }
     useFileViewerStore.getState().open({
       kind: "path",
       serverId: server.id,
-      sessionId: sid,
+      sessionId: session?.session_id ?? route.sid ?? null,
       path: "",
       workdir,
       diff: null,
@@ -280,12 +280,13 @@ export function SessionHeader({ server, session, draftTemplate, draftWorkdir = "
         {server.name.toLowerCase()}
       </span>
 
-      {/* 走查批 G2：chip 只留 Folder 图标（完整路径走原生 tooltip），点击打开文件抽屉 */}
+      {/* 走查批 G2：chip 只留 Folder 图标（完整路径走原生 tooltip），点击打开文件抽屉；
+          草稿态按 workdir 浏览（Issue #46），只有没选 workdir 时才禁用 */}
       <button
         type="button"
         className={styles.workdirChip}
         title={workdir ?? "no workdir"}
-        disabled={!workdir || !session}
+        disabled={!workdir}
         onClick={openWorkdirDrawer}
       >
         <Icon name="folder" size={12} />

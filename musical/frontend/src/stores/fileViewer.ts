@@ -12,11 +12,13 @@ export interface FileViewerDiff {
   text: string;
 }
 
-/** 从会话 workdir 内路径打开（fs 接口取数）。path = 相对根目录的 posix 路径。 */
+/** 从会话 workdir 内路径打开（fs 接口取数）。path = 相对根目录的 posix 路径。
+ *  sessionId 为 null = 空白草稿态（尚无会话）：按 workdir 走服务器级
+ *  /api/fs/browse 与 /api/fs/content 取数（api.md §13.6），浏览能力不变。 */
 export interface PathTarget {
   kind: "path";
   serverId: string;
-  sessionId: string;
+  sessionId: string | null;
   /** 相对根目录路径（根为 ""） */
   path: string;
   /** 会话 workdir（抽屉头 chip 展示与根外判定口径） */
