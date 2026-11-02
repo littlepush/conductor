@@ -16,7 +16,9 @@ export type SessionDot = "ok" | "warn" | "err" | "dim";
  * - 空白草稿 → warn（设计稿 S2.4：草稿条目橙色圆点）；
  * - 最新 turn 状态为 failed / error / incomplete（异常收尾，含进程重启未完成）→ err；
  * - 最新 turn 状态为 pending / running / waiting_human（在途）→ warn；
- * - 最新 turn 状态为 completed / cancelled（终态收工）→ ok；
+ * - 最新 turn 状态为 completed（终态收工）→ ok；
+ * - 最新 turn 状态为 cancelled（用户主动取消，无活动也不再进行）→ dim（灰色，
+ *   Issue #53：绿色表示「有活动」，取消后的会话不应再亮绿）；
  * - 无 turn（或老服务端连备用口径也无在途）→ ok（有历史活动）。
  */
 export function sessionDot(session: SessionItem | null, isDraft: boolean): SessionDot {
@@ -31,8 +33,12 @@ export function sessionDot(session: SessionItem | null, isDraft: boolean): Sessi
   if (status === "failed" || status === "error" || status === "incomplete") {
     return "err";
   }
-  if (status === "completed" || status === "cancelled") {
+  if (status === "completed") {
     return "ok";
+  }
+  if (status === "cancelled") {
+    // 用户主动取消：终态且无后续活动，绿色（有活动）不再适用，改灰色
+    return "dim";
   }
   if (status) {
     // pending / running / waiting_human：在途一律橙色

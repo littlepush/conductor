@@ -85,20 +85,24 @@ function JobCardInner({ item, now }: JobCardProps) {
 
       {open && (
         <div className={styles.body}>
-          {(messages.thinking || messages.assistant.length > 0) && (
+          {(messages.thinking.length > 0 || messages.assistant.length > 0) && (
             <>
-              <ThinkingRow
-                durationSec={messages.thinking?.durationSec ?? null}
-                live={messages.thinking?.live ?? false}
-                open={thinkingOpen}
-                onToggle={() => setThinkingOverride(!thinkingOpen)}
-              />
-              {thinkingOpen && messages.thinking && (
-                <div className={styles.thinkingBody}>
-                  {messages.thinking.text}
-                  {messages.thinking.live && <span className={styles.cursor}>▌</span>}
+              {messages.thinking.map((thinking) => (
+                <div key={thinking.messageId}>
+                  <ThinkingRow
+                    durationSec={thinking.durationSec}
+                    live={thinking.live}
+                    open={thinkingOpen}
+                    onToggle={() => setThinkingOverride(!thinkingOpen)}
+                  />
+                  {thinkingOpen && (
+                    <div className={styles.thinkingBody}>
+                      {thinking.text}
+                      {thinking.live && <span className={styles.cursor}>▌</span>}
+                    </div>
+                  )}
                 </div>
-              )}
+              ))}
               {messages.assistant.map((msg, index) => (
                 <div key={index} className={styles.assistant}>
                   {msg.text}
@@ -129,17 +133,20 @@ function JobCardInner({ item, now }: JobCardProps) {
         /* 收起的卡仍保留 thinking 行与 assistant 正文（S2.2 定稿形态），
            隐藏 thinking 内容 / VERDICT / 错误盒 */
         <div className={styles.body}>
-          {(messages.thinking || messages.assistant.length > 0) && (
+          {(messages.thinking.length > 0 || messages.assistant.length > 0) && (
             <>
-              <ThinkingRow
-                durationSec={messages.thinking?.durationSec ?? null}
-                live={false}
-                open={false}
-                onToggle={() => {
-                  setOpenOverride(true);
-                  setThinkingOverride(true);
-                }}
-              />
+              {messages.thinking.map((thinking) => (
+                <ThinkingRow
+                  key={thinking.messageId}
+                  durationSec={thinking.durationSec}
+                  live={false}
+                  open={false}
+                  onToggle={() => {
+                    setOpenOverride(true);
+                    setThinkingOverride(true);
+                  }}
+                />
+              ))}
               {messages.assistant.map((msg, index) => (
                 <div key={index} className={styles.assistant}>
                   {msg.text}

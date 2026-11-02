@@ -60,9 +60,12 @@ describe("sessionDot · last_turn_status 服务端权威口径（Issue #12）", 
     expect(sessionDot(makeSessionWithLastStatus("incomplete"), false)).toBe("err");
   });
 
-  it("最新 turn 终态 completed / cancelled → ok", () => {
+  it("最新 turn 终态 completed → ok", () => {
     expect(sessionDot(makeSessionWithLastStatus("completed"), false)).toBe("ok");
-    expect(sessionDot(makeSessionWithLastStatus("cancelled"), false)).toBe("ok");
+  });
+
+  it("最新 turn 终态 cancelled → dim（Issue #53：取消后无活动，不再亮绿）", () => {
+    expect(sessionDot(makeSessionWithLastStatus("cancelled"), false)).toBe("dim");
   });
 
   it("最新 turn 在途 pending / running / waiting_human → warn", () => {

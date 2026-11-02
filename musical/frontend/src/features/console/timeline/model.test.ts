@@ -428,8 +428,8 @@ describe("buildItems：平铺条目装配", () => {
     const jobItem = items[1];
     expect(jobItem.kind).toBe("job");
     if (jobItem.kind === "job") {
-      expect(jobItem.messages.thinking?.text).toBe("推理内容");
-      expect(jobItem.messages.thinking?.durationSec).toBeCloseTo(4);
+      expect(jobItem.messages.thinking[0]?.text).toBe("推理内容");
+      expect(jobItem.messages.thinking[0]?.durationSec).toBeCloseTo(4);
       expect(jobItem.messages.assistant.map((m) => m.text)).toEqual(["结论"]);
       expect(jobItem.verdicts).toEqual([{ matched: 0, rule: { when: "marker", to: "cody" }, nextStepId: "cody" }]);
     }
@@ -441,6 +441,69 @@ describe("buildItems：平铺条目装配", () => {
     const turn = makeTurn({ turn_id: "tn_1", status: "failed", error_code: "output_format_error", error_message: "坏了" });
     const items = buildItems(makeEntry(turn));
     expect(items[items.length - 1]).toEqual({ kind: "turnError", turn });
+  });
+
+  // Issue #53 回归：同一 step job 内多段 reasoning（provider 逐段独立 message_id
+  // 输出，流式 chunk 与闭合 message 交替到达），每段应各占一条 thinking，
+  // 闭合帧只替换自己 message_id 那条，不把别的分段改写掉。
+  it("多段 reasoning 按 message_id 分条：闭合帧只替换自己的那条（Issue #53）", () => {
+    const turn = makeTurn({ turn_id: "tn_1", status: "running", created_at: "2026-10-25T14:00:00" });
+    const job = makeJob({
+      job_id: "jb_1",
+      turn_id: "tn_1",
+      kind: "step",
+      started_at: "2026-10-25T14:00:01",
+      finished_at: "2026-10-25T14:01:00",
+    });
+    let state = applyFrame(emptyTimeline(), { frame: "turn", turn_id: "tn_1", turn });
+    state = applyFrame(state, { frame: "job", turn_id: "tn_1", job });
+
+    const chunkInto = (st: typeof state, messageId: string, text: string, ts: string) =>
+      applyFrame(st, {
+        frame: "event",
+        turn_id: "tn_1",
+        event: envelope("message_chunk", { message_id: messageId, role: "reasoning", content: { type: "text", text } }, ts),
+      });
+
+    // 真实事件顺序：段1 流式 → 段1 闭合 → 段2 流式 → 段2 闭合 → 段3 流式（未闭合）
+    state = chunkInto(state, "m_seg1", "第一段开头", "2026-10-25T14:00:02Z");
+    const closed1 = makeMessage({
+      turn_id: "tn_1",
+      id: 1,
+      message_id: "m_seg1",
+      role: "reasoning",
+      text: "第一段全文",
+      started_at: "2026-10-25T14:00:02",
+      ended_at: "2026-10-25T14:00:10",
+    });
+    state = applyFrame(state, { frame: "message", turn_id: "tn_1", message: closed1 });
+    state = chunkInto(state, "m_seg2", "第二段开头", "2026-10-25T14:00:12Z");
+    const closed2 = makeMessage({
+      turn_id: "tn_1",
+      id: 2,
+      message_id: "m_seg2",
+      role: "reasoning",
+      text: "第二段全文",
+      started_at: "2026-10-25T14:00:12",
+      ended_at: "2026-10-25T14:00:20",
+    });
+    state = applyFrame(state, { frame: "message", turn_id: "tn_1", message: closed2 });
+    state = chunkInto(state, "m_seg3", "第三段流式中", "2026-10-25T14:00:22Z");
+
+    const items = buildItems(state.turns.tn_1);
+    expect(items.some((item) => item.kind === "job")).toBe(true);
+    const jobItem = items.find((item) => item.kind === "job");
+    if (jobItem?.kind !== "job") {
+      throw new Error("missing job item");
+    }
+    const thinking = jobItem.messages.thinking;
+    // 三段各占一条，按 started_at 排序，互不覆盖
+    expect(thinking.map((t) => t.messageId)).toEqual(["m_seg1", "m_seg2", "m_seg3"]);
+    expect(thinking.map((t) => t.text)).toEqual(["第一段全文", "第二段全文", "第三段流式中"]);
+    expect(thinking.map((t) => t.live)).toEqual([false, false, true]);
+    // 段2 闭合帧到达时，段1 的内容仍在（不再被回头改写成别的分段）
+    expect(thinking.find((t) => t.messageId === "m_seg1")?.text).toBe("第一段全文");
+    expect(thinking.find((t) => t.messageId === "m_seg2")?.durationSec).toBeCloseTo(8);
   });
 });
 

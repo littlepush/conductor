@@ -443,13 +443,20 @@ export function stepProgress(turn: Turn, jobs: Job[]): { n: number; m: number } 
 
 /** 归属到 job 卡片内的消息（thinking 取 reasoning 的闭合或流式消息）。 */
 export interface JobMessages {
-  /** thinking（reasoning 角色；优先闭合消息，其次流式） */
-  thinking: ThinkingRender | null;
+  /**
+   * thinking 分条列表（reasoning 角色，按 started_at 排序）。一个 job 内可以有
+   * 多段 reasoning（provider 每段独立 message_id 分条输出，Issue #53），每段各占
+   * 一条：流式分段追加自己的新条，闭合消息只替换自己 message_id 对应的条，
+   * 不再挤同一个槽位互相覆盖。
+   */
+  thinking: ThinkingRender[];
   /** assistant 正文（闭合 + 流式） */
   assistant: MsgRender[];
 }
 
 export interface ThinkingRender {
+  /** 消息 id（渲染 key；同一 id 的闭合帧只替换自己的条） */
+  messageId: string;
   text: string;
   /** 时长秒（闭合消息按 started→ended；流式按首块→now） */
   durationSec: number | null;
@@ -553,12 +560,12 @@ export function buildItems(entry: TurnTimeline): TimelineItem[] {
   const messagesByJob = attributeMessages(entry, stepJobs);
 
   for (const job of stepJobs) {
-    const attributed = messagesByJob.get(job.job_id) ?? { thinking: null, assistant: [] };
+    const attributed = messagesByJob.get(job.job_id) ?? { thinking: [], assistant: [] };
     const verdicts = (entry.transitions ?? [])
       .filter((record) => record.from_job_id === job.job_id)
       .map(verdictRender);
     const hasContent =
-      attributed.thinking !== null || attributed.assistant.length > 0 || verdicts.length > 0;
+      attributed.thinking.length > 0 || attributed.assistant.length > 0 || verdicts.length > 0;
     // 没有任何归属内容且无 VERDICT 的已完成 step job 不渲染空卡
     //（真实数据里完成的 step 必有输出消息；设计稿 S2 只画有内容的卡）
     if (!hasContent && isJobTerminal(job.status)) {
@@ -628,14 +635,16 @@ function attributeMessages(entry: TurnTimeline, stepJobs: Job[]): Map<string, Jo
   const liveList = Object.values(entry.live);
 
   interface Acc {
-    thinking: ThinkingRender | null;
+    /** thinking 按 message_id 分条（同 id 覆盖自己的条），最终按 started_at 排序输出 */
+    thinking: Map<string, { startedAt: string; render: ThinkingRender }>;
     assistant: MsgRender[];
   }
+  const accs = new Map<string, Acc>();
   const acc = (jobId: string): Acc => {
-    if (!result.has(jobId)) {
-      result.set(jobId, { thinking: null, assistant: [] });
+    if (!accs.has(jobId)) {
+      accs.set(jobId, { thinking: new Map(), assistant: [] });
     }
-    return result.get(jobId) as Acc;
+    return accs.get(jobId) as Acc;
   };
 
   for (const message of candidates) {
@@ -644,11 +653,16 @@ function attributeMessages(entry: TurnTimeline, stepJobs: Job[]): Map<string, Jo
       continue;
     }
     if (message.role === "reasoning") {
-      acc(job.job_id).thinking = {
-        text: message.text,
-        durationSec: durationSeconds(message.started_at, message.ended_at),
-        live: message.ended_at === null,
-      };
+      // 闭合消息只写自己 message_id 对应的分条（Issue #53：不再覆盖别的分段）
+      acc(job.job_id).thinking.set(message.message_id, {
+        startedAt: message.started_at,
+        render: {
+          messageId: message.message_id,
+          text: message.text,
+          durationSec: durationSeconds(message.started_at, message.ended_at),
+          live: message.ended_at === null,
+        },
+      });
     } else {
       acc(job.job_id).assistant.push({ text: message.text, live: message.ended_at === null });
     }
@@ -659,14 +673,24 @@ function attributeMessages(entry: TurnTimeline, stepJobs: Job[]): Map<string, Jo
       continue;
     }
     if (live.role === "reasoning") {
-      // 闭合消息优先：只在还没有 thinking 时占用
-      const slot = acc(job.job_id);
-      if (!slot.thinking) {
-        slot.thinking = { text: live.text, durationSec: null, live: true };
-      }
+      // 流式分段独占自己的 message_id 分条：有同 id 的条就更新自己，没有就追加新条
+      acc(job.job_id).thinking.set(live.messageId, {
+        startedAt: live.startedAt,
+        render: { messageId: live.messageId, text: live.text, durationSec: null, live: true },
+      });
     } else {
       acc(job.job_id).assistant.push({ text: live.text, live: true });
     }
+  }
+  for (const [jobId, item] of accs) {
+    const thinking = [...item.thinking.values()]
+      .sort((a, b) =>
+        a.startedAt === b.startedAt
+          ? a.render.messageId < b.render.messageId ? -1 : 1
+          : a.startedAt < b.startedAt ? -1 : 1,
+      )
+      .map((slot) => slot.render);
+    result.set(jobId, { thinking, assistant: item.assistant });
   }
   return result;
 }
@@ -950,8 +974,7 @@ function appendItem(lines: string[], item: TimelineItem): void {
         lines.push(`> ${job.error_message}`);
         lines.push("");
       }
-      if (item.messages.thinking) {
-        const thinking = item.messages.thinking;
+      for (const thinking of item.messages.thinking) {
         const suffix = thinking.durationSec != null ? ` (${thinking.durationSec.toFixed(1)}s)` : "";
         lines.push(`**thinking${suffix}**`, "");
         for (const text of thinking.text.split("\n")) {
