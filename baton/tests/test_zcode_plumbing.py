@@ -121,6 +121,42 @@ async def test_transport_env_injection_reaches_child() -> None:
 
 
 @pytest.mark.asyncio
+async def test_oversized_stdout_line_does_not_kill_reader() -> None:
+    """stdout 单行超长：读任务不炸，后续正常行照常送达（真机 zcode resume 回放）。
+
+    asyncio 子进程管道缺省 64 KiB 行上限——真机 zcode 在 resume 回放会话历史时
+    发过超限的超长行，读任务当场炸掉、整个会话跟着断（Issue #51 阶段 E 实测）。
+    传输层把行上限提到 16 MiB，并对残余的超限抛错做丢弃守护。
+    """
+    lines: list[dict] = []
+    malformed: list[str] = []
+    exited: list[int | None] = []
+    script = (
+        "import sys; w = sys.stdout.write; "
+        "w('x' * (17 * 1024 * 1024) + chr(10));"  # 超过 16 MiB 行上限：守护路径丢弃
+        'w(\'{"after": "big"}\' + chr(10));'  # 后续正常行必须照常送达
+        "sys.stdout.flush()"
+    )
+    transport = AgentTransport(
+        command=sys.executable,
+        args=["-c", script],
+        cwd=".",
+        on_line=lines.append,
+        on_malformed=malformed.append,
+        on_exit=exited.append,
+    )
+    await transport.start()
+    code = await transport.wait()
+    deadline = asyncio.get_running_loop().time() + 5
+    while not lines and asyncio.get_running_loop().time() < deadline:
+        await asyncio.sleep(0.05)
+    await transport.stop()
+
+    assert lines == [{"after": "big"}]
+    assert code == 0 or exited == [0]
+
+
+@pytest.mark.asyncio
 async def test_transport_env_none_keeps_inherited_env() -> None:
     """不注入时走纯继承（既有行为回归）：标记变量取缺省值 missing。"""
     value, code = await _spawn_and_capture_env(None, "BATON_TEST_MARKER_UNSET_BY_TEST")

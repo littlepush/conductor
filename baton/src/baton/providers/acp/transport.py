@@ -21,6 +21,12 @@ from baton.turn import _preexec_set_pdeathsig
 # stderr 环形缓冲行数上限：只留最近日志，防失控
 _STDERR_MAX_LINES = 200
 
+# 单行读入上限（字节）：agent 走「一行一条 JSON-RPC」的帧形态，resume 的
+# 历史回放、大工具结果都可能远超 asyncio 缺省的 64 KiB 行上限——超限时
+# readline 会抛 ValueError，不接住就炸掉读任务、整个会话跟着断。取值与
+# 协议 WS 单帧上限（16 MiB）同量级。
+_STDIO_LINE_LIMIT = 16 * 1024 * 1024
+
 
 class AgentTransport:
     """agent 子进程的行帧通道。"""
@@ -68,6 +74,7 @@ class AgentTransport:
             stdin=asyncio.subprocess.PIPE,
             stdout=asyncio.subprocess.PIPE,
             stderr=asyncio.subprocess.PIPE,
+            limit=_STDIO_LINE_LIMIT,
             preexec_fn=_preexec_set_pdeathsig,
         )
         self._reader_task = asyncio.get_running_loop().create_task(self._read_stdout())
@@ -127,7 +134,14 @@ class AgentTransport:
         assert process is not None and process.stdout is not None
         try:
             while True:
-                raw = await process.stdout.readline()
+                try:
+                    raw = await process.stdout.readline()
+                except ValueError:
+                    # 单行超过读入上限：丢掉这条超长行继续读，不炸读任务
+                    # （readline 的内部缓冲会把超长行按限值切片逐次吐出，
+                    # 循环若干次后自然对齐到下一行）
+                    self.stderr_tail.append("[baton:transport] stdout 单行超长，已丢弃")
+                    continue
                 if not raw:
                     break
                 text = raw.decode("utf-8", errors="replace").strip()
@@ -154,7 +168,11 @@ class AgentTransport:
         assert process is not None and process.stderr is not None
         try:
             while True:
-                raw = await process.stderr.readline()
+                try:
+                    raw = await process.stderr.readline()
+                except ValueError:
+                    self.stderr_tail.append("[baton:transport] stderr 单行超长，已丢弃")
+                    continue
                 if not raw:
                     break
                 self.stderr_tail.append(raw.decode("utf-8", errors="replace").rstrip())
