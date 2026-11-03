@@ -11,24 +11,20 @@
 
 import { create } from "zustand";
 
-import { listJobs, listToolCalls, listArtifacts, listTransitions, listEvents } from "../../../lib/api/turns";
+import { listJobs, listArtifacts, listTransitions } from "../../../lib/api/turns";
 import type { QueueItem, ServerEntry } from "../../../lib/api/types";
-import type { BatonEvent, ClientFrame } from "../../../lib/ws/frames";
+import type { ClientFrame } from "../../../lib/ws/frames";
 import {
   applyFrame,
   emptyTimeline,
-  humanRequestFromEvent,
   isJobTerminal,
   isTerminalStatus,
   seedTurn,
   setArtifacts,
-  setHumanRequests,
   setJobs,
   setQueue,
-  setToolCalls,
   setTransitions,
   toggleCollapsed,
-  type HumanRequestRecord,
   type SessionTimeline,
   type TurnTimeline,
 } from "./model";
@@ -179,34 +175,20 @@ export const useTimelineStore = create<TimelineStoreState>((set, get) => ({
     set({ inflight: { ...get().inflight, [key]: true } });
     void (async () => {
       try {
-        const [jobs, toolCalls, events] = await Promise.all([
-          listJobs(server, sessionId, turnId),
-          listToolCalls(server, sessionId, turnId),
-          // 提问记录历史重放（events 的 payload = baton 信封原样）：
-          // 只取 human_request 事件登记提问原文，提问行在历史 turn 也能回看
-          listEvents(server, sessionId, turnId, 0).catch(() => ({ items: [] })),
-        ]);
-        const humanRequests = events.items
-          .map((stored) => {
-            // events 接口的 payload = baton 信封原样（api.md §5）；字段缺时从外层条目补
-            const envelope = { ...(stored.payload as Record<string, unknown>), event: stored.event, event_id: stored.event_id, ts: stored.ts };
-            return humanRequestFromEvent(envelope as BatonEvent);
-          })
-          .filter((record): record is HumanRequestRecord => record !== null);
+        // 只拉 jobs：tool_calls 与 human_request 已由事件帧重放交付
+        // （client.syncTurn 逐页交付同样的 baton 事件），2026-11-03 去除重复拉取
+        const jobs = await listJobs(server, sessionId, turnId);
         const sessionKeyFull = sessionKey(server.id, sessionId);
         const current = get().sessions[sessionKeyFull] ?? emptyTimeline();
-        let next = setJobs(current, turnId, jobs.items);
-        next = setToolCalls(next, turnId, toolCalls.items);
-        next = setHumanRequests(next, turnId, humanRequests);
+        const next = setJobs(current, turnId, jobs.items);
         set({
           sessions: { ...get().sessions, [sessionKeyFull]: next },
           hydrated: { ...get().hydrated, [key]: true },
           inflight: { ...get().inflight, [key]: false },
         });
         // 已终态的 turn（历史）立即补产物/转移
-        const entry = next.turns[turnId];
-        if (entry && isTerminalStatus(entry.turn.status)) {
-          for (const job of entry.jobs) {
+        if (next && isTerminalStatus(next.turns[turnId].turn.status)) {
+          for (const job of next.turns[turnId].jobs) {
             maybeEnrich(set, get, server, sessionId, turnId, job);
           }
         }
