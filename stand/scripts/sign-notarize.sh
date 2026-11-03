@@ -4,7 +4,8 @@
 # build-app.sh 的全部签名公证逻辑由本脚本承载（build-app.sh 只做编排调用），
 # 也可单独运行：环境体检（doctor）、查询生效模式（mode）、对现成产物补签名/公证。
 #
-# 凭证从哪来（一次性准备，不进仓库；完整步骤见设计文档 §8.1 修订版）：
+# 凭证从哪来（一次性准备，不进仓库；完整步骤见 stand/README 的
+# 「签名与公证的一次性准备」小节）：
 #   - Developer ID Application 证书：走网页 CSR 路径（Xcode「Manage Certificates」
 #     一键创建走旧 Sub-CA，证书 2027-02-01 起失效，不可用）——
 #     生成 CSR（openssl 或钥匙串访问的「证书助理」，私钥留在登录钥匙串）→

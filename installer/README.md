@@ -44,7 +44,7 @@ installer/make-release.sh --platform windows    # 交叉组装 Windows 的 zip
 
 - macOS：产物为 `dist/Conductor-<版本>-macos-<架构>.dmg`，由
   `stand/scripts/build-app.sh` **从源码全链产出**（baton → podium → musical →
-  Swift 编译、.app 组装、临时签名、hdiutil 压镜像；必须在 macOS 构建机上执行，
+  Swift 编译、.app 组装、签名公证装订、hdiutil 压镜像；必须在 macOS 构建机上执行，
   DMG 架构恒等于构建机架构；构建机需要 uv、Node ≥ 20.19 与 Xcode 命令行工具，
   不需要任何预构建产物）；
 - 输入（Linux / Windows；macOS 全链构建不需要）：`dist/podium/`、`dist/baton/`（本机平台的 onedir 应用目录，缺失时报错并提示
@@ -190,8 +190,8 @@ loginctl enable-linger $USER
 
 macOS 已改用 DMG 安装（Conductor.app 菜单栏应用），本目录脚本不参与：
 
-- 下载的 DMG 带 quarantine 属性，首次打开**右键 → 打开**放行一次即可
-  （应用为临时签名，无 Apple 开发者账号的过渡方案）；
+- DMG 已签名并公证：双击挂载、拖入应用程序、首次打开点一次常规确认即可；
+  凭证缺失时构建回退临时签名，那类包才需要右键放行（构建日志会写明）；
 - 安装、开机自启、凭证配置、卸载全部在菜单栏应用内完成，详见
   [stand/README.md](../stand/README.md)；
 - 本目录的 `install.sh` / `uninstall.sh` 在 macOS 上运行会明确报错退出并提示

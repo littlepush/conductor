@@ -15,7 +15,7 @@ conductor 的 macOS 菜单栏应用，对外名称 **Conductor（Conductor.app�
 
 1. 下载对应架构的 DMG（arm64 或 x86_64，发布页面标注）；
 2. 双击挂载，把 **Conductor.app 拖进「应用程序」文件夹**（卷内有替身，拖一下即完成安装）；
-3. 首次打开：构建产物为临时签名（无 Apple 开发者账号），且下载的 DMG 带系统隔离属性——**右键 → 打开**，在弹出的确认框里点「打开」放行一次即可（之后双击正常）；
+3. 首次打开：双击 Conductor.app，弹一次常规确认框（系统提示「已从互联网下载」），点「打开」即运行；安装包已签名并公证，无需右键放行；
 4. 菜单栏出现 Conductor 图标，podium 由应用自动托管启动；**首次启动会自动注册开机自启**（「系统设置 → 通用 → 登录项」里出现 Conductor，可在此移除；移除后应用不会反复注册）。
 
 卸载：菜单栏退出 Conductor → 删除「应用程序」里的 Conductor.app →（可选）删除数据目录 `~/.conductor/podium`。
@@ -44,7 +44,7 @@ stand/scripts/build-app.sh --version <版本号>           # 覆盖版本号（�
 2. **podium**：`uv run pyinstaller podium.spec` → `dist/podium`。**不设 `PODIUM_WEBROOT`**（脚本会显式撤掉该环境变量）：musical 独立进 .app 的 Resources，podium onedir 里不允许内嵌 musical（无双份是硬约束，组装时校验）；
 3. **musical**：`musical/frontend` 里 `npm ci + npm run build` → `musical/src/conductor/musical`；
 4. **组装**：Swift release 编译 + Resources 三件套 + 图标 + Info.plist；
-5. **临时签名** → hdiutil 打 DMG（UDZO 压缩）。
+5. **签名与公证**：嵌套二进制逐个签名 → .app 签名 → 公证装订 → DMG → 签名 DMG → 公证装订（证书/凭证缺失时回退临时签名并提示；CI tag 流水线强制完整链）。
 
 发布走 `installer/make-release.sh`（macOS 分支直接调用上面的全链脚本，不需要任何预构建产物）：
 
@@ -76,7 +76,28 @@ Conductor.app/Contents/Resources/
 - **`.musical-version`**：构建时取 `musical/pyproject.toml` 的版本写入 `Resources/musical/`，供排查与将来诊断展示；
 - **进阶用法**：命令行直接跑 `Resources/podium/podium serve` 时不设 `PODIUM_WEBROOT`，webroot 会回落到 `$PODIUM_HOME/share/web`（有残留旧界面就会用到它）或 sys.path 探测；要界面就自行设 `PODIUM_WEBROOT=<app>/Contents/Resources/musical`。
 
-无 Apple 开发者账号，构建脚本对 .app 做临时签名（`codesign -`，Apple Silicon 运行的硬性要求），**签名不含 App Sandbox entitlement（有意不启用，见下文已知限制）**；将来申请开发者账号后补正式签名与公证，属后续可选项。
+构建脚本对 .app 做 Developer ID 正式签名并完成 Apple 公证与装订（凭证常驻构建机登录钥匙串，一次性准备见下节）；签名不含 App Sandbox entitlement（有意不启用，公证不要求沙盒，见下文已知限制）；本机无凭证时自动回退临时签名（`codesign -`）供开发调试。
+
+### 签名与公证的一次性准备
+
+构建机需要两样凭证：Developer ID Application 证书（签名用）与 notarytool 钥匙串凭证（公证用）。全部一次性准备、常驻登录钥匙串，不进仓库。四步：
+
+1. **创建证书（网页 CSR 路径，中间证书必须选 G2）**：生成 CSR（openssl 生成 RSA 2048 私钥与 CSR，私钥立即 `security import` 导入登录钥匙串、明文私钥文件随即删除；也可用钥匙串访问的「证书助理」，私钥自动留在登录钥匙串）→ developer.apple.com → Certificates → 「+」→ Developer ID Application → 上传 CSR，中间证书选 **Developer ID Certification Authority (G2)** → 下载 .cer 后 `security import <cer> -k ~/Library/Keychains/login.keychain-db` 导入登录钥匙串（**不要双击 .cer**，那会进系统钥匙串、与私钥分居两处）。注意：Xcode「Manage Certificates」一键创建走旧 Sub-CA，其证书 2027-02-01 起失效，**不可用**；已建过旧证书的，删除本地旧证书与 Apple 后台的旧记录（上限 5 张）。验证：`security find-identity -v -p codesigning | grep "Developer ID Application"` 应恰好一行；
+2. **授权非交互签名（两层都要做，缺一不可）**：第一层 `read -s KP && security set-key-partition-list -S apple-tool:,apple: -s -k "$KP" ~/Library/Keychains/login.keychain-db`（`read -s` 传密码，不回显、不进 shell 历史）；第二层在**图形界面终端**对任意临时二进制执行一次真实 `codesign --force --sign <身份>`，弹窗输入登录密码并点「**始终允许**」——完成两层后，SSH / CI 等无图形界面的会话才能非交互签名，任一层不通过都会报 `errSecInternalComponent`；
+3. **创建公证凭证**：appstoreconnect.apple.org → 用户和访问 → App Store Connect API → 生成密钥（角色 Developer 及以上），下载 .p8，记下 Key ID 与 Issuer ID；执行 `xcrun notarytool store-credentials conductor-notary --key <p8路径> --key-id <KeyID> --issuer <IssuerID>`；.p8 原文件导入成功后立即删除（或移入个人加密存储），不进仓库；
+4. **验证**：`stand/scripts/sign-notarize.sh doctor`——四项证书检查（在登录钥匙串、唯一、现行链 G2、实测签名）+ 公证工具与凭证，全部「通过」即就绪（退出码非 0 时按提示补齐再跑）。
+
+证书有效期约一年（G2 政策，实测 395 天，以实际签发为准），到期前一个月重做第 1、2 步。
+
+构建与签名相关的三个环境变量：
+
+| 变量 | 默认 | 说明 |
+|---|---|---|
+| `CONDUCTOR_SIGN_MODE` | `auto` | `auto`：身份与公证凭证齐备走完整链，缺任一回退临时签名（原因打印一行）；`developer-id`：CI 用，缺任一立即失败（不允许无签名产物进 Release）；`ad-hoc`：强制临时签名（本地快速构建、排查问题用） |
+| `CONDUCTOR_SIGN_IDENTITY` | 自动探测 | 签名身份，缺省取钥匙串里唯一的 Developer ID Application 身份（多条匹配时报错退出，需清理旧证书或显式指定）；可填证书全名或 SHA-1 哈希 |
+| `CONDUCTOR_NOTARY_PROFILE` | `conductor-notary` | notarytool 钥匙串凭证名 |
+
+签名公证的全部实现与 `--help` 用法见 `stand/scripts/sign-notarize.sh`，`build-app.sh` 只做编排调用。`--app-only` 只签名不公证（公证要等 Apple 服务往返，开发迭代不承担这个等待）；developer-id 模式下的产物已签名未装订，仅供本机调试，不可对外分发（构建输出有明确提示）。
 
 测试（纯逻辑单元测试，不依赖界面）：
 
@@ -123,7 +144,8 @@ stand 的**用户可见文案一律英文**：菜单（M-2）、设置窗口（�
 
 - **菜单六状态走查**：代码层已由 `MenuContentTests` 断言（状态行六态文案、Operator 四规则、统计行缩写与「—」），实际渲染需人工点开菜单核对——系统原生下拉（正常宽度、原生高亮、无自定义面板痕迹）、头行 logo 灰化、六种状态的状态行与图标角标、Operator 子菜单显隐与禁用、错误状态 `Error — port 4099 already in use` 类文案；
 - **设置窗口英文化走查（M-3）**：代码层已由 `SettingsWindowTests` 断言（窗口标题 "Conductor Settings"、重开复用同一窗口、重开重新回读 stand.json），`SettingsValidationTests` 断言英文校验文案与保存分流消息；需人工打开核对：菜单点 Settings… → 窗口立即出现并获得焦点、字段占位（Host / Port / Basic Auth Username / Basic Auth Password / API Token）、分组标题（Service / Credentials / Behavior）、按钮（Apply / Revert）、行内校验提示、应用结果回显、在途任务中断确认（"N active turn(s) will be interrupted. Apply anyway?"，Apply / Cancel）、单实例提示（"Conductor is already running."）与两类系统通知文案；
-- **干净环境全功能走查**：本阶段以「临时 HOME + 隔离数据目录」做了等价验证（DMG 结构、全新数据目录首启、托管、清理链，见下）；新用户账户下的真实走查（挂载 DMG → 拖入应用程序 → 右键打开 → 全功能）需人工执行；
+- **干净环境全功能走查**：本阶段以「临时 HOME + 隔离数据目录」做了等价验证（DMG 结构、全新数据目录首启、托管、清理链，见下）；新用户账户下的真实走查（挂载 DMG → 拖入应用程序 → 双击打开）需人工执行；
+- **正式签名 DMG 的 Gatekeeper 走查（T3 登记）**：给下载的 DMG 保留隔离属性（从浏览器下载即有；本机已有文件可用 `xattr -w com.apple.quarantine "0081;6700000000;Safari;" <DMG路径>` 补上），然后双击挂载 → 拖入「应用程序」→ 双击 Conductor.app，应只弹一次常规「已从互联网下载」确认框，点「打开」直接运行（无需右键放行）；同一包再确认：菜单栏图标与面板、podium 托管（面板状态行 Running）、设置窗口可打开、开机自启注册（「系统设置 → 通用 → 登录项」出现 Conductor）全部正常。签名与装订状态已由 T3 自动化验证（`spctl` accepted / `stapler validate` 通过），此项只需人工确认交互路径。
 - 设置窗口的视觉确认（UI-3 走查清单，本开发环境无录屏权限、无法截图比对，均已在代码层核对、观感项需人工确认）——已代码核对：设置窗口与菜单共用 Palette（区块标题 caption secondary、「应用」accent tint、校验错误 err 色）；需人工打开核对：设置窗口（P4）窗口布局、行内校验提示、应用结果回显、在途任务中断确认弹窗、明 / 暗两种外观；
 - 开机自启的系统设置移除验证：首启注册已在隔离数据目录实机验证（登录项出现、重启不重复注册、幂等）；「系统设置里移除登录项 → 重启应用不再出现」与「重启机器 → 登录后自动就绪」需人工执行；
 - 图标实机走查：六状态图标已离屏渲染比对（见 docs/architecture.md「视觉资源管线」），但真实菜单栏在明 / 暗两种外观与默认 / 放大辅助功能两档缩放下是否清晰可辨、以及 .app 在 Finder / 系统设置登录项 / 通知中心是否显示品牌图标，需人工在实机确认。
@@ -141,8 +163,8 @@ stand 的**用户可见文案一律英文**：菜单（M-2）、设置窗口（�
 - 测试与 Preview 的中间产物使用系统临时目录（`FileManager.default.temporaryDirectory` / `/tmp` 前缀路径），属规范豁免场景：由系统自动清理、不落项目目录；运行期与构建产物仍严格遵守临时文件只写 `.opencode/tmp/` 的要求；
 - 登录环境解析不支持多行取值的环境变量（printenv 输出里没 = 号的行直接丢弃）；
 - shell 配置文件里的调试输出（例如遗留的 echo）会被当成环境变量注入给 podium，请保持 shell 配置文件无杂散输出；
-- **有意不启用 App Sandbox**（签名不含 sandbox entitlement）：沙盒会被子进程继承，podium、baton、agent 命令行程序全部关进容器后将无法读写用户的任意项目目录、无法正常使用用户自装的命令行程序（homebrew 等），核心功能会全部失效（VS Code、iTerm2、Docker Desktop 等需要横跨用户文件系统的开发工具都不沙盒，同理）。对应措施：默认回环监听（stand.json 的 host 缺省仍是 127.0.0.1，扩大监听范围是用户主动选择）、非回环无凭证时设置窗口显示不阻断的风险提示行、临时签名（将来正式签名 + 公证，公证不要求沙盒）；
+- **有意不启用 App Sandbox**（签名不含 sandbox entitlement）：沙盒会被子进程继承，podium、baton、agent 命令行程序全部关进容器后将无法读写用户的任意项目目录、无法正常使用用户自装的命令行程序（homebrew 等），核心功能会全部失效（VS Code、iTerm2、Docker Desktop 等需要横跨用户文件系统的开发工具都不沙盒，同理）。对应措施：默认回环监听（stand.json 的 host 缺省仍是 127.0.0.1，扩大监听范围是用户主动选择）、非回环无凭证时设置窗口显示不阻断的风险提示行、Developer ID 签名 + Apple 公证（公证不要求沙盒）；
 - 数据目录放在真实 `$HOME/.conductor/podium`（不进 App Sandbox 容器）：与「终端里手动 `podium serve`」共用同一个数据库与会话历史（只观察模式也依赖这一点），目录三平台统一、Time Machine 正常备份；
 - 非沙盒应用的已知行为：首次访问「桌面 / 文稿 / 下载」等受 TCC 保护的目录时，macOS 会弹授权框（归属 Conductor.app），属正常现象；
 - 登录项按路径注册：移动 .app 会导致开机自启失效，在「系统设置 → 通用 → 登录项」重新添加即可；
-- 临时签名 + 隔离属性：下载的 DMG 首次打开需「右键 → 打开」放行一次（上文「安装」一节有步骤）。
+- 正式签名 + 公证：下载的 DMG 双击打开只需一次常规的「已从互联网下载」确认；仅当构建机缺凭证回退临时签名时，才需要右键 → 打开放行（此时构建日志有明确提示）。

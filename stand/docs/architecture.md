@@ -126,7 +126,7 @@ flowchart LR
     S1["① baton<br/>uv run pyinstaller baton.spec<br/>→ dist/baton"] --> S4
     S2["② podium<br/>uv run pyinstaller podium.spec<br/>（显式撤掉 PODIUM_WEBROOT）<br/>→ dist/podium"] --> S4
     S3["③ musical<br/>npm ci + npm run build<br/>→ musical/src/conductor/musical"] --> S4
-    S4["④ 组装 Conductor.app<br/>Swift release + Resources 三件套<br/>podium / baton / musical + .musical-version"] --> S5["⑤ 临时签名<br/>→ hdiutil 打 DMG"]
+    S4["④ 组装 Conductor.app<br/>Swift release + Resources 三件套<br/>podium / baton / musical + .musical-version"] --> S5["⑤ 签名/公证/装订<br/>→ hdiutil 打 DMG<br/>→ 签名 DMG → 公证装订"]
 ```
 
 - 每个阶段可用 `--podium-dir` / `--baton-dir` / `--musical-dir` 复用现成产物跳过

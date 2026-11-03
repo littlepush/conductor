@@ -7,7 +7,8 @@
   --minor / --patch（默认 patch）指定升哪一位；加 --dry-run 只做检查与推导、
   不真正建 tag。tag 创建后流水线自动开始，mac 和 linux 两个 job 用这个版本
   打包，随后自动创建同版本的 GitLab Release，把 DMG 和 tar.gz 挂到 Release
-  页——安装包从 Releases 页下载，永久保存。
+  页——安装包从 Releases 页下载，永久保存。mac job 产出的 DMG 为已签名并公证
+  的产物（凭证常驻 mac 构建机，见 stand/README 的「签名与公证的一次性准备」）。
 - 所有流水线（合并请求 / tag / 触发令牌）里的 job 全部自动执行，没有任何需要
   人工点击的节点；检查只在合并请求流水线做，main 分支不创建流水线（代码经
   MR 检查通过后才合入）；「手动」指的是手动创建流水线这个动作（建 tag），不是
