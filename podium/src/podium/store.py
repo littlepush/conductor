@@ -266,15 +266,30 @@ class Store:
     async def delete_session_cascade(self, session_id: str) -> int:
         """Cascade hard-delete a session (turns / messages / tool calls / events / bindings / queued tasks are cleaned together).
 
-        The caller must already hold the publish lock of this session (D13) and
-        have confirmed there is no in-flight turn. Returns the number of
-        deleted turn rows (0 = the session does not exist, for the upper layer
-        to turn into 404).
+        The stats columns survive: the rows GET /api/stats aggregates
+        (turns.created_at/status/provider/usage_json and jobs.kind/created_at)
+        are copied into the stats_*_archive tables first — deleting a session
+        must NOT take the already-produced usage statistics with it (2026-11-03
+        user decision). The caller must already hold the publish lock of this
+        session (D13) and have confirmed there is no in-flight turn. Returns
+        the number of deleted turn rows (0 = the session does not exist, for
+        the upper layer to turn into 404).
         """
         cursor = await self._conn.execute(
             "SELECT COUNT(*) FROM turns WHERE session_id = ?", (session_id,)
         )
         turn_count = (await cursor.fetchone())[0]
+        # 统计口径先行归档（同一事务：归档与删除要么一起生效要么一起回滚）
+        await self._conn.execute(
+            "INSERT INTO stats_turns_archive(created_at, status, provider, usage_json)"
+            " SELECT created_at, status, provider, usage_json FROM turns WHERE session_id = ?",
+            (session_id,),
+        )
+        await self._conn.execute(
+            "INSERT INTO stats_jobs_archive(kind, created_at)"
+            " SELECT kind, created_at FROM jobs WHERE session_id = ?",
+            (session_id,),
+        )
         for table in ("messages", "events", "jobs", "artifacts", "queued_tasks"):
             await self._conn.execute(f"DELETE FROM {table} WHERE session_id = ?", (session_id,))
         # job_transitions has no session_id column (§7); cascade-clean by this session's turn rows
@@ -1334,13 +1349,18 @@ class Store:
     async def stats_turn_rows(self, since: str) -> list[dict[str, Any]]:
         """Turn rows for statistics (created_at >= since, for the 30-day window cap): only four columns are taken.
 
-        Only the four columns needed for statistics are taken; the window
-        filtering is done on the SQL side (created_at is indexed), and the
-        grouping and summing are done on the Python side (not relying on
-        SQLite's JSON functions).
+        Reads live turns UNION ALL the archive of deleted sessions (deleting a
+        session keeps its stats contribution, schema v10). Only the four
+        columns needed for statistics are taken; the window filtering is done
+        on the SQL side, and the grouping and summing are done on the Python
+        side (not relying on SQLite's JSON functions).
         """
         async with self._conn.execute(
-            "SELECT created_at, status, provider, usage_json FROM turns WHERE created_at >= ?",
+            "SELECT created_at, status, provider, usage_json FROM ("
+            " SELECT created_at, status, provider, usage_json FROM turns"
+            " UNION ALL"
+            " SELECT created_at, status, provider, usage_json FROM stats_turns_archive"
+            ") WHERE created_at >= ?",
             (since,),
         ) as cursor:
             return [
@@ -1354,9 +1374,18 @@ class Store:
             ]
 
     async def stats_job_rows(self, since: str) -> list[dict[str, Any]]:
-        """Job rows for statistics (created_at >= since, for the 7-day window): only the kind / created_at columns are taken."""
+        """Job rows for statistics (created_at >= since, for the 7-day window): only the kind / created_at columns are taken.
+
+        Reads live jobs UNION ALL the archive of deleted sessions (same stats
+        survival rule as stats_turns_rows).
+        """
         async with self._conn.execute(
-            "SELECT kind, created_at FROM jobs WHERE created_at >= ?", (since,)
+            "SELECT kind, created_at FROM ("
+            " SELECT kind, created_at FROM jobs"
+            " UNION ALL"
+            " SELECT kind, created_at FROM stats_jobs_archive"
+            ") WHERE created_at >= ?",
+            (since,),
         ) as cursor:
             return [{"kind": row[0], "created_at": row[1]} for row in await cursor.fetchall()]
 

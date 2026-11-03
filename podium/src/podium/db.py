@@ -48,7 +48,7 @@ from pathlib import Path
 
 import aiosqlite
 
-SCHEMA_VERSION = 9
+SCHEMA_VERSION = 10
 
 _SCHEMA_SQL = """
 CREATE TABLE IF NOT EXISTS meta (
@@ -267,6 +267,23 @@ CREATE TABLE IF NOT EXISTS metadata_snapshots (
     workdir      TEXT,
     payload_json TEXT NOT NULL,
     collected_at TEXT NOT NULL
+);
+
+-- schema v10: the stats column archive of deleted sessions (2026-11-03 user
+-- decision: deleting a session must NOT take the already-produced usage
+-- statistics with it). delete_session_cascade copies the few columns GET
+-- /api/stats aggregates into these tables before hard-deleting turns / jobs;
+-- the stats queries read live tables UNION ALL archives. No ids, no primary
+-- keys — pure metric rows, nothing references them back.
+CREATE TABLE IF NOT EXISTS stats_turns_archive (
+    created_at TEXT NOT NULL,
+    status     TEXT,
+    provider   TEXT,
+    usage_json TEXT
+);
+CREATE TABLE IF NOT EXISTS stats_jobs_archive (
+    kind       TEXT,
+    created_at TEXT NOT NULL
 );
 """
 
@@ -514,6 +531,11 @@ class Database:
                 " WHERE step_id IS NULL AND job_id IS NOT NULL"
             )
             await conn.execute("DROP TABLE IF EXISTS tool_calls")
+        if version is not None and version < 10:
+            # v9 -> v10: 统计归档表（2026-11-03 用户口径：删除会话不回收已产生的
+            # 用量统计）。纯新表、不动存量数据：建表语句已在上面的完整 schema 里
+            # （IF NOT EXISTS，重复执行无害），无需额外迁移语句。
+            pass
         await conn.execute(
             "INSERT INTO meta(key, value) VALUES ('schema_version', ?)"
             " ON CONFLICT(key) DO UPDATE SET value = excluded.value",

@@ -2,7 +2,7 @@
 
 | 项目 | 内容 |
 | --- | --- |
-| 文档状态 | 定稿（**podium API 的唯一权威源**，自 S6 起接替设计文档 §8）；2026-10-17 更新：发布参数新增 `thought_level`（W5）；2026-10-26 更新：会话内任务排队队列（queued tasks，§4.2h）——**破坏性变更：忙时 POST turns 由 409 改为 202 入队**；2026-10-26 更新：新增会话重命名 `PATCH /api/sessions/{sid}`（§4.3），并约定 `sessions.updated_at` 口径（最近任务活动时间，重命名不刷新）；2026-10-26 更新：会话列表项新增 `active_turn`（在途 turn 快照，§4.3，G2）；2026-10-27 更新：新增服务器终端通道 `WS /ws/terminal`（§16，G9）；2026-10-29 更新：会话对象（列表与详情同口径）新增 `last_turn_status`（该会话最新 turn 的状态，§4.3，Issue #12）；2026-10-31 更新：§12 同步 musical 独立成包——podium.spec 内嵌机制移除，sys.path 探测只剩开发工作区与 wheel 安装两种形态 |
+| 文档状态 | 定稿（**podium API 的唯一权威源**，自 S6 起接替设计文档 §8）；2026-10-17 更新：发布参数新增 `thought_level`（W5）；2026-10-26 更新：会话内任务排队队列（queued tasks，§4.2h）——**破坏性变更：忙时 POST turns 由 409 改为 202 入队**；2026-10-26 更新：新增会话重命名 `PATCH /api/sessions/{sid}`（§4.3），并约定 `sessions.updated_at` 口径（最近任务活动时间，重命名不刷新）；2026-10-26 更新：会话列表项新增 `active_turn`（在途 turn 快照，§4.3，G2）；2026-10-27 更新：新增服务器终端通道 `WS /ws/terminal`（§16，G9）；2026-10-29 更新：会话对象（列表与详情同口径）新增 `last_turn_status`（该会话最新 turn 的状态，§4.3，Issue #12）；2026-10-31 更新：§12 同步 musical 独立成包——podium.spec 内嵌机制移除，sys.path 探测只剩开发工作区与 wheel 安装两种形态；2026-11-03 更新：会话列表 `GET /api/sessions` 新增 `?q=` 服务端全局搜索（title / session_id 子串匹配，§4.3）；同日更新：删除会话不再回收统计——统计列先归档进 `stats_*_archive`（schema v10，§4.4 / §14.1） |
 | 基地址 | `http://<host>:<port>`，默认 `0.0.0.0:4099` |
 | 时间 | 全部 ISO 8601 UTC 毫秒（`2026-10-16T08:30:12.345Z`） |
 
@@ -360,12 +360,14 @@ item 形态（`GET …/queue` 的元素）：
 ### 4.3 会话列表 / 详情 / 重命名
 ```bash
 curl "http://127.0.0.1:4099/api/sessions?limit=20&offset=0"   # {items, total}，插入倒序；每项含 active_turn（在途快照或 null）与 last_turn_status（最新 turn 状态或 null）
+curl "http://127.0.0.1:4099/api/sessions?limit=5&q=GIF"       # ?q= 服务端全局搜索：title / session_id 子串匹配（ASCII 大小写不敏感），对全表过滤（total 同口径），可与 limit/offset 组合
 curl http://127.0.0.1:4099/api/sessions/$SID                  # 详情，含 active_turn（在途快照或 null）与 last_turn_status（最新 turn 状态或 null）与 queued_count（排队任务数量；列表接口不携带该字段）
 curl -X PATCH http://127.0.0.1:4099/api/sessions/$SID \
   -H 'Content-Type: application/json' -d '{"title": "新标题"}'  # 重命名 → 200，返回与详情同构的会话对象
 ```
 
 - `active_turn`（列表与详情同口径）：会话在途 turn（status 为 pending / running，每会话至多一条，发布互斥锁 D13 保证）的完整序列化快照；无在途为 **null**（终态 turn 不算在途）。快照与 turn 详情同形态——`prompt_json` / `template_json` 不返回，单条体积可控；列表项与详情同口径含 `steps_total`（口径见 §4.2b）；
+- `?q=` 搜索（2026-11-03 新增）：对**全表**的 `title` / `session_id` 做子串匹配（SQLite LIKE，ASCII 大小写不敏感；用户输入中的 `%` / `_` / `\` 按字面量处理，不当通配符），命中集再套插入倒序 + limit/offset 分页，`total` = 命中总数（同口径）；缺省 / 纯空白 = 不过滤。**搜索在服务端全量执行**，不依赖前端已列出的条目——前端历史面板只列最近 5 条时，搜索仍能命中任意久远的会话；
 - `last_turn_status`（列表与详情同口径，纯增量字段，向后兼容）：该会话**最新一条 turn** 的 status——有在途时即该在途 turn 的 status（与 `active_turn` 同一口径，不产生第二种读法），无在途时即最后一条终态 turn 的 status（completed / failed / cancelled 等）；会话尚无 turn 时为 **null**。前端侧栏状态圆点以此作为服务端权威读数（终态 failed 不再被「无在途」推导回绿色，Issue #12）；
 - `sessions.updated_at` 统一口径：**最近任务活动时间**——只有 turn 发布（pending 建立）与 turn 终态两个刷新点；重命名等元数据修改**不刷新**。侧栏「时间」展示的是活动时间；
 - 会话对象携带 `default_provider` / `default_workdir` / **`default_model`**（Issue #21，创建时由首个 turn 的发布参数固化，D6 固定不刷新）；`default_model` 为 null = 未指定——追加 turn 省略 `model` 时回退到它，再缺 = 不传，baton 按 provider 自身缺省行为定模型；
@@ -383,6 +385,7 @@ curl -X DELETE http://127.0.0.1:4099/api/sessions/$SID    # 204
 
 - 查无 → **404**（与发布查无语义一致）；有在途 turn → 409 `session_busy`（先取消再删）；
 - 成功 → **级联硬删**（turn / 消息 / 事件 / binding 一并清空），删除后再向该 session_id 发布 → 404；
+- **统计不回收**（2026-11-03 用户口径，schema v10）：删除前把 `turns` 的统计列（created_at / status / provider / usage_json）与 `jobs` 的统计列（kind / created_at）归档进 `stats_turns_archive` / `stats_jobs_archive` 纯归档表（无主键、无外键，只供 §14 聚合读取）；`GET /api/stats` 的历史读数（turns / jobs / tokens / provider_share / outcomes / daily_turns）在删除前后一条不少，`sessions` 快照除外（当前时刻口径，删除即不再计数）；
 - 「校验无在途 → 级联删除」整段与发布共用同一把 per-session 锁（D13）：并发删除与追加严格串行，不出现孤儿数据；
 - 已订阅该会话的 WS 连接**不专门通知**——订阅者靠会话列表刷新或后续请求 404 感知（`session_deleted` 推送帧为未来可选扩展）。
 
@@ -918,6 +921,7 @@ curl "http://127.0.0.1:4099/api/fs/content?workdir=~%2Fprojects%2Fconductor&path
 ### 14.1 窗口与参数
 
 - 时间窗口全部按 **UTC** 计算；turn / job 归属窗口看 `created_at`；
+- 数据源 = 活表（`turns` / `jobs`）**∪ 已删除会话的统计归档**（`stats_turns_archive` / `stats_jobs_archive`，§4.4：删除会话不回收统计）——除 `sessions` 外的历史读数对删除稳定；
 - `daily_days` 决定**跟随页面 7d / 30d 切换的六个指标组**的窗口：
   `turns` / `jobs` / `daily_turns` / `tokens` / `provider_share` /
   `outcomes`，缺省 7，只接受 7 / 30（其余值 400 `bad_request`）；

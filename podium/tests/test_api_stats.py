@@ -386,3 +386,59 @@ async def test_stats_tokens_unavailable_without_token_data(podium_config) -> Non
             "available": False,
         }
         assert body["provider_share"] == []
+
+
+@pytest.mark.asyncio
+async def test_stats_survive_session_deletion(podium_config) -> None:
+    """Deleting a session keeps its stats contribution (2026-11-03 user decision, schema v10).
+
+    turns / jobs / tokens / provider_share / outcomes / daily_turns read the
+    live tables UNION ALL the stats archives, so a cascade hard delete does not
+    retract history; only the sessions snapshot (a current-moment reading)
+    drops the deleted session.
+    """
+    async with running_podium(podium_config) as pod:
+        store = pod.store
+        sid = await make_session(store)
+        turn_id = await add_turn(
+            store,
+            session_id=sid,
+            created_at=hours_ago(3),
+            provider="opencode",
+            usage={"input_tokens": 100, "output_tokens": 40},
+        )
+        await add_job(store, turn_id=turn_id, session_id=sid, created_at=hours_ago(3))
+        await add_job(
+            store, turn_id=turn_id, session_id=sid, created_at=hours_ago(3), kind="formatter"
+        )
+
+        async with aiohttp.ClientSession() as session:
+            async with session.get(f"{pod.base_url}/api/stats") as resp:
+                assert resp.status == 200
+                before = await resp.json()
+            assert before["turns"]["count"] == 1
+            assert before["tokens"] == {
+                "input": 100,
+                "output": 40,
+                "total": 140,
+                "available": True,
+            }
+            assert before["jobs"] == {"count": 2, "formatter_count": 1}
+            assert before["sessions"]["total"] == 1
+
+            # 物理删除该会话（级联硬删 turns / jobs；统计列先进归档表）
+            async with session.delete(f"{pod.base_url}/api/sessions/{sid}") as resp:
+                assert resp.status == 204
+
+            async with session.get(f"{pod.base_url}/api/stats") as resp:
+                assert resp.status == 200
+                after = await resp.json()
+        # 历史读数一条不少：turn / job 计数、token 总量、provider 份额、结局、当日曲线
+        assert after["turns"]["count"] == 1
+        assert after["tokens"] == before["tokens"]
+        assert after["jobs"] == before["jobs"]
+        assert after["provider_share"] == before["provider_share"]
+        assert after["outcomes"] == before["outcomes"]
+        assert after["daily_turns"] == before["daily_turns"]
+        # 会话快照是当前时刻口径：删掉的会话不再计数
+        assert after["sessions"]["total"] == 0
