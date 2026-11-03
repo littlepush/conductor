@@ -5,7 +5,9 @@
 // - 组内条目按 buildItems 装配结果平铺（user / job 卡 / formatter / tool / artifact /
 //   FINAL RESPONSE / TURN FAILED）；
 // - 组尾：等待人工 → Human Banner（在 QUEUED 区之后，S2 定稿图序）；
-// - 列尾：QueueSection（排队区在输入区上方）。
+// - 排队区（QUEUED）与 Human Banner 固定在时间线视口与输入区之间（bottomDock），
+//   不随消息内容滚动——独立队列，▶/✎/✕ 快速操作随时可达（2026-11-03 用户反馈：
+//   此前在滚动内容列内随消息流滚走，与定稿图「输入区上方固定排队区」不符）。
 // 滚动行为（2026-11-03 缺陷修复）：打开会话从顶部开始；发送方（追加发送 /
 // 空白草稿首发跳转）跳底并贴底跟随；同 turn 内流式增量由内容列高度变化驱动
 //（ResizeObserver）——贴底时跟随新输出，用户上翻即停，滚回底部自动恢复。
@@ -357,56 +359,65 @@ function TimelineInner({ server, sessionId, timeline, draftKey, visible, onQueue
     return () => observer.disconnect();
   }, []);
 
+  // 固定条（bottomDock）显隐：排队区有内容、或存在等待人工的横幅时渲染；
+  // 顺序 = S2 定稿图序（QUEUED 在上、横幅在下）。
+  const bannerVisible = Boolean(waitingEntry && (waitingJob !== null || request !== null));
+
   return (
-    <div className={`${styles.timeline} overlay-scroll`} ref={viewportRef} onScroll={handleScroll}>
-      <div className={styles.contentCol} ref={contentRef}>
-        {order.map((turnId, index) => {
-          const entry = timeline.turns[turnId];
-          if (!entry) {
-            return null;
-          }
-          return (
-            <section key={turnId} data-turn-id={turnId} className={styles.turnGroup}>
-              {multiTurn && (
-                <TurnHeader
-                  entry={entry}
-                  index={index}
-                  isLast={index === order.length - 1}
-                  serverId={server.id}
-                  sessionId={sessionId}
-                />
-              )}
-              {!entry.collapsed && <TurnItems server={server} sessionId={sessionId} entry={entry} />}
-            </section>
-          );
-        })}
-
-        {timeline.queue.length > 0 && (
-          <QueueSection
-            server={server}
-            sessionId={sessionId}
-            queue={timeline.queue}
-            draftKey={draftKey}
-            onChanged={onQueueChanged}
-            onError={onError}
-          />
-        )}
-
-        {waitingEntry && (waitingJob !== null || request !== null) && (
-          <HumanBanner
-            server={server}
-            sessionId={sessionId}
-            turnId={waitingEntry.turn.turn_id}
-            request={request}
-            requestId={waitingEntry.humanRequestId}
-            waitKind={waitKind}
-            stepLabel={waitingJob?.step_id ?? null}
-            onSubmitted={onQueueChanged}
-            onError={onError}
-          />
-        )}
+    <>
+      <div className={`${styles.timeline} overlay-scroll`} ref={viewportRef} onScroll={handleScroll}>
+        <div className={styles.contentCol} ref={contentRef}>
+          {order.map((turnId, index) => {
+            const entry = timeline.turns[turnId];
+            if (!entry) {
+              return null;
+            }
+            return (
+              <section key={turnId} data-turn-id={turnId} className={styles.turnGroup}>
+                {multiTurn && (
+                  <TurnHeader
+                    entry={entry}
+                    index={index}
+                    isLast={index === order.length - 1}
+                    serverId={server.id}
+                    sessionId={sessionId}
+                  />
+                )}
+                {!entry.collapsed && <TurnItems server={server} sessionId={sessionId} entry={entry} />}
+              </section>
+            );
+          })}
+        </div>
       </div>
-    </div>
+
+      {(timeline.queue.length > 0 || bannerVisible) && (
+        <div className={styles.bottomDock}>
+          {timeline.queue.length > 0 && (
+            <QueueSection
+              server={server}
+              sessionId={sessionId}
+              queue={timeline.queue}
+              draftKey={draftKey}
+              onChanged={onQueueChanged}
+              onError={onError}
+            />
+          )}
+          {bannerVisible && (
+            <HumanBanner
+              server={server}
+              sessionId={sessionId}
+              turnId={waitingEntry?.turn.turn_id ?? ""}
+              request={request}
+              requestId={waitingEntry?.humanRequestId ?? null}
+              waitKind={waitKind}
+              stepLabel={waitingJob?.step_id ?? null}
+              onSubmitted={onQueueChanged}
+              onError={onError}
+            />
+          )}
+        </div>
+      )}
+    </>
   );
 }
 

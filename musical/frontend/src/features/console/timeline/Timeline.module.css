@@ -1,4 +1,5 @@
-/* S2 消息时间线容器：turn 组（折叠行 + 平铺条目）+ QUEUED 区 + Human Banner。
+/* S2 消息时间线容器：turn 组（折叠行 + 平铺条目）；QUEUED 区与 Human Banner
+   在 .bottomDock 固定条（视口外）。
    条目间距 10（S2 PNG 扫描：卡间 ~20 物理 px）；滚动视口浮动覆盖式。 */
 
 .timeline {
@@ -6,6 +7,20 @@
   min-height: 0;
   overflow-y: auto;
   background: var(--bg-base);
+}
+
+/* 固定条：QUEUED 区 + Human Banner 定在时间线视口与输入区之间，不随消息滚动
+   （S2 定稿图：排队区固定在输入区上方、自成独立队列；2026-11-03 用户反馈：
+   此前在滚动内容列内会随消息流滚走）。几何与 contentCol 同宽（800 居中 +
+   16 内边距）；底部 2px 与输入区自身 14px 上内边距合成原间距 16px。 */
+.bottomDock {
+  width: 100%;
+  max-width: 800px;
+  margin: 0 auto;
+  padding: 0 16px 2px;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
 }
 
 .contentCol {

@@ -304,4 +304,32 @@ describe("Timeline 滚动行为", () => {
     const second = renderTimeline(makeTimeline([entry]));
     expect(second.container.querySelector('[class*="thinkingBody"]')).not.toBeNull();
   });
+
+  it("排队区固定在滚动视口之外（不随消息流滚动，S2 定稿图输入区上方独立队列）", () => {
+    const entry = makeEntry(makeTurn());
+    const withQueue: SessionTimeline = {
+      ...makeTimeline([entry]),
+      queue: [
+        {
+          queue_id: "qu_1",
+          session_id: "cs_1",
+          created_at: "2026-11-03T10:00:00",
+          provider: "opencode",
+          agent: null,
+          thought_level: null,
+          model: null,
+          workdir: "/repo",
+          prompt: [{ type: "text", text: "排队的消息" }],
+          conductor_template: null,
+          preferred: false,
+        },
+      ],
+    };
+    const { container } = renderTimeline(withQueue);
+    const viewport = container.querySelector('[class*="timeline"]');
+    const queueSection = container.querySelector('[class*="queueSection"], [class*="section"]');
+    expect(queueSection).not.toBeNull();
+    // 队列是视口的兄弟节点（固定条），不在滚动内容列内
+    expect(viewport?.contains(queueSection as Node)).toBe(false);
+  });
 });
