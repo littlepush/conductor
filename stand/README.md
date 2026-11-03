@@ -84,7 +84,7 @@ Conductor.app/Contents/Resources/
 
 1. **创建证书（网页 CSR 路径，中间证书必须选 G2）**：生成 CSR（openssl 生成 RSA 2048 私钥与 CSR，私钥立即 `security import` 导入登录钥匙串、明文私钥文件随即删除；也可用钥匙串访问的「证书助理」，私钥自动留在登录钥匙串）→ developer.apple.com → Certificates → 「+」→ Developer ID Application → 上传 CSR，中间证书选 **Developer ID Certification Authority (G2)** → 下载 .cer 后 `security import <cer> -k ~/Library/Keychains/login.keychain-db` 导入登录钥匙串（**不要双击 .cer**，那会进系统钥匙串、与私钥分居两处）。注意：Xcode「Manage Certificates」一键创建走旧 Sub-CA，其证书 2027-02-01 起失效，**不可用**；已建过旧证书的，删除本地旧证书与 Apple 后台的旧记录（上限 5 张）。验证：`security find-identity -v -p codesigning | grep "Developer ID Application"` 应恰好一行；
 2. **授权非交互签名（两层都要做，缺一不可）**：第一层 `read -s KP && security set-key-partition-list -S apple-tool:,apple: -s -k "$KP" ~/Library/Keychains/login.keychain-db`（`read -s` 传密码，不回显、不进 shell 历史）；第二层在**图形界面终端**对任意临时二进制执行一次真实 `codesign --force --sign <身份>`，弹窗输入登录密码并点「**始终允许**」——完成两层后，SSH / CI 等无图形界面的会话才能非交互签名，任一层不通过都会报 `errSecInternalComponent`；
-3. **创建公证凭证**：appstoreconnect.apple.org → 用户和访问 → App Store Connect API → 生成密钥（角色 Developer 及以上），下载 .p8，记下 Key ID 与 Issuer ID；执行 `xcrun notarytool store-credentials conductor-notary --key <p8路径> --key-id <KeyID> --issuer <IssuerID>`；.p8 原文件导入成功后立即删除（或移入个人加密存储），不进仓库；
+3. **创建公证凭证**：appstoreconnect.apple.com → 用户和访问 → App Store Connect API → 生成密钥（角色 Developer 及以上），下载 .p8，记下 Key ID 与 Issuer ID；执行 `xcrun notarytool store-credentials conductor-notary --key <p8路径> --key-id <KeyID> --issuer <IssuerID>`；.p8 原文件导入成功后立即删除（或移入个人加密存储），不进仓库；
 4. **验证**：`stand/scripts/sign-notarize.sh doctor`——四项证书检查（在登录钥匙串、唯一、现行链 G2、实测签名）+ 公证工具与凭证，全部「通过」即就绪（退出码非 0 时按提示补齐再跑）。
 
 证书有效期约一年（G2 政策，实测 395 天，以实际签发为准），到期前一个月重做第 1、2 步。
