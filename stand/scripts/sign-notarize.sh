@@ -140,7 +140,7 @@ require_notary() {
 describe_identity() {
     local id="$1" name=""
     if [[ "$id" =~ ^[0-9A-Fa-f]{40}$ ]]; then
-        # -w 词边界锚定：只匹配完整的 40 位哈希，不碰恰好以它为前缀的长串
+        # -w 按完整词匹配：只匹配完整的 40 位哈希，不碰恰好以它为前缀的长串
         name="$(security find-identity -v -p codesigning 2>/dev/null | grep -w "$id" \
             | sed -E 's/^ *[0-9]+\) [0-9A-Fa-f]+ "(.*)"$/\1/' || true)"
     fi
