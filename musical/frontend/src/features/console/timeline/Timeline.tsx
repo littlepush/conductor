@@ -26,6 +26,7 @@ import {
   assembleSegments,
   foldInfo,
   humanRequestOutcome,
+  liveKey,
   type SessionTimeline,
   type TimelineNode,
   type TurnTimeline,
@@ -154,6 +155,7 @@ function TurnItems({
             durationSec={node.durationSec}
             live={node.live}
             defaultOpen={expandedThinking.includes(node.key)}
+            persistKey={liveKey(node.messageId, "reasoning", node.subagent)}
           />
         );
       case "message":

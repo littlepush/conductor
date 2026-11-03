@@ -419,6 +419,32 @@ describe("assemble：事件流装配（有序事件实例列表模型）", () =>
     expect(nodes).toHaveLength(1);
   });
 
+  it("thinking 节点携带 messageId，流式闭合前后不变（渲染层记忆开关状态的稳定键）", () => {
+    const turn = makeTurn({ turn_id: "tn_1", status: "running", created_at: "2026-10-25T14:00:00" });
+    let state = applyFrame(emptyTimeline(), { frame: "turn", turn_id: "tn_1", turn });
+    state = applyFrame(state, {
+      frame: "event",
+      turn_id: "tn_1",
+      event: envelope("message_chunk", { message_id: "m_live", role: "reasoning", content: { type: "text", text: "想" } }),
+    });
+    const liveNodes = assemble(state.turns.tn_1).filter((node) => node.type === "thinking");
+    expect(liveNodes).toHaveLength(1);
+    if (liveNodes[0]?.type !== "thinking") {
+      throw new Error("expected thinking node");
+    }
+    expect(liveNodes[0].messageId).toBe("m_live");
+    // 闭合帧：节点键更换（live<m_100+> → m<id>），但 messageId 保持
+    const closed = makeMessage({ id: 7, turn_id: "tn_1", message_id: "m_live", role: "reasoning", text: "想完了" });
+    state = applyFrame(state, { frame: "message", turn_id: "tn_1", message: closed });
+    const closedNodes = assemble(state.turns.tn_1).filter((node) => node.type === "thinking");
+    expect(closedNodes).toHaveLength(1);
+    if (closedNodes[0]?.type !== "thinking") {
+      throw new Error("expected thinking node");
+    }
+    expect(closedNodes[0].messageId).toBe("m_live");
+    expect(closedNodes[0].key).not.toBe(liveNodes[0].key);
+  });
+
   it("G2 三元组聚合键：同 messageId 双 role 不串条；不同 subagent 各归各条", () => {
     const turn = makeTurn({ turn_id: "tn_1", status: "running", created_at: "2026-10-25T14:00:00" });
     let state = applyFrame(emptyTimeline(), { frame: "turn", turn_id: "tn_1", turn });

@@ -555,7 +555,7 @@ export function stepProgress(turn: Turn, jobs: Job[]): { n: number; m: number } 
 /** 时间线事件实例（渲染最小单位；type 决定第一层的行组件）。 */
 export type TimelineEvent =
   | { type: "user_input"; key: string; sortTime: string; subagent: null; message: MessageItem }
-  | { type: "thinking"; key: string; sortTime: string; subagent: string | null; text: string; durationSec: number | null; live: boolean }
+  | { type: "thinking"; key: string; sortTime: string; subagent: string | null; messageId: string; text: string; durationSec: number | null; live: boolean }
   | { type: "message"; key: string; sortTime: string; subagent: string | null; text: string; live: boolean }
   | { type: "tool_call"; key: string; sortTime: string; subagent: string | null; tool: ToolCall }
   | { type: "human_request"; key: string; sortTime: string; subagent: string | null; request: HumanRequestRecord }
@@ -623,15 +623,18 @@ export function assemble(entry: TurnTimeline): TimelineNode[] {
     }
     if (message.role === "reasoning" || message.role === "assistant") {
       const common = { key: `m${message.id}`, sortTime: message.started_at, subagent: message.subagent };
-      if (message.role === "reasoning") {
-        events.push({
-          type: "thinking",
-          ...common,
-          text: message.text,
-          durationSec: durationSeconds(message.started_at, message.ended_at),
-          live: message.ended_at === null,
-        });
-      } else {
+    if (message.role === "reasoning") {
+      events.push({
+        type: "thinking",
+        ...common,
+        // messageId（协议消息 id）跨流式闭合不变：闭合前后节点键会换
+        //（live<消息id> → m<数据库id>），渲染层用它记忆用户的展开/收起选择
+        messageId: message.message_id,
+        text: message.text,
+        durationSec: durationSeconds(message.started_at, message.ended_at),
+        live: message.ended_at === null,
+      });
+    } else {
         events.push({ type: "message", ...common, text: message.text, live: message.ended_at === null });
       }
     }
@@ -644,7 +647,7 @@ export function assemble(entry: TurnTimeline): TimelineNode[] {
       subagent: liveMsg.subagent,
     };
     if (liveMsg.role === "reasoning") {
-      events.push({ type: "thinking", ...common, text: liveMsg.text, durationSec: null, live: true });
+      events.push({ type: "thinking", ...common, messageId: liveMsg.messageId, text: liveMsg.text, durationSec: null, live: true });
     } else {
       events.push({ type: "message", ...common, text: liveMsg.text, live: true });
     }

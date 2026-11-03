@@ -318,15 +318,38 @@ interface ThinkingBlockProps {
       展开的演示块）；真实态默认收起——推理正文太长，默认整段展开影响阅读
       （2026-11-03 用户反馈），点行头随时展开 */
   defaultOpen?: boolean;
+  /**
+   * 跨闭合保留开关状态的稳定键（liveKey 三元组：message_id/role/subagent）。
+   * thinking 节点在流式闭合时会换键重建（live<消息id> → m<数据库id>），组件
+   * 内 useState 随重建重置——用户在输出过程中点下的展开/收起会丢（2026-11-03
+   * 用户反馈：收起后在闭合那一刻自动全部展开）。这里的映射以闭合前后不变的
+   * 三元组为键，重建挂载时读回。只登记用户点过的块，内存占用可忽略。
+   */
+  persistKey?: string;
 }
+
+/** 用户点过的 thinking 开关状态（persistKey → open）。模块级：重建挂载时读回，
+    会话重开后同一消息仍沿用用户上次的展开/收起选择。 */
+const thinkingOpenOverrides = new Map<string, boolean>();
 
 /** THINKING 行 + 推理正文（斜体）。原在 job 卡内使用，事件流模型下提升为
     平级事件行（thinking 与 tool_call / message 同级）。 */
-export function ThinkingBlock({ text, durationSec, live, defaultOpen = false }: ThinkingBlockProps) {
-  const [open, setOpen] = useState(defaultOpen);
+export function ThinkingBlock({ text, durationSec, live, defaultOpen = false, persistKey }: ThinkingBlockProps) {
+  const [open, setOpen] = useState(() =>
+    persistKey ? (thinkingOpenOverrides.get(persistKey) ?? defaultOpen) : defaultOpen,
+  );
+  const toggle = () => {
+    setOpen((previous) => {
+      const next = !previous;
+      if (persistKey) {
+        thinkingOpenOverrides.set(persistKey, next);
+      }
+      return next;
+    });
+  };
   return (
     <div className={styles.thinkingCard}>
-      <ThinkingRow durationSec={durationSec} live={live} open={open} onToggle={() => setOpen(!open)} />
+      <ThinkingRow durationSec={durationSec} live={live} open={open} onToggle={toggle} />
       {open && (
         <div className={styles.thinkingBody}>
           {text}

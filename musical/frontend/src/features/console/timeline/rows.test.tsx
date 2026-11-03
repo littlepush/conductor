@@ -115,4 +115,24 @@ describe("ThinkingBlock 默认态", () => {
     expect(container.querySelector('[class*="thinkingBody"]')).not.toBeNull();
     expect(screen.getByText("click to collapse")).toBeTruthy();
   });
+
+  it("persistKey 相同的重建挂载保留用户点下的开关状态（流式闭合换键重建场景）", () => {
+    // 流式中：默认收起，用户点行头展开
+    const first = render(
+      <ThinkingBlock text="推理正文" durationSec={null} live persistKey={"m_x\u0000reasoning\u0000"} />,
+    );
+    expect(first.container.querySelector('[class*="thinkingBody"]')).toBeNull();
+    fireEvent.click(first.container.querySelector('[class*="thinkingRow"]')!);
+    expect(first.container.querySelector('[class*="thinkingBody"]')).not.toBeNull();
+    first.unmount();
+    // 闭合：节点换键重建挂载（persistKey 三元组不变），展开状态保留不重置
+    const second = render(
+      <ThinkingBlock text="推理正文" durationSec={6.8} live={false} persistKey={"m_x\u0000reasoning\u0000"} />,
+    );
+    expect(second.container.querySelector('[class*="thinkingBody"]')).not.toBeNull();
+    second.unmount();
+    // 其他块 / 无 persistKey 的块不受影响：仍按 defaultOpen 初始化
+    const third = render(<ThinkingBlock text="另一块" durationSec={6.8} live={false} />);
+    expect(third.container.querySelector('[class*="thinkingBody"]')).toBeNull();
+  });
 });
