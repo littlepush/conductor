@@ -24,7 +24,7 @@ import aiosqlite
 
 from podium.conductor.human_request import WAIT_KIND_AGENT_QUESTION, WAIT_KIND_DECLARED
 from podium.ids import new_ulid, now_ts
-from podium.textutil import text_content
+from podium.textutil import prompt_summary, text_content
 
 # The non-terminal state set of turns (the scan range of the startup recovery D14)
 NONTERMINAL_STATUSES = ("pending", "running")
@@ -490,8 +490,8 @@ class Store:
         """
         await self._conn.execute(
             "INSERT INTO turns(turn_id, session_id, provider, agent, thought_level, model, workdir,"
-            " prompt_json, status, created_at, mode, template_name, template_version,"
-            " template_json, resumed_from) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+            " prompt_json, prompt_summary, status, created_at, mode, template_name, template_version,"
+            " template_json, resumed_from) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
             (
                 turn_id,
                 session_id,
@@ -501,6 +501,7 @@ class Store:
                 model,
                 workdir,
                 json.dumps(prompt_blocks, ensure_ascii=False),
+                prompt_summary(prompt_blocks),
                 status,
                 created_at,
                 mode,

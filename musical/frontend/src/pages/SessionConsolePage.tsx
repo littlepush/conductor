@@ -161,6 +161,7 @@ function SessionConsoleInstance({
 
   // ---------- 时间线 store：订阅 + fixture 种子 ----------
   const ingestFrame = useTimelineStore((s) => s.ingestFrame);
+  const ingestFrames = useTimelineStore((s) => s.ingestFrames);
   const seedSession = useTimelineStore((s) => s.seedSession);
   const resetSession = useTimelineStore((s) => s.resetSession);
   const fixtureTimeline = fx.kind === "on" ? (fx.data.timeline ?? null) : null;
@@ -222,8 +223,7 @@ function SessionConsoleInstance({
     if (!server || !sid || !serverOnline || fixtureTimeline) {
       return;
     }
-    const channel = subscribeSession(server, sid, (frame) => {
-      ingestFrame(server, sid, frame);
+    const invalidateSoon = () => {
       if (throttleRef.current !== null) {
         return;
       }
@@ -232,13 +232,27 @@ function SessionConsoleInstance({
         void queryClient.invalidateQueries({ queryKey: [server.id, "sessions"] });
         void queryClient.invalidateQueries({ queryKey: queryKeys.session(server.id, sid) });
       }, INVALIDATE_THROTTLE_MS);
-    });
+    };
+    const channel = subscribeSession(
+      server,
+      sid,
+      (frame) => {
+        ingestFrame(server, sid, frame);
+        invalidateSoon();
+      },
+      {},
+      (frames) => {
+        // 历史装载批量帧：整批一次提交（避免逐帧全量重渲染）
+        ingestFrames(server, sid, frames);
+        invalidateSoon();
+      },
+    );
     channelRef.current = channel;
     return () => {
       channel.close();
       channelRef.current = null;
     };
-  }, [server, sid, serverOnline, fixtureTimeline, ingestFrame, queryClient]);
+  }, [server, sid, serverOnline, fixtureTimeline, ingestFrame, ingestFrames, queryClient]);
 
   // 实例卸载清理（组件卸载层，方案 §4.3）：× 关闭 / LRU 淘汰 / 进设置中心 /
   // 刷新导致实例组件真正卸载时，整组时间线数据 + 补拉缓存 + 实例界面状态一起清掉。

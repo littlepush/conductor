@@ -51,15 +51,24 @@ interface TimelineStoreState {
    */
   selection: Record<string, string>;
   /**
-   * 发送方请求贴底跟随的一次性信号（key = `${serverId}/${sessionId}`，值 = 请求
-   * 时刻毫秒）。空白草稿首发成功后跳转到新建会话页，新 Timeline 实例挂载时
-   * 首帧填充（0→1 turn）属于「用户刚发送」场景，应贴底跟随而不是从顶部开始；
-   * 历史会话打开没有这个信号，维持顶部开始（S2 定稿图形态）。请求 10 秒过期
-   * （导航失败等异常路径下不会残留并影响之后同 key 的历史打开）。
+   * 请求贴底跟随的一次性信号（key = `${serverId}/${sessionId}`，值 = 请求
+   * 时刻毫秒）。两个来源：
+   * - 发送方（空白草稿首发成功后跳转到新建会话页，新 Timeline 实例挂载时
+   *   首帧填充属于「用户刚发送」场景）；
+   * - 历史会话首次装载（2026-11-03 用户反馈：打开会话应直接落在最新 turn，
+   *   历史详情按滚动逐步补齐——turn 列表批量入栈时 0→N 填充即发此信号）。
+   * 请求 10 秒过期（导航失败等异常路径下不会残留并影响之后同 key 的打开）。
    */
   followRequests: Record<string, number>;
 
   ingestFrame: (server: ServerEntry, sessionId: string, frame: ClientFrame) => void;
+  /**
+   * 批量入栈（历史装载通道用）：整批帧折完全部提交一次 store——此前逐帧
+   * 提交，一次历史装载几千帧就是几千次全量订阅者重渲染，装载慢的大头。
+   * 侧效果收敛为批末一次：新 turn 只对批内最新 turn 触发 jobs 补拉（历史
+   * turn 的详情由视口懒加载驱动，见 client.ensureTurnHistory）。
+   */
+  ingestFrames: (server: ServerEntry, sessionId: string, frames: ClientFrame[]) => void;
   hydrateTurn: (server: ServerEntry, sessionId: string, turnId: string) => void;
   toggleTurn: (serverId: string, sessionId: string, turnId: string) => void;
   /** 点击时间线 turn 组头选中该 turn（右栏随之切换） */
@@ -119,6 +128,70 @@ function turnKey(serverId: string, sessionId: string, turnId: string): string {
   return `${serverId}/${sessionId}/${turnId}`;
 }
 
+type TimelineSet = (partial: Partial<TimelineStoreState>) => void;
+type TimelineGet = () => TimelineStoreState;
+
+/**
+ * 帧入栈的公共内核（ingestFrame / ingestFrames 共用）：整批折完一次提交。
+ * live=true（WS 实时帧，逐帧调用）保持既有侧效果口径——每个新 turn 到达
+ * 即补拉 jobs；live=false（历史装载批量帧）把补拉收敛到批内最新 turn——
+ * 历史 turn 的详情由视口懒加载驱动（Timeline 的 IntersectionObserver →
+ * client.ensureTurnHistory），打开会话不再全量拉二十二个 turn 的详情。
+ */
+function ingestFramesInternal(
+  get: TimelineGet,
+  set: TimelineSet,
+  server: ServerEntry,
+  sessionId: string,
+  frames: ClientFrame[],
+  { live }: { live: boolean },
+): void {
+  if (frames.length === 0) {
+    return;
+  }
+  const key = sessionKey(server.id, sessionId);
+  const current = get().sessions[key] ?? emptyTimeline();
+  const previousLast = current.order[current.order.length - 1] ?? null;
+  const firstFill = current.order.length === 0;
+  let next = current;
+  for (const frame of frames) {
+    next = applyFrame(next, frame);
+  }
+  if (next === current) {
+    return;
+  }
+  set({ sessions: { ...get().sessions, [key]: next } });
+
+  const newLast = next.order[next.order.length - 1] ?? null;
+  if (newLast && newLast !== previousLast) {
+    const selected = get().selection[key];
+    if (!selected || selected === previousLast) {
+      set({ selection: { ...get().selection, [key]: newLast } });
+    }
+    // 首次填充（打开会话，turn 列表整批到达）：请求贴底——用户要落在最新
+    // turn，历史详情随后按滚动逐步补齐（2026-11-03 用户反馈的装载形态）
+    if (firstFill) {
+      set({ followRequests: { ...get().followRequests, [key]: Date.now() } });
+    }
+  }
+
+  // REST 补齐触发：live 模式逐帧（新 turn 到达 → jobs）；批量模式收敛到
+  // 批内出现过的最新 turn（其余 turn 的 jobs 由懒加载补）
+  const turnFrames = frames.filter((frame) => frame.frame === "turn");
+  if (live) {
+    for (const frame of turnFrames) {
+      get().hydrateTurn(server, sessionId, (frame as { turn: { turn_id: string } }).turn.turn_id);
+    }
+  } else if (turnFrames.length > 0 && newLast) {
+    get().hydrateTurn(server, sessionId, newLast);
+  }
+  for (const frame of frames) {
+    if (frame.frame === "job") {
+      maybeEnrich(set, get, server, sessionId, frame.job.turn_id, frame.job);
+    }
+  }
+}
+
 /** 当前时钟：fixture 冻结时钟优先，否则用 store 里每秒跳动的真实时钟。 */
 export function timelineNow(state: { nowOverride: number | null; clock: number }): number {
   return state.nowOverride ?? state.clock;
@@ -139,32 +212,11 @@ export const useTimelineStore = create<TimelineStoreState>((set, get) => ({
   followRequests: {},
 
   ingestFrame: (server, sessionId, frame) => {
-    const key = sessionKey(server.id, sessionId);
-    const current = get().sessions[key] ?? emptyTimeline();
-    const previousLast = current.order[current.order.length - 1] ?? null;
-    const next = applyFrame(current, frame);
-    if (next === current) {
-      return;
-    }
-    set({ sessions: { ...get().sessions, [key]: next } });
+    ingestFramesInternal(get, set, server, sessionId, [frame], { live: true });
+  },
 
-    // 新 turn 到达：选中的是原最新 turn（或未选）→ 跟随切到新 turn；
-    // 用户特意回看历史 turn 时不打断
-    const newLast = next.order[next.order.length - 1] ?? null;
-    if (newLast && newLast !== previousLast) {
-      const selected = get().selection[key];
-      if (!selected || selected === previousLast) {
-        set({ selection: { ...get().selection, [key]: newLast } });
-      }
-    }
-
-    // REST 补齐触发：新 turn 到达 → jobs/tool_calls；终态 → artifacts/transitions
-    if (frame.frame === "turn") {
-      get().hydrateTurn(server, sessionId, frame.turn.turn_id);
-    }
-    if (frame.frame === "job") {
-      maybeEnrich(set, get, server, sessionId, frame.job.turn_id, frame.job);
-    }
+  ingestFrames: (server, sessionId, frames) => {
+    ingestFramesInternal(get, set, server, sessionId, frames, { live: false });
   },
 
   hydrateTurn: (server, sessionId, turnId) => {

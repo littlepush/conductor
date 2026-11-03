@@ -14,6 +14,14 @@
 import { fireEvent, render } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
+import { ensureTurnHistoryFor } from "../../../lib/ws/client";
+
+// 懒加载入口打桩：用例断言「滚到哪个 turn 组就装谁的详情」
+vi.mock("../../../lib/ws/client", () => ({
+  ensureTurnHistoryFor: vi.fn(),
+}));
+const ensureTurnHistoryForMock = vi.mocked(ensureTurnHistoryFor);
+
 import type { Job, MessageItem, Turn } from "../../../lib/api/types";
 import type { ServerEntry } from "../../../lib/api/types";
 import type { SessionTimeline, TurnTimeline } from "./model";
@@ -142,6 +150,53 @@ function fireResize(): void {
   }
 }
 
+// ---------- IntersectionObserver 打桩（视口懒加载） ----------
+
+interface IOStub {
+  callback: IntersectionObserverCallback;
+  elements: Set<Element>;
+}
+
+const ioObservers: IOStub[] = [];
+
+class IntersectionObserverStub {
+  callback: IntersectionObserverCallback;
+  elements = new Set<Element>();
+  constructor(callback: IntersectionObserverCallback) {
+    this.callback = callback;
+    ioObservers.push(this);
+  }
+  observe(el: Element): void {
+    this.elements.add(el);
+  }
+  unobserve(el: Element): void {
+    this.elements.delete(el);
+  }
+  disconnect(): void {
+    this.elements.clear();
+  }
+}
+
+/** 把全部观察目标报告为进入视口（模拟滚动让 turn 组进入预读带）。 */
+function fireIntersection(): void {
+  for (const observer of ioObservers) {
+    const entries = [...observer.elements].map(
+      (target) =>
+        ({
+          target,
+          isIntersecting: true,
+        }) as IntersectionObserverEntry,
+    );
+    if (entries.length > 0) {
+      observer.callback(entries, observer as unknown as IntersectionObserver);
+    }
+  }
+}
+
+// jsdom 没有 IntersectionObserver：Timeline 的视口懒加载需要它
+globalThis.IntersectionObserver =
+  IntersectionObserverStub as unknown as typeof IntersectionObserver;
+
 // ---------- 滚动几何打桩 ----------
 
 interface ScrollGeometry {
@@ -212,6 +267,37 @@ afterEach(() => {
 });
 
 describe("Timeline 滚动行为", () => {
+it("视口懒加载：turn 组进入视口才装载详情（事件 / jobs），且每组只装一次", () => {
+    const a = makeEntry(makeTurn({ turn_id: "tn_a" }));
+    const b = makeEntry(makeTurn({ turn_id: "tn_b" }));
+    // 时间线经 store 提供（与生产一致：懒加载入口从 store 取 entry）
+    const timeline = makeTimeline([a, b]);
+    useTimelineStore.setState({ sessions: { [`${SERVER.id}/cs_1`]: timeline } });
+    renderTimeline(timeline);
+    // 渲染即观察；进入视口 → 两组各触发一次懒加载入口
+    fireIntersection();
+    const ensured = ensureTurnHistoryForMock.mock.calls.map((call) => call[2]?.turn_id);
+    expect(ensured).toContain("tn_a");
+    expect(ensured).toContain("tn_b");
+    // 再次触发（滚动抖动）不重复装载
+    fireIntersection();
+    expect(ensureTurnHistoryForMock.mock.calls.length).toBe(2);
+  });
+
+  it("首次装载贴底：turn 列表整批到达（0→N 填充）触发贴底请求并消费", () => {
+    // store 侧：空时间线批量入栈 turn 帧 → followRequests 置位；consume 一次性取走
+    const store = useTimelineStore.getState();
+    store.ingestFrames(SERVER, "cs_1", [
+      { frame: "turn", turn_id: "tn_a", turn: makeTurn({ turn_id: "tn_a" }) },
+      { frame: "turn", turn_id: "tn_b", turn: makeTurn({ turn_id: "tn_b" }) },
+    ]);
+    const key = `${SERVER.id}/cs_1`;
+    expect(useTimelineStore.getState().followRequests[key]).toBeDefined();
+    // Timeline 挂载消费后清掉（一次性信号）
+    renderTimeline(useTimelineStore.getState().sessions[key]);
+    expect(useTimelineStore.getState().followRequests[key]).toBeUndefined();
+  });
+
   it("打开会话从顶部开始：首帧填充不跳，未贴底时高度增长不跟随", () => {
     const geometry: ScrollGeometry = { scrollTop: 0, scrollHeight: 600, clientHeight: 400 };
     mountWithGeometry(makeTimeline([makeEntry(makeTurn())]), geometry);

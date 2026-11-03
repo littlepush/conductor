@@ -20,9 +20,9 @@ const BACKOFF_BASE_MS = 1000;
 const BACKOFF_MAX_MS = 30_000;
 /** 单轮历史翻页的安全上限 */
 const MAX_PAGES = 20;
-/** 逐 turn 历史装载的并发路数（2026-11-03 用户反馈：串行装载十多个 turn
- *  耗时一分多钟；4 路并发把装载时间压到最慢批次的耗时）。 */
-const SYNC_CONCURRENCY = 4;
+/** 懒加载详情（视口触发的 ensureTurnHistory）的最大并发路数：快速滚动到顶
+ *  时一次性触发十几个 turn，超过的路数排队等前面的跑完再发。 */
+const LAZY_SYNC_CONCURRENCY = 3;
 
 /** 会话数据通道：close() 退订（引用计数归零释放连接 / 停止轮询）。 */
 export interface SessionChannel {
@@ -49,6 +49,8 @@ export interface SubscribeOptions {
 /** 单个会话的订阅状态（挂在连接上，跨重连保留——去重游标存活）。 */
 interface SessionSubscription {
   emit: (frame: ClientFrame) => void;
+  /** 批量帧出口（历史装载通道）：整批折完一次提交 store，避免逐帧重渲染 */
+  emitBatch: (frames: ClientFrame[]) => void;
   /** 引用计数：同一会话多个组件订阅共享一条通道 */
   count: number;
   /** WS sub_id（重连重新订阅后更新） */
@@ -86,7 +88,11 @@ class ServerWsConnection {
   }
 
   /** 订阅一个会话：引用计数 +1，首次订阅懒建连。返回退订句柄。 */
-  subscribe(sessionId: string, emit: (frame: ClientFrame) => void): SessionChannel {
+  subscribe(
+    sessionId: string,
+    emit: (frame: ClientFrame) => void,
+    emitBatch: (frames: ClientFrame[]) => void,
+  ): SessionChannel {
     // 连接可能曾被全部退订过（disposed）：重新订阅时复活
     this.disposed = false;
     this.reconnectAttempts = 0;
@@ -96,6 +102,7 @@ class ServerWsConnection {
     } else {
       this.sessions.set(sessionId, {
         emit,
+        emitBatch,
         count: 1,
         subId: null,
         dedupers: new Map(),
@@ -310,31 +317,30 @@ class ServerWsConnection {
    * 重建。重连后复用同一批游标，只补断线期间的缺口。
    * 队列快照与 turn 拉取解耦（各自独立 try）：turn 历史拉取失败（瞬时错误）
    * 不该连带丢掉队列恢复——队列丢了没有自愈入口，排队面板就一直空着。
-   * 逐 turn 详情并发受限批（2026-11-03 用户反馈：十多个 turn 串行装载耗时
-   * 一分多钟）——4 路并发把装载时间压到最慢一批的耗时；帧自带数据与 turn_id，
-   * 到达顺序不影响装配正确性。
+   *
+   * 装载形态（2026-11-03 用户定稿）：turn 列表（含 prompt_summary / 状态 /
+   * 时长，行头信息完整）一个请求拉全、整批一次提交立刻渲染；随后只装载
+   * 最新 turn 的详情（用户落地处），历史 turn 的详情由时间线的视口观察器
+   * 按「滚到谁装谁」驱动（ensureTurnHistory），不再打开会话就全量拉二十
+   * 几个 turn 的事件和消息。
    */
   private async syncSession(sessionId: string): Promise<void> {
     const subscription = this.sessions.get(sessionId);
     if (!subscription) {
       return;
     }
+    let latestTurnId: string | null = null;
     try {
       const turns = await this.fetchAllTurns(sessionId);
-      for (const turn of turns) {
-        subscription.emit({ frame: "turn", turn_id: turn.turn_id, turn });
-      }
-      let cursor = 0;
-      const workers = Array.from(
-        { length: Math.min(SYNC_CONCURRENCY, turns.length) },
-        async () => {
-          while (cursor < turns.length) {
-            const turn = turns[cursor++];
-            await this.syncTurn(subscription, sessionId, turn);
-          }
-        },
+      subscription.emitBatch(
+        turns.map((turn) => ({ frame: "turn", turn_id: turn.turn_id, turn }) as ClientFrame),
       );
-      await Promise.all(workers);
+      // 列表创建时间倒序：index 0 = 最新 turn（用户落地处，详情立即装载）
+      latestTurnId = turns[0]?.turn_id ?? null;
+      if (latestTurnId !== null) {
+        const latest = turns[0];
+        await this.syncTurn(subscription, sessionId, latest, subscription.emitBatch);
+      }
     } catch (error) {
       // 历史拉取失败（离线等）：连接层的帧流不受影响，下一轮重连再补
       this.options.onError?.(error);
@@ -373,15 +379,31 @@ class ServerWsConnection {
     return turns;
   }
 
-  private async syncTurn(subscription: SessionSubscription, sessionId: string, turn: Turn): Promise<void> {
+  /**
+   * 装载一个 turn 的详情（事件 + 消息）。批次走 emitBatch（一页一提交）；
+   * live 出口用于最后一页之后到达的增量（与实时帧同通道）。
+   * 去重游标（EventDeduper / messageIds）保证重复调用安全：懒加载重复触发、
+   * 重连后的补拉都只补缺口。
+   */
+  private async syncTurn(
+    subscription: SessionSubscription,
+    sessionId: string,
+    turn: Turn,
+    batch: (frames: ClientFrame[]) => void,
+  ): Promise<void> {
     const deduper = this.deduperFor(subscription, turn.turn_id);
 
     for (let page = 0; page < MAX_PAGES; page += 1) {
       const events = await listEvents(this.server, sessionId, turn.turn_id, deduper.afterSeq, 1000);
       const fresh = deduper.mergeBackfill(events.items);
-      for (const stored of fresh) {
-        const envelope = stored.payload as BatonEvent;
-        subscription.emit({ frame: "event", turn_id: turn.turn_id, event: envelope });
+      if (fresh.length > 0) {
+        batch(
+          fresh.map((stored) => ({
+            frame: "event",
+            turn_id: turn.turn_id,
+            event: stored.payload as BatonEvent,
+          }) as ClientFrame),
+        );
       }
       if (events.items.length < 1000) {
         break;
@@ -398,16 +420,56 @@ class ServerWsConnection {
         limit: 1000,
         offset: known.size,
       });
-      for (const message of messages.items) {
-        if (!known.has(message.id)) {
-          known.add(message.id);
-          subscription.emit({ frame: "message", turn_id: turn.turn_id, message });
-        }
+      const freshMessages = messages.items.filter((message) => !known.has(message.id));
+      for (const message of freshMessages) {
+        known.add(message.id);
+      }
+      if (freshMessages.length > 0) {
+        batch(
+          freshMessages.map(
+            (message) => ({ frame: "message", turn_id: turn.turn_id, message }) as ClientFrame,
+          ),
+        );
       }
       if (messages.items.length < 1000 || known.size >= messages.total) {
         break;
       }
     }
+  }
+
+  /** 懒加载执行队列：视口一次性触发多个 turn 时按 LAZY_SYNC_CONCURRENCY 排队。 */
+  private lazyQueue: (() => Promise<void>)[] = [];
+  private lazyRunning = 0;
+
+  private enqueueLazy(task: () => Promise<void>): void {
+    this.lazyQueue.push(task);
+    this.pumpLazy();
+  }
+
+  private pumpLazy(): void {
+    while (this.lazyRunning < LAZY_SYNC_CONCURRENCY && this.lazyQueue.length > 0) {
+      const task = this.lazyQueue.shift();
+      if (!task) {
+        break;
+      }
+      this.lazyRunning += 1;
+      void task().finally(() => {
+        this.lazyRunning -= 1;
+        this.pumpLazy();
+      });
+    }
+  }
+
+  /**
+   * 视口懒加载入口：装载指定 turn 的事件与消息（时间线滚到该组时触发）。
+   * 订阅不存在（实例已关）是安全空操作；同一 turn 重复触发由去重游标兜住。
+   */
+  ensureTurnHistory(sessionId: string, turn: Turn): void {
+    const subscription = this.sessions.get(sessionId);
+    if (!subscription) {
+      return;
+    }
+    this.enqueueLazy(() => this.syncTurn(subscription, sessionId, turn, subscription.emitBatch));
   }
 }
 
@@ -426,6 +488,22 @@ function getConnection(server: ServerEntry, options: SubscribeOptions): ServerWs
     connections.set(server.id, connection);
   }
   return connection;
+}
+
+/**
+ * 视口懒加载入口（模块级，供 Timeline 的视口观察器调用——不在 React 组件里
+ * 摸通道句柄，与 resyncQueueForSession 同一约束口径）。turn 行数据从时间线
+ * store 里取（调用方传入），没有活跃订阅（实例已关）是安全空操作。
+ */
+export function ensureTurnHistoryFor(
+  serverId: string,
+  sessionId: string,
+  turn: Turn,
+): void {
+  const connection = connections.get(serverId);
+  if (connection) {
+    connection.ensureTurnHistory(sessionId, turn);
+  }
 }
 
 /** 当前连接数（测试用）。 */
@@ -464,6 +542,8 @@ export function subscribeSession(
   sessionId: string,
   emit: (frame: ClientFrame) => void,
   options: SubscribeOptions = {},
+  /** 批量帧出口（历史装载通道；Basic 轮询降级通道不使用） */
+  emitBatch: (frames: ClientFrame[]) => void = () => {},
 ): SessionChannel {
   if (server.auth.type === "basic") {
     const channel = new PollChannel(server, sessionId, emit, {
@@ -473,7 +553,7 @@ export function subscribeSession(
     channel.start();
     return channel;
   }
-  return getConnection(server, options).subscribe(sessionId, emit);
+  return getConnection(server, options).subscribe(sessionId, emit, emitBatch);
 }
 
 /** 写操作完成后立即拉取（轮询通道的写后即拉；WS 通道无需操作）。 */

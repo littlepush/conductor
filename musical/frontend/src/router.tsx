@@ -1,7 +1,6 @@
 import { createHashRouter, Navigate } from "react-router";
 
 import { AppShell } from "./app/AppShell";
-import { SessionConsolePage } from "./pages/SessionConsolePage";
 import { SettingsTakeover } from "./features/settings/SettingsTakeover";
 import { AppearancePage } from "./pages/settings/AppearancePage";
 import { ServersPage } from "./pages/settings/ServersPage";
@@ -19,32 +18,26 @@ import { AboutPage } from "./pages/settings/AboutPage";
 // S2 执行台（AppShell）在 U5 立骨架，当前仍是占位。
 //
 // settings 子树挂在 "/" 常驻父路由下、以全屏覆盖层呈现（2026-11-03 用户
-// 反馈：进出设置会把会话实例整体卸载，会话"被关闭"）——AppShell 与
-// SessionConsolePage 对 /settings/* 路径保持常驻挂载，会话实例、WS 订阅、
-// 已加载的时间线全部存活；设置页渲染在覆盖层里盖住控制台。
+// 反馈：进出设置会把会话实例整体卸载，会话"被关闭"）——会话容器由
+// ConsoleShell 常驻渲染（不经 Outlet），对 /settings/* 路径保持挂载，实例、
+// WS 订阅、已加载的时间线全部存活；设置页渲染在覆盖层里盖住控制台。
+// 路由出口一律不再渲染 SessionConsolePage（2026-11-03 用户反馈：页面滚到
+// 底部出现第二个独立的消息区域——常驻容器 + 路由出口各渲染了一份，整页
+// 高度翻倍，滚过第一屏就是第二份）。
 export const router = createHashRouter([
   {
     path: "/",
     element: <AppShell />,
     children: [
-      // S2 执行台（AppShell）：常驻渲染（不再经路由 children 卸载/重挂），
-      // 多实例容器由组件内部按 location 显隐管理；settings 路径下被覆盖层
-      // 盖住，实例与 WS 全部保活。
-      // 设置子树（覆盖层路由）：见上。
-      // 无匹配路径（/、/session/*、未知路径）：渲染父布局本身（AppShell +
-      // 常驻 SessionConsolePage），Outlet 输出空——AppShell 已直接常驻渲染会
-      // 话容器，这里的空兜底只为路由匹配成功（否则 404 错误页覆盖全屏）。
-      { path: "*", element: <SessionConsolePage /> },
-      // settings 子树（覆盖层路由）：与 SessionConsolePage 同一 Outlet 位置，
-      // 分支切换时 React 复用实例，会话容器不卸载；覆盖层盖住控制台。
+      // 无匹配路径（/、/session/*、未知路径）：Outlet 输出空——会话容器由
+      // ConsoleShell 常驻渲染，这里的空兜底只为路由匹配成功（否则 404 错误
+      // 页覆盖全屏）。
+      { path: "*", element: null },
+      // settings 子树（覆盖层路由）：只渲染覆盖层；会话容器在 ConsoleShell
+      // 里常驻，分支切换不卸载。
       {
         path: "settings",
-        element: (
-          <>
-            <SessionConsolePage />
-            <SettingsTakeover />
-          </>
-        ),
+        element: <SettingsTakeover />,
         children: [
           // #/settings 没有独立页面：替换当前历史记录跳转到第一个子页外观，
           // 浏览器后退不会多出一步。将来 settings 有了独立首页，

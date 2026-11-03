@@ -22,6 +22,22 @@ def text_content(blocks: list[dict]) -> str:
     return "".join(parts)
 
 
+def prompt_summary(blocks: list[dict], max_len: int = 60) -> str | None:
+    """用户提示词的单行摘要（turn 行头的展示数据源）：第一个非空 text 块的
+    首行，超长截断。无文本（纯附件 prompt）返回 None。"""
+    for block in blocks:
+        if not (isinstance(block, dict) and block.get("type") == "text"):
+            continue
+        text = str(block.get("text", "")).strip()
+        if not text:
+            continue
+        first_line = text.splitlines()[0].strip()
+        if len(first_line) > max_len:
+            first_line = first_line[: max_len - 1] + "…"
+        return first_line or None
+    return None
+
+
 def attachment_hint_blocks(blocks: list[dict]) -> list[dict]:
     """Generate the attachment explanation blocks from the file:// attachments in a block list (returns an empty list when there are no file:// attachments).
 

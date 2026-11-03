@@ -40,6 +40,7 @@ import { SubagentGroup } from "./SubagentGroupRow";
 import { ArtifactRow, AssistantProse, FormatterRow, ThinkingBlock, ToolCallRow, VerdictRow } from "./rows";
 import { useTimelineStore } from "./store";
 import { FinalResponse, TurnFailed } from "./TurnEnd";
+import { ensureTurnHistoryFor } from "../../../lib/ws/client";
 import styles from "./Timeline.module.css";
 
 interface TimelineProps {
@@ -110,7 +111,13 @@ function TurnHeader({
         <>
           <span className={styles.turnTitle}>TURN #{info.index}</span>
           <span className={`${styles.turnStatus} ${statusTone}`}>· {info.status}</span>
-          <span className={styles.turnMeta}>· {entry.turn.turn_id}</span>
+          {/* 展开态行头同样带全基本信息（prompt 摘要 / 时长）：这些字段来自
+              turn 列表接口、随行头立即渲染——详情懒加载时行头不再是一排
+              只有编号的空行（2026-11-03 用户反馈） */}
+          {info.promptSummary && <span className={styles.turnPrompt}>{info.promptSummary}</span>}
+          <span className={styles.turnMeta}>
+            {info.durationText && <span>· {info.durationText} </span>}· {entry.turn.turn_id}
+          </span>
           <span className={styles.turnChevron}>
             <Icon name="chevron-down" size={12} />
           </span>
@@ -250,6 +257,12 @@ function TimelineInner({ server, sessionId, timeline, draftKey, visible, onQueue
   const viewportRef = useRef<HTMLDivElement>(null);
   const contentRef = useRef<HTMLDivElement>(null);
   const stickToBottom = useRef(false);
+  // 落底宽限期：贴底落点后 1.5s 内内容仍在增长（最新 turn 的详情分页到达、
+  // 历史 turn 详情按视口补齐），滚动事件算出的瞬时距离会把 stickToBottom
+  // 误判为 false，随后增长就不再跟随（刷新后落不住底的缺陷根因）。宽限期内
+  // 滚动事件不参与判定、ResizeObserver 强制钉底；用户真正的滚动发生在宽限
+  // 期之后，行为不变。
+  const followGraceUntilRef = useRef(0);
   const order = timeline.order;
   const multiTurn = order.length > 1;
   const instanceKey = `${server.id}/${sessionId}`;
@@ -283,6 +296,9 @@ function TimelineInner({ server, sessionId, timeline, draftKey, visible, onQueue
   const handleScroll = () => {
     const el = viewportRef.current;
     if (!el || !visibleRef.current) {
+      return;
+    }
+    if (Date.now() < followGraceUntilRef.current) {
       return;
     }
     stickToBottom.current = el.scrollHeight - el.scrollTop - el.clientHeight < 40;
@@ -323,10 +339,10 @@ function TimelineInner({ server, sessionId, timeline, draftKey, visible, onQueue
       mountedRef.current = true;
       prevTurnCount.current = order.length;
       // 发送方一次性信号（空白草稿首发跳转到新建会话页，10 秒内有效）：
-      // 用户刚发送要看新 turn，首帧填充（0→1）也贴底跟随；
-      // 历史会话打开没有信号，维持顶部开始
+      // 用户刚发送要看新 turn，首帧填充（0→1）也贴底跟随
       if (useTimelineStore.getState().consumeFollowRequest(server.id, sessionId)) {
         stickToBottom.current = true;
+        followGraceUntilRef.current = Date.now() + 1500;
         el.scrollTop = el.scrollHeight;
       }
       return;
@@ -337,10 +353,78 @@ function TimelineInner({ server, sessionId, timeline, draftKey, visible, onQueue
     // effect 不会触发（持续输出不滚动的缺陷根因），高度变化才是可靠信号。
     if (order.length > prevTurnCount.current && prevTurnCount.current > 0) {
       stickToBottom.current = true;
+      followGraceUntilRef.current = Date.now() + 1500;
       el.scrollTop = el.scrollHeight;
     }
     prevTurnCount.current = order.length;
   }, [order.length, server.id, sessionId]);
+
+  // 贴底跟随请求（store 驱动）：历史会话首次装载时 turn 列表整批到达（0→N
+  // 填充）会发请求——直接落在最新 turn，历史详情随后按滚动逐步补齐
+  // （2026-11-03 用户定稿的装载形态：打开会话先见最新，往回滚才装历史）。
+  const followRequestAt = useTimelineStore((s) => s.followRequests[instanceKey]);
+  useEffect(() => {
+    if (!followRequestAt || !visibleRef.current) {
+      return;
+    }
+    const el = viewportRef.current;
+    if (!el) {
+      return;
+    }
+    stickToBottom.current = true;
+    followGraceUntilRef.current = Date.now() + 1500;
+    el.scrollTop = el.scrollHeight;
+    useTimelineStore.getState().consumeFollowRequest(server.id, sessionId);
+  }, [followRequestAt, server.id, sessionId]);
+
+  // 视口懒加载（2026-11-03 用户定稿的装载形态）：滚到哪个 turn 组（含上下
+  // 预读带）才装载它的详情（事件 / 消息 / jobs）。装载入口幂等——事件按
+  // event_id 去重、jobs 有 hydrated/inflight 双守卫。隐藏实例不触发。
+  const ensuredTurnsRef = useRef(new Set<string>());
+  const firstTurnId = order[0];
+  const lastTurnId = order[order.length - 1];
+  useEffect(() => {
+    const viewport = viewportRef.current;
+    if (!viewport || order.length === 0 || !visible) {
+      return;
+    }
+    const ensure = (turnId: string) => {
+      if (ensuredTurnsRef.current.has(turnId)) {
+        return;
+      }
+      // 从 store 取最新 entry（不用闭包里的 timeline——批帧晚到时闭包是旧的，
+      // 取不到 entry 会把该 turn 永久跳过）
+      const entry = useTimelineStore.getState().sessions[`${server.id}/${sessionId}`]?.turns[turnId];
+      if (!entry) {
+        return;
+      }
+      ensuredTurnsRef.current.add(turnId);
+      useTimelineStore.getState().hydrateTurn(server, sessionId, turnId);
+      ensureTurnHistoryFor(server.id, sessionId, entry.turn);
+    };
+    const observer = new IntersectionObserver(
+      (entries) => {
+        if (!visibleRef.current) {
+          return;
+        }
+        for (const item of entries) {
+          if (item.isIntersecting) {
+            const turnId = (item.target as HTMLElement).dataset.turnId;
+            if (turnId) {
+              ensure(turnId);
+            }
+          }
+        }
+      },
+      { root: viewport, rootMargin: "900px 0px" },
+    );
+    for (const section of viewport.querySelectorAll<HTMLElement>("[data-turn-id]")) {
+      observer.observe(section);
+    }
+    return () => observer.disconnect();
+    // order 数组每次提交都是新引用：键在长度 + 首尾 id（流式更新不触发重建，
+    // 新 turn / 换会话才重建观察器）
+  }, [order.length, firstTurnId, lastTurnId, server, sessionId, visible]);
 
   // 流式贴底跟随：观察内容列高度变化，贴底时跟随新输出。ResizeObserver 在
   // 布局后、绘制前回调，这里设 scrollTop 无闪烁；隐藏实例（display:none）
@@ -352,7 +436,11 @@ function TimelineInner({ server, sessionId, timeline, draftKey, visible, onQueue
     }
     const observer = new ResizeObserver(() => {
       const el = viewportRef.current;
-      if (!el || !visibleRef.current || !stickToBottom.current) {
+      if (!el || !visibleRef.current) {
+        return;
+      }
+      const inGrace = Date.now() < followGraceUntilRef.current;
+      if (!stickToBottom.current && !inGrace) {
         return;
       }
       el.scrollTop = el.scrollHeight;
