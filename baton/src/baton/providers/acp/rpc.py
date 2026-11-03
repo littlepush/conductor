@@ -17,6 +17,7 @@ import asyncio
 import contextlib
 import inspect
 import itertools
+import json
 from collections.abc import Callable
 from typing import Any
 
@@ -31,6 +32,25 @@ from baton.providers.human_request import (
 ERR_METHOD_NOT_FOUND = -32601
 
 
+def _render_error_data(data: object) -> str:
+    """把 agent 错误应答的 data 字段渲染成消息尾巴，让错误文本直接带上详情。
+
+    data 为 None（agent 没带详情）返回空串，消息保持既有形态；dict / list
+    等 JSON 结构直接序列化；序列化失败（循环引用等）回退 repr；连 repr
+    都失败就什么都不附加——任何情况下不得因渲染抛新异常。
+    """
+    if data is None:
+        return ""
+    try:
+        rendered = json.dumps(data, ensure_ascii=False, sort_keys=True, default=repr)
+    except Exception:
+        try:
+            rendered = repr(data)
+        except Exception:
+            return ""
+    return f"；data={rendered}"
+
+
 class RpcError(Exception):
     """agent 返回的错误应答。"""
 
@@ -38,7 +58,9 @@ class RpcError(Exception):
         self.code = code
         self.message = message
         self.data = data
-        super().__init__(f"agent 错误应答 code={code}: {message}")
+        # data 详情拼进消息：错误事件与日志直接能看到 agent 指出的具体问题
+        # （如"第 0 个块缺 name 字段"），不再只有干巴巴的 message 本文
+        super().__init__(f"agent 错误应答 code={code}: {message}{_render_error_data(data)}")
 
 
 class RpcConnection:

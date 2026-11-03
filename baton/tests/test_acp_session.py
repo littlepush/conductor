@@ -341,3 +341,28 @@ def test_resource_link_name_falls_back_to_uri() -> None:
     assert _resource_link_name("file:///") == "file:///"
     assert _resource_link_name("") == ""
     assert _resource_link_name("file:///a/b/图.png") == "图.png"
+
+
+@pytest.mark.asyncio
+async def test_agent_error_data_reaches_error_event_message() -> None:
+    """agent 错误应答带 data 时，详情序列化进错误事件消息（改进项三）。
+
+    现场口径（Issue #55）：opencode 的 -32602 应答 data 里指明第 0 个块缺
+    name 字段，该详情此前在异常转字符串这一步丢失，podium 只能看到
+    Invalid params。fake agent 按 reject 脚本回带 data 的错误应答，
+    断言错误事件消息里能看到 data 内容。
+    """
+    provider = make_provider("acp_prompt_error_data.jsonl")
+    await provider.start()
+    session, events = await run_turn(provider, Binding(None))
+
+    errors = [e for e in events if e.event == EVENT_ERROR]
+    assert errors and errors[0].data["code"] == "agent_error"
+    message = errors[0].data["message"]
+    assert "code=-32602" in message
+    assert "Invalid params" in message
+    assert "data=" in message
+    assert "expected string, received undefined" in message
+    # turn 状态机照常收尾：stop_reason 仍为 error，退出码语义不变
+    assert events[-1].event == EVENT_TURN_FINISHED
+    assert events[-1].data["stop_reason"] == "error"

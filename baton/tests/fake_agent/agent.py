@@ -11,7 +11,8 @@
     {"op":"mode_marker", "filename":"m.txt"}           收到 set_mode / set_config_option 时把动作追加写进该文件（断言用）
     {"op":"commands", "commands":[...]}                session/new 应答「之前」发 available_commands_update 通知
     {"op":"commands_after_new", "commands":[...]}      session/new 应答「之后」发 available_commands_update 通知（kimi 实测时序；可选 "delay" 秒后再发）
-    {"op":"reject", "method":"session/new", ...}       对指定方法回错误应答（code / message 可指定）
+    {"op":"reject", "method":"session/new", ...}       对指定方法回错误应答（code / message /
+                                                        可选 data 均可指定）
     {"op":"set_config_option_legacy"}                  老 agent 演练：set_config_option 带 configId 一律回 -32602
     {"op":"set_config_option_require_configid"}        opencode v2.1.2 演练：set_config_option 缺 configId 一律回 -32602
     {"op":"sleep", "seconds":5}                        处理下一条消息前先睡眠（慢应答 / 超时演练用，一次性）
@@ -120,7 +121,10 @@ class FakeAgent:
         if method in self._rejects:
             spec = self._rejects[method]
             self._respond_error(
-                request_id, int(spec.get("code", -32000)), str(spec.get("message", "rejected"))
+                request_id,
+                int(spec.get("code", -32000)),
+                str(spec.get("message", "rejected")),
+                spec.get("data"),
             )
             return
         if method is None:
@@ -245,10 +249,13 @@ class FakeAgent:
     def _respond(self, request_id: object, result: object) -> None:
         self._emit({"jsonrpc": "2.0", "id": request_id, "result": result})
 
-    def _respond_error(self, request_id: object, code: int, message: str) -> None:
-        self._emit(
-            {"jsonrpc": "2.0", "id": request_id, "error": {"code": code, "message": message}}
-        )
+    def _respond_error(
+        self, request_id: object, code: int, message: str, data: object = None
+    ) -> None:
+        error: dict = {"code": code, "message": message}
+        if data is not None:
+            error["data"] = data
+        self._emit({"jsonrpc": "2.0", "id": request_id, "error": error})
 
     def _notify(self, session_id: str, update: dict) -> None:
         self._emit(

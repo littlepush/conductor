@@ -1,0 +1,1 @@
+{"op": "reject", "method": "session/prompt", "code": -32602, "message": "Invalid params", "data": {"prompt": {"0": {"name": {"_errors": ["Invalid input: expected string, received undefined"]}}}}}
