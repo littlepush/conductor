@@ -401,10 +401,12 @@
   white-space: nowrap;
   text-overflow: ellipsis;
   cursor: pointer;
-  /* 可点区域只有文字，加下划线让"这里能点"一眼可辨 */
+  /* 可点区域只有文字，加下划线让"这里能点"一眼可辨；下划线用默认位置
+     （C-ToolCall_Row 基准图逐像素实测：默认位置与基准下划线逐行对齐，
+     offset 3px 会在包围盒底部多出 3px 墨迹导致结构断言失败，2026-11-03） */
   text-decoration: underline;
   text-decoration-color: color-mix(in srgb, var(--text-dim) 55%, transparent);
-  text-underline-offset: 3px;
+  text-underline-offset: -1px;
 }
 
 .toolFileLink:hover {

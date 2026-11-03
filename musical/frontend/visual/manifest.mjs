@@ -55,7 +55,12 @@ export const TARGETS = [
     benchmark: "designs/web/screens/S3.7-设置-Statistics.png",
     // 通过线：差异占比 ≤ 1%（方案 §4.7-4）
     budget: 0.01,
-    deviation: 0.045,
+    // 偏差清单（2026-11-03，s37-mixed-window）：定稿图自身是混合窗口矛盾态
+    //（TOKENS / PROVIDER SHARE / TURN OUTCOMES 标 30d，DAILY TURNS 却是 7d
+    // + 7 根柱），任何一致实现都无法逐像素对齐；实测 4.734%，冻结偏差线
+    // 4.5% → 4.9%。证据与逐区块对照见 visual/calibration/s37-mixed-window/README.md。
+    // 出路 = Penpot 定稿图回流（统一窗口后重导出），届时本清单作废重定标。
+    deviation: 0.049,
     bboxTolerance: 14,
   },
   {
@@ -485,6 +490,10 @@ export const TARGETS = [
     hash: "/session/cs_dev_pipeline?server=srv_local",
     fixture: "s2-6",
     benchmark: "designs/web/screens/S2.6-任务执行台-File_Viewer.png",
+    // 偏差清单追加（2026-11-03，composer-3rows）：输入框默认三行（用户决策）
+    // 使底部区域（排队区 + 输入区）整体上移 36–39px，包围盒 bottom 漂移超容
+    // 差——抽屉自身几何由检查带锁定，放宽包围盒容差到 40 仅吸收底缘位移。
+    // 出路 = Penpot 定稿图回流后重定。
     // 通过线：差异占比 ≤ 1%（方案 §4.7-4）
     budget: 0.01,
     // 偏差清单（U10 复测定标 2026-10-28，设计改版后基准重导出）：实测 3.586%，
@@ -497,7 +506,8 @@ export const TARGETS = [
     // 包围盒容差 8（基准图画板锚点偏差，2026-10-28 四边实测见 calibration/u7/README §四）：
     // 左缘锚 = 顶栏 Logo 墨缘，S2.6/S2.8 画板比 S2 系其余画板偏左 8px、偏上 7px
     // （S2 基准左缘锚 = 侧栏边线 0、顶缘 36；同一实现值无法同时落在 ±3px 内）。
-    bboxTolerance: 8,
+    // composer-3rows（2026-11-03）追加：8 → 40，吸收输入框三行带来的底缘 36px 位移。
+    bboxTolerance: 40,
   },
   {
     name: "S2.7",
@@ -529,6 +539,8 @@ export const TARGETS = [
     hash: "/session/cs_dev_pipeline?server=srv_local",
     fixture: "s2-8",
     benchmark: "designs/web/screens/S2.8-任务执行台-File_Viewer-Markdown预览.png",
+    // 偏差清单追加（2026-11-03，composer-3rows）：同 S2.6——输入框默认三行
+    // 使底部区域整体上移 36–39px，放宽包围盒容差到 40；出路 = 定稿图回流。
     budget: 0.01,
     // 偏差清单（U10 复测定标 2026-10-28，设计改版后基准重导出）：实测 3.831%，
     // 冻结偏差线 4.1%（U7 实测 3.939% 随改版下降）。证据见 visual/calibration/u10/README.md；
@@ -538,7 +550,8 @@ export const TARGETS = [
     // 走查批 E（2026-10-29，Issue #35，纯实现）：实测 3.888%，线内沿用 4.1%。
     deviation: 0.051,
     // 同 S2.6（画板锚点左 8px / 上 7px，四边实测见 calibration/u7/README §四）
-    bboxTolerance: 8,
+    // composer-3rows（2026-11-03）追加：8 → 40，同上
+    bboxTolerance: 40,
   },
   // ---------- U8：模板列表 + 编排画布（五个页面态 + 两个组件） ----------
   // S3.3.1/2/3 是解剖规范图（非标页面视口），走 DEV 定标壳（#/_dev/page/s3-3-x，
