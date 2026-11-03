@@ -95,10 +95,17 @@ async def create_session(request: web.Request) -> web.Response:
 
 
 async def list_sessions(request: web.Request) -> web.Response:
-    """GET /api/sessions: the session list (paginated, in reverse insertion order; every item carries active_turn)."""
+    """GET /api/sessions: the session list (paginated, in reverse insertion order; every item carries active_turn).
+
+    ?q= is the server-side global search (title / session_id substring,
+    case-insensitive for ASCII; whitespace-only = absent). It filters the
+    whole table, not just the current page — the frontend history panel
+    relies on this for searching beyond the handful of listed rows.
+    """
     limit, offset = parse_paging(request)
+    query = (request.query.get("q") or "").strip()
     store = request.app[KEY_STORE]
-    rows, total = await store.list_sessions(limit, offset)
+    rows, total = await store.list_sessions(limit, offset, query or None)
     items = [
         session_to_api(row, active_turn=active, last_turn_status=last_turn_status)
         for row, active, last_turn_status in rows

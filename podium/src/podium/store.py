@@ -173,9 +173,14 @@ class Store:
         await self._commit()
 
     async def list_sessions(
-        self, limit: int, offset: int
+        self, limit: int, offset: int, query: str | None = None
     ) -> tuple[list[tuple[dict[str, Any], dict[str, Any] | None, str | None]], int]:
         """The session list (in reverse insertion order), returning (the current page [(session row, the in-flight turn row or None, the latest turn status or None)], the total).
+
+        query is the server-side global search (title / session_id substring
+        match, case-insensitive for ASCII via SQLite LIKE's default collation):
+        it applies to both the page and the total, so pagination stays
+        consistent under the filter. None / empty = no filter.
 
         Each session left-joins at most one in-flight turn (status IN
         pending/running): the D13 publish mutual exclusion lock guarantees at
@@ -189,7 +194,17 @@ class Store:
         terminal state — the frontend sidebar dot reads it as the
         server-side authority to avoid "a failed turn falls back to green".
         """
-        async with self._conn.execute("SELECT COUNT(*) FROM sessions") as cursor:
+        # LIKE 通配符（% _ \）在用户输入里按字面量处理（ESCAPE '\'），避免 "100%" 这类搜索词变成任意匹配
+        like_params: tuple[str, ...] = ()
+        where_clause = ""
+        if query:
+            escaped = query.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")
+            pattern = f"%{escaped}%"
+            like_params = (pattern, pattern)
+            where_clause = " WHERE s.title LIKE ? ESCAPE '\\' OR s.session_id LIKE ? ESCAPE '\\'"
+        async with self._conn.execute(
+            f"SELECT COUNT(*) FROM sessions s{where_clause}", like_params
+        ) as cursor:
             total = (await cursor.fetchone())[0]
         async with self._conn.execute(
             "SELECT s.*, ("
@@ -201,9 +216,10 @@ class Store:
             " WHERE t.session_id = s.session_id"
             " ORDER BY t.created_at DESC, t.rowid DESC LIMIT 1"
             ") AS _last_turn_status"
-            " FROM sessions s"
+            f" FROM sessions s{where_clause}"
             " ORDER BY s.rowid DESC LIMIT ? OFFSET ?",
-            (*NONTERMINAL_STATUSES, limit, offset),
+            # 参数顺序 = 占位符在 SQL 文本中的出现顺序：SELECT 子查询的两个状态 → WHERE 的两个 LIKE → 分页
+            (*NONTERMINAL_STATUSES, *like_params, limit, offset),
         ) as cursor:
             fetched = await cursor.fetchall()
         sessions: list[dict[str, Any]] = []

@@ -207,6 +207,63 @@ async def test_list_and_get_session(podium_config) -> None:
 
 
 @pytest.mark.asyncio
+async def test_list_sessions_search_q(podium_config) -> None:
+    """?q= searches the whole table by title / session_id substring (ASCII case-insensitive), not just the current page."""
+    async with running_podium(fake_config(podium_config)) as pod:
+        # 会话标题各不相同；列表页 limit=2 时“容器技术”那条根本不在第一页——
+        # 搜索必须全表过滤才能命中它（这是 ?q= 的存在理由）
+        await pod.store.insert_session(
+            session_id="cs_aaa_gif_history",
+            title="GIF 图像格式历史",
+            created_at="2026-11-03T10:00:00.000Z",
+        )
+        await pod.store.insert_session(
+            session_id="cs_bbb_container",
+            title="容器技术演进史",
+            created_at="2026-11-03T11:00:00.000Z",
+        )
+        await pod.store.insert_session(
+            session_id="cs_ccc_jpeg",
+            title="JPEG 图像格式历史",
+            created_at="2026-11-03T12:00:00.000Z",
+        )
+        async with aiohttp.ClientSession() as session:
+            # 标题子串（中文，精确子串）+ 全表过滤：limit=2 仍能命中第 3 条插入的“容器”
+            async with session.get(f"{pod.base_url}/api/sessions?q=容器&limit=2") as resp:
+                assert resp.status == 200
+                body = await resp.json()
+                assert body["total"] == 1
+                assert [item["session_id"] for item in body["items"]] == ["cs_bbb_container"]
+            # session_id 子串 + ASCII 大小写不敏感
+            async with session.get(f"{pod.base_url}/api/sessions?q=CS_AAA") as resp:
+                body = await resp.json()
+                assert body["total"] == 1
+                assert body["items"][0]["session_id"] == "cs_aaa_gif_history"
+            # 多条命中：total = 命中数，顺序仍为插入倒序
+            async with session.get(f"{pod.base_url}/api/sessions?q=图像格式") as resp:
+                body = await resp.json()
+                assert body["total"] == 2
+                assert [item["session_id"] for item in body["items"]] == [
+                    "cs_ccc_jpeg",
+                    "cs_aaa_gif_history",
+                ]
+            # 无命中 → 空列表 + total 0
+            async with session.get(f"{pod.base_url}/api/sessions?q=不存在的话题") as resp:
+                body = await resp.json()
+                assert body == {"items": [], "total": 0}
+            # 用户输入里的 LIKE 通配符按字面量处理（"100%" 不变成任意匹配）
+            async with session.get(
+                f"{pod.base_url}/api/sessions", params={"q": "100%", "limit": 10}
+            ) as resp:
+                body = await resp.json()
+                assert body == {"items": [], "total": 0}
+            # 纯空白 = 不过滤（与缺省同口径）
+            async with session.get(f"{pod.base_url}/api/sessions?q=%20%20") as resp:
+                body = await resp.json()
+                assert body["total"] == 3
+
+
+@pytest.mark.asyncio
 async def test_delete_session_cascade(podium_config) -> None:
     """Delete: 204 with cascade cleanup when idle; 404 when missing; appending after deletion -> 404."""
     from conftest import wait_turn_terminal
