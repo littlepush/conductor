@@ -504,15 +504,15 @@ pull_notary_log() {
 # 重试仍失败则报错退出（此时无需重新公证，稍后手动 staple 即可）。
 staple_with_retry() {
     local target="$1"
-    if xcrun notarytool staple "$target"; then
+    if xcrun stapler staple "$target"; then
         return 0
     fi
     echo "    首次 staple 失败：票据同步可能有延迟，等 15 秒重试一次" >&2
     sleep 15
-    if xcrun notarytool staple "$target"; then
+    if xcrun stapler staple "$target"; then
         return 0
     fi
-    die "staple 装订失败：${target}（无需重新公证，稍后可手动执行 xcrun notarytool staple '${target}'）"
+    die "staple 装订失败：${target}（无需重新公证，稍后可手动执行 xcrun stapler staple '${target}'）"
 }
 
 # ---------------------------------------------------------------------------
@@ -531,7 +531,7 @@ cmd_notarize_staple() {
 
     submit_and_wait "$zip"
 
-    echo "==> 装订公证票据：notarytool staple"
+    echo "==> 装订公证票据：stapler staple"
     staple_with_retry "$app_dir"
     echo "==> 校验装订：stapler validate"
     xcrun stapler validate "$app_dir"
@@ -565,7 +565,7 @@ cmd_notarize_dmg() {
     new_notary_stage
     submit_and_wait "$dmg"
 
-    echo "==> 装订公证票据：notarytool staple"
+    echo "==> 装订公证票据：stapler staple"
     staple_with_retry "$dmg"
     echo "==> 校验装订：stapler validate"
     xcrun stapler validate "$dmg"
