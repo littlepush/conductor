@@ -9,8 +9,10 @@
 #   ③ musical  musical/frontend: npm ci + npm run build → musical/src/conductor/musical
 #   ④ 组装     Swift release 编译 + Resources 三件套（podium / baton / musical）
 #              + .musical-version 版本标记 + 图标 + Info.plist
-#   ⑤ 临时签名 → hdiutil 打 DMG（UDZO 压缩，卷内含 Conductor.app 与
-#              「应用程序」文件夹替身，用户拖进应用程序即完成安装）
+#   ⑤ 签名 → 公证装订 .app → hdiutil 打 DMG → 签名 DMG → 公证装订
+#              （无证书/凭证时自动回退临时签名；--app-only 只签名不公证，
+#              developer-id 模式下产物仅供本机调试、不可分发；
+#              模式与变量见 sign-notarize.sh --help）
 #
 # 用法：
 #   stand/scripts/build-app.sh                          # 全链：baton → podium → musical → 组装 → DMG
@@ -20,6 +22,9 @@
 #   stand/scripts/build-app.sh --app-only               # 只组 .app，不打 DMG（开发调试用）
 #   stand/scripts/build-app.sh --output <dmg路径>       # 指定 DMG 输出位置
 #   stand/scripts/build-app.sh --version <版本号>       # 覆盖版本号（默认读 podium/pyproject.toml）
+#
+#   签名模式由 CONDUCTOR_SIGN_MODE 控制（auto / developer-id / ad-hoc，
+#   默认 auto：证书与公证凭证齐备走完整链，缺任一回退临时签名；详见 sign-notarize.sh --help）
 #
 # 前置（缺失时给出明确报错）：
 #   - macOS 13+，Xcode 15+ 命令行工具（swift / codesign / hdiutil）
@@ -54,6 +59,7 @@ APP_ONLY="no"
 
 usage() {
     echo "用法：build-app.sh [--podium-dir <dir>] [--baton-dir <dir>] [--musical-dir <dir>] [--app-only] [--output <dmg路径>] [--version <版本号>]" >&2
+    echo "签名模式由 CONDUCTOR_SIGN_MODE 控制（auto / developer-id / ad-hoc，默认 auto，详见 sign-notarize.sh --help）" >&2
 }
 
 while [[ $# -gt 0 ]]; do
@@ -285,18 +291,41 @@ cat > "${APP_DIR}/Contents/Info.plist" <<EOF
 </plist>
 EOF
 
-echo "==> 临时签名（无 Apple 开发者账号的过渡方案，将来换正式签名 + 公证）"
-codesign --force --sign - "${APP_DIR}"
+# 签名分支：mode 解析最终生效模式（auto 缺凭证时打印回退原因到 stderr 并输出
+# ad-hoc；developer-id 缺凭证直接失败退出）。developer-id 走 sign-notarize.sh
+# 完整签名（包内 Mach-O 逐个 + 最外层 + 自检），否则保持临时签名的现状行为。
+SIGN_MODE="$("${SCRIPT_DIR}/sign-notarize.sh" mode)"
+if [[ "${SIGN_MODE}" == "developer-id" ]]; then
+    "${SCRIPT_DIR}/sign-notarize.sh" sign-app "${APP_DIR}"
+else
+    echo "==> 临时签名（ad-hoc，回退原因见上方 mode 输出；正式分发需要 Developer ID 证书与公证凭证）"
+    codesign --force --sign - "${APP_DIR}"
+fi
 
 echo "完成：${APP_DIR}"
 
 if [[ "${APP_ONLY}" = "yes" ]]; then
+    # --app-only：只签名、不公证（公证要等 Apple 服务往返，开发迭代不承担这个等待）
+    if [[ "${SIGN_MODE}" = "developer-id" ]]; then
+        echo "--app-only 跳过公证；developer-id 模式下产出的 app 已签名但未装订，会被 Gatekeeper 硬阻断，仅供本机调试，不可对外分发"
+    else
+        echo "--app-only 跳过公证（当前为临时签名，本就不可对外分发）"
+    fi
     exit 0
 fi
 
 # ---------------------------------------------------------------------------
-# 阶段 ⑤：DMG——staging 放 .app + 「应用程序」替身，hdiutil 压成 UDZO
+# 阶段 ⑤（developer-id 模式为完整链五步）：公证装订 .app → 打 DMG →
+# 签名 DMG → 公证装订 DMG → 完成信息；ad-hoc 模式只走打 DMG（现状行为）。
+# 先公证装订 app 再组 DMG，保证 DMG 里装的是装订过的 app。
 # ---------------------------------------------------------------------------
+if [[ "${SIGN_MODE}" = "developer-id" ]]; then
+    echo "==> 公证装订 .app（先装订 app 再组 DMG，DMG 里装的才是装订过的 app）"
+    "${SCRIPT_DIR}/sign-notarize.sh" notarize-staple "${APP_DIR}"
+fi
+
+# DMG staging：放 .app + 「应用程序」替身，hdiutil 压成 UDZO（卷内含
+# Conductor.app 与「应用程序」文件夹替身，用户拖进应用程序即完成安装）
 # 临时目录按项目规范放 .opencode/tmp（不存在时先创建，脚本可能被拷贝到别处单独跑）
 TMP_BASE="${REPO_ROOT}/.opencode/tmp"
 mkdir -p "${TMP_BASE}"
@@ -315,4 +344,16 @@ rm -f "${DMG_PATH}"
 hdiutil create -volname "${APP_NAME}" -srcfolder "${DMG_STAGE}" \
     -ov -format UDZO -fs APFS -o "${DMG_PATH}"
 
-echo "完成：${DMG_PATH}"
+if [[ "${SIGN_MODE}" = "developer-id" ]]; then
+    "${SCRIPT_DIR}/sign-notarize.sh" sign-dmg "${DMG_PATH}"
+    "${SCRIPT_DIR}/sign-notarize.sh" notarize-dmg "${DMG_PATH}"
+    # 完成信息附带签名的身份与凭证名：显式指定的身份直接用；缺省探测的
+    # 取钥匙串里那行（developer-id 模式下 doctor 已保证身份唯一，取一行即准）。
+    # 纯展示用途，探测失败不致命（|| true 异常保护，顶多少打一行）
+    SIGN_IDENTITY_DESC="${CONDUCTOR_SIGN_IDENTITY:-$(security find-identity -v -p codesigning | grep 'Developer ID Application' | sed -E 's/^ *[0-9]+\) [0-9A-Fa-f]+ "(.*)"$/\1/' | head -n 1 || true)}"
+    echo "完成：${DMG_PATH}"
+    echo "  签名身份：${SIGN_IDENTITY_DESC}"
+    echo "  公证凭证：${CONDUCTOR_NOTARY_PROFILE:-conductor-notary}"
+else
+    echo "完成：${DMG_PATH}（临时签名，未公证；不可对外分发）"
+fi

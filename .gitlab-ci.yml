@@ -120,13 +120,14 @@ build-builder-image:
 # package 阶段：tag 流水线自动执行，两平台安装包（artifacts 只作中间载体，7 天过期）
 # ---------------------------------------------------------------------------
 
-# macOS 全链打包：预检工具链 → make-release.sh 出 DMG
+# macOS 全链打包：预检工具链与签名公证凭证 → 强制完整签名链出 DMG
 package-macos:
   stage: package
   tags:
     - macos
   script:
     - ./ci/preflight-macos.sh
+    - export CONDUCTOR_SIGN_MODE=developer-id
     - ./installer/make-release.sh --version "${CI_COMMIT_TAG#v}"
   artifacts:
     paths:

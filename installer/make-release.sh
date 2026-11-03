@@ -190,7 +190,8 @@ OUTPUT_DIR=$(CDPATH= cd -- "$OUTPUT_DIR" && pwd)
 # ---------------------------------------------------------------------------
 # macOS: the release artifact is the DMG (Conductor.app), built from source
 # end to end by stand's build-app.sh (baton -> podium -> musical -> Swift build,
-# app assembly, ad-hoc signature, hdiutil). No prebuilt inputs are required;
+# app assembly, Developer ID signing + notarization (ad-hoc fallback without
+# credentials), hdiutil). No prebuilt inputs are required;
 # the tar.gz staging below is skipped entirely.
 # ---------------------------------------------------------------------------
 
