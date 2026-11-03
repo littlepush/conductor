@@ -34,8 +34,11 @@ export function appendTurn(server: ServerEntry, sessionId: string, params: TurnP
   return send<AppendTurnResult>(server, "POST", `/api/sessions/${sessionId}/turns`, params);
 }
 
-/** GET /api/sessions：会话列表（插入倒序，每项含 active_turn）。 */
-export function listSessions(server: ServerEntry, paging?: { limit?: number; offset?: number }): Promise<Paged<SessionItem>> {
+/** GET /api/sessions：会话列表（插入倒序，每项含 active_turn）。q = 服务端全局搜索（title / session_id 子串）。 */
+export function listSessions(
+  server: ServerEntry,
+  paging?: { limit?: number; offset?: number; q?: string },
+): Promise<Paged<SessionItem>> {
   return get<Paged<SessionItem>>(server, `/api/sessions${pagingQuery(paging)}`);
 }
 
@@ -74,9 +77,9 @@ export function withdrawQueueItem(server: ServerEntry, sessionId: string, queueI
   return request<null>(server, `/api/sessions/${sessionId}/queue/${queueId}`, { method: "DELETE" });
 }
 
-/** 拼 limit/offset 查询串（api.md §1.3）。 */
-export function pagingQuery(paging?: { limit?: number; offset?: number }): string {
-  if (!paging || (paging.limit === undefined && paging.offset === undefined)) {
+/** 拼 limit/offset/q 查询串（api.md §1.3；q = 会话列表全局搜索，§4.3）。 */
+export function pagingQuery(paging?: { limit?: number; offset?: number; q?: string }): string {
+  if (!paging || (paging.limit === undefined && paging.offset === undefined && paging.q === undefined)) {
     return "";
   }
   const params = new URLSearchParams();
@@ -85,6 +88,9 @@ export function pagingQuery(paging?: { limit?: number; offset?: number }): strin
   }
   if (paging.offset !== undefined) {
     params.set("offset", String(paging.offset));
+  }
+  if (paging.q !== undefined) {
+    params.set("q", paging.q);
   }
   return `?${params.toString()}`;
 }

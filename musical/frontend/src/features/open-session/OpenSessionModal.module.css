@@ -122,6 +122,16 @@
   color: var(--accent);
 }
 
+/* CREATE 主操作（2026-11-03 入口批改）：放在输入行内最右——补全浮层绝对定位在
+ * 输入下方，行内按钮永远盖不住。沿用 Button primary 皮肤，压缩为行内小按钮。 */
+.createButton {
+  flex: none;
+  height: 23px;
+  padding: 0 12px;
+  margin-left: 2px;
+  font-size: 10px;
+}
+
 /* ---------- S1.2 补全浮层（绝对定位，压住下方 RECENT 列表） ---------- */
 
 .completion {
@@ -290,12 +300,14 @@
   gap: 11px;
 }
 
+/* 历史会话行：行本体从 button 改为 div[role=button]——行尾要放 ✕ 删除按钮，
+ * button 里嵌 button 是非法 HTML。点选 / 双击打开语义不变。 */
 .historyRow {
   display: flex;
   align-items: center;
   gap: 12px;
   height: 29px;
-  padding: 0 12px;
+  padding: 0 6px 0 12px;
   background: var(--bg-inset);
   border: 1px solid var(--border-subtle);
   border-radius: 3px;
@@ -328,6 +340,38 @@
   font-size: 9.5px;
   color: var(--text-dim);
   flex: none;
+}
+
+/* 行尾 ✕：服务端物理删除（不可恢复，podium §4.4 级联硬删）。平时弱化显示，
+ * 行悬浮 / 自身悬浮转危险色。 */
+.historyDelete {
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 18px;
+  height: 18px;
+  padding: 0;
+  background: transparent;
+  border: none;
+  border-radius: 3px;
+  color: var(--text-dim);
+  cursor: pointer;
+}
+
+.historyRow:hover .historyDelete,
+.historyDelete:hover {
+  color: var(--err);
+}
+
+.historyDelete:hover {
+  background: var(--err-soft);
+}
+
+.historyDelete:disabled {
+  cursor: default;
+  color: var(--text-dim);
+  background: transparent;
 }
 
 .historyNote {
