@@ -22,9 +22,13 @@ import {
 export type OpenedSessionRef = OpenedSession;
 
 interface OpenedSessionsState {
-  /** 已打开清单（openedAt 升序：早打开在上，与定稿图 S2 侧栏 #1 在顶一致） */
+  /**
+   * 已打开清单（登记顺序：早打开在上，与定稿图 S2 侧栏 #1 在顶一致）。
+   * 顺序只在登记（追加）与移除时变化；点击切换已登记的会话不改变顺序
+   * （2026-11-03 用户反馈：切换会话不应引起整个列表重排）。
+   */
   items: OpenedSession[];
-  /** 路由同步登记（已登记的刷新 openedAt 移到表尾，保持“最近打开在最下”） */
+  /** 路由同步登记：已登记的保持原位不动，未登记的追加到表尾 */
   register: (serverId: string, sid: string) => void;
   /** 从清单移除（侧栏 × / 服务器删除联动） */
   remove: (serverId: string, sid: string) => void;
@@ -49,8 +53,12 @@ export const useOpenedSessionsStore = create<OpenedSessionsState>((set, get) => 
 
   register: (serverId, sid) => {
     const key = itemKey(serverId, sid);
-    const rest = get().items.filter((item) => itemKey(item.serverId, item.sid) !== key);
-    const next = [...rest, { serverId, sid, openedAt: new Date().toISOString() }];
+    // 已登记的保持原位与原时间：路由切换（点侧栏条目 / 浏览器后退）都走这里，
+    // 列表顺序只在新增（追加表尾）与移除时变化
+    if (get().items.some((item) => itemKey(item.serverId, item.sid) === key)) {
+      return;
+    }
+    const next = [...get().items, { serverId, sid, openedAt: new Date().toISOString() }];
     set({ items: next });
     persist(next);
   },

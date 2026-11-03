@@ -14,7 +14,7 @@ import { OPENED_SESSIONS_KEY } from "./keys";
 export interface OpenedSession {
   serverId: string;
   sid: string;
-  /** 打开时间（排序用：早打开的在列表上方，与定稿图 S2 侧栏 #1 在顶一致） */
+  /** 首次打开时间（排序用：按登记顺序早打开在上；切换已登记的会话不刷新此时间） */
   openedAt: string;
 }
 
