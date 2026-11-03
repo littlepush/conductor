@@ -216,7 +216,8 @@ export function toolCallFromEvent(event: BatonEvent): ToolCall | null {
     return null;
   }
   return {
-    turn_id: "",
+    // 信封自带 turn_id（podium 落库的事件按 turn 归档）：精确归属的排序键
+    turn_id: (event.turn_id as string | null) ?? "",
     tool_call_id: toolCallId,
     session_id: event.session_id,
     subagent: typeof event.subagent === "string" ? event.subagent : null,
@@ -264,8 +265,10 @@ function applyEvent(state: SessionTimeline, event: BatonEvent, frameTurnId?: str
     if (!snapshot) {
       return state;
     }
-    // tool_call 事件不带 turn_id：按已挂载 turn 的 tool_call_id 就近归并
-    return upsertToolCall(state, snapshot);
+    // 事件信封带 turn_id：优先按它精确归属（2026-11-03 用户反馈：此前忽略
+    // turn_id、一律挂到"最新 turn"，事件重放时其他 turn 的工具调用会全部
+    // 堆进最新 turn，用户输入被挤到一堆陌生工具调用后面）
+    return upsertToolCall(state, snapshot, frameTurnId);
   }
   if (event.event === "human_request") {
     const record = humanRequestFromEvent(event);
@@ -295,16 +298,27 @@ function applyEvent(state: SessionTimeline, event: BatonEvent, frameTurnId?: str
   return state;
 }
 
-function upsertToolCall(state: SessionTimeline, snapshot: ToolCall): SessionTimeline {
-  // 事件没有 turn 归属：找已包含该 tool_call_id 的 turn，否则挂到最新 turn
+function upsertToolCall(
+  state: SessionTimeline,
+  snapshot: ToolCall,
+  frameTurnId?: string,
+): SessionTimeline {
+  // 归属优先级：事件信封 turn_id（权威）> 帧 turn_id > 已有 tool_call_id 就近
+  // 归并 > 最新 turn（旧事件无归属时的最后手段）
   let turnId: string | null = null;
-  for (const id of state.order) {
-    if (state.turns[id].toolCalls.some((item) => item.tool_call_id === snapshot.tool_call_id)) {
-      turnId = id;
-      break;
+  if (snapshot.turn_id && state.turns[snapshot.turn_id]) {
+    turnId = snapshot.turn_id;
+  } else if (frameTurnId && state.turns[frameTurnId]) {
+    turnId = frameTurnId;
+  } else {
+    for (const id of state.order) {
+      if (state.turns[id].toolCalls.some((item) => item.tool_call_id === snapshot.tool_call_id)) {
+        turnId = id;
+        break;
+      }
     }
+    turnId = turnId ?? state.order[state.order.length - 1] ?? null;
   }
-  turnId = turnId ?? state.order[state.order.length - 1] ?? null;
   if (!turnId) {
     return state;
   }

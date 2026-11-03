@@ -16,6 +16,8 @@ export interface BatonEvent {
   provider: string;
   subagent: string | null;
   cmd_id: string | null;
+  /** 事件归属 turn（podium 落库时写入信封；WS 实时帧由框架层另行携带） */
+  turn_id?: string;
   data: Record<string, unknown>;
 }
 
