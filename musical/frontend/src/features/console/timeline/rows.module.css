@@ -123,10 +123,15 @@
   color: var(--text-secondary);
 }
 
-.toolRaw {
-  margin-top: 4px;
+.toolRawHost {
+  /* 滚动职责在 ScrollViewport（浮动覆盖式滚动条，统一规范）；host 限高 180，
+     内容矮时按内容高（height:auto 覆盖 ScrollViewport 默认的 height:100%） */
+  height: auto;
   max-height: 180px;
-  overflow: auto;
+}
+
+.toolRaw {
+  margin: 0;
   background: var(--bg-inset);
   border-radius: 3px;
   padding: 6px 10px;

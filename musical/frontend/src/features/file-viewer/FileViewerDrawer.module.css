@@ -126,10 +126,13 @@
   color: var(--text-primary);
 }
 
-.treeScroll {
+.treeScrollHost {
   flex: 1;
   min-height: 0;
-  overflow-y: auto;
+}
+
+/* 滚动职责在 ScrollViewport（浮动覆盖式滚动条，统一规范）；这里只留内边距 */
+.treeScroll {
   padding-bottom: 12px;
 }
 
@@ -331,12 +334,17 @@
 /* 代码视图：行号槽 + 高亮体，横向同滚、纵向同滚。
    行号槽右缘 = 内容左 +39，代码文本起点 = +52（基准图实测），行距 19。 */
 
-.codeScroll {
+.codeScrollHost {
   flex: 1;
   min-height: 0;
+}
+
+/* 滚动职责在 ScrollViewport（纵向浮动拇指；横向滚轮 / 触控板，原生条按统一
+   规范隐藏）；内层保持行号槽 + 高亮体的并排排布 */
+.codeScroll {
   display: flex;
-  overflow: auto;
   padding-top: 9px;
+  min-width: max-content;
 }
 
 .codeGutter {
@@ -403,10 +411,14 @@
    顶 20；代码块无独立底色（基准图代码区与视口同为 --bg-inset，
    design-spec「代码块用 bg-panel」与定稿图不符，按 PNG 像素扫描口径）。 */
 
-.mdScroll {
+.mdScrollHost {
   flex: 1;
   min-height: 0;
-  overflow: auto;
+}
+
+/* 滚动职责在 ScrollViewport（浮动覆盖式滚动条，统一规范）；内边距是 S2.8
+   基准图校准值（正文起点 = 内容左 +25、右留 50、顶 20），不能动 */
+.mdScroll {
   padding: 20px 50px 16px 25px;
 }
 

@@ -75,7 +75,7 @@ export function StepInspector({
       </div>
       <Tabs className={styles.tabs} tabs={[...INSPECTOR_TABS]} active={tab} onChange={(key) => onTabChange(key as InspectorTab)} />
 
-      <div className={styles.body}>
+      <div className={`${styles.body} overlay-scroll`}>
         {tab === "basic" && (
           <BasicTab
             step={step}

@@ -23,9 +23,12 @@ import ReactMarkdown from "react-markdown";
 
 import { Drawer } from "../../components/Drawer";
 import { Icon } from "../../components/icons";
+import { ScrollViewport } from "../../components/ScrollViewport";
 import { showToast } from "../../components/toastStore";
 import { listFs, listWorkdirFs, readFsContent, readWorkdirFsContent } from "../../lib/api/fs";
 import { ApiError } from "../../lib/api/request";
+import { FILE_VIEWER_WIDTH_KEY } from "../../lib/storage/keys";
+import { readJson, writeJson } from "../../lib/storage/json";
 import type { FsListResponse } from "../../lib/api/types";
 import { useFixture } from "../../lib/fixture";
 import { highlightCode, languageForFile } from "../../lib/highlight";
@@ -36,6 +39,20 @@ import { parseUnifiedDiff } from "./diff";
 import "./hljs-theme.css";
 import { shortenPath } from "./paths";
 import styles from "./FileViewerDrawer.module.css";
+
+/** 抽屉宽度边界：默认定稿值 720；拖拽放大 / 缩小的上下限（px）。 */
+const DRAWER_WIDTH_DEFAULT = 720;
+const DRAWER_WIDTH_MIN = 480;
+const DRAWER_WIDTH_MAX = 1100;
+
+/** 从本地存储读抽屉宽度记忆（坏数据 / 越界回落默认值）。 */
+function loadDrawerWidth(): number {
+  const stored = readJson<number>(FILE_VIEWER_WIDTH_KEY, DRAWER_WIDTH_DEFAULT);
+  if (typeof stored !== "number" || !Number.isFinite(stored)) {
+    return DRAWER_WIDTH_DEFAULT;
+  }
+  return Math.min(DRAWER_WIDTH_MAX, Math.max(DRAWER_WIDTH_MIN, Math.round(stored)));
+}
 
 /** 字节数 → 设计稿口径（"4.1 kB" / "348 B"，1024 底、一位小数、小写 k）。 */
 export function formatSize(size: number): string {
@@ -240,30 +257,34 @@ function SourceView({ content, name }: { content: string; name: string }) {
   const highlighted = useMemo(() => highlightCode(content, language), [content, language]);
   const lineCount = content.split("\n").length;
   return (
-    <div className={styles.codeScroll}>
-      <pre className={styles.codeGutter} aria-hidden>
-        {Array.from({ length: lineCount }, (_, index) => index + 1).join("\n")}
-      </pre>
-      {/* hljs 输出的 HTML 由本进程生成（转义在 lib/highlight.ts 内完成），无注入面 */}
-      <pre className={`${styles.codeBody} hljs`}>
-        <code dangerouslySetInnerHTML={{ __html: highlighted }} />
-      </pre>
-    </div>
+    <ScrollViewport className={styles.codeScrollHost}>
+      <div className={styles.codeScroll}>
+        <pre className={styles.codeGutter} aria-hidden>
+          {Array.from({ length: lineCount }, (_, index) => index + 1).join("\n")}
+        </pre>
+        {/* hljs 输出的 HTML 由本进程生成（转义在 lib/highlight.ts 内完成），无注入面 */}
+        <pre className={`${styles.codeBody} hljs`}>
+          <code dangerouslySetInnerHTML={{ __html: highlighted }} />
+        </pre>
+      </div>
+    </ScrollViewport>
   );
 }
 
 function DiffView({ diffText }: { diffText: string }) {
   const lines = useMemo(() => parseUnifiedDiff(diffText), [diffText]);
   return (
-    <div className={styles.codeScroll}>
-      <pre className={styles.diffBody}>
-        {lines.map((line, index) => (
-          <div key={index} className={`${styles.diffLine} ${styles[`diff-${line.kind}`]}`}>
-            {line.text}
-          </div>
-        ))}
-      </pre>
-    </div>
+    <ScrollViewport className={styles.codeScrollHost}>
+      <div className={styles.codeScroll}>
+        <pre className={styles.diffBody}>
+          {lines.map((line, index) => (
+            <div key={index} className={`${styles.diffLine} ${styles[`diff-${line.kind}`]}`}>
+              {line.text}
+            </div>
+          ))}
+        </pre>
+      </div>
+    </ScrollViewport>
   );
 }
 
@@ -358,11 +379,13 @@ function ContentView({ payload, loading, error, diffText, title }: ContentViewPr
           <SourceView content={payload.content} name={payload.name} />
         )}
         {payload?.content != null && !error && mode === "preview" && (
-          <div className={styles.mdScroll}>
-            <div className={styles.markdown}>
-              <ReactMarkdown>{payload.content}</ReactMarkdown>
+          <ScrollViewport className={styles.mdScrollHost}>
+            <div className={styles.mdScroll}>
+              <div className={styles.markdown}>
+                <ReactMarkdown>{payload.content}</ReactMarkdown>
+              </div>
             </div>
-          </div>
+          </ScrollViewport>
         )}
         {payload?.content != null && !error && mode === "diff" && diffText && <DiffView diffText={diffText} />}
       </div>
@@ -445,19 +468,21 @@ function DrawerBody({ target, serverName, fixtureFs }: DrawerBodyProps) {
           <>
             <div className={styles.treePane} data-layout="file-tree">
               <div className={styles.treeRootName}>{baseName(target.workdir) || "workdir"}/</div>
-              <div className={`${styles.treeScroll} overlay-scroll`}>
-                <TreeDir
-                  serverId={target.serverId}
-                  sessionId={target.sessionId}
-                  workdir={target.workdir}
-                  dirPath=""
-                  depth={0}
-                  selectedPath={selectedPath}
-                  onSelectFile={setSelectedPath}
-                  fixtureFs={fixtureFs}
-                  defaultExpanded={defaultExpanded}
-                />
-              </div>
+              <ScrollViewport className={styles.treeScrollHost}>
+                <div className={styles.treeScroll}>
+                  <TreeDir
+                    serverId={target.serverId}
+                    sessionId={target.sessionId}
+                    workdir={target.workdir}
+                    dirPath=""
+                    depth={0}
+                    selectedPath={selectedPath}
+                    onSelectFile={setSelectedPath}
+                    fixtureFs={fixtureFs}
+                    defaultExpanded={defaultExpanded}
+                  />
+                </div>
+              </ScrollViewport>
             </div>
             <div className={styles.treeDivider} />
             <div className={styles.content}>
@@ -476,6 +501,9 @@ export function FileViewerDrawer() {
   const servers = useServersStore((s) => s.servers);
   const fx = useFixture<ConsoleFixture>();
   const fixtureFs = fx.kind === "on" ? (fx.data.fileViewer ?? null) : null;
+  // 抽屉宽度（2026-11-03 用户反馈：左右拖动放大可视区域）：拖动即时生效，
+  // 松手持久化（刷新 / 重启保留）；初始从本地存储读记忆值
+  const [width, setWidth] = useState(loadDrawerWidth);
 
   const server = target ? (servers.find((item) => item.id === target.serverId) ?? null) : null;
 
@@ -484,7 +512,15 @@ export function FileViewerDrawer() {
   }
 
   return (
-    <Drawer open onClose={close} width={720}>
+    <Drawer
+      open
+      onClose={close}
+      width={width}
+      onWidthDrag={setWidth}
+      onResizeEnd={() => writeJson(FILE_VIEWER_WIDTH_KEY, width)}
+      minWidth={DRAWER_WIDTH_MIN}
+      maxWidth={DRAWER_WIDTH_MAX}
+    >
       {/* key = 目标签名：换目标时树展开态 / 页签态 / 选中文件整体复位 */}
       <DrawerBody
         key={`${target.kind}:${target.kind === "path" ? target.path : target.name}:${target.sessionId}`}

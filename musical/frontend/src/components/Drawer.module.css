@@ -31,3 +31,21 @@
     opacity: 1;
   }
 }
+
+/* 左缘拖拽调宽把手（2026-11-03 用户反馈：文件查看抽屉左右拖动放大可视区域）：
+   贴抽屉左缘全高窄条，悬停亮边提示可拖；默认不可见占位 5px 命中区。 */
+.resizeHandle {
+  position: absolute;
+  left: 0;
+  top: 0;
+  bottom: 0;
+  width: 5px;
+  cursor: col-resize;
+  z-index: 3;
+  background: transparent;
+  transition: background-color 0.15s ease;
+}
+
+.resizeHandle:hover {
+  background: var(--border-strong);
+}

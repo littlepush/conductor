@@ -34,5 +34,11 @@ export const TEMPLATE_LAYOUT_KEY = "conductor.templateLayout";
  */
 export const OPENED_SESSIONS_KEY = "conductor.openSessions";
 
+/**
+ * 文件查看抽屉宽度（px 纯数字，2026-11-03 用户反馈：抽屉支持左右拖动放大
+ * 可视区域后记忆宽度）。读写直接走 lib/storage/json.ts 的 readJson/writeJson。
+ */
+export const FILE_VIEWER_WIDTH_KEY = "conductor.fileViewerWidth";
+
 /** 存储信封的版本号：当前为 1。读到大版本不一致或形态损坏时按坏数据处理。 */
 export const STORAGE_SCHEMA_VERSION = 1;

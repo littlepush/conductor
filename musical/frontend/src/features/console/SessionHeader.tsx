@@ -340,6 +340,12 @@ export function SessionHeader({ server, session, draftTemplate, draftWorkdir = "
                     aria-label="New session title"
                     onChange={(event) => setRenameValue(event.target.value)}
                     onKeyDown={(event) => {
+                      // IME 选词中的 Enter / Escape 是输入法操作（确认候选词 / 取消
+                      // 选词），不能当重命名确认 / 取消（2026-11-03 用户反馈）；
+                      // 与输入区发送键同一口径（isComposing 判断）
+                      if (event.nativeEvent.isComposing) {
+                        return;
+                      }
                       if (event.key === "Enter" && renameValue.trim()) {
                         renameMutation.mutate(renameValue.trim());
                       }

@@ -5,6 +5,7 @@
 import { memo, useState } from "react";
 
 import { Markdown } from "../../../components/Markdown";
+import { ScrollViewport } from "../../../components/ScrollViewport";
 import { Icon } from "../../../components/icons";
 import type { Artifact, Job, ToolCall } from "../../../lib/api/types";
 import { listToolCalls } from "../../../lib/api/turns";
@@ -264,11 +265,13 @@ function ToolCallRowInner({ server, sessionId, turnId, tool, workdir, note = nul
           <button type="button" className={styles.toolRawToggle} onClick={() => setRawOpen((v) => !v)}>
             {rawOpen ? "▾ raw" : "▸ raw"}
           </button>
-          {rawOpen && (
-            <pre className={styles.toolRaw}>
-              {raw === null ? "loading…" : JSON.stringify(raw, null, 2)}
-            </pre>
-          )}
+    {rawOpen && (
+      <ScrollViewport className={styles.toolRawHost}>
+        <pre className={styles.toolRaw}>
+          {raw === null ? "loading…" : JSON.stringify(raw, null, 2)}
+        </pre>
+      </ScrollViewport>
+    )}
           {note && <div className={styles.toolNote}>ⓘ {note}</div>}
         </div>
       )}

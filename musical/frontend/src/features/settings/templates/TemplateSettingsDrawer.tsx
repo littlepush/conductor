@@ -177,7 +177,7 @@ export function TemplateSettingsDrawer({ open, onClose, draft, metadata, isNew, 
         <span className="text-section-title">TEMPLATE LEVEL</span>
         <span className={styles.headNote}>saved with SAVE · version bumps server-side</span>
       </div>
-      <div className={styles.body}>
+      <div className={`${styles.body} overlay-scroll`}>
         <TemplateSettingsForm draft={draft} metadata={metadata} isNew={isNew} onPatch={onPatch} />
       </div>
     </Drawer>

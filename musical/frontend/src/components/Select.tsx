@@ -97,7 +97,7 @@ export function Select({ value, options, onChange, disabled = false, placeholder
         <Icon name="chevron-down" size={11} />
       </div>
       {open && (
-        <div className={`${styles.panel} ${dropUp ? styles.panelUp : ""}`} role="listbox">
+        <div className={`${styles.panel} overlay-scroll ${dropUp ? styles.panelUp : ""}`} role="listbox">
           {options.map((option, index) => {
             const selected = option.value === value;
             const itemClasses = [

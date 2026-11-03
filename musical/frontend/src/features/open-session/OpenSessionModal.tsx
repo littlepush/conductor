@@ -385,7 +385,7 @@ function CompletionPanel({
   const dirsAvailable = serverDirs !== null && serverOnline;
   return (
     <div className={styles.completion} role="listbox">
-      <div className={styles.completionScroll} style={{ maxHeight: MENU_PANEL_MAX_HEIGHT }}>
+      <div className={`${styles.completionScroll} overlay-scroll`} style={{ maxHeight: MENU_PANEL_MAX_HEIGHT }}>
         {(recents.length > 0 || !dirsAvailable) && (
           <div className={styles.completionGroupHead}>RECENT · local · pinned</div>
         )}
