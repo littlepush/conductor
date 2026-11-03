@@ -51,8 +51,10 @@ logger = logging.getLogger("podium.jobs")
 
 # The stderr tail cap carried by error_message on exit code 2 (§6.4: ≤4KB)
 STDERR_TAIL_MAX = 4096
-# The cumulative cap of the continuous stderr draining (prevents the pipe from filling up and blocking the subprocess)
+# The cumulative cap of the continuous stderr / stdout draining (prevents the pipe from filling up and blocking the subprocess)
 STDERR_DRAIN_CAP = 64 * 1024
+# exit 4 且 stdout / stderr 均无输出时落库的兜底说明（Issue #57）
+EXIT4_NO_CAPTURE_MESSAGE = "baton 退出码 4，未采集到错误输出（stdout / stderr 均为空）"
 # The configurable cap of format_retries allowed (design §4.3: configurable 0-2; the execution-side hard cap of the rerun budget)
 MAX_FORMAT_RETRIES = 2
 # The cap in seconds of waiting for the baton event stream to drain before the exit-code reconciliation (a connection anomaly must not deadlock the reconciliation)
@@ -129,7 +131,7 @@ class ActiveTurn:
 
 
 def reconcile_exit(
-    exit_code: int, stop_reason: str | None, stderr_tail: str
+    exit_code: int, stop_reason: str | None, stderr_tail: str, stdout_tail: str = ""
 ) -> tuple[str, str | None, str | None]:
     """The exit-code reconciliation matrix (§6.4 authoritative table). Returns (terminal state, error_code, error_message).
 
@@ -150,16 +152,18 @@ def reconcile_exit(
         return "failed", "startup_check_failed", (stderr_tail.strip() or None)
     if exit_code == 3:
         return "failed", "attach_rejected", None
-    # exit 4（turn error）：baton 的 stderr 尾巴是唯一的第一现场，带回 error_message
-    # （此前全空导致界面只能显示 unknown，排障无门）
+    # exit 4（turn error）：baton 的 stdout / stderr 尾巴是原始错误信息来源，带回 error_message
+    # （baton 把"agent 会话建立失败：<原因>"打在 stdout，优先取 stdout；
+    #   两路都空时给一句固定兜底说明，不再落库为空——否则界面只能显示 unknown）
     if exit_code == 4:
-        return "error", None, (stderr_tail.strip() or None)
+        message = stdout_tail.strip() or stderr_tail.strip()
+        return "error", None, (message or EXIT4_NO_CAPTURE_MESSAGE)
     # 130 (killed by a signal) / other abnormal exits: the result is unknown, pending manual adjudication
     return "incomplete", None, None
 
 
 async def drain_stderr(stream: asyncio.StreamReader | None, cap: int = STDERR_DRAIN_CAP) -> bytes:
-    """Drain stderr continuously (prevents the pipe from filling up and blocking the subprocess), keeping the last `cap` bytes."""
+    """Drain one output stream (stdout / stderr) continuously (prevents the pipe from filling up and blocking the subprocess), keeping the last `cap` bytes."""
     if stream is None:
         return b""
     tail = bytearray()
@@ -251,7 +255,9 @@ class JobRunner:
             proc = await asyncio.create_subprocess_exec(
                 *self.build_spawn_argv(ctx),
                 env=env,
-                stdout=asyncio.subprocess.DEVNULL,
+                # stdout 不再丢弃（Issue #57）：baton 把"agent 会话建立失败：<原因>"
+                # 打在 stdout，必须采集才能作为 exit=4 对账的原始错误信息
+                stdout=asyncio.subprocess.PIPE,
                 stderr=asyncio.subprocess.PIPE,
             )
         except OSError as exc:
@@ -312,6 +318,25 @@ class JobRunner:
                 error_message=(spawn_error or "")[:STDERR_TAIL_MAX],
             )
         ctx.process = proc
+        # spawn 成功即启动两路输出采集（越早越好，缩小子进程写满管道无人排空的窗口）；
+        # 后续任何一步抛异常时在 finally 里取消任务并收尾，避免 drain 任务游离
+        stdout_task = asyncio.get_running_loop().create_task(drain_stderr(proc.stdout))
+        stderr_task = asyncio.get_running_loop().create_task(drain_stderr(proc.stderr))
+        try:
+            return await self._run_and_reconcile(ctx, proc, stdout_task, stderr_task)
+        except BaseException:
+            stdout_task.cancel()
+            stderr_task.cancel()
+            raise
+
+    async def _run_and_reconcile(
+        self,
+        ctx,
+        proc: asyncio.subprocess.Process,
+        stdout_task: asyncio.Task,
+        stderr_task: asyncio.Task,
+    ) -> JobOutcome:
+        """等待进程退出 -> 等事件流排空 -> 收尾巴 -> 对账落库（_execute_once 的后半段）。"""
         await self._store.update_turn(ctx.turn_id, status="running")
         if ctx.job_id is not None:
             # started_at takes the first start time (attributed to the job's whole lifecycle): a rerun does not overwrite it
@@ -322,7 +347,6 @@ class JobRunner:
             await self._publish_job_frame(ctx)
         # The turn frame: running (spawn succeeded)
         await self._publish_turn_frame(ctx)
-        stderr_task = asyncio.get_running_loop().create_task(drain_stderr(proc.stderr))
         exit_code = await proc.wait()
         # Observing the process exit does not mean the events reported by baton have been
         # handled: event frames may still be sitting in the socket waiting to be read. Wait
@@ -330,9 +354,12 @@ class JobRunner:
         # the note on _wait_event_stream_drained).
         await self._wait_event_stream_drained(ctx)
         stderr_tail = (await stderr_task).decode("utf-8", errors="replace")
+        stdout_tail = (await stdout_task).decode("utf-8", errors="replace")
         # Fallback flush on process exit (§7.3: the aggregation buffer is not lost; unclosed -> ended_at=None)
         await self.flush_aggregator(ctx, None)
-        status, error_code, error_message = reconcile_exit(exit_code, ctx.stop_reason, stderr_tail)
+        status, error_code, error_message = reconcile_exit(
+            exit_code, ctx.stop_reason, stderr_tail, stdout_tail
+        )
         logger.info(
             "job %s process exited: exit=%s -> %s（stop_reason=%s）",
             ctx.job_id,

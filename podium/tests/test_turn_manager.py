@@ -86,8 +86,18 @@ def test_reconcile_exit_turn_error_carries_stderr_tail() -> None:
     assert status == "error"
     assert error_code is None
     assert message == "agent 错误应答 code=-32602: Invalid params"
-    # Empty stderr: error_message stays None
-    assert reconcile_exit(4, None, "  \n")[2] is None
+
+
+def test_reconcile_exit_turn_error_prefers_stdout_tail() -> None:
+    """exit 4 且 stderr 为空：stdout 尾巴（baton 打的"agent 会话建立失败"）作为 error_message（Issue #57）."""
+    message = reconcile_exit(4, None, "", "agent 会话建立失败：连接已断开\n")[2]
+    assert message == "agent 会话建立失败：连接已断开"
+
+
+def test_reconcile_exit_turn_error_fallback_when_both_empty() -> None:
+    """exit 4 且 stdout / stderr 均为空：落库一句固定兜底说明，不再是空（Issue #57）."""
+    message = reconcile_exit(4, None, "  \n", "")[2]
+    assert message == "baton 退出码 4，未采集到错误输出（stdout / stderr 均为空）"
 
 
 def test_validate_prompt_blocks() -> None:
@@ -140,13 +150,14 @@ async def test_spawn_failure_marks_failed(podium_config) -> None:
 # ---- Controlled script exit-code matrix ----
 
 
-async def _run_fake_exit(pod, session_id: str, exit_code: int, stderr: str = ""):
+async def _run_fake_exit(pod, session_id: str, exit_code: int, stderr: str = "", stdout: str = ""):
     """Run the controlled baton once with the given exit code; returns the turn row."""
     import os
 
     observe = pod.config.home / f"observe-{session_id}.json"
     os.environ["FAKE_EXIT_CODE"] = str(exit_code)
     os.environ["FAKE_STDERR"] = stderr
+    os.environ["FAKE_STDOUT"] = stdout
     os.environ["FAKE_OBSERVE_FILE"] = str(observe)
     try:
         ctx = await pod.turn_manager.publish_turn(
@@ -164,7 +175,7 @@ async def _run_fake_exit(pod, session_id: str, exit_code: int, stderr: str = "")
         observation = json.loads(observe.read_text(encoding="utf-8"))
         return row, ctx, observation
     finally:
-        for name in ("FAKE_EXIT_CODE", "FAKE_STDERR", "FAKE_OBSERVE_FILE"):
+        for name in ("FAKE_EXIT_CODE", "FAKE_STDERR", "FAKE_STDOUT", "FAKE_OBSERVE_FILE"):
             os.environ.pop(name, None)
 
 
@@ -197,6 +208,28 @@ async def test_exit_4_error(podium_config) -> None:
         session_id = await make_session(pod.store)
         row, _, _ = await _run_fake_exit(pod, session_id, 4)
         assert row["status"] == "error"
+
+
+@pytest.mark.asyncio
+async def test_exit_4_stdout_tail_into_error_message(podium_config) -> None:
+    """exit 4 且 stderr 为空：baton 打在 stdout 的失败原因（"agent 会话建立失败"）落库 error_message（Issue #57）。"""
+    async with running_podium(fake_config(podium_config, None)) as pod:
+        session_id = await make_session(pod.store)
+        row, _, _ = await _run_fake_exit(
+            pod, session_id, 4, stdout="agent 会话建立失败：连接已断开\n"
+        )
+        assert row["status"] == "error"
+        assert "agent 会话建立失败：连接已断开" in (row["error_message"] or "")
+
+
+@pytest.mark.asyncio
+async def test_exit_4_no_output_fallback_note(podium_config) -> None:
+    """exit 4 且 stdout / stderr 均为空：error_message 落一句固定兜底说明，不再是空（Issue #57）。"""
+    async with running_podium(fake_config(podium_config, None)) as pod:
+        session_id = await make_session(pod.store)
+        row, _, _ = await _run_fake_exit(pod, session_id, 4)
+        assert row["status"] == "error"
+        assert row["error_message"] == "baton 退出码 4，未采集到错误输出（stdout / stderr 均为空）"
 
 
 @pytest.mark.asyncio

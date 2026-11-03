@@ -160,6 +160,7 @@ async def probe_main(
         return exc.exit_code
     except (RpcError, ConnectionError) as exc:
         # agent 起不来 / initialize 握手失败 / stdio 立断：人类可读错误 + 退出码 4（§2.11）
+        _log_session_failure(provider, exc)
         print(f"agent 会话建立失败：{exc}", file=out or sys.stdout, flush=True)
         return EXIT_TURN_ERROR
 
@@ -636,6 +637,7 @@ async def run_main(
         await _stop_parent_watch(parent_watch)
         return EXIT_STARTUP_CHECK
     except (RpcError, ConnectionError) as exc:
+        _log_session_failure(provider, exc)
         out_print(f"agent 会话建立失败：{exc}")
         await _shutdown(runner, holder)
         await _stop_parent_watch(parent_watch)
@@ -666,6 +668,18 @@ async def run_main(
 
     logging.getLogger("baton.app").info("turn 结束：stop_reason=%s", stop_reason)
     return EXIT_OK if stop_reason != "error" else EXIT_TURN_ERROR
+
+
+def _log_session_failure(provider: object, exc: Exception) -> None:
+    """会话建立失败时把失败原因原文写入 baton 文件日志：error 级，带失败所处阶段名。
+
+    stdout 上的那行"agent 会话建立失败"在 podium 侧现在会被采集进错误信息，
+    但文件日志仍是最完整的排障记录（不受采集口径影响），两者互补。
+    阶段名取值固定为英文小写三种，便于日志过滤：
+    initialize / session/load / agent_mode（provider 未跟踪阶段时为"未知阶段"）。
+    """
+    phase = getattr(provider, "current_phase", None) or "未知阶段"
+    logging.getLogger("baton.app").error("agent 会话建立失败（阶段：%s）：%s", phase, exc)
 
 
 async def _shutdown(runner: TurnRunner, holder: dict) -> None:

@@ -247,6 +247,9 @@ def test_probe_agent_unreachable_exit_code(monkeypatch, tmp_path: Path) -> None:
     )
     assert exit_code == 4
     assert "agent 会话建立失败" in buffer.getvalue()
+    # 失败同时写 error 级文件日志（baton.log 里的失败原因原文），带失败所处阶段名（Issue #57）
+    log_text = (tmp_path / "baton" / "logs" / "baton.log").read_text(encoding="utf-8")
+    assert "ERROR baton.app agent 会话建立失败（阶段：未知阶段）" in log_text
 
 
 def _run_probe(monkeypatch, fresh: bool) -> str:

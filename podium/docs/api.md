@@ -150,7 +150,7 @@ GET /api/sessions/{sid}/turns?mode=orchestrated # 按模式过滤：single | orc
 | `provider` | C6 收敛：全部 turn 统一记录 entry 步骤解析出的 provider（编排 turn 不再为 null） |
 | `response` | 终态回复（C3）：成功终态按模板 `final_response` 规则计算（缺省 = 最后执行的 step 输出；`{"artifact": key}` = 该产物 content）；失败 / 取消 / 中断终态为 `null` |
 | `stop_reason` | turn 结束的原因；`human_request` 是 podium 自己的判定值（agent 提问后按 terminate 收尾，见 templates.md §8.2），agent 自己上报的 stop_reason 是另一个来源；等待期间为空 |
-| `error_message` | 失败 / 出错终态的原因文本：baton exit 2（启动自检失败）与 exit 4（turn 出错）都把 baton 子进程的 stderr 尾巴带回本字段（≤4KB，strip 后为空则 `null`；Issue #49——exit 4 此前全空，界面只能显示 unknown）；其余终态为 `null` |
+| `error_message` | 失败 / 出错终态的原因文本：baton exit 2（启动自检失败）把子进程的 stderr 尾巴带回本字段；exit 4（turn 出错）优先取 stdout 尾巴（baton 把"agent 会话建立失败：<原因>"打在 stdout，Issue #57——podium 不再把 stdout 设为丢弃），stdout 为空再取 stderr 尾巴（≤4KB，strip 后为空则落一句固定兜底说明"baton 退出码 4，未采集到错误输出（stdout / stderr 均为空）"，不再为 `null`；Issue #49——exit 4 此前全空，界面只能显示 unknown）；其余终态为 `null` |
 | `resumed_from` | 接续链上指向的上一环 turn 标识；不是接续出来的 turn 为 `null`（接续判定规则见 §4.2g） |
 | `wait_kind` | 等待类型：`declared`（模板声明的人工步骤等待）/ `agent_question`（agent 提问触发的等待）；不在等待中为 `null`（见 §4.2f） |
 | `waiting_request` | 等待中的人工请求原文（问题原文与选项）；不在等待中为 `null`（见 §4.2f） |

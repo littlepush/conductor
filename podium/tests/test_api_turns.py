@@ -571,7 +571,13 @@ async def test_cancel_via_sigterm_without_connection(podium_config) -> None:
         async with running_podium(fake_config(podium_config)) as pod:
             created = await create_session_http(pod)
             session_id, turn_id = created["session_id"], created["turn_id"]
+            # spawn（含 stdout 管道挂接）与状态落库是异步的：短暂轮询等 running，
+            # 不假设 202 返回时已经完成（Issue #57 起 stdout 也走管道）
+            deadline = asyncio.get_running_loop().time() + 5
             row = await pod.store.get_turn(turn_id)
+            while row["status"] == "pending" and asyncio.get_running_loop().time() < deadline:
+                await asyncio.sleep(0.02)
+                row = await pod.store.get_turn(turn_id)
             assert row["status"] == "running"
             async with aiohttp.ClientSession() as session:
                 async with session.post(

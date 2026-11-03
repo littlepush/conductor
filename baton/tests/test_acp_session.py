@@ -257,6 +257,24 @@ async def test_provider_spawns_resolved_binary_path(
     assert provider._entry.command == str(binary)  # noqa: SLF001 - 查解析结果
 
 
+@pytest.mark.asyncio
+async def test_open_session_records_failure_phase(tmp_path: Path) -> None:
+    """会话建立失败时 provider.current_phase 保留失败所处阶段名（Issue #57）。
+
+    用一个立即退出的假 agent（initialize 握手必然失败）验证：异常上抛后
+    current_phase 停在"initialize"，app 层据此写带阶段名的 error 文件日志。
+    """
+    entry = ProviderEntry(name="dead", mode="acp", command="false")
+    provider = AcpProvider(entry)
+    await provider.start()
+
+    from baton.providers.acp.rpc import RpcError
+
+    with pytest.raises((RpcError, ConnectionError)):
+        await provider.open_session(tmp_path.as_posix(), Binding(None))
+    assert provider.current_phase == "initialize"
+
+
 # ---- resource_link 缺 name 的通用补齐（ACP 校验必填，opencode / kimi 都拒绝） ----
 
 _IMAGE_PROMPT = [

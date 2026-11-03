@@ -76,6 +76,9 @@ class AcpProvider:
         self._entry = entry
         self.name = entry.name
         self.mode = entry.mode
+        # 当前会话建立所处的阶段（initialize / session/load / agent_mode）：
+        # 建立失败时 app 层据此写文件日志记录失败阶段，成功后清回 None
+        self.current_phase: str | None = None
 
     async def start(self) -> None:
         """启动自检：安装校验（catalog 命中已在 resolve 保证）。不 spawn 进程。
@@ -129,6 +132,7 @@ class AcpProvider:
             ),
         )
         await rpc.start()
+        self.current_phase = "initialize"
         try:
             raw = await request_initialize(rpc)
             probe = extract_agent_info(raw)
@@ -153,15 +157,18 @@ class AcpProvider:
             human_request_wait=human_request_wait,
         )
         try:
+            self.current_phase = "session/load"
             await session._establish(recovery, binding)  # noqa: SLF001 - 同模块内构建
             if agent:
                 # agent 切换必须在 session_started 上报之前完成（评审决策 11 / v1.8.1）
+                self.current_phase = "agent_mode"
                 await session.apply_agent_selection(agent)
             elif self._entry.default_mode:
                 # catalog 声明的默认模式（设计 D2）：无 --agent 时每次建会话都幂等应用
                 # （resume 应答的 currentModeId 不可信，不能据此跳过）。new 失败即
                 # StartupCheckError 上抛（退出码 2）；resume / load 失败降级记入
                 # default_mode_apply_error，由 app 层以 error 事件上报，不阻断 turn。
+                self.current_phase = "agent_mode"
                 await session.apply_default_mode()
             if thought_level:
                 # 档位设置同样在 session_started 之前；失败降级不阻断（设计 D3 / D4）
@@ -170,6 +177,7 @@ class AcpProvider:
                 # 模型指定同样在 session_started 之前；失败降级不阻断（Issue #21，
                 # 降级口径与 thought_level 完全同构）
                 await session.apply_model(model)
+            self.current_phase = None
         except BaseException:
             await session.close()  # 切换失败不留 agent 孤儿进程
             raise
