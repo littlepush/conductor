@@ -205,3 +205,110 @@ describe("WS 连接行为", () => {
     channel.close();
   });
 });
+
+describe("队列快照对账（2026-11-03 用户反馈：切走再切回排队面板丢失）", () => {
+  it("resyncQueue：拉快照做最小 diff，补发差异 enqueue 帧", async () => {
+    let queueCalls = 0;
+    vi.stubGlobal(
+      "fetch",
+      vi.fn().mockImplementation((url: string) => {
+        let body: unknown = { items: [], total: 0 };
+        if (url.includes("/queue")) {
+          queueCalls += 1;
+          body = {
+            items:
+              queueCalls >= 3
+                ? [
+                    {
+                      queue_id: "qu_1",
+                      session_id: "cs_x",
+                      created_at: "2026-11-03T00:00:00Z",
+                      provider: "opencode",
+                      agent: null,
+                      thought_level: null,
+                      model: null,
+                      workdir: "/repo",
+                      prompt: [{ type: "text", text: "排队项" }],
+                      conductor_template: null,
+                      preferred: false,
+                    },
+                  ]
+                : [],
+            total: queueCalls >= 3 ? 1 : 0,
+          };
+        }
+        return Promise.resolve(new Response(JSON.stringify(body), { status: 200 }));
+      }),
+    );
+    const server = makeServer({ type: "none" });
+    const received: ClientFrame[] = [];
+    const channel = subscribeSession(server, "cs_x", (frame) => received.push(frame), {
+      WebSocketImpl: FakeWebSocket as never,
+    });
+    const ws = FakeWebSocket.instances.at(-1)!;
+    ws.doOpen();
+    // 初始同步（subscribe 与 onopen 各一轮，异步多拍）落定后基线无 enqueue
+    await new Promise((resolve) => setTimeout(resolve, 50));
+    const baselineCalls = queueCalls;
+    expect(received.filter((frame) => frame.frame === "queue" && frame.action === "enqueue")).toHaveLength(0);
+    // 对账：快照里出现 1 条 → 补发差异 enqueue
+    channel.resyncQueue();
+    await vi.waitFor(() => {
+      const enqueues = received.filter((frame) => frame.frame === "queue" && frame.action === "enqueue");
+      const queueIds = [...new Set(enqueues.map((frame) => (frame as { item?: { queue_id: string } }).item?.queue_id))];
+      expect(queueIds).toEqual(["qu_1"]);
+    });
+    // 再对账一次：无差异，去重集合不变
+    channel.resyncQueue();
+    await vi.waitFor(() => expect(queueCalls).toBeGreaterThan(baselineCalls + 1));
+    const enqueuesAfter = received.filter((frame) => frame.frame === "queue" && frame.action === "enqueue");
+    const idsAfter = [...new Set(enqueuesAfter.map((frame) => (frame as { item?: { queue_id: string } }).item?.queue_id))];
+    expect(idsAfter).toEqual(["qu_1"]);
+    channel.close();
+  });
+
+  it("syncSession：turn 历史拉取失败不连带丢掉队列快照重建（队列与 turn 拉取解耦）", async () => {
+    vi.stubGlobal(
+      "fetch",
+      vi.fn().mockImplementation((url: string) => {
+        if (url.includes("/turns")) {
+          return Promise.resolve(new Response(JSON.stringify({ detail: "boom" }), { status: 500 }));
+        }
+        const body = url.includes("/queue")
+          ? {
+              items: [
+                {
+                  queue_id: "qu_9",
+                  session_id: "cs_x",
+                  created_at: "2026-11-03T00:00:00Z",
+                  provider: "opencode",
+                  agent: null,
+                  thought_level: null,
+                  model: null,
+                  workdir: "/repo",
+                  prompt: [{ type: "text", text: "排队项" }],
+                  conductor_template: null,
+                  preferred: false,
+                },
+              ],
+              total: 1,
+            }
+          : { items: [], total: 0 };
+        return Promise.resolve(new Response(JSON.stringify(body), { status: 200 }));
+      }),
+    );
+    const server = makeServer({ type: "none" });
+    const received: ClientFrame[] = [];
+    const channel = subscribeSession(server, "cs_x", (frame) => received.push(frame), {
+      WebSocketImpl: FakeWebSocket as never,
+    });
+    const ws = FakeWebSocket.instances.at(-1)!;
+    ws.doOpen();
+    await vi.waitFor(() => {
+      const enqueues = received.filter((frame) => frame.frame === "queue" && frame.action === "enqueue");
+      const queueIds = [...new Set(enqueues.map((frame) => (frame as { item?: { queue_id: string } }).item?.queue_id))];
+      expect(queueIds).toEqual(["qu_9"]);
+    });
+    channel.close();
+  });
+});

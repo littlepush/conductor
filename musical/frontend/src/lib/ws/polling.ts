@@ -91,6 +91,14 @@ export class PollChannel {
     void this.poll();
   }
 
+  /**
+   * 队列快照对账（SessionChannel 契约，2026-11-03 用户反馈）：轮询通道每轮
+   * 都是全量快照比对，等价于直接补拉一轮。
+   */
+  resyncQueue(): void {
+    this.kick();
+  }
+
   /** 停止轮询并释放定时器（SessionChannel 契约的释放入口）。 */
   close(): void {
     this.stopped = true;

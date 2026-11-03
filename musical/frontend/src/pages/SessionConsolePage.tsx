@@ -116,10 +116,14 @@ function SessionConsoleInstance({
   // 切回自动恢复输入焦点（方案 §4.5 / G13）：实例隐藏前焦点在输入区的
   // （Composer 持续记录进 instanceUi），转显示时把焦点送回输入框。
   // useLayoutEffect 与显示切换同一帧执行，用户无感知不闪。
+  // 切回同时做一次队列快照对账（2026-11-03 用户反馈：切走再切回后排队面板
+  // 丢失——订阅期间的快照重建若一次性失败过，队列就一直是空的）：拉 GET
+  // …/queue 与当前视图做最小 diff，把丢掉的排队项补回来；轮询通道等价 kick。
   useLayoutEffect(() => {
     if (!visible) {
       return;
     }
+    channelRef.current?.resyncQueue();
     const key = instanceUiKey(serverId, sid);
     if (!selectInstanceUi(useInstanceUiStore.getState(), key).composerFocused) {
       return;

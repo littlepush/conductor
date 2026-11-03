@@ -25,6 +25,13 @@ const MAX_PAGES = 20;
 export interface SessionChannel {
   readonly mode: "ws" | "polling";
   close(): void;
+  /**
+   * 队列快照对账（2026-11-03 用户反馈：切走再切回后排队面板丢失，追加新任务
+   * 也不带出历史项）：拉 GET …/queue 当前快照与视图做最小 diff，订阅期间的快
+   * 照重建若失败过（瞬时网络 / 服务错误），切回会话时在这里补齐。WS 通道走
+   * applySnapshot（只发差异帧）；轮询通道等价于 kick（整轮快照比对）。
+   */
+  resyncQueue(): void;
 }
 
 /** 连接状态变化回调（S2 顶栏在线徽章的数据源之一）。 */
@@ -105,6 +112,9 @@ class ServerWsConnection {
     return {
       mode: "ws",
       close: () => this.unsubscribe(sessionId),
+      resyncQueue: () => {
+        void this.resyncQueueFor(sessionId);
+      },
     };
   }
 
@@ -304,6 +314,8 @@ class ServerWsConnection {
    * 先订阅、再拉历史（api.md §7 补洞口径）：
    * turn 全量快照 → events 按游标翻页（去重合并，缺口填齐）→ messages 去重合并
    * → queue 快照重建。重连后复用同一批游标，只补断线期间的缺口。
+   * 队列快照与 turn 拉取解耦（各自独立 try）：turn 历史拉取失败（瞬时错误）
+   * 不该连带丢掉队列恢复——队列丢了没有自愈入口，排队面板就一直空着。
    */
   private async syncSession(sessionId: string): Promise<void> {
     const subscription = this.sessions.get(sessionId);
@@ -316,10 +328,28 @@ class ServerWsConnection {
         subscription.emit({ frame: "turn", turn_id: turn.turn_id, turn });
         await this.syncTurn(subscription, sessionId, turn);
       }
+    } catch (error) {
+      // 历史拉取失败（离线等）：连接层的帧流不受影响，下一轮重连再补
+      this.options.onError?.(error);
+    }
+    try {
       const queue = await getQueue(this.server, sessionId);
       subscription.queueSync.resetSnapshot(queue.items, (frame) => subscription.emit(frame));
     } catch (error) {
-      // 历史拉取失败（离线等）：连接层的帧流不受影响，下一轮重连再补
+      this.options.onError?.(error);
+    }
+  }
+
+  /** 队列快照对账：拉当前快照做最小 diff（resyncQueue 的通道实现）。 */
+  private async resyncQueueFor(sessionId: string): Promise<void> {
+    const subscription = this.sessions.get(sessionId);
+    if (!subscription) {
+      return;
+    }
+    try {
+      const queue = await getQueue(this.server, sessionId);
+      subscription.queueSync.applySnapshot(queue.items, (frame) => subscription.emit(frame));
+    } catch (error) {
       this.options.onError?.(error);
     }
   }
