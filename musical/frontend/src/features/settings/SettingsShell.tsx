@@ -24,10 +24,15 @@ let returnPath: string | null = null;
 
 function rememberReturnPath() {
   const hash = window.location.hash;
-  if (hash.startsWith("#/settings")) {
+  if (!hash.startsWith("#")) {
     return;
   }
-  returnPath = hash.startsWith("#") ? hash.slice(1) || "/" : "/";
+  const path = hash.slice(1) || "/";
+  // 按路径段精确判断是否在设置页下，避免把 /settingsX 之类的路径误判成设置页
+  if (path === "/settings" || path.startsWith("/settings/")) {
+    return;
+  }
+  returnPath = path;
 }
 
 if (typeof window !== "undefined") {
