@@ -1,0 +1,307 @@
+// 时间线滚动行为测试（2026-11-03 缺陷修复）：
+// - 打开会话从顶部开始：贴底默认关，首帧填充（0→1 / 历史同步）不跳动；
+// - 流式跟随由内容列高度变化驱动（ResizeObserver）：流式增量追加进同一节点
+//   （model.applyChunk），节点数不变，依赖条目数不会触发——这是「持续输出
+//   不滚动」的缺陷根因；贴底时跟随，用户上翻停住，回到底部附近恢复；
+// - 新 turn 到达（追加发送 / 出队）：强制贴底并恢复跟随；
+// - 发送方一次性信号（空白草稿首发跳转新会话页）：首帧填充也贴底跟随；
+// - 测试数据配置（uiHints）固定 thinking 默认展开（对齐定稿图演示块），真实态默认收起。
+//
+// ResizeObserver 是 jsdom 缺的浏览器 API：打桩后由用例手动触发回调。
+// jsdom 没有布局，scrollTop / scrollHeight / clientHeight 恒 0，在视口
+// 元素上用 defineProperty 桩掉（可写几何对象模拟内容增长与用户滚动）。
+
+import { fireEvent, render } from "@testing-library/react";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+
+import type { Job, MessageItem, Turn } from "../../../lib/api/types";
+import type { ServerEntry } from "../../../lib/api/types";
+import type { SessionTimeline, TurnTimeline } from "./model";
+import type { UiHints } from "./store";
+import { useTimelineStore } from "./store";
+import { Timeline } from "./Timeline";
+
+const SERVER: ServerEntry = {
+  id: "srv_local",
+  name: "local",
+  baseUrl: "http://127.0.0.1:4099",
+  auth: { type: "none" },
+  createdAt: "2026-11-03T10:00:00",
+};
+
+let turnSeq = 0;
+function makeTurn(overrides: Partial<Turn> = {}): Turn {
+  turnSeq += 1;
+  return {
+    turn_id: `tn_${turnSeq}`,
+    session_id: "cs_1",
+    provider: "opencode",
+    agent: null,
+    thought_level: null,
+    model: null,
+    workdir: "/repo",
+    status: "completed",
+    stop_reason: null,
+    exit_code: 0,
+    baton_instance: null,
+    baton_version: null,
+    agent_session_id: null,
+    error_code: null,
+    error_message: null,
+    created_at: `2026-11-03T10:0${turnSeq % 10}:00`,
+    started_at: null,
+    finished_at: null,
+    duration_ms: null,
+    usage: null,
+    prompt_summary: null,
+    open_tool_calls: null,
+    mode: "",
+    template_name: null,
+    template_version: null,
+    response: null,
+    resumed_from: null,
+    wait_kind: null,
+    waiting_request: null,
+    steps_total: 1,
+    ...overrides,
+  };
+}
+
+function makeEntry(turn: Turn, messages: MessageItem[] = []): TurnTimeline {
+  return {
+    turn,
+    jobs: [] as Job[],
+    messages,
+    toolCalls: [],
+    live: {},
+    humanRequestId: null,
+    humanRequests: [],
+    artifacts: null,
+    transitions: null,
+    collapsed: false,
+  };
+}
+
+function makeMessage(id: number, overrides: Partial<MessageItem> = {}): MessageItem {
+  return {
+    id,
+    turn_id: "tn_1",
+    session_id: "cs_1",
+    message_id: `m_${id}`,
+    role: "assistant",
+    subagent: null,
+    origin: "agent",
+    content: [],
+    text: "正文",
+    synthetic_message_id: false,
+    started_at: "2026-11-03T10:00:00",
+    ended_at: "2026-11-03T10:00:01",
+    ...overrides,
+  };
+}
+
+function makeTimeline(entries: TurnTimeline[]): SessionTimeline {
+  const turns: Record<string, TurnTimeline> = {};
+  const order: string[] = [];
+  for (const entry of entries) {
+    turns[entry.turn.turn_id] = entry;
+    order.push(entry.turn.turn_id);
+  }
+  return { turns, order, queue: [] };
+}
+
+// ---------- ResizeObserver 打桩 ----------
+
+const roObservers: { callback: ResizeObserverCallback; elements: Set<Element> }[] = [];
+
+class ResizeObserverStub {
+  callback: ResizeObserverCallback;
+  elements = new Set<Element>();
+  constructor(callback: ResizeObserverCallback) {
+    this.callback = callback;
+    roObservers.push(this);
+  }
+  observe(el: Element): void {
+    this.elements.add(el);
+  }
+  unobserve(el: Element): void {
+    this.elements.delete(el);
+  }
+  disconnect(): void {
+    this.elements.clear();
+  }
+}
+
+/** 触发全部观察目标的高度变化回调（模拟流式增量让内容列长高后的通知）。 */
+function fireResize(): void {
+  for (const observer of roObservers) {
+    const targets = observer.elements.size;
+    for (let i = 0; i < targets; i += 1) {
+      observer.callback([], observer as unknown as ResizeObserver);
+    }
+  }
+}
+
+// ---------- 滚动几何打桩 ----------
+
+interface ScrollGeometry {
+  scrollTop: number;
+  scrollHeight: number;
+  clientHeight: number;
+}
+
+function stubScrollGeometry(el: HTMLElement, geometry: ScrollGeometry): void {
+  for (const key of ["scrollTop", "scrollHeight", "clientHeight"] as const) {
+    Object.defineProperty(el, key, {
+      get: () => geometry[key],
+      set: (value: number) => {
+        geometry[key] = value;
+      },
+      configurable: true,
+    });
+  }
+}
+
+function renderTimeline(timeline: SessionTimeline) {
+  return render(
+    <Timeline
+      server={SERVER}
+      sessionId="cs_1"
+      timeline={timeline}
+      draftKey="draft"
+      visible
+      onQueueChanged={() => undefined}
+      onError={() => undefined}
+    />,
+  );
+}
+
+/** 挂载并桩好视口几何，返回可操作的几何对象与视口元素。 */
+function mountWithGeometry(timeline: SessionTimeline, geometry: ScrollGeometry) {
+  const { container, rerender } = renderTimeline(timeline);
+  const viewport = container.querySelector('[class*="timeline"]') as HTMLElement;
+  stubScrollGeometry(viewport, geometry);
+  return { container, viewport, rerender };
+}
+
+const EMPTY_HINTS: UiHints = {
+  collapsedJobs: [],
+  expandedTools: [],
+  expandedThinking: [],
+  menuOpen: false,
+  inspectorTab: "turn",
+  downloadArtifacts: [],
+};
+
+beforeEach(() => {
+  vi.stubGlobal("ResizeObserver", ResizeObserverStub);
+  roObservers.length = 0;
+  turnSeq = 0;
+  useTimelineStore.setState({
+    sessions: {},
+    hydrated: {},
+    enriched: {},
+    inflight: {},
+    followRequests: {},
+    uiHints: EMPTY_HINTS,
+  });
+});
+
+afterEach(() => {
+  vi.unstubAllGlobals();
+});
+
+describe("Timeline 滚动行为", () => {
+  it("打开会话从顶部开始：首帧填充不跳，未贴底时高度增长不跟随", () => {
+    const geometry: ScrollGeometry = { scrollTop: 0, scrollHeight: 600, clientHeight: 400 };
+    mountWithGeometry(makeTimeline([makeEntry(makeTurn())]), geometry);
+    // 用户没有滚动过（贴底默认关）：内容长高也不跟随（停在顶部）
+    geometry.scrollHeight = 900;
+    fireResize();
+    expect(geometry.scrollTop).toBe(0);
+  });
+
+  it("贴底时内容高度增长跟随到底（流式增量追加同一节点也要滚）", () => {
+    const geometry: ScrollGeometry = { scrollTop: 0, scrollHeight: 600, clientHeight: 400 };
+    const { viewport } = mountWithGeometry(makeTimeline([makeEntry(makeTurn())]), geometry);
+    // 用户在底部（600-200-400=0 < 40）：滚动事件置位贴底
+    geometry.scrollTop = 200;
+    fireEvent.scroll(viewport);
+    // 流式增量：内容长高 200，ResizeObserver 跟随
+    geometry.scrollHeight = 800;
+    fireResize();
+    expect(geometry.scrollTop).toBe(800);
+  });
+
+  it("用户上翻停住跟随，回到底部附近恢复", () => {
+    const geometry: ScrollGeometry = { scrollTop: 0, scrollHeight: 600, clientHeight: 400 };
+    const { viewport } = mountWithGeometry(makeTimeline([makeEntry(makeTurn())]), geometry);
+    geometry.scrollTop = 200;
+    fireEvent.scroll(viewport);
+    // 上翻到 100（距底 100 ≥ 40）：贴底断开，高度增长不跟随
+    geometry.scrollTop = 100;
+    fireEvent.scroll(viewport);
+    geometry.scrollHeight = 900;
+    fireResize();
+    expect(geometry.scrollTop).toBe(100);
+    // 主动滚回底部附近（距底 5 < 40）：恢复跟随
+    geometry.scrollTop = 495;
+    fireEvent.scroll(viewport);
+    geometry.scrollHeight = 1100;
+    fireResize();
+    expect(geometry.scrollTop).toBe(1100);
+  });
+
+  it("新 turn 到达（追加发送 / 出队）强制贴底并恢复跟随", () => {
+    const geometry: ScrollGeometry = { scrollTop: 0, scrollHeight: 600, clientHeight: 400 };
+    const one = makeTimeline([makeEntry(makeTurn())]);
+    const { viewport, rerender } = mountWithGeometry(one, geometry);
+    // 用户正在回看历史（距底 150）：新 turn 到达也要跳底
+    geometry.scrollTop = 50;
+    fireEvent.scroll(viewport);
+    const two = makeTimeline([makeEntry(makeTurn({ turn_id: "tn_old" })), makeEntry(makeTurn())]);
+    rerender(
+      <Timeline
+        server={SERVER}
+        sessionId="cs_1"
+        timeline={two}
+        draftKey="draft"
+        visible
+        onQueueChanged={() => undefined}
+        onError={() => undefined}
+      />,
+    );
+    expect(geometry.scrollTop).toBe(geometry.scrollHeight);
+    // 强制贴底后流式增量继续跟随
+    geometry.scrollHeight = 1200;
+    fireResize();
+    expect(geometry.scrollTop).toBe(1200);
+  });
+
+  it("发送方一次性信号：空白草稿首发的首帧填充也贴底跟随", () => {
+    useTimelineStore.getState().requestFollow("srv_local", "cs_1");
+    const geometry: ScrollGeometry = { scrollTop: 0, scrollHeight: 0, clientHeight: 400 };
+    // 新会话实例挂载：时间线还空着（首帧未到），挂载时消费信号置位贴底
+    mountWithGeometry({ turns: {}, order: [], queue: [] }, geometry);
+    // 首帧填充（0→1 turn，填充场景不跳）后内容长高，ResizeObserver 跟随
+    geometry.scrollHeight = 500;
+    fireResize();
+    expect(geometry.scrollTop).toBe(500);
+    // 信号一次性：残留请求已消费，其他会话不受影响
+    expect(useTimelineStore.getState().consumeFollowRequest("srv_local", "cs_1")).toBe(false);
+  });
+
+  it("测试数据配置固定 thinking 默认展开；真实态（无配置）默认收起", () => {
+    const entry = makeEntry(makeTurn(), [
+      makeMessage(5, { role: "reasoning", text: "推理正文", started_at: "2026-11-03T10:00:00", ended_at: "2026-11-03T10:00:06" }),
+    ]);
+    // 真实态：hints 空 → 收起
+    const first = renderTimeline(makeTimeline([entry]));
+    expect(first.container.querySelector('[class*="thinkingBody"]')).toBeNull();
+    first.unmount();
+    // 测试数据：expandedThinking 按节点键（m<消息id>）固定展开
+    useTimelineStore.setState({ uiHints: { ...EMPTY_HINTS, expandedThinking: ["m5"] } });
+    const second = renderTimeline(makeTimeline([entry]));
+    expect(second.container.querySelector('[class*="thinkingBody"]')).not.toBeNull();
+  });
+});

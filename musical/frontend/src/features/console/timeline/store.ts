@@ -54,12 +54,24 @@ interface TimelineStoreState {
    * 新 turn 到达不打断（只有选中的是原最新 turn 或未选时才跟随新 turn）。
    */
   selection: Record<string, string>;
+  /**
+   * 发送方请求贴底跟随的一次性信号（key = `${serverId}/${sessionId}`，值 = 请求
+   * 时刻毫秒）。空白草稿首发成功后跳转到新建会话页，新 Timeline 实例挂载时
+   * 首帧填充（0→1 turn）属于「用户刚发送」场景，应贴底跟随而不是从顶部开始；
+   * 历史会话打开没有这个信号，维持顶部开始（S2 定稿图形态）。请求 10 秒过期
+   * （导航失败等异常路径下不会残留并影响之后同 key 的历史打开）。
+   */
+  followRequests: Record<string, number>;
 
   ingestFrame: (server: ServerEntry, sessionId: string, frame: ClientFrame) => void;
   hydrateTurn: (server: ServerEntry, sessionId: string, turnId: string) => void;
   toggleTurn: (serverId: string, sessionId: string, turnId: string) => void;
   /** 点击时间线 turn 组头选中该 turn（右栏随之切换） */
   selectTurn: (serverId: string, sessionId: string, turnId: string) => void;
+  /** 发送方请求目标会话贴底跟随（见 followRequests 注释） */
+  requestFollow: (serverId: string, sessionId: string) => void;
+  /** 消费贴底跟随请求（一次性，命中即清除）；过期 / 不存在返回 false */
+  consumeFollowRequest: (serverId: string, sessionId: string) => boolean;
   resetSession: (serverId: string, sessionId: string) => void;
   setNowOverride: (ts: number | null) => void;
   /** fixture 种子：整组写入一个会话时间线 + UI 默认值 */
@@ -78,8 +90,14 @@ export interface UiHints {
   collapsedJobs: string[];
   /** 展开的 tool_call 行（tool_call_id） */
   expandedTools: string[];
-  /** 收起的 thinking 行（job_id） */
-  collapsedThinking: string[];
+  /**
+   * 默认展开的 thinking 行（时间线节点键，`m<消息id>` / `live<message_id>`，
+   * 与 assemble 的节点键同口径）。thinking 正文真实态默认收起（2026-11-03
+   * 用户反馈：推理正文太长，默认整段展开影响阅读）；测试数据（?fixture=
+   * 参数激活的固定数据态）按定稿图逐块固定展开状态（S2 基准 / S2.2 的
+   * clara thinking 为展开演示）。
+   */
+  expandedThinking: string[];
   /** 会话头 ⋯ 菜单默认展开 */
   menuOpen: boolean;
   /** 右栏默认页签 */
@@ -91,7 +109,7 @@ export interface UiHints {
 const EMPTY_HINTS: UiHints = {
   collapsedJobs: [],
   expandedTools: [],
-  collapsedThinking: [],
+  expandedThinking: [],
   menuOpen: false,
   inspectorTab: "turn",
   downloadArtifacts: [],
@@ -110,6 +128,9 @@ export function timelineNow(state: { nowOverride: number | null; clock: number }
   return state.nowOverride ?? state.clock;
 }
 
+/** 贴底跟随请求的有效期：请求写入后在该时限内被新实例挂载消费才生效。 */
+const FOLLOW_REQUEST_TTL_MS = 10_000;
+
 export const useTimelineStore = create<TimelineStoreState>((set, get) => ({
   sessions: {},
   hydrated: {},
@@ -119,6 +140,7 @@ export const useTimelineStore = create<TimelineStoreState>((set, get) => ({
   clock: Date.now(),
   uiHints: EMPTY_HINTS,
   selection: {},
+  followRequests: {},
 
   ingestFrame: (server, sessionId, frame) => {
     const key = sessionKey(server.id, sessionId);
@@ -208,12 +230,29 @@ export const useTimelineStore = create<TimelineStoreState>((set, get) => ({
     set({ selection: { ...get().selection, [key]: turnId } });
   },
 
+  requestFollow: (serverId, sessionId) => {
+    const key = sessionKey(serverId, sessionId);
+    set({ followRequests: { ...get().followRequests, [key]: Date.now() } });
+  },
+
+  consumeFollowRequest: (serverId, sessionId) => {
+    const key = sessionKey(serverId, sessionId);
+    const requestedAt = get().followRequests[key];
+    const next = { ...get().followRequests };
+    delete next[key];
+    set({ followRequests: next });
+    return requestedAt !== undefined && Date.now() - requestedAt <= FOLLOW_REQUEST_TTL_MS;
+  },
+
   resetSession: (serverId, sessionId) => {
     const key = sessionKey(serverId, sessionId);
     const sessions = { ...get().sessions };
     delete sessions[key];
     const selection = { ...get().selection };
     delete selection[key];
+    // 贴底跟随请求一并清（实例关闭后请求无消费方，残留会影响同 key 的后续打开）
+    const followRequests = { ...get().followRequests };
+    delete followRequests[key];
     // 同会话的补拉缓存（hydrated / enriched / inflight，键 = server/session/turn 前缀）
     // 一并清掉：页面内关闭再打开同一会话时，hydrateTurn 会因缓存已置位跳过
     // jobs / tool_calls 补拉，时间线 job 卡与右栏 JOBS 为空（hugo 走查复现）
@@ -230,7 +269,7 @@ export const useTimelineStore = create<TimelineStoreState>((set, get) => ({
     for (const [cacheKey, flag] of Object.entries(get().inflight)) {
       if (!cacheKey.startsWith(prefix)) inflight[cacheKey] = flag;
     }
-    set({ sessions, selection, hydrated, enriched, inflight });
+    set({ sessions, selection, followRequests, hydrated, enriched, inflight });
   },
 
   setNowOverride: (ts) => {

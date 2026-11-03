@@ -249,7 +249,10 @@ export function Composer({ server, session, draftKey }: ComposerProps) {
       setInlineError(null);
       void invalidateSessions();
       if (!session) {
-        // 空白草稿：发送成功才建会话（POST /api/sessions），跳到会话页
+        // 空白草稿：发送成功才建会话（POST /api/sessions），跳到会话页。
+        // 先留一次性贴底信号：新会话实例挂载时首帧填充属于「用户刚发送」，
+        // 时间线要贴底跟随流式输出，而不是从顶部开始（Timeline 挂载时消费）
+        useTimelineStore.getState().requestFollow(server.id, result.session_id);
         navigate(`/session/${encodeURIComponent(result.session_id)}?server=${server.id}`);
       }
     },

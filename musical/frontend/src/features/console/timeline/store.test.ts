@@ -80,7 +80,14 @@ beforeEach(() => {
 
 afterEach(() => {
   vi.unstubAllGlobals();
-  useTimelineStore.setState({ sessions: {}, selection: {}, hydrated: {}, inflight: {}, enriched: {} });
+  useTimelineStore.setState({
+    sessions: {},
+    selection: {},
+    hydrated: {},
+    inflight: {},
+    enriched: {},
+    followRequests: {},
+  });
 });
 
 describe("timeline store selection", () => {
@@ -149,5 +156,37 @@ describe("timeline store selection", () => {
     expect(useTimelineStore.getState().inflight).toEqual({});
     // 重开后 hydrateTurn 不再被缓存挡下（inflight 复位，可重新触发补拉）
     expect(useTimelineStore.getState().inflight["srv_local/cs_1/tn_1"]).toBeUndefined();
+  });
+});
+
+describe("timeline store 贴底跟随请求", () => {
+  it("requestFollow → consumeFollowRequest 命中并清除（一次性）", () => {
+    useTimelineStore.getState().requestFollow("srv_local", "cs_new");
+    expect(useTimelineStore.getState().consumeFollowRequest("srv_local", "cs_new")).toBe(true);
+    // 第二次消费：请求已清，返回 false
+    expect(useTimelineStore.getState().consumeFollowRequest("srv_local", "cs_new")).toBe(false);
+  });
+
+  it("过期的请求消费返回 false（防导航失败后残留影响同 key 的后续打开）", () => {
+    useTimelineStore.getState().requestFollow("srv_local", "cs_new");
+    // 时间戳拨回 11 秒前（TTL 10 秒）
+    const stale = { ...useTimelineStore.getState().followRequests };
+    for (const key of Object.keys(stale)) {
+      stale[key] -= 11_000;
+    }
+    useTimelineStore.setState({ followRequests: stale });
+    expect(useTimelineStore.getState().consumeFollowRequest("srv_local", "cs_new")).toBe(false);
+  });
+
+  it("不同会话的请求互不影响", () => {
+    useTimelineStore.getState().requestFollow("srv_local", "cs_a");
+    expect(useTimelineStore.getState().consumeFollowRequest("srv_local", "cs_b")).toBe(false);
+    expect(useTimelineStore.getState().consumeFollowRequest("srv_local", "cs_a")).toBe(true);
+  });
+
+  it("resetSession 一并清除该会话的贴底请求", () => {
+    useTimelineStore.getState().requestFollow("srv_local", "cs_new");
+    useTimelineStore.getState().resetSession("srv_local", "cs_new");
+    expect(useTimelineStore.getState().consumeFollowRequest("srv_local", "cs_new")).toBe(false);
   });
 });

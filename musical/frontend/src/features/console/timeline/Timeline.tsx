@@ -6,7 +6,9 @@
 //   FINAL RESPONSE / TURN FAILED）；
 // - 组尾：等待人工 → Human Banner（在 QUEUED 区之后，S2 定稿图序）；
 // - 列尾：QueueSection（排队区在输入区上方）。
-// 滚动行为：流式期间贴底跟随（用户在底部时才自动滚）。
+// 滚动行为（2026-11-03 缺陷修复）：打开会话从顶部开始；发送方（追加发送 /
+// 空白草稿首发跳转）跳底并贴底跟随；同 turn 内流式增量由内容列高度变化驱动
+//（ResizeObserver）——贴底时跟随新输出，用户上翻即停，滚回底部自动恢复。
 
 import { memo, useEffect, useLayoutEffect, useRef } from "react";
 
@@ -127,6 +129,8 @@ function TurnItems({
   entry: TurnTimeline;
 }) {
   const downloadArtifacts = useTimelineStore((s) => s.uiHints.downloadArtifacts);
+  // thinking 默认展开集合（测试数据按定稿图固定展开的演示块；真实态恒空 = 全部收起）
+  const expandedThinking = useTimelineStore((s) => s.uiHints.expandedThinking);
   const segments = assembleSegments(entry);
   const viewer = { serverId: server.id, sessionId, workdir: entry.turn.workdir };
 
@@ -147,6 +151,7 @@ function TurnItems({
             text={node.text}
             durationSec={node.durationSec}
             live={node.live}
+            defaultOpen={expandedThinking.includes(node.key)}
           />
         );
       case "message":
@@ -236,8 +241,10 @@ function TurnItems({
 }
 
 function TimelineInner({ server, sessionId, timeline, draftKey, visible, onQueueChanged, onError }: TimelineProps) {
-  // 贴底默认关：打开会话从顶部开始（S2 定稿图形态）；发送新 turn / 出队时跳底并恢复跟随。
+  // 贴底默认关：打开会话从顶部开始（S2 定稿图形态）；发送方信号 / 新 turn 到达时
+  // 跳底并恢复跟随。
   const viewportRef = useRef<HTMLDivElement>(null);
+  const contentRef = useRef<HTMLDivElement>(null);
   const stickToBottom = useRef(false);
   const order = timeline.order;
   const multiTurn = order.length > 1;
@@ -303,8 +310,6 @@ function TimelineInner({ server, sessionId, timeline, draftKey, visible, onQueue
 
   const mountedRef = useRef(false);
   const prevTurnCount = useRef(0);
-  const lastKey = order[order.length - 1] ?? "";
-  const lastItemCount = timeline.turns[lastKey] ? assembleSegments(timeline.turns[lastKey]).reduce((sum, segment) => sum + segment.nodes.length, 0) : 0;
   useEffect(() => {
     const el = viewportRef.current;
     if (!el) {
@@ -313,25 +318,48 @@ function TimelineInner({ server, sessionId, timeline, draftKey, visible, onQueue
     if (!mountedRef.current) {
       mountedRef.current = true;
       prevTurnCount.current = order.length;
+      // 发送方一次性信号（空白草稿首发跳转到新建会话页，10 秒内有效）：
+      // 用户刚发送要看新 turn，首帧填充（0→1）也贴底跟随；
+      // 历史会话打开没有信号，维持顶部开始
+      if (useTimelineStore.getState().consumeFollowRequest(server.id, sessionId)) {
+        stickToBottom.current = true;
+        el.scrollTop = el.scrollHeight;
+      }
       return;
     }
-    // 首次填充（0→1，含 fixture 种子 / 历史同步首轮）不跳动——打开会话从顶部开始；
-    // 其后新 turn 到达（用户发送 / 出队）跳到底部
+    // 新 turn 到达（用户追加发送 / 出队）：强制贴底并恢复跟随（用户刚发送，
+    // 要看新 turn）。同 turn 内的流式跟随交给下面的 ResizeObserver——
+    // 流式增量追加进同一节点（model.applyChunk），节点数不变，依赖条目数的
+    // effect 不会触发（持续输出不滚动的缺陷根因），高度变化才是可靠信号。
     if (order.length > prevTurnCount.current && prevTurnCount.current > 0) {
-      prevTurnCount.current = order.length;
       stickToBottom.current = true;
       el.scrollTop = el.scrollHeight;
-      return;
     }
     prevTurnCount.current = order.length;
-    if (stickToBottom.current) {
-      el.scrollTop = el.scrollHeight;
+  }, [order.length, server.id, sessionId]);
+
+  // 流式贴底跟随：观察内容列高度变化，贴底时跟随新输出。ResizeObserver 在
+  // 布局后、绘制前回调，这里设 scrollTop 无闪烁；隐藏实例（display:none）
+  // 不参与，用户上翻（贴底断开）后自动停住。
+  useEffect(() => {
+    const content = contentRef.current;
+    if (!content) {
+      return;
     }
-  }, [lastKey, lastItemCount, timeline.queue.length, order.length]);
+    const observer = new ResizeObserver(() => {
+      const el = viewportRef.current;
+      if (!el || !visibleRef.current || !stickToBottom.current) {
+        return;
+      }
+      el.scrollTop = el.scrollHeight;
+    });
+    observer.observe(content);
+    return () => observer.disconnect();
+  }, []);
 
   return (
     <div className={`${styles.timeline} overlay-scroll`} ref={viewportRef} onScroll={handleScroll}>
-      <div className={styles.contentCol}>
+      <div className={styles.contentCol} ref={contentRef}>
         {order.map((turnId, index) => {
           const entry = timeline.turns[turnId];
           if (!entry) {

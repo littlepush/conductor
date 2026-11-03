@@ -314,13 +314,15 @@ interface ThinkingBlockProps {
   text: string;
   durationSec: number | null;
   live: boolean;
-  /** fixture 种子可指定默认收起；真实态恒展开 */
+  /** 默认展开的例外入口（测试数据经 uiHints.expandedThinking 固定定稿图中
+      展开的演示块）；真实态默认收起——推理正文太长，默认整段展开影响阅读
+      （2026-11-03 用户反馈），点行头随时展开 */
   defaultOpen?: boolean;
 }
 
 /** THINKING 行 + 推理正文（斜体）。原在 job 卡内使用，事件流模型下提升为
     平级事件行（thinking 与 tool_call / message 同级）。 */
-export function ThinkingBlock({ text, durationSec, live, defaultOpen = true }: ThinkingBlockProps) {
+export function ThinkingBlock({ text, durationSec, live, defaultOpen = false }: ThinkingBlockProps) {
   const [open, setOpen] = useState(defaultOpen);
   return (
     <div className={styles.thinkingCard}>

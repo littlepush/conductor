@@ -226,6 +226,12 @@ const MSG_CLARA = "方案整体结构合理。在出具审查结论前，有一�
 const MSG_ARCHER = "已读取支付模块现有代码与接口定义，方案草稿完成：拆分为 PaymentCore / ChannelAdapter / Reconciliation 三个子模块，完整文档写入.opencode/plans/payment-refactor.md。";
 const CODE_BLOCK = "# 支付模块重构方案\n## 1. 子模块划分 PaymentCore / ChannelAdapter / …";
 
+/** 时间线 thinking 节点键（与 timeline/model.ts assemble 的消息键同口径：`m<消息id>`），
+    供 uiHints.expandedThinking 按定稿图固定默认展开的推理块。 */
+function thinkingKey(message: MessageItem): string {
+  return `m${message.id}`;
+}
+
 function queueItem(id: string, text: string, withAttachment: boolean): QueueItem {
   return {
     queue_id: id,
@@ -246,6 +252,15 @@ function queueItem(id: string, text: string, withAttachment: boolean): QueueItem
 }
 
 // ---------- S2：waiting_human 基准态 ----------
+
+// S2 基准定稿图的 clara 推理块是展开演示（THINKING · 6.8s + 斜体正文），
+// 提到模块级以便 HINTS_S2 按节点键固定展开
+const THINKING_CLARA_MSG = makeMessage({
+  role: "reasoning",
+  text: THINKING_CLARA,
+  started_at: "2026-10-25T14:02:20Z",
+  ended_at: "2026-10-25T14:02:26.800Z",
+});
 
 const S2_TURN = makeTurnTimeline({
   turn: makeTurn({
@@ -274,7 +289,7 @@ const S2_TURN = makeTurnTimeline({
     makeJob({ job_id: "jb_clara", step_id: "clara_review", seq: 3, status: "waiting_human", wait_kind: "agent_question", waiting_request: WAITING_REQUEST, started_at: STARTED, finished_at: null, agent: "clara" }),
   ],
   messages: [
-    makeMessage({ role: "reasoning", text: THINKING_CLARA, started_at: "2026-10-25T14:02:20Z", ended_at: "2026-10-25T14:02:26.800Z" }),
+    THINKING_CLARA_MSG,
     makeMessage({ role: "assistant", text: MSG_CLARA, started_at: "2026-10-25T14:02:28Z", ended_at: "2026-10-25T14:02:30Z" }),
   ],
   toolCalls: [
@@ -300,6 +315,7 @@ export const FIXTURE_S2: TimelineFixtureData = {
 };
 
 export const HINTS_S2: Partial<UiHints> = {
+  expandedThinking: [thinkingKey(THINKING_CLARA_MSG)],
   expandedTools: ["tc_write"],
 };
 
@@ -348,13 +364,24 @@ export const FIXTURE_S2_1: TimelineFixtureData = {
 };
 
 export const HINTS_S2_1: Partial<UiHints> = {
+  // 定稿图（!146 重导出）的 THINKING 行是收起态：真实态默认收起后与此对齐，
+  // 无需 expandedThinking；collapsedThinking 是旧 JobCard 模型遗留（按 job_id
+  // 键），事件流模型下无人消费，随本字段更新移除
   collapsedJobs: ["jb4"],
-  collapsedThinking: ["jb4"],
   expandedTools: ["tc_write"],
   downloadArtifacts: ["plan"],
 };
 
 // ---------- S2.2：completed 态 ----------
+
+// 定稿图的 clara 推理块（JOB #3 分段，6.8s）是展开演示；archer 的第一块
+// （THINKING · 4.1s）是收起态。提到模块级以便 HINTS_S2_2 按节点键固定展开
+const THINKING_CLARA_22_MSG = makeMessage({
+  role: "reasoning",
+  text: "推演存储层假设：补偿任务表需要幂等键；迁移章节的风险点已覆盖——结论：通过。",
+  started_at: "2026-10-25T14:03:05Z",
+  ended_at: "2026-10-25T14:03:12Z",
+});
 
 const VERDICT_TRANSITIONS: TransitionRecord[] = [
   {
@@ -384,7 +411,7 @@ const S22_TURN = makeTurnTimeline({
   messages: [
     makeMessage({ role: "reasoning", text: "推理过程...", started_at: "2026-10-25T14:02:13Z", ended_at: "2026-10-25T14:02:17Z" }),
     makeMessage({ role: "assistant", text: MSG_ARCHER, started_at: "2026-10-25T14:02:18Z", ended_at: "2026-10-25T14:02:22Z" }),
-    makeMessage({ role: "reasoning", text: "推演存储层假设：补偿任务表需要幂等键；迁移章节的风险点已覆盖——结论：通过。", started_at: "2026-10-25T14:03:05Z", ended_at: "2026-10-25T14:03:12Z" }),
+    THINKING_CLARA_22_MSG,
     makeMessage({ role: "assistant", text: "方案评审通过：结构调整合理，补偿任务表设计可行，可以进入开发阶段。", started_at: "2026-10-25T14:03:13Z", ended_at: "2026-10-25T14:03:15Z" }),
   ],
   toolCalls: [
@@ -411,7 +438,8 @@ export const FIXTURE_S2_2: TimelineFixtureData = {
 
 export const HINTS_S2_2: Partial<UiHints> = {
   collapsedJobs: ["jb1"],
-  collapsedThinking: ["jb1"],
+  // 定稿图：clara 推理块展开（JOB #3 分段内），archer 的第一块收起
+  expandedThinking: [thinkingKey(THINKING_CLARA_22_MSG)],
   expandedTools: ["tc_write"],
   downloadArtifacts: ["plan"],
   menuOpen: true,
@@ -457,8 +485,8 @@ export const FIXTURE_S2_3: TimelineFixtureData = {
 };
 
 export const HINTS_S2_3: Partial<UiHints> = {
+  // 定稿图的 THINKING 行是收起态（collapsed · click to expand），默认收起即对齐
   collapsedJobs: ["jb1"],
-  collapsedThinking: ["jb1"],
   expandedTools: ["tc_write"],
   downloadArtifacts: ["plan"],
 };

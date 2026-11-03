@@ -1,5 +1,7 @@
 // ToolCall Row 点击口径测试（Issue #50）：行头整体点击展开，
 // 只有文件路径文字本身可点开文件（不触发展开）。
+// ThinkingBlock 默认态测试（2026-11-03 用户反馈）：推理正文默认收起，
+// 点行头展开 / 再点收起；测试数据经 defaultOpen 固定展开（对齐定稿图演示块）。
 import { fireEvent, render, screen } from "@testing-library/react";
 import { describe, expect, it, vi } from "vitest";
 
@@ -22,7 +24,7 @@ vi.mock("./store", () => ({
     selector({ uiHints: { expandedTools: [] } }),
 }));
 
-import { ToolCallRow } from "./rows";
+import { ThinkingBlock, ToolCallRow } from "./rows";
 
 const server = {
   id: "srv_1",
@@ -86,5 +88,31 @@ describe("ToolCallRow 点击区域", () => {
     fireEvent.click(screen.getByRole("button", { name: "src/a/b.ts" }));
     expect(openFile).toHaveBeenCalledTimes(1);
     expect(container.querySelector('[class*="toolDetail"]')).not.toBeNull();
+  });
+});
+
+describe("ThinkingBlock 默认态", () => {
+  it("默认收起：不渲染正文，提示 collapsed · click to expand", () => {
+    const { container } = render(<ThinkingBlock text="推理正文" durationSec={4.1} live={false} />);
+    expect(container.querySelector('[class*="thinkingBody"]')).toBeNull();
+    expect(screen.getByText("collapsed · click to expand")).toBeTruthy();
+  });
+
+  it("点行头展开正文，再点收起", () => {
+    const { container } = render(<ThinkingBlock text="推理正文" durationSec={4.1} live={false} />);
+    const row = container.querySelector('[class*="thinkingRow"]')!;
+    fireEvent.click(row);
+    expect(container.querySelector('[class*="thinkingBody"]')).not.toBeNull();
+    expect(screen.getByText(/推理正文/)).toBeTruthy();
+    fireEvent.click(row);
+    expect(container.querySelector('[class*="thinkingBody"]')).toBeNull();
+  });
+
+  it("defaultOpen = true 默认展开（fixture 定稿图演示块入口）", () => {
+    const { container } = render(
+      <ThinkingBlock text="推理正文" durationSec={6.8} live={false} defaultOpen />,
+    );
+    expect(container.querySelector('[class*="thinkingBody"]')).not.toBeNull();
+    expect(screen.getByText("click to collapse")).toBeTruthy();
   });
 });
