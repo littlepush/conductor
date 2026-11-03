@@ -91,7 +91,10 @@ async def test_turn_to_api_derives_summary_for_legacy_null_row(tmp_path: Path) -
         # 纯附件 prompt（无文本块）推导为 None，不是空串
         await store._conn.execute(  # noqa: SLF001
             "UPDATE turns SET prompt_json = ? WHERE turn_id = ?",
-            (json.dumps([{"type": "resource_link", "uri": "file:///a.png"}]), turn_id),
+            (
+                json.dumps([{"type": "resource_link", "uri": "file:///a.png", "name": "a.png"}]),
+                turn_id,
+            ),
         )
         await store._conn.commit()
         row = await store.get_turn(turn_id)

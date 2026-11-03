@@ -183,6 +183,9 @@ class UploadStore:
             self._prune_empty_dir(target.parent)
             if rewritten is None:
                 rewritten = list(blocks)
+            # Dict spread on purpose: extra fields (notably resource_link's name,
+            # the original file name) must survive the uri rewrite — do not rebuild
+            # the block from type + uri only.
             rewritten[index] = {**block, "uri": dest.resolve().as_uri()}
         return rewritten if rewritten is not None else blocks
 

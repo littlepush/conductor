@@ -243,7 +243,9 @@ function queueItem(id: string, text: string, withAttachment: boolean): QueueItem
     model: "opencode/k2",
     workdir: WORKDIR,
     prompt: [
-      ...(withAttachment ? [{ type: "resource_link", uri: "file:///Users/dev/Projects/conductor/docs/spec.txt" } as const] : []),
+      ...(withAttachment
+        ? [{ type: "resource_link", uri: "file:///Users/dev/Projects/conductor/docs/spec.txt", name: "spec.txt" } as const]
+        : []),
       { type: "text", text },
     ],
     conductor_template: { name: "dev-pipeline", version: 3 },

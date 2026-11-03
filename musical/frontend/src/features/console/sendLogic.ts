@@ -83,7 +83,9 @@ export function buildTurnParams(draft: Draft): TurnParams | null {
     return null;
   }
   const prompt: PromptBlock[] = [
-    ...draft.attachments.map((item) => ({ type: "resource_link", uri: item.uri }) as PromptBlock),
+    ...draft.attachments.map(
+      (item) => ({ type: "resource_link", uri: item.uri, name: item.name }) as PromptBlock,
+    ),
     ...(text ? [{ type: "text", text } as PromptBlock] : []),
   ];
   const params: TurnParams = { prompt };

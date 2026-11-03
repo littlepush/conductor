@@ -1426,7 +1426,7 @@ async def test_attachment_hint_counts_into_prompt_budget(store) -> None:
         workdir="/tmp/x",
         prompt_blocks=[
             {"type": "text", "text": "x"},
-            {"type": "resource_link", "uri": "file:///" + "a" * 120},
+            {"type": "resource_link", "uri": "file:///" + "a" * 120, "name": "a" * 120},
         ],
         default_provider="fake",
     )

@@ -26,8 +26,10 @@ export interface Paged<T> {
   total: number;
 }
 
-/** prompt 块（api.md §4.1：仅允许 text / resource_link 两类）。 */
-export type PromptBlock = { type: "text"; text: string } | { type: "resource_link"; uri: string };
+/** prompt 块（api.md §4.1：仅允许 text / resource_link 两类；resource_link 的 name 是附件原始文件名，来自上传响应，旧客户端不带时服务端不拒绝）。 */
+export type PromptBlock =
+  | { type: "text"; text: string }
+  | { type: "resource_link"; uri: string; name: string };
 
 /** 发布参数（创建会话 §4.1 / 追加 turn §4.2 共用，缺省字段省略）。 */
 export interface TurnParams {

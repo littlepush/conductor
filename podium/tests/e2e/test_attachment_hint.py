@@ -38,7 +38,7 @@ from podium.textutil import ATTACHMENT_HINT_HEADER, ATTACHMENT_HINT_LEAD
 
 NOTES_URI = "file:///abs/path/to/notes.txt"
 ORIGINAL_BLOCKS = [
-    {"type": "resource_link", "uri": NOTES_URI},
+    {"type": "resource_link", "uri": NOTES_URI, "name": "notes.txt"},
     {"type": "text", "text": "读取附件并复述第一行"},
 ]
 EXPECTED_HINT_BLOCK = {

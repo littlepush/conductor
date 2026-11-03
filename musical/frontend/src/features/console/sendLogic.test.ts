@@ -87,7 +87,7 @@ describe("buildTurnParams", () => {
     const params = buildTurnParams(draft);
     expect(params).toEqual({
       prompt: [
-        { type: "resource_link", uri: "file:///tmp/a.txt" },
+        { type: "resource_link", uri: "file:///tmp/a.txt", name: "a.txt" },
         { type: "text", text: "hello" },
       ],
       provider: "opencode",
@@ -97,7 +97,7 @@ describe("buildTurnParams", () => {
 
   it("仅附件也可发送（无文本块）", () => {
     const params = buildTurnParams(makeDraft({ attachments: [{ name: "a", uri: "u", size: 1 }] }));
-    expect(params?.prompt).toEqual([{ type: "resource_link", uri: "u" }]);
+    expect(params?.prompt).toEqual([{ type: "resource_link", uri: "u", name: "a" }]);
   });
 
   it("空文本且无附件 → null", () => {

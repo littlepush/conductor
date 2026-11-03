@@ -27,13 +27,13 @@ def test_no_attachment_returns_same_object() -> None:
 
 def test_resource_link_without_file_scheme_returns_same_object() -> None:
     """Non-file:// schemes (e.g. http://): no append, the original list itself is returned."""
-    blocks = [{"type": "resource_link", "uri": "https://example.com/a.pdf"}]
+    blocks = [{"type": "resource_link", "uri": "https://example.com/a.pdf", "name": "a.pdf"}]
     assert append_attachment_hint(blocks) is blocks
 
 
 def test_file_attachment_appends_hint_block() -> None:
     """A file:// attachment: the append section lands at the end of the block list and the original blocks are kept as-is (order unchanged)."""
-    link = {"type": "resource_link", "uri": "file:///abs/path/to/notes.txt"}
+    link = {"type": "resource_link", "uri": "file:///abs/path/to/notes.txt", "name": "notes.txt"}
     text = {"type": "text", "text": "读取这个文件"}
     result = append_attachment_hint([text, link])
     assert result[:2] == [text, link]
@@ -48,8 +48,8 @@ def test_file_attachment_appends_hint_block() -> None:
 def test_multiple_attachments_one_line_each_in_order() -> None:
     """Multiple file:// attachments: one line per uri, in order of appearance."""
     blocks = [
-        {"type": "resource_link", "uri": "file:///a.txt"},
-        {"type": "resource_link", "uri": "file:///b.txt"},
+        {"type": "resource_link", "uri": "file:///a.txt", "name": "a.txt"},
+        {"type": "resource_link", "uri": "file:///b.txt", "name": "b.txt"},
     ]
     hint = attachment_hint_blocks(blocks)
     assert hint[0]["text"].splitlines() == [
@@ -63,7 +63,9 @@ def test_multiple_attachments_one_line_each_in_order() -> None:
 def test_attachment_hint_blocks_empty_when_no_file_uri() -> None:
     """attachment_hint_blocks: returns an empty list when there is no file:// attachment (zero blocks appended)."""
     assert attachment_hint_blocks([{"type": "text", "text": "hi"}]) == []
-    assert attachment_hint_blocks([{"type": "resource_link", "uri": "rel/path"}]) == []
+    assert (
+        attachment_hint_blocks([{"type": "resource_link", "uri": "rel/path", "name": "path"}]) == []
+    )
 
 
 def test_text_content_unchanged_by_hint() -> None:

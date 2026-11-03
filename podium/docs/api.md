@@ -82,7 +82,10 @@ curl -X POST http://127.0.0.1:4099/api/sessions \
 
 - body：`{provider, workdir, text? | prompt?, agent?, thought_level?, model?}`
   - `provider` / `workdir` 必填（workdir 须为存在的目录，且不能是临时目录——/tmp、$TMPDIR、/var/tmp 与项目下的 .opencode/tmp/ 一律 400，避免一次性目录写进会话缺省值后失效），并成为**会话缺省值**；
-  - `text`（便捷字符串）与 `prompt[]`（结构化块，仅允许 `text` / `resource_link` 两类）**二选一**，同给 400；
+  - `text`（便捷字符串）与 `prompt[]`（结构化块，仅允许 `text` / `resource_link`
+    两类；`resource_link` 带可选 `name` = 附件原始文件名，网页端发送时由上传
+    响应的 `name` 写入（§15）——服务端不校验该字段，旧客户端不带 `name` 照常
+    接受，baton 发给 ACP agent 前会从 uri 补文件名）**二选一**，同给 400；
   - `agent` 可选 = metadata 中 **mode 型（primary）条目的 id**（含 `default` 标记者即 provider 默认；补充通道的 subagent 条目 id 传入会被 baton exit 2 拒绝）；省略 = provider 默认，podium 透传不校验；
   - `thought_level` 可选字符串 = provider 的推理力度档位值（合法取值见 metadata
     `thought_levels`）；省略 = 不调整；podium 只校验非空字符串、值内容不校验
@@ -515,7 +518,7 @@ Away）**，不发送额外帧。客户端按既有的断线重连退避处理�
 
 ```json
 {"frame": "command", "cmd": "attach_ack", "cmd_id": null, "server_version": "0.1.0", "protocol": 1}
-{"frame": "command", "cmd": "prompt", "cmd_id": "cmd_…", "session_id": "cs_x", "prompt": [{"type": "text", "text": "…"} | {"type": "resource_link", "uri": "file:///…"}]}
+{"frame": "command", "cmd": "prompt", "cmd_id": "cmd_…", "session_id": "cs_x", "prompt": [{"type": "text", "text": "…"} | {"type": "resource_link", "uri": "file:///…", "name": "…"}]}
 {"frame": "command", "cmd": "cancel_turn", "cmd_id": "cmd_…", "session_id": "cs_x"}
 ```
 
@@ -583,10 +586,10 @@ curl "localhost:4099/api/providers/metadata?refresh=true"      # 全量强刷
 curl -X POST localhost:4099/api/sessions -H 'Content-Type: application/json' -d '{
   "provider": "opencode", "workdir": "/path/to/project",
   "prompt": [
-    {"type": "resource_link", "uri": "file:///path/to/project/notes.txt"},
+    {"type": "resource_link", "uri": "file:///path/to/project/notes.txt", "name": "notes.txt"},
     {"type": "text", "text": "读取这个文件并复述第一行"}
   ]}'
-# resource_link 附件块（协议 §3 允许的两类块之一）：
+# resource_link 附件块（协议 §3 允许的两类块之一，可选 name = 附件原始文件名）：
 # podium→baton 原样透传（块透传链路保持不变）。因 opencode v2.0.18 的 ACP
 # 会忽略该块类型（agent 收不到），podium 在转发 prompt 时主动把 file://
 # 附件路径拼接成附加说明文本块，追加在初始块列表之后随 prompt 命令下发，
@@ -597,6 +600,9 @@ curl -X POST localhost:4099/api/sessions -H 'Content-Type: application/json' -d 
 #     - file:///path/to/project/notes.txt
 # - 只处理 file:// 前缀的 resource_link 块，其他 scheme 原样透传不拼接；
 #   附件路径存在性不校验（agent 读取时自行处理）。
+# - name 字段（附件原始文件名，§4.1 / §15）：网页端组装块时写入，podium
+#   不校验、原样透传，发布时归属重写 uri 也不会丢弃该字段；旧客户端不带
+#   name 照常受理（baton 发给 ACP agent 前从 uri 补文件名）。
 # - 简单 turn 与编排 turn 两条发布路径（含排队出队，复用发布内核）都拼接；
 #   格式修复重跑的纠正提示与 formatter 提示词不附加（纠正场景是同槽位续接）。
 # - 历史口径：job 行 prompt_json 与下发块为加工后的块列表（下发全文）；
@@ -982,7 +988,9 @@ curl "http://127.0.0.1:4099/api/fs/content?workdir=~%2Fprojects%2Fconductor&path
 - 单文件上限 **50 MiB**（超出 400 `bad_request`，消息指名文件；整个请求
   一起拒绝，已写入的暂存文件一并清理）；文件名只保留最后一段（去 `/`
   与 `\` 路径分隔符），重名追加短随机后缀（`主干-<6 位十六进制>.扩展名`）；
-  返回的 `uri` 即前端构造 resource_link 块的数据源；
+  返回的 `uri` 即前端构造 resource_link 块的数据源，`name`（附件原始文件
+  名）即块里 `name` 字段的数据源（§4.1；服务端不校验该字段，旧客户端
+  不带 name 照常接受，baton 发送 ACP 前从 uri 补文件名）；
 - 存储布局（`$PODIUM_HOME/uploads/`，纯文件系统，不动数据库）：
   - `staging/<upload_id>/`：上传暂存（发布前归属未定）。首次发送前会话
     尚不存在（设计约定「首次发送才 POST /api/sessions」），暂存区让草稿

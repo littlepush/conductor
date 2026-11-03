@@ -63,7 +63,11 @@ from podium.uploads import StagingFileMissing, UploadStore
 
 logger = logging.getLogger("podium.turn")
 
-# Protocol §3: prompt[] only allows text / resource_link blocks
+# Protocol §3: prompt[] only allows text / resource_link blocks.
+# resource_link may carry a name field (the original file name of the attachment): the web
+# client fills it in when assembling blocks; the whitelist here only checks the block type and
+# does not require name (old clients without name are still accepted — baton falls back to
+# deriving the name from the uri before sending to ACP agents).
 ALLOWED_PROMPT_BLOCK_TYPES = {"text", "resource_link"}
 SHUTDOWN_GRACE_SECONDS = 10.0
 # The reconciliation task join cap of shutdown_gracefully (§4.3): the writes after a dead
@@ -133,7 +137,14 @@ class PublishEnqueued:
 
 
 def validate_prompt_blocks(prompt_blocks: list[dict]) -> None:
-    """The prompt block whitelist validation: a non-empty list + every block is a dict with type ∈ {text, resource_link}."""
+    """The prompt block whitelist validation: a non-empty list + every block is a dict with type ∈ {text, resource_link}.
+
+    The check covers the block type only, not inner fields: resource_link's
+    name (the original file name) is optional — the web client fills it in
+    since the source-fill fix, while older clients without it are still
+    accepted (baton derives the name from the uri before sending to ACP
+    agents).
+    """
     if not isinstance(prompt_blocks, list) or not prompt_blocks:
         raise InvalidPromptBlock("prompt 不能为空（必须至少一个块）")
     for block in prompt_blocks:

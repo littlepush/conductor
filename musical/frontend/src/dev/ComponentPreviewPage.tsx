@@ -96,7 +96,7 @@ const COMPONENTS: Record<string, ComponentSpec> = {
           role: "user",
           subagent: null,
           origin: "podium",
-          content: [{ type: "resource_link", uri: "file:///Users/dev/Documents/file.txt" }],
+          content: [{ type: "resource_link", uri: "file:///Users/dev/Documents/file.txt", name: "file.txt" }],
           text: "用户消息内容",
           synthetic_message_id: false,
           started_at: "2026-10-25T14:02:11",

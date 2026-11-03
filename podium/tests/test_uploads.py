@@ -105,13 +105,16 @@ def test_claim_retries_when_session_dir_name_collides(tmp_path, monkeypatch) -> 
     outputs = iter(["aaaaaa", "bbbbbb"])
     monkeypatch.setattr(uploads_mod.secrets, "token_hex", lambda _n: next(outputs))
     result = store.claim(
-        "cs_s1", [{"type": "resource_link", "uri": staging_uri(store, "notes.txt")}]
+        "cs_s1",
+        [{"type": "resource_link", "uri": staging_uri(store, "notes.txt"), "name": "notes.txt"}],
     )
     # no existing file was overwritten; the new attachment lands on the second candidate
     assert (session_dir / "notes.txt").read_bytes() == "第一次的附件".encode()
     assert (session_dir / "notes-aaaaaa.txt").read_bytes() == "旧附件".encode()
     assert (session_dir / "notes-bbbbbb.txt").read_bytes() == "新附件".encode()
     assert result[0]["uri"].endswith("/notes-bbbbbb.txt")
+    # the name field (the original file name) survives the uri rewrite
+    assert result[0]["name"] == "notes.txt"
 
 
 # ---- staging uri ownership judgment ----
@@ -141,7 +144,7 @@ def test_claim_moves_file_and_rewrites_uri(tmp_path) -> None:
     store = make_store(tmp_path)
     staged = stage_file(store, "notes.txt", content="附件内容".encode())
     blocks = [
-        {"type": "resource_link", "uri": staging_uri(store, "notes.txt")},
+        {"type": "resource_link", "uri": staging_uri(store, "notes.txt"), "name": "notes.txt"},
         {"type": "text", "text": "读取附件"},
     ]
     result = store.claim("cs_s1", blocks)
@@ -153,13 +156,19 @@ def test_claim_moves_file_and_rewrites_uri(tmp_path) -> None:
     assert dest.read_bytes() == "附件内容".encode()
     assert not staged.exists()
     assert not (store.staging_dir / UPLOAD_ID).exists()
-    # the uri is rewritten to the final path
-    assert result[0] == {"type": "resource_link", "uri": dest.resolve().as_uri()}
+    # the uri is rewritten to the final path; the name field (the original file
+    # name) is kept as-is — the dict spread must not drop extra fields
+    assert result[0] == {
+        "type": "resource_link",
+        "uri": dest.resolve().as_uri(),
+        "name": "notes.txt",
+    }
     assert result[1] == blocks[1]
     # claiming a new turn of the same session again: a same-named file already in the directory -> append a short random suffix
     stage_file(store, "notes.txt", content="第二份".encode())
     result2 = store.claim(
-        "cs_s1", [{"type": "resource_link", "uri": staging_uri(store, "notes.txt")}]
+        "cs_s1",
+        [{"type": "resource_link", "uri": staging_uri(store, "notes.txt"), "name": "notes.txt"}],
     )
     siblings = {p.name for p in (store.sessions_dir / "cs_s1").iterdir()}
     assert len(siblings) == 2
