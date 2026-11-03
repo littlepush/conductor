@@ -179,12 +179,15 @@ function ToolCallRowInner({ server, sessionId, turnId, tool, workdir, note = nul
             : null
       : null;
 
-  // 内容代码块预览：前 2 行（定稿图形态），超出补省略号
+  // 内容代码块预览：前 2 行（定稿图形态），超出补省略号；总长再封 600 字符
+  // （超长单行换行展示后会占掉一整卡，截断兜底，2026-11-03 用户反馈）
   const contentLines2 = contentText.split("\n");
-  const codePreview =
+  const codePreview = truncate(
     contentLines2.length > 2
       ? `${contentLines2.slice(0, 2).join("\n")} …`
-      : contentText;
+      : contentText,
+    600,
+  );
 
   return (
     <div className={styles.card}>

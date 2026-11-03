@@ -89,6 +89,17 @@ describe("ToolCallRow 点击区域", () => {
     expect(openFile).toHaveBeenCalledTimes(1);
     expect(container.querySelector('[class*="toolDetail"]')).not.toBeNull();
   });
+
+  it("展开预览：超长单行内容截断到 600 字符 + 省略号（换行展示兜底）", () => {
+    const longLine = "x".repeat(1000);
+    const tool: ToolCall = { ...readFileTool(), action: "write_file", content: longLine };
+    const { container } = renderRow(tool);
+    fireEvent.click(container.querySelector('[class*="toolRowSpacer"]')!);
+    const preview = container.querySelector('[class*="toolCode"]');
+    expect(preview).not.toBeNull();
+    expect((preview?.textContent?.length ?? 0)).toBeLessThanOrEqual(601);
+    expect(preview?.textContent?.endsWith("…")).toBe(true);
+  });
 });
 
 describe("ThinkingBlock 默认态", () => {

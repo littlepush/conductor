@@ -96,8 +96,10 @@
   background: var(--bg-inset);
   border-radius: 3px;
   padding: 5px 10px;
-  overflow-x: auto;
-  white-space: pre;
+  /* 长行换行展示（2026-11-03 用户反馈：展开区一行无限向右延伸 + 横向滚动条）；
+     overflow-wrap:anywhere 在保留代码缩进（pre-wrap）的同时允许词内断行 */
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
   color: var(--text-secondary);
   font-size: 10.5px;
   line-height: 14px;
