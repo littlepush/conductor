@@ -137,8 +137,8 @@ fi
 
 # 干跑模式：打印将要执行的创建动作与打 tag 的目标提交，到此结束
 if [ "$DRY_RUN" = "1" ]; then
-    echo "（干跑）前置检查全部通过，目标版本：$TAG，将基于 main 当前提交 ${LOCAL_HEAD:0:12} 创建。"
-    echo "（干跑）实际执行时将通过 glab 调用：POST /projects/:id/repository/tags（tag_name=$TAG, ref=$LOCAL_HEAD）"
+    echo "（干跑）前置检查全部通过，目标版本：${TAG}，将基于 main 当前提交 ${LOCAL_HEAD:0:12} 创建。"
+    echo "（干跑）实际执行时将通过 glab 调用：POST /projects/:id/repository/tags（tag_name=$TAG, ref=${LOCAL_HEAD}）"
     exit 0
 fi
 
