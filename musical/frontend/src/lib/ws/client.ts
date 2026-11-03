@@ -20,6 +20,9 @@ const BACKOFF_BASE_MS = 1000;
 const BACKOFF_MAX_MS = 30_000;
 /** 单轮历史翻页的安全上限 */
 const MAX_PAGES = 20;
+/** 逐 turn 历史装载的并发路数（2026-11-03 用户反馈：串行装载十多个 turn
+ *  耗时一分多钟；4 路并发把装载时间压到最慢批次的耗时）。 */
+const SYNC_CONCURRENCY = 4;
 
 /** 会话数据通道：close() 退订（引用计数归零释放连接 / 停止轮询）。 */
 export interface SessionChannel {
@@ -302,10 +305,14 @@ class ServerWsConnection {
 
   /**
    * 先订阅、再拉历史（api.md §7 补洞口径）：
-   * turn 全量快照 → events 按游标翻页（去重合并，缺口填齐）→ messages 去重合并
-   * → queue 快照重建。重连后复用同一批游标，只补断线期间的缺口。
+   * turn 全量快照（列表帧全部先发，侧栏 / 时间线骨架立即渲染）→ 逐 turn
+   * events 按游标翻页（去重合并，缺口填齐）→ messages 去重合并 → queue 快照
+   * 重建。重连后复用同一批游标，只补断线期间的缺口。
    * 队列快照与 turn 拉取解耦（各自独立 try）：turn 历史拉取失败（瞬时错误）
    * 不该连带丢掉队列恢复——队列丢了没有自愈入口，排队面板就一直空着。
+   * 逐 turn 详情并发受限批（2026-11-03 用户反馈：十多个 turn 串行装载耗时
+   * 一分多钟）——4 路并发把装载时间压到最慢一批的耗时；帧自带数据与 turn_id，
+   * 到达顺序不影响装配正确性。
    */
   private async syncSession(sessionId: string): Promise<void> {
     const subscription = this.sessions.get(sessionId);
@@ -316,8 +323,18 @@ class ServerWsConnection {
       const turns = await this.fetchAllTurns(sessionId);
       for (const turn of turns) {
         subscription.emit({ frame: "turn", turn_id: turn.turn_id, turn });
-        await this.syncTurn(subscription, sessionId, turn);
       }
+      let cursor = 0;
+      const workers = Array.from(
+        { length: Math.min(SYNC_CONCURRENCY, turns.length) },
+        async () => {
+          while (cursor < turns.length) {
+            const turn = turns[cursor++];
+            await this.syncTurn(subscription, sessionId, turn);
+          }
+        },
+      );
+      await Promise.all(workers);
     } catch (error) {
       // 历史拉取失败（离线等）：连接层的帧流不受影响，下一轮重连再补
       this.options.onError?.(error);

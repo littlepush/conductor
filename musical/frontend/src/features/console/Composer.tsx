@@ -109,7 +109,9 @@ export function Composer({ server, session, draftKey }: ComposerProps) {
 
   const fx = useFixture<ConsoleFixture>();
   const fixtureMetadata = fx.kind === "on" ? (fx.data.metadata ?? null) : null;
-  const fixtureTemplates = fx.kind === "on" ? (fx.data.templates ?? null) : null;
+  // settings 系 fixture 的 templates 是 {items: [...]} 形态，控制台需要的是
+// Template[]——按数组形态归一，避免混用两种 fixture 形态时崩溃
+const fixtureTemplates = fx.kind === "on" ? (Array.isArray(fx.data.templates) ? fx.data.templates : null) : null;
   const fixturePlaceholder = fx.kind === "on" ? (fx.data.composerPlaceholder ?? null) : null;
 
   // metadata（§6：providers / agents / thought_levels；fixture 态用固定数据）。

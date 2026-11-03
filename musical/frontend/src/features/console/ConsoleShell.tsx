@@ -1,6 +1,7 @@
-import { Outlet, useLocation } from "react-router";
+import { useLocation } from "react-router";
 
 import { Icon } from "../../components/icons";
+import { SessionConsolePage } from "../../pages/SessionConsolePage";
 import { IconButton } from "../../components/IconButton";
 import { ToastViewport } from "../../components/Toast";
 import { useServersStore, selectActiveServer } from "../../stores/servers";
@@ -102,8 +103,10 @@ export function ConsoleShell() {
         >
           <Sidebar />
         </div>
+        {/* 会话多实例容器常驻渲染（不经路由 Outlet）：/settings/* 路径下被
+            全屏覆盖层盖住，实例、WS 订阅、已加载时间线全部保活 */}
         <main className={styles.main}>
-          <Outlet />
+          <SessionConsolePage />
         </main>
         <InspectorSlot />
       </div>

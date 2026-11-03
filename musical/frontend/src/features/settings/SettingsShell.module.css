@@ -99,3 +99,15 @@
   min-width: 0;
   overflow-y: auto;
 }
+
+/* 全屏覆盖层（2026-11-03 用户反馈：进出设置不再卸载会话实例）：settings 子
+   树挂在常驻父路由下，本覆盖层托住 SettingsShell 盖住控制台。不透明底色
+   隔离下层内容；z-index 高于控制台（侧栏/抽屉/终端），低于 Toast。 */
+.takeover {
+  position: fixed;
+  inset: 0;
+  z-index: 60;
+  background: var(--bg-base);
+  display: flex;
+  flex-direction: column;
+}

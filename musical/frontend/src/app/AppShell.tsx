@@ -1,3 +1,5 @@
+import { Outlet } from "react-router";
+
 import { ConsoleShell } from "../features/console/ConsoleShell";
 import { OpenSessionModal } from "../features/open-session/OpenSessionModal";
 import { activeFixture } from "../lib/fixture";
@@ -20,7 +22,12 @@ export function AppShell() {
 
   return (
     <div style={{ height: "100%" }}>
+      {/*
+        ConsoleShell 常驻（含全部会话实例）；Outlet 渲染 settings 子树的
+        全屏覆盖层（/settings/* 时），盖住控制台；会话路径时 Outlet 为空。
+      */}
       <ConsoleShell />
+      <Outlet />
       <OpenSessionModal />
     </div>
   );
