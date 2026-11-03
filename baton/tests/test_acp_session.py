@@ -17,13 +17,19 @@ import pytest
 
 from baton.catalog import ProviderEntry
 from baton.events import (
+    EVENT_ERROR,
     EVENT_MESSAGE_CHUNK,
     EVENT_TOOL_CALL,
     EVENT_TURN_FINISHED,
     EVENT_TURN_STARTED,
     EVENT_USAGE,
 )
-from baton.providers.acp.session import AcpProvider, AcpSession
+from baton.providers.acp.session import (
+    AcpProvider,
+    AcpSession,
+    _ensure_resource_link_names,
+    _resource_link_name,
+)
 from baton.providers.base import Binding, TurnContext
 
 TESTS_DIR = Path(__file__).parent
@@ -44,12 +50,14 @@ def make_provider(scenario: str) -> AcpProvider:
     return AcpProvider(entry)
 
 
-async def run_turn(provider: AcpProvider, binding: Binding | None) -> tuple[AcpSession, list[Any]]:
+async def run_turn(
+    provider: AcpProvider, binding: Binding | None, blocks: list[dict] | None = None
+) -> tuple[AcpSession, list[Any]]:
     """open_session + 一个完整 turn，返回 (session, 事件列表)。"""
     session = await provider.open_session(WORKDIR, binding)
     turn = TurnContext(session_id="cs_1", provider="fake")
     events: list[Any] = []
-    async for event in session.prompt(turn, PROMPT):
+    async for event in session.prompt(turn, blocks if blocks is not None else PROMPT):
         events.append(event)
     await session.close()
     return session, events
@@ -247,3 +255,89 @@ async def test_provider_spawns_resolved_binary_path(
     await provider.start()
 
     assert provider._entry.command == str(binary)  # noqa: SLF001 - 查解析结果
+
+
+# ---- resource_link 缺 name 的通用补齐（ACP 校验必填，opencode / kimi 都拒绝） ----
+
+_IMAGE_PROMPT = [
+    {
+        "type": "resource_link",
+        "uri": "file:///Users/test/.conductor/podium/uploads/sessions/cs_x/image.png",
+    },
+    {"type": "text", "text": "看下这张图"},
+]
+
+
+@pytest.mark.asyncio
+async def test_prompt_fills_missing_resource_link_name() -> None:
+    """缺 name 的 resource_link 块在发送前从 uri 补文件名，turn 正常完成。
+
+    server 组装的块可能只有 type + uri，而 ACP 校验要求该块必填 name，
+    opencode / kimi 都会以 -32602 拒绝。fake agent 以 require_prompt 校验
+    收到的块（模拟严格 schema 校验）：baton 补齐 name 后校验通过，
+    stop_reason 为 end_turn。
+    """
+    provider = make_provider("acp_resource_link_name.jsonl")
+    await provider.start()
+    session, events = await run_turn(provider, Binding(None), blocks=_IMAGE_PROMPT)
+
+    finished = events[-1]
+    assert finished.event == EVENT_TURN_FINISHED
+    assert finished.data["stop_reason"] == "end_turn"
+
+
+@pytest.mark.asyncio
+async def test_prompt_nameless_block_rejected_by_strict_agent() -> None:
+    """反向对照：脚本期望未补 name 的块，实际收到补齐过的 → 校验拒绝。
+
+    证明 require_prompt 校验真实生效，且 baton 确实在发送前补了 name
+    （若 baton 没补，两边一致，turn 不会报错）。
+    """
+    provider = make_provider("acp_resource_link_name_negative.jsonl")
+    await provider.start()
+    session, events = await run_turn(provider, Binding(None), blocks=_IMAGE_PROMPT)
+
+    finished = events[-1]
+    assert finished.event == EVENT_TURN_FINISHED
+    assert finished.data["stop_reason"] == "error"
+    errors = [e for e in events if e.event == EVENT_ERROR]
+    assert errors and errors[0].data["code"] == "agent_error"
+
+
+def test_ensure_resource_link_names_fills_from_uri() -> None:
+    """缺 name 的块从 uri 提取文件名补齐；其余块与原始数据不被改动。"""
+    blocks = [
+        {"type": "resource_link", "uri": "file:///a/b/pic%201.png"},
+        {"type": "text", "text": "hello"},
+    ]
+    patched = _ensure_resource_link_names(blocks)
+    assert patched[0] == {
+        "type": "resource_link",
+        "uri": "file:///a/b/pic%201.png",
+        "name": "pic 1.png",
+    }
+    assert patched[1] is blocks[1]
+    # 原列表与原块字典保持原样（不原地改）
+    assert blocks[0] == {"type": "resource_link", "uri": "file:///a/b/pic%201.png"}
+    assert len(blocks) == 2
+
+
+def test_ensure_resource_link_names_keeps_existing_name() -> None:
+    """已有 name 的块保持原样（不覆盖调用方给的值）。"""
+    blocks = [{"type": "resource_link", "uri": "file:///a/x.png", "name": "自定义.png"}]
+    assert _ensure_resource_link_names(blocks) == [
+        {"type": "resource_link", "uri": "file:///a/x.png", "name": "自定义.png"}
+    ]
+
+
+def test_ensure_resource_link_names_no_gap_returns_same_list() -> None:
+    """没有缺口的列表原样返回（同一对象，不产生拷贝）。"""
+    blocks = [{"type": "text", "text": "只有文本"}]
+    assert _ensure_resource_link_names(blocks) is blocks
+
+
+def test_resource_link_name_falls_back_to_uri() -> None:
+    """uri 提取不出文件名时回退用 uri 本身，不补空 name。"""
+    assert _resource_link_name("file:///") == "file:///"
+    assert _resource_link_name("") == ""
+    assert _resource_link_name("file:///a/b/图.png") == "图.png"

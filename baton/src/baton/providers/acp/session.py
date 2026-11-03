@@ -18,6 +18,7 @@ import os
 import socket
 import time
 from dataclasses import replace
+from urllib.parse import unquote, urlparse
 
 from baton.catalog import (
     ProviderEntry,
@@ -634,6 +635,10 @@ class AcpSession:
         if self._patch is not None:
             # 补丁改写下行 prompt 块（None = 原样）
             blocks = self._patch.rewrite_prompt_blocks(blocks) or blocks
+        # 通用层：给缺 name 的 resource_link 块从 uri 补文件名（ACP 校验该
+        # 字段必填，opencode / kimi 都会拒绝缺 name 的块），补丁之后执行，
+        # 保证发给任何 ACP agent 的块结构完整
+        blocks = _ensure_resource_link_names(blocks)
         yield make_event(
             EVENT_TURN_STARTED,
             {
@@ -797,6 +802,37 @@ class AcpSession:
             baton_instance=self._baton_instance,
             agent_session_id=self.agent_session_id,
         )
+
+
+def _resource_link_name(uri: str) -> str:
+    """从块 uri 提取文件名（resource_link 补 name 用）。
+
+    file:///a/b/my%20pic.png → my pic.png；提取不出文件名时回退用 uri 本身。
+    """
+    name = os.path.basename(unquote(urlparse(uri).path))
+    return name or uri
+
+
+def _ensure_resource_link_names(blocks: list[dict]) -> list[dict]:
+    """给缺 name 的 resource_link 块从 uri 补文件名，返回修正后的块列表。
+
+    ACP 规范要求 resource_link 块必填 name，server（podium）组装的块可能
+    只有 type + uri，直接转发会被 opencode / kimi 的参数校验拒绝
+    （-32602 Invalid params）。这里对所有 ACP provider 统一补齐：已有
+    name 的块保持原样；没有缺口的列表原样返回（不复制列表、不原地改
+    块字典，避免影响调用方持有的数据）。
+    """
+    patched: list[dict] | None = None
+    for index, block in enumerate(blocks):
+        if not isinstance(block, dict) or block.get("type") != "resource_link" or block.get("name"):
+            continue
+        if patched is None:
+            patched = list(blocks)
+        patched[index] = {
+            **block,
+            "name": _resource_link_name(str(block.get("uri", ""))),
+        }
+    return blocks if patched is None else patched
 
 
 def _prompt_summary(blocks: list[dict]) -> str:

@@ -18,6 +18,9 @@
     {"op":"cwd_marker", "filename":"marker.txt"}       session/new 时把收到的 cwd 写进当前目录下的文件（spawn cwd 一致性断言用）
     {"op":"notify", "update":{...}}                    prompt 期间发一条 session/update
     {"op":"notify_raw", "json":{...}}                  prompt 期间发一条任意 JSON（恶意样本）
+    {"op":"require_prompt", "blocks":[...]}            prompt 期间校验收到的 prompt 块，
+                                                        与期望不一致时按 -32602 回错误应答
+                                                        （模拟严格 schema 校验的 agent）
     {"op":"replay", "update":{...}}                    session/load 重放阶段发的 update（应被吞掉）
     {"op":"raw", "line":"..."}                         原样输出一行（坏 JSON 恶意样本）
     {"op":"server_request", "method":"...", "params":{...}, "capture":"..."}
@@ -193,7 +196,13 @@ class FakeAgent:
             self._replay()
             self._respond(request_id, self._session_caps_result())
         elif method == "session/prompt":
-            stop_reason, usage = self._run_prompt(params)
+            stop_reason, usage, prompt_error = self._run_prompt(params)
+            if prompt_error is not None:
+                # require_prompt 校验不过：按 JSON-RPC 错误应答（模拟严格
+                # schema 校验的 agent 拒绝非法块结构）
+                code, message = prompt_error
+                self._respond_error(request_id, code, message)
+                return
             result: dict = {"stopReason": stop_reason}
             if isinstance(usage, dict):
                 # 对齐 opencode v2.1.2 实测：prompt 应答可携带计费级 usage
@@ -263,18 +272,22 @@ class FakeAgent:
             if op.get("op") == "replay" and isinstance(op.get("update"), dict):
                 self._notify("sess_replay", op["update"])
 
-    def _run_prompt(self, params: dict) -> tuple[str, dict | None]:
+    def _run_prompt(self, params: dict) -> tuple[str, dict | None, tuple[int, str] | None]:
         """执行脚本化的一个 turn：按顺序发 update，等 cancel 或 stop。
 
-        返回 (stopReason, usage)：stop op 带 "usage" 对象时随 prompt 应答回出
-        （对齐 opencode v2.1.2 实测的应答形态）。
+        返回 (stopReason, usage, prompt_error)：stop op 带 "usage" 对象时随
+        prompt 应答回出（对齐 opencode v2.1.2 实测的应答形态）；require_prompt
+        校验不过时 prompt_error 非空，由调用方按 JSON-RPC 错误应答。
         """
         session_id = str(params.get("sessionId", ""))
         stop_reason = "end_turn"
         prompt_usage: dict | None = None
         for op in self._ops:
             kind = op.get("op")
-            if kind == "notify" and isinstance(op.get("update"), dict):
+            if kind == "require_prompt":
+                if params.get("prompt") != op.get("blocks"):
+                    return "", None, (-32602, "Invalid params")
+            elif kind == "notify" and isinstance(op.get("update"), dict):
                 self._notify(session_id, op["update"])
             elif kind == "notify_raw" and isinstance(op.get("json"), dict):
                 self._emit(op["json"])
@@ -301,8 +314,8 @@ class FakeAgent:
                     prompt_usage = op["usage"]
                 break
             if self._cancelled:
-                return "cancelled", None
-        return stop_reason if not self._cancelled else "cancelled", prompt_usage
+                return "cancelled", None, None
+        return stop_reason if not self._cancelled else "cancelled", prompt_usage, None
 
     # ---- 输入轮询（wait_cancel 期间非阻塞读 cancel 通知） ----
 
