@@ -15,6 +15,26 @@ import styles from "./SettingsShell.module.css";
 // 顶栏 = Logo（Mark17 + CONDUCTOR + 当前服务器 podium 版本）+ 面包屑 + × 回 S2。
 // 例外：S3.3 编排画布子路由全幅呈现（画布自带顶栏与 Inspector，见组件内注释）。
 
+// 关闭设置时回到进入前的路由（Issue #59：之前写死跳 "/"，从会话页进设置
+// 再关闭会落到空白草稿页，看起来像会话被清空）。
+// 这里在模块加载时（路由表 import 本文件，即应用启动时）挂一个 hashchange
+// 监听，持续记录"最近一次不在 /settings 下的路径"；关闭设置时优先跳回该
+// 路径，没有记录（比如应用直接打开在设置页）才落到 "/"。
+let returnPath: string | null = null;
+
+function rememberReturnPath() {
+  const hash = window.location.hash;
+  if (hash.startsWith("#/settings")) {
+    return;
+  }
+  returnPath = hash.startsWith("#") ? hash.slice(1) || "/" : "/";
+}
+
+if (typeof window !== "undefined") {
+  rememberReturnPath();
+  window.addEventListener("hashchange", rememberReturnPath);
+}
+
 const NAV_ITEMS = [
   { key: "appearance", label: "APPEARANCE", icon: "palette" },
   { key: "servers", label: "SERVERS", icon: "server" },
@@ -56,7 +76,7 @@ export function SettingsShell() {
       activeServerId={activeServer?.id ?? null}
       fixtureHealth={fixtureHealth}
       pathname={location.pathname}
-      onClose={() => navigate("/", { replace: true })}
+      onClose={() => navigate(returnPath ?? "/", { replace: true })}
     />
   );
 }
