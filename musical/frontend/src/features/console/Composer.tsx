@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useNavigate } from "react-router";
 
@@ -28,6 +28,7 @@ import {
   buildTurnParams,
   findOversizedFiles,
   inputMaxHeight,
+  inputMinHeight,
   SELECT_NONE_OPTION,
   sendButtonState,
   shouldClearDraftEntirely,
@@ -318,24 +319,11 @@ export function Composer({ server, session, draftKey }: ComposerProps) {
   };
 
   // ---------- 输入盒自动长高 ----------
-  // 上限 5 行（MAX_INPUT_LINES，走查批 E 用户决策）：超出后盒高封定、滚轮滚动，
-  // 不能无限制增高。line-height 与上下内边距从计算样式取，密度切换也正确。
-  const autoGrow = () => {
-    const el = textareaRef.current;
-    if (!el) {
-      return;
-    }
-    el.style.height = "0";
-    const computed = window.getComputedStyle(el);
-    const lineHeight = Number.parseFloat(computed.lineHeight);
-    const padY =
-      (Number.parseFloat(computed.paddingTop) + Number.parseFloat(computed.paddingBottom)) || 0;
-    el.style.height = `${Math.min(
-      el.scrollHeight,
-      inputMaxHeight(Number.isFinite(lineHeight) ? lineHeight : 19.5, padY),
-    )}px`;
-    syncInputThumb();
-  };
+  // 默认三行（MIN_INPUT_LINES，2026-11-03 用户决策），上限 5 行
+  // （MAX_INPUT_LINES，走查批 E 用户决策）：内容超出三行继续长高，超出五行
+  // 盒高封定、滚轮滚动。line-height 与上下内边距从计算样式取，密度切换也正确。
+  // 文本变化（打字 / 草稿回填 / 发送清空）后经下方 layout effect 重算——
+  // 发送清空后盒高回落到默认三行，不再保留上次的长高。
 
   // ---------- 输入盒浮动拇指（design-spec §三，与 ScrollViewport 同规格） ----------
   // 普通函数而非 useCallback：React Compiler 无法保留这里的手动 memoization
@@ -367,6 +355,25 @@ export function Composer({ server, session, draftKey }: ComposerProps) {
     setInputThumbVisible(true);
     inputFadeTimer.current = setTimeout(() => setInputThumbVisible(false), 1000);
   };
+
+  // 文本变化（打字 / 草稿回填 / 发送清空）后重算盒高与拇指
+  useLayoutEffect(() => {
+    const el = textareaRef.current;
+    if (!el) {
+      return;
+    }
+    el.style.height = "0";
+    const computed = window.getComputedStyle(el);
+    const lineHeight = Number.parseFloat(computed.lineHeight);
+    const padY =
+      (Number.parseFloat(computed.paddingTop) + Number.parseFloat(computed.paddingBottom)) || 0;
+    const lh = Number.isFinite(lineHeight) ? lineHeight : 19.5;
+    el.style.height = `${Math.max(
+      inputMinHeight(lh, padY),
+      Math.min(el.scrollHeight, inputMaxHeight(lh, padY)),
+    )}px`;
+    syncInputThumb();
+  }, [draft.text]);
 
   // 尺寸或内容变化时重新计算拇指（字体加载完也会触发一次）
   useEffect(() => {
@@ -529,13 +536,12 @@ export function Composer({ server, session, draftKey }: ComposerProps) {
             <textarea
               ref={textareaRef}
               className={`${styles.input} overlay-scroll`}
-              rows={1}
+              rows={3}
               value={draft.text}
               placeholder={placeholder}
               aria-label="Message"
               onChange={(event) => {
                 patchDraft({ text: event.target.value });
-                autoGrow();
               }}
               onScroll={() => {
                 syncInputThumb();

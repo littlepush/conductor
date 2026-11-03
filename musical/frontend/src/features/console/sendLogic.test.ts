@@ -12,8 +12,10 @@ import {
   buildTurnParams,
   findOversizedFiles,
   inputMaxHeight,
+  inputMinHeight,
   isBlankDraftVisible,
   MAX_INPUT_LINES,
+  MIN_INPUT_LINES,
   MAX_UPLOAD_BYTES,
   sendButtonState,
   shouldClearDraftEntirely,
@@ -225,5 +227,16 @@ describe("inputMaxHeight", () => {
 
   it("密度切换（line-height 变化）上限跟着变", () => {
     expect(inputMaxHeight(18.75, 12)).toBe(105.75);
+  });
+});
+
+describe("inputMinHeight", () => {
+  it("默认 = 3 行 × line-height + 上下内边距（2026-11-03 用户决策：默认三行高）", () => {
+    expect(MIN_INPUT_LINES).toBe(3);
+    expect(inputMinHeight(19.5, 12)).toBe(70.5);
+  });
+
+  it("密度切换（line-height 变化）默认高度跟着变", () => {
+    expect(inputMinHeight(18.75, 12)).toBe(68.25);
   });
 });
