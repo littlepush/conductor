@@ -6,6 +6,11 @@
   color: var(--text-primary);
   /* ❯ 提示符墨缘 2.5（C-Msg_User 基准实测） */
   padding-left: 2px;
+  /* flex 行：❯ 提示符 + markdown 正文列（正文里允许块级元素：表格 / 代码块 /
+     列表，2026-11-03 用户反馈）；附件行 flex-basis 100% 换行到下方 */
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
 }
 
 /* 终端式提示符（设计稿 C-Msg_User / S2.5 用户消息行实测：accent 绿 ❯，墨缘 2.5 逻辑 px） */
@@ -16,12 +21,13 @@
 }
 
 .text {
-  display: inline;
-  white-space: pre-wrap;
+  flex: 1;
+  min-width: 0;
   word-break: break-word;
 }
 
 .attachRow {
+  flex-basis: 100%;
   display: flex;
   flex-wrap: wrap;
   gap: 6px;

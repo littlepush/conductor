@@ -3,6 +3,7 @@
 
 import { memo } from "react";
 
+import { Markdown } from "../../../components/Markdown";
 import { Icon } from "../../../components/icons";
 import type { MessageItem } from "../../../lib/api/types";
 import styles from "./MsgUser.module.css";
@@ -32,7 +33,12 @@ function MsgUserInner({ message }: MsgUserProps) {
   return (
     <div className={styles.msgUser}>
       <span className={styles.prompt}>❯</span>
-      {message.text && <span className={styles.text}>{message.text}</span>}
+      {message.text && (
+        <div className={styles.text}>
+          {/* markdown 渲染（2026-11-03 用户反馈）：用户可能粘贴代码 / 表格 */}
+          <Markdown text={message.text} />
+        </div>
+      )}
       {attachments.length > 0 && (
         <div className={styles.attachRow}>
           {attachments.map((uri) => (

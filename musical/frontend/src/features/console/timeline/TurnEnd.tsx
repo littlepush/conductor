@@ -2,6 +2,7 @@
 
 import { memo } from "react";
 
+import { Markdown } from "../../../components/Markdown";
 import type { Artifact, Turn } from "../../../lib/api/types";
 import { ArtifactRow } from "./rows";
 import styles from "./TurnEnd.module.css";
@@ -17,7 +18,10 @@ function FinalResponseInner({ turn, artifacts, viewer }: FinalResponseProps) {
   return (
     <div className={`${styles.card} ${styles.cardFinal}`}>
       <div className={styles.label}>FINAL RESPONSE</div>
-      <div className={styles.response}>{turn.response}</div>
+      <div className={styles.response}>
+        {/* markdown 渲染（2026-11-03 用户反馈）：终态回复常含标题 / 表格 / 代码 */}
+        <Markdown text={turn.response ?? ""} />
+      </div>
       {artifacts.map((artifact) => (
         <div key={artifact.name} className={styles.artifact}>
           <ArtifactRow artifact={artifact} viewer={viewer} />

@@ -4,6 +4,7 @@
 
 import { memo, useState } from "react";
 
+import { Markdown } from "../../../components/Markdown";
 import { Icon } from "../../../components/icons";
 import type { Artifact, Job, ToolCall } from "../../../lib/api/types";
 import { listToolCalls } from "../../../lib/api/turns";
@@ -352,8 +353,7 @@ export function ThinkingBlock({ text, durationSec, live, defaultOpen = false, pe
       <ThinkingRow durationSec={durationSec} live={live} open={open} onToggle={toggle} />
       {open && (
         <div className={styles.thinkingBody}>
-          {text}
-          {live && <span className={styles.cursor}>▌</span>}
+          <Markdown text={text} trailingCursor={live} />
         </div>
       )}
     </div>
@@ -362,12 +362,12 @@ export function ThinkingBlock({ text, durationSec, live, defaultOpen = false, pe
 
 // ---------- Assistant 正文（平级事件：散文不套卡） ----------
 
-/** assistant 正文散文行（design-spec §一.3：正文散文不套卡）。 */
+/** assistant 正文散文行（design-spec §一.3：正文散文不套卡）。markdown 渲染
+    （2026-11-03 用户反馈），流式态带行尾光标。 */
 export function AssistantProse({ text, live }: { text: string; live: boolean }) {
   return (
     <div className={styles.assistantProse}>
-      {text}
-      {live && <span className={styles.cursor}>▌</span>}
+      <Markdown text={text} trailingCursor={live} />
     </div>
   );
 }
