@@ -4,11 +4,20 @@
 # build-app.sh 的全部签名公证逻辑由本脚本承载（build-app.sh 只做编排调用），
 # 也可单独运行：环境体检（doctor）、查询生效模式（mode）、对现成产物补签名/公证。
 #
-# 凭证从哪来（一次性准备，不进仓库）：
-#   - Developer ID Application 证书：Xcode → Settings → Accounts → 选 Apple ID →
-#     Manage Certificates → 左下角 + → Developer ID Application；随后执行
-#     security set-key-partition-list -S apple-tool:,apple: -s -k <登录密码> login.keychain-db
-#     授权 codesign 非交互使用私钥
+# 凭证从哪来（一次性准备，不进仓库；完整步骤见设计文档 §8.1 修订版）：
+#   - Developer ID Application 证书：走网页 CSR 路径（Xcode「Manage Certificates」
+#     一键创建走旧 Sub-CA，证书 2027-02-01 起失效，不可用）——
+#     生成 CSR（openssl 或钥匙串访问的「证书助理」，私钥留在登录钥匙串）→
+#     developer.apple.com → Certificates → 「+」→ Developer ID Application →
+#     上传 CSR，中间证书必须选 Developer ID Certification Authority (G2) →
+#     下载 .cer 后 security import <cer> -k ~/Library/Keychains/login.keychain-db
+#     导入登录钥匙串（不要双击 .cer，那会进系统钥匙串、与私钥分居两处）
+#   - 授权非交互签名（两层都要做，缺一不可）：
+#     第一层 read -s KP && security set-key-partition-list -S apple-tool:,apple: \
+#       -s -k "$KP" ~/Library/Keychains/login.keychain-db（read -s 传密码，不进 shell 历史）；
+#     第二层在图形界面终端对任意临时二进制执行一次真实 codesign，弹窗点「始终允许」。
+#     完成两层后 SSH / CI 等无图形界面的会话才能非交互签名，
+#     任一层不通过都会报 errSecInternalComponent
 #   - 公证凭证：App Store Connect 生成 API 密钥后
 #     xcrun notarytool store-credentials conductor-notary --key <.p8> --key-id <KeyID> --issuer <IssuerID>
 #
@@ -76,9 +85,10 @@ EOF
 
 # 解析签名身份。
 # stdout：显式指定的 CONDUCTOR_SIGN_IDENTITY 原样返回；否则自动探测。
-# 退出码 1：钥匙串里没有 Developer ID Application 身份（stdout 为空，不打印）。
-# 多条匹配时直接报错退出：不得取第一个——同名双证书时会拿错证书，导致公证被拒，
-# 此时要么清理旧证书，要么用 CONDUCTOR_SIGN_IDENTITY 显式指定。
+# 退出码：0 唯一身份可用；1 钥匙串里没有 Developer ID Application 身份（stdout 为空）；
+#         2 有多张匹配（详细报错与清理指引已打印到 stderr）——多条匹配时不得取
+#         第一个，同名双证书时会拿错证书、导致公证被拒；此时要么清理旧证书，
+#         要么用 CONDUCTOR_SIGN_IDENTITY 显式指定。
 resolve_identity() {
     if [[ -n "${CONDUCTOR_SIGN_IDENTITY:-}" ]]; then
         printf '%s\n' "${CONDUCTOR_SIGN_IDENTITY}"
@@ -94,17 +104,22 @@ resolve_identity() {
         echo "错误：钥匙串里有 ${count} 张 Developer ID Application 身份，无法自动选择（取第一个会拿错证书、公证被拒）：" >&2
         printf '%s\n' "$matches" | sed 's/^/       /' >&2
         echo "请清理旧证书，或设 CONDUCTOR_SIGN_IDENTITY 显式指定（可填证书全名或 SHA-1 哈希）" >&2
-        exit 2
+        return 2
     fi
     # find-identity 输出行形如：  1) 44C6DD61… "Developer ID Application: NAME (TEAM)"
     printf '%s\n' "$matches" | sed -E 's/^ *[0-9]+\) ([0-9A-Fa-f]+) .*/\1/'
 }
 
-# 同 resolve_identity，但找不到身份时给出人读的报错与下一步提示后退出。
+# 同 resolve_identity，但失败时给出人读的报错与下一步提示后退出。
+# 多张（退出码 2）的报错与指引已由 resolve_identity 打印，直接以 2 退出不重复打印。
 require_identity() {
-    local identity
-    if ! identity="$(resolve_identity)"; then
-        die "钥匙串里找不到 Developer ID Application 身份。下一步：Xcode → Settings → Accounts → 选 Apple ID → Manage Certificates → 左下角 + → Developer ID Application；或设 CONDUCTOR_SIGN_IDENTITY 指定已有身份（证书全名或 SHA-1 哈希）"
+    local identity rc=0
+    identity="$(resolve_identity)" || rc=$?
+    if [[ "$rc" -eq 2 ]]; then
+        exit 2
+    fi
+    if [[ "$rc" -ne 0 ]]; then
+        die "钥匙串里找不到 Developer ID Application 身份。下一步：developer.apple.com → Certificates → 「+」→ Developer ID Application，上传 CSR 创建（中间证书必须选 Developer ID Certification Authority (G2)；Xcode「Manage Certificates」一键创建走旧 Sub-CA，证书 2027-02-01 起失效，不可用），下载 .cer 后执行 security import <cer> -k ~/Library/Keychains/login.keychain-db 导入登录钥匙串；或设 CONDUCTOR_SIGN_IDENTITY 指定已有身份（证书全名或 SHA-1 哈希）"
     fi
     printf '%s\n' "$identity"
 }
@@ -125,7 +140,8 @@ require_notary() {
 describe_identity() {
     local id="$1" name=""
     if [[ "$id" =~ ^[0-9A-Fa-f]{40}$ ]]; then
-        name="$(security find-identity -v -p codesigning 2>/dev/null | grep "$id" \
+        # -w 词边界锚定：只匹配完整的 40 位哈希，不碰恰好以它为前缀的长串
+        name="$(security find-identity -v -p codesigning 2>/dev/null | grep -w "$id" \
             | sed -E 's/^ *[0-9]+\) [0-9A-Fa-f]+ "(.*)"$/\1/' || true)"
     fi
     if [[ -n "$name" ]]; then
@@ -138,6 +154,27 @@ describe_identity() {
 # ---------------------------------------------------------------------------
 # 子命令：doctor——环境体检（输出给人读；任一项缺失退出码非 0）
 # ---------------------------------------------------------------------------
+# 「怎么建证书」的下一步指引（口径见 Issue #61 §7.2 修订版 §8.1 第 1 步）：
+# 必须走网页 CSR 路径并选 G2 中间证书；Xcode「Manage Certificates」一键创建走旧
+# Sub-CA，其证书 2027-02-01 起失效、不可用——出问题的人往往第一反应去点 Xcode，
+# 这条指引必须把这条路明确堵死，否则会陷入「重建→还是旧链→再重建」的死循环。
+hint_create_cert() {
+    echo "     下一步：走网页 CSR 路径创建——生成 CSR（openssl 或钥匙串访问的「证书助理」，私钥留在登录钥匙串）→"
+    echo "     developer.apple.com → Certificates → 「+」→ Developer ID Application → 上传 CSR，中间证书必须选"
+    echo "     Developer ID Certification Authority (G2) → 下载 .cer 后执行 security import <cer> -k ~/Library/Keychains/login.keychain-db"
+    echo "     导入登录钥匙串（不要双击 .cer，那会进系统钥匙串、与私钥分居两处）。"
+    echo "     注意：Xcode「Manage Certificates」一键创建走旧 Sub-CA，证书 2027-02-01 起失效，不可用；"
+    echo "     若已用 Xcode 建过旧证书，请删除本地旧证书与 Apple 后台的旧记录（上限 5 张）。"
+}
+
+# 「怎么授权非交互签名」的下一步指引（两层检查都要通过，缺一不可）：
+# 只做 partition list 一层时，SSH / CI 等无图形界面的会话仍会报 errSecInternalComponent。
+hint_grant_signing() {
+    echo "     下一步：两层授权各做一次——"
+    echo "     第一层：read -s KP && security set-key-partition-list -S apple-tool:,apple: -s -k \"\$KP\" ~/Library/Keychains/login.keychain-db（read -s 传密码，不进 shell 历史）"
+    echo "     第二层：在图形界面终端对任意临时二进制执行一次真实 codesign，弹窗输入登录密码并点「始终允许」"
+}
+
 cmd_doctor() {
     [[ $# -eq 0 ]] || die "doctor 不接受参数"
     local pass_count=0 fail_count=0
@@ -170,7 +207,7 @@ cmd_doctor() {
         ok "① Developer ID 身份在登录钥匙串（${LOGIN_KEYCHAIN}）"
     else
         miss "① 登录钥匙串（${LOGIN_KEYCHAIN}）里没有 Developer ID 身份"
-        echo "     下一步：Xcode → Settings → Accounts → 选 Apple ID → Manage Certificates → 左下角 + → Developer ID Application"
+        hint_create_cert
     fi
 
     # ② Developer ID 身份唯一（多条时自动探测会拿错证书）
@@ -180,7 +217,7 @@ cmd_doctor() {
             ;;
         0)
             miss "② 整个钥匙串搜索路径里找不到 Developer ID Application 身份"
-            echo "     下一步：Xcode → Settings → Accounts → 选 Apple ID → Manage Certificates → 左下角 + → Developer ID Application"
+            hint_create_cert
             ;;
         *)
             miss "② 钥匙串里有 ${dev_id_count} 张 Developer ID Application 身份，自动探测会拿错证书："
@@ -218,7 +255,8 @@ cmd_doctor() {
             ok "③ 证书到期日晚于 2027-02-01，视作现行链：到期 ${enddate_line}"
         else
             miss "③ 证书不是现行链：签发者不含 G2 且到期日不晚于 2027-02-01（签发者：${issuer_line:-读取失败}；到期：${enddate_line:-读取失败}）"
-            echo "     下一步：旧链证书会被 Apple 逐步停用，请在 Xcode → Manage Certificates 里重新创建 Developer ID Application 证书"
+            echo "     下一步：删除这张旧链证书（本地钥匙串与 Apple 后台的记录都删），再按下方指引走网页 CSR + G2 重新创建："
+            hint_create_cert
         fi
 
         # ④ 小规模实测签名：静态检查判不了私钥授权，实测一个小二进制才算数
@@ -231,8 +269,8 @@ cmd_doctor() {
             ok "④ 小规模实测签名通过（私钥可被 codesign 非交互使用，时间戳服务可达）"
         else
             miss "④ 小规模实测签名失败（私钥不可用 / 未授权 codesign 非交互访问 / 时间戳服务不可达）"
-            echo "     下一步：确认证书带私钥且在登录钥匙串；若报授权错，执行"
-            echo "     security set-key-partition-list -S apple-tool:,apple: -s -k <登录密码> login.keychain-db 后重试"
+            echo "     下一步：确认证书带私钥且在登录钥匙串；若报 errSecInternalComponent，说明授权不完整——"
+            hint_grant_signing
         fi
         rm -rf "$probe_dir"
     else
@@ -287,11 +325,17 @@ cmd_mode() {
             echo "developer-id"
             ;;
         auto)
-            local identity=""
-            if identity="$(resolve_identity)" && notary_profile_ok "$NOTARY_PROFILE"; then
+            local identity="" rc=0
+            identity="$(resolve_identity)" || rc=$?
+            if [[ "$rc" -eq 2 ]]; then
+                # 多张 Developer ID 身份是钥匙串需要清理的异常状态，
+                # 静默降级 ad-hoc 会掩盖它（报错已由 resolve_identity 打印）
+                exit 2
+            fi
+            if [[ "$rc" -eq 0 ]] && notary_profile_ok "$NOTARY_PROFILE"; then
                 echo "developer-id"
             else
-                if [[ -z "$identity" ]]; then
+                if [[ "$rc" -ne 0 ]]; then
                     echo "提示：钥匙串里没有可用的 Developer ID Application 身份，本次回退临时签名（ad-hoc），本地开发不受影响" >&2
                 else
                     echo "提示：公证凭证 ${NOTARY_PROFILE} 不可用，本次回退临时签名（ad-hoc），避免产出「签了名但没公证」、被 Gatekeeper 硬阻断的半成品" >&2
@@ -322,7 +366,9 @@ cmd_sign_app() {
     # 将来若 Resources 出现嵌套代码 bundle，必须改为由内向外递归签名。
     echo "==> [1/3] 枚举包内 Mach-O 文件并逐个签名"
     # find -type f 天然跳过符号链接（不加 -L 时符号链接的类型是 l）；
-    # file -b 判定 Mach-O（含 universal binary / 动态库 / .so bundle 等全部形态）
+    # file -b 判定 Mach-O（含 universal binary / 动态库 / .so bundle 等全部形态）。
+    # 按行读取的假设：文件名不含换行符——PyInstaller / Swift 构建产物的文件名
+    # 不会出现换行符；若将来引入含换行符的路径，这里的逐行处理会错乱
     local macho_list total=0 i=0 f
     # 注意循环体用显式 if：`grep -q && printf` 在遇到非 Mach-O 文件时会让循环体
     # 以退出码 1 收尾，pipefail 下整个命令替换会被 set -e 直接杀掉脚本
