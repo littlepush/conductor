@@ -30,7 +30,6 @@ from __future__ import annotations
 from dataclasses import dataclass, field
 
 # The terminal state set of tool calls (for the ended_at bookkeeping)
-TOOL_TERMINAL_STATUSES = frozenset({"completed", "failed", "cancelled"})
 
 
 @dataclass
@@ -206,36 +205,3 @@ class TurnAggregator:
             started_at=buf.started_at,
             ended_at=ts,
         )
-
-
-def tool_call_row_from_event(
-    *, turn_id: str, session_id: str, subagent: str | None, data: dict, ts: str
-) -> dict | None:
-    """A tool_call event snapshot -> the tool_calls row (overwrite; None when tool_call_id is missing).
-
-    subagent is taken from the outer layer of the event frame (the same
-    reading as the message frame; Issue #51): NULL = the main agent.
-    """
-    tool_call_id = data.get("tool_call_id") or data.get("toolCallId")
-    if not isinstance(tool_call_id, str) or not tool_call_id:
-        return None
-    raw = data.get("raw")
-    status = data.get("status")
-    return {
-        "turn_id": turn_id,
-        "tool_call_id": tool_call_id,
-        "session_id": session_id,
-        "subagent": subagent,
-        "title": data.get("title"),
-        "name": data.get("name"),
-        "kind": data.get("kind"),
-        "action": data.get("action"),
-        "targets": data.get("targets") or [],
-        "status": status if isinstance(status, str) else None,
-        "background": bool(data.get("background")),
-        "content": data.get("content"),
-        "locations": data.get("locations"),
-        "raw": raw if isinstance(raw, dict) else None,
-        "ts": ts,
-        "terminal": status in TOOL_TERMINAL_STATUSES,
-    }

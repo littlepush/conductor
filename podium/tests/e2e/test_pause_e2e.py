@@ -415,15 +415,15 @@ async def test_pause_wait_step_timeout_with_slow_event_handling(
     """
     from podium.internal import baton_ws
 
-    original_handle_event = baton_ws._handle_event
+    original_apply_event = baton_ws._apply_event
 
-    async def slow_handle_event(app, conn, ctx, message):
-        if message.get("event") == "turn_finished":
+    async def slow_apply_event(app, conn, ctx, message, inserted):
+        if inserted and message.get("event") == "turn_finished":
             # Simulate a database write slowing down under a busy machine
             await asyncio.sleep(0.3)
-        return await original_handle_event(app, conn, ctx, message)
+        return await original_apply_event(app, conn, ctx, message, inserted)
 
-    monkeypatch.setattr(baton_ws, "_handle_event", slow_handle_event)
+    monkeypatch.setattr(baton_ws, "_apply_event", slow_apply_event)
 
     script_dir = tmp_path / "orch-scripts"
     write_scripts(

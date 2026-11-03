@@ -608,9 +608,13 @@ async def test_event_dedup_and_order(podium_config) -> None:
         finally:
             await close_ws(ws_session)
         events = await pod.store.get_events(ctx.turn_id)
-        assert [e["event_id"] for e in events] == ["ev_1", "ev_2", "ev_3"]
+        # open_turn 在发布时写入 podium 自生的 user_input 事件（最前），baton
+        # 事件按到达顺序跟在后面；重发帧不落库
+        assert events[0]["event"] == "user_input"
+        baton_events = events[1:]
+        assert [e["event_id"] for e in baton_events] == ["ev_1", "ev_2", "ev_3"]
         # Order preserved: the seq in the payload increases (the resent frame was not persisted)
-        assert [json.loads(e["payload_json"])["data"]["seq"] for e in events] == [0, 1, 2]
+        assert [json.loads(e["payload_json"])["data"]["seq"] for e in baton_events] == [0, 1, 2]
 
 
 @pytest.mark.asyncio
@@ -636,8 +640,10 @@ async def test_large_frame_5mib(podium_config) -> None:
         finally:
             await close_ws(ws_session)
         events = await pod.store.get_events(ctx.turn_id)
-        assert [e["event_id"] for e in events] == ["ev_big", "ev_after"]
-        assert len(json.loads(events[0]["payload_json"])["data"]["text"]) == 5 * 1024 * 1024
+        # user_input（podium 发布时写入）最前，baton 事件按到达顺序跟在后面
+        assert events[0]["event"] == "user_input"
+        assert [e["event_id"] for e in events[1:]] == ["ev_big", "ev_after"]
+        assert len(json.loads(events[1]["payload_json"])["data"]["text"]) == 5 * 1024 * 1024
 
 
 @pytest.mark.asyncio
@@ -692,11 +698,10 @@ async def test_token_invalid_after_turn_finish(podium_config, tmp_path, monkeypa
 
 
 @pytest.mark.asyncio
-async def test_tool_call_event_persists_subagent(podium_config) -> None:
-    """The outer subagent of a tool_call event goes into the database and is returned by the
-    API serializer (Issue #51); without the outer field the row stays NULL (the main agent)."""
-    from podium.serializers import tool_call_to_api
-
+async def test_tool_call_event_lands_in_events_with_step(podium_config) -> None:
+    """tool_call 事件写入 events 表（2026-11-03 事件模型定稿：事件是原子记录，
+    tool_calls 表已删）；事件帧外层的 subagent 原样保留，step_id 按 job 归属
+    推导（简单 turn 的隐式 _main job）。"""
     async with running_podium(podium_config) as pod:
         session_id = await make_session(pod.store)
         ctx = await open_active_turn(pod, session_id)
@@ -716,7 +721,7 @@ async def test_tool_call_event_persists_subagent(podium_config) -> None:
                         name="read_file",
                         status="running",
                     ),
-                    # subagent is on the outer layer of the event frame (the same reading as the message frame)
+                    # subagent 在事件帧外层（与 message 帧同一读法）
                     "subagent": "explore",
                 },
             )
@@ -734,9 +739,14 @@ async def test_tool_call_event_persists_subagent(podium_config) -> None:
             await asyncio.sleep(0.3)
         finally:
             await close_ws(ws_session)
-        rows = await pod.store.list_tool_calls(ctx.turn_id)
-        by_id = {row["tool_call_id"]: row for row in rows}
-        assert by_id["call_1"]["subagent"] == "explore"
-        assert by_id["call_2"]["subagent"] is None
-        api = tool_call_to_api(by_id["call_1"], include_raw=False)
-        assert api["subagent"] == "explore"
+        rows = await pod.store.get_events(ctx.turn_id)
+        # open_turn 在发布时写入的 user_input 最前，baton 事件跟在后面
+        baton_rows = [row for row in rows if row["event"] != "user_input"]
+        by_event_id = {row["event_id"]: row for row in baton_rows}
+        assert by_event_id["ev_tc_1"]["event"] == "tool_call"
+        # 帧外层 subagent 原样保留在事件帧里（客户端重放的唯一来源）
+        envelope = json.loads(by_event_id["ev_tc_1"]["payload_json"])
+        assert envelope["subagent"] == "explore"
+        # step 归属：两条事件都由隐式 _main job 交付，推导出 _main
+        assert by_event_id["ev_tc_1"]["step_id"] == "_main"
+        assert by_event_id["ev_tc_2"]["step_id"] == "_main"

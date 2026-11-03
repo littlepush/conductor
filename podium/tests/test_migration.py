@@ -490,10 +490,20 @@ CREATE TABLE tool_calls (
 
 
 async def _make_v7_db(path: Path) -> None:
-    """Build a v7-shaped database (tool_calls without the subagent column) with existing data."""
+    """Build a v7-shaped database (tool_calls without the subagent column) with existing data.
+
+    Also seeds the implicit _main job and one event with job attribution (used by
+    the v8->v9 step backfill assertion).
+    """
     async with aiosqlite.connect(path) as conn:
         await conn.executescript(_V6_SCHEMA)
         await conn.executescript(_V7_TOOL_CALLS_DDL)
+        await conn.execute(
+            "CREATE TABLE events ("
+            " seq INTEGER PRIMARY KEY AUTOINCREMENT, event_id TEXT NOT NULL UNIQUE,"
+            " turn_id TEXT NOT NULL, session_id TEXT NOT NULL, event TEXT NOT NULL,"
+            " ts TEXT NOT NULL, payload_json TEXT NOT NULL, job_id TEXT)"
+        )
         await conn.execute("INSERT INTO meta(key, value) VALUES ('schema_version', '7')")
         await conn.execute(
             "INSERT INTO sessions(session_id, title, default_provider, default_workdir,"
@@ -505,16 +515,26 @@ async def _make_v7_db(path: Path) -> None:
             " 'completed', 't1')"
         )
         await conn.execute(
+            "INSERT INTO jobs(job_id, turn_id, session_id, step_id, seq, provider,"
+            " workdir, prompt_json, status, created_at)"
+            " VALUES ('jb_v7', 'tn_v7', 'cs_v7', '_main', 1, 'fake', '/w', '[]',"
+            " 'completed', 't1')"
+        )
+        await conn.execute(
             "INSERT INTO tool_calls(turn_id, tool_call_id, session_id, name, status,"
             " started_at) VALUES ('tn_v7', 'call_1', 'cs_v7', 'read_file', 'completed', 't2')"
+        )
+        await conn.execute(
+            "INSERT INTO events(event_id, turn_id, session_id, event, ts, payload_json,"
+            " job_id) VALUES ('ev_v7', 'tn_v7', 'cs_v7', 'tool_call', 't2', '{}', 'jb_v7')"
         )
         await conn.commit()
 
 
 @pytest.mark.asyncio
-async def test_v7_migration_adds_tool_calls_subagent(tmp_path: Path) -> None:
-    """v7 -> v8 (Issue #51): the tool_calls.subagent column added, existing rows preserved
-    as-is (the new column NULL = no subagent attribution), and a second startup is idempotent."""
+async def test_v8_migration_drops_tool_calls_and_backfills_step(tmp_path: Path) -> None:
+    """v8 -> v9 (2026-11-03 事件模型定稿)：events.step_id 加入并按 job 回填，
+    tool_calls 表删除（事件是原子记录，重复投影不保留），二次启动幂等。"""
     path = tmp_path / "v7.db"
     await _make_v7_db(path)
     db = Database(path)
@@ -522,18 +542,18 @@ async def test_v7_migration_adds_tool_calls_subagent(tmp_path: Path) -> None:
     await db.init_schema()
     conn = db.connection
     assert await read_schema_version(path) == SCHEMA_VERSION
-    assert "subagent" in await _columns(conn, "tool_calls")
-    # The existing row is untouched, the new column defaults to NULL
+    # events.step_id 加入且按 job 归属回填
+    assert "step_id" in await _columns(conn, "events")
+    async with conn.execute("SELECT step_id FROM events WHERE event_id = 'ev_v7'") as cursor:
+        assert (await cursor.fetchone())[0] == "_main"
+    # tool_calls 表删除（连 v7 库里带数据的行一起消失）
     async with conn.execute(
-        "SELECT subagent, status FROM tool_calls WHERE turn_id = 'tn_v7'"
+        "SELECT name FROM sqlite_master WHERE type = 'table' AND name = 'tool_calls'"
     ) as cursor:
-        row = await cursor.fetchone()
-    assert row is not None and row[0] is None and row[1] == "completed"
-    # The new column is writable and readable
-    await conn.execute("UPDATE tool_calls SET subagent = 'explore' WHERE turn_id = 'tn_v7'")
-    await conn.commit()
-    async with conn.execute("SELECT subagent FROM tool_calls WHERE turn_id = 'tn_v7'") as cursor:
-        assert (await cursor.fetchone())[0] == "explore"
+        assert await cursor.fetchone() is None
+    # 其余既有数据不动
+    async with conn.execute("SELECT COUNT(*) FROM turns") as cursor:
+        assert (await cursor.fetchone())[0] == 1
     # Idempotent: a second init_schema changes nothing
     await db.init_schema()
     assert await read_schema_version(path) == SCHEMA_VERSION
@@ -542,18 +562,22 @@ async def test_v7_migration_adds_tool_calls_subagent(tmp_path: Path) -> None:
 
 @pytest.mark.asyncio
 async def test_fresh_db_is_latest(tmp_path: Path) -> None:
-    """A fresh database is created directly at the latest schema (14 tables + schema_version=8 + the v4 wait columns, the v7 model columns, and the v8 tool_calls.subagent column)."""
+    """A fresh database is created directly at the latest schema (schema_version=9 + the v4
+    wait columns, the v7 model columns, and the v9 events.step_id column; the tool_calls
+    table no longer exists)."""
     path = tmp_path / "fresh.db"
     db = Database(path)
     await db.connect()
     await db.init_schema()
     names = await _table_names(db.connection)
-    assert set(OLD_TABLES) | set(NEW_TABLES) <= names
+    assert (set(OLD_TABLES) - {"tool_calls"}) | set(NEW_TABLES) <= names
+    assert "tool_calls" not in names
     assert await read_schema_version(path) == SCHEMA_VERSION
     job_columns = await _columns(db.connection, "jobs")
     turn_columns = await _columns(db.connection, "turns")
     session_columns = await _columns(db.connection, "sessions")
     queue_columns = await _columns(db.connection, "queued_tasks")
+    event_columns = await _columns(db.connection, "events")
     assert "wait_kind" in job_columns
     assert "waiting_request_json" in job_columns
     assert "resumed_from" in turn_columns
@@ -561,8 +585,7 @@ async def test_fresh_db_is_latest(tmp_path: Path) -> None:
     assert "model" in turn_columns
     assert "model" in queue_columns
     assert "default_model" in session_columns
-    tool_columns = await _columns(db.connection, "tool_calls")
-    assert "subagent" in tool_columns
+    assert "step_id" in event_columns
     await db.close()
 
 

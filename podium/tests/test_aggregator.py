@@ -14,7 +14,7 @@ chunk stream shape of the new_flow scenario):
 
 import pytest
 
-from podium.aggregator import TurnAggregator, tool_call_row_from_event
+from podium.aggregator import TurnAggregator
 
 TS_BASE = 0
 
@@ -202,42 +202,6 @@ def test_synthetic_flag_from_first_chunk():
     agg2.feed_chunk(**chunk("m9", "assistant", "直供", ms=100, synthetic=False))
     closed2 = agg2.feed_message_end(ts(200))
     assert closed2.synthetic is False
-
-
-def test_tool_call_row_from_event():
-    """tool_call snapshot mapping: fields taken directly + terminal flag; missing tool_call_id is dropped."""
-    row = tool_call_row_from_event(
-        turn_id="tn_1",
-        session_id="cs_1",
-        subagent="explore",
-        data={
-            "tool_call_id": "t1",
-            "title": "读取 README",
-            "name": "Read",
-            "kind": "read",
-            "action": "read_file",
-            "targets": ["/x/README.md"],
-            "status": "completed",
-            "background": False,
-            "content": None,
-            "locations": None,
-            "raw": {"rawInput": {"file_path": "/x/README.md"}, "rawOutput": None},
-        },
-        ts=ts(100),
-    )
-    assert row is not None
-    assert row["tool_call_id"] == "t1"
-    assert row["subagent"] == "explore"
-    assert row["action"] == "read_file"
-    assert row["terminal"] is True
-    assert row["raw"] == {"rawInput": {"file_path": "/x/README.md"}, "rawOutput": None}
-    # Missing id -> None (dropped)
-    assert (
-        tool_call_row_from_event(
-            turn_id="tn_1", session_id="cs_1", subagent=None, data={"title": "x"}, ts=ts(1)
-        )
-        is None
-    )
 
 
 @pytest.mark.asyncio

@@ -660,6 +660,15 @@ class TurnManager:
             started_at=now,
             ended_at=now,
         )
+        # user_input 一等事件（编排 turn：不归属 job，turn 级事件；与用户
+        # message 行同源同刻）。先写库，帧在 turn 帧之后广播
+        user_input_envelope = await self._store.insert_podium_event(
+            turn_id=turn_id,
+            session_id=session_id,
+            event="user_input",
+            data={"text": text_content(prompt_blocks), "blocks": prompt_blocks},
+            ts=now,
+        )
         # Placeholder context: session occupation / cancel entry (real baton contexts
         # are registered and released per job by the Engine). The handle is created
         # and hung at publish time — a cancel between publishing and engine start
@@ -685,6 +694,13 @@ class TurnManager:
         self._tokens[placeholder.token] = placeholder
         self._orchestrations[turn_id] = placeholder
         await self._publish_turn_frame(placeholder)
+        # The user_input event frame: right after the turn frame (the client has the turn entry first)
+        if user_input_envelope is not None:
+            self._bus.publish(
+                session_id=session_id,
+                turn_id=turn_id,
+                frame={"frame": "event", "turn_id": turn_id, "event": user_input_envelope},
+            )
         # The user-input message frame: pushed right after the turn frame, so a live
         # subscriber renders the user input without waiting for a reconnect or refresh
         await self._publish_user_message_frame(session_id, turn_id, message_row_id)
@@ -973,6 +989,17 @@ class TurnManager:
             ended_at=now,
             job_id=job_id,
         )
+        # user_input 一等事件（2026-11-03 事件模型定稿：用户输入是 turn 级原子
+        # 事件，事件流自足可重放；与用户 message 行同源同刻，归属于隐式 _main
+        # job）。先写库，帧在 turn 帧之后广播（客户端先有 turn 条目）
+        user_input_envelope = await self._store.insert_podium_event(
+            turn_id=turn_id,
+            session_id=session_id,
+            event="user_input",
+            data={"text": text_content(prompt_blocks), "blocks": prompt_blocks},
+            job_id=job_id,
+            ts=now,
+        )
         ctx = ActiveTurn(
             turn_id=turn_id,
             session_id=session_id,
@@ -991,6 +1018,13 @@ class TurnManager:
         self._tokens[ctx.token] = ctx
         # The turn frame: pushed as soon as pending (created) (subscribers receive the creation snapshot before the spawn)
         await self._publish_turn_frame(ctx)
+        # The user_input event frame: right after the turn frame (the client has the turn entry first)
+        if user_input_envelope is not None:
+            self._bus.publish(
+                session_id=session_id,
+                turn_id=turn_id,
+                frame={"frame": "event", "turn_id": turn_id, "event": user_input_envelope},
+            )
         # The user-input message frame: pushed right after the turn frame, so a live
         # subscriber renders the user input without waiting for a reconnect or refresh
         await self._publish_user_message_frame(session_id, turn_id, message_row_id)
@@ -1097,11 +1131,31 @@ class TurnManager:
             if messages:
                 fields["response_text"] = messages[-1]["content_text"]
         await self._store.update_turn(ctx.turn_id, **fields)
-        # Tool call wrap-up settlement (Issue #51): snapshots that never reached a terminal state
-        # are written as cancelled, so the client shows no eternal "in-progress" mark
-        await self._store.settle_open_tool_calls(ctx.turn_id, ended_at=fields["finished_at"])
+        # 工具调用的收尾结算随 tool_calls 表移除（2026-11-03 事件模型定稿）：
+        # 未闭合快照的结算由客户端在收到 turn 终态帧时完成（musical 侧）
         # The second refresh point of the "most recent task activity" semantics: the turn terminal-state write
         await self._store.touch_session_activity(ctx.session_id, fields["finished_at"])
+        # final_response 一等事件：turn 的回复进入事件流（completed 且回复非空
+        # 才有；失败 / 中断终态按 §4.2 回复为空，不产生事件）
+        response = fields.get("response_text")
+        if status == "completed" and response:
+            envelope = await self._store.insert_podium_event(
+                turn_id=ctx.turn_id,
+                session_id=ctx.session_id,
+                event="final_response",
+                data={
+                    "text": response,
+                    "status": status,
+                    "stop_reason": fields.get("stop_reason"),
+                },
+                ts=fields["finished_at"],
+            )
+            if envelope is not None:
+                self._bus.publish(
+                    session_id=ctx.session_id,
+                    turn_id=ctx.turn_id,
+                    frame={"frame": "event", "turn_id": ctx.turn_id, "event": envelope},
+                )
 
         contexts = self._active.get(ctx.session_id)
         if contexts is not None:
@@ -1130,16 +1184,13 @@ class TurnManager:
         """
         count = await self._store.mark_nonterminal_incomplete("server_restarted", now_ts())
         job_count = await self._store.mark_nonterminal_jobs_incomplete("server_restarted", now_ts())
-        # Tool call wrap-up settlement (Issue #51): after a restart no turn is legitimately
-        # running, so all open tool calls of the whole database are settled as cancelled
-        settled = await self._store.settle_open_tool_calls(None, ended_at=now_ts())
-        if count or job_count or settled:
+        # 工具调用的启动结算随 tool_calls 表移除：客户端按 turn 终态帧结算
+        if count or job_count:
             logger.warning(
                 "startup recovery: %s non-terminal turns and %s non-terminal jobs marked"
-                " incomplete (server_restarted); %s open tool calls settled as cancelled",
+                " incomplete (server_restarted)",
                 count,
                 job_count,
-                settled,
             )
         return count
 

@@ -5,7 +5,7 @@ refreshed), agent passthrough (with and without), turn detail with all
 fields, turn_id ownership checks, /api/turns* not existing, session turn list
 in descending order, messages (user prompt visible + cross-turn ordering),
 cancel matrix (command / SIGTERM / 409 when terminal, appendable again after
-409), tool_calls ?include=raw switch, events paging.
+409), events paging, events carrying job_id / step_id.
 """
 
 import asyncio
@@ -605,42 +605,62 @@ async def test_cancel_via_sigterm_without_connection(podium_config) -> None:
 
 
 @pytest.mark.asyncio
-async def test_tool_calls_include_raw_switch(podium_config) -> None:
-    """tool_calls: no raw by default; ?include=raw includes it."""
+async def test_events_carry_job_and_step(podium_config) -> None:
+    """events 端点携带 job_id / step_id（session -> turn -> step -> event_list
+    嵌套，2026-11-03 事件模型定稿）：带 job 归属的事件按 job 推导出 step，
+    podium 自生的 turn 级事件两者为 NULL。"""
     async with running_podium(fake_config(podium_config)) as pod:
         created = await create_session_http(pod)
         session_id, turn_id = created["session_id"], created["turn_id"]
-        await pod.store._conn.execute(  # noqa: SLF001 - the test inserts the tool_call row directly
-            "INSERT INTO tool_calls(turn_id, tool_call_id, session_id, name, status,"
-            " raw_json) VALUES (?, ?, ?, ?, ?, ?)",
-            (
-                turn_id,
-                "t1",
-                session_id,
-                "Read",
-                "completed",
-                json.dumps({"rawInput": {"file_path": "x"}}),
-            ),
+        job_id = "jb_step_attr"
+        await pod.store.insert_job(
+            job_id=job_id,
+            turn_id=turn_id,
+            session_id=session_id,
+            kind="step",
+            step_id="s1",
+            iteration=1,
+            seq=1,
+            provider="fake",
+            agent=None,
+            workdir="/tmp/x",
+            prompt_json="[]",
+            status="completed",
+            created_at="2026-11-03T00:00:00.000Z",
         )
-        await pod.store._conn.commit()
+        await pod.store.insert_event(
+            event_id="ev_step",
+            turn_id=turn_id,
+            session_id=session_id,
+            event="tool_call",
+            ts="2026-11-03T00:00:01.000Z",
+            payload={"frame": "event"},
+            job_id=job_id,
+        )
+        await pod.store.insert_event(
+            event_id="ev_turn",
+            turn_id=turn_id,
+            session_id=session_id,
+            event="user_input",
+            ts="2026-11-03T00:00:00.500Z",
+            payload={"frame": "event"},
+        )
         async with aiohttp.ClientSession() as session:
+            # Ownership check: a turn_id that does not belong to this session -> 404
             async with session.get(
-                f"{pod.base_url}/api/sessions/{session_id}/turns/{turn_id}/tool_calls"
-            ) as resp:
-                assert resp.status == 200
-                item = (await resp.json())["items"][0]
-                assert "raw" not in item
-                assert item["name"] == "Read"
-            async with session.get(
-                f"{pod.base_url}/api/sessions/{session_id}/turns/{turn_id}/tool_calls?include=raw"
-            ) as resp:
-                item = (await resp.json())["items"][0]
-                assert item["raw"] == {"rawInput": {"file_path": "x"}}
-            # Ownership check
-            async with session.get(
-                f"{pod.base_url}/api/sessions/cs_ghost/turns/{turn_id}/tool_calls"
+                f"{pod.base_url}/api/sessions/cs_ghost/turns/{turn_id}/events"
             ) as resp:
                 assert resp.status == 404
+            async with session.get(
+                f"{pod.base_url}/api/sessions/{session_id}/turns/{turn_id}/events"
+            ) as resp:
+                assert resp.status == 200
+                items = (await resp.json())["items"]
+        by_id = {item["event_id"]: item for item in items}
+        assert by_id["ev_step"]["job_id"] == job_id
+        assert by_id["ev_step"]["step_id"] == "s1"
+        assert by_id["ev_turn"]["job_id"] is None
+        assert by_id["ev_turn"]["step_id"] is None
 
 
 # ---- Job detail ?include=prompt_history switch (W10 / G10) ----
@@ -726,13 +746,15 @@ async def test_events_paging_after_seq(podium_config) -> None:
                 f"{pod.base_url}/api/sessions/{session_id}/turns/{turn_id}/events?limit=2"
             ) as resp:
                 body = await resp.json()
-                assert [item["payload"]["n"] for item in body["items"]] == [0, 1]
+                # 发布 turn 时 podium 已写入 user_input 事件（seq 最小），分页从它开始
+                assert body["items"][0]["event"] == "user_input"
+                assert [item["payload"]["n"] for item in body["items"][1:]] == [0]
             async with session.get(
                 f"{pod.base_url}/api/sessions/{session_id}/turns/{turn_id}/events"
-                "?after_seq=1&limit=10"
+                f"?after_seq={body['items'][0]['seq']}&limit=10"
             ) as resp:
                 body = await resp.json()
-                assert [item["payload"]["n"] for item in body["items"]] == [1, 2]
+                assert [item["payload"]["n"] for item in body["items"]] == [0, 1, 2]
                 assert body["items"][0]["seq"] > 1
             async with session.get(
                 f"{pod.base_url}/api/sessions/cs_ghost/turns/{turn_id}/events"

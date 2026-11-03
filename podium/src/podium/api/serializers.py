@@ -1,6 +1,6 @@
 """The api-layer serialization and publish parameter parsing (shared by the session and turn endpoints).
 
-The row serializations (turn_to_api / message_to_api / tool_call_to_api) live
+The row serializations (turn_to_api / message_to_api) live
 in podium.serializers (shared with the internal push frames, avoiding
 cross-layer dependencies); this module only keeps the session-specific
 assembly and request body parsing.

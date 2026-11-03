@@ -211,21 +211,25 @@ async def test_history_user_example_verbatim(podium_config) -> None:
             assert echo["message_id"] == "m_echo"
             assert echo["text"] == "现在时间是什么"
             assert echo["ended_at"] == ts(2600)  # closed by message_end
-            # tool_call snapshot + raw switch
+            # 工具调用只存在于事件流（tool_calls 表已删）：events 端点可重放
+            # 出完整快照（含 raw），并带 job / step 归属
             async with session.get(
-                f"{pod.base_url}/api/sessions/{session_id}/turns/{turn_id}/tool_calls"
+                f"{pod.base_url}/api/sessions/{session_id}/turns/{turn_id}/events"
             ) as resp:
-                item = (await resp.json())["items"][0]
-                assert item["tool_call_id"] == "t1"
-                assert item["action"] == "read_file"
-                assert item["status"] == "completed"
-                assert "raw" not in item
-                assert item["targets"] == [f"{WORKDIR}/README.md"]
-            async with session.get(
-                f"{pod.base_url}/api/sessions/{session_id}/turns/{turn_id}/tool_calls?include=raw"
-            ) as resp:
-                item = (await resp.json())["items"][0]
-                assert item["raw"]["rawInput"] == {"file_path": f"{WORKDIR}/README.md"}
+                events = (await resp.json())["items"]
+            tool_items = [item for item in events if item["event"] == "tool_call"]
+            assert len(tool_items) == 1
+            assert tool_items[0]["payload"]["data"]["tool_call_id"] == "t1"
+            assert tool_items[0]["payload"]["data"]["action"] == "read_file"
+            assert tool_items[0]["payload"]["data"]["status"] == "completed"
+            assert tool_items[0]["payload"]["data"]["raw"]["rawInput"] == {
+                "file_path": f"{WORKDIR}/README.md"
+            }
+            assert tool_items[0]["step_id"] == "_main"
+            assert tool_items[0]["job_id"] == ctx.job_id
+            # podium 自生事件也在流里：user_input 最前
+            assert events[0]["event"] == "user_input"
+            assert events[0]["payload"]["data"]["text"] == "现在时间是什么"
 
 
 @pytest.mark.asyncio

@@ -8,15 +8,10 @@ import { describe, expect, it, vi } from "vitest";
 import type { ToolCall } from "../../../lib/api/types";
 
 const openFile = vi.fn();
-const listToolCalls = vi.fn().mockResolvedValue({ items: [] });
 
 vi.mock("../../../stores/fileViewer", () => ({
   useFileViewerStore: (selector: (s: { open: typeof openFile }) => unknown) =>
     selector({ open: openFile }),
-}));
-
-vi.mock("../../../lib/api/turns", () => ({
-  listToolCalls: (...args: unknown[]) => listToolCalls(...args),
 }));
 
 vi.mock("./store", () => ({

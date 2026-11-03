@@ -23,6 +23,7 @@ from typing import Any
 import aiosqlite
 
 from podium.conductor.human_request import WAIT_KIND_AGENT_QUESTION, WAIT_KIND_DECLARED
+from podium.ids import new_ulid, now_ts
 from podium.textutil import text_content
 
 # The non-terminal state set of turns (the scan range of the startup recovery D14)
@@ -258,7 +259,7 @@ class Store:
             "SELECT COUNT(*) FROM turns WHERE session_id = ?", (session_id,)
         )
         turn_count = (await cursor.fetchone())[0]
-        for table in ("messages", "tool_calls", "events", "jobs", "artifacts", "queued_tasks"):
+        for table in ("messages", "events", "jobs", "artifacts", "queued_tasks"):
             await self._conn.execute(f"DELETE FROM {table} WHERE session_id = ?", (session_id,))
         # job_transitions has no session_id column (§7); cascade-clean by this session's turn rows
         # (the subquery must run before deleting turns; NOT IN also cleans orphan rows)
@@ -1046,12 +1047,20 @@ class Store:
         ts: str,
         payload: dict,
         job_id: str | None = None,
+        step_id: str | None = None,
     ) -> bool:
-        """Deduplicated event write: the event_id unique constraint is the backstop. Returns False when duplicate (silently dropped)."""
+        """Deduplicated event write: the event_id unique constraint is the backstop. Returns False when duplicate (silently dropped).
+
+        step_id: explicit step attribution (podium-generated turn-level events pass
+        None); when not given, it is derived from the job's step (a baton event
+        carries job_id, and the event belongs to the step that job executes).
+        """
         try:
             await self._conn.execute(
                 "INSERT INTO events(event_id, turn_id, session_id, event, ts,"
-                " payload_json, job_id) VALUES (?, ?, ?, ?, ?, ?, ?)",
+                " payload_json, job_id, step_id)"
+                " VALUES (?, ?, ?, ?, ?, ?, ?,"
+                "  COALESCE(?, (SELECT step_id FROM jobs WHERE job_id = ?)))",
                 (
                     event_id,
                     turn_id,
@@ -1060,6 +1069,8 @@ class Store:
                     ts,
                     json.dumps(payload, ensure_ascii=False),
                     job_id,
+                    step_id,
+                    job_id,
                 ),
             )
         except aiosqlite.IntegrityError:
@@ -1067,6 +1078,62 @@ class Store:
             return False
         await self._commit()
         return True
+
+    async def insert_events_batch(self, rows: list[dict[str, Any]]) -> list[bool]:
+        """Batch deduplicated event write: multiple frames commit in one transaction; returns per-row first-write flags.
+
+        The companion of the ingestion decoupling (internal/ingest.py): the read loop
+        only enqueues, and the consumer coroutine commits the backlog of frames in
+        one transaction—per-frame latency no longer pays the transaction machinery
+        and disk sync N times. Each row's semantics are exactly the same as
+        insert_event (event_id unique constraint, IntegrityError = duplicate);
+        when a commit fails, the whole batch is rolled back and raised, and the
+        caller drops the connection: after baton reconnects it resends the whole
+        set, and deduplication fills in the gaps.
+        """
+        if not rows:
+            return []
+        flags: list[bool] = []
+        conn = self._conn
+        # 与其他复合写一致：显式事务经 asyncio 串行（BEGIN/COMMIT 不嵌套），
+        # 事务期间 _in_explicit_txn 挡住隐式 commit
+        async with self._txn_lock:
+            self._in_explicit_txn = True
+            try:
+                await conn.execute("BEGIN IMMEDIATE")
+            except BaseException:
+                self._in_explicit_txn = False
+                raise
+            try:
+                for row in rows:
+                    try:
+                        await conn.execute(
+                            "INSERT INTO events(event_id, turn_id, session_id, event, ts,"
+                            " payload_json, job_id, step_id)"
+                            " VALUES (?, ?, ?, ?, ?, ?, ?,"
+                            "  COALESCE(?, (SELECT step_id FROM jobs WHERE job_id = ?)))",
+                            (
+                                row["event_id"],
+                                row["turn_id"],
+                                row["session_id"],
+                                row["event"],
+                                row["ts"],
+                                json.dumps(row["payload"], ensure_ascii=False),
+                                row.get("job_id"),
+                                row.get("step_id"),
+                                row.get("job_id"),
+                            ),
+                        )
+                        flags.append(True)
+                    except aiosqlite.IntegrityError:
+                        flags.append(False)
+                await conn.execute("COMMIT")
+            except BaseException:
+                await conn.execute("ROLLBACK")
+                raise
+            finally:
+                self._in_explicit_txn = False
+        return flags
 
     async def get_events(self, turn_id: str) -> list[dict[str, Any]]:
         """Take all raw events of a turn in arrival order (seq) (for tests and troubleshooting)."""
@@ -1086,6 +1153,47 @@ class Store:
         ) as cursor:
             rows = await cursor.fetchall()
         return [_row_to_dict(row, cursor) for row in rows]
+
+    async def insert_podium_event(
+        self,
+        *,
+        turn_id: str,
+        session_id: str,
+        event: str,
+        data: dict,
+        job_id: str | None = None,
+        step_id: str | None = None,
+        ts: str | None = None,
+    ) -> dict | None:
+        """podium 自生事件的写入（user_input / final_response 等 turn 级原子事件）。
+
+        存库的 payload 与 baton 事件同构（完整事件帧，REST 重放与实时帧
+        字节口径一致）；返回存好的事件帧供调用方原样广播（event_id 与库存
+        行同源，客户端按它去重），写失败返回 None——只意味着事件流缺一条
+        记录，调用方不因此中断主流程。
+        """
+        event_id = new_ulid()
+        ts = ts or now_ts()
+        envelope = {
+            "frame": "event",
+            "protocol": 1,
+            "event": event,
+            "event_id": event_id,
+            "ts": ts,
+            "session_id": session_id,
+            "data": data,
+        }
+        inserted = await self.insert_event(
+            event_id=event_id,
+            turn_id=turn_id,
+            session_id=session_id,
+            event=event,
+            ts=ts,
+            payload=envelope,
+            job_id=job_id,
+            step_id=step_id,
+        )
+        return envelope if inserted else None
 
     # ---- messages / tool calls (read by the S2 history endpoints; the user prompt lands at publish) ----
 
@@ -1204,14 +1312,6 @@ class Store:
             rows = await cursor.fetchall()
         return [_row_to_dict(row, cursor) for row in rows], total
 
-    async def list_tool_calls(self, turn_id: str) -> list[dict[str, Any]]:
-        """The tool call snapshot of a turn (in primary key order)."""
-        async with self._conn.execute(
-            "SELECT * FROM tool_calls WHERE turn_id = ? ORDER BY tool_call_id", (turn_id,)
-        ) as cursor:
-            rows = await cursor.fetchall()
-        return [_row_to_dict(row, cursor) for row in rows]
-
     # ---- usage statistics (W7 / T8: the data source of GET /api/stats; the aggregation is computed in api/stats.py) ----
 
     async def stats_turn_rows(self, since: str) -> list[dict[str, Any]]:
@@ -1324,81 +1424,6 @@ class Store:
             }
             for row in rows
         ]
-
-    async def upsert_tool_call(self, row: dict[str, Any]) -> None:
-        """The tool call overwrite write (§7.3: every tool_call event is a complete snapshot).
-
-        started_at takes the first-seen moment (COALESCE preserves it);
-        ended_at is only recorded when the snapshot reaches a terminal state.
-        """
-        import json as json_module
-
-        await self._conn.execute(
-            "INSERT INTO tool_calls(turn_id, tool_call_id, session_id, subagent, title, name,"
-            " kind, action, targets_json, status, background, content_json, locations_json,"
-            " raw_json, started_at, ended_at)"
-            " VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)"
-            " ON CONFLICT(turn_id, tool_call_id) DO UPDATE SET"
-            " title = excluded.title, name = excluded.name, kind = excluded.kind,"
-            " action = excluded.action, targets_json = excluded.targets_json,"
-            " status = excluded.status, background = excluded.background,"
-            " content_json = excluded.content_json, locations_json = excluded.locations_json,"
-            " raw_json = excluded.raw_json, subagent = excluded.subagent,"
-            " started_at = COALESCE(tool_calls.started_at, excluded.started_at),"
-            " ended_at = CASE WHEN excluded.status IN ('completed', 'failed', 'cancelled')"
-            " THEN excluded.started_at ELSE NULL END",
-            (
-                row["turn_id"],
-                row["tool_call_id"],
-                row["session_id"],
-                row.get("subagent"),
-                row["title"],
-                row["name"],
-                row["kind"],
-                row["action"],
-                json_module.dumps(row["targets"], ensure_ascii=False),
-                row["status"],
-                1 if row["background"] else 0,
-                json_module.dumps(row["content"], ensure_ascii=False)
-                if row["content"] is not None
-                else None,
-                json_module.dumps(row["locations"], ensure_ascii=False)
-                if row["locations"] is not None
-                else None,
-                json_module.dumps(row["raw"], ensure_ascii=False)
-                if row["raw"] is not None
-                else None,
-                row["ts"],
-                row["ts"],
-            ),
-        )
-        await self._commit()
-
-    async def settle_open_tool_calls(self, turn_id: str | None, *, ended_at: str) -> int:
-        """Settle the tool calls that never reached a terminal state as cancelled (Issue #51).
-
-        Called when a turn wraps up (and during startup recovery): snapshots
-        that stay non-terminal keep the client rendering an eternal
-        "in-progress" mark; here they are written as cancelled with an
-        ended_at. turn_id=None settles the whole database (startup recovery
-        only: after a restart no turn is legitimately running, so every open
-        tool call can be settled safely). Returns the number of settled rows.
-        """
-        if turn_id is None:
-            cursor = await self._conn.execute(
-                "UPDATE tool_calls SET status = 'cancelled', ended_at = ?"
-                " WHERE status IS NULL OR status NOT IN ('completed', 'failed', 'cancelled')",
-                (ended_at,),
-            )
-        else:
-            cursor = await self._conn.execute(
-                "UPDATE tool_calls SET status = 'cancelled', ended_at = ?"
-                " WHERE turn_id = ? AND"
-                " (status IS NULL OR status NOT IN ('completed', 'failed', 'cancelled'))",
-                (ended_at, turn_id),
-            )
-        await self._commit()
-        return cursor.rowcount or 0
 
     # ---- templates (orchestration definitions; the database is the authoritative source; §4.5 / §7) ----
 

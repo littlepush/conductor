@@ -2,13 +2,12 @@
 // formatter / artifact 同级平铺）：ToolCall Row / Thinking Row / Artifact Row /
 // Formatter 行 / VERDICT 行。全部 React.memo：流式高频更新只重渲染受影响行。
 
-import { memo, useState } from "react";
+import { memo, useMemo, useState } from "react";
 
 import { Markdown } from "../../../components/Markdown";
 import { ScrollViewport } from "../../../components/ScrollViewport";
 import { Icon } from "../../../components/icons";
 import type { Artifact, Job, ToolCall } from "../../../lib/api/types";
-import { listToolCalls } from "../../../lib/api/turns";
 import type { ServerEntry } from "../../../lib/api/types";
 import { useFileViewerStore } from "../../../stores/fileViewer";
 import { extractContentText, FILE_ACTIONS, relativizePath } from "./model";
@@ -114,13 +113,23 @@ function diffStatsLocal(tool: ToolCall): { added: number; removed: number } | nu
   return added > 0 || removed > 0 ? { added, removed } : null;
 }
 
-function ToolCallRowInner({ server, sessionId, turnId, tool, workdir, note = null }: ToolCallRowProps) {
+function ToolCallRowInner({ server, sessionId, tool, workdir, note = null }: ToolCallRowProps) {
   const hints = useTimelineStore((s) => s.uiHints);
   const [expandedOverride, setExpandedOverride] = useState<boolean | null>(null);
-  const [raw, setRaw] = useState<{ input: unknown; output: unknown } | null>(null);
   const [rawOpen, setRawOpen] = useState(false);
   // fixture 种子可指定默认展开；真实态默认收起
   const expanded = expandedOverride ?? hints.expandedTools.includes(tool.tool_call_id);
+
+  // raw（原始入参 / 出参）随事件快照自带（2026-11-03 事件模型定稿：tool_calls
+  // 聚合端点已删，展开行直接读快照，不再按 turn 全量拉取）
+  const raw = useMemo<{ input: unknown; output: unknown } | null>(() => {
+    const value = tool.raw;
+    if (value && typeof value === "object") {
+      const record = value as { rawInput?: unknown; rawOutput?: unknown };
+      return { input: record.rawInput ?? null, output: record.rawOutput ?? null };
+    }
+    return null;
+  }, [tool.raw]);
 
   // 文件类 tool_call 的标题 = 文件查看抽屉入口（navigation.md「S2 消息区」：
   // 文件路径链接 → 顶层右抽屉；根外目标置灰不可点，与 FILES 行同一口径 §13.4）。
@@ -139,20 +148,6 @@ function ToolCallRowInner({ server, sessionId, turnId, tool, workdir, note = nul
   const toggle = () => {
     const next = !expanded;
     setExpandedOverride(next);
-    // 首次展开时拉 raw（api.md §5：显式 include=raw 才含）
-    if (next && raw === null && server && sessionId && turnId) {
-      void listToolCalls(server, sessionId, turnId, true)
-        .then((result) => {
-          const full = result.items.find((item) => item.tool_call_id === tool.tool_call_id);
-          if (full?.raw && typeof full.raw === "object") {
-            const record = full.raw as { rawInput?: unknown; rawOutput?: unknown };
-            setRaw({ input: record.rawInput ?? null, output: record.rawOutput ?? null });
-          } else {
-            setRaw({ input: null, output: null });
-          }
-        })
-        .catch(() => setRaw({ input: null, output: null }));
-    }
   };
 
   const contentText = extractContentText(tool.content);

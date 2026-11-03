@@ -1,13 +1,14 @@
-"""Issue #51 storage-layer tests: the message same-key merge defense + the tool call wrap-up settlement.
+"""Issue #51 storage-layer tests: the message same-key merge defense.
 
 Covers:
 - insert_message: a second close of the same (message_id, role, subagent, job_id) no longer
   raises — the row of the same key is read out, the blocks are appended and the texts are
   concatenated, and the existing row id is returned;
 - a different subagent / a different job still writes two independent rows (the unique index
-  coexistence semantics unchanged);
-- settle_open_tool_calls: the open tool calls of one turn are settled as cancelled at the
-  turn wrap-up; the whole-database variant (turn_id=None) is used by startup recovery.
+  coexistence semantics unchanged).
+
+工具调用收尾结算随 tool_calls 表移除（2026-11-03 事件模型定稿）：未闭合
+快照由客户端在收到 turn 终态帧时结算，服务端不再有对应的写路径。
 """
 
 from __future__ import annotations
@@ -94,85 +95,5 @@ async def test_insert_message_different_subagent_or_job_coexists(tmp_path: Path)
         rows, total = await store.list_messages_by_turn(turn_id, limit=10, offset=0)
         assert total == 4
         assert len(rows) == 4
-    finally:
-        await db.close()
-
-
-@pytest.mark.asyncio
-async def test_settle_open_tool_calls_by_turn(tmp_path: Path) -> None:
-    """The open tool calls of one turn are settled as cancelled at the turn wrap-up; terminal states are untouched."""
-    db, store, session_id, turn_id = await _make_store(tmp_path)
-    try:
-        for call_id, status in (
-            ("call_open", "running"),
-            ("call_null", None),
-            ("call_done", "completed"),
-            ("call_failed", "failed"),
-        ):
-            await store.upsert_tool_call(
-                {
-                    "turn_id": turn_id,
-                    "tool_call_id": call_id,
-                    "session_id": session_id,
-                    "subagent": None,
-                    "title": None,
-                    "name": "read_file",
-                    "kind": None,
-                    "action": None,
-                    "targets": [],
-                    "status": status,
-                    "background": False,
-                    "content": None,
-                    "locations": None,
-                    "raw": None,
-                    "ts": "t1",
-                }
-            )
-        settled = await store.settle_open_tool_calls(turn_id, ended_at="t9")
-        assert settled == 2
-        rows = await store.list_tool_calls(turn_id)
-        by_id = {row["tool_call_id"]: row for row in rows}
-        assert by_id["call_open"]["status"] == "cancelled"
-        assert by_id["call_open"]["ended_at"] == "t9"
-        assert by_id["call_null"]["status"] == "cancelled"
-        # The already-terminal snapshots stay untouched
-        assert by_id["call_done"]["status"] == "completed"
-        assert by_id["call_failed"]["status"] == "failed"
-        # Settling again: no more open rows, returns 0
-        assert await store.settle_open_tool_calls(turn_id, ended_at="t9") == 0
-    finally:
-        await db.close()
-
-
-@pytest.mark.asyncio
-async def test_settle_open_tool_calls_whole_database(tmp_path: Path) -> None:
-    """turn_id=None settles the open tool calls of the whole database (the startup recovery reading)."""
-    db, store, session_id, turn_id = await _make_store(tmp_path)
-    try:
-        other_turn = new_turn_id()
-        for tid in (turn_id, other_turn):
-            await store.upsert_tool_call(
-                {
-                    "turn_id": tid,
-                    "tool_call_id": "call_1",
-                    "session_id": session_id,
-                    "subagent": None,
-                    "title": None,
-                    "name": "read_file",
-                    "kind": None,
-                    "action": None,
-                    "targets": [],
-                    "status": "running",
-                    "background": False,
-                    "content": None,
-                    "locations": None,
-                    "raw": None,
-                    "ts": "t1",
-                }
-            )
-        assert await store.settle_open_tool_calls(None, ended_at="t9") == 2
-        for tid in (turn_id, other_turn):
-            row = (await store.list_tool_calls(tid))[0]
-            assert row["status"] == "cancelled"
     finally:
         await db.close()

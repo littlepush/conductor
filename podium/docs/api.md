@@ -166,7 +166,7 @@ GET /api/sessions/{sid}/turns/{tid}/artifacts/{name}
 GET /api/sessions/{sid}/turns/{tid}/transitions    # 转移评估记录（分页，id 升序 = 评估顺序，W8）
 ```
 
-- job 条目：`{job_id, turn_id, session_id, kind, step_id, iteration, seq, provider, agent, conversation, status, exit_code, error_code, error_message, output, usage, format_retry_count, duration_ms, started_at, finished_at, created_at}`（`prompt_json` / `prompt_history_json` 不返回，复现走库内排障）；**job 详情例外（W10）**：`GET …/jobs/{job_id}?include=prompt_history`（对照 tool_calls 的 `?include=raw` 先例，默认不含）附加 `prompt_history`——`prompt_history_json` 解析为字符串数组（一次格式修复重跑的纠正提示 = 一条，按追加顺序排列），从未纠正（库里 NULL）时为 `[]`；jobs 列表接口与 WS job 帧不含该字段；
+- job 条目：`{job_id, turn_id, session_id, kind, step_id, iteration, seq, provider, agent, conversation, status, exit_code, error_code, error_message, output, usage, format_retry_count, duration_ms, started_at, finished_at, created_at}`（`prompt_json` / `prompt_history_json` 不返回，复现走库内排障）；**job 详情例外（W10）**：`GET …/jobs/{job_id}?include=prompt_history`（默认不含）附加 `prompt_history`——`prompt_history_json` 解析为字符串数组（一次格式修复重跑的纠正提示 = 一条，按追加顺序排列），从未纠正（库里 NULL）时为 `[]`；jobs 列表接口与 WS job 帧不含该字段；
 - 等待中的 job 另带两个字段：`wait_kind`（等待类型）与 `waiting_request`（等待中的人工请求原文，见 §4.2f）；
 - artifact 条目：`{name, job_id, formatted, format, update_mode, content, created_at}`；
 - 转移评估条目：`{id, from_job_id, step_id, matched, detail, next_step_id, created_at}`——`matched` 是首个命中规则的下标（无命中为 null）；`detail` 是评估明细对象（`{job_status, rules: [{index, when, to, eligible, matched}]}`，逐规则记录，可回答「join 为何不等某条路径」）；
@@ -382,7 +382,7 @@ curl -X DELETE http://127.0.0.1:4099/api/sessions/$SID    # 204
 ```
 
 - 查无 → **404**（与发布查无语义一致）；有在途 turn → 409 `session_busy`（先取消再删）；
-- 成功 → **级联硬删**（turn / 消息 / 工具调用 / 事件 / binding 一并清空），删除后再向该 session_id 发布 → 404；
+- 成功 → **级联硬删**（turn / 消息 / 事件 / binding 一并清空），删除后再向该 session_id 发布 → 404；
 - 「校验无在途 → 级联删除」整段与发布共用同一把 per-session 锁（D13）：并发删除与追加严格串行，不出现孤儿数据；
 - 已订阅该会话的 WS 连接**不专门通知**——订阅者靠会话列表刷新或后续请求 404 感知（`session_deleted` 推送帧为未来可选扩展）。
 
@@ -397,9 +397,8 @@ curl -X DELETE http://127.0.0.1:4099/api/sessions/$SID    # 204
 | `POST /api/sessions/{sid}/turns/{tid}/cancel` | 取消在途 turn → 202 `{"turn_id","cancel_via":"command"\|"sigterm"}`；终态 → 409 `turn_not_cancellable`。T3 多播：对该 turn 的全部在途上下文逐个处理——有活动 baton 连接走 `cancel_turn` 命令，无连接向进程发 SIGTERM（协议声明二者等价）；并行轮的多个在途分支一并终止 |
 | `POST /api/sessions/{sid}/turns/{tid}/human-input` | 人工应答提交（C5 §4.2d / pause §4.2f）→ 按等待类型分流：`declared` 返回 202 `{"job_id","status":"completed"}`，body `{"text": "<意见全文>", "verdict": "<结论>"}`；`agent_question` 返回 202 `{"job_id","status":"running"}`，body `{"choice": "<选项>", "text": "<可选补充>"}`。校验：两个字段都没有 → 400；`declared` 路径 `text` 必填非空（400），声明 marker 契约的步骤 `verdict` 必填且 ∈ 枚举（400），未声明契约不允许 verdict（400）；`agent_question` 路径 `choice` 必填非空且属于该请求的选项（400），`text` 可选；无等待中的人工确认（重复 / 迟到提交）→ 409 `not_waiting`；turn 归属不符 → 404。`declared` 路径提交成功：text 全文物化为归因于 human job 的消息（role=user / origin=human），契约值直接取 verdict，引擎从该 job 接续推进（含进程重启后的 resume 路径）；`agent_question` 路径提交成功：答案透传给正在等待的 agent，job 回到 running，不物化消息 |
 | `GET /api/sessions/{sid}/turns/{tid}/messages` | turn 历史（归一化消息，分页） |
-| `GET /api/sessions/{sid}/turns/{tid}/tool_calls[?include=raw]` | 工具调用快照；条目含 `subagent`（归属子代理名，null = 主 agent，Issue #51）；**`?include=raw` 才含 raw 字段** |
 | `GET /api/sessions/{sid}/turns/{tid}/jobs/{job_id}[?include=prompt_history]` | job 详情（条目形态见 §4.2c）；**`?include=prompt_history` 才含 prompt_history**（纠正提示历史，W10），默认不含 |
-| `GET /api/sessions/{sid}/turns/{tid}/events?after_seq=&limit=` | 原始事件顺序翻页（排障 / 客户端补洞） |
+| `GET /api/sessions/{sid}/turns/{tid}/events?after_seq=&limit=` | 原始事件顺序翻页（排障 / 客户端补洞）。条目 = `{seq, event_id, turn_id, session_id, event, ts, job_id, step_id, payload}`；**`step_id` 为事件所属 step（按 job 归属推导，NULL = turn 级事件）**。事件类型：baton 上报的 `session_started` / `message_chunk` / `message` / `message_end` / `tool_call` / `plan` / `usage` / `notice` / `human_request` / `turn_finished` / `error`，加 podium 自生的 **`user_input`**（发布时写入，turn 的第一条事件，payload.data = `{text, blocks}`）与 **`final_response`**（终态写入时追加，completed 且回复非空才有，payload.data = `{text, status, stop_reason}`）。**工具调用没有独立端点**（2026-11-03 事件模型定稿）：事件是原子记录，客户端重放 `tool_call` 事件（payload.data 含完整快照与 raw）即可重建 |
 | `GET /api/sessions/{sid}/turns/{tid}/transitions` | 转移评估记录（W8 / G8，`job_transitions` 审计表只读查询，分页，id 升序 = 评估顺序）；条目形态与 detail 口径见 §4.2c；分流 / 并行场景下前端据此显示每条规则的命中与去向 |
 | `GET /api/sessions/{sid}/messages` | 会话全量历史（跨 turn 按消息 id 排序，分页） |
 
@@ -456,7 +455,7 @@ curl -X DELETE http://127.0.0.1:4099/api/sessions/$SID    # 204
 | S→C | `sub_ack` | `sub_id`, `scope` | 订阅确认 |
 | C→S | `unsubscribe` | `sub_id` | 退订，无需应答 |
 | S→C | `turn` | `turn_id`, `turn`（全量快照） | turn 创建 / 运行 / 终态每次变更推全量；编排终态帧的 `turn.response` 为终态回复（失败 / 中断为 null，C3）；快照含 `steps_total`（口径见 §4.2b） |
-| S→C | `event` | `turn_id`, `event`（baton envelope 原样） | 实时事件转发 |
+| S→C | `event` | `turn_id`, `event`（baton envelope 原样；podium 自生的 user_input / final_response 同形状转发） | 实时事件转发 |
 | S→C | `message` | `turn_id`, `message`（同历史接口条目） | 用户输入（role=user / origin=podium）在该 turn 的 pending 帧之后立即推送；agent 消息聚合闭合即推 |
 | S→C | `job` | `turn_id`, `job`（全量快照，C3） | job 创建（pending）/ 运行 / 终态每次变更推全量；step 与 formatter 两类 job 均推 |
 | S→C | `queue` | `session_id`, `action`, `queued_count`, 按 action 另附字段（§4.2h） | 排队队列变更（**会话作用域**：turn 作用域订阅者收不到）。四种 action：`enqueue`（附 `item`，同 §4.2h item 形态）/ `prefer`（附 `queue_id`）/ `dequeue`（附 `queue_id` + `turn_id`——出队产生的新 turn，**queue_id → turn_id 映射的唯一出现点**，客户端据此把队列卡片转换为会话内任务）/ `withdraw`（附 `queue_id`） |
@@ -562,7 +561,7 @@ curl -X POST localhost:4099/api/sessions -H 'Content-Type: application/json' \
 # 202 → 记下 session_id / turn_id（订阅端即时收到 turn/event/message 帧）
 
 curl localhost:4099/api/sessions/$SID/turns/$TID/messages     # 历史归一化消息
-curl localhost:4099/api/sessions/$SID/turns/$TID/tool_calls   # 工具调用快照
+curl localhost:4099/api/sessions/$SID/turns/$TID/events      # 事件流（含工具调用快照）
 curl -X POST localhost:4099/api/sessions/$SID/turns/$TID/cancel
 curl -X DELETE localhost:4099/api/sessions/$SID
 ```

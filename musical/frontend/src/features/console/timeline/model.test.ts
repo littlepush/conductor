@@ -910,3 +910,76 @@ describe("applyFrame：补拉乱序的互斥与归属（阶段 E 真机回归）
     expect(state.turns.tn_done.humanRequests.map((item) => item.requestId)).toEqual(["hr_1"]);
   });
 });
+
+/** podium/baton 事件帧的完整 envelope（BatonEvent 必填字段齐全）。 */
+function batonEvent(name: string, eventId: string, data: Record<string, unknown>): BatonEvent {
+  return {
+    frame: "event",
+    protocol: 1,
+    event: name,
+    event_id: eventId,
+    ts: "2026-11-03T00:00:01Z",
+    baton_instance: "baton@test/000001",
+    session_id: "cs_1",
+    agent_session_id: "sess_1",
+    provider: "opencode",
+    subagent: null,
+    cmd_id: null,
+    data,
+  };
+}
+
+describe("applyFrame：turn 终态帧结算未闭合工具（2026-11-03 事件模型定稿）", () => {
+  it("终态帧到达时，非终态工具快照被结算为 cancelled（已终态的不动）", () => {
+    const turn = makeTurn({ turn_id: "tn_settle", status: "running" });
+    let state = applyFrame(emptyTimeline(), { frame: "turn", turn_id: turn.turn_id, turn });
+    // 一条进行中（未闭合）+ 一条已完成
+    state = applyFrame(state, {
+      frame: "event",
+      turn_id: turn.turn_id,
+      event: batonEvent("tool_call", "ev_tc_1", {
+        tool_call_id: "tc_open",
+        action: "execute",
+        status: "in_progress",
+      }),
+    });
+    state = applyFrame(state, {
+      frame: "event",
+      turn_id: turn.turn_id,
+      event: batonEvent("tool_call", "ev_tc_2", {
+        tool_call_id: "tc_done",
+        action: "execute",
+        status: "completed",
+      }),
+    });
+    expect(state.turns[turn.turn_id].toolCalls).toHaveLength(2);
+    // 进程被杀：没有 tool_call 终态事件，只有 turn 终态帧
+    state = applyFrame(state, {
+      frame: "turn",
+      turn_id: turn.turn_id,
+      turn: { ...turn, status: "incomplete", finished_at: "2026-11-03T00:00:03Z" },
+    });
+    const tools = state.turns[turn.turn_id].toolCalls;
+    const open = tools.find((item) => item.tool_call_id === "tc_open");
+    const done = tools.find((item) => item.tool_call_id === "tc_done");
+    expect(open?.status).toBe("cancelled");
+    expect(open?.ended_at).toBe("2026-11-03T00:00:03Z");
+    expect(done?.status).toBe("completed");
+  });
+});
+
+describe("applyFrame：podium 自生事件安全忽略（2026-11-03 事件模型定稿）", () => {
+  it("user_input / final_response 事件帧不产生任何节点、不抛错", () => {
+    const turn = makeTurn({ turn_id: "tn_podium_ev", status: "running" });
+    let state = applyFrame(emptyTimeline(), { frame: "turn", turn_id: turn.turn_id, turn });
+    for (const name of ["user_input", "final_response"]) {
+      state = applyFrame(state, {
+        frame: "event",
+        turn_id: turn.turn_id,
+        event: batonEvent(name, `ev_${name}`, { text: "hello" }),
+      });
+    }
+    expect(state.turns[turn.turn_id].toolCalls).toHaveLength(0);
+    expect(state.turns[turn.turn_id].humanRequestId).toBeNull();
+  });
+});

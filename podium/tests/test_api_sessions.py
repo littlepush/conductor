@@ -231,11 +231,6 @@ async def test_delete_session_cascade(podium_config) -> None:
             content_text="done",
             started_at="2026-10-16T00:00:00.000Z",
         )
-        await pod.store._conn.execute(  # noqa: SLF001 - the test inserts the tool_call row directly
-            "INSERT INTO tool_calls(turn_id, tool_call_id, session_id) VALUES (?, ?, ?)",
-            (ctx.turn_id, "t1", session_id),
-        )
-        await pod.store._conn.commit()
         await pod.store.insert_event(
             event_id="ev_1",
             turn_id=ctx.turn_id,
@@ -260,11 +255,10 @@ async def test_delete_session_cascade(podium_config) -> None:
                 json={"text": "hi"},
             ) as resp:
                 assert resp.status == 404
-        # Cascade cleanup: sessions / turns / messages / tool calls / events / bindings all gone without a trace
+        # Cascade cleanup: sessions / turns / messages / events / bindings all gone without a trace
         assert await pod.store.get_session(session_id) is None
         assert await pod.store.get_turn(ctx.turn_id) is None
         assert (await pod.store.list_messages_by_turn(ctx.turn_id, 50, 0))[0] == []
-        assert await pod.store.list_tool_calls(ctx.turn_id) == []
         assert await pod.store.get_events(ctx.turn_id) == []
         assert await pod.store.get_binding(session_id, "fake") is None
 

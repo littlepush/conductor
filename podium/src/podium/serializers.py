@@ -180,27 +180,3 @@ def queued_task_to_api(row: dict[str, Any]) -> dict[str, Any]:
             else None
         ),
     }
-
-
-def tool_call_to_api(row: dict[str, Any], *, include_raw: bool) -> dict[str, Any]:
-    """Tool call row -> the API shape (raw is not returned by default; only an explicit ?include=raw includes it, §8.1)."""
-    result = {
-        "turn_id": row["turn_id"],
-        "tool_call_id": row["tool_call_id"],
-        "session_id": row["session_id"],
-        "subagent": row["subagent"],
-        "title": row["title"],
-        "name": row["name"],
-        "kind": row["kind"],
-        "action": row["action"],
-        "targets": json.loads(row["targets_json"]) if row["targets_json"] else None,
-        "status": row["status"],
-        "background": bool(row["background"]),
-        "content": json.loads(row["content_json"]) if row["content_json"] else None,
-        "locations": json.loads(row["locations_json"]) if row["locations_json"] else None,
-        "started_at": row["started_at"],
-        "ended_at": row["ended_at"],
-    }
-    if include_raw:
-        result["raw"] = json.loads(row["raw_json"]) if row["raw_json"] else None
-    return result

@@ -1,9 +1,12 @@
 """The history endpoints (design doc §5.2 api/history.py / §7.2 / §8.3).
 
 The exit of the normalized history: turn messages, the full session messages
-(in order across turns), tool calls (?include=raw switch), and raw events
-(?after_seq=&limit= sequential paging). Everything is nested under the
-session -> turn hierarchy; a turn_id ownership mismatch -> 404.
+(in order across turns), and raw events (?after_seq=&limit= sequential paging).
+Everything is nested under the session -> turn hierarchy; a turn_id ownership
+mismatch -> 404. Tool calls have no separate endpoint (2026-11-03 user
+decision: the event is the atomic record, and tool calls are fully rebuilt by
+the client replaying tool_call events — the old aggregate endpoint and the
+tool_calls table with it were removed).
 """
 
 from __future__ import annotations
@@ -14,7 +17,7 @@ from aiohttp import web
 
 from podium.api.errors import bad_request, not_found, parse_paging
 from podium.appkeys import KEY_STORE
-from podium.serializers import message_to_api, tool_call_to_api
+from podium.serializers import message_to_api
 
 
 async def _owned_turn(store, session_id: str, turn_id: str) -> dict | None:
@@ -48,22 +51,13 @@ async def get_session_messages(request: web.Request) -> web.Response:
     return web.json_response({"items": [message_to_api(row) for row in rows], "total": total})
 
 
-async def get_turn_tool_calls(request: web.Request) -> web.Response:
-    """GET .../tool_calls: the tool calls of the turn (the raw field only with ?include=raw, §8.1)."""
-    session_id = request.match_info["session_id"]
-    turn_id = request.match_info["turn_id"]
-    store = request.app[KEY_STORE]
-    if await _owned_turn(store, session_id, turn_id) is None:
-        return not_found(f"turn 不存在或不属于该会话：{turn_id}")
-    include_raw = request.query.get("include") == "raw"
-    rows = await store.list_tool_calls(turn_id)
-    return web.json_response(
-        {"items": [tool_call_to_api(row, include_raw=include_raw) for row in rows]}
-    )
-
-
 async def get_turn_events(request: web.Request) -> web.Response:
-    """GET .../events: the raw events of the turn (?after_seq=&limit= sequential paging; for troubleshooting / integration)."""
+    """GET .../events: the raw events of the turn (?after_seq=&limit= sequential paging).
+
+    The item carries job_id / step_id (session -> turn -> step -> event_list
+    nesting; step_id=NULL means a turn-level event, e.g. podium-generated
+    user_input / final_response).
+    """
     session_id = request.match_info["session_id"]
     turn_id = request.match_info["turn_id"]
     store = request.app[KEY_STORE]
@@ -85,6 +79,8 @@ async def get_turn_events(request: web.Request) -> web.Response:
                     "session_id": row["session_id"],
                     "event": row["event"],
                     "ts": row["ts"],
+                    "job_id": row["job_id"],
+                    "step_id": row["step_id"],
                     "payload": json.loads(row["payload_json"]),
                 }
                 for row in rows

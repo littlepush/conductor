@@ -14,6 +14,7 @@ import { uploadFiles } from "../../lib/api/uploads";
 import type { MetadataProviderEntry, ServerEntry, SessionDetail, Template } from "../../lib/api/types";
 import { useFixture } from "../../lib/fixture";
 import { queryKeys } from "../../lib/query";
+import { isTerminalStatus } from "./timeline/model";
 import { useTimelineStore } from "./timeline/store";
 import { EMPTY_DRAFT, useDraftStore, DRAFT_KEY_BLANK, type Draft } from "../../stores/draft";
 import {
@@ -190,9 +191,10 @@ const fixtureTemplates = fx.kind === "on" ? (Array.isArray(fx.data.templates) ? 
   const timelineLoaded = useTimelineStore(
     (s) => s.sessions[`${routeServerId}/${session?.session_id ?? ""}`] !== undefined,
   );
-  const turnActive =
-    latestTurn !== null &&
-    !["completed", "failed", "cancelled", "error"].includes(latestTurn.status);
+  // 终态判定与 timeline model 同一口径（isTerminalStatus，含 incomplete——
+  // 崩溃 / 服务重启恢复后的 turn 终态；此前这里的列表漏了它，最后一条
+  // turn 是 incomplete 的会话会永远亮着 STOP）
+  const turnActive = latestTurn !== null && !isTerminalStatus(latestTurn.status);
   const hasRunningTurn = timelineLoaded
     ? latestTurn !== null && turnActive
     : session?.active_turn != null;

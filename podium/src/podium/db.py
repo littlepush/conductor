@@ -48,7 +48,7 @@ from pathlib import Path
 
 import aiosqlite
 
-SCHEMA_VERSION = 8
+SCHEMA_VERSION = 9
 
 _SCHEMA_SQL = """
 CREATE TABLE IF NOT EXISTS meta (
@@ -244,26 +244,6 @@ CREATE UNIQUE INDEX IF NOT EXISTS idx_messages_dedup
     ON messages(turn_id, message_id, role, ifnull(subagent, ''), ifnull(job_id, ''));
 CREATE INDEX IF NOT EXISTS idx_messages_session ON messages(session_id, id);
 
-CREATE TABLE IF NOT EXISTS tool_calls (
-    turn_id       TEXT NOT NULL,
-    tool_call_id  TEXT NOT NULL,
-    session_id    TEXT NOT NULL,
-    -- schema v8: the subagent that owns this tool call (NULL = the main agent; Issue #51)
-    subagent      TEXT,
-    title         TEXT,
-    name          TEXT,
-    kind          TEXT,
-    action        TEXT,
-    targets_json  TEXT,
-    status        TEXT,
-    background    INTEGER NOT NULL DEFAULT 0,
-    content_json  TEXT,
-    locations_json TEXT,
-    raw_json      TEXT,
-    started_at    TEXT,
-    ended_at      TEXT,
-    PRIMARY KEY (turn_id, tool_call_id)
-);
 
 CREATE TABLE IF NOT EXISTS events (
     seq          INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -273,7 +253,11 @@ CREATE TABLE IF NOT EXISTS events (
     event        TEXT NOT NULL,
     ts           TEXT NOT NULL,
     payload_json TEXT NOT NULL,
-    job_id       TEXT
+    job_id       TEXT,
+    -- schema v9: the owning step of this event (session -> turn -> step -> event_list
+    -- nesting; NULL = turn-level event such as podium-generated user_input /
+    -- final_response). Derived from the job's step at write time.
+    step_id      TEXT
 );
 CREATE INDEX IF NOT EXISTS idx_events_turn ON events(turn_id, seq);
 
@@ -445,6 +429,11 @@ class Database:
         """
         self._conn = await aiosqlite.connect(self._path, isolation_level=None)
         await self._conn.execute("PRAGMA journal_mode = WAL")
+        # synchronous=NORMAL 是 WAL 的推荐搭配：提交只追加 WAL 不逐次 fsync
+        # （checkpoint 时才 fsync）。进程崩溃不丢已确认的提交；掉电/系统崩溃最多
+        # 丢最近一小段提交——对事件通道无害：baton 在连接断开后整体重发暂存事件，
+        # podium 按 event_id 去重补齐（协议 v1 §2.11 的可靠性模型）。
+        await self._conn.execute("PRAGMA synchronous = NORMAL")
 
     async def init_schema(self) -> None:
         """Create all tables and indexes; v1 / v2 / v3 legacy databases get the corresponding migrations (the version guard runs them only once)."""
@@ -510,6 +499,21 @@ class Database:
             # half-done column left by a mid-way failure is skipped on the next startup
             # (idempotent).
             await self._add_column_if_missing("tool_calls", "subagent", "TEXT")
+        if version is not None and version < 9:
+            # v8 -> v9: 事件成为唯一原子记录（2026-11-03 用户决策：session -> turn ->
+            # step -> event_list 一路嵌套）。
+            # 1) events.step_id：事件的所属 step（写事件时按 job 推导；NULL = turn 级
+            #    事件，如 podium 生成的 user_input / final_response）。旧数据按 job
+            #    归属一次性回填。
+            # 2) 删除 tool_calls 表：它是事件流的重复投影，唯一读取方（聚合 REST 端
+            #    点）已随本次变更移除，前端工具调用全部来自事件重放。
+            await self._add_column_if_missing("events", "step_id", "TEXT")
+            await conn.execute(
+                "UPDATE events SET step_id ="
+                " (SELECT step_id FROM jobs WHERE jobs.job_id = events.job_id)"
+                " WHERE step_id IS NULL AND job_id IS NOT NULL"
+            )
+            await conn.execute("DROP TABLE IF EXISTS tool_calls")
         await conn.execute(
             "INSERT INTO meta(key, value) VALUES ('schema_version', ?)"
             " ON CONFLICT(key) DO UPDATE SET value = excluded.value",
@@ -554,10 +558,17 @@ class Database:
         return int(row[0]) if row is not None else None
 
     async def _add_column_if_missing(self, table: str, column: str, decl: str) -> None:
-        """Add the column with ALTER TABLE when the table lacks it (idempotent; used by the v1 migration path and the v3→v4 column additions)."""
+        """Add the column with ALTER TABLE when the table lacks it (idempotent; used by the v1 migration path and the v3→v4 column additions).
+
+        A table that does not exist at all is skipped (a legacy database may
+        never have had a table that a later migration adds columns to; that
+        table is created by the full schema or dropped by a later migration).
+        """
         conn = self.connection
         async with conn.execute(f"PRAGMA table_info({table})") as cursor:
             columns = {row[1] for row in await cursor.fetchall()}
+        if not columns:
+            return
         if column not in columns:
             await conn.execute(f"ALTER TABLE {table} ADD COLUMN {column} {decl}")
 

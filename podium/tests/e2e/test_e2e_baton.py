@@ -11,6 +11,7 @@ correctly; an unknown agent is rejected by the real baton (exit 2 -> turn failed
 """
 
 import asyncio
+import json
 import os
 import sys
 from pathlib import Path
@@ -110,13 +111,25 @@ async def test_full_turn_with_real_baton(podium_config, tmp_path) -> None:
         assert row["agent_session_id"] == "sess_fake_1"
         # The binding write-back (baton via PUT, carrying the token, through the real binding endpoint)
         assert await pod.store.get_binding(session_id, "opencode") == "sess_fake_1"
-        # The event stream persisted: session_started first, turn_finished last, containing tool calls and chunks
+        # The event stream persisted: user_input first (podium writes it to the database at
+        # publish time), session_started afterwards, final_response last (written at finalize,
+        # after turn_finished), containing tool calls and chunks
         events = await pod.store.get_events(ctx.turn_id)
         types = [e["event"] for e in events]
-        assert types[0] == "session_started"
-        assert types[-1] == "turn_finished"
+        assert types[0] == "user_input"
+        assert types[1] == "session_started"
+        assert types[-2] == "turn_finished"
+        assert types[-1] == "final_response"
         assert "message_chunk" in types
         assert "tool_call" in types
+        # user_input / final_response first-class events (2026-11-03 event model finalized)
+        first = events[0]
+        assert first["payload_json"] is not None
+        first_envelope = json.loads(first["payload_json"])
+        assert first_envelope["event"] == "user_input"
+        assert first_envelope["data"]["text"] == "把 README 里的安装步骤整理成表格"
+        assert first["step_id"] == "_main"
+        assert events[-2]["event"] == "turn_finished"
         # The aggregation persisted (S3): the user prompt first, a synthesized reasoning row + a directly supplied assistant row
         messages, total = await pod.store.list_messages_by_turn(ctx.turn_id, 50, 0)
         assert total == 3
@@ -137,15 +150,22 @@ async def test_full_turn_with_real_baton(podium_config, tmp_path) -> None:
         assert assistant["content_text"] == "搞定"
         assert assistant["started_at"] is not None
         assert assistant["ended_at"] is not None
-        # The tool-call snapshot (overwritten by the tool_call event)
-        tool_calls = await pod.store.list_tool_calls(ctx.turn_id)
-        assert len(tool_calls) == 1
-        assert tool_calls[0]["tool_call_id"] == "t1"
-        assert tool_calls[0]["status"] == "completed"
-        assert tool_calls[0]["action"] == "read_file"
-        assert tool_calls[0]["ended_at"] is not None  # terminal-state bookkeeping
+        # The tool call exists only as an event (the tool_calls table has been removed): the
+        # event stream is append-only (the same tool_call_id reports one snapshot per state
+        # change; the client merges by id), and the last one is the terminal state
+        tool_events = [e for e in events if e["event"] == "tool_call"]
+        assert len(tool_events) >= 1
+        tool_payload = json.loads(tool_events[-1]["payload_json"])["data"]
+        assert tool_payload["tool_call_id"] == "t1"
+        assert tool_payload["status"] == "completed"
+        assert tool_payload["action"] == "read_file"
         # The token is in no raw event payload (the token is never persisted)
         assert ctx.token not in "".join(e["payload_json"] for e in events)
+        # final_response first-class event: after turn_finished, same-source as the turn row's reply
+        final_events = [e for e in events if e["event"] == "final_response"]
+        assert len(final_events) == 1
+        assert json.loads(final_events[0]["payload_json"])["data"]["text"] == "搞定"
+        assert final_events[0]["seq"] > tool_events[0]["seq"]
 
 
 @pytest.mark.asyncio

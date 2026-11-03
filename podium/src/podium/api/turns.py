@@ -219,8 +219,7 @@ async def get_job(request: web.Request) -> web.Response:
     """GET /api/sessions/{sid}/turns/{tid}/jobs/{job_id}: the job detail (the ownership check).
 
     Only ?include=prompt_history attaches prompt_history (the correction hint
-    history, not included by default, same precedent as ?include=raw of
-    tool_calls).
+    history, not included by default).
     """
     session_id = request.match_info["session_id"]
     turn_id = request.match_info["turn_id"]
@@ -494,10 +493,6 @@ def register_routes(app: web.Application) -> None:
     app.router.add_get("/api/sessions/{session_id}/turns/{turn_id}/transitions", list_transitions)
     app.router.add_get(
         "/api/sessions/{session_id}/turns/{turn_id}/messages", history.get_turn_messages
-    )
-    app.router.add_get(
-        "/api/sessions/{session_id}/turns/{turn_id}/tool_calls",
-        history.get_turn_tool_calls,
     )
     app.router.add_get("/api/sessions/{session_id}/turns/{turn_id}/events", history.get_turn_events)
     app.router.add_get("/api/sessions/{session_id}/messages", history.get_session_messages)

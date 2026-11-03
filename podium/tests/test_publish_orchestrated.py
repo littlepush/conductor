@@ -250,8 +250,12 @@ async def test_publish_orchestrated_broadcasts_user_message_frame(podium_config,
             frames.append(sub.queue.get_nowait())
         assert frames[0]["frame"] == "turn"
         assert frames[0]["turn"]["status"] == "pending"
-        assert frames[1]["frame"] == "message"
-        message = frames[1]["message"]
+        # The user_input first-class event frame sits between the turn frame and the message frame
+        # (the 2026-11-03 event model finalization; simple path with the same guarantee)
+        assert frames[1]["frame"] == "event"
+        assert frames[1]["event"]["event"] == "user_input"
+        assert frames[2]["frame"] == "message"
+        message = frames[2]["message"]
         assert message["turn_id"] == body["turn_id"]
         assert message["role"] == "user"
         assert message["origin"] == "podium"

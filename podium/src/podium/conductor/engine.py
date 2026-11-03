@@ -2074,11 +2074,31 @@ class Engine:
         if duration:
             fields["duration_ms"] = duration
         await self._store.update_turn(turn_id, **fields)
-        # Tool call wrap-up settlement (Issue #51): snapshots that never reached a terminal
-        # state are written as cancelled, so the client shows no eternal "in-progress" mark
-        await self._store.settle_open_tool_calls(turn_id, ended_at=fields["finished_at"])
+        # 工具调用的收尾结算随 tool_calls 表移除（2026-11-03 事件模型定稿）：
+        # 未闭合快照的结算由客户端在收到 turn 终态帧时完成（musical 侧）
         # The second refresh point of the "most recent task activity" semantics: the turn terminal state write
         await self._store.touch_session_activity(session_id, fields["finished_at"])
+        # final_response 一等事件：turn 的回复进入事件流（completed 且回复非空
+        # 才有；失败 / 中断终态按 §4.2 回复为空，不产生事件）
+        response = fields.get("response_text")
+        if status == "completed" and response:
+            envelope = await self._store.insert_podium_event(
+                turn_id=turn_id,
+                session_id=session_id,
+                event="final_response",
+                data={
+                    "text": response,
+                    "status": status,
+                    "stop_reason": fields.get("stop_reason"),
+                },
+                ts=fields["finished_at"],
+            )
+            if envelope is not None:
+                self._bus.publish(
+                    session_id=session_id,
+                    turn_id=turn_id,
+                    frame={"frame": "event", "turn_id": turn_id, "event": envelope},
+                )
         row = await self._store.get_turn(turn_id)
         if row is not None:
             self._bus.publish(

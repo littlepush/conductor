@@ -9,7 +9,6 @@ import type {
   Paged,
   ServerEntry,
   StoredEvent,
-  ToolCall,
   TransitionRecord,
   Turn,
 } from "./types";
@@ -71,11 +70,6 @@ export function listTurnMessages(server: ServerEntry, sessionId: string, turnId:
 /** GET /api/sessions/{sid}/messages：会话全量历史（跨 turn 按消息 id 排序，分页）。 */
 export function listSessionMessages(server: ServerEntry, sessionId: string, paging?: { limit?: number; offset?: number }): Promise<Paged<MessageItem>> {
   return get<Paged<MessageItem>>(server, `/api/sessions/${sessionId}/messages${pagingQuery(paging)}`);
-}
-
-/** GET …/tool_calls：工具调用快照（显式 include=raw 才含 raw 字段）。 */
-export function listToolCalls(server: ServerEntry, sessionId: string, turnId: string, includeRaw = false): Promise<{ items: ToolCall[] }> {
-  return get<{ items: ToolCall[] }>(server, `/api/sessions/${sessionId}/turns/${turnId}/tool_calls${includeRaw ? "?include=raw" : ""}`);
 }
 
 /** GET …/events：原始事件顺序翻页（after_seq 补洞游标；排障 / 客户端补洞）。 */

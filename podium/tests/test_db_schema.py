@@ -26,13 +26,22 @@ async def test_turns_table_has_thought_level_column(tmp_path: Path) -> None:
             columns = {row[1] for row in await cursor.fetchall()}
         assert "thought_level" in columns
         assert "model" in columns
-        assert await read_schema_version(db_path) == SCHEMA_VERSION == 8
+        assert await read_schema_version(db_path) == SCHEMA_VERSION == 9
+        # 事件表带 step 归属（session -> turn -> step -> event_list 嵌套）；
+        # tool_calls 表已删（事件是原子记录，聚合投影不再保留）
         async with (
             aiosqlite.connect(db_path) as conn,
-            conn.execute("PRAGMA table_info(tool_calls)") as cursor,
+            conn.execute("PRAGMA table_info(events)") as cursor,
         ):
-            tool_columns = {row[1] for row in await cursor.fetchall()}
-        assert "subagent" in tool_columns
+            event_columns = {row[1] for row in await cursor.fetchall()}
+        assert "step_id" in event_columns
+        async with (
+            aiosqlite.connect(db_path) as conn,
+            conn.execute(
+                "SELECT name FROM sqlite_master WHERE type = 'table' AND name = 'tool_calls'"
+            ) as cursor,
+        ):
+            assert await cursor.fetchone() is None
     finally:
         await db.close()
 

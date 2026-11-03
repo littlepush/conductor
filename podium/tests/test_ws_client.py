@@ -272,9 +272,11 @@ async def test_session_subscription_receives_all_frame_kinds(podium_config) -> N
                 assert "pending" in turn_statuses
                 assert "running" in turn_statuses
                 assert turn_statuses[-1] not in ("pending", "running")
-                # Event frames are forwarded as-is (the envelope fields are checkable)
+                # Event frames are forwarded as-is (the envelope fields are checkable);
+                # podium 自生的 user_input 事件在 baton 事件之前（发布时写入）
                 ev_frames = [f for f in frames if f["frame"] == "event"]
                 ev_ids = [f["event"]["event_id"] for f in ev_frames]
+                assert ev_frames[0]["event"]["event"] == "user_input"
                 assert {"ev_start", "ev_c0", "ev_end", "ev_finish"} <= set(ev_ids)
                 started = next(f for f in ev_frames if f["event"]["event_id"] == "ev_start")
                 assert started["event"]["data"]["agent_session_id"] == "s1"
@@ -292,9 +294,16 @@ async def test_session_subscription_receives_all_frame_kinds(podium_config) -> N
                 assert user_payload["origin"] == "podium"
                 assert user_payload["message_id"] == f"p_{ctx.turn_id}"
                 assert user_payload["text"] == "hi"
-                # The user-input frame is pushed inside the publish lock, before any baton event frame
-                first_event_index = frames.index(next(f for f in frames if f["frame"] == "event"))
-                assert frames.index(user_frames[0]) < first_event_index
+                # 帧序：turn 帧 → user_input 事件帧 → 用户输入 message 帧（客户端
+                # 先有 turn 条目再渲染消息）；baton 事件帧都在用户输入帧之后
+                first_baton_event_index = frames.index(
+                    next(
+                        f
+                        for f in frames
+                        if f["frame"] == "event" and f["event"]["event"] != "user_input"
+                    )
+                )
+                assert frames.index(user_frames[0]) < first_baton_event_index
                 assert len(agent_frames) == 1
                 payload = agent_frames[0]["message"]
                 assert payload["message_id"] == "m1"
@@ -477,7 +486,21 @@ async def test_reconnect_subscribe_then_history_no_gap_no_dup(podium_config) -> 
                         continue
                     if frame["frame"] == "event":
                         realtime_ids.add(frame["event"]["event_id"])
-                assert realtime_ids == {"ev_new_1", "ev_new_2", "ev_finish_2"}
+                # turn2 发布时 podium 写入的 user_input 事件也在实时帧里
+                # （event_id 是 podium 生成的 ULID；从库里取它的 id）
+                user_input_id = next(
+                    row["event_id"]
+                    for row in await pod.store.get_events(turn2)
+                    if row["event"] == "user_input"
+                )
+                assert realtime_ids == {"ev_new_1", "ev_new_2", "ev_finish_2", user_input_id}
+                # 两个 turn 发布时 podium 写入的 user_input 事件（全集对账用）
+                podium_event_ids = {
+                    row["event_id"]
+                    for tid in (turn1, turn2)
+                    for row in await pod.store.get_events(tid)
+                    if row["event"] == "user_input"
+                }
 
                 # Pull history (the turn-level events endpoint) and merge: no duplicates, no gaps
                 history_ids: set[str] = set()
@@ -495,7 +518,7 @@ async def test_reconnect_subscribe_then_history_no_gap_no_dup(podium_config) -> 
                 assert realtime_ids <= history_ids
                 merged = realtime_ids | history_ids
                 assert (
-                    merged == old_ids | realtime_ids
+                    merged == old_ids | realtime_ids | podium_event_ids
                 )  # the full set (the union introduces no extra items)
             finally:
                 await close_client(ws_session)

@@ -245,13 +245,18 @@ async def test_publish_broadcasts_user_message_frame_after_turn_frame(podium_con
         frames = []
         while not sub.queue.empty():
             frames.append(sub.queue.get_nowait())
-        # Frame order: the turn frame (pending) goes first, the user-input message frame follows.
-        # Reversing the order would drop the message at the client (the turn entry does not exist yet).
+        # Frame order: the turn frame (pending) goes first, the user_input event frame
+        # follows (the first-class event of the 2026-11-03 event model finalization), and the
+        # user-input message frame follows. Reversing the order would drop the message at the
+        # client (the turn entry does not exist yet).
         assert frames[0]["frame"] == "turn"
         assert frames[0]["turn_id"] == ctx.turn_id
         assert frames[0]["turn"]["status"] == "pending"
-        assert frames[1]["frame"] == "message"
-        message = frames[1]["message"]
+        assert frames[1]["frame"] == "event"
+        assert frames[1]["event"]["event"] == "user_input"
+        assert frames[1]["event"]["data"]["text"] == "hi"
+        assert frames[2]["frame"] == "message"
+        message = frames[2]["message"]
         assert message["turn_id"] == ctx.turn_id
         assert message["session_id"] == session_id
         assert message["role"] == "user"

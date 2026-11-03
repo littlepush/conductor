@@ -109,6 +109,13 @@ export function isTerminalStatus(status: string): boolean {
   return TURN_TERMINAL.has(status);
 }
 
+/** 工具调用终态集合（与 podium 旧结算口径一致：completed / failed / cancelled）。 */
+const TOOL_TERMINAL = new Set(["completed", "failed", "cancelled"]);
+
+export function isToolTerminal(status: string): boolean {
+  return TOOL_TERMINAL.has(status);
+}
+
 /** job 终态集合。 */
 const JOB_TERMINAL = new Set(["completed", "failed", "cancelled"]);
 
@@ -154,6 +161,17 @@ function upsertTurn(state: SessionTimeline, turn: Turn): SessionTimeline {
         transitions: null,
         collapsed: false,
       };
+  // 工具调用收尾结算（2026-11-03 事件模型定稿：服务端 tool_calls 表已随聚合
+  // 端点删除，未达终态的快照由客户端在 turn 终态帧到达时结算，避免渲染出
+  // 永远的"进行中"标记——进程被杀 / 服务重启时没有 tool_call 终态事件可依）
+  if (isTerminalStatus(turn.status) && entry.toolCalls.some((item) => !isToolTerminal(item.status))) {
+    const endedAt = turn.finished_at ?? null;
+    entry.toolCalls = entry.toolCalls.map((item) =>
+      isToolTerminal(item.status)
+        ? item
+        : { ...item, status: "cancelled", ended_at: item.ended_at ?? endedAt },
+    );
+  }
   const turns = { ...state.turns, [turn.turn_id]: entry };
   // 新 turn 到达不再自动折叠更早终态 turn（走查批 G21 定稿规则：全部 turn 默认
   // 展开、用户输入行打开即可见；折叠只由用户点行头手动触发，见 toggleCollapsed）
@@ -232,6 +250,9 @@ export function toolCallFromEvent(event: BatonEvent): ToolCall | null {
     locations: (data.locations as ToolCall["locations"]) ?? null,
     started_at: (data.started_at as string | null) ?? event.ts,
     ended_at: (data.ended_at as string | null) ?? null,
+    // raw（原始入参 / 出参）随事件帧自带（2026-11-03 事件模型定稿：tool_calls
+    // 聚合端点已删，展开行直接读快照，不再按 turn 全量拉取）
+    raw: data.raw ?? null,
   };
 }
 

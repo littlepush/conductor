@@ -10,12 +10,14 @@ Connection lifecycle (protocol §1-§3, one process one connection per turn):
    with the same instance maps back to the original turn, a different
    instance -> close 1008);
 3. The attach_ack reply (server_version + protocol);
-4. Event uplink: event_id deduplicated writes (resends are silently dropped,
-   the order is preserved); session_started -> record the start time +
-   redundant binding backfill + deliver the prompt command (the frame carries
-   the session_id; only one per connection); turn_finished -> set the state
-   first (for the process-exit reconciliation); error -> record error_code /
-   error_message;
+4. Event uplink: an ingestion pipeline per connection (internal/ingest.py) —
+   the read loop only enqueues, the consumer coroutine batch-commits the event
+   rows in one transaction and then applies and broadcasts frame by frame in
+   order; dedup by event_id (resends are silently dropped); session_started ->
+   record the start time + redundant binding backfill + deliver the prompt
+   command (the frame carries the session_id; only one per connection);
+   turn_finished -> set the state first (for the process-exit reconciliation);
+   error -> record error_code / error_message;
 5. The per-frame cap is 16 MiB (protocol §1; the aiohttp default of 4 MiB is
    not enough).
 """
@@ -23,6 +25,7 @@ Connection lifecycle (protocol §1-§3, one process one connection per turn):
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import json
 import logging
 from dataclasses import dataclass
@@ -30,7 +33,7 @@ from dataclasses import dataclass
 from aiohttp import WSMsgType, web
 
 from podium import __version__
-from podium.aggregator import AggregatedMessage, tool_call_row_from_event
+from podium.aggregator import AggregatedMessage
 from podium.appkeys import (
     KEY_BUS,
     KEY_STORE,
@@ -49,6 +52,7 @@ from podium.conductor.human_request import (
     waiting_request_payload,
 )
 from podium.ids import new_command_id, now_ts
+from podium.internal.ingest import EventIngestor
 from podium.serializers import job_to_api
 from podium.turn_manager import ActiveTurn
 from podium.ws_shutdown import WS_CLOSE_CODE, WS_CLOSE_REASON, WS_CLOSE_TIMEOUT_SECONDS
@@ -91,11 +95,15 @@ def register_routes(app: web.Application) -> None:
 
 
 async def ws_baton_handler(request: web.Request) -> web.WebSocketResponse:
-    """The /ws/baton entry: attach validation -> attach_ack -> event ingestion with deduplicated writes."""
+    """The /ws/baton entry: attach validation -> attach_ack -> event uplink (the internal/ingest.py pipeline)."""
     store = request.app[KEY_STORE]
     turn_manager = request.app[KEY_TURN_MANAGER]
     ctx: ActiveTurn = request[REQUEST_TURN_CTX]
-    ws = web.WebSocketResponse(max_msg_size=WS_MAX_MSG_SIZE)
+    # autoclose=False：收到 CLOSE 帧时 aiohttp 不自动应答，由本处理器的
+    # finally 在事件排干之后显式 close——"baton 的 close 握手返回"从此等于
+    # "事件已全部持久化"（协议 §2.11 的优雅关闭语义；自动应答会让 baton
+    # 在尾部事件写库前就继续走进程退出对账）
+    ws = web.WebSocketResponse(max_msg_size=WS_MAX_MSG_SIZE, autoclose=False)
     await ws.prepare(request)
     conn = BatonConnection(ws=ws)
     # Register in the shutdown registry: added once ws.prepare() succeeds (covering the not-yet-attached waiting period), removed in the finally below
@@ -148,7 +156,22 @@ async def ws_baton_handler(request: web.Request) -> web.WebSocketResponse:
         # Resend the human answers that have not been delivered after a reconnect (answers submitted while the WS was down must not be lost)
         await turn_manager.flush_pending_answer(ctx)
 
-        # ---- the event uplink loop (a single connection processes sequentially to keep the event order) ----
+        # ---- the event uplink pipeline (read loop only enqueues; the consumer coroutine batches writes to the database, applies and broadcasts in order; internal/ingest.py) ----
+        async def _close_on_error(exc: BaseException) -> None:
+            with contextlib.suppress(ConnectionError, OSError):
+                await ws.close(code=1011, message=b"event ingest failed")
+
+        ingestor = EventIngestor(
+            store=store,
+            turn_id=ctx.turn_id,
+            session_id=ctx.session_id,
+            job_id=ctx.job_id,
+            apply_event=lambda message, inserted: _apply_event(
+                request.app, conn, ctx, message, inserted
+            ),
+            close_connection=_close_on_error,
+        )
+        ingestor.start()
         try:
             async for msg in ws:
                 if msg.type != WSMsgType.TEXT:
@@ -162,9 +185,16 @@ async def ws_baton_handler(request: web.Request) -> web.WebSocketResponse:
                     continue
                 if not isinstance(message, dict) or message.get("frame") != "event":
                     continue
-                await _handle_event(request.app, conn, ctx, message)
+                await ingestor.put(message)
         finally:
+            # Drain first, then detach: trailing events are written to the database first, the process exit
+            # reconciliation (jobs.py waits for the connection to detach) sees the complete data
+            await ingestor.stop_and_drain()
             turn_manager.detach_connection(ctx, conn)
+            # 排干之后才完成关闭握手（autoclose=False，见上）；对端已消失时
+            # 关闭失败是常态，静默即可
+            with contextlib.suppress(ConnectionError, OSError):
+                await ws.close()
     finally:
         connections.discard(conn)
     return ws
@@ -475,35 +505,27 @@ async def _handle_human_request(app: web.Application, ctx: ActiveTurn, data: dic
         ctx.human_request["delivered"] = delivered
 
 
-async def _handle_event(
-    app: web.Application, conn: BatonConnection, ctx: ActiveTurn, message: dict
+async def _apply_event(
+    app: web.Application,
+    conn: BatonConnection,
+    ctx: ActiveTurn,
+    message: dict,
+    inserted: bool,
 ) -> None:
-    """One first-seen event: land in the database + wire by type (session_started / turn_finished /
-    human_request / error)."""
+    """One event's typed handling and broadcast (the ingestion pipeline has already persisted it; order is guaranteed by the consumer coroutine).
+
+    inserted=False = a duplicate event (baton resends the whole event on a
+    disconnect-and-reconnect): only the decision re-delivery of a human request
+    must pass (baton re-waits for the decision after receiving the resent event,
+    and stays suspended forever without the delivery); everything else is dropped.
+    """
     store = app[KEY_STORE]
     bus = app[KEY_BUS]
 
     event = str(message.get("event", ""))
-    event_id = str(message.get("event_id", ""))
     ts = str(message.get("ts", ""))
-    if not event_id:
-        logger.warning("turn %s received an event frame missing event_id, ignoring it", ctx.turn_id)
-        return
     data = message.get("data") if isinstance(message.get("data"), dict) else {}
-    # The dedup basis = event_id (the database unique constraint is the backstop); a duplicate = a resend after a disconnect, silently dropped
-    inserted = await store.insert_event(
-        event_id=event_id,
-        turn_id=ctx.turn_id,
-        session_id=ctx.session_id,
-        event=event,
-        ts=ts,
-        payload=message,
-        job_id=ctx.job_id,
-    )
     if not inserted:
-        # A duplicate event (baton resends the whole event on a disconnect-and-reconnect): the decision delivery of a
-        # human request must not be blocked by dedup — baton re-waits for the decision after receiving the resent event,
-        # and stays suspended forever without the delivery.
         if event == "human_request":
             await _handle_human_request(app, ctx, data)
         return
@@ -564,17 +586,6 @@ async def _handle_event(
         closed = ctx.aggregator.feed_message_end(ts)
         if closed is not None:
             await _insert_aggregated(store, bus, ctx, closed)
-    elif event == "tool_call":
-        # The tool call snapshot overwrite write (§7.3: the event itself is the complete snapshot)
-        row = tool_call_row_from_event(
-            turn_id=ctx.turn_id,
-            session_id=ctx.session_id,
-            subagent=message.get("subagent"),
-            data=data,
-            ts=ts,
-        )
-        if row is not None:
-            await store.upsert_tool_call(row)
     elif event == "human_request":
         # A human request initiated by the agent: decide per the step attribute and deliver (protocol §3 / §7.1)
         await _handle_human_request(app, ctx, data)
