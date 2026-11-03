@@ -26,6 +26,7 @@ import {
   agentSelectValue,
   buildAgentOptions,
   buildTurnParams,
+  ensurePastedFileName,
   findOversizedFiles,
   inputMaxHeight,
   inputMinHeight,
@@ -292,11 +293,13 @@ export function Composer({ server, session, draftKey }: ComposerProps) {
   };
 
   // ---------- 附件 ----------
-  const handlePickFiles = (files: FileList | null) => {
+  // 📎 文件选择与剪贴板粘贴（2026-11-03 用户反馈：截图后 ⌘V 直接粘贴）共用
+  // 这一条上传链路：50 MiB 前置拦截 → POST /api/uploads → 附件 chip。
+  const handlePickFiles = (files: FileList | File[] | null) => {
     if (!files || files.length === 0) {
       return;
     }
-    const picked = Array.from(files);
+    const picked = Array.from(files).map((file, index) => ensurePastedFileName(file, index));
     const oversized = findOversizedFiles(picked);
     if (oversized.length > 0) {
       // 前置拦截：不发起任何请求
@@ -542,6 +545,15 @@ export function Composer({ server, session, draftKey }: ComposerProps) {
               aria-label="Message"
               onChange={(event) => {
                 patchDraft({ text: event.target.value });
+              }}
+              onPaste={(event) => {
+                // 剪贴板直接粘贴文件（截图后 ⌘V）：clipboardData 里的 File 走
+                // 附件上传链路（与 📎 同一入口）；纯文本粘贴不拦截走默认行为
+                const files = Array.from(event.clipboardData?.files ?? []);
+                if (files.length > 0) {
+                  event.preventDefault();
+                  handlePickFiles(files);
+                }
               }}
               onScroll={() => {
                 syncInputThumb();

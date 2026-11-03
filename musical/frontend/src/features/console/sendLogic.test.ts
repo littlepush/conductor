@@ -11,6 +11,7 @@ import {
   buildAgentOptions,
   buildTurnParams,
   findOversizedFiles,
+  ensurePastedFileName,
   inputMaxHeight,
   inputMinHeight,
   isBlankDraftVisible,
@@ -187,6 +188,27 @@ describe("agentSelectValue（G5 空态显示映射，拍板方案 B）", () => {
   it("发送语义不变：草稿 agent 为 null 时发布参数不带 agent（api.md §4.2）", () => {
     const params = buildTurnParams(makeDraft({ text: "x", provider: "kimi" }));
     expect(params).not.toHaveProperty("agent");
+  });
+});
+
+describe("ensurePastedFileName", () => {
+  it("有名字的文件原样返回", () => {
+    const named = new File(["x"], "shot.png", { type: "image/png" });
+    expect(ensurePastedFileName(named, 0)).toBe(named);
+  });
+
+  it("无名字的截图按 MIME 给备用名 pasted-<序号>.<扩展名>", () => {
+    const unnamed = new File(["x"], "", { type: "image/png" });
+    const renamed = ensurePastedFileName(unnamed, 0);
+    expect(renamed.name).toBe("pasted-1.png");
+    expect(renamed.type).toBe("image/png");
+    const second = ensurePastedFileName(new File(["x"], "", { type: "image/jpeg" }), 1);
+    expect(second.name).toBe("pasted-2.jpg");
+  });
+
+  it("未知 MIME 用 .bin 备用扩展名", () => {
+    const unknown = new File(["x"], "", { type: "application/x-weird" });
+    expect(ensurePastedFileName(unknown, 0).name).toBe("pasted-1.bin");
   });
 });
 

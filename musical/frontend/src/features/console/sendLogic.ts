@@ -9,6 +9,35 @@ import type { Draft } from "../../stores/draft";
 /** 单文件大小上限（api.md §15 服务端 50 MiB；前端前置拦截，设计稿 S2 输入区）。 */
 export const MAX_UPLOAD_BYTES = 50 * 1024 * 1024;
 
+/** 剪贴板 MIME → 备用扩展名（粘贴的截图常不带文件名，multipart 上传需要）。 */
+const PASTE_MIME_TO_EXT: Record<string, string> = {
+  "image/png": "png",
+  "image/jpeg": "jpg",
+  "image/gif": "gif",
+  "image/webp": "webp",
+  "text/plain": "txt",
+  "application/pdf": "pdf",
+};
+
+/**
+ * 粘贴文件的文件名备用方案（2026-11-03 用户反馈：截图后 ⌘V 直接粘贴进输入
+ * 框）：macOS 等系统剪贴板里的截图 File 常没有名字（name 为空），multipart
+ * 上传需要文件名——给可读的备用名 pasted-<序号>.<扩展名>。有名字的原样返回。
+ */
+export function ensurePastedFileName(file: File, index: number): File {
+  if (file.name && file.name.trim() !== "") {
+    return file;
+  }
+  const ext = PASTE_MIME_TO_EXT[file.type] ?? "bin";
+  const name = `pasted-${index + 1}.${ext}`;
+  try {
+    return new File([file], name, { type: file.type, lastModified: file.lastModified });
+  } catch {
+    // File 构造器不可用的极端环境：原样返回（上传端会拿到 blob 名，不阻塞）
+    return file;
+  }
+}
+
 /** 下拉「none 类」合成选项的 value（AGENT 的 auto、TEMPLATE 的 none 共用同一占位值）。 */
 export const SELECT_NONE_OPTION = "__none__";
 
