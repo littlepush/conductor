@@ -25,13 +25,6 @@ const MAX_PAGES = 20;
 export interface SessionChannel {
   readonly mode: "ws" | "polling";
   close(): void;
-  /**
-   * 队列快照对账（2026-11-03 用户反馈：切走再切回后排队面板丢失，追加新任务
-   * 也不带出历史项）：拉 GET …/queue 当前快照与视图做最小 diff，订阅期间的快
-   * 照重建若失败过（瞬时网络 / 服务错误），切回会话时在这里补齐。WS 通道走
-   * applySnapshot（只发差异帧）；轮询通道等价于 kick（整轮快照比对）。
-   */
-  resyncQueue(): void;
 }
 
 /** 连接状态变化回调（S2 顶栏在线徽章的数据源之一）。 */
@@ -112,9 +105,6 @@ class ServerWsConnection {
     return {
       mode: "ws",
       close: () => this.unsubscribe(sessionId),
-      resyncQueue: () => {
-        void this.resyncQueueFor(sessionId);
-      },
     };
   }
 
@@ -340,8 +330,8 @@ class ServerWsConnection {
     }
   }
 
-  /** 队列快照对账：拉当前快照做最小 diff（resyncQueue 的通道实现）。 */
-  private async resyncQueueFor(sessionId: string): Promise<void> {
+  /** 队列快照对账：拉当前快照做最小 diff（切回会话时的自愈入口）。 */
+  async resyncQueueFor(sessionId: string): Promise<void> {
     const subscription = this.sessions.get(sessionId);
     if (!subscription) {
       return;
@@ -429,6 +419,21 @@ export function connectionCount(): number {
 /** 清空连接注册表（测试用）。 */
 export function resetConnectionsForTest(): void {
   connections.clear();
+}
+
+/**
+ * 队列快照对账（2026-11-03 用户反馈：切走再切回后排队面板丢失，追加新任务
+ * 也不带出历史项）：按 serverId / sessionId 定位活跃订阅，拉 GET …/queue
+ * 当前快照与本地视图做最小 diff，订阅期间的快照重建若失败过（瞬时网络 /
+ * 服务错误），切回会话时在这里补齐。没有活跃订阅时是安全空操作（轮询通道
+ * 每轮全量快照比对，自带对账）。组件侧经此入口触发，不在 React 组件内读
+ * 通道句柄（react-hooks/immutability 约束）。
+ */
+export function resyncQueueForSession(serverId: string, sessionId: string): void {
+  const connection = connections.get(serverId);
+  if (connection) {
+    void connection.resyncQueueFor(sessionId);
+  }
 }
 
 /**

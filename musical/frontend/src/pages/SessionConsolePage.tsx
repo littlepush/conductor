@@ -15,7 +15,12 @@ import { getSession } from "../lib/api/sessions";
 import type { ServerEntry } from "../lib/api/types";
 import { useFixture } from "../lib/fixture";
 import { queryKeys } from "../lib/query";
-import { kickChannel, subscribeSession, type SessionChannel } from "../lib/ws/client";
+import {
+  kickChannel,
+  resyncQueueForSession,
+  subscribeSession,
+  type SessionChannel,
+} from "../lib/ws/client";
 import { DRAFT_KEY_BLANK, EMPTY_DRAFT, useDraftStore } from "../stores/draft";
 import { instanceUiKey, selectInstanceUi, useInstanceUiStore } from "../stores/instanceUi";
 import { useServersStore } from "../stores/servers";
@@ -117,13 +122,15 @@ function SessionConsoleInstance({
   // （Composer 持续记录进 instanceUi），转显示时把焦点送回输入框。
   // useLayoutEffect 与显示切换同一帧执行，用户无感知不闪。
   // 切回同时做一次队列快照对账（2026-11-03 用户反馈：切走再切回后排队面板
-  // 丢失——订阅期间的快照重建若一次性失败过，队列就一直是空的）：拉 GET
-  // …/queue 与当前视图做最小 diff，把丢掉的排队项补回来；轮询通道等价 kick。
+  // 丢失——订阅期间的快照重建若一次性失败过，队列就一直是空的）：按
+  // serverId / sessionId 向 WS 层发起快照对账，把丢掉的排队项补回（不在组
+  // 件内读通道句柄——react-hooks/immutability 约束；轮询通道每轮全量比对
+  // 自带对账，无需此处触发）。
   useLayoutEffect(() => {
-    if (!visible) {
+    if (!visible || serverId === null || sid === null) {
       return;
     }
-    channelRef.current?.resyncQueue();
+    resyncQueueForSession(serverId, sid);
     const key = instanceUiKey(serverId, sid);
     if (!selectInstanceUi(useInstanceUiStore.getState(), key).composerFocused) {
       return;

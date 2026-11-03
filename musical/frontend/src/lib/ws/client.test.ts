@@ -6,7 +6,12 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { ServerEntry } from "../api/types";
 import type { ClientFrame } from "./frames";
 import { buildWsUrl } from "./frames";
-import { connectionCount, resetConnectionsForTest, subscribeSession } from "./client";
+import {
+  connectionCount,
+  resetConnectionsForTest,
+  resyncQueueForSession,
+  subscribeSession,
+} from "./client";
 
 /** 假 WebSocket：记录发出的帧，测试手动触发 open / 收帧 / 断线。 */
 class FakeWebSocket {
@@ -207,7 +212,7 @@ describe("WS 连接行为", () => {
 });
 
 describe("队列快照对账（2026-11-03 用户反馈：切走再切回排队面板丢失）", () => {
-  it("resyncQueue：拉快照做最小 diff，结构变化补发 snapshot 帧", async () => {
+  it("resyncQueueForSession：拉快照做最小 diff，结构变化补发 snapshot 帧", async () => {
     let queueCalls = 0;
     vi.stubGlobal(
       "fetch",
@@ -251,14 +256,14 @@ describe("队列快照对账（2026-11-03 用户反馈：切走再切回排队�
     await new Promise((resolve) => setTimeout(resolve, 200));
     const baselineCalls = queueCalls;
     // 对账：快照里出现 1 条 → 补发一帧 snapshot（整体替换，顺序权威）
-    channel.resyncQueue();
+    resyncQueueForSession(server.id, "cs_x");
     await vi.waitFor(() => {
       const snapshots = received.filter((frame) => frame.frame === "queue" && frame.action === "snapshot");
       const queueIds = [...new Set(snapshots.flatMap((frame) => (frame as { items?: { queue_id: string }[] }).items?.map((item) => item.queue_id)))];
       expect(queueIds).toEqual(["qu_1"]);
     });
     // 再对账一次：无差异，快照集合不变
-    channel.resyncQueue();
+    resyncQueueForSession(server.id, "cs_x");
     await vi.waitFor(() => expect(queueCalls).toBeGreaterThan(baselineCalls + 1));
     const snapshotsAfter = received.filter((frame) => frame.frame === "queue" && frame.action === "snapshot");
     const idsAfter = [...new Set(snapshotsAfter.flatMap((frame) => (frame as { items?: { queue_id: string }[] }).items?.map((item) => item.queue_id)))];
