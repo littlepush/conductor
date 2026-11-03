@@ -97,7 +97,8 @@ describe("PollChannel", () => {
     await vi.advanceTimersByTimeAsync(0);
 
     expect(received.some((frame) => frame.frame === "turn" && frame.turn_id === "tn_1")).toBe(true);
-    expect(received.some((frame) => frame.frame === "queue" && frame.action === "enqueue")).toBe(true);
+    const snapshot = received.find((frame) => frame.frame === "queue" && frame.action === "snapshot");
+    expect(snapshot?.frame === "queue" && snapshot.items?.map((item) => item.queue_id)).toEqual(["qu_1"]);
 
     channel.close();
   });
@@ -177,10 +178,12 @@ describe("PollChannel", () => {
     const dequeue = received.find((frame) => frame.frame === "queue" && frame.action === "dequeue");
     expect(dequeue).toBeDefined();
     expect(dequeue?.frame === "queue" && dequeue.turn_id).toBe("tn_2");
+    // 结构变化同时有一帧整体替换（顺序权威），dequeue 保留映射
+    expect(received.some((frame) => frame.frame === "queue" && frame.action === "snapshot")).toBe(true);
     channel.close();
   });
 
-  it("队列项消失但没有新 turn → withdraw 帧", async () => {
+  it("队列项消失但没有新 turn → snapshot 帧整体替换（无 dequeue 映射）", async () => {
     state.turns = [turn("tn_1", "completed")];
     state.turnTotal = 1;
     state.queue = [queueItem("qu_1")];
@@ -192,8 +195,9 @@ describe("PollChannel", () => {
 
     state.queue = []; // 用户撤销，无新 turn
     await vi.advanceTimersByTimeAsync(1000);
-    const withdraw = received.find((frame) => frame.frame === "queue" && frame.action === "withdraw");
-    expect(withdraw).toBeDefined();
+    const snapshot = received.find((frame) => frame.frame === "queue" && frame.action === "snapshot");
+    expect(snapshot?.frame === "queue" && snapshot.items).toEqual([]);
+    expect(received.some((frame) => frame.frame === "queue" && frame.action === "dequeue")).toBe(false);
     channel.close();
   });
 });

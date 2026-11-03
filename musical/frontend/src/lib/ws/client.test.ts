@@ -207,7 +207,7 @@ describe("WS 连接行为", () => {
 });
 
 describe("队列快照对账（2026-11-03 用户反馈：切走再切回排队面板丢失）", () => {
-  it("resyncQueue：拉快照做最小 diff，补发差异 enqueue 帧", async () => {
+  it("resyncQueue：拉快照做最小 diff，结构变化补发 snapshot 帧", async () => {
     let queueCalls = 0;
     vi.stubGlobal(
       "fetch",
@@ -247,22 +247,21 @@ describe("队列快照对账（2026-11-03 用户反馈：切走再切回排队�
     });
     const ws = FakeWebSocket.instances.at(-1)!;
     ws.doOpen();
-    // 初始同步（subscribe 与 onopen 各一轮，异步多拍）落定后基线无 enqueue
-    await new Promise((resolve) => setTimeout(resolve, 50));
+    // 初始同步（subscribe 与 onopen 各一轮，异步多拍）落定
+    await new Promise((resolve) => setTimeout(resolve, 200));
     const baselineCalls = queueCalls;
-    expect(received.filter((frame) => frame.frame === "queue" && frame.action === "enqueue")).toHaveLength(0);
-    // 对账：快照里出现 1 条 → 补发差异 enqueue
+    // 对账：快照里出现 1 条 → 补发一帧 snapshot（整体替换，顺序权威）
     channel.resyncQueue();
     await vi.waitFor(() => {
-      const enqueues = received.filter((frame) => frame.frame === "queue" && frame.action === "enqueue");
-      const queueIds = [...new Set(enqueues.map((frame) => (frame as { item?: { queue_id: string } }).item?.queue_id))];
+      const snapshots = received.filter((frame) => frame.frame === "queue" && frame.action === "snapshot");
+      const queueIds = [...new Set(snapshots.flatMap((frame) => (frame as { items?: { queue_id: string }[] }).items?.map((item) => item.queue_id)))];
       expect(queueIds).toEqual(["qu_1"]);
     });
-    // 再对账一次：无差异，去重集合不变
+    // 再对账一次：无差异，快照集合不变
     channel.resyncQueue();
     await vi.waitFor(() => expect(queueCalls).toBeGreaterThan(baselineCalls + 1));
-    const enqueuesAfter = received.filter((frame) => frame.frame === "queue" && frame.action === "enqueue");
-    const idsAfter = [...new Set(enqueuesAfter.map((frame) => (frame as { item?: { queue_id: string } }).item?.queue_id))];
+    const snapshotsAfter = received.filter((frame) => frame.frame === "queue" && frame.action === "snapshot");
+    const idsAfter = [...new Set(snapshotsAfter.flatMap((frame) => (frame as { items?: { queue_id: string }[] }).items?.map((item) => item.queue_id)))];
     expect(idsAfter).toEqual(["qu_1"]);
     channel.close();
   });
@@ -305,8 +304,8 @@ describe("队列快照对账（2026-11-03 用户反馈：切走再切回排队�
     const ws = FakeWebSocket.instances.at(-1)!;
     ws.doOpen();
     await vi.waitFor(() => {
-      const enqueues = received.filter((frame) => frame.frame === "queue" && frame.action === "enqueue");
-      const queueIds = [...new Set(enqueues.map((frame) => (frame as { item?: { queue_id: string } }).item?.queue_id))];
+      const snapshots = received.filter((frame) => frame.frame === "queue" && frame.action === "snapshot");
+      const queueIds = [...new Set(snapshots.flatMap((frame) => (frame as { items?: { queue_id: string }[] }).items?.map((item) => item.queue_id)))];
       expect(queueIds).toEqual(["qu_9"]);
     });
     channel.close();

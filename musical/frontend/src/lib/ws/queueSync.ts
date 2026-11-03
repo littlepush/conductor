@@ -27,16 +27,24 @@ export class QueueSnapshotSync {
     return { frame: "queue", session_id: this.sessionId, ...partial };
   }
 
-  /** 重置并整体重建：对每条 item 发 enqueue 帧（FIFO 顺序）。 */
+  /**
+   * 重置并整体重建：发一帧 snapshot（整体替换，顺序 = 服务端 FIFO 权威顺序）。
+   * 逐条 enqueue 追加的旧做法在本地丢过部分条目后会把顺序排错（2026-11-03
+   * 用户反馈：自愈补回后最后输入的排到了第一条）。
+   */
   resetSnapshot(items: QueueItem[], emit: (frame: QueueFrame) => void): void {
     this.items = [...items];
     this.preferredId = items.find((item) => item.preferred)?.queue_id ?? null;
-    for (const item of items) {
-      emit(this.frame({ action: "enqueue", queued_count: items.length, item }));
-    }
+    emit(this.frame({ action: "snapshot", queued_count: items.length, items }));
   }
 
-  /** 稳态增量比对：发最小 diff 帧，返回消失的 queue_id 列表。 */
+  /**
+   * 稳态增量比对：结构有变化（新增 / 消失）时发一帧 snapshot 整体替换（顺序
+   * 权威，同时覆盖本地丢过部分条目的对账场景）；仅优先级变化发 prefer 帧。
+   * 返回消失的 queue_id 列表，供轮询通道尝试与出队产生的新 turn 配对成
+   * dequeue 帧（queue_id → turn_id 映射的唯一出现点是 WS 的 dequeue 帧；
+   * 轮询通道没有这个帧，只能靠配对还原）。
+   */
   applySnapshot(items: QueueItem[], emit: (frame: QueueFrame) => void): string[] {
     const previous = new Map(this.items.map((item) => [item.queue_id, item]));
     const removed: string[] = [];
@@ -48,19 +56,12 @@ export class QueueSnapshotSync {
       }
     }
 
-    for (const item of items) {
-      if (!previous.has(item.queue_id)) {
-        emit(this.frame({ action: "enqueue", queued_count: items.length, item }));
-      }
-    }
-
-    for (const queueId of removed) {
-      // 默认按 withdraw 发；调用方若能配对到出队产生的新 turn，会改发 dequeue
-      emit(this.frame({ action: "withdraw", queued_count: items.length, queue_id: queueId }));
-    }
-
+    const added = items.filter((item) => !previous.has(item.queue_id));
     const nextPreferred = items.find((item) => item.preferred)?.queue_id ?? null;
-    if (nextPreferred !== this.preferredId && nextPreferred !== null) {
+
+    if (added.length > 0 || removed.length > 0) {
+      emit(this.frame({ action: "snapshot", queued_count: items.length, items }));
+    } else if (nextPreferred !== this.preferredId && nextPreferred !== null) {
       emit(this.frame({ action: "prefer", queued_count: items.length, queue_id: nextPreferred }));
     }
 

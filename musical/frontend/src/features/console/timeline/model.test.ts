@@ -305,7 +305,31 @@ describe("applyFrame：event（tool_call / human_request）", () => {
   });
 });
 
-describe("applyFrame：queue 四动作", () => {
+describe("applyFrame：queue 动作", () => {
+  it("snapshot 整体替换并以快照顺序为准（本地丢过部分条目的对账场景）", () => {
+    // 本地只剩最后追加的一条（q3），快照带全部三条（权威顺序 q1 q2 q3）
+    let state = emptyTimeline();
+    state = applyFrame(state, { frame: "queue", session_id: "cs_1", action: "enqueue", queued_count: 1, item: item("q3") });
+    expect(state.queue.map((q) => q.queue_id)).toEqual(["q3"]);
+    state = applyFrame(state, {
+      frame: "queue",
+      session_id: "cs_1",
+      action: "snapshot",
+      queued_count: 3,
+      items: [item("q1"), item("q2"), item("q3")],
+    });
+    expect(state.queue.map((q) => q.queue_id)).toEqual(["q1", "q2", "q3"]);
+    // 后续快照再次整体替换（顺序跟随服务端）
+    state = applyFrame(state, {
+      frame: "queue",
+      session_id: "cs_1",
+      action: "snapshot",
+      queued_count: 2,
+      items: [item("q3"), item("q1")],
+    });
+    expect(state.queue.map((q) => q.queue_id)).toEqual(["q3", "q1"]);
+  });
+
   const item = (id: string): QueueItem => ({
     queue_id: id,
     session_id: "cs_1",

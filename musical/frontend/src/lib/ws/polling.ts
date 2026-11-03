@@ -242,9 +242,26 @@ export class PollChannel {
     }
 
     for (const frame of intercepted) {
-      if (frame.action === "withdraw" && frame.queue_id && dequeueTurnByQueueId.has(frame.queue_id)) {
-        emit({ ...frame, action: "dequeue", turn_id: dequeueTurnByQueueId.get(frame.queue_id) });
+      if (frame.action === "snapshot") {
+        // 结构变化 = 一帧整体替换（顺序权威）；消失项里能与出队新 turn 配对
+        // 的，再补发 dequeue 帧保留 queue_id → turn_id 映射（api.md §4.2h，
+        // 该映射的唯一出现点；store 对已移除项的 dequeue 帧是安全空操作）
+        emit(frame);
+        for (const queueId of removed) {
+          const turnId = dequeueTurnByQueueId.get(queueId);
+          if (turnId) {
+            emit({
+              frame: "queue",
+              session_id: this.sessionId,
+              action: "dequeue",
+              queued_count: frame.queued_count,
+              queue_id: queueId,
+              turn_id: turnId,
+            });
+          }
+        }
       } else {
+        // prefer 帧（仅优先级变化）原样
         emit(frame);
       }
     }

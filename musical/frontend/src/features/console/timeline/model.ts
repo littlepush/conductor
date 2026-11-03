@@ -417,6 +417,11 @@ function applyQueueFrame(state: SessionTimeline, frame: QueueFrame): SessionTime
       }
       return { ...state, queue: [...state.queue, frame.item] };
     }
+    case "snapshot":
+      // 客户端内部动作（订阅期重建 / 切回对账）：整体替换，顺序以服务端快照
+      // 为准——逐条 enqueue 追加在本地丢过部分条目后会把顺序排错
+      // （2026-11-03 用户反馈：自愈补回后最后输入的排到了第一条）
+      return { ...state, queue: [...(frame.items ?? [])] };
     case "prefer": {
       if (!frame.queue_id) {
         return state;

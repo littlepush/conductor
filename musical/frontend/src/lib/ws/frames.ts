@@ -63,10 +63,17 @@ export interface JobFrame {
 export interface QueueFrame {
   frame: "queue";
   session_id: string;
-  action: "enqueue" | "prefer" | "dequeue" | "withdraw";
+  /**
+   * enqueue / prefer / dequeue / withdraw 来自服务端；snapshot 是客户端内部
+   * 动作（订阅期重建与切回对账，2026-11-03）：整体替换本地队列——逐条
+   * enqueue 追加在本地丢过部分条目后会把顺序排错，快照顺序才是权威顺序。
+   */
+  action: "enqueue" | "prefer" | "dequeue" | "withdraw" | "snapshot";
   queued_count: number;
   /** enqueue 时附完整排队项 */
   item?: QueueItem;
+  /** snapshot（客户端内部）附全量排队项，顺序 = 服务端 FIFO 权威顺序 */
+  items?: QueueItem[];
   /** prefer / dequeue / withdraw 时附目标排队项 id */
   queue_id?: string;
   /** dequeue 时附出队产生的新 turn（queue_id → turn_id 映射的唯一出现点） */

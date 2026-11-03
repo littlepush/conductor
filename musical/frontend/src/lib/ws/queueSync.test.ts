@@ -1,5 +1,5 @@
-// 队列快照同步的 vitest：重连重建（resetSnapshot）、稳态增量（enqueue /
-// withdraw / prefer）、实时帧回灌（noteLiveFrame）。
+// 队列快照同步的 vitest：重连重建（resetSnapshot）、稳态增量（snapshot /
+// prefer 帧）、实时帧回灌（noteLiveFrame）。
 
 import { describe, expect, it } from "vitest";
 
@@ -29,25 +29,25 @@ function collect(): { frames: QueueFrame[]; emit: (frame: QueueFrame) => void } 
 }
 
 describe("QueueSnapshotSync", () => {
-  it("resetSnapshot：重连后按快照重建，每条 item 发 enqueue 帧", () => {
+  it("resetSnapshot：重连后按快照重建，发一帧 snapshot（整体替换，顺序权威）", () => {
     const sync = new QueueSnapshotSync("cs_x");
     const { frames, emit } = collect();
     sync.resetSnapshot([item("qu_1"), item("qu_2")], emit);
-    expect(frames.map((frame) => [frame.action, frame.item?.queue_id])).toEqual([
-      ["enqueue", "qu_1"],
-      ["enqueue", "qu_2"],
+    expect(frames.map((frame) => [frame.action, frame.queued_count])).toEqual([
+      ["snapshot", 2],
     ]);
+    expect(frames[0].items?.map((item) => item.queue_id)).toEqual(["qu_1", "qu_2"]);
     expect(frames.every((frame) => frame.session_id === "cs_x")).toBe(true);
   });
 
-  it("applySnapshot：新增项发 enqueue，消失项发 withdraw 并返回其 id", () => {
+  it("applySnapshot：结构有变化发一帧 snapshot（整体替换），并返回消失项 id", () => {
     const sync = new QueueSnapshotSync("cs_x");
     sync.resetSnapshot([item("qu_1"), item("qu_2")], () => {});
     const { frames, emit } = collect();
     const removed = sync.applySnapshot([item("qu_2"), item("qu_3")], emit);
     expect(removed).toEqual(["qu_1"]);
-    expect(frames.map((frame) => frame.action)).toEqual(["enqueue", "withdraw"]);
-    expect(frames[1].queue_id).toBe("qu_1");
+    expect(frames.map((frame) => frame.action)).toEqual(["snapshot"]);
+    expect(frames[0].items?.map((item) => item.queue_id)).toEqual(["qu_2", "qu_3"]);
   });
 
   it("applySnapshot：preferred 变化发 prefer 帧", () => {
