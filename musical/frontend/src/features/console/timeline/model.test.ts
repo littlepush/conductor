@@ -216,6 +216,37 @@ describe("applyFrame：job / message 按键 upsert", () => {
     expect(state.turns.tn_1.live[liveKey("m_live", "reasoning", null)]).toBeUndefined();
     expect(state.turns.tn_1.messages.map((m) => m.id)).toEqual([7]);
   });
+
+  it("job 帧到达后重推 turn 的等待镜像：应答帧把 turn 上旧的 waiting_request 清掉（横幅显隐第二数据源，2026-11-04 用户反馈）", () => {
+    const waitingRequest = { kind: "question", title: "q", description: "d", options: ["a", "b"] };
+    const waitingJob = makeJob({
+      job_id: "jb_1",
+      turn_id: "tn_1",
+      status: "waiting_human",
+      wait_kind: "agent_question",
+      waiting_request: waitingRequest,
+    });
+    // turn 上带着等待中的镜像（水合于等待期间）
+    const turn = makeTurn({
+      turn_id: "tn_1",
+      status: "running",
+      wait_kind: "agent_question",
+      waiting_request: waitingRequest,
+    });
+    let state = applyFrame(emptyTimeline(), { frame: "turn", turn_id: "tn_1", turn });
+    state = applyFrame(state, { frame: "job", turn_id: "tn_1", job: waitingJob });
+    expect(state.turns.tn_1.turn.waiting_request).toEqual(waitingRequest);
+    // 应答帧：job 回 running、等待字段清空 → turn 镜像同步清空
+    const resumed = { ...waitingJob, status: "running", wait_kind: null, waiting_request: null };
+    state = applyFrame(state, { frame: "job", turn_id: "tn_1", job: resumed });
+    expect(state.turns.tn_1.turn.wait_kind).toBeNull();
+    expect(state.turns.tn_1.turn.waiting_request).toBeNull();
+    // 另一个 job 又进入等待：镜像跟随新的等待 job
+    const waiting2 = makeJob({ job_id: "jb_2", turn_id: "tn_1", status: "waiting_human", wait_kind: "agent_question" });
+    state = applyFrame(state, { frame: "job", turn_id: "tn_1", job: waiting2 });
+    expect(state.turns.tn_1.turn.wait_kind).toBe("agent_question");
+    expect(state.turns.tn_1.turn.waiting_request).toBe(waiting2.waiting_request);
+  });
 });
 
 describe("applyFrame：流式块按事件编号去重（重订阅历史重放幂等）", () => {

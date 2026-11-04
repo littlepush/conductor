@@ -70,6 +70,20 @@ DUAL_HUMAN_TEMPLATE = {
 }
 
 
+class FrameCollector:
+    """测试订阅器：把广播帧按序收进列表（断言人工应答后的 job 帧用）。"""
+
+    def __init__(self) -> None:
+        self.frames: list[dict] = []
+
+    def enqueue(self, frame: dict) -> bool:
+        self.frames.append(frame)
+        return True
+
+    def on_overflow(self) -> None:
+        return None
+
+
 class ScriptRunner:
     """Stand-in for agent steps: the done step outputs a fixed text (the real-spawn scenario uses the fake agent)."""
 
@@ -152,6 +166,9 @@ async def test_human_input_submission_flow(podium_config, tmp_path) -> None:
         assert status == 202
         turn_id = body["turn_id"]
         job = await wait_waiting(pod, turn_id)
+        # 订阅会话广播：断言提交后 job 帧推给网页客户端（横幅显隐的数据源）
+        collector = FrameCollector()
+        pod.bus.subscribe(subscriber=collector, session_id=session_id, sub_id="test_frames")
         # Submit
         status, resp = await http_json(
             "POST",
@@ -160,6 +177,9 @@ async def test_human_input_submission_flow(podium_config, tmp_path) -> None:
         )
         assert status == 202
         assert resp["job_id"] == job["job_id"]
+        # 提交落库后立刻广播 job 帧（waiting_human → completed），网页端据此收横幅
+        job_frames = [f for f in collector.frames if f.get("frame") == "job"]
+        assert job_frames and job_frames[-1]["job"]["status"] == "completed"
         row = await wait_turn(pod, turn_id)
         assert row["status"] == "completed"
         assert row["response_text"] == "收尾完成"

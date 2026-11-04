@@ -2,15 +2,19 @@
 //（人工请求 = warn 描边，design-tokens §五）。
 // 头部：手掌图标 + 类型 + 请求编号（右侧 dim 注记：request_id · wait_kind）；
 // 标题、说明文字、选项按钮。提交闭环（api.md §5 human-input）：
-// - agent_question：{choice}（必属于 options），提交后 job 回 running；
+// - agent_question：{choice, text?}（choice 必属于 options；text 为选填补充
+//   说明，输入框有内容时点选项一并带上），提交后 job 回 running；
 // - declared + marker 契约：{text, verdict}（意见全文 + 结论选项，两者必填），
 //   提交后 job completed；declared 无契约：{text} 纯自由文本。
+// 提交成功统一弹复制轻提示（answer sent）——横幅收起依赖 podium 的 job 帧
+// 广播（api/turns.py 应答落库后 publish），toast 兜住空窗观感。
 // declared 等待的 waiting_request 由服务端从步骤 config 与 marker 枚举合成
 //（api.md §4.2d；podium U9 缺陷归位后 kind = "verdict" / "input"）。
 
 import { memo, useState } from "react";
 
 import { Icon } from "../../../components/icons";
+import { showToast } from "../../../components/toastStore";
 import { submitHumanInput } from "../../../lib/api/turns";
 import type { ServerEntry, WaitingRequest } from "../../../lib/api/types";
 import styles from "./HumanBanner.module.css";
@@ -60,9 +64,15 @@ function HumanBannerInner({
       return; // 契约步骤：意见全文与结论选项都必填（服务端同样 400 兜底）
     }
     setSubmitting(true);
-    const body = isQuestion ? { choice: verdict ?? "" } : { text: trimmed, ...(verdict ? { verdict } : {}) };
+    // agent 提问：choice 必填（必属 options），text 为选填补充说明（api.md §4.2f）
+    const body = isQuestion
+      ? { choice: verdict ?? "", ...(trimmed ? { text: trimmed } : {}) }
+      : { text: trimmed, ...(verdict ? { verdict } : {}) };
     submitHumanInput(server, sessionId, turnId, body)
       .then(() => {
+        // 成功反馈（2026-11-04 用户反馈：提交后成败不明）——横幅随后随 job
+        // 帧收起，toast 兜住「点了但没动静」的空窗
+        showToast("answer sent");
         onSubmitted();
       })
       .catch((error: unknown) => {
@@ -90,22 +100,35 @@ function HumanBannerInner({
       {request?.description && <div className={styles.description}>{request.description}</div>}
 
       {request && isQuestion ? (
-        <div className={styles.options}>
-          {request.options.map((option) => (
-            <button
-              key={option}
-              type="button"
-              className={`${styles.option} ${choice === option ? styles.optionActive : ""}`}
+        <>
+          <div className={styles.options}>
+            {request.options.map((option) => (
+              <button
+                key={option}
+                type="button"
+                className={`${styles.option} ${choice === option ? styles.optionActive : ""}`}
+                disabled={submitting}
+                onClick={() => {
+                  setChoice(option);
+                  submit(option);
+                }}
+              >
+                {option}
+              </button>
+            ))}
+          </div>
+          {/* 选填补充说明：api.md §4.2f 的 {choice, text?}——输入框有内容时点
+              选项会一并带上；空着点选项就是纯 choice 的快速应答 */}
+          <div className={styles.textRow}>
+            <input
+              className={styles.textInput}
+              value={text}
+              placeholder="Add a note (optional)…"
               disabled={submitting}
-              onClick={() => {
-                setChoice(option);
-                submit(option);
-              }}
-            >
-              {option}
-            </button>
-          ))}
-        </div>
+              onChange={(event) => setText(event.target.value)}
+            />
+          </div>
+        </>
       ) : (
         <>
           {isVerdict && (

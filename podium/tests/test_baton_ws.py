@@ -313,6 +313,63 @@ def human_request_event(session_id: str, event_id: str, **data) -> dict:
     return make_event("human_request", event_id=event_id, session_id=session_id, **payload)
 
 
+class FrameCollector:
+    """测试订阅器：把广播帧按序收进列表（断言人工应答后的 job 帧用）。"""
+
+    def __init__(self) -> None:
+        self.frames: list[dict] = []
+
+    def enqueue(self, frame: dict) -> bool:
+        self.frames.append(frame)
+        return True
+
+    def on_overflow(self) -> None:
+        return None
+
+
+@pytest.mark.asyncio
+async def test_human_answer_publishes_job_frame(podium_config) -> None:
+    """pause 等待经 human-input 应答后：立刻向网页客户端广播 job 帧
+    （waiting_human → running）——网页端人工请求横幅的显隐挂在该帧上，
+    不广播则横幅一直挂着（2026-11-04 用户反馈）。"""
+    template = {
+        "name": "t",
+        "entry": "a",
+        "steps": {"a": {"provider": "fake", "config": "c", "on_human_request": "pause"}},
+        "transitions": [{"from": "a", "when": {"status": "completed"}, "to": None}],
+    }
+    async with running_podium(podium_config) as pod:
+        session_id = await make_session(pod.store)
+        ctx = await open_orchestrated_job_turn(pod, session_id, template)
+        ws_session = await connect_ws(pod, ctx.token)
+        ws = ws_session[0]
+        try:
+            reply = await attach(ws, ctx, instance="baton@test/aaaaaa")
+            assert reply.type == aiohttp.WSMsgType.TEXT
+            await send_event(ws, human_request_event(session_id, "ev_hr_1"))
+            await assert_no_command(ws, 0.5)
+        finally:
+            await close_ws(ws_session)
+        job_row = await pod.store.get_job(ctx.job_id)
+        assert job_row["status"] == "waiting_human"
+        # 订阅会话广播后提交应答
+        collector = FrameCollector()
+        pod.bus.subscribe(subscriber=collector, session_id=session_id, sub_id="test_frames")
+        async with (
+            aiohttp.ClientSession() as http,
+            http.post(
+                f"{pod.base_url}/api/sessions/{session_id}/turns/{ctx.turn_id}/human-input",
+                json={"choice": "PostgreSQL", "text": "选 PG"},
+            ) as resp,
+        ):
+            assert resp.status == 202
+        job_frames = [f for f in collector.frames if f.get("frame") == "job"]
+        assert job_frames, "应答落库后必须广播 job 帧"
+        frame_job = job_frames[-1]["job"]
+        assert frame_job["status"] == "running"
+        assert frame_job["wait_kind"] is None
+
+
 @pytest.mark.asyncio
 async def test_human_request_template_step_defaults_terminate(podium_config) -> None:
     """A template step that does not declare on_human_request still falls back to terminate:

@@ -24,7 +24,7 @@ from podium.api.serializers import (
     resolve_workdir,
     turn_to_api,
 )
-from podium.appkeys import KEY_STORE, KEY_TURN_MANAGER
+from podium.appkeys import KEY_BUS, KEY_STORE, KEY_TURN_MANAGER
 from podium.conductor.human_request import (
     WAIT_KIND_AGENT_QUESTION,
     WAIT_KIND_DECLARED,
@@ -322,10 +322,11 @@ async def submit_human_input(request: web.Request) -> web.Response:
         return error_response(409, "not_waiting", "该 turn 没有等待中的人工确认节点")
     # The wait kind (wait_kind): old data without this field (NULL) is handled as declared
     wait_kind = job.get("wait_kind") or WAIT_KIND_DECLARED
+    bus = request.app[KEY_BUS]
     try:
         if wait_kind == WAIT_KIND_AGENT_QUESTION:
-            return await _submit_agent_answer(request, store, turn_manager, job, body)
-        return await _submit_declared_human_input(request, store, turn_manager, row, job, body)
+            return await _submit_agent_answer(request, store, turn_manager, bus, job, body)
+        return await _submit_declared_human_input(request, store, turn_manager, bus, row, job, body)
     except ServerShuttingDown as exc:
         # Caught at the entry layer: covers both branches (the declared branch resumes
         # the orchestration via resume_orchestrated_turn, which raises the exception)
@@ -337,8 +338,24 @@ def _has_content(value: object) -> bool:
     return isinstance(value, str) and bool(value.strip())
 
 
+async def _publish_job_frame(bus, store, session_id: str, turn_id: str, job_id: str) -> None:
+    """人工应答落库后向网页客户端广播 job 帧（job_to_api 全量行）。
+
+    进入等待时 baton_ws 侧会广播 job 帧；应答后的离开等待 / 完成同样必须
+    广播——网页端人工请求横幅的显隐挂在 job 状态上，不广播则横幅一直挂着，
+    用户无从知道这次提交是否生效（2026-11-04 用户反馈）。
+    """
+    row = await store.get_job(job_id)
+    if row is not None:
+        bus.publish(
+            session_id=session_id,
+            turn_id=turn_id,
+            frame={"frame": "job", "turn_id": turn_id, "job": job_to_api(row)},
+        )
+
+
 async def _submit_declared_human_input(
-    request: web.Request, store, turn_manager, row: dict, job: dict, body: dict
+    request: web.Request, store, turn_manager, bus, row: dict, job: dict, body: dict
 ) -> web.Response:
     """The submit of a declared wait (a template-declared human step): the current path.
 
@@ -378,6 +395,7 @@ async def _submit_declared_human_input(
     now = now_ts()
     if not await store.complete_human_job(job["job_id"], output_json=output_json, finished_at=now):
         return error_response(409, "not_waiting", "该人工确认已提交")
+    await _publish_job_frame(bus, store, session_id, turn_id, job["job_id"])
     # The human input materialization (§4.10.3): the full text is written into the message record attributed to the human job;
     # "previous step output" / final_response / artifact downstream uniformly take their values from this record
     await store.insert_message(
@@ -406,7 +424,7 @@ async def _submit_declared_human_input(
 
 
 async def _submit_agent_answer(
-    request: web.Request, store, turn_manager, job: dict, body: dict
+    request: web.Request, store, turn_manager, bus, job: dict, body: dict
 ) -> web.Response:
     """The submit of an agent_question wait (an agent-requested pause): the passthrough path.
 
@@ -441,6 +459,7 @@ async def _submit_agent_answer(
     # Land: the wait is released and the job goes back to running (a state guard — only one of concurrent submits takes effect)
     if not await store.resume_waiting_agent_job(job["job_id"]):
         return error_response(409, "not_waiting", "该人工请求已被处理")
+    await _publish_job_frame(bus, store, request.match_info["session_id"], turn_id, job["job_id"])
     answer = {
         "request_id": request_id,
         "choice": choice,

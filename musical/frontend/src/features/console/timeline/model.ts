@@ -193,7 +193,25 @@ function upsertJob(state: SessionTimeline, job: Job): SessionTimeline {
   const index = turnEntry.jobs.findIndex((item) => item.job_id === job.job_id);
   const jobs = index >= 0 ? turnEntry.jobs.map((item) => (item.job_id === job.job_id ? job : item)) : [...turnEntry.jobs, job];
   jobs.sort(compareJobs);
-  return { ...state, turns: { ...state.turns, [job.turn_id]: { ...turnEntry, jobs } } };
+  return syncTurnWaitMirror({ ...state, turns: { ...state.turns, [job.turn_id]: { ...turnEntry, jobs } } }, job.turn_id);
+}
+
+/** turn 级 wait_kind / waiting_request 是「当前等待 job」的镜像（服务端
+    get_turn 同口径：读 waiting_human 状态的 job 合成）。job 帧到达后按
+    jobs 重推一次——否则人工应答后 turn 上留着旧镜像，横幅的显隐第二
+    数据源不消失（2026-11-04 用户反馈）。 */
+function syncTurnWaitMirror(state: SessionTimeline, turnId: string): SessionTimeline {
+  const turnEntry = state.turns[turnId];
+  if (!turnEntry) {
+    return state;
+  }
+  const waiting = turnEntry.jobs.find((item) => item.status === "waiting_human") ?? null;
+  const turn = {
+    ...turnEntry.turn,
+    wait_kind: waiting?.wait_kind ?? null,
+    waiting_request: waiting?.waiting_request ?? null,
+  };
+  return { ...state, turns: { ...state.turns, [turnId]: { ...turnEntry, turn } } };
 }
 
 function compareJobs(a: Job, b: Job): number {
