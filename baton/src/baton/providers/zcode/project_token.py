@@ -134,6 +134,7 @@ def mint_project_token(home: Path, family: str) -> str | None:
     """
     origin = origin_for_family(family)
     if origin is None:
+        logger.info("项目令牌换取失败：family 无对应站点（family=%s）", family)
         return None
     cache_key = (origin, family)
 
@@ -146,6 +147,11 @@ def mint_project_token(home: Path, family: str) -> str | None:
 
     oauth_token = read_credential_store(home).get(f"oauth:{family}:access_token", "").strip()
     if not oauth_token:
+        logger.info(
+            "项目令牌换取失败：加密凭据库无 OAuth 登录态（family=%s，凭据键=oauth:%s:access_token）",
+            family,
+            family,
+        )
         return None
 
     for _attempt in range(2):
@@ -154,6 +160,11 @@ def mint_project_token(home: Path, family: str) -> str | None:
         if location is None:
             location = _locate_organization_project(origin, oauth_token)
             if location is None:
+                logger.info(
+                    "项目令牌换取失败：机构 / 项目定位失败（family=%s，第 %d 次尝试）",
+                    family,
+                    _attempt + 1,
+                )
                 return None
             with _cache_lock:
                 _location_cache[cache_key] = location
@@ -161,6 +172,12 @@ def mint_project_token(home: Path, family: str) -> str | None:
 
         key_id = _ensure_api_key(origin, oauth_token, org_id, project_id)
         if key_id is None:
+            logger.info(
+                "项目令牌换取失败：确保 API key 失败（family=%s，org=%s，project=%s）",
+                family,
+                org_id,
+                project_id,
+            )
             return None
         result = _request_access_token(origin, oauth_token, org_id, project_id, key_id)
         if result is _NOT_FOUND:
@@ -169,11 +186,18 @@ def mint_project_token(home: Path, family: str) -> str | None:
                 _location_cache.pop(cache_key, None)
             continue
         if result is None:
+            logger.info(
+                "项目令牌换取失败：换取访问令牌的请求未成功（family=%s，org=%s，project=%s）",
+                family,
+                org_id,
+                project_id,
+            )
             return None
         token, expires_at_ms = result
         with _cache_lock:
             _token_cache[cache_key] = _TokenEntry(token=token, expires_at_ms=expires_at_ms)
         return token
+    logger.info("项目令牌换取失败：定位过期重建后仍未成功（family=%s）", family)
     return None
 
 

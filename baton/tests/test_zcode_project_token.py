@@ -8,6 +8,7 @@ OAuth token 新鲜度判定的保守语义。
 
 import base64
 import json
+import logging
 import time
 import urllib.error
 from pathlib import Path
@@ -164,14 +165,16 @@ def test_mint_refreshes_after_expiry(tmp_path: Path, monkeypatch: pytest.MonkeyP
 
 
 def test_mint_returns_none_when_customer_info_fails(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
 ) -> None:
-    """getCustomerInfo 失败 → 换取返回 None，不抛异常。"""
+    """getCustomerInfo 失败 → 换取返回 None，不抛异常；失败点写 INFO 日志。"""
     home = make_home(tmp_path)
     http = FakeHttp(fail_customer_info=True)
     monkeypatch.setattr(pt.urllib.request, "urlopen", http)
 
-    assert pt.mint_project_token(home, "bigmodel") is None
+    with caplog.at_level(logging.INFO, logger="baton.zcode.project_token"):
+        assert pt.mint_project_token(home, "bigmodel") is None
+    assert any("机构 / 项目定位失败" in message for message in caplog.messages)
 
 
 def test_mint_rebuilds_location_after_404(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
@@ -198,28 +201,32 @@ def test_mint_accepts_api_key_field_shape(tmp_path: Path, monkeypatch: pytest.Mo
 
 
 def test_mint_returns_none_without_oauth_token(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
 ) -> None:
-    """凭据库里没有 OAuth token → 直接返回 None，不发 HTTP。"""
+    """凭据库里没有 OAuth token → 直接返回 None，不发 HTTP；失败点写 INFO 日志。"""
     home = tmp_path / "zhome"
     (home / "v2").mkdir(parents=True)
     http = FakeHttp()
     monkeypatch.setattr(pt.urllib.request, "urlopen", http)
 
-    assert pt.mint_project_token(home, "bigmodel") is None
+    with caplog.at_level(logging.INFO, logger="baton.zcode.project_token"):
+        assert pt.mint_project_token(home, "bigmodel") is None
     assert http.requests == []
+    assert any("加密凭据库无 OAuth 登录态" in message for message in caplog.messages)
 
 
 def test_mint_returns_none_for_unknown_family(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
 ) -> None:
-    """未知 family 没有可换取的账号服务 → None，不发 HTTP。"""
+    """未知 family 没有可换取的账号服务 → None，不发 HTTP；失败点写 INFO 日志。"""
     home = make_home(tmp_path)
     http = FakeHttp()
     monkeypatch.setattr(pt.urllib.request, "urlopen", http)
 
-    assert pt.mint_project_token(home, "unknown") is None
+    with caplog.at_level(logging.INFO, logger="baton.zcode.project_token"):
+        assert pt.mint_project_token(home, "unknown") is None
     assert http.requests == []
+    assert any("family 无对应站点" in message for message in caplog.messages)
 
 
 # ---- oauth_token_fresh ----

@@ -8,11 +8,13 @@ project_token 模块测试覆盖。
 """
 
 import json
+import logging
 from pathlib import Path
 
 import pytest
 
 from baton.providers.zcode.account import (
+    _individual_plan_context,
     coding_plan_request_auth,
     probe_credential_availability,
 )
@@ -158,9 +160,9 @@ def test_request_auth_falls_back_to_project_token(
 
 
 def test_request_auth_returns_none_when_mint_fails(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
 ) -> None:
-    """换取也失败 → 凭据应答如实返回 None（后端走失败路径）。"""
+    """换取也失败 → 凭据应答如实返回 None（后端走失败路径），拒绝写 WARNING 日志。"""
     from baton.providers.zcode import project_token
 
     table_path = write_table(tmp_path)
@@ -170,8 +172,48 @@ def test_request_auth_returns_none_when_mint_fails(
         encoding="utf-8",
     )
     monkeypatch.setattr(project_token, "mint_project_token", lambda home, family: None)
-    auth = coding_plan_request_auth("account:bigmodel-individual-coding-plan", table_path, home)
+    with caplog.at_level(logging.INFO, logger="baton.zcode.account"):
+        auth = coding_plan_request_auth("account:bigmodel-individual-coding-plan", table_path, home)
     assert auth is None
+    warnings = [r for r in caplog.records if r.levelno == logging.WARNING]
+    assert any(
+        "运行时凭据无法供给" in r.getMessage()
+        and "account:bigmodel-individual-coding-plan" in r.getMessage()
+        for r in warnings
+    )
+
+
+def test_request_auth_non_account_prefix_logs_warning(
+    tmp_path: Path, caplog: pytest.LogCaptureFixture
+) -> None:
+    """provider_id 非 account 前缀：拒绝并写 WARNING（带原 provider_id）。"""
+    table_path = write_table(tmp_path)
+    home = make_home(tmp_path)
+    with caplog.at_level(logging.INFO, logger="baton.zcode.account"):
+        auth = coding_plan_request_auth("thirdparty:some-provider", table_path, home)
+    assert auth is None
+    assert any(
+        "非 account 前缀" in r.getMessage() and "thirdparty:some-provider" in r.getMessage()
+        for r in caplog.records
+    )
+
+
+def test_individual_plan_context_rejection_logs_sub_reason(
+    tmp_path: Path, caplog: pytest.LogCaptureFixture
+) -> None:
+    """individual plan 判定不通过时写 INFO 日志，能看出卡在哪一个子判定。"""
+    table_path = write_table(tmp_path)
+    home = make_home(tmp_path)
+    # 内置表里没有这个 provider：规则未命中，走 id 后缀形态兜底，推导出 legacy id
+    # 后卡在 entitled 列表（不在本机可供给清单里）
+    with caplog.at_level(logging.INFO, logger="baton.zcode.account"):
+        context = _individual_plan_context("account:foo-individual-coding-plan", table_path, home)
+    assert context is None
+    assert any(
+        "provider 不在 entitled 列表" in r.getMessage()
+        and "account:foo-individual-coding-plan" in r.getMessage()
+        for r in caplog.records
+    )
 
 
 def test_probe_available_via_third_party_provider(tmp_path: Path) -> None:
