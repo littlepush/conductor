@@ -14,7 +14,7 @@ import { OPENED_SESSIONS_KEY } from "./keys";
 export interface OpenedSession {
   serverId: string;
   sid: string;
-  /** 首次打开时间（排序用：按登记顺序早打开在上；切换已登记的会话不刷新此时间） */
+  /** 首次打开时间（排序用：打开时间倒序、晚打开在上；切换已登记的会话不刷新此时间） */
   openedAt: string;
 }
 
@@ -26,10 +26,16 @@ function isOpenedSession(value: unknown): value is OpenedSession {
   return typeof item.serverId === "string" && typeof item.sid === "string" && typeof item.openedAt === "string";
 }
 
-/** 读已打开会话清单：坏数据返回空数组。 */
+/** 按 openedAt 倒序（晚打开在上）。同毫秒并列时保持原相对顺序（排序稳定）。 */
+function sortByOpenedAtDesc(items: OpenedSession[]): OpenedSession[] {
+  return [...items].sort((a, b) => (a.openedAt < b.openedAt ? 1 : a.openedAt > b.openedAt ? -1 : 0));
+}
+
+/** 读已打开会话清单：坏数据返回空数组；读入即归一为打开时间倒序（旧版本
+    存的是早打开在上的顺序，2026-11-04 排序口径改为晚打开在上）。 */
 export function loadOpenedSessions(): OpenedSession[] {
   const items = unwrapItems(readJson<unknown>(OPENED_SESSIONS_KEY, null), isOpenedSession) ?? [];
-  return items;
+  return sortByOpenedAtDesc(items);
 }
 
 /** 写已打开会话清单。 */

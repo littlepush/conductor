@@ -66,7 +66,10 @@ export function Sidebar({ forceExpanded = false }: { forceExpanded?: boolean }) 
   const fixtureSessions = fx.kind === "on" ? (fx.data.sessionsByServer ?? null) : null;
   const health = useServersHealth(servers, fixtureHealth);
 
-  // 走查批 G3：已打开清单（持久化）；fixture 态用固定数据充当已打开集合
+  // 走查批 G3：已打开清单（持久化）；fixture 态用固定数据充当已打开集合。
+  // 顺序口径差异：真实清单 = 打开时间倒序（最新在最上，openedSessions store
+  // 保证，2026-11-04 用户反馈定稿）；fixture 保持定稿图数组顺序不动——像素
+  // 基线的侧栏顺序以定稿图为准，真实排序改版不回流的定稿待改稿后重导出。
   const openedItems = useOpenedSessionsStore((s) => s.items);
   const opened = useMemo(() => {
     if (fixtureSessions !== null) {

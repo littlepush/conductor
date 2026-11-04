@@ -3,6 +3,12 @@
 // × = 从已打开列表移除（服务端会话保留，删除走会话头 ⋯ 菜单）；服务端全部
 // 会话的浏览与打开入口 = S1 弹窗 OPEN HISTORY 页签。
 //
+// 顺序口径（2026-11-04 用户反馈定稿：按打开时间倒排，最新打开的在最上，
+// 最老的在最下——推翻此前的「早打开在上」）：登记插到表头，清单即倒序；
+// 点击切换已登记的会话不改变顺序（2026-11-03 用户反馈保留：切换不应引起
+// 整个列表重排）。存量清单（旧版早打开在上的顺序）在 loadOpenedSessions
+// 读入时归一为倒序。
+//
 // 登记入口唯一：路由同步（app/sessionRouteSync.ts——侧栏 / S1 弹窗 / 发送新建 /
 // URL 直达四个入口最终都走路由，路由变化必然先经过订阅回调）。
 // 移除入口：closeInstance（侧栏 × 与服务器删除联动）。
@@ -23,12 +29,12 @@ export type OpenedSessionRef = OpenedSession;
 
 interface OpenedSessionsState {
   /**
-   * 已打开清单（登记顺序：早打开在上，与定稿图 S2 侧栏 #1 在顶一致）。
-   * 顺序只在登记（追加）与移除时变化；点击切换已登记的会话不改变顺序
+   * 已打开清单（顺序 = 打开时间倒序：最新打开在最上）。
+   * 顺序只在登记（插表头）与移除时变化；点击切换已登记的会话不改变顺序
    * （2026-11-03 用户反馈：切换会话不应引起整个列表重排）。
    */
   items: OpenedSession[];
-  /** 路由同步登记：已登记的保持原位不动，未登记的追加到表尾 */
+  /** 路由同步登记：已登记的保持原位不动，未登记的插到表头（最上） */
   register: (serverId: string, sid: string) => void;
   /** 从清单移除（侧栏 × / 服务器删除联动） */
   remove: (serverId: string, sid: string) => void;
@@ -54,11 +60,11 @@ export const useOpenedSessionsStore = create<OpenedSessionsState>((set, get) => 
   register: (serverId, sid) => {
     const key = itemKey(serverId, sid);
     // 已登记的保持原位与原时间：路由切换（点侧栏条目 / 浏览器后退）都走这里，
-    // 列表顺序只在新增（追加表尾）与移除时变化
+    // 列表顺序只在新增（插表头）与移除时变化
     if (get().items.some((item) => itemKey(item.serverId, item.sid) === key)) {
       return;
     }
-    const next = [...get().items, { serverId, sid, openedAt: new Date().toISOString() }];
+    const next = [{ serverId, sid, openedAt: new Date().toISOString() }, ...get().items];
     set({ items: next });
     persist(next);
   },
