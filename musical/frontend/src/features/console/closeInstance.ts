@@ -50,7 +50,8 @@ function purgeInstance(ref: SessionInstanceRef): void {
     useFileViewerStore.getState().close();
   }
   useSessionInstancesStore.getState().evict(ref);
-  // 走查批 G3：× = 从「已打开列表」移除（侧栏条目消失；服务端会话保留）
+  // 走查批 G3：× = 从「已打开列表」移除（本地立即消失并异步同步到服务端；
+  // 服务端会话保留）
   useOpenedSessionsStore.getState().remove(ref.serverId, ref.sessionId);
 }
 

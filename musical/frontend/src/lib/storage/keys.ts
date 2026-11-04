@@ -36,13 +36,6 @@ export const INSPECTOR_COLLAPSED_KEY = "conductor.inspectorCollapsed";
 export const TEMPLATE_LAYOUT_KEY = "conductor.templateLayout";
 
 /**
- * 已打开的会话清单（走查批 G3 侧栏数据源改版）：侧栏只列已打开的会话，
- * 这份清单持久化（刷新 / 重启不丢）；读写见 lib/storage/openedSessions.ts。
- * 形如 {"version": 1, "items": [{serverId, sid, openedAt}]}。
- */
-export const OPENED_SESSIONS_KEY = "conductor.openSessions";
-
-/**
  * 文件查看抽屉宽度（px 纯数字，2026-11-03 用户反馈：抽屉支持左右拖动放大
  * 可视区域后记忆宽度）。读写直接走 lib/storage/json.ts 的 readJson/writeJson。
  */

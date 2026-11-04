@@ -8,6 +8,7 @@ import { applyTokenBootstrap } from "./app/tokenBootstrap";
 import { installSessionRouteSync } from "./app/sessionRouteSync";
 import { installDevConsole } from "./dev/console";
 import { router } from "./router";
+import { refreshOpenedSessions } from "./stores/openedSessions";
 import { initPanels } from "./stores/panels";
 import { initServers } from "./stores/servers";
 import { initUiPrefs } from "./stores/ui";
@@ -30,6 +31,9 @@ initPanels();
 // 渲染前注册路由订阅同步激活：#/session/:sid 在渲染前 touch 实例注册表 +
 // 当前服务器跟随（会话页多实例方案 §4.4）
 installSessionRouteSync(router);
+// 路由同步登记之后：启动拉取已打开会话清单（api.md §4.6，清单跟服务端走）。
+// 全量重建以成功响应为准；启动竞态（刷新先于登记返回）由 store 的登记回调收敛
+void refreshOpenedSessions();
 // 渲染前注册服务器删除联动：清单里消失的服务器 → 其全部实例关闭（方案 §4.3）
 installServerRemovalSync();
 // DEV 构建暴露控制台句柄，供数据层手动冒烟（不进生产产物）
