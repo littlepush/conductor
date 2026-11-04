@@ -48,7 +48,7 @@ from pathlib import Path
 
 import aiosqlite
 
-SCHEMA_VERSION = 10
+SCHEMA_VERSION = 11
 
 _SCHEMA_SQL = """
 CREATE TABLE IF NOT EXISTS meta (
@@ -284,6 +284,16 @@ CREATE TABLE IF NOT EXISTS stats_turns_archive (
 CREATE TABLE IF NOT EXISTS stats_jobs_archive (
     kind       TEXT,
     created_at TEXT NOT NULL
+);
+
+-- schema v11: the opened-session list of the Web UI (2026-11-04 user decision:
+-- the list follows the server, so any browser / computer connecting to this
+-- podium sees the same sidebar). One row per opened session; opened_at is the
+-- first-open time (re-registering keeps the original time and position) and
+-- is the descending sort key of GET /api/opened-sessions.
+CREATE TABLE IF NOT EXISTS opened_sessions (
+    session_id TEXT PRIMARY KEY,
+    opened_at  TEXT NOT NULL
 );
 """
 
@@ -535,6 +545,12 @@ class Database:
             # v9 -> v10: 统计归档表（2026-11-03 用户口径：删除会话不回收已产生的
             # 用量统计）。纯新表、不动存量数据：建表语句已在上面的完整 schema 里
             # （IF NOT EXISTS，重复执行无害），无需额外迁移语句。
+            pass
+        if version is not None and version < 11:
+            # v10 -> v11: opened_sessions 表（2026-11-04 用户口径：侧栏已打开会话
+            # 清单跟服务端走，任何浏览器连到本 podium 看到同一份清单）。纯新表、
+            # 不动存量数据：建表语句已在上面的完整 schema 里（IF NOT EXISTS，
+            # 重复执行无害），无需额外迁移语句。
             pass
         await conn.execute(
             "INSERT INTO meta(key, value) VALUES ('schema_version', ?)"

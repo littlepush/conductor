@@ -144,6 +144,26 @@ curl -X DELETE http://127.0.0.1:4099/api/sessions/cs_xxx
 # 204
 ```
 
+### 已打开会话清单（schema v11）
+
+Web 界面侧栏的「已打开」清单跟服务端走（`opened_sessions` 表）：任何浏览器 /
+电脑连到同一台 podium 看到同一份清单，切换电脑不用重新找会话。登记取首次
+打开的时间与位置（重复登记不改动）；删除会话时登记随级联一并清理。
+
+```bash
+curl http://127.0.0.1:4099/api/opened-sessions
+# {"items": [{"session_id": "cs_xxx", "opened_at": "…"}], "total": 1}（晚打开在上）
+
+# 登记为已打开（会话不存在 404；重复登记保持原 opened_at）
+curl -X POST http://127.0.0.1:4099/api/opened-sessions \
+  -H 'Content-Type: application/json' -d '{"session_id": "cs_xxx"}'
+
+# 从清单移除（会话本身保留；未登记 404）
+curl -X DELETE http://127.0.0.1:4099/api/opened-sessions/cs_xxx
+```
+
+详见 api.md §4.6。
+
 ### 实时订阅（随 S4 阶段交付）
 
 用 wscat 订阅一个会话的实时事件流：

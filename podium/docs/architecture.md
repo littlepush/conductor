@@ -67,6 +67,7 @@ podium/
 │       ├── stats.py          # 用量统计（W7）：GET /api/stats 七组指标只读聚合（Python 侧聚合，口径见 api.md §14）
 │       ├── turns.py          # 追加（忙时入队，双形态 202）/ 列表 / 详情 / 取消（历史查询在 history）
 │       ├── queue.py          # 排队队列：GET 列表 / POST run（抢占）/ DELETE 撤销
+│       ├── opened_sessions.py # 已打开会话清单：GET 全量 / POST 登记（INSERT OR IGNORE，首开时间与位置不变）/ DELETE 移除；删除会话随级联清理
 │       ├── history.py        # messages / tool_calls / events 查询
 │       └── providers.py      # providers 三接口（路由；采集在 metadata_service）
 └── tests/
@@ -90,6 +91,7 @@ podium/
     ├── test_uploads.py       # W11：存储生命周期单测（文件名清洗 / 重名后缀 / 归属判定 / claim 重写 / 24 小时清理）
     ├── test_api_uploads.py   # W11：POST /api/uploads（多文件 / 50 MiB 拒绝 / 鉴权）/ 级联删除 / 启动清理
     ├── test_terminal.py      # W9：/ws/terminal 全流程（输入回显 / resize / 退出）/ 进程回收 / 鉴权矩阵 / 并发上限 / 环形缓冲丢旧 / 慢消费者断开
+    ├── test_api_opened_sessions.py # 已打开会话清单：登记 / 倒序 / 重复登记位置不变 / 移除 / 校验矩阵 / 删除会话级联清理
     ├── test_shutdown.py      # 关停修复回归（T1 进程内多连接关闭 / T2 在途 turn 收尾 / T3 关停标记与入口防护 / T4 对账汇合上限 / TerminalManager.close_all）
     └── e2e/
         ├── test_e2e_baton.py # S1 起：真实 baton + fake agent 全链路写入
