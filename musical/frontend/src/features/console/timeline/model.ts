@@ -1083,6 +1083,49 @@ export interface FileRow {
 /** file 类动作集合（FILES 行 / 文件查看入口共用同一口径） */
 export const FILE_ACTIONS = new Set(["write_file", "edit_file", "delete_file", "move_file"]);
 
+// 展示时的路径过滤（黑名单式，不限制字符集——中文等非 ASCII 文件名不误伤）：
+// 含 shell 元字符 / 空白的 token（`2>/dev/null;`、`$(ls …`、`getByRole('…`）、
+// URL（`http:` / `host:port` 分段）、glob、纯数字 basename（`0.5`）、/dev/null
+// 都不可能是真实文件路径。baton 的语义分析（fix/shell-targets-sniffing）已彻底
+// 解决新事件的误报，这里挡的是历史事件（已写入数据库）里存在的垃圾 targets
+// ——数据不可重写，展示时必须自行过滤。
+const IMPLAUSIBLE_PATH = /[;|&<>(){}$*?[\]'"`\\\s]/;
+const SCHEME_LIKE = /^[A-Za-z][A-Za-z0-9+.-]*:$/;
+const HOST_PORT_LIKE = /^[A-Za-z0-9.-]+:[0-9]+$/;
+const NUMBER_LIKE = /^[0-9][0-9.,]*$/;
+
+/** targets / 文件链接候选的展示过滤：明显不是文件路径的返回 false。 */
+export function isPlausibleFilePath(path: string): boolean {
+  if (!path || path === "." || path === "..") {
+    return false;
+  }
+  if (IMPLAUSIBLE_PATH.test(path)) {
+    return false;
+  }
+  // normpath 之后不会留双斜杠——有就是 URL（http://）被拼进路径的痕迹
+  if (path.includes("//") || path.startsWith("~")) {
+    return false;
+  }
+  if (path === "/dev/null" || path.endsWith("/dev/null")) {
+    return false;
+  }
+  // URL 分段：绝对路径里混进的 `http:` / `localhost:5173` 段（真文件名不含 :）；
+  // `~` 段是旧版 ~ 未展开拼进 workdir 的痕迹（新版 baton 已展开）
+  const segments = path.split("/");
+  const basename = segments[segments.length - 1];
+  if (NUMBER_LIKE.test(basename)) {
+    return false;
+  }
+  return segments.every(
+    (segment) =>
+      segment === "" ||
+      (segment !== "~" &&
+        !segment.includes("::") &&
+        !SCHEME_LIKE.test(segment) &&
+        !HOST_PORT_LIKE.test(segment)),
+  );
+}
+
 /**
  * FILES 行计算：取 turn 内 file 类 tool_call 的 targets（绝对路径），
  * 相对 turn.workdir 展示；根外置灰。增删行数从 content 文本尽力推导
@@ -1107,6 +1150,10 @@ export function fileRows(entry: TurnTimeline): FileRow[] {
     for (const target of targets) {
       // 工作目录本身不是改动文件（Issue #40：shell 工具会把当前目录报成路径），跳过
       if (target === workdir || target === workdir.replace(/\/+$/, "")) {
+        continue;
+      }
+      // 历史垃圾 targets 的展示过滤（见 isPlausibleFilePath 注释）
+      if (!isPlausibleFilePath(target)) {
         continue;
       }
       const { display, outsideRoot } = relativizePath(target, workdir);
@@ -1202,6 +1249,30 @@ export function extractContentText(content: unknown): string {
     return content.map(extractChunkText).join("");
   }
   return extractChunkText(content);
+}
+
+/** 从 tool 快照的 raw.rawInput 提取 shell 命令串（command/cmd/script/shell 键）。
+ *  Bash 类工具行的摘要来源：行头展示命令本身而不是工具 title——title 对
+ *  shell 类工具只是 "Bash"，看不出做了什么；raw 随 tool_call 事件快照自带
+ *  （WS 实时与补洞翻页的 payload 同构），历史 turn 同样可用
+ *  （2026-11-04 用户反馈：bash 应该展示具体命令）。 */
+export function toolCommandText(tool: ToolCall): string | null {
+  const raw = tool.raw;
+  if (!raw || typeof raw !== "object") {
+    return null;
+  }
+  const input = (raw as { rawInput?: unknown }).rawInput;
+  if (!input || typeof input !== "object") {
+    return null;
+  }
+  const record = input as Record<string, unknown>;
+  for (const key of ["command", "cmd", "script", "shell"]) {
+    const value = record[key];
+    if (typeof value === "string" && value.trim()) {
+      return value.trim();
+    }
+  }
+  return null;
 }
 
 // ---------- 派生：Export Transcript ----------

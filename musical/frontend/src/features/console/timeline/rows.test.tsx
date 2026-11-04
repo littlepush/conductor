@@ -143,6 +143,91 @@ describe("ToolCallRow 悬停提示（2026-11-04 用户反馈：id / start / dura
   });
 });
 
+describe("ToolCallRow Bash 命令摘要（2026-11-04 用户反馈：bash 展示具体命令）", () => {
+  function bashTool(overrides: Partial<ToolCall> = {}): ToolCall {
+    return {
+      ...readFileTool(),
+      title: "Bash",
+      name: null,
+      kind: "execute",
+      action: "execute",
+      targets: [],
+      raw: { rawInput: { command: "grep -rn \"def main\" src/ --include=\"*.py\"" } },
+      ...overrides,
+    };
+  }
+
+  it("无可点文件目标时，行头展示命令首行而不是裸 title", () => {
+    const { container } = renderRow(bashTool());
+    const title = container.querySelector('[class*="toolTitle"]')!;
+    expect(title.textContent).toContain('grep -rn "def main" src/');
+    expect(title.getAttribute("title")).toContain('grep -rn "def main" src/');
+  });
+
+  it("多行命令只取首行（heredoc / python -c 的后续行不进摘要）", () => {
+    const tool = bashTool({
+      raw: { rawInput: { command: "python3 - <<'PY'\nimport json\ndata = json.load(open('x'))\nPY" } },
+    });
+    const { container } = renderRow(tool);
+    const title = container.querySelector('[class*="toolTitle"]')!;
+    expect(title.textContent).toContain("python3 - <<'PY'");
+    expect(title.textContent).not.toContain("json.load");
+  });
+
+  it("raw 无命令串时回退 tool.title", () => {
+    const { container } = renderRow(bashTool({ raw: null, title: "Bash" }));
+    expect(container.querySelector('[class*="toolTitle"]')!.textContent).toBe("Bash");
+  });
+
+  it("有可点文件目标的行不受影响（write_file 仍渲染文件链接）", () => {
+    const tool = bashTool({
+      action: "write_file",
+      targets: ["/home/u/proj/out.txt"],
+      raw: { rawInput: { command: "cat a.md > out.txt" } },
+    });
+    const { container } = renderRow(tool);
+    expect(container.querySelector('[class*="toolFileLink"]')!.textContent).toContain("out.txt");
+    expect(container.querySelector('[class*="toolTitle"]')).toBeNull();
+  });
+
+  it("历史垃圾 targets（2>/dev/null 等）不渲染成链接，回退命令摘要", () => {
+    const tool = bashTool({
+      action: "write_file",
+      targets: ["/home/u/proj/2>/dev/null"],
+      raw: { rawInput: { command: "ls ~/.conductor/podium/ 2>/dev/null | head" } },
+    });
+    const { container } = renderRow(tool);
+    expect(container.querySelector('[class*="toolFileLink"]')).toBeNull();
+    expect(container.querySelector('[class*="toolTitle"]')!.textContent).toContain(
+      "ls ~/.conductor/podium/",
+    );
+  });
+});
+
+describe("isPlausibleFilePath 展示过滤（历史垃圾 targets）", () => {
+  it("含 shell 元字符 / URL / 纯数字 / /dev/null 的 targets 一律不是文件路径", async () => {
+    const { isPlausibleFilePath } = await import("./model");
+    // 真实历史垃圾样本（取自 podium 数据库中的历史事件）
+    expect(isPlausibleFilePath("/ws/2>/dev/null")).toBe(false);
+    expect(isPlausibleFilePath("/ws/2>/dev/null;")).toBe(false);
+    expect(isPlausibleFilePath("/ws/1.5;")).toBe(false);
+    expect(isPlausibleFilePath("/ws/0.5")).toBe(false);
+    expect(isPlausibleFilePath("http:/localhost:5173/web")).toBe(false);
+    expect(isPlausibleFilePath("/ws/http:/127.0.0.1:4099/api/health")).toBe(false);
+    expect(isPlausibleFilePath("/ws/.playwright-cli/page-*.yml")).toBe(false);
+    expect(isPlausibleFilePath("/ws/.playwright-cli/$(ls")).toBe(false);
+    expect(isPlausibleFilePath("/ws/getByRole('button', { name: 'Files' })")).toBe(false);
+    expect(isPlausibleFilePath("/dev/null")).toBe(false);
+    expect(isPlausibleFilePath("~/.conductor/podium")).toBe(false);
+    expect(isPlausibleFilePath("/ws/~/.conductor/podium/podium.db")).toBe(false);
+    // 真实路径不误伤（含中文文件名）
+    expect(isPlausibleFilePath("/ws/src/a/b.ts")).toBe(true);
+    expect(isPlausibleFilePath("musical/frontend/rows.test.tsx")).toBe(true);
+    expect(isPlausibleFilePath("/ws/前端/组件.tsx")).toBe(true);
+    expect(isPlausibleFilePath("out.json")).toBe(true);
+  });
+});
+
 describe("ThinkingBlock 默认态", () => {
   it("默认收起：不渲染正文，提示 collapsed · click to expand", () => {
     const { container } = render(<ThinkingBlock text="推理正文" durationSec={4.1} live={false} />);

@@ -13,7 +13,14 @@ import type { Artifact, Job, ToolCall } from "../../../lib/api/types";
 import type { ServerEntry } from "../../../lib/api/types";
 import { useFileViewerStore } from "../../../stores/fileViewer";
 import { formatTokenCount } from "../../../lib/format";
-import { extractContentText, FILE_ACTIONS, relativizePath, toolUsageFor } from "./model";
+import {
+  extractContentText,
+  FILE_ACTIONS,
+  isPlausibleFilePath,
+  relativizePath,
+  toolCommandText,
+  toolUsageFor,
+} from "./model";
 import { coerceDiffText } from "../../file-viewer/diff";
 import type { VerdictRender } from "./model";
 import { useTimelineStore } from "./store";
@@ -140,7 +147,12 @@ function ToolCallRowInner({ server, sessionId, turnId, tool, workdir, note = nul
   const openFile = useFileViewerStore((s) => s.open);
   const absoluteTarget =
     Array.isArray(tool.targets) && tool.targets.length > 0 ? String(tool.targets[0]) : null;
-  const viewableAction = absoluteTarget !== null && (tool.action === "read_file" || FILE_ACTIONS.has(tool.action));
+  // 历史垃圾 targets 的展示过滤（isPlausibleFilePath）：明显不是路径的
+  // targets 不渲染成链接（点了也必然 File not found），行头回退命令摘要
+  const viewableAction =
+    absoluteTarget !== null &&
+    isPlausibleFilePath(absoluteTarget) &&
+    (tool.action === "read_file" || FILE_ACTIONS.has(tool.action));
   const fileTarget = viewableAction && absoluteTarget ? relativizePath(absoluteTarget, workdir) : null;
   const diffText = tool.kind === "edit" ? coerceDiffText(extractContentText(tool.content)) : "";
 
@@ -198,6 +210,9 @@ function ToolCallRowInner({ server, sessionId, turnId, tool, workdir, note = nul
   const contentText = extractContentText(tool.content);
   const inputSummary = raw ? summarize(raw.input) : "";
   const outputSummary = raw ? summarize(raw.output) : "";
+  // Bash 类工具（无可点文件目标时）行头展示命令首行——title 只是 "Bash"
+  // 看不出做了什么；命令全文放原生 title 悬停可见（2026-11-04 用户反馈）
+  const commandText = toolCommandText(tool);
 
   // 无 raw 时的按动作推导摘要（raw 到达后以其为准）：
   // write/edit/read 的 input/output 一句话（设计稿 S2 展开形态）
@@ -278,9 +293,11 @@ function ToolCallRowInner({ server, sessionId, turnId, tool, workdir, note = nul
         ) : (
           <span
             className={`${styles.toolTitle} ${fileTarget?.outsideRoot ? styles.toolTitleOutside : ""}`}
-            title={fileTarget?.outsideRoot ? "outside workdir · file viewer unavailable" : tool.title ?? ""}
+            title={commandText ?? (fileTarget?.outsideRoot ? "outside workdir · file viewer unavailable" : tool.title ?? "")}
           >
-            {tool.title ?? ""}
+            {commandText
+              ? truncate(commandText.split("\n")[0], 140)
+              : tool.title ?? ""}
           </span>
         )}
         {duration && <span className={styles.toolTime}>{duration}</span>}
