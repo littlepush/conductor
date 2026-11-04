@@ -2,7 +2,8 @@
 
 覆盖：成批写库后按序应用（顺序不因成批而乱）；重复帧的标志正确传递；
 消费协程异常时关闭连接（baton 重连整体重发的语义）；停止哨兵在批量取帧
-窗口被取到也能正确收尾（真实 bug 回归：哨兵曾被卷进批次）。
+窗口被取到也能正确收尾（真实 bug 回归：哨兵曾被卷进批次）；
+写确认调度（闭合边界立即确认、无闭合按最小间隔节流、确认位置取批次末帧）。
 """
 
 from __future__ import annotations
@@ -38,6 +39,13 @@ def _frame(event_id: str, event: str = "notice") -> dict:
     }
 
 
+def _chunk(event_id: str, message_id: str) -> dict:
+    """一条流式输出帧（闭合判定依据 data.message_id 的变化）。"""
+    frame = _frame(event_id, "message_chunk")
+    frame["data"] = {"message_id": message_id}
+    return frame
+
+
 class _Recorder:
     """应用回调的记录器：可注入异常（第 n 次调用抛出）。"""
 
@@ -52,11 +60,23 @@ class _Recorder:
         self.calls.append((event_id, inserted))
 
 
+class _AckRecorder:
+    """写确认回调的记录器。"""
+
+    def __init__(self) -> None:
+        self.calls: list[tuple[str, bool]] = []
+
+    async def __call__(self, last_event_id: str, should_ack: bool) -> None:
+        self.calls.append((last_event_id, should_ack))
+
+
 async def _run_ingestor(
     store: Store,
     frames: list[dict],
     *,
     recorder: _Recorder | None = None,
+    ack_recorder: _AckRecorder | None = None,
+    ack_min_interval: float | None = None,
 ) -> tuple[_Recorder, BaseException | None]:
     """把一串帧灌进管道跑到停止，返回（记录器，失败异常或 None）。"""
     recorder = recorder or _Recorder()
@@ -67,6 +87,11 @@ async def _run_ingestor(
     async def close_connection(_exc: BaseException) -> None:
         failures.append(_exc)
 
+    kwargs: dict = {}
+    if ack_recorder is not None:
+        kwargs["on_persisted"] = ack_recorder
+    if ack_min_interval is not None:
+        kwargs["ack_min_interval"] = ack_min_interval
     ingestor = EventIngestor(
         store=store,
         turn_id=turn_id,
@@ -74,6 +99,7 @@ async def _run_ingestor(
         job_id=None,
         apply_event=recorder,
         close_connection=close_connection,
+        **kwargs,
     )
     ingestor.start()
     for frame in frames:
@@ -176,5 +202,115 @@ async def test_put_fails_after_pipeline_failure(tmp_path: Path) -> None:
             await asyncio.sleep(0.01)
         with pytest.raises(ConnectionError):
             await ingestor.put(_frame("ev_after"))
+    finally:
+        await db.close()
+
+
+# ---- 写确认调度（协议 §6 确认应答）----
+
+
+@pytest.mark.asyncio
+async def test_ack_fires_on_message_closure(tmp_path: Path) -> None:
+    """闭合边界立即确认：message_id 切换即使远超节流间隔也触发 ack。
+
+    全部帧先入队再启动消费协程，保证它们落在同一批次里（确定性的批次构造）。
+    """
+    db, store = await _make_store(tmp_path)
+    try:
+        acks = _AckRecorder()
+        ingestor = EventIngestor(
+            store=store,
+            turn_id=new_turn_id(),
+            session_id=new_session_id(),
+            job_id=None,
+            apply_event=_Recorder(),
+            close_connection=lambda _exc: asyncio.sleep(0),
+            on_persisted=acks,
+            ack_min_interval=9999.0,
+        )
+        for event_id, message_id in (("ev_c1", "msg_a"), ("ev_c2", "msg_a"), ("ev_c3", "msg_b")):
+            ingestor._queue.put_nowait(_chunk(event_id, message_id))  # noqa: SLF001 - 测试构造批次
+        ingestor._queue.put_nowait(_frame("ev_tail"))  # noqa: SLF001 - 测试构造批次
+        ingestor.start()
+        await ingestor.stop_and_drain()
+        # 一个批次一次确认：批次里有闭合边界（msg_a -> msg_b），确认位置取批次末帧
+        assert acks.calls == [("ev_tail", True)]
+    finally:
+        await db.close()
+
+
+@pytest.mark.asyncio
+async def test_ack_throttled_without_closure(tmp_path: Path) -> None:
+    """无闭合边界：首批立即确认，节流间隔内的后续批次不再确认。"""
+    db, store = await _make_store(tmp_path)
+    try:
+        acks = _AckRecorder()
+        ingestor = EventIngestor(
+            store=store,
+            turn_id=new_turn_id(),
+            session_id=new_session_id(),
+            job_id=None,
+            apply_event=_Recorder(),
+            close_connection=lambda _exc: asyncio.sleep(0),
+            on_persisted=acks,
+            ack_min_interval=9999.0,
+        )
+        ingestor.start()
+        # 第一批：同一条消息的连续块，无闭合边界，但首批立即确认
+        await ingestor.put(_chunk("ev_1", "msg_a"))
+        deadline = asyncio.get_running_loop().time() + 5
+        while not acks.calls:
+            assert asyncio.get_running_loop().time() < deadline, "等首批确认超时"
+            await asyncio.sleep(0.01)
+        assert acks.calls == [("ev_1", True)]
+        # 第二批：仍无闭合边界，处于节流间隔内——确认位置推进（回调逐批次触发）
+        # 但一律不下发 ack；批次边界随消费节奏浮动，断言只看调度结果
+        await ingestor.put(_chunk("ev_2", "msg_a"))
+        await ingestor.put(_frame("ev_3"))
+        await asyncio.sleep(0.05)
+        await ingestor.stop_and_drain()
+        assert acks.calls[0] == ("ev_1", True)
+        assert all(not should_ack for _, should_ack in acks.calls[1:])
+        assert acks.calls[-1][0] == "ev_3"
+    finally:
+        await db.close()
+
+
+@pytest.mark.asyncio
+async def test_ack_every_batch_when_interval_zero(tmp_path: Path) -> None:
+    """节流间隔为 0：每个批次都确认（确认位置逐批推进）。"""
+    db, store = await _make_store(tmp_path)
+    try:
+        acks = _AckRecorder()
+        ingestor = EventIngestor(
+            store=store,
+            turn_id=new_turn_id(),
+            session_id=new_session_id(),
+            job_id=None,
+            apply_event=_Recorder(),
+            close_connection=lambda _exc: asyncio.sleep(0),
+            on_persisted=acks,
+            ack_min_interval=0.0,
+        )
+        ingestor.start()
+        for i in range(3):
+            await ingestor.put(_chunk(f"ev_{i}", "msg_a"))
+            await asyncio.sleep(0.05)
+        await ingestor.stop_and_drain()
+        assert [last_id for last_id, _ in acks.calls] == ["ev_0", "ev_1", "ev_2"]
+        assert all(should_ack for _, should_ack in acks.calls)
+    finally:
+        await db.close()
+
+
+@pytest.mark.asyncio
+async def test_no_ack_callback_is_fine(tmp_path: Path) -> None:
+    """未接写确认回调（老形态）：管道照常工作，行为与旧版一致。"""
+    db, store = await _make_store(tmp_path)
+    try:
+        frames = [_chunk("ev_c1", "msg_a"), _chunk("ev_c2", "msg_b")]
+        recorder, failure = await _run_ingestor(store, frames)
+        assert failure is None
+        assert [event_id for event_id, _ in recorder.calls] == ["ev_c1", "ev_c2"]
     finally:
         await db.close()

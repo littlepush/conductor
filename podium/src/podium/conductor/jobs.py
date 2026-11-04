@@ -128,6 +128,11 @@ class ActiveTurn:
     # An answer that has been submitted but not yet delivered to baton (stored while the WS is down during a pause wait;
     # resent after reconnect, the delivered flag marks whether it has been delivered)
     human_answer: dict[str, Any] | None = None
+    # The latest event_id from baton that has been persisted for this turn (advanced batch by batch by the write confirmation pipeline
+    # internal/ingest.py; the attach_ack on reconnect carries it, and baton only resends frames after this
+    # position). Only covers frames baton sent; podium's own events are not included; stored in memory,
+    # lost on restart — and on restart baton has already exited via parent process death detection, and the turn is reconciled and re-dispatched, so no correctness issue.
+    last_persisted_event_id: str | None = None
 
 
 def reconcile_exit(

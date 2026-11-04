@@ -517,12 +517,18 @@ Away）**，不发送额外帧。客户端按既有的断线重连退避处理�
 内部命令帧完整字段（协议 §3，照录）：
 
 ```json
-{"frame": "command", "cmd": "attach_ack", "cmd_id": null, "server_version": "0.1.0", "protocol": 1}
+{"frame": "command", "cmd": "attach_ack", "cmd_id": null, "server_version": "0.1.0", "protocol": 1, "last_event_id": "01ABC…（可选，重连且已有事件持久化时携带）"}
+{"frame": "command", "cmd": "ack", "cmd_id": "cmd_…", "session_id": "cs_x", "last_event_id": "01ABC…"}
 {"frame": "command", "cmd": "prompt", "cmd_id": "cmd_…", "session_id": "cs_x", "prompt": [{"type": "text", "text": "…"} | {"type": "resource_link", "uri": "file:///…", "name": "…"}]}
 {"frame": "command", "cmd": "cancel_turn", "cmd_id": "cmd_…", "session_id": "cs_x"}
 ```
 
 - **prompt 命令必带 `session_id`**（协议 §3；不符 baton 回 `session_mismatch`）；prompt 在收到 `session_started` 事件后下发，每连接只发一条；
+- **写确认（ack 命令）**：每批事件持久化之后按下发（携带本 turn 已持久化的最大
+  `event_id`；批次内出现消息闭合边界立即确认，长时间无闭合边界按最小间隔 1 秒
+  节流）——baton 收到即释放对应暂存帧，重连时凭 attach_ack 的 `last_event_id`
+  只补发缺口（协议 §6）。ack 是尽力而为：连接断开时不下发、也不重发，baton
+  重连后由 attach_ack 覆盖；
 - attach 校验：`protocol=1`、session 存在、session / provider 与**令牌归属的 job** 一致（编排场景按令牌定位其 job 的 provider 比对——T3 并行分支各持令牌，互不混淆）、在途 turn 匹配、`baton_instance` 活跃映射（首连认领 / 同 instance 重连映射回原 turn / 不同 instance → close 1008）。
 - **服务关停**：先 SIGTERM 在途 baton 进程并等待事件确认写入（对账任务汇合
   有 10 秒上限），之后关闭残留连接（关闭码 1001；正常情况下 baton 进程退出

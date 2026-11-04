@@ -250,6 +250,9 @@ async def test_session_subscription_receives_all_frame_kinds(podium_config) -> N
                 await feed()
                 # session_started triggers the server to send down the prompt (received on the baton connection)
                 prompt = await asyncio.wait_for(bws.receive(), timeout=5)
+                # 写确认引入的 ack 帧可能先到，跳过它等目标命令
+                while json.loads(prompt.data).get("cmd") == "ack":
+                    prompt = await asyncio.wait_for(bws.receive(), timeout=5)
                 assert json.loads(prompt.data)["cmd"] == "prompt"
                 # Collect client frames until the turn reaches a terminal state (with a timeout guard)
                 frames = []

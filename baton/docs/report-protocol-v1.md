@@ -3,9 +3,9 @@
 | 项目 | 内容 |
 | --- | --- |
 | 协议版本 | 1（`protocol` 字段恒为 1） |
-| 状态 | **已冻结**（P6 定稿；baton 侧实现与本文件一一对应，server 侧按本文件实现）；2026-10-21 按 P0 实测结论增补 §7.1（各 provider 人工请求的触发方法集合、载荷归一与应答形态、应答 agent 的专用错误码）；同日按 P1 实现增补 §3 命令表（`human_request_resolve`）与 §5.2 事件表（`human_request`，移除 `permission_request` 占位条目），协议版本不变；同日按 opencode 提问问题的排查结论修正 §7.1（opencode 的提问类方法改为 `elicitation/create`，并给 opencode 的结论补上版本号），协议版本不变；2026-10-22 按真机复测结论更正 §7.1（zcode 授权类改成真机触发并写明触发条件；opencode v2.1.2 的提问类错误码反应补上实测结论），协议版本不变；2026-10-22 按 kimi 2.1.1 复测结论增补：`human_request` 事件增 `tool_call_id` 字段（§5.2）、新增 §7.1.6（同一底层请求重复上报时的去重与决定复用）、§7.1.1 与 §7.1.2 补上 kimi 的两条提问路径与表单形态差异，协议版本不变；2026-10-22 按审阅意见把 §7.1.6 与设计决定 D-6 对齐（去重键写法与规则编号两处一致，补上 D-6 编号与决策记录出处），协议版本不变；2026-10-26 按 turn 用量真机实测结论给 §5.2 `turn_finished.usage` 加键（`input_tokens` / `output_tokens` 可选键，只加不删，向后兼容），协议版本不变；2026-11-03 按 Issue #51 的实施结论增补：§7.1.6 给没有 `tool_call_id` 的请求补文本替代键去重（zcode 被拒后重试同一问题不再被问第二次）、`human_request` 事件的 envelope `subagent` 字段可带子代理归属（能翻译出信号才带，其余如实 null），协议版本不变 |
+| 状态 | **已冻结**（P6 定稿；baton 侧实现与本文件一一对应，server 侧按本文件实现）；2026-11-04 按 2026-11-04 长 turn 暂存溢出真实故障（会话 cs_01m6h09qgykqemk65a77amfmvk 的 turn 累计 9999 帧触及上限被放弃）的修复结论增补：§3 命令表新增 `ack` 写确认命令、`attach_ack` 增可选键 `last_event_id`、§6 由三机制扩为四机制（写确认 + 断线最小重叠补发取代全量暂存整体重发），协议版本不变；2026-10-21 按 P0 实测结论增补 §7.1（各 provider 人工请求的触发方法集合、载荷归一与应答形态、应答 agent 的专用错误码）；同日按 P1 实现增补 §3 命令表（`human_request_resolve`）与 §5.2 事件表（`human_request`，移除 `permission_request` 占位条目），协议版本不变；同日按 opencode 提问问题的排查结论修正 §7.1（opencode 的提问类方法改为 `elicitation/create`，并给 opencode 的结论补上版本号），协议版本不变；2026-10-22 按真机复测结论更正 §7.1（zcode 授权类改成真机触发并写明触发条件；opencode v2.1.2 的提问类错误码反应补上实测结论），协议版本不变；2026-10-22 按 kimi 2.1.1 复测结论增补：`human_request` 事件增 `tool_call_id` 字段（§5.2）、新增 §7.1.6（同一底层请求重复上报时的去重与决定复用）、§7.1.1 与 §7.1.2 补上 kimi 的两条提问路径与表单形态差异，协议版本不变；2026-10-22 按审阅意见把 §7.1.6 与设计决定 D-6 对齐（去重键写法与规则编号两处一致，补上 D-6 编号与决策记录出处），协议版本不变；2026-10-26 按 turn 用量真机实测结论给 §5.2 `turn_finished.usage` 加键（`input_tokens` / `output_tokens` 可选键，只加不删，向后兼容），协议版本不变；2026-11-03 按 Issue #51 的实施结论增补：§7.1.6 给没有 `tool_call_id` 的请求补文本替代键去重（zcode 被拒后重试同一问题不再被问第二次）、`human_request` 事件的 envelope `subagent` 字段可带子代理归属（能翻译出信号才带，其余如实 null），协议版本不变 |
 | 权威性 | 本文件是 baton ↔ server 交互的唯一权威规范；与设计文档冲突时以本文件 + 代码为准 |
-| 最后更新 | 2026-11-03（Issue #51 阶段 E：§7.1.6 增补未决期间的重试规则——同键请求还在等决定时重发同一问题不再重复上报，两条请求共用同一个未决挂起，server 只记一次提问次数；协议仍为 1）。2026-11-03（Issue #51 阶段 C：§7.1.6 增补无 `tool_call_id` 请求的文本替代键去重、`human_request` 事件 envelope `subagent` 可带子代理归属；协议仍为 1）。2026-10-26（T7 审阅收尾：§5.2 键形说明补「时序边界」一条——晚于 prompt 应答 / turn 终态事件到达的 `usage_update` 不计入 `turn_finished.usage`，实现行为升级为协议承诺）。协议仍为 1，版本规则不变。2026-10-26（按 turn 用量真机实测结论给 §5.2 `turn_finished.usage` 加键：键形扩为 `{"input_tokens"?, "output_tokens"?, "used"?, "size"?, "cost"?}`，只加键不删键、旧消费方不受影响；数据来源按 provider 实测接入——ACP 类取 `session/prompt` 应答 usage 的 inputTokens / outputTokens，zcode 取 `turn.completed` 的 usage，kimi 2.1.1 不提供 input/output 与 cost（如实缺键，used / size 视会话协商），exec 模式恒 null；逐版本实测记录见 providers.md）。协议仍为 1，版本规则不变。2026-10-22（按审阅意见把 §7.1.6 与设计决定 D-6 对齐：去重键写法与规则编号两处一致——键一律写作 `(session_id, tool_call_id)`、命中规则三条的写法与代码一致，并写明 D-6 编号与决策记录出处）。协议仍为 1，版本规则不变。2026-10-22（按 kimi 2.1.1 复测结论增补：`human_request` 事件增 `tool_call_id` 字段（§5.2）、新增 §7.1.6「同一底层请求被重复上报时的处理」——kimi 被拒后退回老路时同一个问题只上报一次、不再问用户；§7.1.1 补上 kimi 的两条提问路径（取决于客户端能力声明）、§7.1.2 补上 kimi 的表单形态差异（没有自由填写字段、required 非空、字段没有 description、正文取 params.message）。协议仍为 1，版本规则不变。同日按真机复测结论更正 §7.1.1 / §7.1.2 / §7.1.3 / §7.1.4：zcode 授权类 `interaction/requestPermission` 从「源码推断」改成「真机触发」（zcode 3.15.3，会话执行模式 `build` / `guarded` 时触发，`yolo` 下不触发），并更正之前把 headless 自动放行范围说反的说法；opencode 提问类在 v2.1.2 上以专用错误码终止的收尾行为补上实测结论；表单字段的多选形态（`type` 是 `array`）如实记为待补。协议仍为 1，版本规则不变。2026-10-21（P1 审阅后补：§7.1.5 增「baton 侧不设内部超时」一条——超时与终止由 server 侧负责，避免 P2 / P3 的实现者误以为 baton 会自己计时；另修正测试注释里的用词。同日按 opencode 提问问题的排查结论修正 §7.1.1 / §7.1.2 / §7.1.3 / §7.1.4：opencode 的提问类请求改走 `elicitation/create`，所有 opencode 结论补上版本号。协议仍为 1，版本规则不变） |
+| 最后更新 | 2026-11-04（写确认应答落地：§3 新增 `ack` 命令、`attach_ack` 增可选键 `last_event_id`、§6 三机制扩为四机制——写确认与断线最小重叠补发取代全量暂存整体重发；暂存语义从"本 turn 全部帧留到结束"改为"只保留未确认帧"。协议仍为 1，只加键不删键）。2026-11-03（Issue #51 阶段 E：§7.1.6 增补未决期间的重试规则——同键请求还在等决定时重发同一问题不再重复上报，两条请求共用同一个未决挂起，server 只记一次提问次数；协议仍为 1）。2026-11-03（Issue #51 阶段 C：§7.1.6 增补无 `tool_call_id` 请求的文本替代键去重、`human_request` 事件 envelope `subagent` 可带子代理归属；协议仍为 1）。2026-10-26（T7 审阅收尾：§5.2 键形说明补「时序边界」一条——晚于 prompt 应答 / turn 终态事件到达的 `usage_update` 不计入 `turn_finished.usage`，实现行为升级为协议承诺）。协议仍为 1，版本规则不变。2026-10-26（按 turn 用量真机实测结论给 §5.2 `turn_finished.usage` 加键：键形扩为 `{"input_tokens"?, "output_tokens"?, "used"?, "size"?, "cost"?}`，只加键不删键、旧消费方不受影响；数据来源按 provider 实测接入——ACP 类取 `session/prompt` 应答 usage 的 inputTokens / outputTokens，zcode 取 `turn.completed` 的 usage，kimi 2.1.1 不提供 input/output 与 cost（如实缺键，used / size 视会话协商），exec 模式恒 null；逐版本实测记录见 providers.md）。协议仍为 1，版本规则不变。2026-10-22（按审阅意见把 §7.1.6 与设计决定 D-6 对齐：去重键写法与规则编号两处一致——键一律写作 `(session_id, tool_call_id)`、命中规则三条的写法与代码一致，并写明 D-6 编号与决策记录出处）。协议仍为 1，版本规则不变。2026-10-22（按 kimi 2.1.1 复测结论增补：`human_request` 事件增 `tool_call_id` 字段（§5.2）、新增 §7.1.6「同一底层请求被重复上报时的处理」——kimi 被拒后退回老路时同一个问题只上报一次、不再问用户；§7.1.1 补上 kimi 的两条提问路径（取决于客户端能力声明）、§7.1.2 补上 kimi 的表单形态差异（没有自由填写字段、required 非空、字段没有 description、正文取 params.message）。协议仍为 1，版本规则不变。同日按真机复测结论更正 §7.1.1 / §7.1.2 / §7.1.3 / §7.1.4：zcode 授权类 `interaction/requestPermission` 从「源码推断」改成「真机触发」（zcode 3.15.3，会话执行模式 `build` / `guarded` 时触发，`yolo` 下不触发），并更正之前把 headless 自动放行范围说反的说法；opencode 提问类在 v2.1.2 上以专用错误码终止的收尾行为补上实测结论；表单字段的多选形态（`type` 是 `array`）如实记为待补。协议仍为 1，版本规则不变。2026-10-21（P1 审阅后补：§7.1.5 增「baton 侧不设内部超时」一条——超时与终止由 server 侧负责，避免 P2 / P3 的实现者误以为 baton 会自己计时；另修正测试注释里的用词。同日按 opencode 提问问题的排查结论修正 §7.1.1 / §7.1.2 / §7.1.3 / §7.1.4：opencode 的提问类请求改走 `elicitation/create`，所有 opencode 结论补上版本号。协议仍为 1，版本规则不变） |
 
 > 版本规则：v1 阶段完全不考虑兼容性，字段随需增删；将来大规模发布时由用户明确
 > 通知再启用版本升级（`protocol` 字段届时递增）。
@@ -84,7 +84,8 @@ podium 按 turn spawn baton 时生成一次性随机令牌（256 位熵），经
 
 | cmd | 参数 | 说明 |
 | --- | --- | --- |
-| `attach_ack` | `server_version`、`protocol` | attach 应答；`protocol` 不匹配即拒 |
+| `attach_ack` | `server_version`、`protocol`、`last_event_id`（可选） | attach 应答；`protocol` 不匹配即拒。`last_event_id` 是 server 对本 turn 已持久化的最大 event_id（重连且已有事件落库时携带，首连省略）：baton 据此先释放已确认的暂存帧，只补发该位置之后的帧；不带该键（旧 server）时 baton 退回整体重发 |
+| `ack` | `session_id`、`last_event_id`、`cmd_id` | 写确认应答（§6）：`last_event_id` 及之前的事件帧 server 已持久化保存，baton 收到即释放对应暂存帧。确认不携带即无应答语义，baton 无须回应。旧 baton 不认识该命令，会回 error（`unknown_command`，可恢复）——两端同装发布，该组合只出现在升级间隙 |
 | `prompt` | `session_id`、`prompt[]`（ContentBlock 列表）、`cmd_id` | 下发本 turn 的 prompt。**时机契约：server 收到 `session_started` 事件后下发**。每个连接只应收到一条；第二条视为协议违反 → error（`duplicate_prompt`） |
 | `cancel_turn` | `session_id`、`cmd_id` | 取消在途 turn（baton 转发 session/cancel 给 agent） |
 | `human_request_resolve` | `session_id`、`job_id`、`request_id`、`action`、`choice`、`text`、`cmd_id` | 回答 agent 发起的人工请求（§7.1 的决定命令）。`action` 取 `terminate`（终止本轮）或 `answer`（给出答案）；`action=answer` 时 `choice` 必填（须属于该请求的 `options`），`text` 是可选的补充说明 |
@@ -247,7 +248,7 @@ session_started 时本 turn 全部 turn 级配置已生效或已降级上报）�
 3. `content` 原样透传（含不认识的自定义字段）。
 4. tool_call 状态统一五态机（pending/in_progress/completed/failed/cancelled）；
    update 只带变化字段，baton 补丁式合并后上报完整快照。
-5. 事件有序：单条 WS 保序；断线重连整体重发，重发先于新事件。
+5. 事件有序：单条 WS 保序；断线重连按确认位置只补发缺口（§6），重发先于新事件。
 6. `turn_finished` 必达：agent 崩溃时合成 `stop_reason=error`，状态机不悬空。
 7. 保真度显式声明：full / partial（catalog 静态标定）/ degraded（exec）。
 8. tool 的 `action` 永远有值：映射失败兜底 `other` 并保留 `name` / `raw`。
@@ -278,16 +279,26 @@ session_started 时本 turn 全部 turn 级配置已生效或已降级上报）�
   （含首 chunk 的 `synthetic_message_id`），不再上行 chunk——规范只有一份，
   实现位置可切换。
 
-## 6. 可靠性：event_id 去重 / 断线重发 / 退出码
+## 6. 可靠性：event_id 去重 / 写确认 / 断线补发 / 退出码
 
-三机制承担可靠性（无 watchdog、无 seq/ack）：
+四机制承担可靠性（无 watchdog、无逐帧确认）：
 
 1. **event_id 去重**：baton 是唯一发送方、单出口顺序发送；server 按事件
    `event_id` 去重。
-2. **断线重连整体重发**：事件先入内存暂存（上限 10000 条）；断线后指数退避重连
+2. **写确认（ack）**：server 每把一批事件持久化保存之后，按需下发 `ack` 命令
+   （携带已持久化的最大 `event_id`）。确认调度：批次内出现消息闭合边界
+   （`message_chunk` 的 `message_id` 变化，即前一条消息结束）立即确认；长时间
+   无闭合边界时按最小间隔节流（1 秒）。baton 收到即释放对应暂存帧——连接健康
+   时暂存量始终很小，长 turn 不会触及暂存上限。背景：2026-11-04 真实故障中，
+   一个 46 分钟的长 turn 累计 9999 帧，触及旧版"全量暂存到 turn 结束"的上限
+   10000 被主动放弃；写确认应答就是该故障的修复。
+3. **断线重连最小重叠补发**：事件先入内存暂存（只保留未确认帧，上限 10000 条，
+   触顶即 server 长时间未确认的真异常，放弃本 turn）；断线后指数退避重连
    （1s 起、倍增、上限 60s、加抖动）；重连成功 → 重新 attach（同一
-   `baton_instance`）→ **把暂存事件整体重发（先于新事件）**；server 去重落库。
-3. **退出码对账**：进程退出本身就是终态兜底信号——
+   `baton_instance`）→ 按 attach_ack 的 `last_event_id` 先释放已确认帧，
+   **只补发该位置之后的缺口（先于新事件）**；server 去重落库。确认位置缺省
+   （旧 server / 首连）时退回整体重发。
+4. **退出码对账**：进程退出本身就是终态兜底信号——
 
 | 退出码 | 含义 |
 | --- | --- |
@@ -551,9 +562,10 @@ v2.0.18 – v2.0.21 不会（kimi 提问类被取消时，模型说的是「你�
   应答通道都保持打开），只上报 `human_request` 事件，等 server 的决定命令。
   模板属性不传给 baton——决定点集中在 server 一处；
 - **断线不影响挂起**：baton ↔ server 的 WS 断线与 agent 端的等待是两条通道。
-  断线后 baton 主动重连（不等下一次发送——挂起时没有新事件可发），把暂存事件
-  整体重发；server 按 `event_id` 去重，但那条 `human_request` 事件会再次到达，
-  server 据此下发决定命令，挂起的请求照常恢复；
+  断线后 baton 主动重连（不等下一次发送——挂起时没有新事件可发），按确认位置
+  补发暂存缺口（若那条 `human_request` 事件已被确认释放则不重发，server 侧的
+  未决请求仍然有效）；未被确认时它会再次到达，server 按 `event_id` 去重并据此
+  下发决定命令，挂起的请求照常恢复；
 - **agent 自行收尾**：部分 agent 对自己的反向请求有内置超时，等不及就放弃并
   结束本轮。此时 `turn_finished` 先到，baton 释放挂起的请求（不再等人工），
   迟到的 `human_request_resolve` 被幂等回绝（error `bad_params`，不影响 turn）；

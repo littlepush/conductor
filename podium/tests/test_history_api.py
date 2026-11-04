@@ -103,6 +103,9 @@ async def feed_user_example(pod, session_id: str, ctx):
         },
     )
     prompt = await asyncio.wait_for(ws.receive(), timeout=5)
+    # 写确认引入的 ack 帧可能先到，跳过它等目标命令
+    while json.loads(prompt.data).get("cmd") == "ack":
+        prompt = await asyncio.wait_for(ws.receive(), timeout=5)
     assert json.loads(prompt.data)["cmd"] == "prompt"
     # the user example: four chunks (SSE style)
     for i, text in enumerate(("现在", "时间", "是", "2026-10-16")):

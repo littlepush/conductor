@@ -9,7 +9,9 @@ Connection lifecycle (protocol §1-§3, one process one connection per turn):
    the baton_instance active mapping (first connection claims it, a reconnect
    with the same instance maps back to the original turn, a different
    instance -> close 1008);
-3. The attach_ack reply (server_version + protocol);
+3. The attach_ack reply (server_version + protocol; on a reconnect it carries
+   last_event_id, the latest baton event_id already persisted, so baton only
+   resends frames after that position);
 4. Event uplink: an ingestion pipeline per connection (internal/ingest.py) —
    the read loop only enqueues, the consumer coroutine batch-commits the event
    rows in one transaction and then applies and broadcasts frame by frame in
@@ -141,17 +143,18 @@ async def ws_baton_handler(request: web.Request) -> web.WebSocketResponse:
                 baton_version=frame.get("baton_version"),
             )
 
-        await ws.send_str(
-            json.dumps(
-                {
-                    "frame": "command",
-                    "cmd": "attach_ack",
-                    "cmd_id": None,
-                    "server_version": __version__,
-                    "protocol": PROTOCOL_VERSION,
-                }
-            )
-        )
+        attach_ack: dict = {
+            "frame": "command",
+            "cmd": "attach_ack",
+            "cmd_id": None,
+            "server_version": __version__,
+            "protocol": PROTOCOL_VERSION,
+        }
+        if ctx.last_persisted_event_id:
+            # 确认位置（重连场景才有值）：baton 只补发该位置之后的帧；老 baton
+            # 忽略多出来的键，行为与旧版一致
+            attach_ack["last_event_id"] = ctx.last_persisted_event_id
+        await ws.send_str(json.dumps(attach_ack))
         turn_manager.attach_connection(ctx, conn)
         # Resend the human answers that have not been delivered after a reconnect (answers submitted while the WS was down must not be lost)
         await turn_manager.flush_pending_answer(ctx)
@@ -160,6 +163,17 @@ async def ws_baton_handler(request: web.Request) -> web.WebSocketResponse:
         async def _close_on_error(exc: BaseException) -> None:
             with contextlib.suppress(ConnectionError, OSError):
                 await ws.close(code=1011, message=b"event ingest failed")
+
+        async def _on_persisted(last_event_id: str, should_ack: bool) -> None:
+            """写确认：推进本 turn 的确认位置，需要时向 baton 下发 ack 命令。
+
+            ack 是尽力而为：连接已断时下发失败直接忽略（baton 重连后凭
+            attach_ack 的确认位置补发），绝不影响事件管道本身。
+            """
+            ctx.last_persisted_event_id = last_event_id
+            if should_ack:
+                with contextlib.suppress(Exception):
+                    await turn_manager.send_command(ctx, "ack", {"last_event_id": last_event_id})
 
         ingestor = EventIngestor(
             store=store,
@@ -170,6 +184,7 @@ async def ws_baton_handler(request: web.Request) -> web.WebSocketResponse:
                 request.app, conn, ctx, message, inserted
             ),
             close_connection=_close_on_error,
+            on_persisted=_on_persisted,
         )
         ingestor.start()
         try:

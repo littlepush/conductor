@@ -5,7 +5,8 @@
 2. baton 被杀后新 turn 接续（server 退出码对账 → 重派新 turn，binding 接续）；
 3. WS 断线重连重发且无重复落库（P2 已覆盖全链路，此处引用不重复）；
 4. 暂存超限放弃 turn（退出码对账生效，buffer_overflow 上报）。
-另：父进程死亡检测（杀 server → baton 随即退出）。
+另：父进程死亡检测（杀 server → baton 随即退出）；
+5. 确认应答流动时长 turn 不触顶（暂存只保留未确认帧，真实故障回归）。
 """
 
 import argparse
@@ -136,6 +137,35 @@ async def test_drill_buffer_overflow_aborts_turn(monkeypatch) -> None:
         assert any(e["data"]["code"] == "buffer_overflow" for e in errors)
         # turn_finished 必达（尽力直报的合成收尾）
         assert server.event_types().count("turn_finished") == 1
+    finally:
+        await server.stop()
+
+
+# ---- 演练 5：确认应答流动时长 turn 不触顶（2026-11-04 真实故障回归） ----
+
+
+@pytest.mark.asyncio
+async def test_drill_long_turn_survives_with_acks(monkeypatch) -> None:
+    """确认应答正常流动时，事件数远超暂存上限的 turn 正常完成。
+
+    2026-11-04 真实故障：46 分钟长 turn 累计 9999 帧触及上限 10000，baton
+    主动放弃（退出码 4）。引入确认应答后暂存只保留未确认帧，本演练把上限
+    缩容到 8、场景产出 20+ 帧，验证确认流动下不再触顶放弃。
+    """
+    monkeypatch.setattr("baton.upstream.buffer.DEFAULT_BUFFER_CAP", 8)
+    server = MockServer(ack_after_persist=True)
+    await server.start()
+    try:
+        entry = make_entry("fake_noisy", "acp_noisy_flow.jsonl")  # 产出事件数 > 8
+        monkeypatch.setitem(CATALOG, entry.name, entry)
+        code = await asyncio.wait_for(
+            app_module.run_main(entry.name, "cs_drill5", WORKDIR, server.http_url),
+            timeout=RUN_TIMEOUT,
+        )
+        assert code == 0
+        assert len(server.events) > 8  # 事件数确实越过了缩容后的上限
+        assert server.event_types().count("turn_finished") == 1
+        assert len(server.ack_commands) > 0  # 确认应答确实下发过
     finally:
         await server.stop()
 

@@ -73,6 +73,36 @@ async def send_event(ws, event: dict) -> None:
     await ws.send_str(json.dumps(event))
 
 
+async def receive_command(ws, cmd: str, timeout: float = 5) -> dict:
+    """收下一帧指定命令（跳过路径上穿插的 ack 确认帧——写确认引入的常规下行帧）。"""
+    deadline = asyncio.get_running_loop().time() + timeout
+    while True:
+        remaining = deadline - asyncio.get_running_loop().time()
+        assert remaining > 0, f"等命令 {cmd} 超时"
+        reply = await asyncio.wait_for(ws.receive(), timeout=remaining)
+        assert reply.type == aiohttp.WSMsgType.TEXT
+        frame = json.loads(reply.data)
+        if frame.get("cmd") == "ack":
+            continue
+        assert frame.get("cmd") == cmd, f"期望命令 {cmd}，实际 {frame.get('cmd')}"
+        return frame
+
+
+async def assert_no_command(ws, timeout: float) -> None:
+    """断言窗口内除 ack 确认帧外没有任何下行帧。"""
+    deadline = asyncio.get_running_loop().time() + timeout
+    while True:
+        remaining = deadline - asyncio.get_running_loop().time()
+        if remaining <= 0:
+            return
+        try:
+            reply = await asyncio.wait_for(ws.receive(), timeout=remaining)
+        except TimeoutError:
+            return
+        frame = json.loads(reply.data)
+        assert frame.get("cmd") == "ack", f"不应有下行帧，实际 {frame.get('cmd')}"
+
+
 @pytest.mark.asyncio
 async def test_attach_ack_frame_fields(podium_config) -> None:
     """Normal attach: attach_ack carries server_version and protocol=1."""
@@ -168,8 +198,7 @@ async def test_prompt_delivered_after_session_started(podium_config) -> None:
             assert reply.type == aiohttp.WSMsgType.TEXT
             # Events unrelated to the prompt do not trigger it (no reply is the proof)
             await send_event(ws, make_event("notice", event_id="ev_notice", session_id=session_id))
-            with pytest.raises(asyncio.TimeoutError):
-                await asyncio.wait_for(ws.receive(), timeout=0.3)
+            await assert_no_command(ws, 0.3)
             # session_started -> prompt command (the frame carries session_id)
             await send_event(
                 ws,
@@ -180,10 +209,7 @@ async def test_prompt_delivered_after_session_started(podium_config) -> None:
                     agent_session_id="sess_provider_1",
                 ),
             )
-            reply = await asyncio.wait_for(ws.receive(), timeout=5)
-            assert reply.type == aiohttp.WSMsgType.TEXT
-            prompt = json.loads(reply.data)
-            assert prompt["cmd"] == "prompt"
+            prompt = await receive_command(ws, "prompt")
             assert prompt["session_id"] == session_id
             assert prompt["cmd_id"]
             assert prompt["prompt"] == [{"type": "text", "text": "测试 prompt"}]
@@ -201,8 +227,7 @@ async def test_prompt_delivered_after_session_started(podium_config) -> None:
                     duration_ms=100,
                 ),
             )
-            with pytest.raises(asyncio.TimeoutError):
-                await asyncio.wait_for(ws.receive(), timeout=0.5)
+            await assert_no_command(ws, 0.5)
         finally:
             await close_ws(ws_session)
         row = await pod.store.get_turn(ctx.turn_id)
@@ -302,10 +327,7 @@ async def test_human_request_template_step_defaults_terminate(podium_config) -> 
             reply = await attach(ws, ctx, instance="baton@test/aaaaaa")
             assert reply.type == aiohttp.WSMsgType.TEXT
             await send_event(ws, human_request_event(session_id, "ev_hr_1"))
-            reply = await asyncio.wait_for(ws.receive(), timeout=5)
-            assert reply.type == aiohttp.WSMsgType.TEXT
-            frame = json.loads(reply.data)
-            assert frame["cmd"] == "human_request_resolve"
+            frame = await receive_command(ws, "human_request_resolve")
             assert frame["action"] == "terminate"
             assert frame["request_id"] == "hr_1"
             assert frame["session_id"] == session_id
@@ -337,8 +359,7 @@ async def test_simple_turn_human_request_enters_waiting(podium_config) -> None:
             assert reply.type == aiohttp.WSMsgType.TEXT
             await send_event(ws, human_request_event(session_id, "ev_hr_1"))
             # No decision command is sent down (the pause wait does not reply to baton)
-            with pytest.raises(asyncio.TimeoutError):
-                await asyncio.wait_for(ws.receive(), timeout=0.5)
+            await assert_no_command(ws, 0.5)
         finally:
             await close_ws(ws_session)
         job_row = await pod.store.get_job(ctx.job_id)
@@ -369,9 +390,7 @@ async def test_human_request_uses_step_attribute(podium_config) -> None:
             reply = await attach(ws, ctx, instance="baton@test/aaaaaa")
             assert reply.type == aiohttp.WSMsgType.TEXT
             await send_event(ws, human_request_event(session_id, "ev_hr_1"))
-            reply = await asyncio.wait_for(ws.receive(), timeout=5)
-            frame = json.loads(reply.data)
-            assert frame["cmd"] == "human_request_resolve"
+            frame = await receive_command(ws, "human_request_resolve")
             assert frame["action"] == "terminate"
         finally:
             await close_ws(ws_session)
@@ -398,8 +417,7 @@ async def test_human_request_pause_enters_waiting(podium_config) -> None:
             assert reply.type == aiohttp.WSMsgType.TEXT
             await send_event(ws, human_request_event(session_id, "ev_hr_1"))
             # No decision command is sent during the wait
-            with pytest.raises(asyncio.TimeoutError):
-                await asyncio.wait_for(ws.receive(), timeout=0.5)
+            await assert_no_command(ws, 0.5)
         finally:
             await close_ws(ws_session)
         job_row = await pod.store.get_job(ctx.job_id)
@@ -442,13 +460,10 @@ async def test_human_request_pause_over_limit_terminates(podium_config) -> None:
             assert reply.type == aiohttp.WSMsgType.TEXT
             # 1st question -> enters waiting
             await send_event(ws, human_request_event(session_id, "ev_hr_1"))
-            with pytest.raises(asyncio.TimeoutError):
-                await asyncio.wait_for(ws.receive(), timeout=0.5)
+            await assert_no_command(ws, 0.5)
             # 2nd question -> exceeds the limit of 1 -> the terminate decision is sent
             await send_event(ws, human_request_event(session_id, "ev_hr_2", request_id="hr_2"))
-            reply = await asyncio.wait_for(ws.receive(), timeout=5)
-            frame = json.loads(reply.data)
-            assert frame["cmd"] == "human_request_resolve"
+            frame = await receive_command(ws, "human_request_resolve")
             assert frame["action"] == "terminate"
             assert frame["request_id"] == "hr_2"
         finally:
@@ -483,8 +498,7 @@ async def test_human_request_resent_does_not_count_twice(podium_config) -> None:
             reply = await attach(ws, ctx, instance="baton@test/aaaaaa")
             assert reply.type == aiohttp.WSMsgType.TEXT
             await send_event(ws, human_request_event(session_id, "ev_hr_1"))
-            with pytest.raises(asyncio.TimeoutError):
-                await asyncio.wait_for(ws.receive(), timeout=0.5)
+            await assert_no_command(ws, 0.5)
         finally:
             await close_ws(ws_session)
         job_row = await pod.store.get_job(ctx.job_id)
@@ -496,8 +510,7 @@ async def test_human_request_resent_does_not_count_twice(podium_config) -> None:
             reply = await attach(ws, ctx, instance="baton@test/aaaaaa")
             assert reply.type == aiohttp.WSMsgType.TEXT
             await send_event(ws, human_request_event(session_id, "ev_hr_1"))
-            with pytest.raises(asyncio.TimeoutError):
-                await asyncio.wait_for(ws.receive(), timeout=0.5)
+            await assert_no_command(ws, 0.5)
         finally:
             await close_ws(ws_session)
         job_row = await pod.store.get_job(ctx.job_id)
@@ -522,7 +535,7 @@ async def test_human_request_turn_finished_writes_stop_reason(podium_config) -> 
             reply = await attach(ws, ctx, instance="baton@test/aaaaaa")
             assert reply.type == aiohttp.WSMsgType.TEXT
             await send_event(ws, human_request_event(session_id, "ev_hr_1"))
-            await asyncio.wait_for(ws.receive(), timeout=5)  # the decision frame
+            await receive_command(ws, "human_request_resolve")  # the decision frame
             await send_event(
                 ws,
                 make_event(
@@ -750,3 +763,80 @@ async def test_tool_call_event_lands_in_events_with_step(podium_config) -> None:
         # step 归属：两条事件都由隐式 _main job 交付，推导出 _main
         assert by_event_id["ev_tc_1"]["step_id"] == "_main"
         assert by_event_id["ev_tc_2"]["step_id"] == "_main"
+
+
+# ---- 写确认（协议 §6 确认应答）：attach_ack 携带确认位置 + ack 命令下行 ----
+
+
+@pytest.mark.asyncio
+async def test_attach_ack_carries_last_persisted_event_id_on_reconnect(podium_config) -> None:
+    """首连的 attach_ack 不带确认位置；发过事件后重连，attach_ack 带上已持久化位置。"""
+    async with running_podium(podium_config) as pod:
+        session_id = await make_session(pod.store)
+        ctx = await open_active_turn(pod, session_id)
+        ws_session = await connect_ws(pod, ctx.token)
+        try:
+            reply = await attach(ws_session[0], ctx, instance="baton@test/aaaaaa")
+            ack = json.loads(reply.data)
+            assert ack["cmd"] == "attach_ack"
+            assert "last_event_id" not in ack  # 首连无历史，不带该键（老 baton 兼容）
+            event = make_event(
+                "notice", event_id="ev_persist_1", session_id=session_id, provider="fake"
+            )
+            await send_event(ws_session[0], event)
+            await asyncio.sleep(0.2)  # 等批次写库与确认推进
+            assert ctx.last_persisted_event_id == "ev_persist_1"
+        finally:
+            await close_ws(ws_session)
+        # 重连：attach_ack 带上确认位置，baton 只补发该位置之后的帧
+        ws_session = await connect_ws(pod, ctx.token)
+        try:
+            reply = await attach(ws_session[0], ctx, instance="baton@test/aaaaaa")
+            ack = json.loads(reply.data)
+            assert ack["cmd"] == "attach_ack"
+            assert ack["last_event_id"] == "ev_persist_1"
+            # 重发已确认的帧 + 新帧：去重后历史完整无洞、无重复
+            await send_event(
+                ws_session[0],
+                make_event(
+                    "notice", event_id="ev_persist_1", session_id=session_id, provider="fake"
+                ),
+            )
+            await send_event(
+                ws_session[0],
+                make_event(
+                    "notice", event_id="ev_persist_2", session_id=session_id, provider="fake"
+                ),
+            )
+            await asyncio.sleep(0.2)
+            rows = await pod.store.get_events(ctx.turn_id)
+            baton_ids = [row["event_id"] for row in rows if row["event"] != "user_input"]
+            assert baton_ids == ["ev_persist_1", "ev_persist_2"]
+        finally:
+            await close_ws(ws_session)
+
+
+@pytest.mark.asyncio
+async def test_ack_command_downlink_after_persist(podium_config) -> None:
+    """事件持久化后 ack 命令下行：帧携带 session_id 与 last_event_id，上下文同步推进。"""
+    async with running_podium(podium_config) as pod:
+        session_id = await make_session(pod.store)
+        ctx = await open_active_turn(pod, session_id)
+        ws_session = await connect_ws(pod, ctx.token)
+        ws = ws_session[0]
+        try:
+            reply = await attach(ws, ctx, instance="baton@test/aaaaaa")
+            assert reply.type == aiohttp.WSMsgType.TEXT
+            await send_event(
+                ws,
+                make_event("notice", event_id="ev_ack_1", session_id=session_id, provider="fake"),
+            )
+            reply = await asyncio.wait_for(ws.receive(), timeout=5)
+            cmd = json.loads(reply.data)
+            assert cmd["cmd"] == "ack"
+            assert cmd["session_id"] == session_id
+            assert cmd["cmd_id"]
+            assert cmd["last_event_id"] == "ev_ack_1"
+            assert ctx.last_persisted_event_id == "ev_ack_1"
+        finally:
+            await close_ws(ws_session)
