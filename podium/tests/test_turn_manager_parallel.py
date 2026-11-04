@@ -64,14 +64,19 @@ class _FakeConnection:
 
 
 class _FakeProcess:
-    """Stub process: terminate marks it killed."""
+    """Stub process: terminate / kill only set flags (no real signals sent)."""
 
     def __init__(self) -> None:
         self.returncode: int | None = None
         self.killed = False
+        self.sigkilled = False
 
     def terminate(self) -> None:
         self.killed = True
+
+    def kill(self) -> None:
+        self.killed = True
+        self.sigkilled = True
 
 
 @pytest.mark.asyncio
@@ -119,8 +124,8 @@ async def test_cancel_multicasts_to_all_contexts(env, monkeypatch) -> None:
     """Cancel multicast: sets the orchestration-handle flag + sends command frames to every in-flight context
     one by one / terminates processes; the returned means takes the highest priority (once any context used
     the command channel it reports "command", regardless of the context traversal order)."""
-    # The escalation window is compressed to 50ms: this case's contexts never leave the in-flight table,
-    # and the command path waits out the window and re-SIGTERMs the surviving processes (the assertion is unaffected)
+    # The escalation windows are compressed to 50ms each: this case's contexts never leave the in-flight table,
+    # so after the cancel the ladder runs to the end (SIGTERM again, then SIGKILL); the assertions are unaffected
     monkeypatch.setattr("podium.turn_manager.CANCEL_COMMAND_ESCALATE_SECONDS", 0.05)
     _store, manager = env
     handle = OrchestrationHandle()
@@ -140,8 +145,11 @@ async def test_cancel_multicasts_to_all_contexts(env, monkeypatch) -> None:
 
 
 @pytest.mark.asyncio
-async def test_cancel_via_sigterm_when_no_connection(env) -> None:
+async def test_cancel_via_sigterm_when_no_connection(env, monkeypatch) -> None:
     """No context has an active connection: multicast SIGTERM fallback, returns "sigterm"."""
+    # The escalation windows are compressed to 50ms each: the turn keeps a live process, so the
+    # escalation ladder runs to the end (SIGTERM again, then SIGKILL); the assertions are unaffected
+    monkeypatch.setattr("podium.turn_manager.CANCEL_COMMAND_ESCALATE_SECONDS", 0.05)
     _store, manager = env
     handle = OrchestrationHandle()
     branch_a = make_ctx("tn_1", "job_a", handle)
@@ -155,13 +163,14 @@ async def test_cancel_via_sigterm_when_no_connection(env) -> None:
     assert branch_a.process.killed is True and branch_b.process.killed is True
 
 
-# ---- Command-path escalation (cancel sent but ignored by the agent -> timed SIGTERM) ----
+# ---- Cancel escalation ladder (the cancel action is ignored by the agent -> SIGTERM -> SIGKILL) ----
 
 
 @pytest.mark.asyncio
-async def test_cancel_command_ignored_escalates_to_sigterm(env, monkeypatch) -> None:
-    """The command path sends cancel_turn but the turn never reaches terminal state: after the escalation window
-    elapses, SIGTERM the still-alive baton processes (the scenario where zcode silently ignores session/stop)."""
+async def test_cancel_ignored_ladder_ends_with_sigkill(env, monkeypatch) -> None:
+    """cancel_turn is sent but the turn never reaches terminal state: after the two escalation windows elapse,
+    the baton process ends up SIGKILLed (the scenario where zcode silently ignores session/stop — SIGTERM is
+    also a graceful path inside baton and gets ignored the same way, so SIGKILL is the last resort)."""
     monkeypatch.setattr("podium.turn_manager.CANCEL_COMMAND_ESCALATE_SECONDS", 0.05)
     _store, manager = env
     branch = make_ctx("tn_1", "job_a")
@@ -174,6 +183,32 @@ async def test_cancel_command_ignored_escalates_to_sigterm(env, monkeypatch) -> 
     assert via == "command"
     assert branch.connection.sent[0]["cmd"] == "cancel_turn"
     assert branch.process.killed is True
+    assert branch.process.sigkilled is True
+
+
+@pytest.mark.asyncio
+async def test_cancel_honored_after_sigterm_no_sigkill(env, monkeypatch) -> None:
+    """The turn wraps up within the window after the escalation SIGTERM (baton's graceful path takes effect):
+    the ladder stops at SIGTERM and does not fire SIGKILL."""
+    monkeypatch.setattr("podium.turn_manager.CANCEL_COMMAND_ESCALATE_SECONDS", 0.05)
+    _store, manager = env
+    branch = make_ctx("tn_1", "job_a")
+    branch.connection = _FakeConnection()
+    branch.process = _FakeProcess()
+    manager.adopt_job_context(branch)
+
+    async def leave_active_after_first_window() -> None:
+        # Simulate SIGTERM taking effect: the process exits (returncode set) and the turn leaves the
+        # in-flight table 60ms after cancel — i.e., after the first window and before the second ends
+        await asyncio.sleep(0.06)
+        branch.process.returncode = -15
+        manager.release_job_context(branch)
+
+    asyncio.get_running_loop().create_task(leave_active_after_first_window())
+    via = await manager.cancel(branch)
+    assert via == "command"
+    assert branch.process.killed is True  # the escalation SIGTERM was sent
+    assert branch.process.sigkilled is False  # the turn already wrapped up, SIGKILL never fired
 
 
 @pytest.mark.asyncio
