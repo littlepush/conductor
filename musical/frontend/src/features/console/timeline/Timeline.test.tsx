@@ -84,6 +84,7 @@ function makeEntry(turn: Turn, messages: MessageItem[] = []): TurnTimeline {
     live: {},
     humanRequestId: null,
     humanRequests: [],
+    usage: [],
     artifacts: null,
     transitions: null,
     collapsed: false,

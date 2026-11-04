@@ -59,6 +59,19 @@ export function liveKey(messageId: string, role: string, subagent: string | null
   return `${messageId}\u0000${role}\u0000${subagent ?? ""}`;
 }
 
+/** usage 事件的一个采样点（baton 协议 §5.2：used = 模型响应完成时的会话上下文
+ * 累计 token，size = 上下文窗口大小，cost 按 provider 可缺）。zcode 同一次上报
+ * 会连发两条（一条 size=0、一条带窗口大小，used 相同），消费方按 used 变化合并
+ * （toolUsageFor）。数组保持到达序（REST 重放 seq 升序、实时流按上报序），
+ * 配对函数内部按 ts 排序。 */
+export interface TurnUsagePoint {
+  eventId: string;
+  ts: string;
+  used: number;
+  size: number | null;
+  cost: { amount: number; currency: string } | null;
+}
+
 /** 代理提问记录（human_request 事件登记的完整原文，提问记录行的数据源）。 */
 export interface HumanRequestRecord {
   requestId: string;
@@ -87,6 +100,8 @@ export interface TurnTimeline {
   humanRequestId: string | null;
   /** 代理提问记录（human_request 事件登记；历史 turn 由 REST events 重放补齐） */
   humanRequests: HumanRequestRecord[];
+  /** usage 事件采样点（到达序；工具行 tooltip 的 token 口径数据源，见 toolUsageFor） */
+  usage: TurnUsagePoint[];
   /** REST 补齐：产物（null = 尚未拉取） */
   artifacts: Artifact[] | null;
   /** REST 补齐：转移评估（null = 尚未拉取） */
@@ -157,6 +172,7 @@ function upsertTurn(state: SessionTimeline, turn: Turn): SessionTimeline {
         live: {},
         humanRequestId: null,
         humanRequests: [],
+        usage: [],
         artifacts: null,
         transitions: null,
         collapsed: false,
@@ -266,7 +282,10 @@ export function toolCallFromEvent(event: BatonEvent): ToolCall | null {
     background: Boolean(data.background),
     content: (data.content as ToolCall["content"]) ?? null,
     locations: (data.locations as ToolCall["locations"]) ?? null,
-    started_at: (data.started_at as string | null) ?? event.ts,
+    // 快照缺 started_at / ended_at 是常态（2026-11-04 实测 193 个调用全部缺）：
+    // 不在事件层拿 event.ts 兜底（每次补丁都会覆盖成补丁自己的 ts），时间合成
+    // 统一在 upsertToolCall 按补丁时序做
+    started_at: (data.started_at as string | null) ?? null,
     ended_at: (data.ended_at as string | null) ?? null,
     // raw（原始入参 / 出参）随事件帧自带（2026-11-03 事件模型定稿：tool_calls
     // 聚合端点已删，展开行直接读快照，不再按 turn 全量拉取）
@@ -307,7 +326,7 @@ function applyEvent(state: SessionTimeline, event: BatonEvent, frameTurnId?: str
     // 事件信封带 turn_id：优先按它精确归属（2026-11-03 用户反馈：此前忽略
     // turn_id、一律挂到"最新 turn"，事件重放时其他 turn 的工具调用会全部
     // 堆进最新 turn，用户输入被挤到一堆陌生工具调用后面）
-    return upsertToolCall(state, snapshot, frameTurnId);
+    return upsertToolCall(state, snapshot, frameTurnId, event.ts);
   }
   if (event.event === "human_request") {
     const record = humanRequestFromEvent(event);
@@ -334,13 +353,107 @@ function applyEvent(state: SessionTimeline, event: BatonEvent, frameTurnId?: str
       turns: { ...state.turns, [target]: { ...entry, humanRequestId: record.requestId, humanRequests } },
     };
   }
+  if (event.event === "usage") {
+    return applyUsage(state, event, frameTurnId);
+  }
   return state;
+}
+
+/** usage 事件采样：登记进归属 turn 的 usage 数组（event_id 幂等——连接层的
+ * 去重游标有 FIFO 上限，被挤出后重发的同一事件要靠这里挡住不重复累计）。
+ * 归属口径与 human_request 相同：帧 turn_id 优先，缺省退最新非终态 turn
+ * （usage 只在模型响应进行中产生，终态 turn 不会再有新的采样）。 */
+function applyUsage(state: SessionTimeline, event: BatonEvent, frameTurnId?: string): SessionTimeline {
+  const data = event.data ?? {};
+  const used = data.used;
+  if (typeof used !== "number" || !Number.isFinite(used)) {
+    return state;
+  }
+  const target =
+    typeof frameTurnId === "string" && state.turns[frameTurnId]
+      ? frameTurnId
+      : latestOpenTurn(state);
+  if (!target) {
+    return state;
+  }
+  const entry = state.turns[target];
+  if (entry.usage.some((item) => item.eventId === event.event_id)) {
+    return state;
+  }
+  const size = data.size;
+  const cost = data.cost;
+  const point: TurnUsagePoint = {
+    eventId: event.event_id,
+    ts: event.ts,
+    used,
+    size: typeof size === "number" ? size : null,
+    cost:
+      cost !== null && typeof cost === "object" && typeof (cost as { amount?: unknown }).amount === "number"
+        ? {
+            amount: (cost as { amount: number }).amount,
+            currency: typeof (cost as { currency?: unknown }).currency === "string" ? (cost as { currency: string }).currency : "",
+          }
+        : null,
+  };
+  return {
+    ...state,
+    turns: { ...state.turns, [target]: { ...entry, usage: [...entry.usage, point] } },
+  };
+}
+
+/** 工具行的 token 口径（2026-11-04 用户反馈：tooltip 加 token 消耗）。
+ *
+ * usage 是「模型响应完成时的上下文累计 token」采样，与工具事件交错在事件流里，
+ * 与单个工具调用没有严格归属（并行调用共享一次模型响应）。配对规则：按 ts 排序
+ * 后，取工具首见上报（started_at = 首次上报的合成时间）之前最近的一条采样——
+ * used 即产生这个工具调用的模型响应完成时的上下文规模；stepDelta 相对上一条
+ * **值有变化**的采样（zcode 同一次上报双发一条 size=0、一条带窗口大小，used
+ * 相同，按值变化合并后相邻差才是这一步的上下文增量；并行调用会显示同一个值）。
+ * 无采样 / 工具早于首个采样 / 缺 started_at 返回 null（tooltip 不显示该行）。
+ */
+export function toolUsageFor(
+  usage: TurnUsagePoint[],
+  tool: Pick<ToolCall, "started_at">,
+): { used: number; stepDelta: number | null; cost: TurnUsagePoint["cost"] } | null {
+  if (!tool.started_at || usage.length === 0) {
+    return null;
+  }
+  const sorted = [...usage].sort((a, b) => a.ts.localeCompare(b.ts));
+  // 按 used 变化合并连续双发：同值的连续采样只留 ts 最晚的一条
+  const steps: TurnUsagePoint[] = [];
+  for (const point of sorted) {
+    if (steps.length > 0 && steps[steps.length - 1].used === point.used) {
+      steps[steps.length - 1] = point;
+      continue;
+    }
+    steps.push(point);
+  }
+  const start = new Date(tool.started_at).getTime();
+  let index = -1;
+  for (let i = 0; i < steps.length; i += 1) {
+    if (new Date(steps[i].ts).getTime() <= start) {
+      index = i;
+    } else {
+      break;
+    }
+  }
+  if (index < 0) {
+    return null;
+  }
+  const point = steps[index];
+  const previous = index > 0 ? steps[index - 1] : null;
+  return {
+    used: point.used,
+    stepDelta: previous !== null ? point.used - previous.used : null,
+    cost: point.cost,
+  };
 }
 
 function upsertToolCall(
   state: SessionTimeline,
   snapshot: ToolCall,
   frameTurnId?: string,
+  eventTs?: string,
 ): SessionTimeline {
   // 归属优先级：事件信封 turn_id（权威）> 帧 turn_id > 已有 tool_call_id 就近
   // 归并 > 最新 turn（旧事件无归属时的最后手段）
@@ -364,10 +477,23 @@ function upsertToolCall(
   const entry = state.turns[turnId];
   const withTurn = { ...snapshot, turn_id: turnId };
   const index = entry.toolCalls.findIndex((item) => item.tool_call_id === withTurn.tool_call_id);
+  const existing = index >= 0 ? entry.toolCalls[index] : null;
+  // 时间合成（2026-11-04 用户反馈：tooltip 的 duration 恒空——真实快照不带
+  // started_at / ended_at，zcode 全部 193 个调用都缺）：同一个 tool_call 会按
+  // 状态补丁上报多次（pending → in_progress → completed，实测最多 12 次），
+  // 首次上报的 ts 记开始；终态补丁（快照又不带 ended_at）的 ts 记结束。
+  // 重复投递按键幂等：已有值不被后到补丁清掉；快照自带时间（有的 provider 给）
+  // 时以快照为准。
+  const withTime: ToolCall = {
+    ...withTurn,
+    started_at: withTurn.started_at ?? existing?.started_at ?? eventTs ?? null,
+    ended_at:
+      withTurn.ended_at ?? existing?.ended_at ?? (isToolTerminal(withTurn.status) ? eventTs ?? null : null),
+  };
   const toolCalls =
     index >= 0
-      ? entry.toolCalls.map((item) => (item.tool_call_id === withTurn.tool_call_id ? withTurn : item))
-      : [...entry.toolCalls, withTurn];
+      ? entry.toolCalls.map((item) => (item.tool_call_id === withTime.tool_call_id ? withTime : item))
+      : [...entry.toolCalls, withTime];
   return { ...state, turns: { ...state.turns, [turnId]: { ...entry, toolCalls } } };
 }
 

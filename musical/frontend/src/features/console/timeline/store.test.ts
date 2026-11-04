@@ -67,6 +67,7 @@ function makeEntry(turn: Turn): TurnTimeline {
     live: {},
     humanRequestId: null,
     humanRequests: [],
+    usage: [],
     artifacts: null,
     transitions: null,
     collapsed: false,

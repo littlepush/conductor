@@ -12,7 +12,8 @@ import tipStyles from "../../../components/Tooltip.module.css";
 import type { Artifact, Job, ToolCall } from "../../../lib/api/types";
 import type { ServerEntry } from "../../../lib/api/types";
 import { useFileViewerStore } from "../../../stores/fileViewer";
-import { extractContentText, FILE_ACTIONS, relativizePath } from "./model";
+import { formatTokenCount } from "../../../lib/format";
+import { extractContentText, FILE_ACTIONS, relativizePath, toolUsageFor } from "./model";
 import { coerceDiffText } from "../../file-viewer/diff";
 import type { VerdictRender } from "./model";
 import { useTimelineStore } from "./store";
@@ -115,7 +116,7 @@ function diffStatsLocal(tool: ToolCall): { added: number; removed: number } | nu
   return added > 0 || removed > 0 ? { added, removed } : null;
 }
 
-function ToolCallRowInner({ server, sessionId, tool, workdir, note = null }: ToolCallRowProps) {
+function ToolCallRowInner({ server, sessionId, turnId, tool, workdir, note = null }: ToolCallRowProps) {
   const hints = useTimelineStore((s) => s.uiHints);
   const [expandedOverride, setExpandedOverride] = useState<boolean | null>(null);
   const [rawOpen, setRawOpen] = useState(false);
@@ -147,9 +148,21 @@ function ToolCallRowInner({ server, sessionId, tool, workdir, note = null }: Too
   const running = tool.status === "in_progress" || tool.status === "pending";
   const failed = tool.status === "failed";
 
-  // 悬停 1.5s 的行级提示（2026-11-04 用户反馈）：id + started + duration。
+  // 悬停 1.5s 的行级提示（2026-11-04 用户反馈）：id + started + duration + tokens。
   // 行头本身只放耗时，调用 id 与开始时间没有呈现位置；tooltip 往下弹、多行。
+  // tokens = toolUsageFor 配对（该行所属模型响应完成时的上下文累计 + 这一步的
+  // 上下文增量）；无 usage 采样 / 早于首个采样时不显示该行。
   const startedText = tool.started_at ? tool.started_at.slice(0, 19).replace("T", " ") : null;
+  const turnUsage = useTimelineStore(
+    (s) => s.sessions[`${server.id}/${sessionId}`]?.turns[turnId]?.usage,
+  );
+  const usage = toolUsageFor(turnUsage ?? [], tool);
+  const costText =
+    usage?.cost == null
+      ? null
+      : usage.cost.currency === "USD"
+        ? `$${usage.cost.amount < 0.01 ? usage.cost.amount.toFixed(4) : usage.cost.amount.toFixed(2)}`
+        : `${usage.cost.amount} ${usage.cost.currency}`;
   const tipContent = (
     <>
       <div>
@@ -164,6 +177,16 @@ function ToolCallRowInner({ server, sessionId, tool, workdir, note = null }: Too
         <span className={tipStyles.tipLabel}>duration</span>
         {duration ?? (running ? "running…" : "–")}
       </div>
+      {usage && (
+        <div>
+          <span className={tipStyles.tipLabel}>tokens</span>
+          {formatTokenCount(usage.used)}
+          {usage.stepDelta !== null && usage.stepDelta !== 0
+            ? ` · step +${formatTokenCount(usage.stepDelta)}`
+            : ""}
+          {costText != null ? ` · ${costText}` : ""}
+        </div>
+      )}
     </>
   );
 
