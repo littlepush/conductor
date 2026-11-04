@@ -143,25 +143,34 @@
 }
 
 /* ---------- Thinking Row（C-Thinking_Row 400×25）----------
-   标签 + 分隔空白 + 说明文字 + 折叠箭头；条目卡形态（bg-panel r3），
-   左内边距 20（基准实测 THINKING 墨缘 20 逻辑 px，卡内嵌套缩进）。 */
+   空占位 + 标签 + 分隔空白 + 说明文字 + live 圆点 + 折叠箭头；条目卡形态
+   （bg-panel r3）。左侧预留工具行 glyph 同宽空位（2026-11-04 用户反馈：
+   THINKING 标签与工具名同列对齐，卡左内边距同 .card 的 8；此前事件流重构
+   把行头卡壳和正文卡壳叠成双层，各垫 10，标签 20 / 箭头 -20，左右都不齐）。
+   定稿图 C-Thinking_Row 仍是贴左 10 无占位的旧形态，基准待改稿回流重导出。 */
 .thinkingCard {
   background: var(--bg-panel);
   border-radius: 3px;
   /* 卡高 25（容器 400×25）：上 6 + 行 14 + 下 5，防底缘溢出 */
-  padding: 6px 10px 5px 10px;
+  padding: 6px 10px 5px 8px;
 }
 
 .thinkingRow {
   display: flex;
   align-items: center;
-  gap: 6px;
+  gap: 7px;
   font-family: var(--font-mono);
   font-size: 10.5px;
   line-height: 14px;
   color: var(--text-dim);
   cursor: pointer;
   user-select: none;
+}
+
+/* 空 glyph 槽：与 .toolGlyph 同宽，THINKING 标签对齐到工具名列（8+13+7=28） */
+.thinkingGlyph {
+  flex: none;
+  width: 13px;
 }
 
 .thinkingLabel {

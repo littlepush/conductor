@@ -11,6 +11,7 @@ import { HumanBanner } from "../features/console/timeline/HumanBanner";
 import { MsgUser } from "../features/console/timeline/MsgUser";
 import { QueueRow } from "../features/console/timeline/QueueSection";
 import { ArtifactRow, ThinkingRow, ToolCallRow } from "../features/console/timeline/rows";
+import rowsStyles from "../features/console/timeline/rows.module.css";
 import { ListEditor } from "../features/settings/templates/ListEditor";
 import { StepNode } from "../features/settings/templates/StepNode";
 import { applyFixtureMode } from "../lib/fixture";
@@ -105,11 +106,16 @@ const COMPONENTS: Record<string, ComponentSpec> = {
       />
     ),
   },
-  /* 推理块行（C-Thinking_Row 800×50 → 400×25）：collapsed 态 */
+  /* 推理块行（C-Thinking_Row 800×50 → 400×25）：collapsed 态。
+     行头组件不带卡壳（卡壳归 ThinkingBlock），预览在此补上 */
   "thinking-row": {
     width: 400,
     height: 25,
-    render: () => <ThinkingRow durationSec={4.1} live={false} open={false} onToggle={() => undefined} />,
+    render: () => (
+      <div className={rowsStyles.thinkingCard}>
+        <ThinkingRow durationSec={4.1} live={false} open={false} onToggle={() => undefined} />
+      </div>
+    ),
   },
   /* 工具调用行（C-ToolCall_Row 800×54 → 400×27）：collapsed 态 */
   "toolcall-row": {

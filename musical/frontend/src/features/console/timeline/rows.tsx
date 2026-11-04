@@ -285,25 +285,27 @@ interface ThinkingRowProps {
   onToggle: () => void;
 }
 
+/** THINKING 行头（不带卡壳）：卡壳归 ThinkingBlock（行 + 正文共用一张卡）。
+    行头左侧预留一个工具行 glyph 同宽的空位，THINKING 标签与工具名同列对齐；
+    live 圆点放在箭头之前，箭头列不随流式态左右移动（2026-11-04 用户反馈）。 */
 function ThinkingRowInner({ durationSec, live, open, onToggle }: ThinkingRowProps) {
   return (
-    <div className={styles.thinkingCard}>
-      <div
-        className={styles.thinkingRow}
-        role="button"
-        tabIndex={-1}
-        onClick={onToggle}
-      >
-        <span className={styles.thinkingLabel}>THINKING</span>
-        {durationSec !== null && <span>· {(durationSec).toFixed(1)}s</span>}
-        <span className={styles.thinkingHint}>
-          {open ? "click to collapse" : "collapsed · click to expand"}
-        </span>
-        <span className={styles.thinkingChevron}>
-          <Icon name={open ? "chevron-down" : "chevron-right"} size={11} />
-        </span>
-        {live ? <span>●</span> : null}
-      </div>
+    <div
+      className={styles.thinkingRow}
+      role="button"
+      tabIndex={-1}
+      onClick={onToggle}
+    >
+      <span className={styles.thinkingGlyph} />
+      <span className={styles.thinkingLabel}>THINKING</span>
+      {durationSec !== null && <span>· {(durationSec).toFixed(1)}s</span>}
+      <span className={styles.thinkingHint}>
+        {open ? "click to collapse" : "collapsed · click to expand"}
+      </span>
+      {live ? <span>●</span> : null}
+      <span className={styles.thinkingChevron}>
+        <Icon name={open ? "chevron-down" : "chevron-right"} size={11} />
+      </span>
     </div>
   );
 }
