@@ -384,28 +384,15 @@ def test_on_human_request_field() -> None:
     )
 
 
-def test_max_human_requests_field() -> None:
-    """max_human_requests: agent steps may declare 1-10; human steps must not declare it;
-    out-of-range and non-integer values are rejected."""
+def test_max_human_requests_field_is_retired() -> None:
+    """max_human_requests is retired (no question count cap anymore): the field is no longer
+    validated and has no effect; a legacy template carrying it still validates (an upgrade is
+    not blocked by a leftover field)."""
     validate_template(make_body(step_a={"max_human_requests": 1}))
     validate_template(make_body(step_a={"max_human_requests": 10}))
-    expect_invalid(
-        make_body(step_a={"max_human_requests": 0}),
-        "max_human_requests",
-    )
-    expect_invalid(
-        make_body(step_a={"max_human_requests": 11}),
-        "max_human_requests",
-    )
-    expect_invalid(
-        make_body(step_a={"max_human_requests": "3"}),
-        "max_human_requests",
-    )
-    expect_invalid(
-        make_body(step_a={"type": "human", "config": "c", "max_human_requests": 3}),
-        "human",
-        "max_human_requests",
-    )
+    # 任意取值都按未知键忽略(历史上非法的取值也不再拦截升级)
+    validate_template(make_body(step_a={"max_human_requests": 0}))
+    validate_template(make_body(step_a={"max_human_requests": "3"}))
 
 
 def test_on_abnormal_exit_field() -> None:

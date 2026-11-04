@@ -66,8 +66,7 @@ a 的输出（未配置 final_response 的缺省行为，见 §5）。
 | `output` | 对象 | 否 | 输出契约：`{"type": "marker", "name": …, "pattern": …}` 或 `{"type": "json", "name": …, "fields": […]}`（§6.1） |
 | `artifact` | 对象 | 否 | 产物写入声明：`name`（key，模板内唯一）、`update_mode`（`overwrite` 覆盖更新=缺省 / `append` 增量叠加）、`format`（可选，§6.2） |
 | `format_retries` | 整数 | 否 | 格式修复重试次数，0–2，缺省 1；同 job 重跑不新增行（已交付，见 §6.1 修复机制） |
-| `on_human_request` | 字符串 | 否 | agent 步骤运行中收到 agent 发起的人工请求时的处理方式：`terminate`（缺省，问题直接作为回复交付给用户，不等待应答）/ `pause`（挂起等待人工应答，同一 turn 从等待处继续，§8.3）。human 步骤不得声明（见 §8） |
-| `max_human_requests` | 整数 | 否 | 同一步骤内允许的人工请求次数，1–10，缺省 3；超出后 podium 不再等待，直接下发终止决定（§8.3）。human 步骤不得声明 |
+| `on_human_request` | 字符串 | 否 | agent 步骤运行中收到 agent 发起的人工请求时的处理方式：`terminate`（缺省，问题直接作为回复交付给用户，不等待应答）/ `pause`（挂起等待人工应答，同一 turn 从等待处继续，§8.3）。human 步骤不得声明（见 §8）。提问不设总量上限（`max_human_requests` 已废除：agent 与人的交互是正常交互而不是要配给的资源；历史模板残留该字段按未知键忽略） |
 | `join` | 字符串 | 否 | 汇聚声明：`all`（缺省，等全部到达才进入，无需显式写）/ `any`（任一到达即进入，T3 并行交付——轮内首个 completed 到达即进入，并取消同轮其余分支；失败 / 取消到达不触发；全部到达均非 completed 时 pending 激活作废并转轮收尾判定）。声明约束：`entry` 步骤不允许声明；可能来源步骤数（只计 entry 可达的 from）少于 2 的步骤声明没有意义，校验拒绝（§9） |
 | `mode` | 字符串 | 否 | 执行方式（分流轮的属性，T2 交付 serial、T3 交付 parallel）：`serial`（缺省，轮内分支串行执行）/ `parallel`（该步骤转移评估产生的分流轮内多分支同时在途，受模板级 `max_parallel` 限制）。声明 parallel 的模板不允许 `on_abnormal_exit: "resume"`（§9 校验） |
 
@@ -470,10 +469,9 @@ agent 运行中可能自己发起需要人应答的请求（授权或提问）�
   没有这层选择）；
 - 模板不声明该属性时行为与现状完全一致（回归保证）；
 - 简单 turn（无模板）没有这层选择，固定按 `pause` 处理：提问挂起等待人工应答
-  （等待、取消、重启置 incomplete、计数超限转 terminate 都走 §8.3 与 §4.2 的
-  既有路径）；
-- 提问次数上限用 `max_human_requests` 配（步骤级，1–10，缺省 3），只在
-  `pause` 下有意义——见 §8.3。
+  （等待、取消、重启置 incomplete 都走 §8.3 与 §4.2 的既有路径）；
+- 提问不设次数上限（`max_human_requests` 已废除）：`pause` 下每一问都等待
+  人工应答，重发（断线重连后 baton 重发同一条请求）不重复进等待。
 
 ### 8.2 terminate 的收尾规则
 
@@ -533,11 +531,10 @@ agent 的提问」（透传）：**不**产生 origin=human 消息、**不**做�
 | `declared` | 现状路径：契约校验 + text 物化为 origin=human 消息 + job 写 completed + 唤醒等待器 |
 | `agent_question` | 透传路径：choice ∈ options 校验 + job 回写 running + 下发 `human_request_resolve`（action=answer） |
 
-**提问次数上限**：由 podium 计数（每次收到 `human_request` 事件计一次），
-步骤级用 `max_human_requests` 配（1–10，缺省 3）。同一 turn 内同一步骤的多次
-提问共用一个额度，不同步骤各自计数；断线重连时 baton 重发的同一条请求不重复
-计数。超过上限后 podium 直接下发 `action=terminate`（不再等待），实际走
-terminate 的收尾路径。
+**提问不设次数上限**（`max_human_requests` 已废除）：`pause` 下 podium 对
+每一条 `human_request` 事件都进等待，不计数、不配额。同一 turn 内登记过
+的请求标识（断线重连后 baton 重发的同一条请求）不重复进等待；重发时若有
+尚未送达的应答会补发（应答不因 WS 断开丢失）。
 
 **断线重连**：baton 与 podium 的 WS 断开不影响 agent 端的挂起（不同通道）。
 断开窗口内未被确认的 `human_request` 事件留在 baton 暂存里，重连后按确认位置
@@ -692,7 +689,7 @@ turn 全部记录可查询；重置的只有流程级的状态——循环预算
 | format | `type` 五种；enum 值非空不重复；number `min ≤ max`；string `max_length` ∈ [1, 65536]；list `items` 必填且元素类型只允许四种标量；`min_items ≤ max_items` |
 | 执行者 | `formatter` 只允许 `provider`（非空字符串）与 `agent`（可空）两个键 |
 | human | 不得声明 provider / agent / thought_level；只允许 marker 契约 |
-| 人工请求 | `on_human_request` 只允许 `terminate` / `pause`；human 步骤不得声明；`max_human_requests` 必须是 1–10 的整数（human 步骤不得声明） |
+| 人工请求 | `on_human_request` 只允许 `terminate` / `pause`；human 步骤不得声明（`max_human_requests` 已废除，残留字段按未知键忽略） |
 | 接续 | `on_abnormal_exit` 只允许 `restart` / `resume`；`max_resume_depth` 必须是 1–10 的整数 |
 | 汇聚 | `join` 取值只允许 `all` / `any`；`entry` 步骤不允许声明 `join`；可能来源步骤数（只计 entry 可达的 from）少于 2 的步骤声明 `join` 拒绝（不可达步骤的规则不计入来源数） |
 | 分流 | `to` 列表非空、无重复 id、不混 `null` / `"failed"`；`continue` 必须是布尔；声明 `continue` 的规则其 `to` 不得为 `null` / `"failed"`；`otherwise` 不得声明 `continue`；`always` 未声明 `continue` 时其后不得再有规则；声明 `always` 的步骤不得声明 `otherwise`；条件操作符形态匹配（`match` / `in` 只用于标量字段，`contains` / `contains_any` 只用于清单字段，清单字段裸值拒绝）；`in` / `contains_any` 操作数非空、不重复、≤ 32 项；`status` 的 `in` 取值必须属于四种终态；步骤级 `mode` 只允许 `serial` / `parallel`；`mode="parallel"` 的模板声明 `on_abnormal_exit: "resume"` 拒绝（T3 首版限制，错误信息指明可改用 restart 或改串行）；模板级 `max_parallel` 必须是 1–8 的整数；fan-out 模板（存在目标列表或 `continue` 规则）必须显式声明 `final_response`；同一分流轮的目标之间（规则 i、j 可同命中 ⟺ 区间 [i, j) 的规则全部声明 `continue`）不允许互相 `extra_inputs` 读取 |

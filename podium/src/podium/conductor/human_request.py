@@ -7,7 +7,10 @@ the concentrated place of the podium-side semantics:
 
 - the values and the default of the step-level `on_human_request` attribute;
 - the reply rule of a terminate close — the question text always reaches the user;
-- the rules of a pause wait — the wait kind mark, the question budget, and the answer validation;
+- the rules of a pause wait — the wait kind mark, the answer validation, and the
+  resend registration (a resent request after a disconnect-and-reconnect does
+  not re-enter the wait; there is deliberately no question count cap — an
+  agent talking to a human is the normal case, not a resource to ration);
 - the decision value of a human request `stop_reason=human_request` (written into the jobs / turns rows).
 
 Template attributes are not passed to baton; the decision points are
@@ -25,7 +28,7 @@ ON_HUMAN_REQUEST_PAUSE = "pause"
 DEFAULT_ON_HUMAN_REQUEST = ON_HUMAN_REQUEST_TERMINATE
 # A no-template turn (a simple direct conversation) always handles a human request as pause:
 # the agent stays alive waiting for the human answer (the existing pause path covers restart /
-# cancel / the count cap). A step inside a template that does not declare on_human_request
+# cancel). A step inside a template that does not declare on_human_request
 # still falls back to terminate (DEFAULT_ON_HUMAN_REQUEST), the two defaults are different.
 SIMPLE_TURN_ON_HUMAN_REQUEST = ON_HUMAN_REQUEST_PAUSE
 # The two supported values (the static validation admits against this set)
@@ -48,11 +51,6 @@ HUMAN_REQUEST_STOP_REASON = "human_request"
 # The fixed fallback explanation used when an event has neither a title nor a body (guaranteeing the user sees at least one explanation)
 HUMAN_REQUEST_FALLBACK_TEXT = "agent 请求人工确认，但没有给出问题原文。"
 
-# The number of human requests allowed within one step (default 3; once exceeded, no more waiting and the wave is terminated directly)
-DEFAULT_MAX_HUMAN_REQUESTS = 3
-# The configurable per-step count cap range (the static validation admits against this range)
-MAX_HUMAN_REQUESTS_RANGE = (1, 10)
-
 
 def resolve_on_human_request(step: dict) -> str:
     """The human-request handling mode declared by the step (default terminate)."""
@@ -60,14 +58,6 @@ def resolve_on_human_request(step: dict) -> str:
     if isinstance(mode, str) and mode:
         return mode
     return DEFAULT_ON_HUMAN_REQUEST
-
-
-def resolve_max_human_requests(step: dict) -> int:
-    """The human-request count cap declared by the step (default 3)."""
-    value = step.get("max_human_requests")
-    if isinstance(value, int) and not isinstance(value, bool) and value > 0:
-        return value
-    return DEFAULT_MAX_HUMAN_REQUESTS
 
 
 def compose_question_text(title: str, description: str) -> str:
@@ -179,44 +169,29 @@ def choice_allowed(choice: str, options: list[str]) -> bool:
     return choice in options
 
 
-class HumanRequestCounter:
-    """The question-count counter of human requests.
+class SeenHumanRequests:
+    """The registration of human requests already handled within one turn (resend protection only).
 
-    The counting reading (design doc §4.4): multiple questions within the same
-    step share one budget, and different steps are counted separately (not
-    shared across steps); on a disconnect-and-reconnect, baton resends the same
-    request event, and a resend is not counted again.
+    Why a registration is still needed without a count cap: on a
+    disconnect-and-reconnect, baton resends the same request event. The
+    turn context only remembers the latest request, so a resend of an
+    earlier (already answered) request cannot be told apart from a genuinely
+    new one by the context alone — the per-turn registration closes that
+    gap. Nothing is counted; a first sight returns True, a resend False.
     """
 
     def __init__(self) -> None:
-        # (turn_id, step_id) -> the counted number
-        self._counts: dict[tuple[str, str], int] = {}
-        # (turn_id, step_id, job_id) -> the request identifiers already counted
-        self._seen: dict[tuple[str, str, str], set[str]] = {}
+        # (turn_id, job_id or "") -> the request identifiers already handled
+        self._seen: dict[tuple[str, str], set[str]] = {}
 
-    def record(
-        self, *, turn_id: str, step_id: str, job_id: str | None, request_id: str
-    ) -> tuple[int, bool]:
-        """Record one human request -> (accumulated count of this step, whether this is the first count).
-
-        When the same request identifier arrives again (a resend after a
-        disconnect-and-reconnect), returns False and the count is unchanged.
-        """
-        seen_key = (turn_id, step_id, job_id or "")
-        seen = self._seen.setdefault(seen_key, set())
+    def mark_seen(self, *, turn_id: str, job_id: str | None, request_id: str) -> bool:
+        """Register one human request -> whether this is its first arrival in this turn."""
+        seen = self._seen.setdefault((turn_id, job_id or ""), set())
         if request_id in seen:
-            return self._counts.get((turn_id, step_id), 0), False
+            return False
         seen.add(request_id)
-        key = (turn_id, step_id)
-        count = self._counts.get(key, 0) + 1
-        self._counts[key] = count
-        return count, True
-
-    def count(self, turn_id: str, step_id: str) -> int:
-        """The counted number of this step so far (0 when there is no record)."""
-        return self._counts.get((turn_id, step_id), 0)
+        return True
 
     def forget_turn(self, turn_id: str) -> None:
-        """Clear the counts of one turn (called when the turn ends, to keep the records from growing forever)."""
-        self._counts = {key: value for key, value in self._counts.items() if key[0] != turn_id}
+        """Clear the registrations of one turn (called when the turn ends, to keep the records from growing forever)."""
         self._seen = {key: value for key, value in self._seen.items() if key[0] != turn_id}

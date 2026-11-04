@@ -492,8 +492,13 @@ async def test_human_request_pause_enters_waiting(podium_config) -> None:
 
 
 @pytest.mark.asyncio
-async def test_human_request_pause_over_limit_terminates(podium_config) -> None:
-    """pause beyond the question limit: podium sends the terminate decision directly (no more waiting)."""
+async def test_human_request_resent_does_not_reenter_wait(podium_config) -> None:
+    """The same request resent after a reconnect: it does not re-enter waiting (resend guard).
+
+    There is no question count cap anymore: after the resend, a genuinely new
+    request still enters the wait normally — the guard must protect only
+    against resends, never ration questions.
+    """
     template = {
         "name": "t",
         "entry": "a",
@@ -502,46 +507,6 @@ async def test_human_request_pause_over_limit_terminates(podium_config) -> None:
                 "provider": "fake",
                 "config": "c",
                 "on_human_request": "pause",
-                "max_human_requests": 1,
-            }
-        },
-        "transitions": [{"from": "a", "when": {"status": "completed"}, "to": None}],
-    }
-    async with running_podium(podium_config) as pod:
-        session_id = await make_session(pod.store)
-        ctx = await open_orchestrated_job_turn(pod, session_id, template)
-        ws_session = await connect_ws(pod, ctx.token)
-        ws = ws_session[0]
-        try:
-            reply = await attach(ws, ctx, instance="baton@test/aaaaaa")
-            assert reply.type == aiohttp.WSMsgType.TEXT
-            # 1st question -> enters waiting
-            await send_event(ws, human_request_event(session_id, "ev_hr_1"))
-            await assert_no_command(ws, 0.5)
-            # 2nd question -> exceeds the limit of 1 -> the terminate decision is sent
-            await send_event(ws, human_request_event(session_id, "ev_hr_2", request_id="hr_2"))
-            frame = await receive_command(ws, "human_request_resolve")
-            assert frame["action"] == "terminate"
-            assert frame["request_id"] == "hr_2"
-        finally:
-            await close_ws(ws_session)
-        job_row = await pod.store.get_job(ctx.job_id)
-        assert job_row["status"] == "running"
-        assert ctx.human_request["action"] == "terminate"
-
-
-@pytest.mark.asyncio
-async def test_human_request_resent_does_not_count_twice(podium_config) -> None:
-    """The same request resent after a reconnect: the count does not double, and it does not re-enter waiting."""
-    template = {
-        "name": "t",
-        "entry": "a",
-        "steps": {
-            "a": {
-                "provider": "fake",
-                "config": "c",
-                "on_human_request": "pause",
-                "max_human_requests": 1,
             }
         },
         "transitions": [{"from": "a", "when": {"status": "completed"}, "to": None}],
@@ -568,11 +533,27 @@ async def test_human_request_resent_does_not_count_twice(podium_config) -> None:
             assert reply.type == aiohttp.WSMsgType.TEXT
             await send_event(ws, human_request_event(session_id, "ev_hr_1"))
             await assert_no_command(ws, 0.5)
+            # Submit the answer: the job goes back to running, the answer decision is delivered on this ws
+            async with (
+                aiohttp.ClientSession() as http,
+                http.post(
+                    f"{pod.base_url}/api/sessions/{session_id}/turns/{ctx.turn_id}/human-input",
+                    json={"choice": "PostgreSQL"},
+                ) as resp,
+            ):
+                assert resp.status == 202
+            frame = await receive_command(ws, "human_request_resolve")
+            assert frame["action"] == "answer"
+            assert frame["request_id"] == "hr_1"
+            # A genuinely new request (any ordinal, no count cap): enters waiting again
+            await send_event(ws, human_request_event(session_id, "ev_hr_2", request_id="hr_2"))
+            await assert_no_command(ws, 0.5)
         finally:
             await close_ws(ws_session)
         job_row = await pod.store.get_job(ctx.job_id)
         assert job_row["status"] == "waiting_human"
         assert job_row["wait_kind"] == "agent_question"
+        assert json.loads(job_row["waiting_request_json"])["request_id"] == "hr_2"
 
 
 @pytest.mark.asyncio
