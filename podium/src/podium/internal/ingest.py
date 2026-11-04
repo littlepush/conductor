@@ -19,6 +19,13 @@ event_id），并按调度策略让调用方向 baton 下发 ack 命令——闭
 否则按最小间隔节流。baton 收到即释放对应暂存帧，重连时按 attach_ack 携带
 的确认位置只补发缺口。ack 是尽力而为：下发失败不影响本管道的消费。
 
+闭合 chunk 修剪：流式块（message_chunk）在所属消息闭合后由调用方删除——
+正文已聚合进 messages 表，原始 chunk 行只剩存储成本。扫描批次时同步归组
+（同一 message_id 的 chunk 归一组；message_id 切换 / message_end /
+turn_finished 即闭合），闭合组的 event_id 经回调交给调用方，调用方以 ack
+为闸门执行删除（只删 baton 已确认不会再重发的行，防止补发重复入库污染
+聚合器）。换连接（重连）后旧连接未闭合分组的残留不追踪，量级为单条消息。
+
 异常语义与旧实现一致：任何一步失败都视为连接级故障——记录日志、关闭连
 接、退出消费循环；baton 重连后重发缺口事件，podium 按 event_id 去重，
 不会丢也不会重。
@@ -67,7 +74,7 @@ class EventIngestor:
         close_connection: Callable[[BaseException], Awaitable[None]],
         queue_max: int = QUEUE_MAX,
         batch_max: int = BATCH_MAX,
-        on_persisted: Callable[[str, bool], Awaitable[None]] | None = None,
+        on_persisted: Callable[[str, bool, list[str]], Awaitable[None]] | None = None,
         ack_min_interval: float = ACK_MIN_INTERVAL,
     ) -> None:
         self._store = store
@@ -78,12 +85,15 @@ class EventIngestor:
         self._apply_event = apply_event
         # 连接级故障的出口：关掉这条 WebSocket，baton 会重连并整体重发
         self._close_connection = close_connection
-        # 写确认回调：(批次末帧 event_id, 是否下发 ack)；None = 不做确认调度。
-        # 下发失败由回调自行承担（ack 是尽力而为），不向上传播
+        # 写确认回调：(批次末帧 event_id, 是否下发 ack, 本批闭合消息的 chunk
+        # event_id 列表)；None = 不做确认调度。下发失败由回调自行承担
+        # （ack 是尽力而为），不向上传播
         self._on_persisted = on_persisted
         self._ack_min_interval = ack_min_interval
         # 前一条 message_chunk 的 message_id（闭合边界判定用，协议 §6）
         self._last_chunk_message_id: str | None = None
+        # 当前打开消息的 chunk event_id 列表（闭合时整组交给调用方修剪）
+        self._open_chunk_ids: list[str] = []
         # 上次下发 ack 的单调时钟（节流基线；None = 尚未确认过，首批立即确认）
         self._last_ack_time: float | None = None
         self._queue: asyncio.Queue = asyncio.Queue(maxsize=queue_max)
@@ -182,39 +192,54 @@ class EventIngestor:
         """批次持久化后的确认推进：必要时经回调下发 ack（协议 §6 的确认应答）。
 
         ack 语义 = "该 event_id 及之前已持久化"。确认位置取批次末帧——同一事务
-        写入，提交即整批成立。
+        写入，提交即整批成立。本批闭合消息的 chunk event_id 一并交给调用方
+        （调用方以 ack 为闸门执行行删除，见模块说明）。
         """
         if self._on_persisted is None or not frames:
             return
         last_id = str(frames[-1].get("event_id", "")) or None
         if last_id is None:
             return
-        should_ack = self._ack_due(self._scan_batch(frames))
+        had_closure, closed_chunk_ids = self._scan_batch(frames)
+        should_ack = self._ack_due(had_closure)
         if should_ack:
             self._last_ack_time = time.monotonic()
-        await self._on_persisted(last_id, should_ack)
+        await self._on_persisted(last_id, should_ack, closed_chunk_ids)
 
-    def _scan_batch(self, frames: list[dict]) -> bool:
-        """扫一批帧，返回是否出现消息闭合边界。
+    def _scan_batch(self, frames: list[dict]) -> tuple[bool, list[str]]:
+        """扫一批帧，返回（是否出现闭合边界，本批闭合消息的 chunk event_id 列表）。
 
         闭合判定：同一 provider 会话内 message_chunk 的 message_id 发生变化，
-        即前一条消息已经结束——与消息聚合器的切分判定同源，只用于确认调度。
+        即前一条消息已经结束——与消息聚合器的切分判定同源。message /
+        message_end / turn_finished 也会闭合当前打开的消息（聚合器在这三类
+        事件上落库缓冲）。tool_call 等其他事件不闭合（chunk 与工具调用交错
+        属于同一条消息的正常形态）。
         """
         had_closure = False
+        closed_chunk_ids: list[str] = []
         for message in frames:
-            if str(message.get("event", "")) != "message_chunk":
-                continue
-            data = message.get("data") if isinstance(message.get("data"), dict) else {}
-            message_id = data.get("message_id")
-            if not isinstance(message_id, str) or not message_id:
-                continue
-            if (
-                self._last_chunk_message_id is not None
-                and message_id != self._last_chunk_message_id
-            ):
-                had_closure = True
-            self._last_chunk_message_id = message_id
-        return had_closure
+            event = str(message.get("event", ""))
+            if event == "message_chunk":
+                data = message.get("data") if isinstance(message.get("data"), dict) else {}
+                message_id = data.get("message_id")
+                if not isinstance(message_id, str) or not message_id:
+                    continue
+                if (
+                    self._last_chunk_message_id is not None
+                    and message_id != self._last_chunk_message_id
+                ):
+                    had_closure = True
+                    closed_chunk_ids.extend(self._open_chunk_ids)
+                    self._open_chunk_ids = []
+                self._last_chunk_message_id = message_id
+                event_id = str(message.get("event_id", ""))
+                if event_id:
+                    self._open_chunk_ids.append(event_id)
+            elif event in ("message", "message_end", "turn_finished"):
+                closed_chunk_ids.extend(self._open_chunk_ids)
+                self._open_chunk_ids = []
+                self._last_chunk_message_id = None
+        return had_closure, closed_chunk_ids
 
     def _ack_due(self, had_closure: bool) -> bool:
         """确认调度：闭合边界立即确认；否则按最小间隔节流（首批也立即确认，

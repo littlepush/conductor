@@ -164,16 +164,34 @@ async def ws_baton_handler(request: web.Request) -> web.WebSocketResponse:
             with contextlib.suppress(ConnectionError, OSError):
                 await ws.close(code=1011, message=b"event ingest failed")
 
-        async def _on_persisted(last_event_id: str, should_ack: bool) -> None:
-            """写确认：推进本 turn 的确认位置，需要时向 baton 下发 ack 命令。
+        async def _on_persisted(
+            last_event_id: str, should_ack: bool, closed_chunk_ids: list[str]
+        ) -> None:
+            """写确认：推进本 turn 的确认位置，需要时向 baton 下发 ack 命令；
+            本批闭合消息的 chunk 行入待删队列，ack 下发成功后修剪。
 
             ack 是尽力而为：连接已断时下发失败直接忽略（baton 重连后凭
-            attach_ack 的确认位置补发），绝不影响事件管道本身。
+            attach_ack 的确认位置补发），绝不影响事件管道本身。chunk 修剪
+            以 ack 为闸门——baton 在收到 ack 前仍持有这些帧，先删后断线会
+            让补发的 chunk 重新入库、污染聚合器。
             """
             ctx.last_persisted_event_id = last_event_id
-            if should_ack:
-                with contextlib.suppress(Exception):
-                    await turn_manager.send_command(ctx, "ack", {"last_event_id": last_event_id})
+            if closed_chunk_ids:
+                ctx.pending_chunk_deletes.extend(closed_chunk_ids)
+            if not should_ack:
+                return
+            with contextlib.suppress(Exception):
+                sent = await turn_manager.send_command(ctx, "ack", {"last_event_id": last_event_id})
+                if not sent or not ctx.pending_chunk_deletes:
+                    return
+                deleted = await store.delete_events_by_ids(list(ctx.pending_chunk_deletes))
+                ctx.pending_chunk_deletes.clear()
+                if deleted:
+                    logger.info(
+                        "turn %s 已修剪 %d 个闭合消息的 chunk 事件（正文在聚合消息里，行删除回收存储）",
+                        ctx.turn_id,
+                        deleted,
+                    )
 
         ingestor = EventIngestor(
             store=store,

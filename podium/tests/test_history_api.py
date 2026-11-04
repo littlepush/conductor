@@ -248,17 +248,40 @@ async def test_history_events_exclude(podium_config) -> None:
             workdir=WORKDIR,
             prompt_blocks=[{"type": "text", "text": "现在时间是什么"}],
         )
-        await feed_user_example(pod, session_id, ctx)
+        # 闭合 chunk 修剪（协议 §6 写确认的存储回收面）之后的现状：已闭合消息
+        # 的 chunk 会在 ack 后被删除（正文在聚合消息里），所以 exclude 机制的
+        # 断言建立在仍打开的消息上——turn 保持 in-flight，chunk 未闭合、未被
+        # 修剪；这也是 exclude 参数的真实使用场景（进行中的 turn 不传 exclude）。
+        ws_session = await open_ws_and_attach(pod, session_id, ctx)
+        ws = ws_session[0]
+        await send_event(
+            ws,
+            {
+                "frame": "event",
+                "protocol": 1,
+                "event": "session_started",
+                "event_id": "ev_start",
+                "ts": ts(1000),
+                "session_id": session_id,
+                "provider": "fake",
+                "data": {"agent_session_id": "sess_p1"},
+            },
+        )
+        for i, text in enumerate(("现在", "时间", "是")):
+            await send_event(
+                ws, chunk_event(f"ev_c{i}", "m1", "assistant", text, ms=2000 + i * 100)
+            )
+        await asyncio.sleep(0.2)  # 等批次写库与确认调度
         turn_id = ctx.turn_id
         async with aiohttp.ClientSession() as session:
-            # 不带 exclude：流式块全量在列（基线）
+            # 不带 exclude：流式块全量在列（基线；打开消息的 chunk 未被修剪）
             async with session.get(
                 f"{pod.base_url}/api/sessions/{session_id}/turns/{turn_id}/events"
             ) as resp:
                 assert resp.status == 200
                 all_events = (await resp.json())["items"]
             chunk_seqs = [item["seq"] for item in all_events if item["event"] == "message_chunk"]
-            assert len(chunk_seqs) == 5  # 四个正文块 + 用户回声
+            assert len(chunk_seqs) == 3
 
             # 带 exclude=message_chunk：chunk 全部剔除，其余事件一个不少
             async with session.get(
@@ -272,25 +295,21 @@ async def test_history_events_exclude(podium_config) -> None:
             assert [item["event_id"] for item in filtered] == [
                 item["event_id"] for item in expected
             ]
-            # 其余事件 = user_input / session_started / tool_call / turn_finished（+ message_end 若有）
-            assert {item["event"] for item in filtered} >= {
-                "user_input",
-                "session_started",
-                "tool_call",
-                "turn_finished",
-            }
+            # 其余事件 = user_input / session_started
+            assert {item["event"] for item in filtered} >= {"user_input", "session_started"}
 
-            # exclude + after_seq 组合：游标越过末条 chunk 后仍能按整页最大 seq 正常翻页
+            # exclude + after_seq 组合：游标越过首条事件后仍能按整页最大 seq 正常翻页
+            first_seq = all_events[0]["seq"]
             last_filtered_seq = filtered[-1]["seq"]
             async with session.get(
                 f"{pod.base_url}/api/sessions/{session_id}/turns/{turn_id}/events"
-                f"?exclude=message_chunk&after_seq={chunk_seqs[0]}"
+                f"?exclude=message_chunk&after_seq={first_seq}"
             ) as resp:
                 assert resp.status == 200
                 tail = (await resp.json())["items"]
-            assert all(item["seq"] > chunk_seqs[0] for item in tail)
+            assert all(item["seq"] > first_seq for item in tail)
             assert [item["event_id"] for item in tail] == [
-                item["event_id"] for item in expected if item["seq"] > chunk_seqs[0]
+                item["event_id"] for item in expected if item["seq"] > first_seq
             ]
             assert tail[-1]["seq"] == last_filtered_seq
 
@@ -300,6 +319,7 @@ async def test_history_events_exclude(podium_config) -> None:
                 f"?exclude={'x' * 65}"
             ) as resp:
                 assert resp.status == 400
+        await close_ws(ws_session)
 
 
 @pytest.mark.asyncio
