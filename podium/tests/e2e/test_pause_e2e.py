@@ -454,48 +454,6 @@ async def test_pause_wait_step_timeout_with_slow_event_handling(
 
 
 @pytest.mark.asyncio
-async def test_pause_wait_question_over_limit_terminates(podium_config, tmp_path) -> None:
-    """The question count exceeded: podium stops waiting and sends the terminate decision directly — the turn wraps
-    up as completed + stop_reason=human_request, and the reply is the question text."""
-    script_dir = tmp_path / "orch-scripts"
-    write_scripts(
-        script_dir,
-        {
-            "ask": [
-                {
-                    "human_request": QUESTION_REQUEST,
-                    "human_request_repeat": 2,
-                    "human_request_decision_timeout": 30,
-                    "texts": [],
-                    "stop_reason": "cancelled",
-                }
-            ],
-            "next": [{"texts": ["不该执行"]}],
-        },
-    )
-    podium_config = orch_config(podium_config)
-    template = {
-        **PAUSE_PIPELINE,
-        "steps": {
-            **PAUSE_PIPELINE["steps"],
-            "ask": {**PAUSE_PIPELINE["steps"]["ask"], "max_human_requests": 1},
-        },
-    }
-    async with running_podium(podium_config, spawn_env={"ORCH_SCRIPT_DIR": str(script_dir)}) as pod:
-        await create_template(pod, template)
-        session_id = await make_session(pod.store, default_provider="fake")
-        turn_id = await publish(pod, session_id, tmp_path, "pause-pipeline")
-        detail = await wait_turn_terminal(pod, session_id, turn_id, timeout=20)
-        assert detail["status"] == "completed"
-        assert detail["stop_reason"] == "human_request"
-        assert detail["error_code"] is None
-        assert detail["response"] == "请确认数据库类型\nPostgreSQL 还是 MySQL"
-        # The flow stops at the asking step (the terminate wrap-up performs no transition evaluation)
-        jobs = await get_jobs(pod, session_id, turn_id)
-        assert [j["step_id"] for j in jobs] == ["ask"]
-
-
-@pytest.mark.asyncio
 async def test_pause_wait_submit_and_cancel_concurrent(podium_config, tmp_path) -> None:
     """A submission racing a cancel: both outcomes are legal — no double settling, no hang."""
     script_dir = tmp_path / "orch-scripts"

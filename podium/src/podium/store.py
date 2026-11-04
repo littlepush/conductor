@@ -922,8 +922,9 @@ class Store:
     async def leave_waiting_agent_job(self, job_id: str) -> bool:
         """No longer waiting for a human: waiting_human -> running (a state guard).
 
-        Used when the question budget is exceeded and the flow switches to the
-        terminate decision. Returns False when the job is no longer waiting
+        Used defensively on the terminate decision path (a terminate step
+        never enters the wait itself; this withdraws any leftover agent
+        question wait). Returns False when the job is no longer waiting
         (the agent has already closed by itself).
         """
         cursor = await self._conn.execute(

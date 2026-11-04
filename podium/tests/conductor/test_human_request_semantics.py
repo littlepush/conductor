@@ -4,23 +4,21 @@ Coverage: parsing of the step attribute on_human_request (default and
 values); the terminate wrap-up reply rule (the question text always reaches
 the user: the agent's own text is used when it wrote the question, otherwise
 the title and body from the event are composed); the pause waiting rules
-(question limit, answer option validation, the external shape of the request
-text, and the question count).
+(answer option validation, the external shape of the request text, and the
+resend registration — there is deliberately no question count cap).
 """
 
 from __future__ import annotations
 
 from podium.conductor.human_request import (
-    DEFAULT_MAX_HUMAN_REQUESTS,
     DEFAULT_ON_HUMAN_REQUEST,
     HUMAN_REQUEST_FALLBACK_TEXT,
     ON_HUMAN_REQUEST_TERMINATE,
-    HumanRequestCounter,
+    SeenHumanRequests,
     choice_allowed,
     compose_question_text,
     contains_question,
     question_reply,
-    resolve_max_human_requests,
     resolve_on_human_request,
     waiting_request_payload,
     waiting_request_view,
@@ -82,18 +80,6 @@ def test_question_reply_fallback_when_event_has_no_text() -> None:
     assert question_reply("随便一句", "", "") == HUMAN_REQUEST_FALLBACK_TEXT
 
 
-def test_resolve_max_human_requests() -> None:
-    """The question limit: 3 by default; an explicit declaration is honored; non-positive-integers fall back to the default."""
-    assert resolve_max_human_requests({}) == DEFAULT_MAX_HUMAN_REQUESTS
-    assert resolve_max_human_requests({"max_human_requests": 1}) == 1
-    assert resolve_max_human_requests({"max_human_requests": 10}) == 10
-    # Illegal values (0 / negative / non-integer) use the default
-    assert resolve_max_human_requests({"max_human_requests": 0}) == DEFAULT_MAX_HUMAN_REQUESTS
-    assert resolve_max_human_requests({"max_human_requests": -1}) == DEFAULT_MAX_HUMAN_REQUESTS
-    assert resolve_max_human_requests({"max_human_requests": "3"}) == DEFAULT_MAX_HUMAN_REQUESTS
-    assert resolve_max_human_requests({"max_human_requests": True}) == DEFAULT_MAX_HUMAN_REQUESTS
-
-
 def test_choice_allowed() -> None:
     """An answer's choice must belong to the request's option set."""
     options = ["PostgreSQL", "MySQL"]
@@ -125,21 +111,21 @@ def test_waiting_request_view_keeps_content_fields() -> None:
     assert waiting_request_view("不是对象") is None
 
 
-def test_human_request_counter_counts_per_step() -> None:
-    """Question counting: accumulates within the same step; different steps count separately."""
-    counter = HumanRequestCounter()
-    count, first = counter.record(turn_id="t1", step_id="a", job_id="j1", request_id="hr_1")
-    assert (count, first) == (1, True)
-    count, first = counter.record(turn_id="t1", step_id="a", job_id="j1", request_id="hr_2")
-    assert (count, first) == (2, True)
-    # Another step: counted separately
-    count, first = counter.record(turn_id="t1", step_id="b", job_id="j2", request_id="hr_3")
-    assert (count, first) == (1, True)
-    # The same request id resent (reconnect): not counted twice
-    count, first = counter.record(turn_id="t1", step_id="a", job_id="j1", request_id="hr_1")
-    assert (count, first) == (2, False)
-    assert counter.count("t1", "a") == 2
-    assert counter.count("t1", "b") == 1
-    # The count is cleared after the turn ends
-    counter.forget_turn("t1")
-    assert counter.count("t1", "a") == 0
+def test_seen_human_requests_guards_resend_only() -> None:
+    """The resend registration: a first arrival returns True, a resent id False; nothing is budgeted.
+
+    Unlimited requests within one turn must all report True (no count cap);
+    only the same request id arriving again (baton resends the whole event on
+    a reconnect) reports False.
+    """
+    seen = SeenHumanRequests()
+    assert seen.mark_seen(turn_id="t1", job_id="j1", request_id="hr_1") is True
+    assert seen.mark_seen(turn_id="t1", job_id="j1", request_id="hr_2") is True
+    assert seen.mark_seen(turn_id="t1", job_id="j1", request_id="hr_3") is True
+    # The same request id resent (reconnect): False
+    assert seen.mark_seen(turn_id="t1", job_id="j1", request_id="hr_1") is False
+    # A different job of the same turn (a later step): its own registration
+    assert seen.mark_seen(turn_id="t1", job_id="j2", request_id="hr_1") is True
+    # The registration is cleared after the turn ends
+    seen.forget_turn("t1")
+    assert seen.mark_seen(turn_id="t1", job_id="j1", request_id="hr_1") is True

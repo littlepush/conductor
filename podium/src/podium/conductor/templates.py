@@ -23,7 +23,6 @@ import re
 from typing import Any
 
 from podium.conductor.human_request import (
-    MAX_HUMAN_REQUESTS_RANGE,
     SUPPORTED_ON_HUMAN_REQUEST_MODES,
 )
 from podium.conductor.resume import (
@@ -678,15 +677,8 @@ def validate_template(body: Any) -> None:
                     f"{where}: on_human_request 只允许 "
                     f"{' / '.join(SUPPORTED_ON_HUMAN_REQUEST_MODES)}，实际是 {mode!r}"
                 )
-        # max_human_requests: the number of human requests allowed within one step (only meaningful
-        # under pause — once exceeded, no more waiting and the wave is terminated directly)
-        limit = step.get("max_human_requests")
-        if limit is not None:
-            low, high = MAX_HUMAN_REQUESTS_RANGE
-            if step_type == "human":
-                errors.append(f"{where}: human 步骤不允许声明 max_human_requests")
-            elif not isinstance(limit, int) or isinstance(limit, bool) or not low <= limit <= high:
-                errors.append(f"{where}: max_human_requests 必须在 [{low}, {high}] 内")
+        # max_human_requests 已废除（agent 与人的交互不设总量上限）：不再校验、
+        # 不再有任何效果；历史模板里残留的字段按未知键原样忽略（升级不受阻）
         timeout = step.get("timeout_seconds")
         if timeout is not None and (
             not isinstance(timeout, (int, float)) or isinstance(timeout, bool) or timeout <= 0

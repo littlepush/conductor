@@ -15,47 +15,9 @@
 
 from __future__ import annotations
 
-import shlex
-
 from baton.events import ACTION_OTHER
 from baton.providers.acp.patches import AgentMatcher
-from baton.providers.acp.toolmap import command_path_tokens, sniff_shell_command
-
-# 嗅探结果属于「文件类行为」的集合：只有这些命令才做无扩展名文件名的兜底提取
-_FILE_ACTIONS = {
-    "read_file",
-    "write_file",
-    "edit_file",
-    "delete_file",
-    "move_file",
-    "search",
-}
-
-
-def _command_targets(command: str, action: str) -> list[str]:
-    """从命令串提取目标路径（相对路径，绝对化由 normalizer 处理）。
-
-    优先走通用启发式 command_path_tokens（识别含 / 或带扩展名的 token）；
-    对判成文件类行为的命令，通用启发式可能漏掉无扩展名的短文件名
-    （如 sed -n '1p' f 的 f），此时按参数位置兜底：去掉选项与脚本表达式 /
-    pattern 后剩下的 token 即目标。执行类命令（git push 等）不做兜底，
-    避免把普通参数误标成文件。
-    """
-    targets = command_path_tokens(command)
-    if targets or action not in _FILE_ACTIONS:
-        return targets
-    try:
-        tokens = shlex.split(command)
-    except ValueError:
-        tokens = command.split()
-    if not tokens:
-        return []
-    head, rest = tokens[0], tokens[1:]
-    kept = [t for t in rest if t and not t.startswith("-")]
-    # sed / awk / grep / rg / find 的第一个非选项 token 是表达式或 pattern，不是路径
-    if head in {"sed", "awk", "grep", "egrep", "rg", "find"} and kept:
-        kept = kept[1:]
-    return kept
+from baton.providers.acp.toolmap import analyze_command
 
 
 def _is_nested_text_content(content: object) -> bool:
@@ -140,7 +102,8 @@ class KimiPatch:
     ) -> tuple[str, list[str]] | None:
         """按命令串判断工具行为（title 已被 "Running: …" 覆盖，无工具名基准）。
 
-        - rawInput 含非空 command → 命令串嗅探（sed -n → read_file 等）；
+        - rawInput 含非空 command → 命令串语义分析（sed -n → read_file、
+          重定向目的地才算写目标等，规则见 toolmap.analyze_command）；
         - kind=execute 且暂无 command（pending 帧）→ 暂判 other 不瞎猜，
           待命令到达后升级（normalizer 的 action 非 other 即固定，提前按
           title="Bash" 判 execute 会锁死精确行为）；
@@ -150,13 +113,16 @@ class KimiPatch:
         if isinstance(raw_input, dict):
             command = raw_input.get("command")
             if isinstance(command, str) and command.strip():
-                action = sniff_shell_command(command)
-                return action, _command_targets(command, action)
+                return analyze_command(command)
         if acp_kind == "execute":
             return ACTION_OTHER, []
         return None
 
     def interpret_meta(self, meta: dict) -> str | None:
+        """私有信号未实测，不翻译。"""
+        return None
+
+    def child_session_of(self, meta: dict) -> tuple[str, str] | None:
         """私有信号未实测，不翻译。"""
         return None
 

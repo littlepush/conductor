@@ -108,7 +108,7 @@ baton 启动 provider 时要能找到它的可执行文件。解析顺序固定�
 | read / write / edit | rawInput 键为 `path` / `{content, path}`；read 带 locations（**相对路径**，违反 ACP 绝对路径约定） | targets 按 workdir 绝对化（含 locations 归一） |
 | subagent 工具 | title `subagent`、kind `think`、rawInput `{agent, description, prompt}` | → `spawn_subagent`（kind 会误判为 think） |
 | 子代理归属 | 子代理的 chunk / tool_call 携带 `_meta.opencode/child-session: {id, parentID, depth, title}`；主代理无 _meta | → `envelope.subagent = title`（id 兜底）；实测 8 条子代理 chunk 全部正确归属 |
-| 子代理的人工请求 | 子代理发的提问 / 授权反向请求同样带 `_meta.opencode/child-session` | → `human_request` 事件的 envelope `subagent` 带同一归属（Issue #51 阶段 C；载荷无 _meta 时如实 null） |
+| 子代理的人工请求 | v2.0.x 实测带 `_meta.opencode/child-session`；v2.1.2 实测 `elicitation/create` 不带 `_meta`，只带子代理 session 前缀的 `toolCallId`（`ses_xxx:call_yyy`） | → `human_request` 事件的 envelope `subagent` 带同一归属（Issue #51 阶段 C）：载荷有 `_meta` 直接翻译；没有时按 `toolCallId` 前缀回退查 `session/update` 登记的「session id → 名称」表（2026-11-04 线上事故修复）；主 agent 的裸 id 查不中，如实 null |
 | 后台命令 | bash rawInput 含 `background: true`；启动器 tool_call 即时完成，进程留在后台，输出不回流 | → `background: true` 标注（决策 21）；`open_tool_calls` 如实为空（启动器已完成，不虚构长生命周期） |
 | messageId | 大多数 chunk 自带 messageId（含 `:reasoning:0` 形态变体） | agent 自带 ID 直接使用，synthetic_message_id=false |
 

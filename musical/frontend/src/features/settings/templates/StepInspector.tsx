@@ -443,19 +443,6 @@ export function IoTab({ step, isHuman, onPatchStep }: IoTabProps) {
               onChange={(key) => onPatchStep({ onHumanRequest: key as StepDraft["onHumanRequest"] })}
             />
           </label>
-          <label className={styles.field}>
-            <span className="text-field-label">MAX REQ · 提问次数上限 1-10</span>
-            <Input
-              value={step.maxHumanRequests?.toString() ?? ""}
-              onChange={(text) => {
-                const value = parseOptionalInt(text);
-                onPatchStep({ maxHumanRequests: value === null ? undefined : Math.min(value, 10) });
-              }}
-              placeholder="3"
-              ariaLabel="max human requests"
-            />
-            <span className={`text-note ${styles.hint}`}>1-10 · 仅 pause 生效 · human 步骤无此组</span>
-          </label>
         </>
       ) : (
         <div className={styles.typeNote}>

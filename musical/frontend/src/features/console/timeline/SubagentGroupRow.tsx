@@ -1,8 +1,9 @@
-// SubagentGroupRow：子代理分组行（C/Subagent Group Row 定稿，!145）。
+// SubagentGroupRow：子代理分组行（C/Subagent Group Row 定稿，!145；改版：面板 + 左缘线）。
 // 模型第二层：subagent 非空的事件收进一个分组行（一个子代理一组，决策 D6），
-// 默认收起、可展开；组内保持时间顺序，行组件与主时间线同款。收起态头部：
-// 折叠箭头 + SUBAGENT · 名字（accent 700）+ 概要 + 工具调用数 + 进行中状态点
-// （已完成换总耗时）+ 折叠箭头。
+// 默认收起、可展开；组内保持时间顺序，行组件与主时间线同款。整组收进 bg-inset
+// 圆角面板与主时间线做底色分层，左缘 2px 竖线做归属 indicator（进行中 accent、
+// 完成 border-strong）。收起态头部：折叠箭头 + SUBAGENT · 名字（accent 700）
+// + 概要 + 工具调用数 + 进行中状态点（已完成换总耗时）+ 折叠箭头。
 
 import { memo, useState } from "react";
 
@@ -59,7 +60,10 @@ function SubagentGroupInner({ node, renderNode }: SubagentGroupProps) {
   const span = running ? null : groupSpanText(node);
 
   return (
-    <div className={styles.group} data-subagent={node.name}>
+    <div
+      className={running ? `${styles.group} ${styles.running}` : styles.group}
+      data-subagent={node.name}
+    >
       <div
         className={styles.head}
         role="button"

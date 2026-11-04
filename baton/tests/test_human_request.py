@@ -1053,6 +1053,66 @@ async def test_acp_question_subagent_is_passed_to_event_envelope(tmp_path: Path)
 
 
 @pytest.mark.asyncio
+async def test_acp_question_subagent_prefix_fallback(tmp_path: Path) -> None:
+    """子代理的提问不带 _meta 时：按 toolCallId 的 session 前缀回退登记表。
+
+    opencode v2.1.2 实测：elicitation/create 不带 _meta，只带子代理 session
+    前缀的 toolCallId（"ses_xxx:call_yyy"）；session/update 里的私有信号
+    登记过「session id → 名称」后，提问事件的 envelope.subagent 应取到该
+    名称，而不是错误地落到主流程（2026-11-04 线上事故的修复）。
+    """
+    capture = tmp_path / "capture.jsonl"
+    scenario = _scenario_copy("acp_question_subagent_prefix.jsonl", capture)
+    provider = _acp_provider(scenario)
+    await provider.start()
+    session = await provider.open_session(str(tmp_path), Binding(None))
+    turn = TurnContext(session_id="cs_1", provider="fake")
+    events = await _run_with_decision(session, turn, ("answer", "继续", ""))
+    await session.close()
+
+    requests = [event for event in events if event.event == EVENT_HUMAN_REQUEST]
+    assert len(requests) == 1
+    # 回退解析命中登记表：归属是子代理名，不是 None（None 会渲染进主流程）
+    assert requests[0].subagent == "explore"
+    # 登记来源的那条 tool_call 事件照常归属子代理（既有行为不变）
+    tools = [event for event in events if event.event == "tool_call"]
+    assert tools and all(event.subagent == "explore" for event in tools)
+    assert events[-1].event == EVENT_TURN_FINISHED
+
+
+@pytest.mark.asyncio
+async def test_acp_question_main_session_prefix_stays_null(tmp_path: Path) -> None:
+    """主 agent 的提问（toolCallId 无 session 前缀、无 _meta）：回退解析不误报。
+
+    主 agent 的工具调用 id 是裸 id（没有冒号），前缀取不到，登记表查不中，
+    envelope.subagent 保持 None——回退只补漏，不发明归属。
+    """
+    capture = tmp_path / "capture.jsonl"
+    scenario = _scenario_copy("acp_question_subagent_prefix.jsonl", capture)
+    # 主 agent 先登记子代理（同场景），再把提问的 toolCallId 换成裸 id：
+    # 即使登记表里有别的子代理，裸 id 也绝不能蹭到归属
+    lines = scenario.read_text(encoding="utf-8").splitlines()
+    ops = [json.loads(line) for line in lines]
+    for op in ops:
+        if op.get("op") == "server_request":
+            op["params"]["toolCallId"] = "call_main_1"
+    scenario.write_text(
+        "\n".join(json.dumps(op, ensure_ascii=False) for op in ops) + "\n",
+        encoding="utf-8",
+    )
+    provider = _acp_provider(scenario)
+    await provider.start()
+    session = await provider.open_session(str(tmp_path), Binding(None))
+    turn = TurnContext(session_id="cs_1", provider="fake")
+    events = await _run_with_decision(session, turn, ("answer", "继续", ""))
+    await session.close()
+
+    requests = [event for event in events if event.event == EVENT_HUMAN_REQUEST]
+    assert len(requests) == 1
+    assert requests[0].subagent is None
+
+
+@pytest.mark.asyncio
 async def test_acp_question_without_subagent_signal_keeps_null(tmp_path: Path) -> None:
     """请求载荷没有子代理信号：envelope.subagent 如实为 None，不做假归属。"""
     capture = tmp_path / "capture.jsonl"

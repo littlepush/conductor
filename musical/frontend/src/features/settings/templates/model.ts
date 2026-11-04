@@ -120,7 +120,6 @@ export interface StepDraft {
   /** 格式修复重试 0–2（§6.1）。 */
   formatRetries?: number;
   onHumanRequest?: OnHumanRequest;
-  maxHumanRequests?: number;
   join?: JoinMode;
   mode?: RunMode;
   extra: Record<string, unknown>;
@@ -262,7 +261,7 @@ function parseFormat(raw: unknown): FormatSchema | null {
 
 function parseStep(id: string, raw: unknown): StepDraft {
   const record = asRecord(raw);
-  const { type, provider, agent, thought_level, config, extra_inputs, output, artifact, format_retries, on_human_request, max_human_requests, join, mode, workdir, timeout_seconds, ...rest } =
+  const { type, provider, agent, thought_level, config, extra_inputs, output, artifact, format_retries, on_human_request, join, mode, workdir, timeout_seconds, ...rest } =
     record;
   const artifactRecord = asRecord(artifact);
   const artifactDraft: ArtifactDraft | null =
@@ -287,7 +286,6 @@ function parseStep(id: string, raw: unknown): StepDraft {
     artifact: artifactDraft,
     formatRetries: typeof format_retries === "number" ? format_retries : undefined,
     onHumanRequest: on_human_request === "pause" || on_human_request === "terminate" ? on_human_request : undefined,
-    maxHumanRequests: typeof max_human_requests === "number" ? max_human_requests : undefined,
     join: join === "any" || join === "all" ? join : undefined,
     mode: mode === "parallel" || mode === "serial" ? mode : undefined,
     extra: rest,
@@ -420,7 +418,6 @@ function serializeStep(step: StepDraft): Record<string, unknown> {
   }
   if (step.formatRetries !== undefined) record.format_retries = step.formatRetries;
   if (step.onHumanRequest !== undefined) record.on_human_request = step.onHumanRequest;
-  if (step.maxHumanRequests !== undefined) record.max_human_requests = step.maxHumanRequests;
   if (step.join !== undefined) record.join = step.join;
   if (step.mode !== undefined) record.mode = step.mode;
   return record;
@@ -602,8 +599,8 @@ export function validateTemplate(draft: TemplateDraft): ValidationIssue[] {
       if (step.output !== null && step.output.kind === "json") {
         issues.push({ severity: "error", message: `${step.id}: human steps allow marker contracts only` });
       }
-      if (step.onHumanRequest !== undefined || step.maxHumanRequests !== undefined) {
-        issues.push({ severity: "error", message: `${step.id}: human steps must not declare on_human_request/max_human_requests` });
+      if (step.onHumanRequest !== undefined) {
+        issues.push({ severity: "error", message: `${step.id}: human steps must not declare on_human_request` });
       }
     }
     if (step.type === "agent" && (step.provider === undefined || step.provider === "")) {
@@ -614,9 +611,6 @@ export function validateTemplate(draft: TemplateDraft): ValidationIssue[] {
     }
     if (step.formatRetries !== undefined && (!Number.isInteger(step.formatRetries) || step.formatRetries < 0 || step.formatRetries > 2)) {
       issues.push({ severity: "error", message: `${step.id}: format_retries must be 0-2` });
-    }
-    if (step.maxHumanRequests !== undefined && (!Number.isInteger(step.maxHumanRequests) || step.maxHumanRequests < 1 || step.maxHumanRequests > 10)) {
-      issues.push({ severity: "error", message: `${step.id}: max_human_requests must be 1-10` });
     }
     if (step.output !== null && step.output.kind === "marker") {
       if (step.output.pattern.length === 0) {

@@ -8,6 +8,9 @@
   （通用映射表没有 "subagent" 这个名字，且 ACP kind 是 think 会误判）；
 - 子代理更新携带 _meta {"opencode/child-session": {id, parentID, depth, title}} →
   envelope.subagent = title（缺省用 id）；
+- 子代理的反向请求（elicitation/create）不带该 _meta，只带子代理 session
+  前缀的 toolCallId（"ses_xxx:call_yyy"，v2.1.2 实测）——child_session_of
+  把更新里的登记信号交给会话层建「session id → 名称」表，人工请求据此回退；
 - bash 的 rawInput.background = true → background 标注（决策 21；
   opencode 的后台命令是「启动器 tool_call 即时完成」，进程留在后台）。
 """
@@ -16,7 +19,7 @@ from __future__ import annotations
 
 from baton.events import ACTION_OTHER, ACTION_SPAWN_SUBAGENT
 from baton.providers.acp.patches import AgentMatcher
-from baton.providers.acp.toolmap import command_path_tokens, sniff_shell_command
+from baton.providers.acp.toolmap import analyze_command
 
 
 class OpenCodePatch:
@@ -50,7 +53,7 @@ class OpenCodePatch:
             return None
         command = raw_input.get("command")
         if isinstance(command, str) and command.strip():
-            return sniff_shell_command(command), command_path_tokens(command)
+            return analyze_command(command)
         tool = (name or "").strip().lower()
         if tool == "subagent":
             return ACTION_SPAWN_SUBAGENT, []
@@ -67,6 +70,20 @@ class OpenCodePatch:
             label = child.get("title") or child.get("id")
             if label:
                 return str(label)
+        return None
+
+    def child_session_of(self, meta: dict) -> tuple[str, str] | None:
+        """opencode/child-session → (子代理 session id, 名称)。
+
+        名称口径与 interpret_meta 一致（title 优先，id 兜底）；id 是登记键
+        ——人工请求的 toolCallId 前缀就是它。载荷不是该形态返回 None。
+        """
+        child = meta.get("opencode/child-session")
+        if isinstance(child, dict):
+            session_id = child.get("id")
+            label = child.get("title") or session_id
+            if isinstance(session_id, str) and session_id and label:
+                return session_id, str(label)
         return None
 
     def interpret_background(self, update: dict, tool_memory: dict) -> bool | None:

@@ -260,8 +260,8 @@ turn 收尾后的形态：
 - 等待期间：会话被占用（发起新 turn 返回 409）；步骤级 `timeout_seconds` 到点
   → 终止进程、job 结束；turn 级模板超时照常生效 → failed(turn_timeout)；
   取消接口照常；
-- 提问次数上限由 podium 计数（步骤级 `max_human_requests`，缺省 3），超出后
-  不再等待，改走 terminate 的收尾（§4.2e）；
+- 提问不设次数上限（`max_human_requests` 已废除）：每一条 agent 提问都等待
+  人工应答；断线重连后重发的同一条请求不重复进等待；
 - 重启恢复：`wait_kind=agent_question` 的等待置 `incomplete`（有进程，重启
   必然死亡）；`declared` 的等待保持不变（§4.2d）。
 

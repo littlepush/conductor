@@ -242,6 +242,10 @@ class AcpSession:
         self.resumed = "new"
         # 人工请求（授权与提问合一）：挂起上报，等 server 的决定命令
         self._human_gate = HumanRequestGate(waiting=human_request_wait)
+        # 子代理归属登记表（子代理 session id → 名称）：session/update 的私有
+        # _meta 信号经补丁登记；人工请求的载荷缺 _meta 时按 toolCallId 前缀
+        # 回退查这张表（opencode v2.1.2 实测：elicitation/create 只带前缀）
+        self._subagent_labels: dict[str, str] = {}
         # 本轮是否在执行：不在执行时收到人工请求不挂起（agent 已经收尾了）
         self._turn_active = False
         # thought_level 降级原因（设计 D4）：None = 未尝试或已生效；
@@ -259,7 +263,17 @@ class AcpSession:
     # ---- 通知入口（rpc 回调） ----
 
     def feed_update(self, params: dict) -> None:
-        """session/update 通知进队；replay 吞噬期只吞不排。"""
+        """session/update 通知进队；replay 吞噬期只吞不排。
+
+        子代理归属登记在这里同步做（不等消费队列）：帧按序到达同一条
+        stdio 连接，先到的 update 先登记——后到的 elicitation 反向请求
+        按 toolCallId 前缀回退时，登记表一定已含此前所有 update 的信号
+        （放消费循环里做会与反向请求任务竞速：队列还没出队，提问先到，
+        回退查空，2026-11-04 CI 实测踩中）。
+        """
+        update = params.get("update")
+        if isinstance(update, dict):
+            self._remember_subagent(update)
         if self._swallow_replay:
             return
         self._queue.put_nowait(params)
@@ -294,17 +308,40 @@ class AcpSession:
         )
 
     def _request_subagent(self, params: dict) -> str | None:
-        """人工请求的子代理归属：请求载荷 _meta 里的私有信号经补丁翻译。
+        """人工请求的子代理归属，两级解析：
 
-        能拿到信号才有值（opencode 实测：子代理的请求带
-        _meta.opencode/child-session）；取不到如实为 None，不做假归属。
+        1. 请求载荷 _meta 里的私有信号经补丁翻译（有的 agent 直接带）；
+        2. 载荷缺 _meta 时（opencode v2.1.2 实测：elicitation/create 不带），
+           取 toolCallId 的 session 前缀（"ses_xxx:call_yyy" 的 ses_xxx——
+           子代理的工具调用 id 都这样前缀，主 agent 是裸 id），回退查
+           session/update 登记过的「子代理 session id → 名称」表。
+
+        两级都取不到如实为 None，不做假归属（主 agent 的请求本来就该 None）。
+        """
+        if self._patch is not None:
+            meta = params.get("_meta")
+            if isinstance(meta, dict):
+                label = self._patch.interpret_meta(meta)
+                if label:
+                    return label
+        prefix = _tool_call_session_prefix(params)
+        return self._subagent_labels.get(prefix) if prefix else None
+
+    def _remember_subagent(self, update: dict) -> None:
+        """从 session/update 的私有 _meta 登记子代理归属（session id → 名称）。
+
+        在 feed_update 里对原始帧执行（改写钩子之前的形态），replay 的
+        历史 update 也照登（同一子代理重复登记幂等，名称以最新为准）。
+        补丁翻译不出该信号（未实测 / 无补丁）时静默跳过。
         """
         if self._patch is None:
-            return None
-        meta = params.get("_meta")
+            return
+        meta = update.get("_meta")
         if not isinstance(meta, dict):
-            return None
-        return self._patch.interpret_meta(meta)
+            return
+        pair = self._patch.child_session_of(meta)
+        if pair is not None:
+            self._subagent_labels[pair[0]] = pair[1]
 
     def resolve_human_request(
         self,
@@ -766,7 +803,8 @@ class AcpSession:
         """人工请求事件（协议文档 §4.2 的载荷形态）。
 
         子代理归属走 envelope 的 subagent 字段（决策 17）：请求自身带信号时
-        透传，取不到如实为 None。
+        透传；缺信号时按 toolCallId 前缀回退登记表（见 _request_subagent）；
+        两级都取不到如实为 None。
         """
         return make_event(
             EVENT_HUMAN_REQUEST,
@@ -810,6 +848,23 @@ class AcpSession:
             baton_instance=self._baton_instance,
             agent_session_id=self.agent_session_id,
         )
+
+
+def _tool_call_session_prefix(params: dict) -> str | None:
+    """人工请求载荷里 toolCallId 的 session 前缀（"ses_xxx:call_yyy" → ses_xxx）。
+
+    表单形态（elicitation/create）的 toolCallId 在 params 顶层，权限形态
+    （session/request_permission）在 params.toolCall 里——两处都看。主 agent
+    的工具调用 id 不带前缀（没有冒号），返回 None。
+    """
+    for holder in (params, params.get("toolCall")):
+        if isinstance(holder, dict):
+            tool_call_id = holder.get("toolCallId")
+            if isinstance(tool_call_id, str) and ":" in tool_call_id:
+                prefix = tool_call_id.split(":", 1)[0]
+                if prefix:
+                    return prefix
+    return None
 
 
 def _resource_link_name(uri: str) -> str:

@@ -43,7 +43,7 @@ from podium.conductor.human_request import (
     ACTION_ANSWER,
     HUMAN_REQUEST_STOP_REASON,
     ON_HUMAN_REQUEST_TERMINATE,
-    HumanRequestCounter,
+    SeenHumanRequests,
 )
 from podium.conductor.jobs import (
     STDERR_TAIL_MAX,
@@ -195,8 +195,8 @@ class TurnManager:
         self._tokens: dict[str, ActiveTurn] = {}  # token -> ctx (the D16 handshake comparison set)
         # The placeholder contexts of orchestration turns (turn_id -> ctx; where cancel propagation and terminal-state release are registered)
         self._orchestrations: dict[str, ActiveTurn] = {}
-        # Human-request question count (recorded per turn + step)
-        self._human_requests = HumanRequestCounter()
+        # Human requests already handled (per turn registration; resend protection only, no count cap)
+        self._human_requests = SeenHumanRequests()
         # The shutdown marker (set by shutdown_gracefully at entry): while True, every
         # entry that can start a new turn rejects with ServerShuttingDown, and the
         # queue stays untouched (queued rows survive to the next startup drain)
@@ -511,18 +511,14 @@ class TurnManager:
 
     # ---- agent human requests (dimension one) ----
 
-    def count_human_request(
-        self, *, turn_id: str, step_id: str, job_id: str | None, request_id: str
-    ) -> tuple[int, bool]:
-        """Record one human request -> (accumulated count of this step, whether this is the first count).
+    def mark_human_request_seen(self, *, turn_id: str, job_id: str | None, request_id: str) -> bool:
+        """Register one human request -> whether this is its first arrival in this turn.
 
-        Multiple questions within the same step share one budget; different
-        steps are counted separately; the same request resent after a
-        disconnect-and-reconnect is not counted again.
+        Only a resend guard (baton resends the same request event on a
+        disconnect-and-reconnect); nothing is counted — questions are not
+        budgeted.
         """
-        return self._human_requests.record(
-            turn_id=turn_id, step_id=step_id, job_id=job_id, request_id=request_id
-        )
+        return self._human_requests.mark_seen(turn_id=turn_id, job_id=job_id, request_id=request_id)
 
     async def deliver_human_answer(
         self, ctx: ActiveTurn, *, request_id: str, choice: str, text: str

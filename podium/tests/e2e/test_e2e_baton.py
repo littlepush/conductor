@@ -120,7 +120,10 @@ async def test_full_turn_with_real_baton(podium_config, tmp_path) -> None:
         assert types[1] == "session_started"
         assert types[-2] == "turn_finished"
         assert types[-1] == "final_response"
-        assert "message_chunk" in types
+        # message_chunk 行不在此断言：闭合消息的 chunk 行在 ack 下发成功后即被修剪
+        # （正文在下方聚合消息的断言里），最后一轮 ack 与 baton 退出的先后是竞速，
+        # 读到时行在不在都合法——断言它在会随机翻车（CI 慢机实测）。工具行不修剪，
+        # 可以稳定断言。
         assert "tool_call" in types
         # user_input / final_response first-class events (2026-11-03 event model finalized)
         first = events[0]

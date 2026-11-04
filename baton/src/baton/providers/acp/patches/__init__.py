@@ -12,6 +12,10 @@
 - rewrite_prompt_blocks：改写下行的 prompt 块列表；
 - resolve_tool_action：工具行为归一化的最优先映射层（四层优先级第 1 层）；
 - interpret_meta：私有 _meta → envelope.subagent（决策 17）；
+- child_session_of：私有 _meta → (子代理 session id, 名称)；会话层用它登记
+  「子代理 session id → 名称」，给人工请求按 toolCallId 前缀回退归属用
+  （opencode 实测：elicitation/create 不带 _meta，只带子代理 session 前缀的
+  toolCallId，登记表是唯一的对得上号的来源）；
 - interpret_background：私有后台信号 → background 标注（决策 21）。
 
 补丁在 PATCHES 注册表登记后即可被 auto 模式发现。
@@ -59,6 +63,14 @@ class AgentCompatibilityPatch(Protocol):
 
     def interpret_meta(self, meta: dict) -> str | None:
         """把私有 _meta 里的 subagent 标识翻译出来；翻译不了返回 None。"""
+        ...
+
+    def child_session_of(self, meta: dict) -> tuple[str, str] | None:
+        """把私有 _meta 里的子代理 session 信号翻译成 (session id, 名称)。
+
+        会话层据此维护「子代理 session id → 名称」登记表，供人工请求在
+        载荷缺 _meta 时按 toolCallId 前缀回退归属。翻译不了返回 None。
+        """
         ...
 
     def interpret_background(self, update: dict, tool_memory: dict) -> bool | None:

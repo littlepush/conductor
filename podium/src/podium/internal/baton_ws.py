@@ -44,12 +44,10 @@ from podium.appkeys import (
     REQUEST_TURN_CTX,
 )
 from podium.conductor.human_request import (
-    DEFAULT_MAX_HUMAN_REQUESTS,
     HUMAN_REQUEST_STOP_REASON,
     ON_HUMAN_REQUEST_PAUSE,
     ON_HUMAN_REQUEST_TERMINATE,
     SIMPLE_TURN_ON_HUMAN_REQUEST,
-    resolve_max_human_requests,
     resolve_on_human_request,
     waiting_request_payload,
 )
@@ -330,33 +328,37 @@ def _human_request_terminated(ctx: ActiveTurn) -> bool:
     return bool(request) and request.get("action") == ON_HUMAN_REQUEST_TERMINATE
 
 
-async def _resolve_step_policy(store, ctx: ActiveTurn) -> tuple[str, int, str]:
-    """Resolve the human-request handling mode, the question count cap, and the step name of the step the current job belongs to.
+async def _resolve_step_policy(store, ctx: ActiveTurn) -> str:
+    """Resolve the human-request handling mode of the step the current job belongs to.
 
     The template snapshot is taken from the turn row (the snapshot at publish
     time, the reproduction basis). A no-template turn (a simple direct
     conversation) always handles a human request as pause waiting (Issue #51,
     no more auto-rejecting); a step inside a template that does not declare
     on_human_request still falls back to terminate.
+
+    There is deliberately no question count cap on top of the mode: an agent
+    asking a human is a normal interaction, not a resource to ration (a cap
+    silently killed the 4th question of a subagent and cascaded into a task
+    respawn; removed).
     """
     if ctx.job_id is None:
-        return ON_HUMAN_REQUEST_TERMINATE, DEFAULT_MAX_HUMAN_REQUESTS, ""
+        return ON_HUMAN_REQUEST_TERMINATE
     job_row = await store.get_job(ctx.job_id)
     if job_row is None:
-        return ON_HUMAN_REQUEST_TERMINATE, DEFAULT_MAX_HUMAN_REQUESTS, ""
-    step_id = str(job_row["step_id"] or "")
+        return ON_HUMAN_REQUEST_TERMINATE
     turn_row = await store.get_turn(ctx.turn_id)
     if turn_row is None or not turn_row.get("template_json"):
-        return SIMPLE_TURN_ON_HUMAN_REQUEST, DEFAULT_MAX_HUMAN_REQUESTS, step_id
+        return SIMPLE_TURN_ON_HUMAN_REQUEST
     try:
         body = json.loads(turn_row["template_json"])
     except (json.JSONDecodeError, TypeError):
-        return ON_HUMAN_REQUEST_TERMINATE, DEFAULT_MAX_HUMAN_REQUESTS, step_id
+        return ON_HUMAN_REQUEST_TERMINATE
     steps = body.get("steps") if isinstance(body, dict) else None
     step = steps.get(job_row["step_id"]) if isinstance(steps, dict) else None
     if not isinstance(step, dict):
-        return ON_HUMAN_REQUEST_TERMINATE, DEFAULT_MAX_HUMAN_REQUESTS, step_id
-    return resolve_on_human_request(step), resolve_max_human_requests(step), step_id
+        return ON_HUMAN_REQUEST_TERMINATE
+    return resolve_on_human_request(step)
 
 
 async def _enter_human_wait(
@@ -421,10 +423,11 @@ async def _enter_human_wait(
 async def _leave_human_wait(app: web.Application, ctx: ActiveTurn) -> None:
     """No longer waiting for a human: withdraw the agent_question wait state (the job goes back to running).
 
-    Used when the question count cap is exceeded and the flow switches to the
-    terminate decision: that request no longer waits for a human answer, and
-    the wait information (wait_kind / waiting_request_json) must be cleared
-    along.
+    Used defensively on the terminate decision path: a terminate step never
+    enters the wait itself, but if an agent_question wait was left over on the
+    job by an earlier state, it must be withdrawn along with the terminate
+    decision (wait_kind / waiting_request_json), or the job would stay
+    waiting forever after the wave has already closed.
     """
     store = app[KEY_STORE]
     bus = app[KEY_BUS]
@@ -471,40 +474,28 @@ async def _handle_human_request(app: web.Application, ctx: ActiveTurn, data: dic
     if existing and existing.get("request_id") == request_id and existing.get("delivered"):
         # The decision of the same request has already been delivered (a terminate decision / a pause answer); do not deliver again
         return
-    mode, limit, step_id = await _resolve_step_policy(store, ctx)
+    mode = await _resolve_step_policy(store, ctx)
     if mode == ON_HUMAN_REQUEST_PAUSE:
-        count, first = turn_manager.count_human_request(
+        if not turn_manager.mark_human_request_seen(
             turn_id=ctx.turn_id,
-            step_id=step_id,
             job_id=ctx.job_id,
             request_id=request_id,
-        )
-        if not first:
-            # baton resends the whole event on a disconnect-and-reconnect: the same request is not counted again and does not
+        ):
+            # baton resends the whole event on a disconnect-and-reconnect: the same request does not
             # enter the wait again. If the answer has not been delivered yet, resend it here (answers submitted while the
             # WS was down must not be lost).
             await turn_manager.flush_pending_answer(ctx)
             return
-        if count > limit:
-            logger.warning(
-                "turn %s step %s human request count %s exceeds the cap %s, the wave is handled as terminated",
-                ctx.turn_id,
-                step_id,
-                count,
-                limit,
-            )
-            mode = ON_HUMAN_REQUEST_TERMINATE
-        else:
-            await _enter_human_wait(
-                app,
-                ctx,
-                request_id=request_id,
-                kind=kind,
-                title=title,
-                description=description,
-                options=options,
-            )
-            return
+        await _enter_human_wait(
+            app,
+            ctx,
+            request_id=request_id,
+            kind=kind,
+            title=title,
+            description=description,
+            options=options,
+        )
+        return
     action = ON_HUMAN_REQUEST_TERMINATE
     # The terminate decision = no longer waiting for a human: the previous wait state must be withdrawn
     await _leave_human_wait(app, ctx)
