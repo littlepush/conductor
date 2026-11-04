@@ -30,7 +30,7 @@ import styles from "./ConsoleShell.module.css";
 // 完整面板以浮层滑出（z-index 高于内容区，原尺寸、不挤压消息列），移开即
 // 收回——收起只是给内容区让宽度，切会话 / 看 turn info 不必先手动展开。
 
-/** 悬停浮出：进入 1.5s 后 revealed=true，移开立即收回（卸载时清计时器）。
+/** 悬停浮出：进入 0.5s 后 revealed=true，移开立即收回（卸载时清计时器）。
     mousemove 也参与启动：点 « 收起后指针往往静止停在轨内，元素挂载在静止
     指针下不触发 mouseenter，轨内移动也不算「再进入」——没有 move 兜底，
     这种场景浮出永远不触发（2026-11-04 浏览器走查实测）。
@@ -38,7 +38,8 @@ import styles from "./ConsoleShell.module.css";
     suppress（2026-11-04 用户反馈）：点击收起 / 展开按钮后调用——指针此刻还
     停在轨内，立即开始计时会让面板「刚收起又在原地浮回来」；抑制后必须先
     移开（onMouseLeave 解除），再进入才重新计时。 */
-function useHoverReveal(delayMs = 1500): {
+// 延迟 0.5s：初版 1.5s 实测太慢（2026-11-05 用户反馈），0.5s 左右手感合适
+function useHoverReveal(delayMs = 500): {
   revealed: boolean;
   suppress: () => void;
   bind: { onMouseEnter: () => void; onMouseMove: () => void; onMouseLeave: () => void };
@@ -119,7 +120,7 @@ export function InspectorSlot() {
         <div className={styles.inspectorSlot} aria-hidden />
         {/* 收起后的窄轨本体就是唯一的右栏元素（不再是「窄轨 + 另挂一份
             Inspector 浮层」双实例，2026-11-04 用户反馈）：absolute 覆盖层 +
-            高 z-index，悬停 1.5s 原地把宽度 48 展到 296，Inspector 在同一容器
+            高 z-index，悬停 0.5s 原地把宽度 48 展到 296，Inspector 在同一容器
             内出现，点击全部可用；移开收回（容器 onMouseLeave），点击不收回。
             点 « 展开按钮收起 / 展开时 suppress：指针还在轨上，不立即重新计时。 */}
         <div
@@ -192,7 +193,7 @@ export function ConsoleShell() {
         >
           {/* 收起后的窄栏本体就是唯一的侧栏元素（不再是「窄栏 + 另挂一份
               Sidebar 浮层」双实例，2026-11-04 用户反馈：不要重复创建相同的
-              元素）：窄栏是 absolute 覆盖层 + 高 z-index，悬停 1.5s 原地把
+              元素）：窄栏是 absolute 覆盖层 + 高 z-index，悬停 0.5s 原地把
               宽度 52 展到 264，Sidebar 在同一渲染位置切换形态（React 复用
               组件实例，搜索词 / 分组展开记忆全程保留）；移开收回（容器
               onMouseLeave），点击不收回。点 « 折叠 / 展开按钮时 suppress：

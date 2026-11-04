@@ -74,7 +74,7 @@ describe("右栏折叠（全局持久化偏好）", () => {
 });
 
 describe("收起态悬停展宽（2026-11-04 用户反馈定稿：窄栏 / 窄轨本体原地展宽，无第二份浮层）", () => {
-  it("右栏窄轨：悬停满 1.5s 原地展宽出完整 inspector，移开收回", () => {
+  it("右栏窄轨：悬停满 0.5s 原地展宽出完整 inspector，移开收回", () => {
     vi.useFakeTimers();
     useUiStore.setState({ inspectorCollapsed: true });
     const { container } = renderSlot();
@@ -84,7 +84,7 @@ describe("收起态悬停展宽（2026-11-04 用户反馈定稿：窄栏 / 窄�
     // React 的 onMouseEnter 由 mouseover 合成；假时钟推进后 act flush
     fireEvent.mouseOver(strip);
     act(() => {
-      vi.advanceTimersByTime(1400);
+      vi.advanceTimersByTime(400);
     });
     expect(strip.className).not.toContain("inspectorRailOpen");
     act(() => {
@@ -107,7 +107,7 @@ describe("收起态悬停展宽（2026-11-04 用户反馈定稿：窄栏 / 窄�
     const strip = container.querySelector('[data-layout="inspector-strip"]')!;
     fireEvent.mouseOver(strip);
     act(() => {
-      vi.advanceTimersByTime(1500);
+      vi.advanceTimersByTime(500);
     });
     expect(strip.className).toContain("inspectorRailOpen");
     // 旧版在浮层根上挂 onClickCapture，点击在捕获阶段就把浮层卸了，页签永远
@@ -121,7 +121,7 @@ describe("收起态悬停展宽（2026-11-04 用户反馈定稿：窄栏 / 窄�
     vi.useRealTimers();
   });
 
-  it("左栏窄栏：悬停满 1.5s 浮出展开态侧栏，移开收回", () => {
+  it("左栏窄栏：悬停满 0.5s 浮出展开态侧栏，移开收回", () => {
     vi.useFakeTimers();
     // jsdom 缺 ResizeObserver：时间线挂载需要（本用例只验浮层，桩成空实现）
     vi.stubGlobal("ResizeObserver", class {
@@ -162,7 +162,7 @@ describe("收起态悬停展宽（2026-11-04 用户反馈定稿：窄栏 / 窄�
     expect(rail.className).not.toContain("sidebarRailOpen");
     fireEvent.mouseOver(rail);
     act(() => {
-      vi.advanceTimersByTime(1500);
+      vi.advanceTimersByTime(500);
     });
     // 展宽 = 同一个窄栏元素原地变化（整棵树只有一份侧栏元素，无第二份）
     expect(rail.className).toContain("sidebarRailOpen");
@@ -221,18 +221,18 @@ describe("收起态悬停展宽（2026-11-04 用户反馈定稿：窄栏 / 窄�
     fireEvent.click(collapseButton);
     const rail = container.querySelector('[data-layout="sidebar"]')!;
     expect(rail.querySelector('[data-layout="sidebar-rail"]')).not.toBeNull();
-    // 指针没移开：即便 mousemove 也不计时，1.5s 后不展宽
+    // 指针没移开：即便 mousemove 也不计时，0.5s 后不展宽
     fireEvent.mouseMove(rail);
     act(() => {
       vi.advanceTimersByTime(2000);
     });
     expect(rail.className).not.toContain("sidebarRailOpen");
     expect(rail.querySelector('[data-layout="sidebar-rail"]')).not.toBeNull();
-    // 移开再进入：恢复正常计时，1.5s 展宽
+    // 移开再进入：恢复正常计时，0.5s 展宽
     fireEvent.mouseOut(rail);
     fireEvent.mouseOver(rail);
     act(() => {
-      vi.advanceTimersByTime(1500);
+      vi.advanceTimersByTime(500);
     });
     expect(rail.className).toContain("sidebarRailOpen");
     vi.useRealTimers();
