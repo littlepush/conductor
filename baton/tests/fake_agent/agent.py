@@ -18,6 +18,8 @@
     {"op":"sleep", "seconds":5}                        处理下一条消息前先睡眠（慢应答 / 超时演练用，一次性）
     {"op":"cwd_marker", "filename":"marker.txt"}       session/new 时把收到的 cwd 写进当前目录下的文件（spawn cwd 一致性断言用）
     {"op":"notify", "update":{...}}                    prompt 期间发一条 session/update
+                                                       （可选 "delay_seconds"：发这条前先睡眠，
+                                                       通知流按真实节奏发射的演练用）
     {"op":"notify_raw", "json":{...}}                  prompt 期间发一条任意 JSON（恶意样本）
     {"op":"require_prompt", "blocks":[...]}            prompt 期间校验收到的 prompt 块，
                                                         与期望不一致时按 -32602 回错误应答
@@ -295,6 +297,9 @@ class FakeAgent:
                 if params.get("prompt") != op.get("blocks"):
                     return "", None, (-32602, "Invalid params")
             elif kind == "notify" and isinstance(op.get("update"), dict):
+                delay = float(op.get("delay_seconds", 0))
+                if delay > 0:
+                    time.sleep(delay)
                 self._notify(session_id, op["update"])
             elif kind == "notify_raw" and isinstance(op.get("json"), dict):
                 self._emit(op["json"])

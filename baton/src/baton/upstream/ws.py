@@ -7,8 +7,14 @@
 握手 HTTP 403 视为终态（不重试，退出码 3，与 attach 被拒同语义）。
 
 断线重连：事件先入 EventBuffer 暂存；发送失败触发重连（指数退避 1s 起、倍增、
-上限 60s、加抖动）；重连成功 → 重新 attach → 把暂存事件整体重发（先于新事件，
-单出口顺序发送，server 按 event_id 去重）。
+上限 60s、加抖动）；重连成功 → 重新 attach → 按 attach_ack 携带的确认位置
+（last_event_id，server 已持久化的最大 event_id）先释放已确认的暂存帧，再把
+剩余帧整体重发（先于新事件，单出口顺序发送，server 按 event_id 去重）。老
+server 的 attach_ack 不带确认位置时退回整体重发（行为与旧版一致）。
+
+确认应答：连接存活期间，server 周期性下发 ack 命令（携带已持久化的最大
+event_id），通道收到后即释放对应暂存帧——正常流动时暂存量始终很小，长 turn
+不会触及暂存上限。
 
 关闭：turn_finished 后走 close 握手保证发送缓冲送达；握手超时直接退出不重试
 （对账兜底）。
@@ -160,6 +166,9 @@ class WsChannel:
                     self._close_code = None
                     self._recv_task = asyncio.get_running_loop().create_task(self._recv_loop())
                     await self._wait_ack()
+                    # attach_ack 携带确认位置时先释放已确认的帧，重发只剩缺口
+                    # （最小重叠补发）；不带该键（老 server）时等同整体重发
+                    self._release_acked(self.attach_ack or {})
                     await self._resend_buffered()
                     self._connected = True
                     return
@@ -211,10 +220,20 @@ class WsChannel:
 
     # ---- 收发 ----
 
-    async def send_event_frame(self, frame: dict) -> None:
-        """发送一帧事件：先入暂存，再上行；发送失败触发重连并整体重发。
+    def _release_acked(self, frame: dict) -> None:
+        """按 server 的确认位置释放暂存帧（ack 命令与 attach_ack 共用）。
 
-        暂存超上限抛 BufferOverflow（调用方放弃本 turn）。
+        frame 缺 last_event_id（老 server 或首连无历史）时不动作，保持整体重发
+        的旧语义。
+        """
+        last_event_id = frame.get("last_event_id")
+        if isinstance(last_event_id, str) and last_event_id:
+            self._buffer.drop_through(last_event_id)
+
+    async def send_event_frame(self, frame: dict) -> None:
+        """发送一帧事件：先入暂存，再上行；发送失败触发重连并重发暂存剩余帧。
+
+        server 的确认长期不到导致暂存超上限时抛 BufferOverflow（调用方放弃本 turn）。
         """
         if not self._buffer.append(frame):
             raise BufferOverflow(f"事件暂存超上限（{len(self._buffer)}）")
@@ -248,6 +267,10 @@ class WsChannel:
                 if message.get("cmd") == "attach_ack":
                     self.attach_ack = message
                     self._ack_event.set()
+                    continue
+                if message.get("cmd") == "ack":
+                    # server 的确认应答：释放已确认的暂存帧（通道自持，不经命令回调）
+                    self._release_acked(message)
                     continue
                 if self.on_command is not None:
                     self.on_command(message)

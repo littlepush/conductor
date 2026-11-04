@@ -24,7 +24,11 @@
 - human_request_decisions：收到 human_request 事件时下发的决定列表（按序取用）；
 - human_request_decide_from_attach：从第几次 attach 开始下发决定（默认第 1 次）——
   取 2 表示第一次连接只收决定不发（配合 drop_after_events 演练断线重连）；
-- command_on_event：收到指定事件类型时下发的命令帧列表（按序发出）。
+- command_on_event：收到指定事件类型时下发的命令帧列表（按序发出）；
+- ack_after_persist：每确认一条新事件后下发 ack 命令（携带该帧 event_id，
+  模拟 podium 的确认应答；baton 收到即释放对应暂存帧）；
+- attach_ack_last_event_id：attach_ack 携带 server 已确认的最大 event_id
+  （重连时 baton 只补发该位置之后的帧）。
 
 传输层鉴权（协议 v1「传输层鉴权」节，D16 配套）：构造时传 auth_token 即开启——
 - /ws/baton 握手无 Authorization / 错 token → 直接回 HTTP 403（终态拒绝）；
@@ -60,6 +64,8 @@ class MockServer:
         human_request_decisions: list[dict] | None = None,
         human_request_decide_from_attach: int = 1,
         command_on_event: dict[str, list[dict]] | None = None,
+        ack_after_persist: bool = False,
+        attach_ack_last_event_id: bool = False,
     ) -> None:
         self.reject_attach = reject_attach
         self.drop_after_events = drop_after_events
@@ -71,8 +77,12 @@ class MockServer:
         self.human_request_decisions = list(human_request_decisions or [])
         self.human_request_decide_from_attach = human_request_decide_from_attach
         self.command_on_event = dict(command_on_event or {})
+        self.ack_after_persist = ack_after_persist
+        self.attach_ack_last_event_id = attach_ack_last_event_id
         # 已下发的人工请求决定命令（测试断言用）
         self.human_request_commands: list[dict] = []
+        # 已下发的 ack 确认命令（测试断言用）
+        self.ack_commands: list[dict] = []
 
         self.bindings: dict[tuple[str, str], str] = {}
         # 对话槽位 binding（键 = (chat_session_id, provider, conversation)，设计 §4.7）
@@ -265,17 +275,16 @@ class MockServer:
         self.attach_count += 1
         self.instances[session_id] = instance
 
-        await ws.send_str(
-            json.dumps(
-                {
-                    "frame": "command",
-                    "cmd": "attach_ack",
-                    "cmd_id": None,
-                    "server_version": "mock",
-                    "protocol": PROTOCOL_VERSION,
-                }
-            )
-        )
+        attach_ack: dict = {
+            "frame": "command",
+            "cmd": "attach_ack",
+            "cmd_id": None,
+            "server_version": "mock",
+            "protocol": PROTOCOL_VERSION,
+        }
+        if self.attach_ack_last_event_id and self.events:
+            attach_ack["last_event_id"] = str(self.events[-1].get("event_id", ""))
+        await ws.send_str(json.dumps(attach_ack))
 
         prompted = False  # 每个连接（= 每 turn）只下发一次 prompt
         turn_finished = False  # 退出码对账建模：本连接是否走完 turn
@@ -298,6 +307,18 @@ class MockServer:
                     continue  # 重发去重：不入库
                 self.event_ids.add(event_id)
                 self.events.append(message)
+
+                if self.ack_after_persist:
+                    # 确认应答：告知 baton 该帧已持久化（baton 收到即释放对应暂存帧）
+                    ack_frame = {
+                        "frame": "command",
+                        "cmd": "ack",
+                        "cmd_id": f"cmd_ack_{len(self.ack_commands) + 1}",
+                        "session_id": session_id,
+                        "last_event_id": str(event_id),
+                    }
+                    await ws.send_str(json.dumps(ack_frame))
+                    self.ack_commands.append(ack_frame)
 
                 if message.get("event") == "turn_finished":
                     turn_finished = True
