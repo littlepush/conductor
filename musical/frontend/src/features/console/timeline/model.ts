@@ -931,29 +931,42 @@ export function assembleSegments(entry: TurnTimeline): TimelineSegment[] {
   });
 }
 
+/** 提问之后时间线上是否还有任何活动（工具调用 / 消息 / 产物 / 后续提问）。
+ *  有 = 提问已被应答、流程继续走了；没有 = 到 turn 结束都没人应答它。 */
+function hasActivityAfterRequest(entry: TurnTimeline, ts: string): boolean {
+  const later = (t: string | null | undefined): boolean => typeof t === "string" && t > ts;
+  return (
+    entry.toolCalls.some((tool) => later(tool.started_at)) ||
+    entry.messages.some((message) => later(message.started_at)) ||
+    (entry.artifacts ?? []).some((artifact) => later(artifact.created_at)) ||
+    entry.humanRequests.some((request) => request.ts > ts)
+  );
+}
+
 /** 代理提问记录行的结局（纯前端推导，按顺序命中即停；方案 §4.2）：
  *  WAITING：turn 非终态且该行就是当前挂起的请求；
- *  TERMINATED（已拒绝）：turn 终态且 stop_reason = human_request；
- *  CANCELLED（已取消）：turn 终态且 status = cancelled；
- *  ANSWERED：其余全部情形。 */
+ *  终态 turn 先分清「到结束时仍无人应答」与「已应答」——前者才按 turn 结局
+ *  定性（stop_reason = human_request → 已拒绝；其余终态含取消 → 已取消），
+ *  后者一律已回答。判据是提问之后时间线上有没有活动：应答后流程必然继续
+ *  （工具开跑 / 后续消息 / 下一个提问），没人应答则 turn 直接死在该提问上
+ *  （2026-11-05 用户反馈：先点 allow、后按 STOP 取消整轮，较早的提问行被
+ *  整 turn 的 cancelled 状态误判成已取消）。 */
 export type HumanRequestOutcome = "waiting" | "terminated" | "cancelled" | "answered";
 
 export function humanRequestOutcome(entry: TurnTimeline, record: HumanRequestRecord): HumanRequestOutcome {
   if (!isTerminalStatus(entry.turn.status)) {
-    const pendingId = entry.turn.waiting_request !== null || entry.humanRequestId !== null
-      ? entry.humanRequestId
-      : null;
+    const pendingId =
+      entry.turn.waiting_request !== null || entry.humanRequestId !== null ? entry.humanRequestId : null;
     if (pendingId === record.requestId) {
       return "waiting";
     }
+    return "answered";
   }
-  if (isTerminalStatus(entry.turn.status)) {
+  if (!hasActivityAfterRequest(entry, record.ts)) {
     if (entry.turn.stop_reason === "human_request") {
       return "terminated";
     }
-    if (entry.turn.status === "cancelled") {
-      return "cancelled";
-    }
+    return "cancelled";
   }
   return "answered";
 }

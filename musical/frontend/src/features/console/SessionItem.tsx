@@ -1,5 +1,5 @@
 import { Icon } from "../../components/icons";
-import { formatRelativeDay } from "../../lib/format";
+import { formatRelativeDay, workdirName } from "../../lib/format";
 import type { SessionDot } from "./sessionStatus";
 import styles from "./SessionItem.module.css";
 
@@ -89,7 +89,11 @@ export function SessionItem({
       <div className={styles.metaRow}>
         <span className={styles.provider}>{provider}</span>
         <span className={styles.sep}>·</span>
-        <span className={styles.workdir}>{workdir}</span>
+        {/* 只显示最后一段目录名（全路径太长，2026-11-05 用户反馈）；全路径在
+            title 悬停提示里保留 */}
+        <span className={styles.workdir} title={workdir}>
+          {workdirName(workdir)}
+        </span>
         <span className={styles.time}>{formatRelativeDay(updatedAt)}</span>
       </div>
     </div>

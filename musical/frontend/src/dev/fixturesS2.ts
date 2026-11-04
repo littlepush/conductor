@@ -488,7 +488,8 @@ export const FIXTURE_S2_3: TimelineFixtureData = {
 };
 
 export const HINTS_S2_3: Partial<UiHints> = {
-  // 定稿图的 THINKING 行是收起态（collapsed · click to expand），默认收起即对齐
+  // 定稿图的 THINKING 行是收起态；提示文字（collapsed · click to expand）
+  // 已于 2026-11-05 按用户决定删除，默认收起即对齐
   collapsedJobs: ["jb1"],
   expandedTools: ["tc_write"],
   downloadArtifacts: ["plan"],

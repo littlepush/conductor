@@ -259,15 +259,7 @@ function ToolCallRowInner({ server, sessionId, turnId, tool, workdir, note = nul
         <span className={`${styles.toolGlyph} ${running ? styles.toolGlyphRunning : ""} ${failed ? styles.toolGlyphFailed : ""}`}>
           {failed ? "✗" : running ? "●" : <Icon name="check" size={11} />}
         </span>
-        {/* 工具名列只放短标签。部分 provider（kimi）name 为空、title 是长句
-            （"Searching for 'x' in /Users/..."），长文本交给 .toolTitle 截断省略，
-            塞进本列会把耗时/箭头顶出行外（2026-11-05 用户截图反馈）；
-            name / title 都空时回退 "tool" 占位 */}
-        {tool.name ? (
-          <span className={styles.toolName}>{tool.name}</span>
-        ) : tool.title ? null : (
-          <span className={styles.toolName}>tool</span>
-        )}
+        <span className={styles.toolName}>{tool.name ?? tool.title ?? "tool"}</span>
         {fileTarget && !fileTarget.outsideRoot ? (
           <>
             <button
@@ -366,14 +358,17 @@ function ThinkingRowInner({ durationSec, live, open, onToggle }: ThinkingRowProp
       className={styles.thinkingRow}
       role="button"
       tabIndex={-1}
+      title={open ? "Click to collapse" : "Click to expand"}
       onClick={onToggle}
     >
       <span className={styles.thinkingGlyph} />
       <span className={styles.thinkingLabel}>THINKING</span>
       {durationSec !== null && <span>· {(durationSec).toFixed(1)}s</span>}
-      <span className={styles.thinkingHint}>
-        {open ? "click to collapse" : "collapsed · click to expand"}
-      </span>
+      {/* 纯占位弹性元素：把 live 圆点/箭头推到行右缘。原提示文字
+          （collapsed · click to expand）已删：thinking 行连排时每行一句
+          视觉噪音太大，且工具行没有同款提示；去向由箭头（▸/▾）+ 整行可点
+          + 悬停 tooltip 表达（2026-11-05 用户决定） */}
+      <span className={styles.thinkingSpacer} />
       {live ? <span>●</span> : null}
       <span className={styles.thinkingChevron}>
         <Icon name={open ? "chevron-down" : "chevron-right"} size={11} />

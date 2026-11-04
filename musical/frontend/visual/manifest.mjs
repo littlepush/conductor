@@ -445,11 +445,19 @@ export const TARGETS = [
     // 定稿仍对位）+ 包围盒（左边覆盖 18）+ diff 叠层人工核对锁定。
     // 证据见 visual/calibration/thinking-row-align/README.md；
     // 上调须走新的偏差清单，不得直接改数值。
+    // thinking-hint-removal 批（2026-11-05，用户决定）：行尾提示文字
+    // （collapsed · click to expand）删除，右端锚带失效——带内唯一墨迹是
+    // 11px chevron，墨色距背景差 < INK_THRESHOLD，检测不到 cluster（实测
+    // cluster 数 0 vs 基准 1）；改左端锚带 [2,23,20,60] 复测，cluster 配对
+    // 成功但重心漂移 6.1 逻辑 px 超 6px 容差——上一批把 THINKING 标签有意
+    // 右移 11→28，任何文字锚带都会把这处有意偏离冻进断言（同上一批退役
+    // 左端带的理由）。按检查带纪律（musical/README「检查带纪律」条）本目标
+    // 豁免 bands：几何由包围盒左边（bboxTolerance 18，覆盖 11→28 有意偏离）
+    // + 右缘 + diff 叠层人工核对锁定。证据见
+    // visual/calibration/thinking-hint-removal/README.md。
     bboxTolerance: 18,
     deviation: 0.084,
-    bands: [
-      [2, 23, 300, 400], // ›（右端锚：去双层卡后箭头列与定稿对位）
-    ],
+    bands: [],
   },
   {
     name: "C-ToolCall_Row",

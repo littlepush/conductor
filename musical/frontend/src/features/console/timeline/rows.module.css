@@ -40,14 +40,7 @@
 }
 
 .toolName {
-  /* 收缩 + 省略保护：个别 provider 的 name 本身是长句，flex: none 不收缩
-     会把行撑爆、把耗时/箭头顶出行外；正常情况下按内容宽度走，行内空间
-     不够时收缩并出省略号（2026-11-05 用户截图反馈） */
-  flex: 0 1 auto;
-  min-width: 0;
-  overflow: hidden;
-  white-space: nowrap;
-  text-overflow: ellipsis;
+  flex: none;
   color: var(--text-primary);
 }
 
@@ -185,9 +178,10 @@
   letter-spacing: 1px;
 }
 
-.thinkingHint {
+/* 纯占位弹性元素：把 live 圆点/箭头推到行右缘（原提示文字位置，
+   2026-11-05 用户决定删除提示文字，见 rows.tsx 行头注释） */
+.thinkingSpacer {
   flex: 1;
-  text-align: right;
 }
 
 .thinkingChevron {

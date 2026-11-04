@@ -22,7 +22,6 @@ import { useQuery } from "@tanstack/react-query";
 import ReactMarkdown from "react-markdown";
 
 import { Drawer } from "../../components/Drawer";
-import { HorizontalScroll } from "../../components/HorizontalScroll";
 import { Icon } from "../../components/icons";
 import { ScrollViewport } from "../../components/ScrollViewport";
 import { showToast } from "../../components/toastStore";
@@ -44,7 +43,6 @@ import { useServersStore } from "../../stores/servers";
 import type { ConsoleFixture } from "../console/consoleFixture";
 import { parseUnifiedDiff } from "./diff";
 import "./hljs-theme.css";
-import { shortenPath } from "./paths";
 import styles from "./FileViewerDrawer.module.css";
 
 /** 抽屉宽度边界：默认定稿值 720；拖拽放大 / 缩小的上下限（px）。 */
@@ -259,10 +257,15 @@ function Notice({ children }: { children: React.ReactNode }) {
   return <div className={styles.notice}>{children}</div>;
 }
 
-function SourceView({ content, name }: { content: string; name: string }) {
+export function SourceView({ content, name }: { content: string; name: string }) {
   const language = languageForFile(name);
-  const highlighted = useMemo(() => highlightCode(content, language), [content, language]);
-  const lineCount = content.split("\n").length;
+  // 断行形式归一（2026-11-05 用户反馈：行号数到中途消失、与实际行数对不上）：
+  // 文件里混入裸 \r / \r\n 断行时，浏览器 pre 会把 \r 也当换行渲染，而
+  // split("\n") 数不出来——行号槽按 \n 计数比正文渲染行数少，行号在文件
+  // 中后段整体消失。归一后再计数 + 高亮，行号与正文行数口径恒一致。
+  const normalized = useMemo(() => content.replace(/\r\n?/g, "\n"), [content]);
+  const highlighted = useMemo(() => highlightCode(normalized, language), [normalized, language]);
+  const lineCount = normalized.split("\n").length;
   return (
     <ScrollViewport className={styles.codeScrollHost}>
       <div className={styles.codeScroll}>
@@ -389,16 +392,7 @@ function ContentView({ payload, loading, error, diffText, title }: ContentViewPr
           <ScrollViewport className={styles.mdScrollHost}>
             <div className={styles.mdScroll}>
               <div className={styles.markdown}>
-                <ReactMarkdown
-                  components={{
-                    // 代码块横向超出按设计规范走覆盖式滚动条（与消息区同一组件）
-                    pre({ children }) {
-                      return <HorizontalScroll className={styles.preBlock}>{children}</HorizontalScroll>;
-                    },
-                  }}
-                >
-                  {payload.content}
-                </ReactMarkdown>
+                <ReactMarkdown>{payload.content}</ReactMarkdown>
               </div>
             </div>
           </ScrollViewport>
@@ -478,12 +472,15 @@ function DrawerBody({ target, serverName, fixtureFs }: DrawerBodyProps) {
   );
   const diffText = target.kind === "path" && selectedPath === target.path ? (target.diff?.text ?? null) : null;
 
+  // chip：头部空间足够，workdir 全路径展示（2026-11-05 用户反馈，取代
+  // Issue #40 的缩短显示）；过长时由 .chip 的 max-width + text-overflow
+  // 末尾省略，全路径在 title 悬停提示里保留。
   const chip =
     target.kind === "attachment"
       ? `${serverName} · ${target.name}`
       : fixtureFs && target.kind === "path"
         ? fixtureFs.chip
-        : `${serverName} · ${shortenPath(target.workdir)}`;
+        : `${serverName} · ${target.workdir}`;
 
   return (
     <div className={styles.drawerBody}>
@@ -492,7 +489,9 @@ function DrawerBody({ target, serverName, fixtureFs }: DrawerBodyProps) {
           <Icon name={target.kind === "attachment" ? "paperclip" : "folder-open"} size={14} />
         </span>
         <span className={styles.drawerTitle}>{target.kind === "attachment" ? target.name : "FILES"}</span>
-        <span className={styles.chip}>{chip}</span>
+        <span className={styles.chip} title={chip}>
+          {chip}
+        </span>
         <div className={styles.headerSpacer} />
         {/* 关闭按钮贴抽屉右缘（基准图 X 墨缘右缘距视口右缘 5 物理 px） */}
         <button

@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 
-import { formatDeltaPct, formatElapsed, formatGeneratedAt, formatLastSeen, formatRelativeDay, formatSessionTime, formatTokenCount } from "./format";
+import { formatDeltaPct, formatElapsed, formatGeneratedAt, formatLastSeen, formatRelativeDay, formatSessionTime, formatTokenCount, workdirName } from "./format";
 
 describe("formatTokenCount", () => {
   it("百万级缩略到 M（两位小数去尾零）", () => {
@@ -94,5 +94,27 @@ describe("formatRelativeDay", () => {
 
   it("坏数据返回空串", () => {
     expect(formatRelativeDay("not-a-date", now)).toBe("");
+  });
+});
+
+describe("workdirName（会话条目 workdir 短名，2026-11-05 用户反馈全路径太长）", () => {
+  it("绝对路径只取最后一段目录名", () => {
+    expect(workdirName("/Users/littlepush/projects/conductor")).toBe("conductor");
+  });
+
+  it("带 ~ 的相对路径同样只取最后一段", () => {
+    expect(workdirName("~/Projects/conductor")).toBe("conductor");
+  });
+
+  it("尾斜杠先剥掉再取最后一段", () => {
+    expect(workdirName("/Users/littlepush/projects/conductor/")).toBe("conductor");
+  });
+
+  it("根路径原样返回", () => {
+    expect(workdirName("/")).toBe("/");
+  });
+
+  it("空串原样返回（草稿未选目录）", () => {
+    expect(workdirName("")).toBe("");
   });
 });

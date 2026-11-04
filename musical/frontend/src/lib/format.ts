@@ -86,3 +86,19 @@ export function formatRelativeDay(iso: string, now: Date = new Date()): string {
   const weekdays = ["周日", "周一", "周二", "周三", "周四", "周五", "周六"];
   return weekdays[date.getDay()];
 }
+
+/**
+ * 会话条目里的 workdir 短名（2026-11-05 用户反馈：全路径太长，只显示
+ * 最后一段目录名）。取路径最后一段："/Users/x/proj/conductor" →
+ * "conductor"，"~/Projects/conductor" → "conductor"；根路径 "/" 原样返回；
+ * 空串原样返回（草稿未选目录时元信息行不显示路径段）。全路径留在
+ * SessionItem 的 title 悬停提示里，想看随时看得到。
+ */
+export function workdirName(path: string): string {
+  if (path === "" || path === "/") {
+    return path;
+  }
+  const trimmed = path.endsWith("/") ? path.slice(0, -1) : path;
+  const idx = trimmed.lastIndexOf("/");
+  return idx >= 0 ? trimmed.slice(idx + 1) : trimmed;
+}

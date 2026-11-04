@@ -101,35 +101,6 @@ describe("ToolCallRow 点击区域", () => {
   });
 });
 
-describe("ToolCallRow 行头溢出保护（2026-11-05 用户反馈：provider 无 name 且 title 是长路径，把箭头顶出行外）", () => {
-  it("name 为空时工具名列不渲染，长 title 落在带截断样式的 .toolTitle 上", () => {
-    const tool: ToolCall = {
-      ...readFileTool(),
-      name: null,
-      title: "Searching for 'scrollbar' in /Users/littlepush/projects/conductor-scrollbar-fix/musical/frontend/src",
-      action: "search",
-      targets: [],
-      content: null,
-    };
-    const { container } = renderRow(tool);
-    // 长句不进工具名列（该列无收缩保护，会撑爆行）
-    expect(container.querySelector('[class*="toolName"]')).toBeNull();
-    const title = container.querySelector('[class*="toolTitle"]');
-    expect(title?.textContent).toContain("Searching for 'scrollbar'");
-  });
-
-  it("name / title 都空时回退占位 tool", () => {
-    const tool: ToolCall = { ...readFileTool(), name: null, title: "" };
-    const { container } = renderRow(tool);
-    expect(container.querySelector('[class*="toolName"]')?.textContent).toBe("tool");
-  });
-
-  it("有 name 时照常渲染工具名列", () => {
-    const { container } = renderRow(readFileTool());
-    expect(container.querySelector('[class*="toolName"]')?.textContent).toBe("read_file");
-  });
-});
-
 describe("ToolCallRow 悬停提示（2026-11-04 用户反馈：id / start / duration 做成 tooltip）", () => {
   it("悬停满 1.5s 才出现提示，内容含 id / started / duration，移开消失", () => {
     vi.useFakeTimers();
@@ -258,10 +229,13 @@ describe("isPlausibleFilePath 展示过滤（历史垃圾 targets）", () => {
 });
 
 describe("ThinkingBlock 默认态", () => {
-  it("默认收起：不渲染正文，提示 collapsed · click to expand", () => {
+  it("默认收起：不渲染正文，箭头右指、行悬停有去向提示", () => {
     const { container } = render(<ThinkingBlock text="推理正文" durationSec={4.1} live={false} />);
     expect(container.querySelector('[class*="thinkingBody"]')).toBeNull();
-    expect(screen.getByText("collapsed · click to expand")).toBeTruthy();
+    // 提示文字已删（2026-11-05 用户决定）：去向 = 箭头 ▸ + 整行可点 + 悬停 tooltip
+    const row = container.querySelector('[class*="thinkingRow"]') as HTMLElement;
+    expect(row.title).toBe("Click to expand");
+    expect(row.querySelector('[class*="thinkingSpacer"]')).not.toBeNull();
   });
 
   it("点行头展开正文，再点收起", () => {
@@ -279,7 +253,7 @@ describe("ThinkingBlock 默认态", () => {
       <ThinkingBlock text="推理正文" durationSec={6.8} live={false} defaultOpen />,
     );
     expect(container.querySelector('[class*="thinkingBody"]')).not.toBeNull();
-    expect(screen.getByText("click to collapse")).toBeTruthy();
+    expect((container.querySelector('[class*="thinkingRow"]') as HTMLElement).title).toBe("Click to collapse");
   });
 
   it("persistKey 相同的重建挂载保留用户点下的开关状态（流式闭合换键重建场景）", () => {

@@ -708,14 +708,50 @@ describe("humanRequestOutcome：提问记录行结局推导", () => {
     expect(humanRequestOutcome(entry, record("rq_1"))).toBe("terminated");
   });
 
-  it("CANCELLED：turn 终态且 status = cancelled", () => {
+  it("CANCELLED：turn 终态且 status = cancelled，提问之后再无活动（挂到 turn 死）", () => {
     const entry = base({ status: "cancelled" });
     expect(humanRequestOutcome(entry, record("rq_1"))).toBe("cancelled");
   });
 
-  it("ANSWERED：其余全部情形", () => {
+  it("ANSWERED：turn 终态但提问之后有活动（已应答，哪怕是 completed 之外的终态）", () => {
     const entry = base({ status: "completed", stop_reason: null });
-    expect(humanRequestOutcome(entry, record("rq_1"))).toBe("answered");
+    const withMessage = makeEntry(entry.turn, {
+      ...entry,
+      messages: [makeMessage({ started_at: "2026-10-25T14:00:30" })],
+    });
+    expect(humanRequestOutcome(withMessage, record("rq_1"))).toBe("answered");
+  });
+
+  it("先应答后取消的 turn：较早提问 = 已回答，最后挂起的提问 = 已取消（2026-11-05 用户反馈场景）", () => {
+    // 回放：rq_1 点 allow 后工具开跑（started_at 在 rq_1 之后）；rq_2 挂起时
+    // 用户按 STOP 取消整轮——rq_1 不得跟着整轮状态被判成已取消
+    const rq1 = makeRequest({ requestId: "rq_1", ts: "2026-10-25T14:00:10" });
+    const rq2 = makeRequest({ requestId: "rq_2", ts: "2026-10-25T14:00:30" });
+    // rq_1 被应答后工具开跑（started_at 落在 rq_1 与 rq_2 之间）
+    const tool: ToolCall = {
+      turn_id: "tn_1",
+      tool_call_id: "tc_1",
+      subagent: null,
+      session_id: "cs_1",
+      title: "Bash",
+      name: "Bash",
+      kind: "execute",
+      action: "execute",
+      targets: [],
+      status: "completed",
+      background: false,
+      content: null,
+      locations: null,
+      started_at: "2026-10-25T14:00:20",
+      ended_at: "2026-10-25T14:00:25",
+    };
+    const entry = makeEntry(makeTurn({ turn_id: "tn_1", status: "cancelled", stop_reason: "cancelled" }), {
+      humanRequestId: "rq_2",
+      humanRequests: [rq1, rq2],
+      toolCalls: [tool],
+    });
+    expect(humanRequestOutcome(entry, rq1)).toBe("answered");
+    expect(humanRequestOutcome(entry, rq2)).toBe("cancelled");
   });
 });
 

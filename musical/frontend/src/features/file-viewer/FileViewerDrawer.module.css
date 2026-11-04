@@ -39,7 +39,10 @@
   color: var(--text-primary);
 }
 
-/* chip（基准图实测 28 物理 px 高 ≈ 14 逻辑） */
+/* chip（基准图实测 28 物理 px 高 ≈ 14 逻辑）。
+   workdir 全路径展示（2026-11-05 用户反馈）：头部除 chip 外只有标题与关闭
+   钮，空间按 calc(100% - 170px) 留给 chip，抽屉够宽时全路径完整显示；
+   不够宽时末尾省略（text-overflow），全路径在 title 悬停提示里 */
 .chip {
   height: 15px;
   display: inline-flex;
@@ -50,7 +53,7 @@
   font-family: var(--font-mono);
   font-size: 11px;
   color: var(--text-secondary);
-  max-width: 340px;
+  max-width: calc(100% - 170px);
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
@@ -371,6 +374,17 @@
   white-space: pre;
 }
 
+/* code 元素的 UA 样式自带 font-family: monospace，直接命中 code 本体、优先级
+   高于从 pre 继承——行号槽按 JetBrains Mono 排版（行高 19px），正文却按回退
+   mono 排版（行高 20px），长文件正文逐行多 1px，行号与行错位、尾部行号
+   提前耗尽「消失」（2026-11-05 用户反馈 File Viewer 行号对不上）。强制
+   code 继承 pre 的字体口径，两侧恒一致。 */
+.codeBody code {
+  font-family: inherit;
+  font-size: inherit;
+  line-height: inherit;
+}
+
 /* DIFF 视图 */
 
 .diffBody {
@@ -478,11 +492,14 @@
   line-height: 19px;
 }
 
-/* 代码块：横向超出由 HorizontalScroll 接管（覆盖式滚动条，与消息区同一组件）；
-   white-space: pre 保住换行（原来靠 pre 元素的浏览器默认样式） */
-.preBlock {
+.markdown pre {
   margin: 10px 0;
-  white-space: pre;
+  overflow-x: auto;
+}
+
+.markdown pre code {
+  font-size: 12.5px;
+  line-height: 19px;
 }
 
 /* 附件图片预览（2026-11-04 用户反馈：消息里的图片附件点开预览）：
