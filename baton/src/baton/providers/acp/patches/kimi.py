@@ -122,6 +122,10 @@ class KimiPatch:
         """私有信号未实测，不翻译。"""
         return None
 
+    def child_session_of(self, meta: dict) -> tuple[str, str] | None:
+        """私有信号未实测，不翻译。"""
+        return None
+
     def interpret_background(self, update: dict, tool_memory: dict) -> bool | None:
         """私有信号未实测，不翻译。"""
         return None

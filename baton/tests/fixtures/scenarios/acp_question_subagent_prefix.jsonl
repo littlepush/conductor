@@ -1,0 +1,4 @@
+{"op":"caps","resume":true,"loadSession":true,"agent_name":"opencode"}
+{"op":"notify","update":{"sessionUpdate":"tool_call","toolCallId":"ses_child_1:call_1","title":"read","kind":"other","status":"completed","_meta":{"opencode/child-session":{"id":"ses_child_1","parentID":"sess_fake_1","depth":1,"title":"explore"}}}}
+{"op":"server_request","method":"elicitation/create","timeout":30,"params":{"mode":"form","sessionId":"sess_fake_1","toolCallId":"ses_child_1:call_2","message":"要继续吗？","requestedSchema":{"type":"object","properties":{"q0":{"type":"string","title":"要继续吗？","description":"继续还是停止","oneOf":[{"const":"继续","title":"继续"},{"const":"停止","title":"停止"}]}},"required":["q0"]}}}
+{"op":"stop","stopReason":"end_turn"}

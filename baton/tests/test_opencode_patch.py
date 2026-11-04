@@ -105,6 +105,24 @@ def test_interpret_meta_child_session() -> None:
     assert patch.interpret_meta({"other": 1}) is None
 
 
+def test_child_session_of_pair() -> None:
+    """child_session_of：_meta.opencode/child-session → (session id, 名称)。
+
+    session id 是人工请求 toolCallId 前缀回退的登记键；名称口径与
+    interpret_meta 一致（title 优先，id 兜底）。
+    """
+    patch = OpenCodePatch()
+    assert patch.child_session_of(OC_CHILD_META) == ("ses_child", "总结任务")
+    # 缺 title 时名称退回 id 本身
+    no_title = {"opencode/child-session": {"id": "ses_child", "parentID": "ses_main"}}
+    assert patch.child_session_of(no_title) == ("ses_child", "ses_child")
+    # 主代理更新 / 非 child-session 形态 → None
+    assert patch.child_session_of({}) is None
+    assert patch.child_session_of({"other": 1}) is None
+    # 只有 title 没有 id：登记键缺失，不产出半截信号
+    assert patch.child_session_of({"opencode/child-session": {"title": "t"}}) is None
+
+
 def test_interpret_background_flag() -> None:
     """bash rawInput.background = true → background 标注。"""
     patch = OpenCodePatch()
