@@ -70,11 +70,12 @@ logger = logging.getLogger("podium.turn")
 # deriving the name from the uri before sending to ACP agents).
 ALLOWED_PROMPT_BLOCK_TYPES = {"text", "resource_link"}
 SHUTDOWN_GRACE_SECONDS = 10.0
-# 取消命令路径的升级窗口（§6.5）：cancel_turn 命令发出后最多等这么久，回合没到终态就
-# 对还活着的 baton 进程补发 SIGTERM。命令路径存在"发出但被无声忽略"的真实风险（zcode
-# 的 session/stop 在长回合中可能不生效，2026-11-04 排查实例）：不升级时回合会永远挂着，
-# 排队任务"立刻执行"的抢占语义也就永远走不到出队那一步。1 秒是前端体验的上限——抢占
-# 点击后超过 1 秒界面仍无变化就会被感知为"点了没反应"。
+# 取消动作的升级窗口（§6.5）：取消命令与 SIGTERM 都可能被无声忽略——命令写入
+# socket 即算成功（agent 可以完全不理）；baton 对 SIGTERM 的处理也是优雅路径
+# （置取消标记后仍走 session/stop 通知）。zcode 忽略 session/stop 时（2026-11-04
+# 排查实例：SIGTERM 补发后回合依旧不收尾），两级窗口过后必须 SIGKILL：进程被杀
+# → 退出对账 → incomplete 终态，回合一定结束。每级窗口 1 秒，两级共 2 秒——这是
+# 前端体验的上限，抢占点击 / 停止点击超过这个时间仍无变化就会被感知为"没反应"。
 CANCEL_COMMAND_ESCALATE_SECONDS = 1.0
 # 升级窗口内的轮询间隔（检查回合是否已离开在途表；纯内存判断，轮询开销可忽略）
 _CANCEL_ESCALATE_POLL_SECONDS = 0.05
@@ -325,15 +326,13 @@ class TurnManager:
         """Cancel an in-flight turn (§6.5): with an active connection, deliver the command first; without one, SIGTERM the process. T3 multicast (§4.3.3): deliver the cancel command / terminate the process to every in-flight context of the turn one by one; for an orchestration turn, set the user-cancel flag and abandon all its human waiters (the engine stops advancing after the current jobs reach their terminal states, and the turn ends as cancelled).
         Returns the means actually taken: "command" | "sigterm" | "none" (multicast takes the highest priority: if any context went down the command channel it reports "command", regardless of the context traversal order).
 
-        Command-path escalation: after the command is sent, wait up to
-        CANCEL_COMMAND_ESCALATE_SECONDS for the turn to reach its terminal
-        state; if it is still in flight, SIGTERM the baton processes that are
-        still alive. The check is skipped when no context of the turn has a
-        live process (nothing to escalate to — the turn either already exited
-        and is reconciling, or never had a process at all). The return value
-        still reports "command" in that case: cancel_via describes the means
-        the cancel was issued through, the escalation is a reliability measure
-        of this layer (visible in the logs).
+        Escalation ladder (see CANCEL_COMMAND_ESCALATE_SECONDS): whatever the
+        multicast took, as long as the turn still has a live process it is
+        given a 1-second window to reach its terminal state; if not, the live
+        processes are SIGTERMed, given another 1-second window, and finally
+        SIGKILLed. The return value still reports the means the cancel was
+        issued through — the escalation is a reliability measure of this layer
+        (visible in the logs).
         """
         orchestration = ctx.orchestration
         if orchestration is not None:
@@ -355,41 +354,67 @@ class TurnManager:
                     "turn %s cancel: no active connection, SIGTERM sent to baton", ctx.turn_id
                 )
                 used_sigterm = True
+        await self._escalate_until_terminal(ctx.turn_id)
         if used_command:
-            await self._escalate_command_if_ignored(ctx.turn_id)
             return "command"
         if used_sigterm:
             return "sigterm"
         return "none"
 
-    async def _escalate_command_if_ignored(self, turn_id: str) -> None:
-        """The escalation checkpoint of the command path: if the turn is still in flight after the window, SIGTERM the surviving baton processes.
+    async def _escalate_until_terminal(self, turn_id: str) -> None:
+        """The escalation ladder after a cancel: SIGTERM, then SIGKILL, until the turn is no longer in flight.
 
-        The command frame reaching the socket does not mean the agent will act
-        on it (send_json returning True only proves the write into the send
-        buffer). Waiting here gives the honored path a chance to finish its
-        graceful wrap-up first; a re-SIGTERM of a process that already received
-        one is harmless (the signal is idempotent, and the returncode check
-        skips reaped processes either way).
+        Whatever the multicast took (command or SIGTERM), the agent may ignore
+        it silently. Each level gets a 1-second window; a re-SIGTERM of a
+        process that already received one is harmless (the signal is
+        idempotent, and the returncode check skips reaped processes either
+        way). SIGKILL is the last resort: the process dies, the exit
+        reconciles to the incomplete terminal state, and the turn is guaranteed
+        to end — the queue preempt / the stop button can no longer hang.
         """
-        has_live_process = any(
-            target.process is not None and target.process.returncode is None
-            for target in self.active_contexts_by_turn(turn_id)
-        )
-        if not has_live_process:
+        if not self._has_live_process(turn_id):
             return
         if await self._await_turn_left_active(turn_id, CANCEL_COMMAND_ESCALATE_SECONDS):
             return
         logger.warning(
-            "turn %s cancel: command not honored within %.1fs, escalating to SIGTERM",
+            "turn %s cancel: not honored within %.1fs, escalating to SIGTERM",
             turn_id,
             CANCEL_COMMAND_ESCALATE_SECONDS,
         )
+        self._signal_live_processes(turn_id, kill=False)
+        if await self._await_turn_left_active(turn_id, CANCEL_COMMAND_ESCALATE_SECONDS):
+            return
+        logger.warning(
+            "turn %s cancel: SIGTERM also not honored within %.1fs, escalating to SIGKILL",
+            turn_id,
+            CANCEL_COMMAND_ESCALATE_SECONDS,
+        )
+        self._signal_live_processes(turn_id, kill=True)
+
+    def _has_live_process(self, turn_id: str) -> bool:
+        """Whether the turn still has an un-reaped baton process (the escalation only makes sense with one)."""
+        return any(
+            target.process is not None and target.process.returncode is None
+            for target in self.active_contexts_by_turn(turn_id)
+        )
+
+    def _signal_live_processes(self, turn_id: str, *, kill: bool) -> None:
+        """Send a signal to every live baton process of the turn (kill=False -> SIGTERM, kill=True -> SIGKILL).
+
+        Reaped processes (returncode set) are skipped; signalling a process
+        that just exited is harmless either way (the asyncio transport
+        ignores it).
+        """
         for target in self.active_contexts_by_turn(turn_id):
             proc = target.process
             if proc is not None and proc.returncode is None:
-                proc.terminate()
-                logger.info("turn %s cancel: escalation SIGTERM sent to baton", turn_id)
+                if kill:
+                    proc.kill()
+                else:
+                    proc.terminate()
+                logger.info(
+                    "turn %s cancel: %s sent to baton", turn_id, "SIGKILL" if kill else "SIGTERM"
+                )
 
     async def _await_turn_left_active(self, turn_id: str, timeout: float) -> bool:
         """Wait for the turn to leave the in-flight map (True = left within the timeout, i.e. the terminal-state write has completed).
