@@ -317,7 +317,7 @@ describe("队列快照对账（2026-11-03 用户反馈：切走再切回排队�
     channel.close();
   });
 
-  it("历史装载：终态 turn 的 events 带 exclude=message_chunk，进行中的 turn 不带", async () => {
+  it("历史装载：终态 turn 的 events 带 exclude=message_chunk&fold=1，进行中的 turn 都不带", async () => {
     const eventsUrls: string[] = [];
     const completedTurn = {
       turn_id: "tn_done",
@@ -357,15 +357,23 @@ describe("队列快照对账（2026-11-03 用户反馈：切走再切回排队�
     });
     const ws = FakeWebSocket.instances.at(-1)!;
     ws.doOpen();
-    // 已闭合 turn 的历史装载：正文走聚合消息，原始事件剔除 message_chunk
+    // 已闭合 turn 的历史装载：正文走聚合消息，事件剔除 message_chunk + 折叠补丁
+    // （终态不需要逐补丁重放，2026-11-04 用户反馈）
     await vi.waitFor(() => {
-      expect(eventsUrls.some((url) => url.includes("tn_done") && url.includes("exclude=message_chunk"))).toBe(true);
+      expect(
+        eventsUrls.some(
+          (url) =>
+            url.includes("tn_done") &&
+            url.includes("exclude=message_chunk") &&
+            url.includes("fold=1"),
+        ),
+      ).toBe(true);
     });
     // 进行中的 turn（视口懒加载入口）：断线期间的流式文本只在 chunk 事件里，
-    // 必须全量重放，不带 exclude
+    // 补丁时序也要逐个到达，必须全量重放，不带 exclude / fold
     ensureTurnHistoryFor(server.id, "cs_x", runningTurn as never);
     await vi.waitFor(() => {
-      expect(eventsUrls.some((url) => url.includes("tn_live") && !url.includes("exclude"))).toBe(true);
+      expect(eventsUrls.some((url) => url.includes("tn_live") && !url.includes("exclude") && !url.includes("fold"))).toBe(true);
     });
     channel.close();
   });

@@ -22,6 +22,7 @@ import aiohttp
 import pytest
 
 from conftest import make_session, running_podium, wait_turn_terminal
+from podium.store import _fold_event_rows
 
 FAKE_BATON = Path(__file__).parent / "fake_baton.py"
 WORKDIR = os.getcwd()
@@ -320,6 +321,148 @@ async def test_history_events_exclude(podium_config) -> None:
             ) as resp:
                 assert resp.status == 400
         await close_ws(ws_session)
+
+
+@pytest.mark.asyncio
+async def test_history_events_fold(podium_config) -> None:
+    """events 端点 fold=1（2026-11-04 用户反馈）：终态 turn 不逐补丁重放——
+    tool_call 折叠为每个调用一条最终快照（首末补丁 ts 合成进 started_at /
+    ended_at，真实上报缺这两个字段），usage 的同值连续双发合并；折叠全 turn
+    生效后再切页，游标口径与不折叠一致。"""
+    async with running_podium(podium_config) as pod:
+        session_id = await make_session(pod.store, default_workdir=WORKDIR, default_provider="fake")
+        ctx = await pod.turn_manager.open_turn(
+            session_id=session_id,
+            provider="fake",
+            workdir=WORKDIR,
+            prompt_blocks=[{"type": "text", "text": "fold test"}],
+        )
+        turn_id = ctx.turn_id
+
+        async def insert(event_id: str, event: str, data: dict, ts_str: str) -> None:
+            await pod.store.insert_event(
+                event_id=event_id,
+                turn_id=turn_id,
+                session_id=session_id,
+                event=event,
+                ts=ts_str,
+                payload={
+                    "frame": "event",
+                    "protocol": 1,
+                    "event": event,
+                    "event_id": event_id,
+                    "ts": ts_str,
+                    "session_id": session_id,
+                    "provider": "fake",
+                    "data": data,
+                },
+            )
+
+        # 一个工具调用三次补丁（快照缺 started_at / ended_at，真实上报形态），
+        # 两次 usage 双发（used 相同、一条 size=0 一条带窗口大小），穿插一条
+        # turn_finished 单发事件：插入 8 行（open_turn 发布另写一条 user_input，
+        # 共 9 行），折叠后应为 5 条
+        await insert(
+            "ev_t1a",
+            "tool_call",
+            {"tool_call_id": "call_1", "title": "Bash", "status": "pending"},
+            ts(1000),
+        )
+        await insert(
+            "ev_t1b",
+            "tool_call",
+            {"tool_call_id": "call_1", "title": "Bash", "status": "in_progress"},
+            ts(1200),
+        )
+        await insert("ev_u1a", "usage", {"used": 1000, "size": 0, "cost": None}, ts(1300))
+        await insert("ev_u1b", "usage", {"used": 1000, "size": 1000000, "cost": None}, ts(1310))
+        await insert(
+            "ev_t1c",
+            "tool_call",
+            {
+                "tool_call_id": "call_1",
+                "title": "Bash",
+                "status": "completed",
+                "raw": {"rawOutput": "ok"},
+            },
+            ts(1500),
+        )
+        await insert("ev_u2a", "usage", {"used": 2200, "size": 0, "cost": None}, ts(2000))
+        await insert("ev_u2b", "usage", {"used": 2200, "size": 1000000, "cost": None}, ts(2010))
+        await insert("ev_fin", "turn_finished", {"stop_reason": "end_turn"}, ts(3000))
+
+        async with aiohttp.ClientSession() as session:
+            # 不带 fold：原始 9 条（user_input + 插入的 8 条；折叠不影响默认口径）
+            async with session.get(
+                f"{pod.base_url}/api/sessions/{session_id}/turns/{turn_id}/events"
+            ) as resp:
+                assert resp.status == 200
+                raw_items = (await resp.json())["items"]
+            assert len(raw_items) == 9
+
+            # fold=1：5 条 = user_input 1 + call_1 最终快照 1 + usage 每段末条 2
+            # + turn_finished 1
+            async with session.get(
+                f"{pod.base_url}/api/sessions/{session_id}/turns/{turn_id}/events?fold=1"
+            ) as resp:
+                assert resp.status == 200
+                folded = (await resp.json())["items"]
+            assert len(folded) == 5
+            assert [item["event"] for item in folded] == [
+                "user_input",
+                "usage",
+                "tool_call",
+                "usage",
+                "turn_finished",
+            ]
+
+            # 折叠 tool_call = 最后一个补丁（带 raw）+ 合成时间
+            tool = folded[2]
+            assert tool["event_id"] == "ev_t1c"
+            assert tool["payload"]["data"]["status"] == "completed"
+            assert tool["payload"]["data"]["raw"] == {"rawOutput": "ok"}
+            assert tool["payload"]["data"]["started_at"] == ts(1000)
+            assert tool["payload"]["data"]["ended_at"] == ts(1500)
+            assert tool["seq"] == next(i["seq"] for i in raw_items if i["event_id"] == "ev_t1c")
+
+            # 折叠 usage = 每个同值段保留末条（size 取带窗口大小的那条）
+            assert folded[1]["event_id"] == "ev_u1b"
+            assert folded[1]["payload"]["data"]["used"] == 1000
+            assert folded[3]["event_id"] == "ev_u2b"
+            assert folded[3]["payload"]["data"]["used"] == 2200
+
+            # 游标口径一致：按首条折叠事件的 seq 翻页，拿到其余 4 条
+            first_seq = folded[0]["seq"]
+            async with session.get(
+                f"{pod.base_url}/api/sessions/{session_id}/turns/{turn_id}/events?fold=1&after_seq={first_seq}"
+            ) as resp:
+                assert resp.status == 200
+                tail = (await resp.json())["items"]
+            assert [item["event_id"] for item in tail] == ["ev_u1b", "ev_t1c", "ev_u2b", "ev_fin"]
+
+        # 折叠纯函数的异常形态兜底：tool_call 缺 tool_call_id 原样保留
+        rows = [
+            {
+                "seq": 1,
+                "event": "tool_call",
+                "ts": ts(100),
+                "payload_json": json.dumps({"data": {"status": "pending"}}),
+            },
+            {
+                "seq": 2,
+                "event": "usage",
+                "ts": ts(110),
+                "payload_json": json.dumps({"data": {"used": 5}}),
+            },
+            {
+                "seq": 3,
+                "event": "usage",
+                "ts": ts(120),
+                "payload_json": json.dumps({"data": {"used": 5}}),
+            },
+        ]
+        folded_rows = _fold_event_rows(rows)
+        assert [row["seq"] for row in folded_rows] == [1, 3]
 
 
 @pytest.mark.asyncio

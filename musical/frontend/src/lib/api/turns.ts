@@ -90,6 +90,11 @@ export function listSessionMessages(server: ServerEntry, sessionId: string, pagi
  * GET …/events：原始事件顺序翻页（after_seq 补洞游标；排障 / 客户端补洞）。
  * exclude：要剔除的事件名列表（服务端 SQL 级过滤，seq 出现空洞是预期行为）；
  * 闭合 turn 的历史装载传 ["message_chunk"]——正文以聚合消息为准，不重放流式块。
+ * fold：终态 turn 的折叠翻页（服务端按 tool_call_id 折叠到最后补丁并合成
+ * started_at / ended_at，usage 同值连续采样合并）——终态不需要逐补丁重放
+ * （2026-11-04 用户反馈）；进行中 turn 不传（断线期间的流式文本只在 chunk
+ * 事件里，且补丁时序交给客户端合成）。旧版 podium 忽略未知参数，行为退化
+ * 为逐补丁重放，结果一致。
  */
 export function listEvents(
   server: ServerEntry,
@@ -97,13 +102,16 @@ export function listEvents(
   turnId: string,
   afterSeq: number,
   limit = 1000,
-  exclude?: string[],
+  options?: { exclude?: string[]; fold?: boolean },
 ): Promise<{ items: StoredEvent[] }> {
   const params = new URLSearchParams();
   params.set("after_seq", String(afterSeq));
   params.set("limit", String(limit));
-  if (exclude && exclude.length > 0) {
-    params.set("exclude", exclude.join(","));
+  if (options?.exclude && options.exclude.length > 0) {
+    params.set("exclude", options.exclude.join(","));
+  }
+  if (options?.fold) {
+    params.set("fold", "1");
   }
   return get<{ items: StoredEvent[] }>(
     server,

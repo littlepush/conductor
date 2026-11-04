@@ -385,12 +385,15 @@ class ServerWsConnection {
    * 去重游标（EventDeduper / messageIds）保证重复调用安全：懒加载重复触发、
    * 重连后的补拉都只补缺口。
    *
-   * 事件剔除口径（2026-11-04 用户反馈：打开会话把最新 turn 的几千条
-   * message_chunk 全量翻页拉一遍，慢的大头）：已终态的 turn 正文以聚合消息
-   * （listTurnMessages，podium 闭合落库的最终文本）为准，事件只用来重放
-   * tool_call / human_request 等原子记录——按 exclude=message_chunk 让服务端
-   * 把流式块从翻页里剔掉。进行中的 turn 不剔除（断线期间的流式文本只存在
-   * chunk 事件里，必须重放才能续上）。exclude 固定不变，seq 游标口径一致。
+   * 事件装载口径（2026-11-04 用户反馈：终态 turn 不需要逐补丁重放）：
+   * - 终态 turn：正文以聚合消息（listTurnMessages，podium 闭合落库的最终文本）
+   *   为准；事件按 exclude=message_chunk 剔掉流式块 + fold=1 折叠——服务端把
+   *   同一 tool_call 的多次状态补丁折叠成一条最终快照（实测一个 turn 193 个
+   *   调用上报 633 次，折叠后装载量降一半以上），并合成 started_at / ended_at
+   *   （真实上报缺这两个字段）。exclude / fold 全程固定，seq 游标口径一致。
+   * - 进行中的 turn：全量重放（不带 exclude / fold）——断线期间的流式文本只在
+   *   chunk 事件里，状态补丁的时序合成也依赖逐补丁到达。
+   * 旧版 podium 忽略 fold 参数：退化为逐补丁重放，最终状态一致。
    */
   private async syncTurn(
     subscription: SessionSubscription,
@@ -399,7 +402,10 @@ class ServerWsConnection {
     batch: (frames: ClientFrame[]) => void,
   ): Promise<void> {
     const deduper = this.deduperFor(subscription, turn.turn_id);
-    const eventExclude = isTerminalTurnStatus(turn.status) ? ["message_chunk"] : undefined;
+    const terminal = isTerminalTurnStatus(turn.status);
+    const eventOptions = terminal
+      ? { exclude: ["message_chunk"], fold: true }
+      : undefined;
 
     for (let page = 0; page < MAX_PAGES; page += 1) {
       const events = await listEvents(
@@ -408,7 +414,7 @@ class ServerWsConnection {
         turn.turn_id,
         deduper.afterSeq,
         1000,
-        eventExclude,
+        eventOptions,
       );
       const fresh = deduper.mergeBackfill(events.items);
       if (fresh.length > 0) {
