@@ -7,7 +7,7 @@
 // - BASIC：PollChannel 轮询（见 polling.ts），帧形态与 WS 一致，消费方无感。
 
 import { getQueue } from "../api/sessions";
-import { listEvents, listTurnMessages, listTurns } from "../api/turns";
+import { isTerminalTurnStatus, listEvents, listTurnMessages, listTurns } from "../api/turns";
 import type { ServerEntry, Turn } from "../api/types";
 import { EventDeduper } from "./events";
 import type { BatonEvent, ClientFrame, ServerFrame } from "./frames";
@@ -384,6 +384,13 @@ class ServerWsConnection {
    * live 出口用于最后一页之后到达的增量（与实时帧同通道）。
    * 去重游标（EventDeduper / messageIds）保证重复调用安全：懒加载重复触发、
    * 重连后的补拉都只补缺口。
+   *
+   * 事件剔除口径（2026-11-04 用户反馈：打开会话把最新 turn 的几千条
+   * message_chunk 全量翻页拉一遍，慢的大头）：已终态的 turn 正文以聚合消息
+   * （listTurnMessages，podium 闭合落库的最终文本）为准，事件只用来重放
+   * tool_call / human_request 等原子记录——按 exclude=message_chunk 让服务端
+   * 把流式块从翻页里剔掉。进行中的 turn 不剔除（断线期间的流式文本只存在
+   * chunk 事件里，必须重放才能续上）。exclude 固定不变，seq 游标口径一致。
    */
   private async syncTurn(
     subscription: SessionSubscription,
@@ -392,9 +399,17 @@ class ServerWsConnection {
     batch: (frames: ClientFrame[]) => void,
   ): Promise<void> {
     const deduper = this.deduperFor(subscription, turn.turn_id);
+    const eventExclude = isTerminalTurnStatus(turn.status) ? ["message_chunk"] : undefined;
 
     for (let page = 0; page < MAX_PAGES; page += 1) {
-      const events = await listEvents(this.server, sessionId, turn.turn_id, deduper.afterSeq, 1000);
+      const events = await listEvents(
+        this.server,
+        sessionId,
+        turn.turn_id,
+        deduper.afterSeq,
+        1000,
+        eventExclude,
+      );
       const fresh = deduper.mergeBackfill(events.items);
       if (fresh.length > 0) {
         batch(

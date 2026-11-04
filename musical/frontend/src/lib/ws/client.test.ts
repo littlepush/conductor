@@ -8,6 +8,7 @@ import type { ClientFrame } from "./frames";
 import { buildWsUrl } from "./frames";
 import {
   connectionCount,
+  ensureTurnHistoryFor,
   resetConnectionsForTest,
   resyncQueueForSession,
   subscribeSession,
@@ -312,6 +313,59 @@ describe("队列快照对账（2026-11-03 用户反馈：切走再切回排队�
       const snapshots = received.filter((frame) => frame.frame === "queue" && frame.action === "snapshot");
       const queueIds = [...new Set(snapshots.flatMap((frame) => (frame as { items?: { queue_id: string }[] }).items?.map((item) => item.queue_id)))];
       expect(queueIds).toEqual(["qu_9"]);
+    });
+    channel.close();
+  });
+
+  it("历史装载：终态 turn 的 events 带 exclude=message_chunk，进行中的 turn 不带", async () => {
+    const eventsUrls: string[] = [];
+    const completedTurn = {
+      turn_id: "tn_done",
+      session_id: "cs_x",
+      status: "completed",
+      created_at: "2026-11-04T09:00:00Z",
+    };
+    const runningTurn = {
+      turn_id: "tn_live",
+      session_id: "cs_x",
+      status: "running",
+      created_at: "2026-11-04T10:00:00Z",
+    };
+    vi.stubGlobal(
+      "fetch",
+      vi.fn().mockImplementation((url: string) => {
+        if (url.includes("/events")) {
+          eventsUrls.push(url);
+          return Promise.resolve(new Response(JSON.stringify({ items: [] }), { status: 200 }));
+        }
+        if (url.includes("/messages") || url.includes("/jobs")) {
+          return Promise.resolve(new Response(JSON.stringify({ items: [], total: 0 }), { status: 200 }));
+        }
+        if (url.includes("/turns")) {
+          // 列表创建时间倒序：index 0 = 最新（这里给一个已闭合的，走 syncSession 的详情装载）
+          return Promise.resolve(
+            new Response(JSON.stringify({ items: [completedTurn], total: 1 }), { status: 200 }),
+          );
+        }
+        return Promise.resolve(new Response(JSON.stringify({ items: [], total: 0 }), { status: 200 }));
+      }),
+    );
+    const server = makeServer({ type: "none" });
+    const received: ClientFrame[] = [];
+    const channel = subscribeSession(server, "cs_x", (frame) => received.push(frame), {
+      WebSocketImpl: FakeWebSocket as never,
+    });
+    const ws = FakeWebSocket.instances.at(-1)!;
+    ws.doOpen();
+    // 已闭合 turn 的历史装载：正文走聚合消息，原始事件剔除 message_chunk
+    await vi.waitFor(() => {
+      expect(eventsUrls.some((url) => url.includes("tn_done") && url.includes("exclude=message_chunk"))).toBe(true);
+    });
+    // 进行中的 turn（视口懒加载入口）：断线期间的流式文本只在 chunk 事件里，
+    // 必须全量重放，不带 exclude
+    ensureTurnHistoryFor(server.id, "cs_x", runningTurn as never);
+    await vi.waitFor(() => {
+      expect(eventsUrls.some((url) => url.includes("tn_live") && !url.includes("exclude"))).toBe(true);
     });
     channel.close();
   });
