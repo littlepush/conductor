@@ -15,11 +15,19 @@ export const RECENT_WORKDIRS_KEY = "conductor.recentWorkdirs";
 export const SKIN_CUSTOM_KEY = "conductor.skin.custom";
 
 /**
- * 面板折叠状态（S2 侧栏 / 右栏 inspector 的收起展开，服务器级记忆）。
- * 写入方在 U5（S2 骨架）落地；S3.5 Storage 页的 BROWSER 区先行提供 CLEAR，
+ * 面板折叠状态（S2 侧栏的收起展开，服务器级记忆）。
+ * 写入方在 U5（S2 默认结构）落地；S3.5 Storage 页的 BROWSER 区先行提供 CLEAR，
  * 键位先定稿避免后续冲突。
  */
 export const PANELS_KEY = "conductor.panels";
+
+/**
+ * 右栏 inspector 折叠（"true"/"false" 字符串）：全局唯一偏好，不按会话实例
+ * 分键（2026-11-04 用户反馈：按实例记忆时，收起后会被切换会话 / 新建会话 /
+ * 实例清理 / 刷新等各种情况自动展开）。读写见 stores/ui.ts，与皮肤 / 密度
+ * 同一模式：切换即时生效、刷新保持。
+ */
+export const INSPECTOR_COLLAPSED_KEY = "conductor.inspectorCollapsed";
 
 /**
  * 编排画布节点位置记忆（服务器 × 模板名 → 节点坐标；U8 落地，读写见

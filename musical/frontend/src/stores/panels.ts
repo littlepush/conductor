@@ -1,10 +1,10 @@
-// S2 面板折叠状态 store（方案 §3.3-③ / §4.6）：现在只持久化侧栏折叠
+// S2 面板折叠状态 store（方案 §3.3-③）：只持久化侧栏折叠
 // （conductor.panels 键位，按服务器记忆）。折叠只扩留白，不改内容列宽度
 // （design-spec §二）。
 //
-// 右栏 inspector 折叠已改为按会话实例记忆（instanceUi store，三级取值：
-// 实例值 → 本 store 里的服务器持久化旧偏好（只读）→ 默认展开），本 store
-// 读到的 inspectorCollapsed 只是旧版本写入的初值来源，不再更新、写回时丢弃。
+// 右栏 inspector 折叠已改为全局唯一偏好（ui store，conductor.inspectorCollapsed
+// 持久化，2026-11-04 用户反馈）；本 store 过去承载的旧右栏偏好字段
+// inspectorCollapsed（旧版本写入、只读初值来源）随之移除，读取时忽略。
 //
 // >_ 终端开关（terminalOpen）已废弃（阶段 3，terminalSessions store 落地）：
 // 终端开合是内存态、刷新默认收起，conductor.panels 只存侧栏折叠；
@@ -14,17 +14,14 @@ import { create } from "zustand";
 
 import { loadPanelStates, savePanelStates } from "../lib/storage/panels";
 
-/** 单台服务器的面板状态（内存形态；inspectorCollapsed 为旧持久化偏好，只读）。 */
+/** 单台服务器的面板状态（内存形态）。 */
 export interface ServerPanels {
   sidebarCollapsed: boolean;
-  /** 旧版本写入的右栏折叠偏好：新会话实例的折叠初值（方案 §4.6），不再更新 */
-  inspectorCollapsed: boolean;
 }
 
-/** 单台服务器的缺省面板状态（侧栏展开；无旧右栏偏好）。 */
+/** 单台服务器的缺省面板状态（侧栏展开）。 */
 const DEFAULT_PANEL_STATE: ServerPanels = {
   sidebarCollapsed: false,
-  inspectorCollapsed: false,
 };
 
 interface PanelsState {
@@ -34,14 +31,13 @@ interface PanelsState {
   toggleSidebar: (serverId: string) => void;
 }
 
-/** 启动时调用（渲染前）：把 conductor.panels 读进内存（含旧右栏折叠偏好）。 */
+/** 启动时调用（渲染前）：把 conductor.panels 读进内存。 */
 export function initPanels(): void {
   const items = loadPanelStates();
   const byServer: Record<string, ServerPanels> = {};
   for (const item of items) {
     byServer[item.serverId] = {
       sidebarCollapsed: item.sidebarCollapsed,
-      inspectorCollapsed: item.inspectorCollapsed ?? false,
     };
   }
   usePanelsStore.setState({ byServer });
@@ -53,14 +49,11 @@ export function selectPanels(state: PanelsState, serverId: string | null): Serve
 }
 
 function persist(byServer: Record<string, ServerPanels>): void {
-  // 只写仍在维护的字段 + 透传保留旧右栏折叠偏好（修订说明见方案 §4.6，
-  // 2026-10-30 采纳阶段 2 审阅建议）：inspectorCollapsed 随整表写回保留，
-  // 让老用户的折叠初值来源活到后续统一清理——不再更新、只读透传；
-  // terminalOpen 已是内存态（terminalSessions），不再携带
+  // 整表写回；旧版本字段（inspectorCollapsed / terminalOpen）读取时已忽略，
+  // 这里自然不再携带（右栏折叠记忆已由 ui store 的 conductor.inspectorCollapsed 承载）
   const items = Object.entries(byServer).map(([serverId, value]) => ({
     serverId,
     sidebarCollapsed: value.sidebarCollapsed,
-    inspectorCollapsed: value.inspectorCollapsed,
   }));
   savePanelStates(items);
 }

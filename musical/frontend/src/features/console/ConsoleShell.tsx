@@ -6,7 +6,7 @@ import { IconButton } from "../../components/IconButton";
 import { ToastViewport } from "../../components/Toast";
 import { useServersStore, selectActiveServer } from "../../stores/servers";
 import { usePanelsStore, selectPanels } from "../../stores/panels";
-import { instanceUiKey, useInstanceUiStore } from "../../stores/instanceUi";
+import { useUiStore } from "../../stores/ui";
 import { useFixture } from "../../lib/fixture";
 import { FileViewerDrawer } from "../file-viewer/FileViewerDrawer";
 import { Inspector } from "./Inspector";
@@ -19,33 +19,30 @@ import type { ConsoleFixture } from "./consoleFixture";
 import styles from "./ConsoleShell.module.css";
 
 // S2 任务执行台外壳：顶栏 + 侧栏 + 中列（会话页 / 空白草稿页）+ 右栏 inspector。
-// 四布局状态 A/B/C/D（design-spec §二）由 panels store（conductor.panels 键位）驱动：
-// A 默认（264 + 内容 + 296）、B 侧栏收起（52 窄栏）、C 双栏收起、D 超宽屏内容 800 居中
-// （D 不是开关状态：内容列恒定 max 800 居中，超宽时 chrome 全宽自然成立）。
-// 侧栏折叠按服务器记忆（§3.3-③）；右栏折叠按会话实例记忆（instanceUi，多实例方案 §4.6）。
+// 四布局状态 A/B/C/D（design-spec §二）：A 默认（264 + 内容 + 296）、B 侧栏收起
+//（52 窄栏）、C 双栏收起、D 超宽屏内容 800 居中（D 不是开关状态：内容列恒定
+// max 800 居中，超宽时 chrome 全宽自然成立）。
+// 侧栏折叠按服务器记忆（§3.3-③，panels store）；右栏折叠是全局唯一偏好
+//（ui store 持久化，2026-11-04 用户反馈：按会话实例记忆时收起会被各种导航
+// 情况自动弹回展开）。
 
 /**
  * 右栏收起窄轨（Issue #26 定稿，与左栏窄轨对称语言）：48 宽（同左栏窄轨），
  * 顶部 48 行头居中 « 展开图标，紧跟行头下方两组「图标 + 计数」
  * （activity = turn 数 / file-text = FILES 变更数，行头下 20 起排、间距 14）。
  * 展开时渲染 Inspector。主列 flex 自适应，内容列随轨宽自动重新居中。
+ * 导出仅供单元测试（ConsoleShell.test.tsx），应用内只由本模块渲染。
  */
-function InspectorSlot() {
+export function InspectorSlot() {
   const activeServerId = useServersStore((s) => s.activeServerId);
   const location = useLocation();
   const match = /^\/session\/([^/]+)$/.exec(location.pathname);
   const sid = match ? decodeURIComponent(match[1]) : null;
   const serverId = new URLSearchParams(location.search).get("server") ?? activeServerId;
-  const instanceKey = instanceUiKey(serverId, sid);
-  // 折叠三级取值（方案 §4.6）：实例值（instanceUi）→ 服务器持久化旧偏好
-  //（panels store 只读，老用户既有偏好作新实例初值）→ 默认展开；
-  // 实例内切换只写 instanceUi，不回写 localStorage
-  const instanceCollapsed = useInstanceUiStore(
-    (s) => s.byKey[instanceKey]?.inspectorCollapsed ?? null,
-  );
-  const legacyCollapsed = usePanelsStore((s) => selectPanels(s, serverId).inspectorCollapsed);
-  const collapsed = instanceCollapsed ?? legacyCollapsed;
-  const saveInstanceUi = useInstanceUiStore((s) => s.save);
+  // 折叠是全局唯一偏好（ui store 持久化）：只有手动点击收展按钮才改变，
+  // 切换会话 / 新建会话 / 实例清理 / 刷新都保持不变
+  const collapsed = useUiStore((s) => s.inspectorCollapsed);
+  const setInspectorCollapsed = useUiStore((s) => s.setInspectorCollapsed);
   const timeline = useTimelineStore((s) =>
     sid && serverId ? s.sessions[`${serverId}/${sid}`] : undefined,
   );
@@ -60,7 +57,7 @@ function InspectorSlot() {
             icon="chevrons-left"
             size={13}
             label="Expand panel"
-            onClick={() => saveInstanceUi(instanceKey, { inspectorCollapsed: false })}
+            onClick={() => setInspectorCollapsed(false)}
           />
         </div>
         {timeline && (

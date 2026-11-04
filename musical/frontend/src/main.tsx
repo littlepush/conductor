@@ -15,7 +15,8 @@ import "./styles/tokens.css";
 import "./styles/fonts.css";
 import "./styles/base.css";
 
-// 渲染前先应用本地存储的皮肤与密度（默认 terminal + standard），避免首屏闪烁
+// 渲染前先应用本地存储的皮肤与密度（默认 terminal + standard）与右栏折叠
+//（默认展开），避免首屏闪烁
 initUiPrefs();
 // 渲染前先消费页面级 ?token=（stand 打开控制台的鉴权衔接，stand 方案 §4.12）：
 // 升级 LOCAL 条目鉴权 → replaceState 清除地址栏，必须在 initServers 之前，
@@ -23,8 +24,8 @@ initUiPrefs();
 applyTokenBootstrap();
 // 渲染前初始化服务器清单：首次打开登记同源 LOCAL 并设为当前（§3.3-①）
 initServers(window.location.origin);
-// 渲染前读入面板折叠记忆（conductor.panels 只剩侧栏折叠 + 旧右栏偏好初值；
-// 终端开合是内存态，见 terminalSessions store）
+// 渲染前读入侧栏折叠记忆（conductor.panels 只剩侧栏折叠；终端开合是内存态，
+// 见 terminalSessions store；右栏折叠已并入 initUiPrefs 的全局偏好）
 initPanels();
 // 渲染前注册路由订阅同步激活：#/session/:sid 在渲染前 touch 实例注册表 +
 // 当前服务器跟随（会话页多实例方案 §4.4）

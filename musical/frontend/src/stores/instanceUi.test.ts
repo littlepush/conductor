@@ -33,11 +33,10 @@ describe("instanceUiKey", () => {
 });
 
 describe("save / selectInstanceUi", () => {
-  it("缺省返回全默认值（右栏展开、turn 页签、无焦点记忆）", () => {
+  it("缺省返回全默认值（turn 页签、无焦点记忆）", () => {
     expect(selectInstanceUi(useInstanceUiStore.getState(), KEY_A)).toEqual({
       timelineScroll: 0,
       inspectorTab: null,
-      inspectorCollapsed: null,
       inspectorScroll: 0,
       composerFocused: false,
     });
@@ -51,7 +50,6 @@ describe("save / selectInstanceUi", () => {
     const a = selectInstanceUi(useInstanceUiStore.getState(), KEY_A);
     expect(a.timelineScroll).toBe(300);
     expect(a.inspectorTab).toBe("files");
-    expect(a.inspectorCollapsed).toBeNull();
     expect(selectInstanceUi(useInstanceUiStore.getState(), KEY_B).timelineScroll).toBe(50);
   });
 });

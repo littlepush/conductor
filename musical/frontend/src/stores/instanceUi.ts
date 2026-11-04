@@ -1,6 +1,7 @@
 // S2 实例级界面状态 store（会话页多实例正式方案 §4.5）：
-// 时间线滚动位置、右栏页签 / 折叠 / 内容滚动、输入框焦点，按实例分键
-// （"blank" 或 `${serverId}/${sessionId}`，与实例注册表同口径）。
+// 时间线滚动位置、右栏页签 / 内容滚动、输入框焦点，按实例分键
+// （"blank" 或 `${serverId}/${sessionId}`，与实例注册表同口径）；
+// 右栏折叠不在此（全局唯一偏好，见 ui store 与下方取值口径）。
 //
 // 为什么外置到 store：内容区实例保持挂载（keep-mounted）只能保住组件内状态；
 // 右栏是跨实例共享的单一 DOM，且「切回零损失」要求显式保存 / 恢复，不能依赖
@@ -8,9 +9,9 @@
 // Firefox / Safari 不保证；阶段 1 走查已实测会话互切丢失）。
 //
 // 取值口径（方案 §4.6）：
-// - inspectorCollapsed 三级取值：实例值（本 store，null = 未设置）→ 服务器持久化
-//   旧偏好（panels store 只读）→ 默认展开；实例内切换只写本 store，不回写
-//   localStorage（老用户既有偏好作新实例初值，之后不再更新持久化值）。
+// - inspectorCollapsed 已移出本 store（2026-11-04 用户反馈：按实例记忆时收起
+//   后会被切换 / 新建会话、实例清理、刷新等各种情况自动展开）——现为全局唯一
+//   偏好，持久化在 ui store（conductor.inspectorCollapsed），仅手动切换改变。
 // - inspectorTab 为 null（用户没点过）时回退时间线 store 的 uiHints（fixture
 //   种子用），再缺省 "turn"。
 // - 滚动保存走 saveScrollThrottled：节流 200 毫秒（trailing，最后一次触发也
@@ -36,8 +37,6 @@ export interface InstanceUi {
   timelineScroll: number;
   /** 右栏页签；null = 用户没点过 → 回退 uiHints / 默认 "turn" */
   inspectorTab: "turn" | "files" | null;
-  /** 右栏折叠；null = 未设置 → 回退服务器持久化旧偏好 → 默认展开 */
-  inspectorCollapsed: boolean | null;
   /** 右栏内容滚动位置 */
   inspectorScroll: number;
   /** 实例隐藏前焦点是否在输入区（切回时恢复焦点，方案 §4.5 / G13） */
@@ -47,7 +46,6 @@ export interface InstanceUi {
 const DEFAULT_INSTANCE_UI: InstanceUi = {
   timelineScroll: 0,
   inspectorTab: null,
-  inspectorCollapsed: null,
   inspectorScroll: 0,
   composerFocused: false,
 };

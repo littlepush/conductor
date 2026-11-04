@@ -658,13 +658,14 @@ function s2Sessions(activeTurn: import("../lib/api/types").Turn | null): Record<
   };
 }
 
-/** 双栏收起（S2.5 布局 C 状态，侧栏折叠按服务器记忆）。 */
+/** 双栏收起（S2.5 布局 C 状态）：侧栏折叠按服务器记忆，右栏折叠是全局偏好。 */
 function seedPanelsCollapsed(): void {
   usePanelsStore.setState({
     byServer: {
-      srv_local: { sidebarCollapsed: true, inspectorCollapsed: true },
+      srv_local: { sidebarCollapsed: true },
     },
   });
+  useUiStore.setState({ inspectorCollapsed: true });
 }
 
 const S2_ACTIVE_RUNNING = makeTurn({ turn_id: "tn_01J9X4KM", status: "running", template_name: "dev-pipeline", template_version: 3 });

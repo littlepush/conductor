@@ -11,6 +11,7 @@ import { queryKeys } from "../../lib/query";
 import { DRAFT_KEY_BLANK, EMPTY_DRAFT, useDraftStore } from "../../stores/draft";
 import { useFileViewerStore } from "../../stores/fileViewer";
 import { useServersStore } from "../../stores/servers";
+import { useUiStore } from "../../stores/ui";
 import {
   flushScroll,
   instanceUiKey,
@@ -25,10 +26,10 @@ import styles from "./Inspector.module.css";
 
 // S2 右栏 inspector（navigation.md「S2 消息区与右侧面板」）：
 // TURN / FILES 页签 + » 收起（页签行高 48，与侧栏头 / 会话头线同一水平面）。
-// 右栏是跨实例共享的单一 DOM（多实例方案 §4.6）：页签 / 内容滚动 / 折叠
-// 三态外置 instanceUi store 按当前路由实例分键，切换实例只是换键读写，
-// 内容随数据分键零重建；折叠取值 = 实例值 → 服务器持久化旧偏好 → 默认展开
-//（ConsoleShell 的 InspectorSlot 解析）。
+// 右栏是跨实例共享的单一 DOM（多实例方案 §4.6）：页签 / 内容滚动外置
+// instanceUi store 按当前路由实例分键，切换实例只是换键读写，内容随数据
+// 分键零重建；折叠是全局唯一偏好（ui store 持久化，只有手动切换才改变，
+// ConsoleShell 的 InspectorSlot 按它决定渲染面板还是窄轨）。
 // TURN 页签 = 手风琴（定稿，无计数标题，最新在上倒序——#n 最新排第一）：
 // - 每行一个 turn：#n + input 前 n 字符单行截断 + 状态标识 + 耗时；
 //   收起行 bg-elevated 浮起底 + 圆角 3、序号加粗 text-secondary（Issue #19
@@ -530,6 +531,7 @@ export function Inspector() {
   // instanceUi（方案 §4.6），切换实例 = 换键，内容与状态零重建
   const instanceKey = instanceUiKey(serverId, route.sid);
   const saveInstanceUi = useInstanceUiStore((s) => s.save);
+  const setInspectorCollapsed = useUiStore((s) => s.setInspectorCollapsed);
   const storedTab = useInstanceUiStore((s) => s.byKey[instanceKey]?.inspectorTab ?? null);
   const hintTab = useTimelineStore((s) => s.uiHints.inspectorTab);
   // 页签三级取值：用户点过的实例记忆优先；没点过回退 uiHints（fixture 种子），缺省 turn
@@ -601,7 +603,7 @@ export function Inspector() {
           icon="panel-right-close"
           size={14}
           label="Collapse panel"
-          onClick={() => saveInstanceUi(instanceKey, { inspectorCollapsed: true })}
+          onClick={() => setInspectorCollapsed(true)}
         />
       </div>
       <div className={`${styles.content} overlay-scroll`} ref={contentRef} onScroll={handleContentScroll}>
