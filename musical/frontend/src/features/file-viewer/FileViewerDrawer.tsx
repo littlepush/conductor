@@ -22,6 +22,7 @@ import { useQuery } from "@tanstack/react-query";
 import ReactMarkdown from "react-markdown";
 
 import { Drawer } from "../../components/Drawer";
+import { HorizontalScroll } from "../../components/HorizontalScroll";
 import { Icon } from "../../components/icons";
 import { ScrollViewport } from "../../components/ScrollViewport";
 import { showToast } from "../../components/toastStore";
@@ -388,7 +389,16 @@ function ContentView({ payload, loading, error, diffText, title }: ContentViewPr
           <ScrollViewport className={styles.mdScrollHost}>
             <div className={styles.mdScroll}>
               <div className={styles.markdown}>
-                <ReactMarkdown>{payload.content}</ReactMarkdown>
+                <ReactMarkdown
+                  components={{
+                    // 代码块横向超出按设计规范走覆盖式滚动条（与消息区同一组件）
+                    pre({ children }) {
+                      return <HorizontalScroll className={styles.preBlock}>{children}</HorizontalScroll>;
+                    },
+                  }}
+                >
+                  {payload.content}
+                </ReactMarkdown>
               </div>
             </div>
           </ScrollViewport>

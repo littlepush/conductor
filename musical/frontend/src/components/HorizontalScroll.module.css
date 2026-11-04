@@ -1,0 +1,33 @@
+/* 横向滚动容器（design-spec.md §三「滚动条」的横向版，与 ScrollViewport 同规格）。
+   外层相对定位，滚动区 overflow-x auto 且隐藏原生滚动条（.overlay-scroll），
+   滑块绝对定位贴底缘内缩 2px，高 8（悬停/拖拽 10）、圆角 4。
+   出现/消失不推动布局（滑块是覆盖层，不占位）。 */
+
+.host {
+  position: relative;
+}
+
+.scroller {
+  overflow-x: auto;
+}
+
+.thumb {
+  position: absolute;
+  bottom: 2px;
+  height: 8px;
+  border-radius: 4px;
+  background: color-mix(in srgb, var(--border-strong) 60%, transparent);
+  z-index: 5;
+  transition: opacity 0.2s ease, height 0.15s ease, background-color 0.15s ease;
+}
+
+.thumb:hover,
+.thumb.dragging {
+  height: 10px;
+  background: var(--border-strong);
+}
+
+.thumb.hidden {
+  opacity: 0;
+  pointer-events: none;
+}

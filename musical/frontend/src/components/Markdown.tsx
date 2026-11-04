@@ -11,14 +11,16 @@
 //
 // 分流结构：react-markdown 先渲染 code 分支、再把渲染结果作为 pre 分支的
 // children 传进来（拿不到原始元素类型）——所以块级/行内/mermaid 的分流在
-// code 分支完成（语言类名在这里才拿得到）；pre 分支统一换成带样式容器
-// div（浏览器默认 pre 有 1em 外边距会破坏间距体系；代码块的白名单高亮、
-// mermaid 图、回退原文块都落在同一个面板容器里）。
+// code 分支完成（语言类名在这里才拿得到）；pre 分支统一换成 HorizontalScroll
+// 滚动容器（浏览器默认 pre 有 1em 外边距会破坏间距体系；横向超出按设计规范走
+// 覆盖式滚动条，不出现原生滚动条；代码块的白名单高亮、mermaid 图、回退原文
+// 块都落在同一个面板容器里）。
 
 import ReactMarkdown from "react-markdown";
 import remarkGfm from "remark-gfm";
 
 import { highlightCode } from "../lib/highlight";
+import { HorizontalScroll } from "./HorizontalScroll";
 import { MermaidDiagram } from "./MermaidDiagram";
 import styles from "./Markdown.module.css";
 
@@ -68,7 +70,7 @@ export function Markdown({ text, trailingCursor = false }: MarkdownProps) {
         remarkPlugins={[remarkGfm]}
         components={{
           pre({ children }) {
-            return <div className={styles.codeBlock}>{children}</div>;
+            return <HorizontalScroll className={styles.codeBlock}>{children}</HorizontalScroll>;
           },
           code({ className, children }) {
             const raw = String(children ?? "");

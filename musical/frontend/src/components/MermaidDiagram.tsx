@@ -7,6 +7,7 @@
 import { useEffect, useId, useState } from "react";
 
 import { useUiStore } from "../stores/ui";
+import { HorizontalScroll } from "./HorizontalScroll";
 import styles from "./MermaidDiagram.module.css";
 
 export function MermaidDiagram({ code }: { code: string }) {
@@ -52,13 +53,19 @@ export function MermaidDiagram({ code }: { code: string }) {
   }, [code, skin, domId]);
 
   if (state.kind === "ok") {
-    return <div className={styles.figure} dangerouslySetInnerHTML={{ __html: state.svg }} />;
+    return (
+      <HorizontalScroll className={styles.figure}>
+        {/* mermaid 渲染结果是 SVG 字符串，包一层注入（.figure svg 的尺寸
+            规则按后代选择器匹配，不受影响） */}
+        <div dangerouslySetInnerHTML={{ __html: state.svg }} />
+      </HorizontalScroll>
+    );
   }
   if (state.kind === "error") {
     return (
       <div className={styles.fallback}>
         <div className={styles.error}>✕ mermaid 图解析失败：{state.message}</div>
-        <pre className={styles.code}>{code}</pre>
+        <HorizontalScroll className={styles.code}>{code}</HorizontalScroll>
       </div>
     );
   }

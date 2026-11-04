@@ -478,14 +478,11 @@
   line-height: 19px;
 }
 
-.markdown pre {
+/* 代码块：横向超出由 HorizontalScroll 接管（覆盖式滚动条，与消息区同一组件）；
+   white-space: pre 保住换行（原来靠 pre 元素的浏览器默认样式） */
+.preBlock {
   margin: 10px 0;
-  overflow-x: auto;
-}
-
-.markdown pre code {
-  font-size: 12.5px;
-  line-height: 19px;
+  white-space: pre;
 }
 
 /* 附件图片预览（2026-11-04 用户反馈：消息里的图片附件点开预览）：

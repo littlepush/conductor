@@ -89,13 +89,14 @@
 }
 
 /* 围栏代码块（token 配色来自 hljs-theme.css：keyword→info / string→ok /
-   comment→dim，皮肤变量映射，与文件查看器同一口径） */
+   comment→dim，皮肤变量映射，与文件查看器同一口径）。
+   横向溢出由 HorizontalScroll 接管（覆盖式滚动条，见 design-spec.md
+   §三「滚动条」），这里不再写 overflow-x。 */
 .codeBlock {
   margin: 2px 0 0;
   padding: 9px 12px;
   background: var(--bg-elevated);
   border-radius: 4px;
-  overflow-x: auto;
   font-family: var(--font-mono);
   font-size: 12px;
   line-height: 1.5;
