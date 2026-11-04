@@ -14,8 +14,13 @@
 - 广播仍在事件行持久化之后——客户端见到帧再拉历史不会读到缺口；
 - 应用严格按到达顺序逐帧执行——消息聚合器与 turn 状态机都依赖顺序。
 
+写确认管道：批次写库提交之后，推进本 turn 的确认位置（已持久化的最大
+event_id），并按调度策略让调用方向 baton 下发 ack 命令——闭合边界立即确认，
+否则按最小间隔节流。baton 收到即释放对应暂存帧，重连时按 attach_ack 携带
+的确认位置只补发缺口。ack 是尽力而为：下发失败不影响本管道的消费。
+
 异常语义与旧实现一致：任何一步失败都视为连接级故障——记录日志、关闭连
-接、退出消费循环；baton 重连后整体重发暂存事件，podium 按 event_id 去重，
+接、退出消费循环；baton 重连后重发缺口事件，podium 按 event_id 去重，
 不会丢也不会重。
 """
 
@@ -23,6 +28,7 @@ from __future__ import annotations
 
 import asyncio
 import logging
+import time
 from collections.abc import Awaitable, Callable
 
 logger = logging.getLogger("podium.event_ingest")
@@ -42,6 +48,10 @@ BATCH_MAX = 200
 # 流程里，对账方 jobs.py 另有自己的排干超时，不能被这里无限期拖住）
 DRAIN_TIMEOUT_SECONDS = 5.0
 
+# 两次确认之间的最小间隔（秒）：闭合边界立即确认，长时间无闭合边界时靠它
+# 兜住节奏，避免病态的超长单条消息把确认位置钉死、baton 的暂存迟迟无法释放
+ACK_MIN_INTERVAL = 1.0
+
 
 class EventIngestor:
     """一条 baton 连接的事件入库管道（每连接一个实例，连接关闭即废弃）。"""
@@ -57,6 +67,8 @@ class EventIngestor:
         close_connection: Callable[[BaseException], Awaitable[None]],
         queue_max: int = QUEUE_MAX,
         batch_max: int = BATCH_MAX,
+        on_persisted: Callable[[str, bool], Awaitable[None]] | None = None,
+        ack_min_interval: float = ACK_MIN_INTERVAL,
     ) -> None:
         self._store = store
         self._turn_id = turn_id
@@ -66,6 +78,14 @@ class EventIngestor:
         self._apply_event = apply_event
         # 连接级故障的出口：关掉这条 WebSocket，baton 会重连并整体重发
         self._close_connection = close_connection
+        # 写确认回调：(批次末帧 event_id, 是否下发 ack)；None = 不做确认调度。
+        # 下发失败由回调自行承担（ack 是尽力而为），不向上传播
+        self._on_persisted = on_persisted
+        self._ack_min_interval = ack_min_interval
+        # 前一条 message_chunk 的 message_id（闭合边界判定用，协议 §6）
+        self._last_chunk_message_id: str | None = None
+        # 上次下发 ack 的单调时钟（节流基线；None = 尚未确认过，首批立即确认）
+        self._last_ack_time: float | None = None
         self._queue: asyncio.Queue = asyncio.Queue(maxsize=queue_max)
         self._batch_max = batch_max
         self._task: asyncio.Task | None = None
@@ -142,6 +162,8 @@ class EventIngestor:
             try:
                 rows, valid = self._partition(batch)
                 inserted = await self._store.insert_events_batch(rows) if rows else []
+                # 写确认紧跟事务提交：此刻"确认位置之前已全部持久化"成立
+                await self._notify_persisted(valid)
                 for item, first_seen in zip(valid, inserted, strict=True):
                     await self._apply_event(item, first_seen)
             except asyncio.CancelledError:
@@ -153,6 +175,53 @@ class EventIngestor:
                 return
             if self._stop_requested and self._queue.empty():
                 return
+
+    # ---- 写确认调度 ----
+
+    async def _notify_persisted(self, frames: list[dict]) -> None:
+        """批次持久化后的确认推进：必要时经回调下发 ack（协议 §6 的确认应答）。
+
+        ack 语义 = "该 event_id 及之前已持久化"。确认位置取批次末帧——同一事务
+        写入，提交即整批成立。
+        """
+        if self._on_persisted is None or not frames:
+            return
+        last_id = str(frames[-1].get("event_id", "")) or None
+        if last_id is None:
+            return
+        should_ack = self._ack_due(self._scan_batch(frames))
+        if should_ack:
+            self._last_ack_time = time.monotonic()
+        await self._on_persisted(last_id, should_ack)
+
+    def _scan_batch(self, frames: list[dict]) -> bool:
+        """扫一批帧，返回是否出现消息闭合边界。
+
+        闭合判定：同一 provider 会话内 message_chunk 的 message_id 发生变化，
+        即前一条消息已经结束——与消息聚合器的切分判定同源，只用于确认调度。
+        """
+        had_closure = False
+        for message in frames:
+            if str(message.get("event", "")) != "message_chunk":
+                continue
+            data = message.get("data") if isinstance(message.get("data"), dict) else {}
+            message_id = data.get("message_id")
+            if not isinstance(message_id, str) or not message_id:
+                continue
+            if (
+                self._last_chunk_message_id is not None
+                and message_id != self._last_chunk_message_id
+            ):
+                had_closure = True
+            self._last_chunk_message_id = message_id
+        return had_closure
+
+    def _ack_due(self, had_closure: bool) -> bool:
+        """确认调度：闭合边界立即确认；否则按最小间隔节流（首批也立即确认，
+        baton 连上不久就能释放建连阶段的帧）。"""
+        if had_closure or self._last_ack_time is None:
+            return True
+        return (time.monotonic() - self._last_ack_time) >= self._ack_min_interval
 
     def _partition(self, batch: list[dict]) -> tuple[list[dict], list[dict]]:
         """帧列表 -> (待写行, 有效帧)。两个列表按下标一一对应（无效帧剔除）。"""
