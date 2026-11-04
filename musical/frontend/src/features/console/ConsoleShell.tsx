@@ -1,3 +1,4 @@
+import { useEffect, useRef, useState } from "react";
 import { useLocation } from "react-router";
 
 import { Icon } from "../../components/icons";
@@ -25,6 +26,53 @@ import styles from "./ConsoleShell.module.css";
 // 侧栏折叠按服务器记忆（§3.3-③，panels store）；右栏折叠是全局唯一偏好
 //（ui store 持久化，2026-11-04 用户反馈：按会话实例记忆时收起会被各种导航
 // 情况自动弹回展开）。
+// 收起态悬停浮出（2026-11-04 用户反馈）：鼠标停在窄栏 / 窄轨上 1.5 秒后，
+// 完整面板以浮层滑出（z-index 高于内容区，原尺寸、不挤压消息列），移开即
+// 收回——收起只是给内容区让宽度，切会话 / 看 turn info 不必先手动展开。
+
+/** 悬停浮出：进入 1.5s 后 revealed=true，移开立即收回（卸载时清计时器）。
+    mousemove 也参与启动：点 « 收起后指针往往静止停在轨内，元素挂载在静止
+    指针下不触发 mouseenter，轨内移动也不算「再进入」——没有 move 兜底，
+    这种场景浮出永远不触发（2026-11-04 浏览器走查实测）。 */
+function useHoverReveal(delayMs = 1500): {
+  revealed: boolean;
+  unreveal: () => void;
+  bind: { onMouseEnter: () => void; onMouseMove: () => void; onMouseLeave: () => void };
+} {
+  const [revealed, setRevealed] = useState(false);
+  const timerRef = useRef<number | null>(null);
+  useEffect(() => {
+    return () => {
+      if (timerRef.current !== null) {
+        window.clearTimeout(timerRef.current);
+      }
+    };
+  }, []);
+  const start = () => {
+    if (timerRef.current !== null) {
+      return;
+    }
+    timerRef.current = window.setTimeout(() => {
+      timerRef.current = null;
+      setRevealed(true);
+    }, delayMs);
+  };
+  return {
+    revealed,
+    unreveal: () => setRevealed(false),
+    bind: {
+      onMouseEnter: start,
+      onMouseMove: start,
+      onMouseLeave: () => {
+        if (timerRef.current !== null) {
+          window.clearTimeout(timerRef.current);
+          timerRef.current = null;
+        }
+        setRevealed(false);
+      },
+    },
+  };
+}
 
 /**
  * 右栏收起窄轨（Issue #26 定稿，与左栏窄轨对称语言）：48 宽（同左栏窄轨），
@@ -48,10 +96,11 @@ export function InspectorSlot() {
   );
   const turnCount = timeline?.order.length ?? 0;
   const fileCount = timeline ? sessionFileRows(timeline).length : 0;
+  const hover = useHoverReveal();
 
   if (collapsed) {
     return (
-      <div className={styles.inspectorStrip} data-layout="inspector-strip">
+      <div className={styles.inspectorStrip} data-layout="inspector-strip" {...hover.bind}>
         <div className={styles.railHead}>
           <IconButton
             icon="chevrons-left"
@@ -72,6 +121,12 @@ export function InspectorSlot() {
             </span>
           </div>
         )}
+        {/* 悬停 1.5s 浮出完整面板（原尺寸悬浮在内容区上，不挤压消息列） */}
+        {hover.revealed && (
+          <div className={`${styles.railFloatPanel} ${styles.railFloatPanelRight}`} onClickCapture={hover.unreveal}>
+            <Inspector />
+          </div>
+        )}
       </div>
     );
   }
@@ -86,6 +141,7 @@ export function ConsoleShell() {
   const activeServer = useServersStore(selectActiveServer);
   const activeServerId = activeServer?.id ?? null;
   const sidebarCollapsed = usePanelsStore((s) => selectPanels(s, activeServerId).sidebarCollapsed);
+  const sidebarHover = useHoverReveal();
   // fixture 态静态复刻设计稿 S2.2 的复制轻提示（"✓ copied" 浮层），运行态走 showToast
   const fx = useFixture<ConsoleFixture>();
   const pinnedToast = fx.kind === "on" ? (fx.data.toast ?? null) : null;
@@ -97,8 +153,18 @@ export function ConsoleShell() {
         <div
           className={`${styles.sidebar} ${sidebarCollapsed ? styles.sidebarCollapsed : ""}`}
           data-layout="sidebar"
+          {...(sidebarCollapsed ? sidebarHover.bind : {})}
         >
           <Sidebar />
+          {/* 收起态悬停 1.5s 浮出完整侧栏（切会话不用先手动展开） */}
+          {sidebarCollapsed && sidebarHover.revealed && (
+            <div
+              className={`${styles.railFloatPanel} ${styles.railFloatPanelLeft}`}
+              onClickCapture={sidebarHover.unreveal}
+            >
+              <Sidebar forceExpanded />
+            </div>
+          )}
         </div>
         {/* 会话多实例容器常驻渲染（不经路由 Outlet）：/settings/* 路径下被
             全屏覆盖层盖住，实例、WS 订阅、已加载时间线全部保活 */}

@@ -30,6 +30,8 @@
   flex-direction: column;
   background: var(--bg-panel);
   border-right: 1px solid var(--border-subtle);
+  /* 收起态悬停浮出层的定位基准（railFloatPanel 绝对定位在内） */
+  position: relative;
 }
 
 .sidebarCollapsed {
@@ -69,6 +71,38 @@
   display: flex;
   flex-direction: column;
   align-items: center;
+  /* 悬停浮出层的定位基准 */
+  position: relative;
+}
+
+/* ---------- 收起态悬停浮出（2026-11-04 用户反馈）----------
+   鼠标停在窄栏 / 窄轨上 1.5s 后，完整面板以浮层原尺寸滑出：绝对定位挂在
+   窄栏容器内（z-index 高于内容区，覆盖而不挤压消息列），阴影同既有浮层
+   规范（0 8px 24px 黑），移开即收回。左浮层贴左缘（原侧栏宽 264）、右浮层
+   贴右缘（原面板宽 296）。 */
+
+.railFloatPanel {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  display: flex;
+  flex-direction: column;
+  background: var(--bg-panel);
+  border: 1px solid var(--border-strong);
+  border-radius: 3px;
+  overflow: hidden;
+  box-shadow: 0 8px 24px 0 rgb(0 0 0 / 45%);
+  z-index: 50;
+}
+
+.railFloatPanelLeft {
+  left: 0;
+  width: 264px;
+}
+
+.railFloatPanelRight {
+  right: 0;
+  width: 296px;
 }
 
 .railHead {

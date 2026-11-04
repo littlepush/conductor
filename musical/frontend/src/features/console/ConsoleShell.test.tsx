@@ -5,14 +5,16 @@
 // 只有手动点击收展按钮才改变，任何导航、实例清理都保持。
 
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { fireEvent, render, screen } from "@testing-library/react";
-import { beforeEach, describe, expect, it } from "vitest";
+import { act, fireEvent, render, screen } from "@testing-library/react";
+import { beforeEach, describe, expect, it, vi } from "vitest";
 import { MemoryRouter } from "react-router";
 
 import { INSPECTOR_COLLAPSED_KEY } from "../../lib/storage/keys";
 import { useInstanceUiStore } from "../../stores/instanceUi";
+import { usePanelsStore } from "../../stores/panels";
+import { useServersStore } from "../../stores/servers";
 import { useUiStore } from "../../stores/ui";
-import { InspectorSlot } from "./ConsoleShell";
+import { ConsoleShell, InspectorSlot } from "./ConsoleShell";
 
 function renderSlot() {
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
@@ -29,6 +31,8 @@ beforeEach(() => {
   localStorage.clear();
   useUiStore.setState({ skin: "terminal", density: "standard", inspectorCollapsed: false });
   useInstanceUiStore.setState({ byKey: {} });
+  usePanelsStore.setState({ byServer: {} });
+  useServersStore.setState({ servers: [], activeServerId: null });
 });
 
 describe("右栏折叠（全局持久化偏好）", () => {
@@ -65,5 +69,85 @@ describe("右栏折叠（全局持久化偏好）", () => {
     fireEvent.click(screen.getByRole("button", { name: "Expand panel" }));
     expect(container.querySelector('[data-layout="inspector"]')).not.toBeNull();
     expect(localStorage.getItem(INSPECTOR_COLLAPSED_KEY)).toBe("false");
+  });
+});
+
+describe("收起态悬停浮出（2026-11-04 用户反馈：悬浮滑出原尺寸面板，不挤压内容区）", () => {
+  it("右栏窄轨：悬停满 1.5s 浮出完整 inspector，移开收回", () => {
+    vi.useFakeTimers();
+    useUiStore.setState({ inspectorCollapsed: true });
+    const { container } = renderSlot();
+    const strip = container.querySelector('[data-layout="inspector-strip"]')!;
+    // 未悬停无浮层
+    expect(container.querySelector('[class*="railFloatPanel"]')).toBeNull();
+    // React 的 onMouseEnter 由 mouseover 合成；假时钟推进后 act flush
+    fireEvent.mouseOver(strip);
+    act(() => {
+      vi.advanceTimersByTime(1400);
+    });
+    expect(container.querySelector('[class*="railFloatPanel"]')).toBeNull();
+    act(() => {
+      vi.advanceTimersByTime(200);
+    });
+    const panel = container.querySelector('[class*="railFloatPanelRight"]')!;
+    expect(panel).not.toBeNull();
+    // 浮层内容 = 完整 inspector（TURN / FILES 页签）
+    expect(panel.querySelector('[role="tablist"]')).not.toBeNull();
+    // 移开立即收回
+    fireEvent.mouseOut(strip);
+    expect(container.querySelector('[class*="railFloatPanel"]')).toBeNull();
+    vi.useRealTimers();
+  });
+
+  it("左栏窄栏：悬停满 1.5s 浮出展开态侧栏，移开收回", () => {
+    vi.useFakeTimers();
+    // jsdom 缺 ResizeObserver：时间线挂载需要（本用例只验浮层，桩成空实现）
+    vi.stubGlobal("ResizeObserver", class {
+      observe(): void {
+        return undefined;
+      }
+      unobserve(): void {
+        return undefined;
+      }
+      disconnect(): void {
+        return undefined;
+      }
+    });
+    useServersStore.setState({
+      servers: [
+        {
+          id: "srv_local",
+          name: "local",
+          baseUrl: "http://127.0.0.1:4099",
+          auth: { type: "none" },
+          createdAt: "2026-11-04T10:00:00",
+        },
+      ],
+      activeServerId: "srv_local",
+    });
+    usePanelsStore.setState({ byServer: { srv_local: { sidebarCollapsed: true } } });
+    const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    const { container } = render(
+      <QueryClientProvider client={client}>
+        <MemoryRouter initialEntries={["/"]}>
+          <ConsoleShell />
+        </MemoryRouter>
+      </QueryClientProvider>,
+    );
+    const rail = container.querySelector('[data-layout="sidebar"]')!;
+    // 收起态渲染窄栏，无浮层
+    expect(container.querySelector('[data-layout="sidebar-rail"]')).not.toBeNull();
+    expect(container.querySelector('[class*="railFloatPanel"]')).toBeNull();
+    fireEvent.mouseOver(rail);
+    act(() => {
+      vi.advanceTimersByTime(1500);
+    });
+    const panel = container.querySelector('[class*="railFloatPanelLeft"]')!;
+    expect(panel).not.toBeNull();
+    // 浮层内容 = 展开形态侧栏（非窄栏），NEW SESSION 入口可用
+    expect(panel.querySelector('[data-layout="sidebar-rail"]')).toBeNull();
+    fireEvent.mouseOut(rail);
+    expect(container.querySelector('[class*="railFloatPanel"]')).toBeNull();
+    vi.useRealTimers();
   });
 });

@@ -45,10 +45,13 @@ function useOpenSessionRef(): { sid: string | null; serverId: string | null } {
   return { sid: match ? decodeURIComponent(match[1]) : null, serverId };
 }
 
-export function Sidebar() {
+export function Sidebar({ forceExpanded = false }: { forceExpanded?: boolean }) {
   const servers = useServersStore((s) => s.servers);
   const activeServerId = useServersStore((s) => s.activeServerId);
   const sidebarCollapsed = usePanelsStore((s) => selectPanels(s, activeServerId).sidebarCollapsed);
+  // 悬停浮出层用：外壳想看展开形态的内容，但持久化状态仍是收起
+  //（浮出只是临场查看 / 切换会话，不挤压消息区，见 ConsoleShell 的 railFloatPanel）
+  const collapsed = sidebarCollapsed && !forceExpanded;
   const toggleSidebar = usePanelsStore((s) => s.toggleSidebar);
   const openModal = useOpenSessionStore((s) => s.openModal);
   const navigate = useNavigate();
@@ -143,7 +146,7 @@ export function Sidebar() {
       });
   };
 
-  if (sidebarCollapsed) {
+  if (collapsed) {
     return (
       <div className={styles.rail} data-layout="sidebar-rail">
         <div className={styles.railHead}>
