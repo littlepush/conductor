@@ -131,6 +131,20 @@ async function main() {
     check("终端面板高 294", dockGeo.height, 294);
     check("终端面板贴底（bottom 900）", dockGeo.bottom, 900);
     await u7t.close();
+
+    // ---------- 外观页皮肤卡严格等分（窄窗口也不被徽章最小宽撑破，2026-11-04） ----------
+    const narrow = await (await browser.newContext({ viewport: { width: 860, height: 688 }, deviceScaleFactor: 2 })).newPage();
+    await narrow.goto("http://127.0.0.1:5199/#/settings/appearance", { waitUntil: "networkidle" });
+    await narrow.evaluate(async () => {
+      await document.fonts.ready;
+    });
+    const cardWidths = await narrow.evaluate(() =>
+      [...document.querySelector("[class*=cards]").children].map((c) => c.getBoundingClientRect().width),
+    );
+    for (const [index, w] of cardWidths.entries()) {
+      check(`外观皮肤卡等分 @860 卡${index + 1}`, w, cardWidths[0], 1);
+    }
+    await narrow.close();
   } finally {
     await browser.close();
     await server.close();

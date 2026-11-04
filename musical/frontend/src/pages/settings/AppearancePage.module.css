@@ -30,7 +30,10 @@
 
 .cards {
   display: grid;
-  grid-template-columns: repeat(4, 1fr);
+  /* minmax(0, 1fr) 强制严格等分：裸 1fr = minmax(auto, 1fr)，轨道不会小于
+     内容最小宽——Terminal 卡的「✓ DEFAULT」徽章会把第一列撑宽，窄窗口下
+     四张卡明显不等分（2026-11-04 用户反馈）。窄宽下放行内内容换行消化。 */
+  grid-template-columns: repeat(4, minmax(0, 1fr));
   gap: 18px;
   margin-bottom: 16px;
 }
@@ -63,6 +66,7 @@
   width: 100%;
   display: flex;
   align-items: center;
+  flex-wrap: wrap;
   gap: 10px;
 }
 
