@@ -18,6 +18,7 @@ import {
   MAX_INPUT_LINES,
   MIN_INPUT_LINES,
   MAX_UPLOAD_BYTES,
+  selectDisabled,
   sendButtonState,
   shouldClearDraftEntirely,
   uploadLimitMessage,
@@ -260,5 +261,28 @@ describe("inputMinHeight", () => {
 
   it("密度切换（line-height 变化）默认高度跟着变", () => {
     expect(inputMinHeight(18.75, 12)).toBe(68.25);
+  });
+});
+
+describe("selectDisabled（TEMPLATE 总开关，2026-11-04 用户定稿）", () => {
+  it("TEMPLATE = none（单一模式）：PROVIDER 可选，其余三框看 provider 是否已选", () => {
+    const noProvider = makeDraft();
+    expect(selectDisabled("provider", noProvider)).toBe(false);
+    expect(selectDisabled("agent", noProvider)).toBe(true);
+    expect(selectDisabled("thought", noProvider)).toBe(true);
+    expect(selectDisabled("model", noProvider)).toBe(true);
+    const picked = makeDraft({ provider: "zcode" });
+    expect(selectDisabled("provider", picked)).toBe(false);
+    expect(selectDisabled("agent", picked)).toBe(false);
+    expect(selectDisabled("thought", picked)).toBe(false);
+    expect(selectDisabled("model", picked)).toBe(false);
+  });
+
+  it("TEMPLATE = 具体模板（编排模式）：其余四框全禁用（值保留不清空）", () => {
+    const draft = makeDraft({ provider: "zcode", template: "dev-pipeline" });
+    expect(selectDisabled("provider", draft)).toBe(true);
+    expect(selectDisabled("agent", draft)).toBe(true);
+    expect(selectDisabled("thought", draft)).toBe(true);
+    expect(selectDisabled("model", draft)).toBe(true);
   });
 });

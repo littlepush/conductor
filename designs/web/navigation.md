@@ -71,7 +71,7 @@ S2 与 S3 顶栏同一规格（高 50、bg-panel + 下边线）：Logo 组（`C 
 
 | 控件 | 去向 · 结果 |
 | --- | --- |
-| provider / agent / thought / template / model 五个选择框 | 弹层：选项来自 /api/providers/metadata、/api/templates。规则（走查批 G6 定稿）：发送成功后仅清空文本与附件，五个选择框保持选中不清空；打开已有会话且本地草稿为空时，按最近一条 turn 的参数（provider / agent / thought / template / model）回填。例外（Issue #48）：空白草稿首发成功（会话建立并跳转）时草稿整份清掉（含 WORKDIR），否则侧栏残留 "(blank draft)" 条目 |
+| template / provider / agent / thought / model 五个选择框 | 弹层：选项来自 /api/providers/metadata、/api/templates。**TEMPLATE 排第一且是总开关（2026-11-04 用户定稿）**：TEMPLATE = none（单一模式）才进入选 provider 的环节，provider / agent / thought / model 四框可选；TEMPLATE = 具体模板（编排模式）时这四框全部 disabled（值文字 dim、保留已选值不清空，编排参数由模板步骤配置承载，api.md §4.2）。规则（走查批 G6 定稿）：发送成功后仅清空文本与附件，五个选择框保持选中不清空；打开已有会话且本地草稿为空时，按最近一条 turn 的参数（provider / agent / thought / template / model）回填。例外（Issue #48）：空白草稿首发成功（会话建立并跳转）时草稿整份清掉（含 WORKDIR），否则侧栏残留 "(blank draft)" 条目 |
 | 📎 附件 | 系统：文件选择 + 剪贴板直接粘贴文件（截图后 ⌘V，2026-11-03 用户反馈），进入输入区附件栏 chip，发送为 resource_link（上传走 POST /api/uploads，以返回的 uri 构造 resource_link 块；已实现，见 podium api.md §15） |
 | 🎙 语音 | 状态：录音，转写后回填输入框 |
 | SEND / QUEUE / STOP | 动作：空闲发送、进行中排队、STOP 取消当前 turn |
@@ -148,6 +148,7 @@ S2 与 S3 顶栏同一规格（高 50、bg-panel + 下边线）：Logo 组（`C 
 
 | 日期 | 条目 | 口径来源 |
 | --- | --- | --- |
+| 2026-11-04 | 「S2 输入区」五下拉排序定稿：TEMPLATE 移到第一位作总开关，TEMPLATE = none 才可选 provider / agent / thought / model，选具体模板时四框全部 disabled（值 dim、保留不清空）；Penpot S2 全部 9 帧同步重排，模板选中态帧其余下拉值文字改 dim | 用户 2026-11-04 反馈（原排序 provider 打头，模板门控关系表达不出来） |
 | 2026-11-03 | 「S1 打开会话弹窗」入口批改（用户反馈）：① NEW BLANK 主操作 CREATE 从底部移入 workdir 输入行内（补全浮层盖不住），点选浮层候选 = 选中并收起浮层（修复点选后浮层立即复弹、按钮被盖只能回车的入口问题）；② OPEN HISTORY：去掉 workdir 输入框；列表默认最近 5 条；搜索改为服务端全局搜索（podium `GET /api/sessions` 新增 `?q=`）；行尾 ✕ = 服务端物理删除（`DELETE /api/sessions/{sid}`，接口 podium 已有，§4.4） | 用户 2026-11-03 入口问题反馈（两个严重入口问题） |
 | 2026-11-02 | 「S1 打开会话弹窗」workdir 输入行：补全来源改为服务器目录候选（`GET /api/fs` 按输入前缀取父目录列子目录，只列目录）+ 本地最近记录置顶组；BROWSE 行：从「系统：目录选择器」改为「同一补全浮层的全量列表形态」（批 G 漏改随本次一并修正） | workdir 服务器目录补全方案（2026-11-01 定稿，批 G8 后续） |
 | 2026-10-31 | 「S2 输入区」provider / agent / thought / template 下拉行补规则：发送后五选择框不清空、重开按最近一条 turn 回填（G6）；「其他」表 turn 折叠行默认值口径改为「全部 turn 默认展开、手动可折叠」（G21） | 走查批 G 变更报告（用户 2026-10-31 确认 G6 / G21 规则）；实现见批次 G P2 |

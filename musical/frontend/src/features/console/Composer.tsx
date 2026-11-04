@@ -32,6 +32,7 @@ import {
   inputMaxHeight,
   inputMinHeight,
   SELECT_NONE_OPTION,
+  selectDisabled,
   sendButtonState,
   shouldClearDraftEntirely,
   uploadLimitMessage,
@@ -39,10 +40,13 @@ import {
 import styles from "./Composer.module.css";
 
 // S2 输入区（navigation.md「S2 输入区」）：
-// - 五下拉（PROVIDER / AGENT / THOUGHT / TEMPLATE / MODELS）：选项来自 §6 metadata
+// - 五下拉（TEMPLATE / PROVIDER / AGENT / THOUGHT / MODELS）：选项来自 §6 metadata
 //   （与 workdir 无关，全局一份，GitLab Issue #47）与 §11 templates；
-//   MODELS 仅 TEMPLATE = none（单一模式）渲染——编排 turn 的模型选择由步骤配置
-//   承载，发布参数不下发（api.md §4.2，Issue #21）；选项 = 当前 provider 的
+//   TEMPLATE 排第一且是总开关（2026-11-04 用户定稿）：TEMPLATE = none（单一
+//   模式）才进入选 provider 的环节，其余四框可选；选中具体模板（编排模式）时
+//   四框全部 disabled、值保留不清空——编排 turn 的模型选择由步骤配置承载，
+//   发布参数不下发（api.md §4.2，Issue #21），MODELS 因此从「编排态隐藏」改为
+//   常驻渲染 + disabled（五框行稳定不跳动）；选项 = 当前 provider 的
 //   models 清单（随 PROVIDER 联动切换，metadata 查询按 serverId 缓存，
 //   模型清单从中按 provider 派生）；
 // - 📎 附件：单文件 >50 MiB 前置拦截行内提示、不发起请求（api.md §15）；
@@ -447,11 +451,23 @@ const fixtureTemplates = fx.kind === "on" ? (Array.isArray(fx.data.templates) ? 
         )}
 
         <div className={styles.selectRow}>
+          {/* TEMPLATE 排第一且是总开关（2026-11-04 用户定稿）：none（单一模式）
+              才解锁后面四框；选中具体模板（编排模式）时四框全部 disabled、
+              已选值保留不清空——编排参数由模板步骤配置承载（api.md §4.2） */}
+          <Select
+            className={styles.select}
+            value={draft.template ?? SELECT_NONE_OPTION}
+            options={templateOptions}
+            forceFocus={fx.kind === "on"}
+            prefix={<span className={`${styles.selectLabel} text-field-label`}>TEMPLATE</span>}
+            onChange={(value) => patchDraft({ template: value === SELECT_NONE_OPTION ? null : value })}
+          />
           <Select
             className={styles.select}
             value={draft.provider}
             options={providerOptions}
             placeholder="provider"
+            disabled={selectDisabled("provider", draft)}
             prefix={<span className={`${styles.selectLabel} text-field-label`}>PROVIDER</span>}
             onChange={(value) => {
               // 换 provider 后 agent / thought / model 回退到新 provider 的缺省
@@ -474,7 +490,7 @@ const fixtureTemplates = fx.kind === "on" ? (Array.isArray(fx.data.templates) ? 
             // 只影响显示与选中态，草稿 agent 仍是 null，发送语义不变
             value={agentSelectValue(currentProvider?.agents ?? [], draft.agent)}
             options={agentOptions}
-            disabled={!draft.provider}
+            disabled={selectDisabled("agent", draft)}
             prefix={<span className={`${styles.selectLabel} text-field-label`}>AGENT</span>}
             onChange={(value) => patchDraft({ agent: value === SELECT_NONE_OPTION ? null : value })}
           />
@@ -483,31 +499,22 @@ const fixtureTemplates = fx.kind === "on" ? (Array.isArray(fx.data.templates) ? 
             value={draft.thoughtLevel ?? ""}
             options={thoughtOptions}
             placeholder="default"
-            disabled={!draft.provider}
+            disabled={selectDisabled("thought", draft)}
             prefix={<span className={`${styles.selectLabel} text-field-label`}>THOUGHT</span>}
             onChange={(value) => patchDraft({ thoughtLevel: value })}
           />
+          {/* MODELS 常驻渲染（原「编排态隐藏」改为 disabled，2026-11-04 用户
+              定稿五框全禁用，行稳定不跳动）；发送侧编排 turn 仍不带 model
+              （sendLogic.buildTurnParams，api.md §4.2，Issue #21） */}
           <Select
             className={styles.select}
-            value={draft.template ?? SELECT_NONE_OPTION}
-            options={templateOptions}
-            forceFocus={fx.kind === "on"}
-            prefix={<span className={`${styles.selectLabel} text-field-label`}>TEMPLATE</span>}
-            onChange={(value) => patchDraft({ template: value === SELECT_NONE_OPTION ? null : value })}
+            value={draft.model ?? ""}
+            options={modelOptions}
+            placeholder="default"
+            disabled={selectDisabled("model", draft)}
+            prefix={<span className={`${styles.selectLabel} text-field-label`}>MODELS</span>}
+            onChange={(value) => patchDraft({ model: value })}
           />
-          {/* MODELS 仅单一模式（TEMPLATE = none）渲染；选中具体模板时隐藏且
-              发送不带 model（编排 turn 的模型选择由步骤配置承载，api.md §4.2） */}
-          {draft.template === null && (
-            <Select
-              className={styles.select}
-              value={draft.model ?? ""}
-              options={modelOptions}
-              placeholder="default"
-              disabled={!draft.provider}
-              prefix={<span className={`${styles.selectLabel} text-field-label`}>MODELS</span>}
-              onChange={(value) => patchDraft({ model: value })}
-            />
-          )}
         </div>
 
         {draft.attachments.length > 0 && (

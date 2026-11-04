@@ -417,7 +417,7 @@ export interface StorageFixtureData {
 // ---------- U5：S2 任务执行台骨架（s2-4 空白草稿态） ----------
 // 三台服务器（local 在线 12ms / devbox 在线 48ms / gpu-01 离线）+ 空白草稿条目，
 // 复刻 S2.4 定稿图：侧栏 8 会话（local 4 + devbox 2 + gpu-01 2 缓存）、
-// 四下拉（PROVIDER opencode / AGENT auto / THOUGHT high / TEMPLATE none）、
+// 四下拉（TEMPLATE none / PROVIDER opencode / AGENT auto / THOUGHT high）、
 // 输入区占位、右栏 TURN 面板（DRAFT + tokens 条）、空态 Logo Mark40。
 
 /** 相对当前时刻构造 ISO 时间（条目右侧相对时间标签的数据源）。 */

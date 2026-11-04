@@ -157,6 +157,25 @@ export function agentSelectValue(entries: MetadataAgentEntry[], draftAgent: stri
   return findProviderAutoEntry(entries)?.id ?? SELECT_NONE_OPTION;
 }
 
+/**
+ * 五下拉禁用推导（2026-11-04 用户定稿，TEMPLATE 是总开关）：
+ * - PROVIDER：仅在选中具体模板（编排模式）时禁用——none（单一模式）才进入
+ *   选 provider 的环节；
+ * - AGENT / THOUGHT / MODELS：编排模式禁用；单一模式下选项全部随 PROVIDER
+ *   派生，provider 未选时同样禁用。
+ * 禁用只锁交互，已选值保留不清空（编排参数由模板步骤配置承载）。
+ */
+export function selectDisabled(
+  field: "provider" | "agent" | "thought" | "model",
+  draft: Draft,
+): boolean {
+  const templateLocked = draft.template !== null;
+  if (field === "provider") {
+    return templateLocked;
+  }
+  return templateLocked || draft.provider === null;
+}
+
 /** 发送按钮四态（design-spec §二：同一个槽位定宽 88×29 单槽变形）。 */
 export type SendButtonState = "disabled" | "send" | "stop" | "queue";
 
