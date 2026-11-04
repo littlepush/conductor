@@ -101,6 +101,35 @@ describe("ToolCallRow 点击区域", () => {
   });
 });
 
+describe("ToolCallRow 行头溢出保护（2026-11-05 用户反馈：provider 无 name 且 title 是长路径，把箭头顶出行外）", () => {
+  it("name 为空时工具名列不渲染，长 title 落在带截断样式的 .toolTitle 上", () => {
+    const tool: ToolCall = {
+      ...readFileTool(),
+      name: null,
+      title: "Searching for 'scrollbar' in /Users/littlepush/projects/conductor-scrollbar-fix/musical/frontend/src",
+      action: "search",
+      targets: [],
+      content: null,
+    };
+    const { container } = renderRow(tool);
+    // 长句不进工具名列（该列无收缩保护，会撑爆行）
+    expect(container.querySelector('[class*="toolName"]')).toBeNull();
+    const title = container.querySelector('[class*="toolTitle"]');
+    expect(title?.textContent).toContain("Searching for 'scrollbar'");
+  });
+
+  it("name / title 都空时回退占位 tool", () => {
+    const tool: ToolCall = { ...readFileTool(), name: null, title: "" };
+    const { container } = renderRow(tool);
+    expect(container.querySelector('[class*="toolName"]')?.textContent).toBe("tool");
+  });
+
+  it("有 name 时照常渲染工具名列", () => {
+    const { container } = renderRow(readFileTool());
+    expect(container.querySelector('[class*="toolName"]')?.textContent).toBe("read_file");
+  });
+});
+
 describe("ToolCallRow 悬停提示（2026-11-04 用户反馈：id / start / duration 做成 tooltip）", () => {
   it("悬停满 1.5s 才出现提示，内容含 id / started / duration，移开消失", () => {
     vi.useFakeTimers();
