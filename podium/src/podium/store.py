@@ -361,8 +361,44 @@ class Store:
             row = await cursor.fetchone()
         return row[0] if row is not None else None
 
+    # ---- opened sessions (opened_sessions; the sidebar "opened" list follows the server, 2026-11-04) ----
+
+    async def list_opened_sessions(self) -> list[dict[str, Any]]:
+        """The opened-session list in descending open order (newest first; the sidebar order)."""
+        async with self._conn.execute(
+            "SELECT session_id, opened_at FROM opened_sessions ORDER BY opened_at DESC, session_id DESC"
+        ) as cursor:
+            return [{"session_id": row[0], "opened_at": row[1]} for row in await cursor.fetchall()]
+
+    async def register_opened_session(self, session_id: str, opened_at: str) -> bool:
+        """Register a session as opened (INSERT OR IGNORE: re-registering keeps the original opened_at, so the list order is only affected by the first open and removals).
+
+        Returns whether the session exists (False = the session does not exist,
+        for the upper layer to turn into 404).
+        """
+        if not await self.session_exists(session_id):
+            return False
+        await self._conn.execute(
+            "INSERT OR IGNORE INTO opened_sessions(session_id, opened_at) VALUES (?, ?)",
+            (session_id, opened_at),
+        )
+        await self._commit()
+        return True
+
+    async def remove_opened_session(self, session_id: str) -> bool:
+        """Remove a session from the opened list (the sidebar ×; the session itself stays).
+
+        Returns whether the row was present (False = not opened, for the upper
+        layer to turn into 404).
+        """
+        cursor = await self._conn.execute(
+            "DELETE FROM opened_sessions WHERE session_id = ?", (session_id,)
+        )
+        await self._commit()
+        return cursor.rowcount > 0
+
     async def delete_session_cascade(self, session_id: str) -> int:
-        """Cascade hard-delete a session (turns / messages / tool calls / events / bindings / queued tasks are cleaned together).
+        """Cascade hard-delete a session (turns / messages / tool calls / events / bindings / queued tasks / opened-session registrations are cleaned together).
 
         The stats columns survive: the rows GET /api/stats aggregates
         (turns.created_at/status/provider/usage_json and jobs.kind/created_at)
@@ -398,7 +434,7 @@ class Store:
             " OR turn_id NOT IN (SELECT turn_id FROM turns)",
             (session_id,),
         )
-        for table in ("turns", "bindings", "sessions"):
+        for table in ("turns", "bindings", "sessions", "opened_sessions"):
             await self._conn.execute(f"DELETE FROM {table} WHERE session_id = ?", (session_id,))
         await self._commit()
         return turn_count

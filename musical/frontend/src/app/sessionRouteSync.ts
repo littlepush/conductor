@@ -55,7 +55,8 @@ export function syncSessionRoute(location: RouteLocation): boolean {
   const ref: SessionInstanceRef = { serverId, sessionId };
   const evicted = useSessionInstancesStore.getState().touch(ref);
   // 走查批 G3：路由命中会话 = 「打开」的唯一入口（侧栏 / S1 弹窗 / 发送新建 /
-  // URL 直达都汇到这里），登记进已打开清单（localStorage 持久化，侧栏数据源）
+  // URL 直达都汇到这里），登记进已打开清单（清单跟服务端走，api.md §4.6，
+  // 侧栏数据源）
   useOpenedSessionsStore.getState().register(serverId, sessionId);
   if (evicted) {
     // LRU 淘汰（打开第 9 个）：草稿保留（用户输入优先保护），

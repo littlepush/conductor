@@ -2,7 +2,7 @@
 
 | 项目 | 内容 |
 | --- | --- |
-| 文档状态 | 定稿（**podium API 的唯一权威源**，自 S6 起接替设计文档 §8）；2026-10-17 更新：发布参数新增 `thought_level`（W5）；2026-10-26 更新：会话内任务排队队列（queued tasks，§4.2h）——**破坏性变更：忙时 POST turns 由 409 改为 202 入队**；2026-10-26 更新：新增会话重命名 `PATCH /api/sessions/{sid}`（§4.3），并约定 `sessions.updated_at` 口径（最近任务活动时间，重命名不刷新）；2026-10-26 更新：会话列表项新增 `active_turn`（在途 turn 快照，§4.3，G2）；2026-10-27 更新：新增服务器终端通道 `WS /ws/terminal`（§16，G9）；2026-10-29 更新：会话对象（列表与详情同口径）新增 `last_turn_status`（该会话最新 turn 的状态，§4.3，Issue #12）；2026-10-31 更新：§12 同步 musical 独立成包——podium.spec 内嵌机制移除，sys.path 探测只剩开发工作区与 wheel 安装两种形态；2026-11-03 更新：会话列表 `GET /api/sessions` 新增 `?q=` 服务端全局搜索（title / session_id 子串匹配，§4.3）；同日更新：删除会话不再回收统计——统计列先归档进 `stats_*_archive`（schema v10，§4.4 / §14.1） |
+| 文档状态 | 定稿（**podium API 的唯一权威源**，自 S6 起接替设计文档 §8）；2026-10-17 更新：发布参数新增 `thought_level`（W5）；2026-10-26 更新：会话内任务排队队列（queued tasks，§4.2h）——**破坏性变更：忙时 POST turns 由 409 改为 202 入队**；2026-10-26 更新：新增会话重命名 `PATCH /api/sessions/{sid}`（§4.3），并约定 `sessions.updated_at` 口径（最近任务活动时间，重命名不刷新）；2026-10-26 更新：会话列表项新增 `active_turn`（在途 turn 快照，§4.3，G2）；2026-10-27 更新：新增服务器终端通道 `WS /ws/terminal`（§16，G9）；2026-10-29 更新：会话对象（列表与详情同口径）新增 `last_turn_status`（该会话最新 turn 的状态，§4.3，Issue #12）；2026-10-31 更新：§12 同步 musical 独立成包——podium.spec 内嵌机制移除，sys.path 探测只剩开发工作区与 wheel 安装两种形态；2026-11-03 更新：会话列表 `GET /api/sessions` 新增 `?q=` 服务端全局搜索（title / session_id 子串匹配，§4.3）；同日更新：删除会话不再回收统计——统计列先归档进 `stats_*_archive`（schema v10，§4.4 / §14.1）；2026-11-04 更新：新增已打开会话清单 `GET/POST/DELETE /api/opened-sessions`（§4.6，schema v11）——侧栏「已打开」清单跟服务端走，任何浏览器连到本 podium 看到同一份清单 |
 | 基地址 | `http://<host>:<port>`，默认 `0.0.0.0:4099` |
 | 时间 | 全部 ISO 8601 UTC 毫秒（`2026-10-16T08:30:12.345Z`） |
 
@@ -387,10 +387,31 @@ curl -X DELETE http://127.0.0.1:4099/api/sessions/$SID    # 204
 ```
 
 - 查无 → **404**（与发布查无语义一致）；有在途 turn → 409 `session_busy`（先取消再删）；
-- 成功 → **级联硬删**（turn / 消息 / 事件 / binding 一并清空），删除后再向该 session_id 发布 → 404；
+- 成功 → **级联硬删**（turn / 消息 / 事件 / binding / queued tasks / 已打开清单登记一并清空），删除后再向该 session_id 发布 → 404；
 - **统计不回收**（2026-11-03 用户口径，schema v10）：删除前把 `turns` 的统计列（created_at / status / provider / usage_json）与 `jobs` 的统计列（kind / created_at）归档进 `stats_turns_archive` / `stats_jobs_archive` 纯归档表（无主键、无外键，只供 §14 聚合读取）；`GET /api/stats` 的历史读数（turns / jobs / tokens / provider_share / outcomes / daily_turns）在删除前后一条不少，`sessions` 快照除外（当前时刻口径，删除即不再计数）；
 - 「校验无在途 → 级联删除」整段与发布共用同一把 per-session 锁（D13）：并发删除与追加严格串行，不出现孤儿数据；
 - 已订阅该会话的 WS 连接**不专门通知**——订阅者靠会话列表刷新或后续请求 404 感知（`session_deleted` 推送帧为未来可选扩展）。
+
+## 4.6 已打开会话清单（opened sessions，schema v11）
+
+Web 界面侧栏的「已打开」清单（走查批 G3 口径：侧栏只列已打开的会话）。
+2026-11-04 用户口径：清单**跟服务端走**（`opened_sessions` 表），不再存浏览器
+localStorage——多台电脑 / 多个浏览器连到同一台 podium 看到同一份清单，切换
+电脑不用重新找会话。鉴权同对外 API（§1.1）。
+
+| 方法 路径 | 说明 |
+| --- | --- |
+| `GET /api/opened-sessions` | 全量清单（无分页）：`{"items": [{"session_id", "opened_at"}], "total": N}`，按 `opened_at` 倒序（晚打开在上，即侧栏顺序） |
+| `POST /api/opened-sessions` | 登记为已打开，body `{"session_id": "…"}` → 200 `{"session_id", "opened_at"}`；**重复登记不改动**（INSERT OR IGNORE：首次打开的时间与位置不变）；session_id 缺失 / 非字符串 → 400；会话不存在 → 404 |
+| `DELETE /api/opened-sessions/{sid}` | 从清单移除（侧栏 × 语义：会话本身保留）→ 204；未登记 / 查无 → 404 |
+
+- `opened_at` 为 ISO 8601 UTC 毫秒，取**首次打开**时刻；清单顺序只由首次
+  打开（倒序）与移除决定，重复打开不刷新时间、不移动位置（与旧
+  localStorage 版行为一致）；
+- 删除会话（§4.4）时登记随级联一并清理，清单不会残留指向已删会话的条目；
+- 不提供 WS 推送帧（与重命名同口径：会话列表按刷新模式获取，多窗口同步靠
+  重新拉取）；标题等元数据仍以 `GET /api/sessions` 为准，本清单只存定位
+  信息（session_id + 首次打开时间）。
 
 ## 5. turn 操作（嵌套 + 归属校验）
 

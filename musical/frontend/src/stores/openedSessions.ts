@@ -1,13 +1,12 @@
-// 已打开会话清单（走查批 G3 侧栏数据源改版，用户确认口径）：
-// 侧栏只列「已打开的会话」，清单持久化在浏览器 localStorage（刷新 / 重启不丢）；
-// × = 从已打开列表移除（服务端会话保留，删除走会话头 ⋯ 菜单）；服务端全部
-// 会话的浏览与打开入口 = S1 弹窗 OPEN HISTORY 页签。
+// 已打开会话清单（2026-11-04 起跟服务端走，api.md §4.6）：侧栏只列「已打开
+// 的会话」，清单存在每台 podium 的 opened_sessions 表里——任何浏览器连到同
+// 一台服务器看到同一份清单，多台电脑来回切换不用重新找会话。浏览器本地
+// 不再持久化（localStorage 旧版废弃，覆盖安装后不再读取）。
 //
-// 顺序口径（2026-11-04 用户反馈定稿：按打开时间倒排，最新打开的在最上，
-// 最老的在最下——推翻此前的「早打开在上」）：登记插到表头，清单即倒序；
-// 点击切换已登记的会话不改变顺序（2026-11-03 用户反馈保留：切换不应引起
-// 整个列表重排）。存量清单（旧版早打开在上的顺序）在 loadOpenedSessions
-// 读入时归一为倒序。
+// 顺序口径（2026-11-04 用户反馈定稿，与旧版一致）：按打开时间倒排，最新打
+// 开的在最上；点击切换已登记的会话不改变顺序（2026-11-03 用户反馈保留）。
+// openedAt 以服务端记录的首次打开时间为准（重复登记不刷新，INSERT OR
+// IGNORE 同口径）。
 //
 // 登记入口唯一：路由同步（app/sessionRouteSync.ts——侧栏 / S1 弹窗 / 发送新建 /
 // URL 直达四个入口最终都走路由，路由变化必然先经过订阅回调）。
@@ -15,30 +14,43 @@
 //
 // 与挂载注册表（sessionInstances）的关系：挂载表是内存态的 LRU 渲染优化，
 // 超上限淘汰只影响渲染挂载，不影响「已打开」语义（重新点侧栏条目会重新挂载）；
-// 本清单才是侧栏列表的真相。
+// 本清单才是侧栏列表的权威数据。
+//
+// 同步模型：register / remove 先改本地（界面即时反馈），随后调对应服务器的
+// API 写入；请求失败（服务器离线等）不阻断界面，下次启动全量拉取时与服务端
+// 对齐。refreshOpenedSessions 在启动时对每台服务器拉一次全量并以成功响应
+// 重建清单（拉取失败的服务器不出条目）。启动竞态收敛：全量刷新可能先于登记
+// 响应返回而把刚登记的条目重建掉，登记成功后再补一次本地核对，最终一致。
 
 import { create } from "zustand";
 
 import {
-  loadOpenedSessions,
-  saveOpenedSessions,
-  type OpenedSession,
-} from "../lib/storage/openedSessions";
+  listOpenedSessions,
+  registerOpenedSession,
+  removeOpenedSession,
+} from "../lib/api/openedSessions";
+import { useServersStore } from "./servers";
 
-export type OpenedSessionRef = OpenedSession;
+/** 一条已打开会话的登记（元数据标题等仍以服务端会话查询为准，这里只存定位信息）。 */
+export interface OpenedSession {
+  serverId: string;
+  sid: string;
+  /** 首次打开时间（排序用：打开时间倒序、晚打开在上；切换已登记的会话不刷新此时间） */
+  openedAt: string;
+}
 
 interface OpenedSessionsState {
   /**
-   * 已打开清单（顺序 = 打开时间倒序：最新打开在最上）。
+   * 已打开清单（整体按 openedAt 倒序：最新打开在最上）。
    * 顺序只在登记（插表头）与移除时变化；点击切换已登记的会话不改变顺序
    * （2026-11-03 用户反馈：切换会话不应引起整个列表重排）。
    */
   items: OpenedSession[];
-  /** 路由同步登记：已登记的保持原位不动，未登记的插到表头（最上） */
+  /** 路由同步登记：已登记的保持原位不动，未登记的先插本地表头再异步登记到服务端 */
   register: (serverId: string, sid: string) => void;
-  /** 从清单移除（侧栏 × / 服务器删除联动） */
+  /** 从清单移除（侧栏 × / 服务器删除联动）：先移本地再异步通知服务端 */
   remove: (serverId: string, sid: string) => void;
-  /** 删除服务器联动：该服务器全部条目移除 */
+  /** 删除服务器联动：该服务器全部条目移除（纯本地动作，清单本身留在服务端） */
   removeServer: (serverId: string) => void;
 }
 
@@ -47,15 +59,18 @@ function itemKey(serverId: string, sid: string): string {
   return `${serverId}/${sid}`;
 }
 
-function persist(items: OpenedSession[]): void {
-  saveOpenedSessions(items);
+/** 按 openedAt 倒序（晚打开在上）。同毫秒并列时保持原相对顺序（排序稳定）。 */
+function sortByOpenedAtDesc(items: OpenedSession[]): OpenedSession[] {
+  return [...items].sort((a, b) => (a.openedAt < b.openedAt ? 1 : a.openedAt > b.openedAt ? -1 : 0));
 }
 
-/** 初始清单从 localStorage 读一次（模块加载时，浏览器环境无 SSR 顾虑）。 */
-const initialItems = loadOpenedSessions();
+/** 在服务器清单里按 id 找条目；找不到（已删除等）返回 null，调用方跳过服务端同步。 */
+function findServer(serverId: string) {
+  return useServersStore.getState().servers.find((server) => server.id === serverId) ?? null;
+}
 
 export const useOpenedSessionsStore = create<OpenedSessionsState>((set, get) => ({
-  items: initialItems,
+  items: [],
 
   register: (serverId, sid) => {
     const key = itemKey(serverId, sid);
@@ -64,9 +79,25 @@ export const useOpenedSessionsStore = create<OpenedSessionsState>((set, get) => 
     if (get().items.some((item) => itemKey(item.serverId, item.sid) === key)) {
       return;
     }
-    const next = [{ serverId, sid, openedAt: new Date().toISOString() }, ...get().items];
-    set({ items: next });
-    persist(next);
+    const openedAt = new Date().toISOString();
+    set({ items: sortByOpenedAtDesc([{ serverId, sid, openedAt }, ...get().items]) });
+    const server = findServer(serverId);
+    if (!server) {
+      return;
+    }
+    void registerOpenedSession(server, sid)
+      .then(() => {
+        // 启动竞态收敛：全量刷新（refreshOpenedSessions）可能先于本登记返回，
+        // 重建清单时把这条丢了——登记成功后再补一次本地核对
+        if (!get().items.some((item) => itemKey(item.serverId, item.sid) === key)) {
+          set({
+            items: sortByOpenedAtDesc(
+              [{ serverId, sid, openedAt: new Date().toISOString() }, ...get().items],
+            ),
+          });
+        }
+      })
+      .catch(() => undefined);
   },
 
   remove: (serverId, sid) => {
@@ -76,7 +107,11 @@ export const useOpenedSessionsStore = create<OpenedSessionsState>((set, get) => 
       return;
     }
     set({ items: next });
-    persist(next);
+    const server = findServer(serverId);
+    if (!server) {
+      return;
+    }
+    void removeOpenedSession(server, sid).catch(() => undefined);
   },
 
   removeServer: (serverId) => {
@@ -85,6 +120,31 @@ export const useOpenedSessionsStore = create<OpenedSessionsState>((set, get) => 
       return;
     }
     set({ items: next });
-    persist(next);
   },
 }));
+
+/**
+ * 启动时对每台服务器拉取已打开清单并以成功响应重建本地视图（api.md §4.6）。
+ * 拉取失败的服务器（离线 / 旧版服务端）不出条目——清单展示以服务端为权威，
+ * 本地登记条目会随下一次成功拉取对齐。
+ */
+export async function refreshOpenedSessions(): Promise<void> {
+  const servers = useServersStore.getState().servers;
+  const results = await Promise.all(
+    servers.map(async (server) => {
+      try {
+        const data = await listOpenedSessions(server);
+        return data.items.map((item) => ({
+          serverId: server.id,
+          sid: item.session_id,
+          openedAt: item.opened_at,
+        }));
+      } catch {
+        return null;
+      }
+    }),
+  );
+  useOpenedSessionsStore.setState({
+    items: sortByOpenedAtDesc(results.flatMap((items) => items ?? [])),
+  });
+}

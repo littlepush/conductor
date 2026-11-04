@@ -26,7 +26,7 @@ async def test_turns_table_has_thought_level_column(tmp_path: Path) -> None:
             columns = {row[1] for row in await cursor.fetchall()}
         assert "thought_level" in columns
         assert "model" in columns
-        assert await read_schema_version(db_path) == SCHEMA_VERSION == 10
+        assert await read_schema_version(db_path) == SCHEMA_VERSION == 11
         # v10：统计归档表（删除会话不回收已产生的用量统计）
         async with (
             aiosqlite.connect(db_path) as conn,
@@ -39,6 +39,13 @@ async def test_turns_table_has_thought_level_column(tmp_path: Path) -> None:
                 "stats_turns_archive",
                 "stats_jobs_archive",
             }
+        # v11：已打开会话清单（侧栏清单跟服务端走）
+        async with (
+            aiosqlite.connect(db_path) as conn,
+            conn.execute("PRAGMA table_info(opened_sessions)") as cursor,
+        ):
+            opened_columns = {row[1] for row in await cursor.fetchall()}
+        assert {"session_id", "opened_at"} <= opened_columns
         # 事件表带 step 归属（session -> turn -> step -> event_list 嵌套）；
         # tool_calls 表已删（事件是原子记录，聚合投影不再保留）
         async with (

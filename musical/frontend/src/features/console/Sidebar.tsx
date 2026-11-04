@@ -22,7 +22,8 @@ import { sessionDot } from "./sessionStatus";
 import styles from "./Sidebar.module.css";
 
 // S2 侧栏（navigation.md「S2 侧栏」，走查批 G3 数据源改版）：
-// - 只列「已打开的会话」（openedSessions store，localStorage 持久化，刷新不丢）；
+// - 只列「已打开的会话」（openedSessions store，清单跟服务端走 api.md §4.6，
+//   刷新 / 换电脑不丢）；
 //   服务端全部会话的浏览与打开入口 = S1 弹窗 OPEN HISTORY 页签；
 // - × = 从已打开列表移除（closeInstance：清草稿 + 卸载实例 + 移出清单，
 //   服务端会话保留）；SESSIONS 计数 = 已打开数（空白草稿条目不计数）；
@@ -274,7 +275,7 @@ export function Sidebar({
           <Icon name="folder-open" size={28} className={styles.emptyIcon} />
           <div className={styles.emptyTitle}>NO OPEN SESSIONS</div>
           <div className={styles.emptyNote}>
-            侧栏只列已打开的会话（本地保留 · 刷新不丢）· 点 × 从列表移除 · 服务端全部会话到 OPEN HISTORY 查看
+            侧栏只列已打开的会话（服务端保留 · 刷新 / 换电脑不丢）· 点 × 从列表移除 · 服务端全部会话到 OPEN HISTORY 查看
           </div>
         </div>
       ) : (

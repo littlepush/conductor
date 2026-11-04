@@ -53,6 +53,7 @@ from aiohttp import web
 
 from podium import __version__, terminal, ws_client
 from podium.api import fs as api_fs
+from podium.api import opened_sessions as api_opened_sessions
 from podium.api import providers as api_providers
 from podium.api import queue as api_queue
 from podium.api import sessions as api_sessions
@@ -268,6 +269,7 @@ def create_app(
     # /api/turns does not exist (review decision 8): any /api/turns* answers an explicit 404 (uniform error shape)
     app.router.add_route("*", "/api/turns{tail:.*}", _api_turns_not_found)
     api_sessions.register_routes(app)
+    api_opened_sessions.register_routes(app)
     api_uploads.register_routes(app)
     api_fs.register_routes(app)
     api_turns.register_routes(app)

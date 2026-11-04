@@ -1,83 +1,177 @@
-// 已打开会话清单的顺序语义测试（2026-11-04 用户反馈改版：按打开时间倒排）：
-// - 首次登记插到表头（最新打开在最上，最老在最下）；
-// - 点击切换已登记的会话（路由同步再次 register）保持原位与原时间，
-//   不改变列表顺序（2026-11-03 用户反馈保留：切换不应引起整个列表重排）；
-// - × 移除后重新打开 = 重新登记，插到表头（最上）；
-// - 旧版本存量的「早打开在上」顺序，读入时归一为倒序（升级后列表立即正确）；
-// - 登记与移除都持久化到 localStorage（刷新不丢）。
+// 已打开会话清单 store 测试（清单跟服务端走，api.md §4.6）：
+// - 首次登记插到表头（最新打开在最上，openedAt 倒序）；
+// - 切换已登记的会话（重复 register）保持原位与原时间、不再调服务端；
+// - × 移除后重新打开 = 重新登记，插到表头；
+// - removeServer 只清本地该服务器条目，不调服务端；
+// - refreshOpenedSessions 以服务端成功响应重建清单（整体倒序；拉取失败的
+//   服务器不出条目）；
+// - 启动竞态收敛：全量刷新先于登记响应返回把条目重建掉，登记成功后补回。
 
-import { beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
-import { OPENED_SESSIONS_KEY } from "../lib/storage/keys";
-import { loadOpenedSessions, saveOpenedSessions } from "../lib/storage/openedSessions";
-import { useOpenedSessionsStore } from "./openedSessions";
+import { listOpenedSessions, registerOpenedSession, removeOpenedSession } from "../lib/api/openedSessions";
+import type { OpenedSessionEntry } from "../lib/api/openedSessions";
+import type { ServerEntry } from "../lib/api/types";
+import { refreshOpenedSessions, useOpenedSessionsStore } from "./openedSessions";
+import { useServersStore } from "./servers";
+
+vi.mock("../lib/api/openedSessions");
+
+const SERVER_A: ServerEntry = {
+  id: "srv_a",
+  name: "A",
+  baseUrl: "http://a.local",
+  auth: { type: "none" },
+  createdAt: "2026-11-04T00:00:00.000Z",
+};
+const SERVER_B: ServerEntry = {
+  id: "srv_b",
+  name: "B",
+  baseUrl: "http://b.local",
+  auth: { type: "none" },
+  createdAt: "2026-11-04T00:00:00.000Z",
+};
 
 function items() {
   return useOpenedSessionsStore.getState().items;
 }
 
+/** 固定系统时钟（登记时间确定，倒序断言稳定）。 */
+function tick(iso: string) {
+  vi.setSystemTime(new Date(iso));
+}
+
 beforeEach(() => {
-  localStorage.clear();
+  vi.useFakeTimers();
+  vi.setSystemTime(new Date("2026-11-04T10:00:00.000Z"));
+  vi.clearAllMocks();
+  useServersStore.setState({ servers: [SERVER_A, SERVER_B], activeServerId: SERVER_A.id });
   useOpenedSessionsStore.setState({ items: [] });
 });
 
-describe("openedSessions 清单顺序（打开时间倒序）", () => {
-  it("首次登记插到表头，最新打开在最上", () => {
+afterEach(() => {
+  vi.useRealTimers();
+});
+
+describe("openedSessions 清单顺序与服务端同步", () => {
+  it("首次登记插到表头（最新打开在最上），并向对应服务器发登记请求", async () => {
+    vi.mocked(registerOpenedSession).mockResolvedValue({ session_id: "cs_1", opened_at: "" });
+    tick("2026-11-04T10:00:01.000Z");
     useOpenedSessionsStore.getState().register("srv_a", "cs_1");
+    tick("2026-11-04T10:00:02.000Z");
     useOpenedSessionsStore.getState().register("srv_a", "cs_2");
+    tick("2026-11-04T10:00:03.000Z");
     useOpenedSessionsStore.getState().register("srv_b", "cs_3");
     expect(items().map((item) => `${item.serverId}/${item.sid}`)).toEqual([
       "srv_b/cs_3",
       "srv_a/cs_2",
       "srv_a/cs_1",
     ]);
+    await vi.waitFor(() => expect(vi.mocked(registerOpenedSession).mock.calls.length).toBe(3));
+    expect(vi.mocked(registerOpenedSession).mock.calls[0]).toEqual([SERVER_A, "cs_1"]);
+    expect(vi.mocked(registerOpenedSession).mock.calls[2]).toEqual([SERVER_B, "cs_3"]);
   });
 
-  it("切换已登记的会话（重复 register）保持原位与原时间，不重排列表", () => {
+  it("切换已登记的会话（重复 register）保持原位与原时间，且不再调服务端", async () => {
+    vi.mocked(registerOpenedSession).mockResolvedValue({ session_id: "", opened_at: "" });
+    tick("2026-11-04T10:00:01.000Z");
     useOpenedSessionsStore.getState().register("srv_a", "cs_1");
+    tick("2026-11-04T10:00:02.000Z");
     useOpenedSessionsStore.getState().register("srv_a", "cs_2");
+    tick("2026-11-04T10:00:03.000Z");
     useOpenedSessionsStore.getState().register("srv_a", "cs_3");
+    await vi.waitFor(() => expect(vi.mocked(registerOpenedSession).mock.calls.length).toBe(3));
     const before = items();
     // 用户点侧栏中间一条：路由同步再次登记 cs_2
     useOpenedSessionsStore.getState().register("srv_a", "cs_2");
     expect(items()).toEqual(before);
-    expect(items().length).toBe(3);
-    // 时间不刷新（倒序依据不被扰动）
-    expect(items()[1].sid).toBe("cs_2");
-    expect(items()[1].openedAt).toBe(before[1].openedAt);
+    expect(vi.mocked(registerOpenedSession).mock.calls.length).toBe(3);
   });
 
-  it("× 移除后重新打开 = 重新登记，插到表头（最上）", () => {
+  it("× 移除后重新打开 = 重新登记，插到表头", async () => {
+    vi.mocked(registerOpenedSession).mockResolvedValue({ session_id: "", opened_at: "" });
+    vi.mocked(removeOpenedSession).mockResolvedValue(null);
+    tick("2026-11-04T10:00:01.000Z");
     useOpenedSessionsStore.getState().register("srv_a", "cs_1");
+    tick("2026-11-04T10:00:02.000Z");
     useOpenedSessionsStore.getState().register("srv_a", "cs_2");
     useOpenedSessionsStore.getState().remove("srv_a", "cs_1");
     expect(items().map((item) => item.sid)).toEqual(["cs_2"]);
+    await vi.waitFor(() => expect(vi.mocked(removeOpenedSession)).toHaveBeenCalledWith(SERVER_A, "cs_1"));
+    tick("2026-11-04T10:00:03.000Z");
     useOpenedSessionsStore.getState().register("srv_a", "cs_1");
     expect(items().map((item) => item.sid)).toEqual(["cs_1", "cs_2"]);
   });
 
-  it("读入归一：旧版本存量的早打开在上顺序，loadOpenedSessions 读出即倒序", () => {
-    // 旧版本登记顺序 = 早打开在上（cs_old1 最先打开，却存成了第一条）
-    saveOpenedSessions([
-      { serverId: "srv_a", sid: "cs_old1", openedAt: "2026-11-01T09:00:00.000Z" },
-      { serverId: "srv_a", sid: "cs_old2", openedAt: "2026-11-02T09:00:00.000Z" },
-      { serverId: "srv_b", sid: "cs_old3", openedAt: "2026-11-03T09:00:00.000Z" },
-    ]);
-    expect(loadOpenedSessions().map((item) => item.sid)).toEqual(["cs_old3", "cs_old2", "cs_old1"]);
-    // store 初始化走同一读入口：升级后第一屏列表即为倒序
-    useOpenedSessionsStore.setState({ items: loadOpenedSessions() });
-    expect(items().map((item) => item.sid)).toEqual(["cs_old3", "cs_old2", "cs_old1"]);
+  it("removeServer 清掉该服务器全部条目（含未挂载的登记），不调服务端", async () => {
+    vi.mocked(registerOpenedSession).mockResolvedValue({ session_id: "", opened_at: "" });
+    useOpenedSessionsStore.getState().register("srv_a", "cs_1");
+    useOpenedSessionsStore.getState().register("srv_b", "cs_2");
+    useOpenedSessionsStore.getState().removeServer("srv_a");
+    expect(items().map((item) => `${item.serverId}/${item.sid}`)).toEqual(["srv_b/cs_2"]);
+    expect(vi.mocked(removeOpenedSession)).not.toHaveBeenCalled();
   });
 
-  it("登记与移除都持久化到 localStorage（刷新不丢）", () => {
-    useOpenedSessionsStore.getState().register("srv_a", "cs_1");
-    const saved = JSON.parse(localStorage.getItem(OPENED_SESSIONS_KEY) ?? "null");
-    expect(saved).toEqual({
-      version: 1,
-      items: [{ serverId: "srv_a", sid: "cs_1", openedAt: saved?.items?.[0]?.openedAt }],
+  it("清单里没有的服务器 id：本地照常登记，不发服务端请求", async () => {
+    useOpenedSessionsStore.getState().register("srv_gone", "cs_9");
+    expect(items().map((item) => item.sid)).toEqual(["cs_9"]);
+    expect(vi.mocked(registerOpenedSession)).not.toHaveBeenCalled();
+  });
+});
+
+describe("refreshOpenedSessions（启动全量拉取）", () => {
+  it("以成功响应重建清单：服务器 id 换成本地 id，整体按 openedAt 倒序", async () => {
+    vi.mocked(listOpenedSessions).mockImplementation(async (server) => {
+      if (server.id === "srv_a") {
+        return {
+          items: [
+            { session_id: "cs_1", opened_at: "2026-11-04T09:00:00.000Z" },
+            { session_id: "cs_2", opened_at: "2026-11-04T11:00:00.000Z" },
+          ],
+          total: 2,
+        };
+      }
+      return { items: [{ session_id: "cs_3", opened_at: "2026-11-04T10:00:00.000Z" }], total: 1 };
     });
-    useOpenedSessionsStore.getState().remove("srv_a", "cs_1");
-    const afterRemove = JSON.parse(localStorage.getItem(OPENED_SESSIONS_KEY) ?? "null");
-    expect(afterRemove.items).toEqual([]);
+    await refreshOpenedSessions();
+    expect(items().map((item) => `${item.serverId}/${item.sid}`)).toEqual([
+      "srv_a/cs_2",
+      "srv_b/cs_3",
+      "srv_a/cs_1",
+    ]);
+  });
+
+  it("拉取失败的服务器不出条目，其他服务器照常", async () => {
+    vi.mocked(listOpenedSessions).mockImplementation(async (server) => {
+      if (server.id === "srv_a") {
+        throw new Error("offline");
+      }
+      return { items: [{ session_id: "cs_3", opened_at: "2026-11-04T10:00:00.000Z" }], total: 1 };
+    });
+    await refreshOpenedSessions();
+    expect(items().map((item) => `${item.serverId}/${item.sid}`)).toEqual(["srv_b/cs_3"]);
+  });
+
+  it("启动竞态：全量刷新先于登记响应返回，登记成功后补回条目", async () => {
+    let resolvePost: ((entry: OpenedSessionEntry) => void) | undefined;
+    vi.mocked(registerOpenedSession).mockReturnValue(
+      new Promise<OpenedSessionEntry>((resolve) => {
+        resolvePost = resolve;
+      }),
+    );
+    vi.mocked(listOpenedSessions).mockResolvedValue({ items: [], total: 0 });
+
+    tick("2026-11-04T10:00:01.000Z");
+    useOpenedSessionsStore.getState().register("srv_a", "cs_1");
+    // 本地乐观插入（界面即时反馈）
+    expect(items().map((item) => item.sid)).toEqual(["cs_1"]);
+    // 全量刷新先于登记响应返回：重建把条目丢掉
+    await refreshOpenedSessions();
+    expect(items()).toEqual([]);
+    // 登记响应到达：补回条目
+    resolvePost?.({ session_id: "cs_1", opened_at: "2026-11-04T10:00:01.000Z" });
+    await Promise.resolve();
+    await Promise.resolve();
+    expect(items().map((item) => item.sid)).toEqual(["cs_1"]);
   });
 });
