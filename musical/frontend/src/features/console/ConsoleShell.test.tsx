@@ -73,34 +73,34 @@ describe("右栏折叠（全局持久化偏好）", () => {
   });
 });
 
-describe("收起态悬停浮出（2026-11-04 用户反馈：悬浮滑出原尺寸面板，不挤压内容区）", () => {
-  it("右栏窄轨：悬停满 1.5s 浮出完整 inspector，移开收回", () => {
+describe("收起态悬停展宽（2026-11-04 用户反馈定稿：窄栏 / 窄轨本体原地展宽，无第二份浮层）", () => {
+  it("右栏窄轨：悬停满 1.5s 原地展宽出完整 inspector，移开收回", () => {
     vi.useFakeTimers();
     useUiStore.setState({ inspectorCollapsed: true });
     const { container } = renderSlot();
     const strip = container.querySelector('[data-layout="inspector-strip"]')!;
-    // 未悬停无浮层
-    expect(container.querySelector('[class*="railFloatPanel"]')).toBeNull();
+    // 未悬停：窄轨收拢（48px 形态，无展宽类）
+    expect(strip.className).not.toContain("inspectorRailOpen");
     // React 的 onMouseEnter 由 mouseover 合成；假时钟推进后 act flush
     fireEvent.mouseOver(strip);
     act(() => {
       vi.advanceTimersByTime(1400);
     });
-    expect(container.querySelector('[class*="railFloatPanel"]')).toBeNull();
+    expect(strip.className).not.toContain("inspectorRailOpen");
     act(() => {
       vi.advanceTimersByTime(200);
     });
-    const panel = container.querySelector('[class*="railFloatPanelRight"]')!;
-    expect(panel).not.toBeNull();
-    // 浮层内容 = 完整 inspector（TURN / FILES 页签）
-    expect(panel.querySelector('[role="tablist"]')).not.toBeNull();
+    // 展宽 = 同一个元素原地变化（不是另挂的浮层元素）
+    expect(strip.className).toContain("inspectorRailOpen");
+    // 展宽内容 = 完整 inspector（TURN / FILES 页签）
+    expect(strip.querySelector('[role="tablist"]')).not.toBeNull();
     // 移开立即收回
     fireEvent.mouseOut(strip);
-    expect(container.querySelector('[class*="railFloatPanel"]')).toBeNull();
+    expect(strip.className).not.toContain("inspectorRailOpen");
     vi.useRealTimers();
   });
 
-  it("右栏浮层内容可操作：点击 FILES 页签生效且浮层不卸载（回归：点击即收回）", () => {
+  it("右栏展宽内容可操作：点击 FILES 页签生效且不收回（回归：点击即收回）", () => {
     vi.useFakeTimers();
     useUiStore.setState({ inspectorCollapsed: true });
     const { container } = renderSlot();
@@ -109,16 +109,15 @@ describe("收起态悬停浮出（2026-11-04 用户反馈：悬浮滑出原尺�
     act(() => {
       vi.advanceTimersByTime(1500);
     });
-    const panel = container.querySelector('[class*="railFloatPanelRight"]')!;
-    expect(panel).not.toBeNull();
+    expect(strip.className).toContain("inspectorRailOpen");
     // 旧版在浮层根上挂 onClickCapture，点击在捕获阶段就把浮层卸了，页签永远
     // 切不动；现在点击必须真正落到目标上
-    const filesTab = panel.querySelector('[role="tab"][aria-selected="false"]')!;
+    const filesTab = strip.querySelector('[role="tab"][aria-selected="false"]')!;
     const filesName = filesTab.textContent ?? "";
     fireEvent.click(filesTab);
-    expect(panel.querySelector('[role="tab"][aria-selected="true"]')!.textContent).toBe(filesName);
-    // 点击后浮层仍在（收回只由移开触发）
-    expect(container.querySelector('[class*="railFloatPanel"]')).not.toBeNull();
+    expect(strip.querySelector('[role="tab"][aria-selected="true"]')!.textContent).toBe(filesName);
+    // 点击后仍展宽（收回只由移开触发）
+    expect(strip.className).toContain("inspectorRailOpen");
     vi.useRealTimers();
   });
 
@@ -158,28 +157,84 @@ describe("收起态悬停浮出（2026-11-04 用户反馈：悬浮滑出原尺�
       </QueryClientProvider>,
     );
     const rail = container.querySelector('[data-layout="sidebar"]')!;
-    // 收起态渲染窄栏，无浮层
+    // 收起态渲染窄栏（本体），未展宽
     expect(container.querySelector('[data-layout="sidebar-rail"]')).not.toBeNull();
-    expect(container.querySelector('[class*="railFloatPanel"]')).toBeNull();
+    expect(rail.className).not.toContain("sidebarRailOpen");
     fireEvent.mouseOver(rail);
     act(() => {
       vi.advanceTimersByTime(1500);
     });
-    const panel = container.querySelector('[class*="railFloatPanelLeft"]')!;
-    expect(panel).not.toBeNull();
-    // 浮层内容 = 展开形态侧栏（非窄栏），NEW SESSION 入口可用
-    expect(panel.querySelector('[data-layout="sidebar-rail"]')).toBeNull();
-    // 浮层内容可操作（回归：旧版点击在捕获阶段卸载浮层，目标点击到不了）：
-    // 点 NEW SESSION 真正打开 S1 弹窗，且浮层不被卸载（展开态入口是文字按钮，
+    // 展宽 = 同一个窄栏元素原地变化（整棵树只有一份侧栏元素，无第二份）
+    expect(rail.className).toContain("sidebarRailOpen");
+    expect(container.querySelectorAll('[data-layout="sidebar"]').length).toBe(1);
+    // 展宽内容 = 展开形态侧栏（非窄栏），NEW SESSION 入口可用
+    expect(rail.querySelector('[data-layout="sidebar-rail"]')).toBeNull();
+    // 展宽内容可操作（回归：旧版点击在捕获阶段卸载浮层，目标点击到不了）：
+    // 点 NEW SESSION 真正打开 S1 弹窗，且展宽不收回（展开态入口是文字按钮，
     // 不是窄栏里的 aria-label 图标钮）
-    const newSessionButton = Array.from(panel.querySelectorAll("button")).find(
+    const newSessionButton = Array.from(rail.querySelectorAll("button")).find(
       (button) => button.textContent?.includes("NEW SESSION"),
     )!;
     fireEvent.click(newSessionButton);
     expect(useOpenSessionStore.getState().open).toBe(true);
-    expect(container.querySelector('[class*="railFloatPanel"]')).not.toBeNull();
+    expect(rail.className).toContain("sidebarRailOpen");
     fireEvent.mouseOut(rail);
-    expect(container.querySelector('[class*="railFloatPanel"]')).toBeNull();
+    expect(rail.className).not.toContain("sidebarRailOpen");
+    vi.useRealTimers();
+  });
+
+  it("点击收起后抑制悬停展宽：指针停在栏上不再浮回来，移开再进入才计时（回归）", () => {
+    vi.useFakeTimers();
+    vi.stubGlobal("ResizeObserver", class {
+      observe(): void {
+        return undefined;
+      }
+      unobserve(): void {
+        return undefined;
+      }
+      disconnect(): void {
+        return undefined;
+      }
+    });
+    useServersStore.setState({
+      servers: [
+        {
+          id: "srv_local",
+          name: "local",
+          baseUrl: "http://127.0.0.1:4099",
+          auth: { type: "none" },
+          createdAt: "2026-11-04T10:00:00",
+        },
+      ],
+      activeServerId: "srv_local",
+    });
+    const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    const { container } = render(
+      <QueryClientProvider client={client}>
+        <MemoryRouter initialEntries={["/"]}>
+          <ConsoleShell />
+        </MemoryRouter>
+      </QueryClientProvider>,
+    );
+    // 展开态悬停（复现路径：展开态下指针已在栏内），点击折叠
+    const collapseButton = container.querySelector('[aria-label="Collapse sidebar"]')!;
+    fireEvent.click(collapseButton);
+    const rail = container.querySelector('[data-layout="sidebar"]')!;
+    expect(rail.querySelector('[data-layout="sidebar-rail"]')).not.toBeNull();
+    // 指针没移开：即便 mousemove 也不计时，1.5s 后不展宽
+    fireEvent.mouseMove(rail);
+    act(() => {
+      vi.advanceTimersByTime(2000);
+    });
+    expect(rail.className).not.toContain("sidebarRailOpen");
+    expect(rail.querySelector('[data-layout="sidebar-rail"]')).not.toBeNull();
+    // 移开再进入：恢复正常计时，1.5s 展宽
+    fireEvent.mouseOut(rail);
+    fireEvent.mouseOver(rail);
+    act(() => {
+      vi.advanceTimersByTime(1500);
+    });
+    expect(rail.className).toContain("sidebarRailOpen");
     vi.useRealTimers();
   });
 });

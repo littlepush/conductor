@@ -19,6 +19,8 @@
   flex: 1;
   min-height: 0;
   display: flex;
+  /* 收起态窄栏 / 窄轨是 absolute 覆盖层（悬停原地展宽），定位基准 */
+  position: relative;
 }
 
 /* ---------- 侧栏 ---------- */
@@ -30,12 +32,33 @@
   flex-direction: column;
   background: var(--bg-panel);
   border-right: 1px solid var(--border-subtle);
-  /* 收起态悬停浮出层的定位基准（railFloatPanel 绝对定位在内） */
-  position: relative;
 }
 
-.sidebarCollapsed {
+/* ---------- 收起态窄栏 = 侧栏本体（2026-11-04 用户反馈定稿）----------
+   不再「窄栏 + 另挂一份浮层」双实例：收起后 .sidebar 转为 absolute 覆盖层
+   （高 z-index、脱离 flex 流，不挤压消息列），.sidebarSlot 占位撑住 52px
+   （同背景同边线，视觉与原窄栏一致）；悬停 1.5s 同一元素原地展宽到 264，
+   展开态内容就在这个元素里，没有第二个侧栏元素。阴影同既有浮层规范。 */
+.sidebarSlot {
+  flex: none;
   width: 52px;
+  background: var(--bg-panel);
+  border-right: 1px solid var(--border-subtle);
+}
+
+.sidebarRail {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  left: 0;
+  width: 52px;
+  z-index: 60;
+  overflow: hidden;
+}
+
+.sidebarRailOpen {
+  width: 264px;
+  box-shadow: 0 8px 24px 0 rgb(0 0 0 / 45%);
 }
 
 /* ---------- 中列 ---------- */
@@ -62,47 +85,35 @@
 /* 右栏收起窄轨（Issue #26 定稿，与左栏 52 窄轨同一形态语言）：
    48 宽、bg-panel + 左边线；顶部 48 行头居中 « 展开图标；
    下方紧跟两组「图标 + 计数」（行头下 20 起排、组间距 14），
-   无会话（空白草稿）时不渲染计数组。 */
-.inspectorStrip {
+   无会话（空白草稿）时不渲染计数组。
+   收起态窄轨本体即右栏元素（同窄栏，2026-11-04 用户反馈定稿）：
+   absolute 覆盖层，悬停原地展宽到 296，无第二份浮层。 */
+.inspectorSlot {
   flex: none;
   width: 48px;
+  background: var(--bg-panel);
+  border-left: 1px solid var(--border-subtle);
+}
+
+.inspectorRail {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  right: 0;
+  width: 48px;
+  z-index: 60;
   background: var(--bg-panel);
   border-left: 1px solid var(--border-subtle);
   display: flex;
   flex-direction: column;
   align-items: center;
-  /* 悬停浮出层的定位基准 */
-  position: relative;
-}
-
-/* ---------- 收起态悬停浮出（2026-11-04 用户反馈）----------
-   鼠标停在窄栏 / 窄轨上 1.5s 后，完整面板以浮层原尺寸滑出：绝对定位挂在
-   窄栏容器内（z-index 高于内容区，覆盖而不挤压消息列），阴影同既有浮层
-   规范（0 8px 24px 黑），移开即收回。左浮层贴左缘（原侧栏宽 264）、右浮层
-   贴右缘（原面板宽 296）。 */
-
-.railFloatPanel {
-  position: absolute;
-  top: 0;
-  bottom: 0;
-  display: flex;
-  flex-direction: column;
-  background: var(--bg-panel);
-  border: 1px solid var(--border-strong);
-  border-radius: 3px;
   overflow: hidden;
-  box-shadow: 0 8px 24px 0 rgb(0 0 0 / 45%);
-  z-index: 50;
 }
 
-.railFloatPanelLeft {
-  left: 0;
-  width: 264px;
-}
-
-.railFloatPanelRight {
-  right: 0;
+.inspectorRailOpen {
   width: 296px;
+  box-shadow: 0 8px 24px 0 rgb(0 0 0 / 45%);
+  align-items: stretch;
 }
 
 .railHead {
