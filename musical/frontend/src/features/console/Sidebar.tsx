@@ -45,12 +45,21 @@ function useOpenSessionRef(): { sid: string | null; serverId: string | null } {
   return { sid: match ? decodeURIComponent(match[1]) : null, serverId };
 }
 
-export function Sidebar({ forceExpanded = false }: { forceExpanded?: boolean }) {
+export function Sidebar({
+  forceExpanded = false,
+  onAfterToggleCollapse,
+}: {
+  forceExpanded?: boolean;
+  /** 收起 / 展开按钮点击后回调（外壳用：抑制悬停浮出计时，指针还在栏上时
+      不能刚收起又在原地浮回来，2026-11-04 用户反馈） */
+  onAfterToggleCollapse?: () => void;
+}) {
   const servers = useServersStore((s) => s.servers);
   const activeServerId = useServersStore((s) => s.activeServerId);
   const sidebarCollapsed = usePanelsStore((s) => selectPanels(s, activeServerId).sidebarCollapsed);
-  // 悬停浮出层用：外壳想看展开形态的内容，但持久化状态仍是收起
-  //（浮出只是临场查看 / 切换会话，不挤压消息区，见 ConsoleShell 的 railFloatPanel）
+  // 悬停浮出用：外壳想看展开形态的内容，但持久化状态仍是收起（浮出只是
+  // 临场查看 / 切换会话，不挤压消息区——收起态是外壳的 absolute 覆盖层，
+  // 见 ConsoleShell 的 sidebarRail）
   const collapsed = sidebarCollapsed && !forceExpanded;
   const toggleSidebar = usePanelsStore((s) => s.toggleSidebar);
   const openModal = useOpenSessionStore((s) => s.openModal);
@@ -157,7 +166,12 @@ export function Sidebar({ forceExpanded = false }: { forceExpanded?: boolean }) 
             icon="chevrons-right"
             size={14}
             label="Expand sidebar"
-            onClick={() => activeServerId && toggleSidebar(activeServerId)}
+            onClick={() => {
+              if (activeServerId) {
+                toggleSidebar(activeServerId);
+              }
+              onAfterToggleCollapse?.();
+            }}
           />
         </div>
         <button
@@ -238,7 +252,12 @@ export function Sidebar({ forceExpanded = false }: { forceExpanded?: boolean }) 
                 icon="chevrons-left"
                 size={14}
                 label="Collapse sidebar"
-                onClick={() => activeServerId && toggleSidebar(activeServerId)}
+                onClick={() => {
+                  if (activeServerId) {
+                    toggleSidebar(activeServerId);
+                  }
+                  onAfterToggleCollapse?.();
+                }}
               />
             </div>
           </>

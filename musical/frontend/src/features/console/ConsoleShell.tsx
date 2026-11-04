@@ -33,14 +33,19 @@ import styles from "./ConsoleShell.module.css";
 /** 悬停浮出：进入 1.5s 后 revealed=true，移开立即收回（卸载时清计时器）。
     mousemove 也参与启动：点 « 收起后指针往往静止停在轨内，元素挂载在静止
     指针下不触发 mouseenter，轨内移动也不算「再进入」——没有 move 兜底，
-    这种场景浮出永远不触发（2026-11-04 浏览器走查实测）。 */
+    这种场景浮出永远不触发（2026-11-04 浏览器走查实测）。
+
+    suppress（2026-11-04 用户反馈）：点击收起 / 展开按钮后调用——指针此刻还
+    停在轨内，立即开始计时会让面板「刚收起又在原地浮回来」；抑制后必须先
+    移开（onMouseLeave 解除），再进入才重新计时。 */
 function useHoverReveal(delayMs = 1500): {
   revealed: boolean;
-  unreveal: () => void;
+  suppress: () => void;
   bind: { onMouseEnter: () => void; onMouseMove: () => void; onMouseLeave: () => void };
 } {
   const [revealed, setRevealed] = useState(false);
   const timerRef = useRef<number | null>(null);
+  const suppressedRef = useRef(false);
   useEffect(() => {
     return () => {
       if (timerRef.current !== null) {
@@ -48,8 +53,14 @@ function useHoverReveal(delayMs = 1500): {
       }
     };
   }, []);
-  const start = () => {
+  const clearTimer = () => {
     if (timerRef.current !== null) {
+      window.clearTimeout(timerRef.current);
+      timerRef.current = null;
+    }
+  };
+  const start = () => {
+    if (suppressedRef.current || timerRef.current !== null) {
       return;
     }
     timerRef.current = window.setTimeout(() => {
@@ -59,15 +70,17 @@ function useHoverReveal(delayMs = 1500): {
   };
   return {
     revealed,
-    unreveal: () => setRevealed(false),
+    suppress: () => {
+      clearTimer();
+      suppressedRef.current = true;
+      setRevealed(false);
+    },
     bind: {
       onMouseEnter: start,
       onMouseMove: start,
       onMouseLeave: () => {
-        if (timerRef.current !== null) {
-          window.clearTimeout(timerRef.current);
-          timerRef.current = null;
-        }
+        clearTimer();
+        suppressedRef.current = false;
         setRevealed(false);
       },
     },
@@ -100,42 +113,51 @@ export function InspectorSlot() {
 
   if (collapsed) {
     return (
-      <div className={styles.inspectorStrip} data-layout="inspector-strip" {...hover.bind}>
-        {/* 悬停 1.5s 浮出完整面板：Inspector 与展开态是同一个渲染位置（唯一实例
-            切换形态，2026-11-04 用户反馈：浮层里的内容必须可操作），不再是旧版
-            「窄轨 + 另挂一份 Inspector 浮层」的双实例，也没有点击即卸载浮层的
-            onClickCapture（旧版点击在捕获阶段就把浮层卸了，目标点击永远到不了）。
-            移开收回由容器的 onMouseLeave 负责（浮层是容器子节点，指针进浮层不算
-            移开），点击不再收回。 */}
-        {hover.revealed ? (
-          <div className={`${styles.railFloatPanel} ${styles.railFloatPanelRight}`}>
+      <>
+        {/* 窄轨占位：窄轨本体是 absolute 覆盖层（悬停原地展宽，不挤压内容列），
+            占位撑住 flex 行的 48px，视觉与窄轨一致（同背景同边线） */}
+        <div className={styles.inspectorSlot} aria-hidden />
+        {/* 收起后的窄轨本体就是唯一的右栏元素（不再是「窄轨 + 另挂一份
+            Inspector 浮层」双实例，2026-11-04 用户反馈）：absolute 覆盖层 +
+            高 z-index，悬停 1.5s 原地把宽度 48 展到 296，Inspector 在同一容器
+            内出现，点击全部可用；移开收回（容器 onMouseLeave），点击不收回。
+            点 « 展开按钮收起 / 展开时 suppress：指针还在轨上，不立即重新计时。 */}
+        <div
+          className={`${styles.inspectorRail} ${hover.revealed ? styles.inspectorRailOpen : ""}`}
+          data-layout="inspector-strip"
+          {...hover.bind}
+        >
+          {hover.revealed ? (
             <Inspector />
-          </div>
-        ) : (
-          <>
-            <div className={styles.railHead}>
-              <IconButton
-                icon="chevrons-left"
-                size={13}
-                label="Expand panel"
-                onClick={() => setInspectorCollapsed(false)}
-              />
-            </div>
-            {timeline && (
-              <div className={styles.railStats}>
-                <span className={styles.railStat}>
-                  <Icon name="activity" size={10} />
-                  {turnCount}
-                </span>
-                <span className={styles.railStat}>
-                  <Icon name="file-text" size={10} />
-                  {fileCount}
-                </span>
+          ) : (
+            <>
+              <div className={styles.railHead}>
+                <IconButton
+                  icon="chevrons-left"
+                  size={13}
+                  label="Expand panel"
+                  onClick={() => {
+                    setInspectorCollapsed(false);
+                    hover.suppress();
+                  }}
+                />
               </div>
-            )}
-          </>
-        )}
-      </div>
+              {timeline && (
+                <div className={styles.railStats}>
+                  <span className={styles.railStat}>
+                    <Icon name="activity" size={10} />
+                    {turnCount}
+                  </span>
+                  <span className={styles.railStat}>
+                    <Icon name="file-text" size={10} />
+                    {fileCount}
+                  </span>
+                </div>
+              )}
+            </>
+          )}
+        </div>
+      </>
     );
   }
   return (
@@ -158,25 +180,24 @@ export function ConsoleShell() {
     <div className={styles.shell}>
       <TopBar />
       <div className={styles.body}>
+        {/* 收起时窄栏本体转为 absolute 覆盖层，占位撑住 flex 行的 52px，
+            视觉与窄栏一致（同背景同边线） */}
+        {sidebarCollapsed && <div className={styles.sidebarSlot} aria-hidden />}
         <div
-          className={`${styles.sidebar} ${sidebarCollapsed ? styles.sidebarCollapsed : ""}`}
+          className={`${styles.sidebar} ${sidebarCollapsed ? styles.sidebarRail : ""} ${
+            sidebarCollapsed && sidebarHover.revealed ? styles.sidebarRailOpen : ""
+          }`}
           data-layout="sidebar"
           {...(sidebarCollapsed ? sidebarHover.bind : {})}
         >
-          {/* 收起态悬停 1.5s 浮出展开态侧栏（切会话不用先手动展开）：浮层里的
-              Sidebar 与窄栏 / 展开态是同一个渲染位置（React 按 JSX 位置复用组件
-              实例，搜索词、分组展开记忆跨形态保留），不再是旧版「窄栏 + 另挂一份
-              Sidebar 浮层」的双实例；也没有点击即卸载浮层的 onClickCapture（旧版
-              点击在捕获阶段就把浮层卸了，浮层里的会话条目一个都点不动，2026-11-04
-              用户反馈）。移开收回由容器的 onMouseLeave 负责（浮层是容器子节点，
-              指针进浮层不算移开），点击不再收回。 */}
-          {sidebarCollapsed && sidebarHover.revealed ? (
-            <div className={`${styles.railFloatPanel} ${styles.railFloatPanelLeft}`}>
-              <Sidebar forceExpanded />
-            </div>
-          ) : (
-            <Sidebar />
-          )}
+          {/* 收起后的窄栏本体就是唯一的侧栏元素（不再是「窄栏 + 另挂一份
+              Sidebar 浮层」双实例，2026-11-04 用户反馈：不要重复创建相同的
+              元素）：窄栏是 absolute 覆盖层 + 高 z-index，悬停 1.5s 原地把
+              宽度 52 展到 264，Sidebar 在同一渲染位置切换形态（React 复用
+              组件实例，搜索词 / 分组展开记忆全程保留）；移开收回（容器
+              onMouseLeave），点击不收回。点 « 折叠 / 展开按钮时 suppress：
+              指针还在栏上，不立即重新计时（刚收起又在原地浮回来的 bug）。 */}
+          <Sidebar forceExpanded={sidebarHover.revealed} onAfterToggleCollapse={sidebarHover.suppress} />
         </div>
         {/* 会话多实例容器常驻渲染（不经路由 Outlet）：/settings/* 路径下被
             全屏覆盖层盖住，实例、WS 订阅、已加载时间线全部保活 */}
