@@ -52,11 +52,19 @@ async def get_session_messages(request: web.Request) -> web.Response:
 
 
 async def get_turn_events(request: web.Request) -> web.Response:
-    """GET .../events: the raw events of the turn (?after_seq=&limit= sequential paging).
+    """GET .../events: the raw events of the turn (?after_seq=&limit=&exclude= sequential paging).
 
     The item carries job_id / step_id (session -> turn -> step -> event_list
     nesting; step_id=NULL means a turn-level event, e.g. podium-generated
     user_input / final_response).
+
+    exclude: comma-separated event names to omit from the paging (e.g.
+    exclude=message_chunk). The S2 client passes it when loading a closed
+    turn: the aggregated messages already carry the final text, so replaying
+    the raw chunk events is pure load-time waste. Exclusion creates gaps in
+    the seq sequence by design; the after_seq cursor advances by the max seq
+    of each returned page and stays consistent as long as the caller keeps
+    the same exclusion.
     """
     session_id = request.match_info["session_id"]
     turn_id = request.match_info["turn_id"]
@@ -68,7 +76,11 @@ async def get_turn_events(request: web.Request) -> web.Response:
         after_seq = int(request.query.get("after_seq", "0"))
     except ValueError:
         return bad_request("after_seq 必须是整数")
-    rows = await store.list_events(turn_id, after_seq=after_seq, limit=limit)
+    raw_exclude = request.query.get("exclude", "")
+    exclude = [name.strip() for name in raw_exclude.split(",") if name.strip()]
+    if len(exclude) > 16 or any(len(name) > 64 for name in exclude):
+        return bad_request("exclude 事件名列表非法（最多 16 个，单个最长 64 字符）")
+    rows = await store.list_events(turn_id, after_seq=after_seq, limit=limit, exclude=exclude)
     return web.json_response(
         {
             "items": [

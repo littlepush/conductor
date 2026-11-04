@@ -12,6 +12,7 @@
 // - queue 帧四种 action（§4.2h），重连后以 GET …/queue 快照重建（不进补洞序列）；
 // - artifacts / transitions 只有 REST（§4.2c），turn 终态后由 store 拉取补齐。
 
+import { isTerminalTurnStatus } from "../../../lib/api/turns";
 import type {
   Artifact,
   Job,
@@ -22,6 +23,12 @@ import type {
   Turn,
 } from "../../../lib/api/types";
 import type { BatonEvent, ClientFrame, QueueFrame } from "../../../lib/ws/frames";
+
+/** turn 终态判定（podium 状态机口径）：唯一实现在 lib/api/turns.ts，这里转发
+    导出保持既有 import 路径不变（Composer / store 都从 model 取）。 */
+export function isTerminalStatus(status: string): boolean {
+  return isTerminalTurnStatus(status);
+}
 
 /** 流式聚合中的消息（message_chunk 事件累积，闭合后被 message 帧取代）。 */
 export interface LiveMessage {
@@ -100,13 +107,6 @@ export interface SessionTimeline {
 /** 空会话时间线。 */
 export function emptyTimeline(): SessionTimeline {
   return { turns: {}, order: [], queue: [] };
-}
-
-/** turn 终态集合（podium 状态机；waiting_human 不算终态）。 */
-const TURN_TERMINAL = new Set(["completed", "failed", "cancelled", "incomplete", "error"]);
-
-export function isTerminalStatus(status: string): boolean {
-  return TURN_TERMINAL.has(status);
 }
 
 /** 工具调用终态集合（与 podium 旧结算口径一致：completed / failed / cancelled）。 */

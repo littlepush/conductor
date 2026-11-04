@@ -5,9 +5,9 @@ import { AppTopBar } from "../../components/AppTopBar";
 import { Icon } from "../../components/icons";
 import { IconButton } from "../../components/IconButton";
 import { useFixture } from "../../lib/fixture";
-import { SETTINGS_RETURN_PATH_KEY } from "../../lib/storage/keys";
 import { selectActiveServer, useServersStore } from "../../stores/servers";
 import { useServersHealth } from "./hooks";
+import { settingsReturnPath } from "./returnPath";
 import styles from "./SettingsShell.module.css";
 
 // S3 设置中心外壳（designs/web/screens/S3-设置中心.png）：
@@ -18,35 +18,10 @@ import styles from "./SettingsShell.module.css";
 
 // 关闭设置时回到进入前的路由（Issue #59：之前写死跳 "/"，从会话页进设置
 // 再关闭会落到空白草稿页，看起来像会话被清空）。
-// 这里在模块加载时（路由表 import 本文件，即应用启动时）挂一个 hashchange
-// 监听，持续记录"最近一次不在 /settings 下的路径"；关闭设置时优先跳回该
-// 路径，没有记录（比如应用直接打开在设置页）才落到 "/"。
-// 路径另存一份 sessionStorage（2026-11-04 用户反馈：设置页里刷新浏览器，
-// 内存记录清零，重新初始化时当前 hash 是 /settings 被跳过，关闭会落到
-// "/"）：sessionStorage 按标签页隔离，刷新后关闭设置仍回最后一次控制台
-// 路由，跨标签不串。
-let returnPath: string | null = typeof window !== "undefined"
-  ? window.sessionStorage.getItem(SETTINGS_RETURN_PATH_KEY)
-  : null;
-
-function rememberReturnPath() {
-  const hash = window.location.hash;
-  if (!hash.startsWith("#")) {
-    return;
-  }
-  const path = hash.slice(1) || "/";
-  // 按路径段精确判断是否在设置页下，避免把 /settingsX 之类的路径误判成设置页
-  if (path === "/settings" || path.startsWith("/settings/")) {
-    return;
-  }
-  returnPath = path;
-  window.sessionStorage.setItem(SETTINGS_RETURN_PATH_KEY, path);
-}
-
-if (typeof window !== "undefined") {
-  rememberReturnPath();
-  window.addEventListener("hashchange", rememberReturnPath);
-}
+// 回跳路径的记录在 features/settings/returnPath.ts（记录入口是 AppShell 的
+// 路由位置副作用；react-router 的 hash history 底层用 pushState，应用内导航
+// 不触发 hashchange，旧版挂 hashchange 监听拿到的永远是页面加载时的旧值）。
+// 关闭设置时跳回该路径，没有记录（比如应用直接打开在设置页）才落到 "/"。
 
 const NAV_ITEMS = [
   { key: "appearance", label: "APPEARANCE", icon: "palette" },
@@ -89,7 +64,7 @@ export function SettingsShell() {
       activeServerId={activeServer?.id ?? null}
       fixtureHealth={fixtureHealth}
       pathname={location.pathname}
-      onClose={() => navigate(returnPath ?? "/", { replace: true })}
+      onClose={() => navigate(settingsReturnPath(), { replace: true })}
     />
   );
 }

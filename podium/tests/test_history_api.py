@@ -236,6 +236,73 @@ async def test_history_user_example_verbatim(podium_config) -> None:
 
 
 @pytest.mark.asyncio
+async def test_history_events_exclude(podium_config) -> None:
+    """events 端点 exclude 过滤（2026-11-04 用户反馈配套）：exclude=message_chunk
+    把流式块从翻页里剔掉，其余事件（tool_call / user_input / turn_finished）保留；
+    seq 出现空洞是预期，after_seq 游标仍按整页最大 seq 推进。"""
+    async with running_podium(podium_config) as pod:
+        session_id = await make_session(pod.store, default_workdir=WORKDIR, default_provider="fake")
+        ctx = await pod.turn_manager.open_turn(
+            session_id=session_id,
+            provider="fake",
+            workdir=WORKDIR,
+            prompt_blocks=[{"type": "text", "text": "现在时间是什么"}],
+        )
+        await feed_user_example(pod, session_id, ctx)
+        turn_id = ctx.turn_id
+        async with aiohttp.ClientSession() as session:
+            # 不带 exclude：流式块全量在列（基线）
+            async with session.get(
+                f"{pod.base_url}/api/sessions/{session_id}/turns/{turn_id}/events"
+            ) as resp:
+                assert resp.status == 200
+                all_events = (await resp.json())["items"]
+            chunk_seqs = [item["seq"] for item in all_events if item["event"] == "message_chunk"]
+            assert len(chunk_seqs) == 5  # 四个正文块 + 用户回声
+
+            # 带 exclude=message_chunk：chunk 全部剔除，其余事件一个不少
+            async with session.get(
+                f"{pod.base_url}/api/sessions/{session_id}/turns/{turn_id}/events"
+                "?exclude=message_chunk"
+            ) as resp:
+                assert resp.status == 200
+                filtered = (await resp.json())["items"]
+            assert all(item["event"] != "message_chunk" for item in filtered)
+            expected = [item for item in all_events if item["event"] != "message_chunk"]
+            assert [item["event_id"] for item in filtered] == [
+                item["event_id"] for item in expected
+            ]
+            # 其余事件 = user_input / session_started / tool_call / turn_finished（+ message_end 若有）
+            assert {item["event"] for item in filtered} >= {
+                "user_input",
+                "session_started",
+                "tool_call",
+                "turn_finished",
+            }
+
+            # exclude + after_seq 组合：游标越过末条 chunk 后仍能按整页最大 seq 正常翻页
+            last_filtered_seq = filtered[-1]["seq"]
+            async with session.get(
+                f"{pod.base_url}/api/sessions/{session_id}/turns/{turn_id}/events"
+                f"?exclude=message_chunk&after_seq={chunk_seqs[0]}"
+            ) as resp:
+                assert resp.status == 200
+                tail = (await resp.json())["items"]
+            assert all(item["seq"] > chunk_seqs[0] for item in tail)
+            assert [item["event_id"] for item in tail] == [
+                item["event_id"] for item in expected if item["seq"] > chunk_seqs[0]
+            ]
+            assert tail[-1]["seq"] == last_filtered_seq
+
+            # 非法 exclude（超长事件名）→ 400
+            async with session.get(
+                f"{pod.base_url}/api/sessions/{session_id}/turns/{turn_id}/events"
+                f"?exclude={'x' * 65}"
+            ) as resp:
+                assert resp.status == 400
+
+
+@pytest.mark.asyncio
 async def test_history_messages_paging(podium_config) -> None:
     """messages endpoint pagination (clara S2 hint): limit / offset + total."""
     async with running_podium(podium_config) as pod:

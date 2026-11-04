@@ -37,6 +37,20 @@ export function listTurns(
   return get<Paged<Turn>>(server, `/api/sessions/${sessionId}/turns${query}`);
 }
 
+/** turn 终态集合（podium 状态机；waiting_human 不算终态）。 */
+const TURN_TERMINAL_STATUSES = new Set(["completed", "failed", "cancelled", "incomplete", "error"]);
+
+/**
+ * turn 是否已终态（podium 状态机口径，时间线 / WS 通道共用；时间线的
+ * isTerminalStatus 即这里的转发导出）。终态 turn 的历史装载走「闭合数据」：
+ * 正文用聚合消息（messages 端点），原始事件只补 tool_call / human_request
+ * 等，不再重放 message_chunk（2026-11-04 用户反馈：打开会话把几千条 chunk
+ * 事件全量翻页拉一遍，慢的大头）。
+ */
+export function isTerminalTurnStatus(status: string): boolean {
+  return TURN_TERMINAL_STATUSES.has(status);
+}
+
 /** GET /api/sessions/{sid}/turns/{tid}：turn 详情。 */
 export function getTurn(server: ServerEntry, sessionId: string, turnId: string): Promise<Turn> {
   return get<Turn>(server, `/api/sessions/${sessionId}/turns/${turnId}`);
@@ -72,17 +86,28 @@ export function listSessionMessages(server: ServerEntry, sessionId: string, pagi
   return get<Paged<MessageItem>>(server, `/api/sessions/${sessionId}/messages${pagingQuery(paging)}`);
 }
 
-/** GET …/events：原始事件顺序翻页（after_seq 补洞游标；排障 / 客户端补洞）。 */
+/**
+ * GET …/events：原始事件顺序翻页（after_seq 补洞游标；排障 / 客户端补洞）。
+ * exclude：要剔除的事件名列表（服务端 SQL 级过滤，seq 出现空洞是预期行为）；
+ * 闭合 turn 的历史装载传 ["message_chunk"]——正文以聚合消息为准，不重放流式块。
+ */
 export function listEvents(
   server: ServerEntry,
   sessionId: string,
   turnId: string,
   afterSeq: number,
   limit = 1000,
+  exclude?: string[],
 ): Promise<{ items: StoredEvent[] }> {
+  const params = new URLSearchParams();
+  params.set("after_seq", String(afterSeq));
+  params.set("limit", String(limit));
+  if (exclude && exclude.length > 0) {
+    params.set("exclude", exclude.join(","));
+  }
   return get<{ items: StoredEvent[] }>(
     server,
-    `/api/sessions/${sessionId}/turns/${turnId}/events?after_seq=${afterSeq}&limit=${limit}`,
+    `/api/sessions/${sessionId}/turns/${turnId}/events?${params.toString()}`,
   );
 }
 

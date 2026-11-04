@@ -1176,13 +1176,34 @@ class Store:
         return [_row_to_dict(row, cursor) for row in rows]
 
     async def list_events(
-        self, turn_id: str, *, after_seq: int = 0, limit: int
+        self,
+        turn_id: str,
+        *,
+        after_seq: int = 0,
+        limit: int,
+        exclude: list[str] | None = None,
     ) -> list[dict[str, Any]]:
-        """Sequential paging of the raw events of a turn (seq > after_seq, ascending; §8.3 events endpoint)."""
-        async with self._conn.execute(
-            "SELECT * FROM events WHERE turn_id = ? AND seq > ? ORDER BY seq LIMIT ?",
-            (turn_id, after_seq, limit),
-        ) as cursor:
+        """Sequential paging of the raw events of a turn (seq > after_seq, ascending; §8.3 events endpoint).
+
+        exclude: names of event types to omit from the paging (SQL-level filter).
+        The S2 history load for a closed turn passes exclude=["message_chunk"] —
+        the aggregated messages already carry the final text, replaying the
+        thousands of raw chunk events is pure load-time waste. Gaps in the seq
+        sequence are expected with exclusion; the after_seq cursor still advances
+        by the max returned seq, which stays consistent because later pages use
+        the same exclusion.
+        """
+        if exclude:
+            placeholders = ", ".join("?" for _ in exclude)
+            sql = (
+                "SELECT * FROM events WHERE turn_id = ? AND seq > ? "
+                f"AND event NOT IN ({placeholders}) ORDER BY seq LIMIT ?"
+            )
+            params: tuple[Any, ...] = (turn_id, after_seq, *exclude, limit)
+        else:
+            sql = "SELECT * FROM events WHERE turn_id = ? AND seq > ? ORDER BY seq LIMIT ?"
+            params = (turn_id, after_seq, limit)
+        async with self._conn.execute(sql, params) as cursor:
             rows = await cursor.fetchall()
         return [_row_to_dict(row, cursor) for row in rows]
 
