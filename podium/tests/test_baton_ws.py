@@ -897,3 +897,54 @@ async def test_ack_command_downlink_after_persist(podium_config) -> None:
             assert ctx.last_persisted_event_id == "ev_ack_1"
         finally:
             await close_ws(ws_session)
+
+
+@pytest.mark.asyncio
+async def test_closed_message_chunks_pruned_after_ack(podium_config) -> None:
+    """闭合 chunk 修剪（协议 §6 写确认的存储回收面）：消息闭合 + ack 下发成功后，
+    该消息的 chunk 行被删除；打开消息的 chunk 保留；待删队列清空。"""
+    async with running_podium(podium_config) as pod:
+        session_id = await make_session(pod.store)
+        ctx = await open_active_turn(pod, session_id)
+        ws_session = await connect_ws(pod, ctx.token)
+        ws = ws_session[0]
+        try:
+            reply = await attach(ws, ctx, instance="baton@test/aaaaaa")
+            assert reply.type == aiohttp.WSMsgType.TEXT
+            await send_event(
+                ws,
+                make_event(
+                    "message_chunk",
+                    event_id="ev_k1",
+                    session_id=session_id,
+                    message_id="msg_a",
+                    role="assistant",
+                ),
+            )
+            await send_event(
+                ws,
+                make_event(
+                    "message_chunk",
+                    event_id="ev_k2",
+                    session_id=session_id,
+                    message_id="msg_b",
+                    role="assistant",
+                ),
+            )
+            # 等闭合批次的 ack 帧到达（回调里 ack 下发成功后同步完成修剪，
+            # 收到该帧即修剪已完成；跳过更早批次的 ack——首批无闭合也会立即确认）
+            deadline = asyncio.get_running_loop().time() + 5
+            while True:
+                assert asyncio.get_running_loop().time() < deadline, "等闭合批次 ack 超时"
+                reply = await asyncio.wait_for(
+                    ws.receive(), timeout=deadline - asyncio.get_running_loop().time()
+                )
+                assert reply.type == aiohttp.WSMsgType.TEXT
+                frame = json.loads(reply.data)
+                if frame.get("cmd") == "ack" and frame.get("last_event_id") == "ev_k2":
+                    break
+            rows = await pod.store.get_events(ctx.turn_id)
+            ids = [row["event_id"] for row in rows if row["event"] != "user_input"]
+            assert ids == ["ev_k2"], f"闭合消息的 chunk 应已删、打开消息的 chunk 应保留：{ids}"
+        finally:
+            await close_ws(ws_session)

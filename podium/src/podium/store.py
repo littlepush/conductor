@@ -1167,6 +1167,26 @@ class Store:
                 self._in_explicit_txn = False
         return flags
 
+    async def delete_events_by_ids(self, event_ids: list[str]) -> int:
+        """按 event_id 列表删除事件行（写确认后的闭合 chunk 修剪），返回删除行数。
+
+        调用前提：这些事件已写入确认（ack 下发），baton 不会再重发同 id——
+        删除后重发插入会造成重复内容，见协议 §6 的确认应答。分批 IN 查询
+        规避 SQLite 变量数上限；event_id 有唯一索引，删除走索引。
+        """
+        if not event_ids:
+            return 0
+        total = 0
+        for start in range(0, len(event_ids), 400):
+            batch = event_ids[start : start + 400]
+            placeholders = ",".join("?" * len(batch))
+            cursor = await self._conn.execute(
+                f"DELETE FROM events WHERE event_id IN ({placeholders})", batch
+            )
+            total += cursor.rowcount
+        await self._commit()
+        return total
+
     async def get_events(self, turn_id: str) -> list[dict[str, Any]]:
         """Take all raw events of a turn in arrival order (seq) (for tests and troubleshooting)."""
         async with self._conn.execute(

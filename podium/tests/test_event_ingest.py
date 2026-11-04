@@ -61,13 +61,13 @@ class _Recorder:
 
 
 class _AckRecorder:
-    """写确认回调的记录器。"""
+    """写确认回调的记录器：(确认位置, 是否下发 ack, 本批闭合 chunk id 列表)。"""
 
     def __init__(self) -> None:
-        self.calls: list[tuple[str, bool]] = []
+        self.calls: list[tuple[str, bool, list[str]]] = []
 
-    async def __call__(self, last_event_id: str, should_ack: bool) -> None:
-        self.calls.append((last_event_id, should_ack))
+    async def __call__(self, last_event_id: str, should_ack: bool, closed: list[str]) -> None:
+        self.calls.append((last_event_id, should_ack, list(closed)))
 
 
 async def _run_ingestor(
@@ -211,7 +211,8 @@ async def test_put_fails_after_pipeline_failure(tmp_path: Path) -> None:
 
 @pytest.mark.asyncio
 async def test_ack_fires_on_message_closure(tmp_path: Path) -> None:
-    """闭合边界立即确认：message_id 切换即使远超节流间隔也触发 ack。
+    """闭合边界立即确认：message_id 切换即使远超节流间隔也触发 ack，
+    闭合消息的 chunk event_id 随回调交付（打开消息的 chunk 不在列）。
 
     全部帧先入队再启动消费协程，保证它们落在同一批次里（确定性的批次构造）。
     """
@@ -233,8 +234,9 @@ async def test_ack_fires_on_message_closure(tmp_path: Path) -> None:
         ingestor._queue.put_nowait(_frame("ev_tail"))  # noqa: SLF001 - 测试构造批次
         ingestor.start()
         await ingestor.stop_and_drain()
-        # 一个批次一次确认：批次里有闭合边界（msg_a -> msg_b），确认位置取批次末帧
-        assert acks.calls == [("ev_tail", True)]
+        # 一个批次一次确认：批次里有闭合边界（msg_a -> msg_b），确认位置取批次末帧；
+        # 闭合组只含 msg_a 的 chunk（msg_b 仍打开）
+        assert acks.calls == [("ev_tail", True, ["ev_c1", "ev_c2"])]
     finally:
         await db.close()
 
@@ -262,16 +264,17 @@ async def test_ack_throttled_without_closure(tmp_path: Path) -> None:
         while not acks.calls:
             assert asyncio.get_running_loop().time() < deadline, "等首批确认超时"
             await asyncio.sleep(0.01)
-        assert acks.calls == [("ev_1", True)]
+        assert acks.calls == [("ev_1", True, [])]
         # 第二批：仍无闭合边界，处于节流间隔内——确认位置推进（回调逐批次触发）
         # 但一律不下发 ack；批次边界随消费节奏浮动，断言只看调度结果
         await ingestor.put(_chunk("ev_2", "msg_a"))
         await ingestor.put(_frame("ev_3"))
         await asyncio.sleep(0.05)
         await ingestor.stop_and_drain()
-        assert acks.calls[0] == ("ev_1", True)
-        assert all(not should_ack for _, should_ack in acks.calls[1:])
+        assert acks.calls[0] == ("ev_1", True, [])
+        assert all(not should_ack for _, should_ack, _ in acks.calls[1:])
         assert acks.calls[-1][0] == "ev_3"
+        assert all(closed == [] for _, _, closed in acks.calls)
     finally:
         await db.close()
 
@@ -297,8 +300,9 @@ async def test_ack_every_batch_when_interval_zero(tmp_path: Path) -> None:
             await ingestor.put(_chunk(f"ev_{i}", "msg_a"))
             await asyncio.sleep(0.05)
         await ingestor.stop_and_drain()
-        assert [last_id for last_id, _ in acks.calls] == ["ev_0", "ev_1", "ev_2"]
-        assert all(should_ack for _, should_ack in acks.calls)
+        assert [last_id for last_id, _, _ in acks.calls] == ["ev_0", "ev_1", "ev_2"]
+        assert all(should_ack for _, should_ack, _ in acks.calls)
+        assert all(closed == [] for _, _, closed in acks.calls)
     finally:
         await db.close()
 
@@ -312,5 +316,53 @@ async def test_no_ack_callback_is_fine(tmp_path: Path) -> None:
         recorder, failure = await _run_ingestor(store, frames)
         assert failure is None
         assert [event_id for event_id, _ in recorder.calls] == ["ev_c1", "ev_c2"]
+    finally:
+        await db.close()
+
+
+@pytest.mark.asyncio
+async def test_turn_finished_closes_open_chunk_group(tmp_path: Path) -> None:
+    """turn_finished 闭合当前打开的消息：打开消息的 chunk id 进闭合列表（收尾 flush 同源）。"""
+    db, store = await _make_store(tmp_path)
+    try:
+        acks = _AckRecorder()
+        ingestor = EventIngestor(
+            store=store,
+            turn_id=new_turn_id(),
+            session_id=new_session_id(),
+            job_id=None,
+            apply_event=_Recorder(),
+            close_connection=lambda _exc: asyncio.sleep(0),
+            on_persisted=acks,
+            ack_min_interval=9999.0,
+        )
+        ingestor._queue.put_nowait(_chunk("ev_c1", "msg_a"))  # noqa: SLF001 - 测试构造批次
+        ingestor._queue.put_nowait(_frame("ev_finish", "turn_finished"))  # noqa: SLF001 - 测试构造批次
+        ingestor.start()
+        await ingestor.stop_and_drain()
+        assert ("ev_finish", True, ["ev_c1"]) in acks.calls
+        # 闭合后打开分组清空：后续不会再重复交付
+        assert all("ev_c1" not in closed for _, _, closed in acks.calls[1:] if closed)
+    finally:
+        await db.close()
+
+
+@pytest.mark.asyncio
+async def test_delete_events_by_ids_removes_only_given_rows(tmp_path: Path) -> None:
+    """按 event_id 列表删除：只删给定行；空列表直接返回 0。"""
+    db, store = await _make_store(tmp_path)
+    try:
+        frames = [_frame(f"ev_{i}") for i in range(5)]
+        recorder, failure = await _run_ingestor(store, frames)
+        assert failure is None
+        deleted = await store.delete_events_by_ids(["ev_0", "ev_2", "ev_4", "ev_不存在"])
+        assert deleted == 3
+        # 直接验证剩余行：ev_1 / ev_3 还在
+        async with store._conn.execute(  # noqa: SLF001 - 测试断言内部状态
+            "SELECT event_id FROM events WHERE event_id LIKE 'ev_%' ORDER BY event_id"
+        ) as cursor:
+            remaining_ids = [row[0] for row in await cursor.fetchall()]
+        assert remaining_ids == ["ev_1", "ev_3"]
+        assert await store.delete_events_by_ids([]) == 0
     finally:
         await db.close()
