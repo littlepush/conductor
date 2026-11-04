@@ -16,7 +16,7 @@ from __future__ import annotations
 
 from baton.events import ACTION_OTHER, ACTION_SPAWN_SUBAGENT
 from baton.providers.acp.patches import AgentMatcher
-from baton.providers.acp.toolmap import command_path_tokens, sniff_shell_command
+from baton.providers.acp.toolmap import analyze_command
 
 
 class OpenCodePatch:
@@ -50,7 +50,7 @@ class OpenCodePatch:
             return None
         command = raw_input.get("command")
         if isinstance(command, str) and command.strip():
-            return sniff_shell_command(command), command_path_tokens(command)
+            return analyze_command(command)
         tool = (name or "").strip().lower()
         if tool == "subagent":
             return ACTION_SPAWN_SUBAGENT, []

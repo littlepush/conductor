@@ -62,7 +62,7 @@ baton/src/baton/
     │   ├── handshake.py   # initialize 能力探测 / 恢复策略按优先级选择
     │   ├── session.py     # resume / load（吞 replay）/ new / prompt / cancel + 人工请求上报
     │   ├── normalizer.py  # 归一化核心（messageId / block_index / tool 生命周期）
-    │   ├── toolmap.py     # 通用映射表 + shell 命令嗅探（action / targets）
+    │   ├── toolmap.py     # 通用映射表 + shell 命令语义分析（action / targets）
     │   └── patches/       # 兼容补丁（opencode / kimi）+ 注册表
     ├── zcode/             # zcode app-server 私有方言（无 ACP 支持；详见 providers.md）
     │   ├── resolve.py     # 启动链路解析（入口 / node 候选 / provider 表环境变量）

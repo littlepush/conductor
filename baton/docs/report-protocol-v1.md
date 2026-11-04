@@ -261,8 +261,13 @@ session_started 时本 turn 全部 turn 级配置已生效或已降级上报）�
 - **action 枚举**（稳定集合，只加不改）：read_file / write_file / edit_file /
   delete_file / move_file / search / execute / think / fetch / switch_mode /
   spawn_subagent / other。
-- **映射优先级**：provider 补丁显式映射 → 内置通用映射表（含 shell 命令嗅探，
-  如 `sed -i` → edit_file、`sed -n` → read_file）→ ACP kind 粗映射 → other 兜底。
+- **映射优先级**：provider 补丁显式映射 → 内置通用映射表（含 shell 命令
+  语义分析，规则见 toolmap 模块头：按管道分段、重定向只在语法位置认且
+  `/dev/null` 视为丢弃、heredoc 体不嗅探、只报输出方向的文件——`cat a > b`
+  只报 b、`sed -i` → edit_file、`sed -n` → read_file）→ ACP kind 粗映射 →
+  最后落到 other。execute / fetch / other 不从命令串报 targets（未知命令的
+  参数没有语义，误报代价远高于漏报——FILES 页签与时间线文件链接的直接
+  数据源）。
 - **生命周期**（按 `tool_call_id` 记忆）：
   - action：非 other 即固定（重算不采纳变化，防漂移）；other 可在带来新的完整
     输入时升级，绝不降级；
