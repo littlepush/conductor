@@ -122,14 +122,18 @@ export function InspectorSlot() {
             Inspector 浮层」双实例，2026-11-04 用户反馈）：absolute 覆盖层 +
             高 z-index，悬停 0.5s 原地把宽度 48 展到 296，Inspector 在同一容器
             内出现，点击全部可用；移开收回（容器 onMouseLeave），点击不收回。
-            点 « 展开按钮收起 / 展开时 suppress：指针还在轨上，不立即重新计时。 */}
+            点 « 展开按钮收起 / 展开时 suppress：指针还在轨上，不立即重新计时。
+            展开态 Inspector 内的 Collapse panel 同样 suppress（onAfterCollapse）：
+            收起后窄轨挂在静止指针下，Chromium 补发 mouseenter 会立即开始计时，
+            0.5s 后刚收起又在原地浮回来（2026-11-05 走查实测，左栏 Sidebar 的
+            onAfterToggleCollapse 同款防护）。 */}
         <div
           className={`${styles.inspectorRail} ${hover.revealed ? styles.inspectorRailOpen : ""}`}
           data-layout="inspector-strip"
           {...hover.bind}
         >
           {hover.revealed ? (
-            <Inspector />
+            <Inspector onAfterCollapse={hover.suppress} />
           ) : (
             <>
               <div className={styles.railHead}>
@@ -163,7 +167,7 @@ export function InspectorSlot() {
   }
   return (
     <div className={styles.inspector} data-layout="inspector">
-      <Inspector />
+      <Inspector onAfterCollapse={hover.suppress} />
     </div>
   );
 }

@@ -523,7 +523,14 @@ function InspectorBody() {
   );
 }
 
-export function Inspector() {
+export function Inspector({
+  onAfterCollapse,
+}: {
+  /** 收起按钮点击后回调（外壳用：抑制悬停浮出计时——点击后指针还停在
+      轨内，Chromium 会给静止指针下新挂载的窄轨补发 mouseenter 立即开始
+      计时，不抑制的话 0.5s 后刚收起又在原地浮回来，2026-11-05 走查实测） */
+  onAfterCollapse?: () => void;
+}) {
   const route = useRouteRef();
   const activeServerIdForRoute = useServersStore((s) => s.activeServerId);
   const serverId = route.serverId ?? activeServerIdForRoute;
@@ -603,7 +610,10 @@ export function Inspector() {
           icon="panel-right-close"
           size={14}
           label="Collapse panel"
-          onClick={() => setInspectorCollapsed(true)}
+          onClick={() => {
+            setInspectorCollapsed(true);
+            onAfterCollapse?.();
+          }}
         />
       </div>
       <div className={`${styles.content} overlay-scroll`} ref={contentRef} onScroll={handleContentScroll}>

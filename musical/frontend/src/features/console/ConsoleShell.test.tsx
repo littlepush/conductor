@@ -237,4 +237,27 @@ describe("收起态悬停展宽（2026-11-04 用户反馈定稿：窄栏 / 窄�
     expect(rail.className).toContain("sidebarRailOpen");
     vi.useRealTimers();
   });
+
+  it("右栏点击 Collapse panel 后抑制悬停展宽：指针停在轨上不浮回来，移开再进入才计时（回归）", () => {
+    vi.useFakeTimers();
+    const { container } = renderSlot();
+    // 展开态点击收起：真实浏览器里 Chromium 会给静止指针下新挂载的窄轨
+    // 补发 mouseenter 立即开始计时，不抑制的话 0.5s 后刚收起又在原地浮回
+    fireEvent.click(screen.getByRole("button", { name: "Collapse panel" }));
+    const strip = container.querySelector('[data-layout="inspector-strip"]')!;
+    // 指针没移开：即便 mousemove 也不计时，0.5s 后不展宽
+    fireEvent.mouseMove(strip);
+    act(() => {
+      vi.advanceTimersByTime(2000);
+    });
+    expect(strip.className).not.toContain("inspectorRailOpen");
+    // 移开再进入：恢复正常计时，0.5s 展宽
+    fireEvent.mouseOut(strip);
+    fireEvent.mouseOver(strip);
+    act(() => {
+      vi.advanceTimersByTime(500);
+    });
+    expect(strip.className).toContain("inspectorRailOpen");
+    vi.useRealTimers();
+  });
 });
