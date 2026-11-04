@@ -11,6 +11,7 @@ import { MemoryRouter } from "react-router";
 
 import { INSPECTOR_COLLAPSED_KEY } from "../../lib/storage/keys";
 import { useInstanceUiStore } from "../../stores/instanceUi";
+import { useOpenSessionStore } from "../../stores/openSession";
 import { usePanelsStore } from "../../stores/panels";
 import { useServersStore } from "../../stores/servers";
 import { useUiStore } from "../../stores/ui";
@@ -99,6 +100,28 @@ describe("收起态悬停浮出（2026-11-04 用户反馈：悬浮滑出原尺�
     vi.useRealTimers();
   });
 
+  it("右栏浮层内容可操作：点击 FILES 页签生效且浮层不卸载（回归：点击即收回）", () => {
+    vi.useFakeTimers();
+    useUiStore.setState({ inspectorCollapsed: true });
+    const { container } = renderSlot();
+    const strip = container.querySelector('[data-layout="inspector-strip"]')!;
+    fireEvent.mouseOver(strip);
+    act(() => {
+      vi.advanceTimersByTime(1500);
+    });
+    const panel = container.querySelector('[class*="railFloatPanelRight"]')!;
+    expect(panel).not.toBeNull();
+    // 旧版在浮层根上挂 onClickCapture，点击在捕获阶段就把浮层卸了，页签永远
+    // 切不动；现在点击必须真正落到目标上
+    const filesTab = panel.querySelector('[role="tab"][aria-selected="false"]')!;
+    const filesName = filesTab.textContent ?? "";
+    fireEvent.click(filesTab);
+    expect(panel.querySelector('[role="tab"][aria-selected="true"]')!.textContent).toBe(filesName);
+    // 点击后浮层仍在（收回只由移开触发）
+    expect(container.querySelector('[class*="railFloatPanel"]')).not.toBeNull();
+    vi.useRealTimers();
+  });
+
   it("左栏窄栏：悬停满 1.5s 浮出展开态侧栏，移开收回", () => {
     vi.useFakeTimers();
     // jsdom 缺 ResizeObserver：时间线挂载需要（本用例只验浮层，桩成空实现）
@@ -146,6 +169,15 @@ describe("收起态悬停浮出（2026-11-04 用户反馈：悬浮滑出原尺�
     expect(panel).not.toBeNull();
     // 浮层内容 = 展开形态侧栏（非窄栏），NEW SESSION 入口可用
     expect(panel.querySelector('[data-layout="sidebar-rail"]')).toBeNull();
+    // 浮层内容可操作（回归：旧版点击在捕获阶段卸载浮层，目标点击到不了）：
+    // 点 NEW SESSION 真正打开 S1 弹窗，且浮层不被卸载（展开态入口是文字按钮，
+    // 不是窄栏里的 aria-label 图标钮）
+    const newSessionButton = Array.from(panel.querySelectorAll("button")).find(
+      (button) => button.textContent?.includes("NEW SESSION"),
+    )!;
+    fireEvent.click(newSessionButton);
+    expect(useOpenSessionStore.getState().open).toBe(true);
+    expect(container.querySelector('[class*="railFloatPanel"]')).not.toBeNull();
     fireEvent.mouseOut(rail);
     expect(container.querySelector('[class*="railFloatPanel"]')).toBeNull();
     vi.useRealTimers();

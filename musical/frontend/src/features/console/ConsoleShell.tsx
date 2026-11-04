@@ -101,31 +101,39 @@ export function InspectorSlot() {
   if (collapsed) {
     return (
       <div className={styles.inspectorStrip} data-layout="inspector-strip" {...hover.bind}>
-        <div className={styles.railHead}>
-          <IconButton
-            icon="chevrons-left"
-            size={13}
-            label="Expand panel"
-            onClick={() => setInspectorCollapsed(false)}
-          />
-        </div>
-        {timeline && (
-          <div className={styles.railStats}>
-            <span className={styles.railStat}>
-              <Icon name="activity" size={10} />
-              {turnCount}
-            </span>
-            <span className={styles.railStat}>
-              <Icon name="file-text" size={10} />
-              {fileCount}
-            </span>
-          </div>
-        )}
-        {/* 悬停 1.5s 浮出完整面板（原尺寸悬浮在内容区上，不挤压消息列） */}
-        {hover.revealed && (
-          <div className={`${styles.railFloatPanel} ${styles.railFloatPanelRight}`} onClickCapture={hover.unreveal}>
+        {/* 悬停 1.5s 浮出完整面板：Inspector 与展开态是同一个渲染位置（唯一实例
+            切换形态，2026-11-04 用户反馈：浮层里的内容必须可操作），不再是旧版
+            「窄轨 + 另挂一份 Inspector 浮层」的双实例，也没有点击即卸载浮层的
+            onClickCapture（旧版点击在捕获阶段就把浮层卸了，目标点击永远到不了）。
+            移开收回由容器的 onMouseLeave 负责（浮层是容器子节点，指针进浮层不算
+            移开），点击不再收回。 */}
+        {hover.revealed ? (
+          <div className={`${styles.railFloatPanel} ${styles.railFloatPanelRight}`}>
             <Inspector />
           </div>
+        ) : (
+          <>
+            <div className={styles.railHead}>
+              <IconButton
+                icon="chevrons-left"
+                size={13}
+                label="Expand panel"
+                onClick={() => setInspectorCollapsed(false)}
+              />
+            </div>
+            {timeline && (
+              <div className={styles.railStats}>
+                <span className={styles.railStat}>
+                  <Icon name="activity" size={10} />
+                  {turnCount}
+                </span>
+                <span className={styles.railStat}>
+                  <Icon name="file-text" size={10} />
+                  {fileCount}
+                </span>
+              </div>
+            )}
+          </>
         )}
       </div>
     );
@@ -155,15 +163,19 @@ export function ConsoleShell() {
           data-layout="sidebar"
           {...(sidebarCollapsed ? sidebarHover.bind : {})}
         >
-          <Sidebar />
-          {/* 收起态悬停 1.5s 浮出完整侧栏（切会话不用先手动展开） */}
-          {sidebarCollapsed && sidebarHover.revealed && (
-            <div
-              className={`${styles.railFloatPanel} ${styles.railFloatPanelLeft}`}
-              onClickCapture={sidebarHover.unreveal}
-            >
+          {/* 收起态悬停 1.5s 浮出展开态侧栏（切会话不用先手动展开）：浮层里的
+              Sidebar 与窄栏 / 展开态是同一个渲染位置（React 按 JSX 位置复用组件
+              实例，搜索词、分组展开记忆跨形态保留），不再是旧版「窄栏 + 另挂一份
+              Sidebar 浮层」的双实例；也没有点击即卸载浮层的 onClickCapture（旧版
+              点击在捕获阶段就把浮层卸了，浮层里的会话条目一个都点不动，2026-11-04
+              用户反馈）。移开收回由容器的 onMouseLeave 负责（浮层是容器子节点，
+              指针进浮层不算移开），点击不再收回。 */}
+          {sidebarCollapsed && sidebarHover.revealed ? (
+            <div className={`${styles.railFloatPanel} ${styles.railFloatPanelLeft}`}>
               <Sidebar forceExpanded />
             </div>
+          ) : (
+            <Sidebar />
           )}
         </div>
         {/* 会话多实例容器常驻渲染（不经路由 Outlet）：/settings/* 路径下被
