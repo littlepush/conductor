@@ -19,7 +19,8 @@
 #             a Windows machine and put them there; override the location with
 #             the WINDOWS_DIST_DIR environment variable)
 # - Linux/Windows additionally: musical/src/conductor/musical/  web build
-#   output (musical frontend)
+#   output (musical frontend; not tracked in git - run
+#   "cd musical/frontend && npm ci && npm run build" first)
 #
 # How to build missing binaries (Linux / Windows, on the build machine, from
 # the repo root):

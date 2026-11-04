@@ -30,7 +30,7 @@ conductor/
 │   ├── pyproject.toml    # workspace 成员，只放项目元数据与依赖
 │   ├── README.md
 │   ├── frontend/         # 前端源码（React + Vite + TypeScript，npm 工程）
-│   ├── src/conductor/musical/  # 构建产物（提交 git）+ __init__.py，wheel 安装到 conductor/musical/
+│   ├── src/conductor/musical/  # 构建产物目录（不入库，npm run build 生成；只有 __init__.py 入库），wheel 安装到 conductor/musical/
 │   └── tests/            # musical 测试（产物布局校验）
 ├── stand/                # stand 子项目：macOS 菜单栏应用（谱架），Swift 工程，不参与 uv workspace，构建走自身脚本（详见 stand/README.md）
 │   ├── Package.swift     # Swift Package 定义（最低 macOS 13，Stand/StandKit/StandTests 三个目标）
@@ -104,11 +104,11 @@ conductor/
 
 1. **涉及服务端 / 底层逻辑的功能开发**：必须执行打包，并完成本地安装验证（安装后实际运行确认功能正常）。
 2. **当前任务由运行中的服务托管**：只执行打包即可，本地安装这一步交给用户来执行，不要替用户安装。
-3. **只涉及 musical 前端的变更**：执行 `npm run lint` / `npm run test` / `npm run check` / `npm run build` 重新生成产物（`musical/src/conductor/musical/`）并随源码同一提交，无需做全功能打包。页面类里程碑必须 `npm run visual` 像素对比通过（或偏差清单确认，见 musical/README「视觉对比」一节）；最终验证必须实际打开页面做浏览器视觉走查。
+3. **只涉及 musical 前端的变更**：执行 `npm run lint` / `npm run test` / `npm run check` / `npm run build` 确认构建通过（产物生成到 `musical/src/conductor/musical/`，不入库、不提交），无需做全功能打包。页面类里程碑必须 `npm run visual` 像素对比通过（或偏差清单确认，见 musical/README「视觉对比」一节）；最终验证必须实际打开页面做浏览器视觉走查。
 4. **涉及前端的最终功能验证**：必须做视觉验证（实际打开页面确认显示和交互正常），不能只靠代码检查和单元测试。
 5. **stand（macOS 菜单栏应用）变更**：`cd stand && swift test` 通过；涉及 `.app` 组装 / DMG 打包时实际执行 `stand/scripts/build-app.sh` 确认产物正常；界面与进程行为按 stand/README「遗留项」清单人工走查。
 
-musical 前端构建需要 **Node.js ≥ 20.19**（Vite 7 的最低版本要求）；仅开发前端、重建产物时需要——`uv sync`、wheel 打包与 PyInstaller 打包都不需要 Node（构建产物已提交进 git）。
+musical 前端构建需要 **Node.js ≥ 20.19**（Vite 7 的最低版本要求）；仅开发前端、生成产物时需要——构建产物不入版本库，`uv sync` 与 PyInstaller 打包不需要 Node，但 wheel 打包与安装包组装（make-release.sh / build-app.sh）前必须先 `npm run build` 生成产物。
 
 通用要求：
 

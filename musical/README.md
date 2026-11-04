@@ -74,14 +74,14 @@ musical/
 │       │   ├── AppShell.tsx      # S2 执行台外壳占位（U5 立骨架；U3 已移除 SkinSwitcher 占位）
 │       │   └── providers.tsx     # QueryClientProvider 装配
 │       └── pages/                # 路由级薄壳：任务执行台 + 设置中心 7 个子页（U3：外观/Providers/Storage/About 真实页面）
-├── src/conductor/musical/        # 构建输出目录（提交进 git），同时也是 wheel 的打包内容
+├── src/conductor/musical/        # 构建输出目录（不入库，npm run build 生成；只有 __init__.py 入库），同时也是 wheel 的打包内容
 │   ├── __init__.py               # 只有版本号与定位说明（postbuild 恢复）
 │   ├── index.html                # 首页（vite 输出）
 │   ├── favicon.ico               # vite public 拷贝（16/32/48 三档 PNG）
 │   ├── favicon-180.png           # vite public 拷贝（苹果收藏 / 现代浏览器）
 │   └── assets/                   # vite 输出（带哈希的 js / css / woff2 字体）
 └── tests/
-    └── test_web_assets.py        # 布局校验：输出目录必须含 index.html、__init__.py、assets/，favicon.ico 含 16/32/48 三档
+    └── test_web_assets.py        # 布局校验：__init__.py 恒校验；index.html、assets/、favicon.ico 三档在已构建时校验，未构建跳过
 ```
 
 两个目录的分工：
@@ -89,7 +89,7 @@ musical/
 | 目录 | 职责 |
 | --- | --- |
 | `musical/frontend/` | 前端源码（React + TypeScript + Vite），只在开发前端时需要 Node ≥ 20.19 |
-| `musical/src/conductor/musical/` | 前端构建出的静态文件，**提交进 git**；`uv sync`、wheel 打包、PyInstaller 打包都不需要 Node |
+| `musical/src/conductor/musical/` | 前端构建出的静态文件，**不入库**；`uv sync` 与 PyInstaller 打包不需要 Node，wheel 打包与安装包组装前需先 `npm run build` |
 
 ## 与 podium 的路径约定
 
@@ -372,11 +372,11 @@ npm run visual:self
 
 ## 构建与提交纪律
 
-- **源码与构建输出同一提交**：改了前端源码，`npm run build` 之后连同输出目录（`src/conductor/musical/`）一起提交，保证下游（`uv sync`、wheel、PyInstaller）不需要 Node 也能拿到完整界面；
-- **首次构建产物已提交**：`frontend/` 建立后的第一次 `npm run build` 产物（index.html、assets/、favicon.ico）随源码同一提交入库，之后每次源码变更都重新构建并提交新产物；
+- **构建输出不入库**：`src/conductor/musical/` 是构建输出目录，只有 `__init__.py`（版本号载体）入库，index.html / assets/ / favicon 等产物一律不提交；改了前端源码只需提交源码，产物由需要它的环节各自现场 `npm run build`；
+- **现场构建**：wheel 打包、`installer/make-release.sh`（Linux / Windows 安装包）、`stand/scripts/build-app.sh`（macOS DMG）都要求先执行 `npm run build`；CI 的 macOS / Linux 打包 job 已自带构建步骤，`uv sync` 与 PyInstaller 打包则完全不需要产物；
 - `npm run build` 幂等：连续跑任意次输出一致；`__init__.py` 由 `scripts/postbuild.mjs` 从 `frontend/src/python-template/__init__.py` 模板恢复，模板与产物内的 `__init__.py` 必须逐字一致；
-- 输出目录不被 `.gitignore` 忽略（`musical/frontend/node_modules/` 被忽略，构建输出目录不忽略）；
-- `musical/tests/test_web_assets.py` 从第一天起保护输出目录不被误删、误忽略（M2 起增加 `assets/` 存在断言）。
+- 输出目录被 `.gitignore` 忽略（`musical/src/conductor/musical/*`，例外 `!__init__.py`）；
+- `musical/tests/test_web_assets.py` 校验布局：`__init__.py` 恒在；构建产物的断言在未构建的环境（新克隆、CI check-python job）自动跳过。
 
 ## 版本同步纪律
 
