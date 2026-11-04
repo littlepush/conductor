@@ -48,9 +48,9 @@ baton/src/baton/
 │   ├── merge.py           # 多通道合成规则纯函数（类别权威 + 并集补齐 + 来源标注）
 │   └── render.py          # 人类可读 / JSON 双格式渲染
 ├── upstream/
-│   ├── ws.py              # WS 通道：attach / 命令分发 / 断线重连（整体重发）
+│   ├── ws.py              # WS 通道：attach / 命令分发 / 断线重连（按确认位置最小重叠补发）
 │   ├── http.py            # binding 查询 / 写回（短退避重试）
-│   └── buffer.py          # 事件暂存（上限 10000，超限放弃）
+│   └── buffer.py          # 未确认事件暂存（写确认即释放；上限 10000，超限放弃）
 └── providers/
     ├── base.py            # Provider / AgentSession 协议 + kill_child_sync
     ├── registry.py        # mode → Provider 路由（acp | exec | zcode）+ mode 感知安装探测
@@ -107,11 +107,16 @@ interaction/requestPermission）
 provider 声明之外的方法一律回「方法不存在」（-32601），行为与实现前一致。
 细节见协议文档 `report-protocol-v1.md` §7.1。
 
-### 3.2 断线重连
+### 3.2 写确认与断线重连
 
-事件先入暂存 → 发送失败触发重连（指数退避 1s/倍增/60s 上限/抖动）→ 重连成功
-重新 attach（同一 `baton_instance`）→ **暂存整体重发（先于新事件）**→ server 按
-`event_id` 去重。暂存超上限 → 尽力上报 `buffer_overflow` + 合成收尾 → 退出码 4。
+事件先入暂存（只保留未确认帧）→ server 每持久化一批事件后下发 `ack` 命令
+（携带已持久化的最大 `event_id`；批次内出现消息闭合边界立即确认，长时间无
+闭合边界按最小间隔 1s 节流）→ baton 收到即释放对应暂存帧，连接健康时暂存量
+始终很小，长 turn 不会触顶。发送失败触发重连（指数退避 1s/倍增/60s 上限/抖动）
+→ 重连成功重新 attach（同一 `baton_instance`）→ 按 attach_ack 的 `last_event_id`
+先释放已确认帧，**只补发缺口（先于新事件）**→ server 按 `event_id` 去重。
+旧 server 不带确认位置时退回整体重发。暂存超上限（server 长时间未确认的真
+异常）→ 尽力上报 `buffer_overflow` + 合成收尾 → 退出码 4。
 
 连接断了就主动重连，不等下一次发送——挂起中的人工请求场景必需：agent 在等
 答复，baton 这时没有新事件可发。

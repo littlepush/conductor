@@ -540,9 +540,9 @@ agent 的提问」（透传）：**不**产生 origin=human 消息、**不**做�
 terminate 的收尾路径。
 
 **断线重连**：baton 与 podium 的 WS 断开不影响 agent 端的挂起（不同通道）。
-`human_request` 事件在 baton 的暂存缓冲内，重连后整体重发，podium 按
-`event_id` 去重——等待状态不因 WS 抖动丢失；断开期间提交的回答在 baton 重连后
-补发。
+断开窗口内未被确认的 `human_request` 事件留在 baton 暂存里，重连后按确认位置
+补发，podium 按 `event_id` 去重——等待状态不因 WS 抖动丢失；断开期间提交的
+回答在 baton 重连后补发。
 
 **重启恢复的不对称**（两类等待的差别就在这里）：
 
