@@ -188,7 +188,7 @@ macOS 菜单栏应用 stand 在 API Token 凭证模式下打开控制台时，�
 - **两通道的客观差异（U6 消费方注意）**：
   - **帧序不同**：api.md §7 保证出队时 WS 依次推「旧 turn 终态 → dequeue → 新 turn pending」；轮询通道单轮内先收集 turn 帧、后收集 queue 帧（新 turn 先于 dequeue 到达），且 turn 帧按创建时间倒序成组到达（WS 是时间顺序单发）。两通道都要求消费方把帧当作**按键更新的状态**（turn / job 按 id upsert、queue 按 queue_id 对齐快照）而不是追加式事件日志——U6 时间线的渲染模型依赖这一点；
   - **粒度不同**：轮询通道不发 event 帧（§3.3-④ 轮询集本就不含 events），Basic 服务器没有时间线流式中间态，只有 3 秒粒度的快照刷新——这不是漏接线，是降级的固有形态；
-- 断线补洞（NONE / TOKEN）：重连后重新订阅，按每 turn 的 `event_id` 去重游标经 `GET …/events?after_seq=` 翻页拉齐（实时帧不推进游标，缺口由补洞填齐）；已闭合 turn 的装载带 `exclude=message_chunk`（正文以聚合消息为准，原始事件只重放 tool_call / human_request 等，不再全量翻页拉流式块——podium events 端点支持 `exclude=` 参数，2026-11-04）；queue 帧不进补洞序列，重连后以 `GET …/queue` 快照重建。
+- 断线补洞（NONE / TOKEN）：重连后重新订阅，按每 turn 的 `event_id` 去重游标经 `GET …/events?after_seq=` 翻页拉齐（实时帧不推进游标，缺口由补洞填齐）；**已闭合 turn 的装载走 `GET …/turns/{tid}/snapshot` 记录快照**（终态不需要逐补丁重放：一次拿到 tool_calls 最终快照 / usage 采样 / human_requests，服务端折叠并合成时间，2026-11-04 用户反馈定稿：终态记录是独立接口，不在 events 上叠过滤参数；旧版 podium 404 时回退 events 全量重放，同一 turn 只装一次不随重连重复下载）；queue 帧不进补洞序列，重连后以 `GET …/queue` 快照重建。
 
 ### 路由 server 参数（U5 起生效）
 

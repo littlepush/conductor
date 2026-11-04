@@ -87,9 +87,9 @@ export function listSessionMessages(server: ServerEntry, sessionId: string, pagi
 }
 
 /**
- * GET …/events：原始事件顺序翻页（after_seq 补洞游标；排障 / 客户端补洞）。
- * exclude：要剔除的事件名列表（服务端 SQL 级过滤，seq 出现空洞是预期行为）；
- * 闭合 turn 的历史装载传 ["message_chunk"]——正文以聚合消息为准，不重放流式块。
+ * GET …/events：原始事件顺序翻页（after_seq 补洞游标；排障 / 客户端补洞，
+ * 以及进行中 turn 的断线重放）。终态 turn 的记录装载走 getTurnSnapshot
+ * （2026-11-04 用户反馈：终态记录应是独立接口，不在 events 上叠过滤参数）。
  */
 export function listEvents(
   server: ServerEntry,
@@ -97,18 +97,49 @@ export function listEvents(
   turnId: string,
   afterSeq: number,
   limit = 1000,
-  exclude?: string[],
 ): Promise<{ items: StoredEvent[] }> {
-  const params = new URLSearchParams();
-  params.set("after_seq", String(afterSeq));
-  params.set("limit", String(limit));
-  if (exclude && exclude.length > 0) {
-    params.set("exclude", exclude.join(","));
-  }
   return get<{ items: StoredEvent[] }>(
     server,
-    `/api/sessions/${sessionId}/turns/${turnId}/events?${params.toString()}`,
+    `/api/sessions/${sessionId}/turns/${turnId}/events?after_seq=${afterSeq}&limit=${limit}`,
   );
+}
+
+/** GET …/snapshot 的返回（终态 turn 的记录快照，结构化最终状态）。 */
+export interface TurnSnapshot {
+  /** 每个工具调用一条最终快照（快照字段 + job_id / step_id / subagent 归属） */
+  tool_calls: Array<
+    Partial<ToolCallSnapshot> & { tool_call_id: string; job_id: string | null; step_id: string | null; subagent: string | null }
+  >;
+  /** 上下文 token 采样（used 相同的连续双发已在服务端合并） */
+  usage: Array<{ ts: string; used: number; size: number | null; cost: { amount: number; currency: string } | null }>;
+  /** 人工请求记录（+ ts / subagent） */
+  human_requests: Array<{ request_id: string; [key: string]: unknown }>;
+}
+
+/** 工具调用最终快照的字段（与 tool_call 事件 payload.data 同构）。 */
+export interface ToolCallSnapshot {
+  tool_call_id: string;
+  title: string | null;
+  name: string | null;
+  kind: string | null;
+  action: string;
+  targets: unknown[] | null;
+  status: string;
+  background: boolean;
+  content: unknown;
+  locations: unknown;
+  started_at: string | null;
+  ended_at: string | null;
+  raw: unknown;
+}
+
+/**
+ * GET …/snapshot：终态 turn 的记录快照（结构化最终状态，一次返回；
+ * 2026-11-04 用户反馈：终态不需要逐补丁重放）。旧版 podium 没有这个端点
+ * （404），调用方按需回退到 events 全量重放。
+ */
+export function getTurnSnapshot(server: ServerEntry, sessionId: string, turnId: string): Promise<TurnSnapshot> {
+  return get<TurnSnapshot>(server, `/api/sessions/${sessionId}/turns/${turnId}/snapshot`);
 }
 
 /** GET …/jobs：job 列表（seq 升序；含 step 与 formatter 两类）。 */

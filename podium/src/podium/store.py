@@ -85,6 +85,104 @@ def _row_to_dict(row: aiosqlite.Row, cursor: aiosqlite.Cursor) -> dict[str, Any]
     }
 
 
+# 工具调用终态集合（与前端 isToolTerminal 同口径）：终态补丁的 ts 可作为
+# ended_at 的合成来源（快照缺时间字段时）
+_TOOL_TERMINAL_STATUSES = ("completed", "failed", "cancelled")
+
+
+def _fold_event_rows(rows: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """折叠事件流（配合 turn_snapshot_rows；纯函数便于测试）。
+
+    背景（2026-11-04 用户反馈）：终态 turn 的历史装载此前逐补丁重放，实测一个
+    turn 的 193 个工具调用被上报 633 次（每次补丁都带全量快照），打开会话要拉
+    2.17MB。终态 turn 的最终状态服务端可以直接给出——按 seq 升序折叠：
+
+    - tool_call：同一 tool_call_id 只保留最后一个补丁（快照是全量替换语义，
+      最后补丁带完整 raw / content），并把首个补丁的 ts 写进 payload.data.
+      started_at（快照缺时）、最后补丁的 ts 写进 payload.data.ended_at
+      （快照缺时且最终状态为终态）——前端 toolDuration 的两个时间字段真实
+      上报里缺失（实测 193 个全缺），折叠时补上，单事件即含完整时长信息；
+    - usage：used 相同的连续采样只保留最后一条（zcode 同一次上报双发一条
+      size=0、一条带窗口大小，used 相同，双发合并后前端按相邻差算的步进
+      增量才正确）；
+    - 其余事件（user_input / final_response / human_request 等单发事件）原样。
+
+    输出保持 seq 升序；折叠 tool_call / usage 的 seq 取组内最后一个补丁的 seq。
+    帧形态异常的行（payload 解析失败 / tool_call 缺 tool_call_id）原样保留，
+    不做折叠假设。
+    """
+    # 第一遍：分组与合成数据
+    tool_first_ts: dict[str, str] = {}
+    tool_last_row: dict[str, dict[str, Any]] = {}
+    tool_passthrough: set[int] = set()  # 形态异常的 tool_call 行 seq（原样保留）
+    usage_keep_seq: set[int] = set()
+    prev_usage: tuple[int, Any] | None = None  # (seq, used)
+
+    for row in rows:
+        event = row["event"]
+        if event == "tool_call":
+            data = _event_payload_data(row)
+            tool_call_id = data.get("tool_call_id") if isinstance(data, dict) else None
+            if not isinstance(tool_call_id, str) or not tool_call_id:
+                tool_passthrough.add(row["seq"])
+                continue
+            if tool_call_id not in tool_first_ts:
+                tool_first_ts[tool_call_id] = row["ts"]
+            tool_last_row[tool_call_id] = row
+        elif event == "usage":
+            data = _event_payload_data(row)
+            used = data.get("used") if isinstance(data, dict) else None
+            if prev_usage is not None and prev_usage[1] == used:
+                usage_keep_seq.discard(prev_usage[0])
+            usage_keep_seq.add(row["seq"])
+            prev_usage = (row["seq"], used)
+
+    # 第二遍：按 seq 序输出（折叠 tool_call 落在其最后补丁的位置）
+    out: list[dict[str, Any]] = []
+    for row in rows:
+        event = row["event"]
+        seq = row["seq"]
+        if event == "tool_call" and seq not in tool_passthrough:
+            tool_call_id = _event_payload_data(row).get("tool_call_id")
+            if tool_last_row[tool_call_id]["seq"] != seq:
+                continue  # 非最后补丁：折叠掉
+            out.append(_folded_tool_call_row(row, tool_first_ts[tool_call_id]))
+            continue
+        if event == "usage" and seq not in usage_keep_seq:
+            continue  # 同值连续段的非末条：折叠掉
+        out.append(row)
+    return out
+
+
+def _event_payload_data(row: dict[str, Any]) -> Any:
+    """解析事件行 payload_json 的 data 字段；解析失败返回 None（调用方按异常形态透传）。"""
+    try:
+        return json.loads(row["payload_json"]).get("data")
+    except (TypeError, ValueError):
+        return None
+
+
+def _folded_tool_call_row(row: dict[str, Any], first_ts: str) -> dict[str, Any]:
+    """最终补丁行 → 折叠行：payload.data 补上合成时间（缺哪项补哪项）。
+
+    payload 的其余键与序列化口径（ensure_ascii=False）保持不变；data 里已有
+    的时间字段（部分 provider 自带）一律不动。
+    """
+    folded = dict(row)
+    payload = json.loads(row["payload_json"])
+    data = payload.get("data")
+    if isinstance(data, dict):
+        data = dict(data)
+        if not data.get("started_at"):
+            data["started_at"] = first_ts
+        status = data.get("status")
+        if not data.get("ended_at") and status in _TOOL_TERMINAL_STATUSES:
+            data["ended_at"] = row["ts"]
+        payload["data"] = data
+        folded["payload_json"] = json.dumps(payload, ensure_ascii=False)
+    return folded
+
+
 class Store:
     """The SQL read/write collection: holds one aiosqlite connection; every method is a thin SQL wrapper."""
 
@@ -1201,31 +1299,29 @@ class Store:
         *,
         after_seq: int = 0,
         limit: int,
-        exclude: list[str] | None = None,
     ) -> list[dict[str, Any]]:
         """Sequential paging of the raw events of a turn (seq > after_seq, ascending; §8.3 events endpoint).
 
-        exclude: names of event types to omit from the paging (SQL-level filter).
-        The S2 history load for a closed turn passes exclude=["message_chunk"] —
-        the aggregated messages already carry the final text, replaying the
-        thousands of raw chunk events is pure load-time waste. Gaps in the seq
-        sequence are expected with exclusion; the after_seq cursor still advances
-        by the max returned seq, which stays consistent because later pages use
-        the same exclusion.
+        原始原子记录的顺序翻页：排障与进行中 turn 的补洞重放用。终态 turn 的
+        记录装载走 snapshot 端点（turn_snapshot_rows），不在这条接口上叠过滤
+        参数（2026-11-04 用户反馈：终态记录应是独立接口，而不是在 events 上
+        打 exclude / fold 补丁）。
         """
-        if exclude:
-            placeholders = ", ".join("?" for _ in exclude)
-            sql = (
-                "SELECT * FROM events WHERE turn_id = ? AND seq > ? "
-                f"AND event NOT IN ({placeholders}) ORDER BY seq LIMIT ?"
-            )
-            params: tuple[Any, ...] = (turn_id, after_seq, *exclude, limit)
-        else:
-            sql = "SELECT * FROM events WHERE turn_id = ? AND seq > ? ORDER BY seq LIMIT ?"
-            params = (turn_id, after_seq, limit)
-        async with self._conn.execute(sql, params) as cursor:
+        sql = "SELECT * FROM events WHERE turn_id = ? AND seq > ? ORDER BY seq LIMIT ?"
+        async with self._conn.execute(sql, (turn_id, after_seq, limit)) as cursor:
             rows = await cursor.fetchall()
         return [_row_to_dict(row, cursor) for row in rows]
+
+    async def turn_snapshot_rows(self, turn_id: str) -> list[dict[str, Any]]:
+        """终态快照的折叠事件流（snapshot 端点的数据源，2026-11-04 用户反馈）。
+
+        排除 message_chunk（正文以聚合消息为准，不参与快照）后全量折叠，不
+        翻页——快照是一次性的结构化返回，没有游标。折叠规则见 _fold_event_rows。
+        """
+        sql = "SELECT * FROM events WHERE turn_id = ? AND event != 'message_chunk' ORDER BY seq"
+        async with self._conn.execute(sql, (turn_id,)) as cursor:
+            rows = await cursor.fetchall()
+        return _fold_event_rows([_row_to_dict(row, cursor) for row in rows])
 
     async def insert_podium_event(
         self,

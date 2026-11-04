@@ -153,6 +153,7 @@ function makeTurnTimeline(overrides: Partial<TurnTimeline> & { turn: Turn }): Tu
     live: {},
     humanRequestId: null,
     humanRequests: [],
+    usage: [],
     artifacts: null,
     transitions: null,
     collapsed: false,
