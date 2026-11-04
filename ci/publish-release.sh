@@ -42,13 +42,9 @@ extract_rel_path() {
     fi
 }
 
-# 从各组件的 pyproject.toml 读版本号，写进 Release 描述
-read_version() {
-    sed -n 's/^version *= *"\([^"]*\)".*/\1/p' "$1" | head -n 1
-}
-PODIUM_V=$(read_version podium/pyproject.toml)
-BATON_V=$(read_version baton/pyproject.toml)
-MUSICAL_V=$(read_version musical/pyproject.toml)
+# 统一版本方案（VERSION.md）：四个包版本恒等于发布 tag 版本，Release 描述
+# 不再逐个读组件 pyproject（历史上就是这一步把过期的组件版本抄上了 Release 页），
+# 直接用 tag 版本一句话说明。
 
 api_post() {
     # 用法：api_post <接口路径> <curl 参数...>；输出「响应体 + 状态码」两段
@@ -108,10 +104,8 @@ echo "上传完成：$TARGZ_URL"
 DESCRIPTION=$(cat <<EOF
 Conductor ${VERSION} 发布。
 
-组件版本：
-- podium：${PODIUM_V}
-- baton：${BATON_V}
-- musical：${MUSICAL_V}
+本版本包含 podium、baton、musical 全部组件，版本号统一为 ${VERSION}
+（发版时由 ci/sync-versions.sh 统一写入全部版本定义点，方案见 VERSION.md）。
 
 安装包：
 - macOS（Apple Silicon）：$(basename "$DMG")

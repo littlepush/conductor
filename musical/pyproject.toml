@@ -1,6 +1,7 @@
 [project]
 name = "musical"
-version = "0.1.1"
+# 版本号不在本文件写死，从 src/conductor/musical/__init__.py 的 __version__ 读（统一版本方案见 VERSION.md）
+dynamic = ["version"]
 description = "conductor 的 Web 界面（musical）：React + Vite 构建，静态资源随包安装到 conductor/musical"
 readme = "README.md"
 requires-python = ">=3.11"
@@ -22,5 +23,9 @@ packages = ["src/conductor/musical"]
 # 前缀重写：src/ 前缀去掉后，wheel 内路径为 conductor/musical/（实测验证），
 # 满足「安装到 conductor/musical 下面」的约定；可编辑安装时把 musical/src 加进 sys.path。
 sources = ["src"]
+
+# 版本号从包源码的 __version__ 读（配合上方 dynamic = ["version"]）
+[tool.hatch.version]
+path = "src/conductor/musical/__init__.py"
 
 # 说明：ruff / pytest 等工具配置统一放在 uv workspace 根的 pyproject.toml，本文件只放项目元数据。

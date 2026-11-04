@@ -234,7 +234,6 @@ wheels = [
 
 [[package]]
 name = "baton"
-version = "1.0.0"
 source = { editable = "baton" }
 dependencies = [
     { name = "cryptography" },
@@ -367,7 +366,6 @@ wheels = [
 
 [[package]]
 name = "conductor"
-version = "0.1.0"
 source = { editable = "." }
 
 [package.dev-dependencies]
@@ -797,7 +795,6 @@ wheels = [
 
 [[package]]
 name = "musical"
-version = "0.1.1"
 source = { editable = "musical" }
 
 [[package]]
@@ -829,7 +826,6 @@ wheels = [
 
 [[package]]
 name = "podium"
-version = "0.1.1"
 source = { editable = "podium" }
 dependencies = [
     { name = "aiohttp" },

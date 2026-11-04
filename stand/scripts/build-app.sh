@@ -21,7 +21,7 @@
 #                                                       # （只改 Swift 时可全部复用，秒级重组装）
 #   stand/scripts/build-app.sh --app-only               # 只组 .app，不打 DMG（开发调试用）
 #   stand/scripts/build-app.sh --output <dmg路径>       # 指定 DMG 输出位置
-#   stand/scripts/build-app.sh --version <版本号>       # 覆盖版本号（默认读 podium/pyproject.toml）
+#   stand/scripts/build-app.sh --version <版本号>       # 覆盖版本号（默认读根包 __init__.py 的 __version__）
 #
 #   签名模式由 CONDUCTOR_SIGN_MODE 控制（auto / developer-id / ad-hoc，
 #   默认 auto：证书与公证凭证齐备走完整链，缺任一回退临时签名；详见 sign-notarize.sh --help）
@@ -36,8 +36,9 @@
 #   stand/dist/Conductor.app                            # 可直接运行的 .app（Resources 三件套自包含）
 #   stand/dist/Conductor-<版本>-macos-<架构>.dmg        # 发布镜像（--app-only 时不产出）
 #
-# 版本号单一来源：podium/pyproject.toml 的 version 字段——与 make-release.sh
-# 的发布包版本同源（根 pyproject.toml 只是 workspace 元数据，podium 才是发布版本源）。
+# 版本号单一来源：根包 src/conductor/__init__.py 的 __version__（统一版本方案，
+# 四个包共用一个版本号）——与 make-release.sh 的发布包版本同源；CI 发版时由
+# make-release.sh --version 注入 tag 版本覆盖。
 set -euo pipefail
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
@@ -86,22 +87,18 @@ while [[ $# -gt 0 ]]; do
 done
 
 # ---------------------------------------------------------------------------
-# 版本号：发布版本读 podium/pyproject.toml（与 make-release.sh 同源），
-# 各构建阶段打印自己的组件版本（baton / musical 各读各的 pyproject.toml）
+# 版本号：统一版本方案（VERSION.md）——四个包（conductor / baton / podium /
+# musical）版本恒等于根包 __init__.py 的 __version__（与 make-release.sh 同源），
+# 各构建阶段打印的组件版本都直接用这一个数
 # ---------------------------------------------------------------------------
 
-read_toml_version() {
-    sed -n 's/^version *= *"\([^"]*\)".*/\1/p' "$1" | head -n 1
+read_root_version() {
+    sed -n 's/^__version__ *= *"\([^"]*\)".*/\1/p' "$1" | head -n 1
 }
 
-PODIUM_PYPROJECT="${REPO_ROOT}/podium/pyproject.toml"
-BATON_PYPROJECT="${REPO_ROOT}/baton/pyproject.toml"
-MUSICAL_PYPROJECT="${REPO_ROOT}/musical/pyproject.toml"
-VERSION="${VERSION:-$(read_toml_version "${PODIUM_PYPROJECT}")}"
-[ -n "${VERSION}" ] || { echo "错误：${PODIUM_PYPROJECT} 里读不到 version" >&2; exit 1; }
-PODIUM_VERSION="$(read_toml_version "${PODIUM_PYPROJECT}")"
-BATON_VERSION="$(read_toml_version "${BATON_PYPROJECT}")"
-MUSICAL_VERSION="$(read_toml_version "${MUSICAL_PYPROJECT}")"
+ROOT_INIT="${REPO_ROOT}/src/conductor/__init__.py"
+VERSION="${VERSION:-$(read_root_version "${ROOT_INIT}")}"
+[ -n "${VERSION}" ] || { echo "错误：${ROOT_INIT} 里读不到 __version__" >&2; exit 1; }
 
 # ---------------------------------------------------------------------------
 # 前置检查：构建工具链（musical 复用产物时不查 Node）
@@ -149,10 +146,10 @@ fi
 # ---------------------------------------------------------------------------
 
 if [[ -n "${BATON_DIR}" ]]; then
-    echo "==> [1/5] baton ${BATON_VERSION}：复用现成产物 ${BATON_DIR}（跳过构建）"
+    echo "==> [1/5] baton ${VERSION}：复用现成产物 ${BATON_DIR}（跳过构建）"
     [[ -x "${BATON_DIR}/baton" ]] || { echo "错误：${BATON_DIR}/baton 不存在或不可执行" >&2; exit 1; }
 else
-    echo "==> [1/5] 构建 baton ${BATON_VERSION}（uv run pyinstaller baton.spec）"
+    echo "==> [1/5] 构建 baton ${VERSION}（uv run pyinstaller baton.spec）"
     # 清掉旧的 onedir 产物：PyInstaller 拒绝覆盖非空输出目录，陈旧产物也不该残留
     rm -rf "${REPO_ROOT}/dist/baton"
     (cd "${REPO_ROOT}" && uv run pyinstaller baton.spec)
@@ -164,10 +161,10 @@ fi
 # ---------------------------------------------------------------------------
 
 if [[ -n "${PODIUM_DIR}" ]]; then
-    echo "==> [2/5] podium ${PODIUM_VERSION}：复用现成产物 ${PODIUM_DIR}（跳过构建）"
+    echo "==> [2/5] podium ${VERSION}：复用现成产物 ${PODIUM_DIR}（跳过构建）"
     [[ -x "${PODIUM_DIR}/podium" ]] || { echo "错误：${PODIUM_DIR}/podium 不存在或不可执行" >&2; exit 1; }
 else
-    echo "==> [2/5] 构建 podium ${PODIUM_VERSION}（uv run pyinstaller podium.spec，不设 PODIUM_WEBROOT）"
+    echo "==> [2/5] 构建 podium ${VERSION}（uv run pyinstaller podium.spec，不设 PODIUM_WEBROOT）"
     # 清掉旧的 onedir 产物：PyInstaller 拒绝覆盖非空输出目录，陈旧产物也不该残留
     rm -rf "${REPO_ROOT}/dist/podium"
     # env -u 显式撤掉 PODIUM_WEBROOT：musical 独立进 .app 的 Resources，
@@ -182,10 +179,10 @@ fi
 
 MUSICAL_SRC="${REPO_ROOT}/musical/src/conductor/musical"
 if [[ -n "${MUSICAL_DIR}" ]]; then
-    echo "==> [3/5] musical ${MUSICAL_VERSION}：复用现成产物 ${MUSICAL_DIR}（跳过构建）"
+    echo "==> [3/5] musical ${VERSION}：复用现成产物 ${MUSICAL_DIR}（跳过构建）"
     [[ -f "${MUSICAL_DIR}/index.html" ]] || { echo "错误：${MUSICAL_DIR}/index.html 不存在，不是有效的 musical 构建产物" >&2; exit 1; }
 else
-    echo "==> [3/5] 构建 musical ${MUSICAL_VERSION}（npm ci + npm run build）"
+    echo "==> [3/5] 构建 musical ${VERSION}（npm ci + npm run build）"
     (cd "${REPO_ROOT}/musical/frontend" && npm ci && npm run build)
     MUSICAL_DIR="${MUSICAL_SRC}"
 fi
@@ -235,8 +232,8 @@ cp -R "${RESOURCE_BUNDLE}" "${APP_DIR}/Contents/Resources/Stand_Stand.bundle"
 cp -R "${PODIUM_DIR}" "${APP_DIR}/Contents/Resources/podium"
 cp -R "${BATON_DIR}" "${APP_DIR}/Contents/Resources/baton"
 cp -R "${MUSICAL_DIR}" "${APP_DIR}/Contents/Resources/musical"
-# 版本标记：取 musical/pyproject.toml 的版本，供排查与将来诊断展示
-printf '%s\n' "${MUSICAL_VERSION}" > "${APP_DIR}/Contents/Resources/musical/.musical-version"
+# 版本标记：统一版本（与 Info.plist、二进制 --version 同一个数），供排查与将来诊断展示
+printf '%s\n' "${VERSION}" > "${APP_DIR}/Contents/Resources/musical/.musical-version"
 
 # 无双份守卫：musical 已独立进 Resources，podium onedir 里不允许再出现
 # 内嵌的 conductor/musical（那是旧打包方式留下的双份，会让 webroot 判定混乱）

@@ -40,14 +40,15 @@
 #     |                          #   no musical embedded - three independent products)
 #     |-- baton/                 # onedir directory (launcher at baton/baton)
 #     |-- musical/               # musical build output (index.html + assets)
-#     |   `-- .musical-version   # musical version (read by the installer for its marker)
+#     |   `-- .musical-version   # unified version (read by the installer for its marker)
 #     |-- install.sh / uninstall.sh
 #     `-- README.txt             # quick-start instructions
 #
 # Written in the POSIX sh subset (no bash extensions); works with the
 # bash 3.2 shipped by macOS.
-# Version numbers come from podium/pyproject.toml and musical/pyproject.toml;
-# override with --version.
+# The version number comes from the __version__ in src/conductor/__init__.py
+# (unified versioning: conductor / baton / podium / musical all share it,
+# see VERSION.md); override with --version.
 
 set -eu
 
@@ -59,8 +60,10 @@ SCRIPT_DIR=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)
 REPO_ROOT=$(CDPATH= cd -- "${SCRIPT_DIR}/.." && pwd)
 
 MUSICAL_WEB_SRC="${REPO_ROOT}/musical/src/conductor/musical"
-PODIUM_PYPROJECT="${REPO_ROOT}/podium/pyproject.toml"
-MUSICAL_PYPROJECT="${REPO_ROOT}/musical/pyproject.toml"
+# Single source of the unified version: the __version__ in the root package
+# __init__.py (the root pyproject uses dynamic version, so the number lives
+# only in __init__.py; all four packages share it, see VERSION.md)
+ROOT_INIT="${REPO_ROOT}/src/conductor/__init__.py"
 
 # Staging directories live in the repo's .opencode/tmp (project convention:
 # temporary files only go there; .opencode/ is not tracked by git and may not
@@ -163,23 +166,18 @@ WINDOWS_DIST_DIR=${WINDOWS_DIST_DIR:-${REPO_ROOT}/dist/windows}
 # Pre-checks: version numbers, binaries, web assets
 # ---------------------------------------------------------------------------
 
-# Read the version = "x.y.z" line from a pyproject.toml
-read_toml_version() {
-    sed -n 's/^version *= *"\([^"]*\)".*/\1/p' "$1" | head -n 1
+# Read the __version__ = "x.y.z" line from the root package __init__.py
+read_root_version() {
+    sed -n 's/^__version__ *= *"\([^"]*\)".*/\1/p' "$1" | head -n 1
 }
 
-[ -f "$PODIUM_PYPROJECT" ] || die "${PODIUM_PYPROJECT} not found (run from the repo root)"
-[ -f "$MUSICAL_PYPROJECT" ] || die "${MUSICAL_PYPROJECT} not found (run from the repo root)"
+[ -f "$ROOT_INIT" ] || die "${ROOT_INIT} not found (run from the repo root)"
 
-PODIUM_VERSION=$(read_toml_version "$PODIUM_PYPROJECT")
-MUSICAL_VERSION=$(read_toml_version "$MUSICAL_PYPROJECT")
-BATON_VERSION=$(read_toml_version "${REPO_ROOT}/baton/pyproject.toml")
-[ -n "$PODIUM_VERSION" ] || die "no version found in ${PODIUM_PYPROJECT}"
-[ -n "$MUSICAL_VERSION" ] || die "no version found in ${MUSICAL_PYPROJECT}"
-[ -n "$BATON_VERSION" ] || die "no version found in ${REPO_ROOT}/baton/pyproject.toml"
+ROOT_VERSION=$(read_root_version "$ROOT_INIT")
+[ -n "$ROOT_VERSION" ] || die "no __version__ found in ${ROOT_INIT}"
 
-# The release package version follows podium (the whole package ships with the server)
-VERSION=${VERSION_OVERRIDE:-$PODIUM_VERSION}
+# The release package version is the unified version shared by all four packages
+VERSION=${VERSION_OVERRIDE:-$ROOT_VERSION}
 
 OUTPUT_DIR=${OUTPUT_DIR:-${REPO_ROOT}/dist}
 mkdir -p "$OUTPUT_DIR"
@@ -215,7 +213,7 @@ if [ "$PLATFORM" = "macos" ]; then
         --version "$VERSION" --output "$ARCHIVE"
     echo ""
     echo "Release package created: ${ARCHIVE}"
-    echo "  Version: podium ${PODIUM_VERSION} / baton ${BATON_VERSION} / musical ${MUSICAL_VERSION}"
+    echo "  Version: ${VERSION} (unified across podium / baton / musical)"
     echo "  Platform: ${PLATFORM}-${ARCH}"
     echo "  Contents: Conductor.app (menu-bar app with embedded podium / baton / musical in Resources)"
     exit 0
@@ -269,9 +267,10 @@ chmod +x "${PKG_DIR}/podium/${PODIUM_EXE_NAME}" "${PKG_DIR}/baton/${BATON_EXE_NA
 
 # 2) musical: the musical build output copied as-is (a standalone product in
 #    the package, installed by the installer to $home/share/web);
-#    .musical-version is generated here for the installer marker
+#    .musical-version carries the unified version (the installer reads it
+#    into its version marker file)
 cp -R "${MUSICAL_WEB_SRC}/." "${PKG_DIR}/musical/"
-printf '%s\n' "$MUSICAL_VERSION" > "${PKG_DIR}/musical/.musical-version"
+printf '%s\n' "$VERSION" > "${PKG_DIR}/musical/.musical-version"
 
 # 3) Install scripts: shell scripts for Linux, PowerShell for Windows
 #    (the macOS branch exited above with the DMG)
@@ -292,7 +291,7 @@ else
     OPEN_HINT=""
 fi
 cat > "${PKG_DIR}/README.txt" <<EOF
-conductor ${VERSION} (podium ${PODIUM_VERSION} / musical ${MUSICAL_VERSION})
+conductor ${VERSION} (unified version across podium / baton / musical)
 Platform: ${PLATFORM}-${ARCH}
 
 Quick start:
@@ -343,6 +342,6 @@ fi
 
 echo ""
 echo "Release package created: ${ARCHIVE}"
-echo "  Version: podium ${PODIUM_VERSION} / musical ${MUSICAL_VERSION}"
+echo "  Version: ${VERSION} (unified across podium / baton / musical)"
 echo "  Platform: ${PLATFORM}-${ARCH}"
 echo "  Contents: podium/ and baton/ (onedir apps), musical/ (with .musical-version), install scripts, README.txt"

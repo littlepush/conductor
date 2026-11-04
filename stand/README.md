@@ -35,10 +35,10 @@ stand/scripts/build-app.sh --podium-dir <dir> --baton-dir <dir> --musical-dir <d
                                                         # 复用现成产物目录，跳过对应构建
                                                         # （只改 Swift 时可全部复用，秒级重组装）
 stand/scripts/build-app.sh --output <dmg路径>           # 指定 DMG 输出位置
-stand/scripts/build-app.sh --version <版本号>           # 覆盖版本号（默认读 podium/pyproject.toml，与 make-release.sh 同源）
+stand/scripts/build-app.sh --version <版本号>           # 覆盖版本号（默认读根包 __init__.py 的 __version__，与 make-release.sh 同源）
 ```
 
-五个阶段按序执行并各自打印组件版本号：
+五个阶段按序执行，各阶段打印统一版本号（四个包共用一个版本，见根目录 VERSION.md）：
 
 1. **baton**：`uv run pyinstaller baton.spec` → `dist/baton`；
 2. **podium**：`uv run pyinstaller podium.spec` → `dist/podium`。**不设 `PODIUM_WEBROOT`**（脚本会显式撤掉该环境变量）：musical 独立进 .app 的 Resources，podium onedir 里不允许内嵌 musical（无双份是硬约束，组装时校验）；

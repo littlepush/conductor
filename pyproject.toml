@@ -1,6 +1,8 @@
 [project]
 name = "conductor"
-version = "0.1.0"
+# 版本号不在本文件写死，从 src/conductor/__init__.py 的 __version__ 读
+# （ci/sync-versions.sh 发版时统一改写四个包，版本永远一致，见 VERSION.md）
+dynamic = ["version"]
 description = "串联多 Agent 编排 workflow，让不同 Agent 合作与竞争地完成用户交付的任务"
 readme = "README.md"
 requires-python = ">=3.11"
@@ -42,6 +44,10 @@ build-backend = "hatchling.build"
 
 [tool.hatch.build.targets.wheel]
 packages = ["src/conductor"]
+
+# 版本号从包源码的 __version__ 读（配合上方 dynamic = ["version"]）
+[tool.hatch.version]
+path = "src/conductor/__init__.py"
 
 # ---- Ruff：格式化 + 静态检查 ----
 [tool.ruff]

@@ -1,5 +1,6 @@
 #!/usr/bin/env bash
-# bump-tag：本地发版工具——推导下一个发布版本号，用 glab 在 GitLab 上创建 tag。
+# bump-tag：本地发版工具——推导下一个发布版本号，统一仓库全部版本定义点，
+# 生成发版提交，然后用 glab 在 GitLab 上创建 tag。
 # 在本地 main 分支运行；tag 创建成功后，GitLab 会自动启动 tag 流水线打包并发布 Release。
 # 本脚本不直接用 git push 推 tag，统一走 glab（本机已配置 glab，
 # GitLab 地址 https://code.impush.cc），这样 tag 的创建与后续流水线查询
@@ -9,16 +10,23 @@
 #   ./ci/bump-tag.sh                 # 自动推导：GitLab 最新 release 的 patch 位加一
 #   ./ci/bump-tag.sh --minor         # 自动推导：最新 release 的 minor 位加一（patch 归零）
 #   ./ci/bump-tag.sh 0.2.0           # 显式指定版本
-#   ./ci/bump-tag.sh --dry-run       # 干跑：只做前置检查和版本推导，不真正创建 tag
+#   ./ci/bump-tag.sh --dry-run       # 干跑：只做前置检查、版本推导与版本统一预览，不提交不打 tag
 #   ./ci/bump-tag.sh --dry-run 0.2.0
 #
 # 版本推导顺序（从高到低）：
 #   1. 命令行参数有值（可带 v 前缀）就直接使用；
 #   2. 否则取 GitLab releases 里最新的版本，按 --major / --minor / --patch
 #      （默认 patch）指定的位加一，更低的位归零；
-#   3. 一个 release 都没有（首次发版）时，读 podium/pyproject.toml 的版本号
-#      直接作为第一个发布版本，不做加一。
+#   3. 一个 release 都没有（首次发版）时，读根包 src/conductor/__init__.py 的
+#      __version__ 直接作为第一个发布版本，不做加一。
 # 任何路径推出目标 tag 后统一守卫：tag 已存在就报错退出。
+#
+# 统一版本方案（详见 VERSION.md）：conductor / baton / podium / musical 四个包的
+# 版本号永远等于发布 tag 版本。本脚本推出目标版本后先调 ci/sync-versions.sh 把
+# 全部版本定义点改写成目标版本，有改动就生成发版提交（chore(release): vX.Y.Z）
+# 推到 main，再基于这个提交创建 tag——AGENTS.md 对这类脚本产生的发版提交有
+# 明确例外条款。这样 Release 描述、二进制 --version、.musical-version 标记、
+# Info.plist 全部天然一致，不存在各组件版本各自漂移的问题。
 set -euo pipefail
 
 # 干跑开关与升级位：--dry-run 只做检查和推导；--major / --minor / --patch
@@ -42,6 +50,12 @@ if ! command -v glab >/dev/null 2>&1; then
 fi
 if ! glab auth status >/dev/null 2>&1; then
     echo "错误：glab 未登录或凭据无效，请先执行 glab auth login。" >&2
+    exit 1
+fi
+
+# 版本统一与 uv.lock 检查都要用 uv，提前确认
+if ! command -v uv >/dev/null 2>&1; then
+    echo "错误：找不到 uv 命令（ci/sync-versions.sh 需要），请先安装 uv。" >&2
     exit 1
 fi
 
@@ -78,9 +92,9 @@ if [ "$LOCAL_HEAD" != "$REMOTE_HEAD" ]; then
     exit 1
 fi
 
-# 从 podium/pyproject.toml 读 version = "x.y.z"
-read_podium_version() {
-    sed -n 's/^version *= *"\([^"]*\)".*/\1/p' podium/pyproject.toml | head -n 1
+# 读根包的 __version__（根 pyproject 是 dynamic version，版本只写在 __init__.py）
+read_root_version() {
+    sed -n 's/^__version__ *= *"\([^"]*\)".*/\1/p' src/conductor/__init__.py | head -n 1
 }
 
 # 拉全量 tag 历史，保证 tag 已存在等守卫基于完整历史
@@ -113,13 +127,13 @@ else
         esac
         echo "GitLab 最新 release 是 ${LATEST_RELEASE}，${BUMP_PART} 位加一得：${NEXT_VERSION}"
     else
-        # 路径三：没有任何 release，回退用 podium 的版本号当第一个发布版本，不做加一
-        NEXT_VERSION=$(read_podium_version)
+        # 路径三：没有任何 release，回退用根包版本号当第一个发布版本，不做加一
+        NEXT_VERSION=$(read_root_version)
         if [ -z "$NEXT_VERSION" ]; then
-            echo "错误：GitLab 上没有任何 release，且 podium/pyproject.toml 里读不到版本号。" >&2
+            echo "错误：GitLab 上没有任何 release，且 src/conductor/__init__.py 里读不到 __version__。" >&2
             exit 1
         fi
-        echo "GitLab 上没有任何 release，回退使用 podium/pyproject.toml 的版本号：$NEXT_VERSION"
+        echo "GitLab 上没有任何 release，回退使用根包 __version__：$NEXT_VERSION"
     fi
 fi
 
@@ -135,15 +149,43 @@ if git ls-remote --tags origin "refs/tags/$TAG" | grep -q "$TAG"; then
     exit 1
 fi
 
-# 干跑模式：打印将要执行的创建动作与打 tag 的目标提交，到此结束
+# ---- 版本统一 + 发版提交 ----
+# 先把仓库全部版本定义点改写成目标版本；有改动就生成发版提交推到 main，
+# tag 打在发版提交上（版本号与对应代码在同一个提交里，git log 直接可读）
 if [ "$DRY_RUN" = "1" ]; then
-    echo "（干跑）前置检查全部通过，目标版本：${TAG}，将基于 main 当前提交 ${LOCAL_HEAD:0:12} 创建。"
-    echo "（干跑）实际执行时将通过 glab 调用：POST /projects/:id/repository/tags（tag_name=$TAG, ref=${LOCAL_HEAD}）"
+    echo ""
+    echo "（干跑）前置检查全部通过，目标版本：${TAG}。"
+    echo "（干跑）下面预览版本统一将产生的改动（展示后恢复文件，不提交）："
+    ./ci/sync-versions.sh "$NEXT_VERSION" --dry-run
+    echo ""
+    echo "（干跑）实际执行时：若上述有改动，将以 chore(release): ${TAG} 提交并推到 main，"
+    echo "        tag 打在发版提交上；无改动则直接基于 main 当前提交 ${LOCAL_HEAD:0:12} 创建 tag。"
     exit 0
 fi
 
-# 用 glab 在 GitLab 上创建 tag：挂在本地 main 当前提交上，保证 tag 内容
-# 与刚检查过的本地代码完全一致
+./ci/sync-versions.sh "$NEXT_VERSION"
+
+if [ -n "$(git status --porcelain)" ]; then
+    # 守卫：前置检查已保证工作区干净，这里出现的改动只能来自 sync-versions；
+    # 出现未跟踪文件（?? 开头）说明有预料外的情况，停下人工看
+    if git status --porcelain | grep -q '^??'; then
+        echo "错误：版本统一后出现了未跟踪文件，不是本脚本预期的改动，请人工检查：" >&2
+        git status --short >&2
+        exit 1
+    fi
+    echo "正在生成发版提交 chore(release): ${TAG} ..."
+    git add -u
+    git commit -m "chore(release): ${TAG}"
+    echo "正在推送发版提交到 origin/main ..."
+    git push origin main
+    # 发版提交成为新的 main 头，tag 打在它上面
+    LOCAL_HEAD=$(git rev-parse HEAD)
+else
+    echo "版本定义点已经全部是 ${NEXT_VERSION}，无需发版提交。"
+fi
+
+# 用 glab 在 GitLab 上创建 tag：挂在发版提交（或无改动时的 main 当前提交）上，
+# 保证 tag 内容与刚检查过、刚统一过版本的本地代码完全一致
 echo "正在通过 glab 创建 tag ${TAG}（指向 ${LOCAL_HEAD:0:12}）..."
 CREATE_RESPONSE=$(glab api \
     --method POST \

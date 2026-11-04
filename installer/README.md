@@ -53,8 +53,9 @@ installer/make-release.sh --platform windows    # 交叉组装 Windows 的 zip
 - `--platform windows` 走交叉组装：脚本与 musical 目录在本机打包成 zip，
   Windows 二进制需要在 Windows 机器上构建后放进 `dist/windows/`
   （可用环境变量 `WINDOWS_DIST_DIR` 改目录）；
-- 版本号取自 `podium/pyproject.toml`（发布包版本）与 `musical/pyproject.toml`
-  （写入 `musical/.musical-version`），可用 `--version` 覆盖；
+- 版本号取根包 `src/conductor/__init__.py` 的 `__version__`（统一版本方案，
+  四个包共用一个版本，见根目录 `VERSION.md`），同一版本写入
+  `musical/.musical-version`，可用 `--version` 覆盖；
 - 输出：`dist/Conductor-<版本>-macos-<架构>.dmg`（macOS）、
   `dist/conductor-<版本>-linux-<架构>.tar.gz`（Linux）或
   `.zip`（Windows）。

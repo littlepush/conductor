@@ -90,6 +90,7 @@ conductor/
   - 新功能：`feat/<简短描述>`
   - Bug 修复：`fix/<简短描述>`
   - 文档更新：`doc/<简短描述>`
+- **唯一例外——发版提交**：`./ci/bump-tag.sh` 发版时自动产生的 `chore(release): vX.Y.Z` 提交可以直接落在 `main`（只包含版本号行的统一改写，由 `ci/sync-versions.sh` 生成，方案见 `VERSION.md`）；除此之外任何人不得在 `main` 上直接提交。
 - 提交信息遵循 Conventional Commits：`feat: 新增 workflow 重试机制`，说清楚"改了什么"和"为什么改"。
 - 每完成一个逻辑完整的模块就提交一次，保证随时可以回滚。
 - 禁止提交：敏感信息（密钥、密码、Token、内网地址）、大型二进制文件、无关的调试日志。

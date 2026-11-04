@@ -136,8 +136,9 @@ flowchart LR
   不存在，命中即报错拒绝；
 - 前置检查：`uv`、`node`（20.19+ 或 22.12+，Vite 7 要求，仅现场构建 musical 时
   需要）、Xcode 命令行工具，缺失时报明确错误；
-- 版本号：发布版本读 `podium/pyproject.toml`（与 make-release.sh 同源），
-  `.musical-version` 取 `musical/pyproject.toml` 写入 `Resources/musical/`。
+- 版本号：统一版本方案（见根目录 `VERSION.md`）——四个包共用根包
+  `src/conductor/__init__.py` 的 `__version__`（与 make-release.sh 同源），
+  `.musical-version` 写同一版本到 `Resources/musical/`。
 
 ## 轮询周期表
 
