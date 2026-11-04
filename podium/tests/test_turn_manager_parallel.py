@@ -115,10 +115,13 @@ async def test_resolve_token_per_branch(env) -> None:
 
 
 @pytest.mark.asyncio
-async def test_cancel_multicasts_to_all_contexts(env) -> None:
+async def test_cancel_multicasts_to_all_contexts(env, monkeypatch) -> None:
     """Cancel multicast: sets the orchestration-handle flag + sends command frames to every in-flight context
     one by one / terminates processes; the returned means takes the highest priority (once any context used
-    the command channel it reports "command", regardless of traversal order)."""
+    the command channel it reports "command", regardless of the context traversal order)."""
+    # The escalation window is compressed to 50ms: this case's contexts never leave the in-flight table,
+    # and the command path waits out the window and re-SIGTERMs the surviving processes (the assertion is unaffected)
+    monkeypatch.setattr("podium.turn_manager.CANCEL_COMMAND_ESCALATE_SECONDS", 0.05)
     _store, manager = env
     handle = OrchestrationHandle()
     branch_a = make_ctx("tn_1", "job_a", handle)
@@ -150,6 +153,63 @@ async def test_cancel_via_sigterm_when_no_connection(env) -> None:
     via = await manager.cancel(branch_a)
     assert via == "sigterm"
     assert branch_a.process.killed is True and branch_b.process.killed is True
+
+
+# ---- Command-path escalation (cancel sent but ignored by the agent -> timed SIGTERM) ----
+
+
+@pytest.mark.asyncio
+async def test_cancel_command_ignored_escalates_to_sigterm(env, monkeypatch) -> None:
+    """The command path sends cancel_turn but the turn never reaches terminal state: after the escalation window
+    elapses, SIGTERM the still-alive baton processes (the scenario where zcode silently ignores session/stop)."""
+    monkeypatch.setattr("podium.turn_manager.CANCEL_COMMAND_ESCALATE_SECONDS", 0.05)
+    _store, manager = env
+    branch = make_ctx("tn_1", "job_a")
+    branch.connection = _FakeConnection()
+    branch.process = _FakeProcess()
+    manager.adopt_job_context(branch)
+    via = await manager.cancel(branch)
+    # cancel_via reports the means the cancel was issued through (the command channel); the escalation is a
+    # reliability action of this layer, seen in the logs rather than in the return value
+    assert via == "command"
+    assert branch.connection.sent[0]["cmd"] == "cancel_turn"
+    assert branch.process.killed is True
+
+
+@pytest.mark.asyncio
+async def test_cancel_command_honored_in_time_does_not_escalate(env) -> None:
+    """The turn leaves the in-flight table within the escalation window (the terminal-state write completed):
+    the command path took effect, and the processes are not SIGTERMed."""
+    _store, manager = env
+    branch = make_ctx("tn_1", "job_a")
+    branch.connection = _FakeConnection()
+    branch.process = _FakeProcess()
+    manager.adopt_job_context(branch)
+
+    async def leave_active() -> None:
+        # Simulate the timely wrap-up path of _finalize: release the in-flight contexts 20ms after cancel
+        await asyncio.sleep(0.02)
+        manager.release_job_context(branch)
+
+    asyncio.get_running_loop().create_task(leave_active())
+    via = await manager.cancel(branch)
+    assert via == "command"
+    assert branch.process.killed is False
+
+
+@pytest.mark.asyncio
+async def test_cancel_command_without_live_process_skips_escalation_wait(env) -> None:
+    """The turn has no surviving processes (open_turn registered without spawning / the process already exited
+    and is reconciling): the escalation wait is skipped directly, and cancel does not stall on the window."""
+    _store, manager = env
+    branch = make_ctx("tn_1", "job_a")
+    branch.connection = _FakeConnection()
+    manager.adopt_job_context(branch)
+    started = asyncio.get_running_loop().time()
+    via = await manager.cancel(branch)
+    elapsed = asyncio.get_running_loop().time() - started
+    assert via == "command"
+    assert elapsed < 0.3  # without the skip, this would wait out the full 1-second window here
 
 
 @pytest.mark.asyncio

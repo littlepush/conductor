@@ -70,6 +70,14 @@ logger = logging.getLogger("podium.turn")
 # deriving the name from the uri before sending to ACP agents).
 ALLOWED_PROMPT_BLOCK_TYPES = {"text", "resource_link"}
 SHUTDOWN_GRACE_SECONDS = 10.0
+# 取消命令路径的升级窗口（§6.5）：cancel_turn 命令发出后最多等这么久，回合没到终态就
+# 对还活着的 baton 进程补发 SIGTERM。命令路径存在"发出但被无声忽略"的真实风险（zcode
+# 的 session/stop 在长回合中可能不生效，2026-11-04 排查实例）：不升级时回合会永远挂着，
+# 排队任务"立刻执行"的抢占语义也就永远走不到出队那一步。1 秒是前端体验的上限——抢占
+# 点击后超过 1 秒界面仍无变化就会被感知为"点了没反应"。
+CANCEL_COMMAND_ESCALATE_SECONDS = 1.0
+# 升级窗口内的轮询间隔（检查回合是否已离开在途表；纯内存判断，轮询开销可忽略）
+_CANCEL_ESCALATE_POLL_SECONDS = 0.05
 # The reconciliation task join cap of shutdown_gracefully (§4.3): the writes after a dead
 # process are usually far faster than the 2-second event drain cap, 10 seconds is the ceiling
 RECONCILE_TASK_TIMEOUT_SECONDS = 10.0
@@ -316,6 +324,16 @@ class TurnManager:
     async def cancel(self, ctx: ActiveTurn) -> str:
         """Cancel an in-flight turn (§6.5): with an active connection, deliver the command first; without one, SIGTERM the process. T3 multicast (§4.3.3): deliver the cancel command / terminate the process to every in-flight context of the turn one by one; for an orchestration turn, set the user-cancel flag and abandon all its human waiters (the engine stops advancing after the current jobs reach their terminal states, and the turn ends as cancelled).
         Returns the means actually taken: "command" | "sigterm" | "none" (multicast takes the highest priority: if any context went down the command channel it reports "command", regardless of the context traversal order).
+
+        Command-path escalation: after the command is sent, wait up to
+        CANCEL_COMMAND_ESCALATE_SECONDS for the turn to reach its terminal
+        state; if it is still in flight, SIGTERM the baton processes that are
+        still alive. The check is skipped when no context of the turn has a
+        live process (nothing to escalate to — the turn either already exited
+        and is reconciling, or never had a process at all). The return value
+        still reports "command" in that case: cancel_via describes the means
+        the cancel was issued through, the escalation is a reliability measure
+        of this layer (visible in the logs).
         """
         orchestration = ctx.orchestration
         if orchestration is not None:
@@ -338,10 +356,56 @@ class TurnManager:
                 )
                 used_sigterm = True
         if used_command:
+            await self._escalate_command_if_ignored(ctx.turn_id)
             return "command"
         if used_sigterm:
             return "sigterm"
         return "none"
+
+    async def _escalate_command_if_ignored(self, turn_id: str) -> None:
+        """The escalation checkpoint of the command path: if the turn is still in flight after the window, SIGTERM the surviving baton processes.
+
+        The command frame reaching the socket does not mean the agent will act
+        on it (send_json returning True only proves the write into the send
+        buffer). Waiting here gives the honored path a chance to finish its
+        graceful wrap-up first; a re-SIGTERM of a process that already received
+        one is harmless (the signal is idempotent, and the returncode check
+        skips reaped processes either way).
+        """
+        has_live_process = any(
+            target.process is not None and target.process.returncode is None
+            for target in self.active_contexts_by_turn(turn_id)
+        )
+        if not has_live_process:
+            return
+        if await self._await_turn_left_active(turn_id, CANCEL_COMMAND_ESCALATE_SECONDS):
+            return
+        logger.warning(
+            "turn %s cancel: command not honored within %.1fs, escalating to SIGTERM",
+            turn_id,
+            CANCEL_COMMAND_ESCALATE_SECONDS,
+        )
+        for target in self.active_contexts_by_turn(turn_id):
+            proc = target.process
+            if proc is not None and proc.returncode is None:
+                proc.terminate()
+                logger.info("turn %s cancel: escalation SIGTERM sent to baton", turn_id)
+
+    async def _await_turn_left_active(self, turn_id: str, timeout: float) -> bool:
+        """Wait for the turn to leave the in-flight map (True = left within the timeout, i.e. the terminal-state write has completed).
+
+        Polls the in-memory _active map only, no database involvement —
+        _finalize discards the contexts right after the terminal-state write,
+        which is exactly the condition "the turn has ended".
+        """
+        loop = asyncio.get_running_loop()
+        deadline = loop.time() + timeout
+        while self.active_contexts_by_turn(turn_id):
+            remaining = deadline - loop.time()
+            if remaining <= 0:
+                return False
+            await asyncio.sleep(min(_CANCEL_ESCALATE_POLL_SECONDS, remaining))
+        return True
 
     # ---- publish ----
 
