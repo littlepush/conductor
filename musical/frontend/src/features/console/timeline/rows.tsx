@@ -6,7 +6,9 @@ import { memo, useMemo, useState } from "react";
 
 import { Markdown } from "../../../components/Markdown";
 import { ScrollViewport } from "../../../components/ScrollViewport";
+import { Tooltip } from "../../../components/Tooltip";
 import { Icon } from "../../../components/icons";
+import tipStyles from "../../../components/Tooltip.module.css";
 import type { Artifact, Job, ToolCall } from "../../../lib/api/types";
 import type { ServerEntry } from "../../../lib/api/types";
 import { useFileViewerStore } from "../../../stores/fileViewer";
@@ -145,6 +147,26 @@ function ToolCallRowInner({ server, sessionId, tool, workdir, note = null }: Too
   const running = tool.status === "in_progress" || tool.status === "pending";
   const failed = tool.status === "failed";
 
+  // 悬停 1.5s 的行级提示（2026-11-04 用户反馈）：id + started + duration。
+  // 行头本身只放耗时，调用 id 与开始时间没有呈现位置；tooltip 往下弹、多行。
+  const startedText = tool.started_at ? tool.started_at.slice(0, 19).replace("T", " ") : null;
+  const tipContent = (
+    <>
+      <div>
+        <span className={tipStyles.tipLabel}>id</span>
+        {tool.tool_call_id}
+      </div>
+      <div>
+        <span className={tipStyles.tipLabel}>started</span>
+        {startedText ?? "–"}
+      </div>
+      <div>
+        <span className={tipStyles.tipLabel}>duration</span>
+        {duration ?? (running ? "running…" : "–")}
+      </div>
+    </>
+  );
+
   const toggle = () => {
     const next = !expanded;
     setExpandedOverride(next);
@@ -187,14 +209,15 @@ function ToolCallRowInner({ server, sessionId, tool, workdir, note = null }: Too
 
   return (
     <div className={styles.card}>
-      <div className={styles.toolRow} role="button" tabIndex={0} onClick={toggle}
-        onKeyDown={(event) => {
-          if (event.key === "Enter" || event.key === " ") {
-            event.preventDefault();
-            toggle();
-          }
-        }}
-      >
+      <Tooltip delayMs={1500} block placement="bottom" multiline content={tipContent}>
+        <div className={styles.toolRow} role="button" tabIndex={0} onClick={toggle}
+          onKeyDown={(event) => {
+            if (event.key === "Enter" || event.key === " ") {
+              event.preventDefault();
+              toggle();
+            }
+          }}
+        >
         <span className={`${styles.toolGlyph} ${running ? styles.toolGlyphRunning : ""} ${failed ? styles.toolGlyphFailed : ""}`}>
           {failed ? "✗" : running ? "●" : <Icon name="check" size={11} />}
         </span>
@@ -241,7 +264,8 @@ function ToolCallRowInner({ server, sessionId, tool, workdir, note = null }: Too
         <span className={styles.toolChevron}>
           <Icon name={expanded ? "chevron-down" : "chevron-right"} size={11} />
         </span>
-      </div>
+        </div>
+      </Tooltip>
       {expanded && (
         <div className={styles.toolDetail}>
           {(inputSummary || derivedInput) && (

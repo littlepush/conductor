@@ -2,7 +2,7 @@
 // 只有文件路径文字本身可点开文件（不触发展开）。
 // ThinkingBlock 默认态测试（2026-11-03 用户反馈）：推理正文默认收起，
 // 点行头展开 / 再点收起；测试数据经 defaultOpen 固定展开（对齐定稿图演示块）。
-import { fireEvent, render, screen } from "@testing-library/react";
+import { act, fireEvent, render, screen } from "@testing-library/react";
 import { describe, expect, it, vi } from "vitest";
 
 import type { ToolCall } from "../../../lib/api/types";
@@ -94,6 +94,48 @@ describe("ToolCallRow 点击区域", () => {
     expect(preview).not.toBeNull();
     expect((preview?.textContent?.length ?? 0)).toBeLessThanOrEqual(601);
     expect(preview?.textContent?.endsWith("…")).toBe(true);
+  });
+});
+
+describe("ToolCallRow 悬停提示（2026-11-04 用户反馈：id / start / duration 做成 tooltip）", () => {
+  it("悬停满 1.5s 才出现提示，内容含 id / started / duration，移开消失", () => {
+    vi.useFakeTimers();
+    const { container } = renderRow(readFileTool());
+    const trigger = container.querySelector('[class*="toolRow"]')!.parentElement!;
+    // 未悬停不出现
+    expect(container.querySelector('[role="tooltip"]')).toBeNull();
+    // React 的 onMouseEnter 由 mouseover 合成，测试里派发 mouseOver；
+    // 假时钟推进后 act flush 状态更新
+    fireEvent.mouseOver(trigger);
+    act(() => {
+      vi.advanceTimersByTime(1400);
+    });
+    // 1.4s 还不出现（延迟 1.5s）
+    expect(container.querySelector('[role="tooltip"]')).toBeNull();
+    act(() => {
+      vi.advanceTimersByTime(200);
+    });
+    const tip = container.querySelector('[role="tooltip"]')!;
+    expect(tip.textContent).toContain("tc1");
+    expect(tip.textContent).toContain("2026-01-01 00:00:00");
+    expect(tip.textContent).toContain("1.0s");
+    // 移开即消失
+    fireEvent.mouseOut(trigger);
+    expect(container.querySelector('[role="tooltip"]')).toBeNull();
+    vi.useRealTimers();
+  });
+
+  it("在途工具（无 ended_at）duration 行显示 running…", () => {
+    vi.useFakeTimers();
+    const tool: ToolCall = { ...readFileTool(), status: "in_progress", ended_at: null };
+    const { container } = renderRow(tool);
+    const trigger = container.querySelector('[class*="toolRow"]')!.parentElement!;
+    fireEvent.mouseOver(trigger);
+    act(() => {
+      vi.advanceTimersByTime(1600);
+    });
+    expect(container.querySelector('[role="tooltip"]')?.textContent).toContain("running…");
+    vi.useRealTimers();
   });
 });
 

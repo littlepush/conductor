@@ -22,7 +22,7 @@
 
 ### C / ToolCall Row（工具调用行）— 400 × 27
 
-消息区一行工具调用：glyph 字符 + 名称 + 标题 + 分隔空白 + 耗时 + 折叠箭头。用在 S2 时间线。
+消息区一行工具调用：glyph 字符 + 名称 + 标题 + 分隔空白 + 耗时 + 折叠箭头。用在 S2 时间线。悬停行头 1.5 秒后下方弹多行 tooltip（bg-elevated 底、border-strong 描边，同全局 Tooltip 规范）：id（tool_call_id）+ started（开始时间）+ duration（耗时；在途显示 running…）——2026-11-04 用户反馈定稿，行头本身只放耗时，调用 id 与开始时间只在 tooltip 呈现。
 
 ### C / Thinking Row（推理块行）— 400 × 25
 
