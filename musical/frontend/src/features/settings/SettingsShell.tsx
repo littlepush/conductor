@@ -5,6 +5,7 @@ import { AppTopBar } from "../../components/AppTopBar";
 import { Icon } from "../../components/icons";
 import { IconButton } from "../../components/IconButton";
 import { useFixture } from "../../lib/fixture";
+import { SETTINGS_RETURN_PATH_KEY } from "../../lib/storage/keys";
 import { selectActiveServer, useServersStore } from "../../stores/servers";
 import { useServersHealth } from "./hooks";
 import styles from "./SettingsShell.module.css";
@@ -20,7 +21,13 @@ import styles from "./SettingsShell.module.css";
 // 这里在模块加载时（路由表 import 本文件，即应用启动时）挂一个 hashchange
 // 监听，持续记录"最近一次不在 /settings 下的路径"；关闭设置时优先跳回该
 // 路径，没有记录（比如应用直接打开在设置页）才落到 "/"。
-let returnPath: string | null = null;
+// 路径另存一份 sessionStorage（2026-11-04 用户反馈：设置页里刷新浏览器，
+// 内存记录清零，重新初始化时当前 hash 是 /settings 被跳过，关闭会落到
+// "/"）：sessionStorage 按标签页隔离，刷新后关闭设置仍回最后一次控制台
+// 路由，跨标签不串。
+let returnPath: string | null = typeof window !== "undefined"
+  ? window.sessionStorage.getItem(SETTINGS_RETURN_PATH_KEY)
+  : null;
 
 function rememberReturnPath() {
   const hash = window.location.hash;
@@ -33,6 +40,7 @@ function rememberReturnPath() {
     return;
   }
   returnPath = path;
+  window.sessionStorage.setItem(SETTINGS_RETURN_PATH_KEY, path);
 }
 
 if (typeof window !== "undefined") {

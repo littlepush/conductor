@@ -48,5 +48,13 @@ export const OPENED_SESSIONS_KEY = "conductor.openSessions";
  */
 export const FILE_VIEWER_WIDTH_KEY = "conductor.fileViewerWidth";
 
+/**
+ * 设置中心关闭时的回跳路由（纯字符串，2026-11-04 用户反馈配套）：内存里的
+ * returnPath 在设置页刷新后会丢（重新初始化时当前 hash 是 /settings，被跳过
+ * → 关闭落到空白草稿页），记一份到 sessionStorage——按标签页隔离，跨标签
+ * 不串，刷新后关闭设置仍回最后一次控制台路由。读写见 SettingsShell.tsx。
+ */
+export const SETTINGS_RETURN_PATH_KEY = "conductor.settingsReturnPath";
+
 /** 存储信封的版本号：当前为 1。读到大版本不一致或形态损坏时按坏数据处理。 */
 export const STORAGE_SCHEMA_VERSION = 1;

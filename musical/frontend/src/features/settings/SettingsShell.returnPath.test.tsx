@@ -5,7 +5,7 @@
 // - 前缀判断按路径段精确匹配（#/settingsX 不算设置页，应被记为来源）。
 
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { fireEvent, render, screen } from "@testing-library/react";
+import { cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { MemoryRouter } from "react-router";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
@@ -34,6 +34,8 @@ function setHash(hash: string) {
  * resetModules + 动态 import 保证用例之间互不串扰（等价于各开一个页面）。
  */
 async function renderShell() {
+  // 模拟刷新的用例会连续加载两次：先卸载上一棵树，避免出现两个 Close settings
+  cleanup();
   vi.resetModules();
   const { SettingsShell } = await import("./SettingsShell");
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
@@ -88,5 +90,17 @@ describe("SettingsShell 关闭设置回来源路由（Issue #59）", () => {
     await renderShell();
     clickClose();
     expect(navigateMock).toHaveBeenCalledWith("/settingsX", { replace: true });
+  });
+
+  it("设置页里刷新（模块重载）→ 关闭仍回最后一次控制台路由（2026-11-04 用户反馈）", async () => {
+    // 进入设置前最后一次控制台路由
+    setHash("#/session/s9?server=x");
+    await renderShell();
+    // 进设置 + 模拟刷新：hash 停在设置页，sessionStorage 保留（同标签页），
+    // 模块重载重新初始化时读回 sessionStorage 里的路由
+    setHash("#/settings/appearance");
+    await renderShell();
+    clickClose();
+    expect(navigateMock).toHaveBeenCalledWith("/session/s9?server=x", { replace: true });
   });
 });
