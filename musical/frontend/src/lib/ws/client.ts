@@ -7,7 +7,14 @@
 // - BASIC：PollChannel 轮询（见 polling.ts），帧形态与 WS 一致，消费方无感。
 
 import { getQueue } from "../api/sessions";
-import { isTerminalTurnStatus, listEvents, listTurnMessages, listTurns } from "../api/turns";
+import {
+  getTurnSnapshot,
+  isTerminalTurnStatus,
+  listEvents,
+  listTurnMessages,
+  listTurns,
+  type TurnSnapshot,
+} from "../api/turns";
 import type { ServerEntry, Turn } from "../api/types";
 import { EventDeduper } from "./events";
 import type { BatonEvent, ClientFrame, ServerFrame } from "./frames";
@@ -59,6 +66,10 @@ interface SessionSubscription {
   dedupers: Map<string, EventDeduper>;
   /** turnId → 已知消息 id（message 帧只推一次，轮询 / 重拉据此去重） */
   messageIds: Map<string, Set<number>>;
+  /** 已装载过 snapshot 的终态 turn（终态不会变，重连补洞不再重复下载） */
+  snapshotTurns: Set<string>;
+  /** 在途的 snapshot 装载（订阅时与 onopen 的 syncSession 会并发，按 turn 去重） */
+  snapshotInflight: Map<string, Promise<boolean>>;
   /** 队列快照同步（重连后 resetSnapshot 重建） */
   queueSync: QueueSnapshotSync;
 }
@@ -107,6 +118,8 @@ class ServerWsConnection {
         subId: null,
         dedupers: new Map(),
         messageIds: new Map(),
+        snapshotTurns: new Set(),
+        snapshotInflight: new Map(),
         queueSync: new QueueSnapshotSync(sessionId),
       });
       this.sendSubscribe(sessionId);
@@ -380,20 +393,20 @@ class ServerWsConnection {
   }
 
   /**
-   * 装载一个 turn 的详情（事件 + 消息）。批次走 emitBatch（一页一提交）；
+   * 装载一个 turn 的详情（记录 + 消息）。批次走 emitBatch（一页一提交）；
    * live 出口用于最后一页之后到达的增量（与实时帧同通道）。
    * 去重游标（EventDeduper / messageIds）保证重复调用安全：懒加载重复触发、
    * 重连后的补拉都只补缺口。
    *
-   * 事件装载口径（2026-11-04 用户反馈：终态 turn 不需要逐补丁重放）：
-   * - 终态 turn：正文以聚合消息（listTurnMessages，podium 闭合落库的最终文本）
-   *   为准；事件按 exclude=message_chunk 剔掉流式块 + fold=1 折叠——服务端把
-   *   同一 tool_call 的多次状态补丁折叠成一条最终快照（实测一个 turn 193 个
-   *   调用上报 633 次，折叠后装载量降一半以上），并合成 started_at / ended_at
-   *   （真实上报缺这两个字段）。exclude / fold 全程固定，seq 游标口径一致。
-   * - 进行中的 turn：全量重放（不带 exclude / fold）——断线期间的流式文本只在
-   *   chunk 事件里，状态补丁的时序合成也依赖逐补丁到达。
-   * 旧版 podium 忽略 fold 参数：退化为逐补丁重放，最终状态一致。
+   * 终态 / 进行中分道（2026-11-04 用户反馈：终态 turn 不需要逐补丁重放，
+   * 终态记录应是独立接口而不是在 events 上叠过滤参数）：
+   * - 终态 turn：GET …/snapshot 一次拿结构化最终状态（tool_calls 每调用一条
+   *   最终快照、usage 采样、human_requests），折成事件帧走同一条入库通道——
+   *   tool_call / usage / human_request 的入库都是按键 upsert，快照重复触发
+   *   幂等。旧版 podium 没有这个端点（404）→ 回退 events 全量重放（同页面的
+   *   旧版也不认识过滤参数，行为一致）。
+   * - 进行中的 turn：events 全量重放——断线期间的流式文本只在 chunk 事件里，
+   *   状态补丁的时序合成也依赖逐补丁到达。
    */
   private async syncTurn(
     subscription: SessionSubscription,
@@ -402,10 +415,14 @@ class ServerWsConnection {
     batch: (frames: ClientFrame[]) => void,
   ): Promise<void> {
     const deduper = this.deduperFor(subscription, turn.turn_id);
-    const terminal = isTerminalTurnStatus(turn.status);
-    const eventOptions = terminal
-      ? { exclude: ["message_chunk"], fold: true }
-      : undefined;
+    if (isTerminalTurnStatus(turn.status)) {
+      const loaded = await this.syncTurnSnapshot(sessionId, turn, batch);
+      if (loaded) {
+        await this.syncTurnMessages(subscription, sessionId, turn, batch);
+        return;
+      }
+      // snapshot 不可用（旧版 podium 404 等）：回退原始事件全量重放
+    }
 
     for (let page = 0; page < MAX_PAGES; page += 1) {
       const events = await listEvents(
@@ -414,7 +431,6 @@ class ServerWsConnection {
         turn.turn_id,
         deduper.afterSeq,
         1000,
-        eventOptions,
       );
       const fresh = deduper.mergeBackfill(events.items);
       if (fresh.length > 0) {
@@ -431,6 +447,130 @@ class ServerWsConnection {
       }
     }
 
+    await this.syncTurnMessages(subscription, sessionId, turn, batch);
+  }
+
+  /**
+   * 终态 turn 的 snapshot 装载：把结构化记录折成事件帧（tool_call / usage /
+   * human_request）走既有入库通道。帧的 event_id 用稳定合成键（snap_…），
+   * 快照重复触发时入库层按键幂等（tool_call 按 id upsert、usage 按 event_id
+   * 去重、human_request 按 request_id 去重）。端点不存在（旧版 podium 404）
+   * 或请求失败返回 false，调用方回退事件重放。
+   */
+  private async syncTurnSnapshot(
+    sessionId: string,
+    turn: Turn,
+    batch: (frames: ClientFrame[]) => void,
+  ): Promise<boolean> {
+    const subscription = this.sessions.get(sessionId);
+    if (!subscription) {
+      return false;
+    }
+    // 终态不会变：装载过就不再重复下载（订阅时与每次重连的 onopen 都会跑
+    // syncSession，没有这道闸同一个快照会被拉两遍）；在途的并发调用共享同
+    // 一个 Promise
+    if (subscription.snapshotTurns.has(turn.turn_id)) {
+      return true;
+    }
+    const inflight = subscription.snapshotInflight.get(turn.turn_id);
+    if (inflight) {
+      return inflight;
+    }
+    const task = this.loadTurnSnapshot(sessionId, turn, subscription, batch);
+    subscription.snapshotInflight.set(turn.turn_id, task);
+    return task;
+  }
+
+  private async loadTurnSnapshot(
+    sessionId: string,
+    turn: Turn,
+    subscription: SessionSubscription,
+    batch: (frames: ClientFrame[]) => void,
+  ): Promise<boolean> {
+    let snapshot: TurnSnapshot;
+    try {
+      snapshot = await getTurnSnapshot(this.server, sessionId, turn.turn_id);
+    } catch {
+      // 失败不驻留在途标记：下一次 syncSession（重连等）可以重试
+      subscription.snapshotInflight.delete(turn.turn_id);
+      return false;
+    }
+    subscription.snapshotTurns.add(turn.turn_id);
+    subscription.snapshotInflight.delete(turn.turn_id);
+    const frames: ClientFrame[] = [];
+    const envelope = (
+      event: string,
+      eventId: string,
+      ts: string,
+      subagent: string | null,
+      data: Record<string, unknown>,
+    ): ClientFrame =>
+      ({
+        frame: "event",
+        turn_id: turn.turn_id,
+        event: {
+          frame: "event",
+          protocol: 1,
+          event,
+          event_id: eventId,
+          ts,
+          baton_instance: "",
+          session_id: turn.session_id ?? sessionId,
+          agent_session_id: "",
+          provider: "",
+          subagent,
+          cmd_id: null,
+          data,
+        },
+      }) as ClientFrame;
+    for (const item of snapshot.tool_calls) {
+      frames.push(
+        envelope(
+          "tool_call",
+          `snap_tc_${item.tool_call_id}`,
+          (typeof item.ended_at === "string" && item.ended_at) ||
+            (typeof item.started_at === "string" && item.started_at) ||
+            "",
+          item.subagent,
+          item as Record<string, unknown>,
+        ),
+      );
+    }
+    for (const request of snapshot.human_requests) {
+      frames.push(
+        envelope(
+          "human_request",
+          `snap_hr_${request.request_id}`,
+          typeof request.ts === "string" ? request.ts : "",
+          (request.subagent as string | null) ?? null,
+          request as Record<string, unknown>,
+        ),
+      );
+    }
+    for (const sample of snapshot.usage) {
+      frames.push(
+        envelope(
+          "usage",
+          `snap_u_${sample.ts}_${sample.used}`,
+          sample.ts,
+          null,
+          sample as unknown as Record<string, unknown>,
+        ),
+      );
+    }
+    if (frames.length > 0) {
+      batch(frames);
+    }
+    return true;
+  }
+
+  /** 终态 / 进行中共用的消息装载（聚合落库的最终文本，分页去重）。 */
+  private async syncTurnMessages(
+    subscription: SessionSubscription,
+    sessionId: string,
+    turn: Turn,
+    batch: (frames: ClientFrame[]) => void,
+  ): Promise<void> {
     let known = subscription.messageIds.get(turn.turn_id);
     if (!known) {
       known = new Set();

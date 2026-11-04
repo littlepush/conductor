@@ -237,109 +237,29 @@ async def test_history_user_example_verbatim(podium_config) -> None:
 
 
 @pytest.mark.asyncio
-async def test_history_events_exclude(podium_config) -> None:
-    """events 端点 exclude 过滤（2026-11-04 用户反馈配套）：exclude=message_chunk
-    把流式块从翻页里剔掉，其余事件（tool_call / user_input / turn_finished）保留；
-    seq 出现空洞是预期，after_seq 游标仍按整页最大 seq 推进。"""
+async def test_history_turn_snapshot(podium_config) -> None:
+    """snapshot 端点（2026-11-04 用户反馈：终态记录应是独立接口）：一次返回
+    结构化最终状态——tool_calls 每调用一条最终快照（首末补丁 ts 合成进
+    started_at / ended_at，带 job/step/subagent 归属）、usage 同值双发合并、
+    human_requests 原样；events 端点回归纯原始翻页，过滤参数一律忽略。"""
     async with running_podium(podium_config) as pod:
         session_id = await make_session(pod.store, default_workdir=WORKDIR, default_provider="fake")
         ctx = await pod.turn_manager.open_turn(
             session_id=session_id,
             provider="fake",
             workdir=WORKDIR,
-            prompt_blocks=[{"type": "text", "text": "现在时间是什么"}],
-        )
-        # 闭合 chunk 修剪（协议 §6 写确认的存储回收面）之后的现状：已闭合消息
-        # 的 chunk 会在 ack 后被删除（正文在聚合消息里），所以 exclude 机制的
-        # 断言建立在仍打开的消息上——turn 保持 in-flight，chunk 未闭合、未被
-        # 修剪；这也是 exclude 参数的真实使用场景（进行中的 turn 不传 exclude）。
-        ws_session = await open_ws_and_attach(pod, session_id, ctx)
-        ws = ws_session[0]
-        await send_event(
-            ws,
-            {
-                "frame": "event",
-                "protocol": 1,
-                "event": "session_started",
-                "event_id": "ev_start",
-                "ts": ts(1000),
-                "session_id": session_id,
-                "provider": "fake",
-                "data": {"agent_session_id": "sess_p1"},
-            },
-        )
-        for i, text in enumerate(("现在", "时间", "是")):
-            await send_event(
-                ws, chunk_event(f"ev_c{i}", "m1", "assistant", text, ms=2000 + i * 100)
-            )
-        await asyncio.sleep(0.2)  # 等批次写库与确认调度
-        turn_id = ctx.turn_id
-        async with aiohttp.ClientSession() as session:
-            # 不带 exclude：流式块全量在列（基线；打开消息的 chunk 未被修剪）
-            async with session.get(
-                f"{pod.base_url}/api/sessions/{session_id}/turns/{turn_id}/events"
-            ) as resp:
-                assert resp.status == 200
-                all_events = (await resp.json())["items"]
-            chunk_seqs = [item["seq"] for item in all_events if item["event"] == "message_chunk"]
-            assert len(chunk_seqs) == 3
-
-            # 带 exclude=message_chunk：chunk 全部剔除，其余事件一个不少
-            async with session.get(
-                f"{pod.base_url}/api/sessions/{session_id}/turns/{turn_id}/events"
-                "?exclude=message_chunk"
-            ) as resp:
-                assert resp.status == 200
-                filtered = (await resp.json())["items"]
-            assert all(item["event"] != "message_chunk" for item in filtered)
-            expected = [item for item in all_events if item["event"] != "message_chunk"]
-            assert [item["event_id"] for item in filtered] == [
-                item["event_id"] for item in expected
-            ]
-            # 其余事件 = user_input / session_started
-            assert {item["event"] for item in filtered} >= {"user_input", "session_started"}
-
-            # exclude + after_seq 组合：游标越过首条事件后仍能按整页最大 seq 正常翻页
-            first_seq = all_events[0]["seq"]
-            last_filtered_seq = filtered[-1]["seq"]
-            async with session.get(
-                f"{pod.base_url}/api/sessions/{session_id}/turns/{turn_id}/events"
-                f"?exclude=message_chunk&after_seq={first_seq}"
-            ) as resp:
-                assert resp.status == 200
-                tail = (await resp.json())["items"]
-            assert all(item["seq"] > first_seq for item in tail)
-            assert [item["event_id"] for item in tail] == [
-                item["event_id"] for item in expected if item["seq"] > first_seq
-            ]
-            assert tail[-1]["seq"] == last_filtered_seq
-
-            # 非法 exclude（超长事件名）→ 400
-            async with session.get(
-                f"{pod.base_url}/api/sessions/{session_id}/turns/{turn_id}/events"
-                f"?exclude={'x' * 65}"
-            ) as resp:
-                assert resp.status == 400
-        await close_ws(ws_session)
-
-
-@pytest.mark.asyncio
-async def test_history_events_fold(podium_config) -> None:
-    """events 端点 fold=1（2026-11-04 用户反馈）：终态 turn 不逐补丁重放——
-    tool_call 折叠为每个调用一条最终快照（首末补丁 ts 合成进 started_at /
-    ended_at，真实上报缺这两个字段），usage 的同值连续双发合并；折叠全 turn
-    生效后再切页，游标口径与不折叠一致。"""
-    async with running_podium(podium_config) as pod:
-        session_id = await make_session(pod.store, default_workdir=WORKDIR, default_provider="fake")
-        ctx = await pod.turn_manager.open_turn(
-            session_id=session_id,
-            provider="fake",
-            workdir=WORKDIR,
-            prompt_blocks=[{"type": "text", "text": "fold test"}],
+            prompt_blocks=[{"type": "text", "text": "snapshot test"}],
         )
         turn_id = ctx.turn_id
 
-        async def insert(event_id: str, event: str, data: dict, ts_str: str) -> None:
+        async def insert(
+            event_id: str,
+            event: str,
+            data: dict,
+            ts_str: str,
+            subagent: str | None = None,
+            job_id: str | None = None,
+        ) -> None:
             await pod.store.insert_event(
                 event_id=event_id,
                 turn_id=turn_id,
@@ -354,28 +274,39 @@ async def test_history_events_fold(podium_config) -> None:
                     "ts": ts_str,
                     "session_id": session_id,
                     "provider": "fake",
+                    "subagent": subagent,
                     "data": data,
                 },
+                job_id=job_id,
             )
 
         # 一个工具调用三次补丁（快照缺 started_at / ended_at，真实上报形态），
-        # 两次 usage 双发（used 相同、一条 size=0 一条带窗口大小），穿插一条
-        # turn_finished 单发事件：插入 8 行（open_turn 发布另写一条 user_input，
-        # 共 9 行），折叠后应为 5 条
+        # 两次 usage 双发（used 相同）、一条人工请求、一条 message_chunk、一条
+        # turn_finished：插入 9 行（open_turn 发布另写一条 user_input）
         await insert(
             "ev_t1a",
             "tool_call",
             {"tool_call_id": "call_1", "title": "Bash", "status": "pending"},
             ts(1000),
+            job_id=ctx.job_id,
         )
         await insert(
             "ev_t1b",
             "tool_call",
             {"tool_call_id": "call_1", "title": "Bash", "status": "in_progress"},
             ts(1200),
+            job_id=ctx.job_id,
         )
-        await insert("ev_u1a", "usage", {"used": 1000, "size": 0, "cost": None}, ts(1300))
-        await insert("ev_u1b", "usage", {"used": 1000, "size": 1000000, "cost": None}, ts(1310))
+        await insert(
+            "ev_u1a", "usage", {"used": 1000, "size": 0, "cost": None}, ts(1300), job_id=ctx.job_id
+        )
+        await insert(
+            "ev_u1b",
+            "usage",
+            {"used": 1000, "size": 1000000, "cost": None},
+            ts(1310),
+            job_id=ctx.job_id,
+        )
         await insert(
             "ev_t1c",
             "tool_call",
@@ -386,59 +317,72 @@ async def test_history_events_fold(podium_config) -> None:
                 "raw": {"rawOutput": "ok"},
             },
             ts(1500),
+            job_id=ctx.job_id,
         )
-        await insert("ev_u2a", "usage", {"used": 2200, "size": 0, "cost": None}, ts(2000))
-        await insert("ev_u2b", "usage", {"used": 2200, "size": 1000000, "cost": None}, ts(2010))
+        await insert(
+            "ev_u2a", "usage", {"used": 2200, "size": 0, "cost": None}, ts(2000), job_id=ctx.job_id
+        )
+        await insert(
+            "ev_u2b",
+            "usage",
+            {"used": 2200, "size": 1000000, "cost": None},
+            ts(2010),
+            job_id=ctx.job_id,
+        )
+        await insert(
+            "ev_hr",
+            "human_request",
+            {"request_id": "rq_1", "kind": "question", "title": "继续吗"},
+            ts(2500),
+            subagent="sub_a",
+        )
+        await insert("ev_ck", "message_chunk", {"message_id": "m1", "role": "assistant"}, ts(2600))
         await insert("ev_fin", "turn_finished", {"stop_reason": "end_turn"}, ts(3000))
 
         async with aiohttp.ClientSession() as session:
-            # 不带 fold：原始 9 条（user_input + 插入的 8 条；折叠不影响默认口径）
+            # snapshot：结构化最终状态
+            async with session.get(
+                f"{pod.base_url}/api/sessions/{session_id}/turns/{turn_id}/snapshot"
+            ) as resp:
+                assert resp.status == 200
+                snap = await resp.json()
+
+            # tool_calls：每个调用一条（补丁折叠），带合成时间与归属
+            assert len(snap["tool_calls"]) == 1
+            tool = snap["tool_calls"][0]
+            assert tool["tool_call_id"] == "call_1"
+            assert tool["status"] == "completed"
+            assert tool["raw"] == {"rawOutput": "ok"}
+            assert tool["started_at"] == ts(1000)
+            assert tool["ended_at"] == ts(1500)
+            assert tool["job_id"] == ctx.job_id
+
+            # usage：同值双发合并，每段保留末条
+            assert len(snap["usage"]) == 2
+            assert snap["usage"][0] == {"ts": ts(1310), "used": 1000, "size": 1000000, "cost": None}
+            assert snap["usage"][1] == {"ts": ts(2010), "used": 2200, "size": 1000000, "cost": None}
+
+            # human_requests：原样 + ts / subagent
+            assert len(snap["human_requests"]) == 1
+            hr = snap["human_requests"][0]
+            assert hr["request_id"] == "rq_1"
+            assert hr["title"] == "继续吗"
+            assert hr["ts"] == ts(2500)
+            assert hr["subagent"] == "sub_a"
+
+            # 正文不进快照（messages 端点承载）：chunk 事件不出现
+            assert all("message_id" not in item for item in snap["tool_calls"])
+
+            # events 端点回归纯原始翻页：过滤参数一律忽略（不认识也不报错），
+            # 返回全部原始行（user_input + 插入的 10 行）
             async with session.get(
                 f"{pod.base_url}/api/sessions/{session_id}/turns/{turn_id}/events"
+                "?exclude=message_chunk&fold=1"
             ) as resp:
                 assert resp.status == 200
                 raw_items = (await resp.json())["items"]
-            assert len(raw_items) == 9
-
-            # fold=1：5 条 = user_input 1 + call_1 最终快照 1 + usage 每段末条 2
-            # + turn_finished 1
-            async with session.get(
-                f"{pod.base_url}/api/sessions/{session_id}/turns/{turn_id}/events?fold=1"
-            ) as resp:
-                assert resp.status == 200
-                folded = (await resp.json())["items"]
-            assert len(folded) == 5
-            assert [item["event"] for item in folded] == [
-                "user_input",
-                "usage",
-                "tool_call",
-                "usage",
-                "turn_finished",
-            ]
-
-            # 折叠 tool_call = 最后一个补丁（带 raw）+ 合成时间
-            tool = folded[2]
-            assert tool["event_id"] == "ev_t1c"
-            assert tool["payload"]["data"]["status"] == "completed"
-            assert tool["payload"]["data"]["raw"] == {"rawOutput": "ok"}
-            assert tool["payload"]["data"]["started_at"] == ts(1000)
-            assert tool["payload"]["data"]["ended_at"] == ts(1500)
-            assert tool["seq"] == next(i["seq"] for i in raw_items if i["event_id"] == "ev_t1c")
-
-            # 折叠 usage = 每个同值段保留末条（size 取带窗口大小的那条）
-            assert folded[1]["event_id"] == "ev_u1b"
-            assert folded[1]["payload"]["data"]["used"] == 1000
-            assert folded[3]["event_id"] == "ev_u2b"
-            assert folded[3]["payload"]["data"]["used"] == 2200
-
-            # 游标口径一致：按首条折叠事件的 seq 翻页，拿到其余 4 条
-            first_seq = folded[0]["seq"]
-            async with session.get(
-                f"{pod.base_url}/api/sessions/{session_id}/turns/{turn_id}/events?fold=1&after_seq={first_seq}"
-            ) as resp:
-                assert resp.status == 200
-                tail = (await resp.json())["items"]
-            assert [item["event_id"] for item in tail] == ["ev_u1b", "ev_t1c", "ev_u2b", "ev_fin"]
+            assert len(raw_items) == 11
+            assert sum(1 for item in raw_items if item["event"] == "message_chunk") == 1
 
         # 折叠纯函数的异常形态兜底：tool_call 缺 tool_call_id 原样保留
         rows = [

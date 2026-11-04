@@ -91,7 +91,7 @@ _TOOL_TERMINAL_STATUSES = ("completed", "failed", "cancelled")
 
 
 def _fold_event_rows(rows: list[dict[str, Any]]) -> list[dict[str, Any]]:
-    """折叠事件流（fold=1，配合 list_events_folded；纯函数便于测试）。
+    """折叠事件流（配合 turn_snapshot_rows；纯函数便于测试）。
 
     背景（2026-11-04 用户反馈）：终态 turn 的历史装载此前逐补丁重放，实测一个
     turn 的 193 个工具调用被上报 633 次（每次补丁都带全量快照），打开会话要拉
@@ -1299,61 +1299,29 @@ class Store:
         *,
         after_seq: int = 0,
         limit: int,
-        exclude: list[str] | None = None,
     ) -> list[dict[str, Any]]:
         """Sequential paging of the raw events of a turn (seq > after_seq, ascending; §8.3 events endpoint).
 
-        exclude: names of event types to omit from the paging (SQL-level filter).
-        The S2 history load for a closed turn passes exclude=["message_chunk"] —
-        the aggregated messages already carry the final text, replaying the
-        thousands of raw chunk events is pure load-time waste. Gaps in the seq
-        sequence are expected with exclusion; the after_seq cursor still advances
-        by the max returned seq, which stays consistent because later pages use
-        the same exclusion.
+        原始原子记录的顺序翻页：排障与进行中 turn 的补洞重放用。终态 turn 的
+        记录装载走 snapshot 端点（turn_snapshot_rows），不在这条接口上叠过滤
+        参数（2026-11-04 用户反馈：终态记录应是独立接口，而不是在 events 上
+        打 exclude / fold 补丁）。
         """
-        if exclude:
-            placeholders = ", ".join("?" for _ in exclude)
-            sql = (
-                "SELECT * FROM events WHERE turn_id = ? AND seq > ? "
-                f"AND event NOT IN ({placeholders}) ORDER BY seq LIMIT ?"
-            )
-            params: tuple[Any, ...] = (turn_id, after_seq, *exclude, limit)
-        else:
-            sql = "SELECT * FROM events WHERE turn_id = ? AND seq > ? ORDER BY seq LIMIT ?"
-            params = (turn_id, after_seq, limit)
-        async with self._conn.execute(sql, params) as cursor:
+        sql = "SELECT * FROM events WHERE turn_id = ? AND seq > ? ORDER BY seq LIMIT ?"
+        async with self._conn.execute(sql, (turn_id, after_seq, limit)) as cursor:
             rows = await cursor.fetchall()
         return [_row_to_dict(row, cursor) for row in rows]
 
-    async def list_events_folded(
-        self,
-        turn_id: str,
-        *,
-        after_seq: int = 0,
-        limit: int,
-        exclude: list[str] | None = None,
-    ) -> list[dict[str, Any]]:
-        """折叠翻页（fold=1；S2 终态 turn 的历史装载通道，2026-11-04 用户反馈：
-        终态 turn 不需要逐补丁重放，服务端直接给每个工具调用的最终快照）。
+    async def turn_snapshot_rows(self, turn_id: str) -> list[dict[str, Any]]:
+        """终态快照的折叠事件流（snapshot 端点的数据源，2026-11-04 用户反馈）。
 
-        折叠是全 turn 范围的：先取全部匹配行折叠、再按 after_seq / limit 切页，
-        折叠事件的 seq = 该组最后一个补丁的 seq（组内最大值，随 seq 单调不减，
-        游标口径与不折叠一致）。折叠规则见 _fold_event_rows。
+        排除 message_chunk（正文以聚合消息为准，不参与快照）后全量折叠，不
+        翻页——快照是一次性的结构化返回，没有游标。折叠规则见 _fold_event_rows。
         """
-        if exclude:
-            placeholders = ", ".join("?" for _ in exclude)
-            sql = (
-                "SELECT * FROM events WHERE turn_id = ? "
-                f"AND event NOT IN ({placeholders}) ORDER BY seq"
-            )
-            params: tuple[Any, ...] = (turn_id, *exclude)
-        else:
-            sql = "SELECT * FROM events WHERE turn_id = ? ORDER BY seq"
-            params = (turn_id,)
-        async with self._conn.execute(sql, params) as cursor:
+        sql = "SELECT * FROM events WHERE turn_id = ? AND event != 'message_chunk' ORDER BY seq"
+        async with self._conn.execute(sql, (turn_id,)) as cursor:
             rows = await cursor.fetchall()
-        folded = _fold_event_rows([_row_to_dict(row, cursor) for row in rows])
-        return [row for row in folded if row["seq"] > after_seq][:limit]
+        return _fold_event_rows([_row_to_dict(row, cursor) for row in rows])
 
     async def insert_podium_event(
         self,

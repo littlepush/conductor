@@ -514,4 +514,7 @@ def register_routes(app: web.Application) -> None:
         "/api/sessions/{session_id}/turns/{turn_id}/messages", history.get_turn_messages
     )
     app.router.add_get("/api/sessions/{session_id}/turns/{turn_id}/events", history.get_turn_events)
+    app.router.add_get(
+        "/api/sessions/{session_id}/turns/{turn_id}/snapshot", history.get_turn_snapshot
+    )
     app.router.add_get("/api/sessions/{session_id}/messages", history.get_session_messages)

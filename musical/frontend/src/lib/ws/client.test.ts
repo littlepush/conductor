@@ -317,8 +317,8 @@ describe("队列快照对账（2026-11-03 用户反馈：切走再切回排队�
     channel.close();
   });
 
-  it("历史装载：终态 turn 的 events 带 exclude=message_chunk&fold=1，进行中的 turn 都不带", async () => {
-    const eventsUrls: string[] = [];
+  it("历史装载：终态 turn 走 snapshot 端点并折成事件帧，进行中的 turn 走 events 重放", async () => {
+    const urls: string[] = [];
     const completedTurn = {
       turn_id: "tn_done",
       session_id: "cs_x",
@@ -334,8 +334,31 @@ describe("队列快照对账（2026-11-03 用户反馈：切走再切回排队�
     vi.stubGlobal(
       "fetch",
       vi.fn().mockImplementation((url: string) => {
+        urls.push(url);
+        if (url.includes("/snapshot")) {
+          return Promise.resolve(
+            new Response(
+              JSON.stringify({
+                tool_calls: [
+                  {
+                    tool_call_id: "call_1",
+                    title: "Bash",
+                    status: "completed",
+                    started_at: "2026-11-04T09:00:05.000Z",
+                    ended_at: "2026-11-04T09:00:09.000Z",
+                    job_id: "jb_1",
+                    step_id: "_main",
+                    subagent: null,
+                  },
+                ],
+                usage: [{ ts: "2026-11-04T09:00:10Z", used: 24122, size: 1000000, cost: null }],
+                human_requests: [],
+              }),
+              { status: 200 },
+            ),
+          );
+        }
         if (url.includes("/events")) {
-          eventsUrls.push(url);
           return Promise.resolve(new Response(JSON.stringify({ items: [] }), { status: 200 }));
         }
         if (url.includes("/messages") || url.includes("/jobs")) {
@@ -352,28 +375,117 @@ describe("队列快照对账（2026-11-03 用户反馈：切走再切回排队�
     );
     const server = makeServer({ type: "none" });
     const received: ClientFrame[] = [];
-    const channel = subscribeSession(server, "cs_x", (frame) => received.push(frame), {
-      WebSocketImpl: FakeWebSocket as never,
-    });
+    const channel = subscribeSession(
+      server,
+      "cs_x",
+      (frame) => received.push(frame),
+      { WebSocketImpl: FakeWebSocket as never },
+      (frames) => received.push(...frames),
+    );
     const ws = FakeWebSocket.instances.at(-1)!;
     ws.doOpen();
-    // 已闭合 turn 的历史装载：正文走聚合消息，事件剔除 message_chunk + 折叠补丁
-    // （终态不需要逐补丁重放，2026-11-04 用户反馈）
+    // 终态 turn：snapshot 一次拿结构化最终状态，不再逐补丁重放（不请求 events）
     await vi.waitFor(() => {
-      expect(
-        eventsUrls.some(
-          (url) =>
-            url.includes("tn_done") &&
-            url.includes("exclude=message_chunk") &&
-            url.includes("fold=1"),
-        ),
-      ).toBe(true);
+      expect(urls.some((url) => url.includes("tn_done") && url.includes("/snapshot"))).toBe(true);
     });
+    expect(urls.some((url) => url.includes("tn_done") && url.includes("/events"))).toBe(false);
+    // 快照折成事件帧：tool_call / usage 各一条（tool_call 事件 data 带合成时间）
+    await vi.waitFor(() => {
+      const toolFrames = received.filter(
+        (frame) =>
+          frame.frame === "event" &&
+          (frame as unknown as { event: { event?: string } }).event.event === "tool_call",
+      );
+      expect(toolFrames.length).toBeGreaterThanOrEqual(1);
+      expect(
+        (toolFrames[0] as unknown as { event: { data: { started_at: string } } }).event.data
+          .started_at,
+      ).toBe("2026-11-04T09:00:05.000Z");
+    });
+    expect(
+      received.some(
+        (frame) =>
+          frame.frame === "event" &&
+          (frame as unknown as { event: { event?: string } }).event.event === "usage",
+      ),
+    ).toBe(true);
     // 进行中的 turn（视口懒加载入口）：断线期间的流式文本只在 chunk 事件里，
-    // 补丁时序也要逐个到达，必须全量重放，不带 exclude / fold
+    // 走 events 全量重放，不走 snapshot
     ensureTurnHistoryFor(server.id, "cs_x", runningTurn as never);
     await vi.waitFor(() => {
-      expect(eventsUrls.some((url) => url.includes("tn_live") && !url.includes("exclude") && !url.includes("fold"))).toBe(true);
+      expect(urls.some((url) => url.includes("tn_live") && url.includes("/events"))).toBe(true);
+    });
+    expect(urls.some((url) => url.includes("tn_live") && url.includes("/snapshot"))).toBe(false);
+    channel.close();
+  });
+
+  it("历史装载：旧版 podium 无 snapshot 端点（404）→ 回退 events 全量重放", async () => {
+    const completedTurn = {
+      turn_id: "tn_old",
+      session_id: "cs_x",
+      status: "completed",
+      created_at: "2026-11-04T09:00:00Z",
+    };
+    vi.stubGlobal(
+      "fetch",
+      vi.fn().mockImplementation((url: string) => {
+        if (url.includes("/snapshot")) {
+          return Promise.resolve(new Response(JSON.stringify({ error: { code: "not_found" } }), { status: 404 }));
+        }
+        if (url.includes("/events")) {
+          return Promise.resolve(
+            new Response(
+              JSON.stringify({
+                items: [
+                  {
+                    seq: 1,
+                    event_id: "ev_1",
+                    turn_id: "tn_old",
+                    session_id: "cs_x",
+                    event: "tool_call",
+                    ts: "2026-11-04T09:00:05Z",
+                    job_id: null,
+                    step_id: null,
+                    payload: { frame: "event", protocol: 1, event: "tool_call", event_id: "ev_1", ts: "2026-11-04T09:00:05Z", session_id: "cs_x", provider: "fake", subagent: null, cmd_id: null, data: { tool_call_id: "call_9", status: "completed" } },
+                  },
+                ],
+              }),
+              { status: 200 },
+            ),
+          );
+        }
+        if (url.includes("/messages") || url.includes("/jobs")) {
+          return Promise.resolve(new Response(JSON.stringify({ items: [], total: 0 }), { status: 200 }));
+        }
+        if (url.includes("/turns")) {
+          return Promise.resolve(
+            new Response(JSON.stringify({ items: [completedTurn], total: 1 }), { status: 200 }),
+          );
+        }
+        return Promise.resolve(new Response(JSON.stringify({ items: [], total: 0 }), { status: 200 }));
+      }),
+    );
+    const server = makeServer({ type: "none" });
+    const received: ClientFrame[] = [];
+    const channel = subscribeSession(
+      server,
+      "cs_x",
+      (frame) => received.push(frame),
+      { WebSocketImpl: FakeWebSocket as never },
+      (frames) => received.push(...frames),
+    );
+    const ws = FakeWebSocket.instances.at(-1)!;
+    ws.doOpen();
+    // 回退：events 原始重放照常出 tool_call 帧（旧版 podium 混跑不丢功能）
+    await vi.waitFor(() => {
+      expect(
+        received.some(
+          (frame) =>
+            frame.frame === "event" &&
+            (frame as unknown as { event: { data?: { tool_call_id?: string } } }).event.data
+              ?.tool_call_id === "call_9",
+        ),
+      ).toBe(true);
     });
     channel.close();
   });
