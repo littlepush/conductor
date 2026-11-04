@@ -2,7 +2,10 @@
 // - NEW BLANK：CREATE 在输入行内（浮层盖不住）；点选补全候选 = 填入 + 浮层收起
 //   且不因候选重算复弹（根因回归：点选后浮层立刻重现，CREATE 永远被盖住）；
 // - OPEN HISTORY：无 workdir 输入；列表最多 5 条（total 注明总数）；搜索走
-//   GET /api/sessions?q=（服务端，不在本地过滤）；行尾 ✕ 调 DELETE /api/sessions/{sid}。
+//   GET /api/sessions?q=（服务端，不在本地过滤）；行尾 ✕ 调 DELETE /api/sessions/{sid}；
+// - 2026-11-05：已打开的会话不再列出（侧栏已有入口）——本服务器已打开的被过滤、
+//   拉取条数补足过滤量（limit = 5 + 已打开数）、全部已打开时空态说明 all sessions
+//   are open、其他服务器的已打开条目不影响本服务器列表。
 
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
@@ -12,6 +15,7 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 import { OpenSessionModal } from "./OpenSessionModal";
 import type { SessionItem } from "../../lib/api/types";
 import { saveRecentWorkdirs } from "../../lib/storage/recentWorkdirs";
+import { useOpenedSessionsStore } from "../../stores/openedSessions";
 import { useOpenSessionStore } from "../../stores/openSession";
 import { useServersStore } from "../../stores/servers";
 
@@ -71,6 +75,7 @@ beforeEach(() => {
   window.localStorage.clear();
   useServersStore.setState({ servers: [SERVER], activeServerId: SERVER.id });
   useOpenSessionStore.setState({ open: true, tab: "blank" });
+  useOpenedSessionsStore.setState({ items: [] });
   // 默认桩按真实服务端口径实现（?limit= 截断、?q= 全表过滤），列表层只渲染返回的条目
   const allSessions = Array.from({ length: 7 }, (_, index) => sessionItem(`cs_${index}`, `会话 ${index} 号`));
   vi.mocked(listSessions).mockImplementation(async (_server, paging) => {
@@ -145,5 +150,54 @@ describe("S1 OPEN HISTORY 入口", () => {
     await waitFor(() => expect(deleteSession).toHaveBeenCalledWith(SERVER, "cs_0"));
     // 失效刷新后重新拉取（invalidate → refetch）
     await waitFor(() => expect(vi.mocked(listSessions).mock.calls.length).toBeGreaterThanOrEqual(2));
+  });
+
+  it("已打开的会话不再列出；拉取条数补足过滤量（limit = 5 + 已打开数）", async () => {
+    useOpenedSessionsStore.setState({
+      items: [{ serverId: SERVER.id, sid: "cs_0", openedAt: "2026-11-05T00:00:00.000Z" }],
+    });
+    renderModal();
+    await waitFor(() => expect(listSessions).toHaveBeenCalledWith(SERVER, { limit: 6 }));
+    await waitFor(() => expect(screen.getAllByRole("button", { name: /^Delete session/ })).toHaveLength(5));
+    // cs_0 被过滤：第一条变成 cs_1；总数脚注仍按服务端 total（含已打开的）
+    expect(screen.queryByText("会话 0 号")).toBeNull();
+    expect(screen.getByText("会话 1 号")).not.toBeNull();
+    expect(screen.getByText(/of 7 sessions/)).not.toBeNull();
+  });
+
+  it("搜索与已打开过滤叠加：q 照常上服务端，拉取条数仍补足", async () => {
+    useOpenedSessionsStore.setState({
+      items: [{ serverId: SERVER.id, sid: "cs_0", openedAt: "2026-11-05T00:00:00.000Z" }],
+    });
+    renderModal();
+    await waitFor(() => expect(listSessions).toHaveBeenCalled());
+    fireEvent.change(screen.getByLabelText("Search sessions"), { target: { value: "会话" } });
+    await waitFor(() => expect(listSessions).toHaveBeenCalledWith(SERVER, { limit: 6, q: "会话" }));
+    await waitFor(() => expect(screen.getAllByRole("button", { name: /^Delete session/ })).toHaveLength(5));
+    expect(screen.queryByText("会话 0 号")).toBeNull();
+  });
+
+  it("其他服务器的已打开条目不影响本服务器的历史列表", async () => {
+    useOpenedSessionsStore.setState({
+      items: [{ serverId: "srv_other", sid: "cs_0", openedAt: "2026-11-05T00:00:00.000Z" }],
+    });
+    renderModal();
+    await waitFor(() => expect(listSessions).toHaveBeenCalledWith(SERVER, { limit: 5 }));
+    await waitFor(() => expect(screen.getAllByRole("button", { name: /^Delete session/ })).toHaveLength(5));
+    expect(screen.getByText("会话 0 号")).not.toBeNull();
+  });
+
+  it("全部会话都已打开 → 空态说明 all sessions are open", async () => {
+    useOpenedSessionsStore.setState({
+      items: Array.from({ length: 7 }, (_, index) => ({
+        serverId: SERVER.id,
+        sid: `cs_${index}`,
+        openedAt: "2026-11-05T00:00:00.000Z",
+      })),
+    });
+    renderModal();
+    await waitFor(() => expect(listSessions).toHaveBeenCalledWith(SERVER, { limit: 12 }));
+    await waitFor(() => expect(screen.getByText("all sessions are open")).not.toBeNull());
+    expect(screen.queryByRole("button", { name: /^Delete session/ })).toBeNull();
   });
 });

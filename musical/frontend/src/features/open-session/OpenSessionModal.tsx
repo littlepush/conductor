@@ -18,6 +18,7 @@ import { formatSessionTime } from "../../lib/format";
 import { loadRecentWorkdirs, touchRecentWorkdir, type RecentWorkdir } from "../../lib/storage/recentWorkdirs";
 import { closeInstance, currentInstanceFromLocation } from "../console/closeInstance";
 import { DRAFT_KEY_BLANK, useDraftStore } from "../../stores/draft";
+import { useOpenedSessionsStore } from "../../stores/openedSessions";
 import { useServersStore } from "../../stores/servers";
 import { useOpenSessionStore } from "../../stores/openSession";
 import { MENU_PANEL_MAX_HEIGHT } from "../../components/menuPanel";
@@ -30,8 +31,10 @@ import styles from "./OpenSessionModal.module.css";
 //   按钮移进输入行后浮层再也盖不住它）；点选浮层候选项 = 选中该目录并关掉浮层
 //   （关掉后不再因候选重算复弹，直到输入内容变化或重新 BROWSE）；
 // - OPEN HISTORY：server chips + 服务端全局搜索（GET /api/sessions?q=，全表过滤，
-//   2026-11-03 用户定稿：不做已列出条目的本地过滤）+ 最近会话行（最多 HISTORY_LIMIT 条，
+//   2026-11-03 用户定稿：搜索不做本地过滤）+ 最近会话行（最多 HISTORY_LIMIT 条，
 //   更多靠搜索）；行尾 ✕ = 服务端物理删除（DELETE /api/sessions/{sid}，podium §4.4）。
+//   2026-11-05 用户反馈：已打开的会话不再列出（侧栏已有入口，再列一次只是重复）——
+//   搜索仍在服务端，本地按已打开清单过滤，拉取条数补足过滤量，列表只留未打开的。
 //   本页签不出现 workdir 输入（打开历史会话用会话自身缺省值，不需要选目录）。
 
 /** 历史页签默认列出的最多条数（更多的旧会话靠服务端搜索触达）。 */
@@ -250,20 +253,40 @@ export function OpenSessionModal() {
   const fixtureFocus = fixtureData?.tab === "blank";
 
   // 历史页签的会话列表：真实态 = GET /api/sessions 的服务端全局搜索（?q= 全表过滤，
-  // 2026-11-03 用户定稿：不再做已列出条目的本地过滤），默认无搜索时只取最近 HISTORY_LIMIT 条；
-  // fixture 态（s1-1）无服务端可查，退回注入数据的本地过滤 + 截断，保持走查页可用。
+  // 2026-11-03 用户定稿：搜索不做本地过滤），默认无搜索时只取最近 HISTORY_LIMIT 条；
+  // 2026-11-05 起本地再过滤掉已打开的会话（侧栏已有入口，再列一次只是重复）——
+  // 拉取条数按 HISTORY_LIMIT + 该服务器已打开数补足，过滤后仍尽量满 HISTORY_LIMIT 条；
+  // openedCount 进 queryKey：打开 / 移除会话后拉取窗口随之变化，自动重查。
+  // fixture 态（s1-1）无服务端可查，退回注入数据的本地过滤 + 截断，保持走查页可用
+  // （fixture 不读已打开清单，行为与定稿图一致）。
   const historyServer = tab === "history" ? selectedServer : null;
   const historyOnline = historyServer ? serverOnline(historyServer.id) : false;
   const fixtureSessions = fixtureData?.sessionsByServer ?? null;
+  const openedItems = useOpenedSessionsStore((s) => s.items);
+  const historyServerId = historyServer?.id ?? null;
+  const openedCount = historyServerId
+    ? openedItems.filter((item) => item.serverId === historyServerId).length
+    : 0;
+  const openedSids = useMemo(() => {
+    const sids = new Set<string>();
+    if (historyServerId) {
+      for (const item of openedItems) {
+        if (item.serverId === historyServerId) {
+          sids.add(item.sid);
+        }
+      }
+    }
+    return sids;
+  }, [openedItems, historyServerId]);
   const trimmedSearch = search.trim();
   const debouncedSearch = useDebouncedValue(trimmedSearch, SEARCH_DEBOUNCE_MS);
   const historyQuery = useQuery({
-    queryKey: [historyServer?.id ?? "", "sessions", "s1-history", debouncedSearch],
+    queryKey: [historyServer?.id ?? "", "sessions", "s1-history", debouncedSearch, openedCount],
     enabled: historyServer !== null && historyOnline && fixtureSessions === null,
     staleTime: 15_000,
     queryFn: () =>
       listSessions(historyServer as ServerEntry, {
-        limit: HISTORY_LIMIT,
+        limit: HISTORY_LIMIT + openedCount,
         ...(debouncedSearch ? { q: debouncedSearch } : {}),
       }),
   });
@@ -282,10 +305,15 @@ export function OpenSessionModal() {
           : source
       ).slice(0, HISTORY_LIMIT);
     }
-    return historyQuery.data?.items ?? [];
+    return (historyQuery.data?.items ?? [])
+      .filter((item) => !openedSids.has(item.session_id))
+      .slice(0, HISTORY_LIMIT);
   })();
   const historyTotal = fixtureSessions ? null : (historyQuery.data?.total ?? null);
   const historySearching = debouncedSearch !== "";
+  // 服务端有会话、没在搜索、行却全被过滤 → 空态说明「已全部打开」
+  const allSessionsOpen =
+    fixtureSessions === null && !historySearching && (historyTotal ?? 0) > 0 && historyItems.length === 0;
 
   return (
     <Modal
@@ -430,6 +458,7 @@ export function OpenSessionModal() {
             sessions={historyItems}
             total={historyTotal}
             searching={historySearching}
+            allOpen={allSessionsOpen}
             online={serverOnline(selectedServer.id)}
             deleting={deleteMutation.isPending ? deleteMutation.variables?.sid ?? null : null}
             search={search}
@@ -522,6 +551,7 @@ function HistoryTab({
   sessions,
   total,
   searching,
+  allOpen,
   online,
   deleting,
   search,
@@ -535,6 +565,8 @@ function HistoryTab({
   /** 服务端命中总数（列表只展示最多 HISTORY_LIMIT 条；fixture 态为 null 不展示）。 */
   total: number | null;
   searching: boolean;
+  /** 服务端有会话但全在已打开清单（行被过滤空）：空态说明「已全部打开」。 */
+  allOpen: boolean;
   online: boolean;
   /** 正在删除的 session_id（行内 ✕ 转删除中态）。 */
   deleting: string | null;
@@ -586,7 +618,7 @@ function HistoryTab({
         ))}
         {sessions.length === 0 && (
           <div className={styles.historyNote}>
-            {online ? (searching ? "no matches" : "no sessions") : "offline = unavailable"}
+            {online ? (searching ? "no matches" : allOpen ? "all sessions are open" : "no sessions") : "offline = unavailable"}
           </div>
         )}
       </div>
