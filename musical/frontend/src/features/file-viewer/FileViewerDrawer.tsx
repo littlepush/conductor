@@ -17,7 +17,7 @@
 // fixture 态（?fixture=s2-6 / s2-8）：fs 数据全部来自 fixture（假服务器没有
 // 文件系统），抽屉的打开种子由 SessionConsolePage 完成。
 
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import ReactMarkdown from "react-markdown";
 
@@ -26,13 +26,19 @@ import { Icon } from "../../components/icons";
 import { ScrollViewport } from "../../components/ScrollViewport";
 import { showToast } from "../../components/toastStore";
 import { listFs, listWorkdirFs, readFsContent, readWorkdirFsContent } from "../../lib/api/fs";
+import { getAttachmentBlob } from "../../lib/api/uploads";
 import { ApiError } from "../../lib/api/request";
 import { FILE_VIEWER_WIDTH_KEY } from "../../lib/storage/keys";
 import { readJson, writeJson } from "../../lib/storage/json";
 import type { FsListResponse } from "../../lib/api/types";
 import { useFixture } from "../../lib/fixture";
 import { highlightCode, languageForFile } from "../../lib/highlight";
-import { useFileViewerStore, type ArtifactTarget, type PathTarget } from "../../stores/fileViewer";
+import {
+  useFileViewerStore,
+  type ArtifactTarget,
+  type AttachmentTarget,
+  type PathTarget,
+} from "../../stores/fileViewer";
 import { useServersStore } from "../../stores/servers";
 import type { ConsoleFixture } from "../console/consoleFixture";
 import { parseUnifiedDiff } from "./diff";
@@ -396,13 +402,51 @@ function ContentView({ payload, loading, error, diffText, title }: ContentViewPr
 // ---------- 抽屉主体 ----------
 
 interface DrawerBodyProps {
-  target: PathTarget | ArtifactTarget;
+  target: PathTarget | ArtifactTarget | AttachmentTarget;
   serverName: string;
   fixtureFs: ConsoleFixture["fileViewer"];
 }
 
+/** 附件预览（2026-11-04 用户反馈：消息里的图片附件要能点开预览）：字节走
+    attachments 端点取回，blob objectURL 渲染（卸载 / 换目标时 revoke）。
+    入口只在图片缩略图上，非图片回落给出说明文案。 */
+function AttachmentView({ target }: { target: AttachmentTarget }) {
+  const server = useServersStore((s) => s.servers.find((item) => item.id === target.serverId) ?? null);
+  const query = useQuery({
+    queryKey: ["attachment", target.serverId, target.sessionId, target.name],
+    enabled: server !== null,
+    retry: false,
+    queryFn: () => getAttachmentBlob(server as NonNullable<typeof server>, target.sessionId, target.name),
+  });
+  // blob → objectURL 用 useMemo 派生（react-hooks/set-state-in-effect 禁止在
+  // effect 里同步 setState）；回收在卸载 / 换目标的 effect 清理里做
+  const url = useMemo(() => (query.data ? URL.createObjectURL(query.data) : null), [query.data]);
+  useEffect(() => {
+    return () => {
+      if (url) {
+        URL.revokeObjectURL(url);
+      }
+    };
+  }, [url]);
+
+  return (
+    <div className={styles.content}>
+      {query.isLoading && <div className={styles.stateNote}>loading…</div>}
+      {query.isError && !query.isLoading && <Notice>⚠ {errorText(query.error)}</Notice>}
+      {url && (
+        <div className={styles.attachPreviewHost}>
+          <img className={styles.attachImage} src={url} alt={target.name} />
+        </div>
+      )}
+      {!url && !query.isLoading && !query.isError && (
+        <Notice>⚠ binary attachment — only image attachments have a preview</Notice>
+      )}
+    </div>
+  );
+}
+
 function DrawerBody({ target, serverName, fixtureFs }: DrawerBodyProps) {
-  // 当前选中的文件（path 形态可在树里换文件；artifact 形态固定不可换）
+  // 当前选中的文件（path 形态可在树里换文件；artifact / attachment 形态固定不可换）
   const [selectedPath, setSelectedPath] = useState(target.kind === "path" ? target.path : null);
   // 选中文件的祖先目录链：初始展开（定稿图形态：src▾ conductor▾ routes▾）
   const defaultExpanded = useMemo(() => {
@@ -417,22 +461,27 @@ function DrawerBody({ target, serverName, fixtureFs }: DrawerBodyProps) {
   }, [target]);
   const { payload, loading, error } = useFsContent(
     target.serverId,
-    target.sessionId,
-    target.workdir,
+    target.kind === "path" ? target.sessionId : null,
+    target.kind === "path" ? target.workdir : "",
     target.kind === "path" ? selectedPath : null,
     target.kind === "path" ? fixtureFs : null,
   );
   const diffText = target.kind === "path" && selectedPath === target.path ? (target.diff?.text ?? null) : null;
 
-  const chip = fixtureFs && target.kind === "path" ? fixtureFs.chip : `${serverName} · ${shortenPath(target.workdir)}`;
+  const chip =
+    target.kind === "attachment"
+      ? `${serverName} · ${target.name}`
+      : fixtureFs && target.kind === "path"
+        ? fixtureFs.chip
+        : `${serverName} · ${shortenPath(target.workdir)}`;
 
   return (
     <div className={styles.drawerBody}>
       <div className={styles.drawerHeader}>
         <span className={styles.drawerTitleIcon}>
-          <Icon name="folder-open" size={14} />
+          <Icon name={target.kind === "attachment" ? "paperclip" : "folder-open"} size={14} />
         </span>
-        <span className={styles.drawerTitle}>FILES</span>
+        <span className={styles.drawerTitle}>{target.kind === "attachment" ? target.name : "FILES"}</span>
         <span className={styles.chip}>{chip}</span>
         <div className={styles.headerSpacer} />
         {/* 关闭按钮贴抽屉右缘（基准图 X 墨缘右缘距视口右缘 5 物理 px） */}
@@ -446,7 +495,9 @@ function DrawerBody({ target, serverName, fixtureFs }: DrawerBodyProps) {
         </button>
       </div>
       <div className={styles.drawerMain}>
-        {target.kind === "artifact" ? (
+        {target.kind === "attachment" ? (
+          <AttachmentView target={target} />
+        ) : target.kind === "artifact" ? (
           <div className={styles.content}>
             <ContentView
               payload={{

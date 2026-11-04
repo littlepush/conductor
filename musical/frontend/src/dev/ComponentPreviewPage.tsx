@@ -89,6 +89,8 @@ const COMPONENTS: Record<string, ComponentSpec> = {
     height: 49.5,
     render: () => (
       <MsgUser
+        serverId="srv_preview"
+        sessionId="cs_preview"
         message={{
           id: 1,
           turn_id: "tn_preview",

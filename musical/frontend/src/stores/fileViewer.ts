@@ -38,7 +38,17 @@ export interface ArtifactTarget {
   workdir: string;
 }
 
-export type FileViewerTarget = PathTarget | ArtifactTarget;
+/** 从消息区的图片附件缩略图打开（2026-11-04 用户反馈）：name = 发布改写后
+ *  resource_link uri 的最后一段；字节走 GET …/attachments/{name} 取回，
+ *  抽屉按 blob objectURL 渲染图片。 */
+export interface AttachmentTarget {
+  kind: "attachment";
+  serverId: string;
+  sessionId: string;
+  name: string;
+}
+
+export type FileViewerTarget = PathTarget | ArtifactTarget | AttachmentTarget;
 
 interface FileViewerState {
   target: FileViewerTarget | null;

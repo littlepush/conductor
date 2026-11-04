@@ -21,13 +21,14 @@ uri in the blocks to the final path (see podium/uploads.py and api.md §15).
 from __future__ import annotations
 
 import logging
+import mimetypes
 import shutil
 from pathlib import Path
 from urllib.parse import unquote
 
 from aiohttp import web
 
-from podium.api.errors import bad_request
+from podium.api.errors import bad_request, not_found
 from podium.appkeys import KEY_CONFIG
 from podium.ids import new_upload_id
 from podium.uploads import (
@@ -123,6 +124,38 @@ async def _save_part(part: web.BodyPartReader, path: Path) -> int:
     return size
 
 
+async def get_attachment(request: web.Request) -> web.Response:
+    """GET /api/sessions/{sid}/attachments/{name}: the attachment bytes (2026-11-04).
+
+    The web message area renders image attachments (resource_link blocks after
+    the publish rewrite) as clickable thumbnails; this endpoint serves the
+    stored bytes so the drawer can preview them (img src via blob). The name
+    is the last segment of the rewritten resource_link uri.
+
+    - The name must be a single path segment: separators and dot segments are
+      uniformly treated as not found (no directory resolution attempted);
+    - The file is resolved (following symlinks) and must stay inside this
+      session's ownership directory (uploads/sessions/<sid>/); missing ->
+      404 not_found;
+    - Content-Type is guessed from the extension (images render inline in the
+      web drawer; unknown extensions fall back to application/octet-stream);
+    - Auth follows the public API policy (handled uniformly by the
+      access_control middleware; this module does not treat it specially).
+    """
+    session_id = request.match_info["session_id"]
+    name = request.match_info["name"]
+    if not name or "/" in name or "\\" in name or name in (".", ".."):
+        return not_found("attachment not found")
+    store = UploadStore(Path(request.app[KEY_CONFIG].home) / "uploads")
+    root = (store.sessions_dir / session_id).resolve()
+    path = (root / name).resolve()
+    if not path.is_relative_to(root) or not path.is_file():
+        return not_found("attachment not found")
+    content_type = mimetypes.guess_type(name)[0] or "application/octet-stream"
+    return web.Response(body=path.read_bytes(), content_type=content_type)
+
+
 def register_routes(app: web.Application) -> None:
-    """Mount the upload route (/api/uploads)."""
+    """Mount the upload routes (/api/uploads, session attachment bytes)."""
     app.router.add_post("/api/uploads", create_upload)
+    app.router.add_get("/api/sessions/{session_id}/attachments/{name}", get_attachment)

@@ -72,7 +72,7 @@ S2 与 S3 顶栏同一规格（高 50、bg-panel + 下边线）：Logo 组（`C 
 | 控件 | 去向 · 结果 |
 | --- | --- |
 | template / provider / agent / thought / model 五个选择框 | 弹层：选项来自 /api/providers/metadata、/api/templates。**TEMPLATE 排第一且是总开关（2026-11-04 用户定稿）**：TEMPLATE = none（单一模式）才进入选 provider 的环节，provider / agent / thought / model 四框可选；TEMPLATE = 具体模板（编排模式）时这四框全部 disabled（值文字 dim、保留已选值不清空，编排参数由模板步骤配置承载，api.md §4.2）。规则（走查批 G6 定稿）：发送成功后仅清空文本与附件，五个选择框保持选中不清空；打开已有会话且本地草稿为空时，按最近一条 turn 的参数（provider / agent / thought / template / model）回填。例外（Issue #48）：空白草稿首发成功（会话建立并跳转）时草稿整份清掉（含 WORKDIR），否则侧栏残留 "(blank draft)" 条目 |
-| 📎 附件 | 系统：文件选择 + 剪贴板直接粘贴文件（截图后 ⌘V，2026-11-03 用户反馈），进入输入区附件栏 chip，发送为 resource_link（上传走 POST /api/uploads，以返回的 uri 构造 resource_link 块；已实现，见 podium api.md §15） |
+| 📎 附件 | 系统：文件选择 + 剪贴板直接粘贴文件（截图后 ⌘V，2026-11-03 用户反馈），进入输入区附件栏 chip，发送为 resource_link（上传走 POST /api/uploads，以返回的 uri 构造 resource_link 块；已实现，见 podium api.md §15）。消息区呈现（2026-11-04 用户反馈定稿：图片附件要能点开预览）：图片附件（扩展名识别）在用户消息行渲染为可点击缩略图（字节走 GET …/attachments/{name}），点击打开文件查看抽屉以图片预览；非图片附件维持 📎 chip 不可点 |
 | 🎙 语音 | 状态：录音，转写后回填输入框 |
 | SEND / QUEUE / STOP | 动作：空闲发送、进行中排队、STOP 取消当前 turn |
 | queued 行 ▶ ✎ ✕ | 动作：立即执行（POST …/queue/{queue_id}/run）/ 编辑 / 取消（DELETE …/queue/{queue_id}）；队列数据来自 GET …/queue，已实现，见 podium api.md §4.2h |

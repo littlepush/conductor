@@ -487,3 +487,22 @@
   font-size: 12.5px;
   line-height: 19px;
 }
+
+/* 附件图片预览（2026-11-04 用户反馈：消息里的图片附件点开预览）：
+   图片在内容区居中、等比缩放充满可视高度；容器留白 12。 */
+.attachPreviewHost {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 12px;
+  background: var(--bg-base);
+  border-radius: 3px;
+}
+
+.attachImage {
+  max-width: 100%;
+  max-height: 100%;
+  object-fit: contain;
+}

@@ -97,6 +97,21 @@ export function get<T>(server: ServerEntry, path: string): Promise<T> {
   return request<T>(server, path);
 }
 
+/** GET 二进制（附件图片等）：鉴权头同口径；非 2xx 抛 ApiError（错误体按 JSON
+ *  解析容错），成功返回 Blob（图片走 objectURL 预览）。 */
+export async function getBlob(server: ServerEntry, path: string): Promise<Blob> {
+  const headers = new Headers();
+  for (const [key, value] of Object.entries(authHeaders(server.auth))) {
+    headers.set(key, value);
+  }
+  const response = await fetch(joinUrl(server.baseUrl, path), { headers });
+  if (!response.ok) {
+    const body = await parseBody(response);
+    throw parseErrorBody(response.status, body);
+  }
+  return await response.blob();
+}
+
 /** 带 JSON 请求体的写操作简写。 */
 export function send<T>(server: ServerEntry, method: string, path: string, body?: unknown): Promise<T> {
   return request<T>(server, path, {

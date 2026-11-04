@@ -153,7 +153,7 @@ function TurnItems({
   const renderNode = (node: TimelineNode): React.ReactNode => {
     switch (node.type) {
       case "user_input":
-        return <MsgUser key={node.key} message={node.message} />;
+        return <MsgUser key={node.key} message={node.message} serverId={server.id} sessionId={sessionId} />;
       case "thinking":
         return (
           <ThinkingBlock

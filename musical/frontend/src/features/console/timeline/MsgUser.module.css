@@ -50,3 +50,49 @@
   font-size: 10.5px;
   color: var(--text-secondary);
 }
+
+/* 图片附件缩略图行（2026-11-04 用户反馈：图片附件可点开预览）：
+   缩略图高 88，圆角 3 描边 subtle，与附件行同左缘对齐；hover 提示可点。 */
+.imageRow {
+  flex-basis: 100%;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-top: 8px;
+  padding-left: 17px;
+}
+
+.imageThumb {
+  padding: 0;
+  border: 1px solid var(--border-subtle);
+  border-radius: 3px;
+  background: var(--bg-inset);
+  cursor: pointer;
+  overflow: hidden;
+}
+
+.imageThumb:hover {
+  border-color: var(--border-strong);
+}
+
+.imageThumb:disabled {
+  cursor: default;
+}
+
+.imageThumbImg {
+  display: block;
+  height: 88px;
+  max-width: 220px;
+  object-fit: cover;
+}
+
+.imageThumbPending {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  height: 40px;
+  padding: 0 12px;
+  font-family: var(--font-mono);
+  font-size: 10px;
+  color: var(--text-dim);
+}
