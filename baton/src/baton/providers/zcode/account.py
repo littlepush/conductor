@@ -22,6 +22,7 @@ from __future__ import annotations
 import base64
 import getpass
 import json
+import logging
 import os
 import re
 import sys
@@ -32,6 +33,8 @@ from cryptography.hazmat.primitives.ciphers.aead import AESGCM
 
 from baton.providers.acp.rpc import RpcConnection, RpcError
 from baton.providers.zcode.disk_models import _read_json
+
+logger = logging.getLogger("baton.zcode.account")
 
 # 加密凭据值的线格式前缀（无此前缀的条目是明文，原样返回）
 _ENCRYPTED_PREFIX = "enc:v1:"
@@ -356,9 +359,17 @@ def coding_plan_request_auth(
     阿里云验证码，baton 无法服务（诚实拒绝）。
     """
     if not provider_id or not provider_id.startswith("account:"):
+        logger.warning(
+            "运行时凭据无法供给：provider_id 缺失或非 account 前缀（provider_id=%r）", provider_id
+        )
         return None
     context = _individual_plan_context(provider_id, injected_path, home)
     if context is None:
+        logger.warning(
+            "运行时凭据无法供给：provider 未通过 individual coding plan 判定"
+            "（provider_id=%r，子判定细节见同期 account 日志）",
+            provider_id,
+        )
         return None
     family, table = context
     key_auth = coding_plan_key_auth(provider_id, table, home)
@@ -370,9 +381,24 @@ def coding_plan_request_auth(
 
     try:
         token = project_token.mint_project_token(home, family)
-    except Exception:  # noqa: BLE001 - 换取链任何意外都按无法供给处理
+    except Exception as exc:  # noqa: BLE001 - 换取链任何意外都按无法供给处理
+        logger.warning(
+            "运行时凭据无法供给：OAuth 项目令牌换取抛出异常（provider_id=%r，family=%s，异常=%r）",
+            provider_id,
+            family,
+            exc,
+        )
         return None
-    return {"apiKey": token} if token else None
+    if not token:
+        logger.warning(
+            "运行时凭据无法供给：磁盘无现成 key（config.json 与加密凭据库都没有），"
+            "OAuth 项目令牌换取未取得令牌（provider_id=%r，family=%s，换取链各步见同期"
+            " project_token 日志）",
+            provider_id,
+            family,
+        )
+        return None
+    return {"apiKey": token}
 
 
 def _individual_plan_context(
@@ -398,17 +424,34 @@ def _individual_plan_context(
         rule_mode is None and provider_id.endswith("-individual-coding-plan")
     )
     if not individual:
+        logger.info(
+            "individual plan 判定不通过：access.mode 非 individual-coding-plan 且 id 形态不符"
+            "（provider_id=%r，access.mode=%r）",
+            provider_id,
+            rule_mode,
+        )
         return None
     legacy_id = config_provider_id_for(provider_id, table)
     if legacy_id == provider_id:
+        logger.info(
+            "individual plan 判定不通过：config.json 的 legacy provider id 未配置（provider_id=%r）",
+            provider_id,
+        )
         return None
     if legacy_id not in entitled_builtin_providers(home, table):
+        logger.info(
+            "individual plan 判定不通过：provider 不在 entitled 列表"
+            "（provider_id=%r，legacy_id=%r）",
+            provider_id,
+            legacy_id,
+        )
         return None
     if not family:
         # family 从 id 形态推（account:bigmodel-individual-coding-plan → bigmodel）
         slug = provider_id.removeprefix("account:").removesuffix("-individual-coding-plan")
         family = slug or None
     if family is None:
+        logger.info("individual plan 判定不通过：family 推不出（provider_id=%r）", provider_id)
         return None
     return family, table
 
