@@ -16,7 +16,11 @@ vi.mock("../../../stores/fileViewer", () => ({
 
 vi.mock("./store", () => ({
   useTimelineStore: (selector: (s: unknown) => unknown) =>
-    selector({ uiHints: { expandedTools: [] } }),
+    selector({
+      uiHints: { expandedTools: [] },
+      // ToolCallRowInner 会读所属 turn 的 usage 数组（tooltip 的 tokens 行数据源）
+      sessions: { "srv_1/s1": { turns: { t1: { usage: [] } } } },
+    }),
 }));
 
 import { ThinkingBlock, ToolCallRow } from "./rows";

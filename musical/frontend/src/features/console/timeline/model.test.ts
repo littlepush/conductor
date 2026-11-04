@@ -23,6 +23,7 @@ import {
   setJobs,
   setQueue,
   stepProgress,
+  toolUsageFor,
   type HumanRequestRecord,
   type TurnTimeline,
 } from "./model";
@@ -123,6 +124,7 @@ function makeEntry(turn: Turn, overrides: Partial<TurnTimeline> = {}): TurnTimel
     live: {},
     humanRequestId: null,
     humanRequests: [],
+    usage: [],
     artifacts: null,
     transitions: null,
     collapsed: false,
@@ -336,6 +338,98 @@ describe("applyFrame：event（tool_call / human_request）", () => {
     state = applyFrame(state, frame("completed"));
     expect(state.turns.tn_1.toolCalls).toHaveLength(1);
     expect(state.turns.tn_1.toolCalls[0].status).toBe("completed");
+  });
+
+  it("tool_call 时间合成：快照缺 started/ended 时按补丁时序记首末（tooltip duration 数据源，2026-11-04 用户反馈）", () => {
+    const turn = makeTurn({ turn_id: "tn_1" });
+    let state = applyFrame(emptyTimeline(), { frame: "turn", turn_id: "tn_1", turn });
+    const frame = (status: string, ts: string): ClientFrame => ({
+      frame: "event",
+      turn_id: "tn_1",
+      event: { ...envelope("tool_call", { tool_call_id: "tc_1", title: "Bash", status }), ts },
+    });
+    state = applyFrame(state, frame("pending", "2026-10-25T14:00:05.000Z"));
+    state = applyFrame(state, frame("in_progress", "2026-10-25T14:00:06.000Z"));
+    state = applyFrame(state, frame("completed", "2026-10-25T14:00:09.500Z"));
+    const tool = state.turns.tn_1.toolCalls[0];
+    // 首次上报 ts 记开始；终态补丁 ts 记结束（真实快照不带时间，实测 193 个全缺）
+    expect(tool.started_at).toBe("2026-10-25T14:00:05.000Z");
+    expect(tool.ended_at).toBe("2026-10-25T14:00:09.500Z");
+    // 重复投递（重发 / 补洞重放）幂等：已有值不被清掉
+    state = applyFrame(state, frame("completed", "2026-10-25T14:00:09.500Z"));
+    expect(state.turns.tn_1.toolCalls[0].started_at).toBe("2026-10-25T14:00:05.000Z");
+    expect(state.turns.tn_1.toolCalls[0].ended_at).toBe("2026-10-25T14:00:09.500Z");
+  });
+
+  it("tool_call 时间：快照自带 started/ended（部分 provider 给）以快照为准；在途工具不合成 ended", () => {
+    const turn = makeTurn({ turn_id: "tn_1" });
+    let state = applyFrame(emptyTimeline(), { frame: "turn", turn_id: "tn_1", turn });
+    const frame = (data: Record<string, unknown>, ts: string): ClientFrame => ({
+      frame: "event",
+      turn_id: "tn_1",
+      event: { ...envelope("tool_call", { tool_call_id: "tc_9", title: "Edit", ...data }), ts },
+    });
+    state = applyFrame(
+      state,
+      frame({ status: "pending" }, "2026-10-25T14:00:05.000Z"),
+    );
+    // 在途（无终态补丁）：只合成 started，不合成 ended
+    expect(state.turns.tn_1.toolCalls[0].started_at).toBe("2026-10-25T14:00:05.000Z");
+    expect(state.turns.tn_1.toolCalls[0].ended_at).toBeNull();
+    // 快照自带时间的终态补丁：以快照值为准
+    state = applyFrame(
+      state,
+      frame(
+        {
+          status: "completed",
+          started_at: "2026-10-25T14:00:05.100Z",
+          ended_at: "2026-10-25T14:00:07.000Z",
+        },
+        "2026-10-25T14:00:07.200Z",
+      ),
+    );
+    expect(state.turns.tn_1.toolCalls[0].started_at).toBe("2026-10-25T14:00:05.100Z");
+    expect(state.turns.tn_1.toolCalls[0].ended_at).toBe("2026-10-25T14:00:07.000Z");
+  });
+
+  it("usage 事件登记进 turn 的采样数组（event_id 幂等；重发不重复累计）", () => {
+    const turn = makeTurn({ turn_id: "tn_1" });
+    let state = applyFrame(emptyTimeline(), { frame: "turn", turn_id: "tn_1", turn });
+    const frame = (eventId: string, used: number, ts: string): ClientFrame => ({
+      frame: "event",
+      turn_id: "tn_1",
+      event: { ...envelope("usage", { used, size: 1000000, cost: null }, ts), event_id: eventId },
+    });
+    state = applyFrame(state, frame("ev_u1", 24122, "2026-10-25T14:00:05.000Z"));
+    state = applyFrame(state, frame("ev_u2", 26415, "2026-10-25T14:00:09.000Z"));
+    state = applyFrame(state, frame("ev_u1", 24122, "2026-10-25T14:00:05.000Z"));
+    expect(state.turns.tn_1.usage).toHaveLength(2);
+    expect(state.turns.tn_1.usage[0]).toMatchObject({ eventId: "ev_u1", used: 24122, size: 1000000 });
+  });
+
+  it("toolUsageFor：配对首见上报前的最近采样，双发按 used 合并，delta 相对上一次变化", () => {
+    // zcode 同一次上报双发（一条 size=0、一条带窗口大小，used 相同）
+    const usage = [
+      { eventId: "u1", ts: "2026-10-25T14:00:05.000Z", used: 24122, size: 0, cost: null },
+      { eventId: "u2", ts: "2026-10-25T14:00:05.010Z", used: 24122, size: 1000000, cost: null },
+      { eventId: "u3", ts: "2026-10-25T14:00:12.000Z", used: 26415, size: 1000000, cost: null },
+    ];
+    // 工具在 24122 采样之后开始：used=24122；没有更早的变化 → delta null
+    expect(toolUsageFor(usage, { started_at: "2026-10-25T14:00:06.000Z" })).toEqual({
+      used: 24122,
+      stepDelta: null,
+      cost: null,
+    });
+    // 工具在 26415 采样之后开始：delta = 26415 - 24122（双发已合并，不是 0）
+    expect(toolUsageFor(usage, { started_at: "2026-10-25T14:00:20.000Z" })).toEqual({
+      used: 26415,
+      stepDelta: 2293,
+      cost: null,
+    });
+    // 早于全部采样 / 缺 started_at / 空数组 → null（tooltip 不显示该行）
+    expect(toolUsageFor(usage, { started_at: "2026-10-25T14:00:00.000Z" })).toBeNull();
+    expect(toolUsageFor(usage, { started_at: null })).toBeNull();
+    expect(toolUsageFor([], { started_at: "2026-10-25T14:00:06.000Z" })).toBeNull();
   });
 
   it("human_request 事件把 request_id 挂到最新非终态 turn", () => {
