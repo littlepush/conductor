@@ -4,7 +4,7 @@
 
 import { describe, expect, it } from "vitest";
 
-import type { Job, MessageItem, QueueItem, ToolCall, Turn } from "../../../lib/api/types";
+import type { Artifact, Job, MessageItem, QueueItem, ToolCall, Turn } from "../../../lib/api/types";
 import type { BatonEvent, ClientFrame } from "../../../lib/ws/frames";
 import {
   applyFrame,
@@ -13,6 +13,7 @@ import {
   buildTranscript,
   emptyTimeline,
   fileRows,
+  finalResponseRedundant,
   foldInfo,
   humanRequestOutcome,
   liveKey,
@@ -125,6 +126,22 @@ function makeEntry(turn: Turn, overrides: Partial<TurnTimeline> = {}): TurnTimel
     artifacts: null,
     transitions: null,
     collapsed: false,
+    ...overrides,
+  };
+}
+
+function makeArtifact(overrides: Partial<Artifact> = {}): Artifact {
+  seq += 1;
+  return {
+    turn_id: "tn_x",
+    session_id: "cs_1",
+    name: `artifact_${seq}`,
+    job_id: "jb_x",
+    formatted: false,
+    format: null,
+    update_mode: "overwrite",
+    content: "产物内容",
+    created_at: "2026-10-25T14:00:30",
     ...overrides,
   };
 }
@@ -841,6 +858,48 @@ describe("buildTranscript：Export Transcript", () => {
     expect(md).not.toContain("### job");
     expect(md).toContain("**thinking (4.0s)**");
     expect(md).toContain("**FINAL RESPONSE**");
+  });
+});
+
+describe("finalResponseRedundant：FINAL RESPONSE 卡去重", () => {
+  it("简单轮次：回复与最后一条 assistant 消息全文相同 → 判定重复，Transcript 只出现一次该文本", () => {
+    const turn = makeTurn({ turn_id: "tn_1", status: "completed", response: "这是最终回答" });
+    const user = makeMessage({ id: 1, turn_id: "tn_1", role: "user", origin: "podium", text: "问一下" });
+    const answer = makeMessage({ id: 2, turn_id: "tn_1", role: "assistant", text: "这是最终回答" });
+    const timeline = seedTurn(emptyTimeline(), makeEntry(turn, { messages: [user, answer] }));
+    expect(finalResponseRedundant(timeline.turns.tn_1)).toBe(true);
+    const md = buildTranscript("会话标题", timeline);
+    expect(md).not.toContain("**FINAL RESPONSE**");
+    // 消息本身保留在时间线里，全文只出现一次（去重前的重复形态是两次）
+    expect(md.split("这是最终回答").length - 1).toBe(1);
+  });
+
+  it("回复与最后一条消息不同（模板轮次 / 人工提问终止的取值）→ 不算重复，保留输出", () => {
+    const turn = makeTurn({ turn_id: "tn_1", status: "completed", response: "摘要：完整说明见交付报告" });
+    const answer = makeMessage({ id: 2, turn_id: "tn_1", role: "assistant", text: "工作完成" });
+    const timeline = seedTurn(emptyTimeline(), makeEntry(turn, { messages: [answer] }));
+    expect(finalResponseRedundant(timeline.turns.tn_1)).toBe(false);
+    expect(buildTranscript("会话标题", timeline)).toContain("**FINAL RESPONSE**");
+  });
+
+  it("文本相同但存在 formatted 产物 → 不算重复（终态卡还承载产物行）", () => {
+    const turn = makeTurn({ turn_id: "tn_1", status: "completed", response: "这是最终回答" });
+    const answer = makeMessage({ id: 2, turn_id: "tn_1", role: "assistant", text: "这是最终回答" });
+    const timeline = seedTurn(
+      emptyTimeline(),
+      makeEntry(turn, { messages: [answer], artifacts: [makeArtifact({ formatted: true })] }),
+    );
+    expect(finalResponseRedundant(timeline.turns.tn_1)).toBe(false);
+    expect(buildTranscript("会话标题", timeline)).toContain("**FINAL RESPONSE**");
+  });
+
+  it("非 completed 终态 / 回复为空 / 没有 assistant 消息 → 不判定重复", () => {
+    const running = makeTurn({ turn_id: "tn_r", status: "running", response: null });
+    expect(finalResponseRedundant(makeEntry(running))).toBe(false);
+    const failed = makeTurn({ turn_id: "tn_f", status: "failed", response: null });
+    expect(finalResponseRedundant(makeEntry(failed))).toBe(false);
+    const noAssistant = makeTurn({ turn_id: "tn_n", status: "completed", response: "回复" });
+    expect(finalResponseRedundant(makeEntry(noAssistant))).toBe(false);
   });
 });
 

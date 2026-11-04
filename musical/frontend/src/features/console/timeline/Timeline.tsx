@@ -24,6 +24,7 @@ import {
 } from "../../../stores/instanceUi";
 import {
   assembleSegments,
+  finalResponseRedundant,
   foldInfo,
   humanRequestOutcome,
   liveKey,
@@ -236,7 +237,9 @@ function TurnItems({
           <div key={`plain-${index}`}>{segment.nodes.map(renderNode)}</div>
         ),
       )}
-      {entry.turn.status === "completed" && entry.turn.response && (
+      {/* 回复与时间线已渲染的最后一条 assistant 消息重复时省略终态卡
+          （简单轮次服务端回复就取那条消息全文，finalResponseRedundant 判定） */}
+      {entry.turn.status === "completed" && entry.turn.response && !finalResponseRedundant(entry) && (
         <FinalResponse
           key="final"
           turn={entry.turn}

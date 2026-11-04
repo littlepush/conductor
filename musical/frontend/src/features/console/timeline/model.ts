@@ -921,6 +921,25 @@ export function foldInfo(entry: TurnTimeline, index: number): FoldInfo {
   };
 }
 
+// ---------- 派生：FINAL RESPONSE 卡去重 ----------
+
+/** turn 终态回复是否已由时间线消息本身呈现（无需再渲染 FINAL RESPONSE 卡）。
+ *  简单轮次（无模板）服务端的默认回复就是该轮最后一条 assistant 消息全文
+ *  （podium 终态写入的默认取值），事件流已渲染同一文本，卡片再渲染一遍是
+ *  纯重复。回复来自产物 / 指定步骤（模板轮次，文本与最后一条消息不同）、
+ *  人工提问终止（回复 = 提问原文）、或卡片还带 formatted 产物行时不算重复。
+ *  时间线终态卡与 Export Transcript 的 FINAL RESPONSE 输出共用本判定。 */
+export function finalResponseRedundant(entry: TurnTimeline): boolean {
+  if (entry.turn.status !== "completed" || !entry.turn.response) {
+    return false;
+  }
+  if ((entry.artifacts ?? []).some((artifact) => artifact.formatted)) {
+    return false;
+  }
+  const lastAssistant = [...entry.messages].reverse().find((item) => item.role === "assistant");
+  return lastAssistant?.text === entry.turn.response;
+}
+
 // ---------- 派生：FILES 行 ----------
 
 /** FILES 页签一行：turn 内改动过的文件（tool_call targets）。 */
@@ -1107,9 +1126,11 @@ function appendSegment(lines: string[], segment: TimelineSegment): void {
   }
 }
 
-/** 组尾：FINAL RESPONSE / TURN FAILED（与时间线一致）。 */
+/** turn 结尾输出：FINAL RESPONSE / TURN FAILED（与时间线渲染一致；
+ *  回复与时间线已渲染的最后一条 assistant 消息重复时省略 FINAL RESPONSE，
+ *  见 finalResponseRedundant）。 */
 function appendTail(lines: string[], entry: TurnTimeline): void {
-  if (entry.turn.status === "completed" && entry.turn.response) {
+  if (entry.turn.status === "completed" && entry.turn.response && !finalResponseRedundant(entry)) {
     lines.push("**FINAL RESPONSE**", "", entry.turn.response ?? "", "");
   }
   if (entry.turn.status === "failed" || entry.turn.status === "error") {
