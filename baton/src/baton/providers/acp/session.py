@@ -263,7 +263,17 @@ class AcpSession:
     # ---- 通知入口（rpc 回调） ----
 
     def feed_update(self, params: dict) -> None:
-        """session/update 通知进队；replay 吞噬期只吞不排。"""
+        """session/update 通知进队；replay 吞噬期只吞不排。
+
+        子代理归属登记在这里同步做（不等消费队列）：帧按序到达同一条
+        stdio 连接，先到的 update 先登记——后到的 elicitation 反向请求
+        按 toolCallId 前缀回退时，登记表一定已含此前所有 update 的信号
+        （放消费循环里做会与反向请求任务竞速：队列还没出队，提问先到，
+        回退查空，2026-11-04 CI 实测踩中）。
+        """
+        update = params.get("update")
+        if isinstance(update, dict):
+            self._remember_subagent(update)
         if self._swallow_replay:
             return
         self._queue.put_nowait(params)
@@ -320,9 +330,9 @@ class AcpSession:
     def _remember_subagent(self, update: dict) -> None:
         """从 session/update 的私有 _meta 登记子代理归属（session id → 名称）。
 
-        补丁翻译不出该信号（未实测 / 无补丁）时静默跳过；同一子代理反复
-        登记是幂等的（后者覆盖前者，名称以最新为准）。登记在改写钩子之前
-        执行——补丁可能拆分 / 改写 update，但 _meta 信号在原始帧上。
+        在 feed_update 里对原始帧执行（改写钩子之前的形态），replay 的
+        历史 update 也照登（同一子代理重复登记幂等，名称以最新为准）。
+        补丁翻译不出该信号（未实测 / 无补丁）时静默跳过。
         """
         if self._patch is None:
             return
@@ -813,7 +823,6 @@ class AcpSession:
         update = params.get("update")
         if not isinstance(update, dict):
             return []
-        self._remember_subagent(update)
         if self._patch is not None:
             rewritten = self._patch.rewrite_session_update(update)
             if rewritten is None:
