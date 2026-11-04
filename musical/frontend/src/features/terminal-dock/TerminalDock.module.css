@@ -6,11 +6,32 @@
 
 .dock {
   flex: none;
-  height: 294px;
+  /* 高度由调用处内联：默认 294（定稿值），顶缘拖拽调高后记忆（2026-11-04
+     用户反馈），渲染时收敛到 [150, 视口高-160] */
   display: flex;
   flex-direction: column;
   background: var(--bg-panel);
   border-top: 1px solid var(--border-subtle);
+  /* 顶缘拖拽把手的定位基准 */
+  position: relative;
+}
+
+/* 顶缘拖拽把手（2026-11-04 用户反馈：默认高度太矮）：6px 热区横跨顶缘，
+   平时透明（不占布局、不改像素基线），悬停显示提示色；向上拖变高。 */
+.resizeHandle {
+  position: absolute;
+  left: 0;
+  right: 0;
+  top: -3px;
+  height: 6px;
+  cursor: ns-resize;
+  z-index: 3;
+  background: transparent;
+  transition: background-color 0.15s ease;
+}
+
+.resizeHandle:hover {
+  background: var(--border-strong);
 }
 
 /* ---------- 面板头 ---------- */

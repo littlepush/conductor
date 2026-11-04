@@ -8,9 +8,10 @@
 // 行为由走查覆盖）；ResizeObserver 与 document.fonts 是 jsdom 缺的浏览器
 // API，打桩到测试进程里。
 
-import { render, screen, waitFor } from "@testing-library/react";
+import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
+import { TERMINAL_HEIGHT_KEY } from "../../lib/storage/keys";
 import type { ServerEntry } from "../../lib/api/types";
 import { useServersStore } from "../../stores/servers";
 import { useTerminalSessionsStore } from "../../stores/terminalSessions";
@@ -155,5 +156,49 @@ describe("TerminalDock（终端按服务器保活）", () => {
     expect(container.querySelector('[data-server-id="srv_b"]')).not.toBeNull();
     expect(mocks.sessions.find((s) => s.serverId === "srv_a")?.closed).toBe(true);
     expect(mocks.sessions.find((s) => s.serverId === "srv_b")?.closed).toBe(false);
+  });
+});
+
+describe("TerminalDock 拖拽调高（2026-11-04 用户反馈：默认高度太矮）", () => {
+  beforeEach(() => {
+    localStorage.clear();
+  });
+
+  function dockEl(container: HTMLElement): HTMLElement {
+    return container.querySelector('[data-layout="terminal-dock"]') as HTMLElement;
+  }
+
+  it("默认高度 = 定稿值 294；顶缘把手向上拖变高、向下拖收敛到下限，松手持久化", () => {
+    useTerminalSessionsStore.setState({ open: true, sessions: ["srv_a"] });
+    const { container } = render(<TerminalDock />);
+    const dock = dockEl(container);
+    expect(dock.style.height).toBe("294px");
+
+    const handle = container.querySelector('[role="separator"]')!;
+    fireEvent.pointerDown(handle, { clientY: 500, pointerId: 1 });
+    // 上拖 200 → 494（jsdom 视口 768，上限 608 不触发）
+    fireEvent.pointerMove(handle, { clientY: 300, pointerId: 1 });
+    expect(dock.style.height).toBe("494px");
+    // 下拖到 94 → 收敛到下限 150
+    fireEvent.pointerMove(handle, { clientY: 650, pointerId: 1 });
+    expect(dock.style.height).toBe("150px");
+    // 拖到很高 → 收敛到视口上限（innerHeight 768 - 160 = 608）
+    fireEvent.pointerMove(handle, { clientY: 20, pointerId: 1 });
+    expect(dock.style.height).toBe("608px");
+    // 松手持久化最终值
+    fireEvent.pointerUp(handle, { pointerId: 1 });
+    expect(JSON.parse(localStorage.getItem(TERMINAL_HEIGHT_KEY) ?? "null")).toBe(608);
+  });
+
+  it("高度记忆在重新挂载时恢复；坏数据回落默认 294", () => {
+    localStorage.setItem(TERMINAL_HEIGHT_KEY, JSON.stringify(420));
+    useTerminalSessionsStore.setState({ open: true, sessions: ["srv_a"] });
+    const { container, unmount } = render(<TerminalDock />);
+    expect(dockEl(container).style.height).toBe("420px");
+    unmount();
+
+    localStorage.setItem(TERMINAL_HEIGHT_KEY, JSON.stringify("garbage"));
+    const second = render(<TerminalDock />);
+    expect(dockEl(second.container).style.height).toBe("294px");
   });
 });

@@ -56,5 +56,12 @@ export const FILE_VIEWER_WIDTH_KEY = "conductor.fileViewerWidth";
  */
 export const SETTINGS_RETURN_PATH_KEY = "conductor.settingsReturnPath";
 
+/**
+ * 终端面板高度（px 纯数字，2026-11-04 用户反馈：默认 294 太矮，顶缘支持
+ * 上下拖拽调高后记忆高度）。读写直接走 lib/storage/json.ts 的 readJson/
+ * writeJson，拖拽松手时写入（同文件抽屉宽度的口径）。
+ */
+export const TERMINAL_HEIGHT_KEY = "conductor.terminalHeight";
+
 /** 存储信封的版本号：当前为 1。读到大版本不一致或形态损坏时按坏数据处理。 */
 export const STORAGE_SCHEMA_VERSION = 1;

@@ -1,4 +1,7 @@
 // S2.7 终端面板（design-spec §二：页面级全宽、顶栏和三栏之下、高 280，>_ 开关）。
+// 高度可调（2026-11-04 用户反馈：默认 294 太矮）：顶缘 6px 把手上下拖拽，
+// 默认仍是定稿值 294，松手记忆到本地存储，渲染收敛 [150, 视口高-160]；
+// 拖拽改的是容器尺寸，xterm 行列由既有 ResizeObserver → fit 自动跟随。
 // - 数据通道 WS /ws/terminal（api.md §16，帧协议见 lib/ws/terminal.ts）；
 // - @xterm/xterm + fit addon：面板尺寸变化重算行列并下发 resize；
 // - 皮肤切换即时重设主题（canvas 渲染不识别 CSS 变量，从 getComputedStyle
@@ -26,6 +29,8 @@ import "@xterm/xterm/css/xterm.css";
 import { IconButton } from "../../components/IconButton";
 import { Icon } from "../../components/icons";
 import { useFixture } from "../../lib/fixture";
+import { TERMINAL_HEIGHT_KEY } from "../../lib/storage/keys";
+import { readJson, writeJson } from "../../lib/storage/json";
 import { useServersStore, selectActiveServer } from "../../stores/servers";
 import { useTerminalSessionsStore } from "../../stores/terminalSessions";
 import { useUiStore } from "../../stores/ui";
@@ -34,6 +39,32 @@ import type { ConsoleFixture, TerminalSegment } from "../console/consoleFixture"
 import { TerminalSession } from "../../lib/ws/terminal";
 import { buildXtermTheme, documentVarReader } from "./xtermTheme";
 import styles from "./TerminalDock.module.css";
+
+// 高度（2026-11-04 用户反馈：默认 294 太矮，顶缘支持上下拖拽调高）：
+// 默认仍是定稿值 294（s2-7 像素基线口径），拖拽松手后记忆到本地存储；
+// 下限 150，上限 = 视口高 - 160（上方至少留出顶栏与一截内容）。
+const TERMINAL_HEIGHT_DEFAULT = 294;
+const TERMINAL_HEIGHT_MIN = 150;
+
+/** 视口允许的最大面板高：窗口矮时上限随之收缩，但不低于下限。 */
+function terminalHeightMax(): number {
+  return Math.max(TERMINAL_HEIGHT_MIN, window.innerHeight - 160);
+}
+
+/** 收敛到合法区间（含视口上限）。持久化与渲染都走这里，窗口变小后
+    旧记忆超出上限时同样被压回。 */
+function clampTerminalHeight(height: number): number {
+  return Math.min(Math.max(Math.round(height), TERMINAL_HEIGHT_MIN), terminalHeightMax());
+}
+
+/** 从本地存储读高度记忆（坏数据 / 越界回落默认值或收敛区间）。 */
+function loadTerminalHeight(): number {
+  const stored = readJson<number>(TERMINAL_HEIGHT_KEY, TERMINAL_HEIGHT_DEFAULT);
+  if (typeof stored !== "number" || !Number.isFinite(stored)) {
+    return TERMINAL_HEIGHT_DEFAULT;
+  }
+  return clampTerminalHeight(stored);
+}
 
 const SEGMENT_CLASS: Record<TerminalSegment["tone"], string> = {
   accent: styles.segAccent,
@@ -302,6 +333,10 @@ export function TerminalDock() {
   const servers = useServersStore((s) => s.servers);
   /** "+" 新会话：按服务器记重启代际，key 变化卸载重建该服务器的终端体（重连即新终端）。 */
   const [seeds, setSeeds] = useState<Record<string, number>>({});
+  // 顶缘拖拽调高（2026-11-04 用户反馈）：拖动过程实时改本地高度（不每帧写
+  // 存储），松手落一次本地存储；记忆在组件外层读入，窗口变矮后旧值收敛。
+  const [height, setHeight] = useState(loadTerminalHeight);
+  const dragRef = useRef<{ startY: number; startHeight: number } | null>(null);
 
   // 面板开着：当前服务器的终端必在保活表内（已在表内纯显隐，不在则新建；
   // 超上限的淘汰由 ensure 返回，终端体随列表变化卸载挂断）
@@ -321,7 +356,42 @@ export function TerminalDock() {
   const serversById = new Map(servers.map((server) => [server.id, server]));
 
   return (
-    <div className={styles.dock} data-layout="terminal-dock">
+    <div className={styles.dock} data-layout="terminal-dock" style={{ height }}>
+      <div
+        className={styles.resizeHandle}
+        role="separator"
+        aria-label="Resize terminal panel"
+        onPointerDown={(event) => {
+          event.preventDefault();
+          dragRef.current = { startY: event.clientY, startHeight: height };
+          // setPointerCapture 在 jsdom 无实现，测试环境直接派发事件即可
+          try {
+            event.currentTarget.setPointerCapture(event.pointerId);
+          } catch {
+            /* 环境不支持时跳过捕获 */
+          }
+        }}
+        onPointerMove={(event) => {
+          const drag = dragRef.current;
+          if (!drag) {
+            return;
+          }
+          // 向上拖 = 变高（同文件抽屉左缘把手的增量口径，换成纵轴）
+          setHeight(clampTerminalHeight(drag.startHeight + (drag.startY - event.clientY)));
+        }}
+        onPointerUp={(event) => {
+          if (!dragRef.current) {
+            return;
+          }
+          dragRef.current = null;
+          writeJson(TERMINAL_HEIGHT_KEY, height);
+          try {
+            event.currentTarget.releasePointerCapture(event.pointerId);
+          } catch {
+            /* 环境不支持时跳过捕获 */
+          }
+        }}
+      />
       <div className={styles.header}>
         <div className={styles.tab}>
           <span className={styles.tabGlyph}>
