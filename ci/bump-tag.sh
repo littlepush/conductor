@@ -1,7 +1,10 @@
 #!/usr/bin/env bash
 # bump-tag：本地发版工具——推导下一个发布版本号，统一仓库全部版本定义点，
-# 生成发版提交，然后用 glab 在 GitLab 上创建 tag。
-# 在本地 main 分支运行；tag 创建成功后，GitLab 会自动启动 tag 流水线打包并发布 Release。
+# 在独立发版分支上生成发版提交、经 MR 合入 main，然后用 glab 在 GitLab 上创建 tag。
+# tag 创建成功后，GitLab 会自动启动 tag 流水线打包并发布 Release。
+# 整条发版链路不触发任何检查流水线：chore/release- 开头的发版分支在
+# .gitlab-ci.yml 的 workflow 规则里被排除在合并请求流水线之外，合入 main 也不
+# 创建流水线（main 的 push 本来就不创建流水线），只有创建 tag 才触发打包发布。
 # 本脚本不直接用 git push 推 tag，统一走 glab（本机已配置 glab，
 # GitLab 地址 https://code.impush.cc），这样 tag 的创建与后续流水线查询
 # 都用同一套凭据，也方便直接拿到流水线链接。
@@ -22,11 +25,10 @@
 # 任何路径推出目标 tag 后统一守卫：tag 已存在就报错退出。
 #
 # 统一版本方案（详见 VERSION.md）：conductor / baton / podium / musical 四个包的
-# 版本号永远等于发布 tag 版本。本脚本推出目标版本后先调 ci/sync-versions.sh 把
-# 全部版本定义点改写成目标版本，有改动就生成发版提交（chore(release): vX.Y.Z）
-# 推到 main，再基于这个提交创建 tag——AGENTS.md 对这类脚本产生的发版提交有
-# 明确例外条款。这样 Release 描述、二进制 --version、.musical-version 标记、
-# Info.plist 全部天然一致，不存在各组件版本各自漂移的问题。
+# 版本号永远等于发布 tag 版本。本脚本推出目标版本后，从 main 拉发版分支
+# chore/release-vX.Y.Z，调 ci/sync-versions.sh 统一全部版本定义点并生成发版提交
+# （chore(release): vX.Y.Z），推送后创建 MR 并 squash 合入 main——发版提交和其他
+# 变更一样走 MR，不直接落在 main；tag 打在 squash 合入后的提交上。
 set -euo pipefail
 
 # 干跑开关与升级位：--dry-run 只做检查和推导；--major / --minor / --patch
@@ -69,7 +71,7 @@ if [ -z "$PROJECT_PATH" ]; then
 fi
 PROJECT_ID_ENC=$(echo "$PROJECT_PATH" | sed 's#/#%2F#g')
 
-# 前置检查一：必须在 main 分支（发版 tag 只打在 main 上）
+# 前置检查一：必须在 main 分支（发版从 main 的最新提交拉发版分支）
 CURRENT_BRANCH=$(git branch --show-current)
 if [ "$CURRENT_BRANCH" != "main" ]; then
     echo "错误：当前分支是 ${CURRENT_BRANCH}，发版必须在 main 分支上执行。" >&2
@@ -149,43 +151,107 @@ if git ls-remote --tags origin "refs/tags/$TAG" | grep -q "$TAG"; then
     exit 1
 fi
 
-# ---- 版本统一 + 发版提交 ----
-# 先把仓库全部版本定义点改写成目标版本；有改动就生成发版提交推到 main，
-# tag 打在发版提交上（版本号与对应代码在同一个提交里，git log 直接可读）
+RELEASE_BRANCH="chore/release-$NEXT_VERSION"
+
+# 守卫：远端已有同名发版分支，说明上一次发版没走完，先人工清理再重试，
+# 避免把上一次残留的版本提交合进这一次的发版
+if git ls-remote --heads origin "refs/heads/$RELEASE_BRANCH" | grep -q "$RELEASE_BRANCH"; then
+    echo "错误：远端已存在发版分支 ${RELEASE_BRANCH}，上一次发版可能没有走完。" >&2
+    echo "请先在 GitLab 上删除该分支与对应的 MR，确认无误后再重试。" >&2
+    exit 1
+fi
+
+# ---- 版本统一 + 发版提交 + MR 合入 ----
 if [ "$DRY_RUN" = "1" ]; then
     echo ""
     echo "（干跑）前置检查全部通过，目标版本：${TAG}。"
+    echo "（干跑）实际执行时将依次："
+    echo "（干跑）1. 从 main 拉发版分支 ${RELEASE_BRANCH}；"
+    echo "（干跑）2. 调 ci/sync-versions.sh 统一版本，以 chore(release): ${TAG} 提交并推送发版分支；"
+    echo "（干跑）3. 创建发版 MR 并 squash 合入 main（合入信息 chore(release): ${TAG}；"
+    echo "        发版分支不触发检查流水线，合入 main 也不触发流水线）；"
+    echo "（干跑）4. 在合入提交上创建 tag ${TAG}，触发 tag 流水线。"
+    echo ""
     echo "（干跑）下面预览版本统一将产生的改动（展示后恢复文件，不提交）："
     ./ci/sync-versions.sh "$NEXT_VERSION" --dry-run
-    echo ""
-    echo "（干跑）实际执行时：若上述有改动，将以 chore(release): ${TAG} 提交并推到 main，"
-    echo "        tag 打在发版提交上；无改动则直接基于 main 当前提交 ${LOCAL_HEAD:0:12} 创建 tag。"
     exit 0
 fi
 
+git checkout -b "$RELEASE_BRANCH"
 ./ci/sync-versions.sh "$NEXT_VERSION"
 
-if [ -n "$(git status --porcelain)" ]; then
-    # 守卫：前置检查已保证工作区干净，这里出现的改动只能来自 sync-versions；
-    # 出现未跟踪文件（?? 开头）说明有预料外的情况，停下人工看
-    if git status --porcelain | grep -q '^??'; then
-        echo "错误：版本统一后出现了未跟踪文件，不是本脚本预期的改动，请人工检查：" >&2
-        git status --short >&2
-        exit 1
-    fi
-    echo "正在生成发版提交 chore(release): ${TAG} ..."
-    git add -u
-    git commit -m "chore(release): ${TAG}"
-    echo "正在推送发版提交到 origin/main ..."
-    git push origin main
-    # 发版提交成为新的 main 头，tag 打在它上面
-    LOCAL_HEAD=$(git rev-parse HEAD)
-else
-    echo "版本定义点已经全部是 ${NEXT_VERSION}，无需发版提交。"
+# 守卫：前置检查已保证工作区干净，这里出现的改动只能来自 sync-versions；
+# 出现未跟踪文件（?? 开头）说明有预料外的情况，停下人工看；
+# 版本统一后没有任何改动也不符合预期（说明版本定义点被手动改过），同样停下
+if [ -z "$(git status --porcelain)" ]; then
+    echo "错误：版本统一后没有任何改动，版本定义点可能已经全部是 ${NEXT_VERSION}，请人工确认。" >&2
+    git checkout main
+    exit 1
+fi
+if git status --porcelain | grep -q '^??'; then
+    echo "错误：版本统一后出现了未跟踪文件，不是本脚本预期的改动，请人工检查：" >&2
+    git status --short >&2
+    exit 1
 fi
 
-# 用 glab 在 GitLab 上创建 tag：挂在发版提交（或无改动时的 main 当前提交）上，
-# 保证 tag 内容与刚检查过、刚统一过版本的本地代码完全一致
+echo "正在生成发版提交 chore(release): ${TAG} 并推送到发版分支 ..."
+git add -u
+git commit -m "chore(release): ${TAG}"
+git push -u origin "$RELEASE_BRANCH"
+
+# 创建发版 MR。标题就是 squash 合入后的提交信息；发版分支被 .gitlab-ci.yml
+# 排除在检查流水线之外，创建后没有任何流水线，可以直接合入
+echo "正在创建发版 MR（${RELEASE_BRANCH} -> main）..."
+glab mr create \
+    --source-branch "$RELEASE_BRANCH" \
+    --target-branch main \
+    --title "chore(release): ${TAG}" \
+    --description "自动发版：统一全部版本定义点到 ${NEXT_VERSION}，由 ci/bump-tag.sh 生成（方案见 VERSION.md）。" \
+    --yes
+
+# 从 API 查出这个 MR 的 iid，后续合入与状态轮询都用它
+MR_IID=$(glab api "projects/$PROJECT_ID_ENC/merge_requests?source_branch=$RELEASE_BRANCH&state=opened&order_by=created_at&sort=desc" \
+    | sed -n 's/.*"iid" *: *\([0-9]*\).*/\1/p' | head -n 1)
+if [ -z "$MR_IID" ]; then
+    echo "错误：MR 已创建但查不到 iid，请到 GitLab 上人工确认：" >&2
+    echo "  https://code.impush.cc/${PROJECT_PATH}/-/merge_requests" >&2
+    exit 1
+fi
+
+echo "正在 squash 合入发版 MR !${MR_IID} ..."
+if ! glab mr merge "$MR_IID" --squash --remove-source-branch \
+        -m "chore(release): ${TAG}" --yes; then
+    echo "错误：MR 合入失败，发版分支 ${RELEASE_BRANCH} 已保留，请人工处理：" >&2
+    echo "  https://code.impush.cc/${PROJECT_PATH}/-/merge_requests/${MR_IID}" >&2
+    exit 1
+fi
+
+# squash 合入是异步完成的，轮询确认合入结果（最多 2 分钟）
+MR_STATE=""
+for _ in $(seq 1 12); do
+    MR_STATE=$(glab api "projects/$PROJECT_ID_ENC/merge_requests/$MR_IID" \
+        | sed -n 's/.*"state" *: *"\([a-z_]*\)".*/\1/p' | head -n 1)
+    if [ "$MR_STATE" = "merged" ]; then
+        break
+    fi
+    sleep 10
+done
+if [ "$MR_STATE" != "merged" ]; then
+    echo "错误：发版 MR 没有合入（状态：${MR_STATE:-未知}），请人工检查：" >&2
+    echo "  https://code.impush.cc/${PROJECT_PATH}/-/merge_requests/${MR_IID}" >&2
+    exit 1
+fi
+echo "发版 MR 已合入 main。"
+
+# 合入后把本地 main 更新到 squash 合入提交，删除本地发版分支；
+# tag 打在这个合入提交上（版本号与对应代码在同一个提交里，git log 直接可读）
+git checkout main
+git pull --ff-only origin main
+LOCAL_HEAD=$(git rev-parse HEAD)
+git branch -D "$RELEASE_BRANCH"
+
+# 用 glab 在 GitLab 上创建 tag：挂在 squash 合入提交上，
+# 保证 tag 内容与刚检查过、刚统一过版本的代码完全一致
 echo "正在通过 glab 创建 tag ${TAG}（指向 ${LOCAL_HEAD:0:12}）..."
 CREATE_RESPONSE=$(glab api \
     --method POST \
