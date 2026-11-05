@@ -14,6 +14,7 @@ import type { ServerEntry, SessionItem } from "../../lib/api/types";
 import { queryKeys } from "../../lib/query";
 import { useServersStore } from "../../stores/servers";
 import { useOpenedSessionsStore } from "../../stores/openedSessions";
+import { useOpenSessionStore } from "../../stores/openSession";
 import { applySkin, SKINS, useUiStore } from "../../stores/ui";
 
 import styles from "./MobileHomePage.module.css";
@@ -150,8 +151,11 @@ export function MobileHomePage() {
             spellCheck={false}
           />
         </label>
-        {/* M1 bottom sheet（M3 阶段实装）：按钮先占位禁用态视觉 */}
-        <button type="button" className={styles.newBtn} disabled title="M3 实装">
+        <button
+          type="button"
+          className={styles.newBtn}
+          onClick={() => useOpenSessionStore.getState().openModal("blank")}
+        >
           <Icon name="plus" size={11} />
           NEW SESSION
         </button>

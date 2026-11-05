@@ -14,6 +14,7 @@ import { useTimelineStore } from "../../features/console/timeline/store";
 import { DRAFT_KEY_BLANK, EMPTY_DRAFT, useDraftStore } from "../../stores/draft";
 import type { ServerEntry } from "../../lib/api/types";
 import { useServersStore } from "../../stores/servers";
+import { useOpenSessionStore } from "../../stores/openSession";
 
 import { MobileComposer } from "./MobileComposer";
 import { MobileSessionHeader } from "./MobileSessionHeader";
@@ -172,7 +173,6 @@ function MobileConsoleInstance({ server, sid }: { server: ServerEntry; sid: stri
   const [menuOpen, setMenuOpen] = useState(false);
   const timeline = useTimelineStore((s) => (sid ? s.sessions[`${server.id}/${sid}`] : undefined));
   const showTimeline = sid !== null && (serverOnline || fixtureTimeline !== null);
-  const navigate = useNavigate();
 
   return (
     <div className={styles.page}>
@@ -189,7 +189,7 @@ function MobileConsoleInstance({ server, sid }: { server: ServerEntry; sid: stri
         onClose={() => setDrawerOpen(false)}
         onNewSession={() => {
           setDrawerOpen(false);
-          navigate("/m/home");
+          useOpenSessionStore.getState().openModal("blank");
         }}
         currentSid={sid}
         currentServerId={server.id}
