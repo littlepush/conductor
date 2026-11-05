@@ -804,8 +804,9 @@ Linux / Windows 随发布包的 `musical/` 目录由安装脚本装进
 
 本章含两组只读文件接口：**会话级**（嵌套在会话下，§13.1–§13.4，根目录 =
 会话 `default_workdir`）与**服务器级**（§13.5，`GET /api/fs`，浏览服务器
-所在机器的真实目录；§13.6，按 workdir 浏览与读文件，不需要会话 id）。
-只读：不提供写入、上传与二进制下载。鉴权同对外 API
+所在机器的真实目录；§13.6，按 workdir 浏览与读文件，不需要会话 id；
+§13.7，按白名单读取图片文件的原始字节）。只读：不提供写入与上传；
+二进制只放行图片类扩展名（§13.7），其余不做二进制下载。鉴权同对外 API
 （§1.1，Basic / Token）。
 
 ### 13.1 列目录
@@ -960,6 +961,36 @@ curl "http://127.0.0.1:4099/api/fs/content?workdir=~%2Fprojects%2Fconductor&path
   → 400 `path_outside_workdir`；
 - workdir 不存在 / 不是目录 → 404 `not_found`；权限错误 → 403 `forbidden`；
 - 安全口径同 §13.5：只读，不提供任何写操作；鉴权必填。
+
+### 13.7 图片原始字节（会话级 + workdir 级，2026-11-06）
+
+`GET /api/sessions/<sid>/fs/raw?path=<相对路径>` 与
+`GET /api/fs/raw?workdir=<绝对路径或 ~ 路径>&path=<相对路径>` —— 读取
+workdir 内**图片文件**的原始字节。用途：文件查看抽屉的图片预览
+（§13.2 对二进制文件一律 `content=null`，图片在抽屉里原本只能显示
+「binary file — preview unavailable」；前端取本端点字节走 objectURL 渲染
+`<img>`，空白草稿态走 workdir 级 raw 端点）。
+
+```bash
+curl "http://127.0.0.1:4099/api/sessions/<sid>/fs/raw?path=shot.png"
+curl "http://127.0.0.1:4099/api/fs/raw?workdir=~%2Fprojects%2Fconductor&path=shot.png"
+```
+
+- **扩展名白名单**（大小写不敏感）→ Content-Type：`.png→image/png`、
+  `.jpg/.jpeg→image/jpeg`、`.gif→image/gif`、`.webp→image/webp`、
+  `.bmp→image/bmp`、`.ico→image/x-icon`、`.avif→image/avif`、
+  `.svg→image/svg+xml`；白名单外一律 400 `bad_request`（raw 只服务图片，
+  文本仍走 §13.2，任意字节下载不在本接口的暴露范围）；
+- 字节**原样返回、不截断**（2 MiB 上限不适用：图片预览没有文本截断语义；
+  响应整体读入内存，与会话附件端点 §15 的取字节实现同一形态）；
+- 响应头固定携带 `Content-Security-Policy: default-src 'none'` 与
+  `X-Content-Type-Options: nosniff`：前端正常路径把字节当作 `<img>` 数据用
+  （CSP 不参与），直接把响应当文档打开（如 SVG）时禁掉脚本执行；
+- 路径包含规则、存在性 / 类型 / 权限错误映射同 §13.3（存在性检查先于扩展
+  名检查：不存在的非图片路径得到 404 而不是 400）；workdir 归一化与缺参
+  400 同 §13.6；
+- 会话不存在 → 404；目标不是普通文件（目录等）→ 404；权限错误 → 403
+  `forbidden`；鉴权同 §1.1。
 
 ## 14. 用量统计（W7）
 

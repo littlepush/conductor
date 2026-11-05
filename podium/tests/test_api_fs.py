@@ -683,3 +683,141 @@ async def test_workdir_content_read_and_binary(podium_config, workdir) -> None:
         assert body["error"]["code"] == "path_outside_workdir"
         status, _ = await get_workdir_content(pod, str(workdir), "no-such.txt")
         assert status == 404
+
+
+# ---------- /fs/raw 与 /api/fs/raw（图片原始字节，§13.7） ----------
+
+# 1x1 透明 PNG（8 字节签名 + IHDR/IDAT/IEND 完整结构，不是随便拼的假字节）
+PNG_BYTES = bytes.fromhex(
+    "89504e470d0a1a0a0000000d494844520000000100000001080600000"
+    "01f15c4890000000d4944415478da63fcffff3f0300050201f3473a1e"
+    "610000000049454e44ae426082"
+)
+
+
+@pytest.mark.asyncio
+async def test_session_raw_serves_image_bytes(podium_config, workdir) -> None:
+    """会话级 raw：png 字节原样返回，Content-Type 按白名单映射。"""
+    (workdir / "sub" / "shot.png").write_bytes(PNG_BYTES)
+    async with running_podium(podium_config) as pod:
+        sid = await make_fs_session(pod, workdir)
+        async with (
+            aiohttp.ClientSession() as session,
+            session.get(
+                f"{pod.base_url}/api/sessions/{sid}/fs/raw", params={"path": "sub/shot.png"}
+            ) as resp,
+        ):
+            assert resp.status == 200
+            assert resp.headers["Content-Type"].startswith("image/png")
+            assert await resp.read() == PNG_BYTES
+        # 响应带 CSP：图片被直接当文档打开时禁止脚本（SVG 直接打开的场景）
+        async with (
+            aiohttp.ClientSession() as session,
+            session.get(
+                f"{pod.base_url}/api/sessions/{sid}/fs/raw", params={"path": "sub/shot.png"}
+            ) as resp,
+        ):
+            assert resp.headers["Content-Security-Policy"] == "default-src 'none'"
+            assert resp.headers["X-Content-Type-Options"] == "nosniff"
+
+
+@pytest.mark.asyncio
+async def test_session_raw_image_extension_matrix(podium_config, workdir) -> None:
+    """扩展名白名单逐个放行且 MIME 正确；大小写不敏感。"""
+    cases = {
+        "a.png": "image/png",
+        "b.JPG": "image/jpeg",
+        "c.jpeg": "image/jpeg",
+        "d.gif": "image/gif",
+        "e.webp": "image/webp",
+        "f.bmp": "image/bmp",
+        "g.ico": "image/x-icon",
+        "h.avif": "image/avif",
+        "i.svg": "image/svg+xml",
+    }
+    for name in cases:
+        (workdir / name).write_bytes(PNG_BYTES)
+    async with running_podium(podium_config) as pod:
+        sid = await make_fs_session(pod, workdir)
+        async with aiohttp.ClientSession() as session:
+            for name, mime in cases.items():
+                async with session.get(
+                    f"{pod.base_url}/api/sessions/{sid}/fs/raw", params={"path": name}
+                ) as resp:
+                    assert resp.status == 200, name
+                    assert resp.headers["Content-Type"].startswith(mime), name
+
+
+@pytest.mark.asyncio
+async def test_session_raw_rejects_non_image(podium_config, workdir) -> None:
+    """非图片扩展名 → 400 bad_request（raw 只服务图片，文本仍走 content）。"""
+    async with running_podium(podium_config) as pod:
+        sid = await make_fs_session(pod, workdir)
+        async with aiohttp.ClientSession() as session:
+            # 只用真实存在的非图片文件：存在性检查先于扩展名检查（不存在的路径是 404）
+            for name in ("notes.txt", "sub/a.py"):
+                async with session.get(
+                    f"{pod.base_url}/api/sessions/{sid}/fs/raw", params={"path": name}
+                ) as resp:
+                    assert resp.status == 400, name
+                    assert (await resp.json())["error"]["code"] == "bad_request"
+
+
+@pytest.mark.asyncio
+async def test_session_raw_containment_and_errors(podium_config, workdir) -> None:
+    """raw 端点复用同一套路径包含与错误映射（400 根外 / 404 缺失与目录）。"""
+    async with running_podium(podium_config) as pod:
+        sid = await make_fs_session(pod, workdir)
+        async with aiohttp.ClientSession() as session:
+            # 根外：../ 穿越与根内符号链接跳出
+            for bad in ("../outside/secret.txt", "link_out/secret.txt", "/etc/hosts"):
+                async with session.get(
+                    f"{pod.base_url}/api/sessions/{sid}/fs/raw", params={"path": bad}
+                ) as resp:
+                    assert resp.status == 400, bad
+                    assert (await resp.json())["error"]["code"] == "path_outside_workdir"
+            # 404：路径不存在 / 目标是目录 / 会话不存在
+            for params, url in (
+                ({"path": "no-such.png"}, f"{pod.base_url}/api/sessions/{sid}/fs/raw"),
+                ({"path": "sub"}, f"{pod.base_url}/api/sessions/{sid}/fs/raw"),
+                ({"path": "x.png"}, f"{pod.base_url}/api/sessions/cs_nonexistent/fs/raw"),
+            ):
+                async with session.get(url, params=params) as resp:
+                    assert resp.status == 404, params
+                    assert (await resp.json())["error"]["code"] == "not_found"
+
+
+@pytest.mark.asyncio
+async def test_workdir_raw_serves_image_bytes(podium_config, workdir) -> None:
+    """workdir 级 raw（§13.6 同伴端点）：不需要会话 id；缺 workdir 参数 400。"""
+    (workdir / "pic.png").write_bytes(PNG_BYTES)
+    async with running_podium(podium_config) as pod:
+        async with (
+            aiohttp.ClientSession() as session,
+            session.get(
+                f"{pod.base_url}/api/fs/raw",
+                params={"workdir": str(workdir), "path": "pic.png"},
+            ) as resp,
+        ):
+            assert resp.status == 200
+            assert resp.headers["Content-Type"].startswith("image/png")
+            assert await resp.read() == PNG_BYTES
+        # 与会话级同一套约束：非图片 400 / 根外 400 / 缺 workdir 400
+        async with aiohttp.ClientSession() as session:
+            async with session.get(
+                f"{pod.base_url}/api/fs/raw",
+                params={"workdir": str(workdir), "path": "notes.txt"},
+            ) as resp:
+                assert resp.status == 400
+                assert (await resp.json())["error"]["code"] == "bad_request"
+            async with session.get(
+                f"{pod.base_url}/api/fs/raw",
+                params={"workdir": str(workdir), "path": "../outside/secret.txt"},
+            ) as resp:
+                assert resp.status == 400
+                assert (await resp.json())["error"]["code"] == "path_outside_workdir"
+            async with session.get(
+                f"{pod.base_url}/api/fs/raw", params={"path": "pic.png"}
+            ) as resp:
+                assert resp.status == 400
+                assert (await resp.json())["error"]["code"] == "bad_request"

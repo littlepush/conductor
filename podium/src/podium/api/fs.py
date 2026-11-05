@@ -10,7 +10,14 @@
   listing, §13.1). Purpose: browse files by workdir without a session (the
   blank draft page has no session id yet, but a workdir was already chosen);
 - GET /api/fs/content?workdir=…&path=…: read file content inside the given
-  workdir (same response shape as the session content endpoint, §13.2).
+  workdir (same response shape as the session content endpoint, §13.2);
+- GET /api/sessions/{sid}/fs/raw?path=<relative path>: serve an image file's
+  raw bytes (image extensions only, §13.7) — the data source for the file
+  viewer's image preview (2026-11-06: image files in the drawer showed
+  "binary file — preview unavailable" because the content endpoint returns
+  a null content for binary files);
+- GET /api/fs/raw?workdir=…&path=…: serve an image file's raw bytes inside
+  the given workdir (the workdir companion of the session raw endpoint).
   The path is normalized with ``os.path.abspath(os.path.expanduser(path))`` —
   the exact same normalization used for a session workdir at creation time
   (metadata_service), so a completed path and a created workdir always mean
@@ -32,9 +39,14 @@ Security boundaries (all handled in this module):
 - Single file read cap of 2 MiB (same as the artifact cap); beyond that the
   content is truncated to the cap with truncated=true (no error in the preview scenario);
 - Binary detection: a NUL byte within the first 8 KiB means binary; with
-  binary=true the content is null (text preview only, no binary download);
+  binary=true the content is null (text preview only; image bytes are served
+  separately by the raw endpoints above);
 - Encoding: UTF-8 first; on decode failure fall back to latin-1 and report the
-  encoding faithfully.
+  encoding faithfully;
+- Raw endpoints (§13.7): image extensions only (a fixed whitelist -> MIME
+  type; anything else -> 400 bad_request), regular files only, responses
+  carry ``Content-Security-Policy: default-src 'none'`` so an SVG opened as a
+  document cannot run scripts.
 
 The degradation reading for paths outside the root: an agent's tool_call
 target can be any absolute path on the server (outside the workdir); such
@@ -61,6 +73,21 @@ MAX_READ_BYTES = 2 * 1024 * 1024
 SNIFF_BYTES = 8 * 1024
 # Single-level directory entry cap: beyond it the listing is truncated and the response is marked
 MAX_LIST_ENTRIES = 2000
+# Raw endpoint image whitelist (§13.7): extension -> MIME type. The raw
+# endpoints serve images only — the drawer renders them as <img>, and serving
+# arbitrary bytes (HTML/SVG as a document) would widen the exposure for no
+# preview gain. Unknown extensions -> 400 bad_request.
+IMAGE_MIME_TYPES: dict[str, str] = {
+    ".png": "image/png",
+    ".jpg": "image/jpeg",
+    ".jpeg": "image/jpeg",
+    ".gif": "image/gif",
+    ".webp": "image/webp",
+    ".bmp": "image/bmp",
+    ".ico": "image/x-icon",
+    ".avif": "image/avif",
+    ".svg": "image/svg+xml",
+}
 
 
 class _OutsideWorkdir(Exception):
@@ -248,6 +275,44 @@ def _read_content_payload(root: Path, target: Path, rel: str) -> web.Response:
     )
 
 
+def _read_raw_payload(root: Path, target: Path, rel: str) -> web.Response:
+    """Build the raw image response for a resolved (root, target) pair.
+
+    Image extensions only (IMAGE_MIME_TYPES whitelist -> content type);
+    anything else -> 400 bad_request. The bytes are read whole (same shape as
+    the attachment serving in uploads.py); the CSP header keeps an SVG opened
+    directly as a document from running scripts (the normal path renders the
+    bytes through an <img> tag, where CSP does not apply and scripts never run).
+    """
+    try:
+        st = target.stat()
+    except FileNotFoundError:
+        return not_found(f"路径不存在：{rel}")
+    except NotADirectoryError:
+        return not_found(f"目标不是文件：{rel}")
+    except PermissionError:
+        return error_response(403, "forbidden", "没有权限读取该文件")
+    if not stat.S_ISREG(st.st_mode):
+        return not_found(f"目标不是普通文件：{rel}")
+    content_type = IMAGE_MIME_TYPES.get(target.suffix.lower())
+    if content_type is None:
+        return error_response(400, "bad_request", "只允许读取图片文件的原始字节")
+    try:
+        body = target.read_bytes()
+    except PermissionError:
+        return error_response(403, "forbidden", "没有权限读取该文件")
+    except OSError as exc:
+        return error_response(500, "internal", f"读取文件失败：{exc}")
+    return web.Response(
+        body=body,
+        content_type=content_type,
+        headers={
+            "Content-Security-Policy": "default-src 'none'",
+            "X-Content-Type-Options": "nosniff",
+        },
+    )
+
+
 async def list_dir(request: web.Request) -> web.Response:
     """GET /api/sessions/{sid}/fs: list a directory (hidden files included; directories first, same type sorted by name)."""
     resolved = await _resolve_target(request)
@@ -264,6 +329,15 @@ async def read_content(request: web.Request) -> web.Response:
         return resolved
     root, target = resolved
     return _read_content_payload(root, target, request.query.get("path") or "")
+
+
+async def read_raw(request: web.Request) -> web.Response:
+    """GET /api/sessions/{sid}/fs/raw: serve an image file's raw bytes (§13.7)."""
+    resolved = await _resolve_target(request)
+    if isinstance(resolved, web.Response):
+        return resolved
+    root, target = resolved
+    return _read_raw_payload(root, target, request.query.get("path") or "")
 
 
 async def list_server_dir(request: web.Request) -> web.Response:
@@ -364,10 +438,33 @@ async def read_workdir_content(request: web.Request) -> web.Response:
     return _read_content_payload(root, target, rel)
 
 
+async def read_workdir_raw(request: web.Request) -> web.Response:
+    """GET /api/fs/raw?workdir=<absolute or ~ path>&path=<relative path>: serve an image file's raw bytes.
+
+    The workdir companion of the session raw endpoint (§13.7): same image
+    whitelist, same containment and error mapping as read_workdir_content;
+    used by the blank draft page's file drawer (no session id yet).
+    """
+    raw = request.query.get("workdir") or ""
+    if not raw:
+        return error_response(400, "bad_request", "缺少 workdir 参数")
+    root_source = _normalize_workdir(raw)
+    rel = request.query.get("path") or ""
+    resolved = await _resolve_root_and_target(
+        raw, root_source, rel, "只允许该 workdir 内的相对路径"
+    )
+    if isinstance(resolved, web.Response):
+        return resolved
+    root, target = resolved
+    return _read_raw_payload(root, target, rel)
+
+
 def register_routes(app: web.Application) -> None:
     """Mount the workdir file endpoints (/api/fs*, /api/sessions/{sid}/fs...)."""
     app.router.add_get("/api/fs", list_server_dir)
     app.router.add_get("/api/fs/browse", list_workdir_dir)
     app.router.add_get("/api/fs/content", read_workdir_content)
+    app.router.add_get("/api/fs/raw", read_workdir_raw)
     app.router.add_get("/api/sessions/{session_id}/fs", list_dir)
     app.router.add_get("/api/sessions/{session_id}/fs/content", read_content)
+    app.router.add_get("/api/sessions/{session_id}/fs/raw", read_raw)
