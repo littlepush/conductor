@@ -187,6 +187,26 @@ async def test_flat_form_skills_md_file_itself_not_candidate(
     assert [s.id for s in result.skills] == ["real"]
 
 
+@pytest.mark.asyncio
+async def test_nested_md_files_not_recognized_as_skills(kimi_home: Path, tmp_path: Path) -> None:
+    """扁平形态只认扫描目录顶层的 .md：子目录内散置的 .md 不识别（仅顶层）。"""
+    skills = kimi_home / "skills"
+    _write_skill(skills, "alpha", description="正常目录形态技能")
+    # 技能目录内部散置 .md：不是独立技能
+    (skills / "alpha" / "notes.md").write_text(
+        "---\nname: notes\ndescription: 技能目录内散置\n---\n正文\n", encoding="utf-8"
+    )
+    # 无 SKILL.md 的普通子目录里散置 .md：同样不识别
+    loose = skills / "loose-dir"
+    loose.mkdir()
+    (loose / "inner.md").write_text(
+        "---\nname: inner\ndescription: 子目录内散置\n---\n正文\n", encoding="utf-8"
+    )
+
+    result = await make_collector(kimi_home, tmp_path / "shared-agents").collect(str(tmp_path))
+    assert {s.id for s in result.skills} == {"alpha"}
+
+
 # ---- 插件（三形态 + 前缀 + warning 策略）----
 
 
@@ -313,6 +333,115 @@ async def test_plugin_same_name_first_wins(kimi_home: Path, tmp_path: Path) -> N
     dup_skills = [s for s in result.skills if s.id == "dup:a-dir"]
     assert len(dup_skills) == 1
     assert dup_skills[0].description == "将冲突"
+
+
+# ---- frontmatter（块标量 / 必填 / type 过滤）----
+
+
+@pytest.mark.asyncio
+async def test_block_scalar_description_full_text(kimi_home: Path, tmp_path: Path) -> None:
+    """块标量 description（| 与 >）解析为完整文本（对齐真实样本 pen-design / kimi-datasource）。"""
+    skills = kimi_home / "skills"
+    gt = skills / "pen-design"
+    gt.mkdir(parents=True)
+    (gt / "SKILL.md").write_text(
+        "---\nname: pen-design\ndescription: >\n"
+        "  视觉设计工具，覆盖网页、应用屏幕、\n  仪表盘与幻灯片。\n---\n正文\n",
+        encoding="utf-8",
+    )
+    pipe = skills / "kimi-datasource"
+    pipe.mkdir(parents=True)
+    (pipe / "SKILL.md").write_text(
+        "---\nname: kimi-datasource\ndescription: |\n"
+        "  数据源接入技能，\n  支持多种后端。\n---\n正文\n",
+        encoding="utf-8",
+    )
+
+    result = await make_collector(kimi_home, tmp_path / "shared-agents").collect(str(tmp_path))
+    by_id = {s.id: s for s in result.skills}
+    assert set(by_id) == {"pen-design", "kimi-datasource"}
+    # 块标量多行经 normalize_text 归一后折叠为单行文本，不再是 ">" / "|" 标记
+    assert by_id["pen-design"].description == (
+        "视觉设计工具，覆盖网页、应用屏幕、 仪表盘与幻灯片。"
+    )
+    assert by_id["kimi-datasource"].description == "数据源接入技能， 支持多种后端。"
+
+
+# ---- 前缀（限定名与裸名并存）----
+
+
+@pytest.mark.asyncio
+async def test_plugin_prefix_coexists_with_bare_names(kimi_home: Path, tmp_path: Path) -> None:
+    """插件技能限定名与共享目录裸名技能并存不冲突（即使 frontmatter 裸名相同）。
+
+    防回归要点：插件技能的去重集合每插件独立（不与用户级裸名 seen 混用），
+    插件内 frontmatter name 恰与共享目录技能同名时两者都收录。
+    """
+    shared = tmp_path / "shared-agents"
+    _write_skill(shared, "gitlab-ci", description="共享目录裸名技能")
+    root = tmp_path / "plugins" / "corp"
+    ci_dir = root / "skills" / "corp-ci"
+    ci_dir.mkdir(parents=True)
+    (ci_dir / "SKILL.md").write_text(
+        "---\nname: gitlab-ci\ndescription: 插件内同名技能\n---\n正文\n", encoding="utf-8"
+    )
+    _write_manifest(root, {"id": "corp", "skills": "./skills/"})
+    _install_plugin(kimi_home, "corp", root)
+
+    result = await make_collector(kimi_home, shared).collect(str(tmp_path))
+    by_id = {s.id: s for s in result.skills}
+    assert set(by_id) == {"gitlab-ci", "corp:gitlab-ci"}  # 裸名与限定名并存
+    assert by_id["gitlab-ci"].description == "共享目录裸名技能"
+    assert by_id["corp:gitlab-ci"].description == "插件内同名技能"
+
+
+# ---- 通道契约（敏感红线）----
+
+
+@pytest.mark.asyncio
+async def test_skill_body_never_leaks_to_output(kimi_home: Path, tmp_path: Path) -> None:
+    """敏感红线：SKILL.md 正文不进输出（目录形态的正文、扁平形态首行之后的内容）。"""
+    skills = kimi_home / "skills"
+    marker_dir = skills / "secret-body"
+    marker_dir.mkdir(parents=True)
+    (marker_dir / "SKILL.md").write_text(
+        "---\nname: secret-body\ndescription: 描述进输出\n---\n\nSECRET-BODY-MARKER 这里是正文。\n",
+        encoding="utf-8",
+    )
+    _write_flat_skill(
+        skills,
+        "flat-secret.md",
+        "---\nname: flat-secret\n---\n\n首行描述。\nSECOND-LINE-MARKER 这里是正文第二行。\n",
+    )
+
+    result = await make_collector(kimi_home, tmp_path / "shared-agents").collect(str(tmp_path))
+    assert {s.id for s in result.skills} == {"secret-body", "flat-secret"}
+    dumped = json.dumps([s.to_dict() for s in result.skills], ensure_ascii=False)
+    assert "SECRET-BODY-MARKER" not in dumped
+    assert "SECOND-LINE-MARKER" not in dumped
+    assert "描述进输出" in dumped  # 正常 description 字段照常输出
+    flat_entry = next(s for s in result.skills if s.id == "flat-secret")
+    assert flat_entry.description == "首行描述。"  # 扁平形态只取正文首个非空行
+
+
+@pytest.mark.asyncio
+async def test_plugin_skills_array_ignores_non_string_items(
+    kimi_home: Path, tmp_path: Path
+) -> None:
+    """数组内非字符串项被忽略（clara 备忘决定：静默过滤），合法项照常采集。
+
+    决定理由：计划 §4.2 的 warning 挂在「路径」上且需指明插件 id 与路径，
+    非字符串项没有对应路径，warning 文案无法不误导（违背 §11 防误报绊线）；
+    坏项过滤后其余项照常，清单不会整体偏少且无感，M4 真机对账（与会话内
+    清单一致的主判据）仍能暴露差异。此用例固化该行为，防止未来无声变更。
+    """
+    root = tmp_path / "plugins" / "mixed"
+    _write_skill(root / "skills" / "good", "good", description="合法项")
+    _write_manifest(root, {"id": "mixed", "skills": ["./skills/good/", 123, None, ["nested"]]})
+    _install_plugin(kimi_home, "mixed", root)
+
+    result = await make_collector(kimi_home, tmp_path / "shared-agents").collect(str(tmp_path))
+    assert {s.id for s in result.skills} == {"mixed:good"}
 
 
 # ---- installed.json 缺失 / 损坏 → warning 且不抛错 ----

@@ -138,6 +138,33 @@ def test_skills_from_supplement_only() -> None:
     assert all(entry.source == SERVER for entry in merged.skills)
 
 
+def test_kimi_fs_skills_merged_and_sorted_by_id() -> None:
+    """kimi-fs 补充通道的 skills 并入合成结果，按 id 字典序（Issue #64 矩阵·合成组）。
+
+    kimi 只有 acp（主通道，无 skills）+ kimi-fs（补充通道，只产 skills）两个
+    通道；插件技能的限定名（带 <插件id>: 前缀）与用户级裸名一起参与排序。
+    """
+    primary = channel(ACP, agent_name="Kimi Code CLI")
+    kimi_fs = channel(
+        "kimi-fs",
+        skills=[
+            skill("kimi-cu:cu-drawing"),
+            skill("gitlab-ci"),
+            skill("kimi-cu:kimi-cu"),
+            skill("modern-web-guidance:chrome-extensions"),
+        ],
+    )
+    merged = merge_results("kimi", primary, [kimi_fs])
+    assert [entry.id for entry in merged.skills] == [
+        "gitlab-ci",
+        "kimi-cu:cu-drawing",
+        "kimi-cu:kimi-cu",
+        "modern-web-guidance:chrome-extensions",
+    ]
+    assert all(entry.source == "kimi-fs" for entry in merged.skills)
+    assert merged.agent_name == "Kimi Code CLI"  # 主通道信息不受影响
+
+
 # ---- thought_levels（设计 D6 / W3）与 variants 字段级补齐（W4）----
 
 

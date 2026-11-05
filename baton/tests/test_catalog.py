@@ -98,13 +98,22 @@ def test_kimi_entry_shape_fidelity_full() -> None:
         args=["acp"],
         compat_patch="auto",
         missing=(),
-        metadata_collectors=("acp",),
+        metadata_collectors=("acp", "kimi-fs"),
         default_mode="yolo",
         auth_probe="kimi",
     )
     assert entry.default_mode == "yolo"
     assert entry.auth_probe == "kimi"
     assert fidelity_of(entry) == FIDELITY_FULL
+
+
+def test_kimi_metadata_collectors_declaration() -> None:
+    """kimi 声明 (acp, kimi-fs)：acp 主通道 + kimi-fs 磁盘补充通道（Issue #64）。
+
+    kimi 的 skills 无 ACP 来源（主通道结构性恒空），skills 采集由 kimi-fs
+    补充通道承担；合并规则里 skills 只采信补充通道，声明顺序即路由顺序。
+    """
+    assert CATALOG["kimi"].metadata_collectors == ("acp", "kimi-fs")
 
 
 def test_apply_override_rejects_default_mode() -> None:
