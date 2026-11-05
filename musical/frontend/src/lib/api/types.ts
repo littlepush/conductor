@@ -222,6 +222,12 @@ export interface SessionItem {
    * 老版本 podium 不返回该字段（undefined），圆点推导退回 active_turn 旧口径作为备用。
    */
   last_turn_status?: string | null;
+  /**
+   * 该会话最新一条 turn 的发布时刻（api.md §4.3，即最后一次给该会话输入的时间；
+   * turn 结束不刷新它，与 updated_at 是两种读法）。侧栏按它做「最后输入时间」排序；
+   * 老版本 podium 不返回该字段（undefined），排序退回打开时间作为备用。
+   */
+  last_turn_created_at?: string | null;
 }
 
 /** 会话详情（比列表项多 queued_count，api.md §4.3）。 */

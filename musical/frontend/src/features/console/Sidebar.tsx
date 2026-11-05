@@ -19,6 +19,7 @@ import type { UnreadSnapshotItem } from "../../stores/unreadSessions";
 import { isBlankDraftVisible } from "./sendLogic";
 import { closeInstance, currentInstanceFromLocation } from "./closeInstance";
 import type { ConsoleFixture } from "./consoleFixture";
+import { sortByLastInputDesc } from "./sidebarOrder";
 import { SessionItem } from "./SessionItem";
 import { sessionDot } from "./sessionStatus";
 import styles from "./Sidebar.module.css";
@@ -82,9 +83,12 @@ export function Sidebar({
   const health = useServersHealth(servers, fixtureHealth);
 
   // 走查批 G3：已打开清单（持久化）；fixture 态用固定数据充当已打开集合。
-  // 顺序口径差异：真实清单 = 打开时间倒序（最新在最上，openedSessions store
-  // 保证，2026-11-04 用户反馈定稿）；fixture 保持定稿图数组顺序不动——像素
-  // 基线的侧栏顺序以定稿图为准，真实排序改版不回流的定稿待改稿后重导出。
+  // 顺序口径差异：真实清单展示顺序 = 最后输入时间倒排（itemsOf 里
+  // sortByLastInputDesc，2026-11-06 用户反馈定稿，取代 2026-11-04 打开时间
+  // 倒排口径——只有新输入把会话排到最前，turn 结束与切换都不改变位置；
+  // openedSessions store 本身仍按 openedAt 倒排存登记顺序）；fixture 保持
+  // 定稿图数组顺序不动（不参与排序）——像素基线的侧栏顺序以定稿图为准，
+  // 真实排序改版不回流的定稿待改稿后重导出。
   const openedItems = useOpenedSessionsStore((s) => s.items);
   const opened = useMemo(() => {
     if (fixtureSessions !== null) {
@@ -171,10 +175,13 @@ export function Sidebar({
   };
 
   // 展开态分组渲染用的条目模型：已打开清单 × 元数据（元数据缺失给占位，
-  // 离线 / 尚未拉到数据时标题退回 sid 短格式）
+  // 离线 / 尚未拉到数据时标题退回 sid 短格式）。展示顺序 = 最后输入时间倒排
+  // （sortByLastInputDesc，2026-11-06 定稿；排序键 last_turn_created_at，
+  // turn 结束不刷新它，所以 turn 结束不改变位置）；fixture 态保持定稿图
+  // 数组顺序（见上方 opened 注释，像素基线不回流）。
   const itemsOf = (serverId: string) => {
     const metadata = sessionsByServer[serverId] ?? [];
-    return opened
+    const filtered = opened
       .filter((item) => item.serverId === serverId)
       .map((item) => ({
         entry: item,
@@ -185,6 +192,7 @@ export function Sidebar({
         const title = meta?.title ?? entry.sid;
         return title.toLowerCase().includes(searchQuery) || entry.sid.toLowerCase().includes(searchQuery);
       });
+    return fixtureSessions !== null ? filtered : sortByLastInputDesc(filtered);
   };
 
   if (collapsed) {

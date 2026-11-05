@@ -2,7 +2,7 @@
 
 | 项目 | 内容 |
 | --- | --- |
-| 文档状态 | 定稿（**podium API 的唯一权威源**，自 S6 起接替设计文档 §8）；2026-10-17 更新：发布参数新增 `thought_level`（W5）；2026-10-26 更新：会话内任务排队队列（queued tasks，§4.2h）——**破坏性变更：忙时 POST turns 由 409 改为 202 入队**；2026-10-26 更新：新增会话重命名 `PATCH /api/sessions/{sid}`（§4.3），并约定 `sessions.updated_at` 口径（最近任务活动时间，重命名不刷新）；2026-10-26 更新：会话列表项新增 `active_turn`（在途 turn 快照，§4.3，G2）；2026-10-27 更新：新增服务器终端通道 `WS /ws/terminal`（§16，G9）；2026-10-29 更新：会话对象（列表与详情同口径）新增 `last_turn_status`（该会话最新 turn 的状态，§4.3，Issue #12）；2026-10-31 更新：§12 同步 musical 独立成包——podium.spec 内嵌机制移除，sys.path 探测只剩开发工作区与 wheel 安装两种形态；2026-11-03 更新：会话列表 `GET /api/sessions` 新增 `?q=` 服务端全局搜索（title / session_id 子串匹配，§4.3）；同日更新：删除会话不再回收统计——统计列先归档进 `stats_*_archive`（schema v10，§4.4 / §14.1）；2026-11-04 更新：新增已打开会话清单 `GET/POST/DELETE /api/opened-sessions`（§4.6，schema v11）——侧栏「已打开」清单跟服务端走，任何浏览器连到本 podium 看到同一份清单；2026-11-06 更新：会话标题动态更新——baton 新事件 `session_title` 落库 + §7 新增 `S→C session_title` 专用帧（会话作用域，标题实际变更才发）；sessions 表新增 `title_source`（schema v12：derived / user / provider），手动改名置 `user`、此后 agent 侧标题不再覆盖（§4.3） |
+| 文档状态 | 定稿（**podium API 的唯一权威源**，自 S6 起接替设计文档 §8）；2026-10-17 更新：发布参数新增 `thought_level`（W5）；2026-10-26 更新：会话内任务排队队列（queued tasks，§4.2h）——**破坏性变更：忙时 POST turns 由 409 改为 202 入队**；2026-10-26 更新：新增会话重命名 `PATCH /api/sessions/{sid}`（§4.3），并约定 `sessions.updated_at` 口径（最近任务活动时间，重命名不刷新）；2026-10-26 更新：会话列表项新增 `active_turn`（在途 turn 快照，§4.3，G2）；2026-10-27 更新：新增服务器终端通道 `WS /ws/terminal`（§16，G9）；2026-10-29 更新：会话对象（列表与详情同口径）新增 `last_turn_status`（该会话最新 turn 的状态，§4.3，Issue #12）；2026-10-31 更新：§12 同步 musical 独立成包——podium.spec 内嵌机制移除，sys.path 探测只剩开发工作区与 wheel 安装两种形态；2026-11-03 更新：会话列表 `GET /api/sessions` 新增 `?q=` 服务端全局搜索（title / session_id 子串匹配，§4.3）；同日更新：删除会话不再回收统计——统计列先归档进 `stats_*_archive`（schema v10，§4.4 / §14.1）；2026-11-04 更新：新增已打开会话清单 `GET/POST/DELETE /api/opened-sessions`（§4.6，schema v11）——侧栏「已打开」清单跟服务端走，任何浏览器连到本 podium 看到同一份清单；2026-11-06 更新：会话标题动态更新——baton 新事件 `session_title` 落库 + §7 新增 `S→C session_title` 专用帧（会话作用域，标题实际变更才发）；sessions 表新增 `title_source`（schema v12：derived / user / provider），手动改名置 `user`、此后 agent 侧标题不再覆盖（§4.3）；同日更新：会话对象（列表与详情同口径）新增 `last_turn_created_at`（该会话最新一条 turn 的发布时刻，turn 结束不刷新，§4.3）——Web 界面侧栏按它做「最后输入时间」排序 |
 | 基地址 | `http://<host>:<port>`，默认 `0.0.0.0:4099` |
 | 时间 | 全部 ISO 8601 UTC 毫秒（`2026-10-16T08:30:12.345Z`） |
 
@@ -388,9 +388,9 @@ item 形态（`GET …/queue` 的元素）：
 
 ### 4.3 会话列表 / 详情 / 重命名
 ```bash
-curl "http://127.0.0.1:4099/api/sessions?limit=20&offset=0"   # {items, total}，插入倒序；每项含 active_turn（在途快照或 null）与 last_turn_status（最新 turn 状态或 null）
+curl "http://127.0.0.1:4099/api/sessions?limit=20&offset=0"   # {items, total}，插入倒序；每项含 active_turn（在途快照或 null）、last_turn_status（最新 turn 状态或 null）与 last_turn_created_at（最新 turn 发布时刻或 null）
 curl "http://127.0.0.1:4099/api/sessions?limit=5&q=GIF"       # ?q= 服务端全局搜索：title / session_id 子串匹配（ASCII 大小写不敏感），对全表过滤（total 同口径），可与 limit/offset 组合
-curl http://127.0.0.1:4099/api/sessions/$SID                  # 详情，含 active_turn（在途快照或 null）与 last_turn_status（最新 turn 状态或 null）与 queued_count（排队任务数量；列表接口不携带该字段）
+curl http://127.0.0.1:4099/api/sessions/$SID                  # 详情，含 active_turn（在途快照或 null）、last_turn_status（最新 turn 状态或 null）、last_turn_created_at（最新 turn 发布时刻或 null）与 queued_count（排队任务数量；列表接口不携带该字段）
 curl -X PATCH http://127.0.0.1:4099/api/sessions/$SID \
   -H 'Content-Type: application/json' -d '{"title": "新标题"}'  # 重命名 → 200，返回与详情同构的会话对象
 ```
@@ -398,12 +398,13 @@ curl -X PATCH http://127.0.0.1:4099/api/sessions/$SID \
 - `active_turn`（列表与详情同口径）：会话在途 turn（status 为 pending / running，每会话至多一条，发布互斥锁 D13 保证）的完整序列化快照；无在途为 **null**（终态 turn 不算在途）。快照与 turn 详情同形态——`prompt_json` / `template_json` 不返回，单条体积可控；列表项与详情同口径含 `steps_total`（口径见 §4.2b）；
 - `?q=` 搜索（2026-11-03 新增）：对**全表**的 `title` / `session_id` 做子串匹配（SQLite LIKE，ASCII 大小写不敏感；用户输入中的 `%` / `_` / `\` 按字面量处理，不当通配符），命中集再套插入倒序 + limit/offset 分页，`total` = 命中总数（同口径）；缺省 / 纯空白 = 不过滤。**搜索在服务端全量执行**，不依赖前端已列出的条目——前端历史面板只列最近 5 条时，搜索仍能命中任意久远的会话；
 - `last_turn_status`（列表与详情同口径，纯增量字段，向后兼容）：该会话**最新一条 turn** 的 status——有在途时即该在途 turn 的 status（与 `active_turn` 同一口径，不产生第二种读法），无在途时即最后一条终态 turn 的 status（completed / failed / cancelled 等）；会话尚无 turn 时为 **null**。前端侧栏状态圆点以此作为服务端权威读数（终态 failed 不再被「无在途」推导回绿色，Issue #12）；
+- `last_turn_created_at`（2026-11-06 新增，列表与详情同口径，纯增量字段，向后兼容）：该会话**最新一条 turn 的发布时刻**（ISO 8601 UTC 毫秒）——turn 行在发布时创建（用户输入建 turn、编排作业开跑建 turn），之后不再改动；**turn 到达终态不刷新此字段**，重命名等元数据修改也不刷新；会话尚无 turn 时为 **null**。前端侧栏按它做「最后输入时间」排序（只有新输入才把会话排到最前，turn 自己结束不改变位置），与 `updated_at`（最近任务活动时间，终态也刷新）是两个字段、两种读法，不互相替代；
 - `sessions.updated_at` 统一口径：**最近任务活动时间**——只有 turn 发布（pending 建立）与 turn 终态两个刷新点；重命名等元数据修改**不刷新**。侧栏「时间」展示的是活动时间；
 - 会话对象携带 `default_provider` / `default_workdir` / **`default_model`**（Issue #21，创建时由首个 turn 的发布参数固化，D6 固定不刷新）；`default_model` 为 null = 未指定——追加 turn 省略 `model` 时回退到它，再缺 = 不传，baton 按 provider 自身缺省行为定模型；
 - 重命名（`PATCH /api/sessions/{sid}`）：
   - 请求体 `{"title": "新标题"}`；title 去首尾空白后非空、长度 ≤ 100（违例 400 `bad_request`；非字符串 / 缺 title 同样 400）；查无会话 → 404；
   - 只改 title，存去首尾空白后的值；创建时的标题派生规则不变（首条 prompt 首段文本前 50 字符，§4.1）；
-  - 成功响应 200，形态与详情一致（含 `active_turn` / `last_turn_status` / `queued_count`）；
+  - 成功响应 200，形态与详情一致（含 `active_turn` / `last_turn_status` / `last_turn_created_at` / `queued_count`）；
   - 不提供 WS 推送帧：会话列表按刷新模式获取，多窗口同步靠重新拉列表；
   - 手动改名把 `title_source` 置为 `user`（schema v12）——此后 agent 侧标题更新（baton `session_title` 事件）不再覆盖该标题；agent 侧标题更新成功时另行发 §7 的 `session_title` 帧（会话作用域）供前端实时刷新。
 
