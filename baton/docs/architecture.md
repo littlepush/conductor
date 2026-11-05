@@ -55,6 +55,7 @@ baton/src/baton/
     ├── base.py            # Provider / AgentSession 协议 + kill_child_sync
     ├── registry.py        # mode → Provider 路由（acp | exec | zcode）+ mode 感知安装探测
     ├── kimi_login.py      # kimi 登录态离线探测（auth_probe 分派实现）
+    ├── kimi_telemetry.py  # kimi 本地遥测补充：wire.jsonl 偏移快照与 usage.record 增量累加（providers.md「本地遥测补充」）
     ├── human_request.py   # 人工请求：归一形态 / 决定处理 / 应答翻译（协议 §7.1）
     ├── acp/
     │   ├── transport.py   # 子进程 + stdio 行帧（PDEATHSIG 注册、坏行不炸、可选 env 注入）

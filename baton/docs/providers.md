@@ -459,7 +459,8 @@ baton 不做 kimi 专属的候选路径解析（不学 zcode）——三层都�
 - 命令通知等待窗口对从不发命令通知的 acp provider，每次 metadata 采集固定增加
   1.5 秒耗时，属既定代价；未来若条目增多使该代价成为问题，再考虑条目级开关，
   当前不做；
-- 版本升级需复核四处：工具帧形态、命令通知时序、resume 应答上报、登录判据。
+- 版本升级需复核五处：工具帧形态、命令通知时序、resume 应答上报、登录判据、
+  wire.jsonl 的 usage.record 键形与 usageScope 语义（本地遥测补充的取数依据）。
 
 ## 实测记录：agent 发起的人工请求（2026-10-21，P0）
 
@@ -600,7 +601,59 @@ kimi 2.1.1 的复测在 2026-10-22 另做了一轮（报告
   used / size 视会话协商如实出现；`turn_finished.usage` 只含实测拿到的键。
   待补验条件：kimi 后续版本若在应答或通知里新增 tokens / cost 字段，按同一路径
   自动接入（build_turn_usage 对 inputTokens / outputTokens 的读取是通用写法），
-  版本升级时对照复核。
+  版本升级时对照复核。2026-11-05 补验结论：kimi 2.4.1 仍未在应答或通知里新增
+  tokens / cost 字段；usage_update 改为两种声明形态下都发送，且不再带 cost 键，
+  详见 2.4.1 小节。
+
+### kimi 2.4.1（macOS，`~/.kimi-code/bin/kimi acp`，2026-11-05 直连实测）
+
+不经 baton 的 JSON-RPC 直连对话实测（完整能力声明 fs=false/terminal=false/
+session.notices/elicitation.form 与空声明各一轮），并经 podium 数据库 11-04/11-05
+的 22 个 turn 佐证：
+
+- `session/prompt` 应答仍**只有 `stopReason`**，没有 `usage` 字段；
+- `usage_update` 通知在两种声明形态下**都发送**（2.1.1 时代"出现与否随客户端能力
+  声明变化"的条件性行为在 2.4.1 已不存在）；通知键形只有 `used` / `size`
+  （实测 `{"used": 27795, "size": 1048576}`），**不再带 `cost` 键**
+  （2.1.1 时代通知带 `cost: null`）；
+- 官方文档（kimi acp 子命令参考）的能力矩阵与方法覆盖表无任何 usage 相关扩展方法，
+  未列出的方法一律返回 methodNotFound；turn 终态计费 token 属于 ACP 的
+  End-Turn Token Usage RFD，截至 2026-11-05 仍为 Draft，kimi 未实现
+  （opencode 应答自带 usage 是对草案 strawman 的超前实现，字段名与草案一致，
+  build_turn_usage 恰好按该字段名读取）；
+- kimi 的计费级 token 只写本地遥测
+  `~/.kimi-code/.../agents/<agentId>/wire.jsonl`（事件名 `usage.record`，字段
+  inputOther / output / inputCacheRead / inputCacheCreation）。每条事件是单个
+  assistant step 的**增量**（不是累计汇总）：usageScope 标签 `turn` 为正常成功
+  step、`session` 为重试/压缩等其他真实模型调用，两类都要累加计入；该语义经
+  开源解析器（kimi-builders/usage）注释与本机样本核对证实。TUI 经 `/usage`
+  命令展示，均不经 ACP 暴露；CLI 层无独立用量查询命令。
+
+### 本地遥测补充（kimi，2026-11-05 起）
+
+kimi 不经 ACP 提供计费 token（见 kimi 小节实测），baton 改从其本地遥测补齐：
+
+- 数据源：`$KIMI_CODE_HOME`（缺省 `~/.kimi-code`）下会话目录
+  `sessions/wd_*/session_<id>/agents/*/wire.jsonl` 的 `usage.record` 事件，
+  字段 inputOther / inputCacheCreation / inputCacheRead / output；
+  `usageScope` 为 turn（正常 step）与 session（重试、压缩等）的都计入，
+  每条是单个 assistant step 的增量，按条累加（语义经开源解析器
+  kimi-builders/usage 的注释与本机样本双重核对）；
+- 归属：turn 开始（下发 session/prompt 前）记录全部 agents/*/wire.jsonl 的
+  字节偏移；turn 终态后等待 WIRE_FLUSH_GRACE_SECONDS（0.25 秒）再从偏移
+  读到文件末尾，新增记录即本 turn 用量；turn 中途新建的子 agent 文件从 0 计；
+  会话目录按目录名直配 session_<agent_session_id>，不中再查
+  session_index.jsonl；文件被截断（当前大小小于快照偏移）按缺键处理；
+- 口径：input_tokens = inputOther + inputCacheCreation（缓存写入计入、
+  缓存读取不计入，与 opencode 的 inputTokens 不含 cachedReadTokens 对齐）；
+  output_tokens = output。ACP 应答若提供 usage 则以应答优先，遥测只补缺失键；
+- 失败语义：目录缺失、格式漂移、解析异常一律如实缺键（不虚构 0），
+  warning 记入 baton 文件日志，不上报 error 事件；error 收尾的 turn 不补充
+  （与既有行为一致）；
+- 边界：会话建立期间（resume 压缩等）产生的 session 记录不属于任何 turn，
+  不计入；usage.record 无 turn 级标识，偏移归属为当前最精确手段；
+- 触发：catalog 条目字段 usage_telemetry="kimi-wire" 声明，其余 provider
+  不受影响。
 
 ### zcode 3.15.3（macOS 桌面版，CLI + node v24.21.0）
 
@@ -630,6 +683,8 @@ kimi 2.1.1 的复测在 2026-10-22 另做了一轮（报告
 | --- | --- | --- | --- |
 | opencode v2.1.2 | prompt 应答 `usage.inputTokens` / `usage.outputTokens` | 最后一条 `usage_update` 的 `used` / `size` | 最后一条 `usage_update` 的 `cost` |
 | kimi 2.1.1 | 无数据（不出键） | 视会话协商：完整能力声明下有一条 `usage_update`（used / size）；最小声明下无 | 无数据（不出键） |
+| kimi 2.4.1 | 无数据（不出键） | 两种声明形态下都发送：`used` / `size`（实测完整声明与空声明各一轮） | 无数据（不出键，通知不再带 cost 键） |
+| kimi 2.4.1 + 遥测补充 | 本地 wire.jsonl 的 usage.record 增量累加（inputOther+inputCacheCreation / output；见「本地遥测补充」小节）；ACP 应答将来提供 usage 时以应答优先 | 最后一条 `usage_update` 的 `used` / `size` | 无数据（不出键） |
 | zcode 3.15.3 | `turn.completed` 的 `usage.inputTokens` / `usage.outputTokens` | 最后一条 `usage_update`（`session.updated` 累计帧）的 `used` / `size` | 无数据（不出键） |
 | exec 模式 | — | — | —（整体 `null`） |
 
