@@ -3,6 +3,7 @@
 import { Navigate } from "react-router";
 
 import { MobileShell } from "./MobileShell";
+import { MobileConsolePage } from "./console/MobileConsolePage";
 import { MobileHomePage } from "./home/MobileHomePage";
 
 /** 设置中心占位（M5 阶段实装根列表 + push 栈） */
@@ -21,6 +22,9 @@ export const mobileRoutes = {
     // #/m 直开 → 首页；replace 避免多一步后退
     { index: true, element: <Navigate to="/m/home" replace /> },
     { path: "home", element: <MobileHomePage /> },
+    // 执行台：无 sid = 空白草稿（M2.4）；:sid 历史会话直开
+    { path: "console", element: <MobileConsolePage /> },
+    { path: "console/:sid", element: <MobileConsolePage /> },
     { path: "settings/*", element: <MobileSettingsPlaceholder /> },
   ],
 };

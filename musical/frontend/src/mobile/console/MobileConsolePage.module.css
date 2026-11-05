@@ -1,0 +1,378 @@
+/* /m/console（mobile 方案 M2，定稿图 M2 基准 / M2.4 / M2.5）。
+   布局：顶栏（48）+ chips 行（26）+ 消息流（flex:1）+ 输入区。颜色全取令牌。 */
+
+.page {
+  display: flex;
+  flex-direction: column;
+  height: 100%;
+  min-height: 0;
+  background: var(--bg-base);
+  color: var(--text-primary);
+}
+
+.notice {
+  padding: 24px 16px;
+  font-family: var(--font-mono);
+  font-size: 10px;
+  color: var(--err);
+}
+
+.noticeBack {
+  display: block;
+  margin-top: 8px;
+  padding: 6px 12px;
+  border: 1px solid var(--border-strong);
+  border-radius: var(--radius-ctl);
+  background: transparent;
+  color: var(--text-secondary);
+  font-family: var(--font-mono);
+  font-size: 9px;
+}
+
+/* ---------- 顶栏 ---------- */
+
+.header {
+  flex: none;
+  background: var(--bg-panel);
+  border-bottom: 1px solid var(--border-subtle);
+}
+
+.headerRow1 {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  height: 48px;
+  padding: 0 8px;
+}
+
+.headerTitle {
+  flex: 1;
+  min-width: 0;
+}
+
+.title {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-family: var(--font-body);
+  font-size: 11.5px;
+  color: var(--text-primary);
+}
+
+.sub {
+  font-family: var(--font-mono);
+  font-size: 8.5px;
+  color: var(--text-secondary);
+}
+
+.subDim { color: var(--text-dim); }
+.subRun { color: var(--accent); }
+.subWarn { color: var(--warn); }
+.subErr { color: var(--err); }
+.subOk { color: var(--ok); }
+
+.iconBtn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 32px;
+  height: 32px;
+  border: none;
+  border-radius: var(--radius-ctl);
+  background: transparent;
+  color: var(--text-dim);
+  font-family: var(--font-mono);
+  font-size: 12px;
+  cursor: pointer;
+}
+
+.iconBtn:disabled {
+  opacity: 0.55;
+}
+
+.headerRow2 {
+  display: flex;
+  gap: 6px;
+  align-items: center;
+  padding: 0 16px 8px;
+  overflow-x: auto;
+}
+
+.ctxChip {
+  display: inline-flex;
+  align-items: center;
+  height: 18px;
+  padding: 0 8px;
+  border-radius: 99px;
+  background: var(--bg-inset);
+  font-family: var(--font-mono);
+  font-size: 8.5px;
+  color: var(--text-secondary);
+  white-space: nowrap;
+}
+
+.ctxChipTemplate {
+  background: var(--accent-soft);
+  color: var(--accent);
+}
+
+/* ---------- 消息流 ---------- */
+
+.timeline {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+}
+
+.contentCol {
+  max-width: 100%;
+  padding: 10px 8px 16px;
+}
+
+.emptyDraft {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 8px;
+  padding: 48px 24px;
+}
+
+.emptyReady {
+  font-family: var(--font-display);
+  font-size: 13px;
+  font-weight: 700;
+  letter-spacing: 2px;
+  color: var(--text-secondary);
+}
+
+.emptyHint {
+  font-family: var(--font-mono);
+  font-size: 9px;
+  color: var(--text-dim);
+}
+
+.emptyWorkdir {
+  margin-top: 12px;
+  padding: 6px 12px;
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--radius-ctl);
+  font-family: var(--font-mono);
+  font-size: 8.5px;
+  color: var(--text-secondary);
+}
+
+/* ---------- 输入区 ---------- */
+
+.composer {
+  flex: none;
+  border-top: 1px solid var(--border-subtle);
+  background: var(--bg-panel);
+  padding-bottom: env(safe-area-inset-bottom);
+}
+
+.chipRow {
+  position: relative;
+  display: flex;
+  gap: 8px;
+  padding: 8px 16px 4px;
+  overflow-x: auto;
+  scrollbar-width: none;
+}
+
+.chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  flex: none;
+  height: 26px;
+  padding: 0 8px;
+  border: none;
+  border-radius: 3px;
+  background: var(--bg-inset);
+  font-family: var(--font-mono);
+  cursor: pointer;
+}
+
+.chip:disabled {
+  cursor: default;
+}
+
+.chipActive {
+  background: var(--accent-soft);
+}
+
+.chipLabel {
+  font-size: 8px;
+  color: var(--text-dim);
+  letter-spacing: 0.5px;
+}
+
+.chipValue {
+  font-size: 8.5px;
+  color: var(--text-secondary);
+}
+
+.chipValueDim {
+  font-size: 8.5px;
+  color: var(--text-dim);
+}
+
+.chipCaret {
+  font-size: 7px;
+  color: var(--text-dim);
+}
+
+.chipFlyout {
+  position: absolute;
+  left: 16px;
+  right: 16px;
+  top: 40px;
+  z-index: 40;
+  max-height: 260px;
+  overflow-y: auto;
+  padding: 4px;
+  border: 1px solid var(--border-strong);
+  border-radius: var(--radius-ctl);
+  background: var(--bg-elevated);
+  box-shadow: 0 8px 24px #00000080;
+}
+
+.chipOption {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+  padding: 9px 10px;
+  border: none;
+  border-radius: 3px;
+  background: transparent;
+  color: var(--text-primary);
+  font-family: var(--font-mono);
+  font-size: 9.5px;
+  text-align: left;
+  cursor: pointer;
+}
+
+.chipOptionActive {
+  background: var(--accent-soft);
+  color: var(--accent);
+}
+
+.chipOptionGroup {
+  font-size: 8px;
+  color: var(--text-dim);
+}
+
+.chipFlyoutEmpty {
+  padding: 10px;
+  font-family: var(--font-mono);
+  font-size: 9px;
+  color: var(--text-dim);
+}
+
+.chipFlyoutSrc {
+  padding: 6px 10px;
+  border-top: 1px solid var(--border-subtle);
+  font-family: var(--font-mono);
+  font-size: 7.5px;
+  color: var(--text-dim);
+}
+
+.attachRow {
+  display: flex;
+  gap: 6px;
+  padding: 2px 16px;
+  overflow-x: auto;
+}
+
+.attachChip {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  flex: none;
+  height: 22px;
+  padding: 0 8px;
+  border-radius: 99px;
+  background: var(--bg-inset);
+  font-family: var(--font-mono);
+  font-size: 8px;
+  color: var(--text-secondary);
+}
+
+.attachRemove {
+  border: none;
+  background: transparent;
+  color: var(--text-dim);
+  font-size: 10px;
+  cursor: pointer;
+  padding: 0;
+}
+
+.composerError {
+  padding: 4px 16px;
+  font-family: var(--font-mono);
+  font-size: 8.5px;
+  color: var(--err);
+}
+
+.inputRow {
+  display: flex;
+  align-items: flex-end;
+  gap: 6px;
+  padding: 6px 12px 10px;
+}
+
+.textarea {
+  flex: 1;
+  min-width: 0;
+  min-height: 40px;
+  max-height: 96px;
+  padding: 8px 10px;
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--radius-ctl);
+  background: var(--bg-inset);
+  color: var(--text-primary);
+  font-family: var(--font-body);
+  font-size: 11.5px;
+  line-height: 1.4;
+  resize: none;
+  outline: none;
+}
+
+.textarea:focus {
+  border-color: var(--border-strong);
+}
+
+.sendBtn {
+  flex: none;
+  width: 88px;
+  height: 29px;
+  border: none;
+  border-radius: var(--radius-ctl);
+  background: var(--accent);
+  color: var(--bg-base);
+  font-family: var(--font-display);
+  font-size: 10px;
+  font-weight: 700;
+  letter-spacing: 0.5px;
+  cursor: pointer;
+}
+
+.sendBtn:disabled {
+  opacity: 0.4;
+}
+
+.stopBtn {
+  flex: none;
+  width: 88px;
+  height: 29px;
+  border: 1px solid var(--err);
+  border-radius: var(--radius-ctl);
+  background: transparent;
+  color: var(--err);
+  font-family: var(--font-display);
+  font-size: 10px;
+  font-weight: 700;
+  letter-spacing: 0.5px;
+  cursor: pointer;
+}

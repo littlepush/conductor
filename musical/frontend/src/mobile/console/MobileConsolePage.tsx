@@ -1,0 +1,217 @@
+import { useCallback, useEffect, useRef, useState } from "react";
+import { useLocation, useNavigate, useParams, useSearchParams } from "react-router";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
+
+import { Timeline } from "../../features/console/timeline/Timeline";
+import type { ConsoleFixture } from "../../features/console/consoleFixture";
+import { getSession } from "../../lib/api/sessions";
+import { subscribeSession, kickChannel, resyncQueueForSession } from "../../lib/ws/client";
+import type { SessionChannel } from "../../lib/ws/client";
+import { useFixture } from "../../lib/fixture";
+import { queryKeys } from "../../lib/query";
+import { useServersHealth } from "../../features/settings/hooks";
+import { useTimelineStore } from "../../features/console/timeline/store";
+import { DRAFT_KEY_BLANK, EMPTY_DRAFT, useDraftStore } from "../../stores/draft";
+import type { ServerEntry } from "../../lib/api/types";
+import { useServersStore } from "../../stores/servers";
+
+import { MobileComposer } from "./MobileComposer";
+import { MobileSessionHeader } from "./MobileSessionHeader";
+import styles from "./MobileConsolePage.module.css";
+
+// /m/console/:sid 任务执行台（mobile 方案 M2）。
+// 与 web SessionConsolePage 的差异（有意为之）：
+// - 单实例：mobile 无侧栏快速切换，按路由参数单挂（切换会话 = 卸载重挂），
+//   不做多实例常驻保活（用户决策：store 分平台各挂各的）；
+// - 数据通道同源：同一 timeline store、同一 WS 订阅、同一查询缓存，
+//   只是订阅生命周期跟本组件；
+// - 布局：MobileSessionHeader（顶栏+chips）→ 消息流（Timeline 组件整体复用）
+//   → MobileComposer（chips 横滚输入区）。
+
+const INVALIDATE_THROTTLE_MS = 2_000;
+
+export function MobileConsolePage() {
+  const { sid: sidParam } = useParams();
+  const [searchParams] = useSearchParams();
+  const navigate = useNavigate();
+  const location = useLocation();
+  const serverParam = searchParams.get("server");
+  const activeServerId = useServersStore((s) => s.activeServerId);
+  const serverId = serverParam ?? activeServerId;
+  const sid = sidParam ? decodeURIComponent(sidParam) : null;
+
+  // 路由指到 /m/console（无 sid）= 空白草稿
+  const servers = useServersStore((s) => s.servers);
+  const server = servers.find((item) => item.id === serverId) ?? null;
+
+  if (!server) {
+    return (
+      <div className={styles.notice} role="alert">
+        unknown server · {serverId ?? "current"}
+        <button type="button" className={styles.noticeBack} onClick={() => navigate("/m/home")}>
+          回 HOME
+        </button>
+      </div>
+    );
+  }
+  return <MobileConsoleInstance key={`${server.id}/${sid ?? "draft"}`} server={server} sid={sid} locationKey={location.key} />;
+}
+
+function MobileConsoleInstance({ server, sid }: { server: ServerEntry; sid: string | null; locationKey: string }) {
+  const fx = useFixture<ConsoleFixture>();
+  const fixtureHealth = fx.kind === "on" ? (fx.data.health ?? null) : null;
+  const health = useServersHealth([server], fixtureHealth);
+  const serverOnline = health[0]?.kind === "ok";
+
+  const queryClient = useQueryClient();
+  const sessionQuery = useQuery({
+    queryKey: queryKeys.session(server.id, sid ?? ""),
+    enabled: serverOnline && sid !== null && fixtureHealth === null,
+    queryFn: () => getSession(server, sid as string),
+    retry: 0,
+  });
+
+  const fixtureTimeline = fx.kind === "on" ? (fx.data.timeline ?? null) : null;
+  const fixtureSessions = fx.kind === "on" ? (fx.data.sessionsByServer ?? null) : null;
+  const fixtureSessionItem =
+    fixtureSessions && sid ? (fixtureSessions[server.id]?.find((item) => item.session_id === sid) ?? null) : null;
+  const session =
+    sessionQuery.data ??
+    (fixtureSessionItem ? { ...fixtureSessionItem, queued_count: fixtureTimeline?.queue.length ?? 0 } : null);
+
+  const draftKey = sid ?? DRAFT_KEY_BLANK;
+  const draft = useDraftStore((s) => s.drafts[draftKey]) ?? EMPTY_DRAFT;
+
+  // fixture 态：种子时间线（幂等）
+  const seedSession = useTimelineStore((s) => s.seedSession);
+  useEffect(() => {
+    if (fx.kind !== "on" || !fixtureTimeline || !sid) {
+      return;
+    }
+    seedSession(server.id, fixtureTimeline.sessionId, fixtureTimeline.turns, fixtureTimeline.queue, fixtureTimeline.hints);
+    if (fixtureTimeline.now) {
+      useTimelineStore.getState().setNowOverride(new Date(fixtureTimeline.now).getTime());
+    }
+  }, [fx.kind, fixtureTimeline, server, sid, seedSession]);
+
+  // WS 订阅：帧 → timeline store + 会话缓存失效（trailing 节流，同 web 口径）
+  const ingestFrame = useTimelineStore((s) => s.ingestFrame);
+  const ingestFrames = useTimelineStore((s) => s.ingestFrames);
+  const throttleRef = useRef<number | null>(null);
+  const channelRef = useRef<SessionChannel | null>(null);
+  useEffect(() => {
+    if (!sid || !serverOnline || fixtureTimeline) {
+      return;
+    }
+    const invalidateSoon = () => {
+      if (throttleRef.current !== null) {
+        return;
+      }
+      throttleRef.current = window.setTimeout(() => {
+        throttleRef.current = null;
+        void queryClient.invalidateQueries({ queryKey: [server.id, "sessions"] });
+        void queryClient.invalidateQueries({ queryKey: queryKeys.session(server.id, sid) });
+      }, INVALIDATE_THROTTLE_MS);
+    };
+    const channel = subscribeSession(
+      server,
+      sid,
+      (frame) => {
+        ingestFrame(server, sid, frame);
+        invalidateSoon();
+      },
+      {},
+      (frames) => {
+        ingestFrames(server, sid, frames);
+        invalidateSoon();
+      },
+    );
+    channelRef.current = channel;
+    return () => {
+      channel.close();
+      channelRef.current = null;
+    };
+  }, [server, sid, serverOnline, fixtureTimeline, ingestFrame, ingestFrames, queryClient]);
+
+  // 卸载清理（mobile 单实例：卸载即整组清掉）
+  const resetSession = useTimelineStore((s) => s.resetSession);
+  useEffect(() => {
+    return () => {
+      if (sid) {
+        resetSession(server.id, sid);
+      }
+      if (throttleRef.current !== null) {
+        window.clearTimeout(throttleRef.current);
+        throttleRef.current = null;
+      }
+    };
+  }, [server.id, sid, resetSession]);
+
+  // 写操作后：kick 轮询 + 失效
+  const afterWrite = useCallback(() => {
+    if (channelRef.current) {
+      kickChannel(channelRef.current);
+    }
+    if (sid) {
+      void queryClient.invalidateQueries({ queryKey: queryKeys.session(server.id, sid) });
+      void queryClient.invalidateQueries({ queryKey: [server.id, "sessions"] });
+    }
+  }, [server.id, sid, queryClient]);
+
+  // 挂载时队列快照对账（同 web 实例）
+  useEffect(() => {
+    if (sid) {
+      resyncQueueForSession(server.id, sid);
+    }
+  }, [server.id, sid]);
+
+  const [timelineError, setTimelineError] = useState<string | null>(null);
+  const timeline = useTimelineStore((s) => (sid ? s.sessions[`${server.id}/${sid}`] : undefined));
+  const showTimeline = sid !== null && (serverOnline || fixtureTimeline !== null);
+
+  return (
+    <div className={styles.page}>
+      <MobileSessionHeader
+        server={server}
+        session={session}
+        draftTemplate={draft.template}
+        draftWorkdir={draft.workdir}
+      />
+      {showTimeline ? (
+        <div className={`${styles.timeline} overlay-scroll`}>
+          <div className={styles.contentCol}>
+            {timelineError ? (
+              <div className={styles.notice} role="alert">
+                ✕ {timelineError}
+              </div>
+            ) : null}
+            <Timeline
+              server={server}
+              sessionId={sid as string}
+              timeline={timeline ?? { turns: {}, order: [], queue: [] }}
+              draftKey={draftKey}
+              visible
+              onQueueChanged={afterWrite}
+              onError={setTimelineError}
+            />
+          </div>
+        </div>
+      ) : (
+        <div className={`${styles.timeline} overlay-scroll`}>
+          <div className={styles.emptyDraft}>
+            {!sid ? (
+              <>
+                <div className={styles.emptyReady}>READY</div>
+                <div className={styles.emptyHint}>首次发送时创建会话（POST /api/sessions）</div>
+                <div className={styles.emptyWorkdir}>WORKDIR · {draft.workdir || "—"}</div>
+              </>
+            ) : (
+              <div className={styles.emptyHint}>offline · {server.name} 不可达</div>
+            )}
+          </div>
+        </div>
+      )}
+      <MobileComposer server={server} session={session} draftKey={draftKey} />
+    </div>
+  );
+}

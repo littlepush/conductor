@@ -200,14 +200,28 @@ function GroupBlock({
       {/* offline 组收起（设计稿 M2.14：gpu-01 · 1 offline 只渲染组头） */}
       {group.online
         ? group.items.map((item) => (
-            <HomeSessionRow key={item.session_id} item={item} active={item.session_id === activeSid} />
+            <HomeSessionRow
+              key={item.session_id}
+              item={item}
+              active={item.session_id === activeSid}
+              serverId={group.server.id}
+            />
           ))
         : null}
     </section>
   );
 }
 
-function HomeSessionRow({ item, active }: { item: SessionItem; active: boolean }) {
+function HomeSessionRow({
+  item,
+  active,
+  serverId,
+}: {
+  item: SessionItem;
+  active: boolean;
+  serverId: string;
+}) {
+  const navigate = useNavigate();
   const status = statusLine(item);
   const dot = sessionDot(item, false);
   const sub = [
@@ -218,7 +232,16 @@ function HomeSessionRow({ item, active }: { item: SessionItem; active: boolean }
     .filter(Boolean)
     .join(" · ");
   return (
-    <div className={active ? `${styles.item} ${styles.itemActive}` : styles.item} role="button" tabIndex={-1}>
+    <div
+      className={active ? `${styles.item} ${styles.itemActive}` : styles.item}
+      role="button"
+      tabIndex={-1}
+      onClick={() => {
+        // 登记「已打开」并进执行台（清单跟服务端走，同 web 口径）
+        useOpenedSessionsStore.getState().register(serverId, item.session_id);
+        navigate(`/m/console/${encodeURIComponent(item.session_id)}?server=${serverId}`);
+      }}
+    >
       <div className={styles.itemTitleRow}>
         <span className={styles.itemDot} style={{ background: DOT_COLOR[dot] }} />
         <span className={styles.itemTitle}>{item.title}</span>

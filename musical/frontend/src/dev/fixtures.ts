@@ -985,6 +985,30 @@ const FIXTURES: Record<FixtureName, () => FixtureEntry<unknown>> = {
       });
     },
   }),
+  // /m/console/:sid 执行台（mobile M2，定稿图 M2 基准）：复用 S2.5 的时间线
+  // 数据（双 turn + 排队），会话 = cs_dev_pipeline（在途 running）。
+  "m-console": () => ({
+    data: {
+      health: FIXTURE_HEALTH_U4,
+      sessionsByServer: s2Sessions(S2_ACTIVE_RUNNING),
+      metadata: FIXTURE_S2_METADATA,
+      templates: FIXTURE_S2_TEMPLATES,
+      draft: null,
+      draftTemplateChip: "dev-pipeline v3",
+      inspector: null,
+      composerPlaceholder: null,
+      fileViewer: null,
+      terminal: null,
+      timeline: { ...FIXTURE_S2_5, hints: HINTS_S2_5 },
+      toast: null,
+    } satisfies ConsoleFixture,
+    apply: () => {
+      seedServersU4();
+      useOpenedSessionsStore.setState({
+        items: [{ serverId: "srv_local", sid: "cs_dev_pipeline", openedAt: isoMinutesAgo(1) }],
+      });
+    },
+  }),
   // 走查专用：双 turn + 右栏展开（S2.5 的时间线数据，面板不收起），
   // 验证右栏手风琴点选 → 左侧定位高亮 + 详情 / JOBS / ARTIFACTS 联动。
   "s2-9": () => ({
