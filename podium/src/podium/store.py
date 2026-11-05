@@ -1773,3 +1773,439 @@ class Store:
             (session_id, provider, agent_session_id, updated_at, conversation),
         )
         await self._commit()
+
+    # ---- 扩展配置统一管理（schema v12 六张新表；api.md §17–§21）----
+
+    async def insert_mcp_server(
+        self,
+        *,
+        server_id: str,
+        name: str,
+        base_json: str | None,
+        overrides_json: str,
+        enabled: bool,
+        ts: str,
+    ) -> None:
+        """Insert one MCP server row (UNIQUE conflict is handled by the API layer as 409 mcp_name_taken)."""
+        await self._conn.execute(
+            "INSERT INTO mcp_servers(id, name, base_json, overrides_json, enabled,"
+            " created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?)",
+            (server_id, name, base_json, overrides_json, int(enabled), ts, ts),
+        )
+        await self._commit()
+
+    async def get_mcp_server(self, server_id: str) -> dict[str, Any] | None:
+        """Get one MCP server by id (None = does not exist)."""
+        async with self._conn.execute(
+            "SELECT id, name, base_json, overrides_json, enabled, created_at, updated_at"
+            " FROM mcp_servers WHERE id = ?",
+            (server_id,),
+        ) as cursor:
+            row = await cursor.fetchone()
+        if row is None:
+            return None
+        return {
+            "id": row[0],
+            "name": row[1],
+            "base_json": row[2],
+            "overrides_json": row[3],
+            "enabled": bool(row[4]),
+            "created_at": row[5],
+            "updated_at": row[6],
+        }
+
+    async def get_mcp_server_by_name(self, name: str) -> dict[str, Any] | None:
+        """Get one MCP server by name (used by the API layer to check name conflicts)."""
+        async with self._conn.execute(
+            "SELECT id, name, base_json, overrides_json, enabled, created_at, updated_at"
+            " FROM mcp_servers WHERE name = ?",
+            (name,),
+        ) as cursor:
+            row = await cursor.fetchone()
+        if row is None:
+            return None
+        return {
+            "id": row[0],
+            "name": row[1],
+            "base_json": row[2],
+            "overrides_json": row[3],
+            "enabled": bool(row[4]),
+            "created_at": row[5],
+            "updated_at": row[6],
+        }
+
+    async def list_mcp_servers(self) -> list[dict[str, Any]]:
+        """The full MCP server list (sorted by name; the volume is small so no pagination)."""
+        async with self._conn.execute(
+            "SELECT id, name, base_json, overrides_json, enabled, created_at, updated_at"
+            " FROM mcp_servers ORDER BY name"
+        ) as cursor:
+            rows = await cursor.fetchall()
+        return [
+            {
+                "id": row[0],
+                "name": row[1],
+                "base_json": row[2],
+                "overrides_json": row[3],
+                "enabled": bool(row[4]),
+                "created_at": row[5],
+                "updated_at": row[6],
+            }
+            for row in rows
+        ]
+
+    async def update_mcp_server(
+        self,
+        server_id: str,
+        *,
+        name: str | None = None,
+        base_json: str | None = ...,
+        overrides_json: str | None = None,
+        enabled: bool | None = None,
+        ts: str = "",
+    ) -> bool:
+        """Partial update (PATCH semantics; only the passed fields are updated).
+
+        base_json defaults to ... (missing): "explicitly set to null" and "not
+        updating" are distinguished — the former changes the shared value to
+        absent (the overrides must be non-empty), the latter keeps it as is.
+        Returns whether the row exists.
+        """
+        existing = await self.get_mcp_server(server_id)
+        if existing is None:
+            return False
+        updates: list[tuple[str, Any]] = []
+        if name is not None:
+            updates.append(("name", name))
+        if base_json is not ...:
+            updates.append(("base_json", base_json))
+        if overrides_json is not None:
+            updates.append(("overrides_json", overrides_json))
+        if enabled is not None:
+            updates.append(("enabled", int(enabled)))
+        updates.append(("updated_at", ts or now_ts()))
+        assignments = ", ".join(f"{column} = ?" for column, _ in updates)
+        await self._conn.execute(
+            f"UPDATE mcp_servers SET {assignments} WHERE id = ?",
+            (*[value for _, value in updates], server_id),
+        )
+        await self._commit()
+        return True
+
+    async def delete_mcp_server(self, server_id: str) -> bool:
+        """Delete one MCP server row (the removal cleanup is computed by the next sync round from the ledger差集)."""
+        cursor = await self._conn.execute("DELETE FROM mcp_servers WHERE id = ?", (server_id,))
+        await self._commit()
+        return cursor.rowcount > 0
+
+    async def get_agents_md_section(self, provider: str) -> dict[str, Any] | None:
+        """Get one AGENTS.md section (provider='global' is the shared section; None = not configured)."""
+        async with self._conn.execute(
+            "SELECT content, updated_at FROM agents_md_sections WHERE provider = ?",
+            (provider,),
+        ) as cursor:
+            row = await cursor.fetchone()
+        if row is None:
+            return None
+        return {"provider": provider, "content": row[0], "updated_at": row[1]}
+
+    async def list_agents_md_sections(self) -> list[dict[str, Any]]:
+        """The full section list (only configured ones; the diff sections are not fabricated)."""
+        async with self._conn.execute(
+            "SELECT provider, content, updated_at FROM agents_md_sections ORDER BY provider"
+        ) as cursor:
+            rows = await cursor.fetchall()
+        return [{"provider": row[0], "content": row[1], "updated_at": row[2]} for row in rows]
+
+    async def upsert_agents_md_section(self, provider: str, content: str, ts: str) -> None:
+        """Write one section (the shared section and diff sections share the same table, keyed by provider)."""
+        await self._conn.execute(
+            "INSERT INTO agents_md_sections(provider, content, updated_at) VALUES (?, ?, ?)"
+            " ON CONFLICT(provider) DO UPDATE SET content = excluded.content,"
+            " updated_at = excluded.updated_at",
+            (provider, content, ts),
+        )
+        await self._commit()
+
+    async def delete_agents_md_section(self, provider: str) -> bool:
+        """Delete one diff section (returns whether the row existed)."""
+        cursor = await self._conn.execute(
+            "DELETE FROM agents_md_sections WHERE provider = ?", (provider,)
+        )
+        await self._commit()
+        return cursor.rowcount > 0
+
+    async def insert_skill(self, *, skill_id: str, name: str, description: str, ts: str) -> None:
+        """Insert one skill metadata row (the file package is in the extensions directory; UNIQUE conflicts surface as errors)."""
+        await self._conn.execute(
+            "INSERT INTO skills(id, name, description, created_at, updated_at) VALUES (?, ?, ?, ?, ?)",
+            (skill_id, name, description, ts, ts),
+        )
+        await self._commit()
+
+    async def get_skill(self, skill_id: str) -> dict[str, Any] | None:
+        """Get one skill by id (None = does not exist)."""
+        async with self._conn.execute(
+            "SELECT id, name, description, created_at, updated_at FROM skills WHERE id = ?",
+            (skill_id,),
+        ) as cursor:
+            row = await cursor.fetchone()
+        if row is None:
+            return None
+        return {
+            "id": row[0],
+            "name": row[1],
+            "description": row[2],
+            "created_at": row[3],
+            "updated_at": row[4],
+        }
+
+    async def list_skills(self) -> list[dict[str, Any]]:
+        """The full skill list (sorted by name)."""
+        async with self._conn.execute(
+            "SELECT id, name, description, created_at, updated_at FROM skills ORDER BY name"
+        ) as cursor:
+            rows = await cursor.fetchall()
+        return [
+            {
+                "id": row[0],
+                "name": row[1],
+                "description": row[2],
+                "created_at": row[3],
+                "updated_at": row[4],
+            }
+            for row in rows
+        ]
+
+    async def get_skill_by_name(self, name: str) -> dict[str, Any] | None:
+        """Get one skill by name (used by the API layer to check name conflicts)."""
+        async with self._conn.execute(
+            "SELECT id, name, description, created_at, updated_at FROM skills WHERE name = ?",
+            (name,),
+        ) as cursor:
+            row = await cursor.fetchone()
+        if row is None:
+            return None
+        return {
+            "id": row[0],
+            "name": row[1],
+            "description": row[2],
+            "created_at": row[3],
+            "updated_at": row[4],
+        }
+
+    async def update_skill_description(self, skill_id: str, description: str, ts: str) -> bool:
+        """Update a skill's description (extracted from the SKILL.md frontmatter; manual editing is not allowed)."""
+        cursor = await self._conn.execute(
+            "UPDATE skills SET description = ?, updated_at = ? WHERE id = ?",
+            (description, ts, skill_id),
+        )
+        await self._commit()
+        return cursor.rowcount > 0
+
+    async def delete_skill(self, skill_id: str) -> bool:
+        """Delete one skill metadata row (the directory is removed by the caller)."""
+        cursor = await self._conn.execute("DELETE FROM skills WHERE id = ?", (skill_id,))
+        await self._commit()
+        return cursor.rowcount > 0
+
+    async def insert_custom_agent(
+        self, *, agent_id: str, name: str, description: str, content: str, ts: str
+    ) -> None:
+        """Insert one custom agent row (content stored whole in the column; UNIQUE conflicts surface as errors)."""
+        await self._conn.execute(
+            "INSERT INTO custom_agents(id, name, description, content, created_at, updated_at)"
+            " VALUES (?, ?, ?, ?, ?, ?)",
+            (agent_id, name, description, content, ts, ts),
+        )
+        await self._commit()
+
+    async def get_custom_agent(self, agent_id: str) -> dict[str, Any] | None:
+        """Get one custom agent by id (including the full content; None = does not exist)."""
+        async with self._conn.execute(
+            "SELECT id, name, description, content, created_at, updated_at"
+            " FROM custom_agents WHERE id = ?",
+            (agent_id,),
+        ) as cursor:
+            row = await cursor.fetchone()
+        if row is None:
+            return None
+        return {
+            "id": row[0],
+            "name": row[1],
+            "description": row[2],
+            "content": row[3],
+            "created_at": row[4],
+            "updated_at": row[5],
+        }
+
+    async def get_custom_agent_by_name(self, name: str) -> dict[str, Any] | None:
+        """Get one custom agent by name (used by the API layer to check name conflicts)."""
+        async with self._conn.execute(
+            "SELECT id, name, description, content, created_at, updated_at"
+            " FROM custom_agents WHERE name = ?",
+            (name,),
+        ) as cursor:
+            row = await cursor.fetchone()
+        if row is None:
+            return None
+        return {
+            "id": row[0],
+            "name": row[1],
+            "description": row[2],
+            "content": row[3],
+            "created_at": row[4],
+            "updated_at": row[5],
+        }
+
+    async def list_custom_agents(self) -> list[dict[str, Any]]:
+        """The full custom agent list (no content; sorted by name)."""
+        async with self._conn.execute(
+            "SELECT id, name, description, created_at, updated_at FROM custom_agents ORDER BY name"
+        ) as cursor:
+            rows = await cursor.fetchall()
+        return [
+            {
+                "id": row[0],
+                "name": row[1],
+                "description": row[2],
+                "created_at": row[3],
+                "updated_at": row[4],
+            }
+            for row in rows
+        ]
+
+    async def update_custom_agent_content(
+        self, agent_id: str, content: str, description: str, ts: str
+    ) -> bool:
+        """Replace a custom agent's full content (PUT; the description is re-extracted from the frontmatter)."""
+        cursor = await self._conn.execute(
+            "UPDATE custom_agents SET content = ?, description = ?, updated_at = ? WHERE id = ?",
+            (content, description, ts, agent_id),
+        )
+        await self._commit()
+        return cursor.rowcount > 0
+
+    async def delete_custom_agent(self, agent_id: str) -> bool:
+        """Delete one custom agent row."""
+        cursor = await self._conn.execute("DELETE FROM custom_agents WHERE id = ?", (agent_id,))
+        await self._commit()
+        return cursor.rowcount > 0
+
+    async def list_provision_ledger(self) -> list[dict[str, Any]]:
+        """The full ledger (the removal差集 computation input for the manifest)."""
+        async with self._conn.execute(
+            "SELECT provider, kind, name, last_synced_at FROM provision_ledger"
+            " ORDER BY provider, kind, name"
+        ) as cursor:
+            rows = await cursor.fetchall()
+        return [
+            {"provider": row[0], "kind": row[1], "name": row[2], "last_synced_at": row[3]}
+            for row in rows
+        ]
+
+    async def ledger_has_row(self, provider: str, kind: str, name: str) -> bool:
+        """Whether a ledger row exists (the AGENTS.md residual-cleanup check uses it)."""
+        async with self._conn.execute(
+            "SELECT 1 FROM provision_ledger WHERE provider = ? AND kind = ? AND name = ?",
+            (provider, kind, name),
+        ) as cursor:
+            return await cursor.fetchone() is not None
+
+    async def ledger_align(self, provider: str, kind: str, names: list[str], ts: str) -> None:
+        """Align the (provider, kind) ledger to this round's applied list.
+
+        Called only when "this round's manifest has a target for that (provider, kind)
+        and the target succeeded": rows outside the list are deleted, rows inside
+        the list are written (overwriting last_synced_at). A kind absent from the
+        manifest does not call this (keeping the original rows — the switch-off
+        exemption semantics depend on this, design D12).
+        """
+        await self._conn.execute(
+            "DELETE FROM provision_ledger WHERE provider = ? AND kind = ?",
+            (provider, kind),
+        )
+        for name in names:
+            await self._conn.execute(
+                "INSERT OR REPLACE INTO provision_ledger(provider, kind, name, last_synced_at)"
+                " VALUES (?, ?, ?, ?)",
+                (provider, kind, name, ts),
+            )
+        await self._commit()
+
+    async def insert_sync_run(self, *, run_id: str, trigger: str, started_at: str) -> None:
+        """Write one sync run row (initial status = running)."""
+        await self._conn.execute(
+            "INSERT INTO sync_runs(id, trigger, status, started_at) VALUES (?, ?, 'running', ?)",
+            (run_id, trigger, started_at),
+        )
+        await self._commit()
+
+    async def finish_sync_run(
+        self, run_id: str, *, status: str, finished_at: str, result_json: str | None
+    ) -> None:
+        """Conclude one sync run (write the status and the baton sync result)."""
+        await self._conn.execute(
+            "UPDATE sync_runs SET status = ?, finished_at = ?, result_json = ? WHERE id = ?",
+            (status, finished_at, result_json, run_id),
+        )
+        await self._commit()
+
+    async def get_sync_run(self, run_id: str) -> dict[str, Any] | None:
+        """Get one sync run by id (result_json is already parsed into result)."""
+        async with self._conn.execute(
+            "SELECT id, trigger, status, started_at, finished_at, result_json"
+            " FROM sync_runs WHERE id = ?",
+            (run_id,),
+        ) as cursor:
+            row = await cursor.fetchone()
+        if row is None:
+            return None
+        return {
+            "id": row[0],
+            "trigger": row[1],
+            "status": row[2],
+            "started_at": row[3],
+            "finished_at": row[4],
+            "result": json.loads(row[5]) if row[5] else None,
+        }
+
+    async def list_sync_runs(self, limit: int = 10) -> list[dict[str, Any]]:
+        """The recent sync run list (started_at descending; limit caps at 100)."""
+        limit = max(0, min(limit, 100))
+        async with self._conn.execute(
+            "SELECT id, trigger, status, started_at, finished_at, result_json"
+            " FROM sync_runs ORDER BY started_at DESC, id DESC LIMIT ?",
+            (limit,),
+        ) as cursor:
+            rows = await cursor.fetchall()
+        return [
+            {
+                "id": row[0],
+                "trigger": row[1],
+                "status": row[2],
+                "started_at": row[3],
+                "finished_at": row[4],
+                "result": json.loads(row[5]) if row[5] else None,
+            }
+            for row in rows
+        ]
+
+    async def list_custom_agents_full(self) -> list[dict[str, Any]]:
+        """The full custom agent list including content (the packaging material for the manifest)."""
+        async with self._conn.execute(
+            "SELECT id, name, description, content, created_at, updated_at"
+            " FROM custom_agents ORDER BY name"
+        ) as cursor:
+            rows = await cursor.fetchall()
+        return [
+            {
+                "id": row[0],
+                "name": row[1],
+                "description": row[2],
+                "content": row[3],
+                "created_at": row[4],
+                "updated_at": row[5],
+            }
+            for row in rows
+        ]

@@ -52,12 +52,17 @@ from pathlib import Path
 from aiohttp import web
 
 from podium import __version__, terminal, ws_client
+from podium.api import agents_md as api_agents_md
+from podium.api import custom_agents as api_custom_agents
 from podium.api import fs as api_fs
+from podium.api import mcp as api_mcp
 from podium.api import opened_sessions as api_opened_sessions
 from podium.api import providers as api_providers
 from podium.api import queue as api_queue
 from podium.api import sessions as api_sessions
+from podium.api import skills as api_skills
 from podium.api import stats as api_stats
+from podium.api import sync as api_sync
 from podium.api import templates as api_templates
 from podium.api import turns as api_turns
 from podium.api import uploads as api_uploads
@@ -66,7 +71,9 @@ from podium.appkeys import (
     KEY_BUS,
     KEY_CONFIG,
     KEY_DB,
+    KEY_EXTENSIONS,
     KEY_METADATA,
+    KEY_PROVISIONING,
     KEY_QUEUE_MANAGER,
     KEY_SPAWN_ENV,
     KEY_STORE,
@@ -80,6 +87,7 @@ from podium.auth import access_control, is_api_or_ws_path
 from podium.bus import Bus
 from podium.config import Config
 from podium.db import Database
+from podium.extensions import ExtensionStore
 from podium.internal import baton_ws, binding
 from podium.logging_setup import (
     AccessLogger,
@@ -89,6 +97,7 @@ from podium.logging_setup import (
     print_stopping_info,
 )
 from podium.metadata_service import MetadataService
+from podium.provisioning import ProvisioningService
 from podium.store import Store
 from podium.turn_manager import TurnManager
 from podium.uploads import CLEANUP_INTERVAL_SECONDS, MAX_UPLOAD_BYTES, UploadStore
@@ -180,6 +189,11 @@ async def _shutdown_hook(app: web.Application) -> None:
             await app[KEY_TERMINAL].close_all()
         except Exception:
             _logger.exception("shutdown: closing the terminal sessions failed")
+    if KEY_PROVISIONING in app:
+        try:
+            await app[KEY_PROVISIONING].wait_idle()
+        except Exception:
+            _logger.exception("shutdown: waiting for the in-flight sync round failed")
     if KEY_TURN_MANAGER in app:
         try:
             await app[KEY_TURN_MANAGER].shutdown_gracefully()
@@ -202,6 +216,20 @@ async def _lifecycle(app: web.Application) -> None:
     store = Store(db.connection)
     bus = Bus()
     metadata_service = MetadataService(store=store, baton_exec=config.baton_exec)
+    extensions = ExtensionStore(config.home)
+    extensions.ensure_dirs()
+    # 启动清理 staging 残留（崩溃 / 被杀留下的孤儿材料——manifest 含令牌明文，
+    # 不能长期滞留磁盘；启动时无在途同步，全量安全删除）
+    cleaned = extensions.cleanup_staging()
+    if cleaned:
+        _logger.info("startup: removed %s leftover sync staging directories", cleaned)
+    provisioning = ProvisioningService(
+        store=store,
+        metadata_service=metadata_service,
+        extensions=extensions,
+        baton_exec=config.baton_exec,
+        spawn_env=app[KEY_SPAWN_ENV],
+    )
     turn_manager = TurnManager(
         store=store,
         bus=bus,
@@ -213,6 +241,8 @@ async def _lifecycle(app: web.Application) -> None:
     app[KEY_STORE] = store
     app[KEY_BUS] = bus
     app[KEY_METADATA] = metadata_service
+    app[KEY_EXTENSIONS] = extensions
+    app[KEY_PROVISIONING] = provisioning
     app[KEY_TURN_MANAGER] = turn_manager
     app[KEY_QUEUE_MANAGER] = turn_manager.queue_manager
     if not config.has_auth():
@@ -228,6 +258,9 @@ async def _lifecycle(app: web.Application) -> None:
     # Startup recovery (D14) must finish before listening starts (runner.setup
     # runs before site.start) so no new attach / request can arrive mid-recovery.
     await turn_manager.recover_on_startup()
+    # 启动同步（D7 三触发点之一：升级 / 重启后保证一致）；清单全空时编排层
+    # 产出零目标 manifest，baton 不写任何文件。等待一轮落定再开始监听。
+    await provisioning.run_now("startup")
     # W11 staging cleanup: run once at startup, then on a daily timer (cancelled and awaited below on shutdown)
     upload_store = UploadStore(config.home / "uploads")
     cleanup_task = asyncio.create_task(_staging_cleanup_loop(upload_store))
@@ -275,6 +308,11 @@ def create_app(
     api_turns.register_routes(app)
     api_queue.register_routes(app)
     api_providers.register_routes(app)
+    api_mcp.register_routes(app)
+    api_agents_md.register_routes(app)
+    api_skills.register_routes(app)
+    api_custom_agents.register_routes(app)
+    api_sync.register_routes(app)
     api_templates.register_routes(app)
     api_stats.register_routes(app)
     ws_client.register_routes(app)

@@ -26,7 +26,7 @@ async def test_turns_table_has_thought_level_column(tmp_path: Path) -> None:
             columns = {row[1] for row in await cursor.fetchall()}
         assert "thought_level" in columns
         assert "model" in columns
-        assert await read_schema_version(db_path) == SCHEMA_VERSION == 12
+        assert await read_schema_version(db_path) == SCHEMA_VERSION == 13
         # v12：会话标题来源标记（'derived' 派生 / 'user' 手动改名 / 'provider'
         # agent 侧标题更新——provider 标题不覆盖用户手改的守卫位）
         async with (
@@ -35,6 +35,21 @@ async def test_turns_table_has_thought_level_column(tmp_path: Path) -> None:
         ):
             session_columns = {row[1] for row in await cursor.fetchall()}
         assert "title_source" in session_columns
+        # v13：扩展配置统一管理六张新表存在
+        async with (
+            aiosqlite.connect(db_path) as conn,
+            conn.execute("SELECT name FROM sqlite_master WHERE type='table'") as cursor,
+        ):
+            tables = {row[0] for row in await cursor.fetchall()}
+        for table in (
+            "mcp_servers",
+            "agents_md_sections",
+            "skills",
+            "custom_agents",
+            "provision_ledger",
+            "sync_runs",
+        ):
+            assert table in tables, table
         # v10：统计归档表（删除会话不回收已产生的用量统计）
         async with (
             aiosqlite.connect(db_path) as conn,

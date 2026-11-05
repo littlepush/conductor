@@ -1165,3 +1165,179 @@ S: {"frame":"exit","code":0}
 
 POSIX（macOS / Linux）标准库 `pty` 模块实现。**Windows 不在本期**——
 非 POSIX 平台该端点返回 501 `not_implemented`。
+
+## 17. MCP 服务器（扩展配置统一管理，E2）
+
+podium 统一存储 MCP 服务器清单，变更后由同步编排（§21）经 `baton sync` 写入各
+provider 的原生配置文件（`opencode.jsonc` 的 `mcp` 键 / `mcp.json` 的
+`mcpServers` 键 / zcode `cli/config.json` 的 `mcp.servers` 键；写入语义见
+baton/docs/provisioning.md）。鉴权走既有对外中间件。
+
+### 按 provider 覆盖机制（本节与 §18 共用的差异化模型）
+
+任何一个托管配置项 = **name + base（公共值，可缺席）+ overrides（按 provider
+的覆盖值）**；覆盖以**值为单位整体替换**（值对机制不透明，机制不看值内部
+字段）。分发范围由「base 是否存在 + 覆盖键集合」表达：
+
+- `base` 存在 → 分发给**全部支持该配置种类**的 provider（支持面来自 baton
+  metadata 的 `config_layout` 静态声明，经 `GET /api/providers/metadata` 自动
+  携带，不加新端点），未覆盖的家用 base；
+- `base` 缺席 → 只分发给 `overrides` 列名的 provider；列名里的未知名字在
+  manifest 计算时忽略 + warning（写入不拒绝，与 thought_level 透传同一先例）；
+- **base 与 overrides 至少一个非空**（保存时校验，全空 400）——「全部范围
+  退出」不是合法保存形态：暂停分发用条目级 `enabled=false`（该条目退出
+  manifest 且**豁免于差集删除**，目标文件保留上次写入不动），彻底移除用 DELETE；
+- 条目计算出的有效范围为空（如 base 缺席且覆盖名全部未知）→ 允许保存，同步
+  轮 warning 显式暴露、零目标。
+
+### MCP 条目值的应用层校验
+
+`base` 与每个覆盖值都是**同一套**合法 MCP 条目定义：
+
+| type | 必填 | 可选 | 禁止 |
+| --- | --- | --- | --- |
+| `http` | `url`（非空字符串） | `headers`（字符串→字符串映射） | `command` / `env` |
+| `stdio` | `command`（非空字符串数组） | `env`（字符串→字符串映射） | `url` / `headers` |
+
+同一 name 的全部值（base + 各覆盖）**type 必须一致**（同一服务端点的协议形态
+只有一个）。opencode 原生条目级 `enabled` 键不进入统一形态（设计 D14）：
+暂停 / 启用只由 podium 条目级 `enabled` 表达，翻译器对下发条目恒写
+`enabled: true`。
+
+### 端点
+
+| 端点 | 说明 |
+| --- | --- |
+| `GET /api/mcp-servers` | 全量列表（量级小不分页），`{"items": [...], "total": n}` |
+| `POST /api/mcp-servers` | 创建 → 201（name 冲突 409 `mcp_name_taken`） |
+| `PATCH /api/mcp-servers/{id}` | 部分更新（**PATCH**，与既有 `PATCH /api/sessions/{sid}` 先例一致） |
+| `DELETE /api/mcp-servers/{id}` | 删除 → 204（下一轮同步按 ledger 差集从各 provider 目标文件移除；404 = 不存在） |
+
+请求 / 响应示例：
+
+```json
+POST /api/mcp-servers
+{
+  "name": "penpot",
+  "overrides": {
+    "opencode": {"type": "http", "url": "https://penpot.example/mcp?userToken=<opencode 令牌>"},
+    "kimi":     {"type": "http", "url": "https://penpot.example/mcp?userToken=<kimi 令牌>"},
+    "zcode":    {"type": "http", "url": "https://penpot.example/mcp?userToken=<zcode 令牌>"}
+  }
+}
+201 {"id": "mc_…", "name": "penpot", "base": null, "overrides": {…}, "enabled": true,
+     "created_at": "…", "updated_at": "…"}
+```
+
+PATCH 语义：只更新出现的字段；`base` 可单独更新、`overrides` **整体替换**、
+`base: null` 表示显式置空公共值（overrides 必须仍非空）；name 修改合法（同步
+以新名为准，旧名经 ledger 差集自动进入 remove 计算）；更新后的组合仍须满足
+非空约束与 type 一致性。错误码：400 `bad_request`（校验失败，message 指明）、
+404 `not_found`、409 `mcp_name_taken`。
+
+敏感值：各值可能含令牌，存储与 API 读写**原样**（单用户本地系统，podium.db
+与数据目录同级安全）；podium 日志不含请求体，baton 结果只含名字与路径。
+
+## 18. AGENTS.md 段落
+
+全局段（`global`）+ 每 provider 差异段，值 = markdown 文本；拼接规则（同步时
+podium 拼好全文，baton 收到的恒为最终全文）：
+
+- 两段都非空 → 全文 = 全局段 + **一个空行** + 差异段；
+- 仅一方非空 → 全文 = 该方原文（不产生前导 / 尾随空行）；
+- 两方皆空 → 不产出该 provider 的目标；若该家曾由 podium 管理（provision_ledger
+  有 `agents_md` 行），产出**清理指令**删除残留文件（`{"remove": true}`）。
+
+| 端点 | 说明 |
+| --- | --- |
+| `GET /api/agents-md` | `{"global": {content, updated_at}, "providers": {opencode: {…}}}`（差段只列已配置的） |
+| `PUT /api/agents-md/global` | body `{content}`，整段替换 → 200 |
+| `PUT /api/agents-md/{provider}` | body `{content}`，差异段（provider 名形态 `[a-z][a-z0-9_-]{0,31}`） |
+| `DELETE /api/agents-md/{provider}` | 删除差异段 → 204；全局段为空且该家有 ledger 行时，下一轮同步产出清理指令删除该家指令文件（删前备份 `.conductor-bak`） |
+
+错误：400 `bad_request`（provider 名形态 / content 非字符串）、404（删除未配置
+的差异段）。写成功后自动触发同步（§21）。
+
+## 19. Skills（技能包）
+
+一个 skill = 一个目录（`SKILL.md` 必须 + 任意附属文件），元数据存 SQLite、
+文件内容存 `$PODIUM_HOME/extensions/skills/<skill_id>/`。分发目标为三家共享的
+`~/.agents/skills/`（skills 不按 provider 差异化，只有一份清单；一次物理写入
+三家同时生效）。**name 创建后不可变**（frontmatter name 必须等于注册名；
+改名 = 删除 + 新建）。description 一律从 SKILL.md frontmatter 提取存列，
+不允许手工改写。
+
+zip 上传校验矩阵（POST 与 PUT 同一套；失败 400 `skill_invalid`）：
+
+- zip 根级必须存在 `SKILL.md`；
+- frontmatter `name` 必须等于请求（POST）/ 注册（PUT）的 name；
+- 路径安全：拒绝绝对路径 / `..` / 盘符 / 符号链接条目；
+- 单文件 ≤ 5 MiB、包内条目 ≤ 200、解压总大小 ≤ 20 MiB；
+- 解包统一权限：文件 0644 / 目录 0755（忽略 zip 内记录的权限位）。
+
+| 端点 | 说明 |
+| --- | --- |
+| `GET /api/skills` | 列表 `{"items": [{id, name, description, file_count, created_at, updated_at}], "total"}` |
+| `POST /api/skills?name=<分发名>` | multipart 上传 zip（`file` 字段）→ 201；名字冲突 409 `skill_name_taken` |
+| `GET /api/skills/{id}` | 元数据 + `files`（相对路径 + 大小） |
+| `GET /api/skills/{id}/content?path=SKILL.md` | 读包内文本文件；路径包含校验同 workdir 文件接口先例（越界 / 二进制 / 不存在 → 400） |
+| `PUT /api/skills/{id}/skill-md` | body `{content}`：只改 SKILL.md（重新校验 name 一致、重新提取 description） |
+| `PUT /api/skills/{id}` | multipart 上传 zip **全量替换**（同 POST 校验，frontmatter name = 注册名） |
+| `DELETE /api/skills/{id}` | 删除（目录 + 行）→ 204；分发清理在下一轮同步（仅 ledger 内的名字会被删，用户手建的同名内容不动） |
+
+## 20. 自定义 Agent（subagent 定义）
+
+一个自定义 agent = 单个 markdown 文件（frontmatter + 正文提示词），content
+整体存 SQLite 一列；分发目标 `~/.config/opencode/agents/<name>.md`（当前仅
+opencode 支持该维度）。**name 创建后不可变**（frontmatter name 必须等于注册
+名，不符 400 `agent_def_invalid`；改名 = 删除 + 新建）。
+
+校验：content 含 frontmatter；`name` 必须等于请求（POST）/ 注册（PUT）名；
+`description` 必填（提取存列）；content ≤ 512 KiB；frontmatter 其余键原样
+透传（`mode` / `model` / `permissions` 等——未知键不丢弃也不校验）。
+
+| 端点 | 说明 |
+| --- | --- |
+| `GET /api/custom-agents` | 列表（name / description / 时间，**不含正文**） |
+| `POST /api/custom-agents` | body `{name, content}` → 201；名字冲突 409 `agent_def_name_taken` |
+| `GET /api/custom-agents/{id}` | 详情（含 content 全文） |
+| `PUT /api/custom-agents/{id}` | body `{content}`：整体替换（PUT 语义 = 单文件全文替换） |
+| `DELETE /api/custom-agents/{id}` | 删除 → 204 |
+
+## 21. 同步（触发与状态）
+
+写端点（§17–§20 的 POST / PATCH / PUT / DELETE）成功后**自动触发**同步——
+异步任务，API 不等待完成；podium 启动完成后也会跑一轮（清单全空时零目标、
+零写入）；另有手动触发入口。同一时刻最多一轮 `baton sync` 在跑（互斥 +
+待重跑合并：在途期间的新触发只置标记，当前轮结束后自动补跑一轮）。
+
+| 端点 | 说明 |
+| --- | --- |
+| `POST /api/sync` | 手动触发；body 可选 `{providers: [name]}` 限定本轮范围（名字不做真实存在性校验，与 thought_level 透传同一先例；真实性在 manifest 计算时经 metadata 清单核对）→ **202** `{"run_id": "sy_…", "status": "running"}`；在途时 202 + `"status": "queued"` |
+| `GET /api/sync` | 最近状态 `{"running", "current_run_id", "last_run": {id, trigger, status, started_at, finished_at, result}, "history": [...]}`；`?limit=N` 附历史（缺省 10，上限 100） |
+
+`status` 取值：`running`（在途）/ `success`（全部 provider ok）/ `partial`
+（部分失败）/ `failed`（全失败或无法执行：metadata 采集失败 → 无法确定分发
+布局；baton sync 超时 / 输出无合法结果）。`result` = `baton sync --json` 的
+外层结构（逐 provider 逐目标 action：written / unchanged / removed / skipped /
+failed，detail 可读；**只含名字与路径，不含任何配置值**）。
+
+ledgers 与删除语义（与 §17–§20 配套的完整行为表）：
+
+| 场景 | 行为 |
+| --- | --- |
+| 全新安装（清单全空）触发的同步 | manifest 无任何目标，baton 不写任何文件（首次安装零副作用） |
+| 删除一个 MCP 服务器 | 下一轮同步把它从对应 provider 的目标文件移除（名字来自 ledger） |
+| 把服务器的分发范围从某家移除 | 同上（删除该家覆盖值且无 base，且条目处于启用状态） |
+| `enabled=false` | 退出 manifest 且豁免于差集删除（目标文件保留上次写入不动，暂停语义） |
+| 范围收缩后又暂停（叠加） | 该家旧条目暂不清理（暂停豁免优先）；恢复启用后下一轮差集补清理 |
+| 删除 skill / 自定义 agent | 下一轮同步删除对应目标目录 / 文件（仅 ledger 内名字；用户手建的同名内容不在 ledger，永远不删） |
+| 删除某家 AGENTS.md 差异段（全局段也为空） | ledger 有行 → 清理指令删除该家指令文件（removed，删前备份）并删行；无行 → 不产出键、不碰文件 |
+| 用户手改 provider 配置文件 | 下一次同步以 podium 为准覆盖（`.conductor-bak` 可恢复）——「podium 单向权威」的既定代价 |
+| 用户手建的非托管条目 | key-merge / dir-overlay 一律保留不动 |
+| 某轮部分失败（partial） | 失败的 (provider, kind) 本轮不动 ledger；下一轮全量 entries + 差集 remove 重算后自动恢复一致 |
+| 全部条目暂停的一轮 | manifest 无该 kind 目标 → ledger 保持原样（不按空名单对齐），之后 DELETE 暂停条目仍能按差集清理 |
+
+skills 同名遮蔽提示：各家专属 skills 目录（kimi `~/.kimi-code/skills/`、zcode
+`~/.zcode/skills/`）优先于共享目录 `~/.agents/skills/`——用户在专属目录手建
+同名 skill 会盖住共享目录的分发版本；同步不动清单外目录，该遮蔽由用户侧造成。

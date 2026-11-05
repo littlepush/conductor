@@ -49,6 +49,8 @@ podium/
 │   ├── ids.py                # ULID（与 baton 同规格独立实现）+ cs_/tn_/cmd_/sub_/qu_ 前缀
 │   ├── logging_setup.py      # 轮转文件日志 + 人类可读启动信息 + 访问日志（不含查询串）
 │   ├── metadata_service.py   # provider metadata 采集编排（缓存 / 合并 / 兜底）
+│   ├── extensions.py         # 扩展配置的文件存储（api.md §19）：skills 包解包校验 / 全量替换 / 读取；staging 暂存目录生命周期与启动清理
+│   ├── provisioning.py       # 扩展配置同步编排（api.md §21）：取布局（metadata config_layout）→ manifest 计算（拼接 / 覆盖机制 / ledger 差集 / 清理指令）→ 暂存材料 → spawn baton sync → 结果入库 → ledger 按 (provider, kind) 记账；互斥 + 待重跑合并
 │   ├── serializers.py        # 行序列化（DB 行 → API/推送帧；internal 与 api 共用）
 │   ├── textutil.py           # 文本块拼接纯函数（core 与 api 共用）
 │   ├── uploads.py            # W11：附件上传存储生命周期（暂存区 / 发布时归属重写 UploadStore.claim / 级联删除 / 24 小时定时清理）
@@ -69,7 +71,12 @@ podium/
 │       ├── queue.py          # 排队队列：GET 列表 / POST run（抢占）/ DELETE 撤销
 │       ├── opened_sessions.py # 已打开会话清单：GET 全量 / POST 登记（INSERT OR IGNORE，首开时间与位置不变）/ DELETE 移除；删除会话随级联清理
 │       ├── history.py        # messages / tool_calls / events 查询
-│       └── providers.py      # providers 三接口（路由；采集在 metadata_service）
+│       ├── providers.py      # providers 三接口（路由；采集在 metadata_service）
+│       ├── mcp.py            # MCP 服务器 CRUD（api.md §17；两层校验 + 覆盖机制）
+│       ├── agents_md.py      # AGENTS.md 段落（api.md §18：全局段 + 差异段）
+│       ├── skills.py         # 技能包（api.md §19：zip 上传 / SKILL.md 在线编辑 / 全量替换）
+│       ├── custom_agents.py  # 自定义 agent（api.md §20：frontmatter 校验 / 整体替换）
+│       └── sync.py           # 同步触发与状态（api.md §21：202 触发 / 轮询查询）
 └── tests/
     ├── conftest.py           # 临时 home / 进程内起停 / 会话与事件构造工具
     ├── fake_baton.py         # 受控 baton 替身（对账矩阵 / metadata 采集用）
@@ -92,6 +99,10 @@ podium/
     ├── test_api_uploads.py   # W11：POST /api/uploads（多文件 / 50 MiB 拒绝 / 鉴权）/ 级联删除 / 启动清理
     ├── test_terminal.py      # W9：/ws/terminal 全流程（输入回显 / resize / 退出）/ 进程回收 / 鉴权矩阵 / 并发上限 / 环形缓冲丢旧 / 慢消费者断开
     ├── test_api_opened_sessions.py # 已打开会话清单：登记 / 倒序 / 重复登记位置不变 / 移除 / 校验矩阵 / 删除会话级联清理
+    ├── fake_sync_baton.py     # baton sync 受控替身（同步编排测试：读 manifest 生成结果信封）
+    ├── test_extensions.py     # 扩展配置存储层：schema v12 迁移 / 六张新表 CRUD / zip 校验矩阵 / staging
+    ├── test_provisioning.py   # 同步编排：manifest 计算纯函数 / fake sync e2e（自动触发 / 在途合并 / partial 恢复 / 暂停豁免 / 全零目标）
+    ├── test_api_extensions.py # 五组 API（api.md §17–§21）：校验矩阵 / PATCH 语义 / 202 触发 / 状态查询
     ├── test_shutdown.py      # 关停修复回归（T1 进程内多连接关闭 / T2 在途 turn 收尾 / T3 关停标记与入口防护 / T4 对账汇合上限 / TerminalManager.close_all）
     └── e2e/
         ├── test_e2e_baton.py # S1 起：真实 baton + fake agent 全链路写入
@@ -137,6 +148,20 @@ turn 在 `Engine._finalize_turn`，均经 `drain_queue` 取会话锁）；② �
 （`drain_locked` 入口直接返回 False，不删行、不发布），排队行保留至下次
 启动排空（Q5 行所述「优雅关停期间终态钩子会排空队列」的副作用随之消除，
 见偏差表关停修复行）。
+
+### 3.5 扩展配置同步链路（api.md §17–§21）
+
+用户经 Web UI / API 编辑扩展配置（MCP 服务器 / AGENTS.md / skills / 自定义
+agent）→ 写表成功后 API 调度自动同步（异步，202 语义不受影响）→
+`provisioning.py` 取布局（经 MetadataService 读 baton 的 config_layout 静态
+声明）→ `compute_manifest` 纯函数计算 manifest（AGENTS.md 拼接、MCP 覆盖
+机制的「各家最终值」、skills / agents 单一清单、ledger 差集 remove、清理指令、
+未知名字与零范围 warning、空配置零目标）→ 生成 staging/<run_id>/ 暂存材料
+（manifest + skills 包 + agents 单文件）→ spawn `baton sync --manifest …
+--json`（baton 无状态翻译执行，写入语义见 baton/docs/provisioning.md）→
+结果写 sync_runs + 按 (provider, kind) 更新 provision_ledger（键缺席保持
+原样）→ 删除暂存目录。触发共三处（变更后自动 / 启动 / 手动），互斥 +
+待重跑合并；同步结果经 `GET /api/sync` 查询，不做 WS 推送。
 
 ## 4. turn 状态机与退出码对账
 
@@ -200,7 +225,15 @@ pause 等待（步骤声明 `on_human_request: "pause"`）：baton 挂起上报
 
 ## 5. 数据模型与写入时机
 
-14 张表（13 张业务表 + meta 元信息表；`meta.schema_version=8`）：`meta` / `sessions` / `bindings` / `turns` / `messages` / `tool_calls` / `events` / `metadata_snapshots` / `templates` / `jobs` / `artifacts` / `job_transitions` / `job_activations`（编排 4 表见设计文档 §7）/ `queued_tasks`（排队任务，设计 §4.2）。
+22 张表（21 张业务表 + meta 元信息表；`meta.schema_version=12`）：`meta` /
+`sessions` / `bindings` / `turns` / `messages` / `events` / `metadata_snapshots` /
+`templates` / `jobs` / `artifacts` / `job_transitions` / `job_activations`（编排 4
+表见设计文档 §7）/ `queued_tasks`（排队任务，设计 §4.2）/
+`stats_turns_archive` / `stats_jobs_archive`（统计归档，v10）/
+`opened_sessions`（已打开会话清单，v11）/ `mcp_servers` / `agents_md_sections` /
+`skills` / `custom_agents` / `provision_ledger` / `sync_runs`（扩展配置统一管理
+六表，v12，见 api.md §17–§21）。注：本节此前的表述停留在 v8（14 张表、含早已
+删除的 tool_calls 表），2026-11-06 随 v12 迁移一并修正为以代码为准的现状。
 
 > schema 演进（启动时按版本号守卫自动迁移，可重复执行）：
 > - 1 → 2（2026-10-19，C0）：新增编排 4 表；`turns` 建新表复制（加 `mode` /
@@ -221,6 +254,18 @@ pause 等待（步骤声明 `on_human_request: "pause"`）：baton 挂起上报
 >   （queue_id 主键 / session_id / provider / agent / thought_level /
 >   workdir / prompt_json / template_name / template_version /
 >   template_json / created_at + 会话索引）。纯新表，不碰存量数据。
+> - 6 → 7（2026-10-27，Issue #21）：`sessions` / `turns` / `jobs` / `queued_tasks`
+>   各加可空 `model` 列（模型选择参数）。不改存量数据。
+> - 7 → 8（2026-10-29，Issue #51）：`tool_calls` 加可空 `subagent` 列（工具调用
+>   快照的归属子代理）。
+> - 8 → 9（2026-11-03，事件流模型）：`events` 加 `step_id`（所属步骤，旧数据按
+>   job 回填）；删除 `tool_calls` 表（事件流的重复投影，读取方已移除）。
+> - 9 → 10（2026-11-03，统计归档）：新增 `stats_turns_archive` /
+>   `stats_jobs_archive`（删除会话不回收已产生的用量统计）。
+> - 10 → 11（2026-11-04）：新增 `opened_sessions` 表（已打开会话清单跟服务端走）。
+> - 11 → 12（2026-11-06，扩展配置统一管理）：新增 `mcp_servers` /
+>   `agents_md_sections` / `skills` / `custom_agents` / `provision_ledger` /
+>   `sync_runs` 六表（api.md §17–§21）。纯新表，不碰存量数据。
 
 | 数据 | 写入时机 | 说明 |
 | --- | --- | --- |
@@ -229,7 +274,6 @@ pause 等待（步骤声明 `on_human_request: "pause"`）：baton 挂起上报
 | job_activations | 编排引擎每次转移命中写入一行（与转移审计行同一事务提交，两笔要么都在、要么都不在）；进入步骤时 state 从 `pending` 补为 `entered`（`voided` 自 T2 分流使用：失败终止 / 死锁防护时队列摘除的未进入激活） | 激活登记：进入步骤的权威记录（轮编号 wave_seq 与来源 job）；接续重建与审计查询以此为准。T2 起 wave_seq 承载分流轮语义：轮仅由分流评估创建（目标列表规则命中或连续评估多命中），单目标到达归属来源 job 所在轮（entry 首 job 为 wave 0） |
 | events 原始行 | 每条首次出现的事件 | `event_id` UNIQUE 兜底去重，seq 保序；按 `job_id` 归因 |
 | messages（agent 产出） | 聚合闭合时（键切换 / message_end / turn_finished / 进程退出冲刷） | 单缓冲聚合，闭合一次性落库；`ended_at=NULL` = 未闭合；按 `job_id` 归因；同键（message_id + role + subagent + job_id）二次闭合不报错，改为合并追加内容块（zcode 交错输出下的重放防御，Issue #51） |
-| tool_calls | 每条 tool_call 事件覆盖写 | `started_at` 首见记账，`ended_at` 终态记账；`subagent` 记归属子代理（null = 主 agent，Issue #51）；turn 收尾与启动恢复时无终态快照统一收口为 `cancelled`（消除常驻「进行中」标记） |
 | bindings | PUT + session_started 冗余补记 | 双通道互为冗余 |
 | turns 终态 | turn_finished 先行置态 + 进程退出对账（权威） | `finished_at` 取退出时刻；人工请求收尾另由引擎写终态与回复（completed + stop_reason=human_request） |
 | turns.resumed_from | 发布新 turn 时（接续判定通过才写） | 接续链上指向的上一环 turn 标识；不是接续出来的 turn 为 NULL（判定见 templates.md §8.5） |

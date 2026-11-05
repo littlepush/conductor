@@ -83,6 +83,26 @@ def new_upload_id() -> str:
     return "up_" + new_ulid().lower()
 
 
+def new_mcp_server_id() -> str:
+    """Generate an MCP server id (mc_ + lowercase ULID; the primary key of the mcp_servers table)."""
+    return "mc_" + new_ulid().lower()
+
+
+def new_skill_id() -> str:
+    """Generate a skill id (sk_ + lowercase ULID; the primary key of the skills table and the storage directory name)."""
+    return "sk_" + new_ulid().lower()
+
+
+def new_custom_agent_id() -> str:
+    """Generate a custom agent id (ag_ + lowercase ULID; the primary key of the custom_agents table)."""
+    return "ag_" + new_ulid().lower()
+
+
+def new_sync_run_id() -> str:
+    """Generate a sync run id (sy_ + lowercase ULID; the primary key of the sync_runs table)."""
+    return "sy_" + new_ulid().lower()
+
+
 def now_ts() -> str:
     """The current moment, ISO 8601 UTC with milliseconds (same format as the protocol ts field)."""
     return datetime.now(UTC).isoformat(timespec="milliseconds").replace("+00:00", "Z")

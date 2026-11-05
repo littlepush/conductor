@@ -48,7 +48,7 @@ from pathlib import Path
 
 import aiosqlite
 
-SCHEMA_VERSION = 12
+SCHEMA_VERSION = 13
 
 _SCHEMA_SQL = """
 CREATE TABLE IF NOT EXISTS meta (
@@ -298,6 +298,73 @@ CREATE TABLE IF NOT EXISTS stats_jobs_archive (
 CREATE TABLE IF NOT EXISTS opened_sessions (
     session_id TEXT PRIMARY KEY,
     opened_at  TEXT NOT NULL
+);
+
+-- schema v13: six new tables for unified extension config (MCP servers /
+-- AGENTS.md sections / skills / custom agents) plus the sync bookkeeping
+-- (provision_ledger / sync_runs). Pure additions, no existing data touched.
+-- The override mechanism (design D13): every managed item = name + base (the
+-- shared value, may be absent) + overrides (per-provider replacement values,
+-- replaced as a whole); the distribution scope follows from "base present?"
+-- plus the override key set.
+
+CREATE TABLE IF NOT EXISTS mcp_servers (
+    id             TEXT PRIMARY KEY,      -- mc_ + lowercase ULID
+    name           TEXT UNIQUE NOT NULL,  -- the entry name distributed to providers
+    base_json      TEXT,                  -- the shared value (a complete MCP entry definition; NULL = absent)
+    overrides_json TEXT NOT NULL DEFAULT '{}', -- {"<provider>": {complete entry definition}}
+    enabled        INTEGER NOT NULL DEFAULT 1,
+    created_at     TEXT NOT NULL,
+    updated_at     TEXT NOT NULL,
+    -- structurally non-empty (design §4.2): base and overrides cannot both be
+    -- empty ("exiting every scope" is not a valid saved state; pausing uses
+    -- enabled=0, removal uses DELETE)
+    CHECK (base_json IS NOT NULL OR overrides_json != '{}')
+);
+
+CREATE TABLE IF NOT EXISTS agents_md_sections (
+    provider   TEXT PRIMARY KEY,  -- 'global' is the shared section; anything else is a provider name
+    content    TEXT NOT NULL,
+    updated_at TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS skills (
+    id          TEXT PRIMARY KEY,  -- sk_ + lowercase ULID (also the storage directory name)
+    name        TEXT UNIQUE NOT NULL, -- the distributed directory name; must equal the SKILL.md frontmatter name
+    description TEXT NOT NULL DEFAULT '',
+    created_at  TEXT NOT NULL,
+    updated_at  TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS custom_agents (
+    id          TEXT PRIMARY KEY,  -- ag_ + lowercase ULID
+    name        TEXT UNIQUE NOT NULL, -- the distributed file name <name>.md; must equal the frontmatter name
+    description TEXT NOT NULL DEFAULT '',
+    content     TEXT NOT NULL,     -- the complete markdown (frontmatter + prompt body)
+    created_at  TEXT NOT NULL,
+    updated_at  TEXT NOT NULL
+);
+
+-- the record of what has been distributed (the basis of removal cleanup; baton
+-- keeps zero state, so this is the only place that remembers what was written
+-- where). kind ∈ agents_md / mcp / skills / agents; for agents_md each provider
+-- has exactly one row with name = 'file' — the row's existence itself means
+-- "this provider's instructions file is under podium management".
+CREATE TABLE IF NOT EXISTS provision_ledger (
+    provider       TEXT NOT NULL,
+    kind           TEXT NOT NULL,
+    name           TEXT NOT NULL,
+    last_synced_at TEXT NOT NULL,
+    PRIMARY KEY (provider, kind, name)
+);
+
+CREATE TABLE IF NOT EXISTS sync_runs (
+    id          TEXT PRIMARY KEY,  -- sy_ + lowercase ULID
+    trigger     TEXT NOT NULL,     -- 'auto' | 'manual' | 'startup'
+    status      TEXT NOT NULL,     -- 'running' | 'success' | 'partial' | 'failed'
+    started_at  TEXT NOT NULL,
+    finished_at TEXT,
+    result_json TEXT              -- the outer structure of `baton sync --json`
 );
 """
 
@@ -566,6 +633,12 @@ class Database:
             await self._add_column_if_missing(
                 "sessions", "title_source", "TEXT NOT NULL DEFAULT 'derived'"
             )
+        if version is not None and version < 13:
+            # v12 -> v13: 扩展配置统一管理的六张新表（mcp_servers /
+            # agents_md_sections / skills / custom_agents / provision_ledger /
+            # sync_runs）。纯新表、不动存量数据：建表语句已在上面的完整 schema
+            # 里（IF NOT EXISTS，重复执行无害），无需额外迁移语句。
+            pass
         await conn.execute(
             "INSERT INTO meta(key, value) VALUES ('schema_version', ?)"
             " ON CONFLICT(key) DO UPDATE SET value = excluded.value",
