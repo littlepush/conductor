@@ -177,6 +177,29 @@ describe("WS 连接行为", () => {
     channel.close();
   });
 
+  it("session_title 帧按 session_id 路由直接透传（服务端已守卫，无去重）", () => {
+    const server = makeServer({ type: "none" });
+    const received: ClientFrame[] = [];
+    const channel = subscribeSession(server, "cs_x", (frame) => received.push(frame), {
+      WebSocketImpl: FakeWebSocket as never,
+    });
+    const ws = FakeWebSocket.instances[0];
+    ws.doOpen();
+    // 同帧重发也透传（去重责任在服务端）；别的会话的帧被作用域过滤
+    ws.receive({ frame: "session_title", session_id: "cs_x", title: "修复登录超时", source: "generated" });
+    ws.receive({ frame: "session_title", session_id: "cs_x", title: "修复登录超时", source: "generated" });
+    ws.receive({ frame: "session_title", session_id: "cs_other", title: "别的会话", source: "generated" });
+    const titles = received.filter((frame) => frame.frame === "session_title");
+    expect(titles).toHaveLength(2);
+    expect(titles[0]).toEqual({
+      frame: "session_title",
+      session_id: "cs_x",
+      title: "修复登录超时",
+      source: "generated",
+    });
+    channel.close();
+  });
+
   it("引用计数：同一会话多次订阅共享连接，退订到零才关闭", () => {
     const server = makeServer({ type: "none" });
     const options = { WebSocketImpl: FakeWebSocket as never };

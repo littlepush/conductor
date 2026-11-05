@@ -157,6 +157,9 @@ export function applyFrame(state: SessionTimeline, frame: ClientFrame): SessionT
       return applyEvent(state, frame.event, frame.turn_id);
     case "queue":
       return applyQueueFrame(state, frame);
+    case "session_title":
+      // 会话元数据帧：不进时间线（标题缓存的即时补丁在页面层做）
+      return state;
   }
 }
 

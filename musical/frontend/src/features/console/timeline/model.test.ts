@@ -204,6 +204,21 @@ describe("applyFrame：turn 按 turn_id upsert", () => {
   });
 });
 
+describe("applyFrame：session_title 元数据帧", () => {
+  it("不进时间线（原样返回状态，无新条目）", () => {
+    const turn = makeTurn({ turn_id: "tn_1" });
+    const state = applyFrame(emptyTimeline(), { frame: "turn", turn_id: "tn_1", turn });
+    const next = applyFrame(state, {
+      frame: "session_title",
+      session_id: "cs_1",
+      title: "修复登录超时",
+      source: "generated",
+    });
+    expect(next).toBe(state);
+    expect(next.order).toEqual(["tn_1"]);
+  });
+});
+
 describe("applyFrame：job / message 按键 upsert", () => {
   it("job 帧按 job_id 更新并按 seq 排序", () => {
     const turn = makeTurn({ turn_id: "tn_1" });

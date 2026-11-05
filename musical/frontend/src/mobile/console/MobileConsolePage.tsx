@@ -9,6 +9,7 @@ import { subscribeSession, kickChannel, resyncQueueForSession } from "../../lib/
 import type { SessionChannel } from "../../lib/ws/client";
 import { useFixture } from "../../lib/fixture";
 import { queryKeys } from "../../lib/query";
+import { patchSessionTitle } from "../../lib/sessionTitle";
 import { useServersHealth } from "../../features/settings/hooks";
 import { useTimelineStore } from "../../features/console/timeline/store";
 import { DRAFT_KEY_BLANK, EMPTY_DRAFT, useDraftStore } from "../../stores/draft";
@@ -122,6 +123,11 @@ function MobileConsoleInstance({ server, sid }: { server: ServerEntry; sid: stri
       server,
       sid,
       (frame) => {
+        if (frame.frame === "session_title") {
+          // agent 侧标题更新：即时补丁列表与详情缓存（不进时间线归约）
+          patchSessionTitle(queryClient, server.id, sid, frame.title);
+          return;
+        }
         ingestFrame(server, sid, frame);
         invalidateSoon();
       },

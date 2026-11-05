@@ -82,6 +82,19 @@ export interface QueueFrame {
   turn_id?: string;
 }
 
+/**
+ * S→C session_title 帧：会话标题被 agent 侧更新且实际落库后才发（会话作用域，
+ * 2026-11-06）。标题实时更新的唯一通知源——通用 event 帧虽也透传 baton 的
+ * session_title 事件，但来源过滤只在服务端做一次，前端不从那里取标题。
+ */
+export interface SessionTitleFrame {
+  frame: "session_title";
+  session_id: string;
+  title: string;
+  /** generated / custom（agent 侧生成或 agent 客户端里手动改的） */
+  source: string | null;
+}
+
 /** S→C error 帧：protocol_error（连接保持）/ slow_consumer（随后断开）。 */
 export interface ErrorFrame {
   frame: "error";
@@ -98,10 +111,17 @@ export type ServerFrame =
   | MessageFrame
   | JobFrame
   | QueueFrame
+  | SessionTitleFrame
   | ErrorFrame;
 
-/** 推给上层消费者（S2 时间线）的帧：五类业务帧。 */
-export type ClientFrame = TurnFrame | EventFrame | MessageFrame | JobFrame | QueueFrame;
+/** 推给上层消费者（S2 时间线）的帧：五类时间线业务帧 + 会话标题帧（元数据，不进时间线归约）。 */
+export type ClientFrame =
+  | TurnFrame
+  | EventFrame
+  | MessageFrame
+  | JobFrame
+  | QueueFrame
+  | SessionTitleFrame;
 
 /** C→S subscribe 帧。 */
 export interface SubscribeFrame {

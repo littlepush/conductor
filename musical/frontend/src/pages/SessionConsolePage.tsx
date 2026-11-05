@@ -15,6 +15,7 @@ import { getSession } from "../lib/api/sessions";
 import type { ServerEntry } from "../lib/api/types";
 import { useFixture } from "../lib/fixture";
 import { queryKeys } from "../lib/query";
+import { patchSessionTitle } from "../lib/sessionTitle";
 import {
   kickChannel,
   resyncQueueForSession,
@@ -237,6 +238,12 @@ function SessionConsoleInstance({
       server,
       sid,
       (frame) => {
+        if (frame.frame === "session_title") {
+          // agent 侧标题更新：即时补丁列表与详情缓存（帧只在标题实际变更时
+          // 发，不进时间线归约，也不必再触发失效刷新）
+          patchSessionTitle(queryClient, server.id, sid, frame.title);
+          return;
+        }
         ingestFrame(server, sid, frame);
         invalidateSoon();
       },

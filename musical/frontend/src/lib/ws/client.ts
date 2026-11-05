@@ -250,6 +250,7 @@ class ServerWsConnection {
       case "message":
       case "job":
       case "queue":
+      case "session_title":
         this.dispatch(frame);
         return;
     }
@@ -296,6 +297,11 @@ class ServerWsConnection {
         subscription.queueSync.noteLiveFrame(frame);
         subscription.emit(frame);
         return;
+      case "session_title":
+        // 服务端只在标题实际变更时发（来源过滤与 user 改名守卫都在服务端），
+        // 无需去重，直接推给消费者
+        subscription.emit(frame);
+        return;
     }
   }
 
@@ -310,6 +316,8 @@ class ServerWsConnection {
       case "job":
         return frame.job.session_id ?? null;
       case "queue":
+        return frame.session_id;
+      case "session_title":
         return frame.session_id;
     }
   }
