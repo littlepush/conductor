@@ -2,7 +2,9 @@
 
 Coverage: creation (first turn always included, 202 response, default value
 derivation, title truncation, 400 matrix, missing workdir), list paging,
-detail (active_turn), rename (200 with detail / listing consistency, 400
+detail (active_turn), last_turn_created_at (null without turns / publish time
+only — terminal writes and rename do not refresh it, a new turn does),
+rename (200 with detail / listing consistency, 400
 matrix, 404, updated_at not refreshed), deletion (cascade cleanup / 409 with
 an active turn / 404 when missing / deletable after cancel / 404 when
 appending after deletion), and concurrent delete vs append mutual exclusion
@@ -16,7 +18,7 @@ from dataclasses import replace
 import aiohttp
 import pytest
 
-from conftest import make_session, running_podium
+from conftest import make_session, running_podium, wait_turn_terminal
 
 FAKE_BATON = __import__("pathlib").Path(__file__).parent / "fake_baton.py"
 WORKDIR = os.getcwd()  # a real directory (for the workdir existence check)
@@ -204,6 +206,56 @@ async def test_list_and_get_session(podium_config) -> None:
             # Missing -> 404
             async with session.get(f"{pod.base_url}/api/sessions/cs_ghost") as resp:
                 assert resp.status == 404
+
+
+@pytest.mark.asyncio
+async def test_last_turn_created_at_on_list_and_detail(podium_config) -> None:
+    """last_turn_created_at：无 turn 为 null；建 turn 后 = 该 turn 的发布时刻；turn 到终态
+    不刷新、重命名不刷新，只有新 turn 发布才刷新（列表 / 详情 / 重命名响应同口径）。"""
+    async with running_podium(fake_config(podium_config)) as pod:
+        sid = await make_session(pod.store)
+        async with aiohttp.ClientSession() as session:
+            # 尚无 turn：列表项与详情都是 null
+            async with session.get(f"{pod.base_url}/api/sessions") as resp:
+                items = (await resp.json())["items"]
+                assert items[0]["session_id"] == sid
+                assert items[0]["last_turn_created_at"] is None
+            async with session.get(f"{pod.base_url}/api/sessions/{sid}") as resp:
+                assert (await resp.json())["last_turn_created_at"] is None
+            # 建 turn：字段 = 该 turn 行的 created_at（发布即写定）
+            ctx = await pod.turn_manager.publish_turn(
+                session_id=sid,
+                provider="fake",
+                workdir=WORKDIR,
+                prompt_blocks=[{"type": "text", "text": "第一条"}],
+            )
+            first_row = await wait_turn_terminal(pod.store, ctx.turn_id)
+            first_created_at = first_row["created_at"]
+            async with session.get(f"{pod.base_url}/api/sessions") as resp:
+                items = (await resp.json())["items"]
+                assert items[0]["last_turn_created_at"] == first_created_at
+            async with session.get(f"{pod.base_url}/api/sessions/{sid}") as resp:
+                detail = await resp.json()
+                assert detail["last_turn_created_at"] == first_created_at
+                # 终态写入只改 updated_at / finished_at，不动本字段（与 updated_at 两种读法）
+                assert detail["updated_at"] >= first_created_at
+            # 重命名不刷新（与 updated_at 口径一致）
+            async with session.patch(
+                f"{pod.base_url}/api/sessions/{sid}", json={"title": "改名"}
+            ) as resp:
+                assert resp.status == 200
+                assert (await resp.json())["last_turn_created_at"] == first_created_at
+            # 新 turn 发布才刷新：值换成最新一条 turn 的 created_at
+            ctx2 = await pod.turn_manager.publish_turn(
+                session_id=sid,
+                provider="fake",
+                workdir=WORKDIR,
+                prompt_blocks=[{"type": "text", "text": "第二条"}],
+            )
+            second_row = await wait_turn_terminal(pod.store, ctx2.turn_id)
+            assert second_row["created_at"] > first_created_at
+            async with session.get(f"{pod.base_url}/api/sessions/{sid}") as resp:
+                assert (await resp.json())["last_turn_created_at"] == second_row["created_at"]
 
 
 @pytest.mark.asyncio

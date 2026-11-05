@@ -107,8 +107,13 @@ async def list_sessions(request: web.Request) -> web.Response:
     store = request.app[KEY_STORE]
     rows, total = await store.list_sessions(limit, offset, query or None)
     items = [
-        session_to_api(row, active_turn=active, last_turn_status=last_turn_status)
-        for row, active, last_turn_status in rows
+        session_to_api(
+            row,
+            active_turn=active,
+            last_turn_status=last_turn_status,
+            last_turn_created_at=last_turn_created_at,
+        )
+        for row, active, last_turn_status, last_turn_created_at in rows
     ]
     return web.json_response({"items": items, "total": total})
 
@@ -123,9 +128,14 @@ async def get_session(request: web.Request) -> web.Response:
     active = await store.get_active_turn(session_id)
     queued_count = await store.count_queued_tasks(session_id)
     last_turn_status = await store.get_last_turn_status(session_id)
+    last_turn_created_at = await store.get_last_turn_created_at(session_id)
     return web.json_response(
         session_to_api(
-            row, active_turn=active, last_turn_status=last_turn_status, queued_count=queued_count
+            row,
+            active_turn=active,
+            last_turn_status=last_turn_status,
+            last_turn_created_at=last_turn_created_at,
+            queued_count=queued_count,
         )
     )
 
@@ -136,7 +146,8 @@ async def rename_session(request: web.Request) -> web.Response:
     The request body {"title": "new title"}; title is non-empty after stripping
     leading/trailing whitespace and ≤ 100 characters (400 bad_request); 404
     when the session does not exist. The response is 200, same shape as the
-    session detail (including active_turn / last_turn_status / queued_count). No WS push — the
+    session detail (including active_turn / last_turn_status /
+    last_turn_created_at / queued_count). No WS push — the
     session list is fetched in a refresh mode, and multi-window sync relies on
     refetching the list. A manual rename marks the session title_source='user':
     later agent-side title updates (the baton session_title event) no longer
@@ -161,9 +172,14 @@ async def rename_session(request: web.Request) -> web.Response:
     active = await store.get_active_turn(session_id)
     queued_count = await store.count_queued_tasks(session_id)
     last_turn_status = await store.get_last_turn_status(session_id)
+    last_turn_created_at = await store.get_last_turn_created_at(session_id)
     return web.json_response(
         session_to_api(
-            row, active_turn=active, last_turn_status=last_turn_status, queued_count=queued_count
+            row,
+            active_turn=active,
+            last_turn_status=last_turn_status,
+            last_turn_created_at=last_turn_created_at,
+            queued_count=queued_count,
         )
     )
 

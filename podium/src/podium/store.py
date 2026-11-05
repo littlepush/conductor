@@ -293,8 +293,8 @@ class Store:
 
     async def list_sessions(
         self, limit: int, offset: int, query: str | None = None
-    ) -> tuple[list[tuple[dict[str, Any], dict[str, Any] | None, str | None]], int]:
-        """The session list (in reverse insertion order), returning (the current page [(session row, the in-flight turn row or None, the latest turn status or None)], the total).
+    ) -> tuple[list[tuple[dict[str, Any], dict[str, Any] | None, str | None, str | None]], int]:
+        """The session list (in reverse insertion order), returning (the current page [(session row, the in-flight turn row or None, the latest turn status or None, the latest turn created_at or None)], the total).
 
         query is the server-side global search (title / session_id substring
         match, case-insensitive for ASCII via SQLite LIKE's default collation):
@@ -306,12 +306,16 @@ class Store:
         most one in-flight turn per session, and the correlated subquery takes
         the latest one by created_at as a defense (when the invariant is
         broken, a session still does not appear repeatedly in the list or break
-        the pagination). The latest-turn status is another correlated
-        subquery in the same SQL (no per-session query, the list stays one
-        round-trip for the whole page): when a turn is in flight it is that
-        turn's status (aligned with active_turn), otherwise the last
-        terminal state — the frontend sidebar dot reads it as the
-        server-side authority to avoid "a failed turn falls back to green".
+        the pagination). The latest-turn status and the latest-turn created_at
+        are two more correlated subqueries in the same SQL (no per-session
+        query, the list stays one round-trip for the whole page): the status
+        reads the in-flight turn's status when one is in flight (aligned with
+        active_turn), otherwise the last terminal state — the frontend sidebar
+        dot reads it as the server-side authority to avoid "a failed turn
+        falls back to green"; the created_at is the publish time of the newest
+        turn (set when the turn row is created, not refreshed by terminal
+        writes) — the frontend sidebar sorts sessions by it as the "last
+        activity" key.
         """
         # LIKE 通配符（% _ \）在用户输入里按字面量处理（ESCAPE '\'），避免 "100%" 这类搜索词变成任意匹配
         like_params: tuple[str, ...] = ()
@@ -334,20 +338,26 @@ class Store:
             " SELECT t.status FROM turns t"
             " WHERE t.session_id = s.session_id"
             " ORDER BY t.created_at DESC, t.rowid DESC LIMIT 1"
-            ") AS _last_turn_status"
+            ") AS _last_turn_status, ("
+            " SELECT t.created_at FROM turns t"
+            " WHERE t.session_id = s.session_id"
+            " ORDER BY t.created_at DESC, t.rowid DESC LIMIT 1"
+            ") AS _last_turn_created_at"
             f" FROM sessions s{where_clause}"
             " ORDER BY s.rowid DESC LIMIT ? OFFSET ?",
-            # 参数顺序 = 占位符在 SQL 文本中的出现顺序：SELECT 子查询的两个状态 → WHERE 的两个 LIKE → 分页
+            # 参数顺序 = 占位符在 SQL 文本中的出现顺序：SELECT 子查询的三个取值 → WHERE 的两个 LIKE → 分页
             (*NONTERMINAL_STATUSES, *like_params, limit, offset),
         ) as cursor:
             fetched = await cursor.fetchall()
         sessions: list[dict[str, Any]] = []
         active_turn_ids: list[str | None] = []
         last_turn_statuses: list[str | None] = []
+        last_turn_created_ats: list[str | None] = []
         for row in fetched:
             item = _row_to_dict(row, cursor)
             active_turn_ids.append(item.pop("_active_turn_id"))
             last_turn_statuses.append(item.pop("_last_turn_status"))
+            last_turn_created_ats.append(item.pop("_last_turn_created_at"))
             sessions.append(item)
         # Batch-fetch the in-flight turn rows (at most one per session; one IN query fetches the whole current page)
         actives: dict[str, dict[str, Any]] = {}
@@ -361,9 +371,9 @@ class Store:
                     turn_row = _row_to_dict(row, cursor)
                     actives[turn_row["turn_id"]] = turn_row
         pairs = [
-            (session, actives.get(turn_id), last_turn_status)
-            for session, turn_id, last_turn_status in zip(
-                sessions, active_turn_ids, last_turn_statuses, strict=True
+            (session, actives.get(turn_id), last_turn_status, last_turn_created_at)
+            for session, turn_id, last_turn_status, last_turn_created_at in zip(
+                sessions, active_turn_ids, last_turn_statuses, last_turn_created_ats, strict=True
             )
         ]
         return pairs, total
@@ -376,6 +386,22 @@ class Store:
         """
         async with self._conn.execute(
             "SELECT status FROM turns WHERE session_id = ?"
+            " ORDER BY created_at DESC, rowid DESC LIMIT 1",
+            (session_id,),
+        ) as cursor:
+            row = await cursor.fetchone()
+        return row[0] if row is not None else None
+
+    async def get_last_turn_created_at(self, session_id: str) -> str | None:
+        """The created_at of the session's latest turn (publish time only; None when the session has no turn).
+
+        Same reading for the list and the detail: the value is set when the
+        turn row is created (user input / orchestration publish) and is NOT
+        refreshed by terminal writes — the frontend sidebar sorts sessions by
+        it as the "last activity" key, so a finishing turn must not move it.
+        """
+        async with self._conn.execute(
+            "SELECT created_at FROM turns WHERE session_id = ?"
             " ORDER BY created_at DESC, rowid DESC LIMIT 1",
             (session_id,),
         ) as cursor:
