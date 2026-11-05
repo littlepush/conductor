@@ -521,12 +521,21 @@ class TurnManager:
         return self._human_requests.mark_seen(turn_id=turn_id, job_id=job_id, request_id=request_id)
 
     async def deliver_human_answer(
-        self, ctx: ActiveTurn, *, request_id: str, choice: str, text: str
+        self,
+        ctx: ActiveTurn,
+        *,
+        request_id: str,
+        choice: str,
+        text: str,
+        action: str = ACTION_ANSWER,
     ) -> bool:
-        """Deliver the answer decision (action=answer): send the human's answer back to the waiting agent.
+        """Deliver the decision command (answer / decline): send the human's decision back to the waiting agent.
 
-        Returns False = no active connection (WS dropped); the answer is stored
-        in the context and resent by flush_pending_answer after reconnect.
+        action defaults to answer (choice + text); a decline carries neither
+        (both passed empty) — baton replies with the provider's decline form
+        (protocol doc §7.1.3). Returns False = no active connection (WS
+        dropped); the decision is stored in the context and resent by
+        flush_pending_answer after reconnect.
         """
         return await self.send_command(
             ctx,
@@ -534,7 +543,7 @@ class TurnManager:
             extra={
                 "job_id": ctx.job_id,
                 "request_id": request_id,
-                "action": ACTION_ANSWER,
+                "action": action,
                 "choice": choice,
                 "text": text,
             },
@@ -559,6 +568,7 @@ class TurnManager:
             request_id=str(answer.get("request_id") or ""),
             choice=str(answer.get("choice") or ""),
             text=str(answer.get("text") or ""),
+            action=str(answer.get("action") or ACTION_ANSWER),
         )
         if delivered:
             answer["delivered"] = True

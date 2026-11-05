@@ -256,6 +256,70 @@ async def test_pause_wait_then_answer_continues(podium_config, tmp_path) -> None
 
 
 @pytest.mark.asyncio
+async def test_pause_wait_then_decline_continues(podium_config, tmp_path) -> None:
+    """The decline full flow: submitting {"decline": true} -> the decision passed through
+    as action=decline (choice / text empty) -> the agent continuing -> the flow advancing
+    as usual. This is the only path to reject e.g. a plan approval whose options offer no
+    way out (a lone Approve)."""
+    script_dir = tmp_path / "orch-scripts"
+    resolve_dir = tmp_path / "resolves"
+    write_scripts(
+        script_dir,
+        {
+            "ask": [
+                {
+                    "human_request": QUESTION_REQUEST,
+                    "human_request_decision_timeout": 30,
+                    "texts": ["被拒绝了，接着改"],
+                }
+            ],
+            "next": [{"texts": ["改完了"]}],
+        },
+    )
+    podium_config = orch_config(podium_config)
+    async with running_podium(
+        podium_config,
+        spawn_env={
+            "ORCH_SCRIPT_DIR": str(script_dir),
+            "ORCH_RESOLVE_DIR": str(resolve_dir),
+        },
+    ) as pod:
+        await create_template(pod, PAUSE_PIPELINE)
+        session_id = await make_session(pod.store, default_provider="fake")
+        turn_id = await publish(pod, session_id, tmp_path, "pause-pipeline")
+        job = await wait_job_status(pod, session_id, turn_id, "waiting_human")
+        # Submitting the decline: 202, the job returns to running
+        status, body = await http_json(
+            "POST",
+            f"{pod.base_url}/api/sessions/{session_id}/turns/{turn_id}/human-input",
+            json={"decline": True},
+        )
+        assert status == 202
+        assert body["job_id"] == job["job_id"]
+        assert body["status"] == "running"
+        # The decision is passed through to the agent with the decline action (choice / text empty)
+        resolve_file = resolve_dir / "ask.resolve.json"
+        for _ in range(100):
+            if resolve_file.exists():
+                break
+            await asyncio.sleep(0.1)
+        else:
+            raise AssertionError("拒绝决定未送达 baton")
+        frame = json.loads(resolve_file.read_text(encoding="utf-8"))
+        assert frame["cmd"] == "human_request_resolve"
+        assert frame["action"] == "decline"
+        assert frame["choice"] == ""
+        assert frame["text"] == ""
+        assert frame["request_id"] == "hr_1"
+        # The agent continues after the rejection -> the flow advances to the next step
+        detail = await wait_turn_terminal(pod, session_id, turn_id)
+        assert detail["status"] == "completed"
+        assert detail["response"] == "改完了"
+        jobs = await get_jobs(pod, session_id, turn_id)
+        assert [j["status"] for j in jobs] == ["completed", "completed"]
+
+
+@pytest.mark.asyncio
 async def test_pause_wait_choice_validation_matrix(podium_config, tmp_path) -> None:
     """The submission validation matrix: choice missing / blank / not among the options -> 400; text is optional."""
     script_dir = tmp_path / "orch-scripts"

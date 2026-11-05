@@ -26,6 +26,8 @@ from podium.api.serializers import (
 )
 from podium.appkeys import KEY_BUS, KEY_STORE, KEY_TURN_MANAGER
 from podium.conductor.human_request import (
+    ACTION_ANSWER,
+    ACTION_DECLINE,
     WAIT_KIND_AGENT_QUESTION,
     WAIT_KIND_DECLARED,
     choice_allowed,
@@ -292,12 +294,15 @@ async def submit_human_input(request: web.Request) -> web.Response:
     - `agent_question` (an agent-requested pause): the passthrough path —
       choice must belong to the options of the request (400 on validation
       failure) + the job written back to running + the action=answer decision
-      command delivered; no message materialization, no contract validation, no
+      command delivered; `{"decline": true}` is the reject form (question-kind
+      requests only — e.g. a plan approval that offers a lone Approve) — the
+      job is written back to running + the action=decline decision command
+      delivered; no message materialization, no contract validation, no
       participation in the transition decision.
 
     Each path has one required field (declared requires text, agent_question
-    requires choice); the generic validation runs first here: neither present
-    -> 400.
+    requires choice or decline); the generic validation runs first here:
+    neither present -> 400.
     """
     session_id = request.match_info["session_id"]
     turn_id = request.match_info["turn_id"]
@@ -311,8 +316,17 @@ async def submit_human_input(request: web.Request) -> web.Response:
         return bad_request("请求体必须是 JSON 对象")
     choice = body.get("choice")
     text = body.get("text")
-    if not _has_content(choice) and not _has_content(text):
-        return bad_request("缺少应答内容：模板声明的人工确认要给 text，agent 提问的应答要给 choice")
+    decline = body.get("decline")
+    if decline is not None and not isinstance(decline, bool):
+        return bad_request("decline 必须是布尔值")
+    if decline and _has_content(choice):
+        return bad_request("decline 不携带 choice：拒绝就是不给答案，要给答案请用 choice")
+    if decline and _has_content(text):
+        return bad_request("decline 不携带 text：拒绝形态没有自由文本字段，备注送不到 agent")
+    if not decline and not _has_content(choice) and not _has_content(text):
+        return bad_request(
+            "缺少应答内容：模板声明的人工确认要给 text，agent 提问的应答要给 choice 或 decline"
+        )
     verdict = body.get("verdict")
     if verdict is not None and (not isinstance(verdict, str) or not verdict.strip()):
         return bad_request("verdict 必须是非空字符串")
@@ -322,6 +336,8 @@ async def submit_human_input(request: web.Request) -> web.Response:
         return error_response(409, "not_waiting", "该 turn 没有等待中的人工确认节点")
     # The wait kind (wait_kind): old data without this field (NULL) is handled as declared
     wait_kind = job.get("wait_kind") or WAIT_KIND_DECLARED
+    if decline and wait_kind != WAIT_KIND_AGENT_QUESTION:
+        return bad_request("decline 只适用于 agent 提问的等待，模板声明的人工确认没有可拒绝的请求")
     bus = request.app[KEY_BUS]
     try:
         if wait_kind == WAIT_KIND_AGENT_QUESTION:
@@ -428,27 +444,38 @@ async def _submit_agent_answer(
 ) -> web.Response:
     """The submit of an agent_question wait (an agent-requested pause): the passthrough path.
 
-    - choice is required and must belong to the options of the request
-      (otherwise 400); text is an optional supplement;
+    - answer form: choice is required and must belong to the options of the
+      request (otherwise 400); text is an optional supplement;
+    - decline form (`{"decline": true}`): question-kind requests only — the
+      reject path for requests whose options leave no way out (e.g. a plan
+      approval offering a lone Approve); permission-kind requests carry their
+      own deny options and are rejected through them (400 here otherwise);
     - on a successful submit: the job is written back to running (the wait
-      released) + the action=answer decision command is delivered, sending the
-      answer back to the waiting agent;
+      released) + the decision command (action=answer / action=decline) is
+      delivered, sending the decision back to the waiting agent;
     - no message materialization, no contract validation, no participation in
       the transition decision — the answer only goes to this agent;
     - the job is no longer waiting (a duplicate submit / already cancelled) -> 409.
     """
     turn_id = request.match_info["turn_id"]
-    choice = body.get("choice")
-    text = body.get("text")
-    if not isinstance(choice, str) or not choice.strip():
-        return bad_request("choice 必填且不能是空白")
-    choice = choice.strip()
-    if text is not None and not isinstance(text, str):
-        return bad_request("text 必须是字符串或 null")
+    decline = body.get("decline") is True
     request_payload = _waiting_request_payload(job)
-    options = request_payload.get("options") or []
-    if not choice_allowed(choice, options):
-        return bad_request(f"choice 必须是该请求的选项之一：{options}")
+    if decline:
+        if str(request_payload.get("kind") or "") != "question":
+            return bad_request("decline 只适用于提问类请求；授权类请求请用选项里的 deny 项拒绝")
+        action, choice, text = ACTION_DECLINE, "", ""
+    else:
+        choice = body.get("choice")
+        text = body.get("text")
+        if not isinstance(choice, str) or not choice.strip():
+            return bad_request("choice 必填且不能是空白")
+        choice = choice.strip()
+        if text is not None and not isinstance(text, str):
+            return bad_request("text 必须是字符串或 null")
+        options = request_payload.get("options") or []
+        if not choice_allowed(choice, options):
+            return bad_request(f"choice 必须是该请求的选项之一：{options}")
+        action, text = ACTION_ANSWER, text or ""
     request_id = str(request_payload.get("request_id") or "")
 
     # The in-flight context: the decision command is delivered through it (without it = this wait has already gone stale).
@@ -462,13 +489,14 @@ async def _submit_agent_answer(
     await _publish_job_frame(bus, store, request.match_info["session_id"], turn_id, job["job_id"])
     answer = {
         "request_id": request_id,
+        "action": action,
         "choice": choice,
-        "text": text or "",
+        "text": text,
         "delivered": False,
     }
     ctx.human_answer = answer
     delivered = await turn_manager.deliver_human_answer(
-        ctx, request_id=request_id, choice=choice, text=text or ""
+        ctx, request_id=request_id, choice=choice, text=text, action=action
     )
     if delivered:
         answer["delivered"] = True

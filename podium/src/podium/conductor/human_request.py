@@ -34,9 +34,14 @@ SIMPLE_TURN_ON_HUMAN_REQUEST = ON_HUMAN_REQUEST_PAUSE
 # The two supported values (the static validation admits against this set)
 SUPPORTED_ON_HUMAN_REQUEST_MODES = (ON_HUMAN_REQUEST_TERMINATE, ON_HUMAN_REQUEST_PAUSE)
 
-# The two actions of the decision command (the human_request_resolve command of protocol doc §3)
+# The three actions of the decision command (the human_request_resolve command of protocol doc §3)
 ACTION_TERMINATE = ON_HUMAN_REQUEST_TERMINATE
 ACTION_ANSWER = "answer"
+# Decline the request (no answer given): baton replies with the provider's decline
+# form (protocol doc §7.1.3) — the only path to reject e.g. a plan approval that
+# offers a single "Approve" option. choice / text are always empty for a decline
+# (none of the decline forms carries free text).
+ACTION_DECLINE = "decline"
 
 # Wait kinds (the jobs.wait_kind column): the basis for distinguishing the two
 # kinds of waits, and also the basis for judging "can the wait survive a restart"

@@ -152,6 +152,40 @@ def install_runner(pod) -> ScriptRunner:
 
 
 @pytest.mark.asyncio
+async def test_decline_rejected_on_declared_wait(podium_config, tmp_path) -> None:
+    """decline 只适用于 agent 提问的等待：模板声明的人工步骤没有可拒绝的对端
+    请求，decline 提交直接 400，等待不解除。"""
+    async with running_podium(podium_config) as pod:
+        await create_template(pod, GATE_TEMPLATE)
+        install_runner(pod)
+        session_id = await make_session(pod.store, default_provider="fake")
+        status, body = await http_json(
+            "POST",
+            f"{pod.base_url}/api/sessions/{session_id}/turns",
+            json={"conductor_template": "gate-api", "text": "x", "workdir": str(tmp_path)},
+        )
+        assert status == 202
+        turn_id = body["turn_id"]
+        await wait_waiting(pod, turn_id)
+        status, resp = await http_json(
+            "POST",
+            f"{pod.base_url}/api/sessions/{session_id}/turns/{turn_id}/human-input",
+            json={"decline": True},
+        )
+        assert status == 400
+        assert "decline" in resp["error"]["message"]
+        # 等待不被解除，正常提交仍走原路
+        status, resp = await http_json(
+            "POST",
+            f"{pod.base_url}/api/sessions/{session_id}/turns/{turn_id}/human-input",
+            json={"text": "同意发布", "verdict": "通过"},
+        )
+        assert status == 202
+        row = await wait_turn(pod, turn_id)
+        assert row["status"] == "completed"
+
+
+@pytest.mark.asyncio
 async def test_human_input_submission_flow(podium_config, tmp_path) -> None:
     """Submission -> materialized message / contract value / transition -> done completes; resubmission 409."""
     async with running_podium(podium_config) as pod:

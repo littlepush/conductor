@@ -371,6 +371,112 @@ async def test_human_answer_publishes_job_frame(podium_config) -> None:
 
 
 @pytest.mark.asyncio
+async def test_human_decline_delivers_decline_decision(podium_config) -> None:
+    """pause 等待经 human-input 拒绝（{"decline": true}）后：job 回 running、广播 job 帧、
+    决定命令以 action=decline 下发（choice / text 恒空）。
+
+    zcode 对 ExitPlanMode 只发一个 Approve 选项，拒绝计划的唯一通路就是这条
+    （协议文档 §7.1.3 的拒绝形态）。提交发生在连接断开期间：决定先存在
+    上下文里，重连后原样重发（flush 的 action 透传）。"""
+    template = {
+        "name": "t",
+        "entry": "a",
+        "steps": {"a": {"provider": "fake", "config": "c", "on_human_request": "pause"}},
+        "transitions": [{"from": "a", "when": {"status": "completed"}, "to": None}],
+    }
+    async with running_podium(podium_config) as pod:
+        session_id = await make_session(pod.store)
+        ctx = await open_orchestrated_job_turn(pod, session_id, template)
+        ws_session = await connect_ws(pod, ctx.token)
+        ws = ws_session[0]
+        try:
+            reply = await attach(ws, ctx, instance="baton@test/aaaaaa")
+            assert reply.type == aiohttp.WSMsgType.TEXT
+            await send_event(ws, human_request_event(session_id, "ev_hr_1"))
+            await assert_no_command(ws, 0.5)
+        finally:
+            await close_ws(ws_session)
+        job_row = await pod.store.get_job(ctx.job_id)
+        assert job_row["status"] == "waiting_human"
+        # 连接断开期间提交拒绝：落库生效（job 回 running）但命令暂存未送达
+        collector = FrameCollector()
+        pod.bus.subscribe(subscriber=collector, session_id=session_id, sub_id="test_frames")
+        async with (
+            aiohttp.ClientSession() as http,
+            http.post(
+                f"{pod.base_url}/api/sessions/{session_id}/turns/{ctx.turn_id}/human-input",
+                json={"decline": True},
+            ) as resp,
+        ):
+            assert resp.status == 202
+            body = await resp.json()
+        assert body["status"] == "running"
+        job_frames = [f for f in collector.frames if f.get("frame") == "job"]
+        assert job_frames and job_frames[-1]["job"]["status"] == "running"
+        # 重复提交（等待已解除）→ 409
+        async with (
+            aiohttp.ClientSession() as http,
+            http.post(
+                f"{pod.base_url}/api/sessions/{session_id}/turns/{ctx.turn_id}/human-input",
+                json={"decline": True},
+            ) as resp,
+        ):
+            assert resp.status == 409
+        # 重连后重发的决定命令：action=decline，choice / text 恒空
+        ws_session = await connect_ws(pod, ctx.token)
+        ws = ws_session[0]
+        try:
+            reply = await attach(ws, ctx, instance="baton@test/aaaaaa")
+            assert reply.type == aiohttp.WSMsgType.TEXT
+            frame = await receive_command(ws, "human_request_resolve")
+            assert frame["action"] == "decline"
+            assert frame["request_id"] == "hr_1"
+            assert frame["choice"] == ""
+            assert frame["text"] == ""
+        finally:
+            await close_ws(ws_session)
+
+
+@pytest.mark.asyncio
+async def test_human_decline_validation_matrix(podium_config) -> None:
+    """decline 校验矩阵：非布尔 → 400；与 choice / text 互斥 → 400；
+    授权类请求不支持 decline → 400（授权类靠选项里的 deny 项拒绝）。"""
+    template = {
+        "name": "t",
+        "entry": "a",
+        "steps": {"a": {"provider": "fake", "config": "c", "on_human_request": "pause"}},
+        "transitions": [{"from": "a", "when": {"status": "completed"}, "to": None}],
+    }
+    async with running_podium(podium_config) as pod:
+        session_id = await make_session(pod.store)
+        ctx = await open_orchestrated_job_turn(pod, session_id, template)
+        ws_session = await connect_ws(pod, ctx.token)
+        ws = ws_session[0]
+        try:
+            reply = await attach(ws, ctx, instance="baton@test/aaaaaa")
+            assert reply.type == aiohttp.WSMsgType.TEXT
+            # 授权类请求进入等待（kind=permission）
+            await send_event(ws, human_request_event(session_id, "ev_hr_p", kind="permission"))
+            await assert_no_command(ws, 0.5)
+            url = f"{pod.base_url}/api/sessions/{session_id}/turns/{ctx.turn_id}/human-input"
+            async with aiohttp.ClientSession() as http:
+                async with http.post(url, json={"decline": "yes"}) as resp:
+                    assert resp.status == 400
+                async with http.post(url, json={"decline": True, "choice": "PostgreSQL"}) as resp:
+                    assert resp.status == 400
+                async with http.post(url, json={"decline": True, "text": "备注"}) as resp:
+                    assert resp.status == 400
+                # 授权类：拒绝要靠选项里的 deny 项（answer），decline 直接 400
+                async with http.post(url, json={"decline": True}) as resp:
+                    assert resp.status == 400
+            # 校验失败不解除等待
+            job_row = await pod.store.get_job(ctx.job_id)
+            assert job_row["status"] == "waiting_human"
+        finally:
+            await close_ws(ws_session)
+
+
+@pytest.mark.asyncio
 async def test_human_request_template_step_defaults_terminate(podium_config) -> None:
     """A template step that does not declare on_human_request still falls back to terminate:
     the server sends down human_request_resolve (action=terminate)."""
