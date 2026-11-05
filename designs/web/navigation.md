@@ -15,6 +15,7 @@
 | S3.4 Providers | 模型服务商 |
 | S3.5 Storage | 存储 |
 | S3.6 About | 关于 |
+| S3.8 Extensions | 扩展配置：MCP / AGENTS.md / skills / 自定义 agent 统一管理 + 同步（S3.8.1 / S3.8.2 是抽屉态） |
 
 S2 消息区由这些组件拼装：Msg User、Thinking Row、ToolCall Row、Artifact Row、Queue Row、Human Banner。
 
@@ -94,7 +95,7 @@ S2 与 S3 顶栏同一规格（高 50、bg-panel + 下边线）：Logo 组（`C 
 
 | 控件 | 去向 · 结果 |
 | --- | --- |
-| 左侧导航各项 | 页面：左侧导航常驻 S3 系列全部页面，点击切换右侧内容（active = accent，行为一致无箭头）。APPEARANCE = S3，SERVERS = S3.1，TEMPLATES = S3.2，PROVIDERS = S3.4，STORAGE = S3.5，ABOUT = S3.6 |
+| 左侧导航各项 | 页面：左侧导航常驻 S3 系列全部页面，点击切换右侧内容（active = accent，行为一致无箭头）。APPEARANCE = S3，SERVERS = S3.1，TEMPLATES = S3.2，PROVIDERS = S3.4，STORAGE = S3.5，STATISTICS = S3.7，EXTENSIONS = S3.8，ABOUT = S3.6 |
 | 皮肤卡 | 动作：内置皮肤 ×3 + CUSTOM 虚线卡（规划中）；密度 STANDARD / COMPACT 数值就地标注；全部存浏览器本地；构成规范见 S0.4 |
 
 ## S3.1 服务器
@@ -135,6 +136,25 @@ S2 与 S3 顶栏同一规格（高 50、bg-panel + 下边线）：Logo 组（`C 
 | --- | --- |
 | 七组指标卡 | 数据来源：GET /api/stats?daily_days=7\|30（已实现，见 podium api.md §14） |
 
+## S3.8 扩展配置
+
+页面 = S3.8 基准态（路由 `#/settings/extensions`）；抽屉态见 S3.8.1（MCP 编辑抽屉）与 S3.8.2（自定义 Agent 编辑抽屉）。页面自上而下五个区：同步状态条 → AGENTS.md → MCP SERVERS → SKILLS → CUSTOM AGENTS。数据写入后 podium 自动触发同步（异步），页面轮询 GET /api/sync 展示结果（10s 间隔，页面不可见时停）。
+
+| 控件 | 去向 · 结果 |
+| --- | --- |
+| 同步状态条 · SYNC NOW | 动作：POST /api/sync 手动触发；运行中按钮禁用，状态徽章转 RUNNING |
+| 同步状态条 · 状态徽章 | 状态：success（ok 色）/ partial（warn 色）/ failed（err 色）/ RUNNING（accent 色）；徽章右侧显示最近同步时间 |
+| 同步状态条 · 结果 chips（opencode / kimi / zcode） | 状态：逐 provider 逐目标最近一轮动作（written / unchanged / removed / skipped / failed）；failed 行可展开看 detail；warning 行 warn 色醒目展示（如「provider 名未识别已忽略」） |
+| AGENTS.md · provider 页签（global / opencode / kimi / zcode） | 状态：切换编辑目标；页签标注目标文件路径（读 metadata `config_layout`）；global 页签 caption 显示拼接规则（全局段 + 空行 + 差异段；仅一方非空 = 该段原文） |
+| AGENTS.md · SAVE | 动作：global 页签 = PUT /api/agents-md/global，provider 页签 = PUT /api/agents-md/{provider}；保存成功后自动触发同步 |
+| MCP SERVERS · 列表行 | 弹层：行点击开编辑抽屉（S3.8.1，PATCH /api/mcp-servers/{id}）；TYPE 徽章 = stdio / http；SCOPE chips = 有效范围（有 base → ALL，否则覆盖键清单）；行内 ENABLED 开关 = 条目级暂停（enabled=false 不进 manifest 且豁免差集删除，目标文件保留上次写入不动） |
+| MCP SERVERS · + ADD SERVER | 弹层：新建抽屉（同 S3.8.1 表单结构，POST /api/mcp-servers） |
+| MCP 抽屉 · 值页签组（公共值 / opencode / kimi / zcode） | 状态：页签即值，给出的值完整生效（不与其他页签合并）；无公共值页签时仅列出的覆盖页签生效；删除某覆盖页签 = 该家退出分发范围（提示将触发该家 remove 清理）；只剩最后一个值页签时删除按钮禁用 |
+| MCP 抽屉 · type 段选 | 状态：STDIO → command 多行（字符串数组）+ env 键值对；HTTP → url + headers 键值对；同一服务器全部页签的 type 必须一致 |
+| MCP 抽屉 · SAVE | 动作：POST / PATCH /api/mcp-servers；base 与 overrides 至少留一（全部删空保存按钮禁用并提示「暂停分发请用启用开关，彻底移除请删除条目」）；保存成功后自动触发同步 |
+| SKILLS · UPLOAD SKILL | 动作：选择 / 拖拽 zip → 前端预校验（根级 SKILL.md）→ POST /api/skills；列表行 = name + description + 文件数 + 更新时间；行点击开详情（文件清单 + SKILL.md 在线编辑 + 全量替换上传 + 删除） |
+| CUSTOM AGENTS · 列表行 / + NEW AGENT | 弹层：行点击 / 新建均开编辑抽屉（S3.8.2，markdown 编辑器）；POST /api/custom-agents 或 PUT /api/custom-agents/{id}；name 创建后不可变（frontmatter name 必须 = 注册名）；页面附说明行（当前仅 opencode 支持自定义 agent 分发，分发到 `~/.config/opencode/agents/`） |
+
 ## 其他
 
 | 位置 | 控件 | 去向 · 结果 |
@@ -149,6 +169,7 @@ S2 与 S3 顶栏同一规格（高 50、bg-panel + 下边线）：Logo 组（`C 
 | 日期 | 条目 | 口径来源 |
 | --- | --- | --- |
 | 2026-11-06 | 「S2 侧栏」session 条目列表排序定稿：打开时间倒排改为**按最后输入时间倒排**——排序键 = 该会话最新一条 turn 的发布时刻（podium 会话对象新增 `last_turn_created_at`，turn 结束不刷新），只有新输入把会话排到最上，turn 自己结束与点击切换都不改变位置；从未输入过的会话按打开时间排在其后，新打开的会话仍插入列表顶部。Session Item 组件外观与状态不变、无新增控件交互态，Penpot 定稿图不涉及（沿用「真实排序改版不回流定稿」处理，见侧栏实现注释） | 用户 2026-11-06 反馈（恢复执行的历史会话被埋在列表深处，监控不便；两方案对比后选定自动排序、不做拖拽） |
+| 2026-11-06 | 新增「S3.8 扩展配置」：页面清单加 S3.8 一行、S3 导航表补 STATISTICS / EXTENSIONS 两个入口、新增 S3.8 五区控件去向表（同步状态条 / AGENTS.md 编辑 / MCP 服务器 / Skills / 自定义 Agent）；同步新增定稿图 S3.8 / S3.8.1 / S3.8.2 三张 | 扩展配置统一管理设计定稿 v3.3（E3.1 设计稿步骤），实现走 podium api.md §17–§21 |
 | 2026-11-04 | 「S2 输入区」五下拉排序定稿：TEMPLATE 移到第一位作总开关，TEMPLATE = none 才可选 provider / agent / thought / model，选具体模板时四框全部 disabled（值 dim、保留不清空）；Penpot S2 全部 9 帧同步重排，模板选中态帧其余下拉值文字改 dim | 用户 2026-11-04 反馈（原排序 provider 打头，模板门控关系表达不出来） |
 | 2026-11-03 | 「S1 打开会话弹窗」入口批改（用户反馈）：① NEW BLANK 主操作 CREATE 从底部移入 workdir 输入行内（补全浮层盖不住），点选浮层候选 = 选中并收起浮层（修复点选后浮层立即复弹、按钮被盖只能回车的入口问题）；② OPEN HISTORY：去掉 workdir 输入框；列表默认最近 5 条；搜索改为服务端全局搜索（podium `GET /api/sessions` 新增 `?q=`）；行尾 ✕ = 服务端物理删除（`DELETE /api/sessions/{sid}`，接口 podium 已有，§4.4） | 用户 2026-11-03 入口问题反馈（两个严重入口问题） |
 | 2026-11-02 | 「S1 打开会话弹窗」workdir 输入行：补全来源改为服务器目录候选（`GET /api/fs` 按输入前缀取父目录列子目录，只列目录）+ 本地最近记录置顶组；BROWSE 行：从「系统：目录选择器」改为「同一补全浮层的全量列表形态」（批 G 漏改随本次一并修正） | workdir 服务器目录补全方案（2026-11-01 定稿，批 G8 后续） |

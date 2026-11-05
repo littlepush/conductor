@@ -90,3 +90,23 @@
 ### C / List Editor（列表编辑器）— 320 × 85
 
 列表值编辑器：条目行 + 新增行。五种状态（静态、行悬浮、点击值进入编辑、底部新增行、拖拽排序）见 S3.3.3 定稿图。用在 S3.3 步骤检查面板的列表和枚举值编辑。
+
+## 设置扩展配置控件（S3.8）
+
+S3.8 扩展配置页新增的控件，定稿见 S3.8 / S3.8.1 / S3.8.2 三张定稿图。全部复用既有 tokens（颜色、字号、圆角、间距均取自 design-tokens.md，没有新增值）；除「启用开关」外均为既有控件的尺寸 / 形态变体，不单独出组件定稿图。
+
+### 启用开关（ENABLED 开关）— 24 × 14
+
+条目级暂停 / 启用开关，用于 MCP 服务器列表行与编辑抽屉。开启态：`accent` 底胶囊（r7）+ `bg-base` 圆形滑块（10 × 10，靠右）；关闭态：`bg-inset` 底 + `border-subtle` 描边 + `text-dim` 滑块（靠左）。语义 = 条目级 `enabled`：关闭后该条目退出本轮同步 manifest 且豁免差集删除（目标文件保留上次写入不动），不是删除。
+
+### 值页签组（公共值 + provider 覆盖页签）
+
+MCP 编辑抽屉（S3.8.1）承载「按 provider 覆盖」机制的控件：一个「公共值」页签 + 每个 provider 一个覆盖页签（opencode / kimi / zcode）。页签样式复用 chip 形态（active = `accent-soft` 底 + `accent` 描边 + `accent` 字 700；inactive = `border-subtle` 描边 + `text-secondary` 字）。语义：页签即值，给出的值完整生效，不与其他页签合并；无公共值页签时仅列出的覆盖页签生效；删除某覆盖页签 = 该家退出分发范围。
+
+### 键值对编辑器（headers / env）— 308 宽
+
+List Editor 的两列变体：行内左列键名（`text-primary`）、右列值（`text-secondary`），行尾悬浮 ✕ 删除；新增行占位文案 `key : value ⏎ 添加…`。用于 MCP 抽屉的 headers（HTTP 形态）与 env（STDIO 形态）。行尺寸同 List Editor（25 高，`bg-inset` 底，r3，`border-subtle` 描边）。
+
+### 类型徽章（TYPE 徽章）— 高 16
+
+MCP 列表行的 stdio / http 类型标识：`bg-elevated` 底、`border-subtle` 描边、r2、`text-secondary` 9.5px。同行的分发范围标签（SCOPE chips）复用既有 chip 形态：普通覆盖键 = `border-subtle` 描边 + `text-secondary` 字；`ALL · base`（有公共值）= `accent-soft` 底 + `accent` 描边 + `accent` 字。
