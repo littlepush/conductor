@@ -425,3 +425,46 @@ def test_opencode_declares_both_channels() -> None:
 def test_default_entry_declares_nothing() -> None:
     """未声明的条目默认空元组 = 不支持 metadata 采集。"""
     assert ProviderEntry(name="x", mode="acp", command="x").metadata_collectors == ()
+
+
+# ---- config_layout 静态字段（扩展配置统一管理，E1.3）----
+
+
+def test_metadata_attaches_config_layout(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
+    """成功与失败条目都携带布局表的静态声明；未知 provider（fake）为 None。"""
+    ok_entry = make_entry("opencode", ("acp",))
+    bad_entry = make_entry("kimi", ("acp",))
+    set_catalog(monkeypatch, ok_entry, bad_entry)
+    set_collectors(
+        monkeypatch,
+        {
+            "opencode": [StubCollector("acp", result=channel("acp", models=[model("m1")]))],
+            "kimi": [StubCollector("acp", error=MetadataCollectError("acp", "acp_down", "acp 不可用"))],
+        },
+    )
+    out = StringIO()
+    code = run_metadata(None, None, True, out)
+    assert code == 0
+    envelope = json.loads(out.getvalue())
+    by_name = {item["provider"]: item for item in envelope["providers"]}
+    # 成功条目携带 config_layout
+    assert by_name["opencode"]["ok"] is True
+    assert by_name["opencode"]["config_layout"]["mcp"]["key_path"] == ["mcp"]
+    assert by_name["opencode"]["config_layout"]["agents"]["write_mode"] == "dir-overlay"
+    # 失败条目同样携带（静态声明与采集成败无关）
+    assert by_name["kimi"]["ok"] is False
+    assert by_name["kimi"]["config_layout"]["agents"] is None
+    assert by_name["kimi"]["config_layout"]["skills"]["path"] == "~/.agents/skills"
+
+
+def test_metadata_human_config_section(monkeypatch: pytest.MonkeyPatch) -> None:
+    """人类可读格式在五节之后追加 [config] 节（每维度一行）。"""
+    entry = make_entry("zcode", ("acp",))
+    set_catalog(monkeypatch, entry)
+    set_collectors(monkeypatch, {"zcode": [StubCollector("acp", result=channel("acp"))]})
+    out = StringIO()
+    run_metadata("zcode", None, False, out)
+    text = out.getvalue()
+    assert "[config]" in text
+    assert "~/.zcode/cli/config.json" in text
+    assert "不支持" in text  # zcode 的 agents 维度

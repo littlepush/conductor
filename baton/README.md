@@ -24,7 +24,7 @@ uv run baton --help
 
 ## 命令
 
-五个命令均已实现：run / probe / providers / doctor / metadata。
+六个命令均已实现：run / probe / providers / doctor / metadata / sync。
 
 ### run（正式入口）
 
@@ -94,6 +94,21 @@ thought_levels** 五类能力：
   换模型后的档位差异看 `models[].variants`——补充通道按每模型解析该字段）。
 - 输出不含模型供应商密钥、SKILL.md 正文、agent 权限矩阵等大对象。
 - 字段契约、退出码矩阵、超时参数详见 [metadata 协议](docs/metadata.md)。
+### sync（扩展配置同步）
+
+```bash
+baton sync --manifest staging/manifest.json [--provider opencode]... [--dry-run] [--json] [--home <dir>]
+```
+
+- 读 podium 生成的 manifest，按布局表把 MCP / AGENTS.md / skills / 自定义 agent
+  写入各 provider 的原生配置文件；**不连 server、不 spawn 任何 agent**，
+  纯本地文件操作；
+- 三种写入方式：整文件重写（AGENTS.md）、键级合并（各家配置文件里的 MCP 段，
+  其他键原样保留）、目录对齐（`~/.agents/skills` 等，清单外一律不动）；
+- 每次修改 / 删除前自动备份 `<名字>.conductor-bak`；写入均为原子替换；
+- 退出码：0 全部成功 / 2 manifest 不存在或非法 / 4 有目标写入失败；
+- 详见 `docs/provisioning.md`。
+
 
 ## 文档
 
@@ -101,3 +116,4 @@ thought_levels** 五类能力：
 - [上报协议 v1](docs/report-protocol-v1.md)
 - [provider catalog 参考](docs/providers.md)
 - [metadata 协议](docs/metadata.md)
+- [扩展配置同步（布局表与 manifest 契约）](docs/provisioning.md)

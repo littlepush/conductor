@@ -1,17 +1,20 @@
-"""baton 命令行入口：run / probe / providers / doctor / metadata 五个命令（设计文档 §3.4）。
+"""baton 命令行入口：run / probe / providers / doctor / metadata / sync 六个命令。
 
 - run：正式入口，由 server 按 turn spawn 的内部子进程（P2 已实现）；
 - probe：不连 server 的本地调试模式（P1 已实现，见 baton.app.probe_main）；
 - providers：查看内置 catalog 与本机可用状态（mode 感知探测；zcode 列出解析出的启动链路）；
 - doctor：环境自检（P5 已实现）；
 - metadata：能力探测——输出 provider 支持的 models / agents / skills /
-  commands / thought_levels 五类清单（M4 已实现，支持 --workdir / --json）。
+  commands / thought_levels 五类清单（M4 已实现，支持 --workdir / --json）；
+- sync：扩展配置同步——读 podium 生成的 manifest，按布局表写入各 provider
+  的原生配置文件（不连 server，纯本地文件操作）。
 
 用法示例：
     uv run baton --help
     uv run baton probe --provider opencode --session cs_t1 --workdir . --prompt "你好" --fresh
     uv run baton providers list
     uv run baton metadata opencode --workdir . --json
+    uv run baton sync --manifest staging/manifest.json --dry-run
 """
 
 from __future__ import annotations
@@ -20,7 +23,14 @@ import argparse
 import re
 
 from baton import __version__
-from baton.app import doctor_entry, metadata_entry, probe_entry, providers_list_entry, run_entry
+from baton.app import (
+    doctor_entry,
+    metadata_entry,
+    probe_entry,
+    providers_list_entry,
+    run_entry,
+    sync_entry,
+)
 
 # 对话槽位命名（设计 §4.7：编排 job 槽位 = step id，同一步骤名规则；main 为主槽）
 CONVERSATION_PATTERN = re.compile(r"^[a-z][a-z0-9_]{0,31}$")
@@ -50,7 +60,7 @@ class NoRepeatAction(argparse.Action):
         setattr(namespace, self.dest, values)
 
 
-# 五个命令的一句话说明
+# 六个命令的一句话说明
 COMMANDS: list[tuple[str, str]] = [
     ("run", "正式入口：由 server 按 turn spawn 的内部子进程"),
     ("probe", "调试入口：不连 server，本地直接跑一个 turn"),
@@ -60,10 +70,14 @@ COMMANDS: list[tuple[str, str]] = [
         "metadata",
         "能力探测：输出 provider 的 models / agents / skills / commands / thought_levels 清单",
     ),
+    (
+        "sync",
+        "扩展配置同步：读 manifest 按布局表写入各 provider 的原生配置文件（不连 server）",
+    ),
 ]
 
-# 占位处理（按规划逐阶段交付）；五个命令均已实现（run P2 / probe P1 /
-# providers P1 / doctor P5 / metadata M4），无占位命令
+# 占位处理（按规划逐阶段交付）；六个命令均已实现（run P2 / probe P1 /
+# providers P1 / doctor P5 / metadata M4 / sync E1），无占位命令
 _NOT_IMPLEMENTED: set[str] = set()
 
 
@@ -185,6 +199,35 @@ def build_parser() -> argparse.ArgumentParser:
                 help="机器可读的结构化输出（默认为人类可读格式）",
             )
             sub.set_defaults(func=metadata_entry)
+        elif name == "sync":
+            sub = subparsers.add_parser(name, help=help_text)
+            sub.add_argument(
+                "--manifest",
+                required=True,
+                help="同步材料 manifest.json 的路径（skills / agents 包以所在目录为基准）",
+            )
+            sub.add_argument(
+                "--provider",
+                action="append",
+                default=None,
+                help="限定本轮同步范围（可多次；缺省处理 manifest 里的全部 provider）",
+            )
+            sub.add_argument(
+                "--dry-run",
+                action="store_true",
+                help="计算全部动作但不写盘（结果 action 取 planned）",
+            )
+            sub.add_argument(
+                "--json",
+                action="store_true",
+                help="机器可读结果（默认为人类可读：逐 provider 逐目标一行）",
+            )
+            sub.add_argument(
+                "--home",
+                default=None,
+                help="布局表路径中 ~ 的展开基准（缺省真实 $HOME；测试与隔离用）",
+            )
+            sub.set_defaults(func=sync_entry)
         else:  # doctor
             sub = subparsers.add_parser(name, help=help_text)
             sub.add_argument(

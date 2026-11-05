@@ -29,8 +29,9 @@ provider，优先走 ACP 协议），把有差异的输入输出**归一化**成
 ```
 baton/src/baton/
 ├── __main__.py            # PyInstaller 打包入口
-├── cli.py                 # run / probe / providers / doctor / metadata 五命令
-├── app.py                 # 启动序列编排（run / probe / doctor / providers / metadata）
+├── cli.py                 # run / probe / providers / doctor / metadata / sync 六命令
+├── app.py                 # 启动序列编排（run / probe / doctor / providers / metadata / sync）
+├── provision.py           # 扩展配置同步：布局表（三家 × 四维度）+ MCP 格式翻译器 + 写入引擎（docs/provisioning.md）
 ├── catalog.py             # 准入闸门：内置 catalog + 安装校验 + 本地覆盖 + metadata_collectors 声明 + default_mode / auth_probe 机制字段
 ├── config.py              # 参数 > 环境变量（BATON_SERVER_URL）> 本地覆盖（~/.config/baton/baton.toml）
 ├── debugcache.py          # probe 的本地 binding 缓存（~/.conductor/baton/debug/）
@@ -176,6 +177,11 @@ scope 两视角：缺省用
   `--conversation`（可选，C2 增补：对话槽位，binding 读写按槽位寻址——main 走
   既有冻结路径，其余槽位走带槽位形态；缺省不传 = 主槽 main，行为与旧版逐字一致；
   重复传值 / 取值不合法在参数解析阶段拒绝）），prompt 内容经 WS 命令下发；
+- sync 命令参数（扩展配置同步，docs/provisioning.md §3）：`--manifest`（必传，
+  podium 生成的同步材料）+ `--provider`（可多次，限定范围）+ `--dry-run`（算
+  动作不写盘）+ `--json`（机器可读结果）+ `--home`（`~` 展开基准，测试与隔离
+  用）。定位说明：**不连 server、不 spawn 任何 agent**，纯本地文件操作；退出码
+  0 全部成功 / 2 manifest 不存在或非法 / 4 有目标写入失败；
 - probe 命令参数与 run 对齐（`--agent` 属补缺：当初评审决策 11 只给 run 实现，
   probe 遗漏；`--thought-level` / `--model` 同步支持，错误语义与 run 完全一致）；
 - 本地覆盖（`~/.config/baton/baton.toml`）：仅允许覆盖 command / 追加

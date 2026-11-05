@@ -28,6 +28,15 @@ from baton.metadata.model import (
     normalize_text,
     truncate_for_display,
 )
+from baton.provision import WRITE_MODE_ZH
+
+# config_layout 的维度顺序与人类可读标签（与 JSON 键一一对应）
+_CONFIG_KINDS = (
+    ("agents_md", "AGENTS.md"),
+    ("mcp", "MCP"),
+    ("skills", "skills"),
+    ("agents", "agents"),
+)
 
 
 def render_json(
@@ -61,6 +70,7 @@ def render_human(meta: ProviderMetadata) -> str:
         _render_skills(meta),
         _render_commands(meta),
         _render_thought_levels(meta),
+        _render_config(meta),
     ]
     if meta.warnings:
         blocks.append("\n".join(f"(warning) {w}" for w in meta.warnings))
@@ -194,4 +204,25 @@ def _render_commands(meta: ProviderMetadata) -> str:
             f"{_cell(entry.description)}{_suffix(entry.source, meta.primary_channel)}"
         )
         lines.append(row.rstrip())
+    return "\n".join(lines)
+
+
+def _render_config(meta: ProviderMetadata) -> str:
+    """[config] 节：同步布局的静态声明（baton sync 的写入目标，每维度一行）。"""
+    lines = ["[config] 同步布局（静态声明，路径保留 ~）"]
+    layout = meta.config_layout
+    if not layout:
+        lines.append("  （该 provider 未收录于同步布局表）")
+        return "\n".join(lines)
+    for kind, label in _CONFIG_KINDS:
+        target = layout.get(kind)
+        if target is None:
+            lines.append(f"  {_pad(label, 9)}  不支持")
+            continue
+        mode = WRITE_MODE_ZH.get(target.get("write_mode", ""), target.get("write_mode", ""))
+        extra = ""
+        if kind == "mcp":
+            key_path = ".".join(target.get("key_path", []))
+            extra = f"  format={target.get('format')}  key={key_path}"
+        lines.append(f"  {_pad(label, 9)}  {target.get('path')}  {mode}{extra}")
     return "\n".join(lines)

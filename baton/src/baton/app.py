@@ -76,6 +76,7 @@ from baton.providers.acp.rpc import RpcError
 from baton.providers.acp.session import new_baton_instance
 from baton.providers.base import Binding, TurnContext, kill_child_sync
 from baton.providers.registry import build_provider, probe_install
+from baton.provision import config_layout_json
 from baton.turn import TurnRunner, set_pdeathsig, watch_parent_die
 from baton.upstream.buffer import BufferOverflow, EventBuffer
 from baton.upstream.http import BindingClient, BindingHttpError
@@ -85,6 +86,8 @@ EXIT_OK = 0
 EXIT_TURN_ERROR = 4
 EXIT_ATTACH_REJECTED = 3
 EXIT_STARTUP_CHECK = 2
+# sync 命令的「目标写入失败」退出码（§4.3 退出码矩阵，与 turn 错误同值不同义）
+EXIT_TARGET_FAILED = 4
 
 _ROLE_TAGS = {"assistant": "[assistant] ", "reasoning": "[reasoning] ", "user": "[user] "}
 
@@ -978,6 +981,11 @@ async def metadata_main(
         if provider_name is not None and not meta.ok:
             exit_code = EXIT_TURN_ERROR  # 单 provider 形态：主通道失败 → 退出码 4
 
+    # config_layout 是布局表的静态产出，与采集成败无关（未收录的 provider 为
+    # None，序列化时省略）；成功与失败条目都携带
+    for meta in results:
+        meta.config_layout = config_layout_json(meta.provider)
+
     _emit_metadata_output(results, as_json, stream)
     return exit_code
 
@@ -991,3 +999,34 @@ def metadata_entry(args: argparse.Namespace) -> int:
             as_json=bool(args.json),
         )
     )
+
+
+def sync_entry(args: argparse.Namespace) -> int:
+    """sync 命令入口：读 manifest，按布局表写入各 provider 的原生配置文件。
+
+    不连 server、不 spawn 任何 agent，纯本地文件操作。退出码：0 全部成功；
+    2 manifest 不存在 / 非法 / --provider 未收录；4 一个或多个目标写入失败
+    （其余目标不受影响，逐个执行）。
+    """
+    import json
+
+    from baton.provision import SyncError, load_manifest, render_sync_human, run_sync
+
+    stream = sys.stdout
+    try:
+        manifest, base_dir = load_manifest(args.manifest)
+        result, any_failed = run_sync(
+            manifest,
+            base_dir,
+            provider_filter=list(args.provider) if args.provider else None,
+            dry_run=bool(args.dry_run),
+            home=args.home,
+        )
+    except SyncError as exc:
+        print(f"manifest 无效：{exc}", file=sys.stderr, flush=True)
+        return EXIT_STARTUP_CHECK
+    if args.json:
+        print(json.dumps(result, ensure_ascii=False, indent=2), file=stream, flush=True)
+    else:
+        print(render_sync_human(result), file=stream, flush=True)
+    return EXIT_TARGET_FAILED if any_failed else EXIT_OK

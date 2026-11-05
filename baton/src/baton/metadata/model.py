@@ -232,6 +232,8 @@ class Scope:
 class ProviderMetadata:
     """合成后的最终结构：一个 provider 一份，渲染与 JSON 序列化的唯一输入。
 
+    config_layout 是同步布局的静态声明（来自 baton 布局表，成功与失败条目都
+    携带；维度值为 null 表示该 provider 不支持），见 docs/provisioning.md。
     primary_channel 是主通道名（合成层回填）：渲染层用它判断哪些条目需要
     「[补充通道]」行尾标注；它不是 JSON 契约字段，不序列化。
     error_code / error_message 只在 ok=False 时有意义。
@@ -239,6 +241,7 @@ class ProviderMetadata:
 
     provider: str
     ok: bool = True
+    config_layout: dict | None = None
     agent_name: str | None = None
     agent_version: str | None = None
     scope: Scope = field(default_factory=Scope)
@@ -256,6 +259,8 @@ class ProviderMetadata:
     def to_dict(self) -> dict:
         """序列化为 JSON 契约的一个 provider 条目（键序即契约顺序）。"""
         data: dict = {"provider": self.provider, "ok": self.ok}
+        if self.config_layout is not None:
+            data["config_layout"] = self.config_layout
         if self.ok:
             data["agent"] = {"name": self.agent_name, "version": self.agent_version}
             data["scope"] = self.scope.to_dict()

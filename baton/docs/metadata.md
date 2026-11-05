@@ -32,6 +32,7 @@ baton metadata opencode --json                  # JSON 信封（默认人类可�
 | --- | --- | --- |
 | `provider` | string | catalog 条目名 |
 | `ok` | bool | 采集是否成功 |
+| `config_layout` | object \| null | 同步布局的静态声明（扩展配置统一管理，见 docs/provisioning.md §布局表）：agents_md / mcp / skills / agents 四个维度，值为 `{path, write_mode}`（mcp 另有 `format` / `key_path`），不支持的维度为 null；**成功与失败条目都携带**（纯静态产出，与采集是否成功无关）；路径保留 `~` 原样，由消费方展开 |
 | `agent` | `{name, version}` | initialize 提炼的 agentInfo（可能为 null） |
 | `scope` | `{mode, workdir}` | 采集视角：`global`（中立目录，workdir=null）或 `project`（workdir=绝对路径） |
 | `duration_ms` | int \| null | 采集全程耗时 |
@@ -42,7 +43,14 @@ baton metadata opencode --json                  # JSON 信封（默认人类可�
 | `thought_levels` | ThoughtLevelEntry[] | 推理力度档位（采集时缺省模型的档位选择器；换模型后的档位差异看 `models[].variants`） |
 | `warnings` | string[] | 降级与异常提示（如补充通道不可用） |
 
-失败条目（与成功条目同构地放进 `providers` 数组）：
+失败条目（与成功条目同构地放进 `providers` 数组；同样携带 `config_layout`）：
+
+```json
+{ "provider": "x", "ok": false,
+  "config_layout": { "agents_md": { "path": "…", "write_mode": "whole-file" }, "…": "…" },
+  "error": { "code": "agent_start_failed", "message": "…" },
+  "warnings": [] }
+```
 
 ```json
 { "provider": "x", "ok": false,
@@ -93,6 +101,12 @@ skills 按 `id`、commands 按 `name`、thought_levels 按 `value`。两次采�
   low      low
   max      max
 
+[config] 同步布局（静态声明，路径保留 ~）
+  AGENTS.md  ~/.config/opencode/AGENTS.md  整文件重写
+  MCP        ~/.config/opencode/opencode.jsonc  键级合并  format=opencode-jsonc  key=mcp
+  skills     ~/.agents/skills  目录对齐
+  agents     ~/.config/opencode/agents  目录对齐
+
 (warning) 补充通道不可用时的降级提示行
 ```
 
@@ -103,6 +117,10 @@ skills 按 `id`、commands 按 `name`、thought_levels 按 `value`。两次采�
 - **[thought_levels] 节**：位于 commands 节之后；默认档标在节头
   （`（默认 <value>）`），行 = `value` + `name`。语义 = 采集会话缺省模型的
   档位选择器；换模型后的档位差异看 `models[].variants`。
+- **[config] 节**：位于 thought_levels 节之后（成功条目才有五节，本节随后；
+  失败条目只有错误文本与 warning 行）。每维度一行：标签 + 路径 + 写入方式
+  （整文件重写 / 键级合并 / 目录对齐），MCP 维度追加 format 与 key；不支持
+  的维度显示「不支持」。内容来自布局表静态声明（§7），与采集无关。
 - **来源标注**：凡来源通道不是主通道（acp）的条目，行尾标注通道实名
   （如 `[opencode-server]`）；主通道条目不标注。
 - **文本归一与截断**：所有展示文本字段（含 command 的 name）采集时换行与
@@ -201,6 +219,10 @@ error.code 映射（两条路径分工，容易混淆，特此点明）：
 
 未知 / 未实现的通道名在 `build_metadata_collectors` 报 StartupCheckError
 （退出码 2）。
+
+注意：`config_layout` 字段不来自任何通道——它是布局表（`provision.py` 的
+CONFIG_LAYOUTS）的静态产出，在 app 层统一附加到每个条目上（含 ok=false 条目），
+与上表的采集通道无关。
 
 ## 8. 超时参数表
 
