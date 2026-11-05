@@ -138,7 +138,9 @@ async def rename_session(request: web.Request) -> web.Response:
     when the session does not exist. The response is 200, same shape as the
     session detail (including active_turn / last_turn_status / queued_count). No WS push — the
     session list is fetched in a refresh mode, and multi-window sync relies on
-    refetching the list.
+    refetching the list. A manual rename marks the session title_source='user':
+    later agent-side title updates (the baton session_title event) no longer
+    override it (see Store.apply_provider_title).
     """
     session_id = request.match_info["session_id"]
     body = await parse_json_body(request)

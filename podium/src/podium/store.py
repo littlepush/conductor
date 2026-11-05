@@ -244,8 +244,9 @@ class Store:
         return _row_to_dict(row, cursor) if row is not None else None
 
     async def rename_session(self, session_id: str, title: str) -> bool:
-        """Change the session title (only title is touched; updated_at is not refreshed).
+        """Change the session title (manual rename path: title_source is set to 'user').
 
+        Only title / title_source are touched; updated_at is not refreshed.
         The convention of updated_at is "the most recent task activity time",
         with only two refresh points: the turn publish and the turn terminal
         state. Renaming is a metadata change and does not count as task
@@ -253,7 +254,27 @@ class Store:
         exist, for the upper layer to turn into 404).
         """
         cursor = await self._conn.execute(
-            "UPDATE sessions SET title = ? WHERE session_id = ?", (title, session_id)
+            "UPDATE sessions SET title = ?, title_source = 'user' WHERE session_id = ?",
+            (title, session_id),
+        )
+        await self._commit()
+        return cursor.rowcount > 0
+
+    async def apply_provider_title(self, session_id: str, title: str) -> bool:
+        """Apply an agent-side session title (the baton session_title event path).
+
+        Guarded by title_source: a session the user renamed manually
+        ('user') keeps the user's title — provider titles never clobber it.
+        first_input / default style pushes are filtered by the caller (they
+        duplicate our own derivation); here only meaningful titles land, and
+        identical titles are a no-op (the resume backfill repeats every turn).
+        updated_at is not refreshed (same convention as renaming). Returns
+        True when the title actually changed.
+        """
+        cursor = await self._conn.execute(
+            "UPDATE sessions SET title = ?, title_source = 'provider'"
+            " WHERE session_id = ? AND title_source != 'user' AND title != ?",
+            (title, session_id, title),
         )
         await self._commit()
         return cursor.rowcount > 0

@@ -26,7 +26,15 @@ async def test_turns_table_has_thought_level_column(tmp_path: Path) -> None:
             columns = {row[1] for row in await cursor.fetchall()}
         assert "thought_level" in columns
         assert "model" in columns
-        assert await read_schema_version(db_path) == SCHEMA_VERSION == 11
+        assert await read_schema_version(db_path) == SCHEMA_VERSION == 12
+        # v12：会话标题来源标记（'derived' 派生 / 'user' 手动改名 / 'provider'
+        # agent 侧标题更新——provider 标题不覆盖用户手改的守卫位）
+        async with (
+            aiosqlite.connect(db_path) as conn,
+            conn.execute("PRAGMA table_info(sessions)") as cursor,
+        ):
+            session_columns = {row[1] for row in await cursor.fetchall()}
+        assert "title_source" in session_columns
         # v10：统计归档表（删除会话不回收已产生的用量统计）
         async with (
             aiosqlite.connect(db_path) as conn,
@@ -61,6 +69,40 @@ async def test_turns_table_has_thought_level_column(tmp_path: Path) -> None:
             ) as cursor,
         ):
             assert await cursor.fetchone() is None
+    finally:
+        await db.close()
+
+
+@pytest.mark.asyncio
+async def test_v11_to_v12_migration_adds_title_source(tmp_path: Path) -> None:
+    """存量 v11 库启动补列：sessions.title_source 带 'derived' 默认值，存量行标题不动。"""
+    db_path = tmp_path / "podium.db"
+    # 手工搭一个 v11 形态的最小库（sessions 无 title_source 列，meta 记 11）
+    async with aiosqlite.connect(db_path) as conn:
+        await conn.execute("CREATE TABLE meta (key TEXT PRIMARY KEY, value TEXT NOT NULL)")
+        await conn.execute("INSERT INTO meta(key, value) VALUES ('schema_version', '11')")
+        await conn.execute(
+            "CREATE TABLE sessions (session_id TEXT PRIMARY KEY, title TEXT NOT NULL DEFAULT '',"
+            " created_at TEXT NOT NULL, updated_at TEXT NOT NULL)"
+        )
+        await conn.execute(
+            "INSERT INTO sessions(session_id, title, created_at, updated_at)"
+            " VALUES ('cs_1', '旧标题', '2026-01-01T00:00:00+00:00', '2026-01-01T00:00:00+00:00')"
+        )
+        await conn.commit()
+    db = Database(db_path)
+    await db.connect()
+    try:
+        await db.init_schema()
+        assert await read_schema_version(db_path) == SCHEMA_VERSION
+        async with (
+            aiosqlite.connect(db_path) as conn,
+            conn.execute(
+                "SELECT title, title_source FROM sessions WHERE session_id = 'cs_1'"
+            ) as cursor,
+        ):
+            row = await cursor.fetchone()
+        assert row == ("旧标题", "derived")
     finally:
         await db.close()
 

@@ -48,7 +48,7 @@ from pathlib import Path
 
 import aiosqlite
 
-SCHEMA_VERSION = 11
+SCHEMA_VERSION = 12
 
 _SCHEMA_SQL = """
 CREATE TABLE IF NOT EXISTS meta (
@@ -64,7 +64,11 @@ CREATE TABLE IF NOT EXISTS sessions (
     created_at       TEXT NOT NULL,
     updated_at       TEXT NOT NULL,
     -- schema v7: the session-level default model (Issue #21; single-mode turns fall back to it)
-    default_model    TEXT
+    default_model    TEXT,
+    -- schema v12: where the current title came from ('derived' at creation, 'user' after a
+    -- manual rename, 'provider' after an agent-side title update); guards provider titles
+    -- from clobbering a user rename
+    title_source     TEXT NOT NULL DEFAULT 'derived'
 );
 
 CREATE TABLE IF NOT EXISTS bindings (
@@ -552,6 +556,16 @@ class Database:
             # 不动存量数据：建表语句已在上面的完整 schema 里（IF NOT EXISTS，
             # 重复执行无害），无需额外迁移语句。
             pass
+        if version is not None and version < 12:
+            # v11 -> v12: sessions.title_source（标题来源标记，provider 会话标题
+            # 动态更新用）：'derived'（创建时按首条 prompt 截断派生）/ 'user'
+            # （手动改名）/ 'provider'（agent 侧标题更新）。带默认值加列，存量
+            # 行一律视为 'derived'——迁移前手动改过名的旧会话可能被一次迟到的
+            # provider 标题覆盖，属一次性可接受边界（再改一次名即受保护）。
+            # 加列前先查存在性：中途失败留下的半成品列下次启动跳过（幂等）。
+            await self._add_column_if_missing(
+                "sessions", "title_source", "TEXT NOT NULL DEFAULT 'derived'"
+            )
         await conn.execute(
             "INSERT INTO meta(key, value) VALUES ('schema_version', ?)"
             " ON CONFLICT(key) DO UPDATE SET value = excluded.value",

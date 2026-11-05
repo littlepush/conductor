@@ -1035,3 +1035,89 @@ async def test_closed_message_chunks_pruned_after_ack(podium_config) -> None:
             assert ids == ["ev_k2"], f"闭合消息的 chunk 应已删、打开消息的 chunk 应保留：{ids}"
         finally:
             await close_ws(ws_session)
+
+
+@pytest.mark.asyncio
+async def test_session_title_event_applies_and_notifies(podium_config) -> None:
+    """session_title 事件：generated 落库并广播专用帧；first_input 忽略；
+    手动改名（title_source='user'）后不被覆盖；同值幂等不重发。"""
+    async with running_podium(podium_config) as pod:
+        session_id = await make_session(pod.store)
+        ctx = await open_active_turn(pod, session_id)
+        collector = FrameCollector()
+        pod.bus.subscribe(subscriber=collector, session_id=session_id, sub_id="test_title")
+        ws_session = await connect_ws(pod, ctx.token)
+        ws = ws_session[0]
+        try:
+            await attach(ws, ctx, instance="baton@test/aaaaaa")
+            # first_input：与服务端截断派生重复 → 忽略（标题与来源都不动）
+            await send_event(
+                ws,
+                make_event(
+                    "session_title",
+                    event_id="ev_ti_1",
+                    session_id=session_id,
+                    title="用户输入的原始文本",
+                    source="first_input",
+                ),
+            )
+            await assert_no_command(ws, 0.3)
+            row = await pod.store.get_session(session_id)
+            assert row["title"] == "测试会话"
+            assert row["title_source"] == "derived"
+            # generated：应用并置 provider
+            await send_event(
+                ws,
+                make_event(
+                    "session_title",
+                    event_id="ev_ti_2",
+                    session_id=session_id,
+                    title="修复登录超时",
+                    source="generated",
+                ),
+            )
+            await assert_no_command(ws, 0.3)
+            row = await pod.store.get_session(session_id)
+            assert row["title"] == "修复登录超时"
+            assert row["title_source"] == "provider"
+            # 同值幂等：不落库、不重发专用帧（resume 兜底每 turn 重发一次的场景）
+            await send_event(
+                ws,
+                make_event(
+                    "session_title",
+                    event_id="ev_ti_3",
+                    session_id=session_id,
+                    title="修复登录超时",
+                    source="generated",
+                ),
+            )
+            await assert_no_command(ws, 0.3)
+            # 手动改名 → user；之后的 provider 标题不再覆盖
+            assert await pod.store.rename_session(session_id, "我的名字")
+            await send_event(
+                ws,
+                make_event(
+                    "session_title",
+                    event_id="ev_ti_4",
+                    session_id=session_id,
+                    title="迟到的生成标题",
+                    source="generated",
+                ),
+            )
+            await assert_no_command(ws, 0.3)
+            row = await pod.store.get_session(session_id)
+            assert row["title"] == "我的名字"
+            assert row["title_source"] == "user"
+        finally:
+            await close_ws(ws_session)
+        # 专用帧只对「实际应用」的标题发：generated 应用一次，其余（first_input /
+        # 幂等重复 / user 保护）都不发；帧体带 session_id 供前端按会话路由
+        title_frames = [f for f in collector.frames if f.get("frame") == "session_title"]
+        assert title_frames == [
+            {
+                "frame": "session_title",
+                "session_id": session_id,
+                "title": "修复登录超时",
+                "source": "generated",
+            }
+        ]

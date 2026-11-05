@@ -668,6 +668,31 @@ async def _apply_event(
                 error_code=data.get("code"),
                 error_message=str(data.get("message", ""))[:4096] or None,
             )
+    elif event == "session_title":
+        # Provider 会话标题（zcode generated / custom；first_input / default 与服务端
+        # 自己的截断派生重复，忽略）。手动改过名的会话（title_source='user'）不被覆盖
+        # （store 内守卫）；标题未变是幂等空操作（resume 兜底每个 turn 都会重发一次）。
+        # 应用成功后向网页订阅方发专用 session_title 帧（实时改标题的唯一通知源；
+        # 尾部通用 event 帧照发，但前端不从那里取标题——策略只在服务端算一次）。
+        title = data.get("title")
+        source = data.get("source")
+        applied = (
+            isinstance(title, str)
+            and bool(title)
+            and source not in ("first_input", "default")
+            and await store.apply_provider_title(ctx.session_id, title)
+        )
+        if applied:
+            bus.publish(
+                session_id=ctx.session_id,
+                turn_id=None,
+                frame={
+                    "frame": "session_title",
+                    "session_id": ctx.session_id,
+                    "title": title,
+                    "source": source,
+                },
+            )
 
     bus.publish(
         session_id=ctx.session_id,
