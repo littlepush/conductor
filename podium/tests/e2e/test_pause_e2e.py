@@ -427,9 +427,7 @@ async def test_pause_wait_multi_question_answers(podium_config, tmp_path) -> Non
             status, _ = await http_json("POST", url, json=payload)
             assert status == 400, payload
         # A valid per-question submit -> 202 and the answers reach the resolve command
-        status, body = await http_json(
-            "POST", url, json={"answers": ["帮我取消", "只记偏差清单"]}
-        )
+        status, body = await http_json("POST", url, json={"answers": ["帮我取消", "只记偏差清单"]})
         assert status == 202
         assert body["status"] == "running"
         resolve_file = resolve_dir / "ask.resolve.json"
