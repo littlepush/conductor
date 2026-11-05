@@ -679,6 +679,26 @@ export const TARGETS = [
     // 依据与证据见 visual/calibration/u8/README.md；上调须走新的偏差清单，不得直接改数值。
     budget: 0.0711,
   },
+  // ---------- mobile（mobile 方案 M1 起）：视口 390×740（= 844 画板裁掉 iOS
+  // 状态栏 44 + 底部系统区与画板注释带 60，见 prepare-mobile-benchmarks.mjs），
+  // 基准 = visual/mobile-benchmarks/ 的裁剪版 ----------
+  {
+    name: "M2.14",
+    kind: "page",
+    hash: "/m/home",
+    fixture: "m-home",
+    viewport: { width: 390, height: 740 },
+    benchmark: "musical/frontend/visual/mobile-benchmarks/M2.14-会话列表页-HOME.png",
+    budget: 0.01,
+    // 偏差清单（M1 首轮定标，2026-11-05）：实测 15.36%，冻结偏差线 15.9%（+0.5pp 余量）。
+    // 构成：① 条目字号口径——定稿图条目标题/副行视觉度量约 14/11px，实现取字阶表
+    // 11.5/8.5px（令牌不允许另起新值），字形宽度系统性差；② 在途圆点取 web
+    // sessionDot 口径（running = warn 橙）vs 定稿图画绿色；③ 底部包围盒差 73px
+    // ——条目行高累计短于定稿（同字号口径），列表收尾偏高，M7 走查统一精调。
+    // 上调须走新的偏差清单，不得直接改数值。
+    deviation: 0.159,
+    bboxTolerance: 80,
+  },
 ];
 
 // 自身基线回归（visual:self）：三套皮肤各自一张基线，存

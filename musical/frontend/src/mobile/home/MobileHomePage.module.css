@@ -1,0 +1,355 @@
+/* /m/home（mobile 方案 M1，定稿图 M2.14 / M2.14.1）。
+   颜色一律取令牌（design-tokens.md 同源），布局取 M0.1 适配规范：
+   页面边距 16、顶栏高 48、触摸目标 ≥44。 */
+
+.page {
+  display: flex;
+  flex-direction: column;
+  height: 100%;
+  min-height: 0;
+  background: var(--bg-base);
+  color: var(--text-primary);
+}
+
+/* ---------- 顶栏（HOME 专属：Logo 组 + 在线徽章 + palette / >_ / ⚙） ---------- */
+
+.topbar {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  height: 48px;
+  padding: 0 16px;
+  background: var(--bg-panel);
+  border-bottom: 1px solid var(--border-subtle);
+  flex: none;
+}
+
+.logoGroup {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+}
+
+.logoText {
+  display: flex;
+  flex-direction: column;
+  line-height: 1.1;
+}
+
+.logoTitle {
+  font-family: var(--font-display);
+  font-size: 11px;
+  font-weight: 700;
+  letter-spacing: 2.5px;
+  color: var(--text-primary);
+}
+
+.logoSub {
+  font-family: var(--font-mono);
+  font-size: 8.5px;
+  color: var(--text-dim);
+}
+
+.spacer {
+  flex: 1;
+}
+
+.onlineBadge {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  height: 20px;
+  padding: 0 8px;
+  border-radius: 99px;
+  background: var(--accent-soft);
+  font-family: var(--font-mono);
+  font-size: 9px;
+  color: var(--ok);
+  white-space: nowrap;
+}
+
+.onlineBadge .dot {
+  width: 5px;
+  height: 5px;
+  border-radius: 99px;
+  background: var(--ok);
+}
+
+.onlineBadge.offline {
+  color: var(--err);
+}
+
+.onlineBadge.offline .dot {
+  background: var(--err);
+}
+
+.iconBtn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 32px;
+  height: 32px;
+  border: none;
+  border-radius: var(--radius-ctl);
+  background: transparent;
+  color: var(--text-dim);
+  cursor: pointer;
+}
+
+.iconBtn:active {
+  background: var(--glass-fill);
+}
+
+/* 皮肤下拉浮层（palette 触发，与 web 同语义：三内置皮肤存 conductor.skin） */
+.skinMenuAnchor {
+  position: relative;
+  display: inline-flex;
+}
+
+.skinMenu {
+  position: absolute;
+  top: 36px;
+  right: 0;
+  z-index: 30;
+  min-width: 120px;
+  padding: 4px;
+  border-radius: var(--radius-ctl);
+  background: var(--bg-elevated);
+  border: 1px solid var(--border-strong);
+  box-shadow: 0 8px 24px #00000080;
+}
+
+.skinItem {
+  display: flex;
+  width: 100%;
+  align-items: center;
+  gap: 8px;
+  padding: 8px 10px;
+  border: none;
+  border-radius: 3px;
+  background: transparent;
+  color: var(--text-primary);
+  font-family: var(--font-mono);
+  font-size: 10px;
+  cursor: pointer;
+}
+
+.skinItemActive {
+  background: var(--accent-soft);
+  color: var(--accent);
+}
+
+/* ---------- 搜索 + NEW SESSION ---------- */
+
+.searchRow {
+  display: flex;
+  gap: 8px;
+  padding: 36px 16px 0;
+  flex: none;
+}
+
+.searchBox {
+  display: flex;
+  flex: 1;
+  align-items: center;
+  gap: 8px;
+  height: 44px;
+  padding: 0 14px;
+  border-radius: var(--radius-ctl);
+  background: var(--bg-inset);
+  border: 1px solid var(--border-subtle);
+  color: var(--text-dim);
+}
+
+.searchBox:focus-within {
+  border-color: var(--border-strong);
+}
+
+.searchBox input {
+  flex: 1;
+  min-width: 0;
+  border: none;
+  outline: none;
+  background: transparent;
+  color: var(--text-primary);
+  font-family: var(--font-mono);
+  font-size: 10.5px;
+}
+
+.searchBox input::placeholder {
+  color: var(--text-dim);
+}
+
+.newBtn {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  height: 44px;
+  padding: 0 14px;
+  border: none;
+  border-radius: var(--radius-ctl);
+  background: var(--accent);
+  color: var(--bg-base);
+  font-family: var(--font-display);
+  font-size: 10px;
+  font-weight: 700;
+  letter-spacing: 0.5px;
+  white-space: nowrap;
+  cursor: pointer;
+}
+
+/* ---------- 分组列表 ---------- */
+
+.list {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  padding: 24px 16px 24px;
+}
+
+.groupHead {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  height: 20px;
+  color: var(--text-secondary);
+  font-family: var(--font-mono);
+  font-size: 9.5px;
+}
+
+.groupHead .dot {
+  width: 6px;
+  height: 6px;
+  border-radius: 99px;
+}
+
+.groupHead .count {
+  color: var(--text-dim);
+}
+
+.groupHead .caret {
+  margin-left: auto;
+  color: var(--text-dim);
+  font-size: 8px;
+}
+
+.groupHeadOffline {
+  color: var(--err);
+}
+
+.groupHeadOffline .caret {
+  color: var(--err);
+}
+
+/* 条目：普通两行 52；在途（带状态行）三行 64；选中态左缘线 + accent-soft */
+.item {
+  position: relative;
+  display: block;
+  width: 100%;
+  margin-top: 8px;
+  min-height: 52px;
+  padding: 8px 12px 8px 14px;
+  border: 1px solid var(--border-subtle);
+  border-radius: 3px;
+  background: var(--bg-panel);
+  text-align: left;
+  cursor: pointer;
+}
+
+.itemActive {
+  background: var(--accent-soft);
+  border-color: var(--border-strong);
+}
+
+.itemActive::before {
+  content: "";
+  position: absolute;
+  left: 0;
+  top: 0;
+  bottom: 0;
+  width: 3px;
+  border-radius: 3px 0 0 3px;
+  background: var(--accent);
+}
+
+.itemTitleRow {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+}
+
+.itemDot {
+  flex: none;
+  width: 6px;
+  height: 6px;
+  border-radius: 99px;
+}
+
+.itemTitle {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--text-primary);
+  font-family: var(--font-body);
+  font-size: 11.5px;
+  line-height: 14px;
+}
+
+.itemTime {
+  flex: none;
+  line-height: 14px;
+  color: var(--text-dim);
+  font-family: var(--font-mono);
+  font-size: 8.5px;
+}
+
+.itemSub {
+  margin-top: 3px;
+  line-height: 12px;
+  color: var(--text-dim);
+  font-family: var(--font-mono);
+  font-size: 8.5px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.itemStatus {
+  margin-top: 3px;
+  line-height: 12px;
+  font-family: var(--font-mono);
+  font-size: 8.5px;
+  font-weight: 700;
+  letter-spacing: 0.5px;
+}
+
+/* ---------- 空态（M2.14.1） ---------- */
+
+.empty {
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 10px;
+  padding: 0 32px;
+}
+
+.emptyTitle {
+  font-family: var(--font-display);
+  font-size: 11px;
+  font-weight: 700;
+  letter-spacing: 1.5px;
+  color: var(--text-secondary);
+}
+
+.emptyDesc {
+  font-family: var(--font-mono);
+  font-size: 9.5px;
+  color: var(--text-dim);
+  text-align: center;
+  line-height: 1.7;
+}

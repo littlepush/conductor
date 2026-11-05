@@ -9,6 +9,7 @@ import type { MetadataAgentEntry, MetadataCommandEntry, MetadataEnvelope, Metada
 import type { FixtureName } from "../lib/fixture";
 import type { FixtureHealth } from "../features/settings/hooks";
 import type { ConsoleFixture } from "../features/console/consoleFixture";
+import { useOpenedSessionsStore } from "../stores/openedSessions";
 import type { OpenSessionFixture } from "../features/open-session/OpenSessionModal";
 import type { ServersPageFixture } from "../pages/settings/ServersPage";
 import {
@@ -672,6 +673,52 @@ const S2_ACTIVE_RUNNING = makeTurn({ turn_id: "tn_01J9X4KM", status: "running", 
 const S2_ACTIVE_COMPLETED = makeTurn({ turn_id: "tn_01J9X4KM", status: "completed", template_name: "dev-pipeline", template_version: 3, duration_ms: 252000, finished_at: "2026-10-25T14:06:23" });
 const S2_ACTIVE_FAILED = makeTurn({ turn_id: "tn_01J9X4KM", status: "failed", template_name: "dev-pipeline", template_version: 3, error_code: "output_format_error", duration_ms: 21300, finished_at: "2026-10-25T14:02:32" });
 
+// ---------- /m/home（mobile 方案 M1）：复刻 M2.14 定稿图的三台服务器分组 ----------
+// local · 4（第 4 条在定稿图视口外，只贡献组头计数）、devbox · 2、gpu-01 · 1
+// offline（offline 组收起，条目不渲染）。时间标签动态相对（12m / 1h / 昨天 / 周一）。
+const M_HOME_SESSIONS: Record<string, import("../lib/api/types").SessionItem[]> = {
+  srv_local: [
+    {
+      ...fixtureSession(
+        "cs_dev_pipeline",
+        "dev-pipeline: 支付模块重构",
+        "opencode",
+        "~/Projects/conductor",
+        isoMinutesAgo(12),
+        makeTurn({ turn_id: "tn_01J9X4KM", status: "running", template_name: "dev-pipeline", template_version: 3 }),
+      ),
+    },
+    {
+      ...fixtureSession("cs_review", "对账模块方案评审", "zcode", "~/Projects/baton", isoMinutesAgo(65), null),
+      last_turn_status: "cancelled",
+    },
+    {
+      ...fixtureSession("cs_baton_fix", "baton 传输层测试修复", "opencode", "~/Projects/baton", isoYesterdayNoon(), null),
+      last_turn_status: "failed",
+    },
+    {
+      ...fixtureSession("cs_gateway", "网关压测脚本", "opencode", "~/work/gateway", isoLastMondayNoon(), null),
+      last_turn_status: "cancelled",
+    },
+  ],
+  srv_devbox: [
+    {
+      ...fixtureSession("cs_podium_doc", "podium api 文档整理", "kimi", "~/work/podium", isoYesterdayNoon(), null),
+      last_turn_status: "completed",
+    },
+    {
+      ...fixtureSession("cs_rebase", "rebase 脚本", "opencode", "~/work/rebase", isoLastMondayNoon(), null),
+      last_turn_status: "cancelled",
+    },
+  ],
+  srv_gpu01: [
+    {
+      ...fixtureSession("cs_gpu_train", "gpu 压测任务", "opencode", "~/work/bench", isoLastMondayNoon(), null),
+      last_turn_status: "completed",
+    },
+  ],
+};
+
 const FIXTURES: Record<FixtureName, () => FixtureEntry<unknown>> = {
   about: () => ({
     // health 供外壳顶栏版本号 / chips 状态点；info 是版本卡本体数据
@@ -911,6 +958,31 @@ const FIXTURES: Record<FixtureName, () => FixtureEntry<unknown>> = {
       seedServersU4();
       seedS2ComposerDraft("", true);
       seedPanelsCollapsed();
+    },
+  }),
+  // /m/home 会话列表页（mobile M1，定稿图 M2.14）：三台服务器分组全量会话。
+  // ConsoleFixture 的其余字段 HOME 用不到，借用 S2 的固定值补齐类型。
+  "m-home": () => ({
+    data: {
+      health: FIXTURE_HEALTH_U4,
+      sessionsByServer: M_HOME_SESSIONS,
+      metadata: FIXTURE_S2_METADATA,
+      templates: FIXTURE_S2_TEMPLATES,
+      draft: null,
+      draftTemplateChip: null,
+      inspector: null,
+      composerPlaceholder: null,
+      fileViewer: null,
+      terminal: null,
+      timeline: null,
+      toast: null,
+    } satisfies ConsoleFixture,
+    apply: () => {
+      seedServersU4();
+      // 选中态：dev-pipeline 是最近打开的会话（定稿图第一条 accent-soft 底）
+      useOpenedSessionsStore.setState({
+        items: [{ serverId: "srv_local", sid: "cs_dev_pipeline", openedAt: isoMinutesAgo(1) }],
+      });
     },
   }),
   // 走查专用：双 turn + 右栏展开（S2.5 的时间线数据，面板不收起），

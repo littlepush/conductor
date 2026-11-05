@@ -1,9 +1,254 @@
+import { useMemo, useRef, useState } from "react";
+import { useNavigate } from "react-router";
+import { useQueries, useQueryClient } from "@tanstack/react-query";
+
+import { Icon } from "../../components/icons";
+import { LogoMark17 } from "../../components/logo/LogoMark17";
+import { sessionDot } from "../../features/console/sessionStatus";
+import { useServersHealth } from "../../features/settings/hooks";
+import type { ConsoleFixture } from "../../features/console/consoleFixture";
+import { formatRelativeDay, workdirName } from "../../lib/format";
+import { useFixture } from "../../lib/fixture";
+import { listSessions } from "../../lib/api/sessions";
+import type { ServerEntry, SessionItem } from "../../lib/api/types";
+import { queryKeys } from "../../lib/query";
+import { useServersStore } from "../../stores/servers";
+import { useOpenedSessionsStore } from "../../stores/openedSessions";
+import { applySkin, SKINS, useUiStore } from "../../stores/ui";
+
+import styles from "./MobileHomePage.module.css";
+
 // /m/home 会话列表页（mobile 方案 M1，定稿图 M2.14 / M2.14.1）。
-// M0 阶段：路由占位壳，页面内容随 M1 落地。
+// - 数据源同 web：每台服务器 GET /api/sessions（15s 轮询）+ useServersHealth
+//   探活聚合在线徽章；与 web 侧栏的差别：HOME 列全部会话（侧栏只列已打开），
+//   HOME 是启动容器（M2.7 抽屉注记）；
+// - 在途条目带状态行（RUNNING / WAITING HUMAN / FAILED），占三行高；
+//   已打开的最新会话条目选中态（accent-soft 底 + 左缘 3px）；
+// - 条目点击 → /m/console/:sid（M2 阶段实装执行台，先挂占位路由）；
+// - 顶栏调色板 = 皮肤下拉（存 conductor.skin，同 web）；
+//   ⚙ → /m/settings（M5 阶段实装）；>_ 终端 M4 阶段接入面板。
+//
+// fixture 态（m-home）：像素对比的确定性数据，一个请求都不发。
+
+const DOT_COLOR: Record<string, string> = {
+  ok: "var(--ok)",
+  warn: "var(--warn)",
+  err: "var(--err)",
+  dim: "var(--text-dim)",
+};
+
+/** 在途状态行文案（只在 active_turn 在途时显示，占三行高；终态靠圆点表达） */
+function statusLine(session: SessionItem): { text: string; color: string } | null {
+  const status = session.active_turn?.status ?? null;
+  if (status === "running" || status === "pending") {
+    return { text: "RUNNING", color: "var(--accent)" };
+  }
+  if (status === "waiting_human") {
+    return { text: "WAITING HUMAN", color: "var(--warn)" };
+  }
+  return null;
+}
+
+/** 组头圆点只表达服务器在线状态（设计稿 M2.14：local 绿 / gpu-01 红），
+    不聚合组内条目的失败态——条目失败由各自圆点表达 */
+function groupDotColor(online: boolean): string {
+  return online ? "var(--ok)" : "var(--err)";
+}
+
 export function MobileHomePage() {
+  const navigate = useNavigate();
+  const servers = useServersStore((s) => s.servers);
+  const queryClient = useQueryClient();
+  const [search, setSearch] = useState("");
+  const [skinOpen, setSkinOpen] = useState(false);
+  const skinAnchorRef = useRef<HTMLDivElement>(null);
+
+  const fx = useFixture<ConsoleFixture>("m-home");
+  const fixtureSessions = fx.kind === "on" ? (fx.data.sessionsByServer ?? null) : null;
+  const fixtureHealth = fx.kind === "on" ? (fx.data.health ?? null) : null;
+  const health = useServersHealth(servers, fixtureHealth);
+
+  const sessionsQueries = useQueries({
+    queries: servers.map((server) => ({
+      queryKey: queryKeys.sessions(server.id),
+      enabled: fixtureSessions === null,
+      retry: 0,
+      refetchInterval: 15_000,
+      queryFn: () => listSessions(server),
+    })),
+  });
+
+  const groups = useMemo(() => {
+    const online = (serverId: string) => {
+      const index = servers.findIndex((s) => s.id === serverId);
+      return index >= 0 && health[index]?.kind === "ok";
+    };
+    return servers.map((server, index) => {
+      const items = (fixtureSessions?.[server.id] ?? sessionsQueries[index]?.data?.items ?? [])
+        .slice()
+        .sort((a, b) => (a.updated_at < b.updated_at ? 1 : -1));
+      const filtered = search
+        ? items.filter((item) => {
+            const hay = `${item.title} ${item.default_provider ?? ""} ${item.default_workdir ?? ""}`.toLowerCase();
+            return hay.includes(search.toLowerCase());
+          })
+        : items;
+      return { server, online: online(server.id), items: filtered, total: items.length };
+    });
+  }, [servers, health, fixtureSessions, sessionsQueries, search]);
+
+  const onlineCount = groups.filter((g) => g.online).length;
+  const totalSessions = groups.reduce((sum, g) => sum + g.total, 0);
+  const isEmpty = fixtureSessions !== null ? totalSessions === 0 : groups.every((g) => g.items.length === 0);
+  // 选中态 = 最近打开的会话（openedSessions 表头，设计稿 M2.14 的 dev-pipeline 条目）
+  const openedItems = useOpenedSessionsStore((s) => s.items);
+  const activeSid = openedItems.length > 0 ? openedItems[0].sid : null;
+
+  const refresh = () => {
+    for (const server of servers) {
+      void queryClient.invalidateQueries({ queryKey: queryKeys.sessions(server.id) });
+    }
+  };
+
   return (
-    <div style={{ padding: 16, color: "var(--text-dim)", fontFamily: "var(--font-mono)" }}>
-      HOME · M1 落地中
+    <div className={styles.page}>
+      <header className={styles.topbar}>
+        <div className={styles.logoGroup}>
+          <LogoMark17 />
+          <span className={styles.logoText}>
+            <span className={styles.logoTitle}>CONDUCTOR</span>
+            <span className={styles.logoSub}>/ podium v0.1.0</span>
+          </span>
+        </div>
+        <span className={styles.spacer} />
+        {/* 部分在线也用绿色（设计稿 M2.14：2/3 ONLINE 绿）；全离线才转红 */}
+        <span className={onlineCount > 0 ? styles.onlineBadge : `${styles.onlineBadge} ${styles.offline}`}>
+          <span className={styles.dot} />
+          {onlineCount}/{groups.length} ONLINE
+        </span>
+        <div className={styles.skinMenuAnchor} ref={skinAnchorRef}>
+          <button type="button" className={styles.iconBtn} aria-label="皮肤" onClick={() => setSkinOpen((v) => !v)}>
+            <Icon name="palette" size={15} />
+          </button>
+          {skinOpen ? <SkinMenu onClose={() => setSkinOpen(false)} /> : null}
+        </div>
+        <button type="button" className={styles.iconBtn} aria-label="刷新会话列表" onClick={refresh}>
+          <Icon name="refresh-cw" size={14} />
+        </button>
+        <button type="button" className={styles.iconBtn} aria-label="设置" onClick={() => navigate("/m/settings")}>
+          <Icon name="settings" size={15} />
+        </button>
+      </header>
+
+      <div className={styles.searchRow}>
+        <label className={styles.searchBox}>
+          <Icon name="search" size={12} />
+          <input
+            value={search}
+            onChange={(event) => setSearch(event.target.value)}
+            placeholder="search sessions…"
+            spellCheck={false}
+          />
+        </label>
+        {/* M1 bottom sheet（M3 阶段实装）：按钮先占位禁用态视觉 */}
+        <button type="button" className={styles.newBtn} disabled title="M3 实装">
+          <Icon name="plus" size={11} />
+          NEW SESSION
+        </button>
+      </div>
+
+      {isEmpty ? (
+        <div className={styles.empty}>
+          <Icon name="activity" size={40} />
+          <span className={styles.emptyTitle}>NO SESSIONS</span>
+          <span className={styles.emptyDesc}>
+            {"还没有任何会话"}
+            <br />
+            {"先新建一个空白会话开始"}
+          </span>
+        </div>
+      ) : (
+        <div className={styles.list}>
+          {groups.map((group) => (
+            <GroupBlock key={group.server.id} group={group} activeSid={activeSid} />
+          ))}
+        </div>
+      )}
+    </div>
+  );
+}
+
+function GroupBlock({
+  group,
+  activeSid,
+}: {
+  group: { server: ServerEntry; online: boolean; items: SessionItem[]; total: number };
+  activeSid: string | null;
+}) {
+  if (group.items.length === 0 && group.total === 0) {
+    return null;
+  }
+  return (
+    <section>
+      <div className={group.online ? styles.groupHead : `${styles.groupHead} ${styles.groupHeadOffline}`}>
+        <span className={styles.dot} style={{ background: groupDotColor(group.online) }} />
+        {group.server.name}
+        <span className={styles.count}>· {group.total}</span>
+        {group.online ? null : <span className={styles.count}>offline</span>}
+        <span className={styles.caret}>▾</span>
+      </div>
+      {/* offline 组收起（设计稿 M2.14：gpu-01 · 1 offline 只渲染组头） */}
+      {group.online
+        ? group.items.map((item) => (
+            <HomeSessionRow key={item.session_id} item={item} active={item.session_id === activeSid} />
+          ))
+        : null}
+    </section>
+  );
+}
+
+function HomeSessionRow({ item, active }: { item: SessionItem; active: boolean }) {
+  const status = statusLine(item);
+  const dot = sessionDot(item, false);
+  const sub = [
+    item.default_provider ?? "—",
+    item.default_workdir ? workdirName(item.default_workdir) : null,
+    formatRelativeDay(item.updated_at),
+  ]
+    .filter(Boolean)
+    .join(" · ");
+  return (
+    <div className={active ? `${styles.item} ${styles.itemActive}` : styles.item} role="button" tabIndex={-1}>
+      <div className={styles.itemTitleRow}>
+        <span className={styles.itemDot} style={{ background: DOT_COLOR[dot] }} />
+        <span className={styles.itemTitle}>{item.title}</span>
+        <span className={styles.itemTime}>{formatRelativeDay(item.updated_at)}</span>
+      </div>
+      <div className={styles.itemSub}>{sub}</div>
+      {status ? (
+        <div className={styles.itemStatus} style={{ color: status.color }}>
+          {status.text}
+        </div>
+      ) : null}
+    </div>
+  );
+}
+
+/** 皮肤下拉：三项内置皮肤（同 web TopBar 语义，存 conductor.skin） */
+function SkinMenu({ onClose }: { onClose: () => void }) {
+  const skin = useUiStore((s) => s.skin);
+  return (
+    <div className={styles.skinMenu} onClick={onClose}>
+      {SKINS.map((option) => (
+        <button
+          key={option}
+          type="button"
+          className={option === skin ? `${styles.skinItem} ${styles.skinItemActive}` : styles.skinItem}
+          onClick={() => applySkin(option)}
+        >
+          {option}
+        </button>
+      ))}
     </div>
   );
 }

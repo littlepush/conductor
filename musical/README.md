@@ -386,3 +386,7 @@ npm run visual:self
 ## 字体文件说明
 
 界面字体（JetBrains Mono / Inter / Noto Sans SC）经 `@fontsource` 本地内置（`styles/fonts.css` 引入，构建产物内是带哈希的 woff2/woff，unicode-range 分片按需加载），**离线可用、无 CDN 依赖**；只引入设计稿用到的字重。字体不开放用户自定义（design-tokens.md「字体」一节）。
+
+## Mobile 前端（/m 路由树）
+
+`docs` 详见 `designs/mobile/README.md` 与 `.opencode/plans/mobile-frontend-plan.md`（工作区）。要点：同一工程双路由树（web 原地不动，mobile 走 `#/m/*`，入口按 UA 自动分流，`conductor.platformPref` 存手动偏好）；store 与数据层单源共享，仅外壳分层。mobile 视觉基线：定稿图先跑 `node visual/prepare-mobile-benchmarks.mjs` 裁掉 iOS 系统区（顶 44 / 底 60），再 `npm run visual`（视口 390×740）；定稿图重导出后需重跑裁剪脚本。

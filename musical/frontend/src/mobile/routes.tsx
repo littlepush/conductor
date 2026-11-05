@@ -5,6 +5,15 @@ import { Navigate } from "react-router";
 import { MobileShell } from "./MobileShell";
 import { MobileHomePage } from "./home/MobileHomePage";
 
+/** 设置中心占位（M5 阶段实装根列表 + push 栈） */
+function MobileSettingsPlaceholder() {
+  return (
+    <div style={{ padding: 16, color: "var(--text-dim)", fontFamily: "var(--font-mono)" }}>
+      SETTINGS · M5 落地中
+    </div>
+  );
+}
+
 export const mobileRoutes = {
   path: "/m",
   element: <MobileShell />,
@@ -12,5 +21,6 @@ export const mobileRoutes = {
     // #/m 直开 → 首页；replace 避免多一步后退
     { index: true, element: <Navigate to="/m/home" replace /> },
     { path: "home", element: <MobileHomePage /> },
+    { path: "settings/*", element: <MobileSettingsPlaceholder /> },
   ],
 };
