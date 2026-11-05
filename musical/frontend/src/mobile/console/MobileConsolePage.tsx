@@ -17,6 +17,8 @@ import { useServersStore } from "../../stores/servers";
 
 import { MobileComposer } from "./MobileComposer";
 import { MobileSessionHeader } from "./MobileSessionHeader";
+import { SessionDrawer } from "./SessionDrawer";
+import { SessionMenu } from "./SessionMenu";
 import styles from "./MobileConsolePage.module.css";
 
 // /m/console/:sid 任务执行台（mobile 方案 M2）。
@@ -166,8 +168,11 @@ function MobileConsoleInstance({ server, sid }: { server: ServerEntry; sid: stri
   }, [server.id, sid]);
 
   const [timelineError, setTimelineError] = useState<string | null>(null);
+  const [drawerOpen, setDrawerOpen] = useState(false);
+  const [menuOpen, setMenuOpen] = useState(false);
   const timeline = useTimelineStore((s) => (sid ? s.sessions[`${server.id}/${sid}`] : undefined));
   const showTimeline = sid !== null && (serverOnline || fixtureTimeline !== null);
+  const navigate = useNavigate();
 
   return (
     <div className={styles.page}>
@@ -176,6 +181,25 @@ function MobileConsoleInstance({ server, sid }: { server: ServerEntry; sid: stri
         session={session}
         draftTemplate={draft.template}
         draftWorkdir={draft.workdir}
+        onDrawer={() => setDrawerOpen(true)}
+        onMenu={() => setMenuOpen(true)}
+      />
+      <SessionDrawer
+        open={drawerOpen}
+        onClose={() => setDrawerOpen(false)}
+        onNewSession={() => {
+          setDrawerOpen(false);
+          navigate("/m/home");
+        }}
+        currentSid={sid}
+        currentServerId={server.id}
+      />
+      <SessionMenu
+        open={menuOpen}
+        onClose={() => setMenuOpen(false)}
+        server={server}
+        session={session}
+        workdir={session?.default_workdir ?? draft.workdir}
       />
       {showTimeline ? (
         <div className={`${styles.timeline} overlay-scroll`}>

@@ -19,11 +19,15 @@ export function MobileSessionHeader({
   session,
   draftTemplate,
   draftWorkdir,
+  onDrawer,
+  onMenu,
 }: {
   server: ServerEntry;
   session: SessionDetail | null;
   draftTemplate: string | null;
   draftWorkdir: string;
+  onDrawer: () => void;
+  onMenu: () => void;
 }) {
   const fx = useFixture<ConsoleFixture>();
   const fixtureTemplateChip = fx.kind === "on" ? (fx.data.draftTemplateChip ?? null) : null;
@@ -35,7 +39,7 @@ export function MobileSessionHeader({
   return (
     <header className={styles.header}>
       <div className={styles.headerRow1}>
-        <button type="button" className={styles.iconBtn} aria-label="会话抽屉（M3）" disabled title="M3 实装">
+        <button type="button" className={styles.iconBtn} aria-label="会话抽屉" onClick={onDrawer}>
           ≡
         </button>
         <div className={styles.headerTitle}>
@@ -50,7 +54,7 @@ export function MobileSessionHeader({
         <button type="button" className={styles.iconBtn} aria-label="终端（M4）" disabled title="M4 实装">
           &gt;_
         </button>
-        <button type="button" className={styles.iconBtn} aria-label="会话菜单（M3）" disabled title="M3 实装">
+        <button type="button" className={styles.iconBtn} aria-label="会话菜单" onClick={onMenu}>
           ⋯
         </button>
       </div>
