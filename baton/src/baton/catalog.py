@@ -15,6 +15,7 @@ catalog 条目字段：
     metadata_collectors  采集通道声明（有序，首个为主通道；空 = 不支持 metadata 采集）
     default_mode  acp 模式专用：无 --agent 时建会话后默认切换的模式（如 yolo）
     auth_probe    安装探测通过后追加的登录态探测实现名（目前仅 "kimi"）
+    usage_telemetry  turn 结束后从 agent 本地遥测补齐计费 token 的实现名（目前仅 "kimi-wire"）
 
 可执行文件的解析顺序固定三层（设计决定 D-7）：本地覆盖（配置里的路径）>
 环境变量 BATON_PROVIDER_BIN_<provider 名大写> > PATH 查找。三层全失败时报错
@@ -72,6 +73,11 @@ class ProviderEntry:
     default_mode: str | None = None
     # 安装探测通过后追加的登录态探测实现名（唯一合法值由 providers 层维护）。
     auth_probe: str | None = None
+    # turn 结束后从 agent 本地遥测补齐计费 token（input_tokens / output_tokens）
+    # 的实现名（唯一合法值由 providers 层维护）。缺省 None：不读任何本地遥测，
+    # usage 只来自 ACP 通道数据，行为与没有这个字段完全一致。kimi 声明
+    # "kimi-wire"：读取其本地 wire.jsonl（providers/kimi_telemetry.py）。
+    usage_telemetry: str | None = None
 
 
 # 内置 catalog：随代码发布，由我们维护。凭空新增 catalog 外 provider 是被禁止的
@@ -127,6 +133,10 @@ CATALOG: dict[str, ProviderEntry] = {
         metadata_collectors=("acp",),
         default_mode="yolo",
         auth_probe="kimi",
+        # kimi 不经 ACP 提供计费 token（应答只有 stopReason），turn 结束后从
+        # 其本地遥测 wire.jsonl 补齐 input_tokens / output_tokens
+        # （providers/kimi_telemetry.py）。
+        usage_telemetry="kimi-wire",
     ),
 }
 
