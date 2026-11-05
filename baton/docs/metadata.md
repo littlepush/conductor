@@ -144,6 +144,13 @@ zcode 双通道注记（Issue #38）：模型清单以主通道（账号快照�
 个人自配第三方 provider 模型，内置静态套餐目录（builtinProviderModelRules）
 是所有可能套餐的超集，不代表用户可用，不进清单。
 
+kimi 双通道注记（Issue #64）：skills 无 ACP 来源（主通道结构性恒空），
+补充通道 kimi-fs 负责产出 skills——扫描 kimi 专属目录
+（`$KIMI_CODE_HOME/skills/`，缺省 `~/.kimi-code/skills/`）与跨工具共享目录
+`~/.agents/skills/`（目录与扁平两种形态），并解析启用插件的技能（id 带
+`<插件id>:` 前缀，对齐 kimi 会话内的限定名）；主通道 acp 照常产 models /
+agents / commands / thought_levels。
+
 ## 5. scope 语义（全局 / 项目）
 
 - **不传 `--workdir`**：两个通道都以**中立目录**为 location——
@@ -190,6 +197,7 @@ error.code 映射（两条路径分工，容易混淆，特此点明）：
 | `opencode-server` | `metadata/opencode_server.py` | 补充通道 | `"opencode-server"` |
 | `zcode-rpc` | `metadata/zcode_rpc.py` | 主通道 | `"zcode-rpc"`（create 前推账号快照） |
 | `zcode-fs` | `metadata/zcode_fs.py` | 补充通道 | `"zcode-fs"`（skills/commands + 用户自配第三方 provider 模型） |
+| `kimi-fs` | `metadata/kimi_fs.py` | 补充通道 | `"kimi-fs"`（skills：用户级双目录 + 启用插件，磁盘发现） |
 
 未知 / 未实现的通道名在 `build_metadata_collectors` 报 StartupCheckError
 （退出码 2）。
@@ -211,4 +219,6 @@ error.code 映射（两条路径分工，容易混淆，特此点明）：
 
 接入其他 ACP agent：catalog 条目声明 `("acp",)` 即可获得 models /
 primary agents / commands 的采集能力（skills 恒空，如实输出）——这正是
-「统一入口 + 分流」预留的扩展点。补充通道按 agent 专属协议另行实现。
+「统一入口 + 分流」预留的扩展点。kimi 已随 kimi-fs 补充通道具备 skills
+采集（Issue #64）；后续 ACP agent 的 skills 采集按该 agent 专属的磁盘布局
+另配补充通道。

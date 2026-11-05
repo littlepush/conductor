@@ -40,11 +40,13 @@ baton/src/baton/
 ├── turn.py                # 单 turn 状态机 + 父进程死亡检测 + SIGTERM 入口
 ├── metadata/              # 能力探测（baton metadata，只读、零存储；契约见 docs/metadata.md）
 │   ├── model.py           # 数据模型与 JSON 序列化唯一权威定义 + 归一 / 截断公共实现
-│   ├── collector.py       # MetadataCollector 协议 + 按声明路由 + 通道错误类型
+│   ├── collector.py       # MetadataCollector 协议 + 按声明路由（五通道）+ 通道错误类型
 │   ├── acp_collector.py   # ACP 主通道（复用协议层三件套，不走 Provider/Session）
 │   ├── opencode_server.py # opencode 补充通道（临时 serve 实例 + HTTP API）
 │   ├── zcode_rpc.py       # zcode 主通道（spawn app-server，create 应答 settings 快照）
-│   ├── zcode_fs.py        # zcode 补充通道（skills/commands 磁盘发现，models 走共享层）
+│   ├── zcode_fs.py        # zcode 补充通道（skills/commands 磁盘发现，models 走共享层；frontmatter 解析走公共层）
+│   ├── kimi_fs.py         # kimi 补充通道（skills 磁盘发现：用户级双目录 + 启用插件）
+│   ├── skill_md.py        # SKILL.md frontmatter 解析（含块标量）与技能目录扫描的公共实现（kimi-fs / zcode-fs 共用）
 │   ├── merge.py           # 多通道合成规则纯函数（类别权威 + 并集补齐 + 来源标注）
 │   └── render.py          # 人类可读 / JSON 双格式渲染
 ├── upstream/

@@ -357,6 +357,21 @@ node nvm v24.21.0。
 - 根因与方案详见 Issue #38；磁盘补充通道自本次修复起只保留用户自配第三方
   provider 两层，内置静态套餐目录不再进模型清单。
 
+#### 修复复测（2026-11-05，Issue #64）
+
+frontmatter 块标量解析修复的 zcode 通道复测（zcode-fs 换用与 kimi-fs 共用的
+公共解析器，扫描规则不变）：
+
+- `baton metadata zcode --json`：skills 仍为 7 条（computer-use、gitlab-ci、
+  glab-cli、inner-k8s、jargon-blocklist、pen-design、playwright-cli），
+  `ok: true`、warnings 为空；
+- pen-design 的 description 由修复前的 `">"`（块标量标记本身）纠正为归一后的
+  完整描述文本；其余 6 个单行 description 技能输出不变；
+- `$` 命令投影数量不变：7 条投影与 7 条 skills 一一对应（主通道
+  slashCommands 10 条不受影响）；
+- 根因与方案详见 Issue #64（私有逐行解析器不支持 YAML 块标量，公共化后
+  kimi-fs 与 zcode-fs 共用一份实现）。
+
 ## 实测记录：kimi 2.1.1（2026-10-20 复验）
 
 实测环境：macOS，kimi code CLI 2.1.1（`~/.kimi-code/bin/kimi acp`），官方安装位置，
@@ -407,6 +422,48 @@ kimi 的 `available_commands_update` 晚于 session/new 应答到达（实测应
 `COMMAND_NOTIFICATION_GRACE_SECONDS = 1.5` 秒（读循环仍在跑，期间到达的通知自然
 进入列表；睡满即止，不无限等）。应答前已收到通知的 provider（opencode）不进入
 等待，无额外代价。
+
+### skills 磁盘采集（kimi-fs 补充通道，kimi 2.4.1 实测）
+
+kimi 的 skills 无 ACP 来源（主通道结构性恒空），由补充通道 kimi-fs 从磁盘
+采集（Issue #64，2026-11-05 实测，`baton metadata kimi --json` 全程
+`ok: true`、warnings 为空）。扫描源与顺序（先到者优先，同名去重）：
+
+1. `$KIMI_CODE_HOME/skills/`（缺省 `~/.kimi-code/skills/`；环境变量未设或为
+   空串时按未设置处理，与下文「登录探测判据」的判据完全一致）；
+2. `~/.agents/skills/`（跨工具共享目录，固定真实系统主目录，不随
+   `KIMI_CODE_HOME` 转移）；
+3. 启用插件的技能（`$KIMI_CODE_HOME/plugins/installed.json` 声明顺序逐个
+   解析，仅 `enabled: true` 参与）。
+
+12 条对账（2026-11-05 本机快照，与当次 kimi 会话内 `/skill:` 清单的前 12 条
+逐条一致；会话清单另含 3 个 kimi 内置技能——check-kimi-code-docs /
+update-config / write-goal，属 kimi CLI 自身能力，不在用户级采集范围）：
+
+| id | 来源 |
+| --- | --- |
+| gitlab-ci / glab-cli / inner-k8s / jargon-blocklist / pen-design / playwright-cli / pmo-routing-rules | 共享目录（7，裸名） |
+| kimi-datasource:kimi-datasource | 插件 kimi-datasource（manifest 无 skills 键 → 根级 SKILL.md 是唯一技能根） |
+| kimi-cu:kimi-cu / kimi-cu:cu-drawing | 插件 kimi-cu（skills 字符串 `"./skills/"` → 技能父目录逐子目录） |
+| modern-web-guidance:modern-web-guidance / modern-web-guidance:chrome-extensions | 插件 modern-web-guidance（skills 数组两个路径，各为一个技能目录） |
+
+插件技能 id 带 `<插件id>:` 前缀（kimi 会话内以限定名列出与调用，裸名解析不到
+插件技能）；description 不带前缀。
+
+插件 manifest 的 skills 字段三形态实测（2026-11-05 三插件归纳）：字符串指向
+技能父目录（不含 SKILL.md 时逐子目录收录）；数组逐个路径（目录直接含
+SKILL.md 时收录为一个技能）；省略时插件根的 SKILL.md 是唯一技能根。前两种
+显式形态被同一条规则覆盖：`<插件根>/<路径>` 直接含 SKILL.md 即技能目录，
+否则当技能父目录逐直接子目录收录。
+
+**installed.json 的 root 字段恒为绝对路径**（2026-11-05 三插件实测）——采集层
+原样交给路径处理，不做相对路径解析；将来版本若出现其他形态，按本记录复核。
+
+块标量样本：本机 12 个技能的 SKILL.md 中 5 个使用 YAML 块标量 description
+（共享目录 1 个 pen-design 用 `>`，插件 4 个——kimi-datasource 与 kimi-cu 用
+`|`、modern-web-guidance 与 chrome-extensions 用 `>`）。修复前的逐行解析器
+把值解析成标记本身（如 pen-design 的 description 输出 `">"`，块内正文行还被
+误拆成独立键值对）；修复后输出归一后的完整文本。
 
 ### 登录探测判据（auth_probe=kimi）
 
