@@ -65,3 +65,18 @@ def test_gitlab_ci_excludes_release_branch_from_mr_pipelines() -> None:
         "exclusion must match the MR source branch (CI_COMMIT_BRANCH is unset "
         "in merge request pipelines)"
     )
+
+
+def test_bump_tag_waits_for_mergeability_before_merging() -> None:
+    """The script must wait for mergeability before calling the merge API.
+
+    GitLab computes merge_status asynchronously after a merge request is
+    created; for the first seconds it reports "checking" and a merge call
+    in that window fails with 422 "Branch cannot be merged". The script
+    must poll merge_status first and retry the merge on transient failures.
+    """
+    content = BUMP_TAG.read_text(encoding="utf-8")
+    assert '"merge_status"' in content, "mergeability poll missing before merge"
+    assert "checking" in content, "checking-state guard missing"
+    assert "Branch cannot be merged" in content, "merge 422 explanation missing"
+    assert "MERGED_OK" in content, "merge retry loop missing"

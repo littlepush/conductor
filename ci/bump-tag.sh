@@ -218,10 +218,33 @@ if [ -z "$MR_IID" ]; then
     exit 1
 fi
 
+# GitLab 在 MR 创建后异步计算可合入状态，刚创建的头几秒里 merge_status 是
+# checking，此时调合入接口会返回 422 "Branch cannot be merged"，先轮询等它算完
+for _ in $(seq 1 24); do
+    MERGE_STATUS=$(glab api "projects/$PROJECT_ID_ENC/merge_requests/$MR_IID" \
+        | grep -oE '"merge_status" *: *"[a-z_]+"' | head -n 1 | sed 's/.*: *"//; s/"$//')
+    if [ -n "$MERGE_STATUS" ] && [ "$MERGE_STATUS" != "checking" ] && [ "$MERGE_STATUS" != "unset" ]; then
+        break
+    fi
+    sleep 5
+done
+
+# 合入：偶发的 422 做几次重试（每次间隔 10 秒），仍失败才报错保留现场
 echo "正在 squash 合入发版 MR !${MR_IID} ..."
-if ! glab mr merge "$MR_IID" --squash --remove-source-branch \
-        -m "chore(release): ${TAG}" --yes; then
-    echo "错误：MR 合入失败，发版分支 ${RELEASE_BRANCH} 已保留，请人工处理：" >&2
+MERGE_OUTPUT=""
+MERGED_OK=0
+for _ in $(seq 1 5); do
+    if MERGE_OUTPUT=$(glab mr merge "$MR_IID" --squash --remove-source-branch \
+            -m "chore(release): ${TAG}" --yes 2>&1); then
+        MERGED_OK=1
+        break
+    fi
+    sleep 10
+done
+if [ "$MERGED_OK" != "1" ]; then
+    echo "错误：MR 合入失败（重试 5 次仍失败），最后输出：" >&2
+    echo "${MERGE_OUTPUT}" >&2
+    echo "发版分支 ${RELEASE_BRANCH} 已保留，请人工处理：" >&2
     echo "  https://code.impush.cc/${PROJECT_PATH}/-/merge_requests/${MR_IID}" >&2
     exit 1
 fi
