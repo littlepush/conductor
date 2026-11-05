@@ -308,8 +308,17 @@ turn 终态帧豁免）；后端内部 turn（换 turnId）事件丢弃直至其
   runtime headers 诚实拒绝；OAuth token 过期且 GUI 久未登录刷新的机器仍
   不可用——probe 只做离线判定（看登录 family 与 token 新鲜度），换取失败
   由 turn 阶段如实报错；
-- 子代理内部工具调用无区分信号，如实归主流（opencode 的 `_meta` 私有信号
-  zcode 不提供）；后台任务卡片（Agent 铸新卡 / 后台 Bash 复用启动卡）已实现；
+- 子代理内部工具调用的区分信号（2026-11-05 修正，原结论「无区分信号」有误）：
+  信号存在——zcode 把子代理工具帧转发到父会话事件流，载荷带
+  `source="subagent"` / `agentId` / `agentType` / `childSessionId` /
+  `description`，callId 改写为 `tool_subagent_<agentId>_<childToolCallId>`；
+  生命周期帧（spawned / stopped）映射成通用 `session.updated`（载荷带
+  `agentId` + `childSessionId` + `description`）。此前调研只核对了请求方向
+  （人工请求载荷确实无信号）与事件类型枚举（生命周期帧无专属类型名，从
+  枚举看像不存在），漏了载荷内容。翻译层已按载荷归并归属（`events.py` 的
+  `_subagent_meta` + 生命周期帧登记标签，经 `ZcodePatch` 读出）；子代理的
+  **文本流**不转发（仅工具与授权），chunk 归属确实做不到；后台任务卡片
+  （Agent 铸新卡 / 后台 Bash 复用启动卡）已实现；
 - metadata 采集无技能正文（裁剪原则）；`state.updated` / `turn.steer*` /
   `turn.terminal` / `session.titleUpdated` 安静忽略（前向兼容）。
 
@@ -371,6 +380,37 @@ frontmatter 块标量解析修复的 zcode 通道复测（zcode-fs 换用与 kim
   slashCommands 10 条不受影响）；
 - 根因与方案详见 Issue #64（私有逐行解析器不支持 YAML 块标量，公共化后
   kimi-fs 与 zcode-fs 共用一份实现）。
+
+#### 子代理归属实测（2026-11-05， podium 会话 cs_01m6nhe07 的三个 Explore 子代理）
+
+排障起点：podium 时间线里子代理的 Bash / Read 工具调用与主 agent 混流
+（envelope `subagent` 恒 null），musical 无法分组；桌面 GUI 同一会话能按子代理
+分组呈现。对照 zcode.cjs（/Applications/ZCode.app/Contents/Resources/glm/
+zcode.cjs）源码与本机 zcode 数据库（`~/.zcode/cli/db/db.sqlite`、
+`~/.zcode/cli/agents/`）逐段核实：
+
+- **转发机制**：zcode 内部 `mirrorSubagentToolEvent` 把子代理的每次工具调用
+  重新发布到父会话事件流——载荷补 `source="subagent"`、`agentId`、`agentType`、
+  `childSessionId`、`childToolCallId`、`parentToolCallId`、`description`，
+  `toolCallId` 改写为 `tool_subagent_<agentId>_<childToolCallId>`；
+- **协议定义**：wire 层 tool.updated 载荷结构（zod `$ge`）明确含上述可选字段；
+- **生命周期帧**：SubagentSpawned / SubagentStopped 在事件类型映射函数里走
+  default 分支变成通用 `session.updated`（无专属类型名），载荷原样透传
+  （agentId / agentType / childSessionId / description / status / error）；
+- **podium 实证**：events 表该时段 tool_call 的 `tool_call_id` 形如
+  `tool_subagent_agent_38a201bd-…_call_55cf65bd…`——身份一直随帧到达 baton；
+- **文本流不转发**：`mirrorSubagentToolEvent` 只镜像工具与授权两类事件，
+  子代理的模型文本流不进父会话事件流（该时段 podium 无子代理 chunk 与
+  桌面行为一致）；
+- **本地存储**（GUI 会话列表 / 恢复用，事件流不依赖）：zcode 数据库 session
+  表每个子代理一行（`parent_id` 指向父会话、`task_type='subagent_child'`），
+  `~/.zcode/cli/agents/<父会话id>/agent_<uuid>/metadata.json` 含
+  agentId / childSessionId / parentToolUseId / profileId / status / usage。
+
+修复：翻译层（`events.py`）读载荷信号归并进 update 的 `_meta`
+（键 `zcode/child-agent`），生命周期帧先到先登记「agentId → 标签」
+（description → agentType → agentId 前缀），`ZcodePatch.interpret_meta`
+读出标签 → envelope `subagent`；单测见 `tests/test_zcode_events.py`。
 
 ## 实测记录：kimi 2.1.1（2026-10-20 复验）
 

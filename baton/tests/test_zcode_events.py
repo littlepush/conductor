@@ -297,3 +297,178 @@ def test_unknown_event_types_ignored() -> None:
     for etype in ("state.updated", "turn.steerQueued", "turn.terminal", "session.titleUpdated"):
         outcome = translator.handle({"type": etype, "payload": {}})
         assert outcome.updates == [] and outcome.turn is None
+
+
+# ---- 子代理归属（tool.updated 的 source/agentId → _meta，ZcodePatch 读标签）----
+
+
+def session_updated(**payload) -> dict:
+    return {"type": "session.updated", "payload": payload}
+
+
+AGENT_ID = "agent_38a201bd-56de-40f9-9755-900a5183f7bb"
+# zcode 转发子代理工具时改写的 callId：tool_subagent_<agentId>_<childToolCallId>
+MIRRORED_CALL_ID = f"tool_subagent_{AGENT_ID}_call_55cf65bd816b4b5e8d2512b1"
+
+
+def subagent_tool_frame(tkind: str, **extra) -> dict:
+    return {
+        "type": "tool.updated",
+        "payload": {
+            "kind": tkind,
+            "toolCallId": MIRRORED_CALL_ID,
+            "source": "subagent",
+            "agentId": AGENT_ID,
+            "agentType": "Explore",
+            "childSessionId": f"sess_subagent_{AGENT_ID}",
+            "childToolCallId": "call_55cf65bd816b4b5e8d2512b1",
+            "parentToolCallId": "call_d6abe8cfe1204f8d9b2fa1d5",
+            "description": "Explore podium human-input paths",
+            **extra,
+        },
+    }
+
+
+def test_subagent_tool_frames_carry_meta() -> None:
+    """子代理转发的工具帧 → 每个 update 挂 _meta（标签取载荷 description）。"""
+    translator = ZcodeEventTranslator()
+    assert translator.handle(turn_started()).updates == []
+
+    updates = translator.handle(
+        subagent_tool_frame("scheduled", toolName="Grep", input={"pattern": "decline"})
+    ).updates
+    assert updates == [
+        {
+            "sessionUpdate": "tool_call",
+            "toolCallId": MIRRORED_CALL_ID,
+            "title": "Grep",
+            "kind": "search",
+            "status": "pending",
+            "rawInput": {"pattern": "decline"},
+            "_meta": {
+                "zcode/child-agent": {
+                    "agentId": AGENT_ID,
+                    "label": "Explore podium human-input paths",
+                    "childSessionId": f"sess_subagent_{AGENT_ID}",
+                    "parentToolCallId": "call_d6abe8cfe1204f8d9b2fa1d5",
+                }
+            },
+        }
+    ]
+    # 后续帧（result）同样带 _meta
+    updates = translator.handle(subagent_tool_frame("result", result="done")).updates
+    assert updates[-1]["_meta"]["zcode/child-agent"]["label"] == "Explore podium human-input paths"
+
+
+def test_subagent_tool_frame_without_description_uses_agent_type() -> None:
+    """载荷缺 description 时标签退到 agentType，再退到 agentId 前缀。"""
+    translator = ZcodeEventTranslator()
+    frame = subagent_tool_frame("scheduled", toolName="Read")
+    del frame["payload"]["description"]
+    updates = translator.handle(frame).updates
+    assert updates[0]["_meta"]["zcode/child-agent"]["label"] == "Explore"
+
+    frame2 = subagent_tool_frame("scheduled", toolName="Read")
+    frame2["payload"]["toolCallId"] = f"tool_subagent_{AGENT_ID}_call_ff00"
+    del frame2["payload"]["description"]
+    del frame2["payload"]["agentType"]
+    updates = translator.handle(frame2).updates
+    assert updates[0]["_meta"]["zcode/child-agent"]["label"] == AGENT_ID[:12]
+
+
+def test_subagent_lifecycle_registers_label() -> None:
+    """生命周期帧（映射成 session.updated 的 spawned）先登记标签，工具帧优先用它。"""
+    translator = ZcodeEventTranslator()
+    assert (
+        translator.handle(
+            session_updated(
+                agentId=AGENT_ID,
+                agentType="Explore",
+                childSessionId=f"sess_subagent_{AGENT_ID}",
+                description="Explore podium human-input paths",
+                background=False,
+            )
+        ).updates
+        == []
+    )
+    # 工具帧自身的 description 缺席 / 不一致时，以登记表为准
+    frame = subagent_tool_frame("scheduled", toolName="Read")
+    updates = translator.handle(frame).updates
+    assert updates[0]["_meta"]["zcode/child-agent"]["label"] == "Explore podium human-input paths"
+
+
+def test_subagent_lifecycle_frame_emits_no_updates() -> None:
+    """生命周期帧本身不出 update，也不干扰 usage / taskId 两条既有路径。"""
+    translator = ZcodeEventTranslator()
+    assert (
+        translator.handle(
+            session_updated(
+                agentId=AGENT_ID,
+                childSessionId=f"sess_subagent_{AGENT_ID}",
+                status="completed",
+            )
+        ).updates
+        == []
+    )
+    usage = translator.handle(
+        {
+            "type": "session.updated",
+            "payload": {"usage": {"inputTokens": 99}, "contextWindow": 1000},
+        }
+    ).updates
+    assert usage == [{"sessionUpdate": "usage_update", "used": 99, "size": 1000}]
+
+
+def test_plain_tool_frames_have_no_meta() -> None:
+    """主 agent 的工具帧不带 _meta（不做假归属）。"""
+    translator = ZcodeEventTranslator()
+    updates = translator.handle(
+        tool_updated("scheduled", "call_1", toolName="Read", input={"path": "/a"})
+    ).updates
+    assert updates and "_meta" not in updates[0]
+
+
+def test_zcode_patch_interprets_child_agent_meta() -> None:
+    """ZcodePatch 读 _meta 里的子代理标签；别的形态返回 None。"""
+    from baton.providers.zcode.patch import ZcodePatch
+
+    patch = ZcodePatch()
+    assert (
+        patch.interpret_meta({"zcode/child-agent": {"agentId": AGENT_ID, "label": "探查 podium"}})
+        == "探查 podium"
+    )
+    assert patch.interpret_meta({"opencode/child-session": {"id": "s1"}}) is None
+    assert patch.interpret_meta({}) is None
+
+
+def test_normalizer_zcode_subagent_end_to_end() -> None:
+    """翻译器 + Normalizer(patch=ZcodePatch()) → tool_call 事件带 subagent 标签。"""
+    from baton.providers.acp.normalizer import Normalizer
+    from baton.providers.base import TurnContext
+    from baton.providers.zcode.patch import ZcodePatch
+
+    translator = ZcodeEventTranslator()
+    normalizer = Normalizer(
+        ctx_session_id="cs_1",
+        provider="zcode",
+        baton_instance="baton@test/01",
+        agent_session_id="sess_x",
+        workdir="/ws",
+        patch=ZcodePatch(),
+    )
+    turn = TurnContext(session_id="cs_1", provider="zcode")
+    translator.handle(turn_started())
+    for frame in (
+        session_updated(
+            agentId=AGENT_ID,
+            agentType="Explore",
+            childSessionId=f"sess_subagent_{AGENT_ID}",
+            description="Explore podium human-input paths",
+        ),
+        subagent_tool_frame("scheduled", toolName="Grep", input={"pattern": "decline"}),
+    ):
+        for update in translator.handle(frame).updates:
+            events = normalizer.handle_update(update, turn)
+            for event in events:
+                if event.event == "tool_call":
+                    assert event.subagent == "Explore podium human-input paths"

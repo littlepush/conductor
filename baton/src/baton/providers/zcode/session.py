@@ -58,6 +58,7 @@ from baton.providers.zcode.account import coding_plan_request_auth
 from baton.providers.zcode.disk_models import _default_home
 from baton.providers.zcode.events import TurnOutcome, ZcodeEventTranslator
 from baton.providers.zcode.modes import DEFAULT_MODE, MODE_VOCABULARY
+from baton.providers.zcode.patch import ZcodePatch
 from baton.providers.zcode.resolve import (
     BUILTIN_PROVIDER_ENV,
     ZcodeLaunch,
@@ -693,6 +694,9 @@ class ZcodeSession:
             baton_instance=self._baton_instance,
             agent_session_id=self.agent_session_id,
             workdir=self._workdir,
+            # 子代理归属（tool.updated 的 source/agentId → _meta）经补丁翻译，
+            # 与 opencode 的 _meta 私有信号同一条通道
+            patch=ZcodePatch(),
         )
         # 去重的键要用到 session id：同一进程内固定，绑定一次即可
         self._human_gate.bind_session(turn.session_id)
@@ -840,7 +844,9 @@ class ZcodeSession:
     def _human_request_event(self, request: HumanRequest, turn: TurnContext) -> BatonEvent:
         """人工请求事件（协议文档 §4.2 的载荷形态）。
 
-        zcode 的请求载荷没有子代理信号：subagent 如实保持 None，不做假归属。
+        zcode 的人工请求载荷没有子代理信号（事件方向有——tool.updated 的
+        source/agentId，见 events 翻译层；请求方向实测未见）：subagent 如实
+        保持 None，不做假归属。
         """
         return make_event(
             EVENT_HUMAN_REQUEST,

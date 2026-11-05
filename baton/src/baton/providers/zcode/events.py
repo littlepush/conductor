@@ -22,6 +22,14 @@ acp/normalizer.Normalizer 归一化（消息分段、工具行为判定、target
 - turn.completed / turn.failed 按 turnId 归属校验后才算本 turn 终态；
 - model.streaming 的 tool_call 帧只缓存 toolName / input：zcode 先流式声明
   工具入参，随后 tool.updated scheduled 帧的 input 可能省略，用缓存补齐。
+
+子代理归属（zcode.cjs 实测，2026-11-05）：子代理的工具调用被后端转发到父
+会话事件流（tool.updated 载荷带 source="subagent" / agentId / agentType /
+childSessionId / description），生命周期帧（spawned / stopped）映射成通用的
+session.updated（载荷带 agentId + childSessionId + description）。翻译层把
+归属归并进 update 的 _meta（键 zcode/child-agent，ZcodePatch 读出标签），
+子代理的工具卡由此带上 envelope.subagent；子代理的文本流不转发（仅工具与
+授权），无需处理。
 """
 
 from __future__ import annotations
@@ -29,6 +37,8 @@ from __future__ import annotations
 import json
 from dataclasses import dataclass, field
 from typing import Any
+
+from baton.providers.zcode.patch import ZCODE_CHILD_AGENT_META
 
 # zcode toolName → ACP ToolKind（粗分类提示；精细的 action 判定由 toolmap 按名字做）
 _TOOL_KIND_MAP: dict[str, str] = {
@@ -164,6 +174,9 @@ class ZcodeEventTranslator:
         self._tool_names: dict[str, str] = {}
         self._tool_inputs: dict[str, Any] = {}
         self._background_calls: set[str] = set()
+        # 子代理登记表（agentId → 标签）：生命周期帧（session.updated）先到、
+        # 转发的工具帧后到（同一事件流按序），工具帧据此取标签
+        self._agent_labels: dict[str, str] = {}
         self.background = BackgroundTaskTracker(self._background_calls)
 
     def handle(self, event: dict) -> TranslationOutcome:
@@ -202,6 +215,9 @@ class ZcodeEventTranslator:
         if etype == "tool.updated":
             return TranslationOutcome(updates=self._handle_tool_updated(payload))
         if etype == "session.updated":
+            # 子代理生命周期帧（spawned / stopped 映射成的通用类型）先登记标签；
+            # 非该形态的载荷（usage / taskId）不匹配登记条件，静默跳过
+            self._remember_subagent(payload)
             if "taskId" in payload:
                 return TranslationOutcome(updates=self.background.handle(payload))
             usage = payload.get("usage")
@@ -300,6 +316,15 @@ class ZcodeEventTranslator:
     # ---- 工具卡 ----
 
     def _handle_tool_updated(self, payload: dict) -> list[dict]:
+        """tool.updated → updates；子代理转发的帧给每个 update 挂 _meta 归属。"""
+        updates = self._tool_updates(payload)
+        meta = self._subagent_meta(payload)
+        if meta is not None:
+            for update in updates:
+                update["_meta"] = meta
+        return updates
+
+    def _tool_updates(self, payload: dict) -> list[dict]:
         tkind = str(payload.get("kind", ""))
         call_id = payload.get("toolCallId")
         if not isinstance(call_id, str) or not call_id:
@@ -424,3 +449,61 @@ class ZcodeEventTranslator:
         if tool_input is not None:
             update["rawInput"] = tool_input
         return update
+
+    # ---- 子代理归属 ----
+
+    def _remember_subagent(self, payload: dict) -> None:
+        """session.updated 载荷若是子代理生命周期帧，登记 agentId → 标签。
+
+        判定条件：agentId 与 childSessionId 都是非空字符串（usage 帧没有这两
+        个键，taskId 帧也没有；SubagentMessage 帧不带 childSessionId，不会
+        误登记）。标签取 description → agentType → agentId 前缀：description
+        是每次派生的任务描述，天然区分并行的同类型子代理。
+        """
+        agent_id = payload.get("agentId")
+        child_session_id = payload.get("childSessionId")
+        if not (isinstance(agent_id, str) and agent_id):
+            return
+        if not (isinstance(child_session_id, str) and child_session_id):
+            return
+        label = _subagent_label(
+            agent_id,
+            str(payload.get("agentType") or ""),
+            str(payload.get("description") or ""),
+        )
+        # 覆盖式登记：同一 agent 的 stopped 帧带 status 也走这里，标签以最新为准
+        self._agent_labels[agent_id] = label
+
+    def _subagent_meta(self, payload: dict) -> dict | None:
+        """tool.updated 载荷的子代理信号 → _meta；非子代理帧返回 None。
+
+        标签优先取登记表（生命周期帧先到）；登记缺席时按载荷自身字段现算
+        （source="subagent" 的帧自带 description / agentType，兜得住乱序）。
+        """
+        if payload.get("source") != "subagent":
+            return None
+        agent_id = payload.get("agentId")
+        if not (isinstance(agent_id, str) and agent_id):
+            return None
+        label = self._agent_labels.get(agent_id) or _subagent_label(
+            agent_id,
+            str(payload.get("agentType") or ""),
+            str(payload.get("description") or ""),
+        )
+        return {
+            ZCODE_CHILD_AGENT_META: {
+                "agentId": agent_id,
+                "label": label,
+                "childSessionId": str(payload.get("childSessionId") or ""),
+                "parentToolCallId": str(payload.get("parentToolCallId") or ""),
+            }
+        }
+
+
+def _subagent_label(agent_id: str, agent_type: str, description: str) -> str:
+    """子代理标签：description → agentType → agentId 前缀（都不会空手而归）。"""
+    if description:
+        return description
+    if agent_type:
+        return agent_type
+    return agent_id[:12]
