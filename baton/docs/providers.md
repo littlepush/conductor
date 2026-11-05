@@ -460,8 +460,8 @@ SKILL.md 时收录为一个技能）；省略时插件根的 SKILL.md 是唯一�
 原样交给路径处理，不做相对路径解析；将来版本若出现其他形态，按本记录复核。
 
 块标量样本：本机 12 个技能的 SKILL.md 中 5 个使用 YAML 块标量 description
-（共享目录 1 个 pen-design 用 `>`，插件 4 个——kimi-datasource 与 kimi-cu 用
-`|`、modern-web-guidance 与 chrome-extensions 用 `>`）。修复前的逐行解析器
+（`|` 三个——kimi-datasource、kimi-cu、modern-web-guidance；`>` 两个——
+共享目录的 pen-design 与插件的 chrome-extensions）。修复前的逐行解析器
 把值解析成标记本身（如 pen-design 的 description 输出 `">"`，块内正文行还被
 误拆成独立键值对）；修复后输出归一后的完整文本。
 
