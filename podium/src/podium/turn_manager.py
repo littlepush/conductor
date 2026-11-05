@@ -528,26 +528,28 @@ class TurnManager:
         choice: str,
         text: str,
         action: str = ACTION_ANSWER,
+        answers: list[str] | None = None,
     ) -> bool:
         """Deliver the decision command (answer / decline): send the human's decision back to the waiting agent.
 
-        action defaults to answer (choice + text); a decline carries neither
-        (both passed empty) — baton replies with the provider's decline form
-        (protocol doc §7.1.3). Returns False = no active connection (WS
-        dropped); the decision is stored in the context and resent by
-        flush_pending_answer after reconnect.
+        action defaults to answer (choice + text; answers carries the per-
+        question list of a multi-question request — protocol doc §3, optional
+        key, included only when present); a decline carries neither (all passed
+        empty) — baton replies with the provider's decline form (protocol doc
+        §7.1.3). Returns False = no active connection (WS dropped); the
+        decision is stored in the context and resent by flush_pending_answer
+        after reconnect.
         """
-        return await self.send_command(
-            ctx,
-            "human_request_resolve",
-            extra={
-                "job_id": ctx.job_id,
-                "request_id": request_id,
-                "action": action,
-                "choice": choice,
-                "text": text,
-            },
-        )
+        extra = {
+            "job_id": ctx.job_id,
+            "request_id": request_id,
+            "action": action,
+            "choice": choice,
+            "text": text,
+        }
+        if answers is not None:
+            extra["answers"] = list(answers)
+        return await self.send_command(ctx, "human_request_resolve", extra=extra)
 
     async def flush_pending_answer(self, ctx: ActiveTurn) -> bool:
         """Resend an answer that has not been delivered yet after a reconnect (an answer submitted while the WS was down must not be lost).
@@ -563,12 +565,14 @@ class TurnManager:
             job_row = await self._store.get_job(ctx.job_id)
             if job_row is None or job_row["status"] != "running":
                 return False
+        stored_answers = answer.get("answers")
         delivered = await self.deliver_human_answer(
             ctx,
             request_id=str(answer.get("request_id") or ""),
             choice=str(answer.get("choice") or ""),
             text=str(answer.get("text") or ""),
             action=str(answer.get("action") or ACTION_ANSWER),
+            answers=list(stored_answers) if isinstance(stored_answers, list) else None,
         )
         if delivered:
             answer["delivered"] = True

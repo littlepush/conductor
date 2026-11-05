@@ -32,6 +32,26 @@ QUESTION_REQUEST = {
     "options": ["PostgreSQL", "MySQL"],
 }
 
+MULTI_QUESTION_REQUEST = {
+    "request_id": "hr_m1",
+    "kind": "question",
+    "title": "Tool AskUserQuestion requires user interaction",
+    "description": "卡住的那一轮怎么处理？\n\n视觉对比基准怎么更新？",
+    "options": ["帮我取消", "我自己在界面点停止", "渲染结果重制基准", "只记偏差清单"],
+    "questions": [
+        {
+            "header": "卡住的轮次",
+            "question": "卡住的那一轮怎么处理？",
+            "options": ["帮我取消", "我自己在界面点停止"],
+        },
+        {
+            "header": "视觉基准",
+            "question": "视觉对比基准怎么更新？",
+            "options": ["渲染结果重制基准", "只记偏差清单"],
+        },
+    ],
+}
+
 PAUSE_PIPELINE = {
     "name": "pause-pipeline",
     "entry": "ask",
@@ -356,6 +376,79 @@ async def test_pause_wait_choice_validation_matrix(podium_config, tmp_path) -> N
         assert status == 409
         detail = await wait_turn_terminal(pod, session_id, turn_id)
         assert detail["status"] == "completed"
+
+
+@pytest.mark.asyncio
+async def test_pause_wait_multi_question_answers(podium_config, tmp_path) -> None:
+    """The multi-question full flow: the waiting request carries the per-question list; the
+    submit validates per question (count / membership / the legacy choice form rejected); the
+    answers list reaches the resolve command; the agent continues."""
+    script_dir = tmp_path / "orch-scripts"
+    resolve_dir = tmp_path / "resolves"
+    write_scripts(
+        script_dir,
+        {
+            "ask": [
+                {
+                    "human_request": MULTI_QUESTION_REQUEST,
+                    "human_request_decision_timeout": 30,
+                    "texts": ["拿到答案了"],
+                }
+            ],
+            "next": [{"texts": ["继续做完了"]}],
+        },
+    )
+    podium_config = orch_config(podium_config)
+    async with running_podium(
+        podium_config,
+        spawn_env={
+            "ORCH_SCRIPT_DIR": str(script_dir),
+            "ORCH_RESOLVE_DIR": str(resolve_dir),
+        },
+    ) as pod:
+        await create_template(pod, PAUSE_PIPELINE)
+        session_id = await make_session(pod.store, default_provider="fake")
+        turn_id = await publish(pod, session_id, tmp_path, "pause-pipeline")
+        job = await wait_job_status(pod, session_id, turn_id, "waiting_human")
+        # The waiting request keeps the per-question list (the client renders the grouped form from it)
+        assert job["waiting_request"]["questions"] == MULTI_QUESTION_REQUEST["questions"]
+        url = f"{pod.base_url}/api/sessions/{session_id}/turns/{turn_id}/human-input"
+        # The legacy choice form on a multi-question request -> 400 (zcode drops a bare
+        # answer on multi-question requests; reject here with a clear message instead)
+        status, _ = await http_json("POST", url, json={"choice": "帮我取消"})
+        assert status == 400
+        # Wrong count / a foreign question's option / an overall text -> 400
+        for payload in (
+            {"answers": ["帮我取消"]},
+            {"answers": ["帮我取消", "我自己在界面点停止"]},
+            {"answers": ["帮我取消", "只记偏差清单"], "text": "补充"},
+            {"answers": ["帮我取消", "  "]},
+        ):
+            status, _ = await http_json("POST", url, json=payload)
+            assert status == 400, payload
+        # A valid per-question submit -> 202 and the answers reach the resolve command
+        status, body = await http_json(
+            "POST", url, json={"answers": ["帮我取消", "只记偏差清单"]}
+        )
+        assert status == 202
+        assert body["status"] == "running"
+        resolve_file = resolve_dir / "ask.resolve.json"
+        for _ in range(100):
+            if resolve_file.exists():
+                break
+            await asyncio.sleep(0.1)
+        else:
+            raise AssertionError("回答决定未送达 baton")
+        frame = json.loads(resolve_file.read_text(encoding="utf-8"))
+        assert frame["cmd"] == "human_request_resolve"
+        assert frame["action"] == "answer"
+        assert frame["choice"] == ""
+        assert frame["text"] == ""
+        assert frame["answers"] == ["帮我取消", "只记偏差清单"]
+        assert frame["request_id"] == "hr_m1"
+        detail = await wait_turn_terminal(pod, session_id, turn_id)
+        assert detail["status"] == "completed"
+        assert detail["response"] == "继续做完了"
 
 
 @pytest.mark.asyncio

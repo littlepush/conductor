@@ -142,3 +142,27 @@
   opacity: 0.4;
   cursor: default;
 }
+
+/* 多问题分组（2026-11-05）：小标题用 dim 等宽注记（对齐头部 meta 的层级），
+   正文与单问题的 description 同层级，选项按钮复用 .option / .optionActive。 */
+.questionGroup {
+  margin-top: 12px;
+}
+
+.questionGroup:first-of-type {
+  margin-top: 10px;
+}
+
+.questionHeader {
+  font-family: var(--font-mono);
+  font-size: 9.5px;
+  letter-spacing: 1px;
+  color: var(--text-dim);
+}
+
+.questionText {
+  margin-top: 4px;
+  color: var(--text-secondary);
+  white-space: pre-wrap;
+  word-break: break-word;
+}

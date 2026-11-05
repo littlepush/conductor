@@ -86,6 +86,25 @@ class FormFields:
 
 
 @dataclass(frozen=True)
+class RequestQuestion:
+    """多问题请求里的单个问题（zcode 的 questions[] 条目）。
+
+    header 是问题的小标题，question 是问题正文，options 是该问题自己的
+    选项文字。zcode 回答多问题请求时按「问题正文 → 选中选项」映射应答
+    （§7.1.3），question 同时是应答键——正文为空的条目进不了 questions
+    （键会撞在一起，回不了答案），只并进旧的单问题呈现字段。
+    """
+
+    header: str
+    question: str
+    options: tuple[str, ...] = ()
+
+    def to_payload(self) -> dict:
+        """human_request 事件 data.questions[] 的条目（协议文档 §4.2）。"""
+        return {"header": self.header, "question": self.question, "options": list(self.options)}
+
+
+@dataclass(frozen=True)
 class HumanRequest:
     """归一后的人工请求：human_request 事件的 data 由此生成。
 
@@ -96,6 +115,11 @@ class HumanRequest:
     这个概念，取 None——去重时改走文本键（§7.1.6 的替代键）。subagent 是
     子代理归属（envelope 的 subagent 字段，决策 17）：只有能从请求载荷里
     翻译出该信号的通道才有值（opencode 实测可用），取不到如实为 None。
+    questions 只在 provider 一次请求带多个问题时非空（zcode 的
+    questions[]；opencode / kimi 一次只问一个，恒为空）：每问自带标题、
+    正文与选项，客户端按组呈现、逐问应答（answers）。旧的单问题字段
+    （title / description / options）照常填充（多问题时 options 是逐问
+    铺平的并集），老消费方不认识 questions 也能照旧工作。
     """
 
     request_id: str
@@ -107,10 +131,11 @@ class HumanRequest:
     form: FormFields | None = None
     tool_call_id: str | None = None
     subagent: str | None = None
+    questions: tuple[RequestQuestion, ...] = ()
 
     def to_payload(self) -> dict:
         """human_request 事件的 data（协议文档 §4.2 的载荷形态）。"""
-        return {
+        data = {
             "request_id": self.request_id,
             "kind": self.kind,
             "title": self.title,
@@ -118,6 +143,9 @@ class HumanRequest:
             "options": list(self.options),
             "tool_call_id": self.tool_call_id,
         }
+        if self.questions:
+            data["questions"] = [question.to_payload() for question in self.questions]
+        return data
 
     def find_option(self, choice: str) -> dict | None:
         """按选项文字找到 provider 的原始选项条目；对不上返回 None。"""
@@ -135,15 +163,18 @@ class HumanRequestDecision:
 
     action 有三个取值：
     - "terminate"：终止本轮（以专用错误码 -32001 应答 agent）；
-    - "answer"：给出答案让 agent 继续，choice 是选中的选项文字，text 是补充说明；
+    - "answer"：给出答案让 agent 继续。单问题请求用 choice（选中的选项
+      文字）+ text（补充说明）；多问题请求用 answers（逐问的选项文字，
+      顺序与请求的 questions 一致，每问必答）；
     - "decline"：拒绝该请求（不给答案，按各 provider 的拒绝形态应答 agent），
-      choice 与 text 恒为空——三个拒绝形态都没有自由文本字段，带内容的
+      choice / text / answers 恒空——三个拒绝形态都没有自由文本字段，带内容的
       decline 在 server 侧就该拦下（podium api.md）。
     """
 
     action: str
     choice: str = ""
     text: str = ""
+    answers: tuple[str, ...] = ()
 
 
 # ---- ACP 的归一与应答翻译（协议文档 §7.1.2 / §7.1.3）----
@@ -396,27 +427,45 @@ def _content_text(content: object) -> str:
 
 
 def normalize_zcode_user_input(params: dict, request_id: str) -> HumanRequest:
-    """zcode interaction/requestUserInput → 归一形态（提问类）。"""
+    """zcode interaction/requestUserInput → 归一形态（提问类）。
+
+    多问题：questions[] 每问一条（header / question / options），逐问保留
+    进 questions（客户端按组呈现、逐问应答）；旧的单问题字段照常填充
+    （description 是逐问正文拼接、options 是逐问选项铺平）——老消费方
+    不认识 questions 时的退化呈现与合并前完全一致。正文为空的条目进
+    不了 questions（zcode 多问题应答按问题正文做键，空正文没法回答案）。
+    """
     questions = params.get("questions")
     questions = questions if isinstance(questions, list) else []
     header = ""
     texts: list[str] = []
     labels: list[str] = []
     raw_options: list[dict] = []
+    grouped: list[RequestQuestion] = []
     for question in questions:
         if not isinstance(question, dict):
             continue
         if not header:
             header = str(question.get("header") or "")
         text = str(question.get("question") or "")
-        if text:
-            texts.append(text)
+        question_labels: list[str] = []
         options = question.get("options")
         for option in options if isinstance(options, list) else []:
             if not isinstance(option, dict):
                 continue
-            labels.append(str(option.get("label") or option.get("value") or ""))
+            label = str(option.get("label") or option.get("value") or "")
+            labels.append(label)
+            question_labels.append(label)
             raw_options.append(option)
+        if text:
+            texts.append(text)
+            grouped.append(
+                RequestQuestion(
+                    header=str(question.get("header") or ""),
+                    question=text,
+                    options=tuple(question_labels),
+                )
+            )
     title = str(params.get("prompt") or "") or header
     return HumanRequest(
         request_id=request_id,
@@ -425,6 +474,7 @@ def normalize_zcode_user_input(params: dict, request_id: str) -> HumanRequest:
         description="\n\n".join(texts),
         options=tuple(labels),
         raw_options=tuple(raw_options),
+        questions=tuple(grouped),
     )
 
 
@@ -451,10 +501,37 @@ def normalize_zcode_permission(params: dict, request_id: str) -> HumanRequest:
 def translate_zcode_user_input_answer(
     request: HumanRequest, decision: HumanRequestDecision
 ) -> dict:
-    """决定 → zcode 提问类应答：{"action": "accept", "content": {"answer": …}}。
+    """决定 → zcode 提问类应答。
 
-    该形态支持自由文本：选项文字与补充说明都放进 answer。
+    多问题请求（questions 非空且带逐问答案）：{"action": "accept",
+    "content": {"answers": {问题正文: 选中选项, …}}}——zcode 按问题正文取
+    每问的答案（裸的 content.answer 只在单问题请求生效，多问题时会被
+    整个丢弃、工具以「requires user answers」失败，2026-11-05 实测）。
+
+    单问题请求（或服务端只给了 choice）：{"action": "accept",
+    "content": {"answer": …}}——该形态支持自由文本：选项文字与补充说明
+    都放进 answer。
     """
+    if request.questions and (len(request.questions) > 1 or decision.answers):
+        if decision.text:
+            raise HumanRequestAnswerInvalid(
+                "多问题应答不支持整体补充说明（text）；补充意见请在服务端按问题给出"
+            )
+        if not decision.answers:
+            raise HumanRequestAnswerInvalid("多问题请求必须逐问给答案（answers）")
+        if len(decision.answers) != len(request.questions):
+            raise HumanRequestAnswerInvalid(
+                f"答案数量与问题数量不一致：{len(decision.answers)} != {len(request.questions)}"
+            )
+        answers: dict[str, str] = {}
+        # 数量在上一段已校验相等；strict=False 只为过静态检查
+        for question, chosen in zip(request.questions, decision.answers, strict=False):
+            if chosen not in question.options:
+                raise HumanRequestAnswerInvalid(
+                    f"选项不在问题「{question.question}」的可选范围内：{chosen}"
+                )
+            answers[question.question] = chosen
+        return {"action": "accept", "content": {"answers": answers}}
     answer = decision.choice
     if decision.text:
         answer = f"{answer}\n{decision.text}" if answer else decision.text
@@ -640,9 +717,11 @@ class HumanRequestGate:
         action: object,
         choice: object,
         text: object,
+        answers: object = None,
     ) -> bool:
         """执行 server 的决定命令。
 
+        answers 是多问题请求的逐问答案（可选，列表元素取字符串，其余丢弃）。
         返回 True 表示找到了对应的挂起请求并已唤醒等待方；False 表示找不到
         （迟到的决定，幂等回绝——不回错误给 agent）。
         """
@@ -651,10 +730,14 @@ class HumanRequestGate:
         pending = self._pending.get(request_id)
         if pending is None or pending.future.done():
             return False
+        grouped: tuple[str, ...] = ()
+        if isinstance(answers, list):
+            grouped = tuple(str(item) for item in answers if isinstance(item, str))
         decision = HumanRequestDecision(
             action=str(action) if isinstance(action, str) else "",
             choice=str(choice) if isinstance(choice, str) else "",
             text=str(text) if isinstance(text, str) else "",
+            answers=grouped,
         )
         pending.future.set_result(decision)
         if decision.action != "decline":
@@ -696,11 +779,21 @@ def replay_decision(
     - 上次是回答且那个选项仍在本次的选项里 → 原样重答该选项；
     - 上次是回答但那个选项已不在 → 以 -32001 应答，消息注明选项已变化
       （旧答案套不上新选项，继续等人工违背「不再问用户」的决定）。
+      多问题的逐问答案（answers）同理：任何一问的选项对不上就以 -32001
+      收尾（多问题决定的 choice 恒空，不走单问题的选项校验）。
     """
     if decision.action == "terminate":
         raise HumanRequestTerminated()
     if decision.action != "answer":
         raise HumanRequestAnswerInvalid(f"未知的决定动作：{decision.action}")
+    if decision.answers:
+        for question, chosen in zip(request.questions, decision.answers, strict=False):
+            if chosen not in question.options:
+                raise HumanRequestTerminated(
+                    f"选项已变化，无法复用上次的逐问答案"
+                    f"（问题「{question.question}」上次选的是「{chosen}」）；{TERMINATED_MESSAGE}"
+                )
+        return translate(request, decision)
     if decision.choice not in request.options:
         raise HumanRequestTerminated(
             f"选项已变化，无法复用上次的答案（上次选的是「{decision.choice}」）；{TERMINATED_MESSAGE}"

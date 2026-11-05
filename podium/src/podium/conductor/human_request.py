@@ -105,20 +105,54 @@ def waiting_request_payload(
     title: str,
     description: str,
     options: list[str],
+    questions: list[dict] | None = None,
 ) -> dict:
     """The original text of a waiting human request (written into the jobs.waiting_request_json column).
 
     request_id is the request identifier on the baton side: when answering, the
     answer is sent back to that suspended request by it; it is not exposed
-    externally (see waiting_request_view).
+    externally (see waiting_request_view). questions is the per-question list of
+    a multi-question request (each entry {header, question, options}; protocol
+    doc §5.2): kept as-is when present so the answer validation and the client
+    rendering can work per question; absent for single-question requests (the
+    legacy four fields carry the whole request).
     """
-    return {
+    payload = {
         "request_id": request_id,
         "kind": kind,
         "title": title,
         "description": description,
         "options": list(options),
     }
+    if questions:
+        payload["questions"] = [dict(question) for question in questions]
+    return payload
+
+
+def event_questions(data: dict) -> list[dict] | None:
+    """The per-question list of a multi-question human_request event (or None).
+
+    Only well-formed entries pass through (a question text and an options list):
+    baton guarantees the shape (protocol doc §5.2), the strip here is a guard
+    against a misbehaving producer so the wait never enters with unusable
+    questions (an unanswerable group would hang the submit validation).
+    """
+    raw = data.get("questions")
+    if not isinstance(raw, list):
+        return None
+    questions: list[dict] = []
+    for item in raw:
+        if not isinstance(item, dict):
+            continue
+        text = str(item.get("question") or "").strip()
+        raw_options = item.get("options")
+        options = [str(o) for o in raw_options] if isinstance(raw_options, list) else []
+        if not text or not options:
+            continue
+        questions.append(
+            {"header": str(item.get("header") or ""), "question": text, "options": options}
+        )
+    return questions or None
 
 
 def declared_waiting_request(step: dict) -> dict:
@@ -155,18 +189,23 @@ def declared_waiting_request(step: dict) -> dict:
 def waiting_request_view(payload: dict | None) -> dict | None:
     """The external presentation form of a waiting human request (the client renders the question UI from it).
 
-    Only the four fields kind / title / description / options; the internal
-    request_id is not exposed.
+    Only the four fields kind / title / description / options plus the optional
+    per-question list questions (multi-question requests; the client renders the
+    grouped form from it); the internal request_id is not exposed.
     """
     if not isinstance(payload, dict):
         return None
     options = payload.get("options")
-    return {
+    view = {
         "kind": str(payload.get("kind") or ""),
         "title": str(payload.get("title") or ""),
         "description": str(payload.get("description") or ""),
         "options": [str(item) for item in options] if isinstance(options, list) else [],
     }
+    questions = event_questions(payload)
+    if questions:
+        view["questions"] = questions
+    return view
 
 
 def choice_allowed(choice: str, options: list[str]) -> bool:

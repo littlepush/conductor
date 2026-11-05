@@ -35,6 +35,25 @@ const questionRequest: WaitingRequest = {
   options: ["PostgreSQL", "MySQL"],
 };
 
+const multiQuestionRequest: WaitingRequest = {
+  kind: "question",
+  title: "Tool AskUserQuestion requires user interaction",
+  description: "卡住的那一轮怎么处理？\n\n视觉对比基准怎么更新？",
+  options: ["帮我取消", "我自己在界面点停止", "渲染结果重制基准", "只记偏差清单"],
+  questions: [
+    {
+      header: "卡住的轮次",
+      question: "卡住的那一轮怎么处理？",
+      options: ["帮我取消", "我自己在界面点停止"],
+    },
+    {
+      header: "视觉基准",
+      question: "视觉对比基准怎么更新？",
+      options: ["渲染结果重制基准", "只记偏差清单"],
+    },
+  ],
+};
+
 const verdictRequest: WaitingRequest = {
   kind: "verdict",
   title: "请陈述意见",
@@ -103,5 +122,48 @@ describe("HumanBanner question 应答（选填补充说明）", () => {
   it("模板声明的人工确认（verdict）不渲染拒绝按钮", () => {
     renderBanner(verdictRequest, "declared");
     expect(screen.queryByRole("button", { name: "DECLINE" })).toBeNull();
+  });
+});
+
+
+describe("HumanBanner 多问题应答（questions 分组）", () => {
+  it("逐问分组渲染：各问渲染自己的小标题与选项，不渲染拼接版 description", () => {
+    renderBanner(multiQuestionRequest);
+    expect(screen.getByText("卡住的轮次")).toBeTruthy();
+    expect(screen.getByText("视觉基准")).toBeTruthy();
+    // 各问的选项都在
+    expect(screen.getByRole("button", { name: "帮我取消" })).toBeTruthy();
+    expect(screen.getByRole("button", { name: "只记偏差清单" })).toBeTruthy();
+    // 拼接版正文不重复渲染（内容与逐问正文重复）
+    expect(screen.queryByText(multiQuestionRequest.description)).toBeNull();
+  });
+
+  it("没答完之前 SUBMIT 禁用；每问各选一项后提交 {answers}", async () => {
+    renderBanner(multiQuestionRequest);
+    const submit = screen.getByRole("button", { name: "SUBMIT" }) as HTMLButtonElement;
+    expect(submit.disabled).toBe(true);
+    fireEvent.click(screen.getByRole("button", { name: "帮我取消" }));
+    expect(submit.disabled).toBe(true); // 第二问还没选
+    fireEvent.click(screen.getByRole("button", { name: "只记偏差清单" }));
+    expect(submit.disabled).toBe(false);
+    fireEvent.click(submit);
+    await vi.waitFor(() => {
+      expect(submitHumanInput).toHaveBeenCalledWith(server, "cs_1", "tn_1", {
+        answers: ["帮我取消", "只记偏差清单"],
+      });
+    });
+  });
+
+  it("多问题形态没有逐问自由输入（整体 text 与 answers 互斥，服务端 400 兜底）", () => {
+    renderBanner(multiQuestionRequest);
+    expect(screen.queryByPlaceholderText("Add a note (optional)…")).toBeNull();
+  });
+
+  it("拒绝按钮提交 {decline: true}（多问题同样可拒绝）", async () => {
+    renderBanner(multiQuestionRequest);
+    fireEvent.click(screen.getByRole("button", { name: "DECLINE" }));
+    await vi.waitFor(() => {
+      expect(submitHumanInput).toHaveBeenCalledWith(server, "cs_1", "tn_1", { decline: true });
+    });
   });
 });

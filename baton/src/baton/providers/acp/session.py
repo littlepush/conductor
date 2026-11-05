@@ -364,13 +364,15 @@ class AcpSession:
         action: object,
         choice: object,
         text: object,
+        answers: object = None,
     ) -> bool:
         """执行 server 下发的人工请求决定（human_request_resolve 命令）。
 
-        返回 True 表示找到了对应的挂起请求；False 表示找不到（迟到的决定，
-        幂等回绝）。
+        answers 是多问题请求的逐问答案（可选；ACP 类一次只问一个，正常
+        用不到，透传以保持两 provider 签名一致）。返回 True 表示找到了
+        对应的挂起请求；False 表示找不到（迟到的决定，幂等回绝）。
         """
-        return self._human_gate.resolve(request_id, action, choice, text)
+        return self._human_gate.resolve(request_id, action, choice, text, answers)
 
     async def _await_human_decision(
         self,

@@ -102,12 +102,22 @@ export interface Turn {
   steps_total: number;
 }
 
-/** 等待中的人工请求原文（api.md §4.2f）。 */
+/** 多问题请求里的单个问题（api.md §4.2f，2026-11-05 增补）。 */
+export interface RequestQuestion {
+  header: string;
+  question: string;
+  options: string[];
+}
+
+/** 等待中的人工请求原文（api.md §4.2f）。
+ * questions 只在多问题请求带值（各问的选项不混在一起，按组渲染、逐问应答）；
+ * 单问题请求缺省——title / description / options 承载全部。 */
 export interface WaitingRequest {
   kind: string;
   title: string;
   description: string;
   options: string[];
+  questions?: RequestQuestion[];
 }
 
 /** job 条目（api.md §4.2c；列表与 WS job 帧同源）。 */

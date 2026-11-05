@@ -220,7 +220,9 @@ class TurnRunner:
         - request_id：对应挂起请求的标识（必需）；
         - action：terminate（终止本轮）、answer（给出答案）或 decline（拒绝
           该请求，不给答案）；
-        - choice / text：answer 时的选项与补充说明（decline 两者恒空）；
+        - choice / text：单问题 answer 时的选项与补充说明（decline 两者恒空）；
+        - answers：多问题 answer 时的逐问选项列表（顺序与请求 questions 一致，
+          可选；decline 恒不带）；
         - job_id：baton 不感知（启动参数与 attach 帧都不带 job_id），
           仅供 server 内部路由与日志关联，忽略即可。
         """
@@ -244,6 +246,7 @@ class TurnRunner:
             cmd.get("action"),
             cmd.get("choice"),
             cmd.get("text"),
+            cmd.get("answers"),
         )
         if not resolved:
             # 迟到的决定（请求已被解除或从未存在）：幂等回绝，不影响 turn

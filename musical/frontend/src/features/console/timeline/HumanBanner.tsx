@@ -2,8 +2,11 @@
 //（人工请求 = warn 描边，design-tokens §五）。
 // 头部：手掌图标 + 类型 + 请求编号（右侧 dim 注记：request_id · wait_kind）；
 // 标题、说明文字、选项按钮。提交闭环（api.md §5 human-input）：
-// - agent_question：{choice, text?}（choice 必属于 options；text 为选填补充
-//   说明，输入框有内容时点选项一并带上），提交后 job 回 running；
+// - agent_question 单问题：{choice, text?}（choice 必属于 options；text 为
+//   选填补充说明，输入框有内容时点选项一并带上），提交后 job 回 running；
+// - agent_question 多问题（questions 非空）：{answers}（每问各选一项，全部
+//   选完才能提交；各问的选项不混在一起——单选 choice 形态会被服务端 400，
+//   zcode 对多问题请求不认裸 answer，2026-11-05）；
 // - declared + marker 契约：{text, verdict}（意见全文 + 结论选项，两者必填），
 //   提交后 job completed；declared 无契约：{text} 纯自由文本。
 // 提交成功统一弹复制轻提示（answer sent）——横幅收起依赖 podium 的 job 帧
@@ -50,10 +53,44 @@ function HumanBannerInner({
   const [choice, setChoice] = useState<string | null>(null);
   const [text, setText] = useState("");
   const [submitting, setSubmitting] = useState(false);
+  // 多问题形态：每问各选一项（null = 还没选），全部选完才能提交
+  const [answers, setAnswers] = useState<(string | null)[]>(() =>
+    (request?.questions ?? []).map(() => null),
+  );
 
-  const isQuestion = request !== null && (request.kind === "question" || waitKind === "agent_question");
+  const isQuestion =
+    request !== null &&
+    (request.kind === "question" || waitKind === "agent_question");
   // declared + marker 契约：options = 结论枚举，渲染选项 + 意见输入
-  const isVerdict = request !== null && !isQuestion && request.options.length > 0;
+  const isVerdict =
+    request !== null && !isQuestion && request.options.length > 0;
+  // 多问题（questions 带 2 问及以上）：分组渲染、逐问应答；单问保持既有形态
+  const questions = request?.questions ?? [];
+  const isMulti = isQuestion && questions.length > 1;
+
+  const submitMulti = () => {
+    if (
+      submitting ||
+      answers.length !== questions.length ||
+      answers.some((a) => !a)
+    ) {
+      return;
+    }
+    setSubmitting(true);
+    submitHumanInput(server, sessionId, turnId, {
+      answers: answers as string[],
+    })
+      .then(() => {
+        showToast("answer sent");
+        onSubmitted();
+      })
+      .catch((error: unknown) => {
+        onError(error instanceof Error ? error.message : String(error));
+      })
+      .finally(() => {
+        setSubmitting(false);
+      });
+  };
 
   const submit = (verdict: string | null) => {
     if (submitting) {
@@ -118,27 +155,52 @@ function HumanBannerInner({
         </span>
       </div>
       {request?.title && <div className={styles.title}>{request.title}</div>}
-      {request?.description && <div className={styles.description}>{request.description}</div>}
 
-      {request && isQuestion ? (
+      {isMulti ? (
         <>
-          <div className={styles.options}>
-            {request.options.map((option) => (
-              <button
-                key={option}
-                type="button"
-                className={`${styles.option} ${choice === option ? styles.optionActive : ""}`}
-                disabled={submitting}
-                onClick={() => {
-                  setChoice(option);
-                  submit(option);
-                }}
-              >
-                {option}
-              </button>
-            ))}
-            {/* 拒绝按钮：与 agent 给的选项同行、贴右分组（err 语义色）；
-                服务端只对提问类放行 decline（授权类靠选项里的 deny 项） */}
+          {/* 多问题：逐问分组（小标题 + 正文 + 该问自己的选项）；拼接版
+              description 不再重复渲染（内容与逐问正文重复） */}
+          {questions.map((question, index) => (
+            <div className={styles.questionGroup} key={question.question}>
+              {question.header && (
+                <div className={styles.questionHeader}>{question.header}</div>
+              )}
+              <div className={styles.questionText}>{question.question}</div>
+              <div className={styles.options}>
+                {question.options.map((option) => (
+                  <button
+                    key={option}
+                    type="button"
+                    className={`${styles.option} ${answers[index] === option ? styles.optionActive : ""}`}
+                    disabled={submitting}
+                    onClick={() => {
+                      setAnswers((current) => {
+                        const next = [...current];
+                        next[index] = option;
+                        return next;
+                      });
+                    }}
+                  >
+                    {option}
+                  </button>
+                ))}
+              </div>
+            </div>
+          ))}
+          <div className={styles.textRow}>
+            {/* 全部选完才能提交（服务端逐问校验同样兜底） */}
+            <button
+              type="button"
+              className={styles.submit}
+              disabled={
+                submitting ||
+                answers.length !== questions.length ||
+                answers.some((a) => !a)
+              }
+              onClick={submitMulti}
+            >
+              SUBMIT
+            </button>
             <button
               type="button"
               className={styles.decline}
@@ -148,59 +210,106 @@ function HumanBannerInner({
               DECLINE
             </button>
           </div>
-          {/* 选填补充说明：api.md §4.2f 的 {choice, text?}——输入框有内容时点
-              选项会一并带上；空着点选项就是纯 choice 的快速应答 */}
-          <div className={styles.textRow}>
-            <input
-              className={styles.textInput}
-              value={text}
-              placeholder="Add a note (optional)…"
-              disabled={submitting}
-              onChange={(event) => setText(event.target.value)}
-            />
-          </div>
         </>
       ) : (
         <>
-          {isVerdict && (
-            <div className={styles.options}>
-              {request.options.map((option) => (
-                <button
-                  key={option}
-                  type="button"
-                  className={`${styles.option} ${choice === option ? styles.optionActive : ""}`}
-                  disabled={submitting}
-                  onClick={() => {
-                    setChoice((current) => (current === option ? null : option));
-                  }}
-                >
-                  {option}
-                </button>
-              ))}
-            </div>
+          {request?.description && (
+            <div className={styles.description}>{request.description}</div>
           )}
-          <div className={styles.textRow}>
-            <input
-              className={styles.textInput}
-              value={text}
-              placeholder={request ? "Type the instruction…" : "Type your input…"}
-              disabled={submitting}
-              onChange={(event) => setText(event.target.value)}
-              onKeyDown={(event) => {
-                if (event.key === "Enter" && text.trim() && (!isVerdict || choice)) {
-                  submit(choice);
-                }
-              }}
-            />
-            <button
-              type="button"
-              className={styles.submit}
-              disabled={submitting || !text.trim() || (isVerdict && !choice)}
-              onClick={() => submit(choice)}
-            >
-              SUBMIT
-            </button>
-          </div>
+
+          {request && isQuestion ? (
+            <>
+              <div className={styles.options}>
+                {request.options.map((option) => (
+                  <button
+                    key={option}
+                    type="button"
+                    className={`${styles.option} ${choice === option ? styles.optionActive : ""}`}
+                    disabled={submitting}
+                    onClick={() => {
+                      setChoice(option);
+                      submit(option);
+                    }}
+                  >
+                    {option}
+                  </button>
+                ))}
+                {/* 拒绝按钮：与 agent 给的选项同行、贴右分组（err 语义色）；
+                服务端只对提问类放行 decline（授权类靠选项里的 deny 项） */}
+                <button
+                  type="button"
+                  className={styles.decline}
+                  disabled={submitting}
+                  onClick={submitDecline}
+                >
+                  DECLINE
+                </button>
+              </div>
+              {/* 选填补充说明：api.md §4.2f 的 {choice, text?}——输入框有内容时点
+              选项会一并带上；空着点选项就是纯 choice 的快速应答 */}
+              <div className={styles.textRow}>
+                <input
+                  className={styles.textInput}
+                  value={text}
+                  placeholder="Add a note (optional)…"
+                  disabled={submitting}
+                  onChange={(event) => setText(event.target.value)}
+                />
+              </div>
+            </>
+          ) : (
+            <>
+              {isVerdict && (
+                <div className={styles.options}>
+                  {request.options.map((option) => (
+                    <button
+                      key={option}
+                      type="button"
+                      className={`${styles.option} ${choice === option ? styles.optionActive : ""}`}
+                      disabled={submitting}
+                      onClick={() => {
+                        setChoice((current) =>
+                          current === option ? null : option,
+                        );
+                      }}
+                    >
+                      {option}
+                    </button>
+                  ))}
+                </div>
+              )}
+              <div className={styles.textRow}>
+                <input
+                  className={styles.textInput}
+                  value={text}
+                  placeholder={
+                    request ? "Type the instruction…" : "Type your input…"
+                  }
+                  disabled={submitting}
+                  onChange={(event) => setText(event.target.value)}
+                  onKeyDown={(event) => {
+                    if (
+                      event.key === "Enter" &&
+                      text.trim() &&
+                      (!isVerdict || choice)
+                    ) {
+                      submit(choice);
+                    }
+                  }}
+                />
+                <button
+                  type="button"
+                  className={styles.submit}
+                  disabled={
+                    submitting || !text.trim() || (isVerdict && !choice)
+                  }
+                  onClick={() => submit(choice)}
+                >
+                  SUBMIT
+                </button>
+              </div>
+            </>
+          )}
         </>
       )}
     </div>

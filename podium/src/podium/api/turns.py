@@ -31,6 +31,7 @@ from podium.conductor.human_request import (
     WAIT_KIND_AGENT_QUESTION,
     WAIT_KIND_DECLARED,
     choice_allowed,
+    event_questions,
 )
 from podium.ids import now_ts
 from podium.serializers import (
@@ -317,15 +318,19 @@ async def submit_human_input(request: web.Request) -> web.Response:
     choice = body.get("choice")
     text = body.get("text")
     decline = body.get("decline")
+    answers = body.get("answers")
     if decline is not None and not isinstance(decline, bool):
         return bad_request("decline 必须是布尔值")
     if decline and _has_content(choice):
         return bad_request("decline 不携带 choice：拒绝就是不给答案，要给答案请用 choice")
     if decline and _has_content(text):
         return bad_request("decline 不携带 text：拒绝形态没有自由文本字段，备注送不到 agent")
-    if not decline and not _has_content(choice) and not _has_content(text):
+    if decline and answers is not None:
+        return bad_request("decline 不携带 answers：拒绝就是不给答案，要给答案请用 answers")
+    has_answers = isinstance(answers, list) and len(answers) > 0
+    if not decline and not _has_content(choice) and not _has_content(text) and not has_answers:
         return bad_request(
-            "缺少应答内容：模板声明的人工确认要给 text，agent 提问的应答要给 choice 或 decline"
+            "缺少应答内容：模板声明的人工确认要给 text，agent 提问的应答要给 choice、answers 或 decline"
         )
     verdict = body.get("verdict")
     if verdict is not None and (not isinstance(verdict, str) or not verdict.strip()):
@@ -460,11 +465,42 @@ async def _submit_agent_answer(
     turn_id = request.match_info["turn_id"]
     decline = body.get("decline") is True
     request_payload = _waiting_request_payload(job)
+    questions = _request_questions(request_payload)
+    body_answers = body.get("answers")
     if decline:
         if str(request_payload.get("kind") or "") != "question":
             return bad_request("decline 只适用于提问类请求；授权类请求请用选项里的 deny 项拒绝")
-        action, choice, text = ACTION_DECLINE, "", ""
+        if body_answers is not None:
+            return bad_request("decline 不携带 answers：拒绝就是不给答案，要给答案请用 answers")
+        action, choice, text, answers = ACTION_DECLINE, "", "", None
+    elif questions and (body_answers is not None or body.get("choice") is not None):
+        # 多问题请求：逐问作答（answers），单选 choice 形态一律拒绝——zcode 对
+        # 多问题请求不认裸 answer，choice 形态送到底也会被 baton 回绝、turn
+        # 直接失败（2026-11-05 实测），在这里给出明确错误更好
+        if body_answers is None:
+            return bad_request(
+                "该请求包含多个问题，请逐问作答（answers 数组，顺序与 questions 一致）"
+            )
+        if not isinstance(body_answers, list) or not all(
+            isinstance(item, str) and item.strip() for item in body_answers
+        ):
+            return bad_request("answers 必须是非空字符串数组（每问一个选项）")
+        if body.get("text") not in (None, ""):
+            return bad_request("多问题应答不支持整体补充说明（text）；需要补充意见请放进后续消息")
+        if len(body_answers) != len(questions):
+            return bad_request(f"answers 数量必须等于问题数量：{len(questions)}")
+        for index, (question, answer) in enumerate(
+            zip(questions, body_answers, strict=True)  # 数量已在上一行校验相等
+        ):
+            if not choice_allowed(answer.strip(), question["options"]):
+                return bad_request(
+                    f"第 {index + 1} 问的答案必须是该问的选项之一：{question['options']}"
+                )
+        action, choice, text = ACTION_ANSWER, "", ""
+        answers = [item.strip() for item in body_answers]
     else:
+        if body_answers is not None:
+            return bad_request("answers 只适用于多问题请求；该请求是单问题，请用 choice")
         choice = body.get("choice")
         text = body.get("text")
         if not isinstance(choice, str) or not choice.strip():
@@ -476,6 +512,7 @@ async def _submit_agent_answer(
         if not choice_allowed(choice, options):
             return bad_request(f"choice 必须是该请求的选项之一：{options}")
         action, text = ACTION_ANSWER, text or ""
+        answers = None
     request_id = str(request_payload.get("request_id") or "")
 
     # The in-flight context: the decision command is delivered through it (without it = this wait has already gone stale).
@@ -494,9 +531,11 @@ async def _submit_agent_answer(
         "text": text,
         "delivered": False,
     }
+    if answers is not None:
+        answer["answers"] = answers
     ctx.human_answer = answer
     delivered = await turn_manager.deliver_human_answer(
-        ctx, request_id=request_id, choice=choice, text=text, action=action
+        ctx, request_id=request_id, choice=choice, text=text, action=action, answers=answers
     )
     if delivered:
         answer["delivered"] = True
@@ -510,6 +549,16 @@ async def _submit_agent_answer(
             turn_id,
         )
     return web.json_response({"job_id": job["job_id"], "status": "running"}, status=202)
+
+
+def _request_questions(request_payload: dict) -> list[dict]:
+    """The per-question list of a multi-question waiting request (empty for single).
+
+    Reuses the guard of event_questions (only well-formed entries pass) so the
+    submit validation never sees an unanswerable group.
+    """
+    questions = event_questions(request_payload)
+    return questions if questions else []
 
 
 def _waiting_request_payload(job: dict) -> dict:

@@ -193,6 +193,34 @@ const COMPONENTS: Record<string, ComponentSpec> = {
       />
     ),
   },
+  /* 人工请求横幅：多问题态（questions 分组，2026-11-05）——走查与后续
+     视觉基线用；选项各归各问，SUBMIT 全答完才亮 */
+  "human-banner-multi": {
+    width: 761,
+    height: 388,
+    render: () => (
+      <HumanBanner
+        server={{ id: "preview", name: "preview", baseUrl: "http://127.0.0.1:9", auth: { type: "none" }, createdAt: "" }}
+        sessionId="cs_preview"
+        turnId="tn_preview"
+        request={{
+          kind: "question",
+          title: "Tool AskUserQuestion requires user interaction",
+          description: "卡住的那一轮怎么处理？\n\n视觉对比基准怎么更新？",
+          options: ["帮我取消", "我自己在界面点停止", "渲染结果重制基准", "只记偏差清单"],
+          questions: [
+            { header: "卡住的轮次", question: "卡住的那一轮怎么处理？", options: ["帮我取消", "我自己在界面点停止"] },
+            { header: "视觉基准", question: "视觉对比基准怎么更新？", options: ["渲染结果重制基准", "只记偏差清单"] },
+          ],
+        }}
+        requestId="rq_mm"
+        waitKind={null}
+        stepLabel="step"
+        onSubmitted={() => undefined}
+        onError={() => undefined}
+      />
+    ),
+  },
   // ---------- U8：画布组件（容器尺寸 = 基准图 PNG 物理像素 ÷ 2） ----------
   /* 步骤节点（C-Step_Node 382×160 → 191×80）：定稿图里节点本体相对容器
      偏 (1,1)（PNG 扫描证据 calibration/u8），包一层 1px 内边距复刻 */

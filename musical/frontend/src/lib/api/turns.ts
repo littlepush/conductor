@@ -18,7 +18,12 @@ import { pagingQuery } from "./sessions";
 export function listTurns(
   server: ServerEntry,
   sessionId: string,
-  filter?: { provider?: string; mode?: string; limit?: number; offset?: number },
+  filter?: {
+    provider?: string;
+    mode?: string;
+    limit?: number;
+    offset?: number;
+  },
 ): Promise<Paged<Turn>> {
   const params = new URLSearchParams();
   if (filter?.provider) {
@@ -38,7 +43,13 @@ export function listTurns(
 }
 
 /** turn 终态集合（podium 状态机；waiting_human 不算终态）。 */
-const TURN_TERMINAL_STATUSES = new Set(["completed", "failed", "cancelled", "incomplete", "error"]);
+const TURN_TERMINAL_STATUSES = new Set([
+  "completed",
+  "failed",
+  "cancelled",
+  "incomplete",
+  "error",
+]);
 
 /**
  * turn 是否已终态（podium 状态机口径，时间线 / WS 通道共用；时间线的
@@ -52,22 +63,36 @@ export function isTerminalTurnStatus(status: string): boolean {
 }
 
 /** GET /api/sessions/{sid}/turns/{tid}：turn 详情。 */
-export function getTurn(server: ServerEntry, sessionId: string, turnId: string): Promise<Turn> {
+export function getTurn(
+  server: ServerEntry,
+  sessionId: string,
+  turnId: string,
+): Promise<Turn> {
   return get<Turn>(server, `/api/sessions/${sessionId}/turns/${turnId}`);
 }
 
 /** POST /api/sessions/{sid}/turns/{tid}/cancel：取消在途 turn（终态 → 409 turn_not_cancellable）。 */
-export function cancelTurn(server: ServerEntry, sessionId: string, turnId: string): Promise<{ turn_id: string; cancel_via: string }> {
-  return send(server, "POST", `/api/sessions/${sessionId}/turns/${turnId}/cancel`);
+export function cancelTurn(
+  server: ServerEntry,
+  sessionId: string,
+  turnId: string,
+): Promise<{ turn_id: string; cancel_via: string }> {
+  return send(
+    server,
+    "POST",
+    `/api/sessions/${sessionId}/turns/${turnId}/cancel`,
+  );
 }
 
 /** 人工应答请求体（api.md §5：declared 与 agent_question 两种等待类型分流）。
- * agent_question 除回答形态（choice + 选填 text）外还有拒绝形态 {decline: true}
- * ——选项给不出拒绝出路时（如 ExitPlanMode 只发一个 Approve）的唯一拒绝通路，
- * 拒绝不携带任何文本。 */
+ * agent_question 的回答形态有三样：单问题 {choice + 选填 text}、多问题
+ * {answers}（每问一个选项，顺序与 questions 一致）、拒绝 {decline: true}
+ * ——拒绝是选项给不出拒绝出路时（如 ExitPlanMode 只发一个 Approve）的唯一
+ * 拒绝通路，不携带任何文本。 */
 export type HumanInputBody =
   | { text: string; verdict?: string }
   | { choice: string; text?: string }
+  | { answers: string[] }
   | { decline: true };
 
 /** POST …/human-input：人工应答提交（declared → completed；agent_question → running）。 */
@@ -77,17 +102,37 @@ export function submitHumanInput(
   turnId: string,
   body: HumanInputBody,
 ): Promise<{ job_id: string; status: string }> {
-  return send(server, "POST", `/api/sessions/${sessionId}/turns/${turnId}/human-input`, body);
+  return send(
+    server,
+    "POST",
+    `/api/sessions/${sessionId}/turns/${turnId}/human-input`,
+    body,
+  );
 }
 
 /** GET …/messages：turn 历史（归一化消息，分页）。 */
-export function listTurnMessages(server: ServerEntry, sessionId: string, turnId: string, paging?: { limit?: number; offset?: number }): Promise<Paged<MessageItem>> {
-  return get<Paged<MessageItem>>(server, `/api/sessions/${sessionId}/turns/${turnId}/messages${pagingQuery(paging)}`);
+export function listTurnMessages(
+  server: ServerEntry,
+  sessionId: string,
+  turnId: string,
+  paging?: { limit?: number; offset?: number },
+): Promise<Paged<MessageItem>> {
+  return get<Paged<MessageItem>>(
+    server,
+    `/api/sessions/${sessionId}/turns/${turnId}/messages${pagingQuery(paging)}`,
+  );
 }
 
 /** GET /api/sessions/{sid}/messages：会话全量历史（跨 turn 按消息 id 排序，分页）。 */
-export function listSessionMessages(server: ServerEntry, sessionId: string, paging?: { limit?: number; offset?: number }): Promise<Paged<MessageItem>> {
-  return get<Paged<MessageItem>>(server, `/api/sessions/${sessionId}/messages${pagingQuery(paging)}`);
+export function listSessionMessages(
+  server: ServerEntry,
+  sessionId: string,
+  paging?: { limit?: number; offset?: number },
+): Promise<Paged<MessageItem>> {
+  return get<Paged<MessageItem>>(
+    server,
+    `/api/sessions/${sessionId}/messages${pagingQuery(paging)}`,
+  );
 }
 
 /**
@@ -112,10 +157,20 @@ export function listEvents(
 export interface TurnSnapshot {
   /** 每个工具调用一条最终快照（快照字段 + job_id / step_id / subagent 归属） */
   tool_calls: Array<
-    Partial<ToolCallSnapshot> & { tool_call_id: string; job_id: string | null; step_id: string | null; subagent: string | null }
+    Partial<ToolCallSnapshot> & {
+      tool_call_id: string;
+      job_id: string | null;
+      step_id: string | null;
+      subagent: string | null;
+    }
   >;
   /** 上下文 token 采样（used 相同的连续双发已在服务端合并） */
-  usage: Array<{ ts: string; used: number; size: number | null; cost: { amount: number; currency: string } | null }>;
+  usage: Array<{
+    ts: string;
+    used: number;
+    size: number | null;
+    cost: { amount: number; currency: string } | null;
+  }>;
   /** 人工请求记录（+ ts / subagent） */
   human_requests: Array<{ request_id: string; [key: string]: unknown }>;
 }
@@ -142,17 +197,37 @@ export interface ToolCallSnapshot {
  * 2026-11-04 用户反馈：终态不需要逐补丁重放）。旧版 podium 没有这个端点
  * （404），调用方按需回退到 events 全量重放。
  */
-export function getTurnSnapshot(server: ServerEntry, sessionId: string, turnId: string): Promise<TurnSnapshot> {
-  return get<TurnSnapshot>(server, `/api/sessions/${sessionId}/turns/${turnId}/snapshot`);
+export function getTurnSnapshot(
+  server: ServerEntry,
+  sessionId: string,
+  turnId: string,
+): Promise<TurnSnapshot> {
+  return get<TurnSnapshot>(
+    server,
+    `/api/sessions/${sessionId}/turns/${turnId}/snapshot`,
+  );
 }
 
 /** GET …/jobs：job 列表（seq 升序；含 step 与 formatter 两类）。 */
-export function listJobs(server: ServerEntry, sessionId: string, turnId: string): Promise<{ items: Job[]; total: number }> {
-  return get<{ items: Job[]; total: number }>(server, `/api/sessions/${sessionId}/turns/${turnId}/jobs`);
+export function listJobs(
+  server: ServerEntry,
+  sessionId: string,
+  turnId: string,
+): Promise<{ items: Job[]; total: number }> {
+  return get<{ items: Job[]; total: number }>(
+    server,
+    `/api/sessions/${sessionId}/turns/${turnId}/jobs`,
+  );
 }
 
 /** GET …/jobs/{job_id}：job 详情（显式 include=prompt_history 附加纠正提示历史）。 */
-export function getJob(server: ServerEntry, sessionId: string, turnId: string, jobId: string, includePromptHistory = false): Promise<Job & { prompt_history?: string[] }> {
+export function getJob(
+  server: ServerEntry,
+  sessionId: string,
+  turnId: string,
+  jobId: string,
+  includePromptHistory = false,
+): Promise<Job & { prompt_history?: string[] }> {
   return get<Job & { prompt_history?: string[] }>(
     server,
     `/api/sessions/${sessionId}/turns/${turnId}/jobs/${jobId}${includePromptHistory ? "?include=prompt_history" : ""}`,
@@ -160,16 +235,39 @@ export function getJob(server: ServerEntry, sessionId: string, turnId: string, j
 }
 
 /** GET …/artifacts：产物列表（按名排序）。 */
-export function listArtifacts(server: ServerEntry, sessionId: string, turnId: string): Promise<{ items: Artifact[] }> {
-  return get<{ items: Artifact[] }>(server, `/api/sessions/${sessionId}/turns/${turnId}/artifacts`);
+export function listArtifacts(
+  server: ServerEntry,
+  sessionId: string,
+  turnId: string,
+): Promise<{ items: Artifact[] }> {
+  return get<{ items: Artifact[] }>(
+    server,
+    `/api/sessions/${sessionId}/turns/${turnId}/artifacts`,
+  );
 }
 
 /** GET …/artifacts/{name}：单个产物。 */
-export function getArtifact(server: ServerEntry, sessionId: string, turnId: string, name: string): Promise<Artifact> {
-  return get<Artifact>(server, `/api/sessions/${sessionId}/turns/${turnId}/artifacts/${encodeURIComponent(name)}`);
+export function getArtifact(
+  server: ServerEntry,
+  sessionId: string,
+  turnId: string,
+  name: string,
+): Promise<Artifact> {
+  return get<Artifact>(
+    server,
+    `/api/sessions/${sessionId}/turns/${turnId}/artifacts/${encodeURIComponent(name)}`,
+  );
 }
 
 /** GET …/transitions：转移评估记录（分页，id 升序 = 评估顺序）。 */
-export function listTransitions(server: ServerEntry, sessionId: string, turnId: string, paging?: { limit?: number; offset?: number }): Promise<Paged<TransitionRecord>> {
-  return get<Paged<TransitionRecord>>(server, `/api/sessions/${sessionId}/turns/${turnId}/transitions${pagingQuery(paging)}`);
+export function listTransitions(
+  server: ServerEntry,
+  sessionId: string,
+  turnId: string,
+  paging?: { limit?: number; offset?: number },
+): Promise<Paged<TransitionRecord>> {
+  return get<Paged<TransitionRecord>>(
+    server,
+    `/api/sessions/${sessionId}/turns/${turnId}/transitions${pagingQuery(paging)}`,
+  );
 }

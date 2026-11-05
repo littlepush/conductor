@@ -48,6 +48,7 @@ from podium.conductor.human_request import (
     ON_HUMAN_REQUEST_PAUSE,
     ON_HUMAN_REQUEST_TERMINATE,
     SIMPLE_TURN_ON_HUMAN_REQUEST,
+    event_questions,
     resolve_on_human_request,
     waiting_request_payload,
 )
@@ -368,6 +369,7 @@ async def _enter_human_wait(
     request_id: str,
     kind: str,
     title: str,
+    questions: list[dict] | None = None,
     description: str,
     options: list[str],
 ) -> None:
@@ -387,6 +389,7 @@ async def _enter_human_wait(
         title=title,
         description=description,
         options=options,
+        questions=questions,
     )
     # Record the request text on the job context first, then write the database: a
     # turn_finished (the agent closing by itself) may be handled in between, and the
@@ -397,6 +400,7 @@ async def _enter_human_wait(
         "title": title,
         "description": description,
         "options": options,
+        "questions": questions,
         "action": ON_HUMAN_REQUEST_PAUSE,
         "delivered": False,
     }
@@ -470,6 +474,7 @@ async def _handle_human_request(app: web.Application, ctx: ActiveTurn, data: dic
     description = str(data.get("description") or "")
     raw_options = data.get("options")
     options = [str(item) for item in raw_options] if isinstance(raw_options, list) else []
+    questions = event_questions(data)
     existing = ctx.human_request
     if existing and existing.get("request_id") == request_id and existing.get("delivered"):
         # The decision of the same request has already been delivered (a terminate decision / a pause answer); do not deliver again
@@ -494,6 +499,7 @@ async def _handle_human_request(app: web.Application, ctx: ActiveTurn, data: dic
             title=title,
             description=description,
             options=options,
+            questions=questions,
         )
         return
     action = ON_HUMAN_REQUEST_TERMINATE

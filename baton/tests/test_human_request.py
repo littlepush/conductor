@@ -112,20 +112,22 @@ def _human_request_data(events: list[Any]) -> dict:
 async def _run_with_decision(
     session: Any,
     turn: TurnContext,
-    decision: tuple[str, str, str],
+    decision: tuple[str, str, str] | tuple[str, str, str, list[str]],
 ) -> list[Any]:
     """跑一个 turn：收到 human_request 事件后按给定决定回复 server 的决定命令。
 
-    decision 是 (action, choice, text) 三元组。
+    decision 是 (action, choice, text) 三元组，或多问题时追加第 4 个元素
+    answers（逐问选项列表）。
     """
     events: list[Any] = []
     async for event in session.prompt(turn, PROMPT):
         events.append(event)
         if event.event == EVENT_HUMAN_REQUEST:
-            action, choice, text = decision
-            assert session.resolve_human_request(event.data["request_id"], action, choice, text), (
-                "决定命令应当找到对应的挂起请求"
-            )
+            action, choice, text = decision[0], decision[1], decision[2]
+            answers = decision[3] if len(decision) > 3 else None
+            assert session.resolve_human_request(
+                event.data["request_id"], action, choice, text, answers
+            ), "决定命令应当找到对应的挂起请求"
     return events
 
 
@@ -210,6 +212,116 @@ async def test_zcode_question_answer_is_translated_to_accept(tmp_path: Path) -> 
         "content": {"answer": "继续\n补充一句"},
     }
     assert events[-1].event == EVENT_TURN_FINISHED
+
+
+@pytest.mark.asyncio
+async def test_zcode_multi_question_reports_grouped_questions(tmp_path: Path) -> None:
+    """zcode 一次请求带多个问题：questions 逐组保留（各问自己的选项）。
+
+    旧的单问题字段照常填充（description 拼接、options 铺平）——老消费方
+    不认识 questions 时的退化呈现与合并前一致（2026-11-05 实测：cs_01m6nhe07
+    两个问题被并成一个、答案被 zcode 整个丢弃）。
+    """
+    capture = tmp_path / "capture.jsonl"
+    scenario = _scenario_copy("zcode_multi_question.jsonl", capture)
+    provider = _zcode_provider(scenario)
+    await provider.start()
+    session = await provider.open_session(str(tmp_path), Binding(None))
+    turn = TurnContext(session_id="cs_1", provider="zcode")
+    events = await _run_with_decision(session, turn, ("terminate", "", ""))
+    await session.close()
+
+    requests = [event for event in events if event.event == EVENT_HUMAN_REQUEST]
+    assert len(requests) == 1
+    data = requests[0].data
+    assert [q["header"] for q in data["questions"]] == ["卡住的轮次", "视觉基准"]
+    assert data["questions"][0]["options"] == ["帮我取消", "我自己在界面点停止"]
+    assert data["questions"][1]["options"] == ["渲染结果重制基准", "只记偏差清单"]
+    # 旧字段照常（退化消费方的一致呈现）
+    assert data["options"] == [
+        "帮我取消",
+        "我自己在界面点停止",
+        "渲染结果重制基准",
+        "只记偏差清单",
+    ]
+    assert data["description"] == "卡住的那一轮怎么处理？\n\n视觉对比基准怎么更新？"
+
+
+@pytest.mark.asyncio
+async def test_zcode_multi_question_answers_translated_to_answers_map(
+    tmp_path: Path,
+) -> None:
+    """zcode 多问题的回答按「问题正文 → 选中选项」映射应答（content.answers）。
+
+    zcode 只在单问题请求认裸的 content.answer——多问题时它会丢弃该字段、
+    AskUserQuestion 以 requires user answers 失败（实测），必须走 answers 映射。
+    """
+    capture = tmp_path / "capture.jsonl"
+    scenario = _scenario_copy("zcode_multi_question.jsonl", capture)
+    provider = _zcode_provider(scenario)
+    await provider.start()
+    session = await provider.open_session(str(tmp_path), Binding(None))
+    turn = TurnContext(session_id="cs_1", provider="zcode")
+    events = await _run_with_decision(
+        session, turn, ("answer", "", "", ["帮我取消", "只记偏差清单"])
+    )
+    await session.close()
+
+    records = _read_capture(capture)
+    assert len(records) == 1
+    response = records[0]["response"]
+    assert response is not None
+    assert response["result"] == {
+        "action": "accept",
+        "content": {
+            "answers": {
+                "卡住的那一轮怎么处理？": "帮我取消",
+                "视觉对比基准怎么更新？": "只记偏差清单",
+            }
+        },
+    }
+    assert events[-1].event == EVENT_TURN_FINISHED
+
+
+@pytest.mark.asyncio
+async def test_zcode_multi_question_answer_count_mismatch_replies_invalid_params(
+    tmp_path: Path,
+) -> None:
+    """逐问答案数量与问题数不一致：-32602 应答（agent 走自己的失败路径）。"""
+    capture = tmp_path / "capture.jsonl"
+    scenario = _scenario_copy("zcode_multi_question.jsonl", capture)
+    provider = _zcode_provider(scenario)
+    await provider.start()
+    session = await provider.open_session(str(tmp_path), Binding(None))
+    turn = TurnContext(session_id="cs_1", provider="zcode")
+    await _run_with_decision(session, turn, ("answer", "", "", ["帮我取消"]))
+    await session.close()
+
+    records = _read_capture(capture)
+    assert records[0]["response"]["error"]["code"] == -32602
+
+
+@pytest.mark.asyncio
+async def test_zcode_multi_question_answer_out_of_range_is_terminated(
+    tmp_path: Path,
+) -> None:
+    """某问的答案不在该问的选项里（哪怕是另一问的选项）：按终止语义收尾。
+
+    zcode 的新决定也走 replay_decision 的选项校验（与单问题取值超范围同路，
+    -32001）；铺平校验会发现该选项"在 options 里"，逐问校验必须拒绝。
+    """
+    capture = tmp_path / "capture.jsonl"
+    scenario = _scenario_copy("zcode_multi_question.jsonl", capture)
+    provider = _zcode_provider(scenario)
+    await provider.start()
+    session = await provider.open_session(str(tmp_path), Binding(None))
+    turn = TurnContext(session_id="cs_1", provider="zcode")
+    # 第二问答了第一问的选项
+    await _run_with_decision(session, turn, ("answer", "", "", ["帮我取消", "我自己在界面点停止"]))
+    await session.close()
+
+    records = _read_capture(capture)
+    assert records[0]["response"]["error"]["code"] == ERR_HUMAN_REQUEST_TERMINATED
 
 
 @pytest.mark.asyncio
