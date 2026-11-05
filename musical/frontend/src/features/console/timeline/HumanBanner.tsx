@@ -83,6 +83,27 @@ function HumanBannerInner({
       });
   };
 
+  // 拒绝整个请求（不给答案）：选项给不出拒绝出路时的唯一通路（如
+  // ExitPlanMode 只发一个 Approve）。拒绝不携带任何文本——输入框里的
+  // 备注是给选项答案的补充，随拒绝一并作废（服务端对 text+decline 是 400）。
+  const submitDecline = () => {
+    if (submitting) {
+      return;
+    }
+    setSubmitting(true);
+    submitHumanInput(server, sessionId, turnId, { decline: true })
+      .then(() => {
+        showToast("request declined");
+        onSubmitted();
+      })
+      .catch((error: unknown) => {
+        onError(error instanceof Error ? error.message : String(error));
+      })
+      .finally(() => {
+        setSubmitting(false);
+      });
+  };
+
   return (
     <div className={styles.banner}>
       <div className={styles.head}>
@@ -116,6 +137,16 @@ function HumanBannerInner({
                 {option}
               </button>
             ))}
+            {/* 拒绝按钮：与 agent 给的选项同行、贴右分组（err 语义色）；
+                服务端只对提问类放行 decline（授权类靠选项里的 deny 项） */}
+            <button
+              type="button"
+              className={styles.decline}
+              disabled={submitting}
+              onClick={submitDecline}
+            >
+              DECLINE
+            </button>
           </div>
           {/* 选填补充说明：api.md §4.2f 的 {choice, text?}——输入框有内容时点
               选项会一并带上；空着点选项就是纯 choice 的快速应答 */}

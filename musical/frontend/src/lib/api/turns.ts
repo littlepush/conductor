@@ -61,10 +61,14 @@ export function cancelTurn(server: ServerEntry, sessionId: string, turnId: strin
   return send(server, "POST", `/api/sessions/${sessionId}/turns/${turnId}/cancel`);
 }
 
-/** 人工应答请求体（api.md §5：declared 与 agent_question 两种等待类型分流）。 */
+/** 人工应答请求体（api.md §5：declared 与 agent_question 两种等待类型分流）。
+ * agent_question 除回答形态（choice + 选填 text）外还有拒绝形态 {decline: true}
+ * ——选项给不出拒绝出路时（如 ExitPlanMode 只发一个 Approve）的唯一拒绝通路，
+ * 拒绝不携带任何文本。 */
 export type HumanInputBody =
   | { text: string; verdict?: string }
-  | { choice: string; text?: string };
+  | { choice: string; text?: string }
+  | { decline: true };
 
 /** POST …/human-input：人工应答提交（declared → completed；agent_question → running）。 */
 export function submitHumanInput(

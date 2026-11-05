@@ -35,7 +35,17 @@ const questionRequest: WaitingRequest = {
   options: ["PostgreSQL", "MySQL"],
 };
 
-function renderBanner(request: WaitingRequest | null = questionRequest) {
+const verdictRequest: WaitingRequest = {
+  kind: "verdict",
+  title: "请陈述意见",
+  description: "",
+  options: ["通过", "驳回"],
+};
+
+function renderBanner(
+  request: WaitingRequest | null = questionRequest,
+  waitKind: string | null = "agent_question",
+) {
   return render(
     <HumanBanner
       server={server}
@@ -43,7 +53,7 @@ function renderBanner(request: WaitingRequest | null = questionRequest) {
       turnId="tn_1"
       request={request}
       requestId="hr_1"
-      waitKind="agent_question"
+      waitKind={waitKind}
       stepLabel="review"
       onSubmitted={() => undefined}
       onError={() => undefined}
@@ -78,5 +88,20 @@ describe("HumanBanner question 应答（选填补充说明）", () => {
         text: "选 PG，主键方案用 UUID",
       });
     });
+  });
+
+  it("拒绝按钮提交 {decline: true}，不携带输入框内容", async () => {
+    renderBanner();
+    const input = screen.getByPlaceholderText("Add a note (optional)…") as HTMLInputElement;
+    fireEvent.change(input, { target: { value: "这条备注不随拒绝发送" } });
+    fireEvent.click(screen.getByRole("button", { name: "DECLINE" }));
+    await vi.waitFor(() => {
+      expect(submitHumanInput).toHaveBeenCalledWith(server, "cs_1", "tn_1", { decline: true });
+    });
+  });
+
+  it("模板声明的人工确认（verdict）不渲染拒绝按钮", () => {
+    renderBanner(verdictRequest, "declared");
+    expect(screen.queryByRole("button", { name: "DECLINE" })).toBeNull();
   });
 });
