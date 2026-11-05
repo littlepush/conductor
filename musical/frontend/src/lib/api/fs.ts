@@ -1,7 +1,8 @@
 // api.md §13 文件接口（workdir 只读）：根目录 = 会话 default_workdir，
 // 只允许根内相对路径（根外 400 path_outside_workdir，前端置灰不渲染为可点链接）。
 
-import { get } from "./request";
+import { get, getBlob } from "./request";
+import { mimeForImageName } from "../imageTypes";
 import type { FsContentResponse, FsListResponse, ServerEntry } from "./types";
 
 /** GET /api/sessions/{sid}/fs?path=：列目录（path 缺省 = 根；单层上限 2000 截断）。 */
@@ -40,4 +41,24 @@ export function listWorkdirFs(server: ServerEntry, workdir: string, path = ""): 
 export function readWorkdirFsContent(server: ServerEntry, workdir: string, path: string): Promise<FsContentResponse> {
   const params = new URLSearchParams({ workdir, path });
   return get<FsContentResponse>(server, `/api/fs/content?${params.toString()}`);
+}
+
+// ---------- 图片原始字节（api.md §13.7，2026-11-06 文件查看器图片预览） ----------
+// content 端点对二进制文件一律 content=null（文本预览口径），图片预览改走
+// raw 端点取字节；返回前按扩展名重标 Blob 类型——服务端已给对 Content-Type，
+// 这里按扩展名再标一次，保证 <img> 拿到的类型不依赖服务端实现。
+
+/** GET /api/sessions/{sid}/fs/raw?path=：读会话 workdir 内图片文件的原始字节。 */
+export async function readFsRawBlob(server: ServerEntry, sessionId: string, path: string): Promise<Blob> {
+  const blob = await getBlob(server, `/api/sessions/${sessionId}/fs/raw?path=${encodeURIComponent(path)}`);
+  const mime = mimeForImageName(path);
+  return mime && blob.type !== mime ? new Blob([blob], { type: mime }) : blob;
+}
+
+/** GET /api/fs/raw?workdir=&path=：按 workdir 读图片文件的原始字节（空白草稿态）。 */
+export async function readWorkdirFsRawBlob(server: ServerEntry, workdir: string, path: string): Promise<Blob> {
+  const params = new URLSearchParams({ workdir, path });
+  const blob = await getBlob(server, `/api/fs/raw?${params.toString()}`);
+  const mime = mimeForImageName(path);
+  return mime && blob.type !== mime ? new Blob([blob], { type: mime }) : blob;
 }

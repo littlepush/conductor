@@ -81,6 +81,17 @@
   color: var(--text-primary);
 }
 
+/* 图片文件没有文本可复制，复制钮禁用（2026-11-06 图片预览） */
+.actionBtn:disabled {
+  opacity: 0.35;
+  cursor: default;
+}
+
+.actionBtn:disabled:hover {
+  background: transparent;
+  color: var(--text-secondary);
+}
+
 /* 抽屉关闭 ×：贴右缘的字形按钮（基准图墨缘右缘距视口右缘 5 物理 px） */
 .closeBtn {
   flex: none;
@@ -484,6 +495,66 @@
 
 .markdown a {
   color: var(--info);
+}
+
+/* GFM 扩展元素（2026-11-06 PREVIEW 接入 remark-gfm 后补齐；取值与消息区
+   Markdown.module.css 同一套皮肤变量口径，间距沿用抽屉的 8px 块距体系） */
+
+/* 表格：内容区窄（抽屉 720 减树 220），宽表横向滚动不撑破版面 */
+.markdown table {
+  display: block;
+  width: max-content;
+  max-width: 100%;
+  margin: 8px 0;
+  overflow-x: auto;
+  border-collapse: collapse;
+  font-size: 12px;
+}
+
+.markdown th,
+.markdown td {
+  border: 1px solid var(--border-subtle);
+  padding: 4px 8px;
+  text-align: left;
+  vertical-align: top;
+}
+
+.markdown th {
+  font-weight: 600;
+  background: var(--bg-elevated);
+}
+
+/* 引用块 / 分隔线 / 删除线 / 任务列表勾选框 */
+.markdown blockquote {
+  margin: 8px 0;
+  padding: 1px 0 1px 10px;
+  border-left: 2px solid var(--border-strong);
+  color: var(--text-secondary);
+}
+
+.markdown hr {
+  border: none;
+  border-top: 1px solid var(--border-subtle);
+  margin: 8px 0;
+}
+
+.markdown del {
+  color: var(--text-dim);
+}
+
+.markdown ul.contains-task-list {
+  list-style: none;
+  padding-left: 4px;
+}
+
+.markdown input[type="checkbox"] {
+  margin-right: 6px;
+  accent-color: var(--accent);
+}
+
+/* md 内图片：内容流里的 <img>（README 引用图片等）不破宽度 */
+.markdown img {
+  max-width: 100%;
 }
 
 .markdown code {

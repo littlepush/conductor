@@ -34,9 +34,9 @@ export function registerProviderRoutes(app: Hono) {
     })
   })`;
 
-/** 目录树（api.md §13.1 排序：目录在前、同类型按名称）。 */
-function fsTree(): Record<string, FsListResponse> {
-  const dir = (path: string, parent: string | null, names: string[]): FsListResponse => ({
+/** 单层列目录响应（api.md §13.1 排序由调用方保证：目录在前、同类型按名称）。 */
+function fsDir(path: string, parent: string | null, names: string[]): FsListResponse {
+  return {
     path,
     parent,
     truncated: false,
@@ -46,7 +46,12 @@ function fsTree(): Record<string, FsListResponse> {
       size: name.includes(".") ? 1204 : null,
       modified_at: "2026-10-25T12:00:00.000Z",
     })),
-  });
+  };
+}
+
+/** 目录树（api.md §13.1 排序：目录在前、同类型按名称）。 */
+function fsTree(): Record<string, FsListResponse> {
+  const dir = fsDir;
   return {
     "": dir("", null, ["baton", "designs", "podium", "src", "tests", "AGENTS.md", "pyproject.toml", "README.md"]),
     baton: dir("baton", "", ["src", "pyproject.toml", "README.md"]),
@@ -129,6 +134,87 @@ const FILE_VIEWER_MD: FileViewerFixtureData = {
   },
 };
 
+// ---------- s2-10：PREVIEW 全能力走查（2026-11-06 用户反馈修复的验证态） ----------
+// GFM 表格 / mermaid 图 / 语言围栏高亮 / 任务列表 / 图片文件预览一次看全。
+// 不进 visual/manifest.mjs（无像素基线），只供浏览器人工走查与测试。
+
+const RICH_MD = `# PREVIEW 能力走查
+
+GFM 表格（2026-11-06 修复：原先塌成竖线原文）：
+
+| 包 | 版本所在文件 |
+| --- | --- |
+| conductor（根） | src/conductor/__init__.py |
+| baton | baton/src/baton/__init__.py |
+| podium | podium/src/podium/__init__.py |
+
+mermaid 图（2026-11-06 接入，与消息区同一套分流）：
+
+\`\`\`mermaid
+flowchart LR
+  A[浏览器] --> B[podium]
+  B --> C[baton]
+  C --> D[agent CLI]
+\`\`\`
+
+语言围栏走 highlight.js：
+
+\`\`\`python
+def greet(name: str) -> str:
+    return f"hello {name}"
+\`\`\`
+
+任务列表与删除线：
+
+- [x] GFM 表格渲染
+- [x] mermaid 渲染
+- [ ] ~~binary 文件无法预览~~ → 图片文件已走 raw 端点预览
+
+> 引用块：排版仍走抽屉自己的 .markdown 规则，S2.8 像素基线不受影响。
+`;
+
+// 160×90 三色带 PNG（走查用示意图，脚本生成后内联成 dataURL）
+const WALKTHROUGH_PNG =
+  "data:image/png;base64," +
+  "iVBORw0KGgoAAAANSUhEUgAAAKAAAABaCAIAAACwpMoFAAABT0lEQVR4nO3RsUkFQAAE0S3F0gxtwsSCbOO3Y2JuCQfCMPpvllfAwG6fjzwzvyAovyAovyAovyAovyAovyAovyAovyAovyAovyAovyAovyAovyAovyAovyAovyAovyAovyAovyAovyAovyAovyAovyAovyAovyAovyAovyAovyCo74+XPLHpBUFNLwhqekFQ0wuCml4Q1PSCoKYXBDW9IKjpBUFNLwhqekFQ0wuCml4Q1PSCoKYXBDW9IKjpBUFNLwhqekFQ0wuCml4Q1PSCoKYXBDW9IKjpBUFNLwhqekFQ0wuCml4Q1F7f3/JrX39+HdzB6eBr2fed18EdnA6+ln3feR3cwenga9n3ndfBHZwOvpZ933kd3MHp4GvZ953XwR2cDr6Wfd95HdzB6eBr2fed18EdnA6+ln3feR3cwenga9n3ndfBHZz/fPAPLfi3ox8e0WAAAAAASUVORK5CYII=";
+
+const FILE_VIEWER_RICH: FileViewerFixtureData = {
+  path: "docs/walkthrough.md",
+  workdir: WORKDIR,
+  chip: CHIP,
+  // 树在共享 fsTree 基础上加 docs/（不动共享树：S2.6 / S2.8 的像素基线靠它稳定）
+  tree: {
+    ...fsTree(),
+    "": fsDir("", null, ["baton", "designs", "docs", "podium", "src", "tests", "AGENTS.md", "pyproject.toml", "README.md"]),
+    docs: fsDir("docs", "", ["bands.png", "walkthrough.md"]),
+  },
+  contents: {
+    ...fsContents(),
+    "docs/walkthrough.md": {
+      path: "docs/walkthrough.md",
+      name: "walkthrough.md",
+      size: 1400,
+      binary: false,
+      encoding: "utf-8",
+      lines: 34,
+      truncated: false,
+      content: RICH_MD,
+    },
+    // 图片文件：content 端点口径 binary=true / content=null（raw 端点的数据源形态）
+    "docs/bands.png": {
+      path: "docs/bands.png",
+      name: "bands.png",
+      size: 812,
+      binary: true,
+      encoding: null,
+      lines: 0,
+      truncated: false,
+      content: null,
+    },
+  },
+  blobs: { "docs/bands.png": WALKTHROUGH_PNG },
+};
+
 // ---------- S2.7：终端面板 ----------
 
 const TERMINAL: TerminalFixtureData = {
@@ -163,4 +249,4 @@ export function seedTerminalOpen(): void {
   useTerminalSessionsStore.setState({ open: true });
 }
 
-export { FILE_VIEWER_CODE, FILE_VIEWER_MD, TERMINAL };
+export { FILE_VIEWER_CODE, FILE_VIEWER_MD, FILE_VIEWER_RICH, TERMINAL };

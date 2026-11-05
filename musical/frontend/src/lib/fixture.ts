@@ -27,6 +27,7 @@ export const FIXTURE_NAMES = [
   "s2-6",
   "s2-7",
   "s2-8",
+  "s2-10",
   "s3-2",
   "s3-3",
   "s3-3-1",

@@ -37,7 +37,7 @@ import {
   HINTS_S2_3,
   HINTS_S2_5,
 } from "./fixturesS2";
-import { FILE_VIEWER_CODE, FILE_VIEWER_MD, TERMINAL, seedTerminalOpen } from "./fixturesS2U7";
+import { FILE_VIEWER_CODE, FILE_VIEWER_MD, FILE_VIEWER_RICH, TERMINAL, seedTerminalOpen } from "./fixturesS2U7";
 
 export interface FixtureEntry<T> {
   data: T;
@@ -1211,6 +1211,28 @@ const FIXTURES: Record<FixtureName, () => FixtureEntry<unknown>> = {
       inspector: null,
       composerPlaceholder: null,
       fileViewer: FILE_VIEWER_MD,
+      terminal: null,
+      timeline: { ...FIXTURE_S2, hints: HINTS_S2 },
+      toast: null,
+    } satisfies ConsoleFixture,
+    apply: () => {
+      seedServersU4();
+      seedS2ComposerDraft("", true);
+    },
+  }),
+  // PREVIEW 全能力走查态（2026-11-06 用户反馈修复：GFM 表格 / mermaid /
+  // 围栏高亮 / 图片预览一次看全；无像素基线，仅人工走查与测试用）
+  "s2-10": () => ({
+    data: {
+      health: FIXTURE_HEALTH_U4,
+      sessionsByServer: s2Sessions(S2_ACTIVE_RUNNING),
+      metadata: FIXTURE_S2_METADATA,
+      templates: FIXTURE_S2_TEMPLATES,
+      draft: null,
+      draftTemplateChip: null,
+      inspector: null,
+      composerPlaceholder: null,
+      fileViewer: FILE_VIEWER_RICH,
       terminal: null,
       timeline: { ...FIXTURE_S2, hints: HINTS_S2 },
       toast: null,

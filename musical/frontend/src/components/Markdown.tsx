@@ -16,6 +16,7 @@
 // 覆盖式滚动条，不出现原生滚动条；代码块的白名单高亮、mermaid 图、回退原文
 // 块都落在同一个面板容器里）。
 
+import type { ReactNode } from "react";
 import ReactMarkdown from "react-markdown";
 import remarkGfm from "remark-gfm";
 
@@ -63,6 +64,30 @@ interface MarkdownProps {
   trailingCursor?: boolean;
 }
 
+/** react-markdown code 元素的分流渲染（消息区与文件查看器共用，2026-11-06
+    文件查看器 PREVIEW 接入同一套能力）：无语言类名 = 行内代码
+    （inlineClassName 是调用方的样式钩子，块级无语言代码也落到这里、由调用方
+    的 pre 容器规则归一）；```mermaid``` → MermaidDiagram（懒加载，失败回退
+    原文代码块）；其余语言围栏 → highlight.js token HTML。返回的 code 由
+    调用方的 pre / 容器样式排版。 */
+export function renderCodeElement(
+  className: string | undefined,
+  children: unknown,
+  inlineClassName?: string,
+): ReactNode {
+  const raw = String(children ?? "");
+  const match = /language-([\w-]+)/.exec(className ?? "");
+  if (!match) {
+    return <code className={inlineClassName}>{raw}</code>;
+  }
+  const fence = match[1].toLowerCase();
+  if (fence === "mermaid") {
+    return <MermaidDiagram code={raw.replace(/\n$/, "")} />;
+  }
+  const language = FENCE_ALIASES[fence] ?? fence;
+  return <code dangerouslySetInnerHTML={{ __html: highlightCode(raw, language) }} />;
+}
+
 export function Markdown({ text, trailingCursor = false }: MarkdownProps) {
   return (
     <div className={`${styles.body} ${trailingCursor ? styles.cursorTrailing : ""}`}>
@@ -73,19 +98,7 @@ export function Markdown({ text, trailingCursor = false }: MarkdownProps) {
             return <HorizontalScroll className={styles.codeBlock}>{children}</HorizontalScroll>;
           },
           code({ className, children }) {
-            const raw = String(children ?? "");
-            const match = /language-([\w-]+)/.exec(className ?? "");
-            if (!match) {
-              // 行内代码；无语言围栏的块级代码也落到这里，块级样式由
-              // .codeBlock code 规则归一（去底色 / 恢复 pre 空白）
-              return <code className={styles.inlineCode}>{raw}</code>;
-            }
-            const fence = match[1].toLowerCase();
-            if (fence === "mermaid") {
-              return <MermaidDiagram code={raw.replace(/\n$/, "")} />;
-            }
-            const language = FENCE_ALIASES[fence] ?? fence;
-            return <code dangerouslySetInnerHTML={{ __html: highlightCode(raw, language) }} />;
+            return renderCodeElement(className, children, styles.inlineCode);
           },
         }}
       >

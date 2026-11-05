@@ -10,22 +10,40 @@
 //   可点链接（与时序线 FILES 行同一口径），抽屉内正常撞不到
 //
 // 形态（design-spec §语法高亮）：
-// - md 文件 = PREVIEW（react-markdown 界面字体渲染）/ SOURCE 双模式
+// - md 文件 = PREVIEW / SOURCE 双模式；PREVIEW = react-markdown + remark-gfm
+//   （2026-11-06 用户反馈：表格塌成竖线原文——表格是 GFM 扩展语法，裸
+//   react-markdown 不渲染），代码围栏走消息区同一套分流（renderCodeElement：
+//   ```mermaid``` → 图渲染、语言围栏 → highlight.js），排版仍是抽屉自己的
+//   .markdown 规则（S2.8 像素基线口径，不动）
 // - code 文件 = SOURCE / DIFF；DIFF 仅编辑类 tool_call 进入时有数据，否则禁用
+// - 图片文件（扩展名白名单）= 图片预览：content 端点对二进制一律 content=null，
+//   字节走 fs/raw 端点（api.md §13.7）取 blob 渲染 <img>（2026-11-06 用户
+//   反馈：图片文件原先只能看到 "binary file — preview unavailable"）
 // - 语法高亮 token 类映射皮肤变量（hljs-theme.css），三皮肤联动
 //
-// fixture 态（?fixture=s2-6 / s2-8）：fs 数据全部来自 fixture（假服务器没有
-// 文件系统），抽屉的打开种子由 SessionConsolePage 完成。
+// fixture 态（?fixture=s2-6 / s2-8 / s2-9）：fs 数据全部来自 fixture（假服务器
+// 没有文件系统），抽屉的打开种子由 SessionConsolePage 完成；图片用 blobs 里的
+// dataURL 直接渲染（fixture 态不发请求）。
 
 import { useEffect, useMemo, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import ReactMarkdown from "react-markdown";
+import remarkGfm from "remark-gfm";
 
+import { renderCodeElement } from "../../components/Markdown";
 import { Drawer } from "../../components/Drawer";
 import { Icon } from "../../components/icons";
 import { ScrollViewport } from "../../components/ScrollViewport";
 import { showToast } from "../../components/toastStore";
-import { listFs, listWorkdirFs, readFsContent, readWorkdirFsContent } from "../../lib/api/fs";
+import {
+  listFs,
+  listWorkdirFs,
+  readFsContent,
+  readFsRawBlob,
+  readWorkdirFsContent,
+  readWorkdirFsRawBlob,
+} from "../../lib/api/fs";
+import { isImageName } from "../../lib/imageTypes";
 import { getAttachmentBlob } from "../../lib/api/uploads";
 import { ApiError } from "../../lib/api/request";
 import { FILE_VIEWER_WIDTH_KEY } from "../../lib/storage/keys";
@@ -257,6 +275,25 @@ function Notice({ children }: { children: React.ReactNode }) {
   return <div className={styles.notice}>{children}</div>;
 }
 
+/** md PREVIEW 的渲染体（export 供测试直接断言渲染形态）：remark-gfm 解析
+    GFM 扩展（表格 / 删除线 / 任务列表 / 自动链接）；代码围栏走消息区同一套
+    分流（renderCodeElement）；pre 不替换容器，块级排版由 .markdown 的 pre /
+    pre code 规则接管（S2.8 基线口径，排版零改动）。 */
+export function MarkdownPreview({ text }: { text: string }) {
+  return (
+    <ReactMarkdown
+      remarkPlugins={[remarkGfm]}
+      components={{
+        code({ className, children }) {
+          return renderCodeElement(className, children);
+        },
+      }}
+    >
+      {text}
+    </ReactMarkdown>
+  );
+}
+
 export function SourceView({ content, name }: { content: string; name: string }) {
   const language = languageForFile(name);
   // 断行形式归一（2026-11-05 用户反馈：行号数到中途消失、与实际行数对不上）：
@@ -306,23 +343,71 @@ interface ContentViewProps {
   diffText: string | null;
   /** 头标题：fs 形态 = 相对路径（含目录），artifact 形态 = 产物名 */
   title?: string;
+  /** 图片文件的取字节上下文（2026-11-06 图片预览；仅 path 形态给出）：
+   *  fixtureUrl 非 null = fixture 态（dataURL 直接渲染，不发请求） */
+  imageContext: {
+    serverId: string;
+    sessionId: string | null;
+    workdir: string;
+    path: string;
+    fixtureUrl: string | null;
+  } | null;
 }
 
-function ContentView({ payload, loading, error, diffText, title }: ContentViewProps) {
+function ContentView({ payload, loading, error, diffText, title, imageContext }: ContentViewProps) {
   const isMarkdown = payload ? isMarkdownName(payload.name) : false;
+  const isImage = payload ? isImageName(payload.name) : false;
   const [modeOverride, setMode] = useState<ViewMode | null>(null);
   // md 默认 PREVIEW（S2.8 定稿形态），code 默认 SOURCE
   const mode = modeOverride ?? (isMarkdown ? "preview" : "source");
 
-  const tabs: { key: ViewMode; label: string; disabled?: boolean }[] = isMarkdown
-    ? [
-        { key: "preview", label: "PREVIEW" },
-        { key: "source", label: "SOURCE" },
-      ]
-    : [
-        { key: "source", label: "SOURCE" },
-        { key: "diff", label: "DIFF", disabled: !diffText },
-      ];
+  // 图片字节取数（真实态走 fs/raw，api.md §13.7；fixture 态不发请求直接用
+  // dataURL）。objectURL 派生与回收同 AttachmentView 的口径：useMemo 派生，
+  // 卸载 / 换文件的 effect 清理里 revoke。
+  const imageServer = useServersStore((s) =>
+    imageContext ? (s.servers.find((item) => item.id === imageContext.serverId) ?? null) : null,
+  );
+  const imageQuery = useQuery({
+    queryKey: ["fs-raw", imageContext?.serverId, imageContext?.sessionId, imageContext?.path],
+    enabled: isImage && imageContext !== null && imageContext.fixtureUrl === null && imageServer !== null,
+    retry: false,
+    queryFn: () => {
+      // enabled 已保证非空，这里补上类型判断；sessionId = null（空白草稿态）按 workdir 走
+      if (imageContext === null || imageServer === null) {
+        throw new ApiError(400, "bad_request", "image fetch context missing");
+      }
+      const { sessionId, workdir, path } = imageContext;
+      return sessionId !== null
+        ? readFsRawBlob(imageServer, sessionId, path)
+        : readWorkdirFsRawBlob(imageServer, workdir, path);
+    },
+  });
+  const imageUrl = useMemo(() => {
+    if (imageContext?.fixtureUrl) {
+      return imageContext.fixtureUrl;
+    }
+    return imageQuery.data ? URL.createObjectURL(imageQuery.data) : null;
+  }, [imageContext?.fixtureUrl, imageQuery.data]);
+  useEffect(() => {
+    if (!imageUrl || imageContext?.fixtureUrl) {
+      return undefined;
+    }
+    return () => {
+      URL.revokeObjectURL(imageUrl);
+    };
+  }, [imageUrl, imageContext?.fixtureUrl]);
+
+  const tabs: { key: ViewMode; label: string; disabled?: boolean }[] = isImage
+    ? [] // 图片没有 SOURCE / DIFF 形态（二进制无文本），页签组整个不渲染
+    : isMarkdown
+      ? [
+          { key: "preview", label: "PREVIEW" },
+          { key: "source", label: "SOURCE" },
+        ]
+      : [
+          { key: "source", label: "SOURCE" },
+          { key: "diff", label: "DIFF", disabled: !diffText },
+        ];
 
   const copy = () => {
     if (payload?.content) {
@@ -330,43 +415,56 @@ function ContentView({ payload, loading, error, diffText, title }: ContentViewPr
       void navigator.clipboard?.writeText(payload.content).then(() => showToast("copied")).catch(() => undefined);
     }
   };
-  const download = () => {
+  const download = async () => {
+    if (isImage) {
+      // 图片：真实态字节就在手里（raw 端点的 Blob）；fixture 态从 dataURL
+      // 解码——都不走 objectURL 反取（fetch 对 blob:/data: 的行为不可靠）
+      const blob =
+        imageQuery.data ??
+        (imageContext?.fixtureUrl ? await dataUrlToBlob(imageContext.fixtureUrl) : null);
+      if (blob) {
+        saveBlob(blob, payload?.name ?? "image");
+      }
+      return;
+    }
     if (!payload?.content) {
       return;
     }
-    const blob = new Blob([payload.content], { type: "application/octet-stream" });
-    const url = URL.createObjectURL(blob);
-    const anchor = document.createElement("a");
-    anchor.href = url;
-    anchor.download = payload.name;
-    anchor.click();
-    URL.revokeObjectURL(url);
+    saveBlob(new Blob([payload.content], { type: "application/octet-stream" }), payload.name);
   };
 
   return (
     <>
       <div className={styles.contentHeader}>
         <span className={styles.fileName}>{title ?? payload?.name ?? "…"}</span>
-        <div className={styles.modeTabs} role="tablist">
-          {tabs.map((tab) => (
-            <button
-              key={tab.key}
-              type="button"
-              role="tab"
-              aria-selected={mode === tab.key}
-              disabled={tab.disabled}
-              className={`${styles.modeTab} ${mode === tab.key ? styles.modeTabActive : ""}`}
-              onClick={() => setMode(tab.key)}
-            >
-              {tab.label}
-            </button>
-          ))}
-        </div>
+        {tabs.length > 0 && (
+          <div className={styles.modeTabs} role="tablist">
+            {tabs.map((tab) => (
+              <button
+                key={tab.key}
+                type="button"
+                role="tab"
+                aria-selected={mode === tab.key}
+                disabled={tab.disabled}
+                className={`${styles.modeTab} ${mode === tab.key ? styles.modeTabActive : ""}`}
+                onClick={() => setMode(tab.key)}
+              >
+                {tab.label}
+              </button>
+            ))}
+          </div>
+        )}
         <div className={styles.contentActions}>
-          <button type="button" className={styles.actionBtn} aria-label="Copy content" onClick={copy}>
+          <button
+            type="button"
+            className={styles.actionBtn}
+            aria-label="Copy content"
+            disabled={isImage}
+            onClick={copy}
+          >
             <Icon name="copy" size={13} />
           </button>
-          <button type="button" className={styles.actionBtn} aria-label="Download file" onClick={download}>
+          <button type="button" className={styles.actionBtn} aria-label="Download file" onClick={() => void download()}>
             <Icon name="download" size={13} />
           </button>
         </div>
@@ -374,14 +472,18 @@ function ContentView({ payload, loading, error, diffText, title }: ContentViewPr
       <div className={styles.meta}>
         {payload &&
           !error &&
-          `${payload.lines} lines · ${formatSize(payload.size)} · ${(payload.encoding ?? "unknown").toUpperCase()} · ${
-            isMarkdown ? "MARKDOWN" : "READ-ONLY"
-          }`}
+          (isImage
+            ? `${formatSize(payload.size)} · IMAGE · READ-ONLY`
+            : `${payload.lines} lines · ${formatSize(payload.size)} · ${(payload.encoding ?? "unknown").toUpperCase()} · ${
+                isMarkdown ? "MARKDOWN" : "READ-ONLY"
+              }`)}
       </div>
       <div className={styles.viewport}>
         {loading && <div className={styles.stateNote}>loading…</div>}
         {Boolean(error) && !loading && <Notice>⚠ {errorText(error)}</Notice>}
-        {payload?.binary && <Notice>⚠ binary file — preview unavailable (NUL bytes in first 8 KiB)</Notice>}
+        {payload?.binary && !isImage && (
+          <Notice>⚠ binary file — preview unavailable (NUL bytes in first 8 KiB)</Notice>
+        )}
         {payload?.truncated && !payload.binary && (
           <Notice>⚠ truncated at 2 MiB preview limit · showing first {payload.lines} lines</Notice>
         )}
@@ -392,15 +494,50 @@ function ContentView({ payload, loading, error, diffText, title }: ContentViewPr
           <ScrollViewport className={styles.mdScrollHost}>
             <div className={styles.mdScroll}>
               <div className={styles.markdown}>
-                <ReactMarkdown>{payload.content}</ReactMarkdown>
+                <MarkdownPreview text={payload.content} />
               </div>
             </div>
           </ScrollViewport>
         )}
         {payload?.content != null && !error && mode === "diff" && diffText && <DiffView diffText={diffText} />}
+        {/* 图片预览：等比缩放居中（复用附件预览的容器样式）；raw 取数失败给
+            错误文案，与 content 端点同一套错误映射 */}
+        {isImage && !loading && !error && payload != null && (
+          <>
+            {imageQuery.isError && !imageQuery.isLoading && <Notice>⚠ {errorText(imageQuery.error)}</Notice>}
+            {imageQuery.isLoading && <div className={styles.stateNote}>loading…</div>}
+            {imageUrl && !imageQuery.isError && (
+              <div className={styles.attachPreviewHost}>
+                <img className={styles.attachImage} src={imageUrl} alt={payload.name} />
+              </div>
+            )}
+          </>
+        )}
       </div>
     </>
   );
+}
+
+/** Blob → 触发浏览器下载（文本与图片共用的保存出口）。 */
+function saveBlob(blob: Blob, name: string): void {
+  const url = URL.createObjectURL(blob);
+  const anchor = document.createElement("a");
+  anchor.href = url;
+  anchor.download = name;
+  anchor.click();
+  URL.revokeObjectURL(url);
+}
+
+/** dataURL → Blob（fixture 态图片下载用；atob 解码不走 fetch）。 */
+async function dataUrlToBlob(dataUrl: string): Promise<Blob> {
+  const [head, base64 = ""] = dataUrl.split(",");
+  const mime = /data:([^;]+)/.exec(head)?.[1] ?? "application/octet-stream";
+  const binary = atob(base64);
+  const bytes = new Uint8Array(binary.length);
+  for (let index = 0; index < binary.length; index += 1) {
+    bytes[index] = binary.charCodeAt(index);
+  }
+  return new Blob([bytes], { type: mime });
 }
 
 // ---------- 抽屉主体 ----------
@@ -523,6 +660,7 @@ export function DrawerBody({ target, serverName, fixtureFs }: DrawerBodyProps) {
               error={null}
               diffText={null}
               title={target.name}
+              imageContext={null}
             />
           </div>
         ) : (
@@ -547,7 +685,25 @@ export function DrawerBody({ target, serverName, fixtureFs }: DrawerBodyProps) {
             </div>
             <div className={styles.treeDivider} />
             <div className={styles.content}>
-              <ContentView payload={payload} loading={loading} error={error} diffText={diffText} title={selectedPath ?? undefined} />
+              <ContentView
+                payload={payload}
+                loading={loading}
+                error={error}
+                diffText={diffText}
+                title={selectedPath ?? undefined}
+                imageContext={
+                  target.kind === "path" && selectedPath !== null
+                    ? {
+                        serverId: target.serverId,
+                        sessionId: target.sessionId,
+                        workdir: target.workdir,
+                        path: selectedPath,
+                        // fixture 态图片用 dataURL 直接渲染（假服务器没有文件系统）
+                        fixtureUrl: fixtureFs?.blobs?.[selectedPath] ?? null,
+                      }
+                    : null
+                }
+              />
             </div>
           </>
         )}

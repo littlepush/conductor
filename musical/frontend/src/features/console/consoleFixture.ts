@@ -59,6 +59,9 @@ export interface FileViewerFixtureData {
   tree: Record<string, FsListResponse>;
   /** 文件内容：相对路径 → 读内容响应 */
   contents: Record<string, FsContentResponse>;
+  /** 图片文件：相对路径 → dataURL（2026-11-06 图片预览走查用；fixture 态
+   *  不发请求，图片预览直接以此渲染 <img>，真实态走 fs/raw 端点取字节） */
+  blobs?: Record<string, string>;
 }
 
 /** 终端静态输出行的一段（按定稿图配色：prompt 绿 / 路径蓝 / git 状态红）。 */
