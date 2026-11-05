@@ -5,15 +5,7 @@ import { Navigate } from "react-router";
 import { MobileShell } from "./MobileShell";
 import { MobileConsolePage } from "./console/MobileConsolePage";
 import { MobileHomePage } from "./home/MobileHomePage";
-
-/** 设置中心占位（M5 阶段实装根列表 + push 栈） */
-function MobileSettingsPlaceholder() {
-  return (
-    <div style={{ padding: 16, color: "var(--text-dim)", fontFamily: "var(--font-mono)" }}>
-      SETTINGS · M5 落地中
-    </div>
-  );
-}
+import { MobileSettingsRoot, MobileSettingsDetail } from "./settings/MobileSettingsPages";
 
 export const mobileRoutes = {
   path: "/m",
@@ -25,6 +17,9 @@ export const mobileRoutes = {
     // 执行台：无 sid = 空白草稿（M2.4）；:sid 历史会话直开
     { path: "console", element: <MobileConsolePage /> },
     { path: "console/:sid", element: <MobileConsolePage /> },
-    { path: "settings/*", element: <MobileSettingsPlaceholder /> },
+        // 设置中心：根列表 + push 详情（内容体复用 web pages/settings/*；
+    // templates/:name 画布 M6 纵向流水线实装后挂入）
+    { path: "settings", element: <MobileSettingsRoot /> },
+    { path: "settings/:page", element: <MobileSettingsDetail /> },
   ],
 };

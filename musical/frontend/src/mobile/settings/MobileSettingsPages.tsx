@@ -1,0 +1,96 @@
+import { Link, useNavigate, useParams } from "react-router";
+
+import { Icon } from "../../components/icons";
+import { AboutPage } from "../../pages/settings/AboutPage";
+import { AppearancePage } from "../../pages/settings/AppearancePage";
+import { ProvidersPage } from "../../pages/settings/ProvidersPage";
+import { ServersPage } from "../../pages/settings/ServersPage";
+import { StatisticsPage } from "../../pages/settings/StatisticsPage";
+import { StoragePage } from "../../pages/settings/StoragePage";
+import { TemplatesPage } from "../../pages/settings/TemplatesPage";
+
+import styles from "./MobileSettings.module.css";
+
+// /m/settings（mobile 方案 M5，定稿图 M3 系列）：
+// 根列表（web 左导航 → push 栈）+ 详情页复用 web pages/settings/* 的内容体
+// （页面组件自包含，不依赖 web SettingsShell 布局）。
+// 模板画布（/m/settings/templates/:name）在 M6 以纵向流水线实装后挂入。
+
+const ROWS: { key: string; label: string; desc: string }[] = [
+  { key: "appearance", label: "APPEARANCE", desc: "皮肤 · 密度" },
+  { key: "servers", label: "SERVERS", desc: "清单 · 探活" },
+  { key: "templates", label: "TEMPLATES", desc: "编排模板" },
+  { key: "providers", label: "PROVIDERS", desc: "模型服务商" },
+  { key: "storage", label: "STORAGE", desc: "存储指标" },
+  { key: "statistics", label: "STATISTICS", desc: "服务器侧指标" },
+  { key: "about", label: "ABOUT", desc: "版本" },
+];
+
+export function MobileSettingsRoot() {
+  const navigate = useNavigate();
+  return (
+    <div className={styles.root}>
+      <header className={styles.rootHead}>
+        <button type="button" className={styles.backBtn} aria-label="返回 HOME" onClick={() => navigate("/m/home")}>
+          ‹ HOME
+        </button>
+        <span className={styles.rootTitle}>SETTINGS</span>
+      </header>
+      <div className={styles.rootList}>
+        {ROWS.map((row) => (
+          <Link key={row.key} to={`/m/settings/${row.key}`} className={styles.rootRow}>
+            {row.label}
+            <span className={styles.rootRowDesc}>{row.desc}</span>
+            <span className={styles.rootRowCaret}>›</span>
+          </Link>
+        ))}
+      </div>
+    </div>
+  );
+}
+
+export function MobileSettingsDetail() {
+  const { page } = useParams();
+  const navigate = useNavigate();
+  const titles: Record<string, string> = {
+    appearance: "APPEARANCE",
+    servers: "SERVERS",
+    templates: "TEMPLATES",
+    providers: "PROVIDERS",
+    storage: "STORAGE",
+    statistics: "STATISTICS",
+    about: "ABOUT",
+  };
+  const body = (() => {
+    switch (page) {
+      case "appearance":
+        return <AppearancePage />;
+      case "servers":
+        return <ServersPage />;
+      case "templates":
+        return <TemplatesPage />;
+      case "providers":
+        return <ProvidersPage />;
+      case "storage":
+        return <StoragePage />;
+      case "statistics":
+        return <StatisticsPage />;
+      case "about":
+        return <AboutPage />;
+      default:
+        return <div style={{ padding: 24, color: "var(--text-dim)", fontFamily: "var(--font-mono)" }}>未知设置页</div>;
+    }
+  })();
+  return (
+    <div className={styles.detail}>
+      <header className={styles.detailHead}>
+        <button type="button" className={styles.backBtn} aria-label="返回设置根列表" onClick={() => navigate("/m/settings")}>
+          <Icon name="arrow-left" size={12} />
+          SETTINGS
+        </button>
+        <span className={styles.detailTitle}>{titles[page ?? ""] ?? ""}</span>
+      </header>
+      <div className={styles.detailBody}>{body}</div>
+    </div>
+  );
+}
