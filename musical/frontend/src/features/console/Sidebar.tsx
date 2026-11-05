@@ -1,4 +1,4 @@
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { useQueries } from "@tanstack/react-query";
 import { useLocation, useNavigate } from "react-router";
 
@@ -14,6 +14,8 @@ import { useOpenedSessionsStore } from "../../stores/openedSessions";
 import { useServersStore } from "../../stores/servers";
 import { usePanelsStore, selectPanels } from "../../stores/panels";
 import { useOpenSessionStore } from "../../stores/openSession";
+import { isUnread, unreadItemKey, useUnreadSessionsStore } from "../../stores/unreadSessions";
+import type { UnreadSnapshotItem } from "../../stores/unreadSessions";
 import { isBlankDraftVisible } from "./sendLogic";
 import { closeInstance, currentInstanceFromLocation } from "./closeInstance";
 import type { ConsoleFixture } from "./consoleFixture";
@@ -32,6 +34,9 @@ import styles from "./Sidebar.module.css";
 //   （重命名后随失效刷新；离线服务器保留最近成功数据，条目置灰）——查询在这
 //   只当元数据源，不再驱动列表；fixture 态直接把 sessionsByServer 当已打开
 //   清单（像素对比的确定性状态）；
+// - 状态点的未读蓝点（2026-11-06 用户需求）：turn 在后台收工但没看过时，
+//   绿点换蓝点。已读差分在 stores/unreadSessions.ts，元数据快照 + 路由变化
+//   时调用 sync 重算；映射规则见 sessionStatus.ts（只覆盖绿色收工态）；
 // - NEW SESSION：弹 S1 打开会话弹窗；空白草稿条目逻辑不变；
 // - × 关闭页签是纯浏览器侧动作：× 走统一关闭函数 closeInstance（D1 页签式语义）。
 //
@@ -114,6 +119,29 @@ export function Sidebar({
     });
     return map;
   }, [servers, fixtureSessions, sessionsQueries]);
+
+  // 未读差分（stores/unreadSessions.ts，2026-11-06 用户需求）：turn 在后台收工
+  // 但没看过时圆点给蓝点。当前路由所指的会话恒为已读（键的拼法与条目 isOpen
+  // 的判断一致，serverId 缺省回退 activeServerId）；其余会话元数据的
+  // updated_at 变了即未读。sessionsByServer 每次渲染都是新引用、effect 会常
+  // 跑，sync 内部做了浅比较，内容没变不触发更新，不会形成渲染循环。
+  const seenAt = useUnreadSessionsStore((s) => s.seenAt);
+  const syncUnread = useUnreadSessionsStore((s) => s.sync);
+  const openServerId = openRef.serverId ?? activeServerId;
+  const openKey =
+    openRef.sid !== null && openServerId !== null
+      ? unreadItemKey(openServerId, openRef.sid)
+      : null;
+  useEffect(() => {
+    const snapshots: Record<string, UnreadSnapshotItem[]> = {};
+    for (const [serverId, sessions] of Object.entries(sessionsByServer)) {
+      snapshots[serverId] = sessions.map((session) => ({
+        sessionId: session.session_id,
+        updatedAt: session.updated_at,
+      }));
+    }
+    syncUnread(snapshots, openKey);
+  }, [sessionsByServer, openKey, syncUnread]);
 
   // search：点图标就地变输入框（设计稿只给了图标，没有独立搜索区，这是最小落地形态）
   const [searchOpen, setSearchOpen] = useState(false);
@@ -348,10 +376,14 @@ export function Sidebar({
                     const isOpen =
                       openRef.sid === entry.sid &&
                       (openRef.serverId ?? activeServerId) === server.id;
+                    // 未读判定要有元数据才能差分（没拉到时不误标）；映射规则见 sessionDot
+                    const unread =
+                      meta !== null &&
+                      isUnread(seenAt, unreadItemKey(server.id, entry.sid), meta.updated_at);
                     return (
                       <SessionItem
                         key={entry.sid}
-                        dot={sessionDot(meta, false)}
+                        dot={sessionDot(meta, false, unread)}
                         title={meta?.title || entry.sid}
                         provider={meta?.default_provider ?? "—"}
                         workdir={meta?.default_workdir ?? ""}

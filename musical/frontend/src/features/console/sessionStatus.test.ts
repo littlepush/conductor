@@ -92,6 +92,33 @@ describe("sessionDot · last_turn_status 服务端权威口径（Issue #12）", 
   });
 });
 
+describe("sessionDot · 未读蓝点（2026-11-06 用户需求，状态源 stores/unreadSessions.ts）", () => {
+  it("未读 + 最新 turn 终态 completed → info（后台收工没看过，绿换蓝）", () => {
+    expect(sessionDot(makeSessionWithLastStatus("completed"), false, true)).toBe("info");
+  });
+
+  it("未读 + 无 turn 的会话（本来是绿）→ info", () => {
+    expect(sessionDot(makeSessionWithLastStatus(null), false, true)).toBe("info");
+    expect(sessionDot(makeSession(null), false, true)).toBe("info");
+  });
+
+  it("未读不覆盖在途橙：running → warn", () => {
+    expect(sessionDot(makeSessionWithLastStatus("running"), false, true)).toBe("warn");
+  });
+
+  it("未读不覆盖失败红：failed → err", () => {
+    expect(sessionDot(makeSessionWithLastStatus("failed"), false, true)).toBe("err");
+  });
+
+  it("未读不覆盖取消灰：cancelled → dim（取消是用户自己触发的动作）", () => {
+    expect(sessionDot(makeSessionWithLastStatus("cancelled"), false, true)).toBe("dim");
+  });
+
+  it("已读的收工会话保持绿（unread 默认 false，旧调用不受影响）", () => {
+    expect(sessionDot(makeSessionWithLastStatus("completed"), false)).toBe("ok");
+  });
+});
+
 describe("会话头状态文（Issue #11：头部展示 session_id 而非 turn_id）", () => {
   it("shortId 截成前缀 + 8 位（设计稿 cs_01J9X4KM 口径）", () => {
     expect(shortId("cs_01jbj0q4wfhp4s8f6pz87jmvy3")).toBe("cs_01jbj0q4");

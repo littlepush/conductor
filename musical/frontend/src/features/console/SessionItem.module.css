@@ -70,6 +70,8 @@
 .dot-warn { background: var(--warn); }
 .dot-err { background: var(--err); }
 .dot-dim { background: var(--text-dim); }
+/* info 蓝：有更新但没看过（stores/unreadSessions.ts 差分，sessionStatus.ts 映射） */
+.dot-info { background: var(--info); }
 
 .title {
   flex: 1;
