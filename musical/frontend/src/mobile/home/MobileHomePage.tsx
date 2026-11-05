@@ -36,6 +36,9 @@ const DOT_COLOR: Record<string, string> = {
   warn: "var(--warn)",
   err: "var(--err)",
   dim: "var(--text-dim)",
+  // info 蓝 = 有更新未读；未读差分目前只在桌面侧栏接入（stores/unreadSessions.ts），
+  // 移动端暂不产生该值，这里补项保持色表完整
+  info: "var(--info)",
 };
 
 /** 在途状态行文案（只在 active_turn 在途时显示，占三行高；终态靠圆点表达） */
