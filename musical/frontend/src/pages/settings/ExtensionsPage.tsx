@@ -435,18 +435,18 @@ function AgentsMdSection({
 }) {
   // 页签顺序固定为 opencode / kimi / zcode（与 baton 布局表顺序一致，设计稿同序）；
   // 未来接入新 provider 时在末尾追加
-  const PROVIDER_ORDER = ['opencode', 'kimi', 'zcode'];
-  const providers = useMemo(
-    () =>
-      Object.keys(layouts)
-        .filter((name) => layouts[name]?.agents_md?.path)
-        .sort((a, b) => {
-          const ia = PROVIDER_ORDER.indexOf(a);
-          const ib = PROVIDER_ORDER.indexOf(b);
-          return (ia === -1 ? PROVIDER_ORDER.length : ia) - (ib === -1 ? PROVIDER_ORDER.length : ib);
-        }),
-    [layouts],
-  );
+  const providers = useMemo(() => {
+    // 页签顺序固定为 opencode / kimi / zcode（与 baton 布局表顺序一致，设计稿同序）；
+    // 未来接入新 provider 时在末尾追加
+    const order = ["opencode", "kimi", "zcode"];
+    return Object.keys(layouts)
+      .filter((name) => layouts[name]?.agents_md?.path)
+      .sort((a, b) => {
+        const ia = order.indexOf(a);
+        const ib = order.indexOf(b);
+        return (ia === -1 ? order.length : ia) - (ib === -1 ? order.length : ib);
+      });
+  }, [layouts]);
   const tabs = useMemo(() => ["global", ...providers], [providers]);
   const [active, setActive] = useState("global");
   const content = state ? (active === "global" ? state.global.content : state.providers[active]?.content ?? "") : "";
