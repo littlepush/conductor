@@ -52,11 +52,14 @@ from baton.providers.human_request import (
     ACP_ELICITATION_CREATE,
     ACP_REQUEST_PERMISSION,
     AnswerTranslator,
+    DeclineTranslator,
     HumanRequest,
     HumanRequestAnswerInvalid,
     HumanRequestGate,
     HumanRequestTerminated,
     acp_allow_once_outcome,
+    decline_acp_elicitation,
+    decline_acp_permission,
     is_opencode_question_permission,
     normalize_acp_elicitation,
     normalize_acp_request,
@@ -306,6 +309,7 @@ class AcpSession:
             return await self._await_human_decision(
                 replace(request, subagent=self._request_subagent(params)),
                 translate_acp_elicitation_answer,
+                decline_acp_elicitation,
             )
         if method != ACP_REQUEST_PERMISSION:
             raise LookupError(f"baton 不支持 {method}")
@@ -315,6 +319,7 @@ class AcpSession:
         return await self._await_human_decision(
             replace(request, subagent=self._request_subagent(params)),
             translate_acp_answer,
+            decline_acp_permission,
         )
 
     def _request_subagent(self, params: dict) -> str | None:
@@ -368,18 +373,25 @@ class AcpSession:
         return self._human_gate.resolve(request_id, action, choice, text)
 
     async def _await_human_decision(
-        self, request: HumanRequest, translate: AnswerTranslator
+        self,
+        request: HumanRequest,
+        translate: AnswerTranslator,
+        decline_translate: DeclineTranslator,
     ) -> dict:
         """挂起等 server 的决定命令，再按决定应答 agent。
 
-        三条出路：
+        四条出路：
         - 决定是 answer：把决定翻译成该 provider 的应答格式，agent 继续执行；
+        - 决定是 decline：按该方法的拒绝形态应答（协议文档 §7.1.3：提问类
+          拒绝、授权类取消），agent 收到后按自己的路径继续；
         - 决定是 terminate：以专用错误码应答（协议文档 §7.1.4），agent 收尾；
         - 没有 server 可询问（probe 模式）或本轮已结束：不挂起，直接以终止
           语义应答——agent 不悬挂。
 
         同一个底层请求重复上报时（协议文档 §7.1.6 的去重规则：标识键或文本
-        键命中）：不再上报、不再问用户，直接复用上一次的决定。
+        键命中）：不再上报、不再问用户，直接复用上一次的决定。decline 不会
+        被复用（HumanRequestGate.resolve 不登记 decline，见其 _remember 的
+        说明）——拒绝过一次后 agent 再发同一请求，重新问用户。
         """
         decided = self._human_gate.reuse_decision(request)
         if decided is not None:
@@ -397,6 +409,8 @@ class AcpSession:
             self._human_gate.unregister(request.request_id)
         if decision.action == "terminate":
             raise HumanRequestTerminated()
+        if decision.action == "decline":
+            return decline_translate(request)
         if decision.action != "answer":
             raise HumanRequestAnswerInvalid(f"未知的决定动作：{decision.action}")
         return translate(request, decision)

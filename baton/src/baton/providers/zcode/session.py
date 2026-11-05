@@ -41,10 +41,13 @@ from baton.providers.human_request import (
     ZCODE_REQUEST_PERMISSION,
     ZCODE_REQUEST_USER_INPUT,
     AnswerTranslator,
+    DeclineTranslator,
     HumanRequest,
     HumanRequestAnswerInvalid,
     HumanRequestGate,
     HumanRequestTerminated,
+    decline_zcode_permission,
+    decline_zcode_user_input,
     normalize_zcode_permission,
     normalize_zcode_user_input,
     replay_decision,
@@ -286,10 +289,14 @@ class ZcodeSession:
         """
         if method == ZCODE_REQUEST_USER_INPUT:
             request = normalize_zcode_user_input(params, self._human_gate.next_request_id())
-            return await self._await_human_decision(request, translate_zcode_user_input_answer)
+            return await self._await_human_decision(
+                request, translate_zcode_user_input_answer, decline_zcode_user_input
+            )
         if method == ZCODE_REQUEST_PERMISSION:
             request = normalize_zcode_permission(params, self._human_gate.next_request_id())
-            return await self._await_human_decision(request, translate_zcode_permission_answer)
+            return await self._await_human_decision(
+                request, translate_zcode_permission_answer, decline_zcode_permission
+            )
         return _serve_zcode_builtin(method, params, self._builtin_path, self._home)
 
     def resolve_human_request(
@@ -307,12 +314,17 @@ class ZcodeSession:
         return self._human_gate.resolve(request_id, action, choice, text)
 
     async def _await_human_decision(
-        self, request: HumanRequest, translate: AnswerTranslator
+        self,
+        request: HumanRequest,
+        translate: AnswerTranslator,
+        decline_translate: DeclineTranslator,
     ) -> dict:
         """挂起等 server 的决定命令，再按决定应答 agent。
 
-        三条出路：
+        四条出路：
         - 决定是 answer：把决定翻译成该 provider 的应答格式，agent 继续执行；
+        - 决定是 decline：按该方法的拒绝形态应答（协议文档 §7.1.3），agent
+          收到拒绝后按自己的路径继续（如计划被拒后接着改方案）；
         - 决定是 terminate：以专用错误码应答（协议文档 §7.1.4），agent 收尾；
         - 没有 server 可询问（probe 模式）或本轮已结束：不挂起，直接以终止
           语义应答——agent 不悬挂。
@@ -320,6 +332,8 @@ class ZcodeSession:
         决定可能来自同键请求的复用（§7.1.6：已有终局决定的直接复用；未决
         期间的重试与首个请求共用同一个决定）——应答前按 replay_decision 复核：
         复用的回答选项已不在本次的选项里时以终止语义收尾，不硬套旧答案。
+        decline 不会出现在复用里（HumanRequestGate.resolve 不登记 decline，
+        见其 _remember 的说明）。
         """
         decided = self._human_gate.reuse_decision(request)
         if decided is not None:
@@ -337,6 +351,8 @@ class ZcodeSession:
             self._human_gate.unregister(request.request_id)
         if decision.action == "terminate":
             raise HumanRequestTerminated()
+        if decision.action == "decline":
+            return decline_translate(request)
         if decision.action != "answer":
             raise HumanRequestAnswerInvalid(f"未知的决定动作：{decision.action}")
         return replay_decision(request, decision, translate)

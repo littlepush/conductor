@@ -133,8 +133,12 @@ class HumanRequest:
 class HumanRequestDecision:
     """server 下发的决定（human_request_resolve 命令的内容）。
 
-    action 为 "terminate"（终止本轮）或 "answer"（给出答案让 agent 继续）；
-    choice 是选中的选项文字，text 是补充说明。
+    action 有三个取值：
+    - "terminate"：终止本轮（以专用错误码 -32001 应答 agent）；
+    - "answer"：给出答案让 agent 继续，choice 是选中的选项文字，text 是补充说明；
+    - "decline"：拒绝该请求（不给答案，按各 provider 的拒绝形态应答 agent），
+      choice 与 text 恒为空——三个拒绝形态都没有自由文本字段，带内容的
+      decline 在 server 侧就该拦下（podium api.md）。
     """
 
     action: str
@@ -472,6 +476,41 @@ def translate_zcode_permission_answer(
     return dict(response)
 
 
+# ---- decline（拒绝）的应答翻译（协议文档 §7.1.3 的拒绝形态行）----
+# 拒绝形态都不依赖请求内容，签名与应答翻译保持一致（吃请求、吐应答内容），
+# 不支持拒绝的方法在这里直接抛 HumanRequestAnswerInvalid（-32602 应答 agent）。
+
+
+def decline_zcode_user_input(request: HumanRequest) -> dict:
+    """决定 decline → zcode 提问类应答：放弃（协议文档 §7.1.3 记载的形态）。
+
+    zcode 对 ExitPlanMode / AskUserQuestion 只发一个选项时（如只有 Approve），
+    拒绝就走这里——桌面客户端拒绝计划用的同一个形态。
+    """
+    return {"action": "decline"}
+
+
+def decline_zcode_permission(request: HumanRequest) -> dict:
+    """zcode 授权类不支持拒绝：协议文档 §7.1.3 没有该方法的拒绝形态。
+
+    授权请求自带 deny 类选项，拒绝靠选项应答（answer 选中 deny 项）。
+    """
+    raise HumanRequestAnswerInvalid("zcode 的授权类请求不支持 decline，请用选项应答拒绝")
+
+
+def decline_acp_elicitation(request: HumanRequest) -> dict:
+    """决定 decline → ACP 表单提问应答：拒绝（ACP 规范定义，未真机验证）。"""
+    return {"action": "decline"}
+
+
+def decline_acp_permission(request: HumanRequest) -> dict:
+    """决定 decline → ACP 授权 / 提问类（session/request_permission）应答：取消。
+
+    ACP 规范定义的取消形态（协议文档 §7.1.3，未真机验证）。
+    """
+    return {"outcome": {"outcome": "cancelled"}}
+
+
 # ---- 挂起中的请求的登记与决定下发（ACP 与 zcode 共用）----
 
 
@@ -618,11 +657,19 @@ class HumanRequestGate:
             text=str(text) if isinstance(text, str) else "",
         )
         pending.future.set_result(decision)
-        self._remember(pending.request, decision)
+        if decision.action != "decline":
+            self._remember(pending.request, decision)
         return True
 
     def _remember(self, request: HumanRequest, decision: HumanRequestDecision) -> None:
-        """记下这个键的终局决定，供同一底层请求的重复请求复用。"""
+        """记下这个键的终局决定，供同一底层请求的重复请求复用。
+
+        decline 故意不进来（见 resolve）：拒绝一个计划后 agent 改一版再提交，
+        请求文本完全一样（ExitPlanMode 的 title / description 是固定文案，
+        zcode 又只有文本去重键），登记 decline 会让之后的每次提交都被自动
+        拒绝、永远拿不到批准。拒绝过一次后 agent 再发同一请求，应当重新
+        问用户。未决期间的重复请求走 register 的共用 Future，不受影响。
+        """
         self._decided[self._dedup_key(request)] = decision
 
     def release_all(self) -> None:
@@ -663,3 +710,6 @@ def replay_decision(
 
 # 应答翻译函数的类型：吃归一请求与决定，吐该 provider 的应答内容
 AnswerTranslator = Callable[[HumanRequest, HumanRequestDecision], dict[str, Any]]
+
+# 拒绝翻译函数的类型：吃归一请求，吐该 provider 的拒绝应答内容
+DeclineTranslator = Callable[[HumanRequest], dict[str, Any]]

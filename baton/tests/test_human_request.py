@@ -262,6 +262,123 @@ async def test_zcode_permission_answer_returns_option_response(tmp_path: Path) -
     assert events[-1].event == EVENT_TURN_FINISHED
 
 
+# ---- decline（拒绝）决定（协议文档 §7.1.3 的拒绝形态行）----
+
+
+@pytest.mark.asyncio
+async def test_zcode_question_decline_is_translated(tmp_path: Path) -> None:
+    """zcode 提问类：决定是拒绝时，baton 回 {action: decline}。
+
+    ExitPlanMode 只发一个 Approve 选项时，拒绝计划走的就是这条通路。
+    """
+    capture = tmp_path / "capture.jsonl"
+    scenario = _scenario_copy("zcode_human_question.jsonl", capture)
+    provider = _zcode_provider(scenario)
+    await provider.start()
+    session = await provider.open_session(str(tmp_path), Binding(None))
+    turn = TurnContext(session_id="cs_1", provider="zcode")
+    events = await _run_with_decision(session, turn, ("decline", "", ""))
+    await session.close()
+
+    records = _read_capture(capture)
+    assert len(records) == 1
+    response = records[0]["response"]
+    assert response is not None
+    assert response["result"] == {"action": "decline"}
+    assert events[-1].event == EVENT_TURN_FINISHED
+
+
+@pytest.mark.asyncio
+async def test_acp_decline_is_translated_to_cancelled(tmp_path: Path) -> None:
+    """ACP session/request_permission：决定是拒绝时，baton 回取消形态。"""
+    capture = tmp_path / "capture.jsonl"
+    scenario = _scenario_copy("acp_human_question.jsonl", capture)
+    provider = _acp_provider(scenario)
+    await provider.start()
+    session = await provider.open_session(str(tmp_path), Binding(None))
+    turn = TurnContext(session_id="cs_1", provider="fake")
+    events = await _run_with_decision(session, turn, ("decline", "", ""))
+    await session.close()
+
+    records = _read_capture(capture)
+    assert len(records) == 1
+    response = records[0]["response"]
+    assert response is not None
+    assert response["result"] == {"outcome": {"outcome": "cancelled"}}
+    assert events[-1].event == EVENT_TURN_FINISHED
+
+
+@pytest.mark.asyncio
+async def test_acp_elicitation_decline_is_translated(tmp_path: Path) -> None:
+    """ACP elicitation/create：决定是拒绝时，baton 回 {action: decline}。"""
+    capture = tmp_path / "capture.jsonl"
+    scenario = _scenario_copy("acp_elicit_opencode.jsonl", capture)
+    provider = _acp_provider(scenario)
+    await provider.start()
+    session = await provider.open_session(str(tmp_path), Binding(None))
+    turn = TurnContext(session_id="cs_1", provider="fake")
+    events = await _run_with_decision(session, turn, ("decline", "", ""))
+    await session.close()
+
+    records = _read_capture(capture)
+    assert len(records) == 1
+    response = records[0]["response"]
+    assert response is not None
+    assert response["result"] == {"action": "decline"}
+    assert events[-1].event == EVENT_TURN_FINISHED
+
+
+@pytest.mark.asyncio
+async def test_zcode_permission_decline_replies_invalid_params(tmp_path: Path) -> None:
+    """zcode 授权类不支持拒绝（协议没有该方法的拒绝形态）：-32602 应答 agent。"""
+    capture = tmp_path / "capture.jsonl"
+    scenario = _scenario_copy("zcode_permission.jsonl", capture)
+    provider = _zcode_provider(scenario)
+    await provider.start()
+    session = await provider.open_session(str(tmp_path), Binding(None))
+    turn = TurnContext(session_id="cs_1", provider="zcode")
+    events = await _run_with_decision(session, turn, ("decline", "", ""))
+    await session.close()
+
+    records = _read_capture(capture)
+    assert len(records) == 1
+    response = records[0]["response"]
+    assert response is not None
+    assert response["error"]["code"] == -32602
+    assert "不支持 decline" in response["error"]["message"]
+    assert events[-1].event == EVENT_TURN_FINISHED
+
+
+@pytest.mark.asyncio
+async def test_decline_is_not_reused_for_repeated_request(tmp_path: Path) -> None:
+    """拒绝不登记复用：同文本请求在拒绝之后要重新问用户，不自动再拒绝。
+
+    场景是 zcode 同一问题连发两次（文本去重键相同）。terminate / answer 的
+    决定会被登记、第二次直接复用（见 test_zcode_repeated_question_reports_once）；
+    decline 故意不登记——ExitPlanMode 被拒后 agent 改一版方案再提交，请求
+    文本完全一样，登记 decline 会让之后的每次提交都被自动拒绝。
+    """
+    capture = tmp_path / "capture.jsonl"
+    scenario = _scenario_copy("zcode_repeat_question.jsonl", capture)
+    provider = _zcode_provider(scenario)
+    await provider.start()
+    session = await provider.open_session(str(tmp_path), Binding(None))
+    turn = TurnContext(session_id="cs_1", provider="zcode")
+    events = await _run_with_decision(session, turn, ("decline", "", ""))
+    await session.close()
+
+    # 两次请求各上报一条（重新问用户），都拿到 decline 应答
+    requests = [event for event in events if event.event == EVENT_HUMAN_REQUEST]
+    assert len(requests) == 2
+    records = _read_capture(capture)
+    assert len(records) == 2
+    for record in records:
+        response = record["response"]
+        assert response is not None
+        assert response["result"] == {"action": "decline"}
+    assert events[-1].event == EVENT_TURN_FINISHED
+
+
 @pytest.mark.asyncio
 async def test_acp_undeclared_method_keeps_method_not_found(tmp_path: Path) -> None:
     """provider 声明之外的方法：维持现状应答（方法不存在 -32601）。"""
