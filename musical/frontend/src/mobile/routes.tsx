@@ -6,6 +6,7 @@ import { MobileShell } from "./MobileShell";
 import { MobileConsolePage } from "./console/MobileConsolePage";
 import { MobileHomePage } from "./home/MobileHomePage";
 import { MobileSettingsRoot, MobileSettingsDetail } from "./settings/MobileSettingsPages";
+import { MobileTemplateCanvasPage } from "./templates/MobileTemplateCanvasPage";
 
 export const mobileRoutes = {
   path: "/m",
@@ -21,5 +22,7 @@ export const mobileRoutes = {
     // templates/:name 画布 M6 纵向流水线实装后挂入）
     { path: "settings", element: <MobileSettingsRoot /> },
     { path: "settings/:page", element: <MobileSettingsDetail /> },
+    // 模板编辑器：纵向流水线（M6，自由画布的 mobile 版）
+    { path: "settings/templates/:name", element: <MobileTemplateCanvasPage /> },
   ],
 };
