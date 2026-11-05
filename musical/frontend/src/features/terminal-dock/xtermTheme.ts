@@ -16,11 +16,18 @@ export function documentVarReader(): CssVarReader {
   return (name) => getComputedStyle(document.documentElement).getPropertyValue(name).trim();
 }
 
-/** 用皮肤变量构建一套 xterm 主题（背景取 --bg-inset，与定稿图终端区底色一致）。 */
+/** 用皮肤变量构建一套 xterm 主题（背景取 --bg-inset，与定稿图终端区底色一致）。
+ *  滚动条颜色走 xterm 6 的 DOM 滑块（.xterm-scrollable-element）：设计规范
+ *  滚动条拇指 = border-strong 60%、悬停 100%，这里用 8 位 hex 表达透明度
+ *  （0.6 × 255 = 0x99；皮肤变量均为 6 位 hex，xterm 颜色解析支持 #rrggbbaa）。 */
 export function buildXtermTheme(getVar: CssVarReader): ITheme {
+  const borderStrong = getVar("--border-strong");
   return {
     background: getVar("--bg-inset"),
     foreground: getVar("--text-primary"),
+    scrollbarSliderBackground: `${borderStrong}99`,
+    scrollbarSliderHoverBackground: borderStrong,
+    scrollbarSliderActiveBackground: borderStrong,
     cursor: getVar("--accent"),
     cursorAccent: getVar("--bg-inset"),
     selectionBackground: getVar("--accent-soft"),

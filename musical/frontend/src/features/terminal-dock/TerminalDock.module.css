@@ -177,6 +177,23 @@
   padding: 10px 12px;
 }
 
+/* 滚动条双层结构（xterm 6）：.xterm-viewport 自带 overflow-y: scroll 的原生
+   gutter（无样式时按浏览器默认浅色样式画——浅色外观下是一条常驻白边），
+   上面再叠 VS Code 风格的 DOM 滑块（.xterm-scrollable-element，滚动或悬停
+   时淡入）。原生这层按全局滚动条规范隐藏（design-spec §三：浮动覆盖式，
+   只有拇指没有轨道，与 .overlay-scroll 同口径）；滚轮/拖拽滚动不受影响。
+   viewport 底色同步换成 --bg-inset：xterm.css 硬编码 #000，画布右缘到滑块
+   之间的露底窄条要与终端区底色一致（xtermTheme 取的同一个变量）。 */
+.termHost :global(.xterm-viewport) {
+  scrollbar-width: none;
+  background: var(--bg-inset);
+}
+
+.termHost :global(.xterm-viewport)::-webkit-scrollbar {
+  width: 0;
+  height: 0;
+}
+
 /* exit / 建连失败后的复位条（贴终端区底部，不遮挡输出） */
 
 .resetBar {

@@ -40,4 +40,11 @@ describe("buildXtermTheme", () => {
     expect(theme.cursor).toBe("--accent");
     expect(theme.cursorAccent).toBe("--bg-inset");
   });
+
+  it("滚动条滑块取 --border-strong：60% 透明度，悬停/按下 100%（设计规范拇指口径）", () => {
+    const theme = buildXtermTheme((name) => name);
+    expect(theme.scrollbarSliderBackground).toBe("--border-strong99");
+    expect(theme.scrollbarSliderHoverBackground).toBe("--border-strong");
+    expect(theme.scrollbarSliderActiveBackground).toBe("--border-strong");
+  });
 });
