@@ -123,6 +123,102 @@ def test_child_session_of_pair() -> None:
     assert patch.child_session_of({"opencode/child-session": {"title": "t"}}) is None
 
 
+# ---- 复用子会话的标签改写（2026-11-05 排查：tool_call 追加到历史分组） ----
+
+OC_SUBAGENT_REUSE = {
+    "sessionUpdate": "tool_call_update",
+    "toolCallId": "tool_s2",
+    "title": "subagent",
+    "kind": "think",
+    "status": "in_progress",
+    "rawInput": {
+        "agent": "hugo",
+        "sessionID": "ses_child",
+        "description": "二轮修正",
+        "prompt": "请修正",
+    },
+}
+
+
+def test_reuse_registration_relables_child_events() -> None:
+    """复用子会话后，事件标签用本次调用的 description 而非旧 title。
+
+    agent 上报的 child-session title 停留在首次创建的标题；补丁在识别
+    subagent 工具时登记 sessionID → 本次 description，interpret_meta /
+    child_session_of 都优先用登记标签。
+    """
+    patch = OpenCodePatch()
+    # 登记前：标签照旧（title 优先）
+    assert patch.interpret_meta(OC_CHILD_META) == "总结任务"
+    # 主 agent 复用调用（rawInput 带 sessionID + description）
+    patch.resolve_tool_action("subagent", OC_SUBAGENT_REUSE["rawInput"], "think")
+    # 登记后：同一子会话的事件标签改写为本次 description
+    assert patch.interpret_meta(OC_CHILD_META) == "二轮修正"
+    assert patch.child_session_of(OC_CHILD_META) == ("ses_child", "二轮修正")
+    # 其他子会话不受影响
+    other = {"opencode/child-session": {"id": "ses_other", "title": "别的任务"}}
+    assert patch.interpret_meta(other) == "别的任务"
+
+
+def test_reuse_registration_only_with_session_id_and_description() -> None:
+    """首次调用（无 sessionID）与缺 description 的调用都不登记。"""
+    patch = OpenCodePatch()
+    # 无 sessionID（新建子会话）：agent 会把本次 description 写成 title，无需改写
+    patch.resolve_tool_action("subagent", OC_SUBAGENT["rawInput"], "think")
+    assert patch.interpret_meta(OC_CHILD_META) == "总结任务"
+    # sessionID 有而 description 缺：无从改写，如实沿用 agent 的 title
+    patch.resolve_tool_action("subagent", {"agent": "hugo", "sessionID": "ses_child"}, "think")
+    assert patch.interpret_meta(OC_CHILD_META) == "总结任务"
+    # 空 rawInput（pending 帧）：不是 dict 内容的登记信号，跳过
+    patch.resolve_tool_action("subagent", {}, "think")
+    assert patch.interpret_meta(OC_CHILD_META) == "总结任务"
+
+
+def test_reuse_registration_latest_wins() -> None:
+    """同一子会话多次复用：后登记的标签覆盖先登记的。"""
+    patch = OpenCodePatch()
+    patch.resolve_tool_action(
+        "subagent", {"sessionID": "ses_child", "description": "二轮修正", "prompt": "p"}, "think"
+    )
+    patch.resolve_tool_action(
+        "subagent", {"sessionID": "ses_child", "description": "三轮确认", "prompt": "p"}, "think"
+    )
+    assert patch.interpret_meta(OC_CHILD_META) == "三轮确认"
+
+
+def test_reuse_relable_through_normalizer_flow() -> None:
+    """归一化链路：复用调用的子代理 chunk 带新标签，主代理事件不受影响。"""
+    normalizer = _normalizer(OpenCodePatch())
+    turn = _turn()
+    # 首次调用（新建子会话）：子代理 chunk 标签 = agent 上报的 title
+    normalizer.handle_update(OC_SUBAGENT, turn)
+    first = normalizer.handle_update(
+        {
+            "sessionUpdate": "agent_message_chunk",
+            "messageId": "child_msg_1",
+            "content": {"type": "text", "text": "首轮工作"},
+            "_meta": OC_CHILD_META,
+        },
+        turn,
+    )
+    assert first[0].subagent == "总结任务"
+    # 复用调用（rawInput 带 sessionID + 新 description）：主 agent 自己的
+    # subagent 工具调用仍是主 agent 事件（subagent = None）
+    spawn = normalizer.handle_update(OC_SUBAGENT_REUSE, turn)
+    assert spawn[0].subagent is None
+    # 复用后的子代理 chunk 改写为本次调用的 description 标签
+    second = normalizer.handle_update(
+        {
+            "sessionUpdate": "agent_message_chunk",
+            "messageId": "child_msg_2",
+            "content": {"type": "text", "text": "二轮工作"},
+            "_meta": OC_CHILD_META,
+        },
+        turn,
+    )
+    assert second[0].subagent == "二轮修正"
+
+
 def test_interpret_background_flag() -> None:
     """bash rawInput.background = true → background 标注。"""
     patch = OpenCodePatch()
@@ -265,6 +361,41 @@ async def test_opencode_patch_end_to_end() -> None:
     assert child.subagent == "总结任务"
     main_chunk = next(e for e in chunks if e.data["message_id"] == "main_msg_1")
     assert main_chunk.subagent is None
+
+    assert events[-1].event == EVENT_TURN_FINISHED
+    assert events[-1].data["stop_reason"] == "end_turn"
+
+
+@pytest.mark.asyncio
+async def test_subagent_reuse_relabeled_end_to_end() -> None:
+    """复用子会话的全链路：复用轮的子代理事件带本次 description 标签。
+
+    线上事故形态（2026-11-05）：hugo 首轮「首轮排查」完成后复用同一子会话
+    发起「二轮修正」，agent 上报的 child-session title 停留在「首轮排查」，
+    时间线按标签分组把二轮 tool_call / 消息全并进首轮分组。补丁登记
+    sessionID → 本次 description 后，复用轮的事件独立成组。
+    """
+    provider = make_opencode_provider("opencode_subagent_reuse.jsonl")
+    await provider.start()
+    session = await provider.open_session(WORKDIR, Binding(None))
+    turn = TurnContext(session_id="cs_1", provider="opencode-fake")
+    events: list[Any] = []
+    async for event in session.prompt(turn, [{"type": "text", "text": "测试"}]):
+        events.append(event)
+    await session.close()
+
+    chunks = [e for e in events if e.event == EVENT_MESSAGE_CHUNK]
+    first = next(e for e in chunks if e.data["message_id"] == "child_msg_1")
+    assert first.subagent == "首轮排查"  # 首轮：标签 = agent 上报的 title
+    second = next(e for e in chunks if e.data["message_id"] == "child_msg_2")
+    assert second.subagent == "二轮修正"  # 复用轮：改写为本次 description
+    # 主 agent 自己的两次 subagent 调用都是主 agent 事件（不进子代理分组）
+    tools = [e for e in events if e.event == EVENT_TOOL_CALL]
+    spawn_first = [e for e in tools if e.data["tool_call_id"] == "s1"][-1]
+    spawn_second = [e for e in tools if e.data["tool_call_id"] == "s2"][-1]
+    assert spawn_first.subagent is None
+    assert spawn_second.subagent is None
+    assert spawn_second.data["action"] == "spawn_subagent"
 
     assert events[-1].event == EVENT_TURN_FINISHED
     assert events[-1].data["stop_reason"] == "end_turn"
