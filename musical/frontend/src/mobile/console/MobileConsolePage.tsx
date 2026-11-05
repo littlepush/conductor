@@ -15,11 +15,13 @@ import { DRAFT_KEY_BLANK, EMPTY_DRAFT, useDraftStore } from "../../stores/draft"
 import type { ServerEntry } from "../../lib/api/types";
 import { useServersStore } from "../../stores/servers";
 import { useOpenSessionStore } from "../../stores/openSession";
+import { useTerminalSessionsStore } from "../../stores/terminalSessions";
 
 import { MobileComposer } from "./MobileComposer";
 import { MobileSessionHeader } from "./MobileSessionHeader";
 import { SessionDrawer } from "./SessionDrawer";
 import { SessionMenu } from "./SessionMenu";
+import { MobileFileViewer, MobileTerminalDock, TurnFilesSheet } from "./MobileOverlays";
 import styles from "./MobileConsolePage.module.css";
 
 // /m/console/:sid 任务执行台（mobile 方案 M2）。
@@ -171,6 +173,9 @@ function MobileConsoleInstance({ server, sid }: { server: ServerEntry; sid: stri
   const [timelineError, setTimelineError] = useState<string | null>(null);
   const [drawerOpen, setDrawerOpen] = useState(false);
   const [menuOpen, setMenuOpen] = useState(false);
+  const [turnFilesOpen, setTurnFilesOpen] = useState(false);
+  const terminalOpen = useTerminalSessionsStore((s) => s.open);
+  const setTerminalOpen = useTerminalSessionsStore((s) => s.setOpen);
   const timeline = useTimelineStore((s) => (sid ? s.sessions[`${server.id}/${sid}`] : undefined));
   const showTimeline = sid !== null && (serverOnline || fixtureTimeline !== null);
 
@@ -183,6 +188,9 @@ function MobileConsoleInstance({ server, sid }: { server: ServerEntry; sid: stri
         draftWorkdir={draft.workdir}
         onDrawer={() => setDrawerOpen(true)}
         onMenu={() => setMenuOpen(true)}
+        onTurnFiles={() => setTurnFilesOpen(true)}
+        onTerminal={() => setTerminalOpen(!terminalOpen)}
+        terminalActive={terminalOpen}
       />
       <SessionDrawer
         open={drawerOpen}
@@ -201,6 +209,14 @@ function MobileConsoleInstance({ server, sid }: { server: ServerEntry; sid: stri
         session={session}
         workdir={session?.default_workdir ?? draft.workdir}
       />
+      <TurnFilesSheet
+        open={turnFilesOpen}
+        onClose={() => setTurnFilesOpen(false)}
+        serverId={server.id}
+        sessionId={sid ?? ""}
+      />
+      <MobileFileViewer />
+      {terminalOpen ? <MobileTerminalDock /> : null}
       {showTimeline ? (
         <div className={`${styles.timeline} overlay-scroll`}>
           <div className={styles.contentCol}>

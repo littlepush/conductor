@@ -21,6 +21,9 @@ export function MobileSessionHeader({
   draftWorkdir,
   onDrawer,
   onMenu,
+  onTurnFiles,
+  onTerminal,
+  terminalActive,
 }: {
   server: ServerEntry;
   session: SessionDetail | null;
@@ -28,6 +31,9 @@ export function MobileSessionHeader({
   draftWorkdir: string;
   onDrawer: () => void;
   onMenu: () => void;
+  onTurnFiles: () => void;
+  onTerminal: () => void;
+  terminalActive: boolean;
 }) {
   const fx = useFixture<ConsoleFixture>();
   const fixtureTemplateChip = fx.kind === "on" ? (fx.data.draftTemplateChip ?? null) : null;
@@ -48,10 +54,16 @@ export function MobileSessionHeader({
             <StatusText server={server} session={session} />
           </div>
         </div>
-        <button type="button" className={styles.iconBtn} aria-label="TURN/FILES（M4）" disabled title="M4 实装">
+        <button type="button" className={styles.iconBtn} aria-label="TURN/FILES" onClick={onTurnFiles}>
           ▤
         </button>
-        <button type="button" className={styles.iconBtn} aria-label="终端（M4）" disabled title="M4 实装">
+        <button
+          type="button"
+          className={styles.iconBtn}
+          aria-label="终端"
+          onClick={onTerminal}
+          style={terminalActive ? { color: "var(--accent)" } : undefined}
+        >
           &gt;_
         </button>
         <button type="button" className={styles.iconBtn} aria-label="会话菜单" onClick={onMenu}>

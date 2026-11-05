@@ -84,7 +84,8 @@ function turnGlyph(turn: TurnTimeline["turn"]): { glyph: string; tone: string } 
 }
 
 /** 右栏 TURNS 手风琴：每行一个 turn，点击展开该 turn 详情（同时只展开一个）。 */
-function TurnAccordion({
+// mobile TURN/FILES 底部抽屉（M4）复用同一组件，故 export
+export function TurnAccordion({
   timeline,
   serverId,
   sessionId,
@@ -255,7 +256,8 @@ function ArtifactList({ entry, serverId, sessionId }: { entry: TurnTimeline; ser
   );
 }
 
-function FilesList({ timeline, serverId, sessionId }: { timeline: SessionTimeline; serverId: string; sessionId: string }) {
+// mobile TURN/FILES 底部抽屉（M4）复用同一组件，故 export
+export function FilesList({ timeline, serverId, sessionId }: { timeline: SessionTimeline; serverId: string; sessionId: string }) {
   // 会话级汇总：整个 chat session 的 files 变更（不按 turn 归属，同文件多次改动合并）
   const rows = sessionFileRows(timeline);
   const lastTurn = timeline.turns[timeline.order[timeline.order.length - 1]];

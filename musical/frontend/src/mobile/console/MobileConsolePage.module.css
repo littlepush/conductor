@@ -666,3 +666,112 @@
   font-size: 8px;
   color: var(--text-dim);
 }
+
+/* ---------- M4 浮层：TURN/FILES 抽屉 + 全屏文件查看 ---------- */
+
+.overlayScrim {
+  position: fixed;
+  inset: 0;
+  z-index: 65;
+  background: #00000066;
+}
+
+.turnFilesSheet {
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  height: 58%;
+  display: flex;
+  flex-direction: column;
+  border-radius: 16px 16px 0 0;
+  background: var(--bg-panel);
+  border-top: 1px solid var(--border-strong);
+}
+
+.turnFilesHead {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 10px 16px 6px;
+}
+
+.turnFilesTitle {
+  font-family: var(--font-display);
+  font-size: 10px;
+  font-weight: 700;
+  letter-spacing: 2px;
+  color: var(--text-secondary);
+}
+
+.turnFilesTabs {
+  flex: 1;
+  display: flex;
+  gap: 14px;
+}
+
+.turnFilesTab {
+  border: none;
+  background: transparent;
+  padding: 6px 2px;
+  color: var(--text-dim);
+  font-family: var(--font-mono);
+  font-size: 9.5px;
+  border-bottom: 2px solid transparent;
+  cursor: pointer;
+}
+
+.turnFilesTabActive {
+  color: var(--accent);
+  border-bottom-color: var(--accent);
+}
+
+.turnFilesBody {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  padding: 4px 10px;
+}
+
+.turnFilesFoot {
+  padding: 8px 16px 10px;
+  border-top: 1px solid var(--border-subtle);
+  font-family: var(--font-mono);
+  font-size: 7.5px;
+  color: var(--text-dim);
+}
+
+.fileViewerFull {
+  position: fixed;
+  inset: 0;
+  z-index: 80;
+  display: flex;
+  flex-direction: column;
+  background: var(--bg-base);
+}
+
+.fileViewerBar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex: none;
+  height: 48px;
+  padding: 0 8px 0 16px;
+  background: var(--bg-panel);
+  border-bottom: 1px solid var(--border-subtle);
+}
+
+.fileViewerTitle {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-family: var(--font-mono);
+  font-size: 9.5px;
+  color: var(--text-secondary);
+}
+
+.fileViewerBody {
+  flex: 1;
+  min-height: 0;
+  overflow: auto;
+}

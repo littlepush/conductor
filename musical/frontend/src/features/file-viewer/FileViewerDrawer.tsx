@@ -449,7 +449,8 @@ function AttachmentView({ target }: { target: AttachmentTarget }) {
   );
 }
 
-function DrawerBody({ target, serverName, fixtureFs }: DrawerBodyProps) {
+// mobile 全屏文件查看（M4）复用同一内容体，故 export
+export function DrawerBody({ target, serverName, fixtureFs }: DrawerBodyProps) {
   // 当前选中的文件（path 形态可在树里换文件；artifact / attachment 形态固定不可换）
   const [selectedPath, setSelectedPath] = useState(target.kind === "path" ? target.path : null);
   // 选中文件的祖先目录链：初始展开（定稿图形态：src▾ conductor▾ routes▾）
