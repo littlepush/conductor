@@ -473,10 +473,15 @@ async def _submit_agent_answer(
         if body_answers is not None:
             return bad_request("decline 不携带 answers：拒绝就是不给答案，要给答案请用 answers")
         action, choice, text, answers = ACTION_DECLINE, "", "", None
-    elif questions and (body_answers is not None or body.get("choice") is not None):
-        # 多问题请求：逐问作答（answers），单选 choice 形态一律拒绝——zcode 对
-        # 多问题请求不认裸 answer，choice 形态送到底也会被 baton 回绝、turn
-        # 直接失败（2026-11-05 实测），在这里给出明确错误更好
+    elif len(questions) > 1 and (body_answers is not None or body.get("choice") is not None):
+        # 多问题请求（questions 带 2 问及以上）：逐问作答（answers），单选
+        # choice 形态一律拒绝——zcode 对多问题请求不认裸 answer，choice 形态
+        # 送到底也会被 baton 回绝、turn 直接失败（2026-11-05 实测），在这里
+        # 给出明确错误更好。门槛必须是数量而非非空：zcode 单问题请求也带
+        # questions[]（恰好 1 条，ExitPlanMode 只发一个 Approve 时就是这
+        # 形态），按非空判定会把单问题的 choice 误判成多问题 400，横幅里
+        # 点批准就没反应（2026-11-06 实测）；单问题放行 choice，baton 对
+        # 单问题回裸 answer，正是 zcode 认的形态。
         if body_answers is None:
             return bad_request(
                 "该请求包含多个问题，请逐问作答（answers 数组，顺序与 questions 一致）"
@@ -552,10 +557,12 @@ async def _submit_agent_answer(
 
 
 def _request_questions(request_payload: dict) -> list[dict]:
-    """The per-question list of a multi-question waiting request (empty for single).
+    """The per-question list of a waiting request (empty when the request carries none).
 
     Reuses the guard of event_questions (only well-formed entries pass) so the
-    submit validation never sees an unanswerable group.
+    submit validation never sees an unanswerable group. 注意返回的非空列表不
+    等于多问题请求：zcode 单问题也带恰好 1 条，调用方必须以数量 > 1 为多
+    问题的门槛。
     """
     questions = event_questions(request_payload)
     return questions if questions else []

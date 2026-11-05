@@ -52,6 +52,23 @@ MULTI_QUESTION_REQUEST = {
     ],
 }
 
+# zcode 单问题的真实形态：questions[] 恒存在，只有一个问题时恰好 1 条
+# （ExitPlanMode 只发一个 Approve 选项时就是它，2026-11-06 实测抓包）
+SINGLE_WITH_QUESTIONS_REQUEST = {
+    "request_id": "hr_s1",
+    "kind": "question",
+    "title": "Tool ExitPlanMode requires user interaction",
+    "description": "Review this implementation plan.",
+    "options": ["Approve"],
+    "questions": [
+        {
+            "header": "",
+            "question": "Review this implementation plan.",
+            "options": ["Approve"],
+        },
+    ],
+}
+
 PAUSE_PIPELINE = {
     "name": "pause-pipeline",
     "entry": "ask",
@@ -444,6 +461,71 @@ async def test_pause_wait_multi_question_answers(podium_config, tmp_path) -> Non
         assert frame["text"] == ""
         assert frame["answers"] == ["帮我取消", "只记偏差清单"]
         assert frame["request_id"] == "hr_m1"
+        detail = await wait_turn_terminal(pod, session_id, turn_id)
+        assert detail["status"] == "completed"
+        assert detail["response"] == "继续做完了"
+
+
+@pytest.mark.asyncio
+async def test_pause_wait_single_question_with_questions_list(podium_config, tmp_path) -> None:
+    """单问题但带 1 条 questions[]（zcode 恒带该列表）照常按 choice 应答。
+
+    回归（2026-11-06）：多问题的判定门槛曾是「questions 非空」，zcode 单问题
+    请求也带恰好 1 条，横幅里点批准（choice 形态）被误判成多问题 400——
+    表现为点了 Approve 没反应、只有 Decline 能走通。正确门槛是数量 ≥ 2。
+    """
+    script_dir = tmp_path / "orch-scripts"
+    resolve_dir = tmp_path / "resolves"
+    write_scripts(
+        script_dir,
+        {
+            "ask": [
+                {
+                    "human_request": SINGLE_WITH_QUESTIONS_REQUEST,
+                    "human_request_decision_timeout": 30,
+                    "texts": ["拿到答案了"],
+                }
+            ],
+            "next": [{"texts": ["继续做完了"]}],
+        },
+    )
+    podium_config = orch_config(podium_config)
+    async with running_podium(
+        podium_config,
+        spawn_env={
+            "ORCH_SCRIPT_DIR": str(script_dir),
+            "ORCH_RESOLVE_DIR": str(resolve_dir),
+        },
+    ) as pod:
+        await create_template(pod, PAUSE_PIPELINE)
+        session_id = await make_session(pod.store, default_provider="fake")
+        turn_id = await publish(pod, session_id, tmp_path, "pause-pipeline")
+        job = await wait_job_status(pod, session_id, turn_id, "waiting_human")
+        # The waiting request keeps the 1-entry per-question list (the client renders
+        # the single-question form from it — isMulti 只认数量 > 1)
+        assert job["waiting_request"]["questions"] == SINGLE_WITH_QUESTIONS_REQUEST["questions"]
+        url = f"{pod.base_url}/api/sessions/{session_id}/turns/{turn_id}/human-input"
+        # answers 形态在单问题上仍然拒绝（要给答案请用 choice）
+        status, _ = await http_json("POST", url, json={"answers": ["Approve"]})
+        assert status == 400
+        # choice 形态放行（修复前这里是 400「该请求包含多个问题」）
+        status, body = await http_json("POST", url, json={"choice": "Approve"})
+        assert status == 202
+        assert body["status"] == "running"
+        resolve_file = resolve_dir / "ask.resolve.json"
+        for _ in range(100):
+            if resolve_file.exists():
+                break
+            await asyncio.sleep(0.1)
+        else:
+            raise AssertionError("回答决定未送达 baton")
+        frame = json.loads(resolve_file.read_text(encoding="utf-8"))
+        assert frame["cmd"] == "human_request_resolve"
+        assert frame["action"] == "answer"
+        assert frame["choice"] == "Approve"
+        assert frame["text"] == ""
+        assert "answers" not in frame  # 单问题决定不带逐问列表
+        assert frame["request_id"] == "hr_s1"
         detail = await wait_turn_terminal(pod, session_id, turn_id)
         assert detail["status"] == "completed"
         assert detail["response"] == "继续做完了"
