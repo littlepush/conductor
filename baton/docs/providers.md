@@ -245,7 +245,11 @@ zcode-acp 项目（github.com/martty/zcode-acp）已验证的事实规则，以�
 卡片），再交给既有 Normalizer。规则要点：`model.streaming` 的 tool_call 帧先
 于 scheduled 帧流式声明入参（后者可能省略 input，用缓存补齐）；后台任务完成
 触发的自动 turn（inputSource=background_task）事件整体丢弃（归属明确的本
-turn 终态帧豁免）；后端内部 turn（换 turnId）事件丢弃直至其终态。
+turn 终态帧豁免）；后端内部 turn（换 turnId）事件丢弃直至其终态；子代理
+stopped 生命周期帧结算该子代理名下仍无终态的工具调用（补 `cancelled`）——
+zcode 的批量收尾帧（tool.updated kind=batch）不转发子代理调用，子代理并行
+宣布的调用可能只有一部分执行，其余的停在 scheduled 后不再有后续帧（2026-11-06
+cs_01m6pd39 会话实测），没有这条结算显示端会永远显示"进行中"。
 
 ### 运行时链路（headless 必需，全为 zcode-acp 验证规则的移植）
 

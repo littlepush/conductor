@@ -30,6 +30,13 @@ session.updated（载荷带 agentId + childSessionId + description）。翻译�
 归属归并进 update 的 _meta（键 zcode/child-agent，ZcodePatch 读出标签），
 子代理的工具卡由此带上 envelope.subagent；子代理的文本流不转发（仅工具与
 授权），无需处理。
+
+子代理调用的终态结算：zcode 的批量收尾帧（tool.updated kind=batch）只在
+主会话事件流出现，不转发子代理调用（zcode.cjs 的转发白名单只有
+scheduled / started / progress / result / error）。子代理并行发出多个调用
+时，zcode 可能只执行其中一部分，未执行的调用停在 scheduled 后再无后续帧，
+显示端会出现永远的"进行中"。因此收到子代理 stopped 生命周期帧时，把该
+agent 名下仍无终态的调用补发 cancelled（协议五态之一：宣布过但未执行完）。
 """
 
 from __future__ import annotations
@@ -38,6 +45,7 @@ import json
 from dataclasses import dataclass, field
 from typing import Any
 
+from baton.events import TOOL_STATUS_CANCELLED
 from baton.providers.zcode.patch import ZCODE_CHILD_AGENT_META
 
 # zcode toolName → ACP ToolKind（粗分类提示；精细的 action 判定由 toolmap 按名字做）
@@ -177,6 +185,9 @@ class ZcodeEventTranslator:
         # 子代理登记表（agentId → 标签）：生命周期帧（session.updated）先到、
         # 转发的工具帧后到（同一事件流按序），工具帧据此取标签
         self._agent_labels: dict[str, str] = {}
+        # 子代理名下见过的工具调用（agentId → toolCallId 有序集合）：stopped
+        # 生命周期帧据此结算该 agent 仍无终态的调用（见模块 docstring）
+        self._agent_calls: dict[str, dict[str, None]] = {}
         self.background = BackgroundTaskTracker(self._background_calls)
 
     def handle(self, event: dict) -> TranslationOutcome:
@@ -216,8 +227,14 @@ class ZcodeEventTranslator:
             return TranslationOutcome(updates=self._handle_tool_updated(payload))
         if etype == "session.updated":
             # 子代理生命周期帧（spawned / stopped 映射成的通用类型）先登记标签；
-            # 非该形态的载荷（usage / taskId）不匹配登记条件，静默跳过
+            # 非该形态的载荷（usage / taskId）不匹配登记条件，静默跳过。
+            # 标签先读后覆盖：stopped 帧不带 description，晚一步读登记表
+            # 会被它覆盖成 agentType 降级标签
+            settle_meta = self._stopped_agent_meta(payload)
             self._remember_subagent(payload)
+            settle_updates = self._settle_stopped_agent_calls(payload, settle_meta)
+            if settle_updates:
+                return TranslationOutcome(updates=settle_updates)
             if "taskId" in payload:
                 return TranslationOutcome(updates=self.background.handle(payload))
             usage = payload.get("usage")
@@ -320,6 +337,15 @@ class ZcodeEventTranslator:
         updates = self._tool_updates(payload)
         meta = self._subagent_meta(payload)
         if meta is not None:
+            # 登记调用归属（agentId → call ids）：stopped 帧据此结算该 agent
+            # 仍无终态的调用；dict 当有序集合用，保持首次上报顺序
+            agent_id = meta[ZCODE_CHILD_AGENT_META].get("agentId")
+            if isinstance(agent_id, str) and agent_id:
+                bucket = self._agent_calls.setdefault(agent_id, {})
+                for update in updates:
+                    call_id = update.get("toolCallId")
+                    if isinstance(call_id, str) and call_id:
+                        bucket.setdefault(call_id, None)
             for update in updates:
                 update["_meta"] = meta
         return updates
@@ -451,6 +477,73 @@ class ZcodeEventTranslator:
         return update
 
     # ---- 子代理归属 ----
+
+    def _stopped_agent_meta(self, payload: dict) -> dict | None:
+        """stopped 生命周期帧 → 该 agent 的 _meta；非该形态返回 None。
+
+        在 _remember_subagent 覆盖登记表之前调用，标签优先取登记表
+        （spawned 帧 / 工具帧先登记的 description 是最准的标签）。
+        """
+        if not self._is_agent_stopped(payload):
+            return None
+        agent_id = str(payload.get("agentId"))
+        label = self._agent_labels.get(agent_id) or _subagent_label(
+            agent_id,
+            str(payload.get("agentType") or ""),
+            str(payload.get("description") or ""),
+        )
+        return {
+            ZCODE_CHILD_AGENT_META: {
+                "agentId": agent_id,
+                "label": label,
+                "childSessionId": str(payload.get("childSessionId") or ""),
+                "parentToolCallId": str(payload.get("parentToolCallId") or ""),
+            }
+        }
+
+    def _is_agent_stopped(self, payload: dict) -> bool:
+        """session.updated 载荷是否为子代理 stopped 生命周期帧。
+
+        识别依据（zcode.cjs 实测）：子代理生命周期帧带 agentId + childSessionId、
+        不带 taskId（后台任务帧相反）；phase="stopped" 是 stopped 的直接标记，
+        老版本载荷没有 phase 时按 status 终值（completed / failed）识别。
+        spawned 帧不带 status，不会命中。
+        """
+        if "taskId" in payload:
+            return False
+        agent_id = payload.get("agentId")
+        child_session_id = payload.get("childSessionId")
+        if not (isinstance(agent_id, str) and agent_id):
+            return False
+        if not (isinstance(child_session_id, str) and child_session_id):
+            return False
+        if payload.get("phase") == "stopped":
+            return True
+        return payload.get("status") in ("completed", "failed")
+
+    def _settle_stopped_agent_calls(self, payload: dict, meta: dict | None) -> list[dict]:
+        """子代理 stopped 帧 → 该 agent 名下仍无终态调用的 cancelled 结算。
+
+        调用宣布过（已出卡）但没有等来 result / error，也不在批量收尾白名单
+        （zcode 不转发子代理的批量收尾帧）：按"未执行完"补 cancelled。
+        """
+        if meta is None:
+            return []
+        agent_id = meta[ZCODE_CHILD_AGENT_META]["agentId"]
+        updates: list[dict] = []
+        for call_id in self._agent_calls.get(agent_id, {}):
+            if call_id in self._final_tool_calls or call_id not in self._seen_tool_calls:
+                continue
+            updates.append(
+                {
+                    "sessionUpdate": "tool_call_update",
+                    "toolCallId": call_id,
+                    "status": TOOL_STATUS_CANCELLED,
+                    "_meta": meta,
+                }
+            )
+            self._final_tool_calls.add(call_id)
+        return updates
 
     def _remember_subagent(self, payload: dict) -> None:
         """session.updated 载荷若是子代理生命周期帧，登记 agentId → 标签。

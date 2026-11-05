@@ -419,6 +419,127 @@ def test_subagent_lifecycle_frame_emits_no_updates() -> None:
     assert usage == [{"sessionUpdate": "usage_update", "used": 99, "size": 1000}]
 
 
+def mirrored_frame(call_id: str, tkind: str, **extra) -> dict:
+    """换一个 toolCallId 的子代理转发工具帧（并行多调用的测试要用）。"""
+    frame = subagent_tool_frame(tkind, **extra)
+    frame["payload"]["toolCallId"] = call_id
+    return frame
+
+
+def stopped_frame(**payload) -> dict:
+    """子代理 stopped 生命周期帧（映射成 session.updated，带 agentId 归属）。"""
+    base = {
+        "agentId": AGENT_ID,
+        "agentType": "Explore",
+        "childSessionId": f"sess_subagent_{AGENT_ID}",
+        "parentToolCallId": "call_d6abe8cfe1204f8d9b2fa1d5",
+    }
+    base.update(payload)
+    return session_updated(**base)
+
+
+def test_subagent_stopped_settles_unfinished_calls() -> None:
+    """stopped 生命周期帧 → 该 agent 名下无终态的调用补 cancelled（带 _meta 归属）。
+
+    真实场景（2026-11-05 会话 cs_01m6pd39 实测）：子代理并行宣布两个调用，
+    zcode 只执行了一个，另一个停在 scheduled；批量收尾帧不转发子代理调用，
+    没有这条结算的话显示端会永远显示"进行中"。
+    """
+    orphan_id = f"tool_subagent_{AGENT_ID}_call_53763d9c5bf441d9a91336e1"
+    done_id = f"tool_subagent_{AGENT_ID}_call_554af4a8cf5015aabbccddee"
+    translator = ZcodeEventTranslator()
+    translator.handle(turn_started())
+    # spawned 帧先登记 description：stopped 帧自身不带 description，
+    # 结算帧的标签取登记表（真实流程 spawned → 工具 → stopped）
+    translator.handle(
+        session_updated(
+            agentId=AGENT_ID,
+            agentType="Explore",
+            childSessionId=f"sess_subagent_{AGENT_ID}",
+            description="Explore podium human-input paths",
+            background=False,
+        )
+    )
+    translator.handle(
+        mirrored_frame(
+            orphan_id, "scheduled", toolName="Bash", input={"command": "sed -n 1,2p a.md"}
+        )
+    )
+    translator.handle(
+        mirrored_frame(done_id, "scheduled", toolName="Bash", input={"command": "ls"})
+    )
+    translator.handle(mirrored_frame(done_id, "result", result="ok"))
+
+    stopped = translator.handle(stopped_frame(status="completed")).updates
+    assert stopped == [
+        {
+            "sessionUpdate": "tool_call_update",
+            "toolCallId": orphan_id,
+            "status": "cancelled",
+            "_meta": {
+                "zcode/child-agent": {
+                    "agentId": AGENT_ID,
+                    "label": "Explore podium human-input paths",
+                    "childSessionId": f"sess_subagent_{AGENT_ID}",
+                    "parentToolCallId": "call_d6abe8cfe1204f8d9b2fa1d5",
+                }
+            },
+        }
+    ]
+
+
+def test_subagent_stopped_with_phase_field_settles_too() -> None:
+    """phase="stopped"（zcode 载荷实际形态）同样命中结算，不依赖 status 字段。"""
+    orphan_id = f"tool_subagent_{AGENT_ID}_call_aabbccddeeff00112233"
+    translator = ZcodeEventTranslator()
+    translator.handle(turn_started())
+    translator.handle(
+        mirrored_frame(orphan_id, "scheduled", toolName="Grep", input={"pattern": "x"})
+    )
+    stopped = translator.handle(stopped_frame(phase="stopped")).updates
+    assert stopped[0]["toolCallId"] == orphan_id
+    assert stopped[0]["status"] == "cancelled"
+
+
+def test_spawned_frame_keeps_unfinished_calls() -> None:
+    """spawned 生命周期帧（无 status 无 phase）不触发结算，后续 result 照常生效。"""
+    translator = ZcodeEventTranslator()
+    translator.handle(turn_started())
+    translator.handle(
+        mirrored_frame(MIRRORED_CALL_ID, "scheduled", toolName="Read", input={"path": "a.py"})
+    )
+    spawned = translator.handle(
+        session_updated(
+            agentId=AGENT_ID,
+            agentType="Explore",
+            childSessionId=f"sess_subagent_{AGENT_ID}",
+            description="Explore podium human-input paths",
+            background=False,
+        )
+    ).updates
+    assert spawned == []
+    done = translator.handle(mirrored_frame(MIRRORED_CALL_ID, "result", result="ok")).updates
+    assert done[-1]["status"] == "completed"
+
+
+def test_subagent_stopped_settles_only_own_agent_calls() -> None:
+    """结算只针对 stopped 帧归属的那个 agent，别的 agent 的调用不动。"""
+    other_agent = "agent_99aabbccddeeff"
+    other_id = f"tool_subagent_{other_agent}_call_x"
+    translator = ZcodeEventTranslator()
+    translator.handle(turn_started())
+    translator.handle(
+        mirrored_frame(MIRRORED_CALL_ID, "scheduled", toolName="Read", input={"path": "a.py"})
+    )
+    other_frame = mirrored_frame(other_id, "scheduled", toolName="Read", input={"path": "b.py"})
+    other_frame["payload"]["agentId"] = other_agent
+    translator.handle(other_frame)
+
+    stopped = translator.handle(stopped_frame(status="failed")).updates
+    assert [item["toolCallId"] for item in stopped] == [MIRRORED_CALL_ID]
+    assert stopped[0]["status"] == "cancelled"
+
+
 def test_plain_tool_frames_have_no_meta() -> None:
     """主 agent 的工具帧不带 _meta（不做假归属）。"""
     translator = ZcodeEventTranslator()
