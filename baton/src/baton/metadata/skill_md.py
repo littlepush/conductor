@@ -55,10 +55,14 @@ _BLOCK_MARKER = re.compile(r"[|>][+-]?")
 
 
 def read_skill_text(path: Path) -> str | None:
-    """读一个 SKILL.md / 扁平 .md 文件全文；读不了返回 None（尽力而为）。"""
+    """读一个 SKILL.md / 扁平 .md 文件全文；读不了或解码失败返回 None（尽力而为）。
+
+    ValueError 覆盖非 UTF-8 编码的解码失败（UnicodeDecodeError 是它的子类），
+    坏编码文件不让异常穿透解析与扫描，只按「读不了」处理。
+    """
     try:
         return path.read_text(encoding="utf-8")
-    except OSError:
+    except (OSError, ValueError):
         return None
 
 
@@ -232,6 +236,8 @@ def scan_skill_dir(
     for md_file in entries:
         if not md_file.is_file() or md_file.suffix != ".md":
             continue
+        if md_file.name == "SKILL.md":
+            continue  # SKILL.md 是目录形态的标记文件，顶层散置时不当扁平候选
         content = read_skill_text(md_file)
         if content is None:
             continue

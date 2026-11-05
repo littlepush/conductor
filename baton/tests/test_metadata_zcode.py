@@ -481,6 +481,15 @@ def test_parse_frontmatter_block_stops_at_next_key(tmp_path: Path) -> None:
     assert fields["version"] == "2"
 
 
+def test_parse_frontmatter_non_utf8_returns_none(tmp_path: Path) -> None:
+    """非 UTF-8 编码的 SKILL.md 不让异常穿透：按「读不了」处理返回 None（尽力而为）。"""
+    skill_md = tmp_path / "SKILL.md"
+    skill_md.write_bytes(
+        "---\nname: caf\xe9\ndescription: une heure\n---\ncorps\n".encode("latin-1")
+    )
+    assert parse_frontmatter(skill_md) is None
+
+
 def test_parse_frontmatter_block_inner_colon_lines_not_keys(tmp_path: Path) -> None:
     """块内含「词: 词」的行整行归入块值，不再误析成独立键值对（chrome-extensions 形态）。"""
     skill_md = tmp_path / "SKILL.md"

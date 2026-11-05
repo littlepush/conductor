@@ -199,7 +199,8 @@ def test_catalog_kimi_entry() -> None:
     assert entry.args == ["acp"]
     assert entry.compat_patch == "auto"
     assert entry.missing == ()
-    assert entry.metadata_collectors == ("acp",)
+    # 主通道 acp + 补充通道 kimi-fs（skills 磁盘发现，Issue #64）
+    assert entry.metadata_collectors == ("acp", "kimi-fs")
     assert entry.default_mode == "yolo"
     assert entry.auth_probe == "kimi"
     assert fidelity_of(entry) == "full"

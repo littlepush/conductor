@@ -130,7 +130,10 @@ CATALOG: dict[str, ProviderEntry] = {
         args=["acp"],
         compat_patch="auto",
         missing=(),
-        metadata_collectors=("acp",),
+        # 主通道 acp：models / agents / thought_levels / commands（skills 无 ACP
+        # 来源，结构性恒空）；补充通道 kimi-fs：磁盘发现 skills（用户级双目录
+        # + 启用插件），补齐主通道产不出 skills 的缺口（Issue #64）。
+        metadata_collectors=("acp", "kimi-fs"),
         default_mode="yolo",
         auth_probe="kimi",
         # kimi 不经 ACP 提供计费 token（应答只有 stopReason），turn 结束后从
