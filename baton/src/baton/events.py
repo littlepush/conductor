@@ -40,6 +40,7 @@ EVENT_PLAN = "plan"
 EVENT_USAGE = "usage"
 EVENT_NOTICE = "notice"
 EVENT_HUMAN_REQUEST = "human_request"  # agent 发起的人工请求（授权与提问合一）
+EVENT_SESSION_TITLE = "session_title"  # provider 侧会话标题更新（非 turn 级）
 EVENT_TURN_FINISHED = "turn_finished"
 EVENT_SESSION_CLOSED = "session_closed"
 EVENT_ERROR = "error"

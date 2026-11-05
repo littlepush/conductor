@@ -204,6 +204,9 @@ class ZcodeEventTranslator:
 
         if etype == "turn.started":
             return self._handle_turn_started(payload, envelope_turn_id)
+        if etype == "session.titleUpdated":
+            # 会话级事件：标题不属于任何 turn，不受后台 / 外来 turn 丢弃守卫影响
+            return self._handle_title_updated(payload)
         if self._skipping_background_turn:
             # 后台 turn 的一切事件都丢弃，除了归属明确的本 turn 终态帧——
             # 后台通知 turn 可能在用户 turn 结束前插入，若把用户自己的
@@ -244,9 +247,30 @@ class ZcodeEventTranslator:
                 size = int(context_window) if isinstance(context_window, (int, float)) else 0
                 update: dict = {"sessionUpdate": "usage_update", "used": used, "size": size}
                 return TranslationOutcome(updates=[update])
-        # state.updated / turn.steer* / turn.terminal / session.titleUpdated：
+        # state.updated / turn.steer* / turn.terminal：
         # baton 无对应呈现，安静忽略（前向兼容）
         return TranslationOutcome()
+
+    # ---- 会话级事件 ----
+
+    def _handle_title_updated(self, payload: dict) -> TranslationOutcome:
+        """session.titleUpdated → session_info_update。
+
+        载荷（真机核实 zcode 3.15.3）：{title, previousTitle,
+        source: default|first_input|generated|custom, messageID?}。
+        source / previousTitle 原样透传，覆盖策略交给 server。
+        """
+        title = str(payload.get("title") or "")
+        if not title:
+            return TranslationOutcome()
+        update: dict = {"sessionUpdate": "session_info_update", "title": title}
+        source = payload.get("source")
+        if isinstance(source, str) and source:
+            update["titleSource"] = source
+        previous = payload.get("previousTitle")
+        if isinstance(previous, str):
+            update["previousTitle"] = previous
+        return TranslationOutcome(updates=[update])
 
     # ---- turn 生命周期 ----
 

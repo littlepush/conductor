@@ -11,9 +11,11 @@
   other 状态可在带来新的完整输入时升级一次，绝不降级。
 - 工具行为归一化：action / targets 经 toolmap 解析；targets 与 ACP locations
   合并去重。
-- 未建模的 ACP 变体（config_option_update、session_info_update、compaction_*、
+- 未建模的 ACP 变体（config_option_update、compaction_*、
   available_commands_update、current_mode_update）永久安静忽略：不报错、不产生
   事件，保证对规范演进前向兼容。
+- session_info_update 映射为 session_title 事件（ACP 规范的 UNSTABLE RFD，
+  zcode 方言的 session.titleUpdated 也翻译成同一 update 形态走到这里）。
 - usage_update / notice 映射为 usage / notice 事件（§2.6 P2，已落地）。
 
 原则：只翻译、不发明；_meta 里的私有信号（subagent 等）只经兼容补丁翻译（P3 落地）。
@@ -30,6 +32,7 @@ from baton.events import (
     EVENT_MESSAGE_CHUNK,
     EVENT_NOTICE,
     EVENT_PLAN,
+    EVENT_SESSION_TITLE,
     EVENT_TOOL_CALL,
     EVENT_USAGE,
     TOOL_STATUS_CANCELLED,
@@ -67,7 +70,6 @@ _IGNORED_UPDATES = frozenset(
         "available_commands_update",
         "current_mode_update",
         "config_option_update",
-        "session_info_update",
         "compaction_update",
         "compaction_summary_chunk",
     }
@@ -108,6 +110,8 @@ class Normalizer:
         # turn 期间最后一条 usage_update 的原始值（turn_finished.usage 的
         # used / size / cost 来源；usage_update 本身是累计值，取最后一条即汇总）
         self._last_usage_update: dict | None = None
+        # 最近一次上报的 (title, source)：同值重复推送去重
+        self._last_title: tuple[str, str | None] | None = None
 
     # ---- 入口 ----
 
@@ -128,6 +132,8 @@ class Normalizer:
             return [self._handle_usage(update, turn)]
         if kind == "notice":
             return [self._handle_notice(update, turn)]
+        if kind == "session_info_update":
+            return self._handle_session_info(update, turn)
         # 未知变体：与未建模清单同等对待，安静忽略（前向兼容）
         return []
 
@@ -371,6 +377,37 @@ class Normalizer:
             baton_instance=self._baton_instance,
             agent_session_id=self._agent_session_id,
         )
+
+    # ---- 会话标题 ----
+
+    def _handle_session_info(self, update: dict, turn: TurnContext) -> list[BatonEvent]:
+        """session_info_update → session_title：title / source / previous_title。
+
+        两条来源共用此 handler：ACP 规范的 session_info_update（UNSTABLE RFD，
+        无 source 概念，如实取 null）与 zcode 方言 session.titleUpdated 的翻译
+        （带 titleSource / previousTitle）。空 title 跳过（无清空语义）；
+        同值重复推送去重，防重放噪音。
+        """
+        title = update.get("title")
+        if not isinstance(title, str) or not title:
+            return []
+        source = update.get("titleSource")
+        source = source if isinstance(source, str) and source else None
+        previous = update.get("previousTitle")
+        previous = previous if isinstance(previous, str) else None
+        if self._last_title == (title, source):
+            return []
+        self._last_title = (title, source)
+        return [
+            make_event(
+                EVENT_SESSION_TITLE,
+                {"title": title, "source": source, "previous_title": previous},
+                ctx_session_id=turn.session_id,
+                provider=self._provider,
+                baton_instance=self._baton_instance,
+                agent_session_id=self._agent_session_id,
+            )
+        ]
 
     # ---- 对外辅助 ----
 

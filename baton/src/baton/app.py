@@ -46,6 +46,7 @@ from baton.events import (
     EVENT_MESSAGE_CHUNK,
     EVENT_PLAN,
     EVENT_SESSION_STARTED,
+    EVENT_SESSION_TITLE,
     EVENT_TOOL_CALL,
     EVENT_TURN_FINISHED,
     EVENT_TURN_STARTED,
@@ -621,6 +622,23 @@ async def run_main(
             baton_instance=baton_instance,
             agent_session_id=session.agent_session_id,
         )
+        # resume 兜底标题（zcode 专属，按鸭子类型取用）：generated 标题常在
+        # 上一个进程退出后才异步生成，本处把 session/read 读到的现值补报给
+        # server，晚到的推送收不到也不丢
+        initial_title = getattr(session, "initial_title", None)
+        title_info = initial_title() if callable(initial_title) else None
+        if title_info:
+            yield make_event(
+                EVENT_SESSION_TITLE,
+                {
+                    "title": title_info.get("title"),
+                    "source": title_info.get("source"),
+                },
+                ctx_session_id=session_id,
+                provider=provider_name,
+                baton_instance=baton_instance,
+                agent_session_id=session.agent_session_id,
+            )
 
     try:
         await runner.establish(establish())

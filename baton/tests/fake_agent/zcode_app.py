@@ -9,6 +9,8 @@
 
 脚本格式（JSONL，每行一个 op 对象）：
     {"op":"settings", "settings":{...}}          create / read 应答附带 settings（metadata 与档位值域用）
+    {"op":"read_title", "title":"...", "titleSource":"generated"}
+                                                 session/read 应答附带 session.title / titleSource（resume 兜底标题用）
     {"op":"reject", "method":"session/setMode", "code":-32602, "message":"..."}
                                                  对指定方法回错误应答
     {"op":"marker", "filename":"m.txt"}          把收到的关键动作追加写进该文件（断言用）
@@ -45,6 +47,7 @@ class FakeZcodeApp:
 
     def __init__(self, ops: list[dict]) -> None:
         self._settings = next((o.get("settings") for o in ops if o.get("op") == "settings"), None)
+        self._read_title = next((o for o in ops if o.get("op") == "read_title"), None)
         self._rejects = {o.get("method"): o for o in ops if o.get("op") == "reject"}
         self._marker = next((o.get("filename") for o in ops if o.get("op") == "marker"), None)
         self._cwd_marker = next(
@@ -109,6 +112,13 @@ class FakeZcodeApp:
             self._respond(request_id, result)
         elif method == "session/read":
             result: dict = {"projection": {"status": "idle"}, "settings": {}}
+            if isinstance(self._read_title, dict):
+                # 真实后端 read 应答带 session 对象（title / titleSource）
+                result["session"] = {
+                    "sessionId": params.get("sessionId", ""),
+                    "title": self._read_title.get("title", ""),
+                    "titleSource": self._read_title.get("titleSource", ""),
+                }
             if isinstance(self._settings, dict):
                 result["settings"] = self._settings
             self._respond(request_id, result)

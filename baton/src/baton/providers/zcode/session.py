@@ -263,6 +263,8 @@ class ZcodeSession:
         self.agent_session_id = ""
         self.resumed = "new"
         self._create_result: dict = {}
+        # resume 时从 session/read 读到的初始标题（None = 无可上报）
+        self._initial_title: dict | None = None
         # 人工请求（授权与提问合一）：挂起上报，等 server 的决定命令
         self._human_gate = HumanRequestGate(waiting=human_request_wait)
         # 本轮是否在执行：不在执行时收到人工请求不挂起（agent 已经收尾了）
@@ -385,6 +387,16 @@ class ZcodeSession:
             # resume 应答与 create 同构（带 settings），供 thought_level 值域校验
             result = await self._rpc.request("session/read", {"sessionId": self.agent_session_id})
             self._create_result = result
+            # resume 读到的当前标题：兜底上一个进程退出后才异步生成的标题
+            # （titleUpdated 推送晚到时本进程收不到，靠下一次 resume 读回）。
+            # 只取有信息量的来源（generated / custom）；first_input / default
+            # 与 server 自己的截断派生重复，上报只会制造噪音。
+            session_info = result.get("session")
+            if isinstance(session_info, dict):
+                title = str(session_info.get("title") or "")
+                title_source = str(session_info.get("titleSource") or "")
+                if title and title_source in ("generated", "custom"):
+                    self._initial_title = {"title": title, "source": title_source}
 
         # 事件只经订阅流推送：订阅完成前不发 prompt（否则收不到任何事件）。
         # afterSeq 刻意省略——显式传值会让后端物化错过的重放窗口（全量事件
@@ -679,6 +691,15 @@ class ZcodeSession:
     @property
     def baton_instance(self) -> str:
         return self._baton_instance
+
+    def initial_title(self) -> dict | None:
+        """resume 读到的会话标题（{"title", "source"}），无可上报时 None。
+
+        zcode 专属能力（app.py 按鸭子类型取用，其余 provider 没有此方法）：
+        generated 标题常在本进程退出后才异步生成，靠下一次 resume 的
+        session/read 兜底读回。
+        """
+        return self._initial_title
 
     # ---- turn 执行 ----
 

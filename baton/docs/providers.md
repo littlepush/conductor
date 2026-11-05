@@ -324,7 +324,22 @@ cs_01m6pd39 会话实测），没有这条结算显示端会永远显示"进行�
   **文本流**不转发（仅工具与授权），chunk 归属确实做不到；后台任务卡片
   （Agent 铸新卡 / 后台 Bash 复用启动卡）已实现；
 - metadata 采集无技能正文（裁剪原则）；`state.updated` / `turn.steer*` /
-  `turn.terminal` / `session.titleUpdated` 安静忽略（前向兼容）。
+  `turn.terminal` 安静忽略（前向兼容）。`session.titleUpdated` 自 2026-11-06
+  起建模（→ `session_title` 事件，见下）。
+
+### 会话标题（2026-11-06 建模）
+
+- 载荷真机核实（zcode CLI 3.15.3 包体 schema `Nkr`，`m.object` 严格校验）：
+  `{title: string, previousTitle: string, source: "default"|"first_input"|
+  "generated"|"custom", messageID?: string}`，属持久化事件集（resume 时重放）；
+- 后端生成时机：`first_input` 在首条输入后立即推（turn 内可达）；
+  `generated` 由后端异步生成，常在本 turn 进程退出之后——baton 靠下一次
+  resume 的 `session/read`（应答 session 对象带 `title` / `titleSource`，
+  与 create 同构）兜底读回，只上报 `generated` / `custom`（`first_input` /
+  `default` 与 server 自己的截断派生重复，不补报）；
+- ACP 侧：`session_info_update` 是 UNSTABLE RFD（`{title?, updatedAt?}`，无
+  能力门控），已移出未建模忽略清单、同译 `session_title`；opencode v2.1.2 /
+  kimi 2.1.1 未实测到发送（如实记录，待新版本真机复测）。
 
 ### 实测记录（本机，2026-10-17）
 

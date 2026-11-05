@@ -294,9 +294,65 @@ def test_session_updated_usage_frame() -> None:
 def test_unknown_event_types_ignored() -> None:
     """已知但无对应的类型安静忽略（前向兼容）。"""
     translator = ZcodeEventTranslator()
-    for etype in ("state.updated", "turn.steerQueued", "turn.terminal", "session.titleUpdated"):
+    for etype in ("state.updated", "turn.steerQueued", "turn.terminal"):
         outcome = translator.handle({"type": etype, "payload": {}})
         assert outcome.updates == [] and outcome.turn is None
+
+
+def test_title_updated_translated() -> None:
+    """session.titleUpdated → session_info_update（title / titleSource / previousTitle）。"""
+    translator = ZcodeEventTranslator()
+    updates = translator.handle(
+        {
+            "type": "session.titleUpdated",
+            "payload": {
+                "title": "修复登录超时",
+                "previousTitle": "新会话",
+                "source": "generated",
+            },
+        }
+    ).updates
+    assert updates == [
+        {
+            "sessionUpdate": "session_info_update",
+            "title": "修复登录超时",
+            "titleSource": "generated",
+            "previousTitle": "新会话",
+        }
+    ]
+
+
+def test_title_updated_empty_title_ignored() -> None:
+    """空 title 不上报（无清空语义）；缺 source / previousTitle 不补空键。"""
+    translator = ZcodeEventTranslator()
+    outcome = translator.handle({"type": "session.titleUpdated", "payload": {"title": ""}})
+    assert outcome.updates == [] and outcome.turn is None
+    updates = translator.handle(
+        {"type": "session.titleUpdated", "payload": {"title": "只有标题"}}
+    ).updates
+    assert updates == [{"sessionUpdate": "session_info_update", "title": "只有标题"}]
+
+
+def test_title_updated_passes_turn_guards() -> None:
+    """标题是会话级事件：后台 / 外来 turn 丢弃守卫生效期间也要转发。"""
+    translator = ZcodeEventTranslator()
+    translator.handle(turn_started("t1"))
+    # 外来 turn 插入（turnId 不同）→ 丢弃守卫激活
+    translator.handle(turn_started("t-other"))
+    updates = translator.handle(
+        {
+            "type": "session.titleUpdated",
+            "turnId": "t-other",
+            "payload": {"title": "标题不受守卫影响", "source": "generated"},
+        }
+    ).updates
+    assert updates == [
+        {
+            "sessionUpdate": "session_info_update",
+            "title": "标题不受守卫影响",
+            "titleSource": "generated",
+        }
+    ]
 
 
 # ---- 子代理归属（tool.updated 的 source/agentId → _meta，ZcodePatch 读标签）----

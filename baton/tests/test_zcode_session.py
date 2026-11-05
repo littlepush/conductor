@@ -17,6 +17,7 @@ from baton.catalog import ProviderEntry, StartupCheckError
 from baton.events import (
     EVENT_ERROR,
     EVENT_MESSAGE_CHUNK,
+    EVENT_SESSION_TITLE,
     EVENT_TOOL_CALL,
     EVENT_TURN_FINISHED,
     EVENT_TURN_STARTED,
@@ -158,6 +159,33 @@ async def test_resume_with_agent_and_thought_level(workdir: str, markers_path: P
     assert "setMode:plan" in lines
     assert "setThoughtLevel:low" in lines
     assert "subscribe" in lines
+
+
+@pytest.mark.asyncio
+async def test_resume_title_read_and_turn_push(workdir: str) -> None:
+    """会话标题两条产生点：resume 读 session/read 的 generated 标题；
+    turn 内 session.titleUpdated 推送翻译为 session_title 事件（重复去重）。"""
+    provider = make_provider("zcode_resume_title.jsonl")
+    await provider.start()
+    session = await provider.open_session(workdir, Binding("sess_prev"))
+    assert session.resumed == "resume"
+    # resume 兜底：initial_title() 读出 read 应答里的 generated 标题
+    assert session.initial_title() == {"title": "修复登录超时", "source": "generated"}
+
+    turn = TurnContext(session_id="cs_1", provider="zcode")
+    events: list[Any] = []
+    async for event in session.prompt(turn, PROMPT):
+        events.append(event)
+    await session.close()
+
+    # turn 内推送：同值重复只发一条 session_title
+    titles = [e for e in events if e.event == EVENT_SESSION_TITLE]
+    assert len(titles) == 1
+    assert titles[0].data == {
+        "title": "后端异步生成的新标题",
+        "source": "generated",
+        "previous_title": "修复登录超时",
+    }
 
 
 @pytest.mark.asyncio

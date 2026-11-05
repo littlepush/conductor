@@ -216,6 +216,53 @@ def test_pending_p2_updates_are_now_implemented() -> None:
     assert notice[0].event == EVENT_NOTICE
 
 
+def test_session_info_update_promoted_from_ignore_list() -> None:
+    """session_info_update 已实现映射（session_title 事件），且不在未建模忽略清单。"""
+    from baton.events import EVENT_SESSION_TITLE
+    from baton.providers.acp.normalizer import _IGNORED_UPDATES
+
+    assert "session_info_update" not in _IGNORED_UPDATES
+
+    turn = TurnContext(session_id="cs_1", provider="opencode")
+    normalizer = Normalizer("cs_1", "opencode", "baton@test/01", "sess_x", WORKDIR)
+    # ACP 原生形态（UNSTABLE RFD）：无 source 概念，如实取 null
+    events = normalizer.handle_update(
+        {"sessionUpdate": "session_info_update", "title": "重构认证模块"}, turn
+    )
+    assert events[0].event == EVENT_SESSION_TITLE
+    assert events[0].data == {"title": "重构认证模块", "source": None, "previous_title": None}
+    # zcode 方言的翻译形态：titleSource / previousTitle 映射为 source / previous_title
+    events = normalizer.handle_update(
+        {
+            "sessionUpdate": "session_info_update",
+            "title": "修复登录超时",
+            "titleSource": "generated",
+            "previousTitle": "重构认证模块",
+        },
+        turn,
+    )
+    assert events[0].data == {
+        "title": "修复登录超时",
+        "source": "generated",
+        "previous_title": "重构认证模块",
+    }
+    # 空 title 跳过（无清空语义）；同值重复推送去重
+    assert (
+        normalizer.handle_update({"sessionUpdate": "session_info_update", "title": ""}, turn) == []
+    )
+    assert (
+        normalizer.handle_update(
+            {
+                "sessionUpdate": "session_info_update",
+                "title": "修复登录超时",
+                "titleSource": "generated",
+            },
+            turn,
+        )
+        == []
+    )
+
+
 def test_last_usage_update_tracked_for_turn_finished() -> None:
     """last_usage_update()：记录 turn 期间最后一条 usage_update（累计取末条），无则 None。"""
     turn = TurnContext(session_id="cs_1", provider="opencode")

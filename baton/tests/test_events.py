@@ -65,6 +65,7 @@ def test_event_type_constants_are_declared() -> None:
         "EVENT_USAGE",
         "EVENT_NOTICE",
         "EVENT_HUMAN_REQUEST",
+        "EVENT_SESSION_TITLE",
         "EVENT_TURN_FINISHED",
         "EVENT_SESSION_CLOSED",
         "EVENT_ERROR",
