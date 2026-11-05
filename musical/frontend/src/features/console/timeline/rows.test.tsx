@@ -161,7 +161,9 @@ describe("ToolCallRow Bash 命令摘要（2026-11-04 用户反馈：bash 展示�
     const { container } = renderRow(bashTool());
     const title = container.querySelector('[class*="toolTitle"]')!;
     expect(title.textContent).toContain('grep -rn "def main" src/');
-    expect(title.getAttribute("title")).toContain('grep -rn "def main" src/');
+    // 行内不放原生 title（2026-11-06 用户反馈：原生 title 与 1.5s 行级
+    // tooltip 同时弹出会叠在一起），悬停信息只走自定义 tooltip
+    expect(title.getAttribute("title")).toBeNull();
   });
 
   it("多行命令只取首行（heredoc / python -c 的后续行不进摘要）", () => {

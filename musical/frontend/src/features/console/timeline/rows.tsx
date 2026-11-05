@@ -164,6 +164,8 @@ function ToolCallRowInner({ server, sessionId, turnId, tool, workdir, note = nul
   // 行头本身只放耗时，调用 id 与开始时间没有呈现位置；tooltip 往下弹、多行。
   // tokens = toolUsageFor 配对（该行所属模型响应完成时的上下文累计 + 这一步的
   // 上下文增量）；无 usage 采样 / 早于首个采样时不显示该行。
+  // 行内所有原生 title 已删（2026-11-06 用户反馈）：原生 title 和这个 tooltip
+  // 同时弹出会叠在一起，悬停信息只留这一个 tooltip，命令 / 路径全文展开看。
   const startedText = tool.started_at ? tool.started_at.slice(0, 19).replace("T", " ") : null;
   const turnUsage = useTimelineStore(
     (s) => s.sessions[`${server.id}/${sessionId}`]?.turns[turnId]?.usage,
@@ -211,7 +213,8 @@ function ToolCallRowInner({ server, sessionId, turnId, tool, workdir, note = nul
   const inputSummary = raw ? summarize(raw.input) : "";
   const outputSummary = raw ? summarize(raw.output) : "";
   // Bash 类工具（无可点文件目标时）行头展示命令首行——title 只是 "Bash"
-  // 看不出做了什么；命令全文放原生 title 悬停可见（2026-11-04 用户反馈）
+  // 看不出做了什么；命令全文不放原生 title（会和行级 tooltip 叠在一起，
+  // 2026-11-06 用户反馈），要看全文展开行头看 input / raw
   const commandText = toolCommandText(tool);
 
   // 无 raw 时的按动作推导摘要（raw 到达后以其为准）：
@@ -265,7 +268,6 @@ function ToolCallRowInner({ server, sessionId, turnId, tool, workdir, note = nul
             <button
             type="button"
             className={styles.toolFileLink}
-            title={fileTarget.display}
             onClick={(event) => {
               event.stopPropagation();
               openFile({
@@ -291,9 +293,11 @@ function ToolCallRowInner({ server, sessionId, turnId, tool, workdir, note = nul
           <span className={styles.toolRowSpacer} />
           </>
         ) : (
+          // 行内不放原生 title：悬停信息统一走外层 1.5s 的行级 tooltip，
+          // 原生 title 会跟它叠在一起（2026-11-06 用户反馈）；根外目标
+          // 不可点这一点由置灰 + not-allowed 光标表达
           <span
             className={`${styles.toolTitle} ${fileTarget?.outsideRoot ? styles.toolTitleOutside : ""}`}
-            title={commandText ?? (fileTarget?.outsideRoot ? "outside workdir · file viewer unavailable" : tool.title ?? "")}
           >
             {commandText
               ? truncate(commandText.split("\n")[0], 140)
