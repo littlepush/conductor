@@ -10,7 +10,8 @@ skill-discovery 扫描顺序与规则）：
         "插件名@marketplace"；版本目录取最新）
     4. <cwd>/.agents/skills/*/SKILL.md         （项目级）
 
-每个 SKILL.md 解析 frontmatter 的 name / description；无 description 或
+每个 SKILL.md 解析 frontmatter 的 name / description（解析与目录扫描走公共层
+skill_md.py，本通道传 include_flat=False，不认扁平形态）；无 description 或
 user-invocable=false 的跳过；<home>/cli/config.json 的 skills 表（键为
 SKILL.md 绝对路径、enable=false）剔除；同名先到者优先。
 
@@ -34,6 +35,7 @@ from collections.abc import Callable
 from pathlib import Path
 
 from baton.metadata.model import ChannelResult, CommandEntry, SkillEntry, normalize_text
+from baton.metadata.skill_md import SkillCandidate, scan_skill_dir
 from baton.providers.zcode.disk_models import latest_version_dir
 
 CHANNEL_ZCODE_FS = "zcode-fs"
@@ -68,14 +70,39 @@ class ZcodeFsCollector:
 
         seen: set[str] = set()
         skills: list[SkillEntry] = []
-        _scan_skill_dir(home / "skills", disabled, seen, skills)
-        _scan_skill_dir(self._shared_agents_dir, disabled, seen, skills)
+
+        def accept(candidate: SkillCandidate) -> SkillEntry | None:
+            """zcode 专属的收录判定：disabled 剔除、有描述、user-invocable。"""
+            if str(candidate.path.resolve()) in disabled:
+                return None
+            description = normalize_text(candidate.frontmatter.get("description", ""))
+            if not description:
+                return None  # 无描述的技能不对外（对齐上游）
+            if candidate.frontmatter.get("user-invocable", "").lower() == "false":
+                return None
+            name = candidate.name
+            return SkillEntry(id=name, name=name, description=description)
+
+        scan_skill_dir(
+            home / "skills", include_flat=False, seen=seen, results=skills, accept=accept
+        )
+        scan_skill_dir(
+            self._shared_agents_dir, include_flat=False, seen=seen, results=skills, accept=accept
+        )
         for marketplace, plugin in enabled_plugins:
             plugin_dir = home / "cli" / "plugins" / "cache" / marketplace / plugin
             latest = latest_version_dir(plugin_dir)
             if latest is not None:
-                _scan_skill_dir(latest / "skills", disabled, seen, skills)
-        _scan_skill_dir(Path(cwd) / ".agents" / "skills", disabled, seen, skills)
+                scan_skill_dir(
+                    latest / "skills", include_flat=False, seen=seen, results=skills, accept=accept
+                )
+        scan_skill_dir(
+            Path(cwd) / ".agents" / "skills",
+            include_flat=False,
+            seen=seen,
+            results=skills,
+            accept=accept,
+        )
 
         commands = [
             CommandEntry(name=f"${skill.name}", description=skill.description) for skill in skills
@@ -138,63 +165,3 @@ def _enabled_plugins(cli_config: object) -> list[tuple[str, str]]:
             continue
         result.append((plugin_key[at_index + 1 :], plugin_key[:at_index]))
     return result
-
-
-def _scan_skill_dir(
-    directory: Path,
-    disabled: set[str],
-    seen: set[str],
-    results: list[SkillEntry],
-) -> None:
-    """扫一个目录下的技能子目录（<目录>/<技能名>/SKILL.md），同名先到者优先。"""
-    if not directory.is_dir():
-        return
-    try:
-        entries = sorted(directory.iterdir())
-    except OSError:
-        return
-    for skill_dir in entries:
-        if not skill_dir.is_dir():
-            continue
-        skill_md = skill_dir / "SKILL.md"
-        if not skill_md.is_file():
-            continue
-        if str(skill_md.resolve()) in disabled:
-            continue
-        frontmatter = _parse_frontmatter(skill_md)
-        if frontmatter is None:
-            continue
-        description = normalize_text(frontmatter.get("description", ""))
-        if not description:
-            continue  # 无描述的技能不对外（对齐上游）
-        if frontmatter.get("user-invocable", "").lower() == "false":
-            continue
-        name = frontmatter.get("name") or skill_dir.name
-        if name in seen:
-            continue
-        seen.add(name)
-        results.append(SkillEntry(id=name, name=name, description=description))
-
-
-def _parse_frontmatter(skill_md: Path) -> dict[str, str] | None:
-    """解析 SKILL.md 头部 frontmatter 的键值对；文件读不了返回 None。"""
-    try:
-        content = skill_md.read_text(encoding="utf-8")
-    except OSError:
-        return None
-    if not content.startswith("---"):
-        return None
-    end = content.find("\n---", 3)
-    if end < 0:
-        return None
-    block = content[3:end]
-    fields: dict[str, str] = {}
-    for line in block.splitlines():
-        index = line.find(":")
-        if index <= 0:
-            continue
-        key = line[:index].strip()
-        value = line[index + 1 :].strip().strip('"').strip("'")
-        if key:
-            fields[key] = value
-    return fields

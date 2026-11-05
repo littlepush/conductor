@@ -13,6 +13,8 @@ import pytest
 from baton.catalog import ProviderEntry
 from baton.metadata.collector import MetadataCollectError
 from baton.metadata.merge import merge_results
+from baton.metadata.model import normalize_text
+from baton.metadata.skill_md import parse_frontmatter
 from baton.metadata.zcode_fs import ZcodeFsCollector
 from baton.metadata.zcode_rpc import ZcodeRpcCollector
 from baton.providers.zcode.resolve import BUILTIN_PROVIDER_ENV, ZcodeLaunch
@@ -273,6 +275,36 @@ async def test_fs_channel_filters_disabled_and_non_invocable(fs_home: Path, tmp_
 
 
 @pytest.mark.asyncio
+async def test_fs_channel_block_scalar_description_full_text(fs_home: Path, tmp_path: Path) -> None:
+    """pen-design 形态样本（description: > 多行）：description 为完整文本，非 ">"。
+
+    修复前私有逐行解析器把块标量值解析成 ">" 本身（zcode 通道当时输出的
+    就是错的）；换用公共解析器后输出完整描述文本。
+    """
+    home = fs_home
+    skill_dir = home / "skills" / "pen-design"
+    skill_dir.mkdir(parents=True)
+    (skill_dir / "SKILL.md").write_text(
+        "---\n"
+        "name: pen-design\n"
+        "description: >\n"
+        "  Create high-quality visual designs — websites, app screens,\n"
+        "  dashboards, slides — using the pen.dev CLI tool.\n"
+        "---\n\n正文不进输出。\n",
+        encoding="utf-8",
+    )
+
+    collector = ZcodeFsCollector(ENTRY, shared_agents_dir=home / "shared-agents")
+    result = await collector.collect(str(tmp_path))
+    by_id = {s.id: s for s in result.skills}
+    assert "pen-design" in by_id
+    assert by_id["pen-design"].description == (
+        "Create high-quality visual designs — websites, app screens, "
+        "dashboards, slides — using the pen.dev CLI tool."
+    )
+
+
+@pytest.mark.asyncio
 async def test_fs_channel_plugin_skills_latest_version(fs_home: Path, tmp_path: Path) -> None:
     """启用插件的技能：取版本号最大的目录。"""
     home = fs_home
@@ -386,6 +418,84 @@ async def test_fs_channel_never_leaks_secrets(fs_home: Path, tmp_path: Path) -> 
     )
     assert "SUPER-SECRET" not in dumped
     assert "secret.example" not in dumped
+
+
+# ---- frontmatter 公共解析（skill_md）----
+
+
+def test_parse_frontmatter_single_line_unchanged(tmp_path: Path) -> None:
+    """单行值解析与引号剥离保持既有行为（公共化后不漂移）。"""
+    skill_md = tmp_path / "SKILL.md"
+    skill_md.write_text(
+        '---\nname: demo\ndescription: "带引号的描述"\nflag: true\n---\n正文。\n',
+        encoding="utf-8",
+    )
+    fields = parse_frontmatter(skill_md)
+    assert fields == {"name": "demo", "description": "带引号的描述", "flag": "true"}
+
+
+@pytest.mark.parametrize("marker", ["|", ">", "|-", ">-", "|+", ">+"])
+def test_parse_frontmatter_block_scalar_full_text(tmp_path: Path, marker: str) -> None:
+    """块标量（| / > 及 -、+ 变体）解析为完整文本，不再是标记本身。"""
+    skill_md = tmp_path / "SKILL.md"
+    skill_md.write_text(
+        f"---\nname: demo\ndescription: {marker}\n  第一行描述。\n  第二行描述。\n---\n正文。\n",
+        encoding="utf-8",
+    )
+    fields = parse_frontmatter(skill_md)
+    assert normalize_text(fields["description"]) == "第一行描述。 第二行描述。"
+
+
+def test_parse_frontmatter_block_with_blank_line(tmp_path: Path) -> None:
+    """块内空行不终止收集（归一后折叠掉），空行后的顶格键照常解析。"""
+    skill_md = tmp_path / "SKILL.md"
+    skill_md.write_text(
+        "---\nname: demo\ndescription: |\n  第一段。\n\n  第二段。\nversion: 3\n---\n正文。\n",
+        encoding="utf-8",
+    )
+    fields = parse_frontmatter(skill_md)
+    assert normalize_text(fields["description"]) == "第一段。 第二段。"
+    assert fields["version"] == "3"
+
+
+def test_parse_frontmatter_plain_value_starting_with_marker(tmp_path: Path) -> None:
+    """以 > 开头的普通单行值不误判为块标量（整值匹配，不吞后续行）。"""
+    skill_md = tmp_path / "SKILL.md"
+    skill_md.write_text(
+        "---\nname: demo\ndescription: >参见正文说明\n---\n正文。\n",
+        encoding="utf-8",
+    )
+    fields = parse_frontmatter(skill_md)
+    assert fields["description"] == ">参见正文说明"
+
+
+def test_parse_frontmatter_block_stops_at_next_key(tmp_path: Path) -> None:
+    """块标量收集在缩进回落处结束，块后的下一个键照常解析。"""
+    skill_md = tmp_path / "SKILL.md"
+    skill_md.write_text(
+        "---\nname: demo\ndescription: >\n  块内第一行。\n  块内第二行。\nversion: 2\n---\n正文。\n",
+        encoding="utf-8",
+    )
+    fields = parse_frontmatter(skill_md)
+    assert normalize_text(fields["description"]) == "块内第一行。 块内第二行。"
+    assert fields["version"] == "2"
+
+
+def test_parse_frontmatter_block_inner_colon_lines_not_keys(tmp_path: Path) -> None:
+    """块内含「词: 词」的行整行归入块值，不再误析成独立键值对（chrome-extensions 形态）。"""
+    skill_md = tmp_path / "SKILL.md"
+    skill_md.write_text(
+        "---\nname: chrome-extensions\ndescription: >\n"
+        "  Build Chrome extensions, add-ons, or anything involving: Chrome\n"
+        "  debugging: DevTools\n---\n正文。\n",
+        encoding="utf-8",
+    )
+    fields = parse_frontmatter(skill_md)
+    # 块内文本行没有变成键
+    assert set(fields) == {"name", "description"}
+    assert normalize_text(fields["description"]) == (
+        "Build Chrome extensions, add-ons, or anything involving: Chrome debugging: DevTools"
+    )
 
 
 # ---- 合成规则 ----
