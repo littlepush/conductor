@@ -74,6 +74,22 @@ export const TARGETS = [
     // 走查批 G 基线重定：hero Logo 底缘墨迹差（Penpot 渲染 vs Chromium 抗锯齿）
     bboxTolerance: 6,
   },
+  // ---------- S3.8 扩展配置（扩展配置统一管理）----------
+  {
+    name: "S3.8",
+    kind: "page",
+    hash: "/settings/extensions",
+    fixture: "extensions",
+    benchmark: "designs/web/screens/S3.8-设置-扩展配置.png",
+    // 通过线：差异占比 ≤ 1%（方案 §4.7-4）
+    budget: 0.01,
+    // 偏差清单（2026-11-06，s38-cjk-raster）：页面中文密集（五区全部含中文文案），
+    // Penpot 栅格器与 Chromium 的 CJK 字体渲染差无法逐像素对齐——实测 3.695%，
+    // 冻结偏差线 4.0%（实测 + 0.3pp 余量）。依据与逐区块对照见
+    // visual/calibration/s38-cjk-raster/README.md。
+    deviation: 0.04,
+    bboxTolerance: 20,
+  },
   // ---------- U4：S1 打开会话 + S3.1 服务器管理 ----------
   {
     name: "S1",

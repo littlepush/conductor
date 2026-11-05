@@ -30,6 +30,7 @@ const NAV_ITEMS = [
   { key: "providers", label: "PROVIDERS", icon: "plug" },
   { key: "storage", label: "STORAGE", icon: "database" },
   { key: "statistics", label: "STATISTICS", icon: "chart-column" },
+  { key: "extensions", label: "EXTENSIONS", icon: "blocks" },
   { key: "about", label: "ABOUT", icon: "info" },
 ] as const;
 

@@ -10,6 +10,7 @@ import { TemplateCanvasPage } from "./pages/settings/TemplateCanvasPage";
 import { ProvidersPage } from "./pages/settings/ProvidersPage";
 import { StoragePage } from "./pages/settings/StoragePage";
 import { StatisticsPage } from "./pages/settings/StatisticsPage";
+import { ExtensionsPage } from "./pages/settings/ExtensionsPage";
 import { AboutPage } from "./pages/settings/AboutPage";
 
 // hash 路由表：界面内部全部用 #/ 路径（不会发给服务器，
@@ -52,6 +53,7 @@ export const router = createHashRouter([
           { path: "storage", element: <StoragePage /> },
           // 走查批 G18：服务器侧统计自 STORAGE 拆出，独立 STATISTICS 页
           { path: "statistics", element: <StatisticsPage /> },
+          { path: "extensions", element: <ExtensionsPage /> },
           { path: "about", element: <AboutPage /> },
         ],
       },

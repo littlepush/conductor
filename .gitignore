@@ -81,3 +81,6 @@ musical/src/conductor/musical/*
 
 # 浏览器自动化工具的页面快照残片（playwright-cli 会话产物，不进版本库）
 .playwright-cli/
+
+# vite / vitest 本地缓存
+musical/.vite/

@@ -1,0 +1,610 @@
+/* S3.8 扩展配置页（designs/web/screens/S3.8-设置-扩展配置.png）：
+   五区布局 + MCP 编辑抽屉（S3.8.1）+ 自定义 agent 编辑抽屉（S3.8.2）。
+   间距、颜色、圆角全部取自 design-tokens.md（经皮肤变量），不另起新值。 */
+
+.page {
+  padding: 22px 28px;
+  display: flex;
+  flex-direction: column;
+  gap: 18px;
+}
+
+.title {
+  font-family: var(--font-mono);
+  font-size: 15px;
+  line-height: 18px;
+  font-weight: 700;
+  letter-spacing: 2px;
+  color: var(--text-primary);
+  margin-bottom: -14px;
+}
+
+.note {
+  font-family: var(--font-mono);
+  font-size: 9px;
+  line-height: 12px;
+  color: var(--text-dim);
+}
+
+/* ── 区一：同步状态条 ── */
+
+.syncBar {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  background: var(--bg-panel);
+  border: 1px solid var(--border-subtle);
+  border-radius: 6px;
+  padding: 0 14px;
+  height: 44px;
+}
+
+.syncDot {
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  flex: none;
+}
+
+.dotOk {
+  background: var(--ok);
+}
+
+.dotErr {
+  background: var(--err);
+}
+
+.syncText {
+  font-family: var(--font-mono);
+  font-size: 10.5px;
+  font-weight: 700;
+  color: var(--ok);
+  white-space: nowrap;
+}
+
+.textOk {
+  color: var(--ok);
+}
+
+.textErr {
+  color: var(--err);
+}
+
+.badgeOk {
+  color: var(--ok);
+}
+
+.badgeErr {
+  color: var(--err);
+}
+
+.badgeWarn {
+  color: var(--warn);
+}
+
+.badgeRun {
+  color: var(--accent);
+}
+
+.syncChips {
+  display: flex;
+  gap: 8px;
+  margin-left: 12px;
+}
+
+.syncChip {
+  font-family: var(--font-mono);
+  font-size: 9.5px;
+  color: var(--ok);
+  background: var(--accent-soft);
+  border: 1px solid var(--border-subtle);
+  border-radius: 9px;
+  padding: 2px 10px;
+  white-space: nowrap;
+}
+
+.syncChipErr {
+  color: var(--err);
+}
+
+.syncSummary {
+  font-family: var(--font-mono);
+  font-size: 9.5px;
+  color: var(--text-dim);
+  white-space: nowrap;
+}
+
+/* ── 区头（label + count + 弹簧 + 动作按钮）── */
+
+.section {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.sectionHead {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  height: 18px;
+}
+
+.sectionLabel {
+  font-family: var(--font-mono);
+  font-size: 11px;
+  line-height: 18px;
+  font-weight: 700;
+  letter-spacing: 1.5px;
+  color: var(--text-secondary);
+}
+
+.count {
+  color: var(--accent);
+  font-weight: 400;
+  margin-left: 6px;
+  letter-spacing: 0;
+}
+
+.spring {
+  flex: 1;
+}
+
+.card {
+  background: var(--bg-panel);
+  border: 1px solid var(--border-subtle);
+  border-radius: 6px;
+  padding: 10px;
+}
+
+.empty {
+  font-family: var(--font-mono);
+  font-size: 10px;
+  color: var(--text-dim);
+  padding: 8px 6px;
+}
+
+.noteLine {
+  font-family: var(--font-mono);
+  font-size: 9.5px;
+  color: var(--text-dim);
+}
+
+/* ── 区二：AGENTS.md ── */
+
+.tabsRow {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+
+.tabs {
+  display: flex;
+  gap: 8px;
+}
+
+.tab {
+  font-family: var(--font-mono);
+  font-size: 10px;
+  color: var(--text-secondary);
+  background: transparent;
+  border: 1px solid var(--border-subtle);
+  border-radius: 11px;
+  padding: 4px 12px;
+  cursor: pointer;
+}
+
+.tabActive {
+  color: var(--accent);
+  background: var(--accent-soft);
+  border-color: var(--accent);
+  font-weight: 700;
+}
+
+.tabsPath {
+  font-family: var(--font-mono);
+  font-size: 9.5px;
+  color: var(--text-dim);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.agentsCaption {
+  font-family: var(--font-mono);
+  font-size: 9.5px;
+  line-height: 12px;
+  color: var(--text-dim);
+  margin: 3px 0 4px;
+}
+
+.agentsCard {
+  padding: 12px;
+}
+
+.editor {
+  font-family: var(--font-mono);
+  font-size: 10.5px;
+  line-height: 17px;
+  color: var(--text-primary);
+  background: var(--bg-inset);
+  border: 1px solid var(--border-subtle);
+  border-radius: 4px;
+  padding: 10px 12px;
+  resize: vertical;
+  min-height: 90px;
+  width: 100%;
+  box-sizing: border-box;
+}
+
+.editor:focus {
+  outline: none;
+  border-color: var(--border-strong);
+}
+
+.agentsEditor {
+  height: 122px;
+  min-height: 122px;
+  resize: none;
+}
+
+.editorFoot {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  margin-top: 8px;
+}
+
+/* ── 区三：MCP 表 ── */
+
+.mcpCard {
+  padding: 4px 0 6px;
+}
+
+.mcpHead,
+.mcpRow {
+  display: grid;
+  grid-template-columns: 1.2fr 0.6fr 2.2fr 0.8fr 1.2fr;
+  align-items: center;
+  gap: 8px;
+  padding: 4px 14px;
+}
+
+.mcpHead {
+  padding: 4px 14px 2px;
+}
+
+.mcpHead {
+  font-family: var(--font-mono);
+  font-size: 9.5px;
+  font-weight: 700;
+  letter-spacing: 1px;
+  color: var(--text-dim);
+}
+
+.mcpRow {
+  font-family: var(--font-mono);
+  font-size: 11px;
+  color: var(--text-primary);
+  cursor: pointer;
+  border-radius: 4px;
+}
+
+.mcpRow:hover {
+  background: var(--bg-elevated);
+}
+
+.mcpName {
+  color: var(--text-primary);
+}
+
+.typeBadge {
+  font-size: 9.5px;
+  color: var(--text-secondary);
+  background: var(--bg-elevated);
+  border: 1px solid var(--border-subtle);
+  border-radius: 2px;
+  padding: 1px 7px;
+}
+
+.scopeChips {
+  display: flex;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+
+.scopeChip {
+  font-size: 9.5px;
+  color: var(--text-secondary);
+  border: 1px solid var(--border-subtle);
+  border-radius: 8px;
+  padding: 0 8px;
+  line-height: 16px;
+}
+
+.scopeChipAll {
+  color: var(--accent);
+  background: var(--accent-soft);
+  border-color: var(--accent);
+}
+
+.cellDim {
+  font-size: 10px;
+  color: var(--text-dim);
+}
+
+/* ── 启用开关（24 × 14，design components.md「启用开关」）── */
+
+.toggle {
+  width: 24px;
+  height: 14px;
+  border-radius: 7px;
+  background: var(--bg-inset);
+  border: 1px solid var(--border-subtle);
+  position: relative;
+  cursor: pointer;
+  display: inline-block;
+  padding: 0;
+}
+
+.toggleOn {
+  background: var(--accent);
+  border-color: var(--accent);
+}
+
+.toggleKnob {
+  position: absolute;
+  top: 1px;
+  left: 1px;
+  width: 10px;
+  height: 10px;
+  border-radius: 50%;
+  background: var(--text-dim);
+  transition: left 120ms ease;
+}
+
+.toggleOn .toggleKnob {
+  left: 11px;
+  background: var(--bg-base);
+}
+
+/* ── 列表行（skills / custom agents）── */
+
+.listRow {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  background: var(--bg-inset);
+  border: 1px solid var(--border-subtle);
+  border-radius: 3px;
+  padding: 4px 10px;
+  margin-bottom: 3px;
+  font-family: var(--font-mono);
+  cursor: pointer;
+}
+
+.listRow:hover {
+  border-color: var(--border-strong);
+}
+
+.rowName {
+  font-size: 10.5px;
+  font-weight: 700;
+  color: var(--text-primary);
+  white-space: nowrap;
+}
+
+.rowDesc {
+  font-size: 9.5px;
+  color: var(--text-dim);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  flex: 1;
+}
+
+.rowMeta {
+  font-size: 9.5px;
+  color: var(--text-dim);
+  white-space: nowrap;
+}
+
+/* ── 抽屉（S3.8.1 / S3.8.2）── */
+
+.drawer {
+  background: var(--bg-panel);
+}
+
+.drawerHead {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 12px 16px;
+  border-bottom: 1px solid var(--border-subtle);
+}
+
+.drawerTitle {
+  font-family: var(--font-mono);
+  font-size: 10.5px;
+  font-weight: 700;
+  letter-spacing: 1.5px;
+  color: var(--text-secondary);
+}
+
+.drawerForm {
+  padding: 14px 16px;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  overflow-y: auto;
+}
+
+.drawerFoot {
+  position: absolute;
+  bottom: 0;
+  left: 0;
+  right: 0;
+  padding: 14px 16px;
+  border-top: 1px solid var(--border-subtle);
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  background: var(--bg-panel);
+}
+
+.saveBtn {
+  width: 100%;
+}
+
+.fieldLabel {
+  font-family: var(--font-mono);
+  font-size: 9.5px;
+  letter-spacing: 1px;
+  color: var(--text-dim);
+  margin-top: 4px;
+}
+
+.fieldHint {
+  font-family: var(--font-mono);
+  font-size: 9px;
+  color: var(--text-dim);
+}
+
+.input {
+  font-family: var(--font-mono);
+  font-size: 10.5px;
+  color: var(--text-primary);
+  background: var(--bg-inset);
+  border: 1px solid var(--border-subtle);
+  border-radius: 4px;
+  padding: 6px 10px;
+  width: 100%;
+  box-sizing: border-box;
+}
+
+.input:focus {
+  outline: none;
+  border-color: var(--border-strong);
+}
+
+.input:disabled {
+  color: var(--text-secondary);
+}
+
+.enabledRow {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.typeSeg {
+  margin-bottom: 4px;
+}
+
+.overrideActions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+  margin-top: 6px;
+}
+
+.dangerBtn {
+  font-family: var(--font-mono);
+  font-size: 10px;
+  font-weight: 700;
+  color: var(--err);
+  background: transparent;
+  border: 1px solid var(--err);
+  border-radius: 4px;
+  padding: 5px 14px;
+  cursor: pointer;
+  width: 100%;
+}
+
+.linkDanger {
+  font-family: var(--font-mono);
+  font-size: 10px;
+  color: var(--err);
+  background: transparent;
+  border: none;
+  cursor: pointer;
+  padding: 4px;
+}
+
+.addOverrideBtn {
+  font-family: var(--font-mono);
+  font-size: 9.5px;
+  color: var(--text-secondary);
+  background: transparent;
+  border: 1px solid var(--border-subtle);
+  border-radius: 8px;
+  padding: 2px 8px;
+  cursor: pointer;
+}
+
+.addOverrideBtn:hover {
+  color: var(--accent);
+  border-color: var(--border-strong);
+}
+
+.kvRow {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin-bottom: 4px;
+}
+
+.kvInput {
+  font-family: var(--font-mono);
+  font-size: 10px;
+  color: var(--text-primary);
+  background: var(--bg-inset);
+  border: 1px solid var(--border-subtle);
+  border-radius: 3px;
+  padding: 4px 8px;
+  flex: 1;
+  min-width: 0;
+}
+
+.kvRemove {
+  background: transparent;
+  border: none;
+  color: var(--text-dim);
+  cursor: pointer;
+  display: inline-flex;
+  padding: 4px;
+}
+
+.kvAdd {
+  font-family: var(--font-mono);
+  font-size: 10px;
+  color: var(--text-dim);
+  background: transparent;
+  border: 1px solid var(--border-subtle);
+  border-radius: 3px;
+  padding: 5px 10px;
+  cursor: pointer;
+  width: 100%;
+  text-align: left;
+}
+
+.fileList {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.fileRow {
+  font-family: var(--font-mono);
+  font-size: 10px;
+  color: var(--text-primary);
+  background: var(--bg-inset);
+  border: 1px solid var(--border-subtle);
+  border-radius: 3px;
+  padding: 4px 8px;
+}
+
+.uploadLabel {
+  display: inline-flex;
+  cursor: pointer;
+}

@@ -719,7 +719,132 @@ const M_HOME_SESSIONS: Record<string, import("../lib/api/types").SessionItem[]> 
   ],
 };
 
+
+// ---------- S3.8 扩展配置（designs/web/screens/S3.8-设置-扩展配置.png）----------
+// 五区示例数据与 Penpot 定稿图逐字对齐（penpot / kimi-cu / runner 三条 MCP，
+// glab-cli / jargon-blocklist 两个技能包，archer / clara 两个自定义 agent）。
+
+/** S3.8 页面 fixture 的固定数据（ExtensionsFixtureData 同构）。 */
+const FIXTURE_EXTENSIONS = {
+  sync: {
+    running: false,
+    last: {
+      id: "sy_fixture",
+      trigger: "auto",
+      status: "success",
+      started_at: "2026-11-06T10:32:00+08:00",
+      finished_at: "2026-11-06T10:32:04+08:00",
+      result: {
+        providers: [
+          { provider: "opencode", ok: true, targets: [], error: null },
+          { provider: "kimi", ok: true, targets: [], error: null },
+          { provider: "zcode", ok: true, targets: [], error: null },
+        ],
+      },
+    },
+    history: [],
+  },
+  agentsMd: {
+    global: {
+      content:
+        "# Conductor 全局指令（所有 provider 共享）\n\n* 临时文件只写入 .opencode/tmp/，禁止写入 /tmp 或项目其他位置。\n* 提交信息遵循 Conventional Commits，说清楚改了什么、为什么改。\n* 涉及 Web UI 的变更，动手前先读 designs/web/ 下的定稿文档。\n* 敏感信息一律走环境变量或 Secret 注入，禁止硬编码。",
+      updated_at: "2026-11-05T21:08:00+08:00",
+    },
+    providers: {
+      opencode: { content: "opencode 专属差异段（示例）", updated_at: "2026-11-05T21:08:00+08:00" },
+    },
+  },
+  layouts: {
+    opencode: {
+      agents_md: { path: "~/.config/opencode/AGENTS.md", write_mode: "whole-file" },
+      mcp: { path: "~/.config/opencode/opencode.jsonc", write_mode: "key-merge" },
+      skills: { path: "~/.agents/skills", write_mode: "dir-overlay" },
+      agents: { path: "~/.config/opencode/agents", write_mode: "dir-overlay" },
+    },
+    kimi: {
+      agents_md: { path: "~/.kimi-code/AGENTS.md", write_mode: "whole-file" },
+      mcp: { path: "~/.kimi-code/mcp.json", write_mode: "key-merge" },
+      skills: { path: "~/.agents/skills", write_mode: "dir-overlay" },
+      agents: null,
+    },
+    zcode: {
+      agents_md: { path: "~/.zcode/AGENTS.md", write_mode: "whole-file" },
+      mcp: { path: "~/.zcode/cli/config.json", write_mode: "key-merge" },
+      skills: { path: "~/.agents/skills", write_mode: "dir-overlay" },
+      agents: null,
+    },
+  },
+  mcp: [
+    {
+      id: "mc_fx_penpot",
+      name: "penpot",
+      base: null,
+      overrides: {
+        opencode: { type: "http", url: "https://penpot.example/mcp?userToken=oc" },
+        kimi: { type: "http", url: "https://penpot.example/mcp?userToken=kimi" },
+        zcode: { type: "http", url: "https://penpot.example/mcp?userToken=zc" },
+      },
+      enabled: true,
+      created_at: "2026-11-05T21:08:00+08:00",
+      updated_at: "2026-11-05T21:08:00+08:00",
+    },
+    {
+      id: "mc_fx_kimicu",
+      name: "kimi-cu",
+      base: null,
+      overrides: { kimi: { type: "http", url: "https://cu.example/mcp" } },
+      enabled: true,
+      created_at: "2026-11-05T21:08:00+08:00",
+      updated_at: "2026-11-05T21:08:00+08:00",
+    },
+    {
+      id: "mc_fx_runner",
+      name: "runner",
+      base: { type: "stdio", command: ["npx", "-y", "@pushlab/runner"] },
+      overrides: {},
+      enabled: false,
+      created_at: "2026-11-04T09:33:00+08:00",
+      updated_at: "2026-11-04T09:33:00+08:00",
+    },
+  ],
+  skills: [
+    {
+      id: "sk_fx_glab",
+      name: "glab-cli",
+      description: "Gitlab 使用手册：MR、Pipeline、Issue、Wiki 全流程",
+      file_count: 9,
+      created_at: "2026-11-04T18:00:00+08:00",
+      updated_at: "2026-11-04T18:00:00+08:00",
+    },
+    {
+      id: "sk_fx_jargon",
+      name: "jargon-blocklist",
+      description: "写文档 / 注释 / 提交说明前的用词检查，禁用自造词",
+      file_count: 3,
+      created_at: "2026-11-02T10:00:00+08:00",
+      updated_at: "2026-11-02T10:00:00+08:00",
+    },
+  ],
+  agents: [
+    {
+      id: "ag_fx_archer",
+      name: "archer",
+      description: "内网 GitLab / CI 代理：MR、发版、流水线处理",
+      created_at: "2026-11-05T12:00:00+08:00",
+      updated_at: "2026-11-05T12:00:00+08:00",
+    },
+    {
+      id: "ag_fx_clara",
+      name: "clara",
+      description: "前端走查代理：视觉对比与浏览器交互验证",
+      created_at: "2026-11-04T12:00:00+08:00",
+      updated_at: "2026-11-04T12:00:00+08:00",
+    },
+  ],
+};
+
 const FIXTURES: Record<FixtureName, () => FixtureEntry<unknown>> = {
+  extensions: () => ({ data: FIXTURE_EXTENSIONS }),
   about: () => ({
     // health 供外壳顶栏版本号 / chips 状态点；info 是版本卡本体数据
     data: { health: FIXTURE_HEALTH, info: FIXTURE_ABOUT },

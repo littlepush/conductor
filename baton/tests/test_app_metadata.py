@@ -439,7 +439,9 @@ def test_metadata_attaches_config_layout(monkeypatch: pytest.MonkeyPatch, tmp_pa
         monkeypatch,
         {
             "opencode": [StubCollector("acp", result=channel("acp", models=[model("m1")]))],
-            "kimi": [StubCollector("acp", error=MetadataCollectError("acp", "acp_down", "acp 不可用"))],
+            "kimi": [
+                StubCollector("acp", error=MetadataCollectError("acp", "acp_down", "acp 不可用"))
+            ],
         },
     )
     out = StringIO()

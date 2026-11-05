@@ -310,6 +310,13 @@ export interface MetadataThoughtLevelEntry {
 export interface MetadataProviderEntry {
   provider: string;
   ok: boolean;
+  /** 同步布局的静态声明（baton 布局表产出，api.md §6；失败条目同样携带） */
+  config_layout?: {
+    agents_md?: { path: string; write_mode: string } | null;
+    mcp?: { path: string; write_mode: string; format: string; key_path: string[] } | null;
+    skills?: { path: string; write_mode: string } | null;
+    agents?: { path: string; write_mode: string } | null;
+  } | null;
   /** agent 名必有；版本真实数据可能为 null（baton 未上报） */
   agent: { name: string; version: string | null } | null;
   scope: { mode: string; workdir: string | null };

@@ -151,6 +151,13 @@ const ChartColumn = (
   </>
 );
 
+const Blocks = (
+  <>
+    <rect x="3" y="3" width="7" height="7" rx="1" /> <rect x="14" y="3" width="7" height="7" rx="1" />{" "}
+    <rect x="3" y="14" width="7" height="7" rx="1" /> <path d="M17.5 14.5v6" /> <path d="M14.5 17.5h6" />
+  </>
+);
+
 const Maximize = (
   <>
     <path d="M8 3H5a2 2 0 0 0-2 2v3" /> <path d="M21 8V5a2 2 0 0 0-2-2h-3" /> <path d="M3 16v3a2 2 0 0 0 2 2h3" /> <path d="M16 21h3a2 2 0 0 0 2-2v-3" />
@@ -295,7 +302,7 @@ const X = (
   </>
 );
 
-export const ICON_NAMES = ["activity", "arrow-left", "arrow-right", "bot", "chart-column", "check", "chevron-down", "chevron-right", "chevron-up", "chevrons-left", "chevrons-right", "copy", "database", "download", "ellipsis", "eye", "file-diff", "file-text", "folder", "folder-open", "funnel", "grip-vertical", "hand", "info", "maximize", "mic", "minus", "palette", "panel-right-close", "panel-right-open", "paperclip", "pencil", "pen-line", "play", "plug", "plus", "refresh-cw", "save", "search", "send-horizontal", "server", "settings", "square", "terminal", "trash-2", "user-check", "workflow", "x"] as const;
+export const ICON_NAMES = ["activity", "arrow-left", "arrow-right", "blocks", "bot", "chart-column", "check", "chevron-down", "chevron-right", "chevron-up", "chevrons-left", "chevrons-right", "copy", "database", "download", "ellipsis", "eye", "file-diff", "file-text", "folder", "folder-open", "funnel", "grip-vertical", "hand", "info", "maximize", "mic", "minus", "palette", "panel-right-close", "panel-right-open", "paperclip", "pencil", "pen-line", "play", "plug", "plus", "refresh-cw", "save", "search", "send-horizontal", "server", "settings", "square", "terminal", "trash-2", "user-check", "workflow", "x"] as const;
 export type IconName = (typeof ICON_NAMES)[number];
 
 const PATHS: Record<IconName, ReactNode> = {
@@ -322,6 +329,7 @@ const PATHS: Record<IconName, ReactNode> = {
   "grip-vertical": GripVertical,
   "hand": Hand,
   "info": Info,
+  "blocks": Blocks,
   "chart-column": ChartColumn,
   "maximize": Maximize,
   "mic": Mic,
