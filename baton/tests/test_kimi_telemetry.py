@@ -436,6 +436,53 @@ def test_collect_failure_logs_warning(tmp_path: Path) -> None:
     assert any("会话目录定位不到" in message for message in warnings)
 
 
+# ---- 定位守卫：会话 id 为 "." / ".." 形式时显式拒绝（拼进路径的值从严）----
+
+
+def test_session_id_dot_forms_rejected(tmp_path: Path) -> None:
+    """会话 id 为 "." / ".." 时直接拒绝定位：快照与收集都返回 None，
+    不抛异常。特意造出一个真实存在的会话目录，证明「拒绝」来自守卫本身
+    而不是目录不存在。"""
+    home = _make_home(tmp_path)
+    session_dir = _make_session_dir(home)
+    _wire(session_dir).write_text(_usage_line(input_other=1, output=1), encoding="utf-8")
+
+    assert snapshot_wire_offsets(".", kimi_home=home) is None
+    assert snapshot_wire_offsets("..", kimi_home=home) is None
+    assert collect_turn_usage(".", {}, kimi_home=home) is None
+    assert collect_turn_usage("..", {}, kimi_home=home) is None
+
+
+# ---- 快照里有、收集时已消失的文件补 (missing) 标记 ----
+
+
+def test_snapshot_path_missing_at_collect_marked_in_log(tmp_path: Path) -> None:
+    """快照里有、收集时已不存在（部分消失）的路径补 (missing) 标记进 info
+    快照日志；其余文件照常收集，数值不受影响。"""
+    home = _make_home(tmp_path)
+    session_dir = _make_session_dir(home, agents=("main", "agent-0"))
+    _wire(session_dir).write_text("", encoding="utf-8")
+    _wire(session_dir, "agent-0").write_text("", encoding="utf-8")
+    snapshot = snapshot_wire_offsets(SESSION_ID, kimi_home=home)
+    assert snapshot is not None
+
+    # turn 期间：main 写了新记录；agent-0 的遥测文件整个消失
+    with _wire(session_dir).open("a", encoding="utf-8") as wire_file:
+        wire_file.write(_usage_line(input_other=7, output=3) + "\n")
+    _wire(session_dir, "agent-0").unlink()
+
+    with _capture_telemetry_logs() as records:
+        result = collect_turn_usage(SESSION_ID, snapshot, kimi_home=home)
+    assert result == {"input_tokens": 7, "output_tokens": 3}
+    messages = [record.getMessage() for record in records if record.levelno == logging.INFO]
+    assert any(
+        message.startswith("kimi usage snapshot:")
+        and "agents/agent-0/wire.jsonl@0(missing)" in message
+        and "agents/main/wire.jsonl@0" in message
+        for message in messages
+    )
+
+
 # ---- catalog 字段声明（D5：与 default_mode / auth_probe 同构）----
 
 

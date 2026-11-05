@@ -14,6 +14,7 @@ agent 崩溃 / 协议错误时合成 error + turn_finished(stop_reason=error)，
 from __future__ import annotations
 
 import asyncio
+import logging
 import os
 import socket
 import time
@@ -35,6 +36,7 @@ from baton.events import (
     BatonEvent,
     make_event,
 )
+from baton.providers import kimi_telemetry
 from baton.providers.acp.handshake import (
     AgentInfo,
     choose_recovery,
@@ -66,7 +68,15 @@ from baton.providers.human_request import (
 # prompt 摘要截断长度（turn_started 的 prompt_summary）
 _SUMMARY_MAX = 50
 
+# kimi 本地遥测的写入等待窗口（Issue #63 设计 D6）：turn 终态到达后先等
+# 这一小段再读 wire.jsonl，给 agent 留出把最后一条 usage.record 写完的时间。
+# 只影响声明了 usage_telemetry 的 provider 的 turn_finished 时延（当前仅 kimi）。
+# 命名对齐 metadata 模块 COMMAND_NOTIFICATION_GRACE_SECONDS 的既有风格。
+WIRE_FLUSH_GRACE_SECONDS = 0.25
+
 _STOP_ERROR = "error"
+
+_LOG = logging.getLogger(__name__)
 
 
 class AcpProvider:
@@ -703,6 +713,13 @@ class AcpSession:
         # inputTokens / outputTokens；kimi 2.1.1 只有 stopReason，恒为 None）——
         # turn_finished.usage 的 input_tokens / output_tokens 来源
         response_usage: dict | None = None
+        # kimi 本地遥测补充（Issue #63）：catalog 声明 usage_telemetry 的 provider
+        # 才做（当前仅 kimi 声明 "kimi-wire"）。turn 开始（下发 session/prompt 前）
+        # 记录 wire.jsonl 字节偏移快照；快照失败返回 None（内部已记 warning），
+        # 终态后没有归属依据、跳过收集。探测模式（baton probe）走同一条链路。
+        telemetry_snapshot: dict[str, int] | None = None
+        if self._entry.usage_telemetry:
+            telemetry_snapshot = kimi_telemetry.snapshot_wire_offsets(self.agent_session_id)
         self._turn_active = True
         request_task = asyncio.create_task(
             self._rpc.request(
@@ -760,11 +777,17 @@ class AcpSession:
             )
             stop_reason = _STOP_ERROR
 
+        usage = build_turn_usage(response_usage, normalizer.last_usage_update())
+        # 本地遥测补充（Issue #63 阶段 2 接线）：error 收尾的 turn 不补充
+        # （与既有「error turn 无 usage」行为一致）；cancelled 收尾照常补充。
+        if failure is None and self._entry.usage_telemetry and telemetry_snapshot is not None:
+            usage = await self._supplement_turn_usage(usage, telemetry_snapshot)
+
         data = {
             "stop_reason": stop_reason or _STOP_ERROR,
             # 协议键形 {"input_tokens"?, "output_tokens"?, "used"?, "size"?, "cost"?}；
             # agent 不提供的数据如实缺键 / 整体 None（如 kimi 2.1.1 恒为 None）
-            "usage": build_turn_usage(response_usage, normalizer.last_usage_update()),
+            "usage": usage,
             "duration_ms": duration_ms,
             "open_tool_calls": normalizer.open_tool_calls(),
         }
@@ -848,6 +871,35 @@ class AcpSession:
             baton_instance=self._baton_instance,
             agent_session_id=self.agent_session_id,
         )
+
+    async def _supplement_turn_usage(
+        self, usage: dict | None, snapshot: dict[str, int]
+    ) -> dict | None:
+        """turn 终态后从 kimi 本地遥测增量收集，补 usage 里缺失的键（Issue #63）。
+
+        流程（设计 D6 / §六 ②③④）：先等 WIRE_FLUSH_GRACE_SECONDS 的写入等待
+        窗口（给 agent 留出把最后一条 usage.record 写完的时间），再从 turn 开始
+        时的快照偏移处读到文件末尾累加。
+
+        合并规则（设计 D4）：ACP 通道数据优先——应答里已有的键不动，只补缺失键；
+        遥测收集结果为 None（失败 / 无合格记录）时缺键，不虚构 0。
+
+        全程异常保护（设计 D7）：任何失败只记 warning、按缺键处理，不上报
+        error 事件、不阻断 turn_finished 正常收尾。
+        """
+        try:
+            await asyncio.sleep(WIRE_FLUSH_GRACE_SECONDS)
+            supplement = kimi_telemetry.collect_turn_usage(self.agent_session_id, snapshot)
+            if supplement is None:
+                return usage
+            merged = dict(usage) if usage else {}
+            for key, value in supplement.items():
+                if key not in merged:
+                    merged[key] = value
+            return merged or None
+        except Exception:
+            _LOG.warning("kimi usage telemetry: turn 结束补充失败，按缺键处理", exc_info=True)
+            return usage
 
 
 def _tool_call_session_prefix(params: dict) -> str | None:

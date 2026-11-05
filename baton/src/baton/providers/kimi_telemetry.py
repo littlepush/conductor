@@ -153,8 +153,10 @@ def collect_turn_usage(
         total_output = 0
         valid_record_count = 0
         parts: list[str] = []
+        seen_paths: set[str] = set()
         for wire_path in wire_paths:
             relative_path = wire_path.relative_to(session_dir).as_posix()
+            seen_paths.add(relative_path)
             recorded_offset = snapshot.get(relative_path)
             is_new = recorded_offset is None
             offset = 0 if is_new else recorded_offset
@@ -176,6 +178,13 @@ def collect_turn_usage(
             total_output += output_delta
             valid_record_count += record_count
             parts.append(f"{relative_path}@{offset}{mark}")
+        # 快照里有、收集时已不存在的文件：补 (missing) 标记（快照里有多个文件、
+        # 部分消失时没有其他日志可查，这里补上才能让人工复核在任意情形下都有
+        # 完整依据；全部消失的情形由前面「一个 wire 文件都没有」的 warning
+        # 异常保护覆盖）
+        for relative_path in sorted(snapshot):
+            if relative_path not in seen_paths:
+                parts.append(f"{relative_path}@{snapshot[relative_path]}(missing)")
         # 快照偏移只存在于进程内存，事后不可知，必须记进日志，
         # 事后人工复核（按日志里的偏移重算）才有依据
         _LOG.info("kimi usage snapshot: %s", ", ".join(parts))
@@ -264,8 +273,14 @@ def _resolve_kimi_home(kimi_home: str | Path | None) -> Path:
 
 def _find_session_dir(home: Path, agent_session_id: str) -> Path | None:
     """两级定位 kimi 会话目录，都失败返回 None（定位规则见模块注释）。"""
-    if not agent_session_id or "/" in agent_session_id or "\\" in agent_session_id:
-        # 会话 id 要拼进路径，带路径分隔符的值直接不认（异常保护）
+    if (
+        not agent_session_id
+        or agent_session_id in (".", "..")
+        or "/" in agent_session_id
+        or "\\" in agent_session_id
+    ):
+        # 会话 id 要拼进路径：空值、路径分隔符与 "." / ".." 形式的值直接不认
+        # （拼进路径的值从严，异常保护）
         return None
     # 第一级：目录名直配——sessions/<工作目录目录>/<会话 id>/
     sessions_root = home / "sessions"

@@ -24,6 +24,7 @@ from baton.events import (
     EVENT_TURN_STARTED,
     EVENT_USAGE,
 )
+from baton.providers import kimi_telemetry
 from baton.providers.acp.session import (
     AcpProvider,
     AcpSession,
@@ -46,6 +47,18 @@ def make_provider(scenario: str) -> AcpProvider:
         mode="acp",
         command=sys.executable,
         args=[str(AGENT), "--script", str(SCENARIOS / scenario)],
+    )
+    return AcpProvider(entry)
+
+
+def make_telemetry_provider(scenario: str) -> AcpProvider:
+    """同 make_provider，但条目声明 usage_telemetry="kimi-wire"（接线测试用）。"""
+    entry = ProviderEntry(
+        name="fake",
+        mode="acp",
+        command=sys.executable,
+        args=[str(AGENT), "--script", str(SCENARIOS / scenario)],
+        usage_telemetry="kimi-wire",
     )
     return AcpProvider(entry)
 
@@ -384,3 +397,222 @@ async def test_agent_error_data_reaches_error_event_message() -> None:
     # turn 状态机照常收尾：stop_reason 仍为 error，退出码语义不变
     assert events[-1].event == EVENT_TURN_FINISHED
     assert events[-1].data["stop_reason"] == "error"
+
+
+# ---- kimi 本地遥测补充接线（Issue #63 阶段 2；遥测模块用测试替身代替） ----
+
+
+class _TelemetryDouble:
+    """kimi_telemetry 快照 / 收集两个函数的测试替身：记录调用、返回预置结果。
+
+    替身装在遥测模块上（session.py 经模块属性调用），快照与收集的调用次数
+    和入参都可断言——触发与否、触发时机的验证依据。
+    """
+
+    def __init__(
+        self,
+        snapshot_result: dict[str, int] | None,
+        supplement_result: dict[str, int] | None,
+    ) -> None:
+        self.snapshot_result = snapshot_result
+        self.supplement_result = supplement_result
+        self.snapshot_calls: list[str] = []
+        self.collect_calls: list[tuple[str, dict[str, int] | None]] = []
+
+    def snapshot_wire_offsets(
+        self, agent_session_id: str, **_kwargs: object
+    ) -> dict[str, int] | None:
+        self.snapshot_calls.append(agent_session_id)
+        return self.snapshot_result
+
+    def collect_turn_usage(
+        self, agent_session_id: str, snapshot: dict[str, int] | None, **_kwargs: object
+    ) -> dict[str, int] | None:
+        self.collect_calls.append((agent_session_id, snapshot))
+        return self.supplement_result
+
+
+def install_telemetry_double(monkeypatch: pytest.MonkeyPatch, double: _TelemetryDouble) -> None:
+    """把替身装到遥测模块上，并把写入等待窗口调为 0（不拖慢测试）。"""
+    monkeypatch.setattr(kimi_telemetry, "snapshot_wire_offsets", double.snapshot_wire_offsets)
+    monkeypatch.setattr(kimi_telemetry, "collect_turn_usage", double.collect_turn_usage)
+    monkeypatch.setattr("baton.providers.acp.session.WIRE_FLUSH_GRACE_SECONDS", 0.0)
+
+
+@pytest.mark.asyncio
+async def test_telemetry_fills_both_keys_without_response_usage(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """kimi 形态（应答无 usage、无 usage_update）：turn_finished.usage 含
+    遥测补充的 input_tokens / output_tokens 两个键。"""
+    double = _TelemetryDouble(
+        snapshot_result={"agents/main/wire.jsonl": 0},
+        supplement_result={"input_tokens": 123, "output_tokens": 45},
+    )
+    install_telemetry_double(monkeypatch, double)
+    provider = make_telemetry_provider("new_flow.jsonl")
+    await provider.start()
+    session, events = await run_turn(provider, Binding(None))
+
+    # 快照在 turn 开始（下发 session/prompt 前）记录，收集拿到的是同一份快照
+    assert double.snapshot_calls == ["sess_fake_1"]
+    assert double.collect_calls == [("sess_fake_1", {"agents/main/wire.jsonl": 0})]
+    assert events[-1].event == EVENT_TURN_FINISHED
+    assert events[-1].data["usage"] == {"input_tokens": 123, "output_tokens": 45}
+
+
+@pytest.mark.asyncio
+async def test_telemetry_defers_to_response_usage(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """opencode 形态（应答带 inputTokens / outputTokens）：以应答数据为准，
+    遥测结果不覆盖应答里已有的键。"""
+    double = _TelemetryDouble(
+        snapshot_result={"agents/main/wire.jsonl": 0},
+        supplement_result={"input_tokens": 999, "output_tokens": 999},
+    )
+    install_telemetry_double(monkeypatch, double)
+    provider = make_telemetry_provider("acp_turn_usage.jsonl")
+    await provider.start()
+    session, events = await run_turn(provider, Binding(None))
+
+    assert double.collect_calls
+    assert events[-1].data["usage"] == {
+        "input_tokens": 7132,
+        "output_tokens": 16,
+        "used": 8193,
+        "size": 1048576,
+        "cost": {"amount": 0, "currency": "USD"},
+    }
+
+
+@pytest.mark.asyncio
+async def test_telemetry_fills_only_missing_keys(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """只补缺失键：usage_update 已提供的 used / size 保持不动，遥测只补
+    应答与通知里都没有的 input_tokens / output_tokens（设计 D4）。"""
+    double = _TelemetryDouble(
+        snapshot_result={"agents/main/wire.jsonl": 0},
+        supplement_result={"input_tokens": 123, "output_tokens": 45},
+    )
+    install_telemetry_double(monkeypatch, double)
+    provider = make_telemetry_provider("acp_usage_update_only.jsonl")
+    await provider.start()
+    session, events = await run_turn(provider, Binding(None))
+
+    assert events[-1].data["usage"] == {
+        "used": 100,
+        "size": 1000,
+        "input_tokens": 123,
+        "output_tokens": 45,
+    }
+
+
+@pytest.mark.asyncio
+async def test_error_turn_skips_telemetry_collection(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """error 收尾的 turn 不补充：快照照常记录（turn 开始时无法预知结果），
+    终态后不触发收集，usage 保持 None（与既有「error turn 无 usage」一致）。"""
+    double = _TelemetryDouble(
+        snapshot_result={"agents/main/wire.jsonl": 0},
+        supplement_result={"input_tokens": 123, "output_tokens": 45},
+    )
+    install_telemetry_double(monkeypatch, double)
+    provider = make_telemetry_provider("acp_prompt_error_data.jsonl")
+    await provider.start()
+    session, events = await run_turn(provider, Binding(None))
+
+    assert events[-1].data["stop_reason"] == "error"
+    assert events[-1].data["usage"] is None
+    assert double.snapshot_calls == ["sess_fake_1"]
+    assert double.collect_calls == []
+
+
+@pytest.mark.asyncio
+async def test_cancelled_turn_still_supplemented(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """cancelled 收尾同样补充（走等待窗口 → 收集 → 合并）：
+    取消的 turn 里已完成的 step 也要计入。"""
+    double = _TelemetryDouble(
+        snapshot_result={"agents/main/wire.jsonl": 0},
+        supplement_result={"input_tokens": 123, "output_tokens": 45},
+    )
+    install_telemetry_double(monkeypatch, double)
+    provider = make_telemetry_provider("cancel_flow.jsonl")
+    await provider.start()
+    session = await provider.open_session(WORKDIR, Binding(None))
+    turn = TurnContext(session_id="cs_1", provider="fake")
+
+    events: list[Any] = []
+    async for event in session.prompt(turn, PROMPT):
+        events.append(event)
+        if event.event == EVENT_MESSAGE_CHUNK:
+            await session.cancel()
+    await session.close()
+
+    finished = [e for e in events if e.event == EVENT_TURN_FINISHED]
+    assert len(finished) == 1
+    assert finished[0].data["stop_reason"] == "cancelled"
+    assert finished[0].data["usage"] == {"input_tokens": 123, "output_tokens": 45}
+    assert double.collect_calls
+
+
+@pytest.mark.asyncio
+async def test_undeclared_telemetry_never_triggers(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """catalog 未声明 usage_telemetry 的 provider 完全不触发：
+    快照与收集都不调用，turn_finished.usage 保持既有行为。"""
+    double = _TelemetryDouble(
+        snapshot_result={"agents/main/wire.jsonl": 0},
+        supplement_result={"input_tokens": 123, "output_tokens": 45},
+    )
+    install_telemetry_double(monkeypatch, double)
+    provider = make_provider("new_flow.jsonl")  # 未声明 usage_telemetry
+    await provider.start()
+    session, events = await run_turn(provider, Binding(None))
+
+    assert double.snapshot_calls == []
+    assert double.collect_calls == []
+    assert events[-1].data["usage"] is None
+
+
+@pytest.mark.asyncio
+async def test_snapshot_failure_skips_collection(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """快照失败（返回 None，没有归属依据）：终态后跳过收集，
+    turn 照常收尾、usage 缺键（设计 D7：失败不阻断收尾）。"""
+    double = _TelemetryDouble(
+        snapshot_result=None,
+        supplement_result={"input_tokens": 123, "output_tokens": 45},
+    )
+    install_telemetry_double(monkeypatch, double)
+    provider = make_telemetry_provider("new_flow.jsonl")
+    await provider.start()
+    session, events = await run_turn(provider, Binding(None))
+
+    assert double.snapshot_calls == ["sess_fake_1"]
+    assert double.collect_calls == []
+    assert events[-1].data["usage"] is None
+
+
+@pytest.mark.asyncio
+async def test_collect_none_keeps_keys_missing(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """遥测收集返回 None（失败 / 无合格记录）：缺键，不虚构 0（设计 D4）。"""
+    double = _TelemetryDouble(
+        snapshot_result={"agents/main/wire.jsonl": 0},
+        supplement_result=None,
+    )
+    install_telemetry_double(monkeypatch, double)
+    provider = make_telemetry_provider("new_flow.jsonl")
+    await provider.start()
+    session, events = await run_turn(provider, Binding(None))
+
+    assert double.collect_calls
+    assert events[-1].data["usage"] is None
