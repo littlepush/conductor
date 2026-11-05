@@ -1,5 +1,6 @@
 import { createHashRouter, Navigate } from "react-router";
 
+import { mobileRoutes } from "./mobile/routes";
 import { AppShell } from "./app/AppShell";
 import { SettingsTakeover } from "./features/settings/SettingsTakeover";
 import { AppearancePage } from "./pages/settings/AppearancePage";
@@ -56,6 +57,9 @@ export const router = createHashRouter([
       },
     ],
   },
+  // mobile 路由树（mobile 方案 M0）：与 web 外壳平级，静态前缀 /m 优先于
+  // 根路由的 * 兜底匹配。store 与数据层共享，仅外壳分层。
+  mobileRoutes,
   // 开发专用路由：控件预览、组件截图、定标静态壳。
   // 与 AppShell 平级注册，不套占位外壳，截图即整页。
   // 仅 DEV 构建注册：import.meta.env.DEV 在产物里是常量 false，

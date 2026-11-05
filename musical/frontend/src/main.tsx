@@ -8,6 +8,7 @@ import { applyTokenBootstrap } from "./app/tokenBootstrap";
 import { installSessionRouteSync } from "./app/sessionRouteSync";
 import { installDevConsole } from "./dev/console";
 import { router } from "./router";
+import { routeEntryForDevice } from "./lib/platform";
 import { refreshOpenedSessions } from "./stores/openedSessions";
 import { initPanels } from "./stores/panels";
 import { initServers } from "./stores/servers";
@@ -19,6 +20,9 @@ import "./styles/base.css";
 // 渲染前先应用本地存储的皮肤与密度（默认 terminal + standard）与右栏折叠
 //（默认展开），避免首屏闪烁
 initUiPrefs();
+// 渲染前平台分流（mobile 方案 M0）：移动设备 + 无手动偏好 + 不在 /m →
+// replace 到 /m/home；手动切换过或已在 /m 时不动（URL 可分享、后退不弹跳）
+routeEntryForDevice();
 // 渲染前先消费页面级 ?token=（stand 打开控制台的鉴权衔接，stand 方案 §4.12）：
 // 升级 LOCAL 条目鉴权 → replaceState 清除地址栏，必须在 initServers 之前，
 // 这样 initServers 读到的就是升级后的清单
