@@ -80,3 +80,22 @@ def test_bump_tag_waits_for_mergeability_before_merging() -> None:
     assert "checking" in content, "checking-state guard missing"
     assert "Branch cannot be merged" in content, "merge 422 explanation missing"
     assert "MERGED_OK" in content, "merge retry loop missing"
+
+
+def test_bump_tag_reads_mr_state_from_first_json_occurrence() -> None:
+    """MR state must be read from the first "state" field in the JSON.
+
+    The merge request JSON carries several "state" fields: the MR's own
+    comes first, nested objects (reviewers and friends) come later and
+    read "active". A greedy sed grabs the last one, so the post-merge poll
+    never sees "merged", waits out its full timeout, then reports a merged
+    merge request as still open (!198).
+    """
+    content = BUMP_TAG.read_text(encoding="utf-8")
+    assert 's/.*"state"' not in content, (
+        "greedy sed takes the LAST state field (nested objects read "
+        '"active"); extract the first occurrence with grep -oE instead'
+    )
+    assert 'grep -oE \'"state" *: *"[a-z_]+"\' ' in content, (
+        "post-merge poll must extract the first state with grep -oE"
+    )

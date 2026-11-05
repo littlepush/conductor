@@ -249,11 +249,14 @@ if [ "$MERGED_OK" != "1" ]; then
     exit 1
 fi
 
-# squash 合入是异步完成的，轮询确认合入结果（最多 2 分钟）
+# squash 合入是异步完成的，轮询确认合入结果（最多 2 分钟）。
+# 注意必须取 JSON 里第一个 "state"：MR 自己的 state 排在最前，后面嵌套对象
+# （reviewer 等）还带别的 state 字段；用贪婪匹配取尾部会抓到嵌套的 "active"，
+# 明明已合入也误报成没合入（!198 实际发生）
 MR_STATE=""
 for _ in $(seq 1 12); do
     MR_STATE=$(glab api "projects/$PROJECT_ID_ENC/merge_requests/$MR_IID" \
-        | sed -n 's/.*"state" *: *"\([a-z_]*\)".*/\1/p' | head -n 1)
+        | grep -oE '"state" *: *"[a-z_]+"' | head -n 1 | sed 's/.*: *"//; s/"$//')
     if [ "$MR_STATE" = "merged" ]; then
         break
     fi
