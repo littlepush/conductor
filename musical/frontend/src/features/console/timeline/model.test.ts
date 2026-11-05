@@ -694,13 +694,27 @@ describe("humanRequestOutcome：提问记录行结局推导", () => {
   const record = (requestId: string): HumanRequestRecord => makeRequest({ requestId });
   const base = (overrides: Partial<Turn> = {}): TurnTimeline =>
     makeEntry(makeTurn({ turn_id: "tn_1", status: "running", ...overrides }), { humanRequestId: "rq_1" });
+  // 挂起等待的 turn 形态：waiting_human 状态 job 的镜像在 turn 上（应答提交前的样子）
+  const waitingTurn: Partial<Turn> = {
+    wait_kind: "agent_question",
+    waiting_request: {
+      kind: "question",
+      title: "请确认数据库类型",
+      description: "PostgreSQL 还是 MySQL？",
+      options: ["PostgreSQL", "MySQL"],
+    },
+  };
 
-  it("WAITING：turn 非终态且该行就是当前挂起的请求", () => {
-    expect(humanRequestOutcome(base(), record("rq_1"))).toBe("waiting");
+  it("WAITING：turn 非终态、确有挂起等待，且该行就是挂起的这条请求", () => {
+    expect(humanRequestOutcome(base(waitingTurn), record("rq_1"))).toBe("waiting");
+  });
+
+  it("ANSWERED：turn 非终态但等待已释放（应答后 waiting_request 已清空），最后一条提问事件不把该行误判成等待（2026-11-05 用户反馈）", () => {
+    expect(humanRequestOutcome(base(), record("rq_1"))).toBe("answered");
   });
 
   it("非当前挂起请求、turn 未终态 → answered（历史提问回看）", () => {
-    expect(humanRequestOutcome(base(), record("rq_old"))).toBe("answered");
+    expect(humanRequestOutcome(base(waitingTurn), record("rq_old"))).toBe("answered");
   });
 
   it("TERMINATED：turn 终态且 stop_reason = human_request（已拒绝）", () => {

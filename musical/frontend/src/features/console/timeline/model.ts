@@ -944,7 +944,13 @@ function hasActivityAfterRequest(entry: TurnTimeline, ts: string): boolean {
 }
 
 /** 代理提问记录行的结局（纯前端推导，按顺序命中即停；方案 §4.2）：
- *  WAITING：turn 非终态且该行就是当前挂起的请求；
+ *  WAITING：turn 非终态、当前确有挂起的人工等待（waiting_request 是
+ *  waiting_human 状态 job 的镜像，应答提交后随 job 帧清空），且该行就是
+ *  挂起的这条请求。判据不能只看 humanRequestId——它记录「最后一条提问
+ *  事件」，事件到达后设置、之后不再清除，只看它的话已应答的提问在 turn
+ *  继续运行期间会一直误显示等待应答（2026-11-05 用户反馈：应答后横幅
+ *  正常消失、agent 已继续执行，提问记录行仍停在等待应答，要到 turn 结束
+ *  才自行纠正）；
  *  终态 turn 先分清「到结束时仍无人应答」与「已应答」——前者才按 turn 结局
  *  定性（stop_reason = human_request → 已拒绝；其余终态含取消 → 已取消），
  *  后者一律已回答。判据是提问之后时间线上有没有活动：应答后流程必然继续
@@ -955,8 +961,7 @@ export type HumanRequestOutcome = "waiting" | "terminated" | "cancelled" | "answ
 
 export function humanRequestOutcome(entry: TurnTimeline, record: HumanRequestRecord): HumanRequestOutcome {
   if (!isTerminalStatus(entry.turn.status)) {
-    const pendingId =
-      entry.turn.waiting_request !== null || entry.humanRequestId !== null ? entry.humanRequestId : null;
+    const pendingId = entry.turn.waiting_request ? entry.humanRequestId : null;
     if (pendingId === record.requestId) {
       return "waiting";
     }
