@@ -449,6 +449,41 @@ export function toolUsageFor(
   };
 }
 
+/** 主会话调用 raw.rawInput.description → 子代理组名（父子之间唯一的既有联接）。
+ *  zcode 的子代理标签就是父 Agent 调用的 description 入参；取不到（缺 raw /
+ *  description 为空）返回 null，后续结算不执行（宁可少改，不误伤别的组）。 */
+function subagentLabelOfParent(tool: ToolCall): string | null {
+  const raw = tool.raw as { rawInput?: { description?: unknown } } | null | undefined;
+  const description = raw?.rawInput?.description;
+  return typeof description === "string" && description.trim() !== "" ? description : null;
+}
+
+/** 父调用收尾结算：主会话调用到终态时，同名子代理组内未终态的调用一并结算
+ *  为 cancelled（2026-11-06 用户反馈：子代理里停在 pending 的调用可能永远
+ *  没有终态事件——zcode 并行调用只执行一部分、宣布后未执行的调用不再有
+ *  后续帧——组行按"组内有未终态调用"判定，会永远显示"进行中"；父 Agent
+ *  调用完成即子代理结束，组内残余状态不可能再有后续事件可等）。与
+ *  applyTurn 的 turn 终态结算同一手法，触发点提前到父调用终态这一帧。
+ */
+function settleSubagentCallsOfFinishedParent(toolCalls: ToolCall[], latest: ToolCall): ToolCall[] {
+  if (latest.subagent !== null || !isToolTerminal(latest.status)) {
+    return toolCalls;
+  }
+  const label = subagentLabelOfParent(latest);
+  if (label === null) {
+    return toolCalls;
+  }
+  let changed = false;
+  const settled = toolCalls.map((item) => {
+    if (item.subagent === label && !isToolTerminal(item.status)) {
+      changed = true;
+      return { ...item, status: "cancelled", ended_at: item.ended_at ?? latest.ended_at };
+    }
+    return item;
+  });
+  return changed ? settled : toolCalls;
+}
+
 function upsertToolCall(
   state: SessionTimeline,
   snapshot: ToolCall,
@@ -494,7 +529,9 @@ function upsertToolCall(
     index >= 0
       ? entry.toolCalls.map((item) => (item.tool_call_id === withTime.tool_call_id ? withTime : item))
       : [...entry.toolCalls, withTime];
-  return { ...state, turns: { ...state.turns, [turnId]: { ...entry, toolCalls } } };
+  // 父调用（子代理的宿主）刚到终态：同名子代理组内未终态的调用一并结算
+  const settledToolCalls = settleSubagentCallsOfFinishedParent(toolCalls, withTime);
+  return { ...state, turns: { ...state.turns, [turnId]: { ...entry, toolCalls: settledToolCalls } } };
 }
 
 /** 从 message_chunk 事件累积流式文本（按 message_id 追加 text 块）。

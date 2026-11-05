@@ -1202,6 +1202,90 @@ describe("applyFrame：turn 终态帧结算未闭合工具（2026-11-03 事件�
   });
 });
 
+describe("applyFrame：父调用终态结算同名子代理组（子代理孤儿 pending 显示修复）", () => {
+  const PARENT_DESC = "Explore musical session list";
+  const turn = makeTurn({ turn_id: "tn_sub", status: "running" });
+
+  function agentCallFrame(eventId: string, status: string, ts: string): ClientFrame {
+    return {
+      frame: "event",
+      turn_id: turn.turn_id,
+      event: {
+        ...batonEvent("tool_call", eventId, {
+          tool_call_id: "tc_parent",
+          title: "Agent",
+          action: "other",
+          status,
+          raw: { rawInput: { description: PARENT_DESC, prompt: "p" }, rawOutput: null },
+        }),
+        ts,
+      },
+    };
+  }
+
+  function subagentCallFrame(eventId: string, callId: string, status: string, subagent: string): ClientFrame {
+    return {
+      frame: "event",
+      turn_id: turn.turn_id,
+      event: {
+        ...batonEvent("tool_call", eventId, {
+          tool_call_id: callId,
+          title: "Bash",
+          action: "execute",
+          status,
+        }),
+        subagent,
+      },
+    };
+  }
+
+  it("父 Agent 调用到终态：组内未终态的调用结算为 cancelled，别组与已终态的不动", () => {
+    // 真实时序复现（cs_01m6pd39 会话实测）：子代理并行宣布两个调用，
+    // zcode 只执行了一个，孤儿停在 pending；随后父 Agent 调用完成
+    let state = applyFrame(emptyTimeline(), { frame: "turn", turn_id: turn.turn_id, turn });
+    state = applyFrame(state, subagentCallFrame("ev_s1", "tc_orphan", "pending", PARENT_DESC));
+    state = applyFrame(state, subagentCallFrame("ev_s2", "tc_done", "completed", PARENT_DESC));
+    // 别的子代理组也有一个孤儿：不属于本组，不结算
+    state = applyFrame(state, subagentCallFrame("ev_s3", "tc_other", "pending", "Explore other"));
+    state = applyFrame(state, agentCallFrame("ev_p1", "in_progress", "2026-11-05T17:57:50.000Z"));
+    expect(state.turns[turn.turn_id].toolCalls.find((item) => item.tool_call_id === "tc_orphan")?.status).toBe("pending");
+
+    state = applyFrame(state, agentCallFrame("ev_p2", "completed", "2026-11-05T17:57:52.500Z"));
+    const tools = state.turns[turn.turn_id].toolCalls;
+    const orphan = tools.find((item) => item.tool_call_id === "tc_orphan");
+    const done = tools.find((item) => item.tool_call_id === "tc_done");
+    const other = tools.find((item) => item.tool_call_id === "tc_other");
+    expect(orphan?.status).toBe("cancelled");
+    // 结算时间取父调用的结束时间（快照缺时间时按补丁时序合成）
+    expect(orphan?.ended_at).toBe("2026-11-05T17:57:52.500Z");
+    expect(done?.status).toBe("completed");
+    expect(other?.status).toBe("pending");
+  });
+
+  it("父调用未到终态时不结算，子代理组保持原状", () => {
+    let state = applyFrame(emptyTimeline(), { frame: "turn", turn_id: turn.turn_id, turn });
+    state = applyFrame(state, subagentCallFrame("ev_s1", "tc_orphan", "pending", PARENT_DESC));
+    state = applyFrame(state, agentCallFrame("ev_p1", "in_progress", "2026-11-05T17:57:50.000Z"));
+    expect(state.turns[turn.turn_id].toolCalls.find((item) => item.tool_call_id === "tc_orphan")?.status).toBe("pending");
+  });
+
+  it("主会话调用缺 raw.description 时无法联接子代理组，不结算", () => {
+    let state = applyFrame(emptyTimeline(), { frame: "turn", turn_id: turn.turn_id, turn });
+    state = applyFrame(state, subagentCallFrame("ev_s1", "tc_orphan", "pending", PARENT_DESC));
+    state = applyFrame(state, {
+      frame: "event",
+      turn_id: turn.turn_id,
+      event: batonEvent("tool_call", "ev_p2", {
+        tool_call_id: "tc_plain",
+        title: "Bash",
+        action: "execute",
+        status: "completed",
+      }),
+    });
+    expect(state.turns[turn.turn_id].toolCalls.find((item) => item.tool_call_id === "tc_orphan")?.status).toBe("pending");
+  });
+});
+
 describe("applyFrame：podium 自生事件安全忽略（2026-11-03 事件模型定稿）", () => {
   it("user_input / final_response 事件帧不产生任何节点、不抛错", () => {
     const turn = makeTurn({ turn_id: "tn_podium_ev", status: "running" });
