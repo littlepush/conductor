@@ -26,7 +26,7 @@ async def test_turns_table_has_thought_level_column(tmp_path: Path) -> None:
             columns = {row[1] for row in await cursor.fetchall()}
         assert "thought_level" in columns
         assert "model" in columns
-        assert await read_schema_version(db_path) == SCHEMA_VERSION == 13
+        assert await read_schema_version(db_path) == SCHEMA_VERSION == 14
         # v12：会话标题来源标记（'derived' 派生 / 'user' 手动改名 / 'provider'
         # agent 侧标题更新——provider 标题不覆盖用户手改的守卫位）
         async with (
@@ -35,7 +35,8 @@ async def test_turns_table_has_thought_level_column(tmp_path: Path) -> None:
         ):
             session_columns = {row[1] for row in await cursor.fetchall()}
         assert "title_source" in session_columns
-        # v13：扩展配置统一管理六张新表存在
+        # v13：扩展配置统一管理新表存在（v14 删 custom_agents 后剩五张，
+        # 且 custom_agents 不得再出现）
         async with (
             aiosqlite.connect(db_path) as conn,
             conn.execute("SELECT name FROM sqlite_master WHERE type='table'") as cursor,
@@ -45,11 +46,11 @@ async def test_turns_table_has_thought_level_column(tmp_path: Path) -> None:
             "mcp_servers",
             "agents_md_sections",
             "skills",
-            "custom_agents",
             "provision_ledger",
             "sync_runs",
         ):
             assert table in tables, table
+        assert "custom_agents" not in tables
         # v10：统计归档表（删除会话不回收已产生的用量统计）
         async with (
             aiosqlite.connect(db_path) as conn,
@@ -118,6 +119,46 @@ async def test_v11_to_v12_migration_adds_title_source(tmp_path: Path) -> None:
         ):
             row = await cursor.fetchone()
         assert row == ("旧标题", "derived")
+    finally:
+        await db.close()
+
+
+@pytest.mark.asyncio
+async def test_v13_to_v14_migration_drops_custom_agents(tmp_path: Path) -> None:
+    """存量 v13 库启动迁移：custom_agents 表删除，provision_ledger 里 kind='agents'
+    的记账行清掉，其他 kind 的行不动（Issue #65 自定义 agent 功能移除）。"""
+    db_path = tmp_path / "podium.db"
+    async with aiosqlite.connect(db_path) as conn:
+        await conn.execute("CREATE TABLE meta (key TEXT PRIMARY KEY, value TEXT NOT NULL)")
+        await conn.execute("INSERT INTO meta(key, value) VALUES ('schema_version', '13')")
+        await conn.execute("CREATE TABLE custom_agents (id TEXT PRIMARY KEY, name TEXT)")
+        await conn.execute("INSERT INTO custom_agents(id, name) VALUES ('ag_1', 'archer')")
+        await conn.execute(
+            "CREATE TABLE provision_ledger (provider TEXT, kind TEXT, name TEXT,"
+            " PRIMARY KEY (provider, kind, name))"
+        )
+        await conn.execute(
+            "INSERT INTO provision_ledger(provider, kind, name) VALUES"
+            " ('opencode', 'agents', 'archer'), ('opencode', 'skills', 'glab-cli')"
+        )
+        await conn.commit()
+    db = Database(db_path)
+    await db.connect()
+    try:
+        await db.init_schema()
+        assert await read_schema_version(db_path) == SCHEMA_VERSION
+        async with (
+            aiosqlite.connect(db_path) as conn,
+            conn.execute(
+                "SELECT name FROM sqlite_master WHERE type = 'table' AND name = 'custom_agents'"
+            ) as cursor,
+        ):
+            assert await cursor.fetchone() is None
+        async with (
+            aiosqlite.connect(db_path) as conn,
+            conn.execute("SELECT provider, kind, name FROM provision_ledger") as cursor,
+        ):
+            assert await cursor.fetchall() == [("opencode", "skills", "glab-cli")]
     finally:
         await db.close()
 

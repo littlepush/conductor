@@ -2,7 +2,7 @@
 
 目录布局（$PODIUM_HOME/extensions/）：
     skills/<skill_id>/   技能包的权威文件存储（SQLite 存元数据，文件存这里）
-    staging/<run_id>/    每轮同步的临时材料（manifest.json + skills/ + agents/），
+    staging/<run_id>/    每轮同步的临时材料（manifest.json + skills/），
                          同步完成即删除；崩溃 / 被杀留下的孤儿目录在 podium
                          启动时清理（manifest 含令牌明文，不能长期滞留磁盘）
 
@@ -50,9 +50,9 @@ class SkillFileError(Exception):
 def parse_frontmatter(text: str) -> tuple[dict[str, str], str]:
     """解析 markdown 的 YAML frontmatter（name / description 等 key: value 行）。
 
-    只取简单的 `key: value` 标量行（够 SKILL.md 与自定义 agent 的
-    name / description 提取用；复杂 YAML 交给「原样透传」——podium 不解析
-    也不改写其余键）。返回 (frontmatter 字典, 去掉 frontmatter 后的正文)。
+    只取简单的 `key: value` 标量行（够 SKILL.md 的 name / description
+    提取用；复杂 YAML 交给「原样透传」——podium 不解析也不改写其余键）。
+    返回 (frontmatter 字典, 去掉 frontmatter 后的正文)。
     """
     lines = text.splitlines()
     if not lines or lines[0].strip() != "---":
@@ -192,6 +192,28 @@ class ExtensionStore:
             raise SkillPackageError(f"包内出现盘符路径：{name!r}")
         if (info.external_attr >> 16) & 0o170000 == 0o120000:
             raise SkillPackageError(f"包内出现符号链接条目：{name!r}")
+
+    def create_skill_from_md(self, skill_id: str, content: str, expected_name: str) -> str:
+        """用 SKILL.md 全文直接创建单文件技能（在线创建，校验口径与 zip 解包一致）。
+
+        校验失败抛 SkillPackageError（目标目录不受影响）。返回 frontmatter 的
+        description（提取存列，与 zip 路径同一规则）。
+        """
+        if len(content.encode("utf-8")) > MAX_FILE_BYTES:
+            raise SkillPackageError(
+                f"SKILL.md 超过单文件上限（> {MAX_FILE_BYTES // (1024 * 1024)} MiB）"
+            )
+        meta, _ = parse_frontmatter(content)
+        front_name = extract_name(meta)
+        if front_name != expected_name:
+            raise SkillPackageError(
+                f"SKILL.md frontmatter name（{front_name!r}）必须与请求的 name（{expected_name!r}）一致"
+            )
+        target = self.skill_dir(skill_id)
+        target.mkdir(parents=True, exist_ok=True)
+        target.chmod(MODE_DIR)
+        self.write_skill_md(skill_id, content)
+        return extract_description(meta)
 
     def list_skill_files(self, skill_id: str) -> list[dict]:
         """包内文件清单（相对路径 + 大小；目录不列）。"""

@@ -53,7 +53,6 @@ from aiohttp import web
 
 from podium import __version__, terminal, ws_client
 from podium.api import agents_md as api_agents_md
-from podium.api import custom_agents as api_custom_agents
 from podium.api import fs as api_fs
 from podium.api import mcp as api_mcp
 from podium.api import opened_sessions as api_opened_sessions
@@ -310,7 +309,6 @@ def create_app(
     api_mcp.register_routes(app)
     api_agents_md.register_routes(app)
     api_skills.register_routes(app)
-    api_custom_agents.register_routes(app)
     api_sync.register_routes(app)
     api_templates.register_routes(app)
     api_stats.register_routes(app)

@@ -75,8 +75,7 @@ podium/
 │       ├── providers.py      # providers 三接口（路由；采集在 metadata_service）
 │       ├── mcp.py            # MCP 服务器 CRUD（api.md §17；两层校验 + 覆盖机制）
 │       ├── agents_md.py      # AGENTS.md 段落（api.md §18：全局段 + 差异段）
-│       ├── skills.py         # 技能包（api.md §19：zip 上传 / SKILL.md 在线编辑 / 全量替换）
-│       ├── custom_agents.py  # 自定义 agent（api.md §20：frontmatter 校验 / 整体替换）
+│       ├── skills.py         # 技能包（api.md §19：zip 上传 / 在线创建 / SKILL.md 在线编辑 / 全量替换）
 │       └── sync.py           # 同步触发与状态（api.md §21：202 触发 / 轮询查询）
 └── tests/
     ├── conftest.py           # 临时 home / 进程内起停 / 会话与事件构造工具
@@ -150,15 +149,15 @@ turn 在 `Engine._finalize_turn`，均经 `drain_queue` 取会话锁）；② �
 启动排空（Q5 行所述「优雅关停期间终态钩子会排空队列」的副作用随之消除，
 见偏差表关停修复行）。
 
-### 3.5 扩展配置同步链路（api.md §17–§21）
+### 3.5 扩展配置同步链路（api.md §17–§19）
 
-用户经 Web UI / API 编辑扩展配置（MCP 服务器 / AGENTS.md / skills / 自定义
-agent）→ 写表成功后 API 调度自动同步（异步，202 语义不受影响）→
+用户经 Web UI / API 编辑扩展配置（MCP 服务器 / AGENTS.md / skills）→
+写表成功后 API 调度自动同步（异步，202 语义不受影响）→
 `provisioning.py` 取布局（经 MetadataService 读 baton 的 config_layout 静态
 声明）→ `compute_manifest` 纯函数计算 manifest（AGENTS.md 拼接、MCP 覆盖
-机制的「各家最终值」、skills / agents 单一清单、ledger 差集 remove、清理指令、
+机制的「各家最终值」、skills 单一清单、ledger 差集 remove、清理指令、
 未知名字与零范围 warning、空配置零目标）→ 生成 staging/<run_id>/ 暂存材料
-（manifest + skills 包 + agents 单文件）→ spawn `baton sync --manifest …
+（manifest + skills 包）→ spawn `baton sync --manifest …
 --json`（baton 无状态翻译执行，写入语义见 baton/docs/provisioning.md）→
 结果写 sync_runs + 按 (provider, kind) 更新 provision_ledger（键缺席保持
 原样）→ 删除暂存目录。触发共三处（变更后自动 / 启动 / 手动），互斥 +
@@ -226,15 +225,16 @@ pause 等待（步骤声明 `on_human_request: "pause"`）：baton 挂起上报
 
 ## 5. 数据模型与写入时机
 
-22 张表（21 张业务表 + meta 元信息表；`meta.schema_version=12`）：`meta` /
+21 张表（20 张业务表 + meta 元信息表；`meta.schema_version=14`）：`meta` /
 `sessions` / `bindings` / `turns` / `messages` / `events` / `metadata_snapshots` /
 `templates` / `jobs` / `artifacts` / `job_transitions` / `job_activations`（编排 4
 表见设计文档 §7）/ `queued_tasks`（排队任务，设计 §4.2）/
 `stats_turns_archive` / `stats_jobs_archive`（统计归档，v10）/
 `opened_sessions`（已打开会话清单，v11）/ `mcp_servers` / `agents_md_sections` /
-`skills` / `custom_agents` / `provision_ledger` / `sync_runs`（扩展配置统一管理
-六表，v12，见 api.md §17–§21）。注：本节此前的表述停留在 v8（14 张表、含早已
-删除的 tool_calls 表），2026-11-06 随 v12 迁移一并修正为以代码为准的现状。
+`skills` / `provision_ledger` / `sync_runs`（扩展配置统一管理，v12 六表起、
+v14 删 `custom_agents`，见 api.md §17–§19）。注：本节此前的表述停留在 v8
+（14 张表、含早已删除的 tool_calls 表），2026-11-06 随 v12 迁移一并修正为
+以代码为准的现状。
 
 > schema 演进（启动时按版本号守卫自动迁移，可重复执行）：
 > - 1 → 2（2026-10-19，C0）：新增编排 4 表；`turns` 建新表复制（加 `mode` /
@@ -271,6 +271,9 @@ pause 等待（步骤声明 `on_human_request: "pause"`）：baton 挂起上报
 >   `sessions.title_source` 是自由文本列，新增取值 `'llm'`（自建 LLM 端点在
 >   创建会话时后台生成的标题，只覆盖 `'derived'`；api.md §4.1/§4.3），
 >   配置在 `$PODIUM_HOME/llm.json` 文件（不在数据库）。
+> - 13 → 14（2026-11-07，Issue #65）：删除 `custom_agents` 表（自定义 agent
+>   功能整体移除），并清掉 `provision_ledger` 里 `kind='agents'` 的行。
+>   已分发到 `~/.config/opencode/agents/` 的文件不清理，由用户自行处理。
 
 | 数据 | 写入时机 | 说明 |
 | --- | --- | --- |

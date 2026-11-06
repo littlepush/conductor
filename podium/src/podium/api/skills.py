@@ -1,7 +1,8 @@
 """Skills 技能包端点（api.md §19）。
 
 - GET    /api/skills：列表（含 description / 文件数 / 时间）；
-- POST   /api/skills：multipart 上传 zip（校验矩阵见 extensions.py：根级
+- POST   /api/skills：两种创建形态——JSON {name, content} 在线创建（单文件
+  SKILL.md），或 multipart 上传 zip（校验矩阵见 extensions.py：根级
   SKILL.md、frontmatter name = 请求 name、路径安全、单文件 ≤ 5 MiB、条目
   ≤ 200、解压总大小 ≤ 20 MiB、权限统一 0644 / 0755）；
 - GET    /api/skills/{id}：元数据 + 文件清单（相对路径 + 大小）；
@@ -59,7 +60,9 @@ async def list_skills(request: web.Request) -> web.Response:
 async def _read_zip_body(request: web.Request) -> bytes | web.Response:
     """从 multipart 读第一个带文件名的 zip part（无则返回错误响应）。"""
     if request.content_type != "multipart/form-data":
-        return bad_request("请求必须是 multipart/form-data（上传 zip 包）")
+        return bad_request(
+            "请求必须是 application/json（在线创建）或 multipart/form-data（上传 zip 包）"
+        )
     reader = await request.multipart()
     async for part in reader:
         if getattr(part, "filename", None):
@@ -80,23 +83,45 @@ def _bad_skill(exc: SkillPackageError) -> web.Response:
 
 
 async def create_skill(request: web.Request) -> web.Response:
-    """POST /api/skills：上传 zip 创建技能（201；?name= 指定分发名）。"""
-    name = request.query.get("name") or request.headers.get("X-Skill-Name") or ""
-    if not NAME_PATTERN.match(name):
-        return bad_request(f"name 必填且须匹配 {NAME_PATTERN.pattern}（分发目录名）")
-    # name 也可放在 multipart 的 name 字段：表单字段优先级低于 query
+    """POST /api/skills：两种创建形态（201）——
+
+    - application/json：body {"name", "content"} 在线创建（单文件 SKILL.md，
+      content 为 SKILL.md 全文；frontmatter name 必须 = 请求 name）；
+    - multipart/form-data：上传 zip（?name= 或 X-Skill-Name 指定分发名）。
+    """
     store = request.app[KEY_STORE]
-    if await store.get_skill_by_name(name) is not None:
-        return error_response(409, "skill_name_taken", f"name 已存在：{name}")
-    payload = await _read_zip_body(request)
-    if isinstance(payload, web.Response):
-        return payload
     extensions = request.app[KEY_EXTENSIONS]
     skill_id = new_skill_id()
-    try:
-        description = extensions.unpack_skill_zip(skill_id, payload, name)
-    except SkillPackageError as exc:
-        return _bad_skill(exc)
+    if request.content_type == "application/json":
+        body = await parse_json_body(request)
+        if body is None:
+            return bad_request("请求体必须是 JSON 对象")
+        name = body.get("name")
+        content = body.get("content")
+        if not isinstance(name, str) or not NAME_PATTERN.match(name):
+            return bad_request(f"name 必填且须匹配 {NAME_PATTERN.pattern}（分发目录名）")
+        if not isinstance(content, str) or not content.strip():
+            return bad_request("content 必填（SKILL.md 全文，含 frontmatter）")
+        if await store.get_skill_by_name(name) is not None:
+            return error_response(409, "skill_name_taken", f"name 已存在：{name}")
+        try:
+            description = extensions.create_skill_from_md(skill_id, content, name)
+        except SkillPackageError as exc:
+            return _bad_skill(exc)
+    else:
+        name = request.query.get("name") or request.headers.get("X-Skill-Name") or ""
+        if not NAME_PATTERN.match(name):
+            return bad_request(f"name 必填且须匹配 {NAME_PATTERN.pattern}（分发目录名）")
+        # name 也可放在 multipart 的 name 字段：表单字段优先级低于 query
+        if await store.get_skill_by_name(name) is not None:
+            return error_response(409, "skill_name_taken", f"name 已存在：{name}")
+        payload = await _read_zip_body(request)
+        if isinstance(payload, web.Response):
+            return payload
+        try:
+            description = extensions.unpack_skill_zip(skill_id, payload, name)
+        except SkillPackageError as exc:
+            return _bad_skill(exc)
     ts = now_ts()
     await store.insert_skill(skill_id=skill_id, name=name, description=description, ts=ts)
     request.app[KEY_PROVISIONING].schedule("auto")

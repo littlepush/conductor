@@ -2029,89 +2029,6 @@ class Store:
         await self._commit()
         return cursor.rowcount > 0
 
-    async def insert_custom_agent(
-        self, *, agent_id: str, name: str, description: str, content: str, ts: str
-    ) -> None:
-        """Insert one custom agent row (content stored whole in the column; UNIQUE conflicts surface as errors)."""
-        await self._conn.execute(
-            "INSERT INTO custom_agents(id, name, description, content, created_at, updated_at)"
-            " VALUES (?, ?, ?, ?, ?, ?)",
-            (agent_id, name, description, content, ts, ts),
-        )
-        await self._commit()
-
-    async def get_custom_agent(self, agent_id: str) -> dict[str, Any] | None:
-        """Get one custom agent by id (including the full content; None = does not exist)."""
-        async with self._conn.execute(
-            "SELECT id, name, description, content, created_at, updated_at"
-            " FROM custom_agents WHERE id = ?",
-            (agent_id,),
-        ) as cursor:
-            row = await cursor.fetchone()
-        if row is None:
-            return None
-        return {
-            "id": row[0],
-            "name": row[1],
-            "description": row[2],
-            "content": row[3],
-            "created_at": row[4],
-            "updated_at": row[5],
-        }
-
-    async def get_custom_agent_by_name(self, name: str) -> dict[str, Any] | None:
-        """Get one custom agent by name (used by the API layer to check name conflicts)."""
-        async with self._conn.execute(
-            "SELECT id, name, description, content, created_at, updated_at"
-            " FROM custom_agents WHERE name = ?",
-            (name,),
-        ) as cursor:
-            row = await cursor.fetchone()
-        if row is None:
-            return None
-        return {
-            "id": row[0],
-            "name": row[1],
-            "description": row[2],
-            "content": row[3],
-            "created_at": row[4],
-            "updated_at": row[5],
-        }
-
-    async def list_custom_agents(self) -> list[dict[str, Any]]:
-        """The full custom agent list (no content; sorted by name)."""
-        async with self._conn.execute(
-            "SELECT id, name, description, created_at, updated_at FROM custom_agents ORDER BY name"
-        ) as cursor:
-            rows = await cursor.fetchall()
-        return [
-            {
-                "id": row[0],
-                "name": row[1],
-                "description": row[2],
-                "created_at": row[3],
-                "updated_at": row[4],
-            }
-            for row in rows
-        ]
-
-    async def update_custom_agent_content(
-        self, agent_id: str, content: str, description: str, ts: str
-    ) -> bool:
-        """Replace a custom agent's full content (PUT; the description is re-extracted from the frontmatter)."""
-        cursor = await self._conn.execute(
-            "UPDATE custom_agents SET content = ?, description = ?, updated_at = ? WHERE id = ?",
-            (content, description, ts, agent_id),
-        )
-        await self._commit()
-        return cursor.rowcount > 0
-
-    async def delete_custom_agent(self, agent_id: str) -> bool:
-        """Delete one custom agent row."""
-        cursor = await self._conn.execute("DELETE FROM custom_agents WHERE id = ?", (agent_id,))
-        await self._commit()
-        return cursor.rowcount > 0
-
     async def list_provision_ledger(self) -> list[dict[str, Any]]:
         """The full ledger (the removal差集 computation input for the manifest)."""
         async with self._conn.execute(
@@ -2207,25 +2124,6 @@ class Store:
                 "started_at": row[3],
                 "finished_at": row[4],
                 "result": json.loads(row[5]) if row[5] else None,
-            }
-            for row in rows
-        ]
-
-    async def list_custom_agents_full(self) -> list[dict[str, Any]]:
-        """The full custom agent list including content (the packaging material for the manifest)."""
-        async with self._conn.execute(
-            "SELECT id, name, description, content, created_at, updated_at"
-            " FROM custom_agents ORDER BY name"
-        ) as cursor:
-            rows = await cursor.fetchall()
-        return [
-            {
-                "id": row[0],
-                "name": row[1],
-                "description": row[2],
-                "content": row[3],
-                "created_at": row[4],
-                "updated_at": row[5],
             }
             for row in rows
         ]

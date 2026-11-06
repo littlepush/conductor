@@ -93,11 +93,6 @@ def new_skill_id() -> str:
     return "sk_" + new_ulid().lower()
 
 
-def new_custom_agent_id() -> str:
-    """Generate a custom agent id (ag_ + lowercase ULID; the primary key of the custom_agents table)."""
-    return "ag_" + new_ulid().lower()
-
-
 def new_sync_run_id() -> str:
     """Generate a sync run id (sy_ + lowercase ULID; the primary key of the sync_runs table)."""
     return "sy_" + new_ulid().lower()

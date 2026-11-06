@@ -52,7 +52,6 @@ LAYOUTS = {
             "write_mode": "key-merge",
         },
         "skills": {"path": "~/.agents/skills", "write_mode": "dir-overlay"},
-        "agents": {"path": "~/.config/opencode/agents", "write_mode": "dir-overlay"},
     },
     "kimi": {
         "agents_md": {"path": "~/.kimi-code/AGENTS.md", "write_mode": "whole-file"},
@@ -63,7 +62,6 @@ LAYOUTS = {
             "write_mode": "key-merge",
         },
         "skills": {"path": "~/.agents/skills", "write_mode": "dir-overlay"},
-        "agents": None,
     },
     "zcode": {
         "agents_md": {"path": "~/.zcode/AGENTS.md", "write_mode": "whole-file"},
@@ -74,7 +72,6 @@ LAYOUTS = {
             "write_mode": "key-merge",
         },
         "skills": {"path": "~/.agents/skills", "write_mode": "dir-overlay"},
-        "agents": None,
     },
 }
 
@@ -178,7 +175,6 @@ def test_compute_manifest_override_scope_and_values():
         ],
         agents_sections=[{"provider": "global", "content": "全局段"}],
         skills=[{"id": "sk_1", "name": "glab-cli"}],
-        custom_agents=[{"name": "archer", "content": "---\nname: archer\n---"}],
         ledger=[
             {"provider": "opencode", "kind": "mcp", "name": "old-server"},
             {"provider": "opencode", "kind": "agents_md", "name": "file"},
@@ -199,18 +195,13 @@ def test_compute_manifest_override_scope_and_values():
         assert all(e["name"] != "paused" for e in spec.get("mcp", {}).get("entries", []))
     # ledger 差集：old-server 进 remove；paused 豁免差集删除
     assert providers["opencode"]["mcp"]["remove"] == ["old-server"]
-    # skills / agents 单一清单
+    # skills 单一清单
     assert providers["opencode"]["skills"]["items"] == [
         {"name": "glab-cli", "source": "skills/glab-cli/"}
     ]
     assert providers["kimi"]["skills"]["items"] == [
         {"name": "glab-cli", "source": "skills/glab-cli/"}
     ]
-    # 自定义 agent 只给支持该维度的家（opencode）
-    assert providers["opencode"]["agents"]["items"] == [
-        {"name": "archer", "source": "agents/archer.md"}
-    ]
-    assert "agents" not in providers["kimi"]
     # AGENTS.md：全局段非空、无差异段 → 全文 = 全局段原文
     assert providers["opencode"]["agents_md"] == {"content": "全局段"}
     assert providers["kimi"]["agents_md"] == {"content": "全局段"}
@@ -229,7 +220,6 @@ def test_compute_manifest_unknown_provider_and_zero_scope():
         ],
         agents_sections=[],
         skills=[],
-        custom_agents=[],
         ledger=[],
     )
     # 未知名字忽略 + warning；有效范围为空 → 零目标 + warning
@@ -248,7 +238,6 @@ def test_compute_manifest_agents_md_compose_and_cleanup():
             {"provider": "opencode", "content": "opencode 差异段"},
         ],
         skills=[],
-        custom_agents=[],
         ledger=[],
     )
     assert manifest["providers"]["opencode"]["agents_md"] == {
@@ -266,7 +255,6 @@ def test_compute_manifest_agents_md_cleanup_when_empty_and_managed():
         mcp_servers=[],
         agents_sections=[],  # 全部清空
         skills=[],
-        custom_agents=[],
         ledger=[{"provider": "zcode", "kind": "agents_md", "name": "file"}],
     )
     # zcode：全文为空 + ledger 有行 → 清理指令；kimi 无任何目标 → 整家缺席
@@ -276,7 +264,7 @@ def test_compute_manifest_agents_md_cleanup_when_empty_and_managed():
 
 def test_compute_manifest_empty_lists_zero_targets():
     manifest, warnings = compute_manifest(
-        layouts=LAYOUTS, mcp_servers=[], agents_sections=[], skills=[], custom_agents=[], ledger=[]
+        layouts=LAYOUTS, mcp_servers=[], agents_sections=[], skills=[], ledger=[]
     )
     assert warnings == []
     assert manifest["providers"] == {}  # 全新安装零写入

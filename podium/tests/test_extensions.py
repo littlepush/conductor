@@ -1,10 +1,10 @@
-"""扩展配置存储层测试（schema v12 六张新表 + extensions 目录；设计 §8 E2.1）。
+"""扩展配置存储层测试（schema v13 新表 + extensions 目录；设计 §8 E2.1）。
 
 覆盖：
-- 迁移幂等（旧库升级后既有数据完整 + schema_version 落 12 + 新表存在）；
+- 迁移幂等（旧库升级后既有数据完整 + schema_version 落最新 + 新表存在）；
 - mcp_servers CRUD（含非空 CHECK 约束、PATCH 部分更新语义、UNIQUE 名字冲突）；
 - agents_md_sections upsert / 删除；
-- skills / custom_agents CRUD；
+- skills CRUD；
 - provision_ledger 对齐（ledger_align：名单外删行、名单内写行）；
 - sync_runs 写入与查询；
 - zip 解包校验矩阵（无 SKILL.md / frontmatter 不符 / 路径穿越 / 盘符 /
@@ -88,7 +88,6 @@ async def test_schema_v12_fresh_and_migration(tmp_path):
             "mcp_servers",
             "agents_md_sections",
             "skills",
-            "custom_agents",
             "provision_ledger",
             "sync_runs",
         ):
@@ -166,11 +165,11 @@ async def test_agents_md_sections_upsert_and_delete(tmp_path):
     await db.close()
 
 
-# ---- skills / custom_agents ----
+# ---- skills ----
 
 
 @pytest.mark.asyncio
-async def test_skill_and_custom_agent_rows(tmp_path):
+async def test_skill_rows(tmp_path):
     store, db = await make_store(tmp_path)
     ts = now_ts()
     await store.insert_skill(skill_id="sk_1", name="glab-cli", description="手册", ts=ts)
@@ -181,15 +180,6 @@ async def test_skill_and_custom_agent_rows(tmp_path):
     with pytest.raises(Exception, match="UNIQUE"):
         await store.insert_skill(skill_id="sk_2", name="glab-cli", description="", ts=ts)
     assert await store.delete_skill("sk_1") is True
-
-    await store.insert_custom_agent(
-        agent_id="ag_1", name="archer", description="代理", content="---\nname: archer\n---", ts=ts
-    )
-    assert (await store.get_custom_agent("ag_1"))["content"].startswith("---")
-    assert (await store.get_custom_agent_by_name("archer"))["id"] == "ag_1"
-    await store.update_custom_agent_content("ag_1", "新全文", "新描述", ts)
-    assert (await store.get_custom_agent("ag_1"))["content"] == "新全文"
-    assert await store.delete_custom_agent("ag_1") is True
     await db.close()
 
 

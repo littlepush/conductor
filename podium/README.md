@@ -6,8 +6,8 @@ podium（**讲台**）是 conductor 的**本地服务端**——指挥家站立�
 
 podium 同时是扩展配置的**唯一权威存储**：MCP 服务器（支持「公共值 + 按
 provider 覆盖」的通用差异化机制）、AGENTS.md（全局段 + 各 provider 差异段）、
-skills 技能包、自定义 agent（subagent 定义）统一存 podium，编辑后自动经
-`baton sync` 写入各 provider 的原生配置文件（见 `docs/api.md` §17–§21；
+skills 技能包（zip 上传或在线创建）统一存 podium，编辑后自动经
+`baton sync` 写入各 provider 的原生配置文件（见 `docs/api.md` §17–§19；
 敏感值如 MCP 令牌原样存本地库、日志与同步结果只记名字与路径）。
 
 ## 定位

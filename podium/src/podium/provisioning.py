@@ -8,11 +8,11 @@ baton 负责「怎么写」（路径、格式翻译、备份与原子写，见 b
    得到「每家支持哪些维度」；metadata 采集整体失败 → 本轮 status=failed
    （metadata_failed / metadata_unavailable 语义，message 说明无法确定分发布局）；
 2. 计算 manifest（compute_manifest 纯函数）：AGENTS.md 拼接、MCP 的覆盖机制
-   （有覆盖用覆盖，否则用 base）、skills / agents 单一清单、ledger 差集 remove、
+   （有覆盖用覆盖，否则用 base）、skills 单一清单、ledger 差集 remove、
    未知 provider 名忽略 + warning、有效范围为空的条目跳过 + warning、
    空配置零目标（全新安装零写入）；
-3. 生成暂存目录 staging/<run_id>/（manifest.json + skills/ 文件包 + agents/
-   单文件），材料用完即删，podium 启动时再清理一次残留；
+3. 生成暂存目录 staging/<run_id>/（manifest.json + skills/ 文件包），
+   材料用完即删，podium 启动时再清理一次残留；
 4. spawn `baton sync --manifest … --json`（超时 60s；超时 / 失败分类同
    metadata_service 模式）；
 5. 解析结果 → 写 sync_runs（全部 ok=success；部分失败=partial；全失败 /
@@ -51,11 +51,10 @@ logger = logging.getLogger("podium.provisioning")
 
 SYNC_TIMEOUT_SECONDS = 60.0
 
-# ledger 与 manifest 里的四类 kind（与 baton 结果的 kind 词表一致）
+# ledger 与 manifest 里的三类 kind（与 baton 结果的 kind 词表一致）
 KIND_AGENTS_MD = "agents_md"
 KIND_MCP = "mcp"
 KIND_SKILLS = "skills"
-KIND_AGENTS = "agents"
 
 # 目标成功（记账）的 action 取值；failed 不记账，skipped 表示键缺席（也不记账）
 _LEDGER_ACTIONS = ("written", "unchanged", "removed")
@@ -81,7 +80,6 @@ def compute_manifest(
     mcp_servers: list[dict],
     agents_sections: list[dict],
     skills: list[dict],
-    custom_agents: list[dict],
     ledger: list[dict],
 ) -> tuple[dict, list[str]]:
     """计算 manifest（设计 §4.5 计算规则的唯一实现）。
@@ -92,7 +90,6 @@ def compute_manifest(
         mcp_servers     [{name, base(dict|None), overrides(dict), enabled}]
         agents_sections [{provider, content}]（含 global）
         skills          [{id, name}]（分发名 = name）
-        custom_agents   [{name, content}]
         ledger          [{provider, kind, name}]
 
     返回 (manifest 字典, warnings)。providers 内只含本轮有事可做的维度键；
@@ -109,7 +106,6 @@ def compute_manifest(
     mcp_support = support("mcp")
     agents_md_support = support("agents_md")
     skills_support = support("skills")
-    custom_agents_support = support("agents")
 
     known_ledger: dict[tuple[str, str], set[str]] = {}
     for row in ledger:
@@ -171,19 +167,6 @@ def compute_manifest(
         if skill_items or remove:
             providers_manifest.setdefault(provider, {})[KIND_SKILLS] = {
                 "items": skill_items,
-                "remove": remove,
-            }
-
-    # ---- 自定义 agent：单一清单（只给支持该维度的 provider 产出键）----
-    agent_items = [
-        {"name": row["name"], "source": f"agents/{row['name']}.md"} for row in custom_agents
-    ]
-    agent_names = {item["name"] for item in agent_items}
-    for provider in custom_agents_support:
-        remove = sorted(known_ledger.get((provider, KIND_AGENTS), set()) - agent_names)
-        if agent_items or remove:
-            providers_manifest.setdefault(provider, {})[KIND_AGENTS] = {
-                "items": agent_items,
                 "remove": remove,
             }
 
@@ -327,19 +310,17 @@ class ProvisioningService:
                     "enabled": row["enabled"],
                 }
             )
-        custom_rows = await self._store.list_custom_agents_full()
         manifest, warnings = compute_manifest(
             layouts=layouts,
             mcp_servers=mcp_servers,
             agents_sections=await self._store.list_agents_md_sections(),
             skills=await self._store.list_skills(),
-            custom_agents=[{"name": row["name"], "content": row["content"]} for row in custom_rows],
             ledger=await self._store.list_provision_ledger(),
         )
         for warning in warnings:
             logger.info("manifest 计算警告（run_id=%s）：%s", run_id, warning)
 
-        # 3) 生成暂存材料（manifest + skills 包 + agents 单文件；用完即删）
+        # 3) 生成暂存材料（manifest + skills 包；用完即删）
         staging = self._extensions.new_staging_dir(run_id)
         manifest_path = staging / "manifest.json"
         manifest_path.write_text(
@@ -353,11 +334,6 @@ class ProvisioningService:
                 target = staging / "skills" / row["name"]
                 target.parent.mkdir(parents=True, exist_ok=True)
                 _copy_tree(source, target)
-        for row in custom_rows:
-            target = staging / "agents" / f"{row['name']}.md"
-            target.parent.mkdir(parents=True, exist_ok=True)
-            target.write_text(row["content"], encoding="utf-8")
-            target.chmod(0o644)
 
         # 4) spawn baton sync（不连 server，纯本地文件操作）
         try:

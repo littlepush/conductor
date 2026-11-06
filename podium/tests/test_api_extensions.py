@@ -1,8 +1,8 @@
-"""扩展配置五组 API 的端点测试（api.md §17–§21；设计 §8 E2.2 验证清单）。
+"""扩展配置四组 API 的端点测试（api.md §17–§19；设计 §8 E2.2 验证清单）。
 
 覆盖：MCP 两层校验矩阵（机制层非空约束 / 应用层值结构与 type 一致性 / name
-唯一 409）、PATCH 部分更新语义、agents-md 读写删、skills zip 上传与 SKILL.md
-在线编辑、custom-agents frontmatter 校验、sync 手动触发（202）与状态查询。
+唯一 409）、PATCH 部分更新语义、agents-md 读写删、skills zip 上传 / JSON
+在线创建与 SKILL.md 在线编辑、sync 手动触发（202）与状态查询。
 鉴权走既有中间件（running_podium 默认无凭据，放行全部请求）。
 
 写端点会调度自动同步（后台任务）；测试环境没有 baton 可执行文件，调度轮次
@@ -214,47 +214,40 @@ async def test_skills_upload_and_edit(podium_config) -> None:
 
 
 @pytest.mark.asyncio
-async def test_custom_agents_roundtrip(podium_config) -> None:
+async def test_skills_create_online_json(podium_config) -> None:
+    """POST /api/skills 的 JSON 形态：在线创建单文件技能（Issue #65）。"""
     async with running_podium(podium_config) as pod:
-        base = f"{pod.base_url}/api/custom-agents"
-        content = "---\nname: archer\ndescription: 内网代理\n---\n提示词正文"
+        base = f"{pod.base_url}/api/skills"
+        content = "---\nname: penpot-guide\ndescription: 设计工具手册\n---\n正文"
         status, created = await request_json(
-            "POST", base, json={"name": "archer", "content": content}
+            "POST", base, json={"name": "penpot-guide", "content": content}
         )
         assert status == 201
-        assert created["description"] == "内网代理" and "提示词正文" in created["content"]
-        agent_id = created["id"]
-        # frontmatter name 不符 → 400
-        status, err = await request_json("POST", base, json={"name": "clara", "content": content})
-        assert status == 400 and err["error"]["code"] == "agent_def_invalid"
-        # description 缺失 → 400
+        assert created["name"] == "penpot-guide" and created["description"] == "设计工具手册"
+        assert created["file_count"] == 1
+        # 落盘内容可读回
+        status, got = await request_json("GET", f"{base}/{created['id']}/content?path=SKILL.md")
+        assert status == 200 and got["content"] == content
+        # 名字冲突 → 409 skill_name_taken
         status, err = await request_json(
-            "POST", base, json={"name": "clara", "content": "---\nname: clara\n---\n正文"}
+            "POST", base, json={"name": "penpot-guide", "content": content}
+        )
+        assert status == 409 and err["error"]["code"] == "skill_name_taken"
+        # frontmatter name 与请求 name 不符 → 400 skill_invalid
+        status, err = await request_json(
+            "POST",
+            base,
+            json={"name": "other", "content": "---\nname: not-other\ndescription: x\n---\n正文"},
+        )
+        assert status == 400 and err["error"]["code"] == "skill_invalid"
+        # content 空 → 400
+        status, err = await request_json("POST", base, json={"name": "other", "content": "  "})
+        assert status == 400
+        # name 形态非法 → 400
+        status, err = await request_json(
+            "POST", base, json={"name": "Bad_Name", "content": content}
         )
         assert status == 400
-        # 详情含全文；列表不含正文
-        status, detail = await request_json("GET", f"{base}/{agent_id}")
-        assert status == 200 and detail["content"] == content
-        status, listing = await request_json("GET", base)
-        assert listing["total"] == 1 and "content" not in listing["items"][0]
-        # PUT 整体替换（name 不可变，frontmatter 必须仍是 archer）
-        status, put = await request_json(
-            "PUT",
-            f"{base}/{agent_id}",
-            json={"content": "---\nname: archer\ndescription: 新描述\n---\n新正文"},
-        )
-        assert status == 200 and put["description"] == "新描述"
-        status, err = await request_json(
-            "PUT",
-            f"{base}/{agent_id}",
-            json={"content": "---\nname: clara\ndescription: x\n---"},
-        )
-        assert status == 400
-        # 删除
-        status, _ = await request_json("DELETE", f"{base}/{agent_id}")
-        assert status == 204
-        status, _ = await request_json("GET", f"{base}/{agent_id}")
-        assert status == 404
 
 
 @pytest.mark.asyncio

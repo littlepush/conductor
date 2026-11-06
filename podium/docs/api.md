@@ -1317,35 +1317,24 @@ zip 上传校验矩阵（POST 与 PUT 同一套；失败 400 `skill_invalid`）�
 | 端点 | 说明 |
 | --- | --- |
 | `GET /api/skills` | 列表 `{"items": [{id, name, description, file_count, created_at, updated_at}], "total"}` |
-| `POST /api/skills?name=<分发名>` | multipart 上传 zip（`file` 字段）→ 201；名字冲突 409 `skill_name_taken` |
+| `POST /api/skills` | 两种创建形态（按 Content-Type 区分）：`application/json` body `{name, content}` **在线创建**（content 为 SKILL.md 全文，单文件技能；frontmatter name 必须 = 请求 name，≤ 5 MiB）；`multipart/form-data` 上传 zip（`file` 字段，`?name=<分发名>` 或 `X-Skill-Name` 头指定名字）→ 201；名字冲突 409 `skill_name_taken` |
 | `GET /api/skills/{id}` | 元数据 + `files`（相对路径 + 大小） |
 | `GET /api/skills/{id}/content?path=SKILL.md` | 读包内文本文件；路径包含校验同 workdir 文件接口先例（越界 / 二进制 / 不存在 → 400） |
 | `PUT /api/skills/{id}/skill-md` | body `{content}`：只改 SKILL.md（重新校验 name 一致、重新提取 description） |
 | `PUT /api/skills/{id}` | multipart 上传 zip **全量替换**（同 POST 校验，frontmatter name = 注册名） |
 | `DELETE /api/skills/{id}` | 删除（目录 + 行）→ 204；分发清理在下一轮同步（仅 ledger 内的名字会被删，用户手建的同名内容不动） |
 
-## 20. 自定义 Agent（subagent 定义）
+## 20.（已移除）自定义 Agent
 
-一个自定义 agent = 单个 markdown 文件（frontmatter + 正文提示词），content
-整体存 SQLite 一列；分发目标 `~/.config/opencode/agents/<name>.md`（当前仅
-opencode 支持该维度）。**name 创建后不可变**（frontmatter name 必须等于注册
-名，不符 400 `agent_def_invalid`；改名 = 删除 + 新建）。
-
-校验：content 含 frontmatter；`name` 必须等于请求（POST）/ 注册（PUT）名；
-`description` 必填（提取存列）；content ≤ 512 KiB；frontmatter 其余键原样
-透传（`mode` / `model` / `permissions` 等——未知键不丢弃也不校验）。
-
-| 端点 | 说明 |
-| --- | --- |
-| `GET /api/custom-agents` | 列表（name / description / 时间，**不含正文**） |
-| `POST /api/custom-agents` | body `{name, content}` → 201；名字冲突 409 `agent_def_name_taken` |
-| `GET /api/custom-agents/{id}` | 详情（含 content 全文） |
-| `PUT /api/custom-agents/{id}` | body `{content}`：整体替换（PUT 语义 = 单文件全文替换） |
-| `DELETE /api/custom-agents/{id}` | 删除 → 204 |
+自定义 agent 功能已整体移除（2026-11-07，GitLab Issue #65：三家 provider
+仅 opencode 支持该维度，产品口径不做单独定制）。`/api/custom-agents` 系列
+端点与 `custom_agents` 表一并下线（schema v14 删表并清掉 ledger 里
+`kind='agents'` 的记账行）；已分发到 `~/.config/opencode/agents/` 的文件
+不再受同步管理（留在原处，可按需手动删除）。
 
 ## 21. 同步（触发与状态）
 
-写端点（§17–§20 的 POST / PATCH / PUT / DELETE）成功后**自动触发**同步——
+写端点（§17–§19 的 POST / PATCH / PUT / DELETE）成功后**自动触发**同步——
 异步任务，API 不等待完成；podium 启动完成后也会跑一轮（清单全空时零目标、
 零写入）；另有手动触发入口。同一时刻最多一轮 `baton sync` 在跑（互斥 +
 待重跑合并：在途期间的新触发只置标记，当前轮结束后自动补跑一轮）。
@@ -1361,7 +1350,7 @@ opencode 支持该维度）。**name 创建后不可变**（frontmatter name 必
 外层结构（逐 provider 逐目标 action：written / unchanged / removed / skipped /
 failed，detail 可读；**只含名字与路径，不含任何配置值**）。
 
-ledgers 与删除语义（与 §17–§20 配套的完整行为表）：
+ledgers 与删除语义（与 §17–§19 配套的完整行为表）：
 
 | 场景 | 行为 |
 | --- | --- |
@@ -1370,7 +1359,7 @@ ledgers 与删除语义（与 §17–§20 配套的完整行为表）：
 | 把服务器的分发范围从某家移除 | 同上（删除该家覆盖值且无 base，且条目处于启用状态） |
 | `enabled=false` | 退出 manifest 且豁免于差集删除（目标文件保留上次写入不动，暂停语义） |
 | 范围收缩后又暂停（叠加） | 该家旧条目暂不清理（暂停豁免优先）；恢复启用后下一轮差集补清理 |
-| 删除 skill / 自定义 agent | 下一轮同步删除对应目标目录 / 文件（仅 ledger 内名字；用户手建的同名内容不在 ledger，永远不删） |
+| 删除 skill | 下一轮同步删除对应目标目录（仅 ledger 内名字；用户手建的同名内容不在 ledger，永远不删） |
 | 删除某家 AGENTS.md 差异段（全局段也为空） | ledger 有行 → 清理指令删除该家指令文件（removed，删前备份）并删行；无行 → 不产出键、不碰文件 |
 | 用户手改 provider 配置文件 | 下一次同步以 podium 为准覆盖（`.conductor-bak` 可恢复）——「podium 单向权威」的既定代价 |
 | 用户手建的非托管条目 | key-merge / dir-overlay 一律保留不动 |

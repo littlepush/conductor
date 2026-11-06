@@ -48,7 +48,7 @@ from pathlib import Path
 
 import aiosqlite
 
-SCHEMA_VERSION = 13
+SCHEMA_VERSION = 14
 
 _SCHEMA_SQL = """
 CREATE TABLE IF NOT EXISTS meta (
@@ -336,18 +336,9 @@ CREATE TABLE IF NOT EXISTS skills (
     updated_at  TEXT NOT NULL
 );
 
-CREATE TABLE IF NOT EXISTS custom_agents (
-    id          TEXT PRIMARY KEY,  -- ag_ + lowercase ULID
-    name        TEXT UNIQUE NOT NULL, -- the distributed file name <name>.md; must equal the frontmatter name
-    description TEXT NOT NULL DEFAULT '',
-    content     TEXT NOT NULL,     -- the complete markdown (frontmatter + prompt body)
-    created_at  TEXT NOT NULL,
-    updated_at  TEXT NOT NULL
-);
-
 -- the record of what has been distributed (the basis of removal cleanup; baton
 -- keeps zero state, so this is the only place that remembers what was written
--- where). kind ∈ agents_md / mcp / skills / agents; for agents_md each provider
+-- where). kind ∈ agents_md / mcp / skills; for agents_md each provider
 -- has exactly one row with name = 'file' — the row's existence itself means
 -- "this provider's instructions file is under podium management".
 CREATE TABLE IF NOT EXISTS provision_ledger (
@@ -639,6 +630,14 @@ class Database:
             # sync_runs）。纯新表、不动存量数据：建表语句已在上面的完整 schema
             # 里（IF NOT EXISTS，重复执行无害），无需额外迁移语句。
             pass
+        if version is not None and version < 14:
+            # v13 -> v14: 自定义 agent 功能整体移除（GitLab Issue #65：三家
+            # provider 只有 opencode 支持，产品口径是不做单独定制）。删表 +
+            # 清掉 ledger 里 kind='agents' 的记账行。注意：已分发到
+            # ~/.config/opencode/agents/ 的文件不在本次清理范围（功能只在线
+            # 上存在了一天，且账本行删除后同步不再感知该维度）。
+            await conn.execute("DROP TABLE IF EXISTS custom_agents")
+            await conn.execute("DELETE FROM provision_ledger WHERE kind = 'agents'")
         await conn.execute(
             "INSERT INTO meta(key, value) VALUES ('schema_version', ?)"
             " ON CONFLICT(key) DO UPDATE SET value = excluded.value",
