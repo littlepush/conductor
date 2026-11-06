@@ -146,14 +146,17 @@ function ProvidersBody({
               <span>COMMANDS</span>
               <span>THOUGHT</span>
             </div>
-            {mapProviderRows(envelope).map((row) => (
+            {mapProviderRows(envelope).map((row) => {
+              // 悬停提示里的采集时间同样按本地时区显示（2026-11-07 时区修复）
+              const collected = collectedAt[row.provider];
+              return (
               <div
                 className={`${styles.row} ${row.statusOk ? "" : styles.rowFailed}`}
                 role="row"
                 key={row.provider}
               >
                 <span>{row.provider}</span>
-                <span title={collectedAt[row.provider] ? `collected at ${collectedAt[row.provider]}` : undefined}>
+                <span title={collected ? `collected at ${formatGeneratedAt(collected)}` : undefined}>
                   <span className={`${styles.statusDot} ${row.statusOk ? styles.dotOk : styles.dotErr}`} />
                   <span className={row.statusOk ? styles.statusOk : styles.statusErr}>{row.status}</span>
                 </span>
@@ -164,7 +167,8 @@ function ProvidersBody({
                 <span>{row.commands ?? "–"}</span>
                 <span>{row.thought ?? "–"}</span>
               </div>
-            ))}
+              );
+            })}
           </div>
         </>
       ) : metadataQuery.isError ? (

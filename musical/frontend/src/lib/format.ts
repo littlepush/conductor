@@ -24,9 +24,42 @@ export function formatDeltaPct(deltaPct: number | null): string | null {
   return String(Math.trunc(deltaPct));
 }
 
-/** metadata generated_at → "2026-10-20 16:02"（取到分钟，T 换空格）。 */
+/** 两位数字补零：5 → "05"。 */
+function pad2(value: number): string {
+  return String(value).padStart(2, "0");
+}
+
+/** Date → 本地时区 "2026-10-20 16:02"（withSeconds 为 true 时再补秒位 ":05"）。 */
+function localDateTime(date: Date, withSeconds: boolean): string {
+  const ymd = `${date.getFullYear()}-${pad2(date.getMonth() + 1)}-${pad2(date.getDate())}`;
+  const hm = `${pad2(date.getHours())}:${pad2(date.getMinutes())}`;
+  return `${ymd} ${hm}${withSeconds ? `:${pad2(date.getSeconds())}` : ""}`;
+}
+
+/**
+ * metadata generated_at → "2026-10-20 16:02"（取到分钟，T 换空格）。
+ * 2026-11-07 时区修复：服务端返回的是 UTC（带 Z）字符串，之前直接 slice
+ * 截断等于把 UTC 时钟原样打印，在 UTC+8 机器上比本地慢 8 小时；改为
+ * new Date 解析后按浏览器本地时区显示。解析失败的字符串回退为截断原样。
+ */
 export function formatGeneratedAt(iso: string): string {
-  return iso.slice(0, 16).replace("T", " ");
+  const date = new Date(iso);
+  if (Number.isNaN(date.getTime())) {
+    return iso.slice(0, 16).replace("T", " ");
+  }
+  return localDateTime(date, false);
+}
+
+/**
+ * ISO 时间 → 本地时区 "2026-11-07 16:30:45"（到秒）。控制台 started 字段与
+ * 工具行 tooltip 用；同样是 2026-11-07 时区修复的一部分，UTC 输入不再原样打印。
+ */
+export function formatDateTimeWithSeconds(iso: string): string {
+  const date = new Date(iso);
+  if (Number.isNaN(date.getTime())) {
+    return iso.slice(0, 19).replace("T", " ");
+  }
+  return localDateTime(date, true);
 }
 
 /** 会话列表时间 → "10-25 14:02"（S1.1 历史行右侧，月-日 时:分）。 */
@@ -35,10 +68,10 @@ export function formatSessionTime(iso: string): string {
   if (Number.isNaN(date.getTime())) {
     return iso.slice(5, 16).replace("T", " ");
   }
-  const mm = String(date.getMonth() + 1).padStart(2, "0");
-  const dd = String(date.getDate()).padStart(2, "0");
-  const hh = String(date.getHours()).padStart(2, "0");
-  const mi = String(date.getMinutes()).padStart(2, "0");
+  const mm = pad2(date.getMonth() + 1);
+  const dd = pad2(date.getDate());
+  const hh = pad2(date.getHours());
+  const mi = pad2(date.getMinutes());
   return `${mm}-${dd} ${hh}:${mi}`;
 }
 

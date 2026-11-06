@@ -6,7 +6,7 @@ import { IconButton } from "../../components/IconButton";
 import { Icon } from "../../components/icons";
 import { listTemplates } from "../../lib/api/templates";
 import { useFixture } from "../../lib/fixture";
-import { formatTokenCount } from "../../lib/format";
+import { formatDateTimeWithSeconds, formatTokenCount } from "../../lib/format";
 import { queryKeys } from "../../lib/query";
 import { DRAFT_KEY_BLANK, EMPTY_DRAFT, useDraftStore } from "../../stores/draft";
 import { useFileViewerStore } from "../../stores/fileViewer";
@@ -361,7 +361,7 @@ function SessionTurnPanel({ entry, serverId, sessionId }: { entry: TurnTimeline;
       <div className={styles.fieldRow}>
         <span className={styles.fieldLabel}>started</span>
         <span className={`${styles.fieldValue} ${styles.dim}`}>
-          {turn.started_at ? turn.started_at.slice(0, 19).replace("T", " ") : "–"}
+          {turn.started_at ? formatDateTimeWithSeconds(turn.started_at) : "–"}
         </span>
       </div>
       <div className={styles.fieldRow}>

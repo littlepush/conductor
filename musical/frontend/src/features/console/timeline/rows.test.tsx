@@ -149,7 +149,12 @@ describe("ToolCallRow 悬停提示（2026-11-04 用户反馈：id / start / dura
     });
     const tip = container.querySelector('[role="tooltip"]')!;
     expect(tip.textContent).toContain("tc1");
-    expect(tip.textContent).toContain("2026-01-01 00:00:00");
+    // started_at 是 UTC Z 字符串，显示须是本地时区时钟（2026-11-07 时区修复），
+    // 期望值用本地 getter 现算，测试不依赖运行机器的时区
+    const started = new Date("2026-01-01T00:00:00Z");
+    const p2 = (n: number) => String(n).padStart(2, "0");
+    const startedText = `${started.getFullYear()}-${p2(started.getMonth() + 1)}-${p2(started.getDate())} ${p2(started.getHours())}:${p2(started.getMinutes())}:${p2(started.getSeconds())}`;
+    expect(tip.textContent).toContain(startedText);
     expect(tip.textContent).toContain("1.0s");
     // 移开即消失
     fireEvent.mouseOut(trigger);

@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 
-import { formatDeltaPct, formatElapsed, formatGeneratedAt, formatLastSeen, formatRelativeDay, formatSessionTime, formatTokenCount, workdirName } from "./format";
+import { formatDateTimeWithSeconds, formatDeltaPct, formatElapsed, formatGeneratedAt, formatLastSeen, formatRelativeDay, formatSessionTime, formatTokenCount, workdirName } from "./format";
 
 describe("formatTokenCount", () => {
   it("百万级缩略到 M（两位小数去尾零）", () => {
@@ -36,6 +36,31 @@ describe("formatGeneratedAt", () => {
   it("ISO 时间截到分钟，T 换空格", () => {
     expect(formatGeneratedAt("2026-10-20T16:02:00")).toBe("2026-10-20 16:02");
     expect(formatGeneratedAt("2026-10-20T16:02:31.123456")).toBe("2026-10-20 16:02");
+  });
+
+  it("UTC Z 字符串按本地时区显示（2026-11-07 时区修复：不再打印 UTC 时钟）", () => {
+    // 先取本地 2026-10-20 16:02:00，序列化成 UTC Z 再喂进来，显示的应还是本地时钟
+    const local = new Date(2026, 9, 20, 16, 2, 0);
+    expect(formatGeneratedAt(local.toISOString())).toBe("2026-10-20 16:02");
+  });
+
+  it("解析失败回退为截断原字符串", () => {
+    expect(formatGeneratedAt("not-a-date")).toBe("not-a-date");
+  });
+});
+
+describe("formatDateTimeWithSeconds", () => {
+  it("UTC Z 字符串按本地时区显示到秒", () => {
+    const local = new Date(2026, 10, 7, 9, 30, 45);
+    expect(formatDateTimeWithSeconds(local.toISOString())).toBe("2026-11-07 09:30:45");
+  });
+
+  it("无时区标记的字符串按本地解析显示", () => {
+    expect(formatDateTimeWithSeconds("2026-11-07T09:30:45")).toBe("2026-11-07 09:30:45");
+  });
+
+  it("解析失败回退为截断原字符串", () => {
+    expect(formatDateTimeWithSeconds("not-a-date")).toBe("not-a-date");
   });
 });
 

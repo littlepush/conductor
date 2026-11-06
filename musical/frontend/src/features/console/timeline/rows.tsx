@@ -12,7 +12,7 @@ import tipStyles from "../../../components/Tooltip.module.css";
 import type { Artifact, Job, ToolCall } from "../../../lib/api/types";
 import type { ServerEntry } from "../../../lib/api/types";
 import { useFileViewerStore } from "../../../stores/fileViewer";
-import { formatTokenCount } from "../../../lib/format";
+import { formatDateTimeWithSeconds, formatTokenCount } from "../../../lib/format";
 import {
   extractContentText,
   FILE_ACTIONS,
@@ -166,7 +166,7 @@ function ToolCallRowInner({ server, sessionId, turnId, tool, workdir, note = nul
   // 上下文增量）；无 usage 采样 / 早于首个采样时不显示该行。
   // 行内所有原生 title 已删（2026-11-06 用户反馈）：原生 title 和这个 tooltip
   // 同时弹出会叠在一起，悬停信息只留这一个 tooltip，命令 / 路径全文展开看。
-  const startedText = tool.started_at ? tool.started_at.slice(0, 19).replace("T", " ") : null;
+  const startedText = tool.started_at ? formatDateTimeWithSeconds(tool.started_at) : null;
   const turnUsage = useTimelineStore(
     (s) => s.sessions[`${server.id}/${sessionId}`]?.turns[turnId]?.usage,
   );
