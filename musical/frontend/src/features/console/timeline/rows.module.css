@@ -40,7 +40,16 @@
 }
 
 .toolName {
-  flex: none;
+  /* provider 可能塞进来任意长的名字（kimi 把 "Reading media: <路径>" 整句
+     放进 name），无保护时 flex:none + min-width:auto 会按 max-content 撑死
+     整行（2026-11-06 实测行溢出卡片、耗时/箭头被顶出可视区）。允许收缩 +
+     省略号 + 45% 上限：名字再长也留在行内，右侧的标题/耗时/箭头不受影响 */
+  flex: 0 1 auto;
+  min-width: 0;
+  max-width: 45%;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
   color: var(--text-primary);
 }
 
@@ -330,6 +339,14 @@
 }
 
 .formatterName {
+  /* 与 .toolName 同一保护：provider 的 step_id 任意长时收缩 + 省略号，
+     不撑爆 formatter 行 */
+  flex: 0 1 auto;
+  min-width: 0;
+  max-width: 45%;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
   color: var(--text-secondary);
 }
 

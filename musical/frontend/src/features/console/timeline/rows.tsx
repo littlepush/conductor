@@ -216,6 +216,8 @@ function ToolCallRowInner({ server, sessionId, turnId, tool, workdir, note = nul
   // 看不出做了什么；命令全文不放原生 title（会和行级 tooltip 叠在一起，
   // 2026-11-06 用户反馈），要看全文展开行头看 input / raw
   const commandText = toolCommandText(tool);
+  const nameText = tool.name ?? tool.title ?? "tool";
+  const titleText = commandText ? truncate(commandText.split("\n")[0], 140) : (tool.title ?? "");
 
   // 无 raw 时的按动作推导摘要（raw 到达后以其为准）：
   // write/edit/read 的 input/output 一句话（设计稿 S2 展开形态）
@@ -262,7 +264,7 @@ function ToolCallRowInner({ server, sessionId, turnId, tool, workdir, note = nul
         <span className={`${styles.toolGlyph} ${running ? styles.toolGlyphRunning : ""} ${failed ? styles.toolGlyphFailed : ""}`}>
           {failed ? "✗" : running ? "●" : <Icon name="check" size={11} />}
         </span>
-        <span className={styles.toolName}>{tool.name ?? tool.title ?? "tool"}</span>
+        <span className={styles.toolName}>{nameText}</span>
         {fileTarget && !fileTarget.outsideRoot ? (
           <>
             <button
@@ -299,9 +301,10 @@ function ToolCallRowInner({ server, sessionId, turnId, tool, workdir, note = nul
           <span
             className={`${styles.toolTitle} ${fileTarget?.outsideRoot ? styles.toolTitleOutside : ""}`}
           >
-            {commandText
-              ? truncate(commandText.split("\n")[0], 140)
-              : tool.title ?? ""}
+            {/* provider 可能让 name 与 title 完全相同（kimi 的 "Invoke skill X"
+                两行逐字一致）：再渲染一遍是纯重复，置空只留名字——flex:1 的空
+                占位仍把耗时/箭头推到行右缘 */}
+            {titleText === nameText ? "" : titleText}
           </span>
         )}
         {duration && <span className={styles.toolTime}>{duration}</span>}

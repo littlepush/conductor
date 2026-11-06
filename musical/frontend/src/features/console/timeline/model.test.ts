@@ -626,6 +626,35 @@ describe("assemble：事件流装配（有序事件实例列表模型）", () =>
     expect(closedNodes[0].key).not.toBe(liveNodes[0].key);
   });
 
+  it("空 reasoning 不渲染：闭合消息与流式聚合同一口径（kimi 空 think 块的历史数据）", () => {
+    const turn = makeTurn({ turn_id: "tn_1", status: "running", created_at: "2026-10-25T14:00:00" });
+    let state = applyFrame(emptyTimeline(), { frame: "turn", turn_id: "tn_1", turn });
+    // 流式：空 reasoning 聚合不产生 thinking 节点；非空正常产生
+    state = applyFrame(state, {
+      frame: "event",
+      turn_id: "tn_1",
+      event: envelope("message_chunk", { message_id: "m_empty", role: "reasoning", content: { type: "text", text: "" } }),
+    });
+    state = applyFrame(state, {
+      frame: "event",
+      turn_id: "tn_1",
+      event: envelope("message_chunk", { message_id: "m_think", role: "reasoning", content: { type: "text", text: "真思考" } }),
+    });
+    const liveNodes = assemble(state.turns.tn_1).filter((node) => node.type === "thinking");
+    expect(liveNodes).toHaveLength(1);
+    // 闭合消息：空文本的 reasoning 行（历史库里已落库的）同样被过滤
+    const closedEmpty = makeMessage({ id: 1, turn_id: "tn_1", message_id: "m_empty", role: "reasoning", text: "   " });
+    const closedReal = makeMessage({ id: 2, turn_id: "tn_1", message_id: "m_think", role: "reasoning", text: "真思考" });
+    state = applyFrame(state, { frame: "message", turn_id: "tn_1", message: closedEmpty });
+    state = applyFrame(state, { frame: "message", turn_id: "tn_1", message: closedReal });
+    const closedNodes = assemble(state.turns.tn_1).filter((node) => node.type === "thinking");
+    expect(closedNodes).toHaveLength(1);
+    if (closedNodes[0]?.type !== "thinking") {
+      throw new Error("expected thinking node");
+    }
+    expect(closedNodes[0].text).toBe("真思考");
+  });
+
   it("G2 三元组聚合键：同 messageId 双 role 不串条；不同 subagent 各归各条", () => {
     const turn = makeTurn({ turn_id: "tn_1", status: "running", created_at: "2026-10-25T14:00:00" });
     let state = applyFrame(emptyTimeline(), { frame: "turn", turn_id: "tn_1", turn });

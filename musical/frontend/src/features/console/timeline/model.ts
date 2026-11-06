@@ -847,18 +847,24 @@ export function assemble(entry: TurnTimeline): TimelineNode[] {
     }
     if (message.role === "reasoning" || message.role === "assistant") {
       const common = { key: `m${message.id}`, sortTime: message.started_at, subagent: message.subagent };
-    if (message.role === "reasoning") {
-      events.push({
-        type: "thinking",
-        ...common,
-        // messageId（协议消息 id）跨流式闭合不变：闭合前后节点键会换
-        //（live<消息id> → m<数据库id>），渲染层用它记忆用户的展开/收起选择
-        messageId: message.message_id,
-        text: message.text,
-        durationSec: durationSeconds(message.started_at, message.ended_at),
-        live: message.ended_at === null,
-      });
-    } else {
+      if (message.role === "reasoning") {
+        // 空 reasoning 消息不渲染（kimi 2.4.1 在正文间大量插入空 think 块，
+        // 归一化层修复前已落库的历史数据里没有可展示的内容；THINKING 行只
+        // 承载推理正文，空行是纯噪音），非空才进事件流。
+        // text 可能缺省（真实帧重放里的 reasoning 行），判空要安全。
+        if ((message.text ?? "").trim() !== "") {
+          events.push({
+            type: "thinking",
+            ...common,
+            // messageId（协议消息 id）跨流式闭合不变：闭合前后节点键会换
+            //（live<消息id> → m<数据库id>），渲染层用它记忆用户的展开/收起选择
+            messageId: message.message_id,
+            text: message.text,
+            durationSec: durationSeconds(message.started_at, message.ended_at),
+            live: message.ended_at === null,
+          });
+        }
+      } else {
         events.push({ type: "message", ...common, text: message.text, live: message.ended_at === null });
       }
     }
@@ -871,7 +877,10 @@ export function assemble(entry: TurnTimeline): TimelineNode[] {
       subagent: liveMsg.subagent,
     };
     if (liveMsg.role === "reasoning") {
-      events.push({ type: "thinking", ...common, messageId: liveMsg.messageId, text: liveMsg.text, durationSec: null, live: true });
+      // 空 reasoning 不渲染（与闭合消息同一口径，见上方 messages 循环）
+      if ((liveMsg.text ?? "").trim() !== "") {
+        events.push({ type: "thinking", ...common, messageId: liveMsg.messageId, text: liveMsg.text, durationSec: null, live: true });
+      }
     } else {
       events.push({ type: "message", ...common, text: liveMsg.text, live: true });
     }

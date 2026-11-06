@@ -101,6 +101,34 @@ describe("ToolCallRow 点击区域", () => {
   });
 });
 
+describe("ToolCallRow name/title 渲染（2026-11-06 用户反馈：kimi 两行逐字相同，重复显示）", () => {
+  function otherTool(overrides: Partial<ToolCall> = {}): ToolCall {
+    return {
+      ...readFileTool(),
+      action: "other",
+      targets: [],
+      raw: null,
+      ...overrides,
+    };
+  }
+
+  it("name 与 title 逐字相同时标题置空，只留名字（flex 占位仍把耗时/箭头推到右缘）", () => {
+    const { container } = renderRow(
+      otherTool({ name: "Invoke skill glab-cli", title: "Invoke skill glab-cli" }),
+    );
+    expect(container.querySelector('[class*="toolName"]')?.textContent).toBe("Invoke skill glab-cli");
+    // 占位元素仍在（布局职责），但不重复渲染文本
+    expect(container.querySelector('[class*="toolTitle"]')).not.toBeNull();
+    expect(container.querySelector('[class*="toolTitle"]')?.textContent).toBe("");
+  });
+
+  it("name 与 title 不同时两者都渲染", () => {
+    const { container } = renderRow(otherTool({ name: "Bash", title: "ls -la" }));
+    expect(container.querySelector('[class*="toolName"]')?.textContent).toBe("Bash");
+    expect(container.querySelector('[class*="toolTitle"]')?.textContent).toBe("ls -la");
+  });
+});
+
 describe("ToolCallRow 悬停提示（2026-11-04 用户反馈：id / start / duration 做成 tooltip）", () => {
   it("悬停满 1.5s 才出现提示，内容含 id / started / duration，移开消失", () => {
     vi.useFakeTimers();
@@ -176,9 +204,11 @@ describe("ToolCallRow Bash 命令摘要（2026-11-04 用户反馈：bash 展示�
     expect(title.textContent).not.toContain("json.load");
   });
 
-  it("raw 无命令串时回退 tool.title", () => {
+  it("raw 无命令串时回退 tool.title；title 与 name（缺省回退值）相同时不重复渲染", () => {
     const { container } = renderRow(bashTool({ raw: null, title: "Bash" }));
-    expect(container.querySelector('[class*="toolTitle"]')!.textContent).toBe("Bash");
+    // name 缺省回退到 title，两行逐字相同 → 只渲染名字一次（2026-11-06 去重）
+    expect(container.querySelector('[class*="toolName"]')!.textContent).toBe("Bash");
+    expect(container.querySelector('[class*="toolTitle"]')!.textContent).toBe("");
   });
 
   it("有可点文件目标的行不受影响（write_file 仍渲染文件链接）", () => {
