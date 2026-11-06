@@ -77,6 +77,7 @@ from baton.providers.acp.session import new_baton_instance
 from baton.providers.base import Binding, TurnContext, kill_child_sync
 from baton.providers.registry import build_provider, probe_install
 from baton.provision import config_layout_json
+from baton.skill_token import translate_prompt_blocks
 from baton.turn import TurnRunner, set_pdeathsig, watch_parent_die
 from baton.upstream.buffer import BufferOverflow, EventBuffer
 from baton.upstream.http import BindingClient, BindingHttpError
@@ -666,6 +667,11 @@ async def run_main(
 
     # 4. 等待 prompt 命令（server 收到 session_started 后下发；§2.2）
     _cmd_id, blocks = await runner.wait_prompt()
+
+    # 4.5 技能分词翻译（skill_token 模块头有完整说明）：首个 text 块的
+    # `/技能名` 按 provider 落实（zcode → $前缀）；无分词 / 校验不命中 /
+    # 无翻译目标 / 采集失败一律原样透传，不中断 turn
+    blocks = await translate_prompt_blocks(entry, provider_name, workdir, blocks)
 
     # 5. 执行 turn（stream / message 模式经 output_mode 切换）
     stop_reason: str
