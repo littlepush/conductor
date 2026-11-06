@@ -91,10 +91,13 @@ final class SettingsWindowTests: XCTestCase {
         XCTAssertGreaterThan(scroll.frame.height, 100, "Form 滚动区可见高度必须能放下表单内容")
     }
 
-    /// 边界：人为制造校验错误（端口超出 1–65535 范围），校验文案出现时窗口要自适应增高，
-    /// 按钮不能被挤出可视区（仍完整落在窗口内容范围内）。
+    /// 回归网（2026-11-06 设置窗口超高）：校验文案出现导致内容增高时，窗口高度
+    /// 保持稳定且不超过屏幕可用高度收敛出的上限，按钮区完整落在窗口内容范围内
+    /// （仍完整可点击）；表单内容超出窗口的部分在滚动区内滚动（按钮行在滚动区外）。
+    /// 前身（2026-10-31）断言「窗口自适应增高」——表单区块增多后增高会把按钮顶出
+    /// 屏幕外，改为「窗口稳定 + 内部滚动」语义。
     /// 注：§3.10 修订后「非回环无凭证」不再是错误，触发同场景改用端口超范围。
-    func testValidationErrorExpandsWindowAndKeepsButtonsVisible() throws {
+    func testValidationErrorKeepsWindowWithinScreenAndButtonsVisible() throws {
         let appState = makeAppState(storeURL: tempDir.appendingPathComponent("stand.json"))
         appState.openSettings()
         runRunLoop()
@@ -109,7 +112,14 @@ final class SettingsWindowTests: XCTestCase {
 
         XCTAssertNotNil(form.validation.firstMessage, "前置条件：校验错误应出现")
         let heightAfter = window.contentRect(forFrameRect: window.frame).height
-        XCTAssertGreaterThan(heightAfter, heightBefore, "校验文案出现时窗口应自适应增高")
+        XCTAssertEqual(heightAfter, heightBefore, "校验文案出现时窗口高度应保持稳定（不再跟随内容撑开）")
+        // 窗口高度不超过按本机屏幕收敛出的上限（不比屏幕高，按钮不会落到屏幕外）
+        let screenHeight = NSScreen.main?.visibleFrame.height ?? 0
+        XCTAssertLessThanOrEqual(
+            heightAfter,
+            SettingsWindowMetrics.maxContentHeight(screenHeight: screenHeight) + 1,
+            "窗口高度必须不超过屏幕可用高度收敛出的上限"
+        )
 
         // 按钮区（SwiftUI 按钮在本系统渲染为 HostingView 直属的子视图）必须完整落在
         // 窗口内容范围内——即没有被挤出可视区、仍然可点击。
@@ -122,12 +132,12 @@ final class SettingsWindowTests: XCTestCase {
                 "直属子视图 \(type(of: subview)) 必须完整落在窗口内容范围内"
             )
         }
-        // 滚动区内容不能被压出滚动条：文档高度不得超过滚动区可见高度
+        // 表单内容超出窗口高度时必须能滚动到全部区块（滚动是超出部分的承担方式）
         let scroll = try XCTUnwrap(firstScrollView(under: contentView))
-        XCTAssertLessThanOrEqual(
-            scroll.documentView?.frame.height ?? .infinity,
-            scroll.frame.height + 1,
-            "校验文案出现时表单不应被压出滚动条"
+        XCTAssertGreaterThan(
+            scroll.documentView?.frame.height ?? 0,
+            scroll.frame.height,
+            "表单内容高于窗口时滚动区必须处于可滚动状态（内容不被裁剪丢失）"
         )
     }
 

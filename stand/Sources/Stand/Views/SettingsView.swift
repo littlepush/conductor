@@ -105,53 +105,60 @@ struct SettingsView: View {
         }
     }
 
-    /// stand.json 全部字段：服务（host / port）、凭证（Basic 成对 + API Token）、行为开关。
+    /// stand.json 全部字段：服务（host / port）、凭证（Basic 成对 + API Token）、
+    /// 行为开关、LLM 会话标题（URL / Key / Model）。
     /// 密码与 token 用安全输入框，不回显明文。
     /// 区块标题：caption secondary（UI 迭代计划 §4.5）
+    ///
+    /// 高度语义（2026-11-06 设置窗口超高回归）：窗口高度按屏幕可用高度收敛
+    /// （SettingsWindowMetrics），表单内容超过窗口时在这里的滚动区内滚动，
+    /// 校验文案与按钮行在滚动区外、始终可见可点；Form 的 fixedSize 保留
+    /// 「按内容真实高度撑开窗口」的原行为——屏幕装得下时窗口正好装下全部表单，
+    /// 不出现滚动条。
     private var formFields: some View {
-        Form {
-            Section {
-                TextField("Host", text: $form.host)
-                TextField("Port", text: $form.port)
-            } header: {
-                sectionHeader("Service")
-            } footer: {
-                // 非回环地址 + 无凭证的暴露风险告知（§3.10）：只提示不阻断，
-                // 「应用」照常可用；配置任一凭证后这行消失
-                if let message = exposureWarning {
-                    Text(message)
+        ScrollView {
+            Form {
+                Section {
+                    TextField("Host", text: $form.host)
+                    TextField("Port", text: $form.port)
+                } header: {
+                    sectionHeader("Service")
+                } footer: {
+                    // 非回环地址 + 无凭证的暴露风险告知（§3.10）：只提示不阻断，
+                    // 「应用」照常可用；配置任一凭证后这行消失
+                    if let message = exposureWarning {
+                        Text(message)
+                    }
+                }
+                Section {
+                    TextField("Basic Auth Username", text: $form.authUser)
+                    SecureField("Basic Auth Password", text: $form.authPassword)
+                    SecureField("API Token", text: $form.apiToken)
+                } header: {
+                    sectionHeader("Credentials")
+                }
+                Section {
+                    TextField("Endpoint URL", text: $form.llmBaseUrl)
+                    SecureField("API Key", text: $form.llmApiKey)
+                    TextField("Model", text: $form.llmModel)
+                } header: {
+                    sectionHeader("Session Title LLM")
+                } footer: {
+                    // 语义：podium 给每个新建会话用这个端点生成简短标题；留空 = 保持
+                    // 首条消息截断的标题。配置写进 podium 的 llm.json，podium 每次
+                    // 创建会话时重新读取，所以保存即对下一个新会话生效、不需要重启。
+                    Text("Generates short titles for newly created sessions; leave empty to keep truncated first-prompt titles. Applies to the next session without restarting podium.")
+                }
+                Section {
+                    Toggle("Start podium when Conductor launches", isOn: $form.autoStartPodium)
+                    Toggle("Notify when a turn waits for input", isOn: $form.notifyWaitingHuman)
+                } header: {
+                    sectionHeader("Behavior")
                 }
             }
-            Section {
-                TextField("Basic Auth Username", text: $form.authUser)
-                SecureField("Basic Auth Password", text: $form.authPassword)
-                SecureField("API Token", text: $form.apiToken)
-            } header: {
-                sectionHeader("Credentials")
-            }
-            Section {
-                TextField("Endpoint URL", text: $form.llmBaseUrl)
-                SecureField("API Key", text: $form.llmApiKey)
-                TextField("Model", text: $form.llmModel)
-            } header: {
-                sectionHeader("Session Title LLM")
-            } footer: {
-                // 语义：podium 给每个新建会话用这个端点生成简短标题；留空 = 保持
-                // 首条消息截断的标题。配置写进 podium 的 llm.json，podium 每次
-                // 创建会话时重新读取，所以保存即对下一个新会话生效、不需要重启。
-                Text("Generates short titles for newly created sessions. Leave all three fields empty to keep truncated first-prompt titles. Applies to the next session without restarting podium.")
-            }
-            Section {
-                Toggle("Start podium when Conductor launches", isOn: $form.autoStartPodium)
-                Toggle("Notify when a turn waits for input", isOn: $form.notifyWaitingHuman)
-            } header: {
-                sectionHeader("Behavior")
-            }
+            .formStyle(.grouped)
+            .fixedSize(horizontal: false, vertical: true)
         }
-        .formStyle(.grouped)
-        // Form 在 macOS 上是贪婪容器：窗口初始高度为 0 时它会接受 0 高并被锁死，
-        // 导致设置窗口只显示按钮、表单空白。固定纵向理想尺寸，让窗口按内容真实高度撑开。
-        .fixedSize(horizontal: false, vertical: true)
     }
 
     /// 非回环地址 + 未配置任一凭证时的提示行文案（§3.10，纯函数在 StandKit 便于测试）；

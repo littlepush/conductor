@@ -1,4 +1,5 @@
 import AppKit
+import StandKit
 import SwiftUI
 
 /// 独立设置窗口的控制器（§4.13）。
@@ -29,8 +30,15 @@ final class SettingsWindowController {
             // NSWindow(contentViewController:) 创建那一刻 preferredContentSize 还是 (0,0)，
             // 全靠后续 fitting size 二次撑开窗口，时序上不可靠。这里显式给内容尺寸并设
             // 最小尺寸兜底，不依赖 AppKit 的异步撑开。
-            window.setContentSize(NSSize(width: 460, height: 505))
-            window.contentMinSize = NSSize(width: 460, height: 505)
+            // 高度按屏幕可用高度收敛（2026-11-06 设置窗口超高回归）：内容撑开的最大
+            // 高度不超过屏幕可见区域，超出部分由表单区域内部滚动承担——否则底部按钮
+            // 会被顶出屏幕外点不到。
+            let screenHeight = NSScreen.main?.visibleFrame.height
+            let minHeight = SettingsWindowMetrics.minContentHeight(screenHeight: screenHeight ?? 0)
+            let maxHeight = SettingsWindowMetrics.maxContentHeight(screenHeight: screenHeight ?? 0)
+            window.setContentSize(NSSize(width: SettingsWindowMetrics.contentWidth, height: minHeight))
+            window.contentMinSize = NSSize(width: SettingsWindowMetrics.contentWidth, height: minHeight)
+            window.contentMaxSize = NSSize(width: SettingsWindowMetrics.contentWidth, height: maxHeight)
             // 关窗只隐藏不销毁，重开时复用
             window.isReleasedWhenClosed = false
             window.center()
