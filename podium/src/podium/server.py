@@ -78,6 +78,7 @@ from podium.appkeys import (
     KEY_SPAWN_ENV,
     KEY_STORE,
     KEY_TERMINAL,
+    KEY_TITLE_TASKS,
     KEY_TURN_MANAGER,
     KEY_WEBROOT,
     KEY_WS_BATON_CONNS,
@@ -241,6 +242,7 @@ async def _lifecycle(app: web.Application) -> None:
     app[KEY_STORE] = store
     app[KEY_BUS] = bus
     app[KEY_METADATA] = metadata_service
+    app[KEY_TITLE_TASKS] = set()
     app[KEY_EXTENSIONS] = extensions
     app[KEY_PROVISIONING] = provisioning
     app[KEY_TURN_MANAGER] = turn_manager

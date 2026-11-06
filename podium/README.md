@@ -71,6 +71,31 @@ podium v0.1.0 started
 终端通道（`/ws/terminal`）没有专属开关，默认开启——鉴权跟随上表凭证
 配置，未配置凭证时详见下方「鉴权」一节的显著警告。
 
+### 会话标题 LLM 生成（llm.json）
+
+配置文件 `$PODIUM_HOME/llm.json`（默认 `$HOME/.conductor/podium/llm.json`）
+存在且字段齐全时，每个新建会话（仅第一次创建，追加 turn 不触发）由这个
+自建 LLM 端点在后台生成简短标题，覆盖「首条消息截断 50 字符」的默认标题；
+有生成能力的 provider 推送自己的标题时以 provider 为准（先到则 LLM 结果
+丢弃、后到仍覆盖），用户手动改名始终最高优先。文件内容：
+
+```json
+{
+  "base_url": "https://llm.example.com/v1",
+  "api_key": "sk-...",
+  "model": "test-model"
+}
+```
+
+- `base_url` 写基址（自动补 `/chat/completions`）或完整端点地址均可，
+  请求为 OpenAI 兼容 `/chat/completions` 形态；
+- `api_key` 可为空或省略（免鉴权网关不发 Authorization 头）；
+- 文件缺失 / 损坏 / `base_url` 与 `model` 没配齐 = 关闭标题生成，保持
+  截断标题，会话本身不受影响；删除文件即关闭；
+- podium **每次创建会话时重新读取**这个文件：mac 上在 stand 设置窗口的
+  「Session Title LLM」区块填写，保存即对下一个新会话生效，不需要重启
+  podium；Linux / 手工部署直接编辑本文件，效果相同。
+
 ### Web 界面静态托管（W4 / W12）
 
 Web 界面由 workspace 成员 musical 提供（React + Vite 构建，产物安装为

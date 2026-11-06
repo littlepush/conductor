@@ -279,6 +279,26 @@ class Store:
         await self._commit()
         return cursor.rowcount > 0
 
+    async def apply_llm_title(self, session_id: str, title: str) -> bool:
+        """Apply the LLM title generated at session creation (the podium llm.json path).
+
+        Only overwrites the truncated derived title (title_source='derived'):
+        a provider title that arrived first ('provider') or a manual rename
+        ('user') wins by the title_source conditions, so this is a no-op in
+        both cases; when this lands first, a later provider title still
+        overwrites it through apply_provider_title (that statement allows
+        overwriting 'llm'). Identical titles are a no-op. updated_at is not
+        refreshed (same convention as renaming). Returns True when the title
+        actually changed.
+        """
+        cursor = await self._conn.execute(
+            "UPDATE sessions SET title = ?, title_source = 'llm'"
+            " WHERE session_id = ? AND title_source = 'derived' AND title != ?",
+            (title, session_id, title),
+        )
+        await self._commit()
+        return cursor.rowcount > 0
+
     async def touch_session_activity(self, session_id: str, ts: str) -> None:
         """Refresh the session's updated_at (unified reading: the most recent task activity time).
 

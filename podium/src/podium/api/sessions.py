@@ -26,6 +26,7 @@ from podium.api.serializers import (
 )
 from podium.appkeys import KEY_CONFIG, KEY_STORE, KEY_TURN_MANAGER
 from podium.ids import new_session_id, now_ts
+from podium.llm_title import schedule_session_title
 from podium.turn_manager import InvalidPromptBlock, OrchestrationPublishError, StagingFileMissing
 from podium.uploads import UploadNameConflict, UploadStore
 
@@ -89,6 +90,8 @@ async def create_session(request: web.Request) -> web.Response:
     except UploadNameConflict as exc:
         # The duplicate-name deduplication within the session directory keeps failing (an anomalous directory, not a problem of the request itself)
         return error_response(500, "internal", str(exc))
+    # 自建 LLM 端点生成会话标题（仅在第一次创建会话时；失败只影响标题，不影响本次请求）
+    schedule_session_title(request.app, session_id=session_id, blocks=blocks)
     return web.json_response(
         {"session_id": session_id, "turn_id": ctx.turn_id, "status": "pending"}, status=202
     )

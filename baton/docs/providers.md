@@ -366,6 +366,15 @@ cs_01m6pd39 会话实测），没有这条结算显示端会永远显示"进行�
     compaction 状态的私有载体（`_meta` 里塞 `{status, messageId, reason}`，
     不带 title）——ACP 通道没有标题概念，baton 侧无需也无法为其采集标题。
 
+- 统一生成方案（2026-11-06 定，podium 侧实现）：kimi 无头模式没有生成
+  触发点、opencode 通道没有标题概念，依赖 provider 生成标题覆盖不了全部
+  provider。podium 改为在创建会话时用自建 LLM 端点（`$PODIUM_HOME/llm.json`
+  配置）统一生成简短标题，全 provider 一致；有生成能力的 provider 标题
+  （zcode 的 `generated` / kimi 经 state.json 读回的 `generated`）以
+  provider 为准——provider 先到则 LLM 结果丢弃，LLM 先到则 provider 后到
+  仍覆盖（到达顺序由 podium 的 `title_source` 条件决定，见 podium api.md
+  §4.1 / §4.3）。baton 侧无改动，本节的推送过滤与读回逻辑保持原样。
+
 ### 实测记录（本机，2026-10-17）
 
 环境：macOS arm64，桌面 3.15.3，CLI `/Applications/ZCode.app/Contents/Resources/glm/zcode.cjs`，

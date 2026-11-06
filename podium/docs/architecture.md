@@ -49,6 +49,7 @@ podium/
 │   ├── ids.py                # ULID（与 baton 同规格独立实现）+ cs_/tn_/cmd_/sub_/qu_ 前缀
 │   ├── logging_setup.py      # 轮转文件日志 + 人类可读启动信息 + 访问日志（不含查询串）
 │   ├── metadata_service.py   # provider metadata 采集编排（缓存 / 合并 / 兜底）
+│   ├── llm_title.py          # 会话标题 LLM 生成（2026-11-06）：llm.json 每次创建会话时重新读取 + OpenAI 兼容 /chat/completions 客户端 + 创建期后台任务；title_source='llm' 只覆盖截断派生标题，provider 标题或用户改名先到则丢弃（api.md §4.1/§4.3）
 │   ├── extensions.py         # 扩展配置的文件存储（api.md §19）：skills 包解包校验 / 全量替换 / 读取；staging 暂存目录生命周期与启动清理
 │   ├── provisioning.py       # 扩展配置同步编排（api.md §21）：取布局（metadata config_layout）→ manifest 计算（拼接 / 覆盖机制 / ledger 差集 / 清理指令）→ 暂存材料 → spawn baton sync → 结果入库 → ledger 按 (provider, kind) 记账；互斥 + 待重跑合并
 │   ├── serializers.py        # 行序列化（DB 行 → API/推送帧；internal 与 api 共用）
@@ -266,6 +267,10 @@ pause 等待（步骤声明 `on_human_request: "pause"`）：baton 挂起上报
 > - 11 → 12（2026-11-06，扩展配置统一管理）：新增 `mcp_servers` /
 >   `agents_md_sections` / `skills` / `custom_agents` / `provision_ledger` /
 >   `sync_runs` 六表（api.md §17–§21）。纯新表，不碰存量数据。
+> - 12 之后（2026-11-06，会话标题 LLM 生成）：**无 schema 变更**——
+>   `sessions.title_source` 是自由文本列，新增取值 `'llm'`（自建 LLM 端点在
+>   创建会话时后台生成的标题，只覆盖 `'derived'`；api.md §4.1/§4.3），
+>   配置在 `$PODIUM_HOME/llm.json` 文件（不在数据库）。
 
 | 数据 | 写入时机 | 说明 |
 | --- | --- | --- |

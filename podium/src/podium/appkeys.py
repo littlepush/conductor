@@ -24,6 +24,9 @@ KEY_QUEUE_MANAGER: web.AppKey = web.AppKey("podium.queue_manager", object)
 KEY_TURN_CTX: web.AppKey = web.AppKey("podium.turn_ctx", object)
 KEY_SPAWN_ENV: web.AppKey[dict[str, str]] = web.AppKey("podium.spawn_env", dict[str, str])
 KEY_METADATA: web.AppKey = web.AppKey("podium.metadata", object)
+# 创建会话时 LLM 标题生成的后台任务集合（只为了持有引用、防止任务跑到一半被回收；
+# 每个任务完成时自行把自己移除，见 llm_title.schedule_session_title）
+KEY_TITLE_TASKS: web.AppKey = web.AppKey("podium.title_tasks", set)
 KEY_WEBROOT: web.AppKey[Path] = web.AppKey("podium.webroot", Path)
 KEY_TERMINAL: web.AppKey = web.AppKey("podium.terminal", object)
 # 扩展配置统一管理（api.md §17–§21）：技能包 / staging 目录管理 + 同步编排
