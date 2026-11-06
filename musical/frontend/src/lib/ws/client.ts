@@ -19,6 +19,7 @@ import type { ServerEntry, Turn } from "../api/types";
 import { EventDeduper } from "./events";
 import type { BatonEvent, ClientFrame, ServerFrame } from "./frames";
 import { buildWsUrl } from "./frames";
+import { WsHeartbeat } from "./heartbeat";
 import { PollChannel } from "./polling";
 import { QueueSnapshotSync } from "./queueSync";
 
@@ -80,6 +81,9 @@ class ServerWsConnection {
   private reconnectAttempts = 0;
   private reconnectTimer: ReturnType<typeof setTimeout> | null = null;
   private disposed = false;
+  /** 心跳保活（lib/ws/heartbeat.ts）：空闲连接保持流量，防休眠 / NAT / 代理
+   *  空闲超时静默掐断；ping 无应答提前判死，触发快速重连（不等 TCP 超时）。 */
+  private readonly heartbeat = new WsHeartbeat();
 
   constructor(
     private readonly server: ServerEntry,
@@ -152,6 +156,7 @@ class ServerWsConnection {
   /** 全部退订：关连接、清定时器、从注册表移除。 */
   private dispose(): void {
     this.disposed = true;
+    this.heartbeat.stop();
     if (this.reconnectTimer !== null) {
       clearTimeout(this.reconnectTimer);
       this.reconnectTimer = null;
@@ -159,7 +164,7 @@ class ServerWsConnection {
     if (this.ws) {
       const ws = this.ws;
       this.ws = null;
-      // 正常退订关闭（不是断线）：不再重连
+      // 正常退订关闭（不是断线）：不再重连，也不广播连接状态
       ws.onclose = null;
       ws.onerror = null;
       ws.close();
@@ -174,13 +179,25 @@ class ServerWsConnection {
     }
     const WSImpl = this.options.WebSocketImpl ?? WebSocket;
     this.options.onConnectionChange?.("connecting");
+    notifyConnectionState(this.server.id, "connecting");
     const ws = new WSImpl(buildWsUrl(this.server, "/ws/client"));
     this.ws = ws;
-    // 注意：暂不发 ping（api.md §7 列了 ping→pong，但服务端无空闲超时关闭逻辑），
-    // 心跳留待真实部署需要时再补——若日后经反向代理部署出现周期性断连，先查代理空闲超时
+    // 心跳保活（api.md §7 ping→pong）：此前注释「暂不发 ping、留待真实部署
+    // 需要」的顾虑已被现实推翻——休眠 / NAT / 反向代理的空闲超时会静默掐断
+    // 空闲 WS（2026-11-06 用户反馈终端断开无提示的根因）。心跳既保活，也让
+    // 死链路尽早被发现主动重连，不等浏览器 TCP 自身的超时。
     ws.onopen = () => {
       this.reconnectAttempts = 0;
+      this.heartbeat.start(
+        () => {
+          if (this.isOpen && this.ws) {
+            this.ws.send(JSON.stringify({ frame: "ping" }));
+          }
+        },
+        () => this.handleDeadLink(),
+      );
       this.options.onConnectionChange?.("open");
+      notifyConnectionState(this.server.id, "open");
       // 重连成功：重新订阅全部会话，然后逐会话补洞 + 队列快照重建
       for (const sessionId of this.sessions.keys()) {
         this.sendSubscribe(sessionId);
@@ -188,16 +205,44 @@ class ServerWsConnection {
       }
     };
     ws.onmessage = (message: MessageEvent<string>) => {
+      // 对端来帧即链路活跃（pong / 业务帧都算，见 heartbeat.ts 判活口径）
+      this.heartbeat.noteActivity();
       this.handleMessage(message.data);
     };
     ws.onerror = () => {
       this.options.onError?.(new Error("WebSocket 连接出错"));
     };
     ws.onclose = () => {
+      this.heartbeat.stop();
       this.ws = null;
       this.options.onConnectionChange?.("closed");
+      notifyConnectionState(this.server.id, "closed");
       this.scheduleReconnect();
     };
+  }
+
+  /**
+   * 心跳判死（ping 无应答）：链路已死，但浏览器可能要等 TCP 自身超时（数分钟）
+   * 才触发 onclose。摘掉回调主动走断线路径，让重连退避立刻起步。
+   */
+  private handleDeadLink(): void {
+    const ws = this.ws;
+    if (!ws || this.disposed) {
+      return;
+    }
+    ws.onopen = null;
+    ws.onmessage = null;
+    ws.onerror = null;
+    ws.onclose = null;
+    try {
+      ws.close();
+    } catch {
+      // 已死的连接 close 抛错可忽略
+    }
+    this.ws = null;
+    this.options.onConnectionChange?.("closed");
+    notifyConnectionState(this.server.id, "closed");
+    this.scheduleReconnect();
   }
 
   private sendSubscribe(sessionId: string): void {
@@ -241,6 +286,9 @@ class ServerWsConnection {
             subscription.subId = frame.sub_id;
           }
         }
+        return;
+      case "pong":
+        // 心跳应答：链路活跃标记已在 onmessage 入口处理，无业务载荷
         return;
       case "error":
         this.options.onError?.(new Error(`${frame.code}: ${frame.message}`));
@@ -645,6 +693,44 @@ class ServerWsConnection {
 /** 每服务器一条连接的注册表（懒建立，引用计数归零后移除）。 */
 const connections = new Map<string, ServerWsConnection>();
 
+/**
+ * 每服务器连接状态的广播注册表。订阅的 options 回调（onConnectionChange）只在
+ * 建连那一刻被捕获一次——同一服务器的连接被多个会话实例共享，后来的订阅者拿
+ * 不到它；页面级的断线提示（useConnectionOffline）统一从这里消费状态变化。
+ */
+const connectionListeners = new Map<string, Set<(state: ConnectionState) => void>>();
+/** 各服务器最近一次连接状态（hook 挂载时取初值，避免错过挂载前发生的断线）。 */
+const lastConnectionStates = new Map<string, ConnectionState>();
+
+/** 订阅某服务器的连接状态变化；返回退订函数。 */
+export function onConnectionState(
+  serverId: string,
+  listener: (state: ConnectionState) => void,
+): () => void {
+  let set = connectionListeners.get(serverId);
+  if (!set) {
+    set = new Set();
+    connectionListeners.set(serverId, set);
+  }
+  set.add(listener);
+  return () => {
+    set.delete(listener);
+    if (set.size === 0) {
+      connectionListeners.delete(serverId);
+    }
+  };
+}
+
+/** 某服务器最近一次的连接状态（从未建连过返回 null）。 */
+export function lastConnectionState(serverId: string): ConnectionState | null {
+  return lastConnectionStates.get(serverId) ?? null;
+}
+
+function notifyConnectionState(serverId: string, state: ConnectionState): void {
+  lastConnectionStates.set(serverId, state);
+  connectionListeners.get(serverId)?.forEach((listener) => listener(state));
+}
+
 function getConnection(server: ServerEntry, options: SubscribeOptions): ServerWsConnection {
   let connection = connections.get(server.id);
   if (!connection) {
@@ -683,6 +769,8 @@ export function connectionCount(): number {
 /** 清空连接注册表（测试用）。 */
 export function resetConnectionsForTest(): void {
   connections.clear();
+  connectionListeners.clear();
+  lastConnectionStates.clear();
 }
 
 /**

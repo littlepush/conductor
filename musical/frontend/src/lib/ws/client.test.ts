@@ -6,9 +6,12 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { ServerEntry } from "../api/types";
 import type { ClientFrame } from "./frames";
 import { buildWsUrl } from "./frames";
+import { PING_INTERVAL_MS } from "./heartbeat";
 import {
   connectionCount,
   ensureTurnHistoryFor,
+  lastConnectionState,
+  onConnectionState,
   resetConnectionsForTest,
   resyncQueueForSession,
   subscribeSession,
@@ -231,6 +234,86 @@ describe("WS 连接行为", () => {
     const second = FakeWebSocket.instances[1];
     second.doOpen();
     expect(second.sent.some((data) => data.includes('"subscribe"'))).toBe(true);
+    channel.close();
+  });
+});
+
+describe("WS 心跳保活与连接状态广播（2026-11-06 用户反馈：断网静默断开无提示）", () => {
+  it("连接打开后定期发 ping（api.md §7 ping→pong），pong 判活不重连", async () => {
+    vi.useFakeTimers();
+    const server = makeServer({ type: "none" });
+    const channel = subscribeSession(server, "cs_x", () => {}, { WebSocketImpl: FakeWebSocket as never });
+    const ws = FakeWebSocket.instances[0];
+    ws.doOpen();
+    await vi.advanceTimersByTimeAsync(PING_INTERVAL_MS);
+    expect(ws.sent).toContain(JSON.stringify({ frame: "ping" }));
+    ws.receive({ frame: "pong" });
+    await vi.advanceTimersByTimeAsync(PING_INTERVAL_MS);
+    expect(ws.sent.filter((data) => data === JSON.stringify({ frame: "ping" }))).toHaveLength(2);
+    expect(FakeWebSocket.instances).toHaveLength(1);
+    channel.close();
+  });
+
+  it("ping 无应答判死：不等 TCP 超时，主动断开并按退避重连", async () => {
+    vi.useFakeTimers();
+    const server = makeServer({ type: "none" });
+    const channel = subscribeSession(server, "cs_x", () => {}, {
+      WebSocketImpl: FakeWebSocket as never,
+      backoffBaseMs: 100,
+      backoffMaxMs: 1000,
+    });
+    const first = FakeWebSocket.instances[0];
+    first.doOpen();
+    await vi.advanceTimersByTimeAsync(PING_INTERVAL_MS);
+    expect(first.sent).toContain(JSON.stringify({ frame: "ping" }));
+    // 上一轮 ping 无回帧 → 判死：连接被主动关闭
+    await vi.advanceTimersByTimeAsync(PING_INTERVAL_MS);
+    expect(first.closed).toBe(true);
+    // 退避后重连，新连接继续心跳保活
+    await vi.advanceTimersByTimeAsync(150);
+    expect(FakeWebSocket.instances).toHaveLength(2);
+    const second = FakeWebSocket.instances[1];
+    second.doOpen();
+    await vi.advanceTimersByTimeAsync(PING_INTERVAL_MS);
+    expect(second.sent).toContain(JSON.stringify({ frame: "ping" }));
+    channel.close();
+  });
+
+  it("onConnectionState 广播断线与恢复；lastConnectionState 记录最近状态", () => {
+    const server = makeServer({ type: "none" });
+    const states: string[] = [];
+    const unsubscribe = onConnectionState(server.id, (state) => states.push(state));
+    expect(lastConnectionState(server.id)).toBeNull();
+
+    const channel = subscribeSession(server, "cs_x", () => {}, { WebSocketImpl: FakeWebSocket as never });
+    const ws = FakeWebSocket.instances[0];
+    ws.doOpen();
+    expect(states).toEqual(["connecting", "open"]);
+    ws.doClose();
+    expect(states).toEqual(["connecting", "open", "closed"]);
+    expect(lastConnectionState(server.id)).toBe("closed");
+
+    unsubscribe();
+    // 退订后不再收到广播，但最近状态仍在（晚挂载的 hook 取初值用）
+    expect(lastConnectionState(server.id)).toBe("closed");
+    channel.close();
+  });
+
+  it("同一服务器的多个订阅共享状态广播（多实例页面各拿各的回调）", () => {
+    const server = makeServer({ type: "none" });
+    const firstStates: string[] = [];
+    const secondStates: string[] = [];
+    const unsubscribeFirst = onConnectionState(server.id, (state) => firstStates.push(state));
+    const unsubscribeSecond = onConnectionState(server.id, (state) => secondStates.push(state));
+
+    const channel = subscribeSession(server, "cs_x", () => {}, { WebSocketImpl: FakeWebSocket as never });
+    FakeWebSocket.instances[0].doOpen();
+    FakeWebSocket.instances[0].doClose();
+    expect(firstStates).toEqual(["connecting", "open", "closed"]);
+    expect(secondStates).toEqual(["connecting", "open", "closed"]);
+
+    unsubscribeFirst();
+    unsubscribeSecond();
     channel.close();
   });
 });

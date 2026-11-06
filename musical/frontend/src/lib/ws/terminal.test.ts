@@ -1,9 +1,11 @@
 // TerminalSession 帧协议测试（api.md §16.1）：hello/input/resize/output/exit/error、
-// Basic 型服务器不可用、尺寸合法性、断线状态。
+// Basic 型服务器不可用、尺寸合法性、断线状态；心跳保活与断线归因（2026-11-06
+// 用户反馈：断开无提示）。
 
-import { describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import type { ServerEntry } from "../api/types";
+import { PING_INTERVAL_MS } from "./heartbeat";
 import { isValidPtySize, TerminalSession, type TerminalHello } from "./terminal";
 
 const SERVER: ServerEntry = {
@@ -179,5 +181,124 @@ describe("isValidPtySize", () => {
     expect(isValidPtySize(1000, 40)).toBe(false);
     expect(isValidPtySize(80.5, 40)).toBe(false);
     expect(isValidPtySize(80, -1)).toBe(false);
+  });
+});
+
+describe("TerminalSession 心跳保活与断线归因", () => {
+  beforeEach(() => {
+    vi.useFakeTimers();
+  });
+
+  afterEach(() => {
+    vi.useRealTimers();
+  });
+
+  /** 建连并走到 open（onopen + hello），心跳起跑。 */
+  function openSession(handlers = {}) {
+    const made = makeSession(handlers);
+    made.session.connect();
+    made.ws().onopen?.();
+    made.ws().serverSends({ frame: "hello", version: "0.1.0", protocol: 1, pid: 1 });
+    return made;
+  }
+
+  it("open 后定期发 ping（api.md §16 ping→pong），pong 判活继续下一轮", () => {
+    const { session, ws } = openSession();
+    for (let round = 0; round < 3; round += 1) {
+      vi.advanceTimersByTime(PING_INTERVAL_MS);
+      ws().serverSends({ frame: "pong" });
+    }
+    expect(ws().sent).toEqual([
+      JSON.stringify({ frame: "ping" }),
+      JSON.stringify({ frame: "ping" }),
+      JSON.stringify({ frame: "ping" }),
+    ]);
+    expect(session.currentState).toBe("open");
+    session.close();
+  });
+
+  it("hello 前（PTY 未就绪）不发 ping", () => {
+    const { session, ws } = makeSession();
+    session.connect();
+    ws().onopen?.();
+    vi.advanceTimersByTime(PING_INTERVAL_MS * 2);
+    expect(ws().sent).toHaveLength(0);
+    session.close();
+  });
+
+  it("pong 回帧判活：持续 pong 不误杀", () => {
+    const { session, ws } = openSession();
+    for (let round = 0; round < 5; round += 1) {
+      vi.advanceTimersByTime(PING_INTERVAL_MS);
+      ws().serverSends({ frame: "pong" });
+    }
+    expect(session.currentState).toBe("open");
+    session.close();
+  });
+
+  it("output 等业务帧同样判活（有流量的连接不心跳也不误杀）", () => {
+    const { session, ws } = openSession();
+    for (let round = 0; round < 3; round += 1) {
+      vi.advanceTimersByTime(PING_INTERVAL_MS);
+      ws().serverSends({ frame: "output", data: "x" });
+    }
+    expect(session.currentState).toBe("open");
+    session.close();
+  });
+
+  it("ping 无应答（链路死亡）：报 connection lost 并主动断开", () => {
+    const onError = vi.fn();
+    const onStateChange = vi.fn();
+    const { session, ws } = openSession({ onError, onStateChange });
+    vi.advanceTimersByTime(PING_INTERVAL_MS);
+    expect(ws().sent).toHaveLength(1);
+    // 无任何回帧 → 判死：归因一次、状态转 closed、不再发 ping
+    vi.advanceTimersByTime(PING_INTERVAL_MS);
+    expect(onError).toHaveBeenCalledOnce();
+    expect(onError).toHaveBeenCalledWith("connection lost — network interrupted or server offline");
+    expect(session.currentState).toBe("closed");
+    expect(onStateChange).toHaveBeenLastCalledWith("closed");
+    vi.advanceTimersByTime(PING_INTERVAL_MS * 2);
+    expect(ws().sent).toHaveLength(1);
+  });
+
+  it("TCP 静默掐断（无 exit 直接 close）：onclose 兜底报 connection lost", () => {
+    const onError = vi.fn();
+    const { session, ws } = openSession({ onError });
+    ws().close();
+    expect(onError).toHaveBeenCalledWith("connection lost — network interrupted or server offline");
+    expect(session.currentState).toBe("closed");
+  });
+
+  it("exit 后服务端关连接：正常退出路径不归因为断线", () => {
+    const onExit = vi.fn();
+    const onError = vi.fn();
+    const { session, ws } = openSession({ onExit, onError });
+    ws().serverSends({ frame: "exit", code: 0 });
+    ws().close();
+    expect(onExit).toHaveBeenCalledWith(0);
+    expect(onError).not.toHaveBeenCalled();
+    expect(session.currentState).toBe("closed");
+  });
+
+  it("主动 close（挂断 / 卸载）不触发断线归因", () => {
+    const onError = vi.fn();
+    const { session } = openSession({ onError });
+    session.close();
+    expect(onError).not.toHaveBeenCalled();
+    expect(session.currentState).toBe("closed");
+  });
+
+  it("断线归因后 reconnect：归因状态清零，新连接可正常报错", () => {
+    const onError = vi.fn();
+    const { session, ws } = openSession({ onError });
+    ws().close();
+    expect(onError).toHaveBeenCalledTimes(1);
+    session.reconnect();
+    ws().onopen?.();
+    // 新连接被掐断同样能再报一次（每次连接独立归因）
+    ws().close();
+    expect(onError).toHaveBeenCalledTimes(2);
+    expect(onError).toHaveBeenLastCalledWith("connection lost — network interrupted or server offline");
   });
 });

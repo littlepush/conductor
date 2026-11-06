@@ -14,9 +14,17 @@
 //   S→C output {data}                     PTY 输出
 //   S→C exit {code}                       子进程退出，随后服务端关连接
 //   S→C error {code, message}             protocol_error 连接保持
+//   C→S ping {}                           心跳（WsHeartbeat），S→C 回 pong
+//
+// 断线归因（2026-11-06 用户反馈：断开无提示）：TCP 被休眠 / NAT / 代理空闲
+// 超时静默掐断时只会触发 onclose，此前仅静默置 closed，界面冻结、按键被丢。
+// 现在这类断线一律经 onError 上报「connection lost…」（心跳判死主动断开 /
+// onclose 兜底两个入口），界面据此出断线横幅；exit 帧的正常退出路径不归因，
+// 横幅仍显示「session ended · code N」。
 
 import type { ServerEntry } from "../api/types";
 import { buildWsUrl } from "./frames";
+import { WsHeartbeat } from "./heartbeat";
 
 /** hello 帧内容（pid 展示与排障用）。 */
 export interface TerminalHello {
@@ -43,6 +51,9 @@ export interface TerminalSessionOptions {
   WebSocketImpl?: typeof WebSocket;
 }
 
+/** 断线归因文案（心跳判死 / onclose 兜底共用，界面横幅直接展示）。 */
+const CONNECTION_LOST_MESSAGE = "connection lost — network interrupted or server offline";
+
 /** PTY 窗口尺寸合法域（api.md §16.1：1–999 整数，否则 protocol_error） */
 export function isValidPtySize(cols: number, rows: number): boolean {
   const ok = (value: number) => Number.isInteger(value) && value >= 1 && value <= 999;
@@ -53,6 +64,12 @@ export class TerminalSession {
   private ws: WebSocket | null = null;
   private state: TerminalState = "closed";
   private readonly WebSocketImpl: typeof WebSocket;
+  /** 心跳保活（见文件头）：hello 转 open 后起跑，收到任意帧判活。 */
+  private readonly heartbeat = new WsHeartbeat();
+  /** 收到过 exit 帧：正常退出路径（服务端随后关连接，不算断线）。 */
+  private sawExit = false;
+  /** 断线已归因：onError 只报一次，防 onerror + onclose 双重上报。 */
+  private lostReported = false;
 
   constructor(
     private readonly server: ServerEntry,
@@ -69,6 +86,9 @@ export class TerminalSession {
   /** 建连（重复调用先关旧连接；Basic 型服务器直接报错不建连）。 */
   connect(): void {
     this.close();
+    // 新连接的归因状态清零（reconnect = 新终端）
+    this.sawExit = false;
+    this.lostReported = false;
     if (this.server.auth.type === "basic") {
       this.handlers.onError?.(
         "terminal unavailable: browser WebSocket cannot carry Basic auth — use Token auth for this server",
@@ -85,11 +105,20 @@ export class TerminalSession {
     };
     ws.onmessage = (event) => this.handleMessage(event);
     ws.onerror = () => {
+      // 建连失败等：标记已归因，随后的 onclose 不再重复报 connection lost
+      this.lostReported = true;
       this.handlers.onError?.("terminal connection failed");
     };
     ws.onclose = () => {
+      this.heartbeat.stop();
       if (this.state !== "closed") {
         this.setState("closed");
+      }
+      // 非正常退出路径的断线（没收到过 exit、也没归因过）：TCP 被静默掐断，
+      // 显式上报——这是断线横幅的来源之一，没有它界面只会无声冻结
+      if (!this.sawExit && !this.lostReported) {
+        this.lostReported = true;
+        this.handlers.onError?.(CONNECTION_LOST_MESSAGE);
       }
       this.ws = null;
     };
@@ -102,6 +131,7 @@ export class TerminalSession {
 
   /** 断开并回收（服务端随之 SIGHUP/SIGTERM 回收子进程）。 */
   close(): void {
+    this.heartbeat.stop();
     const ws = this.ws;
     this.ws = null;
     if (ws) {
@@ -137,7 +167,19 @@ export class TerminalSession {
     this.handlers.onStateChange?.(state);
   }
 
+  /** 链路死亡归因：报一次 onError 并主动断开（界面据此出断线横幅）。 */
+  private reportLost(): void {
+    if (this.lostReported) {
+      return;
+    }
+    this.lostReported = true;
+    this.handlers.onError?.(CONNECTION_LOST_MESSAGE);
+    this.close();
+  }
+
   private handleMessage(event: MessageEvent): void {
+    // 对端来帧即链路活跃（pong / output 都算，见 heartbeat.ts 判活口径）
+    this.heartbeat.noteActivity();
     let frame: unknown;
     try {
       frame = JSON.parse(String(event.data));
@@ -149,11 +191,24 @@ export class TerminalSession {
     switch (record.frame) {
       case "hello": {
         this.setState("open");
+        // 心跳从 open 起跑（连接建立但 PTY 未就绪的窗口不发 ping）
+        this.heartbeat.start(
+          () => {
+            if (this.state === "open" && this.ws) {
+              this.ws.send(JSON.stringify({ frame: "ping" }));
+            }
+          },
+          () => this.reportLost(),
+        );
         this.handlers.onHello?.({
           version: typeof record.version === "string" ? record.version : "",
           protocol: typeof record.protocol === "number" ? record.protocol : 0,
           pid: typeof record.pid === "number" ? record.pid : 0,
         });
+        break;
+      }
+      case "pong": {
+        // 链路活跃标记已在 handleMessage 入口处理，无业务载荷
         break;
       }
       case "output": {
@@ -163,6 +218,8 @@ export class TerminalSession {
         break;
       }
       case "exit": {
+        // 正常退出路径：随后的 onclose 不再归因为断线
+        this.sawExit = true;
         const code = typeof record.code === "number" ? record.code : 0;
         this.handlers.onExit?.(code);
         break;

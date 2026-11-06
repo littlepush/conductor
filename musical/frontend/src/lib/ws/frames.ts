@@ -102,6 +102,11 @@ export interface ErrorFrame {
   message: string;
 }
 
+/** S→C pong 帧：心跳应答（api.md §7：C→S ping 的回帧，仅作链路活跃标记）。 */
+export interface PongFrame {
+  frame: "pong";
+}
+
 /** 服务端发来的全部帧形态。 */
 export type ServerFrame =
   | HelloFrame
@@ -112,7 +117,8 @@ export type ServerFrame =
   | JobFrame
   | QueueFrame
   | SessionTitleFrame
-  | ErrorFrame;
+  | ErrorFrame
+  | PongFrame;
 
 /** 推给上层消费者（S2 时间线）的帧：五类时间线业务帧 + 会话标题帧（元数据，不进时间线归约）。 */
 export type ClientFrame =
