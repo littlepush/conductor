@@ -26,6 +26,28 @@ zcode 的 full access 语义 = 执行模式词表中的 `yolo`（会话创建默
 即启动自检失败退出码 2）。`providers list` 对 zcode 列出的是解析出的完整启动
 链路（node 解释器、CLI 入口、provider 表路径），不可用时列出整条候选链。
 
+## 技能分词处理（`/技能名` → provider 方言）
+
+musical 输入框支持以 `/技能名` 开头编写消息（用户的原始输入），文本原样经
+podium 存储与下发。baton 在收到 prompt 命令后、调用 agent 前，对**首个 text
+块开头的 `/分词`** 做两步处理（实现：`src/baton/skill_token.py`，run 主流程
+在 `wait_prompt()` 之后接入）：
+
+1. **成员校验**：复用 metadata 的磁盘扫描通道（channel 名以 `-fs` 结尾，即
+   zcode-fs / kimi-fs，纯目录读取；主通道与 opencode-server 通道要 spawn
+   进程，不在本层成本范围），名字在真实技能清单中才算技能分词。仅当出现
+   候选分词时才扫描一次；构建 / 采集失败视为不命中，**不中断 turn**。
+2. **按 provider 翻译**：
+
+| provider | 处理 | 说明 |
+| --- | --- | --- |
+| zcode | `/name` → `$name` | `$` 前缀是 zcode 会话内既有技能语法（见 metadata/zcode_fs.py 模块头） |
+| opencode / kimi / exec | 原样透传 | 暂无确认的会话内技能语法；映射确认后在 `skill_token.TRANSLATIONS` 登记，前端与 podium 无需再动 |
+
+非技能名（如 `/etc/hosts`）不命中校验，原样透传。翻译只影响发给 agent 的
+调用内容，**不回写事件与存储**——时间线 `user_input` 与 podium 数据库里
+始终是用户原文。
+
 ## 可执行文件的解析与部署要求
 
 baton 启动 provider 时要能找到它的可执行文件。解析顺序固定三层（2026-10-22

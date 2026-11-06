@@ -107,6 +107,12 @@ podium 按 turn spawn baton 时生成一次性随机令牌（256 位熵），经
 - `prompt[]` 只允许 `{"type":"text"}` 与 `{"type":"resource_link"}` 两类块
   （附件 = server 落盘 + prompt 内本地地址引用，决策 15）；出现其他块类型即
   server 违约 → error（`bad_params`），baton 继续等待合法 prompt。
+- text 块允许以 `/技能名` 开头（musical 输入框 `/` 技能选择的产物，用户的
+  原始输入）：baton 收到后对首个 text 块开头的分词做成员校验并按 provider
+  翻译（zcode 改写为 `$技能名`，其余 provider 原样透传；非技能名一律透传）。
+  翻译只影响发给 agent 的调用内容，不回写事件与存储——`user_input` 等事件
+  与 podium 落库内容始终是 server 下发的原文。实现见 `skill_token.py`，
+  provider 对照表见 providers.md「技能分词处理」。
 - `prompt.session_id` 与连接不符 → error（`session_mismatch`），继续等待。
 - 未知命令 → error（`unknown_command`）。命令级失败的 error 事件**必须回填
   `cmd_id`**；`data.recoverable` 标注可否重试（duplicate_prompt 固定 false）。
