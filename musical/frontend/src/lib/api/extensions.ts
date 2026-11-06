@@ -1,6 +1,6 @@
 // 扩展配置统一管理的 API client（api.md §17–§21）：
 // MCP 服务器（§17，两层校验在服务端，PATCH 部分更新）、AGENTS.md 段落（§18）、
-// skills 技能包（§19，multipart zip）、自定义 agent（§20）、同步触发与状态（§21）。
+// skills 技能包（§19，JSON 在线创建 / multipart zip 上传）、同步触发与状态（§21）。
 
 import { ApiError, authHeaders, joinUrl } from "./request";
 import type { ServerEntry } from "./types";
@@ -44,19 +44,6 @@ export interface SkillItem {
 /** 技能包详情（含文件清单）。 */
 export interface SkillDetail extends SkillItem {
   files: { path: string; size: number }[];
-}
-
-/** 自定义 agent（§20；列表不含正文）。 */
-export interface CustomAgentItem {
-  id: string;
-  name: string;
-  description: string;
-  created_at: string;
-  updated_at: string;
-}
-
-export interface CustomAgentDetail extends CustomAgentItem {
-  content: string;
 }
 
 /** 单个 baton sync 目标结果（§21；只含名字与路径，不含配置值）。 */
@@ -194,6 +181,11 @@ export async function uploadSkill(server: ServerEntry, name: string, zip: File):
   return parsed as SkillItem;
 }
 
+/** 在线创建单文件技能（JSON {name, content}，content 为 SKILL.md 全文）。 */
+export async function createSkill(server: ServerEntry, name: string, content: string): Promise<SkillItem> {
+  return jsonRequest(server, "POST", "/api/skills", { name, content });
+}
+
 export async function readSkillFile(server: ServerEntry, id: string, path: string): Promise<string> {
   const response = await fetch(
     joinUrl(server.baseUrl, `/api/skills/${encodeURIComponent(id)}/content?path=${encodeURIComponent(path)}`),
@@ -223,32 +215,6 @@ export async function replaceSkill(server: ServerEntry, id: string, zip: File): 
 
 export async function deleteSkill(server: ServerEntry, id: string): Promise<void> {
   const response = await fetch(joinUrl(server.baseUrl, `/api/skills/${encodeURIComponent(id)}`), {
-    method: "DELETE",
-    headers: authHeaders(server.auth),
-  });
-  if (!response.ok) throw parseApiError(response.status, await parseBodySafe(response));
-}
-
-// ---- §20 自定义 agent ----
-
-export async function listCustomAgents(server: ServerEntry): Promise<{ items: CustomAgentItem[] }> {
-  return jsonRequest(server, "GET", "/api/custom-agents");
-}
-
-export async function getCustomAgent(server: ServerEntry, id: string): Promise<CustomAgentDetail> {
-  return jsonRequest(server, "GET", `/api/custom-agents/${encodeURIComponent(id)}`);
-}
-
-export async function createCustomAgent(server: ServerEntry, name: string, content: string): Promise<CustomAgentDetail> {
-  return jsonRequest(server, "POST", "/api/custom-agents", { name, content });
-}
-
-export async function putCustomAgent(server: ServerEntry, id: string, content: string): Promise<CustomAgentDetail> {
-  return jsonRequest(server, "PUT", `/api/custom-agents/${encodeURIComponent(id)}`, { content });
-}
-
-export async function deleteCustomAgent(server: ServerEntry, id: string): Promise<void> {
-  const response = await fetch(joinUrl(server.baseUrl, `/api/custom-agents/${encodeURIComponent(id)}`), {
     method: "DELETE",
     headers: authHeaders(server.auth),
   });

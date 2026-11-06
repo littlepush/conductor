@@ -114,7 +114,7 @@ musical/
 | `#/settings/providers` | 设置 - Providers（S3.4：metadata 信封表 + REFRESH + 缓存头） |
 | `#/settings/storage` | 设置 - 存储（S3.5：本地键位清理 + stats 七组指标） |
 | `#/settings/statistics` | 设置 - 统计（S3.7：服务器侧指标，自 STORAGE 拆出） |
-| `#/settings/extensions` | 设置 - 扩展配置（S3.8：同步状态条 + AGENTS.md 编辑 + MCP 服务器（值页签组抽屉）+ Skills + 自定义 Agent 五区；写成功自动触发同步，页面轮询 GET /api/sync） |
+| `#/settings/extensions` | 设置 - 扩展配置（S3.8：同步状态条 + AGENTS.md 编辑 + MCP 服务器（值页签组抽屉）+ Skills 四区，界面全英文；写成功自动触发同步，页面轮询 GET /api/sync） |
 | `#/settings/about` | 设置 - 关于（S3.6：真实 health 的 version / protocol） |
 | `#/_dev/controls`、`#/_dev/component/<名>`、`#/_dev/page/s3-6` | 开发专用：控件预览、组件截图、定标静态壳（**仅 DEV 构建注册**，不进生产产物） |
 

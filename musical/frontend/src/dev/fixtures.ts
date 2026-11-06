@@ -737,8 +737,8 @@ const M_HOME_SESSIONS: Record<string, import("../lib/api/types").SessionItem[]> 
 
 
 // ---------- S3.8 扩展配置（designs/web/screens/S3.8-设置-扩展配置.png）----------
-// 五区示例数据与 Penpot 定稿图逐字对齐（penpot / kimi-cu / runner 三条 MCP，
-// glab-cli / jargon-blocklist 两个技能包，archer / clara 两个自定义 agent）。
+// 四区示例数据（penpot / kimi-cu / runner 三条 MCP，glab-cli / jargon-blocklist
+// 两个技能包）；2026-11-07 Issue #65 返工后定稿图待 Penpot 回流重出。
 
 /** S3.8 页面 fixture 的固定数据（ExtensionsFixtureData 同构）。 */
 const FIXTURE_EXTENSIONS = {
@@ -775,19 +775,16 @@ const FIXTURE_EXTENSIONS = {
       agents_md: { path: "~/.config/opencode/AGENTS.md", write_mode: "whole-file" },
       mcp: { path: "~/.config/opencode/opencode.jsonc", write_mode: "key-merge" },
       skills: { path: "~/.agents/skills", write_mode: "dir-overlay" },
-      agents: { path: "~/.config/opencode/agents", write_mode: "dir-overlay" },
     },
     kimi: {
       agents_md: { path: "~/.kimi-code/AGENTS.md", write_mode: "whole-file" },
       mcp: { path: "~/.kimi-code/mcp.json", write_mode: "key-merge" },
       skills: { path: "~/.agents/skills", write_mode: "dir-overlay" },
-      agents: null,
     },
     zcode: {
       agents_md: { path: "~/.zcode/AGENTS.md", write_mode: "whole-file" },
       mcp: { path: "~/.zcode/cli/config.json", write_mode: "key-merge" },
       skills: { path: "~/.agents/skills", write_mode: "dir-overlay" },
-      agents: null,
     },
   },
   mcp: [
@@ -839,22 +836,6 @@ const FIXTURE_EXTENSIONS = {
       file_count: 3,
       created_at: "2026-11-02T10:00:00+08:00",
       updated_at: "2026-11-02T10:00:00+08:00",
-    },
-  ],
-  agents: [
-    {
-      id: "ag_fx_archer",
-      name: "archer",
-      description: "内网 GitLab / CI 代理：MR、发版、流水线处理",
-      created_at: "2026-11-05T12:00:00+08:00",
-      updated_at: "2026-11-05T12:00:00+08:00",
-    },
-    {
-      id: "ag_fx_clara",
-      name: "clara",
-      description: "前端走查代理：视觉对比与浏览器交互验证",
-      created_at: "2026-11-04T12:00:00+08:00",
-      updated_at: "2026-11-04T12:00:00+08:00",
     },
   ],
 };

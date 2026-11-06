@@ -7,27 +7,23 @@ import { Icon } from "../../components/icons";
 import { IconButton } from "../../components/IconButton";
 import { Segmented } from "../../components/Segmented";
 import {
-  createCustomAgent,
   createMcpServer,
-  deleteCustomAgent,
+  createSkill,
   deleteMcpServer,
   deleteSkill,
   getAgentsMd,
-  getCustomAgent,
   getSyncState,
-  listCustomAgents,
   listMcpServers,
   listSkills,
   patchMcpServer,
   putAgentsMdSection,
-  putCustomAgent,
   putSkillMd,
   readSkillFile,
   replaceSkill,
   triggerSync,
   uploadSkill,
 } from "../../lib/api/extensions";
-import type { AgentsMdState, CustomAgentItem, McpServer, McpValue, SkillItem, SyncRun } from "../../lib/api/extensions";
+import type { AgentsMdState, McpServer, McpValue, SkillItem, SyncRun } from "../../lib/api/extensions";
 import { fetchMetadata } from "../../lib/api/providers";
 import type { MetadataEnvelope } from "../../lib/api/types";
 import { useFixture } from "../../lib/fixture";
@@ -36,12 +32,13 @@ import { selectActiveServer, useServersStore } from "../../stores/servers";
 import styles from "./ExtensionsPage.module.css";
 
 // S3.8 设置 - 扩展配置（designs/web/screens/S3.8-设置-扩展配置.png）：
-// 五个区自上而下：同步状态条 → AGENTS.md → MCP SERVERS → SKILLS → CUSTOM AGENTS。
+// 四个区自上而下：同步状态条 → AGENTS.md → MCP SERVERS → SKILLS。
 // 数据写成功后 podium 自动触发同步（异步），本页轮询 GET /api/sync 展示结果
 // （10s 间隔，页面不可见时停）；「SYNC NOW」是手动触发入口（POST /api/sync）。
 // AGENTS.md 的目标文件路径读 metadata 的 config_layout 静态声明（api.md §6）。
 // MCP 编辑抽屉（S3.8.1）承载「公共值 + 按 provider 覆盖」机制：页签即值，
-// 给出的值完整生效（不与其他页签合并）；自定义 agent 编辑抽屉见 S3.8.2。
+// 给出的值完整生效（不与其他页签合并）。
+// 界面语言一律英文（design-spec.md §一.1）；编辑器内容是用户数据，保持原文。
 
 /** config_layout 里某维度声明（api.md §6 metadata 静态字段）。 */
 interface LayoutTarget {
@@ -55,11 +52,7 @@ interface ConfigLayout {
   agents_md?: LayoutTarget | null;
   mcp?: LayoutTarget | null;
   skills?: LayoutTarget | null;
-  agents?: LayoutTarget | null;
 }
-
-/** AGENTS.md 编辑页签（global + 各 provider）。 */
-const AGENTS_MD_CAPTION = "拼接规则：全局段 + 空行 + 差异段";
 
 interface ExtensionsFixtureData {
   sync: {
@@ -71,7 +64,6 @@ interface ExtensionsFixtureData {
   layouts: Record<string, ConfigLayout>;
   mcp: McpServer[];
   skills: SkillItem[];
-  agents: CustomAgentItem[];
 }
 
 export function ExtensionsPage() {
@@ -132,16 +124,6 @@ function ExtensionsBody({ fixtureData }: { fixtureData: ExtensionsFixtureData | 
     },
   });
 
-  const agentsQuery = useQuery({
-    queryKey: ["extensions", "agents", activeServer?.id ?? ""],
-    enabled: online && fixtureData === null,
-    retry: 0,
-    queryFn: async () => {
-      if (!activeServer) throw new Error("server not found");
-      return listCustomAgents(activeServer);
-    },
-  });
-
   // config_layout（AGENTS.md 页签的目标文件路径）：复用 providers metadata 采集（TTL 300s 缓存）
   const metadataQuery = useQuery({
     queryKey: ["extensions", "metadata", activeServer?.id ?? ""],
@@ -164,11 +146,10 @@ function ExtensionsBody({ fixtureData }: { fixtureData: ExtensionsFixtureData | 
     : extractLayouts(metadataQuery.data?.data ?? null);
   const mcpServers = fixtureData ? fixtureData.mcp : mcpQuery.data?.items ?? [];
   const skills = fixtureData ? fixtureData.skills : skillsQuery.data?.items ?? [];
-  const agents = fixtureData ? fixtureData.agents : agentsQuery.data?.items ?? [];
 
   const [mcpDrawer, setMcpDrawer] = useState<{ mode: "edit" | "create"; server: McpServer | null } | null>(null);
   const [skillDetailId, setSkillDetailId] = useState<string | null>(null);
-  const [agentDrawer, setAgentDrawer] = useState<{ mode: "edit" | "create"; item: CustomAgentItem | null } | null>(null);
+  const [skillCreating, setSkillCreating] = useState(false);
   const [busy, setBusy] = useState(false);
 
   const runAction = async (action: () => Promise<unknown>) => {
@@ -193,9 +174,6 @@ function ExtensionsBody({ fixtureData }: { fixtureData: ExtensionsFixtureData | 
   return (
     <div className={styles.page}>
       <div className={styles.title}>EXTENSIONS</div>
-      <div className={styles.note}>
-        扩展配置统一管理 · MCP / AGENTS.md / skills / 自定义 agent · podium 统一存储，变更后自动同步到各 provider
-      </div>
 
       {/* ── 区一：同步状态条 ── */}
       <SyncBar sync={sync} onSyncNow={handleSyncNow} busy={busy} />
@@ -216,7 +194,7 @@ function ExtensionsBody({ fixtureData }: { fixtureData: ExtensionsFixtureData | 
           <span className={styles.spring} />
           <Button variant="ghost" onClick={() => setMcpDrawer({ mode: "create", server: null })}>
             <Icon name="plus" size={12} />
-            {"\u00a0"}ADD SERVER
+            {" "}ADD SERVER
           </Button>
         </div>
         <div className={`${styles.card} ${styles.mcpCard}`}>
@@ -247,7 +225,7 @@ function ExtensionsBody({ fixtureData }: { fixtureData: ExtensionsFixtureData | 
               <span className={styles.cellDim}>{formatGeneratedAt(server.updated_at)}</span>
             </div>
           ))}
-          {mcpServers.length === 0 && <div className={styles.empty}>还没有 MCP 服务器 · ADD SERVER 新建</div>}
+          {mcpServers.length === 0 && <div className={styles.empty}>No MCP servers yet · use ADD SERVER</div>}
         </div>
       </section>
 
@@ -258,6 +236,10 @@ function ExtensionsBody({ fixtureData }: { fixtureData: ExtensionsFixtureData | 
             SKILLS <span className={styles.count}>{skills.length}</span>
           </span>
           <span className={styles.spring} />
+          <Button variant="ghost" onClick={() => setSkillCreating(true)}>
+            <Icon name="plus" size={12} />
+            {" "}NEW SKILL
+          </Button>
           <UploadSkillButton onUpload={(file, name) => void runAction(() => uploadSkill(activeServer!, name, file))} />
         </div>
         <div className={styles.card}>
@@ -270,36 +252,8 @@ function ExtensionsBody({ fixtureData }: { fixtureData: ExtensionsFixtureData | 
               </span>
             </div>
           ))}
-          {skills.length === 0 && <div className={styles.empty}>还没有技能包 · UPLOAD SKILL 上传 zip</div>}
+          {skills.length === 0 && <div className={styles.empty}>No skills yet · use NEW SKILL or UPLOAD SKILL</div>}
         </div>
-        <div className={styles.noteLine}>
-          分发目标 ~/.agents/skills/ · opencode / kimi / zcode 三家共享，一次写入三家生效
-        </div>
-      </section>
-
-      {/* ── 区五：自定义 Agent ── */}
-      <section className={styles.section}>
-        <div className={styles.sectionHead}>
-          <span className={styles.sectionLabel}>
-            CUSTOM AGENTS <span className={styles.count}>{agents.length}</span>
-          </span>
-          <span className={styles.spring} />
-          <Button variant="ghost" onClick={() => setAgentDrawer({ mode: "create", item: null })}>
-            <Icon name="plus" size={12} />
-            {"\u00a0"}NEW AGENT
-          </Button>
-        </div>
-        <div className={styles.card}>
-          {agents.map((agent) => (
-            <div className={styles.listRow} key={agent.id} onClick={() => setAgentDrawer({ mode: "edit", item: agent })}>
-              <span className={styles.rowName}>{agent.name}</span>
-              <span className={styles.rowDesc}>{agent.description || "–"}</span>
-              <span className={styles.rowMeta}>{formatGeneratedAt(agent.updated_at)}</span>
-            </div>
-          ))}
-          {agents.length === 0 && <div className={styles.empty}>还没有自定义 agent · NEW AGENT 新建</div>}
-        </div>
-        <div className={styles.noteLine}>仅 opencode 支持自定义 agent · 分发到 ~/.config/opencode/agents/</div>
       </section>
 
       {/* ── 抽屉：MCP 编辑 / 新建（S3.8.1）；key = 目标条目，打开即重挂载初始化 ── */}
@@ -326,6 +280,18 @@ function ExtensionsBody({ fixtureData }: { fixtureData: ExtensionsFixtureData | 
       />
       )}
 
+      {/* ── 抽屉：新建技能（在线创建，单文件 SKILL.md）── */}
+      {skillCreating && (
+        <NewSkillDrawer
+          busy={busy}
+          onClose={() => setSkillCreating(false)}
+          onSave={async (name, content) => {
+            await runAction(() => createSkill(activeServer!, name, content));
+            setSkillCreating(false);
+          }}
+        />
+      )}
+
       {/* ── 抽屉：技能详情 ── */}
       <SkillDetailDrawer
         skill={skillDetail}
@@ -342,27 +308,6 @@ function ExtensionsBody({ fixtureData }: { fixtureData: ExtensionsFixtureData | 
             await runAction(() => deleteSkill(activeServer!, skillDetail.id));
             setSkillDetailId(null);
           }
-        }}
-      />
-
-      {/* ── 抽屉：自定义 agent 编辑（S3.8.2）── */}
-      <AgentDrawer
-        state={agentDrawer}
-        busy={busy}
-        onClose={() => setAgentDrawer(null)}
-        onSave={async (item, name, content) => {
-          await runAction(async () => {
-            if (item === null) {
-              await createCustomAgent(activeServer!, name, content);
-            } else {
-              await putCustomAgent(activeServer!, item.id, content);
-            }
-          });
-          setAgentDrawer(null);
-        }}
-        onDelete={async (item) => {
-          await runAction(() => deleteCustomAgent(activeServer!, item.id));
-          setAgentDrawer(null);
         }}
       />
     </div>
@@ -397,7 +342,7 @@ function SyncBar({
       <span className={`${styles.syncText} ${status === "failed" ? styles.textErr : styles.textOk}`}>
         {status && last
           ? `LAST SYNC ${formatGeneratedAt(last.started_at)} · ${STATUS_LABEL[status] ?? status}`
-          : "尚未同步 · 保存任意配置后自动触发"}
+          : "NOT SYNCED YET · SAVE ANY CONFIG TO TRIGGER"}
       </span>
       <span className={styles.syncChips}>
         {providers.map((provider) => (
@@ -416,7 +361,7 @@ function SyncBar({
       <span className={styles.spring} />
       <Button variant="ghost" onClick={onSyncNow} disabled={busy || running}>
         <Icon name="refresh-cw" size={12} />
-        {"\u00a0"}SYNC NOW
+        {" "}SYNC NOW
       </Button>
     </div>
   );
@@ -436,8 +381,6 @@ function AgentsMdSection({
   // 页签顺序固定为 opencode / kimi / zcode（与 baton 布局表顺序一致，设计稿同序）；
   // 未来接入新 provider 时在末尾追加
   const providers = useMemo(() => {
-    // 页签顺序固定为 opencode / kimi / zcode（与 baton 布局表顺序一致，设计稿同序）；
-    // 未来接入新 provider 时在末尾追加
     const order = ["opencode", "kimi", "zcode"];
     return Object.keys(layouts)
       .filter((name) => layouts[name]?.agents_md?.path)
@@ -451,12 +394,12 @@ function AgentsMdSection({
   const [active, setActive] = useState("global");
   const content = state ? (active === "global" ? state.global.content : state.providers[active]?.content ?? "") : "";
   const updated = state ? (active === "global" ? state.global.updated_at : state.providers[active]?.updated_at ?? null) : null;
-  const pathLabel = active === "global" ? "podium 统一存储（无原生文件）" : layouts[active]?.agents_md?.path ?? "–";
+  const pathLabel = active === "global" ? "podium storage (no native file)" : layouts[active]?.agents_md?.path ?? "–";
   return (
     <section className={styles.section}>
       <div className={styles.sectionHead}>
         <span className={styles.sectionLabel}>
-          AGENTS.md · 全局指令 <span className={styles.count}>{tabs.length}</span>
+          AGENTS.md <span className={styles.count}>{tabs.length}</span>
         </span>
       </div>
       <div className={`${styles.card} ${styles.agentsCard}`}>
@@ -474,11 +417,9 @@ function AgentsMdSection({
             ))}
           </div>
           <span className={styles.tabsPath} title={pathLabel}>
-            {active === "global" ? "global → " : `${active} → `}
-            {pathLabel}
+            {`${active} → ${pathLabel}`}
           </span>
         </div>
-        <div className={styles.agentsCaption}>{AGENTS_MD_CAPTION}</div>
         <AgentsMdEditor key={active} content={content} updated={updated} onSave={onSave} section={active} />
       </div>
     </section>
@@ -511,8 +452,8 @@ function AgentsMdEditor({
       />
       <div className={styles.editorFoot}>
         <span className={styles.cellDim}>
-          {value ? value.split("\n").length : 0} 行 · {value.length} 字符
-          {updated ? ` · 上次保存 ${formatGeneratedAt(updated)}` : ""}
+          {value ? value.split("\n").length : 0} lines · {value.length} chars
+          {updated ? ` · last saved ${formatGeneratedAt(updated)}` : ""}
         </span>
         <span className={styles.spring} />
         <Button variant="primary" onClick={() => onSave(section, value)} disabled={!dirty}>
@@ -590,9 +531,9 @@ function kvPairs(pairs: { key: string; value: string }[]): Record<string, string
 }
 
 function mcpTabsOf(server: McpServer | null): { key: string; label: string; isBase: boolean }[] {
-  if (!server) return [{ key: "base", label: "公共值", isBase: true }];
+  if (!server) return [{ key: "base", label: "base", isBase: true }];
   const overrideTabs = Object.keys(server.overrides).map((key) => ({ key, label: key, isBase: false }));
-  return [{ key: "base", label: "公共值", isBase: true }, ...overrideTabs];
+  return [{ key: "base", label: "base", isBase: true }, ...overrideTabs];
 }
 
 function mcpDraftsOf(server: McpServer | null): Record<string, ValueDraft> {
@@ -632,7 +573,6 @@ function McpDrawer({
   const [confirmDelete, setConfirmDelete] = useState(false);
 
   const activeDraft = drafts[activeTab] ?? { ...EMPTY_VALUE };
-  const hasBase = tabs.some((tab) => tab.isBase && draftComplete(drafts[tab.key]));
   const overrideTabs = tabs.filter((tab) => !tab.isBase);
   // 值结构校验（前端预校验；服务端两层校验为准）
   const draftValid = (draft: ValueDraft): boolean => {
@@ -682,7 +622,7 @@ function McpDrawer({
           className={styles.input}
           value={name}
           onChange={(event) => setName(event.target.value)}
-          placeholder="如 penpot"
+          placeholder="e.g. penpot"
           aria-label="MCP server name"
         />
         <div className={styles.enabledRow}>
@@ -697,9 +637,8 @@ function McpDrawer({
             <span className={styles.toggleKnob} />
           </button>
         </div>
-        <div className={styles.fieldHint}>暂停分发请关此开关（目标文件保留上次写入不动）</div>
 
-        <div className={styles.fieldLabel}>值 · 公共值 + 按 provider 覆盖</div>
+        <div className={styles.fieldLabel}>values · base + per-provider overrides</div>
         <div className={styles.tabsRow}>
           <div className={styles.tabs}>
             {tabs.map((tab) => (
@@ -737,7 +676,7 @@ function McpDrawer({
           </>
         ) : (
           <>
-            <label className={styles.fieldLabel}>command（字符串数组，一行一段）</label>
+            <label className={styles.fieldLabel}>command (string array, one item per line)</label>
             <textarea
               className={styles.editor}
               value={activeDraft.commandLines}
@@ -751,7 +690,7 @@ function McpDrawer({
         <div className={styles.overrideActions}>
           {!activeTabIsBase(activeTab) && (
             <button type="button" className={styles.dangerBtn} onClick={() => removeOverrideTab(activeTab)}>
-              删除此覆盖
+              REMOVE OVERRIDE
             </button>
           )}
           <span className={styles.spring} />
@@ -768,18 +707,15 @@ function McpDrawer({
                   setActiveTab(provider);
                 }}
               >
-                + {provider} 覆盖
+                + {provider} override
               </button>
             ))}
-        </div>
-        <div className={styles.fieldHint}>
-          页签即值，给出的值完整生效（不与其他页签合并）· 删除某覆盖页签 = 该家退出分发范围
         </div>
       </div>
       <div className={styles.drawerFoot}>
         {server && confirmDelete ? (
           <button type="button" className={styles.dangerBtn} disabled={busy} onClick={() => void onDelete(server)}>
-            确认删除（将从各 provider 配置移除）
+            CONFIRM DELETE (removed from all provider configs)
           </button>
         ) : (
           <Button variant="primary" onClick={() => void handleSave()} disabled={!canSave} className={styles.saveBtn}>
@@ -791,11 +727,6 @@ function McpDrawer({
             DELETE SERVER
           </button>
         )}
-        <div className={styles.fieldHint}>
-          {hasBase || overrideTabs.length > 0
-            ? "base 与 overrides 至少留一：只剩最后一个值页签时不可删除"
-            : "暂停分发请用启用开关，彻底移除请删除条目"}
-        </div>
       </div>
     </Drawer>
   );
@@ -856,9 +787,58 @@ function KvEditor({
         </div>
       ))}
       <button type="button" className={styles.kvAdd} onClick={() => onChange([...pairs, { key: "", value: "" }])}>
-        key : value ⏎ 添加…
+        key : value ⏎ add…
       </button>
     </div>
+  );
+}
+
+// ---- 新建技能抽屉（在线创建：name + SKILL.md 全文）----
+
+function NewSkillDrawer({
+  busy,
+  onClose,
+  onSave,
+}: {
+  busy: boolean;
+  onClose: () => void;
+  onSave: (name: string, content: string) => Promise<void>;
+}) {
+  const [name, setName] = useState("");
+  const [content, setContent] = useState("");
+  // 创建后 name 不可变（分发目录名 = SKILL.md frontmatter name；改名 = 删除 + 新建）
+  const canSave = !busy && /^[a-z][a-z0-9-]{0,63}$/.test(name) && content.trim().length > 0;
+  return (
+    <Drawer open onClose={onClose} width={520} className={styles.drawer}>
+      <div className={styles.drawerHead}>
+        <span className={styles.drawerTitle}>NEW SKILL</span>
+        <IconButton icon="x" size={13} label="Close" onClick={onClose} />
+      </div>
+      <div className={styles.drawerForm}>
+        <label className={styles.fieldLabel}>name (distribution directory name, fixed after creation)</label>
+        <input
+          className={styles.input}
+          value={name}
+          onChange={(event) => setName(event.target.value)}
+          placeholder="e.g. glab-cli"
+          aria-label="skill name"
+        />
+        <div className={styles.fieldLabel}>SKILL.md · markdown (frontmatter name must equal the name above)</div>
+        <textarea
+          className={`${styles.editor} ${styles.skillEditor}`}
+          value={content}
+          spellCheck={false}
+          onChange={(event) => setContent(event.target.value)}
+          placeholder={"---\nname: my-skill\ndescription: …\n---\n\nInstructions body"}
+          aria-label="SKILL.md content"
+        />
+      </div>
+      <div className={styles.drawerFoot}>
+        <Button variant="primary" disabled={!canSave} onClick={() => void onSave(name, content)} className={styles.saveBtn}>
+          SAVE
+        </Button>
+      </div>
+    </Drawer>
   );
 }
 
@@ -906,7 +886,7 @@ function SkillDetailDrawer({
       </div>
       <div className={styles.drawerForm}>
         <div className={styles.fieldHint}>{skill.description || "–"}</div>
-        <div className={styles.fieldLabel}>文件清单</div>
+        <div className={styles.fieldLabel}>files</div>
         <div className={styles.fileList}>
           {(detail?.files ?? [{ path: "SKILL.md", size: 0 }]).map((file) => (
             <span className={styles.fileRow} key={file.path}>
@@ -914,12 +894,11 @@ function SkillDetailDrawer({
             </span>
           ))}
         </div>
-        <div className={styles.fieldLabel}>SKILL.md（在线编辑；name 必须保持不变）</div>
+        <div className={styles.fieldLabel}>SKILL.md (editable; the frontmatter name must stay unchanged)</div>
         <textarea
-          className={styles.editor}
+          className={`${styles.editor} ${styles.skillEditor}`}
           value={md ?? ""}
           spellCheck={false}
-          rows={12}
           onChange={(event) => setMd(event.target.value)}
         />
         <label className={styles.uploadLabel}>
@@ -934,14 +913,14 @@ function SkillDetailDrawer({
           />
           <Button variant="ghost">
             <Icon name="download" size={12} />
-            {"\u00a0"}全量替换（zip）
+            {" "}REPLACE (zip)
           </Button>
         </label>
       </div>
       <div className={styles.drawerFoot}>
         {confirmDelete ? (
           <button type="button" className={styles.dangerBtn} disabled={busy} onClick={() => void onDelete()}>
-            确认删除（下一轮同步从共享目录移除）
+            CONFIRM DELETE (removed from the shared directory on next sync)
           </button>
         ) : (
           <>
@@ -951,92 +930,6 @@ function SkillDetailDrawer({
             </button>
             <Button variant="primary" disabled={busy || md === null} onClick={() => void onSaveMd(md ?? "")}>
               SAVE SKILL.MD
-            </Button>
-          </>
-        )}
-      </div>
-    </Drawer>
-  );
-}
-
-// ---- 自定义 agent 编辑抽屉（S3.8.2：markdown 编辑器）----
-
-function AgentDrawer({
-  state,
-  busy,
-  onClose,
-  onSave,
-  onDelete,
-}: {
-  state: { mode: "edit" | "create"; item: CustomAgentItem | null } | null;
-  busy: boolean;
-  onClose: () => void;
-  onSave: (item: CustomAgentItem | null, name: string, content: string) => Promise<void>;
-  onDelete: (item: CustomAgentItem) => Promise<void>;
-}) {
-  const activeServer = useServersStore(selectActiveServer);
-  const item = state?.item ?? null;
-  const [name, setName] = useState(item?.name ?? "");
-  const [content, setContent] = useState("");
-  const [confirmDelete, setConfirmDelete] = useState(false);
-
-  useEffect(() => {
-    if (!item || !activeServer) return;
-    void (async () => {
-      const detail = await getCustomAgent(activeServer, item.id);
-      setContent(detail.content);
-    })().catch(() => setContent(""));
-  }, [item, activeServer]);
-
-  if (state === null) return null;
-  // 创建时 name 可编辑；编辑时 name 不可变（frontmatter name 必须与注册名一致）
-  const canSave =
-    !busy && content.trim().length > 0 && (item !== null || /^[a-z][a-z0-9-]{0,63}$/.test(name));
-  return (
-    <Drawer open onClose={onClose} width={360} className={styles.drawer}>
-      <div className={styles.drawerHead}>
-        <span className={styles.drawerTitle}>
-          {item ? `EDIT CUSTOM AGENT · ${item.name}` : "NEW CUSTOM AGENT"}
-        </span>
-        <IconButton icon="x" size={13} label="Close" onClick={onClose} />
-      </div>
-      <div className={styles.drawerForm}>
-        <label className={styles.fieldLabel}>name（与 frontmatter name 一致，创建后不可变）</label>
-        <input
-          className={styles.input}
-          value={item ? item.name : name}
-          disabled={item !== null}
-          onChange={(event) => setName(event.target.value)}
-          placeholder="如 archer"
-        />
-        <div className={styles.fieldLabel}>content · markdown（frontmatter + 正文提示词）</div>
-        <textarea
-          className={styles.editor}
-          value={content}
-          spellCheck={false}
-          rows={16}
-          onChange={(event) => setContent(event.target.value)}
-          placeholder={"---\nname: archer\ndescription: …\n---\n提示词正文"}
-        />
-        <div className={styles.fieldHint}>
-          description 必填（提取自 frontmatter 存列）· 分发到 ~/.config/opencode/agents/
-        </div>
-      </div>
-      <div className={styles.drawerFoot}>
-        {item && confirmDelete ? (
-          <button type="button" className={styles.dangerBtn} disabled={busy} onClick={() => void onDelete(item)}>
-            确认删除（下一轮同步从 agents 目录移除）
-          </button>
-        ) : (
-          <>
-            {item && (
-              <button type="button" className={styles.linkDanger} onClick={() => setConfirmDelete(true)}>
-                DELETE
-              </button>
-            )}
-            <span className={styles.spring} />
-            <Button variant="primary" disabled={!canSave} onClick={() => void onSave(item, name, content)}>
-              SAVE
             </Button>
           </>
         )}
@@ -1062,7 +955,7 @@ function UploadSkillButton({ onUpload }: { onUpload: (file: File, name: string) 
             // 前端预校验：分发名取 zip 文件名（去扩展名，按分发名形态收敛）
             const derived = file.name.replace(/\.zip$/i, "").toLowerCase().replace(/[^a-z0-9-]+/g, "-").replace(/^-+|-+$/g, "");
             if (!/^[a-z][a-z0-9-]{0,63}$/.test(derived)) {
-              setError(`zip 文件名无法推导分发名（得到 ${derived || "空"}）`);
+              setError(`cannot derive a distribution name from the zip filename (got "${derived || "empty"}")`);
               return;
             }
             setError(null);
@@ -1072,7 +965,7 @@ function UploadSkillButton({ onUpload }: { onUpload: (file: File, name: string) 
         />
         <Button variant="ghost">
           <Icon name="download" size={12} />
-          {"\u00a0"}UPLOAD SKILL
+          {" "}UPLOAD SKILL
         </Button>
       </label>
       {error && <span className={styles.textErr}>{error}</span>}
@@ -1080,7 +973,7 @@ function UploadSkillButton({ onUpload }: { onUpload: (file: File, name: string) 
   );
 }
 
-// ---- layout 提取（metadata 信封 → provider → config_layout）----
+// ---- layout 提取（metadata 外层结构 → provider → config_layout）----
 
 function extractLayouts(envelope: MetadataEnvelope | null): Record<string, ConfigLayout> {
   const layouts: Record<string, ConfigLayout> = {};

@@ -1,6 +1,7 @@
 /* S3.8 扩展配置页（designs/web/screens/S3.8-设置-扩展配置.png）：
-   五区布局 + MCP 编辑抽屉（S3.8.1）+ 自定义 agent 编辑抽屉（S3.8.2）。
-   间距、颜色、圆角全部取自 design-tokens.md（经皮肤变量），不另起新值。 */
+   四区布局（同步状态条 / AGENTS.md / MCP / SKILLS）+ MCP 编辑抽屉（S3.8.1）
+   + 技能详情 / 新建抽屉。间距、颜色、圆角全部取自 design-tokens.md
+   （经皮肤变量），不另起新值。 */
 
 .page {
   padding: 22px 28px;
@@ -16,14 +17,6 @@
   font-weight: 700;
   letter-spacing: 2px;
   color: var(--text-primary);
-  margin-bottom: -14px;
-}
-
-.note {
-  font-family: var(--font-mono);
-  font-size: 9px;
-  line-height: 12px;
-  color: var(--text-dim);
 }
 
 /* ── 区一：同步状态条 ── */
@@ -122,11 +115,12 @@
   gap: 8px;
 }
 
+/* 区头不写死高度：右侧带按钮（高约 32）时行高随内容撑开，
+   写死 18px 会让按钮下半截被下方卡片盖住（Issue #65） */
 .sectionHead {
   display: flex;
   align-items: center;
   gap: 8px;
-  height: 18px;
 }
 
 .sectionLabel {
@@ -161,12 +155,6 @@
   font-size: 10px;
   color: var(--text-dim);
   padding: 8px 6px;
-}
-
-.noteLine {
-  font-family: var(--font-mono);
-  font-size: 9.5px;
-  color: var(--text-dim);
 }
 
 /* ── 区二：AGENTS.md ── */
@@ -209,14 +197,6 @@
   text-overflow: ellipsis;
 }
 
-.agentsCaption {
-  font-family: var(--font-mono);
-  font-size: 9.5px;
-  line-height: 12px;
-  color: var(--text-dim);
-  margin: 3px 0 4px;
-}
-
 .agentsCard {
   padding: 12px;
 }
@@ -241,10 +221,15 @@
   border-color: var(--border-strong);
 }
 
+/* AGENTS.md 编辑区：最小高度约 21 行（Issue #65：原 122px 只看得见 7 行且
+   禁止拖高）；保留 resize: vertical（基础类），用户还能继续拖高 */
 .agentsEditor {
-  height: 122px;
-  min-height: 122px;
-  resize: none;
+  min-height: 366px;
+}
+
+/* SKILL.md 编辑区（详情抽屉 / 新建抽屉共用） */
+.skillEditor {
+  min-height: 300px;
 }
 
 .editorFoot {

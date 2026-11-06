@@ -88,11 +88,13 @@ export const TARGETS = [
     benchmark: "designs/web/screens/S3.8-设置-扩展配置.png",
     // 通过线：差异占比 ≤ 1%（方案 §4.7-4）
     budget: 0.01,
-    // 偏差清单（2026-11-06，s38-cjk-raster）：页面中文密集（五区全部含中文文案），
-    // Penpot 栅格器与 Chromium 的 CJK 字体渲染差无法逐像素对齐——实测 3.695%，
-    // 冻结偏差线 4.0%（实测 + 0.3pp 余量）。依据与逐区块对照见
-    // visual/calibration/s38-cjk-raster/README.md。
-    deviation: 0.04,
+    // 偏差清单（2026-11-07，s38-issue65-rework）：Issue #65 页面返工为有意变更——
+    // 移除 CUSTOM AGENTS 区、界面系统元素改全英文、AGENTS.md 编辑区加高、
+    // SKILLS 区新增 NEW SKILL 按钮；基准图仍是返工前的五区中文版，
+    // 实测 3.606%，冻结偏差线 3.9%（实测 + 0.3pp 余量）。Penpot 定稿图回流
+    // 重出后按新基准重定。依据见 visual/calibration/s38-issue65-rework/README.md
+    // （旧清单 s38-cjk-raster 为返工前历史记录，保留不删）。
+    deviation: 0.039,
     bboxTolerance: 20,
   },
   // ---------- U4：S1 打开会话 + S3.1 服务器管理 ----------
