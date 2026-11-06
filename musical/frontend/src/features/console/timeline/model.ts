@@ -83,6 +83,10 @@ export interface HumanRequestRecord {
   ts: string;
   /** 发起提问的子代理（null = 主 agent） */
   subagent: string | null;
+  /** agent 自行结束该请求的时间（human_request_closed 事件登记；null = 未发生）。
+   *  部分 agent 对提问有内置计时器（如旧版 zcode 300 秒自动作答并继续执行），
+   *  此时的结局是「agent 已自行继续」而不是「已回答」——答案没有送达。 */
+  closedAt: string | null;
 }
 
 /** 一个 turn 的时间线状态（按 turn_id upsert）。 */
@@ -314,6 +318,7 @@ export function humanRequestFromEvent(event: BatonEvent): HumanRequestRecord | n
     options: Array.isArray(data.options) ? data.options.filter((o): o is string => typeof o === "string") : [],
     ts: event.ts,
     subagent: typeof event.subagent === "string" ? event.subagent : null,
+    closedAt: null,
   };
 }
 
@@ -355,6 +360,37 @@ function applyEvent(state: SessionTimeline, event: BatonEvent, frameTurnId?: str
       ...state,
       turns: { ...state.turns, [target]: { ...entry, humanRequestId: record.requestId, humanRequests } },
     };
+  }
+  if (event.event === "human_request_closed") {
+    // agent 自行结束提问（如旧版 zcode 提问的内置计时器到点自动作答）：
+    // 在对应记录上登记结束时间，结局推导据此显示「agent 已自行继续」。
+    // 归属口径与 human_request 相同（帧 turn_id 优先）；记录缺失时安静
+    // 忽略（正常重放里 human_request 事件先于 closed 事件到达）。
+    const data = event.data ?? {};
+    const requestId = typeof data.request_id === "string" ? data.request_id : "";
+    if (!requestId) {
+      return state;
+    }
+    const target =
+      typeof frameTurnId === "string" && state.turns[frameTurnId]
+        ? frameTurnId
+        : latestOpenTurn(state);
+    if (!target) {
+      return state;
+    }
+    const entry = state.turns[target];
+    let changed = false;
+    const humanRequests = entry.humanRequests.map((item) => {
+      if (item.requestId !== requestId || item.closedAt) {
+        return item;
+      }
+      changed = true;
+      return { ...item, closedAt: event.ts };
+    });
+    if (!changed) {
+      return state;
+    }
+    return { ...state, turns: { ...state.turns, [target]: { ...entry, humanRequests } } };
   }
   if (event.event === "usage") {
     return applyUsage(state, event, frameTurnId);
@@ -1006,9 +1042,21 @@ function hasActivityAfterRequest(entry: TurnTimeline, ts: string): boolean {
  *  （工具开跑 / 后续消息 / 下一个提问），没人应答则 turn 直接死在该提问上
  *  （2026-11-05 用户反馈：先点 allow、后按 STOP 取消整轮，较早的提问行被
  *  整 turn 的 cancelled 状态误判成已取消）。 */
-export type HumanRequestOutcome = "waiting" | "terminated" | "cancelled" | "answered";
+export type HumanRequestOutcome =
+  | "waiting"
+  | "terminated"
+  | "cancelled"
+  | "closed"
+  | "answered";
 
 export function humanRequestOutcome(entry: TurnTimeline, record: HumanRequestRecord): HumanRequestOutcome {
+  // agent 自行结束（human_request_closed 事件登记，如旧版 zcode 提问的内置
+  // 计时器到点自动作答）：结局是「agent 已自行继续」——流程确实继续了，但
+  // 答案没有送达，绝不能显示成「已回答」。该标记是事件的直接结论，优先级
+  // 高于 turn 状态的一切推导。
+  if (record.closedAt) {
+    return "closed";
+  }
   if (!isTerminalStatus(entry.turn.status)) {
     const pendingId = entry.turn.waiting_request ? entry.humanRequestId : null;
     if (pendingId === record.requestId) {

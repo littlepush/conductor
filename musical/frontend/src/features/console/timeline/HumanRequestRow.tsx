@@ -3,8 +3,9 @@
 // 数据来自 human_request 事件登记的记录，turn 结束后仍可回看。构成：手掌图标
 // + HUMAN REQUEST · 类型标签 + 请求编号 + 结局标记 + 标题 + 描述 + 选项文字
 // （静态展示）。等待中显示警示描边，并附提示文字。
-// 结局三态由前端推导（model.humanRequestOutcome）：等待应答 / 已回答 / 已拒绝
-// / 已取消。
+// 结局五态由前端推导（model.humanRequestOutcome）：等待应答 / 已回答 / 已拒绝
+// / 已取消 / agent 已自行继续（human_request_closed 事件登记——agent 对提问
+// 有内置计时器时到点自动作答并继续，答案没有送达，绝不能显示成已回答）。
 
 import { memo } from "react";
 
@@ -16,6 +17,7 @@ const OUTCOME_LABEL: Record<HumanRequestOutcome, string> = {
   answered: "已回答",
   terminated: "已拒绝",
   cancelled: "已取消",
+  closed: "agent 已自行继续",
 };
 
 interface HumanRequestRowProps {
@@ -60,6 +62,7 @@ function outcomeClass(styles: Record<string, string>, outcome: HumanRequestOutco
   if (outcome === "terminated") {
     return styles.outcomeErr;
   }
+  // cancelled / closed：灰色弱化（没有结果的状态）
   return styles.outcomeDim;
 }
 

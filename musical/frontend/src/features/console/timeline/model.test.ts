@@ -157,6 +157,7 @@ function makeRequest(overrides: Partial<HumanRequestRecord> = {}): HumanRequestR
     options: ["PostgreSQL", "MySQL"],
     ts: "2026-10-25T14:00:20",
     subagent: null,
+    closedAt: null,
     ...overrides,
   };
 }
@@ -459,6 +460,35 @@ describe("applyFrame：event（tool_call / human_request）", () => {
     });
     expect(state.turns.tn_2.humanRequestId).toBe("rq_7f2");
     expect(state.turns.tn_1.humanRequestId).toBeNull();
+  });
+
+  it("human_request_closed 事件在对应记录上登记 closedAt（Issue #66：agent 自行结束提问）", () => {
+    let state = applyFrame(emptyTimeline(), {
+      frame: "turn",
+      turn_id: "tn_1",
+      turn: makeTurn({ turn_id: "tn_1", status: "running", created_at: "2026-10-25T14:00:00" }),
+    });
+    state = applyFrame(state, {
+      frame: "event",
+      turn_id: "tn_1",
+      event: envelope("human_request", { request_id: "rq_1", kind: "question" }, "2026-10-25T14:00:05.000Z"),
+    });
+    state = applyFrame(state, {
+      frame: "event",
+      turn_id: "tn_1",
+      event: envelope("human_request_closed", { request_id: "rq_1", reason: "agent_self_resolved" }, "2026-10-25T14:00:40.000Z"),
+    });
+    const record = state.turns.tn_1.humanRequests.find((r) => r.requestId === "rq_1");
+    expect(record?.closedAt).toBe("2026-10-25T14:00:40.000Z");
+    // 同事件重放幂等：closedAt 不被覆盖
+    state = applyFrame(state, {
+      frame: "event",
+      turn_id: "tn_1",
+      event: envelope("human_request_closed", { request_id: "rq_1", reason: "agent_self_resolved" }, "2026-10-25T14:01:40.000Z"),
+    });
+    expect(state.turns.tn_1.humanRequests.find((r) => r.requestId === "rq_1")?.closedAt).toBe(
+      "2026-10-25T14:00:40.000Z",
+    );
   });
 });
 
@@ -778,6 +808,21 @@ describe("humanRequestOutcome：提问记录行结局推导", () => {
       messages: [makeMessage({ started_at: "2026-10-25T14:00:30" })],
     });
     expect(humanRequestOutcome(withMessage, record("rq_1"))).toBe("answered");
+  });
+
+  it("CLOSED：agent 自行结束（human_request_closed 登记 closedAt）→ agent 已自行继续，不判成已回答（Issue #66）", () => {
+    // 流程确实继续了（turn 非终态、提问后有活动），但答案没有送达——
+    // 旧推导会把这种行显示成「已回答」，正是用户报告的错位呈现
+    const entry = base({ status: "running" });
+    const closedRecord = makeRequest({ requestId: "rq_1", closedAt: "2026-10-25T14:01:00" });
+    expect(humanRequestOutcome(entry, closedRecord)).toBe("closed");
+    // 终态 turn 上的已关闭行同样保持 closed（活动推导不覆盖事件结论）
+    const done = base({ status: "completed", stop_reason: null });
+    const withMessage = makeEntry(done.turn, {
+      ...done,
+      messages: [makeMessage({ started_at: "2026-10-25T14:00:30" })],
+    });
+    expect(humanRequestOutcome(withMessage, closedRecord)).toBe("closed");
   });
 
   it("先应答后取消的 turn：较早提问 = 已回答，最后挂起的提问 = 已取消（2026-11-05 用户反馈场景）", () => {
