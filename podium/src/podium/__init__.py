@@ -7,4 +7,4 @@ layer (session management / task publishing / real-time subscription / history
 queries).
 """
 
-__version__ = "0.5.12"
+__version__ = "0.5.13"
