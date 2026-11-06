@@ -258,9 +258,6 @@ async def _lifecycle(app: web.Application) -> None:
     # Startup recovery (D14) must finish before listening starts (runner.setup
     # runs before site.start) so no new attach / request can arrive mid-recovery.
     await turn_manager.recover_on_startup()
-    # 启动同步（D7 三触发点之一：升级 / 重启后保证一致）；清单全空时编排层
-    # 产出零目标 manifest，baton 不写任何文件。等待一轮落定再开始监听。
-    await provisioning.run_now("startup")
     # W11 staging cleanup: run once at startup, then on a daily timer (cancelled and awaited below on shutdown)
     upload_store = UploadStore(config.home / "uploads")
     cleanup_task = asyncio.create_task(_staging_cleanup_loop(upload_store))
@@ -535,6 +532,16 @@ async def serve(config: Config) -> None:
     # Runs after server_base_url is ready — a dequeued turn publishes through
     # the normal path, and the bridge payload needs it.
     await turn_manager.drain_startup_queues()
+    # 启动同步（D7 三触发点之一：升级 / 重启后保证一致）；清单全空时编排层
+    # 产出零目标 manifest，baton 不写任何文件。放在监听就绪之后作为后台任务，
+    # 不阻塞就绪；serve() 是生产入口，in-process 测试助手不经过这里，
+    # 启动采集不会污染测试断言的 metadata 缓存。
+    provisioning = app[KEY_PROVISIONING]
+    startup_sync_task = asyncio.create_task(provisioning.run_now("startup"))
+    startup_sync_task.add_done_callback(
+        lambda task: task.exception()
+        and _logger.error("startup sync failed: %s", task.exception())
+    )
     print_startup_info(config, log_path=log_path, baton_version=baton_version)
     try:
         await stop_event.wait()
