@@ -210,6 +210,14 @@ macOS 菜单栏应用 stand 在 API Token 凭证模式下打开控制台时，�
   - 设计稿未含此状态（定稿为四色圆点），本条即留档：按用户确认落地，待设计平台迁移后如遇圆点改版可一并对齐。
 - **空白草稿条目**：有草稿内容（workdir / 文本 / 附件任一）时挂在当前服务器分组顶部，标题斜体 "(blank draft)"，不计入 SESSIONS 总数与分组计数。空白草稿首发成功（建立会话并跳转）后整份清掉草稿（含 WORKDIR），条目随之消失（Issue #48）；已有会话追加发送仍按 G6 只清文本与附件、五个下拉保留。
 
+### S2 输入区 `/` 技能选择（2026-11-07 用户需求）
+
+- **交互**：空输入框键入 `/` 弹出候选弹层（绝对定位向上弹出、最多 10 行滚动）；继续输入按名称 / 描述过滤（ASCII 大小写不敏感），↑↓ 循环移动高亮，Enter / Tab 选中，Esc 放弃并清掉未确认的 `/过滤词` 段，空格放弃但保留文本（兼容 `/etc/hosts` 这类路径输入）；点候选外区域关闭、文本保留；输入法组合期（`isComposing`）不拦截任何按键。编排模式（TEMPLATE ≠ none）不触发弹层；
+- **文本是唯一事实来源**：选中 = 往输入框写入 `/技能名 ` 原始文本，chip（sparkles 图标 + 名称 + 来源注记 + ×）只是文本首个分词命中技能清单后的**渲染结果**（`features/console/skillToken.ts` 纯函数为单一判定来源），没有独立的草稿状态——`buildTurnParams` 与 draft store 零改动，发送原文直达 podium；队列任务「编辑」（`QueueSection.edit`）撤销回填原文后 chip 自然重现，再次入队仍是原文，全链路无拼接 / 还原转换；
+- **数据源**：`GET /api/providers/metadata` 的 `providers[].skills`（baton 从 agent 侧真实探测的清单，Composer 既有查询 60 秒缓存，零新增请求）。PROVIDER 已选只列该 provider 的技能（按 source 分组），未选列全部 ok provider 并集（组头 `provider · source`，**选中即联动设置 PROVIDER**）；failed provider 与 metadata 的 `commands` 清单（与 skills 同内容的重复命名）不进候选；
+- **执行语义在 baton**：podium 与前端都不解析 `/技能名`——baton 执行期对首个 text 块开头的分词做成员校验并按 provider 翻译（zcode 改写为 `$技能名`，其会话内既有语法；其余 provider 原样透传），时间线 `user_input` 始终显示用户原文。实现见 baton `src/baton/skill_token.py`，完整设计见 GitLab Wiki《Musical 输入框斜杠选择 skill 设计方案》；
+- **fixture 种子**：`dev/fixtures.ts` 的 `skillEntries` 带 user / project / plugin 来源循环与非空描述，供 `#/_dev` 走查页演练分组头与描述截断。
+
 ### 设计债（待设计确认，U9 前闭环）
 
 | 项 | 现状 | 来源 |
@@ -218,6 +226,7 @@ macOS 菜单栏应用 stand 在 API Token 凭证模式下打开控制台时，�
 | 会话圆点灰态 | 列表接口无「最近 turn 终态」信号，灰态不可推导；现按「无在途即绿」落地 | U5（见上节）；**列入 U9 走查确认清单** |
 | 解剖图列内行距 = 统一密度 | S3.3.1/2/3 解剖定稿图的列内字段行距是设计工具逐行手调值，实现按统一表单密度（gap 7~8）排布（列锚与检查带几何已锁定，列底累计差 ~30 逻辑 px 由 bboxTolerance 留档）。设计二选一：① 接受统一密度（.pen 改版时解剖图重导出对齐）；② Inspector 按图逐行调行距（放弃统一密度）。 | U8 登记（calibration/u8/README §四/§五）；**列入 U9 走查确认清单** |
 | S2.4 输入区 MODELS 下拉无定稿图 | Issue #21 功能改版（协议 + 前端落地）：单一模式（TEMPLATE = none）第 5 个下拉 MODELS，选项 = metadata models 清单；设计稿漏画（S2.4 定稿图只有 4 个下拉，基准图欠第 5 控件）。pencil 暂停收费、设计平台迁移推迟——**MODELS 下拉画板定稿图待新设计平台迁移后补**，.pen 改版重导出 S2.4 后重定基线复测。像素口径见 calibration/batch-f/（新增下拉深底低对比、重合像素大多在 pixelmatch 阈值下，S2.4 实测 2.306% 在 2.7% 冻结线内不上调） | 批 F 登记（2026-10-30，Issue #21） |
+| S2.4 输入区 `/` 技能弹层与 chip 无定稿图 | 纯实现落地（2026-11-07 用户需求），以设计文档为定稿依据：交互规则与视觉 token 见 GitLab Wiki《Musical 输入框斜杠选择 skill 设计方案》与 navigation.md「S2 输入区」新增两行。默认态（未键入 `/`、无技能分词）无新增元素，`npm run visual` 全目标 PASS、基线零漂移，不涉及偏差线调整 | 2026-11-07 登记；待设计平台迁移后如遇 S2.4 改版可一并补图 |
 
 ### DEV 控制台句柄
 

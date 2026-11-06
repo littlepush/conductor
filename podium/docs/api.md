@@ -86,6 +86,10 @@ curl -X POST http://127.0.0.1:4099/api/sessions \
     两类；`resource_link` 带可选 `name` = 附件原始文件名，网页端发送时由上传
     响应的 `name` 写入（§15）——服务端不校验该字段，旧客户端不带 `name` 照常
     接受，baton 发给 ACP agent 前会从 uri 补文件名）**二选一**，同给 400；
+  - 文本允许以 `/技能名` 开头（musical 输入框 `/` 技能选择的产物，用户的原始
+    输入）：服务端**原样存储、转发与入队，不做任何解析**；baton 执行期对首个
+    text 块开头的分词做成员校验并按 provider 翻译（zcode 改写为 `$技能名`），
+    详见 baton 文档 report-protocol-v1.md §3 与 providers.md；
   - `agent` 可选 = metadata 中 **mode 型（primary）条目的 id**（含 `default` 标记者即 provider 默认；补充通道的 subagent 条目 id 传入会被 baton exit 2 拒绝）；省略 = provider 默认，podium 透传不校验；
   - `thought_level` 可选字符串 = provider 的推理力度档位值（合法取值见 metadata
     `thought_levels`）；省略 = 不调整；podium 只校验非空字符串、值内容不校验
