@@ -11,13 +11,18 @@
 //   族名再喂给 xterm（Issue #31），且 @fontsource 字体异步加载，初始化 fit
 //   用的可能是 fallback 字宽——document.fonts.ready 后重测并重 fit；
 // - exit 后界面复位：结束横幅 + 显式重启（重连即新终端，不自动重连）；
-// - 终端按服务器保活（多实例方案 §4.7）：面板开着时每台服务器的终端体保持
-//   挂载（当前服务器可见、其余 display:none——PTY 不断、回滚保留），保活表
-//   见 stores/terminalSessions.ts（LRU 上限 3，超出挂断最久未用）；
+// - 多终端实例（2026-11-06，类比 VSCode）：同一台服务器可同时开多个终端，
+//   面板头页签 "local #1" "local #2"…（编号按服务器单调递增，挂断不复用）；
+//   「+」= 新建实例，页签 × = 挂断单个实例（关掉最后一个 = 原地重启新终端，
+//   面板开着当前服务器必有终端）；
+// - 终端按实例保活（多实例方案 §4.7 扩展）：面板开着时活着的终端体保持挂载
+//   （激活实例可见、其余 display:none——PTY 不断、回滚保留），保活表见
+//   stores/terminalSessions.ts（LRU 上限 8，超出挂断最久未用）；
 //   挂断的唯一动作是终端体组件卸载（关 WS，服务端随之回收 PTY）；
 // - 收起面板 = 全部挂断（定稿语义），再打开对当前服务器新建；开合是内存态
 //   不持久化（terminalOpen 键位已废弃）；
-// - SERVER chip：终端是服务器级通道，下拉切换当前服务器（等同 CONNECT 语义）。
+// - SERVER chip：终端是服务器级通道，下拉切换当前服务器（等同 CONNECT 语义），
+//   页签条只列当前服务器的实例。
 //
 // fixture 态（?fixture=s2-7）：渲染确定性静态文本，不建 WS、不起 xterm
 //（像素对比的确定性要求，真实终端输出不可能复现）。
@@ -266,6 +271,41 @@ function RealTerminalBody({ server, visible }: { server: ServerEntry; visible: b
   );
 }
 
+/** 单个终端实例的页签（真实态）：点击激活、× 挂断该实例。外观沿用定稿
+ *  .tab 样式——激活实例与定稿单页签一致，非激活实例降级为透明底 + 暗字
+ *  （fixture 态仍渲染定稿的静态单页签，像素基线不受影响）。 */
+function TerminalTab({
+  label,
+  active,
+  onActivate,
+  onClose,
+}: {
+  label: string;
+  active: boolean;
+  onActivate: () => void;
+  onClose: () => void;
+}) {
+  return (
+    <div className={`${styles.tab} ${active ? "" : styles.tabInactive}`} data-active={active}>
+      <button
+        type="button"
+        role="tab"
+        aria-selected={active}
+        className={styles.tabLabel}
+        onClick={onActivate}
+      >
+        <span className={styles.tabGlyph}>
+          <Icon name="terminal" size={13} />
+        </span>
+        {label}
+      </button>
+      <button type="button" className={styles.tabClose} aria-label={`Close ${label}`} onClick={onClose}>
+        <Icon name="x" size={11} />
+      </button>
+    </div>
+  );
+}
+
 /** SERVER chip 下拉：切换当前服务器（终端随之换通道，等同 S3.1 CONNECT 语义）。
  *  fixture 态可传 displayName 复刻定稿图（真实态显示当前服务器名）。 */
 function ServerPicker({ current, displayName }: { current: ServerEntry; displayName?: string }) {
@@ -326,13 +366,15 @@ function ServerPicker({ current, displayName }: { current: ServerEntry; displayN
 export function TerminalDock() {
   const open = useTerminalSessionsStore((s) => s.open);
   const sessions = useTerminalSessionsStore((s) => s.sessions);
+  const activeId = useTerminalSessionsStore((s) => s.activeId);
   const setOpen = useTerminalSessionsStore((s) => s.setOpen);
   const ensure = useTerminalSessionsStore((s) => s.ensure);
+  const create = useTerminalSessionsStore((s) => s.create);
+  const activate = useTerminalSessionsStore((s) => s.activate);
+  const close = useTerminalSessionsStore((s) => s.close);
   const activeServer = useServersStore(selectActiveServer);
   const activeServerId = activeServer?.id ?? null;
   const servers = useServersStore((s) => s.servers);
-  /** "+" 新会话：按服务器记重启代际，key 变化卸载重建该服务器的终端体（重连即新终端）。 */
-  const [seeds, setSeeds] = useState<Record<string, number>>({});
   // 顶缘拖拽调高（2026-11-04 用户反馈）：拖动过程实时改本地高度（不每帧写
   // 存储），松手落一次本地存储；记忆在组件外层读入，窗口变矮后旧值收敛。
   const [height, setHeight] = useState(loadTerminalHeight);
@@ -393,21 +435,37 @@ export function TerminalDock() {
         }}
       />
       <div className={styles.header}>
-        <div className={styles.tab}>
-          <span className={styles.tabGlyph}>
-            <Icon name="terminal" size={13} />
-          </span>
-          {fixtureTerminal ? fixtureTerminal.label : (activeServer?.name.toLowerCase() ?? "")}
-        </div>
+        {fixtureTerminal ? (
+          <div className={styles.tab}>
+            <span className={styles.tabGlyph}>
+              <Icon name="terminal" size={13} />
+            </span>
+            {fixtureTerminal.label}
+          </div>
+        ) : (
+          <div className={styles.tabs}>
+            {sessions
+              .filter((inst) => inst.serverId === activeServerId)
+              // 页签顺序 = 创建顺序（编号序），不跟 LRU 走——否则点一下页签
+              // 整条顺序就变，页签在鼠标底下跳位（走查实证 2026-11-06）
+              .sort((a, b) => a.index - b.index)
+              .map((inst) => (
+                <TerminalTab
+                  key={inst.id}
+                  label={`local #${inst.index}`}
+                  active={inst.id === activeId}
+                  onActivate={() => activate(inst.id)}
+                  onClose={() => close(inst.id)}
+                />
+              ))}
+          </div>
+        )}
         <IconButton
           icon="plus"
           size={13}
           label="New terminal session"
           disabled={fixtureTerminal !== null}
-          onClick={() =>
-            activeServerId &&
-            setSeeds((prev) => ({ ...prev, [activeServerId]: (prev[activeServerId] ?? 0) + 1 }))
-          }
+          onClick={() => activeServerId && create(activeServerId)}
         />
         <div className={styles.headerSpacer} />
         {activeServer && <ServerPicker current={activeServer} displayName={fixtureTerminal?.serverChip} />}
@@ -417,17 +475,18 @@ export function TerminalDock() {
         {fixtureTerminal ? (
           <FixtureTerminalBody lines={fixtureTerminal.lines} />
         ) : (
-          sessions.map((serverId) => {
-            const server = serversById.get(serverId);
+          sessions.map((inst) => {
+            const server = serversById.get(inst.serverId);
             if (!server) {
               return null;
             }
-            const visible = serverId === activeServerId;
+            const visible = inst.id === activeId;
             return (
               <div
-                key={`${serverId}:${seeds[serverId] ?? 0}`}
+                key={inst.id}
                 className={`${styles.pane} ${visible ? "" : styles.paneHidden}`}
-                data-server-id={serverId}
+                data-instance-id={inst.id}
+                data-server-id={inst.serverId}
               >
                 <RealTerminalBody server={server} visible={visible} />
               </div>

@@ -106,7 +106,7 @@ describe("closeServerInstances（服务器删除联动）", () => {
     useSessionInstancesStore.setState({ instances: [] });
     useDraftStore.setState({ drafts: {} });
     useFileViewerStore.setState({ target: null });
-    useTerminalSessionsStore.setState({ open: false, sessions: [] });
+    useTerminalSessionsStore.setState({ open: false, sessions: [], activeId: null, counters: {} });
   });
 
   it("删除服务器：该服务器的终端从保活表挂断，其他服务器的终端保留", () => {
@@ -117,7 +117,7 @@ describe("closeServerInstances（服务器删除联动）", () => {
 
     closeServerInstances("srv_a", null, fakeNavigate());
 
-    expect(useTerminalSessionsStore.getState().sessions).toEqual(["srv_b", "srv_c"]);
+    expect(useTerminalSessionsStore.getState().sessions.map((item) => item.serverId)).toEqual(["srv_b", "srv_c"]);
   });
 
   it("删除服务器：该服务器全部实例出表、草稿清除", () => {

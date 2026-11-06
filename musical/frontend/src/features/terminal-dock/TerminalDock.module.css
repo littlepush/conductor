@@ -59,8 +59,85 @@
   color: var(--text-secondary);
 }
 
+/* 多终端实例（2026-11-06）：页签条列出当前服务器的全部实例，激活实例
+   沿用定稿 .tab 样式，非激活降级为透明底 + 暗字，悬停回玻璃底。
+   条内溢出横向滚动（移动端窄屏开多个实例时不挤压 SERVER chip）。 */
+.tabs {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+  overflow-x: auto;
+  scrollbar-width: none;
+}
+
+.tabs::-webkit-scrollbar {
+  display: none;
+}
+
+.tabInactive {
+  background: transparent;
+  border-color: transparent;
+  color: var(--text-dim);
+}
+
+.tabInactive:hover {
+  background: var(--glass-fill);
+  color: var(--text-secondary);
+}
+
+/* 页签内的激活 / 关闭按钮：外观由 .tab 承担，按钮本身清零只留点击行为 */
+.tabLabel {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 0;
+  border: none;
+  background: transparent;
+  font: inherit;
+  color: inherit;
+  cursor: pointer;
+}
+
+.tabClose {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 16px;
+  height: 16px;
+  /* 抵消页签右 padding（12px）的一部分，× 落进视觉内边距里 */
+  margin-right: -6px;
+  padding: 0;
+  border: none;
+  border-radius: 4px;
+  background: transparent;
+  color: var(--text-dim);
+  cursor: pointer;
+  /* 平时不占视觉：激活页签、悬停、键盘聚焦进去时才显示 */
+  opacity: 0;
+}
+
+.tab:hover .tabClose,
+.tab:focus-within .tabClose,
+.tab[data-active="true"] .tabClose {
+  opacity: 1;
+}
+
+.tabClose:hover {
+  color: var(--text-primary);
+  background: var(--glass-fill);
+}
+
 .tabGlyph {
   display: inline-flex;
+  color: var(--accent);
+}
+
+.tabInactive .tabGlyph {
+  color: var(--text-dim);
+}
+
+.tabInactive:hover .tabGlyph {
   color: var(--accent);
 }
 

@@ -1,8 +1,8 @@
-// TerminalDock 按服务器保活渲染（多实例方案 §4.7 / 阶段 3 验证）：
-// 面板开着时每台服务器的终端体保持挂载——当前服务器的可见、其余
-// display:none（PTY 不断）；面板头显示当前服务器名；activeServer 不在
-// 保活表时 ensure 补位；保活表缩编（服务器删除 / 收起全挂断）时终端体
-// 卸载并挂断（关 WS）。
+// TerminalDock 按实例保活渲染（多实例方案 §4.7 + 2026-11-06 多终端实例）：
+// 面板开着时活着的终端体保持挂载——激活实例可见、其余 display:none
+// （PTY 不断）；面板头页签条列出当前服务器的全部实例（local #N），
+// 「+」新建实例、页签切换可见实例、页签 × 挂断单个实例；保活表缩编
+// （服务器删除 / 收起全挂断）时终端体卸载并挂断（关 WS）。
 //
 // xterm 与 WS 层整体 mock（本测试只关心渲染结构与时序，xterm 的 canvas
 // 行为由走查覆盖）；ResizeObserver 与 document.fonts 是 jsdom 缺的浏览器
@@ -14,7 +14,7 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 import { TERMINAL_HEIGHT_KEY } from "../../lib/storage/keys";
 import type { ServerEntry } from "../../lib/api/types";
 import { useServersStore } from "../../stores/servers";
-import { useTerminalSessionsStore } from "../../stores/terminalSessions";
+import { useTerminalSessionsStore, type TerminalInstanceRef } from "../../stores/terminalSessions";
 import { TerminalDock } from "./TerminalDock";
 
 /** mock 出来的 WS 终端会话（记录建连 / 挂断，供挂断断言）。 */
@@ -57,16 +57,18 @@ vi.mock("@xterm/addon-fit", () => ({
 vi.mock("../../lib/ws/terminal", () => ({
   TerminalSession: class {
     private readonly entry: ServerEntry;
+    /** 本实例自己的记录（同服务器多实例时按记录区分，不按 serverId 找） */
+    private record: MockSession | null = null;
     constructor(server: ServerEntry) {
       this.entry = server;
     }
     connect() {
-      mocks.sessions.push({ serverId: this.entry.id, connected: true, closed: false });
+      this.record = { serverId: this.entry.id, connected: true, closed: false };
+      mocks.sessions.push(this.record);
     }
     close() {
-      const session = mocks.sessions.find((item) => item.serverId === this.entry.id && !item.closed);
-      if (session) {
-        session.closed = true;
+      if (this.record) {
+        this.record.closed = true;
       }
     }
     sendInput() {}
@@ -91,13 +93,27 @@ function seedServers(activeId: string): void {
   useServersStore.setState({ servers: [SERVER_A, SERVER_B], activeServerId: activeId });
 }
 
-describe("TerminalDock（终端按服务器保活）", () => {
+function inst(serverId: string, index: number): TerminalInstanceRef {
+  return { id: `${serverId}#${index}`, serverId, index };
+}
+
+/** 重置终端保活表（含编号计数器，各用例编号从 1 起）。 */
+function resetTerminalSessions(state: Partial<{
+  open: boolean;
+  sessions: TerminalInstanceRef[];
+  activeId: string | null;
+  counters: Record<string, number>;
+}> = {}): void {
+  useTerminalSessionsStore.setState({ open: false, sessions: [], activeId: null, counters: {}, ...state });
+}
+
+describe("TerminalDock（终端按实例保活）", () => {
   beforeEach(() => {
     vi.stubGlobal("ResizeObserver", ResizeObserverStub);
     Object.defineProperty(document, "fonts", { value: { ready: Promise.resolve() }, configurable: true });
     mocks.sessions.length = 0;
     seedServers("srv_a");
-    useTerminalSessionsStore.setState({ open: false, sessions: [] });
+    resetTerminalSessions();
   });
 
   it("面板收起（open=false）不渲染终端面板", () => {
@@ -105,55 +121,163 @@ describe("TerminalDock（终端按服务器保活）", () => {
     expect(container.firstChild).toBeNull();
   });
 
-  it("保活表里的每台服务器一个终端体：当前可见、其余 display:none", async () => {
+  it("保活表里的每个实例一个终端体：激活的可见、其余 display:none", async () => {
     seedServers("srv_b");
-    useTerminalSessionsStore.setState({ open: true, sessions: ["srv_a", "srv_b"] });
+    resetTerminalSessions({
+      open: true,
+      sessions: [inst("srv_a", 1), inst("srv_b", 1)],
+      activeId: "srv_b#1",
+      counters: { srv_a: 1, srv_b: 1 },
+    });
     const { container } = render(<TerminalDock />);
 
-    const paneA = container.querySelector('[data-server-id="srv_a"]');
-    const paneB = container.querySelector('[data-server-id="srv_b"]');
+    const paneA = container.querySelector('[data-instance-id="srv_a#1"]');
+    const paneB = container.querySelector('[data-instance-id="srv_b#1"]');
     expect(paneA).not.toBeNull();
     expect(paneB).not.toBeNull();
     // jsdom 不注入 CSS 模块的样式表，显隐断言落在 class 上（paneHidden = display:none）
     expect((paneA as HTMLElement).className).toContain("paneHidden");
     expect((paneB as HTMLElement).className).not.toContain("paneHidden");
-    // 面板头显示当前服务器名（BRAVO → bravo；SERVER chip 里也有一份，一并命中）
+    // 页签条显示当前服务器（BRAVO）的实例编号；服务器名在 SERVER chip 里
+    expect(screen.getByRole("tab", { name: "local #1" })).toBeTruthy();
     expect(screen.getAllByText("bravo").length).toBeGreaterThan(0);
     // 两台都建连（保活 = 挂着，隐藏的不挂断）
     await waitFor(() => expect(mocks.sessions.filter((s) => s.connected).length).toBe(2));
     expect(mocks.sessions.every((s) => !s.closed)).toBe(true);
   });
 
-  it("activeServer 不在保活表时 ensure 补位（面板开着即当前服务器的终端必在）", async () => {
-    useTerminalSessionsStore.setState({ open: true, sessions: [] });
+  it("页签条只列当前服务器的实例（local #N），顺序按编号稳定（不跟 LRU 走）", async () => {
+    // sessions 是 LRU 顺序（#2 刚看过在表尾），页签条仍按创建顺序 #1 #2
+    resetTerminalSessions({
+      open: true,
+      sessions: [inst("srv_a", 1), inst("srv_b", 1), inst("srv_a", 2)],
+      activeId: "srv_a#2",
+      counters: { srv_a: 2, srv_b: 1 },
+    });
+    render(<TerminalDock />);
+    await waitFor(() => expect(mocks.sessions.length).toBe(3));
+    const tabs = screen.getAllByRole("tab").map((tab) => tab.textContent?.trim());
+    expect(tabs).toEqual(["local #1", "local #2"]);
+    // 激活页签是 #2
+    expect(screen.getByRole("tab", { name: "local #2" }).getAttribute("aria-selected")).toBe("true");
+  });
+
+  it("activeServer 不在保活表时 ensure 补位（面板开着即当前服务器必有终端）", async () => {
+    resetTerminalSessions({ open: true });
     expect(useTerminalSessionsStore.getState().sessions).toEqual([]);
     render(<TerminalDock />);
     await waitFor(() =>
-      expect(useTerminalSessionsStore.getState().sessions).toEqual(["srv_a"]),
+      expect(useTerminalSessionsStore.getState().sessions.map((item) => item.id)).toEqual(["srv_a#1"]),
     );
+    expect(useTerminalSessionsStore.getState().activeId).toBe("srv_a#1");
+  });
+
+  it("「+」为当前服务器新建实例：新页签 local #2 可见，旧实例保活不挂断", async () => {
+    resetTerminalSessions({ open: true });
+    const { container } = render(<TerminalDock />);
+    await waitFor(() => expect(screen.getByRole("tab", { name: "local #1" })).toBeTruthy());
+    await waitFor(() => expect(mocks.sessions.length).toBe(1));
+
+    fireEvent.click(screen.getByRole("button", { name: "New terminal session" }));
+    await waitFor(() => expect(screen.getByRole("tab", { name: "local #2" })).toBeTruthy());
+    await waitFor(() => expect(mocks.sessions.length).toBe(2));
+
+    const pane1 = container.querySelector('[data-instance-id="srv_a#1"]') as HTMLElement;
+    const pane2 = container.querySelector('[data-instance-id="srv_a#2"]') as HTMLElement;
+    expect(pane1.className).toContain("paneHidden");
+    expect(pane2.className).not.toContain("paneHidden");
+    // 旧实例的 WS 不关（保活）
+    expect(mocks.sessions.every((s) => !s.closed)).toBe(true);
+  });
+
+  it("点页签切换可见终端：两条 WS 都不断", async () => {
+    resetTerminalSessions({
+      open: true,
+      sessions: [inst("srv_a", 1), inst("srv_a", 2)],
+      activeId: "srv_a#2",
+      counters: { srv_a: 2 },
+    });
+    const { container } = render(<TerminalDock />);
+    await waitFor(() => expect(mocks.sessions.length).toBe(2));
+
+    fireEvent.click(screen.getByRole("tab", { name: "local #1" }));
+    const pane1 = container.querySelector('[data-instance-id="srv_a#1"]') as HTMLElement;
+    const pane2 = container.querySelector('[data-instance-id="srv_a#2"]') as HTMLElement;
+    expect(pane1.className).not.toContain("paneHidden");
+    expect(pane2.className).toContain("paneHidden");
+    expect(mocks.sessions.every((s) => !s.closed)).toBe(true);
+  });
+
+  it("页签 × 挂断对应实例（pane 移除、WS 关），激活同服务器剩余实例", async () => {
+    resetTerminalSessions({
+      open: true,
+      sessions: [inst("srv_a", 1), inst("srv_a", 2)],
+      activeId: "srv_a#2",
+      counters: { srv_a: 2 },
+    });
+    const { container } = render(<TerminalDock />);
+    await waitFor(() => expect(mocks.sessions.length).toBe(2));
+
+    fireEvent.click(screen.getByRole("button", { name: "Close local #2" }));
+    await waitFor(() => expect(container.querySelector('[data-instance-id="srv_a#2"]')).toBeNull());
+    const pane1 = container.querySelector('[data-instance-id="srv_a#1"]') as HTMLElement;
+    expect(pane1).not.toBeNull();
+    expect(pane1.className).not.toContain("paneHidden");
+    // 建连顺序 = pane 挂载顺序：sessions[0] 是 #1、 sessions[1] 是 #2
+    expect(mocks.sessions[0].closed).toBe(false);
+    expect(mocks.sessions[1].closed).toBe(true);
+  });
+
+  it("关掉同服务器最后一个实例：原地新建新编号实例（重启语义）", async () => {
+    resetTerminalSessions({
+      open: true,
+      sessions: [inst("srv_a", 1)],
+      activeId: "srv_a#1",
+      counters: { srv_a: 1 },
+    });
+    const { container } = render(<TerminalDock />);
+    await waitFor(() => expect(mocks.sessions.length).toBe(1));
+
+    fireEvent.click(screen.getByRole("button", { name: "Close local #1" }));
+    await waitFor(() => expect(screen.getByRole("tab", { name: "local #2" })).toBeTruthy());
+    await waitFor(() => expect(mocks.sessions.length).toBe(2));
+    // 旧实例挂断、新实例建连
+    expect(mocks.sessions[0].closed).toBe(true);
+    expect(mocks.sessions[1].closed).toBe(false);
+    expect(container.querySelector('[data-instance-id="srv_a#2"]')).not.toBeNull();
   });
 
   it("保活表缩编（收起全挂断）时终端体卸载并关 WS", async () => {
-    useTerminalSessionsStore.setState({ open: true, sessions: ["srv_a", "srv_b"] });
+    resetTerminalSessions({
+      open: true,
+      sessions: [inst("srv_a", 1), inst("srv_b", 1)],
+      activeId: "srv_a#1",
+      counters: { srv_a: 1, srv_b: 1 },
+    });
     const { container } = render(<TerminalDock />);
     await waitFor(() => expect(mocks.sessions.length).toBe(2));
 
     // 收起 = 全挂断：面板消失、保活表清空、两条 WS 都关
     useTerminalSessionsStore.getState().setOpen(false);
-    await waitFor(() => expect(container.querySelector('[data-server-id]')).toBeNull());
+    await waitFor(() => expect(container.querySelector("[data-instance-id]")).toBeNull());
     expect(useTerminalSessionsStore.getState().sessions).toEqual([]);
     expect(mocks.sessions.every((s) => s.closed)).toBe(true);
   });
 
   it("hangupServer 只卸载对应服务器的终端体（服务器删除联动）", async () => {
     seedServers("srv_b");
-    useTerminalSessionsStore.setState({ open: true, sessions: ["srv_a", "srv_b"] });
+    resetTerminalSessions({
+      open: true,
+      sessions: [inst("srv_a", 1), inst("srv_b", 1)],
+      activeId: "srv_b#1",
+      counters: { srv_a: 1, srv_b: 1 },
+    });
     const { container } = render(<TerminalDock />);
     await waitFor(() => expect(mocks.sessions.length).toBe(2));
 
     useTerminalSessionsStore.getState().hangupServer("srv_a");
-    await waitFor(() => expect(container.querySelector('[data-server-id="srv_a"]')).toBeNull());
-    expect(container.querySelector('[data-server-id="srv_b"]')).not.toBeNull();
+    await waitFor(() => expect(container.querySelector('[data-instance-id="srv_a#1"]')).toBeNull());
+    expect(container.querySelector('[data-instance-id="srv_b#1"]')).not.toBeNull();
     expect(mocks.sessions.find((s) => s.serverId === "srv_a")?.closed).toBe(true);
     expect(mocks.sessions.find((s) => s.serverId === "srv_b")?.closed).toBe(false);
   });
@@ -162,6 +286,12 @@ describe("TerminalDock（终端按服务器保活）", () => {
 describe("TerminalDock 拖拽调高（2026-11-04 用户反馈：默认高度太矮）", () => {
   beforeEach(() => {
     localStorage.clear();
+    resetTerminalSessions({
+      open: true,
+      sessions: [inst("srv_a", 1)],
+      activeId: "srv_a#1",
+      counters: { srv_a: 1 },
+    });
   });
 
   function dockEl(container: HTMLElement): HTMLElement {
@@ -169,7 +299,6 @@ describe("TerminalDock 拖拽调高（2026-11-04 用户反馈：默认高度太�
   }
 
   it("默认高度 = 定稿值 294；顶缘把手向上拖变高、向下拖收敛到下限，松手持久化", () => {
-    useTerminalSessionsStore.setState({ open: true, sessions: ["srv_a"] });
     const { container } = render(<TerminalDock />);
     const dock = dockEl(container);
     expect(dock.style.height).toBe("294px");
@@ -192,7 +321,6 @@ describe("TerminalDock 拖拽调高（2026-11-04 用户反馈：默认高度太�
 
   it("高度记忆在重新挂载时恢复；坏数据回落默认 294", () => {
     localStorage.setItem(TERMINAL_HEIGHT_KEY, JSON.stringify(420));
-    useTerminalSessionsStore.setState({ open: true, sessions: ["srv_a"] });
     const { container, unmount } = render(<TerminalDock />);
     expect(dockEl(container).style.height).toBe("420px");
     unmount();
