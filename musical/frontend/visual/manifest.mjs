@@ -60,8 +60,13 @@ export const TARGETS = [
     // + 7 根柱），任何一致实现都无法逐像素对齐；实测 4.734%，冻结偏差线
     // 4.5% → 4.9%。证据与逐区块对照见 visual/calibration/s37-mixed-window/README.md。
     // 出路 = Penpot 定稿图回流（统一窗口后重导出），届时本清单作废重定标。
-    deviation: 0.049,
-    bboxTolerance: 14,
+    // 2026-11-06 重冻（usage 五分类改造，有意布局变更）：tokens 卡子行三段
+    //（in · out · cache r）扩为五段（+ cache w · reasoning），子行折两行、
+    // 卡行高 +25px，下方三个面板整排下移（包围盒底边漂移 25px，bboxTolerance
+    // 14 → 32）；测试数据数值随五分类口径重算。实测 6.704%，冻结偏差线 7.2%。
+    // 定稿图回流重导出后与 s37-mixed-window 一并重定标，届时两清单重评。
+    deviation: 0.072,
+    bboxTolerance: 32,
   },
   {
     name: "S3.6",

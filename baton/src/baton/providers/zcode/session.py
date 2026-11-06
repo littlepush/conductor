@@ -78,21 +78,31 @@ def _canonical_turn_usage(usage: dict | None) -> dict | None:
     totalTokens = inputTokens + outputTokens，cacheReadTokens 不进 total），
     而协议键 input_tokens 的统一含义是「不含缓存读取的输入」（与 opencode /
     kimi 对齐），所以在这里减掉并单独出 cachedReadTokens 键。
-    防御规则：两个键不都是数字、或差值为负（上游语义变了）时原样透传，
-    不虚构分项。
+    同理 zcode 的 outputTokens 把推理输出（reasoningTokens）也算在内（zcode
+    本地会话库每条消息的统计如此——input 含缓存读、output 含推理，开源项目
+    kimi-builders/usage 的 zcode 解析器及其冻结的测试数据可证；turn.completed
+    与本地库是同一套统计的两个出口），所以减掉后由 build_turn_usage 把
+    reasoningTokens 单独映射成 reasoning_output_tokens。
+    cacheWriteTokens 不动，由 build_turn_usage 直接映射成 cache_write_tokens。
+    防御规则：参与减法的两个键不都是数字、或差值为负（上游语义变了）时
+    该路原样透传，不虚构分项。
     """
     if not isinstance(usage, dict):
         return usage
+    canonical = dict(usage)
     input_tokens = usage.get("inputTokens")
     cache_read = usage.get("cacheReadTokens")
-    if not isinstance(input_tokens, (int, float)) or not isinstance(cache_read, (int, float)):
-        return usage
-    fresh_input = input_tokens - cache_read
-    if fresh_input < 0:
-        return usage
-    canonical = dict(usage)
-    canonical["inputTokens"] = fresh_input
-    canonical["cachedReadTokens"] = cache_read
+    if isinstance(input_tokens, (int, float)) and isinstance(cache_read, (int, float)):
+        fresh_input = input_tokens - cache_read
+        if fresh_input >= 0:
+            canonical["inputTokens"] = fresh_input
+            canonical["cachedReadTokens"] = cache_read
+    output_tokens = usage.get("outputTokens")
+    reasoning = usage.get("reasoningTokens")
+    if isinstance(output_tokens, (int, float)) and isinstance(reasoning, (int, float)):
+        fresh_output = output_tokens - reasoning
+        if fresh_output >= 0:
+            canonical["outputTokens"] = fresh_output
     return canonical
 
 
@@ -850,10 +860,13 @@ class ZcodeSession:
         data = {
             "stop_reason": stop_reason or _STOP_ERROR,
             # 协议键形 {"input_tokens"?, "output_tokens"?, "cache_read_tokens"?,
-            # "used"?, "size"?, "cost"?}：input / output / cache_read 取
-            # turn.completed 的计费级 usage（zcode 3.15.3 实测携带 inputTokens /
-            # outputTokens / cacheReadTokens 等，先经 _canonical_turn_usage 减掉
-            # 缓存读取对齐统一口径），used / size 取会话期间最后一条
+            # "cache_write_tokens"?, "reasoning_output_tokens"?, "used"?,
+            # "size"?, "cost"?}：input / output / cache_read / cache_write /
+            # reasoning_output 取 turn.completed 的计费级 usage（zcode 3.15.3
+            # 实测携带 inputTokens / outputTokens / cacheReadTokens /
+            # cacheWriteTokens / reasoningTokens 等，先经
+            # _canonical_turn_usage 减掉缓存读取与推理输出对齐统一口径），
+            # used / size 取会话期间最后一条
             # usage_update（session.updated 的累计汇总），cost 无数据不出键
             "usage": build_turn_usage(
                 _canonical_turn_usage(turn_usage), normalizer.last_usage_update()

@@ -4,7 +4,8 @@
 usage_update 通知只有上下文占用（used / size）。计费数据只写进 kimi 自己的
 本地遥测文件 wire.jsonl，不经 ACP 外传。本模块从这些文件读出 usage.record
 事件的四个数量字段，映射成协议键 input_tokens / output_tokens /
-cache_read_tokens，供 turn 结束时补进 turn_finished.usage 的缺失键。
+cache_read_tokens / cache_write_tokens，供 turn 结束时补进
+turn_finished.usage 的缺失键。
 
 归属方式（按字节偏移）：baton 每个 turn 一个进程、独占一条 ACP 会话，所以
 「turn 开始时的文件字节偏移」就能把 wire.jsonl 新增的记录精确归属到本 turn：
@@ -16,10 +17,12 @@ cache_read_tokens，供 turn 结束时补进 turn_finished.usage 的缺失键。
    累加全部 usage.record 事件（usageScope 为 turn 与 session 的都计入，两者
    都是真实模型调用的按条增量）。
 
-映射公式：input_tokens = inputOther + inputCacheCreation（缓存写入计入）；
-output_tokens = output；cache_read_tokens = inputCacheRead（缓存读取单独
-出键，不计入 input_tokens——与 opencode 的 cachedReadTokens、zcode 的
-cacheReadTokens 对齐，2026-11-06 统一口径）。
+映射公式：input_tokens = inputOther（不含缓存读也不含缓存写）；
+output_tokens = output；cache_read_tokens = inputCacheRead；
+cache_write_tokens = inputCacheCreation（缓存写入单独出键——五类 token
+互斥，与 opencode 的 cachedReadTokens、zcode 的 cacheReadTokens /
+cacheWriteTokens 对齐，2026-11-06 统一口径，参照 kimi-builders/usage
+本地快照 v1 的五分类模型）。
 
 失败语义：全程异常保护，任何一步失败都返回 None（消费方按缺键处理，
 不虚构 0），warning 记入 baton 文件日志（~/.conductor/baton/logs/baton.log）；
@@ -33,8 +36,9 @@ cacheReadTokens 对齐，2026-11-06 统一口径）。
     # ... 下发 prompt，等到 turn 终态 ...
     supplement = collect_turn_usage(agent_session_id, snapshot)
     if supplement is not None:
-        # supplement 含 input_tokens / output_tokens / cache_read_tokens 三个键，
-        # 按调用方规则合并进 turn_finished.usage 的缺失键
+        # supplement 含 input_tokens / output_tokens / cache_read_tokens /
+        # cache_write_tokens 四个键，按调用方规则合并进 turn_finished.usage
+        # 的缺失键
 
 会话目录定位（两级，都失败返回 None）：
 
@@ -80,6 +84,7 @@ _COUNT_KEYS = (
 _INPUT_TOKENS_KEY = "input_tokens"
 _OUTPUT_TOKENS_KEY = "output_tokens"
 _CACHE_READ_TOKENS_KEY = "cache_read_tokens"
+_CACHE_WRITE_TOKENS_KEY = "cache_write_tokens"
 
 
 def snapshot_wire_offsets(
@@ -122,10 +127,10 @@ def collect_turn_usage(
 ) -> dict[str, int] | None:
     """turn 结束后从快照偏移处读到文件末尾，累加 usage.record，映射协议键。
 
-    返回 {"input_tokens": ..., "output_tokens": ..., "cache_read_tokens": ...}；
-    读不到、或者窗口内没有一条合格记录时返回 None（消费方按缺键处理，
-    不虚构 0）。窗口内没有合格记录也可能说明上游格式变了，此时如实缺键
-    比报 0 安全。
+    返回 {"input_tokens": ..., "output_tokens": ..., "cache_read_tokens": ...,
+    "cache_write_tokens": ...}；读不到、或者窗口内没有一条合格记录时返回
+    None（消费方按缺键处理，不虚构 0）。窗口内没有合格记录也可能说明
+    上游格式变了，此时如实缺键比报 0 安全。
 
     snapshot 传 None 表示快照阶段就没成功（当时已记 warning），没有归属
     依据，直接放弃。kimi_home 的含义与 snapshot_wire_offsets 相同。
@@ -154,6 +159,7 @@ def collect_turn_usage(
         total_input = 0
         total_output = 0
         total_cache_read = 0
+        total_cache_write = 0
         valid_record_count = 0
         parts: list[str] = []
         seen_paths: set[str] = set()
@@ -176,12 +182,13 @@ def collect_turn_usage(
                 # （避免把历史记录重复计入本 turn）
                 parts.append(f"{relative_path}@{offset}{mark}(truncated)")
                 continue
-            input_delta, output_delta, cache_read_delta, record_count = _read_from_offset(
-                wire_path, offset
+            input_delta, output_delta, cache_read_delta, cache_write_delta, record_count = (
+                _read_from_offset(wire_path, offset)
             )
             total_input += input_delta
             total_output += output_delta
             total_cache_read += cache_read_delta
+            total_cache_write += cache_write_delta
             valid_record_count += record_count
             parts.append(f"{relative_path}@{offset}{mark}")
         # 快照里有、收集时已不存在的文件：补 (missing) 标记（快照里有多个文件、
@@ -200,21 +207,23 @@ def collect_turn_usage(
             _INPUT_TOKENS_KEY: total_input,
             _OUTPUT_TOKENS_KEY: total_output,
             _CACHE_READ_TOKENS_KEY: total_cache_read,
+            _CACHE_WRITE_TOKENS_KEY: total_cache_write,
         }
     except Exception:
         _LOG.warning("kimi usage telemetry: turn 结束收集失败，按缺键处理", exc_info=True)
         return None
 
 
-def _read_from_offset(wire_path: Path, offset: int) -> tuple[int, int, int, int]:
+def _read_from_offset(wire_path: Path, offset: int) -> tuple[int, int, int, int, int]:
     """从偏移处读到文件末尾，累加合格的 usage.record。
 
-    返回（input 增量合计，output 增量合计，cache_read 增量合计，合格记录
-    条数）。损坏行跳过，不让单行问题中断整个读取。
+    返回（input 增量合计，output 增量合计，cache_read 增量合计，cache_write
+    增量合计，合格记录条数）。损坏行跳过，不让单行问题中断整个读取。
     """
     total_input = 0
     total_output = 0
     total_cache_read = 0
+    total_cache_write = 0
     valid_record_count = 0
     with wire_path.open("rb") as wire_file:
         wire_file.seek(offset)
@@ -222,16 +231,17 @@ def _read_from_offset(wire_path: Path, offset: int) -> tuple[int, int, int, int]
             contribution = _usage_contribution(raw_line)
             if contribution is None:
                 continue
-            input_delta, output_delta, cache_read_delta = contribution
+            input_delta, output_delta, cache_read_delta, cache_write_delta = contribution
             total_input += input_delta
             total_output += output_delta
             total_cache_read += cache_read_delta
+            total_cache_write += cache_write_delta
             valid_record_count += 1
-    return total_input, total_output, total_cache_read, valid_record_count
+    return total_input, total_output, total_cache_read, total_cache_write, valid_record_count
 
 
-def _usage_contribution(raw_line: bytes) -> tuple[int, int, int] | None:
-    """一行字节 → 本行的（input 增量，output 增量，cache_read 增量）；不是合格的 usage.record 返回 None。
+def _usage_contribution(raw_line: bytes) -> tuple[int, int, int, int] | None:
+    """一行字节 → 本行的（input 增量，output 增量，cache_read 增量，cache_write 增量）；不是合格的 usage.record 返回 None。
 
     合格标准（解析语义移植自开源项目 kimi-builders/usage 的解析器）：
 
@@ -258,8 +268,12 @@ def _usage_contribution(raw_line: bytes) -> tuple[int, int, int] | None:
     counts = {key: _token_count(usage.get(key)) for key in _COUNT_KEYS}
     if all(value == 0 for value in counts.values()):
         return None
-    input_delta = counts[_INPUT_OTHER_KEY] + counts[_INPUT_CACHE_CREATION_KEY]
-    return input_delta, counts[_OUTPUT_KEY], counts[_INPUT_CACHE_READ_KEY]
+    return (
+        counts[_INPUT_OTHER_KEY],
+        counts[_OUTPUT_KEY],
+        counts[_INPUT_CACHE_READ_KEY],
+        counts[_INPUT_CACHE_CREATION_KEY],
+    )
 
 
 def _token_count(value: object) -> int:

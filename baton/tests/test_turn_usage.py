@@ -9,15 +9,24 @@ from baton.providers.zcode.session import _canonical_turn_usage
 
 
 def test_opencode_shape_full() -> None:
-    """opencode v2.1.2 实测形态：应答 usage + usage_update（含 cost）→ 六键齐全。"""
+    """opencode v2.1.2 实测形态：应答 usage（含 thoughtTokens）+ usage_update
+    （含 cost）→ 七键齐全；thoughtTokens 与 outputTokens 不相交（实测样本
+    7132+16+21+1024=8193=totalTokens），直接映射为 reasoning_output_tokens。"""
     usage = build_turn_usage(
-        {"inputTokens": 7132, "outputTokens": 16, "totalTokens": 8193, "cachedReadTokens": 1024},
+        {
+            "inputTokens": 7132,
+            "outputTokens": 16,
+            "totalTokens": 8193,
+            "thoughtTokens": 21,
+            "cachedReadTokens": 1024,
+        },
         {"used": 8193, "size": 1048576, "cost": {"amount": 0, "currency": "USD"}},
     )
     assert usage == {
         "input_tokens": 7132,
         "output_tokens": 16,
         "cache_read_tokens": 1024,
+        "reasoning_output_tokens": 21,
         "used": 8193,
         "size": 1048576,
         "cost": {"amount": 0, "currency": "USD"},
@@ -25,8 +34,9 @@ def test_opencode_shape_full() -> None:
 
 
 def test_zcode_shape_no_cost() -> None:
-    """zcode 3.15.3 实测形态（已经 zcode 会话层 _canonical_turn_usage 减掉缓存读取）：
-    turn.completed usage + usage_update（无 cost）→ cost 不出键，cache_read 单独出键。"""
+    """zcode 3.15.3 实测形态（已经 zcode 会话层 _canonical_turn_usage 减掉缓存读取
+    与推理输出）：turn.completed usage + usage_update（无 cost）→ cost 不出键，
+    cache_read / cache_write / reasoning_output 各自单独出键。"""
     usage = build_turn_usage(
         {
             "source": "provider",
@@ -34,6 +44,8 @@ def test_zcode_shape_no_cost() -> None:
             "outputTokens": 3,
             "totalTokens": 18570,
             "cachedReadTokens": 12544,
+            "cacheWriteTokens": 0,
+            "reasoningTokens": 0,
         },
         {"used": 18567, "size": 1000000, "cost": None},
     )
@@ -41,6 +53,8 @@ def test_zcode_shape_no_cost() -> None:
         "input_tokens": 6023,
         "output_tokens": 3,
         "cache_read_tokens": 12544,
+        "cache_write_tokens": 0,
+        "reasoning_output_tokens": 0,
         "used": 18567,
         "size": 1000000,
     }
@@ -80,13 +94,81 @@ def test_zcode_canonical_subtracts_cache_read() -> None:
     assert usage == {"input_tokens": 6023, "output_tokens": 3, "cache_read_tokens": 12544}
 
 
+def test_zcode_canonical_subtracts_reasoning_and_maps_cache_write() -> None:
+    """zcode 的 outputTokens 含 reasoningTokens：减掉后由 build_turn_usage 把
+    reasoningTokens 映射成 reasoning_output_tokens；cacheWriteTokens 不动，
+    由 build_turn_usage 映射成 cache_write_tokens。"""
+    canonical = _canonical_turn_usage(
+        {
+            "inputTokens": 1000,
+            "outputTokens": 110,
+            "cacheReadTokens": 400,
+            "cacheWriteTokens": 50,
+            "reasoningTokens": 100,
+        }
+    )
+    assert canonical == {
+        "inputTokens": 600,
+        "outputTokens": 10,
+        "cacheReadTokens": 400,
+        "cachedReadTokens": 400,
+        "cacheWriteTokens": 50,
+        "reasoningTokens": 100,
+    }
+    usage = build_turn_usage(canonical, None)
+    assert usage == {
+        "input_tokens": 600,
+        "output_tokens": 10,
+        "cache_read_tokens": 400,
+        "cache_write_tokens": 50,
+        "reasoning_output_tokens": 100,
+    }
+
+
 def test_zcode_canonical_passthrough_on_missing_or_inconsistent_keys() -> None:
-    """防御：cacheReadTokens 缺失 / 不是数字 / 差值为负（上游语义变了）时
-    原样透传，不虚构分项；None 与非 dict 同样原样返回。"""
+    """防御：参与减法的键缺失 / 不是数字 / 差值为负（上游语义变了）时该路
+    原样透传，不虚构分项；两路防御互相独立，入参字典本身不被改动；
+    None 与非 dict 同样原样返回。"""
     raw = {"inputTokens": 18567, "outputTokens": 3}
-    assert _canonical_turn_usage(raw) is raw
+    assert _canonical_turn_usage(raw) == raw
     raw_negative = {"inputTokens": 100, "cacheReadTokens": 200}
-    assert _canonical_turn_usage(raw_negative) is raw_negative
+    assert _canonical_turn_usage(raw_negative) == raw_negative
     raw_malformed = {"inputTokens": "18567", "cacheReadTokens": 12544}
-    assert _canonical_turn_usage(raw_malformed) is raw_malformed
+    assert _canonical_turn_usage(raw_malformed) == raw_malformed
+    # input 路畸形不影响 output 路：reasoning 仍被减掉
+    mixed = {
+        "inputTokens": "18567",
+        "cacheReadTokens": 12544,
+        "outputTokens": 110,
+        "reasoningTokens": 100,
+    }
+    assert _canonical_turn_usage(mixed) == {
+        "inputTokens": "18567",
+        "cacheReadTokens": 12544,
+        "outputTokens": 10,
+        "reasoningTokens": 100,
+    }
+    # output 路差值为负时该路透传，input 路照常
+    mixed_negative = {
+        "inputTokens": 1000,
+        "cacheReadTokens": 400,
+        "outputTokens": 10,
+        "reasoningTokens": 100,
+    }
+    assert _canonical_turn_usage(mixed_negative) == {
+        "inputTokens": 600,
+        "cachedReadTokens": 400,
+        "cacheReadTokens": 400,
+        "outputTokens": 10,
+        "reasoningTokens": 100,
+    }
+    original = {
+        "inputTokens": 18567,
+        "cacheReadTokens": 12544,
+        "outputTokens": 110,
+        "reasoningTokens": 100,
+    }
+    snapshot = dict(original)
+    _canonical_turn_usage(original)
+    assert original == snapshot
     assert _canonical_turn_usage(None) is None

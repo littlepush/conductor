@@ -706,13 +706,17 @@ kimi 2.1.1 的复测在 2026-10-22 另做了一轮（报告
 ## 实测记录：turn 用量上报（2026-10-26）
 
 `turn_finished.usage` 的数据来源实测（协议键形
-`{"input_tokens"?, "output_tokens"?, "cache_read_tokens"?, "used"?, "size"?,
+`{"input_tokens"?, "output_tokens"?, "cache_read_tokens"?,
+"cache_write_tokens"?, "reasoning_output_tokens"?, "used"?, "size"?,
 "cost"?}`，只加键不删键；逐版本分行，见 report-protocol-v1.md §5.2）。原始
 抓包在 `.opencode/tmp/t7/`（不入版本库）。测试 prompt 均为一句短回复
 （"Reply with exactly one word: OK"），不触发工具调用。
 
-token 键的统一含义（2026-11-06 定）：`input_tokens` = 不含缓存读取的输入
-（缓存写入计入），`cache_read_tokens` = 缓存读取（单独出键）。统一前 zcode
+token 键的统一含义（2026-11-06 定，同日扩为五分类互斥，与 kimi-builders/usage
+本地快照 v1 同口径）：`input_tokens` = 不含缓存读取、也不含缓存写入的输入，
+`output_tokens` = 不含推理输出的输出，`cache_read_tokens` = 缓存读取、
+`cache_write_tokens` = 缓存写入、`reasoning_output_tokens` = 推理输出
+（后三者各自单独出键，不并入 input / output；总量 = 五类之和）。统一前 zcode
 把缓存读取计入 input_tokens，单 turn 上报值比 opencode / kimi 大三个数量级，
 podium 的 provider_share 被压成 100% / 0% / 0%，是为统一的直接动机。
 
@@ -722,8 +726,10 @@ podium 的 provider_share 被压成 100% / 0% / 0%，是为统一的直接动机
   `{"inputTokens": 7132, "outputTokens": 16, "totalTokens": 8193, "thoughtTokens": 21, "cachedReadTokens": 1024}`
   ——`input_tokens` / `output_tokens` 的取数位置；`cachedReadTokens` 自
   2026-11-06 起映射为 `cache_read_tokens`（opencode 的 inputTokens 原生不含
-  cachedReadTokens，7132 + 16 + 21 + 1024 = 8193 = totalTokens 可证）；其余
-  多余字段（total / thought）不映射；
+  cachedReadTokens，7132 + 16 + 21 + 1024 = 8193 = totalTokens 可证）；
+  `thoughtTokens` 同日起映射为 `reasoning_output_tokens`——同一等式可证它与
+  outputTokens 不相交（四个加数互不重叠），直接映射、不需先减；
+  应答无缓存写入字段，`cache_write_tokens` 如实缺键；`totalTokens` 不映射；
 - turn 期间收到一条 `usage_update`：
   `{"used": 8193, "size": 1048576, "cost": {"amount": 0, "currency": "USD"}}`
   ——`used` / `size` / `cost` 的取数位置。⚠️ `used` 是**绝对 token 数**
@@ -786,10 +792,12 @@ kimi 不经 ACP 提供计费 token（见 kimi 小节实测），baton 改从其�
   读到文件末尾，新增记录即本 turn 用量；turn 中途新建的子 agent 文件从 0 计；
   会话目录按目录名直配 session_<agent_session_id>，不中再查
   session_index.jsonl；文件被截断（当前大小小于快照偏移）按缺键处理；
-- 口径：input_tokens = inputOther + inputCacheCreation（缓存写入计入、
-  缓存读取不计入，与 opencode 的 inputTokens 不含 cachedReadTokens 对齐）；
-  output_tokens = output；cache_read_tokens = inputCacheRead（2026-11-06 起
-  单独出键，与 opencode 的 cachedReadTokens、zcode 的 cacheReadTokens 对齐）。
+- 口径：input_tokens = inputOther（不含缓存读取、也不含缓存写入——
+  2026-11-06 起缓存写入不再并入 input，与五分类互斥口径对齐）；
+  output_tokens = output；cache_read_tokens = inputCacheRead、
+  cache_write_tokens = inputCacheCreation（2026-11-06 起各自单独出键，
+  与 opencode 的 cachedReadTokens、zcode 的 cacheReadTokens /
+  cacheWriteTokens 对齐）。
   ACP 应答若提供 usage 则以应答优先，遥测只补缺失键；
 - 失败语义：目录缺失、格式漂移、解析异常一律如实缺键（不虚构 0），
   warning 记入 baton 文件日志，不上报 error 事件；error 收尾的 turn 不补充
@@ -807,8 +815,16 @@ kimi 不经 ACP 提供计费 token（见 kimi 小节实测），baton 改从其�
   （18570 = totalTokens = inputTokens + outputTokens，cacheReadTokens 不进
   total，可证它是 inputTokens 的子集）；自 2026-11-06 起 baton 上报前先做
   `input_tokens = inputTokens − cacheReadTokens`、`cache_read_tokens =
-  cacheReadTokens`（两键不都是数字或差值为负时原样上报 inputTokens、不出
-  cache_read_tokens 键）；`cacheWriteTokens` 等其余字段不映射；
+  cacheReadTokens`；zcode 的 `outputTokens` **含** `reasoningTokens`（zcode
+  本地会话库每条消息的统计为 input 含缓存读、output 含推理，开源项目
+  kimi-builders/usage 的 zcode 解析器及其冻结的测试数据可证；turn.completed
+  与本地库是同一套统计的两个出口，本机实测样本 reasoningTokens 恒 0、
+  无法在 ACP 帧上直接复核包含关系，按同一套统计采用并在差值为负时回退
+  原样透传），同日起 `output_tokens = outputTokens − reasoningTokens`、
+  `reasoning_output_tokens = reasoningTokens`；`cache_write_tokens =
+  cacheWriteTokens`（同日起映射，此前不映射）；
+  防御规则：参与减法的两键不都是数字或差值为负时该路原样上报、不出
+  对应分项键；
 - `session.updated` 事件 `payload.usage` + `contextWindow`（会话级累计帧）：
   `{"inputTokens": 18567, "outputTokens": 3, "totalTokens": 18570, "cacheReadTokens": 12544, "cacheWriteTokens": 0}`，
   首帧可能缺 `contextWindow`（实测第一条 size=0、第二条才有 1000000）——如实
@@ -828,14 +844,14 @@ kimi 不经 ACP 提供计费 token（见 kimi 小节实测），baton 改从其�
 
 ### baton 取数映射汇总
 
-| provider | input_tokens / output_tokens | cache_read_tokens | used / size | cost |
-| --- | --- | --- | --- | --- |
-| opencode v2.1.2 | prompt 应答 `usage.inputTokens` / `usage.outputTokens` | prompt 应答 `usage.cachedReadTokens` | 最后一条 `usage_update` 的 `used` / `size` | 最后一条 `usage_update` 的 `cost` |
-| kimi 2.1.1 | 无数据（不出键） | 无数据（不出键） | 视会话协商：完整能力声明下有一条 `usage_update`（used / size）；最小声明下无 | 无数据（不出键） |
-| kimi 2.4.1 | 无数据（不出键） | 无数据（不出键） | 两种声明形态下都发送：`used` / `size`（实测完整声明与空声明各一轮） | 无数据（不出键，通知不再带 cost 键） |
-| kimi 2.4.1 + 遥测补充 | 本地 wire.jsonl 的 usage.record 增量累加（inputOther+inputCacheCreation / output；见「本地遥测补充」小节）；ACP 应答将来提供 usage 时以应答优先 | 同一路径的 inputCacheRead 累加 | 最后一条 `usage_update` 的 `used` / `size` | 无数据（不出键） |
-| zcode 3.15.3 | `turn.completed` 的 `usage.inputTokens − usage.cacheReadTokens` / `usage.outputTokens` | `turn.completed` 的 `usage.cacheReadTokens` | 最后一条 `usage_update`（`session.updated` 累计帧）的 `used` / `size` | 无数据（不出键） |
-| exec 模式 | — | — | — | —（整体 `null`） |
+| provider | input_tokens / output_tokens | cache_read_tokens | cache_write_tokens | reasoning_output_tokens | used / size | cost |
+| --- | --- | --- | --- | --- | --- | --- |
+| opencode v2.1.2 | prompt 应答 `usage.inputTokens` / `usage.outputTokens` | prompt 应答 `usage.cachedReadTokens` | 无数据（应答无此字段，缺键） | prompt 应答 `usage.thoughtTokens`（与 outputTokens 不相交，直接映射） | 最后一条 `usage_update` 的 `used` / `size` | 最后一条 `usage_update` 的 `cost` |
+| kimi 2.1.1 | 无数据（不出键） | 无数据（不出键） | 无数据（不出键） | 无数据（不出键） | 视会话协商：完整能力声明下有一条 `usage_update`（used / size）；最小声明下无 | 无数据（不出键） |
+| kimi 2.4.1 | 无数据（不出键） | 无数据（不出键） | 无数据（不出键） | 无数据（不出键） | 两种声明形态下都发送：`used` / `size`（实测完整声明与空声明各一轮） | 无数据（不出键，通知不再带 cost 键） |
+| kimi 2.4.1 + 遥测补充 | 本地 wire.jsonl 的 usage.record 增量累加（inputOther / output；2026-11-06 起缓存写入不再并入 input，见「本地遥测补充」小节）；ACP 应答将来提供 usage 时以应答优先 | 同一路径的 inputCacheRead 累加 | 同一路径的 inputCacheCreation 累加 | 无数据（遥测无此字段，缺键） | 最后一条 `usage_update` 的 `used` / `size` | 无数据（不出键） |
+| zcode 3.15.3 | `turn.completed` 的 `usage.inputTokens − usage.cacheReadTokens` / `usage.outputTokens − usage.reasoningTokens` | `turn.completed` 的 `usage.cacheReadTokens` | `turn.completed` 的 `usage.cacheWriteTokens` | `turn.completed` 的 `usage.reasoningTokens` | 最后一条 `usage_update`（`session.updated` 累计帧）的 `used` / `size` | 无数据（不出键） |
+| exec 模式 | — | — | — | — | — | —（整体 `null`） |
 
 通用规则：只写有数据的键，全无数据时 `usage` 整体为 `null`；agent 不提供
 的数据如实缺键，不虚构。时序边界：`used` / `size` / `cost` 取本 turn prompt

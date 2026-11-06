@@ -130,19 +130,28 @@ def kill_child_sync(session: Any) -> None:
 def build_turn_usage(tokens_usage: dict | None, last_usage_update: dict | None) -> dict | None:
     """组装 turn_finished.usage 的协议载荷（报告协议 v1 §5.2）。
 
-    键形 `{"input_tokens"?, "output_tokens"?, "cache_read_tokens"?, "used"?,
-    "size"?, "cost"?}`：只写有数据的键，全无数据时整体为 None（消费方按
-    可空对象处理）。只加键不删键，旧消费方不受影响。
+    键形 `{"input_tokens"?, "output_tokens"?, "cache_read_tokens"?,
+    "cache_write_tokens"?, "reasoning_output_tokens"?, "used"?, "size"?,
+    "cost"?}`：只写有数据的键，全无数据时整体为 None（消费方按可空对象
+    处理）。只加键不删键，旧消费方不受影响。
+
+    五类 token 互斥（与 kimi-builders/usage 的本地快照 v1 同口径）：
+    总量 = input + output + cache_read + cache_write + reasoning_output；
+    input_tokens 不含缓存读也不含缓存写，output_tokens 不含推理输出。
 
     - tokens_usage：turn 终态携带的计费级用量（ACP 取 session/prompt 应答的
       usage；zcode 取 turn.completed 的 usage），真机字段名 inputTokens /
       outputTokens（opencode v2.1.2 / zcode 3.15.3 实测一致），映射为协议键；
       agent 不提供（如 kimi 2.1.1 应答只有 stopReason）时不出键。
-      input_tokens 的统一含义是「不含缓存读取的输入」（缓存写入计入）：
+      input_tokens 的统一含义是「不含缓存读取、也不含缓存写入的输入」：
       opencode 的 inputTokens 原生不含 cachedReadTokens；zcode 的 inputTokens
-      含 cacheReadTokens，由 zcode 会话层先减掉再交到这里（2026-11-06 统一
-      口径）。cachedReadTokens 映射为 cache_read_tokens（kimi 由本地遥测
-      直接补协议键，不经本函数）；
+      含 cacheReadTokens、outputTokens 含 reasoningTokens，由 zcode 会话层
+      先减掉再交到这里（2026-11-06 统一口径）。cachedReadTokens 映射为
+      cache_read_tokens（kimi 由本地遥测直接补协议键，不经本函数）；
+      cacheWriteTokens（zcode）映射为 cache_write_tokens；reasoningTokens
+      （zcode）与 thoughtTokens（opencode）都映射为 reasoning_output_tokens
+      ——opencode 的 thoughtTokens 与 outputTokens 不相交（v2.1.2 实测样本：
+      input+output+thought+cachedRead = totalTokens），不需先减；
     - last_usage_update：turn 期间最后一条 usage_update（会话级累计值的汇总），
       提供 used / size / cost；cost 为 null 时不出键（zcode 无费用数据）。
     """
@@ -152,9 +161,14 @@ def build_turn_usage(tokens_usage: dict | None, last_usage_update: dict | None) 
             ("inputTokens", "input_tokens"),
             ("outputTokens", "output_tokens"),
             ("cachedReadTokens", "cache_read_tokens"),
+            ("cacheWriteTokens", "cache_write_tokens"),
+            # reasoning 的两个真机名（zcode / opencode）映射同一协议键；
+            # 两家不会同时出现，先到先得的写法只是防御
+            ("reasoningTokens", "reasoning_output_tokens"),
+            ("thoughtTokens", "reasoning_output_tokens"),
         ):
             value = tokens_usage.get(src_key)
-            if isinstance(value, (int, float)):
+            if isinstance(value, (int, float)) and dst_key not in usage:
                 usage[dst_key] = int(value)
     if isinstance(last_usage_update, dict):
         for key in ("used", "size", "cost"):

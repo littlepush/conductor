@@ -82,32 +82,49 @@ def _round_pct_series(counts: list[int]) -> list[int]:
     return floors
 
 
-def _usage_tokens(usage_json: str | None) -> tuple[float, float, float, bool]:
-    """The usage_json of a turn row -> (input_tokens, output_tokens, cache_read_tokens, whether token data is present).
+def _usage_tokens(usage_json: str | None) -> tuple[float, float, float, float, float, bool]:
+    """The usage_json of a turn row -> (input, output, cache_read, cache_write, reasoning_output, whether token data is present).
 
-    A row without token data (usage null, or only context occupation keys such
-    as used / size / cost) returns (0, 0, 0, False).
+    The five token categories are mutually exclusive (the same contract as the
+    local snapshot v1 of kimi-builders/usage): input excludes cache reads and
+    cache writes, output excludes reasoning output. A row without token data
+    (usage null, or only context occupation keys such as used / size / cost)
+    returns (0, 0, 0, 0, 0, False).
     """
     if not usage_json:
-        return 0, 0, 0, False
+        return 0, 0, 0, 0, 0, False
     try:
         usage = json.loads(usage_json)
     except (json.JSONDecodeError, TypeError):
-        return 0, 0, 0, False
+        return 0, 0, 0, 0, 0, False
     if not isinstance(usage, dict):
-        return 0, 0, 0, False
+        return 0, 0, 0, 0, 0, False
+
+    def _number(key: str) -> float:
+        value = usage.get(key)
+        return value if isinstance(value, (int, float)) else 0
+
     input_tokens = usage.get("input_tokens")
     output_tokens = usage.get("output_tokens")
     cache_read_tokens = usage.get("cache_read_tokens")
-    has_tokens = (
-        isinstance(input_tokens, (int, float))
-        or isinstance(output_tokens, (int, float))
-        or isinstance(cache_read_tokens, (int, float))
+    cache_write_tokens = usage.get("cache_write_tokens")
+    reasoning_output_tokens = usage.get("reasoning_output_tokens")
+    has_tokens = any(
+        isinstance(value, (int, float))
+        for value in (
+            input_tokens,
+            output_tokens,
+            cache_read_tokens,
+            cache_write_tokens,
+            reasoning_output_tokens,
+        )
     )
     return (
-        input_tokens if isinstance(input_tokens, (int, float)) else 0,
-        output_tokens if isinstance(output_tokens, (int, float)) else 0,
-        cache_read_tokens if isinstance(cache_read_tokens, (int, float)) else 0,
+        _number("input_tokens"),
+        _number("output_tokens"),
+        _number("cache_read_tokens"),
+        _number("cache_write_tokens"),
+        _number("reasoning_output_tokens"),
         has_tokens,
     )
 
@@ -137,6 +154,8 @@ async def get_stats(request: web.Request) -> web.Response:
     tokens_input: float = 0
     tokens_output: float = 0
     tokens_cache_read: float = 0
+    tokens_cache_write: float = 0
+    tokens_reasoning_output: float = 0
     tokens_available = False
     provider_tokens: dict[str, float] = {}
     outcome_counts: dict[str, int] = {}
@@ -148,14 +167,21 @@ async def get_stats(request: web.Request) -> web.Response:
             daily_counts[day] += 1
         if ts >= cur_start:
             cur_turns += 1
-            input_tokens, output_tokens, cache_read_tokens, has_tokens = _usage_tokens(
-                row["usage_json"]
-            )
+            (
+                input_tokens,
+                output_tokens,
+                cache_read_tokens,
+                cache_write_tokens,
+                reasoning_output_tokens,
+                has_tokens,
+            ) = _usage_tokens(row["usage_json"])
             if has_tokens:
                 tokens_available = True
                 tokens_input += input_tokens
                 tokens_output += output_tokens
                 tokens_cache_read += cache_read_tokens
+                tokens_cache_write += cache_write_tokens
+                tokens_reasoning_output += reasoning_output_tokens
                 provider = row["provider"]
                 if provider:
                     provider_tokens[provider] = (
@@ -163,6 +189,8 @@ async def get_stats(request: web.Request) -> web.Response:
                         + input_tokens
                         + output_tokens
                         + cache_read_tokens
+                        + cache_write_tokens
+                        + reasoning_output_tokens
                     )
             outcome_counts[row["status"]] = outcome_counts.get(row["status"], 0) + 1
         elif ts >= prev_start:
@@ -171,7 +199,13 @@ async def get_stats(request: web.Request) -> web.Response:
     jobs_count = len(job_rows)
     formatter_count = sum(1 for row in job_rows if row["kind"] == "formatter")
 
-    total_tokens = tokens_input + tokens_output + tokens_cache_read
+    total_tokens = (
+        tokens_input
+        + tokens_output
+        + tokens_cache_read
+        + tokens_cache_write
+        + tokens_reasoning_output
+    )
     share_sorted = sorted(provider_tokens.items(), key=lambda kv: kv[1], reverse=True)
     outcomes_sorted = sorted(outcome_counts.items(), key=lambda kv: kv[1], reverse=True)
     outcome_pcts = _round_pct_series([count for _, count in outcomes_sorted])
@@ -191,6 +225,8 @@ async def get_stats(request: web.Request) -> web.Response:
                 "input": tokens_input,
                 "output": tokens_output,
                 "cache_read": tokens_cache_read,
+                "cache_write": tokens_cache_write,
+                "reasoning_output": tokens_reasoning_output,
                 "total": total_tokens,
                 "available": tokens_available,
             },

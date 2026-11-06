@@ -361,11 +361,19 @@ const FIXTURE_STATS_BY_WINDOW: Record<"7" | "30", Pick<StatsResponse, "turns" | 
 // 复现切换后卡片与面板的形态差异
 const WINDOWED_STATS: Record<"7" | "30", Pick<StatsResponse, "tokens" | "provider_share" | "outcomes">> = {
   "7": {
-    tokens: { input: 189000, output: 141000, cache_read: 960000, total: 1290000, available: true },
+    tokens: {
+      input: 189000,
+      output: 141000,
+      cache_read: 960000,
+      cache_write: 80000,
+      reasoning_output: 40000,
+      total: 1410000,
+      available: true,
+    },
     provider_share: [
-      { provider: "opencode", tokens: 748200, pct: 58 },
-      { provider: "claude", tokens: 348300, pct: 27 },
-      { provider: "kimi", tokens: 193500, pct: 15 },
+      { provider: "opencode", tokens: 817800, pct: 58 },
+      { provider: "claude", tokens: 380700, pct: 27 },
+      { provider: "kimi", tokens: 211500, pct: 15 },
     ],
     outcomes: [
       { status: "completed", count: 96, pct: 90 },
@@ -374,11 +382,19 @@ const WINDOWED_STATS: Record<"7" | "30", Pick<StatsResponse, "tokens" | "provide
     ],
   },
   "30": {
-    tokens: { input: 812000, output: 608000, cache_read: 3560000, total: 4980000, available: true },
+    tokens: {
+      input: 812000,
+      output: 608000,
+      cache_read: 3560000,
+      cache_write: 240000,
+      reasoning_output: 120000,
+      total: 5340000,
+      available: true,
+    },
     provider_share: [
-      { provider: "opencode", tokens: 2888400, pct: 58 },
-      { provider: "claude", tokens: 1344600, pct: 27 },
-      { provider: "kimi", tokens: 747000, pct: 15 },
+      { provider: "opencode", tokens: 3097200, pct: 58 },
+      { provider: "claude", tokens: 1441800, pct: 27 },
+      { provider: "kimi", tokens: 801000, pct: 15 },
     ],
     outcomes: [
       { status: "completed", count: 389, pct: 90 },

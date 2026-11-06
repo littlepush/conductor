@@ -826,7 +826,8 @@ class AcpSession:
         data = {
             "stop_reason": stop_reason or _STOP_ERROR,
             # 协议键形 {"input_tokens"?, "output_tokens"?, "cache_read_tokens"?,
-            # "used"?, "size"?, "cost"?}；
+            # "cache_write_tokens"?, "reasoning_output_tokens"?, "used"?,
+            # "size"?, "cost"?}；
             # agent 不提供的数据如实缺键 / 整体 None（如 kimi 2.1.1 恒为 None）
             "usage": usage,
             "duration_ms": duration_ms,

@@ -129,6 +129,8 @@ async def test_stats_empty(podium_config) -> None:
             "input": 0,
             "output": 0,
             "cache_read": 0,
+            "cache_write": 0,
+            "reasoning_output": 0,
             "total": 0,
             "available": False,
         }
@@ -170,7 +172,12 @@ async def test_stats_seven_groups_against_constructed_data(podium_config) -> Non
             session_id=sid_normal,
             created_at=days_ago(3),
             provider="opencode",
-            usage={"input_tokens": 2000, "output_tokens": 800, "cache_read_tokens": 4000},
+            usage={
+                "input_tokens": 2000,
+                "output_tokens": 800,
+                "cache_read_tokens": 4000,
+                "reasoning_output_tokens": 21,
+            },
         )
         await add_turn(
             store,
@@ -181,6 +188,7 @@ async def test_stats_seven_groups_against_constructed_data(podium_config) -> Non
                 "input_tokens": 1000,
                 "output_tokens": 500,
                 "cache_read_tokens": 1500,
+                "cache_write_tokens": 300,
                 "used": 99,
                 "size": 10,
             },
@@ -239,12 +247,15 @@ async def test_stats_seven_groups_against_constructed_data(podium_config) -> Non
 
         # tokens（7 天窗口，默认请求）: only the 2 turns with tokens inside the
         # 7-day window (the 20-day one falls in the 30-day window but outside the
-        # 7-day one; the 40-day one in no window); total = input + output + cache_read
+        # 7-day one; the 40-day one in no window); total = input + output +
+        # cache_read + cache_write + reasoning_output（五类互斥）
         assert body["tokens"] == {
             "input": 3000,
             "output": 1300,
             "cache_read": 5500,
-            "total": 9800,
+            "cache_write": 300,
+            "reasoning_output": 21,
+            "total": 10121,
             "available": True,
         }
 
@@ -261,12 +272,12 @@ async def test_stats_seven_groups_against_constructed_data(podium_config) -> Non
             for i in range(6, -1, -1)
         ]
 
-        # provider_share（7 天窗口，默认请求）: opencode 2000+800+4000=6800,
-        # kimi 1000+500+1500=3000 (fake carries no token and does not appear);
-        # the share rounds to an integer: 6800/9800=69, 3000/9800=31
+        # provider_share（7 天窗口，默认请求）: opencode 2000+800+4000+21=6821,
+        # kimi 1000+500+1500+300=3300 (fake carries no token and does not appear);
+        # the share rounds to an integer: 6821/10121=67, 3300/10121=33
         assert body["provider_share"] == [
-            {"provider": "opencode", "tokens": 6800, "pct": 69},
-            {"provider": "kimi", "tokens": 3000, "pct": 31},
+            {"provider": "opencode", "tokens": 6821, "pct": 67},
+            {"provider": "kimi", "tokens": 3300, "pct": 33},
         ]
 
         # outcomes（7 天窗口，默认请求）: 6 rows within the 7-day window,
@@ -291,14 +302,16 @@ async def test_stats_seven_groups_against_constructed_data(podium_config) -> Non
             "input": 3500,
             "output": 1500,
             "cache_read": 5500,
-            "total": 10500,
+            "cache_write": 300,
+            "reasoning_output": 21,
+            "total": 10821,
             "available": True,
         }
 
-        # provider_share（30 天窗口）: opencode 7500 (including the 700 from 20 days ago), kimi 3000
+        # provider_share（30 天窗口）: opencode 7521 (including the 700 from 20 days ago), kimi 3300
         assert body30["provider_share"] == [
-            {"provider": "opencode", "tokens": 7500, "pct": 71},
-            {"provider": "kimi", "tokens": 3000, "pct": 29},
+            {"provider": "opencode", "tokens": 7521, "pct": 70},
+            {"provider": "kimi", "tokens": 3300, "pct": 30},
         ]
 
         # outcomes（30 天窗口）: 9 rows within the 30-day window
@@ -393,6 +406,8 @@ async def test_stats_tokens_unavailable_without_token_data(podium_config) -> Non
             "input": 0,
             "output": 0,
             "cache_read": 0,
+            "cache_write": 0,
+            "reasoning_output": 0,
             "total": 0,
             "available": False,
         }
@@ -412,6 +427,8 @@ async def test_stats_tokens_unavailable_without_token_data(podium_config) -> Non
             "input": 0,
             "output": 0,
             "cache_read": 700,
+            "cache_write": 0,
+            "reasoning_output": 0,
             "total": 700,
             "available": True,
         }
@@ -451,6 +468,8 @@ async def test_stats_survive_session_deletion(podium_config) -> None:
                 "input": 100,
                 "output": 40,
                 "cache_read": 0,
+                "cache_write": 0,
+                "reasoning_output": 0,
                 "total": 140,
                 "available": True,
             }

@@ -105,8 +105,9 @@ def _capture_telemetry_logs() -> Iterator[list[logging.LogRecord]]:
 
 
 def test_accumulates_mixed_scopes(tmp_path: Path) -> None:
-    """多条 usage.record 混合两种 scope：input = 各条 inputOther+inputCacheCreation
-    之和，output 同理；缓存读取（inputCacheRead）累加进 cache_read_tokens 单独出键。"""
+    """多条 usage.record 混合两种 scope：input = 各条 inputOther 之和（缓存写入
+    不计入），output 同理；缓存读取（inputCacheRead）累加进 cache_read_tokens、
+    缓存写入（inputCacheCreation）累加进 cache_write_tokens，各自单独出键。"""
     home = _make_home(tmp_path)
     session_dir = _make_session_dir(home)
     _wire(session_dir).write_text("", encoding="utf-8")  # 快照时空文件
@@ -125,9 +126,10 @@ def test_accumulates_mixed_scopes(tmp_path: Path) -> None:
 
     result = collect_turn_usage(SESSION_ID, snapshot, kimi_home=home)
     assert result == {
-        "input_tokens": 100 + 200 + 30 + 1,
+        "input_tokens": 100 + 200 + 1,
         "output_tokens": 10 + 20 + 2,
         "cache_read_tokens": 1000,
+        "cache_write_tokens": 30,
     }
 
 
@@ -148,7 +150,12 @@ def test_offset_excludes_history_records(tmp_path: Path) -> None:
         wire_file.write(_usage_line(input_other=50, output=5) + "\n")
 
     result = collect_turn_usage(SESSION_ID, snapshot, kimi_home=home)
-    assert result == {"input_tokens": 50, "output_tokens": 5, "cache_read_tokens": 0}
+    assert result == {
+        "input_tokens": 50,
+        "output_tokens": 5,
+        "cache_read_tokens": 0,
+        "cache_write_tokens": 0,
+    }
 
 
 # ---- 用例 3：子 agent 文件中途新建（整份计入）----
@@ -184,6 +191,7 @@ def test_subagent_file_created_mid_turn_counts_fully(tmp_path: Path) -> None:
         "input_tokens": 11 + 22 + 7,
         "output_tokens": 1 + 2 + 3,
         "cache_read_tokens": 0,
+        "cache_write_tokens": 0,
     }
 
 
@@ -206,7 +214,12 @@ def test_subagent_file_existing_at_snapshot_counts_only_new(tmp_path: Path) -> N
         wire_file.write(_usage_line(input_other=8, output=2, agent_id="agent-0") + "\n")
 
     result = collect_turn_usage(SESSION_ID, snapshot, kimi_home=home)
-    assert result == {"input_tokens": 8, "output_tokens": 2, "cache_read_tokens": 0}
+    assert result == {
+        "input_tokens": 8,
+        "output_tokens": 2,
+        "cache_read_tokens": 0,
+        "cache_write_tokens": 0,
+    }
 
 
 # ---- 用例 5：损坏行 / 全零记录 / 非数值字段（跳过不炸、不计入）----
@@ -275,7 +288,12 @@ def test_skips_corrupt_zero_and_non_numeric_records(tmp_path: Path) -> None:
         wire_file.write(_usage_line(input_other=50, output=5) + "\n")
 
     result = collect_turn_usage(SESSION_ID, snapshot, kimi_home=home)
-    assert result == {"input_tokens": 50, "output_tokens": 5 + 2, "cache_read_tokens": 0}
+    assert result == {
+        "input_tokens": 50,
+        "output_tokens": 5 + 2,
+        "cache_read_tokens": 0,
+        "cache_write_tokens": 0,
+    }
 
 
 # ---- 用例 6：会话目录定位（目录名直配 / 索引反查 / 都不中）----
@@ -337,7 +355,12 @@ def test_env_kimi_code_home_used_when_param_absent(
         wire_file.write(_usage_line(input_other=9, output=4) + "\n")
 
     result = collect_turn_usage(SESSION_ID, snapshot)
-    assert result == {"input_tokens": 9, "output_tokens": 4, "cache_read_tokens": 0}
+    assert result == {
+        "input_tokens": 9,
+        "output_tokens": 4,
+        "cache_read_tokens": 0,
+        "cache_write_tokens": 0,
+    }
 
 
 # ---- 用例 8：文件被截断（当前大小 < 快照偏移）----
@@ -402,7 +425,12 @@ def test_empty_snapshot_means_all_files_new(tmp_path: Path) -> None:
     _wire(session_dir).write_text(_usage_line(input_other=5, output=6) + "\n")
 
     result = collect_turn_usage(SESSION_ID, snapshot, kimi_home=home)
-    assert result == {"input_tokens": 5, "output_tokens": 6, "cache_read_tokens": 0}
+    assert result == {
+        "input_tokens": 5,
+        "output_tokens": 6,
+        "cache_read_tokens": 0,
+        "cache_write_tokens": 0,
+    }
 
 
 # ---- D7：日志行为（成功记 info 快照清单；失败记 warning）----
@@ -424,7 +452,12 @@ def test_collect_success_logs_snapshot_offsets_info(tmp_path: Path) -> None:
 
     with _capture_telemetry_logs() as records:
         result = collect_turn_usage(SESSION_ID, snapshot, kimi_home=home)
-    assert result == {"input_tokens": 3, "output_tokens": 3, "cache_read_tokens": 0}
+    assert result == {
+        "input_tokens": 3,
+        "output_tokens": 3,
+        "cache_read_tokens": 0,
+        "cache_write_tokens": 0,
+    }
     messages = [record.getMessage() for record in records if record.levelno == logging.INFO]
     assert any(
         message.startswith("kimi usage snapshot:")
@@ -481,7 +514,12 @@ def test_snapshot_path_missing_at_collect_marked_in_log(tmp_path: Path) -> None:
 
     with _capture_telemetry_logs() as records:
         result = collect_turn_usage(SESSION_ID, snapshot, kimi_home=home)
-    assert result == {"input_tokens": 7, "output_tokens": 3, "cache_read_tokens": 0}
+    assert result == {
+        "input_tokens": 7,
+        "output_tokens": 3,
+        "cache_read_tokens": 0,
+        "cache_write_tokens": 0,
+    }
     messages = [record.getMessage() for record in records if record.levelno == logging.INFO]
     assert any(
         message.startswith("kimi usage snapshot:")

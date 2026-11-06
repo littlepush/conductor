@@ -60,7 +60,14 @@ function mapProviderEntry(entry: MetadataProviderEntry): ProviderRow {
 /** S3.5 指标卡主数字的显示值。 */
 export interface StatCardsModel {
   turns: { count: string; delta: string | null };
-  tokens: { total: string; input: string; output: string; cacheRead: string };
+  tokens: {
+    total: string;
+    input: string;
+    output: string;
+    cacheRead: string;
+    cacheWrite: string;
+    reasoningOutput: string;
+  };
   jobs: { count: string; formatterCount: number };
   sessions: { total: number; active: number; waiting: number };
 }
@@ -77,6 +84,8 @@ export function mapStatCards(stats: StatsResponse): StatCardsModel {
       input: formatTokenCount(stats.tokens.input),
       output: formatTokenCount(stats.tokens.output),
       cacheRead: formatTokenCount(stats.tokens.cache_read),
+      cacheWrite: formatTokenCount(stats.tokens.cache_write),
+      reasoningOutput: formatTokenCount(stats.tokens.reasoning_output),
     },
     jobs: {
       count: String(stats.jobs.count),

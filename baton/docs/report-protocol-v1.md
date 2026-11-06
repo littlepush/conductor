@@ -5,7 +5,7 @@
 | 协议版本 | 1（`protocol` 字段恒为 1） |
 | 状态 | **已冻结**（P6 定稿；baton 侧实现与本文件一一对应，server 侧按本文件实现）；2026-11-05 按「多问题请求被合并呈现且答案丢失」真实故障（会话 cs_01m6nhe07：zcode 一次 `interaction/requestUserInput` 带两个问题，归一时并成单问题，用户答了之后 zcode 丢弃 `content.answer`、AskUserQuestion 以 requires user answers 失败）的修复结论增补：§5.2 `human_request` 事件 data 增可选 `questions[]`（逐问条目）、§3 `human_request_resolve` 增可选 `answers`（逐问答案）、§7.1.2 / §7.1.3 补 zcode 多问题的归一与应答形态（`content.answers` 按问题正文映射），协议版本不变（只加键不删键，旧消费方按单问题退化呈现照常工作）；2026-11-05 按 zcode 子代理归属实测增补：§5.1 envelope `subagent` 字段与 §5.3 保证 9 写明 zcode 通道的归属来源（tool.updated 载荷的 `source="subagent"` / `agentId` 信号 + 生命周期帧登记标签，子代理文本流不转发），协议版本不变；2026-11-05 按「无法拒绝人工请求」真实故障（会话 cs_01m6nf733hj5h2gq44k23rfb73：zcode 对 ExitPlanMode 只发一个 `Approve` 选项，拒绝通路全链路缺失）的修复结论增补：§3 `human_request_resolve` 的 `action` 增取值 `decline`、§7.1.3 增拒绝形态表、§7.1.6 增「decline 不登记复用」，协议版本不变；2026-11-04 按 2026-11-04 长 turn 暂存溢出真实故障（会话 cs_01m6h09qgykqemk65a77amfmvk 的 turn 累计 9999 帧触及上限被放弃）的修复结论增补：§3 命令表新增 `ack` 写确认命令、`attach_ack` 增可选键 `last_event_id`、§6 由三机制扩为四机制（写确认 + 断线最小重叠补发取代全量暂存整体重发），协议版本不变；2026-10-21 按 P0 实测结论增补 §7.1（各 provider 人工请求的触发方法集合、载荷归一与应答形态、应答 agent 的专用错误码）；同日按 P1 实现增补 §3 命令表（`human_request_resolve`）与 §5.2 事件表（`human_request`，移除 `permission_request` 占位条目），协议版本不变；同日按 opencode 提问问题的排查结论修正 §7.1（opencode 的提问类方法改为 `elicitation/create`，并给 opencode 的结论补上版本号），协议版本不变；2026-10-22 按真机复测结论更正 §7.1（zcode 授权类改成真机触发并写明触发条件；opencode v2.1.2 的提问类错误码反应补上实测结论），协议版本不变；2026-10-22 按 kimi 2.1.1 复测结论增补：`human_request` 事件增 `tool_call_id` 字段（§5.2）、新增 §7.1.6（同一底层请求重复上报时的去重与决定复用）、§7.1.1 与 §7.1.2 补上 kimi 的两条提问路径与表单形态差异，协议版本不变；2026-10-22 按审阅意见把 §7.1.6 与设计决定 D-6 对齐（去重键写法与规则编号两处一致，补上 D-6 编号与决策记录出处），协议版本不变；2026-10-26 按 turn 用量真机实测结论给 §5.2 `turn_finished.usage` 加键（`input_tokens` / `output_tokens` 可选键，只加不删，向后兼容），协议版本不变；2026-11-03 按 Issue #51 的实施结论增补：§7.1.6 给没有 `tool_call_id` 的请求补文本替代键去重（zcode 被拒后重试同一问题不再被问第二次）、`human_request` 事件的 envelope `subagent` 字段可带子代理归属（能翻译出信号才带，其余如实 null），协议版本不变 |
 | 权威性 | 本文件是 baton ↔ server 交互的唯一权威规范；与设计文档冲突时以本文件 + 代码为准 |
-| 最后更新 | 2026-11-06（token 口径统一：§5.2 `turn_finished.usage` 增可选键 `cache_read_tokens`，并统一 `input_tokens` 含义为「不含缓存读取的输入」——zcode 的 `inputTokens` 实测含 `cacheReadTokens`，上报前先减掉；opencode 映射此前丢弃的 `cachedReadTokens`；kimi 本地遥测同路补 `inputCacheRead`。协议仍为 1，只加键不删键）。2026-11-06（kimi 标题读回兜底：§5.2 `session_title` 的产生点补 kimi 第③条——resume / load 建连时从本地 state.json 读回（catalog `title_read="kimi-state"`，providers/kimi_title.py）；同时按真机核实更正 ACP 结论——kimi 2.4.1 的 session_info_update 推送存在但无头模式无生成触发点、会话锁独占使推送收不到，opencode 2.1.2 只把它当 compaction 私有载体（不带 title）。协议仍为 1，只改说明不改键形）。2026-11-06（会话标题动态更新：§5.2 新增 `session_title` 事件（title / source / previous_title，非 turn 级）；两个产生点——zcode `session.titleUpdated` 推送全量翻译（载荷真机核实于 zcode CLI 3.15.3 包体 schema：title / previousTitle / source:default|first_input|generated|custom / messageID?）与 resume 建连时从 `session/read` 读现值补报（只发 generated / custom，兜底晚于进程退出异步生成的标题）；ACP `session_info_update`（UNSTABLE RFD，无能力门控）移出未建模忽略清单、同译此事件，opencode / kimi 现有版本未实测到发送。协议仍为 1，只加事件不删键）。2026-11-05（多问题人工请求：§5.2 human_request 增可选 questions[]（zcode 一次请求多问时逐问保留，旧单问题字段照常填充供老消费方退化呈现）、§3 human_request_resolve 增可选 answers（逐问选项，顺序与 questions 一致）、§7.1.2 zcode 行与 §7.1.3 增多问题应答形态 content.answers={问题原文: 选中选项}。协议仍为 1，只加键不删键）。zcode 子代理归属：§5.1 / §5.3 写明 zcode 通道的 envelope.subagent 来源——子代理工具帧（tool.updated，callId 改写为 `tool_subagent_<agentId>_<childToolCallId>`）的 `source="subagent"` / `agentId` 信号由翻译层归并进 `_meta`（键 `zcode/child-agent`），ZcodePatch 读标签；生命周期帧（映射成通用 session.updated）先到、登记「agentId → 标签」（description → agentType → agentId 前缀）。协议仍为 1，只写明既有字段的新来源，键形不变）。「无法拒绝人工请求」故障修复：`human_request_resolve` 的 `action` 增取值 `decline`（不给答案，按 §7.1.3 拒绝形态表应答 agent；zcode `interaction/requestPermission` 不支持，`-32602` 回绝）；§7.1.6 增「decline 不登记复用」——拒绝后同文本请求重新问用户，防 ExitPlanMode 改稿重提被自动拒绝。协议仍为 1，版本规则不变）。2026-11-05（Issue #63：kimi 的 input_tokens / output_tokens 改由本地遥测 wire.jsonl 增量补齐（ACP 通道不提供，2.4.1 直连复测确认；usage_update 两种声明形态下都发送、只含 used / size 不再带 cost 键）。键形不变、只改 kimi 的数据来源说明，§5.2 kimi 条目整条更新。协议仍为 1，版本规则不变）。2026-11-04（写确认应答落地：§3 新增 `ack` 命令、`attach_ack` 增可选键 `last_event_id`、§6 三机制扩为四机制——写确认与断线最小重叠补发取代全量暂存整体重发；暂存语义从"本 turn 全部帧留到结束"改为"只保留未确认帧"。协议仍为 1，只加键不删键）。2026-11-03（Issue #51 阶段 E：§7.1.6 增补未决期间的重试规则——同键请求还在等决定时重发同一问题不再重复上报，两条请求共用同一个未决挂起，server 只记一次提问次数；协议仍为 1）。2026-11-03（Issue #51 阶段 C：§7.1.6 增补无 `tool_call_id` 请求的文本替代键去重、`human_request` 事件 envelope `subagent` 可带子代理归属；协议仍为 1）。2026-10-26（T7 审阅收尾：§5.2 键形说明补「时序边界」一条——晚于 prompt 应答 / turn 终态事件到达的 `usage_update` 不计入 `turn_finished.usage`，实现行为升级为协议承诺）。协议仍为 1，版本规则不变。2026-10-26（按 turn 用量真机实测结论给 §5.2 `turn_finished.usage` 加键：键形扩为 `{"input_tokens"?, "output_tokens"?, "used"?, "size"?, "cost"?}`，只加键不删键、旧消费方不受影响；数据来源按 provider 实测接入——ACP 类取 `session/prompt` 应答 usage 的 inputTokens / outputTokens，zcode 取 `turn.completed` 的 usage，kimi 2.1.1 不提供 input/output 与 cost（如实缺键，used / size 视会话协商），exec 模式恒 null；逐版本实测记录见 providers.md）。协议仍为 1，版本规则不变。2026-10-22（按审阅意见把 §7.1.6 与设计决定 D-6 对齐：去重键写法与规则编号两处一致——键一律写作 `(session_id, tool_call_id)`、命中规则三条的写法与代码一致，并写明 D-6 编号与决策记录出处）。协议仍为 1，版本规则不变。2026-10-22（按 kimi 2.1.1 复测结论增补：`human_request` 事件增 `tool_call_id` 字段（§5.2）、新增 §7.1.6「同一底层请求被重复上报时的处理」——kimi 被拒后退回老路时同一个问题只上报一次、不再问用户；§7.1.1 补上 kimi 的两条提问路径（取决于客户端能力声明）、§7.1.2 补上 kimi 的表单形态差异（没有自由填写字段、required 非空、字段没有 description、正文取 params.message）。协议仍为 1，版本规则不变。同日按真机复测结论更正 §7.1.1 / §7.1.2 / §7.1.3 / §7.1.4：zcode 授权类 `interaction/requestPermission` 从「源码推断」改成「真机触发」（zcode 3.15.3，会话执行模式 `build` / `guarded` 时触发，`yolo` 下不触发），并更正之前把 headless 自动放行范围说反的说法；opencode 提问类在 v2.1.2 上以专用错误码终止的收尾行为补上实测结论；表单字段的多选形态（`type` 是 `array`）如实记为待补。协议仍为 1，版本规则不变。2026-10-21（P1 审阅后补：§7.1.5 增「baton 侧不设内部超时」一条——超时与终止由 server 侧负责，避免 P2 / P3 的实现者误以为 baton 会自己计时；另修正测试注释里的用词。同日按 opencode 提问问题的排查结论修正 §7.1.1 / §7.1.2 / §7.1.3 / §7.1.4：opencode 的提问类请求改走 `elicitation/create`，所有 opencode 结论补上版本号。协议仍为 1，版本规则不变） |
+| 最后更新 | 2026-11-06（token 五分类互斥口径：§5.2 `turn_finished.usage` 增可选键 `cache_write_tokens` / `reasoning_output_tokens`，五类互斥（总量 = input + output + cache_read + cache_write + reasoning_output，与 kimi-builders/usage 本地快照 v1 同口径）——zcode 的 `outputTokens` 实测含 `reasoningTokens`，上报前先减掉，`cacheWriteTokens` 同日映射入键；opencode 的 `thoughtTokens` 与 `outputTokens` 不相交，直接映射；kimi 本地遥测 `input_tokens` 改为纯 `inputOther`，`inputCacheCreation` 单独出 `cache_write_tokens`。协议仍为 1，只加键不删键）。2026-11-06（token 口径统一：§5.2 `turn_finished.usage` 增可选键 `cache_read_tokens`，并统一 `input_tokens` 含义为「不含缓存读取的输入」——zcode 的 `inputTokens` 实测含 `cacheReadTokens`，上报前先减掉；opencode 映射此前丢弃的 `cachedReadTokens`；kimi 本地遥测同路补 `inputCacheRead`。协议仍为 1，只加键不删键）。2026-11-06（kimi 标题读回兜底：§5.2 `session_title` 的产生点补 kimi 第③条——resume / load 建连时从本地 state.json 读回（catalog `title_read="kimi-state"`，providers/kimi_title.py）；同时按真机核实更正 ACP 结论——kimi 2.4.1 的 session_info_update 推送存在但无头模式无生成触发点、会话锁独占使推送收不到，opencode 2.1.2 只把它当 compaction 私有载体（不带 title）。协议仍为 1，只改说明不改键形）。2026-11-06（会话标题动态更新：§5.2 新增 `session_title` 事件（title / source / previous_title，非 turn 级）；两个产生点——zcode `session.titleUpdated` 推送全量翻译（载荷真机核实于 zcode CLI 3.15.3 包体 schema：title / previousTitle / source:default|first_input|generated|custom / messageID?）与 resume 建连时从 `session/read` 读现值补报（只发 generated / custom，兜底晚于进程退出异步生成的标题）；ACP `session_info_update`（UNSTABLE RFD，无能力门控）移出未建模忽略清单、同译此事件，opencode / kimi 现有版本未实测到发送。协议仍为 1，只加事件不删键）。2026-11-05（多问题人工请求：§5.2 human_request 增可选 questions[]（zcode 一次请求多问时逐问保留，旧单问题字段照常填充供老消费方退化呈现）、§3 human_request_resolve 增可选 answers（逐问选项，顺序与 questions 一致）、§7.1.2 zcode 行与 §7.1.3 增多问题应答形态 content.answers={问题原文: 选中选项}。协议仍为 1，只加键不删键）。zcode 子代理归属：§5.1 / §5.3 写明 zcode 通道的 envelope.subagent 来源——子代理工具帧（tool.updated，callId 改写为 `tool_subagent_<agentId>_<childToolCallId>`）的 `source="subagent"` / `agentId` 信号由翻译层归并进 `_meta`（键 `zcode/child-agent`），ZcodePatch 读标签；生命周期帧（映射成通用 session.updated）先到、登记「agentId → 标签」（description → agentType → agentId 前缀）。协议仍为 1，只写明既有字段的新来源，键形不变）。「无法拒绝人工请求」故障修复：`human_request_resolve` 的 `action` 增取值 `decline`（不给答案，按 §7.1.3 拒绝形态表应答 agent；zcode `interaction/requestPermission` 不支持，`-32602` 回绝）；§7.1.6 增「decline 不登记复用」——拒绝后同文本请求重新问用户，防 ExitPlanMode 改稿重提被自动拒绝。协议仍为 1，版本规则不变）。2026-11-05（Issue #63：kimi 的 input_tokens / output_tokens 改由本地遥测 wire.jsonl 增量补齐（ACP 通道不提供，2.4.1 直连复测确认；usage_update 两种声明形态下都发送、只含 used / size 不再带 cost 键）。键形不变、只改 kimi 的数据来源说明，§5.2 kimi 条目整条更新。协议仍为 1，版本规则不变）。2026-11-04（写确认应答落地：§3 新增 `ack` 命令、`attach_ack` 增可选键 `last_event_id`、§6 三机制扩为四机制——写确认与断线最小重叠补发取代全量暂存整体重发；暂存语义从"本 turn 全部帧留到结束"改为"只保留未确认帧"。协议仍为 1，只加键不删键）。2026-11-03（Issue #51 阶段 E：§7.1.6 增补未决期间的重试规则——同键请求还在等决定时重发同一问题不再重复上报，两条请求共用同一个未决挂起，server 只记一次提问次数；协议仍为 1）。2026-11-03（Issue #51 阶段 C：§7.1.6 增补无 `tool_call_id` 请求的文本替代键去重、`human_request` 事件 envelope `subagent` 可带子代理归属；协议仍为 1）。2026-10-26（T7 审阅收尾：§5.2 键形说明补「时序边界」一条——晚于 prompt 应答 / turn 终态事件到达的 `usage_update` 不计入 `turn_finished.usage`，实现行为升级为协议承诺）。协议仍为 1，版本规则不变。2026-10-26（按 turn 用量真机实测结论给 §5.2 `turn_finished.usage` 加键：键形扩为 `{"input_tokens"?, "output_tokens"?, "used"?, "size"?, "cost"?}`，只加键不删键、旧消费方不受影响；数据来源按 provider 实测接入——ACP 类取 `session/prompt` 应答 usage 的 inputTokens / outputTokens，zcode 取 `turn.completed` 的 usage，kimi 2.1.1 不提供 input/output 与 cost（如实缺键，used / size 视会话协商），exec 模式恒 null；逐版本实测记录见 providers.md）。协议仍为 1，版本规则不变。2026-10-22（按审阅意见把 §7.1.6 与设计决定 D-6 对齐：去重键写法与规则编号两处一致——键一律写作 `(session_id, tool_call_id)`、命中规则三条的写法与代码一致，并写明 D-6 编号与决策记录出处）。协议仍为 1，版本规则不变。2026-10-22（按 kimi 2.1.1 复测结论增补：`human_request` 事件增 `tool_call_id` 字段（§5.2）、新增 §7.1.6「同一底层请求被重复上报时的处理」——kimi 被拒后退回老路时同一个问题只上报一次、不再问用户；§7.1.1 补上 kimi 的两条提问路径（取决于客户端能力声明）、§7.1.2 补上 kimi 的表单形态差异（没有自由填写字段、required 非空、字段没有 description、正文取 params.message）。协议仍为 1，版本规则不变。同日按真机复测结论更正 §7.1.1 / §7.1.2 / §7.1.3 / §7.1.4：zcode 授权类 `interaction/requestPermission` 从「源码推断」改成「真机触发」（zcode 3.15.3，会话执行模式 `build` / `guarded` 时触发，`yolo` 下不触发），并更正之前把 headless 自动放行范围说反的说法；opencode 提问类在 v2.1.2 上以专用错误码终止的收尾行为补上实测结论；表单字段的多选形态（`type` 是 `array`）如实记为待补。协议仍为 1，版本规则不变。2026-10-21（P1 审阅后补：§7.1.5 增「baton 侧不设内部超时」一条——超时与终止由 server 侧负责，避免 P2 / P3 的实现者误以为 baton 会自己计时；另修正测试注释里的用词。同日按 opencode 提问问题的排查结论修正 §7.1.1 / §7.1.2 / §7.1.3 / §7.1.4：opencode 的提问类请求改走 `elicitation/create`，所有 opencode 结论补上版本号。协议仍为 1，版本规则不变） |
 
 > 版本规则：v1 阶段完全不考虑兼容性，字段随需增删；将来大规模发布时由用户明确
 > 通知再启用版本升级（`protocol` 字段届时递增）。
@@ -220,18 +220,29 @@ session_started 时本 turn 全部 turn 级配置已生效或已降级上报）�
 用户明确通知再启用版本升级。
 
 **`turn_finished.usage` 键形（2026-10-26 加键，协议版本不变；2026-11-06
-增 `cache_read_tokens` 并统一各 provider 的 input 口径，协议版本不变）**：
-可空对象 `{"input_tokens"?, "output_tokens"?, "cache_read_tokens"?, "used"?,
-"size"?, "cost"?}`——只加键不删键，旧消费方不受影响。只写有数据的键，
-全无数据时整体为 `null`（agent 不提供时如实为 null）。token 键的统一含义：
-`input_tokens` = 不含缓存读取的输入（缓存写入计入），`output_tokens` = 输出，
-`cache_read_tokens` = 缓存读取（单独出键，不计入 input_tokens）。数据来源按
-provider 真机实测接入（逐版本结论见 `providers.md`「实测记录：turn 用量上报」）：
+增 `cache_read_tokens` 并统一各 provider 的 input 口径，协议版本不变；
+2026-11-06 增 `cache_write_tokens` / `reasoning_output_tokens` 并补齐
+五分类互斥口径，协议版本不变）**：
+可空对象 `{"input_tokens"?, "output_tokens"?, "cache_read_tokens"?,
+"cache_write_tokens"?, "reasoning_output_tokens"?, "used"?, "size"?,
+"cost"?}`——只加键不删键，旧消费方不受影响。只写有数据的键，
+全无数据时整体为 `null`（agent 不提供时如实为 null）。五类 token 互斥
+（与开源项目 kimi-builders/usage 的本地快照 v1 同口径）：
+总量 = `input_tokens` + `output_tokens` + `cache_read_tokens` +
+`cache_write_tokens` + `reasoning_output_tokens`；`input_tokens` =
+不含缓存读取、也不含缓存写入的输入，`output_tokens` = 不含推理输出的输出，
+`cache_read_tokens` = 缓存读取，`cache_write_tokens` = 缓存写入，
+`reasoning_output_tokens` = 推理输出（后三者各自单独出键，不并入
+input / output）。数据来源按 provider 真机实测接入（逐版本结论见
+`providers.md`「实测记录：turn 用量上报」）：
 
 - **ACP 类**（opencode v2.1.2 实测）：`input_tokens` / `output_tokens` /
   `cache_read_tokens` 取 `session/prompt` 应答的 `usage.inputTokens` /
   `usage.outputTokens` / `usage.cachedReadTokens`（opencode 的 inputTokens
-  原生不含 cachedReadTokens，与统一口径一致）；
+  原生不含 cachedReadTokens，与统一口径一致）；`reasoning_output_tokens`
+  取应答的 `usage.thoughtTokens`——它与 outputTokens 不相交（实测样本
+  7132+16+21+1024=8193=totalTokens，四个加数互不重叠），直接映射；
+  应答无缓存写入字段，`cache_write_tokens` 如实缺键；
   `used` / `size` / `cost` 取本 turn 期间最后一条 `usage_update` 通知
   （该通知本身是会话级累计值，取末条即本 turn 结束时的汇总）；
 - **kimi**（2.1.1 实测；2.4.1 于 2026-11-05 直连复测）：应答只有 `stopReason`，
@@ -240,15 +251,20 @@ provider 真机实测接入（逐版本结论见 `providers.md`「实测记录�
   只含 used / size，最小声明下无），2.4.1 起两种声明形态下都发送、通知只含
   used / size（不再带 cost 键），如实上报；自 2026-11-05 起 baton 从 kimi
   本地遥测 wire.jsonl 的 usage.record 增量补齐 `input_tokens` /
-  `output_tokens`，2026-11-06 起同路补齐 `cache_read_tokens`
-  （口径与归属规则见 providers.md「本地遥测补充」小节；
+  `output_tokens`，2026-11-06 起同路补齐 `cache_read_tokens` /
+  `cache_write_tokens`（= usage 的 `inputCacheRead` / `inputCacheCreation`
+  增量累加；`input_tokens` 同日改为纯 `inputOther`，缓存写入不再并入——
+  口径与归属规则见 providers.md「本地遥测补充」小节；
   ACP 应答将来提供 usage 时以应答优先，遥测只补缺失键）；
 - **zcode**（3.15.3 实测）：`output_tokens` 取 `turn.completed` 事件的
-  `usage.outputTokens`；zcode 的 `usage.inputTokens` 把缓存读取算在内
+  `usage.outputTokens − usage.reasoningTokens`（zcode 的 outputTokens 把
+  推理输出算在内，减去后 `reasoning_output_tokens` = `reasoningTokens`；
+  zcode 的 `usage.inputTokens` 把缓存读取算在内
   （`cacheReadTokens` 不进 totalTokens、inputTokens 含它，实测依据见
   providers.md），故 `input_tokens` = `inputTokens − cacheReadTokens`，
-  `cache_read_tokens` = `cacheReadTokens`（两键不都是数字或差值为负时
-  原样上报 inputTokens、不出 cache_read_tokens 键，不虚构分项）；
+  `cache_read_tokens` = `cacheReadTokens`；`cache_write_tokens` =
+  `cacheWriteTokens`（参与减法的两键不都是数字或差值为负时该路原样
+  上报、不出对应分项键，不虚构分项）；
   `used` / `size` 取本 turn 期间最后一条 `usage_update`（`session.updated`
   累计帧的汇总）；无费用数据，`cost` 不出键；
 - **exec 模式**：无会话，`usage` 恒为 `null`。
