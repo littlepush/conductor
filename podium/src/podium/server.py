@@ -539,8 +539,7 @@ async def serve(config: Config) -> None:
     provisioning = app[KEY_PROVISIONING]
     startup_sync_task = asyncio.create_task(provisioning.run_now("startup"))
     startup_sync_task.add_done_callback(
-        lambda task: task.exception()
-        and _logger.error("startup sync failed: %s", task.exception())
+        lambda task: task.exception() and _logger.error("startup sync failed: %s", task.exception())
     )
     print_startup_info(config, log_path=log_path, baton_version=baton_version)
     try:
