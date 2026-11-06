@@ -253,6 +253,10 @@ class AcpSession:
         self._baton_instance = new_baton_instance()
         self.agent_session_id = ""
         self.resumed = "new"
+        # resume 读回的会话标题（{"title", "source"}；None = 无可上报）。
+        # kimi 声明 title_read 时由 _establish 填充（providers/kimi_title.py），
+        # 其余 provider 恒 None——app.py establish 按鸭子类型取用
+        self._initial_title: dict | None = None
         # 人工请求（授权与提问合一）：挂起上报，等 server 的决定命令
         self._human_gate = HumanRequestGate(waiting=human_request_wait)
         # 子代理归属登记表（子代理 session id → 名称）：session/update 的私有
@@ -436,6 +440,7 @@ class AcpSession:
             result = await self._rpc.request("session/resume", session_params)
             self.resumed = "resume"
             self._establish_result = result
+            self._read_local_title()
             return
 
         # load：agent 会先重放历史（session/update 流），应答在后 —— 重放就地吞掉
@@ -446,6 +451,25 @@ class AcpSession:
             self._swallow_replay = False
         self.resumed = "load"
         self._establish_result = result
+        self._read_local_title()
+
+    def _read_local_title(self) -> None:
+        """按 catalog 声明从 agent 本地状态读回会话标题（resume / load 后）。
+
+        kimi 专属（title_read="kimi-state"）：无头 ACP 模式没有标题生成触发点
+        （生成只在 kimi 自己的 TUI / 桌面端里发生，且会话锁独占），标题只能
+        在两次 turn 之间被别的 kimi 实例生成，靠这里读回。失败静默（标题是
+        旁路信息）。未声明的 provider 不读任何本地文件。
+        """
+        if self._entry.title_read != "kimi-state" or not self.agent_session_id:
+            return
+        from baton.providers.kimi_title import read_initial_title
+
+        self._initial_title = read_initial_title(self.agent_session_id)
+
+    def initial_title(self) -> dict | None:
+        """resume 读回的会话标题（{"title", "source"}），无可上报时 None。"""
+        return self._initial_title
 
     async def apply_agent_selection(self, agent: str) -> None:
         """按能力择优切换 agent mode（评审决策 11；在 session_started 上报前调用）。

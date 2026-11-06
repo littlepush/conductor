@@ -338,8 +338,27 @@ cs_01m6pd39 会话实测），没有这条结算显示端会永远显示"进行�
   与 create 同构）兜底读回，只上报 `generated` / `custom`（`first_input` /
   `default` 与 server 自己的截断派生重复，不补报）；
 - ACP 侧：`session_info_update` 是 UNSTABLE RFD（`{title?, updatedAt?}`，无
-  能力门控），已移出未建模忽略清单、同译 `session_title`；opencode v2.1.2 /
-  kimi 2.1.1 未实测到发送（如实记录，待新版本真机复测）。
+  能力门控），已移出未建模忽略清单、同译 `session_title`。各 provider 真机
+  结论（2026-11-06，kimi 2.4.1 / opencode 2.1.2 包体反查 + ACP 探针实测）：
+  - **kimi**：ACP 适配层有推送（metadata 的 title 变化 → `session_info_update`
+    携带现 title，无能力门控），但标题「生成」的触发点全在它自己的 UI 层
+    （TUI `handleTurnEnded` → `maybeAutoGenerateSessionTitle`；桌面端会话视图
+    firstTurn 收尾）——无头 ACP 模式（`kimi acp`）没有任何生成触发点，
+    `titleKind` 停在 `replaceable`（原始 prompt 占位）。且会话锁独占（实测：
+    在途实例持有时 `session/resume` 报 "in use by another Kimi Code CLI
+    instance"），baton 活着的窗口内别的 kimi 实例改不了标题——推送在本链路
+    上等价于收不到。**已实现读回兜底**：catalog 声明 `title_read="kimi-state"`
+    （providers/kimi_title.py），resume / load 建连时读本地
+    `~/.kimi-code/sessions/*/<sid>/state.json` 的 `title` / `titleKind` /
+    `isCustomTitle`（路径定位与 kimi-wire 遥测复用同一套），只报 `generated`
+    / `custom`，`replaceable` 占位不报。标题的实际生成来源：用户在 kimi
+    TUI / 桌面端里打开过该会话（发生在两次 turn 之间）。`session/list`（能力
+    已声明）也带 title 但无 kind 字段、区分不了占位，不采用；HTTP 生成端点
+    （`POST /sessions/{id}/title/generate`）只在 `kimi web` / 桌面端服务里
+    存在，无头不可依赖；
+  - **opencode**：`session_info_update` 在 schema 里存在，但实际只被它拿来当
+    compaction 状态的私有载体（`_meta` 里塞 `{status, messageId, reason}`，
+    不带 title）——ACP 通道没有标题概念，baton 侧无需也无法为其采集标题。
 
 ### 实测记录（本机，2026-10-17）
 

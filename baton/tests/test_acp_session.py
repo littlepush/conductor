@@ -9,6 +9,7 @@
 """
 
 import asyncio
+import json
 import sys
 from pathlib import Path
 from typing import Any
@@ -59,6 +60,18 @@ def make_telemetry_provider(scenario: str) -> AcpProvider:
         command=sys.executable,
         args=[str(AGENT), "--script", str(SCENARIOS / scenario)],
         usage_telemetry="kimi-wire",
+    )
+    return AcpProvider(entry)
+
+
+def make_title_provider(scenario: str) -> AcpProvider:
+    """同 make_provider，但条目声明 title_read="kimi-state"（接线测试用）。"""
+    entry = ProviderEntry(
+        name="fake",
+        mode="acp",
+        command=sys.executable,
+        args=[str(AGENT), "--script", str(SCENARIOS / scenario)],
+        title_read="kimi-state",
     )
     return AcpProvider(entry)
 
@@ -162,6 +175,74 @@ async def test_resume_without_replay() -> None:
     assert session.resumed == "resume"
     assert session.agent_session_id == "sess_prev"
     assert events[-1].data["stop_reason"] == "end_turn"
+
+
+@pytest.mark.asyncio
+async def test_resume_reads_local_title(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """title_read="kimi-state"：resume 后从 kimi 本地 state.json 读回标题。
+
+    无头 ACP 模式 kimi 不生成标题（生成只在它的 UI 里发生），标题只能靠
+    下一次 resume 读回——generated 标题可报，replaceable 占位不报。
+    """
+    state_dir = tmp_path / "sessions" / "wd_test" / "sess_prev"
+    state_dir.mkdir(parents=True)
+    (state_dir / "state.json").write_text(
+        json.dumps(
+            {"title": "修复登录超时", "titleKind": "generated", "isCustomTitle": False},
+            ensure_ascii=False,
+        ),
+        encoding="utf-8",
+    )
+    monkeypatch.setenv("KIMI_CODE_HOME", str(tmp_path))
+
+    provider = make_title_provider("new_flow.jsonl")
+    await provider.start()
+    session, _events = await run_turn(provider, Binding("sess_prev"))
+    assert session.initial_title() == {"title": "修复登录超时", "source": "generated"}
+
+    # 占位标题（titleKind=replaceable）不报：改 state 后再 resume
+    (state_dir / "state.json").write_text(
+        json.dumps(
+            {"title": "用户输入的原始文本很长很长", "titleKind": "replaceable"},
+            ensure_ascii=False,
+        ),
+        encoding="utf-8",
+    )
+    provider2 = make_title_provider("new_flow.jsonl")
+    await provider2.start()
+    session2, _ = await run_turn(provider2, Binding("sess_prev"))
+    assert session2.initial_title() is None
+
+
+@pytest.mark.asyncio
+async def test_new_session_skips_local_title(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """title_read 只在 resume / load 路径读；new 会话不读本地状态。"""
+    monkeypatch.setenv("KIMI_CODE_HOME", str(tmp_path))
+    provider = make_title_provider("new_flow.jsonl")
+    await provider.start()
+    session, _ = await run_turn(provider, Binding(None))
+    assert session.resumed == "new"
+    assert session.initial_title() is None
+
+
+@pytest.mark.asyncio
+async def test_no_title_read_flag_never_touches_disk(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """未声明 title_read 的 provider（缺省）不读任何本地文件。"""
+    state_dir = tmp_path / "sessions" / "wd_test" / "sess_prev"
+    state_dir.mkdir(parents=True)
+    (state_dir / "state.json").write_text(
+        json.dumps({"title": "不该被读到", "titleKind": "generated"}), encoding="utf-8"
+    )
+    monkeypatch.setenv("KIMI_CODE_HOME", str(tmp_path))
+
+    provider = make_provider("new_flow.jsonl")
+    await provider.start()
+    session, _ = await run_turn(provider, Binding("sess_prev"))
+    assert session.initial_title() is None
 
 
 @pytest.mark.asyncio

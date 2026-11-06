@@ -16,6 +16,7 @@ catalog 条目字段：
     default_mode  acp 模式专用：无 --agent 时建会话后默认切换的模式（如 yolo）
     auth_probe    安装探测通过后追加的登录态探测实现名（目前仅 "kimi"）
     usage_telemetry  turn 结束后从 agent 本地遥测补齐计费 token 的实现名（目前仅 "kimi-wire"）
+    title_read       resume 时从 agent 本地状态读回会话标题的实现名（目前仅 "kimi-state"）
 
 可执行文件的解析顺序固定三层（设计决定 D-7）：本地覆盖（配置里的路径）>
 环境变量 BATON_PROVIDER_BIN_<provider 名大写> > PATH 查找。三层全失败时报错
@@ -78,6 +79,14 @@ class ProviderEntry:
     # usage 只来自 ACP 通道数据，行为与没有这个字段完全一致。kimi 声明
     # "kimi-wire"：读取其本地 wire.jsonl（providers/kimi_telemetry.py）。
     usage_telemetry: str | None = None
+    # resume 建连时从 agent 本地状态读回会话标题的实现名（唯一合法值由
+    # providers 层维护）。缺省 None：不读任何本地状态。kimi 声明
+    # "kimi-state"：读其本地 state.json 的 title / titleKind
+    # （providers/kimi_title.py）——kimi 无头 ACP 模式没有标题生成触发点
+    # （生成只在它的 TUI / 桌面端里发生），标题只能在两次 turn 之间被别的
+    # kimi 实例生成，baton 进程活着的窗口内收不到 session_info_update 推送，
+    # 只能靠下次 resume 读回。
+    title_read: str | None = None
 
 
 # 内置 catalog：随代码发布，由我们维护。凭空新增 catalog 外 provider 是被禁止的
@@ -140,6 +149,7 @@ CATALOG: dict[str, ProviderEntry] = {
         # 其本地遥测 wire.jsonl 补齐 input_tokens / output_tokens
         # （providers/kimi_telemetry.py）。
         usage_telemetry="kimi-wire",
+        title_read="kimi-state",
     ),
 }
 
