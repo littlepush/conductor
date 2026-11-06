@@ -8,6 +8,7 @@ import { LogoMark17 } from "../components/logo/LogoMark17";
 import { LogoMark40 } from "../components/logo/LogoMark40";
 import { SessionItem } from "../features/console/SessionItem";
 import { HumanBanner } from "../features/console/timeline/HumanBanner";
+import { HumanRequestRow } from "../features/console/timeline/HumanRequestRow";
 import { MsgUser } from "../features/console/timeline/MsgUser";
 import { QueueRow } from "../features/console/timeline/QueueSection";
 import { ArtifactRow, ThinkingRow, ToolCallRow } from "../features/console/timeline/rows";
@@ -210,7 +211,7 @@ const COMPONENTS: Record<string, ComponentSpec> = {
           options: ["帮我取消", "我自己在界面点停止", "渲染结果重制基准", "只记偏差清单"],
           questions: [
             { header: "卡住的轮次", question: "卡住的那一轮怎么处理？", options: ["帮我取消", "我自己在界面点停止"] },
-            { header: "视觉基准", question: "视觉对比基准怎么更新？", options: ["渲染结果重制基准", "只记偏差清单"] },
+            { header: "视觉基准", question: "视觉对比基准怎么更新？", options: ["帮我取消", "我自己在界面点停止"] },
           ],
         }}
         requestId="rq_mm"
@@ -218,6 +219,22 @@ const COMPONENTS: Record<string, ComponentSpec> = {
         stepLabel="step"
         onSubmitted={() => undefined}
         onError={() => undefined}
+      />
+    ),
+  },
+  /* 代理提问记录行：closed 终态（2026-11-07，Issue #66）——agent 对提问
+     有内置计时器到点自动作答并继续，答案没有送达；走查与后续视觉基线用 */
+  "human-request-row-closed": {
+    width: 761,
+    height: 132,
+    render: () => (
+      <HumanRequestRow
+        requestId="hr_1"
+        kind="question"
+        title="Tool AskUserQuestion requires user interaction"
+        description="用户选中 skill 后，如何让 agent 真正执行它？弹层的候选清单用哪个数据源？"
+        options={["文本内联前缀 (Recommended)", "结构化参数位", "chip 标签行 (Recommended)", "行内纯文本"]}
+        outcome="closed"
       />
     ),
   },
