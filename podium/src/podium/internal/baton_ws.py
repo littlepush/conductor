@@ -535,6 +535,44 @@ async def _handle_human_request(app: web.Application, ctx: ActiveTurn, data: dic
         ctx.human_request["delivered"] = delivered
 
 
+async def _handle_human_request_closed(app: web.Application, ctx: ActiveTurn, data: dict) -> None:
+    """agent 在决定到达前自行结束了某条人工请求（协议 §5.2 human_request_closed）。
+
+    触发场景：部分 agent 对提问类反向请求有内置计时器（旧版 zcode 对
+    AskUserQuestion 是 300 秒），到点自动作答并继续执行——轮次没有结束，
+    §7.1.5 的 turn_finished 释放路径覆盖不到。podium 收到本事件后撤掉
+    agent_question 等待态（job 回运行态、清掉 waiting_request、广播 job 帧）：
+    提问卡片据此显示「agent 已自行继续」，此后的迟到提交走既有 409
+    （not_waiting）。等待中提交、还没送达的答案一并清掉——baton 对已关闭
+    的请求会把迟到决定幂等回绝，送了也是白送。
+
+    幂等：job 已不在等待态时 leave 是空操作；重复事件（断线重发）无害。
+    """
+    store = app[KEY_STORE]
+    request_id = str(data.get("request_id") or "")
+    if ctx.human_request and ctx.human_request.get("request_id") == request_id:
+        ctx.human_request = None
+    answer = ctx.human_answer
+    if answer and answer.get("request_id") == request_id and not answer.get("delivered"):
+        ctx.human_answer = None
+    if ctx.job_id is None:
+        return
+    if await store.leave_waiting_agent_job(ctx.job_id):
+        logger.info(
+            "turn %s 的人工请求 %s 已被 agent 自行结束：等待态撤除，job 回到运行态",
+            ctx.turn_id,
+            request_id,
+        )
+    bus = app[KEY_BUS]
+    row = await store.get_job(ctx.job_id)
+    if row is not None:
+        bus.publish(
+            session_id=ctx.session_id,
+            turn_id=ctx.turn_id,
+            frame={"frame": "job", "turn_id": ctx.turn_id, "job": job_to_api(row)},
+        )
+
+
 async def _apply_event(
     app: web.Application,
     conn: BatonConnection,
@@ -619,6 +657,10 @@ async def _apply_event(
     elif event == "human_request":
         # A human request initiated by the agent: decide per the step attribute and deliver (protocol §3 / §7.1)
         await _handle_human_request(app, ctx, data)
+    elif event == "human_request_closed":
+        # agent 在决定到达前自行结束了该请求（协议 §5.2；如旧版 zcode 提问的
+        # 内置计时器到点自动作答）：撤掉等待态，卡片显示「agent 已自行继续」
+        await _handle_human_request_closed(app, ctx, data)
     elif event == "turn_finished":
         # Flush the aggregation buffer first (the closed message ended_at = the ts of turn_finished), then set the state first
         closed = ctx.aggregator.flush(ts)

@@ -313,6 +313,13 @@ def human_request_event(session_id: str, event_id: str, **data) -> dict:
     return make_event("human_request", event_id=event_id, session_id=session_id, **payload)
 
 
+def human_request_closed_event(session_id: str, event_id: str, **data) -> dict:
+    """Human-request-closed event frame (the agent ended the request itself, §5.2)."""
+    payload = {"request_id": "hr_1", "reason": "agent_self_resolved"}
+    payload.update(data)
+    return make_event("human_request_closed", event_id=event_id, session_id=session_id, **payload)
+
+
 class FrameCollector:
     """测试订阅器：把广播帧按序收进列表（断言人工应答后的 job 帧用）。"""
 
@@ -368,6 +375,60 @@ async def test_human_answer_publishes_job_frame(podium_config) -> None:
         frame_job = job_frames[-1]["job"]
         assert frame_job["status"] == "running"
         assert frame_job["wait_kind"] is None
+
+
+@pytest.mark.asyncio
+async def test_human_request_closed_withdraws_wait(podium_config) -> None:
+    """agent 自行结束提问（human_request_closed）：撤掉 agent_question 等待态
+    （job 回 running、清掉 waiting_request、广播 job 帧），迟到的提交走既有
+    409（not_waiting）。对应 baton 对 AskUserQuestion 内置计时器到点自动作答
+    的识别上报（Issue #66）。"""
+    template = {
+        "name": "t",
+        "entry": "a",
+        "steps": {"a": {"provider": "fake", "config": "c", "on_human_request": "pause"}},
+        "transitions": [{"from": "a", "when": {"status": "completed"}, "to": None}],
+    }
+    async with running_podium(podium_config) as pod:
+        session_id = await make_session(pod.store)
+        ctx = await open_orchestrated_job_turn(pod, session_id, template)
+        ws_session = await connect_ws(pod, ctx.token)
+        ws = ws_session[0]
+        try:
+            reply = await attach(ws, ctx, instance="baton@test/aaaaaa")
+            assert reply.type == aiohttp.WSMsgType.TEXT
+            await send_event(ws, human_request_event(session_id, "ev_hr_1"))
+            await assert_no_command(ws, 0.5)
+            job_row = await pod.store.get_job(ctx.job_id)
+            assert job_row["status"] == "waiting_human"
+            collector = FrameCollector()
+            pod.bus.subscribe(subscriber=collector, session_id=session_id, sub_id="test_frames")
+            await send_event(ws, human_request_closed_event(session_id, "ev_hrc_1"))
+            await asyncio.sleep(0.2)
+        finally:
+            await close_ws(ws_session)
+        # 等待态撤除：job 回运行态，等待载荷清空
+        job_row = await pod.store.get_job(ctx.job_id)
+        assert job_row["status"] == "running"
+        assert job_row["wait_kind"] is None
+        assert job_row["waiting_request_json"] is None
+        # 广播 job 帧（提问卡片据此显示「agent 已自行继续」）
+        job_frames = [f for f in collector.frames if f.get("frame") == "job"]
+        assert job_frames, "等待撤除后必须广播 job 帧"
+        frame_job = job_frames[-1]["job"]
+        assert frame_job["status"] == "running"
+        assert frame_job["wait_kind"] is None
+        # 迟到的提交走既有 409（not_waiting）
+        async with (
+            aiohttp.ClientSession() as http,
+            http.post(
+                f"{pod.base_url}/api/sessions/{session_id}/turns/{ctx.turn_id}/human-input",
+                json={"choice": "PostgreSQL"},
+            ) as resp,
+        ):
+            assert resp.status == 409
+            body = await resp.json()
+            assert body["error"]["code"] == "not_waiting"
 
 
 @pytest.mark.asyncio
