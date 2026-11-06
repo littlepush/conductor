@@ -29,6 +29,7 @@ from __future__ import annotations
 import asyncio
 import json
 import logging
+import re
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
@@ -39,17 +40,37 @@ from podium.appkeys import KEY_BUS, KEY_CONFIG, KEY_STORE, KEY_TITLE_TASKS
 
 logger = logging.getLogger("podium.llm_title")
 
+# content 里内联的思考块（部分服务器把 think 标签直接混进 content）
+_THINK_BLOCK = re.compile(r"<think>.*?</think>", re.DOTALL)
+
 CONFIG_FILE_NAME = "llm.json"
 # 超长 prompt 只送前面一段给模型起标题足够了；标题长度与服务端截断派生保持一致
 PROMPT_TEXT_MAX_CHARS = 2000
 TITLE_MAX_CHARS = 50
-REQUEST_TIMEOUT_SECONDS = 10
+# 响应 token 预算：标题本身只要十几个 token，但思考型模型（如 Qwen3）会先在
+# reasoning / <think> 块里花掉大量 token 才写答案——预算给太小会把整段输出
+# 截断在思考阶段，content 拿不到任何内容（2026-11-06 实测回归）。
+RESPONSE_MAX_TOKENS = 512
+# 思考型模型先思考再作答，整体耗时明显更长（实测约 4–5 秒），10 秒余量太紧
+REQUEST_TIMEOUT_SECONDS = 30
 
-_SYSTEM_PROMPT = (
-    "你是会话命名助手。根据用户的第一条消息生成一个简短的会话标题："
-    "使用与消息相同的语言，不超过 20 个字，"
-    "直接输出标题文本，不要引号、句号或者其他解释。"
-)
+# 提示词用结构化标签表达：系统段写任务与要求，用户段把消息原文用标签包起来。
+# 标签明确圈出「这段只是起标题的素材」——实测教训（2026-11-06）：无格式的一大段
+# 提示词会让思考型模型把首条消息当成对话来回答（标题变成了回答的开头）。
+_SYSTEM_PROMPT = """你是会话命名助手，唯一的任务是给一条会话消息起一个简短的标题。
+
+<要求>
+- 标题使用与消息相同的语言
+- 不超过 20 个字
+- 只输出标题文本本身：不要引号、句号或任何解释
+- 消息内容只是起标题的素材：不要回答消息里的问题，不要继续对话
+</要求>"""
+
+_USER_TEMPLATE = """<会话消息>
+{prompt_text}
+</会话消息>
+
+请输出这条消息的会话标题。"""
 
 
 @dataclass(frozen=True)
@@ -104,8 +125,12 @@ def chat_completions_url(base_url: str) -> str:
 def extract_title(payload: Any) -> str | None:
     """Take the title text out of a chat-completions response; None when the shape is unexpected.
 
-    Surrounding quotes (straight and CJK) are stripped and the text is capped
-    at TITLE_MAX_CHARS, the same cap the truncated derived title uses.
+    Thinking models may inline a ``<think>…</think>`` block in the content
+    (server-dependent); closed blocks are stripped before use, and content
+    that is still inside an unclosed think block (the answer never got
+    written) counts as unusable. Surrounding quotes (straight and CJK) are
+    stripped and the text is capped at TITLE_MAX_CHARS, the same cap the
+    truncated derived title uses.
     """
     choices = payload.get("choices") if isinstance(payload, dict) else None
     if not isinstance(choices, list) or not choices:
@@ -116,29 +141,25 @@ def extract_title(payload: Any) -> str | None:
     content = message.get("content")
     if not isinstance(content, str):
         return None
-    text = content.strip().strip("\"'“”‘’「」『』").strip()
+    text = _THINK_BLOCK.sub("", content).strip()
+    if "<think>" in text:
+        return None  # 思考块没闭合（答案没写出来），内容不可用
+    # 标题是单行文本：模型偶尔不听指令输出多行时只取第一行（截断标题的语义）
+    text = next((line.strip() for line in text.splitlines() if line.strip()), "")
+    text = text.strip("\"'“”‘’「」『』").strip()
     if not text:
         return None
     return text[:TITLE_MAX_CHARS]
 
 
-async def generate_session_title(config: LlmTitleConfig, prompt_text: str) -> str | None:
-    """Ask the configured endpoint for a short session title; None on any failure.
+async def _post_chat_completions(
+    config: LlmTitleConfig, body: dict
+) -> tuple[Any | None, int | None]:
+    """POST 一次 chat/completions，返回 (响应 JSON, 失败时的 HTTP 状态码)。
 
-    The request is the OpenAI-compatible chat/completions shape. Every failure
-    (HTTP error, timeout, unparsable body) is a logged warning and returns
-    None — the truncated derived title stays and the session itself is not
-    affected in any way.
+    成功时 payload 非 None、status 为 None；失败时 payload 为 None，status 是
+    非 200 的状态码（网络层异常 / 响应不可解析时 status 也是 None）。
     """
-    body = {
-        "model": config.model,
-        "messages": [
-            {"role": "system", "content": _SYSTEM_PROMPT},
-            {"role": "user", "content": prompt_text[:PROMPT_TEXT_MAX_CHARS]},
-        ],
-        "temperature": 0.2,
-        "max_tokens": 100,
-    }
     headers = {}
     if config.api_key:
         headers["Authorization"] = f"Bearer {config.api_key}"
@@ -150,10 +171,48 @@ async def generate_session_title(config: LlmTitleConfig, prompt_text: str) -> st
         ):
             if resp.status != 200:
                 logger.warning("会话标题生成请求失败（HTTP %s）", resp.status)
-                return None
-            payload = await resp.json(content_type=None)
+                return None, resp.status
+            return await resp.json(content_type=None), None
     except (TimeoutError, aiohttp.ClientError, ValueError) as exc:
         logger.warning("会话标题生成请求失败：%s", exc)
+        return None, None
+
+
+async def generate_session_title(config: LlmTitleConfig, prompt_text: str) -> str | None:
+    """Ask the configured endpoint for a short session title; None on any failure.
+
+    The request is the OpenAI-compatible chat/completions shape, and carries
+    ``chat_template_kwargs: {"enable_thinking": false}`` to switch off
+    thinking models (Qwen3 style) — with thinking on they spend a large token
+    budget reasoning before writing anything, which both slows the request and
+    (with a small budget) left no content at all. Servers that reject the
+    unknown field with 400 are retried once without it; if thinking cannot be
+    switched off there, the generous token budget plus the think-block
+    stripping in extract_title are the safety net. Every failure is a logged
+    warning and returns None — the truncated derived title stays and the
+    session itself is not affected in any way.
+    """
+    body = {
+        "model": config.model,
+        "messages": [
+            {"role": "system", "content": _SYSTEM_PROMPT},
+            {
+                "role": "user",
+                "content": _USER_TEMPLATE.format(prompt_text=prompt_text[:PROMPT_TEXT_MAX_CHARS]),
+            },
+        ],
+        "temperature": 0.2,
+        "max_tokens": RESPONSE_MAX_TOKENS,
+        "chat_template_kwargs": {"enable_thinking": False},
+    }
+    payload, status = await _post_chat_completions(config, body)
+    if payload is None and status == 400:
+        # 严格校验字段的服务器不认识 chat_template_kwargs 会把整个请求拒掉
+        # （400）：去掉这个字段重试一次，宁可慢一点也不能没有标题
+        logger.info("端点拒绝了 chat_template_kwargs 字段（HTTP 400），去掉后重试一次")
+        body.pop("chat_template_kwargs")
+        payload, _ = await _post_chat_completions(config, body)
+    if payload is None:
         return None
     title = extract_title(payload)
     if title is None:

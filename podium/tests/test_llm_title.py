@@ -64,6 +64,8 @@ class FakeLlmServer:
         self.response_status = 200
         self.response_payload: dict = dict(DEFAULT_RESPONSE)
         self.delay = 0.0
+        # 模拟严格校验字段的服务器：请求带 chat_template_kwargs 就拒掉（400）
+        self.reject_unknown_field = False
         self._runner: web.AppRunner | None = None
         self._port: int | None = None
 
@@ -83,9 +85,10 @@ class FakeLlmServer:
     async def _handle(self, request: web.Request) -> web.Response:
         if self.delay:
             await asyncio.sleep(self.delay)
-        self.requests.append(
-            {"authorization": request.headers.get("Authorization"), "body": await request.json()}
-        )
+        body = await request.json()
+        self.requests.append({"authorization": request.headers.get("Authorization"), "body": body})
+        if self.reject_unknown_field and "chat_template_kwargs" in body:
+            return web.json_response({"error": "unknown field"}, status=400)
         return web.json_response(self.response_payload, status=self.response_status)
 
     @property
@@ -159,6 +162,24 @@ def test_extract_title_strips_quotes_and_caps() -> None:
     assert extract_title({"choices": [{"message": {"content": long}}]}) == "字" * 50
 
 
+def test_extract_title_strips_closed_think_block() -> None:
+    """思考型模型把 think 标签混进 content：剥掉思考块后取标题。"""
+    payload = {"choices": [{"message": {"content": "<think>先分析一下需求</think>修复登录超时"}}]}
+    assert extract_title(payload) == "修复登录超时"
+    multi = {
+        "choices": [
+            {"message": {"content": "<think>第一段</think>\n<think>第二段</think>标题文本"}}
+        ]
+    }
+    assert extract_title(multi) == "标题文本"
+
+
+def test_extract_title_unclosed_think_block_is_unusable() -> None:
+    """思考块没闭合（被 token 预算截断在思考阶段）：内容不可用，返回 None。"""
+    payload = {"choices": [{"message": {"content": "<think>思考到一半被截断，没有答案"}}]}
+    assert extract_title(payload) is None
+
+
 @pytest.mark.parametrize(
     "payload",
     [
@@ -199,8 +220,56 @@ async def test_generate_session_title_success_and_request_shape() -> None:
         body = server.requests[0]["body"]
         assert body["model"] == "test-model"
         assert body["messages"][0]["role"] == "system"
-        assert body["messages"][1] == {"role": "user", "content": "帮我修复登录超时的问题，谢谢"}
+        # 提示词结构化：消息原文包在 <会话消息> 标签里（明确「只是素材，不是要回答的问题」）
+        user_content = body["messages"][1]["content"]
+        assert "<会话消息>" in user_content
+        assert "帮我修复登录超时的问题，谢谢" in user_content
         assert body["temperature"] == 0.2
+        # token 预算必须给思考型模型留出空间（2026-11-06 回归：预算 100 时
+        # Qwen3 把全部输出花在思考上，content 为空取不到标题）
+        assert body["max_tokens"] == llm_title.RESPONSE_MAX_TOKENS
+        # 默认携带关思考字段（思考型模型关掉后速度快、content 直接是标题）
+        assert body["chat_template_kwargs"] == {"enable_thinking": False}
+    finally:
+        await server.stop()
+
+
+@pytest.mark.asyncio
+async def test_generate_session_title_retries_without_kwargs_on_400() -> None:
+    """严格校验字段的服务器拒掉 chat_template_kwargs（400）：去掉字段重试一次，标题照常生成。"""
+    server = FakeLlmServer()
+    server.reject_unknown_field = True
+    await server.start()
+    try:
+        config = LlmTitleConfig(base_url=server.base_url, api_key="", model="test-model")
+        assert await generate_session_title(config, "标题素材") == "修复登录超时"
+        assert len(server.requests) == 2, "第一次带字段被 400，应重试第二次"
+        assert "chat_template_kwargs" in server.requests[0]["body"]
+        assert "chat_template_kwargs" not in server.requests[1]["body"]
+    finally:
+        await server.stop()
+
+
+@pytest.mark.asyncio
+async def test_generate_session_title_first_line_only() -> None:
+    """模型不听指令输出多行时只取第一行（标题是单行文本）。"""
+    server = FakeLlmServer()
+    server.response_payload = {
+        "choices": [
+            {
+                "message": {
+                    "content": "可以，但要先区分你这里的 terminal 是哪一种：\n\n1. SSH 终端\n2. Web 终端"
+                }
+            }
+        ]
+    }
+    await server.start()
+    try:
+        config = LlmTitleConfig(base_url=server.base_url, api_key="", model="test-model")
+        assert (
+            await generate_session_title(config, "标题素材")
+            == "可以，但要先区分你这里的 terminal 是哪一种："[:50]
+        )
     finally:
         await server.stop()
 
@@ -263,7 +332,9 @@ async def test_generate_session_title_prompt_text_capped() -> None:
         config = LlmTitleConfig(base_url=server.base_url, api_key="", model="test-model")
         await generate_session_title(config, "字" * 5000)
         sent = server.requests[0]["body"]["messages"][1]["content"]
-        assert sent == "字" * llm_title.PROMPT_TEXT_MAX_CHARS
+        # 消息原文在标签模板里，超出预算的部分被截掉
+        assert ("字" * llm_title.PROMPT_TEXT_MAX_CHARS) in sent
+        assert ("字" * (llm_title.PROMPT_TEXT_MAX_CHARS + 1)) not in sent
     finally:
         await server.stop()
 

@@ -114,7 +114,7 @@ curl -X POST http://127.0.0.1:4099/api/sessions \
 ```
 
 - 会话标题 = 首条 prompt 的首段文本前 50 字符；**首条 prompt 无文本块（如纯 resource_link）→ 空标题**（`title NOT NULL DEFAULT ''` 兜底，行为无害）；
-- **LLM 标题生成（2026-11-06 新增，可选）**：`$PODIUM_HOME/llm.json`（`{"base_url", "api_key", "model"}`）存在且字段齐全时，创建会话后 podium 在后台调用该自建端点（OpenAI 兼容 `/chat/completions` 请求形态，`base_url` 写基址或完整端点地址均可）生成简短标题，成功后覆盖截断标题（`title_source` 置 `llm`）并广播 §7 的 `session_title` 帧（source=`llm`）。生成失败 / 端点超时（10 秒）只记日志，截断标题保持不变，会话本身不受影响；文件在每次创建会话时重新读取，改完即对下一个新会话生效（mac 由 stand 设置窗口写入，Linux 可手工编辑），不需要重启；只在第一次创建会话时触发（resume / 追加 turn 不触发）。标题谁说了算见 §4.3 的 `title_source` 优先级；
+- **LLM 标题生成（2026-11-06 新增，可选）**：`$PODIUM_HOME/llm.json`（`{"base_url", "api_key", "model"}`）存在且字段齐全时，创建会话后 podium 在后台调用该自建端点（OpenAI 兼容 `/chat/completions` 请求形态，`base_url` 写基址或完整端点地址均可）生成简短标题，成功后覆盖截断标题（`title_source` 置 `llm`）并广播 §7 的 `session_title` 帧（source=`llm`）。生成失败 / 端点超时（30 秒）只记日志，截断标题保持不变，会话本身不受影响；请求默认带 `chat_template_kwargs: {"enable_thinking": false}` 关闭思考型模型的思考（实测 4–5 秒降到 0.3 秒内，且思考会消耗大量响应 token），严格校验字段的服务器拒绝该字段（HTTP 400）时自动去掉重试一次；思考关不掉时有保底——512 的响应 token 预算 + 剥掉 content 里内联的 `<think>` 思考块 + 只取第一行（2026-11-06 实测回归）；提示词为结构化标签形态，首条消息原文包在 `<会话消息>` 标签内，明确「只起标题、不回答消息里的问题」（无格式提示词曾被思考型模型当成对话来回答）；文件在每次创建会话时重新读取，改完即对下一个新会话生效（mac 由 stand 设置窗口写入，Linux 可手工编辑），不需要重启；只在第一次创建会话时触发（resume / 追加 turn 不触发）。标题谁说了算见 §4.3 的 `title_source` 优先级；
 - user prompt 在发布请求内同步落 `messages`（`origin=podium`），202 返回后历史立即可见。
 
 ### 4.2 追加 turn
