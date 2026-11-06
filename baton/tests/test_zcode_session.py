@@ -572,9 +572,7 @@ async def test_question_self_resolved_reports_closed_event(workdir: str) -> None
         "reason": "agent_self_resolved",
     }
     # 后端抓包：等待方按拒绝形态应答后干净退出（真实后端对该应答已丢弃）
-    capture = json.loads(
-        (Path(workdir) / "self_resolved_capture.txt").read_text(encoding="utf-8")
-    )
+    capture = json.loads((Path(workdir) / "self_resolved_capture.txt").read_text(encoding="utf-8"))
     assert capture["response"]["result"] == {"action": "decline"}
     # turn 正常收尾，不悬挂
     assert events[-1].data["stop_reason"] == "end_turn"

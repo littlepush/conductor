@@ -44,9 +44,9 @@ from baton.providers.acp.session import new_baton_instance
 from baton.providers.acp.transport import AgentTransport
 from baton.providers.base import Binding, TurnContext, build_turn_usage
 from baton.providers.human_request import (
+    DECISION_CLOSED,
     ZCODE_REQUEST_PERMISSION,
     ZCODE_REQUEST_USER_INPUT,
-    DECISION_CLOSED,
     AnswerTranslator,
     DeclineTranslator,
     HumanRequest,

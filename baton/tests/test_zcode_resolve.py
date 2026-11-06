@@ -363,7 +363,9 @@ def test_supports_auto_resolution_off_versions() -> None:
     assert zr.supports_auto_resolution_off("garbage") is False
 
 
-def test_resolve_launch_carries_cli_version(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+def test_resolve_launch_carries_cli_version(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
     """启动链路解析结果带上 CLI 版本（安装包布局读 Info.plist）。"""
     node = tmp_path / "node"
     node.write_text("#!/bin/sh\n", encoding="utf-8")
