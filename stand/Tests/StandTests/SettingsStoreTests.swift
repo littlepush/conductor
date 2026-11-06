@@ -100,6 +100,36 @@ final class SettingsStoreTests: XCTestCase {
         XCTAssertFalse(settings.isValid)
     }
 
+    // LLM 标题字段：写出去再读回来内容一致，文件里是 snake_case 键名；
+    // 未配置时键名不落文件（nil 不写盘）
+    func testLlmFieldsRoundTrip() throws {
+        let store = makeStore()
+        var settings = StandSettings.default
+        settings.llmBaseUrl = "https://llm.example.com/v1"
+        settings.llmApiKey = "sk-test"
+        settings.llmModel = "test-model"
+        try store.save(settings)
+
+        let raw = try String(contentsOf: store.fileURL, encoding: .utf8)
+        XCTAssertTrue(raw.contains("\"llm_base_url\""))
+        XCTAssertTrue(raw.contains("\"llm_api_key\""))
+        XCTAssertTrue(raw.contains("\"llm_model\""))
+        XCTAssertFalse(raw.contains("llmBaseUrl"), "文件里不应该出现 camelCase 键名")
+        XCTAssertEqual(try store.load(), settings)
+    }
+
+    // LLM 标题字段未配置：文件里不出现任何 llm 键，读回来是 nil
+    func testLlmFieldsAbsentWhenUnset() throws {
+        let store = makeStore()
+        try store.save(.default)
+        let raw = try String(contentsOf: store.fileURL, encoding: .utf8)
+        XCTAssertFalse(raw.contains("llm_"))
+        let settings = try store.load()
+        XCTAssertNil(settings.llmBaseUrl)
+        XCTAssertNil(settings.llmApiKey)
+        XCTAssertNil(settings.llmModel)
+    }
+
     // 回归：全新数据目录下首次保存必须成功（目标文件不存在时走移动，不能静默失败）
     func testSaveCreatesFileWhenMissing() throws {
         let store = makeStore()

@@ -26,6 +26,12 @@ enum StandPaths {
         dataDirectory.appendingPathComponent("stand.json")
     }
 
+    /// podium 的 LLM 标题配置文件 llm.json（设置窗口保存时写入，
+    /// podium 每次创建会话时重新读取，改完立即生效不重启）
+    static var llmConfigFile: URL {
+        dataDirectory.appendingPathComponent("llm.json")
+    }
+
     /// 单实例锁文件（flock 排他锁，进程退出自动释放）
     static var lockFile: URL {
         dataDirectory.appendingPathComponent("stand.lock")

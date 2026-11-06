@@ -16,6 +16,12 @@ public struct StandSettings: Codable, Equatable {
     public var autoStartPodium: Bool
     /// 有任务等待人工输入时是否发系统通知
     public var notifyWaitingHuman: Bool
+    /// 自建 LLM 端点地址（给新会话生成简短标题用；空 = 关闭标题生成）
+    public var llmBaseUrl: String?
+    /// 自建 LLM 端点的 API Key（空 = 端点不需要鉴权）
+    public var llmApiKey: String?
+    /// 自建 LLM 端点使用的模型名
+    public var llmModel: String?
 
     public init(
         host: String = "127.0.0.1",
@@ -24,7 +30,10 @@ public struct StandSettings: Codable, Equatable {
         authPassword: String? = nil,
         apiToken: String? = nil,
         autoStartPodium: Bool = true,
-        notifyWaitingHuman: Bool = true
+        notifyWaitingHuman: Bool = true,
+        llmBaseUrl: String? = nil,
+        llmApiKey: String? = nil,
+        llmModel: String? = nil
     ) {
         self.host = host
         self.port = port
@@ -33,6 +42,9 @@ public struct StandSettings: Codable, Equatable {
         self.apiToken = apiToken
         self.autoStartPodium = autoStartPodium
         self.notifyWaitingHuman = notifyWaitingHuman
+        self.llmBaseUrl = llmBaseUrl
+        self.llmApiKey = llmApiKey
+        self.llmModel = llmModel
     }
 
     enum CodingKeys: String, CodingKey {
@@ -42,6 +54,9 @@ public struct StandSettings: Codable, Equatable {
         case apiToken = "api_token"
         case autoStartPodium = "auto_start_podium"
         case notifyWaitingHuman = "notify_waiting_human"
+        case llmBaseUrl = "llm_base_url"
+        case llmApiKey = "llm_api_key"
+        case llmModel = "llm_model"
     }
 
     /// 手工编辑的文件可能缺字段：缺了的键用默认值补上，整体损坏才交给上层处理
@@ -55,6 +70,9 @@ public struct StandSettings: Codable, Equatable {
         apiToken = try container.decodeIfPresent(String.self, forKey: .apiToken)
         autoStartPodium = try container.decodeIfPresent(Bool.self, forKey: .autoStartPodium) ?? defaults.autoStartPodium
         notifyWaitingHuman = try container.decodeIfPresent(Bool.self, forKey: .notifyWaitingHuman) ?? defaults.notifyWaitingHuman
+        llmBaseUrl = try container.decodeIfPresent(String.self, forKey: .llmBaseUrl)
+        llmApiKey = try container.decodeIfPresent(String.self, forKey: .llmApiKey)
+        llmModel = try container.decodeIfPresent(String.self, forKey: .llmModel)
     }
 
     /// 端口合法范围 1–65535，host 不能为空

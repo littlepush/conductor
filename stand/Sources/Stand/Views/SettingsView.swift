@@ -11,6 +11,9 @@ final class SettingsFormModel: ObservableObject {
     @Published var apiToken: String = ""
     @Published var autoStartPodium: Bool = true
     @Published var notifyWaitingHuman: Bool = true
+    @Published var llmBaseUrl: String = ""
+    @Published var llmApiKey: String = ""
+    @Published var llmModel: String = ""
 
     /// 窗口打开时从 stand.json 读入的基准值；hasChanges 拿当前表单与它比
     private(set) var baseline: StandSettings = .default
@@ -33,6 +36,9 @@ final class SettingsFormModel: ObservableObject {
         apiToken = settings.apiToken ?? ""
         autoStartPodium = settings.autoStartPodium
         notifyWaitingHuman = settings.notifyWaitingHuman
+        llmBaseUrl = settings.llmBaseUrl ?? ""
+        llmApiKey = settings.llmApiKey ?? ""
+        llmModel = settings.llmModel ?? ""
     }
 
     /// 当前表单内容（空串凭证归一为 nil）
@@ -44,7 +50,10 @@ final class SettingsFormModel: ObservableObject {
             authPassword: authPassword.isEmpty ? nil : authPassword,
             apiToken: apiToken.isEmpty ? nil : apiToken,
             autoStartPodium: autoStartPodium,
-            notifyWaitingHuman: notifyWaitingHuman
+            notifyWaitingHuman: notifyWaitingHuman,
+            llmBaseUrl: llmBaseUrl.isEmpty ? nil : llmBaseUrl,
+            llmApiKey: llmApiKey.isEmpty ? nil : llmApiKey,
+            llmModel: llmModel.isEmpty ? nil : llmModel
         )
     }
 
@@ -119,6 +128,18 @@ struct SettingsView: View {
                 SecureField("API Token", text: $form.apiToken)
             } header: {
                 sectionHeader("Credentials")
+            }
+            Section {
+                TextField("Endpoint URL", text: $form.llmBaseUrl)
+                SecureField("API Key", text: $form.llmApiKey)
+                TextField("Model", text: $form.llmModel)
+            } header: {
+                sectionHeader("Session Title LLM")
+            } footer: {
+                // 语义：podium 给每个新建会话用这个端点生成简短标题；留空 = 保持
+                // 首条消息截断的标题。配置写进 podium 的 llm.json，podium 每次
+                // 创建会话时重新读取，所以保存即对下一个新会话生效、不需要重启。
+                Text("Generates short titles for newly created sessions. Leave all three fields empty to keep truncated first-prompt titles. Applies to the next session without restarting podium.")
             }
             Section {
                 Toggle("Start podium when Conductor launches", isOn: $form.autoStartPodium)
@@ -212,6 +233,22 @@ struct SettingsView: View {
         // 保存成功：基准值对齐到当前表单，「应用」按钮随之失效
         form.markSaved()
 
+        // LLM 标题配置：LLM 字段有变时同步重写 podium 的 llm.json（podium 每次
+        // 创建会话时重新读取，保存即对下一个新会话生效，不重启；字段全空 = 删除
+        // 文件关闭生成）。写失败不阻断本次应用：stand.json 已保存，只把原因回显。
+        var llmWriteError: String?
+        if SettingsValidation.llmConfigChanged(oldSettings, newSettings) {
+            do {
+                try appState.llmConfigFile.write(
+                    baseURL: newSettings.llmBaseUrl,
+                    apiKey: newSettings.llmApiKey,
+                    model: newSettings.llmModel
+                )
+            } catch {
+                llmWriteError = error.localizedDescription
+            }
+        }
+
         let decision = SettingsValidation.decideApply(
             old: oldSettings,
             new: newSettings,
@@ -240,6 +277,11 @@ struct SettingsView: View {
                     restartManaged()
                 }
             }
+        }
+        // llm.json 写失败时把原因追加进回显（同步分支已设置过 resultMessage）
+        if let llmWriteError {
+            resultMessage = (resultMessage.map { $0 + " — " } ?? "Saved — ")
+                + "llm.json update failed: \(llmWriteError)"
         }
     }
 

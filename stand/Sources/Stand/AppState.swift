@@ -75,6 +75,9 @@ final class StandAppState: ObservableObject {
     @Published private(set) var stats: StatsSnapshot?
 
     let settingsStore: SettingsStore
+    /// podium 的 LLM 标题配置文件（设置窗口保存 LLM 字段时写入 llm.json；
+    /// 默认指向数据目录，测试可注入临时目录）
+    let llmConfigFile: LlmConfigFile
     let supervisor: Supervisor
     let poller: StatusPoller
     let notifier: Notifier
@@ -86,8 +89,15 @@ final class StandAppState: ObservableObject {
     private var waitingHumanActive = false
     private var cancellables = Set<AnyCancellable>()
 
-    init(settingsStore: SettingsStore, supervisor: Supervisor, poller: StatusPoller, notifier: Notifier) {
+    init(
+        settingsStore: SettingsStore,
+        supervisor: Supervisor,
+        poller: StatusPoller,
+        notifier: Notifier,
+        llmConfigFile: LlmConfigFile = LlmConfigFile(fileURL: StandPaths.llmConfigFile)
+    ) {
         self.settingsStore = settingsStore
+        self.llmConfigFile = llmConfigFile
         self.supervisor = supervisor
         self.poller = poller
         self.notifier = notifier

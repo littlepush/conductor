@@ -169,6 +169,88 @@ final class SettingsValidationTests: XCTestCase {
         XCTAssertFalse(SettingsValidation.restartRelevantChanged(.default, .default))
     }
 
+    // MARK: - LLM 标题配置
+
+    // 三个字段全空 = 关闭标题生成：合法
+    func testLlmFieldsAllEmptyIsValid() {
+        var settings = StandSettings.default
+        settings.llmBaseUrl = nil
+        settings.llmApiKey = nil
+        settings.llmModel = nil
+        let result = SettingsValidation.validate(settings)
+        XCTAssertTrue(result.isValid)
+        XCTAssertNil(result.llm)
+    }
+
+    // URL 与模型必须配齐：只填其中一个（或只填 api_key）都拒绝
+    func testLlmUrlAndModelMustBeSetTogether() {
+        var onlyUrl = StandSettings.default
+        onlyUrl.llmBaseUrl = "https://llm.example.com/v1"
+        XCTAssertEqual(
+            SettingsValidation.validate(onlyUrl).llm,
+            "LLM endpoint URL and model must be set together (leave all three empty to disable)"
+        )
+
+        var onlyModel = StandSettings.default
+        onlyModel.llmModel = "test-model"
+        XCTAssertNotNil(SettingsValidation.validate(onlyModel).llm)
+
+        var onlyKey = StandSettings.default
+        onlyKey.llmApiKey = "sk-test"
+        XCTAssertNotNil(SettingsValidation.validate(onlyKey).llm)
+    }
+
+    // URL 必须是 http(s) 形态；api_key 为空（免鉴权网关）不拦
+    func testLlmUrlSchemeRequired() {
+        var good = StandSettings.default
+        good.llmBaseUrl = "https://llm.example.com/v1"
+        good.llmModel = "test-model"
+        XCTAssertTrue(SettingsValidation.validate(good).isValid)
+
+        var plain = good
+        plain.llmBaseUrl = "http://llm.internal:8000/v1"
+        XCTAssertTrue(SettingsValidation.validate(plain).isValid)
+
+        var bad = good
+        bad.llmBaseUrl = "ftp://llm.example.com"
+        XCTAssertEqual(
+            SettingsValidation.validate(bad).llm,
+            "LLM endpoint URL must start with http:// or https://"
+        )
+    }
+
+    // 重启生效字段不含 LLM：只改 LLM 字段不触发重启，但 llmConfigChanged 要检出变化
+    func testLlmOnlyChangeDoesNotRequireRestart() {
+        var changed = StandSettings.default
+        changed.llmBaseUrl = "https://llm.example.com/v1"
+        changed.llmApiKey = "sk-test"
+        changed.llmModel = "test-model"
+        XCTAssertTrue(SettingsValidation.llmConfigChanged(.default, changed))
+        XCTAssertFalse(SettingsValidation.restartRelevantChanged(.default, changed), "LLM 字段变化不应触发重启")
+        XCTAssertEqual(
+            SettingsValidation.decideApply(old: .default, new: changed, state: .running(version: "0.1.0", pid: 1)),
+            .saveOnly(message: "Saved"),
+            "运行中只改 LLM 字段应只保存不重启"
+        )
+    }
+
+    // llmConfigChanged 对三个字段分别检出变化；字段全空（关闭）同样算变化
+    func testLlmConfigChangedDetectsEachField() {
+        var newUrl = StandSettings.default
+        newUrl.llmBaseUrl = "https://llm.example.com/v1"
+        XCTAssertTrue(SettingsValidation.llmConfigChanged(.default, newUrl))
+
+        var newKey = StandSettings.default
+        newKey.llmApiKey = "sk-test"
+        XCTAssertTrue(SettingsValidation.llmConfigChanged(.default, newKey))
+
+        var newModel = StandSettings.default
+        newModel.llmModel = "test-model"
+        XCTAssertTrue(SettingsValidation.llmConfigChanged(.default, newModel))
+
+        XCTAssertFalse(SettingsValidation.llmConfigChanged(.default, .default))
+    }
+
     // MARK: - 保存后按状态分别处理（§4.13）
 
     // 只改行为开关：任何状态都只保存

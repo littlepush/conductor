@@ -8,14 +8,16 @@ public struct SettingsValidationResult: Equatable {
     public var port: String?
     /// 凭证的问题（Basic 用户名与密码没有成对填写）
     public var credentials: String?
+    /// LLM 标题配置的问题（URL 与模型没有配齐、URL 不是 http(s) 形态）
+    public var llm: String?
 
     public init() {}
 
     /// 全部通过
-    public var isValid: Bool { host == nil && port == nil && credentials == nil }
+    public var isValid: Bool { host == nil && port == nil && credentials == nil && llm == nil }
 
     /// 第一条错误说明，表单下方统一展示用
-    public var firstMessage: String? { host ?? port ?? credentials }
+    public var firstMessage: String? { host ?? port ?? credentials ?? llm }
 }
 
 /// 设置窗口保存后的处理动作（§4.13 按运行状态分别处理）。
@@ -65,7 +67,26 @@ public enum SettingsValidation {
         if userSet != passwordSet {
             result.credentials = "Username and password must be set together"
         }
+        result.llm = llmValidationMessage(settings)
         return result
+    }
+
+    /// LLM 标题配置的校验说明（nil = 通过）。三个字段全空 = 关闭标题生成，通过；
+    /// 填了任何一个就要求 URL 与模型配齐，且 URL 必须是 http(s) 形态
+    /// （api_key 允许为空：内网免鉴权网关）。
+    public static func llmValidationMessage(_ settings: StandSettings) -> String? {
+        let baseSet = settings.llmBaseUrl?.isEmpty == false
+        let modelSet = settings.llmModel?.isEmpty == false
+        let keySet = settings.llmApiKey?.isEmpty == false
+        guard baseSet || modelSet || keySet else { return nil }
+        guard baseSet, modelSet else {
+            return "LLM endpoint URL and model must be set together (leave all three empty to disable)"
+        }
+        let trimmed = settings.llmBaseUrl?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        if !trimmed.lowercased().hasPrefix("http://") && !trimmed.lowercased().hasPrefix("https://") {
+            return "LLM endpoint URL must start with http:// or https://"
+        }
+        return nil
     }
 
     /// 非回环地址 + 未配置任一凭证时的提示行文案（§3.10 告知不阻断）：
@@ -84,12 +105,22 @@ public enum SettingsValidation {
     /// 这些字段改变 podium 子进程的注入环境，必须重启才能生效；
     /// 行为开关（auto_start_podium / notify_waiting_human）只影响 stand 自身，
     /// 保存即生效，不重启。
+    /// LLM 标题字段（llm_base_url / llm_api_key / llm_model）也不在这里：
+    /// 它们写在 podium 的 llm.json，podium 每次创建会话时重新读取，
+    /// 保存即对下一个新会话生效，不重启（改动是否有值用 llmConfigChanged 判断）。
     public static func restartRelevantChanged(_ old: StandSettings, _ new: StandSettings) -> Bool {
         old.host != new.host
             || old.port != new.port
             || old.authUser != new.authUser
             || old.authPassword != new.authPassword
             || old.apiToken != new.apiToken
+    }
+
+    /// LLM 标题字段是否有变化（设置窗口据此决定要不要重写 llm.json）。
+    public static func llmConfigChanged(_ old: StandSettings, _ new: StandSettings) -> Bool {
+        old.llmBaseUrl != new.llmBaseUrl
+            || old.llmApiKey != new.llmApiKey
+            || old.llmModel != new.llmModel
     }
 
     /// 保存后的处理决策（§4.13 按运行状态分别处理表）：按「字段是否有重启生效的变更」
