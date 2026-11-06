@@ -107,10 +107,17 @@ async def test_new_flow_end_to_end(workdir: str, markers_path: Path) -> None:
     assert events[0].event == EVENT_TURN_STARTED
     assert events[-1].event == EVENT_TURN_FINISHED
     assert events[-1].data["stop_reason"] == "end_turn"
-    # 计费级 usage 随终态回填，统一为协议键形（input/output 取 turn.completed，
-    # used / size 取会话期间最后一条 usage_update；cost 无数据不出键）
+    # 计费级 usage 随终态回填，统一为协议键形（input 取 turn.completed 的
+    # inputTokens 减掉 cacheReadTokens、cache_read 单独出键；used / size 取会话
+    # 期间最后一条 usage_update；cost 无数据不出键）
     usage = events[-1].data["usage"]
-    assert usage == {"input_tokens": 1100, "output_tokens": 134, "used": 1234, "size": 32000}
+    assert usage == {
+        "input_tokens": 300,
+        "output_tokens": 134,
+        "cache_read_tokens": 800,
+        "used": 1234,
+        "size": 32000,
+    }
 
     chunks = [e for e in events if e.event == EVENT_MESSAGE_CHUNK]
     roles = [(e.data["role"], e.data["content"]["text"]) for e in chunks]

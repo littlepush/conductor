@@ -141,7 +141,7 @@ function ServerStats({
             <span className={styles.statLabel}>TOKENS · {dailyDays}d</span>
             <span className={styles.statValue}>{cards.tokens.total}</span>
             <span className={styles.statSub}>
-              in {cards.tokens.input} · out {cards.tokens.output}
+              in {cards.tokens.input} · out {cards.tokens.output} · cache {cards.tokens.cacheRead}
             </span>
           </div>
         )}

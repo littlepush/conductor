@@ -74,10 +74,10 @@ class ProviderEntry:
     default_mode: str | None = None
     # 安装探测通过后追加的登录态探测实现名（唯一合法值由 providers 层维护）。
     auth_probe: str | None = None
-    # turn 结束后从 agent 本地遥测补齐计费 token（input_tokens / output_tokens）
-    # 的实现名（唯一合法值由 providers 层维护）。缺省 None：不读任何本地遥测，
-    # usage 只来自 ACP 通道数据，行为与没有这个字段完全一致。kimi 声明
-    # "kimi-wire"：读取其本地 wire.jsonl（providers/kimi_telemetry.py）。
+    # turn 结束后从 agent 本地遥测补齐计费 token（input_tokens / output_tokens /
+    # cache_read_tokens）的实现名（唯一合法值由 providers 层维护）。缺省 None：
+    # 不读任何本地遥测，usage 只来自 ACP 通道数据，行为与没有这个字段完全一致。
+    # kimi 声明 "kimi-wire"：读取其本地 wire.jsonl（providers/kimi_telemetry.py）。
     usage_telemetry: str | None = None
     # resume 建连时从 agent 本地状态读回会话标题的实现名（唯一合法值由
     # providers 层维护）。缺省 None：不读任何本地状态。kimi 声明
@@ -146,8 +146,8 @@ CATALOG: dict[str, ProviderEntry] = {
         default_mode="yolo",
         auth_probe="kimi",
         # kimi 不经 ACP 提供计费 token（应答只有 stopReason），turn 结束后从
-        # 其本地遥测 wire.jsonl 补齐 input_tokens / output_tokens
-        # （providers/kimi_telemetry.py）。
+        # 其本地遥测 wire.jsonl 补齐 input_tokens / output_tokens /
+        # cache_read_tokens（providers/kimi_telemetry.py）。
         usage_telemetry="kimi-wire",
         title_read="kimi-state",
     ),

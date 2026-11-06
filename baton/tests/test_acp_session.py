@@ -105,6 +105,7 @@ async def test_turn_usage_reported_in_turn_finished() -> None:
     assert finished.data["usage"] == {
         "input_tokens": 7132,
         "output_tokens": 16,
+        "cache_read_tokens": 1024,
         "used": 8193,
         "size": 1048576,
         "cost": {"amount": 0, "currency": "USD"},
@@ -561,6 +562,7 @@ async def test_telemetry_defers_to_response_usage(
     assert events[-1].data["usage"] == {
         "input_tokens": 7132,
         "output_tokens": 16,
+        "cache_read_tokens": 1024,
         "used": 8193,
         "size": 1048576,
         "cost": {"amount": 0, "currency": "USD"},

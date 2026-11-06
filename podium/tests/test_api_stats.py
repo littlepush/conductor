@@ -128,6 +128,7 @@ async def test_stats_empty(podium_config) -> None:
         assert body["tokens"] == {
             "input": 0,
             "output": 0,
+            "cache_read": 0,
             "total": 0,
             "available": False,
         }
@@ -169,14 +170,20 @@ async def test_stats_seven_groups_against_constructed_data(podium_config) -> Non
             session_id=sid_normal,
             created_at=days_ago(3),
             provider="opencode",
-            usage={"input_tokens": 2000, "output_tokens": 800},
+            usage={"input_tokens": 2000, "output_tokens": 800, "cache_read_tokens": 4000},
         )
         await add_turn(
             store,
             session_id=sid_normal,
             created_at=days_ago(5),
             provider="kimi",
-            usage={"input_tokens": 1000, "output_tokens": 500, "used": 99, "size": 10},
+            usage={
+                "input_tokens": 1000,
+                "output_tokens": 500,
+                "cache_read_tokens": 1500,
+                "used": 99,
+                "size": 10,
+            },
         )
         await add_turn(store, session_id=sid_normal, created_at=days_ago(6), status="failed")
         # previous 7-day window has 2 (the week-over-week base)
@@ -232,11 +239,12 @@ async def test_stats_seven_groups_against_constructed_data(podium_config) -> Non
 
         # tokens（7 天窗口，默认请求）: only the 2 turns with tokens inside the
         # 7-day window (the 20-day one falls in the 30-day window but outside the
-        # 7-day one; the 40-day one in no window)
+        # 7-day one; the 40-day one in no window); total = input + output + cache_read
         assert body["tokens"] == {
             "input": 3000,
             "output": 1300,
-            "total": 4300,
+            "cache_read": 5500,
+            "total": 9800,
             "available": True,
         }
 
@@ -253,11 +261,12 @@ async def test_stats_seven_groups_against_constructed_data(podium_config) -> Non
             for i in range(6, -1, -1)
         ]
 
-        # provider_share（7 天窗口，默认请求）: opencode 2800, kimi 1500
-        # (fake carries no token and does not appear); the share rounds to an integer: 2800/4300=65, 1500/4300=35
+        # provider_share（7 天窗口，默认请求）: opencode 2000+800+4000=6800,
+        # kimi 1000+500+1500=3000 (fake carries no token and does not appear);
+        # the share rounds to an integer: 6800/9800=69, 3000/9800=31
         assert body["provider_share"] == [
-            {"provider": "opencode", "tokens": 2800, "pct": 65},
-            {"provider": "kimi", "tokens": 1500, "pct": 35},
+            {"provider": "opencode", "tokens": 6800, "pct": 69},
+            {"provider": "kimi", "tokens": 3000, "pct": 31},
         ]
 
         # outcomes（7 天窗口，默认请求）: 6 rows within the 7-day window,
@@ -281,14 +290,15 @@ async def test_stats_seven_groups_against_constructed_data(podium_config) -> Non
         assert body30["tokens"] == {
             "input": 3500,
             "output": 1500,
-            "total": 5000,
+            "cache_read": 5500,
+            "total": 10500,
             "available": True,
         }
 
-        # provider_share（30 天窗口）: opencode 3500 (including the 700 from 20 days ago), kimi 1500
+        # provider_share（30 天窗口）: opencode 7500 (including the 700 from 20 days ago), kimi 3000
         assert body30["provider_share"] == [
-            {"provider": "opencode", "tokens": 3500, "pct": 70},
-            {"provider": "kimi", "tokens": 1500, "pct": 30},
+            {"provider": "opencode", "tokens": 7500, "pct": 71},
+            {"provider": "kimi", "tokens": 3000, "pct": 29},
         ]
 
         # outcomes（30 天窗口）: 9 rows within the 30-day window
@@ -382,10 +392,30 @@ async def test_stats_tokens_unavailable_without_token_data(podium_config) -> Non
         assert body["tokens"] == {
             "input": 0,
             "output": 0,
+            "cache_read": 0,
             "total": 0,
             "available": False,
         }
         assert body["provider_share"] == []
+
+        # a turn carrying only cache_read_tokens counts as token data too
+        await add_turn(
+            store,
+            session_id=sid,
+            created_at=days_ago(2),
+            provider="kimi",
+            usage={"cache_read_tokens": 700},
+        )
+        status2, body2 = await get_stats(pod)
+        assert status2 == 200
+        assert body2["tokens"] == {
+            "input": 0,
+            "output": 0,
+            "cache_read": 700,
+            "total": 700,
+            "available": True,
+        }
+        assert body2["provider_share"] == [{"provider": "kimi", "tokens": 700, "pct": 100}]
 
 
 @pytest.mark.asyncio
@@ -420,6 +450,7 @@ async def test_stats_survive_session_deletion(podium_config) -> None:
             assert before["tokens"] == {
                 "input": 100,
                 "output": 40,
+                "cache_read": 0,
                 "total": 140,
                 "available": True,
             }

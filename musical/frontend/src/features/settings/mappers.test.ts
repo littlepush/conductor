@@ -133,7 +133,7 @@ describe("mapProviderRows", () => {
 const stats: StatsResponse = {
   turns: { count: 128, prev_count: 108, delta_pct: 18.5 },
   jobs: { count: 436, formatter_count: 41 },
-  tokens: { input: 812000, output: 608000, total: 1420000, available: true },
+  tokens: { input: 812000, output: 608000, cache_read: 2400000, total: 3820000, available: true },
   sessions: { total: 8, active: 1, waiting: 1 },
   daily_turns: [
     { date: "2026-10-25", count: 18 },
@@ -157,7 +157,7 @@ describe("mapStatCards", () => {
   it("数字格式化：token 缩略、环比截断取整", () => {
     const cards = mapStatCards(stats);
     expect(cards.turns).toEqual({ count: "128", delta: "18" });
-    expect(cards.tokens).toEqual({ total: "1.42M", input: "812K", output: "608K" });
+    expect(cards.tokens).toEqual({ total: "3.82M", input: "812K", output: "608K", cacheRead: "2.4M" });
     expect(cards.jobs).toEqual({ count: "436", formatterCount: 41 });
     expect(cards.sessions).toEqual({ total: 8, active: 1, waiting: 1 });
   });

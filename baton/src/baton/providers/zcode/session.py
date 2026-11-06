@@ -70,6 +70,32 @@ _SUMMARY_MAX = 50
 
 _STOP_ERROR = "error"
 
+
+def _canonical_turn_usage(usage: dict | None) -> dict | None:
+    """把 turn.completed 的原生 usage 整理成 build_turn_usage 的统一键形。
+
+    zcode 的 inputTokens 把缓存读取（cacheReadTokens）也算在内（3.15.3 实测：
+    totalTokens = inputTokens + outputTokens，cacheReadTokens 不进 total），
+    而协议键 input_tokens 的统一含义是「不含缓存读取的输入」（与 opencode /
+    kimi 对齐），所以在这里减掉并单独出 cachedReadTokens 键。
+    防御规则：两个键不都是数字、或差值为负（上游语义变了）时原样透传，
+    不虚构分项。
+    """
+    if not isinstance(usage, dict):
+        return usage
+    input_tokens = usage.get("inputTokens")
+    cache_read = usage.get("cacheReadTokens")
+    if not isinstance(input_tokens, (int, float)) or not isinstance(cache_read, (int, float)):
+        return usage
+    fresh_input = input_tokens - cache_read
+    if fresh_input < 0:
+        return usage
+    canonical = dict(usage)
+    canonical["inputTokens"] = fresh_input
+    canonical["cachedReadTokens"] = cache_read
+    return canonical
+
+
 # setModel 档位梯子的候选上限（对齐 zcode-acp 的预算；防止超长 variants 拖慢建会话）
 _MAX_LEVEL_ATTEMPTS = 5
 
@@ -823,11 +849,15 @@ class ZcodeSession:
 
         data = {
             "stop_reason": stop_reason or _STOP_ERROR,
-            # 协议键形 {"input_tokens"?, "output_tokens"?, "used"?, "size"?, "cost"?}：
-            # input/output 取 turn.completed 的计费级 usage（zcode 3.15.3 实测
-            # 携带 inputTokens / outputTokens 等），used / size 取会话期间最后一条
+            # 协议键形 {"input_tokens"?, "output_tokens"?, "cache_read_tokens"?,
+            # "used"?, "size"?, "cost"?}：input / output / cache_read 取
+            # turn.completed 的计费级 usage（zcode 3.15.3 实测携带 inputTokens /
+            # outputTokens / cacheReadTokens 等，先经 _canonical_turn_usage 减掉
+            # 缓存读取对齐统一口径），used / size 取会话期间最后一条
             # usage_update（session.updated 的累计汇总），cost 无数据不出键
-            "usage": build_turn_usage(turn_usage, normalizer.last_usage_update()),
+            "usage": build_turn_usage(
+                _canonical_turn_usage(turn_usage), normalizer.last_usage_update()
+            ),
             "duration_ms": duration_ms,
             "open_tool_calls": normalizer.open_tool_calls(),
         }

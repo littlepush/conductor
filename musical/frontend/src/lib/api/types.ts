@@ -380,7 +380,7 @@ export interface StatsResponse {
   /** turns / jobs / tokens / provider_share / outcomes 的窗口跟随 daily_days（7d / 30d 切换） */
   turns: { count: number; prev_count: number; delta_pct: number | null };
   jobs: { count: number; formatter_count: number };
-  tokens: { input: number; output: number; total: number; available: boolean };
+  tokens: { input: number; output: number; cache_read: number; total: number; available: boolean };
   sessions: { total: number; active: number; waiting: number };
   daily_turns: { date: string; count: number }[];
   provider_share: { provider: string; tokens: number; pct: number }[];

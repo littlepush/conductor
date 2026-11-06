@@ -155,7 +155,7 @@ GET /api/sessions/{sid}/turns?mode=orchestrated # 按模式过滤：single | orc
 | `wait_kind` | 等待类型：`declared`（模板声明的人工步骤等待）/ `agent_question`（agent 提问触发的等待）；不在等待中为 `null`（见 §4.2f） |
 | `waiting_request` | 等待中的人工请求原文（问题原文与选项）；不在等待中为 `null`（见 §4.2f） |
 | `steps_total` | 步骤总数 m（STEP n/m 的分母）：编排 turn = **模板快照 steps 总数**（含未执行步骤，human 步骤计入；序列化时从 template_json 快照求值，无数据库列，模板改版不影响历史 turn）；简单 turn 恒为 `1`。分子 n（不重复的已执行步骤数）由前端从 jobs 计算：`kind='step'` 的 job 按 `step_id` 去重计数（formatter job 是步骤的格式化执行，不算独立步骤；同一步骤多次迭代 / 返工只计 1） |
-| `usage` | turn 用量汇总（W7）：编排 turn = **各 job 的 usage 键级累加**（含 formatter job；格式修复重跑并入同一 job 行后再汇总）；简单 turn = `turn_finished` 上报值。键集合随 provider 而定：`input_tokens` / `output_tokens`（token 数）、`used` / `size` / `cost`（上下文占用），agent 不提供时整体为 `null`。TURN 面板的 tokens in / out 直接读本字段（无数据时前端隐藏该两行；汇总口径见 §14） |
+| `usage` | turn 用量汇总（W7）：编排 turn = **各 job 的 usage 键级累加**（含 formatter job；格式修复重跑并入同一 job 行后再汇总）；简单 turn = `turn_finished` 上报值。键集合随 provider 而定：`input_tokens` / `output_tokens` / `cache_read_tokens`（token 数；`cache_read_tokens` 为 2026-11-06 新增键）、`used` / `size` / `cost`（上下文占用），agent 不提供时整体为 `null`。TURN 面板的 tokens in / out 直接读本字段（无数据时前端隐藏该两行；汇总口径见 §14） |
 | `jobs` | 全部 job 行（`GET …/jobs` 同源；含 step 与 formatter 两类） |
 | `deliverables` | 模板声明的交付 key 清单（单一 turn 为 `[]`） |
 
@@ -1004,7 +1004,7 @@ curl "http://127.0.0.1:4099/api/fs/raw?workdir=~%2Fprojects%2Fconductor&path=sho
 {
   "turns":        {"count": 128, "prev_count": 108, "delta_pct": 18.5},
   "jobs":         {"count": 436, "formatter_count": 41},
-  "tokens":       {"input": 812000, "output": 608000, "total": 1420000, "available": true},
+  "tokens":       {"input": 812000, "output": 608000, "cache_read": 2400000, "total": 3820000, "available": true},
   "sessions":     {"total": 8, "active": 1, "waiting": 1},
   "daily_turns":  [{"date": "2026-10-20", "count": 24}],
   "provider_share": [{"provider": "opencode", "tokens": 823600, "pct": 58}],
@@ -1032,8 +1032,10 @@ curl "http://127.0.0.1:4099/api/fs/raw?workdir=~%2Fprojects%2Fconductor&path=sho
   的 job 行数**——按 job 行计数，不是 `format_retry_count` 求和
   （格式修复重跑不新增 job 行，对应设计稿文案「incl. 41 formatter」）；
 - `tokens`：窗口内创建的 turn，对其 `usage_json` 的
-  `input_tokens` / `output_tokens` 求和（键缺失按 0）；`total` =
-  input + output；`available` = 窗口内是否有任何 turn 带 token 数据——
+  `input_tokens` / `output_tokens` / `cache_read_tokens` 求和（键缺失按 0）；
+  `total` = input + output + cache_read（`cache_read` 为 2026-11-06 新增
+  字段：baton 统一各 provider 口径后，缓存读取单独成键并计入总量）；
+  `available` = 窗口内是否有任何 turn 带 token 数据——
   agent 只上报上下文占用（`used` / `size` / `cost`）或完全未上报时
   为 `false`，前端按设计原则隐藏该栏；
 - `sessions`：`total` = 会话表行数；`active` = 有在途 turn
@@ -1042,9 +1044,9 @@ curl "http://127.0.0.1:4099/api/fs/raw?workdir=~%2Fprojects%2Fconductor&path=sho
   waiting 是 active 的子集；
 - `daily_turns`：最近 `daily_days` 天按天统计的 turn 数（UTC 日期），
   无数据的日期补 0，按日期升序填满整个窗口；
-- `provider_share`：`daily_days` 窗口内各 turn 的 input + output 按
-  provider 求和，**只列出 token 合计 > 0 的 provider**，按 token 数降序；
-  `pct` = 占窗口内 token 总数的百分比（四舍五入取整）；
+- `provider_share`：`daily_days` 窗口内各 turn 的 input + output +
+  cache_read 按 provider 求和，**只列出 token 合计 > 0 的 provider**，
+  按 token 数降序；`pct` = 占窗口内 token 总数的百分比（四舍五入取整）；
 - `outcomes`：`daily_days` 窗口内按 `turns.status` **全集分组**
   （completed / failed / error / cancelled / incomplete / running /
   pending 如实出现），按数量降序；`pct` = 占窗口内 turn 总数的百分比
