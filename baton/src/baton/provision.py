@@ -1,7 +1,7 @@
 """扩展配置的布局表与写入引擎（baton sync 命令的实现主体）。
 
-布局表（CONFIG_LAYOUTS）声明每个 provider 四类配置目标（AGENTS.md / MCP /
-skills / 自定义 agent）的路径、格式与写入方式，随代码发布；metadata 命令的
+布局表（CONFIG_LAYOUTS）声明每个 provider 三类配置目标（AGENTS.md / MCP /
+skills）的路径、格式与写入方式，随代码发布；metadata 命令的
 config_layout 字段也从这里产出（静态声明，与采集是否成功无关）。
 
 baton sync 是无状态翻译执行器：读 podium 生成的 manifest（JSON 文件），
@@ -18,8 +18,8 @@ baton sync 是无状态翻译执行器：读 podium 生成的 manifest（JSON �
 
 工程细节（设计文档 §4.6）：全部写入先写同目录临时文件再 os.replace（原子
 生效）；即将修改或删除的现存文件先复制为 <名字>.conductor-bak（单份滚动，
-unchanged 不产生备份）；MCP 目标文件与 AGENTS.md 新写为 0600，skills 与
-自定义 agent 目录树 0755 / 0644。
+unchanged 不产生备份）；MCP 目标文件与 AGENTS.md 新写为 0600，skills
+目录树 0755 / 0644。
 
 结果里只有名字与路径，不回显任何配置值（URL 令牌、环境变量一律不出现）。
 """
@@ -47,12 +47,11 @@ FORMAT_OPENCODE = "opencode-jsonc"
 FORMAT_KIMI = "kimi-json"
 FORMAT_ZCODE = "zcode-json"
 
-# 结果里的四类目标（kind），顺序即输出顺序
+# 结果里的三类目标（kind），顺序即输出顺序
 KIND_AGENTS_MD = "agents_md"
 KIND_MCP = "mcp"
 KIND_SKILLS = "skills"
-KIND_AGENTS = "agents"
-ALL_KINDS = (KIND_AGENTS_MD, KIND_MCP, KIND_SKILLS, KIND_AGENTS)
+ALL_KINDS = (KIND_AGENTS_MD, KIND_MCP, KIND_SKILLS)
 
 # 写入方式的中文对照（provisioning.md / 人类可读输出用）
 WRITE_MODE_ZH = {
@@ -64,7 +63,7 @@ WRITE_MODE_ZH = {
 BACKUP_SUFFIX = ".conductor-bak"
 
 # 权限分层（§4.6）：MCP 目标文件与 AGENTS.md 可能含令牌 / 内网信息，新写 0600；
-# skills 与自定义 agent 是指令文本，目录 0755 / 文件 0644
+# skills 是指令文本，目录 0755 / 文件 0644
 MODE_SECRET_FILE = 0o600
 MODE_PUBLIC_FILE = 0o644
 MODE_PUBLIC_DIR = 0o755
@@ -90,12 +89,11 @@ class McpTarget:
 
 @dataclass(frozen=True)
 class Layout:
-    """一个 provider 的四维度布局声明；不支持的维度为 None。"""
+    """一个 provider 的三维度布局声明；不支持的维度为 None。"""
 
     agents_md: FileTarget | None
     mcp: McpTarget | None
     skills: FileTarget | None
-    agents: FileTarget | None
 
 
 # ---- 布局表（唯一权威；路径保留 ~ 原样，由 --home 展开消费）----
@@ -104,7 +102,6 @@ CONFIG_LAYOUTS: dict[str, Layout] = {
         agents_md=FileTarget("~/.config/opencode/AGENTS.md", WRITE_WHOLE_FILE),
         mcp=McpTarget("~/.config/opencode/opencode.jsonc", FORMAT_OPENCODE, ("mcp",)),
         skills=FileTarget("~/.agents/skills", WRITE_DIR_OVERLAY),
-        agents=FileTarget("~/.config/opencode/agents", WRITE_DIR_OVERLAY),
     ),
     "kimi": Layout(
         agents_md=FileTarget("~/.kimi-code/AGENTS.md", WRITE_WHOLE_FILE),
@@ -112,13 +109,11 @@ CONFIG_LAYOUTS: dict[str, Layout] = {
         # kimi 用户级另扫描 ~/.kimi-code/skills/（专属目录优先于共享目录）；
         # 分发走三家共享目录，按绝对路径去重后物理写入一次
         skills=FileTarget("~/.agents/skills", WRITE_DIR_OVERLAY),
-        agents=None,  # 无自定义 agent 定义机制（agents = 权限模式词表）
     ),
     "zcode": Layout(
         agents_md=FileTarget("~/.zcode/AGENTS.md", WRITE_WHOLE_FILE),
         mcp=McpTarget("~/.zcode/cli/config.json", FORMAT_ZCODE, ("mcp", "servers")),
         skills=FileTarget("~/.agents/skills", WRITE_DIR_OVERLAY),
-        agents=None,  # agents = 执行模式词表；cli/agents/ 是会话数据目录
     ),
 }
 
@@ -151,7 +146,6 @@ def config_layout_json(provider: str) -> dict | None:
         "agents_md": file_dict(layout.agents_md),
         "mcp": mcp_dict(layout.mcp),
         "skills": file_dict(layout.skills),
-        "agents": file_dict(layout.agents),
     }
 
 
@@ -175,7 +169,7 @@ class TargetFailed(Exception):
 def load_manifest(manifest_path: str) -> tuple[dict, Path]:
     """读 manifest 文件并做结构性校验（不校验 provider 名的真实性）。
 
-    返回 (manifest 字典, manifest 所在目录)；skills / agents 的 source 相对
+    返回 (manifest 字典, manifest 所在目录)；skills 的 source 相对
     路径以该目录为基准解析。结构性问题抛 SyncError（退出码 2）。
     """
     path = Path(manifest_path).expanduser()
@@ -225,7 +219,7 @@ def load_manifest(manifest_path: str) -> tuple[dict, Path]:
                 )
             if "content" in agents_md and not isinstance(content, str):
                 raise SyncError(f"providers.{provider_name}.agents_md.content 必须是字符串")
-        for kind in (KIND_SKILLS, KIND_AGENTS):
+        for kind in (KIND_SKILLS,):
             section = spec.get(kind)
             if section is None:
                 continue
@@ -576,7 +570,6 @@ def _execute_key_merge(
 
 def _execute_dir_overlay(
     target: Path,
-    kind: str,
     items: list[dict],
     remove: list[str],
     base_dir: Path,
@@ -584,8 +577,7 @@ def _execute_dir_overlay(
 ) -> tuple[str, str]:
     """目录对齐：清单内名字逐个文件树对比，一致跳过，不一致才替换。
 
-    skills 的叶子是整棵目录（source 目录 → target/<name>/）；自定义 agent
-    的叶子是单个文件（source 文件 → target/<name>.md）。清单外的条目一律不动。
+    skills 的叶子是整棵目录（source 目录 → target/<name>/）。清单外的条目一律不动。
     """
     managed = {item["name"] for item in items} | set(remove)
     written = 0
@@ -595,41 +587,16 @@ def _execute_dir_overlay(
         source = (base_dir / item["source"]).resolve()
         if not source.exists():
             raise TargetFailed(f"{name} 的 source 不存在：{item['source']}")
-        if kind == KIND_SKILLS:
-            destination = target / name
-            if not source.is_dir():
-                raise TargetFailed(f"{name} 的 source 必须是目录：{item['source']}")
-            if _tree_equal(source, destination):
-                continue
-            if not dry_run:
-                _replace_dir(source, destination)
-            written += 1
-        else:
-            if not source.is_file():
-                raise TargetFailed(f"{name} 的 source 必须是单个文件：{item['source']}")
-            destination = target / f"{name}.md"
-            if destination.is_file() and _hash_file(source) == _hash_file(destination):
-                continue
-            if not dry_run:
-                destination.parent.mkdir(parents=True, exist_ok=True)
-                os.chmod(destination.parent, MODE_PUBLIC_DIR)
-                data = source.read_bytes()
-                mode = (
-                    (os.stat(destination).st_mode & 0o777)
-                    if destination.exists()
-                    else MODE_PUBLIC_FILE
-                )
-                tmp = destination.parent / f"{destination.name}.tmp-{_random_tag()}"
-                try:
-                    tmp.write_bytes(data)
-                    os.chmod(tmp, mode)
-                    os.replace(tmp, destination)
-                except OSError:
-                    tmp.unlink(missing_ok=True)
-                    raise
-            written += 1
+        destination = target / name
+        if not source.is_dir():
+            raise TargetFailed(f"{name} 的 source 必须是目录：{item['source']}")
+        if _tree_equal(source, destination):
+            continue
+        if not dry_run:
+            _replace_dir(source, destination)
+        written += 1
     for name in remove:
-        victim = target / (name if kind == KIND_SKILLS else f"{name}.md")
+        victim = target / name
         if not victim.exists():
             continue
         if not dry_run:
@@ -751,7 +718,6 @@ def run_sync(
             else:
                 outcomes[key] = _execute_dir_overlay(
                     path,
-                    kind,
                     section.get("items", []),
                     section.get("remove", []),
                     base_dir,

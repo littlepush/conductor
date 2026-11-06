@@ -32,7 +32,7 @@ baton metadata opencode --json                  # JSON 信封（默认人类可�
 | --- | --- | --- |
 | `provider` | string | catalog 条目名 |
 | `ok` | bool | 采集是否成功 |
-| `config_layout` | object \| null | 同步布局的静态声明（扩展配置统一管理，见 docs/provisioning.md §布局表）：agents_md / mcp / skills / agents 四个维度，值为 `{path, write_mode}`（mcp 另有 `format` / `key_path`），不支持的维度为 null；**成功与失败条目都携带**（纯静态产出，与采集是否成功无关）；路径保留 `~` 原样，由消费方展开 |
+| `config_layout` | object \| null | 同步布局的静态声明（扩展配置统一管理，见 docs/provisioning.md §布局表）：agents_md / mcp / skills 三个维度，值为 `{path, write_mode}`（mcp 另有 `format` / `key_path`），不支持的维度为 null；**成功与失败条目都携带**（纯静态产出，与采集是否成功无关）；路径保留 `~` 原样，由消费方展开 |
 | `agent` | `{name, version}` | initialize 提炼的 agentInfo（可能为 null） |
 | `scope` | `{mode, workdir}` | 采集视角：`global`（中立目录，workdir=null）或 `project`（workdir=绝对路径） |
 | `duration_ms` | int \| null | 采集全程耗时 |
@@ -105,7 +105,6 @@ skills 按 `id`、commands 按 `name`、thought_levels 按 `value`。两次采�
   AGENTS.md  ~/.config/opencode/AGENTS.md  整文件重写
   MCP        ~/.config/opencode/opencode.jsonc  键级合并  format=opencode-jsonc  key=mcp
   skills     ~/.agents/skills  目录对齐
-  agents     ~/.config/opencode/agents  目录对齐
 
 (warning) 补充通道不可用时的降级提示行
 ```

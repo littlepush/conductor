@@ -5,7 +5,7 @@
 （统一模型、拼接、分发范围过滤、删除差集，见 podium/docs/api.md §21），
 baton 负责「怎么写」（路径、格式翻译、合并语义、备份与原子写）。
 
-背景：podium 统一存储 MCP 服务器 / AGENTS.md / skills / 自定义 agent 四类
+背景：podium 统一存储 MCP 服务器 / AGENTS.md / skills 三类
 扩展配置，变更后生成 manifest + 文件包（暂存目录），spawn `baton sync` 写入
 各 provider 的原生配置文件。baton 全程无状态：不连 server、不 spawn 任何
 agent、不保存任何跨进程状态；「曾经分发过什么」由 podium 的 provision_ledger
@@ -13,16 +13,16 @@ agent、不保存任何跨进程状态；「曾经分发过什么」由 podium �
 
 ## 1. 布局表（CONFIG_LAYOUTS）
 
-静态声明每个 provider 四类配置目标的路径、格式与写入方式，随代码发布
+静态声明每个 provider 三类配置目标的路径、格式与写入方式，随代码发布
 （`src/baton/provision.py`）。`baton metadata` 的 `config_layout` 字段也从
 这里产出（JSON 形态经 `config_layout_json()`），成功与失败条目都携带，
 与采集是否成功无关。
 
-| provider | AGENTS.md | MCP | skills | agents（自定义 agent） |
-| --- | --- | --- | --- | --- |
-| opencode | `~/.config/opencode/AGENTS.md` · 整文件重写 | `~/.config/opencode/opencode.jsonc` · `opencode-jsonc` · key=`mcp` · 键级合并 | `~/.agents/skills` · 目录对齐 | `~/.config/opencode/agents` · 目录对齐 |
-| kimi | `~/.kimi-code/AGENTS.md` · 整文件重写 | `~/.kimi-code/mcp.json` · `kimi-json` · key=`mcpServers` · 键级合并 | `~/.agents/skills` · 目录对齐 | 不支持（agents = 权限模式词表） |
-| zcode | `~/.zcode/AGENTS.md` · 整文件重写 | `~/.zcode/cli/config.json` · `zcode-json` · key=`mcp.servers` · 键级合并 | `~/.agents/skills` · 目录对齐 | 不支持（agents = 执行模式词表；`cli/agents/` 是会话数据目录） |
+| provider | AGENTS.md | MCP | skills |
+| --- | --- | --- | --- |
+| opencode | `~/.config/opencode/AGENTS.md` · 整文件重写 | `~/.config/opencode/opencode.jsonc` · `opencode-jsonc` · key=`mcp` · 键级合并 | `~/.agents/skills` · 目录对齐 |
+| kimi | `~/.kimi-code/AGENTS.md` · 整文件重写 | `~/.kimi-code/mcp.json` · `kimi-json` · key=`mcpServers` · 键级合并 | `~/.agents/skills` · 目录对齐 |
+| zcode | `~/.zcode/AGENTS.md` · 整文件重写 | `~/.zcode/cli/config.json` · `zcode-json` · key=`mcp.servers` · 键级合并 | `~/.agents/skills` · 目录对齐 |
 
 写入方式名中英对照：**whole-file = 整文件重写、key-merge = 键级合并、
 dir-overlay = 目录对齐**。
@@ -58,10 +58,6 @@ dir-overlay = 目录对齐**。
       "skills": {
         "items": [{"name": "glab-cli", "source": "skills/glab-cli/"}],
         "remove": ["old-skill"]
-      },
-      "agents": {
-        "items": [{"name": "archer", "source": "agents/archer.md"}],
-        "remove": ["old-agent"]
       }
     }
   }
@@ -78,9 +74,9 @@ dir-overlay = 目录对齐**。
   零写入。
 - `agents_md` 的清理指令形态：`{"remove": true}`（全文为空且需清理残留文件
   时出现，此时执行整文件重写的删除动作）。
-- `mcp` / `skills` / `agents` 的 `entries`（或 `items`）与 `remove` 均空时
+- `mcp` / `skills` 的 `entries`（或 `items`）与 `remove` 均空时
   键必须省略（结构校验拒绝空键）。
-- skills / agents 的 `source` 是相对 manifest 所在目录的相对路径（拒绝绝对
+- skills 的 `source` 是相对 manifest 所在目录的相对路径（拒绝绝对
   路径与 `..` 越界）。
 - `providers` 内出现布局表未收录的名字 → 该 provider 结果 `ok=false`
   （error 说明未收录），退出码 4。
@@ -117,7 +113,7 @@ baton sync --manifest <manifest.json 路径> [--provider x]... [--dry-run] [--js
 
 | 参数 | 说明 |
 | --- | --- |
-| `--manifest` | 必传。同步材料文件路径；skills / agents 包以 manifest 所在目录为基准解析相对路径 |
+| `--manifest` | 必传。同步材料文件路径；skills 包以 manifest 所在目录为基准解析相对路径 |
 | `--provider` | 限定本轮范围，可多次；值必须是布局表收录的名字（未收录 → 退出码 2）。manifest 里有而未指定的 provider 本轮不处理 |
 | `--dry-run` | 计算全部动作但不写盘，结果结构与正式执行同构（action 取 `planned`） |
 | `--json` | 机器可读结果（§5）；默认人类可读（逐 provider 逐目标一行：路径 + 动作 + 说明） |
@@ -164,15 +160,14 @@ baton sync --manifest <manifest.json 路径> [--provider x]... [--dry-run] [--js
 与注释）。写回为标准 JSON（`indent=2`、`ensure_ascii=false`、结尾一个换行）；
 新文件权限 0600，已有文件保留原权限位。
 
-### 4.3 目录对齐（dir-overlay）——skills 与自定义 agent
+### 4.3 目录对齐（dir-overlay）——skills
 
 对清单内的名字**逐个**做文件树对比（逐文件存在性 + 大小 + 内容哈希）：
 
-- skills 的叶子是整棵目录（source 目录 → `<目标目录>/<name>/`）；自定义
-  agent 的叶子是单个文件（source 文件 → `<目标目录>/<name>.md`）。
+- skills 的叶子是整棵目录（source 目录 → `<目标目录>/<name>/`）。
 - 完全一致 → 跳过（unchanged）；不一致才替换：目录用「旧目录改临时名 →
   新目录就位 → 删除旧目录」三步（替换窗口毫秒级，agent 可能正在读
-  SKILL.md），单文件用同目录临时文件 + `os.replace` 原子替换。
+  SKILL.md）。
 - `remove` 清单内的名字删除目标目录 / 文件（仅托管名，非托管内容一律不动）；
   清单外的条目与目录永远保留。
 - 全部目标权限统一：目录 0755 / 文件 0644（忽略包内记录的权限位——这是
@@ -194,9 +189,7 @@ baton sync --manifest <manifest.json 路径> [--provider x]... [--dry-run] [--js
         {"kind": "agents_md", "path": "/abs/AGENTS.md", "action": "written",
          "detail": "备份 → AGENTS.md.conductor-bak"},
         {"kind": "mcp", "path": "/abs/opencode.jsonc", "action": "unchanged", "detail": ""},
-        {"kind": "skills", "path": "/abs/.agents/skills", "action": "unchanged", "detail": ""},
-        {"kind": "agents", "path": "/abs/.config/opencode/agents", "action": "written",
-         "detail": "写入 2 个，移除 1 个，保留非托管条目 7 个"}
+        {"kind": "skills", "path": "/abs/.agents/skills", "action": "unchanged", "detail": ""}
       ],
       "error": null
     }
@@ -204,7 +197,7 @@ baton sync --manifest <manifest.json 路径> [--provider x]... [--dry-run] [--js
 }
 ```
 
-- 每个 provider 恒报满四类目标：布局表不支持的维度与 manifest 无该类内容的
+- 每个 provider 恒报满三类目标：布局表不支持的维度与 manifest 无该类内容的
   维度都是 `skipped`（detail 区分「该 provider 不支持此维度」/「manifest
   本轮无该类内容」）。
 - `action` 取值：`written`（有变更并写入）/ `unchanged`（计算后无变化）/
@@ -224,8 +217,7 @@ baton sync --manifest <manifest.json 路径> [--provider x]... [--dry-run] [--js
 - **目录换名三步**：新内容先复制到目标同目录的 `<名字>.new-<随机>`，旧目录
   改名 `<名字>.old-<随机>` 让位，新目录一次 rename 就位，随后删除旧目录；
   中途失败把旧目录改回原名。
-- **权限分层**：MCP 目标文件与 AGENTS.md 新写 0600；skills 与自定义 agent
-  目录树 0755 / 0644。
+- **权限分层**：MCP 目标文件与 AGENTS.md 新写 0600；skills 目录树 0755 / 0644。
 
 ## 7. 实测记录（沿 providers.md 规范：结论带版本号，待补项写清缺什么条件）
 
@@ -242,5 +234,4 @@ baton sync --manifest <manifest.json 路径> [--provider x]... [--dry-run] [--js
 | zcode stdio 条目原生形态 | 在 zcode 里手工配一条 stdio 服务器，观察 `cli/config.json` 写出的形态 | 按 Zed 惯例 `command` / `args` 翻译；确认后按实测修正翻译器 |
 | opencode local 的 `env` 键、remote 的 `headers` 键是否被消费 | 真机配一条带 env / headers 的服务器观察行为 | 字段照写（保留不破坏格式） |
 | kimi / zcode 全局 AGENTS.md 的生效性 | 改一处指令观察 agent 行为变化 | 文件存在且为指令形态； podium 侧迁移时人工确认 |
-| zcode / kimi 未来支持自定义 agent | 官方文档或配置界面出现自定义 agent 功能 | 布局表加一行即可接入，podium 与 UI 无需改动 |
 | kimi mcp.json 条目对 `env` / `headers` 的支持 | kimi 文档或实测 | 翻译器非空才写，待确认 |

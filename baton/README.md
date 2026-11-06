@@ -100,7 +100,7 @@ thought_levels** 五类能力：
 baton sync --manifest staging/manifest.json [--provider opencode]... [--dry-run] [--json] [--home <dir>]
 ```
 
-- 读 podium 生成的 manifest，按布局表把 MCP / AGENTS.md / skills / 自定义 agent
+- 读 podium 生成的 manifest，按布局表把 MCP / AGENTS.md / skills
   写入各 provider 的原生配置文件；**不连 server、不 spawn 任何 agent**，
   纯本地文件操作；
 - 三种写入方式：整文件重写（AGENTS.md）、键级合并（各家配置文件里的 MCP 段，

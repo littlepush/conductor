@@ -1,13 +1,13 @@
 """baton sync（provision.py）单测：布局表 / 翻译器 / 三种写入方式 / 命令接线。
 
 覆盖（设计 §8 E1.1 / E1.2 / E1.3 验证清单）：
-- 布局表与 config_layout JSON 形态（kimi 的 agents 为 null、skills 非 null）；
+- 布局表与 config_layout JSON 形态（agents_md / mcp / skills 三个维度）；
 - 三家 MCP 格式翻译器（opencode 恒写 enabled: true、空 headers / env 不落键）；
 - JSONC 剥注释（URL 里的 // 不误删）；
 - whole-file：written / unchanged / removed（含删除前备份、目标缺失的清理指令）；
 - key-merge：托管条目写入、非托管条目保留、深度相等跳过（保住用户格式）、
   JSONC 注释丢失提示、解析双败记 failed 不写入；
-- dir-overlay：skills 目录替换 / unchanged / 非托管保留、agents 单文件、
+- dir-overlay：skills 目录替换 / unchanged / 非托管保留、
   共享路径三家去重（物理只写一次）；
 - 命令接线：退出码 0 / 2 / 4、--dry-run 零写盘、--json 结果结构、
   未收录 provider → ok=false + 退出码 4、--provider 未收录 → 退出码 2；
@@ -23,7 +23,6 @@ from baton.cli import main
 from baton.metadata.model import make_failure
 from baton.provision import (
     CONFIG_LAYOUTS,
-    KIND_AGENTS,
     KIND_AGENTS_MD,
     KIND_MCP,
     KIND_SKILLS,
@@ -59,7 +58,7 @@ def manifest_dict(**providers) -> dict:
 
 
 def target_of(result: dict, provider: str, kind: str) -> dict:
-    """取某 provider 某 kind 的目标结果（结果恒报满四类目标）。"""
+    """取某 provider 某 kind 的目标结果（结果恒报满三类目标）。"""
     entry = next(x for x in result["providers"] if x["provider"] == provider)
     return next(t for t in entry["targets"] if t["kind"] == kind)
 
@@ -74,13 +73,11 @@ def test_config_layout_json_shape():
     assert op["mcp"]["format"] == "opencode-jsonc"
     assert op["mcp"]["key_path"] == ["mcp"]
     assert op["skills"]["path"] == "~/.agents/skills"
-    assert op["agents"]["path"] == "~/.config/opencode/agents"
+    assert "agents" not in op
     kimi = config_layout_json("kimi")
-    assert kimi["agents"] is None
     assert kimi["skills"] is not None
     assert kimi["mcp"]["key_path"] == ["mcpServers"]
     zcode = config_layout_json("zcode")
-    assert zcode["agents"] is None
     assert zcode["mcp"]["key_path"] == ["mcp", "servers"]
     assert config_layout_json("unknown") is None
 
@@ -457,25 +454,6 @@ def test_dir_overlay_skills_remove_only_managed(tmp_path):
     assert tg["action"] == "removed"
 
 
-def test_dir_overlay_agents_single_file(tmp_path):
-    home = make_home(tmp_path)
-    staging = tmp_path / "staging"
-    write_file(staging / "agents/archer.md", "---\nname: archer\n---\n提示词")
-    manifest = manifest_dict(
-        opencode={"agents": {"items": [{"name": "archer", "source": "agents/archer.md"}]}}
-    )
-    result, failed = run_sync(manifest, staging, home=str(home))
-    assert not failed
-    dst = home / ".config/opencode/agents/archer.md"
-    assert dst.read_text(encoding="utf-8").endswith("提示词")
-    tg = target_of(result, "opencode", KIND_AGENTS)
-    assert "写入 1 个" in tg["detail"]
-    # 内容一致 → unchanged
-    result2, _ = run_sync(manifest, staging, home=str(home))
-    tg2 = target_of(result2, "opencode", KIND_AGENTS)
-    assert tg2["action"] == "unchanged"
-
-
 def test_shared_skills_path_physically_written_once(tmp_path):
     home = make_home(tmp_path)
     staging = tmp_path / "staging"
@@ -555,10 +533,9 @@ def test_cli_sync_json_shape_and_exit_codes(tmp_path, capsys):
     (provider,) = payload["providers"]
     assert provider["provider"] == "kimi" and provider["ok"] is True
     kinds = {t["kind"] for t in provider["targets"]}
-    assert kinds == {"agents_md", "mcp", "skills", "agents"}
+    assert kinds == {"agents_md", "mcp", "skills"}
     by_kind = {t["kind"]: t for t in provider["targets"]}
     assert by_kind["agents_md"]["action"] == "written"
-    assert by_kind["agents"]["action"] == "skipped" and "不支持" in by_kind["agents"]["detail"]
     assert by_kind["mcp"]["action"] == "skipped" and "无该类内容" in by_kind["mcp"]["detail"]
     # 结果里只有名字与路径，不回显配置值
     assert "kimi 指令" not in json.dumps(payload, ensure_ascii=False)

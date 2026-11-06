@@ -452,10 +452,9 @@ def test_metadata_attaches_config_layout(monkeypatch: pytest.MonkeyPatch, tmp_pa
     # 成功条目携带 config_layout
     assert by_name["opencode"]["ok"] is True
     assert by_name["opencode"]["config_layout"]["mcp"]["key_path"] == ["mcp"]
-    assert by_name["opencode"]["config_layout"]["agents"]["write_mode"] == "dir-overlay"
+    assert by_name["opencode"]["config_layout"]["skills"]["write_mode"] == "dir-overlay"
     # 失败条目同样携带（静态声明与采集成败无关）
     assert by_name["kimi"]["ok"] is False
-    assert by_name["kimi"]["config_layout"]["agents"] is None
     assert by_name["kimi"]["config_layout"]["skills"]["path"] == "~/.agents/skills"
 
 
@@ -469,4 +468,4 @@ def test_metadata_human_config_section(monkeypatch: pytest.MonkeyPatch) -> None:
     text = out.getvalue()
     assert "[config]" in text
     assert "~/.zcode/cli/config.json" in text
-    assert "不支持" in text  # zcode 的 agents 维度
+    assert "~/.agents/skills" in text
