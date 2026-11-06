@@ -2,13 +2,14 @@
 // 面板开着时活着的终端体保持挂载——激活实例可见、其余 display:none
 // （PTY 不断）；面板头页签条列出当前服务器的全部实例（local #N），
 // 「+」新建实例、页签切换可见实例、页签 × 挂断单个实例；保活表缩编
-// （服务器删除 / 收起全挂断）时终端体卸载并挂断（关 WS）。
+// （服务器删除 / 收起全挂断）时终端体卸载并挂断（关 WS）；断线归因
+// （2026-11-06 用户反馈：断开无提示）出复位横幅 + new session 显式重启。
 //
 // xterm 与 WS 层整体 mock（本测试只关心渲染结构与时序，xterm 的 canvas
 // 行为由走查覆盖）；ResizeObserver 与 document.fonts 是 jsdom 缺的浏览器
 // API，打桩到测试进程里。
 
-import { fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
 import { TERMINAL_HEIGHT_KEY } from "../../lib/storage/keys";
@@ -26,7 +27,9 @@ interface MockSession {
 
 const mocks = vi.hoisted(() => {
   const sessions: MockSession[] = [];
-  return { sessions };
+  /** 最近一次建连传入的 handlers（断线归因测试触发 onError 用）。 */
+  const lastHandlers: { current: { onError?: (message: string) => void } | null } = { current: null };
+  return { sessions, lastHandlers };
 });
 
 vi.mock("@xterm/xterm", () => ({
@@ -59,8 +62,9 @@ vi.mock("../../lib/ws/terminal", () => ({
     private readonly entry: ServerEntry;
     /** 本实例自己的记录（同服务器多实例时按记录区分，不按 serverId 找） */
     private record: MockSession | null = null;
-    constructor(server: ServerEntry) {
+    constructor(server: ServerEntry, handlers: { onError?: (message: string) => void } = {}) {
       this.entry = server;
+      mocks.lastHandlers.current = handlers;
     }
     connect() {
       this.record = { serverId: this.entry.id, connected: true, closed: false };
@@ -112,6 +116,7 @@ describe("TerminalDock（终端按实例保活）", () => {
     vi.stubGlobal("ResizeObserver", ResizeObserverStub);
     Object.defineProperty(document, "fonts", { value: { ready: Promise.resolve() }, configurable: true });
     mocks.sessions.length = 0;
+    mocks.lastHandlers.current = null;
     seedServers("srv_a");
     resetTerminalSessions();
   });
@@ -280,6 +285,28 @@ describe("TerminalDock（终端按实例保活）", () => {
     expect(container.querySelector('[data-instance-id="srv_b#1"]')).not.toBeNull();
     expect(mocks.sessions.find((s) => s.serverId === "srv_a")?.closed).toBe(true);
     expect(mocks.sessions.find((s) => s.serverId === "srv_b")?.closed).toBe(false);
+  });
+
+  it("断线归因（onError）出复位横幅，new session 显式重启（2026-11-06 用户反馈）", async () => {
+    resetTerminalSessions({ open: true });
+    const { container } = render(<TerminalDock />);
+    await waitFor(() => expect(mocks.sessions.length).toBe(1));
+    // 正常运行时无横幅
+    expect(container.querySelector('[role="status"]')).toBeNull();
+
+    // 心跳判死 / TCP 静默掐断：TerminalSession 经 onError 归因断线
+    act(() => {
+      mocks.lastHandlers.current?.onError?.("connection lost — network interrupted or server offline");
+    });
+    const banner = await waitFor(() => container.querySelector('[role="status"]'));
+    expect(banner?.textContent).toContain("connection lost");
+
+    // new session = 显式重启（重连即新终端，不自动重连）
+    const before = mocks.sessions.length;
+    fireEvent.click(screen.getByRole("button", { name: "new session" }));
+    await waitFor(() => expect(mocks.sessions.length).toBe(before + 1));
+    // 横幅随重启消失
+    await waitFor(() => expect(container.querySelector('[role="status"]')).toBeNull());
   });
 });
 

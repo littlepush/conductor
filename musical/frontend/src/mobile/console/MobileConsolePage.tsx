@@ -7,6 +7,7 @@ import type { ConsoleFixture } from "../../features/console/consoleFixture";
 import { getSession } from "../../lib/api/sessions";
 import { subscribeSession, kickChannel, resyncQueueForSession } from "../../lib/ws/client";
 import type { SessionChannel } from "../../lib/ws/client";
+import { useConnectionOffline } from "../../lib/ws/hooks";
 import { useFixture } from "../../lib/fixture";
 import { queryKeys } from "../../lib/query";
 import { patchSessionTitle } from "../../lib/sessionTitle";
@@ -68,6 +69,9 @@ function MobileConsoleInstance({ server, sid }: { server: ServerEntry; sid: stri
   const fixtureHealth = fx.kind === "on" ? (fx.data.health ?? null) : null;
   const health = useServersHealth([server], fixtureHealth);
   const serverOnline = health[0]?.kind === "ok";
+  // WS 数据通道断线提示（2026-11-06 用户反馈：断开要有明确提示），
+  // 重连成功自动消失，与 web 端 SessionConsolePage 同口径
+  const wsOffline = useConnectionOffline(server.id);
 
   const queryClient = useQueryClient();
   const sessionQuery = useQuery({
@@ -226,6 +230,11 @@ function MobileConsoleInstance({ server, sid }: { server: ServerEntry; sid: stri
       {showTimeline ? (
         <div className={`${styles.timeline} overlay-scroll`}>
           <div className={styles.contentCol}>
+            {wsOffline ? (
+              <div className={styles.notice} role="status">
+                connection lost — reconnecting…
+              </div>
+            ) : null}
             {timelineError ? (
               <div className={styles.notice} role="alert">
                 ✕ {timelineError}

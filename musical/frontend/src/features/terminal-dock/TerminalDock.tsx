@@ -11,6 +11,9 @@
 //   族名再喂给 xterm（Issue #31），且 @fontsource 字体异步加载，初始化 fit
 //   用的可能是 fallback 字宽——document.fonts.ready 后重测并重 fit；
 // - exit 后界面复位：结束横幅 + 显式重启（重连即新终端，不自动重连）；
+// - 静默断线同样出横幅（2026-11-06 用户反馈：断开无提示）：心跳判死 / TCP
+//   被休眠或代理掐断时 TerminalSession 经 onError 归因「connection lost…」，
+//   走同一条 failed → resetBar 横幅 + new session 按钮链路，显式重建；
 // - 多终端实例（2026-11-06，类比 VSCode）：同一台服务器可同时开多个终端，
 //   面板头页签 "local #1" "local #2"…（编号按服务器单调递增，挂断不复用）；
 //   「+」= 新建实例，页签 × = 挂断单个实例（关掉最后一个 = 原地重启新终端，
