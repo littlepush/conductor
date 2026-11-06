@@ -38,6 +38,17 @@ import {
   uploadLimitMessage,
 } from "./sendLogic";
 import styles from "./Composer.module.css";
+import { SkillMenu } from "./SkillMenu";
+import {
+  buildSkillItems,
+  filterSkillItems,
+  groupSkillItems,
+  insertSkillToken,
+  moveSkillActive,
+  parseSkillToken,
+  removeSkillToken,
+  type SkillMenuItem,
+} from "./skillToken";
 
 // S2 输入区（navigation.md「S2 输入区」）：
 // - 五下拉（TEMPLATE / PROVIDER / AGENT / THOUGHT / MODELS）：选项来自 §6 metadata
@@ -138,7 +149,12 @@ const fixtureTemplates = fx.kind === "on" ? (Array.isArray(fx.data.templates) ? 
     queryFn: () => listTemplates(server),
   });
 
-  const providers: MetadataProviderEntry[] = metadata?.providers ?? [];
+  // useMemo 保持引用稳定：providers 是下方多个 useMemo 的依赖（技能候选等），
+  // 每次渲染重建数组会让这些派生值跟着失效
+  const providers: MetadataProviderEntry[] = useMemo(
+    () => metadata?.providers ?? [],
+    [metadata],
+  );
   const currentProvider = providers.find((p) => p.provider === draft.provider) ?? null;
 
   // ---------- 四下拉选项 ----------
@@ -177,6 +193,45 @@ const fixtureTemplates = fx.kind === "on" ? (Array.isArray(fx.data.templates) ? 
     const base: SelectOption[] = [{ value: SELECT_NONE_OPTION, label: "none" }];
     return base.concat(list.map((t) => ({ value: t.name, label: t.name })));
   }, [fixtureTemplates, templatesQuery.data]);
+
+  // ---------- 技能分词（/ 选择，设计方案《Musical 输入框斜杠选择 skill》）----------
+  // draft.text 是唯一事实来源：选中技能 = 往文本写入 "/技能名 "，chip 只是首个
+  // 分词命中技能清单后的渲染结果（解析规则见 skillToken.ts），没有独立的草稿
+  // 状态——队列任务「编辑」原文回填后 chip 自然重现。候选与解析都随 PROVIDER
+  // 收窄：已选 = 该 provider 的 skills；未选 = 全部 ok provider 的并集（选中
+  // 候选时联动设置 PROVIDER）。编排模式（TEMPLATE ≠ none）不触发弹层：编排
+  // 输入由模板步骤约定承载；分词渲染与 baton 执行期翻译不分模式。
+  const [skillMenuOpen, setSkillMenuOpen] = useState(false);
+  const [skillActive, setSkillActive] = useState(0);
+  const skillItems = useMemo(
+    () => buildSkillItems(providers, draft.provider),
+    [providers, draft.provider],
+  );
+  const skillNames = useMemo(() => new Set(skillItems.map((item) => item.name)), [skillItems]);
+  const skillToken = useMemo(
+    () => parseSkillToken(draft.text, skillNames),
+    [draft.text, skillNames],
+  );
+  const skillTokenSource =
+    skillToken === null
+      ? null
+      : (skillItems.find((item) => item.name === skillToken.name)?.source ?? null);
+  const skillQuery = skillMenuOpen && draft.text.startsWith("/") ? draft.text.slice(1) : "";
+  const filteredSkillItems = useMemo(
+    () => filterSkillItems(skillItems, skillQuery),
+    [skillItems, skillQuery],
+  );
+  const skillGroups = useMemo(
+    () => groupSkillItems(filteredSkillItems, draft.provider),
+    [filteredSkillItems, draft.provider],
+  );
+  // 过滤词变化（含弹层刚打开）时高亮回到第一项——「渲染期记录上一次的值并
+  // 调整状态」模式（React 官方推荐写法，避免在 effect 里同步 setState）
+  const [prevSkillQuery, setPrevSkillQuery] = useState(skillQuery);
+  if (prevSkillQuery !== skillQuery) {
+    setPrevSkillQuery(skillQuery);
+    setSkillActive(0);
+  }
 
   const patchDraft = (patch: Partial<Omit<Draft, "updatedAt">>) => {
     setInlineError(null);
@@ -299,6 +354,55 @@ const fixtureTemplates = fx.kind === "on" ? (Array.isArray(fx.data.templates) ? 
   const handleStop = () => {
     stopMutation.mutate();
   };
+
+  // ---------- 技能弹层交互 ----------
+  const closeSkillMenu = (clearTemp: boolean) => {
+    setSkillMenuOpen(false);
+    // Esc = 放弃选择：文本还是未确认的过滤段（整段 /词）时清空；否则文本不动
+    if (clearTemp && /^\/\S*$/.test(draft.text)) {
+      patchDraft({ text: "" });
+    }
+  };
+  const pickSkill = (item: SkillMenuItem) => {
+    // PROVIDER 未选时联动设为技能所属 provider（技能只有发到拥有它的 agent
+    // 才可能生效，选中即表达了意图）；已选时不动下拉
+    patchDraft({
+      text: insertSkillToken(draft.text, item.name),
+      provider: draft.provider ?? item.provider,
+    });
+    setSkillMenuOpen(false);
+    const el = textareaRef.current;
+    if (el) {
+      // 受控值经 store 回流后光标可能停在中途；下一帧把光标钉到末尾
+      requestAnimationFrame(() => {
+        el.focus();
+        el.setSelectionRange(el.value.length, el.value.length);
+      });
+    }
+  };
+  const removeSkill = () => {
+    if (skillToken === null) {
+      return;
+    }
+    // × 移除 = 从文本头部删掉该分词（含紧随空格），其余文本不动
+    patchDraft({ text: removeSkillToken(draft.text, skillToken.name) });
+    textareaRef.current?.focus();
+  };
+
+  // 点击弹层外 = 关闭弹层、文本保留（不打断思路）；弹层渲染在 composerRef
+  // 内部，点它不算外点（行的 onMouseDown 已压住焦点转移，不会触发这里）
+  useEffect(() => {
+    if (!skillMenuOpen) {
+      return;
+    }
+    const onPointerDown = (event: PointerEvent) => {
+      if (composerRef.current && !composerRef.current.contains(event.target as Node)) {
+        setSkillMenuOpen(false);
+      }
+    };
+    document.addEventListener("pointerdown", onPointerDown);
+    return () => document.removeEventListener("pointerdown", onPointerDown);
+  }, [skillMenuOpen]);
 
   // ---------- 附件 ----------
   // 📎 文件选择与剪贴板粘贴（2026-11-03 用户反馈：截图后 ⌘V 直接粘贴）共用
@@ -517,8 +621,24 @@ const fixtureTemplates = fx.kind === "on" ? (Array.isArray(fx.data.templates) ? 
           />
         </div>
 
-        {draft.attachments.length > 0 && (
+        {(skillToken !== null || draft.attachments.length > 0) && (
           <div className={styles.attachRow}>
+            {skillToken !== null && (
+              <span className={styles.attachChip}>
+                <Icon name="sparkles" size={11} className={styles.skillChipIcon} />
+                <span className={styles.attachChipName}>{skillToken.name}</span>
+                {skillTokenSource && <span className={styles.attachChipSize}>{skillTokenSource}</span>}
+                <button
+                  type="button"
+                  className={styles.attachRemove}
+                  aria-label={`Remove skill ${skillToken.name}`}
+                  onMouseDown={(event) => event.preventDefault()}
+                  onClick={removeSkill}
+                >
+                  <Icon name="x" size={10} />
+                </button>
+              </span>
+            )}
             {draft.attachments.map((item) => (
               <span key={item.uri} className={styles.attachChip}>
                 <Icon name="paperclip" size={11} />
@@ -542,6 +662,16 @@ const fixtureTemplates = fx.kind === "on" ? (Array.isArray(fx.data.templates) ? 
         )}
 
         <div className={styles.inputRow}>
+          {skillMenuOpen && (
+            <SkillMenu
+              groups={skillGroups}
+              activeIndex={skillActive}
+              total={filteredSkillItems.length}
+              note={`${filteredSkillItems.length} 个技能 · ↑↓ 选择 · ⏎ 确认 · esc 关闭`}
+              emptyMessage={skillItems.length === 0 ? "当前服务商没有可用技能" : "无匹配技能"}
+              onPick={pickSkill}
+            />
+          )}
           <div
             className={styles.inputScroll}
             onMouseEnter={() => setInputHovering(true)}
@@ -554,8 +684,18 @@ const fixtureTemplates = fx.kind === "on" ? (Array.isArray(fx.data.templates) ? 
               value={draft.text}
               placeholder={placeholder}
               aria-label="Message"
+              aria-activedescendant={
+                skillMenuOpen && filteredSkillItems.length > 0
+                  ? `skill-option-${skillActive}`
+                  : undefined
+              }
               onChange={(event) => {
                 patchDraft({ text: event.target.value });
+                // 弹层只在 "/过滤词" 形态下有意义；形态破坏（空格后的正文、
+                // 删空等）即收起——键盘空格分支之外的安全网，兜住粘贴等路径
+                if (skillMenuOpen && !/^\/\S*$/.test(event.target.value)) {
+                  setSkillMenuOpen(false);
+                }
               }}
               onPaste={(event) => {
                 // 剪贴板直接粘贴文件（截图后 ⌘V）：clipboardData 里的 File 走
@@ -579,8 +719,48 @@ const fixtureTemplates = fx.kind === "on" ? (Array.isArray(fx.data.templates) ? 
                 }
               }}
               onKeyDown={(event) => {
+                const composing = event.nativeEvent.isComposing;
+                // 弹层打开期间：↑↓ 移动高亮（首尾循环）、Enter/Tab 选中、
+                // Esc 放弃并清未确认的过滤段、空格放弃但保留文本（用户可能
+                // 就想输入 / 开头的路径，如 /etc/hosts）
+                if (skillMenuOpen && !composing) {
+                  if (event.key === "ArrowDown") {
+                    event.preventDefault();
+                    setSkillActive((index) => moveSkillActive(index, 1, filteredSkillItems.length));
+                    return;
+                  }
+                  if (event.key === "ArrowUp") {
+                    event.preventDefault();
+                    setSkillActive((index) => moveSkillActive(index, -1, filteredSkillItems.length));
+                    return;
+                  }
+                  if (event.key === "Enter" || event.key === "Tab") {
+                    event.preventDefault();
+                    const item = filteredSkillItems[skillActive];
+                    if (item) {
+                      pickSkill(item);
+                    }
+                    return;
+                  }
+                  if (event.key === "Escape") {
+                    event.preventDefault();
+                    closeSkillMenu(true);
+                    return;
+                  }
+                  if (event.key === " ") {
+                    setSkillMenuOpen(false);
+                    return;
+                  }
+                }
+                // 触发：空输入框键入 /（首个字符）才弹层；编排模式不弹层；
+                // 不拦截按键，让 / 正常落入文本框
+                if (event.key === "/" && draft.text === "" && draft.template === null && !composing) {
+                  setSkillMenuOpen(true);
+                  setSkillActive(0);
+                  return;
+                }
                 // 输入法选词回车 isComposing 为 true，不能当发送键（否则选词变发送）
-                if (event.key === "Enter" && !event.shiftKey && !event.nativeEvent.isComposing) {
+                if (event.key === "Enter" && !event.shiftKey && !composing) {
                   event.preventDefault();
                   handleSend();
                 }

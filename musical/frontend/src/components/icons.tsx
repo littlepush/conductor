@@ -266,6 +266,12 @@ const Settings = (
   </>
 );
 
+const Sparkles = (
+  <>
+    <path d="M9.937 15.5A2 2 0 0 0 8.5 14.063l-6.135-1.582a.5.5 0 0 1 0-.962L8.5 9.936A2 2 0 0 0 9.937 8.5l1.582-6.135a.5.5 0 0 1 .963 0L14.063 8.5A2 2 0 0 0 15.5 9.937l6.135 1.581a.5.5 0 0 1 0 .964L15.5 14.063a2 2 0 0 0-1.437 1.437l-1.582 6.135a.5.5 0 0 1-.963 0z" /> <path d="M20 3v4" /> <path d="M22 5h-4" /> <path d="M4 17v2" /> <path d="M5 18H3" />
+  </>
+);
+
 const Square = (
   <>
     <rect width="18" height="18" x="3" y="3" rx="2" />
@@ -302,7 +308,7 @@ const X = (
   </>
 );
 
-export const ICON_NAMES = ["activity", "arrow-left", "arrow-right", "blocks", "bot", "chart-column", "check", "chevron-down", "chevron-right", "chevron-up", "chevrons-left", "chevrons-right", "copy", "database", "download", "ellipsis", "eye", "file-diff", "file-text", "folder", "folder-open", "funnel", "grip-vertical", "hand", "info", "maximize", "mic", "minus", "palette", "panel-right-close", "panel-right-open", "paperclip", "pencil", "pen-line", "play", "plug", "plus", "refresh-cw", "save", "search", "send-horizontal", "server", "settings", "square", "terminal", "trash-2", "user-check", "workflow", "x"] as const;
+export const ICON_NAMES = ["activity", "arrow-left", "arrow-right", "blocks", "bot", "chart-column", "check", "chevron-down", "chevron-right", "chevron-up", "chevrons-left", "chevrons-right", "copy", "database", "download", "ellipsis", "eye", "file-diff", "file-text", "folder", "folder-open", "funnel", "grip-vertical", "hand", "info", "maximize", "mic", "minus", "palette", "panel-right-close", "panel-right-open", "paperclip", "pencil", "pen-line", "play", "plug", "plus", "refresh-cw", "save", "search", "send-horizontal", "server", "settings", "sparkles", "square", "terminal", "trash-2", "user-check", "workflow", "x"] as const;
 export type IconName = (typeof ICON_NAMES)[number];
 
 const PATHS: Record<IconName, ReactNode> = {
@@ -349,6 +355,7 @@ const PATHS: Record<IconName, ReactNode> = {
   "send-horizontal": SendHorizontal,
   "server": Server,
   "settings": Settings,
+  "sparkles": Sparkles,
   "square": Square,
   "terminal": Terminal,
   "trash-2": Trash2,

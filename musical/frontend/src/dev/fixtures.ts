@@ -143,11 +143,14 @@ function agentEntries(count: number): MetadataAgentEntry[] {
 }
 
 function skillEntries(count: number): MetadataSkillEntry[] {
+  // / 技能弹层走查（设计方案 §4.6）：来源循环覆盖 user / project / plugin
+  // 三种分组头，描述非空供候选行的截断展示
+  const sources = ["user", "user", "project", "plugin"];
   return Array.from({ length: count }, (_, index) => ({
     id: `s_${index + 1}`,
     name: `skill-${index + 1}`,
-    description: "",
-    source: "fixture",
+    description: `Fixture skill ${index + 1} for the / skill picker walkthrough`,
+    source: sources[index % sources.length] ?? "user",
   }));
 }
 
