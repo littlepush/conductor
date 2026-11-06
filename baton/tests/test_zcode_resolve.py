@@ -18,6 +18,7 @@ from baton.providers.zcode import resolve as zr
 def _clean_probe_cache() -> None:
     """每个用例清空 node:sqlite 探测缓存，避免用例间串结果。"""
     zr.clear_sqlite_probe_cache()
+    zr.clear_plist_version_cache()
 
 
 @pytest.fixture(autouse=True)
@@ -295,6 +296,84 @@ def test_resolve_launch_no_sqlite_node(monkeypatch: pytest.MonkeyPatch) -> None:
     with pytest.raises(StartupCheckError) as excinfo:
         zr.resolve_launch(platform="linux")
     assert "node:sqlite" in str(excinfo.value)
+
+
+# ---- CLI 版本读取（运行偏好应答的版本防护用，Issue #66）----
+
+
+def _write_fake_app(tmp_path: Path, version: str | None) -> Path:
+    """搭一个桌面安装包布局（ZCode.app/Contents/...），按需写入 Info.plist。"""
+    entry = tmp_path / "ZCode.app" / "Contents" / "Resources" / "glm" / "zcode.cjs"
+    entry.parent.mkdir(parents=True)
+    entry.write_text("// fake", encoding="utf-8")
+    if version is not None:
+        import plistlib
+
+        plist = tmp_path / "ZCode.app" / "Contents" / "Info.plist"
+        with open(plist, "wb") as handle:
+            plistlib.dump({"CFBundleShortVersionString": version}, handle)
+    return entry
+
+
+def test_app_bundle_version_reads_plist(tmp_path: Path) -> None:
+    """入口位于 .app 内：从 Info.plist 读 CFBundleShortVersionString。"""
+    entry = _write_fake_app(tmp_path, "3.17.2")
+    assert zr.app_bundle_version(str(entry)) == "3.17.2"
+
+
+def test_app_bundle_version_outside_bundle_returns_none(tmp_path: Path) -> None:
+    """安装包外的入口（PATH 上的裸脚本）没有 Info.plist：如实返回 None。"""
+    entry = tmp_path / "bin" / "zcode.cjs"
+    entry.parent.mkdir(parents=True)
+    entry.write_text("// fake", encoding="utf-8")
+    assert zr.app_bundle_version(str(entry)) is None
+    assert zr.app_bundle_version(None) is None
+
+
+def test_app_bundle_version_corrupt_plist_returns_none(tmp_path: Path) -> None:
+    """Info.plist 损坏（非法格式）：读不到就按未知版本处理，不抛异常。"""
+    entry = _write_fake_app(tmp_path, None)
+    plist = tmp_path / "ZCode.app" / "Contents" / "Info.plist"
+    plist.write_bytes(b"\x00\x01not-a-plist")
+    assert zr.app_bundle_version(str(entry)) is None
+
+
+def test_app_bundle_version_caches_per_entry(tmp_path: Path) -> None:
+    """同一入口只读一次磁盘（进程内缓存）；不同入口互不串。"""
+    entry = _write_fake_app(tmp_path, "3.17.2")
+    first = zr.app_bundle_version(str(entry))
+    # 改掉 plist 后第二次读取仍返回缓存值，证明没有重复读盘
+    import plistlib
+
+    with open(tmp_path / "ZCode.app" / "Contents" / "Info.plist", "wb") as handle:
+        plistlib.dump({"CFBundleShortVersionString": "9.9.9"}, handle)
+    assert zr.app_bundle_version(str(entry)) == first == "3.17.2"
+
+
+def test_supports_auto_resolution_off_versions() -> None:
+    """开关字段的版本防护：只放行已验证版本线（3.17.x），其余一律不放。"""
+    assert zr.supports_auto_resolution_off("3.17.2") is True
+    assert zr.supports_auto_resolution_off("3.17") is True
+    # 未验证版本线：宁可不带字段（维持默认行为），不冒会话建立失败的风险
+    assert zr.supports_auto_resolution_off("3.15.3") is False
+    assert zr.supports_auto_resolution_off("3.18.0") is False
+    assert zr.supports_auto_resolution_off("4.0.0") is False
+    assert zr.supports_auto_resolution_off(None) is False
+    assert zr.supports_auto_resolution_off("") is False
+    assert zr.supports_auto_resolution_off("garbage") is False
+
+
+def test_resolve_launch_carries_cli_version(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """启动链路解析结果带上 CLI 版本（安装包布局读 Info.plist）。"""
+    node = tmp_path / "node"
+    node.write_text("#!/bin/sh\n", encoding="utf-8")
+    entry = _write_fake_app(tmp_path, "3.17.2")
+    monkeypatch.setenv("ZCODE_BIN", str(entry))
+    monkeypatch.setenv("ZCODE_NODE", str(node))
+    monkeypatch.setattr(zr, "node_supports_sqlite", lambda candidate: True)
+
+    launch = zr.resolve_launch(platform="darwin")
+    assert launch.cli_version == "3.17.2"
 
 
 # ---- catalog / 探测分派 ----

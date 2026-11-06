@@ -40,6 +40,9 @@ EVENT_PLAN = "plan"
 EVENT_USAGE = "usage"
 EVENT_NOTICE = "notice"
 EVENT_HUMAN_REQUEST = "human_request"  # agent 发起的人工请求（授权与提问合一）
+# agent 在收到决定前自行结束了某条人工请求（如旧版 zcode 对 AskUserQuestion
+# 的内置计时器到点自动作答并继续执行；协议文档 §5.2 / §7.1.5）
+EVENT_HUMAN_REQUEST_CLOSED = "human_request_closed"
 EVENT_SESSION_TITLE = "session_title"  # provider 侧会话标题更新（非 turn 级）
 EVENT_TURN_FINISHED = "turn_finished"
 EVENT_SESSION_CLOSED = "session_closed"

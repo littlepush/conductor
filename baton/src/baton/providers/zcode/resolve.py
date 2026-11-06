@@ -29,6 +29,7 @@ from __future__ import annotations
 
 import logging
 import os
+import plistlib
 import shutil
 import subprocess
 import sys
@@ -68,13 +69,19 @@ class NodeCandidate:
 
 @dataclass(frozen=True)
 class ZcodeLaunch:
-    """启动链路的解析结果：完整 argv + 注入环境变量 + 供排障展示的路径。"""
+    """启动链路的解析结果：完整 argv + 注入环境变量 + 供排障展示的路径。
+
+    cli_version 是 CLI 的版本号（入口位于桌面安装包内时从 Info.plist 读出，
+    其余来源如实为 None）：运行偏好应答的版本防护用它判断该版本是否已验证
+    支持关闭提问自动应答的开关字段（见 supports_auto_resolution_off）。
+    """
 
     argv: list[str]
     env: dict[str, str]
     entry: str
     node: str | None
     node_is_electron: bool = False
+    cli_version: str | None = None
 
 
 # ---- 入口发现 ----
@@ -144,6 +151,72 @@ def companion_electron_binary(entry: str, platform: str | None = None) -> str | 
     exe_name = "ZCode.exe" if platform == "win32" else "zcode"
     candidate = app_root / exe_name
     return str(candidate) if candidate.is_file() else None
+
+
+# ---- CLI 版本（运行偏好应答的版本防护用）----
+
+
+# 已验证支持运行偏好开关字段 askUserQuestionAutoResolutionEnabled 的 CLI 版本线
+# （(major, minor) 集合）。该字段的应答 schema 是严格模式：向不认识这个键的
+# 版本发送会让整个应答解析失败、会话建立直接报错，所以只在真机实测过的版本线
+# 上发送。3.17 线实测支持（2026-11-07，3.17.2，开关字段缺省为 true 且取值生效）；
+# 新版本线须真机复测后追加（结论记入 baton/docs/providers.md）。
+AUTO_RESOLUTION_OFF_VERIFIED_LINES: frozenset[tuple[str, str]] = frozenset({("3", "17")})
+
+# 进程内缓存：同一入口路径的 Info.plist 只读一次（resolve_launch 每 turn 都跑）。
+_plist_version_cache: dict[str, str | None] = {}
+
+
+def app_bundle_version(entry: str | None) -> str | None:
+    """CLI 入口位于 .app 安装包内时的版本号（CFBundleShortVersionString）。
+
+    入口路径反推 .app 根目录（同 companion_electron_binary 的目录布局规则，
+    resolve 会解析符号链接，PATH 上的软链也能命中）；安装包外或其他布局的
+    入口没有 Info.plist，如实返回 None。读取失败（文件缺失 / 格式损坏）同样
+    返回 None——版本号是版本防护的附加依据，读不到就按「未验证版本」处理，
+    不能影响启动。
+    """
+    if entry is None:
+        return None
+    if entry in _plist_version_cache:
+        return _plist_version_cache[entry]
+    version: str | None = None
+    parts = Path(entry).resolve().parts
+    if "Contents" in parts:
+        app_root = Path(*parts[: parts.index("Contents")])
+        plist = app_root / "Contents" / "Info.plist"
+        if plist.is_file():
+            try:
+                with open(plist, "rb") as handle:
+                    data = plistlib.load(handle)
+                if isinstance(data, dict):
+                    value = data.get("CFBundleShortVersionString")
+                    if isinstance(value, str) and value.strip():
+                        version = value.strip()
+            except (OSError, ValueError, AttributeError):
+                version = None
+    _plist_version_cache[entry] = version
+    return version
+
+
+def clear_plist_version_cache() -> None:
+    """清空版本读取缓存（测试用）。"""
+    _plist_version_cache.clear()
+
+
+def supports_auto_resolution_off(version: str | None) -> bool:
+    """该 CLI 版本是否已验证支持关闭提问自动应答的运行偏好字段。
+
+    按 major.minor 版本线匹配已验证集合（AUTO_RESOLUTION_OFF_VERIFIED_LINES）；
+    None（读不到版本）与未验证版本线一律返回 False——宁可维持默认行为，也不
+    冒会话建立失败的风险。
+    """
+    if version is None:
+        return False
+    parts = version.split(".")
+    if len(parts) < 2 or not parts[0].isdigit() or not parts[1].isdigit():
+        return False
+    return (parts[0], parts[1]) in AUTO_RESOLUTION_OFF_VERIFIED_LINES
 
 
 # ---- Node 候选 ----
@@ -362,7 +435,13 @@ def resolve_launch(
 
     if Path(entry).suffix not in _JS_SUFFIXES:
         # 非 JS 入口（PATH 上的命令或包装脚本）：按它自己声明的解释器执行。
-        return ZcodeLaunch(argv=[entry, *backend_args()], env=env, entry=entry, node=None)
+        return ZcodeLaunch(
+            argv=[entry, *backend_args()],
+            env=env,
+            entry=entry,
+            node=None,
+            cli_version=app_bundle_version(entry),
+        )
 
     for candidate in candidate_nodes(zed_base, platform):
         if not Path(candidate.path).is_file():
@@ -379,6 +458,7 @@ def resolve_launch(
             entry=entry,
             node=candidate.path,
             node_is_electron=candidate.is_electron,
+            cli_version=app_bundle_version(entry),
         )
 
     raise StartupCheckError(

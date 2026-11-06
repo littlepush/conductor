@@ -20,6 +20,7 @@ error 收尾。
 from __future__ import annotations
 
 import asyncio
+import logging
 import time
 from pathlib import Path
 
@@ -27,8 +28,13 @@ from baton.catalog import ProviderEntry, StartupCheckError, fidelity_of
 from baton.events import (
     EVENT_ERROR,
     EVENT_HUMAN_REQUEST,
+    EVENT_HUMAN_REQUEST_CLOSED,
+    EVENT_TOOL_CALL,
     EVENT_TURN_FINISHED,
     EVENT_TURN_STARTED,
+    TOOL_STATUS_CANCELLED,
+    TOOL_STATUS_COMPLETED,
+    TOOL_STATUS_FAILED,
     BatonEvent,
     make_event,
 )
@@ -40,6 +46,7 @@ from baton.providers.base import Binding, TurnContext, build_turn_usage
 from baton.providers.human_request import (
     ZCODE_REQUEST_PERMISSION,
     ZCODE_REQUEST_USER_INPUT,
+    DECISION_CLOSED,
     AnswerTranslator,
     DeclineTranslator,
     HumanRequest,
@@ -63,7 +70,10 @@ from baton.providers.zcode.resolve import (
     BUILTIN_PROVIDER_ENV,
     ZcodeLaunch,
     resolve_launch,
+    supports_auto_resolution_off,
 )
+
+logger = logging.getLogger("baton.zcode.session")
 
 # prompt 摘要截断长度（turn_started 的 prompt_summary）
 _SUMMARY_MAX = 50
@@ -187,7 +197,7 @@ class ZcodeProvider:
             # interaction/requestPermission）挂起上报，等 server 的决定命令；
             # 其余方法按既有形态应答（见 _serve_zcode_request）。
             server_request_handler=lambda method, params: _serve_zcode_request(
-                rpc, method, params, builtin_path, home
+                rpc, method, params, builtin_path, home, launch.cli_version
             ),
             omit_jsonrpc=True,
         )
@@ -199,6 +209,7 @@ class ZcodeProvider:
             builtin_path=builtin_path,
             home=home,
             human_request_wait=human_request_wait,
+            cli_version=launch.cli_version,
         )
         try:
             await session._establish(launch, binding)  # noqa: SLF001 - 同模块内构建
@@ -235,6 +246,7 @@ def _serve_zcode_request(
     params: dict,
     builtin_path: str | None,
     home: Path,
+    cli_version: str | None = None,
 ):
     """zcode 反向请求的应答入口：交给会话处理。
 
@@ -243,19 +255,27 @@ def _serve_zcode_request(
     """
     session = getattr(rpc, "_baton_session", None)
     if session is None:
-        return _serve_zcode_builtin(method, params, builtin_path, home)
+        return _serve_zcode_builtin(method, params, builtin_path, home, cli_version)
     return session.handle_server_request(method, params)
 
 
-def _serve_zcode_builtin(method: str, params: dict, builtin_path: str | None, home: Path) -> dict:
+def _serve_zcode_builtin(
+    method: str,
+    params: dict,
+    builtin_path: str | None,
+    home: Path,
+    cli_version: str | None = None,
+) -> dict:
     """zcode 非人工请求的应答（同步回调）。
 
-    服务两个方法（3.15.x 实测 schema，两个方法应答形态互不相同）：
+    服务两个方法（3.15.x 起逐步实测，两个方法应答形态互不相同）：
     - interaction/requestProviderRuntimeHeaders：账号模型的运行时凭据。
       能服务 → {headersApplied: true, requestAuth: {apiKey}}；不能 →
       {headersApplied: false, errorMessage}（后端据此失败，不悬挂）。
     - session/requestRuntimePreferences（materialization / user-execution
-      两个 scope 都会出现）：应答 {nativeSearchEnhancementsEnabled: false}。
+      两个 scope 都会出现）：应答 {nativeSearchEnhancementsEnabled: false}；
+      已验证版本（3.17.x 起）追加 askUserQuestionAutoResolutionEnabled=false
+      关闭 CLI 的提问自动应答（Issue #66）。
     其余方法抛错，由 RpcConnection 回方法不存在（后端走失败路径，不悬挂）。
     """
     if method == "interaction/requestProviderRuntimeHeaders":
@@ -271,7 +291,20 @@ def _serve_zcode_builtin(method: str, params: dict, builtin_path: str | None, ho
             "errorMessage": "baton 无法提供该 provider 的运行时凭据（未找到计划 API key）",
         }
     if method == "session/requestRuntimePreferences":
-        return {"nativeSearchEnhancementsEnabled": False}
+        response: dict = {"nativeSearchEnhancementsEnabled": False}
+        if supports_auto_resolution_off(cli_version):
+            # 提问自动应答开关（3.17.x 实测）：CLI 缺省开启一个 300 秒的定时器，
+            # 到点自动以空答案结束 AskUserQuestion 并继续执行，用户的答案送不到
+            # agent（Issue #66）。这里显式关闭，提问等待回到与其他 provider 一致
+            # 的「无时限等待，用户可取消」。CLI 对该字段的缺省值是 true——不带
+            # 键等于开启，所以关闭必须显式声明。
+            response["askUserQuestionAutoResolutionEnabled"] = False
+        else:
+            logger.info(
+                "zcode CLI 版本 %s 未验证提问自动应答开关，运行偏好按默认行为应答",
+                cli_version if cli_version is not None else "未知",
+            )
+        return response
     raise LookupError(method)
 
 
@@ -287,12 +320,15 @@ class ZcodeSession:
         home: Path | None = None,
         *,
         human_request_wait: bool = True,
+        cli_version: str | None = None,
     ) -> None:
         self._entry = entry
         self._rpc = rpc
         self._workdir = workdir
         self._builtin_path = builtin_path
         self._home = home if home is not None else Path(_default_home())
+        # CLI 版本（启动链路解析读出）：非人工请求应答的版本防护用
+        self._cli_version = cli_version
         self._queue: asyncio.Queue = asyncio.Queue()
         self._closed = False
         self._baton_instance = new_baton_instance()
@@ -336,7 +372,9 @@ class ZcodeSession:
             return await self._await_human_decision(
                 request, translate_zcode_permission_answer, decline_zcode_permission
             )
-        return _serve_zcode_builtin(method, params, self._builtin_path, self._home)
+        return _serve_zcode_builtin(
+            method, params, self._builtin_path, self._home, self._cli_version
+        )
 
     def resolve_human_request(
         self,
@@ -361,11 +399,14 @@ class ZcodeSession:
     ) -> dict:
         """挂起等 server 的决定命令，再按决定应答 agent。
 
-        四条出路：
+        五条出路：
         - 决定是 answer：把决定翻译成该 provider 的应答格式，agent 继续执行；
         - 决定是 decline：按该方法的拒绝形态应答（协议文档 §7.1.3），agent
           收到拒绝后按自己的路径继续（如计划被拒后接着改方案）；
         - 决定是 terminate：以专用错误码应答（协议文档 §7.1.4），agent 收尾；
+        - 请求被 agent 自行结束（DECISION_CLOSED）：agent 在决定到达前已放弃
+          该调用（如旧版 zcode 的内置计时器到点自动作答），按拒绝形态干净
+          退出——写回什么都会被 agent 丢弃，形态本身无语义；
         - 没有 server 可询问（probe 模式）或本轮已结束：不挂起，直接以终止
           语义应答——agent 不悬挂。
 
@@ -391,6 +432,8 @@ class ZcodeSession:
             self._human_gate.unregister(request.request_id)
         if decision.action == "terminate":
             raise HumanRequestTerminated()
+        if decision.action == DECISION_CLOSED:
+            return decline_translate(request)
         if decision.action == "decline":
             return decline_translate(request)
         if decision.action != "answer":
@@ -824,6 +867,14 @@ class ZcodeSession:
                 for update in outcome.updates:
                     for event in normalizer.handle_update(update, turn):
                         yield event
+                        # agent 中途自行结束提问的识别（协议文档 §7.1.5 的轮次
+                        # 中途形态，Issue #66）：AskUserQuestion 工具调用到达
+                        # 终态而对应提问仍挂起 → 关闭挂起项并上报
+                        # human_request_closed，server 据此撤掉等待态（否则
+                        # 界面会一直显示等待作答，迟到的答案被 agent 丢弃）。
+                        closed = self._close_self_resolved_question(event)
+                        if closed is not None:
+                            yield self._human_request_closed_event(closed, turn)
                 if outcome.turn is not None and outcome.turn.done:
                     terminal = outcome.turn
         finally:
@@ -916,6 +967,39 @@ class ZcodeSession:
         return make_event(
             EVENT_HUMAN_REQUEST,
             request.to_payload(),
+            ctx_session_id=turn.session_id,
+            provider=self._entry.name,
+            baton_instance=self._baton_instance,
+            agent_session_id=self.agent_session_id,
+            subagent=request.subagent,
+        )
+
+    def _close_self_resolved_question(self, event: BatonEvent) -> HumanRequest | None:
+        """提问被 agent 自行结束的识别：挂起中的提问请求 + AskUserQuestion 工具调用到达终态。
+
+        zcode 的请求没有底层工具调用标识，按事件顺序关联：提问类请求总是先于
+        它的工具调用终态帧上报，挂起期间遇到该工具调用的终态即视为同一请求。
+        同一轮并发多个提问的极端场景按先后顺序关闭最早挂起的一条（协议文档
+        §7.1.5 的已知局限）。正常应答路径的工具收尾走到这里时挂起早已结束，
+        安静返回 None。
+        """
+        if not self._human_gate.waiting or event.event != EVENT_TOOL_CALL:
+            return None
+        if event.data.get("title") != "AskUserQuestion":
+            return None
+        if event.data.get("status") not in (
+            TOOL_STATUS_COMPLETED,
+            TOOL_STATUS_FAILED,
+            TOOL_STATUS_CANCELLED,
+        ):
+            return None
+        return self._human_gate.close_self_resolved()
+
+    def _human_request_closed_event(self, request: HumanRequest, turn: TurnContext) -> BatonEvent:
+        """提问被 agent 自行结束的事件（协议文档 §5.2 的 human_request_closed）。"""
+        return make_event(
+            EVENT_HUMAN_REQUEST_CLOSED,
+            {"request_id": request.request_id, "reason": "agent_self_resolved"},
             ctx_session_id=turn.session_id,
             provider=self._entry.name,
             baton_instance=self._baton_instance,

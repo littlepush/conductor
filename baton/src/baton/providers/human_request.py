@@ -52,6 +52,12 @@ TERMINATED_MESSAGE = "本环境不允许等待人工，请结束本轮并把问�
 # 决定内容无法翻译成该 provider 的应答格式时用的错误码（JSON-RPC 标准码：参数非法）
 ERR_INVALID_ANSWER = -32602
 
+# 关闭动作的标记值（不是 server 下发的决定）：agent 在决定到达前自行结束了
+# 该请求（如旧版 zcode 对 AskUserQuestion 的内置计时器到点自动作答并继续
+# 执行，协议文档 §7.1.5「agent 自行收尾」的轮次中途形态）。等待方收到它后
+# 按拒绝形态干净退出——agent 对该请求的任何写回都早已丢弃，应答形态无语义。
+DECISION_CLOSED = "closed"
+
 
 class HumanRequestTerminated(Exception):
     """不允许等待人工：以专用错误码应答 agent，让它结束本轮。
@@ -743,6 +749,33 @@ class HumanRequestGate:
         if decision.action != "decline":
             self._remember(pending.request, decision)
         return True
+
+    def close_self_resolved(self) -> HumanRequest | None:
+        """agent 自行结束了最早的挂起提问：关闭它并返回该请求（没有则 None）。
+
+        触发场景（协议文档 §7.1.5「agent 自行收尾」的轮次中途形态）：部分
+        agent 对提问类反向请求有内置计时器，到点自动作答并继续执行——此时
+        该请求对应的底层调用已被 agent 放弃，等待方不应再写回应答，服务端
+        的等待也应当结束（baton 上报 human_request_closed 事件，server 撤掉
+        等待态）。识别在 provider 的会话层（如 zcode 看到 AskUserQuestion
+        工具调用到达终态），这里只负责关闭。
+
+        只关 question 类请求：授权类（permission）没有「agent 自行作答」的
+        语义，其终局只有 server 的决定。被关闭的请求不进 _decided（同
+        decline 的理由：agent 自行作答后若换个方式再问同一个问题，应当重新
+        走正常的挂起上报，不能复用这个关闭标记）。
+        """
+        for request_id, pending in list(self._pending.items()):
+            if pending.request.kind != KIND_QUESTION or pending.future.done():
+                continue
+            pending.future.set_result(HumanRequestDecision(action=DECISION_CLOSED))
+            self._pending.pop(request_id, None)
+            key = self._dedup_key(pending.request)
+            still_shared = any(p.future is pending.future for p in self._pending.values())
+            if self._pending_by_key.get(key) is pending.future and not still_shared:
+                self._pending_by_key.pop(key, None)
+            return pending.request
+        return None
 
     def _remember(self, request: HumanRequest, decision: HumanRequestDecision) -> None:
         """记下这个键的终局决定，供同一底层请求的重复请求复用。

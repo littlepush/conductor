@@ -17,9 +17,12 @@
     {"op":"cwd_marker", "filename":"w.txt"}      create/resume 时把 workspacePath 写进当前目录文件
     {"op":"events", "events":[...]}              session/send 被接受后按序推送的 session/event 帧
     {"op":"wait_cancel", "events":[...]}         挂起等 session/stop，收到后推送这些事件
-    {"op":"server_request", "method":"...", "params":{...}, "capture":"..."}
-                                                 send 期间反向发一个请求，等应答；capture
-                                                 给定时把「方法 + 载荷 + 应答」写进该文件
+    {"op":"server_request", "method":"...", "params":{...}, "capture":"...",
+     "concurrent_events":[...]}                   send 期间反向发一个请求，等应答；capture
+                                                 给定时把「方法 + 载荷 + 应答」写进该文件；
+                                                 concurrent_events 给定时在发出请求后、
+                                                 等应答前先推这些事件（演练 baton 对挂起
+                                                 中请求的旁路处理，如自行结束识别）
     {"op":"raw", "line":"..."}                   原样输出一行（坏 JSON 恶意样本）
     {"op":"crash"}                               模拟进程崩溃（立即退出码 1）
 
@@ -176,10 +179,16 @@ class FakeZcodeApp:
         """发起反向请求（agent → 客户端），等应答并按需记录抓包。
 
         反向请求的 id 用 900 段（与客户端请求的 id 空间不冲突）。
+        concurrent_events 给定时在等应答前先推这些事件——模拟真实后端在
+        请求挂起期间继续推事件流的形态（如旧版 zcode 的提问被内置计时器
+        自动作答后，工具调用以终态收尾，协议文档 §7.1.5 轮次中途形态）。
         """
         method = str(op.get("method", ""))
         params = op.get("params") or {}
         self._emit({"id": 900, "method": method, "params": params})
+        session_id = f"sess_fake_{self._session_seq}"
+        for frame in op.get("concurrent_events") or []:
+            self._push_event(session_id, frame)
         response = self._await_response(900, timeout=float(op.get("timeout", 10)))
         capture = op.get("capture")
         if not capture:

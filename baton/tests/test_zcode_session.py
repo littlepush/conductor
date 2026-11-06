@@ -16,6 +16,8 @@ import pytest
 from baton.catalog import ProviderEntry, StartupCheckError
 from baton.events import (
     EVENT_ERROR,
+    EVENT_HUMAN_REQUEST,
+    EVENT_HUMAN_REQUEST_CLOSED,
     EVENT_MESSAGE_CHUNK,
     EVENT_SESSION_TITLE,
     EVENT_TOOL_CALL,
@@ -46,7 +48,7 @@ def isolate_builtin_table(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(zcode_account, "read_builtin_table", lambda injected: None)
 
 
-def make_provider(scenario: str) -> ZcodeProvider:
+def make_provider(scenario: str, cli_version: str | None = None) -> ZcodeProvider:
     """以 fake zcode app 为后端构建 ZcodeProvider（绕过本机启动链路解析）。"""
     entry = ProviderEntry(
         name="zcode",
@@ -62,6 +64,7 @@ def make_provider(scenario: str) -> ZcodeProvider:
         env={},
         entry="fake-zcode",
         node=None,
+        cli_version=cli_version,
     )
     # 测试注入：跳过本机启动链路解析（真实链路已在 test_zcode_resolve 覆盖）
     provider._resolve = lambda: launch  # type: ignore[method-assign]
@@ -477,3 +480,101 @@ def test_serve_zcode_builtin_branches(tmp_path: Path) -> None:
     # （interaction/requestPermission 是人工请求方法，由会话处理，不走这里）
     with pytest.raises(LookupError):
         _serve_zcode_builtin("interaction/mysteryMethod", {}, None, tmp_path)
+
+
+def test_serve_zcode_builtin_auto_resolution_flag(tmp_path: Path) -> None:
+    """运行偏好应答的提问自动应答开关按版本分支（Issue #66）。
+
+    已验证版本线（3.17.x）显式关闭；未验证版本 / 未知版本不带该键——应答
+    schema 是严格模式，多带不认识的键会让会话建立失败。
+    """
+    from baton.providers.zcode.session import _serve_zcode_builtin
+
+    # 已验证版本：显式关闭
+    answer = _serve_zcode_builtin(
+        "session/requestRuntimePreferences",
+        {"scope": "runtime-materialization"},
+        None,
+        tmp_path,
+        "3.17.2",
+    )
+    assert answer == {
+        "nativeSearchEnhancementsEnabled": False,
+        "askUserQuestionAutoResolutionEnabled": False,
+    }
+
+    # 未验证版本 / 未知版本：维持既有应答（CLI 对该字段缺省取 true）
+    for version in ("3.15.3", "3.18.0", None):
+        answer = _serve_zcode_builtin(
+            "session/requestRuntimePreferences", {}, None, tmp_path, version
+        )
+        assert answer == {"nativeSearchEnhancementsEnabled": False}
+
+    # 其他方法的应答不受版本分支影响
+    answer = _serve_zcode_builtin(
+        "interaction/requestProviderRuntimeHeaders", {}, None, tmp_path, "3.17.2"
+    )
+    assert answer["headersApplied"] is False
+
+
+@pytest.mark.asyncio
+async def test_runtime_preferences_flag_reaches_backend(workdir: str) -> None:
+    """运行偏好应答经真实子进程链路送达后端（fake 抓包断言）。
+
+    已验证版本的应答带关闭字段；未带版本（未知版本）的应答不带——两条
+    链路各跑一遍，抓包文件里逐字段断言。
+    """
+    for cli_version, expect_flag in (("3.17.2", True), (None, False)):
+        capture_path = Path(workdir) / "rp_capture.txt"
+        capture_path.unlink(missing_ok=True)
+        provider = make_provider("zcode_runtime_prefs.jsonl", cli_version=cli_version)
+        session, _events = await run_turn(provider, workdir, Binding(None))
+        await session.close()
+        record = json.loads(capture_path.read_text(encoding="utf-8"))
+        assert record["method"] == "session/requestRuntimePreferences"
+        # fake 抓包记录的是完整应答帧（含 id），载荷在 result 键下
+        response = record["response"]["result"]
+        assert response["nativeSearchEnhancementsEnabled"] is False
+        if expect_flag:
+            assert response["askUserQuestionAutoResolutionEnabled"] is False
+        else:
+            assert "askUserQuestionAutoResolutionEnabled" not in response
+
+
+@pytest.mark.asyncio
+async def test_question_self_resolved_reports_closed_event(workdir: str) -> None:
+    """提问挂起期间 agent 自行作答（内置计时器到点的轮次中途形态）：
+    baton 关闭挂起请求、上报 human_request_closed，并向后端按拒绝形态应答
+    （该应答在真实后端早已被丢弃，形态本身无语义，只验证等待方干净退出）。
+    """
+    provider = make_provider("zcode_question_self_resolved.jsonl")
+    session, events = await run_turn(provider, workdir, Binding(None))
+    await session.close()
+
+    by_type = [e.event for e in events]
+    assert by_type[-1] == EVENT_TURN_FINISHED
+    request_events = [e for e in events if e.event == EVENT_HUMAN_REQUEST]
+    closed_events = [e for e in events if e.event == EVENT_HUMAN_REQUEST_CLOSED]
+    assert len(request_events) == 1 and len(closed_events) == 1
+    # 顺序：提问在上，工具调用终态在中，关闭事件紧随其后
+    request_index = by_type.index(EVENT_HUMAN_REQUEST)
+    tool_done_index = max(
+        i
+        for i, e in enumerate(events)
+        if e.event == EVENT_TOOL_CALL
+        and e.data.get("title") == "AskUserQuestion"
+        and e.data.get("status") == "completed"
+    )
+    closed_index = by_type.index(EVENT_HUMAN_REQUEST_CLOSED)
+    assert request_index < tool_done_index < closed_index
+    assert closed_events[0].data == {
+        "request_id": request_events[0].data["request_id"],
+        "reason": "agent_self_resolved",
+    }
+    # 后端抓包：等待方按拒绝形态应答后干净退出（真实后端对该应答已丢弃）
+    capture = json.loads(
+        (Path(workdir) / "self_resolved_capture.txt").read_text(encoding="utf-8")
+    )
+    assert capture["response"]["result"] == {"action": "decline"}
+    # turn 正常收尾，不悬挂
+    assert events[-1].data["stop_reason"] == "end_turn"
