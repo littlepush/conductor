@@ -397,6 +397,47 @@ cs_01m6pd39 会话实测），没有这条结算显示端会永远显示"进行�
   仍覆盖（到达顺序由 podium 的 `title_source` 条件决定，见 podium api.md
   §4.1 / §4.3）。baton 侧无改动，本节的推送过滤与读回逻辑保持原样。
 
+### 提问自动应答与运行偏好（2026-11-07 建模，Issue #66）
+
+zcode 3.17.x 对 `AskUserQuestion` 内置一个 300 秒的自动应答定时器（包体
+zcode.cjs 内 `V4InteractionRegistry` 的 `autoResolutionMs = 300000`，另有
+`hiddenGraceMs = 60000`；桌面端把它做成用户偏好 `askUserQuestionAutoResolutionEnabled`，
+**缺省开启**）。到点 CLI 自动以 `{action:"accept", content:{answers:{}}}` 收尾
+提问并继续执行——工具结果写 "The user did not provide answers to these
+questions. Continue using your best judgment…"，此时对 baton 的
+`interaction/requestUserInput` 请求被**本地中止且不发送取消通知**，用户迟到
+提交的答案由 baton 写回后被 CLI 按「请求编号不存在」静默忽略（会话
+cs_01m6s3n5q2x25qa1p48d7s7b1f 实测：提问 19:05:08，CLI 自动作答 19:10:08
+（`permissionWaitMs=300012`），用户提交 19:10:16，晚 8.16 秒）。
+
+关闭开关的通路（baton 侧已实现）：
+
+- CLI 在会话建立阶段以客户端方法 `session/requestRuntimePreferences` 向 baton
+  询问运行偏好（materialization / user-execution 两个 scope 都会出现），应答
+  schema（包体内 `Uon`，`m.object(...).strict()`）：`nativeSearchEnhancementsEnabled`
+  （必填布尔）、`askUserQuestionAutoResolutionEnabled`（布尔，**缺省 true**）、
+  `toolSearchMode` / `memoryEnabled` / `modelContextBudgetStrategy`（带默认值）、
+  `additionalDirectories` / `subagentRuntimeConfigEnabled` / `integratedTerminalShell`
+  （可选）。CLI 收到应答后经 `initializeAskUserQuestionAutoResolutionEnabled`
+  决定定时器挂载；设为 `false` 后所有代码路径都不再挂超时。客户端不支持该方法
+  （-32601 / -32020）时 CLI 按缺省值处理（开关为开）；应答解析失败（严格模式
+  多带未知键 / 键型不符）时 CLI **抛错、会话建立失败**——这是版本防护的依据；
+- baton 应答（`providers/zcode/session.py` 的 `_serve_zcode_builtin`）：已验证
+  版本线（3.17.x）追加 `"askUserQuestionAutoResolutionEnabled": false`；未验证
+  版本维持 `{nativeSearchEnhancementsEnabled: false}` 不变并记日志。版本来源：
+  入口位于 .app 安装包内时读 `Contents/Info.plist` 的 `CFBundleShortVersionString`
+  （resolve 阶段读取、进程内缓存；安装包外入口为未知版本，不放行）；
+- 已验证版本线集合在 `providers/zcode/resolve.py` 的
+  `AUTO_RESOLUTION_OFF_VERIFIED_LINES`（当前仅 `("3", "17")`，实测 3.17.2）；
+  **新版本线必须真机复测后追加**：① 应答 schema 仍接受该键；② 关闭后提问
+  挂起超过 300 秒不再被自动作答。环境变量
+  `ZCODE_E2E_ASK_USER_QUESTION_CLOCK_SCALE` 仅 `ZCODE_ENV=test` 生效，生产
+  无法调整这 300 秒；
+- 防护层（开关未生效的版本 / 未来同类行为）：baton 识别「提问挂起中、未收到
+  决定，而 AskUserQuestion 工具调用到达终态」→ 关闭挂起请求并上报
+  `human_request_closed` 事件（reason=agent_self_resolved，协议 §5.2 / §7.1.5），
+  server 撤掉等待态、界面显示「agent 已自行继续」。
+
 ### 实测记录（本机，2026-10-17）
 
 环境：macOS arm64，桌面 3.15.3，CLI `/Applications/ZCode.app/Contents/Resources/glm/zcode.cjs`，

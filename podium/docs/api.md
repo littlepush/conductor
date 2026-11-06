@@ -280,6 +280,11 @@ turn 收尾后的形态：
 
 - 校验不通过 → 400；该 turn 没有等待中的人工确认（或这次等待已被处理）→
   409 `not_waiting`；
+- 等待被 agent 自行结束（2026-11-07 增补，Issue #66）：部分 agent 对提问类
+  反向请求有内置计时器（旧版 zcode 对 AskUserQuestion 是 300 秒，到点自动
+  作答并继续执行），baton 识别后上报 `human_request_closed` 事件，podium
+  撤掉等待态（job 回 `running`、清掉 `waiting_request` 并广播 job 帧），
+  界面把该请求显示为「agent 已自行继续」；此后的提交同 409 `not_waiting`；
 - `agent_question` 的应答是「回答 agent 的提问」（透传）：不产生 origin=human
   消息、不做契约校验、不参与转移判定（`verdict` 在这条路径上不参与）；
   job 回到 `running`，要等 agent 自己收尾（`turn_finished`）才算完成；

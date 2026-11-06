@@ -276,7 +276,8 @@ S2 时间线的渲染模型是**按时间排序的事件实例列表**（代码�
 摄取层口径：
 
 - live 流式聚合键为 `(message_id, role, subagent)` 三元组（与服务端协议 §5.5 一致），闭合消息帧按同一三元组删除对应 live 项；
-- `human_request` 事件登记完整提问记录（`humanRequests`），提问记录行只呈现不交互（横幅是唯一操作入口），结局三态由前端推导（`humanRequestOutcome`：等待 / 已拒绝 / 已取消 / 已回答），历史 turn 由 REST events 重放补齐；
+- `human_request` 事件登记完整提问记录（`humanRequests`），提问记录行只呈现不交互（横幅是唯一操作入口），结局五态由前端推导（`humanRequestOutcome`：等待 / 已拒绝 / 已取消 / 已回答 / agent 已自行继续），历史 turn 由 REST events 重放补齐；
+- `human_request_closed` 事件（2026-11-07 增补，Issue #66）在对应提问记录上登记结束时间：agent 对提问有内置计时器（旧版 zcode 300 秒自动作答并继续执行）时，流程继续但答案没有送达，该行显示「agent 已自行继续」（灰色弱化）而不是「已回答」，横幅随等待态撤除而隐藏；
 - Export Transcript 按同一事件序列输出 markdown。
 
 ## 图形资产
