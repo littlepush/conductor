@@ -34,11 +34,11 @@ Conductor 生态由五部分组成：
 - **合作与竞争**：合作模式已由编排模板承载；分流与汇聚（竞争模式）已交付，并行执行已交付（步骤 `mode: "parallel"` + 模板 `max_parallel` + `join: "any"`，设计见 `.opencode/plans/req-orchestration-fork-join-parallel-design.md` §4.3）
 - **统一交付**：无论中间经过多少个 Agent，最终向用户交付一个完整的任务结果。
 - **扩展配置统一管理（已交付）**：MCP 服务器（支持「公共值 + 按 provider 覆盖」的通用
-  差异化机制）、AGENTS.md（全局段 + 各 provider 差异段）、skills 技能包、自定义 agent
-  （subagent 定义）统一存 podium，编辑后自动经 `baton sync` 写入各 provider 的原生配置
+  差异化机制）、AGENTS.md（全局段 + 各 provider 差异段）、skills 技能包
+  （zip 上传或在线创建）统一存 podium，编辑后自动经 `baton sync` 写入各 provider 的原生配置
   文件（写入前自动备份 `.conductor-bak`，非托管内容一律不动）；musical 设置中心新增
-  EXTENSIONS 页（同步状态 / AGENTS.md 编辑 / MCP 服务器 / Skills / 自定义 Agent 五区）。
-  详见 [podium/docs/api.md §17–§21](podium/docs/api.md) 与
+  EXTENSIONS 页（同步状态 / AGENTS.md 编辑 / MCP 服务器 / Skills 四区，界面全英文）。
+  详见 [podium/docs/api.md §17–§19](podium/docs/api.md) 与
   [baton/docs/provisioning.md](baton/docs/provisioning.md)。
 
 ## 技术栈
