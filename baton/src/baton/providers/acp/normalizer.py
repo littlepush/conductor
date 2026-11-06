@@ -6,6 +6,9 @@
   合成 ID 绝不跨产生者复用；合成时 synthetic_message_id = true。
 - block_index 编号：同一 message_id 内从 0 起，相邻 chunk 的 content.type 相同 →
   同块追加，type 变化 → 开新块。
+- 空文本块（空串 / 仅空格与制表符、无换行）整体跳过：不出事件、不切换消息、
+  不动 block 记账（kimi 在正文与思考之间大量插入这类空 think 块，照单全收
+  会把一次回复切成碎片消息）；图片等非文本块与含换行的段落块照常放行。
 - tool_call 补丁式字段合并：update 只带变化字段，按 tool_call_id 记忆合并后再
   上报完整快照；action / targets / background 一旦判定为非 other 即固定，仅
   other 状态可在带来新的完整输入时升级一次，绝不降级。
@@ -145,6 +148,20 @@ class Normalizer:
         subagent = self._subagent_of(update)
         agent_message_id = update.get("messageId")
         content = update.get("content")
+
+        # 空文本块整体跳过（kimi 2.4.1 实测：它在正文与思考之间大量插入空串 /
+        # 单空白的 think 块，且 patch 层不过滤）。跳过 = 不出事件、不切换消息、
+        # 不动 block 记账：否则一次普通回复会被切成一堆碎片消息，展示端还要
+        # 为空的 reasoning 聚合渲染没有内容的 THINKING 行。只跳过文本块——
+        # 图片等非文本块照常放行（消息内容聚合需要它们）；含换行的块
+        # （"\n\n" 段落间隔）是有意义的内容，不跳过。
+        if (
+            isinstance(content, dict)
+            and content.get("type") == "text"
+            and isinstance(content.get("text"), str)
+            and content["text"].strip(" \t") == ""
+        ):
+            return []
 
         # 切换判定：role / subagent 变化、agent 给了新 messageId、工具首次出现
         switch = (

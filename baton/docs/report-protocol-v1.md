@@ -185,7 +185,7 @@ baton 侧行为（§2.3）：
 | --- | --- | --- |
 | `session_started` | `agent_session_id`、`fidelity`（full/partial/degraded）、`capabilities`、`resumed`（new/resume/load） | P1 |
 | `turn_started` | `prompt_summary`（首段文本截断）、`block_count` | P1 |
-| `message_chunk` | `message_id`、`role`（user/assistant/reasoning）、`block_index`、`content`（MCP ContentBlock 原样透传）、`synthetic_message_id` | P1 |
+| `message_chunk` | `message_id`、`role`（user/assistant/reasoning）、`block_index`、`content`（MCP ContentBlock 原样透传）、`synthetic_message_id`。空文本块（空串 / 仅空格与制表符、无换行）在归一化层跳过不上报：kimi 在正文与思考之间大量插入这类空 think 块，照单全收会把一次回复切成碎片消息（2026-11-06 真机实证） | P1 |
 | `message` | `message_id`、`role`、`content[]`、`synthetic_message_id`（message 模式聚合后上报；自带闭合语义） | P2 |
 | `message_end` | `message_id`（显式闭合）。**当前无产生点**：实现中流以同 message_id 的 chunk 连续上行自然闭合（§5.5）；保留类型定义供后续场景启用 | 当前无产生点 |
 | `tool_call` | `tool_call_id`、`title`、`name`、`kind`、`action`、`targets[]`、`status`（五态）、`background`、`content`、`locations[]`、`raw{rawInput,rawOutput}` | P1 |

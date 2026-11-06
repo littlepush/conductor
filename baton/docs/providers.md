@@ -498,6 +498,15 @@ content 嵌套说明：kimi 把内容块多包了一层
 （ACP 规范要求 content 直接是内容块列表；opencode 是扁平的）。补丁统一把内层
 内容块取出拼回标准扁平形态，不做翻译时 tool_call 事件会带着外层包装透传。
 
+### 消息 chunk 形态（kimi 2.4.1 真机实证，2026-11-06）
+
+- chunk 不带 messageId（synthetic_message_id 恒为 true）；
+- kimi 在正文与思考之间大量插入空串 / 单空白的 think 块（它内部循环里
+  think / text part 交替极频繁，空 part 也原样转发）。normalizer 对这类
+  空文本块整体跳过（不出事件、不切换消息）——修复前一次普通回复会被切成
+  一堆碎片消息、展示端还会渲染一批没有内容的空 THINKING 行；
+  含换行的块（"\n\n" 段落间隔）是 meaningful 内容，不在跳过范围。
+
 ### metadata 命令通知时序与等待窗口
 
 kimi 的 `available_commands_update` 晚于 session/new 应答到达（实测应答后立即到，

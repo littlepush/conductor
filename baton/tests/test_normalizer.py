@@ -85,6 +85,54 @@ def test_synthetic_message_id_rules() -> None:
     )
 
 
+def test_empty_text_chunk_skipped() -> None:
+    """空文本块整体跳过：不出事件、不切换消息、不动 block 记账。
+
+    kimi 在正文与思考之间大量插入空串 / 单空白的 think 块（2.4.1 真机实证），
+    照单全收会把一次回复切成碎片消息、展示端还会渲染空 THINKING 行。
+    含换行的块（"\n\n" 段落间隔）与图片等非文本块照常放行。
+    """
+    turn = TurnContext(session_id="cs_1", provider="kimi")
+    normalizer = Normalizer("cs_1", "kimi", "baton@test/01", "sess_x", WORKDIR)
+
+    def chunk(text: str, kind: str = "agent_message_chunk") -> dict:
+        return {"sessionUpdate": kind, "content": {"type": "text", "text": text}}
+
+    # 首个块就是空块：不产生任何事件
+    assert normalizer.handle_update(chunk(""), turn) == []
+    # 正文 → 空 think → 空白 think → 正文：空块不切换消息，两段正文共用同一合成 id
+    first = normalizer.handle_update(chunk("收到"), turn)
+    assert len(first) == 1
+    assert normalizer.handle_update(chunk("", "agent_thought_chunk"), turn) == []
+    assert normalizer.handle_update(chunk("  \t", "agent_thought_chunk"), turn) == []
+    second = normalizer.handle_update(chunk("，前台盯"), turn)
+    assert len(second) == 1
+    assert second[0].data["message_id"] == first[0].data["message_id"]
+    assert second[0].data["role"] == "assistant"
+    # 含换行的段落块不跳过（有意义的内容，仍归同一消息）
+    para = normalizer.handle_update(chunk("\n\n"), turn)
+    assert len(para) == 1
+    assert para[0].data["message_id"] == first[0].data["message_id"]
+    # 图片等非文本块照常放行（相邻 type 变化开新块）
+    img = normalizer.handle_update(
+        {
+            "sessionUpdate": "agent_message_chunk",
+            "content": {"type": "image", "data": "x", "mimeType": "image/png"},
+        },
+        turn,
+    )
+    assert len(img) == 1
+    assert img[0].data["content"]["type"] == "image"
+    assert img[0].data["block_index"] == 1
+    # 工具调用后的 switch_pending 不被空块清除：空块纯透明，工具后的正文仍开新消息
+    normalizer.handle_update(
+        {"sessionUpdate": "tool_call", "toolCallId": "t1", "title": "Bash"}, turn
+    )
+    assert normalizer.handle_update(chunk("", "agent_thought_chunk"), turn) == []
+    after_tool = normalizer.handle_update(chunk("工具后"), turn)
+    assert after_tool[0].data["message_id"] != first[0].data["message_id"]
+
+
 def test_tool_call_action_fixity() -> None:
     """action 一旦判定非 other 即固定；other 可升级一次；不降级。"""
     collected = run_fixture("tool_lifecycle")
