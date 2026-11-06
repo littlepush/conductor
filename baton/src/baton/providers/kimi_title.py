@@ -9,7 +9,9 @@
    （原始 prompt 占位）。
 2. kimi 的会话锁是独占的（本机探针实测：会话被在途实例持有时 session/resume
    报 "in use by another Kimi Code CLI instance"）——baton 活着的窗口内别的
-   kimi 实例改不了标题，session_info_update 推送在本链路上等价于收不到。
+   kimi 实例改不了标题，生成标题的 session_info_update 推送在本链路上等价于
+   收不到（建会话时的 replaceable 占位推送仍会到达，由 acp/normalizer 按本
+   模块复核过滤，不走这里）。
 3. 所以标题只能在两次 turn 之间被别的 kimi 实例（TUI / 桌面端）生成，落进
    本地 state.json；baton 在下一次 resume 建连时从这里读回、经既有
    session_title 事件补报（app.py establish 的兜底通道，与 zcode 的

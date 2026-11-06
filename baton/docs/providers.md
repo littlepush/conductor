@@ -346,8 +346,14 @@ cs_01m6pd39 会话实测），没有这条结算显示端会永远显示"进行�
     firstTurn 收尾）——无头 ACP 模式（`kimi acp`）没有任何生成触发点，
     `titleKind` 停在 `replaceable`（原始 prompt 占位）。且会话锁独占（实测：
     在途实例持有时 `session/resume` 报 "in use by another Kimi Code CLI
-    instance"），baton 活着的窗口内别的 kimi 实例改不了标题——推送在本链路
-    上等价于收不到。**已实现读回兜底**：catalog 声明 `title_read="kimi-state"`
+    instance"），baton 活着的窗口内别的 kimi 实例改不了标题——生成标题的
+    推送在本链路上等价于收不到。注意占位推送是真实到达的（2026-11-06 真机
+    实证：建会话时 kimi 把完整 prompt 写为 replaceable 占位并即推，
+    `session_title` 事件 source=null）——原样翻译会绕过 server 的占位过滤
+    （只忽略 source 为 first_input / default 的标题），用整段 prompt 盖掉
+    50 字截断派生标题；因此 acp/normalizer 翻译前先经 providers/kimi_title.py
+    复核本地 state.json，只放行 `generated` / `custom`，占位与读不到 state
+    的一律跳过。**已实现读回**：catalog 声明 `title_read="kimi-state"`
     （providers/kimi_title.py），resume / load 建连时读本地
     `~/.kimi-code/sessions/*/<sid>/state.json` 的 `title` / `titleKind` /
     `isCustomTitle`（路径定位与 kimi-wire 遥测复用同一套），只报 `generated`

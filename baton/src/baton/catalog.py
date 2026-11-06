@@ -84,9 +84,10 @@ class ProviderEntry:
     # providers 层维护）。缺省 None：不读任何本地状态。kimi 声明
     # "kimi-state"：读其本地 state.json 的 title / titleKind
     # （providers/kimi_title.py）——kimi 无头 ACP 模式没有标题生成触发点
-    # （生成只在它的 TUI / 桌面端里发生），标题只能在两次 turn 之间被别的
-    # kimi 实例生成，baton 进程活着的窗口内收不到 session_info_update 推送，
-    # 只能靠下次 resume 读回。
+    # （生成只在它的 TUI / 桌面端里发生），且会话锁独占使 baton 持有会话
+    # 期间别的 kimi 实例改不了标题，生成标题只能靠下次 resume 读回；
+    # 存活窗口内到达的 session_info_update 推送（建会话时的 replaceable
+    # 占位）由 acp/normalizer 按同一实现复核后只放行 generated / custom。
     title_read: str | None = None
 
 

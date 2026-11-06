@@ -15,7 +15,8 @@
   available_commands_update、current_mode_update）永久安静忽略：不报错、不产生
   事件，保证对规范演进前向兼容。
 - session_info_update 映射为 session_title 事件（ACP 规范的 UNSTABLE RFD，
-  zcode 方言的 session.titleUpdated 也翻译成同一 update 形态走到这里）。
+  zcode 方言的 session.titleUpdated 也翻译成同一 update 形态走到这里；
+  kimi 的推送先按本地 state.json 复核，只放行 generated / custom）。
 - usage_update / notice 映射为 usage / notice 事件（§2.6 P2，已落地）。
 
 原则：只翻译、不发明；_meta 里的私有信号（subagent 等）只经兼容补丁翻译（P3 落地）。
@@ -387,6 +388,13 @@ class Normalizer:
         无 source 概念，如实取 null）与 zcode 方言 session.titleUpdated 的翻译
         （带 titleSource / previousTitle）。空 title 跳过（无清空语义）；
         同值重复推送去重，防重放噪音。
+
+        kimi 的 ACP 推送不带 titleKind，需按 state.json 复核（2026-11-06 真机
+        实证：建会话时 kimi 把完整 prompt 写为 replaceable 占位标题并推送，
+        原样上报会盖掉 server 的 50 字截断派生）：baton 持有会话期间标题
+        只可能是占位（无头模式没有标题生成触发点、会话锁独占使别的 kimi
+        实例改不了标题），经 providers/kimi_title.py 复核为 generated /
+        custom 才上报，其余跳过——与 resume 读回通道同一口径。
         """
         title = update.get("title")
         if not isinstance(title, str) or not title:
@@ -395,6 +403,15 @@ class Normalizer:
         source = source if isinstance(source, str) and source else None
         previous = update.get("previousTitle")
         previous = previous if isinstance(previous, str) else None
+        if self._provider == "kimi" and source is None:
+            from baton.providers.kimi_title import read_initial_title
+
+            verified = read_initial_title(self._agent_session_id or "")
+            if verified is None:
+                return []
+            title = verified["title"]
+            source = verified["source"]
+            previous = None
         if self._last_title == (title, source):
             return []
         self._last_title = (title, source)

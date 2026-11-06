@@ -263,6 +263,85 @@ def test_session_info_update_promoted_from_ignore_list() -> None:
     )
 
 
+def _write_kimi_state(kimi_home: Path, session_id: str, state: dict) -> None:
+    state_dir = kimi_home / "sessions" / "wd_test" / session_id
+    state_dir.mkdir(parents=True, exist_ok=True)
+    (state_dir / "state.json").write_text(json.dumps(state, ensure_ascii=False), encoding="utf-8")
+
+
+def test_kimi_title_push_verified_against_state(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """kimi 的 ACP 标题推送（无 titleSource）按本地 state.json 复核后上报。
+
+    2026-11-06 真机实证：kimi 建会话时把完整 prompt 写为 replaceable 占位
+    标题并推送 session_info_update，原样上报会盖掉 server 的 50 字截断
+    派生。复核规则与 providers/kimi_title.py 一致：只放行 generated /
+    custom；占位与读不到 state 一律跳过，且跳过不污染同值去重。
+    """
+    from baton.events import EVENT_SESSION_TITLE
+
+    monkeypatch.setenv("KIMI_CODE_HOME", str(tmp_path))
+    turn = TurnContext(session_id="cs_1", provider="kimi")
+    normalizer = Normalizer("cs_1", "kimi", "baton@test/01", "sess_k", WORKDIR)
+
+    # 占位（replaceable）：跳过
+    _write_kimi_state(tmp_path, "sess_k", {"title": "完整 prompt 原文", "titleKind": "replaceable"})
+    assert (
+        normalizer.handle_update(
+            {"sessionUpdate": "session_info_update", "title": "完整 prompt 原文"}, turn
+        )
+        == []
+    )
+
+    # state.json 缺失：跳过
+    normalizer_missing = Normalizer("cs_1", "kimi", "baton@test/01", "sess_missing", WORKDIR)
+    assert (
+        normalizer_missing.handle_update(
+            {"sessionUpdate": "session_info_update", "title": "任意标题"}, turn
+        )
+        == []
+    )
+
+    # generated：上报，标题与 source 以 state.json 为准
+    _write_kimi_state(
+        tmp_path,
+        "sess_k",
+        {"title": "修复登录超时", "titleKind": "generated", "isCustomTitle": False},
+    )
+    events = normalizer.handle_update(
+        {"sessionUpdate": "session_info_update", "title": "完整 prompt 原文"}, turn
+    )
+    assert events[0].event == EVENT_SESSION_TITLE
+    assert events[0].data == {
+        "title": "修复登录超时",
+        "source": "generated",
+        "previous_title": None,
+    }
+
+    # custom：isCustomTitle 标记优先于 titleKind
+    _write_kimi_state(
+        tmp_path,
+        "sess_k",
+        {"title": "我的会话", "titleKind": "generated", "isCustomTitle": True},
+    )
+    events = normalizer.handle_update(
+        {"sessionUpdate": "session_info_update", "title": "我的会话"}, turn
+    )
+    assert events[0].data == {"title": "我的会话", "source": "custom", "previous_title": None}
+
+    # 带 titleSource 的方言形态不经 state.json 复核（与 zcode 同一条路）
+    events = normalizer.handle_update(
+        {
+            "sessionUpdate": "session_info_update",
+            "title": "直接标题",
+            "titleSource": "generated",
+        },
+        turn,
+    )
+    assert events[0].data == {"title": "直接标题", "source": "generated", "previous_title": None}
+
+
 def test_last_usage_update_tracked_for_turn_finished() -> None:
     """last_usage_update()：记录 turn 期间最后一条 usage_update（累计取末条），无则 None。"""
     turn = TurnContext(session_id="cs_1", provider="opencode")
