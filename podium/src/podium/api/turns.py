@@ -293,13 +293,18 @@ async def submit_human_input(request: web.Request) -> web.Response:
       path — contract validation + text materialized as an origin=human message
       + the job written completed + the waiter woken;
     - `agent_question` (an agent-requested pause): the passthrough path —
-      choice must belong to the options of the request (400 on validation
-      failure) + the job written back to running + the action=answer decision
-      command delivered; `{"decline": true}` is the reject form (question-kind
-      requests only — e.g. a plan approval that offers a lone Approve) — the
-      job is written back to running + the action=decline decision command
-      delivered; no message materialization, no contract validation, no
-      participation in the transition decision.
+      an option answer carries a choice that must belong to the options of
+      the request (400 on validation failure); a free-text answer (choice
+      empty + text non-empty) is allowed for question-kind requests only
+      (Issue #69) and passed down as-is — how the text reaches the agent
+      (direct translation or decline + same-connection follow-up) is baton's
+      per-provider decision, invisible here. Either way the job is written
+      back to running + the action=answer decision command delivered;
+      `{"decline": true}` is the reject form (question-kind requests only —
+      e.g. a plan approval that offers a lone Approve) — the job is written
+      back to running + the action=decline decision command delivered; no
+      message materialization, no contract validation, no participation in
+      the transition decision.
 
     Each path has one required field (declared requires text, agent_question
     requires choice or decline); the generic validation runs first here:
@@ -449,8 +454,11 @@ async def _submit_agent_answer(
 ) -> web.Response:
     """The submit of an agent_question wait (an agent-requested pause): the passthrough path.
 
-    - answer form: choice is required and must belong to the options of the
-      request (otherwise 400); text is an optional supplement;
+    - answer form: an option answer requires a choice that belongs to the
+      options of the request (otherwise 400); a free-text answer (choice
+      empty + text non-empty) is question-kind only and passes through
+      as-is (baton routes the delivery, Issue #69); text is an optional
+      supplement for option answers;
     - decline form (`{"decline": true}`): question-kind requests only — the
       reject path for requests whose options leave no way out (e.g. a plan
       approval offering a lone Approve); permission-kind requests carry their
@@ -508,14 +516,26 @@ async def _submit_agent_answer(
             return bad_request("answers 只适用于多问题请求；该请求是单问题，请用 choice")
         choice = body.get("choice")
         text = body.get("text")
-        if not isinstance(choice, str) or not choice.strip():
-            return bad_request("choice 必填且不能是空白")
+        if not isinstance(choice, str):
+            choice = ""
         choice = choice.strip()
         if text is not None and not isinstance(text, str):
             return bad_request("text 必须是字符串或 null")
-        options = request_payload.get("options") or []
-        if not choice_allowed(choice, options):
-            return bad_request(f"choice 必须是该请求的选项之一：{options}")
+        if not choice and not (text or "").strip():
+            return bad_request("choice 与 text 至少给一项：选项应答给 choice，自由回答给 text")
+        if not choice:
+            # 自由文本应答（baton 协议 §7.1.3 / §7.1.7，Issue #69）：多问题
+            # 请求不支持（逐问选项作答）；授权类的应答必须是选项；提问类
+            # 原样下发 baton，送达方式（直达 / 拒绝后接续）由 baton 按请求
+            # 形态分流，服务端不感知 provider 差异
+            if len(questions) > 1:
+                return bad_request("多问题请求请逐问作答（answers 数组，顺序与 questions 一致）")
+            if str(request_payload.get("kind") or "") != "question":
+                return bad_request("授权类请求请选择选项应答（choice）")
+        else:
+            options = request_payload.get("options") or []
+            if not choice_allowed(choice, options):
+                return bad_request(f"choice 必须是该请求的选项之一：{options}")
         action, text = ACTION_ANSWER, text or ""
         answers = None
     request_id = str(request_payload.get("request_id") or "")

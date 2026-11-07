@@ -41,7 +41,7 @@ from collections.abc import Awaitable, Callable
 from dataclasses import dataclass, field
 from typing import Any, Protocol
 
-from podium.aggregator import AggregatedMessage, TurnAggregator
+from podium.aggregator import AggregatedMessage, TurnAggregator, message_origin
 from podium.bus import Bus
 from podium.ids import now_ts
 from podium.serializers import job_to_api, turn_to_api
@@ -450,7 +450,7 @@ class JobRunner:
                 session_id=ctx.session_id,
                 message_id=closed.message_id,
                 role=closed.role,
-                origin="agent",
+                origin=message_origin(closed.role, closed.human_input),
                 subagent=closed.subagent,
                 content_blocks=closed.content,
                 content_text=closed.text,
@@ -493,7 +493,10 @@ class JobRunner:
                 "frame": "message",
                 "turn_id": ctx.turn_id,
                 "message": msg.to_api(
-                    id=row_id, turn_id=ctx.turn_id, session_id=ctx.session_id, origin="agent"
+                    id=row_id,
+                    turn_id=ctx.turn_id,
+                    session_id=ctx.session_id,
+                    origin=message_origin(msg.role, msg.human_input),
                 ),
             },
         )

@@ -378,6 +378,173 @@ async def test_human_answer_publishes_job_frame(podium_config) -> None:
 
 
 @pytest.mark.asyncio
+async def test_free_text_answer_passes_through_to_baton(podium_config) -> None:
+    """自由文本应答（choice 空 + text 非空，Issue #69）：提问类等待放行，
+    202 running，决定命令以 action=answer / choice 空串 / text 原样下发——
+    送达方式（直达 / 拒绝后接续）由 baton 按请求形态分流，服务端不感知。"""
+    template = {
+        "name": "t",
+        "entry": "a",
+        "steps": {"a": {"provider": "fake", "config": "c", "on_human_request": "pause"}},
+        "transitions": [{"from": "a", "when": {"status": "completed"}, "to": None}],
+    }
+    async with running_podium(podium_config) as pod:
+        session_id = await make_session(pod.store)
+        ctx = await open_orchestrated_job_turn(pod, session_id, template)
+        ws_session = await connect_ws(pod, ctx.token)
+        ws = ws_session[0]
+        try:
+            reply = await attach(ws, ctx, instance="baton@test/aaaaaa")
+            assert reply.type == aiohttp.WSMsgType.TEXT
+            await send_event(ws, human_request_event(session_id, "ev_hr_1"))
+            await assert_no_command(ws, 0.5)
+            async with (
+                aiohttp.ClientSession() as http,
+                http.post(
+                    f"{pod.base_url}/api/sessions/{session_id}/turns/{ctx.turn_id}/human-input",
+                    json={"text": "不用选项，直接按我说的做"},
+                ) as resp,
+            ):
+                assert resp.status == 202
+                body = await resp.json()
+            assert body["status"] == "running"
+            frame = await receive_command(ws, "human_request_resolve")
+            assert frame["action"] == "answer"
+            assert frame["request_id"] == "hr_1"
+            assert frame["choice"] == ""
+            assert frame["text"] == "不用选项，直接按我说的做"
+        finally:
+            await close_ws(ws_session)
+        job_row = await pod.store.get_job(ctx.job_id)
+        assert job_row["status"] == "running"
+
+
+@pytest.mark.asyncio
+async def test_free_text_answer_rejected_for_permission_and_multi_question(
+    podium_config,
+) -> None:
+    """自由文本应答的边界：授权类（应答必须是选项）与多问题请求（逐问选项
+    作答）都 400，等待不解除。"""
+    template = {
+        "name": "t",
+        "entry": "a",
+        "steps": {"a": {"provider": "fake", "config": "c", "on_human_request": "pause"}},
+        "transitions": [{"from": "a", "when": {"status": "completed"}, "to": None}],
+    }
+    async with running_podium(podium_config) as pod:
+        session_id = await make_session(pod.store)
+        ctx = await open_orchestrated_job_turn(pod, session_id, template)
+        url = f"{pod.base_url}/api/sessions/{session_id}/turns/{ctx.turn_id}/human-input"
+        ws_session = await connect_ws(pod, ctx.token)
+        ws = ws_session[0]
+        try:
+            reply = await attach(ws, ctx, instance="baton@test/aaaaaa")
+            assert reply.type == aiohttp.WSMsgType.TEXT
+            # 授权类进入等待
+            await send_event(ws, human_request_event(session_id, "ev_hr_p", kind="permission"))
+            await assert_no_command(ws, 0.5)
+            async with (
+                aiohttp.ClientSession() as http,
+                http.post(url, json={"text": "放行吧"}) as resp,
+            ):
+                assert resp.status == 400
+                assert "授权类" in (await resp.json())["error"]["message"]
+            # 先以选项应答解除授权等待（等待中的载荷不随新事件替换）
+            async with (
+                aiohttp.ClientSession() as http,
+                http.post(url, json={"choice": "PostgreSQL"}) as resp,
+            ):
+                assert resp.status == 202
+            frame = await receive_command(ws, "human_request_resolve")
+            assert frame["action"] == "answer"
+            assert frame["choice"] == "PostgreSQL"
+            # 多问题（questions ≥ 2）进入等待（独立 request_id——seen 登记按它去重）
+            await send_event(
+                ws,
+                human_request_event(
+                    session_id,
+                    "ev_hr_m",
+                    request_id="hr_2",
+                    questions=[
+                        {"header": "一", "question": "第一问", "options": ["a1", "a2"]},
+                        {"header": "二", "question": "第二问", "options": ["b1", "b2"]},
+                    ],
+                ),
+            )
+            await assert_no_command(ws, 0.5)
+            async with (
+                aiohttp.ClientSession() as http,
+                http.post(url, json={"text": "整体自由回答"}) as resp,
+            ):
+                assert resp.status == 400
+                assert "逐问" in (await resp.json())["error"]["message"]
+        finally:
+            await close_ws(ws_session)
+        # 两次 400 都不解除等待（仍挂在多问题这条上）
+        job_row = await pod.store.get_job(ctx.job_id)
+        assert job_row["status"] == "waiting_human"
+
+
+@pytest.mark.asyncio
+async def test_stream_user_message_persisted_as_human_origin(podium_config) -> None:
+    """事件流的 role=user 消息（接续原文，baton 协议 §7.1.7）落库为
+    origin=human——与 declared 路径物化的人工文本同语义，消费方按 role=user
+    统一渲染用户行；assistant 消息维持 origin=agent。"""
+    async with running_podium(podium_config) as pod:
+        session_id = await make_session(pod.store)
+        ctx = await open_active_turn(pod, session_id)
+        ws_session = await connect_ws(pod, ctx.token)
+        ws = ws_session[0]
+        try:
+            reply = await attach(ws, ctx, instance="baton@test/aaaaaa")
+            assert reply.type == aiohttp.WSMsgType.TEXT
+            await send_event(
+                ws,
+                make_event(
+                    "message_chunk",
+                    event_id="ev_u1",
+                    session_id=session_id,
+                    message_id="msg_user",
+                    role="user",
+                    content={"type": "text", "text": "我的自由回答"},
+                    human_input=True,
+                ),
+            )
+            # 换 message_id 闭合 user 消息并落一条 assistant（自身随后由
+            # turn 收尾兜底闭合）
+            await send_event(
+                ws,
+                make_event(
+                    "message_chunk",
+                    event_id="ev_a1",
+                    session_id=session_id,
+                    message_id="msg_asst",
+                    role="assistant",
+                    content={"type": "text", "text": "好的"},
+                ),
+            )
+            await _wait_for_message(pod, ctx.turn_id, "msg_user")
+        finally:
+            await close_ws(ws_session)
+        rows, _total = await pod.store.list_messages_by_turn(ctx.turn_id, 100, 0)
+        by_message_id = {row["message_id"]: row for row in rows}
+        assert by_message_id["msg_user"]["origin"] == "human"
+        assert by_message_id["msg_user"]["role"] == "user"
+        assert by_message_id["msg_user"]["content_text"] == "我的自由回答"
+
+
+async def _wait_for_message(pod, turn_id: str, message_id: str) -> None:
+    """等聚合闭合把指定消息写进库（闭合由下一条 chunk 触发，秒级内完成）。"""
+    deadline = asyncio.get_running_loop().time() + 5
+    while True:
+        assert asyncio.get_running_loop().time() < deadline, f"等待消息 {message_id} 落库超时"
+        rows, _total = await pod.store.list_messages_by_turn(turn_id, 100, 0)
+        if any(row["message_id"] == message_id for row in rows):
+            return
+        await asyncio.sleep(0.05)
+
+
+@pytest.mark.asyncio
 async def test_human_request_closed_withdraws_wait(podium_config) -> None:
     """agent 自行结束提问（human_request_closed）：撤掉 agent_question 等待态
     （job 回 running、清掉 waiting_request、广播 job 帧），迟到的提交走既有

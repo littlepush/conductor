@@ -526,6 +526,8 @@ async def test_kimi_free_text_declines_and_continues_in_turn(tmp_path: Path) -> 
         "type": "text",
         "text": "改成直接告诉我结论，不用问了",
     }
+    # 接续原文带 human_input 标记（server 据此标 origin=human；回显不带）
+    assert user_chunks[0].data["human_input"] is True
     assistant_texts = [
         event.data["content"].get("text")
         for event in events

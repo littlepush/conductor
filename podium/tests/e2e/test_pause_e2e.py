@@ -358,7 +358,8 @@ async def test_pause_wait_then_decline_continues(podium_config, tmp_path) -> Non
 
 @pytest.mark.asyncio
 async def test_pause_wait_choice_validation_matrix(podium_config, tmp_path) -> None:
-    """The submission validation matrix: choice missing / blank / not among the options -> 400; text is optional."""
+    """The submission validation matrix: choice blank / not among the options -> 400;
+    a free-text answer (choice empty + text, Issue #69) passes through as-is."""
     script_dir = tmp_path / "orch-scripts"
     write_scripts(
         script_dir,
@@ -380,16 +381,17 @@ async def test_pause_wait_choice_validation_matrix(podium_config, tmp_path) -> N
         turn_id = await publish(pod, session_id, tmp_path, "pause-pipeline")
         await wait_job_status(pod, session_id, turn_id, "waiting_human")
         url = f"{pod.base_url}/api/sessions/{session_id}/turns/{turn_id}/human-input"
-        # choice missing / blank / not among the options -> 400
-        for payload in ({}, {"choice": "  "}, {"choice": "SQLite"}, {"text": "随便写"}):
+        # both blank / choice not among the options -> 400
+        for payload in ({}, {"choice": "  "}, {"choice": "SQLite"}, {"text": "   "}):
             status, _ = await http_json("POST", url, json=payload)
             assert status == 400, payload
-        # text is optional: giving only the choice works too
-        status, body = await http_json("POST", url, json={"choice": "MySQL"})
+        # free-text answer (choice empty + text non-empty): passes through as-is
+        # (delivery is baton's per-provider routing, invisible here)
+        status, body = await http_json("POST", url, json={"text": "不选选项，按我说的做"})
         assert status == 202
         assert body["status"] == "running"
-        # A duplicate submission -> 409 (the wait has already been lifted)
-        status, _ = await http_json("POST", url, json={"choice": "MySQL"})
+        # a duplicate submission -> 409 (the wait has already been lifted)
+        status, _ = await http_json("POST", url, json={"text": "再发一次"})
         assert status == 409
         detail = await wait_turn_terminal(pod, session_id, turn_id)
         assert detail["status"] == "completed"

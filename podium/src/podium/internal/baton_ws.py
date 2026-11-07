@@ -35,7 +35,7 @@ from dataclasses import dataclass
 from aiohttp import WSMsgType, web
 
 from podium import __version__
-from podium.aggregator import AggregatedMessage
+from podium.aggregator import AggregatedMessage, message_origin
 from podium.appkeys import (
     KEY_BUS,
     KEY_STORE,
@@ -301,7 +301,7 @@ async def _insert_aggregated(store, bus, ctx: ActiveTurn, msg: AggregatedMessage
         session_id=ctx.session_id,
         message_id=msg.message_id,
         role=msg.role,
-        origin="agent",
+        origin=message_origin(msg.role, msg.human_input),
         subagent=msg.subagent,
         content_blocks=msg.content,
         content_text=msg.text,
@@ -317,7 +317,10 @@ async def _insert_aggregated(store, bus, ctx: ActiveTurn, msg: AggregatedMessage
             "frame": "message",
             "turn_id": ctx.turn_id,
             "message": msg.to_api(
-                id=row_id, turn_id=ctx.turn_id, session_id=ctx.session_id, origin="agent"
+                id=row_id,
+                turn_id=ctx.turn_id,
+                session_id=ctx.session_id,
+                origin=message_origin(msg.role, msg.human_input),
             ),
         },
     )
@@ -633,6 +636,7 @@ async def _apply_event(
             content=data.get("content"),
             ts=ts,
             synthetic=bool(data.get("synthetic_message_id")),
+            human_input=bool(data.get("human_input")),
         )
         if closed is not None:
             await _insert_aggregated(store, bus, ctx, closed)

@@ -285,9 +285,14 @@ turn 收尾后的形态：
   作答并继续执行），baton 识别后上报 `human_request_closed` 事件，podium
   撤掉等待态（job 回 `running`、清掉 `waiting_request` 并广播 job 帧），
   界面把该请求显示为「agent 已自行继续」；此后的提交同 409 `not_waiting`；
-- `agent_question` 的应答是「回答 agent 的提问」（透传）：不产生 origin=human
-  消息、不做契约校验、不参与转移判定（`verdict` 在这条路径上不参与）；
-  job 回到 `running`，要等 agent 自己收尾（`turn_finished`）才算完成；
+- `agent_question` 的应答是「回答 agent 的提问」（原样透传）：选项应答给
+  `choice`（必属选项），自由文本应答给 `text`（choice 空，2026-11-08 增补，
+  Issue #69；仅 kind=question 放行，多问题请求仍要求 `answers` 逐问作答）——
+  送达方式（直达应答或拒绝后同连接接续）由 baton 按请求形态分流，服务端
+  不感知；接续场景下事件流会出现一条带 `human_input` 标记的 user 消息
+  （落库为 origin=human，见 §4.2 消息条目）。不做契约校验、不参与转移
+  判定（`verdict` 在这条路径上不参与）；job 回到 `running`，要等 agent
+  自己收尾（`turn_finished`）才算完成；
 - `agent_question` 的拒绝（`{"decline": true}`，2026-11-05 增补）：决定以
   `action=decline` 透传给 baton，按协议文档 §7.1.3 的拒绝形态应答 agent——
   这是「选项给不出拒绝出路」时的唯一拒绝通路（如 zcode 对 ExitPlanMode
@@ -493,7 +498,7 @@ agent / thought / model）自动恢复成上次创建会话时选用的值，不
 | `GET /api/sessions/{sid}/turns` | 会话的 turn 列表（分页，创建时间倒序） |
 | `GET /api/sessions/{sid}/turns/{tid}` | turn 详情：status / stop_reason / exit_code / **agent** / **thought_level**（发布时指定的推理力度档位，NULL = 未指定）/ **model**（解析后的模型，单一 turn；编排 turn 恒 NULL——模型选择由步骤配置承载，Issue #21）/ created_at / started_at / finished_at / duration_ms / usage / error_code / error_message / baton_instance / baton_version / agent_session_id / prompt_summary / open_tool_calls / wait_kind / waiting_request（等待中才有值，见 §4.2f） |
 | `POST /api/sessions/{sid}/turns/{tid}/cancel` | 取消在途 turn → 202 `{"turn_id","cancel_via":"command"\|"sigterm"}`；终态 → 409 `turn_not_cancellable`。T3 多播：对该 turn 的全部在途上下文逐个处理——有活动 baton 连接走 `cancel_turn` 命令，无连接向进程发 SIGTERM（协议声明二者等价）；并行轮的多个在途分支一并终止。取消后带升级阶梯：只要回合还有存活的 baton 进程，先给 1 秒窗口等终态，未到则补发 SIGTERM 再等 1 秒，仍未收尾就 SIGKILL（进程被强杀后退出对账落 incomplete 终态）——取消命令与 SIGTERM 都可能被 agent 无声忽略（如 zcode 长回合对 session/stop 不生效），阶梯保证回合一定收尾；`cancel_via` 仍按最初手段上报，升级记录在服务端日志 |
-| `POST /api/sessions/{sid}/turns/{tid}/human-input` | 人工应答提交（C5 §4.2d / pause §4.2f）→ 按等待类型分流：`declared` 返回 202 `{"job_id","status":"completed"}`，body `{"text": "<意见全文>", "verdict": "<结论>"}`；`agent_question` 返回 202 `{"job_id","status":"running"}`，body `{"choice": "<选项>", "text": "<可选补充>"}`、多问题形态 body `{"answers": ["<每问一个选项>", …]}`（2026-11-05 增补：`waiting_request.questions` 数量 ≥ 2 时逐问作答，顺序与 questions 一致、每问必答且属于该问自己的选项；zcode 单问题也带 1 条 `questions`，仍按单问题 choice 应答——2026-11-06 修正；多问题请求拒绝单选 `choice` 形态——400，zcode 对多问题请求不认裸 answer，choice 送到底 turn 直接失败；answers 与整体 `text` 互斥——400）或拒绝形态 `{"decline": true}`（2026-11-05 增补，只允许提问类请求；决定以 action=decline 透传，按 baton 协议 §7.1.3 的拒绝形态应答 agent，choice / text / answers 恒空、与三者互斥）。校验：四个字段（choice / text / answers / decline）都没有 → 400；`declared` 路径 `text` 必填非空（400），声明 marker 契约的步骤 `verdict` 必填且 ∈ 枚举（400），未声明契约不允许 verdict（400）；`agent_question` 路径 `choice` 必填非空且属于该请求的选项（400），`text` 可选；无等待中的人工确认（重复 / 迟到提交）→ 409 `not_waiting`；turn 归属不符 → 404。`declared` 路径提交成功：text 全文物化为归因于 human job 的消息（role=user / origin=human），契约值直接取 verdict，引擎从该 job 接续推进（含进程重启后的 resume 路径）；`agent_question` 路径提交成功：答案透传给正在等待的 agent，job 回到 running，不物化消息 |
+| `POST /api/sessions/{sid}/turns/{tid}/human-input` | 人工应答提交（C5 §4.2d / pause §4.2f）→ 按等待类型分流：`declared` 返回 202 `{"job_id","status":"completed"}`，body `{"text": "<意见全文>", "verdict": "<结论>"}`；`agent_question` 返回 202 `{"job_id","status":"running"}`，body `{"choice": "<选项>", "text": "<可选补充>"}`、多问题形态 body `{"answers": ["<每问一个选项>", …]}`（2026-11-05 增补：`waiting_request.questions` 数量 ≥ 2 时逐问作答，顺序与 questions 一致、每问必答且属于该问自己的选项；zcode 单问题也带 1 条 `questions`，仍按单问题 choice 应答——2026-11-06 修正；多问题请求拒绝单选 `choice` 形态——400，zcode 对多问题请求不认裸 answer，choice 送到底 turn 直接失败；answers 与整体 `text` 互斥——400）或拒绝形态 `{"decline": true}`（2026-11-05 增补，只允许提问类请求；决定以 action=decline 透传，按 baton 协议 §7.1.3 的拒绝形态应答 agent，choice / text / answers 恒空、与三者互斥）。校验：四个字段（choice / text / answers / decline）都没有 → 400；`declared` 路径 `text` 必填非空（400），声明 marker 契约的步骤 `verdict` 必填且 ∈ 枚举（400），未声明契约不允许 verdict（400）；`agent_question` 路径选项应答要求 `choice` 非空且属于该请求的选项（400）；自由文本应答（`choice` 空、`text` 非空）仅 kind=question 放行、原样下发 baton 分流送达（2026-11-08 增补，Issue #69；多问题请求与授权类仍 400）；无等待中的人工确认（重复 / 迟到提交）→ 409 `not_waiting`；turn 归属不符 → 404。`declared` 路径提交成功：text 全文物化为归因于 human job 的消息（role=user / origin=human），契约值直接取 verdict，引擎从该 job 接续推进（含进程重启后的 resume 路径）；`agent_question` 路径提交成功：答案透传给正在等待的 agent，job 回到 running，不物化消息 |
 | `GET /api/sessions/{sid}/turns/{tid}/messages` | turn 历史（归一化消息，分页） |
 | `GET /api/sessions/{sid}/turns/{tid}/jobs/{job_id}[?include=prompt_history]` | job 详情（条目形态见 §4.2c）；**`?include=prompt_history` 才含 prompt_history**（纠正提示历史，W10），默认不含 |
 | `GET /api/sessions/{sid}/turns/{tid}/events?after_seq=&limit=` | 原始事件顺序翻页（排障 / 客户端补洞，以及进行中 turn 的断线重放）。条目 = `{seq, event_id, turn_id, session_id, event, ts, job_id, step_id, payload}`；**`step_id` 为事件所属 step（按 job 归属推导，NULL = turn 级事件）**。事件类型：baton 上报的 `session_started` / `message_chunk` / `message` / `message_end` / `tool_call` / `plan` / `usage` / `notice` / `human_request` / `session_title`（provider 侧会话标题，`{title, source, previous_title}`；服务端只在标题实际变更时应用并发 §7 的专用帧）/ `turn_finished` / `error`，加 podium 自生的 **`user_input`**（发布时写入，turn 的第一条事件，payload.data = `{text, blocks}`）与 **`final_response`**（终态写入时追加，completed 且回复非空才有，payload.data = `{text, status, stop_reason}`）。**工具调用没有独立端点**（2026-11-03 事件模型定稿）：事件是原子记录，客户端重放 `tool_call` 事件（payload.data 含完整快照与 raw）即可重建；**终态 turn 的记录装载不走这条接口**——见下面的 snapshot 端点（2026-11-04） |
@@ -516,7 +521,7 @@ agent / thought / model）自动恢复成上次创建会话时选用的值，不
 ```
 
 - `role` 三值：user / assistant / reasoning；`subagent` 保留子代理归属；
-- `origin=podium`：发布时记录的 user prompt；`origin=agent`：事件流聚合（个别 agent 会以 user 回显 prompt，baton 为它合成新 message_id——**两条并存、服务端不删除去重**，消费方按 origin 区分）；
+- `origin=podium`：发布时记录的 user prompt；`origin=human`：人工写的字——declared 路径物化的人工输入，以及事件流里带 `human_input` 标记的 user 消息（自由文本应答的接续原文，baton 协议 §7.1.7；2026-11-08 增补，Issue #69）；`origin=agent`：事件流聚合（个别 agent 会以 user 回显 prompt，baton 为它合成新 message_id——**两条并存、服务端不删除去重**，回显不带 `human_input`，消费方按 origin 区分）；
 - `ended_at: null` 表示未闭合（进程异常退出的兜底冲刷，消息不丢）；
 - `synthetic_message_id=true` 表示 message_id 为 baton 合成（agent 未直供）。
 

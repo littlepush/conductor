@@ -147,10 +147,16 @@ class Normalizer:
         """合成一条 role=user 的消息 chunk（自由文本应答的接续原文，§7.1.7）。
 
         走 _handle_chunk 的同一条通道：消息切换判定、合成 messageId、
-        block_index 记账全部复用——与 agent 主动发 user_message_chunk 的
-        归一形态完全一致，消费方无需区分来源。
+        block_index 记账全部复用。与 agent 主动发的 user_message_chunk（个别
+        agent 的 prompt 回显）的唯一区别是携带可选键 human_input=true——
+        server 据此把它标为 origin=human（人的字），回显维持 origin=agent
+        被消费方抑制（api.md 的 origin 区分契约）。
         """
-        update = {"sessionUpdate": "user_message_chunk", "content": {"type": "text", "text": text}}
+        update = {
+            "sessionUpdate": "user_message_chunk",
+            "content": {"type": "text", "text": text},
+            "human_input": True,
+        }
         return self._handle_chunk("user_message_chunk", update, turn)
 
     def _handle_chunk(self, kind: str, update: dict, turn: TurnContext) -> list[BatonEvent]:
@@ -212,6 +218,9 @@ class Normalizer:
             "content": content,  # MCP ContentBlock 原样透传（§2.7 保证 3）
             "synthetic_message_id": synthetic,
         }
+        if update.get("human_input"):
+            # §7.1.7 接续原文的标记：server 据此标 origin=human（仅 baton 合成）
+            data["human_input"] = True
         return [
             make_event(
                 EVENT_MESSAGE_CHUNK,

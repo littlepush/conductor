@@ -32,6 +32,21 @@ from dataclasses import dataclass, field
 # The terminal state set of tool calls (for the ended_at bookkeeping)
 
 
+def message_origin(role: str, human_input: bool = False) -> str:
+    """The origin of a stream-aggregated message (api.md message origin).
+
+    origin=human is reserved for the human's words delivered through the
+    event stream: the free-text answer follow-up chunk, baton protocol
+    §7.1.7, marked with the optional `human_input` key on message_chunk —
+    same semantics as the declared-path materialized human text, so consumers
+    can render user rows uniformly. Everything else from the stream is
+    origin=agent (the agent's own output; the rare prompt-echo user chunks
+    from some agents also arrive this way — unmarked, they keep origin=agent
+    and stay suppressed from rendering, see api.md).
+    """
+    return "human" if role == "user" and human_input else "agent"
+
+
 @dataclass
 class AggregatedMessage:
     """One closed message (the parameter carrier of store.insert_message)."""
@@ -44,6 +59,9 @@ class AggregatedMessage:
     text: str
     started_at: str
     ended_at: str | None
+    # The human_input mark of the first chunk (baton §7.1.7 continuation
+    # original text): decides origin at insert / frame time (see message_origin)
+    human_input: bool = False
 
     def to_api(self, *, id: int, turn_id: str, session_id: str, origin: str) -> dict:
         """The aggregated row -> the API/push frame shape (same as a history endpoint entry, §7.2)."""
@@ -73,6 +91,7 @@ class _Buffer:
     synthetic: bool
     started_at: str
     blocks: dict[int, dict] = field(default_factory=dict)
+    human_input: bool = False
 
     @property
     def key(self) -> tuple[str, str, str | None]:
@@ -114,8 +133,13 @@ class TurnAggregator:
         content: dict,
         ts: str,
         synthetic: bool,
+        human_input: bool = False,
     ) -> AggregatedMessage | None:
-        """Feed one message_chunk; returns the closed old message on a key switch (None otherwise)."""
+        """Feed one message_chunk; returns the closed old message on a key switch (None otherwise).
+
+        human_input is the §7.1.7 continuation mark (first chunk of the message
+        decides; carried onto the closed row for origin labeling).
+        """
         key = (message_id, role, subagent)
         closed: AggregatedMessage | None = None
         if self._buf is not None and key != self._buf.key:
@@ -127,6 +151,7 @@ class TurnAggregator:
                 subagent=subagent,
                 synthetic=synthetic,
                 started_at=ts,
+                human_input=human_input,
             )
         # The common path: write this chunk into the current buffer (after a switch, this chunk belongs to the new message)
         try:
@@ -204,4 +229,5 @@ class TurnAggregator:
             text=text,
             started_at=buf.started_at,
             ended_at=ts,
+            human_input=buf.human_input,
         )
