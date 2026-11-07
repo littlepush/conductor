@@ -39,7 +39,7 @@ function statusLine(session: SessionItem): { text: string; color: string; wait: 
   if (status === "running" || status === "pending") {
     return { text: "RUNNING", color: "var(--accent)", wait: false };
   }
-  if (status === "waiting_human") {
+  if (status === "waiting_human" || session.waiting_human) {
     return { text: "WAITING HUMAN", color: "var(--warn)", wait: true };
   }
   return null;

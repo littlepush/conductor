@@ -313,8 +313,10 @@ class Store:
 
     async def list_sessions(
         self, limit: int, offset: int, query: str | None = None
-    ) -> tuple[list[tuple[dict[str, Any], dict[str, Any] | None, str | None, str | None]], int]:
-        """The session list (in reverse insertion order), returning (the current page [(session row, the in-flight turn row or None, the latest turn status or None, the latest turn created_at or None)], the total).
+    ) -> tuple[
+        list[tuple[dict[str, Any], dict[str, Any] | None, str | None, str | None, bool]], int
+    ]:
+        """The session list (in reverse insertion order), returning (the current page [(session row, the in-flight turn row or None, the latest turn status or None, the latest turn created_at or None, whether the in-flight turn is waiting for a human)], the total).
 
         query is the server-side global search (title / session_id substring
         match, case-insensitive for ASCII via SQLite LIKE's default collation):
@@ -335,7 +337,12 @@ class Store:
         falls back to green"; the created_at is the publish time of the newest
         turn (set when the turn row is created, not refreshed by terminal
         writes) — the frontend sidebar sorts sessions by it as the "last
-        activity" key.
+        activity" key. The waiting flag is true when the in-flight turn has a
+        waiting_human step job (a human confirmation pause: the turn row stays
+        running during the wait, so the status columns alone cannot show it —
+        the frontend sidebar dot needs this to tell "waiting for you" from
+        "working"); it is one more batch IN query over the page's in-flight
+        turn ids, keeping the list one round-trip.
         """
         # LIKE 通配符（% _ \）在用户输入里按字面量处理（ESCAPE '\'），避免 "100%" 这类搜索词变成任意匹配
         like_params: tuple[str, ...] = ()
@@ -390,8 +397,26 @@ class Store:
                 for row in await cursor.fetchall():
                     turn_row = _row_to_dict(row, cursor)
                     actives[turn_row["turn_id"]] = turn_row
+        # 同页批量查「等待人工」标记：在途 turn 存在 waiting_human 的 step job 即置位
+        # （turn 行在等待期间保持 running，状态列表达不出等待；侧栏圆点靠它区分等待与执行）。
+        # 与 get_waiting_human_job 同一口径（kind='step'，含普通 turn 的隐式 _main job）。
+        waiting_turn_ids: set[str] = set()
+        if wanted:
+            marks = ", ".join("?" * len(wanted))
+            async with self._conn.execute(
+                f"SELECT DISTINCT turn_id FROM jobs WHERE turn_id IN ({marks})"
+                " AND kind = 'step' AND status = 'waiting_human'",
+                wanted,
+            ) as cursor:
+                waiting_turn_ids = {row[0] for row in await cursor.fetchall()}
         pairs = [
-            (session, actives.get(turn_id), last_turn_status, last_turn_created_at)
+            (
+                session,
+                actives.get(turn_id),
+                last_turn_status,
+                last_turn_created_at,
+                turn_id in waiting_turn_ids,
+            )
             for session, turn_id, last_turn_status, last_turn_created_at in zip(
                 sessions, active_turn_ids, last_turn_statuses, last_turn_created_ats, strict=True
             )
@@ -985,6 +1010,20 @@ class Store:
         ) as cursor:
             row = await cursor.fetchone()
         return _row_to_dict(row, cursor) if row is not None else None
+
+    async def turn_is_waiting_human(self, turn_id: str) -> bool:
+        """在途 turn 是否有等待人工的 step job（会话详情 waiting_human 字段的读数）。
+
+        与 get_waiting_human_job 同一口径（kind='step'，含普通 turn 的隐式 _main
+        job——agent_question 等待就落在它上面）；turn 行在等待期间保持 running，
+        状态列表达不出等待，侧栏圆点靠这个标记区分「等你交互」与「执行中」。
+        """
+        async with self._conn.execute(
+            "SELECT 1 FROM jobs WHERE turn_id = ? AND kind = 'step'"
+            " AND status = 'waiting_human' LIMIT 1",
+            (turn_id,),
+        ) as cursor:
+            return await cursor.fetchone() is not None
 
     async def complete_human_job(
         self, job_id: str, *, output_json: str | None, finished_at: str

@@ -74,6 +74,22 @@ describe("sessionDot · last_turn_status 服务端权威口径（Issue #12）", 
     expect(sessionDot(makeSessionWithLastStatus("waiting_human"), false)).toBe("wait");
   });
 
+  it("waiting_human 字段（服务端等待读数）命中 → wait：等待期间 turn 行保持 running", () => {
+    // 生产实证（2026-11-08）：等待中的会话 last_turn_status 仍是 running（等待是 job
+    // 级状态，api.md §4.3），waiting_human 字段是等待态的服务端读数
+    const waiting = { ...makeSessionWithLastStatus("running"), waiting_human: true };
+    expect(sessionDot(waiting, false)).toBe("wait");
+    // 老服务端口径（无 last_turn_status）：active_turn 快照 + waiting_human 字段同样命中
+    const legacy = { ...makeSession({ status: "running" }), waiting_human: true };
+    expect(sessionDot(legacy, false)).toBe("wait");
+    // 显式 false / 缺省不命中，维持 warn
+    expect(sessionDot({ ...makeSessionWithLastStatus("running"), waiting_human: false }, false)).toBe("warn");
+  });
+
+  it("waiting_human 字段不覆盖终态：failed + 陈旧标记 → err", () => {
+    expect(sessionDot({ ...makeSessionWithLastStatus("failed"), waiting_human: true }, false)).toBe("err");
+  });
+
   it("在途时与 active_turn 快照一致（双口径对齐）", () => {
     const session = makeSessionWithLastStatus("running", { status: "running" });
     expect(session.active_turn?.status).toBe("running");

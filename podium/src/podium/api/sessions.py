@@ -133,8 +133,9 @@ async def list_sessions(request: web.Request) -> web.Response:
             active_turn=active,
             last_turn_status=last_turn_status,
             last_turn_created_at=last_turn_created_at,
+            waiting_human=waiting_human,
         )
-        for row, active, last_turn_status, last_turn_created_at in rows
+        for row, active, last_turn_status, last_turn_created_at, waiting_human in rows
     ]
     return web.json_response({"items": items, "total": total})
 
@@ -150,6 +151,7 @@ async def get_session(request: web.Request) -> web.Response:
     queued_count = await store.count_queued_tasks(session_id)
     last_turn_status = await store.get_last_turn_status(session_id)
     last_turn_created_at = await store.get_last_turn_created_at(session_id)
+    waiting_human = bool(active) and await store.turn_is_waiting_human(active["turn_id"])
     return web.json_response(
         session_to_api(
             row,
@@ -157,6 +159,7 @@ async def get_session(request: web.Request) -> web.Response:
             last_turn_status=last_turn_status,
             last_turn_created_at=last_turn_created_at,
             queued_count=queued_count,
+            waiting_human=waiting_human,
         )
     )
 
@@ -194,6 +197,7 @@ async def rename_session(request: web.Request) -> web.Response:
     queued_count = await store.count_queued_tasks(session_id)
     last_turn_status = await store.get_last_turn_status(session_id)
     last_turn_created_at = await store.get_last_turn_created_at(session_id)
+    waiting_human = bool(active) and await store.turn_is_waiting_human(active["turn_id"])
     return web.json_response(
         session_to_api(
             row,
@@ -201,6 +205,7 @@ async def rename_session(request: web.Request) -> web.Response:
             last_turn_status=last_turn_status,
             last_turn_created_at=last_turn_created_at,
             queued_count=queued_count,
+            waiting_human=waiting_human,
         )
     )
 

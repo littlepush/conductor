@@ -26,6 +26,7 @@ def session_to_api(
     last_turn_status: str | None = None,
     last_turn_created_at: str | None = None,
     queued_count: int | None = None,
+    waiting_human: bool = False,
 ) -> dict[str, Any]:
     """Session row -> the API shape.
 
@@ -38,7 +39,11 @@ def session_to_api(
     turn — same reading for the list and the detail); queued_count: the
     number of queued tasks (only the session detail passes a real value —
     the list scenario defaults to None and does not output the field,
-    avoiding fake data that is constantly 0 on every item).
+    avoiding fake data that is constantly 0 on every item); waiting_human:
+    the in-flight turn is waiting for a human (a waiting_human step job;
+    the turn row stays running during the wait, so the status alone cannot
+    show it — the frontend sidebar dot reads it to render the waiting ring;
+    only output when true, an absent field means not waiting).
     """
     result = dict(row)
     result["active_turn"] = turn_to_api(active_turn) if active_turn else None
@@ -46,6 +51,8 @@ def session_to_api(
     result["last_turn_created_at"] = last_turn_created_at
     if queued_count is not None:
         result["queued_count"] = queued_count
+    if waiting_human:
+        result["waiting_human"] = True
     return result
 
 

@@ -50,8 +50,11 @@ export function sessionDot(session: SessionItem | null, isDraft: boolean, unread
     } else if (status === "cancelled") {
       // 用户主动取消：终态且无后续活动，绿色（有活动）不再适用，改灰色
       dot = "dim";
-    } else if (status === "waiting_human") {
-      // 等待人工：橙色空心圆环 + 呼吸动画（wait），与在途实心橙点区分
+    } else if (status === "waiting_human" || session.waiting_human) {
+      // 等待人工：橙色空心圆环 + 呼吸动画（wait）。turn 行在等待期间保持 running，
+      // 状态列读不出等待（2026-11-08 实证：等待中的会话 last_turn_status 仍是
+      // running，圆环一直不出现），waiting_human 字段（在途 turn 有 waiting_human
+      // 的 step job，api.md §4.3）是等待态的服务端读数
       dot = "wait";
     } else if (status) {
       // pending / running：在途实心橙点

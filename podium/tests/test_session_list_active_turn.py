@@ -4,6 +4,9 @@ Covers:
 - the three active_turn shapes of a list item: null when nothing is in flight / a full serialization
   snapshot when in flight (prompt_json / template_json not returned) / waiting-human (the in-flight turn
   carries a waiting_human job and the snapshot is still given);
+- the waiting_human field (2026-11-08): true only on the in-flight session whose turn carries a
+  waiting_human step job (list and detail same reading; absent on idle / in-flight-not-waiting /
+  terminal sessions);
 - a terminal turn does not count as in flight (only pending / running);
 - the two updated_at refresh points: turn publish (both the simple and the orchestrated publish paths)
   and turn final-state write (the TurnManager._finalize and Engine._finalize_turn paths); rename not
@@ -103,12 +106,19 @@ async def test_list_sessions_active_turn_shapes(podium_config) -> None:
             status="completed",
             created_at=now_ts(),
         )
-        async with (
-            aiohttp.ClientSession() as session,
-            session.get(f"{pod.base_url}/api/sessions?limit=50") as resp,
-        ):
-            assert resp.status == 200
-            body = await resp.json()
+        async with aiohttp.ClientSession() as session:
+            async with session.get(f"{pod.base_url}/api/sessions?limit=50") as resp:
+                assert resp.status == 200
+                body = await resp.json()
+            # 详情同口径：等待中的会话详情同样带 waiting_human；在途非等待不带
+            async with session.get(f"{pod.base_url}/api/sessions/{sid_waiting}") as resp:
+                assert resp.status == 200
+                detail = await resp.json()
+            assert detail["waiting_human"] is True
+            async with session.get(f"{pod.base_url}/api/sessions/{sid_running}") as resp:
+                assert resp.status == 200
+                detail_running = await resp.json()
+            assert "waiting_human" not in detail_running
         assert body["total"] == 4
         # descending insertion order unchanged
         assert [item["session_id"] for item in body["items"]] == [
@@ -132,6 +142,12 @@ async def test_list_sessions_active_turn_shapes(podium_config) -> None:
         assert "template_json" not in active
         # waiting-human: the in-flight turn snapshot is still given (the waiting state is carried by the job's wait_kind)
         assert items[sid_waiting]["active_turn"]["turn_id"] == "tn_wait"
+        # waiting_human 字段（侧栏等待圆环的服务端读数）：只有等待中的在途会话为 true，
+        # 其余（无在途 / 在途非等待 / 终态）不出现该字段
+        assert items[sid_waiting]["waiting_human"] is True
+        assert "waiting_human" not in items[sid_running]
+        assert "waiting_human" not in items[sid_idle]
+        assert "waiting_human" not in items[sid_terminal]
         # a terminal turn does not count as in flight
         assert items[sid_terminal]["active_turn"] is None
 

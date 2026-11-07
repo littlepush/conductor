@@ -160,7 +160,9 @@ function DrawerGroup({
             const isCurrent = currentServerId === group.server.id && currentSid === item.session_id;
             const dot = sessionDot(item, false);
             const activeStatus = item.active_turn?.status ?? null;
-            const waiting = activeStatus === "waiting_human";
+            // 等待读数：快照 status 或 waiting_human 字段（turn 行在等待期间保持
+            // running，状态列读不出等待，api.md §4.3）
+            const waiting = activeStatus === "waiting_human" || item.waiting_human === true;
             return (
               <div
                 key={item.session_id}

@@ -228,6 +228,13 @@ export interface SessionItem {
    * 老版本 podium 不返回该字段（undefined），排序退回打开时间作为备用。
    */
   last_turn_created_at?: string | null;
+  /**
+   * 在途 turn 正在等待人工（api.md §4.3：存在 waiting_human 状态的 step job 时为
+   * true，缺省表示否）。turn 行在等待期间保持 running，状态列表达不出等待，圆点的
+   * 等待圆环（wait）以这个字段为服务端读数；老版本 podium 不返回该字段（undefined）
+   * 时等待态不可见，圆点退回在途实心橙点。
+   */
+  waiting_human?: boolean;
 }
 
 /** 会话详情（比列表项多 queued_count，api.md §4.3）。 */

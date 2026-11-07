@@ -96,7 +96,9 @@ function StatusText({ session }: { server: ServerEntry; session: SessionDetail |
   if (active.status === "running" || active.status === "pending") {
     return <span className={styles.subRun}>· RUNNING {formatElapsed(elapsedMs ?? 0)}</span>;
   }
-  if (active.status === "waiting_human") {
+  // 等待读数：快照 status 或 waiting_human 字段（turn 行在等待期间保持 running，
+  // 状态列读不出等待，api.md §4.3）
+  if (active.status === "waiting_human" || session.waiting_human === true) {
     return (
       <span className={styles.subWarn}>
         <span className={styles.statusWaitDot} aria-hidden="true" />· WAITING HUMAN {formatElapsed(elapsedMs ?? 0)}
