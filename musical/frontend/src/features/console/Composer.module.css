@@ -170,6 +170,25 @@
   color: var(--text-dim);
 }
 
+/* ---------- contenteditable 编辑器（设计方案 v2 §4.3）----------
+   替代 v1 的 textarea 承载行内技能节点。排版与 .input 完全一致（flex / 字体 /
+   行高 / 内边距 / min-height），差异仅在：pre-wrap 渲染手工插入的 "\n" 换行
+   节点；空态占位用 data-empty::before 实现；子树由 ComposerInput 程序化管理
+   （文本节点 + 换行 + 技能节点，无块级元素）。 */
+
+.editor {
+  white-space: pre-wrap;
+  word-break: break-word;
+  cursor: text;
+}
+
+.editor[data-empty="true"]::before {
+  content: attr(data-placeholder);
+  color: var(--text-dim);
+  pointer-events: none;
+  display: block;
+}
+
 .inputActions {
   flex: none;
   display: flex;
@@ -242,13 +261,34 @@
   background: var(--err-soft);
 }
 
-/* ---------- 技能分词 chip（设计方案 §4.3）----------
-   复用附件 chip 规格（.attachChip），图标 accent 色；文本是唯一事实来源，
-   chip 只是渲染结果，无独立状态。 */
+/* ---------- 行内技能节点（设计方案 v2 §4.3）----------
+   contenteditable 输入框内的真行内节点：sparkles 图标 + accent 文字 +
+   pill 底色，contenteditable=false（退格整体删除）。draft.text 是唯一
+   事实来源，节点只是序列化回 "/技能名" 的渲染结果。 */
 
-.skillChipIcon {
+.skillToken {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  margin: 0 1px;
+  padding: 0 6px;
+  border-radius: var(--radius-pill);
+  background: var(--accent-soft);
   color: var(--accent);
+  font-family: var(--font-mono);
+  font-size: 0.92em;
+  line-height: 1.6;
+  vertical-align: baseline;
+  user-select: all;
+  cursor: default;
+}
+
+.skillTokenIcon {
   flex: none;
+}
+
+.skillTokenName {
+  font-weight: 700;
 }
 
 /* ---------- 技能候选弹层（设计方案 §4.6）----------

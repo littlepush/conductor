@@ -1,17 +1,19 @@
-// 输入框技能分词（设计方案《Musical 输入框斜杠选择 skill》§4.3）：
-// draft.text 是唯一事实来源——选中技能 = 往文本写入 "/技能名 "，标签（chip）只是
-// 文本首个分词命中技能清单后的渲染结果，不是独立的草稿状态。本文件的纯函数是
-// 分词解析 / 插入 / 移除 / 弹层候选过滤与分组的单一判定来源，供 Composer 渲染
-// chip、弹层交互与未来其他位置（如时间线）复用。
+// 输入框技能分词（设计方案 v2《输入框行内技能标签》§4.3）：
+// draft.text 是唯一事实来源——技能以 "/技能名 " 纯文本形态存在于消息里，
+// 输入框内的行内节点只是渲染结果。本文件的纯函数是「分词扫描」与「弹层
+// 候选过滤 / 分组」的单一判定来源，供 ComposerInput 渲染行内节点、baton
+// 翻译层（同一定义：空白分隔、整词精确命中）与弹层交互复用。
 //
-// 解析规则：取文本第一个空白分隔分词（正则 ^\/(\S+)），名字对技能清单做区分
-// 大小写的精确匹配。/etc/hosts、打了一半的 /how-to 都不命中，按普通文本处理。
+// 分词定义（与 baton skill_token.py 完全一致）：以空白分隔的连续字符；
+// 整词精确命中技能清单才算技能分词——/etc/hosts、打了一半的 /how-to、
+// 紧邻标点的 /name, 都不命中，按普通文本处理。
 
 import type { MetadataProviderEntry, MetadataSkillEntry } from "../../lib/api/types";
 
-/** 技能分词解析结果：name 是命中的技能名，end 是分词在文本中的结束下标（不含）。 */
-export interface SkillTokenInfo {
+/** 技能分词扫描结果：name 是命中的技能名，[start, end) 是文本中的字符区间。 */
+export interface SkillTokenSpan {
   name: string;
+  start: number;
   end: number;
 }
 
@@ -30,29 +32,22 @@ export interface SkillMenuGroup {
 export const SKILL_QUERY_MAX_ITEMS = 30;
 
 /**
- * 解析文本首个分词是否命中技能清单：
- * - PROVIDER 已选时清单传该 provider 的技能名，未选时传全部 provider 的并集；
- * - 命中返回 {name, end}，未命中（含文本为空 / 首分词不以 / 开头）返回 null。
+ * 扫描文本中所有命中的技能分词（按出现顺序）。渲染面（输入框行内节点）
+ * 与执行面（baton 翻译）共用这一定义：多分词共存合法，逐个渲染 / 逐个翻译。
  */
-export function parseSkillToken(text: string, names: Set<string>): SkillTokenInfo | null {
-  const match = /^\/(\S+)/.exec(text);
-  if (!match) {
-    return null;
+export function scanSkillTokens(text: string, names: Set<string>): SkillTokenSpan[] {
+  const spans: SkillTokenSpan[] = [];
+  for (const match of text.matchAll(/\S+/g)) {
+    const token = match[0];
+    if (!token.startsWith("/")) {
+      continue;
+    }
+    const name = token.slice(1);
+    if (names.has(name)) {
+      spans.push({ name, start: match.index, end: match.index + token.length });
+    }
   }
-  const name = match[1];
-  return names.has(name) ? { name, end: match[0].length } : null;
-}
-
-/** 选中候选：把文本首个分词（用户正在输入的 /过滤词）替换为规范的 "/技能名 "。 */
-export function insertSkillToken(text: string, name: string): string {
-  const replaced = /^[^\s]+/.test(text) ? text.replace(/^[^\s]+/, "") : text;
-  return `/${name} ${replaced}`;
-}
-
-/** 移除技能分词：从文本头部删掉 "/技能名" 及紧随的一个空格，其余文本不动。 */
-export function removeSkillToken(text: string, name: string): string {
-  const escaped = name.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
-  return text.replace(new RegExp(`^/${escaped}( |$)`), "");
+  return spans;
 }
 
 /**

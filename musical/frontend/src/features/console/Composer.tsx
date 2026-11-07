@@ -1,4 +1,4 @@
-import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useNavigate } from "react-router";
 
@@ -29,8 +29,6 @@ import {
   buildTurnParams,
   ensurePastedFileName,
   findOversizedFiles,
-  inputMaxHeight,
-  inputMinHeight,
   SELECT_NONE_OPTION,
   selectDisabled,
   sendButtonState,
@@ -38,15 +36,13 @@ import {
   uploadLimitMessage,
 } from "./sendLogic";
 import styles from "./Composer.module.css";
+import { ComposerInput, type ComposerInputHandle } from "./ComposerInput";
 import { SkillMenu } from "./SkillMenu";
 import {
   buildSkillItems,
   filterSkillItems,
   groupSkillItems,
-  insertSkillToken,
   moveSkillActive,
-  parseSkillToken,
-  removeSkillToken,
   type SkillMenuItem,
 } from "./skillToken";
 
@@ -98,15 +94,9 @@ export function Composer({ server, session, draftKey }: ComposerProps) {
   const [inlineError, setInlineError] = useState<string | null>(null);
   const [voiceHint, setVoiceHint] = useState(false);
   const fileInputRef = useRef<HTMLInputElement>(null);
-  const textareaRef = useRef<HTMLTextAreaElement>(null);
-  // 输入盒浮动滚动条（design-spec §三：只有拇指没有轨道，滚动或悬停时淡入，
-  // 停止约 1 秒后淡出；规格与 components/ScrollViewport 同——文本域自身就是
-  // 滚动容器，不能直接套 ScrollViewport 的 div 结构，这里单独实现同规格拇指）
-  const inputThumbRef = useRef<HTMLDivElement>(null);
-  const inputFadeTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
-  const inputDragging = useRef<{ startY: number; startScrollTop: number } | null>(null);
-  const [inputThumbVisible, setInputThumbVisible] = useState(false);
-  const [inputHovering, setInputHovering] = useState(false);
+  // 富文本输入载体（contenteditable，行内技能节点的宿主；自动长高与浮动
+  // 滚动拇指随载体迁入 ComposerInput，Composer 只负责弹层状态与发送路由）
+  const composerInputRef = useRef<ComposerInputHandle>(null);
   // 焦点记忆（方案 §4.5 / G13）：焦点在输入区时记 true；blur 时若焦点只是
   // 挪到本实例内的其它控件（下拉 / 按钮）记 false，挪到实例外（点侧栏切实例）
   // 则保留 true——切回该实例时把焦点送回输入框，光标位置与选中范围随
@@ -194,29 +184,25 @@ const fixtureTemplates = fx.kind === "on" ? (Array.isArray(fx.data.templates) ? 
     return base.concat(list.map((t) => ({ value: t.name, label: t.name })));
   }, [fixtureTemplates, templatesQuery.data]);
 
-  // ---------- 技能分词（/ 选择，设计方案《Musical 输入框斜杠选择 skill》）----------
-  // draft.text 是唯一事实来源：选中技能 = 往文本写入 "/技能名 "，chip 只是首个
-  // 分词命中技能清单后的渲染结果（解析规则见 skillToken.ts），没有独立的草稿
-  // 状态——队列任务「编辑」原文回填后 chip 自然重现。候选与解析都随 PROVIDER
-  // 收窄：已选 = 该 provider 的 skills；未选 = 全部 ok provider 的并集（选中
-  // 候选时联动设置 PROVIDER）。编排模式（TEMPLATE ≠ none）不触发弹层：编排
-  // 输入由模板步骤约定承载；分词渲染与 baton 执行期翻译不分模式。
+  // ---------- 技能分词（/ 选择，设计方案 v2《输入框行内技能标签》）----------
+  // draft.text 是唯一事实来源：选中技能 = 在光标处插入行内技能节点，节点
+  // 序列化回 "/技能名 " 原文（载体见 ComposerInput；解析规则见 skillToken.ts）
+  // ——队列任务「编辑」原文回填后节点自然重现。触发面为**任意分词开头**：
+  // 光标前是空白（或文本起点）时键入 / 即弹层（v1 只允许文本开头，v2 放开）。
+  // 候选与命中都随 PROVIDER 收窄：已选 = 该 provider 的 skills；未选 = 全部
+  // ok provider 的并集（选中候选时联动设置 PROVIDER）。编排模式（TEMPLATE ≠
+  // none）不触发弹层：编排输入由模板步骤约定承载；分词渲染与 baton 执行期
+  // 翻译不分模式。
   const [skillMenuOpen, setSkillMenuOpen] = useState(false);
   const [skillActive, setSkillActive] = useState(0);
+  // 当前分词的过滤词（"/" 之后的字符），由 ComposerInput 在输入 / 光标移动
+  // 时上报（v1 从整段文本派生；v2 弹层跟随光标所在分词，必须是显式状态）
+  const [skillQuery, setSkillQuery] = useState("");
   const skillItems = useMemo(
     () => buildSkillItems(providers, draft.provider),
     [providers, draft.provider],
   );
   const skillNames = useMemo(() => new Set(skillItems.map((item) => item.name)), [skillItems]);
-  const skillToken = useMemo(
-    () => parseSkillToken(draft.text, skillNames),
-    [draft.text, skillNames],
-  );
-  const skillTokenSource =
-    skillToken === null
-      ? null
-      : (skillItems.find((item) => item.name === skillToken.name)?.source ?? null);
-  const skillQuery = skillMenuOpen && draft.text.startsWith("/") ? draft.text.slice(1) : "";
   const filteredSkillItems = useMemo(
     () => filterSkillItems(skillItems, skillQuery),
     [skillItems, skillQuery],
@@ -358,35 +344,86 @@ const fixtureTemplates = fx.kind === "on" ? (Array.isArray(fx.data.templates) ? 
   // ---------- 技能弹层交互 ----------
   const closeSkillMenu = (clearTemp: boolean) => {
     setSkillMenuOpen(false);
-    // Esc = 放弃选择：文本还是未确认的过滤段（整段 /词）时清空；否则文本不动
-    if (clearTemp && /^\/\S*$/.test(draft.text)) {
-      patchDraft({ text: "" });
+    // Esc = 放弃选择：只删光标所在的未确认 "/过滤词" 分词，其余文本保留
+    // （v2 弹层跟随光标所在分词，不再整段清空——多分词场景下尤其必要）
+    if (clearTemp) {
+      composerInputRef.current?.deleteSlashToken();
     }
   };
   const pickSkill = (item: SkillMenuItem) => {
-    // PROVIDER 未选时联动设为技能所属 provider（技能只有发到拥有它的 agent
-    // 才可能生效，选中即表达了意图）；已选时不动下拉
-    patchDraft({
-      text: insertSkillToken(draft.text, item.name),
-      provider: draft.provider ?? item.provider,
-    });
+    // 光标处 "/过滤词" 替换为行内技能节点（ComposerInput 序列化回原文后
+    // 自动经 onChange 写回 draft.text）；PROVIDER 未选时联动设为技能所属
+    // provider（技能只有发到拥有它的 agent 才可能生效，选中即表达了意图）
+    composerInputRef.current?.replaceTokenWithSkill(item.name);
+    patchDraft({ provider: draft.provider ?? item.provider });
     setSkillMenuOpen(false);
-    const el = textareaRef.current;
-    if (el) {
-      // 受控值经 store 回流后光标可能停在中途；下一帧把光标钉到末尾
-      requestAnimationFrame(() => {
-        el.focus();
-        el.setSelectionRange(el.value.length, el.value.length);
-      });
-    }
+    composerInputRef.current?.focus();
   };
-  const removeSkill = () => {
-    if (skillToken === null) {
+  /** ComposerInput 上报光标处 "/分词" 过滤词：null = 不在分词形态 → 收起弹层。 */
+  const handleSlashToken = (query: string | null) => {
+    if (!skillMenuOpen) {
       return;
     }
-    // × 移除 = 从文本头部删掉该分词（含紧随空格），其余文本不动
-    patchDraft({ text: removeSkillToken(draft.text, skillToken.name) });
-    textareaRef.current?.focus();
+    if (query === null) {
+      setSkillMenuOpen(false);
+      return;
+    }
+    setSkillQuery(query);
+  };
+  // 弹层打开期间光标所在分词消失（点击别处 / 方向键跳出）→ 收起；无需额外
+  // 监听 selectionchange——ComposerInput 在 menuOpen 时自带该监听并走同一回调
+  const handleInputKeyDown = (event: React.KeyboardEvent<HTMLDivElement>) => {
+    const composing = event.nativeEvent.isComposing;
+    // 弹层打开期间：↑↓ 移动高亮（首尾循环）、Enter/Tab 选中、Esc 放弃并删
+    // 当前未确认 "/过滤词" 分词、空格放弃但保留文本（用户可能就想输入 /
+    // 开头的路径，如 /etc/hosts）
+    if (skillMenuOpen && !composing) {
+      if (event.key === "ArrowDown") {
+        event.preventDefault();
+        setSkillActive((index) => moveSkillActive(index, 1, filteredSkillItems.length));
+        return;
+      }
+      if (event.key === "ArrowUp") {
+        event.preventDefault();
+        setSkillActive((index) => moveSkillActive(index, -1, filteredSkillItems.length));
+        return;
+      }
+      if (event.key === "Enter" || event.key === "Tab") {
+        event.preventDefault();
+        const item = filteredSkillItems[skillActive];
+        if (item) {
+          pickSkill(item);
+        }
+        return;
+      }
+      if (event.key === "Escape") {
+        event.preventDefault();
+        closeSkillMenu(true);
+        return;
+      }
+      if (event.key === " ") {
+        setSkillMenuOpen(false);
+        return;
+      }
+    }
+    // 触发（v2 定稿）：光标处于分词边界（文本起点或空白之后）键入 / 即弹层，
+    // 消息正文中途也能触发；编排模式不弹层；不拦截按键，让 / 正常落入编辑器
+    if (
+      event.key === "/" &&
+      draft.template === null &&
+      !composing &&
+      composerInputRef.current?.caretAtTokenBoundary()
+    ) {
+      setSkillMenuOpen(true);
+      setSkillQuery("");
+      setSkillActive(0);
+      return;
+    }
+    // 输入法选词回车 isComposing 为 true，不能当发送键（否则选词变发送）
+    if (event.key === "Enter" && !event.shiftKey && !composing) {
+      event.preventDefault();
+      handleSend();
+    }
   };
 
   // 点击弹层外 = 关闭弹层、文本保留（不打断思路）；弹层渲染在 composerRef
@@ -433,105 +470,6 @@ const fixtureTemplates = fx.kind === "on" ? (Array.isArray(fx.data.templates) ? 
       });
   };
 
-  // ---------- 输入盒自动长高 ----------
-  // 默认三行（MIN_INPUT_LINES，2026-11-03 用户决策），上限 5 行
-  // （MAX_INPUT_LINES，走查批 E 用户决策）：内容超出三行继续长高，超出五行
-  // 盒高封定、滚轮滚动。line-height 与上下内边距从计算样式取，密度切换也正确。
-  // 文本变化（打字 / 草稿回填 / 发送清空）后经下方 layout effect 重算——
-  // 发送清空后盒高回落到默认三行，不再保留上次的长高。
-
-  // ---------- 输入盒浮动拇指（design-spec §三，与 ScrollViewport 同规格） ----------
-  // 普通函数而非 useCallback：React Compiler 无法保留这里的手动 memoization
-  // （preserve-manual-memoization 报错），函数只碰 ref 与 DOM，每次渲染重建无开销。
-  const syncInputThumb = () => {
-    const el = textareaRef.current;
-    const thumb = inputThumbRef.current;
-    if (!el || !thumb) {
-      return;
-    }
-    if (el.scrollHeight <= el.clientHeight) {
-      thumb.style.display = "none";
-      return;
-    }
-    thumb.style.display = "block";
-    const trackHeight = el.clientHeight - 4; /* 上下各留 2px 内缩 */
-    const ratio = el.clientHeight / el.scrollHeight;
-    const thumbHeight = Math.max(24, trackHeight * ratio);
-    const maxScroll = el.scrollHeight - el.clientHeight;
-    const top = 2 + (el.scrollTop / maxScroll) * (trackHeight - thumbHeight);
-    thumb.style.height = `${thumbHeight}px`;
-    thumb.style.top = `${top}px`;
-  };
-
-  const revealInputThumb = () => {
-    if (inputFadeTimer.current) {
-      clearTimeout(inputFadeTimer.current);
-    }
-    setInputThumbVisible(true);
-    inputFadeTimer.current = setTimeout(() => setInputThumbVisible(false), 1000);
-  };
-
-  // 文本变化（打字 / 草稿回填 / 发送清空）后重算盒高与拇指
-  useLayoutEffect(() => {
-    const el = textareaRef.current;
-    if (!el) {
-      return;
-    }
-    el.style.height = "0";
-    const computed = window.getComputedStyle(el);
-    const lineHeight = Number.parseFloat(computed.lineHeight);
-    const padY =
-      (Number.parseFloat(computed.paddingTop) + Number.parseFloat(computed.paddingBottom)) || 0;
-    const lh = Number.isFinite(lineHeight) ? lineHeight : 19.5;
-    el.style.height = `${Math.max(
-      inputMinHeight(lh, padY),
-      Math.min(el.scrollHeight, inputMaxHeight(lh, padY)),
-    )}px`;
-    syncInputThumb();
-  }, [draft.text]);
-
-  // 尺寸或内容变化时重新计算拇指（字体加载完也会触发一次）
-  useEffect(() => {
-    const el = textareaRef.current;
-    if (!el) {
-      return;
-    }
-    syncInputThumb();
-    const observer = new ResizeObserver(syncInputThumb);
-    observer.observe(el);
-    document.fonts?.ready.then(syncInputThumb).catch(() => undefined);
-    return () => observer.disconnect();
-  }, []);
-
-  const onInputThumbPointerDown = (event: React.PointerEvent<HTMLDivElement>) => {
-    const el = textareaRef.current;
-    if (!el) {
-      return;
-    }
-    event.preventDefault();
-    inputDragging.current = { startY: event.clientY, startScrollTop: el.scrollTop };
-    inputThumbRef.current?.classList.add(styles.dragging);
-    event.currentTarget.setPointerCapture(event.pointerId);
-  };
-
-  const onInputThumbPointerMove = (event: React.PointerEvent<HTMLDivElement>) => {
-    const el = textareaRef.current;
-    if (!el || !inputDragging.current) {
-      return;
-    }
-    const trackHeight = el.clientHeight - 4;
-    const ratio = el.clientHeight / el.scrollHeight;
-    const thumbHeight = Math.max(24, trackHeight * ratio);
-    const delta = event.clientY - inputDragging.current.startY;
-    const maxScroll = el.scrollHeight - el.clientHeight;
-    el.scrollTop = inputDragging.current.startScrollTop + (delta / (trackHeight - thumbHeight)) * maxScroll;
-  };
-
-  const onInputThumbPointerUp = (event: React.PointerEvent<HTMLDivElement>) => {
-    inputDragging.current = null;
-    inputThumbRef.current?.classList.remove(styles.dragging);
-    event.currentTarget.releasePointerCapture(event.pointerId);
-  };
 
   const placeholder = fixturePlaceholder ??
     (session
@@ -621,24 +559,8 @@ const fixtureTemplates = fx.kind === "on" ? (Array.isArray(fx.data.templates) ? 
           />
         </div>
 
-        {(skillToken !== null || draft.attachments.length > 0) && (
+        {draft.attachments.length > 0 && (
           <div className={styles.attachRow}>
-            {skillToken !== null && (
-              <span className={styles.attachChip}>
-                <Icon name="sparkles" size={11} className={styles.skillChipIcon} />
-                <span className={styles.attachChipName}>{skillToken.name}</span>
-                {skillTokenSource && <span className={styles.attachChipSize}>{skillTokenSource}</span>}
-                <button
-                  type="button"
-                  className={styles.attachRemove}
-                  aria-label={`Remove skill ${skillToken.name}`}
-                  onMouseDown={(event) => event.preventDefault()}
-                  onClick={removeSkill}
-                >
-                  <Icon name="x" size={10} />
-                </button>
-              </span>
-            )}
             {draft.attachments.map((item) => (
               <span key={item.uri} className={styles.attachChip}>
                 <Icon name="paperclip" size={11} />
@@ -672,108 +594,30 @@ const fixtureTemplates = fx.kind === "on" ? (Array.isArray(fx.data.templates) ? 
               onPick={pickSkill}
             />
           )}
-          <div
-            className={styles.inputScroll}
-            onMouseEnter={() => setInputHovering(true)}
-            onMouseLeave={() => setInputHovering(false)}
-          >
-            <textarea
-              ref={textareaRef}
-              className={`${styles.input} overlay-scroll`}
-              rows={3}
-              value={draft.text}
-              placeholder={placeholder}
-              aria-label="Message"
-              aria-activedescendant={
-                skillMenuOpen && filteredSkillItems.length > 0
-                  ? `skill-option-${skillActive}`
-                  : undefined
+          <ComposerInput
+            ref={composerInputRef}
+            value={draft.text}
+            skillNames={skillNames}
+            placeholder={placeholder}
+            menuOpen={skillMenuOpen}
+            activeDescendant={
+              skillMenuOpen && filteredSkillItems.length > 0
+                ? `skill-option-${skillActive}`
+                : undefined
+            }
+            onChange={(text) => patchDraft({ text })}
+            onKeyDown={handleInputKeyDown}
+            onSlashToken={handleSlashToken}
+            onFocus={() => saveInstanceUi(uiKey, { composerFocused: true })}
+            onBlur={() => {
+              // 焦点挪到本实例内其它控件 = 用户有意离开输入区；挪到实例外
+              // （侧栏 / 顶栏 / 另一实例）保留 true，切回时恢复焦点
+              if (composerRef.current?.contains(document.activeElement)) {
+                saveInstanceUi(uiKey, { composerFocused: false });
               }
-              onChange={(event) => {
-                patchDraft({ text: event.target.value });
-                // 弹层只在 "/过滤词" 形态下有意义；形态破坏（空格后的正文、
-                // 删空等）即收起——键盘空格分支之外的安全网，兜住粘贴等路径
-                if (skillMenuOpen && !/^\/\S*$/.test(event.target.value)) {
-                  setSkillMenuOpen(false);
-                }
-              }}
-              onPaste={(event) => {
-                // 剪贴板直接粘贴文件（截图后 ⌘V）：clipboardData 里的 File 走
-                // 附件上传链路（与 📎 同一入口）；纯文本粘贴不拦截走默认行为
-                const files = Array.from(event.clipboardData?.files ?? []);
-                if (files.length > 0) {
-                  event.preventDefault();
-                  handlePickFiles(files);
-                }
-              }}
-              onScroll={() => {
-                syncInputThumb();
-                revealInputThumb();
-              }}
-              onFocus={() => saveInstanceUi(uiKey, { composerFocused: true })}
-              onBlur={() => {
-                // 焦点挪到本实例内其它控件 = 用户有意离开输入区；挪到实例外
-                // （侧栏 / 顶栏 / 另一实例）保留 true，切回时恢复焦点
-                if (composerRef.current?.contains(document.activeElement)) {
-                  saveInstanceUi(uiKey, { composerFocused: false });
-                }
-              }}
-              onKeyDown={(event) => {
-                const composing = event.nativeEvent.isComposing;
-                // 弹层打开期间：↑↓ 移动高亮（首尾循环）、Enter/Tab 选中、
-                // Esc 放弃并清未确认的过滤段、空格放弃但保留文本（用户可能
-                // 就想输入 / 开头的路径，如 /etc/hosts）
-                if (skillMenuOpen && !composing) {
-                  if (event.key === "ArrowDown") {
-                    event.preventDefault();
-                    setSkillActive((index) => moveSkillActive(index, 1, filteredSkillItems.length));
-                    return;
-                  }
-                  if (event.key === "ArrowUp") {
-                    event.preventDefault();
-                    setSkillActive((index) => moveSkillActive(index, -1, filteredSkillItems.length));
-                    return;
-                  }
-                  if (event.key === "Enter" || event.key === "Tab") {
-                    event.preventDefault();
-                    const item = filteredSkillItems[skillActive];
-                    if (item) {
-                      pickSkill(item);
-                    }
-                    return;
-                  }
-                  if (event.key === "Escape") {
-                    event.preventDefault();
-                    closeSkillMenu(true);
-                    return;
-                  }
-                  if (event.key === " ") {
-                    setSkillMenuOpen(false);
-                    return;
-                  }
-                }
-                // 触发：空输入框键入 /（首个字符）才弹层；编排模式不弹层；
-                // 不拦截按键，让 / 正常落入文本框
-                if (event.key === "/" && draft.text === "" && draft.template === null && !composing) {
-                  setSkillMenuOpen(true);
-                  setSkillActive(0);
-                  return;
-                }
-                // 输入法选词回车 isComposing 为 true，不能当发送键（否则选词变发送）
-                if (event.key === "Enter" && !event.shiftKey && !composing) {
-                  event.preventDefault();
-                  handleSend();
-                }
-              }}
-            />
-            <div
-              ref={inputThumbRef}
-              className={`${styles.inputThumb} ${inputThumbVisible || inputHovering ? "" : styles.thumbHidden}`}
-              onPointerDown={onInputThumbPointerDown}
-              onPointerMove={onInputThumbPointerMove}
-              onPointerUp={onInputThumbPointerUp}
-            />
-          </div>
+            }}
+            onPickFiles={handlePickFiles}
+          />
           <div className={styles.inputActions}>
             <input
               ref={fileInputRef}

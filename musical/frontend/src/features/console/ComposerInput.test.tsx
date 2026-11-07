@@ -1,0 +1,209 @@
+// ComposerInput 富文本输入载体的组件测试（jsdom 可覆盖的部分，设计方案 v2 §4.3）：
+// 序列化 / 重建往返、行内节点渲染、输入法组合期静默、Enter 发送路由、
+// ⇧⏎ 换行、纯文本粘贴与文件粘贴分流、命令式光标操作。
+// 输入法真机行为（组合文字与节点相邻的光标表现）jsdom 无法模拟，
+// 走浏览器实际走查（P5 发布闸门）。
+
+import { cleanup, fireEvent, render } from "@testing-library/react";
+import { createRef } from "react";
+import { afterEach, describe, expect, it, vi } from "vitest";
+
+import { ComposerInput, serializeComposerText, type ComposerInputHandle } from "./ComposerInput";
+
+const NAMES = new Set(["how-to-coding", "make-design"]);
+
+afterEach(() => {
+  cleanup();
+});
+
+/** 构造受控宿主：value / onChange 走真实 React 状态，模拟 draft.text 单一事实来源。 */
+function setup(initialValue: string, onKeyDown = vi.fn()) {
+  let text = initialValue;
+  const onChange = vi.fn((next: string) => {
+    text = next;
+  });
+  const onPickFiles = vi.fn();
+  const ref = createRef<ComposerInputHandle>();
+  const view = render(
+    <ComposerInput
+      ref={ref}
+      value={text}
+      skillNames={NAMES}
+      placeholder="Type a message…"
+      menuOpen={false}
+      onChange={onChange}
+      onKeyDown={onKeyDown}
+      onSlashToken={vi.fn()}
+      onFocus={vi.fn()}
+      onBlur={vi.fn()}
+      onPickFiles={onPickFiles}
+    />,
+  );
+  const editor = view.container.querySelector("[data-composer-input]") as HTMLElement;
+  expect(editor).not.toBeNull();
+  return {
+    view,
+    rerender: view.rerender,
+    editor,
+    ref,
+    onChange,
+    onPickFiles,
+    onKeyDown,
+    getText: () => text,
+  };
+}
+
+/** 本地编辑路径：外部 value 与本地序列化不同时才重建；直接改 DOM + input 事件即视为本地编辑。 */
+function setupTyped(initialValue: string, onKeyDown = vi.fn()) {
+  return setup(initialValue, onKeyDown);
+}
+
+describe("序列化与重建", () => {
+  it("外部 value 含命中分词时渲染行内节点；序列化还原原文", () => {
+    const { editor } = setup("/how-to-coding 先重构 /make-design 再实现");
+    const chips = editor.querySelectorAll("[data-skill]");
+    expect(chips).toHaveLength(2);
+    expect(serializeComposerText(editor)).toBe("/how-to-coding 先重构 /make-design 再实现");
+  });
+
+  it("非命中分词（路径 / 打了一半 / 紧邻标点）保持纯文本", () => {
+    const { editor } = setup("/etc/hosts 与 /how-to 和 /make-design, 以及");
+    expect(editor.querySelectorAll("[data-skill]")).toHaveLength(0);
+    expect(editor.textContent).toBe("/etc/hosts 与 /how-to 和 /make-design, 以及");
+  });
+
+  it("本地编辑序列化上抛；外部 value 与本地一致时不重建（回环防护）", () => {
+    const { editor, onChange } = setup("");
+    editor.textContent = "hello";
+    fireEvent.input(editor);
+    expect(onChange).toHaveBeenCalledWith("hello");
+    // 本地编辑后 value 流回相同文本：重建被跳过（DOM 节点引用不变）
+    const firstChild = editor.firstChild;
+    fireEvent.input(editor);
+    expect(editor.firstChild).toBe(firstChild);
+  });
+
+  it("发送清空（外部 value 变化）触发重建，空态标记打开", () => {
+    const { editor, rerender } = setupTyped("/how-to-coding 已完成");
+      rerender(
+        <ComposerInput
+          value=""
+          skillNames={NAMES}
+          placeholder="Type a message…"
+          menuOpen={false}
+          onChange={vi.fn()}
+          onKeyDown={vi.fn()}
+          onSlashToken={vi.fn()}
+          onFocus={vi.fn()}
+          onBlur={vi.fn()}
+          onPickFiles={vi.fn()}
+        />,
+      );
+    expect(editor.textContent).toBe("");
+    expect(editor.dataset.empty).toBe("true");
+  });
+});
+
+describe("输入法组合期静默", () => {
+  it("组合期的 input 不序列化上抛，组合结束才结算", () => {
+    const { editor, onChange } = setup("");
+    fireEvent.compositionStart(editor);
+    editor.textContent = "重";
+    fireEvent.input(editor, { nativeEvent: { isComposing: true } });
+    expect(onChange).not.toHaveBeenCalled();
+    fireEvent.compositionEnd(editor);
+    editor.textContent = "重构";
+    fireEvent.input(editor);
+    expect(onChange).toHaveBeenLastCalledWith("重构");
+  });
+});
+
+describe("键盘路由", () => {
+  it("Enter 交给父层 preventDefault（发送路由），编辑器不产生换行", () => {
+    const onKeyDown = vi.fn((event: { defaultPrevented: boolean; preventDefault: () => void }) => {
+      event.preventDefault();
+    });
+    const { editor } = setupTyped("有内容", onKeyDown);
+    fireEvent.keyDown(editor, { key: "Enter", shiftKey: false });
+    expect(onKeyDown).toHaveBeenCalled();
+    expect(editor.textContent).toBe("有内容");
+  });
+
+  it("⇧Enter 插入换行文本节点（pre-wrap 渲染，序列化含 \\n）", () => {
+    const { editor, getText } = setupTyped("第一行");
+    const selection = document.getSelection();
+    const node = editor.firstChild as Text;
+    selection?.collapse(node, node.data.length);
+    fireEvent.keyDown(editor, { key: "Enter", shiftKey: true });
+    expect(getText()).toBe("第一行\n");
+  });
+});
+
+describe("粘贴分流", () => {
+  it("纯文本粘贴插入并转行内节点（命中分词）", () => {
+    const { editor, getText } = setupTyped("");
+    const selection = document.getSelection();
+    selection?.collapse(editor, 0);
+    fireEvent.paste(editor, {
+      clipboardData: { getData: () => "/how-to-coding 开始", files: [] },
+    });
+    expect(editor.querySelectorAll("[data-skill]")).toHaveLength(1);
+    expect(getText()).toBe("/how-to-coding 开始");
+  });
+
+  it("文件粘贴走附件上传链路（与 📎 同一入口），不改变文本", () => {
+    const { editor, onPickFiles, getText } = setupTyped("正文");
+    const file = new File(["x"], "shot.png", { type: "image/png" });
+    fireEvent.paste(editor, {
+      clipboardData: { getData: () => "", files: [file] },
+    });
+    expect(onPickFiles).toHaveBeenCalledWith([file]);
+    expect(getText()).toBe("正文");
+  });
+});
+
+describe("命令式光标操作", () => {
+  it("caretAtTokenBoundary：文本起点 / 空白之后为 true，词中为 false", () => {
+    const { editor, ref } = setupTyped("abc def");
+    const node = editor.firstChild as Text;
+    const selection = document.getSelection();
+    selection?.collapse(node, 0);
+    expect(ref.current?.caretAtTokenBoundary()).toBe(true);
+    selection?.collapse(node, 2);
+    expect(ref.current?.caretAtTokenBoundary()).toBe(false);
+    selection?.collapse(node, 4);
+    expect(ref.current?.caretAtTokenBoundary()).toBe(true);
+  });
+
+  it("slashTokenQuery：光标在 /分词 内返回过滤词，否则 null", () => {
+    const { editor, ref } = setupTyped("前缀 /how-to-cod 尾注");
+    const node = editor.firstChild as Text;
+    const selection = document.getSelection();
+    selection?.collapse(node, node.data.indexOf("/how-to-cod") + "/how".length);
+    expect(ref.current?.slashTokenQuery()).toBe("how");
+    selection?.collapse(node, 2);
+    expect(ref.current?.slashTokenQuery()).toBeNull();
+  });
+
+  it("replaceTokenWithSkill：光标处分词替换为行内节点 + 空格", () => {
+    const { editor, ref, getText } = setupTyped("先 /how-to-cod 再说");
+    const node = editor.firstChild as Text;
+    const selection = document.getSelection();
+    selection?.collapse(node, node.data.indexOf("/how-to-cod") + "/how-to-cod".length);
+    ref.current?.replaceTokenWithSkill("how-to-coding");
+    expect(editor.querySelectorAll("[data-skill]")).toHaveLength(1);
+    expect(getText()).toBe("先 /how-to-coding 再说");
+  });
+
+  it("deleteSlashToken：只删当前未确认的分词，其余文本保留", () => {
+    const { editor, ref, getText } = setupTyped("开头 /how-to-cod 结尾");
+    const node = editor.firstChild as Text;
+    const selection = document.getSelection();
+    selection?.collapse(node, node.data.indexOf("/how-to-cod") + "/how-to-cod".length);
+    ref.current?.deleteSlashToken();
+    expect(getText()).toBe("开头  结尾");
+  });
+});
+
+// ---------- 辅助：带输入法静默外的正常输入 setup（value 回环防护旁路） ----------
+

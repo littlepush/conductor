@@ -1,0 +1,692 @@
+// S2 输入区富文本输入载体（设计方案 v2《输入框行内技能标签》§4.3）：
+// contenteditable div 替代 v1 的 <textarea>，目的是承载「行内技能节点」——
+// 命中技能清单的 /分词 渲染为不可编辑的行内元素（sparkles 图标 + accent
+// 文字 + pill 底色，退格整体删除），视觉对齐 zcode。
+//
+// 文本仍是唯一事实来源，双向同步规则：
+// - DOM → 文本：onInput（非输入法组合期）把子树序列化回纯文本上抛
+//   （技能节点 → "/技能名"），draft.text 的写入口径与 v1 完全一致；
+// - 文本 → DOM：仅在外部变化（发送清空 / 队列回填 / 切页签草稿 / provider
+//   变化导致命中面变化）时重建内容；本地编辑产生的文本与本地序列化一致时
+//   跳过重建，防止回环导致光标跳动。
+//
+// DOM 模型刻意保持极简：子树只有「文本节点 + 换行文本节点 + 技能节点」，
+// Enter / ⇧Enter / 粘贴统一插入纯文本（配合 white-space: pre-wrap 渲染
+// 换行），不做块级元素——序列化才不会碎，输入法组合也不会被块级结构打断。
+//
+// 已知限制（有意接受）：浏览器原生撤销（⌘Z）对程序化插入的技能节点的
+// 还原不保证完整；撤销丢失的最坏结果是文字回到纯文本形态，draft.text
+// 始终正确（文本事实来源不受影响）。
+
+import {
+  forwardRef,
+  useImperativeHandle,
+  useLayoutEffect,
+  useRef,
+  useState,
+} from "react";
+
+import { inputMaxHeight, inputMinHeight } from "./sendLogic";
+import { scanSkillTokens } from "./skillToken";
+import styles from "./Composer.module.css";
+
+export interface ComposerInputHandle {
+  focus(): void;
+  /** 光标移到内容末尾（选中候选 / 外部重建后的落点）。 */
+  caretToEnd(): void;
+  /** 光标前的字符是否处于分词边界（文本起点或空白之后）——"/" 触发判定用。 */
+  caretAtTokenBoundary(): boolean;
+  /** 光标所在 "/分词" 的过滤词（" / " 之后的字符）；不在该形态时返回 null。 */
+  slashTokenQuery(): string | null;
+  /** 删除光标所在的 "/分词"（从分词首到光标），其余文本不动。 */
+  deleteSlashToken(): void;
+  /** 把光标所在 "/分词" 替换为行内技能节点 + 尾随空格，光标落在空格之后。 */
+  replaceTokenWithSkill(name: string): void;
+}
+
+export interface ComposerInputProps {
+  value: string;
+  /** 当前命中面的技能名集合（provider 决定），供行内节点渲染与手打转节点。 */
+  skillNames: Set<string>;
+  placeholder: string;
+  /** 弹层打开期间为 true：aria 指向高亮候选，且光标 / 选区变化时上报过滤词。 */
+  menuOpen: boolean;
+  activeDescendant?: string;
+  /** DOM 序列化结果（纯文本，含 /技能名 原文）。 */
+  onChange(text: string): void;
+  /** 弹层键盘路由：父层可 preventDefault 处理（↑↓ / Enter / Tab / Esc / 空格）。 */
+  onKeyDown(event: React.KeyboardEvent<HTMLDivElement>): void;
+  /** 光标处的 "/分词" 过滤词变化（输入、光标移动时上报；null = 不在分词形态）。 */
+  onSlashToken(query: string | null): void;
+  onFocus(): void;
+  onBlur(): void;
+  /** 粘贴 / 拖放携带的文件走附件上传链路（与 📎 同一入口）。 */
+  onPickFiles(files: File[]): void;
+}
+
+/** 判断元素是否是技能行内节点。 */
+function isSkillNode(node: Node | null): node is Element {
+  return node instanceof Element && node.hasAttribute("data-skill");
+}
+
+/** DOM 子树 → 纯文本：技能节点 → "/名字"，换行元素 → "\n"，其余取文本。 */
+export function serializeComposerText(root: Element): string {
+  let out = "";
+  const walk = (node: Node) => {
+    if (node.nodeType === Node.TEXT_NODE) {
+      out += node.textContent ?? "";
+      return;
+    }
+    if (node.nodeType !== Node.ELEMENT_NODE) {
+      return;
+    }
+    const el = node as Element;
+    if (el.hasAttribute("data-skill")) {
+      out += `/${el.getAttribute("data-skill")}`;
+      return;
+    }
+    if (el.tagName === "BR") {
+      out += "\n";
+      return;
+    }
+    el.childNodes.forEach(walk);
+  };
+  root.childNodes.forEach(walk);
+  return out;
+}
+
+/** 构造行内技能节点（sparkles 图标 + 名称；contenteditable=false 退格整体删除）。 */
+function createSkillNode(doc: Document, styles: Record<string, string>, name: string): HTMLElement {
+  const span = doc.createElement("span");
+  span.className = styles.skillToken;
+  span.setAttribute("data-skill", name);
+  span.setAttribute("contenteditable", "false");
+  const icon = doc.createElementNS("http://www.w3.org/2000/svg", "svg");
+  icon.setAttribute("viewBox", "0 0 24 24");
+  icon.setAttribute("width", "11");
+  icon.setAttribute("height", "11");
+  icon.setAttribute("fill", "none");
+  icon.setAttribute("stroke", "currentColor");
+  icon.setAttribute("stroke-width", "2");
+  icon.setAttribute("stroke-linecap", "round");
+  icon.setAttribute("stroke-linejoin", "round");
+  icon.setAttribute("aria-hidden", "true");
+  const iconClass = doc.createAttribute("class");
+  iconClass.value = styles.skillTokenIcon;
+  icon.setAttributeNode(iconClass);
+  const path = doc.createElementNS("http://www.w3.org/2000/svg", "path");
+  path.setAttribute(
+    "d",
+    "M9.937 15.5A2 2 0 0 0 8.5 14.063l-6.135-1.582a.5.5 0 0 1 0-.962L8.5 9.936A2 2 0 0 0 9.937 8.5l1.582-6.135a.5.5 0 0 1 .963 0L14.063 8.5A2 2 0 0 0 15.5 9.937l6.135 1.581a.5.5 0 0 1 0 .964L15.5 14.063a2 2 0 0 0-1.437 1.437l-1.582 6.135a.5.5 0 0 1-.963 0z",
+  );
+  icon.appendChild(path);
+  const label = doc.createElement("span");
+  label.className = styles.skillTokenName;
+  label.textContent = name;
+  span.appendChild(icon);
+  span.appendChild(label);
+  return span;
+}
+
+/** 光标处的文本坐标（文本节点 + 偏移）；选区不可用时返回 null。 */
+function caretPosition(doc: Document): { node: Text; offset: number } | null {
+  const selection = doc.getSelection();
+  if (!selection || selection.rangeCount === 0 || !selection.isCollapsed) {
+    return null;
+  }
+  const anchor = selection.anchorNode;
+  if (!(anchor instanceof Text)) {
+    return null;
+  }
+  return { node: anchor, offset: selection.anchorOffset };
+}
+
+interface CaretText {
+  node: Text;
+  offset: number;
+  /** 光标前的分词文本（跨文本节点回溯，不含空白；技能节点是分词边界）。 */
+  token: string;
+  /** 分词起点坐标（与 node / offset 同一文本节点时才可直接编辑）。 */
+  tokenNode: Text;
+  tokenOffset: number;
+}
+
+/**
+ * 从光标向前回溯当前分词的起点：在当前文本节点内向前扫到空白；扫到节点
+ * 起点时若前一个相邻文本节点以非空白结尾（技能节点删除后留下的分裂节点），
+ * 分词延续到该节点继续扫。空白 / 技能节点 / 文档起点都是分词边界，因此
+ * 分词永不跨越空白。跨节点的分词无法整词编辑（deleteSlashToken /
+ * replaceTokenWithSkill 只处理同节点情形），实际编辑路径中相邻文本节点
+ * 会被 normalize 合并，该场景几乎不出现。
+ */
+function caretToken(doc: Document): CaretText | null {
+  const pos = caretPosition(doc);
+  if (!pos) {
+    return null;
+  }
+  let startNode: Text = pos.node;
+  let startOffset = pos.offset;
+  for (;;) {
+    const data = startNode.data;
+    let index = startOffset;
+    while (index > 0 && !/\s/.test(data[index - 1])) {
+      index -= 1;
+    }
+    if (index > 0) {
+      startOffset = index;
+      break;
+    }
+    // 扫到节点起点：看前一个相邻文本节点是否以非空白结尾
+    const prev = startNode.previousSibling;
+    if (prev instanceof Text && prev.data.length > 0 && !/\s$/.test(prev.data)) {
+      startNode = prev;
+      startOffset = prev.data.length;
+      continue;
+    }
+    startOffset = 0;
+    break;
+  }
+  const token =
+    startNode === pos.node
+      ? pos.node.data.slice(startOffset, pos.offset)
+      : startNode.data.slice(startOffset) + pos.node.data.slice(0, pos.offset);
+  return {
+    node: pos.node,
+    offset: pos.offset,
+    token,
+    tokenNode: startNode,
+    tokenOffset: startOffset,
+  };
+}
+
+export const ComposerInput = forwardRef<ComposerInputHandle, ComposerInputProps>(
+  function ComposerInput(
+    {
+      value,
+      skillNames,
+      placeholder,
+      menuOpen,
+      activeDescendant,
+      onChange,
+      onKeyDown,
+      onSlashToken,
+      onFocus,
+      onBlur,
+      onPickFiles,
+    },
+    ref,
+  ) {
+    const editorRef = useRef<HTMLDivElement>(null);
+    const thumbRef = useRef<HTMLDivElement>(null);
+    const fadeTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
+    const dragging = useRef<{ startY: number; startScrollTop: number } | null>(null);
+    const composing = useRef(false);
+    // 本地最近一次序列化结果：外部 value 与之相同 = 自己编辑的回声，跳过重建
+    const localText = useRef("");
+    const [thumbVisible, setThumbVisible] = useState(false);
+    const [hovering, setHovering] = useState(false);
+
+    const sync = () => {
+      const el = editorRef.current;
+      if (!el) {
+        return;
+      }
+      const text = serializeComposerText(el);
+      el.dataset.empty = String(text === "");
+      localText.current = text;
+      onChange(text);
+    };
+
+    /** 光标所在 "/分词" 上下文变化时上报父层（弹层过滤词与开关依据）。 */
+    const emitSlashToken = () => {
+      if (!menuOpen) {
+        return;
+      }
+      const ctx = caretToken(document);
+      const token = ctx?.token ?? "";
+      const slash = /^\/(\S*)$/.exec(token);
+      onSlashToken(slash ? slash[1] : null);
+    };
+
+    /** 全量重建（仅外部变化路径）：清空子树后按纯文本 + 命中分词重建。 */
+    const rebuild = (text: string) => {
+      const el = editorRef.current;
+      if (!el) {
+        return;
+      }
+      const desired = scanSkillTokens(text, skillNames);
+      const currentChips = Array.from(el.querySelectorAll("[data-skill]")).map(
+        (node) => node.getAttribute("data-skill"),
+      );
+      const chipsUnchanged =
+        serializeComposerText(el) === text &&
+        currentChips.length === desired.length &&
+        desired.every((span, index) => currentChips[index] === span.name);
+      if (chipsUnchanged) {
+        return;
+      }
+      el.textContent = "";
+      let cursor = 0;
+      const doc = el.ownerDocument;
+      for (const span of desired) {
+        if (span.start > cursor) {
+          el.appendChild(doc.createTextNode(text.slice(cursor, span.start)));
+        }
+        el.appendChild(createSkillNode(doc, styles as unknown as Record<string, string>, span.name));
+        cursor = span.end;
+      }
+      if (cursor < text.length) {
+        el.appendChild(doc.createTextNode(text.slice(cursor)));
+      }
+      el.dataset.empty = String(text === "");
+      localText.current = text;
+    };
+
+    // 重建只由外部变化驱动：value（发送清空 / 队列回填 / 切页签）与 skillNames
+    // （provider 命中面变化）。rebuild 为每次渲染重建的普通函数（React Compiler
+    // 约束），依赖数组刻意只列这两个外部驱动源。
+    useLayoutEffect(() => {
+      if (value === localText.current) {
+        return;
+      }
+      rebuild(value);
+      // eslint-disable-next-line react-hooks/exhaustive-deps -- rebuild 每渲染重建，只随外部驱动源重建
+    }, [value, skillNames]);
+
+    // ---------- 自动长高 + 浮动拇指（v1 逻辑原样迁移，测量对象改为编辑器） ----------
+    const syncThumb = () => {
+      const el = editorRef.current;
+      const thumb = thumbRef.current;
+      if (!el || !thumb) {
+        return;
+      }
+      if (el.scrollHeight <= el.clientHeight) {
+        thumb.style.display = "none";
+        return;
+      }
+      thumb.style.display = "block";
+      const trackHeight = el.clientHeight - 4;
+      const ratio = el.clientHeight / el.scrollHeight;
+      const thumbHeight = Math.max(24, trackHeight * ratio);
+      const maxScroll = el.scrollHeight - el.clientHeight;
+      const top = 2 + (el.scrollTop / maxScroll) * (trackHeight - thumbHeight);
+      thumb.style.height = `${thumbHeight}px`;
+      thumb.style.top = `${top}px`;
+    };
+
+    const revealThumb = () => {
+      if (fadeTimer.current) {
+        clearTimeout(fadeTimer.current);
+      }
+      setThumbVisible(true);
+      fadeTimer.current = setTimeout(() => setThumbVisible(false), 1000);
+    };
+
+    useLayoutEffect(() => {
+      const el = editorRef.current;
+      if (!el) {
+        return;
+      }
+      el.style.height = "0";
+      const computed = window.getComputedStyle(el);
+      const lineHeight = Number.parseFloat(computed.lineHeight);
+      const padY =
+        Number.parseFloat(computed.paddingTop) + Number.parseFloat(computed.paddingBottom) || 0;
+      const lh = Number.isFinite(lineHeight) ? lineHeight : 19.5;
+      el.style.height = `${Math.max(
+        inputMinHeight(lh, padY),
+        Math.min(el.scrollHeight, inputMaxHeight(lh, padY)),
+      )}px`;
+      syncThumb();
+    }, [value]);
+
+    useLayoutEffect(() => {
+      const el = editorRef.current;
+      if (!el) {
+        return;
+      }
+      syncThumb();
+      const observer = new ResizeObserver(syncThumb);
+      observer.observe(el);
+      document.fonts?.ready.then(syncThumb).catch(() => undefined);
+      return () => observer.disconnect();
+    }, []);
+
+    // ---------- 光标辅助 ----------
+
+    const insertTextAtCaret = (text: string) => {
+      const el = editorRef.current;
+      if (!el) {
+        return;
+      }
+      const selection = document.getSelection();
+      if (!selection || selection.rangeCount === 0) {
+        return;
+      }
+      const range = selection.getRangeAt(0);
+      const node = el.ownerDocument.createTextNode(text);
+      range.deleteContents();
+      range.insertNode(node);
+      range.setStartAfter(node);
+      range.collapse(true);
+      selection.removeAllRanges();
+      selection.addRange(range);
+    };
+
+    /** 手打的分词刚好整词命中清单时（敲下空格的瞬间）就地转为行内节点。 */
+    const chipifyTokenBeforeCaret = () => {
+      const el = editorRef.current;
+      if (!el) {
+        return;
+      }
+      const ctx = caretToken(document);
+      if (!ctx) {
+        return;
+      }
+      // 光标前一个字符是刚敲的空格；空格之前的分词才是候选
+      const beforeSpace = ctx.node.data.slice(0, ctx.offset - 1);
+      const match = /\/(\S+)$/.exec(beforeSpace);
+      if (!match || !skillNames.has(match[1])) {
+        return;
+      }
+      const startOffset = ctx.offset - 1 - match[0].length;
+      const selection = document.getSelection();
+      if (!selection || selection.rangeCount === 0) {
+        return;
+      }
+      const range = selection.getRangeAt(0);
+      range.setStart(ctx.node, startOffset);
+      range.setEnd(ctx.node, ctx.offset - 1);
+      range.deleteContents();
+      const chip = createSkillNode(el.ownerDocument, styles as unknown as Record<string, string>, match[1]);
+      range.insertNode(chip);
+      range.setStartAfter(chip);
+      range.collapse(true);
+      selection.removeAllRanges();
+      selection.addRange(range);
+    };
+
+    // ---------- 事件 ----------
+
+    const handleInput = (event: React.FormEvent<HTMLDivElement>) => {
+      if (composing.current || (event.nativeEvent as InputEvent).isComposing) {
+        return;
+      }
+      chipifyTokenBeforeCaret();
+      sync();
+      emitSlashToken();
+    };
+
+    const handleKeyDown = (event: React.KeyboardEvent<HTMLDivElement>) => {
+      onKeyDown(event);
+      if (event.defaultPrevented) {
+        return;
+      }
+      const composing = event.nativeEvent.isComposing;
+      // ⇧⏎ 换行（纯文本 "\n" 节点，pre-wrap 渲染）；⏎ 发送由父层路由处理
+      if (event.key === "Enter" && event.shiftKey && !composing) {
+        event.preventDefault();
+        insertTextAtCaret("\n");
+        sync();
+      }
+    };
+
+    const handlePaste = (event: React.ClipboardEvent<HTMLDivElement>) => {
+      const clipboard = event.clipboardData;
+      const files = Array.from(clipboard?.files ?? []);
+      if (files.length > 0) {
+        event.preventDefault();
+        onPickFiles(files);
+        return;
+      }
+      const text = clipboard?.getData("text/plain") ?? "";
+      if (!text) {
+        return;
+      }
+      // 只收纯文本：拦截富文本 HTML，防止外部样式污染输入框子树
+      event.preventDefault();
+      insertTextAtCaret(text);
+      chipifyAll();
+      sync();
+      emitSlashToken();
+    };
+
+    const handleDrop = (event: React.DragEvent<HTMLDivElement>) => {
+      const files = Array.from(event.dataTransfer?.files ?? []);
+      event.preventDefault();
+      if (files.length > 0) {
+        onPickFiles(files);
+        return;
+      }
+      const text = event.dataTransfer?.getData("text/plain") ?? "";
+      if (text) {
+        insertTextAtCaret(text);
+        chipifyAll();
+        sync();
+      }
+    };
+
+    /** 对编辑器内所有文本节点做命中分词 → 行内节点（粘贴 / 拖放纯文本后调用）。 */
+    const chipifyAll = () => {
+      const el = editorRef.current;
+      if (!el) {
+        return;
+      }
+      const textNodes: Text[] = [];
+      const walk = (node: Node) => {
+        if (node.nodeType === Node.TEXT_NODE) {
+          if ((node.textContent ?? "").includes("/")) {
+            textNodes.push(node as Text);
+          }
+          return;
+        }
+        if (node instanceof Element && node.hasAttribute("data-skill")) {
+          return;
+        }
+        node.childNodes.forEach(walk);
+      };
+      el.childNodes.forEach(walk);
+      for (const node of textNodes) {
+        const matches = scanSkillTokens(node.data, skillNames);
+        for (let index = matches.length - 1; index >= 0; index -= 1) {
+          const span = matches[index];
+          const range = el.ownerDocument.createRange();
+          range.setStart(node, span.start);
+          range.setEnd(node, span.end);
+          range.deleteContents();
+          range.insertNode(createSkillNode(el.ownerDocument, styles as unknown as Record<string, string>, span.name));
+        }
+      }
+      el.normalize();
+    };
+
+    // 弹层打开期间光标 / 选区变化都要上报过滤词（点击、方向键移出分词即收起）
+    useLayoutEffect(() => {
+      if (!menuOpen) {
+        return;
+      }
+      const onSelectionChange = () => emitSlashToken();
+      document.addEventListener("selectionchange", onSelectionChange);
+      return () => document.removeEventListener("selectionchange", onSelectionChange);
+      // eslint-disable-next-line react-hooks/exhaustive-deps -- menuOpen 变化时重挂
+    }, [menuOpen]);
+
+    useImperativeHandle(
+      ref,
+      (): ComposerInputHandle => ({
+        focus() {
+          editorRef.current?.focus();
+        },
+        caretToEnd() {
+          const el = editorRef.current;
+          if (!el) {
+            return;
+          }
+          el.focus();
+          const selection = document.getSelection();
+          const range = document.createRange();
+          range.selectNodeContents(el);
+          range.collapse(false);
+          selection?.removeAllRanges();
+          selection?.addRange(range);
+        },
+        caretAtTokenBoundary() {
+          const pos = caretPosition(document);
+          if (!pos) {
+            return false;
+          }
+          if (pos.offset === 0) {
+            const prev = pos.node.previousSibling;
+            if (!prev || isSkillNode(prev)) {
+              return true;
+            }
+            return /\s$/.test(prev.textContent ?? "");
+          }
+          return /\s/.test(pos.node.data[pos.offset - 1] ?? " ");
+        },
+        slashTokenQuery() {
+          const ctx = caretToken(document);
+          if (!ctx) {
+            return null;
+          }
+          const slash = /^\/(\S*)$/.exec(ctx.token);
+          return slash ? slash[1] : null;
+        },
+        deleteSlashToken() {
+          const ctx = caretToken(document);
+          if (!ctx || !ctx.token.startsWith("/")) {
+            return;
+          }
+          const selection = document.getSelection();
+          if (!selection || selection.rangeCount === 0) {
+            return;
+          }
+          const range = selection.getRangeAt(0);
+          const tokenStartOffset = ctx.offset - ctx.token.length;
+          if (tokenStartOffset < 0 || ctx.node !== ctx.tokenNode) {
+            // 分词跨相邻文本节点的场景（技能节点删除后未合并）暂不处理，只删同节点部分
+            return;
+          }
+          range.setStart(ctx.node, tokenStartOffset);
+          range.setEnd(ctx.node, ctx.offset);
+          range.deleteContents();
+          sync();
+          emitSlashToken();
+        },
+        replaceTokenWithSkill(name) {
+          const el = editorRef.current;
+          const ctx = caretToken(document);
+          if (!el || !ctx) {
+            return;
+          }
+          const selection = document.getSelection();
+          if (!selection || selection.rangeCount === 0) {
+            return;
+          }
+          const range = selection.getRangeAt(0);
+          const tokenStartOffset = ctx.offset - ctx.token.length;
+          if (tokenStartOffset < 0 || ctx.node !== ctx.tokenNode) {
+            return;
+          }
+          // 光标后字符在删除前取样（删除后偏移失效）：已是空白则不再补尾随空格
+          const charAfterToken = ctx.node.data[ctx.offset] ?? "";
+          range.setStart(ctx.tokenNode, tokenStartOffset);
+          range.setEnd(ctx.node, ctx.offset);
+          range.deleteContents();
+          const chip = createSkillNode(el.ownerDocument, styles as unknown as Record<string, string>, name);
+          range.insertNode(chip);
+          if (!/\s/.test(charAfterToken)) {
+            const space = el.ownerDocument.createTextNode(" ");
+            range.setStartAfter(chip);
+            range.insertNode(space);
+            range.setStartAfter(space);
+          }
+          range.collapse(true);
+          selection.removeAllRanges();
+          selection.addRange(range);
+          sync();
+        },
+      }),
+      // eslint-disable-next-line react-hooks/exhaustive-deps -- handle 只依赖 ref 与回调
+      [skillNames, onChange, onSlashToken],
+    );
+
+    return (
+      <div
+        className={styles.inputScroll}
+        onMouseEnter={() => setHovering(true)}
+        onMouseLeave={() => setHovering(false)}
+      >
+        <div
+          ref={editorRef}
+          className={`${styles.input} ${styles.editor} overlay-scroll`}
+          contentEditable
+          suppressContentEditableWarning
+          role="textbox"
+          aria-multiline="true"
+          aria-label="Message"
+          data-composer-input="true"
+          data-placeholder={placeholder}
+          data-empty="true"
+          aria-activedescendant={menuOpen ? activeDescendant : undefined}
+          onInput={handleInput}
+          onKeyDown={handleKeyDown}
+          onPaste={handlePaste}
+          onDrop={handleDrop}
+          onCompositionStart={() => {
+            composing.current = true;
+          }}
+          onCompositionEnd={() => {
+            composing.current = false;
+            chipifyTokenBeforeCaret();
+            sync();
+            emitSlashToken();
+          }}
+          onScroll={() => {
+            syncThumb();
+            revealThumb();
+          }}
+          onFocus={() => {
+            onFocus();
+            emitSlashToken();
+          }}
+          onBlur={() => {
+            onBlur();
+          }}
+        />
+        <div
+          ref={thumbRef}
+          className={`${styles.inputThumb} ${thumbVisible || hovering ? "" : styles.thumbHidden}`}
+          onPointerDown={(event) => {
+            const el = editorRef.current;
+            if (!el) {
+              return;
+            }
+            event.preventDefault();
+            dragging.current = { startY: event.clientY, startScrollTop: el.scrollTop };
+            thumbRef.current?.classList.add(styles.dragging);
+            event.currentTarget.setPointerCapture(event.pointerId);
+          }}
+          onPointerMove={(event) => {
+            const el = editorRef.current;
+            if (!el || !dragging.current) {
+              return;
+            }
+            const trackHeight = el.clientHeight - 4;
+            const ratio = el.clientHeight / el.scrollHeight;
+            const thumbHeight = Math.max(24, trackHeight * ratio);
+            const delta = event.clientY - dragging.current.startY;
+            const maxScroll = el.scrollHeight - el.clientHeight;
+            el.scrollTop =
+              dragging.current.startScrollTop + (delta / (trackHeight - thumbHeight)) * maxScroll;
+          }}
+          onPointerUp={(event) => {
+            dragging.current = null;
+            thumbRef.current?.classList.remove(styles.dragging);
+            event.currentTarget.releasePointerCapture(event.pointerId);
+          }}
+        />
+      </div>
+    );
+  },
+);

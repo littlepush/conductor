@@ -1,7 +1,7 @@
-// 技能分词纯函数（skillToken.ts）：解析 / 插入 / 移除 / 候选过滤与分组 /
-// 键盘高亮移动。队列任务「编辑」回填原文（QueueSection.edit）后 chip 能否
-// 重现，靠的就是 parseSkillToken 对任意含 /分词 文本的幂等解析——这里用
-// 「插入 → 解析 → 移除 → 再解析」的往返用例锁住该性质。
+// 技能分词纯函数（skillToken.ts）：全量扫描 / 候选过滤与分组 / 键盘高亮移动。
+// 行内节点渲染面（ComposerInput）与执行面（baton skill_token.py）共用这里
+// 的分词定义——队列任务「编辑」回填原文后行内节点重现、baton 对同一文本
+// 翻译出相同结果，靠的就是 scanSkillTokens 对任意含 /分词 文本的确定性。
 
 import { describe, expect, it } from "vitest";
 
@@ -10,63 +10,39 @@ import {
   buildSkillItems,
   filterSkillItems,
   groupSkillItems,
-  insertSkillToken,
   moveSkillActive,
-  parseSkillToken,
-  removeSkillToken,
+  scanSkillTokens,
 } from "./skillToken";
 
 const NAMES = new Set(["how-to-coding", "jargon-blocklist"]);
 
-describe("parseSkillToken", () => {
-  it("命中：返回名字与分词结束下标", () => {
-    expect(parseSkillToken("/how-to-coding 请重构", NAMES)).toEqual({
-      name: "how-to-coding",
-      end: "/how-to-coding".length,
-    });
+describe("scanSkillTokens", () => {
+  it("扫描所有命中分词，返回名字与字符区间", () => {
+    const text = "/how-to-coding 先看 /jargon-blocklist 再说";
+    expect(scanSkillTokens(text, NAMES)).toEqual([
+      { name: "how-to-coding", start: 0, end: "/how-to-coding".length },
+      {
+        name: "jargon-blocklist",
+        start: "/how-to-coding 先看 ".length,
+        end: "/how-to-coding 先看 /jargon-blocklist".length,
+      },
+    ]);
   });
 
-  it("只有分词本身也命中", () => {
-    expect(parseSkillToken("/how-to-coding", NAMES)?.name).toBe("how-to-coding");
+  it("不命中：路径、打了一半、紧邻标点、普通文本", () => {
+    expect(scanSkillTokens("/etc/hosts 检查", NAMES)).toEqual([]);
+    expect(scanSkillTokens("/how-to 请重构", NAMES)).toEqual([]);
+    expect(scanSkillTokens("/how-to-coding, 以及", NAMES)).toEqual([]);
+    expect(scanSkillTokens("先 /how-to-coding 再说", NAMES)).toEqual([
+      { name: "how-to-coding", start: 2, end: 2 + "/how-to-coding".length },
+    ]);
+    expect(scanSkillTokens("", NAMES)).toEqual([]);
   });
 
-  it("未命中：路径、前缀、普通文本都返回 null", () => {
-    expect(parseSkillToken("/etc/hosts 检查", NAMES)).toBeNull();
-    expect(parseSkillToken("/how-to 请重构", NAMES)).toBeNull();
-    expect(parseSkillToken("先 /how-to-coding 再说", NAMES)).toBeNull();
-    expect(parseSkillToken("", NAMES)).toBeNull();
-  });
-
-  it("区分大小写", () => {
-    expect(parseSkillToken("/How-To-Coding x", NAMES)).toBeNull();
-  });
-
-  it("队列编辑回填形态（文本块按 \\n 拼接）幂等重现", () => {
-    // QueueSection.edit 把排队项文本块原文拼回草稿；分词解析必须不依赖
-    // 发送前的任何状态
-    const text = ["/how-to-coding 请重构 podman", "补充：先出方案"].join("\n");
-    expect(parseSkillToken(text, NAMES)?.name).toBe("how-to-coding");
-  });
-});
-
-describe("insertSkillToken / removeSkillToken 往返", () => {
-  it("选中：替换正在输入的过滤词为规范分词", () => {
-    expect(insertSkillToken("/how", "how-to-coding")).toBe("/how-to-coding ");
-    expect(insertSkillToken("", "how-to-coding")).toBe("/how-to-coding ");
-  });
-
-  it("移除：删掉分词与紧随空格，其余文本不动", () => {
-    expect(removeSkillToken("/how-to-coding 请重构", "how-to-coding")).toBe("请重构");
-    expect(removeSkillToken("/how-to-coding", "how-to-coding")).toBe("");
-  });
-
-  it("插入 → 解析 → 移除 → 再解析：无残留", () => {
-    const inserted = insertSkillToken("/how", "how-to-coding");
-    const parsed = parseSkillToken(inserted, NAMES);
-    expect(parsed?.name).toBe("how-to-coding");
-    const removed = removeSkillToken(inserted, "how-to-coding");
-    expect(removed).toBe("");
-    expect(parseSkillToken(removed, NAMES)).toBeNull();
+  it("区分大小写；重复分词全部返回", () => {
+    expect(scanSkillTokens("/How-To-Coding x", NAMES)).toEqual([]);
+    const twice = scanSkillTokens("/how-to-coding 和 /how-to-coding", NAMES);
+    expect(twice).toHaveLength(2);
   });
 });
 
@@ -152,7 +128,7 @@ describe("moveSkillActive", () => {
     expect(moveSkillActive(1, 1, 3)).toBe(2);
   });
 
-  it("空列表与单条目不移动出界", () => {
+  it("空列表与单条目不越界", () => {
     expect(moveSkillActive(0, 1, 0)).toBe(0);
     expect(moveSkillActive(0, -1, 1)).toBe(0);
   });

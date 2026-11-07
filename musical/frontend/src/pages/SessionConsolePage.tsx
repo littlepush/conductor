@@ -142,9 +142,11 @@ function SessionConsoleInstance({
     if (!selectInstanceUi(useInstanceUiStore.getState(), key).composerFocused) {
       return;
     }
-    const textarea = instanceRootRef.current?.querySelector("textarea");
-    if (textarea instanceof HTMLTextAreaElement) {
-      textarea.focus();
+    // v2 输入框是 contenteditable 富文本载体（行内技能节点的宿主），不再是
+    // textarea——按 data-composer-input 定位
+    const editor = instanceRootRef.current?.querySelector("[data-composer-input]");
+    if (editor instanceof HTMLElement) {
+      editor.focus();
     }
   }, [visible, serverId, sid]);
 
