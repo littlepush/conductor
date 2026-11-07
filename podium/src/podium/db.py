@@ -48,7 +48,7 @@ from pathlib import Path
 
 import aiosqlite
 
-SCHEMA_VERSION = 14
+SCHEMA_VERSION = 15
 
 _SCHEMA_SQL = """
 CREATE TABLE IF NOT EXISTS meta (
@@ -357,6 +357,18 @@ CREATE TABLE IF NOT EXISTS sync_runs (
     finished_at TEXT,
     result_json TEXT              -- the outer structure of `baton sync --json`
 );
+
+-- schema v15: the "last selected" memory of new-session creation (2026-11-07 user
+-- decision: the five composer selects (template / provider / agent / thought_level /
+-- model) come back pre-filled on the next new session). Exactly one row (id is
+-- always 1); payload_json holds the five nullable fields, updated_at is the record
+-- time of the most recent successful session creation. Recorded automatically by
+-- POST /api/sessions; read by GET /api/last-selected.
+CREATE TABLE IF NOT EXISTS last_selected (
+    id           INTEGER PRIMARY KEY CHECK (id = 1),
+    payload_json TEXT NOT NULL,
+    updated_at   TEXT NOT NULL
+);
 """
 
 # v1 → v2 migration: 4 new tables + turns / bindings copied via new tables (the
@@ -638,6 +650,12 @@ class Database:
             # 上存在了一天，且账本行删除后同步不再感知该维度）。
             await conn.execute("DROP TABLE IF EXISTS custom_agents")
             await conn.execute("DELETE FROM provision_ledger WHERE kind = 'agents'")
+        if version is not None and version < 15:
+            # v14 -> v15: last_selected 表（2026-11-07 用户口径：新建会话的
+            # 五个选择框自动恢复成上次创建会话时选用的值）。纯新表、不动存量
+            # 数据：建表语句已在上面的完整 schema 里（IF NOT EXISTS，重复执行
+            # 无害），无需额外迁移语句。
+            pass
         await conn.execute(
             "INSERT INTO meta(key, value) VALUES ('schema_version', ?)"
             " ON CONFLICT(key) DO UPDATE SET value = excluded.value",

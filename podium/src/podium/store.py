@@ -464,6 +464,35 @@ class Store:
         await self._commit()
         return cursor.rowcount > 0
 
+    # ---- last selected (last_selected; the new-session composer selects memory, 2026-11-07) ----
+
+    async def get_last_selected(self) -> dict[str, Any] | None:
+        """The recorded new-session creation params (None when never recorded).
+
+        The payload holds the five composer selects of the most recent
+        successful POST /api/sessions: provider / agent / thought_level /
+        model / template (all nullable). Validity against the current
+        providers / templates is checked by the reader (the Web UI), not here.
+        """
+        async with self._conn.execute(
+            "SELECT payload_json, updated_at FROM last_selected WHERE id = 1"
+        ) as cursor:
+            row = await cursor.fetchone()
+        if row is None:
+            return None
+        payload = json.loads(row[0])
+        return {**payload, "updated_at": row[1]}
+
+    async def upsert_last_selected(self, payload: dict[str, Any], ts: str) -> None:
+        """Record the new-session creation params (single-row upsert: the latest creation wins)."""
+        await self._conn.execute(
+            "INSERT INTO last_selected(id, payload_json, updated_at) VALUES (1, ?, ?)"
+            " ON CONFLICT(id) DO UPDATE SET payload_json = excluded.payload_json,"
+            " updated_at = excluded.updated_at",
+            (json.dumps(payload, ensure_ascii=False), ts),
+        )
+        await self._commit()
+
     async def delete_session_cascade(self, session_id: str) -> int:
         """Cascade hard-delete a session (turns / messages / tool calls / events / bindings / queued tasks / opened-session registrations are cleaned together).
 

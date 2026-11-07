@@ -2,7 +2,7 @@
 
 | 项目 | 内容 |
 | --- | --- |
-| 文档状态 | 定稿（**podium API 的唯一权威源**，自 S6 起接替设计文档 §8）；2026-10-17 更新：发布参数新增 `thought_level`（W5）；2026-10-26 更新：会话内任务排队队列（queued tasks，§4.2h）——**破坏性变更：忙时 POST turns 由 409 改为 202 入队**；2026-10-26 更新：新增会话重命名 `PATCH /api/sessions/{sid}`（§4.3），并约定 `sessions.updated_at` 口径（最近任务活动时间，重命名不刷新）；2026-10-26 更新：会话列表项新增 `active_turn`（在途 turn 快照，§4.3，G2）；2026-10-27 更新：新增服务器终端通道 `WS /ws/terminal`（§16，G9）；2026-10-29 更新：会话对象（列表与详情同口径）新增 `last_turn_status`（该会话最新 turn 的状态，§4.3，Issue #12）；2026-10-31 更新：§12 同步 musical 独立成包——podium.spec 内嵌机制移除，sys.path 探测只剩开发工作区与 wheel 安装两种形态；2026-11-03 更新：会话列表 `GET /api/sessions` 新增 `?q=` 服务端全局搜索（title / session_id 子串匹配，§4.3）；同日更新：删除会话不再回收统计——统计列先归档进 `stats_*_archive`（schema v10，§4.4 / §14.1）；2026-11-04 更新：新增已打开会话清单 `GET/POST/DELETE /api/opened-sessions`（§4.6，schema v11）——侧栏「已打开」清单跟服务端走，任何浏览器连到本 podium 看到同一份清单；2026-11-06 更新：会话标题动态更新——baton 新事件 `session_title` 落库 + §7 新增 `S→C session_title` 专用帧（会话作用域，标题实际变更才发）；sessions 表新增 `title_source`（schema v12：derived / user / provider），手动改名置 `user`、此后 agent 侧标题不再覆盖（§4.3）；同日更新：会话对象（列表与详情同口径）新增 `last_turn_created_at`（该会话最新一条 turn 的发布时刻，turn 结束不刷新，§4.3）——Web 界面侧栏按它做「最后输入时间」排序；2026-11-06 更新：新会话标题可选由自建 LLM 端点生成（配置文件 `$PODIUM_HOME/llm.json`，每次创建会话时重新读取，改完即对下一个新会话生效、无需重启，§4.1）；`title_source` 新增 `llm` 取值与到达顺序口径——provider 标题为主：provider 先到则 LLM 结果丢弃、LLM 先到则 provider 后到仍覆盖（§4.3）；§7 `session_title` 帧的 `source` 增加 `llm` |
+| 文档状态 | 定稿（**podium API 的唯一权威源**，自 S6 起接替设计文档 §8）；2026-10-17 更新：发布参数新增 `thought_level`（W5）；2026-10-26 更新：会话内任务排队队列（queued tasks，§4.2h）——**破坏性变更：忙时 POST turns 由 409 改为 202 入队**；2026-10-26 更新：新增会话重命名 `PATCH /api/sessions/{sid}`（§4.3），并约定 `sessions.updated_at` 口径（最近任务活动时间，重命名不刷新）；2026-10-26 更新：会话列表项新增 `active_turn`（在途 turn 快照，§4.3，G2）；2026-10-27 更新：新增服务器终端通道 `WS /ws/terminal`（§16，G9）；2026-10-29 更新：会话对象（列表与详情同口径）新增 `last_turn_status`（该会话最新 turn 的状态，§4.3，Issue #12）；2026-10-31 更新：§12 同步 musical 独立成包——podium.spec 内嵌机制移除，sys.path 探测只剩开发工作区与 wheel 安装两种形态；2026-11-03 更新：会话列表 `GET /api/sessions` 新增 `?q=` 服务端全局搜索（title / session_id 子串匹配，§4.3）；同日更新：删除会话不再回收统计——统计列先归档进 `stats_*_archive`（schema v10，§4.4 / §14.1）；2026-11-04 更新：新增已打开会话清单 `GET/POST/DELETE /api/opened-sessions`（§4.6，schema v11）——侧栏「已打开」清单跟服务端走，任何浏览器连到本 podium 看到同一份清单；2026-11-06 更新：会话标题动态更新——baton 新事件 `session_title` 落库 + §7 新增 `S→C session_title` 专用帧（会话作用域，标题实际变更才发）；sessions 表新增 `title_source`（schema v12：derived / user / provider），手动改名置 `user`、此后 agent 侧标题不再覆盖（§4.3）；同日更新：会话对象（列表与详情同口径）新增 `last_turn_created_at`（该会话最新一条 turn 的发布时刻，turn 结束不刷新，§4.3）——Web 界面侧栏按它做「最后输入时间」排序；2026-11-06 更新：新会话标题可选由自建 LLM 端点生成（配置文件 `$PODIUM_HOME/llm.json`，每次创建会话时重新读取，改完即对下一个新会话生效、无需重启，§4.1）；`title_source` 新增 `llm` 取值与到达顺序口径——provider 标题为主：provider 先到则 LLM 结果丢弃、LLM 先到则 provider 后到仍覆盖（§4.3）；§7 `session_title` 帧的 `source` 增加 `llm`；2026-11-07 更新：新增新建会话的上次选择记忆 `GET /api/last-selected`（§4.7，schema v15）——`POST /api/sessions` 成功时自动记录 provider / agent / thought_level / model / conductor_template，任何浏览器连到本 podium 看到同一份记忆 |
 | 基地址 | `http://<host>:<port>`，默认 `0.0.0.0:4099` |
 | 时间 | 全部 ISO 8601 UTC 毫秒（`2026-10-16T08:30:12.345Z`） |
 
@@ -451,6 +451,38 @@ localStorage——多台电脑 / 多个浏览器连到同一台 podium 看到同
 - 不提供 WS 推送帧（与重命名同口径：会话列表按刷新模式获取，多窗口同步靠
   重新拉取）；标题等元数据仍以 `GET /api/sessions` 为准，本清单只存定位
   信息（session_id + 首次打开时间）。
+
+## 4.7 新建会话的上次选择（last selected，schema v15）
+
+2026-11-07 用户口径：新建会话时输入区的五个选择框（template / provider /
+agent / thought / model）自动恢复成上次创建会话时选用的值，不再每次重选。
+
+- `GET /api/last-selected` → 200：
+
+```json
+{
+  "provider": "opencode",
+  "agent": "build",
+  "thought_level": null,
+  "model": "kimi/k2",
+  "template": null,
+  "updated_at": "2026-11-07T08:30:12.345Z"
+}
+```
+
+- 从未记录过：五个字段与 `updated_at` 全为 null（200，不是 404），前端按「无记忆」处理；
+- **记录时机**：`POST /api/sessions` 成功（202）时，podium 自动把本次创建请求带的
+  provider / agent / thought_level / model / conductor_template 写入
+  `last_selected` 表（单行 upsert，最近一次创建覆盖上一次）；创建校验失败
+  （400 / 404）不记录，追加 turn（§4.2）不记录——记忆只对应「新建会话」这一个动作；
+  编排模式创建（provider 可缺省）同样记录，provider 为 null 就记 null。记录失败
+  只记日志，不影响创建请求本身；
+- **无写接口**（v1）：记录完全由创建会话动作触发，前端只读不回写；
+- 记忆的有效性由读取方（Web 界面）对照当前服务商 / 模板清单校验：模板被删、
+  服务商清单变化后，失效字段按 null 处理，不会回填出选不出来的值；
+- 鉴权：同 §1.1 对外 API 策略（配置了 Basic / API Token 时要求凭证）；
+- 不提供 WS 推送帧：空白草稿页进入时读取，多窗口各自读取，同一 podium
+  记忆一致（与 §4.6 opened-sessions 同一服务边界）。
 
 ## 5. turn 操作（嵌套 + 归属校验）
 

@@ -12,6 +12,7 @@
 from __future__ import annotations
 
 import json
+import logging
 from pathlib import Path
 
 from aiohttp import web
@@ -32,6 +33,8 @@ from podium.uploads import UploadNameConflict, UploadStore
 
 # The session title length cap (for the rename validation; the title derivation at creation remains the first 50 characters of the first prompt)
 MAX_SESSION_TITLE_LENGTH = 100
+
+logger = logging.getLogger("podium.sessions")
 
 
 async def create_session(request: web.Request) -> web.Response:
@@ -90,6 +93,21 @@ async def create_session(request: web.Request) -> web.Response:
     except UploadNameConflict as exc:
         # The duplicate-name deduplication within the session directory keeps failing (an anomalous directory, not a problem of the request itself)
         return error_response(500, "internal", str(exc))
+    # 新建会话的「上次选择」记忆（api.md §4.7）：创建成功才记录，记录失败只记
+    # 日志、不影响本次创建（与 llm_title 的失败隔离口径一致）
+    try:
+        await store.upsert_last_selected(
+            {
+                "provider": params["provider"],
+                "agent": params["agent"],
+                "thought_level": params["thought_level"],
+                "model": params["model"],
+                "template": params["conductor_template"],
+            },
+            now_ts(),
+        )
+    except Exception:
+        logger.exception("记录 last_selected 失败（不影响本次创建）：session_id=%s", session_id)
     # 自建 LLM 端点生成会话标题（仅在第一次创建会话时；失败只影响标题，不影响本次请求）
     schedule_session_title(request.app, session_id=session_id, blocks=blocks)
     return web.json_response(

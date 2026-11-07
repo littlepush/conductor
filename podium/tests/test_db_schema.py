@@ -26,7 +26,7 @@ async def test_turns_table_has_thought_level_column(tmp_path: Path) -> None:
             columns = {row[1] for row in await cursor.fetchall()}
         assert "thought_level" in columns
         assert "model" in columns
-        assert await read_schema_version(db_path) == SCHEMA_VERSION == 14
+        assert await read_schema_version(db_path) == SCHEMA_VERSION == 15
         # v12：会话标题来源标记（'derived' 派生 / 'user' 手动改名 / 'provider'
         # agent 侧标题更新——provider 标题不覆盖用户手改的守卫位）
         async with (
@@ -70,6 +70,13 @@ async def test_turns_table_has_thought_level_column(tmp_path: Path) -> None:
         ):
             opened_columns = {row[1] for row in await cursor.fetchall()}
         assert {"session_id", "opened_at"} <= opened_columns
+        # v15：新建会话的上次选择记忆（单行表：id 恒为 1）
+        async with (
+            aiosqlite.connect(db_path) as conn,
+            conn.execute("PRAGMA table_info(last_selected)") as cursor,
+        ):
+            last_selected_columns = {row[1] for row in await cursor.fetchall()}
+        assert {"id", "payload_json", "updated_at"} <= last_selected_columns
         # 事件表带 step 归属（session -> turn -> step -> event_list 嵌套）；
         # tool_calls 表已删（事件是原子记录，聚合投影不再保留）
         async with (
@@ -159,6 +166,29 @@ async def test_v13_to_v14_migration_drops_custom_agents(tmp_path: Path) -> None:
             conn.execute("SELECT provider, kind, name FROM provision_ledger") as cursor,
         ):
             assert await cursor.fetchall() == [("opencode", "skills", "glab-cli")]
+    finally:
+        await db.close()
+
+
+@pytest.mark.asyncio
+async def test_v14_to_v15_migration_adds_last_selected(tmp_path: Path) -> None:
+    """存量 v14 库启动迁移：补出 last_selected 表（纯新表，不动存量数据）。"""
+    db_path = tmp_path / "podium.db"
+    async with aiosqlite.connect(db_path) as conn:
+        await conn.execute("CREATE TABLE meta (key TEXT PRIMARY KEY, value TEXT NOT NULL)")
+        await conn.execute("INSERT INTO meta(key, value) VALUES ('schema_version', '14')")
+        await conn.commit()
+    db = Database(db_path)
+    await db.connect()
+    try:
+        await db.init_schema()
+        assert await read_schema_version(db_path) == SCHEMA_VERSION
+        async with (
+            aiosqlite.connect(db_path) as conn,
+            conn.execute("PRAGMA table_info(last_selected)") as cursor,
+        ):
+            columns = {row[1] for row in await cursor.fetchall()}
+        assert {"id", "payload_json", "updated_at"} <= columns
     finally:
         await db.close()
 
