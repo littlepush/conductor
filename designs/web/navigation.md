@@ -128,7 +128,7 @@ S2 与 S3 顶栏同一规格（高 50、bg-panel + 下边线）：Logo 组（`C 
 | SAVE | 动作：PUT /api/templates/{name}，version 自增 |
 | + ADD STEP | 拖拽：顶栏按钮出浮层下拉（Agent Step / Human Step，只有两种节点） |
 | 顶栏模板名 | 弹层：打开模板级设置抽屉（entry / deliverables / final_response / limits / on_abnormal_exit / formatter），解剖见 S3.3.1 右栏 |
-| 步骤节点 | 状态：选中，右侧栏显示 STEP INSPECTOR（BASIC / I/O / ROUTES 三个页签）；字段全集见 S3.3.1（agent）/ S3.3.2（human 差异）；列表、enum 编辑器五态见 S3.3.3 |
+| 步骤节点 | 状态：选中，右侧栏显示 STEP INSPECTOR（BASIC / I/O / ADVANCED / ROUTES 四个页签，human 步骤隐藏 ADVANCED）；页头显示步骤名；删除按钮固定在面板底部 footer 通栏，任意页签可见。字段全集见 S3.3.1（agent）/ S3.3.2（human 差异）；列表、enum 编辑器五态见 S3.3.3 |
 | + ADD RULE | 行内：新增转移规则行 |
 | 底部状态栏 | 状态：steps / transitions 计数 + 客户端图校验（环、缺 otherwise、超限 16/64）；不显示 token 用量；没有常驻 warnings 位 |
 
@@ -171,6 +171,7 @@ S2 与 S3 顶栏同一规格（高 50、bg-panel + 下边线）：Logo 组（`C 
 | --- | --- | --- |
 | 2026-11-07 | 「S2 输入区」五选择框补空白草稿回填规则：空白页签（无会话）五框全空时读取服务端上次选择记忆（GET /api/last-selected，api.md §4.7，schema v15），对照当前服务商 / 模板清单校验后回填（失效值按 null 丢弃）；回填门槛与 G6 同口径（五框全空才回填，不覆盖手选），fixture 注入态不触发；桌面端 Composer 与移动端 MobileComposer 同规则。无新增控件交互态，Penpot 定稿图不涉及 | 用户 2026-11-07 反馈（新建会话后 template / provider 等选择被清空，要求服务端记住上次选择）；设计见 Wiki「新建会话记住上次选择设计（last selected）」 |
 | 2026-11-07 | 「断线呈现」重设计：① 顶栏与移动端在线徽章改为**按状态分组计数**（如 `1 ONLINE, 1 OFFLINE`），废除「后缀取最差状态 + 总数分母」（多服务器混合状态下数字与状态词互相矛盾），无圆点、零计数状态不显示、各段状态语义色；② S2.7 终端断连状态条定稿（底部通栏、归因结构化、探活联动显示 server online / offline、Basic 按钮禁用），链路失效文案中性化——终端断线 ≠ 服务端断线；③ 移除会话消息区断线文字提示（11-06「断开要有明确提示」针对的是终端，消息区纯文字提示属误解实现且未定稿）。定稿图 S2.7 断连态与顶栏徽章三态待 Penpot 回流，暂以 components.md「C / Terminal 状态条」条目规格为准 | 用户 2026-11-07 反馈（Issue #68：徽章歧义、终端文案误导、消息区提示不应存在） |
+| 2026-11-07 | 「S3.3 编排画布」改版：① 画布三类节点连接点统一为四边中心小圆点（步骤节点取消角点，与 END / FAILED 同款样式）；② 步骤检查面板改 4 页签——Basic 只放必填项（Name / Type / Instruction / Target / Wait），I/O = Inputs / Output contract / Artifact，新增 Advanced（Join / Mode / Format retries / On human request），Routes 不变，human 步骤隐藏 Advanced；字段行改为「标签在上、控件在下」堆叠版式（检查面板 / 规则浮层 / 模板设置抽屉统一）；Delete step 固定在面板底部 footer 通栏；③ Inputs / Deliverables 改用产物多选器，只能从其他步骤声明的产物 key 中选择；④ 规则编辑浮层的 status / marker 条件值改用下拉 / chips 选择；⑤ 文案白话化（Fmt retry → Format retries，删除 type= 注释与内部文档引用）。定稿图 S3.3 / S3.3.1 / S3.3.2 / S3.3.3 待 Penpot 按新口径重出，重出前实现与验收以 GitLab Wiki《Template 页面重设计方案（2026-11-07）》为准 | 用户 2026-11-07 反馈（8 条改版意见 + 2 条拍板确认） |
 | 2026-11-07 | 「S3.8 扩展配置」返工：① CUSTOM AGENTS 区整体移除（三个 provider 里只有 opencode 有 agents 分发目录，产品口径不做单家定制），S3.8.2 抽屉作废；② 界面系统元素一律英文，删掉页内全部机制说明文字；③ AGENTS.md 编辑区高度从 122 提到 366 并恢复可拖高；④ SKILLS 区新增 NEW SKILL 在线创建（name + SKILL.md 全文），不再只有 zip 上传；⑤ 修复区头按钮被卡片裁切。定稿图 S3.8 / S3.8.1 待 Penpot 回流重出，S3.8.2 图删除 | 用户 2026-11-07 反馈（Issue #65：布局挤压、中英混搭、编辑区太小、skill 创建方式单一、自定义 agent 无意义） |
 | 2026-11-06 | 「S2 侧栏」session 条目列表排序定稿：打开时间倒排改为**按最后输入时间倒排**——排序键 = 该会话最新一条 turn 的发布时刻（podium 会话对象新增 `last_turn_created_at`，turn 结束不刷新），只有新输入把会话排到最上，turn 自己结束与点击切换都不改变位置；从未输入过的会话按打开时间排在其后，新打开的会话仍插入列表顶部。Session Item 组件外观与状态不变、无新增控件交互态，Penpot 定稿图不涉及（沿用「真实排序改版不回流定稿」处理，见侧栏实现注释） | 用户 2026-11-06 反馈（恢复执行的历史会话被埋在列表深处，监控不便；两方案对比后选定自动排序、不做拖拽） |
 | 2026-11-06 | 新增「S3.8 扩展配置」：页面清单加 S3.8 一行、S3 导航表补 STATISTICS / EXTENSIONS 两个入口、新增 S3.8 五区控件去向表（同步状态条 / AGENTS.md 编辑 / MCP 服务器 / Skills / 自定义 Agent）；同步新增定稿图 S3.8 / S3.8.1 / S3.8.2 三张 | 扩展配置统一管理设计定稿 v3.3（E3.1 设计稿步骤），实现走 podium api.md §17–§21 |
