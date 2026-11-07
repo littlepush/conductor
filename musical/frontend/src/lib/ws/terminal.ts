@@ -17,10 +17,13 @@
 //   C→S ping {}                           心跳（WsHeartbeat），S→C 回 pong
 //
 // 断线归因（2026-11-06 用户反馈：断开无提示）：TCP 被休眠 / NAT / 代理空闲
-// 超时静默掐断时只会触发 onclose，此前仅静默置 closed，界面冻结、按键被丢。
-// 现在这类断线一律经 onError 上报「connection lost…」（心跳判死主动断开 /
-// onclose 兜底两个入口），界面据此出断线横幅；exit 帧的正常退出路径不归因，
-// 横幅仍显示「session ended · code N」。
+// 超时静默断开时只会触发 onclose，此前仅静默置 closed，界面冻结、按键被丢。
+// 这类断线一律经 onError 上报（心跳判定链路失效主动断开 / onclose 两个入口），
+// 界面据此出断线状态条；exit 帧的正常退出路径不归因，状态条仍显示
+// 「session ended · code N」。
+// 归因结构化（2026-11-07 断线呈现重设计）：onError 携带 reason，界面按 reason
+// 选状态条形态与配色；链路失效文案改为中性「terminal link lost」——终端断线
+// 不代表服务端不可达（2026-11-07 用户口径），服务端状态由状态条联动探活显示。
 
 import type { ServerEntry } from "../api/types";
 import { buildWsUrl } from "./frames";
@@ -35,6 +38,11 @@ export interface TerminalHello {
 
 export type TerminalState = "connecting" | "open" | "closed";
 
+/** onError 的归因类型（界面状态条按 reason 选形态与配色）：
+ *  link-lost 链路失效（心跳判死 / TCP 断开）/ connect-failed 建连失败 /
+ *  basic-auth Basic 型不可用 / protocol 协议错误。 */
+export type TerminalErrorReason = "link-lost" | "connect-failed" | "basic-auth" | "protocol";
+
 export interface TerminalHandlers {
   onStateChange?: (state: TerminalState) => void;
   onHello?: (hello: TerminalHello) => void;
@@ -42,8 +50,8 @@ export interface TerminalHandlers {
   onOutput?: (data: string) => void;
   /** 子进程退出（随后连接会被服务端关闭） */
   onExit?: (code: number) => void;
-  /** protocol_error / 建连失败 / Basic 型服务器不可用（人话消息） */
-  onError?: (message: string) => void;
+  /** 归因 + 人话消息（protocol_error / 建连失败 / Basic 型不可用等） */
+  onError?: (reason: TerminalErrorReason, message: string) => void;
 }
 
 export interface TerminalSessionOptions {
@@ -51,8 +59,10 @@ export interface TerminalSessionOptions {
   WebSocketImpl?: typeof WebSocket;
 }
 
-/** 断线归因文案（心跳判死 / onclose 兜底共用，界面横幅直接展示）。 */
-const CONNECTION_LOST_MESSAGE = "connection lost — network interrupted or server offline";
+/** 链路失效归因文案（心跳判死 / onclose 两个入口共用，界面状态条直接展示）。
+ *  刻意不提 server offline：终端断线不等于服务端断线，服务端状态由状态条
+ *  联动探活显示（2026-11-07 用户口径，Issue #68）。 */
+const CONNECTION_LOST_MESSAGE = "terminal link lost";
 
 /** PTY 窗口尺寸合法域（api.md §16.1：1–999 整数，否则 protocol_error） */
 export function isValidPtySize(cols: number, rows: number): boolean {
@@ -91,6 +101,7 @@ export class TerminalSession {
     this.lostReported = false;
     if (this.server.auth.type === "basic") {
       this.handlers.onError?.(
+        "basic-auth",
         "terminal unavailable: browser WebSocket cannot carry Basic auth — use Token auth for this server",
       );
       this.handlers.onStateChange?.("closed");
@@ -105,20 +116,20 @@ export class TerminalSession {
     };
     ws.onmessage = (event) => this.handleMessage(event);
     ws.onerror = () => {
-      // 建连失败等：标记已归因，随后的 onclose 不再重复报 connection lost
+      // 建连失败等：标记已归因，随后的 onclose 不再重复报 link lost
       this.lostReported = true;
-      this.handlers.onError?.("terminal connection failed");
+      this.handlers.onError?.("connect-failed", "terminal connection failed");
     };
     ws.onclose = () => {
       this.heartbeat.stop();
       if (this.state !== "closed") {
         this.setState("closed");
       }
-      // 非正常退出路径的断线（没收到过 exit、也没归因过）：TCP 被静默掐断，
-      // 显式上报——这是断线横幅的来源之一，没有它界面只会无声冻结
+      // 非正常退出路径的断线（没收到过 exit、也没归因过）：TCP 被静默断开，
+      // 显式上报——这是断线状态条的来源之一，没有它界面只会无声冻结
       if (!this.sawExit && !this.lostReported) {
         this.lostReported = true;
-        this.handlers.onError?.(CONNECTION_LOST_MESSAGE);
+        this.handlers.onError?.("link-lost", CONNECTION_LOST_MESSAGE);
       }
       this.ws = null;
     };
@@ -167,13 +178,13 @@ export class TerminalSession {
     this.handlers.onStateChange?.(state);
   }
 
-  /** 链路死亡归因：报一次 onError 并主动断开（界面据此出断线横幅）。 */
+  /** 链路失效归因：报一次 onError 并主动断开（界面据此出断线状态条）。 */
   private reportLost(): void {
     if (this.lostReported) {
       return;
     }
     this.lostReported = true;
-    this.handlers.onError?.(CONNECTION_LOST_MESSAGE);
+    this.handlers.onError?.("link-lost", CONNECTION_LOST_MESSAGE);
     this.close();
   }
 
@@ -184,7 +195,7 @@ export class TerminalSession {
     try {
       frame = JSON.parse(String(event.data));
     } catch {
-      this.handlers.onError?.("malformed frame from server");
+      this.handlers.onError?.("protocol", "malformed frame from server");
       return;
     }
     const record = (frame ?? {}) as Record<string, unknown>;
@@ -227,7 +238,7 @@ export class TerminalSession {
       case "error": {
         const code = typeof record.code === "string" ? record.code : "unknown";
         const message = typeof record.message === "string" ? record.message : "terminal protocol error";
-        this.handlers.onError?.(`[${code}] ${message}`);
+        this.handlers.onError?.("protocol", `[${code}] ${message}`);
         break;
       }
       default:

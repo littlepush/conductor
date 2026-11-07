@@ -10,10 +10,10 @@
 // - 字体同样不吃 CSS 变量：fontFamily 必须从 getComputedStyle 解出真实字体
 //   族名再喂给 xterm（Issue #31），且 @fontsource 字体异步加载，初始化 fit
 //   用的可能是 fallback 字宽——document.fonts.ready 后重测并重 fit；
-// - exit 后界面复位：结束横幅 + 显式重启（重连即新终端，不自动重连）；
-// - 静默断线同样出横幅（2026-11-06 用户反馈：断开无提示）：心跳判死 / TCP
-//   被休眠或代理掐断时 TerminalSession 经 onError 归因「connection lost…」，
-//   走同一条 failed → resetBar 横幅 + new session 按钮链路，显式重建；
+// - exit 后界面复位：结束状态条 + 显式重启（重连即新终端，不自动重连）；
+// - 断线 / 建连失败同样出状态条（2026-11-06 用户反馈：断开无提示；2026-11-07
+//   重设计定稿：底部通栏状态条，归因结构化，链路失效文案中性化——终端断线
+//   不代表服务端不可达，server online / offline 联动探活显示），显式重建；
 // - 多终端实例（2026-11-06，类比 VSCode）：同一台服务器可同时开多个终端，
 //   面板头页签 "local #1" "local #2"…（编号按服务器单调递增，挂断不复用）；
 //   「+」= 新建实例，页签 × = 挂断单个实例（关掉最后一个 = 原地重启新终端，
@@ -36,6 +36,7 @@ import "@xterm/xterm/css/xterm.css";
 
 import { IconButton } from "../../components/IconButton";
 import { Icon } from "../../components/icons";
+import { useServersHealth } from "../settings/hooks";
 import { useFixture } from "../../lib/fixture";
 import { TERMINAL_HEIGHT_KEY } from "../../lib/storage/keys";
 import { readJson, writeJson } from "../../lib/storage/json";
@@ -44,7 +45,7 @@ import { useTerminalSessionsStore } from "../../stores/terminalSessions";
 import { useUiStore } from "../../stores/ui";
 import type { ServerEntry } from "../../lib/api/types";
 import type { ConsoleFixture, TerminalSegment } from "../console/consoleFixture";
-import { TerminalSession } from "../../lib/ws/terminal";
+import { TerminalSession, type TerminalErrorReason } from "../../lib/ws/terminal";
 import { buildXtermTheme, documentVarReader } from "./xtermTheme";
 import styles from "./TerminalDock.module.css";
 
@@ -123,6 +124,12 @@ function FixtureTerminalBody({ lines }: { lines: TerminalSegment[][] }) {
   );
 }
 
+/** 状态条时间戳（HH:MM:SS 24 小时制）：断开时刻定格在事件回调里，不随渲染跳动。 */
+function formatClock(date: Date): string {
+  const pad = (value: number) => String(value).padStart(2, "0");
+  return `${pad(date.getHours())}:${pad(date.getMinutes())}:${pad(date.getSeconds())}`;
+}
+
 /** 单个服务器的真实终端体：xterm + WS 会话（挂载即建连，卸载即挂断——
  *  重连即新终端）。xterm 本体按需动态 import（~250 kB，只有面板真正打开
  *  才下载，方案 §4.6 风险表「xterm 与 highlight.js 按需引入控制体积」）。
@@ -131,10 +138,20 @@ function FixtureTerminalBody({ lines }: { lines: TerminalSegment[][] }) {
 function RealTerminalBody({ server, visible }: { server: ServerEntry; visible: boolean }) {
   const containerRef = useRef<HTMLDivElement>(null);
   const termRef = useRef<{ focus: () => void } | null>(null);
-  const [ended, setEnded] = useState<{ code: number } | null>(null);
-  const [failed, setFailed] = useState<string | null>(null);
+  const [ended, setEnded] = useState<{ code: number; at: string } | null>(null);
+  // frontend-load：xterm 动态加载失败（本地资源问题，非 WS 层归因，
+  // 状态条只展示消息与时刻，不带 server online/offline）
+  const [failed, setFailed] = useState<{
+    reason: TerminalErrorReason | "frontend-load";
+    message: string;
+    at: string;
+  } | null>(null);
   /** 显式重启计数：+1 重跑 effect（关掉旧 PTY 建新 PTY）。 */
   const [generation, setGeneration] = useState(0);
+  // 断线状态条的服务端归因（2026-11-07 重设计）：终端断线 ≠ 服务端断线，
+  // 「server online / offline」以探活缓存为准（15 秒轮询保证新鲜度）
+  const health = useServersHealth([server], null);
+  const serverOnline = health[0]?.kind === "ok";
 
   // 可见性驱动焦点：切回该服务器的终端时把焦点送进去（等价旧实现「重建即
   // 聚焦」的语义）；隐藏期间不动作，绝不从输入框抢焦点
@@ -183,11 +200,11 @@ function RealTerminalBody({ server, visible }: { server: ServerEntry; visible: b
       const session = new TerminalSession(server, {
         onOutput: (data) => term.write(data),
         onExit: (code) => {
-          setEnded({ code });
+          setEnded({ code, at: formatClock(new Date()) });
           term.write(`\r\n[podium] process exited (code ${code}) — start a new session to continue\r\n`);
         },
-        onError: (message) => {
-          setFailed(message);
+        onError: (reason, message) => {
+          setFailed({ reason, message, at: formatClock(new Date()) });
         },
       });
       session.connect();
@@ -242,7 +259,7 @@ function RealTerminalBody({ server, visible }: { server: ServerEntry; visible: b
       };
     })().catch(() => {
       if (!disposed) {
-        setFailed("terminal frontend failed to load");
+        setFailed({ reason: "frontend-load", message: "terminal frontend failed to load", at: formatClock(new Date()) });
       }
     });
 
@@ -261,11 +278,32 @@ function RealTerminalBody({ server, visible }: { server: ServerEntry; visible: b
       {(ended || failed) && (
         <div className={styles.resetBar} role="status">
           {failed ? (
-            <span className={styles.resetError}>✕ {failed}</span>
+            <>
+              <span className={styles.resetDot} />
+              <span className={styles.resetText}>
+                {failed.message}
+                {failed.reason !== "basic-auth" ? ` · ${failed.at}` : ""}
+                {(failed.reason === "link-lost" || failed.reason === "connect-failed") && (
+                  <>
+                    {" · "}
+                    <span className={serverOnline ? styles.resetServerOk : styles.resetServerErr}>
+                      {serverOnline ? "server online" : "server offline"}
+                    </span>
+                  </>
+                )}
+              </span>
+            </>
           ) : (
-            <span>session ended · code {ended?.code}</span>
+            <span className={styles.resetText}>
+              session ended · code {ended?.code} · {ended?.at}
+            </span>
           )}
-          <button type="button" className={styles.resetButton} onClick={() => setGeneration((value) => value + 1)}>
+          <button
+            type="button"
+            className={styles.resetButton}
+            disabled={failed?.reason === "basic-auth"}
+            onClick={() => setGeneration((value) => value + 1)}
+          >
             new session
           </button>
         </div>

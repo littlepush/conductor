@@ -82,7 +82,7 @@ describe("TerminalSession", () => {
     session.connect();
     expect(FakeWebSocket.instances).toHaveLength(0);
     expect(onError).toHaveBeenCalledOnce();
-    expect(String(onError.mock.calls[0][0])).toMatch(/basic/i);
+    expect(onError).toHaveBeenCalledWith("basic-auth", expect.stringMatching(/basic/i));
     expect(onStateChange).toHaveBeenCalledWith("closed");
   });
 
@@ -131,7 +131,7 @@ describe("TerminalSession", () => {
     ws().serverSends({ frame: "error", code: "protocol_error", message: "bad frame" });
     expect(onOutput).toHaveBeenCalledWith("hi\r\n");
     expect(onExit).toHaveBeenCalledWith(0);
-    expect(onError).toHaveBeenCalledWith("[protocol_error] bad frame");
+    expect(onError).toHaveBeenCalledWith("protocol", "[protocol_error] bad frame");
   });
 
   it("非法 resize 尺寸不发送（1–999 整数域）", () => {
@@ -246,27 +246,27 @@ describe("TerminalSession 心跳保活与断线归因", () => {
     session.close();
   });
 
-  it("ping 无应答（链路死亡）：报 connection lost 并主动断开", () => {
+  it("ping 无应答（链路失效）：报 link lost 并主动断开", () => {
     const onError = vi.fn();
     const onStateChange = vi.fn();
     const { session, ws } = openSession({ onError, onStateChange });
     vi.advanceTimersByTime(PING_INTERVAL_MS);
     expect(ws().sent).toHaveLength(1);
-    // 无任何回帧 → 判死：归因一次、状态转 closed、不再发 ping
+    // 无任何回帧 → 判失效：归因一次、状态转 closed、不再发 ping
     vi.advanceTimersByTime(PING_INTERVAL_MS);
     expect(onError).toHaveBeenCalledOnce();
-    expect(onError).toHaveBeenCalledWith("connection lost — network interrupted or server offline");
+    expect(onError).toHaveBeenCalledWith("link-lost", "terminal link lost");
     expect(session.currentState).toBe("closed");
     expect(onStateChange).toHaveBeenLastCalledWith("closed");
     vi.advanceTimersByTime(PING_INTERVAL_MS * 2);
     expect(ws().sent).toHaveLength(1);
   });
 
-  it("TCP 静默掐断（无 exit 直接 close）：onclose 兜底报 connection lost", () => {
+  it("TCP 静默断开（无 exit 直接 close）：onclose 兜底报 link lost", () => {
     const onError = vi.fn();
     const { session, ws } = openSession({ onError });
     ws().close();
-    expect(onError).toHaveBeenCalledWith("connection lost — network interrupted or server offline");
+    expect(onError).toHaveBeenCalledWith("link-lost", "terminal link lost");
     expect(session.currentState).toBe("closed");
   });
 
@@ -299,6 +299,6 @@ describe("TerminalSession 心跳保活与断线归因", () => {
     // 新连接被掐断同样能再报一次（每次连接独立归因）
     ws().close();
     expect(onError).toHaveBeenCalledTimes(2);
-    expect(onError).toHaveBeenLastCalledWith("connection lost — network interrupted or server offline");
+    expect(onError).toHaveBeenLastCalledWith("link-lost", "terminal link lost");
   });
 });

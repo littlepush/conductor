@@ -2,14 +2,16 @@
 // 面板开着时活着的终端体保持挂载——激活实例可见、其余 display:none
 // （PTY 不断）；面板头页签条列出当前服务器的全部实例（local #N），
 // 「+」新建实例、页签切换可见实例、页签 × 挂断单个实例；保活表缩编
-// （服务器删除 / 收起全挂断）时终端体卸载并挂断（关 WS）；断线归因
-// （2026-11-06 用户反馈：断开无提示）出复位横幅 + new session 显式重启。
+// （服务器删除 / 收起全挂断）时终端体卸载并挂断（关 WS）；断线归因出
+// 底部通栏状态条 + new session 显式重启（2026-11-07 重设计：归因结构化，
+// 链路失效文案中性化，server online / offline 联动探活，Basic 按钮禁用）。
 //
 // xterm 与 WS 层整体 mock（本测试只关心渲染结构与时序，xterm 的 canvas
-// 行为由走查覆盖）；ResizeObserver 与 document.fonts 是 jsdom 缺的浏览器
-// API，打桩到测试进程里。
+// 行为由走查覆盖）；探活打桩恒在线（状态条 server online 的数据源）；
+// ResizeObserver 与 document.fonts 是 jsdom 缺的浏览器 API，打桩到测试进程里。
 
 import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
 import { TERMINAL_HEIGHT_KEY } from "../../lib/storage/keys";
@@ -17,6 +19,15 @@ import type { ServerEntry } from "../../lib/api/types";
 import { useServersStore } from "../../stores/servers";
 import { useTerminalSessionsStore, type TerminalInstanceRef } from "../../stores/terminalSessions";
 import { TerminalDock } from "./TerminalDock";
+
+vi.mock("../../lib/api/health", () => ({
+  fetchHealth: vi.fn(async () => ({
+    status: "ok",
+    version: "test",
+    protocol: 1,
+    baton_version: "test",
+  })),
+}));
 
 /** mock 出来的 WS 终端会话（记录建连 / 挂断，供挂断断言）。 */
 interface MockSession {
@@ -27,8 +38,13 @@ interface MockSession {
 
 const mocks = vi.hoisted(() => {
   const sessions: MockSession[] = [];
-  /** 最近一次建连传入的 handlers（断线归因测试触发 onError 用）。 */
-  const lastHandlers: { current: { onError?: (message: string) => void } | null } = { current: null };
+  /** 最近一次建连传入的 handlers（状态条测试触发 onError / onExit 用）。 */
+  const lastHandlers: {
+    current: {
+      onExit?: (code: number) => void;
+      onError?: (reason: string, message: string) => void;
+    } | null;
+  } = { current: null };
   return { sessions, lastHandlers };
 });
 
@@ -62,7 +78,13 @@ vi.mock("../../lib/ws/terminal", () => ({
     private readonly entry: ServerEntry;
     /** 本实例自己的记录（同服务器多实例时按记录区分，不按 serverId 找） */
     private record: MockSession | null = null;
-    constructor(server: ServerEntry, handlers: { onError?: (message: string) => void } = {}) {
+    constructor(
+      server: ServerEntry,
+      handlers: {
+        onExit?: (code: number) => void;
+        onError?: (reason: string, message: string) => void;
+      } = {},
+    ) {
       this.entry = server;
       mocks.lastHandlers.current = handlers;
     }
@@ -101,6 +123,16 @@ function inst(serverId: string, index: number): TerminalInstanceRef {
   return { id: `${serverId}#${index}`, serverId, index };
 }
 
+/** 渲染助手：断线状态条联动探活（useServersHealth）需要 react-query 上下文。 */
+function renderDock(): ReturnType<typeof render> {
+  const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  return render(
+    <QueryClientProvider client={client}>
+      <TerminalDock />
+    </QueryClientProvider>,
+  );
+}
+
 /** 重置终端保活表（含编号计数器，各用例编号从 1 起）。 */
 function resetTerminalSessions(state: Partial<{
   open: boolean;
@@ -122,7 +154,7 @@ describe("TerminalDock（终端按实例保活）", () => {
   });
 
   it("面板收起（open=false）不渲染终端面板", () => {
-    const { container } = render(<TerminalDock />);
+    const { container } = renderDock();
     expect(container.firstChild).toBeNull();
   });
 
@@ -134,7 +166,7 @@ describe("TerminalDock（终端按实例保活）", () => {
       activeId: "srv_b#1",
       counters: { srv_a: 1, srv_b: 1 },
     });
-    const { container } = render(<TerminalDock />);
+    const { container } = renderDock();
 
     const paneA = container.querySelector('[data-instance-id="srv_a#1"]');
     const paneB = container.querySelector('[data-instance-id="srv_b#1"]');
@@ -159,7 +191,7 @@ describe("TerminalDock（终端按实例保活）", () => {
       activeId: "srv_a#2",
       counters: { srv_a: 2, srv_b: 1 },
     });
-    render(<TerminalDock />);
+    renderDock();
     await waitFor(() => expect(mocks.sessions.length).toBe(3));
     const tabs = screen.getAllByRole("tab").map((tab) => tab.textContent?.trim());
     expect(tabs).toEqual(["local #1", "local #2"]);
@@ -170,7 +202,7 @@ describe("TerminalDock（终端按实例保活）", () => {
   it("activeServer 不在保活表时 ensure 补位（面板开着即当前服务器必有终端）", async () => {
     resetTerminalSessions({ open: true });
     expect(useTerminalSessionsStore.getState().sessions).toEqual([]);
-    render(<TerminalDock />);
+    renderDock();
     await waitFor(() =>
       expect(useTerminalSessionsStore.getState().sessions.map((item) => item.id)).toEqual(["srv_a#1"]),
     );
@@ -179,7 +211,7 @@ describe("TerminalDock（终端按实例保活）", () => {
 
   it("「+」为当前服务器新建实例：新页签 local #2 可见，旧实例保活不挂断", async () => {
     resetTerminalSessions({ open: true });
-    const { container } = render(<TerminalDock />);
+    const { container } = renderDock();
     await waitFor(() => expect(screen.getByRole("tab", { name: "local #1" })).toBeTruthy());
     await waitFor(() => expect(mocks.sessions.length).toBe(1));
 
@@ -202,7 +234,7 @@ describe("TerminalDock（终端按实例保活）", () => {
       activeId: "srv_a#2",
       counters: { srv_a: 2 },
     });
-    const { container } = render(<TerminalDock />);
+    const { container } = renderDock();
     await waitFor(() => expect(mocks.sessions.length).toBe(2));
 
     fireEvent.click(screen.getByRole("tab", { name: "local #1" }));
@@ -220,7 +252,7 @@ describe("TerminalDock（终端按实例保活）", () => {
       activeId: "srv_a#2",
       counters: { srv_a: 2 },
     });
-    const { container } = render(<TerminalDock />);
+    const { container } = renderDock();
     await waitFor(() => expect(mocks.sessions.length).toBe(2));
 
     fireEvent.click(screen.getByRole("button", { name: "Close local #2" }));
@@ -240,7 +272,7 @@ describe("TerminalDock（终端按实例保活）", () => {
       activeId: "srv_a#1",
       counters: { srv_a: 1 },
     });
-    const { container } = render(<TerminalDock />);
+    const { container } = renderDock();
     await waitFor(() => expect(mocks.sessions.length).toBe(1));
 
     fireEvent.click(screen.getByRole("button", { name: "Close local #1" }));
@@ -259,7 +291,7 @@ describe("TerminalDock（终端按实例保活）", () => {
       activeId: "srv_a#1",
       counters: { srv_a: 1, srv_b: 1 },
     });
-    const { container } = render(<TerminalDock />);
+    const { container } = renderDock();
     await waitFor(() => expect(mocks.sessions.length).toBe(2));
 
     // 收起 = 全挂断：面板消失、保活表清空、两条 WS 都关
@@ -277,7 +309,7 @@ describe("TerminalDock（终端按实例保活）", () => {
       activeId: "srv_b#1",
       counters: { srv_a: 1, srv_b: 1 },
     });
-    const { container } = render(<TerminalDock />);
+    const { container } = renderDock();
     await waitFor(() => expect(mocks.sessions.length).toBe(2));
 
     useTerminalSessionsStore.getState().hangupServer("srv_a");
@@ -287,26 +319,64 @@ describe("TerminalDock（终端按实例保活）", () => {
     expect(mocks.sessions.find((s) => s.serverId === "srv_b")?.closed).toBe(false);
   });
 
-  it("断线归因（onError）出复位横幅，new session 显式重启（2026-11-06 用户反馈）", async () => {
+  it("断线归因（onError）出底部状态条：link lost + server online（联动探活），new session 显式重启", async () => {
     resetTerminalSessions({ open: true });
-    const { container } = render(<TerminalDock />);
+    const { container } = renderDock();
     await waitFor(() => expect(mocks.sessions.length).toBe(1));
-    // 正常运行时无横幅
+    // 正常运行时无状态条
     expect(container.querySelector('[role="status"]')).toBeNull();
 
-    // 心跳判死 / TCP 静默掐断：TerminalSession 经 onError 归因断线
+    // 心跳判死 / TCP 静默断开：TerminalSession 经 onError 归因（链路失效），
+    // 文案中性，不带 server offline 字样；服务端状态联动探活（打桩恒在线）
     act(() => {
-      mocks.lastHandlers.current?.onError?.("connection lost — network interrupted or server offline");
+      mocks.lastHandlers.current?.onError?.("link-lost", "terminal link lost");
     });
-    const banner = await waitFor(() => container.querySelector('[role="status"]'));
-    expect(banner?.textContent).toContain("connection lost");
+    const bar = await waitFor(() => container.querySelector('[role="status"]'));
+    expect(bar?.textContent).toContain("terminal link lost");
+    expect(bar?.textContent).not.toContain("server offline");
+    expect(bar?.textContent).toContain("server online");
+    // 断线形态带 err 圆点
+    expect(bar?.querySelector('[class*="resetDot"]')).not.toBeNull();
 
     // new session = 显式重启（重连即新终端，不自动重连）
     const before = mocks.sessions.length;
     fireEvent.click(screen.getByRole("button", { name: "new session" }));
     await waitFor(() => expect(mocks.sessions.length).toBe(before + 1));
-    // 横幅随重启消失
+    // 状态条随重启消失
     await waitFor(() => expect(container.querySelector('[role="status"]')).toBeNull());
+  });
+
+  it("exit 正常退出：session ended 状态条（无圆点），按钮可显式重启", async () => {
+    resetTerminalSessions({ open: true });
+    const { container } = renderDock();
+    await waitFor(() => expect(mocks.sessions.length).toBe(1));
+
+    act(() => {
+      mocks.lastHandlers.current?.onExit?.(0);
+    });
+    const bar = await waitFor(() => container.querySelector('[role="status"]'));
+    expect(bar?.textContent).toContain("session ended · code 0");
+    // 中性信息形态：无 err 圆点
+    expect(bar?.querySelector('[class*="resetDot"]')).toBeNull();
+    const button = screen.getByRole("button", { name: "new session" }) as HTMLButtonElement;
+    expect(button.disabled).toBe(false);
+  });
+
+  it("Basic 型不可用：状态条显示完整提示，new session 禁用（建连必然失败）", async () => {
+    resetTerminalSessions({ open: true });
+    const { container } = renderDock();
+    await waitFor(() => expect(mocks.sessions.length).toBe(1));
+
+    act(() => {
+      mocks.lastHandlers.current?.onError?.(
+        "basic-auth",
+        "terminal unavailable: browser WebSocket cannot carry Basic auth — use Token auth for this server",
+      );
+    });
+    const bar = await waitFor(() => container.querySelector('[role="status"]'));
+    expect(bar?.textContent).toContain("terminal unavailable");
+    const button = screen.getByRole("button", { name: "new session" }) as HTMLButtonElement;
+    expect(button.disabled).toBe(true);
   });
 });
 
@@ -326,7 +396,7 @@ describe("TerminalDock 拖拽调高（2026-11-04 用户反馈：默认高度太�
   }
 
   it("默认高度 = 定稿值 294；顶缘把手向上拖变高、向下拖收敛到下限，松手持久化", () => {
-    const { container } = render(<TerminalDock />);
+    const { container } = renderDock();
     const dock = dockEl(container);
     expect(dock.style.height).toBe("294px");
 
@@ -348,12 +418,12 @@ describe("TerminalDock 拖拽调高（2026-11-04 用户反馈：默认高度太�
 
   it("高度记忆在重新挂载时恢复；坏数据回落默认 294", () => {
     localStorage.setItem(TERMINAL_HEIGHT_KEY, JSON.stringify(420));
-    const { container, unmount } = render(<TerminalDock />);
+    const { container, unmount } = renderDock();
     expect(dockEl(container).style.height).toBe("420px");
     unmount();
 
     localStorage.setItem(TERMINAL_HEIGHT_KEY, JSON.stringify("garbage"));
-    const second = render(<TerminalDock />);
+    const second = renderDock();
     expect(dockEl(second.container).style.height).toBe("294px");
   });
 });

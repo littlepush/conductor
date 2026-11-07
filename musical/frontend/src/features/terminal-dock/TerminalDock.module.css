@@ -271,31 +271,52 @@
   height: 0;
 }
 
-/* exit / 建连失败后的复位条（贴终端区底部，不遮挡输出） */
+/* 断连 / 退出状态条（2026-11-07 重设计定稿：贴终端区底部通栏，上描边分层，
+   不遮挡输出）——session ended 中性无圆点；断线 / 建连失败 err 圆点 +
+   server online / offline 联动探活；Basic 型不可用按钮禁用（建连必然失败） */
 
 .resetBar {
   position: absolute;
-  left: 12px;
-  right: 12px;
-  bottom: 8px;
+  left: 0;
+  right: 0;
+  bottom: 0;
   display: flex;
   align-items: center;
-  gap: 12px;
-  padding: 6px 12px;
-  border-radius: var(--radius-ctl);
+  gap: 10px;
+  padding: 8px 12px;
   background: var(--bg-elevated);
-  border: 1px solid var(--border-strong);
+  border-top: 1px solid var(--border-strong);
   font-family: var(--font-mono);
-  font-size: 12px;
+  font-size: 11px;
   color: var(--text-secondary);
 }
 
-.resetError {
+.resetDot {
+  flex: none;
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: var(--err);
+}
+
+.resetText {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.resetServerOk {
+  color: var(--ok);
+}
+
+.resetServerErr {
   color: var(--err);
 }
 
 .resetButton {
-  margin-left: auto;
+  flex: none;
   height: 24px;
   padding: 0 12px;
   border-radius: var(--radius-ctl);
@@ -305,6 +326,11 @@
   font-size: 12px;
   color: var(--accent);
   cursor: pointer;
+}
+
+.resetButton:disabled {
+  opacity: 0.5;
+  cursor: default;
 }
 
 /* ---------- fixture 态静态输出 ---------- */
