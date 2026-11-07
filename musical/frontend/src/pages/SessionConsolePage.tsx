@@ -22,7 +22,6 @@ import {
   subscribeSession,
   type SessionChannel,
 } from "../lib/ws/client";
-import { useConnectionOffline } from "../lib/ws/hooks";
 import { DRAFT_KEY_BLANK, EMPTY_DRAFT, useDraftStore } from "../stores/draft";
 import { instanceUiKey, selectInstanceUi, useInstanceUiStore } from "../stores/instanceUi";
 import { useServersStore } from "../stores/servers";
@@ -119,11 +118,6 @@ function SessionConsoleInstance({
   const servers = useServersStore((s) => s.servers);
   const server = servers.find((item) => item.id === serverId) ?? null;
   const instanceRootRef = useRef<HTMLDivElement>(null);
-  // WS 数据通道断线提示（2026-11-06 用户反馈：断开要有明确提示）：断线中
-  // 显示「connection lost — reconnecting…」，重连成功自动消失。挂 hook 必须
-  // 在早退之前，server 未定（serverId 为 null）时用空串占位——空串服务器
-  // 永远不会有连接事件，hook 恒 false，不影响草稿态。
-  const wsOffline = useConnectionOffline(serverId ?? "");
 
   // 切回自动恢复输入焦点（方案 §4.5 / G13）：实例隐藏前焦点在输入区的
   // （Composer 持续记录进 instanceUi），转显示时把焦点送回输入框。
@@ -327,7 +321,6 @@ function SessionConsoleInstance({
           draftKey={draftKey}
           visible={visible}
           fixtureActive={fixtureTimeline !== null}
-          wsOffline={wsOffline}
           onQueueChanged={afterWrite}
           onError={setTimelineError}
           error={timelineError}
@@ -361,7 +354,6 @@ function TimelineView({
   draftKey,
   visible,
   fixtureActive,
-  wsOffline,
   onQueueChanged,
   onError,
   error,
@@ -371,7 +363,6 @@ function TimelineView({
   draftKey: string;
   visible: boolean;
   fixtureActive: boolean;
-  wsOffline: boolean;
   onQueueChanged: () => void;
   onError: (message: string) => void;
   error: string | null;
@@ -382,11 +373,6 @@ function TimelineView({
   }
   return (
     <>
-      {wsOffline && (
-        <div className={styles.connNotice} role="status">
-          connection lost — reconnecting…
-        </div>
-      )}
       {error && (
         <div className={styles.routeNotice} role="alert">
           ✕ {error}

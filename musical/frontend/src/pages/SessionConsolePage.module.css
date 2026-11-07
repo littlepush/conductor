@@ -45,12 +45,3 @@
   font-size: 11px;
   color: var(--text-secondary);
 }
-
-/* WS 数据通道断线提示（断线中显示，重连成功自动消失）：同 routeNotice 版式，
-   语义是「连接出问题」取 err 色（design-tokens 状态语义） */
-.connNotice {
-  padding: 14px 16px;
-  font-family: var(--font-mono);
-  font-size: 11px;
-  color: var(--err);
-}
