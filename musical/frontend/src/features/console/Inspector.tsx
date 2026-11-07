@@ -30,15 +30,18 @@ import styles from "./Inspector.module.css";
 // instanceUi store 按当前路由实例分键，切换实例只是换键读写，内容随数据
 // 分键零重建；折叠是全局唯一偏好（ui store 持久化，只有手动切换才改变，
 // ConsoleShell 的 InspectorSlot 按它决定渲染面板还是窄轨）。
-// TURN 页签 = 手风琴（定稿，无计数标题，最新在上倒序——#n 最新排第一）：
+// TURN 页签 = 手风琴（定稿，无计数标题，正序——#1 在顶、最新在底部，与左
+// 侧时间线阅读方向一致）：
 // - 每行一个 turn：#n + input 前 n 字符单行截断 + 状态标识 + 耗时；
 //   收起行 bg-elevated 浮起底 + 圆角 3、序号加粗 text-secondary（Issue #19
 //   强化对比定稿，旧版 bg-inset + dim 序号像全收起 / 禁用）；
-// - 点击 turn 行 = 展开该 turn 的详情（状态芯片置顶、字段、tokens、JOBS、
-//   ARTIFACTS 均归属该 turn），同时只展开一个；默认展开最新 turn；
+// - 点击 turn 行 = 选中该 turn（左侧行头高亮）+ 展开该 turn（同时只展开一个；
+//   目标处于折叠态时先自动展开再定位）；默认展开最新 turn；
 //   展开块 accent-soft 底 + accent 左边线，块内行头 / 详情统一左缘对齐；
-// - 点击同时联动左侧：时间线定位到对应 turn 组并高亮（数据 = store selection，
-//   新 turn 到达时未回看历史 turn 则跟随最新）。
+// - 点击同时经 locateRequests 一次性通道请求左侧定位——由该实例自己的
+//   Timeline 在视口内查询目标元素滚动（turn 顶部对齐 + scroll-margin 8px、
+//   job 居中），替代原 document.querySelector 全局查询（多实例常驻挂载下可能
+//   命中 display:none 隐藏实例，且 block:"nearest" 落点与目标开头对不上）。
 // FILES 页签 = 整个会话的 files 变更汇总（tool_call targets 聚合，不按 turn
 // 归属，api.md §13.4 口径不变：根外路径置灰不可点带提示）。
 // 空白草稿（S2.4）面板维持 U5 定稿形态。
@@ -49,18 +52,6 @@ function useRouteRef(): { sid: string | null; serverId: string | null } {
   const match = /^\/session\/([^/]+)$/.exec(location.pathname);
   const serverId = new URLSearchParams(location.search).get("server");
   return { sid: match ? decodeURIComponent(match[1]) : null, serverId };
-}
-
-/** 定位到时间线里对应的 job 卡（navigation.md：JOBS 列表条目点击定位到对应消息）。 */
-function locateJob(jobId: string): void {
-  const el = document.querySelector(`[data-job-id="${CSS.escape(jobId)}"]`);
-  el?.scrollIntoView({ behavior: "smooth", block: "center" });
-}
-
-/** 定位到时间线里对应的 turn 组（右栏手风琴行点击选中时联动左侧内容区）。 */
-function locateTurn(turnId: string): void {
-  const el = document.querySelector(`[data-turn-id="${CSS.escape(turnId)}"]`);
-  el?.scrollIntoView({ behavior: "smooth", block: "nearest" });
 }
 
 // ---------- TURNS 手风琴 / JOBS / ARTIFACTS / FILES 列表 ----------
@@ -96,6 +87,8 @@ export function TurnAccordion({
 }) {
   const stored = useTimelineStore((s) => s.selection[`${serverId}/${sessionId}`]);
   const selectTurn = useTimelineStore((s) => s.selectTurn);
+  const expandTurn = useTimelineStore((s) => s.expandTurn);
+  const requestLocate = useTimelineStore((s) => s.requestLocate);
   const now = useTimelineStore((s) => timelineNow(s));
   const order = timeline.order;
   const expandedId = stored && timeline.turns[stored] ? stored : (order[order.length - 1] ?? null);
@@ -135,7 +128,11 @@ export function TurnAccordion({
               title={prompt}
               onClick={() => {
                 selectTurn(serverId, sessionId, turnId);
-                locateTurn(turnId);
+                // 折叠的 turn 滚过去只剩一行行头，先幂等展开再定位
+                // （expandTurn 只展开不反转折叠态，区别于左侧行头的 toggleTurn）；
+                // 滚动由该实例自己的 Timeline 消费 locateRequests 执行
+                expandTurn(serverId, sessionId, turnId);
+                requestLocate(serverId, sessionId, "turn", turnId);
               }}
             >
               <span className={styles.turnOrdinal}>#{ordinal}</span>
@@ -163,8 +160,9 @@ function formatClock(ms: number): string {
   return `${mm}:${ss}`;
 }
 
-function JobList({ entry }: { entry: TurnTimeline }) {
+function JobList({ entry, serverId, sessionId }: { entry: TurnTimeline; serverId: string; sessionId: string }) {
   const now = useTimelineStore((s) => s.nowOverride ?? s.clock);
+  const requestLocate = useTimelineStore((s) => s.requestLocate);
   return (
     <div className={styles.block}>
       <div className={`${styles.blockTitle} text-section-title`}>JOBS · {entry.jobs.length}</div>
@@ -192,7 +190,7 @@ function JobList({ entry }: { entry: TurnTimeline }) {
             key={job.job_id}
             type="button"
             className={styles.jobRow}
-            onClick={() => locateJob(job.job_id)}
+            onClick={() => requestLocate(serverId, sessionId, "job", job.job_id)}
             title="Locate in timeline"
           >
             <span className={styles.jobOrdinal}>#{index + 1}</span>
@@ -396,7 +394,7 @@ function SessionTurnPanel({ entry, serverId, sessionId }: { entry: TurnTimeline;
         </div>
       )}
 
-      <JobList entry={entry} />
+      <JobList entry={entry} serverId={serverId} sessionId={sessionId} />
       <ArtifactList entry={entry} serverId={serverId} sessionId={sessionId} />
     </div>
   );

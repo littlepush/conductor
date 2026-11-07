@@ -11,7 +11,7 @@
 // jsdom 没有布局，scrollTop / scrollHeight / clientHeight 恒 0，在视口
 // 元素上用 defineProperty 桩掉（可写几何对象模拟内容增长与用户滚动）。
 
-import { fireEvent, render } from "@testing-library/react";
+import { act, fireEvent, render } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { ensureTurnHistoryFor } from "../../../lib/ws/client";
@@ -105,6 +105,35 @@ function makeMessage(id: number, overrides: Partial<MessageItem> = {}): MessageI
     synthetic_message_id: false,
     started_at: "2026-11-03T10:00:00",
     ended_at: "2026-11-03T10:00:01",
+    ...overrides,
+  };
+}
+
+function makeJob(overrides: Partial<Job> = {}): Job {
+  return {
+    job_id: "jb_1",
+    turn_id: "tn_a",
+    session_id: "cs_1",
+    kind: "step",
+    step_id: "archer",
+    iteration: null,
+    seq: 1,
+    provider: "opencode",
+    agent: null,
+    conversation: null,
+    status: "completed",
+    exit_code: 0,
+    error_code: null,
+    error_message: null,
+    output: null,
+    usage: null,
+    format_retry_count: null,
+    duration_ms: 39000,
+    started_at: "2026-11-03T10:00:01",
+    finished_at: "2026-11-03T10:00:40",
+    created_at: "2026-11-03T10:00:00",
+    wait_kind: null,
+    waiting_request: null,
     ...overrides,
   };
 }
@@ -232,10 +261,12 @@ function renderTimeline(timeline: SessionTimeline) {
   );
 }
 
-/** 挂载并桩好视口几何，返回可操作的几何对象与视口元素。 */
+/** 挂载并桩好视口几何，返回可操作的几何对象与视口元素。
+    视口用 overlay-scroll 全局类定位——timelineWrap（按钮的相对定位容器）
+    的类名含 timeline 子串，[class*="timeline"] 会先命中它。 */
 function mountWithGeometry(timeline: SessionTimeline, geometry: ScrollGeometry) {
   const { container, rerender } = renderTimeline(timeline);
-  const viewport = container.querySelector('[class*="timeline"]') as HTMLElement;
+  const viewport = container.querySelector('[class*="overlay-scroll"]') as HTMLElement;
   stubScrollGeometry(viewport, geometry);
   return { container, viewport, rerender };
 }
@@ -259,6 +290,7 @@ beforeEach(() => {
     enriched: {},
     inflight: {},
     followRequests: {},
+    locateRequests: {},
     uiHints: EMPTY_HINTS,
   });
 });
@@ -413,10 +445,136 @@ it("视口懒加载：turn 组进入视口才装载详情（事件 / jobs），�
       ],
     };
     const { container } = renderTimeline(withQueue);
-    const viewport = container.querySelector('[class*="timeline"]');
+    const viewport = container.querySelector('[class*="overlay-scroll"]');
     const queueSection = container.querySelector('[class*="queueSection"], [class*="section"]');
     expect(queueSection).not.toBeNull();
     // 队列是视口的兄弟节点（固定条），不在滚动内容列内
     expect(viewport?.contains(queueSection as Node)).toBe(false);
+  });
+});
+
+describe("Timeline 回到底部浮动按钮（2026-11-07 用户反馈）", () => {
+  const findButton = (container: HTMLElement) => container.querySelector('[class*="scrollToBottom"]');
+
+  /** jsdom 无布局：挂载时几何 stub 还没打上（全 0 视为贴底），打桩后补一次
+      滚动事件让显隐状态与 stub 几何对齐（真实浏览器里首帧 layoutEffect
+      读到真实布局，无需这一步）。 */
+  function mountButtonCase(geometry: ScrollGeometry) {
+    const mounted = mountWithGeometry(makeTimeline([makeEntry(makeTurn())]), geometry);
+    fireEvent.scroll(mounted.viewport);
+    return mounted;
+  }
+
+  it("距底 ≥40px 显示（打开会话从顶部开始 → 按钮可见），滚近底部隐藏", () => {
+    const geometry: ScrollGeometry = { scrollTop: 0, scrollHeight: 1000, clientHeight: 300 };
+    const { container, viewport } = mountButtonCase(geometry);
+    // 距底 700 ≥ 40：按钮可见
+    expect(findButton(container)).not.toBeNull();
+    expect(findButton(container)?.className).not.toContain("Hidden");
+    // 滚动跨越阈值（距底 5 < 40）：隐藏
+    geometry.scrollTop = 695;
+    fireEvent.scroll(viewport);
+    expect(findButton(container)?.className).toContain("Hidden");
+    // 滚回离开底部（距底 200 ≥ 40）：重新显示
+    geometry.scrollTop = 500;
+    fireEvent.scroll(viewport);
+    expect(findButton(container)?.className).not.toContain("Hidden");
+  });
+
+  it("贴底时不显示（scrollHeight == scrollTop + clientHeight）", () => {
+    const geometry: ScrollGeometry = { scrollTop: 700, scrollHeight: 1000, clientHeight: 300 };
+    const { container } = mountButtonCase(geometry);
+    expect(findButton(container)?.className).toContain("Hidden");
+  });
+
+  it("空时间线不显示（scrollHeight == clientHeight，距底为 0）", () => {
+    const { container } = mountWithGeometry({ turns: {}, order: [], queue: [] }, {
+      scrollTop: 0,
+      scrollHeight: 0,
+      clientHeight: 400,
+    });
+    fireEvent.scroll(container.querySelector('[class*="overlay-scroll"]') as HTMLElement);
+    expect(findButton(container)?.className).toContain("Hidden");
+  });
+
+  it("点击平滑滚到内容末尾（回底并恢复贴底跟随的入口）", () => {
+    const geometry: ScrollGeometry = { scrollTop: 0, scrollHeight: 1000, clientHeight: 300 };
+    const { container, viewport } = mountButtonCase(geometry);
+    const scrollTo = vi.fn();
+    viewport.scrollTo = scrollTo;
+    fireEvent.click(findButton(container) as Element);
+    expect(scrollTo).toHaveBeenCalledWith({ top: 1000, behavior: "smooth" });
+  });
+});
+
+describe("Timeline 消费右栏定位请求（locateRequests 一次性通道）", () => {
+  beforeEach(() => {
+    // 消费端会预装载目标 turn 详情（hydrateTurn → REST），桩掉 fetch 返回空列表
+    vi.stubGlobal("fetch", vi.fn(async () => ({ ok: true, json: async () => ({ items: [] }) })));
+  });
+
+  it("turn 定位：实例内查询目标 turn 组，顶部对齐滚动（block:\"start\"）", async () => {
+    const a = makeEntry(makeTurn({ turn_id: "tn_a" }));
+    const timeline = makeTimeline([a]);
+    useTimelineStore.setState({ sessions: { "srv_local/cs_1": timeline } });
+    const { container } = mountWithGeometry(timeline, { scrollTop: 0, scrollHeight: 1000, clientHeight: 300 });
+    const section = container.querySelector('[data-turn-id="tn_a"]') as HTMLElement;
+    const scrollIntoView = vi.fn();
+    section.scrollIntoView = scrollIntoView;
+    act(() => {
+      useTimelineStore.getState().requestLocate("srv_local", "cs_1", "turn", "tn_a");
+    });
+    await act(async () => {
+      await new Promise((resolve) => requestAnimationFrame(resolve));
+    });
+    expect(scrollIntoView).toHaveBeenCalledWith({ behavior: "smooth", block: "start" });
+    // 一次性：请求已消费
+    expect(useTimelineStore.getState().locateRequests["srv_local/cs_1"]).toBeUndefined();
+  });
+
+  it("job 定位：查询 job 分段头，居中滚动（既有口径不变）", async () => {
+    // 多 job 轮次才渲染分段头（决策 D5）；空分段（无节点且已终态）不渲染，
+    // 用 running 状态保住分段头行
+    const a = makeEntry(makeTurn({ turn_id: "tn_a" }));
+    a.jobs = [
+      makeJob({ job_id: "jb_1", seq: 1, status: "running", started_at: "2026-11-03T10:00:01", finished_at: null }),
+      makeJob({ job_id: "jb_2", seq: 2, status: "running", started_at: "2026-11-03T10:00:41", finished_at: null }),
+    ];
+    const timeline = makeTimeline([a]);
+    useTimelineStore.setState({ sessions: { "srv_local/cs_1": timeline } });
+    const { container } = mountWithGeometry(timeline, { scrollTop: 0, scrollHeight: 1000, clientHeight: 300 });
+    const jobHeader = container.querySelector('[data-job-id="jb_1"]') as HTMLElement;
+    expect(jobHeader).not.toBeNull();
+    const scrollIntoView = vi.fn();
+    jobHeader.scrollIntoView = scrollIntoView;
+    act(() => {
+      useTimelineStore.getState().requestLocate("srv_local", "cs_1", "job", "jb_1");
+    });
+    await act(async () => {
+      await new Promise((resolve) => requestAnimationFrame(resolve));
+    });
+    expect(scrollIntoView).toHaveBeenCalledWith({ behavior: "smooth", block: "center" });
+  });
+
+  it("隐藏实例（visible=false）不消费定位请求", () => {
+    const a = makeEntry(makeTurn({ turn_id: "tn_a" }));
+    const timeline = makeTimeline([a]);
+    useTimelineStore.setState({ sessions: { "srv_local/cs_1": timeline } });
+    render(
+      <Timeline
+        server={SERVER}
+        sessionId="cs_1"
+        timeline={timeline}
+        draftKey="draft"
+        visible={false}
+        onQueueChanged={() => undefined}
+        onError={() => undefined}
+      />,
+    );
+    act(() => {
+      useTimelineStore.getState().requestLocate("srv_local", "cs_1", "turn", "tn_a");
+    });
+    // visible=false 时 effect 直接 return：请求保留不消费（隐藏实例没有可滚的视口）
+    expect(useTimelineStore.getState().locateRequests["srv_local/cs_1"]).toBeDefined();
   });
 });

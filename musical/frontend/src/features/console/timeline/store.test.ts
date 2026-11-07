@@ -4,6 +4,8 @@
 // - ingestFrame 新 turn 到达的跟随规则：未选或选中原最新 → 跟随新 turn，
 //   用户特意回看历史 turn → 不打断；
 // - resetSession 连选中态一起丢弃。
+// expandTurn（幂等展开，右栏点击定位前确保目标内容可见）与 locateRequests
+// （右栏点击 → 实例内滚动定位的一次性通道）的测试在各自 describe 里。
 
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
@@ -88,6 +90,7 @@ afterEach(() => {
     inflight: {},
     enriched: {},
     followRequests: {},
+    locateRequests: {},
   });
 });
 
@@ -189,5 +192,71 @@ describe("timeline store 贴底跟随请求", () => {
     useTimelineStore.getState().requestFollow("srv_local", "cs_new");
     useTimelineStore.getState().resetSession("srv_local", "cs_new");
     expect(useTimelineStore.getState().consumeFollowRequest("srv_local", "cs_new")).toBe(false);
+  });
+});
+
+describe("timeline store expandTurn（右栏定位前的幂等展开）", () => {
+  it("折叠的 turn → 展开", () => {
+    const first = makeEntry(makeTurn({ turn_id: "tn_1" }));
+    useTimelineStore.getState().seedSession("srv_local", "cs_1", [first], []);
+    useTimelineStore.getState().toggleTurn("srv_local", "cs_1", "tn_1");
+    expect(useTimelineStore.getState().sessions["srv_local/cs_1"].turns["tn_1"].collapsed).toBe(true);
+    useTimelineStore.getState().expandTurn("srv_local", "cs_1", "tn_1");
+    expect(useTimelineStore.getState().sessions["srv_local/cs_1"].turns["tn_1"].collapsed).toBe(false);
+  });
+
+  it("已展开的 turn → 保持展开（不反转折叠态，区别于 toggleTurn）", () => {
+    const first = makeEntry(makeTurn({ turn_id: "tn_1" }));
+    useTimelineStore.getState().seedSession("srv_local", "cs_1", [first], []);
+    useTimelineStore.getState().expandTurn("srv_local", "cs_1", "tn_1");
+    expect(useTimelineStore.getState().sessions["srv_local/cs_1"].turns["tn_1"].collapsed).toBe(false);
+  });
+
+  it("不存在的 turn → 会话状态不变", () => {
+    const first = makeEntry(makeTurn({ turn_id: "tn_1" }));
+    useTimelineStore.getState().seedSession("srv_local", "cs_1", [first], []);
+    const before = useTimelineStore.getState().sessions["srv_local/cs_1"];
+    useTimelineStore.getState().expandTurn("srv_local", "cs_1", "tn_missing");
+    expect(useTimelineStore.getState().sessions["srv_local/cs_1"]).toBe(before);
+  });
+});
+
+describe("timeline store locateRequests（右栏点击定位的一次性通道）", () => {
+  it("requestLocate → consumeLocateRequest 命中并清除（一次性）", () => {
+    useTimelineStore.getState().requestLocate("srv_local", "cs_1", "turn", "tn_1");
+    expect(useTimelineStore.getState().consumeLocateRequest("srv_local", "cs_1")).toEqual({
+      kind: "turn",
+      id: "tn_1",
+      at: expect.any(Number),
+    });
+    // 第二次消费：请求已清，返回 null
+    expect(useTimelineStore.getState().consumeLocateRequest("srv_local", "cs_1")).toBe(null);
+  });
+
+  it("job 定位请求原样带出 kind / id", () => {
+    useTimelineStore.getState().requestLocate("srv_local", "cs_1", "job", "jb_1");
+    expect(useTimelineStore.getState().consumeLocateRequest("srv_local", "cs_1")?.kind).toBe("job");
+    expect(useTimelineStore.getState().consumeLocateRequest("srv_local", "cs_1")).toBe(null);
+  });
+
+  it("过期的请求消费返回 null（TTL 与贴底请求同口径 10 秒）", () => {
+    useTimelineStore.getState().requestLocate("srv_local", "cs_1", "turn", "tn_1");
+    const stale = useTimelineStore.getState().locateRequests["srv_local/cs_1"];
+    useTimelineStore.setState({
+      locateRequests: { "srv_local/cs_1": { kind: "turn", id: "tn_1", at: (stale?.at ?? Date.now()) - 11_000 } },
+    });
+    expect(useTimelineStore.getState().consumeLocateRequest("srv_local", "cs_1")).toBe(null);
+  });
+
+  it("不同会话的请求互不影响", () => {
+    useTimelineStore.getState().requestLocate("srv_local", "cs_a", "turn", "tn_a");
+    expect(useTimelineStore.getState().consumeLocateRequest("srv_local", "cs_b")).toBe(null);
+    expect(useTimelineStore.getState().consumeLocateRequest("srv_local", "cs_a")?.id).toBe("tn_a");
+  });
+
+  it("resetSession 一并清除该会话的定位请求", () => {
+    useTimelineStore.getState().requestLocate("srv_local", "cs_1", "turn", "tn_1");
+    useTimelineStore.getState().resetSession("srv_local", "cs_1");
+    expect(useTimelineStore.getState().consumeLocateRequest("srv_local", "cs_1")).toBe(null);
   });
 });

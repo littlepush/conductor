@@ -11,6 +11,12 @@ const Activity = (
   </>
 );
 
+const ArrowDown = (
+  <>
+    <path d="M12 5v14" /> <path d="m19 12-7 7-7-7" />
+  </>
+);
+
 const ArrowLeft = (
   <>
     <path d="m12 19-7-7 7-7" /> <path d="M19 12H5" />
@@ -308,11 +314,12 @@ const X = (
   </>
 );
 
-export const ICON_NAMES = ["activity", "arrow-left", "arrow-right", "blocks", "bot", "chart-column", "check", "chevron-down", "chevron-right", "chevron-up", "chevrons-left", "chevrons-right", "copy", "database", "download", "ellipsis", "eye", "file-diff", "file-text", "folder", "folder-open", "funnel", "grip-vertical", "hand", "info", "maximize", "mic", "minus", "palette", "panel-right-close", "panel-right-open", "paperclip", "pencil", "pen-line", "play", "plug", "plus", "refresh-cw", "save", "search", "send-horizontal", "server", "settings", "sparkles", "square", "terminal", "trash-2", "user-check", "workflow", "x"] as const;
+export const ICON_NAMES = ["activity", "arrow-down", "arrow-left", "arrow-right", "blocks", "bot", "chart-column", "check", "chevron-down", "chevron-right", "chevron-up", "chevrons-left", "chevrons-right", "copy", "database", "download", "ellipsis", "eye", "file-diff", "file-text", "folder", "folder-open", "funnel", "grip-vertical", "hand", "info", "maximize", "mic", "minus", "palette", "panel-right-close", "panel-right-open", "paperclip", "pencil", "pen-line", "play", "plug", "plus", "refresh-cw", "save", "search", "send-horizontal", "server", "settings", "sparkles", "square", "terminal", "trash-2", "user-check", "workflow", "x"] as const;
 export type IconName = (typeof ICON_NAMES)[number];
 
 const PATHS: Record<IconName, ReactNode> = {
   "activity": Activity,
+  "arrow-down": ArrowDown,
   "arrow-left": ArrowLeft,
   "arrow-right": ArrowRight,
   "bot": Bot,

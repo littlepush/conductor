@@ -764,6 +764,16 @@ export function toggleCollapsed(state: SessionTimeline, turnId: string): Session
   return { ...state, turns: { ...state.turns, [turnId]: { ...entry, collapsed: !entry.collapsed } } };
 }
 
+/** 展开指定 turn（幂等）：已展开时原样返回。右栏点击定位前调用——折叠的
+ *  turn 滚过去只剩一行行头，先展开再定位才有内容可看（设计方案 §4.2）。 */
+export function expandCollapsed(state: SessionTimeline, turnId: string): SessionTimeline {
+  const entry = state.turns[turnId];
+  if (!entry || !entry.collapsed) {
+    return state;
+  }
+  return { ...state, turns: { ...state.turns, [turnId]: { ...entry, collapsed: false } } };
+}
+
 /** 直接覆盖 turn（fixture 种子 / 测试构造）。 */
 export function seedTurn(state: SessionTimeline, timeline: TurnTimeline): SessionTimeline {
   return upsertTurnFull(state, timeline);

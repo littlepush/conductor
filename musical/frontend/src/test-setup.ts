@@ -14,6 +14,13 @@ if (typeof globalThis.ResizeObserver === "undefined") {
   globalThis.ResizeObserver = ResizeObserverStub as unknown as typeof ResizeObserver;
 }
 
+// jsdom 没有 CSS.escape（真实浏览器全量支持）：时间线定位查询用属性选择器
+// 转义 turn_id / job_id，这里给最小实现（非字母数字 / _ / - 的字符前插反斜杠）。
+if (typeof globalThis.CSS === "undefined" || typeof globalThis.CSS.escape !== "function") {
+  const cssEscape = (value: string) => value.replace(/[^a-zA-Z0-9_-]/g, (ch) => `\\${ch}`);
+  globalThis.CSS = { ...(globalThis.CSS ?? {}), escape: cssEscape } as typeof CSS;
+}
+
 afterEach(() => {
   cleanup();
 });

@@ -11,8 +11,14 @@
 // 滚动行为（2026-11-03 缺陷修复）：打开会话从顶部开始；发送方（追加发送 /
 // 空白草稿首发跳转）跳底并贴底跟随；同 turn 内流式增量由内容列高度变化驱动
 //（ResizeObserver）——贴底时跟随新输出，用户上翻即停，滚回底部自动恢复。
+// 回到底部浮动按钮（2026-11-07 用户反馈 + 设计方案）：上翻后没有快捷回底
+// 手段，视口右下浮动一个圆形按钮（距底 ≥40px 浮现），点击平滑回底并恢复
+// 贴底跟随。右栏 turn / job 行点击的定位走 locateRequests 一次性通道：由本
+// 实例在自己的视口内查询目标元素滚动（turn 顶部对齐 + scroll-margin 8px、
+// job 居中），替代原 document.querySelector 全局查询（多实例下可能命中
+// 隐藏实例，且 block:"nearest" 落点与目标 turn 开头对不上）。
 
-import { memo, useEffect, useLayoutEffect, useRef } from "react";
+import { memo, useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 
 import { Icon } from "../../../components/icons";
 import type { ServerEntry } from "../../../lib/api/types";
@@ -54,6 +60,9 @@ interface TimelineProps {
   onQueueChanged: () => void;
   onError: (message: string) => void;
 }
+
+/** 距底阈值（px）：贴底判定与回到底部按钮显隐共用，保证「按钮消失 ⇔ 已贴底跟随」。 */
+const BOTTOM_AWAY_THRESHOLD_PX = 40;
 
 /** 折叠行 / 展开行头（多 turn 时分组用）。点击 = 选中该 turn（右栏 TURN / FILES
  * 随之切换）+ 折叠/展开；选中态高亮（accent-soft 底 + accent 左边线），
@@ -277,6 +286,25 @@ function TimelineInner({ server, sessionId, timeline, draftKey, visible, onQueue
     visibleRef.current = visible;
   }, [visible]);
 
+  // 回到底部按钮显隐：距底 ≥ 阈值（离开底部）显示。useState(true) 只是占位，
+  // 真实初值由首帧 layoutEffect 在 paint 前修正（打开会话从顶部开始 → 显示；
+  // 贴底场景由随后的跳底/滚动事件修正）。按钮常驻挂载、按显隐切 class 驱动
+  // 150ms opacity 过渡——条件渲染卸载瞬间元素即消失，做不出淡出；只有跨越
+  // 阈值才 setState，滚动高频经过阈值不产生多余重渲染。
+  const [awayFromBottom, setAwayFromBottom] = useState(true);
+  const awayRef = useRef(true);
+  const updateAwayFromBottom = useCallback(() => {
+    const el = viewportRef.current;
+    if (!el || !visibleRef.current) {
+      return;
+    }
+    const away = el.scrollHeight - el.scrollTop - el.clientHeight >= BOTTOM_AWAY_THRESHOLD_PX;
+    if (away !== awayRef.current) {
+      awayRef.current = away;
+      setAwayFromBottom(away);
+    }
+  }, []);
+
   // 等待人工的横幅数据：最新非终态 turn 里 status=waiting_human 的 job
   //（declared 等待的 waiting_request 由服务端从步骤 config + marker 枚举
   // 合成，api.md §4.2d；podium U9 缺陷归位后两种等待都有请求原文）
@@ -301,13 +329,29 @@ function TimelineInner({ server, sessionId, timeline, draftKey, visible, onQueue
     if (!el || !visibleRef.current) {
       return;
     }
+    // 按钮显隐不受落底宽限期限制：点「回到底部」后 smooth 滚动途中的滚动
+    // 事件必须能把按钮淡出在落底瞬间（宽限期只挡贴底判定与位置保存）。
+    updateAwayFromBottom();
     if (Date.now() < followGraceUntilRef.current) {
       return;
     }
-    stickToBottom.current = el.scrollHeight - el.scrollTop - el.clientHeight < 40;
+    stickToBottom.current = el.scrollHeight - el.scrollTop - el.clientHeight < BOTTOM_AWAY_THRESHOLD_PX;
     // 滚动位置节流存 instanceUi（方案 §4.5）：切回实例时显式恢复，不依赖浏览器
     // 对 display:none 滚动容器的隐式保留（Firefox / Safari 不保证，G1 归位）
     saveScrollThrottled(instanceKey, "timelineScroll", el.scrollTop);
+  };
+
+  // 回到底部按钮点击：恢复贴底跟随（置真 + 落底宽限期，防滚动事件在动画
+  // 途中把贴底误判断开），平滑滚到内容末尾；滚动事件经 handleScroll 继续
+  // 驱动按钮淡出与位置保存。
+  const scrollToBottomNow = () => {
+    const el = viewportRef.current;
+    if (!el) {
+      return;
+    }
+    stickToBottom.current = true;
+    followGraceUntilRef.current = Date.now() + 1500;
+    el.scrollTo({ top: el.scrollHeight, behavior: "smooth" });
   };
 
   // 滚动位置显式恢复（方案 §4.5）：实例由隐藏转显示时从 instanceUi 设回
@@ -325,11 +369,13 @@ function TimelineInner({ server, sessionId, timeline, draftKey, visible, onQueue
     }
     const restore = () => {
       el.scrollTop = selectInstanceUi(useInstanceUiStore.getState(), instanceKey).timelineScroll;
+      // 位置恢复后同步刷新按钮显隐：切回实例时滚动位置可能已离开底部
+      updateAwayFromBottom();
     };
     restore();
     const raf = requestAnimationFrame(restore);
     return () => cancelAnimationFrame(raf);
-  }, [visible, instanceKey]);
+  }, [visible, instanceKey, updateAwayFromBottom]);
 
   const mountedRef = useRef(false);
   const prevTurnCount = useRef(0);
@@ -379,6 +425,44 @@ function TimelineInner({ server, sessionId, timeline, draftKey, visible, onQueue
     el.scrollTop = el.scrollHeight;
     useTimelineStore.getState().consumeFollowRequest(server.id, sessionId);
   }, [followRequestAt, server.id, sessionId]);
+
+  // 右栏点击定位请求（store 驱动的一次性通道）：只消费自己实例键的请求，
+  // 在自己的滚动视口内查询目标元素——document.querySelector 全局查询在多
+  // 实例常驻挂载下可能命中 display:none 隐藏实例里的同名元素（fixture 态
+  // turn_id 固定复用），scrollIntoView 静默无效。consume 放在 rAF 回调里：
+  // effect 内同步删除请求会让 selector 归零触发自身重跑，cleanup 把刚注册的
+  // rAF cancel 掉（自我取消），滚动永远不发生。rAF 一帧等展开 / 详情渲染
+  // 完成（右栏点击已先 expandTurn + hydrateTurn，高度就位后落点才不漂）。
+  // turn 统一顶部对齐（scroll-margin-top 8px 留呼吸位，替代原 block:"nearest"
+  // 落点不一致），job 保持居中（既有走查定稿口径）。
+  const locateRequestAt = useTimelineStore((s) => s.locateRequests[instanceKey]?.at ?? 0);
+  useEffect(() => {
+    if (!locateRequestAt || !visibleRef.current) {
+      return;
+    }
+    const el = viewportRef.current;
+    if (!el) {
+      return;
+    }
+    const raf = requestAnimationFrame(() => {
+      const request = useTimelineStore.getState().consumeLocateRequest(server.id, sessionId);
+      if (!request) {
+        return;
+      }
+      // 预装载目标 turn 详情（幂等，hydrateTurn 自带 hydrated/inflight 守卫）：
+      // 装载只改变该 turn 自身高度，落点在组顶部不受影响，但滚动到位时
+      // JOBS 分段等内容已就绪，不用等视口懒加载的 900px 预读带
+      if (request.kind === "turn" && useTimelineStore.getState().sessions[instanceKey]?.turns[request.id]) {
+        useTimelineStore.getState().hydrateTurn(server, sessionId, request.id);
+      }
+      const attr = request.kind === "turn" ? "data-turn-id" : "data-job-id";
+      const target = el.querySelector(`[${attr}="${CSS.escape(request.id)}"]`);
+      target?.scrollIntoView({ behavior: "smooth", block: request.kind === "turn" ? "start" : "center" });
+    });
+    return () => cancelAnimationFrame(raf);
+    // server / instanceKey 供 hydrateTurn 与状态读取使用；引用变化时重跑仅重复
+    // consume（已消费返回 null，无副作用）
+  }, [locateRequestAt, server, sessionId, instanceKey]);
 
   // 视口懒加载（2026-11-03 用户定稿的装载形态）：滚到哪个 turn 组（含上下
   // 预读带）才装载它的详情（事件 / 消息 / jobs）。装载入口幂等——事件按
@@ -458,29 +542,43 @@ function TimelineInner({ server, sessionId, timeline, draftKey, visible, onQueue
 
   return (
     <>
-      <div className={`${styles.timeline} overlay-scroll`} ref={viewportRef} onScroll={handleScroll}>
-        <div className={styles.contentCol} ref={contentRef}>
-          {order.map((turnId, index) => {
-            const entry = timeline.turns[turnId];
-            if (!entry) {
-              return null;
-            }
-            return (
-              <section key={turnId} data-turn-id={turnId} className={styles.turnGroup}>
-                {multiTurn && (
-                  <TurnHeader
-                    entry={entry}
-                    index={index}
-                    isLast={index === order.length - 1}
-                    serverId={server.id}
-                    sessionId={sessionId}
-                  />
-                )}
-                {!entry.collapsed && <TurnItems server={server} sessionId={sessionId} entry={entry} />}
-              </section>
-            );
-          })}
+      <div className={styles.timelineWrap}>
+        <div className={`${styles.timeline} overlay-scroll`} ref={viewportRef} onScroll={handleScroll}>
+          <div className={styles.contentCol} ref={contentRef}>
+            {order.map((turnId, index) => {
+              const entry = timeline.turns[turnId];
+              if (!entry) {
+                return null;
+              }
+              return (
+                <section key={turnId} data-turn-id={turnId} className={styles.turnGroup}>
+                  {multiTurn && (
+                    <TurnHeader
+                      entry={entry}
+                      index={index}
+                      isLast={index === order.length - 1}
+                      serverId={server.id}
+                      sessionId={sessionId}
+                    />
+                  )}
+                  {!entry.collapsed && <TurnItems server={server} sessionId={sessionId} entry={entry} />}
+                </section>
+              );
+            })}
+          </div>
         </div>
+        {/* 回到底部浮动按钮：距底 ≥40px 浮现（class 切换 + 150ms 淡入淡出），
+            点击平滑回底并恢复贴底跟随。空时间线 scrollHeight == clientHeight、
+            距底为 0，初始计算后保持隐藏。 */}
+        <button
+          type="button"
+          className={`${styles.scrollToBottom} ${awayFromBottom ? "" : styles.scrollToBottomHidden}`}
+          aria-label="Scroll to bottom"
+          title="Scroll to bottom"
+          onClick={scrollToBottomNow}
+        >
+          <Icon name="arrow-down" size={16} />
+        </button>
       </div>
 
       {(timeline.queue.length > 0 || bannerVisible) && (

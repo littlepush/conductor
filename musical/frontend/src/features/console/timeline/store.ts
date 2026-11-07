@@ -17,6 +17,7 @@ import type { ClientFrame } from "../../../lib/ws/frames";
 import {
   applyFrame,
   emptyTimeline,
+  expandCollapsed,
   isJobTerminal,
   isTerminalStatus,
   seedTurn,
@@ -28,6 +29,15 @@ import {
   type SessionTimeline,
   type TurnTimeline,
 } from "./model";
+
+/** 右栏点击发出的一次性定位请求内容（turn 组 / job 分段头两种目标）。 */
+export interface LocateRequest {
+  kind: "turn" | "job";
+  /** turn_id 或 job_id（按 kind 解释） */
+  id: string;
+  /** 请求时刻毫秒（消费方按 TTL 判定有效性） */
+  at: number;
+}
 
 interface TimelineStoreState {
   /** key = `${serverId}/${sessionId}` */
@@ -51,6 +61,14 @@ interface TimelineStoreState {
    */
   selection: Record<string, string>;
   /**
+   * 一次性定位请求（右栏 turn / job 行点击 → 左侧时间线滚动定位；
+   * key = `${serverId}/${sessionId}`，值 = 请求内容 + 请求时刻毫秒）。
+   * 由该实例自己的 Timeline 消费：在自己的滚动视口内查询目标元素滚动，
+   * 不碰其他（含隐藏）实例的 DOM（设计方案 §4.2，修复 document.querySelector
+   * 全局查询在多实例下可能命中隐藏实例的问题）。
+   */
+  locateRequests: Record<string, LocateRequest>;
+  /**
    * 请求贴底跟随的一次性信号（key = `${serverId}/${sessionId}`，值 = 请求
    * 时刻毫秒）。两个来源：
    * - 发送方（空白草稿首发成功后跳转到新建会话页，新 Timeline 实例挂载时
@@ -71,12 +89,18 @@ interface TimelineStoreState {
   ingestFrames: (server: ServerEntry, sessionId: string, frames: ClientFrame[]) => void;
   hydrateTurn: (server: ServerEntry, sessionId: string, turnId: string) => void;
   toggleTurn: (serverId: string, sessionId: string, turnId: string) => void;
+  /** 展开指定 turn（幂等，不反转折叠态）：右栏点击定位前确保目标内容可见 */
+  expandTurn: (serverId: string, sessionId: string, turnId: string) => void;
   /** 点击时间线 turn 组头选中该 turn（右栏随之切换） */
   selectTurn: (serverId: string, sessionId: string, turnId: string) => void;
   /** 发送方请求目标会话贴底跟随（见 followRequests 注释） */
   requestFollow: (serverId: string, sessionId: string) => void;
   /** 消费贴底跟随请求（一次性，命中即清除）；过期 / 不存在返回 false */
   consumeFollowRequest: (serverId: string, sessionId: string) => boolean;
+  /** 右栏点击发出一次性定位请求（见 locateRequests 注释） */
+  requestLocate: (serverId: string, sessionId: string, kind: LocateRequest["kind"], id: string) => void;
+  /** 消费定位请求（一次性，命中即清除）；过期 / 不存在返回 null */
+  consumeLocateRequest: (serverId: string, sessionId: string) => LocateRequest | null;
   resetSession: (serverId: string, sessionId: string) => void;
   setNowOverride: (ts: number | null) => void;
   /** fixture 种子：整组写入一个会话时间线 + UI 默认值 */
@@ -197,7 +221,7 @@ export function timelineNow(state: { nowOverride: number | null; clock: number }
   return state.nowOverride ?? state.clock;
 }
 
-/** 贴底跟随请求的有效期：请求写入后在该时限内被新实例挂载消费才生效。 */
+/** 一次性请求（贴底跟随 / 右栏定位共用）的有效期：写入后在该时限内被实例消费才生效。 */
 const FOLLOW_REQUEST_TTL_MS = 10_000;
 
 export const useTimelineStore = create<TimelineStoreState>((set, get) => ({
@@ -210,6 +234,7 @@ export const useTimelineStore = create<TimelineStoreState>((set, get) => ({
   uiHints: EMPTY_HINTS,
   selection: {},
   followRequests: {},
+  locateRequests: {},
 
   ingestFrame: (server, sessionId, frame) => {
     ingestFramesInternal(get, set, server, sessionId, [frame], { live: true });
@@ -259,6 +284,15 @@ export const useTimelineStore = create<TimelineStoreState>((set, get) => ({
     set({ sessions: { ...get().sessions, [key]: toggleCollapsed(current, turnId) } });
   },
 
+  expandTurn: (serverId, sessionId, turnId) => {
+    const key = sessionKey(serverId, sessionId);
+    const current = get().sessions[key];
+    if (!current) {
+      return;
+    }
+    set({ sessions: { ...get().sessions, [key]: expandCollapsed(current, turnId) } });
+  },
+
   selectTurn: (serverId, sessionId, turnId) => {
     const key = sessionKey(serverId, sessionId);
     set({ selection: { ...get().selection, [key]: turnId } });
@@ -278,6 +312,23 @@ export const useTimelineStore = create<TimelineStoreState>((set, get) => ({
     return requestedAt !== undefined && Date.now() - requestedAt <= FOLLOW_REQUEST_TTL_MS;
   },
 
+  requestLocate: (serverId, sessionId, kind, id) => {
+    const key = sessionKey(serverId, sessionId);
+    set({ locateRequests: { ...get().locateRequests, [key]: { kind, id, at: Date.now() } } });
+  },
+
+  consumeLocateRequest: (serverId, sessionId) => {
+    const key = sessionKey(serverId, sessionId);
+    const request = get().locateRequests[key];
+    const next = { ...get().locateRequests };
+    delete next[key];
+    set({ locateRequests: next });
+    if (!request || Date.now() - request.at > FOLLOW_REQUEST_TTL_MS) {
+      return null;
+    }
+    return request;
+  },
+
   resetSession: (serverId, sessionId) => {
     const key = sessionKey(serverId, sessionId);
     const sessions = { ...get().sessions };
@@ -287,6 +338,9 @@ export const useTimelineStore = create<TimelineStoreState>((set, get) => ({
     // 贴底跟随请求一并清（实例关闭后请求无消费方，残留会影响同 key 的后续打开）
     const followRequests = { ...get().followRequests };
     delete followRequests[key];
+    // 定位请求同理：实例卸载后无消费方，随实例一起清
+    const locateRequests = { ...get().locateRequests };
+    delete locateRequests[key];
     // 同会话的补拉缓存（hydrated / enriched / inflight，键 = server/session/turn 前缀）
     // 一并清掉：页面内关闭再打开同一会话时，hydrateTurn 会因缓存已置位跳过
     // jobs / tool_calls 补拉，时间线 job 卡与右栏 JOBS 为空（hugo 走查复现）
@@ -303,7 +357,7 @@ export const useTimelineStore = create<TimelineStoreState>((set, get) => ({
     for (const [cacheKey, flag] of Object.entries(get().inflight)) {
       if (!cacheKey.startsWith(prefix)) inflight[cacheKey] = flag;
     }
-    set({ sessions, selection, followRequests, hydrated, enriched, inflight });
+    set({ sessions, selection, followRequests, locateRequests, hydrated, enriched, inflight });
   },
 
   setNowOverride: (ts) => {
