@@ -861,6 +861,97 @@ async def test_acp_elicit_answer_is_translated_to_accept_content(tmp_path: Path)
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("scenario_file", "has_custom"),
+    [
+        ("kimi_elicit_multi_question.jsonl", False),
+        ("acp_elicit_opencode_multi_question.jsonl", True),
+    ],
+    ids=["kimi", "opencode"],
+)
+async def test_acp_elicit_multi_question_reports_and_answers_each_field(
+    tmp_path: Path, scenario_file: str, has_custom: bool
+) -> None:
+    """kimi 和 opencode 的多问题表单都逐问上报，并把答案写回各自字段。"""
+    capture = tmp_path / "capture.jsonl"
+    scenario = _scenario_copy(scenario_file, capture)
+    provider = _acp_provider(scenario)
+    await provider.start()
+    session = await provider.open_session(str(tmp_path), Binding(None))
+    turn = TurnContext(session_id="cs_1", provider="fake")
+    events = await _run_with_decision(
+        session,
+        turn,
+        ("answer", "", "", ["暂停", "只跑相关测试", "提交并推送"]),
+    )
+    await session.close()
+
+    data = _human_request_data(events)
+    questions = [
+        ("End 节点", "结束方式怎么选？", ["继续", "暂停", "取消"]),
+        ("验证", "测试范围怎么定？", ["运行全部测试", "只跑相关测试"]),
+        ("后续", "提交后做什么？", ["提交并推送", "只保留本地修改"]),
+    ]
+    assert data["title"] == "End 节点"
+    assert data["description"] == "结束方式怎么选？\n\n测试范围怎么定？\n\n提交后做什么？"
+    assert data["questions"] == [
+        {
+            "header": header,
+            "question": question,
+            "options": options + ([f"{header} (other)"] if has_custom else []),
+        }
+        for header, question, options in questions
+    ]
+    assert data["options"] == [
+        option
+        for header, _, options in questions
+        for option in options + ([f"{header} (other)"] if has_custom else [])
+    ]
+    records = _read_capture(capture)
+    assert len(records) == 1
+    response = records[0]["response"]
+    assert response is not None
+    assert response["result"] == {
+        "action": "accept",
+        "content": {"q0": "暂停", "q1": "只跑相关测试", "q2": "提交并推送"},
+    }
+    assert events[-1].event == EVENT_TURN_FINISHED
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "scenario_file",
+    ["kimi_elicit_multi_question.jsonl", "acp_elicit_opencode_multi_question.jsonl"],
+    ids=["kimi", "opencode"],
+)
+async def test_acp_elicit_multi_question_rejects_option_from_another_question(
+    tmp_path: Path, scenario_file: str
+) -> None:
+    """某一问用了其他问题的选项时回绝，不能把答案写到错误的字段。"""
+    capture = tmp_path / "capture.jsonl"
+    scenario = _scenario_copy(scenario_file, capture)
+    provider = _acp_provider(scenario)
+    await provider.start()
+    session = await provider.open_session(str(tmp_path), Binding(None))
+    turn = TurnContext(session_id="cs_1", provider="fake")
+    events = await _run_with_decision(
+        session,
+        turn,
+        ("answer", "", "", ["暂停", "继续", "提交并推送"]),
+    )
+    await session.close()
+
+    data = _human_request_data(events)
+    assert len(data["questions"]) == 3
+    records = _read_capture(capture)
+    assert len(records) == 1
+    response = records[0]["response"]
+    assert response is not None
+    assert response["error"]["code"] == -32602
+    assert events[-1].event == EVENT_TURN_FINISHED
+
+
+@pytest.mark.asyncio
 async def test_acp_elicit_custom_option_fills_free_text(tmp_path: Path) -> None:
     """选了自由填写那个选项：content 填的是补充说明里的自由文本。"""
     capture = tmp_path / "capture.jsonl"
@@ -968,28 +1059,37 @@ async def test_acp_elicit_multiselect_answer_is_array(tmp_path: Path) -> None:
 
 
 @pytest.mark.asyncio
-async def test_acp_elicit_skips_custom_field_when_picking_first_question(
-    tmp_path: Path,
-) -> None:
-    """自由填写字段排在前面时也不能取它：标题与正文取第一个真正的问题字段。"""
+async def test_acp_elicit_skips_custom_field_when_listing_questions(tmp_path: Path) -> None:
+    """自由填写字段排在前面时不算问题，后面的两个真正问题字段都保留。"""
     capture = tmp_path / "capture.jsonl"
     scenario = _scenario_copy("acp_elicit_custom_first.jsonl", capture)
     provider = _acp_provider(scenario)
     await provider.start()
     session = await provider.open_session(str(tmp_path), Binding(None))
     turn = TurnContext(session_id="cs_1", provider="fake")
-    events = await _run_with_decision(session, turn, ("answer", "直接继续", ""))
+    events = await _run_with_decision(session, turn, ("answer", "", "", ["直接继续", "改代码"]))
     await session.close()
 
     data = _human_request_data(events)
     assert data["title"] == "继续方式"
-    assert data["description"] == "这次任务你想用哪种方式继续？"
-    assert data["options"] == ["直接继续", "先说方案", "继续方式 (other)"]
+    assert data["description"] == "这次任务你想用哪种方式继续？\n\n接下来做什么？"
+    assert data["options"] == ["直接继续", "先说方案", "继续方式 (other)", "改代码"]
+    assert data["questions"] == [
+        {
+            "header": "继续方式",
+            "question": "这次任务你想用哪种方式继续？",
+            "options": ["直接继续", "先说方案", "继续方式 (other)"],
+        },
+        {"header": "下一步", "question": "接下来做什么？", "options": ["改代码"]},
+    ]
     records = _read_capture(capture)
     assert len(records) == 1
     response = records[0]["response"]
     assert response is not None
-    assert response["result"] == {"action": "accept", "content": {"q0": "直接继续"}}
+    assert response["result"] == {
+        "action": "accept",
+        "content": {"q0": "直接继续", "q1": "改代码"},
+    }
 
 
 @pytest.mark.asyncio

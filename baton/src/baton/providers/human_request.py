@@ -106,17 +106,21 @@ class FormFields:
 
 @dataclass(frozen=True)
 class RequestQuestion:
-    """多问题请求里的单个问题（zcode 的 questions[] 条目）。
+    """多问题请求里的单个问题。
 
     header 是问题的小标题，question 是问题正文，options 是该问题自己的
     选项文字。zcode 回答多问题请求时按「问题正文 → 选中选项」映射应答
     （§7.1.3），question 同时是应答键——正文为空的条目进不了 questions
     （键会撞在一起，回不了答案），只并进旧的单问题呈现字段。
+    field / custom_field / multi 只供 ACP 表单按字段写回答案，不上报。
     """
 
     header: str
     question: str
     options: tuple[str, ...] = ()
+    field: str = ""
+    custom_field: str = ""
+    multi: bool = False
 
     def to_payload(self) -> dict:
         """human_request 事件 data.questions[] 的条目（协议文档 §4.2）。"""
@@ -134,11 +138,11 @@ class HumanRequest:
     这个概念，取 None——去重时改走文本键（§7.1.6 的替代键）。subagent 是
     子代理归属（envelope 的 subagent 字段，决策 17）：只有能从请求载荷里
     翻译出该信号的通道才有值（opencode 实测可用），取不到如实为 None。
-    questions 只在 provider 一次请求带多个问题时非空（zcode 的
-    questions[]；opencode / kimi 一次只问一个，恒为空）：每问自带标题、
-    正文与选项，客户端按组呈现、逐问应答（answers）。旧的单问题字段
-    （title / description / options）照常填充（多问题时 options 是逐问
-    铺平的并集），老消费方不认识 questions 也能照旧工作。
+    questions 只在 provider 一次请求带多个问题时非空（zcode 的 questions[]、
+    ACP 表单的多个问题字段）：每问自带标题、正文与选项，客户端按组呈现、
+    逐问应答（answers）。旧的单问题字段（title / description / options）
+    照常填充（多问题时 options 是逐问铺平的并集），老消费方不认识
+    questions 也能照旧工作。
     """
 
     request_id: str
@@ -166,13 +170,15 @@ class HumanRequest:
             data["questions"] = [question.to_payload() for question in self.questions]
         return data
 
-    def find_option(self, choice: str) -> dict | None:
-        """按选项文字找到 provider 的原始选项条目；对不上返回 None。"""
+    def find_option(self, choice: str, field: str = "") -> dict | None:
+        """按选项文字找到原始选项条目；传 field 时只找该表单字段的选项。"""
         for index, label in enumerate(self.options):
-            if label == choice:
-                if index < len(self.raw_options):
-                    return self.raw_options[index]
-                return None
+            if label != choice or index >= len(self.raw_options):
+                continue
+            option = self.raw_options[index]
+            if field and option.get("field") != field:
+                continue
+            return option
         return None
 
 
@@ -280,35 +286,67 @@ def normalize_acp_elicitation(params: dict, request_id: str) -> HumanRequest:
     enum 是这个问题的可选值；同名前缀加 _custom 后缀的字段是同一个问题的自由
     填写入口。
 
-    归一只取第一个非自由填写字段（多问题时先取第一个）：标题取它的 title，
-    正文取它的 description，可选值取它的 oneOf 里每一项的 const（没有 oneOf
-    时取 enum）。自由填写字段的标题作为最后一个选项——用户要自己写答案时选它。
+    每个非自由填写字段都保留下来。多问题时上报 questions，回答按字段名逐问
+    写回；单问题仍只用旧的 title / description / options 字段。自由填写字段的
+    标题作为对应问题的最后一个选项。
     """
     schema = params.get("requestedSchema")
     schema = schema if isinstance(schema, dict) else {}
     properties = schema.get("properties")
     properties = properties if isinstance(properties, dict) else {}
-    field, spec = _first_form_field(properties)
-    options, raw_options, multi = _form_field_options(spec, field)
+    fields = _form_fields(properties)
+    message = str(params.get("message") or "")
+    message_lines = message.splitlines()
 
-    custom_field = ""
-    custom_spec = properties.get(f"{field}_custom") if field else None
-    if isinstance(custom_spec, dict):
-        custom_title = str(custom_spec.get("title") or "")
-        if custom_title:
-            custom_field = f"{field}_custom"
-            options.append(custom_title)
-            raw_options.append(
-                {
-                    "const": custom_title,
-                    "title": custom_title,
-                    "description": str(custom_spec.get("description") or ""),
-                    "field": custom_field,
-                }
+    options: list[str] = []
+    raw_options: list[dict] = []
+    grouped: list[RequestQuestion] = []
+    first_custom_field = ""
+    first_multi = False
+    for index, (field_name, spec) in enumerate(fields):
+        field_options, field_raw_options, multi = _form_field_options(spec, field_name)
+        custom_field = ""
+        custom_spec = properties.get(f"{field_name}_custom")
+        if isinstance(custom_spec, dict):
+            custom_title = str(custom_spec.get("title") or "")
+            if custom_title:
+                custom_field = f"{field_name}_custom"
+                field_options.append(custom_title)
+                field_raw_options.append(
+                    {
+                        "const": custom_title,
+                        "title": custom_title,
+                        "description": str(custom_spec.get("description") or ""),
+                        "field": custom_field,
+                    }
+                )
+
+        header = str(spec.get("title") or "") or field_name
+        text = str(spec.get("description") or "")
+        if not text:
+            if len(fields) > 1 and len(message_lines) == len(fields):
+                text = message_lines[index]
+            else:
+                text = message
+        grouped.append(
+            RequestQuestion(
+                header=header,
+                question=text,
+                options=tuple(field_options),
+                field=field_name,
+                custom_field=custom_field,
+                multi=multi,
             )
+        )
+        options.extend(field_options)
+        raw_options.extend(field_raw_options)
+        if index == 0:
+            first_custom_field = custom_field
+            first_multi = multi
 
-    title = str(spec.get("title") or "") or field
-    description = str(spec.get("description") or "") or str(params.get("message") or "")
+    first_field = fields[0][0] if fields else ""
+    title = grouped[0].header if grouped else ""
+    description = "\n\n".join(question.question for question in grouped) if grouped else message
     return HumanRequest(
         request_id=request_id,
         kind=KIND_QUESTION,
@@ -316,8 +354,9 @@ def normalize_acp_elicitation(params: dict, request_id: str) -> HumanRequest:
         description=description,
         options=tuple(options),
         raw_options=tuple(raw_options),
-        form=FormFields(field=field, custom_field=custom_field, multi=multi),
+        form=FormFields(field=first_field, custom_field=first_custom_field, multi=first_multi),
         tool_call_id=_acp_tool_call_id(params),
+        questions=tuple(grouped) if len(grouped) > 1 else (),
     )
 
 
@@ -325,13 +364,38 @@ def translate_acp_elicitation_answer(request: HumanRequest, decision: HumanReque
     """决定 → ACP elicitation/create 的应答：{"action": "accept", "content": {…}}。
 
     content 的键名就是 requestedSchema 里的字段名（q0、q1…），值要符合那个字段
-    的类型：多选字段（type 为 array）的值是数组，其余是字符串。选了自由填写
-    字段（q0_custom）时，content 填自由文本——opencode 以自由文本代替所选
-    选项（实测：两个都填时模型看到的是自由文本）。
+    的类型：多选字段（type 为 array）的值是数组，其余是字符串。多问题请求用
+    answers 逐问作答，每一问只能选自己的选项。单问题选了自由填写字段时，content
+    填自由文本——opencode 以自由文本代替所选选项（实测：两个都填时模型看到的是
+    自由文本）。
     """
     form = request.form
     if form is None or not form.field:
         raise HumanRequestAnswerInvalid("该请求不是表单形态，无法按字段应答")
+    if request.questions and (len(request.questions) > 1 or decision.answers):
+        if decision.text:
+            raise HumanRequestAnswerInvalid("多问题应答不支持整体补充说明（text）")
+        if len(decision.answers) != len(request.questions):
+            raise HumanRequestAnswerInvalid(
+                f"答案数量与问题数量不一致：{len(decision.answers)} != {len(request.questions)}"
+            )
+        content: dict[str, object] = {}
+        for question, chosen in zip(request.questions, decision.answers, strict=True):
+            option = request.find_option(chosen, field=question.field)
+            if option is None and question.custom_field:
+                option = request.find_option(chosen, field=question.custom_field)
+            if chosen not in question.options or option is None:
+                raise HumanRequestAnswerInvalid(
+                    f"选项不在问题「{question.question}」的可选范围内：{chosen}"
+                )
+            field = str(option.get("field") or "")
+            if not field:
+                raise HumanRequestAnswerInvalid("选项缺少字段信息，无法按字段应答")
+            if field == question.custom_field:
+                raise HumanRequestAnswerInvalid("多问题应答不支持逐问自由填写，请改用选项作答")
+            content[field] = [chosen] if question.multi else chosen
+        return {"action": "accept", "content": content}
+
     option = request.find_option(decision.choice)
     if option is None:
         raise HumanRequestAnswerInvalid(f"选项不在该请求的可选范围内：{decision.choice}")
@@ -349,15 +413,15 @@ def translate_acp_elicitation_answer(request: HumanRequest, decision: HumanReque
 
 
 def acp_free_text_direct(request: HumanRequest, text: str) -> dict | None:
-    """ACP 自由文本应答的直接翻译：表单带自由填写字段时把 text 填进去。
+    """ACP 自由文本应答的直接翻译：单问题表单带自由填写字段时把 text 填进去。
 
-    返回 None 表示该请求形态无法携带自由文本（表单没有 *_custom 字段、或
-    不是表单形态）——调用方走接续（协议文档 §7.1.7：拒绝形态应答 + 同连接
-    补发 prompt），不强行塞值：kimi 的反向映射只认逐字等于选项 label 的值，
-    自由文本填进选项字段会被它防御性丢弃、等同用户放弃（2.4.1 包体反查）。
+    返回 None 表示该请求形态无法携带自由文本（多问题表单、表单没有 *_custom
+    字段、或不是表单形态）——调用方走接续（协议文档 §7.1.7：拒绝形态应答 +
+    同连接补发 prompt），不强行塞值：kimi 的反向映射只认逐字等于选项 label
+    的值，自由文本填进选项字段会被它防御性丢弃、等同用户放弃（2.4.1 包体反查）。
     """
     form = request.form
-    if form is None or not form.custom_field:
+    if request.questions or form is None or not form.custom_field:
         return None
     return {"action": "accept", "content": {form.custom_field: text}}
 
@@ -389,19 +453,17 @@ def acp_allow_once_outcome(params: dict) -> dict:
     return {"outcome": {"outcome": "selected", "optionId": "once"}}
 
 
-def _first_form_field(properties: dict) -> tuple[str, dict]:
-    """表单里的第一个问题字段：跳过自由填写用的 *_custom 字段。
+def _form_fields(properties: dict) -> list[tuple[str, dict]]:
+    """按原顺序取出全部问题字段，跳过自由填写用的 *_custom 字段。
 
     字段顺序即问题顺序（q0、q1…）；自由填写字段（q0_custom）是同一个问题的
-    补充入口，不算独立问题——必须跳过，否则字段顺序一变就取错。
+    补充入口，不算独立问题。
     """
-    for name, spec in properties.items():
-        if not isinstance(spec, dict):
-            continue
-        if str(name).endswith("_custom"):
-            continue
-        return str(name), spec
-    return "", {}
+    return [
+        (str(name), spec)
+        for name, spec in properties.items()
+        if isinstance(spec, dict) and not str(name).endswith("_custom")
+    ]
 
 
 def _form_field_options(spec: dict, field: str) -> tuple[list[str], list[dict], bool]:
