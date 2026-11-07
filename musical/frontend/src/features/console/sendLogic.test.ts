@@ -4,7 +4,8 @@
 import { describe, expect, it } from "vitest";
 
 import type { Draft } from "../../stores/draft";
-import type { MetadataAgentEntry } from "../../lib/api/types";
+import type { LastSelected } from "../../lib/api/lastSelected";
+import type { MetadataAgentEntry, MetadataProviderEntry, Template } from "../../lib/api/types";
 import {
   SELECT_NONE_OPTION,
   agentSelectValue,
@@ -18,6 +19,7 @@ import {
   MAX_INPUT_LINES,
   MIN_INPUT_LINES,
   MAX_UPLOAD_BYTES,
+  sanitizeLastSelected,
   selectDisabled,
   sendButtonState,
   shouldClearDraftEntirely,
@@ -284,5 +286,107 @@ describe("selectDisabled（TEMPLATE 总开关，2026-11-04 用户定稿）", () 
     expect(selectDisabled("agent", draft)).toBe(true);
     expect(selectDisabled("thought", draft)).toBe(true);
     expect(selectDisabled("model", draft)).toBe(true);
+  });
+});
+
+describe("sanitizeLastSelected（服务端上次选择记忆的有效性检查，api.md §4.7）", () => {
+  function makeProvider(patch: Partial<MetadataProviderEntry> = {}): MetadataProviderEntry {
+    return {
+      provider: "opencode",
+      ok: true,
+      agent: { name: "opencode", version: "1.0.0" },
+      scope: { mode: "global", workdir: null },
+      duration_ms: 1,
+      models: [{ id: "opencode/k2", provider_id: "opencode", model_id: "k2", name: "K2", source: "fixture", variants: [] }],
+      agents: [makeAgent({ id: "build" }), makeAgent({ id: "plan", kind: "subagent" })],
+      thought_levels: [{ value: "low", name: "Low", source: "fixture" }],
+      ...patch,
+    };
+  }
+
+  function makeTemplate(name: string): Template {
+    return { name, version: 1, body: {}, created_at: "2026-11-07T00:00:00.000Z", updated_at: "2026-11-07T00:00:00.000Z", warnings: [] };
+  }
+
+  function makeMemory(patch: Partial<LastSelected> = {}): LastSelected {
+    return {
+      provider: "opencode",
+      agent: "build",
+      thought_level: "low",
+      model: "opencode/k2",
+      template: "dev-pipeline",
+      updated_at: "2026-11-07T08:30:12.345Z",
+      ...patch,
+    };
+  }
+
+  it("记忆值全部合法：原样输出", () => {
+    const result = sanitizeLastSelected(makeMemory(), [makeProvider()], [makeTemplate("dev-pipeline")]);
+    expect(result).toEqual({
+      provider: "opencode",
+      agent: "build",
+      thoughtLevel: "low",
+      model: "opencode/k2",
+      template: "dev-pipeline",
+    });
+  });
+
+  it("模板已不在清单：template 清 null，其余合法值保留", () => {
+    const result = sanitizeLastSelected(makeMemory(), [makeProvider()], []);
+    expect(result.template).toBeNull();
+    expect(result.provider).toBe("opencode");
+    expect(result.agent).toBe("build");
+    expect(result.model).toBe("opencode/k2");
+  });
+
+  it("provider 已不在清单：provider 与三个依附值全部清 null，template 保留", () => {
+    const result = sanitizeLastSelected(
+      makeMemory(),
+      [makeProvider({ provider: "kimi" })],
+      [makeTemplate("dev-pipeline")],
+    );
+    expect(result).toEqual({ provider: null, agent: null, thoughtLevel: null, model: null, template: "dev-pipeline" });
+  });
+
+  it("provider 无记忆（编排创建可不带 provider）：三个依附值一并清 null", () => {
+    const result = sanitizeLastSelected(
+      makeMemory({ provider: null, agent: "build", thought_level: "low", model: "opencode/k2" }),
+      [makeProvider()],
+      [makeTemplate("dev-pipeline")],
+    );
+    expect(result).toEqual({ provider: null, agent: null, thoughtLevel: null, model: null, template: "dev-pipeline" });
+  });
+
+  it("agent 不在 primary 清单（只剩 subagent 条目）→ 清 null", () => {
+    const result = sanitizeLastSelected(
+      makeMemory({ agent: "plan" }),
+      [makeProvider()],
+      [makeTemplate("dev-pipeline")],
+    );
+    expect(result.agent).toBeNull();
+    expect(result.provider).toBe("opencode");
+  });
+
+  it("thought_level / model 各自不在所属清单 → 仅该项清 null", () => {
+    const providers = [makeProvider()];
+    const templates = [makeTemplate("dev-pipeline")];
+    const badThought = sanitizeLastSelected(makeMemory({ thought_level: "ultra" }), providers, templates);
+    expect(badThought.thoughtLevel).toBeNull();
+    expect(badThought.agent).toBe("build");
+    const badModel = sanitizeLastSelected(makeMemory({ model: "opencode/ghost" }), providers, templates);
+    expect(badModel.model).toBeNull();
+    expect(badModel.agent).toBe("build");
+  });
+
+  it("记忆全 null（从未记录）：输出全 null，等同不回填", () => {
+    const result = sanitizeLastSelected(makeMemory({
+      provider: null,
+      agent: null,
+      thought_level: null,
+      model: null,
+      template: null,
+      updated_at: null,
+    }), [makeProvider()], [makeTemplate("dev-pipeline")]);
+    expect(result).toEqual({ provider: null, agent: null, thoughtLevel: null, model: null, template: null });
   });
 });

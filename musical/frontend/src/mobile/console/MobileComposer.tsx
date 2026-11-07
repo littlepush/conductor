@@ -6,6 +6,7 @@ import { Icon } from "../../components/icons";
 import { appendTurn, createSession } from "../../lib/api/sessions";
 import { cancelTurn } from "../../lib/api/turns";
 import { fetchMetadata } from "../../lib/api/providers";
+import { getLastSelected } from "../../lib/api/lastSelected";
 import { listTemplates } from "../../lib/api/templates";
 import { uploadFiles } from "../../lib/api/uploads";
 import { buildModelOptions } from "../../lib/models";
@@ -17,6 +18,7 @@ import {
   buildTurnParams,
   ensurePastedFileName,
   findOversizedFiles,
+  sanitizeLastSelected,
   SELECT_NONE_OPTION,
   shouldClearDraftEntirely,
   uploadLimitMessage,
@@ -75,7 +77,9 @@ export function MobileComposer({
     queryFn: () => listTemplates(server),
   });
   const metadata = fixtureMetadata ?? metadataQuery.data ?? null;
-  const providers: MetadataProviderEntry[] = metadata?.providers ?? [];
+  // useMemo 保持引用稳定：providers 是下方 useEffect（G6 回填 / 上次选择回填）
+  // 的依赖，每次渲染重建数组会让这两个效果反复重跑
+  const providers: MetadataProviderEntry[] = useMemo(() => metadata?.providers ?? [], [metadata]);
   const currentProvider = providers.find((p) => p.provider === draft.provider) ?? null;
   const templateList = fixtureTemplates ?? templatesQuery.data?.items ?? [];
 
@@ -113,6 +117,41 @@ export function MobileComposer({
     });
   }, [session, latestTurn, draftSelectsEmpty, draftKey, updateDraft]);
 
+  // 空白草稿页的「上次选择」回填（api.md §4.7，与 web Composer 同一规则）：
+  // 五框全空才回填、不覆盖手选；fixture 注入态不触发；失效值由
+  // sanitizeLastSelected 对照当前服务商 / 模板清单清成 null
+  const lastSelectedQuery = useQuery({
+    queryKey: queryKeys.lastSelected(server.id),
+    queryFn: () => getLastSelected(server),
+    enabled: !session && draftSelectsEmpty && fx.kind !== "on",
+    staleTime: 60_000,
+    retry: 0,
+  });
+  useEffect(() => {
+    if (session || !draftSelectsEmpty) {
+      return;
+    }
+    const memory = lastSelectedQuery.data;
+    // 等 metadata 与模板清单都就位再校验回填：缺一侧会把另一侧的合法值
+    // 误判成失效，回填一半后门槛关闭、剩下的值再也补不回来
+    if (!memory || !metadata || templatesQuery.data === undefined) {
+      return;
+    }
+    const sanitized = sanitizeLastSelected(memory, providers, templatesQuery.data.items);
+    if (Object.values(sanitized).some((value) => value !== null)) {
+      updateDraft(draftKey, sanitized);
+    }
+  }, [
+    session,
+    draftSelectsEmpty,
+    lastSelectedQuery.data,
+    metadata,
+    templatesQuery.data,
+    providers,
+    draftKey,
+    updateDraft,
+  ]);
+
   const invalidateSessions = () => {
     void queryClient.invalidateQueries({ queryKey: [server.id, "sessions"] });
   };
@@ -140,6 +179,8 @@ export function MobileComposer({
       if (!session) {
         useTimelineStore.getState().requestFollow(server.id, result.session_id);
         navigate(`/m/console/${encodeURIComponent(result.session_id)}?server=${server.id}`);
+        // 记忆刚被本次创建刷新：失效 lastSelected 缓存，回到空白页时读新值
+        void queryClient.invalidateQueries({ queryKey: queryKeys.lastSelected(server.id) });
       }
     },
     onError: (error) => {

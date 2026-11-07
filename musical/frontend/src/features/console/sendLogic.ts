@@ -3,7 +3,8 @@
 // - 附件 50 MiB 前置拦截判定（超限文件不发起上传请求，输入区行内提示）。
 // 纯函数便于 vitest 覆盖；网络侧在 Composer 组件里接线。
 
-import type { MetadataAgentEntry, PromptBlock, TurnParams } from "../../lib/api/types";
+import type { MetadataAgentEntry, MetadataProviderEntry, PromptBlock, Template, TurnParams } from "../../lib/api/types";
+import type { LastSelected } from "../../lib/api/lastSelected";
 import type { Draft } from "../../stores/draft";
 
 /** 单文件大小上限（api.md §15 服务端 50 MiB；前端前置拦截，设计稿 S2 输入区）。 */
@@ -110,6 +111,55 @@ export function buildTurnParams(draft: Draft): TurnParams | null {
     params.conductor_template = draft.template;
   }
   return params;
+}
+
+/** sanitizeLastSelected 输出：可直接 patch 进草稿的五选择框取值（api.md §4.7）。 */
+export type LastSelectedDraft = Pick<Draft, "provider" | "agent" | "thoughtLevel" | "model" | "template">;
+
+/**
+ * 服务端「上次选择」记忆的有效性检查（2026-11-07 用户反馈配套：新建会话的
+ * 五个选择框自动恢复成上次创建会话时选用的值）。记忆是最近一次创建会话时
+ * 记下的，之后模板可能被删、服务商清单可能变化，读取时对照当前清单逐项
+ * 校验，失效项清成 null（不回填出一个选不出来的值）：
+ * - template 不在当前模板清单 → null；
+ * - provider 不在当前服务商清单 → null，且 agent / thoughtLevel / model 一并
+ *   清 null（三个值都依附于具体服务商，provider 失效它们没有意义）；
+ * - agent 不在该服务商的 primary agent 清单（kind === "primary"，与下拉选项
+ *   口径一致）→ null；
+ * - thoughtLevel 不在该服务商的 reasoning 档位清单 → null；
+ * - model 不在该服务商的模型清单 → null。
+ * 记忆本身全 null（从未记录）时输出自然全 null，调用方按「无记忆」跳过回填。
+ */
+export function sanitizeLastSelected(
+  memory: LastSelected,
+  providers: MetadataProviderEntry[],
+  templates: Template[],
+): LastSelectedDraft {
+  const template =
+    memory.template !== null && templates.some((item) => item.name === memory.template)
+      ? memory.template
+      : null;
+  const entry = providers.find((item) => item.provider === memory.provider) ?? null;
+  const provider = memory.provider !== null && entry !== null ? memory.provider : null;
+  const agents = entry?.agents ?? [];
+  const thoughtLevels = entry?.thought_levels ?? [];
+  const models = entry?.models ?? [];
+  return {
+    provider,
+    agent:
+      provider !== null && memory.agent !== null && agents.some((item) => item.kind === "primary" && item.id === memory.agent)
+        ? memory.agent
+        : null,
+    thoughtLevel:
+      provider !== null && memory.thought_level !== null && thoughtLevels.some((item) => item.value === memory.thought_level)
+        ? memory.thought_level
+        : null,
+    model:
+      provider !== null && memory.model !== null && models.some((item) => item.id === memory.model)
+        ? memory.model
+        : null,
+    template,
+  };
 }
 
 /**

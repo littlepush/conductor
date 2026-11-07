@@ -8,6 +8,7 @@ import { Select, type SelectOption } from "../../components/Select";
 import { appendTurn, createSession } from "../../lib/api/sessions";
 import { cancelTurn } from "../../lib/api/turns";
 import { fetchMetadata } from "../../lib/api/providers";
+import { getLastSelected } from "../../lib/api/lastSelected";
 import { buildModelOptions } from "../../lib/models";
 import { listTemplates } from "../../lib/api/templates";
 import { uploadFiles } from "../../lib/api/uploads";
@@ -29,6 +30,7 @@ import {
   buildTurnParams,
   ensurePastedFileName,
   findOversizedFiles,
+  sanitizeLastSelected,
   SELECT_NONE_OPTION,
   selectDisabled,
   sendButtonState,
@@ -266,6 +268,43 @@ const fixtureTemplates = fx.kind === "on" ? (Array.isArray(fx.data.templates) ? 
       model: latestTurn.model,
     });
   }, [session, latestTurn, draftSelectsEmpty, draftKey, updateDraft]);
+
+  // 空白草稿页的「上次选择」回填（api.md §4.7，2026-11-07 用户反馈：新建会话的
+  // 五个选择框自动恢复成上次创建时选用的值，不再每次重选）。门槛与 G6 同口径
+  // （五框全空才回填，不覆盖手选）；只在无会话的空白页签读取服务端记忆，
+  // fixture 注入态不触发（保持测试数据确定性）。记忆里的失效值（模板被删、
+  // 服务商清单变化）由 sanitizeLastSelected 对照当前清单清成 null。
+  const lastSelectedQuery = useQuery({
+    queryKey: queryKeys.lastSelected(server.id),
+    queryFn: () => getLastSelected(server),
+    enabled: !session && draftSelectsEmpty && fx.kind !== "on",
+    staleTime: 60_000,
+    retry: 0,
+  });
+  useEffect(() => {
+    if (session || !draftSelectsEmpty) {
+      return;
+    }
+    const memory = lastSelectedQuery.data;
+    // 等 metadata 与模板清单都就位再校验回填：缺一侧会把另一侧的合法值
+    // 误判成失效，回填一半后门槛关闭、剩下的值再也补不回来
+    if (!memory || !metadata || templatesQuery.data === undefined) {
+      return;
+    }
+    const sanitized = sanitizeLastSelected(memory, providers, templatesQuery.data.items);
+    if (Object.values(sanitized).some((value) => value !== null)) {
+      updateDraft(draftKey, sanitized);
+    }
+  }, [
+    session,
+    draftSelectsEmpty,
+    lastSelectedQuery.data,
+    metadata,
+    templatesQuery.data,
+    providers,
+    draftKey,
+    updateDraft,
+  ]);
   // 按钮四态（design-spec §二）：执行中只看文本（附件不促变 QUEUE，S2 定稿图
   // STOP + 附件并存形态）；空闲时文本或附件任一可 SEND
   const hasText = draft.text.trim() !== "";
@@ -305,6 +344,8 @@ const fixtureTemplates = fx.kind === "on" ? (Array.isArray(fx.data.templates) ? 
         // 时间线要贴底跟随流式输出，而不是从顶部开始（Timeline 挂载时消费）
         useTimelineStore.getState().requestFollow(server.id, result.session_id);
         navigate(`/session/${encodeURIComponent(result.session_id)}?server=${server.id}`);
+        // 记忆刚被本次创建刷新：失效 lastSelected 缓存，回到空白页时读新值
+        void queryClientHook.invalidateQueries({ queryKey: queryKeys.lastSelected(server.id) });
       }
     },
     onError: (error) => {
