@@ -12,10 +12,11 @@ import { ruleFieldOptions } from "./options";
 import styles from "./RuleEditor.module.css";
 
 // 转移规则编辑浮层（点 Routes 行的 ✎ 弹出；design-spec §一.5：浮层绝对定位 +
-// 对齐触发位置，不挤压布局）。2026-11-06 起挂在 Inspector 面板根（不再锚定
-// 滚动区内的行），左右各留 8px，宽度不再受滚动区裁切（Issue #67）。
-// S3.3.3 定稿图把转移 in / contains_any 操作数列为 List Editor 复用点——
-// 值清单在这里用 ListEditor 编辑。
+// 对齐触发位置，不挤压布局）。挂在 Inspector 面板根（左右各留 8px，宽度不受
+// 滚动区裁切，Issue #67）。
+// 2026-11-07 改版：字段行改堆叠（标签在上、控件在下）；条件值有明确取值范围
+// 的改用选择组件——status 只有 4 个终态，marker 契约的值域就是 pattern 枚举；
+// json 契约字段值自由，保持文本输入。
 
 export interface RuleEditorProps {
   /** 浮层顶边相对面板的偏移（对齐被点行的底边）。 */
@@ -35,6 +36,9 @@ const WHEN_ITEMS = [
   { key: "always", label: "Always" },
   { key: "otherwise", label: "Otherwise" },
 ];
+
+/** status 条件的合法取值（四种终态，templates.md §4.1.1）。 */
+const TERMINAL_STATUSES = ["completed", "failed", "error", "cancelled"];
 
 function opsForField(field: string, list: boolean): { value: WhenCondition["op"]; label: string }[] {
   if (field === "status" || !list) {
@@ -61,15 +65,26 @@ function patchWhen(transition: TransitionDraft, when: WhenSpec): Partial<Transit
   return patch;
 }
 
-/** 两列字段行：左标签（64px）+ 右控件（填满），与 Inspector 同一套版式。 */
+/** 堆叠字段行：标签行（左标签 + 右侧短注记）+ 下方通栏控件，与 Inspector 同一版式。 */
 function Field({ label, note, children }: { label: string; note?: string; children: React.ReactNode }) {
   return (
     <div className={styles.field}>
-      <span className={styles.labelCell}>
+      <div className={styles.labelRow}>
         <span className={styles.label}>{label}</span>
         {note ? <span className={styles.labelNote}>{note}</span> : null}
-      </span>
+      </div>
       {children}
+    </div>
+  );
+}
+
+/** 枚举值多选 chips（值域明确的条件操作数：status 终态 / marker pattern）。 */
+function ValueChips({ pool, values, onToggle }: { pool: string[]; values: string[]; onToggle: (value: string) => void }) {
+  return (
+    <div className={styles.valueChips}>
+      {pool.map((value) => (
+        <Chip key={value} label={value} selected={values.includes(value)} onClick={() => onToggle(value)} />
+      ))}
     </div>
   );
 }
@@ -125,6 +140,13 @@ export function RuleEditor({ top, maxHeight, transition, fromStep, stepIds, onPa
     onPatch(patchWhen(transition, { kind: "conditions", conditions }));
   };
 
+  const toggleConditionValue = (index: number, value: string) => {
+    if (when.kind !== "conditions") return;
+    const condition = when.conditions[index];
+    const values = condition.values.includes(value) ? condition.values.filter((item) => item !== value) : [...condition.values, value];
+    patchCondition(index, { values });
+  };
+
   const parsePositiveInt = (text: string): number | null => {
     if (text.trim() === "") return null;
     const value = Number(text);
@@ -162,6 +184,13 @@ export function RuleEditor({ top, maxHeight, transition, fromStep, stepIds, onPa
           const fieldMeta = fieldOptions.find((option) => option.value === condition.field);
           const list = fieldMeta?.list ?? false;
           const multiValue = condition.op === "in" || condition.op === "contains_any";
+          // 值域：status = 四种终态；marker 契约 = pattern 枚举；其余（json 字段）自由输入
+          const pool =
+            condition.field === "status"
+              ? TERMINAL_STATUSES
+              : fromStep?.output?.kind === "marker" && condition.field === `output.${fromStep.output.name}`
+                ? fromStep.output.pattern
+                : null;
           return (
             <div key={index} className={styles.condition}>
               <div className={styles.conditionRow}>
@@ -202,11 +231,28 @@ export function RuleEditor({ top, maxHeight, transition, fromStep, stepIds, onPa
                 )}
               </div>
               {multiValue ? (
-                <ListEditor
-                  values={condition.values}
-                  onChange={(values) => patchCondition(index, { values })}
-                  placeholder="value + ⏎ to add…"
-                  ariaLabel={`condition ${index + 1} values`}
+                pool !== null ? (
+                  pool.length > 0 ? (
+                    <ValueChips pool={pool} values={condition.values} onToggle={(value) => toggleConditionValue(index, value)} />
+                  ) : (
+                    <div className="text-note">Define the marker values first (I/O tab → Output contract).</div>
+                  )
+                ) : (
+                  <ListEditor
+                    values={condition.values}
+                    onChange={(values) => patchCondition(index, { values })}
+                    placeholder="value + ⏎ to add…"
+                    ariaLabel={`condition ${index + 1} values`}
+                  />
+                )
+              ) : pool !== null ? (
+                <Select
+                  className={styles.valueSelect}
+                  value={condition.value}
+                  options={pool.map((value) => ({ value, label: value }))}
+                  onChange={(value) => patchCondition(index, { value })}
+                  placeholder={pool.length > 0 ? "—" : "define marker values first"}
+                  disabled={pool.length === 0}
                 />
               ) : (
                 <Input

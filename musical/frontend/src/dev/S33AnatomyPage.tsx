@@ -2,6 +2,7 @@ import { useMemo } from "react";
 
 import { Tabs } from "../components/Tabs";
 import {
+  AdvancedTab,
   BasicTab,
   IoTab,
   RoutesTab,
@@ -14,14 +15,26 @@ import { FIXTURE_CANVAS_METADATA, FIXTURE_DEV_PIPELINE_BODY } from "./fixtureTem
 import { useFixture } from "../lib/fixture";
 import styles from "./S33Anatomy.module.css";
 
-// S3.3.1 / S3.3.2 / S3.3.3 解剖定稿图的 DEV 定标壳（仅 DEV 构建，#/_dev/page/s3-3-x）。
-// 这三张是规范说明图（四列字段全集 / human 差异 / List Editor 五态），不是真实
-// 页面——壳按定稿图的列版式（几何逐值取自 PNG 扫描，证据 calibration/u8）把
-// 真实组件（Inspector 页签体 / 抽屉表单 / ListEditor）摆进对应列，像素对比
-// 走矩阵的 S3.3.1 / S3.3.2 / S3.3.3 目标。数据静态（fixtureTemplates 的
-// dev-pipeline / db_confirm），无时间类随机量，无需额外 fixture 数据注入。
+// S3.3.1 / S3.3.2 / S3.3.3 解剖图的 DEV 定标壳（仅 DEV 构建，#/_dev/page/s3-3-x）。
+// 2026-11-07 随 Template 页面改版同步：4 页签（human 3 个）+ 堆叠字段行 +
+// 底部删除 footer；列版式按新口径摆放真实组件（Inspector 页签体 / 抽屉表单 /
+// ListEditor），数据静态（fixtureTemplates 的 dev-pipeline / db_confirm）。
 
 const NOOP = () => undefined;
+
+const AGENT_TABS = [
+  { key: "basic", label: "Basic" },
+  { key: "io", label: "I/O" },
+  { key: "advanced", label: "Advanced" },
+  { key: "routes", label: "Routes" },
+];
+
+const HUMAN_TABS = [
+  { key: "basic", label: "Basic" },
+  { key: "io", label: "I/O" },
+  { key: "routes", label: "Routes" },
+];
+
 function useAnatomyDraft(stepId: string): { draft: TemplateDraft; step: TemplateDraft["steps"][number] } {
   const draft = useMemo(() => parseTemplateBody(FIXTURE_DEV_PIPELINE_BODY), []);
   const step = draft.steps.find((item) => item.id === stepId) ?? draft.steps[0];
@@ -33,33 +46,24 @@ interface ColumnProps {
   width: number;
   title: React.ReactNode;
   note: string;
+  tabs: { key: string; label: string }[];
   tab: InspectorTab;
   children: React.ReactNode;
 }
 
-/** 解剖图的一列：列标题（STEP INSPECTOR · type=xx）+ 注记 + 页签行 + 页签体。 */
-function Column({ left, width, title, note, tab, children }: ColumnProps) {
+/** 解剖图的一列：列标题 + 注记 + 页签行 + 页签体。 */
+function Column({ left, width, title, note, tabs, tab, children }: ColumnProps) {
   return (
     <div className={styles.column} style={{ left, width }}>
       <div className={styles.colTitle}>{title}</div>
       <div className={styles.colNote}>{note}</div>
-      <Tabs
-        className={styles.colTabs}
-        tabs={[
-          { key: "basic", label: "Basic" },
-          { key: "io", label: "I/O" },
-          { key: "routes", label: "Routes" },
-        ]}
-        active={tab}
-        onChange={NOOP}
-      />
+      <Tabs className={styles.colTabs} tabs={tabs} active={tab} onChange={NOOP} />
       <div className={styles.colBody}>{children}</div>
     </div>
   );
 }
 
-
-// ---------- S3.3.1：agent 步骤字段全集（四列） ----------
+// ---------- S3.3.1：agent 步骤字段全集（四列 = 四个页签） ----------
 
 export function S331AnatomyPage() {
   useFixture();
@@ -68,42 +72,23 @@ export function S331AnatomyPage() {
 
   return (
     <div className={styles.sheetAgent}>
-      <Column left={32} width={320} title={<>Step inspector <span className={styles.typeTag}>· type=agent</span></>} note="example = clara_review (fullest field set) · type=human visibility diff: S3.3.2" tab="basic">
-        <BasicTab
-          step={step}
-          isHuman={false}
-          metadata={FIXTURE_CANVAS_METADATA}
-          onPatchStep={NOOP}
-          confirmingDelete={false}
-          onToggleConfirmDelete={NOOP}
-          onRemoveStep={NOOP}
-          showDangerZone={false}
-        />
+      <Column left={32} width={320} title="Step inspector · clara_review" note="example = clara_review (fullest field set) · human steps hide the Advanced tab: S3.3.2" tabs={AGENT_TABS} tab="basic">
+        <BasicTab step={step} isHuman={false} metadata={FIXTURE_CANVAS_METADATA} onPatchStep={NOOP} />
       </Column>
-      <Column left={379} width={320} title={<>Step inspector <span className={styles.typeTag}>· type=agent</span></>} note="example = clara_review (fullest field set) · type=human visibility diff: S3.3.2" tab="io">
-        <IoTab step={step} isHuman={false} onPatchStep={NOOP} />
+      <Column left={372} width={320} title="Step inspector · clara_review" note="example = clara_review (fullest field set) · human steps hide the Advanced tab: S3.3.2" tabs={AGENT_TABS} tab="io">
+        <IoTab draft={draft} step={step} isHuman={false} onPatchStep={NOOP} />
       </Column>
-      <Column left={738} width={296} title={<>Step inspector <span className={styles.typeTag}>· type=agent</span></>} note="example = clara_review (fullest field set) · type=human visibility diff: S3.3.2" tab="routes">
-        <RoutesTab
-          isHuman={false}
-          transitions={transitions}
-          editingRuleId={null}
-          onEditRule={NOOP}
-          onAddTransition={NOOP}
-        />
+      <Column left={712} width={320} title="Step inspector · clara_review" note="example = clara_review (fullest field set) · human steps hide the Advanced tab: S3.3.2" tabs={AGENT_TABS} tab="advanced">
+        <AdvancedTab step={step} onPatchStep={NOOP} />
       </Column>
-      <div className={styles.column} style={{ left: 1075, width: 314 }}>
-        <div className={styles.colTitle}>Template level</div>
-        <div className={styles.colNote}>opened via the topbar template name · save overwrites (server-side version bump is internal, not shown in UI)</div>
-        <div className={styles.colBodyDrawer}>
-          <TemplateSettingsForm draft={draft} metadata={FIXTURE_CANVAS_METADATA} isNew={false} onPatch={NOOP} />
-        </div>
-      </div>
+      <Column left={1052} width={320} title="Step inspector · clara_review" note="example = clara_review (fullest field set) · human steps hide the Advanced tab: S3.3.2" tabs={AGENT_TABS} tab="routes">
+        <RoutesTab transitions={transitions} editingRuleId={null} onEditRule={NOOP} onAddTransition={NOOP} />
+      </Column>
     </div>
   );
 }
 
-// ---------- S3.3.2：human 步骤差异（三列） ----------
+// ---------- S3.3.2：human 步骤差异（三列 + 模板级设置抽屉） ----------
 
 const HUMAN_STEP_FIXTURE = {
   name: "db-confirm",
@@ -126,41 +111,20 @@ export function S332AnatomyPage() {
 
   return (
     <div className={styles.sheetHuman}>
-      <Column left={32} width={320} title={<>Step inspector <span className={styles.typeTag}>· type=human</span></>} note="example = human confirmation step · the diff vs agent is visibility only" tab="basic">
-        <BasicTab
-          step={step}
-          isHuman
-          metadata={FIXTURE_CANVAS_METADATA}
-          onPatchStep={NOOP}
-          confirmingDelete={false}
-          onToggleConfirmDelete={NOOP}
-          onRemoveStep={NOOP}
-          showDangerZone={false}
-        />
+      <Column left={32} width={320} title="Step inspector · db_confirm" note="example = human confirmation step · the diff vs agent is visibility only (no Advanced tab)" tabs={HUMAN_TABS} tab="basic">
+        <BasicTab step={step} isHuman metadata={FIXTURE_CANVAS_METADATA} onPatchStep={NOOP} />
       </Column>
-      <Column left={379} width={320} title={<>Step inspector <span className={styles.typeTag}>· type=human</span></>} note="example = human confirmation step · the diff vs agent is visibility only" tab="io">
-        <IoTab step={step} isHuman onPatchStep={NOOP} />
+      <Column left={372} width={320} title="Step inspector · db_confirm" note="example = human confirmation step · the diff vs agent is visibility only (no Advanced tab)" tabs={HUMAN_TABS} tab="io">
+        <IoTab draft={draft} step={step} isHuman onPatchStep={NOOP} />
       </Column>
-      {/* 定稿图 col3 只有「与 agent 一致」注记盒（规则区省略——差异即显隐，
-          界面与 agent 相同见 S3.3.1），列宽同其他列 */}
-      <div className={styles.column} style={{ left: 738, width: 286 }}>
-        <div className={styles.colTitle}>Step inspector <span className={styles.typeTag}>· type=human</span></div>
-        <div className={styles.colNote}>example = human confirmation step · the diff vs agent is visibility only</div>
-        <Tabs
-          className={styles.colTabs}
-          tabs={[
-            { key: "basic", label: "Basic" },
-            { key: "io", label: "I/O" },
-            { key: "routes", label: "Routes" },
-          ]}
-          active="routes"
-          onChange={NOOP}
-        />
-        <div className={styles.colBody}>
-          <div className={styles.typeNote}>
-            <div className={styles.typeNoteHead}>same as agent</div>
-            <div className="text-note">verdict marker values drive routing · same UI as agent · see S3.3.1 Routes</div>
-          </div>
+      <Column left={712} width={320} title="Step inspector · db_confirm" note="example = human confirmation step · routes UI is the same as agent" tabs={HUMAN_TABS} tab="routes">
+        <RoutesTab transitions={draft.transitions} editingRuleId={null} onEditRule={NOOP} onAddTransition={NOOP} />
+      </Column>
+      <div className={styles.column} style={{ left: 1075, width: 314 }}>
+        <div className={styles.colTitle}>Template level</div>
+        <div className={styles.colNote}>opened via the topbar template name · save overwrites (server-side version bump is internal, not shown in UI)</div>
+        <div className={styles.colBodyDrawer}>
+          <TemplateSettingsForm draft={draft} metadata={FIXTURE_CANVAS_METADATA} isNew={false} onPatch={NOOP} />
         </div>
       </div>
     </div>
@@ -194,7 +158,7 @@ export function S333AnatomyPage() {
   return (
     <div className={styles.sheetStates}>
       <div className={styles.sheetTitle}>LIST EDITOR · 状态解剖</div>
-      <div className={styles.sheetNote}>复用点：extra_inputs keys · marker pattern · format enum values · json fields · 转移 in/contains_any 操作数 · deliverables</div>
+      <div className={styles.sheetNote}>复用点：marker pattern · format enum values · json fields · 转移 in/contains_any 操作数（自由值）· 产物以外的清单值</div>
 
       <StateSection top={111} label="DEFAULT" note="× 默认 dim · grip dim · 行 bg-inset">
         <ListEditor values={PATTERN} onChange={NOOP} hideAddRow />

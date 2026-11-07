@@ -1,7 +1,7 @@
-/* STEP INSPECTOR 右侧栏（2026-11-06 重设计：两列表单 + 句子式英文 + 控件统一 34px 高）。
-   页头（Step inspector · type=xx）+ Basic / I/O / Routes 三等分页签 + 滚动内容区。
-   字段行 = 左标签列（72px）+ 右控件列（填满）；辅助说明放在标签下方（短）或
-   通栏（长）。版式对齐 S3.3.1 定稿图的左标签右控件结构。 */
+/* STEP INSPECTOR 右侧栏（2026-11-07 改版：4 页签 + 堆叠字段行 + 底部删除 footer）。
+   页头（步骤名）+ 页签行 + 滚动内容区 + footer。
+   字段行 = 标签行（左标签 + 右侧短注记）+ 下方通栏控件（统一 34px 高）；
+   长说明通栏放在控件下方。设计依据：《Template 页面重设计方案（2026-11-07）》。 */
 
 .inspector {
   /* 规则编辑浮层的定位上下文（Issue #67：浮层挂到面板根，避开滚动区裁切） */
@@ -27,14 +27,7 @@
   color: var(--text-secondary);
 }
 
-.headType {
-  color: var(--text-dim);
-  font-weight: 400;
-}
-
-/* 页签行：Tabs 开 fill 三等分（Issue #67：容器被列向 flex 默认拉伸撑满而页签
-   未等分，右端留出一截空段）。Tabs 的 fill 模式自带 width:100%，用这层包裹
-   提供左右 16px 内边距，避免 width:100% 叠加 margin 造成的横向溢出。 */
+/* 页签行：Tabs 开 fill 等分（human 步骤 3 个页签自然三等分） */
 .tabsWrap {
   padding: 0 16px;
 }
@@ -67,20 +60,19 @@
   margin-top: 0;
 }
 
-/* 字段行：左标签 72px + 右控件填满，标签与 34px 控件垂直居中 */
+/* 堆叠字段行：标签行 + 下方通栏控件 */
 .field {
-  display: grid;
-  grid-template-columns: 72px 1fr;
-  column-gap: 12px;
-  align-items: center;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
   min-width: 0;
 }
 
-.labelCell {
+.labelRow {
   display: flex;
-  flex-direction: column;
-  gap: 2px;
-  min-width: 0;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 8px;
 }
 
 .label {
@@ -89,28 +81,20 @@
   color: var(--text-dim);
 }
 
-/* 标签下方的短注记（如 0-2 · default 1） */
+/* 标签行右侧的短注记（如 0-2 · default 1） */
 .labelNote {
   font-family: var(--font-mono);
   font-size: 8.5px;
-  line-height: 1.4;
   color: var(--text-dim);
+  flex: none;
 }
 
 /* 控件下方的通栏说明（长句） */
 .fieldHint {
-  grid-column: 1 / -1;
   line-height: 1.5;
 }
 
-/* 控件列里的等分对（Min / Max 这类成对数字输入） */
-.pair {
-  display: grid;
-  grid-template-columns: 1fr 1fr;
-  gap: 8px;
-}
-
-/* 控件列统一：宽填满、高 34px。Segmented 原生总高即 34（段 30 + 容器内边距
+/* 控件统一：宽填满、高 34px。Segmented 原生总高即 34（段 30 + 容器内边距
    2×2），Input / Select 的字段盒在这里对齐到同高。 */
 .box {
   width: 100%;
@@ -153,7 +137,7 @@
   font-size: 11px;
   line-height: 1.6;
   resize: vertical;
-  min-height: 72px;
+  min-height: 88px;
 }
 
 .textarea:focus {
@@ -162,30 +146,24 @@
   box-shadow: 0 0 0 1px var(--border-strong);
 }
 
-/* type=human 差异注记盒（S3.3.2）：首行 warn 色，正文 dim，细边框 */
-.typeNote {
-  padding: 10px 12px;
-  border: 1px solid var(--border-strong);
-  border-radius: 4px;
-  display: flex;
-  flex-direction: column;
-  gap: 4px;
+/* 控件列里的等分对（Min / Max 这类成对数字输入） */
+.pair {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 8px;
 }
 
-.typeNoteHead {
-  font-family: var(--font-mono);
-  font-size: 10px;
-  color: var(--warn);
-}
-
-/* 危险区（Delete step）：右对齐 danger 按钮，行内确认框原地替换；
-   按钮用标准尺寸，不再缩成小字 */
-.dangerZone {
-  margin-top: 10px;
-  padding-top: 14px;
+/* 底部 footer：删除是步骤级操作，滚动区之外、任何页签固定可见 */
+.footer {
+  flex: none;
+  padding: 12px 16px 14px;
   border-top: 1px solid var(--border-subtle);
   display: flex;
-  justify-content: flex-end;
+}
+
+.deleteStep {
+  width: 100%;
+  justify-content: center;
 }
 
 /* ---------- Routes ---------- */

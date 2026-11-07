@@ -24,11 +24,6 @@
   color: var(--text-primary);
 }
 
-.typeTag {
-  color: var(--text-dim);
-  font-weight: 400;
-}
-
 .colNote {
   margin-top: 6px;
   font-size: 9px;
@@ -55,22 +50,6 @@
   display: flex;
   flex-direction: column;
   gap: 7px;
-}
-
-/* type=human 差异注记盒（复刻 S3.3.2 定稿图，样式同 StepInspector.typeNote） */
-.typeNote {
-  padding: 10px 12px;
-  border: 1px solid var(--border-strong);
-  border-radius: 4px;
-  display: flex;
-  flex-direction: column;
-  gap: 4px;
-}
-
-.typeNoteHead {
-  font-family: var(--font-mono);
-  font-size: 10px;
-  color: var(--warn);
 }
 
 /* ---------- S3.3.3 五态 ---------- */

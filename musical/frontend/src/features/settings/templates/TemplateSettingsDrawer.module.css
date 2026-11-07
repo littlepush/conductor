@@ -1,8 +1,8 @@
 /* 模板级设置抽屉：右侧滑出浮层（420 宽，scrim-soft 背板走 Drawer 控件），
    六组字段分区（Identity / Deliverables / Final response / Limits /
    On abnormal exit / Formatter）。
-   2026-11-06 重设计：与 Step Inspector 同一套两列字段行（左标签 72px +
-   右控件填满、控件统一 34px 高）、句子式英文文案。 */
+   2026-11-07 改版：与 Step Inspector 同一套堆叠字段行（标签行 + 下方通栏控件、
+   控件统一 34px 高）、句子式英文文案。 */
 
 .drawer {
   background: var(--bg-panel);
@@ -58,20 +58,19 @@
   margin-top: 0;
 }
 
-/* 字段行：左标签 72px + 右控件填满，标签与 34px 控件垂直居中 */
+/* 堆叠字段行：标签行 + 下方通栏控件 */
 .field {
-  display: grid;
-  grid-template-columns: 72px 1fr;
-  column-gap: 12px;
-  align-items: center;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
   min-width: 0;
 }
 
-.labelCell {
+.labelRow {
   display: flex;
-  flex-direction: column;
-  gap: 2px;
-  min-width: 0;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 8px;
 }
 
 .label {
@@ -83,12 +82,11 @@
 .labelNote {
   font-family: var(--font-mono);
   font-size: 8.5px;
-  line-height: 1.4;
   color: var(--text-dim);
+  flex: none;
 }
 
 .fieldHint {
-  grid-column: 1 / -1;
   line-height: 1.5;
 }
 

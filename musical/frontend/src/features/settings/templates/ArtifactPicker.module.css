@@ -1,0 +1,23 @@
+/* 产物 key 多选器：已选 chip 横排 + 下方追加下拉 */
+
+.picker {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  min-width: 0;
+}
+
+.chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+}
+
+.addSelect {
+  width: 100%;
+}
+
+.addSelect > [role="combobox"] {
+  height: 30px;
+  box-sizing: border-box;
+}

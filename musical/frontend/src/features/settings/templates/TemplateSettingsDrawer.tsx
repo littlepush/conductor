@@ -3,8 +3,8 @@ import { Input } from "../../../components/Input";
 import { Segmented } from "../../../components/Segmented";
 import { Select } from "../../../components/Select";
 import type { MetadataEnvelope } from "../../../lib/api/types";
+import { ArtifactPicker } from "./ArtifactPicker";
 import type { TemplateDraft } from "./model";
-import { ListEditor } from "./ListEditor";
 import { artifactKeysOf, providerOptions } from "./options";
 import styles from "./TemplateSettingsDrawer.module.css";
 
@@ -12,8 +12,8 @@ import styles from "./TemplateSettingsDrawer.module.css";
 // limits / on_abnormal_exit / formatter 六组字段。点画布顶栏模板名打开，
 // 修改直接进编辑草稿（画布 SAVE 一起提交，version 自增）。
 // 表单本体是 TemplateSettingsForm——S3.3.1 解剖定标壳按定稿版式直接复用它。
-// 2026-11-06 重设计：与 Step Inspector 同一套两列字段行（左标签 72px + 右控件
-// 填满、控件统一 34px 高）、界面文案全英文句子式。
+// 2026-11-07 改版：与 Step Inspector 同一套堆叠字段行（标签行 + 下方通栏控件）、
+// Deliverables 改用产物多选器（取值范围 = 各步骤声明的产物 key）。
 
 export interface TemplateSettingsDrawerProps extends TemplateSettingsFormProps {
   open: boolean;
@@ -33,14 +33,14 @@ export interface TemplateSettingsFormProps {
   onPatch: (patch: Partial<TemplateDraft>) => void;
 }
 
-/** 两列字段行：左标签（72px）+ 右控件（填满）；与 Step Inspector 同一版式。 */
+/** 堆叠字段行：标签行（左标签 + 右侧短注记）+ 下方通栏控件；与 Step Inspector 同一版式。 */
 function Field({ label, note, hint, children }: { label: string; note?: string; hint?: string; children: React.ReactNode }) {
   return (
     <div className={styles.field}>
-      <span className={styles.labelCell}>
+      <div className={styles.labelRow}>
         <span className={styles.label}>{label}</span>
         {note ? <span className={styles.labelNote}>{note}</span> : null}
-      </span>
+      </div>
       {children}
       {hint ? <span className={`text-note ${styles.fieldHint}`}>{hint}</span> : null}
     </div>
@@ -55,7 +55,7 @@ export function TemplateSettingsForm({ draft, metadata, isNew, onPatch }: Templa
   return (
     <>
       <div className={styles.sectionTitle}>Identity</div>
-      <Field label="Name" hint={isNew ? undefined : "rename = create new + delete old (version resets to 1)"}>
+      <Field label="Name" hint={isNew ? undefined : "Rename creates a new template and deletes the old one. The version resets to 1."}>
         <Input className={styles.box} value={draft.name} onChange={(name) => onPatch({ name })} placeholder="template name" ariaLabel="template name" />
       </Field>
       <Field label="Entry">
@@ -70,8 +70,7 @@ export function TemplateSettingsForm({ draft, metadata, isNew, onPatch }: Templa
       </Field>
 
       <div className={styles.sectionTitle}>Deliverables · optional</div>
-      <div className={`text-note ${styles.hint}`}>keys (must have a writer)</div>
-      <ListEditor values={draft.deliverables} onChange={(deliverables) => onPatch({ deliverables })} ariaLabel="deliverables" />
+      <ArtifactPicker draft={draft} excludeStepId="" values={draft.deliverables} onChange={(deliverables) => onPatch({ deliverables })} />
 
       <div className={styles.sectionTitle}>Final response · optional</div>
       <Field label="Source">
@@ -101,10 +100,10 @@ export function TemplateSettingsForm({ draft, metadata, isNew, onPatch }: Templa
           />
         </Field>
       )}
-      <div className={`text-note ${styles.hint}`}>failed/cancelled runs always answer empty · only the {"{artifact:key}"} form</div>
+      <div className={`text-note ${styles.hint}`}>Runs that end failed or cancelled always answer empty.</div>
 
       <div className={styles.sectionTitle}>Limits</div>
-      <Field label="Timeout (s)" hint="turn time limit">
+      <Field label="Timeout (s)" hint="Turn time limit.">
         <Input
           className={styles.box}
           value={draft.timeoutSeconds?.toString() ?? ""}
@@ -113,7 +112,7 @@ export function TemplateSettingsForm({ draft, metadata, isNew, onPatch }: Templa
           ariaLabel="turn timeout seconds"
         />
       </Field>
-      <Field label="Max parallel" note="1-8" hint="the formatter job counts toward this limit">
+      <Field label="Max parallel" note="1-8" hint="The formatter job counts toward this limit.">
         <Input
           className={styles.box}
           value={draft.maxParallel?.toString() ?? ""}
@@ -142,7 +141,7 @@ export function TemplateSettingsForm({ draft, metadata, isNew, onPatch }: Templa
       <Field
         label="Max depth"
         note="1-10"
-        hint="on resume, broken steps rerun and artifact/loop budgets carry over · parallel templates cannot resume"
+        hint="On resume, broken steps rerun and artifact / loop budgets carry over. Parallel templates cannot resume."
       >
         <Input
           className={styles.box}
@@ -168,7 +167,7 @@ export function TemplateSettingsForm({ draft, metadata, isNew, onPatch }: Templa
       </Field>
       <Field
         label="Agent"
-        hint={"shared by steps that declare format · slot <step>__formatter · on failure the turn ends format_failed without transitions"}
+        hint="Shared by every step that declares a format. If formatting fails the turn ends without transitions."
       >
         <Input
           className={styles.box}
