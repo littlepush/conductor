@@ -19,7 +19,10 @@
     {"op":"cwd_marker", "filename":"marker.txt"}       session/new 时把收到的 cwd 写进当前目录下的文件（spawn cwd 一致性断言用）
     {"op":"notify", "update":{...}}                    prompt 期间发一条 session/update
                                                        （可选 "delay_seconds"：发这条前先睡眠，
-                                                       通知流按真实节奏发射的演练用）
+                                                       通知流按真实节奏发射的演练用；
+                                                       任何 op 可带 "on_prompt":<N>——只在
+                                                       第 N 次 prompt（1 起算）上执行，演练
+                                                       同一连接第二次 prompt 的接续场景）
     {"op":"notify_raw", "json":{...}}                  prompt 期间发一条任意 JSON（恶意样本）
     {"op":"require_prompt", "blocks":[...]}            prompt 期间校验收到的 prompt 块，
                                                         与期望不一致时按 -32602 回错误应答
@@ -65,6 +68,8 @@ class FakeAgent:
         self._session_seq = 0
         self._cancelled = False
         self._server_request_seq = 0
+        # prompt 序号（1 起算）：op 的 "on_prompt" 过滤用（接续场景演练）
+        self._prompt_seq = 0
         # ---- metadata 采集用的附加脚本（不影响既有场景）----
         self._config_options = next(
             (o.get("options") for o in ops if o.get("op") == "config_options"), None
@@ -291,7 +296,14 @@ class FakeAgent:
         session_id = str(params.get("sessionId", ""))
         stop_reason = "end_turn"
         prompt_usage: dict | None = None
+        self._prompt_seq += 1
         for op in self._ops:
+            # 可选 "on_prompt"：<正整数，1 起算>——该 op 只在指定序号的 prompt
+            # 上执行（其余 prompt 跳过）。用于演练同一连接的第二次 prompt
+            # （自由文本应答的接续，报告协议 §7.1.7）；缺省每个 prompt 都执行。
+            on_prompt = op.get("on_prompt")
+            if isinstance(on_prompt, int) and on_prompt != self._prompt_seq:
+                continue
             kind = op.get("op")
             if kind == "require_prompt":
                 if params.get("prompt") != op.get("blocks"):

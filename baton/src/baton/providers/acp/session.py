@@ -51,6 +51,7 @@ from baton.providers.base import Binding, TurnContext, build_turn_usage
 from baton.providers.human_request import (
     ACP_ELICITATION_CREATE,
     ACP_REQUEST_PERMISSION,
+    KIND_QUESTION,
     AnswerTranslator,
     DeclineTranslator,
     HumanRequest,
@@ -58,8 +59,10 @@ from baton.providers.human_request import (
     HumanRequestGate,
     HumanRequestTerminated,
     acp_allow_once_outcome,
+    acp_free_text_direct,
     decline_acp_elicitation,
     decline_acp_permission,
+    is_free_text_decision,
     is_opencode_question_permission,
     normalize_acp_elicitation,
     normalize_acp_request,
@@ -265,6 +268,11 @@ class AcpSession:
         self._subagent_labels: dict[str, str] = {}
         # 本轮是否在执行：不在执行时收到人工请求不挂起（agent 已经收尾了）
         self._turn_active = False
+        # 自由文本应答的接续状态（协议文档 §7.1.7）：无法直达的请求以拒绝形态
+        # 应答后，待补发给 agent 的文本（同连接再发一次 session/prompt）；None =
+        # 无接续。补发前的窗口期里 agent 重问按 _followup_reasks 计数自动拒绝。
+        self._followup_text: str | None = None
+        self._followup_reasks = 0
         # thought_level 降级原因（设计 D4）：None = 未尝试或已生效；
         # 非空 = 结构化原因文本（含错误码前缀），app 层据此上报 error 事件（W2 接线）。
         # open_session 不因此抛异常；仅 ConnectionError（传输层死亡）走既有 exit 4 路径。
@@ -398,7 +406,22 @@ class AcpSession:
         键命中）：不再上报、不再问用户，直接复用上一次的决定。decline 不会
         被复用（HumanRequestGate.resolve 不登记 decline，见其 _remember 的
         说明）——拒绝过一次后 agent 再发同一请求，重新问用户。
+
+        自由文本应答的分流（协议文档 §7.1.3 / §7.1.7）：表单带自由填写字段
+        的请求把 text 直接填进去（直达）；其余形态以拒绝形态应答 agent 并把
+        text 登记为接续——本进程不结束，同连接补发一次 session/prompt
+        （prompt 的接续循环消费），上层只见一个 turn。
         """
+        if (
+            self._followup_text is not None
+            and request.kind == KIND_QUESTION
+            and self._followup_reasks < 2
+        ):
+            # 接续待发窗口里 agent 重问：自动按拒绝形态应答、不问用户（上限
+            # 2 次；超限恢复下面的正常挂起上报，让用户决定）。授权类不自动
+            # 拒绝——静默拒绝工具调用不安全，照常问用户。
+            self._followup_reasks += 1
+            return decline_translate(request)
         decided = self._human_gate.reuse_decision(request)
         if decided is not None:
             return replay_decision(request, decided, translate)
@@ -419,6 +442,18 @@ class AcpSession:
             return decline_translate(request)
         if decision.action != "answer":
             raise HumanRequestAnswerInvalid(f"未知的决定动作：{decision.action}")
+        if is_free_text_decision(decision):
+            # 自由文本应答（choice 空、text 非空）：授权类没有自由文本语义，
+            # 回参数非法（server 校验之外的双层防御）；提问类能直达就直达
+            # （填自由填写字段），否则拒绝应答 + 登记接续（§7.1.7）。
+            if request.kind != KIND_QUESTION:
+                raise HumanRequestAnswerInvalid("授权类请求不支持自由文本应答，请选择选项")
+            direct = acp_free_text_direct(request, decision.text)
+            if direct is not None:
+                return direct
+            self._followup_text = decision.text
+            self._followup_reasks = 0
+            return decline_translate(request)
         return translate(request, decision)
 
     # ---- 会话建立 ----
@@ -716,6 +751,12 @@ class AcpSession:
 
         事件顺序：turn_started → message_chunk / tool_call / plan… → turn_finished。
         agent 崩溃或协议错误时：error + 合成 turn_finished(error)。
+
+        自由文本应答的接续（协议文档 §7.1.7）：某个提问以拒绝形态应答且登记
+        了接续文本时，本方法不结束 turn——上报一条 role=user 的消息 chunk
+        （接续原文），同连接再发一次 session/prompt（接续文本），最终只上报
+        一个 turn_finished（stop_reason 取末轮、usage 各轮合并、duration_ms
+        贯穿计算）。ACP 轮边界不上报，上层（podium）只见一个 turn。
         """
         normalizer = Normalizer(
             ctx_session_id=turn.session_id,
@@ -749,12 +790,83 @@ class AcpSession:
         started = time.monotonic()
         stop_reason: str | None = None
         failure: Exception | None = None
-        # session/prompt 应答里的计费级 usage（opencode v2.1.2 实测携带
-        # inputTokens / outputTokens；kimi 2.1.1 只有 stopReason，恒为 None）——
-        # turn_finished.usage 的 input_tokens / output_tokens 来源
+        usage: dict | None = None
+        cycle_blocks = blocks
+        while True:
+            outcome: dict = {}
+            async for event in self._run_prompt_cycle(normalizer, turn, cycle_blocks, outcome):
+                yield event
+            usage = _merge_cycle_usage(usage, outcome.get("usage"))
+            cycle_failure = outcome.get("failure")
+            if cycle_failure is not None:
+                failure = cycle_failure
+                break
+            stop_reason = outcome.get("stop_reason")
+            # 接续只在没有失败且 turn 未被取消时进行；cancelled 是 server 的
+            # 取消命令生效，接续文本随取消作废（与用户放弃等待同类）
+            if stop_reason == "cancelled" or self._followup_text is None:
+                break
+            text = self._followup_text
+            self._followup_text = None
+            self._followup_reasks = 0
+            # 末轮消息闭合（下一 chunk 开新消息，绝不跨 ACP 轮复用合成 ID），
+            # 接续的用户原文走同一条消息 chunk 通道（role=user）
+            normalizer.end_turn()
+            for event in normalizer.synthetic_user_chunk(text, turn):
+                yield event
+            cycle_blocks = [{"type": "text", "text": text}]
+
+        duration_ms = int((time.monotonic() - started) * 1000)
+        normalizer.end_turn()
+
+        if failure is not None:
+            recoverable = isinstance(failure, ConnectionError)
+            yield self._error_event(
+                turn,
+                code="agent_connection_lost" if recoverable else "agent_error",
+                message=str(failure),
+                recoverable=recoverable,
+            )
+            stop_reason = _STOP_ERROR
+
+        data = {
+            "stop_reason": stop_reason or _STOP_ERROR,
+            # 协议键形 {"input_tokens"?, "output_tokens"?, "cache_read_tokens"?,
+            # "cache_write_tokens"?, "reasoning_output_tokens"?, "used"?,
+            # "size"?, "cost"?}；接续轮的 usage 按 _merge_cycle_usage 合并
+            # （token 类逐轮相加，used / size / cost 是会话累计值取末轮）；
+            # agent 不提供的数据如实缺键 / 整体 None（如 kimi 2.1.1 恒为 None）
+            "usage": usage,
+            "duration_ms": duration_ms,
+            "open_tool_calls": normalizer.open_tool_calls(),
+        }
+        yield make_event(
+            EVENT_TURN_FINISHED,
+            data,
+            ctx_session_id=turn.session_id,
+            provider=self._entry.name,
+            baton_instance=self._baton_instance,
+            agent_session_id=self.agent_session_id,
+        )
+
+    async def _run_prompt_cycle(
+        self,
+        normalizer: Normalizer,
+        turn: TurnContext,
+        blocks: list[dict],
+        outcome: dict,
+    ):
+        """单个 ACP 轮：下发 session/prompt、转发事件流直到应答。
+
+        结果写进 outcome（异步生成器无法返回值）：
+        - "stop_reason"：session/prompt 应答的 stopReason（应答为错误时缺省）；
+        - "failure"：RpcError / ConnectionError（协议错误或连接断开）；
+        - "usage"：本轮的 turn usage（session/prompt 应答 usage 与本轮最后一条
+          usage_update 合成；本地遥测补充按轮做——快照在本轮下发前记录）。
+        """
         response_usage: dict | None = None
         # kimi 本地遥测补充（Issue #63）：catalog 声明 usage_telemetry 的 provider
-        # 才做（当前仅 kimi 声明 "kimi-wire"）。turn 开始（下发 session/prompt 前）
+        # 才做（当前仅 kimi 声明 "kimi-wire"）。轮开始（下发 session/prompt 前）
         # 记录 wire.jsonl 字节偏移快照；快照失败返回 None（内部已记 warning），
         # 终态后没有归属依据、跳过收集。探测模式（baton probe）走同一条链路。
         telemetry_snapshot: dict[str, int] | None = None
@@ -766,6 +878,8 @@ class AcpSession:
                 "session/prompt", {"sessionId": self.agent_session_id, "prompt": blocks}
             )
         )
+        stop_reason: str | None = None
+        failure: Exception | None = None
         try:
             while True:
                 # 人工请求通知优先（罕见，但挂起中的 agent 在等这个决定）
@@ -804,43 +918,15 @@ class AcpSession:
             if not request_task.done():
                 request_task.cancel()
 
-        duration_ms = int((time.monotonic() - started) * 1000)
-        normalizer.end_turn()
-
-        if failure is not None:
-            recoverable = isinstance(failure, ConnectionError)
-            yield self._error_event(
-                turn,
-                code="agent_connection_lost" if recoverable else "agent_error",
-                message=str(failure),
-                recoverable=recoverable,
-            )
-            stop_reason = _STOP_ERROR
-
         usage = build_turn_usage(response_usage, normalizer.last_usage_update())
-        # 本地遥测补充（Issue #63 阶段 2 接线）：error 收尾的 turn 不补充
+        # 本地遥测补充（Issue #63 阶段 2 接线）：error 收尾的轮不补充
         # （与既有「error turn 无 usage」行为一致）；cancelled 收尾照常补充。
         if failure is None and self._entry.usage_telemetry and telemetry_snapshot is not None:
             usage = await self._supplement_turn_usage(usage, telemetry_snapshot)
 
-        data = {
-            "stop_reason": stop_reason or _STOP_ERROR,
-            # 协议键形 {"input_tokens"?, "output_tokens"?, "cache_read_tokens"?,
-            # "cache_write_tokens"?, "reasoning_output_tokens"?, "used"?,
-            # "size"?, "cost"?}；
-            # agent 不提供的数据如实缺键 / 整体 None（如 kimi 2.1.1 恒为 None）
-            "usage": usage,
-            "duration_ms": duration_ms,
-            "open_tool_calls": normalizer.open_tool_calls(),
-        }
-        yield make_event(
-            EVENT_TURN_FINISHED,
-            data,
-            ctx_session_id=turn.session_id,
-            provider=self._entry.name,
-            baton_instance=self._baton_instance,
-            agent_session_id=self.agent_session_id,
-        )
+        outcome["stop_reason"] = stop_reason
+        outcome["failure"] = failure
+        outcome["usage"] = usage
 
     async def cancel(self) -> None:
         """取消在途 turn：session/cancel 通知（agent 应以 cancelled 收尾）。"""
@@ -1000,3 +1086,36 @@ def _prompt_summary(blocks: list[dict]) -> str:
             if text:
                 return text[:_SUMMARY_MAX]
     return ""
+
+
+# turn usage 里「按轮相加」的 token 类键（协议文档 §5.2 的五类互斥口径：
+# 这些是每轮各自的增量，接续轮要逐轮累加）；used / size / cost 是 agent 侧
+# 会话累计值，接续轮取末轮的值即可，相加会重复计数。
+_USAGE_TOKEN_KEYS = (
+    "input_tokens",
+    "output_tokens",
+    "cache_read_tokens",
+    "cache_write_tokens",
+    "reasoning_output_tokens",
+)
+
+
+def _merge_cycle_usage(total: dict | None, add: dict | None) -> dict | None:
+    """把接续轮的 usage 并进累计值（协议文档 §7.1.7 的合并口径）。
+
+    - token 类键：两侧都有就相加，只有一侧有就取那一侧；
+    - used / size / cost：会话累计值，取后到的一轮（add 有值时覆盖）；
+    - 两侧都 None → None（error 轮或 agent 不提供时维持既有「整体 None」语义）。
+    """
+    if total is None:
+        return add
+    if add is None:
+        return total
+    merged = dict(total)
+    for key, value in add.items():
+        if key in _USAGE_TOKEN_KEYS:
+            base = merged.get(key)
+            merged[key] = value if base is None else base + value
+        else:
+            merged[key] = value
+    return merged

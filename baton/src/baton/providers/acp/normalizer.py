@@ -143,6 +143,16 @@ class Normalizer:
 
     # ---- 消息 chunk ----
 
+    def synthetic_user_chunk(self, text: str, turn: TurnContext) -> list[BatonEvent]:
+        """合成一条 role=user 的消息 chunk（自由文本应答的接续原文，§7.1.7）。
+
+        走 _handle_chunk 的同一条通道：消息切换判定、合成 messageId、
+        block_index 记账全部复用——与 agent 主动发 user_message_chunk 的
+        归一形态完全一致，消费方无需区分来源。
+        """
+        update = {"sessionUpdate": "user_message_chunk", "content": {"type": "text", "text": text}}
+        return self._handle_chunk("user_message_chunk", update, turn)
+
     def _handle_chunk(self, kind: str, update: dict, turn: TurnContext) -> list[BatonEvent]:
         role = _CHUNK_ROLES[kind]
         subagent = self._subagent_of(update)

@@ -22,7 +22,12 @@ import pytest
 
 from baton import app as app_module
 from baton.catalog import CATALOG, ProviderEntry
-from baton.events import EVENT_ERROR, EVENT_HUMAN_REQUEST, EVENT_TURN_FINISHED
+from baton.events import (
+    EVENT_ERROR,
+    EVENT_HUMAN_REQUEST,
+    EVENT_MESSAGE_CHUNK,
+    EVENT_TURN_FINISHED,
+)
 from baton.providers.acp.handshake import build_client_capabilities
 from baton.providers.acp.rpc import ERR_METHOD_NOT_FOUND
 from baton.providers.acp.session import AcpProvider
@@ -438,6 +443,200 @@ async def test_acp_elicitation_decline_is_translated(tmp_path: Path) -> None:
     assert response is not None
     assert response["result"] == {"action": "decline"}
     assert events[-1].event == EVENT_TURN_FINISHED
+
+
+# ---- 自由文本应答：直达与接续（协议文档 §7.1.3 / §7.1.7）----
+
+
+@pytest.mark.asyncio
+async def test_acp_elicitation_free_text_fills_custom_field(tmp_path: Path) -> None:
+    """opencode 表单（带 _custom 自由填写字段）：空 choice + text 自动填进去。
+
+    直达路径——server 不需要先选中「(other)」选项，baton 直接把 text 填进
+    q0_custom 字段，模型看到的就是自由文本。
+    """
+    capture = tmp_path / "capture.jsonl"
+    scenario = _scenario_copy("acp_elicit_opencode.jsonl", capture)
+    provider = _acp_provider(scenario)
+    await provider.start()
+    session = await provider.open_session(str(tmp_path), Binding(None))
+    turn = TurnContext(session_id="cs_1", provider="fake")
+    events = await _run_with_decision(session, turn, ("answer", "", "我的自定义回答"))
+    await session.close()
+
+    records = _read_capture(capture)
+    assert len(records) == 1
+    response = records[0]["response"]
+    assert response is not None
+    assert response["result"] == {
+        "action": "accept",
+        "content": {"q0_custom": "我的自定义回答"},
+    }
+    # 直达不触发接续：turn 正常收尾，无 role=user 的接续消息
+    assert events[-1].event == EVENT_TURN_FINISHED
+    assert events[-1].data["stop_reason"] == "end_turn"
+    user_chunks = [
+        event
+        for event in events
+        if event.event == EVENT_MESSAGE_CHUNK and event.data["role"] == "user"
+    ]
+    assert user_chunks == []
+
+
+@pytest.mark.asyncio
+async def test_kimi_free_text_declines_and_continues_in_turn(tmp_path: Path) -> None:
+    """kimi 表单（无 _custom）：空 choice + text 走拒绝 + 同连接接续。
+
+    一个 turn 内完整消化（协议文档 §7.1.7）：提问以拒绝形态应答 → 上报
+    role=user 的接续消息 chunk → 同连接第二次 session/prompt（接续文本）→
+    只上报一个 turn_finished（stop_reason 取末轮、usage 两轮合并）。
+    """
+    capture = tmp_path / "capture.jsonl"
+    scenario = _scenario_copy("kimi_followup_flow.jsonl", capture)
+    provider = _acp_provider(scenario)
+    await provider.start()
+    session = await provider.open_session(str(tmp_path), Binding(None))
+    turn = TurnContext(session_id="cs_1", provider="fake")
+    events = await _run_with_decision(session, turn, ("answer", "", "改成直接告诉我结论，不用问了"))
+    await session.close()
+
+    # 提问以拒绝形态应答（kimi 工具走「用户放弃」分支）
+    records = _read_capture(capture)
+    assert len(records) == 1
+    response = records[0]["response"]
+    assert response is not None
+    assert response["result"] == {"action": "decline"}
+
+    # 只有一个 turn_finished：接续轮不另报（stop_reason 取末轮、usage 合并——
+    # 两轮各 {inputTokens:100/50, outputTokens:10/5} → 150 / 15）
+    finished = [event for event in events if event.event == EVENT_TURN_FINISHED]
+    assert len(finished) == 1
+    assert events[-1].event == EVENT_TURN_FINISHED
+    assert events[-1].data["stop_reason"] == "end_turn"
+    assert events[-1].data["usage"] == {"input_tokens": 150, "output_tokens": 15}
+
+    # 接续原文以 role=user 的消息 chunk 上报；两轮的 assistant 正文各归各的消息
+    user_chunks = [
+        event
+        for event in events
+        if event.event == EVENT_MESSAGE_CHUNK and event.data["role"] == "user"
+    ]
+    assert len(user_chunks) == 1
+    assert user_chunks[0].data["content"] == {
+        "type": "text",
+        "text": "改成直接告诉我结论，不用问了",
+    }
+    assistant_texts = [
+        event.data["content"].get("text")
+        for event in events
+        if event.event == EVENT_MESSAGE_CHUNK and event.data["role"] == "assistant"
+    ]
+    assert assistant_texts == ["我已提出问题但你暂时未作答", "好的，按你的说法继续"]
+    # 接续消息在两条正文之间（时序：首轮正文 → 接续 user 消息 → 末轮正文）
+    assert events.index(user_chunks[0]) > events.index(
+        next(
+            event
+            for event in events
+            if event.event == EVENT_MESSAGE_CHUNK
+            and event.data["role"] == "assistant"
+            and event.data["content"].get("text") == "我已提出问题但你暂时未作答"
+        )
+    )
+
+
+@pytest.mark.asyncio
+async def test_kimi_free_text_reask_auto_declined_within_window(tmp_path: Path) -> None:
+    """接续待发窗口里 agent 重问：自动按拒绝形态应答，不问用户。
+
+    重问不产生第二条 human_request 事件（用户不被打扰），接续文本照常发出。
+    """
+    capture = tmp_path / "capture.jsonl"
+    scenario = _scenario_copy("kimi_followup_reask.jsonl", capture)
+    provider = _acp_provider(scenario)
+    await provider.start()
+    session = await provider.open_session(str(tmp_path), Binding(None))
+    turn = TurnContext(session_id="cs_1", provider="fake")
+    events = await _run_with_decision(session, turn, ("answer", "", "改成直接告诉我结论，不用问了"))
+    await session.close()
+
+    # 两次反向请求都得到拒绝形态应答（第一次 = 接续登记，第二次 = 窗口自动拒绝）
+    records = _read_capture(capture)
+    assert len(records) == 2
+    for record in records:
+        assert record["response"]["result"] == {"action": "decline"}
+
+    # 只上报一条 human_request（重问没有上报）
+    reported = [event for event in events if event.event == EVENT_HUMAN_REQUEST]
+    assert len(reported) == 1
+
+    # 接续照常：user 消息 chunk 在，turn 单个收尾
+    user_chunks = [
+        event
+        for event in events
+        if event.event == EVENT_MESSAGE_CHUNK and event.data["role"] == "user"
+    ]
+    assert len(user_chunks) == 1
+    finished = [event for event in events if event.event == EVENT_TURN_FINISHED]
+    assert len(finished) == 1
+    assert finished[0].data["stop_reason"] == "end_turn"
+
+
+@pytest.mark.asyncio
+async def test_acp_permission_free_text_rejected_as_invalid(tmp_path: Path) -> None:
+    """授权类请求不放开自由文本应答：空 choice + text 以 -32602 回绝 agent。"""
+    capture = tmp_path / "capture.jsonl"
+    scenario = _scenario_copy("acp_human_permission.jsonl", capture)
+    provider = _acp_provider(scenario)
+    await provider.start()
+    session = await provider.open_session(str(tmp_path), Binding(None))
+    turn = TurnContext(session_id="cs_1", provider="fake")
+    events = await _run_with_decision(session, turn, ("answer", "", "就放行吧"))
+    await session.close()
+
+    records = _read_capture(capture)
+    assert len(records) == 1
+    response = records[0]["response"]
+    assert response is not None
+    assert response["error"]["code"] == -32602
+    assert "授权类请求不支持自由文本应答" in response["error"]["message"]
+    # 授权类无接续：turn 正常收尾（工具失败由 agent 自己收场）
+    assert events[-1].event == EVENT_TURN_FINISHED
+
+
+@pytest.mark.asyncio
+async def test_free_text_decision_is_not_registered_for_reuse() -> None:
+    """自由文本应答不登记复用（同 decline 的理由）：再问要重新问用户。
+
+    直接验证 gate 的登记规则——自由文本决定 resolve 后取不到，普通选项
+    应答的决定 resolve 后可复用。
+    """
+    from dataclasses import replace
+
+    from baton.providers.human_request import (
+        HumanRequest,
+        HumanRequestGate,
+    )
+
+    gate = HumanRequestGate(waiting=True)
+    gate.bind_session("cs_1")
+    base = HumanRequest(
+        request_id="hr_1",
+        kind="question",
+        title="这次要继续吗？",
+        description="这次要继续吗？",
+        options=("继续", "暂停"),
+        raw_options=({}, {}),
+    )
+    free_future = gate.register(base)
+    assert gate.resolve("hr_1", "answer", "", "自由文本回答", None)
+    assert gate.reuse_decision(replace(base, request_id="hr_2")) is None
+    del free_future
+
+    chosen_future = gate.register(replace(base, request_id="hr_3"))
+    assert gate.resolve("hr_3", "answer", "继续", "", None)
+    decided = gate.reuse_decision(replace(base, request_id="hr_4"))
+    assert decided is not None and decided.choice == "继续"
+    del chosen_future
 
 
 @pytest.mark.asyncio

@@ -59,6 +59,19 @@ ERR_INVALID_ANSWER = -32602
 DECISION_CLOSED = "closed"
 
 
+def is_free_text_decision(decision: HumanRequestDecision) -> bool:
+    """自由文本应答（协议文档 §7.1.3 的放行形态）：answer 且不带选项、只带文本。
+
+    zcode 单问题把 text 装进 content.answer 直达；ACP 表单带自由填写字段时
+    自动填入；其余形态走接续（拒绝 + 同连接补发 prompt，§7.1.7）。它不登记
+    进 §7.1.6 的决定复用——同 decline 的理由：agent 再问同一个问题应当重新
+    问用户，不能拿旧文本自动重答。
+    """
+    return (
+        decision.action == "answer" and not decision.choice.strip() and bool(decision.text.strip())
+    )
+
+
 class HumanRequestTerminated(Exception):
     """不允许等待人工：以专用错误码应答 agent，让它结束本轮。
 
@@ -333,6 +346,20 @@ def translate_acp_elicitation_answer(request: HumanRequest, decision: HumanReque
     if form.multi:
         value = [decision.choice]
     return {"action": "accept", "content": {field: value}}
+
+
+def acp_free_text_direct(request: HumanRequest, text: str) -> dict | None:
+    """ACP 自由文本应答的直接翻译：表单带自由填写字段时把 text 填进去。
+
+    返回 None 表示该请求形态无法携带自由文本（表单没有 *_custom 字段、或
+    不是表单形态）——调用方走接续（协议文档 §7.1.7：拒绝形态应答 + 同连接
+    补发 prompt），不强行塞值：kimi 的反向映射只认逐字等于选项 label 的值，
+    自由文本填进选项字段会被它防御性丢弃、等同用户放弃（2.4.1 包体反查）。
+    """
+    form = request.form
+    if form is None or not form.custom_field:
+        return None
+    return {"action": "accept", "content": {form.custom_field: text}}
 
 
 def is_opencode_question_permission(params: dict) -> bool:
@@ -746,7 +773,9 @@ class HumanRequestGate:
             answers=grouped,
         )
         pending.future.set_result(decision)
-        if decision.action != "decline":
+        # 自由文本应答不登记复用（is_free_text_decision 的说明）：agent 再问
+        # 同一个问题重新问用户；decline 同理不登记。
+        if decision.action != "decline" and not is_free_text_decision(decision):
             self._remember(pending.request, decision)
         return True
 
