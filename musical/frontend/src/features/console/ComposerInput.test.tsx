@@ -175,6 +175,29 @@ describe("命令式光标操作", () => {
     expect(ref.current?.caretAtTokenBoundary()).toBe(true);
   });
 
+  it("空白输入框（元素锚点光标）也是分词边界——v2 修复回归用例", () => {
+    // 回归背景：空编辑器里没有文本子节点，光标锚在编辑器元素本身（offset 0）。
+    // 此前 resolveCaret 只认文本节点锚点，元素锚点返回 null → 触发判定恒 false，
+    // 空白输入框的首个 "/" 不弹候选（2026-11-07 用户报告）。
+    const { editor, ref } = setup("");
+    const selection = document.getSelection();
+    selection?.collapse(editor, 0);
+    expect(ref.current?.caretAtTokenBoundary()).toBe(true);
+    expect(ref.current?.slashTokenQuery()).toBeNull();
+  });
+
+  it("元素锚点落在技能节点之后同样是分词边界", () => {
+    const { editor, ref } = setupTyped("/how-to-coding ");
+    // 子树 = [技能节点, 文本 " "]；元素锚点 offset 2 = 内容末尾
+    const selection = document.getSelection();
+    selection?.collapse(editor, editor.childNodes.length);
+    expect(ref.current?.caretAtTokenBoundary()).toBe(true);
+    // 元素锚点 offset 1 = 技能节点之后、文本之前，同样是边界
+    selection?.collapse(editor, 1);
+    expect(ref.current?.caretAtTokenBoundary()).toBe(true);
+    expect(ref.current?.slashTokenQuery()).toBeNull();
+  });
+
   it("slashTokenQuery：光标在 /分词 内返回过滤词，否则 null", () => {
     const { editor, ref } = setupTyped("前缀 /how-to-cod 尾注");
     const node = editor.firstChild as Text;

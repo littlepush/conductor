@@ -128,26 +128,54 @@ function createSkillNode(doc: Document, styles: Record<string, string>, name: st
   return span;
 }
 
-/** 光标处的文本坐标（文本节点 + 偏移）；选区不可用时返回 null。 */
-function caretPosition(doc: Document): { node: Text; offset: number } | null {
+/**
+ * 光标处的文本坐标。v2 修复（空输入框 `/` 不触发）：空白编辑器里没有任何
+ * 文本子节点，光标的锚点是编辑器元素本身（offset 指向子节点边界）——此前
+ * 只认文本节点锚点，元素锚点一律返回 null，导致 caretAtTokenBoundary 误判
+ * false、空白输入框的首个 `/` 不触发。现在元素锚点解析为「文本坐标 + 边界」：
+ * node 为 null 表示光标不在任何文本节点内（空编辑器 / 紧邻技能节点的边界），
+ * 此时按分词边界处理。
+ */
+function resolveCaret(
+  doc: Document,
+  root: HTMLElement,
+): { node: Text | null; offset: number } | null {
   const selection = doc.getSelection();
   if (!selection || selection.rangeCount === 0 || !selection.isCollapsed) {
     return null;
   }
   const anchor = selection.anchorNode;
-  if (!(anchor instanceof Text)) {
+  if (!anchor || !root.contains(anchor)) {
     return null;
   }
-  return { node: anchor, offset: selection.anchorOffset };
+  if (anchor instanceof Text) {
+    return { node: anchor, offset: selection.anchorOffset };
+  }
+  // 元素锚点：编辑器无子节点（空态）或锚在子节点边界上
+  const children = anchor.childNodes;
+  if (children.length === 0) {
+    return { node: null, offset: 0 };
+  }
+  if (selection.anchorOffset < children.length) {
+    const next = children[selection.anchorOffset];
+    return next instanceof Text
+      ? { node: next, offset: 0 }
+      : { node: null, offset: selection.anchorOffset };
+  }
+  const last = children[children.length - 1];
+  return last instanceof Text
+    ? { node: last, offset: last.data.length }
+    : { node: null, offset: children.length };
 }
 
 interface CaretText {
-  node: Text;
+  /** 光标所在文本节点；null = 不在文本节点内（空编辑器 / 技能节点边界）。 */
+  node: Text | null;
   offset: number;
   /** 光标前的分词文本（跨文本节点回溯，不含空白；技能节点是分词边界）。 */
   token: string;
   /** 分词起点坐标（与 node / offset 同一文本节点时才可直接编辑）。 */
-  tokenNode: Text;
+  tokenNode: Text | null;
   tokenOffset: number;
 }
 
@@ -159,10 +187,14 @@ interface CaretText {
  * replaceTokenWithSkill 只处理同节点情形），实际编辑路径中相邻文本节点
  * 会被 normalize 合并，该场景几乎不出现。
  */
-function caretToken(doc: Document): CaretText | null {
-  const pos = caretPosition(doc);
+function caretToken(doc: Document, root: HTMLElement): CaretText | null {
+  const pos = resolveCaret(doc, root);
   if (!pos) {
     return null;
+  }
+  if (pos.node === null) {
+    // 空编辑器 / 技能节点边界：无分词
+    return { node: null, offset: pos.offset, token: "", tokenNode: null, tokenOffset: 0 };
   }
   let startNode: Text = pos.node;
   let startOffset = pos.offset;
@@ -242,7 +274,7 @@ export const ComposerInput = forwardRef<ComposerInputHandle, ComposerInputProps>
       if (!menuOpen) {
         return;
       }
-      const ctx = caretToken(document);
+      const ctx = caretToken(document, editorRef.current!);
       const token = ctx?.token ?? "";
       const slash = /^\/(\S*)$/.exec(token);
       onSlashToken(slash ? slash[1] : null);
@@ -379,8 +411,8 @@ export const ComposerInput = forwardRef<ComposerInputHandle, ComposerInputProps>
       if (!el) {
         return;
       }
-      const ctx = caretToken(document);
-      if (!ctx) {
+      const ctx = caretToken(document, el);
+      if (!ctx || ctx.node === null) {
         return;
       }
       // 光标前一个字符是刚敲的空格；空格之前的分词才是候选
@@ -531,9 +563,18 @@ export const ComposerInput = forwardRef<ComposerInputHandle, ComposerInputProps>
           selection?.addRange(range);
         },
         caretAtTokenBoundary() {
-          const pos = caretPosition(document);
+          const el = editorRef.current;
+          if (!el) {
+            return false;
+          }
+          const pos = resolveCaret(document, el);
           if (!pos) {
             return false;
+          }
+          // 空编辑器 / 紧邻技能节点的边界：光标不在文本节点内 = 分词边界
+          // （v2 修复：此前只认文本节点锚点，空白输入框的首个 `/` 因此不触发）
+          if (pos.node === null) {
+            return true;
           }
           if (pos.offset === 0) {
             const prev = pos.node.previousSibling;
@@ -545,7 +586,7 @@ export const ComposerInput = forwardRef<ComposerInputHandle, ComposerInputProps>
           return /\s/.test(pos.node.data[pos.offset - 1] ?? " ");
         },
         slashTokenQuery() {
-          const ctx = caretToken(document);
+          const ctx = caretToken(document, editorRef.current!);
           if (!ctx) {
             return null;
           }
@@ -553,8 +594,8 @@ export const ComposerInput = forwardRef<ComposerInputHandle, ComposerInputProps>
           return slash ? slash[1] : null;
         },
         deleteSlashToken() {
-          const ctx = caretToken(document);
-          if (!ctx || !ctx.token.startsWith("/")) {
+          const ctx = caretToken(document, editorRef.current!);
+          if (!ctx || !ctx.node || !ctx.token.startsWith("/")) {
             return;
           }
           const selection = document.getSelection();
@@ -575,8 +616,12 @@ export const ComposerInput = forwardRef<ComposerInputHandle, ComposerInputProps>
         },
         replaceTokenWithSkill(name) {
           const el = editorRef.current;
-          const ctx = caretToken(document);
-          if (!el || !ctx) {
+          if (!el) {
+            return;
+          }
+          const ctx = caretToken(document, el);
+          if (!ctx || ctx.node === null || ctx.tokenNode === null) {
+            // 空编辑器 / 节点边界：无分词可替换
             return;
           }
           const selection = document.getSelection();
