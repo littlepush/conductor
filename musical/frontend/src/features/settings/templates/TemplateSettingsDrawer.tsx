@@ -1,7 +1,7 @@
 import { Drawer } from "../../../components/Drawer";
 import { Input } from "../../../components/Input";
+import { Segmented } from "../../../components/Segmented";
 import { Select } from "../../../components/Select";
-import { Tabs } from "../../../components/Tabs";
 import type { MetadataEnvelope } from "../../../lib/api/types";
 import type { TemplateDraft } from "./model";
 import { ListEditor } from "./ListEditor";
@@ -12,6 +12,8 @@ import styles from "./TemplateSettingsDrawer.module.css";
 // limits / on_abnormal_exit / formatter 六组字段。点画布顶栏模板名打开，
 // 修改直接进编辑草稿（画布 SAVE 一起提交，version 自增）。
 // 表单本体是 TemplateSettingsForm——S3.3.1 解剖定标壳按定稿版式直接复用它。
+// 2026-11-06 重设计：与 Step Inspector 同一套两列字段行（左标签 72px + 右控件
+// 填满、控件统一 34px 高）、界面文案全英文句子式。
 
 export interface TemplateSettingsDrawerProps extends TemplateSettingsFormProps {
   open: boolean;
@@ -31,6 +33,20 @@ export interface TemplateSettingsFormProps {
   onPatch: (patch: Partial<TemplateDraft>) => void;
 }
 
+/** 两列字段行：左标签（72px）+ 右控件（填满）；与 Step Inspector 同一版式。 */
+function Field({ label, note, hint, children }: { label: string; note?: string; hint?: string; children: React.ReactNode }) {
+  return (
+    <div className={styles.field}>
+      <span className={styles.labelCell}>
+        <span className={styles.label}>{label}</span>
+        {note ? <span className={styles.labelNote}>{note}</span> : null}
+      </span>
+      {children}
+      {hint ? <span className={`text-note ${styles.fieldHint}`}>{hint}</span> : null}
+    </div>
+  );
+}
+
 /** 六组字段表单（抽屉与 S3.3.1 解剖壳共用）。 */
 export function TemplateSettingsForm({ draft, metadata, isNew, onPatch }: TemplateSettingsFormProps) {
   const artifactKeys = artifactKeysOf(draft.steps);
@@ -38,33 +54,31 @@ export function TemplateSettingsForm({ draft, metadata, isNew, onPatch }: Templa
 
   return (
     <>
-      <div className="text-section-title">IDENTITY</div>
-      <label className={styles.field}>
-        <span className="text-field-label">NAME</span>
-        <Input value={draft.name} onChange={(name) => onPatch({ name })} placeholder="template name" ariaLabel="template name" />
-        {!isNew && <span className={`text-note ${styles.hint}`}>rename = create new + delete old（version 重置为 1）</span>}
-      </label>
-      <label className={styles.field}>
-        <span className="text-field-label">ENTRY · 入口步骤</span>
+      <div className={styles.sectionTitle}>Identity</div>
+      <Field label="Name" hint={isNew ? undefined : "rename = create new + delete old (version resets to 1)"}>
+        <Input className={styles.box} value={draft.name} onChange={(name) => onPatch({ name })} placeholder="template name" ariaLabel="template name" />
+      </Field>
+      <Field label="Entry">
         <Select
+          className={styles.selectBox}
           value={draft.entry === "" ? null : draft.entry}
           options={stepOptions}
           onChange={(entry) => onPatch({ entry })}
           placeholder="—"
           disabled={stepOptions.length === 0}
         />
-      </label>
+      </Field>
 
-      <div className="text-section-title">DELIVERABLES · optional</div>
-      <div className={`text-note ${styles.hint}`}>KEYS（must have a writer）</div>
+      <div className={styles.sectionTitle}>Deliverables · optional</div>
+      <div className={`text-note ${styles.hint}`}>keys (must have a writer)</div>
       <ListEditor values={draft.deliverables} onChange={(deliverables) => onPatch({ deliverables })} ariaLabel="deliverables" />
 
-      <div className="text-section-title">FINAL RESPONSE · optional</div>
-      <label className={styles.field}>
-        <span className="text-field-label">SOURCE</span>
-        <Tabs
-          fill
-          tabs={[
+      <div className={styles.sectionTitle}>Final response · optional</div>
+      <Field label="Source">
+        <Segmented
+          className={styles.seg}
+          ariaLabel="final response source"
+          items={[
             { key: "last_step", label: "last step" },
             { key: "artifact", label: "artifact" },
           ]}
@@ -75,33 +89,33 @@ export function TemplateSettingsForm({ draft, metadata, isNew, onPatch }: Templa
             })
           }
         />
-      </label>
+      </Field>
       {draft.finalResponse.kind === "artifact" && (
-        <label className={styles.field}>
-          <span className="text-field-label">KEY</span>
+        <Field label="Key">
           <Select
+            className={styles.selectBox}
             value={draft.finalResponse.key === "" ? null : draft.finalResponse.key}
             options={artifactKeys.map((key) => ({ value: key, label: key }))}
             onChange={(key) => onPatch({ finalResponse: { kind: "artifact", key } })}
             placeholder="—"
           />
-        </label>
+        </Field>
       )}
-      <div className={`text-note ${styles.hint}`}>失败/取消终态回复恒为空 · 仅 {"{artifact:key}"} 一种形态</div>
+      <div className={`text-note ${styles.hint}`}>failed/cancelled runs always answer empty · only the {"{artifact:key}"} form</div>
 
-      <div className="text-section-title">LIMITS</div>
-      <label className={styles.field}>
-        <span className="text-field-label">TIMEOUT S · turn 总时长上限</span>
+      <div className={styles.sectionTitle}>Limits</div>
+      <Field label="Timeout (s)" hint="turn time limit">
         <Input
+          className={styles.box}
           value={draft.timeoutSeconds?.toString() ?? ""}
           onChange={(text) => onPatch({ timeoutSeconds: parseOptionalInt(text) })}
-          placeholder="empty = no limit"
+          placeholder="no limit"
           ariaLabel="turn timeout seconds"
         />
-      </label>
-      <label className={styles.field}>
-        <span className="text-field-label">MAX PARALLEL · 1-8</span>
+      </Field>
+      <Field label="Max parallel" note="1-8" hint="the formatter job counts toward this limit">
         <Input
+          className={styles.box}
           value={draft.maxParallel?.toString() ?? ""}
           onChange={(text) => {
             const value = parseOptionalInt(text);
@@ -110,25 +124,28 @@ export function TemplateSettingsForm({ draft, metadata, isNew, onPatch }: Templa
           placeholder="3"
           ariaLabel="max parallel"
         />
-        <span className={`text-note ${styles.hint}`}>1-8 · formatter job 计入</span>
-      </label>
+      </Field>
 
-      <div className="text-section-title">ON ABNORMAL EXIT</div>
-      <label className={styles.field}>
-        <span className="text-field-label">ACTION · 异常收尾后再输入的处理</span>
-        <Tabs
-          fill
-          tabs={[
+      <div className={styles.sectionTitle}>On abnormal exit</div>
+      <Field label="Action">
+        <Segmented
+          className={styles.seg}
+          ariaLabel="on abnormal exit"
+          items={[
             { key: "restart", label: "restart" },
             { key: "resume", label: "resume" },
           ]}
           active={draft.onAbnormalExit}
           onChange={(key) => onPatch({ onAbnormalExit: key as TemplateDraft["onAbnormalExit"] })}
         />
-      </label>
-      <label className={styles.field}>
-        <span className="text-field-label">MAX DEPTH · 接续链长度上限 1-10</span>
+      </Field>
+      <Field
+        label="Max depth"
+        note="1-10"
+        hint="on resume, broken steps rerun and artifact/loop budgets carry over · parallel templates cannot resume"
+      >
         <Input
+          className={styles.box}
           value={draft.maxResumeDepth?.toString() ?? ""}
           onChange={(text) => {
             const value = parseOptionalInt(text);
@@ -137,35 +154,34 @@ export function TemplateSettingsForm({ draft, metadata, isNew, onPatch }: Templa
           placeholder="3"
           ariaLabel="max resume depth"
         />
-        <span className={`text-note ${styles.hint}`}>1-10 · resume 时断开步骤重跑 + 产物/循环预算链上继承 · parallel 模板禁 resume</span>
-      </label>
+      </Field>
 
-      <div className="text-section-title">FORMATTER · optional</div>
-      <label className={styles.field}>
-        <span className="text-field-label">PROVIDER</span>
+      <div className={styles.sectionTitle}>Formatter · optional</div>
+      <Field label="Provider">
         <Select
+          className={styles.selectBox}
           value={draft.formatter?.provider ?? null}
           options={providerOptions(metadata, draft.formatter?.provider)}
           onChange={(provider) => onPatch({ formatter: { provider, agent: draft.formatter?.agent ?? null } })}
           placeholder="—"
         />
-      </label>
-      <label className={styles.field}>
-        <span className="text-field-label">AGENT</span>
+      </Field>
+      <Field
+        label="Agent"
+        hint={"shared by steps that declare format · slot <step>__formatter · on failure the turn ends format_failed without transitions"}
+      >
         <Input
+          className={styles.box}
           value={draft.formatter?.agent ?? ""}
           onChange={(agent) =>
             onPatch({
               formatter: draft.formatter === null ? { provider: "", agent } : { ...draft.formatter, agent },
             })
           }
-          placeholder="empty = default agent"
+          placeholder="default agent"
           ariaLabel="formatter agent"
         />
-        <span className={`text-note ${styles.hint}`}>
-          声明了 format 的步骤共用 · 槽位 {"<step>"}__formatter · 失败 turn 直接 format_failed 不走转移
-        </span>
-      </label>
+      </Field>
     </>
   );
 }
@@ -174,7 +190,7 @@ export function TemplateSettingsDrawer({ open, onClose, draft, metadata, isNew, 
   return (
     <Drawer open={open} onClose={onClose} width={420} className={styles.drawer}>
       <div className={styles.head}>
-        <span className="text-section-title">TEMPLATE LEVEL</span>
+        <span className={styles.headTitle}>Template level</span>
         <span className={styles.headNote}>saved with SAVE · version bumps server-side</span>
       </div>
       <div className={`${styles.body} overlay-scroll`}>

@@ -1,8 +1,13 @@
+/* 规则编辑浮层（2026-11-06 重设计）：挂在 Inspector 面板根（position: relative），
+   左右各留 8px，顶边与最大高度由父组件按被点击行的位置以 style 写入（对齐触发
+   位置且不收进面板底部）——不再被滚动区裁切（Issue #67）。
+   字段行与 Inspector 同一套两列版式（标签列此处取 64px）。 */
+
 .editor {
   position: absolute;
-  top: calc(100% + 4px);
-  right: 0;
-  width: 300px;
+  left: 8px;
+  right: 8px;
+  overflow-y: auto;
   padding: 12px;
   background: var(--bg-elevated);
   border: 1px solid var(--border-strong);
@@ -20,6 +25,14 @@
   align-items: center;
 }
 
+.title {
+  font-family: var(--font-mono);
+  font-size: 10px;
+  font-weight: 700;
+  letter-spacing: 0.5px;
+  color: var(--text-secondary);
+}
+
 .spacer {
   flex: 1;
 }
@@ -33,17 +46,50 @@
   cursor: pointer;
 }
 
+/* 两列字段行：左标签 64px + 右控件填满 */
 .field {
-  display: flex;
-  flex-direction: column;
-  gap: 4px;
+  display: grid;
+  grid-template-columns: 64px 1fr;
+  column-gap: 12px;
+  align-items: center;
   min-width: 0;
 }
 
-.fieldPair {
-  display: grid;
-  grid-template-columns: 1fr 1fr;
-  gap: 8px;
+.labelCell {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+
+.label {
+  font-family: var(--font-mono);
+  font-size: 9.5px;
+  color: var(--text-dim);
+}
+
+.labelNote {
+  font-family: var(--font-mono);
+  font-size: 8.5px;
+  line-height: 1.4;
+  color: var(--text-dim);
+}
+
+/* 控件统一 34px 高（Segmented 原生即 34） */
+.box {
+  width: 100%;
+  height: 34px;
+  box-sizing: border-box;
+}
+
+.seg {
+  display: flex;
+  width: 100%;
+}
+
+.seg > button {
+  flex: 1;
+  padding: 0 4px;
 }
 
 .condition {
@@ -87,8 +133,6 @@
 
 .addCondition {
   align-self: flex-start;
-  font-size: 9.5px;
-  padding: 3px 8px;
 }
 
 .targets {
@@ -102,11 +146,6 @@
   align-items: center;
   justify-content: space-between;
   gap: 8px;
-  padding-top: 8px;
+  padding-top: 12px;
   border-top: 1px solid var(--border-subtle);
-}
-
-.dangerZone button {
-  font-size: 9.5px;
-  padding: 4px 10px;
 }

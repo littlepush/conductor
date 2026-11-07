@@ -1,10 +1,11 @@
-import { useState } from "react";
+import { useRef, useState } from "react";
 
 import { Button } from "../../../components/Button";
 import { Icon } from "../../../components/icons";
 import { IconButton } from "../../../components/IconButton";
 import { InlineConfirm } from "../../../components/InlineConfirm";
 import { Input } from "../../../components/Input";
+import { Segmented } from "../../../components/Segmented";
 import { Select } from "../../../components/Select";
 import { Tabs } from "../../../components/Tabs";
 import type { MetadataEnvelope } from "../../../lib/api/types";
@@ -15,17 +16,20 @@ import { RuleEditor } from "./RuleEditor";
 import { agentOptions, providerOptions, thoughtOptions } from "./options";
 import styles from "./StepInspector.module.css";
 
-// STEP INSPECTOR（S3.3.1 agent 全字段 / S3.3.2 human 差异定稿）：
-// 画布右侧栏，BASIC / I/O / ROUTES 三页签。human 与 agent 的差异即显隐——
-// TARGET（provider/agent/thought 禁声明）、ADVANCED 整组隐藏，I/O 里 json 契约
-// 禁用、ON HUMAN REQUEST 与 FMT RETRY 隐藏，ROUTES 与 agent 一致。
+// STEP INSPECTOR（2026-11-06 重设计）：画布右侧栏，Basic / I/O / Routes 三等分页签。
+// 字段行 = 左标签（72px）+ 右控件（填满、34px 高、左边缘一条直线）；互斥取值用
+// Segmented（S0.3：设置项取值），页签用 Tabs。human 与 agent 的差异即显隐——
+// Target（provider/agent/thought 禁声明）、Advanced 整组隐藏，I/O 里 json 契约
+// 禁用、On human request 与 Fmt retry 隐藏，Routes 与 agent 一致。
+// 规则编辑浮层挂在面板根（不再锚定滚动区内的行），左右各留 8px，避免被裁切
+// （Issue #67）。
 
 export type InspectorTab = "basic" | "io" | "routes";
 
 const INSPECTOR_TABS = [
-  { key: "basic", label: "BASIC" },
+  { key: "basic", label: "Basic" },
   { key: "io", label: "I/O" },
-  { key: "routes", label: "ROUTES" },
+  { key: "routes", label: "Routes" },
 ] as const;
 
 export interface StepInspectorProps {
@@ -61,19 +65,35 @@ export function StepInspector({
   onRemoveTransition,
 }: StepInspectorProps) {
   const [editingRuleId, setEditingRuleId] = useState<string | null>(null);
+  const [editorRect, setEditorRect] = useState<{ top: number; maxHeight: number }>({ top: 8, maxHeight: 480 });
   const [confirmingDelete, setConfirmingDelete] = useState(false);
+  const panelRef = useRef<HTMLDivElement>(null);
   const isHuman = step.type === "human";
 
   const outTransitions = draft.transitions.filter((transition) => transition.from === step.id);
+  const editingTransition = outTransitions.find((transition) => transition.id === editingRuleId) ?? null;
+
+  /** 打开 / 关闭规则编辑浮层；anchorBottom 是被点行相对视口的底边，换算成面板内偏移。 */
+  const openRuleEditor = (id: string | null, anchorBottom?: number) => {
+    setEditingRuleId(id);
+    if (id !== null && panelRef.current) {
+      const panelRect = panelRef.current.getBoundingClientRect();
+      // 浮层至少留 128px 可见高度，行太靠下时顶边往上收
+      const top = Math.max(8, Math.min(anchorBottom !== undefined ? anchorBottom - panelRect.top + 4 : 8, panelRect.height - 128 - 8));
+      setEditorRect({ top, maxHeight: panelRect.height - top - 8 });
+    }
+  };
 
   return (
-    <div className={styles.inspector}>
+    <div ref={panelRef} className={styles.inspector}>
       <div className={styles.head}>
         <span className={styles.headTitle}>
-          STEP INSPECTOR <span className={styles.headType}>· type={step.type}</span>
+          Step inspector <span className={styles.headType}>· type={step.type}</span>
         </span>
       </div>
-      <Tabs className={styles.tabs} tabs={[...INSPECTOR_TABS]} active={tab} onChange={(key) => onTabChange(key as InspectorTab)} />
+      <div className={styles.tabsWrap}>
+        <Tabs fill tabs={[...INSPECTOR_TABS]} active={tab} onChange={(key) => onTabChange(key as InspectorTab)} />
+      </div>
 
       <div className={`${styles.body} overlay-scroll`}>
         {tab === "basic" && (
@@ -93,26 +113,60 @@ export function StepInspector({
         {tab === "io" && <IoTab step={step} isHuman={isHuman} onPatchStep={onPatchStep} />}
         {tab === "routes" && (
           <RoutesTab
-            step={step}
             isHuman={isHuman}
             transitions={outTransitions}
-            stepIds={draft.steps.map((item) => item.id)}
             editingRuleId={editingRuleId}
-            onEditRule={setEditingRuleId}
+            onEditRule={openRuleEditor}
             onAddTransition={onAddTransition}
-            onPatchTransition={onPatchTransition}
-            onRemoveTransition={(id) => {
-              onRemoveTransition(id);
-              if (editingRuleId === id) setEditingRuleId(null);
-            }}
           />
         )}
       </div>
+
+      {tab === "routes" && editingTransition && (
+        <RuleEditor
+          top={editorRect.top}
+          maxHeight={editorRect.maxHeight}
+          transition={editingTransition}
+          fromStep={step}
+          stepIds={draft.steps.map((item) => item.id).filter((id) => id !== step.id)}
+          onPatch={(patch) => onPatchTransition(editingTransition.id, patch)}
+          onRemove={() => {
+            onRemoveTransition(editingTransition.id);
+            setEditingRuleId(null);
+          }}
+          onClose={() => setEditingRuleId(null)}
+        />
+      )}
     </div>
   );
 }
 
-// ---------- BASIC ----------
+// ---------- 共享表单元件 ----------
+
+export interface FieldProps {
+  label: string;
+  /** 标签下方的短注记（如 0-2 · default 1）。 */
+  note?: string;
+  /** 控件下方通栏的长说明。 */
+  hint?: string;
+  children: React.ReactNode;
+}
+
+/** 两列字段行：左标签（72px）+ 右控件（填满）。 */
+export function Field({ label, note, hint, children }: FieldProps) {
+  return (
+    <div className={styles.field}>
+      <span className={styles.labelCell}>
+        <span className={styles.label}>{label}</span>
+        {note ? <span className={styles.labelNote}>{note}</span> : null}
+      </span>
+      {children}
+      {hint ? <span className={`text-note ${styles.fieldHint}`}>{hint}</span> : null}
+    </div>
+  );
+}
+
+// ---------- Basic ----------
 
 export interface BasicTabProps {
   step: StepDraft;
@@ -122,116 +176,115 @@ export interface BasicTabProps {
   confirmingDelete: boolean;
   onToggleConfirmDelete: () => void;
   onRemoveStep: () => void;
-  /** 是否渲染底部 DELETE STEP 危险区（S3.3.1 解剖图不含，页内 Inspector 含）。 */
+  /** 是否渲染底部 Delete step 危险区（S3.3.1 解剖图不含，页内 Inspector 含）。 */
   showDangerZone?: boolean;
 }
 
-/** BASIC 页签内容（S3.3.1 解剖壳与页内 Inspector 共用）。 */
+/** Basic 页签内容（S3.3.1 解剖壳与页内 Inspector 共用）。 */
 export function BasicTab({ step, isHuman, metadata, onPatchStep, confirmingDelete, onToggleConfirmDelete, onRemoveStep, showDangerZone = true }: BasicTabProps) {
   return (
     <div className={styles.tabBody}>
-      <div className="text-section-title">STEP</div>
-      <label className={styles.field}>
-        <span className="text-field-label">NAME</span>
-        <Input value={step.id} onChange={(id) => onPatchStep({ id })} ariaLabel="step name" />
-      </label>
-      <label className={styles.field}>
-        <span className="text-field-label">TYPE</span>
-        <Tabs
-          fill
-          tabs={[
+      <div className={styles.sectionTitle}>Step</div>
+      <Field label="Name">
+        <Input className={styles.box} value={step.id} onChange={(id) => onPatchStep({ id })} ariaLabel="step name" />
+      </Field>
+      <Field label="Type">
+        <Segmented
+          className={styles.seg}
+          ariaLabel="step type"
+          items={[
             { key: "agent", label: "agent" },
             { key: "human", label: "human" },
           ]}
           active={step.type}
           onChange={(key) => onPatchStep({ type: key as StepDraft["type"] })}
         />
-      </label>
+      </Field>
 
       {isHuman && (
         <div className={styles.typeNote}>
-          <div className={styles.typeNoteHead}>type=human → 以下整组隐藏</div>
-          <div className="text-note">TARGET（provider/agent/thought 禁声明）</div>
+          <div className={styles.typeNoteHead}>type=human → the groups below are hidden</div>
+          <div className="text-note">Target (provider/agent/thought must not be declared)</div>
         </div>
       )}
 
       {!isHuman && (
         <>
-          <div className="text-section-title">TARGET</div>
-          <label className={styles.field}>
-            <span className="text-field-label">PROVIDER</span>
+          <div className={styles.sectionTitle}>Target</div>
+          <Field label="Provider">
             <Select
+              className={styles.selectBox}
               value={step.provider ?? null}
               options={providerOptions(metadata, step.provider)}
               onChange={(provider) => onPatchStep({ provider })}
               placeholder="required"
             />
-          </label>
-          <label className={styles.field}>
-            <span className="text-field-label">AGENT</span>
+          </Field>
+          <Field label="Agent">
             <Select
+              className={styles.selectBox}
               value={step.agent ?? null}
               options={agentOptions(metadata, step.provider, step.agent)}
               onChange={(agent) => onPatchStep({ agent })}
               placeholder="default"
             />
-          </label>
-          <label className={styles.field}>
-            <span className="text-field-label">THOUGHT</span>
+          </Field>
+          <Field label="Thought">
             <Select
+              className={styles.selectBox}
               value={step.thoughtLevel ?? null}
               options={thoughtOptions(metadata, step.provider)}
               onChange={(thoughtLevel) => onPatchStep({ thoughtLevel })}
               placeholder="default"
             />
-          </label>
-          <label className={styles.field}>
-            <span className="text-field-label">WORKDIR</span>
+          </Field>
+          <Field label="Workdir">
             <Input
+              className={styles.box}
               value={step.workdir ?? ""}
               onChange={(workdir) => onPatchStep({ workdir })}
-              placeholder="empty = inherit turn workdir"
+              placeholder="inherit turn workdir"
               ariaLabel="workdir"
             />
-          </label>
-          <label className={styles.field}>
-            <span className="text-field-label">TIMEOUT S</span>
+          </Field>
+          <Field label="Timeout (s)">
             <Input
+              className={styles.box}
               value={step.timeoutSeconds?.toString() ?? ""}
               onChange={(text) => onPatchStep({ timeoutSeconds: parseOptionalInt(text) })}
-              placeholder="empty = no limit"
+              placeholder="no limit"
               ariaLabel="step timeout seconds"
             />
-          </label>
+          </Field>
 
-          <div className="text-section-title">ADVANCED</div>
-          <label className={styles.field}>
-            <span className="text-field-label">JOIN · 汇聚等待</span>
-            <Tabs
-              fill
-              tabs={[
+          <div className={styles.sectionTitle}>Advanced</div>
+          <Field label="Join">
+            <Segmented
+              className={styles.seg}
+              ariaLabel="join"
+              items={[
                 { key: "all", label: "all" },
                 { key: "any", label: "any" },
               ]}
               active={step.join ?? "all"}
               onChange={(key) => onPatchStep({ join: key as StepDraft["join"] })}
             />
-          </label>
-          <label className={styles.field}>
-            <span className="text-field-label">MODE · 分流轮执行方式</span>
-            <Tabs
-              fill
-              tabs={[
+          </Field>
+          <Field label="Mode">
+            <Segmented
+              className={styles.seg}
+              ariaLabel="mode"
+              items={[
                 { key: "serial", label: "serial" },
                 { key: "parallel", label: "parallel" },
               ]}
               active={step.mode ?? "serial"}
               onChange={(key) => onPatchStep({ mode: key as StepDraft["mode"] })}
             />
-          </label>
-          <label className={styles.field}>
-            <span className="text-field-label">FMT RETRY · 格式修复重试 0-2</span>
+          </Field>
+          <Field label="Fmt retry" note="0-2 · default 1">
             <Input
+              className={styles.box}
               value={step.formatRetries?.toString() ?? ""}
               onChange={(text) => {
                 if (text.trim() === "") {
@@ -246,23 +299,25 @@ export function BasicTab({ step, isHuman, metadata, onPatchStep, confirmingDelet
               placeholder="1"
               ariaLabel="format retries"
             />
-          </label>
+          </Field>
         </>
       )}
 
       {isHuman && (
         <>
-          <div className="text-section-title">WAIT</div>
-          <label className={styles.field}>
-            <span className="text-field-label">TIMEOUT S</span>
+          <div className={styles.sectionTitle}>Wait</div>
+          <Field
+            label="Timeout (s)"
+            hint="on timeout the job is cancelled · transitions route on status=cancelled"
+          >
             <Input
+              className={styles.box}
               value={step.timeoutSeconds?.toString() ?? ""}
               onChange={(text) => onPatchStep({ timeoutSeconds: parseOptionalInt(text) })}
-              placeholder="empty = no limit"
+              placeholder="no limit"
               ariaLabel="human step timeout seconds"
             />
-            <span className={`text-note ${styles.hint}`}>超时 → job cancelled · 转移按 status=cancelled 路由（降级/自动终止）</span>
-          </label>
+          </Field>
         </>
       )}
 
@@ -272,7 +327,7 @@ export function BasicTab({ step, isHuman, metadata, onPatchStep, confirmingDelet
             <InlineConfirm label="delete step?" onYes={onRemoveStep} onNo={onToggleConfirmDelete} />
           ) : (
             <Button variant="danger" onClick={onToggleConfirmDelete}>
-              <Icon name="trash-2" size={11} /> DELETE STEP
+              <Icon name="trash-2" size={11} /> Delete step
             </Button>
           )}
         </div>
@@ -307,7 +362,7 @@ export function IoTab({ step, isHuman, onPatchStep }: IoTabProps) {
 
   return (
     <div className={styles.tabBody}>
-      <div className="text-section-title">INSTRUCTION · config (required)</div>
+      <div className={styles.sectionTitle}>Instruction · config (required)</div>
       <textarea
         className={styles.textarea}
         value={step.config}
@@ -315,22 +370,22 @@ export function IoTab({ step, isHuman, onPatchStep }: IoTabProps) {
         onChange={(event) => onPatchStep({ config: event.target.value })}
         aria-label="instruction"
       />
-      <div className={`text-note ${styles.hint}`}>唯一提示词内容 · 不支持变量引用 · 拼接结构见 templates.md §3</div>
+      <div className={`text-note ${styles.hint}`}>the only prompt text · no variable references · assembly: templates.md §3</div>
 
-      <div className="text-section-title">INPUTS · extra_inputs</div>
-      <div className={`text-note ${styles.hint}`}>KEYS（must have a writer · path-required）</div>
+      <div className={styles.sectionTitle}>Inputs · extra_inputs</div>
+      <div className={`text-note ${styles.hint}`}>keys (must have a writer · path-required)</div>
       <ListEditor
         values={step.extraInputs}
         onChange={(extraInputs) => onPatchStep({ extraInputs })}
         ariaLabel="extra inputs"
       />
 
-      <div className="text-section-title">{isHuman ? "OUTPUT CONTRACT · marker only" : "OUTPUT CONTRACT · output"}</div>
-      <label className={styles.field}>
-        <span className="text-field-label">TYPE</span>
-        <Tabs
-          fill
-          tabs={[
+      <div className={styles.sectionTitle}>{isHuman ? "Output contract · marker only" : "Output contract · output"}</div>
+      <Field label="Type">
+        <Segmented
+          className={styles.seg}
+          ariaLabel="output type"
+          items={[
             { key: "none", label: "none" },
             { key: "marker", label: "marker" },
             ...(isHuman ? [] : [{ key: "json", label: "json" }]),
@@ -346,16 +401,15 @@ export function IoTab({ step, isHuman, onPatchStep }: IoTabProps) {
             }
           }}
         />
-      </label>
+      </Field>
       {output !== null && (
         <>
-          <label className={styles.field}>
-            <span className="text-field-label">NAME</span>
-            <Input value={output.name} onChange={(name) => patchOutput({ name })} ariaLabel="contract name" />
-          </label>
+          <Field label="Name">
+            <Input className={styles.box} value={output.name} onChange={(name) => patchOutput({ name })} ariaLabel="contract name" />
+          </Field>
           {output.kind === "marker" ? (
             <>
-              <div className={`text-note ${styles.hint}`}>PATTERN · enum values（stored |-separated）</div>
+              <div className={`text-note ${styles.hint}`}>pattern · enum values (stored |-separated)</div>
               <ListEditor
                 values={output.pattern}
                 onChange={(pattern) => patchOutput({ pattern })}
@@ -365,7 +419,7 @@ export function IoTab({ step, isHuman, onPatchStep }: IoTabProps) {
             </>
           ) : (
             <>
-              <div className={`text-note ${styles.hint}`}>FIELDS（[] 后缀 = 清单字段）</div>
+              <div className={`text-note ${styles.hint}`}>fields ([] suffix = list field)</div>
               <ListEditor
                 values={output.fields}
                 onChange={(fields) => patchOutput({ fields })}
@@ -377,42 +431,44 @@ export function IoTab({ step, isHuman, onPatchStep }: IoTabProps) {
         </>
       )}
       <div className={`text-note ${styles.hint}`}>
-        {isHuman ? "json 对人工提交无意义 · 未声明契约则不允许提交 verdict（400）" : "json 型时 PATTERN 换为 FIELDS 列表（[] 后缀 = 清单字段）"}
+        {isHuman
+          ? "json is meaningless for human submissions · without a contract, verdict submissions are rejected (400)"
+          : "with json, the pattern list becomes a fields list ([] suffix = list field)"}
       </div>
 
-      <div className="text-section-title">ARTIFACT · optional</div>
-      <label className={styles.field}>
-        <span className="text-field-label">NAME</span>
+      <div className={styles.sectionTitle}>Artifact · optional</div>
+      <Field label="Name">
         <Input
+          className={styles.box}
           value={artifact?.name ?? ""}
           onChange={(name) =>
             onPatchStep({
               artifact: artifact === null ? { name, updateMode: "overwrite", format: null } : { ...artifact, name },
             })
           }
-          placeholder="key（模板内唯一）"
+          placeholder="unique key in this template"
           ariaLabel="artifact name"
         />
-      </label>
+      </Field>
       {artifact !== null && (
         <>
-          <label className={styles.field}>
-            <span className="text-field-label">UPDATE</span>
-            <Tabs
-              fill
-              tabs={[
+          <Field label="Update">
+            <Segmented
+              className={styles.seg}
+              ariaLabel="artifact update mode"
+              items={[
                 { key: "overwrite", label: "overwrite" },
                 { key: "append", label: "append" },
               ]}
               active={artifact.updateMode}
               onChange={(key) => onPatchStep({ artifact: { ...artifact, updateMode: key as "overwrite" | "append" } })}
             />
-          </label>
-          <label className={styles.field}>
-            <span className="text-field-label">FORMAT</span>
-            <Tabs
-              fill
-              tabs={[
+          </Field>
+          <Field label="Format">
+            <Segmented
+              className={styles.seg}
+              ariaLabel="artifact format"
+              items={[
                 { key: "none", label: "none" },
                 { key: "schema", label: "schema" },
               ]}
@@ -423,31 +479,31 @@ export function IoTab({ step, isHuman, onPatchStep }: IoTabProps) {
                 })
               }
             />
-          </label>
+          </Field>
           {format !== null && <FormatFields format={format} onPatch={patchFormat} />}
         </>
       )}
 
       {!isHuman ? (
         <>
-          <div className="text-section-title">ON HUMAN REQUEST</div>
-          <label className={styles.field}>
-            <span className="text-field-label">ACTION</span>
-            <Tabs
-              fill
-              tabs={[
+          <div className={styles.sectionTitle}>On human request</div>
+          <Field label="Action">
+            <Segmented
+              className={styles.seg}
+              ariaLabel="on human request"
+              items={[
                 { key: "terminate", label: "terminate" },
                 { key: "pause", label: "pause" },
               ]}
               active={step.onHumanRequest ?? "terminate"}
               onChange={(key) => onPatchStep({ onHumanRequest: key as StepDraft["onHumanRequest"] })}
             />
-          </label>
+          </Field>
         </>
       ) : (
         <div className={styles.typeNote}>
-          <div className={styles.typeNoteHead}>type=human → 以下整组隐藏</div>
-          <div className="text-note">ON HUMAN REQUEST（本就等人）· FMT RETRY（无格式修复 · verdict 直接取自提交）</div>
+          <div className={styles.typeNoteHead}>type=human → the groups below are hidden</div>
+          <div className="text-note">On human request (already waiting for a human) · Fmt retry (no format repair · verdict comes from the submission)</div>
         </div>
       )}
     </div>
@@ -458,9 +514,9 @@ export function IoTab({ step, isHuman, onPatchStep }: IoTabProps) {
 function FormatFields({ format, onPatch }: { format: FormatSchema; onPatch: (patch: Partial<FormatSchema>) => void }) {
   return (
     <>
-      <label className={styles.field}>
-        <span className="text-field-label">SCHEMA</span>
+      <Field label="Schema">
         <Select
+          className={styles.selectBox}
           value={format.type}
           options={[
             { value: "enum", label: "enum" },
@@ -474,10 +530,10 @@ function FormatFields({ format, onPatch }: { format: FormatSchema; onPatch: (pat
             onPatch(base);
           }}
         />
-      </label>
+      </Field>
       {format.type === "enum" && (
         <>
-          <div className={`text-note ${styles.hint}`}>VALUES（enum: required, non-empty, unique）</div>
+          <div className={`text-note ${styles.hint}`}>values (enum: required, non-empty, unique)</div>
           <ListEditor
             values={format.values ?? []}
             onChange={(values) => onPatch({ values })}
@@ -487,37 +543,35 @@ function FormatFields({ format, onPatch }: { format: FormatSchema; onPatch: (pat
         </>
       )}
       {format.type === "number" && (
-        <div className={styles.fieldPair}>
-          <label className={styles.field}>
-            <span className="text-field-label">MIN</span>
+        <Field label="Min / max">
+          <div className={styles.pair}>
             <Input
+              className={styles.box}
               value={format.min?.toString() ?? ""}
               onChange={(text) => {
                 const value = Number(text);
                 onPatch({ min: text.trim() === "" || Number.isNaN(value) ? null : value });
               }}
-              placeholder="—"
+              placeholder="min"
               ariaLabel="number min"
             />
-          </label>
-          <label className={styles.field}>
-            <span className="text-field-label">MAX</span>
             <Input
+              className={styles.box}
               value={format.max?.toString() ?? ""}
               onChange={(text) => {
                 const value = Number(text);
                 onPatch({ max: text.trim() === "" || Number.isNaN(value) ? null : value });
               }}
-              placeholder="—"
+              placeholder="max"
               ariaLabel="number max"
             />
-          </label>
-        </div>
+          </div>
+        </Field>
       )}
       {format.type === "string" && (
-        <label className={styles.field}>
-          <span className="text-field-label">MAX LENGTH · 1-65536</span>
+        <Field label="Max length" note="1-65536">
           <Input
+            className={styles.box}
             value={format.maxLength?.toString() ?? ""}
             onChange={(text) => {
               const value = parseOptionalInt(text);
@@ -526,13 +580,13 @@ function FormatFields({ format, onPatch }: { format: FormatSchema; onPatch: (pat
             placeholder="—"
             ariaLabel="string max length"
           />
-        </label>
+        </Field>
       )}
       {format.type === "list" && (
         <>
-          <label className={styles.field}>
-            <span className="text-field-label">ITEMS · 元素类型（只允许标量）</span>
+          <Field label="Items" note="scalar types only">
             <Select
+              className={styles.selectBox}
               value={format.items?.type ?? "string"}
               options={[
                 { value: "string", label: "string" },
@@ -548,7 +602,7 @@ function FormatFields({ format, onPatch }: { format: FormatSchema; onPatch: (pat
                 }
               }}
             />
-          </label>
+          </Field>
           {format.items?.type === "enum" && (
             <ListEditor
               values={format.items.values ?? []}
@@ -557,99 +611,86 @@ function FormatFields({ format, onPatch }: { format: FormatSchema; onPatch: (pat
               ariaLabel="list item enum values"
             />
           )}
-          <div className={styles.fieldPair}>
-            <label className={styles.field}>
-              <span className="text-field-label">MIN ITEMS</span>
+          <Field label="Min / max items">
+            <div className={styles.pair}>
               <Input
+                className={styles.box}
                 value={format.minItems?.toString() ?? ""}
                 onChange={(text) => onPatch({ minItems: parseOptionalInt(text) })}
-                placeholder="—"
+                placeholder="min"
                 ariaLabel="list min items"
               />
-            </label>
-            <label className={styles.field}>
-              <span className="text-field-label">MAX ITEMS</span>
               <Input
+                className={styles.box}
                 value={format.maxItems?.toString() ?? ""}
                 onChange={(text) => onPatch({ maxItems: parseOptionalInt(text) })}
-                placeholder="—"
+                placeholder="max"
                 ariaLabel="list max items"
               />
-            </label>
-          </div>
+            </div>
+          </Field>
         </>
       )}
       <div className={`text-note ${styles.hint}`}>
-        schema 类型决定约束控件：number→min/max · string→max_length · list→items+min/max_items · boolean→无
+        schema type picks the constraint controls: number → min/max · string → max length · list → items + min/max items · boolean → none
       </div>
     </>
   );
 }
 
-// ---------- ROUTES ----------
+// ---------- Routes ----------
 
 export interface RoutesTabProps {
-  step: StepDraft;
   isHuman: boolean;
   transitions: TransitionDraft[];
-  stepIds: string[];
   editingRuleId: string | null;
-  onEditRule: (id: string | null) => void;
+  /** 打开规则编辑浮层；anchorBottom = 被点行相对视口的底边（用于浮层对齐触发位置）。 */
+  onEditRule: (id: string | null, anchorBottom?: number) => void;
   onAddTransition: () => void;
-  onPatchTransition: (id: string, patch: Partial<TransitionDraft>) => void;
-  onRemoveTransition: (id: string) => void;
 }
 
-/** ROUTES 页签内容（S3.3.1 / S3.3.2 解剖壳与页内 Inspector 共用）。 */
+/** Routes 页签内容（S3.3.1 / S3.3.2 解剖壳与页内 Inspector 共用）。
+    规则编辑浮层不再渲染在行内——由 StepInspector 挂到面板根（Issue #67 裁切修复）。 */
 export function RoutesTab({
-  step,
   isHuman,
   transitions,
-  stepIds,
   editingRuleId,
   onEditRule,
   onAddTransition,
-  onPatchTransition,
-  onRemoveTransition,
 }: RoutesTabProps) {
   return (
     <div className={styles.tabBody}>
       {isHuman && (
         <div className={styles.typeNote}>
-          <div className={styles.typeNoteHead}>与 agent 一致</div>
-          <div className="text-note">verdict marker 值 → 路由规则 · 界面与 agent 相同 · 见 S3.3.1 ROUTES 列</div>
+          <div className={styles.typeNoteHead}>same as agent</div>
+          <div className="text-note">verdict marker values drive routing · same UI as agent · see S3.3.1 Routes</div>
         </div>
       )}
-      <div className="text-section-title">TRANSITIONS OUT · {transitions.length}</div>
+      <div className={styles.sectionTitle}>Transitions out · {transitions.length}</div>
       <div className={styles.ruleList}>
         {transitions.map((transition) => (
-          <div key={transition.id} className={styles.ruleRow}>
+          <div key={transition.id} className={`${styles.ruleRow} ${editingRuleId === transition.id ? styles.editing : ""}`}>
             <span className={styles.ruleSummary}>{transitionRowSummary(transition)}</span>
             <span className={styles.ruleActions}>
               <IconButton
                 icon="pencil"
                 size={12}
                 label="edit rule"
-                onClick={() => onEditRule(editingRuleId === transition.id ? null : transition.id)}
+                onClick={(event) =>
+                  onEditRule(
+                    editingRuleId === transition.id ? null : transition.id,
+                    event.currentTarget.closest(`.${styles.ruleRow}`)?.getBoundingClientRect().bottom,
+                  )
+                }
               />
             </span>
-            {editingRuleId === transition.id && (
-              <RuleEditor
-                transition={transition}
-                fromStep={step}
-                stepIds={stepIds.filter((id) => id !== step.id)}
-                onPatch={(patch) => onPatchTransition(transition.id, patch)}
-                onRemove={() => onRemoveTransition(transition.id)}
-                onClose={() => onEditRule(null)}
-              />
-            )}
           </div>
         ))}
         <button type="button" className={styles.addRule} onClick={onAddTransition}>
-          <Icon name="plus" size={11} /> ADD RULE
+          <Icon name="plus" size={11} /> Add rule
         </button>
       </div>
-      <div className={`text-note ${styles.hint}`}>规则自上而下首个命中生效 · otherwise 为兜底出口 · ⟳n = 回边迭代上限</div>
+      <div className={`text-note ${styles.hint}`}>first match wins · otherwise = fallback exit · ⟳n = loop-back limit</div>
     </div>
   );
 }

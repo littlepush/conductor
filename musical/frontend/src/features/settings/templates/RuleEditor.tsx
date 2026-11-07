@@ -4,18 +4,24 @@ import { Button } from "../../../components/Button";
 import { Chip } from "../../../components/Chip";
 import { Icon } from "../../../components/icons";
 import { Input } from "../../../components/Input";
+import { Segmented } from "../../../components/Segmented";
 import { Select } from "../../../components/Select";
-import { Tabs } from "../../../components/Tabs";
 import type { StepDraft, ToSpec, TransitionDraft, WhenCondition, WhenSpec } from "./model";
 import { ListEditor } from "./ListEditor";
 import { ruleFieldOptions } from "./options";
 import styles from "./RuleEditor.module.css";
 
-// 转移规则编辑浮层（点 ROUTES 行的 ✎ 弹出；design-spec §一.5：浮层绝对定位，
-// 不挤压布局）。S3.3.3 定稿图把转移 in / contains_any 操作数列为 List Editor
-// 复用点——值清单在这里用 ListEditor 编辑。
+// 转移规则编辑浮层（点 Routes 行的 ✎ 弹出；design-spec §一.5：浮层绝对定位 +
+// 对齐触发位置，不挤压布局）。2026-11-06 起挂在 Inspector 面板根（不再锚定
+// 滚动区内的行），左右各留 8px，宽度不再受滚动区裁切（Issue #67）。
+// S3.3.3 定稿图把转移 in / contains_any 操作数列为 List Editor 复用点——
+// 值清单在这里用 ListEditor 编辑。
 
 export interface RuleEditorProps {
+  /** 浮层顶边相对面板的偏移（对齐被点行的底边）。 */
+  top: number;
+  /** 浮层最大高度（收在面板底部之内）。 */
+  maxHeight: number;
   transition: TransitionDraft;
   fromStep: StepDraft | undefined;
   stepIds: string[];
@@ -24,10 +30,10 @@ export interface RuleEditorProps {
   onClose: () => void;
 }
 
-const WHEN_TABS = [
-  { key: "conditions", label: "CONDITIONS" },
-  { key: "always", label: "ALWAYS" },
-  { key: "otherwise", label: "OTHERWISE" },
+const WHEN_ITEMS = [
+  { key: "conditions", label: "Conditions" },
+  { key: "always", label: "Always" },
+  { key: "otherwise", label: "Otherwise" },
 ];
 
 function opsForField(field: string, list: boolean): { value: WhenCondition["op"]; label: string }[] {
@@ -55,7 +61,20 @@ function patchWhen(transition: TransitionDraft, when: WhenSpec): Partial<Transit
   return patch;
 }
 
-export function RuleEditor({ transition, fromStep, stepIds, onPatch, onRemove, onClose }: RuleEditorProps) {
+/** 两列字段行：左标签（64px）+ 右控件（填满），与 Inspector 同一套版式。 */
+function Field({ label, note, children }: { label: string; note?: string; children: React.ReactNode }) {
+  return (
+    <div className={styles.field}>
+      <span className={styles.labelCell}>
+        <span className={styles.label}>{label}</span>
+        {note ? <span className={styles.labelNote}>{note}</span> : null}
+      </span>
+      {children}
+    </div>
+  );
+}
+
+export function RuleEditor({ top, maxHeight, transition, fromStep, stepIds, onPatch, onRemove, onClose }: RuleEditorProps) {
   const rootRef = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
@@ -113,20 +132,20 @@ export function RuleEditor({ transition, fromStep, stepIds, onPatch, onRemove, o
   };
 
   return (
-    <div ref={rootRef} className={styles.editor} role="dialog" aria-label="edit rule">
+    <div ref={rootRef} className={`${styles.editor} overlay-scroll`} style={{ top, maxHeight }} role="dialog" aria-label="edit rule">
       <div className={styles.head}>
-        <span className="text-section-title">RULE · {transition.from}</span>
+        <span className={styles.title}>Rule · {transition.from}</span>
         <span className={styles.spacer} />
         <button type="button" className={styles.close} aria-label="close rule editor" onClick={onClose}>
           <Icon name="x" size={12} />
         </button>
       </div>
 
-      <div className={styles.field}>
-        <span className="text-field-label">WHEN</span>
-        <Tabs
-          fill
-          tabs={WHEN_TABS}
+      <Field label="When">
+        <Segmented
+          className={styles.seg}
+          ariaLabel="when"
+          items={WHEN_ITEMS}
           active={when.kind}
           onChange={(kind) => {
             if (kind === "conditions") {
@@ -136,7 +155,7 @@ export function RuleEditor({ transition, fromStep, stepIds, onPatch, onRemove, o
             }
           }}
         />
-      </div>
+      </Field>
 
       {isConditions &&
         when.conditions.map((condition, index) => {
@@ -213,12 +232,11 @@ export function RuleEditor({ transition, fromStep, stepIds, onPatch, onRemove, o
             )
           }
         >
-          <Icon name="plus" size={11} /> ADD CONDITION
+          <Icon name="plus" size={11} /> Add condition
         </Button>
       )}
 
-      <div className={styles.field}>
-        <span className="text-field-label">TO</span>
+      <Field label="To">
         <div className={styles.targets}>
           {stepIds.map((id) => (
             <Chip key={id} label={id} selected={targetIds.includes(id)} onClick={() => toggleStepTarget(id)} />
@@ -226,57 +244,55 @@ export function RuleEditor({ transition, fromStep, stepIds, onPatch, onRemove, o
           <Chip label="END" selected={transition.to.kind === "end"} onClick={() => setTarget("end", [])} />
           <Chip label="FAILED" selected={transition.to.kind === "failed"} onClick={() => setTarget("failed", [])} />
         </div>
-      </div>
+      </Field>
 
-      <div className={styles.fieldPair}>
-        <label className={styles.field}>
-          <span className="text-field-label">MAX LOOPS · 回边迭代上限</span>
-          <Input
-            value={transition.maxLoops?.toString() ?? ""}
-            onChange={(text) => {
-              const value = parsePositiveInt(text);
-              onPatch({ maxLoops: value === null ? undefined : Math.min(value, 10) });
-            }}
-            placeholder="default 3"
-            ariaLabel="max loops"
-          />
-        </label>
-        <label className={styles.field}>
-          <span className="text-field-label">CONTINUE · 命中后继续评估</span>
-          <Tabs
-            fill
-            tabs={[
-              { key: "stop", label: "STOP" },
-              { key: "continue", label: "CONTINUE" },
-            ]}
-            active={transition.continue === true ? "continue" : "stop"}
-            onChange={(key) => {
-              if (key === "continue" && multiTarget) {
-                onPatch({ continue: true });
-              } else {
-                onPatch({ continue: false });
-              }
-            }}
-          />
-        </label>
-      </div>
+      <Field label="Max loops" note="default 3 · max 10">
+        <Input
+          className={styles.box}
+          value={transition.maxLoops?.toString() ?? ""}
+          onChange={(text) => {
+            const value = parsePositiveInt(text);
+            onPatch({ maxLoops: value === null ? undefined : Math.min(value, 10) });
+          }}
+          placeholder="3"
+          ariaLabel="max loops"
+        />
+      </Field>
+      <Field label="Continue" note="keep evaluating later rules after a hit">
+        <Segmented
+          className={styles.seg}
+          ariaLabel="continue"
+          items={[
+            { key: "stop", label: "Stop" },
+            { key: "continue", label: "Continue" },
+          ]}
+          active={transition.continue === true ? "continue" : "stop"}
+          onChange={(key) => {
+            if (key === "continue" && multiTarget) {
+              onPatch({ continue: true });
+            } else {
+              onPatch({ continue: false });
+            }
+          }}
+        />
+      </Field>
 
       {transition.to.kind === "failed" && (
-        <label className={styles.field}>
-          <span className="text-field-label">MESSAGE · 失败终止的错误信息</span>
+        <Field label="Message" note="error text when the run ends failed">
           <Input
+            className={styles.box}
             value={transition.message ?? ""}
             onChange={(message) => onPatch({ message })}
             placeholder="optional"
             ariaLabel="failure message"
           />
-        </label>
+        </Field>
       )}
 
       <div className={styles.dangerZone}>
-        <span className="text-note">删除同时移除画布上的对应连线</span>
+        <span className="text-note">deleting also removes the matching edge from the canvas</span>
         <Button variant="danger" onClick={onRemove}>
-          <Icon name="trash-2" size={11} /> DELETE RULE
+          <Icon name="trash-2" size={11} /> Delete rule
         </Button>
       </div>
     </div>

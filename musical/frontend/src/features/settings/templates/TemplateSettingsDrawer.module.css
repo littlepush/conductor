@@ -1,6 +1,8 @@
 /* 模板级设置抽屉：右侧滑出浮层（420 宽，scrim-soft 背板走 Drawer 控件），
-   六组字段分区（IDENTITY / DELIVERABLES / FINAL RESPONSE / LIMITS /
-   ON ABNORMAL EXIT / FORMATTER），与 S3.3.1 右栏的版式一致。 */
+   六组字段分区（Identity / Deliverables / Final response / Limits /
+   On abnormal exit / Formatter）。
+   2026-11-06 重设计：与 Step Inspector 同一套两列字段行（左标签 72px +
+   右控件填满、控件统一 34px 高）、句子式英文文案。 */
 
 .drawer {
   background: var(--bg-panel);
@@ -16,6 +18,14 @@
   gap: 8px;
   padding: 18px 20px 12px;
   border-bottom: 1px solid var(--border-subtle);
+}
+
+.headTitle {
+  font-family: var(--font-mono);
+  font-size: 11px;
+  font-weight: 700;
+  letter-spacing: 0.3px;
+  color: var(--text-secondary);
 }
 
 .headNote {
@@ -34,11 +44,78 @@
   gap: 10px;
 }
 
+/* 区块标题：句子式；与上一字段合计 20px（body gap 10 + 此处 margin 10） */
+.sectionTitle {
+  margin-top: 10px;
+  font-family: var(--font-mono);
+  font-size: 10px;
+  font-weight: 700;
+  letter-spacing: 0.5px;
+  color: var(--text-secondary);
+}
+
+.sectionTitle:first-child {
+  margin-top: 0;
+}
+
+/* 字段行：左标签 72px + 右控件填满，标签与 34px 控件垂直居中 */
 .field {
+  display: grid;
+  grid-template-columns: 72px 1fr;
+  column-gap: 12px;
+  align-items: center;
+  min-width: 0;
+}
+
+.labelCell {
   display: flex;
   flex-direction: column;
-  gap: 4px;
+  gap: 2px;
   min-width: 0;
+}
+
+.label {
+  font-family: var(--font-mono);
+  font-size: 9.5px;
+  color: var(--text-dim);
+}
+
+.labelNote {
+  font-family: var(--font-mono);
+  font-size: 8.5px;
+  line-height: 1.4;
+  color: var(--text-dim);
+}
+
+.fieldHint {
+  grid-column: 1 / -1;
+  line-height: 1.5;
+}
+
+/* 控件列统一：宽填满、高 34px（Segmented 原生总高即 34） */
+.box {
+  width: 100%;
+  height: 34px;
+  box-sizing: border-box;
+}
+
+.selectBox {
+  width: 100%;
+}
+
+.selectBox > [role="combobox"] {
+  height: 34px;
+  box-sizing: border-box;
+}
+
+.seg {
+  display: flex;
+  width: 100%;
+}
+
+.seg > button {
+  flex: 1;
+  padding: 0 4px;
 }
 
 .hint {

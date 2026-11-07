@@ -94,7 +94,7 @@ export function MobileTemplateCanvasPage() {
     return null;
   }
   if (!draft) {
-    return <div className={styles.loading}>载入中 · GET /api/templates/{name}</div>;
+    return <div className={styles.loading}>Loading · GET /api/templates/{name}</div>;
   }
 
   const stepById = new Map(draft.steps.map((s) => [s.id, s]));
@@ -212,7 +212,7 @@ export function MobileTemplateCanvasPage() {
         <div className={styles.inspectorScrim} onClick={() => setInspectorStepId(null)}>
           <div className={styles.inspectorSheet} onClick={(event) => event.stopPropagation()}>
             <div className={styles.inspectorHead}>
-              <span className={styles.inspectorTitle}>STEP INSPECTOR · {inspectorStep.type === "human" ? "HUMAN" : "AGENT"}</span>
+              <span className={styles.inspectorTitle}>Step inspector · {inspectorStep.type}</span>
               <Button variant="ghost" onClick={() => setInspectorStepId(null)}>
                 ×
               </Button>
@@ -253,7 +253,7 @@ export function MobileTemplateCanvasPage() {
               />
             </div>
             <div className={styles.inspectorFoot}>
-              只有两种节点：Agent Step / Human Step · List Editor 五态同 web S3.3.3
+              two node types only: Agent Step / Human Step · List Editor states mirror web S3.3.3
             </div>
           </div>
         </div>
