@@ -4,7 +4,8 @@
    徽章：accent-soft 底、圆角 3、高 21（内边距 4/9），与图标组同一垂直居中线 25
    （几何证据：S2 定稿图 U10 重导出像素扫描，徽章盒 90×21 @ y14.5..35）。 */
 
-/* 在线徽章：绿点 + n/m ONLINE（accent-soft 底盒；全部离线切 err 配色）。 */
+/* 在线徽章：按状态分组计数（2026-11-07 重设计定稿，无圆点、无总数分母）——
+   每段「<数量> <STATE>」，各段取状态语义色，段间逗号用次文字色。 */
 .onlineBadge {
   display: inline-flex;
   align-items: center;
@@ -20,20 +21,30 @@
   cursor: pointer;
 }
 
-.badgeDot {
-  width: 6px;
-  height: 6px;
-  border-radius: 50%;
-  background: var(--accent);
+/* 分组段语义色（design-tokens 状态色：ok / warn / err） */
+.segOnline {
+  color: var(--ok);
 }
 
-.onlineBadge.none {
-  background: var(--err-soft);
+.segReconnecting {
+  color: var(--warn);
+}
+
+.segOffline {
   color: var(--err);
 }
 
-.onlineBadge.none .badgeDot {
-  background: var(--err);
+.badgeSeparator {
+  color: var(--text-secondary);
+}
+
+/* 浮层行的重连中配色（warn：圆点上背景色、文字上前景色） */
+.rowDot.rowWarn {
+  background: var(--warn);
+}
+
+.rowMeta.rowWarn {
+  color: var(--warn);
 }
 
 /* 浮层公共：绝对定位挂触发器下方，不挤压布局（design-spec §一.5） */

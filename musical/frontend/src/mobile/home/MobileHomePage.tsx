@@ -5,7 +5,7 @@ import { useQueries, useQueryClient } from "@tanstack/react-query";
 import { Icon } from "../../components/icons";
 import { LogoMark17 } from "../../components/logo/LogoMark17";
 import { sessionDot } from "../../features/console/sessionStatus";
-import { useServersHealth } from "../../features/settings/hooks";
+import { useServerStatus, type ServerStatus } from "../../features/settings/hooks";
 import type { ConsoleFixture } from "../../features/console/consoleFixture";
 import { formatRelativeDay, workdirName } from "../../lib/format";
 import { useFixture } from "../../lib/fixture";
@@ -20,8 +20,9 @@ import { applySkin, SKINS, useUiStore } from "../../stores/ui";
 import styles from "./MobileHomePage.module.css";
 
 // /m/home 会话列表页（mobile 方案 M1，定稿图 M2.14 / M2.14.1）。
-// - 数据源同 web：每台服务器 GET /api/sessions（15s 轮询）+ useServersHealth
-//   探活聚合在线徽章；与 web 侧栏的差别：HOME 列全部会话（侧栏只列已打开），
+// - 数据源同 web：每台服务器 GET /api/sessions（15s 轮询）+ useServerStatus
+//   综合状态聚合在线徽章（按状态分组计数，2026-11-07 重设计）；
+//   与 web 侧栏的差别：HOME 列全部会话（侧栏只列已打开），
 //   HOME 是启动容器（M2.7 抽屉注记）；
 // - 在途条目带状态行（RUNNING / WAITING HUMAN / FAILED），占三行高；
 //   已打开的最新会话条目选中态（accent-soft 底 + 左缘 3px）；
@@ -53,10 +54,13 @@ function statusLine(session: SessionItem): { text: string; color: string } | nul
   return null;
 }
 
-/** 组头圆点只表达服务器在线状态（设计稿 M2.14：local 绿 / gpu-01 红），
+/** 组头圆点只表达服务器综合状态（online 绿 / reconnecting 黄 / offline 红），
     不聚合组内条目的失败态——条目失败由各自圆点表达 */
-function groupDotColor(online: boolean): string {
-  return online ? "var(--ok)" : "var(--err)";
+function groupDotColor(state: ServerStatus["kind"]): string {
+  if (state === "reconnecting") {
+    return "var(--warn)";
+  }
+  return state === "online" ? "var(--ok)" : "var(--err)";
 }
 
 export function MobileHomePage() {
@@ -70,7 +74,7 @@ export function MobileHomePage() {
   const fx = useFixture<ConsoleFixture>("m-home");
   const fixtureSessions = fx.kind === "on" ? (fx.data.sessionsByServer ?? null) : null;
   const fixtureHealth = fx.kind === "on" ? (fx.data.health ?? null) : null;
-  const health = useServersHealth(servers, fixtureHealth);
+  const status = useServerStatus(servers, fixtureHealth);
 
   const sessionsQueries = useQueries({
     queries: servers.map((server) => ({
@@ -83,11 +87,8 @@ export function MobileHomePage() {
   });
 
   const groups = useMemo(() => {
-    const online = (serverId: string) => {
-      const index = servers.findIndex((s) => s.id === serverId);
-      return index >= 0 && health[index]?.kind === "ok";
-    };
     return servers.map((server, index) => {
+      const state = status[index]?.kind ?? "offline";
       const items = (fixtureSessions?.[server.id] ?? sessionsQueries[index]?.data?.items ?? [])
         .slice()
         .sort((a, b) => (a.updated_at < b.updated_at ? 1 : -1));
@@ -97,11 +98,24 @@ export function MobileHomePage() {
             return hay.includes(search.toLowerCase());
           })
         : items;
-      return { server, online: online(server.id), items: filtered, total: items.length };
+      return { server, state, items: filtered, total: items.length };
     });
-  }, [servers, health, fixtureSessions, sessionsQueries, search]);
+  }, [servers, status, fixtureSessions, sessionsQueries, search]);
 
-  const onlineCount = groups.filter((g) => g.online).length;
+  // 顶栏徽章：按状态分组计数（2026-11-07 定稿，与 web TopBar 同口径）——
+  // 每段「<数量> <STATE>」，零计数不显示，无圆点、无总数分母
+  const badgeSegments = (
+    [
+      { kind: "online", label: "ONLINE" },
+      { kind: "reconnecting", label: "RECONNECTING" },
+      { kind: "offline", label: "OFFLINE" },
+    ] as Array<{ kind: ServerStatus["kind"]; label: string }>
+  )
+    .map((segment) => ({
+      ...segment,
+      count: groups.filter((group) => group.state === segment.kind).length,
+    }))
+    .filter((segment) => segment.count > 0);
   const totalSessions = groups.reduce((sum, g) => sum + g.total, 0);
   const isEmpty = fixtureSessions !== null ? totalSessions === 0 : groups.every((g) => g.items.length === 0);
   // 选中态 = 最近打开的会话（openedSessions 表头，设计稿 M2.14 的 dev-pipeline 条目）
@@ -125,10 +139,23 @@ export function MobileHomePage() {
           </span>
         </div>
         <span className={styles.spacer} />
-        {/* 部分在线也用绿色（设计稿 M2.14：2/3 ONLINE 绿）；全离线才转红 */}
-        <span className={onlineCount > 0 ? styles.onlineBadge : `${styles.onlineBadge} ${styles.offline}`}>
-          <span className={styles.dot} />
-          {onlineCount}/{groups.length} ONLINE
+        {/* 按状态分组计数（2026-11-07 定稿）：如 2 ONLINE, 1 OFFLINE，无圆点 */}
+        <span className={styles.onlineBadge}>
+          {badgeSegments.map((segment, index) => (
+            <span
+              key={segment.kind}
+              className={
+                segment.kind === "online"
+                  ? styles.segOnline
+                  : segment.kind === "reconnecting"
+                    ? styles.segReconnecting
+                    : styles.segOffline
+              }
+            >
+              {index > 0 ? ", " : ""}
+              {segment.count} {segment.label}
+            </span>
+          ))}
         </span>
         <div className={styles.skinMenuAnchor} ref={skinAnchorRef}>
           <button type="button" className={styles.iconBtn} aria-label="皮肤" onClick={() => setSkinOpen((v) => !v)}>
@@ -189,23 +216,26 @@ function GroupBlock({
   group,
   activeSid,
 }: {
-  group: { server: ServerEntry; online: boolean; items: SessionItem[]; total: number };
+  group: { server: ServerEntry; state: ServerStatus["kind"]; items: SessionItem[]; total: number };
   activeSid: string | null;
 }) {
   if (group.items.length === 0 && group.total === 0) {
     return null;
   }
+  const listable = group.state !== "offline";
   return (
     <section>
-      <div className={group.online ? styles.groupHead : `${styles.groupHead} ${styles.groupHeadOffline}`}>
-        <span className={styles.dot} style={{ background: groupDotColor(group.online) }} />
+      <div className={listable ? styles.groupHead : `${styles.groupHead} ${styles.groupHeadOffline}`}>
+        <span className={styles.dot} style={{ background: groupDotColor(group.state) }} />
         {group.server.name}
         <span className={styles.count}>· {group.total}</span>
-        {group.online ? null : <span className={styles.count}>offline</span>}
+        {group.state === "reconnecting" ? <span className={styles.count}>reconnecting</span> : null}
+        {group.state === "offline" ? <span className={styles.count}>offline</span> : null}
         <span className={styles.caret}>▾</span>
       </div>
-      {/* offline 组收起（设计稿 M2.14：gpu-01 · 1 offline 只渲染组头） */}
-      {group.online
+      {/* offline 组收起（设计稿 M2.14：gpu-01 · 1 offline 只渲染组头）；
+          reconnecting 服务端可达，会话列表照常展开 */}
+      {listable
         ? group.items.map((item) => (
             <HomeSessionRow
               key={item.session_id}

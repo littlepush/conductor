@@ -69,19 +69,21 @@
   white-space: nowrap;
 }
 
-.onlineBadge .dot {
-  width: 5px;
-  height: 5px;
-  border-radius: 99px;
-  background: var(--ok);
+/* 分组计数段语义色（2026-11-07 徽章三态重设计：无圆点，各段取状态色） */
+.segOnline {
+  color: var(--ok);
 }
 
-.onlineBadge.offline {
+.segReconnecting {
+  color: var(--warn);
+}
+
+.segOffline {
   color: var(--err);
 }
 
-.onlineBadge.offline .dot {
-  background: var(--err);
+.badgeSeparator {
+  color: var(--text-secondary);
 }
 
 .iconBtn {

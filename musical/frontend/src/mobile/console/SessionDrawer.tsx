@@ -4,7 +4,7 @@ import { useQueries } from "@tanstack/react-query";
 
 import { sessionDot } from "../../features/console/sessionStatus";
 import { closeInstance } from "../../features/console/closeInstance";
-import { useServersHealth } from "../../features/settings/hooks";
+import { useServerStatus } from "../../features/settings/hooks";
 import { formatRelativeDay, workdirName } from "../../lib/format";
 import { listSessions } from "../../lib/api/sessions";
 import type { ServerEntry, SessionItem } from "../../lib/api/types";
@@ -141,20 +141,29 @@ function DrawerGroup({
   onOpen: (server: ServerEntry, item: SessionItem) => void;
   onCloseItem: (server: ServerEntry, item: SessionItem) => void;
 }) {
-  const health = useServersHealth([group.server], null);
-  const online = health[0]?.kind === "ok";
+  const status = useServerStatus([group.server], null);
+  const state = status[0]?.kind ?? "offline";
+  const listable = state !== "offline";
   if (group.items.length === 0 && group.total === 0) {
     return null;
   }
   return (
     <section>
-      <div className={online ? styles.drawerGroupHead : `${styles.drawerGroupHead} ${styles.drawerGroupOffline}`}>
-        <span className={styles.drawerDot} style={{ background: online ? "var(--ok)" : "var(--err)" }} />
+      <div className={listable ? styles.drawerGroupHead : `${styles.drawerGroupHead} ${styles.drawerGroupOffline}`}>
+        <span
+          className={styles.drawerDot}
+          style={{
+            background:
+              state === "online" ? "var(--ok)" : state === "reconnecting" ? "var(--warn)" : "var(--err)",
+          }}
+        />
         {group.server.name}
         <span className={styles.drawerCount}>· {group.total}</span>
-        {!online ? <span className={styles.drawerCount}>offline</span> : null}
+        {state === "reconnecting" ? <span className={styles.drawerCount}>reconnecting</span> : null}
+        {state === "offline" ? <span className={styles.drawerCount}>offline</span> : null}
       </div>
-      {online
+      {/* offline 组收起；reconnecting 服务端可达，列表照常展开（2026-11-07 重设计） */}
+      {listable
         ? group.items.map((item) => {
             const isCurrent = currentServerId === group.server.id && currentSid === item.session_id;
             return (

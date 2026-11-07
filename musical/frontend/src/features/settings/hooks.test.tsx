@@ -54,10 +54,14 @@ describe("useServerStatus 聚合规则", () => {
   it("探活成功 + 无通道订阅 → online（带版本与延迟）", async () => {
     vi.mocked(fetchHealth).mockResolvedValue(HEALTH);
     const { result } = renderHook(() => useServerStatus([SERVER], null), { wrapper });
-    // pending 也记 online，等探活决出后再断言载荷
-    await waitFor(() => expect(result.current[0]?.info).not.toBeNull());
-    expect(result.current[0]).toMatchObject({ kind: "online", info: HEALTH });
-    expect(typeof result.current[0]?.latencyMs).toBe("number");
+    // pending 也记 online，等探活决出（info 就绪）后再断言载荷
+    await waitFor(() =>
+      expect(result.current[0]).toMatchObject({
+        kind: "online",
+        info: HEALTH,
+        latencyMs: expect.any(Number),
+      }),
+    );
   });
 
   it("探活成功 + 数据通道 closed → reconnecting（服务端仍可达）", async () => {
