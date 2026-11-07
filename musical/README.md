@@ -210,12 +210,14 @@ macOS 菜单栏应用 stand 在 API Token 凭证模式下打开控制台时，�
   - 设计稿未含此状态（定稿为四色圆点），本条即留档：按用户确认落地，待设计平台迁移后如遇圆点改版可一并对齐。
 - **空白草稿条目**：有草稿内容（workdir / 文本 / 附件任一）时挂在当前服务器分组顶部，标题斜体 "(blank draft)"，不计入 SESSIONS 总数与分组计数。空白草稿首发成功（建立会话并跳转）后整份清掉草稿（含 WORKDIR），条目随之消失（Issue #48）；已有会话追加发送仍按 G6 只清文本与附件、五个下拉保留。
 
-### S2 输入区 `/` 技能选择（2026-11-07 用户需求）
+### S2 输入区 `/` 技能选择（2026-11-07 用户需求；v2 行内形态同日返工定稿）
 
-- **交互**：空输入框键入 `/` 弹出候选弹层（绝对定位向上弹出、最多 10 行滚动）；继续输入按名称 / 描述过滤（ASCII 大小写不敏感），↑↓ 循环移动高亮，Enter / Tab 选中，Esc 放弃并清掉未确认的 `/过滤词` 段，空格放弃但保留文本（兼容 `/etc/hosts` 这类路径输入）；点候选外区域关闭、文本保留；输入法组合期（`isComposing`）不拦截任何按键。编排模式（TEMPLATE ≠ none）不触发弹层；
-- **文本是唯一事实来源**：选中 = 往输入框写入 `/技能名 ` 原始文本，chip（sparkles 图标 + 名称 + 来源注记 + ×）只是文本首个分词命中技能清单后的**渲染结果**（`features/console/skillToken.ts` 纯函数为单一判定来源），没有独立的草稿状态——`buildTurnParams` 与 draft store 零改动，发送原文直达 podium；队列任务「编辑」（`QueueSection.edit`）撤销回填原文后 chip 自然重现，再次入队仍是原文，全链路无拼接 / 还原转换；
+- **交互（v2 修订）**：**光标处于任意分词开头**（文本起点或空白之后）键入 `/` 弹出候选弹层（v1 只允许文本开头，用户定稿放开），弹层绝对定位向上弹出、最多 10 行滚动；过滤对象为**光标所在分词**（"/" 之后的字符），按名称 / 描述过滤（ASCII 大小写不敏感），↑↓ 循环移动高亮，Enter / Tab 选中，Esc 放弃并只删当前未确认的 `/分词`（其余文本保留），空格放弃但保留文本（兼容 `/etc/hosts` 这类路径输入）；点候选外区域关闭；输入法组合期（`isComposing`）不拦截按键、不序列化；光标离开分词弹层自动收起。编排模式（TEMPLATE ≠ none）不触发弹层；
+- **行内节点渲染（v2 修订，v1 附件行 chip 已删除）**：输入框为 contenteditable 富文本载体（`features/console/ComposerInput.tsx`），**任意位置**命中的 `/分词` 渲染为行内节点——sparkles 图标 + accent 文字 + pill 底色 + `contenteditable=false`（退格整体删除），多个技能分词可共存；手打完整分词 + 空格亦就地转节点；分词判定单一来源 `features/console/skillToken.ts` 的 `scanSkillTokens`（与 baton 翻译面同一分词定义）；
+- **文本仍是唯一事实来源**：行内节点序列化回 `/技能名 ` 原文写入 draft.text（`buildTurnParams` 与 draft store 零改动，发送原文直达 podium）；本地编辑经序列化上抛、外部变化（发送清空 / 队列回填 / 切页签 / provider 命中面变化）重建内容，回环由「外部 value 与本地序列化一致即跳过」防护；队列任务「编辑」（`QueueSection.edit`）撤销回填原文后节点自然重现，再次入队仍是原文；
 - **数据源**：`GET /api/providers/metadata` 的 `providers[].skills`（baton 从 agent 侧真实探测的清单，Composer 既有查询 60 秒缓存，零新增请求）。PROVIDER 已选只列该 provider 的技能（按 source 分组），未选列全部 ok provider 并集（组头 `provider · source`，**选中即联动设置 PROVIDER**）；failed provider 与 metadata 的 `commands` 清单（与 skills 同内容的重复命名）不进候选；
-- **执行语义在 baton**：podium 与前端都不解析 `/技能名`——baton 执行期对首个 text 块开头的分词做成员校验并按 provider 翻译（zcode 改写为 `$技能名`，其会话内既有语法；其余 provider 原样透传），时间线 `user_input` 始终显示用户原文。实现见 baton `src/baton/skill_token.py`，完整设计见 GitLab Wiki《Musical 输入框斜杠选择 skill 设计方案》；
+- **执行语义在 baton（v2 同步扩展）**：podium 与前端都不解析 `/技能名`——baton 执行期对首个 text 块内**所有命中分词**逐个成员校验并按 provider 翻译（zcode 改写为 `$技能名`；其余 provider 原样透传），与前端渲染面对齐（所见即所得），时间线 `user_input` 始终显示用户原文。实现见 baton `src/baton/skill_token.py`，完整设计见 GitLab Wiki《Musical 输入框斜杠选择 skill 设计方案》（v2 修订）；
+- **发布闸门（contenteditable 重写的实现风险集中点）**：中文输入法组合期真机走查（macOS 拼音 + 第三方输入法）、Safari + Chromium 双浏览器、队列「编辑」往返真机确认；jsdom 单测（组件 13 例 + 分词 10 例）覆盖序列化往返 / 回环防护 / 粘贴分流 / 命令式光标操作，覆盖不了输入法真机行为；
 - **fixture 种子**：`dev/fixtures.ts` 的 `skillEntries` 带 user / project / plugin 来源循环与非空描述，供 `#/_dev` 走查页演练分组头与描述截断。
 
 ### 设计债（待设计确认，U9 前闭环）
