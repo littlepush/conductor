@@ -1,6 +1,8 @@
-// HumanBanner 横幅测试（2026-11-04 用户反馈）：
+// HumanBanner 横幅测试（2026-11-04 用户反馈；2026-11-08 自由回答增补）：
 // - agent 提问（question）的应答 = 选项（必选其一）+ 选填补充说明：
 //   点选项时输入框有内容一并带上（{choice, text}），空着就是纯 {choice}；
+// - 自由回答（Issue #69）：提问类请求不选选项、输入文字直接发送（SUBMIT /
+//   回车）提交 {text}，送达方式对前端透明；空输入禁用；授权类不提供；
 // - 提交成功弹「answer sent」轻提示。
 
 import { fireEvent, render, screen } from "@testing-library/react";
@@ -88,7 +90,9 @@ describe("HumanBanner question 应答（选填补充说明）", () => {
   it("渲染选项 + 选填输入框；空输入点选项只提交 {choice}", async () => {
     renderBanner();
     expect(screen.getByText("请确认数据库类型")).toBeTruthy();
-    const input = screen.getByPlaceholderText("Add a note (optional)…") as HTMLInputElement;
+    const input = screen.getByPlaceholderText(
+      "Type a custom answer, or pick an option…",
+    ) as HTMLInputElement;
     expect(input).toBeTruthy();
     fireEvent.click(screen.getByRole("button", { name: "PostgreSQL" }));
     await vi.waitFor(() => {
@@ -98,7 +102,9 @@ describe("HumanBanner question 应答（选填补充说明）", () => {
 
   it("输入框有内容时点选项提交 {choice, text}", async () => {
     renderBanner();
-    const input = screen.getByPlaceholderText("Add a note (optional)…") as HTMLInputElement;
+    const input = screen.getByPlaceholderText(
+      "Type a custom answer, or pick an option…",
+    ) as HTMLInputElement;
     fireEvent.change(input, { target: { value: "选 PG，主键方案用 UUID" } });
     fireEvent.click(screen.getByRole("button", { name: "MySQL" }));
     await vi.waitFor(() => {
@@ -111,7 +117,9 @@ describe("HumanBanner question 应答（选填补充说明）", () => {
 
   it("拒绝按钮提交 {decline: true}，不携带输入框内容", async () => {
     renderBanner();
-    const input = screen.getByPlaceholderText("Add a note (optional)…") as HTMLInputElement;
+    const input = screen.getByPlaceholderText(
+      "Type a custom answer, or pick an option…",
+    ) as HTMLInputElement;
     fireEvent.change(input, { target: { value: "这条备注不随拒绝发送" } });
     fireEvent.click(screen.getByRole("button", { name: "DECLINE" }));
     await vi.waitFor(() => {
@@ -125,6 +133,49 @@ describe("HumanBanner question 应答（选填补充说明）", () => {
   });
 });
 
+
+describe("HumanBanner 自由回答（不选选项直接发送，Issue #69）", () => {
+  it("提问类：输入文字点 SUBMIT 提交 {text}（不带 choice 键）", async () => {
+    renderBanner();
+    const input = screen.getByPlaceholderText(
+      "Type a custom answer, or pick an option…",
+    ) as HTMLInputElement;
+    const submit = screen.getByRole("button", { name: "SUBMIT" }) as HTMLButtonElement;
+    expect(submit.disabled).toBe(true); // 空输入禁用
+    fireEvent.change(input, { target: { value: "不用选项，直接按我说的做" } });
+    expect(submit.disabled).toBe(false);
+    fireEvent.click(submit);
+    await vi.waitFor(() => {
+      expect(submitHumanInput).toHaveBeenCalledWith(server, "cs_1", "tn_1", {
+        text: "不用选项，直接按我说的做",
+      });
+    });
+  });
+
+  it("提问类：回车与 SUBMIT 等价（空输入回车不提交）", async () => {
+    renderBanner();
+    const input = screen.getByPlaceholderText(
+      "Type a custom answer, or pick an option…",
+    ) as HTMLInputElement;
+    fireEvent.keyDown(input, { key: "Enter" }); // 空输入：不提交
+    expect(submitHumanInput).not.toHaveBeenCalled();
+    fireEvent.change(input, { target: { value: "回车发送的自由回答" } });
+    fireEvent.keyDown(input, { key: "Enter" });
+    await vi.waitFor(() => {
+      expect(submitHumanInput).toHaveBeenCalledWith(server, "cs_1", "tn_1", {
+        text: "回车发送的自由回答",
+      });
+    });
+  });
+
+  it("授权类请求不提供自由回答：维持补充说明输入框、无 SUBMIT 按钮", () => {
+    renderBanner({ ...questionRequest, kind: "permission" });
+    expect(
+      screen.getByPlaceholderText("Add a note (optional)…"),
+    ).toBeTruthy();
+    expect(screen.queryByRole("button", { name: "SUBMIT" })).toBeNull();
+  });
+});
 
 describe("HumanBanner 多问题应答（questions 分组）", () => {
   it("逐问分组渲染：各问渲染自己的小标题与选项，不渲染拼接版 description", () => {

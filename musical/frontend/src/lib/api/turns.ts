@@ -85,13 +85,15 @@ export function cancelTurn(
 }
 
 /** 人工应答请求体（api.md §5：declared 与 agent_question 两种等待类型分流）。
- * agent_question 的回答形态有三样：单问题 {choice + 选填 text}、多问题
- * {answers}（每问一个选项，顺序与 questions 一致）、拒绝 {decline: true}
- * ——拒绝是选项给不出拒绝出路时（如 ExitPlanMode 只发一个 Approve）的唯一
- * 拒绝通路，不携带任何文本。 */
+ * agent_question 的回答形态有四样：单问题 {choice + 选填 text}、自由回答
+ * {text}（不选选项，Issue #69；送达方式——直达应答或拒绝后接续——由 baton
+ * 按请求形态分流，前端不感知）、多问题 {answers}（每问一个选项，顺序与
+ * questions 一致）、拒绝 {decline: true}——拒绝是选项给不出拒绝出路时
+ * （如 ExitPlanMode 只发一个 Approve）的唯一拒绝通路，不携带任何文本。 */
 export type HumanInputBody =
   | { text: string; verdict?: string }
   | { choice: string; text?: string }
+  | { text: string }
   | { answers: string[] }
   | { decline: true };
 

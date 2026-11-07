@@ -877,7 +877,11 @@ export function assemble(entry: TurnTimeline): TimelineNode[] {
   const events: TimelineEvent[] = [];
 
   for (const message of entry.messages) {
-    if (message.role === "user" && message.origin === "podium") {
+    // 用户消息行渲染两种 origin：podium（发布时记录的 user prompt）与
+    // human（人工写的字经事件流送达——declared 路径物化的人工输入、
+    // 自由回答的接续原文，Issue #69）。origin=agent 的 user 消息（个别
+    // agent 的 prompt 回显）不渲染——与 prompt 行重复（api.md origin 契约）
+    if (message.role === "user" && (message.origin === "podium" || message.origin === "human")) {
       events.push({ type: "user_input", key: `u${message.id}`, sortTime: message.started_at, subagent: null, message });
       continue;
     }

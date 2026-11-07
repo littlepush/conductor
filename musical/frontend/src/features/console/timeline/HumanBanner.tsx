@@ -3,7 +3,9 @@
 // 头部：手掌图标 + 类型 + 请求编号（右侧 dim 注记：request_id · wait_kind）；
 // 标题、说明文字、选项按钮。提交闭环（api.md §5 human-input）：
 // - agent_question 单问题：{choice, text?}（choice 必属于 options；text 为
-//   选填补充说明，输入框有内容时点选项一并带上），提交后 job 回 running；
+//   选填补充说明，输入框有内容时点选项一并带上）或自由回答 {text}（不选
+//   选项直接发送，Issue #69；仅提问类——送达方式由 baton 分流，前端不感知），
+//   提交后 job 回 running；
 // - agent_question 多问题（questions 非空）：{answers}（每问各选一项，全部
 //   选完才能提交；各问的选项不混在一起——单选 choice 形态会被服务端 400，
 //   zcode 对多问题请求不认裸 answer，2026-11-05）；
@@ -109,6 +111,27 @@ function HumanBannerInner({
       .then(() => {
         // 成功反馈（2026-11-04 用户反馈：提交后成败不明）——横幅随后随 job
         // 帧收起，toast 兜住「点了但没动静」的空窗
+        showToast("answer sent");
+        onSubmitted();
+      })
+      .catch((error: unknown) => {
+        onError(error instanceof Error ? error.message : String(error));
+      })
+      .finally(() => {
+        setSubmitting(false);
+      });
+  };
+
+  // 自由回答（Issue #69）：不选选项、只交文字——{text} 原样提交，送达方式
+  // （直达应答或拒绝后接续）由服务端与 baton 决定，前端不感知 provider 差异。
+  // 仅提问类请求提供（授权类的应答必须是选项，服务端同样 400）。
+  const submitFreeText = () => {
+    if (submitting || !text.trim()) {
+      return;
+    }
+    setSubmitting(true);
+    submitHumanInput(server, sessionId, turnId, { text: text.trim() })
+      .then(() => {
         showToast("answer sent");
         onSubmitted();
       })
@@ -245,16 +268,41 @@ function HumanBannerInner({
                   DECLINE
                 </button>
               </div>
-              {/* 选填补充说明：api.md §4.2f 的 {choice, text?}——输入框有内容时点
-              选项会一并带上；空着点选项就是纯 choice 的快速应答 */}
+              {/* 选填补充说明 + 自由回答（Issue #69）：输入框有内容时点选项会
+              一并带上（{choice, text?}）；不选选项直接发送则是自由回答
+              （{text}，仅提问类——授权类的应答必须是选项）。两种路径都直达
+              服务端，送达方式对前端透明 */}
               <div className={styles.textRow}>
                 <input
                   className={styles.textInput}
                   value={text}
-                  placeholder="Add a note (optional)…"
+                  placeholder={
+                    request.kind === "question"
+                      ? "Type a custom answer, or pick an option…"
+                      : "Add a note (optional)…"
+                  }
                   disabled={submitting}
                   onChange={(event) => setText(event.target.value)}
+                  onKeyDown={(event) => {
+                    if (
+                      event.key === "Enter" &&
+                      text.trim() &&
+                      request.kind === "question"
+                    ) {
+                      submitFreeText();
+                    }
+                  }}
                 />
+                {request.kind === "question" && (
+                  <button
+                    type="button"
+                    className={styles.submit}
+                    disabled={submitting || !text.trim()}
+                    onClick={submitFreeText}
+                  >
+                    SUBMIT
+                  </button>
+                )}
               </div>
             </>
           ) : (
