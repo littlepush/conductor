@@ -288,6 +288,46 @@
   border-radius: 99px;
 }
 
+/* 条目状态圆点六值（行内样式换 CSS 类：等待圆环的呼吸动画不能行内写，
+   2026-11-07 与 web 侧栏 sessionDot 六形态对齐） */
+.itemDot-ok { background: var(--ok); }
+.itemDot-warn { background: var(--warn); }
+.itemDot-err { background: var(--err); }
+.itemDot-dim { background: var(--text-dim); }
+.itemDot-info { background: var(--info); }
+/* 等待人工：warn 空心圆环 + 呼吸动画（实心点 6，圆环外径 8、边框 1.5） */
+.itemDot-wait {
+  box-sizing: border-box;
+  width: 8px;
+  height: 8px;
+  border: 1.5px solid var(--warn);
+  background: transparent;
+  animation: dot-breathe 1.8s ease-in-out infinite;
+}
+
+/* WAITING HUMAN 状态行前缀圆环（文字本身不变色不闪动） */
+.statusWaitDot {
+  display: inline-block;
+  box-sizing: border-box;
+  width: 6px;
+  height: 6px;
+  margin-right: 4px;
+  border: 1.5px solid var(--warn);
+  border-radius: 50%;
+  background: transparent;
+  animation: dot-breathe 1.8s ease-in-out infinite;
+}
+
+@keyframes dot-breathe {
+  0%, 100% { opacity: 1; }
+  50% { opacity: 0.35; }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .itemDot-wait,
+  .statusWaitDot { animation: none; }
+}
+
 .itemTitle {
   flex: 1;
   min-width: 0;

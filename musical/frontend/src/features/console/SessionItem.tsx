@@ -4,12 +4,12 @@ import type { SessionDot } from "./sessionStatus";
 import styles from "./SessionItem.module.css";
 
 // C-Session_Item（components.md 定稿 236 × 54；定稿图 C-Session_Item.png 474×110 @2x）：
-// 侧栏里的一个会话条目。构成与状态见 sessionStatus.ts（圆点五色，info 蓝 =
-// 有更新未读）与 SessionItem.module.css。空白草稿条目是 SessionItem 的一个用法
-//（isDraft），标题斜体、元信息行首段为 "draft"。
+// 侧栏里的一个会话条目。构成与状态见 sessionStatus.ts（圆点六种形态：五色素点 +
+// wait 橙环呼吸 = 等待人工）与 SessionItem.module.css。空白草稿条目是 SessionItem
+// 的一个用法（isDraft），标题斜体、元信息行首段为 "draft"。
 
 interface SessionItemProps {
-  /** 圆点状态（ok / warn / err / dim / info） */
+  /** 圆点状态（ok / warn / err / dim / info / wait，见 sessionStatus.ts） */
   dot: SessionDot;
   title: string;
   /** 元信息行首段：服务商名；草稿传 "draft" */

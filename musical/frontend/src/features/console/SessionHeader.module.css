@@ -142,6 +142,31 @@
   color: var(--err);
 }
 
+/* 等待人工前缀圆环（2026-11-07 定稿）：与侧栏 wait 圆点同款缩小版（外径 6、
+   边框 1.5、透明底），同参数呼吸动画；文字本身不变色不闪动（文字闪动影响阅读）。
+   系统开启减少动态效果时动画停止、保留圆环。 */
+.statusWaitDot {
+  display: inline-block;
+  box-sizing: border-box;
+  width: 6px;
+  height: 6px;
+  margin-right: 5px;
+  border: 1.5px solid var(--warn);
+  border-radius: 50%;
+  background: transparent;
+  vertical-align: 1px;
+  animation: dot-breathe 1.8s ease-in-out infinite;
+}
+
+@keyframes dot-breathe {
+  0%, 100% { opacity: 1; }
+  50% { opacity: 0.35; }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .statusWaitDot { animation: none; }
+}
+
 /* ⋯ 菜单壳（浮层；四动作 U6 落地，本期禁用态按设计稿呈现） */
 .menuTrigger {
   position: relative;

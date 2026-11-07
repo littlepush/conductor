@@ -689,6 +689,9 @@ function seedPanelsCollapsed(): void {
 }
 
 const S2_ACTIVE_RUNNING = makeTurn({ turn_id: "tn_01J9X4KM", status: "running", template_name: "dev-pipeline", template_version: 3 });
+// S2 基准页是 waiting_human：侧栏快照同样置 waiting_human（podium 口径：等待中
+// 回合的 active_turn.status 就是 waiting_human）——圆点走 wait 橙环，与执行中实心点区分
+const S2_ACTIVE_WAITING = makeTurn({ turn_id: "tn_01J9X4KM", status: "waiting_human", template_name: "dev-pipeline", template_version: 3 });
 const S2_ACTIVE_COMPLETED = makeTurn({ turn_id: "tn_01J9X4KM", status: "completed", template_name: "dev-pipeline", template_version: 3, duration_ms: 252000, finished_at: "2026-10-25T14:06:23" });
 const S2_ACTIVE_FAILED = makeTurn({ turn_id: "tn_01J9X4KM", status: "failed", template_name: "dev-pipeline", template_version: 3, error_code: "output_format_error", duration_ms: 21300, finished_at: "2026-10-25T14:02:32" });
 
@@ -987,7 +990,7 @@ const FIXTURES: Record<FixtureName, () => FixtureEntry<unknown>> = {
   s2: () => ({
     data: {
       health: FIXTURE_HEALTH_U4,
-      sessionsByServer: s2Sessions(S2_ACTIVE_RUNNING),
+      sessionsByServer: s2Sessions(S2_ACTIVE_WAITING),
       metadata: FIXTURE_S2_METADATA,
       templates: FIXTURE_S2_TEMPLATES,
       draft: null,

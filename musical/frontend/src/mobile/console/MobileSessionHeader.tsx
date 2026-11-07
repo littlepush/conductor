@@ -97,7 +97,11 @@ function StatusText({ session }: { server: ServerEntry; session: SessionDetail |
     return <span className={styles.subRun}>· RUNNING {formatElapsed(elapsedMs ?? 0)}</span>;
   }
   if (active.status === "waiting_human") {
-    return <span className={styles.subWarn}>· WAITING HUMAN {formatElapsed(elapsedMs ?? 0)}</span>;
+    return (
+      <span className={styles.subWarn}>
+        <span className={styles.statusWaitDot} aria-hidden="true" />· WAITING HUMAN {formatElapsed(elapsedMs ?? 0)}
+      </span>
+    );
   }
   if (active.status === "failed") {
     return <span className={styles.subErr}>· FAILED</span>;

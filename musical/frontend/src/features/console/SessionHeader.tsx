@@ -62,6 +62,8 @@ interface StatusRender {
   text: string;
   tone: "ok" | "warn" | "err" | "dim" | "accent";
   live: boolean;
+  /** 等待人工：文字前渲染呼吸圆环（与侧栏 wait 圆点同款缩小版） */
+  wait: boolean;
 }
 
 /** 头部状态文的 id 短格式：前缀 + 8 位（设计稿 "cs_01J9X4KM" 口径，全 ULID 太长）。 */
@@ -88,23 +90,23 @@ export function turnStatusRender(entry: TurnTimeline | null, now: number, sessio
       : "";
 
   if (turn.wait_kind || turn.waiting_request) {
-    return { text: `${id} · WAITING HUMAN ${elapsed ?? ""}${step}`, tone: "warn", live: true };
+    return { text: `${id} · WAITING HUMAN ${elapsed ?? ""}${step}`, tone: "warn", live: true, wait: true };
   }
   switch (turn.status) {
     case "running":
     case "pending":
-      return { text: `${id} · RUNNING ${elapsed ?? ""}${step}`, tone: "accent", live: true };
+      return { text: `${id} · RUNNING ${elapsed ?? ""}${step}`, tone: "accent", live: true, wait: false };
     case "completed":
-      return { text: `${id} · COMPLETED · ${duration ?? "–"}${step}`, tone: "ok", live: false };
+      return { text: `${id} · COMPLETED · ${duration ?? "–"}${step}`, tone: "ok", live: false, wait: false };
     case "failed":
     case "error":
-      return { text: `${id} · FAILED${step}`, tone: "err", live: false };
+      return { text: `${id} · FAILED${step}`, tone: "err", live: false, wait: false };
     case "cancelled":
-      return { text: `${id} · CANCELLED${step}`, tone: "dim", live: false };
+      return { text: `${id} · CANCELLED${step}`, tone: "dim", live: false, wait: false };
     default:
       return TERMINAL.has(turn.status)
-        ? { text: `${id} · ${turn.status.toUpperCase()}${step}`, tone: "dim", live: false }
-        : { text: `${id} · ${turn.status.toUpperCase()} ${elapsed ?? ""}${step}`, tone: "accent", live: true };
+        ? { text: `${id} · ${turn.status.toUpperCase()}${step}`, tone: "dim", live: false, wait: false }
+        : { text: `${id} · ${turn.status.toUpperCase()} ${elapsed ?? ""}${step}`, tone: "accent", live: true, wait: false };
   }
 }
 
@@ -311,6 +313,7 @@ export function SessionHeader({ server, session, draftTemplate, draftWorkdir = "
           <span className={styles.statusText}>draft · not created</span>
         ) : (
           <span className={`${styles.statusText} ${statusClass}`}>
+            {status?.wait ? <span className={styles.statusWaitDot} aria-hidden="true" /> : null}
             {status?.text ?? "idle"}
             {!online ? " · server offline" : ""}
           </span>

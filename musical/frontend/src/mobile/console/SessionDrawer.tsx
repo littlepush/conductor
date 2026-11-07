@@ -20,16 +20,8 @@ import styles from "./MobileConsolePage.module.css";
 // - 条目 × = closeInstance（纯浏览器侧，服务端会话保留；关当前会话 →
 //   回 HOME，mobile 无侧栏切换链）；
 // - NEW SESSION → 打开会话 sheet（M3b 实装，先回调占位）。
-
-const DOT_COLOR: Record<string, string> = {
-  ok: "var(--ok)",
-  warn: "var(--warn)",
-  err: "var(--err)",
-  dim: "var(--text-dim)",
-  // info 蓝 = 有更新未读；未读差分目前只在桌面侧栏接入（stores/unreadSessions.ts），
-  // 移动端暂不产生该值，这里补项保持色表完整
-  info: "var(--info)",
-};
+// - 条目圆点六形态同 web 侧栏 sessionStatus.ts（2026-11-07：等待人工改
+//   warn 空心圆环 + 呼吸动画，样式在 MobileConsolePage.module.css）。
 
 export function SessionDrawer({
   open,
@@ -166,6 +158,9 @@ function DrawerGroup({
       {listable
         ? group.items.map((item) => {
             const isCurrent = currentServerId === group.server.id && currentSid === item.session_id;
+            const dot = sessionDot(item, false);
+            const activeStatus = item.active_turn?.status ?? null;
+            const waiting = activeStatus === "waiting_human";
             return (
               <div
                 key={item.session_id}
@@ -174,7 +169,7 @@ function DrawerGroup({
                 tabIndex={-1}
                 onClick={() => onOpen(group.server, item)}
               >
-                <span className={styles.drawerItemDot} style={{ background: DOT_COLOR[sessionDot(item, false)] }} />
+                <span className={`${styles.drawerItemDot} ${styles[`drawerItemDot-${dot}`]}`} />
                 <span className={styles.drawerItemBody}>
                   <span className={styles.drawerItemTitle}>{item.title}</span>
                   <span className={styles.drawerItemSub}>
@@ -182,21 +177,15 @@ function DrawerGroup({
                   </span>
                   {item.active_turn ? (
                     <span
-                      className={styles.drawerItemStatus}
-                      style={{
-                        color:
-                          item.active_turn.status === "waiting_human"
-                            ? "var(--warn)"
-                            : item.active_turn.status === "failed"
-                              ? "var(--err)"
-                              : "var(--accent)",
-                      }}
+                      className={`${styles.drawerItemStatus} ${waiting ? styles.drawerItemStatusWait : ""}`}
+                      style={
+                        waiting
+                          ? undefined
+                          : { color: activeStatus === "failed" ? "var(--err)" : "var(--accent)" }
+                      }
                     >
-                      {item.active_turn.status === "waiting_human"
-                        ? "WAITING HUMAN"
-                        : item.active_turn.status === "failed"
-                          ? "FAILED"
-                          : "RUNNING"}
+                      {waiting ? <span className={styles.statusWaitDot} aria-hidden="true" /> : null}
+                      {waiting ? "WAITING HUMAN" : activeStatus === "failed" ? "FAILED" : "RUNNING"}
                     </span>
                   ) : null}
                 </span>

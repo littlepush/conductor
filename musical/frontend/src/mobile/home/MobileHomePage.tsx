@@ -32,24 +32,15 @@ import styles from "./MobileHomePage.module.css";
 //
 // fixture 态（m-home）：像素对比的确定性数据，一个请求都不发。
 
-const DOT_COLOR: Record<string, string> = {
-  ok: "var(--ok)",
-  warn: "var(--warn)",
-  err: "var(--err)",
-  dim: "var(--text-dim)",
-  // info 蓝 = 有更新未读；未读差分目前只在桌面侧栏接入（stores/unreadSessions.ts），
-  // 移动端暂不产生该值，这里补项保持色表完整
-  info: "var(--info)",
-};
-
-/** 在途状态行文案（只在 active_turn 在途时显示，占三行高；终态靠圆点表达） */
-function statusLine(session: SessionItem): { text: string; color: string } | null {
+/** 在途状态行文案（只在 active_turn 在途时显示，占三行高；终态靠圆点表达）。
+ *  wait = 等待人工，文字左侧带呼吸圆环（2026-11-07 与 web 会话头同款）。 */
+function statusLine(session: SessionItem): { text: string; color: string; wait: boolean } | null {
   const status = session.active_turn?.status ?? null;
   if (status === "running" || status === "pending") {
-    return { text: "RUNNING", color: "var(--accent)" };
+    return { text: "RUNNING", color: "var(--accent)", wait: false };
   }
   if (status === "waiting_human") {
-    return { text: "WAITING HUMAN", color: "var(--warn)" };
+    return { text: "WAITING HUMAN", color: "var(--warn)", wait: true };
   }
   return null;
 }
@@ -280,13 +271,14 @@ function HomeSessionRow({
       }}
     >
       <div className={styles.itemTitleRow}>
-        <span className={styles.itemDot} style={{ background: DOT_COLOR[dot] }} />
+        <span className={`${styles.itemDot} ${styles[`itemDot-${dot}`]}`} />
         <span className={styles.itemTitle}>{item.title}</span>
         <span className={styles.itemTime}>{formatRelativeDay(item.updated_at)}</span>
       </div>
       <div className={styles.itemSub}>{sub}</div>
       {status ? (
         <div className={styles.itemStatus} style={{ color: status.color }}>
+          {status.wait ? <span className={styles.statusWaitDot} aria-hidden="true" /> : null}
           {status.text}
         </div>
       ) : null}

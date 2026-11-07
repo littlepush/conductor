@@ -1,6 +1,7 @@
 /* C-Session_Item（components.md 定稿 236 × 54；基准图 C-Session_Item.png 474×110 @2x）：
    状态圆点 + 标题行（标题 + 悬浮 / 焦点出现的关闭 ×）+ 元信息行（服务商 · 工作目录 · 时间）。
-   四种状态用圆点颜色区分（sessionStatus.ts）。
+   六种圆点形态：ok 绿 / warn 橙 / err 红 / dim 灰 / info 蓝实心点，wait 橙环呼吸
+   （等待人工，2026-11-07 定稿，见 sessionStatus.ts）。
    状态呈现（两张定稿图并读，2026-10-28 U5 实施裁决定档）：
    - 选中（S2.4 页面定稿）：accent-soft 填充圆角块，无描边；
    - 焦点（C-Session_Item 组件定稿）：accent 描边、无填充（design-spec §三：
@@ -72,6 +73,28 @@
 .dot-dim { background: var(--text-dim); }
 /* info 蓝：有更新但没看过（stores/unreadSessions.ts 差分，sessionStatus.ts 映射） */
 .dot-info { background: var(--info); }
+
+/* 等待人工（wait）：warn 色空心圆环 + 呼吸动画（2026-11-07 用户反馈定稿——
+   等待人工与执行中同为橙色实心点时在侧栏分不出来，形状 + 动画做第二区分）。
+   外径 10（实心点 8）、边框 2、透明底；透明度 1 与 0.35 往返，周期 1.8s。
+   系统开启减少动态效果时动画停止、保留圆环（形状区分不依赖动画）。 */
+.dot-wait {
+  box-sizing: border-box;
+  width: 10px;
+  height: 10px;
+  border: 2px solid var(--warn);
+  background: transparent;
+  animation: dot-breathe 1.8s ease-in-out infinite;
+}
+
+@keyframes dot-breathe {
+  0%, 100% { opacity: 1; }
+  50% { opacity: 0.35; }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .dot-wait { animation: none; }
+}
 
 .title {
   flex: 1;

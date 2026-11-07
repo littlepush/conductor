@@ -8,19 +8,23 @@
 //
 // 未读蓝点（2026-11-06 用户需求，状态源见 stores/unreadSessions.ts）：turn 在后台
 // 收工但输出没看过时，绿色是常态收工色、没有提示性，改用 info 蓝点替代。蓝点只
-// 覆盖「本来是绿色」的形态：在途橙、失败红提示性更强不覆盖；取消灰是用户自己
-// 触发的动作，不存在「没看到」，也不覆盖。
+// 覆盖「本来是绿色」的形态：在途橙、等待圆环、失败红提示性更强不覆盖；取消灰
+// 是用户自己触发的动作，不存在「没看到」，也不覆盖。
 
 import type { SessionItem } from "../../lib/api/types";
 
-/** 圆点五色：ok 绿 / warn 橙 / err 红 / dim 灰 / info 蓝（有更新未读）。 */
-export type SessionDot = "ok" | "warn" | "err" | "dim" | "info";
+/** 圆点六种形态：ok 绿 / warn 橙（实心）/ err 红 / dim 灰 / info 蓝（有更新未读）/
+ * wait 橙（空心圆环 + 呼吸动画，等待人工）。 */
+export type SessionDot = "ok" | "warn" | "err" | "dim" | "info" | "wait";
 
 /**
  * 会话条目圆点映射：
  * - 空白草稿 → warn（设计稿 S2.4：草稿条目橙色圆点）；
  * - 最新 turn 状态为 failed / error / incomplete（异常收尾，含进程重启未完成）→ err；
- * - 最新 turn 状态为 pending / running / waiting_human（在途）→ warn；
+ * - 最新 turn 状态为 waiting_human（等待人工，会话在等用户交互）→ wait（橙色空心
+ *   圆环 + 呼吸动画；2026-11-07 用户反馈：等待人工与执行中同为橙色实心点时在侧栏
+ *   分不出来，应答被拖延，形状 + 动画做第二区分）；
+ * - 最新 turn 状态为 pending / running（在途）→ warn（实心橙点）；
  * - 最新 turn 状态为 completed（终态收工）→ ok；
  * - 最新 turn 状态为 cancelled（用户主动取消，无活动也不再进行）→ dim（灰色，
  *   Issue #53：绿色表示「有活动」，取消后的会话不应再亮绿）；
@@ -46,8 +50,11 @@ export function sessionDot(session: SessionItem | null, isDraft: boolean, unread
     } else if (status === "cancelled") {
       // 用户主动取消：终态且无后续活动，绿色（有活动）不再适用，改灰色
       dot = "dim";
+    } else if (status === "waiting_human") {
+      // 等待人工：橙色空心圆环 + 呼吸动画（wait），与在途实心橙点区分
+      dot = "wait";
     } else if (status) {
-      // pending / running / waiting_human：在途一律橙色
+      // pending / running：在途实心橙点
       dot = "warn";
     } else {
       dot = "ok";

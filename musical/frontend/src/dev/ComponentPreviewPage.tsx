@@ -83,6 +83,24 @@ const COMPONENTS: Record<string, ComponentSpec> = {
       />
     ),
   },
+  /* 等待人工条目（2026-11-07 定稿）：wait = warn 色空心圆环 + 呼吸动画，
+     与在途实心橙点在侧栏一眼可辨；像素对比时对比环境开减少动态效果，
+     动画冻结、只比圆环形态 */
+  "session-item-wait": {
+    width: 237,
+    height: 55,
+    background: "var(--bg-elevated)",
+    render: () => (
+      <SessionItem
+        dot="wait"
+        title="补充：数据库选型确定后更新迁移章节"
+        provider="kimi"
+        workdir="~/Projects/conductor"
+        updatedAt={new Date(Date.now() - 11 * 60_000).toISOString()}
+        framed
+      />
+    ),
+  },
   // ---------- U6：消息区六个组件（容器尺寸 = 基准图 PNG 物理像素 ÷ 2） ----------
   /* 用户消息（C-Msg_User 1520×99 → 760×49.5）：❯ 提示符 + 正文 + 附件 chip */
   "msg-user": {

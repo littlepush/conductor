@@ -36,8 +36,8 @@ describe("sessionDot", () => {
     expect(sessionDot(makeSession({ status: "running" }), false)).toBe("warn");
   });
 
-  it("在途 turn waiting_human → warn", () => {
-    expect(sessionDot(makeSession({ status: "waiting_human" }), false)).toBe("warn");
+  it("在途 turn waiting_human → wait（橙色空心圆环 + 呼吸动画，与在途实心橙点区分）", () => {
+    expect(sessionDot(makeSession({ status: "waiting_human" }), false)).toBe("wait");
   });
 
   it("在途快照 failed / error → err", () => {
@@ -68,10 +68,10 @@ describe("sessionDot · last_turn_status 服务端权威口径（Issue #12）", 
     expect(sessionDot(makeSessionWithLastStatus("cancelled"), false)).toBe("dim");
   });
 
-  it("最新 turn 在途 pending / running / waiting_human → warn", () => {
+  it("最新 turn 在途 pending / running → warn，waiting_human → wait", () => {
     expect(sessionDot(makeSessionWithLastStatus("pending"), false)).toBe("warn");
     expect(sessionDot(makeSessionWithLastStatus("running"), false)).toBe("warn");
-    expect(sessionDot(makeSessionWithLastStatus("waiting_human"), false)).toBe("warn");
+    expect(sessionDot(makeSessionWithLastStatus("waiting_human"), false)).toBe("wait");
   });
 
   it("在途时与 active_turn 快照一致（双口径对齐）", () => {
@@ -104,6 +104,10 @@ describe("sessionDot · 未读蓝点（2026-11-06 用户需求，状态源 store
 
   it("未读不覆盖在途橙：running → warn", () => {
     expect(sessionDot(makeSessionWithLastStatus("running"), false, true)).toBe("warn");
+  });
+
+  it("未读不覆盖等待圆环：waiting_human → wait", () => {
+    expect(sessionDot(makeSessionWithLastStatus("waiting_human"), false, true)).toBe("wait");
   });
 
   it("未读不覆盖失败红：failed → err", () => {
