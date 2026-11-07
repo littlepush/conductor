@@ -28,10 +28,11 @@ zcode 的 full access 语义 = 执行模式词表中的 `yolo`（会话创建默
 
 ## 技能分词处理（`/技能名` → provider 方言）
 
-musical 输入框支持以 `/技能名` 开头编写消息（用户的原始输入），文本原样经
-podium 存储与下发。baton 在收到 prompt 命令后、调用 agent 前，对**首个 text
-块开头的 `/分词`** 做两步处理（实现：`src/baton/skill_token.py`，run 主流程
-在 `wait_prompt()` 之后接入）：
+musical 输入框支持在消息的任意分词位置使用 `/技能名`（用户的原始输入），
+文本原样经 podium 存储与下发。baton 在收到 prompt 命令后、调用 agent 前，
+对**首个 text 块内所有命中技能清单的 `/分词`** 逐个做两步处理（实现：
+`src/baton/skill_token.py`，run 主流程在 `wait_prompt()` 之后接入；与前端
+行内渲染面共用同一分词定义——空白分隔、整词精确命中）：
 
 1. **成员校验**：复用 metadata 的磁盘扫描通道（channel 名以 `-fs` 结尾，即
    zcode-fs / kimi-fs，纯目录读取；主通道与 opencode-server 通道要 spawn
