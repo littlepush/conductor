@@ -114,3 +114,20 @@ List Editor 的两列变体：行内左列键名（`text-primary`）、右列值
 ### 类型徽章（TYPE 徽章）— 高 16
 
 MCP 列表行的 stdio / http 类型标识：`bg-elevated` 底、`border-subtle` 描边、r2、`text-secondary` 9.5px。同行的分发范围标签（SCOPE chips）复用既有 chip 形态：普通覆盖键 = `border-subtle` 描边 + `text-secondary` 字；`ALL · base`（有 base 值）= `accent-soft` 底 + `accent` 描边 + `accent` 字。
+
+## 终端面板组件（S2.7）
+
+### C / Terminal 状态条 — 通栏 × 40
+
+终端断连 / 退出后的状态条（2026-11-07 断线呈现重设计定稿，Issue #68；定稿图待 Penpot 回流 S2.7 断连态，暂以本条目规格为准）：贴终端区底部的通栏（left / right / bottom 均为 0），`bg-elevated` 底、上边框 1px `border-strong`、内边距 8px 12px，mono 11px `text-secondary`。内容三段：状态圆点（6px）+ 归因文案与断开时刻（HH:MM:SS）+ 右侧 `new session` 按钮（高 24、`accent-soft` 底、`border-strong` 描边、圆角 `radius-ctl`）。
+
+四类形态共用同一容器，仅文案与语义色不同：
+
+| 终点 | 圆点 | 文案 | 按钮 |
+|---|---|---|---|
+| 进程正常退出 | 无 | `session ended · code N · 时刻`（中性） | 可用 |
+| 链路失效 | err | `terminal link lost · 时刻 · server online / offline` | 可用 |
+| 建连失败 | err | `terminal connection failed · 时刻 · server online / offline` | 可用 |
+| Basic 型不可用 | err | 完整提示（浏览器 WS 带不了 Basic 认证） | 禁用 |
+
+链路失效与建连失败形态联动探活（GET /api/health，15 秒可见时轮询）显示服务端真实状态：`server online` 取 ok 色、`server offline` 取 err 色——终端断线不代表服务端不可达（2026-11-07 用户口径）。终端不自动重连（api.md §16.2：重连即新终端），重启只能通过 new session 显式触发。
