@@ -30,10 +30,13 @@ import {
   buildTurnParams,
   ensurePastedFileName,
   findOversizedFiles,
+  isDraftSelectsEmpty,
+  lastSelectedFromDraft,
   sanitizeLastSelected,
   SELECT_NONE_OPTION,
   selectDisabled,
   sendButtonState,
+  shouldBackfillLastSelected,
   shouldClearDraftEntirely,
   uploadLimitMessage,
 } from "./sendLogic";
@@ -250,12 +253,7 @@ const fixtureTemplates = fx.kind === "on" ? (Array.isArray(fx.data.templates) ? 
   // 按最近一条 turn 的参数回填（provider / agent / thought / template / model）；
   // 本地草稿已有任一选择值则不覆盖。时间线 store 加载完成后 latestTurn 才有值，
   // 回填自然发生在会话数据就绪时。
-  const draftSelectsEmpty =
-    draft.provider === null &&
-    draft.agent === null &&
-    draft.thoughtLevel === null &&
-    draft.template === null &&
-    draft.model === null;
+  const draftSelectsEmpty = isDraftSelectsEmpty(draft);
   useEffect(() => {
     if (!session || !latestTurn || !draftSelectsEmpty) {
       return;
@@ -270,19 +268,22 @@ const fixtureTemplates = fx.kind === "on" ? (Array.isArray(fx.data.templates) ? 
   }, [session, latestTurn, draftSelectsEmpty, draftKey, updateDraft]);
 
   // 空白草稿页的「上次选择」回填（api.md §4.7，2026-11-07 用户反馈：新建会话的
-  // 五个选择框自动恢复成上次创建时选用的值，不再每次重选）。门槛与 G6 同口径
-  // （五框全空才回填，不覆盖手选）；只在无会话的空白页签读取服务端记忆，
-  // fixture 注入态不触发（保持测试数据确定性）。记忆里的失效值（模板被删、
-  // 服务商清单变化）由 sanitizeLastSelected 对照当前清单清成 null。
+  // 五个选择框自动恢复成上次创建时选用的值，不再每次重选）。作用域限定真正的
+  // 空白草稿页签（Issue #72 根因 A：已存在会话页在会话详情未返回的加载窗口期
+  // session 也是 null，但 draftKey 是该 sid，绝不能在那时被全局记忆污染，否则
+  // G6 的全空门槛被关死、会话自己的最近 turn 不再回填）。门槛与 G6 同口径
+  // （五框全空才回填，不覆盖手选）；fixture 注入态不触发（保持测试数据确定性）。
+  // 记忆里的失效值（模板被删、服务商清单变化）由 sanitizeLastSelected 清成 null。
+  const blankBackfill = shouldBackfillLastSelected(draftKey, draft);
   const lastSelectedQuery = useQuery({
     queryKey: queryKeys.lastSelected(server.id),
     queryFn: () => getLastSelected(server),
-    enabled: !session && draftSelectsEmpty && fx.kind !== "on",
+    enabled: blankBackfill && fx.kind !== "on",
     staleTime: 60_000,
     retry: 0,
   });
   useEffect(() => {
-    if (session || !draftSelectsEmpty) {
+    if (!blankBackfill) {
       return;
     }
     const memory = lastSelectedQuery.data;
@@ -296,8 +297,7 @@ const fixtureTemplates = fx.kind === "on" ? (Array.isArray(fx.data.templates) ? 
       updateDraft(draftKey, sanitized);
     }
   }, [
-    session,
-    draftSelectsEmpty,
+    blankBackfill,
     lastSelectedQuery.data,
     metadata,
     templatesQuery.data,
@@ -344,8 +344,9 @@ const fixtureTemplates = fx.kind === "on" ? (Array.isArray(fx.data.templates) ? 
         // 时间线要贴底跟随流式输出，而不是从顶部开始（Timeline 挂载时消费）
         useTimelineStore.getState().requestFollow(server.id, result.session_id);
         navigate(`/session/${encodeURIComponent(result.session_id)}?server=${server.id}`);
-        // 记忆刚被本次创建刷新：失效 lastSelected 缓存，回到空白页时读新值
-        void queryClientHook.invalidateQueries({ queryKey: queryKeys.lastSelected(server.id) });
+        // 记忆刚被本次创建刷新：直接用本次创建参数写缓存（Issue #72 根因 B——
+        // 仅失效会让回到空白页时先读到创建前的旧值，回填门槛一关就停在旧值上）
+        queryClientHook.setQueryData(queryKeys.lastSelected(server.id), lastSelectedFromDraft(draft));
       }
     },
     onError: (error) => {

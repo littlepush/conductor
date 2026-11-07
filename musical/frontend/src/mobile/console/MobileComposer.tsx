@@ -18,8 +18,11 @@ import {
   buildTurnParams,
   ensurePastedFileName,
   findOversizedFiles,
+  isDraftSelectsEmpty,
+  lastSelectedFromDraft,
   sanitizeLastSelected,
   SELECT_NONE_OPTION,
+  shouldBackfillLastSelected,
   shouldClearDraftEntirely,
   uploadLimitMessage,
 } from "../../features/console/sendLogic";
@@ -98,12 +101,7 @@ export function MobileComposer({
   const hasRunningTurn = timelineLoaded ? turnActive : session?.active_turn != null;
 
   // G6 回填：打开已有会话且五选择框全空 → 按最近一条 turn 参数回填
-  const draftSelectsEmpty =
-    draft.provider === null &&
-    draft.agent === null &&
-    draft.thoughtLevel === null &&
-    draft.template === null &&
-    draft.model === null;
+  const draftSelectsEmpty = isDraftSelectsEmpty(draft);
   useEffect(() => {
     if (!session || !latestTurn || !draftSelectsEmpty) {
       return;
@@ -118,17 +116,20 @@ export function MobileComposer({
   }, [session, latestTurn, draftSelectsEmpty, draftKey, updateDraft]);
 
   // 空白草稿页的「上次选择」回填（api.md §4.7，与 web Composer 同一规则）：
+  // 作用域限定真正的空白草稿页签（Issue #72 根因 A：已存在会话页在加载窗口期
+  // session 也是 null，但 draftKey 是该 sid，不能在那时被全局记忆污染）；
   // 五框全空才回填、不覆盖手选；fixture 注入态不触发；失效值由
   // sanitizeLastSelected 对照当前服务商 / 模板清单清成 null
+  const blankBackfill = shouldBackfillLastSelected(draftKey, draft);
   const lastSelectedQuery = useQuery({
     queryKey: queryKeys.lastSelected(server.id),
     queryFn: () => getLastSelected(server),
-    enabled: !session && draftSelectsEmpty && fx.kind !== "on",
+    enabled: blankBackfill && fx.kind !== "on",
     staleTime: 60_000,
     retry: 0,
   });
   useEffect(() => {
-    if (session || !draftSelectsEmpty) {
+    if (!blankBackfill) {
       return;
     }
     const memory = lastSelectedQuery.data;
@@ -142,8 +143,7 @@ export function MobileComposer({
       updateDraft(draftKey, sanitized);
     }
   }, [
-    session,
-    draftSelectsEmpty,
+    blankBackfill,
     lastSelectedQuery.data,
     metadata,
     templatesQuery.data,
@@ -179,8 +179,9 @@ export function MobileComposer({
       if (!session) {
         useTimelineStore.getState().requestFollow(server.id, result.session_id);
         navigate(`/m/console/${encodeURIComponent(result.session_id)}?server=${server.id}`);
-        // 记忆刚被本次创建刷新：失效 lastSelected 缓存，回到空白页时读新值
-        void queryClient.invalidateQueries({ queryKey: queryKeys.lastSelected(server.id) });
+        // 记忆刚被本次创建刷新：直接用本次创建参数写缓存（Issue #72 根因 B——
+        // 仅失效会让回到空白页时先读到创建前的旧值，回填门槛一关就停在旧值上）
+        queryClient.setQueryData(queryKeys.lastSelected(server.id), lastSelectedFromDraft(draft));
       }
     },
     onError: (error) => {

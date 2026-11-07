@@ -5,7 +5,7 @@
 
 import type { MetadataAgentEntry, MetadataProviderEntry, PromptBlock, Template, TurnParams } from "../../lib/api/types";
 import type { LastSelected } from "../../lib/api/lastSelected";
-import type { Draft } from "../../stores/draft";
+import { DRAFT_KEY_BLANK, type Draft } from "../../stores/draft";
 
 /** 单文件大小上限（api.md §15 服务端 50 MiB；前端前置拦截，设计稿 S2 输入区）。 */
 export const MAX_UPLOAD_BYTES = 50 * 1024 * 1024;
@@ -159,6 +159,44 @@ export function sanitizeLastSelected(
         ? memory.model
         : null,
     template,
+  };
+}
+
+/** 五选择框全空判定（G6 回填与「上次选择」回填共用的门槛）。 */
+export function isDraftSelectsEmpty(draft: Draft): boolean {
+  return (
+    draft.provider === null &&
+    draft.agent === null &&
+    draft.thoughtLevel === null &&
+    draft.template === null &&
+    draft.model === null
+  );
+}
+
+/**
+ * 「上次选择」记忆回填的作用域判定（Issue #72 根因 A 修复）：只在**真正的空白
+ * 草稿页签**（draftKey 为 DRAFT_KEY_BLANK）且五框全空时回填。已存在会话页在
+ * 会话详情未返回的加载窗口期 session 也是 null，但 draftKey 是该 sid，绝不能
+ * 在这里被全局记忆污染——否则 G6 的全空门槛被关死，会话自己的最近 turn 不再回填。
+ */
+export function shouldBackfillLastSelected(draftKey: string, draft: Draft): boolean {
+  return draftKey === DRAFT_KEY_BLANK && isDraftSelectsEmpty(draft);
+}
+
+/**
+ * 创建会话成功后写入 lastSelected 查询缓存的对象（Issue #72 根因 B 修复：
+ * 用本次创建参数直接写缓存，而不是仅失效，避免回到任何页面读到创建前的旧值）。
+ * 字段包含口径与 buildTurnParams / 服务端记录一致：model 仅单一模式（template
+ * 为空）才计入——编排创建不带 model，服务端记为 null，缓存不能比服务端多。
+ */
+export function lastSelectedFromDraft(draft: Draft): LastSelected {
+  return {
+    provider: draft.provider,
+    agent: draft.agent,
+    thought_level: draft.thoughtLevel,
+    model: draft.template ? null : draft.model,
+    template: draft.template,
+    updated_at: new Date().toISOString(),
   };
 }
 

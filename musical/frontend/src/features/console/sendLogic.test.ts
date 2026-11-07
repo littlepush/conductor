@@ -4,6 +4,7 @@
 import { describe, expect, it } from "vitest";
 
 import type { Draft } from "../../stores/draft";
+import { DRAFT_KEY_BLANK } from "../../stores/draft";
 import type { LastSelected } from "../../lib/api/lastSelected";
 import type { MetadataAgentEntry, MetadataProviderEntry, Template } from "../../lib/api/types";
 import {
@@ -16,12 +17,15 @@ import {
   inputMaxHeight,
   inputMinHeight,
   isBlankDraftVisible,
+  isDraftSelectsEmpty,
+  lastSelectedFromDraft,
   MAX_INPUT_LINES,
   MIN_INPUT_LINES,
   MAX_UPLOAD_BYTES,
   sanitizeLastSelected,
   selectDisabled,
   sendButtonState,
+  shouldBackfillLastSelected,
   shouldClearDraftEntirely,
   uploadLimitMessage,
 } from "./sendLogic";
@@ -388,5 +392,64 @@ describe("sanitizeLastSelected（服务端上次选择记忆的有效性检查�
       updated_at: null,
     }), [makeProvider()], [makeTemplate("dev-pipeline")]);
     expect(result).toEqual({ provider: null, agent: null, thoughtLevel: null, model: null, template: null });
+  });
+});
+
+describe("shouldBackfillLastSelected（Issue #72 根因 A：记忆回填只作用空白草稿页签）", () => {
+  it("空白草稿页签 + 五框全空 → 允许回填", () => {
+    expect(shouldBackfillLastSelected(DRAFT_KEY_BLANK, makeDraft())).toBe(true);
+  });
+
+  it("已存在会话页（draftKey = sid）即使五框全空（加载窗口期）也不回填", () => {
+    // 根因 A：已存在会话页在会话详情未返回时 session 也是 null，但 draftKey
+    // 是该 sid，绝不能被全局记忆污染，否则 G6 的全空门槛被关死
+    expect(shouldBackfillLastSelected("cs_01abc", makeDraft())).toBe(false);
+  });
+
+  it("空白草稿页签但五框已有任一值（用户手选）→ 不回填", () => {
+    expect(shouldBackfillLastSelected(DRAFT_KEY_BLANK, makeDraft({ provider: "zcode" }))).toBe(false);
+    expect(shouldBackfillLastSelected(DRAFT_KEY_BLANK, makeDraft({ thoughtLevel: "max" }))).toBe(false);
+    expect(shouldBackfillLastSelected(DRAFT_KEY_BLANK, makeDraft({ model: "kimi/k2" }))).toBe(false);
+  });
+
+  it("isDraftSelectsEmpty：五框任一非空即为 false", () => {
+    expect(isDraftSelectsEmpty(makeDraft())).toBe(true);
+    expect(isDraftSelectsEmpty(makeDraft({ agent: "yolo" }))).toBe(false);
+    expect(isDraftSelectsEmpty(makeDraft({ template: "dev" }))).toBe(false);
+  });
+});
+
+describe("lastSelectedFromDraft（Issue #72 根因 B：创建成功后写缓存的对象）", () => {
+  it("单一模式：五个字段按草稿取值，与服务端记录一致", () => {
+    const draft = makeDraft({
+      provider: "zcode",
+      agent: "yolo",
+      thoughtLevel: "low",
+      model: "acme/k2",
+      template: null,
+    });
+    const result = lastSelectedFromDraft(draft);
+    expect(result.provider).toBe("zcode");
+    expect(result.agent).toBe("yolo");
+    expect(result.thought_level).toBe("low");
+    expect(result.model).toBe("acme/k2");
+    expect(result.template).toBeNull();
+    expect(result.updated_at).toBeTruthy();
+  });
+
+  it("编排模式（template 非空）：model 不计入（与 buildTurnParams / 服务端记录同口径）", () => {
+    // 编排创建不带 model，服务端记为 null，缓存不能比服务端多
+    const draft = makeDraft({
+      provider: "zcode",
+      agent: "yolo",
+      thoughtLevel: "max",
+      model: "acme/k2",
+      template: "dev-pipeline",
+    });
+    const result = lastSelectedFromDraft(draft);
+    expect(result.model).toBeNull();
+    expect(result.template).toBe("dev-pipeline");
+    expect(result.thought_level).toBe("max");
+    expect(result.provider).toBe("zcode");
   });
 });
