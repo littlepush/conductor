@@ -241,6 +241,15 @@ function TemplateEditorBody({ server, routeName, source, metadata, fixture }: Te
       });
       if (patch.id !== undefined && patch.id !== id) {
         setSelectedStep((current) => (current === id ? patch.id! : current));
+        // 位置以步骤 id 为键，改名必须同步迁移，否则新 id 查不到坐标，
+        // 节点回退到 (56, 56) 跳到左上角（Issue #77）
+        setPositions((current) => {
+          if (!(id in current)) return current;
+          const next = { ...current };
+          next[patch.id!] = next[id];
+          delete next[id];
+          return next;
+        });
       }
       setDirty(true);
     },
