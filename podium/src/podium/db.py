@@ -375,6 +375,54 @@ CREATE TABLE IF NOT EXISTS last_selected (
 # The copy statements map columns explicitly by name and keep existing rows
 # complete (the provider original values are copied as-is; the new turns columns
 # take the default values single / NULL, and the conversation of existing
+
+# v15 -> v16 重建 jobs 表的语句（DROP COLUMN 的兼容写法：SQLite < 3.35 没有原生 DROP COLUMN）。
+# 新表与完整 schema 的 jobs 表一致（无 output_json 列）；拷贝列显式列出，顺序即新表列序。
+_JOBS_V16_NEW_SQL = """
+CREATE TABLE jobs_v16 (
+    job_id              TEXT PRIMARY KEY,
+    turn_id             TEXT NOT NULL,
+    session_id          TEXT NOT NULL,
+    kind                TEXT NOT NULL DEFAULT 'step',
+    step_id             TEXT NOT NULL,
+    iteration           INTEGER NOT NULL DEFAULT 1,
+    seq                 INTEGER NOT NULL,
+    provider            TEXT NOT NULL,
+    agent               TEXT,
+    workdir             TEXT NOT NULL,
+    conversation        TEXT,
+    thought_level       TEXT,
+    prompt_json         TEXT NOT NULL,
+    prompt_history_json TEXT,
+    format_retry_count  INTEGER NOT NULL DEFAULT 0,
+    status              TEXT NOT NULL,
+    stop_reason         TEXT,
+    exit_code           INTEGER,
+    error_code          TEXT,
+    error_message       TEXT,
+    baton_instance      TEXT,
+    baton_version       TEXT,
+    agent_session_id    TEXT,
+    usage_json          TEXT,
+    duration_ms         INTEGER,
+    created_at          TEXT NOT NULL,
+    started_at          TEXT,
+    finished_at         TEXT,
+    wait_kind           TEXT,
+    waiting_request_json TEXT,
+    model               TEXT
+)
+"""
+_JOBS_V16_COPY_SQL = """
+INSERT INTO jobs_v16 SELECT
+    job_id, turn_id, session_id, kind, step_id, iteration, seq, provider, agent,
+    workdir, conversation, thought_level, prompt_json, prompt_history_json,
+    format_retry_count, status, stop_reason, exit_code, error_code, error_message,
+    baton_instance, baton_version, agent_session_id, usage_json, duration_ms,
+    created_at, started_at, finished_at, wait_kind, waiting_request_json, model
+FROM jobs
+"""
+
 # bindings rows is uniformly 'main'). Runs only when meta.schema_version == 1.
 _MIGRATE_V1_TO_V2_SQL = """
 CREATE TABLE IF NOT EXISTS templates (
@@ -656,13 +704,26 @@ class Database:
             pass
         if version is not None and version < 16:
             # v15 -> v16: outputs 统一数据模型——转移条件的取值来源从 jobs.output_json
-            # 改为产物表条目值，列删除（SQLite 3.35+ 原生 DROP COLUMN）。列存在性先
-            # 查再删：用当前 schema 伪造的旧版本测试库（_make_vN_db）已经没有这一列。
+            # 改为产物表条目值，列删除。DROP COLUMN 需要 SQLite 3.35+，CI 容器的
+            # SQLite 更旧，所以走重建表（新表无该列 → 拷贝 → 删旧表 → 改名 → 补索引）。
+            # 列存在性先查再迁：用当前 schema 伪造的旧版本测试库（_make_vN_db）已经没有这一列。
             # 旧数据的契约值随旧模板一起作废（用户口径：现有 template 均为测试数据直接删除）。
             async with conn.execute("PRAGMA table_info(jobs)") as cursor:
                 job_columns = [row[1] for row in await cursor.fetchall()]
             if "output_json" in job_columns:
-                await conn.execute("ALTER TABLE jobs DROP COLUMN output_json")
+                await conn.execute("BEGIN IMMEDIATE")
+                try:
+                    await conn.execute(_JOBS_V16_NEW_SQL)
+                    await conn.execute(_JOBS_V16_COPY_SQL)
+                    await conn.execute("DROP TABLE jobs")
+                    await conn.execute("ALTER TABLE jobs_v16 RENAME TO jobs")
+                    await conn.execute(
+                        "CREATE INDEX IF NOT EXISTS idx_jobs_turn ON jobs(turn_id, seq)"
+                    )
+                    await conn.commit()
+                except BaseException:
+                    await conn.rollback()
+                    raise
         await conn.execute(
             "INSERT INTO meta(key, value) VALUES ('schema_version', ?)"
             " ON CONFLICT(key) DO UPDATE SET value = excluded.value",
