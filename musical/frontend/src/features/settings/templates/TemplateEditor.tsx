@@ -48,7 +48,7 @@ import {
   type TransitionDraft,
 } from "./model";
 import { StepInspector, type InspectorTab } from "./StepInspector";
-import { TemplateSettingsDrawer } from "./TemplateSettingsDrawer";
+import { TemplateSettingsPanel } from "./TemplateSettingsDrawer";
 import styles from "./TemplateEditor.module.css";
 
 // S3.3 编排画布（模板编辑器）：顶栏（← back / TEMPLATES · 模板名 / + ADD STEP / SAVE）
@@ -66,7 +66,6 @@ export interface CanvasFixtureState {
   viewport?: { x: number; y: number; zoom: number };
   selectedStep: string | null;
   tab: InspectorTab;
-  settingsOpen: boolean;
   dirty: boolean;
   /** 定稿图复刻开关：S3.3 定稿状态栏只有 ✓ VALID（其示例本身含环与缺 otherwise
    * 的 warning，设计稿未画 warning 态）——截图时隐藏 warning 段，warning 渲染
@@ -136,7 +135,6 @@ function TemplateEditorBody({ server, routeName, source, metadata, fixture }: Te
   const [dirty, setDirty] = useState(() => fixture?.dirty ?? false);
   const [selectedStep, setSelectedStep] = useState<string | null>(() => fixture?.selectedStep ?? null);
   const [tab, setTab] = useState<InspectorTab>(() => fixture?.tab ?? "basic");
-  const [settingsOpen, setSettingsOpen] = useState(() => fixture?.settingsOpen ?? false);
   const [focusSection, setFocusSection] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
   const [saveError, setSaveError] = useState<string | null>(null);
@@ -168,7 +166,6 @@ function TemplateEditorBody({ server, routeName, source, metadata, fixture }: Te
     setDirty(fixture?.dirty ?? false);
     setSelectedStep(fixture?.selectedStep ?? null);
     setTab(fixture?.tab ?? "basic");
-    setSettingsOpen(fixture?.settingsOpen ?? false);
     setSaveError(null);
   }
 
@@ -484,7 +481,9 @@ function TemplateEditorBody({ server, routeName, source, metadata, fixture }: Te
       {/* 顶栏：← back · TEMPLATES / 模板名（点开模板设置抽屉）· + ADD STEP · SAVE */}
       <header className={styles.topbar}>
         <IconButton icon="arrow-left" size={14} label="back to templates" onClick={() => navigate("/settings/templates")} />
-        <button type="button" className={styles.title} onClick={() => setSettingsOpen(true)} title="template settings">
+        {/* 点击回到模板级设置面板（Issue #81：未选中步骤时右栏默认就是它，
+            这里负责从步骤检查面板切回来） */}
+        <button type="button" className={styles.title} onClick={() => setSelectedStep(null)} title="template settings">
           <span className={styles.titleDim}>TEMPLATES</span>
           <span className={styles.titleSep}>/</span>
           <span className={styles.titleName}>{draft.name || "unnamed"}</span>
@@ -531,10 +530,11 @@ function TemplateEditorBody({ server, routeName, source, metadata, fixture }: Te
             onNodeDragStop={() => persistLayout()}
             onNodeClick={(_, node) => {
               if (node.type === "step") setSelectedStep(node.id);
-              // The END terminal opens the template settings drawer at the Final response section
+              // END 节点直达模板设置面板的 Final response 段（Issue #81：
+              // 面板是未选中步骤时的右栏默认态，这里先取消选中露出面板）
               if (node.type === "terminal" && node.id === END_NODE_ID) {
+                setSelectedStep(null);
                 setFocusSection("final-response");
-                setSettingsOpen(true);
               }
             }}
             onPaneClick={() => setSelectedStep(null)}
@@ -563,6 +563,8 @@ function TemplateEditorBody({ server, routeName, source, metadata, fixture }: Te
           </div>
         </div>
 
+        {/* 右栏三态（Issue #81）：未选中步骤默认展示模板级设置，选中步骤切换
+            检查面板，点画布空白 / 顶栏模板名回到模板级设置 */}
         {selected ? (
           <StepInspector
             draft={draft}
@@ -577,9 +579,7 @@ function TemplateEditorBody({ server, routeName, source, metadata, fixture }: Te
             onRemoveTransition={removeTransition}
           />
         ) : (
-          <div className={styles.inspectorEmpty}>
-            <span className="text-note">select a step to inspect · drag between handles to add a transition</span>
-          </div>
+          <TemplateSettingsPanel draft={draft} metadata={metadata} isNew={isNew} onPatch={patchDraft} focusSection={focusSection} />
         )}
       </div>
 
@@ -600,15 +600,6 @@ function TemplateEditorBody({ server, routeName, source, metadata, fixture }: Te
         )}
       </footer>
 
-      <TemplateSettingsDrawer
-        open={settingsOpen}
-        onClose={() => setSettingsOpen(false)}
-        draft={draft}
-        metadata={metadata}
-        isNew={isNew}
-        onPatch={patchDraft}
-        focusSection={focusSection}
-      />
     </div>
   );
 }

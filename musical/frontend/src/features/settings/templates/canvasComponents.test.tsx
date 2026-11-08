@@ -3,9 +3,8 @@ import { describe, expect, it, vi } from "vitest";
 
 import { ListEditor, reorderValues } from "./ListEditor";
 import { StepNode } from "./StepNode";
-import { buildCanvasEdges, buildCanvasNodes } from "./canvasNodes";
+import { buildCanvasEdges } from "./canvasNodes";
 import type { TemplateDraft } from "./model";
-import { parseTemplateBody } from "./model";
 import { saveTemplateLayout, loadTemplateLayout } from "../../../lib/storage/templateLayout";
 
 /** 最小可跑草稿：两个上下排列的 agent 步骤 + 一条转移。 */

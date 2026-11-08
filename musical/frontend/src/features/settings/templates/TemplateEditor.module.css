@@ -176,16 +176,6 @@
 
 /* ---------- 右栏 ---------- */
 
-.inspectorEmpty {
-  width: 296px;
-  flex: none;
-  display: flex;
-  align-items: flex-start;
-  justify-content: center;
-  padding: 40px 20px;
-  background: var(--bg-panel);
-  border-left: 1px solid var(--border-subtle);
-}
 
 /* ---------- 底部状态栏 ---------- */
 

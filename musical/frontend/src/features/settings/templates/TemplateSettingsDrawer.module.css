@@ -1,15 +1,6 @@
-/* 模板级设置抽屉：右侧滑出浮层（420 宽，scrim-soft 背板走 Drawer 控件），
-   六组字段分区（Identity / Deliverables / Final response / Limits /
-   On abnormal exit / Formatter）。
-   2026-11-07 改版：与 Step Inspector 同一套堆叠字段行（标签行 + 下方通栏控件、
-   控件统一 34px 高）、句子式英文文案。 */
-
-.drawer {
-  background: var(--bg-panel);
-  display: flex;
-  flex-direction: column;
-  border-left: 1px solid var(--border-strong);
-}
+/* 模板级设置（六组字段分区：Identity / Deliverables / Final response /
+   Limits / On abnormal exit / Formatter）。2026-11-07 改版：与 Step Inspector
+   同一套堆叠字段行（标签行 + 下方通栏控件、控件统一 34px 高）、句子式英文文案。 */
 
 .head {
   display: flex;
@@ -133,4 +124,17 @@
   100% {
     background: transparent;
   }
+}
+
+/* ---------- 右栏常驻面板形态（Issue #81） ---------- */
+
+/* 与 Step Inspector 同一栏宽与分层：panel 底色 + 左缘分隔线 */
+.panel {
+  width: 296px;
+  flex: none;
+  display: flex;
+  flex-direction: column;
+  background: var(--bg-panel);
+  border-left: 1px solid var(--border-subtle);
+  min-height: 0;
 }

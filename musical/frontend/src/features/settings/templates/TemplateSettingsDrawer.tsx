@@ -1,6 +1,5 @@
 import { useEffect, useRef } from "react";
 
-import { Drawer } from "../../../components/Drawer";
 import { Input } from "../../../components/Input";
 import { Segmented } from "../../../components/Segmented";
 import { Select } from "../../../components/Select";
@@ -10,17 +9,13 @@ import type { TemplateDraft } from "./model";
 import { artifactKeysOf, providerOptions } from "./options";
 import styles from "./TemplateSettingsDrawer.module.css";
 
-// 模板级设置抽屉（S3.3.1 右栏定稿）：entry / deliverables / final_response /
+// 模板级设置（S3.3.1 定稿六组字段）：右栏常驻面板形态（未选中步骤时的默认态，
+// Issue #81；原右侧滑出抽屉已由面板取代）。entry / deliverables / final_response /
 // limits / on_abnormal_exit / formatter 六组字段。点画布顶栏模板名打开，
 // 修改直接进编辑草稿（画布 SAVE 一起提交，version 自增）。
 // 表单本体是 TemplateSettingsForm——S3.3.1 解剖定标壳按定稿版式直接复用它。
 // 2026-11-07 改版：与 Step Inspector 同一套堆叠字段行（标签行 + 下方通栏控件）、
 // Deliverables 改用产物多选器（取值范围 = 各步骤声明的产物 key）。
-
-export interface TemplateSettingsDrawerProps extends TemplateSettingsFormProps {
-  open: boolean;
-  onClose: () => void;
-}
 
 export function parseOptionalInt(text: string): number | null {
   if (text.trim() === "") return null;
@@ -187,18 +182,19 @@ export function TemplateSettingsForm({ draft, metadata, isNew, onPatch }: Templa
   );
 }
 
-export function TemplateSettingsDrawer({
-  open,
-  onClose,
+/** 模板级设置右栏面板（Issue #81）：未选中步骤时右栏默认展示模板级设置，
+ *  选中步骤切换为 Step Inspector，点画布空白回到本面板。与 Step Inspector
+ *  同一栏宽版式；END 节点点击仍可直达 Final response 段（focusSection）。 */
+export function TemplateSettingsPanel({
   draft,
   metadata,
   isNew,
   onPatch,
   focusSection,
-}: TemplateSettingsDrawerProps & { focusSection?: string | null }) {
+}: TemplateSettingsFormProps & { focusSection?: string | null }) {
   const bodyRef = useRef<HTMLDivElement>(null);
   useEffect(() => {
-    if (!open || !focusSection) return;
+    if (!focusSection) return;
     const timer = setTimeout(() => {
       const el = bodyRef.current?.querySelector(`[data-section="${focusSection}"]`);
       if (!el) return;
@@ -207,16 +203,15 @@ export function TemplateSettingsDrawer({
       setTimeout(() => el.classList.remove(styles.sectionFlash), 1600);
     }, 60);
     return () => clearTimeout(timer);
-  }, [open, focusSection]);
+  }, [focusSection]);
   return (
-    <Drawer open={open} onClose={onClose} width={420} className={styles.drawer}>
+    <div className={styles.panel}>
       <div className={styles.head}>
         <span className={styles.headTitle}>Template level</span>
-        <span className={styles.headNote}>saved with SAVE · version bumps server-side</span>
       </div>
       <div ref={bodyRef} className={`${styles.body} overlay-scroll`}>
         <TemplateSettingsForm draft={draft} metadata={metadata} isNew={isNew} onPatch={onPatch} />
       </div>
-    </Drawer>
+    </div>
   );
 }
