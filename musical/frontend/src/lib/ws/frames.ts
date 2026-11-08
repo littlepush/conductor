@@ -1,5 +1,6 @@
-// /ws/client 帧协议类型（api.md §7）：五类推送帧 + 握手帧。
-// 消费方（S2 时间线，U6 接线）只认 ClientFrame 联合类型。
+// /ws/client 帧协议类型（api.md §7）：推送帧 + 握手帧 + 服务器作用域通知帧。
+// 消费方（S2 时间线，U6 接线）只认 ClientFrame 联合类型；服务器作用域的
+// 列表通知帧走 ServerListFrame（app/serverEventSync.ts 接线）。
 
 import type { Job, MessageItem, QueueItem, Turn } from "../api/types";
 
@@ -30,7 +31,7 @@ export interface HelloFrame {
 export interface SubAckFrame {
   frame: "sub_ack";
   sub_id: string;
-  scope: { session_id?: string; turn_id?: string };
+  scope: { session_id?: string; turn_id?: string; server?: boolean };
 }
 
 /** S→C turn 帧：turn 创建 / 运行 / 终态每次变更推全量快照。 */
@@ -83,16 +84,41 @@ export interface QueueFrame {
 }
 
 /**
- * S→C session_title 帧：会话标题被 agent 侧更新且实际落库后才发（会话作用域，
+ * S→C session_title 帧：会话标题被更新且实际写入数据库后才发（会话作用域，
  * 2026-11-06）。标题实时更新的唯一通知源——通用 event 帧虽也透传 baton 的
  * session_title 事件，但来源过滤只在服务端做一次，前端不从那里取标题。
+ * 2026-11-08 起 source 增加 "user"（手动改名，api.md §4.3）。
  */
 export interface SessionTitleFrame {
   frame: "session_title";
   session_id: string;
   title: string;
-  /** generated / custom（agent 侧生成或 agent 客户端里手动改的） */
+  /** generated / custom（agent 侧生成或 agent 客户端里手动改的）/ llm（自建端点生成）/ user（手动改名） */
   source: string | null;
+}
+
+/**
+ * S→C sessions_changed 帧：会话出现 / 消失的列表变更通知（服务器作用域，
+ * 2026-11-08，api.md §7）。只送达持有 scope:"server" 订阅的连接；帧不带
+ * 条目快照——客户端失效重拉 GET /api/sessions（重拉幂等，乱序安全）。
+ */
+export interface SessionsChangedFrame {
+  frame: "sessions_changed";
+  action: "created" | "deleted";
+  session_id: string;
+}
+
+/**
+ * S→C opened_sessions_changed 帧：已打开清单登记 / 移除的通知（服务器作用域，
+ * 2026-11-08，api.md §4.6 / §7）。registered 只在新登记实际生效时发（重复
+ * 登记不发）；客户端刷新 GET /api/opened-sessions。
+ */
+export interface OpenedSessionsChangedFrame {
+  frame: "opened_sessions_changed";
+  action: "registered" | "removed";
+  session_id: string;
+  /** registered 时附首次打开时间（与服务端 INSERT OR IGNORE 语义一致） */
+  opened_at?: string;
 }
 
 /** S→C error 帧：protocol_error（连接保持）/ slow_consumer（随后断开）。 */
@@ -117,6 +143,8 @@ export type ServerFrame =
   | JobFrame
   | QueueFrame
   | SessionTitleFrame
+  | SessionsChangedFrame
+  | OpenedSessionsChangedFrame
   | ErrorFrame
   | PongFrame;
 
@@ -129,11 +157,18 @@ export type ClientFrame =
   | QueueFrame
   | SessionTitleFrame;
 
-/** C→S subscribe 帧。 */
+/**
+ * 服务器作用域通知帧（app/serverEventSync.ts 消费）：与 ClientFrame 分离——
+ * 它们不进会话时间线，也没有 session 订阅路由。
+ */
+export type ServerListFrame = SessionsChangedFrame | OpenedSessionsChangedFrame;
+
+/** C→S subscribe 帧（session_id / turn_id / scope 三选一；scope 只支持 "server"）。 */
 export interface SubscribeFrame {
   frame: "subscribe";
   session_id?: string;
   turn_id?: string;
+  scope?: "server";
 }
 
 /**

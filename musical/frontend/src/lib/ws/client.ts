@@ -17,7 +17,7 @@ import {
 } from "../api/turns";
 import type { ServerEntry, Turn } from "../api/types";
 import { EventDeduper } from "./events";
-import type { BatonEvent, ClientFrame, ServerFrame } from "./frames";
+import type { BatonEvent, ClientFrame, ServerFrame, ServerListFrame } from "./frames";
 import { buildWsUrl } from "./frames";
 import { WsHeartbeat } from "./heartbeat";
 import { PollChannel } from "./polling";
@@ -75,9 +75,29 @@ interface SessionSubscription {
   queueSync: QueueSnapshotSync;
 }
 
+/**
+ * 服务器作用域订阅（api.md §7 服务器作用域通知帧）：会话列表变更通知
+ * （sessions_changed / opened_sessions_changed）的接收端。回调集合全局唯一
+ * ——app/serverEventSync.ts 是唯一的接线方，多路订阅只做引用计数。
+ */
+interface ServerScopeSubscription {
+  onEvent: (frame: ServerListFrame) => void;
+  /**
+   * 断线恢复时调用一次（首连不触发）：断线期间的服务器作用域帧不补发
+   * （服务端不做补发游标），接线层在这里重拉列表与清单补齐遗漏。
+   */
+  onReconnected: () => void;
+}
+
 class ServerWsConnection {
   private ws: WebSocket | null = null;
   private readonly sessions = new Map<string, SessionSubscription>();
+  /** 服务器作用域订阅（null = 未订阅；引用计数见 serverScopeCount） */
+  private serverScope: ServerScopeSubscription | null = null;
+  private serverScopeCount = 0;
+  private serverScopeSubId: string | null = null;
+  /** 是否至少成功连上过一次（onReconnected 只在断线恢复时触发） */
+  private everConnected = false;
   private reconnectAttempts = 0;
   private reconnectTimer: ReturnType<typeof setTimeout> | null = null;
   private disposed = false;
@@ -92,9 +112,14 @@ class ServerWsConnection {
     private readonly onDispose: () => void,
   ) {}
 
-  /** 当前连接数（测试与断言用）。 */
+  /** 当前会话订阅数（测试与断言用）。 */
   get sessionCount(): number {
     return this.sessions.size;
+  }
+
+  /** 服务器作用域订阅的引用计数（测试与断言用）。 */
+  get serverScopeRefCount(): number {
+    return this.serverScopeCount;
   }
 
   get isOpen(): boolean {
@@ -148,8 +173,51 @@ class ServerWsConnection {
     if (subscription.subId !== null && this.isOpen && this.ws) {
       this.ws.send(JSON.stringify({ frame: "unsubscribe", sub_id: subscription.subId }));
     }
+    if (this.sessions.size === 0 && this.serverScope === null) {
+      this.dispose();
+    }
+  }
+
+  /**
+   * 订阅服务器作用域（api.md §7）：会话列表 / 已打开清单变更通知。
+   * 与会话订阅共用同一条连接（心跳、重连、慢消费者保护全部复用）；
+   * 连接常驻由本订阅维持（dispose 只在会话订阅与服务器订阅都归零时发生）。
+   */
+  subscribeServerScope(
+    onEvent: (frame: ServerListFrame) => void,
+    onReconnected: () => void,
+  ): () => void {
+    this.disposed = false;
+    this.reconnectAttempts = 0;
+    this.serverScopeCount += 1;
+    this.serverScope = { onEvent, onReconnected };
+    this.sendServerSubscribe();
+    return () => this.unsubscribeServerScope();
+  }
+
+  private unsubscribeServerScope(): void {
+    if (this.serverScope === null) {
+      return;
+    }
+    this.serverScopeCount -= 1;
+    if (this.serverScopeCount > 0) {
+      return;
+    }
+    this.serverScope = null;
+    if (this.serverScopeSubId !== null && this.isOpen && this.ws) {
+      this.ws.send(JSON.stringify({ frame: "unsubscribe", sub_id: this.serverScopeSubId }));
+    }
+    this.serverScopeSubId = null;
     if (this.sessions.size === 0) {
       this.dispose();
+    }
+  }
+
+  private sendServerSubscribe(): void {
+    this.ensureOpen();
+    // 连接还在握手时不能发帧：onopen 会重新订阅（含服务器作用域），这里跳过
+    if (this.isOpen && this.serverScope !== null) {
+      this.ws?.send(JSON.stringify({ frame: "subscribe", scope: "server" }));
     }
   }
 
@@ -161,6 +229,8 @@ class ServerWsConnection {
       clearTimeout(this.reconnectTimer);
       this.reconnectTimer = null;
     }
+    // sub_id 随连接一起失效：复活后 onopen 会拿到新的
+    this.serverScopeSubId = null;
     if (this.ws) {
       const ws = this.ws;
       this.ws = null;
@@ -187,6 +257,8 @@ class ServerWsConnection {
     // 空闲 WS（2026-11-06 用户反馈终端断开无提示的根因）。心跳既保活，也让
     // 死链路尽早被发现主动重连，不等浏览器 TCP 自身的超时。
     ws.onopen = () => {
+      const isReconnect = this.everConnected;
+      this.everConnected = true;
       this.reconnectAttempts = 0;
       this.heartbeat.start(
         () => {
@@ -198,10 +270,17 @@ class ServerWsConnection {
       );
       this.options.onConnectionChange?.("open");
       notifyConnectionState(this.server.id, "open");
+      // 服务器作用域订阅重发（重连后 sub 随旧连接失效）
+      this.sendServerSubscribe();
       // 重连成功：重新订阅全部会话，然后逐会话补洞 + 队列快照重建
       for (const sessionId of this.sessions.keys()) {
         this.sendSubscribe(sessionId);
         void this.syncSession(sessionId);
+      }
+      // 断线恢复（首连不触发）：断线期间的服务器作用域帧不补发，接线层在
+      // 这里重拉列表与清单补齐遗漏（api.md §7）
+      if (isReconnect) {
+        this.serverScope?.onReconnected();
       }
     };
     ws.onmessage = (message: MessageEvent<string>) => {
@@ -254,7 +333,7 @@ class ServerWsConnection {
   }
 
   private scheduleReconnect(): void {
-    if (this.disposed || this.sessions.size === 0 || this.reconnectTimer !== null) {
+    if (this.disposed || (this.sessions.size === 0 && this.serverScope === null) || this.reconnectTimer !== null) {
       return;
     }
     const base = this.options.backoffBaseMs ?? BACKOFF_BASE_MS;
@@ -263,7 +342,7 @@ class ServerWsConnection {
     this.reconnectAttempts += 1;
     this.reconnectTimer = setTimeout(() => {
       this.reconnectTimer = null;
-      if (!this.disposed && this.sessions.size > 0) {
+      if (!this.disposed && (this.sessions.size > 0 || this.serverScope !== null)) {
         this.ensureOpen();
       }
     }, delay);
@@ -280,10 +359,15 @@ class ServerWsConnection {
     switch (frame.frame) {
       case "hello":
       case "sub_ack":
-        if (frame.frame === "sub_ack" && frame.scope.session_id) {
-          const subscription = this.sessions.get(frame.scope.session_id);
-          if (subscription) {
-            subscription.subId = frame.sub_id;
+        if (frame.frame === "sub_ack") {
+          if (frame.scope.server) {
+            // 服务器作用域订阅确认（scope:"server"）
+            this.serverScopeSubId = frame.sub_id;
+          } else if (frame.scope.session_id) {
+            const subscription = this.sessions.get(frame.scope.session_id);
+            if (subscription) {
+              subscription.subId = frame.sub_id;
+            }
           }
         }
         return;
@@ -292,6 +376,11 @@ class ServerWsConnection {
         return;
       case "error":
         this.options.onError?.(new Error(`${frame.code}: ${frame.message}`));
+        return;
+      case "sessions_changed":
+      case "opened_sessions_changed":
+        // 服务器作用域通知帧：不走会话路由，直接推给接线层（app/serverEventSync.ts）
+        this.serverScope?.onEvent(frame);
         return;
       case "turn":
       case "event":
@@ -818,4 +907,26 @@ export function kickChannel(channel: SessionChannel): void {
   if (channel.mode === "polling") {
     (channel as PollChannel).kick();
   }
+}
+
+/**
+ * 订阅一台服务器的「会话列表变更」通知（api.md §7 服务器作用域，2026-11-08）：
+ * - NONE / TOKEN 服务器 → WS /ws/client 的 scope:"server" 订阅（与会话订阅
+ *   共用同一条连接：心跳、断线重连、慢消费者保护全部复用）；
+ * - BASIC 服务器 → 不建连（浏览器握手带不了 Basic 头，必失败），返回空退订
+ *   函数——列表同步维持 15 秒轮询现状；
+ * - onReconnected 在断线恢复时触发一次（首连不触发）：断线期间的通知帧不补
+ *   发，接线层在这里重拉列表与清单补齐遗漏。
+ * 返回退订函数。多台服务器的订阅由 app/serverEventSync.ts 统一管理。
+ */
+export function subscribeServerEvents(
+  server: ServerEntry,
+  onEvent: (frame: ServerListFrame) => void,
+  onReconnected: () => void,
+  options: SubscribeOptions = {},
+): () => void {
+  if (server.auth.type === "basic") {
+    return () => {};
+  }
+  return getConnection(server, options).subscribeServerScope(onEvent, onReconnected);
 }

@@ -4,7 +4,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import type { ServerEntry } from "../api/types";
-import type { ClientFrame } from "./frames";
+import type { ClientFrame, ServerListFrame } from "./frames";
 import { buildWsUrl } from "./frames";
 import { PING_INTERVAL_MS } from "./heartbeat";
 import {
@@ -14,6 +14,7 @@ import {
   onConnectionState,
   resetConnectionsForTest,
   resyncQueueForSession,
+  subscribeServerEvents,
   subscribeSession,
 } from "./client";
 
@@ -594,5 +595,103 @@ describe("队列快照对账（2026-11-03 用户反馈：切走再切回排队�
       ).toBe(true);
     });
     channel.close();
+  });
+});
+
+describe("服务器作用域订阅（api.md §7 会话列表变更通知，2026-11-08）", () => {
+  function parseSent(ws: FakeWebSocket): unknown[] {
+    return ws.sent.map((data) => JSON.parse(data) as unknown);
+  }
+
+  it("Basic 服务器不建连，返回空退订（列表同步维持 15s 轮询）", () => {
+    const server = makeServer({ type: "basic", username: "u", password: "p" });
+    const unsubscribe = subscribeServerEvents(server, () => {}, () => {});
+    expect(FakeWebSocket.instances).toHaveLength(0);
+    expect(() => unsubscribe()).not.toThrow();
+  });
+
+  it("订阅后发送 subscribe {scope:\"server\"}，新帧直达回调（不走会话路由）", () => {
+    const server = makeServer({ type: "none" });
+    const received: ServerListFrame[] = [];
+    const unsubscribe = subscribeServerEvents(server, (frame) => received.push(frame), () => {}, {
+      WebSocketImpl: FakeWebSocket as never,
+    });
+    const ws = FakeWebSocket.instances[0];
+    ws.doOpen();
+    expect(parseSent(ws)).toContainEqual({ frame: "subscribe", scope: "server" });
+    // sub_ack（server scope）只登记 sub_id，不进回调
+    ws.receive({ frame: "sub_ack", sub_id: "sub_s1", scope: { server: true } });
+    ws.receive({ frame: "sessions_changed", action: "created", session_id: "cs_new" });
+    ws.receive({
+      frame: "opened_sessions_changed",
+      action: "registered",
+      session_id: "cs_new",
+      opened_at: "2026-11-08T03:00:00.000Z",
+    });
+    expect(received).toEqual([
+      { frame: "sessions_changed", action: "created", session_id: "cs_new" },
+      {
+        frame: "opened_sessions_changed",
+        action: "registered",
+        session_id: "cs_new",
+        opened_at: "2026-11-08T03:00:00.000Z",
+      },
+    ]);
+    unsubscribe();
+  });
+
+  it("退订发送 unsubscribe（带 sub_id）；引用计数归零且无会话订阅才关连接", () => {
+    const server = makeServer({ type: "none" });
+    const options = { WebSocketImpl: FakeWebSocket as never };
+    const first = subscribeServerEvents(server, () => {}, () => {}, options);
+    const second = subscribeServerEvents(server, () => {}, () => {}, options);
+    const ws = FakeWebSocket.instances[0];
+    ws.doOpen();
+    ws.receive({ frame: "sub_ack", sub_id: "sub_s1", scope: { server: true } });
+    expect(FakeWebSocket.instances).toHaveLength(1);
+
+    first();
+    expect(ws.closed).toBe(false);
+    second();
+    // 两条 sub（重连各补发一次 subscribe：首连 sendServerSubscribe + onopen 各一条）
+    expect(parseSent(ws).filter((frame) => (frame as { frame: string }).frame === "unsubscribe")).toHaveLength(1);
+    expect(ws.closed).toBe(true);
+    expect(connectionCount()).toBe(0);
+  });
+
+  it("服务器订阅维持连接常驻：会话订阅全部退订后连接不关闭", () => {
+    const server = makeServer({ type: "none" });
+    const options = { WebSocketImpl: FakeWebSocket as never };
+    const channel = subscribeSession(server, "cs_x", () => {}, options);
+    const unsubscribe = subscribeServerEvents(server, () => {}, () => {}, options);
+    const ws = FakeWebSocket.instances[0];
+    ws.doOpen();
+    channel.close();
+    // 还有服务器作用域订阅：连接保持
+    expect(ws.closed).toBe(false);
+    expect(connectionCount()).toBe(1);
+    unsubscribe();
+    expect(ws.closed).toBe(true);
+  });
+
+  it("断线重连后重发服务器订阅；onReconnected 只在断线恢复时触发一次", async () => {
+    vi.useFakeTimers();
+    const server = makeServer({ type: "none" });
+    const reconnected: number[] = [];
+    const unsubscribe = subscribeServerEvents(server, () => {}, () => reconnected.push(1), {
+      WebSocketImpl: FakeWebSocket as never,
+      backoffBaseMs: 100,
+      backoffMaxMs: 1000,
+    });
+    const first = FakeWebSocket.instances[0];
+    first.doOpen(); // 首连：不触发 onReconnected
+    first.doClose();
+
+    await vi.advanceTimersByTimeAsync(150);
+    const second = FakeWebSocket.instances[1];
+    second.doOpen();
+    expect(parseSent(second)).toContainEqual({ frame: "subscribe", scope: "server" });
+    expect(reconnected).toHaveLength(1);
+    unsubscribe();
   });
 });
