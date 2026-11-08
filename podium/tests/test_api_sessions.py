@@ -12,6 +12,7 @@ appending after deletion), and concurrent delete vs append mutual exclusion
 """
 
 import asyncio
+import json
 import os
 from dataclasses import replace
 
@@ -552,3 +553,129 @@ async def test_rename_session_created_via_api(podium_config) -> None:
                 assert resp.status == 200
                 assert (await resp.json())["title"] == "改名后的会话"
         assert (await pod.store.get_session(sid))["title"] == "改名后的会话"
+
+
+# ---- 会话列表变更通知帧（api.md §7 服务器作用域）----
+
+
+@pytest.mark.asyncio
+async def test_create_session_broadcasts_sessions_changed(podium_config) -> None:
+    """POST /api/sessions 成功 -> server 订阅者收到 sessions_changed(created) 帧，session_id 对得上。"""
+    from conftest import open_server_scope_ws, recv_ws_frame
+
+    async with running_podium(fake_config(podium_config)) as pod:
+        ws, ws_session = await open_server_scope_ws(pod)
+        try:
+            async with (
+                aiohttp.ClientSession() as session,
+                session.post(f"{pod.base_url}/api/sessions", json=create_body()) as resp,
+            ):
+                assert resp.status == 202
+                created = await resp.json()
+            frame = await recv_ws_frame(ws)
+            assert frame == {
+                "frame": "sessions_changed",
+                "action": "created",
+                "session_id": created["session_id"],
+            }
+        finally:
+            await ws.close()
+            await ws_session.close()
+
+
+@pytest.mark.asyncio
+async def test_delete_session_broadcasts_deleted_and_opened_removed(podium_config) -> None:
+    """DELETE 成功 -> sessions_changed(deleted)；会话在已打开清单中时追加 opened_sessions_changed(removed)。"""
+    from conftest import open_server_scope_ws, recv_ws_frame
+
+    async with running_podium(fake_config(podium_config)) as pod:
+        sid = await make_session(pod.store)
+        # sid_a 登记进清单（应多收到一条 removed）；sid 未登记（只有 deleted）
+        sid_a = await make_session(pod.store)
+        async with (
+            aiohttp.ClientSession() as http,
+            http.post(f"{pod.base_url}/api/opened-sessions", json={"session_id": sid_a}) as resp,
+        ):
+            assert resp.status == 200
+        ws, ws_session = await open_server_scope_ws(pod)
+        try:
+            async with aiohttp.ClientSession() as session:
+                async with session.delete(f"{pod.base_url}/api/sessions/{sid_a}") as resp:
+                    assert resp.status == 204
+                async with session.delete(f"{pod.base_url}/api/sessions/{sid}") as resp:
+                    assert resp.status == 204
+            frame = await recv_ws_frame(ws)
+            assert frame == {"frame": "sessions_changed", "action": "deleted", "session_id": sid_a}
+            frame = await recv_ws_frame(ws)
+            assert frame == {
+                "frame": "opened_sessions_changed",
+                "action": "removed",
+                "session_id": sid_a,
+            }
+            frame = await recv_ws_frame(ws)
+            assert frame == {"frame": "sessions_changed", "action": "deleted", "session_id": sid}
+            with pytest.raises(asyncio.TimeoutError):
+                await recv_ws_frame(ws, timeout=0.5)
+        finally:
+            await ws.close()
+            await ws_session.close()
+
+
+@pytest.mark.asyncio
+async def test_rename_session_broadcasts_session_title_user(podium_config) -> None:
+    """PATCH 改名成功 -> session_title 帧且 source="user"；标题值未变（含只差首尾空白）不发帧。"""
+    from conftest import open_server_scope_ws, recv_ws_frame
+
+    async with running_podium(fake_config(podium_config)) as pod:
+        sid = await make_session(pod.store)
+        ws, ws_session = await open_server_scope_ws(pod)
+        try:
+            async with aiohttp.ClientSession() as session:
+                async with session.patch(
+                    f"{pod.base_url}/api/sessions/{sid}", json={"title": "  新名字  "}
+                ) as resp:
+                    assert resp.status == 200
+                frame = await recv_ws_frame(ws)
+                assert frame == {
+                    "frame": "session_title",
+                    "session_id": sid,
+                    "title": "新名字",
+                    "source": "user",
+                }
+                # 标题值未变（去首尾空白后相同）-> 不发帧
+                async with session.patch(
+                    f"{pod.base_url}/api/sessions/{sid}", json={"title": "新名字"}
+                ) as resp:
+                    assert resp.status == 200
+                with pytest.raises(asyncio.TimeoutError):
+                    await recv_ws_frame(ws, timeout=0.5)
+        finally:
+            await ws.close()
+            await ws_session.close()
+
+
+@pytest.mark.asyncio
+async def test_session_scope_subscriber_receives_no_server_frames(podium_config) -> None:
+    """旧版客户端（只订阅 session 作用域）收不到服务器作用域帧（向后兼容）。"""
+    from conftest import recv_ws_frame
+
+    async with running_podium(fake_config(podium_config)) as pod:
+        sid = await make_session(pod.store)
+        session = aiohttp.ClientSession()
+        ws = await session.ws_connect(f"ws://127.0.0.1:{pod.port}/ws/client")
+        try:
+            await asyncio.wait_for(ws.receive(), timeout=5)  # hello
+            await ws.send_str(json.dumps({"frame": "subscribe", "session_id": sid}))
+            ack = await asyncio.wait_for(ws.receive(), timeout=5)
+            assert json.loads(ack.data)["scope"] == {"session_id": sid}
+            # 删除该会话：帧是服务器作用域，会话订阅者收不到
+            async with (
+                aiohttp.ClientSession() as http,
+                http.delete(f"{pod.base_url}/api/sessions/{sid}") as resp,
+            ):
+                assert resp.status == 204
+            with pytest.raises(asyncio.TimeoutError):
+                await recv_ws_frame(ws, timeout=0.5)
+        finally:
+            await ws.close()
+            await session.close()

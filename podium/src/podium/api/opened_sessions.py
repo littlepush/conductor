@@ -24,7 +24,7 @@ from __future__ import annotations
 from aiohttp import web
 
 from podium.api.errors import bad_request, not_found, parse_json_body
-from podium.appkeys import KEY_STORE
+from podium.appkeys import KEY_BUS, KEY_STORE
 from podium.ids import now_ts
 
 
@@ -45,11 +45,23 @@ async def post_opened_session(request: web.Request) -> web.Response:
         return bad_request("session_id 必填且为非空字符串")
     session_id = session_id.strip()
     store = request.app[KEY_STORE]
-    registered = await store.register_opened_session(session_id, now_ts())
+    registered, inserted = await store.register_opened_session(session_id, now_ts())
     if not registered:
         return not_found(f"会话不存在：{session_id}")
     items = {item["session_id"]: item["opened_at"] for item in await store.list_opened_sessions()}
-    return web.json_response({"session_id": session_id, "opened_at": items[session_id]})
+    opened_at = items[session_id]
+    # 清单变更通知（api.md §7 服务器作用域）：仅新登记才发帧；重复登记
+    # （INSERT OR IGNORE 未生效）不发
+    if inserted:
+        request.app[KEY_BUS].publish_server(
+            frame={
+                "frame": "opened_sessions_changed",
+                "action": "registered",
+                "session_id": session_id,
+                "opened_at": opened_at,
+            }
+        )
+    return web.json_response({"session_id": session_id, "opened_at": opened_at})
 
 
 async def delete_opened_session(request: web.Request) -> web.Response:
@@ -59,6 +71,10 @@ async def delete_opened_session(request: web.Request) -> web.Response:
     removed = await store.remove_opened_session(session_id)
     if not removed:
         return not_found(f"会话未在已打开清单中：{session_id}")
+    # 清单变更通知（api.md §7 服务器作用域）：移除实际生效（204）才发帧
+    request.app[KEY_BUS].publish_server(
+        frame={"frame": "opened_sessions_changed", "action": "removed", "session_id": session_id}
+    )
     return web.Response(status=204)
 
 

@@ -129,3 +129,93 @@ async def test_opened_sessions_cascade_on_session_delete(podium_config) -> None:
         # 登记随会话删除一并清理：再按 sid 移除 -> 404
         status, _ = await http_json("DELETE", f"{base}/{sid}")
         assert status == 404
+
+
+# ---- 清单变更通知帧（api.md §7 服务器作用域）----
+
+
+@pytest.mark.asyncio
+async def test_register_broadcasts_registered_frame(podium_config) -> None:
+    """POST 新登记 -> opened_sessions_changed(registered) 帧且带 opened_at；重复登记不发帧。"""
+    import asyncio
+
+    from conftest import open_server_scope_ws, recv_ws_frame
+
+    async with running_podium(fake_config(podium_config)) as pod:
+        base = f"{pod.base_url}/api/opened-sessions"
+        sid = await make_session(pod.store)
+        ws, ws_session = await open_server_scope_ws(pod)
+        try:
+            status, body = await http_json("POST", base, json={"session_id": sid})
+            assert status == 200
+            frame = await recv_ws_frame(ws)
+            assert frame == {
+                "frame": "opened_sessions_changed",
+                "action": "registered",
+                "session_id": sid,
+                "opened_at": body["opened_at"],
+            }
+            # 重复登记（INSERT OR IGNORE 未生效）-> 不发帧
+            status, body_again = await http_json("POST", base, json={"session_id": sid})
+            assert status == 200
+            with pytest.raises(asyncio.TimeoutError):
+                await recv_ws_frame(ws, timeout=0.5)
+        finally:
+            await ws.close()
+            await ws_session.close()
+
+
+@pytest.mark.asyncio
+async def test_remove_broadcasts_removed_frame(podium_config) -> None:
+    """DELETE 移除成功（204）-> opened_sessions_changed(removed) 帧；重复移除（404）不发帧。"""
+    import asyncio
+
+    from conftest import open_server_scope_ws, recv_ws_frame
+
+    async with running_podium(fake_config(podium_config)) as pod:
+        base = f"{pod.base_url}/api/opened-sessions"
+        sid = await make_session(pod.store)
+        ws, ws_session = await open_server_scope_ws(pod)
+        try:
+            # 先订阅再登记：收到 registered 帧
+            status, _ = await http_json("POST", base, json={"session_id": sid})
+            assert status == 200
+            frame = await recv_ws_frame(ws)
+            assert frame["action"] == "registered"
+            status, _ = await http_json("DELETE", f"{base}/{sid}")
+            assert status == 204
+            frame = await recv_ws_frame(ws)
+            assert frame == {
+                "frame": "opened_sessions_changed",
+                "action": "removed",
+                "session_id": sid,
+            }
+            # 重复移除 -> 404，不发帧
+            status, _ = await http_json("DELETE", f"{base}/{sid}")
+            assert status == 404
+            with pytest.raises(asyncio.TimeoutError):
+                await recv_ws_frame(ws, timeout=0.5)
+        finally:
+            await ws.close()
+            await ws_session.close()
+
+
+@pytest.mark.asyncio
+async def test_register_unknown_session_broadcasts_nothing(podium_config) -> None:
+    """会话不存在（404）不发帧。"""
+    import asyncio
+
+    from conftest import open_server_scope_ws, recv_ws_frame
+
+    async with running_podium(fake_config(podium_config)) as pod:
+        ws, ws_session = await open_server_scope_ws(pod)
+        try:
+            status, _ = await http_json(
+                "POST", f"{pod.base_url}/api/opened-sessions", json={"session_id": "cs_ghost"}
+            )
+            assert status == 404
+            with pytest.raises(asyncio.TimeoutError):
+                await recv_ws_frame(ws, timeout=0.5)
+        finally:
+            await ws.close()
+            await ws_session.close()

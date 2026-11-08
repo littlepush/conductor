@@ -461,20 +461,31 @@ class Store:
         ) as cursor:
             return [{"session_id": row[0], "opened_at": row[1]} for row in await cursor.fetchall()]
 
-    async def register_opened_session(self, session_id: str, opened_at: str) -> bool:
+    async def get_opened_session(self, session_id: str) -> dict[str, Any] | None:
+        """One registration of the opened list (None = not in the list)."""
+        async with self._conn.execute(
+            "SELECT session_id, opened_at FROM opened_sessions WHERE session_id = ?",
+            (session_id,),
+        ) as cursor:
+            row = await cursor.fetchone()
+        return {"session_id": row[0], "opened_at": row[1]} if row is not None else None
+
+    async def register_opened_session(self, session_id: str, opened_at: str) -> tuple[bool, bool]:
         """Register a session as opened (INSERT OR IGNORE: re-registering keeps the original opened_at, so the list order is only affected by the first open and removals).
 
-        Returns whether the session exists (False = the session does not exist,
-        for the upper layer to turn into 404).
+        Returns (whether the session exists, whether the INSERT actually took
+        effect). exists=False = the session does not exist (for the upper layer
+        to turn into 404); inserted=False = it was already registered and this
+        call was ignored (the upper layer skips the change notification frame).
         """
         if not await self.session_exists(session_id):
-            return False
-        await self._conn.execute(
+            return False, False
+        cursor = await self._conn.execute(
             "INSERT OR IGNORE INTO opened_sessions(session_id, opened_at) VALUES (?, ?)",
             (session_id, opened_at),
         )
         await self._commit()
-        return True
+        return True, cursor.rowcount > 0
 
     async def remove_opened_session(self, session_id: str) -> bool:
         """Remove a session from the opened list (the sidebar ×; the session itself stays).

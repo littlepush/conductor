@@ -9,6 +9,8 @@
 
 from __future__ import annotations
 
+import asyncio
+import json
 import logging
 import os
 import sys
@@ -21,6 +23,7 @@ from contextlib import asynccontextmanager
 from dataclasses import dataclass
 from typing import Any
 
+import aiohttp
 import pytest
 from aiohttp import web
 
@@ -186,3 +189,28 @@ def make_event(
         "provider": provider,
         "data": data,
     }
+
+
+async def recv_ws_frame(ws: aiohttp.ClientWebSocketResponse, timeout: float = 5.0) -> dict:
+    """Receive one JSON frame from a client WS (test helper; raises on timeout)."""
+    msg = await asyncio.wait_for(ws.receive(), timeout=timeout)
+    assert msg.type == aiohttp.WSMsgType.TEXT, f"expected a text frame, got {msg.type}"
+    return json.loads(msg.data)
+
+
+async def open_server_scope_ws(
+    pod,
+) -> tuple[aiohttp.ClientWebSocketResponse, aiohttp.ClientSession]:
+    """Open /ws/client, subscribe the server scope, and confirm the sub_ack (test helper).
+
+    Returns (ws, session); the caller closes both. Used by the list-change
+    notification frame tests (api.md §7).
+    """
+    session = aiohttp.ClientSession()
+    ws = await session.ws_connect(f"ws://127.0.0.1:{pod.port}/ws/client")
+    hello = await asyncio.wait_for(ws.receive(), timeout=5)
+    assert json.loads(hello.data)["frame"] == "hello"
+    await ws.send_str(json.dumps({"frame": "subscribe", "scope": "server"}))
+    ack = await asyncio.wait_for(ws.receive(), timeout=5)
+    assert json.loads(ack.data)["scope"] == {"server": True}
+    return ws, session

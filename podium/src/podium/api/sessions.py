@@ -25,7 +25,7 @@ from podium.api.serializers import (
     session_to_api,
     title_from_blocks,
 )
-from podium.appkeys import KEY_CONFIG, KEY_STORE, KEY_TURN_MANAGER
+from podium.appkeys import KEY_BUS, KEY_CONFIG, KEY_STORE, KEY_TURN_MANAGER
 from podium.ids import new_session_id, now_ts
 from podium.llm_title import schedule_session_title
 from podium.turn_manager import InvalidPromptBlock, OrchestrationPublishError, StagingFileMissing
@@ -110,6 +110,11 @@ async def create_session(request: web.Request) -> web.Response:
         logger.exception("记录 last_selected 失败（不影响本次创建）：session_id=%s", session_id)
     # 自建 LLM 端点生成会话标题（仅在第一次创建会话时；失败只影响标题，不影响本次请求）
     schedule_session_title(request.app, session_id=session_id, blocks=blocks)
+    # 会话列表变更通知（api.md §7 服务器作用域）：写库已生效后才发帧，客户端
+    # 收到后重拉列表；帧不带条目快照（乱序安全，见设计文档 §4.3）
+    request.app[KEY_BUS].publish_server(
+        frame={"frame": "sessions_changed", "action": "created", "session_id": session_id}
+    )
     return web.json_response(
         {"session_id": session_id, "turn_id": ctx.turn_id, "status": "pending"}, status=202
     )
@@ -171,9 +176,10 @@ async def rename_session(request: web.Request) -> web.Response:
     leading/trailing whitespace and ≤ 100 characters (400 bad_request); 404
     when the session does not exist. The response is 200, same shape as the
     session detail (including active_turn / last_turn_status /
-    last_turn_created_at / queued_count). No WS push — the
-    session list is fetched in a refresh mode, and multi-window sync relies on
-    refetching the list. A manual rename marks the session title_source='user':
+    last_turn_created_at / queued_count). After the rename lands, the
+    session_title frame is broadcast with source="user" (api.md §7) so other
+    clients refresh the title in real time; an unchanged title sends no frame.
+    A manual rename marks the session title_source='user':
     later agent-side title updates (the baton session_title event) no longer
     override it (see Store.apply_provider_title).
     """
@@ -190,6 +196,8 @@ async def rename_session(request: web.Request) -> web.Response:
     if len(title) > MAX_SESSION_TITLE_LENGTH:
         return bad_request(f"title 长度不能超过 {MAX_SESSION_TITLE_LENGTH} 字符")
     store = request.app[KEY_STORE]
+    # 改名前的旧标题：用于「标题值未变不发帧」（与 session_title 帧既有幂等口径一致）
+    old_row = await store.get_session(session_id)
     if not await store.rename_session(session_id, title):
         return not_found(f"session 不存在：{session_id}")
     row = await store.get_session(session_id)
@@ -198,6 +206,17 @@ async def rename_session(request: web.Request) -> web.Response:
     last_turn_status = await store.get_last_turn_status(session_id)
     last_turn_created_at = await store.get_last_turn_created_at(session_id)
     waiting_human = bool(active) and await store.turn_is_waiting_human(active["turn_id"])
+    # 手动改名广播（api.md §7）：沿用 session_title 帧形态，source 扩展 "user"；
+    # 标题值未变不发帧（幂等口径与 provider / llm 来源一致）
+    if old_row is not None and old_row["title"] != title:
+        request.app[KEY_BUS].publish_server(
+            frame={
+                "frame": "session_title",
+                "session_id": session_id,
+                "title": title,
+                "source": "user",
+            }
+        )
     return web.json_response(
         session_to_api(
             row,
@@ -214,6 +233,9 @@ async def delete_session(request: web.Request) -> web.Response:
     """DELETE /api/sessions/{sid}: cascade hard delete (shares the lock with publishing, D13).
 
     With an in-flight turn -> 409 session_busy (cancel it before deleting); not found -> 404.
+    After the cascade lands, the sessions_changed (deleted) frame is broadcast
+    (api.md §7); when the session was in the opened list, the
+    opened_sessions_changed (removed) frame goes out with it.
     """
     session_id = request.match_info["session_id"]
     store = request.app[KEY_STORE]
@@ -229,12 +251,28 @@ async def delete_session(request: web.Request) -> web.Response:
                 "session_busy",
                 f"session 有在途 turn（{active['turn_id']}），先取消再删除",
             )
+        # 删除前先读登记：级联会一并清掉 opened_sessions 行，帧要区分「只是删
+        # 会话」与「清单条目也跟着消失」（api.md §7）
+        opened_row = await store.get_opened_session(session_id)
         await store.delete_session_cascade(session_id)
         # The queued rows are gone with the cascade deletion; clear the preempt preferred mark of the session at the same time (a memory-state leftover)
         turn_manager.queue_manager.clear_preferred(session_id)
         # W11 cascade deletion: the session's upload directory (uploads/sessions/<sid>/) is removed together
         UploadStore(Path(request.app[KEY_CONFIG].home) / "uploads").remove_session_uploads(
             session_id
+        )
+    # 会话列表变更通知（api.md §7 服务器作用域）：级联已生效后才发帧；会话在
+    # 已打开清单中时，清单移除帧一并发出
+    request.app[KEY_BUS].publish_server(
+        frame={"frame": "sessions_changed", "action": "deleted", "session_id": session_id}
+    )
+    if opened_row is not None:
+        request.app[KEY_BUS].publish_server(
+            frame={
+                "frame": "opened_sessions_changed",
+                "action": "removed",
+                "session_id": session_id,
+            }
         )
     return web.Response(status=204)
 
