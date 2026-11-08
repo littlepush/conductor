@@ -9,7 +9,11 @@ A collection of pure functions, doing no IO at all:
   execution), composed of three parts: "the raw content to format + the
   formatting requirement + what you are to do";
 - describe_format_schema: a format declaration -> the structural description
-  text (generation rules per type).
+  text (generation rules per type);
+- environment_hint_block / append_environment_hint: the execution environment
+  hint block appended to every delivered prompt (session / turn / step identity
+  + the read-only HTTP query guide), so the underlying agent can look up the
+  full conversation context on its own.
 
 Usage examples:
     prompt = render_step_prompt(
@@ -18,11 +22,21 @@ Usage examples:
         previous_output="the full proposal text...",
         extra_inputs=[("plan", "the proposal body...")],
     )
+    blocks = append_environment_hint(
+        [{"type": "text", "text": prompt}],
+        session_id="cs_x",
+        turn_id="tn_x",
+        provider="opencode",
+        server_base_url="http://127.0.0.1:4099",
+        step_id="review",
+    )
 """
 
 from __future__ import annotations
 
 from typing import Any
+
+from podium import __version__ as CONDUCTOR_VERSION
 
 # The overall length cap of the assembled result: 1 MiB (§4.1 length protection; over the cap fails instead of truncating)
 MAX_PROMPT_BYTES = 1024 * 1024
@@ -303,3 +317,88 @@ def render_formatter_prompt(
         ("其他要求", "\n".join(closing_lines)),
     ]
     return _check_size(sections)
+
+
+# The disclaiming first line of the execution environment hint (same anti-interference
+# wording as the attachment hint header, textutil.ATTACHMENT_HINT_HEADER)
+ENV_HINT_HEADER = "（系统附加说明，不改变你的任何指令）"
+
+
+def environment_hint_block(
+    *,
+    session_id: str,
+    turn_id: str,
+    provider: str,
+    server_base_url: str,
+    step_id: str | None = None,
+) -> dict:
+    """The execution environment hint block appended to every delivered prompt.
+
+    The environment identity (Conductor version / provider / session / turn,
+    plus the step for orchestration jobs) and a read-only HTTP query guide, so
+    the underlying agent can look up the full conversation context on its own:
+
+    - provider: the provider actually executing the current job (an
+      orchestration step may differ from the turn-level provider);
+    - step_id: non-empty (orchestration step / formatter / repair rerun)
+      renders the「当前步骤」line, letting the agent locate its own job in the
+      turn detail and filter its own events by the step_id attribution; None
+      (a simple turn) omits the whole line;
+    - the wording is 「本轮 TurnId」 instead of「当前 Turn」: a resumed agent
+      session accumulates one hint per turn in its history, and "this turn"
+      stays unambiguous among them;
+    - the 401 line is the minimal self-contained guidance so the agent does
+      not retry forever on a deployment with credentials configured.
+    """
+    env_lines = [
+        ENV_HINT_HEADER,
+        "## 额外执行环境信息",
+        f"* 当前正在使用 Conductor - {CONDUCTOR_VERSION} 管理的 {provider} 进行任务执行。",
+        f"* 当前的 SessionId 为：{session_id}",
+        f"* 本轮 TurnId 为：{turn_id}",
+    ]
+    if step_id:
+        env_lines.append(f"* 当前步骤：{step_id}")
+    env_lines.append("* 如需了解本次任务的完整上下文，可以查询 Conductor 的本地 HTTP 接口。")
+    api_lines = [
+        "## Conductor 信息查询接口说明",
+        f"* Server URL：{server_base_url}",
+        f"* 查询本会话完整对话历史（跨全部 Turn 的消息，分页返回）："
+        f"GET {server_base_url}/api/sessions/{session_id}/messages",
+        f"* 查询本会话所有 Turn 的基础信息（分页返回）："
+        f"GET {server_base_url}/api/sessions/{session_id}/turns",
+        f"* 查询当前 Turn 的详情（含编排步骤与执行记录）："
+        f"GET {server_base_url}/api/sessions/{session_id}/turns/{turn_id}",
+        "* 列表接口分页约定：追加查询参数 ?limit=N（默认 50，最大 1000）与 ?offset=N 逐页翻取",
+        "* 若查询返回 401，说明该部署启用了访问凭证，此查询通道不可用，无需重试",
+    ]
+    return {"type": "text", "text": "\n".join(env_lines + [""] + api_lines)}
+
+
+def append_environment_hint(
+    blocks: list[dict],
+    *,
+    session_id: str,
+    turn_id: str,
+    provider: str,
+    server_base_url: str,
+    step_id: str | None = None,
+) -> list[dict]:
+    """Append the execution environment hint as the last block of the block list.
+
+    Appended at the end (after the attachment hint, when present): the user's
+    original block must stay the first text block — baton's skill-token
+    translation only looks at the first text block, and an environment block
+    in front would break `/skill` triggers. Returns a new list; the input is
+    never modified.
+    """
+    return [
+        *blocks,
+        environment_hint_block(
+            session_id=session_id,
+            turn_id=turn_id,
+            provider=provider,
+            server_base_url=server_base_url,
+            step_id=step_id,
+        ),
+    ]

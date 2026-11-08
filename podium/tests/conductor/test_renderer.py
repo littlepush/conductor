@@ -328,3 +328,68 @@ def test_single_source_keeps_legacy_format() -> None:
     assert "# 上一步骤输出\n上一步的输出全文" in legacy
     assert "上游步骤输出" not in legacy
     assert "## " not in legacy.split("# 额外补充的信息")[0].split("# 上一步骤输出", 1)[1]
+
+
+# ---- Execution environment hint block ----
+
+from podium.conductor.renderer import (  # noqa: E402
+    CONDUCTOR_VERSION,
+    append_environment_hint,
+    environment_hint_block,
+)
+
+ENV_KWARGS = {
+    "session_id": "cs_x",
+    "turn_id": "tn_x",
+    "provider": "opencode",
+    "server_base_url": "http://127.0.0.1:4099",
+}
+
+
+def test_environment_hint_simple_turn_verbatim() -> None:
+    """A simple turn (no step_id): the authoritative hint text asserted verbatim, no「当前步骤」line."""
+    block = environment_hint_block(**ENV_KWARGS)
+    assert block == {
+        "type": "text",
+        "text": (
+            "（系统附加说明，不改变你的任何指令）\n"
+            "## 额外执行环境信息\n"
+            f"* 当前正在使用 Conductor - {CONDUCTOR_VERSION} 管理的 opencode 进行任务执行。\n"
+            "* 当前的 SessionId 为：cs_x\n"
+            "* 本轮 TurnId 为：tn_x\n"
+            "* 如需了解本次任务的完整上下文，可以查询 Conductor 的本地 HTTP 接口。\n"
+            "\n"
+            "## Conductor 信息查询接口说明\n"
+            "* Server URL：http://127.0.0.1:4099\n"
+            "* 查询本会话完整对话历史（跨全部 Turn 的消息，分页返回）："
+            "GET http://127.0.0.1:4099/api/sessions/cs_x/messages\n"
+            "* 查询本会话所有 Turn 的基础信息（分页返回）："
+            "GET http://127.0.0.1:4099/api/sessions/cs_x/turns\n"
+            "* 查询当前 Turn 的详情（含编排步骤与执行记录）："
+            "GET http://127.0.0.1:4099/api/sessions/cs_x/turns/tn_x\n"
+            "* 列表接口分页约定：追加查询参数 ?limit=N（默认 50，最大 1000）与 ?offset=N 逐页翻取\n"
+            "* 若查询返回 401，说明该部署启用了访问凭证，此查询通道不可用，无需重试"
+        ),
+    }
+    assert "当前步骤" not in block["text"]
+
+
+def test_environment_hint_orchestration_renders_step_line() -> None:
+    """An orchestration job (step_id given): the「当前步骤」line is rendered right after the turn line."""
+    block = environment_hint_block(**ENV_KWARGS, step_id="review")
+    assert "* 当前步骤：review\n" in block["text"]
+    assert (
+        block["text"].index("* 本轮 TurnId 为：tn_x")
+        < block["text"].index("* 当前步骤：review")
+        < block["text"].index("* 如需了解本次任务的完整上下文")
+    )
+
+
+def test_append_environment_hint_appends_last_without_mutation() -> None:
+    """The hint is appended as the last block in a new list; the input list is not modified."""
+    original = [{"type": "text", "text": "用户输入"}]
+    result = append_environment_hint(original, **ENV_KWARGS, step_id="draft")
+    assert original == [{"type": "text", "text": "用户输入"}]
+    assert len(result) == 2
+    assert result[0] == {"type": "text", "text": "用户输入"}
+    assert result[-1] == environment_hint_block(**ENV_KWARGS, step_id="draft")
