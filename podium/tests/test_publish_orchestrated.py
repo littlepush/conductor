@@ -211,7 +211,11 @@ async def test_step_model_human_rejected(podium_config, tmp_path) -> None:
         template = {
             **TEMPLATE,
             "steps": {
-                "a": {"provider": "fake", "config": "做 A", "outputs": [{"name": "out", "format": "origin"}]},
+                "a": {
+                    "provider": "fake",
+                    "config": "做 A",
+                    "outputs": [{"name": "out", "format": "origin"}],
+                },
                 "h": {"type": "human", "config": "等人工", "model": "acme/x"},
             },
             "transitions": [

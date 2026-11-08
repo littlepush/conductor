@@ -1826,8 +1826,7 @@ class Store:
     ) -> None:
         """Insert a template row (a duplicate name is rejected by the primary key constraint, the caller checks duplicates first)."""
         await self._conn.execute(
-            "INSERT INTO templates(name, body_json, created_at, updated_at)"
-            " VALUES (?, ?, ?, ?)",
+            "INSERT INTO templates(name, body_json, created_at, updated_at) VALUES (?, ?, ?, ?)",
             (name, body_json, created_at, updated_at),
         )
         await self._commit()
@@ -1848,9 +1847,7 @@ class Store:
             rows = await cursor.fetchall()
         return [_row_to_dict(row, cursor) for row in rows], total
 
-    async def update_template(
-        self, *, name: str, body_json: str, updated_at: str
-    ) -> bool:
+    async def update_template(self, *, name: str, body_json: str, updated_at: str) -> bool:
         """Overwrite-update a template (False when the row does not exist)."""
         cursor = await self._conn.execute(
             "UPDATE templates SET body_json = ?, updated_at = ? WHERE name = ?",

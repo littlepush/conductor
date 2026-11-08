@@ -68,7 +68,7 @@ async def create_template(request: web.Request) -> web.Response:
     try:
         await store.insert_template(
             name=name,
-                body_json=json.dumps(body, ensure_ascii=False),
+            body_json=json.dumps(body, ensure_ascii=False),
             created_at=ts,
             updated_at=ts,
         )
