@@ -52,6 +52,13 @@ interface OpenedSessionsState {
   register: (serverId: string, sid: string) => void;
   /** 从清单移除（侧栏 × / 服务器删除联动）：先移本地再异步通知服务端 */
   remove: (serverId: string, sid: string) => void;
+  /**
+   * 仅移除本地条目，不调服务端 API（2026-11-08 多端实时同步）：另一端删除
+   * 会话时本端立即从侧栏移除（服务器作用域通知帧驱动，api.md §7），避免
+   * 残留条目被点击后 404。清单最终以服务端为准（refreshOpenedSessionsFor /
+   * 启动全量拉取对齐）。
+   */
+  dropLocal: (serverId: string, sid: string) => void;
   /** 删除服务器联动：该服务器全部条目移除（纯本地动作，清单本身留在服务端） */
   removeServer: (serverId: string) => void;
 }
@@ -123,6 +130,15 @@ export const useOpenedSessionsStore = create<OpenedSessionsState>((set, get) => 
     }
     set({ items: next });
   },
+
+  dropLocal: (serverId, sid) => {
+    const key = itemKey(serverId, sid);
+    const next = get().items.filter((item) => itemKey(item.serverId, item.sid) !== key);
+    if (next.length === get().items.length) {
+      return;
+    }
+    set({ items: next });
+  },
 }));
 
 /**
@@ -149,4 +165,34 @@ export async function refreshOpenedSessions(): Promise<void> {
   useOpenedSessionsStore.setState({
     items: sortByOpenedAtDesc(results.flatMap((items) => items ?? [])),
   });
+}
+
+/**
+ * 按服务器拉取已打开清单并只重建该服务器的条目（api.md §4.6 / §7，2026-11-08
+ * 多端实时同步）：服务器作用域通知帧驱动，多服务器场景下一台服务器来一帧
+ * 不应整体重建其他服务器的清单。拉取失败保持现状，下一次成功拉取再对齐；
+ * 服务器已从清单删除时连带清掉它的全部条目（与 removeServer 同语义）。
+ */
+export async function refreshOpenedSessionsFor(serverId: string): Promise<void> {
+  const server = findServer(serverId);
+  if (!server) {
+    useOpenedSessionsStore.getState().removeServer(serverId);
+    return;
+  }
+  try {
+    const data = await listOpenedSessions(server);
+    const items = data.items.map((item) => ({
+      serverId: server.id,
+      sid: item.session_id,
+      openedAt: item.opened_at,
+    }));
+    useOpenedSessionsStore.setState({
+      items: sortByOpenedAtDesc([
+        ...useOpenedSessionsStore.getState().items.filter((item) => item.serverId !== serverId),
+        ...items,
+      ]),
+    });
+  } catch {
+    // 拉取失败（离线等）：保持现状
+  }
 }

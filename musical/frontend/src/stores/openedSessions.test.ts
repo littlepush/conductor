@@ -12,7 +12,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { listOpenedSessions, registerOpenedSession, removeOpenedSession } from "../lib/api/openedSessions";
 import type { OpenedSessionEntry } from "../lib/api/openedSessions";
 import type { ServerEntry } from "../lib/api/types";
-import { refreshOpenedSessions, useOpenedSessionsStore } from "./openedSessions";
+import { refreshOpenedSessions, refreshOpenedSessionsFor, useOpenedSessionsStore } from "./openedSessions";
 import { useServersStore } from "./servers";
 
 vi.mock("../lib/api/openedSessions");
@@ -173,5 +173,58 @@ describe("refreshOpenedSessions（启动全量拉取）", () => {
     await Promise.resolve();
     await Promise.resolve();
     expect(items().map((item) => item.sid)).toEqual(["cs_1"]);
+  });
+});
+
+describe("dropLocal 与按服务器刷新（2026-11-08 多端实时同步）", () => {
+  it("dropLocal 只移除本地条目，不调服务端 API（区别于 remove）", () => {
+    useOpenedSessionsStore.setState({
+      items: [
+        { serverId: "srv_a", sid: "cs_1", openedAt: "2026-11-04T10:00:01.000Z" },
+        { serverId: "srv_b", sid: "cs_2", openedAt: "2026-11-04T10:00:02.000Z" },
+      ],
+    });
+    useOpenedSessionsStore.getState().dropLocal("srv_a", "cs_1");
+    expect(items()).toEqual([{ serverId: "srv_b", sid: "cs_2", openedAt: "2026-11-04T10:00:02.000Z" }]);
+    // 未登记条目的 dropLocal 是安全空操作
+    useOpenedSessionsStore.getState().dropLocal("srv_a", "cs_404");
+    expect(items()).toHaveLength(1);
+    expect(vi.mocked(removeOpenedSession)).not.toHaveBeenCalled();
+  });
+
+  it("refreshOpenedSessionsFor 只重建该服务器的条目，其他服务器条目保持", async () => {
+    vi.mocked(listOpenedSessions).mockResolvedValue({
+      items: [{ session_id: "cs_9", opened_at: "2026-11-04T11:00:00.000Z" }],
+      total: 1,
+    });
+    useOpenedSessionsStore.setState({
+      items: [
+        { serverId: "srv_a", sid: "cs_old_a", openedAt: "2026-11-04T09:00:00.000Z" },
+        { serverId: "srv_b", sid: "cs_keep", openedAt: "2026-11-04T10:00:00.000Z" },
+      ],
+    });
+    await refreshOpenedSessionsFor("srv_a");
+    // srv_a 被服务端响应重建（cs_old_a 消失、cs_9 进入）；srv_b 原样保留；
+    // 整体仍按 openedAt 倒序（11:00 在 10:00 之前）
+    expect(items()).toEqual([
+      { serverId: "srv_a", sid: "cs_9", openedAt: "2026-11-04T11:00:00.000Z" },
+      { serverId: "srv_b", sid: "cs_keep", openedAt: "2026-11-04T10:00:00.000Z" },
+    ]);
+    expect(vi.mocked(listOpenedSessions)).toHaveBeenCalledWith(SERVER_A);
+  });
+
+  it("refreshOpenedSessionsFor 拉取失败保持现状", async () => {
+    vi.mocked(listOpenedSessions).mockRejectedValue(new Error("offline"));
+    const before = items();
+    await refreshOpenedSessionsFor("srv_a");
+    expect(items()).toEqual(before);
+  });
+
+  it("refreshOpenedSessionsFor 服务器已从清单删除时清掉其全部条目", async () => {
+    useOpenedSessionsStore.setState({
+      items: [{ serverId: "srv_ghost", sid: "cs_g", openedAt: "2026-11-04T10:00:00.000Z" }],
+    });
+    await refreshOpenedSessionsFor("srv_ghost");
+    expect(items()).toEqual([]);
   });
 });

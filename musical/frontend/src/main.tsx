@@ -3,6 +3,7 @@ import { createRoot } from "react-dom/client";
 import { RouterProvider } from "react-router";
 
 import { AppProviders } from "./app/providers";
+import { installServerEventSync } from "./app/serverEventSync";
 import { installServerRemovalSync } from "./app/serverRemovalSync";
 import { applyTokenBootstrap } from "./app/tokenBootstrap";
 import { installSessionRouteSync } from "./app/sessionRouteSync";
@@ -40,6 +41,9 @@ installSessionRouteSync(router);
 void refreshOpenedSessions();
 // 渲染前注册服务器删除联动：清单里消失的服务器 → 其全部实例关闭（方案 §4.3）
 installServerRemovalSync();
+// 渲染前注册会话列表实时同步（api.md §7 服务器作用域通知帧）：任一端新建 /
+// 删除会话、清单登记 / 移除、改名，其他端侧栏秒级跟上
+installServerEventSync();
 // DEV 构建暴露控制台句柄，供数据层手动冒烟（不进生产产物）
 if (import.meta.env.DEV) {
   installDevConsole();
