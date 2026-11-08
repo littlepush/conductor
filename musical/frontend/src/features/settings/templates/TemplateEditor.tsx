@@ -56,10 +56,10 @@ import styles from "./TemplateEditor.module.css";
 // END / FAILED 终态伪节点、网格底、缩放控件、小地图）+ 右侧 STEP INSPECTOR +
 // 底部状态栏（steps / transitions 计数 + 客户端图校验）。
 // 数据流：模板体 → model.parseTemplateBody 成草稿；编辑全部作用在草稿上；
-// SAVE 序列化回 DSL 走 api.md §11（新建 POST / 覆盖 PUT version 自增）。
+// SAVE 序列化回 DSL 走 api.md §11（新建 POST / 覆盖 PUT）。
 
 export interface CanvasFixtureState {
-  /** 载入的模板（含 body 全文与 version）。 */
+  /** 载入的模板（含 body 全文）。 */
   template: Template;
   /** 画布节点位置（复刻定稿图）。 */
   positions: Record<string, { x: number; y: number }>;
@@ -125,12 +125,10 @@ function TemplateEditorBody({ server, routeName, source, metadata, fixture }: Te
   // （React 推荐的派生重置模式），不用 effect——避免级联渲染 lint 违例。
   // fixture 态由路由壳保证加载完成后再挂载（fx.kind === "loading" 返回 null），
   // 所以初始 state 可以直接消费 fixture。
-  const sourceKey = `${server.id}:${routeName}:${source.kind}:${source.kind === "template" ? `${source.template.name}@${source.template.version}` : "new"}`;
+  // 来源变化信号用 updated_at（模板版本号已删除，Issue #82）
+  const sourceKey = `${server.id}:${routeName}:${source.kind}:${source.kind === "template" ? `${source.template.name}@${source.template.updated_at}` : "new"}`;
   const [draft, setDraft] = useState<TemplateDraft>(() =>
     source.kind === "template" ? parseTemplateBody(source.template.body) : newTemplateDraft(),
-  );
-  const [savedVersion, setSavedVersion] = useState<number | null>(() =>
-    source.kind === "template" ? source.template.version : null,
   );
   const [dirty, setDirty] = useState(() => fixture?.dirty ?? false);
   const [selectedStep, setSelectedStep] = useState<string | null>(() => fixture?.selectedStep ?? null);
@@ -159,7 +157,6 @@ function TemplateEditorBody({ server, routeName, source, metadata, fixture }: Te
     setPrevSourceKey(sourceKey);
     const nextDraft = source.kind === "template" ? parseTemplateBody(source.template.body) : newTemplateDraft();
     setDraft(nextDraft);
-    setSavedVersion(source.kind === "template" ? source.template.version : null);
     const stored = isNew ? null : loadTemplateLayout(server.id, routeName);
     setPositions(fixture?.positions ?? stored?.positions ?? autoLayout(nextDraft));
     setEdgeHandles(stored?.handles ?? {});
@@ -456,7 +453,6 @@ function TemplateEditorBody({ server, routeName, source, metadata, fixture }: Te
         return;
       }
       const updated = await updateTemplate(server, routeName, body);
-      setSavedVersion(updated.version);
       setDirty(false);
       queryClient.setQueryData(queryKeys.template(server.id, routeName), updated);
       await queryClient.invalidateQueries({ queryKey: queryKeys.templates(server.id) });
@@ -488,11 +484,7 @@ function TemplateEditorBody({ server, routeName, source, metadata, fixture }: Te
           <span className={styles.titleSep}>/</span>
           <span className={styles.titleName}>{draft.name || "unnamed"}</span>
         </button>
-        {dirty ? (
-          <span className={styles.unsaved}>● unsaved</span>
-        ) : (
-          savedVersion !== null && <span className={styles.version}>· v{savedVersion}</span>
-        )}
+        {dirty && <span className={styles.unsaved}>● unsaved</span>}
         <span className={styles.spacer} />
         {/* 单一入口（Issue #78）：类型在检查面板的 Type 里随时可改，新建时不
             再区分 Agent / Human 两项，点击直接落一个 agent 步骤 */}

@@ -193,7 +193,6 @@ async def test_updated_at_refreshes_on_orchestrated_publish_and_terminal(
             sid = await make_session(pod.store)
             await pod.store.insert_template(
                 name="t-one",
-                version=1,
                 body_json=json.dumps(TEMPLATE_ONE, ensure_ascii=False),
                 created_at=now_ts(),
                 updated_at=now_ts(),

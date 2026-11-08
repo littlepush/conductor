@@ -105,7 +105,6 @@ async def make_turn(
         created_at=now_ts(),
         mode="orchestrated",
         template_name=(template or {}).get("name"),
-        template_version=(template or {}).get("version"),
         template_json=json.dumps(template, ensure_ascii=False) if template else None,
         resumed_from=resumed_from,
     )

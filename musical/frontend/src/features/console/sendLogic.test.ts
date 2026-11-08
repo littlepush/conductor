@@ -309,7 +309,7 @@ describe("sanitizeLastSelected（服务端上次选择记忆的有效性检查�
   }
 
   function makeTemplate(name: string): Template {
-    return { name, version: 1, body: {}, created_at: "2026-11-07T00:00:00.000Z", updated_at: "2026-11-07T00:00:00.000Z", warnings: [] };
+    return { name, body: {}, created_at: "2026-11-07T00:00:00.000Z", updated_at: "2026-11-07T00:00:00.000Z", warnings: [] };
   }
 
   function makeMemory(patch: Partial<LastSelected> = {}): LastSelected {

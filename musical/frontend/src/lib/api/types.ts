@@ -93,6 +93,7 @@ export interface Turn {
   /** 已废弃标注：迁移期保留，模式区分由编排标识承载 */
   mode: string;
   template_name: string | null;
+  /** 已废弃（Issue #82）：模板版本号已删除，podium 旧库列保留为占位，恒 null */
   template_version: number | null;
   response: string | null;
   resumed_from: string | null;
@@ -260,7 +261,7 @@ export interface QueueItem {
   model: string | null;
   workdir: string;
   prompt: PromptBlock[];
-  conductor_template: { name: string; version: number } | null;
+  conductor_template: { name: string } | null;
   preferred: boolean;
 }
 
@@ -353,7 +354,6 @@ export interface MetadataEnvelope {
 /** 模板响应（api.md §11：创建 / 读取 / 更新同构；body 为模板 DSL 全文）。 */
 export interface Template {
   name: string;
-  version: number;
   body: Record<string, unknown>;
   created_at: string;
   updated_at: string;

@@ -126,7 +126,7 @@ S2 与 S3 顶栏同一规格（高 50、bg-panel + 下边线）：Logo 组（`C 
 | 控件 | 去向 · 结果 |
 | --- | --- |
 | ← back | 页面：S3.2 模板列表 |
-| SAVE | 动作：PUT /api/templates/{name}，version 自增 |
+| SAVE | 动作：PUT /api/templates/{name}（模板版本号已删除，2026-11-09 Issue #82，顶栏不再显示 · vN） |
 | + ADD STEP | 拖拽：顶栏按钮出浮层下拉（Agent Step / Human Step，只有两种节点） |
 | 顶栏模板名 | 弹层：打开模板级设置抽屉（entry / deliverables / final_response / limits / on_abnormal_exit / formatter），解剖见 S3.3.1 右栏 |
 | 步骤节点 | 状态：选中，右侧栏显示 STEP INSPECTOR（BASIC / I/O / ADVANCED / ROUTES 四个页签，human 步骤隐藏 ADVANCED）；页头显示步骤名；删除按钮固定在面板底部 footer 通栏，任意页签可见。字段全集见 S3.3.1（agent）/ S3.3.2（human 差异）；列表、enum 编辑器五态见 S3.3.3 |

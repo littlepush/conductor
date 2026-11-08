@@ -1,6 +1,6 @@
 """Template CRUD API tests (design doc §4.5 / §8.2 / api.md "templates" section).
 
-Covers: create (version=1), duplicate name 409, read, 404, update with auto-incrementing version,
+Covers: create, duplicate name 409, read, 404, update,
 delete, list pagination, unified 400 template_invalid on validation failure, 400 on an illegal request body.
 """
 
@@ -35,12 +35,11 @@ async def request_json(method: str, url: str, **kwargs) -> tuple[int, dict]:
 async def test_template_crud_roundtrip(podium_config) -> None:
     async with running_podium(podium_config) as pod:
         base = f"{pod.base_url}/api/templates"
-        # create (the server owns version; a version in the request body is ignored)
-        status, created = await request_json("POST", base, json={**VALID_BODY, "version": 99})
+        # create（服务端不再有版本号语义，请求体里的 version 按普通内容忽略，Issue #82）
+        status, created = await request_json("POST", base, json=VALID_BODY)
         assert status == 201
-        assert created["version"] == 1
         assert created["body"]["entry"] == "a"
-        assert "version" not in created["body"] or created["body"]["version"] == 1
+        assert "version" not in created
         # duplicate name 409
         status, dup = await request_json("POST", base, json=VALID_BODY)
         assert status == 409
@@ -49,7 +48,7 @@ async def test_template_crud_roundtrip(podium_config) -> None:
         status, got = await request_json("GET", f"{base}/demo")
         assert status == 200
         assert got == created
-        # update: version auto-increments
+        # update
         updated_body = {
             **VALID_BODY,
             "steps": {
@@ -62,7 +61,6 @@ async def test_template_crud_roundtrip(podium_config) -> None:
         }
         status, updated = await request_json("PUT", f"{base}/demo", json=updated_body)
         assert status == 200
-        assert updated["version"] == 2
         assert updated["body"]["steps"]["a"]["config"] == "改过的指令"
         # updating a template that does not exist answers 404
         status, _ = await request_json("PUT", f"{base}/ghost", json=updated_body)

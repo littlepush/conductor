@@ -1,9 +1,9 @@
 """The template CRUD endpoints (design doc §4.5 / §8.2; the "templates" section of api.md).
 
 - GET    /api/templates: the template list (paginated, sorted by name);
-- POST   /api/templates: create a template (version=1; a duplicate name 409 template_exists);
+- POST   /api/templates: create a template (a duplicate name 409 template_exists);
 - GET    /api/templates/{name}: read one template (404 when absent);
-- PUT    /api/templates/{name}: overwrite update (version incremented; 404 when absent);
+- PUT    /api/templates/{name}: overwrite update (404 when absent);
 - DELETE /api/templates/{name}: delete a template (404 when absent).
 
 The template body goes through the full static validation of
@@ -31,17 +31,15 @@ from podium.ids import now_ts
 
 
 def _serialize(row: dict) -> dict:
-    """The template row -> the response body (body_json parsed back to an object; version written back into the body).
+    """The template row -> the response body (body_json parsed back to an object).
 
     warnings: the hint-level branch exit check (T2 fan-out, §4.2.5 item 7) — it
     does not block creating / updating; it is returned with the response to
     guide the author to converge the branch exits.
     """
     body = json.loads(row["body_json"])
-    body["version"] = row["version"]
     return {
         "name": row["name"],
-        "version": row["version"],
         "body": body,
         "created_at": row["created_at"],
         "updated_at": row["updated_at"],
@@ -58,7 +56,7 @@ async def list_templates(request: web.Request) -> web.Response:
 
 
 async def create_template(request: web.Request) -> web.Response:
-    """POST /api/templates: create a template (version=1, the name taken from the request body)."""
+    """POST /api/templates: create a template (the name taken from the request body)."""
     body = await parse_body(request)
     if isinstance(body, web.Response):
         return body
@@ -70,8 +68,7 @@ async def create_template(request: web.Request) -> web.Response:
     try:
         await store.insert_template(
             name=name,
-            version=1,
-            body_json=json.dumps(body, ensure_ascii=False),
+                body_json=json.dumps(body, ensure_ascii=False),
             created_at=ts,
             updated_at=ts,
         )
@@ -92,7 +89,7 @@ async def get_template(request: web.Request) -> web.Response:
 
 
 async def update_template(request: web.Request) -> web.Response:
-    """PUT /api/templates/{name}: overwrite update (version incremented; 404 when absent)."""
+    """PUT /api/templates/{name}: overwrite update (404 when absent)."""
     name = request.match_info["name"]
     store = request.app[KEY_STORE]
     row = await store.get_template(name)
@@ -103,7 +100,6 @@ async def update_template(request: web.Request) -> web.Response:
         return body
     await store.update_template(
         name=name,
-        version=row["version"] + 1,
         body_json=json.dumps(body, ensure_ascii=False),
         updated_at=now_ts(),
     )
@@ -123,9 +119,7 @@ async def parse_body(request: web.Request, *, default_name: str | None = None):
     """Parse and validate the request body; returns a dict or an error Response.
 
     name handling: when the request body lacks name, default_name (the PUT path
-    name) fills it in; when both are present they must match. version is a
-    server-managed field: any version in the request body is ignored (the
-    serialized response writes back the column value).
+    name) fills it in; when both are present they must match.
     """
     body = await parse_json_body(request)
     if body is None:
@@ -138,7 +132,6 @@ async def parse_body(request: web.Request, *, default_name: str | None = None):
         return error_response(400, "template_invalid", "name 必须是非空字符串")
     elif default_name is not None and body["name"] != default_name:
         return bad_request(f"请求体 name 与路径不一致：{body['name']!r} != {default_name!r}")
-    body.pop("version", None)
     try:
         validate_template(body)
     except TemplateInvalid as exc:

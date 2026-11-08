@@ -597,7 +597,7 @@ const FIXTURE_S2_METADATA: import("../lib/api/types").MetadataEnvelope = {
 const FIXTURE_S2_TEMPLATES: import("../lib/api/types").Template[] = [
   {
     name: "dev-pipeline",
-    version: 3,
+    
     body: {},
     created_at: "2026-10-20T09:00:00",
     updated_at: "2026-10-25T14:00:00",
@@ -1258,7 +1258,7 @@ const FIXTURES: Record<FixtureName, () => FixtureEntry<unknown>> = {
         items: [
           {
             name: "dev-pipeline",
-            version: 3,
+            
             body: { ...FIXTURE_DEV_PIPELINE_BODY },
             created_at: "2026-10-20T09:00:00",
             updated_at: "2026-10-25T14:02:00",
@@ -1266,7 +1266,6 @@ const FIXTURES: Record<FixtureName, () => FixtureEntry<unknown>> = {
           },
           {
             name: "code-review",
-            version: 2,
             body: { ...FIXTURE_CODE_REVIEW_BODY },
             created_at: "2026-10-22T10:30:00",
             updated_at: "2026-10-24T18:40:00",
@@ -1274,7 +1273,7 @@ const FIXTURES: Record<FixtureName, () => FixtureEntry<unknown>> = {
           },
           {
             name: "free-judge",
-            version: 1,
+            
             body: { ...FIXTURE_FREE_JUDGE_BODY },
             created_at: "2026-10-21T09:00:00",
             updated_at: "2026-10-22T09:15:00",
@@ -1282,7 +1281,7 @@ const FIXTURES: Record<FixtureName, () => FixtureEntry<unknown>> = {
           },
           {
             name: "demo",
-            version: 1,
+            
             body: { ...FIXTURE_DEMO_BODY },
             created_at: "2026-10-20T16:00:00",
             updated_at: "2026-10-20T16:03:00",
@@ -1301,7 +1300,7 @@ const FIXTURES: Record<FixtureName, () => FixtureEntry<unknown>> = {
       canvas: {
         template: {
           name: "dev-pipeline",
-          version: 3,
+          
           body: { ...FIXTURE_DEV_PIPELINE_BODY },
           created_at: "2026-10-20T09:00:00",
           updated_at: "2026-10-25T14:02:00",

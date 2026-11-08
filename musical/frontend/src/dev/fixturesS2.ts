@@ -50,7 +50,7 @@ function makeTurn(overrides: Partial<Turn>): Turn {
     open_tool_calls: null,
     mode: "",
     template_name: "dev-pipeline",
-    template_version: 3,
+    template_version: null,
     response: null,
     resumed_from: null,
     wait_kind: null,
@@ -251,7 +251,7 @@ function queueItem(id: string, text: string, withAttachment: boolean): QueueItem
         : []),
       { type: "text", text },
     ],
-    conductor_template: { name: "dev-pipeline", version: 3 },
+    conductor_template: { name: "dev-pipeline" },
     preferred: false,
   };
 }
@@ -511,7 +511,7 @@ const S25_TURN1 = makeTurnTimeline({
     started_at: "2026-10-25T13:00:00Z",
     finished_at: "2026-10-25T13:00:42Z",
     template_name: "dev-pipeline",
-    template_version: 3,
+    template_version: null,
   }),
   // 显式收起 = 手动折叠演示（S2.5 折叠态；G21 后默认全部展开，这里的折叠
   // 对应用户点行头的手动折叠，fixture 直接种子该态）

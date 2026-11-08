@@ -193,7 +193,6 @@ async def test_orchestrated_finalize_triggers_drain(podium_config) -> None:
         body = dict(TEMPLATE, name="queued-orch")
         await pod.store.insert_template(
             name="queued-orch",
-            version=2,
             body_json=json.dumps(body, ensure_ascii=False),
             created_at="t",
             updated_at="t",
@@ -203,7 +202,6 @@ async def test_orchestrated_finalize_triggers_drain(podium_config) -> None:
             sid,
             "排队编排任务",
             template_name="queued-orch",
-            template_version=2,
             template_json=json.dumps(body, ensure_ascii=False),
         )
         install_runner(pod, {"a": "OUT", "b": "完成"})  # noqa: SLF001 - test wiring
@@ -219,7 +217,6 @@ async def test_orchestrated_finalize_triggers_drain(podium_config) -> None:
         queued_turn = await eventually(lambda: find_turn_by_prompt(pod.store, sid, "排队编排任务"))
         assert queued_turn["mode"] == "orchestrated"
         assert queued_turn["template_name"] == "queued-orch"
-        assert queued_turn["template_version"] == 2
         row = await wait_turn_terminal(pod.store, queued_turn["turn_id"])
         assert row["status"] == "completed"
         # The queue is drained
@@ -543,7 +540,6 @@ async def test_enqueue_resolves_provider_default_and_fails_fast(podium_config) -
         }
         await pod.store.insert_template(
             name="no-provider",
-            version=1,
             body_json=json.dumps(body),
             created_at="t",
             updated_at="t",

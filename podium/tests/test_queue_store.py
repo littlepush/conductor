@@ -178,7 +178,6 @@ def test_queued_task_to_api() -> None:
         "workdir": "/w",
         "prompt_json": '[{"type": "text", "text": "再补充一个常见问题章节"}]',
         "template_name": "demo",
-        "template_version": 3,
         "template_json": "{}",
         "created_at": "2026-10-25T08:30:12.345Z",
     }
@@ -193,7 +192,7 @@ def test_queued_task_to_api() -> None:
         "model": "acme/big-one",
         "workdir": "/w",
         "prompt": [{"type": "text", "text": "再补充一个常见问题章节"}],
-        "conductor_template": {"name": "demo", "version": 3},
+        "conductor_template": {"name": "demo"},
     }
-    simple_row = dict(orchestration_row, template_name=None, template_version=None)
+    simple_row = dict(orchestration_row, template_name=None)
     assert queued_task_to_api(simple_row)["conductor_template"] is None

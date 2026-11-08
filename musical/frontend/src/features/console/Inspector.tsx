@@ -441,7 +441,7 @@ function InspectorBody() {
     }
     const templates = fixtureTemplates ?? templatesQuery.data?.items ?? [];
     const found = templates.find((item) => item.name === draft.template);
-    return found ? `${found.name} v${found.version}` : draft.template;
+    return found ? found.name : (draft.template ?? null);
   })();
 
   // ---------- 空白草稿面板（S2.4 定稿形态） ----------

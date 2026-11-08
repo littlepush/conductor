@@ -105,7 +105,6 @@ class QueueManager:
             prompt_blocks=prompt_blocks,
             created_at=now_ts(),
             template_name=template_row["name"] if template_row else None,
-            template_version=template_row["version"] if template_row else None,
             template_json=template_row["body_json"] if template_row else None,
         )
         row = await self._store.get_queued_task(queue_id)
@@ -211,7 +210,6 @@ class QueueManager:
         if item["template_name"] is not None:
             template_row = {
                 "name": item["template_name"],
-                "version": item["template_version"],
                 "body_json": item["template_json"],
             }
             return await self._manager._publish_orchestrated_locked(

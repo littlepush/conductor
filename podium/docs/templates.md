@@ -447,7 +447,7 @@ spawn 进程——引擎执行到该步骤时 job 进入 `waiting_human` 等待�
 
 ### 7.4 编排切换桥接（C6 已交付）
 
-**编排标识** = 模板名 + 版本 + 本 turn 解析出的 entry 步骤 provider。糖化
+**编排标识** = 模板名 + 本 turn 解析出的 entry 步骤 provider（版本号成分已随模板版本号删除移除，musical Issue #82——模板覆盖更新后编排标识不变，不再触发桥接）。糖化
 single（无 `conductor_template` 的普通对话）实现为隐式单步模板，标识特例 =
 `__single__:<provider>`（不对接口暴露，仅作内部标识）。
 

@@ -270,7 +270,6 @@ async def open_orchestrated_job_turn(pod, session_id: str, template: dict, step_
         created_at=now,
         mode="orchestrated",
         template_name=template.get("name", "t"),
-        template_version=1,
         template_json=json.dumps(template, ensure_ascii=False),
     )
     await pod.store.insert_job(

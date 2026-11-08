@@ -60,7 +60,6 @@ def _turn_row(**overrides) -> dict:
         "status": "completed",
         "mode": "single",
         "template_name": None,
-        "template_version": None,
         "template_json": None,
         "usage_json": None,
         "open_tool_calls_json": None,

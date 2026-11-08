@@ -586,7 +586,6 @@ class Store:
         thought_level: str | None = None,
         model: str | None = None,
         template_name: str | None = None,
-        template_version: int | None = None,
         template_json: str | None = None,
     ) -> None:
         """Insert a queued-task row (before dequeue it is not a turn and produces no messages).
@@ -599,8 +598,8 @@ class Store:
         """
         await self._conn.execute(
             "INSERT INTO queued_tasks(queue_id, session_id, provider, agent, thought_level,"
-            " model, workdir, prompt_json, template_name, template_version, template_json, created_at)"
-            " VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+            " model, workdir, prompt_json, template_name, template_json, created_at)"
+            " VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
             (
                 queue_id,
                 session_id,
@@ -611,7 +610,6 @@ class Store:
                 workdir,
                 json.dumps(prompt_blocks, ensure_ascii=False),
                 template_name,
-                template_version,
                 template_json,
                 created_at,
             ),
@@ -771,7 +769,6 @@ class Store:
         model: str | None = None,
         mode: str = "single",
         template_name: str | None = None,
-        template_version: int | None = None,
         template_json: str | None = None,
         resumed_from: str | None = None,
     ) -> None:
@@ -787,8 +784,8 @@ class Store:
         """
         await self._conn.execute(
             "INSERT INTO turns(turn_id, session_id, provider, agent, thought_level, model, workdir,"
-            " prompt_json, prompt_summary, status, created_at, mode, template_name, template_version,"
-            " template_json, resumed_from) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+            " prompt_json, prompt_summary, status, created_at, mode, template_name,"
+            " template_json, resumed_from) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
             (
                 turn_id,
                 session_id,
@@ -803,7 +800,6 @@ class Store:
                 created_at,
                 mode,
                 template_name,
-                template_version,
                 template_json,
                 resumed_from,
             ),
@@ -1826,13 +1822,13 @@ class Store:
     # ---- templates (orchestration definitions; the database is the authoritative source; §4.5 / §7) ----
 
     async def insert_template(
-        self, *, name: str, version: int, body_json: str, created_at: str, updated_at: str
+        self, *, name: str, body_json: str, created_at: str, updated_at: str
     ) -> None:
-        """Insert a template row (version=1 at creation; a duplicate name is rejected by the primary key constraint, the caller checks duplicates first)."""
+        """Insert a template row (a duplicate name is rejected by the primary key constraint, the caller checks duplicates first)."""
         await self._conn.execute(
-            "INSERT INTO templates(name, version, body_json, created_at, updated_at)"
-            " VALUES (?, ?, ?, ?, ?)",
-            (name, version, body_json, created_at, updated_at),
+            "INSERT INTO templates(name, body_json, created_at, updated_at)"
+            " VALUES (?, ?, ?, ?)",
+            (name, body_json, created_at, updated_at),
         )
         await self._commit()
 
@@ -1853,12 +1849,12 @@ class Store:
         return [_row_to_dict(row, cursor) for row in rows], total
 
     async def update_template(
-        self, *, name: str, version: int, body_json: str, updated_at: str
+        self, *, name: str, body_json: str, updated_at: str
     ) -> bool:
-        """Overwrite-update a template (the version increment is passed in by the caller; False when the row does not exist)."""
+        """Overwrite-update a template (False when the row does not exist)."""
         cursor = await self._conn.execute(
-            "UPDATE templates SET version = ?, body_json = ?, updated_at = ? WHERE name = ?",
-            (version, body_json, updated_at, name),
+            "UPDATE templates SET body_json = ?, updated_at = ? WHERE name = ?",
+            (body_json, updated_at, name),
         )
         await self._commit()
         return bool(cursor.rowcount)

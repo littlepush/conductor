@@ -179,7 +179,7 @@ def queued_task_to_api(row: dict[str, Any]) -> dict[str, Any]:
 
     prompt_json is parsed as the block array (the data source for the
     frontend to refill the input box); the template only exposes the snapshot
-    identity conductor_template = {name, version} (the template body is not
+    identity conductor_template = {name} (the template body is not
     exposed, same reading as the turn detail), null for simple tasks.
     """
     return {
@@ -193,8 +193,6 @@ def queued_task_to_api(row: dict[str, Any]) -> dict[str, Any]:
         "workdir": row["workdir"],
         "prompt": json.loads(row["prompt_json"]),
         "conductor_template": (
-            {"name": row["template_name"], "version": row["template_version"]}
-            if row["template_name"] is not None
-            else None
+            {"name": row["template_name"]} if row["template_name"] is not None else None
         ),
     }

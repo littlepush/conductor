@@ -442,16 +442,15 @@ class TurnManager:
 
     @staticmethod
     def turn_identity(row) -> str:
-        """The orchestration identity of a turn = template name + version + entry-step provider (§4.11.3).
+        """The orchestration identity of a turn = template name + entry-step provider (§4.11.3;
+        the version component was removed together with the template version number, Issue #82).
 
         The identity special case of a sugared single = `__single__:<provider>`
-        (name is always __single__, version 0, only as an identity, never lands
-        in the templates table).
+        (only as an identity, never lands in the templates table).
         """
         if row["mode"] == "orchestrated":
             name = row["template_name"] or ""
-            version = row["template_version"]
-            return f"{name}:{version}:{row['provider']}"
+            return f"{name}:{row['provider']}"
         return f"__single__:{row['provider']}"
 
     def bridge_payload_for(self, prev_row) -> dict | None:
@@ -735,7 +734,6 @@ class TurnManager:
         # The previous turn (for the bridge decision and the continuation decision; must be read before inserting this turn)
         prev = await self._store.get_last_turn(session_id)
         body: dict = json.loads(template_row["body_json"])
-        body["version"] = template_row["version"]
         # The entry-step provider resolution (§4.5: falls back to the publish default, and a 400 when still missing)
         entry_provider = (
             (body.get("steps") or {}).get(body.get("entry"), {}).get("provider")
@@ -759,7 +757,6 @@ class TurnManager:
             created_at=now,
             mode="orchestrated",
             template_name=template_row["name"],
-            template_version=template_row["version"],
             template_json=json.dumps(body, ensure_ascii=False),
             # Continuation chain: points at the previous link turn (NULL = not a continuation turn)
             resumed_from=prev["turn_id"] if resume_plan is not None else None,
@@ -794,7 +791,7 @@ class TurnManager:
         handle = OrchestrationHandle()
         bridge = None
         if prev is not None:
-            this_identity = f"{template_row['name']}:{template_row['version']}:{entry_provider}"
+            this_identity = f"{template_row['name']}:{entry_provider}"
             if self.turn_identity(prev) != this_identity:
                 bridge = self.bridge_payload_for(prev)
         placeholder = ActiveTurn(

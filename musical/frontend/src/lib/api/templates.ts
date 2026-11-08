@@ -1,4 +1,4 @@
-// api.md §11 模板 CRUD：编排工作流的声明式定义，版本由服务端管理（创建 version=1，
+// api.md §11 模板 CRUD：编排工作流的声明式定义（2026-11-09 删除版本号语义，Issue #82，
 // 每次覆盖更新自增）；创建 / 更新 / 读取的响应带 warnings 列表（T2 分流交付）。
 
 import { get, request, send } from "./request";
@@ -27,7 +27,7 @@ export function getTemplate(server: ServerEntry, name: string): Promise<Template
   return get<Template>(server, `/api/templates/${encodeURIComponent(name)}`);
 }
 
-/** PUT /api/templates/{name}：覆盖更新（version 自增；请求体里的 version 字段被忽略）。 */
+/** PUT /api/templates/{name}：覆盖更新。 */
 export function updateTemplate(server: ServerEntry, name: string, body: Record<string, unknown>): Promise<Template> {
   return send<Template>(server, "PUT", `/api/templates/${encodeURIComponent(name)}`, body);
 }

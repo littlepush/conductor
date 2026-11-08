@@ -434,7 +434,6 @@ async def test_resume_after_restart_incomplete(podium_config, tmp_path) -> None:
         # Simulate the in-database state after restart recovery: the turn and the job are marked incomplete
         template_row = await pod.store.get_template("resume-pipeline")
         body = json.loads(template_row["body_json"])
-        body["version"] = template_row["version"]
         old_turn = "t_restart"
         await pod.store.insert_turn(
             turn_id=old_turn,
@@ -448,7 +447,6 @@ async def test_resume_after_restart_incomplete(podium_config, tmp_path) -> None:
             created_at="2026-10-21T00:00:00.000Z",
             mode="orchestrated",
             template_name=template_row["name"],
-            template_version=template_row["version"],
             template_json=json.dumps(body, ensure_ascii=False),
         )
         old_job = "j_restart"
@@ -702,7 +700,6 @@ async def test_missing_extra_key_is_omitted_on_resume(podium_config, tmp_path) -
         # Construct the previous turn: the flow stops at b (b's job failed), but the artifact plan was never written
         template_row = await pod.store.get_template("key-pipeline")
         body = json.loads(template_row["body_json"])
-        body["version"] = template_row["version"]
         old_turn = "t_nokey"
         await pod.store.insert_turn(
             turn_id=old_turn,
@@ -716,7 +713,6 @@ async def test_missing_extra_key_is_omitted_on_resume(podium_config, tmp_path) -
             created_at="2026-10-21T00:00:00.000Z",
             mode="orchestrated",
             template_name=template_row["name"],
-            template_version=template_row["version"],
             template_json=json.dumps(body, ensure_ascii=False),
         )
         old_job = "j_nokey"

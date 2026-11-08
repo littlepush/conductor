@@ -2,7 +2,7 @@
 
 | 项目 | 内容 |
 | --- | --- |
-| 文档状态 | 定稿（**podium API 的唯一权威源**，自 S6 起接替设计文档 §8）；2026-10-17 更新：发布参数新增 `thought_level`（W5）；2026-10-26 更新：会话内任务排队队列（queued tasks，§4.2h）——**破坏性变更：忙时 POST turns 由 409 改为 202 入队**；2026-10-26 更新：新增会话重命名 `PATCH /api/sessions/{sid}`（§4.3），并约定 `sessions.updated_at` 口径（最近任务活动时间，重命名不刷新）；2026-10-26 更新：会话列表项新增 `active_turn`（在途 turn 快照，§4.3，G2）；2026-10-27 更新：新增服务器终端通道 `WS /ws/terminal`（§16，G9）；2026-10-29 更新：会话对象（列表与详情同口径）新增 `last_turn_status`（该会话最新 turn 的状态，§4.3，Issue #12）；2026-10-31 更新：§12 同步 musical 独立成包——podium.spec 内嵌机制移除，sys.path 探测只剩开发工作区与 wheel 安装两种形态；2026-11-03 更新：会话列表 `GET /api/sessions` 新增 `?q=` 服务端全局搜索（title / session_id 子串匹配，§4.3）；同日更新：删除会话不再回收统计——统计列先归档进 `stats_*_archive`（schema v10，§4.4 / §14.1）；2026-11-04 更新：新增已打开会话清单 `GET/POST/DELETE /api/opened-sessions`（§4.6，schema v11）——侧栏「已打开」清单跟服务端走，任何浏览器连到本 podium 看到同一份清单；2026-11-06 更新：会话标题动态更新——baton 新事件 `session_title` 落库 + §7 新增 `S→C session_title` 专用帧（会话作用域，标题实际变更才发）；sessions 表新增 `title_source`（schema v12：derived / user / provider），手动改名置 `user`、此后 agent 侧标题不再覆盖（§4.3）；同日更新：会话对象（列表与详情同口径）新增 `last_turn_created_at`（该会话最新一条 turn 的发布时刻，turn 结束不刷新，§4.3）——Web 界面侧栏按它做「最后输入时间」排序；2026-11-06 更新：新会话标题可选由自建 LLM 端点生成（配置文件 `$PODIUM_HOME/llm.json`，每次创建会话时重新读取，改完即对下一个新会话生效、无需重启，§4.1）；`title_source` 新增 `llm` 取值与到达顺序口径——provider 标题为主：provider 先到则 LLM 结果丢弃、LLM 先到则 provider 后到仍覆盖（§4.3）；§7 `session_title` 帧的 `source` 增加 `llm`；2026-11-07 更新：新增新建会话的上次选择记忆 `GET /api/last-selected`（§4.7，schema v15）——`POST /api/sessions` 成功时自动记录 provider / agent / thought_level / model / conductor_template，任何浏览器连到本 podium 看到同一份记忆 |2026-11-08 更新：会话对象（列表与详情同口径）新增 `waiting_human`（在途 turn 有 waiting_human 的 step job 时为 true，§4.3）——等待人工是 job 级状态、turn 行在等待期间保持 running，状态列读不出等待；前端侧栏等待圆环以它为服务端读数；2026-11-08 更新：多端会话列表实时同步——/ws/client 新增服务器作用域订阅（subscribe 三选一，`scope:"server"`）与 `sessions_changed` / `opened_sessions_changed` 两个 S→C 通知帧（§7）；手动改名成功后补发 `session_title` 帧（source 增加 `user` 取值，§4.3）；已打开清单的登记 / 移除广播 `opened_sessions_changed` 帧（§4.6）；2026-11-09 更新：所有下发给 agent 的 prompt 末尾统一隐式追加执行环境信息块（session / turn /（编排 job）步骤标识 + 只读 HTTP 查询引导，无开关，§10.5）；formatter job 的 `prompt_json` 由纯文本对齐为下发块列表 JSON（§10.5 存储口径） |
+| 文档状态 | 定稿（**podium API 的唯一权威源**，自 S6 起接替设计文档 §8）；2026-10-17 更新：发布参数新增 `thought_level`（W5）；2026-10-26 更新：会话内任务排队队列（queued tasks，§4.2h）——**破坏性变更：忙时 POST turns 由 409 改为 202 入队**；2026-10-26 更新：新增会话重命名 `PATCH /api/sessions/{sid}`（§4.3），并约定 `sessions.updated_at` 口径（最近任务活动时间，重命名不刷新）；2026-10-26 更新：会话列表项新增 `active_turn`（在途 turn 快照，§4.3，G2）；2026-10-27 更新：新增服务器终端通道 `WS /ws/terminal`（§16，G9）；2026-10-29 更新：会话对象（列表与详情同口径）新增 `last_turn_status`（该会话最新 turn 的状态，§4.3，Issue #12）；2026-10-31 更新：§12 同步 musical 独立成包——podium.spec 内嵌机制移除，sys.path 探测只剩开发工作区与 wheel 安装两种形态；2026-11-03 更新：会话列表 `GET /api/sessions` 新增 `?q=` 服务端全局搜索（title / session_id 子串匹配，§4.3）；同日更新：删除会话不再回收统计——统计列先归档进 `stats_*_archive`（schema v10，§4.4 / §14.1）；2026-11-04 更新：新增已打开会话清单 `GET/POST/DELETE /api/opened-sessions`（§4.6，schema v11）——侧栏「已打开」清单跟服务端走，任何浏览器连到本 podium 看到同一份清单；2026-11-06 更新：会话标题动态更新——baton 新事件 `session_title` 落库 + §7 新增 `S→C session_title` 专用帧（会话作用域，标题实际变更才发）；sessions 表新增 `title_source`（schema v12：derived / user / provider），手动改名置 `user`、此后 agent 侧标题不再覆盖（§4.3）；同日更新：会话对象（列表与详情同口径）新增 `last_turn_created_at`（该会话最新一条 turn 的发布时刻，turn 结束不刷新，§4.3）——Web 界面侧栏按它做「最后输入时间」排序；2026-11-06 更新：新会话标题可选由自建 LLM 端点生成（配置文件 `$PODIUM_HOME/llm.json`，每次创建会话时重新读取，改完即对下一个新会话生效、无需重启，§4.1）；`title_source` 新增 `llm` 取值与到达顺序口径——provider 标题为主：provider 先到则 LLM 结果丢弃、LLM 先到则 provider 后到仍覆盖（§4.3）；§7 `session_title` 帧的 `source` 增加 `llm`；2026-11-07 更新：新增新建会话的上次选择记忆 `GET /api/last-selected`（§4.7，schema v15）——`POST /api/sessions` 成功时自动记录 provider / agent / thought_level / model / conductor_template，任何浏览器连到本 podium 看到同一份记忆 |2026-11-08 更新：会话对象（列表与详情同口径）新增 `waiting_human`（在途 turn 有 waiting_human 的 step job 时为 true，§4.3）——等待人工是 job 级状态、turn 行在等待期间保持 running，状态列读不出等待；前端侧栏等待圆环以它为服务端读数；2026-11-08 更新：多端会话列表实时同步——/ws/client 新增服务器作用域订阅（subscribe 三选一，`scope:"server"`）与 `sessions_changed` / `opened_sessions_changed` 两个 S→C 通知帧（§7）；手动改名成功后补发 `session_title` 帧（source 增加 `user` 取值，§4.3）；已打开清单的登记 / 移除广播 `opened_sessions_changed` 帧（§4.6）；2026-11-09 更新：所有下发给 agent 的 prompt 末尾统一隐式追加执行环境信息块（session / turn /（编排 job）步骤标识 + 只读 HTTP 查询引导，无开关，§10.5）；formatter job 的 `prompt_json` 由纯文本对齐为下发块列表 JSON（§10.5 存储口径） ；| 文档状态 | 定稿（**podium API 的唯一权威源**，自 S6 起接替设计文档 §8）；2026-10-17 更新：发布参数新增 `thought_level`（W5）；2026-10-26 更新：会话内任务排队队列（queued tasks，§4.2h）——**破坏性变更：忙时 POST turns 由 409 改为 202 入队**；2026-10-26 更新：新增会话重命名 `PATCH /api/sessions/{sid}`（§4.3），并约定 `sessions.updated_at` 口径（最近任务活动时间，重命名不刷新）；2026-10-26 更新：会话列表项新增 `active_turn`（在途 turn 快照，§4.3，G2）；2026-10-27 更新：新增服务器终端通道 `WS /ws/terminal`（§16，G9）；2026-10-29 更新：会话对象（列表与详情同口径）新增 `last_turn_status`（该会话最新 turn 的状态，§4.3，Issue #12）；2026-10-31 更新：§12 同步 musical 独立成包——podium.spec 内嵌机制移除，sys.path 探测只剩开发工作区与 wheel 安装两种形态；2026-11-03 更新：会话列表 `GET /api/sessions` 新增 `?q=` 服务端全局搜索（title / session_id 子串匹配，§4.3）；同日更新：删除会话不再回收统计——统计列先归档进 `stats_*_archive`（schema v10，§4.4 / §14.1）；2026-11-04 更新：新增已打开会话清单 `GET/POST/DELETE /api/opened-sessions`（§4.6，schema v11）——侧栏「已打开」清单跟服务端走，任何浏览器连到本 podium 看到同一份清单；2026-11-06 更新：会话标题动态更新——baton 新事件 `session_title` 落库 + §7 新增 `S→C session_title` 专用帧（会话作用域，标题实际变更才发）；sessions 表新增 `title_source`（schema v12：derived / user / provider），手动改名置 `user`、此后 agent 侧标题不再覆盖（§4.3）；同日更新：会话对象（列表与详情同口径）新增 `last_turn_created_at`（该会话最新一条 turn 的发布时刻，turn 结束不刷新，§4.3）——Web 界面侧栏按它做「最后输入时间」排序；2026-11-06 更新：新会话标题可选由自建 LLM 端点生成（配置文件 `$PODIUM_HOME/llm.json`，每次创建会话时重新读取，改完即对下一个新会话生效、无需重启，§4.1）；`title_source` 新增 `llm` 取值与到达顺序口径——provider 标题为主：provider 先到则 LLM 结果丢弃、LLM 先到则 provider 后到仍覆盖（§4.3）；§7 `session_title` 帧的 `source` 增加 `llm`；2026-11-07 更新：新增新建会话的上次选择记忆 `GET /api/last-selected`（§4.7，schema v15）——`POST /api/sessions` 成功时自动记录 provider / agent / thought_level / model / conductor_template，任何浏览器连到本 podium 看到同一份记忆 |2026-11-08 更新：会话对象（列表与详情同口径）新增 `waiting_human`（在途 turn 有 waiting_human 的 step job 时为 true，§4.3）——等待人工是 job 级状态、turn 行在等待期间保持 running，状态列读不出等待；前端侧栏等待圆环以它为服务端读数；2026-11-08 更新：多端会话列表实时同步——/ws/client 新增服务器作用域订阅（subscribe 三选一，`scope:"server"`）与 `sessions_changed` / `opened_sessions_changed` 两个 S→C 通知帧（§7）；手动改名成功后补发 `session_title` 帧（source 增加 `user` 取值，§4.3）；已打开清单的登记 / 移除广播 `opened_sessions_changed` 帧（§4.6） |；2026-11-09 更新：**删除模板版本号**（musical Issue #82）——不做模板版本切换 / 历史变更记录，version 没有消费方：模板对象与全部 CRUD 响应不再含 `version`（§11），编排 turn 快照标识 `conductor_template` 简化为 `{name}`（§4.2），编排身份改为模板名 + entry provider（§4.11.3，模板覆盖更新后不再触发桥接、对话槽位自然续接），schema v17 迁移删除 templates.version 列（turns / jobs / queued_tasks 的 template_version 列保留为废弃占位，不再读写） | |
 | 基地址 | `http://<host>:<port>`，默认 `0.0.0.0:4099` |
 | 时间 | 全部 ISO 8601 UTC 毫秒（`2026-10-16T08:30:12.345Z`） |
 
@@ -151,7 +151,7 @@ GET /api/sessions/{sid}/turns?mode=orchestrated # 按模式过滤：single | orc
 | 字段 | 说明 |
 | --- | --- |
 | `mode` | `single` / `orchestrated`（**已废弃标注**：迁移期保留，最终移除——模式区分由编排标识承载） |
-| `template_name` / `template_version` | 编排 turn 的模板快照标识（simple turn 实现为糖化隐式模板 `__single__:<provider>`，仅作内部标识，不对接口暴露） |
+| `template_name` | 编排 turn 的模板快照标识（simple turn 实现为糖化隐式模板 `__single__:<provider>`，仅作内部标识，不对接口暴露；`template_version` 随版本号删除废弃，列保留为占位） |
 | `provider` | C6 收敛：全部 turn 统一记录 entry 步骤解析出的 provider（编排 turn 不再为 null） |
 | `response` | 终态回复（C3）：成功终态按模板 `final_response` 规则计算（缺省 = 最后执行的 step 输出；`{"artifact": key}` = 该产物 content）；失败 / 取消 / 中断终态为 `null` |
 | `stop_reason` | turn 结束的原因；`human_request` 是 podium 自己的判定值（agent 提问后按 terminate 收尾，见 templates.md §8.2），agent 自己上报的 stop_reason 是另一个来源；等待期间为空 |
@@ -366,14 +366,14 @@ item 形态（`GET …/queue` 的元素）：
   "model": null,
   "workdir": "/path/to/project",
   "prompt": [{"type": "text", "text": "再补充一个常见问题章节"}],
-  "conductor_template": {"name": "demo", "version": 3},
+  "conductor_template": {"name": "demo"},
   "preferred": false
 }
 ```
 
 - `prompt`：完整块数组（用户原始输入，回填输入框的数据源）；
 - `model`：解析后的模型（单一任务；编排任务为 null——入队冻结，出队不重解析，Issue #21）；
-- `conductor_template`：编排任务为快照标识 `{name, version}`（模板本体不外露；
+- `conductor_template`：编排任务为快照标识 `{name}`（模板本体不外露；
   入队时冻结，出队不重读 templates 表——模板删除 / 改版不影响已排队任务），
   简单任务为 null；
 - `preferred`：是否被「立刻执行」选中（忙时抢占标记，仅查询与帧中呈现）。
@@ -793,10 +793,10 @@ HTTP 接口自助回查完整对话上下文。baton 对该块纯透传，报告
 ## 11. 模板 CRUD（编排工作流，C0）
 
 模板是编排工作流的声明式定义（步骤 + 转移规则 + 产物声明），数据库为唯一权威
-来源，版本由服务端管理：创建时 version=1，每次覆盖更新自增。模板 DSL 的完整
-字段表与静态校验规则见 `docs/templates.md`（权威来源）。创建 / 更新时做全量
-静态校验，违例返回 `400 template_invalid`（message 为全部违例说明，以「；」分隔）。
-请求体里的 `version` 字段一律忽略。
+来源。模板 DSL 的完整字段表与静态校验规则见 `docs/templates.md`（权威来源）。
+创建 / 更新时做全量静态校验，违例返回 `400 template_invalid`（message 为全部
+违例说明，以「；」分隔）。不做版本切换 / 历史变更记录，模板对象不含 `version`
+（2026-11-09 删除，musical Issue #82）。
 
 创建 / 更新 / 读取模板的响应带 `warnings` 列表（T2 分流交付）：提示级分支
 出口检查的结果，**不阻断**创建 / 更新——分流目标的可达子图中存在"声明了
@@ -816,7 +816,7 @@ Content-Type: application/json
  "transitions": [{"from": "a", "when": {"status": "completed"}, "to": null}]}
 ```
 
-- 201 → `{"name": "demo", "version": 1, "body": {…}, "created_at": "…", "updated_at": "…"}`
+- 201 → `{"name": "demo", "body": {…}, "created_at": "…", "updated_at": "…"}`
 - 400 → `template_invalid`（请求体非对象 / 缺 name / 校验违例）
 - 409 → `template_exists`（重名；更新走 PUT）
 
@@ -832,7 +832,7 @@ GET /api/templates?limit=50&offset=0
 
 ```
 GET    /api/templates/{name}   # 200 / 404 not_found
-PUT    /api/templates/{name}   # 覆盖更新，version 自增；200 / 400 / 404
+PUT    /api/templates/{name}   # 覆盖更新；200 / 400 / 404
 DELETE /api/templates/{name}   # 200 {"deleted": "<name>"} / 404
 ```
 

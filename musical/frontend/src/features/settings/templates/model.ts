@@ -432,7 +432,7 @@ function serializeTransition(transition: TransitionDraft): Record<string, unknow
 /**
  * 草稿 → 请求体（POST /api/templates、PUT /api/templates/{name} 共用）。
  * 只写有语义差别的字段：缺省值（overwrite / serial / restart / last_step）不落盘，
- * 与 templates.md §10 示例的精简写法保持一致。version 由服务端管理，这里不输出。
+ * 与 templates.md §10 示例的精简写法保持一致。
  */
 export function serializeTemplateDraft(draft: TemplateDraft): Record<string, unknown> {
   const steps: Record<string, unknown> = {};

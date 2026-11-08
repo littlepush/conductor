@@ -109,9 +109,7 @@ export function MobileTemplateCanvasPage() {
           ‹ TEMPLATES
         </button>
         <div className={styles.nameBlock}>
-          <span className={styles.name}>
-            {name} · v{loaded?.version ?? "?"}
-          </span>
+          <span className={styles.name}>{name}</span>
           {dirty ? <span className={styles.unsaved}>unsaved</span> : null}
         </div>
         <button

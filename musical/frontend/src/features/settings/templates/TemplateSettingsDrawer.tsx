@@ -52,7 +52,7 @@ export function TemplateSettingsForm({ draft, metadata, isNew, onPatch }: Templa
   return (
     <>
       <div className={styles.sectionTitle}>Identity</div>
-      <Field label="Name" hint={isNew ? undefined : "Rename creates a new template and deletes the old one. The version resets to 1."}>
+      <Field label="Name" hint={isNew ? undefined : "Rename creates a new template and deletes the old one."}>
         <Input className={styles.box} value={draft.name} onChange={(name) => onPatch({ name })} placeholder="template name" ariaLabel="template name" />
       </Field>
       <Field label="Entry">

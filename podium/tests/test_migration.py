@@ -409,7 +409,6 @@ async def test_v6_migration_adds_queued_tasks(tmp_path: Path) -> None:
         "workdir",
         "prompt_json",
         "template_name",
-        "template_version",
         "template_json",
         "created_at",
     ):
@@ -612,7 +611,6 @@ async def test_v1_migration_preserves_data(tmp_path: Path) -> None:
             assert got[key] == want[key], f"column {key} differs after migration"
         assert got["mode"] == "single"
         assert got["template_name"] is None
-        assert got["template_version"] is None
         assert got["template_json"] is None
         assert got["response_text"] is None
     assert "mode" in keys and "response_text" in keys

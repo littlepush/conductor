@@ -105,6 +105,7 @@ CREATE TABLE IF NOT EXISTS turns (
     open_tool_calls_json TEXT,
     mode              TEXT NOT NULL DEFAULT 'single',
     template_name     TEXT,
+    -- schema v17: template_version 已废弃（Issue #82）——列保留为占位，不再读写
     template_version  INTEGER,
     template_json     TEXT,
     response_text     TEXT,
@@ -117,7 +118,6 @@ CREATE INDEX IF NOT EXISTS idx_turns_session ON turns(session_id, created_at);
 
 CREATE TABLE IF NOT EXISTS templates (
     name        TEXT PRIMARY KEY,
-    version     INTEGER NOT NULL,
     body_json   TEXT NOT NULL,
     created_at  TEXT NOT NULL,
     updated_at  TEXT NOT NULL
@@ -220,8 +220,9 @@ CREATE TABLE IF NOT EXISTS queued_tasks (
     thought_level   TEXT,
     workdir         TEXT NOT NULL,      -- resolved and verified to exist
     prompt_json     TEXT NOT NULL,      -- the user's original input prompt blocks (content unprocessed)
-    -- the orchestration template snapshot (frozen at enqueue; all three columns NULL for simple tasks)
+    -- the orchestration template snapshot (frozen at enqueue; all columns NULL for simple tasks)
     template_name     TEXT,
+    -- schema v17: template_version 已废弃（Issue #82）——列保留为占位，不再读写
     template_version  INTEGER,
     template_json     TEXT,
     created_at      TEXT NOT NULL,      -- the FIFO sort key
@@ -429,11 +430,25 @@ INSERT INTO jobs_v16 SELECT
 FROM jobs
 """
 
+# v16 -> v17 重建 templates：去掉 version 列（Issue #82，口径见 init_schema 迁移块）。
+_TEMPLATES_V17_NEW_SQL = """
+CREATE TABLE templates_v17 (
+    name        TEXT PRIMARY KEY,
+    body_json   TEXT NOT NULL,
+    created_at  TEXT NOT NULL,
+    updated_at  TEXT NOT NULL
+)
+"""
+
+_TEMPLATES_V17_COPY_SQL = """
+INSERT INTO templates_v17(name, body_json, created_at, updated_at)
+SELECT name, body_json, created_at, updated_at FROM templates
+"""
+
 # bindings rows is uniformly 'main'). Runs only when meta.schema_version == 1.
 _MIGRATE_V1_TO_V2_SQL = """
 CREATE TABLE IF NOT EXISTS templates (
     name        TEXT PRIMARY KEY,
-    version     INTEGER NOT NULL,
     body_json   TEXT NOT NULL,
     created_at  TEXT NOT NULL,
     updated_at  TEXT NOT NULL
@@ -734,19 +749,33 @@ class Database:
                     await conn.rollback()
                     raise
         if version is not None and version < 17:
-            # v16 -> v17: 模板数据流升级——步骤间数据统一走命名产物 + 按批消费。
-            # 1) artifacts 三列：consume（写入方声明的读取行为，always/once）、
-            #    consumed_cohort / consumed_at（消费标记：首次读取时刻存活的激活 id 清单，
-            #    标记而不删除，行与内容留作审计；新写入由 upsert 清空标记）。存量行按缺省
-            #    always（长期可读，行为不变）。
-            # 2) jobs.inputs_json：本次装配读到了哪些 key / 哪些缺失（可观测性记录）。
-            # 均为可空 / 带缺省加列，逐列先查存在性：中途失败留下的半成品列下次启动跳过（幂等）。
+            # v16 -> v17（两项同批迁移）：① 模板数据流升级——步骤间数据统一走命名
+            # 产物 + 按批消费（artifacts 三列 + jobs.inputs_json，可空 / 带缺省加列，
+            # 逐列先查存在性，幂等）；② 删除模板版本号（musical Issue #82：不做版本
+            # 切换 / 历史变更记录，version 没有消费方，编排身份改用模板名 + entry
+            # provider，§4.11.3）——templates 表走重建表（同 v16 口径：CI 容器 SQLite
+            # 不支持 DROP COLUMN）；turns / jobs / queued_tasks 的 template_version
+            # 列保留为废弃占位——新库建表已无此列，旧库的列值不再读写，三张热表
+            # 重建风险大于收益。
             await self._add_column_if_missing(
                 "artifacts", "consume", "TEXT NOT NULL DEFAULT 'always'"
             )
             await self._add_column_if_missing("artifacts", "consumed_cohort", "TEXT")
             await self._add_column_if_missing("artifacts", "consumed_at", "TEXT")
             await self._add_column_if_missing("jobs", "inputs_json", "TEXT")
+            async with conn.execute("PRAGMA table_info(templates)") as cursor:
+                template_columns = [row[1] for row in await cursor.fetchall()]
+            if "version" in template_columns:
+                await conn.execute("BEGIN IMMEDIATE")
+                try:
+                    await conn.execute(_TEMPLATES_V17_NEW_SQL)
+                    await conn.execute(_TEMPLATES_V17_COPY_SQL)
+                    await conn.execute("DROP TABLE templates")
+                    await conn.execute("ALTER TABLE templates_v17 RENAME TO templates")
+                    await conn.commit()
+                except BaseException:
+                    await conn.rollback()
+                    raise
         await conn.execute(
             "INSERT INTO meta(key, value) VALUES ('schema_version', ?)"
             " ON CONFLICT(key) DO UPDATE SET value = excluded.value",
