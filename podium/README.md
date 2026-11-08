@@ -180,6 +180,8 @@ curl -X DELETE http://127.0.0.1:4099/api/sessions/cs_xxx
 Web 界面侧栏的「已打开」清单跟服务端走（`opened_sessions` 表）：任何浏览器 /
 电脑连到同一台 podium 看到同一份清单，切换电脑不用重新找会话。登记取首次
 打开的时间与位置（重复登记不改动）；删除会话时登记随级联一并清理。
+清单的登记 / 移除（含级联清理）会以 `opened_sessions_changed` 帧推送给订阅
+了服务器作用域的客户端（api.md §4.6 / §7），多端侧栏实时同步。
 
 ```bash
 curl http://127.0.0.1:4099/api/opened-sessions
@@ -208,6 +210,18 @@ wscat -c "ws://127.0.0.1:4099/ws/client"
 < {"frame": "message", "turn_id": "tn_...", "message": { ... 聚合后的完整消息 ... }}
 < {"frame": "turn", "turn": { ... turn 状态快照 ... }}
 < {"frame": "queue", "session_id": "cs_xxx", "action": "enqueue", "item": { ... 排队任务 ... }, "queued_count": 1}
+```
+
+订阅服务器作用域（服务器级通知，多端侧栏实时同步）：
+
+```bash
+wscat -c "ws://127.0.0.1:4099/ws/client"
+< {"frame": "hello", "version": "0.1.0", "protocol": 1}
+> {"frame": "subscribe", "scope": "server"}
+< {"frame": "sub_ack", "sub_id": "sub_...", "scope": {"server": true}}
+< {"frame": "sessions_changed", "action": "created", "session_id": "cs_new"}
+< {"frame": "opened_sessions_changed", "action": "registered", "session_id": "cs_new", "opened_at": "…"}
+< {"frame": "session_title", "session_id": "cs_new", "title": "新标题", "source": "user"}
 ```
 
 ### 服务器终端（W9）

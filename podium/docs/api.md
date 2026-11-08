@@ -2,7 +2,7 @@
 
 | 项目 | 内容 |
 | --- | --- |
-| 文档状态 | 定稿（**podium API 的唯一权威源**，自 S6 起接替设计文档 §8）；2026-10-17 更新：发布参数新增 `thought_level`（W5）；2026-10-26 更新：会话内任务排队队列（queued tasks，§4.2h）——**破坏性变更：忙时 POST turns 由 409 改为 202 入队**；2026-10-26 更新：新增会话重命名 `PATCH /api/sessions/{sid}`（§4.3），并约定 `sessions.updated_at` 口径（最近任务活动时间，重命名不刷新）；2026-10-26 更新：会话列表项新增 `active_turn`（在途 turn 快照，§4.3，G2）；2026-10-27 更新：新增服务器终端通道 `WS /ws/terminal`（§16，G9）；2026-10-29 更新：会话对象（列表与详情同口径）新增 `last_turn_status`（该会话最新 turn 的状态，§4.3，Issue #12）；2026-10-31 更新：§12 同步 musical 独立成包——podium.spec 内嵌机制移除，sys.path 探测只剩开发工作区与 wheel 安装两种形态；2026-11-03 更新：会话列表 `GET /api/sessions` 新增 `?q=` 服务端全局搜索（title / session_id 子串匹配，§4.3）；同日更新：删除会话不再回收统计——统计列先归档进 `stats_*_archive`（schema v10，§4.4 / §14.1）；2026-11-04 更新：新增已打开会话清单 `GET/POST/DELETE /api/opened-sessions`（§4.6，schema v11）——侧栏「已打开」清单跟服务端走，任何浏览器连到本 podium 看到同一份清单；2026-11-06 更新：会话标题动态更新——baton 新事件 `session_title` 落库 + §7 新增 `S→C session_title` 专用帧（会话作用域，标题实际变更才发）；sessions 表新增 `title_source`（schema v12：derived / user / provider），手动改名置 `user`、此后 agent 侧标题不再覆盖（§4.3）；同日更新：会话对象（列表与详情同口径）新增 `last_turn_created_at`（该会话最新一条 turn 的发布时刻，turn 结束不刷新，§4.3）——Web 界面侧栏按它做「最后输入时间」排序；2026-11-06 更新：新会话标题可选由自建 LLM 端点生成（配置文件 `$PODIUM_HOME/llm.json`，每次创建会话时重新读取，改完即对下一个新会话生效、无需重启，§4.1）；`title_source` 新增 `llm` 取值与到达顺序口径——provider 标题为主：provider 先到则 LLM 结果丢弃、LLM 先到则 provider 后到仍覆盖（§4.3）；§7 `session_title` 帧的 `source` 增加 `llm`；2026-11-07 更新：新增新建会话的上次选择记忆 `GET /api/last-selected`（§4.7，schema v15）——`POST /api/sessions` 成功时自动记录 provider / agent / thought_level / model / conductor_template，任何浏览器连到本 podium 看到同一份记忆 |2026-11-08 更新：会话对象（列表与详情同口径）新增 `waiting_human`（在途 turn 有 waiting_human 的 step job 时为 true，§4.3）——等待人工是 job 级状态、turn 行在等待期间保持 running，状态列读不出等待；前端侧栏等待圆环以它为服务端读数 |
+| 文档状态 | 定稿（**podium API 的唯一权威源**，自 S6 起接替设计文档 §8）；2026-10-17 更新：发布参数新增 `thought_level`（W5）；2026-10-26 更新：会话内任务排队队列（queued tasks，§4.2h）——**破坏性变更：忙时 POST turns 由 409 改为 202 入队**；2026-10-26 更新：新增会话重命名 `PATCH /api/sessions/{sid}`（§4.3），并约定 `sessions.updated_at` 口径（最近任务活动时间，重命名不刷新）；2026-10-26 更新：会话列表项新增 `active_turn`（在途 turn 快照，§4.3，G2）；2026-10-27 更新：新增服务器终端通道 `WS /ws/terminal`（§16，G9）；2026-10-29 更新：会话对象（列表与详情同口径）新增 `last_turn_status`（该会话最新 turn 的状态，§4.3，Issue #12）；2026-10-31 更新：§12 同步 musical 独立成包——podium.spec 内嵌机制移除，sys.path 探测只剩开发工作区与 wheel 安装两种形态；2026-11-03 更新：会话列表 `GET /api/sessions` 新增 `?q=` 服务端全局搜索（title / session_id 子串匹配，§4.3）；同日更新：删除会话不再回收统计——统计列先归档进 `stats_*_archive`（schema v10，§4.4 / §14.1）；2026-11-04 更新：新增已打开会话清单 `GET/POST/DELETE /api/opened-sessions`（§4.6，schema v11）——侧栏「已打开」清单跟服务端走，任何浏览器连到本 podium 看到同一份清单；2026-11-06 更新：会话标题动态更新——baton 新事件 `session_title` 落库 + §7 新增 `S→C session_title` 专用帧（会话作用域，标题实际变更才发）；sessions 表新增 `title_source`（schema v12：derived / user / provider），手动改名置 `user`、此后 agent 侧标题不再覆盖（§4.3）；同日更新：会话对象（列表与详情同口径）新增 `last_turn_created_at`（该会话最新一条 turn 的发布时刻，turn 结束不刷新，§4.3）——Web 界面侧栏按它做「最后输入时间」排序；2026-11-06 更新：新会话标题可选由自建 LLM 端点生成（配置文件 `$PODIUM_HOME/llm.json`，每次创建会话时重新读取，改完即对下一个新会话生效、无需重启，§4.1）；`title_source` 新增 `llm` 取值与到达顺序口径——provider 标题为主：provider 先到则 LLM 结果丢弃、LLM 先到则 provider 后到仍覆盖（§4.3）；§7 `session_title` 帧的 `source` 增加 `llm`；2026-11-07 更新：新增新建会话的上次选择记忆 `GET /api/last-selected`（§4.7，schema v15）——`POST /api/sessions` 成功时自动记录 provider / agent / thought_level / model / conductor_template，任何浏览器连到本 podium 看到同一份记忆 |2026-11-08 更新：会话对象（列表与详情同口径）新增 `waiting_human`（在途 turn 有 waiting_human 的 step job 时为 true，§4.3）——等待人工是 job 级状态、turn 行在等待期间保持 running，状态列读不出等待；前端侧栏等待圆环以它为服务端读数；2026-11-08 更新：多端会话列表实时同步——/ws/client 新增服务器作用域订阅（subscribe 三选一，`scope:"server"`）与 `sessions_changed` / `opened_sessions_changed` 两个 S→C 通知帧（§7）；手动改名成功后补发 `session_title` 帧（source 增加 `user` 取值，§4.3）；已打开清单的登记 / 移除广播 `opened_sessions_changed` 帧（§4.6） |
 | 基地址 | `http://<host>:<port>`，默认 `0.0.0.0:4099` |
 | 时间 | 全部 ISO 8601 UTC 毫秒（`2026-10-16T08:30:12.345Z`） |
 
@@ -421,7 +421,7 @@ curl -X PATCH http://127.0.0.1:4099/api/sessions/$SID \
   - 请求体 `{"title": "新标题"}`；title 去首尾空白后非空、长度 ≤ 100（违例 400 `bad_request`；非字符串 / 缺 title 同样 400）；查无会话 → 404；
   - 只改 title，存去首尾空白后的值；创建时的标题派生规则不变（首条 prompt 首段文本前 50 字符，§4.1）；
   - 成功响应 200，形态与详情一致（含 `active_turn` / `last_turn_status` / `last_turn_created_at` / `queued_count`）；
-  - 不提供 WS 推送帧：会话列表按刷新模式获取，多窗口同步靠重新拉列表；
+  - 改名写入成功后广播 §7 的 `session_title` 帧（source=`user`，**服务器作用域**，2026-11-08）——其他浏览器实时刷新标题；标题值未变（去首尾空白后与原值相同）不发帧（与 provider / llm 来源的幂等口径一致）；
   - 手动改名把 `title_source` 置为 `user`（schema v12）——此后 agent 侧标题更新（baton `session_title` 事件）不再覆盖该标题；agent 侧标题更新成功时另行发 §7 的 `session_title` 帧（会话作用域）供前端实时刷新。
 - `title_source` 优先级与到达顺序（2026-11-06 新增 `llm` 取值）：`user`（手动改名，最高，任何来源不再覆盖）> `provider`（agent 侧标题，baton `session_title` 事件；`first_input` / `default` 来源与服务端截断派生重复，忽略）> `llm`（自建 LLM 端点在创建会话时后台生成，§4.1）> `derived`（首条 prompt 截断 50 字符，初始值）。到达顺序即结果：provider 标题先到（已是 `provider`）则 LLM 结果直接丢弃；LLM 结果先到（置 `llm`）则 provider 后到仍然覆盖；`llm` 与 `derived` 一样可被 provider 覆盖。LLM 标题应用成功同样发 §7 的 `session_title` 帧（source=`llm`）。
 
@@ -435,7 +435,8 @@ curl -X DELETE http://127.0.0.1:4099/api/sessions/$SID    # 204
 - 成功 → **级联硬删**（turn / 消息 / 事件 / binding / queued tasks / 已打开清单登记一并清空），删除后再向该 session_id 发布 → 404；
 - **统计不回收**（2026-11-03 用户口径，schema v10）：删除前把 `turns` 的统计列（created_at / status / provider / usage_json）与 `jobs` 的统计列（kind / created_at）归档进 `stats_turns_archive` / `stats_jobs_archive` 纯归档表（无主键、无外键，只供 §14 聚合读取）；`GET /api/stats` 的历史读数（turns / jobs / tokens / provider_share / outcomes / daily_turns）在删除前后一条不少，`sessions` 快照除外（当前时刻口径，删除即不再计数）；
 - 「校验无在途 → 级联删除」整段与发布共用同一把 per-session 锁（D13）：并发删除与追加严格串行，不出现孤儿数据；
-- 已订阅该会话的 WS 连接**不专门通知**——订阅者靠会话列表刷新或后续请求 404 感知（`session_deleted` 推送帧为未来可选扩展）。
+- 删除成功（级联生效）后广播 §7 的 `sessions_changed`（action=deleted）帧（服务器作用域，2026-11-08）；会话在已打开清单中时同时广播 `opened_sessions_changed`（action=removed）帧——其他浏览器的侧栏实时移除该条目；
+- 已订阅该会话的 WS 连接**不专门通知** turn 数据的消失——订阅者靠会话列表刷新或后续请求 404 感知（`session_deleted` 推送帧为未来可选扩展）。
 
 ## 4.6 已打开会话清单（opened sessions，schema v11）
 
@@ -454,9 +455,11 @@ localStorage——多台电脑 / 多个浏览器连到同一台 podium 看到同
   打开（倒序）与移除决定，重复打开不刷新时间、不移动位置（与旧
   localStorage 版行为一致）；
 - 删除会话（§4.4）时登记随级联一并清理，清单不会残留指向已删会话的条目；
-- 不提供 WS 推送帧（与重命名同口径：会话列表按刷新模式获取，多窗口同步靠
-  重新拉取）；标题等元数据仍以 `GET /api/sessions` 为准，本清单只存定位
-  信息（session_id + 首次打开时间）。
+- 清单变更广播 §7 的 `opened_sessions_changed` 帧（服务器作用域，
+  2026-11-08）：登记实际生效发 registered（带 `opened_at`），移除实际生效
+  发 removed；重复登记（INSERT OR IGNORE 未生效）与移除未登记（404）不发帧。
+  会话的出现 / 消失另有 `sessions_changed` 帧通知（§7）；标题等元数据仍以
+  `GET /api/sessions` 为准，本清单只存定位信息（session_id + 首次打开时间）。
 
 ## 4.7 新建会话的上次选择（last selected，schema v15）
 
@@ -556,17 +559,19 @@ agent / thought / model）自动恢复成上次创建会话时选用的值，不
 | 方向 | frame | 字段 | 说明 |
 | --- | --- | --- | --- |
 | S→C | `hello` | `version`, `protocol` | 连接建立即发 |
-| C→S | `subscribe` | `session_id` 或 `turn_id` | 可多次订阅；**不校验 id 存在性**——订阅不存在的 id 静默成功、只是收不到帧（设计未要求校验，行为如此） |
-| S→C | `sub_ack` | `sub_id`, `scope` | 订阅确认 |
+| C→S | `subscribe` | `session_id` / `turn_id` / `scope:"server"`（三选一） | 可多次订阅；**不校验 id 存在性**——订阅不存在的 id 静默成功、只是收不到帧（设计未要求校验，行为如此）。带 `scope` 字段时值必须为 `"server"` 且不得与 `session_id` / `turn_id` 同给（违反 → error `protocol_error`，连接保持）；不带 `scope` 时行为与旧版一致（`session_id` / `turn_id` 二选一，同给以 session 为准）。服务器作用域承载会话列表变更通知（`sessions_changed` / `opened_sessions_changed`），供多端侧栏实时同步（2026-11-08） |
+| S→C | `sub_ack` | `sub_id`, `scope` | 订阅确认；服务器作用域的 scope 形态为 `{"server": true}` |
 | C→S | `unsubscribe` | `sub_id` | 退订，无需应答 |
 | S→C | `turn` | `turn_id`, `turn`（全量快照） | turn 创建 / 运行 / 终态每次变更推全量；编排终态帧的 `turn.response` 为终态回复（失败 / 中断为 null，C3）；快照含 `steps_total`（口径见 §4.2b） |
 | S→C | `event` | `turn_id`, `event`（baton envelope 原样；podium 自生的 user_input / final_response 同形状转发） | 实时事件转发 |
 | S→C | `message` | `turn_id`, `message`（同历史接口条目） | 用户输入（role=user / origin=podium）在该 turn 的 pending 帧之后立即推送；agent 消息聚合闭合即推 |
 | S→C | `job` | `turn_id`, `job`（全量快照，C3） | job 创建（pending）/ 运行 / 终态每次变更推全量；step 与 formatter 两类 job 均推 |
 | S→C | `queue` | `session_id`, `action`, `queued_count`, 按 action 另附字段（§4.2h） | 排队队列变更（**会话作用域**：turn 作用域订阅者收不到）。四种 action：`enqueue`（附 `item`，同 §4.2h item 形态）/ `prefer`（附 `queue_id`）/ `dequeue`（附 `queue_id` + `turn_id`——出队产生的新 turn，**queue_id → turn_id 映射的唯一出现点**，客户端据此把队列卡片转换为会话内任务）/ `withdraw`（附 `queue_id`） |
-| S→C | `session_title` | `session_id`, `title`, `source`（generated / custom / llm） | 会话标题被更新且**实际落库**后才发（**会话作用域**）。`generated` / `custom` 来源是 baton 的 `session_title` 事件（zcode 后端生成的语义化标题：turn 内推送 + resume 兜底补报）；`llm` 来源是 podium 自建 LLM 端点在创建会话时后台生成的标题（2026-11-06，§4.1）；`first_input` / `default` 来源与服务端自己的截断派生重复，忽略不发；手动改过名的会话（schema v12 `title_source='user'`）不被覆盖、也不发；标题未变幂等不发。前端把该帧作为标题实时更新的唯一通知源（通用 `event` 帧虽也透传 baton 事件，但前段来源过滤只在服务端做一次） |
+| S→C | `session_title` | `session_id`, `title`, `source`（generated / custom / llm / user） | 会话标题被更新且**实际落库**后才发（**会话作用域**）。`generated` / `custom` 来源是 baton 的 `session_title` 事件（zcode 后端生成的语义化标题：turn 内推送 + resume 兜底补报）；`llm` 来源是 podium 自建 LLM 端点在创建会话时后台生成的标题（2026-11-06，§4.1）；`user` 来源是手动改名（2026-11-08，§4.3，服务器作用域帧、只送达 server 订阅连接）；`first_input` / `default` 来源与服务端自己的截断派生重复，忽略不发；手动改过名的会话（schema v12 `title_source='user'`）不被 agent 侧标题覆盖；标题未变幂等不发。前端把该帧作为标题实时更新的唯一通知源（通用 `event` 帧虽也透传 baton 事件，但前段来源过滤只在服务端做一次） |
+| S→C | `sessions_changed` | `action`（created / deleted）, `session_id` | 会话出现 / 消失的列表变更通知（**服务器作用域**，2026-11-08：只送达持有 `scope:"server"` 订阅的连接）。会话行插入成功后发 created（§4.1）；级联删除生效后发 deleted（§4.4）。**通知帧不携带条目快照**——客户端以重新拉取 `GET /api/sessions` 为准（重拉幂等，乱序安全） |
+| S→C | `opened_sessions_changed` | `action`（registered / removed）, `session_id`, `opened_at`（registered 才带） | 已打开清单的登记 / 移除通知（**服务器作用域**，2026-11-08，§4.6）。登记实际生效发 registered（`opened_at` = 首次打开时间）；移除实际生效发 removed（§4.4 级联清理与 §4.6 主动移除都发）；重复登记与移除未登记（404）不发。客户端以重新拉取 `GET /api/opened-sessions` 为准 |
 | C→S | `ping` | — | S→C 回 `pong` |
-| S→C | `error` | `code`, `message` | `protocol_error`（未知帧 / subscribe 缺 scope）/ `slow_consumer` |
+| S→C | `error` | `code`, `message` | `protocol_error`（未知帧 / subscribe 缺 scope / scope 与 id 同给）/ `slow_consumer` |
 
 逐帧示例（先订阅，再创建会话，pending 帧也能收到）：
 
@@ -592,12 +597,30 @@ C: {"frame":"ping"}   S: {"frame":"pong"}
 C: {"frame":"unsubscribe","sub_id":"sub_01j…"}
 ```
 
+服务器作用域通知帧示例（多端侧栏实时同步，2026-11-08）：
+
+```text
+S: {"frame":"hello","version":"podium/0.1.0","protocol":1}
+C: {"frame":"subscribe","scope":"server"}
+S: {"frame":"sub_ack","sub_id":"sub_02j…","scope":{"server":true}}
+C: POST /api/sessions …（HTTP，另一端新建会话）
+S: {"frame":"sessions_changed","action":"created","session_id":"cs_new"}
+S: {"frame":"opened_sessions_changed","action":"registered","session_id":"cs_new","opened_at":"2026-11-08T03:00:00.123Z"}
+C: GET /api/sessions …、GET /api/opened-sessions …（HTTP，客户端重拉）
+C: DELETE /api/opened-sessions/cs_new …（HTTP，另一端侧栏 × 移除）
+S: {"frame":"opened_sessions_changed","action":"removed","session_id":"cs_new"}
+C: PATCH /api/sessions/cs_new …（HTTP，手动改名）
+S: {"frame":"session_title","session_id":"cs_new","title":"新标题","source":"user"}
+```
+
 queue 帧顺序保证：同一会话内按实际发生顺序扇出；出队场景订阅者依次收到
 「上一个 turn 终态帧 → dequeue 帧 → 新 turn pending 帧」。queue 帧不属于
 baton 事件流、不进断线补洞序列——重连后以 `GET …/queue` 的当前快照重建
-队列视图。
+队列视图。服务器作用域通知帧同样不进补洞序列——断线期间的通知不补发，
+客户端重连成功后重新拉取列表与清单一次性补齐。
 
-**慢消费者自保**：每订阅连接一条有界队列（1000 条）；溢出时服务端发 `{"frame":"error","code":"slow_consumer",…}` 后断开（close 1013）。**断线补洞**（第一阶段定案）：先订阅、再拉历史，客户端按 `event_id` 去重合并——服务端不做补发游标。
+**慢消费者自保**：每订阅连接一条有界队列（1000 条；服务器作用域与会话
+作用域共用同一条队列）；溢出时服务端发 `{"frame":"error","code":"slow_consumer",…}` 后断开（close 1013）。**断线补洞**（第一阶段定案）：先订阅、再拉历史，客户端按 `event_id` 去重合并——服务端不做补发游标。
 
 **服务关停**：podium 收到 SIGTERM / SIGINT 后不再接受新连接（监听关闭，
 TCP 层拒绝），并主动断开全部 `/ws/client` 连接——关闭码 **1001（Going

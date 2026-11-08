@@ -134,7 +134,7 @@ baton 进程退出 ──▶ JobRunner 监控 ──▶ 等事件流排空（连
                                             → 终态落库 → turn 帧（终态）→ 释放映射/令牌/锁
 ```
 
-客户端实时订阅：`/ws/client` 连接即发 hello → subscribe 登记 → bus 按 session/turn 键扇出 event/message/turn/queue 帧 → 慢消费者（队列 1000 溢出）发 slow_consumer 帧后断开。
+客户端实时订阅：`/ws/client` 连接即发 hello → subscribe 登记 → bus 按 session/turn/server 三个作用域扇出 event/message/turn/queue 帧 → 慢消费者（队列 1000 溢出）发 slow_consumer 帧后断开。服务器作用域（2026-11-08，api.md §7）承载会话列表变更通知：session 与 opened-sessions 的 API 操作在写库成功后经 `bus.publish_server` 发 `sessions_changed` / `opened_sessions_changed` 帧（手动改名发 `session_title` 帧 source=user），只送达订阅了 `scope:"server"` 的连接——Web 界面多端侧栏靠它实时同步（通知帧不带条目快照，客户端重拉列表 / 清单）。
 
 排队调度（设计 §4，queued tasks）：`turn_manager.publish_or_enqueue` 是统一
 发布入口——锁内查在途：忙（或队列非空）→ 写入 `queued_tasks` 表并广播
