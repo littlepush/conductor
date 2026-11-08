@@ -65,10 +65,6 @@
   flex: 1;
 }
 
-.addStepAnchor {
-  position: relative;
-}
-
 /* 顶栏按钮定稿口径：高 26（SAVE / +ADD STEP，S3.3 定稿图 y12..37.5） */
 .topbar button {
   height: 26px;

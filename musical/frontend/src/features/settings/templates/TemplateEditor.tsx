@@ -24,7 +24,6 @@ import { createTemplate, deleteTemplate, updateTemplate } from "../../../lib/api
 import { queryKeys } from "../../../lib/query";
 import { loadTemplateLayout, saveTemplateLayout } from "../../../lib/storage/templateLayout";
 import { useUiStore } from "../../../stores/ui";
-import { AddStepMenu } from "./AddStepMenu";
 import {
   buildCanvasEdges,
   buildCanvasNodes,
@@ -67,7 +66,6 @@ export interface CanvasFixtureState {
   viewport?: { x: number; y: number; zoom: number };
   selectedStep: string | null;
   tab: InspectorTab;
-  addStepOpen: boolean;
   settingsOpen: boolean;
   dirty: boolean;
   /** 定稿图复刻开关：S3.3 定稿状态栏只有 ✓ VALID（其示例本身含环与缺 otherwise
@@ -138,7 +136,6 @@ function TemplateEditorBody({ server, routeName, source, metadata, fixture }: Te
   const [dirty, setDirty] = useState(() => fixture?.dirty ?? false);
   const [selectedStep, setSelectedStep] = useState<string | null>(() => fixture?.selectedStep ?? null);
   const [tab, setTab] = useState<InspectorTab>(() => fixture?.tab ?? "basic");
-  const [addStepOpen, setAddStepOpen] = useState(() => fixture?.addStepOpen ?? false);
   const [settingsOpen, setSettingsOpen] = useState(() => fixture?.settingsOpen ?? false);
   const [focusSection, setFocusSection] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
@@ -164,7 +161,6 @@ function TemplateEditorBody({ server, routeName, source, metadata, fixture }: Te
     setDirty(fixture?.dirty ?? false);
     setSelectedStep(fixture?.selectedStep ?? null);
     setTab(fixture?.tab ?? "basic");
-    setAddStepOpen(fixture?.addStepOpen ?? false);
     setSettingsOpen(fixture?.settingsOpen ?? false);
     setSaveError(null);
   }
@@ -460,12 +456,11 @@ function TemplateEditorBody({ server, routeName, source, metadata, fixture }: Te
           savedVersion !== null && <span className={styles.version}>· v{savedVersion}</span>
         )}
         <span className={styles.spacer} />
-        <div className={styles.addStepAnchor}>
-          <Button variant="ghost" onClick={() => setAddStepOpen((value) => !value)}>
-            <Icon name="plus" size={12} /> ADD STEP
-          </Button>
-          <AddStepMenu open={addStepOpen} onClose={() => setAddStepOpen(false)} onPick={addStep} />
-        </div>
+        {/* 单一入口（Issue #78）：类型在检查面板的 Type 里随时可改，新建时不
+            再区分 Agent / Human 两项，点击直接落一个 agent 步骤 */}
+        <Button variant="ghost" onClick={() => addStep("agent")}>
+          <Icon name="plus" size={12} /> ADD STEP
+        </Button>
         <Button disabled={saving || issues.some((issue) => issue.severity === "error")} onClick={() => void save()}>
           <Icon name="save" size={12} />
           <span className={styles.saveLabel}>{saving ? "SAVING" : "SAVE"}</span>
