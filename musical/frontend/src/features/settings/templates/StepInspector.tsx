@@ -14,7 +14,7 @@ import { transitionRowSummary } from "./model";
 import { ArtifactPicker } from "./ArtifactPicker";
 import { ListEditor } from "./ListEditor";
 import { RuleEditor } from "./RuleEditor";
-import { agentOptions, providerOptions, thoughtOptions } from "./options";
+import { agentOptions, modelOptions, providerOptions, thoughtOptions } from "./options";
 import styles from "./StepInspector.module.css";
 
 // STEP INSPECTOR（2026-11-07 改版）：画布右侧栏，Basic / I/O / Advanced / Routes
@@ -226,7 +226,7 @@ export function BasicTab({ step, isHuman, metadata, onPatchStep }: BasicTabProps
               className={styles.selectBox}
               value={step.provider ?? null}
               options={providerOptions(metadata, step.provider)}
-              onChange={(provider) => onPatchStep({ provider })}
+              onChange={(provider) => onPatchStep({ provider, model: null })}
               placeholder="required"
             />
           </Field>
@@ -245,6 +245,15 @@ export function BasicTab({ step, isHuman, metadata, onPatchStep }: BasicTabProps
               value={step.thoughtLevel ?? null}
               options={thoughtOptions(metadata, step.provider)}
               onChange={(thoughtLevel) => onPatchStep({ thoughtLevel })}
+              placeholder="default"
+            />
+          </Field>
+          <Field label="Model" hint="Step-level model override. Empty = the provider default.">
+            <Select
+              className={styles.selectBox}
+              value={step.model ?? null}
+              options={modelOptions(metadata, step.provider, step.model)}
+              onChange={(model) => onPatchStep({ model })}
               placeholder="default"
             />
           </Field>

@@ -162,6 +162,68 @@ def install_runner(pod, outputs: dict[str, str], status: str = "completed") -> S
 
 
 @pytest.mark.asyncio
+async def test_step_model_flows_to_job_and_spawn_context(podium_config, tmp_path) -> None:
+    """步骤级 model（musical Issue #79）：agent 步骤声明的 model 落到 jobs.model 并
+    传入 spawn 上下文（JobCtx.model 非空时 spawn argv 带 --model=<value>，与单一
+    turn 共用同一段 argv 组装）；未声明 model 的步骤保持 None（provider 缺省行为）。"""
+    async with running_podium(podium_config) as pod:
+        template = {
+            **TEMPLATE,
+            "steps": {
+                "a": {
+                    "provider": "fake",
+                    "config": "做 A",
+                    "model": "acme/step-model",
+                    "outputs": [{"name": "out", "format": "origin"}],
+                },
+                "b": {"provider": "fake", "config": "做 B"},
+            },
+        }
+        await create_template(pod, template)
+        install_runner(pod, {"a": "方案正文 OUT", "b": "完成"})
+        status, body = await http_json(
+            "POST",
+            f"{pod.base_url}/api/sessions",
+            json={
+                "conductor_template": "demo-pipeline",
+                "workdir": str(tmp_path),
+                "text": "用户输入",
+            },
+        )
+        assert status == 202
+        turn_id = body["turn_id"]
+        row = await wait_turn(pod.store, turn_id)
+        assert row["status"] == "completed"
+        # 步骤 a 带 model、步骤 b 不带
+        status, jobs = await http_json(
+            "GET", f"{pod.base_url}/api/sessions/{body['session_id']}/turns/{turn_id}/jobs"
+        )
+        assert status == 200 and jobs["total"] == 2
+        models_by_step = {item["step_id"]: item.get("model") for item in jobs["items"]}
+        assert models_by_step["a"] == "acme/step-model"
+        assert models_by_step["b"] is None
+
+
+@pytest.mark.asyncio
+async def test_step_model_human_rejected(podium_config, tmp_path) -> None:
+    """human 步骤声明 model → 400 template_invalid（与 provider / agent / thought_level 同口径）。"""
+    async with running_podium(podium_config) as pod:
+        template = {
+            **TEMPLATE,
+            "steps": {
+                "a": {"provider": "fake", "config": "做 A", "outputs": [{"name": "out", "format": "origin"}]},
+                "h": {"type": "human", "config": "等人工", "model": "acme/x"},
+            },
+            "transitions": [
+                {"from": "a", "when": {"status": "completed"}, "to": "h"},
+            ],
+        }
+        status, body = await http_json("POST", f"{pod.base_url}/api/templates", json=template)
+        assert status == 400
+        assert "human 步骤不允许声明 model" in body["error"]["message"]
+
+
+@pytest.mark.asyncio
 async def test_publish_orchestrated_turn_ignores_model(podium_config, tmp_path) -> None:
     """model (Issue #21): an orchestrated publish ignores the publish `model` — the turn row stores NULL
     (the step configuration carries the model choice); the session default still records it like

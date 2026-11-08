@@ -4,7 +4,7 @@
 | --- | --- |
 | 状态 | C5 交付（模板 DSL、静态校验、编排运行期与 human 步骤的权威来源；编排切换桥接见 §7.4，C6 交付）；agent 人工请求的收尾与异常收尾后的接续见 §8；汇聚（join 声明与多来源渲染结构）见 §2.2 / §3 / §9，编排汇聚 T1 交付 |
 | 关联 | 设计文档《Conductor 编排能力设计》§4 / §8；API 端点见 api.md §11 |
-| 日期 | 2026-10-17（T1 汇聚增量更新：2026-10-25） |
+| 日期 | 2026-10-17（T1 汇聚增量更新：2026-10-25；2026-11-09 步骤新增 `model` 键——musical Issue #79，见 §2.2） |
 
 模板是编排工作流的声明式定义：步骤 + 转移规则 + 产物声明。一次用户输入
 （一个 turn）按模板依次调度多个 provider/agent，上下文由 podium 统一拼接。
@@ -60,6 +60,7 @@ a 的输出（未配置 final_response 的缺省行为，见 §5）。
 | `agent` | 字符串 / null | 否 | 目标主 agent id；缺省用 provider 默认 agent |
 | `workdir` | 字符串 / null | 否 | 步骤工作目录；缺省回退 turn 的 workdir |
 | `thought_level` | 字符串 / null | 否 | 语义与发布参数一致（human 步骤不得声明） |
+| `model` | 字符串 / null | 否 | 步骤级模型（musical Issue #79，2026-11-09 交付）：值原样透传 baton `--model=`，缺省（null / 缺键）= provider 自身缺省行为定模型；podium 透传不校验值内容，无法生效由 baton 降级 error 事件（turn 不阻断）；human 步骤不得声明 |
 | `timeout_seconds` | 正数 / null | 否 | 步骤级超时；缺省不限时；到点终止进程，job 收口为 cancelled，转移条件可按 status=cancelled 路由（已交付） |
 | `config` | 字符串 | 是 | **步骤指令**——模板作者编写的唯一提示词内容，必填且非空（纯空白视为空）；不支持任何变量引用（§3） |
 | `extra_inputs` | 字符串列表 | 否 | 输入声明：读取哪些 key，按声明顺序注入「输入信息」段（§3）；取不到值的 key 省略小节（缺失合法，见 §3 / §9） |
@@ -716,7 +717,7 @@ turn 全部记录可查询；重置的只有流程级的状态——循环预算
 | outputs | 条目名非空唯一、不得以 `.response` 结尾（保留给自动回复产物）；format 为 origin / 合法结构声明（enum.values 非空不重复、object.fields 非空、number min ≤ max、string max_length ∈ [1, 65536]、list items 必填且元素类型只允许四种标量、min_items ≤ max_items）；via 只允许 formatter_job / llm_endpoint（origin 条目不带）；声明 via=llm_endpoint 时服务端必须能读到完整 llm.json，否则保存拒绝 |
 | format | `type` 五种；enum 值非空不重复；number `min ≤ max`；string `max_length` ∈ [1, 65536]；list `items` 必填且元素类型只允许四种标量；`min_items ≤ max_items` |
 | 执行者 | `formatter` 只允许 `provider`（非空字符串）与 `agent`（可空）两个键 |
-| human | 不得声明 provider / agent / thought_level；outputs 条目只允许 enum / origin 且不带 via |
+| human | 不得声明 provider / agent / thought_level / model；outputs 条目只允许 enum / origin 且不带 via |
 | 人工请求 | `on_human_request` 只允许 `terminate` / `pause`；human 步骤不得声明（`max_human_requests` 已废除，残留字段按未知键忽略） |
 | 接续 | `on_abnormal_exit` 只允许 `restart` / `resume`；`max_resume_depth` 必须是 1–10 的整数 |
 | 汇聚 | `join` 取值只允许 `all` / `any`；`entry` 步骤不允许声明 `join`；可能来源步骤数（只计 entry 可达的 from）少于 2 的步骤声明 `join` 拒绝（不可达步骤的规则不计入来源数） |

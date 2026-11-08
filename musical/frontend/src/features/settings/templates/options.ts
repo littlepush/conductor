@@ -33,6 +33,17 @@ export function thoughtOptions(metadata: MetadataEnvelope | null, provider: stri
   return options;
 }
 
+/** 步骤级 Model 下拉选项（Issue #79）：当前 provider 的 models 清单（metadata §6），
+ *  值 = 条目 id（与发布参数的 model 值同形态）；当前值不在清单里时并入选项。 */
+export function modelOptions(metadata: MetadataEnvelope | null, provider: string | undefined, current: string | null | undefined): SelectOption[] {
+  const entry = (metadata?.providers ?? []).find((item) => item.provider === provider);
+  const options: SelectOption[] = (entry?.models ?? []).map((model) => ({ value: model.id, label: model.id }));
+  if (current !== undefined && current !== null && current !== "" && !options.some((option) => option.value === current)) {
+    options.unshift({ value: current, label: current });
+  }
+  return options;
+}
+
 export interface RuleFieldOption {
   value: string;
   label: string;

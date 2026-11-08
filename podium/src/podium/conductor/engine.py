@@ -849,6 +849,7 @@ class Engine:
                         workdir=step.get("workdir") or workdir,
                         conversation=current_step,
                         thought_level=step.get("thought_level"),
+                        model=step.get("model"),
                         prompt_json=json.dumps(job_prompt_blocks, ensure_ascii=False),
                         status="pending",
                         created_at=now,
@@ -864,6 +865,8 @@ class Engine:
                         token=secrets.token_urlsafe(32),
                         created_at=now,
                         thought_level=step.get("thought_level"),
+                        # 步骤级模型（Issue #79）：非 None 时 spawn argv 带 --model=<value>
+                        model=step.get("model"),
                         job_id=job_id,
                         job_provider=provider,
                         conversation=current_step,

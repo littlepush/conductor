@@ -172,6 +172,27 @@ describe("serializeTemplateDraft", () => {
     expect(transitions[11]).toEqual({ from: "verify", when: { "output.final_verdict": "通过" }, to: null });
   });
 
+  it("步骤级 model：声明时落盘、null 缺省不落盘、human 声明保留为数据由服务端校验（Issue #79）", () => {
+    const body = {
+      name: "with-model",
+      entry: "a",
+      steps: {
+        a: { provider: "p", config: "x", model: "acme/big" },
+        b: { provider: "p", config: "y" },
+        h: { type: "human", config: "等人工" },
+      },
+      transitions: [{ from: "a", when: "always", to: null }],
+    };
+    const draft = parseTemplateBody(body);
+    expect(draft.steps.find((step) => step.id === "a")?.model).toBe("acme/big");
+    expect(draft.steps.find((step) => step.id === "b")?.model).toBe(null);
+    const roundTripped = serializeTemplateDraft(draft);
+    const steps = roundTripped.steps as Record<string, Record<string, unknown>>;
+    expect(steps.a.model).toBe("acme/big");
+    expect(steps.b.model).toBeUndefined();
+    expect(steps.h.model).toBeUndefined();
+  });
+
   it("不暴露的字段（format.instruction、未知扩展键）往返保留", () => {
     const body = {
       name: "keep",

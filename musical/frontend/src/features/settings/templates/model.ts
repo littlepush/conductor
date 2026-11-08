@@ -103,10 +103,12 @@ export interface TransitionDraft {
 export interface StepDraft {
   id: string;
   type: StepType;
-  /** 以下三组 human 步骤禁声明（templates.md §7）。 */
+  /** 以下四组 human 步骤禁声明（templates.md §7）。 */
   provider?: string;
   agent?: string | null;
   thoughtLevel?: string | null;
+  /** 步骤级模型（Issue #79）：值透传 baton --model；null = provider 缺省行为。 */
+  model?: string | null;
   workdir?: string;
   timeoutSeconds?: number | null;
   /** 步骤指令，必填非空（§2.2 / §9）。 */
@@ -267,7 +269,7 @@ function parseFormat(raw: unknown): FormatSchema | null {
 
 function parseStep(id: string, raw: unknown): StepDraft {
   const record = asRecord(raw);
-  const { type, provider, agent, thought_level, config, extra_inputs, outputs, format_retries, on_human_request, join, mode, workdir, timeout_seconds, ...rest } =
+  const { type, provider, agent, thought_level, model, config, extra_inputs, outputs, format_retries, on_human_request, join, mode, workdir, timeout_seconds, ...rest } =
     record;
   const outputEntries: OutputEntry[] = Array.isArray(outputs)
     ? outputs.map(parseOutputEntry).filter((entry): entry is OutputEntry => entry !== null)
@@ -278,6 +280,7 @@ function parseStep(id: string, raw: unknown): StepDraft {
     provider: typeof provider === "string" ? provider : undefined,
     agent: typeof agent === "string" ? agent : null,
     thoughtLevel: typeof thought_level === "string" ? thought_level : null,
+    model: typeof model === "string" ? model : null,
     workdir: typeof workdir === "string" ? workdir : undefined,
     timeoutSeconds: timeout_seconds !== undefined ? asNumberOrNull(timeout_seconds) : null,
     config: asString(config),
@@ -398,6 +401,7 @@ function serializeStep(step: StepDraft): Record<string, unknown> {
   if (step.provider !== undefined) record.provider = step.provider;
   if (step.agent !== undefined && step.agent !== null) record.agent = step.agent;
   if (step.thoughtLevel !== undefined && step.thoughtLevel !== null) record.thought_level = step.thoughtLevel;
+  if (step.model !== undefined && step.model !== null) record.model = step.model;
   if (step.workdir !== undefined && step.workdir !== "") record.workdir = step.workdir;
   if (step.timeoutSeconds !== undefined && step.timeoutSeconds !== null) record.timeout_seconds = step.timeoutSeconds;
   record.config = step.config;
@@ -927,6 +931,7 @@ export function newStepDraft(id: string, type: StepType, provider: string | unde
     provider: type === "agent" ? (provider ?? "") : undefined,
     agent: null,
     thoughtLevel: null,
+    model: null,
     config: "",
     extraInputs: [],
     outputs: [],

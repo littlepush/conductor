@@ -675,7 +675,7 @@ def validate_template(body: Any) -> None:
         # human steps do not declare provider / agent / thought_level; output entries are limited to
         # enum (the verdict validated against the submit) and origin (the submitted text written as-is)
         if step_type == "human":
-            for field in ("provider", "agent", "thought_level"):
+            for field in ("provider", "agent", "thought_level", "model"):
                 if step.get(field) is not None:
                     errors.append(f"{where}: human 步骤不允许声明 {field}")
             outputs = step.get("outputs")
@@ -709,6 +709,11 @@ def validate_template(body: Any) -> None:
             errors.append(f"{where}: workdir 必须是字符串或 null")
         if step.get("thought_level") is not None and not isinstance(step.get("thought_level"), str):
             errors.append(f"{where}: thought_level 必须是字符串或 null")
+        # model（Issue #79）：步骤级模型选择，值透传 baton --model；缺省 = provider
+        # 自身缺省行为。只校验形态（字符串或 null），值内容不校验（与发布参数同口径，
+        # 无法生效由 baton 降级 error 事件）
+        if step.get("model") is not None and not isinstance(step.get("model"), str):
+            errors.append(f"{where}: model 必须是字符串或 null")
         # join: the join declaration (default all, no need to write it); join="any" is delivered since T3 —
         # the first completed arrival within the wave enters (the semantic validation
         # (entry / number of sources) happens after the transition graph is parsed)
