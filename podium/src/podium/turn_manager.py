@@ -53,7 +53,7 @@ from podium.conductor.jobs import (
     JobRunner,
     reconcile_exit,
 )
-from podium.conductor.renderer import render_sugared_single_prompt
+from podium.conductor.renderer import append_environment_hint, render_sugared_single_prompt
 from podium.conductor.resume import decide_resume
 from podium.ids import new_command_id, new_job_id, new_turn_id, now_ts
 from podium.serializers import message_to_api, turn_to_api
@@ -1059,6 +1059,18 @@ class TurnManager:
                 {"type": "text", "text": prompt_text},
                 *attachment_hint_blocks(prompt_blocks),
             ]
+        # Execution environment hint (implicit injection): appended to the end of
+        # every delivered prompt (after the attachment section, keeping the user's
+        # original block the first text block); a simple turn carries no step line.
+        # Injected before the job row insert so prompt_json keeps the
+        # "job row = delivered full text" reading.
+        job_prompt_blocks = append_environment_hint(
+            job_prompt_blocks,
+            session_id=session_id,
+            turn_id=turn_id,
+            provider=provider,
+            server_base_url=self.server_base_url,
+        )
         await self._store.insert_turn(
             turn_id=turn_id,
             session_id=session_id,

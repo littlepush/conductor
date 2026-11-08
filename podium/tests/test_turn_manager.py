@@ -210,6 +210,30 @@ async def test_exit_4_error(podium_config) -> None:
         assert row["status"] == "error"
 
 
+# ---- Execution environment hint injection (simple turns) ----
+
+
+@pytest.mark.asyncio
+async def test_simple_turn_prompt_appends_environment_hint(podium_config) -> None:
+    """A simple turn's delivered blocks end with the environment hint (no step line);
+    the job row records the delivered blocks while the turn row keeps the user's original blocks."""
+    async with running_podium(fake_config(podium_config, None)) as pod:
+        session_id = await make_session(pod.store)
+        _, ctx, _ = await _run_fake_exit(pod, session_id, 2)
+        job = await pod.store.get_job(ctx.job_id)
+        blocks = json.loads(job["prompt_json"])
+        # The user's original block stays the first text block (skill-token translation safety)
+        assert blocks[0] == {"type": "text", "text": "hi"}
+        hint = blocks[-1]
+        assert hint["type"] == "text"
+        assert f"SessionId 为：{session_id}" in hint["text"]
+        assert f"本轮 TurnId 为：{ctx.turn_id}" in hint["text"]
+        assert "当前步骤" not in hint["text"]
+        # The turn row keeps the user's original blocks (no hint, no processing)
+        turn_row = await pod.store.get_turn(ctx.turn_id)
+        assert json.loads(turn_row["prompt_json"]) == [{"type": "text", "text": "hi"}]
+
+
 @pytest.mark.asyncio
 async def test_exit_4_stdout_tail_into_error_message(podium_config) -> None:
     """exit 4 且 stderr 为空：baton 打在 stdout 的失败原因（"agent 会话建立失败"）落库 error_message（Issue #57）。"""
