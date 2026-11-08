@@ -176,6 +176,110 @@ async def test_subscribe_requires_scope(podium_config) -> None:
             await close_client(ws_session)
 
 
+# ---- Server scope（api.md §7 服务器作用域通知帧）----
+
+
+@pytest.mark.asyncio
+async def test_server_scope_subscribe_lifecycle(podium_config) -> None:
+    """subscribe {scope:"server"} -> sub_ack {scope:{server:true}}；publish_server 帧送达；退订后不再送达。"""
+    async with running_podium(podium_config) as pod:
+        ws_session = await connect_client(pod)
+        ws = ws_session[0]
+        try:
+            await send(ws, {"frame": "subscribe", "scope": "server"})
+            ack = await recv_frame(ws)
+            assert ack["frame"] == "sub_ack"
+            assert ack["sub_id"].startswith("sub_")
+            assert ack["scope"] == {"server": True}
+
+            pod.bus.publish_server(
+                frame={"frame": "sessions_changed", "action": "created", "session_id": "cs_x"}
+            )
+            frame = await recv_frame(ws)
+            assert frame == {"frame": "sessions_changed", "action": "created", "session_id": "cs_x"}
+
+            await send(ws, {"frame": "unsubscribe", "sub_id": ack["sub_id"]})
+            # ping -> pong 往返确认服务端已处理 unsubscribe（处理顺序与入队一致），
+            # 避免「退订还没生效就发布」的测试竞态
+            await send(ws, {"frame": "ping"})
+            assert await recv_frame(ws) == {"frame": "pong"}
+            pod.bus.publish_server(
+                frame={
+                    "frame": "opened_sessions_changed",
+                    "action": "removed",
+                    "session_id": "cs_x",
+                }
+            )
+            with pytest.raises(asyncio.TimeoutError):
+                await recv_frame(ws, timeout=0.5)
+        finally:
+            await close_client(ws_session)
+
+
+@pytest.mark.asyncio
+async def test_server_scope_rejects_invalid_subscribes(podium_config) -> None:
+    """scope 与 session_id 同给、scope 值非法 -> protocol_error，连接保持打开。"""
+    async with running_podium(podium_config) as pod:
+        ws_session = await connect_client(pod)
+        ws = ws_session[0]
+        try:
+            await send(ws, {"frame": "subscribe", "scope": "server", "session_id": "cs_x"})
+            err = await recv_frame(ws)
+            assert err["frame"] == "error" and err["code"] == "protocol_error"
+
+            await send(ws, {"frame": "subscribe", "scope": "everything"})
+            err = await recv_frame(ws)
+            assert err["frame"] == "error" and err["code"] == "protocol_error"
+
+            # 连接仍可用：合法订阅照常确认
+            await send(ws, {"frame": "subscribe", "scope": "server"})
+            ack = await recv_frame(ws)
+            assert ack["scope"] == {"server": True}
+        finally:
+            await close_client(ws_session)
+
+
+@pytest.mark.asyncio
+async def test_server_scope_frames_reach_only_server_subscribers(podium_config) -> None:
+    """服务器作用域帧只送达 server 订阅连接；会话订阅连接收不到；反之亦然。"""
+    async with running_podium(podium_config) as pod:
+        session_id = await make_session(pod.store, default_workdir=WORKDIR)
+        server_ws_session = await connect_client(pod)
+        session_ws_session = await connect_client(pod)
+        try:
+            await send(server_ws_session[0], {"frame": "subscribe", "scope": "server"})
+            assert (await recv_frame(server_ws_session[0]))["scope"] == {"server": True}
+            await send(session_ws_session[0], {"frame": "subscribe", "session_id": session_id})
+            assert (await recv_frame(session_ws_session[0]))["scope"] == {"session_id": session_id}
+
+            # 服务器作用域帧：server 连接收到，session 连接收不到
+            pod.bus.publish_server(
+                frame={"frame": "sessions_changed", "action": "created", "session_id": "cs_new"}
+            )
+            frame = await recv_frame(server_ws_session[0])
+            assert frame["frame"] == "sessions_changed"
+            with pytest.raises(asyncio.TimeoutError):
+                await recv_frame(session_ws_session[0], timeout=0.5)
+
+            # 会话作用域帧：session 连接收到，server 连接收不到
+            pod.bus.publish(
+                session_id=session_id,
+                frame={
+                    "frame": "queue",
+                    "session_id": session_id,
+                    "action": "enqueue",
+                    "queued_count": 1,
+                },
+            )
+            frame = await recv_frame(session_ws_session[0])
+            assert frame["frame"] == "queue"
+            with pytest.raises(asyncio.TimeoutError):
+                await recv_frame(server_ws_session[0], timeout=0.5)
+        finally:
+            await close_client(server_ws_session)
+            await close_client(session_ws_session)
+
+
 # ---- Wiring of the three frame kinds (a session subscription receives every turn) ----
 
 

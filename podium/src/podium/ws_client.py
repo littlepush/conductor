@@ -1,18 +1,21 @@
 """The client real-time subscription channel /ws/client (design doc §6.3 / §8.4).
 
 Connection protocol (hello is sent as soon as the connection is established):
-- C→S subscribe {session_id | turn_id} -> S→C sub_ack {sub_id, scope} (multiple subscriptions allowed);
+- C→S subscribe {session_id | turn_id | scope:"server"} -> S→C sub_ack {sub_id, scope}
+  (multiple subscriptions allowed; the server scope carries the list-change
+  notification frames sessions_changed / opened_sessions_changed, api.md §7);
 - C→S unsubscribe {sub_id} (no answer needed; takes effect when the pushes stop);
 - C→S ping -> S→C pong;
-- S→C pushes three kinds of frames: event (the baton envelope as-is) / message (the complete message of a closed aggregation) /
-  turn (a full state snapshot);
+- S→C pushes: event (the baton envelope as-is) / message (the complete message of a closed aggregation) /
+  turn (a full state snapshot) / queue / session_title (session scope), plus
+  server-scope notification frames for connections subscribed with scope:"server";
 - a protocol error -> an error frame (the connection stays open); a queue overflow -> an error slow_consumer frame, then the connection drops
   (§6.3 slow-consumer self-protection; the client recovers via "subscribe + history" after reconnecting).
 
 Auth: covered by the auth middleware's public policy (Basic / Bearer / ?token= / allowed when unconfigured).
 The per-frame cap is 16 MiB (protocol §1, aligned with /ws/baton).
 
-Gap filling after a disconnect (phase-one decision): subscribe first, then pull history; the client deduplicates and merges by event_id — the server does not resend from a cursor.
+Gap filling after a disconnect (phase-one decision): subscribe first, then pull history; the client deduplicates and merges by event_id — the server does not resend from a cursor. Server-scope notification frames are not replayed either: a reconnecting client refetches the session list and the opened list once after reconnecting.
 """
 
 from __future__ import annotations
@@ -139,7 +142,29 @@ async def ws_client_handler(request: web.Request) -> web.WebSocketResponse:
 async def _handle_subscribe(
     bus: Bus, ws: web.WebSocketResponse, connection: ClientConnection, frame: dict
 ) -> None:
-    """subscribe: choose one of session_id / turn_id -> register the subscription -> sub_ack."""
+    """subscribe: server / session_id / turn_id 三选一 -> register the subscription -> sub_ack."""
+    scope_field = frame.get("scope")
+    if scope_field is not None:
+        # 服务器作用域（api.md §7）：{"scope": "server"}；scope 只支持 "server"，
+        # 且不得与 session_id / turn_id 同给。旧版客户端不带 scope 字段，走下方
+        # 既有分支，行为不变。
+        if (
+            scope_field != "server"
+            or isinstance(frame.get("session_id"), str)
+            or isinstance(frame.get("turn_id"), str)
+        ):
+            await _send_error(
+                ws,
+                "protocol_error",
+                'subscribe 的 scope 只支持 "server"，且不得与 session_id / turn_id 同给',
+            )
+            return
+        sub_id = new_subscription_id()
+        bus.subscribe(subscriber=connection, server=True, sub_id=sub_id)
+        await ws.send_str(
+            json.dumps({"frame": "sub_ack", "sub_id": sub_id, "scope": {"server": True}})
+        )
+        return
     session_id = frame.get("session_id")
     turn_id = frame.get("turn_id")
     if not isinstance(session_id, str) and not isinstance(turn_id, str):
