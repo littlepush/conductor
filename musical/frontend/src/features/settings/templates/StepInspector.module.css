@@ -126,6 +126,7 @@
 }
 
 .textarea {
+  display: block;
   width: 100%;
   box-sizing: border-box;
   padding: 8px 10px;
@@ -136,8 +137,9 @@
   font-family: var(--font-mono);
   font-size: 11px;
   line-height: 1.6;
-  resize: vertical;
-  min-height: 88px;
+  /* 高度由 InstructionInput 按内容自动设定（6 行起步，上限后内部滚动），
+     不再固定行数也不允许手拽（Issue #80） */
+  resize: none;
 }
 
 .textarea:focus {
@@ -241,4 +243,33 @@
   display: flex;
   align-items: center;
   gap: 6px;
+}
+
+/* ---------- Instruction 输入框浮动拇指（Issue #80，G4 同规格） ---------- */
+
+.instructionWrap {
+  position: relative;
+}
+
+/* 拇指几何与 S2 输入区 inputThumb 一致：右缘内缩 2、宽 8（悬停 / 拖拽 10），
+   圆角 4，border-strong 60% 透明度，淡入淡出 0.2s */
+.instructionThumb {
+  position: absolute;
+  right: 2px;
+  width: 8px;
+  border-radius: 4px;
+  background: color-mix(in srgb, var(--border-strong) 60%, transparent);
+  z-index: 5;
+  transition: opacity 0.2s ease, width 0.15s ease, background-color 0.15s ease;
+}
+
+.instructionThumb:hover,
+.instructionThumb.dragging {
+  width: 10px;
+  background: var(--border-strong);
+}
+
+.thumbHidden {
+  opacity: 0;
+  pointer-events: none;
 }

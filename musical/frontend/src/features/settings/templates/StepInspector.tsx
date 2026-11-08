@@ -1,4 +1,4 @@
-import { useRef, useState } from "react";
+import { useEffect, useLayoutEffect, useRef, useState } from "react";
 
 import { Button } from "../../../components/Button";
 import { Icon } from "../../../components/icons";
@@ -215,13 +215,7 @@ export function BasicTab({ step, isHuman, metadata, onPatchStep }: BasicTabProps
         label="Instruction"
         hint="The full prompt for this step. Plain text only — variable references are not supported."
       >
-        <textarea
-          className={styles.textarea}
-          value={step.config}
-          rows={4}
-          onChange={(event) => onPatchStep({ config: event.target.value })}
-          aria-label="instruction"
-        />
+        <InstructionInput value={step.config} onChange={(config) => onPatchStep({ config })} />
       </Field>
 
       {!isHuman && (
@@ -286,6 +280,110 @@ export function BasicTab({ step, isHuman, metadata, onPatchStep }: BasicTabProps
           />
         </Field>
       )}
+    </div>
+  );
+}
+
+// ---------- Instruction 输入框（Issue #80） ----------
+
+/** 高度档位：最小 6 行、最大约 13 行（11px mono × 1.6 行高 + 上下 8px 内边距），
+ *  超出上限后内部滚动。固定 4 行放不下步骤指令这类长文本。 */
+const INSTRUCTION_MIN_HEIGHT = 122;
+const INSTRUCTION_MAX_HEIGHT = 240;
+
+/** 步骤指令输入框：随内容自动长高（Issue #80：固定 4 行太矮），到上限后内部
+ *  滚动；滚动条按 design-spec「滚动条」+ G4 文本域口径实现浮动覆盖式拇指
+ *  （隐藏原生滚动条，拇指几何 / 淡入淡出 / 拖拽与 S2 输入区同规格）。 */
+function InstructionInput({ value, onChange }: { value: string; onChange: (value: string) => void }) {
+  const areaRef = useRef<HTMLTextAreaElement>(null);
+  const thumbRef = useRef<HTMLDivElement>(null);
+  const fadeTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const dragging = useRef<{ startY: number; startScrollTop: number } | null>(null);
+  const [thumbVisible, setThumbVisible] = useState(false);
+  const [hovering, setHovering] = useState(false);
+
+  const syncThumb = () => {
+    const area = areaRef.current;
+    const thumb = thumbRef.current;
+    if (!area || !thumb) return;
+    if (area.scrollHeight <= area.clientHeight) {
+      thumb.style.display = "none";
+      return;
+    }
+    thumb.style.display = "block";
+    const trackHeight = area.clientHeight - 4;
+    const ratio = area.clientHeight / area.scrollHeight;
+    const thumbHeight = Math.max(24, trackHeight * ratio);
+    const maxScroll = area.scrollHeight - area.clientHeight;
+    const top = 2 + (area.scrollTop / maxScroll) * (trackHeight - thumbHeight);
+    thumb.style.height = `${thumbHeight}px`;
+    thumb.style.top = `${top}px`;
+  };
+
+  const revealThumb = () => {
+    if (fadeTimer.current) clearTimeout(fadeTimer.current);
+    setThumbVisible(true);
+    fadeTimer.current = setTimeout(() => setThumbVisible(false), 1000);
+  };
+
+  // 内容变化 → 重新量高（先归零再取 scrollHeight，避免旧高度撑住测量）
+  useLayoutEffect(() => {
+    const area = areaRef.current;
+    if (!area) return;
+    area.style.height = "0";
+    area.style.height = `${Math.max(INSTRUCTION_MIN_HEIGHT, Math.min(area.scrollHeight, INSTRUCTION_MAX_HEIGHT))}px`;
+    syncThumb();
+  }, [value]);
+
+  // 容器尺寸变化（面板宽度改变引起折行变化）→ 拇指位置跟随
+  useEffect(() => {
+    const area = areaRef.current;
+    if (!area) return;
+    const observer = new ResizeObserver(syncThumb);
+    observer.observe(area);
+    return () => observer.disconnect();
+  }, []);
+
+  return (
+    <div className={styles.instructionWrap} onMouseEnter={() => setHovering(true)} onMouseLeave={() => setHovering(false)}>
+      <textarea
+        ref={areaRef}
+        className={`${styles.textarea} overlay-scroll`}
+        value={value}
+        onChange={(event) => onChange(event.target.value)}
+        onScroll={() => {
+          syncThumb();
+          revealThumb();
+        }}
+        aria-label="instruction"
+      />
+      <div
+        ref={thumbRef}
+        className={`${styles.instructionThumb} ${thumbVisible || hovering ? "" : styles.thumbHidden}`}
+        onPointerDown={(event) => {
+          const area = areaRef.current;
+          if (!area) return;
+          event.preventDefault();
+          dragging.current = { startY: event.clientY, startScrollTop: area.scrollTop };
+          thumbRef.current?.classList.add(styles.dragging);
+          event.currentTarget.setPointerCapture(event.pointerId);
+        }}
+        onPointerMove={(event) => {
+          const area = areaRef.current;
+          if (!area || !dragging.current) return;
+          const trackHeight = area.clientHeight - 4;
+          const ratio = area.clientHeight / area.scrollHeight;
+          const thumbHeight = Math.max(24, trackHeight * ratio);
+          const maxScroll = area.scrollHeight - area.clientHeight;
+          area.scrollTop =
+            dragging.current.startScrollTop + ((event.clientY - dragging.current.startY) / (trackHeight - thumbHeight)) * maxScroll;
+        }}
+        onPointerUp={(event) => {
+          dragging.current = null;
+          thumbRef.current?.classList.remove(styles.dragging);
+          event.currentTarget.releasePointerCapture(event.pointerId);
+        }}
+      />
     </div>
   );
 }
