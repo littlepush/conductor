@@ -865,7 +865,7 @@ async def test_step_and_formatter_environment_hint(store) -> None:
     fmt_blocks = json.loads(jobs[1]["prompt_json"])
     assert fmt_blocks[0]["type"] == "text" and "任务已有输出" in fmt_blocks[0]["text"]
     assert "* 当前步骤：a" in fmt_blocks[-1]["text"]
-    assert f"SessionId 为：cs_hint" in fmt_blocks[-1]["text"]
+    assert "SessionId 为：cs_hint" in fmt_blocks[-1]["text"]
 
 
 @pytest.mark.asyncio

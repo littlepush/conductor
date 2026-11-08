@@ -81,7 +81,9 @@ def read_prompt(prompt_dir: Path, slot: str) -> list[dict]:
     return json.loads(path.read_text(encoding="utf-8"))
 
 
-def env_hint(pod, session_id: str, turn_id: str, *, provider: str = "fake", step_id: str | None = None) -> dict:
+def env_hint(
+    pod, session_id: str, turn_id: str, *, provider: str = "fake", step_id: str | None = None
+) -> dict:
     """The expected environment hint block for this pod instance (verbatim-assertion helper).
 
     The in-test pod's base_url equals the server-side server_base_url, so the

@@ -52,7 +52,9 @@ EXPECTED_HINT_BLOCK = {
 }
 
 
-def env_hint(pod, session_id: str, turn_id: str, *, provider: str = "fake", step_id: str | None = None) -> dict:
+def env_hint(
+    pod, session_id: str, turn_id: str, *, provider: str = "fake", step_id: str | None = None
+) -> dict:
     """The expected environment hint block for this pod instance (verbatim-assertion helper)."""
     return environment_hint_block(
         session_id=session_id,
