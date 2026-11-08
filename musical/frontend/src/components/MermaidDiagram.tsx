@@ -19,6 +19,13 @@ import { useUiStore } from "../stores/ui";
 import { HorizontalScroll } from "./HorizontalScroll";
 import styles from "./MermaidDiagram.module.css";
 
+/** 流式增量的渲染去抖：chunk 密集时（每秒可达十几个）每个 chunk 的围栏内容
+    都在长，不合并就每个 chunk 都跑一次完整渲染（解析 + 布局 + 序列化，大图
+    单次上百毫秒，mermaid 的全局串行渲染队列越积越多）。收尾触发 200ms：把连
+    续 chunk 合并成一次，输出停顿或围栏闭合后很快落定；上一份结果保留不闪回
+    pending（见 state 注释），去抖期间用户看到的是旧图。 */
+const STREAM_DEBOUNCE_MS = 200;
+
 /** mermaid 渲染宿主（模块级单例，所有实例共用，即 mermaid.render 的第三参
     容器）。为什么不放在组件树里：会话页是多实例常驻架构，隐藏实例
     （display:none）的子树不参与布局，mermaid 收尾用 getBBox 量 SVG 尺寸会量
@@ -56,34 +63,39 @@ export function MermaidDiagram({ code }: { code: string }) {
 
   useEffect(() => {
     let cancelled = false;
-    import("mermaid")
-      .then((mermaid) => {
-        if (cancelled) {
-          return undefined;
-        }
-        mermaid.default.initialize({
-          startOnLoad: false,
-          securityLevel: "strict",
-          theme: skin === "paper" ? "neutral" : "dark",
-          // mermaid 默认会把解析错误的「炸弹图」直接插进 DOM 且 promise 不落定，
-          // 关掉后错误以 reject 抛出，走本组件的回退分支（错误提示 + 原文代码）
-          suppressErrorRendering: true,
+    // 收尾去抖（见 STREAM_DEBOUNCE_MS 注释）：卸载 / code 再变时取消未开始的
+    // 渲染；已开始的渲染无法中止，靠 cancelled 丢弃过期结果
+    const timer = setTimeout(() => {
+      import("mermaid")
+        .then((mermaid) => {
+          if (cancelled) {
+            return undefined;
+          }
+          mermaid.default.initialize({
+            startOnLoad: false,
+            securityLevel: "strict",
+            theme: skin === "paper" ? "neutral" : "dark",
+            // mermaid 默认会把解析错误的「炸弹图」直接插进 DOM 且 promise 不落定，
+            // 关掉后错误以 reject 抛出，走本组件的回退分支（错误提示 + 原文代码）
+            suppressErrorRendering: true,
+          });
+          return mermaid.default.render(`mermaid${domId}`, code, getRenderHost());
+        })
+        .then((rendered) => {
+          if (!cancelled && rendered) {
+            setState({ kind: "ok", svg: rendered.svg });
+          }
+        })
+        .catch((err: unknown) => {
+          if (!cancelled) {
+            const message = err instanceof Error ? err.message : String(err);
+            setState({ kind: "error", message: message.slice(0, 200) });
+          }
         });
-        return mermaid.default.render(`mermaid${domId}`, code, getRenderHost());
-      })
-      .then((rendered) => {
-        if (!cancelled && rendered) {
-          setState({ kind: "ok", svg: rendered.svg });
-        }
-      })
-      .catch((err: unknown) => {
-        if (!cancelled) {
-          const message = err instanceof Error ? err.message : String(err);
-          setState({ kind: "error", message: message.slice(0, 200) });
-        }
-      });
+    }, STREAM_DEBOUNCE_MS);
     return () => {
       cancelled = true;
+      clearTimeout(timer);
     };
   }, [code, skin, domId]);
 

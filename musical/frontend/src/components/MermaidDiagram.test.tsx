@@ -4,7 +4,8 @@
 //   文档流，渲染期间把页面顶出原生滚动条，流式输出随渲染反复出现 / 消失 → 整
 //   页横抖；断言组件必须把挂在 body 上的视口外宿主（fixed、0×0、overflow
 //   hidden）作为容器传给 mermaid.render；
-// - 宿主是模块级单例：多实例复用同一份，组件卸载后宿主保留在 body 上。
+// - 宿主是模块级单例：多实例复用同一份，组件卸载后宿主保留在 body 上；
+// - 流式增量（code 连续变化）被 200ms 收尾去抖合并，只渲染最后一个值。
 
 import { render } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
@@ -67,5 +68,18 @@ describe("MermaidDiagram 渲染宿主", () => {
     render(<MermaidDiagram code={"flowchart TD\n  B --> C"} />);
     await vi.waitFor(() => expect(renderMock.mock.calls.length).toBeGreaterThanOrEqual(2));
     expect(renderMock.mock.calls[1][2]).toBe(host);
+  });
+
+  it("流式增量连续变化 code 只触发收尾一次渲染（去抖合并到最后值）", async () => {
+    renderMock.mockResolvedValue({ svg: "<svg />", bindFunctions: undefined });
+    const view = render(<MermaidDiagram code="A" />);
+    await vi.waitFor(() => expect(renderMock).toHaveBeenCalledTimes(1));
+    // 200ms 去抖窗口内连续两个增量：同步断言时不应有新渲染发起
+    view.rerender(<MermaidDiagram code={"A\nB"} />);
+    view.rerender(<MermaidDiagram code={"A\nB\nC"} />);
+    expect(renderMock).toHaveBeenCalledTimes(1);
+    // 窗口过后只渲染一次，且是最后一个值
+    await vi.waitFor(() => expect(renderMock).toHaveBeenCalledTimes(2));
+    expect(renderMock.mock.calls[1][1]).toBe("A\nB\nC");
   });
 });
