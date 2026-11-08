@@ -441,12 +441,16 @@ function TemplateEditorBody({ server, routeName, source, metadata, fixture }: Te
     try {
       const body = serializeTemplateDraft(draft);
       if (isNew || draft.name !== routeName) {
-        // 新建、或改名（服务端无改名语义：POST 新名 + DELETE 旧名，version 重置）
+        // 新建、或改名（服务端无改名语义：POST 新名 + DELETE 旧名）
         const created = await createTemplate(server, body);
         if (!isNew) {
           await deleteTemplate(server, routeName);
         }
         await queryClient.invalidateQueries({ queryKey: queryKeys.templates(server.id) });
+        // 保存成功后预对齐来源基线（Issue #84）：路由 / 缓存切换不再触发编辑器
+        // 整体重置，选中步骤 / 页签 / 画布视口原地保留
+        setPrevSourceKey(`${server.id}:${created.name}:template:${created.name}@${created.updated_at}`);
+        setDirty(false);
         navigate(`/settings/templates/${encodeURIComponent(created.name)}?server=${encodeURIComponent(server.id)}`, {
           replace: true,
         });
@@ -454,6 +458,10 @@ function TemplateEditorBody({ server, routeName, source, metadata, fixture }: Te
       }
       const updated = await updateTemplate(server, routeName, body);
       setDirty(false);
+      // 保存成功后预对齐来源基线（Issue #84）：缓存的 updated_at 变化不再命中
+      // 「来源切换」重置分支——草稿内容本来就等于刚保存的内容，重置只会白丢
+      // 选中步骤与编辑位置
+      setPrevSourceKey(`${server.id}:${routeName}:template:${routeName}@${updated.updated_at}`);
       queryClient.setQueryData(queryKeys.template(server.id, routeName), updated);
       await queryClient.invalidateQueries({ queryKey: queryKeys.templates(server.id) });
       // 布局记忆从 (new) 键换到正式名
