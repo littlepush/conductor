@@ -32,6 +32,7 @@ import pytest
 
 from conftest import make_session, running_podium
 from e2e.test_orchestration_e2e import create_template, orch_config, wait_turn_terminal
+from podium.conductor.renderer import environment_hint_block
 
 E2E_DIR = Path(__file__).parent
 FAKE_BATON_WS = E2E_DIR / "fake_baton_ws.py"
@@ -80,6 +81,21 @@ def read_prompt(prompt_dir: Path, slot: str) -> list[dict]:
     return json.loads(path.read_text(encoding="utf-8"))
 
 
+def env_hint(pod, session_id: str, turn_id: str, *, provider: str = "fake", step_id: str | None = None) -> dict:
+    """The expected environment hint block for this pod instance (verbatim-assertion helper).
+
+    The in-test pod's base_url equals the server-side server_base_url, so the
+    block built here is byte-identical with the injected one.
+    """
+    return environment_hint_block(
+        session_id=session_id,
+        turn_id=turn_id,
+        provider=provider,
+        server_base_url=pod.base_url,
+        step_id=step_id,
+    )
+
+
 SIMPLE_TWICE_SCRIPTS = {
     "main": [
         {"texts": ["第一轮输出"]},
@@ -116,8 +132,12 @@ async def test_same_provider_single_prompt_verbatim_no_bridge(podium_config, tmp
             assert status == 202
             await wait_turn(pod.store, await _latest_turn_id(pod, session_id))
         prompt = read_prompt(prompt_dir, "main")
-        # Verbatim equivalence: the blocks pass through as-is (no four-section assembly, no bridging section)
-        assert prompt == [{"type": "text", "text": "第二轮输入"}]
+        # Verbatim equivalence: the user blocks pass through as-is (no four-section
+        # assembly, no bridging section); the environment hint is appended at the end
+        assert prompt == [
+            {"type": "text", "text": "第二轮输入"},
+            env_hint(pod, session_id, await _latest_turn_id(pod, session_id)),
+        ]
 
 
 def write_scripts_local(script_dir: Path, scripts: dict[str, dict]) -> None:
@@ -177,7 +197,8 @@ async def test_single_to_single_provider_switch_bridges(podium_config, tmp_path)
         turn_id = await _latest_turn_id(pod, session_id)
         await wait_turn(pod.store, turn_id)
         prompt = read_prompt(prompt_dir, "main")
-        assert len(prompt) == 1 and prompt[0]["type"] == "text"
+        assert len(prompt) == 2 and prompt[0]["type"] == "text"
+        assert prompt[1] == env_hint(pod, session_id, turn_id, provider="fake2")
         text = prompt[0]["text"]
         # The authoritative format asserted verbatim: user input + the previous turn's result + background note (no config section)
         assert text == (
@@ -237,7 +258,8 @@ async def test_single_to_orchestration_bridges(podium_config, tmp_path) -> None:
                     f"/api/sessions/{session_id}/messages（分页查询本会话的历史消息）。\n"
                     "\n# 你要做的事情\n做 A"
                 ),
-            }
+            },
+            env_hint(pod, session_id, turn_id, step_id="a"),
         ]
 
 
@@ -265,7 +287,8 @@ async def test_orchestration_to_single_bridges(podium_config, tmp_path) -> None:
             json={"provider": "fake", "text": "切回对话", "workdir": str(tmp_path)},
         )
         assert status == 202
-        await wait_turn(pod.store, await _latest_turn_id(pod, session_id))
+        turn_id = await _latest_turn_id(pod, session_id)
+        await wait_turn(pod.store, turn_id)
         prompt = read_prompt(prompt_dir, "main")
         assert prompt == [
             {
@@ -277,7 +300,8 @@ async def test_orchestration_to_single_bridges(podium_config, tmp_path) -> None:
                     f"如需了解本轮之前的完整对话历史，可调用 GET {pod.base_url}"
                     f"/api/sessions/{session_id}/messages（分页查询本会话的历史消息）。"
                 ),
-            }
+            },
+            env_hint(pod, session_id, turn_id),
         ]
 
 
@@ -306,8 +330,12 @@ async def test_same_template_consecutive_no_bridge(podium_config, tmp_path) -> N
             turn_id = await publish_orchestrated(pod, session_id, tmp_path, "orch-twice")
             await wait_turn(pod.store, turn_id)
         prompt = read_prompt(prompt_dir, "a")
-        # The second entry prompt: the four-section entry form (only user input + config, no bridging section)
-        assert prompt == [{"type": "text", "text": "# 用户输入\n编排输入\n\n# 你要做的事情\n做 A"}]
+        # The second entry prompt: the four-section entry form (only user input + config, no
+        # bridging section) + the environment hint (the turn id of the second run)
+        assert prompt == [
+            {"type": "text", "text": "# 用户输入\n编排输入\n\n# 你要做的事情\n做 A"},
+            env_hint(pod, session_id, turn_id, step_id="a"),
+        ]
 
 
 ORCH_NO_PROVIDER = {
@@ -399,7 +427,8 @@ async def test_orchestration_t_to_u_bridges(podium_config, tmp_path) -> None:
                     f"/api/sessions/{session_id}/messages（分页查询本会话的历史消息）。\n"
                     "\n# 你要做的事情\nU 的工作"
                 ),
-            }
+            },
+            env_hint(pod, session_id, turn_id_u, step_id="b"),
         ]
 
 

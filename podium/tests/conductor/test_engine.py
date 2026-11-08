@@ -28,10 +28,12 @@ import pytest_asyncio
 from podium.bus import Bus
 from podium.conductor.engine import SUBMIT_MISSING_HINT, Engine, OrchestrationHandle, merge_usage
 from podium.conductor.jobs import JobOutcome
+from podium.conductor.renderer import environment_hint_block
 from podium.conductor.turn_exit import classify_turn_exit
 from podium.db import Database
 from podium.ids import new_turn_id, now_ts
 from podium.store import Store
+from podium.textutil import attachment_hint_blocks
 
 
 @pytest_asyncio.fixture
@@ -812,6 +814,61 @@ async def test_format_retry_rerun_then_pass(store) -> None:
 
 
 @pytest.mark.asyncio
+async def test_step_and_formatter_environment_hint(store) -> None:
+    """The environment hint on orchestration jobs: the step job's delivered blocks end with
+    the hint, whose provider is the step-resolved one (differing from the turn-level default)
+    and whose step line carries the step id; the formatter job's prompt_json is the block list
+    (the formatter text + the hint), the shape aligned with the step jobs by the injection."""
+    turn_id = new_turn_id()
+    await make_turn(store, "cs_hint", turn_id)
+    runner = FakeRunner(store)
+    runner.script("step", "a", (["原始回复"], "completed"))
+    engine = Engine(store=store, bus=Bus(), runner=runner, manager=None, submit_grace_seconds=0.1)
+    runner.on_submit = engine.resolve_output_submit
+    # Submit on the first round: no rerun, the formatter job keeps its initial prompt
+    runner.submit_value = lambda step_id, prompt: "通过"
+    template = make_template(
+        steps={
+            "a": {
+                # The step-level provider differs from the turn-level default: the hint takes the step-resolved one
+                "provider": "fake2",
+                "config": "c",
+                "outputs": [
+                    {"name": "v", "format": {"type": "enum", "values": ["通过", "需修改"]}}
+                ],
+            },
+            "b": {"provider": "fake", "config": "做 B"},
+        },
+        transitions=[
+            {"from": "a", "when": {"output.v": "通过"}, "to": "b"},
+            {"from": "b", "when": {"status": "completed"}, "to": None},
+        ],
+    )
+    await engine.run_turn(
+        turn_id=turn_id,
+        session_id="cs_hint",
+        template=template,
+        workdir="/tmp/x",
+        prompt_blocks=[{"type": "text", "text": "x"}],
+        default_provider="fake",
+    )
+    assert (await store.get_turn(turn_id))["status"] == "completed"
+    jobs = await store.list_jobs_by_turn(turn_id)
+    # Step job: the four-section text block first, the hint last (provider = step-level, step line rendered)
+    step_blocks = json.loads(jobs[0]["prompt_json"])
+    assert step_blocks[0]["type"] == "text" and step_blocks[0]["text"].startswith("# 用户输入")
+    hint = step_blocks[-1]
+    assert "管理的 fake2 进行任务执行" in hint["text"]
+    assert "* 当前步骤：a" in hint["text"]
+    assert f"本轮 TurnId 为：{turn_id}" in hint["text"]
+    # Formatter job: prompt_json is the block list = the formatter text block + the hint (step line = the owning step)
+    fmt_blocks = json.loads(jobs[1]["prompt_json"])
+    assert fmt_blocks[0]["type"] == "text" and "任务已有输出" in fmt_blocks[0]["text"]
+    assert "* 当前步骤：a" in fmt_blocks[-1]["text"]
+    assert f"SessionId 为：cs_hint" in fmt_blocks[-1]["text"]
+
+
+@pytest.mark.asyncio
 async def test_format_retry_exhausted_output_format_error(store) -> None:
     """Budget exhausted (format_retries=0) -> job failed(output_format_error); no rule -> turn failed."""
     turn_id = new_turn_id()
@@ -1505,10 +1562,30 @@ async def test_artifact_without_response_fails_artifact_not_found(store) -> None
 
 @pytest.mark.asyncio
 async def test_attachment_hint_counts_into_prompt_budget(store) -> None:
-    """The attachment-appended section counts into the 1 MiB budget (W3 review fix): the same config executes
-    normally without attachments, and with an attachment the combined "prompt + appended section" goes over
-    the limit -> prompt_assembly_error."""
-    config = "字" * ((1024 * 1024 - 200) // 3)
+    """The attachment-appended section and the environment hint both count into the 1 MiB budget
+    (W3 review fix + the env-hint injection): the same config executes normally without
+    attachments, and with an attachment the combined "prompt + appended section + environment
+    hint" goes over the limit -> prompt_assembly_error."""
+    # The budget reservation adapts to the actually-sized environment hint (counted into
+    # the delivered full text since the env-hint injection): reserve env + half the
+    # attachment section, so the control group (base + env hint) stays within the limit
+    # and the experimental group (plus the attachment section) goes over. The uri/name are
+    # made long (400 chars) so the over-limit signal stays thick.
+    env_size = len(
+        environment_hint_block(
+            session_id="cs_e",
+            turn_id=new_turn_id(),
+            provider="fake",
+            server_base_url="http://127.0.0.1:40999",
+            step_id="a",
+        )["text"].encode("utf-8")
+    )
+    attach_size = len(
+        attachment_hint_blocks(
+            [{"type": "resource_link", "uri": "file:///" + "a" * 400, "name": "a" * 400}]
+        )[0]["text"].encode("utf-8")
+    )
+    config = "字" * ((1024 * 1024 - 200 - env_size - attach_size // 2) // 3)
     template = make_template(
         steps={"a": {"provider": "fake", "config": config}},
         transitions=[{"from": "a", "when": {"status": "completed"}, "to": None}],
@@ -1538,7 +1615,7 @@ async def test_attachment_hint_counts_into_prompt_budget(store) -> None:
         workdir="/tmp/x",
         prompt_blocks=[
             {"type": "text", "text": "x"},
-            {"type": "resource_link", "uri": "file:///" + "a" * 120, "name": "a" * 120},
+            {"type": "resource_link", "uri": "file:///" + "a" * 400, "name": "a" * 400},
         ],
         default_provider="fake",
     )

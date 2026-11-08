@@ -212,7 +212,13 @@ async def test_prompt_delivered_after_session_started(podium_config) -> None:
             prompt = await receive_command(ws, "prompt")
             assert prompt["session_id"] == session_id
             assert prompt["cmd_id"]
-            assert prompt["prompt"] == [{"type": "text", "text": "测试 prompt"}]
+            # The delivered blocks = the user block + the environment hint (no step line for a simple turn)
+            assert prompt["prompt"][0] == {"type": "text", "text": "测试 prompt"}
+            env_block = prompt["prompt"][-1]
+            assert env_block["type"] == "text"
+            assert f"SessionId 为：{session_id}" in env_block["text"]
+            assert f"本轮 TurnId 为：{ctx.turn_id}" in env_block["text"]
+            assert "当前步骤" not in env_block["text"]
             # A second session_started (protocol violation) does not deliver the prompt again; turn_finished gets no reply frame either
             await send_event(
                 ws, make_event("session_started", event_id="ev_start2", session_id=session_id)

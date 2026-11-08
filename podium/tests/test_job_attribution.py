@@ -151,7 +151,11 @@ async def test_simple_turn_creates_main_job_with_attribution(podium_config) -> N
         assert job["conversation"] is None
         assert job["agent_session_id"] == "sess_p1"
         assert job["baton_instance"] == "baton@test/000001"
-        assert json.loads(job["prompt_json"]) == [{"type": "text", "text": "hi"}]
+        # The job-row prompt_json = the delivered blocks: the user block + the environment hint
+        job_blocks = json.loads(job["prompt_json"])
+        assert job_blocks[0] == {"type": "text", "text": "hi"}
+        assert job_blocks[-1]["type"] == "text"
+        assert f"本轮 TurnId 为：{ctx.turn_id}" in job_blocks[-1]["text"]
         # this turn has only this one job
         jobs = await pod.store.list_jobs_by_turn(ctx.turn_id)
         assert len(jobs) == 1

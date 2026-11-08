@@ -66,6 +66,7 @@ from podium.conductor.renderer import (
     PROMPT_ASSEMBLY_ERROR,
     PromptAssemblyError,
     annotate_same_names,
+    append_environment_hint,
     ensure_prompt_size,
     render_bridge_sections,
     render_formatter_prompt,
@@ -785,6 +786,21 @@ class Engine:
                         {"type": "text", "text": prompt},
                         *attachment_hint_blocks(prompt_blocks),
                     ]
+                    # Execution environment hint (implicit injection): appended to the
+                    # end (after the attachment section), carrying the step line so the
+                    # agent can locate its own job; injected before the length check so
+                    # the cap covers the full delivered content, and before the job row
+                    # insert so prompt_json keeps the "job row = delivered full text"
+                    # reading. The provider here is the step-resolved one (an
+                    # orchestration step may differ from the turn-level provider).
+                    job_prompt_blocks = append_environment_hint(
+                        job_prompt_blocks,
+                        session_id=session_id,
+                        turn_id=turn_id,
+                        provider=provider,
+                        server_base_url=getattr(self._runner, "server_base_url", ""),
+                        step_id=current_step,
+                    )
                     # The length protection covers the full delivered content (§4.1):
                     # prompt text + attachment sections over 1 MiB fail with
                     # prompt_assembly_error, never truncated
@@ -1696,6 +1712,18 @@ class Engine:
             submit_url=submit_url,
             submit_token=submit_token,
         )
+        # Execution environment hint (implicit injection): the formatter's delivered
+        # blocks are the formatter text + the hint block (with the owning step's
+        # step_id); prompt_json switches from plain text to the block-list JSON,
+        # aligned with the step jobs' "job row = delivered full text" reading
+        job_prompt_blocks = append_environment_hint(
+            [{"type": "text", "text": prompt}],
+            session_id=session_id,
+            turn_id=turn_id,
+            provider=provider,
+            server_base_url=getattr(self._runner, "server_base_url", ""),
+            step_id=step_id,
+        )
         job_id = new_job_id()
         seq_box["value"] += 1
         await self._store.insert_job(
@@ -1711,7 +1739,7 @@ class Engine:
             workdir=step.get("workdir") or workdir,
             conversation=f"{step_id}__formatter",
             thought_level=None,
-            prompt_json=prompt,
+            prompt_json=json.dumps(job_prompt_blocks, ensure_ascii=False),
             status="pending",
             created_at=now_ts(),
         )
@@ -1721,7 +1749,7 @@ class Engine:
             provider=provider,
             agent=agent,
             workdir=step.get("workdir") or workdir,
-            prompt_blocks=[{"type": "text", "text": prompt}],
+            prompt_blocks=job_prompt_blocks,
             token=secrets.token_urlsafe(32),
             created_at=now_ts(),
             job_id=job_id,
@@ -1765,7 +1793,17 @@ class Engine:
                 )
                 return False
             hint = SUBMIT_INVALID_HINT.format(reason=reason) if submitted else SUBMIT_MISSING_HINT
-            c.prompt_blocks = [{"type": "text", "text": hint}]
+            # The rerun's delivered blocks = the correction hint + the environment hint
+            # (the turn id is unchanged); the prompt history keeps auditing the hint
+            # text only — the environment hint is infrastructure noise, not part of it
+            c.prompt_blocks = append_environment_hint(
+                [{"type": "text", "text": hint}],
+                session_id=session_id,
+                turn_id=turn_id,
+                provider=provider,
+                server_base_url=getattr(self._runner, "server_base_url", ""),
+                step_id=step_id,
+            )
             await self._append_prompt_history(job_id, hint)
             return True
 

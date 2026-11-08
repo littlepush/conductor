@@ -4,21 +4,25 @@ Assertion style: every delivered prompt is asserted verbatim against the prompt 
 disk; the job-row / turn-row prompt_json is queried directly through the store (the full job text does not enter
 an API frame, §4.2c); messages are asserted through the history API.
 
+Since the execution-environment-hint injection, every delivered prompt additionally ends with the environment
+hint block; the expected block is built with renderer.environment_hint_block against the same identity fields
+(the in-test pod's base_url equals the server-side server_base_url), keeping the assertions verbatim.
+
 Coverage (plan §5.3 / §9 T3):
-- Simple turn (no bridging): the delivery = the original blocks + the appended section; resource_link blocks are
-  kept as-is; the job-row prompt_json = the full delivered text; the turn row and messages record the user's
-  original blocks;
-- Simple turn (bridged): the delivery = the bridged text block + the appended section (an independent block, not
-  merged into the bridged text);
-- Orchestrated turn: the delivery = the four-section initial text block + the appended section (delivered only
-  with the initial block list);
+- Simple turn (no bridging): the delivery = the original blocks + the appended section + the environment hint;
+  resource_link blocks are kept as-is; the job-row prompt_json = the full delivered text; the turn row and
+  messages record the user's original blocks;
+- Simple turn (bridged): the delivery = the bridged text block + the appended section + the environment hint
+  (independent blocks, not merged into the bridged text);
+- Orchestrated turn: the delivery = the four-section initial text block + the appended section + the environment
+  hint (carrying the step line; delivered only with the initial block list);
 - The queue-dequeue path: enqueueing with an attachment -> the dequeued delivery contains the appended section
-  (while queued, the queue item's prompt is still the user's original blocks — a reverse assertion);
-- The format-retry correction prompt does not contain the appended section (same-job continuation; the agent has
-  already read the attachment);
-- The no-attachment equivalence regression: the no-attachment assertions in this file plus the C6 cases (the
-  exact block assertions in test_c6_bridge.py) together guarantee the delivered content is byte-identical with
-  the old version.
+  and the environment hint (while queued, the queue item's prompt is still the user's original blocks — a
+  reverse assertion);
+- The format-retry correction prompt carries the environment hint but not the appended section (same-job
+  continuation; the agent has already read the attachment);
+- The no-attachment equivalence regression: with no attachments no attachment section is produced (only the
+  environment hint is appended).
 """
 
 from __future__ import annotations
@@ -34,6 +38,7 @@ from conftest import make_session, running_podium
 from e2e.test_c6_bridge import read_prompt, write_scripts_local
 from e2e.test_orchestration_e2e import create_template, get_jobs, orch_config
 from podium.conductor.engine import SUBMIT_MISSING_HINT
+from podium.conductor.renderer import environment_hint_block
 from podium.textutil import ATTACHMENT_HINT_HEADER, ATTACHMENT_HINT_LEAD
 
 NOTES_URI = "file:///abs/path/to/notes.txt"
@@ -45,6 +50,17 @@ EXPECTED_HINT_BLOCK = {
     "type": "text",
     "text": f"{ATTACHMENT_HINT_HEADER}\n{ATTACHMENT_HINT_LEAD}\n- {NOTES_URI}",
 }
+
+
+def env_hint(pod, session_id: str, turn_id: str, *, provider: str = "fake", step_id: str | None = None) -> dict:
+    """The expected environment hint block for this pod instance (verbatim-assertion helper)."""
+    return environment_hint_block(
+        session_id=session_id,
+        turn_id=turn_id,
+        provider=provider,
+        server_base_url=pod.base_url,
+        step_id=step_id,
+    )
 
 
 async def http_json(method: str, url: str, **kwargs) -> tuple[int, dict]:
@@ -127,9 +143,13 @@ async def test_simple_turn_with_attachment(podium_config, tmp_path) -> None:
         turn_id = body["turn_id"]
         row = await wait_turn(pod.store, turn_id)
         assert row["status"] == "completed"
-        # Delivery: the original blocks are kept as-is + the appended section is appended at the end (an independent text block)
+        # Delivery: the original blocks are kept as-is + the appended section + the environment hint
         dispatched = read_prompt(prompt_dir, "main")
-        assert dispatched == [*ORIGINAL_BLOCKS, EXPECTED_HINT_BLOCK]
+        assert dispatched == [
+            *ORIGINAL_BLOCKS,
+            EXPECTED_HINT_BLOCK,
+            env_hint(pod, session_id, turn_id),
+        ]
         # The job-row prompt_json = the full delivered text
         jobs = await get_jobs(pod, session_id, turn_id)
         job_row = await pod.store.get_job(jobs[0]["job_id"])
@@ -140,7 +160,8 @@ async def test_simple_turn_with_attachment(podium_config, tmp_path) -> None:
 
 @pytest.mark.asyncio
 async def test_simple_turn_without_attachment_verbatim(podium_config, tmp_path) -> None:
-    """The no-attachment equivalence regression: the delivered blocks are byte-identical with the old version (no appended section)."""
+    """The no-attachment equivalence regression: no attachment section is produced; the delivery is the user's
+    single text block + the environment hint."""
     prompt_dir = tmp_path / "prompts"
     podium_config = orch_config(podium_config)
     write_scripts_local(prompt_dir, {"main": [{"texts": ["收到"]}]})
@@ -153,7 +174,10 @@ async def test_simple_turn_without_attachment_verbatim(podium_config, tmp_path) 
             pod, session_id, tmp_path, {"provider": "fake", "text": "纯文本输入"}
         )
         await wait_turn(pod.store, body["turn_id"])
-        assert read_prompt(prompt_dir, "main") == [{"type": "text", "text": "纯文本输入"}]
+        assert read_prompt(prompt_dir, "main") == [
+            {"type": "text", "text": "纯文本输入"},
+            env_hint(pod, session_id, body["turn_id"]),
+        ]
 
 
 # ---- Simple turn (bridged) ----
@@ -190,9 +214,11 @@ async def test_bridge_turn_with_attachment(podium_config, tmp_path) -> None:
         row = await wait_turn(pod.store, turn_id)
         assert row["status"] == "completed"
         dispatched = read_prompt(prompt_dir, "main")
-        # The bridged text block comes first; the appended section is an independent text block (not merged into the bridged text)
-        assert len(dispatched) == 2
+        # The bridged text block comes first; the appended section and the environment
+        # hint are independent text blocks (not merged into the bridged text)
+        assert len(dispatched) == 3
         assert dispatched[1] == EXPECTED_HINT_BLOCK
+        assert dispatched[2] == env_hint(pod, session_id, turn_id, provider="fake2")
         bridge_text = dispatched[0]["text"]
         assert bridge_text.startswith("# 用户输入\n读取附件并复述第一行")
         assert "# 上一轮任务的结果\nA 的工作结果" in bridge_text
@@ -238,9 +264,11 @@ async def test_orchestrated_turn_with_attachment(podium_config, tmp_path) -> Non
         row = await wait_turn(pod.store, turn_id)
         assert row["status"] == "completed"
         dispatched = read_prompt(prompt_dir, "a")
-        # The initial block = a single text block (the four-section form); the appended section follows it (an independent text block)
-        assert len(dispatched) == 2
+        # The initial block = a single text block (the four-section form); the appended
+        # section and the environment hint (carrying the step line) follow as independent text blocks
+        assert len(dispatched) == 3
         assert dispatched[1] == EXPECTED_HINT_BLOCK
+        assert dispatched[2] == env_hint(pod, session_id, turn_id, step_id="a")
         step_text = dispatched[0]["text"]
         # The user-input section is rendered in block order (the resource_link is rendered as a file:// path line)
         assert step_text.startswith(
@@ -277,8 +305,9 @@ MARKER_TEMPLATE = {
 @pytest.mark.asyncio
 async def test_correction_rerun_prompt_without_attachment(podium_config, tmp_path) -> None:
     """An orchestrated turn with an attachment + a formatter job whose first round misses the submit -> correction
-    rerun: the rerun's prompt contains only the correction prompt (no appended section — the same slot continues,
-    and the agent has already read the attachment); the step job's prompt_json is still the initial full delivered text."""
+    rerun: the rerun's prompt = the correction prompt + the environment hint (no appended section — the same slot
+    continues, and the agent has already read the attachment); the step job's prompt_json is still the initial
+    full delivered text."""
     prompt_dir = tmp_path / "prompts"
     podium_config = orch_config(podium_config)
     write_scripts_local(
@@ -307,9 +336,13 @@ async def test_correction_rerun_prompt_without_attachment(podium_config, tmp_pat
         row = await wait_turn(pod.store, turn_id)
         assert row["status"] == "completed"
         # The last prompt written to the formatter slot = the correction prompt of the rerun:
-        # a single correction-prompt text block, without the appended section
+        # the correction-prompt text block + the environment hint (step line = the owning step),
+        # without the appended section
         last_prompt = read_prompt(prompt_dir, "a__formatter")
-        assert last_prompt == [{"type": "text", "text": SUBMIT_MISSING_HINT}]
+        assert last_prompt == [
+            {"type": "text", "text": SUBMIT_MISSING_HINT},
+            env_hint(pod, session_id, turn_id, step_id="a"),
+        ]
         assert ATTACHMENT_HINT_HEADER not in SUBMIT_MISSING_HINT
         # The step job's prompt_json is still the initial full delivered text (the appended section is delivered only with
         # the initial block list, and the correction prompt only enters prompt_history_json)
@@ -364,11 +397,13 @@ async def test_queue_dequeue_with_attachment(podium_config, tmp_path) -> None:
         turn_b = await wait_for(lambda: find_turn_by_blocks(pod.store, session_id, ORIGINAL_BLOCKS))
         row_b = await wait_turn(pod.store, turn_b["turn_id"])
         assert row_b["status"] == "completed"
-        # The dequeued delivery contains the appended section: B is bridged (fake->fake2) = the bridged text block + the appended section
+        # The dequeued delivery contains the appended section: B is bridged (fake->fake2) =
+        # the bridged text block + the appended section + the environment hint
         dispatched = read_prompt(prompt_dir, "main")
-        assert len(dispatched) == 2
+        assert len(dispatched) == 3
         assert dispatched[1] == EXPECTED_HINT_BLOCK
         assert "# 上一轮任务的结果\nA 的工作结果" in dispatched[0]["text"]
+        assert dispatched[2] == env_hint(pod, session_id, row_b["turn_id"], provider="fake2")
         # The job row = the full delivered text; the history = the user's original blocks
         jobs = await get_jobs(pod, session_id, row_b["turn_id"])
         job_row = await pod.store.get_job(jobs[0]["job_id"])
