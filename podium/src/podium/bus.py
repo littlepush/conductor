@@ -1,10 +1,14 @@
 """The in-process distribution bus (design doc §5.2 bus.py / §6.3 slow-consumer self-protection).
 
-Fans frames out to subscribers by the two-level keys session / turn; each
+Fans frames out to subscribers by scope keys session / turn / server; each
 subscriber gets one bounded queue, and on overflow the subscriber's
 on_overflow() is called (ws_client uses it to send a slow_consumer error frame
 and drop the connection, §8.4); when there are no subscribers, publishing
 drops the frame.
+
+The server scope carries list-change notification frames (sessions_changed /
+opened_sessions_changed, api.md §7): a client subscribed to it learns about
+any session-level change without subscribing to individual sessions.
 
 This module is pure logic (no SQL, no IO) and can be exhaustively unit tested.
 
@@ -13,6 +17,8 @@ Usage examples:
     subscriber = MySubscriber()   # needs a queue and an on_overflow()
     bus.subscribe(session_id="cs_x", subscriber=subscriber)
     bus.publish(session_id="cs_x", turn_id="tn_x", frame={"frame": "turn", ...})
+    bus.subscribe(server=True, subscriber=subscriber)
+    bus.publish_server(frame={"frame": "sessions_changed", ...})
 """
 
 from __future__ import annotations
@@ -43,7 +49,7 @@ class Subscriber:
 
 @dataclass
 class _Subscription:
-    scope: tuple[str, str]  # ("session", sid) | ("turn", tid)
+    scope: tuple[str, str]  # ("session", sid) | ("turn", tid) | ("server", "")
     subscriber: Subscriber
     sub_id: str = field(default="")
 
@@ -62,13 +68,18 @@ class Bus:
         subscriber: Subscriber,
         session_id: str | None = None,
         turn_id: str | None = None,
+        server: bool = False,
         sub_id: str,
     ) -> str:
-        """Subscribe to one scope (choose one of session or turn; giving both subscribes to the session scope for the full volume).
+        """Subscribe to one scope (server / session / turn, exactly one; giving both session_id and turn_id subscribes to the session scope for the full volume).
 
         Returns sub_id (the caller echoes it back to the client in the sub_ack frame; unsubscribing uses it for deregistration).
         """
-        if session_id:
+        if server:
+            if session_id or turn_id:
+                raise ValueError("server 订阅不能与 session_id / turn_id 同给")
+            scope = ("server", "")
+        elif session_id:
             scope = ("session", session_id)
         elif turn_id:
             scope = ("turn", turn_id)
@@ -100,6 +111,8 @@ class Bus:
 
         Without turn_id, only the session scope is fanned out (queue frames belong
         to the session scope: a queued task has no turn_id before it is dequeued).
+        The server scope never receives these frames — it only carries list-change
+        notification frames sent via publish_server.
         """
         keys = [("session", session_id)]
         if turn_id is not None:
@@ -107,3 +120,12 @@ class Bus:
         for key in keys:
             for subscriber in self._subs.get(key, []):
                 subscriber.enqueue(frame)
+
+    def publish_server(self, *, frame: dict) -> None:
+        """Fan out one list-change notification frame to every subscriber of the server scope (api.md §7).
+
+        With no server subscribers the frame is dropped (same as publish); the
+        frame carries no payload snapshot — clients refetch on receipt.
+        """
+        for subscriber in self._subs.get(("server", ""), []):
+            subscriber.enqueue(frame)
