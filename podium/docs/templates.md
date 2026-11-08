@@ -23,7 +23,7 @@
     "a": {
       "provider": "opencode",
       "config": "请复述用户的问题，并给出你打算怎么做。",
-      "artifact": {"name": "out"}
+      "outputs": [{"name": "out", "format": "origin"}]
     }
   },
   "transitions": [{"from": "a", "when": {"status": "completed"}, "to": null}]
@@ -63,9 +63,8 @@ a 的输出（未配置 final_response 的缺省行为，见 §5）。
 | `timeout_seconds` | 正数 / null | 否 | 步骤级超时；缺省不限时；到点终止进程，job 收口为 cancelled，转移条件可按 status=cancelled 路由（已交付） |
 | `config` | 字符串 | 是 | **步骤指令**——模板作者编写的唯一提示词内容，必填且非空（纯空白视为空）；不支持任何变量引用（§3） |
 | `extra_inputs` | 字符串列表 | 否 | 额外输入声明：读取哪些 key，按声明顺序注入拼接的「额外补充的信息」段（§3） |
-| `output` | 对象 | 否 | 输出契约：`{"type": "marker", "name": …, "pattern": …}` 或 `{"type": "json", "name": …, "fields": […]}`（§6.1） |
-| `artifact` | 对象 | 否 | 产物写入声明：`name`（key，模板内唯一）、`update_mode`（`overwrite` 覆盖更新=缺省 / `append` 增量叠加）、`format`（可选，§6.2） |
-| `format_retries` | 整数 | 否 | 格式修复重试次数，0–2，缺省 1；同 job 重跑不新增行（已交付，见 §6.1 修复机制） |
+| `outputs` | 条目列表 | 否 | 产出条目（统一数据模型，§6）：`{"name": …, "format": "origin" 或结构声明, "via": …, "update_mode": …}`；name 模板内唯一 |
+| `format_retries` | 整数 | 否 | 条目加工失败后的修复重试次数，0–2，缺省 1；同 job 重跑不新增行（已交付，见 §6.5） |
 | `on_human_request` | 字符串 | 否 | agent 步骤运行中收到 agent 发起的人工请求时的处理方式：`terminate`（缺省，问题直接作为回复交付给用户，不等待应答）/ `pause`（挂起等待人工应答，同一 turn 从等待处继续，§8.3）。human 步骤不得声明（见 §8）。提问不设总量上限（`max_human_requests` 已废除：agent 与人的交互是正常交互而不是要配给的资源；历史模板残留该字段按未知键忽略） |
 | `join` | 字符串 | 否 | 汇聚声明：`all`（缺省，等全部到达才进入，无需显式写）/ `any`（任一到达即进入，T3 并行交付——轮内首个 completed 到达即进入，并取消同轮其余分支；失败 / 取消到达不触发；全部到达均非 completed 时 pending 激活作废并转轮收尾判定）。声明约束：`entry` 步骤不允许声明；可能来源步骤数（只计 entry 可达的 from）少于 2 的步骤声明没有意义，校验拒绝（§9） |
 | `mode` | 字符串 | 否 | 执行方式（分流轮的属性，T2 交付 serial、T3 交付 parallel）：`serial`（缺省，轮内分支串行执行）/ `parallel`（该步骤转移评估产生的分流轮内多分支同时在途，受模板级 `max_parallel` 限制）。声明 parallel 的模板不允许 `on_abnormal_exit: "resume"`（§9 校验） |
@@ -127,7 +126,7 @@ a 的输出（未配置 final_response 的缺省行为，见 §5）。
 | 字段 | 说明 |
 | --- | --- |
 | `from` | 必填，必须是已声明步骤 id |
-| `when` | `"otherwise"` / `"always"` / 对象（转移条件操作符，见 §4.1.1）；对象的键只允许 `status`（值 ∈ completed/failed/error/cancelled，或 `{"in": [...]}` 清单）与 `output.<名>`（名与值必须匹配 from 步骤自身声明的输出契约）。多键为 AND |
+| `when` | `"otherwise"` / `"always"` / 对象（转移条件操作符，见 §4.1.1）；对象的键只允许 `status`（值 ∈ completed/failed/error/cancelled，或 `{"in": [...]}` 清单）与 `output.<名>`（名与值必须匹配 from 步骤自身声明的 outputs 条目：enum / number / boolean / string 条目按条目名，object 条目按字段名——字段提升）。多键为 AND |
 | `to` | 四类取值：已声明步骤 id（进入该步骤）/ 步骤 id 列表（固定多路分流，命中即同轮激活全部目标，§4.3）/ `null`（成功收尾，turn completed）/ `"failed"`（失败终止，turn 直接 failed，可选 `message` 字符串写入错误信息）。列表形态不允许为空、不允许重复 id、不允许混入 `null` / `"failed"` |
 | `continue` | 可选布尔，缺省 false。`true` = 命中后继续评估后续规则（连续评估，全部命中规则的目标取并集执行，§4.1.2）；false = 命中即停（现行语义）。约束：声明 `continue` 的规则其 `to` 不得为 `null` / `"failed"`；`otherwise` 上不得声明 `continue` |
 | `max_loops` | 可选，1–10，缺省 3。循环预算按规则计数；预算耗尽的规则直接视为不命中（不报错），不中断连续评估 |
@@ -139,9 +138,9 @@ a 的输出（未配置 final_response 的缺省行为，见 §5）。
 
 | 操作符 | 适用字段 | 语义 |
 | --- | --- | --- |
-| 裸值 / `match` | 标量字段（marker 值 / json 标量 / status） | 等值比较（现行语义） |
+| 裸值 / `match` | 标量字段（enum 条目值 / object 标量字段 / status） | 等值比较（现行语义） |
 | `in` | 标量字段 | 值属于给定文本清单之一（多值任一命中） |
-| `contains` | 清单字段（json 契约 `[]` 声明） | 提取清单中存在该值（逐元素精确等值） |
+| `contains` | 清单字段（object 条目 `[]` 声明 / list 条目） | 提取清单中存在该值（逐元素精确等值） |
 | `contains_any` | 清单字段 | 提取清单与给定文本清单存在交集 |
 | `"always"`（规则级） | 不引用字段 | 无条件命中——不看提取结果、不看 job 状态 |
 
@@ -256,105 +255,104 @@ job 历史与错误信息定位问题。
   entry 不可达任何成功类终态路径（`to: null` 规则的来源步骤、无转移规则的
   终态步骤；`to: "failed"` 终态路径不计入——失败终止的回复本就为空）。
 
-## 6. 产物（artifact）、输出契约与格式化
+## 6. outputs 条目（统一数据模型，2026-11-08 改版）
 
-### 6.1 输出契约（output）
+step 的产出统一为 `outputs` **条目列表**：每条目是一个命名值，供转移条件
+（`output.<名>`）、后续步骤（`extra_inputs`）、`deliverables`、`final_response` 消费。
+旧的 `output`（输出契约）与 `artifact`（产物写入声明）两个字段已整体删除——
+一个概念（response 的结构化提取）不再劈成控制流 / 数据流两半，一份提取物多处消费。
 
-| 类型 | 声明 | 机器可读约定 |
-| --- | --- | --- |
-| `marker` | `{"type":"marker","name":"verdict","pattern":"通过|需修改|需人工确认"}` | 回复末尾追加单独一行 `VERDICT: <值>`，值取自 pattern 枚举 |
-| `json` | `{"type":"json","name":"result","fields":["approved","issues[]"]}` | 回复末尾追加一个 ```json 围栏块，块内为恰好含声明字段的对象 |
+### 6.1 条目形态
 
-**marker 枚举必须使用目标 agent 的原生结论用词**（例如 clara 的原生用词是
-「通过 / 需修改 / 需人工确认」，不要发明英文代号），让 agent 最容易遵照执行。
-对系统规范明确禁止任何附加输出的 agent，不应声明输出契约——改用 `status`
-条件等无契约手段路由。转移条件引用写法：`{"output.verdict": "通过"}`。
-
-**podium 自动追加的格式要求**：在四段拼接结果末尾追加以下权威原文（追加不改写）——
-
-```
----（编排系统附加，不改变你的任何输出规范）---
-请在完成你的全部正常输出之后，于回复最末尾追加单独一行，格式为「VERDICT: 结论」。
-结论只能从以下取值中选择：<枚举以「 / 」分隔>。此行仅供流程调度使用。
+```json
+"outputs": [
+  {"name": "verdict", "via": "llm_endpoint",
+   "format": {"type": "enum", "values": ["通过", "需修改"]}, "update_mode": "overwrite"},
+  {"name": "result", "format": {"type": "object", "fields": ["approved", "issues[]"]}},
+  {"name": "notes", "format": "origin", "update_mode": "append"}
+]
 ```
 
-json 契约同款结构（末尾追加 ```json 围栏块 + 字段清单 + 「此块仅供流程调度使用」）。
+| 键 | 类型 | 必填 | 说明 |
+| --- | --- | --- | --- |
+| `name` | 字符串 | 是 | 条目名，模板内唯一（合法字符同步骤名小写形态） |
+| `format` | `"origin"` 或对象 | 是 | `"origin"` = 不加工，response 原文即条目值；对象 = 结构声明（§6.2） |
+| `via` | 字符串 | 否 | 加工通道（§6.3），缺省 `formatter_job`；origin 条目不带 |
+| `update_mode` | 字符串 | 否 | `overwrite` 覆盖更新（缺省）/ `append` 增量叠加（累积范围本 turn 内，拼接分隔符权威原文 `\n\n---\n\n`） |
 
-**格式修复重跑（已交付）**：解析失败 → 同 job 重跑（不新增 job 行，
-format_retry_count 递增，纠正提示以增量消息经同一对话槽位续接下发：
-「你上一次回复的结尾缺少流程调度所需的标记，不改变你已输出的内容，请重新给出
-完整回复，并按系统附加要求在结尾追加标记。」）；预算耗尽 → job
-failed(output_format_error)，可被 status 条件或 otherwise 路由。prompt 全文与
-每次纠正提示记录在 job 的 prompt_history_json（复现与审计）。
+条目数量不限：一个 response 可被加工任意多次（1 个 enum 给路由 + N 个结构化条目给下游
++ M 个 origin 累积全文，一次回复三种加工并存）。
 
-### 6.2 产物写入声明（artifact）
-
-- `name` 即 key，模板内唯一；
-- `update_mode`：`overwrite` 覆盖更新（缺省，读取者拿到最新一次）或 `append`
-  增量叠加（累积范围是本 turn 内；拼接分隔符权威原文：`\n\n---\n\n`）；
-- `format`：可选的格式化声明。不声明 → response 原样存入；声明 → 由 formatter
-  把 response 格式化后存入（JSON 文本形态）。
-
-### 6.3 format 的类型系统（配置 schema）
+### 6.2 format 的类型系统（配置 schema）
 
 | 类型 | 声明字段 | 可选约束 |
 | --- | --- | --- |
-| `number` | `{"type":"number"}` | `min` / `max`（含边界值；min ≤ max） |
+| `enum` | `{"type":"enum","values":[…]}` | 值非空、不重复 |
+| `object` | `{"type":"object","fields":[…]}` | fields 非空；`[]` 后缀 = 清单字段（清单字段可参与 `contains` / `contains_any` 条件） |
+| `number` | `{"type":"number"}` | `min` / `max`（min ≤ max） |
 | `boolean` | `{"type":"boolean"}` | 无 |
-| `enum` | `{"type":"enum","values":[…]}` | `values` 必填、非空、不重复 |
-| `string` | `{"type":"string"}` | `max_length`（1–65536） |
+| `string` | `{"type":"string"}` | `max_length` ∈ [1, 65536] |
 | `list` | `{"type":"list","items":{…}}` | `min_items` / `max_items`；`items` 必填，元素只允许 number / boolean / enum / string 四种标量（不允许嵌套 list） |
 
-`format.instruction`（可选字符串）：模板作者写给 formatter 的补充指令——需要
-调用 API/工具取证的格式化在这里说明。
+`format.instruction`（可选字符串）：模板作者写给 formatter 的补充指令。
+
+### 6.3 加工通道（via）
+
+| 通道 | 谁加工 | 结果怎么回来 |
+| --- | --- | --- |
+| `formatter_job`（缺省） | 普通 baton job（槽位 `<step_id>__formatter`，formatter job 计入并发合计） | 结构化提示词（§6.4）要求 agent 用自带工具把结果 POST 到 podium 接收端点；podium 按 format schema 校验 |
+| `llm_endpoint` | podium 直连 OpenAI 兼容 endpoint（llm.json 配置，读取方式与 LLM 标题生成一致） | 强制 tool_call（`submit_formatted_result`），参数按 format 生成的 JSON Schema 由服务端校验；服务端不支持强制 tool_choice 时降级 auto 再取围栏块 |
+
+两个通道同构：工具调用 + schema 校验 + 提交与正文分离。baton 对 formatter 任务无感知
+（零改动），模型不再有"在回复特定位置写对格式"的负担。
 
 ### 6.4 formatter 提示词（权威原文）
 
-声明了 format 的步骤，其 job 完成后由引擎追加一个格式化执行（独立 job，槽位
-`<step_id>__formatter`，执行者见模板级 `formatter` 配置）。提示词由 podium 按
-声明生成：
+formatter job 的提示词按固定结构组装（response 全文 + 任务 + HTTP API + format 要求）：
 
 ```
-# 待格式化的原始内容
-{该次 step 执行的 response 全文}
+[任务已有输出]
+<response 全文>
 
-# 格式化要求
-{由 format 声明生成的结构说明，见下方生成规则}
+[你的任务]
+针对「任务已有输出」的文本，按「格式化要求」进行格式化信息提取，
+并将结果通过 http post，返回给上游服务。提交成功后再给出你的最终回复。
 
-# 你要做的事情
-请把「待格式化的原始内容」整理为「格式化要求」所描述的结果。
-{format.instruction——可选的补充指令，声明为空时此行整行省略}
-你的输出必须且只能以一个 ```json 围栏代码块结尾，块内为符合要求的结果本身（不包裹解释文字、不使用变量名）。
+<http api>
+POST <server-url>/api/internal/output-submit
+Authorization: Bearer <一次性提交令牌>
+Content-Type: application/json
+
+请求体必须是如下形态的 JSON（value 为你提取的结果，只提交结果本身）：
+{"value": <结果>}
+
+格式化要求为：
+<format 声明转写的自然语言描述>
+
+* 不要在你的回复正文里输出提取结果，只通过 HTTP 提交
+* <format.instruction——声明为空时整行省略>
 ```
 
-结构说明的生成规则（schema → 文本，逐类型）：
+提交令牌为 job 级一次性随机串（提示词组装时嵌入）；接收端点是内部端点（认证中间件
+双重保护），按令牌关联等待中的 formatter job 并按 format schema 校验，校验不过会把
+具体错误回给 agent 当场修正。
 
-| 类型 | 生成文本 |
+### 6.5 失败语义（统一，按通道分野）
+
+| 情况 | 处理 |
 | --- | --- |
-| `number` | `一个数字`；声明边界时为 `一个数字（≥ min / ≤ max）`（按声明取舍） |
-| `boolean` | `一个布尔值：true 或 false` |
-| `enum` | `以下枚举值之一：v1、v2、…`（逐个列出全部值） |
-| `string` | `一个字符串`；声明 `max_length` 时为 `一个字符串（最长 N 个字符）` |
-| `list` | `一个 JSON 数组，元素为 <items 的类型说明按上述规则展开>`；声明项数边界时追加 `（≥ n 项 / ≤ m 项）`（按声明取舍） |
+| 提交缺失（agent 始终未 POST） | 等一个短宽限窗口后本轮失败，纠正提示续接同 session 重跑（预算 = `format_retries`） |
+| 提交内容 schema 校验失败 | 校验错误回给 agent 修正（formatter job 当场 / llm_endpoint 重发），重跑预算同上 |
+| `llm_endpoint` 的 HTTP / 网络失败 | 直接 `output_format_error`，不消耗重试预算（自运维网关，快速暴露故障） |
+| 预算耗尽 | job failed `output_format_error`，**可被转移条件接住**（设计"提交失败 → 转人工"路径是模板作者的责任） |
 
-formatter 提示词与四段拼接一样受 1 MiB 上限约束：超过即失败
-（`prompt_assembly_error`），不做截断。待格式化的 response 本就写入 artifact
-的有体积上限管理（2 MiB），正常不会触及该限制。
+`format_failed` 失败码已移除：不合格结果根本不会写入产物，不存在"不可信结果继续传递"
+的问题；所有加工失败统一走可路由的 `output_format_error`。
 
-**formatter 的解析、修复重跑与失败行为（已交付）**：formatter 输出取最后一个
-```json 围栏块 → 解析 → 对照 format schema 逐项校验；失败 → 同 formatter job
-重跑（纠正提示含具体校验错误）；耗尽或 formatter 执行失败 → turn
-failed(format_failed)，**不走转移规则**（产物数据契约已破坏，不把不可信结果
-继续传递）；成功 → 格式化结果以 JSON 文本写入产物（formatted=1，format 声明
-快照随行保存）。
+### 6.6 条目值与磁盘文件的边界
 
-### 6.5 artifact 与磁盘文件的边界
-
-artifact 只承载 response（原文或格式化结果），**与文件系统无关**（不读取、不
-引用磁盘文件）。需要产出大体积内容的步骤，应在 config 中要求「把完整内容写
-入磁盘文件，response 里只写路径与简短总结」——下游经「额外补充的信息」段拿到
-路径与总结后自行读取文件。**只有声明为 artifact 的中间结果才能被非相邻步骤读
-取**；只留在消息文本里的内容只有相邻的下一步骤能看到。
+条目值是编排系统内的流转数据（注入后续步骤提示词、最终回复取值、交付），不是用户
+文件。需要落盘的内容应在 config 中要求 agent 写文件，条目只存路径与总结。
 
 ## 7. human 步骤（人工确认节点，已交付）
 
@@ -362,7 +360,7 @@ artifact 只承载 response（原文或格式化结果），**与文件系统无
 spawn 进程——引擎执行到该步骤时 job 进入 `waiting_human` 等待状态，等待人工
 经 API 提交输入后继续推进（§4.10）。静态校验约束：
 
-- 只允许声明 marker 输出契约（json 契约对人工提交无意义）；
+- outputs 条目只允许 enum（提交值按枚举校验）与 origin（提交文本全文原样写入）；
 - 转移条件 `output.verdict` 的值直接取自人工提交的结论选项；
 - 其余规则（转移引用、循环预算、key 路径必经、final_response 图校验）对 human
   步骤一视同仁。
@@ -374,13 +372,13 @@ spawn 进程——引擎执行到该步骤时 job 进入 `waiting_human` 等待�
   应为 human 步骤配置 `timeout_seconds` 或改用 turn 边界模式）；
 - **提交协议**：`POST /api/sessions/{sid}/turns/{tid}/human-input`，body
   `{"text": "<意见全文>", "verdict": "<结论>"}`。`text` 必填非空；声明了
-  marker 契约的步骤 `verdict` 必填且必须 ∈ 枚举（否则 400）；未声明契约的
+  声明了 enum 条目的步骤 `verdict` 必填且必须 ∈ 枚举（否则 400）；未声明 enum 条目的
   步骤不允许提交 verdict；无等待中的人工确认（重复 / 迟到提交）→ 409；
 - **契约值直接取自 verdict**：无文本提取、无格式修复重跑（§4.3 human 例外）；
   自由文本意见需语义路由时，组合「判断步骤」承载（human 无契约输出 → 判断
-  步骤的 marker 契约 → 分支）；
+  步骤的 enum 条目 → 分支）；
 - **人工输入物化**：提交成功时 text 全文写入归因于该 human job 的消息
-  （role=user、origin=human）——下游「上一步骤输出」、artifact、
+  （role=user、origin=human）——下游「上一步骤输出」、条目值、
   final_response 统一从该记录取值；
 - **超时与取消**：步骤级 `timeout_seconds` 到点无人提交 → job cancelled，
   转移条件按 `status=cancelled` 路由（如自动终止或转降级分支）；turn 级
@@ -404,7 +402,7 @@ spawn 进程——引擎执行到该步骤时 job 进入 `waiting_human` 等待�
  "steps": {
    "note": {"type": "human", "config": "请写明诉求"},
    "judge": {"provider": "opencode", "config": "请判断诉求能否自动处理",
-             "output": {"type": "marker", "name": "verdict", "pattern": "通过|需修改"}},
+             "outputs": [{"name": "verdict", "format": {"type": "enum", "values": ["通过", "需修改"]}}]},
    "fix": {"provider": "opencode", "config": "请修复"}},
  "transitions": [
    {"from": "note", "when": {"status": "completed"}, "to": "judge"},
@@ -414,7 +412,7 @@ spawn 进程——引擎执行到该步骤时 job 进入 `waiting_human` 等待�
 ```
 
 人工只写自由意见（无 verdict）→ 判断步骤的「上一步骤输出」即人工意见全文，
-其 marker 契约驱动分支。
+其 enum 条目驱动分支。
 
 
 ### 7.4 编排切换桥接（C6 已交付）
@@ -683,12 +681,12 @@ turn 全部记录可查询；重置的只有流程级的状态——循环预算
 | otherwise | 每步骤至多一条，且必须位列该步骤转移规则的最后一条 |
 | 指令 | `config` 必填且非空（纯空白视为空） |
 | 条件 | `when` 键只允许 `status` / `output.<名>` / `"otherwise"`；`output.*` 必须匹配 from 步骤自身声明的契约（名与值） |
-| 读写 | `extra_inputs` 的每个 key 必须存在写入声明，且删除该 key 的全部写入步骤后 entry 不可达读取步骤（路径必经）；artifact key 模板内唯一；`update_mode` 只允许 `overwrite` / `append` |
+| 读写 | `extra_inputs` 的每个 key 必须存在写入声明（outputs 条目名），且删除该 key 的全部写入步骤后 entry 不可达读取步骤（路径必经）；条目名模板内唯一；`update_mode` 只允许 `overwrite` / `append` |
 | final_response | 只允许 `{"artifact": key}`；key 必须有写入声明；删除写入步骤后 entry 不可达成功类终态路径 |
-| 契约 | marker 的 pattern 为 `|` 分隔的非空枚举；json 的 fields 非空 |
+| outputs | 条目名非空唯一；format 为 origin / 合法结构声明（enum.values 非空不重复、object.fields 非空、number min ≤ max、string max_length ∈ [1, 65536]、list items 必填且元素类型只允许四种标量、min_items ≤ max_items）；via 只允许 formatter_job / llm_endpoint（origin 条目不带）；声明 via=llm_endpoint 时服务端必须能读到完整 llm.json，否则保存拒绝 |
 | format | `type` 五种；enum 值非空不重复；number `min ≤ max`；string `max_length` ∈ [1, 65536]；list `items` 必填且元素类型只允许四种标量；`min_items ≤ max_items` |
 | 执行者 | `formatter` 只允许 `provider`（非空字符串）与 `agent`（可空）两个键 |
-| human | 不得声明 provider / agent / thought_level；只允许 marker 契约 |
+| human | 不得声明 provider / agent / thought_level；outputs 条目只允许 enum / origin 且不带 via |
 | 人工请求 | `on_human_request` 只允许 `terminate` / `pause`；human 步骤不得声明（`max_human_requests` 已废除，残留字段按未知键忽略） |
 | 接续 | `on_abnormal_exit` 只允许 `restart` / `resume`；`max_resume_depth` 必须是 1–10 的整数 |
 | 汇聚 | `join` 取值只允许 `all` / `any`；`entry` 步骤不允许声明 `join`；可能来源步骤数（只计 entry 可达的 from）少于 2 的步骤声明 `join` 拒绝（不可达步骤的规则不计入来源数） |
@@ -709,14 +707,16 @@ turn 全部记录可查询；重置的只有流程级的状态——循环预算
     "archer": {
       "provider": "opencode", "agent": "archer",
       "config": "请完成方案设计：完整方案写入 .opencode/plans/ 目录，回复中给出方案摘要与文档路径。若上一步骤输出是审查意见，请按意见修订方案。",
-      "artifact": {"name": "plan", "update_mode": "overwrite"}
+      "outputs": [{"name": "plan", "format": "origin", "update_mode": "overwrite"}]
     },
     "clara_review": {
       "provider": "opencode", "agent": "clara",
       "extra_inputs": ["plan"],
       "config": "上一步骤输出是一份设计方案（「额外补充的信息」段给出了方案摘要与文档路径，需要全文时自行读取文档）。请审阅该方案，给出结论与修改意见。",
-      "output": {"type": "marker", "name": "verdict", "pattern": "通过|需修改|需人工确认"},
-      "artifact": {"name": "review_verdict", "format": {"type": "enum", "values": ["通过", "需修改", "需人工确认"]}}
+      "outputs": [
+        {"name": "verdict", "format": {"type": "enum", "values": ["通过", "需修改", "需人工确认"]}},
+        {"name": "review_verdict", "format": {"type": "enum", "values": ["通过", "需修改", "需人工确认"]}}
+      ]
     },
     "cody": {
       "provider": "opencode", "agent": "cody",
@@ -726,17 +726,17 @@ turn 全部记录可查询；重置的只有流程级的状态——循环预算
     "clara_code_review": {
       "provider": "opencode", "agent": "clara",
       "config": "请 review 当前分支相对 main 的全部代码改动，给出结论与修改意见。",
-      "output": {"type": "marker", "name": "verdict", "pattern": "通过|需修改|需人工确认"}
+      "outputs": [{"name": "code_verdict", "format": {"type": "enum", "values": ["通过", "需修改", "需人工确认"]}}]
     },
     "saber": {
       "provider": "opencode", "agent": "saber",
       "config": "开发已完成并通过代码审查。请完成分支提交与 MR 流程，并输出交付说明。",
-      "artifact": {"name": "delivery_report"}
+      "outputs": [{"name": "delivery_report", "format": "origin"}]
     },
     "verify": {
       "provider": "opencode", "agent": "saber",
       "config": "请执行最终验证：运行构建与全部测试，确认交付可用。",
-      "output": {"type": "marker", "name": "verdict", "pattern": "通过|不通过"}
+      "outputs": [{"name": "final_verdict", "format": {"type": "enum", "values": ["通过", "不通过"]}}]
     },
     "manual_review": {
       "provider": "opencode", "agent": "saber",
@@ -791,13 +791,13 @@ turn 全部记录可查询；重置的只有流程级的状态——循环预算
   "steps": {
     "brief": {"provider": "…", "agent": "archer", "config": "请把用户诉求整理成候选方案任务书。"},
     "plan_a": {"provider": "…", "agent": "cody", "config": "请依据「上一步骤输出」的任务书，从稳妥实现的角度产出候选方案。",
-               "artifact": {"name": "proposal_a"}},
+               "outputs": [{"name": "proposal_a", "format": "origin"}]},
     "plan_b": {"provider": "…", "agent": "faker", "config": "请依据「上一步骤输出」的任务书，从大胆构想的角度产出候选方案。",
-               "artifact": {"name": "proposal_b"}},
+               "outputs": [{"name": "proposal_b", "format": "origin"}]},
     "judge": {"provider": "…", "agent": "clara", "extra_inputs": ["proposal_a", "proposal_b"],
               "config": "「额外补充的信息」是两个候选方案，请评估并选出最优方案。",
-              "output": {"type": "marker", "name": "verdict", "pattern": "已选定|全部不合格"},
-              "artifact": {"name": "chosen"}},
+              "outputs": [{"name": "verdict", "format": {"type": "enum", "values": ["已选定", "全部不合格"]}}],
+              "outputs": [{"name": "chosen", "format": "origin"}]},
     "manual_review": {"provider": "…", "agent": "hoster",
                       "config": "候选方案全部不合格，请汇总缺陷供人工处理。"}
   },
@@ -826,11 +826,11 @@ turn 全部记录可查询；重置的只有流程级的状态——循环预算
   "final_response": {"artifact": "final"},
   "steps": {
     "analyze": {"provider": "…", "agent": "archer", "config": "请分析诉求，命中的检查项在标签清单里列出。",
-                "output": {"type": "json", "name": "result", "fields": ["summary", "tags[]"]}},
+                "outputs": [{"name": "result", "format": {"type": "object", "fields": ["summary", "tags[]"]}}]},
     "risk_check": {"provider": "…", "agent": "hugo", "config": "请做风险排查。"},
     "compliance_review": {"provider": "…", "agent": "clara", "config": "请做合规审查。"},
     "summarize": {"provider": "…", "agent": "hoster", "config": "「上一步骤输出」是各专项检查结果，请汇总。",
-                  "artifact": {"name": "final"}}
+                  "outputs": [{"name": "final", "format": "origin"}]}
   },
   "transitions": [
     {"from": "analyze", "when": {"output.tags": {"contains": "风险"}}, "continue": true, "to": "risk_check"},
@@ -852,12 +852,11 @@ turn 全部记录可查询；重置的只有流程级的状态——循环预算
 | code | 含义 | 来源 |
 | --- | --- | --- |
 | `template_invalid` | 模板静态校验失败（message 为全部违例说明） | 模板创建 / 更新 |
-| `prompt_assembly_error` | 四段拼接结果（含契约追加文本）超过 1 MiB | 运行期（已交付） |
-| `output_format_error` | 输出契约解析失败且格式修复重试预算耗尽 | 运行期（已交付） |
-| `format_failed` | formatter 解析 / 校验耗尽或 formatter 执行失败 | 运行期（已交付） |
-| `artifact_overflow` | 产物内容（含 append 累计）超过 2 MiB | 运行期（已交付） |
-| `artifact_missing` | 读取未写入的产物 key（静态校验的运行期防御） | 运行期（已交付） |
-| `artifact_not_found` | 声明了产物但 job 无 assistant 消息可写入 | 运行期（已交付） |
+| `prompt_assembly_error` | 四段拼接结果（含条目提示词）超过 1 MiB | 运行期（已交付） |
+| `output_format_error` | 条目加工失败：提交缺失 / 校验失败且重试预算耗尽，或 llm_endpoint 通道 HTTP 失败（不耗预算） | 运行期（已交付） |
+| `artifact_overflow` | 条目内容（含 append 累计）超过 2 MiB | 运行期（已交付） |
+| `artifact_missing` | 读取未写入的条目 key（静态校验的运行期防御） | 运行期（已交付） |
+| `artifact_not_found` | 声明了条目但 job 无 assistant 消息可写入 | 运行期（已交付） |
 | `provider_missing` | 步骤无法解析出 provider | 运行期（已交付） |
 | `no_transition` | 步骤终态后无任何命中规则且无 otherwise | 运行期（已交付） |
 | `join_deadlock` | 分流分支互相等待成环、无法推进（错误信息列出等待中的步骤及其阻塞来源） | 运行期（T2 分流交付） |

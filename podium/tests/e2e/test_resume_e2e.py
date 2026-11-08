@@ -108,7 +108,11 @@ KEY_PIPELINE = {
     "entry": "a",
     "on_abnormal_exit": "resume",
     "steps": {
-        "a": {"provider": "fake", "config": "做 A", "artifact": {"name": "plan"}},
+        "a": {
+            "provider": "fake",
+            "config": "做 A",
+            "outputs": [{"name": "plan", "format": "origin"}],
+        },
         "b": {"provider": "fake", "config": "做 B", "extra_inputs": ["plan"]},
         "c": {"provider": "fake", "config": "做 C"},
     },
@@ -125,7 +129,11 @@ LOOP_PIPELINE = {
     "entry": "work",
     "on_abnormal_exit": "resume",
     "steps": {
-        "work": {"provider": "fake", "config": "干活", "artifact": {"name": "plan"}},
+        "work": {
+            "provider": "fake",
+            "config": "干活",
+            "outputs": [{"name": "plan", "format": "origin"}],
+        },
         "review": {"provider": "fake", "config": "审阅", "extra_inputs": ["plan"]},
         "c": {"provider": "fake", "config": "收尾"},
     },
@@ -146,8 +154,10 @@ APPEND_PIPELINE = {
         "w": {
             "provider": "fake",
             "config": "干活并记下过程",
-            "artifact": {"name": "log", "update_mode": "append"},
-            "output": {"type": "marker", "name": "verdict", "pattern": "通过|需修改"},
+            "outputs": [
+                {"name": "log", "format": "origin", "update_mode": "append"},
+                {"name": "verdict", "format": {"type": "enum", "values": ["通过", "需修改"]}},
+            ],
         },
         "n": {"provider": "fake", "config": "检查"},
     },
@@ -862,8 +872,12 @@ async def test_append_artifact_accumulates_on_chain(podium_config, tmp_path) -> 
         script_dir,
         {
             "w": [
-                {"texts": ["干了活\nVERDICT: 需修改"]},
-                {"texts": ["又干了活\nVERDICT: 通过"]},
+                {"texts": ["干了活"]},
+                {"texts": ["又干了活"]},
+            ],
+            "w__formatter": [
+                {"texts": ["已提交"], "submit": "需修改"},
+                {"texts": ["已提交"], "submit": "通过"},
             ],
             "n": [{"exit_code": 2, "stderr": "检查崩了"}, {"texts": ["检查通过"]}],
         },
@@ -876,19 +890,17 @@ async def test_append_artifact_accumulates_on_chain(podium_config, tmp_path) -> 
         detail = await wait_turn_terminal(pod, session_id, turn1)
         assert detail["status"] == "failed"
         arts1 = await get_artifacts(pod, session_id, turn1)
-        assert arts1["log"]["content"] == "干了活\nVERDICT: 需修改"
+        assert arts1["log"]["content"] == "干了活"
         # Resume: after n reruns the flow returns to w, and the append keeps accumulating on the chain
         turn2 = await publish(pod, session_id, tmp_path, "append-pipeline", text="再来一次")
         detail2 = await wait_turn_terminal(pod, session_id, turn2)
         assert detail2["status"] == "completed"
         assert detail2["resumed_from"] == turn1
         arts2 = await get_artifacts(pod, session_id, turn2)
-        assert arts2["log"]["content"] == (
-            "干了活\nVERDICT: 需修改\n\n---\n\n又干了活\nVERDICT: 通过"
-        )
+        assert arts2["log"]["content"] == "干了活\n\n---\n\n又干了活"
         # The previous link's artifact is preserved as-is (queryable)
         arts1 = await get_artifacts(pod, session_id, turn1)
-        assert arts1["log"]["content"] == "干了活\nVERDICT: 需修改"
+        assert arts1["log"]["content"] == "干了活"
 
 
 # ---- P3 leftover: an answer submitted during a WS disconnect -> redelivered after the reconnect ----

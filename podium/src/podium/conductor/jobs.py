@@ -119,7 +119,6 @@ class ActiveTurn:
     # The owning orchestration handle (carried by the job contexts of an orchestration turn; None for a simple turn)
     orchestration: Any | None = None
     # The contract extraction result (written by the decider, read by the engine's transition evaluation; §4.3)
-    extracted_output: dict | None = None
     # A human request (initiated by the agent mid-run, needing a human answer): the decision and the request text.
     # After baton_ws receives the human_request event, it decides per the step attribute and delivers the command;
     # the decision and the text are recorded here; the engine and the turn manager write the terminal state

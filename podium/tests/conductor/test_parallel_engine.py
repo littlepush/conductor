@@ -74,6 +74,8 @@ async def run_engine(store: Store, template: dict, runner) -> tuple[str, dict]:
         mode="orchestrated",
     )
     engine = Engine(store=store, bus=Bus(), runner=runner, manager=None)
+    if hasattr(runner, "bind"):
+        runner.bind(engine)
     await engine.run_turn(
         turn_id=turn_id,
         session_id="cs_p",
@@ -96,6 +98,10 @@ class GatedRunner:
     def __init__(self, store: Store):
         self.store = store
         self.gates: dict[str, asyncio.Event] = {}
+        # 输出提交模拟（formatter job）：on_submit 绑引擎、submit_value 为 "auto" 时解析提示词枚举首值
+        self.submit_value: object = None
+        self.on_submit = None
+        self._submit_tokens: dict[str, str] = {}
         self.release_when_started: set[str] | None = None
         # Release the other gate when the step starts (deterministically orchestrating "the cancel fires only after a step is in flight")
         self.release_on_start: dict[str, str] = {}
@@ -104,6 +110,11 @@ class GatedRunner:
         self.started: list[tuple[str, float]] = []
         self.finished: list[tuple[str, float]] = []
         self.prompts: list[tuple[str, str]] = []
+
+    def bind(self, engine) -> None:
+        self.on_submit = engine.resolve_output_submit
+        if self.submit_value is None:
+            self.submit_value = "auto"
 
     def gate(self, step_id: str) -> asyncio.Event:
         self.gates.setdefault(step_id, asyncio.Event())
@@ -169,6 +180,28 @@ class GatedRunner:
                 ended_at=now_ts(),
                 job_id=ctx.job_id,
             )
+        # The output-submit simulation (formatter job): parse the token from the prompt and POST the value
+        prompt_text = ctx.prompt_blocks[0]["text"] if ctx.prompt_blocks else ""
+        if (
+            self.on_submit is not None
+            and self.submit_value is not None
+            and "output-submit" in prompt_text
+        ):
+            import re as _re
+
+            token = self._submit_tokens.get(ctx.job_id)
+            if token is None:
+                token_match = _re.search(r"Authorization: Bearer (\S+)", prompt_text)
+                token = token_match.group(1) if token_match is not None else None
+                if token is not None:
+                    self._submit_tokens[ctx.job_id] = token
+            value = self.submit_value
+            if value == "auto":
+                from test_engine import auto_submit_value
+
+                value = auto_submit_value(prompt_text)
+            if value is not None and token is not None:
+                self.on_submit(token, value)
         await self.store.update_job(ctx.job_id, status="completed", finished_at=now_ts())
         self.finished.append((step_id, loop.time()))
         from podium.conductor.jobs import JobOutcome
@@ -181,7 +214,11 @@ def dispatch_template(mode: str | None = None, targets: list[str] | None = None)
     targets = targets or ["b", "c"]
     steps: dict = {
         "brief": {"provider": "fake", "config": "任务书"},
-        "join": {"provider": "fake", "config": "汇总", "artifact": {"name": "out"}},
+        "join": {
+            "provider": "fake",
+            "config": "汇总",
+            "outputs": [{"name": "out", "format": "origin"}],
+        },
     }
     for target in targets:
         steps[target] = {"provider": "fake", "config": target}
@@ -253,14 +290,14 @@ def limit_template(*, mode: str, targets: int, max_parallel: int, with_format: b
     """brief -> N targets (all routing to join); targets may declare a format (the formatter counting)."""
     target_steps = {f"t{i}": {"provider": "fake", "config": f"t{i}"} for i in range(targets)}
     for i, step in enumerate(target_steps.values()):
-        artifact: dict = {"name": f"t{i}"}
+        entry_format: dict = "origin"
         if with_format:
-            artifact["format"] = {"type": "string", "max_length": 100}
-        step["artifact"] = artifact
+            entry_format = {"type": "string", "max_length": 100}
+        step["outputs"] = [{"name": f"t{i}", "format": entry_format}]
     target_steps["join"] = {
         "provider": "fake",
         "config": "汇总",
-        "artifact": {"name": "out"},
+        "outputs": [{"name": "out", "format": "origin"}],
     }
     transitions = [
         {
@@ -348,7 +385,11 @@ async def test_same_step_reentry_queued_serially(store) -> None:
             "a1": {"provider": "fake", "config": "分支1"},
             "a2": {"provider": "fake", "config": "分支2"},
             "s": {"provider": "fake", "config": "中转"},
-            "w": {"provider": "fake", "config": "共用步骤", "artifact": {"name": "w"}},
+            "w": {
+                "provider": "fake",
+                "config": "共用步骤",
+                "outputs": [{"name": "w", "format": "origin"}],
+            },
         },
         "transitions": [
             {"from": "brief", "when": {"status": "completed"}, "to": ["a1", "a2"]},
@@ -386,7 +427,7 @@ async def test_failed_fast_terminates_parallel_round(store) -> None:
     body["steps"]["manual"] = {
         "provider": "fake",
         "config": "永不执行",
-        "artifact": {"name": "out"},
+        "outputs": [{"name": "out", "format": "origin"}],
     }
     body["final_response"] = {"artifact": "out"}
     body["transitions"] = [
@@ -431,7 +472,7 @@ def any_template(*, mode: str = "parallel") -> dict:
                 "provider": "fake",
                 "config": "汇聚",
                 "join": "any",
-                "artifact": {"name": "x"},
+                "outputs": [{"name": "x", "format": "origin"}],
             },
         },
         "transitions": [
@@ -507,7 +548,7 @@ async def test_join_any_cross_wave_pending_voided(store) -> None:
                 "provider": "fake",
                 "config": "汇聚",
                 "join": "any",
-                "artifact": {"name": "x"},
+                "outputs": [{"name": "x", "format": "origin"}],
             },
         },
         "transitions": [
@@ -553,7 +594,7 @@ async def test_join_any_all_failed_voids_and_round_fails(store) -> None:
                 "provider": "fake",
                 "config": "汇聚",
                 "join": "any",
-                "artifact": {"name": "x"},
+                "outputs": [{"name": "x", "format": "origin"}],
             },
         },
         "transitions": [
@@ -597,13 +638,13 @@ async def test_any_cancellation_spares_in_flight_join_step(store) -> None:
                 "provider": "fake",
                 "config": "汇聚评审",
                 "join": "all",
-                "artifact": {"name": "judge"},
+                "outputs": [{"name": "judge", "format": "origin"}],
             },
             "x": {
                 "provider": "fake",
                 "config": "任一汇聚",
                 "join": "any",
-                "artifact": {"name": "x"},
+                "outputs": [{"name": "x", "format": "origin"}],
             },
         },
         "transitions": [
@@ -679,7 +720,7 @@ async def test_failed_branch_terminates_in_flight_formatter(store) -> None:
             "fmt": {
                 "provider": "fake",
                 "config": "带格式化的分支",
-                "artifact": {"name": "out", "format": {"type": "string", "max_length": 100}},
+                "outputs": [{"name": "out", "format": {"type": "string", "max_length": 100}}],
             },
         },
         "transitions": [
@@ -783,7 +824,9 @@ async def test_conditional_fan_out_in_parallel_mode(store) -> None:
                 "provider": "fake",
                 "config": "评审",
                 "mode": "parallel",
-                "output": {"type": "marker", "name": "verdict", "pattern": "通过|驳回"},
+                "outputs": [
+                    {"name": "verdict", "format": {"type": "enum", "values": ["通过", "驳回"]}}
+                ],
             },
             "b1": {"provider": "fake", "config": "通过分支1"},
             "b2": {"provider": "fake", "config": "通过分支2"},
@@ -825,7 +868,7 @@ async def test_conditional_fan_out_in_parallel_mode(store) -> None:
     b2_finish = next(t for step, t in runner.finished if step == "b2")
     assert b1_start < b2_finish  # the two branches overlap in parallel
     jobs = await store.list_jobs_by_turn(turn_id)
-    assert [j["step_id"] for j in jobs] == ["brief", "b1", "b2"]
+    assert [j["step_id"] for j in jobs if j["kind"] == "step"] == ["brief", "b1", "b2"]
 
 
 # ---- Cross-wave any arrival (a real cross-wave construction of §4.3.2 cancel scope c) ----
@@ -856,7 +899,7 @@ async def test_join_any_entry_spares_other_wave_in_flight_branch(store) -> None:
                 "provider": "fake",
                 "config": "汇聚",
                 "join": "any",
-                "artifact": {"name": "x"},
+                "outputs": [{"name": "x", "format": "origin"}],
             },
         },
         "transitions": [

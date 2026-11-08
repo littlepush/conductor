@@ -140,6 +140,7 @@ function TemplateEditorBody({ server, routeName, source, metadata, fixture }: Te
   const [tab, setTab] = useState<InspectorTab>(() => fixture?.tab ?? "basic");
   const [addStepOpen, setAddStepOpen] = useState(() => fixture?.addStepOpen ?? false);
   const [settingsOpen, setSettingsOpen] = useState(() => fixture?.settingsOpen ?? false);
+  const [focusSection, setFocusSection] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
   const [saveError, setSaveError] = useState<string | null>(null);
   const [viewportLabel, setViewportLabel] = useState("100%");
@@ -487,6 +488,11 @@ function TemplateEditorBody({ server, routeName, source, metadata, fixture }: Te
             onNodeDragStop={persistLayout}
             onNodeClick={(_, node) => {
               if (node.type === "step") setSelectedStep(node.id);
+              // The END terminal opens the template settings drawer at the Final response section
+              if (node.type === "terminal" && node.id === END_NODE_ID) {
+                setFocusSection("final-response");
+                setSettingsOpen(true);
+              }
             }}
             onPaneClick={() => setSelectedStep(null)}
             onMove={(_, viewport) => setViewportLabel(`${Math.round(viewport.zoom * 100)}%`)}
@@ -558,6 +564,7 @@ function TemplateEditorBody({ server, routeName, source, metadata, fixture }: Te
         metadata={metadata}
         isNew={isNew}
         onPatch={patchDraft}
+        focusSection={focusSection}
       />
     </div>
   );

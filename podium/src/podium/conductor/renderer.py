@@ -40,11 +40,6 @@ HEADING_TASK = "# 你要做的事情"
 # The fixed section headings and the fixed instruction lines of the formatter prompt (§4.4.3 authoritative original text)
 HEADING_RAW_CONTENT = "# 待格式化的原始内容"
 HEADING_FORMAT_REQUIREMENT = "# 格式化要求"
-FORMATTER_TASK_INTRO = "请把「待格式化的原始内容」整理为「格式化要求」所描述的结果。"
-FORMATTER_TASK_CLOSING = (
-    "你的输出必须且只能以一个 ```json 围栏代码块结尾，"
-    "块内为符合要求的结果本身（不包裹解释文字、不使用变量名）。"
-)
 
 
 class PromptAssemblyError(Exception):
@@ -253,6 +248,16 @@ def describe_format_schema(format_spec: dict[str, Any]) -> str:
         if format_spec.get("max_items") is not None:
             bounds.append(f"≤ {format_spec['max_items']} 项")
         return f"{text}（{' / '.join(bounds)}）" if bounds else text
+    if ftype == "object":
+        fields = format_spec.get("fields", [])
+        parts = []
+        for f in fields:
+            text = str(f)
+            if text.endswith("[]"):
+                parts.append(f"{text[:-2]}（清单字段，值为 JSON 数组）")
+            else:
+                parts.append(text)
+        return "一个 JSON 对象，恰好含以下字段：" + "、".join(parts)
     # A validated declaration never reaches here; as a safeguard return the type name, guaranteeing the function always returns a string
     return f"类型 {ftype!r} 的结果"
 
@@ -261,26 +266,40 @@ def render_formatter_prompt(
     *,
     response_text: str,
     format_spec: dict[str, Any],
+    submit_url: str,
+    submit_token: str,
 ) -> str:
-    """The prompt of the formatter (the formatting execution) (§4.4.3 authoritative original text).
+    """The prompt of a formatter job (the output-submit model): the step response + the task to extract by the format declaration and POST the result back to the receiving endpoint.
 
     - response_text: the full response of that step execution;
-    - format_spec: the format declaration (the optional instruction in it is
+    - format_spec: the entry's format declaration (the optional instruction in it is
       supplementary instructions from the template author; when declared empty
-      / missing, the whole line is omitted).
+      / missing, the line is omitted);
+    - submit_url / submit_token: the receiving endpoint and the one-shot token
+      embedded by the engine (the agent issues the POST with its own tool).
     Over 1 MiB raises PromptAssemblyError.
     """
     instruction = format_spec.get("instruction") or ""
-    task_lines = [FORMATTER_TASK_INTRO]
+    task_lines = [
+        "针对「任务已有输出」的文本，按「格式化要求」进行格式化信息提取，"
+        "并将结果通过 http post，返回给上游服务。提交成功后再给出你的最终回复。",
+    ]
+    api_lines = [
+        f"POST {submit_url}",
+        f"Authorization: Bearer {submit_token}",
+        "Content-Type: application/json",
+        "",
+        "请求体必须是如下形态的 JSON（value 为你提取的结果，只提交结果本身）：",
+        '{"value": <结果>}',
+    ]
+    closing_lines = ["* 不要在你的回复正文里输出提取结果，只通过 HTTP 提交"]
     if instruction.strip():
-        task_lines.append(instruction)
-    task_lines.append(FORMATTER_TASK_CLOSING)
+        closing_lines.append(f"* {instruction.strip()}")
     sections = [
-        ("待格式化的原始内容", f"{HEADING_RAW_CONTENT}\n{response_text}"),
-        ("格式化要求", f"{HEADING_FORMAT_REQUIREMENT}\n{describe_format_schema(format_spec)}"),
-        (
-            "你要做的事情",
-            f"{HEADING_TASK}\n" + "\n".join(task_lines),
-        ),
+        ("任务已有输出", f"[任务已有输出]\n{response_text}"),
+        ("你的任务", "[你的任务]\n" + "\n".join(task_lines)),
+        ("http api", "<http api>\n" + "\n".join(api_lines)),
+        ("格式化要求", "格式化要求为：\n" + describe_format_schema(format_spec)),
+        ("其他要求", "\n".join(closing_lines)),
     ]
     return _check_size(sections)

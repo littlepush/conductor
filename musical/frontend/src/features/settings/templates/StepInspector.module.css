@@ -226,3 +226,19 @@
   color: var(--text-secondary);
   background: var(--bg-elevated);
 }
+
+/* Outputs 条目卡片：通栏卡片内堆叠字段行，与规则行的视觉密度一致。 */
+.outputEntry {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 8px;
+  border: 1px solid var(--border-subtle);
+  border-radius: 4px;
+}
+
+.entryHead {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}

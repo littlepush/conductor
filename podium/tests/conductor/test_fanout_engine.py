@@ -24,7 +24,7 @@ from podium.db import Database
 from podium.ids import new_turn_id, now_ts
 from podium.store import Store
 
-MARKER = {"type": "marker", "name": "verdict", "pattern": "通过|需修改"}
+ENUM_OUTPUTS = [{"name": "verdict", "format": {"type": "enum", "values": ["通过", "需修改"]}}]
 
 
 @pytest_asyncio.fixture
@@ -61,6 +61,8 @@ async def run_engine(store: Store, template: dict, runner: FakeRunner | None = N
     await make_turn_row(store, turn_id)
     runner = runner or FakeRunner(store)
     engine = Engine(store=store, bus=Bus(), runner=runner, manager=None)
+    if hasattr(runner, "bind"):
+        runner.bind(engine)
     await engine.run_turn(
         turn_id=turn_id,
         session_id="cs_f",
@@ -74,9 +76,23 @@ async def run_engine(store: Store, template: dict, runner: FakeRunner | None = N
     return turn_id, row
 
 
-def script_all(runner: FakeRunner, texts: dict[str, str], status: str = "completed") -> None:
+def script_all(
+    runner: FakeRunner,
+    texts: dict[str, str],
+    status: str = "completed",
+    submits: dict | None = None,
+) -> None:
+    submits = submits or {}
     for step, text in texts.items():
-        runner.script("step", step, ([text] if status == "completed" else []), status)
+        round_spec: dict = {"texts": [text] if status == "completed" else [], "status": status}
+        if step in submits:
+            round_spec["submit"] = submits[step]
+        runner.script("step", step, round_spec)
+
+
+def step_execution(runner: FakeRunner, step_id: str) -> dict:
+    """该步骤的 step job 执行记录（formatter job 穿插改变了 executions 下标，按下标取不可靠）。"""
+    return next(e for e in runner.executions if e["kind"] == "step" and e["step"] == step_id)
 
 
 # ---- Consecutive-evaluation matrix (§8.3 item 4) ----
@@ -88,11 +104,17 @@ def tag_dispatch_template(always_variant: bool = False) -> dict:
         "analyze": {
             "provider": "fake",
             "config": "分析",
-            "output": {"type": "json", "name": "result", "fields": ["summary", "tags[]"]},
+            "outputs": [
+                {"name": "result", "format": {"type": "object", "fields": ["summary", "tags[]"]}}
+            ],
         },
         "risk": {"provider": "fake", "config": "风险"},
         "comp": {"provider": "fake", "config": "合规"},
-        "sum": {"provider": "fake", "config": "汇总", "artifact": {"name": "out"}},
+        "sum": {
+            "provider": "fake",
+            "config": "汇总",
+            "outputs": [{"name": "out", "format": "origin"}],
+        },
     }
     transitions = [
         {
@@ -146,15 +168,23 @@ async def test_continue_chain_full_hit(store) -> None:
     """A continue chain with all rules hit: the two contains rules hit one after another and the activation
     set forms one wave; sum is entered with two sources (two arrival subsections)."""
     runner = FakeRunner(store)
-    runner.script("step", "analyze", ([analyze_json(["风险", "合规"])], "completed"))
+    runner.script(
+        "step",
+        "analyze",
+        {
+            "texts": [analyze_json(["风险", "合规"])],
+            "status": "completed",
+            "submit": {"summary": "S", "tags": ["风险", "合规"]},
+        },
+    )
     runner.script("step", "risk", (["R"], "completed"))
     runner.script("step", "comp", (["C"], "completed"))
     runner.script("step", "sum", (["S"], "completed"))
     turn_id, row = await run_engine(store, tag_dispatch_template(), runner)
     assert row["status"] == "completed"
     jobs = await store.list_jobs_by_turn(turn_id)
-    assert [j["step_id"] for j in jobs] == ["analyze", "risk", "comp", "sum"]
-    sum_prompt = runner.executions[3]["prompt"]
+    assert [j["step_id"] for j in jobs if j["kind"] == "step"] == ["analyze", "risk", "comp", "sum"]
+    sum_prompt = step_execution(runner, "sum")["prompt"]
     assert "## risk\nR" in sum_prompt and "## comp\nC" in sum_prompt
 
 
@@ -162,15 +192,23 @@ async def test_continue_chain_full_hit(store) -> None:
 async def test_continue_partial_then_stop(store) -> None:
     """A partially hit continue chain: only one rule hits -> a single-branch wave, and sum's second section is that branch's output."""
     runner = FakeRunner(store)
-    runner.script("step", "analyze", ([analyze_json(["风险"])], "completed"))
+    runner.script(
+        "step",
+        "analyze",
+        {
+            "texts": [analyze_json(["风险"])],
+            "status": "completed",
+            "submit": {"summary": "S", "tags": ["风险"]},
+        },
+    )
     runner.script("step", "risk", (["风险报告"], "completed"))
     runner.script("step", "sum", (["汇总"], "completed"))
     turn_id, row = await run_engine(store, tag_dispatch_template(), runner)
     assert row["status"] == "completed"
     jobs = await store.list_jobs_by_turn(turn_id)
-    assert [j["step_id"] for j in jobs] == ["analyze", "risk", "sum"]
+    assert [j["step_id"] for j in jobs if j["kind"] == "step"] == ["analyze", "risk", "sum"]
     # The single-source current format (the risk branch's output, excluding analyze)
-    sum_prompt = runner.executions[2]["prompt"]
+    sum_prompt = step_execution(runner, "sum")["prompt"]
     assert "# 上一步骤输出\n风险报告" in sum_prompt
 
 
@@ -180,7 +218,15 @@ async def test_continue_no_hit_falls_to_status_chain(store) -> None:
     analyze has no follow-up hit -> no_transition failure (the original template converges with otherwise;
     this verifies the no-hit behavior under consecutive evaluation)."""
     runner = FakeRunner(store)
-    runner.script("step", "analyze", ([analyze_json([])], "completed"))
+    runner.script(
+        "step",
+        "analyze",
+        {
+            "texts": [analyze_json([])],
+            "status": "completed",
+            "submit": {"summary": "S", "tags": []},
+        },
+    )
     body = tag_dispatch_template()
     _ = body
     turn_id, row = await run_engine(store, tag_dispatch_template(), runner)
@@ -199,14 +245,22 @@ async def test_continue_no_hit_falls_to_status_chain(store) -> None:
 async def test_tag_dispatch_execution_orders(store, tags, expected) -> None:
     """The activation order = the execution order (rule declaration order); the execution sequences of the two tag shapes."""
     runner = FakeRunner(store)
-    runner.script("step", "analyze", ([analyze_json(tags)], "completed"))
+    runner.script(
+        "step",
+        "analyze",
+        {
+            "texts": [analyze_json(tags)],
+            "status": "completed",
+            "submit": {"summary": "S", "tags": tags},
+        },
+    )
     runner.script("step", "risk", (["R"], "completed"))
     runner.script("step", "comp", (["C"], "completed"))
     runner.script("step", "sum", (["S"], "completed"))
     turn_id, row = await run_engine(store, tag_dispatch_template(), runner)
     assert row["status"] == "completed"
     jobs = await store.list_jobs_by_turn(turn_id)
-    assert [j["step_id"] for j in jobs] == expected
+    assert [j["step_id"] for j in jobs if j["kind"] == "step"] == expected
 
 
 @pytest.mark.asyncio
@@ -214,20 +268,36 @@ async def test_always_variant_executes_unconditionally(store) -> None:
     """The always-archive variant: even with empty tags the archive branch must execute (always is at the chain head,
     and the rules after it are evaluated as usual since it declares continue)."""
     runner = FakeRunner(store)
-    runner.script("step", "analyze", ([analyze_json([])], "completed"))
+    runner.script(
+        "step",
+        "analyze",
+        {
+            "texts": [analyze_json([])],
+            "status": "completed",
+            "submit": {"summary": "S", "tags": []},
+        },
+    )
     runner.script("step", "archive", (["已归档"], "completed"))
     runner.script("step", "sum", (["汇总"], "completed"))
     turn_id, row = await run_engine(store, tag_dispatch_template(always_variant=True), runner)
     assert row["status"] == "completed"
     jobs = await store.list_jobs_by_turn(turn_id)
-    assert [j["step_id"] for j in jobs] == ["analyze", "archive", "sum"]
+    assert [j["step_id"] for j in jobs if j["kind"] == "step"] == ["analyze", "archive", "sum"]
 
 
 @pytest.mark.asyncio
 async def test_always_mid_chain_with_continue_keeps_evaluating(store) -> None:
     """An always mid-chain (declaring continue): after hitting, the rules after it are still evaluated (§8.3 item 4)."""
     runner = FakeRunner(store)
-    runner.script("step", "analyze", ([analyze_json(["风险", "合规"])], "completed"))
+    runner.script(
+        "step",
+        "analyze",
+        {
+            "texts": [analyze_json(["风险", "合规"])],
+            "status": "completed",
+            "submit": {"summary": "S", "tags": ["风险", "合规"]},
+        },
+    )
     runner.script("step", "risk", (["R"], "completed"))
     runner.script("step", "archive", (["已归档"], "completed"))
     runner.script("step", "comp", (["C"], "completed"))
@@ -248,7 +318,13 @@ async def test_always_mid_chain_with_continue_keeps_evaluating(store) -> None:
     turn_id, row = await run_engine(store, body, runner)
     assert row["status"] == "completed"
     jobs = await store.list_jobs_by_turn(turn_id)
-    assert [j["step_id"] for j in jobs] == ["analyze", "risk", "archive", "comp", "sum"]
+    assert [j["step_id"] for j in jobs if j["kind"] == "step"] == [
+        "analyze",
+        "risk",
+        "archive",
+        "comp",
+        "sum",
+    ]
 
 
 @pytest.mark.asyncio
@@ -256,7 +332,15 @@ async def test_always_tail_without_continue_stops_evaluation(store) -> None:
     """An always at the chain tail (no continue): hits unconditionally and terminates the evaluation (§8.3 item 4)."""
     runner = FakeRunner(store)
     # Empty tags: neither contains rule hits, always hits as the fallback -> only sum is activated
-    runner.script("step", "analyze", ([analyze_json([])], "completed"))
+    runner.script(
+        "step",
+        "analyze",
+        {
+            "texts": [analyze_json([])],
+            "status": "completed",
+            "submit": {"summary": "S", "tags": []},
+        },
+    )
     runner.script("step", "risk", (["R"], "completed"))
     runner.script("step", "sum", (["S"], "completed"))
     body = tag_dispatch_template()
@@ -273,7 +357,7 @@ async def test_always_tail_without_continue_stops_evaluation(store) -> None:
     turn_id, row = await run_engine(store, body, runner)
     assert row["status"] == "completed"
     jobs = await store.list_jobs_by_turn(turn_id)
-    assert [j["step_id"] for j in jobs] == ["analyze", "sum"]
+    assert [j["step_id"] for j in jobs if j["kind"] == "step"] == ["analyze", "sum"]
 
 
 @pytest.mark.asyncio
@@ -281,7 +365,15 @@ async def test_budget_exhausted_rule_skips_and_continues(store) -> None:
     """A budget-exhausted rule is skipped without interrupting the consecutive evaluation (the following rules are evaluated as usual)."""
     runner = FakeRunner(store)
     # analyze reworks once (max_loops=1), then hits the continue chain on the second round
-    runner.script("step", "analyze", ([analyze_json(["风险"])], "completed"))
+    runner.script(
+        "step",
+        "analyze",
+        {
+            "texts": [analyze_json(["风险"])],
+            "status": "completed",
+            "submit": {"summary": "S", "tags": ["风险"]},
+        },
+    )
     runner.script("step", "risk", (["R"], "completed"))
     runner.script("step", "sum", (["S"], "completed"))
     body = {
@@ -292,11 +384,20 @@ async def test_budget_exhausted_rule_skips_and_continues(store) -> None:
             "analyze": {
                 "provider": "fake",
                 "config": "分析",
-                "output": {"type": "json", "name": "result", "fields": ["tags[]"]},
+                "outputs": [
+                    {
+                        "name": "result",
+                        "format": {"type": "object", "fields": ["summary", "tags[]"]},
+                    }
+                ],
             },
             "analyze2": {"provider": "fake", "config": "复分析"},
             "risk": {"provider": "fake", "config": "风险"},
-            "sum": {"provider": "fake", "config": "汇总", "artifact": {"name": "out"}},
+            "sum": {
+                "provider": "fake",
+                "config": "汇总",
+                "outputs": [{"name": "out", "format": "origin"}],
+            },
         },
         "transitions": [
             # First rule: budget 1, reworks after hitting (no continue -> the hit stops the evaluation)
@@ -327,7 +428,12 @@ async def test_budget_exhausted_rule_skips_and_continues(store) -> None:
     turn_id, row = await run_engine(store, body, runner)
     assert row["status"] == "completed"
     jobs = await store.list_jobs_by_turn(turn_id)
-    assert [j["step_id"] for j in jobs] == ["analyze", "analyze", "risk", "sum"]
+    assert [j["step_id"] for j in jobs if j["kind"] == "step"] == [
+        "analyze",
+        "analyze",
+        "risk",
+        "sum",
+    ]
 
 
 # ---- Multi-hit deduplication (§8.3 item 5) ----
@@ -337,7 +443,15 @@ async def test_budget_exhausted_rule_skips_and_continues(store) -> None:
 async def test_multi_hit_same_target_dedup(store) -> None:
     """Two hit rules pointing at the same step: activated only once; the second section renders the other arrival sources."""
     runner = FakeRunner(store)
-    runner.script("step", "analyze", ([analyze_json(["风险"])], "completed"))
+    runner.script(
+        "step",
+        "analyze",
+        {
+            "texts": [analyze_json(["风险"])],
+            "status": "completed",
+            "submit": {"summary": "S", "tags": ["风险"]},
+        },
+    )
     runner.script("step", "risk", (["R1"], "completed"))
     runner.script("step", "comp", (["C1"], "completed"))
     runner.script("step", "sum", (["S"], "completed"))
@@ -353,7 +467,7 @@ async def test_multi_hit_same_target_dedup(store) -> None:
     assert row["status"] == "completed"
     jobs = await store.list_jobs_by_turn(turn_id)
     # risk is entered only once (deduplicated across the two hit rules with the same target), and comp is not activated
-    assert [j["step_id"] for j in jobs] == ["analyze", "risk", "sum"]
+    assert [j["step_id"] for j in jobs if j["kind"] == "step"] == ["analyze", "risk", "sum"]
     activations = await store.list_job_activations_by_turn(turn_id)
     risk_activations = [a for a in activations if a["target_step_id"] == "risk"]
     assert len(risk_activations) == 1
@@ -370,14 +484,24 @@ def compete_template() -> dict:
         "final_response": {"artifact": "chosen"},
         "steps": {
             "brief": {"provider": "fake", "config": "任务书"},
-            "plan_a": {"provider": "fake", "config": "方案 A", "artifact": {"name": "pa"}},
-            "plan_b": {"provider": "fake", "config": "方案 B", "artifact": {"name": "pb"}},
+            "plan_a": {
+                "provider": "fake",
+                "config": "方案 A",
+                "outputs": [{"name": "pa", "format": "origin"}],
+            },
+            "plan_b": {
+                "provider": "fake",
+                "config": "方案 B",
+                "outputs": [{"name": "pb", "format": "origin"}],
+            },
             "judge": {
                 "provider": "fake",
                 "config": "评审",
                 "extra_inputs": ["pa", "pb"],
-                "output": MARKER,
-                "artifact": {"name": "chosen"},
+                "outputs": [
+                    {"name": "verdict", "format": {"type": "enum", "values": ["通过", "需修改"]}},
+                    {"name": "chosen", "format": "origin"},
+                ],
             },
         },
         "transitions": [
@@ -396,16 +520,21 @@ async def test_fanout_serial_order_and_join_render(store) -> None:
     subsections in arrival order; judge enters only after both branches finish their transition evaluation (forward waiting)."""
     runner = FakeRunner(store)
     runner.script("step", "brief", (["任务书全文"], "completed"))
-    runner.script("step", "plan_a", (["方案 A 全文\nVERDICT: 通过"], "completed"))
+    runner.script("step", "plan_a", (["方案 A 全文"], "completed"))
     runner.script("step", "plan_b", (["方案 B 全文"], "completed"))
-    runner.script("step", "judge", (["评审结论\nVERDICT: 通过"], "completed"))
+    runner.script("step", "judge", {"texts": ["评审结论"], "status": "completed", "submit": "通过"})
     turn_id, row = await run_engine(store, compete_template(), runner)
     assert row["status"] == "completed"
     jobs = await store.list_jobs_by_turn(turn_id)
-    assert [j["step_id"] for j in jobs] == ["brief", "plan_a", "plan_b", "judge"]
-    judge_prompt = runner.executions[3]["prompt"]
+    assert [j["step_id"] for j in jobs if j["kind"] == "step"] == [
+        "brief",
+        "plan_a",
+        "plan_b",
+        "judge",
+    ]
+    judge_prompt = step_execution(runner, "judge")["prompt"]
     assert "# 上游步骤输出" in judge_prompt
-    assert "## plan_a\n方案 A 全文\nVERDICT: 通过" in judge_prompt
+    assert "## plan_a\n方案 A 全文" in judge_prompt
     assert "## plan_b\n方案 B 全文" in judge_prompt
     assert judge_prompt.index("## plan_a") < judge_prompt.index("## plan_b")
     # Wave semantics: brief's fan-out evaluation creates wave 1 with both targets in the same wave; judge's two arrivals
@@ -438,7 +567,11 @@ async def test_scan_queue_skips_unready_join_head(store) -> None:
             "a": {"provider": "fake", "config": "a"},
             "s": {"provider": "fake", "config": "s"},
             "x": {"provider": "fake", "config": "x"},
-            "out_step": {"provider": "fake", "config": "o", "artifact": {"name": "out"}},
+            "out_step": {
+                "provider": "fake",
+                "config": "o",
+                "outputs": [{"name": "out", "format": "origin"}],
+            },
         },
         "transitions": [
             {"from": "a", "when": {"status": "completed"}, "to": ["x", "s"]},
@@ -452,8 +585,8 @@ async def test_scan_queue_skips_unready_join_head(store) -> None:
     assert row["status"] == "completed"
     jobs = await store.list_jobs_by_turn(turn_id)
     # x is not ready (s is in flight and s -> x) and is skipped by the scan; s executes first
-    assert [j["step_id"] for j in jobs] == ["a", "s", "x", "out_step"]
-    x_prompt = runner.executions[2]["prompt"]
+    assert [j["step_id"] for j in jobs if j["kind"] == "step"] == ["a", "s", "x", "out_step"]
+    x_prompt = step_execution(runner, "x")["prompt"]
     assert "## a\nA" in x_prompt and "## s\nS" in x_prompt
 
 
@@ -472,7 +605,11 @@ async def test_forward_join_branch_downstream_convergence(store) -> None:
         "steps": {
             "brief": {"provider": "fake", "config": "b"},
             "research": {"provider": "fake", "config": "r"},
-            "draft": {"provider": "fake", "config": "d", "artifact": {"name": "out"}},
+            "draft": {
+                "provider": "fake",
+                "config": "d",
+                "outputs": [{"name": "out", "format": "origin"}],
+            },
         },
         "transitions": [
             {"from": "brief", "when": {"status": "completed"}, "to": ["research", "draft"]},
@@ -483,8 +620,8 @@ async def test_forward_join_branch_downstream_convergence(store) -> None:
     turn_id, row = await run_engine(store, body, runner)
     assert row["status"] == "completed"
     jobs = await store.list_jobs_by_turn(turn_id)
-    assert [j["step_id"] for j in jobs] == ["brief", "research", "draft"]
-    draft_prompt = runner.executions[2]["prompt"]
+    assert [j["step_id"] for j in jobs if j["kind"] == "step"] == ["brief", "research", "draft"]
+    draft_prompt = step_execution(runner, "draft")["prompt"]
     assert "# 上游步骤输出" in draft_prompt
     assert "## brief\nB" in draft_prompt and "## research\nR" in draft_prompt
 
@@ -501,7 +638,11 @@ async def test_deadlock_detection_join_deadlock(store) -> None:
         "final_response": {"artifact": "out"},
         "steps": {
             "a": {"provider": "fake", "config": "a"},
-            "x": {"provider": "fake", "config": "x", "artifact": {"name": "out"}},
+            "x": {
+                "provider": "fake",
+                "config": "x",
+                "outputs": [{"name": "out", "format": "origin"}],
+            },
             "s": {"provider": "fake", "config": "s"},
         },
         "transitions": [
@@ -540,7 +681,11 @@ async def test_failed_arrival_counts_but_not_rendered(store) -> None:
             "brief": {"provider": "fake", "config": "b"},
             "good": {"provider": "fake", "config": "g"},
             "bad": {"provider": "fake", "config": "b2"},
-            "join": {"provider": "fake", "config": "j", "artifact": {"name": "out"}},
+            "join": {
+                "provider": "fake",
+                "config": "j",
+                "outputs": [{"name": "out", "format": "origin"}],
+            },
         },
         "transitions": [
             {"from": "brief", "when": {"status": "completed"}, "to": ["good", "bad"]},
@@ -551,7 +696,7 @@ async def test_failed_arrival_counts_but_not_rendered(store) -> None:
     }
     turn_id, row = await run_engine(store, body, runner)
     assert row["status"] == "completed"
-    join_prompt = runner.executions[3]["prompt"]
+    join_prompt = step_execution(runner, "join")["prompt"]
     # Only the completed arrival is rendered (good); the single completed arrival uses the current single-source format
     assert "# 上一步骤输出\nGOOD" in join_prompt
     assert "## good" not in join_prompt
@@ -574,7 +719,11 @@ async def test_zero_completed_arrivals_omit_section(store) -> None:
             "brief": {"provider": "fake", "config": "b"},
             "bad1": {"provider": "fake", "config": "1"},
             "bad2": {"provider": "fake", "config": "2"},
-            "join": {"provider": "fake", "config": "j", "artifact": {"name": "out"}},
+            "join": {
+                "provider": "fake",
+                "config": "j",
+                "outputs": [{"name": "out", "format": "origin"}],
+            },
         },
         "transitions": [
             {"from": "brief", "when": {"status": "completed"}, "to": ["bad1", "bad2"]},
@@ -585,7 +734,7 @@ async def test_zero_completed_arrivals_omit_section(store) -> None:
     }
     turn_id, row = await run_engine(store, body, runner)
     assert row["status"] == "completed"
-    join_prompt = runner.executions[3]["prompt"]
+    join_prompt = step_execution(runner, "join")["prompt"]
     assert "上一步骤输出" not in join_prompt
     assert "上游步骤输出" not in join_prompt
     assert "# 你要做的事情" in join_prompt
@@ -600,11 +749,13 @@ async def test_same_name_sources_get_iteration_suffix(store) -> None:
     appended only for same names). Construction: analyze fans out to [x, s]; x reworks itself and arrives at join,
     s arrives at join (keeping join not-ready before x's second arrival ... by scan order s executes first);
     when join enters, its waiting set contains x's two arrivals (same name) and s's one arrival."""
-    marker = {"type": "marker", "name": "verdict", "pattern": "通过|需修改"}
     runner = FakeRunner(store)
-    runner.script("step", "analyze", (["A"], "completed"))
+    runner.script("step", "analyze", {"texts": ["A"], "status": "completed", "submit": "通过"})
     runner.script(
-        "step", "x", (["X1\nVERDICT: 需修改"], "completed"), (["X2\nVERDICT: 需修改"], "completed")
+        "step",
+        "x",
+        {"texts": ["X1"], "status": "completed", "submit": "需修改"},
+        {"texts": ["X2"], "status": "completed", "submit": "需修改"},
     )
     runner.script("step", "s", (["S"], "completed"))
     runner.script("step", "join", (["J"], "completed"))
@@ -614,9 +765,19 @@ async def test_same_name_sources_get_iteration_suffix(store) -> None:
         "final_response": {"artifact": "out"},
         "steps": {
             "analyze": {"provider": "fake", "config": "a"},
-            "x": {"provider": "fake", "config": "x", "output": marker},
+            "x": {
+                "provider": "fake",
+                "config": "x",
+                "outputs": [
+                    {"name": "verdict", "format": {"type": "enum", "values": ["通过", "需修改"]}}
+                ],
+            },
             "s": {"provider": "fake", "config": "s"},
-            "join": {"provider": "fake", "config": "j", "artifact": {"name": "out"}},
+            "join": {
+                "provider": "fake",
+                "config": "j",
+                "outputs": [{"name": "out", "format": "origin"}],
+            },
         },
         "transitions": [
             {"from": "analyze", "when": {"status": "completed"}, "to": ["x", "s"]},
@@ -636,11 +797,11 @@ async def test_same_name_sources_get_iteration_suffix(store) -> None:
     turn_id, row = await run_engine(store, body, runner)
     assert row["status"] == "completed"
     jobs = await store.list_jobs_by_turn(turn_id)
-    assert [j["step_id"] for j in jobs] == ["analyze", "x", "s", "x", "join"]
-    join_prompt = runner.executions[4]["prompt"]
-    assert "## x\nX1\nVERDICT: 需修改" in join_prompt
+    assert [j["step_id"] for j in jobs if j["kind"] == "step"] == ["analyze", "x", "s", "x", "join"]
+    join_prompt = step_execution(runner, "join")["prompt"]
+    assert "## x\nX1" in join_prompt
     assert "## s\nS" in join_prompt
-    assert "## x（第 2 次）\nX2\nVERDICT: 需修改" in join_prompt
+    assert "## x（第 2 次）\nX2" in join_prompt
 
 
 # ---- Wave wrap-up decision and failure routing (§8.3 items 11 / 12) ----
@@ -660,7 +821,11 @@ async def test_turn_does_not_finalize_on_first_branch_success(store) -> None:
         "steps": {
             "brief": {"provider": "fake", "config": "b"},
             "fast": {"provider": "fake", "config": "f"},  # fast succeeds directly via to:null
-            "slow": {"provider": "fake", "config": "s", "artifact": {"name": "out"}},
+            "slow": {
+                "provider": "fake",
+                "config": "s",
+                "outputs": [{"name": "out", "format": "origin"}],
+            },
         },
         "transitions": [
             {"from": "brief", "when": {"status": "completed"}, "to": ["fast", "slow"]},
@@ -671,7 +836,7 @@ async def test_turn_does_not_finalize_on_first_branch_success(store) -> None:
     turn_id, row = await run_engine(store, body, runner)
     # The wrap-up happens only after both branches reach success terminals
     jobs = await store.list_jobs_by_turn(turn_id)
-    assert [j["step_id"] for j in jobs] == ["brief", "fast", "slow"]
+    assert [j["step_id"] for j in jobs if j["kind"] == "step"] == ["brief", "fast", "slow"]
     assert row["status"] == "completed"
 
 
@@ -689,7 +854,11 @@ async def test_branch_failed_terminates_and_voids_remaining(store) -> None:
         "steps": {
             "brief": {"provider": "fake", "config": "b"},
             "boom": {"provider": "fake", "config": "x"},
-            "never": {"provider": "fake", "config": "n", "artifact": {"name": "out"}},
+            "never": {
+                "provider": "fake",
+                "config": "n",
+                "outputs": [{"name": "out", "format": "origin"}],
+            },
         },
         "transitions": [
             {"from": "brief", "when": {"status": "completed"}, "to": ["never", "boom"]},
@@ -709,7 +878,7 @@ async def test_branch_failed_terminates_and_voids_remaining(store) -> None:
     jobs = await store.list_jobs_by_turn(turn_id)
     # boom (later in activation order) executes first — no: the activation order is never, boom, and serial execution runs never first.
     # After never completes its success termination is registered, but boom hits to:failed -> immediate failure
-    assert [j["step_id"] for j in jobs] == ["brief", "never", "boom"]
+    assert [j["step_id"] for j in jobs if j["kind"] == "step"] == ["brief", "never", "boom"]
     activations = await store.list_job_activations_by_turn(turn_id)
     states = {a["target_step_id"]: a["state"] for a in activations}
     assert states["never"] == "entered"
@@ -724,7 +893,15 @@ async def test_audit_multi_match_and_unmatched_rules(store) -> None:
     """Consecutive-evaluation multi-hits: the detail records matched per rule; next_step_id records the first in
     activation order; unmatched rules get matched=false."""
     runner = FakeRunner(store)
-    runner.script("step", "analyze", ([analyze_json(["风险", "合规"])], "completed"))
+    runner.script(
+        "step",
+        "analyze",
+        {
+            "texts": [analyze_json(["风险", "合规"])],
+            "status": "completed",
+            "submit": {"summary": "S", "tags": ["风险", "合规"]},
+        },
+    )
     runner.script("step", "risk", (["R"], "completed"))
     runner.script("step", "comp", (["C"], "completed"))
     runner.script("step", "sum", (["S"], "completed"))
@@ -753,11 +930,20 @@ def filter_template() -> dict:
             "analyze": {
                 "provider": "fake",
                 "config": "a",
-                "output": {"type": "json", "name": "result", "fields": ["tags[]"]},
+                "outputs": [
+                    {
+                        "name": "result",
+                        "format": {"type": "object", "fields": ["summary", "tags[]"]},
+                    }
+                ],
             },
             "plan_a": {"provider": "fake", "config": "1"},
             "plan_b": {"provider": "fake", "config": "2"},
-            "join": {"provider": "fake", "config": "j", "artifact": {"name": "out"}},
+            "join": {
+                "provider": "fake",
+                "config": "j",
+                "outputs": [{"name": "out", "format": "origin"}],
+            },
             "discard": {"provider": "fake", "config": "d"},
         },
         "transitions": [
@@ -786,14 +972,22 @@ async def test_filter_static_predecessor_not_activated(store) -> None:
     """Verification item 17: the conditional hit activates only plan_a -> join does not wait for plan_b and enters with
     a single source; plan_b produces zero jobs."""
     runner = FakeRunner(store)
-    runner.script("step", "analyze", ([analyze_json(["甲"])], "completed"))
+    runner.script(
+        "step",
+        "analyze",
+        {
+            "texts": [analyze_json(["甲"])],
+            "status": "completed",
+            "submit": {"summary": "S", "tags": ["甲"]},
+        },
+    )
     runner.script("step", "plan_a", (["PA"], "completed"))
     runner.script("step", "join", (["J"], "completed"))
     turn_id, row = await run_engine(store, filter_template(), runner)
     assert row["status"] == "completed"
     jobs = await store.list_jobs_by_turn(turn_id)
-    assert [j["step_id"] for j in jobs] == ["analyze", "plan_a", "join"]
-    join_prompt = runner.executions[2]["prompt"]
+    assert [j["step_id"] for j in jobs if j["kind"] == "step"] == ["analyze", "plan_a", "join"]
+    join_prompt = step_execution(runner, "join")["prompt"]
     assert "# 上一步骤输出\nPA" in join_prompt  # the single-source current format
 
 
@@ -807,7 +1001,15 @@ async def test_filter_predecessor_routes_elsewhere(store) -> None:
         "to": "discard",
     }
     runner = FakeRunner(store)
-    runner.script("step", "analyze", ([analyze_json(["甲", "乙"])], "completed"))
+    runner.script(
+        "step",
+        "analyze",
+        {
+            "texts": [analyze_json(["甲", "乙"])],
+            "status": "completed",
+            "submit": {"summary": "S", "tags": ["甲", "乙"]},
+        },
+    )
     runner.script("step", "plan_a", (["PA"], "completed"))
     runner.script("step", "plan_b", (["PB"], "completed"))
     runner.script("step", "discard", (["D"], "completed"))
@@ -817,8 +1019,14 @@ async def test_filter_predecessor_routes_elsewhere(store) -> None:
     jobs = await store.list_jobs_by_turn(turn_id)
     # join becomes ready as soon as plan_b finishes its transition evaluation (forward definition: it does not wait for
     # the downstream path to terminate), and executes before discard; join's only arrival is plan_a (plan_b routed elsewhere)
-    assert [j["step_id"] for j in jobs] == ["analyze", "plan_a", "plan_b", "join", "discard"]
-    join_prompt = runner.executions[3]["prompt"]
+    assert [j["step_id"] for j in jobs if j["kind"] == "step"] == [
+        "analyze",
+        "plan_a",
+        "plan_b",
+        "join",
+        "discard",
+    ]
+    join_prompt = step_execution(runner, "join")["prompt"]
     assert "# 上一步骤输出\nPA" in join_prompt
     assert "## plan_a" not in join_prompt
 
@@ -840,9 +1048,17 @@ async def test_filter_join_zero_arrivals_not_failed(store) -> None:
     }
     body.pop("final_response")
     body["steps"].pop("join")
-    body["steps"]["plan_a"]["artifact"] = {"name": "out"}
+    body["steps"]["plan_a"]["outputs"] = [{"name": "out", "format": "origin"}]
     runner = FakeRunner(store)
-    runner.script("step", "analyze", ([analyze_json([])], "completed"))
+    runner.script(
+        "step",
+        "analyze",
+        {
+            "texts": [analyze_json([])],
+            "status": "completed",
+            "submit": {"summary": "S", "tags": []},
+        },
+    )
     turn_id, row = await run_engine(store, body, runner)
     # No contains hit and no otherwise -> no_transition (analyze's own failure);
     # the shape with hits that point elsewhere verifies "join with zero arrivals does not fail"
@@ -854,8 +1070,13 @@ async def test_filter_join_zero_arrivals_not_failed(store) -> None:
             "analyze": {
                 "provider": "fake",
                 "config": "a",
-                "output": {"type": "json", "name": "result", "fields": ["tags[]"]},
-                "artifact": {"name": "out"},
+                "outputs": [
+                    {
+                        "name": "result",
+                        "format": {"type": "object", "fields": ["summary", "tags[]"]},
+                    },
+                    {"name": "out", "format": "origin"},
+                ],
             },
             "plan_a": {"provider": "fake", "config": "1"},
             "join": {"provider": "fake", "config": "j"},
@@ -866,13 +1087,21 @@ async def test_filter_join_zero_arrivals_not_failed(store) -> None:
         ],
     }
     runner2 = FakeRunner(store)
-    runner2.script("step", "analyze", ([analyze_json(["甲"])], "completed"))
+    runner2.script(
+        "step",
+        "analyze",
+        {
+            "texts": [analyze_json(["甲"])],
+            "status": "completed",
+            "submit": {"summary": "S", "tags": ["甲"]},
+        },
+    )
     runner2.script("step", "plan_a", (["PA"], "completed"))
     turn_id2, row2 = await run_engine(store, body2, runner2)
     assert row2["status"] == "completed"
     jobs = await store.list_jobs_by_turn(turn_id2)
     # join is not activated, not entered, and produces no failure
-    assert [j["step_id"] for j in jobs] == ["analyze", "plan_a"]
+    assert [j["step_id"] for j in jobs if j["kind"] == "step"] == ["analyze", "plan_a"]
 
 
 # ---- Resume decision and rebuild (§8.3 item 15) ----
@@ -1076,8 +1305,9 @@ async def test_engine_resume_restores_all_pending_activations(store) -> None:
     runner = FakeRunner(store)
     runner.script("step", "plan_a", (["方案 A"], "completed"))
     runner.script("step", "plan_b", (["方案 B"], "completed"))
-    runner.script("step", "judge", (["评审结论\nVERDICT: 通过"], "completed"))
+    runner.script("step", "judge", {"texts": ["评审结论"], "status": "completed", "submit": "通过"})
     engine = Engine(store=store, bus=Bus(), runner=runner, manager=None)
+    runner.bind(engine)
     await engine.run_turn(
         turn_id=new_turn_id_row,
         session_id="cs_f",
@@ -1090,7 +1320,9 @@ async def test_engine_resume_restores_all_pending_activations(store) -> None:
     row = await store.get_turn(new_turn_id_row)
     assert row is not None and row["status"] == "completed"
     # Both plan_a and plan_b execute (no sibling branch is lost), and judge converges
-    assert [j["step_id"] for j in await store.list_jobs_by_turn(new_turn_id_row)] == [
+    assert [
+        j["step_id"] for j in await store.list_jobs_by_turn(new_turn_id_row) if j["kind"] == "step"
+    ] == [
         "plan_a",
         "plan_b",
         "judge",
@@ -1100,7 +1332,7 @@ async def test_engine_resume_restores_all_pending_activations(store) -> None:
     # The sibling restore item (plan_b) also enters with the old activation row's source job output
     assert "# 上一步骤输出\n任务书全文" in runner.executions[1]["prompt"]
     # judge's arrivals contain the two new evaluations (plan_a / plan_b)
-    judge_prompt = runner.executions[2]["prompt"]
+    judge_prompt = step_execution(runner, "judge")["prompt"]
     assert "## plan_a" in judge_prompt and "## plan_b" in judge_prompt
     # All old activation rows are consumed: both pending rows are marked entered, with no leftover pending
     old_rows = await store.list_job_activations_by_turn(prev_turn_id)

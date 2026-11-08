@@ -43,20 +43,16 @@ Usage examples:
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import json
 import logging
+import os
 import secrets
 from typing import Any
 
 from podium.bus import Bus
 from podium.conductor import artifacts as artifacts_mod
-from podium.conductor.contracts import (
-    STEP_CORRECTION_HINT,
-    append_contract,
-    condition_matches,
-    extract_output,
-    parse_json_block,
-)
+from podium.conductor.contracts import condition_matches
 from podium.conductor.human_request import (
     HUMAN_REQUEST_STOP_REASON,
     ON_HUMAN_REQUEST_TERMINATE,
@@ -65,6 +61,7 @@ from podium.conductor.human_request import (
     question_reply,
 )
 from podium.conductor.jobs import ActiveTurn
+from podium.conductor.llm_extract import extract_via_tool_call
 from podium.conductor.renderer import (
     PROMPT_ASSEMBLY_ERROR,
     PromptAssemblyError,
@@ -80,19 +77,25 @@ from podium.conductor.resume import rebuild_iterations as resume_rebuild_iterati
 from podium.conductor.resume import rebuild_rule_usage as resume_rebuild_rule_usage
 from podium.conductor.templates import DEFAULT_MAX_PARALLEL, rule_step_targets
 from podium.ids import new_job_id, now_ts
+from podium.llm_title import load_llm_config
 from podium.serializers import job_to_api, turn_to_api
 from podium.store import Store
 from podium.textutil import attachment_hint_blocks
 
 logger = logging.getLogger("podium.engine")
 
-# Authoritative correction hint for formatter format-repair reruns (§4.4.4; {reason} is the concrete validation error)
-FORMATTER_CORRECTION_HINT = (
-    "你上一次输出的格式化结果不符合要求（失败原因：{reason}），请重新输出，"
-    "并确保以 ```json 围栏代码块结尾、块内为符合要求的结果本身。"
+# Authoritative correction hints for the output-submit repair rerun ({reason} is the concrete failure)
+SUBMIT_MISSING_HINT = (
+    "你还没有把格式化结果提交给上游服务。请按系统给出的 HTTP API 调用说明，"
+    "用工具发起请求，把符合格式化要求的结果 POST 提交后再结束。"
+)
+SUBMIT_INVALID_HINT = (
+    "你提交的格式化结果不符合要求（失败原因：{reason}），请重新提交符合要求的 JSON 结果。"
 )
 # Non-terminal job states (waiting to run / running)
 JOB_NONTERMINAL = ("pending", "running")
+# The grace window after the formatter agent's final message for its POST submit to land
+SUBMIT_GRACE_SECONDS = 10
 
 # Activation registration state enum (defined with the table; voided in use since the T2 split)
 ACTIVATION_PENDING = "pending"  # registered, not yet entered
@@ -194,19 +197,53 @@ def merge_usage(*usages: dict | None) -> dict | None:
 
 
 class Engine:
-    """The orchestration state machine: step advancement, transition evaluation, artifacts and formatting, terminal-state decisions."""
+    """The orchestration state machine: step advancement, transition evaluation, output entries processing, terminal-state decisions."""
 
-    def __init__(self, *, store: Store, bus: Bus, runner, manager=None) -> None:
+    def __init__(
+        self,
+        *,
+        store: Store,
+        bus: Bus,
+        runner,
+        manager=None,
+        home=None,
+        submit_grace_seconds: float | None = None,
+    ) -> None:
         self._store = store
         self._bus = bus
         self._runner = runner
         self._manager = manager
+        # The podium home directory (for reading llm.json of the llm_endpoint channel); None disables the channel
+        self._home = home
+        # The grace window after the formatter agent's final message for its POST submit to land.
+        # An explicit argument wins; otherwise the PODIUM_SUBMIT_GRACE_SECONDS env var (the e2e hook);
+        # otherwise the default.
+        if submit_grace_seconds is not None:
+            self._submit_grace_seconds = submit_grace_seconds
+        else:
+            env_grace = os.environ.get("PODIUM_SUBMIT_GRACE_SECONDS")
+            try:
+                self._submit_grace_seconds = float(env_grace) if env_grace else SUBMIT_GRACE_SECONDS
+            except ValueError:
+                self._submit_grace_seconds = SUBMIT_GRACE_SECONDS
+        # Output-submit waiters of formatter jobs (submit_token -> waiter dict with an
+        # asyncio.Event and the validation outcome; the receiving endpoint resolves them)
+        self._submit_waiters: dict[str, dict[str, Any]] = {}
         # Commit waiters of human steps (job_id -> (turn_id, Future); the
         # submit endpoint resolves them, C5 §4.10.2). Stored per job since
         # T3: when two branches pause at the same time, each waits and each
         # is answered. In the recovery scenario the waiter does not exist and
         # the submit endpoint goes down the resume path.
         self._human_waiters: dict[str, tuple[str, asyncio.Future]] = {}
+
+    def resolve_output_submit(self, token: str, value: Any) -> tuple[bool, str | None]:
+        """The receiving endpoint hands a submit to the waiting formatter job. Returns (accepted, error): accepted=False means the token is unknown (a late or bogus submit)."""
+        waiter = self._submit_waiters.get(token)
+        if waiter is None:
+            return False, "未知的提交令牌（任务可能已结束）"
+        waiter["value"] = value
+        waiter["event"].set()
+        return True, None
 
     # ---- human-input waits (C5 / T3 multiple in flight) ----
 
@@ -583,8 +620,8 @@ class Engine:
                     job_id = branch_resume_job
                     status = job_row["status"]
                     prev_output = await self._job_response_text(turn_id, job_id)
-                    extracted_output = (
-                        json.loads(job_row["output_json"]) if job_row["output_json"] else None
+                    extracted_output = await self._extracted_from_outputs(
+                        turn_id, steps[current_step]
                     )
                 elif steps[current_step].get("type") == "human":
                     # ---- human step (§4.10): no spawn, waits for a human submit ----
@@ -671,15 +708,8 @@ class Engine:
                     status = job_row["status"] if job_row else "failed"
                     prev_output = await self._job_response_text(turn_id, job_id)
                     if status == "completed":
-                        # The contract value is taken from the job's landed output_json
-                        # (the submit endpoint is the only writer — no dual authority);
-                        # the in-memory copy is for transition evaluation to read
-                        extracted_output = (
-                            json.loads(job_row["output_json"])
-                            if job_row is not None and job_row["output_json"]
-                            else None
-                        )
-                        jctx.extracted_output = extracted_output
+                        # The transition values are read from the step's output entries (the artifacts table)
+                        extracted_output = await self._extracted_from_outputs(turn_id, step)
 
                 else:
                     # ---- agent step ----
@@ -743,8 +773,6 @@ class Engine:
                         extra_inputs=extra,
                         bridge_text=bridge_text,
                     )
-                    # The contract append text is also subject to the 1 MiB assembly cap (§4.1 length protection)
-                    prompt = append_contract(prompt, step.get("output"))
                     # W3 attachment path assembly: the extra section is appended as an
                     # independent text block after the initial block list (generated
                     # from the file:// resource_link blocks of the turn's original
@@ -819,17 +847,9 @@ class Engine:
                     # Entry backfill mark (supplementary registration C: entered is marked only after the job row exists)
                     await _mark_entered(item, merged_ids)
 
-                    # ---- execution (including the contract-driven same-job format-repair rerun, §4.3) ----
-                    watermark = {"count": 0}
-                    decider = self._make_step_decider(
-                        turn_id=turn_id,
-                        step_id=current_step,
-                        step=step,
-                        jctx=jctx,
-                        watermark=watermark,
-                    )
+                    # ---- execution (no in-job contract parsing anymore: structured results arrive by submit) ----
                     outcome = await self._run_with_step_timeout(
-                        jctx, decider, step.get("timeout_seconds")
+                        jctx, None, step.get("timeout_seconds")
                     )
                     # Human-request close flag (written by baton_ws after the
                     # terminate decision is delivered; baton closes only after
@@ -839,7 +859,6 @@ class Engine:
                     if job_row is not None:
                         jobs.append(job_row)
                     status = job_row["status"] if job_row else outcome.status
-                    extracted_output = jctx.extracted_output
                     prev_output = await self._job_response_text(turn_id, job_id)
 
                 # ---- close-out decision after the job terminal state ----
@@ -1499,6 +1518,27 @@ class Engine:
         finally:
             self._human_waiters.pop(job_id, None)
 
+    async def _extracted_from_outputs(
+        self, turn_id: str, step: dict[str, Any]
+    ) -> dict[str, Any] | None:
+        """The transition-evaluation value source: the structured values of the step's output entries (read from the artifacts table). Object entries lift their fields to top-level names (the condition key output.<字段> form)."""
+        extracted: dict[str, Any] = {}
+        for entry in step.get("outputs") or []:
+            fmt = entry.get("format")
+            if not isinstance(fmt, dict):
+                continue  # origin entries are not referenceable by conditions
+            content = await artifacts_mod.read_artifact(self._store, turn_id, entry["name"])
+            if content is None:
+                continue
+            try:
+                value = json.loads(content)
+            except json.JSONDecodeError:
+                continue
+            extracted[str(entry["name"])] = value
+            if isinstance(value, dict):
+                extracted.update(value)
+        return extracted or None
+
     async def _job_response_text(self, turn_id: str, job_id: str) -> str | None:
         """The full final response text of a job.
 
@@ -1525,61 +1565,14 @@ class Engine:
             jctx.process.terminate()
         return await task
 
-    def _make_step_decider(self, *, turn_id, step_id, step, jctx, watermark):
-        """The format-repair rerun decider of a step job (§4.3: the C3 wiring of the C1 retry_decider).
-
-        Called after each _execute_once round: take the final assistant messages
-        newly added in this round of this job and do a deterministic extraction;
-        on failure -> the correction hint is delivered incrementally
-        (ctx.prompt_blocks replaced by the correction hint, continuing on the
-        same slot) and the same job is asked to rerun; when the budget is
-        exhausted -> the job lands as failed(output_format_error).
-        """
-        output_spec = step.get("output")
-        allowed = step.get("format_retries", 1)
-
-        async def decide(c) -> bool:
-            messages = await self._store.list_job_messages(turn_id, jctx.job_id, role="assistant")
-            new_messages = messages[watermark["count"] :]
-            watermark["count"] = len(messages)
-            if not output_spec:
-                return False
-            if not new_messages:
-                reason = "本轮执行无最终 assistant 消息"
-            else:
-                try:
-                    extracted = extract_output(output_spec, new_messages[-1]["content_text"])
-                except ValueError as exc:
-                    reason = str(exc)
-                else:
-                    jctx.extracted_output = extracted
-                    await self._store.update_job(
-                        jctx.job_id,
-                        output_json=json.dumps(extracted, ensure_ascii=False),
-                    )
-                    return False
-            if c.format_retry_count >= allowed:
-                await self._store.update_job(
-                    jctx.job_id,
-                    status="failed",
-                    error_code="output_format_error",
-                    error_message=f"步骤 {step_id} 契约解析失败：{reason}",
-                )
-                return False
-            # The correction hint is delivered incrementally (the full four-part prompt is not resent, §4.3(2))
-            c.prompt_blocks = [{"type": "text", "text": STEP_CORRECTION_HINT}]
-            await self._append_prompt_history(jctx.job_id, STEP_CORRECTION_HINT)
-            return True
-
-        return decide
-
-    async def _run_formatter(
+    async def _process_output_entry(
         self,
         *,
         turn_id,
         session_id,
         step_id,
         step,
+        entry: dict[str, Any],
         template,
         workdir,
         default_provider,
@@ -1592,27 +1585,117 @@ class Engine:
         seq_box,
         jobs,
     ) -> tuple[str | None, str | None]:
-        """The formatter job (§4.4.3): response + formatting requirements + instructions -> parse and validate.
+        """Process one structured output entry of a completed step (the unified outputs model).
 
-        Returns (formatted result JSON text, None) or (None, failure reason). Failures
-        (parse / validation exhaustion, formatter execution failure) are turned into
-        turn failed(format_failed) by the caller — a formatter failure does not go
-        through transition rules (intentional design, §4.4.4); cancellations / turn-level
-        timeouts during the formatter execution are reported through the handle flags
-        and closed uniformly by the scheduling loop (taking precedence over
-        format_failed). T3: the formatter job belongs to its branch and counts toward
-        the max_parallel in-flight total (a branch holds a slot while alive); info is
-        passed in to write the formatter's execution context back to the branch info —
-        what a branch cancellation (fail-fast termination / join=any same-wave
-        cancellation) terminates is the formatter process (design §4.3.2: cancelling
-        the other in-flight branches includes their formatter executions).
+        Two channels: formatter_job = an ordinary baton job whose prompt asks the
+        agent to POST the extracted result to the receiving endpoint (the engine
+        waits on a submit waiter; missing / invalid submits repair-rerun within
+        the step's format_retries budget); llm_endpoint = a direct OpenAI-compatible
+        call with a forced tool_call (HTTP failures fail immediately without
+        consuming the budget; validation failures retry within the budget).
+
+        Returns (result JSON text, None) or (None, failure reason); the caller turns
+        a failure into the turn failure output_format_error.
         """
-        format_spec = step.get("artifact", {}).get("format", {})
+        via = entry.get("via") or "formatter_job"
+        if via == "llm_endpoint":
+            return await self._extract_via_llm_endpoint(
+                entry, response_text, step.get("format_retries", 1)
+            )
+        return await self._extract_via_formatter_job(
+            turn_id=turn_id,
+            session_id=session_id,
+            step_id=step_id,
+            step=step,
+            entry=entry,
+            template=template,
+            workdir=workdir,
+            default_provider=default_provider,
+            orchestration=orchestration,
+            info=info,
+            branch_ctxs=branch_ctxs,
+            live_ctxs=live_ctxs,
+            response_text=response_text,
+            iteration=iteration,
+            seq_box=seq_box,
+            jobs=jobs,
+        )
+
+    async def _extract_via_llm_endpoint(
+        self, entry: dict[str, Any], response_text: str, allowed: int
+    ) -> tuple[str | None, str | None]:
+        """The llm_endpoint channel: direct endpoint call with a forced tool_call; validation failures retry within the budget, HTTP failures fail at once."""
+        if self._home is None:
+            return None, "服务端未配置数据目录，llm_endpoint 通道不可用"
+        config = load_llm_config(self._home)
+        if config is None:
+            return None, "未配置 LLM endpoint（llm.json 缺失或不完整）"
+        attempts = 0
+        last_error = ""
+        while True:
+            outcome = await extract_via_tool_call(config, entry["format"], response_text)
+            if outcome.error is None:
+                error = artifacts_mod.check_format_value(entry["format"], outcome.value)
+                if error is None:
+                    return json.dumps(outcome.value, ensure_ascii=False), None
+                last_error = error
+            else:
+                if outcome.error.startswith("http:"):
+                    return None, outcome.error
+                last_error = outcome.error
+            attempts += 1
+            if attempts >= allowed:
+                return None, f"提取结果不符合要求（重试预算耗尽）：{last_error}"
+
+    async def _extract_via_formatter_job(
+        self,
+        *,
+        turn_id,
+        session_id,
+        step_id,
+        step,
+        entry: dict[str, Any],
+        template,
+        workdir,
+        default_provider,
+        orchestration,
+        info,
+        branch_ctxs,
+        live_ctxs,
+        response_text,
+        iteration,
+        seq_box,
+        jobs,
+    ) -> tuple[str | None, str | None]:
+        """The formatter_job channel: an ordinary baton job (baton is unaware of the submit); the agent POSTs the extracted result back to the receiving endpoint.
+
+        Returns (result JSON text, None) or (None, failure reason). Cancellations /
+        turn-level timeouts during the formatter execution are reported through the
+        handle flags and closed uniformly by the scheduling loop. The formatter job
+        belongs to its branch and counts toward the max_parallel in-flight total;
+        info is passed in to write the formatter's execution context back to the
+        branch info — what a branch cancellation terminates is the formatter process.
+        """
+        format_spec = entry["format"]
         fmt_config = template.get("formatter") or {}
         # The three-level provider fallback, same as steps (§4.5: jobs.provider is always set)
         provider = fmt_config.get("provider") or step.get("provider") or default_provider
         agent = fmt_config.get("agent")
-        prompt = render_formatter_prompt(response_text=response_text, format_spec=format_spec)
+        submit_token = secrets.token_urlsafe(24)
+        submit_url = f"{getattr(self._runner, 'server_base_url', '')}/api/internal/output-submit"
+        waiter: dict[str, Any] = {
+            "event": asyncio.Event(),
+            "format_spec": format_spec,
+            "value": None,
+            "error": None,
+        }
+        self._submit_waiters[submit_token] = waiter
+        prompt = render_formatter_prompt(
+            response_text=response_text,
+            format_spec=format_spec,
+            submit_url=submit_url,
+            submit_token=submit_token,
+        )
         job_id = new_job_id()
         seq_box["value"] += 1
         await self._store.insert_job(
@@ -1660,38 +1743,36 @@ class Engine:
 
         async def decide(c) -> bool:
             messages = await self._store.list_job_messages(turn_id, job_id, role="assistant")
-            new_messages = messages[watermark["count"] :]
             watermark["count"] = len(messages)
-            reason: str | None
-            if not new_messages:
-                reason = "formatter 执行无最终 assistant 消息"
-            else:
-                try:
-                    parsed = parse_json_block(new_messages[-1]["content_text"])
-                    error = artifacts_mod.check_format_value(format_spec, parsed)
-                    if error is not None:
-                        reason = error
-                    else:
-                        parsed_holder["value"] = parsed
-                        return False
-                except ValueError as exc:
-                    reason = str(exc)
-            # The formatter's repair-rerun budget is shared with the step's format_retries (§4.4.4, same mechanism)
+            # The agent may print its final message just before the POST lands: give the submit a grace window.
+            # The submit may also arrive before any message (no assistant output at all), so the window is
+            # waited regardless of whether new messages exist.
+            with contextlib.suppress(TimeoutError):
+                await asyncio.wait_for(waiter["event"].wait(), timeout=self._submit_grace_seconds)
+            if waiter["event"].is_set() and waiter["error"] is None:
+                parsed_holder["value"] = waiter["value"]
+                return False
+            submitted = waiter["event"].is_set()
+            reason = waiter["error"] if submitted else "未收到结果提交"
+            # The repair-rerun budget is the step's format_retries
             allowed = step.get("format_retries", 1)
             if c.format_retry_count >= allowed:
                 await self._store.update_job(
                     job_id,
                     status="failed",
-                    error_code="format_failed",
-                    error_message=f"步骤 {step_id} 的格式化结果不符合要求：{reason}",
+                    error_code="output_format_error",
+                    error_message=f"步骤 {step_id} 的条目 {entry.get('name')!r} 结果提交失败：{reason}",
                 )
                 return False
-            hint = FORMATTER_CORRECTION_HINT.format(reason=reason)
+            hint = SUBMIT_INVALID_HINT.format(reason=reason) if submitted else SUBMIT_MISSING_HINT
             c.prompt_blocks = [{"type": "text", "text": hint}]
             await self._append_prompt_history(job_id, hint)
             return True
 
-        outcome = await self._runner.run_job(jctx, retry_decider=decide)
+        try:
+            outcome = await self._runner.run_job(jctx, retry_decider=decide)
+        finally:
+            self._submit_waiters.pop(submit_token, None)
         job_row = await self._store.get_job(job_id)
         if job_row is not None:
             jobs.append(job_row)
@@ -1760,76 +1841,94 @@ class Engine:
                 "activation_ids": [],
             }
 
-        artifact = step.get("artifact")
-        if artifact:
+        outputs = step.get("outputs") or []
+        if outputs and step.get("type") == "human":
+            # Human step: the entry values were already written by the submit endpoint; only the
+            # transition-evaluation values are built here (no formatter job for a human step).
+            extracted_output = await self._extracted_from_outputs(turn_id, step)
+            outputs = []
+        if outputs:
             if prev_output is None:
-                # An artifact is declared but there is no writable response (§4.4.6 defense)
+                # Outputs are declared but there is no writable response (a runtime defense)
                 return _fail_result(
                     "artifact_not_found",
-                    f"步骤 {current_step} 无 assistant 消息可写入产物 {artifact['name']!r}",
+                    f"步骤 {current_step} 无 assistant 消息可写入 outputs 条目",
                 )
-            format_spec = artifact.get("format")
-            content: str | None
-            formatted = False
-            if format_spec:
-                formatted_text, error = await self._run_formatter(
-                    turn_id=turn_id,
-                    session_id=session_id,
-                    step_id=current_step,
-                    step=step,
-                    template=template,
-                    workdir=workdir,
-                    default_provider=default_provider,
-                    orchestration=orchestration,
-                    info=info,
-                    branch_ctxs=branch_ctxs,
-                    live_ctxs=live_ctxs,
-                    response_text=prev_output or "",
-                    iteration=iteration,
-                    seq_box=seq_box,
-                    jobs=jobs,
-                )
-                if error is not None:
-                    # A cancellation / turn timeout during the formatter takes precedence over format_failed
-                    # (handle flags are a higher-level stop semantics)
+            extracted: dict[str, Any] = {}
+            for entry in outputs:
+                fmt = entry.get("format")
+                if fmt == "origin":
+                    content: str | None = prev_output
+                    formatted = False
+                    format_spec = None
+                else:
+                    value_text, error = await self._process_output_entry(
+                        turn_id=turn_id,
+                        session_id=session_id,
+                        step_id=current_step,
+                        step=step,
+                        entry=entry,
+                        template=template,
+                        workdir=workdir,
+                        default_provider=default_provider,
+                        orchestration=orchestration,
+                        info=info,
+                        branch_ctxs=branch_ctxs,
+                        live_ctxs=live_ctxs,
+                        response_text=prev_output or "",
+                        iteration=iteration,
+                        seq_box=seq_box,
+                        jobs=jobs,
+                    )
+                    if error is not None:
+                        # A cancellation / turn timeout during the formatter takes precedence over the failure
+                        if orchestration.user_cancel_requested:
+                            return _sentinel("__cancel__")
+                        if orchestration.deadline_exceeded:
+                            return _sentinel("__deadline__")
+                        return _fail_result(
+                            "output_format_error",
+                            f"步骤 {current_step} 的条目 {entry.get('name')!r} 加工失败：{error}",
+                        )
+                    # The success path also checks the handle flags (a cancel / timeout may
+                    # land while the formatter is in flight, taking precedence over further advancement)
                     if orchestration.user_cancel_requested:
                         return _sentinel("__cancel__")
                     if orchestration.deadline_exceeded:
                         return _sentinel("__deadline__")
-                    return _fail_result(
-                        "format_failed",
-                        f"步骤 {current_step} 的产物 {artifact['name']!r} 格式化失败：{error}",
+                    if info["ctl"]["cancelled"]:
+                        return _sentinel("__branch_cancelled__")
+                    content = value_text
+                    formatted = True
+                    format_spec = entry["format"]
+                    try:
+                        value = json.loads(value_text or "null")
+                    except json.JSONDecodeError:
+                        pass
+                    else:
+                        extracted[str(entry["name"])] = value
+                        if isinstance(value, dict):
+                            extracted.update(value)
+                try:
+                    await artifacts_mod.write_artifact(
+                        self._store,
+                        turn_id=turn_id,
+                        session_id=session_id,
+                        name=entry["name"],
+                        job_id=job_id,
+                        content=content or "",
+                        formatted=formatted,
+                        format_spec=format_spec if formatted else None,
+                        update_mode=entry.get("update_mode", "overwrite"),
+                        created_at=now_ts(),
+                        # The accumulation scope of append: the turn itself for an
+                        # ordinary turn, the continuation chain for a continuation turn
+                        chain_turn_ids=chain,
                     )
-                # The formatter success path also checks the handle flags (a cancel / timeout may
-                # land while the formatter is in flight, taking precedence over further advancement)
-                if orchestration.user_cancel_requested:
-                    return _sentinel("__cancel__")
-                if orchestration.deadline_exceeded:
-                    return _sentinel("__deadline__")
-                if info["ctl"]["cancelled"]:
-                    return _sentinel("__branch_cancelled__")
-                content = formatted_text
-                formatted = True
-            else:
-                content = prev_output
-            try:
-                await artifacts_mod.write_artifact(
-                    self._store,
-                    turn_id=turn_id,
-                    session_id=session_id,
-                    name=artifact["name"],
-                    job_id=job_id,
-                    content=content or "",
-                    formatted=formatted,
-                    format_spec=format_spec if formatted else None,
-                    update_mode=artifact.get("update_mode", "overwrite"),
-                    created_at=now_ts(),
-                    # The accumulation scope of append: the turn itself for an
-                    # ordinary turn, the continuation chain for a continuation turn
-                    chain_turn_ids=chain,
-                )
-            except artifacts_mod.ArtifactOverflow as exc:
-                return _fail_result("artifact_overflow", str(exc))
+                except artifacts_mod.ArtifactOverflow as exc:
+                    return _fail_result("artifact_overflow", str(exc))
+            if extracted:
+                extracted_output = extracted
         if info["ctl"]["cancelled"]:
             return _sentinel("__branch_cancelled__")
         result = await self._evaluate_transition(

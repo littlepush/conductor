@@ -413,7 +413,9 @@ FAIL_PIPELINE = {
         "verify": {
             "provider": "fake",
             "config": "最终校验",
-            "output": {"type": "marker", "name": "verdict", "pattern": "通过|不通过"},
+            "outputs": [
+                {"name": "verdict", "format": {"type": "enum", "values": ["通过", "不通过"]}}
+            ],
         },
     },
     "transitions": [
@@ -436,7 +438,8 @@ async def test_failed_prev_turn_omits_result_segment(podium_config, tmp_path) ->
         script_dir,
         {
             "a": [{"texts": ["构建完成"]}],
-            "verify": [{"texts": ["校验不通过", "VERDICT: 不通过"]}],
+            "verify": [{"texts": ["校验不通过"]}],
+            "verify__formatter": [{"texts": ["已提交"], "submit": "不通过"}],
             "b": [{"texts": ["U 的交付"]}],
         },
     )

@@ -57,8 +57,8 @@ export function ruleFieldOptions(step: StepDraft | undefined): RuleFieldOption[]
 export function artifactKeysOf(steps: StepDraft[]): string[] {
   const keys: string[] = [];
   for (const step of steps) {
-    if (step.artifact !== null && step.artifact.name !== "" && !keys.includes(step.artifact.name)) {
-      keys.push(step.artifact.name);
+    for (const entry of step.outputs) {
+      if (entry.name !== "" && !keys.includes(entry.name)) keys.push(entry.name);
     }
   }
   return keys;

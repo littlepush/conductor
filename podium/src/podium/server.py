@@ -237,6 +237,7 @@ async def _lifecycle(app: web.Application) -> None:
         baton_exec=config.baton_exec,
         spawn_env=app[KEY_SPAWN_ENV],
         uploads_home=config.home / "uploads",
+        llm_home=config.home,
     )
     app[KEY_DB] = db
     app[KEY_STORE] = store

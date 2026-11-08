@@ -48,7 +48,9 @@ async def make_turn(store: Store, turn_id: str) -> None:
 async def run_engine(store: Store, template: dict) -> str:
     turn_id = new_turn_id()
     await make_turn(store, turn_id)
-    engine = Engine(store=store, bus=Bus(), runner=FakeRunner(store), manager=None)
+    runner = FakeRunner(store)
+    engine = Engine(store=store, bus=Bus(), runner=runner, manager=None)
+    runner.bind(engine)
     await engine.run_turn(
         turn_id=turn_id,
         session_id="cs_act",

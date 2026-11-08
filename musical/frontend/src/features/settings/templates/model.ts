@@ -19,34 +19,19 @@ export type RunMode = "serial" | "parallel";
 export type OnHumanRequest = "terminate" | "pause";
 export type OnAbnormalExit = "restart" | "resume";
 
-/** marker 输出契约：回复末尾 VERDICT 行的枚举取值（templates.md §6.1）。 */
-export interface MarkerContract {
-  kind: "marker";
-  name: string;
-  /** pattern 的 `|` 分隔枚举值，按声明顺序。 */
-  pattern: string[];
-}
-
-/** json 输出契约：回复末尾围栏块的字段清单；`[]` 后缀 = 清单字段（§6.1）。 */
-export interface JsonContract {
-  kind: "json";
-  name: string;
-  fields: string[];
-}
-
-export type OutputContract = MarkerContract | JsonContract;
-
-/** 清单字段判定：`issues[]` 这类 json 契约字段是清单字段（§4.1.1）。 */
+/** 清单字段判定：`issues[]` 这类 object 条目字段是清单字段（§4.1.1）。 */
 export function isListField(field: string): boolean {
   return field.endsWith("[]");
 }
 
-export type FormatType = "number" | "boolean" | "enum" | "string" | "list";
+export type FormatType = "number" | "boolean" | "enum" | "string" | "list" | "object";
 
-/** 产物格式化声明（templates.md §6.3）；instruction 编辑器不暴露但往返保留。 */
+/** 条目 format 结构声明（templates.md §6.3）；instruction 编辑器不暴露但往返保留。object 为字段组。 */
 export interface FormatSchema {
   type: FormatType;
   values?: string[];
+  /** object 的字段清单，`[]` 后缀 = 清单字段。 */
+  fields?: string[];
   min?: number | null;
   max?: number | null;
   maxLength?: number | null;
@@ -57,10 +42,19 @@ export interface FormatSchema {
   instruction?: string;
 }
 
-export interface ArtifactDraft {
+/** 加工通道：formatter_job = 起 baton job 由 agent HTTP 提交（缺省）；llm_endpoint = podium 直连 tool_call。 */
+export type OutputVia = "formatter_job" | "llm_endpoint";
+
+/**
+ * outputs 条目（统一数据模型）：step 产出的一个命名值。
+ * format = "origin" 表示不加工，回复原文即值；其余为结构声明（enum / object / number / boolean / string / list）。
+ * human 步骤只允许 enum / origin 条目。
+ */
+export interface OutputEntry {
   name: string;
+  format: "origin" | FormatSchema;
+  via?: OutputVia;
   updateMode: UpdateMode;
-  format: FormatSchema | null;
 }
 
 /** 转移条件操作符（templates.md §4.1.1）。 */
@@ -115,8 +109,8 @@ export interface StepDraft {
   config: string;
   /** 额外输入声明：读取哪些产物 key，按声明顺序注入（§3）。 */
   extraInputs: string[];
-  output: OutputContract | null;
-  artifact: ArtifactDraft | null;
+  /** 产出条目列表（统一模型，取代旧 output 契约与 artifact）。 */
+  outputs: OutputEntry[];
   /** 格式修复重试 0–2（§6.1）。 */
   formatRetries?: number;
   onHumanRequest?: OnHumanRequest;
@@ -224,28 +218,27 @@ function parseTo(raw: unknown): ToSpec {
   return { kind: "end" };
 }
 
-function parseOutput(raw: unknown): OutputContract | null {
+function parseOutputEntry(raw: unknown): OutputEntry | null {
   const record = asRecord(raw);
-  const type = asString(record.type);
-  if (type === "marker") {
-    const pattern = asString(record.pattern)
-      .split("|")
-      .map((item) => item.trim())
-      .filter(Boolean);
-    return { kind: "marker", name: asString(record.name), pattern };
+  const name = asString(record.name);
+  if (!name) return null;
+  if (record.format === "origin") {
+    return { name, format: "origin", updateMode: record.update_mode === "append" ? "append" : "overwrite" };
   }
-  if (type === "json") {
-    return { kind: "json", name: asString(record.name), fields: asStringList(record.fields) };
-  }
-  return null;
+  const format = parseFormat(record.format);
+  if (format === null) return null;
+  const entry: OutputEntry = { name, format, updateMode: record.update_mode === "append" ? "append" : "overwrite" };
+  if (record.via === "formatter_job" || record.via === "llm_endpoint") entry.via = record.via;
+  return entry;
 }
 
 function parseFormat(raw: unknown): FormatSchema | null {
   const record = asRecord(raw);
   const type = asString(record.type);
-  if (!["number", "boolean", "enum", "string", "list"].includes(type)) return null;
+  if (!["number", "boolean", "enum", "string", "list", "object"].includes(type)) return null;
   const schema: FormatSchema = { type: type as FormatType };
   if (Array.isArray(record.values)) schema.values = asStringList(record.values);
+  if (Array.isArray(record.fields)) schema.fields = asStringList(record.fields);
   if ("min" in record) schema.min = asNumberOrNull(record.min);
   if ("max" in record) schema.max = asNumberOrNull(record.max);
   if ("max_length" in record) schema.maxLength = asNumberOrNull(record.max_length);
@@ -261,17 +254,11 @@ function parseFormat(raw: unknown): FormatSchema | null {
 
 function parseStep(id: string, raw: unknown): StepDraft {
   const record = asRecord(raw);
-  const { type, provider, agent, thought_level, config, extra_inputs, output, artifact, format_retries, on_human_request, join, mode, workdir, timeout_seconds, ...rest } =
+  const { type, provider, agent, thought_level, config, extra_inputs, outputs, format_retries, on_human_request, join, mode, workdir, timeout_seconds, ...rest } =
     record;
-  const artifactRecord = asRecord(artifact);
-  const artifactDraft: ArtifactDraft | null =
-    artifact === undefined || Object.keys(artifactRecord).length === 0
-      ? null
-      : {
-          name: asString(artifactRecord.name),
-          updateMode: artifactRecord.update_mode === "append" ? "append" : "overwrite",
-          format: artifactRecord.format !== undefined ? parseFormat(artifactRecord.format) : null,
-        };
+  const outputEntries: OutputEntry[] = Array.isArray(outputs)
+    ? outputs.map(parseOutputEntry).filter((entry): entry is OutputEntry => entry !== null)
+    : [];
   return {
     id,
     type: type === "human" ? "human" : "agent",
@@ -282,8 +269,7 @@ function parseStep(id: string, raw: unknown): StepDraft {
     timeoutSeconds: timeout_seconds !== undefined ? asNumberOrNull(timeout_seconds) : null,
     config: asString(config),
     extraInputs: asStringList(extra_inputs),
-    output: output !== undefined ? parseOutput(output) : null,
-    artifact: artifactDraft,
+    outputs: outputEntries,
     formatRetries: typeof format_retries === "number" ? format_retries : undefined,
     onHumanRequest: on_human_request === "pause" || on_human_request === "terminate" ? on_human_request : undefined,
     join: join === "any" || join === "all" ? join : undefined,
@@ -379,16 +365,10 @@ function serializeTo(to: ToSpec): unknown {
   return to.ids.length === 1 ? to.ids[0] : [...to.ids];
 }
 
-function serializeOutput(output: OutputContract): Record<string, unknown> {
-  if (output.kind === "marker") {
-    return { type: "marker", name: output.name, pattern: output.pattern.join("|") };
-  }
-  return { type: "json", name: output.name, fields: [...output.fields] };
-}
-
 function serializeFormat(schema: FormatSchema): Record<string, unknown> {
   const record: Record<string, unknown> = { type: schema.type };
   if (schema.values !== undefined) record.values = [...schema.values];
+  if (schema.fields !== undefined) record.fields = [...schema.fields];
   if (schema.min !== undefined && schema.min !== null) record.min = schema.min;
   if (schema.max !== undefined && schema.max !== null) record.max = schema.max;
   if (schema.maxLength !== undefined && schema.maxLength !== null) record.max_length = schema.maxLength;
@@ -409,12 +389,13 @@ function serializeStep(step: StepDraft): Record<string, unknown> {
   if (step.timeoutSeconds !== undefined && step.timeoutSeconds !== null) record.timeout_seconds = step.timeoutSeconds;
   record.config = step.config;
   if (step.extraInputs.length > 0) record.extra_inputs = [...step.extraInputs];
-  if (step.output !== null) record.output = serializeOutput(step.output);
-  if (step.artifact !== null) {
-    const artifact: Record<string, unknown> = { name: step.artifact.name };
-    if (step.artifact.updateMode !== "overwrite") artifact.update_mode = step.artifact.updateMode;
-    if (step.artifact.format !== null) artifact.format = serializeFormat(step.artifact.format);
-    record.artifact = artifact;
+  if (step.outputs.length > 0) {
+    record.outputs = step.outputs.map((entry) => {
+      const record: Record<string, unknown> = { name: entry.name, format: entry.format === "origin" ? "origin" : serializeFormat(entry.format) };
+      if (entry.via !== undefined && entry.format !== "origin") record.via = entry.via;
+      if (entry.updateMode !== "overwrite") record.update_mode = entry.updateMode;
+      return record;
+    });
   }
   if (step.formatRetries !== undefined) record.format_retries = step.formatRetries;
   if (step.onHumanRequest !== undefined) record.on_human_request = step.onHumanRequest;
@@ -487,12 +468,23 @@ function stepById(draft: TemplateDraft, id: string): StepDraft | undefined {
   return draft.steps.find((step) => step.id === id);
 }
 
-/** from 步骤声明的输出契约字段类型：返回标量字段与清单字段名集合。 */
+/** from 步骤 outputs 条目可引用的名字：enum / number / boolean / string 条目按条目名，object 条目按字段名（字段提升）。 */
 export function contractFields(step: StepDraft | undefined): { scalars: string[]; lists: string[] } {
-  if (!step || step.output === null) return { scalars: [], lists: [] };
-  if (step.output.kind === "marker") return { scalars: [step.output.name], lists: [] };
-  const scalars = step.output.fields.filter((field) => !isListField(field)).map((field) => field.replace(/\[\]$/, ""));
-  const lists = step.output.fields.filter(isListField).map((field) => field.replace(/\[\]$/, ""));
+  if (!step) return { scalars: [], lists: [] };
+  const scalars: string[] = [];
+  const lists: string[] = [];
+  for (const entry of step.outputs) {
+    if (entry.format === "origin") continue;
+    if (entry.format.type === "object") {
+      for (const field of entry.format.fields ?? []) {
+        (isListField(field) ? lists : scalars).push(field.replace(/\[\]$/, ""));
+      }
+    } else if (entry.format.type === "list") {
+      lists.push(entry.name);
+    } else {
+      scalars.push(entry.name);
+    }
+  }
   return { scalars, lists };
 }
 
@@ -516,7 +508,7 @@ function validateCondition(draft: TemplateDraft, transition: TransitionDraft, co
   const name = condition.field.slice("output.".length);
   const { scalars, lists } = contractFields(stepById(draft, transition.from));
   if (!scalars.includes(name) && !lists.includes(name)) {
-    issues.push({ severity: "error", message: `${transition.from}: output.${name} is not declared in its output contract` });
+    issues.push({ severity: "error", message: `${transition.from}: output.${name} is not declared in its response requirement` });
     return;
   }
   const isList = lists.includes(name);
@@ -596,8 +588,10 @@ export function validateTemplate(draft: TemplateDraft): ValidationIssue[] {
       if (step.provider !== undefined || (step.agent !== undefined && step.agent !== null) || (step.thoughtLevel !== undefined && step.thoughtLevel !== null)) {
         issues.push({ severity: "error", message: `${step.id}: human steps must not declare provider/agent/thought_level` });
       }
-      if (step.output !== null && step.output.kind === "json") {
-        issues.push({ severity: "error", message: `${step.id}: human steps allow marker contracts only` });
+      for (const entry of step.outputs) {
+        if (entry.format !== "origin" && entry.format.type !== "enum") {
+          issues.push({ severity: "error", message: `${step.id}: human steps allow enum / origin output entries only` });
+        }
       }
       if (step.onHumanRequest !== undefined) {
         issues.push({ severity: "error", message: `${step.id}: human steps must not declare on_human_request` });
@@ -612,21 +606,24 @@ export function validateTemplate(draft: TemplateDraft): ValidationIssue[] {
     if (step.formatRetries !== undefined && (!Number.isInteger(step.formatRetries) || step.formatRetries < 0 || step.formatRetries > 2)) {
       issues.push({ severity: "error", message: `${step.id}: format_retries must be 0-2` });
     }
-    if (step.output !== null && step.output.kind === "marker") {
-      if (step.output.pattern.length === 0) {
-        issues.push({ severity: "error", message: `${step.id}: marker pattern needs at least one value` });
-      }
-    }
-    if (step.output !== null && step.output.kind === "json" && step.output.fields.length === 0) {
-      issues.push({ severity: "error", message: `${step.id}: json contract needs at least one field` });
-    }
-    if (step.artifact !== null) {
-      if (step.artifact.name === "") {
-        issues.push({ severity: "error", message: `${step.id}: artifact name is required` });
-      } else if (artifactKeys.has(step.artifact.name)) {
-        issues.push({ severity: "error", message: `artifact key "${step.artifact.name}" is written by both ${artifactKeys.get(step.artifact.name)} and ${step.id}` });
+    for (const entry of step.outputs) {
+      if (entry.name === "") {
+        issues.push({ severity: "error", message: `${step.id}: output entry name is required` });
+      } else if (artifactKeys.has(entry.name)) {
+        issues.push({ severity: "error", message: `output key "${entry.name}" is written by both ${artifactKeys.get(entry.name)} and ${step.id}` });
       } else {
-        artifactKeys.set(step.artifact.name, step.id);
+        artifactKeys.set(entry.name, step.id);
+      }
+      if (entry.format !== "origin") {
+        if (entry.format.type === "enum" && (entry.format.values ?? []).length === 0) {
+          issues.push({ severity: "error", message: `${step.id}: enum entry "${entry.name}" needs at least one value` });
+        }
+        if (entry.format.type === "object" && (entry.format.fields ?? []).length === 0) {
+          issues.push({ severity: "error", message: `${step.id}: object entry "${entry.name}" needs at least one field` });
+        }
+        if (step.type === "human" && entry.format.type !== "enum") {
+          issues.push({ severity: "error", message: `${step.id}: human steps only allow enum / origin output entries` });
+        }
       }
     }
     for (const key of step.extraInputs) {
@@ -918,8 +915,7 @@ export function newStepDraft(id: string, type: StepType, provider: string | unde
     thoughtLevel: null,
     config: "",
     extraInputs: [],
-    output: null,
-    artifact: null,
+    outputs: [],
     extra: {},
   };
 }

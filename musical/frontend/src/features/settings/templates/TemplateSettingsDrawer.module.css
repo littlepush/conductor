@@ -119,3 +119,18 @@
 .hint {
   line-height: 1.5;
 }
+
+/* END 直达定位的高亮闪烁（点击画布 END 节点时滚动定位 Final response 区块）。 */
+.sectionFlash {
+  animation: section-flash 1.6s ease-out;
+}
+
+@keyframes section-flash {
+  0%,
+  40% {
+    background: color-mix(in srgb, var(--accent) 18%, transparent);
+  }
+  100% {
+    background: transparent;
+  }
+}

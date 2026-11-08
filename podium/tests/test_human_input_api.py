@@ -26,7 +26,9 @@ GATE_TEMPLATE = {
         "gate": {
             "type": "human",
             "config": "等待人工确认",
-            "output": {"type": "marker", "name": "verdict", "pattern": "通过|驳回"},
+            "outputs": [
+                {"name": "verdict", "format": {"type": "enum", "values": ["通过", "驳回"]}}
+            ],
         },
         "done": {"provider": "fake", "config": "收尾"},
     },
@@ -52,14 +54,18 @@ DUAL_HUMAN_TEMPLATE = {
         "ask1": {
             "type": "human",
             "config": "确认一",
-            "output": {"type": "marker", "name": "v1", "pattern": "通过|驳回"},
+            "outputs": [{"name": "v1", "format": {"type": "enum", "values": ["通过", "驳回"]}}],
         },
         "ask2": {
             "type": "human",
             "config": "确认二",
-            "output": {"type": "marker", "name": "v2", "pattern": "通过|驳回"},
+            "outputs": [{"name": "v2", "format": {"type": "enum", "values": ["通过", "驳回"]}}],
         },
-        "join": {"provider": "fake", "config": "汇总", "artifact": {"name": "out"}},
+        "join": {
+            "provider": "fake",
+            "config": "汇总",
+            "outputs": [{"name": "out", "format": "origin"}],
+        },
     },
     "transitions": [
         {"from": "brief", "when": {"status": "completed"}, "to": ["ask1", "ask2"]},
@@ -222,7 +228,8 @@ async def test_human_input_submission_flow(podium_config, tmp_path) -> None:
             ("gate", "completed"),
             ("done", "completed"),
         ]
-        assert json.loads(jobs[0]["output_json"]) == {"verdict": "通过"}
+        artifact = await pod.store.get_artifact(turn_id, "verdict")
+        assert json.loads(artifact["content"]) == "通过"
         # Materialized message: role=user / origin=human
         human_msgs = await pod.store.list_job_messages(
             turn_id, job["job_id"], role="user", origin="human"
@@ -441,11 +448,22 @@ async def test_resume_rejects_duplicate_start(podium_config, tmp_path) -> None:
         await wait_waiting(pod, turn_id)
         # Settle the submission (replicating the submission endpoint's settling actions: job completed + materialized message)
         job = await pod.store.get_waiting_human_job(turn_id)
-        await pod.store.complete_human_job(
-            job["job_id"],
-            output_json=json.dumps({"verdict": "通过"}, ensure_ascii=False),
-            finished_at="t",
+        from podium.conductor import artifacts as artifacts_mod
+
+        await artifacts_mod.write_artifact(
+            pod.store,
+            turn_id=turn_id,
+            session_id=session_id,
+            name="verdict",
+            job_id=job["job_id"],
+            content=json.dumps("通过", ensure_ascii=False),
+            formatted=True,
+            format_spec={"type": "enum", "values": ["通过", "驳回"]},
+            update_mode="overwrite",
+            created_at="t",
+            chain_turn_ids=[turn_id],
         )
+        await pod.store.complete_human_job(job["job_id"], finished_at="t")
         await pod.store.insert_message(
             turn_id=turn_id,
             session_id=session_id,

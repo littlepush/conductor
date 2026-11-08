@@ -48,7 +48,7 @@ from pathlib import Path
 
 import aiosqlite
 
-SCHEMA_VERSION = 15
+SCHEMA_VERSION = 16
 
 _SCHEMA_SQL = """
 CREATE TABLE IF NOT EXISTS meta (
@@ -146,7 +146,6 @@ CREATE TABLE IF NOT EXISTS jobs (
     status              TEXT NOT NULL,
     stop_reason         TEXT,
     exit_code           INTEGER,
-    output_json         TEXT,
     error_code          TEXT,
     error_message       TEXT,
     baton_instance      TEXT,
@@ -405,7 +404,6 @@ CREATE TABLE IF NOT EXISTS jobs (
     status              TEXT NOT NULL,
     stop_reason         TEXT,
     exit_code           INTEGER,
-    output_json         TEXT,
     error_code          TEXT,
     error_message       TEXT,
     baton_instance      TEXT,
@@ -656,6 +654,15 @@ class Database:
             # 数据：建表语句已在上面的完整 schema 里（IF NOT EXISTS，重复执行
             # 无害），无需额外迁移语句。
             pass
+        if version is not None and version < 16:
+            # v15 -> v16: outputs 统一数据模型——转移条件的取值来源从 jobs.output_json
+            # 改为产物表条目值，列删除（SQLite 3.35+ 原生 DROP COLUMN）。列存在性先
+            # 查再删：用当前 schema 伪造的旧版本测试库（_make_vN_db）已经没有这一列。
+            # 旧数据的契约值随旧模板一起作废（用户口径：现有 template 均为测试数据直接删除）。
+            async with conn.execute("PRAGMA table_info(jobs)") as cursor:
+                job_columns = [row[1] for row in await cursor.fetchall()]
+            if "output_json" in job_columns:
+                await conn.execute("ALTER TABLE jobs DROP COLUMN output_json")
         await conn.execute(
             "INSERT INTO meta(key, value) VALUES ('schema_version', ?)"
             " ON CONFLICT(key) DO UPDATE SET value = excluded.value",

@@ -150,6 +150,103 @@ async def emit_round(ws, round_spec: dict, args: argparse.Namespace, instance: s
     )
 
 
+def _prompt_text(prompt_frame: dict | None) -> str:
+    """The full text of a prompt frame's blocks (the submit url / token are embedded in it)."""
+    blocks = (prompt_frame or {}).get("prompt") or []
+    return "".join(
+        str(b.get("text", "")) for b in blocks if isinstance(b, dict) and b.get("type") == "text"
+    )
+
+
+def default_submit_value(prompt_text: str, own_text: str):
+    """模拟一个服从要求的 agent 的默认提交：enum 取提示词枚举行首值；object 取「任务已有输出」段
+    （或自己输出文本）的最后一个 ```json 围栏块；再退到类型占位（string/number/boolean/list）。"""
+    import json as _json
+    import re as _re
+
+    match = _re.search(r"以下枚举值之一：(.+)", prompt_text)
+    if match:
+        first = match.group(1).split("、")[0].strip()
+        return first or None
+
+    def _from(source: str):
+        blocks = _re.findall(r"```json\s*\n(.*?)```", source or "", _re.DOTALL)
+        if not blocks:
+            return None
+        try:
+            return _json.loads(blocks[-1])
+        except ValueError:
+            return None
+
+    value = _from(own_text)
+    if value is not None:
+        return value
+    # formatter 提示词里就带完整输出文本：从「任务已有输出」段提取
+    section = _re.search(r"\[任务已有输出\]\n(.*?)\n\n\[你的任务\]", prompt_text, _re.DOTALL)
+    return _from(section.group(1) if section else "")
+    if "一个 JSON 数组" in prompt_text:
+        return []
+    if "布尔值" in prompt_text:
+        return True
+    if "一个数字" in prompt_text:
+        return 0
+    if "一个字符串" in prompt_text:
+        return "text"
+    return None
+
+
+_SESSION_BASE = ""
+
+
+def session_api_base(session) -> str:
+    """The podium base url from --server-url (cached; the correction prompt of a rerun carries no URL)."""
+    return _SESSION_BASE
+
+
+def _token_cache_path(conversation: str) -> str:
+    """The submit token cache file of a slot (the rerun round's correction prompt carries no URL;
+    the token parsed by the first round is reused across processes)."""
+    safe = (conversation or "main").replace("/", "_")
+    return os.path.join(os.environ.get("ORCH_SCRIPT_DIR", "."), f".{safe}.token")
+
+
+def cache_submit_token(prompt_frame: dict | None, conversation: str) -> None:
+    """Parse the submit token out of the prompt on every round and cache it to a file (the rerun round's
+    correction prompt carries no URL; a new fake process must be able to recover the token)."""
+    text = _prompt_text(prompt_frame)
+    for line in text.splitlines():
+        line = line.strip()
+        if line.startswith("Authorization: Bearer "):
+            with open(_token_cache_path(conversation), "w", encoding="utf-8") as fh:
+                fh.write(line[len("Authorization: Bearer ") :].strip())
+            return
+
+
+def load_submit_token(conversation: str) -> str | None:
+    cache = _token_cache_path(conversation)
+    if os.path.exists(cache):
+        with open(cache, encoding="utf-8") as fh:
+            return fh.read().strip() or None
+    return None
+
+
+async def post_submit(session, prompt_frame: dict | None, value, conversation: str) -> None:
+    """Simulate a real agent: POST the extracted result with the cached token to the receiving endpoint."""
+    text = _prompt_text(prompt_frame)
+    url = None
+    for line in text.splitlines():
+        line = line.strip()
+        if line.startswith("POST "):
+            url = line[len("POST ") :].strip()
+    token = load_submit_token(conversation)
+    if url is None and token is not None:
+        url = f"{session_api_base(session)}/api/internal/output-submit"
+    if not url or not token:
+        return
+    async with session.post(url, json={"token": token, "value": value}) as resp:
+        await resp.read()
+
+
 async def sleep_or_cancel(
     ws, seconds: float, args: argparse.Namespace, instance: str, cancelled: asyncio.Event
 ) -> None:
@@ -263,8 +360,10 @@ async def open_session(session, args, instance: str, conversation: str):
     return ws
 
 
-async def wait_prompt(ws, args, instance: str, conversation: str) -> tuple[bool, dict | None]:
-    """Wait for the prompt command. Returns (whether it went well, the decision command frames received meanwhile).
+async def wait_prompt(
+    ws, args, instance: str, conversation: str
+) -> tuple[bool, dict | None, dict | None]:
+    """Wait for the prompt command. Returns (whether it went well, the decision command frames received meanwhile, the prompt frame).
 
     A human_request_resolve may arrive first — on a reconnect the server redelivers the human answers not yet
     delivered after the attach; that command must not be lost and is brought back to the caller as-is.
@@ -273,16 +372,16 @@ async def wait_prompt(ws, args, instance: str, conversation: str) -> tuple[bool,
     while True:
         frame = await next_command(ws, 30)
         if frame is None:
-            return True, pending
+            return True, pending, None
         cmd = frame.get("cmd")
         if cmd == "prompt":
             save_prompt(frame, conversation)
-            return True, pending
+            return True, pending, frame
         if cmd == "human_request_resolve":
             pending = frame
         if cmd == "cancel_turn":
             await emit_round(ws, {"texts": [], "stop_reason": "cancelled"}, args, instance)
-            return False, pending
+            return False, pending, None
 
 
 async def wait_for_cancel(
@@ -391,6 +490,8 @@ async def wait_decision(
 
 
 async def run(args: argparse.Namespace) -> int:
+    global _SESSION_BASE
+    _SESSION_BASE = (args.server_url or "").rstrip("/")
     script_dir = os.environ.get("ORCH_SCRIPT_DIR", ".")
     conversation = args.conversation or "main"
     round_spec = load_round(conversation, script_dir)
@@ -416,9 +517,10 @@ async def run(args: argparse.Namespace) -> int:
         try:
             # Wait for the prompt command (the server sends it after session_started); a cancel_turn received
             # before that also wraps up as cancelled
-            ok, _ = await wait_prompt(ws, args, instance, conversation)
+            ok, _, prompt_frame = await wait_prompt(ws, args, instance, conversation)
             if not ok:
                 return 0
+            cache_submit_token(prompt_frame, conversation)
             with contextlib.suppress(CancelledByServer):
                 await sleep_or_cancel(
                     ws, float(round_spec.get("sleep", 0)), args, instance, cancelled
@@ -441,9 +543,12 @@ async def run(args: argparse.Namespace) -> int:
                         record_disconnected(conversation)
                         await asyncio.sleep(disconnect_wait)
                         ws = await open_session(session, args, instance, conversation)
-                        ok, pending = await wait_prompt(ws, args, instance, conversation)
+                        ok, pending, prompt_frame = await wait_prompt(
+                            ws, args, instance, conversation
+                        )
                         if not ok:
                             return 0
+                        cache_submit_token(prompt_frame, conversation)
                         await ws.send_str(
                             json.dumps(
                                 make_event(
@@ -458,6 +563,16 @@ async def run(args: argparse.Namespace) -> int:
                         )
                     if await wait_decision(ws, round_spec, args, instance, cancelled, pending):
                         return 0
+                # The agent POSTs the extracted result before its final message (like a real curl call).
+                # An explicit "submit" in the round wins; otherwise the first enum value of the prompt is submitted.
+                own_text = "\n".join(round_spec.get("texts", []))
+                submit_value = (
+                    round_spec["submit"]
+                    if "submit" in round_spec
+                    else default_submit_value(_prompt_text(prompt_frame), own_text)
+                )
+                if submit_value is not None:
+                    await post_submit(session, prompt_frame, submit_value, conversation)
                 await emit_round(ws, round_spec, args, instance)
         finally:
             await ws.close()

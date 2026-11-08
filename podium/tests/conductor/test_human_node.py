@@ -16,6 +16,7 @@ import pytest
 import pytest_asyncio
 
 from podium.bus import Bus
+from podium.conductor.artifacts import write_artifact
 from podium.conductor.engine import Engine, OrchestrationHandle
 from podium.db import Database
 from podium.ids import new_turn_id, now_ts
@@ -40,7 +41,9 @@ def gate_template(**overrides) -> dict:
             "gate": {
                 "type": "human",
                 "config": "等待人工确认",
-                "output": {"type": "marker", "name": "verdict", "pattern": "通过|驳回"},
+                "outputs": [
+                    {"name": "verdict", "format": {"type": "enum", "values": ["通过", "驳回"]}}
+                ],
             }
         },
         "transitions": [{"from": "gate", "when": {"output.verdict": "通过"}, "to": None}],
@@ -83,6 +86,8 @@ async def run_engine(
     engine = Engine(
         store=store, bus=Bus(), runner=runner if runner is not None else object(), manager=None
     )
+    if hasattr(runner, "on_submit") and runner.on_submit is None:
+        runner.on_submit = engine.resolve_output_submit
     task = asyncio.get_running_loop().create_task(
         engine.run_turn(
             turn_id=turn_id,
@@ -98,17 +103,46 @@ async def run_engine(
 
 
 async def materialize_submission(
-    store: Store, turn_id: str, *, text: str, verdict: str | None, contract: dict | None
+    store: Store,
+    turn_id: str,
+    *,
+    text: str,
+    verdict: str | None,
+    contract: dict | None,
+    origin_name: str | None = None,
 ) -> str:
-    """Replicate the submission endpoint's settling actions: job completed + the human message materialized. Returns the job_id."""
+    """Replicate the submission endpoint's settling actions: entry values written + job completed + the human message materialized. Returns the job_id."""
     job = await store.get_waiting_human_job(turn_id)
     assert job is not None, "the human job should be waiting_human"
-    output_json = None
     if contract is not None and verdict is not None:
-        output_json = json.dumps({str(contract["name"]): verdict}, ensure_ascii=False)
-    assert await store.complete_human_job(
-        job["job_id"], output_json=output_json, finished_at=now_ts()
-    )
+        await write_artifact(
+            store,
+            turn_id=turn_id,
+            session_id="cs_h",
+            name=str(contract["name"]),
+            job_id=job["job_id"],
+            content=json.dumps(verdict, ensure_ascii=False),
+            formatted=True,
+            format_spec=contract["format"],
+            update_mode="overwrite",
+            created_at=now_ts(),
+            chain_turn_ids=[turn_id],
+        )
+    if origin_name is not None:
+        await write_artifact(
+            store,
+            turn_id=turn_id,
+            session_id="cs_h",
+            name=origin_name,
+            job_id=job["job_id"],
+            content=text,
+            formatted=False,
+            format_spec=None,
+            update_mode="overwrite",
+            created_at=now_ts(),
+            chain_turn_ids=[turn_id],
+        )
+    assert await store.complete_human_job(job["job_id"], finished_at=now_ts())
     await store.insert_message(
         turn_id=turn_id,
         session_id="cs_h",
@@ -166,7 +200,7 @@ async def test_declared_wait_fills_waiting_request(store) -> None:
         turn_id,
         text="同意发布",
         verdict="通过",
-        contract=template["steps"]["gate"]["output"],
+        contract=template["steps"]["gate"]["outputs"][0],
     )
     assert engine.resolve_human_input(turn_id, {"text": "同意发布", "verdict": "通过"})
     await asyncio.wait_for(task, timeout=5)
@@ -217,7 +251,7 @@ async def test_human_wait_submit_complete(store) -> None:
         turn_id,
         text="同意发布",
         verdict="通过",
-        contract=template["steps"]["gate"]["output"],
+        contract=template["steps"]["gate"]["outputs"][0],
     )
     assert engine.resolve_human_input(turn_id, {"text": "同意发布", "verdict": "通过"})
     await asyncio.wait_for(task, timeout=5)
@@ -227,7 +261,8 @@ async def test_human_wait_submit_complete(store) -> None:
     jobs = await store.list_jobs_by_turn(turn_id)
     assert jobs[0]["status"] == "completed"
     assert jobs[0]["job_id"] == job_id
-    assert json.loads(jobs[0]["output_json"]) == {"verdict": "通过"}
+    artifact = await store.get_artifact(turn_id, "verdict")
+    assert json.loads(artifact["content"]) == "通过"
     human_msgs = await store.list_job_messages(turn_id, job_id, role="user", origin="human")
     assert human_msgs and human_msgs[0]["content_text"] == "同意发布"
     async with store._conn.execute(  # noqa: SLF001
@@ -247,8 +282,11 @@ async def test_human_free_text_then_judge_step(store) -> None:
     scripts = {"judge": (["判断：通过\nVERDICT: 通过"], "completed")}
 
     class ScriptRunner:
+        submit_value = None
+        on_submit = None
+
         async def run_job(self, ctx, *, retry_decider=None):
-            texts, status = scripts[ctx.conversation]
+            texts, status = scripts.get(ctx.conversation, ([], "completed"))
             for index, text in enumerate(texts):
                 await store.insert_message(
                     turn_id=ctx.turn_id,
@@ -266,6 +304,18 @@ async def test_human_free_text_then_judge_step(store) -> None:
                 await store.update_job(ctx.job_id, status=status, finished_at=now_ts())
             from podium.conductor.jobs import JobOutcome
 
+            # The output-submit simulation: a formatter job POSTs the extracted result with its own tool
+            prompt_text = ctx.prompt_blocks[0]["text"] if ctx.prompt_blocks else ""
+            if (
+                self.on_submit is not None
+                and self.submit_value is not None
+                and "output-submit" in prompt_text
+            ):
+                import re
+
+                token_match = re.search(r"Authorization: Bearer (\S+)", prompt_text)
+                if token_match is not None:
+                    self.on_submit(token_match.group(1), self.submit_value)
             # Contract extraction is triggered by the runner loop (consistent with the real JobRunner)
             if retry_decider is not None:
                 await retry_decider(ctx)
@@ -279,7 +329,9 @@ async def test_human_free_text_then_judge_step(store) -> None:
             "judge": {
                 "provider": "fake",
                 "config": "判断诉求是否可自动处理",
-                "output": {"type": "marker", "name": "verdict", "pattern": "通过|需修改"},
+                "outputs": [
+                    {"name": "verdict", "format": {"type": "enum", "values": ["通过", "需修改"]}}
+                ],
             },
         },
         "transitions": [
@@ -287,7 +339,9 @@ async def test_human_free_text_then_judge_step(store) -> None:
             {"from": "judge", "when": {"output.verdict": "通过"}, "to": None},
         ],
     }
-    task, engine = await run_engine(store, template, turn_id, runner=ScriptRunner())
+    script_runner = ScriptRunner()
+    script_runner.submit_value = "通过"
+    task, engine = await run_engine(store, template, turn_id, runner=script_runner)
     await wait_for_waiting(store, turn_id)
     await materialize_submission(
         store, turn_id, text="请自动修复登录问题", verdict=None, contract=None
@@ -299,9 +353,10 @@ async def test_human_free_text_then_judge_step(store) -> None:
     assert row["response_text"] == "判断：通过\nVERDICT: 通过"
     # The judge step's "previous step output" = the full human opinion text
     jobs = await store.list_jobs_by_turn(turn_id)
-    assert [(j["step_id"], j["status"]) for j in jobs] == [
-        ("note", "completed"),
-        ("judge", "completed"),
+    assert [(j["step_id"], j["kind"], j["status"]) for j in jobs] == [
+        ("note", "step", "completed"),
+        ("judge", "step", "completed"),
+        ("judge", "formatter", "completed"),
     ]
 
 
@@ -316,7 +371,9 @@ async def test_human_step_timeout_routes_cancelled(store) -> None:
                 "type": "human",
                 "config": "等待人工确认",
                 "timeout_seconds": 0.1,
-                "output": {"type": "marker", "name": "verdict", "pattern": "通过|驳回"},
+                "outputs": [
+                    {"name": "verdict", "format": {"type": "enum", "values": ["通过", "驳回"]}}
+                ],
             }
         },
         transitions=[{"from": "gate", "when": {"status": "cancelled"}, "to": None}],
@@ -357,8 +414,10 @@ async def test_human_artifact_and_final_response(store) -> None:
             "gate": {
                 "type": "human",
                 "config": "等待人工确认",
-                "artifact": {"name": "confirmation"},
-                "output": {"type": "marker", "name": "verdict", "pattern": "通过|驳回"},
+                "outputs": [
+                    {"name": "confirmation", "format": "origin"},
+                    {"name": "verdict", "format": {"type": "enum", "values": ["通过", "驳回"]}},
+                ],
             }
         },
         transitions=[{"from": "gate", "when": {"output.verdict": "通过"}, "to": None}],
@@ -370,7 +429,8 @@ async def test_human_artifact_and_final_response(store) -> None:
         turn_id,
         text="确认内容全文",
         verdict="通过",
-        contract=template["steps"]["gate"]["output"],
+        contract=template["steps"]["gate"]["outputs"][1],
+        origin_name="confirmation",
     )
     assert engine.resolve_human_input(turn_id, {"text": "确认内容全文", "verdict": "通过"})
     await asyncio.wait_for(task, timeout=5)
@@ -416,7 +476,9 @@ async def test_submit_wins_race_over_timeout(store) -> None:
                 "type": "human",
                 "config": "等待人工确认",
                 "timeout_seconds": 0.15,
-                "output": {"type": "marker", "name": "verdict", "pattern": "通过|驳回"},
+                "outputs": [
+                    {"name": "verdict", "format": {"type": "enum", "values": ["通过", "驳回"]}}
+                ],
             }
         },
         transitions=[{"from": "gate", "when": {"output.verdict": "通过"}, "to": None}],
@@ -425,11 +487,20 @@ async def test_submit_wins_race_over_timeout(store) -> None:
     job = await wait_for_waiting(store, turn_id)
     # The submission settles first (complete); resolve is deliberately delayed until after the timeout fires —
     # replicating "timeout racing submission": the guarded cancel in the timeout branch must not take effect
-    await store.complete_human_job(
-        job["job_id"],
-        output_json=json.dumps({"verdict": "通过"}, ensure_ascii=False),
-        finished_at=now_ts(),
+    await write_artifact(
+        store,
+        turn_id=turn_id,
+        session_id="cs_h",
+        name="verdict",
+        job_id=job["job_id"],
+        content=json.dumps("通过", ensure_ascii=False),
+        formatted=True,
+        format_spec={"type": "enum", "values": ["通过", "驳回"]},
+        update_mode="overwrite",
+        created_at=now_ts(),
+        chain_turn_ids=[turn_id],
     )
+    await store.complete_human_job(job["job_id"], finished_at=now_ts())
     await asyncio.sleep(0.3)  # pass the 0.15s timeout point
     await store.insert_message(
         turn_id=turn_id,
@@ -449,7 +520,8 @@ async def test_submit_wins_race_over_timeout(store) -> None:
     assert row["status"] == "completed"
     jobs = await store.list_jobs_by_turn(turn_id)
     assert jobs[0]["status"] == "completed"  # not overwritten back to cancelled by the timeout
-    assert json.loads(jobs[0]["output_json"]) == {"verdict": "通过"}
+    artifact = await store.get_artifact(turn_id, "verdict")
+    assert json.loads(artifact["content"]) == "通过"
 
 
 @pytest.mark.asyncio
@@ -462,11 +534,20 @@ async def test_cancel_after_submission_completed_wins(store) -> None:
     job = await wait_for_waiting(store, turn_id)
     # Submission settled (completed) + materialized message, but not resolved — simulating a cancel-vs-submit
     # race where the cancel side wakes first (the None sentinel)
-    await store.complete_human_job(
-        job["job_id"],
-        output_json=json.dumps({"verdict": "通过"}, ensure_ascii=False),
-        finished_at=now_ts(),
+    await write_artifact(
+        store,
+        turn_id=turn_id,
+        session_id="cs_h",
+        name="verdict",
+        job_id=job["job_id"],
+        content=json.dumps("通过", ensure_ascii=False),
+        formatted=True,
+        format_spec={"type": "enum", "values": ["通过", "驳回"]},
+        update_mode="overwrite",
+        created_at=now_ts(),
+        chain_turn_ids=[turn_id],
     )
+    await store.complete_human_job(job["job_id"], finished_at=now_ts())
     await store.insert_message(
         turn_id=turn_id,
         session_id="cs_h",

@@ -76,7 +76,7 @@ describe("StepNode", () => {
     expect(screen.getByText("ENTRY")).toBeTruthy();
     expect(screen.getByText("opencode · clara")).toBeTruthy();
     expect(screen.getByText("✦ verdict")).toBeTruthy();
-    expect(screen.getByText("artifact: review_verdict")).toBeTruthy();
+    expect(screen.getByText("review_verdict")).toBeTruthy();
   });
 
   it("human 步骤：手掌图标与 in: 输入徽章", () => {

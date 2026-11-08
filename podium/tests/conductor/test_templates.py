@@ -24,7 +24,7 @@ def make_body(**overrides) -> dict:
             "a": {
                 "provider": "fake",
                 "config": "做第一件事",
-                "artifact": {"name": "out"},
+                "outputs": [{"name": "out", "format": "origin"}],
             }
         },
         "transitions": [{"from": "a", "when": {"status": "completed"}, "to": None}],
@@ -141,11 +141,15 @@ def test_condition_must_reference_declared_contract() -> None:
     (no declared contract / value not in the enum / field not in the list)."""
     expect_invalid(
         make_body(transitions=[{"from": "a", "when": {"output.verdict": "通过"}, "to": None}]),
-        "未声明 output 契约",
+        "不在步骤 outputs 声明的可引用条目",
     )
     validate_template(
         make_body(
-            step_a={"output": {"type": "marker", "name": "verdict", "pattern": "通过|需修改"}},
+            step_a={
+                "outputs": [
+                    {"name": "verdict", "format": {"type": "enum", "values": ["通过", "需修改"]}}
+                ]
+            },
             transitions=[
                 {"from": "a", "when": {"output.verdict": "通过"}, "to": None},
             ],
@@ -153,17 +157,25 @@ def test_condition_must_reference_declared_contract() -> None:
     )
     expect_invalid(
         make_body(
-            step_a={"output": {"type": "marker", "name": "verdict", "pattern": "通过|需修改"}},
+            step_a={
+                "outputs": [
+                    {"name": "verdict", "format": {"type": "enum", "values": ["通过", "需修改"]}}
+                ]
+            },
             transitions=[{"from": "a", "when": {"output.verdict": "不通过"}, "to": None}],
         ),
         "不在契约枚举",
     )
     expect_invalid(
         make_body(
-            step_a={"output": {"type": "json", "name": "result", "fields": ["approved"]}},
+            step_a={
+                "outputs": [
+                    {"name": "result", "format": {"type": "object", "fields": ["approved"]}}
+                ]
+            },
             transitions=[{"from": "a", "when": {"output.other": "x"}, "to": None}],
         ),
-        "不在 json 契约",
+        "不在步骤 outputs 声明的可引用条目",
     )
     expect_invalid(
         make_body(transitions=[{"from": "a", "when": {"mood": "好"}, "to": None}]),
@@ -184,7 +196,11 @@ def test_final_response_checks() -> None:
     # Valid: the writer is on the required path
     validate_template(
         make_body(
-            step_a={"provider": "fake", "config": "c", "artifact": {"name": "out"}},
+            step_a={
+                "provider": "fake",
+                "config": "c",
+                "outputs": [{"name": "out", "format": "origin"}],
+            },
             final_response={"artifact": "out"},
         )
     )
@@ -195,7 +211,11 @@ def test_final_response_checks() -> None:
         "final_response": {"artifact": "out"},
         "steps": {
             "a": {"provider": "fake", "config": "c"},
-            "b": {"provider": "fake", "config": "c", "artifact": {"name": "out"}},
+            "b": {
+                "provider": "fake",
+                "config": "c",
+                "outputs": [{"name": "out", "format": "origin"}],
+            },
             "c": {"provider": "fake", "config": "c"},
         },
         "transitions": [
@@ -227,7 +247,11 @@ def test_extra_inputs_existence_and_path_must_pass() -> None:
         "steps": {
             "a": {"provider": "fake", "config": "c"},
             "b": {"provider": "fake", "config": "c", "extra_inputs": ["plan"]},
-            "c": {"provider": "fake", "config": "c", "artifact": {"name": "plan"}},
+            "c": {
+                "provider": "fake",
+                "config": "c",
+                "outputs": [{"name": "plan", "format": "origin"}],
+            },
         },
         "transitions": [
             {"from": "a", "when": {"status": "completed"}, "to": "b"},
@@ -240,7 +264,11 @@ def test_extra_inputs_existence_and_path_must_pass() -> None:
         "name": "demo",
         "entry": "a",
         "steps": {
-            "a": {"provider": "fake", "config": "c", "artifact": {"name": "plan"}},
+            "a": {
+                "provider": "fake",
+                "config": "c",
+                "outputs": [{"name": "plan", "format": "origin"}],
+            },
             "b": {"provider": "fake", "config": "c", "extra_inputs": ["plan"]},
         },
         "transitions": [
@@ -255,8 +283,16 @@ def test_artifact_name_unique_and_update_mode() -> None:
     """Artifact keys are unique within a template; the update_mode value set."""
     body = make_body(
         steps={
-            "a": {"provider": "fake", "config": "c", "artifact": {"name": "out"}},
-            "b": {"provider": "fake", "config": "c", "artifact": {"name": "out"}},
+            "a": {
+                "provider": "fake",
+                "config": "c",
+                "outputs": [{"name": "out", "format": "origin"}],
+            },
+            "b": {
+                "provider": "fake",
+                "config": "c",
+                "outputs": [{"name": "out", "format": "origin"}],
+            },
         },
         entry="a",
         transitions=[
@@ -266,10 +302,16 @@ def test_artifact_name_unique_and_update_mode() -> None:
     )
     expect_invalid(body, "重复")
     expect_invalid(
-        make_body(step_a={"artifact": {"name": "out", "update_mode": "merge"}}),
+        make_body(
+            step_a={"outputs": [{"name": "out", "format": "origin", "update_mode": "merge"}]}
+        ),
         "update_mode",
     )
-    validate_template(make_body(step_a={"artifact": {"name": "out", "update_mode": "append"}}))
+    validate_template(
+        make_body(
+            step_a={"outputs": [{"name": "out", "format": "origin", "update_mode": "append"}]}
+        )
+    )
 
 
 @pytest.mark.parametrize(
@@ -298,7 +340,7 @@ def test_format_schema_illegal_shapes(format_spec: dict) -> None:
         step_a={
             "provider": "fake",
             "config": "c",
-            "artifact": {"name": "out", "format": format_spec},
+            "outputs": [{"name": "out", "format": format_spec}],
         }
     )
     with pytest.raises(TemplateInvalid):
@@ -324,7 +366,7 @@ def test_format_schema_legal_shapes(format_spec: dict) -> None:
             step_a={
                 "provider": "fake",
                 "config": "c",
-                "artifact": {"name": "out", "format": format_spec},
+                "outputs": [{"name": "out", "format": format_spec}],
             }
         )
     )
@@ -340,7 +382,7 @@ def test_formatter_config_validation() -> None:
 
 
 def test_human_step_constraints() -> None:
-    """Human steps: provider / agent / thought_level must not be declared; only marker contracts are allowed."""
+    """Human steps: provider / agent / thought_level must not be declared; only enum / origin output entries are allowed."""
     expect_invalid(
         make_body(step_a={"type": "human", "provider": "fake", "config": "c"}),
         "human",
@@ -350,10 +392,10 @@ def test_human_step_constraints() -> None:
             step_a={
                 "type": "human",
                 "config": "c",
-                "output": {"type": "json", "name": "r", "fields": ["a"]},
+                "outputs": [{"name": "r", "format": {"type": "object", "fields": ["a"]}}],
             }
         ),
-        "marker",
+        "只允许 enum / origin",
     )
     validate_template(make_body(step_a={"type": "human", "config": "等人工确认", "provider": None}))
 

@@ -120,7 +120,7 @@ export function MobileTemplateCanvasPage() {
           onClick={() => {
             const id = uniqueStepName(draft, "new_step");
             patchDraft({
-              steps: [...draft.steps, { id, type: "agent", config: "", extraInputs: [], output: null, artifact: null, extra: {} }],
+              steps: [...draft.steps, { id, type: "agent", config: "", extraInputs: [], outputs: [], extra: {} }],
             });
             setInspectorStepId(id);
           }}
@@ -175,8 +175,11 @@ export function MobileTemplateCanvasPage() {
                     {step.provider ? <span className={styles.nodeExec}>{step.provider}{step.agent ? ` · ${step.agent}` : ""}</span> : <span className={styles.nodeExec}>type: human</span>}
                   </div>
                   <div className={styles.nodeChips}>
-                    {step.artifact ? <span className={styles.nodeChip}>artifact: {step.artifact.name}</span> : null}
-                    {step.output ? <span className={styles.nodeChip}>◆ output</span> : null}
+                    {step.outputs.map((entry) => (
+                      <span key={entry.name} className={styles.nodeChip}>
+                        {entry.format === "origin" ? "●" : "◆"} {entry.name || "?"}
+                      </span>
+                    ))}
                     {step.extraInputs.length > 0 ? <span className={styles.nodeChip}>in: {step.extraInputs.join("·")}</span> : null}
                   </div>
                 </button>

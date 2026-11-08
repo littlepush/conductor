@@ -53,7 +53,7 @@ export function StepNode({
           </span>
         ))}
         {artifact !== null && artifact !== "" && (
-          <span className={`${styles.badge} ${styles.artifact}`}>artifact: {artifact}</span>
+          <span className={`${styles.badge} ${styles.artifact}`}>{artifact}</span>
         )}
       </div>
     </div>

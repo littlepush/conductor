@@ -112,8 +112,13 @@ def test_oversize_prompt_names_offending_section() -> None:
     assert "上一步骤输出" in exc_info.value.message
     # A formatter prompt over the limit also locates the section (the raw content to format)
     with pytest.raises(PromptAssemblyError) as exc_info:
-        render_formatter_prompt(response_text=big, format_spec={"type": "boolean"})
-    assert "待格式化的原始内容" in exc_info.value.message
+        render_formatter_prompt(
+            response_text=big,
+            format_spec={"type": "boolean"},
+            submit_url=SUBMIT_URL,
+            submit_token=TOKEN,
+        )
+    assert "任务已有输出" in exc_info.value.message
     # Each section within the limit but the total over: reports the overall oversize and names the largest section
     head = "字" * (400 * 1024)
     with pytest.raises(PromptAssemblyError) as exc_info:
@@ -129,6 +134,9 @@ def test_oversize_prompt_names_offending_section() -> None:
 
 # ---- Formatter prompt ----
 
+SUBMIT_URL = "http://127.0.0.1:4099/api/internal/output-submit"
+TOKEN = "tok-test"
+
 RESPONSE = "这是步骤的原始输出全文。"
 
 
@@ -139,26 +147,39 @@ def test_formatter_prompt_verbatim_with_instruction() -> None:
         "values": ["通过", "需修改"],
         "instruction": "先调用 CI 接口查询状态，再结合原始内容输出结论。",
     }
-    prompt = render_formatter_prompt(response_text=RESPONSE, format_spec=spec)
+    prompt = render_formatter_prompt(
+        response_text=RESPONSE, format_spec=spec, submit_url=SUBMIT_URL, submit_token=TOKEN
+    )
     assert prompt == (
-        f"# 待格式化的原始内容\n{RESPONSE}\n"
+        f"[任务已有输出]\n{RESPONSE}\n"
         "\n"
-        "# 格式化要求\n"
+        "[你的任务]\n"
+        "针对「任务已有输出」的文本，按「格式化要求」进行格式化信息提取，"
+        "并将结果通过 http post，返回给上游服务。提交成功后再给出你的最终回复。\n"
+        "\n"
+        "<http api>\n"
+        f"POST {SUBMIT_URL}\n"
+        f"Authorization: Bearer {TOKEN}\n"
+        "Content-Type: application/json\n"
+        "\n"
+        "请求体必须是如下形态的 JSON（value 为你提取的结果，只提交结果本身）：\n"
+        '{"value": <结果>}\n'
+        "\n"
+        "格式化要求为：\n"
         "以下枚举值之一：通过、需修改\n"
         "\n"
-        "# 你要做的事情\n"
-        "请把「待格式化的原始内容」整理为「格式化要求」所描述的结果。\n"
-        "先调用 CI 接口查询状态，再结合原始内容输出结论。\n"
-        "你的输出必须且只能以一个 ```json 围栏代码块结尾，"
-        "块内为符合要求的结果本身（不包裹解释文字、不使用变量名）。"
+        "* 不要在你的回复正文里输出提取结果，只通过 HTTP 提交\n"
+        "* 先调用 CI 接口查询状态，再结合原始内容输出结论。"
     )
 
 
 def test_formatter_prompt_omits_instruction_line() -> None:
     """instruction missing / blank: the whole line is omitted."""
     for spec in ({"type": "boolean"}, {"type": "string", "instruction": "  "}):
-        prompt = render_formatter_prompt(response_text=RESPONSE, format_spec=spec)
-        assert "整理为「格式化要求」所描述的结果。\n你的输出" in prompt
+        prompt = render_formatter_prompt(
+            response_text=RESPONSE, format_spec=spec, submit_url=SUBMIT_URL, submit_token=TOKEN
+        )
+        assert "针对「任务已有输出」的文本" in prompt
         assert "instruction" not in prompt
 
 
@@ -199,7 +220,12 @@ def test_structure_description_five_types() -> None:
 
 def test_formatter_prompt_oversize_fails() -> None:
     with pytest.raises(PromptAssemblyError):
-        render_formatter_prompt(response_text="字" * (1024 * 1024), format_spec={"type": "boolean"})
+        render_formatter_prompt(
+            response_text="字" * (1024 * 1024),
+            format_spec={"type": "boolean"},
+            submit_url=SUBMIT_URL,
+            submit_token=TOKEN,
+        )
 
 
 # ---- C6: orchestration-switch bridge sections ----

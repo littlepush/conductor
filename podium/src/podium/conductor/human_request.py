@@ -162,20 +162,20 @@ def declared_waiting_request(step: dict) -> dict:
     from the step config:
 
     - title takes the step config summary (the explanation text of a human step, like "state your request");
-    - when a marker output contract is declared, options takes the enum values
-      (the pattern split by |) and kind = "verdict" (the client renders the
-      verdict options accordingly); without a declared contract, options is
-      empty and kind = "input" (a plain free-text submit);
+    - when an enum output entry is declared, options takes its enum values and
+      kind = "verdict" (the client renders the verdict options accordingly);
+      without one, options is empty and kind = "input" (a plain free-text submit);
     - request_id stays an empty string — a declared wait has no baton-side
       request identifier, and it is not exposed externally either (see
       waiting_request_view).
     """
-    contract = step.get("output")
     options: list[str] = []
-    if isinstance(contract, dict) and contract.get("type") == "marker":
-        options = [
-            part.strip() for part in str(contract.get("pattern", "")).split("|") if part.strip()
-        ]
+    for entry in step.get("outputs") or []:
+        if isinstance(entry, dict) and isinstance(entry.get("format"), dict):
+            fmt = entry["format"]
+            if fmt.get("type") == "enum" and isinstance(fmt.get("values"), list):
+                options = [str(v) for v in fmt["values"]]
+                break
     title = str(step.get("config") or "").strip()
     return waiting_request_payload(
         request_id="",

@@ -35,6 +35,8 @@ from aiohttp import web
 from podium.appkeys import KEY_CONFIG, KEY_TURN_MANAGER, REQUEST_TURN_CTX
 
 WS_BATON_PATH = "/ws/baton"
+# The receiving endpoint of the formatter job channel (the agent POSTs the extracted result with a one-shot submit token)
+OUTPUT_SUBMIT_PATH = "/api/internal/output-submit"
 
 _LOOPBACK_ADDRESSES = {"127.0.0.1", "::1"}
 
@@ -76,7 +78,7 @@ def is_internal_path(path: str) -> bool:
     - without a slot (frozen): /sessions/{sid}/providers/{provider}/binding;
     - with a conversation slot (C2): /sessions/{sid}/providers/{provider}/conversations/{slot}/binding.
     """
-    if path == WS_BATON_PATH:
+    if path in (WS_BATON_PATH, OUTPUT_SUBMIT_PATH):
         return True
     parts = path.strip("/").split("/")
     if len(parts) == 5:
@@ -178,6 +180,11 @@ async def access_control(request: web.Request, handler) -> web.StreamResponse:
         # Layer one: the loopback origin check (only the transport-layer peer address is trusted; a forged header has no effect)
         if not is_loopback(request.remote or ""):
             return _error(403, "forbidden", "内部端点仅接受本机回环连接")
+
+        # The output-submit endpoint: the one-shot submit token in the body/header IS the credential
+        # (it is not a turn token; the handler validates it against the waiting formatter job)
+        if raw_path == OUTPUT_SUBMIT_PATH:
+            return await handler(request)
 
         # Layer two: the turn-level token check (a constant-time comparison against the full in-flight turn token set)
         turn_manager = request.app[KEY_TURN_MANAGER]

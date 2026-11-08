@@ -10,7 +10,12 @@
 from __future__ import annotations
 
 import logging
+import os
 import sys
+
+# 测试钩子：提交等待宽限窗口缩短到 0.1s（formatter 提交缺失的场景不需要等满 10s；
+# e2e 的 running_podium 会把真实 spawn 环境也带上这个值）
+os.environ.setdefault("PODIUM_SUBMIT_GRACE_SECONDS", "2")
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
 from dataclasses import dataclass
@@ -93,7 +98,8 @@ async def running_podium(
     config: Config, *, baton_version: str | None = "test", spawn_env: dict[str, str] | None = None
 ) -> AsyncIterator[Podium]:
     """Start an in-process instance along the production path; exit runs the full teardown (baton reaping + DB close)."""
-    app = create_app(config, baton_version=baton_version, spawn_env=spawn_env or {})
+    env = {"PODIUM_SUBMIT_GRACE_SECONDS": "0.1", **(spawn_env or {})}
+    app = create_app(config, baton_version=baton_version, spawn_env=env)
     runner = web.AppRunner(
         app,
         access_log_class=AccessLogger,

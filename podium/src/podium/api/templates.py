@@ -25,7 +25,7 @@ from podium.api.errors import (
     parse_json_body,
     parse_paging,
 )
-from podium.appkeys import KEY_STORE
+from podium.appkeys import KEY_CONFIG, KEY_STORE
 from podium.conductor.templates import TemplateInvalid, compute_warnings, validate_template
 from podium.ids import now_ts
 
@@ -143,6 +143,24 @@ async def parse_body(request: web.Request, *, default_name: str | None = None):
         validate_template(body)
     except TemplateInvalid as exc:
         return error_response(400, "template_invalid", "；".join(exc.errors))
+    # via=llm_endpoint 的保存门槛：服务端必须能读到完整的 llm.json（静态校验没有 home 上下文，门槛在这里）
+    uses_llm_endpoint = any(
+        isinstance(entry, dict) and entry.get("via") == "llm_endpoint"
+        for step in (body.get("steps") or {}).values()
+        if isinstance(step, dict)
+        for entry in step.get("outputs") or []
+    )
+    if uses_llm_endpoint:
+        from podium.llm_title import load_llm_config
+
+        config = request.app[KEY_CONFIG]
+        if load_llm_config(config.home) is None:
+            return error_response(
+                400,
+                "template_invalid",
+                "声明了 via=llm_endpoint 的 outputs 条目，但服务端未配置 LLM endpoint"
+                "（在 stand 设置或 llm.json 配置 base_url / model 后再保存）",
+            )
     return body
 
 

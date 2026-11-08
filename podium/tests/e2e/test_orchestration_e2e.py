@@ -43,18 +43,20 @@ DEV_PIPELINE = {
         "archer": {
             "provider": "fake",
             "config": "请完成方案设计",
-            "artifact": {"name": "plan", "update_mode": "overwrite"},
+            "outputs": [{"name": "plan", "format": "origin", "update_mode": "overwrite"}],
         },
         "clara_review": {
             "provider": "fake",
             "extra_inputs": ["plan"],
             "config": "请审阅方案",
-            "output": {"type": "marker", "name": "verdict", "pattern": "通过|需修改"},
+            "outputs": [
+                {"name": "verdict", "format": {"type": "enum", "values": ["通过", "需修改"]}}
+            ],
         },
         "saber": {
             "provider": "fake",
             "config": "请完成交付",
-            "artifact": {"name": "delivery_report"},
+            "outputs": [{"name": "delivery_report", "format": "origin"}],
         },
     },
     "transitions": [
@@ -78,7 +80,9 @@ VERIFY_PIPELINE = {
         "verify": {
             "provider": "fake",
             "config": "最终校验",
-            "output": {"type": "marker", "name": "verdict", "pattern": "通过|不通过"},
+            "outputs": [
+                {"name": "verdict", "format": {"type": "enum", "values": ["通过", "不通过"]}}
+            ],
         },
     },
     "transitions": [
@@ -185,15 +189,19 @@ async def test_dev_pipeline_full_success_with_rework(podium_config, tmp_path) ->
             ],
             "clara_review": [
                 {
-                    "texts": ["审阅：需修改", "VERDICT: 需修改"],
+                    "texts": ["审阅：需修改"],
                     "usage": {"total_tokens": 6},
                     "message_id_prefix": "same-msg-",
                 },
                 {
-                    "texts": ["审阅：通过", "VERDICT: 通过"],
+                    "texts": ["审阅：通过"],
                     "usage": {"total_tokens": 4},
                     "message_id_prefix": "same-msg-",
                 },
+            ],
+            "clara_review__formatter": [
+                {"texts": ["已提交"], "submit": "需修改"},
+                {"texts": ["已提交"], "submit": "通过"},
             ],
             "saber": [
                 {
@@ -217,7 +225,9 @@ async def test_dev_pipeline_full_success_with_rework(podium_config, tmp_path) ->
         assert detail["deliverables"] == ["delivery_report"]
         # The job sequence (HTTP endpoint): archer iterates twice (rework), clara iterates twice, saber once
         jobs = await get_jobs(pod, session_id, turn_id)
-        assert [(j["step_id"], j["iteration"], j["status"]) for j in jobs] == [
+        assert [
+            (j["step_id"], j["iteration"], j["status"]) for j in jobs if j["kind"] == "step"
+        ] == [
             ("archer", 1, "completed"),
             ("clara_review", 1, "completed"),
             ("archer", 2, "completed"),
@@ -225,7 +235,7 @@ async def test_dev_pipeline_full_success_with_rework(podium_config, tmp_path) ->
             ("saber", 1, "completed"),
         ]
         # The conversation slot = the step id (each step continues independently)
-        assert [j["conversation"] for j in jobs] == [
+        assert [j["conversation"] for j in jobs if j["kind"] == "step"] == [
             "archer",
             "clara_review",
             "archer",
@@ -242,7 +252,7 @@ async def test_dev_pipeline_full_success_with_rework(podium_config, tmp_path) ->
         assert by_name["plan"]["content"] == "方案 v2 修订版"
         assert by_name["delivery_report"]["content"] == "交付报告全文"
         # Messages attributed by job (direct store query: the messages API does not distinguish jobs; attribution is jobs semantics)
-        archer2 = jobs[2]
+        archer2 = [j for j in jobs if j["kind"] == "step"][2]
         msgs = await pod.store.list_job_messages(turn_id, archer2["job_id"], role="assistant")
         assert msgs[0]["content_text"] == "方案 v2 修订版"
         # The binding is written back per slot (direct store query: bindings have no external query API)
@@ -275,7 +285,8 @@ async def test_verify_failure_terminates_turn(podium_config, tmp_path) -> None:
         script_dir,
         {
             "build": [{"texts": ["构建完成"]}],
-            "verify": [{"texts": ["校验不通过", "VERDICT: 不通过"]}],
+            "verify": [{"texts": ["校验不通过"]}],
+            "verify__formatter": [{"texts": ["已提交"], "submit": "不通过"}],
         },
     )
     podium_config = orch_config(podium_config)
@@ -330,7 +341,7 @@ async def test_cancel_orchestrated_turn_e2e(podium_config, tmp_path) -> None:
         assert detail["response"] is None
         # The current job (archer) is the last one; no later steps (asserted via the jobs endpoint)
         jobs = await get_jobs(pod, session_id, turn_id)
-        assert [j["step_id"] for j in jobs] == ["archer"]
+        assert [j["step_id"] for j in jobs if j["kind"] == "step"] == ["archer"]
         # 取消送达时 baton 的 WS 连接未必已建立（CI 容器里 attach 比 spawn 慢），
         # 两条取消路径都是设计的正常行为（§6.5 命令优先 / SIGTERM 兜底），终态判定
         # 以 turn 为准（上面已断言 cancelled），job 终态按对账矩阵各归各：
@@ -369,7 +380,7 @@ async def test_turn_timeout_e2e(podium_config, tmp_path) -> None:
         assert detail["response"] is None
         # The later steps (clara_review / saber) do not execute
         jobs = await get_jobs(pod, session_id, turn_id)
-        assert [j["step_id"] for j in jobs] == ["archer"]
+        assert [j["step_id"] for j in jobs if j["kind"] == "step"] == ["archer"]
 
 
 # ---- Human request (initiated by the agent, terminate wrap-up) ----
@@ -382,7 +393,7 @@ QUESTION_PIPELINE = {
         "ask": {
             "provider": "fake",
             "config": "请先确认数据库类型",
-            "artifact": {"name": "plan"},
+            "outputs": [{"name": "plan", "format": "origin"}],
             "on_human_request": "terminate",
         },
         "next": {"provider": "fake", "config": "继续做事"},
@@ -435,7 +446,7 @@ async def test_human_request_terminate_delivers_question(podium_config, tmp_path
         assert detail["response"] == "请确认数据库类型\nPostgreSQL 还是 MySQL"
         # The flow stops at the asking step: later steps do not execute
         jobs = await get_jobs(pod, session_id, turn_id)
-        assert [j["step_id"] for j in jobs] == ["ask"]
+        assert [j["step_id"] for j in jobs if j["kind"] == "step"] == ["ask"]
         # The asking step did not achieve its goal -> no artifact is written
         status, arts = await http_json(
             "GET", f"{pod.base_url}/api/sessions/{session_id}/turns/{turn_id}/artifacts"
@@ -520,7 +531,7 @@ async def test_cancel_while_human_request_pending_exits_baton(podium_config, tmp
         detail = await wait_turn_terminal(pod, session_id, turn_id, timeout=15)
         assert detail["status"] == "cancelled"
         jobs = await get_jobs(pod, session_id, turn_id)
-        assert [j["step_id"] for j in jobs] == ["ask"]
+        assert [j["step_id"] for j in jobs if j["kind"] == "step"] == ["ask"]
         assert jobs[0]["status"] == "cancelled"
 
 
@@ -533,7 +544,9 @@ HUMAN_JUDGE_PIPELINE = {
         "judge": {
             "provider": "fake",
             "config": "请判断诉求能否自动处理",
-            "output": {"type": "marker", "name": "verdict", "pattern": "通过|需修改"},
+            "outputs": [
+                {"name": "verdict", "format": {"type": "enum", "values": ["通过", "需修改"]}}
+            ],
         },
         "fix": {"provider": "fake", "config": "请修复"},
     },
@@ -558,7 +571,8 @@ async def test_human_node_with_judge_step_e2e(podium_config, tmp_path) -> None:
     write_scripts(
         script_dir,
         {
-            "judge": [{"texts": ["判断：需修改", "VERDICT: 需修改"]}],
+            "judge": [{"texts": ["判断：需修改"]}],
+            "judge__formatter": [{"texts": ["已提交"], "submit": "需修改"}],
             "fix": [{"texts": ["修复完成"]}],
         },
     )
@@ -610,7 +624,7 @@ async def test_human_node_with_judge_step_e2e(podium_config, tmp_path) -> None:
         assert detail["status"] == "completed"
         assert detail["response"] == "修复完成"
         jobs = await get_jobs(pod, session_id, turn_id)
-        assert [(j["step_id"], j["status"]) for j in jobs] == [
+        assert [(j["step_id"], j["status"]) for j in jobs if j["kind"] == "step"] == [
             ("note", "completed"),
             ("judge", "completed"),
             ("fix", "completed"),
@@ -630,7 +644,7 @@ FMT_PIPELINE = {
         "writer": {
             "provider": "fake",
             "config": "请写报告",
-            "artifact": {"name": "doc", "format": {"type": "string", "max_length": 1000}},
+            "outputs": [{"name": "doc", "format": {"type": "string", "max_length": 1000}}],
         }
     },
     "transitions": [{"from": "writer", "when": {"status": "completed"}, "to": None}],
@@ -656,12 +670,14 @@ async def test_usage_aggregation_includes_formatter_retry(podium_config, tmp_pat
             ],
             "writer__formatter": [
                 {
-                    "texts": ["没有围栏块的回复"],
+                    "texts": ["忘了提交"],
                     "usage": {"input_tokens": 200, "output_tokens": 100},
+                    "submit": None,
                 },
                 {
-                    "texts": ['```json\n"格式化后的报告"\n```'],
+                    "texts": ["已提交"],
                     "usage": {"input_tokens": 300, "output_tokens": 150},
+                    "submit": "格式化后的报告",
                 },
             ],
         },
@@ -672,6 +688,15 @@ async def test_usage_aggregation_includes_formatter_retry(podium_config, tmp_pat
         session_id = await make_session(pod.store, default_provider="fake")
         turn_id = await publish(pod, session_id, tmp_path, "fmt-pipeline")
         detail = await wait_turn_terminal(pod, session_id, turn_id)
+        if detail["status"] != "completed":
+            import sys as _sys
+
+            print(
+                "DBG",
+                detail.get("error_code"),
+                (detail.get("error_message") or "")[:130],
+                file=_sys.stderr,
+            )
         assert detail["status"] == "completed"
 
         jobs = await get_jobs(pod, session_id, turn_id)

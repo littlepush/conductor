@@ -33,7 +33,7 @@ import pytest
 from conftest import make_session, running_podium
 from e2e.test_c6_bridge import read_prompt, write_scripts_local
 from e2e.test_orchestration_e2e import create_template, get_jobs, orch_config
-from podium.conductor.contracts import STEP_CORRECTION_HINT
+from podium.conductor.engine import SUBMIT_MISSING_HINT
 from podium.textutil import ATTACHMENT_HINT_HEADER, ATTACHMENT_HINT_LEAD
 
 NOTES_URI = "file:///abs/path/to/notes.txt"
@@ -262,7 +262,9 @@ MARKER_TEMPLATE = {
         "a": {
             "provider": "fake",
             "config": "做 A",
-            "output": {"type": "marker", "name": "verdict", "pattern": "通过|不通过"},
+            "outputs": [
+                {"name": "verdict", "format": {"type": "enum", "values": ["通过", "不通过"]}}
+            ],
         }
     },
     "transitions": [
@@ -274,18 +276,19 @@ MARKER_TEMPLATE = {
 
 @pytest.mark.asyncio
 async def test_correction_rerun_prompt_without_attachment(podium_config, tmp_path) -> None:
-    """An orchestrated turn with an attachment + a first-round output missing the marker -> same-job correction
+    """An orchestrated turn with an attachment + a formatter job whose first round misses the submit -> correction
     rerun: the rerun's prompt contains only the correction prompt (no appended section — the same slot continues,
-    and the agent has already read the attachment); the job-row prompt_json is still the initial full delivered text."""
+    and the agent has already read the attachment); the step job's prompt_json is still the initial full delivered text."""
     prompt_dir = tmp_path / "prompts"
     podium_config = orch_config(podium_config)
     write_scripts_local(
         prompt_dir,
         {
-            "a": [
-                {"texts": ["第一次没有标记"]},
-                {"texts": ["修复后的完整回复", "VERDICT: 通过"]},
-            ]
+            "a": [{"texts": ["原始回复"]}],
+            "a__formatter": [
+                {"texts": ["我没有提交"], "submit": None},
+                {"texts": ["现在提交"], "submit": "通过"},
+            ],
         },
     )
     async with running_podium(
@@ -303,18 +306,20 @@ async def test_correction_rerun_prompt_without_attachment(podium_config, tmp_pat
         turn_id = body["turn_id"]
         row = await wait_turn(pod.store, turn_id)
         assert row["status"] == "completed"
-        # The last prompt written to disk = the correction prompt received by the rerun (the second spawn):
+        # The last prompt written to the formatter slot = the correction prompt of the rerun:
         # a single correction-prompt text block, without the appended section
-        last_prompt = read_prompt(prompt_dir, "a")
-        assert last_prompt == [{"type": "text", "text": STEP_CORRECTION_HINT}]
-        assert ATTACHMENT_HINT_HEADER not in STEP_CORRECTION_HINT
-        # The job-row prompt_json is still the initial full delivered text (the appended section is delivered only with
-        # the initial block list, and the correction prompt is only appended into prompt_history_json)
+        last_prompt = read_prompt(prompt_dir, "a__formatter")
+        assert last_prompt == [{"type": "text", "text": SUBMIT_MISSING_HINT}]
+        assert ATTACHMENT_HINT_HEADER not in SUBMIT_MISSING_HINT
+        # The step job's prompt_json is still the initial full delivered text (the appended section is delivered only with
+        # the initial block list, and the correction prompt only enters prompt_history_json)
         jobs = await get_jobs(pod, session_id, turn_id)
-        job_row = await pod.store.get_job(jobs[0]["job_id"])
-        dispatched = json.loads(job_row["prompt_json"])
+        step_job_row = await pod.store.get_job(jobs[0]["job_id"])
+        dispatched = json.loads(step_job_row["prompt_json"])
         assert dispatched[1] == EXPECTED_HINT_BLOCK
-        assert jobs[0]["format_retry_count"] == 1
+        assert jobs[0]["format_retry_count"] == 0
+        assert jobs[1]["kind"] == "formatter"
+        assert jobs[1]["format_retry_count"] == 1
         await assert_history_keeps_original(pod, session_id, turn_id)
 
 

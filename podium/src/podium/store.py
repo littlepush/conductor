@@ -56,7 +56,6 @@ JOB_UPDATABLE_COLUMNS = frozenset(
         "status",
         "stop_reason",
         "exit_code",
-        "output_json",
         "error_code",
         "error_message",
         "baton_instance",
@@ -1025,18 +1024,18 @@ class Store:
         ) as cursor:
             return await cursor.fetchone() is not None
 
-    async def complete_human_job(
-        self, job_id: str, *, output_json: str | None, finished_at: str
-    ) -> bool:
+    async def complete_human_job(self, job_id: str, *, finished_at: str) -> bool:
         """A human submit lands: waiting_human -> completed (a state guard against duplicate submits).
 
+        The submit endpoint has already written the enum entry value into the artifacts
+        table; the job row no longer carries an output_json column.
         Returns False when the job is no longer waiting (a duplicate / late submit).
         """
         cursor = await self._conn.execute(
-            "UPDATE jobs SET status = 'completed', output_json = ?, finished_at = ?,"
+            "UPDATE jobs SET status = 'completed', finished_at = ?,"
             " wait_kind = NULL, waiting_request_json = NULL"
             " WHERE job_id = ? AND status = 'waiting_human'",
-            (output_json, finished_at, job_id),
+            (finished_at, job_id),
         )
         await self._commit()
         return bool(cursor.rowcount)

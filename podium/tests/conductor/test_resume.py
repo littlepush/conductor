@@ -395,7 +395,11 @@ async def test_decide_resume_fanout_source_step_to_list_outgoing(store) -> None:
     template = make_template(
         final_response={"artifact": "out"},
         steps={
-            "a": {"provider": "fake", "config": "做 A", "artifact": {"name": "out"}},
+            "a": {
+                "provider": "fake",
+                "config": "做 A",
+                "outputs": [{"name": "out", "format": "origin"}],
+            },
             "b": {"provider": "fake", "config": "做 B"},
             "c": {"provider": "fake", "config": "做 C"},
         },
@@ -615,13 +619,13 @@ async def test_engine_resume_inherits_artifact_and_accumulates_append(store) -> 
             "a": {
                 "provider": "fake",
                 "config": "做 A",
-                "artifact": {"name": "plan", "update_mode": "append"},
+                "outputs": [{"name": "plan", "format": "origin", "update_mode": "append"}],
             },
             "b": {
                 "provider": "fake",
                 "config": "做 B",
                 "extra_inputs": ["plan"],
-                "artifact": {"name": "plan", "update_mode": "append"},
+                "outputs": [{"name": "plan", "format": "origin", "update_mode": "append"}],
             },
             "c": {"provider": "fake", "config": "做 C"},
         }
@@ -737,7 +741,7 @@ async def test_decide_resume_rebuilds_join_arrivals_from_pending_activations(sto
                 "config": "评审",
                 "join": "all",
                 "extra_inputs": ["pa", "pb"],
-                "artifact": {"name": "out"},
+                "outputs": [{"name": "out", "format": "origin"}],
             },
         },
         transitions=[

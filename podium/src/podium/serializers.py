@@ -85,8 +85,6 @@ def job_to_api(row: dict[str, Any], *, include_prompt_history: bool = False) -> 
             continue
         if key == "usage_json":
             result["usage"] = json.loads(value) if value else None
-        elif key == "output_json":
-            result["output"] = json.loads(value) if value else None
         elif key == "waiting_request_json":
             # The original text of a waiting human request: stored as JSON text in the database, exposed as an object
             result["waiting_request"] = waiting_request_to_api(value)

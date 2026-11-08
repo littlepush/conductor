@@ -20,14 +20,27 @@ def valid_fanout_body(**overrides) -> dict:
         "final_response": {"artifact": "chosen"},
         "steps": {
             "brief": {"provider": "fake", "config": "任务书"},
-            "plan_a": {"provider": "fake", "config": "方案 A", "artifact": {"name": "pa"}},
-            "plan_b": {"provider": "fake", "config": "方案 B", "artifact": {"name": "pb"}},
+            "plan_a": {
+                "provider": "fake",
+                "config": "方案 A",
+                "outputs": [{"name": "pa", "format": "origin"}],
+            },
+            "plan_b": {
+                "provider": "fake",
+                "config": "方案 B",
+                "outputs": [{"name": "pb", "format": "origin"}],
+            },
             "judge": {
                 "provider": "fake",
                 "config": "评审",
                 "extra_inputs": ["pa", "pb"],
-                "output": {"type": "marker", "name": "verdict", "pattern": "已选定|全部不合格"},
-                "artifact": {"name": "chosen"},
+                "outputs": [
+                    {
+                        "name": "verdict",
+                        "format": {"type": "enum", "values": ["已选定", "全部不合格"]},
+                    },
+                    {"name": "chosen", "format": "origin"},
+                ],
             },
         },
         "transitions": [
@@ -66,12 +79,16 @@ def test_to_list_ok_and_single_string_shorthand_ok() -> None:
         "final_response": {"artifact": "out"},
         "steps": {
             "brief": {"provider": "fake", "config": "c"},
-            "plan_a": {"provider": "fake", "config": "a", "artifact": {"name": "pa"}},
+            "plan_a": {
+                "provider": "fake",
+                "config": "a",
+                "outputs": [{"name": "pa", "format": "origin"}],
+            },
             "end": {
                 "provider": "fake",
                 "config": "e",
                 "extra_inputs": ["pa"],
-                "artifact": {"name": "out"},
+                "outputs": [{"name": "out", "format": "origin"}],
             },
         },
         "transitions": [
@@ -108,8 +125,10 @@ def loop_body() -> dict:
             "a": {
                 "provider": "fake",
                 "config": "c",
-                "output": {"type": "marker", "name": "v", "pattern": "通过|需修改"},
-                "artifact": {"name": "out"},
+                "outputs": [
+                    {"name": "v", "format": {"type": "enum", "values": ["通过", "需修改"]}},
+                    {"name": "out", "format": "origin"},
+                ],
             },
             "b": {"provider": "fake", "config": "b"},
         },
@@ -167,13 +186,17 @@ def test_always_structure_rejections() -> None:
 # ---- Condition operators ----
 
 
-def json_step_body(output: dict, when: dict) -> dict:
+def condition_step_body(entries: list, when: dict) -> dict:
     return {
         "name": "t",
         "entry": "a",
         "final_response": {"artifact": "out"},
         "steps": {
-            "a": {"provider": "fake", "config": "c", "output": output, "artifact": {"name": "out"}},
+            "a": {
+                "provider": "fake",
+                "config": "c",
+                "outputs": [*entries, {"name": "out", "format": "origin"}],
+            },
             "b": {"provider": "fake", "config": "b"},
         },
         "transitions": [{"from": "a", "when": when, "to": "b"}],
@@ -181,27 +204,31 @@ def json_step_body(output: dict, when: dict) -> dict:
 
 
 def test_operator_object_rejections() -> None:
-    output = {"type": "json", "name": "r", "fields": ["tags[]", "summary"]}
+    entries = [{"name": "r", "format": {"type": "object", "fields": ["tags[]", "summary"]}}]
     # Multiple operator keys
     assert_rejected(
-        json_step_body(output, {"output.tags": {"contains": "x", "in": ["y"]}}),
+        condition_step_body(entries, {"output.tags": {"contains": "x", "in": ["y"]}}),
         "恰好一个操作符键",
     )
     # Unknown operator
-    assert_rejected(json_step_body(output, {"output.tags": {"includes": "x"}}), "操作符只允许")
+    assert_rejected(
+        condition_step_body(entries, {"output.tags": {"includes": "x"}}), "操作符只允许"
+    )
     # match / in on a list field
-    assert_rejected(json_step_body(output, {"output.tags": "风险"}), "清单字段")
-    assert_rejected(json_step_body(output, {"output.tags": {"match": "风险"}}), "清单字段")
-    assert_rejected(json_step_body(output, {"output.tags": {"in": ["风险"]}}), "清单字段")
+    assert_rejected(condition_step_body(entries, {"output.tags": "风险"}), "清单字段")
+    assert_rejected(condition_step_body(entries, {"output.tags": {"match": "风险"}}), "清单字段")
+    assert_rejected(condition_step_body(entries, {"output.tags": {"in": ["风险"]}}), "清单字段")
     # contains / contains_any on a scalar field
-    assert_rejected(json_step_body(output, {"output.summary": {"contains": "x"}}), "标量字段")
-    assert_rejected(json_step_body(output, {"output.summary": {"contains_any": ["x"]}}), "标量字段")
+    assert_rejected(condition_step_body(entries, {"output.summary": {"contains": "x"}}), "标量字段")
+    assert_rejected(
+        condition_step_body(entries, {"output.summary": {"contains_any": ["x"]}}), "标量字段"
+    )
     # A bare-value condition on a list field is rejected (a list operator must be declared explicitly)
-    assert_rejected(json_step_body(output, {"output.tags": "风险"}), "清单字段")
+    assert_rejected(condition_step_body(entries, {"output.tags": "风险"}), "清单字段")
 
 
 def test_operand_list_rejections() -> None:
-    output = {"type": "json", "name": "r", "fields": ["tags[]"]}
+    entries = [{"name": "r", "format": {"type": "object", "fields": ["tags[]"]}}]
     for operand, fragment in [
         ([], "非空字符串列表"),
         (["a", "a"], "不允许重复"),
@@ -209,24 +236,26 @@ def test_operand_list_rejections() -> None:
         ("风险", "非空字符串列表"),
     ]:
         assert_rejected(
-            json_step_body(output, {"output.tags": {"contains_any": operand}}), fragment
+            condition_step_body(entries, {"output.tags": {"contains_any": operand}}), fragment
         )
     # status in containing an illegal terminal state
     assert_rejected(
-        json_step_body(output, {"status": {"in": ["failed", "running"]}}), "in 取值只允许"
+        condition_step_body(entries, {"status": {"in": ["failed", "running"]}}), "in 取值只允许"
     )
     # contains is not allowed on status
-    assert_rejected(json_step_body(output, {"status": {"contains": "failed"}}), "裸值 / match / in")
+    assert_rejected(
+        condition_step_body(entries, {"status": {"contains": "failed"}}), "裸值 / match / in"
+    )
 
 
 def test_marker_condition_enum_checks() -> None:
-    output = {"type": "marker", "name": "verdict", "pattern": "通过|需修改"}
-    validate_template(json_step_body(output, {"output.verdict": "通过"}))
-    assert_rejected(json_step_body(output, {"output.verdict": "意外"}), "不在契约枚举")
+    entries = [{"name": "verdict", "format": {"type": "enum", "values": ["通过", "需修改"]}}]
+    validate_template(condition_step_body(entries, {"output.verdict": "通过"}))
+    assert_rejected(condition_step_body(entries, {"output.verdict": "意外"}), "不在契约枚举")
     assert_rejected(
-        json_step_body(output, {"output.verdict": {"in": ["通过", "意外"]}}), "不在契约枚举"
+        condition_step_body(entries, {"output.verdict": {"in": ["通过", "意外"]}}), "不在契约枚举"
     )
-    validate_template(json_step_body(output, {"output.verdict": {"in": ["通过", "需修改"]}}))
+    validate_template(condition_step_body(entries, {"output.verdict": {"in": ["通过", "需修改"]}}))
 
 
 # ---- mode / fan-out final_response / sibling reads ----
@@ -274,7 +303,8 @@ def test_fanout_requires_final_response() -> None:
     # A single-value shorthand is not a fan-out: plain templates without final_response stay valid
     plain = loop_body()
     plain.pop("final_response")
-    plain["steps"]["a"].pop("artifact")
+    plain["steps"]["a"].pop("outputs")
+    plain["transitions"] = [{"from": "a", "when": {"status": "completed"}, "to": None}]
     validate_template(plain)
 
 
@@ -297,15 +327,19 @@ def test_continue_chain_sibling_read_rejected() -> None:
             "a": {
                 "provider": "fake",
                 "config": "c",
-                "output": {"type": "json", "name": "r", "fields": ["tags[]"]},
+                "outputs": [{"name": "r", "format": {"type": "object", "fields": ["tags[]"]}}],
             },
             "x": {
                 "provider": "fake",
                 "config": "x",
                 "extra_inputs": ["ky"],
-                "artifact": {"name": "out"},
+                "outputs": [{"name": "out", "format": "origin"}],
             },
-            "y": {"provider": "fake", "config": "y", "artifact": {"name": "ky"}},
+            "y": {
+                "provider": "fake",
+                "config": "y",
+                "outputs": [{"name": "ky", "format": "origin"}],
+            },
         },
         "transitions": [
             {"from": "a", "when": {"output.tags": {"contains": "甲"}}, "continue": True, "to": "x"},
@@ -328,15 +362,19 @@ def test_sequential_rules_sibling_read_not_sibling_rejected() -> None:
             "a": {
                 "provider": "fake",
                 "config": "c",
-                "output": {"type": "json", "name": "r", "fields": ["tags[]"]},
+                "outputs": [{"name": "r", "format": {"type": "object", "fields": ["tags[]"]}}],
             },
             "x": {
                 "provider": "fake",
                 "config": "x",
                 "extra_inputs": ["ky"],
-                "artifact": {"name": "out"},
+                "outputs": [{"name": "out", "format": "origin"}],
             },
-            "y": {"provider": "fake", "config": "y", "artifact": {"name": "ky"}},
+            "y": {
+                "provider": "fake",
+                "config": "y",
+                "outputs": [{"name": "ky", "format": "origin"}],
+            },
         },
         "transitions": [
             {"from": "a", "when": {"output.tags": {"contains": "甲"}}, "to": "x"},
@@ -365,14 +403,20 @@ def test_conditional_branch_artifact_read_still_rejected() -> None:
             "a": {
                 "provider": "fake",
                 "config": "c",
-                "output": {"type": "marker", "name": "v", "pattern": "通过|需修改"},
+                "outputs": [
+                    {"name": "v", "format": {"type": "enum", "values": ["通过", "需修改"]}}
+                ],
             },
-            "risk": {"provider": "fake", "config": "r", "artifact": {"name": "risk"}},
+            "risk": {
+                "provider": "fake",
+                "config": "r",
+                "outputs": [{"name": "risk", "format": "origin"}],
+            },
             "sum": {
                 "provider": "fake",
                 "config": "s",
                 "extra_inputs": ["risk"],
-                "artifact": {"name": "out"},
+                "outputs": [{"name": "out", "format": "origin"}],
             },
         },
         "transitions": [
@@ -404,7 +448,7 @@ def test_warnings_contract_condition_without_otherwise() -> None:
 
 def test_warnings_status_conditions_incomplete() -> None:
     body = valid_fanout_body()
-    body["steps"]["judge"].pop("output")
+    body["steps"]["judge"].pop("outputs")
     body["transitions"] = [
         {"from": "brief", "when": {"status": "completed"}, "to": ["plan_a", "plan_b"]},
         {"from": "plan_a", "when": {"status": "completed"}, "to": "judge"},
@@ -420,10 +464,9 @@ def test_warnings_status_in_operator_expanded_not_crash() -> None:
     """A status condition in the in-operator form: expanded per operand for normalization (no crash);
     covering only part of the terminal states with no otherwise -> a warning instead of a runtime exception."""
     body = valid_fanout_body()
-    body["steps"]["judge"].pop("output")
+    body["steps"]["judge"].pop("outputs")
     body["steps"]["judge"].pop("extra_inputs")
-    body["steps"]["judge"].pop("artifact")
-    body["steps"]["judge"]["artifact"] = {"name": "chosen"}
+    body["steps"]["judge"]["outputs"] = [{"name": "chosen", "format": "origin"}]
     body["transitions"] = [
         {"from": "brief", "when": {"status": "completed"}, "to": ["plan_a", "plan_b"]},
         {"from": "plan_a", "when": {"status": "completed"}, "to": "judge"},
@@ -442,7 +485,7 @@ def test_warnings_status_in_operator_expanded_not_crash() -> None:
 def test_warnings_status_in_full_coverage_no_warning() -> None:
     """A status in covering all four terminal states: no uncovered warning anymore."""
     body = valid_fanout_body()
-    body["steps"]["judge"].pop("output")
+    body["steps"]["judge"].pop("outputs")
     body["transitions"] = [
         {"from": "brief", "when": {"status": "completed"}, "to": ["plan_a", "plan_b"]},
         {"from": "plan_a", "when": {"status": "completed"}, "to": "judge"},

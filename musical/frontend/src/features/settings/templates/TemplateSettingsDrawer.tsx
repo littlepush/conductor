@@ -1,3 +1,5 @@
+import { useEffect, useRef } from "react";
+
 import { Drawer } from "../../../components/Drawer";
 import { Input } from "../../../components/Input";
 import { Segmented } from "../../../components/Segmented";
@@ -72,7 +74,7 @@ export function TemplateSettingsForm({ draft, metadata, isNew, onPatch }: Templa
       <div className={styles.sectionTitle}>Deliverables · optional</div>
       <ArtifactPicker draft={draft} excludeStepId="" values={draft.deliverables} onChange={(deliverables) => onPatch({ deliverables })} />
 
-      <div className={styles.sectionTitle}>Final response · optional</div>
+      <div className={styles.sectionTitle} data-section="final-response">Final response · optional</div>
       <Field label="Source">
         <Segmented
           className={styles.seg}
@@ -185,14 +187,34 @@ export function TemplateSettingsForm({ draft, metadata, isNew, onPatch }: Templa
   );
 }
 
-export function TemplateSettingsDrawer({ open, onClose, draft, metadata, isNew, onPatch }: TemplateSettingsDrawerProps) {
+export function TemplateSettingsDrawer({
+  open,
+  onClose,
+  draft,
+  metadata,
+  isNew,
+  onPatch,
+  focusSection,
+}: TemplateSettingsDrawerProps & { focusSection?: string | null }) {
+  const bodyRef = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    if (!open || !focusSection) return;
+    const timer = setTimeout(() => {
+      const el = bodyRef.current?.querySelector(`[data-section="${focusSection}"]`);
+      if (!el) return;
+      el.scrollIntoView({ block: "start", behavior: "smooth" });
+      el.classList.add(styles.sectionFlash);
+      setTimeout(() => el.classList.remove(styles.sectionFlash), 1600);
+    }, 60);
+    return () => clearTimeout(timer);
+  }, [open, focusSection]);
   return (
     <Drawer open={open} onClose={onClose} width={420} className={styles.drawer}>
       <div className={styles.head}>
         <span className={styles.headTitle}>Template level</span>
         <span className={styles.headNote}>saved with SAVE · version bumps server-side</span>
       </div>
-      <div className={`${styles.body} overlay-scroll`}>
+      <div ref={bodyRef} className={`${styles.body} overlay-scroll`}>
         <TemplateSettingsForm draft={draft} metadata={metadata} isNew={isNew} onPatch={onPatch} />
       </div>
     </Drawer>

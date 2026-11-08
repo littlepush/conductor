@@ -385,12 +385,13 @@ async def _submit_declared_human_input(
 ) -> web.Response:
     """The submit of a declared wait (a template-declared human step): the current path.
 
-    - text is required and non-empty; for a step declaring a marker contract,
-      verdict is required and ∈ the enum (otherwise 400); a step without a
-      declared contract does not allow submitting a verdict;
-    - on a successful submit: the full text is materialized as a message
+    - text is required and non-empty; for a step declaring an enum output entry,
+      verdict is required and ∈ the enum (otherwise 400); a step without an
+      enum entry does not allow submitting a verdict;
+    - on a successful submit: the verdict (when present) is written into the
+      entry (the artifacts table), the full text is materialized as a message
       attributed to the human job (role=user / origin=human), and the job is
-      completed (the contract value = verdict, no text extraction);
+      completed;
     - no waiting human confirmation -> 409 (a duplicate / late submit).
     """
     session_id = request.match_info["session_id"]
@@ -401,25 +402,59 @@ async def _submit_declared_human_input(
         return bad_request("text 必填且不能是空白")
     verdict = verdict.strip() if isinstance(verdict, str) else None
 
-    # Contract validation (§4.10.2): verdict is taken directly from the submit parameters, no text extraction
+    # Entry validation: verdict is taken directly from the submit parameters, no text extraction
     template_body = json.loads(row["template_json"]) if row.get("template_json") else {}
     step = (template_body.get("steps") or {}).get(job["step_id"]) or {}
-    contract = step.get("output")
-    output_json = None
-    if contract is not None:
-        if contract.get("type") != "marker":
-            return bad_request("human 步骤只允许 marker 输出契约")
+    enum_entry = None
+    origin_entry = None
+    for entry in step.get("outputs") or []:
+        if not isinstance(entry, dict):
+            continue
+        fmt = entry.get("format")
+        if isinstance(fmt, dict) and fmt.get("type") == "enum" and enum_entry is None:
+            enum_entry = entry
+        elif fmt == "origin" and origin_entry is None:
+            origin_entry = entry
+    if enum_entry is not None:
         if verdict is None:
-            return bad_request("该步骤声明了输出契约，verdict 必填")
-        enums = [part.strip() for part in str(contract.get("pattern", "")).split("|")]
+            return bad_request("该步骤声明了 enum 输出条目，verdict 必填")
+        enums = [str(v) for v in enum_entry["format"]["values"]]
         if verdict not in enums:
             return bad_request(f"verdict 必须是以下取值之一：{enums}")
-        output_json = json.dumps({str(contract.get("name")): verdict}, ensure_ascii=False)
     elif verdict is not None:
-        return bad_request("该步骤未声明输出契约，不允许提交 verdict")
+        return bad_request("该步骤未声明 enum 输出条目，不允许提交 verdict")
 
     now = now_ts()
-    if not await store.complete_human_job(job["job_id"], output_json=output_json, finished_at=now):
+    if enum_entry is not None or origin_entry is not None:
+        from podium.conductor import artifacts as artifacts_mod
+
+        writes = []
+        if enum_entry is not None:
+            writes.append(
+                (
+                    str(enum_entry["name"]),
+                    json.dumps(verdict, ensure_ascii=False),
+                    True,
+                    enum_entry["format"],
+                )
+            )
+        if origin_entry is not None:
+            writes.append((str(origin_entry["name"]), text, False, None))
+        for name, content, formatted, format_spec in writes:
+            await artifacts_mod.write_artifact(
+                store,
+                turn_id=turn_id,
+                session_id=session_id,
+                name=name,
+                job_id=job["job_id"],
+                content=content,
+                formatted=formatted,
+                format_spec=format_spec,
+                update_mode="overwrite",
+                created_at=now,
+                chain_turn_ids=[turn_id],
+            )
+    if not await store.complete_human_job(job["job_id"], finished_at=now):
         return error_response(409, "not_waiting", "该人工确认已提交")
     await _publish_job_frame(bus, store, session_id, turn_id, job["job_id"])
     # The human input materialization (§4.10.3): the full text is written into the message record attributed to the human job;
@@ -600,9 +635,39 @@ def _waiting_request_payload(job: dict) -> dict:
     return payload if isinstance(payload, dict) else {}
 
 
+async def output_submit(request: web.Request) -> web.Response:
+    """The receiving endpoint of the formatter job channel (an internal endpoint, double-protected by the auth middleware).
+
+    The formatter agent POSTs the extracted result here with the one-shot submit token
+    embedded in its prompt; the engine validates the value against the entry's format
+    declaration and wakes the waiting formatter job. The token itself is the credential —
+    no session credential is required on top of it.
+    """
+    try:
+        body = await request.json()
+    except (json.JSONDecodeError, TypeError):
+        return bad_request("请求体必须是 JSON")
+    if not isinstance(body, dict):
+        return bad_request("请求体必须是 JSON 对象")
+    token = body.get("token")
+    if not isinstance(token, str) or token == "":
+        _, _, header_token = request.headers.get("Authorization", "").partition("Bearer ")
+        token = header_token.strip() or None
+    if not token:
+        return bad_request("缺少提交令牌")
+    if "value" not in body:
+        return bad_request("缺少 value 字段")
+    turn_manager = request.app[KEY_TURN_MANAGER]
+    accepted, error = turn_manager.resolve_output_submit(token, body["value"])
+    if not accepted:
+        return error_response(404, "unknown_token", error or "未知的提交令牌")
+    return web.json_response({"ok": True})
+
+
 def register_routes(app: web.Application) -> None:
     """Mount the turn routes (the /api/turns path does not exist — everything is navigated through the session hierarchy)."""
     app.router.add_post("/api/sessions/{session_id}/turns", append_turn)
+    app.router.add_post("/api/internal/output-submit", output_submit)
     app.router.add_get("/api/sessions/{session_id}/turns", list_turns)
     app.router.add_get("/api/sessions/{session_id}/turns/{turn_id}", get_turn)
     app.router.add_post("/api/sessions/{session_id}/turns/{turn_id}/cancel", cancel_turn)

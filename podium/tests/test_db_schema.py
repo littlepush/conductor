@@ -26,7 +26,7 @@ async def test_turns_table_has_thought_level_column(tmp_path: Path) -> None:
             columns = {row[1] for row in await cursor.fetchall()}
         assert "thought_level" in columns
         assert "model" in columns
-        assert await read_schema_version(db_path) == SCHEMA_VERSION == 15
+        assert await read_schema_version(db_path) == SCHEMA_VERSION == 16
         # v12：会话标题来源标记（'derived' 派生 / 'user' 手动改名 / 'provider'
         # agent 侧标题更新——provider 标题不覆盖用户手改的守卫位）
         async with (

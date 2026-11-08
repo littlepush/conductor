@@ -36,7 +36,11 @@ TEMPLATE = {
     "entry": "a",
     "deliverables": ["out"],
     "steps": {
-        "a": {"provider": "fake", "config": "做 A", "artifact": {"name": "out"}},
+        "a": {
+            "provider": "fake",
+            "config": "做 A",
+            "outputs": [{"name": "out", "format": "origin"}],
+        },
         "b": {"provider": "fake", "config": "做 B"},
     },
     "transitions": [
@@ -59,13 +63,51 @@ class ScriptedRunner:
         self.outputs = outputs
         self.status = status
         self.server_base_url = real_runner.server_base_url
+        # 输出提交模拟：formatter job 用 aiohttp 按提示词里的令牌 POST auto 值
+        self._submit_tokens: dict[str, str] = {}
+
+    async def _maybe_submit(self, ctx) -> None:
+        prompt_text = ctx.prompt_blocks[0]["text"] if ctx.prompt_blocks else ""
+        if "output-submit" not in prompt_text or ctx.orchestration is None:
+            return
+        import re as _re
+
+        scripted = self.outputs.get(ctx.conversation or "_main")
+        explicit = scripted.get("submit") if isinstance(scripted, dict) else None
+        if explicit is not None:
+            value = explicit
+        else:
+            from test_engine import auto_submit_value
+
+            value = auto_submit_value(prompt_text)
+        if value is None:
+            return
+        token = self._submit_tokens.get(ctx.job_id)
+        if token is None:
+            token_match = _re.search(r"Authorization: Bearer (\S+)", prompt_text)
+            token = token_match.group(1) if token_match is not None else None
+            if token is None:
+                return
+            self._submit_tokens[ctx.job_id] = token
+        import aiohttp
+
+        async with (
+            aiohttp.ClientSession() as session,
+            session.post(
+                f"{self.server_base_url}/api/internal/output-submit",
+                json={"token": token, "value": value},
+            ) as resp,
+        ):
+            await resp.read()
 
     async def run_job(self, ctx, *, retry_decider=None):
         store = self.real._store  # noqa: SLF001 - test wiring
         if ctx.job_id is not None:
             await store.update_job(ctx.job_id, status="running", started_at=ctx.created_at)
             await self.real._publish_job_frame(ctx)  # noqa: SLF001
-        text = self.outputs.get(ctx.conversation or "_main", "默认输出")
+        scripted_text = self.outputs.get(ctx.conversation or "_main", "默认输出")
+        # dict 形态 = {"text": 消息文本, "submit": 该槽 formatter 的提交值}
+        text = scripted_text.get("text", "") if isinstance(scripted_text, dict) else scripted_text
         # The user-cancel flag (set by the cancel API) -> the current job wraps up as cancelled
         status = self.status
         if ctx.orchestration is not None and ctx.orchestration.user_cancel_requested:
@@ -91,6 +133,7 @@ class ScriptedRunner:
                 finished_at=ctx.created_at,
             )
             await self.real._publish_job_frame(ctx)  # noqa: SLF001
+        await self._maybe_submit(ctx)
         return JobOutcome(status=status)
 
 

@@ -47,9 +47,13 @@ FORMAT_RETRIES_RANGE = (0, 2)
 
 STEP_TYPES = ("agent", "human")
 UPDATE_MODES = ("overwrite", "append")
-FORMAT_TYPES = ("number", "boolean", "enum", "string", "list")
+FORMAT_TYPES = ("number", "boolean", "enum", "string", "list", "object")
 # list items only allow the four scalar types (no list inside a list)
 FORMAT_SCALAR_TYPES = ("number", "boolean", "enum", "string")
+# The two processing channels of a structured output entry (origin entries carry no channel):
+# formatter_job = an ordinary baton job (the agent submits the result by HTTP itself);
+# llm_endpoint = podium calls the configured OpenAI-compatible endpoint directly (tool_call strong constraint)
+OUTPUT_VIA_VALUES = ("formatter_job", "llm_endpoint")
 JOB_TERMINAL_STATUSES = ("completed", "failed", "error", "cancelled")
 # The three kinds of to values: a step id / null (successful ending) / "failed" (failed termination)
 FAILED_LITERAL = "failed"
@@ -103,6 +107,12 @@ def _validate_format_schema(format_spec: Any, errors: list[str], where: str) -> 
             errors.append(f"{where}: enum.values 的每一项都必须是字符串")
         elif len(set(values)) != len(values):
             errors.append(f"{where}: enum.values 不允许重复")
+    elif ftype == "object":
+        fields = format_spec.get("fields")
+        if not isinstance(fields, list) or not fields:
+            errors.append(f"{where}: object.fields 必须是非空列表")
+        elif any(not isinstance(f, str) or f == "" for f in fields):
+            errors.append(f"{where}: object.fields 的每一项都必须是非空字符串")
     elif ftype == "number":
         vmin = format_spec.get("min")
         vmax = format_spec.get("max")
@@ -144,41 +154,49 @@ def _validate_format_schema(format_spec: Any, errors: list[str], where: str) -> 
         errors.append(f"{where}: format.instruction 必须是字符串")
 
 
-def _validate_output_contract(output: Any, errors: list[str], where: str) -> str | None:
-    """The output contract validation (§4.3). Returns the contract name (the name field, for condition reference checks); returns None when the declaration is invalid."""
-    if not isinstance(output, dict):
-        errors.append(f"{where}: output 必须是对象")
+def _validate_output_entry(entry: Any, errors: list[str], where: str) -> str | None:
+    """The output entry validation (outputs unified model): name / format (origin or a structured declaration) / via / update_mode. Returns the entry name for writer registration; returns None when the declaration is invalid."""
+    if not isinstance(entry, dict):
+        errors.append(f"{where}: outputs 的每一项必须是对象")
         return None
-    ctype = output.get("type")
-    name = output.get("name")
+    name = entry.get("name")
     if not isinstance(name, str) or name == "":
-        errors.append(f"{where}: output.name 必须是非空字符串")
-    if ctype == "marker":
-        pattern = output.get("pattern")
-        if not isinstance(pattern, str) or pattern.strip() == "":
-            errors.append(f"{where}: marker.pattern 必须是非空字符串")
-        else:
-            enums = [part.strip() for part in pattern.split("|")]
-            if any(part == "" for part in enums):
-                errors.append(f"{where}: marker.pattern 必须是 | 分隔的非空枚举")
-    elif ctype == "json":
-        fields = output.get("fields")
-        if not isinstance(fields, list) or not fields:
-            errors.append(f"{where}: json.fields 必须是非空列表")
-        elif any(not isinstance(f, str) or f == "" for f in fields):
-            errors.append(f"{where}: json.fields 的每一项都必须是非空字符串")
+        errors.append(f"{where}: outputs.name 必须是非空字符串")
+    fmt = entry.get("format")
+    if fmt is None:
+        errors.append(f"{where}: outputs.format 必填（origin 或结构声明）")
+    elif fmt == "origin":
+        if entry.get("via") is not None:
+            errors.append(f"{where}: format=origin 的条目不允许声明 via")
+    elif isinstance(fmt, dict):
+        _validate_format_schema(fmt, errors, where)
+        via = entry.get("via")
+        if via is not None and via not in OUTPUT_VIA_VALUES:
+            errors.append(
+                f"{where}: outputs.via 只允许 {'/'.join(OUTPUT_VIA_VALUES)}，实际是 {via!r}"
+            )
     else:
-        errors.append(f"{where}: output.type 只允许 marker / json，实际是 {ctype!r}")
-    return name if isinstance(name, str) else None
+        errors.append(
+            f"{where}: outputs.format 只允许 origin / 结构声明对象，实际是 {_type_name(fmt)}"
+        )
+    update_mode = entry.get("update_mode", "overwrite")
+    if update_mode not in UPDATE_MODES:
+        errors.append(
+            f"{where}: outputs.update_mode 只允许 {'/'.join(UPDATE_MODES)}，实际是 {update_mode!r}"
+        )
+    return name if isinstance(name, str) and name != "" else None
 
 
-def _marker_enum(pattern: str) -> list[str]:
-    """The enum value list of a marker pattern (validation guarantees a non-empty enum)."""
-    return [part.strip() for part in pattern.split("|")]
+def _entry_enum_values(entry: dict[str, Any]) -> list[str] | None:
+    """The enum value list of an enum entry (validation guarantees a non-empty string list)."""
+    fmt = entry.get("format")
+    if isinstance(fmt, dict) and fmt.get("type") == "enum" and isinstance(fmt.get("values"), list):
+        return [str(v) for v in fmt["values"]]
+    return None
 
 
 def _json_field_names(fields: list[Any]) -> set[str]:
-    """The field name set of a json contract (a fields item may be in the fields[] form; take the name before [])"""
+    """The field name set of an object entry (a fields item may be in the fields[] form; take the name before [])"""
     return {str(f).split("[", 1)[0] for f in fields}
 
 
@@ -223,22 +241,46 @@ def _validate_transition_condition(
             f"（status / output.<名> 键），实际是 {_type_name(when)}"
         )
         return
-    output = from_step.get("output")
-    if output is not None and not isinstance(output, dict):
-        errors.append(f"{where}: from 步骤的 output 声明必须是对象，其条件无法校验")
+    # The condition value sources of the from step: the outputs entries (enum entries give a
+    # scalar with a closed value set; object entries lift their fields to referenceable names;
+    # number / boolean / string entries are plain scalars; list entries are list fields)
+    enum_values: dict[str, list[str]] = {}
+    object_scalar_fields: set[str] = set()
+    object_list_fields: set[str] = set()
+    plain_scalar_entries: set[str] = set()
+    list_entries: set[str] = set()
+    outputs = from_step.get("outputs")
+    if outputs is not None and not isinstance(outputs, list):
+        errors.append(f"{where}: from 步骤的 outputs 声明必须是列表，其条件无法校验")
         return
-    marker_enums: list[str] | None = None
-    json_fields: set[str] | None = None
-    list_fields: set[str] = set()
-    if isinstance(output, dict):
-        if output.get("type") == "marker" and isinstance(output.get("pattern"), str):
-            marker_enums = _marker_enum(output["pattern"])
-        if output.get("type") == "json" and isinstance(output.get("fields"), list):
-            json_fields = _json_field_names(output["fields"])
-            # List fields: fields declared in the <name>[] form
-            list_fields = {
-                str(f)[:-2] for f in output["fields"] if isinstance(f, str) and f.endswith("[]")
-            }
+    for entry in outputs or []:
+        if not isinstance(entry, dict):
+            continue
+        name = entry.get("name")
+        if not isinstance(name, str) or name == "":
+            continue
+        fmt = entry.get("format")
+        if fmt == "origin":
+            continue  # the full response text cannot be a condition value source
+        if not isinstance(fmt, dict):
+            continue
+        ftype = fmt.get("type")
+        if ftype == "enum":
+            values = _entry_enum_values(entry)
+            if values is not None:
+                enum_values[name] = values
+        elif ftype == "object":
+            fields = fmt.get("fields")
+            if isinstance(fields, list):
+                object_scalar_fields |= _json_field_names(fields)
+                object_list_fields |= {
+                    str(f)[:-2] for f in fields if isinstance(f, str) and f.endswith("[]")
+                }
+                object_scalar_fields -= object_list_fields
+        elif ftype == "list":
+            list_entries.add(name)
+        else:
+            plain_scalar_entries.add(name)
     for key, spec in when.items():
         if not (key == "status" or key.startswith("output.")):
             errors.append(f"{where}: when 的键只允许 status / output.<名>，实际是 {key!r}")
@@ -287,29 +329,27 @@ def _validate_transition_condition(
 
         # ---- output.<name> keys ----
         contract_name = key[len("output.") :]
-        if output is None:
-            errors.append(f"{where}: 条件 {key!r} 引用了输出契约值，但步骤未声明 output 契约")
-            continue
-        is_list_field = contract_name in list_fields
-        if marker_enums is not None:
-            if contract_name != output.get("name"):
-                errors.append(
-                    f"{where}: 条件 {key!r} 的契约名与步骤声明的契约 {output.get('name')!r} 不一致"
-                )
-                continue
-        elif json_fields is not None and contract_name not in json_fields:
+        referenced_enums = enum_values.get(contract_name)
+        is_list_field = contract_name in object_list_fields or contract_name in list_entries
+        if (
+            referenced_enums is None
+            and contract_name not in object_scalar_fields
+            and not is_list_field
+            and contract_name not in plain_scalar_entries
+        ):
             errors.append(
-                f"{where}: 条件 {key!r} 引用的字段不在 json 契约 字段列表 {sorted(json_fields)} 内"
+                f"{where}: 条件 {key!r} 引用的名字不在步骤 outputs 声明的可引用条目 / 字段内"
             )
             continue
 
-        def _check_scalar_value(v: Any, label: str, *, cond_key: str = key) -> None:
-            """The value check of a scalar field (a marker enum member / a json string)."""
-            if marker_enums is not None:
-                if v not in marker_enums:
+        def _check_scalar_value(
+            v: Any, label: str, *, enums: list[str] | None, cond_key: str = key
+        ) -> None:
+            """The value check of a scalar field (an enum member / an object scalar field / a plain scalar)."""
+            if enums is not None:
+                if v not in enums:
                     errors.append(
-                        f"{where}: 条件 {cond_key!r} 的{label}值 {v!r}"
-                        f" 不在契约枚举 {marker_enums} 内"
+                        f"{where}: 条件 {cond_key!r} 的{label}值 {v!r} 不在契约枚举 {enums} 内"
                     )
             elif not isinstance(v, str):
                 errors.append(f"{where}: 条件 {cond_key!r} 的{label}值必须是字符串")
@@ -345,9 +385,9 @@ def _validate_transition_condition(
             items = _operand_list(operand, where=where, label=f"条件 {key!r} 的 in", errors=errors)
             if items is not None:
                 for v in items:
-                    _check_scalar_value(v, "in", cond_key=key)
+                    _check_scalar_value(v, "in", enums=referenced_enums, cond_key=key)
             continue
-        _check_scalar_value(operand, "", cond_key=key)
+        _check_scalar_value(operand, "", enums=referenced_enums, cond_key=key)
 
 
 def _reachable_steps(entry: str, edges: dict[str, set[str]]) -> set[str]:
@@ -631,16 +671,30 @@ def validate_template(body: Any) -> None:
         # config is required and non-blank
         if _is_blank(step.get("config")):
             errors.append(f"{where}: config 必填且不能是空白")
-        # human steps do not declare provider / agent / thought_level, and only allow a marker contract
+        # human steps do not declare provider / agent / thought_level; output entries are limited to
+        # enum (the verdict validated against the submit) and origin (the submitted text written as-is)
         if step_type == "human":
             for field in ("provider", "agent", "thought_level"):
                 if step.get(field) is not None:
                     errors.append(f"{where}: human 步骤不允许声明 {field}")
-            output = step.get("output")
-            if output is not None and (
-                not isinstance(output, dict) or output.get("type") != "marker"
-            ):
-                errors.append(f"{where}: human 步骤只允许声明 marker 输出契约")
+            outputs = step.get("outputs")
+            if outputs is not None:
+                if not isinstance(outputs, list):
+                    errors.append(f"{where}: human 步骤的 outputs 必须是列表")
+                else:
+                    for human_entry in outputs:
+                        if not isinstance(human_entry, dict):
+                            errors.append(f"{where}: human 步骤的 outputs 每一项必须是对象")
+                            continue
+                        fmt = human_entry.get("format")
+                        if fmt != "origin" and not (
+                            isinstance(fmt, dict) and fmt.get("type") == "enum"
+                        ):
+                            errors.append(
+                                f"{where}: human 步骤的 outputs 条目只允许 enum / origin 类型"
+                            )
+                        if human_entry.get("via") is not None:
+                            errors.append(f"{where}: human 步骤的 outputs 条目不允许声明 via")
         else:
             # provider may be omitted (§4.5: it falls back to the session default at publish time, and a 400 naming the step is returned when still missing)
             if step.get("provider") is not None and (
@@ -693,36 +747,24 @@ def validate_template(body: Any) -> None:
                 or not low <= retries <= high
             ):
                 errors.append(f"{where}: format_retries 必须在 [{low}, {high}] 内")
-        # Output contract
-        if step.get("output") is not None:
-            _validate_output_contract(step["output"], errors, where)
-        # Artifact write declaration
-        artifact = step.get("artifact")
-        if artifact is not None:
-            if not isinstance(artifact, dict):
-                errors.append(f"{where}: artifact 必须是对象")
+        # Output entries (the unified outputs model: origin / structured declaration + via + update_mode)
+        outputs = step.get("outputs")
+        if outputs is not None:
+            if not isinstance(outputs, list):
+                errors.append(f"{where}: outputs 必须是列表")
             else:
-                key = artifact.get("name")
-                if not isinstance(key, str) or key == "":
-                    errors.append(f"{where}: artifact.name 必须是非空字符串")
-                else:
+                for output_entry in outputs:
+                    key = _validate_output_entry(output_entry, errors, where)
+                    if key is None or not isinstance(output_entry, dict):
+                        continue
                     if key in artifact_owner:
                         errors.append(
-                            f"{where}: artifact.name {key!r} 与步骤"
-                            f" {artifact_owner[key]} 重复（key 在模板内必须唯一）"
+                            f"{where}: outputs.name {key!r} 与步骤"
+                            f" {artifact_owner[key]} 重复（条目名在模板内必须唯一）"
                         )
                     else:
                         artifact_owner[key] = step_id
                     artifact_writers.setdefault(key, []).append(step_id)
-                update_mode = artifact.get("update_mode", "overwrite")
-                if update_mode not in UPDATE_MODES:
-                    errors.append(
-                        f"{where}: artifact.update_mode 只允许"
-                        f" {'/'.join(UPDATE_MODES)}，实际是 {update_mode!r}"
-                    )
-                fmt = artifact.get("format")
-                if fmt is not None:
-                    _validate_format_schema(fmt, errors, where)
         # extra_inputs read declarations
         extra_inputs = step.get("extra_inputs")
         if extra_inputs is not None:

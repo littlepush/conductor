@@ -36,6 +36,7 @@ class FormatAwareRunner(ScriptedRunner):
             outcome = await super().run_job(ctx, retry_decider=None)
             if retry_decider is None or not await retry_decider(ctx):
                 return outcome
+            ctx.format_retry_count += 1
 
 
 async def http_json(method: str, url: str, **kwargs) -> tuple[int, dict]:
@@ -244,11 +245,10 @@ LOOP_TEMPLATE = {
         "review": {
             "provider": "fake",
             "config": "审查",
-            "artifact": {
-                "name": "report",
-                "format": {"type": "enum", "values": ["通过", "需修改"]},
-            },
-            "output": {"type": "marker", "name": "verdict", "pattern": "通过|需修改"},
+            "outputs": [
+                {"name": "verdict", "format": {"type": "enum", "values": ["通过", "需修改"]}},
+                {"name": "report", "format": "origin"},
+            ],
         },
         "manual": {"provider": "fake", "config": "人工汇报"},
     },
@@ -271,8 +271,8 @@ async def test_step_progress_n_dedup_step_jobs(podium_config, tmp_path) -> None:
         scripted = FormatAwareRunner(
             pod.turn_manager._runner,  # noqa: SLF001 - test wiring
             {
-                "review": "初稿\nVERDICT: 需修改",
-                "review__formatter": '```json\n"需修改"\n```',
+                "review": "初稿",
+                "review__formatter": {"text": "格式化输出", "submit": "需修改"},
                 "manual": "人工报告",
             },
         )

@@ -28,8 +28,12 @@ from .test_orchestration_e2e import (
 
 
 def job_prompt_text(row: dict) -> str:
-    """A step job's prompt_json is the list of delivered blocks (since W3): all text blocks are concatenated for the assertion."""
-    blocks = json.loads(row["prompt_json"])
+    """A step job's prompt_json is the list of delivered blocks (since W3): all text blocks are concatenated for the assertion.
+    A formatter job's prompt_json is the plain prompt text (the output-submit model) — returned as-is."""
+    try:
+        blocks = json.loads(row["prompt_json"])
+    except json.JSONDecodeError:
+        return row["prompt_json"]
     return "\n".join(str(b.get("text", "")) for b in blocks if b.get("type") == "text")
 
 
@@ -45,19 +49,21 @@ COMPETE = {
         "plan_a": {
             "provider": "fake",
             "config": "稳妥方案",
-            "artifact": {"name": "proposal_a"},
+            "outputs": [{"name": "proposal_a", "format": "origin"}],
         },
         "plan_b": {
             "provider": "fake",
             "config": "大胆方案",
-            "artifact": {"name": "proposal_b"},
+            "outputs": [{"name": "proposal_b", "format": "origin"}],
         },
         "judge": {
             "provider": "fake",
             "extra_inputs": ["proposal_a", "proposal_b"],
             "config": "评审并择优",
-            "output": {"type": "marker", "name": "verdict", "pattern": "已选定|全部不合格"},
-            "artifact": {"name": "chosen"},
+            "outputs": [
+                {"name": "verdict", "format": {"type": "enum", "values": ["已选定", "全部不合格"]}},
+                {"name": "chosen", "format": "origin"},
+            ],
         },
         "manual_review": {"provider": "fake", "config": "人工处理汇总"},
     },
@@ -104,7 +110,7 @@ async def test_compete_fanout_e2e(podium_config, tmp_path) -> None:
         assert detail["response"] == "评审：已选定方案 A\nVERDICT: 已选定"
         # The serial execution order = the activation order (the to-list declaration order: plan_a before plan_b)
         jobs = await get_jobs(pod, session_id, turn_id)
-        assert [(j["step_id"], j["iteration"]) for j in jobs] == [
+        assert [(j["step_id"], j["iteration"]) for j in jobs if j["kind"] == "step"] == [
             ("brief", 1),
             ("plan_a", 1),
             ("plan_b", 1),
@@ -126,7 +132,9 @@ async def test_compete_fanout_e2e(podium_config, tmp_path) -> None:
             ("judge", 1, "entered"),
         ]
         # judge's prompt (queried directly from the store): the two-source second section "上游步骤输出"
-        judge_row = await pod.store.get_job(jobs[3]["job_id"])
+        judge_row = await pod.store.get_job(
+            [j for j in jobs if j["kind"] == "step" and j["step_id"] == "judge"][0]["job_id"]
+        )
         judge_prompt = job_prompt_text(judge_row)
         assert "# 上游步骤输出" in judge_prompt
         assert "## plan_a\n方案 A 全文" in judge_prompt
@@ -141,14 +149,16 @@ def tag_dispatch_template(always_variant: bool = False) -> dict:
         "analyze": {
             "provider": "fake",
             "config": "分析诉求并列出标签",
-            "output": {"type": "json", "name": "result", "fields": ["summary", "tags[]"]},
+            "outputs": [
+                {"name": "result", "format": {"type": "object", "fields": ["summary", "tags[]"]}}
+            ],
         },
         "risk_check": {"provider": "fake", "config": "风险排查"},
         "compliance_review": {"provider": "fake", "config": "合规审查"},
         "summarize": {
             "provider": "fake",
             "config": "汇总输出最终建议",
-            "artifact": {"name": "final"},
+            "outputs": [{"name": "final", "format": "origin"}],
         },
     }
     transitions = [
@@ -234,7 +244,7 @@ async def test_tag_dispatch_both_tags(podium_config, tmp_path) -> None:
     detail, jobs, prompts = await run_tag_dispatch(podium_config, tmp_path, tags=["风险", "合规"])
     assert detail["status"] == "completed", detail
     assert detail["response"] == "最终处理建议"
-    assert [(j["step_id"], j["iteration"]) for j in jobs] == [
+    assert [(j["step_id"], j["iteration"]) for j in jobs if j["kind"] == "step"] == [
         ("analyze", 1),
         ("risk_check", 1),
         ("compliance_review", 1),
@@ -251,7 +261,7 @@ async def test_tag_dispatch_single_tag(podium_config, tmp_path) -> None:
     """tags = [风险]: only risk_check is activated, and summarize takes the single-source current format."""
     detail, jobs, prompts = await run_tag_dispatch(podium_config, tmp_path, tags=["风险"])
     assert detail["status"] == "completed", detail
-    assert [(j["step_id"], j["iteration"]) for j in jobs] == [
+    assert [(j["step_id"], j["iteration"]) for j in jobs if j["kind"] == "step"] == [
         ("analyze", 1),
         ("risk_check", 1),
         ("summarize", 1),
@@ -266,7 +276,10 @@ async def test_tag_dispatch_empty_tags_otherwise(podium_config, tmp_path) -> Non
     """tags = []: no contains hit -> otherwise -> summarize (the second section is analyze)."""
     detail, jobs, prompts = await run_tag_dispatch(podium_config, tmp_path, tags=[])
     assert detail["status"] == "completed", detail
-    assert [(j["step_id"], j["iteration"]) for j in jobs] == [("analyze", 1), ("summarize", 1)]
+    assert [(j["step_id"], j["iteration"]) for j in jobs if j["kind"] == "step"] == [
+        ("analyze", 1),
+        ("summarize", 1),
+    ]
     summarize_prompt = prompts["summarize"]
     assert "分析完成" in summarize_prompt
 
@@ -276,7 +289,7 @@ async def test_tag_dispatch_always_variant(podium_config, tmp_path) -> None:
     """The always-archive variant: even with tags = [] the archive branch must execute (an unconditional must-run branch)."""
     detail, jobs, prompts = await run_tag_dispatch(podium_config, tmp_path, tags=[], always=True)
     assert detail["status"] == "completed", detail
-    assert [(j["step_id"], j["iteration"]) for j in jobs] == [
+    assert [(j["step_id"], j["iteration"]) for j in jobs if j["kind"] == "step"] == [
         ("analyze", 1),
         ("archive", 1),
         ("summarize", 1),
@@ -295,7 +308,7 @@ FOUR_PARTY_FANOUT = {
         "archer": {
             "provider": "fake",
             "config": "请依据讨论纪要产出规划方案",
-            "artifact": {"name": "plan"},
+            "outputs": [{"name": "plan", "format": "origin"}],
         },
         "faker_review": {
             "provider": "fake",
@@ -310,7 +323,7 @@ FOUR_PARTY_FANOUT = {
         "clara": {
             "provider": "fake",
             "config": "「上游步骤输出」是两方审查意见，请仲裁并输出最终结论。",
-            "artifact": {"name": "verdict_report"},
+            "outputs": [{"name": "verdict_report", "format": "origin"}],
         },
     },
     "transitions": [
@@ -377,19 +390,21 @@ COMPETE_PARALLEL = {
         "plan_a": {
             "provider": "fake",
             "config": "稳妥方案",
-            "artifact": {"name": "proposal_a"},
+            "outputs": [{"name": "proposal_a", "format": "origin"}],
         },
         "plan_b": {
             "provider": "fake",
             "config": "大胆方案",
-            "artifact": {"name": "proposal_b"},
+            "outputs": [{"name": "proposal_b", "format": "origin"}],
         },
         "judge": {
             "provider": "fake",
             "extra_inputs": ["proposal_a", "proposal_b"],
             "config": "评审并择优",
-            "output": {"type": "marker", "name": "verdict", "pattern": "已选定|全部不合格"},
-            "artifact": {"name": "chosen"},
+            "outputs": [
+                {"name": "verdict", "format": {"type": "enum", "values": ["已选定", "全部不合格"]}},
+                {"name": "chosen", "format": "origin"},
+            ],
         },
     },
     "transitions": [
@@ -432,7 +447,7 @@ async def test_compete_parallel_branches_overlap(podium_config, tmp_path) -> Non
         assert detail["status"] == "completed", detail
         assert detail["response"] == "评审：已选定方案 A\nVERDICT: 已选定"
         jobs = await get_jobs(pod, session_id, turn_id)
-        by_step = {j["step_id"]: j for j in jobs}
+        by_step = {j["step_id"]: j for j in jobs if j["kind"] == "step"}
         a_start = by_step["plan_a"]["started_at"]
         a_finish = by_step["plan_a"]["finished_at"]
         b_start = by_step["plan_b"]["started_at"]

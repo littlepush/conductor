@@ -184,12 +184,18 @@ export function RuleEditor({ top, maxHeight, transition, fromStep, stepIds, onPa
           const fieldMeta = fieldOptions.find((option) => option.value === condition.field);
           const list = fieldMeta?.list ?? false;
           const multiValue = condition.op === "in" || condition.op === "contains_any";
-          // 值域：status = 四种终态；marker 契约 = pattern 枚举；其余（json 字段）自由输入
+          // 值域：status = 四种终态；enum 条目 = 枚举值；其余（object 字段等）自由输入
+          const enumEntry =
+            condition.field !== "status"
+              ? fromStep?.outputs.find(
+                  (entry) => entry.format !== "origin" && entry.format.type === "enum" && condition.field === `output.${entry.name}`,
+                )
+              : undefined;
           const pool =
             condition.field === "status"
               ? TERMINAL_STATUSES
-              : fromStep?.output?.kind === "marker" && condition.field === `output.${fromStep.output.name}`
-                ? fromStep.output.pattern
+              : enumEntry && enumEntry.format !== "origin" && enumEntry.format.type === "enum"
+                ? enumEntry.format.values ?? null
                 : null;
           return (
             <div key={index} className={styles.condition}>
@@ -235,7 +241,7 @@ export function RuleEditor({ top, maxHeight, transition, fromStep, stepIds, onPa
                   pool.length > 0 ? (
                     <ValueChips pool={pool} values={condition.values} onToggle={(value) => toggleConditionValue(index, value)} />
                   ) : (
-                    <div className="text-note">Define the marker values first (I/O tab → Output contract).</div>
+                    <div className="text-note">Define the enum values first (I/O tab → Outputs).</div>
                   )
                 ) : (
                   <ListEditor
@@ -249,9 +255,9 @@ export function RuleEditor({ top, maxHeight, transition, fromStep, stepIds, onPa
                 <Select
                   className={styles.valueSelect}
                   value={condition.value}
-                  options={pool.map((value) => ({ value, label: value }))}
+                  options={(pool as string[]).map((value: string) => ({ value, label: value }))}
                   onChange={(value) => patchCondition(index, { value })}
-                  placeholder={pool.length > 0 ? "—" : "define marker values first"}
+                  placeholder={pool.length > 0 ? "—" : "define enum values first"}
                   disabled={pool.length === 0}
                 />
               ) : (

@@ -18,7 +18,7 @@ VALID_BODY = {
         "a": {
             "provider": "fake",
             "config": "做第一件事",
-            "artifact": {"name": "out"},
+            "outputs": [{"name": "out", "format": "origin"}],
         }
     },
     "transitions": [{"from": "a", "when": {"status": "completed"}, "to": None}],
@@ -53,7 +53,11 @@ async def test_template_crud_roundtrip(podium_config) -> None:
         updated_body = {
             **VALID_BODY,
             "steps": {
-                "a": {"provider": "fake", "config": "改过的指令", "artifact": {"name": "out"}}
+                "a": {
+                    "provider": "fake",
+                    "config": "改过的指令",
+                    "outputs": [{"name": "out", "format": "origin"}],
+                }
             },
         }
         status, updated = await request_json("PUT", f"{base}/demo", json=updated_body)

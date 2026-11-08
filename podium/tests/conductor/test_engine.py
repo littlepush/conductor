@@ -19,12 +19,14 @@ from __future__ import annotations
 
 import asyncio
 import json
+import re
+from typing import Any
 
 import pytest
 import pytest_asyncio
 
 from podium.bus import Bus
-from podium.conductor.engine import Engine, OrchestrationHandle, merge_usage
+from podium.conductor.engine import SUBMIT_MISSING_HINT, Engine, OrchestrationHandle, merge_usage
 from podium.conductor.jobs import JobOutcome
 from podium.conductor.turn_exit import classify_turn_exit
 from podium.db import Database
@@ -43,6 +45,26 @@ async def store(tmp_path):
     await db.close()
 
 
+_MISSING = object()
+
+
+def auto_submit_value(prompt_text: str):
+    """从 formatter 提示词的格式描述猜一个合法提交值（enum 取首值，string/number/boolean/list 给类型占位）。"""
+    enum_match = re.search(r"以下枚举值之一：(.+)", prompt_text)
+    if enum_match:
+        first = enum_match.group(1).split("、")[0].strip()
+        return first or None
+    if "一个 JSON 数组" in prompt_text:
+        return []
+    if "布尔值" in prompt_text:
+        return True
+    if "一个数字" in prompt_text:
+        return 0
+    if "一个字符串" in prompt_text:
+        return "text"
+    return None
+
+
 class FakeRunner:
     """Scripted runner: consumes scripts by (kind, step_id) (lists of assistant message texts +
     terminal states), and fully replicates JobRunner.run_job's rerun-loop semantics (the decider
@@ -54,9 +76,31 @@ class FakeRunner:
         self.human_requests: dict[tuple[str, str], dict] = {}
         self.executions: list[dict] = []  # observations of every execution (prompt / ctx state)
         self.retry_decider = None
+        # The output-submit simulation: when a formatter prompt carries the receiving
+        # endpoint, submit this value through the callback (tests bind engine.resolve_output_submit).
+        # None = the agent never submits (the missing-submit path).
+        self.submit_value: Any = None
+        self.on_submit = None  # callable(token, value); bound to the engine under test
+        # The parsed submit tokens per formatter job (the rerun round's correction prompt has no URL;
+        # the token of the first round is reused)
+        self._submit_tokens: dict[str, str] = {}
+        # submit 覆盖（step 槽 script 登记、formatter 槽消费）
+        self._submit_overrides: dict[str, Any] = {}
+
+    AUTO_SUBMIT = "auto"  # 哨兵：从 formatter 提示词的枚举行取第一个值提交（模拟服从要求的 agent）
+
+    def bind(self, engine) -> None:
+        """绑定引擎的提交接收；未显式指定 submit_value 时按 AUTO_SUBMIT 解析枚举首值。"""
+        self.on_submit = engine.resolve_output_submit
+        if self.submit_value is None:
+            self.submit_value = FakeRunner.AUTO_SUBMIT
 
     def script(self, kind: str, step_id: str, *rounds: tuple[list[str], str]) -> None:
         self.scripts[(kind, step_id)] = list(rounds)
+        # submit 覆盖登记：step 槽脚本里声明的 submit 由该步骤的 formatter 槽消费（跨槽传递）
+        first = rounds[0] if rounds else None
+        if isinstance(first, dict) and "submit" in first:
+            self._submit_overrides[step_id] = first["submit"]
 
     def human_request(self, kind: str, step_id: str, request: dict) -> None:
         """The job of this step wraps up as a human request (simulating the marker the baton_ws
@@ -79,15 +123,49 @@ class FakeRunner:
 
     async def _execute_once(self, ctx, key):
         rounds = self.scripts.get(key) or [([], "completed")]
-        texts, status = rounds.pop(0) if rounds else ([], "completed")
+        round_spec = rounds.pop(0) if rounds else ([], "completed")
+        if isinstance(round_spec, dict):
+            texts = round_spec.get("texts", [])
+            status = round_spec.get("status", "completed")
+            submit_override = round_spec.get("submit", _MISSING)
+        else:
+            texts, status = round_spec
+            submit_override = _MISSING
+        prompt_text = ctx.prompt_blocks[0]["text"] if ctx.prompt_blocks else ""
         self.executions.append(
             {
                 "kind": key[0],
                 "step": key[1],
-                "prompt": ctx.prompt_blocks[0]["text"] if ctx.prompt_blocks else "",
+                "prompt": prompt_text,
                 "retry": ctx.format_retry_count,
             }
         )
+        # The output-submit simulation: a formatter job POSTs the value before its final message
+        # (like a real curl call). submit_value: a plain value, a {step_id: value} dict, or a
+        # callable(step_id, prompt_text) -> value; None = the agent never submits (the missing-submit path).
+        if self.on_submit is not None and key[0] == "formatter":
+            token = self._submit_tokens.get(ctx.job_id)
+            if token is None:
+                token_match = re.search(r"Authorization: Bearer (\S+)", prompt_text)
+                token = token_match.group(1) if token_match is not None else None
+                if token is not None:
+                    self._submit_tokens[ctx.job_id] = token
+            step_key = key[1].removesuffix("__formatter")
+            if step_key in self._submit_overrides:
+                # 不弹出：rework 场景下同一行为重复（每轮 formatter 都用同一提交值）
+                submit = self._submit_overrides[step_key]
+            elif submit_override is not _MISSING:
+                submit = submit_override
+            elif callable(self.submit_value):
+                submit = self.submit_value(key[1], prompt_text)
+            elif isinstance(self.submit_value, dict):
+                submit = self.submit_value.get(key[1], self.submit_value.get(step_key))
+            elif self.submit_value == FakeRunner.AUTO_SUBMIT:
+                submit = auto_submit_value(prompt_text)
+            else:
+                submit = self.submit_value
+            if submit is not None and token is not None:
+                self.on_submit(token, submit)
         if ctx.job_id is not None:
             await self.store.update_job(ctx.job_id, status="running", started_at=now_ts())
         request = self.human_requests.get(key)
@@ -235,6 +313,8 @@ async def test_marker_condition_routes(store) -> None:
     runner.script("step", "fix", (["修复完成\nVERDICT: 通过"], "completed"))
     runner.script("step", "final", (["交付"], "completed"))
     engine = Engine(store=store, bus=Bus(), runner=runner, manager=None)
+    runner.on_submit = engine.resolve_output_submit
+    runner.submit_value = {"review": "需修改", "fix": "通过"}
     template = {
         "name": "t",
         "entry": "review",
@@ -242,12 +322,16 @@ async def test_marker_condition_routes(store) -> None:
             "review": {
                 "provider": "fake",
                 "config": "审查",
-                "output": {"type": "marker", "name": "verdict", "pattern": "通过|需修改"},
+                "outputs": [
+                    {"name": "verdict", "format": {"type": "enum", "values": ["通过", "需修改"]}}
+                ],
             },
             "fix": {
                 "provider": "fake",
                 "config": "修复",
-                "output": {"type": "marker", "name": "verdict", "pattern": "通过|需修改"},
+                "outputs": [
+                    {"name": "verdict", "format": {"type": "enum", "values": ["通过", "需修改"]}}
+                ],
             },
             "final": {"provider": "fake", "config": "收尾"},
         },
@@ -268,10 +352,18 @@ async def test_marker_condition_routes(store) -> None:
     row = await store.get_turn(turn_id)
     assert row["status"] == "completed"
     jobs = await store.list_jobs_by_turn(turn_id)
-    assert [j["step_id"] for j in jobs] == ["review", "fix", "final"]
-    # The extracted value lands in output_json; transition conditions use the marker value
-    assert json.loads(jobs[0]["output_json"]) == {"verdict": "需修改"}
-    assert "# 上一步骤输出\n审阅意见\nVERDICT: 需修改" in runner.executions[1]["prompt"]
+    assert [(j["step_id"], j["kind"]) for j in jobs] == [
+        ("review", "step"),
+        ("review", "formatter"),
+        ("fix", "step"),
+        ("fix", "formatter"),
+        ("final", "step"),
+    ]
+    # Both steps write the entry named verdict (overwrite): the last write wins; the routing is proven
+    # by the job sequence (review -> fix -> final) and the fix step reads the review output
+    artifact = await store.get_artifact(turn_id, "verdict")
+    assert json.loads(artifact["content"]) == "通过"
+    assert "# 上一步骤输出\n审阅意见" in runner.executions[2]["prompt"]
 
 
 @pytest.mark.asyncio
@@ -280,11 +372,17 @@ async def test_loop_budget_exhausted_falls_to_otherwise(store) -> None:
     turn_id = new_turn_id()
     await make_turn(store, "cs_e", turn_id)
     runner = FakeRunner(store)
-    runner.script("step", "review", (["V1\nVERDICT: 需修改"], "completed"))  # first rework round
-    runner.script("step", "review", (["V2\nVERDICT: 需修改"], "completed"))  # budget exhausted
-    runner.script("step", "review", (["V3\nVERDICT: 需修改"], "completed"))  # manual round
+    runner.script(
+        "step",
+        "review",
+        (["V1"], "completed"),  # first rework round
+        (["V2"], "completed"),  # budget exhausted
+        (["V3"], "completed"),  # manual round
+    )
     runner.script("step", "manual", (["人工报告"], "completed"))
     engine = Engine(store=store, bus=Bus(), runner=runner, manager=None)
+    runner.on_submit = engine.resolve_output_submit
+    runner.submit_value = {"review": "需修改"}
     template = {
         "name": "t",
         "entry": "review",
@@ -292,7 +390,9 @@ async def test_loop_budget_exhausted_falls_to_otherwise(store) -> None:
             "review": {
                 "provider": "fake",
                 "config": "审查",
-                "output": {"type": "marker", "name": "verdict", "pattern": "通过|需修改"},
+                "outputs": [
+                    {"name": "verdict", "format": {"type": "enum", "values": ["通过", "需修改"]}}
+                ],
             },
             "manual": {"provider": "fake", "config": "人工汇报"},
         },
@@ -318,9 +418,16 @@ async def test_loop_budget_exhausted_falls_to_otherwise(store) -> None:
     row = await store.get_turn(turn_id)
     assert row["status"] == "completed"
     jobs = await store.list_jobs_by_turn(turn_id)
-    assert [j["step_id"] for j in jobs] == ["review", "review", "manual"]
+    # Every review round appends one formatter job (kind=formatter, slot review__formatter)
+    assert [(j["step_id"], j["kind"]) for j in jobs] == [
+        ("review", "step"),
+        ("review", "formatter"),
+        ("review", "step"),
+        ("review", "formatter"),
+        ("manual", "step"),
+    ]
     # The iterations of the two review rounds increase (after the budget is exhausted, otherwise moves to manual)
-    assert [j["iteration"] for j in jobs] == [1, 2, 1]
+    assert [j["iteration"] for j in jobs if j["kind"] == "step"] == [1, 2, 1]
     # Auditing: the second record (review round 2) has the rework rule skipped as budget-exhausted
     # (eligible=False) and otherwise hit (index=1); the third is manual's wrap-up
     async with store._conn.execute(  # noqa: SLF001
@@ -340,8 +447,10 @@ async def test_no_transition_fails(store) -> None:
     turn_id = new_turn_id()
     await make_turn(store, "cs_e", turn_id)
     runner = FakeRunner(store)
-    runner.script("step", "a", (["输出\nVERDICT: 意外值"], "completed"))
+    runner.script("step", "a", (["输出"], "completed"))
     engine = Engine(store=store, bus=Bus(), runner=runner, manager=None)
+    runner.on_submit = engine.resolve_output_submit
+    runner.submit_value = {"a": "需修改"}
     template = {
         "name": "t",
         "entry": "a",
@@ -349,7 +458,9 @@ async def test_no_transition_fails(store) -> None:
             "a": {
                 "provider": "fake",
                 "config": "c",
-                "output": {"type": "marker", "name": "v", "pattern": "通过|需修改"},
+                "outputs": [
+                    {"name": "v", "format": {"type": "enum", "values": ["通过", "需修改"]}}
+                ],
             }
         },
         "transitions": [{"from": "a", "when": {"output.v": "通过"}, "to": None}],
@@ -374,8 +485,10 @@ async def test_failed_termination_rule(store) -> None:
     turn_id = new_turn_id()
     await make_turn(store, "cs_e", turn_id)
     runner = FakeRunner(store)
-    runner.script("step", "verify", (["校验不通过\nVERDICT: 不通过"], "completed"))
+    runner.script("step", "verify", (["校验不通过"], "completed"))
     engine = Engine(store=store, bus=Bus(), runner=runner, manager=None)
+    runner.on_submit = engine.resolve_output_submit
+    runner.submit_value = {"verify": "不通过"}
     template = {
         "name": "t",
         "entry": "verify",
@@ -383,7 +496,9 @@ async def test_failed_termination_rule(store) -> None:
             "verify": {
                 "provider": "fake",
                 "config": "c",
-                "output": {"type": "marker", "name": "v", "pattern": "通过|不通过"},
+                "outputs": [
+                    {"name": "v", "format": {"type": "enum", "values": ["通过", "不通过"]}}
+                ],
             }
         },
         "transitions": [
@@ -613,7 +728,7 @@ async def test_human_request_terminate_ignores_final_response(store) -> None:
             "a": {
                 "provider": "fake",
                 "config": "做 A",
-                "artifact": {"name": "plan"},
+                "outputs": [{"name": "plan", "format": "origin"}],
             }
         },
         transitions=[{"from": "a", "when": {"status": "completed"}, "to": None}],
@@ -641,23 +756,23 @@ async def test_human_request_terminate_ignores_final_response(store) -> None:
 
 @pytest.mark.asyncio
 async def test_format_retry_rerun_then_pass(store) -> None:
-    """Contract parsing failure -> same-job rerun (the correction prompt delivered incrementally + prompt_history) -> passes."""
+    """A missing submit -> the formatter job reruns (the correction prompt delivered incrementally + prompt_history) -> the second round submits and passes."""
     turn_id = new_turn_id()
     await make_turn(store, "cs_e", turn_id)
     runner = FakeRunner(store)
-    runner.script(
-        "step",
-        "a",
-        (["第一轮回复没有标记"], "completed"),
-        (["第二轮回复\nVERDICT: 通过"], "completed"),
-    )
-    engine = Engine(store=store, bus=Bus(), runner=runner, manager=None)
+    runner.script("step", "a", (["原始回复"], "completed"))
+    engine = Engine(store=store, bus=Bus(), runner=runner, manager=None, submit_grace_seconds=0.1)
+    runner.on_submit = engine.resolve_output_submit
+    # The first formatter round misses the submit; the rerun (whose prompt is the correction hint) submits the value
+    runner.submit_value = lambda step_id, prompt: None if "任务已有输出" in prompt else "通过"
     template = make_template(
         steps={
             "a": {
                 "provider": "fake",
                 "config": "c",
-                "output": {"type": "marker", "name": "v", "pattern": "通过|需修改"},
+                "outputs": [
+                    {"name": "v", "format": {"type": "enum", "values": ["通过", "需修改"]}}
+                ],
             },
             "b": {"provider": "fake", "config": "做 B"},
         },
@@ -677,19 +792,23 @@ async def test_format_retry_rerun_then_pass(store) -> None:
     row = await store.get_turn(turn_id)
     assert row["status"] == "completed"
     jobs = await store.list_jobs_by_turn(turn_id)
-    assert jobs[0]["format_retry_count"] == 1
-    assert json.loads(jobs[0]["output_json"]) == {"v": "通过"}
-    # The rerun is the same job (no new row): the jobs table has only a and b, and a's iteration is unchanged
-    assert [(j["step_id"], j["iteration"]) for j in jobs] == [("a", 1), ("b", 1)]
-    # The correction prompt is delivered incrementally: the second-round prompt = the correction prompt (not the four sections resent)
-    second = runner.executions[1]
-    assert second["prompt"].startswith("你上一次回复的结尾缺少流程调度所需的标记")
-    # prompt_history_json records the correction prompt
-    history = json.loads(jobs[0]["prompt_history_json"])
-    assert history == [
-        "你上一次回复的结尾缺少流程调度所需的标记，不改变你已输出的内容，"
-        "请重新给出完整回复，并按系统附加要求在结尾追加标记。"
+    assert jobs[0]["kind"] == "step" and jobs[0]["format_retry_count"] == 0
+    assert jobs[1]["kind"] == "formatter" and jobs[1]["format_retry_count"] == 1
+    # The extracted value lands in the artifacts table and drives the transition
+    artifact = await store.get_artifact(turn_id, "v")
+    assert json.loads(artifact["content"]) == "通过"
+    # The rerun is the same formatter job (no new row): a's iteration is unchanged
+    assert [(j["step_id"], j["kind"]) for j in jobs] == [
+        ("a", "step"),
+        ("a", "formatter"),
+        ("b", "step"),
     ]
+    # The correction prompt is delivered incrementally: the formatter's second-round prompt = the correction prompt
+    fmt_executions = [e for e in runner.executions if e["kind"] == "formatter"]
+    assert fmt_executions[1]["prompt"].startswith("你还没有把格式化结果提交给上游服务")
+    # prompt_history_json of the formatter job records the correction prompt
+    history = json.loads(jobs[1]["prompt_history_json"])
+    assert history == [SUBMIT_MISSING_HINT]
 
 
 @pytest.mark.asyncio
@@ -699,14 +818,14 @@ async def test_format_retry_exhausted_output_format_error(store) -> None:
     await make_turn(store, "cs_e", turn_id)
     runner = FakeRunner(store)
     runner.script("step", "a", (["没有标记"], "completed"))
-    engine = Engine(store=store, bus=Bus(), runner=runner, manager=None)
+    engine = Engine(store=store, bus=Bus(), runner=runner, manager=None, submit_grace_seconds=0.1)
     template = make_template(
         steps={
             "a": {
                 "provider": "fake",
                 "config": "c",
                 "format_retries": 0,
-                "output": {"type": "marker", "name": "v", "pattern": "通过"},
+                "outputs": [{"name": "v", "format": {"type": "enum", "values": ["通过"]}}],
             }
         },
         transitions=[],
@@ -722,25 +841,32 @@ async def test_format_retry_exhausted_output_format_error(store) -> None:
     row = await store.get_turn(turn_id)
     assert row["status"] == "failed"
     jobs = await store.list_jobs_by_turn(turn_id)
-    assert jobs[0]["status"] == "failed"
-    assert jobs[0]["error_code"] == "output_format_error"
-    assert jobs[0]["format_retry_count"] == 0
+    # The formatter job fails: no submit arrived within the budget (format_retries=0)
+    assert jobs[1]["kind"] == "formatter"
+    assert jobs[1]["status"] == "failed"
+    assert jobs[1]["error_code"] == "output_format_error"
+    assert jobs[1]["format_retry_count"] == 0
 
 
 @pytest.mark.asyncio
 async def test_contract_requirement_appended(store) -> None:
-    """A step declaring a contract: the format requirement is appended at the end of the assembled result (appending does not rewrite the authoritative text)."""
+    """The unified outputs model: the step prompt no longer carries any contract text (the structured
+    result arrives by submit); the formatter prompt carries the schema description and the submit API."""
     turn_id = new_turn_id()
     await make_turn(store, "cs_e", turn_id)
     runner = FakeRunner(store)
-    runner.script("step", "a", (["ok\nVERDICT: 通过"], "completed"))
+    runner.script("step", "a", (["ok"], "completed"))
     engine = Engine(store=store, bus=Bus(), runner=runner, manager=None)
+    runner.on_submit = engine.resolve_output_submit
+    runner.submit_value = {"a": "通过"}
     template = make_template(
         steps={
             "a": {
                 "provider": "fake",
                 "config": "做 A",
-                "output": {"type": "marker", "name": "v", "pattern": "通过|需修改"},
+                "outputs": [
+                    {"name": "v", "format": {"type": "enum", "values": ["通过", "需修改"]}}
+                ],
             }
         },
         transitions=[{"from": "a", "when": {"output.v": "通过"}, "to": None}],
@@ -753,15 +879,15 @@ async def test_contract_requirement_appended(store) -> None:
         prompt_blocks=[{"type": "text", "text": "x"}],
         default_provider="fake",
     )
-    prompt = runner.executions[0]["prompt"]
-    assert prompt.endswith(
-        "---（编排系统附加，不改变你的任何输出规范）---\n"
-        "请在完成你的全部正常输出之后，于回复最末尾追加单独一行，格式为「VERDICT: 结论」。\n"
-        "结论只能从以下取值中选择：通过 / 需修改。此行仅供流程调度使用。"
-    )
-
-
-# ---- Artifacts / formatter / final_response ----
+    step_prompt = runner.executions[0]["prompt"]
+    assert "编排系统附加" not in step_prompt
+    assert "VERDICT" not in step_prompt
+    # The formatter prompt carries the schema description and the submit endpoint + token
+    fmt_prompt = runner.executions[1]["prompt"]
+    assert "格式化要求为：" in fmt_prompt
+    assert "以下枚举值之一：通过、需修改" in fmt_prompt
+    assert "POST /api/internal/output-submit" in fmt_prompt
+    assert "Authorization: Bearer " in fmt_prompt
 
 
 @pytest.mark.asyncio
@@ -776,7 +902,11 @@ async def test_artifact_overwrite_and_extra_inputs(store) -> None:
     engine = Engine(store=store, bus=Bus(), runner=runner, manager=None)
     template = make_template(
         steps={
-            "a": {"provider": "fake", "config": "方案", "artifact": {"name": "plan"}},
+            "a": {
+                "provider": "fake",
+                "config": "方案",
+                "outputs": [{"name": "plan", "format": "origin"}],
+            },
             "b": {"provider": "fake", "config": "审查"},
             "c": {"provider": "fake", "config": "实现", "extra_inputs": ["plan"]},
         },
@@ -809,21 +939,21 @@ async def test_artifact_append_accumulates(store) -> None:
     turn_id = new_turn_id()
     await make_turn(store, "cs_e", turn_id)
     runner = FakeRunner(store)
-    runner.script(
-        "step",
-        "a",
-        (["第一轮\nVERDICT: 需修改"], "completed"),
-        (["第二轮\nVERDICT: 通过"], "completed"),
-    )
+    runner.script("step", "a", (["第一轮"], "completed"), (["第二轮"], "completed"))
     runner.script("step", "b", (["读取"], "completed"))
     engine = Engine(store=store, bus=Bus(), runner=runner, manager=None)
+    runner.on_submit = engine.resolve_output_submit
+    submits = iter(["需修改", "通过"])
+    runner.submit_value = lambda step_id, prompt: next(submits)
     template = make_template(
         steps={
             "a": {
                 "provider": "fake",
                 "config": "c",
-                "artifact": {"name": "log", "update_mode": "append"},
-                "output": {"type": "marker", "name": "v", "pattern": "通过|需修改"},
+                "outputs": [
+                    {"name": "log", "format": "origin", "update_mode": "append"},
+                    {"name": "v", "format": {"type": "enum", "values": ["通过", "需修改"]}},
+                ],
             },
             "b": {"provider": "fake", "config": "读", "extra_inputs": ["log"]},
         },
@@ -842,9 +972,9 @@ async def test_artifact_append_accumulates(store) -> None:
         default_provider="fake",
     )
     artifact = await store.get_artifact(turn_id, "log")
-    assert artifact["content"] == "第一轮\nVERDICT: 需修改\n\n---\n\n第二轮\nVERDICT: 通过"
-    b_prompt = runner.executions[2]["prompt"]
-    assert "第一轮\nVERDICT: 需修改\n\n---\n\n第二轮" in b_prompt
+    assert artifact["content"] == "第一轮\n\n---\n\n第二轮"
+    b_prompt = runner.executions[4]["prompt"]
+    assert "第一轮\n\n---\n\n第二轮" in b_prompt
 
 
 @pytest.mark.asyncio
@@ -854,19 +984,19 @@ async def test_formatter_formats_artifact(store) -> None:
     await make_turn(store, "cs_e", turn_id)
     runner = FakeRunner(store)
     runner.script("step", "a", (["原始输出"], "completed"))
-    runner.script("formatter", "a__formatter", (['```json\n"通过"\n```'], "completed"))
     runner.script("step", "b", (["下一步"], "completed"))
     engine = Engine(store=store, bus=Bus(), runner=runner, manager=None)
+    runner.on_submit = engine.resolve_output_submit
+    runner.submit_value = {"a": "通过"}
     template = make_template(
         formatter={"provider": "cheap"},
         steps={
             "a": {
                 "provider": "fake",
                 "config": "c",
-                "artifact": {
-                    "name": "out",
-                    "format": {"type": "enum", "values": ["通过", "需修改"]},
-                },
+                "outputs": [
+                    {"name": "out", "format": {"type": "enum", "values": ["通过", "需修改"]}}
+                ],
             },
             "b": {"provider": "fake", "config": "下一步"},
         },
@@ -898,24 +1028,20 @@ async def test_formatter_formats_artifact(store) -> None:
 
 
 @pytest.mark.asyncio
-async def test_formatter_failure_is_format_failed(store) -> None:
-    """The formatter exhausted (format_retries=0) -> turn failed(format_failed), not going through transitions."""
+async def test_formatter_failure_is_output_format_error(store) -> None:
+    """The formatter exhausted (format_retries=0, no submit) -> turn failed(output_format_error)."""
     turn_id = new_turn_id()
     await make_turn(store, "cs_e", turn_id)
     runner = FakeRunner(store)
     runner.script("step", "a", (["原始输出"], "completed"))
-    runner.script("formatter", "a__formatter", (["不是 json"], "completed"))
-    engine = Engine(store=store, bus=Bus(), runner=runner, manager=None)
+    engine = Engine(store=store, bus=Bus(), runner=runner, manager=None, submit_grace_seconds=0.1)
     template = make_template(
         steps={
             "a": {
                 "provider": "fake",
                 "config": "c",
                 "format_retries": 0,
-                "artifact": {
-                    "name": "out",
-                    "format": {"type": "enum", "values": ["通过"]},
-                },
+                "outputs": [{"name": "out", "format": {"type": "enum", "values": ["通过"]}}],
             }
         },
         transitions=[{"from": "a", "when": {"status": "completed"}, "to": None}],
@@ -930,7 +1056,7 @@ async def test_formatter_failure_is_format_failed(store) -> None:
     )
     row = await store.get_turn(turn_id)
     assert row["status"] == "failed"
-    assert row["error_code"] == "format_failed"
+    assert row["error_code"] == "output_format_error"
     assert "out" in row["error_message"]
     # No bad value is written into the artifact
     assert await store.get_artifact(turn_id, "out") is None
@@ -945,7 +1071,13 @@ async def test_artifact_overflow(store) -> None:
     runner.script("step", "a", (["字" * (2 * 1024 * 1024 + 1)], "completed"))
     engine = Engine(store=store, bus=Bus(), runner=runner, manager=None)
     template = make_template(
-        steps={"a": {"provider": "fake", "config": "c", "artifact": {"name": "big"}}},
+        steps={
+            "a": {
+                "provider": "fake",
+                "config": "c",
+                "outputs": [{"name": "big", "format": "origin"}],
+            }
+        },
         transitions=[{"from": "a", "when": {"status": "completed"}, "to": None}],
     )
     await engine.run_turn(
@@ -974,7 +1106,11 @@ async def test_final_response_from_artifact(store) -> None:
         entry="report",
         final_response={"artifact": "report"},
         steps={
-            "report": {"provider": "fake", "config": "c", "artifact": {"name": "report"}},
+            "report": {
+                "provider": "fake",
+                "config": "c",
+                "outputs": [{"name": "report", "format": "origin"}],
+            },
             "verify": {"provider": "fake", "config": "校验"},
         },
         transitions=[
@@ -1167,13 +1303,16 @@ async def test_loop_budgets_independent_per_step(store) -> None:
     )
     runner.script("step", "final", (["交付"], "completed"))
     engine = Engine(store=store, bus=Bus(), runner=runner, manager=None)
-    marker = {"type": "marker", "name": "verdict", "pattern": "通过|需修改"}
+    runner.on_submit = engine.resolve_output_submit
+    submits = iter(["需修改", "通过", "需修改", "通过"])
+    runner.submit_value = lambda step_id, prompt: next(submits)
+    enum_outputs = [{"name": "verdict", "format": {"type": "enum", "values": ["通过", "需修改"]}}]
     template = {
         "name": "t",
         "entry": "review",
         "steps": {
-            "review": {"provider": "fake", "config": "审查", "output": marker},
-            "recheck": {"provider": "fake", "config": "复核", "output": marker},
+            "review": {"provider": "fake", "config": "审查", "outputs": enum_outputs},
+            "recheck": {"provider": "fake", "config": "复核", "outputs": enum_outputs},
             "final": {"provider": "fake", "config": "收尾"},
         },
         "transitions": [
@@ -1207,7 +1346,7 @@ async def test_loop_budgets_independent_per_step(store) -> None:
     jobs = await store.list_jobs_by_turn(turn_id)
     # The two steps' rework budgets are independent: each completed one rework (instead of the first
     # step's budget bleeding into the second and skipping it directly)
-    assert [(j["step_id"], j["iteration"]) for j in jobs] == [
+    assert [(j["step_id"], j["iteration"]) for j in jobs if j["kind"] == "step"] == [
         ("review", 1),
         ("review", 2),
         ("recheck", 1),
@@ -1230,7 +1369,7 @@ async def test_formatter_provider_falls_back_to_default(store) -> None:
             "a": {
                 "provider": "fake",
                 "config": "c",
-                "artifact": {"name": "out", "format": {"type": "enum", "values": ["通过"]}},
+                "outputs": [{"name": "out", "format": {"type": "enum", "values": ["通过"]}}],
             }
         },
         transitions=[{"from": "a", "when": {"status": "completed"}, "to": None}],
@@ -1271,7 +1410,7 @@ async def test_cancel_during_formatter_wins_over_format_failed(store) -> None:
             "a": {
                 "provider": "fake",
                 "config": "c",
-                "artifact": {"name": "out", "format": {"type": "enum", "values": ["通过"]}},
+                "outputs": [{"name": "out", "format": {"type": "enum", "values": ["通过"]}}],
             }
         },
         transitions=[{"from": "a", "when": {"status": "completed"}, "to": None}],
@@ -1314,7 +1453,7 @@ async def test_turn_timeout_during_formatter_wins(store) -> None:
             "a": {
                 "provider": "fake",
                 "config": "c",
-                "artifact": {"name": "out", "format": {"type": "enum", "values": ["通过"]}},
+                "outputs": [{"name": "out", "format": {"type": "enum", "values": ["通过"]}}],
             }
         },
         transitions=[{"from": "a", "when": {"status": "completed"}, "to": None}],
@@ -1341,7 +1480,13 @@ async def test_artifact_without_response_fails_artifact_not_found(store) -> None
     runner.script("step", "a", ([], "completed"))  # no assistant messages at all
     engine = Engine(store=store, bus=Bus(), runner=runner, manager=None)
     template = make_template(
-        steps={"a": {"provider": "fake", "config": "c", "artifact": {"name": "out"}}},
+        steps={
+            "a": {
+                "provider": "fake",
+                "config": "c",
+                "outputs": [{"name": "out", "format": "origin"}],
+            }
+        },
         transitions=[{"from": "a", "when": {"status": "completed"}, "to": None}],
     )
     await engine.run_turn(
@@ -1356,39 +1501,6 @@ async def test_artifact_without_response_fails_artifact_not_found(store) -> None
     assert row["status"] == "failed"
     assert row["error_code"] == "artifact_not_found"
     assert await store.get_artifact(turn_id, "out") is None
-
-
-@pytest.mark.asyncio
-async def test_contract_append_text_counts_into_prompt_budget(store) -> None:
-    """The contract-appended text counts into the 1 MiB budget: the base assembly is within the limit, and appending the contract pushes it over -> prompt_assembly_error."""
-    turn_id = new_turn_id()
-    await make_turn(store, "cs_e", turn_id)
-    runner = FakeRunner(store)
-    engine = Engine(store=store, bus=Bus(), runner=runner, manager=None)
-    # The config body alone stays within 1 MiB (the four-section base assembly is under the limit); the appended contract pushes it over
-    config = "字" * ((1024 * 1024 - 200) // 3)
-    template = make_template(
-        steps={
-            "a": {
-                "provider": "fake",
-                "config": config,
-                "output": {"type": "marker", "name": "v", "pattern": "通过|需修改"},
-            }
-        },
-        transitions=[{"from": "a", "when": {"output.v": "通过"}, "to": None}],
-    )
-    await engine.run_turn(
-        turn_id=turn_id,
-        session_id="cs_e",
-        template=template,
-        workdir="/tmp/x",
-        prompt_blocks=[{"type": "text", "text": "x"}],
-        default_provider="fake",
-    )
-    row = await store.get_turn(turn_id)
-    assert row["status"] == "failed"
-    assert row["error_code"] == "prompt_assembly_error"
-    assert runner.executions == []  # no execution was spawned
 
 
 @pytest.mark.asyncio

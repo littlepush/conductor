@@ -9,7 +9,7 @@ import { Segmented } from "../../../components/Segmented";
 import { Select } from "../../../components/Select";
 import { Tabs } from "../../../components/Tabs";
 import type { MetadataEnvelope } from "../../../lib/api/types";
-import type { FormatSchema, StepDraft, TemplateDraft, TransitionDraft } from "./model";
+import type { FormatSchema, OutputEntry, StepDraft, TemplateDraft, TransitionDraft } from "./model";
 import { transitionRowSummary } from "./model";
 import { ArtifactPicker } from "./ArtifactPicker";
 import { ListEditor } from "./ListEditor";
@@ -299,20 +299,11 @@ export interface IoTabProps {
   onPatchStep: (patch: Partial<StepDraft>) => void;
 }
 
-/** I/O 页签：Inputs（产物多选）/ Output contract / Artifact。 */
+/** I/O 页签：Inputs（产物多选）/ Outputs（条目列表：origin 或结构声明 + 通道 + 更新方式）。 */
 export function IoTab({ draft, step, isHuman, onPatchStep }: IoTabProps) {
-  const output = step.output;
-  const artifact = step.artifact;
-  const format = artifact?.format ?? null;
-
-  const patchOutput = (patch: Partial<NonNullable<StepDraft["output"]>>) => {
-    if (output === null) return;
-    onPatchStep({ output: { ...output, ...patch } as StepDraft["output"] });
-  };
-
-  const patchFormat = (patch: Partial<FormatSchema>) => {
-    if (artifact === null) return;
-    onPatchStep({ artifact: { ...artifact, format: { type: "enum", ...(format ?? {}), ...patch } as FormatSchema } });
+  const patchOutputs = (outputs: OutputEntry[]) => onPatchStep({ outputs });
+  const patchEntry = (index: number, patch: Partial<OutputEntry>) => {
+    patchOutputs(step.outputs.map((entry, i) => (i === index ? { ...entry, ...patch } : entry)));
   };
 
   return (
@@ -320,233 +311,240 @@ export function IoTab({ draft, step, isHuman, onPatchStep }: IoTabProps) {
       <div className={styles.sectionTitle}>Inputs</div>
       <ArtifactPicker draft={draft} excludeStepId={step.id} values={step.extraInputs} onChange={(extraInputs) => onPatchStep({ extraInputs })} />
 
-      <div className={styles.sectionTitle}>{isHuman ? "Output contract · marker only" : "Output contract"}</div>
-      <Field label="Type">
-        <Segmented
-          className={styles.seg}
-          ariaLabel="output type"
-          items={[
-            { key: "none", label: "none" },
-            { key: "marker", label: "marker" },
-            ...(isHuman ? [] : [{ key: "json", label: "json" }]),
-          ]}
-          active={output === null ? "none" : output.kind}
-          onChange={(key) => {
-            if (key === "none") {
-              onPatchStep({ output: null });
-            } else if (key === "marker") {
-              onPatchStep({ output: { kind: "marker", name: output?.name ?? "verdict", pattern: output?.kind === "marker" ? output.pattern : [] } });
-            } else {
-              onPatchStep({ output: { kind: "json", name: output?.name ?? "result", fields: output?.kind === "json" ? output.fields : [] } });
-            }
-          }}
+      <div className={styles.sectionTitle}>{isHuman ? "Outputs · enum / origin only" : `Outputs · ${step.outputs.length}`}</div>
+      {step.outputs.map((entry, index) => (
+        <OutputEntryEditor
+          key={index}
+          entry={entry}
+          isHuman={isHuman}
+          onPatch={(patch) => patchEntry(index, patch)}
+          onRemove={() => patchOutputs(step.outputs.filter((_, i) => i !== index))}
         />
-      </Field>
-      {output !== null && (
-        <>
-          <Field label="Name">
-            <Input className={styles.box} value={output.name} onChange={(name) => patchOutput({ name })} ariaLabel="contract name" />
-          </Field>
-          {output.kind === "marker" ? (
-            <Field label="Values" hint="One per line. The reply's final line must be exactly one of these values.">
-              <ListEditor
-                values={output.pattern}
-                onChange={(pattern) => patchOutput({ pattern })}
-                placeholder="value + ⏎ to add…"
-                ariaLabel="marker values"
-              />
-            </Field>
-          ) : (
-            <Field label="Fields" hint="One per line. Append [] for a list field (for example issues[]).">
-              <ListEditor
-                values={output.fields}
-                onChange={(fields) => patchOutput({ fields })}
-                placeholder="field + ⏎ to add…"
-                ariaLabel="json fields"
-              />
-            </Field>
-          )}
-        </>
-      )}
+      ))}
+      <button
+        type="button"
+        className={styles.addRule}
+        onClick={() => patchOutputs([...step.outputs, { name: "", format: "origin", updateMode: "overwrite" }])}
+      >
+        <Icon name="plus" size={11} /> Add output
+      </button>
       <div className={`text-note ${styles.hint}`}>
         {isHuman
-          ? "Human steps only support marker contracts. A submission that does not match the pattern is rejected."
-          : "json = the reply ends with a fenced block listing these fields."}
+          ? "enum entries validate the human submit; origin stores the submitted text as-is."
+          : "Structured entries are extracted by a formatter run and submitted back over HTTP; the budget is Format retries (Advanced). Enum and object fields can drive Routes conditions; failures can be caught with a status rule."}
       </div>
-
-      <div className={styles.sectionTitle}>Artifact</div>
-      <Field label="Name">
-        <Input
-          className={styles.box}
-          value={artifact?.name ?? ""}
-          onChange={(name) =>
-            onPatchStep({
-              artifact: artifact === null ? { name, updateMode: "overwrite", format: null } : { ...artifact, name },
-            })
-          }
-          placeholder="unique key in this template"
-          ariaLabel="artifact name"
-        />
-      </Field>
-      {artifact !== null && (
-        <>
-          <Field label="Update">
-            <Segmented
-              className={styles.seg}
-              ariaLabel="artifact update mode"
-              items={[
-                { key: "overwrite", label: "overwrite" },
-                { key: "append", label: "append" },
-              ]}
-              active={artifact.updateMode}
-              onChange={(key) => onPatchStep({ artifact: { ...artifact, updateMode: key as "overwrite" | "append" } })}
-            />
-          </Field>
-          <Field label="Format">
-            <Segmented
-              className={styles.seg}
-              ariaLabel="artifact format"
-              items={[
-                { key: "none", label: "none" },
-                { key: "schema", label: "schema" },
-              ]}
-              active={format === null ? "none" : "schema"}
-              onChange={(key) =>
-                onPatchStep({
-                  artifact: { ...artifact, format: key === "schema" ? { type: "enum", values: [] } : null },
-                })
-              }
-            />
-          </Field>
-          {format !== null && <FormatFields format={format} onPatch={patchFormat} />}
-        </>
-      )}
     </div>
   );
 }
 
-/** format schema 按类型的约束控件（number→min/max · string→max_length · list→items+min/max_items · boolean→无）。 */
-function FormatFields({ format, onPatch }: { format: FormatSchema; onPatch: (patch: Partial<FormatSchema>) => void }) {
+const FORMAT_OPTIONS = [
+  { value: "origin", label: "origin (as-is)" },
+  { value: "enum", label: "enum" },
+  { value: "object", label: "object (fields)" },
+  { value: "number", label: "number" },
+  { value: "boolean", label: "boolean" },
+  { value: "string", label: "string" },
+  { value: "list", label: "list" },
+];
+
+const HUMAN_FORMAT_OPTIONS = FORMAT_OPTIONS.filter((option) => option.value === "origin" || option.value === "enum");
+
+/** 一条 outputs 条目的编辑卡片：Name / Format（按类型出约束控件）/ Via / Update / 删除。 */
+function OutputEntryEditor({
+  entry,
+  isHuman,
+  onPatch,
+  onRemove,
+}: {
+  entry: OutputEntry;
+  isHuman: boolean;
+  onPatch: (patch: Partial<OutputEntry>) => void;
+  onRemove: () => void;
+}) {
+  const formatType = entry.format === "origin" ? "origin" : entry.format.type;
+  const patchFormat = (format: OutputEntry["format"]) => onPatch({ format });
+
   return (
-    <>
-      <Field label="Schema">
+    <div className={styles.outputEntry}>
+      <div className={styles.entryHead}>
+        <Input
+          className={styles.box}
+          value={entry.name}
+          onChange={(name) => onPatch({ name })}
+          placeholder="entry name"
+          ariaLabel="output entry name"
+        />
+        <IconButton icon="trash-2" size={11} label="remove entry" onClick={onRemove} />
+      </div>
+      <Field label="Format">
         <Select
           className={styles.selectBox}
-          value={format.type}
-          options={[
-            { value: "enum", label: "enum" },
-            { value: "number", label: "number" },
-            { value: "boolean", label: "boolean" },
-            { value: "string", label: "string" },
-            { value: "list", label: "list" },
-          ]}
+          value={formatType}
+          options={isHuman ? HUMAN_FORMAT_OPTIONS : FORMAT_OPTIONS}
           onChange={(type) => {
-            const base: FormatSchema = { type: type as FormatSchema["type"] };
-            onPatch(base);
+            if (type === "origin") {
+              onPatch({ format: "origin", via: undefined });
+            } else if (type === "enum") {
+              patchFormat({ type: "enum", values: entry.format !== "origin" && entry.format.type === "enum" ? entry.format.values : [] });
+            } else if (type === "object") {
+              patchFormat({ type: "object", fields: entry.format !== "origin" && entry.format.type === "object" ? entry.format.fields : [] });
+            } else {
+              patchFormat({ type: type as FormatSchema["type"] });
+            }
           }}
         />
       </Field>
-      {format.type === "enum" && (
-        <Field label="Values" hint="One per line. Values must be unique.">
-          <ListEditor
-            values={format.values ?? []}
-            onChange={(values) => onPatch({ values })}
-            placeholder="value + ⏎ to add…"
-            ariaLabel="enum values"
+      {entry.format !== "origin" && (
+        <FormatConstraintFields
+          format={entry.format}
+          onPatch={(patch) => {
+            const current = entry.format;
+            if (current === "origin") return;
+            patchFormat({ ...current, ...patch });
+          }}
+        />
+      )}
+      {entry.format !== "origin" && !isHuman && (
+        <Field label="Via" note="who extracts">
+          <Select
+            className={styles.selectBox}
+            value={entry.via ?? "formatter_job"}
+            options={[
+              { value: "formatter_job", label: "formatter job" },
+              { value: "llm_endpoint", label: "llm endpoint" },
+            ]}
+            onChange={(via) => onPatch({ via: via as OutputEntry["via"] })}
           />
         </Field>
       )}
-      {format.type === "number" && (
-        <Field label="Min / max">
+      <Field label="Update">
+        <Segmented
+          className={styles.seg}
+          ariaLabel="output entry update mode"
+          items={[
+            { key: "overwrite", label: "overwrite" },
+            { key: "append", label: "append" },
+          ]}
+          active={entry.updateMode}
+          onChange={(key) => onPatch({ updateMode: key as OutputEntry["updateMode"] })}
+        />
+      </Field>
+    </div>
+  );
+}
+
+/** 按 format 类型的约束控件（enum→values · object→fields · number→min/max · string→max_length · list→items+min/max_items）。 */
+function FormatConstraintFields({ format, onPatch }: { format: FormatSchema; onPatch: (patch: Partial<FormatSchema>) => void }) {
+  if (format.type === "enum") {
+    return (
+      <Field label="Values" hint="One per line. Values must be unique.">
+        <ListEditor values={format.values ?? []} onChange={(values) => onPatch({ values })} placeholder="value + ⏎ to add…" ariaLabel="enum values" />
+      </Field>
+    );
+  }
+  if (format.type === "object") {
+    return (
+      <Field label="Fields" hint="One per line. Append [] for a list field (for example issues[]).">
+        <ListEditor values={format.fields ?? []} onChange={(fields) => onPatch({ fields })} placeholder="field + ⏎ to add…" ariaLabel="object fields" />
+      </Field>
+    );
+  }
+  if (format.type === "number") {
+    return (
+      <Field label="Min / max">
+        <div className={styles.pair}>
+          <Input
+            className={styles.box}
+            value={format.min?.toString() ?? ""}
+            onChange={(text) => {
+              const value = Number(text);
+              onPatch({ min: text.trim() === "" || Number.isNaN(value) ? null : value });
+            }}
+            placeholder="min"
+            ariaLabel="number min"
+          />
+          <Input
+            className={styles.box}
+            value={format.max?.toString() ?? ""}
+            onChange={(text) => {
+              const value = Number(text);
+              onPatch({ max: text.trim() === "" || Number.isNaN(value) ? null : value });
+            }}
+            placeholder="max"
+            ariaLabel="number max"
+          />
+        </div>
+      </Field>
+    );
+  }
+  if (format.type === "string") {
+    return (
+      <Field label="Max length" note="1-65536">
+        <Input
+          className={styles.box}
+          value={format.maxLength?.toString() ?? ""}
+          onChange={(text) => {
+            const value = parseOptionalInt(text);
+            onPatch({ maxLength: value === null ? null : Math.min(value, 65536) });
+          }}
+          placeholder="—"
+          ariaLabel="string max length"
+        />
+      </Field>
+    );
+  }
+  if (format.type === "list") {
+    return (
+      <>
+        <Field label="Items" note="scalar types only">
+          <Select
+            className={styles.selectBox}
+            value={format.items?.type ?? "string"}
+            options={[
+              { value: "string", label: "string" },
+              { value: "number", label: "number" },
+              { value: "boolean", label: "boolean" },
+              { value: "enum", label: "enum" },
+            ]}
+            onChange={(type) => {
+              if (type === "enum") {
+                onPatch({ items: { type: "enum", values: format.items?.type === "enum" ? (format.items.values ?? []) : [] } });
+              } else {
+                onPatch({ items: { type: type as FormatSchema["type"] } });
+              }
+            }}
+          />
+        </Field>
+        {format.items?.type === "enum" && (
+          <ListEditor
+            values={format.items.values ?? []}
+            onChange={(values) => onPatch({ items: { type: "enum", values } })}
+            placeholder="value + ⏎ to add…"
+            ariaLabel="list item enum values"
+          />
+        )}
+        <Field label="Min / max items">
           <div className={styles.pair}>
             <Input
               className={styles.box}
-              value={format.min?.toString() ?? ""}
-              onChange={(text) => {
-                const value = Number(text);
-                onPatch({ min: text.trim() === "" || Number.isNaN(value) ? null : value });
-              }}
+              value={format.minItems?.toString() ?? ""}
+              onChange={(text) => onPatch({ minItems: parseOptionalInt(text) })}
               placeholder="min"
-              ariaLabel="number min"
+              ariaLabel="list min items"
             />
             <Input
               className={styles.box}
-              value={format.max?.toString() ?? ""}
-              onChange={(text) => {
-                const value = Number(text);
-                onPatch({ max: text.trim() === "" || Number.isNaN(value) ? null : value });
-              }}
+              value={format.maxItems?.toString() ?? ""}
+              onChange={(text) => onPatch({ maxItems: parseOptionalInt(text) })}
               placeholder="max"
-              ariaLabel="number max"
+              ariaLabel="list max items"
             />
           </div>
         </Field>
-      )}
-      {format.type === "string" && (
-        <Field label="Max length" note="1-65536">
-          <Input
-            className={styles.box}
-            value={format.maxLength?.toString() ?? ""}
-            onChange={(text) => {
-              const value = parseOptionalInt(text);
-              onPatch({ maxLength: value === null ? null : Math.min(value, 65536) });
-            }}
-            placeholder="—"
-            ariaLabel="string max length"
-          />
-        </Field>
-      )}
-      {format.type === "list" && (
-        <>
-          <Field label="Items" note="scalar types only">
-            <Select
-              className={styles.selectBox}
-              value={format.items?.type ?? "string"}
-              options={[
-                { value: "string", label: "string" },
-                { value: "number", label: "number" },
-                { value: "boolean", label: "boolean" },
-                { value: "enum", label: "enum" },
-              ]}
-              onChange={(type) => {
-                if (type === "enum") {
-                  onPatch({ items: { type: "enum", values: format.items?.type === "enum" ? (format.items.values ?? []) : [] } });
-                } else {
-                  onPatch({ items: { type: type as FormatSchema["type"] } });
-                }
-              }}
-            />
-          </Field>
-          {format.items?.type === "enum" && (
-            <ListEditor
-              values={format.items.values ?? []}
-              onChange={(values) => onPatch({ items: { type: "enum", values } })}
-              placeholder="value + ⏎ to add…"
-              ariaLabel="list item enum values"
-            />
-          )}
-          <Field label="Min / max items">
-            <div className={styles.pair}>
-              <Input
-                className={styles.box}
-                value={format.minItems?.toString() ?? ""}
-                onChange={(text) => onPatch({ minItems: parseOptionalInt(text) })}
-                placeholder="min"
-                ariaLabel="list min items"
-              />
-              <Input
-                className={styles.box}
-                value={format.maxItems?.toString() ?? ""}
-                onChange={(text) => onPatch({ maxItems: parseOptionalInt(text) })}
-                placeholder="max"
-                ariaLabel="list max items"
-              />
-            </div>
-          </Field>
-        </>
-      )}
-    </>
-  );
+      </>
+    );
+  }
+  return null;
 }
 
 // ---------- Advanced ----------

@@ -22,9 +22,10 @@ function StepNodeWrap({ data, selected }: NodeProps<Node<StepNodeData>>) {
     step.type === "human"
       ? "type: human"
       : `${step.provider ?? "—"}${step.agent ? ` · ${step.agent}` : ""}`;
-  // 徽章行（S3.3 定稿图口径）：契约 + 产物；两者都没有时退化为 in: 输入徽章
-  const contract = step.output?.kind === "marker" ? step.output.name : null;
-  const artifact = step.artifact?.name ?? null;
+  // 徽章行（S3.3 定稿图口径）：首个 enum 条目（路由信号）+ 其余产出；两者都没有时退化为 in: 输入徽章
+  const enumEntry = step.outputs.find((entry) => entry.format !== "origin" && entry.format.type === "enum");
+  const contract = enumEntry ? enumEntry.name : null;
+  const artifact = step.outputs.length > 0 ? `${step.outputs.length} output${step.outputs.length > 1 ? "s" : ""}` : null;
   const inputs = contract === null && artifact === null ? step.extraInputs : [];
   return (
     <div className={styles.wrap}>

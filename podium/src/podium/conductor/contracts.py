@@ -1,21 +1,19 @@
-"""Output contracts: append-wording generation, deterministic extraction, and the format-repair rerun decision (design doc §4.3).
+"""Transition condition evaluation helpers (the unified outputs model).
 
-Three layers of responsibility:
+The marker / inline contract machinery is gone: structured results always
+arrive by submit (formatter job channel / direct endpoint tool_call) and land
+in the artifacts table; this module keeps only:
 
-- Append wording (the authoritative original text, kept unchanged in
-  templates.md): append the "append-does-not-rewrite" format requirement at the
-  end of the four-part assembled result (a marker line VERDICT / a json fenced
-  block on its own line);
-- Deterministic extraction: the marker takes the **last** matching marker line
-  of the last assistant message; the json takes the last ```json fenced block
-  -> json.loads -> validation of required fields and types; no LLM is involved
-  in parsing;
-- The format-repair rerun decision (the retry_decider wiring point reserved by
-  C1): on a parse failure -> return a correction hint and ask the same job to
-  rerun; when the budget is exhausted -> the job fails(output_format_error).
+- parse_json_block: take the last ```json fenced block of a text and
+  json.loads it (the fallback parsing of the llm_endpoint channel when the
+  model answered without a tool call);
+- value_text: the textual comparison form of an extracted value (numbers /
+  booleans / null compare as their JSON spelling);
+- condition_matches: the deterministic evaluation of one transition rule
+  (the operator system, AND across multiple keys; no LLM involved).
 
 Usage examples:
-    value = extract_output(output_spec, text)   # returns the extracted value on success, None on failure
+    ok = condition_matches(extracted, {"output.verdict": "通过"}, job_status="completed")
 """
 
 from __future__ import annotations
@@ -24,57 +22,8 @@ import json
 import re
 from typing import Any
 
-# The authoritative original text of the append wording (§4.3(1a): append without rewriting;
-# first line is the separation marker + the requirement + the enum/field list)
-CONTRACT_MARKER_LINES = (
-    "---（编排系统附加，不改变你的任何输出规范）---",
-    "请在完成你的全部正常输出之后，于回复最末尾追加单独一行，格式为「VERDICT: 结论」。",
-    "结论只能从以下取值中选择：{enums}。此行仅供流程调度使用。",
-)
-CONTRACT_JSON_LINES = (
-    "---（编排系统附加，不改变你的任何输出规范）---",
-    "请在完成你的全部正常输出之后，于回复最末尾追加一个 ```json 围栏代码块，"
-    "块内为恰好含以下字段的对象：{fields}。",
-    "此块仅供流程调度使用。",
-)
-
-# Marker line extraction (take the last match; the VERDICT: prefix at line start + the value)
-_VERDICT_RE = re.compile(r"^VERDICT:\s*(.+?)\s*$", re.MULTILINE)
 # ```json fenced block extraction
 _JSON_FENCE_RE = re.compile(r"```json\s*\n(.*?)```", re.DOTALL)
-
-# The authoritative correction hint wording (§4.3(2): an incremental message continuing the same agent session; the original text is kept in templates.md)
-STEP_CORRECTION_HINT = (
-    "你上一次回复的结尾缺少流程调度所需的标记，不改变你已输出的内容，"
-    "请重新给出完整回复，并按系统附加要求在结尾追加标记。"
-)
-
-
-def contract_requirement_text(output: dict[str, Any]) -> str:
-    """Contract declaration -> append wording (§4.3 authoritative original text; the caller runs the static validation first)."""
-    ctype = output.get("type")
-    if ctype == "marker":
-        enums = " / ".join(_marker_enums(output["pattern"]))
-        return "\n".join(line.replace("{enums}", enums) for line in CONTRACT_MARKER_LINES)
-    if ctype == "json":
-        fields = "、".join(str(f) for f in output.get("fields", []))
-        return "\n".join(line.replace("{fields}", fields) for line in CONTRACT_JSON_LINES)
-    return ""
-
-
-def append_contract(prompt: str, output: dict[str, Any] | None) -> str:
-    """Append the format requirement at the end of the four-part assembled result (returns the prompt unchanged when there is no contract)."""
-    if not output:
-        return prompt
-    text = contract_requirement_text(output)
-    if not text:
-        return prompt
-    return f"{prompt}\n\n{text}"
-
-
-def _marker_enums(pattern: str) -> list[str]:
-    """The enum value list of a marker pattern (validation guarantees a non-empty enum)."""
-    return [part.strip() for part in pattern.split("|")]
 
 
 def parse_json_block(text: str) -> Any:
@@ -86,48 +35,6 @@ def parse_json_block(text: str) -> Any:
         return json.loads(blocks[-1])
     except json.JSONDecodeError as exc:
         raise ValueError(f"```json 围栏块不是合法 JSON：{exc}") from exc
-
-
-def extract_output(output: dict[str, Any], text: str) -> dict[str, Any]:
-    """Extract the contract values from the final message text, returning a flat dictionary (for transition conditions and output_json).
-
-    - marker: the value of the last marker line (must be ∈ the enum) -> {name: value};
-    - json: the last fenced block (must contain all declared fields; fields ending
-      with [] must be lists) -> {field name: value, ...}.
-    Extraction / validation failures raise ValueError (the message is the
-    concrete failure reason, used by the correction hint and the format_failed
-    error message).
-    """
-    ctype = output.get("type")
-    if ctype == "marker":
-        matches = _VERDICT_RE.findall(text or "")
-        if not matches:
-            raise ValueError("回复中未找到 VERDICT 标记行")
-        value = matches[-1]
-        enums = _marker_enums(output["pattern"])
-        if value not in enums:
-            raise ValueError(f"标记值 {value!r} 不在枚举 {enums} 内")
-        return {str(output["name"]): value}
-    if ctype == "json":
-        parsed = parse_json_block(text)
-        if not isinstance(parsed, dict):
-            raise ValueError("```json 围栏块内容不是对象")
-        result: dict[str, Any] = {}
-        for field in output.get("fields", []):
-            name = str(field)
-            if name.endswith("[]"):
-                base = name[:-2]
-                if base not in parsed:
-                    raise ValueError(f"围栏块缺少必填字段：{base}")
-                if not isinstance(parsed[base], list):
-                    raise ValueError(f"字段 {base} 必须是列表（声明为 {name}）")
-                result[base] = parsed[base]
-            else:
-                if name not in parsed:
-                    raise ValueError(f"围栏块缺少必填字段：{name}")
-                result[name] = parsed[name]
-        return result
-    raise ValueError(f"未知契约类型：{ctype!r}")
 
 
 def value_text(value: Any) -> str:

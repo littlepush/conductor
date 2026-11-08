@@ -174,11 +174,15 @@ class TurnManager:
         *,
         spawn_env: dict[str, str] | None = None,
         uploads_home: Path | None = None,
+        llm_home: Path | None = None,
     ) -> None:
         self._store = store
         self._bus = bus
         self._runner = JobRunner(store, bus, baton_exec, spawn_env=spawn_env)
-        self._engine = Engine(store=store, bus=bus, runner=self._runner, manager=self)
+        # llm_home: the podium home directory for the llm_endpoint channel to read llm.json (None disables the channel)
+        self._engine = Engine(
+            store=store, bus=bus, runner=self._runner, manager=self, home=llm_home
+        )
         # W11 attachment ownership rewrite: None = not wired (directly constructed
         # test instances etc.), the staging ownership logic is skipped at publish;
         # the server assembly passes config.home / "uploads"
@@ -508,6 +512,10 @@ class TurnManager:
         double human steps each submit and each get woken; see the engine's
         same-named method for details)."""
         return self._engine.resolve_human_input(turn_id, payload, job_id=job_id)
+
+    def resolve_output_submit(self, token: str, value: Any) -> tuple[bool, str | None]:
+        """A formatter job's POST submit hands the extracted result to the waiting engine (False = unknown token)."""
+        return self._engine.resolve_output_submit(token, value)
 
     # ---- agent human requests (dimension one) ----
 

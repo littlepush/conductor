@@ -24,9 +24,8 @@ export function ArtifactPicker({ draft, excludeStepId, values, onChange }: Artif
   const writers = new Map<string, string>();
   for (const step of draft.steps) {
     if (step.id === excludeStepId) continue;
-    const name = step.artifact?.name;
-    if (name !== undefined && name !== "" && !writers.has(name)) {
-      writers.set(name, step.id);
+    for (const entry of step.outputs) {
+      if (entry.name !== "" && !writers.has(entry.name)) writers.set(entry.name, step.id);
     }
   }
   const stale = values.filter((key) => !writers.has(key));
