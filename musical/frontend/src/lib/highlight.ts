@@ -73,18 +73,42 @@ function escapeHtml(text: string): string {
     .replace(/"/g, "&quot;");
 }
 
+/** 高亮结果缓存（2026-11-09 Issue #86 性能项）：键 = 语言 + 代码。收益场景：
+    流式消息每个增量重新渲染时，消息内已完成的代码块（code 不变）直接命中；
+    正在增长的代码块每次都是新键，写入后随淘汰自然清出，不占长期内存。 */
+const HIGHLIGHT_CACHE_LIMIT = 200;
+const highlightCache = new Map<string, string>();
+
 /**
  * 高亮一段代码返回 HTML（hljs 生成的 span 挂 token 类，颜色由
  * hljs-theme.css 映射皮肤变量）。language 为 null 或未注册时原样转义返回，
- * 调用方包 <pre><code> 即可。
+ * 调用方包 <pre><code> 即可。结果按（语言 + 代码）缓存，容量 200 条，超出
+ * 按 Map 的插入序淘汰最旧。
  */
 export function highlightCode(code: string, language: string | null): string {
+  const key = `${language ?? ""}\u0000${code}`;
+  const cached = highlightCache.get(key);
+  if (cached !== undefined) {
+    return cached;
+  }
+  let result: string;
   if (!language || !hljs.getLanguage(language)) {
-    return escapeHtml(code);
+    result = escapeHtml(code);
+  } else {
+    try {
+      result = hljs.highlight(code, { language, ignoreIllegals: true }).value;
+    } catch {
+      result = escapeHtml(code);
+    }
   }
-  try {
-    return hljs.highlight(code, { language, ignoreIllegals: true }).value;
-  } catch {
-    return escapeHtml(code);
+  highlightCache.set(key, result);
+  while (highlightCache.size > HIGHLIGHT_CACHE_LIMIT) {
+    // Map 迭代序即插入序：删最旧的键直到回到上限
+    const oldest = highlightCache.keys().next().value;
+    if (oldest === undefined) {
+      break;
+    }
+    highlightCache.delete(oldest);
   }
+  return result;
 }
