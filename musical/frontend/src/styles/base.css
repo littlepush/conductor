@@ -80,6 +80,19 @@ body {
   height: 0;
 }
 
+/* 页面级保护（design-spec.md §三「出现和消失时内容宽度不变」）：应用的滚动
+   全部在内部滚动容器，页面本身不滚动；html 的原生滚动条按同一规范隐藏，保证
+   任何缺陷导致的 body 溢出都不会推动布局宽度（2026-11-09 Issue #86：mermaid
+   渲染顶出页面级滚动条引发整页抖动）。页面仍可滚轮滚动，内容不会不可达。 */
+html {
+  scrollbar-width: none;
+}
+
+html::-webkit-scrollbar {
+  width: 0;
+  height: 0;
+}
+
 .scroll-thumb {
   position: absolute;
   border-radius: 4px;
