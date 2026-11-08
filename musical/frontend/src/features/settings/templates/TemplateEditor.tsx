@@ -361,7 +361,6 @@ function TemplateEditorBody({ server, routeName, source, metadata, fixture }: Te
       }
       setDirty(true);
     },
-    // eslint-disable-next-line react-hooks/exhaustive-deps -- persistLayout 随 positions 变化重建
     [edgeHandles, persistLayout],
   );
 

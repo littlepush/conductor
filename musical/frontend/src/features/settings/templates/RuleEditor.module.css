@@ -62,14 +62,14 @@
 }
 
 .label {
-  font-family: var(--font-mono);
-  font-size: 9.5px;
+  font-family: var(--font-body);
+  font-size: 11px;
   color: var(--text-dim);
 }
 
 .labelNote {
-  font-family: var(--font-mono);
-  font-size: 8.5px;
+  font-family: var(--font-body);
+  font-size: 9.5px;
   color: var(--text-dim);
   flex: none;
 }

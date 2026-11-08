@@ -12,10 +12,10 @@
 }
 
 .headTitle {
-  font-family: var(--font-mono);
+  font-family: var(--font-body);
   font-size: 11px;
-  font-weight: 700;
-  letter-spacing: 0.3px;
+  font-weight: 600;
+  letter-spacing: 0.2px;
   color: var(--text-secondary);
 }
 
@@ -38,10 +38,10 @@
 /* 区块标题：句子式；与上一字段合计 20px（body gap 10 + 此处 margin 10） */
 .sectionTitle {
   margin-top: 10px;
-  font-family: var(--font-mono);
-  font-size: 10px;
-  font-weight: 700;
-  letter-spacing: 0.5px;
+  font-family: var(--font-body);
+  font-size: 11px;
+  font-weight: 600;
+  letter-spacing: 0.2px;
   color: var(--text-secondary);
 }
 
@@ -65,19 +65,21 @@
 }
 
 .label {
-  font-family: var(--font-mono);
-  font-size: 9.5px;
+  font-family: var(--font-body);
+  font-size: 11px;
   color: var(--text-dim);
 }
 
 .labelNote {
-  font-family: var(--font-mono);
-  font-size: 8.5px;
+  font-family: var(--font-body);
+  font-size: 9.5px;
   color: var(--text-dim);
   flex: none;
 }
 
 .fieldHint {
+  font-family: var(--font-body);
+  font-size: 11px;
   line-height: 1.5;
 }
 
@@ -108,6 +110,8 @@
 }
 
 .hint {
+  font-family: var(--font-body);
+  font-size: 11px;
   line-height: 1.5;
 }
 

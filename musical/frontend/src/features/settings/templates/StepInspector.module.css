@@ -49,10 +49,10 @@
    与块内首个字段 10px；首个区块不多留。 */
 .sectionTitle {
   margin-top: 10px;
-  font-family: var(--font-mono);
-  font-size: 10px;
-  font-weight: 700;
-  letter-spacing: 0.5px;
+  font-family: var(--font-body);
+  font-size: 11px;
+  font-weight: 600;
+  letter-spacing: 0.2px;
   color: var(--text-secondary);
 }
 
@@ -76,21 +76,25 @@
 }
 
 .label {
-  font-family: var(--font-mono);
-  font-size: 9.5px;
+  /* 叙述性文字走 body 字体（Issue #83 用户拍板：mono 只留给代码与数据值） */
+  font-family: var(--font-body);
+  font-size: 11px;
   color: var(--text-dim);
 }
 
 /* 标签行右侧的短注记（如 0-2 · default 1） */
 .labelNote {
-  font-family: var(--font-mono);
-  font-size: 8.5px;
+  font-family: var(--font-body);
+  font-size: 9.5px;
   color: var(--text-dim);
   flex: none;
 }
 
-/* 控件下方的通栏说明（长句） */
+/* 控件下方的通栏说明（长句）：覆盖全局 text-note 的 mono 9，
+   叙述性说明走 body 11（Issue #83） */
 .fieldHint {
+  font-family: var(--font-body);
+  font-size: 11px;
   line-height: 1.5;
 }
 
@@ -122,6 +126,8 @@
 }
 
 .hint {
+  font-family: var(--font-body);
+  font-size: 11px;
   line-height: 1.5;
 }
 
