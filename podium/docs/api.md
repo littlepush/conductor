@@ -2,7 +2,7 @@
 
 | 项目 | 内容 |
 | --- | --- |
-| 文档状态 | 定稿（**podium API 的唯一权威源**，自 S6 起接替设计文档 §8）；2026-10-17 更新：发布参数新增 `thought_level`（W5）；2026-10-26 更新：会话内任务排队队列（queued tasks，§4.2h）——**破坏性变更：忙时 POST turns 由 409 改为 202 入队**；2026-10-26 更新：新增会话重命名 `PATCH /api/sessions/{sid}`（§4.3），并约定 `sessions.updated_at` 口径（最近任务活动时间，重命名不刷新）；2026-10-26 更新：会话列表项新增 `active_turn`（在途 turn 快照，§4.3，G2）；2026-10-27 更新：新增服务器终端通道 `WS /ws/terminal`（§16，G9）；2026-10-29 更新：会话对象（列表与详情同口径）新增 `last_turn_status`（该会话最新 turn 的状态，§4.3，Issue #12）；2026-10-31 更新：§12 同步 musical 独立成包——podium.spec 内嵌机制移除，sys.path 探测只剩开发工作区与 wheel 安装两种形态；2026-11-03 更新：会话列表 `GET /api/sessions` 新增 `?q=` 服务端全局搜索（title / session_id 子串匹配，§4.3）；同日更新：删除会话不再回收统计——统计列先归档进 `stats_*_archive`（schema v10，§4.4 / §14.1）；2026-11-04 更新：新增已打开会话清单 `GET/POST/DELETE /api/opened-sessions`（§4.6，schema v11）——侧栏「已打开」清单跟服务端走，任何浏览器连到本 podium 看到同一份清单；2026-11-06 更新：会话标题动态更新——baton 新事件 `session_title` 落库 + §7 新增 `S→C session_title` 专用帧（会话作用域，标题实际变更才发）；sessions 表新增 `title_source`（schema v12：derived / user / provider），手动改名置 `user`、此后 agent 侧标题不再覆盖（§4.3）；同日更新：会话对象（列表与详情同口径）新增 `last_turn_created_at`（该会话最新一条 turn 的发布时刻，turn 结束不刷新，§4.3）——Web 界面侧栏按它做「最后输入时间」排序；2026-11-06 更新：新会话标题可选由自建 LLM 端点生成（配置文件 `$PODIUM_HOME/llm.json`，每次创建会话时重新读取，改完即对下一个新会话生效、无需重启，§4.1）；`title_source` 新增 `llm` 取值与到达顺序口径——provider 标题为主：provider 先到则 LLM 结果丢弃、LLM 先到则 provider 后到仍覆盖（§4.3）；§7 `session_title` 帧的 `source` 增加 `llm`；2026-11-07 更新：新增新建会话的上次选择记忆 `GET /api/last-selected`（§4.7，schema v15）——`POST /api/sessions` 成功时自动记录 provider / agent / thought_level / model / conductor_template，任何浏览器连到本 podium 看到同一份记忆 |2026-11-08 更新：会话对象（列表与详情同口径）新增 `waiting_human`（在途 turn 有 waiting_human 的 step job 时为 true，§4.3）——等待人工是 job 级状态、turn 行在等待期间保持 running，状态列读不出等待；前端侧栏等待圆环以它为服务端读数；2026-11-08 更新：多端会话列表实时同步——/ws/client 新增服务器作用域订阅（subscribe 三选一，`scope:"server"`）与 `sessions_changed` / `opened_sessions_changed` 两个 S→C 通知帧（§7）；手动改名成功后补发 `session_title` 帧（source 增加 `user` 取值，§4.3）；已打开清单的登记 / 移除广播 `opened_sessions_changed` 帧（§4.6） |
+| 文档状态 | 定稿（**podium API 的唯一权威源**，自 S6 起接替设计文档 §8）；2026-10-17 更新：发布参数新增 `thought_level`（W5）；2026-10-26 更新：会话内任务排队队列（queued tasks，§4.2h）——**破坏性变更：忙时 POST turns 由 409 改为 202 入队**；2026-10-26 更新：新增会话重命名 `PATCH /api/sessions/{sid}`（§4.3），并约定 `sessions.updated_at` 口径（最近任务活动时间，重命名不刷新）；2026-10-26 更新：会话列表项新增 `active_turn`（在途 turn 快照，§4.3，G2）；2026-10-27 更新：新增服务器终端通道 `WS /ws/terminal`（§16，G9）；2026-10-29 更新：会话对象（列表与详情同口径）新增 `last_turn_status`（该会话最新 turn 的状态，§4.3，Issue #12）；2026-10-31 更新：§12 同步 musical 独立成包——podium.spec 内嵌机制移除，sys.path 探测只剩开发工作区与 wheel 安装两种形态；2026-11-03 更新：会话列表 `GET /api/sessions` 新增 `?q=` 服务端全局搜索（title / session_id 子串匹配，§4.3）；同日更新：删除会话不再回收统计——统计列先归档进 `stats_*_archive`（schema v10，§4.4 / §14.1）；2026-11-04 更新：新增已打开会话清单 `GET/POST/DELETE /api/opened-sessions`（§4.6，schema v11）——侧栏「已打开」清单跟服务端走，任何浏览器连到本 podium 看到同一份清单；2026-11-06 更新：会话标题动态更新——baton 新事件 `session_title` 落库 + §7 新增 `S→C session_title` 专用帧（会话作用域，标题实际变更才发）；sessions 表新增 `title_source`（schema v12：derived / user / provider），手动改名置 `user`、此后 agent 侧标题不再覆盖（§4.3）；同日更新：会话对象（列表与详情同口径）新增 `last_turn_created_at`（该会话最新一条 turn 的发布时刻，turn 结束不刷新，§4.3）——Web 界面侧栏按它做「最后输入时间」排序；2026-11-06 更新：新会话标题可选由自建 LLM 端点生成（配置文件 `$PODIUM_HOME/llm.json`，每次创建会话时重新读取，改完即对下一个新会话生效、无需重启，§4.1）；`title_source` 新增 `llm` 取值与到达顺序口径——provider 标题为主：provider 先到则 LLM 结果丢弃、LLM 先到则 provider 后到仍覆盖（§4.3）；§7 `session_title` 帧的 `source` 增加 `llm`；2026-11-07 更新：新增新建会话的上次选择记忆 `GET /api/last-selected`（§4.7，schema v15）——`POST /api/sessions` 成功时自动记录 provider / agent / thought_level / model / conductor_template，任何浏览器连到本 podium 看到同一份记忆 |2026-11-08 更新：会话对象（列表与详情同口径）新增 `waiting_human`（在途 turn 有 waiting_human 的 step job 时为 true，§4.3）——等待人工是 job 级状态、turn 行在等待期间保持 running，状态列读不出等待；前端侧栏等待圆环以它为服务端读数；2026-11-08 更新：多端会话列表实时同步——/ws/client 新增服务器作用域订阅（subscribe 三选一，`scope:"server"`）与 `sessions_changed` / `opened_sessions_changed` 两个 S→C 通知帧（§7）；手动改名成功后补发 `session_title` 帧（source 增加 `user` 取值，§4.3）；已打开清单的登记 / 移除广播 `opened_sessions_changed` 帧（§4.6）；2026-11-09 更新：所有下发给 agent 的 prompt 末尾统一隐式追加执行环境信息块（session / turn /（编排 job）步骤标识 + 只读 HTTP 查询引导，无开关，§10.5）；formatter job 的 `prompt_json` 由纯文本对齐为下发块列表 JSON（§10.5 存储口径） |
 | 基地址 | `http://<host>:<port>`，默认 `0.0.0.0:4099` |
 | 时间 | 全部 ISO 8601 UTC 毫秒（`2026-10-16T08:30:12.345Z`） |
 
@@ -739,6 +739,53 @@ curl -X POST localhost:4099/api/sessions -H 'Content-Type: application/json' -d 
 #   唯一例外：经上传接口（W11，§15）发布的附件，uri 在发布时统一重写
 #   （暂存区 → 会话目录），三处一致使用重写后的 uri。
 ```
+
+### 10.5 执行环境信息块（所有下发 prompt 的隐式追加）
+
+所有下发给底层 agent 的 prompt（简单 turn、编排 step job、formatter job、
+output-submit 修复重跑）末尾统一追加一个执行环境信息块（独立文本块，位于
+附件段之后；无开关、不可关闭）。目的：让底层 agent 知道自己运行在 Conductor
+编排之下、知道自己所属的 session / turn /（编排 job）步骤，并能通过本地只读
+HTTP 接口自助回查完整对话上下文。baton 对该块纯透传，报告协议零改动。
+
+权威形态（占位符为实参展开后的值；编排 job 含「当前步骤」行，简单 turn 整行省略）：
+
+```
+（系统附加说明，不改变你的任何指令）
+## 额外执行环境信息
+* 当前正在使用 Conductor - {conductor_version} 管理的 {provider} 进行任务执行。
+* 当前的 SessionId 为：{session_id}
+* 本轮 TurnId 为：{turn_id}
+* 当前步骤：{step_id}
+* 如需了解本次任务的完整上下文，可以查询 Conductor 的本地 HTTP 接口。
+
+## Conductor 信息查询接口说明
+* Server URL：{server_base_url}
+* 查询本会话完整对话历史（跨全部 Turn 的消息，分页返回）：GET {server_base_url}/api/sessions/{session_id}/messages
+* 查询本会话所有 Turn 的基础信息（分页返回）：GET {server_base_url}/api/sessions/{session_id}/turns
+* 查询当前 Turn 的详情（含编排步骤与执行记录）：GET {server_base_url}/api/sessions/{session_id}/turns/{turn_id}
+* 列表接口分页约定：追加查询参数 ?limit=N（默认 50，最大 1000）与 ?offset=N 逐页翻取
+* 若查询返回 401，说明该部署启用了访问凭证，此查询通道不可用，无需重试
+```
+
+实现口径（`podium.conductor.renderer.environment_hint_block` / `append_environment_hint`）：
+
+- **注入点**：四个下发构造点各一行调用——简单 turn（含糖化桥接分支）、编排
+  step job、formatter job、output-submit 修复重跑；一律在 job 行 `prompt_json`
+  落库之前注入，保证「job 行 = 下发全文」口径不变。人工确认节点无 agent，
+  不注入。
+- **字段口径**：`{provider}` 取**当前 job 实际执行的 provider**（编排步骤可与
+  turn 级不同）；「本轮 TurnId」措辞避免续接会话历史里多段并存时的歧义；
+  `{conductor_version}` 即 podium 包版本（四包统一版本）；`{server_base_url}`
+  为实际绑定端口的回环地址。
+- **长度保护**：编排路径的环境块计入 1 MiB 预算（注入在长度检查之前）。
+- **存储口径**：turn 行 `prompt_json` 与 messages 表 user 消息仍为用户原始输入
+  （不含环境块）；job 行 `prompt_json` 为下发全文（含环境块）；修复重跑的
+  `prompt_history_json` 只审计纠正提示原文（环境块不进审计）。**formatter job
+  的 `prompt_json` 由纯文本改为下发块列表 JSON**（formatter 文本块 + 环境块），
+  与 step job 的 §10.4 口径对齐。
+- **查询引导**：只指向只读 GET 端点（§5），不暴露写端点与令牌；部署配置了
+  访问凭证（§1.1）时该引导不可用（agent 得到 401），文案已含自洽说明。
 
 ## 11. 模板 CRUD（编排工作流，C0）
 
