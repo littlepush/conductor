@@ -14,10 +14,15 @@ interface TabsProps {
   className?: string;
   /** 满宽模式：容器拉满父宽、每个页签等分（S1 弹窗页签、S3.1 鉴权三选）。 */
   fill?: boolean;
+  /** 紧凑模式：页签水平内边距收窄（S3.3 检查面板四页签在 263px 可用宽内放不下
+   *  标准 20px 内边距，第四个页签被裁剪——Issue #76）。 */
+  compact?: boolean;
 }
 
-export function Tabs({ tabs, active, onChange, className, fill = false }: TabsProps) {
-  const classes = [styles.tabs, fill ? styles.fill : "", className ?? ""].filter(Boolean).join(" ");
+export function Tabs({ tabs, active, onChange, className, fill = false, compact = false }: TabsProps) {
+  const classes = [styles.tabs, fill ? styles.fill : "", compact ? styles.compact : "", className ?? ""]
+    .filter(Boolean)
+    .join(" ");
   return (
     <div className={classes} role="tablist">
       {tabs.map((tab) => (

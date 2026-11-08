@@ -42,3 +42,9 @@
   flex: 1;
   text-align: center;
 }
+
+/* 紧凑模式：水平内边距 20 → 10（S3.3 检查面板四页签放不进 263px 可用宽，
+   Routes 被裁剪，Issue #76）。只限本修饰，不影响 S1 弹窗等其他 fill 用途。 */
+.tabs.compact .tab {
+  padding: 7px 10px;
+}

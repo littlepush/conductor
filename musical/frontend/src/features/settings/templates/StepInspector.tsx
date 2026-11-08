@@ -101,7 +101,7 @@ export function StepInspector({
         <span className={styles.headTitle}>{step.id}</span>
       </div>
       <div className={styles.tabsWrap}>
-        <Tabs fill tabs={[...tabs]} active={activeTab} onChange={(key) => onTabChange(key as InspectorTab)} />
+        <Tabs fill compact tabs={[...tabs]} active={activeTab} onChange={(key) => onTabChange(key as InspectorTab)} />
       </div>
 
       <div className={`${styles.body} overlay-scroll`}>
