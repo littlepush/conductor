@@ -22,7 +22,7 @@ import type { MetadataEnvelope, ServerEntry, Template } from "../../../lib/api/t
 import { ApiError } from "../../../lib/api/request";
 import { createTemplate, deleteTemplate, updateTemplate } from "../../../lib/api/templates";
 import { queryKeys } from "../../../lib/query";
-import { loadTemplateLayout, saveTemplateLayout } from "../../../lib/storage/templateLayout";
+import { loadTemplateLayout, saveTemplateLayout, type EdgeHandleMemory } from "../../../lib/storage/templateLayout";
 import { useUiStore } from "../../../stores/ui";
 import {
   buildCanvasEdges,
@@ -149,6 +149,12 @@ function TemplateEditorBody({ server, routeName, source, metadata, fixture }: Te
     const stored = isNew ? null : loadTemplateLayout(server.id, routeName);
     return fixture?.positions ?? stored?.positions ?? autoLayout(nextDraft);
   });
+  // 连线连接点记忆（Issue #85）：拖线时实际使用的连接点，存本地布局，
+  // 渲染连线时优先于几何推导
+  const [edgeHandles, setEdgeHandles] = useState<EdgeHandleMemory>(() => {
+    const stored = isNew ? null : loadTemplateLayout(server.id, routeName);
+    return stored?.handles ?? {};
+  });
   const layoutKey = `${server.id}:${routeName}`;
   const [prevSourceKey, setPrevSourceKey] = useState(sourceKey);
   if (prevSourceKey !== sourceKey) {
@@ -158,6 +164,7 @@ function TemplateEditorBody({ server, routeName, source, metadata, fixture }: Te
     setSavedVersion(source.kind === "template" ? source.template.version : null);
     const stored = isNew ? null : loadTemplateLayout(server.id, routeName);
     setPositions(fixture?.positions ?? stored?.positions ?? autoLayout(nextDraft));
+    setEdgeHandles(stored?.handles ?? {});
     setDirty(fixture?.dirty ?? false);
     setSelectedStep(fixture?.selectedStep ?? null);
     setTab(fixture?.tab ?? "basic");
@@ -167,7 +174,10 @@ function TemplateEditorBody({ server, routeName, source, metadata, fixture }: Te
 
   // ---- React Flow 节点 / 连线：全部由草稿派生（useMemo，无同步 effect） ----
   const nodes = useMemo(() => buildCanvasNodes(draft, positions), [draft, positions]);
-  const edges = useMemo(() => buildCanvasEdges(draft, colors, positions), [draft, colors, positions]);
+  const edges = useMemo(
+    () => buildCanvasEdges(draft, colors, positions, edgeHandles),
+    [draft, colors, positions, edgeHandles],
+  );
 
   const onNodesChange = useCallback((changes: NodeChange[]) => {
     const moved: Record<string, { x: number; y: number }> = {};
@@ -181,10 +191,13 @@ function TemplateEditorBody({ server, routeName, source, metadata, fixture }: Te
     }
   }, []);
 
-  const persistLayout = useCallback(() => {
-    const viewport = reactFlow.getViewport();
-    saveTemplateLayout(server.id, isNew ? "(new)" : routeName, positions, viewport);
-  }, [reactFlow, server.id, routeName, isNew, positions]);
+  const persistLayout = useCallback(
+    (handles?: EdgeHandleMemory) => {
+      const viewport = reactFlow.getViewport();
+      saveTemplateLayout(server.id, isNew ? "(new)" : routeName, positions, viewport, handles);
+    },
+    [reactFlow, server.id, routeName, isNew, positions],
+  );
 
   useEffect(() => {
     // 视口初始化：fixture / 本地记忆 > fitView（异步生效，避免渲染期副作用）
@@ -245,6 +258,18 @@ function TemplateEditorBody({ server, routeName, source, metadata, fixture }: Te
           next[patch.id!] = next[id];
           delete next[id];
           return next;
+        });
+        // 连线记忆键同样以步骤 id 为键（「源->目标」），改名同步迁移
+        setEdgeHandles((current) => {
+          const next: EdgeHandleMemory = {};
+          let changed = false;
+          for (const [key, value] of Object.entries(current)) {
+            const [source, target] = key.split("->");
+            const renamedKey = `${source === id ? patch.id! : source}->${target === id ? patch.id! : target}`;
+            next[renamedKey] = value;
+            changed = changed || renamedKey !== key;
+          }
+          return changed ? next : current;
         });
       }
       setDirty(true);
@@ -327,9 +352,23 @@ function TemplateEditorBody({ server, routeName, source, metadata, fixture }: Te
         extra: {},
       };
       setDraft((current) => ({ ...current, transitions: [...current.transitions, transition] }));
+      // 拖线时实际使用的连接点存进本地布局记忆（Issue #85）：渲染时优先于
+      // 几何推导，保存 / 重渲染后接线形态不再被方位规则覆盖
+      if (connection.sourceHandle && connection.targetHandle) {
+        const nextHandles: EdgeHandleMemory = {
+          ...edgeHandles,
+          [`${connection.source}->${connection.target}`]: {
+            sourceHandle: connection.sourceHandle,
+            targetHandle: connection.targetHandle,
+          },
+        };
+        setEdgeHandles(nextHandles);
+        persistLayout(nextHandles);
+      }
       setDirty(true);
     },
-    [],
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- persistLayout 随 positions 变化重建
+    [edgeHandles, persistLayout],
   );
 
   const onEdgesDelete = useCallback(
@@ -489,7 +528,7 @@ function TemplateEditorBody({ server, routeName, source, metadata, fixture }: Te
             onNodesDelete={onNodesDelete}
             onEdgesDelete={onEdgesDelete}
             onConnect={onConnect}
-            onNodeDragStop={persistLayout}
+            onNodeDragStop={() => persistLayout()}
             onNodeClick={(_, node) => {
               if (node.type === "step") setSelectedStep(node.id);
               // The END terminal opens the template settings drawer at the Final response section

@@ -1,4 +1,6 @@
-import { BaseEdge, getSmoothStepPath, getStraightPath, Handle, MarkerType, Position, type Edge, type EdgeProps, type Node, type NodeProps } from "@xyflow/react";
+import { BaseEdge, getBezierPath, getSmoothStepPath, getStraightPath, Handle, MarkerType, Position, type Edge, type EdgeProps, type Node, type NodeProps } from "@xyflow/react";
+
+import type { EdgeHandleMemory } from "../../../lib/storage/templateLayout";
 
 import type { StepDraft, TemplateDraft, ToSpec, TransitionDraft } from "./model";
 import { END_NODE_ID, FAILED_NODE_ID, transitionEdgeLabel } from "./model";
@@ -87,6 +89,8 @@ interface TemplateEdgeData extends Record<string, unknown> {
   labelX?: number;
   labelY?: number;
   smooth?: boolean;
+  /** 双向垂直转移的贝塞尔曲率（正负号决定向哪侧鼓出，双向边符号相反）。 */
+  bezierCurvature?: number;
 }
 
 export function TemplateEdge({
@@ -107,18 +111,29 @@ export function TemplateEdge({
   data,
 }: EdgeProps<Edge<TemplateEdgeData>>) {
   const edgeData = data ?? {};
-  const [path, labelX, labelY] = edgeData.smooth
-    ? getSmoothStepPath({
-        sourceX,
-        sourceY,
-        targetX,
-        targetY,
-        sourcePosition,
-        targetPosition,
-        borderRadius: 8,
-        offset: 24,
-      })
-    : getStraightPath({ sourceX, sourceY, targetX, targetY });
+  const [path, labelX, labelY] =
+    edgeData.bezierCurvature !== undefined
+      ? getBezierPath({
+          sourceX,
+          sourceY,
+          targetX,
+          targetY,
+          sourcePosition,
+          targetPosition,
+          curvature: edgeData.bezierCurvature,
+        })
+      : edgeData.smooth
+        ? getSmoothStepPath({
+            sourceX,
+            sourceY,
+            targetX,
+            targetY,
+            sourcePosition,
+            targetPosition,
+            borderRadius: 8,
+            offset: 24,
+          })
+        : getStraightPath({ sourceX, sourceY, targetX, targetY });
   return (
     <BaseEdge
       path={path}
@@ -229,17 +244,22 @@ function targetsOf(to: ToSpec): string[] {
 
 /**
  * 构建 React Flow 连线：一条转移按目标拆边（多目标 = 多条边共用转移 id）。
- * 边的走向按节点相对方位选连接点（S3.3 定稿图口径）：
+ * 连接点优先取用户拖线时实际使用的记忆（handles，Issue #85），没有记忆时按
+ * 节点相对方位推导（S3.3 定稿图口径）：
  * - 正右：右缘 → 左缘，直线；
  * - 正左（回边）：左缘 → 右缘，直线；
  * - 目标在下方：下缘 → 上缘，smoothstep 肘形；
  * - 目标在上方：上缘 → 下缘，smoothstep 肘形。
+ * 垂直对齐的双向转移（A→B 与 B→A 同时存在）：两条 smoothstep 会落在同一对
+ * 锚点上完全重叠成一条双头线（Issue #85）——改为曲率相反的两条贝塞尔弧线，
+ * 各自向一侧鼓出，流向可辨。
  * 同一对节点间的多条平行边，标签沿连线错位分布（否则中点重叠）。
  */
 export function buildCanvasEdges(
   draft: TemplateDraft,
   colors: CanvasEdgeColors,
   positions: Record<string, { x: number; y: number }>,
+  handles: EdgeHandleMemory = {},
 ): Edge[] {
   const edges: Edge[] = [];
   const pairCount = new Map<string, number>();
@@ -253,6 +273,13 @@ export function buildCanvasEdges(
   }
   const pointOf = (id: string) => positions[id] ?? { x: 0, y: 0 };
   const isTerminal = (id: string) => id === END_NODE_ID || id === FAILED_NODE_ID;
+  // 有向转移对集合：判断双向转移（A→B 与 B→A 同时存在）用
+  const directedPairs = new Set<string>();
+  for (const transition of draft.transitions) {
+    for (const target of targetsOf(transition.to)) {
+      directedPairs.add(pairKey(transition.from, target));
+    }
+  }
   for (const transition of draft.transitions) {
     for (const target of targetsOf(transition.to)) {
       const key = pairKey(transition.from, target);
@@ -266,12 +293,34 @@ export function buildCanvasEdges(
       const terminalTo = isTerminal(target);
       const toHeight = terminalTo ? 18 : 39;
 
-      let sourceHandle = "out-right";
-      let targetHandle = "in-left";
+      // 拖线时实际使用的连接点优先（Issue #85）；没有记忆再按方位推导
+      const stored = handles[pairKey(transition.from, target)];
+      let sourceHandle = stored?.sourceHandle ?? "out-right";
+      let targetHandle = stored?.targetHandle ?? "in-left";
       let smooth = false;
+      let bezierCurvature: number | undefined;
       let fromAnchor = { x: from.x + STEP_NODE_WIDTH, y: from.y + 39 };
       let toAnchor = { x: to.x, y: to.y + toHeight };
-      if (dy > 40) {
+      if (stored) {
+        // 记忆连接点：水平对向（右→左 / 左→右）走直线，其余组合用 smoothstep
+        // 容错任意拖拽组合（右上→左下这类斜向连接肘形最稳）
+        const horizontalPair =
+          (stored.sourceHandle === "out-right" && stored.targetHandle === "in-left") ||
+          (stored.sourceHandle === "out-left" && stored.targetHandle === "in-right");
+        smooth = !horizontalPair;
+        const sideX = (id: string, handle: string) =>
+          positions[id] ? positions[id].x + (handle.endsWith("right") ? STEP_NODE_WIDTH : 0) : 0;
+        const sideY = (id: string, handle: string) =>
+          positions[id] ? positions[id].y + (handle.endsWith("bottom") ? STEP_NODE_HEIGHT : 0) : 0;
+        fromAnchor = { x: sideX(transition.from, stored.sourceHandle), y: sideY(transition.from, stored.sourceHandle) };
+        toAnchor = { x: sideX(target, stored.targetHandle), y: sideY(target, stored.targetHandle) };
+      } else if ((dy > 40 || dy < -40) && directedPairs.has(pairKey(target, transition.from))) {
+        // 垂直对齐的双向转移：两条 smoothstep 会落在同一对锚点上完全重叠成
+        // 一条双头线（Issue #85），改成曲率相反的贝塞尔弧线各鼓一侧；上下
+        // 两条边符号相反，无论哪条向哪边鼓，两条必然分开
+        smooth = false;
+        bezierCurvature = from.y < to.y ? 0.35 : -0.35;
+      } else if (dy > 40) {
         // 目标在下方：下缘 → 上缘肘形
         sourceHandle = "out-bottom";
         targetHandle = "in-top";
@@ -297,6 +346,7 @@ export function buildCanvasEdges(
       const fraction = total === 1 ? 0.42 : (index + 1) / (total + 1);
       const labelX = fromAnchor.x + (toAnchor.x - fromAnchor.x) * fraction;
       const labelY = fromAnchor.y + (toAnchor.y - fromAnchor.y) * fraction;
+      const isBezier = bezierCurvature !== undefined;
       edges.push({
         id: edgeId(transition, target),
         source: transition.from,
@@ -304,7 +354,9 @@ export function buildCanvasEdges(
         type: "template",
         sourceHandle,
         targetHandle,
-        data: { labelX, labelY, smooth },
+        data: isBezier
+          ? { smooth: false, bezierCurvature }
+          : { labelX, labelY, smooth, bezierCurvature },
         label: transitionEdgeLabel(transition),
         style: { stroke: colors.edge, strokeWidth: 1 },
         labelStyle: { fill: "var(--text-secondary)", fontSize: 9, fontFamily: "var(--font-mono)" },

@@ -3,6 +3,31 @@ import { describe, expect, it, vi } from "vitest";
 
 import { ListEditor, reorderValues } from "./ListEditor";
 import { StepNode } from "./StepNode";
+import { buildCanvasEdges, buildCanvasNodes } from "./canvasNodes";
+import type { TemplateDraft } from "./model";
+import { parseTemplateBody } from "./model";
+import { saveTemplateLayout, loadTemplateLayout } from "../../../lib/storage/templateLayout";
+
+/** 最小可跑草稿：两个上下排列的 agent 步骤 + 一条转移。 */
+function draftWithTransitions(transitions: TemplateDraft["transitions"]): TemplateDraft {
+  return {
+    name: "t",
+    entry: "a",
+    timeoutSeconds: null,
+    maxParallel: null,
+    onAbnormalExit: "restart",
+    maxResumeDepth: 3,
+    formatter: null,
+    deliverables: [],
+    finalResponse: { kind: "last_step" },
+    extra: {},
+    steps: [
+      { id: "a", type: "agent", provider: "p", agent: null, thoughtLevel: null, workdir: undefined, timeoutSeconds: null, config: "x", extraInputs: [], outputs: [], extra: {} },
+      { id: "b", type: "agent", provider: "p", agent: null, thoughtLevel: null, workdir: undefined, timeoutSeconds: null, config: "y", extraInputs: [], outputs: [], extra: {} },
+    ],
+    transitions,
+  };
+}
 
 // 画布组件行为测试：视觉状态以像素对比为准（S3.3.3 / C-Step_Node），这里只锁交互。
 
@@ -85,5 +110,51 @@ describe("StepNode", () => {
     expect(screen.getByText("type: human")).toBeTruthy();
     expect(screen.getByText("in: plan")).toBeTruthy();
     expect(screen.queryByText("ENTRY")).toBeNull();
+  });
+});
+
+
+describe("buildCanvasEdges", () => {
+  const colors = { edge: "#fff", accent: "#0f0" };
+  // a 在上（y=0）、b 在下（y=200）：垂直对齐
+  const positions = { a: { x: 0, y: 0 }, b: { x: 0, y: 200 } };
+  const forward = { id: "t1", from: "a", when: { kind: "conditions" as const, conditions: [] }, to: { kind: "steps" as const, ids: ["b"] }, extra: {} };
+  const backward = { id: "t2", from: "b", when: { kind: "conditions" as const, conditions: [] }, to: { kind: "steps" as const, ids: ["a"] }, extra: {} };
+
+  it("垂直双向转移的两条边曲率符号相反，不再重叠成一条双头线（Issue #85）", () => {
+    const edges = buildCanvasEdges(draftWithTransitions([forward, backward]), colors, positions);
+    expect(edges).toHaveLength(2);
+    const curvatures = edges.map((edge) => (edge.data as { bezierCurvature?: number }).bezierCurvature);
+    expect(curvatures[0]).toBeGreaterThan(0);
+    expect(curvatures[1]).toBeLessThan(0);
+  });
+
+  it("单向垂直转移仍走 smoothstep 肘形（不引入曲率）", () => {
+    const edges = buildCanvasEdges(draftWithTransitions([forward]), colors, positions);
+    expect(edges).toHaveLength(1);
+    expect((edges[0].data as { bezierCurvature?: number }).bezierCurvature).toBeUndefined();
+    expect((edges[0].data as { smooth?: boolean }).smooth).toBe(true);
+  });
+
+  it("记忆的连接点优先于几何推导（Issue #85 拖线形态不再被覆盖）", () => {
+    const handles = { "a->b": { sourceHandle: "out-right", targetHandle: "in-right" } };
+    const edges = buildCanvasEdges(draftWithTransitions([forward]), colors, positions, handles);
+    expect(edges[0].sourceHandle).toBe("out-right");
+    expect(edges[0].targetHandle).toBe("in-right");
+  });
+});
+
+describe("templateLayout handles 记忆", () => {
+  it("saveTemplateLayout 位置保存不清掉连接点记忆，显式传入时覆盖", () => {
+    localStorage.clear();
+    saveTemplateLayout("srv", "tpl", { a: { x: 1, y: 2 } }, { x: 0, y: 0, zoom: 1 }, { "a->b": { sourceHandle: "out-bottom", targetHandle: "in-top" } });
+    // 只保存位置（拖节点触发）：连接点记忆保留
+    saveTemplateLayout("srv", "tpl", { a: { x: 3, y: 4 } }, { x: 0, y: 0, zoom: 1 });
+    const kept = loadTemplateLayout("srv", "tpl");
+    expect(kept?.handles?.["a->b"]).toEqual({ sourceHandle: "out-bottom", targetHandle: "in-top" });
+    // 显式传入：覆盖
+    saveTemplateLayout("srv", "tpl", { a: { x: 3, y: 4 } }, undefined, { "a->b": { sourceHandle: "out-top", targetHandle: "in-bottom" } });
+    expect(loadTemplateLayout("srv", "tpl")?.handles?.["a->b"]?.sourceHandle).toBe("out-top");
+    localStorage.clear();
   });
 });

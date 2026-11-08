@@ -15,12 +15,19 @@ export interface CanvasViewport {
   zoom: number;
 }
 
+/** 连线连接点记忆（Issue #85）：拖拽连线时实际用的 source/target 连接点，
+ *  键为「源步骤id->目标步骤id」。DSL 只存 from/to，连接点是纯视觉信息，
+ *  与位置一样留在本地布局记忆里；没有记忆时连线按几何规则推导端点。 */
+export type EdgeHandleMemory = Record<string, { sourceHandle: string; targetHandle: string }>;
+
 export interface TemplateLayoutEntry {
   serverId: string;
   template: string;
   positions: NodeLayout;
   /** 画布视口（拖动画布后的缩放/平移位置）；旧数据没有时按缺省处理。 */
   viewport?: CanvasViewport;
+  /** 连线连接点记忆；旧数据没有时连线端点按几何规则推导。 */
+  handles?: EdgeHandleMemory;
 }
 
 function isLayoutEntry(value: unknown): value is TemplateLayoutEntry {
@@ -32,6 +39,16 @@ function isLayoutEntry(value: unknown): value is TemplateLayoutEntry {
     if (typeof point !== "object" || point === null) return false;
     const p = point as { x?: unknown; y?: unknown };
     if (typeof p.x !== "number" || typeof p.y !== "number") return false;
+  }
+  if (item.handles !== undefined) {
+    if (typeof item.handles !== "object" || item.handles === null) return false;
+    for (const pair of Object.values(item.handles as Record<string, unknown>)) {
+      if (typeof pair !== "object" || pair === null) return false;
+      const pairRecord = pair as { sourceHandle?: unknown; targetHandle?: unknown };
+      if (typeof pairRecord.sourceHandle !== "string" || typeof pairRecord.targetHandle !== "string") {
+        return false;
+      }
+    }
   }
   return true;
 }
@@ -60,15 +77,18 @@ export function loadTemplateLayout(serverId: string, template: string): Template
   return loadTemplateLayouts().find((item) => item.serverId === serverId && item.template === template) ?? null;
 }
 
-/** 写入（覆盖）某模板的记忆位置与视口。 */
+/** 写入（覆盖）某模板的记忆位置与视口；handles 缺省时保留已存的连接点记忆，
+ *  让拖动节点（不改变连线）的保存不清掉连线记忆。 */
 export function saveTemplateLayout(
   serverId: string,
   template: string,
   positions: NodeLayout,
   viewport?: CanvasViewport,
+  handles?: EdgeHandleMemory,
 ): void {
+  const existing = loadTemplateLayout(serverId, template);
   const items = loadTemplateLayouts().filter((item) => !(item.serverId === serverId && item.template === template));
-  items.push({ serverId, template, positions, viewport });
+  items.push({ serverId, template, positions, viewport, handles: handles ?? existing?.handles });
   persist(items);
 }
 
