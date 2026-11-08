@@ -137,6 +137,25 @@ describe("键盘路由", () => {
     fireEvent.keyDown(editor, { key: "Enter", shiftKey: true });
     expect(getText()).toBe("第一行\n");
   });
+
+  it("组合期内 ⇧⏎ 不立即换行，组合结束后补插一次换行（Issue #74）", () => {
+    const { editor, getText } = setupTyped("你好");
+    const selection = document.getSelection();
+    const node = editor.firstChild as Text;
+    selection?.collapse(node, node.data.length);
+    // 组合期内的 ⇧⏎：只记标记，让默认行为提交候选词
+    fireEvent.keyDown(editor, { key: "Enter", shiftKey: true, isComposing: true });
+    expect(getText()).toBe("你好");
+    // 组合结束（候选上屏）：补插换行
+    fireEvent.compositionEnd(editor);
+    expect(getText()).toBe("你好\n");
+  });
+
+  it("普通 compositionEnd 不补插换行（无组合期 ⇧⏎ 标记时）", () => {
+    const { editor, getText } = setupTyped("你好");
+    fireEvent.compositionEnd(editor);
+    expect(getText()).toBe("你好");
+  });
 });
 
 describe("粘贴分流", () => {

@@ -253,6 +253,9 @@ export const ComposerInput = forwardRef<ComposerInputHandle, ComposerInputProps>
     const fadeTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
     const dragging = useRef<{ startY: number; startScrollTop: number } | null>(null);
     const composing = useRef(false);
+    // 组合期内按下的 ⇧⏎（Issue #74）：第一次按键浏览器默认行为只提交候选词
+    // 不换行，用户被迫按两次——记下标记，组合结束时补插换行
+    const pendingNewline = useRef(false);
     // 本地最近一次序列化结果：外部 value 与之相同 = 自己编辑的回声，跳过重建
     const localText = useRef("");
     const [thumbVisible, setThumbVisible] = useState(false);
@@ -460,6 +463,10 @@ export const ComposerInput = forwardRef<ComposerInputHandle, ComposerInputProps>
         event.preventDefault();
         insertTextAtCaret("\n");
         sync();
+      } else if (event.key === "Enter" && event.shiftKey) {
+        // 组合期内：不拦截，让浏览器默认行为提交候选词，组合结束后补插换行
+        //（Issue #74：否则中文输入法下第一次 ⇧⏎ 只上屏不换行）
+        pendingNewline.current = true;
       }
     };
 
@@ -684,6 +691,11 @@ export const ComposerInput = forwardRef<ComposerInputHandle, ComposerInputProps>
           onCompositionEnd={() => {
             composing.current = false;
             chipifyTokenBeforeCaret();
+            // 组合期内按过 ⇧⏎ → 候选提交后补插换行（Issue #74）
+            if (pendingNewline.current) {
+              pendingNewline.current = false;
+              insertTextAtCaret("\n");
+            }
             sync();
             emitSlashToken();
           }}

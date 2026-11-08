@@ -430,7 +430,9 @@ const fixtureTemplates = fx.kind === "on" ? (Array.isArray(fx.data.templates) ? 
         setSkillActive((index) => moveSkillActive(index, -1, filteredSkillItems.length));
         return;
       }
-      if (event.key === "Enter" || event.key === "Tab") {
+      // ⇧⏎ 不当选候选：放行给换行分支（Issue #74，此前 Shift+Enter 会被
+      // 当成"选中候选"插入技能标签或不产生任何效果）
+      if (event.key === "Tab" || (event.key === "Enter" && !event.shiftKey)) {
         event.preventDefault();
         const item = filteredSkillItems[skillActive];
         if (item) {
