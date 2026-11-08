@@ -3,12 +3,47 @@
 // 里出现第一个 mermaid 块才拉取。主题跟随皮肤（terminal / phantom 暗 → dark，
 // paper 亮 → neutral），皮肤切换即时重渲染。解析失败回退原文代码块 + 行内错
 // 误提示（模型生成的图定义不保证合法）。
+//
+// 渲染容器必须是下面的视口外宿主（getRenderHost）：mermaid.render 不传容器时，
+// 会把装着整张图的临时 div 直接挂到 document.body 末尾、以普通文档流参与布局，
+// 渲染期间（解析 + 布局 + 绘制，几十上百毫秒）把 body 顶出页面级原生滚动条。
+// 流式输出时围栏内容每个增量 chunk 都在长、每个 chunk 触发一次渲染，滚动条反
+// 复出现 / 消失改变视口宽度，整页疯狂横抖（2026-11-09 用户录屏，Issue #86）；
+// 切走会话仍抖——隐藏实例的订阅还在流式驱动 render，body 上的临时 div 不受
+// display:none 影响。传容器后临时 div 落在宿主里、渲染完由 mermaid 自己移除，
+// 文档滚动完全不受渲染过程影响。
 
 import { useEffect, useId, useState } from "react";
 
 import { useUiStore } from "../stores/ui";
 import { HorizontalScroll } from "./HorizontalScroll";
 import styles from "./MermaidDiagram.module.css";
+
+/** mermaid 渲染宿主（模块级单例，所有实例共用，即 mermaid.render 的第三参
+    容器）。为什么不放在组件树里：会话页是多实例常驻架构，隐藏实例
+    （display:none）的子树不参与布局，mermaid 收尾用 getBBox 量 SVG 尺寸会量
+    出 0，产出坏 viewBox 的图；挂在 body 的 fixed 定位元素永远有布局，量得准。
+    为什么不占布局：fixed 定位不参与文档滚动溢出，0×0 + overflow hidden 保证
+    渲染中的临时内容零占位、零绘制、零滚动条。多实例共用一份是安全的：mermaid
+    内部把 render 调用串行排队，同一时刻只有一个渲染在宿主里，且每个渲染开头
+    会清空宿主、结尾移除自己的临时 div。 */
+let renderHost: HTMLDivElement | null = null;
+const getRenderHost = (): HTMLDivElement => {
+  if (!renderHost) {
+    renderHost = document.createElement("div");
+    renderHost.setAttribute("aria-hidden", "true");
+    const style = renderHost.style;
+    style.position = "fixed";
+    style.top = "0";
+    style.left = "0";
+    style.width = "0";
+    style.height = "0";
+    style.overflow = "hidden";
+    style.pointerEvents = "none";
+    document.body.appendChild(renderHost);
+  }
+  return renderHost;
+};
 
 export function MermaidDiagram({ code }: { code: string }) {
   const skin = useUiStore((s) => s.skin);
@@ -34,7 +69,7 @@ export function MermaidDiagram({ code }: { code: string }) {
           // 关掉后错误以 reject 抛出，走本组件的回退分支（错误提示 + 原文代码）
           suppressErrorRendering: true,
         });
-        return mermaid.default.render(`mermaid${domId}`, code);
+        return mermaid.default.render(`mermaid${domId}`, code, getRenderHost());
       })
       .then((rendered) => {
         if (!cancelled && rendered) {
