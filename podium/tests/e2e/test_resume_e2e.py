@@ -53,14 +53,19 @@ RESUME_PIPELINE = {
     ],
 }
 
-# The asking step is not at the entry: on resume, the "previous step output" takes the source job's output of the rule that entered it
+# The asking step is not at the entry: on resume it reads prep's auto response artifact
+# (written in the previous link turn, inherited along the continuation chain)
 ASK_PIPELINE = {
     "name": "ask-pipeline",
     "entry": "prep",
     "on_abnormal_exit": "resume",
     "steps": {
         "prep": {"provider": "fake", "config": "先准备"},
-        "ask": {"provider": "fake", "config": "问清楚再做事"},
+        "ask": {
+            "provider": "fake",
+            "config": "问清楚再做事",
+            "extra_inputs": ["prep.response"],
+        },
         "next": {"provider": "fake", "config": "继续做事"},
     },
     "transitions": [
@@ -400,9 +405,9 @@ async def test_resume_after_failure(podium_config, tmp_path) -> None:
         assert detail2["resumed_from"] == turn_id
         jobs = await get_jobs(pod, session_id, turn2)
         assert [j["step_id"] for j in jobs] == ["ask", "next"]
-        # The disconnected step is the entry step: there is no source job, and the "previous step output" section is omitted entirely
+        # The disconnected step is the entry step: it declares no inputs, and the 输入信息 section is omitted entirely
         prompt = read_prompt(prompt_dir, "ask")
-        assert "上一步骤输出" not in prompt
+        assert "输入信息" not in prompt
         assert "用户输入" in prompt
         assert "再来一次" in prompt
 
@@ -553,9 +558,9 @@ async def test_resume_terminate_does_not_carry_question_output(podium_config, tm
         detail2 = await wait_turn_terminal(pod, session_id, turn2)
         assert detail2["status"] == "completed"
         assert detail2["resumed_from"] == turn_id
-        # The prompt the asking step receives in round 2: the source is prep's output, not the question text
+        # The prompt the asking step receives in round 2: the input is prep's auto response artifact, not the question text
         prompt = read_prompt(prompt_dir, "ask")
-        assert "上一步骤输出" in prompt
+        assert "## prep.response" in prompt
         assert "准备完成" in prompt
         assert "PostgreSQL 还是 MySQL" not in prompt
         assert "用 PostgreSQL" in prompt
@@ -677,10 +682,10 @@ async def test_template_change_blocks_resume(podium_config, tmp_path) -> None:
 
 
 @pytest.mark.asyncio
-async def test_missing_extra_key_blocks_resume(podium_config, tmp_path) -> None:
-    """A key declared by the disconnected step has no value on the resume chain -> the resume condition is not met and
-    it is treated as restart (a defensive check: it does not happen in the normal flow; the state is constructed
-    directly here)."""
+async def test_missing_extra_key_is_omitted_on_resume(podium_config, tmp_path) -> None:
+    """A key declared by the disconnected step has no value on the resume chain -> the resume still continues
+    (the former blocking guard is gone: the omit-if-missing rule made a valueless key a legal prompt), and the
+    resumed entry's prompt simply omits the key (the state is constructed directly here)."""
     script_dir = tmp_path / "orch-scripts"
     write_scripts(
         script_dir,
@@ -734,12 +739,12 @@ async def test_missing_extra_key_blocks_resume(podium_config, tmp_path) -> None:
         )
         await pod.store.update_turn(old_turn, status="failed", error_code="no_transition")
         await pod.store.update_job(old_job, status="failed", error_code="job_failed")
-        # The user's new input -> plan is not found on the chain -> treated as restart
+        # The user's new input -> plan is not found on the chain -> the continuation still starts from b
         turn_id = await publish(pod, session_id, tmp_path, "key-pipeline", text="再来一次")
         detail = await wait_turn_terminal(pod, session_id, turn_id)
-        assert detail["resumed_from"] is None
+        assert detail["resumed_from"] == old_turn
         jobs = await get_jobs(pod, session_id, turn_id)
-        assert [j["step_id"] for j in jobs] == ["a", "b", "c"]
+        assert [j["step_id"] for j in jobs] == ["b", "c"]
 
 
 # ---- Loop budgets accumulating across the resume chain ----

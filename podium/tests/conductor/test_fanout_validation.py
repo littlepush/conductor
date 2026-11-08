@@ -393,8 +393,10 @@ def test_delete_semantics_upgrade_allows_fixed_branch_read() -> None:
     validate_template(valid_fanout_body())
 
 
-def test_conditional_branch_artifact_read_still_rejected() -> None:
-    """Reading an artifact of a conditionally activated branch is still rejected (the read guarantee must not be broken by conditional activation)."""
+def test_conditional_branch_artifact_read_is_legal() -> None:
+    """Reading an artifact of a conditionally activated branch passes (the former must-pass
+    rejection is gone — the omit-if-missing rule made a valueless key a legal prompt: when
+    the branch is not activated, the reader simply omits the key)."""
     body = {
         "name": "t",
         "entry": "a",
@@ -426,7 +428,7 @@ def test_conditional_branch_artifact_read_still_rejected() -> None:
             {"from": "sum", "when": {"status": "completed"}, "to": None},
         ],
     }
-    assert_rejected(body, "绕过 key")
+    validate_template(body)
 
 
 # ---- Advisory-level warnings (non-blocking) ----

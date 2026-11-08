@@ -134,6 +134,7 @@ function makeJob(overrides: Partial<Job> = {}): Job {
     created_at: "2026-11-03T10:00:00",
     wait_kind: null,
     waiting_request: null,
+  inputs: null,
     ...overrides,
   };
 }

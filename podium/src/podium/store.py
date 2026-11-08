@@ -69,6 +69,7 @@ JOB_UPDATABLE_COLUMNS = frozenset(
         "prompt_history_json",
         "wait_kind",
         "waiting_request_json",
+        "inputs_json",
     }
 )
 
@@ -919,6 +920,7 @@ class Store:
         model: str | None = None,
         wait_kind: str | None = None,
         waiting_request_json: str | None = None,
+        inputs_json: str | None = None,
     ) -> None:
         """Insert the job row (starting at pending; the prompt original text is stored as JSON, the reproduction basis).
 
@@ -929,12 +931,15 @@ class Store:
         the step config and the marker contract; the agent_question path is
         written verbatim from the baton event). model is the model the job
         spawns with (single turns; NULL for orchestration steps, Issue #21).
+        inputs_json is the input snapshot of this job's prompt assembly (which
+        keys were read / missing — the observability record of what the step
+        saw; NULL for jobs without an assembly).
         """
         await self._conn.execute(
             "INSERT INTO jobs(job_id, turn_id, session_id, kind, step_id, iteration,"
             " seq, provider, agent, workdir, conversation, thought_level, model, prompt_json,"
-            " status, created_at, wait_kind, waiting_request_json)"
-            " VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+            " status, created_at, wait_kind, waiting_request_json, inputs_json)"
+            " VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
             (
                 job_id,
                 turn_id,
@@ -954,6 +959,7 @@ class Store:
                 created_at,
                 wait_kind,
                 waiting_request_json,
+                inputs_json,
             ),
         )
         await self._commit()
@@ -1161,16 +1167,24 @@ class Store:
         update_mode: str,
         content: str,
         created_at: str,
+        consume: str = "always",
     ) -> None:
-        """Write an artifact: overwrite replaces the row; append reads the old value, joins, and writes the whole back (done by the caller)."""
+        """Write an artifact: overwrite replaces the row; append reads the old value, joins, and writes the whole back (done by the caller).
+
+        consume is the read behavior declared by the writer (always = readable
+        long-term; once = consumed by one scheduling wave). A write always
+        clears the consumption marks — a fresh value is readable again even
+        when the previous one was consumed (the slot is re-armed).
+        """
         await self._conn.execute(
             "INSERT INTO artifacts(turn_id, session_id, name, job_id, formatted,"
-            " format_json, update_mode, content, created_at)"
-            " VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)"
+            " format_json, update_mode, content, created_at, consume)"
+            " VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)"
             " ON CONFLICT(turn_id, name) DO UPDATE SET"
             " job_id = excluded.job_id, formatted = excluded.formatted,"
             " format_json = excluded.format_json, update_mode = excluded.update_mode,"
-            " content = excluded.content",
+            " content = excluded.content, consume = excluded.consume,"
+            " consumed_cohort = NULL, consumed_at = NULL",
             (
                 turn_id,
                 session_id,
@@ -1181,7 +1195,26 @@ class Store:
                 update_mode,
                 content,
                 created_at,
+                consume,
             ),
+        )
+        await self._commit()
+
+    async def mark_artifact_consumed(
+        self, turn_id: str, name: str, *, cohort: list[int], consumed_at: str
+    ) -> None:
+        """Mark a consume=once value as consumed by the reader cohort (first consumption only).
+
+        cohort is the JSON-serialized list of the activation ids alive at the
+        first read (the reading activation itself plus the pending / running
+        siblings — the parallel-wave readers). The WHERE guard keeps the
+        earliest mark: same-cohort readers racing to mark write the identical
+        value (idempotent), and a later cohort never overwrites an earlier one.
+        """
+        await self._conn.execute(
+            "UPDATE artifacts SET consumed_cohort = ?, consumed_at = ?"
+            " WHERE turn_id = ? AND name = ? AND consumed_cohort IS NULL",
+            (json.dumps(cohort), consumed_at, turn_id, name),
         )
         await self._commit()
 

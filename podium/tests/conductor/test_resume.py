@@ -23,7 +23,6 @@ from podium.conductor.jobs import JobOutcome
 from podium.conductor.resume import (
     chain_turn_ids,
     decide_resume,
-    entering_upstream_sources,
     rebuild_iterations,
     rebuild_rule_usage,
     resolve_max_resume_depth,
@@ -54,8 +53,16 @@ def make_template(**overrides) -> dict:
         "on_abnormal_exit": "resume",
         "steps": {
             "a": {"provider": "fake", "config": "做 A"},
-            "b": {"provider": "fake", "config": "做 B"},
-            "c": {"provider": "fake", "config": "做 C"},
+            "b": {
+                "provider": "fake",
+                "config": "做 B",
+                "extra_inputs": ["a.response"],
+            },
+            "c": {
+                "provider": "fake",
+                "config": "做 C",
+                "extra_inputs": ["b.response"],
+            },
         },
         "transitions": [
             {"from": "a", "when": {"status": "completed"}, "to": "b"},
@@ -431,8 +438,10 @@ async def test_decide_resume_rejects_chain_over_limit(store) -> None:
 
 
 @pytest.mark.asyncio
-async def test_decide_resume_rejects_missing_extra_key(store) -> None:
-    """A key declared by the disconnected step has no value on the chain: treated as restart (a defensive check)."""
+async def test_decide_resume_continues_with_missing_extra_key(store) -> None:
+    """A key declared by the disconnected step has no value on the chain: the resume still continues
+    (the former blocking guard is gone — the omit-if-missing rule made a valueless key a legal prompt;
+    the resumed entry's prompt simply omits the key)."""
     await make_session(store)
     template = make_template(
         steps={
@@ -444,14 +453,14 @@ async def test_decide_resume_rejects_missing_extra_key(store) -> None:
     prev = await make_turn(store, "t1", template=template)
     await add_job(store, "t1", step_id="b", status="failed")
     plan, reason = await decide_resume(store, template=template, prev_turn=prev, new_turn_id="t2")
-    assert plan is None
-    assert "plan" in reason
+    assert plan is not None, reason
+    assert plan.start_step == "b"
 
 
 @pytest.mark.asyncio
 async def test_decide_resume_plans_from_disconnected_step(store) -> None:
-    """All conditions met: resume from the disconnected step, and the "previous step output" takes the
-    output of the source job of the rule that entered it."""
+    """All conditions met: resume from the disconnected step (the step's inputs are read by the
+    engine along the chain at entry — non-consuming, so it gets back what it saw)."""
     await make_session(store)
     template = make_template()
     prev = await make_turn(store, "t1", template=template)
@@ -461,13 +470,13 @@ async def test_decide_resume_plans_from_disconnected_step(store) -> None:
     plan, reason = await decide_resume(store, template=template, prev_turn=prev, new_turn_id="t2")
     assert plan is not None
     assert plan.start_step == "b"
-    assert plan.prev_output == "A 的输出"
     assert "b" in reason
 
 
 @pytest.mark.asyncio
-async def test_decide_resume_entry_step_has_no_previous_output(store) -> None:
-    """The disconnected step happens to be the entry step: there is no source rule, and the "previous step output" section is omitted entirely."""
+async def test_decide_resume_entry_step_is_start(store) -> None:
+    """The disconnected step happens to be the entry step: the continuation starts from it directly
+    (it declares no inputs, so its prompt has no 输入信息 section — asserted in the engine tests below)."""
     await make_session(store)
     template = make_template()
     prev = await make_turn(store, "t1", template=template)
@@ -475,7 +484,6 @@ async def test_decide_resume_entry_step_has_no_previous_output(store) -> None:
     plan, _ = await decide_resume(store, template=template, prev_turn=prev, new_turn_id="t2")
     assert plan is not None
     assert plan.start_step == "a"
-    assert plan.prev_output is None
 
 
 @pytest.mark.asyncio
@@ -541,13 +549,26 @@ class FakeRunner:
 @pytest.mark.asyncio
 async def test_engine_resumes_from_disconnected_step(store) -> None:
     """The engine starts from the disconnected step: the new turn runs only the disconnected step and
-    what follows it; the "user input" is the new input and the "previous step output" is the source job's output."""
+    what follows it; the "user input" is the new input, and the step's declared input key (a.response)
+    is read non-consuming along the chain — the step gets back exactly what it saw."""
     await make_session(store)
     template = make_template()
     prev = await make_turn(store, "t1", template=template)
     job_a = await add_job(store, "t1", step_id="a", seq=1, status="completed", texts=["A 的输出"])
     await add_transition(store, "t1", from_job_id=job_a, step_id="a", matched=0, next_step_id="b")
     await add_job(store, "t1", step_id="b", seq=2, status="failed")
+    # a 完成时的自动回复产物（真实引擎在完成路径写入；手工构造的老轮次补上）
+    await store.upsert_artifact(
+        turn_id="t1",
+        session_id="cs_r",
+        name="a.response",
+        job_id=job_a,
+        formatted=False,
+        format_json=None,
+        update_mode="overwrite",
+        content="A 的输出",
+        created_at=now_ts(),
+    )
     plan, _ = await decide_resume(store, template=template, prev_turn=prev, new_turn_id="t2")
 
     await make_turn(
@@ -572,17 +593,17 @@ async def test_engine_resumes_from_disconnected_step(store) -> None:
     assert [step for step, _ in runner.prompts] == ["b", "c"]
     prompt = runner.prompts[0][1]
     assert "# 用户输入\n新的答案" in prompt
-    assert "# 上一步骤输出\nA 的输出" in prompt
-    # The path after the disconnected step advances as usual (the source job's output becomes the previous step's output)
-    assert "# 上一步骤输出\nB 的输出" in runner.prompts[1][1]
+    assert "## a.response\nA 的输出" in prompt
+    # The path after the disconnected step advances as usual (c reads b's auto response artifact)
+    assert "## b.response\nB 的输出" in runner.prompts[1][1]
     # The new turn's jobs are numbered from seq 1 again
     jobs = await store.list_jobs_by_turn("t2")
     assert [(job["step_id"], job["seq"]) for job in jobs] == [("b", 1), ("c", 2)]
 
 
 @pytest.mark.asyncio
-async def test_engine_resume_entry_step_omits_previous_output(store) -> None:
-    """The disconnected step is the entry step: the "previous step output" section is omitted entirely."""
+async def test_engine_resume_entry_step_omits_inputs_section(store) -> None:
+    """The disconnected step is the entry step: it declares no inputs, so the 输入信息 section is omitted entirely."""
     await make_session(store)
     template = make_template()
     prev = await make_turn(store, "t1", template=template)
@@ -606,7 +627,7 @@ async def test_engine_resume_entry_step_omits_previous_output(store) -> None:
         default_provider="fake",
         resume_plan=plan,
     )
-    assert "# 上一步骤输出" not in runner.prompts[0][1]
+    assert "输入信息" not in runner.prompts[0][1]
     assert "# 用户输入\n新的答案" in runner.prompts[0][1]
 
 
@@ -647,7 +668,6 @@ async def test_engine_resume_inherits_artifact_and_accumulates_append(store) -> 
     )
     plan, _ = await decide_resume(store, template=template, prev_turn=prev, new_turn_id="t2")
     assert plan is not None
-    assert plan.extra_values == {"plan": "A 的产出"}
 
     await make_turn(
         store, "t2", template=template, status="pending", error_code=None, resumed_from="t1"
@@ -695,40 +715,10 @@ async def add_activation(
 
 
 @pytest.mark.asyncio
-async def test_entering_upstream_sources_take_latest_entering_round(store) -> None:
-    """When a convergence step is entered multiple times, only the arrivals of the most recent entering
-    round are taken (the entering-boundary split); historical arrivals are not rendered again."""
-    await make_session(store)
-    await make_turn(store, "t1")
-    job1 = await add_job(store, "t1", step_id="x", seq=1, texts=["第一轮 X"])
-    job2 = await add_job(store, "t1", step_id="x", seq=2, texts=["第二轮 X"])
-    await add_activation(
-        store,
-        "t1",
-        seq=1,
-        wave_seq=1,
-        source_job_id=job1,
-        target_step_id="join",
-        state="entered",
-    )
-    await add_activation(
-        store,
-        "t1",
-        seq=2,
-        wave_seq=2,
-        source_job_id=job2,
-        target_step_id="join",
-        state="pending",
-    )
-    sources = await entering_upstream_sources(store, ["t1"], "join")
-    assert sources == [("x", "第二轮 X")]
-
-
-@pytest.mark.asyncio
 async def test_decide_resume_rebuilds_join_arrivals_from_pending_activations(store) -> None:
-    """The pending-activation recovery rendering path for a convergence step (R3): when the disconnected step
-    is a convergence step, the "previous step output" rebuilds the multi-source view from the activation
-    registry (registration order, completed arrivals)."""
+    """The pending-activation recovery path for a convergence step (R3): when the disconnected step is
+    behind a branch gap, the continuation starts from the branch-gap target (the first pending activation
+    in registration order); the join step's data comes from its declared keys, no rebuild involved."""
     await make_session(store)
     template = make_template(
         final_response={"artifact": "out"},
@@ -784,58 +774,3 @@ async def test_decide_resume_rebuilds_join_arrivals_from_pending_activations(sto
     plan, reason = await decide_resume(store, template=template, prev_turn=prev, new_turn_id="t2")
     assert plan is not None, reason
     assert plan.start_step == "plan_a"
-    # The convergence-breakpoint scenario follows the existing disconnected-step definition (plan_a's single arrival): a single source becomes prev_output
-    assert plan.prev_output == "任务书全文"
-
-
-@pytest.mark.asyncio
-async def test_entering_upstream_sources_renders_pending_join_arrivals(store) -> None:
-    """The pending-activation recovery rendering path of the convergence step itself (R3): two pending
-    activations pointing at the convergence step (same wave, one per source) rebuild the multi-source view
-    in registration order."""
-    await make_session(store)
-    template = make_template()
-    _ = template
-    await make_turn(store, "t1")
-    job_pa = await add_job(store, "t1", step_id="plan_a", texts=["PA"])
-    job_pb = await add_job(store, "t1", step_id="plan_b", texts=["PB"])
-    await store.record_transition_with_activations(
-        turn_id="t1",
-        from_job_id=job_pa,
-        step_id="plan_a",
-        matched=0,
-        detail_json="{}",
-        next_step_id="judge",
-        created_at=now_ts(),
-        activations=[
-            {
-                "seq": 1,
-                "wave_seq": 1,
-                "source_job_id": job_pa,
-                "target_step_id": "judge",
-                "state": "pending",
-                "created_at": now_ts(),
-            }
-        ],
-    )
-    await store.record_transition_with_activations(
-        turn_id="t1",
-        from_job_id=job_pb,
-        step_id="plan_b",
-        matched=0,
-        detail_json="{}",
-        next_step_id="judge",
-        created_at=now_ts(),
-        activations=[
-            {
-                "seq": 2,
-                "wave_seq": 1,
-                "source_job_id": job_pb,
-                "target_step_id": "judge",
-                "state": "pending",
-                "created_at": now_ts(),
-            }
-        ],
-    )
-    sources = await entering_upstream_sources(store, ["t1"], "judge")
-    assert sources == [("plan_a", "PA"), ("plan_b", "PB")]

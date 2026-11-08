@@ -166,3 +166,29 @@
   white-space: pre-wrap;
   word-break: break-word;
 }
+
+/* 声明等待的输入快照块（进入等待时读到的 key 与值） */
+.inputBlock {
+  border: 1px solid rgb(255 255 255 / 8%);
+  border-radius: 8px;
+  padding: 10px 12px;
+  margin-top: 10px;
+  background: rgb(255 255 255 / 3%);
+}
+
+.inputName {
+  font-size: 11px;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  opacity: 0.55;
+  margin-bottom: 4px;
+}
+
+.inputContent {
+  font-size: 12.5px;
+  line-height: 1.55;
+  white-space: pre-wrap;
+  word-break: break-word;
+  max-height: 180px;
+  overflow-y: auto;
+}

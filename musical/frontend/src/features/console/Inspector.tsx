@@ -191,7 +191,11 @@ function JobList({ entry, serverId, sessionId }: { entry: TurnTimeline; serverId
             type="button"
             className={styles.jobRow}
             onClick={() => requestLocate(serverId, sessionId, "job", job.job_id)}
-            title="Locate in timeline"
+            title={
+              job.inputs?.length
+                ? `${job.inputs.map((input) => `${input.name}:${input.present ? "read" : "missing"}`).join(" · ")} — locate in timeline`
+                : "Locate in timeline"
+            }
           >
             <span className={styles.jobOrdinal}>#{index + 1}</span>
             <span className={styles.jobName}>
@@ -225,7 +229,11 @@ function ArtifactList({ entry, serverId, sessionId }: { entry: TurnTimeline; ser
                 <Icon name="database" size={11} />
               </span>
               <span className={styles.artifactName}>{artifact.name}</span>
-              <span className={styles.artifactMode}>{artifact.update_mode}</span>
+              <span className={styles.artifactMode}>
+                {artifact.update_mode}
+                {artifact.consume === "once" ? " · once" : ""}
+                {artifact.consumed_at ? " · consumed" : ""}
+              </span>
               <span className={styles.artifactSize}>
                 {size > 0 ? (size >= 1024 ? `${(size / 1024).toFixed(1)} KB` : `${size} B`) : "pending"}
               </span>

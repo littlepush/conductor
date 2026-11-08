@@ -48,7 +48,7 @@ from pathlib import Path
 
 import aiosqlite
 
-SCHEMA_VERSION = 16
+SCHEMA_VERSION = 17
 
 _SCHEMA_SQL = """
 CREATE TABLE IF NOT EXISTS meta (
@@ -163,7 +163,10 @@ CREATE TABLE IF NOT EXISTS jobs (
     -- kind / title / description / options; written while waiting, cleared when resolved)
     waiting_request_json TEXT,
     -- schema v7: the model the job spawns with (single turns; NULL for orchestration steps until the step-level model lands, Issue #21)
-    model               TEXT
+    model               TEXT,
+    -- schema v17: the input snapshot of this job's prompt assembly (which keys were
+    -- read / missing; JSON list) — the observability record of "what did this step see"
+    inputs_json        TEXT
 );
 CREATE INDEX IF NOT EXISTS idx_jobs_turn ON jobs(turn_id, seq);
 
@@ -178,6 +181,9 @@ CREATE TABLE IF NOT EXISTS artifacts (
     update_mode TEXT NOT NULL DEFAULT 'overwrite',
     content     TEXT NOT NULL,
     created_at  TEXT NOT NULL,
+    consume          TEXT NOT NULL DEFAULT 'always',
+    consumed_cohort  TEXT,
+    consumed_at      TEXT,
     UNIQUE (turn_id, name)
 );
 
@@ -476,6 +482,9 @@ CREATE TABLE IF NOT EXISTS artifacts (
     update_mode TEXT NOT NULL DEFAULT 'overwrite',
     content     TEXT NOT NULL,
     created_at  TEXT NOT NULL,
+    consume          TEXT NOT NULL DEFAULT 'always',
+    consumed_cohort  TEXT,
+    consumed_at      TEXT,
     UNIQUE (turn_id, name)
 );
 
@@ -724,6 +733,20 @@ class Database:
                 except BaseException:
                     await conn.rollback()
                     raise
+        if version is not None and version < 17:
+            # v16 -> v17: 模板数据流升级——步骤间数据统一走命名产物 + 按批消费。
+            # 1) artifacts 三列：consume（写入方声明的读取行为，always/once）、
+            #    consumed_cohort / consumed_at（消费标记：首次读取时刻存活的激活 id 清单，
+            #    标记而不删除，行与内容留作审计；新写入由 upsert 清空标记）。存量行按缺省
+            #    always（长期可读，行为不变）。
+            # 2) jobs.inputs_json：本次装配读到了哪些 key / 哪些缺失（可观测性记录）。
+            # 均为可空 / 带缺省加列，逐列先查存在性：中途失败留下的半成品列下次启动跳过（幂等）。
+            await self._add_column_if_missing(
+                "artifacts", "consume", "TEXT NOT NULL DEFAULT 'always'"
+            )
+            await self._add_column_if_missing("artifacts", "consumed_cohort", "TEXT")
+            await self._add_column_if_missing("artifacts", "consumed_at", "TEXT")
+            await self._add_column_if_missing("jobs", "inputs_json", "TEXT")
         await conn.execute(
             "INSERT INTO meta(key, value) VALUES ('schema_version', ?)"
             " ON CONFLICT(key) DO UPDATE SET value = excluded.value",

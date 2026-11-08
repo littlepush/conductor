@@ -118,6 +118,8 @@ export interface WaitingRequest {
   description: string;
   options: string[];
   questions?: RequestQuestion[];
+  /** 声明等待的输入快照（进入等待时读到的 key 与值，人工确认时直接看到） */
+  inputs?: { name: string; content: string }[];
 }
 
 /** job 条目（api.md §4.2c；列表与 WS job 帧同源）。 */
@@ -145,6 +147,8 @@ export interface Job {
   created_at: string;
   wait_kind: "declared" | "agent_question" | null;
   waiting_request: WaitingRequest | null;
+  /** 本次装配读到的输入快照（哪些 key 读到 / 缺失；无装配的 job 为 null） */
+  inputs: { name: string; present: boolean }[] | null;
 }
 
 /** 产物条目（api.md §4.2c）。 */
@@ -156,6 +160,8 @@ export interface Artifact {
   formatted: boolean;
   format: unknown;
   update_mode: string;
+  consume: string;
+  consumed_at?: string;
   content: string;
   created_at: string;
 }

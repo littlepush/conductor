@@ -131,14 +131,14 @@ async def test_compete_fanout_e2e(podium_config, tmp_path) -> None:
             ("judge", 1, "entered"),
             ("judge", 1, "entered"),
         ]
-        # judge's prompt (queried directly from the store): the two-source second section "上游步骤输出"
+        # judge's prompt (queried directly from the store): the 输入信息 section with both declared keys
         judge_row = await pod.store.get_job(
             [j for j in jobs if j["kind"] == "step" and j["step_id"] == "judge"][0]["job_id"]
         )
         judge_prompt = job_prompt_text(judge_row)
-        assert "# 上游步骤输出" in judge_prompt
-        assert "## plan_a\n方案 A 全文" in judge_prompt
-        assert "## plan_b\n方案 B 全文" in judge_prompt
+        assert "# 输入信息" in judge_prompt
+        assert "## proposal_a\n方案 A 全文" in judge_prompt
+        assert "## proposal_b\n方案 B 全文" in judge_prompt
 
 
 # ---- §4.2.7 tag routing ----
@@ -153,11 +153,20 @@ def tag_dispatch_template(always_variant: bool = False) -> dict:
                 {"name": "result", "format": {"type": "object", "fields": ["summary", "tags[]"]}}
             ],
         },
-        "risk_check": {"provider": "fake", "config": "风险排查"},
-        "compliance_review": {"provider": "fake", "config": "合规审查"},
+        "risk_check": {
+            "provider": "fake",
+            "config": "风险排查",
+            "outputs": [{"name": "risk-out", "format": "origin"}],
+        },
+        "compliance_review": {
+            "provider": "fake",
+            "config": "合规审查",
+            "outputs": [{"name": "comp-out", "format": "origin"}],
+        },
         "summarize": {
             "provider": "fake",
             "config": "汇总输出最终建议",
+            "extra_inputs": ["analyze.response", "risk-out", "comp-out"],
             "outputs": [{"name": "final", "format": "origin"}],
         },
     }
@@ -251,9 +260,9 @@ async def test_tag_dispatch_both_tags(podium_config, tmp_path) -> None:
         ("summarize", 1),
     ]
     summarize_prompt = prompts["summarize"]
-    assert "# 上游步骤输出" in summarize_prompt
-    assert "## risk_check\n风险报告" in summarize_prompt
-    assert "## compliance_review\n合规结论" in summarize_prompt
+    assert "# 输入信息" in summarize_prompt
+    assert "## risk-out\n风险报告" in summarize_prompt
+    assert "## comp-out\n合规结论" in summarize_prompt
 
 
 @pytest.mark.asyncio
@@ -267,8 +276,8 @@ async def test_tag_dispatch_single_tag(podium_config, tmp_path) -> None:
         ("summarize", 1),
     ]
     summarize_prompt = prompts["summarize"]
-    assert "# 上一步骤输出\n风险报告" in summarize_prompt
-    assert "上游步骤输出" not in summarize_prompt
+    assert "## risk-out\n风险报告" in summarize_prompt
+    assert "comp-out" not in summarize_prompt
 
 
 @pytest.mark.asyncio
@@ -322,7 +331,8 @@ FOUR_PARTY_FANOUT = {
         },
         "clara": {
             "provider": "fake",
-            "config": "「上游步骤输出」是两方审查意见，请仲裁并输出最终结论。",
+            "extra_inputs": ["faker_review.response", "dalaran_review.response"],
+            "config": "「输入信息」是两方审查意见，请仲裁并输出最终结论。",
             "outputs": [{"name": "verdict_report", "format": "origin"}],
         },
     },
@@ -372,8 +382,8 @@ async def test_four_party_fanout_rewrite(podium_config, tmp_path) -> None:
         ]
         clara_row = await pod.store.get_job(jobs[3]["job_id"])
         clara_prompt = job_prompt_text(clara_row)
-        assert "## faker_review\n可行性意见" in clara_prompt
-        assert "## dalaran_review\n严谨性意见" in clara_prompt
+        assert "## faker_review.response\n可行性意见" in clara_prompt
+        assert "## dalaran_review.response\n严谨性意见" in clara_prompt
 
 
 # ---- T3 parallelism (§8.4 items 1 / 2 / 10: overlapping true-concurrency intervals) ----
@@ -456,5 +466,5 @@ async def test_compete_parallel_branches_overlap(podium_config, tmp_path) -> Non
         # judge renders both sources (under parallelism the subsection order = the completion-evaluation order, nondeterministic)
         judge_row = await pod.store.get_job(by_step["judge"]["job_id"])
         judge_prompt = job_prompt_text(judge_row)
-        assert "## plan_a\n方案 A 全文" in judge_prompt
-        assert "## plan_b\n方案 B 全文" in judge_prompt
+        assert "## proposal_a\n方案 A 全文" in judge_prompt
+        assert "## proposal_b\n方案 B 全文" in judge_prompt

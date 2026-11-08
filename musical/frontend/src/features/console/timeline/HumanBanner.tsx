@@ -178,6 +178,14 @@ function HumanBannerInner({
         </span>
       </div>
       {request?.title && <div className={styles.title}>{request.title}</div>}
+      {/* 声明等待的输入快照：进入等待时读到的 key 与值（如待确认的审查意见），
+          人工不用翻消息流就能看到要确认的内容 */}
+      {request?.inputs?.map((input) => (
+        <div key={input.name} className={styles.inputBlock}>
+          <div className={styles.inputName}>{input.name}</div>
+          <div className={styles.inputContent}>{input.content}</div>
+        </div>
+      ))}
 
       {isMulti ? (
         <>

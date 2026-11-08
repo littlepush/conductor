@@ -46,10 +46,9 @@ from __future__ import annotations
 
 import json
 import logging
-from dataclasses import dataclass, field
+from dataclasses import dataclass
 from typing import Any
 
-from podium.conductor import artifacts as artifacts_mod
 from podium.conductor.turn_exit import ABNORMAL_EXIT_HUMAN_REQUEST, classify_turn_exit
 
 logger = logging.getLogger("podium.resume")
@@ -86,24 +85,21 @@ def resolve_max_resume_depth(template: dict) -> int:
 
 @dataclass
 class ResumePlan:
-    """The continuation plan: from which step the new turn starts, and what the "previous step output" section is.
+    """The continuation plan: from which step the new turn starts.
 
     Artifacts and loop budgets do not travel with the plan — the engine reads
     them on the fly along the continuation chain, and the chain's composition
     is decided by `turns.resumed_from` (`chain_turn_ids`), so the plan and the
     actual reads cannot diverge.
+
+    The broken step's inputs are not rebuilt here either: the engine's
+    continuation start entry reads the declared keys non-consuming (the step
+    gets back exactly what it saw in the previous link turn, including values
+    it consumed back then).
     """
 
     start_step: str
-    prev_output: str | None = None
     reason: str = ""
-    extra_values: dict[str, str] = field(default_factory=dict)
-    # The multi-source "previous step output" of a join broken point (T2 split, §4.4 #21): the arrival
-    # source list rebuilt from the activation registrations (source step name,
-    # full output text), containing only completed arrivals; when the length is
-    # exactly 1, prev_output is used instead (the single-source current format),
-    # and when it is empty, the whole section is omitted
-    upstream_sources: list[tuple[str, str]] = field(default_factory=list)
 
 
 async def chain_turn_ids(store, turn_id: str) -> list[str]:
@@ -271,89 +267,6 @@ async def find_disconnected_step(
     return step_id
 
 
-async def missing_extra_keys(store, chain: list[str], template: dict, step_id: str) -> list[str]:
-    """Among the artifact keys declared by the broken step, the ones that have no value on the continuation chain.
-
-    The static validation guarantees the "must-pass" (the writer step is on the
-    must-pass path), and the guarantee still holds in a continuation scenario
-    (the template structure is unchanged and the writer is within this
-    template; only the actual execution happened in an earlier turn on the
-    chain). This is a runtime defensive check: when a declared key indeed has
-    no value on the chain, the continuation conditions are not met and it is
-    handled as restart.
-    """
-    step = (template.get("steps") or {}).get(step_id) or {}
-    missing: list[str] = []
-    for key in step.get("extra_inputs") or []:
-        if await artifacts_mod.read_artifact_chain(store, chain, str(key)) is None:
-            missing.append(str(key))
-    return missing
-
-
-async def entering_upstream_sources(store, chain: list[str], step_id: str) -> list[tuple[str, str]]:
-    """The arrival source list entering the broken step (the multi-source "previous step output" rebuild, §4.4 #21).
-
-    Find the activation registrations pointing at the broken step on the
-    continuation chain (voided ignored), and take the most recent round of
-    entries at the entry boundary (within the same turn, take the group of
-    activations with the largest wave_seq — when a join step enters multiple
-    times, historical arrivals are not rendered again); only the completed
-    arrivals of the source jobs' final outputs are kept (failed / cancelled
-    arrivals are not rendered, consistent with the runtime reading). The source
-    step name takes the job row's step_id. When the most recent round of
-    arrivals are all failed / cancelled, it closes with an empty list (not
-    penetrating to an earlier turn — earlier entry rounds are history, not part
-    of this entry's input); when there are no pointing rows at all on the
-    chain, fall back to the transition audit (old data from before T1 has no
-    activation registration rows); when still nothing, return the empty list —
-    the whole section is omitted.
-    """
-    sources: list[tuple[str, str]] = []
-    saw_pointing = False
-    for turn_id in chain:
-        rows = await store.list_job_activations_by_turn(turn_id)
-        pointing = [
-            row
-            for row in rows
-            if row.get("target_step_id") == step_id and row.get("state") != "voided"
-        ]
-        if not pointing:
-            continue
-        saw_pointing = True
-        latest_wave = max(row["wave_seq"] for row in pointing)
-        batch = [row for row in pointing if row["wave_seq"] == latest_wave]
-        for row in batch:
-            job_id = row.get("source_job_id")
-            if not job_id:
-                continue
-            job = await store.get_job(str(job_id))
-            if job is None or job.get("status") != "completed":
-                continue
-            text = await store.get_job_response_text(turn_id, str(job_id))
-            if text is not None:
-                sources.append((str(job.get("step_id") or ""), text))
-        # Only take the most recent turn with pointing rows (do not penetrate
-        # to an earlier turn — historical entry rounds are not part of this entry's input)
-        break
-    if saw_pointing:
-        # The most recent round of entry arrivals are all failed / cancelled: the section is not rendered
-        return sources
-    # Fallback (old data from before T1 has no activation registration rows): take the output of the
-    # source job that "turned to the broken step" from the transition audit, single source
-    for turn_id in chain:
-        rows = await store.list_job_transitions_by_turn(turn_id)
-        for row in reversed(rows):
-            if row.get("next_step_id") != step_id:
-                continue
-            job_id = row.get("from_job_id")
-            if not job_id:
-                continue
-            text = await store.get_job_response_text(turn_id, str(job_id))
-            if text is not None:
-                return [("", text)]
-    return []
-
-
 async def decide_resume(
     store,
     *,
@@ -372,8 +285,11 @@ async def decide_resume(
     2. the most recent turn in the session ended abnormally;
     3. a broken step exists (goal not reached and still has outgoing transitions);
     4. the template snapshot is fully identical to the previous link turn;
-    5. the continuation chain length has not exceeded the cap;
-    6. the artifact keys declared by the broken step all have values on the chain (a defensive check).
+    5. the continuation chain length has not exceeded the cap.
+
+    The former "the artifact keys declared by the broken step all have values"
+    guard is gone: since the omit-if-missing rule, a key without a value is a
+    legal prompt (a first run / rework entry), not a broken continuation.
     """
     if resolve_on_abnormal_exit(template) != ON_ABNORMAL_EXIT_RESUME:
         return None, "模板没有声明 on_abnormal_exit=resume"
@@ -392,30 +308,6 @@ async def decide_resume(
     step_id = await find_disconnected_step(store, prev_turn, template, exit_kind)
     if step_id is None:
         return None, "上一环 turn 没有可接续的断开步骤"
-    missing = await missing_extra_keys(store, chain, template, step_id)
-    if missing:
-        return None, f"断开步骤声明的产物 {', '.join(missing)} 在接续链上没有值"
-    upstream_sources = await entering_upstream_sources(store, chain, step_id)
-    if len(upstream_sources) == 1:
-        prev_output: str | None = upstream_sources[0][1]
-        upstream_sources = []
-    else:
-        prev_output = None
-    extra_values: dict[str, str] = {}
-    step = (template.get("steps") or {}).get(step_id) or {}
-    for key in step.get("extra_inputs") or []:
-        content = await artifacts_mod.read_artifact_chain(store, chain, str(key))
-        if content is not None:
-            extra_values[str(key)] = content
     reason = f"从断开步骤 {step_id} 接续（上一环 turn {prev_turn['turn_id']}）"
     logger.info("turn %s decided as continuation: %s", new_turn_id, reason)
-    return (
-        ResumePlan(
-            start_step=step_id,
-            prev_output=prev_output,
-            reason=reason,
-            extra_values=extra_values,
-            upstream_sources=upstream_sources,
-        ),
-        reason,
-    )
+    return ResumePlan(start_step=step_id, reason=reason), reason

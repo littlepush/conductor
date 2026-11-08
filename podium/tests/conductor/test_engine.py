@@ -26,6 +26,7 @@ import pytest
 import pytest_asyncio
 
 from podium.bus import Bus
+from podium.conductor.artifacts import write_artifact
 from podium.conductor.engine import SUBMIT_MISSING_HINT, Engine, OrchestrationHandle, merge_usage
 from podium.conductor.jobs import JobOutcome
 from podium.conductor.renderer import environment_hint_block
@@ -293,9 +294,13 @@ async def test_linear_flow_completes_with_default_response(store) -> None:
         ("a", 1, "completed"),
         ("b", 2, "completed"),
     ]
-    # Four-section assembly: the entry step has no "previous step output" section; step b's section carries a's output
+    # Three-section assembly: the entry step has no 输入信息 section; b declares no
+    # inputs either (no implicit previous-output section since the dataflow upgrade) —
+    # a's output lives in the auto response artifact (a.response), readable when declared
     assert runner.executions[0]["prompt"] == ("# 用户输入\n用户输入\n\n# 你要做的事情\n做 A")
-    assert "# 上一步骤输出\nA 的输出" in runner.executions[1]["prompt"]
+    assert runner.executions[1]["prompt"] == ("# 用户输入\n用户输入\n\n# 你要做的事情\n做 B")
+    auto = await store.get_artifact(turn_id, "a.response")
+    assert auto is not None and auto["content"] == "A 的输出" and auto["consume"] == "always"
     # Transition auditing: one row per job terminal state (query the audit table directly)
     async with store._conn.execute(  # noqa: SLF001 - test direct access to the audit table
         "SELECT step_id, matched, next_step_id FROM job_transitions WHERE turn_id = ? ORDER BY id",
@@ -331,6 +336,7 @@ async def test_marker_condition_routes(store) -> None:
             "fix": {
                 "provider": "fake",
                 "config": "修复",
+                "extra_inputs": ["review.response"],
                 "outputs": [
                     {"name": "verdict", "format": {"type": "enum", "values": ["通过", "需修改"]}}
                 ],
@@ -363,9 +369,10 @@ async def test_marker_condition_routes(store) -> None:
     ]
     # Both steps write the entry named verdict (overwrite): the last write wins; the routing is proven
     # by the job sequence (review -> fix -> final) and the fix step reads the review output
+    # via the auto response artifact (review.response)
     artifact = await store.get_artifact(turn_id, "verdict")
     assert json.loads(artifact["content"]) == "通过"
-    assert "# 上一步骤输出\n审阅意见" in runner.executions[2]["prompt"]
+    assert "# 输入信息\n## review.response\n审阅意见" in runner.executions[2]["prompt"]
 
 
 @pytest.mark.asyncio
@@ -987,7 +994,7 @@ async def test_artifact_overwrite_and_extra_inputs(store) -> None:
     # Step c's fourth section injects the full plan text (the ## plan subheading + the full content);
     # the executions sequence is a, b, c (executions[2] is c)
     c_prompt = runner.executions[2]["prompt"]
-    assert "# 额外补充的信息\n## plan\n方案全文 PLAN" in c_prompt
+    assert "# 输入信息\n## plan\n方案全文 PLAN" in c_prompt
 
 
 @pytest.mark.asyncio
@@ -1189,8 +1196,9 @@ async def test_final_response_from_artifact(store) -> None:
 
 
 @pytest.mark.asyncio
-async def test_missing_extra_input_is_defensive_failure(store) -> None:
-    """extra_inputs referencing a nonexistent key (the defensive path bypassing static validation) -> artifact_missing."""
+async def test_missing_extra_input_is_omitted(store) -> None:
+    """A declared key without a value (a first run / rework entry) is omitted from the prompt entirely;
+    the job's inputs_json records the missing key (the observability record)."""
     turn_id = new_turn_id()
     await make_turn(store, "cs_e", turn_id)
     runner = FakeRunner(store)
@@ -1208,8 +1216,10 @@ async def test_missing_extra_input_is_defensive_failure(store) -> None:
         default_provider="fake",
     )
     row = await store.get_turn(turn_id)
-    assert row["status"] == "failed"
-    assert row["error_code"] == "artifact_missing"
+    assert row["status"] == "completed"
+    job = (await store.list_jobs_by_turn(turn_id))[0]
+    assert "输入信息" not in job["prompt_json"]
+    assert json.loads(job["inputs_json"]) == [{"name": "ghost", "present": False}]
 
 
 @pytest.mark.asyncio
@@ -1631,3 +1641,202 @@ def test_orchestration_handle_defaults() -> None:
     assert handle.user_cancel_requested is False
     assert handle.deadline_exceeded is False
     assert handle.contexts == []
+
+
+# ---- The consume=once golden loop (design doc §6) ----
+
+
+@pytest.mark.asyncio
+async def test_consume_once_serial_loop_freshness(store) -> None:
+    """The eight-hop golden loop: design→review→design→review→human_confirm→design→review→design→review→null.
+
+    review-opinion and human-note are both consume=once entries:
+    - design(1): the 输入信息 section is omitted entirely (neither key has a value)
+    - design(2): only review-opinion v1 (the first read marks the reader cohort)
+    - design(3): only human-note (review-opinion v2 was consumed by the human
+      banner's snapshot read — the value shown to the confirming human is delivered)
+    - design(4): only review-opinion v3 (review(3)'s rewrite re-armed the slot)
+    """
+    turn_id = new_turn_id()
+    await make_turn(store, "cs_e", turn_id)
+    runner = FakeRunner(store)
+    engine = Engine(store=store, bus=Bus(), runner=runner, manager=None)
+    runner.on_submit = engine.resolve_output_submit
+    template = make_template(
+        entry="design",
+        steps={
+            "design": {
+                "provider": "fake",
+                "config": "设计",
+                "extra_inputs": ["review-opinion", "human-note"],
+            },
+            "review": {
+                "provider": "fake",
+                "config": "评审",
+                "extra_inputs": ["design.response"],
+                "outputs": [
+                    {
+                        "name": "review-result",
+                        "format": {"type": "enum", "values": ["通过", "需修改", "需人工确认"]},
+                    },
+                    {"name": "review-opinion", "format": "origin", "consume": "once"},
+                ],
+            },
+            "human_confirm": {
+                "type": "human",
+                "config": "请人工确认",
+                "extra_inputs": ["review-opinion"],
+                "outputs": [
+                    {
+                        "name": "human-verdict",
+                        "format": {"type": "enum", "values": ["打回", "认可"]},
+                    },
+                    {"name": "human-note", "format": "origin", "consume": "once"},
+                ],
+            },
+        },
+        transitions=[
+            {"from": "design", "when": {"status": "completed"}, "to": "review", "max_loops": 5},
+            {
+                "from": "review",
+                "when": {"output.review-result": "需修改"},
+                "to": "design",
+                "max_loops": 5,
+            },
+            {
+                "from": "review",
+                "when": {"output.review-result": "需人工确认"},
+                "to": "human_confirm",
+            },
+            {"from": "review", "when": {"output.review-result": "通过"}, "to": None},
+            {"from": "human_confirm", "when": {"output.human-verdict": "打回"}, "to": "design"},
+            {"from": "human_confirm", "when": {"output.human-verdict": "认可"}, "to": None},
+        ],
+    )
+    runner.script(
+        "step",
+        "design",
+        (["design 产出 1"], "completed"),
+        (["design 产出 2"], "completed"),
+        (["design 产出 3"], "completed"),
+        (["design 产出 4"], "completed"),
+    )
+    runner.script(
+        "step",
+        "review",
+        (["意见 v1：需修改"], "completed"),
+        (["意见 v2：需人工确认"], "completed"),
+        (["意见 v3：需修改"], "completed"),
+        (["终审意见：通过"], "completed"),
+    )
+    # review 的 formatter 槽逐轮提交不同的枚举值（每轮 spec 自带 submit）
+    runner.script(
+        "formatter",
+        "review__formatter",
+        {"submit": "需修改"},
+        {"submit": "需人工确认"},
+        {"submit": "需修改"},
+        {"submit": "通过"},
+    )
+    task = asyncio.get_running_loop().create_task(
+        engine.run_turn(
+            turn_id=turn_id,
+            session_id="cs_e",
+            template=template,
+            workdir="/tmp/x",
+            prompt_blocks=[{"type": "text", "text": "做一个方案"}],
+            default_provider="fake",
+        )
+    )
+    # 等待 human_confirm 进入等待
+    for _ in range(200):
+        job = await store.get_waiting_human_job(turn_id)
+        if job is not None:
+            break
+        await asyncio.sleep(0.01)
+    else:
+        raise AssertionError("the human job did not enter waiting_human")
+    # 横幅输入快照：v2 在进入等待时被消费式读取
+    banner = json.loads(job["waiting_request_json"])
+    assert banner["inputs"] == [{"name": "review-opinion", "content": "意见 v2：需人工确认"}]
+    # 提交（复制提交端点的落库动作：verdict + note 条目按声明的 consume 写入）
+    await write_artifact(
+        store,
+        turn_id=turn_id,
+        session_id="cs_e",
+        name="human-verdict",
+        job_id=job["job_id"],
+        content=json.dumps("打回", ensure_ascii=False),
+        formatted=True,
+        format_spec={"type": "enum", "values": ["打回", "认可"]},
+        update_mode="overwrite",
+        consume="always",
+        created_at=now_ts(),
+    )
+    await write_artifact(
+        store,
+        turn_id=turn_id,
+        session_id="cs_e",
+        name="human-note",
+        job_id=job["job_id"],
+        content="人工补充意见",
+        formatted=False,
+        format_spec=None,
+        update_mode="overwrite",
+        consume="once",
+        created_at=now_ts(),
+    )
+    assert await store.complete_human_job(job["job_id"], finished_at=now_ts())
+    await store.insert_message(
+        turn_id=turn_id,
+        session_id="cs_e",
+        message_id=f"hu_{job['job_id']}",
+        role="user",
+        origin="human",
+        content_blocks=[{"type": "text", "text": "人工补充意见"}],
+        content_text="人工补充意见",
+        started_at=now_ts(),
+        ended_at=now_ts(),
+        job_id=job["job_id"],
+    )
+    assert engine.resolve_human_input(turn_id, {"text": "人工补充意见", "verdict": "打回"})
+    await asyncio.wait_for(task, timeout=10)
+    row = await store.get_turn(turn_id)
+    assert row["status"] == "completed", (row["error_code"], row["error_message"])
+
+    def design_prompts() -> list[str]:
+        return [
+            e["prompt"] for e in runner.executions if e["kind"] == "step" and e["step"] == "design"
+        ]
+
+    prompts = design_prompts()
+    assert len(prompts) == 4, prompts
+    # design(1)：输入段整体省略
+    assert "输入信息" not in prompts[0]
+    # design(2)：仅 review-opinion v1
+    assert "## review-opinion\n意见 v1：需修改" in prompts[1]
+    assert "human-note" not in prompts[1]
+    # design(3)：仅 human-note（v2 已被人工横幅消费）
+    assert "## human-note\n人工补充意见" in prompts[2]
+    assert "review-opinion" not in prompts[2]
+    # design(4)：仅 review-opinion v3（review(3) 重写后重新可用）
+    assert "## review-opinion\n意见 v3：需修改" in prompts[3]
+    assert "human-note" not in prompts[3]
+    # 每次进入的输入快照记录（可观测性）
+    design_jobs = [
+        j
+        for j in await store.list_jobs_by_turn(turn_id)
+        if j["step_id"] == "design" and j["kind"] == "step"
+    ]
+    assert len(design_jobs) == 4
+    assert json.loads(design_jobs[0]["inputs_json"]) == [
+        {"name": "review-opinion", "present": False},
+        {"name": "human-note", "present": False},
+    ]
+    assert json.loads(design_jobs[2]["inputs_json"]) == [
+        {"name": "review-opinion", "present": False},
+        {"name": "human-note", "present": True},
+    ]
+    # 人工步骤的自动回复产物 = 提交全文
+    human_auto = await store.get_artifact(turn_id, "human_confirm.response")
+    assert human_auto is not None and human_auto["content"] == "人工补充意见"

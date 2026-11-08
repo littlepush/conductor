@@ -81,13 +81,16 @@ def job_to_api(row: dict[str, Any], *, include_prompt_history: bool = False) -> 
     """
     result: dict[str, Any] = {}
     for key, value in row.items():
-        if key in ("prompt_json", "prompt_history_json"):
+        if key in ("prompt_json", "prompt_history_json", "inputs_json"):
             continue
         if key == "usage_json":
             result["usage"] = json.loads(value) if value else None
         elif key == "waiting_request_json":
             # The original text of a waiting human request: stored as JSON text in the database, exposed as an object
             result["waiting_request"] = waiting_request_to_api(value)
+        elif key == "inputs_json":
+            # The prompt-assembly input snapshot: which declared keys were read / missing
+            result["inputs"] = json.loads(value) if value else None
         else:
             result[key] = value
     if include_prompt_history:
@@ -113,8 +116,12 @@ def waiting_request_to_api(value: Any) -> dict[str, Any] | None:
 
 
 def artifact_to_api(row: dict[str, Any]) -> dict[str, Any]:
-    """Artifact row -> the API shape (format_json parsed into the format object)."""
-    return {
+    """Artifact row -> the API shape (format_json parsed into the format object).
+
+    consume / consumed_at expose the read behavior and the consumption mark
+    (consumed_cohort stays internal — activation ids are engine plumbing).
+    """
+    result = {
         "turn_id": row["turn_id"],
         "session_id": row["session_id"],
         "name": row["name"],
@@ -122,9 +129,13 @@ def artifact_to_api(row: dict[str, Any]) -> dict[str, Any]:
         "formatted": bool(row["formatted"]),
         "format": json.loads(row["format_json"]) if row["format_json"] else None,
         "update_mode": row["update_mode"],
+        "consume": row.get("consume") or "always",
         "content": row["content"],
         "created_at": row["created_at"],
     }
+    if row.get("consumed_at"):
+        result["consumed_at"] = row["consumed_at"]
+    return result
 
 
 def job_transition_to_api(row: dict[str, Any]) -> dict[str, Any]:

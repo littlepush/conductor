@@ -47,6 +47,14 @@ FORMAT_RETRIES_RANGE = (0, 2)
 
 STEP_TYPES = ("agent", "human")
 UPDATE_MODES = ("overwrite", "append")
+# The two consume behaviors of an output entry (declared by the writer): always = readable
+# long-term (default); once = consumed by one scheduling wave (the prompt read marks it)
+CONSUME_ALWAYS = "always"
+CONSUME_ONCE = "once"
+CONSUME_MODES = (CONSUME_ALWAYS, CONSUME_ONCE)
+# The reserved suffix of the auto response artifact: every completed step's final message is
+# auto-written as <step_id>.response (always readable) — output entries may not take this name
+AUTO_RESPONSE_SUFFIX = ".response"
 FORMAT_TYPES = ("number", "boolean", "enum", "string", "list", "object")
 # list items only allow the four scalar types (no list inside a list)
 FORMAT_SCALAR_TYPES = ("number", "boolean", "enum", "string")
@@ -155,13 +163,18 @@ def _validate_format_schema(format_spec: Any, errors: list[str], where: str) -> 
 
 
 def _validate_output_entry(entry: Any, errors: list[str], where: str) -> str | None:
-    """The output entry validation (outputs unified model): name / format (origin or a structured declaration) / via / update_mode. Returns the entry name for writer registration; returns None when the declaration is invalid."""
+    """The output entry validation (outputs unified model): name / format (origin or a structured declaration) / via / update_mode / consume. Returns the entry name for writer registration; returns None when the declaration is invalid."""
     if not isinstance(entry, dict):
         errors.append(f"{where}: outputs 的每一项必须是对象")
         return None
     name = entry.get("name")
     if not isinstance(name, str) or name == "":
         errors.append(f"{where}: outputs.name 必须是非空字符串")
+    elif name.endswith(AUTO_RESPONSE_SUFFIX):
+        errors.append(
+            f"{where}: outputs.name 不允许以 {AUTO_RESPONSE_SUFFIX} 结尾"
+            f"（保留给步骤完成时自动写入的回复产物）"
+        )
     fmt = entry.get("format")
     if fmt is None:
         errors.append(f"{where}: outputs.format 必填（origin 或结构声明）")
@@ -183,6 +196,11 @@ def _validate_output_entry(entry: Any, errors: list[str], where: str) -> str | N
     if update_mode not in UPDATE_MODES:
         errors.append(
             f"{where}: outputs.update_mode 只允许 {'/'.join(UPDATE_MODES)}，实际是 {update_mode!r}"
+        )
+    consume = entry.get("consume", CONSUME_ALWAYS)
+    if consume not in CONSUME_MODES:
+        errors.append(
+            f"{where}: outputs.consume 只允许 {'/'.join(CONSUME_MODES)}，实际是 {consume!r}"
         )
     return name if isinstance(name, str) and name != "" else None
 
@@ -532,44 +550,27 @@ def compute_warnings(body: dict[str, Any]) -> list[str]:
     return warnings
 
 
-def _check_key_writers_reachability(
+def _check_key_writers(
     *,
-    entry: str,
-    steps: dict[str, dict[str, Any]],
-    rules_by_from: dict[str, list[dict[str, Any]]],
     writers: dict[str, list[str]],
     readers: dict[str, list[str]],
     errors: list[str],
 ) -> None:
-    """The two static guarantees of extra_inputs (§8.2 read/write):
-    1. existence: a key being read must have an artifact write declaration of the same name;
-    2. must-pass: after deleting all writer steps of the key, entry must not reach the reader step.
-    (When entry itself is a writer step, every path passes it and the second guarantee holds trivially.)
+    """The static guarantee of extra_inputs (§8.2 read/write, the dataflow-upgrade reading):
+    existence — a key being read must have an artifact write declaration of the same name
+    (a declared entry or an auto response artifact of a declared step).
 
-    Deletion semantics (the T2-split upgrade, §4.2.5 item 6): a transition
-    rule whose target list contains a deleted step is removed wholesale
-    (targets are indivisible — a join step necessarily waits for all
-    branches, and after deleting some branches the rest cannot reach through
-    that rule); a single-target rule only loses that target.
+    The former second guarantee ("must-pass": every path from entry to the reader
+    passes a writer) is gone: since the omit-if-missing rule, reading a key with
+    no value yet is a legal prompt (a first run / rework loop entry), and the
+    loop-back reads the old guarantee forbade are exactly the pattern the
+    consume=once entries exist for.
     """
     for key, reader_steps in readers.items():
-        writer_steps = writers.get(key, [])
-        if not writer_steps:
+        if key not in writers:
             for step_id in reader_steps:
                 errors.append(
                     f"步骤 {step_id}: extra_inputs 引用的 key {key!r} 没有任何 artifact 写入声明"
-                )
-            continue
-        if entry in writer_steps:
-            continue
-        pruned_edges = _pruned_edges(rules_by_from, writer_steps)
-        reachable = _reachable_steps(entry, pruned_edges)
-        for step_id in reader_steps:
-            if step_id in reachable:
-                errors.append(
-                    f"步骤 {step_id}: 存在绕过 key {key!r} 写入步骤"
-                    f"（{', '.join(writer_steps)}）的路径仍可到达本步骤，"
-                    f"读取时可能取不到值"
                 )
 
 
@@ -777,6 +778,13 @@ def validate_template(body: Any) -> None:
                     errors.append(f"{where}: extra_inputs 不允许重复")
                 for key in extra_inputs:
                     readers.setdefault(key, []).append(step_id)
+
+    # The auto response artifacts: every declared step pseudo-writes <step_id>.response
+    # (the engine writes it on the step's completion; registered here so extra_inputs can
+    # reference the reserved name without a declared entry — deliverables still requires a
+    # declared entry, the auto artifacts are plumbing, not user-facing deliverables)
+    for step_id in steps:
+        artifact_writers.setdefault(f"{step_id}{AUTO_RESPONSE_SUFFIX}", []).append(step_id)
 
     # deliverables must be declared artifact keys
     deliverables = body.get("deliverables")
@@ -999,14 +1007,7 @@ def validate_template(body: Any) -> None:
                         f"步骤 {step_id}: 可能来源步骤数（只计 entry 可达的 from）"
                         f"为 {count}，声明 join 没有意义"
                     )
-        _check_key_writers_reachability(
-            entry=entry,
-            steps=steps,
-            rules_by_from=rules_by_from,
-            writers=artifact_writers,
-            readers=readers,
-            errors=errors,
-        )
+        _check_key_writers(writers=artifact_writers, readers=readers, errors=errors)
         if body.get("final_response") is not None:
             _check_final_response(
                 body["final_response"],

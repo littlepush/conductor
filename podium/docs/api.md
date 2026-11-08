@@ -174,9 +174,9 @@ GET /api/sessions/{sid}/turns/{tid}/artifacts/{name}
 GET /api/sessions/{sid}/turns/{tid}/transitions    # 转移评估记录（分页，id 升序 = 评估顺序，W8）
 ```
 
-- job 条目：`{job_id, turn_id, session_id, kind, step_id, iteration, seq, provider, agent, conversation, status, exit_code, error_code, error_message, output, usage, format_retry_count, duration_ms, started_at, finished_at, created_at}`（`prompt_json` / `prompt_history_json` 不返回，复现走库内排障）；**job 详情例外（W10）**：`GET …/jobs/{job_id}?include=prompt_history`（默认不含）附加 `prompt_history`——`prompt_history_json` 解析为字符串数组（一次格式修复重跑的纠正提示 = 一条，按追加顺序排列），从未纠正（库里 NULL）时为 `[]`；jobs 列表接口与 WS job 帧不含该字段；
+- job 条目：`{job_id, turn_id, session_id, kind, step_id, iteration, seq, provider, agent, conversation, status, exit_code, error_code, error_message, output, usage, format_retry_count, duration_ms, started_at, finished_at, created_at, inputs}`（`inputs` 是本次装配读到 / 缺失的 key 清单 `[{name, present}]`，无装配的 job 为 null）（`prompt_json` / `prompt_history_json` 不返回，复现走库内排障）；**job 详情例外（W10）**：`GET …/jobs/{job_id}?include=prompt_history`（默认不含）附加 `prompt_history`——`prompt_history_json` 解析为字符串数组（一次格式修复重跑的纠正提示 = 一条，按追加顺序排列），从未纠正（库里 NULL）时为 `[]`；jobs 列表接口与 WS job 帧不含该字段；
 - 等待中的 job 另带两个字段：`wait_kind`（等待类型）与 `waiting_request`（等待中的人工请求原文，见 §4.2f）；
-- artifact 条目：`{name, job_id, formatted, format, update_mode, content, created_at}`；
+- artifact 条目：`{name, job_id, formatted, format, update_mode, consume, consumed_at, content, created_at}`（`consume` 是写入方声明的读取行为 always/once；`consumed_at` 只在 once 值已被消费时携带）；
 - 转移评估条目：`{id, from_job_id, step_id, matched, detail, next_step_id, created_at}`——`matched` 是首个命中规则的下标（无命中为 null）；`detail` 是评估明细对象（`{job_status, rules: [{index, when, to, eligible, matched}]}`，逐规则记录，可回答「join 为何不等某条路径」）；
 - 归属校验同 §5：tid 不属于该会话 / job 或产物不存在 → 404。
 
@@ -190,8 +190,11 @@ GET /api/sessions/{sid}/turns/{tid}/transitions    # 转移评估记录（分页
   路径没有 baton 请求事件，请求原文由步骤配置合成——`title` = 步骤 `config`
   摘要，`options` = marker 输出契约的枚举值（pattern 按 `|` 拆分），此时
   `kind = "verdict"`；未声明契约的步骤 `options` 为空、`kind = "input"`
-  （纯自由文本提交）。客户端据此渲染完整横幅（标题 + 结论选项 + 意见输入），
-  marker 枚举不再需要前端从别处推导；
+  （纯自由文本提交）。步骤声明了 `extra_inputs` 时另带 `inputs`（进入等待时
+  各 key 的值快照 `[{name, content}]`——如待确认的审查意见，人工不翻消息流
+  即可看到；该读取是消费式的，once 值给人工看过即视为已投递）。客户端据此
+  渲染完整横幅（标题 + 输入快照块 + 结论选项 + 意见输入），marker 枚举不再
+  需要前端从别处推导；
 - 人工输入物化为归因消息（role=user / origin=human），下游步骤的「上一步骤
   输出」、artifact 与 final_response 统一从该记录取值；
 - 等待期间：turn 保持 running、会话占用（无法发起新 turn，D13）；步骤级
@@ -808,7 +811,8 @@ POST /api/templates
 Content-Type: application/json
 
 {"name": "demo", "entry": "a",
- "steps": {"a": {"provider": "opencode", "config": "做第一件事", "artifact": {"name": "out"}}},
+ "steps": {"a": {"provider": "opencode", "config": "做第一件事",
+                "outputs": [{"name": "out", "format": "origin", "consume": "once"}]}},
  "transitions": [{"from": "a", "when": {"status": "completed"}, "to": null}]}
 ```
 

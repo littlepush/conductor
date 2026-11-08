@@ -217,6 +217,7 @@ def dispatch_template(mode: str | None = None, targets: list[str] | None = None)
         "join": {
             "provider": "fake",
             "config": "汇总",
+            "extra_inputs": [f"{target}.response" for target in targets],
             "outputs": [{"name": "out", "format": "origin"}],
         },
     }
@@ -266,7 +267,7 @@ async def test_parallel_wave_branches_overlap(store) -> None:
     jobs = await store.list_jobs_by_turn(turn_id)
     assert [j["step_id"] for j in jobs] == ["brief", "b", "c", "join"]
     join_prompt = runner.prompts[-1][1]
-    assert "## b" in join_prompt and "## c" in join_prompt
+    assert "## b.response" in join_prompt and "## c.response" in join_prompt
 
 
 @pytest.mark.asyncio
@@ -472,6 +473,7 @@ def any_template(*, mode: str = "parallel") -> dict:
                 "provider": "fake",
                 "config": "汇聚",
                 "join": "any",
+                "extra_inputs": ["slow.response", "fast.response"],
                 "outputs": [{"name": "x", "format": "origin"}],
             },
         },
@@ -499,7 +501,9 @@ async def test_join_any_first_completed_enters_and_cancels_sibling(store) -> Non
     x_jobs = [j for j in jobs if j["step_id"] == "x"]
     assert len(x_jobs) == 1
     x_prompt = runner.prompts[-1][1]
-    assert "# 上一步骤输出\nfast 输出" in x_prompt  # single arrival (fast)
+    # fast completed and wrote its auto response; slow was cancelled mid-run (no artifact -> omitted)
+    assert "## fast.response\nfast 输出" in x_prompt
+    assert "## slow" not in x_prompt
     slow_msgs = await store.list_job_messages(turn_id, x_jobs[0]["job_id"], role="assistant")
     _ = slow_msgs
     # X's entering batch does not contain slow's arrival (it had not arrived before the cancel)
@@ -548,6 +552,7 @@ async def test_join_any_cross_wave_pending_voided(store) -> None:
                 "provider": "fake",
                 "config": "汇聚",
                 "join": "any",
+                "extra_inputs": ["p.response", "r.response"],
                 "outputs": [{"name": "x", "format": "origin"}],
             },
         },
@@ -567,8 +572,9 @@ async def test_join_any_cross_wave_pending_voided(store) -> None:
     jobs = await store.list_jobs_by_turn(turn_id)
     assert [j["step_id"] for j in jobs] == ["brief", "p", "s", "r", "x"]
     x_prompt = [e["prompt"] for e in runner.executions if e["step"] == "x"][-1]
-    # X is entered via r's completed arrival (single arrival; p's failed arrival is not rendered)
-    assert "# 上一步骤输出\nR" in x_prompt
+    # X is entered via r's completed arrival; r wrote its auto response, the failed p wrote none (omitted)
+    assert "## r.response\nR" in x_prompt
+    assert "## p" not in x_prompt
     activations = await store.list_job_activations_by_turn(turn_id)
     x_acts = [a for a in activations if a["target_step_id"] == "x"]
     states = sorted(a["state"] for a in x_acts)

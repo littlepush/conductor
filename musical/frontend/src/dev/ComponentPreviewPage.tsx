@@ -183,6 +183,7 @@ const COMPONENTS: Record<string, ComponentSpec> = {
           formatted: false,
           format: null,
           update_mode: "overwrite",
+          consume: "always",
           content: "# 内容",
           created_at: "2026-10-25T14:00:00",
         }}

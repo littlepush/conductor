@@ -26,7 +26,19 @@ async def test_turns_table_has_thought_level_column(tmp_path: Path) -> None:
             columns = {row[1] for row in await cursor.fetchall()}
         assert "thought_level" in columns
         assert "model" in columns
-        assert await read_schema_version(db_path) == SCHEMA_VERSION == 16
+        assert await read_schema_version(db_path) == SCHEMA_VERSION == 17
+        # v17：产物消费标记列 + job 输入快照列（模板数据流升级）
+        async with (
+            aiosqlite.connect(db_path) as conn,
+            conn.execute("PRAGMA table_info(artifacts)") as cursor,
+        ):
+            artifact_columns = {row[1] for row in await cursor.fetchall()}
+        assert {"consume", "consumed_cohort", "consumed_at"} <= artifact_columns
+        async with (
+            aiosqlite.connect(db_path) as conn,
+            conn.execute("PRAGMA table_info(jobs)") as cursor,
+        ):
+            assert "inputs_json" in {row[1] for row in await cursor.fetchall()}
         # v12：会话标题来源标记（'derived' 派生 / 'user' 手动改名 / 'provider'
         # agent 侧标题更新——provider 标题不覆盖用户手改的守卫位）
         async with (

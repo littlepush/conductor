@@ -1,14 +1,11 @@
 """Assembler and formatter prompt generation tests (design doc §4.1 / §4.4.3 / §10 C0).
 
-Coverage: the four sections' values and fixed headings, the entry step omitting
-the second section, no extra_inputs omitting the third section, multiple keys
-of the fourth section rendered in declaration order with the full content, the
-previous step output carried in verbatim (the value-sourcing definition —
-taking the final message of the rerun after a format-retry rerun — is
-guaranteed by the engine; this test only asserts the assembler passes the given
-text through verbatim), the 1 MiB oversize failure (prompt_assembly_error),
-the authoritative formatter prompt text asserted verbatim, the omitted
-instruction line, and the structure description text of the five types.
+Coverage: the three sections' values and fixed headings (user input / 输入信息 /
+你要做的事情), no readable inputs omitting the 输入信息 section, multiple keys
+rendered in declaration order with the full content, the 1 MiB oversize failure
+(prompt_assembly_error), the authoritative formatter prompt text asserted
+verbatim, the omitted instruction line, and the structure description text of
+the five types.
 """
 
 from __future__ import annotations
@@ -26,48 +23,30 @@ USER_INPUT = "请把登录页的报错提示改得友好一些"
 CONFIG = "请审查上述需求并给出修改方案"
 
 
-def test_full_four_sections_exact_layout() -> None:
-    """All four sections: fixed headings, blank lines between sections, verbatim content."""
+def test_full_three_sections_exact_layout() -> None:
+    """All three sections: fixed headings, blank lines between sections, verbatim content."""
     prompt = render_step_prompt(
         user_input=USER_INPUT,
         config=CONFIG,
-        previous_output="上一步的输出全文",
         extra_inputs=[("plan", "方案正文")],
     )
     assert prompt == (
-        "# 用户输入\n"
-        f"{USER_INPUT}\n"
-        "\n"
-        "# 上一步骤输出\n"
-        "上一步的输出全文\n"
-        "\n"
-        "# 额外补充的信息\n"
-        "## plan\n"
-        "方案正文\n"
-        "\n"
-        "# 你要做的事情\n"
-        f"{CONFIG}"
+        f"# 用户输入\n{USER_INPUT}\n\n# 输入信息\n## plan\n方案正文\n\n# 你要做的事情\n{CONFIG}"
     )
 
 
-def test_entry_step_omits_previous_output() -> None:
-    """The entry step has no source job: the second section is omitted entirely (no dangling heading)."""
+def test_no_readable_inputs_omits_section() -> None:
+    """Without readable inputs: the 输入信息 section is omitted entirely (no dangling heading)."""
     prompt = render_step_prompt(user_input=USER_INPUT, config=CONFIG)
     assert prompt == f"# 用户输入\n{USER_INPUT}\n\n# 你要做的事情\n{CONFIG}"
-    assert "上一步骤输出" not in prompt
-
-
-def test_no_extra_inputs_omits_third_section() -> None:
-    """Without an extra_inputs declaration: the third section is omitted entirely."""
-    prompt = render_step_prompt(user_input=USER_INPUT, config=CONFIG, previous_output="x")
-    assert "额外补充的信息" not in prompt
+    assert "输入信息" not in prompt
     # An explicit empty list is omitted as well
     prompt2 = render_step_prompt(user_input=USER_INPUT, config=CONFIG, extra_inputs=[])
-    assert "额外补充的信息" not in prompt2
+    assert "输入信息" not in prompt2
 
 
 def test_extra_inputs_multiple_keys_in_declared_order() -> None:
-    """Multiple keys of the fourth section are ordered by declaration, each key getting one ## subheading, rendering the full content."""
+    """Multiple keys of the 输入信息 section are ordered by declaration, each key getting one ## subheading, rendering the full content."""
     prompt = render_step_prompt(
         user_input=USER_INPUT,
         config=CONFIG,
@@ -81,16 +60,14 @@ def test_extra_inputs_multiple_keys_in_declared_order() -> None:
     assert "报告全文 A" in prompt
 
 
-def test_previous_output_verbatim() -> None:
-    """The previous step output is carried in verbatim.
-
-    The value-sourcing definition (take the full final message of the source job
-    that triggered the transition; after a format-retry rerun, take the rerun's
-    final message) is implemented by the engine in the C3 phase; this test only
-    covers the renderer passing the given text through verbatim.
-    """
+def test_input_value_verbatim() -> None:
+    """The input values are carried in verbatim (the value-sourcing and consume semantics
+    are the engine's / the artifacts module's job; this test only asserts the assembler
+    passes the given text through verbatim)."""
     final_message = "审查结论：需修改\n\nVERDICT: 需修改"
-    prompt = render_step_prompt(user_input=USER_INPUT, config=CONFIG, previous_output=final_message)
+    prompt = render_step_prompt(
+        user_input=USER_INPUT, config=CONFIG, extra_inputs=[("review-opinion", final_message)]
+    )
     assert final_message in prompt
 
 
@@ -108,8 +85,8 @@ def test_oversize_prompt_names_offending_section() -> None:
         render_step_prompt(user_input="x", config=big)
     assert "你要做的事情" in exc_info.value.message
     with pytest.raises(PromptAssemblyError) as exc_info:
-        render_step_prompt(user_input="x", config="c", previous_output=big)
-    assert "上一步骤输出" in exc_info.value.message
+        render_step_prompt(user_input="x", config="c", extra_inputs=[("plan", big)])
+    assert "输入信息" in exc_info.value.message
     # A formatter prompt over the limit also locates the section (the raw content to format)
     with pytest.raises(PromptAssemblyError) as exc_info:
         render_formatter_prompt(
@@ -122,11 +99,9 @@ def test_oversize_prompt_names_offending_section() -> None:
     # Each section within the limit but the total over: reports the overall oversize and names the largest section
     head = "字" * (400 * 1024)
     with pytest.raises(PromptAssemblyError) as exc_info:
-        render_step_prompt(user_input=head, config=head, previous_output=head)
+        render_step_prompt(user_input=head, config=head, extra_inputs=[("plan", head)])
     assert "整体" in exc_info.value.message or "总体积" in exc_info.value.message
-    assert (
-        "上一步骤输出" in exc_info.value.message
-    )  # the three sections are equal; any one of them is named
+    assert "输入信息" in exc_info.value.message  # the sections are equal; any one of them is named
     # The exact boundary under the limit: within 1 MiB returns normally
     ok = render_step_prompt(user_input="字" * 1000, config="c")
     assert len(ok.encode("utf-8")) <= 1024 * 1024
@@ -277,7 +252,7 @@ def test_sugared_single_prompt_layout() -> None:
 
 
 def test_step_prompt_bridge_inserted_after_user_input() -> None:
-    """Orchestrated entry bridging: the bridge sections are inserted after "用户输入" and before "上一步骤输出 / 额外补充"."""
+    """Orchestrated entry bridging: the bridge sections are inserted after "用户输入" and before "输入信息"."""
     prompt = render_step_prompt(
         user_input="编排输入",
         config="做 A",
@@ -288,46 +263,6 @@ def test_step_prompt_bridge_inserted_after_user_input() -> None:
         "\n# 上一轮任务的结果\nX\n\n# 背景说明\n说明文字\n"
         "\n# 你要做的事情\n做 A"
     )
-
-
-# ---- Multi-source second section (orchestration convergence T1) ----
-
-
-def test_multi_source_upstream_section() -> None:
-    """More than one arrival source: the second section's heading is "上游步骤输出", with one
-    ## <step name> subsection per source in arrival order (the same layout as the multi-key third section)."""
-    prompt = render_step_prompt(
-        user_input=USER_INPUT,
-        config=CONFIG,
-        upstream_sources=[("research", "研究结论全文"), ("draft", "草稿全文")],
-    )
-    assert prompt == (
-        "# 用户输入\n"
-        f"{USER_INPUT}\n"
-        "\n"
-        "# 上游步骤输出\n"
-        "## research\n"
-        "研究结论全文\n"
-        "\n"
-        "## draft\n"
-        "草稿全文\n"
-        "\n"
-        "# 你要做的事情\n"
-        f"{CONFIG}"
-    )
-    # Arrival order is the subsection order
-    assert prompt.index("## research") < prompt.index("## draft")
-
-
-def test_single_source_keeps_legacy_format() -> None:
-    """Exactly one source: the current format is kept (the heading "上一步骤输出" + the full text, no subsections),
-    byte-identical with existing templates; the "上游步骤输出" heading does not appear."""
-    legacy = render_step_prompt(
-        user_input=USER_INPUT, config=CONFIG, previous_output="上一步的输出全文"
-    )
-    assert "# 上一步骤输出\n上一步的输出全文" in legacy
-    assert "上游步骤输出" not in legacy
-    assert "## " not in legacy.split("# 额外补充的信息")[0].split("# 上一步骤输出", 1)[1]
 
 
 # ---- Execution environment hint block ----

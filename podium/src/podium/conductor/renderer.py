@@ -1,10 +1,11 @@
-"""The four-part prompt assembler and the formatter prompt generation (design doc §4.1 / §4.4.3).
+"""The three-part prompt assembler and the formatter prompt generation (design doc §4.1 / §4.4.3).
 
 A collection of pure functions, doing no IO at all:
-- render_step_prompt: the fixed four-part assembly (user input + previous step
-  output + additionally supplied information + what you are to do), each part
-  with its own omission rule; an assembled result over 1 MiB raises
-  PromptAssemblyError (error_code=prompt_assembly_error);
+- render_step_prompt: the fixed three-part assembly (user input + the named
+  input values + what you are to do), each part with its own omission rule
+  (a key without a value omits its subsection — the caller passes only the
+  readable keys; an empty list omits the whole section); an assembled result
+  over 1 MiB raises PromptAssemblyError (error_code=prompt_assembly_error);
 - render_formatter_prompt: the prompt of the formatter (the formatting
   execution), composed of three parts: "the raw content to format + the
   formatting requirement + what you are to do";
@@ -15,12 +16,16 @@ A collection of pure functions, doing no IO at all:
   + the read-only HTTP query guide), so the underlying agent can look up the
   full conversation context on its own.
 
+Since the dataflow upgrade, step-to-step data flows only through named
+artifacts: the "previous step output" / "upstream step outputs" sections are
+gone — a step that wants a predecessor's full response declares the reserved
+`<step_id>.response` artifact as an input key.
+
 Usage examples:
     prompt = render_step_prompt(
         user_input="tweak the login page",
-        config="please review the previous proposal",
-        previous_output="the full proposal text...",
-        extra_inputs=[("plan", "the proposal body...")],
+        config="please review the proposal",
+        extra_inputs=[("design.response", "the full proposal text...")],
     )
     blocks = append_environment_hint(
         [{"type": "text", "text": prompt}],
@@ -45,10 +50,7 @@ PROMPT_ASSEMBLY_ERROR = "prompt_assembly_error"
 
 # The fixed section headings (§4.1 authoritative format; the original text is kept in templates.md)
 HEADING_USER_INPUT = "# 用户输入"
-HEADING_PREVIOUS_OUTPUT = "# 上一步骤输出"
-# The heading of the multi-source second section (enabled when there is more than one arrival source; a single source keeps the current heading above)
-HEADING_UPSTREAM_OUTPUTS = "# 上游步骤输出"
-HEADING_EXTRA_INPUTS = "# 额外补充的信息"
+HEADING_INPUTS = "# 输入信息"
 HEADING_TASK = "# 你要做的事情"
 
 # The fixed section headings and the fixed instruction lines of the formatter prompt (§4.4.3 authoritative original text)
@@ -145,63 +147,27 @@ def render_sugared_single_prompt(
     return _join_sections(sections)
 
 
-def annotate_same_names(
-    sources: list[tuple[str, str]],
-) -> list[tuple[str, str]]:
-    """Same-named source subsection headings carry the iteration number (T2 split, §4.2.3 cross-wave merged rendering).
-
-    Appended only for same names: when a source step name appears multiple
-    times, an occurrence counter is appended to the subsection headings from
-    the 2nd occurrence on (N is the occurrence ordinal of that name); a source
-    appearing only once keeps its original name.
-    """
-    counts: dict[str, int] = {}
-    for name, _ in sources:
-        counts[name] = counts.get(name, 0) + 1
-    seen: dict[str, int] = {}
-    result: list[tuple[str, str]] = []
-    for name, content in sources:
-        if counts[name] > 1:
-            seen[name] = seen.get(name, 0) + 1
-            if seen[name] > 1:
-                name = f"{name}（第 {seen[name]} 次）"
-        result.append((name, content))
-    return result
-
-
 def render_step_prompt(
     *,
     user_input: str,
     config: str,
-    previous_output: str | None = None,
-    upstream_sources: list[tuple[str, str]] | None = None,
     extra_inputs: list[tuple[str, str]] | None = None,
     bridge_text: str | None = None,
 ) -> str:
-    """Assemble the full prompt of one step execution in the four-part style (§4.1).
+    """Assemble the full prompt of one step execution in the three-part style (§4.1).
 
     - user_input: the full user input of this turn (carried by every step);
     - bridge_text: the orchestration-switch bridge sections (§4.11.3, C6;
       provided by the caller only for the entry step and only when the
       orchestration identity changed, inserted after the "user input"
       section; None = no bridging);
-    - previous_output: the full final message of the source job that triggered
-      this transition; None omits the whole section (the entry step has no
-      source job). The single-source current format (no subsections), byte-identical
-      to the existing templates;
-    - upstream_sources: the multi-arrival source list ((source step name, full
-      output text), in arrival order). When the length is greater than 1, the
-      second section switches to the "上游步骤输出" heading with one
-      `## <step name>` subsection per source (consistent with the multi-key
-      layout of the third section); when the length is exactly 1, the
-      multi-source format is not used and the caller should have gone through
-      previous_output (the single-source current format). Single-source
-      scenarios always go through previous_output; do not give both at once;
-      when both are given and the list length is greater than 1, the
-      multi-source one wins;
-    - extra_inputs: a (key, content) list, rendered as `## <key>` subsections
-      in declaration order with the full content; an empty list / None omits
-      the whole section;
+    - extra_inputs: a (key, content) list of the readable input values, rendered
+      as `## <key>` subsections in declaration order with the full content.
+      The caller reads each declared key and keeps only the ones with a value
+      (the omit-if-missing rule); an empty list / None omits the whole
+      section. There is no implicit "previous step output" — a step that
+      wants the predecessor's full response reads the reserved
+      `<step_id>.response` artifact;
     - config: the step instructions as-is (the last section, close to the end
       for better compliance).
     Over 1 MiB raises PromptAssemblyError.
@@ -209,22 +175,9 @@ def render_step_prompt(
     sections: list[tuple[str, str]] = [("用户输入", f"{HEADING_USER_INPUT}\n{user_input}")]
     if bridge_text:
         sections.append(("编排切换桥接", bridge_text))
-    if upstream_sources is not None and upstream_sources:
-        if len(upstream_sources) == 1:
-            # Hardening (T2-2 supplementary registration B): when there is exactly 1 source, render in the
-            # single-source current format without silently dropping the section
-            # (the caller usually already went through previous_output; this completes the rendering)
-            sections.append(
-                ("上一步骤输出", f"{HEADING_PREVIOUS_OUTPUT}\n{upstream_sources[0][1]}")
-            )
-        else:
-            parts = [f"## {name}\n{content}" for name, content in upstream_sources]
-            sections.append(("上游步骤输出", f"{HEADING_UPSTREAM_OUTPUTS}\n" + "\n\n".join(parts)))
-    elif previous_output is not None:
-        sections.append(("上一步骤输出", f"{HEADING_PREVIOUS_OUTPUT}\n{previous_output}"))
     if extra_inputs:
         parts = [f"## {key}\n{content}" for key, content in extra_inputs]
-        sections.append(("额外补充的信息", f"{HEADING_EXTRA_INPUTS}\n" + "\n\n".join(parts)))
+        sections.append(("输入信息", f"{HEADING_INPUTS}\n" + "\n\n".join(parts)))
     sections.append(("你要做的事情", f"{HEADING_TASK}\n{config}"))
     return _check_size(sections)
 

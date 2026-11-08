@@ -1,6 +1,6 @@
 """Orchestration engine: the multi-agent scheduling state machine of a single turn (design doc §4.2 / §4.3 / §4.4 / §6).
 
-An orchestration turn is a loop of "four-part assembly -> step-by-step
+An orchestration turn is a loop of "three-part assembly -> step-by-step
 scheduling -> contract extraction -> transition evaluation -> terminal-state
 decision":
 
@@ -9,10 +9,12 @@ decision":
   agent session continues across jobs on the same slot); a step that declares
   a format gets a formatter job appended after the step job finishes
   (kind=formatter, slot <step_id>__formatter);
-- **Context assembly**: four-part style (renderer); "previous step output" =
-  the full final assistant message of the source job that triggered the
-  transition; extra_inputs read artifacts by key and inject them into the
-  fourth part;
+- **Context assembly**: three-part style (renderer); step-to-step data flows
+  only through named artifacts — extra_inputs read keys by name (the
+  consume=once entries are consumed by the entering wave, and keys without a
+  value are omitted from the prompt); every completed step's final message is
+  also auto-written as the reserved `<step_id>.response` artifact, so any
+  step is referenceable without declaring an output entry;
 - **Transition evaluation**: rules are evaluated in declaration order
   (condition equality + loop budget); the first hit takes effect; every
   evaluation writes a job_transitions audit row, committed in the same
@@ -65,7 +67,6 @@ from podium.conductor.llm_extract import extract_via_tool_call
 from podium.conductor.renderer import (
     PROMPT_ASSEMBLY_ERROR,
     PromptAssemblyError,
-    annotate_same_names,
     append_environment_hint,
     ensure_prompt_size,
     render_bridge_sections,
@@ -420,6 +421,10 @@ class Engine:
         wave_box = {"value": 0}
         activation_seq_box = {"value": 0}
         ledger = ActivationLedger()
+        # The activation ids alive in this run (registered, not yet irrelevant): the basis of
+        # the consume=once cohort (the first prompt read marks the value as consumed by
+        # exactly this set — parallel siblings read it, activations created later do not)
+        live_activation_ids: set[int] = set()
         jobs: list[
             dict
         ] = []  # executed job rows (usage aggregation and the default final_response value)
@@ -513,24 +518,6 @@ class Engine:
                     return False
             return True
 
-        def _take_entry_sources(step_id: str) -> tuple[str | None, list[tuple[str, str]] | None]:
-            """When a step is entered, consume all its arrivals and return (single-source output, multi-source list).
-
-            - exactly 1 completed arrival: the single-source current format (byte-identical to the existing templates);
-            - multiple completed arrivals: a multi-source list, same-named source sections carry the iteration number
-              (appended only for same names, like plan (iteration 2));
-            - 0 completed arrivals (all arrivals failed / cancelled): both are None,
-              and the whole second section is omitted (same as the entry omission rule, no empty headings left).
-            """
-            reached = arrivals.pop(step_id, [])
-            completed = [a for a in reached if a["status"] == "completed"]
-            if not completed:
-                return None, None
-            if len(completed) == 1:
-                return completed[0]["output"], None
-            named = [(a["source_step"], a["output"]) for a in completed]
-            return None, annotate_same_names(named)
-
         def _step_mode(step_id: str) -> str:
             """The execution mode declared by the step (default serial)."""
             return (steps.get(step_id) or {}).get("mode") or "serial"
@@ -601,14 +588,18 @@ class Engine:
         async def _run_branch(
             item: dict,
             merged_ids: tuple[int, ...],
-            entry_prev_output: str | None,
-            entry_upstream: list[tuple[str, str]] | None,
             info: dict,
             *,
             branch_resume_job: str | None = None,
             apply_bridge: bool = False,
+            snapshot_inputs: bool = False,
         ) -> dict:
-            """Execute one branch: enter the step -> run the job (including formatting and artifact writes) -> transition evaluation. Returns the branch result (targets / waves / finish etc.); the turn terminal-state decision and the activation registration belong to the scheduling loop (§4.3.2 running set + completion-event driven)."""
+            """Execute one branch: enter the step -> run the job (including formatting and artifact writes) -> transition evaluation. Returns the branch result (targets / waves / finish etc.); the turn terminal-state decision and the activation registration belong to the scheduling loop (§4.3.2 running set + completion-event driven).
+
+            snapshot_inputs (the continuation start entry): the declared keys
+            are read non-consuming — the broken step gets back exactly what
+            it saw in the previous link turn (a value it consumed back then
+            is still visible to it, but stays marked for everyone else)."""
             current_step = item["step"]
             extracted_output = None
             prev_output: str | None = None
@@ -632,6 +623,26 @@ class Engine:
                     iterations[current_step] = iterations.get(current_step, 0) + 1
                     job_id = new_job_id()
                     now = now_ts()
+                    # The banner's input snapshot (D9): the declared keys' values at the
+                    # moment of entering the wait. The read consumes (once entries are
+                    # shown to the human and thereby delivered — the golden loop relies
+                    # on this); re-rendering reads the snapshot stored in
+                    # waiting_request_json, never the artifact again, so a parallel
+                    # branch writing the same key cannot change what the confirming
+                    # human sees
+                    banner_inputs: list[tuple[str, str]] = []
+                    human_inputs_snapshot: list[dict] = []
+                    for key in step.get("extra_inputs") or []:
+                        content = await artifacts_mod.read_artifact_for_prompt(
+                            self._store,
+                            chain,
+                            key,
+                            reader_activation_id=item["activation_id"],
+                            live_activation_ids=live_activation_ids,
+                        )
+                        human_inputs_snapshot.append({"name": key, "present": content is not None})
+                        if content is not None:
+                            banner_inputs.append((key, content))
                     # jobs.provider is always set (NOT NULL): a human step declares no provider,
                     # so the session default provider is stored (or an empty string as a placeholder)
                     human_provider = default_provider or ""
@@ -651,15 +662,18 @@ class Engine:
                         prompt_json="（人工确认节点：等待人工经 human-input 端点提交）",
                         status="waiting_human",
                         created_at=now,
+                        inputs_json=json.dumps(human_inputs_snapshot, ensure_ascii=False),
                         # Wait kind: declared = the wait of a template-declared human step
                         # (no process, can survive a restart; one of the two wait kinds in §4.4).
                         # The request text is written into waiting_request_json (title = the
-                        # step config summary, options = the marker enum), same path as
-                        # agent_question; the client renders the full banner from it;
-                        # see human_request.declared_waiting_request
+                        # step config summary, options = the marker enum, inputs = the
+                        # snapshot of the declared keys), same path as agent_question; the
+                        # client renders the full banner from it; see
+                        # human_request.declared_waiting_request
                         wait_kind=WAIT_KIND_DECLARED,
                         waiting_request_json=json.dumps(
-                            declared_waiting_request(step), ensure_ascii=False
+                            declared_waiting_request(step, inputs=banner_inputs),
+                            ensure_ascii=False,
                         ),
                     )
                     # the turn stays running (§4.10.3: the session-occupied semantics during the wait)
@@ -733,32 +747,35 @@ class Engine:
                     seq = seq_box["value"]
                     iterations[current_step] = iterations.get(current_step, 0) + 1
 
-                    # ---- four-part assembly (the entry step omits the "previous step output" part, §4.1) ----
+                    # ---- three-part assembly (§4.1): inputs are read per the declared
+                    # keys from the artifact table; a key without a value is omitted
+                    # (the omit-if-missing rule — a first run / rework entry may
+                    # legitimately have no fresh value for a key) ----
                     extra: list[tuple[str, str]] = []
-                    missing_key = None
+                    inputs_snapshot: list[dict] = []
                     for key in step.get("extra_inputs") or []:
                         # Artifacts are read along the continuation chain: artifacts
                         # within a chain inherit across turns (an ordinary turn's
-                        # chain is just itself, behavior unchanged)
-                        content = await artifacts_mod.read_artifact_chain(self._store, chain, key)
-                        if content is None:
-                            # The static validation guarantees this cannot happen; a runtime defense (§4.4.6)
-                            missing_key = key
-                            break
-                        extra.append((key, content))
-                    if missing_key is not None:
-                        return _branch_result(
-                            item,
-                            current_step,
-                            "failed",
-                            None,
-                            None,
-                            finish=(
-                                "failed",
-                                "artifact_missing",
-                                f"步骤 {current_step} 读取产物 {missing_key!r} 时不存在",
-                            ),
-                        )
+                        # chain is just itself, behavior unchanged). The prompt read
+                        # honors the consume declaration (once = consumed by the
+                        # reader cohort — this activation plus the alive siblings);
+                        # the continuation start entry reads non-consuming (the broken
+                        # step gets back exactly what it saw in the previous link)
+                        if snapshot_inputs:
+                            content = await artifacts_mod.read_artifact_chain(
+                                self._store, chain, key
+                            )
+                        else:
+                            content = await artifacts_mod.read_artifact_for_prompt(
+                                self._store,
+                                chain,
+                                key,
+                                reader_activation_id=item["activation_id"],
+                                live_activation_ids=live_activation_ids,
+                            )
+                        inputs_snapshot.append({"name": key, "present": content is not None})
+                        if content is not None:
+                            extra.append((key, content))
                     # C6 orchestration-switch bridge: only the first job of the entry step consumes it, once
                     bridge_text = None
                     if apply_bridge:
@@ -769,8 +786,6 @@ class Engine:
                     prompt = render_step_prompt(
                         user_input=user_text,
                         config=str(step.get("config", "")),
-                        previous_output=entry_prev_output,
-                        upstream_sources=entry_upstream,
                         extra_inputs=extra,
                         bridge_text=bridge_text,
                     )
@@ -837,6 +852,7 @@ class Engine:
                         prompt_json=json.dumps(job_prompt_blocks, ensure_ascii=False),
                         status="pending",
                         created_at=now,
+                        inputs_json=json.dumps(inputs_snapshot, ensure_ascii=False),
                     )
                     jctx = ActiveTurn(
                         turn_id=turn_id,
@@ -940,6 +956,7 @@ class Engine:
                         wave_box=wave_box,
                         activation_seq_box=activation_seq_box,
                         ledger=ledger,
+                        live_activation_ids=live_activation_ids,
                     )
                     result.update(
                         {
@@ -975,6 +992,7 @@ class Engine:
                     ledger=ledger,
                     seq_box=seq_box,
                     jobs=jobs,
+                    live_activation_ids=live_activation_ids,
                     chain=chain,
                     orchestration=handle,
                     info=info,
@@ -1079,7 +1097,12 @@ class Engine:
                     if q["step"] == step and q["activation_id"] is not None
                 )
                 queue[:] = [q for q in queue if q["step"] != step]
-                entry_prev_output, entry_upstream = _take_entry_sources(step)
+                # The arrival payloads only serve the join decisions (the
+                # completed-arrival check of join=any / the all-failed
+                # clearing); prompt data no longer comes from them — the
+                # entering step reads its declared input keys from the
+                # artifact table
+                arrivals.pop(step, None)
                 info: dict = {
                     "item": item,
                     "step": step,
@@ -1091,11 +1114,10 @@ class Engine:
                     _run_branch(
                         item,
                         merged_ids,
-                        entry_prev_output,
-                        entry_upstream,
                         info,
                         branch_resume_job=item.get("resume_job"),
                         apply_bridge=item.pop("apply_bridge", False),
+                        snapshot_inputs=item.pop("snapshot_inputs", False),
                     )
                 )
                 running[task] = info
@@ -1191,23 +1213,14 @@ class Engine:
                 "step": start_step,
                 "wave_seq": start_wave,
                 "apply_bridge": bridge is not None,
+                # The continuation start entry reads its declared inputs non-consuming
+                # (the broken step gets back exactly what it saw in the previous link
+                # turn; see _run_branch snapshot_inputs)
+                "snapshot_inputs": resume_plan is not None,
             }
             if resume_job is not None:
                 start_item["resume_job"] = resume_job
             queue.append(start_item)
-            if resume_plan is not None and (
-                resume_plan.upstream_sources or resume_plan.prev_output is not None
-            ):
-                sources = resume_plan.upstream_sources or [("", resume_plan.prev_output or "")]
-                arrivals[start_step] = [
-                    {
-                        "source_step": name,
-                        "status": "completed",
-                        "output": text,
-                        "iteration": 1,
-                    }
-                    for name, text in sources
-                ]
             # All old pending activations are restored (decision #21: the ready
             # queue and the wait sets are rebuilt from the activation registrations):
             # the start step's old activation rows are consumed by the start item
@@ -1246,6 +1259,7 @@ class Engine:
                     target=target,
                     state=ACTIVATION_PENDING,
                 )
+                live_activation_ids.add(row["id"])
                 queue.append(
                     {
                         "activation_id": row["id"],
@@ -1254,16 +1268,14 @@ class Engine:
                     }
                 )
                 active_steps.add(target)
-                source_output = (
-                    await self._store.get_job_response_text(row["turn_id"], row["source_job_id"])
-                    if row["source_job_id"]
-                    else None
-                )
+                # The arrival payload only feeds the join decisions (the
+                # completed-arrival check of join=any); prompt data comes from
+                # the artifact table, so the source response text is not fetched
                 arrivals.setdefault(target, []).append(
                     {
                         "source_step": str((source_job or {}).get("step_id") or ""),
                         "status": str((source_job or {}).get("status") or "completed"),
-                        "output": source_output,
+                        "output": None,
                         "iteration": int((source_job or {}).get("iteration") or 1),
                     }
                 )
@@ -1851,6 +1863,7 @@ class Engine:
         info,
         branch_ctxs,
         live_ctxs,
+        live_activation_ids,
     ) -> dict:
         """The completed path: artifact writes (formatter first, then transition evaluation, §4.4.3) + transition evaluation. Since T3, failures no longer close the turn on the spot — they uniformly hand a finish result to the scheduling loop (a fail-fast termination cancels the other in-flight branches, §4.3.2). finish values:
         - ("failed", error code, description): artifact / formatting phase failures;
@@ -1880,6 +1893,27 @@ class Engine:
             }
 
         outputs = step.get("outputs") or []
+        # The auto response artifact (D2): every completed step's final message is
+        # written as the reserved <step_id>.response origin artifact (always readable) —
+        # any step is referenceable downstream without declaring an output entry. For a
+        # human step the value is the submitted text (its materialized message).
+        if prev_output:
+            try:
+                await artifacts_mod.write_artifact(
+                    self._store,
+                    turn_id=turn_id,
+                    session_id=session_id,
+                    name=f"{current_step}.response",
+                    job_id=job_id,
+                    content=prev_output,
+                    formatted=False,
+                    format_spec=None,
+                    update_mode="overwrite",
+                    consume="always",
+                    created_at=now_ts(),
+                )
+            except artifacts_mod.ArtifactOverflow as exc:
+                return _fail_result("artifact_overflow", str(exc))
         if outputs and step.get("type") == "human":
             # Human step: the entry values were already written by the submit endpoint; only the
             # transition-evaluation values are built here (no formatter job for a human step).
@@ -1958,6 +1992,7 @@ class Engine:
                         formatted=formatted,
                         format_spec=format_spec if formatted else None,
                         update_mode=entry.get("update_mode", "overwrite"),
+                        consume=str(entry.get("consume") or "always"),
                         created_at=now_ts(),
                         # The accumulation scope of append: the turn itself for an
                         # ordinary turn, the continuation chain for a continuation turn
@@ -1982,6 +2017,7 @@ class Engine:
             wave_box=wave_box,
             activation_seq_box=activation_seq_box,
             ledger=ledger,
+            live_activation_ids=live_activation_ids,
         )
         return result
 
@@ -2000,6 +2036,7 @@ class Engine:
         wave_box: dict,
         activation_seq_box: dict,
         ledger: ActivationLedger,
+        live_activation_ids: set[int],
     ) -> dict:
         """Transition evaluation (the authoritative semantics of the T2 split, §4.2.2).
 
@@ -2140,6 +2177,7 @@ class Engine:
                 target=activation["target_step_id"],
                 state=activation["state"],
             )
+            live_activation_ids.add(activation_id)
         return {
             "finish": finish,
             "success": success,

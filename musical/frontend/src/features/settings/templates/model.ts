@@ -45,6 +45,9 @@ export interface FormatSchema {
 /** 加工通道：formatter_job = 起 baton job 由 agent HTTP 提交（缺省）；llm_endpoint = podium 直连 tool_call。 */
 export type OutputVia = "formatter_job" | "llm_endpoint";
 
+/** 读取行为（写入方声明）：always = 长期可读（缺省）；once = 一批读取方消费后即不可见（按批消费）。 */
+export type OutputConsume = "always" | "once";
+
 /**
  * outputs 条目（统一数据模型）：step 产出的一个命名值。
  * format = "origin" 表示不加工，回复原文即值；其余为结构声明（enum / object / number / boolean / string / list）。
@@ -55,6 +58,7 @@ export interface OutputEntry {
   format: "origin" | FormatSchema;
   via?: OutputVia;
   updateMode: UpdateMode;
+  consume?: OutputConsume;
 }
 
 /** 转移条件操作符（templates.md §4.1.1）。 */
@@ -222,13 +226,22 @@ function parseOutputEntry(raw: unknown): OutputEntry | null {
   const record = asRecord(raw);
   const name = asString(record.name);
   if (!name) return null;
+  const consume: OutputConsume | undefined =
+    record.consume === "once" ? "once" : undefined;
   if (record.format === "origin") {
-    return { name, format: "origin", updateMode: record.update_mode === "append" ? "append" : "overwrite" };
+    const origin: OutputEntry = {
+      name,
+      format: "origin",
+      updateMode: record.update_mode === "append" ? "append" : "overwrite",
+    };
+    if (consume) origin.consume = consume;
+    return origin;
   }
   const format = parseFormat(record.format);
   if (format === null) return null;
   const entry: OutputEntry = { name, format, updateMode: record.update_mode === "append" ? "append" : "overwrite" };
   if (record.via === "formatter_job" || record.via === "llm_endpoint") entry.via = record.via;
+  if (consume) entry.consume = consume;
   return entry;
 }
 
@@ -394,6 +407,7 @@ function serializeStep(step: StepDraft): Record<string, unknown> {
       const record: Record<string, unknown> = { name: entry.name, format: entry.format === "origin" ? "origin" : serializeFormat(entry.format) };
       if (entry.via !== undefined && entry.format !== "origin") record.via = entry.via;
       if (entry.updateMode !== "overwrite") record.update_mode = entry.updateMode;
+      if (entry.consume === "once") record.consume = "once";
       return record;
     });
   }

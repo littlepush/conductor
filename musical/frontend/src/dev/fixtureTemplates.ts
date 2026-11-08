@@ -13,14 +13,14 @@ export const FIXTURE_DEV_PIPELINE_BODY = {
     archer: {
       provider: "opencode",
       agent: "archer",
-      config: "请完成方案设计：完整方案写入 .opencode/plans/ 目录，回复中给出方案摘要与文档路径。若上一步骤输出是审查意见，请按意见修订方案。",
+      config: "请完成方案设计：完整方案写入 .opencode/plans/ 目录，回复中给出方案摘要与文档路径。若「输入信息」含审查意见，请按意见修订方案。",
       outputs: [{ name: "plan", format: "origin", update_mode: "overwrite" }],
     },
     clara_review: {
       provider: "opencode",
       agent: "clara",
       extra_inputs: ["plan"],
-      config: "上一步骤输出是一份设计方案（「额外补充的信息」段给出了方案摘要与文档路径，需要全文时自行读取文档）。请审阅该方案，给出结论与修改意见。",
+      config: "「输入信息」中的 plan 是一份设计方案（内含方案摘要与文档路径，需要全文时自行读取文档）。请审阅该方案，给出结论与修改意见。",
       outputs: [
         { name: "verdict", format: { type: "enum", values: ["通过", "需修改", "需人工确认"] } },
         { name: "review_verdict", format: { type: "enum", values: ["通过", "需修改", "需人工确认"] } },
@@ -30,7 +30,7 @@ export const FIXTURE_DEV_PIPELINE_BODY = {
       provider: "opencode",
       agent: "cody",
       extra_inputs: ["plan"],
-      config: "「额外补充的信息」段给出了最新方案的摘要与文档路径，请读取文档后按方案实施开发与自测。若上一步骤输出是代码审查意见，请按意见修改代码。",
+      config: "「输入信息」给出了最新方案的摘要与文档路径，请读取文档后按方案实施开发与自测。若含代码审查意见，请按意见修改代码。",
     },
     clara_code_review: {
       provider: "opencode",

@@ -7,6 +7,13 @@
 - Write: overwrite replaces / append accumulates with the authoritative
   separator; content (including the append accumulation) over 2 MiB ->
   ArtifactOverflow (the turn ends as failed(artifact_overflow));
+- Consume behavior (declared by the writer on the entry): always = readable
+  long-term (default); once = consumed by one cohort of readers — the first
+  prompt-assembly read marks the row's consumed_cohort (the activation ids
+  alive at that moment), readers of that cohort still see the value,
+  activations created later see it as absent; a new write clears the mark
+  (the slot is re-armed). Consumption marks, never deletes: the row and
+  its content stay for audit;
 - Runtime validation of the format declaration: the parsed value of the
   formatter output is checked item by item against the schema (type / enum /
   boundary); the failure reason goes into the correction hint and the
@@ -19,9 +26,11 @@
 Usage examples:
     await write_artifact(store, turn_id=..., session_id=..., name="plan",
                          job_id=..., content=response_text,
-                         formatted=False, format_spec=None, update_mode="overwrite")
+                         formatted=False, format_spec=None, update_mode="overwrite",
+                         consume="once")
     content = await read_artifact(store, turn_id, "plan")
     content = await read_artifact_chain(store, ["t2", "t1"], "plan")
+    content = await read_artifact_for_prompt(store, ["t2"], "plan", reader_activation_id=7)
 """
 
 from __future__ import annotations
@@ -29,6 +38,7 @@ from __future__ import annotations
 import json
 from typing import Any
 
+from podium.ids import now_ts
 from podium.store import Store
 
 # The content cap of a written artifact (§4.4.4: including the append accumulation; truncation would silently corrupt data, so it fails strictly)
@@ -59,6 +69,7 @@ async def write_artifact(
     formatted: bool = False,
     format_spec: dict[str, Any] | None = None,
     update_mode: str = "overwrite",
+    consume: str = "always",
     created_at: str,
     chain_turn_ids: list[str] | None = None,
 ) -> None:
@@ -69,6 +80,11 @@ async def write_artifact(
     raises ArtifactOverflow (the caller turns it into turn
     failed(artifact_overflow); the error message contains the key and the
     size).
+
+    consume is the read behavior declared by the writer: always (default,
+    readable long-term) / once (consumed by one scheduling wave — the prompt
+    read marks it; reads from later waves see it as absent). A write always
+    re-arms the slot (the consumption marks are cleared by the upsert).
 
     chain_turn_ids: the turn identifiers on the continuation chain (newest
     first). The accumulation scope of append is "within this continuation
@@ -95,6 +111,7 @@ async def write_artifact(
         update_mode=update_mode,
         content=content,
         created_at=created_at,
+        consume=consume,
     )
 
 
@@ -110,11 +127,65 @@ async def read_artifact_chain(store: Store, chain_turn_ids: list[str], name: str
     An ordinary turn's chain is just itself, behavior identical to
     `read_artifact`; on a continuation chain the read takes effect across
     turns (artifacts inherit across turns within a chain only).
+
+    This is the non-consuming read (conditions / banners / final_response);
+    the prompt-assembly read with the consume=once semantics is
+    read_artifact_for_prompt.
     """
     for turn_id in chain_turn_ids:
         row = await store.get_artifact(turn_id, name)
         if row is not None:
             return row["content"]
+    return None
+
+
+async def read_artifact_for_prompt(
+    store: Store,
+    chain_turn_ids: list[str],
+    name: str,
+    *,
+    reader_activation_id: int | None,
+    live_activation_ids: set[int] | None = None,
+) -> str | None:
+    """The prompt-assembly read of an artifact along the continuation chain, honoring the consume declaration on the row.
+
+    Cohort-scoped consumption (the design's D5, corrected reading): a
+    consume=once value is visible to the cohort of the first read — the
+    reading activation plus every activation alive at that moment (pending /
+    running; the parallel-wave siblings and the format-repair rerun of the
+    reading job, which reuses the same activation). A reader whose activation
+    was created later (the next serial iteration, a loop re-entry) sees the
+    value as absent. A reader without an activation id (an entry /
+    continuation start item) only gets an unconsumed value. The first read
+    writes the cohort mark on the row's own turn; consume=always rows are
+    returned untouched (no mark).
+
+    Returns None when the key has no row on the chain or its value was
+    consumed by an earlier cohort — the caller omits the section (the
+    omit-if-missing rule).
+    """
+    for turn_id in chain_turn_ids:
+        row = await store.get_artifact(turn_id, name)
+        if row is None:
+            continue
+        if row.get("consume") != "once":
+            return row["content"]
+        cohort_raw = row.get("consumed_cohort")
+        if cohort_raw is None:
+            cohort = {aid for aid in (live_activation_ids or ()) if aid is not None}
+            if reader_activation_id is not None:
+                cohort.add(reader_activation_id)
+            await store.mark_artifact_consumed(
+                turn_id, name, cohort=sorted(cohort), consumed_at=now_ts()
+            )
+            return row["content"]
+        try:
+            cohort = set(json.loads(cohort_raw))
+        except (json.JSONDecodeError, TypeError):
+            cohort = set()
+        if reader_activation_id is not None and reader_activation_id in cohort:
+            return row["content"]
+        return None
     return None
 
 

@@ -313,3 +313,32 @@ describe("nextStepName", () => {
     expect(nextStepName(draft, "human")).toBe("human_1");
   });
 });
+
+describe("outputs consume 往返", () => {
+  it("consume=once 解析并在序列化时保留；缺省不输出该字段", () => {
+    const body = {
+      name: "consume-t",
+      entry: "a",
+      steps: {
+        a: {
+          provider: "fake",
+          config: "c",
+          outputs: [
+            { name: "opinion", format: "origin", consume: "once" },
+            { name: "note", format: "origin" },
+          ],
+        },
+      },
+      transitions: [{ from: "a", when: { status: "completed" }, to: null }],
+    };
+    const draft = parseTemplateBody(body);
+    const entryA = draft.steps.find((step) => step.id === "a")!.outputs;
+    expect(entryA[0].consume).toBe("once");
+    expect(entryA[1].consume).toBeUndefined();
+    const serialized = serializeTemplateDraft(draft);
+    const steps = serialized.steps as Record<string, { outputs: unknown[] }>;
+    const outputs = steps.a.outputs as Record<string, unknown>[];
+    expect(outputs[0].consume).toBe("once");
+    expect("consume" in outputs[1]).toBe(false);
+  });
+});

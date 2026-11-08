@@ -108,11 +108,20 @@ def tag_dispatch_template(always_variant: bool = False) -> dict:
                 {"name": "result", "format": {"type": "object", "fields": ["summary", "tags[]"]}}
             ],
         },
-        "risk": {"provider": "fake", "config": "风险"},
-        "comp": {"provider": "fake", "config": "合规"},
+        "risk": {
+            "provider": "fake",
+            "config": "风险",
+            "outputs": [{"name": "risk-out", "format": "origin"}],
+        },
+        "comp": {
+            "provider": "fake",
+            "config": "合规",
+            "outputs": [{"name": "comp-out", "format": "origin"}],
+        },
         "sum": {
             "provider": "fake",
             "config": "汇总",
+            "extra_inputs": ["risk-out", "comp-out"],
             "outputs": [{"name": "out", "format": "origin"}],
         },
     }
@@ -185,7 +194,8 @@ async def test_continue_chain_full_hit(store) -> None:
     jobs = await store.list_jobs_by_turn(turn_id)
     assert [j["step_id"] for j in jobs if j["kind"] == "step"] == ["analyze", "risk", "comp", "sum"]
     sum_prompt = step_execution(runner, "sum")["prompt"]
-    assert "## risk\nR" in sum_prompt and "## comp\nC" in sum_prompt
+    assert "# 输入信息" in sum_prompt
+    assert "## risk-out\nR" in sum_prompt and "## comp-out\nC" in sum_prompt
 
 
 @pytest.mark.asyncio
@@ -207,9 +217,10 @@ async def test_continue_partial_then_stop(store) -> None:
     assert row["status"] == "completed"
     jobs = await store.list_jobs_by_turn(turn_id)
     assert [j["step_id"] for j in jobs if j["kind"] == "step"] == ["analyze", "risk", "sum"]
-    # The single-source current format (the risk branch's output, excluding analyze)
+    # Only the risk branch's declared key has a value (comp-out absent -> omitted)
     sum_prompt = step_execution(runner, "sum")["prompt"]
-    assert "# 上一步骤输出\n风险报告" in sum_prompt
+    assert "## risk-out\n风险报告" in sum_prompt
+    assert "comp-out" not in sum_prompt
 
 
 @pytest.mark.asyncio
@@ -487,11 +498,13 @@ def compete_template() -> dict:
             "plan_a": {
                 "provider": "fake",
                 "config": "方案 A",
+                "extra_inputs": ["brief.response"],
                 "outputs": [{"name": "pa", "format": "origin"}],
             },
             "plan_b": {
                 "provider": "fake",
                 "config": "方案 B",
+                "extra_inputs": ["brief.response"],
                 "outputs": [{"name": "pb", "format": "origin"}],
             },
             "judge": {
@@ -533,10 +546,10 @@ async def test_fanout_serial_order_and_join_render(store) -> None:
         "judge",
     ]
     judge_prompt = step_execution(runner, "judge")["prompt"]
-    assert "# 上游步骤输出" in judge_prompt
-    assert "## plan_a\n方案 A 全文" in judge_prompt
-    assert "## plan_b\n方案 B 全文" in judge_prompt
-    assert judge_prompt.index("## plan_a") < judge_prompt.index("## plan_b")
+    assert "# 输入信息" in judge_prompt
+    assert "## pa\n方案 A 全文" in judge_prompt
+    assert "## pb\n方案 B 全文" in judge_prompt
+    assert judge_prompt.index("## pa") < judge_prompt.index("## pb")
     # Wave semantics: brief's fan-out evaluation creates wave 1 with both targets in the same wave; judge's two arrivals
     # (one activation-registry row per arrival) are in the same wave and merge on entry (both rows become entered)
     activations = await store.list_job_activations_by_turn(turn_id)
@@ -566,7 +579,11 @@ async def test_scan_queue_skips_unready_join_head(store) -> None:
         "steps": {
             "a": {"provider": "fake", "config": "a"},
             "s": {"provider": "fake", "config": "s"},
-            "x": {"provider": "fake", "config": "x"},
+            "x": {
+                "provider": "fake",
+                "config": "x",
+                "extra_inputs": ["a.response", "s.response"],
+            },
             "out_step": {
                 "provider": "fake",
                 "config": "o",
@@ -587,7 +604,7 @@ async def test_scan_queue_skips_unready_join_head(store) -> None:
     # x is not ready (s is in flight and s -> x) and is skipped by the scan; s executes first
     assert [j["step_id"] for j in jobs if j["kind"] == "step"] == ["a", "s", "x", "out_step"]
     x_prompt = step_execution(runner, "x")["prompt"]
-    assert "## a\nA" in x_prompt and "## s\nS" in x_prompt
+    assert "## a.response\nA" in x_prompt and "## s.response\nS" in x_prompt
 
 
 @pytest.mark.asyncio
@@ -608,6 +625,7 @@ async def test_forward_join_branch_downstream_convergence(store) -> None:
             "draft": {
                 "provider": "fake",
                 "config": "d",
+                "extra_inputs": ["brief.response", "research.response"],
                 "outputs": [{"name": "out", "format": "origin"}],
             },
         },
@@ -622,8 +640,8 @@ async def test_forward_join_branch_downstream_convergence(store) -> None:
     jobs = await store.list_jobs_by_turn(turn_id)
     assert [j["step_id"] for j in jobs if j["kind"] == "step"] == ["brief", "research", "draft"]
     draft_prompt = step_execution(runner, "draft")["prompt"]
-    assert "# 上游步骤输出" in draft_prompt
-    assert "## brief\nB" in draft_prompt and "## research\nR" in draft_prompt
+    assert "# 输入信息" in draft_prompt
+    assert "## brief.response\nB" in draft_prompt and "## research.response\nR" in draft_prompt
 
 
 @pytest.mark.asyncio
@@ -684,6 +702,7 @@ async def test_failed_arrival_counts_but_not_rendered(store) -> None:
             "join": {
                 "provider": "fake",
                 "config": "j",
+                "extra_inputs": ["good.response", "bad.response"],
                 "outputs": [{"name": "out", "format": "origin"}],
             },
         },
@@ -697,9 +716,9 @@ async def test_failed_arrival_counts_but_not_rendered(store) -> None:
     turn_id, row = await run_engine(store, body, runner)
     assert row["status"] == "completed"
     join_prompt = step_execution(runner, "join")["prompt"]
-    # Only the completed arrival is rendered (good); the single completed arrival uses the current single-source format
-    assert "# 上一步骤输出\nGOOD" in join_prompt
-    assert "## good" not in join_prompt
+    # Only the completed arrival wrote its auto response (good); the failed branch's key is omitted
+    assert "## good.response\nGOOD" in join_prompt
+    assert "bad" not in join_prompt
 
 
 @pytest.mark.asyncio
@@ -722,6 +741,7 @@ async def test_zero_completed_arrivals_omit_section(store) -> None:
             "join": {
                 "provider": "fake",
                 "config": "j",
+                "extra_inputs": ["bad1.response", "bad2.response"],
                 "outputs": [{"name": "out", "format": "origin"}],
             },
         },
@@ -735,8 +755,7 @@ async def test_zero_completed_arrivals_omit_section(store) -> None:
     turn_id, row = await run_engine(store, body, runner)
     assert row["status"] == "completed"
     join_prompt = step_execution(runner, "join")["prompt"]
-    assert "上一步骤输出" not in join_prompt
-    assert "上游步骤输出" not in join_prompt
+    assert "输入信息" not in join_prompt
     assert "# 你要做的事情" in join_prompt
 
 
@@ -744,11 +763,12 @@ async def test_zero_completed_arrivals_omit_section(store) -> None:
 
 
 @pytest.mark.asyncio
-async def test_same_name_sources_get_iteration_suffix(store) -> None:
-    """Two arrivals from same-named sources: the subsection titles carry iteration numbers (## x and ## x（第 2 次）,
-    appended only for same names). Construction: analyze fans out to [x, s]; x reworks itself and arrives at join,
-    s arrives at join (keeping join not-ready before x's second arrival ... by scan order s executes first);
-    when join enters, its waiting set contains x's two arrivals (same name) and s's one arrival."""
+async def test_same_name_iterations_accumulate_via_append(store) -> None:
+    """Two entries of the same step (a rework loop): the iteration history rides on an append origin
+    entry of the step's own declared key — the join reader sees the full accumulation (every round),
+    and the deleted same-name subsection numbering does not come back. Construction: analyze fans out
+    to [x, s]; x reworks itself and arrives at join, s arrives at join; when join enters, its waiting
+    set contains x's two arrivals (same name) and s's one arrival."""
     runner = FakeRunner(store)
     runner.script("step", "analyze", {"texts": ["A"], "status": "completed", "submit": "通过"})
     runner.script(
@@ -769,13 +789,15 @@ async def test_same_name_sources_get_iteration_suffix(store) -> None:
                 "provider": "fake",
                 "config": "x",
                 "outputs": [
-                    {"name": "verdict", "format": {"type": "enum", "values": ["通过", "需修改"]}}
+                    {"name": "verdict", "format": {"type": "enum", "values": ["通过", "需修改"]}},
+                    {"name": "x-log", "format": "origin", "update_mode": "append"},
                 ],
             },
             "s": {"provider": "fake", "config": "s"},
             "join": {
                 "provider": "fake",
                 "config": "j",
+                "extra_inputs": ["x-log", "s.response"],
                 "outputs": [{"name": "out", "format": "origin"}],
             },
         },
@@ -799,9 +821,9 @@ async def test_same_name_sources_get_iteration_suffix(store) -> None:
     jobs = await store.list_jobs_by_turn(turn_id)
     assert [j["step_id"] for j in jobs if j["kind"] == "step"] == ["analyze", "x", "s", "x", "join"]
     join_prompt = step_execution(runner, "join")["prompt"]
-    assert "## x\nX1" in join_prompt
-    assert "## s\nS" in join_prompt
-    assert "## x（第 2 次）\nX2" in join_prompt
+    assert "## x-log\nX1\n\n---\n\nX2" in join_prompt
+    assert "## s.response\nS" in join_prompt
+    assert "（第 2 次）" not in join_prompt
 
 
 # ---- Wave wrap-up decision and failure routing (§8.3 items 11 / 12) ----
@@ -942,6 +964,7 @@ def filter_template() -> dict:
             "join": {
                 "provider": "fake",
                 "config": "j",
+                "extra_inputs": ["plan_a.response", "plan_b.response"],
                 "outputs": [{"name": "out", "format": "origin"}],
             },
             "discard": {"provider": "fake", "config": "d"},
@@ -988,7 +1011,7 @@ async def test_filter_static_predecessor_not_activated(store) -> None:
     jobs = await store.list_jobs_by_turn(turn_id)
     assert [j["step_id"] for j in jobs if j["kind"] == "step"] == ["analyze", "plan_a", "join"]
     join_prompt = step_execution(runner, "join")["prompt"]
-    assert "# 上一步骤输出\nPA" in join_prompt  # the single-source current format
+    assert "## plan_a.response\nPA" in join_prompt  # the only upstream that wrote a value
 
 
 @pytest.mark.asyncio
@@ -1027,8 +1050,10 @@ async def test_filter_predecessor_routes_elsewhere(store) -> None:
         "discard",
     ]
     join_prompt = step_execution(runner, "join")["prompt"]
-    assert "# 上一步骤输出\nPA" in join_prompt
-    assert "## plan_a" not in join_prompt
+    # Data is name-keyed, not arrival-keyed: plan_b completed, so its response artifact is
+    # readable (the routing difference is proven by the job order above, not the prompt)
+    assert "## plan_a.response\nPA" in join_prompt
+    assert "## plan_b.response\nPB" in join_prompt
 
 
 @pytest.mark.asyncio
@@ -1169,6 +1194,18 @@ async def test_decide_resume_after_branch_gap_pending_activation(store) -> None:
         ended_at=now_ts(),
         job_id="job_brief",
     )
+    # brief 完成时的自动回复产物（真实引擎在完成路径写入；手工构造的老轮次补上）
+    await store.upsert_artifact(
+        turn_id=prev_turn_id,
+        session_id="cs_f",
+        name="brief.response",
+        job_id="job_brief",
+        formatted=False,
+        format_json=None,
+        update_mode="overwrite",
+        content="任务书全文",
+        created_at=now_ts(),
+    )
     await store.record_transition_with_activations(
         turn_id=prev_turn_id,
         from_job_id="job_brief",
@@ -1195,7 +1232,6 @@ async def test_decide_resume_after_branch_gap_pending_activation(store) -> None:
     )
     assert plan is not None, reason
     assert plan.start_step == "plan_a"
-    assert plan.prev_output == "任务书全文"
 
 
 @pytest.mark.asyncio
@@ -1252,6 +1288,18 @@ async def test_engine_resume_restores_all_pending_activations(store) -> None:
         started_at=now_ts(),
         ended_at=now_ts(),
         job_id="job_brief",
+    )
+    # brief 完成时的自动回复产物（真实引擎在完成路径写入；手工构造的老轮次补上）
+    await store.upsert_artifact(
+        turn_id=prev_turn_id,
+        session_id="cs_f",
+        name="brief.response",
+        job_id="job_brief",
+        formatted=False,
+        format_json=None,
+        update_mode="overwrite",
+        content="任务书全文",
+        created_at=now_ts(),
     )
     await store.record_transition_with_activations(
         turn_id=prev_turn_id,
@@ -1327,13 +1375,13 @@ async def test_engine_resume_restores_all_pending_activations(store) -> None:
         "plan_b",
         "judge",
     ]
-    # The starting step's "previous step output" comes from the old activation row's source job (brief)
-    assert "# 上一步骤输出\n任务书全文" in runner.executions[0]["prompt"]
-    # The sibling restore item (plan_b) also enters with the old activation row's source job output
-    assert "# 上一步骤输出\n任务书全文" in runner.executions[1]["prompt"]
-    # judge's arrivals contain the two new evaluations (plan_a / plan_b)
+    # The starting step reads the brief response artifact written in the previous link turn (chain inheritance)
+    assert "## brief.response\n任务书全文" in runner.executions[0]["prompt"]
+    # The sibling restore item (plan_b) reads the same artifact
+    assert "## brief.response\n任务书全文" in runner.executions[1]["prompt"]
+    # judge reads the pa / pb values written by the two new evaluations
     judge_prompt = step_execution(runner, "judge")["prompt"]
-    assert "## plan_a" in judge_prompt and "## plan_b" in judge_prompt
+    assert "## pa" in judge_prompt and "## pb" in judge_prompt
     # All old activation rows are consumed: both pending rows are marked entered, with no leftover pending
     old_rows = await store.list_job_activations_by_turn(prev_turn_id)
     assert all(a["state"] == "entered" for a in old_rows)

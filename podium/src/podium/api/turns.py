@@ -436,11 +436,20 @@ async def _submit_declared_human_input(
                     json.dumps(verdict, ensure_ascii=False),
                     True,
                     enum_entry["format"],
+                    str(enum_entry.get("consume") or "always"),
                 )
             )
         if origin_entry is not None:
-            writes.append((str(origin_entry["name"]), text, False, None))
-        for name, content, formatted, format_spec in writes:
+            writes.append(
+                (
+                    str(origin_entry["name"]),
+                    text,
+                    False,
+                    None,
+                    str(origin_entry.get("consume") or "always"),
+                )
+            )
+        for name, content, formatted, format_spec, consume in writes:
             await artifacts_mod.write_artifact(
                 store,
                 turn_id=turn_id,
@@ -451,6 +460,7 @@ async def _submit_declared_human_input(
                 formatted=formatted,
                 format_spec=format_spec,
                 update_mode="overwrite",
+                consume=consume,
                 created_at=now,
                 chain_turn_ids=[turn_id],
             )

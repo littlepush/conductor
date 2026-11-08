@@ -92,6 +92,7 @@ function makeJob(overrides: Partial<Job> = {}): Job {
     created_at: "2026-10-25T14:00:00",
     wait_kind: null,
     waiting_request: null,
+  inputs: null,
     ...overrides,
   };
 }
@@ -142,6 +143,7 @@ function makeArtifact(overrides: Partial<Artifact> = {}): Artifact {
     formatted: false,
     format: null,
     update_mode: "overwrite",
+    consume: "always",
     content: "产物内容",
     created_at: "2026-10-25T14:00:30",
     ...overrides,
@@ -1006,6 +1008,7 @@ describe("sessionFileRows：会话级 FILES 汇总（Files 页签定稿口径）
       started_at: startedAt,
       finished_at: finishedAt,
       waiting_request: null,
+  inputs: null,
       wait_kind: null,
     });
     const turnA = makeTurn({ turn_id: "tn_a", workdir: "/repo", created_at: "2026-10-25T14:00:00" });

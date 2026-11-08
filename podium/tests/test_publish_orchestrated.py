@@ -251,8 +251,10 @@ async def test_publish_orchestrated_turn_end_to_end(podium_config, tmp_path) -> 
         status, arts = await http_json(
             "GET", f"{pod.base_url}/api/sessions/{session_id}/turns/{turn_id}/artifacts"
         )
-        assert status == 200 and arts["total"] == 1
-        assert arts["items"][0]["content"] == "方案正文 OUT"
+        # 3 rows: the declared out entry + the two steps' auto response artifacts (a.response / b.response)
+        assert status == 200 and arts["total"] == 3
+        by_name = {item["name"]: item["content"] for item in arts["items"]}
+        assert by_name["out"] == "方案正文 OUT"
         status, art = await http_json(
             "GET", f"{pod.base_url}/api/sessions/{session_id}/turns/{turn_id}/artifacts/out"
         )

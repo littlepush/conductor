@@ -233,32 +233,37 @@ def test_final_response_checks() -> None:
     validate_template(body_failed_terminal)
 
 
-def test_extra_inputs_existence_and_path_must_pass() -> None:
-    """extra_inputs: referencing a nonexistent key is rejected; deleting the writer while entry can still
-    reach the reader is rejected; a writer on the required path passes."""
+def test_extra_inputs_existence_and_loopback_passes() -> None:
+    """extra_inputs: referencing a nonexistent key is rejected; the writer being graph-downstream of the
+    reader (a loop-back read) passes — the former must-pass check is gone (the omit-if-missing rule made
+    reading a key without a value legal, and loop-back reads are what consume=once entries are for)."""
     expect_invalid(
         make_body(step_a={"provider": "fake", "config": "c", "extra_inputs": ["plan"]}),
         "没有",
     )
-    # Counterexample: the writer (c) is not on the entry->reader (b) path
+    # Loop-back read: the writer (review) is downstream of the reader (design) in graph order — valid
     body = {
         "name": "demo",
-        "entry": "a",
+        "entry": "design",
         "steps": {
-            "a": {"provider": "fake", "config": "c"},
-            "b": {"provider": "fake", "config": "c", "extra_inputs": ["plan"]},
-            "c": {
+            "design": {
                 "provider": "fake",
                 "config": "c",
-                "outputs": [{"name": "plan", "format": "origin"}],
+                "extra_inputs": ["review-opinion"],
+            },
+            "review": {
+                "provider": "fake",
+                "config": "c",
+                "outputs": [{"name": "review-opinion", "format": "origin", "consume": "once"}],
             },
         },
         "transitions": [
-            {"from": "a", "when": {"status": "completed"}, "to": "b"},
-            {"from": "b", "when": {"status": "completed"}, "to": None},
+            {"from": "design", "when": {"status": "completed"}, "to": "review"},
+            {"from": "review", "when": {"status": "completed"}, "to": "design"},
+            {"from": "review", "when": {"status": "failed"}, "to": None},
         ],
     }
-    expect_invalid(body, "绕过 key 'plan'")
+    validate_template(body)
     # Positive example: the writer is on the required path
     body_ok = {
         "name": "demo",
@@ -616,3 +621,53 @@ def test_join_on_human_step_allowed_when_two_sources() -> None:
     body = make_two_source_body()
     body["steps"]["c"] = {"type": "human", "config": "请确认", "join": "all"}
     validate_template(body)
+
+
+def test_output_entry_consume_and_reserved_name() -> None:
+    """The consume field admits always/once (once declared by the writer); an output entry name ending
+    with the reserved .response suffix is rejected; referencing <step>.response in extra_inputs passes
+    (the auto response artifact is registered as a pseudo-writer)."""
+    validate_template(
+        make_body(
+            steps={
+                "a": {
+                    "provider": "fake",
+                    "config": "c",
+                    "outputs": [{"name": "plan", "format": "origin", "consume": "once"}],
+                },
+                "b": {
+                    "provider": "fake",
+                    "config": "c",
+                    "extra_inputs": ["a.response"],
+                },
+            },
+            transitions=[
+                {"from": "a", "when": {"status": "completed"}, "to": "b"},
+                {"from": "b", "when": {"status": "completed"}, "to": None},
+            ],
+        )
+    )
+    expect_invalid(
+        make_body(
+            steps={
+                "a": {
+                    "provider": "fake",
+                    "config": "c",
+                    "outputs": [{"name": "plan", "format": "origin", "consume": "sometimes"}],
+                },
+            }
+        ),
+        "outputs.consume 只允许 always/once",
+    )
+    expect_invalid(
+        make_body(
+            steps={
+                "a": {
+                    "provider": "fake",
+                    "config": "c",
+                    "outputs": [{"name": "a.response", "format": "origin"}],
+                },
+            }
+        ),
+        "不允许以 .response 结尾",
+    )

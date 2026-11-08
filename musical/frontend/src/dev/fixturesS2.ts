@@ -85,6 +85,7 @@ function makeJob(overrides: Partial<Job>): Job {
     created_at: STARTED,
     wait_kind: null,
     waiting_request: null,
+  inputs: null,
     ...overrides,
   };
 }
@@ -139,6 +140,7 @@ function makeArtifact(overrides: Partial<Artifact>): Artifact {
     formatted: false,
     format: null,
     update_mode: "overwrite",
+    consume: "always",
     content: "",
     created_at: STARTED,
     ...overrides,

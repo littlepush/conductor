@@ -896,3 +896,64 @@ async def test_migrated_db_columns_match_fresh_db(tmp_path: Path) -> None:
     assert await _columns(migrated.connection, "jobs") == fresh_jobs
     assert await _columns(migrated.connection, "turns") == fresh_turns
     await migrated.close()
+
+
+@pytest.mark.asyncio
+async def test_v16_to_v17_adds_consume_columns(tmp_path: Path) -> None:
+    """v16 -> v17: artifacts 补 consume / consumed_wave / consumed_at 三列、jobs 补 inputs_json；存量行数据保留、消费标记为空（按 always 行为）。"""
+    path = tmp_path / "v16.db"
+    import aiosqlite
+
+    async with aiosqlite.connect(path) as conn:
+        await conn.executescript(
+            """
+            CREATE TABLE meta (key TEXT PRIMARY KEY, value TEXT NOT NULL);
+            INSERT INTO meta(key, value) VALUES ('schema_version', '16');
+            CREATE TABLE artifacts (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                turn_id TEXT NOT NULL,
+                session_id TEXT NOT NULL,
+                name TEXT NOT NULL,
+                job_id TEXT NOT NULL,
+                formatted INTEGER NOT NULL DEFAULT 0,
+                format_json TEXT,
+                update_mode TEXT NOT NULL DEFAULT 'overwrite',
+                content TEXT NOT NULL,
+                created_at TEXT NOT NULL,
+                UNIQUE (turn_id, name)
+            );
+            INSERT INTO artifacts(turn_id, session_id, name, job_id, formatted,
+                update_mode, content, created_at)
+                VALUES ('t1', 's1', 'plan', 'j1', 0, 'overwrite', '旧数据', '2026-01-01T00:00:00Z');
+            CREATE TABLE jobs (
+                job_id TEXT PRIMARY KEY, turn_id TEXT NOT NULL, session_id TEXT NOT NULL,
+                kind TEXT NOT NULL DEFAULT 'step', step_id TEXT NOT NULL,
+                iteration INTEGER NOT NULL DEFAULT 1, seq INTEGER NOT NULL,
+                provider TEXT NOT NULL, agent TEXT, workdir TEXT NOT NULL,
+                conversation TEXT, thought_level TEXT, prompt_json TEXT NOT NULL,
+                prompt_history_json TEXT, format_retry_count INTEGER NOT NULL DEFAULT 0,
+                status TEXT NOT NULL, created_at TEXT NOT NULL
+            );
+            """
+        )
+        await conn.commit()
+
+    db = Database(path)
+    await db.connect()
+    await db.init_schema()
+    conn = db.connection
+    assert await read_schema_version(path) == SCHEMA_VERSION == 17
+    artifact_columns = await _columns(conn, "artifacts")
+    assert {"consume", "consumed_cohort", "consumed_at"} <= set(artifact_columns)
+    assert "inputs_json" in (await _columns(conn, "jobs"))
+    async with conn.execute(
+        "SELECT content, consume, consumed_cohort FROM artifacts WHERE name = 'plan'"
+    ) as cursor:
+        content, consume, consumed_cohort = await cursor.fetchone()
+    assert content == "旧数据"
+    assert consume == "always"
+    assert consumed_cohort is None
+    # 幂等：再次 init_schema 不报错、版本不变
+    await db.init_schema()
+    assert await read_schema_version(path) == 17
+    await db.close()

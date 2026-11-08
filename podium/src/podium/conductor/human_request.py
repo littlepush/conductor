@@ -155,7 +155,7 @@ def event_questions(data: dict) -> list[dict] | None:
     return questions or None
 
 
-def declared_waiting_request(step: dict) -> dict:
+def declared_waiting_request(step: dict, inputs: list[tuple[str, str]] | None = None) -> dict:
     """The waiting_request payload of a declared wait (a template-declared human step).
 
     With no baton process and no request event, the request text is composed
@@ -165,6 +165,10 @@ def declared_waiting_request(step: dict) -> dict:
     - when an enum output entry is declared, options takes its enum values and
       kind = "verdict" (the client renders the verdict options accordingly);
       without one, options is empty and kind = "input" (a plain free-text submit);
+    - inputs is the banner's input snapshot ((key, value) pairs read
+      non-consuming at wait entry — the engine takes the snapshot so a parallel
+      branch writing the same key cannot change what the confirming human
+      sees); the client renders one block per key below the title;
     - request_id stays an empty string — a declared wait has no baton-side
       request identifier, and it is not exposed externally either (see
       waiting_request_view).
@@ -177,19 +181,25 @@ def declared_waiting_request(step: dict) -> dict:
                 options = [str(v) for v in fmt["values"]]
                 break
     title = str(step.get("config") or "").strip()
-    return waiting_request_payload(
+    payload = waiting_request_payload(
         request_id="",
         kind="verdict" if options else "input",
         title=title,
         description="",
         options=options,
     )
+    if inputs:
+        payload["inputs"] = [
+            {"name": str(name), "content": str(content)} for name, content in inputs
+        ]
+    return payload
 
 
 def waiting_request_view(payload: dict | None) -> dict | None:
     """The external presentation form of a waiting human request (the client renders the question UI from it).
 
-    Only the four fields kind / title / description / options plus the optional
+    The four fields kind / title / description / options, the optional declared-wait
+    input snapshot inputs (one {name, content} per key), and the optional
     per-question list questions (multi-question requests; the client renders the
     grouped form from it); the internal request_id is not exposed.
     """
@@ -202,6 +212,15 @@ def waiting_request_view(payload: dict | None) -> dict | None:
         "description": str(payload.get("description") or ""),
         "options": [str(item) for item in options] if isinstance(options, list) else [],
     }
+    raw_inputs = payload.get("inputs")
+    if isinstance(raw_inputs, list):
+        inputs = [
+            {"name": str(item.get("name") or ""), "content": str(item.get("content") or "")}
+            for item in raw_inputs
+            if isinstance(item, dict)
+        ]
+        if inputs:
+            view["inputs"] = inputs
     questions = event_questions(payload)
     if questions:
         view["questions"] = questions

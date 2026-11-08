@@ -429,6 +429,20 @@ function OutputEntryEditor({
           onChange={(key) => onPatch({ updateMode: key as OutputEntry["updateMode"] })}
         />
       </Field>
+      <Field label="Consume" note="read once by one cohort">
+        <Segmented
+          className={styles.seg}
+          ariaLabel="output entry consume mode"
+          items={[
+            { key: "always", label: "always" },
+            { key: "once", label: "once" },
+          ]}
+          active={entry.consume ?? "always"}
+          onChange={(key) =>
+            onPatch({ consume: key === "once" ? "once" : undefined })
+          }
+        />
+      </Field>
     </div>
   );
 }
