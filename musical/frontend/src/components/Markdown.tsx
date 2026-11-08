@@ -16,6 +16,7 @@
 // 覆盖式滚动条，不出现原生滚动条；代码块的白名单高亮、mermaid 图、回退原文
 // 块都落在同一个面板容器里）。
 
+import { memo } from "react";
 import type { ReactNode } from "react";
 import ReactMarkdown from "react-markdown";
 import remarkGfm from "remark-gfm";
@@ -88,7 +89,11 @@ export function renderCodeElement(
   return <code dangerouslySetInnerHTML={{ __html: highlightCode(raw, language) }} />;
 }
 
-export function Markdown({ text, trailingCursor = false }: MarkdownProps) {
+/** memo 隔离（2026-11-09 Issue #86 性能项）：props 是原始值，text 不变就跳过
+    重渲染——react-markdown 每次重渲染都会全量重新解析文本、重建元素树，是时
+    间线流式增量的最贵隐藏成本之一。上层（行组件）已按引用隔离，这一层是保护
+    性补充，也覆盖行级 memo 未触及的调用路径。 */
+export const Markdown = memo(function Markdown({ text, trailingCursor = false }: MarkdownProps) {
   return (
     <div className={`${styles.body} ${trailingCursor ? styles.cursorTrailing : ""}`}>
       <ReactMarkdown
@@ -106,4 +111,4 @@ export function Markdown({ text, trailingCursor = false }: MarkdownProps) {
       </ReactMarkdown>
     </div>
   );
-}
+});

@@ -411,8 +411,10 @@ interface ThinkingBlockProps {
 const thinkingOpenOverrides = new Map<string, boolean>();
 
 /** THINKING 行 + 推理正文（斜体）。原在 job 卡内使用，事件流模型下提升为
-    平级事件行（thinking 与 tool_call / message 同级）。 */
-export function ThinkingBlock({ text, durationSec, live, defaultOpen = false, persistKey }: ThinkingBlockProps) {
+    平级事件行（thinking 与 tool_call / message 同级）。memo 隔离（2026-11-09
+    Issue #86 性能项）：props 全是原始值与稳定引用，流式增量只该重渲染正在
+    变化的行——未变化行的 markdown 全量重新解析是最贵的隐藏成本。 */
+const ThinkingBlockInner = function ThinkingBlock({ text, durationSec, live, defaultOpen = false, persistKey }: ThinkingBlockProps) {
   const [open, setOpen] = useState(() =>
     persistKey ? (thinkingOpenOverrides.get(persistKey) ?? defaultOpen) : defaultOpen,
   );
@@ -435,19 +437,21 @@ export function ThinkingBlock({ text, durationSec, live, defaultOpen = false, pe
       )}
     </div>
   );
-}
+};
+export const ThinkingBlock = memo(ThinkingBlockInner);
 
 // ---------- Assistant 正文（平级事件：散文不套卡） ----------
 
 /** assistant 正文散文行（design-spec §一.3：正文散文不套卡）。markdown 渲染
-    （2026-11-03 用户反馈），流式态带行尾光标。 */
-export function AssistantProse({ text, live }: { text: string; live: boolean }) {
+    （2026-11-03 用户反馈），流式态带行尾光标。memo 隔离依据同 ThinkingBlock。 */
+const AssistantProseInner = function AssistantProse({ text, live }: { text: string; live: boolean }) {
   return (
     <div className={styles.assistantProse}>
       <Markdown text={text} trailingCursor={live} />
     </div>
   );
-}
+};
+export const AssistantProse = memo(AssistantProseInner);
 
 // ---------- Artifact Row ----------
 

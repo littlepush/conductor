@@ -18,7 +18,7 @@
 // job 居中），替代原 document.querySelector 全局查询（多实例下可能命中
 // 隐藏实例，且 block:"nearest" 落点与目标 turn 开头对不上）。
 
-import { memo, useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
+import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 
 import { Icon } from "../../../components/icons";
 import type { ServerEntry } from "../../../lib/api/types";
@@ -66,8 +66,9 @@ const BOTTOM_AWAY_THRESHOLD_PX = 40;
 
 /** 折叠行 / 展开行头（多 turn 时分组用）。点击 = 选中该 turn（右栏 TURN / FILES
  * 随之切换）+ 折叠/展开；选中态高亮（accent-soft 底 + accent 左边线），
- * 默认选中最新 turn（未显式选择时最新组带选中态）。 */
-function TurnHeader({
+ * 默认选中最新 turn（未显式选择时最新组带选中态）。memo 隔离与 TurnItems 同
+ * 一依据：未变化 turn 的 entry / index / isLast 引用与值不变，跳过重渲染。 */
+const TurnHeader = memo(function TurnHeader({
   entry,
   index,
   isLast,
@@ -135,11 +136,15 @@ function TurnHeader({
       )}
     </button>
   );
-}
+});
 
 /** 单个 turn 组的事件流条目（事件流模型三层渲染：type 选行组件 → subagent
-    嵌套 → job 分段头分段，见 model.assembleSegments）。 */
-function TurnItems({
+    嵌套 → job 分段头分段，见 model.assembleSegments）。memo 隔离（2026-11-09
+    Issue #86 性能项）：时间线状态按不可变方式更新，任何帧只替换发生变化的
+    turn 的 entry 引用——未变化 turn 的 props 引用不变，memo 直接跳过整棵子
+    树（装配 + 行组件 + markdown 解析 + 高亮），流式成本从 O(全会话) 收敛到
+    O(发生变化的 turn)。组件内部的 uiHints store 订阅不受 memo 影响。 */
+const TurnItems = memo(function TurnItems({
   server,
   sessionId,
   entry,
@@ -152,7 +157,12 @@ function TurnItems({
   // thinking 默认展开集合（测试数据按定稿图固定展开的演示块；真实态恒空 = 全部收起）
   const expandedThinking = useTimelineStore((s) => s.uiHints.expandedThinking);
   const segments = assembleSegments(entry);
-  const viewer = { serverId: server.id, sessionId, workdir: entry.turn.workdir };
+  // 引用固定：viewer 以内联对象字面量传给 memo 化的 ArtifactRow / FinalResponse
+  // 时每次渲染都是新引用，memo 失效
+  const viewer = useMemo(
+    () => ({ serverId: server.id, sessionId, workdir: entry.turn.workdir }),
+    [server.id, sessionId, entry.turn.workdir],
+  );
 
   // spawn_subagent 说明行条件（C/Subagent Group Row 定稿）：该 turn 没有任何
   // 子代理归属条目时，spawn_subagent 工具行展开区附说明文字
@@ -261,7 +271,7 @@ function TurnItems({
       )}
     </>
   );
-}
+});
 
 function TimelineInner({ server, sessionId, timeline, draftKey, visible, onQueueChanged, onError }: TimelineProps) {
   // 贴底默认关：打开会话从顶部开始（S2 定稿图形态）；发送方信号 / 新 turn 到达时
