@@ -338,8 +338,15 @@ async def _resolve_step_policy(store, ctx: ActiveTurn) -> str:
     The template snapshot is taken from the turn row (the snapshot at publish
     time, the reproduction basis). A no-template turn (a simple direct
     conversation) always handles a human request as pause waiting (Issue #51,
-    no more auto-rejecting); a step inside a template that does not declare
-    on_human_request still falls back to terminate.
+    no more auto-rejecting); a step inside a template falls back to the
+    template-step default pause too (Issue #91 — the old terminate default
+    ended the whole orchestration on the first question while showing
+    completed).
+
+    The ON_HUMAN_REQUEST_TERMINATE returns below are degradation fallbacks for
+    broken state (no job row / unparsable template snapshot): when podium
+    cannot tell what the step declared, answering the agent is safer than
+    parking the process on a wait no submit endpoint can resolve.
 
     There is deliberately no question count cap on top of the mode: an agent
     asking a human is a normal interaction, not a resource to ration (a cap
@@ -665,6 +672,26 @@ async def _apply_event(
         # agent 在决定到达前自行结束了该请求（协议 §5.2；如旧版 zcode 提问的
         # 内置计时器到点自动作答）：撤掉等待态，卡片显示「agent 已自行继续」
         await _handle_human_request_closed(app, ctx, data)
+    elif event == "tool_call":
+        # terminate 决定送达之后 agent 又发起了新的工具调用：说明它没有按预期
+        # 结束本轮，而是把终止应答当成了普通的工具失败继续干活（Issue #91 实测：
+        # kimi 把 -32001 当「用户放弃回答」，接着把整个任务做完）。清掉 ctx 上的
+        # 残留 terminate 标记，让 turn_finished 按 agent 自报的 stop_reason 收尾、
+        # 引擎照常做转移评估，不再把这次结束误判成提问终止关闭。合规的 agent 收到
+        # 终止应答后只会写一条最终消息就关闭、不会再调工具，所以「新的工具调用」
+        # 是「终止未生效」的可靠信号；仅清内存标记，已写入数据库的
+        # waiting_request 等状态不受影响（本路径不经过等待态）。
+        request = ctx.human_request
+        if (
+            request
+            and request.get("action") == ON_HUMAN_REQUEST_TERMINATE
+            and request.get("delivered")
+        ):
+            ctx.human_request = None
+            logger.info(
+                "turn %s 的 terminate 决定未生效（agent 继续发起了工具调用）：残留标记清除，按 agent 自身结束原因收尾",
+                ctx.turn_id,
+            )
     elif event == "turn_finished":
         # Flush the aggregation buffer first (the closed message ended_at = the ts of turn_finished), then set the state first
         closed = ctx.aggregator.flush(ts)

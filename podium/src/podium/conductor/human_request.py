@@ -24,12 +24,17 @@ from __future__ import annotations
 # The two values of the step-level on_human_request attribute
 ON_HUMAN_REQUEST_TERMINATE = "terminate"
 ON_HUMAN_REQUEST_PAUSE = "pause"
-# Default: terminate — the question is delivered directly as the reply without waiting for an answer
-DEFAULT_ON_HUMAN_REQUEST = ON_HUMAN_REQUEST_TERMINATE
-# A no-template turn (a simple direct conversation) always handles a human request as pause:
-# the agent stays alive waiting for the human answer (the existing pause path covers restart /
-# cancel). A step inside a template that does not declare on_human_request
-# still falls back to terminate (DEFAULT_ON_HUMAN_REQUEST), the two defaults are different.
+# Default: pause — an agent question mid-step suspends the job and waits for a human
+# answer, the turn continues from where it paused (step-level timeout_seconds still
+# applies). The old default terminate ended the whole orchestration on the first
+# question while showing completed (Issue #91), and template authors rarely declare
+# the attribute at all, so the safe behavior has to be the default. Simple turns have
+# been on pause since Issue #51; the two defaults are now the same value, but the
+# constants stay separate because the two paths reach it differently.
+DEFAULT_ON_HUMAN_REQUEST = ON_HUMAN_REQUEST_PAUSE
+# A no-template turn (a simple direct conversation) always handles a human request as
+# pause: the agent stays alive waiting for the human answer (the existing pause path
+# covers restart / cancel).
 SIMPLE_TURN_ON_HUMAN_REQUEST = ON_HUMAN_REQUEST_PAUSE
 # The two supported values (the static validation admits against this set)
 SUPPORTED_ON_HUMAN_REQUEST_MODES = (ON_HUMAN_REQUEST_TERMINATE, ON_HUMAN_REQUEST_PAUSE)
@@ -58,7 +63,7 @@ HUMAN_REQUEST_FALLBACK_TEXT = "agent 请求人工确认，但没有给出问题�
 
 
 def resolve_on_human_request(step: dict) -> str:
-    """The human-request handling mode declared by the step (default terminate)."""
+    """The human-request handling mode declared by the step (default pause)."""
     mode = step.get("on_human_request")
     if isinstance(mode, str) and mode:
         return mode

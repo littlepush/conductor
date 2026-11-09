@@ -720,7 +720,11 @@ export function AdvancedTab({ step, onPatchStep }: AdvancedTabProps) {
           ariaLabel="format retries"
         />
       </Field>
-      <Field label="On human request">
+      <Field
+        label="On human request"
+        note="default pause"
+        hint="terminate：提问直接终止整个流程并把问题作为回复；pause：挂起等待人工回答，回答后从等待处继续。"
+      >
         <Segmented
           className={styles.seg}
           ariaLabel="on human request"
@@ -728,7 +732,7 @@ export function AdvancedTab({ step, onPatchStep }: AdvancedTabProps) {
             { key: "terminate", label: "terminate" },
             { key: "pause", label: "pause" },
           ]}
-          active={step.onHumanRequest ?? "terminate"}
+          active={step.onHumanRequest ?? "pause"}
           onChange={(key) => onPatchStep({ onHumanRequest: key as StepDraft["onHumanRequest"] })}
         />
       </Field>
