@@ -33,20 +33,11 @@ import pytest
 from aiohttp import web
 
 import podium
+from conftest import TEST_SUBMIT_GRACE_SECONDS, podium_env_vars
 from podium.config import load_config
 from podium.db import SCHEMA_VERSION, read_schema_version
 from podium.logging_setup import AccessLogger, configure_logging
 from podium.server import create_app
-
-PODIUM_ENV_VARS = (
-    "PODIUM_HOME",
-    "PODIUM_HOST",
-    "PODIUM_PORT",
-    "PODIUM_AUTH_USER",
-    "PODIUM_AUTH_PASSWORD",
-    "PODIUM_API_TOKEN",
-    "PODIUM_BATON_EXEC",
-)
 
 
 @pytest.fixture
@@ -54,8 +45,11 @@ def clean_env(monkeypatch, tmp_path):
     """Isolate the environment: clear every PODIUM_* variable, point HOME at a
     temporary directory (never touching real user data), and pin sys.argv so
     the sibling baton lookup has a stable, missable location."""
-    for name in PODIUM_ENV_VARS:
+    # 按 PODIUM_ 前缀整体清理（见 conftest.podium_env_vars 的说明，GitLab Issue #93）
+    for name in podium_env_vars():
         monkeypatch.delenv(name, raising=False)
+    # 前缀清理会把 conftest 模块级 setdefault 的测试钩子一并清掉，按原值补回
+    monkeypatch.setenv("PODIUM_SUBMIT_GRACE_SECONDS", TEST_SUBMIT_GRACE_SECONDS)
     monkeypatch.setenv("HOME", str(tmp_path / "home"))
     monkeypatch.setattr(sys, "argv", [str(tmp_path / "home" / "podium"), "serve"])
     return tmp_path
@@ -367,8 +361,10 @@ def test_sigterm_graceful_exit_and_startup_banner(clean_env, tmp_path):
     home = tmp_path / "podium"
     port = _free_port()
     env = dict(os.environ)
-    for name in PODIUM_ENV_VARS:
+    for name in podium_env_vars():
         env.pop(name, None)
+    # 前缀清理会顺带清掉提交等待窗口的测试钩子，子进程保持继承缩短后的值
+    env["PODIUM_SUBMIT_GRACE_SECONDS"] = TEST_SUBMIT_GRACE_SECONDS
     env["HOME"] = str(tmp_path / "home")
     proc = subprocess.Popen(
         [
@@ -426,8 +422,10 @@ async def test_sigterm_fast_shutdown_with_client_connections(clean_env, tmp_path
     home = tmp_path / "podium"
     port = _free_port()
     env = dict(os.environ)
-    for name in PODIUM_ENV_VARS:
+    for name in podium_env_vars():
         env.pop(name, None)
+    # 前缀清理会顺带清掉提交等待窗口的测试钩子，子进程保持继承缩短后的值
+    env["PODIUM_SUBMIT_GRACE_SECONDS"] = TEST_SUBMIT_GRACE_SECONDS
     env["HOME"] = str(tmp_path / "home")
     proc = subprocess.Popen(
         [

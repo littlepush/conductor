@@ -65,7 +65,7 @@ import pytest
 from aiohttp import web
 from aiohttp.test_utils import TestClient, TestServer
 
-from conftest import PODIUM_ENV_VARS, running_podium
+from conftest import TEST_SUBMIT_GRACE_SECONDS, podium_env_vars, running_podium
 from podium.appkeys import KEY_CONFIG, KEY_WEBROOT
 from podium.config import load_config, musical_webroot
 from podium.logging_setup import configure_logging
@@ -556,8 +556,10 @@ def test_cli_serve_with_webroot(podium_config, tmp_path) -> None:
     home = tmp_path / "podium-home"
     port = _free_port()
     env = dict(os.environ)
-    for name in PODIUM_ENV_VARS:
+    for name in podium_env_vars():
         env.pop(name, None)
+    # 前缀清理会顺带清掉提交等待窗口的测试钩子，子进程保持继承缩短后的值
+    env["PODIUM_SUBMIT_GRACE_SECONDS"] = TEST_SUBMIT_GRACE_SECONDS
     env["HOME"] = str(tmp_path / "home")
     proc = subprocess.Popen(
         [
@@ -620,8 +622,10 @@ def test_cli_serve_with_missing_webroot_not_mounted(podium_config, tmp_path) -> 
     missing = tmp_path / "no-such-webroot"
     port = _free_port()
     env = dict(os.environ)
-    for name in PODIUM_ENV_VARS:
+    for name in podium_env_vars():
         env.pop(name, None)
+    # 前缀清理会顺带清掉提交等待窗口的测试钩子，子进程保持继承缩短后的值
+    env["PODIUM_SUBMIT_GRACE_SECONDS"] = TEST_SUBMIT_GRACE_SECONDS
     env["HOME"] = str(tmp_path / "home")
     proc = subprocess.Popen(
         [

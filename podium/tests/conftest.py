@@ -14,10 +14,6 @@ import json
 import logging
 import os
 import sys
-
-# 测试钩子：提交等待宽限窗口缩短到 0.1s（formatter 提交缺失的场景不需要等满 10s；
-# e2e 的 running_podium 会把真实 spawn 环境也带上这个值）
-os.environ.setdefault("PODIUM_SUBMIT_GRACE_SECONDS", "2")
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
 from dataclasses import dataclass
@@ -33,15 +29,22 @@ from podium.ids import new_session_id, now_ts
 from podium.logging_setup import AccessLogger
 from podium.server import create_app
 
-PODIUM_ENV_VARS = (
-    "PODIUM_HOME",
-    "PODIUM_HOST",
-    "PODIUM_PORT",
-    "PODIUM_AUTH_USER",
-    "PODIUM_AUTH_PASSWORD",
-    "PODIUM_API_TOKEN",
-    "PODIUM_BATON_EXEC",
-)
+# 测试钩子：提交等待宽限窗口缩短到 2s（formatter 提交缺失的场景不需要等满默认 10s；
+# e2e 的 running_podium 会把真实 spawn 环境也带上这个值）。引擎在运行时读这个
+# 变量（conductor/engine.py），所以放在 import 之后生效即可。
+# 记下最终生效的值：podium_config 的前缀清理会把它一并清掉，之后按原值补回。
+TEST_SUBMIT_GRACE_SECONDS = os.environ.setdefault("PODIUM_SUBMIT_GRACE_SECONDS", "2")
+
+
+def podium_env_vars() -> list[str]:
+    """收集当前环境里所有 PODIUM_ 开头的变量名（测试隔离用）。
+
+    按前缀整体收集，不维护固定清单：podium 每新增一个环境变量配置项，固定清单
+    都得记得同步，漏了就会把本机残留值漏进测试（GitLab Issue #93：stand 注入的
+    PODIUM_WEBROOT 经进程继承进入 pytest，清单里没有这个变量，3 个 Web 静态
+    用例在 Conductor 托管环境下必挂）。
+    """
+    return [name for name in os.environ if name.startswith("PODIUM_")]
 
 
 @pytest.fixture(autouse=True)
@@ -61,8 +64,12 @@ def _relax_temp_workdir_guard(monkeypatch):
 @pytest.fixture
 def podium_config(tmp_path, monkeypatch) -> Config:
     """Config with an isolated environment and a temporary home (tests do not share data)."""
-    for name in PODIUM_ENV_VARS:
+    # 按 PODIUM_ 前缀整体清理（见 podium_env_vars 的说明），不透传宿主环境的 podium 配置
+    for name in podium_env_vars():
         monkeypatch.delenv(name, raising=False)
+    # 前缀清理会把上面模块级 setdefault 的测试钩子一并清掉，按原值补回，
+    # 保证子进程测试拿到的真实环境仍带缩短后的提交等待窗口
+    monkeypatch.setenv("PODIUM_SUBMIT_GRACE_SECONDS", TEST_SUBMIT_GRACE_SECONDS)
     monkeypatch.setenv("HOME", str(tmp_path / "home"))
     # Pin argv: the default baton lookup derives the sibling directory from sys.argv[0],
     # which under pytest points at the pytest binary — an unrelated directory the tests
