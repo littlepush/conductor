@@ -36,7 +36,7 @@
 
 /* ---------- 收起态窄栏 = 侧栏本体（2026-11-04 用户反馈定稿）----------
    不再「窄栏 + 另挂一份浮层」双实例：收起后 .sidebar 转为 absolute 覆盖层
-   （高 z-index、脱离 flex 流，不挤压消息列），.sidebarSlot 占位撑住 52px
+   （脱离 flex 流，不挤压消息列），.sidebarSlot 占位撑住 52px
    （同背景同边线，视觉与原窄栏一致）；悬停 1.5s 同一元素原地展宽到 264，
    展开态内容就在这个元素里，没有第二个侧栏元素。阴影同既有浮层规范。 */
 .sidebarSlot {
@@ -46,13 +46,16 @@
   border-right: 1px solid var(--border-subtle);
 }
 
+/* 层级 35 = design-tokens.md §六「栏覆盖层」档：盖住中列内容（≤20）、
+   低于抽屉（40）/ 弹窗（50）——曾取 60，收起后盖住了 File Viewer 抽屉
+   和确认弹窗（issue #94，2026-11-09 用户反馈），降回栏档。 */
 .sidebarRail {
   position: absolute;
   top: 0;
   bottom: 0;
   left: 0;
   width: 52px;
-  z-index: 60;
+  z-index: 35;
   overflow: hidden;
 }
 
@@ -95,13 +98,15 @@
   border-left: 1px solid var(--border-subtle);
 }
 
+/* 层级 35 = design-tokens.md §六「栏覆盖层」档，与左栏窄栏同档同理由
+   （曾取 60，盖住了 File Viewer 抽屉与确认弹窗，issue #94）。 */
 .inspectorRail {
   position: absolute;
   top: 0;
   bottom: 0;
   right: 0;
   width: 48px;
-  z-index: 60;
+  z-index: 35;
   background: var(--bg-panel);
   border-left: 1px solid var(--border-subtle);
   display: flex;
