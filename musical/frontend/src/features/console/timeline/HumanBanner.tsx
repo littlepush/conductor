@@ -1,14 +1,20 @@
 // Human Banner（C-Human_Banner 760×131）：等待人工输入的横幅
 //（人工请求 = warn 描边，design-tokens §五）。
 // 头部：手掌图标 + 类型 + 请求编号（右侧 dim 注记：request_id · wait_kind）；
-// 标题、说明文字、选项按钮。提交闭环（api.md §5 human-input）：
+// 标题、说明文字、选项按钮（选项带说明时两行呈现，Issue #102）。提交闭环
+//（api.md §5 human-input）：
 // - agent_question 单问题：{choice, text?}（choice 必属于 options；text 为
 //   选填补充说明，输入框有内容时点选项一并带上）或自由回答 {text}（不选
 //   选项直接发送，Issue #69；仅提问类——送达方式由 baton 分流，前端不感知），
 //   提交后 job 回 running；
-// - agent_question 多问题（questions 非空）：{answers}（每问各选一项，全部
-//   选完才能提交；各问的选项不混在一起——单选 choice 形态会被服务端 400，
-//   zcode 对多问题请求不认裸 answer，2026-11-05）；
+// - agent_question 多问题（questions ≥ 2）：{answers}（每问一个 {choice, text}
+//   对象——选项（multiSelect 问题可多选，提交数组）+ 该问自由输入，两者
+//   至少给一项，Issue #102；单选 choice 形态会被服务端 400——zcode 对多问题
+//   请求不认裸 answer，2026-11-05）；
+// - DECLINE：{decline: true}——语义是"用户拒绝做选择，请用推荐答案继续"
+//   （Issue #102：baton 合成固定文本应答，不是取消提问），不携带其他字段；
+// - INTERRUPT：提问本身跑偏了——终止当前 turn（等价输入区 STOP，同一
+//   cancel 端点），等用户进一步输入。
 // - declared + marker 契约：{text, verdict}（意见全文 + 结论选项，两者必填），
 //   提交后 job completed；declared 无契约：{text} 纯自由文本。
 // 提交成功统一弹复制轻提示（answer sent）——横幅收起依赖 podium 的 job 帧
@@ -20,8 +26,13 @@ import { memo, useState } from "react";
 
 import { Icon } from "../../../components/icons";
 import { showToast } from "../../../components/toastStore";
-import { submitHumanInput } from "../../../lib/api/turns";
-import type { ServerEntry, WaitingRequest } from "../../../lib/api/types";
+import { cancelTurn, submitHumanInput } from "../../../lib/api/turns";
+import type { HumanAnswer } from "../../../lib/api/turns";
+import type {
+  RequestQuestion,
+  ServerEntry,
+  WaitingRequest,
+} from "../../../lib/api/types";
 import styles from "./HumanBanner.module.css";
 
 interface HumanBannerProps {
@@ -41,6 +52,11 @@ interface HumanBannerProps {
   onError: (message: string) => void;
 }
 
+/** 选项说明的取用：按 label 对位（optionDetails 只含有说明的选项）。 */
+function detailOf(question: RequestQuestion | undefined, label: string): string {
+  return question?.optionDetails?.find((detail) => detail.label === label)?.description ?? "";
+}
+
 function HumanBannerInner({
   server,
   sessionId,
@@ -55,10 +71,23 @@ function HumanBannerInner({
   const [choice, setChoice] = useState<string | null>(null);
   const [text, setText] = useState("");
   const [submitting, setSubmitting] = useState(false);
-  // 多问题形态：每问各选一项（null = 还没选），全部选完才能提交
-  const [answers, setAnswers] = useState<(string | null)[]>(() =>
-    (request?.questions ?? []).map(() => null),
-  );
+  // 多问题形态的逐问答案：choices 每问是选中的选项集合（multiSelect 可多项），
+  // texts 每问是自由输入（Issue #102：每问都可主动输入）。按问题清单内容
+  // 键控——组件实例被复用而 questions 变化时（新请求顶掉旧等待），逐问状态
+  // 整体重置，不与新一轮错位（useState 初始化式不会跟着 props 重跑）
+  const questions = request?.questions ?? [];
+  const questionsKey = questions.map((question) => question.question).join("\u0000");
+  const [multiState, setMultiState] = useState<{
+    key: string;
+    choices: string[][];
+    texts: string[];
+  }>({ key: "", choices: [], texts: [] });
+  const multi =
+    multiState.key === questionsKey
+      ? multiState
+      : { key: questionsKey, choices: questions.map(() => [] as string[]), texts: questions.map(() => "") };
+  const multiChoices = multi.choices;
+  const multiTexts = multi.texts;
 
   const isQuestion =
     request !== null &&
@@ -67,21 +96,35 @@ function HumanBannerInner({
   const isVerdict =
     request !== null && !isQuestion && request.options.length > 0;
   // 多问题（questions 带 2 问及以上）：分组渲染、逐问应答；单问保持既有形态
-  const questions = request?.questions ?? [];
   const isMulti = isQuestion && questions.length > 1;
+  // 每问是否已作答（选项或自由输入至少一项，服务端逐问校验同样把关）
+  const questionAnswered = (index: number) =>
+    multiChoices[index].length > 0 || multiTexts[index].trim().length > 0;
 
   const submitMulti = () => {
     if (
       submitting ||
-      answers.length !== questions.length ||
-      answers.some((a) => !a)
+      multiChoices.length !== questions.length ||
+      questions.some((_, index) => !questionAnswered(index))
     ) {
       return;
     }
     setSubmitting(true);
-    submitHumanInput(server, sessionId, turnId, {
-      answers: answers as string[],
-    })
+    // 逐问 {choice, text}（Issue #102）：选项作答给 choice（multiSelect 为
+    // 数组），纯输入给 text；两者都有时一并带上
+    const answers: HumanAnswer[] = questions.map((question, index) => {
+      const answer: HumanAnswer = {};
+      const selected = multiChoices[index];
+      if (selected.length > 0) {
+        answer.choice = question.multiSelect ? selected : selected[0];
+      }
+      const trimmed = multiTexts[index].trim();
+      if (trimmed) {
+        answer.text = trimmed;
+      }
+      return answer;
+    });
+    submitHumanInput(server, sessionId, turnId, { answers })
       .then(() => {
         showToast("answer sent");
         onSubmitted();
@@ -143,9 +186,9 @@ function HumanBannerInner({
       });
   };
 
-  // 拒绝整个请求（不给答案）：选项给不出拒绝出路时的唯一通路（如
-  // ExitPlanMode 只发一个 Approve）。拒绝不携带任何文本——输入框里的
-  // 备注是给选项答案的补充，随拒绝一并作废（服务端对 text+decline 是 400）。
+  // 拒绝做选择（Issue #102 语义：请用推荐答案继续，baton 合成固定文本应答）。
+  // 不携带任何文本——输入框里的备注是给选项答案的补充，随拒绝一并作废
+  //（服务端对 text+decline 是 400）。
   const submitDecline = () => {
     if (submitting) {
       return;
@@ -162,6 +205,58 @@ function HumanBannerInner({
       .finally(() => {
         setSubmitting(false);
       });
+  };
+
+  // 提问跑偏了：终止当前 turn（等价输入区 STOP，同一 cancel 端点与取消升级
+  // 流程），等用户进一步输入。
+  const submitInterrupt = () => {
+    if (submitting) {
+      return;
+    }
+    setSubmitting(true);
+    cancelTurn(server, sessionId, turnId)
+      .then(() => {
+        showToast("turn cancelled");
+        onSubmitted();
+      })
+      .catch((error: unknown) => {
+        onError(error instanceof Error ? error.message : String(error));
+      })
+      .finally(() => {
+        setSubmitting(false);
+      });
+  };
+
+  // 多问题形态里点选项：multiSelect 切换选中，单选替换（Issue #102）
+  const toggleChoice = (index: number, option: string, allowMulti: boolean) => {
+    setMultiState((current) => {
+      const base =
+        current.key === questionsKey
+          ? current
+          : { key: questionsKey, choices: questions.map(() => [] as string[]), texts: questions.map(() => "") };
+      const choices = [...base.choices];
+      const selected = choices[index];
+      if (allowMulti) {
+        choices[index] = selected.includes(option)
+          ? selected.filter((item) => item !== option)
+          : [...selected, option];
+      } else {
+        choices[index] = selected.includes(option) ? [] : [option];
+      }
+      return { ...base, choices };
+    });
+  };
+
+  const setQuestionText = (index: number, value: string) => {
+    setMultiState((current) => {
+      const base =
+        current.key === questionsKey
+          ? current
+          : { key: questionsKey, choices: questions.map(() => [] as string[]), texts: questions.map(() => "") };
+      const texts = [...base.texts];
+      texts[index] = value;
+      return { ...base, texts };
+    });
   };
 
   return (
@@ -189,44 +284,60 @@ function HumanBannerInner({
 
       {isMulti ? (
         <>
-          {/* 多问题：逐问分组（小标题 + 正文 + 该问自己的选项）；拼接版
-              description 不再重复渲染（内容与逐问正文重复） */}
+          {/* 多问题：逐问分组（小标题 + 正文 + 该问自己的选项与输入框）；
+              拼接版 description 不再重复渲染（内容与逐问正文重复） */}
           {questions.map((question, index) => (
             <div className={styles.questionGroup} key={question.question}>
               {question.header && (
-                <div className={styles.questionHeader}>{question.header}</div>
+                <div className={styles.questionHeader}>
+                  {question.header}
+                  {question.multiSelect ? " · 多选" : ""}
+                </div>
               )}
               <div className={styles.questionText}>{question.question}</div>
               <div className={styles.options}>
-                {question.options.map((option) => (
-                  <button
-                    key={option}
-                    type="button"
-                    className={`${styles.option} ${answers[index] === option ? styles.optionActive : ""}`}
-                    disabled={submitting}
-                    onClick={() => {
-                      setAnswers((current) => {
-                        const next = [...current];
-                        next[index] = option;
-                        return next;
-                      });
-                    }}
-                  >
-                    {option}
-                  </button>
-                ))}
+                {question.options.map((option) => {
+                  const description = detailOf(question, option);
+                  return (
+                    <button
+                      key={option}
+                      type="button"
+                      className={`${styles.option} ${multiChoices[index].includes(option) ? styles.optionActive : ""}`}
+                      disabled={submitting}
+                      onClick={() => toggleChoice(index, option, Boolean(question.multiSelect))}
+                    >
+                      {description ? (
+                        <span className={styles.optionStack}>
+                          <span>{option}</span>
+                          <span className={styles.optionDesc}>{description}</span>
+                        </span>
+                      ) : (
+                        option
+                      )}
+                    </button>
+                  );
+                })}
               </div>
+              {/* 每问一个输入框（Issue #102）：直接输入即该问的自由回答，
+                  也可作为所选选项的补充 */}
+              <input
+                className={styles.questionInput}
+                value={multiTexts[index]}
+                placeholder="Type your own answer for this question…"
+                disabled={submitting}
+                onChange={(event) => setQuestionText(index, event.target.value)}
+              />
             </div>
           ))}
           <div className={styles.textRow}>
-            {/* 全部选完才能提交（服务端逐问校验同样兜底） */}
+            {/* 每问至少给一项（选项或输入）才能提交（服务端逐问校验同样把关） */}
             <button
               type="button"
               className={styles.submit}
               disabled={
                 submitting ||
-                answers.length !== questions.length ||
-                answers.some((a) => !a)
+                multiChoices.length !== questions.length ||
+                questions.some((_, index) => !questionAnswered(index))
               }
               onClick={submitMulti}
             >
@@ -240,6 +351,14 @@ function HumanBannerInner({
             >
               DECLINE
             </button>
+            <button
+              type="button"
+              className={styles.interrupt}
+              disabled={submitting}
+              onClick={submitInterrupt}
+            >
+              INTERRUPT
+            </button>
           </div>
         </>
       ) : (
@@ -251,20 +370,32 @@ function HumanBannerInner({
           {request && isQuestion ? (
             <>
               <div className={styles.options}>
-                {request.options.map((option) => (
-                  <button
-                    key={option}
-                    type="button"
-                    className={`${styles.option} ${choice === option ? styles.optionActive : ""}`}
-                    disabled={submitting}
-                    onClick={() => {
-                      setChoice(option);
-                      submit(option);
-                    }}
-                  >
-                    {option}
-                  </button>
-                ))}
+                {/* 单问题也带恰好 1 条 questions（zcode/表单，Issue #102）——
+                    选项说明从该条取 */}
+                {request.options.map((option) => {
+                  const description = detailOf(questions[0], option);
+                  return (
+                    <button
+                      key={option}
+                      type="button"
+                      className={`${styles.option} ${choice === option ? styles.optionActive : ""}`}
+                      disabled={submitting}
+                      onClick={() => {
+                        setChoice(option);
+                        submit(option);
+                      }}
+                    >
+                      {description ? (
+                        <span className={styles.optionStack}>
+                          <span>{option}</span>
+                          <span className={styles.optionDesc}>{description}</span>
+                        </span>
+                      ) : (
+                        option
+                      )}
+                    </button>
+                  );
+                })}
                 {/* 拒绝按钮：与 agent 给的选项同行、贴右分组（err 语义色）；
                 服务端只对提问类放行 decline（授权类靠选项里的 deny 项） */}
                 <button
@@ -311,6 +442,14 @@ function HumanBannerInner({
                     SUBMIT
                   </button>
                 )}
+                <button
+                  type="button"
+                  className={styles.interrupt}
+                  disabled={submitting}
+                  onClick={submitInterrupt}
+                >
+                  INTERRUPT
+                </button>
               </div>
             </>
           ) : (

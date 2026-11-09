@@ -1,18 +1,30 @@
-// HumanBanner 横幅测试（2026-11-04 用户反馈；2026-11-08 自由回答增补）：
+// HumanBanner 横幅测试（2026-11-04 用户反馈；2026-11-08 自由回答增补；
+// Issue #102 增补：逐问 {choice, text}、多选、每问输入框、INTERRUPT）：
 // - agent 提问（question）的应答 = 选项（必选其一）+ 选填补充说明：
 //   点选项时输入框有内容一并带上（{choice, text}），空着就是纯 {choice}；
 // - 自由回答（Issue #69）：提问类请求不选选项、输入文字直接发送（SUBMIT /
 //   回车）提交 {text}，送达方式对前端透明；空输入禁用；授权类不提供；
+// - 多问题（Issue #102）：每问一个 {choice, text}——选项或输入至少给一项，
+//   multiSelect 问题可多选（choice 为数组），每问输入框即该问自由回答；
+// - DECLINE 提交 {decline: true}（baton 合成"用推荐答案"文本应答）；
+// - INTERRUPT 终止当前 turn（与输入区 STOP 同一 cancel 端点）；
 // - 提交成功弹「answer sent」轻提示。
 
 import { fireEvent, render, screen } from "@testing-library/react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
 const submitHumanInput = vi.fn().mockResolvedValue(undefined);
+const cancelTurn = vi.fn().mockResolvedValue({ turn_id: "tn_1", cancel_via: "command" });
 
 vi.mock("../../../lib/api/turns", () => ({
-  submitHumanInput: (server: unknown, sessionId: string, turnId: string, body: Record<string, unknown>) =>
-    submitHumanInput(server, sessionId, turnId, body),
+  submitHumanInput: (
+    server: unknown,
+    sessionId: string,
+    turnId: string,
+    body: Record<string, unknown>,
+  ) => submitHumanInput(server, sessionId, turnId, body),
+  cancelTurn: (server: unknown, sessionId: string, turnId: string) =>
+    cancelTurn(server, sessionId, turnId),
 }));
 
 import type { ServerEntry, WaitingRequest } from "../../../lib/api/types";
@@ -27,7 +39,7 @@ const server: ServerEntry = {
   name: "local",
   baseUrl: "http://127.0.0.1:4099",
   auth: { type: "none" },
-  createdAt: "2026-11-04T10:00:00",
+  createdAt: "2026-11-04T10:00:00Z",
 };
 
 const questionRequest: WaitingRequest = {
@@ -35,11 +47,20 @@ const questionRequest: WaitingRequest = {
   title: "请确认数据库类型",
   description: "PostgreSQL 还是 MySQL",
   options: ["PostgreSQL", "MySQL"],
+  // 单问题也带恰好 1 条 questions（Issue #102）：选项说明从这里取
+  questions: [
+    {
+      header: "数据库",
+      question: "PostgreSQL 还是 MySQL",
+      options: ["PostgreSQL", "MySQL"],
+      optionDetails: [{ label: "PostgreSQL", description: "对账一致性要求高时优先" }],
+    },
+  ],
 };
 
 const multiQuestionRequest: WaitingRequest = {
   kind: "question",
-  title: "Tool AskUserQuestion requires user interaction",
+  title: "两问确认",
   description: "卡住的那一轮怎么处理？\n\n视觉对比基准怎么更新？",
   options: ["帮我取消", "我自己在界面点停止", "渲染结果重制基准", "只记偏差清单"],
   questions: [
@@ -52,6 +73,26 @@ const multiQuestionRequest: WaitingRequest = {
       header: "视觉基准",
       question: "视觉对比基准怎么更新？",
       options: ["渲染结果重制基准", "只记偏差清单"],
+    },
+  ],
+};
+
+const multiselectRequest: WaitingRequest = {
+  kind: "question",
+  title: "多选确认",
+  description: "改哪些文件？\n\n要不要顺带跑测试？",
+  options: ["a.py", "b.py", "跑", "不跑"],
+  questions: [
+    {
+      header: "改哪些",
+      question: "改哪些文件？",
+      options: ["a.py", "b.py"],
+      multiSelect: true,
+    },
+    {
+      header: "测试",
+      question: "要不要顺带跑测试？",
+      options: ["跑", "不跑"],
     },
   ],
 };
@@ -84,19 +125,24 @@ function renderBanner(
 
 beforeEach(() => {
   submitHumanInput.mockClear();
+  cancelTurn.mockClear();
 });
 
 describe("HumanBanner question 应答（选填补充说明）", () => {
-  it("渲染选项 + 选填输入框；空输入点选项只提交 {choice}", async () => {
+  it("渲染选项（含说明两行呈现）+ 选填输入框；空输入点选项只提交 {choice}", async () => {
     renderBanner();
     expect(screen.getByText("请确认数据库类型")).toBeTruthy();
+    // 选项说明随选项渲染（Issue #102）
+    expect(screen.getByText("对账一致性要求高时优先")).toBeTruthy();
     const input = screen.getByPlaceholderText(
       "Type a custom answer, or pick an option…",
     ) as HTMLInputElement;
     expect(input).toBeTruthy();
-    fireEvent.click(screen.getByRole("button", { name: "PostgreSQL" }));
+    fireEvent.click(screen.getByRole("button", { name: /PostgreSQL/ }));
     await vi.waitFor(() => {
-      expect(submitHumanInput).toHaveBeenCalledWith(server, "cs_1", "tn_1", { choice: "PostgreSQL" });
+      expect(submitHumanInput).toHaveBeenCalledWith(server, "cs_1", "tn_1", {
+        choice: "PostgreSQL",
+      });
     });
   });
 
@@ -104,7 +150,7 @@ describe("HumanBanner question 应答（选填补充说明）", () => {
     renderBanner();
     const input = screen.getByPlaceholderText(
       "Type a custom answer, or pick an option…",
-    ) as HTMLInputElement;
+    );
     fireEvent.change(input, { target: { value: "选 PG，主键方案用 UUID" } });
     fireEvent.click(screen.getByRole("button", { name: "MySQL" }));
     await vi.waitFor(() => {
@@ -119,7 +165,7 @@ describe("HumanBanner question 应答（选填补充说明）", () => {
     renderBanner();
     const input = screen.getByPlaceholderText(
       "Type a custom answer, or pick an option…",
-    ) as HTMLInputElement;
+    );
     fireEvent.change(input, { target: { value: "这条备注不随拒绝发送" } });
     fireEvent.click(screen.getByRole("button", { name: "DECLINE" }));
     await vi.waitFor(() => {
@@ -127,19 +173,28 @@ describe("HumanBanner question 应答（选填补充说明）", () => {
     });
   });
 
-  it("模板声明的人工确认（verdict）不渲染拒绝按钮", () => {
+  it("INTERRUPT 终止当前 turn：走 cancel 端点（与输入区 STOP 同一通路）", async () => {
+    renderBanner();
+    fireEvent.click(screen.getByRole("button", { name: "INTERRUPT" }));
+    await vi.waitFor(() => {
+      expect(cancelTurn).toHaveBeenCalledWith(server, "cs_1", "tn_1");
+    });
+    expect(submitHumanInput).not.toHaveBeenCalled();
+  });
+
+  it("模板声明的人工确认（verdict）不渲染拒绝与打断按钮", () => {
     renderBanner(verdictRequest, "declared");
     expect(screen.queryByRole("button", { name: "DECLINE" })).toBeNull();
+    expect(screen.queryByRole("button", { name: "INTERRUPT" })).toBeNull();
   });
 });
-
 
 describe("HumanBanner 自由回答（不选选项直接发送，Issue #69）", () => {
   it("提问类：输入文字点 SUBMIT 提交 {text}（不带 choice 键）", async () => {
     renderBanner();
     const input = screen.getByPlaceholderText(
       "Type a custom answer, or pick an option…",
-    ) as HTMLInputElement;
+    );
     const submit = screen.getByRole("button", { name: "SUBMIT" }) as HTMLButtonElement;
     expect(submit.disabled).toBe(true); // 空输入禁用
     fireEvent.change(input, { target: { value: "不用选项，直接按我说的做" } });
@@ -156,7 +211,7 @@ describe("HumanBanner 自由回答（不选选项直接发送，Issue #69）", (
     renderBanner();
     const input = screen.getByPlaceholderText(
       "Type a custom answer, or pick an option…",
-    ) as HTMLInputElement;
+    );
     fireEvent.keyDown(input, { key: "Enter" }); // 空输入：不提交
     expect(submitHumanInput).not.toHaveBeenCalled();
     fireEvent.change(input, { target: { value: "回车发送的自由回答" } });
@@ -177,37 +232,77 @@ describe("HumanBanner 自由回答（不选选项直接发送，Issue #69）", (
   });
 });
 
-describe("HumanBanner 多问题应答（questions 分组）", () => {
-  it("逐问分组渲染：各问渲染自己的小标题与选项，不渲染拼接版 description", () => {
+describe("HumanBanner 多问题应答（逐问 {choice, text}，Issue #102）", () => {
+  it("逐问分组渲染：各问渲染自己的小标题、选项与输入框，不渲染拼接版 description", () => {
     renderBanner(multiQuestionRequest);
     expect(screen.getByText("卡住的轮次")).toBeTruthy();
     expect(screen.getByText("视觉基准")).toBeTruthy();
     // 各问的选项都在
     expect(screen.getByRole("button", { name: "帮我取消" })).toBeTruthy();
     expect(screen.getByRole("button", { name: "只记偏差清单" })).toBeTruthy();
+    // 每问一个输入框（Issue #102：每问都可主动输入）
+    const inputs = screen.queryAllByPlaceholderText(
+      "Type your own answer for this question…",
+    );
+    expect(inputs).toHaveLength(2);
     // 拼接版正文不重复渲染（内容与逐问正文重复）
     expect(screen.queryByText(multiQuestionRequest.description)).toBeNull();
   });
 
-  it("没答完之前 SUBMIT 禁用；每问各选一项后提交 {answers}", async () => {
+  it("没答完之前 SUBMIT 禁用；每问各选一项后提交逐问对象 {answers}", async () => {
     renderBanner(multiQuestionRequest);
     const submit = screen.getByRole("button", { name: "SUBMIT" }) as HTMLButtonElement;
     expect(submit.disabled).toBe(true);
     fireEvent.click(screen.getByRole("button", { name: "帮我取消" }));
-    expect(submit.disabled).toBe(true); // 第二问还没选
+    expect(submit.disabled).toBe(true); // 第二问还没答
     fireEvent.click(screen.getByRole("button", { name: "只记偏差清单" }));
     expect(submit.disabled).toBe(false);
     fireEvent.click(submit);
     await vi.waitFor(() => {
       expect(submitHumanInput).toHaveBeenCalledWith(server, "cs_1", "tn_1", {
-        answers: ["帮我取消", "只记偏差清单"],
+        answers: [{ choice: "帮我取消" }, { choice: "只记偏差清单" }],
       });
     });
   });
 
-  it("多问题形态没有逐问自由输入（整体 text 与 answers 互斥，服务端 400 兜底）", () => {
+  it("单选问题再点一次取消选中；逐问自由输入可单独作答（choice 缺省）", async () => {
     renderBanner(multiQuestionRequest);
-    expect(screen.queryByPlaceholderText("Add a note (optional)…")).toBeNull();
+    const submit = screen.getByRole("button", { name: "SUBMIT" }) as HTMLButtonElement;
+    // 第一问选中后再点一次取消（单选替换语义的另一半）
+    fireEvent.click(screen.getByRole("button", { name: "帮我取消" }));
+    fireEvent.click(screen.getByRole("button", { name: "帮我取消" }));
+    expect(submit.disabled).toBe(true);
+    // 第二问纯自由输入即可作答；第一问重新选上
+    const inputs = screen.getAllByPlaceholderText(
+      "Type your own answer for this question…",
+    );
+    fireEvent.change(inputs[1], { target: { value: "基准我自己重制，列出偏差即可" } });
+    expect(submit.disabled).toBe(true); // 第一问还没答
+    fireEvent.click(screen.getByRole("button", { name: "我自己在界面点停止" }));
+    expect(submit.disabled).toBe(false);
+    fireEvent.click(submit);
+    await vi.waitFor(() => {
+      expect(submitHumanInput).toHaveBeenCalledWith(server, "cs_1", "tn_1", {
+        answers: [
+          { choice: "我自己在界面点停止" },
+          { text: "基准我自己重制，列出偏差即可" },
+        ],
+      });
+    });
+  });
+
+  it("multiSelect 问题可多选：提交的 choice 是数组，小标题带「多选」注记", async () => {
+    renderBanner(multiselectRequest);
+    expect(screen.getByText("改哪些 · 多选")).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: "a.py" }));
+    fireEvent.click(screen.getByRole("button", { name: "b.py" }));
+    fireEvent.click(screen.getByRole("button", { name: "跑" }));
+    fireEvent.click(screen.getByRole("button", { name: "SUBMIT" }));
+    await vi.waitFor(() => {
+      expect(submitHumanInput).toHaveBeenCalledWith(server, "cs_1", "tn_1", {
+        answers: [{ choice: ["a.py", "b.py"] }, { choice: "跑" }],
+      });
+    });
   });
 
   it("拒绝按钮提交 {decline: true}（多问题同样可拒绝）", async () => {
@@ -216,5 +311,37 @@ describe("HumanBanner 多问题应答（questions 分组）", () => {
     await vi.waitFor(() => {
       expect(submitHumanInput).toHaveBeenCalledWith(server, "cs_1", "tn_1", { decline: true });
     });
+  });
+
+  it("INTERRUPT 终止当前 turn（多问题形态同样提供）", async () => {
+    renderBanner(multiQuestionRequest);
+    fireEvent.click(screen.getByRole("button", { name: "INTERRUPT" }));
+    await vi.waitFor(() => {
+      expect(cancelTurn).toHaveBeenCalledWith(server, "cs_1", "tn_1");
+    });
+  });
+
+  it("questions 变化时逐问状态整体重置（实例复用不与新一轮错位）", () => {
+    // 场景：组件实例被复用而等待请求换了一轮（新 human_request 顶掉旧等待）
+    const view = renderBanner(multiQuestionRequest);
+    fireEvent.click(screen.getByRole("button", { name: "帮我取消" }));
+    // 换成两问都不同的新请求（问题数也不同）
+    view.rerender(
+      <HumanBanner
+        server={server}
+        sessionId="cs_1"
+        turnId="tn_1"
+        request={multiselectRequest}
+        requestId="hr_2"
+        waitKind="agent_question"
+        stepLabel="review"
+        onSubmitted={() => undefined}
+        onError={() => undefined}
+      />,
+    );
+    const submit = screen.getByRole("button", { name: "SUBMIT" }) as HTMLButtonElement;
+    // 旧选中不残留：新两问都没答，SUBMIT 禁用
+    expect(submit.disabled).toBe(true);
+    expect(screen.getByText("改哪些 · 多选")).toBeTruthy();
   });
 });

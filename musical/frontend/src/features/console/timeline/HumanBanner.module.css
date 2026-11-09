@@ -48,13 +48,15 @@
 .options {
   display: flex;
   flex-wrap: wrap;
+  align-items: flex-start;
   gap: 8px;
   margin-top: 10px;
 }
 
+/* 选项按钮：带说明时两行呈现（optionStack），无说明保持单行（Issue #102） */
 .option {
-  height: 27px;
-  padding: 0 14px;
+  min-height: 27px;
+  padding: 4px 14px;
   background: transparent;
   border: 1px solid var(--border-strong);
   border-radius: 4px;
@@ -62,6 +64,22 @@
   font-size: 11px;
   color: var(--text-primary);
   cursor: pointer;
+}
+
+.optionStack {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 2px;
+}
+
+.optionDesc {
+  font-size: 9.5px;
+  font-weight: 400;
+  color: var(--text-dim);
+  white-space: normal;
+  text-align: left;
+  line-height: 1.4;
 }
 
 .option:hover {
@@ -98,6 +116,32 @@
 }
 
 .decline:disabled {
+  opacity: 0.4;
+  cursor: default;
+}
+
+/* INTERRUPT（Issue #102）：提问跑偏、终止当前 turn——与 DECLINE 同一 err
+   语义色（危险操作），动作更大（取消整轮，含服务端取消升级流程） */
+.interrupt {
+  height: 27px;
+  padding: 0 14px;
+  background: transparent;
+  border: 1px solid var(--border-strong);
+  border-radius: 4px;
+  font-family: var(--font-mono);
+  font-size: 11px;
+  font-weight: 700;
+  letter-spacing: 1px;
+  color: var(--err);
+  cursor: pointer;
+}
+
+.interrupt:hover {
+  border-color: var(--err);
+  background: var(--err-soft);
+}
+
+.interrupt:disabled {
   opacity: 0.4;
   cursor: default;
 }
@@ -165,6 +209,25 @@
   color: var(--text-secondary);
   white-space: pre-wrap;
   word-break: break-word;
+}
+
+/* 每问的输入框（Issue #102）：直接输入即该问的自由回答，或作所选选项的补充 */
+.questionInput {
+  width: 100%;
+  margin-top: 8px;
+  height: 27px;
+  padding: 0 10px;
+  background: var(--bg-inset);
+  border: 1px solid var(--border-subtle);
+  border-radius: 4px;
+  color: var(--text-primary);
+  font-family: var(--font-body), var(--font);
+  font-size: var(--fs-body);
+}
+
+.questionInput:focus {
+  outline: none;
+  border-color: var(--border-strong);
 }
 
 /* 声明等待的输入快照块（进入等待时读到的 key 与值） */

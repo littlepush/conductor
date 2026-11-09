@@ -103,11 +103,22 @@ export interface Turn {
   steps_total: number;
 }
 
-/** 多问题请求里的单个问题（api.md §4.2f，2026-11-05 增补）。 */
+/** 选项说明（与 options 按出现顺序对位；无说明的条目缺省，Issue #102）。 */
+export interface OptionDetail {
+  label: string;
+  description: string;
+}
+
+/** 多问题请求里的单个问题（api.md §4.2f；Issue #102 增补逐问 multiSelect
+ * 与 optionDetails——多选问题渲染为可多选，选项说明随选项展示）。 */
 export interface RequestQuestion {
   header: string;
   question: string;
   options: string[];
+  /** 多选问题：true 时选项可多选（提交的 choice 是数组） */
+  multiSelect?: boolean;
+  /** 选项说明（按 label 对位；只含有说明的选项） */
+  optionDetails?: OptionDetail[];
 }
 
 /** 等待中的人工请求原文（api.md §4.2f）。

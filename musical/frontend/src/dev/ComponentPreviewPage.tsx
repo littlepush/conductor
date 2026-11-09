@@ -190,10 +190,12 @@ const COMPONENTS: Record<string, ComponentSpec> = {
       />
     ),
   },
-  /* 人工请求横幅（C-Human_Banner 1522×264 → 761×132）：question 态 */
+  /* 人工请求横幅（C-Human_Banner 1522×264 → 761×132）：question 态。
+     Issue #102 增补：选项说明两行呈现、DECLINE 旁加 INTERRUPT（终止整轮）；
+     组件实际高度超出原 132px 基准（视觉对比按基准图裁剪，见 manifest 偏差清单） */
   "human-banner": {
     width: 761,
-    height: 132,
+    height: 200,
     render: () => (
       <HumanBanner
         server={{ id: "preview", name: "preview", baseUrl: "http://127.0.0.1:9", auth: { type: "none" }, createdAt: "" }}
@@ -204,6 +206,14 @@ const COMPONENTS: Record<string, ComponentSpec> = {
           title: "问题标题",
           description: "问题描述",
           options: ["选项 A", "选项 B"],
+          questions: [
+            {
+              header: "问题标题",
+              question: "问题描述",
+              options: ["选项 A", "选项 B"],
+              optionDetails: [{ label: "选项 A", description: "选项 A 的说明文字" }],
+            },
+          ],
         }}
         requestId="rq_xx"
         waitKind={null}
@@ -213,11 +223,12 @@ const COMPONENTS: Record<string, ComponentSpec> = {
       />
     ),
   },
-  /* 人工请求横幅：多问题态（questions 分组，2026-11-05）——走查与后续
-     视觉基线用；选项各归各问，SUBMIT 全答完才亮 */
+  /* 人工请求横幅：多问题态（questions 分组，2026-11-05；Issue #102 重做：
+     标题不再取协议提示语、逐问输入框、multiSelect 多选、INTERRUPT）——
+     走查与后续视觉基线用；每问选项或输入至少给一项，SUBMIT 才亮 */
   "human-banner-multi": {
     width: 761,
-    height: 388,
+    height: 470,
     render: () => (
       <HumanBanner
         server={{ id: "preview", name: "preview", baseUrl: "http://127.0.0.1:9", auth: { type: "none" }, createdAt: "" }}
@@ -225,12 +236,22 @@ const COMPONENTS: Record<string, ComponentSpec> = {
         turnId="tn_preview"
         request={{
           kind: "question",
-          title: "Tool AskUserQuestion requires user interaction",
-          description: "卡住的那一轮怎么处理？\n\n视觉对比基准怎么更新？",
-          options: ["帮我取消", "我自己在界面点停止", "渲染结果重制基准", "只记偏差清单"],
+          title: "卡住的那一轮怎么处理？",
+          description: "卡住的那一轮怎么处理？\n\n要改动哪些文件？",
+          options: ["帮我取消", "我自己在界面点停止", "a.py", "b.py"],
           questions: [
-            { header: "卡住的轮次", question: "卡住的那一轮怎么处理？", options: ["帮我取消", "我自己在界面点停止"] },
-            { header: "视觉基准", question: "视觉对比基准怎么更新？", options: ["帮我取消", "我自己在界面点停止"] },
+            {
+              header: "卡住的轮次",
+              question: "卡住的那一轮怎么处理？",
+              options: ["帮我取消", "我自己在界面点停止"],
+              optionDetails: [{ label: "帮我取消", description: "发 cancel 并确认终态" }],
+            },
+            {
+              header: "改动范围",
+              question: "要改动哪些文件？",
+              options: ["a.py", "b.py"],
+              multiSelect: true,
+            },
           ],
         }}
         requestId="rq_mm"

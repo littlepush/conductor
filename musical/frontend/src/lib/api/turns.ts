@@ -84,17 +84,25 @@ export function cancelTurn(
   );
 }
 
+/** 多问题请求里一问的答案（Issue #102 定稿）：choice 是该问选中的选项
+ * （多选问题为数组），text 是该问的自由输入或补充——两者至少给一项。 */
+export interface HumanAnswer {
+  choice?: string | string[];
+  text?: string;
+}
+
 /** 人工应答请求体（api.md §5：declared 与 agent_question 两种等待类型分流）。
- * agent_question 的回答形态有四样：单问题 {choice + 选填 text}、自由回答
- * {text}（不选选项，Issue #69；送达方式——直达应答或拒绝后接续——由 baton
- * 按请求形态分流，前端不感知）、多问题 {answers}（每问一个选项，顺序与
- * questions 一致）、拒绝 {decline: true}——拒绝是选项给不出拒绝出路时
- * （如 ExitPlanMode 只发一个 Approve）的唯一拒绝通路，不携带任何文本。 */
+ * agent_question 的回答形态有四样：单问题 {choice + 选填 text}（选填补充）、
+ * 自由回答 {text}（不选选项，Issue #69；送达方式——直达应答或拒绝后接续——由 baton
+ * 按请求形态分流，前端不感知）、多问题 {answers}（每问一个 {choice, text}
+ * 对象，顺序与 questions 一致）、拒绝 {decline: true}——语义是"用户拒绝做
+ * 选择，请用推荐答案继续"（baton 合成固定文本应答，Issue #102），不携带
+ * 任何其他字段。 */
 export type HumanInputBody =
   | { text: string; verdict?: string }
   | { choice: string; text?: string }
   | { text: string }
-  | { answers: string[] }
+  | { answers: HumanAnswer[] }
   | { decline: true };
 
 /** POST …/human-input：人工应答提交（declared → completed；agent_question → running）。 */

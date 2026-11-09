@@ -515,7 +515,12 @@ export const TARGETS = [
     benchmark: "designs/web/components/C-Human_Banner.png",
     // U6 首次进矩阵定标：实测噪声地板 2.852%。通过线 = 地板 + 1pp 余量。证据同上。
     budget: 0.0385,
-    deviation: 0.051,
+    // 偏差清单（Issue #102，2026-11-10）：横幅按定稿增补了设计稿没有的三个
+    // 元素——选项说明行（optionDetails 两行呈现）、INTERRUPT 按钮（终止整轮）、
+    // 选项内边距微调（min-height 承接两行）。组件实际高度已超出基准图 131px，
+    // 对比框按基准图裁剪（输入行在裁剪线之下，由组件单测与开发页走查覆盖）。
+    // 基准图待设计稿重导出后重定基线，届时撤销本偏差条目。实测差异 5.161%。
+    deviation: 0.06,
   },
   {
     name: "C-Queue_Row",
