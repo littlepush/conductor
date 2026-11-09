@@ -457,15 +457,25 @@ export const ComposerInput = forwardRef<ComposerInputHandle, ComposerInputProps>
       if (event.defaultPrevented) {
         return;
       }
-      const composing = event.nativeEvent.isComposing;
+      // 组合期判定（Issue #103）：isComposing 单一信号在 macOS Chrome / Safari 上不可靠
+      // ——组合首键 isComposing=false（组合尚未开始）、Safari 提交候选的 keydown 在
+      // compositionend 之后才到且 isComposing=false。合并三个信号：组件内随
+      // compositionstart/end 维护的组合状态引用、事件自带标记、keyCode 229
+      // （该按键已交输入法处理的浏览器约定值）。
+      const inComposition =
+        composing.current || event.nativeEvent.isComposing || event.keyCode === 229;
+      // Enter 提交键判定同样不能只看 key：macOS Chrome 组合期 keydown 的 key 可能
+      // 报 "Process" 而非 "Enter"（Google Issue Tracker 462227034），用 code / keyCode 补充
+      const isEnterKey =
+        event.key === "Enter" || event.code === "Enter" || event.keyCode === 13;
       // ⇧⏎ 换行（纯文本 "\n" 节点，pre-wrap 渲染）；⏎ 发送由父层路由处理
-      if (event.key === "Enter" && event.shiftKey && !composing) {
+      if (isEnterKey && event.shiftKey && !inComposition) {
         event.preventDefault();
         insertTextAtCaret("\n");
         sync();
-      } else if (event.key === "Enter" && event.shiftKey) {
+      } else if (isEnterKey && event.shiftKey) {
         // 组合期内：不拦截，让浏览器默认行为提交候选词，组合结束后补插换行
-        //（Issue #74：否则中文输入法下第一次 ⇧⏎ 只上屏不换行）
+        //（Issue #74 / #103：否则中文输入法下第一次 ⇧⏎ 只上屏不换行）
         pendingNewline.current = true;
       }
     };
@@ -656,6 +666,19 @@ export const ComposerInput = forwardRef<ComposerInputHandle, ComposerInputProps>
           range.collapse(true);
           selection.removeAllRanges();
           selection.addRange(range);
+          // 合并相邻文本节点（Issue #104）：insertNode 会把光标两侧的文本分裂成
+          // 相邻文本节点，光标正落在两个节点的交界处，输入法在此建立组合时首个
+          // 字符可能被强制以普通文本直接落入输入框、不进候选。normalize 收拢成
+          // 单一文本节点后，把光标重设到技能节点后第一个字符（空格）之后——
+          // 与原位置等价，但已在单一节点内部
+          el.normalize();
+          const afterChip = chip.nextSibling;
+          if (afterChip instanceof Text) {
+            range.setStart(afterChip, Math.min(1, afterChip.data.length));
+            range.collapse(true);
+            selection.removeAllRanges();
+            selection.addRange(range);
+          }
           sync();
         },
       }),
@@ -687,6 +710,10 @@ export const ComposerInput = forwardRef<ComposerInputHandle, ComposerInputProps>
           onDrop={handleDrop}
           onCompositionStart={() => {
             composing.current = true;
+            // 新组合开始时清掉上一次组合遗留的补插标记（Issue #103 附带发现：
+            // 组合期 ⇧⏎ 置位后若 compositionend 丢失，标记残留到下一次组合
+            // 结束会在错误位置误插换行）
+            pendingNewline.current = false;
           }}
           onCompositionEnd={() => {
             composing.current = false;

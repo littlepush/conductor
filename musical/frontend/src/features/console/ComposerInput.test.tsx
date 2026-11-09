@@ -156,6 +156,62 @@ describe("键盘路由", () => {
     fireEvent.compositionEnd(editor);
     expect(getText()).toBe("你好");
   });
+
+  it("组合期 ⇧⏎ 的 keydown 报 key=Process（macOS Chrome 形态）时同样记标记，组合结束补插换行（Issue #103）", () => {
+    // 回归背景：#74 修复的分支只认 key === "Enter"，macOS Chrome 组合期 keydown
+    // 的 key 可能报 "Process"（Google Issue Tracker 462227034）→ 分支永不命中，
+    // 用户被迫按两次 ⇧⏎。code === "Enter" 补充判定后该形态走组合期分支
+    const { editor, getText } = setupTyped("你好");
+    const selection = document.getSelection();
+    const node = editor.firstChild as Text;
+    selection?.collapse(node, node.data.length);
+    fireEvent.compositionStart(editor);
+    fireEvent.keyDown(editor, {
+      key: "Process",
+      code: "Enter",
+      shiftKey: true,
+      isComposing: true,
+    });
+    expect(getText()).toBe("你好");
+    fireEvent.compositionEnd(editor);
+    expect(getText()).toBe("你好\n");
+  });
+
+  it("组合中段按键 isComposing=false（Chrome 组合首键 / Safari 形态）凭组合状态与 keyCode 229 判定，不立即换行（Issue #103）", () => {
+    // 回归背景：macOS Chrome 组合首键的 isComposing=false（组合尚未开始）、
+    // Safari 组合中段的 keydown 同样不置 isComposing——单一信号会错走
+    // 「立即换行」分支，preventDefault 掉输入法提交键并破坏组合。
+    // 组件内组合状态引用 + keyCode 229 两个补充信号接管该形态
+    const { editor, getText } = setupTyped("你好");
+    const selection = document.getSelection();
+    const node = editor.firstChild as Text;
+    selection?.collapse(node, node.data.length);
+    fireEvent.compositionStart(editor);
+    fireEvent.keyDown(editor, {
+      key: "Enter",
+      shiftKey: true,
+      isComposing: false,
+      keyCode: 229,
+    });
+    expect(getText()).toBe("你好");
+    fireEvent.compositionEnd(editor);
+    expect(getText()).toBe("你好\n");
+  });
+
+  it("组合期 ⇧⏎ 置位后 compositionend 丢失，新一轮组合开始时清零标记，结束不误插换行（Issue #103）", () => {
+    // 回归背景：补插标记置位后若 compositionend 丢失（事件被吞），残留标记会
+    // 在下一次组合结束时误插换行——compositionstart 时清零
+    const { editor, getText } = setupTyped("你好");
+    const selection = document.getSelection();
+    const node = editor.firstChild as Text;
+    selection?.collapse(node, node.data.length);
+    fireEvent.compositionStart(editor);
+    fireEvent.keyDown(editor, { key: "Enter", shiftKey: true, isComposing: true });
+    // compositionend 丢失，直接开始下一轮组合
+    fireEvent.compositionStart(editor);
+    fireEvent.compositionEnd(editor);
+    expect(getText()).toBe("你好");
+  });
 });
 
 describe("粘贴分流", () => {
@@ -234,6 +290,26 @@ describe("命令式光标操作", () => {
     selection?.collapse(node, node.data.indexOf("/how-to-cod") + "/how-to-cod".length);
     ref.current?.replaceTokenWithSkill("how-to-coding");
     expect(editor.querySelectorAll("[data-skill]")).toHaveLength(1);
+    expect(getText()).toBe("先 /how-to-coding 再说");
+  });
+
+  it("replaceTokenWithSkill：替换后合并相邻文本节点，光标落在单一节点内部（Issue #104）", () => {
+    // 回归背景：insertNode 把光标两侧文本分裂成相邻文本节点，光标落在两个
+    // 节点的交界处，输入法在此建立组合时首个字符可能被强制以普通文本直接
+    // 落入输入框、不进候选。normalize 合并后光标在单一节点内部（空格之后）
+    const { editor, ref, getText } = setupTyped("先 /how-to-cod 再说");
+    const node = editor.firstChild as Text;
+    const selection = document.getSelection();
+    selection?.collapse(node, node.data.indexOf("/how-to-cod") + "/how-to-cod".length);
+    ref.current?.replaceTokenWithSkill("how-to-coding");
+    const chip = editor.querySelector("[data-skill]") as Element;
+    // 技能节点后只跟一个文本节点（分裂的相邻节点已合并）
+    const after = chip.nextSibling;
+    expect(after instanceof Text).toBe(true);
+    expect((after as Text).textContent).toBe(" 再说");
+    // 光标在该节点内部空格之后，不在节点交界
+    expect(selection?.anchorNode).toBe(after);
+    expect(selection?.anchorOffset).toBe(1);
     expect(getText()).toBe("先 /how-to-coding 再说");
   });
 
