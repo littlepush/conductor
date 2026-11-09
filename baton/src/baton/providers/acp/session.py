@@ -60,13 +60,15 @@ from baton.providers.human_request import (
     HumanRequestTerminated,
     acp_allow_once_outcome,
     acp_free_text_direct,
+    acp_multi_answer_content,
+    answers_followup_text,
     decline_acp_elicitation,
     decline_acp_permission,
+    decline_answer_decision,
     is_free_text_decision,
     is_opencode_question_permission,
     normalize_acp_elicitation,
     normalize_acp_request,
-    replay_decision,
     translate_acp_answer,
     translate_acp_elicitation_answer,
 )
@@ -380,9 +382,9 @@ class AcpSession:
     ) -> bool:
         """执行 server 下发的人工请求决定（human_request_resolve 命令）。
 
-        answers 是多问题请求的逐问答案（可选；ACP 表单有多个问题字段时使用）。
-        返回 True 表示找到了对应的挂起请求；False 表示找不到（迟到的决定，
-        幂等回绝）。
+        answers 是多问题请求的逐问答案（{choice, text} 对象数组；ACP 表单有
+        多个问题字段时使用）。返回 True 表示找到了对应的挂起请求；False 表示
+        找不到（迟到的决定，幂等回绝）。
         """
         return self._human_gate.resolve(request_id, action, choice, text, answers)
 
@@ -396,21 +398,24 @@ class AcpSession:
 
         四条出路：
         - 决定是 answer：把决定翻译成该 provider 的应答格式，agent 继续执行；
-        - 决定是 decline：按该方法的拒绝形态应答（协议文档 §7.1.3：提问类
-          拒绝、授权类取消），agent 收到后按自己的路径继续；
+        - 决定是 decline：合成成 DECLINE_TEXT 的文本应答（Issue #102：拒绝的
+          语义是「用户拒绝做选择，请用推荐答案继续」，不是取消提问），再走
+          answer 的送达路径（直达或接续）；
         - 决定是 terminate：以专用错误码应答（协议文档 §7.1.4），agent 收尾；
         - 没有 server 可询问（probe 模式）或本轮已结束：不挂起，直接以终止
           语义应答——agent 不悬挂。
 
-        同一个底层请求重复上报时（协议文档 §7.1.6 的去重规则：标识键或文本
-        键命中）：不再上报、不再问用户，直接复用上一次的决定。decline 不会
-        被复用（HumanRequestGate.resolve 不登记 decline，见其 _remember 的
-        说明）——拒绝过一次后 agent 再发同一请求，重新问用户。
+        同一个底层请求重复上报时不再合并（Issue #102 删掉了去重与决定复用）：
+        再次到达照常上报、再问一次用户。
 
         自由文本应答的分流（协议文档 §7.1.3 / §7.1.7）：表单带自由填写字段
         的请求把 text 直接填进去（直达）；其余形态以拒绝形态应答 agent 并把
         text 登记为接续——本进程不结束，同连接补发一次 session/prompt
-        （prompt 的接续循环消费），上层只见一个 turn。
+        （prompt 的接续循环消费），上层只见一个 turn。多问题的逐问答案
+        （{choice, text}）同路：全部可按字段写回就直达（自由输入写该问的
+        _custom 字段），任一问写不回就整体走接续（逐问答案拼成一段文本）。
+        decline 决定先合成成 DECLINE_TEXT 的文本应答（Issue #102：拒绝的
+        语义是「请用推荐答案继续」），再进上面的分流。
         """
         if (
             self._followup_text is not None
@@ -422,12 +427,8 @@ class AcpSession:
             # 拒绝——静默拒绝工具调用不安全，照常问用户。
             self._followup_reasks += 1
             return decline_translate(request)
-        decided = self._human_gate.reuse_decision(request)
-        if decided is not None:
-            return replay_decision(request, decided, translate)
         if not self._human_gate.waiting:
             self._human_gate.report(request)
-            self._human_gate.remember_terminate(request)
             raise HumanRequestTerminated()
         if not self._turn_active:
             raise HumanRequestTerminated()
@@ -439,7 +440,7 @@ class AcpSession:
         if decision.action == "terminate":
             raise HumanRequestTerminated()
         if decision.action == "decline":
-            return decline_translate(request)
+            decision = decline_answer_decision(request)
         if decision.action != "answer":
             raise HumanRequestAnswerInvalid(f"未知的决定动作：{decision.action}")
         if is_free_text_decision(decision):
@@ -452,6 +453,15 @@ class AcpSession:
             if direct is not None:
                 return direct
             self._followup_text = decision.text
+            self._followup_reasks = 0
+            return decline_translate(request)
+        if decision.answers:
+            # 多问题逐问答案：全部可按字段写回（含自由输入进 _custom 字段）
+            # 就直达；任一问写不回（kimi 表单没有 _custom）整体转接续。
+            content = acp_multi_answer_content(request, decision)
+            if content is not None:
+                return {"action": "accept", "content": content}
+            self._followup_text = answers_followup_text(request, decision)
             self._followup_reasks = 0
             return decline_translate(request)
         return translate(request, decision)
@@ -766,8 +776,6 @@ class AcpSession:
             workdir=self._workdir,
             patch=self._patch,
         )
-        # 去重的键要用到 session id：同一进程内固定，绑定一次即可
-        self._human_gate.bind_session(turn.session_id)
         if self._patch is not None:
             # 补丁改写下行 prompt 块（None = 原样）
             blocks = self._patch.rewrite_prompt_blocks(blocks) or blocks

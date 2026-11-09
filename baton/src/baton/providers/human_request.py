@@ -46,10 +46,10 @@ ZCODE_REQUEST_PERMISSION = "interaction/requestPermission"
 # zcode 模式切换审批请求的固定提示文案（interaction/requestUserInput 的 prompt
 # 字段）：zcode 调用 ExitPlanMode 工具（plan 模式切换到执行模式前的计划审批）
 # 时发出，选项只有 Approve 一项，拒绝的唯一通路是 decline 应答。文案真机实测
-# 于 zcode 3.15.x 与 3.17.x（归一后成为 human_request 事件的 title）；zcode 与
-# AskUserQuestion 共用「Tool {工具名} requires user interaction」这一格式，所以
-# 用本常量做精确匹配不会命中真实的用户提问。zcode 升级改文案时改这一处即可，
-# 识别失效的行为是退回挂起上报（现状），不会错误拒绝。
+# 于 zcode 3.15.x 与 3.17.x；zcode 与 AskUserQuestion 共用
+# 「Tool {工具名} requires user interaction」这一格式，所以用本常量做精确匹配
+# 不会命中真实的用户提问。zcode 升级改文案时改这一处即可，识别失效的行为是
+# 退回挂起上报（现状），不会错误拒绝。
 ZCODE_MODE_SWITCH_PROMPT = "Tool ExitPlanMode requires user interaction"
 
 
@@ -78,14 +78,18 @@ ERR_INVALID_ANSWER = -32602
 # 按拒绝形态干净退出——agent 对该请求的任何写回都早已丢弃，应答形态无语义。
 DECISION_CLOSED = "closed"
 
+# decline 决定合成的自动回复文本（Issue #102）：decline 的语义是「用户拒绝
+# 做选择，请 agent 用推荐答案继续」，不是取消提问——baton 把 decline 合成
+# 成这条文本应答，走 answer 的既有翻译与送达路径（直达或接续）。
+DECLINE_TEXT = "用户拒绝做选择，请使用推荐答案"
+
 
 def is_free_text_decision(decision: HumanRequestDecision) -> bool:
     """自由文本应答（协议文档 §7.1.3 的放行形态）：answer 且不带选项、只带文本。
 
     zcode 单问题把 text 装进 content.answer 直达；ACP 表单带自由填写字段时
-    自动填入；其余形态走接续（拒绝 + 同连接补发 prompt，§7.1.7）。它不登记
-    进 §7.1.6 的决定复用——同 decline 的理由：agent 再问同一个问题应当重新
-    问用户，不能拿旧文本自动重答。
+    自动填入；其余形态走接续（拒绝 + 同连接补发 prompt，§7.1.7）。decline
+    决定也先合成成这种形态（见 DECLINE_TEXT）再进各送达路径。
     """
     return (
         decision.action == "answer" and not decision.choice.strip() and bool(decision.text.strip())
@@ -129,22 +133,38 @@ class RequestQuestion:
     """多问题请求里的单个问题。
 
     header 是问题的小标题，question 是问题正文，options 是该问题自己的
-    选项文字。zcode 回答多问题请求时按「问题正文 → 选中选项」映射应答
-    （§7.1.3），question 同时是应答键——正文为空的条目进不了 questions
-    （键会撞在一起，回不了答案），只并进旧的单问题呈现字段。
-    field / custom_field / multi 只供 ACP 表单按字段写回答案，不上报。
+    选项文字，descriptions 是与 options 对齐的选项说明（没有说明的项为空
+    串，全空时不输出）。multi 为 True 表示该问可多选（Issue #102 起随
+    questions[] 上报，客户端按多选渲染）。zcode 回答多问题请求时按
+    「问题正文 → 选中选项」映射应答（§7.1.3），question 同时是应答键——
+    正文为空的条目进不了 questions（键会撞在一起，回不了答案），只并进
+    旧的单问题呈现字段。field / custom_field 只供 ACP 表单按字段写回答案，
+    不上报。
     """
 
     header: str
     question: str
     options: tuple[str, ...] = ()
+    descriptions: tuple[str, ...] = ()
+    multi: bool = False
     field: str = ""
     custom_field: str = ""
-    multi: bool = False
 
     def to_payload(self) -> dict:
         """human_request 事件 data.questions[] 的条目（协议文档 §4.2）。"""
-        return {"header": self.header, "question": self.question, "options": list(self.options)}
+        payload: dict[str, object] = {
+            "header": self.header,
+            "question": self.question,
+            "options": list(self.options),
+        }
+        if self.multi:
+            payload["multiSelect"] = True
+        if any(self.descriptions):
+            payload["option_details"] = [
+                {"label": label, "description": description}
+                for label, description in zip(self.options, self.descriptions, strict=True)
+            ]
+        return payload
 
 
 @dataclass(frozen=True)
@@ -152,10 +172,10 @@ class HumanRequest:
     """归一后的人工请求：human_request 事件的 data 由此生成。
 
     options 是给用户看的选项文字（按出现顺序）；raw_options 是同一顺序下的
-    provider 原始选项条目——回选时要用它（如 ACP 的 optionId、zcode 的 response）。
-    form 只在表单形态的请求（ACP elicitation/create）里有值，其余为 None。
+    provider 原始选项条目——回选时要用它（如 ACP 的 optionId、zcode 的
+    response）。form 只在表单形态的请求（ACP elicitation/create）里有值，其余为 None。
     tool_call_id 是 provider 的底层请求标识（ACP 的 toolCallId）；zcode 没有
-    这个概念，取 None——去重时改走文本键（§7.1.6 的替代键）。subagent 是
+    这个概念，取 None（只作回指信息上报，不参与任何去重）。subagent 是
     子代理归属（envelope 的 subagent 字段，决策 17）：只有能从请求载荷里
     翻译出该信号的通道才有值（opencode 实测可用），取不到如实为 None。
     questions 只在 provider 一次请求带多个问题时非空（zcode 的 questions[]、
@@ -203,23 +223,74 @@ class HumanRequest:
 
 
 @dataclass(frozen=True)
+class QuestionAnswer:
+    """多问题请求里一问的答案（human_request_resolve 的 answers 条目）。
+
+    Issue #102 定稿：逐问 {choice, text}——choice 是选中的选项文字（多选
+    问题可以多项），text 是该问的自由输入或补充（choice 与 text 至少给
+    一项，由 server 校验；baton 侧宽容解析、翻译时再校验）。
+    """
+
+    choices: tuple[str, ...] = ()
+    text: str = ""
+
+    def display(self) -> str:
+        """该问答案的合并文字（zcode 单选 + 补充的既有拼法：选项\\n文本）。"""
+        head = "\n".join(self.choices)
+        if head and self.text:
+            return f"{head}\n{self.text}"
+        return self.text or head
+
+
+@dataclass(frozen=True)
 class HumanRequestDecision:
     """server 下发的决定（human_request_resolve 命令的内容）。
 
     action 有三个取值：
     - "terminate"：终止本轮（以专用错误码 -32001 应答 agent）；
     - "answer"：给出答案让 agent 继续。单问题请求用 choice（选中的选项
-      文字）+ text（补充说明）；多问题请求用 answers（逐问的选项文字，
-      顺序与请求的 questions 一致，每问必答）；
-    - "decline"：拒绝该请求（不给答案，按各 provider 的拒绝形态应答 agent），
-      choice / text / answers 恒空——三个拒绝形态都没有自由文本字段，带内容的
-      decline 在 server 侧就该拦下（podium api.md）。
+      文字）+ text（补充说明或自由回答）；多问题请求用 answers（逐问的
+      QuestionAnswer，顺序与请求的 questions 一致，每问必答，可带自由输入）；
+    - "decline"：用户拒绝做选择（Issue #102 起语义为「请用推荐答案继续」，
+      不是取消提问）：choice / text / answers 恒空，等待方把它合成成
+      DECLINE_TEXT 的文本应答再走 answer 的翻译与送达路径。
     """
 
     action: str
     choice: str = ""
     text: str = ""
-    answers: tuple[str, ...] = ()
+    answers: tuple[QuestionAnswer, ...] = ()
+
+
+def parse_question_answers(raw: object) -> tuple[QuestionAnswer, ...]:
+    """human_request_resolve 命令的 answers 字段 → 逐问答案元组。
+
+    宽容解析（server 已按 api.md 校验过形状，这里只防畸形生产者）：条目
+    取 {choice: 字符串或字符串数组, text: 字符串}；解析不出的条目保留为
+    空答案，让翻译层按「答案为空」回绝（-32602），不在解析层丢条目——
+    丢条目会造成数量错位。
+    """
+    if not isinstance(raw, list):
+        return ()
+    answers: list[QuestionAnswer] = []
+    for item in raw:
+        if isinstance(item, str):
+            # 旧形态（纯选项文字）兼容：当作该问只选了这一项
+            answers.append(QuestionAnswer(choices=(item,) if item else ()))
+            continue
+        if not isinstance(item, dict):
+            answers.append(QuestionAnswer())
+            continue
+        raw_choice = item.get("choice")
+        if isinstance(raw_choice, str):
+            choices = (raw_choice,) if raw_choice else ()
+        elif isinstance(raw_choice, list):
+            choices = tuple(str(value) for value in raw_choice if isinstance(value, str) and value)
+        else:
+            choices = ()
+        text = str(item.get("text") or "")
+        answers.append(QuestionAnswer(choices=choices, text=text))
+    return tuple(answers)
 
 
 # ---- ACP 的归一与应答翻译（协议文档 §7.1.2 / §7.1.3）----
@@ -232,13 +303,20 @@ def normalize_acp_request(params: dict, request_id: str) -> HumanRequest:
     "AskUserQuestion" 是提问类，其余是授权类（实测：kimi 提问时是它）。
     这个判断只适用于本方法——表单形态的提问请求（elicitation/create）不带
     toolCall.title，一律按提问类处理。
+
+    提问类的 reject_once 选项（kimi 的 "Skip"）不进选项列表（Issue #102）：
+    拒绝语义由 DECLINE 按钮承载，混在选项里会渲染成一条普通选项；授权类
+    保留（reject_once 就是授权的 deny 通路，podium 的校验依赖它）。
     """
     tool_call = params.get("toolCall")
     tool_call = tool_call if isinstance(tool_call, dict) else {}
     title = str(tool_call.get("title") or "")
     kind = KIND_QUESTION if title == ACP_QUESTION_TITLE else KIND_PERMISSION
     raw_options = tuple(
-        option for option in (params.get("options") or []) if isinstance(option, dict)
+        option
+        for option in (params.get("options") or [])
+        if isinstance(option, dict)
+        and (kind == KIND_PERMISSION or option.get("kind") != "reject_once")
     )
     labels = tuple(str(option.get("name") or "") for option in raw_options)
     return HumanRequest(
@@ -306,9 +384,12 @@ def normalize_acp_elicitation(params: dict, request_id: str) -> HumanRequest:
     enum 是这个问题的可选值；同名前缀加 _custom 后缀的字段是同一个问题的自由
     填写入口。
 
-    每个非自由填写字段都保留下来。多问题时上报 questions，回答按字段名逐问
-    写回；单问题仍只用旧的 title / description / options 字段。自由填写字段的
-    标题作为对应问题的最后一个选项。
+    每个非自由填写字段都保留下来。questions 逐问上报（含逐问 multiSelect 与
+    选项说明，Issue #102；单问题也带恰好 1 条，与 zcode 一致——多问题的判定
+    门槛是数量 ≥ 2，单问题消费方继续走 title / description / options 旧字段）。
+    自由填写字段只记名不上报——不再追加成 "(other)" 伪选项，客户端统一用每问
+    的输入框收自由输入，逐问自由文本由应答翻译写回该字段（无该字段的形态走
+    接续）。
     """
     schema = params.get("requestedSchema")
     schema = schema if isinstance(schema, dict) else {}
@@ -327,19 +408,8 @@ def normalize_acp_elicitation(params: dict, request_id: str) -> HumanRequest:
         field_options, field_raw_options, multi = _form_field_options(spec, field_name)
         custom_field = ""
         custom_spec = properties.get(f"{field_name}_custom")
-        if isinstance(custom_spec, dict):
-            custom_title = str(custom_spec.get("title") or "")
-            if custom_title:
-                custom_field = f"{field_name}_custom"
-                field_options.append(custom_title)
-                field_raw_options.append(
-                    {
-                        "const": custom_title,
-                        "title": custom_title,
-                        "description": str(custom_spec.get("description") or ""),
-                        "field": custom_field,
-                    }
-                )
+        if isinstance(custom_spec, dict) and str(custom_spec.get("title") or ""):
+            custom_field = f"{field_name}_custom"
 
         header = str(spec.get("title") or "") or field_name
         text = str(spec.get("description") or "")
@@ -353,9 +423,12 @@ def normalize_acp_elicitation(params: dict, request_id: str) -> HumanRequest:
                 header=header,
                 question=text,
                 options=tuple(field_options),
+                descriptions=tuple(
+                    str(item.get("description") or "") for item in field_raw_options
+                ),
+                multi=multi,
                 field=field_name,
                 custom_field=custom_field,
-                multi=multi,
             )
         )
         options.extend(field_options)
@@ -376,18 +449,82 @@ def normalize_acp_elicitation(params: dict, request_id: str) -> HumanRequest:
         raw_options=tuple(raw_options),
         form=FormFields(field=first_field, custom_field=first_custom_field, multi=first_multi),
         tool_call_id=_acp_tool_call_id(params),
-        questions=tuple(grouped) if len(grouped) > 1 else (),
+        questions=tuple(grouped),
     )
+
+
+def acp_multi_answer_content(request: HumanRequest, decision: HumanRequestDecision) -> dict | None:
+    """多问题决定 → ACP 表单的 content 字典；有问写不回时返回 None（走接续）。
+
+    逐问规则（Issue #102 的 {choice, text}）：
+    - text 非空且该问有自由填写字段 → text 写进该字段（文本优先，opencode
+      实测两个都填时模型看到的是自由文本，选项不再重复写）；
+    - text 非空但没有自由填写字段 → 整体改走接续（None；kimi 表单没有
+      _custom 字段，自由文本只能经补发 prompt 送达，由会话层登记接续）；
+    - 其余按选项写回：多选字段的值是数组，单选是字符串。
+    数量不符或选项越界抛 HumanRequestAnswerInvalid。
+    """
+    if len(decision.answers) != len(request.questions):
+        raise HumanRequestAnswerInvalid(
+            f"答案数量与问题数量不一致：{len(decision.answers)} != {len(request.questions)}"
+        )
+    content: dict[str, object] = {}
+    needs_followup = False
+    for question, answer in zip(request.questions, decision.answers, strict=True):
+        if answer.text:
+            if question.custom_field:
+                content[question.custom_field] = answer.text
+            else:
+                needs_followup = True
+            continue
+        if not answer.choices:
+            raise HumanRequestAnswerInvalid(f"问题「{question.question}」的答案为空")
+        if not question.multi and len(answer.choices) > 1:
+            raise HumanRequestAnswerInvalid(f"问题「{question.question}」不是多选，只能选一项")
+        values: list[str] = []
+        for chosen in answer.choices:
+            if chosen not in question.options:
+                raise HumanRequestAnswerInvalid(
+                    f"选项不在问题「{question.question}」的可选范围内：{chosen}"
+                )
+            option = request.find_option(chosen, field=question.field)
+            if option is None:
+                raise HumanRequestAnswerInvalid("选项缺少字段信息，无法按字段应答")
+            values.append(chosen)
+        content[question.field] = values if question.multi else values[0]
+    if needs_followup:
+        return None
+    return content
+
+
+def answers_followup_text(request: HumanRequest, decision: HumanRequestDecision) -> str:
+    """多问题答案的接续文本：逐问一行（小标题：选择 / 回答），补发 prompt 用。
+
+    接续是整段送达——按字段写不回的问（自由输入无字段）会连带其余各问的
+    答案一起进这段文本，agent 在下一轮看到全部答案。
+    """
+    lines: list[str] = []
+    for question, answer in zip(request.questions, decision.answers, strict=True):
+        head = "、".join(answer.choices)
+        if head and answer.text:
+            value = f"选择「{head}」，补充「{answer.text}」"
+        elif head:
+            value = f"选择「{head}」"
+        else:
+            value = f"回答「{answer.text}」"
+        label = question.header or question.question
+        lines.append(f"{label}：{value}")
+    return "\n".join(lines)
 
 
 def translate_acp_elicitation_answer(request: HumanRequest, decision: HumanRequestDecision) -> dict:
     """决定 → ACP elicitation/create 的应答：{"action": "accept", "content": {…}}。
 
     content 的键名就是 requestedSchema 里的字段名（q0、q1…），值要符合那个字段
-    的类型：多选字段（type 为 array）的值是数组，其余是字符串。多问题请求用
-    answers 逐问作答，每一问只能选自己的选项。单问题选了自由填写字段时，content
-    填自由文本——opencode 以自由文本代替所选选项（实测：两个都填时模型看到的是
-    自由文本）。
+    的类型：多选字段（type 为 array）的值是数组，其余是字符串。多问题请求逐问
+    写回（acp_multi_answer_content；自由输入写不回的由会话层转接续，走到这里
+    说明全部可写回）。单问题的自由文本在会话层已分流（acp_free_text_direct /
+    接续），到这里的 choice 一定是真实选项。
     """
     form = request.form
     if form is None or not form.field:
@@ -395,37 +532,18 @@ def translate_acp_elicitation_answer(request: HumanRequest, decision: HumanReque
     if request.questions and (len(request.questions) > 1 or decision.answers):
         if decision.text:
             raise HumanRequestAnswerInvalid("多问题应答不支持整体补充说明（text）")
-        if len(decision.answers) != len(request.questions):
-            raise HumanRequestAnswerInvalid(
-                f"答案数量与问题数量不一致：{len(decision.answers)} != {len(request.questions)}"
-            )
-        content: dict[str, object] = {}
-        for question, chosen in zip(request.questions, decision.answers, strict=True):
-            option = request.find_option(chosen, field=question.field)
-            if option is None and question.custom_field:
-                option = request.find_option(chosen, field=question.custom_field)
-            if chosen not in question.options or option is None:
-                raise HumanRequestAnswerInvalid(
-                    f"选项不在问题「{question.question}」的可选范围内：{chosen}"
-                )
-            field = str(option.get("field") or "")
-            if not field:
-                raise HumanRequestAnswerInvalid("选项缺少字段信息，无法按字段应答")
-            if field == question.custom_field:
-                raise HumanRequestAnswerInvalid("多问题应答不支持逐问自由填写，请改用选项作答")
-            content[field] = [chosen] if question.multi else chosen
+        content = acp_multi_answer_content(request, decision)
+        if content is None:
+            raise HumanRequestAnswerInvalid("多问题的自由输入需要接续送达（由会话层分流）")
         return {"action": "accept", "content": content}
-
+    if not decision.choice:
+        raise HumanRequestAnswerInvalid("回答内容为空，无法应答 agent")
     option = request.find_option(decision.choice)
     if option is None:
         raise HumanRequestAnswerInvalid(f"选项不在该请求的可选范围内：{decision.choice}")
     field = str(option.get("field") or "")
     if not field:
         raise HumanRequestAnswerInvalid("选项缺少字段信息，无法按字段应答")
-    if field == form.custom_field:
-        if not decision.text:
-            raise HumanRequestAnswerInvalid("选了自由填写，但没给出自由文本")
-        return {"action": "accept", "content": {field: decision.text}}
     value: object = decision.choice
     if form.multi:
         value = [decision.choice]
@@ -439,9 +557,10 @@ def acp_free_text_direct(request: HumanRequest, text: str) -> dict | None:
     字段、或不是表单形态）——调用方走接续（协议文档 §7.1.7：拒绝形态应答 +
     同连接补发 prompt），不强行塞值：kimi 的反向映射只认逐字等于选项 label
     的值，自由文本填进选项字段会被它防御性丢弃、等同用户放弃（2.4.1 包体反查）。
+    单问题表单现在也带恰好 1 条 questions（Issue #102），只有多问题才挡直达。
     """
     form = request.form
-    if request.questions or form is None or not form.custom_field:
+    if (request.questions and len(request.questions) > 1) or form is None or not form.custom_field:
         return None
     return {"action": "accept", "content": {form.custom_field: text}}
 
@@ -544,11 +663,14 @@ def _content_text(content: object) -> str:
 def normalize_zcode_user_input(params: dict, request_id: str) -> HumanRequest:
     """zcode interaction/requestUserInput → 归一形态（提问类）。
 
-    多问题：questions[] 每问一条（header / question / options），逐问保留
-    进 questions（客户端按组呈现、逐问应答）；旧的单问题字段照常填充
-    （description 是逐问正文拼接、options 是逐问选项铺平）——老消费方
-    不认识 questions 时的退化呈现与合并前完全一致。正文为空的条目进
-    不了 questions（zcode 多问题应答按问题正文做键，空正文没法回答案）。
+    多问题：questions[] 每问一条（header / question / options / multiSelect /
+    选项说明，Issue #102 起逐问保留多选与说明），客户端按组呈现、逐问应答；
+    旧的单问题字段照常填充（description 是逐问正文拼接、options 是逐问选项
+    铺平）——老消费方不认识 questions 时的退化呈现与合并前完全一致。正文为
+    空的条目进不了 questions（zcode 多问题应答按问题正文做键，空正文没法回
+    答案）。prompt 是协议提示语（"Tool … requires user interaction"）不是给人
+    看的标题——归一时过滤，标题改用第一问的 header（Issue #102），识别不到
+    该格式时保留 prompt 原文。
     """
     questions = params.get("questions")
     questions = questions if isinstance(questions, list) else []
@@ -564,6 +686,7 @@ def normalize_zcode_user_input(params: dict, request_id: str) -> HumanRequest:
             header = str(question.get("header") or "")
         text = str(question.get("question") or "")
         question_labels: list[str] = []
+        question_descriptions: list[str] = []
         options = question.get("options")
         for option in options if isinstance(options, list) else []:
             if not isinstance(option, dict):
@@ -571,6 +694,7 @@ def normalize_zcode_user_input(params: dict, request_id: str) -> HumanRequest:
             label = str(option.get("label") or option.get("value") or "")
             labels.append(label)
             question_labels.append(label)
+            question_descriptions.append(str(option.get("description") or ""))
             raw_options.append(option)
         if text:
             texts.append(text)
@@ -579,9 +703,15 @@ def normalize_zcode_user_input(params: dict, request_id: str) -> HumanRequest:
                     header=str(question.get("header") or ""),
                     question=text,
                     options=tuple(question_labels),
+                    descriptions=tuple(question_descriptions),
+                    multi=bool(question.get("multiSelect")),
                 )
             )
-    title = str(params.get("prompt") or "") or header
+    prompt = str(params.get("prompt") or "")
+    if prompt.startswith("Tool ") and prompt.endswith(" requires user interaction"):
+        title = header
+    else:
+        title = prompt or header
     return HumanRequest(
         request_id=request_id,
         kind=KIND_QUESTION,
@@ -619,9 +749,12 @@ def translate_zcode_user_input_answer(
     """决定 → zcode 提问类应答。
 
     多问题请求（questions 非空且带逐问答案）：{"action": "accept",
-    "content": {"answers": {问题正文: 选中选项, …}}}——zcode 按问题正文取
-    每问的答案（裸的 content.answer 只在单问题请求生效，多问题时会被
-    整个丢弃、工具以「requires user answers」失败，2026-11-05 实测）。
+    "content": {"answers": {问题正文: 答案, …}}}——zcode 按问题正文取每问的
+    答案（裸的 content.answer 只在单问题请求生效，多问题时会被整个丢弃、工具
+    以「requires user answers」失败，2026-11-05 实测）。每问的答案取自逐问
+    {choice, text}（Issue #102）：单选 + 补充 → 「选项\\n文本」拼进一个字符串；
+    多选 → 字符串数组（原生多选形态，带补充时附加在数组末尾）；纯自由输入 →
+    文本本身（zcode 不认非选项值时由接续 / 新 turn 重发承载，Issue #102 定稿）。
 
     单问题请求（或服务端只给了 choice）：{"action": "accept",
     "content": {"answer": …}}——该形态支持自由文本：选项文字与补充说明
@@ -630,7 +763,7 @@ def translate_zcode_user_input_answer(
     if request.questions and (len(request.questions) > 1 or decision.answers):
         if decision.text:
             raise HumanRequestAnswerInvalid(
-                "多问题应答不支持整体补充说明（text）；补充意见请在服务端按问题给出"
+                "多问题应答不支持整体补充说明（text）；补充意见请逐问给出"
             )
         if not decision.answers:
             raise HumanRequestAnswerInvalid("多问题请求必须逐问给答案（answers）")
@@ -638,14 +771,23 @@ def translate_zcode_user_input_answer(
             raise HumanRequestAnswerInvalid(
                 f"答案数量与问题数量不一致：{len(decision.answers)} != {len(request.questions)}"
             )
-        answers: dict[str, str] = {}
+        answers: dict[str, str | list[str]] = {}
         # 数量在上一段已校验相等；strict=False 只为过静态检查
-        for question, chosen in zip(request.questions, decision.answers, strict=False):
-            if chosen not in question.options:
-                raise HumanRequestAnswerInvalid(
-                    f"选项不在问题「{question.question}」的可选范围内：{chosen}"
-                )
-            answers[question.question] = chosen
+        for question, answer in zip(request.questions, decision.answers, strict=False):
+            if not answer.choices and not answer.text:
+                raise HumanRequestAnswerInvalid(f"问题「{question.question}」的答案为空")
+            for chosen in answer.choices:
+                if chosen not in question.options:
+                    raise HumanRequestAnswerInvalid(
+                        f"选项不在问题「{question.question}」的可选范围内：{chosen}"
+                    )
+            if len(answer.choices) > 1:
+                value: str | list[str] = list(answer.choices)
+                if answer.text:
+                    value = [*answer.choices, answer.text]
+            else:
+                value = answer.display()
+            answers[question.question] = value
         return {"action": "accept", "content": {"answers": answers}}
     answer = decision.choice
     if decision.text:
@@ -668,9 +810,30 @@ def translate_zcode_permission_answer(
     return dict(response)
 
 
-# ---- decline（拒绝）的应答翻译（协议文档 §7.1.3 的拒绝形态行）----
+# ---- provider 原生拒绝形态（协议文档 §7.1.3 的拒绝形态行）----
+# 注意：这些只是内部基础件，供三处使用——自由文本应答的接续（拒绝形态应答 +
+# 同连接补发 prompt，§7.1.7）、agent 自行结束请求后的干净退出（DECISION_CLOSED，
+# 写回的内容 agent 早已丢弃）、ExitPlanMode 模式切换审批的自动拒绝。
+# server 下发的 decline 决定（用户点 DECLINE）自 Issue #102 起不再走它们：
+# 语义是「用户拒绝做选择，请用推荐答案继续」，由 decline_answer_decision
+# 合成成 DECLINE_TEXT 文本应答再走 answer 的翻译与送达路径。
 # 拒绝形态都不依赖请求内容，签名与应答翻译保持一致（吃请求、吐应答内容），
 # 不支持拒绝的方法在这里直接抛 HumanRequestAnswerInvalid（-32602 应答 agent）。
+
+
+def decline_answer_decision(request: HumanRequest) -> HumanRequestDecision:
+    """decline 决定 → DECLINE_TEXT 的文本应答决定（Issue #102）。
+
+    多问题请求逐问都填这条自动回复（每问的答案就是它）；其余形态走自由
+    文本形态（choice 空、text 非空）——单问题由会话层的自由文本分流决定
+    直达还是接续，zcode 直接进 translate 的单问题路径。
+    """
+    if request.questions and len(request.questions) > 1:
+        return HumanRequestDecision(
+            action="answer",
+            answers=tuple(QuestionAnswer(text=DECLINE_TEXT) for _ in request.questions),
+        )
+    return HumanRequestDecision(action="answer", text=DECLINE_TEXT)
 
 
 def decline_zcode_user_input(request: HumanRequest) -> dict:
@@ -723,13 +886,10 @@ class HumanRequestGate:
     waiting 为 False 时表示「没有 server 可询问」（probe 调试模式）：
     请求照样上报，但不挂起等待，直接以终止语义应答。
 
-    同一底层请求被重复上报时的处理（协议文档 §7.1.6 的去重规则）：带
-    tool_call_id 的请求键 = (session_id, tool_call_id)；没有 tool_call_id 的
-    请求（zcode）改走文本键 = (session_id, kind, title, description)——键相同
-    且已有终局决定时不再上报、不再问用户，直接复用那个决定。键相同但上一个
-    请求还在等决定（未决期间的重试，真机 zcode 实测会在一两秒内重发同一
-    问题）也不重复上报：两条请求共用同一个决定 Future，决定下来一起得到
-    应答。记忆随进程存活（baton 每 turn 一个进程），不写入磁盘。
+    重复请求不做任何合并或复用（Issue #102 删掉了未决去重与决定复用）：
+    同一底层请求再次到达时照常生成新 request_id、再次上报、再问一次用户。
+    podium 一个 turn 只有一个等待 job，重复请求里未被应答的会挂到轮结束随
+    release_all 释放——已知并接受的后果（决定记录见 Issue #102 评论）。
     """
 
     def __init__(self, *, waiting: bool = True) -> None:
@@ -737,22 +897,11 @@ class HumanRequestGate:
         self._pending: dict[str, _PendingRequest] = {}
         self._notices: asyncio.Queue[HumanRequest] = asyncio.Queue()
         self._seq = itertools.count(1)
-        # 本轮的 session id（去重的键要用它）：baton 每 turn 一个进程，
-        # 同一进程内固定，prompt 开始时绑定一次。
-        self._session_id = ""
-        # 已有终局决定的键 → 决定（键见 _dedup_key）
-        self._decided: dict[tuple[str, ...], HumanRequestDecision] = {}
-        # 未决中的键 → 当前挂起的 Future（未决期间的重复请求共用它，见 register）
-        self._pending_by_key: dict[tuple[str, ...], asyncio.Future] = {}
 
     @property
     def waiting(self) -> bool:
         """是否挂起等待 server 的决定命令。"""
         return self._waiting
-
-    def bind_session(self, session_id: str) -> None:
-        """绑定本轮的 session id（去重键里都有它，见 _dedup_key）。"""
-        self._session_id = session_id
 
     def next_request_id(self) -> str:
         """进程内唯一标识（协议文档 §4.2 的 request_id 字段）。"""
@@ -772,59 +921,15 @@ class HumanRequestGate:
         self._notices.put_nowait(request)
 
     def register(self, request: HumanRequest) -> asyncio.Future:
-        """登记一条挂起中的请求，返回等待决定的 Future。
-
-        同一键已有未决中的请求时（agent 未拿到决定就重发了同一个问题），
-        不再排队第二条上报通知，直接复用那条请求的 Future——决定下来两条
-        请求得到同一个应答，server 侧只看到一次提问、只记一次数。
-        """
-        key = self._dedup_key(request)
-        shared = self._pending_by_key.get(key)
-        if shared is not None and not shared.done():
-            self._pending[request.request_id] = _PendingRequest(request=request, future=shared)
-            return shared
+        """登记一条挂起中的请求，返回等待决定的 Future。"""
         future: asyncio.Future = asyncio.get_running_loop().create_future()
         self._pending[request.request_id] = _PendingRequest(request=request, future=future)
-        self._pending_by_key[key] = future
         self.report(request)
         return future
 
     def unregister(self, request_id: str) -> None:
         """请求已结束：从登记表里去掉。"""
-        pending = self._pending.pop(request_id, None)
-        if pending is None:
-            return
-        key = self._dedup_key(pending.request)
-        still_shared = any(p.future is pending.future for p in self._pending.values())
-        if self._pending_by_key.get(key) is pending.future and not still_shared:
-            self._pending_by_key.pop(key, None)
-
-    def _dedup_key(self, request: HumanRequest) -> tuple[str, ...]:
-        """去重键（协议文档 §7.1.6）：带 tool_call_id 走标识键，否则走文本键。
-
-        - 标识键 ("tool", session_id, tool_call_id)：ACP 类请求，底层请求
-          标识是权威依据；
-        - 文本键 ("text", session_id, kind, title, description)：没有
-          tool_call_id 的请求（zcode）——zcode 的 tool_call_id 恒为 null，
-          标识键永远不命中，被拒后退回老路重试时同一问题会被再问一次；
-          问题文本相同就认成同一个问题。
-        """
-        if request.tool_call_id:
-            return ("tool", self._session_id, request.tool_call_id)
-        return ("text", self._session_id, request.kind, request.title, request.description)
-
-    def reuse_decision(self, request: HumanRequest) -> HumanRequestDecision | None:
-        """同一底层请求已有终局决定时，返回那个决定（没有则 None）。"""
-        key = self._dedup_key(request)
-        return self._decided.get(key)
-
-    def remember_terminate(self, request: HumanRequest) -> None:
-        """记下「以终止语义应答」这个终局决定（没有 server 可询问时用）。
-
-        没有 server 可询问时（probe 模式）第一个请求直接以终止语义应答，
-        agent 若因此退回老路再问一次，第二次复用同一个结论——不再上报第二次。
-        """
-        self._remember(request, HumanRequestDecision(action="terminate"))
+        self._pending.pop(request_id, None)
 
     def resolve(
         self,
@@ -836,29 +941,22 @@ class HumanRequestGate:
     ) -> bool:
         """执行 server 的决定命令。
 
-        answers 是多问题请求的逐问答案（可选，列表元素取字符串，其余丢弃）。
-        返回 True 表示找到了对应的挂起请求并已唤醒等待方；False 表示找不到
-        （迟到的决定，幂等回绝——不回错误给 agent）。
+        answers 是多问题请求的逐问答案（{choice, text} 对象数组，宽容解析见
+        parse_question_answers）。返回 True 表示找到了对应的挂起请求并已唤醒
+        等待方；False 表示找不到（迟到的决定，幂等回绝——不回错误给 agent）。
         """
         if not isinstance(request_id, str):
             return False
         pending = self._pending.get(request_id)
         if pending is None or pending.future.done():
             return False
-        grouped: tuple[str, ...] = ()
-        if isinstance(answers, list):
-            grouped = tuple(str(item) for item in answers if isinstance(item, str))
         decision = HumanRequestDecision(
             action=str(action) if isinstance(action, str) else "",
             choice=str(choice) if isinstance(choice, str) else "",
             text=str(text) if isinstance(text, str) else "",
-            answers=grouped,
+            answers=parse_question_answers(answers),
         )
         pending.future.set_result(decision)
-        # 自由文本应答不登记复用（is_free_text_decision 的说明）：agent 再问
-        # 同一个问题重新问用户；decline 同理不登记。
-        if decision.action != "decline" and not is_free_text_decision(decision):
-            self._remember(pending.request, decision)
         return True
 
     def close_self_resolved(self) -> HumanRequest | None:
@@ -872,32 +970,15 @@ class HumanRequestGate:
         工具调用到达终态），这里只负责关闭。
 
         只关 question 类请求：授权类（permission）没有「agent 自行作答」的
-        语义，其终局只有 server 的决定。被关闭的请求不进 _decided（同
-        decline 的理由：agent 自行作答后若换个方式再问同一个问题，应当重新
-        走正常的挂起上报，不能复用这个关闭标记）。
+        语义，其终局只有 server 的决定。
         """
         for request_id, pending in list(self._pending.items()):
             if pending.request.kind != KIND_QUESTION or pending.future.done():
                 continue
             pending.future.set_result(HumanRequestDecision(action=DECISION_CLOSED))
             self._pending.pop(request_id, None)
-            key = self._dedup_key(pending.request)
-            still_shared = any(p.future is pending.future for p in self._pending.values())
-            if self._pending_by_key.get(key) is pending.future and not still_shared:
-                self._pending_by_key.pop(key, None)
             return pending.request
         return None
-
-    def _remember(self, request: HumanRequest, decision: HumanRequestDecision) -> None:
-        """记下这个键的终局决定，供同一底层请求的重复请求复用。
-
-        decline 故意不进来（见 resolve）：拒绝一个计划后 agent 改一版再提交，
-        请求文本完全一样（ExitPlanMode 的 title / description 是固定文案，
-        zcode 又只有文本去重键），登记 decline 会让之后的每次提交都被自动
-        拒绝、永远拿不到批准。拒绝过一次后 agent 再发同一请求，应当重新
-        问用户。未决期间的重复请求走 register 的共用 Future，不受影响。
-        """
-        self._decided[self._dedup_key(request)] = decision
 
     def release_all(self) -> None:
         """释放全部挂起中的请求（agent 自行收尾或连接断开时调用）。
@@ -908,41 +989,6 @@ class HumanRequestGate:
             if not pending.future.done():
                 pending.future.cancel()
         self._pending.clear()
-        self._pending_by_key.clear()
-
-
-def replay_decision(
-    request: HumanRequest,
-    decision: HumanRequestDecision,
-    translate: AnswerTranslator,
-) -> dict:
-    """复用同一底层请求的既有终局决定：直接产出给 agent 的应答。
-
-    三种情形（协议文档 §7.1 的去重规则）：
-    - 上次是终止 → 同样以专用错误码 -32001 应答，agent 接着收尾；
-    - 上次是回答且那个选项仍在本次的选项里 → 原样重答该选项；
-    - 上次是回答但那个选项已不在 → 以 -32001 应答，消息注明选项已变化
-      （旧答案套不上新选项，继续等人工违背「不再问用户」的决定）。
-      多问题的逐问答案（answers）同理：任何一问的选项对不上就以 -32001
-      收尾（多问题决定的 choice 恒空，不走单问题的选项校验）。
-    """
-    if decision.action == "terminate":
-        raise HumanRequestTerminated()
-    if decision.action != "answer":
-        raise HumanRequestAnswerInvalid(f"未知的决定动作：{decision.action}")
-    if decision.answers:
-        for question, chosen in zip(request.questions, decision.answers, strict=False):
-            if chosen not in question.options:
-                raise HumanRequestTerminated(
-                    f"选项已变化，无法复用上次的逐问答案"
-                    f"（问题「{question.question}」上次选的是「{chosen}」）；{TERMINATED_MESSAGE}"
-                )
-        return translate(request, decision)
-    if decision.choice not in request.options:
-        raise HumanRequestTerminated(
-            f"选项已变化，无法复用上次的答案（上次选的是「{decision.choice}」）；{TERMINATED_MESSAGE}"
-        )
-    return translate(request, decision)
 
 
 # 应答翻译函数的类型：吃归一请求与决定，吐该 provider 的应答内容

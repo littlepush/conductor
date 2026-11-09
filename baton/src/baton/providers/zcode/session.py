@@ -54,12 +54,12 @@ from baton.providers.human_request import (
     HumanRequestAnswerInvalid,
     HumanRequestGate,
     HumanRequestTerminated,
+    decline_answer_decision,
     decline_zcode_permission,
     decline_zcode_user_input,
     is_zcode_mode_switch_request,
     normalize_zcode_permission,
     normalize_zcode_user_input,
-    replay_decision,
     translate_zcode_permission_answer,
     translate_zcode_user_input_answer,
 )
@@ -445,8 +445,8 @@ class ZcodeSession:
     ) -> bool:
         """执行 server 下发的人工请求决定（human_request_resolve 命令）。
 
-        answers 是多问题请求的逐问答案（可选）。返回 True 表示找到了对应
-        的挂起请求；False 表示找不到（迟到的决定，幂等回绝）。
+        answers 是多问题请求的逐问答案（{choice, text} 对象数组）。返回 True
+        表示找到了对应的挂起请求；False 表示找不到（迟到的决定，幂等回绝）。
         """
         return self._human_gate.resolve(request_id, action, choice, text, answers)
 
@@ -459,9 +459,11 @@ class ZcodeSession:
         """挂起等 server 的决定命令，再按决定应答 agent。
 
         五条出路：
-        - 决定是 answer：把决定翻译成该 provider 的应答格式，agent 继续执行；
-        - 决定是 decline：按该方法的拒绝形态应答（协议文档 §7.1.3），agent
-          收到拒绝后按自己的路径继续（如计划被拒后接着改方案）；
+        - 决定是 answer：把决定翻译成该 provider 的应答格式，agent 继续执行
+          （单问题与逐问 answers 都支持自由文本，见 translate 的说明）；
+        - 决定是 decline：合成成 DECLINE_TEXT 的文本应答（Issue #102：拒绝的
+          语义是「用户拒绝做选择，请用推荐答案继续」，不是放弃提问），再走
+          answer 的翻译路径（单问题进 content.answer，多问题逐问填该文本）；
         - 决定是 terminate：以专用错误码应答（协议文档 §7.1.4），agent 收尾；
         - 请求被 agent 自行结束（DECISION_CLOSED）：agent 在决定到达前已放弃
           该调用（如旧版 zcode 的内置计时器到点自动作答），按拒绝形态干净
@@ -469,18 +471,11 @@ class ZcodeSession:
         - 没有 server 可询问（probe 模式）或本轮已结束：不挂起，直接以终止
           语义应答——agent 不悬挂。
 
-        决定可能来自同键请求的复用（§7.1.6：已有终局决定的直接复用；未决
-        期间的重试与首个请求共用同一个决定）——应答前按 replay_decision 复核：
-        复用的回答选项已不在本次的选项里时以终止语义收尾，不硬套旧答案。
-        decline 不会出现在复用里（HumanRequestGate.resolve 不登记 decline，
-        见其 _remember 的说明）。
+        同一底层请求重复上报时不再合并（Issue #102 删掉了去重与决定复用）：
+        再次到达照常上报、再问一次用户。
         """
-        decided = self._human_gate.reuse_decision(request)
-        if decided is not None:
-            return replay_decision(request, decided, translate)
         if not self._human_gate.waiting:
             self._human_gate.report(request)
-            self._human_gate.remember_terminate(request)
             raise HumanRequestTerminated()
         if not self._turn_active:
             raise HumanRequestTerminated()
@@ -494,10 +489,10 @@ class ZcodeSession:
         if decision.action == DECISION_CLOSED:
             return decline_translate(request)
         if decision.action == "decline":
-            return decline_translate(request)
+            decision = decline_answer_decision(request)
         if decision.action != "answer":
             raise HumanRequestAnswerInvalid(f"未知的决定动作：{decision.action}")
-        return replay_decision(request, decision, translate)
+        return translate(request, decision)
 
     # ---- 会话建立 ----
 
@@ -858,8 +853,6 @@ class ZcodeSession:
             # 与 opencode 的 _meta 私有信号同一条通道
             patch=ZcodePatch(),
         )
-        # 去重的键要用到 session id：同一进程内固定，绑定一次即可
-        self._human_gate.bind_session(turn.session_id)
         content, dropped = _content_from_blocks(blocks)
         for block_type in dropped:
             self._rpc.transport.stderr_tail.append(

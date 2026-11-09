@@ -228,12 +228,14 @@ async def test_acp_question_request_capture(tmp_path: Path) -> None:
     response = records[0]["response"]
     assert response is not None
     assert response["error"]["code"] == ERR_HUMAN_REQUEST_TERMINATED
-    # 归一上报：提问类 + 标题取 toolCall.title + 正文取 content 里的文本
+    # 归一上报：提问类 + 标题取 toolCall.title + 正文取 content 里的文本；
+    # kimi 的 "Skip"（reject_once）不进选项列表（Issue #102：拒绝语义由
+    # DECLINE 按钮承载）
     data = _human_request_event(events)
     assert data["kind"] == "question"
     assert data["title"] == "AskUserQuestion"
     assert data["description"] == "这次要继续吗？"
-    assert data["options"] == ["继续", "暂停", "Skip"]
+    assert data["options"] == ["继续", "暂停"]
     assert events[-1].event == EVENT_TURN_FINISHED
     assert events[-1].data["stop_reason"] == "end_turn"
 
@@ -312,7 +314,10 @@ async def test_zcode_human_request_capture(tmp_path: Path, scenario_file: str, m
 
 @pytest.mark.asyncio
 async def test_zcode_user_input_normalization(tmp_path: Path) -> None:
-    """zcode 提问类的归一：标题取 prompt、正文取问题、选项按问题顺序铺平。"""
+    """zcode 提问类的归一：标题取第一问 header、正文取问题、选项按问题顺序铺平。
+
+    协议提示语（"Tool … requires user interaction"）不再当标题（Issue #102）。
+    """
     capture = tmp_path / "capture.jsonl"
     scenario = _scenario_with_capture("zcode_user_input.jsonl", capture)
     provider = _zcode_provider(scenario)
@@ -324,7 +329,7 @@ async def test_zcode_user_input_normalization(tmp_path: Path) -> None:
 
     data = _human_request_event(events)
     assert data["kind"] == "question"
-    assert data["title"] == "Tool AskUserQuestion requires user interaction"
+    assert data["title"] == "下一步"
     assert data["description"] == "本次要继续做哪一项？"
     assert data["options"] == ["继续", "停止"]
 

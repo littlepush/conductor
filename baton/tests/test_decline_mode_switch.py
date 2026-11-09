@@ -224,11 +224,13 @@ async def test_mode_switch_flag_off_suspends_as_before(tmp_path: Path) -> None:
     events = await _run_turn_and_terminate(session, turn)
     await session.close()
 
-    # 上报人工请求（现状行为）
+    # 上报人工请求（现状行为）。标题不再取协议提示语（Issue #102 的标题
+    # 清理：ExitPlanMode 的 prompt 是 "Tool … requires user interaction"
+    # 格式，被过滤后取第一问 header，此场景 header 为空）
     requested = [event for event in events if event.event == EVENT_HUMAN_REQUEST]
     assert len(requested) == 1
     assert requested[0].data["kind"] == "question"
-    assert requested[0].data["title"] == ZCODE_MODE_SWITCH_PROMPT
+    assert requested[0].data["title"] == ""
     # 人工决定是终止：agent 收到专用错误码
     records = _read_capture(capture)
     assert records[0]["response"]["error"]["code"] == ERR_HUMAN_REQUEST_TERMINATED
@@ -250,7 +252,8 @@ async def test_ask_user_question_not_intercepted(tmp_path: Path) -> None:
 
     requested = [event for event in events if event.event == EVENT_HUMAN_REQUEST]
     assert len(requested) == 1
-    assert requested[0].data["title"] == "Tool AskUserQuestion requires user interaction"
+    # 标题不再取协议提示语（Issue #102）：改用第一问 header
+    assert requested[0].data["title"] == "下一步"
     assert [event for event in events if event.event == EVENT_NOTICE] == []
     records = _read_capture(capture)
     assert records[0]["response"]["error"]["code"] == ERR_HUMAN_REQUEST_TERMINATED
