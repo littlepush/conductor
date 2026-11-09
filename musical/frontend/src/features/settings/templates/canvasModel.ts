@@ -1,10 +1,10 @@
-// 画布形态（画布 DSL）的编辑模型：与 podium 画布资源（api.md §11.4）之间的
+// 画布形态（画布 DSL）的编辑模型：与 podium 画布资源（api.md §11.5）之间的
 // 解析 / 序列化 / 键生成 / 缺失补齐 / 旧数据迁移。画布是纯视觉信息（节点位置、
 // 视口、连线连接点与走向偏移），与模板规则体分开存储、互相独立更新：
 // - 规则体零改动，画布记录允许引用模板体之外的条目（读取时忽略）；
 // - 终态节点（$end / $failed）是否显示由画布 nodes 键的有无决定，规则体里
 //   没有「终态节点存在」的概念（指向终态的转移照旧用 to null / to "failed"）。
-// 序列化请求体 = { version: 1, nodes, edges, viewport }，结构与 api.md §11.4 对齐。
+// 序列化请求体 = { version: 1, nodes, edges, viewport }，结构与 api.md §11.5 对齐。
 
 import { autoLayout, END_NODE_ID, FAILED_NODE_ID, type NodeLayout, type TemplateDraft } from "./model";
 

@@ -171,7 +171,7 @@ def _uses_llm_endpoint(body: dict) -> bool:
         for entry in step.get("outputs") or []
     )
 
-# ---- 画布形态资源（api.md §11.4；与模板规则体分开存储的纯视觉信息） ----
+# ---- 画布形态资源（api.md §11.5；与模板规则体分开存储的纯视觉信息） ----
 
 CANVAS_OFFSET_LIMIT = 500
 """连线走向偏移的幅值上限（画布坐标像素），防止把一条线拖到无穷远。"""

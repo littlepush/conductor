@@ -49,7 +49,7 @@ export function deleteTemplate(server: ServerEntry, name: string): Promise<{ del
   return request<{ deleted: string }>(server, `/api/templates/${encodeURIComponent(name)}`, { method: "DELETE" });
 }
 
-/** GET /api/templates/{name}/canvas：读取画布形态（api.md §11.4；404 canvas_not_found = 从未保存过）。 */
+/** GET /api/templates/{name}/canvas：读取画布形态（api.md §11.5；404 canvas_not_found = 从未保存过）。 */
 export function getTemplateCanvas(server: ServerEntry, name: string): Promise<TemplateCanvasResource> {
   return get<TemplateCanvasResource>(server, `/api/templates/${encodeURIComponent(name)}/canvas`);
 }

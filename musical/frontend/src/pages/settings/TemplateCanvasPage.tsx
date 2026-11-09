@@ -20,7 +20,7 @@ import { NEW_TEMPLATE_ROUTE } from "./TemplatesPage";
 
 // S3.3 编排画布（模板编辑器）路由壳：按 §3.3-② 解析服务器（?server= 缺省当前
 // 服务器），加载模板（api.md §11 GET /api/templates/{name}）、画布形态
-// （api.md §11.4 GET /api/templates/{name}/canvas，与模板并行；404 = 无记录，
+// （api.md §11.5 GET /api/templates/{name}/canvas，与模板并行；404 = 无记录，
 // 编辑器走旧记忆迁移 / 自动布局）与 provider metadata（Inspector 的
 // provider/agent/thought 选项源），把数据和 fixture 态交给 TemplateEditor。
 // 模板不存在 → TemplateMissing 占位。
@@ -61,7 +61,7 @@ export function TemplateCanvasPage() {
     queryFn: () => getTemplate(server!, routeName),
   });
 
-  // 画布形态资源（api.md §11.4）：与模板并行加载；404（canvas_not_found /
+  // 画布形态资源（api.md §11.5）：与模板并行加载；404（canvas_not_found /
   // not_found）都按「无记录」处理，编辑器走旧记忆迁移 / 自动布局
   const canvasQuery = useQuery({
     queryKey: queryKeys.templateCanvas(server?.id ?? "", routeName),
