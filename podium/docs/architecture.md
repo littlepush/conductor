@@ -59,7 +59,7 @@ podium/
 │   ├── ws_shutdown.py        # 关停主动断开的共用常量（关闭码 1001 / 原因 / 单连接 3 秒上限），ws_client / baton_ws / terminal 共用
 │   ├── terminal.py           # W9：/ws/terminal 服务器终端通道（PTY 子进程生命周期、input/resize/output/exit 帧协议、并发上限与环形缓冲背压）；关停 close_all（快照并发关闭 1001）
 │   ├── internal/
-│   │   ├── baton_ws.py       # /ws/baton：attach 校验 / prompt 时机 / 事件摄取去重 / 人工请求决定下发（模板步骤缺省 terminate / 无模板轮次固定 pause 等待）；关停登记表与 close_all
+│   │   ├── baton_ws.py       # /ws/baton：attach 校验 / prompt 时机 / 事件摄取去重 / 人工请求决定下发（模板步骤与无模板轮次缺省都是 pause 等待，显式声明 terminate 时按终止收尾）；关停登记表与 close_all
 │   │   └── binding.py        # binding GET/PUT（冻结路径）
 │   └── api/
 │       ├── errors.py         # 统一错误形态与分页解析

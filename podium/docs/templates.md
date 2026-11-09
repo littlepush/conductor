@@ -66,7 +66,7 @@ a 的输出（未配置 final_response 的缺省行为，见 §5）。
 | `extra_inputs` | 字符串列表 | 否 | 输入声明：读取哪些 key，按声明顺序注入「输入信息」段（§3）；取不到值的 key 省略小节（缺失合法，见 §3 / §9） |
 | `outputs` | 条目列表 | 否 | 产出条目（统一数据模型，§6）：`{"name": …, "format": "origin" 或结构声明, "via": …, "update_mode": …}`；name 模板内唯一 |
 | `format_retries` | 整数 | 否 | 条目加工失败后的修复重试次数，0–2，缺省 1；同 job 重跑不新增行（已交付，见 §6.5） |
-| `on_human_request` | 字符串 | 否 | agent 步骤运行中收到 agent 发起的人工请求时的处理方式：`terminate`（缺省，问题直接作为回复交付给用户，不等待应答）/ `pause`（挂起等待人工应答，同一 turn 从等待处继续，§8.3）。human 步骤不得声明（见 §8）。提问不设总量上限（`max_human_requests` 已废除：agent 与人的交互是正常交互而不是要配给的资源；历史模板残留该字段按未知键忽略） |
+| `on_human_request` | 字符串 | 否 | agent 步骤运行中收到 agent 发起的人工请求时的处理方式：`pause`（缺省，挂起等待人工应答，同一 turn 从等待处继续，§8.3）/ `terminate`（问题直接作为回复交付给用户，不等待应答）。缺省值由 terminate 改为 pause（Issue #91）：一次提问不该静默终止整个编排，且简单 turn 自 Issue #51 起就是 pause，两条路径的默认行为现在一致。依赖旧默认 terminate 的模板请显式声明该属性。human 步骤不得声明（见 §8）。提问不设总量上限（`max_human_requests` 已废除：agent 与人的交互是正常交互而不是要配给的资源；历史模板残留该字段按未知键忽略） |
 | `join` | 字符串 | 否 | 汇聚声明：`all`（缺省，等全部到达才进入，无需显式写）/ `any`（任一到达即进入，T3 并行交付——轮内首个 completed 到达即进入，并取消同轮其余分支；失败 / 取消到达不触发；全部到达均非 completed 时 pending 激活作废并转轮收尾判定）。声明约束：`entry` 步骤不允许声明；可能来源步骤数（只计 entry 可达的 from）少于 2 的步骤声明没有意义，校验拒绝（§9） |
 | `mode` | 字符串 | 否 | 执行方式（分流轮的属性，T2 交付 serial、T3 交付 parallel）：`serial`（缺省，轮内分支串行执行）/ `parallel`（该步骤转移评估产生的分流轮内多分支同时在途，受模板级 `max_parallel` 限制）。声明 parallel 的模板不允许 `on_abnormal_exit: "resume"`（§9 校验） |
 
@@ -491,12 +491,15 @@ agent 运行中可能自己发起需要人应答的请求（授权或提问）�
 
 | 取值 | 含义 |
 | --- | --- |
-| `terminate`（缺省） | turn 进入终态，问题作为回复交付给用户，不等待应答 |
-| `pause` | job 挂起等待人工应答；应答后同一 turn 从等待处继续执行（§8.3） |
+| `pause`（缺省） | job 挂起等待人工应答；应答后同一 turn 从等待处继续执行（§8.3） |
+| `terminate` | turn 进入终态，问题作为回复交付给用户，不等待应答 |
 
 - 只能声明在 agent 步骤上；human 步骤不得声明（§7 的人工确认节点本来就等人，
   没有这层选择）；
-- 模板不声明该属性时行为与现状完全一致（回归保证）；
+- 缺省值由 terminate 改为 pause（Issue #91）：terminate 作为隐式默认时，模板
+  作者不知道这个属性的一次提问会静默终止全部后续步骤、turn 还显示 completed；
+  简单 turn 自 Issue #51 起就是 pause，两条路径的默认行为现在一致。依赖旧行为
+  （提问即终止）的模板必须显式声明 `on_human_request: "terminate"`；
 - 简单 turn（无模板）没有这层选择，固定按 `pause` 处理：提问挂起等待人工应答
   （等待、取消、重启置 incomplete 都走 §8.3 与 §4.2 的既有路径）；
 - 提问不设次数上限（`max_human_requests` 已废除）：`pause` 下每一问都等待
@@ -516,6 +519,13 @@ agent 运行中可能自己发起需要人应答的请求（授权或提问）�
 收尾判定排在 job 状态判定之前：agent 收到终止错误码后崩溃（job 记 failed）
 时，问题依然交付给用户——turn 仍收尾为 `completed` + `stop_reason=human_request`，
 不按失败收尾。
+
+**terminate 未生效的例外**（Issue #91）：终止应答只是以专用错误码回答提问请求，
+agent 结束本轮靠自觉，podium 不强制。若 terminate 决定送达后 agent 又发起了
+新的工具调用（实测 kimi 会把终止应答当成「用户放弃回答」继续干活），podium
+清除残留的终止标记——turn 按 agent 自报的 `stop_reason` 收尾、照常做转移评估
+与产物写入，不再把这次结束误判成提问终止关闭。合规的 agent 收到终止应答后
+只会写一条最终消息就关闭，终止收尾行为不变。
 
 > 实测依据（2026-10-21 真机，opencode v2.0.18 / kimi 2.1.1 / zcode 3.15.x，
 > 明细见 `baton/docs/providers.md` 的「实测记录：agent 发起的人工请求」一节）：

@@ -293,3 +293,75 @@ describe("outputs consume 往返", () => {
     expect("consume" in outputs[1]).toBe(false);
   });
 });
+
+describe("on_human_request 往返（Issue #91 默认值翻转为 pause）", () => {
+  it("解析：声明的值进草稿，非法值与缺省一律 undefined（缺省语义由服务端按 pause 处理）", () => {
+    const declared = parseTemplateBody({
+      name: "hr",
+      entry: "a",
+      steps: { a: { provider: "p", config: "c", on_human_request: "terminate" } },
+      transitions: [{ from: "a", when: { status: "completed" }, to: null }],
+    });
+    expect(declared.steps.find((step) => step.id === "a")!.onHumanRequest).toBe("terminate");
+
+    const invalid = parseTemplateBody({
+      name: "hr2",
+      entry: "a",
+      steps: { a: { provider: "p", config: "c", on_human_request: "wait" } },
+      transitions: [{ from: "a", when: { status: "completed" }, to: null }],
+    });
+    expect(invalid.steps.find((step) => step.id === "a")!.onHumanRequest).toBeUndefined();
+  });
+
+  it("序列化：声明时落盘，undefined 不落盘（保持缺省不占字段）", () => {
+    const terminate = newTemplateDraft();
+    terminate.name = "t1";
+    terminate.entry = "a";
+    terminate.steps.push({
+      id: "a",
+      type: "agent",
+      provider: "p",
+      config: "c",
+      extraInputs: [],
+      outputs: [],
+      extra: {},
+      onHumanRequest: "terminate",
+    });
+    const terminateBody = serializeTemplateDraft(terminate);
+    const terminateSteps = terminateBody.steps as Record<string, Record<string, unknown>>;
+    expect(terminateSteps.a.on_human_request).toBe("terminate");
+
+    const unset = newTemplateDraft();
+    unset.name = "t2";
+    unset.entry = "a";
+    unset.steps.push({
+      id: "a",
+      type: "agent",
+      provider: "p",
+      config: "c",
+      extraInputs: [],
+      outputs: [],
+      extra: {},
+    });
+    const unsetBody = serializeTemplateDraft(unset);
+    const unsetSteps = unsetBody.steps as Record<string, Record<string, unknown>>;
+    expect("on_human_request" in unsetSteps.a).toBe(false);
+  });
+
+  it("human 步骤声明 on_human_request → error（与后端校验对齐）", () => {
+    const draft = newTemplateDraft();
+    draft.name = "human-hr";
+    draft.entry = "h";
+    draft.steps.push({
+      id: "h",
+      type: "human",
+      config: "x",
+      extraInputs: [],
+      outputs: [],
+      extra: {},
+      onHumanRequest: "pause",
+    });
+    const errors = validateTemplate(draft).filter((issue) => issue.severity === "error").map((issue) => issue.message);
+    expect(errors.some((message) => message.includes("on_human_request"))).toBe(true);
+  });
+});
