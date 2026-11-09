@@ -270,6 +270,7 @@ export function buildCanvasNodes(
   draft: TemplateDraft,
   canvas: CanvasDraft,
   selectedStep: string | null = null,
+  selectedTerminal: string | null = null,
 ): Node[] {
   const nodes: Node[] = draft.steps.map((step) => ({
     id: step.id,
@@ -287,6 +288,7 @@ export function buildCanvasNodes(
       position: canvas.nodes[END_NODE_ID] ?? STEP_DEFAULT_POSITION,
       width: TERMINAL_SIZES[END_NODE_ID].width,
       height: TERMINAL_SIZES[END_NODE_ID].height,
+      selected: selectedTerminal === END_NODE_ID,
       data: { kind: "end" },
       deletable: true,
       selectable: true,
@@ -299,6 +301,7 @@ export function buildCanvasNodes(
       position: canvas.nodes[FAILED_NODE_ID] ?? FAILED_DEFAULT_POSITION,
       width: TERMINAL_SIZES[FAILED_NODE_ID].width,
       height: TERMINAL_SIZES[FAILED_NODE_ID].height,
+      selected: selectedTerminal === FAILED_NODE_ID,
       data: { kind: "failed" },
       deletable: true,
       selectable: true,

@@ -203,6 +203,12 @@ function TemplateEditorBody({ server, routeName, source, metadata, fixture }: Te
   const [baselineDraft, setBaselineDraft] = useState<TemplateDraft>(() => draft);
   const [baselineCanvas, setBaselineCanvas] = useState<CanvasDraft>(() => canvasDraft);
   const [selectedStep, setSelectedStep] = useState<string | null>(() => fixture?.selectedStep ?? null);
+  const [selectedTerminal, setSelectedTerminal] = useState<string | null>(null);
+  // 终态选中的事件回调读取口（onEdgesDelete 判断「删线」还是「删节点连带」用）
+  const selectedTerminalRef = useRef(selectedTerminal);
+  useEffect(() => {
+    selectedTerminalRef.current = selectedTerminal;
+  }, [selectedTerminal]);
   const [selectedEdgeId, setSelectedEdgeId] = useState<string | null>(null);
   const [tab, setTab] = useState<InspectorTab>(() => fixture?.tab ?? "basic");
   const [focusSection, setFocusSection] = useState<string | null>(null);
@@ -227,6 +233,7 @@ function TemplateEditorBody({ server, routeName, source, metadata, fixture }: Te
     setBaselineDraft(nextDraft);
     setBaselineCanvas(nextCanvas);
     setSelectedStep(fixture?.selectedStep ?? null);
+    setSelectedTerminal(null);
     setSelectedEdgeId(null);
     setTab(fixture?.tab ?? "basic");
     setSaveError(null);
@@ -254,7 +261,10 @@ function TemplateEditorBody({ server, routeName, source, metadata, fixture }: Te
   }, [sourceKey]);
 
   // ---- React Flow 节点 / 连线：全部由草稿派生（useMemo，引用稳定化） ----
-  const nodes = useMemo(() => buildCanvasNodes(draft, canvasDraft, selectedStep), [draft, canvasDraft, selectedStep]);
+  const nodes = useMemo(
+    () => buildCanvasNodes(draft, canvasDraft, selectedStep, selectedTerminal),
+    [draft, canvasDraft, selectedStep, selectedTerminal],
+  );
 
   /** 线体拖拽：delta 为垂线方向位移（画布像素），累加进对应连线记录的走向偏移。 */
   const handleOffsetDrag = useCallback((edgeId: string, delta: number) => {
@@ -305,9 +315,16 @@ function TemplateEditorBody({ server, routeName, source, metadata, fixture }: Te
     for (const change of changes) {
       if (change.type === "position" && change.position) {
         moved[change.id] = change.position;
-      } else if (change.type === "select" && !isTerminalNodeId(change.id)) {
-        if (change.selected) setSelectedStep(change.id);
-        else setSelectedStep((current) => (current === change.id ? null : current));
+      } else if (change.type === "select") {
+        // 步骤与终态节点各有一个选中权威状态（渲染时显式写入节点 selected 字段）
+        if (isTerminalNodeId(change.id)) {
+          setSelectedTerminal(change.selected ? change.id : (current) => (current === change.id ? null : current));
+        } else if (change.selected) {
+          setSelectedStep(change.id);
+          setSelectedTerminal(null);
+        } else {
+          setSelectedStep((current) => (current === change.id ? null : current));
+        }
       }
     }
     if (Object.keys(moved).length > 0) {
@@ -470,6 +487,7 @@ function TemplateEditorBody({ server, routeName, source, metadata, fixture }: Te
 
   /** 删除终态节点：只移除画布键，不改规则（运行行为不受影响）。 */
   const deleteTerminalNode = useCallback((id: string) => {
+    setSelectedTerminal((current) => (current === id ? null : current));
     setCanvasDraft((current) => {
       if (!(id in current.nodes)) return current;
       const nodes = { ...current.nodes };
@@ -553,6 +571,9 @@ function TemplateEditorBody({ server, routeName, source, metadata, fixture }: Te
     for (const edge of deleted) {
       const parsed = parseEdgeId(edge.id);
       if (!parsed) continue;
+      // 指向终态的连线 + 该终态节点正被选中 = 这批删除源自「删节点」（React Flow
+      // 会把被删节点的相连连线一并传入）：规则保留，由节点删除的确认流程决定
+      if (isTerminalNodeId(parsed.target) && selectedTerminalRef.current === parsed.target) continue;
       transitions = transitions
         .map((transition) => {
           if (transition.id !== parsed.transitionId) return transition;
@@ -752,16 +773,21 @@ function TemplateEditorBody({ server, routeName, source, metadata, fixture }: Te
             onConnect={onConnect}
             onReconnect={onReconnect}
             onNodeClick={(_, node) => {
-              if (node.type === "step") setSelectedStep(node.id);
-              // END 节点直达模板设置面板的 Final response 段（Issue #81：
-              // 面板是未选中步骤时的右栏默认态，这里先取消选中露出面板）
-              if (node.type === "terminal" && node.id === END_NODE_ID) {
+              if (node.type === "step") {
+                setSelectedStep(node.id);
+                setSelectedTerminal(null);
+              }
+              // END 节点直达模板设置面板的 Final response 段（Issue #81）；
+              // 终态节点显式受控选中（Delete 删除依赖它）
+              if (node.type === "terminal") {
                 setSelectedStep(null);
-                setFocusSection("final-response");
+                setSelectedTerminal(node.id);
+                if (node.id === END_NODE_ID) setFocusSection("final-response");
               }
             }}
             onPaneClick={() => {
               setSelectedStep(null);
+              setSelectedTerminal(null);
               setSelectedEdgeId(null);
             }}
             onMove={(_, viewport) => setViewportLabel(`${Math.round(viewport.zoom * 100)}%`)}
