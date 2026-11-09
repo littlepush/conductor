@@ -34,10 +34,11 @@ function StepNodeWrapBase({ data, selected }: NodeProps<Node<StepNodeData>>) {
   const artifact = step.outputs.length > 0 ? `${step.outputs.length} output${step.outputs.length > 1 ? "s" : ""}` : null;
   const inputs = contract === null && artifact === null ? step.extraInputs : [];
   return (
-    <div className={styles.wrap}>
+    <div className={styles.wrap} data-selected={selected || undefined}>
       {/* 连接点统一（2026-11-07 改版定稿）：所有节点统一为四边中心连接点，7px 圆点、
          鼠标靠近才显示。步骤节点每条边中心 = 入口 + 出口同位叠放（视觉上仍是
-         一个圆点），可从任意一边拖出新连线、任意一边接入。 */}
+         一个圆点），可从任意一边拖出新连线、任意一边接入。
+         data-selected：选中节点时连接点同步显示（Issue #101）。 */}
       <Handle id="in-left" type="target" position={Position.Left} className={styles.handle} />
       <Handle id="in-top" type="target" position={Position.Top} className={styles.handle} />
       <Handle id="in-right" type="target" position={Position.Right} className={styles.handle} />
@@ -71,7 +72,7 @@ export interface TerminalNodeData extends Record<string, unknown> {
  *  胶囊形（大圆角）按 4/4 规则取四边中心、全部为入口（只进不出）。 */
 function TerminalNodeBase({ data, selected }: NodeProps<Node<TerminalNodeData>>) {
   return (
-    <div className={styles.wrap}>
+    <div className={styles.wrap} data-selected={selected || undefined}>
       <Handle id="in-left" type="target" position={Position.Left} className={styles.handle} />
       <Handle id="in-top" type="target" position={Position.Top} className={styles.handle} />
       <Handle id="in-bottom" type="target" position={Position.Bottom} className={styles.handle} />
