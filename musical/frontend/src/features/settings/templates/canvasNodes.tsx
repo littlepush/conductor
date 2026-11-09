@@ -265,47 +265,85 @@ const FAILED_DEFAULT_POSITION = { x: 56, y: 172 };
  * （权威 = 编辑器的 selectedStep 状态，渲染时写入节点 selected 字段，React Flow
  * 内部标志不再漂移——点空白画布选中残留的治理）。终态节点显式存在：画布
  * nodes 键决定显示与否（ADD STEP 添加 / Delete 删除），可选中、可删除。
+ * previous = 上一帧结果：位置、选中与步骤内容都没变的节点复用同一对象引用，
+ * React Flow 的 store 同步（edgeLookup / nodeLookup 按 id 重建）对未变节点
+ * 不产生新引用，未受影响的组件整帧跳过重渲染（拖拽全屏重绘治理）。
  */
 export function buildCanvasNodes(
   draft: TemplateDraft,
   canvas: CanvasDraft,
   selectedStep: string | null = null,
   selectedTerminal: string | null = null,
+  previous: Node[] = [],
 ): Node[] {
-  const nodes: Node[] = draft.steps.map((step) => ({
-    id: step.id,
-    type: "step",
-    position: canvas.nodes[step.id] ?? STEP_DEFAULT_POSITION,
-    width: STEP_NODE_WIDTH,
-    height: STEP_NODE_HEIGHT,
-    selected: step.id === selectedStep,
-    data: { step, entry: step.id === draft.entry },
-  }));
+  const prevById = new Map(previous.map((node) => [node.id, node]));
+  const sameStepNode = (next: Node, prev: Node | undefined): Node => {
+    if (!prev) return next;
+    const nextData = next.data as StepNodeData;
+    const prevData = prev.data as StepNodeData;
+    return prev.selected === next.selected &&
+      prev.position.x === next.position.x &&
+      prev.position.y === next.position.y &&
+      prevData.step === nextData.step &&
+      prevData.entry === nextData.entry
+      ? prev
+      : next;
+  };
+  const sameTerminalNode = (next: Node, prev: Node | undefined): Node => {
+    if (!prev) return next;
+    return prev.selected === next.selected && prev.position.x === next.position.x && prev.position.y === next.position.y
+      ? prev
+      : next;
+  };
+  const nodes: Node[] = draft.steps.map((step) =>
+    sameStepNode(
+      {
+        id: step.id,
+        type: "step",
+        position: canvas.nodes[step.id] ?? STEP_DEFAULT_POSITION,
+        width: STEP_NODE_WIDTH,
+        height: STEP_NODE_HEIGHT,
+        selected: step.id === selectedStep,
+        data: { step, entry: step.id === draft.entry },
+      },
+      prevById.get(step.id),
+    ),
+  );
   if (END_NODE_ID in canvas.nodes) {
-    nodes.push({
-      id: END_NODE_ID,
-      type: "terminal",
-      position: canvas.nodes[END_NODE_ID] ?? STEP_DEFAULT_POSITION,
-      width: TERMINAL_SIZES[END_NODE_ID].width,
-      height: TERMINAL_SIZES[END_NODE_ID].height,
-      selected: selectedTerminal === END_NODE_ID,
-      data: { kind: "end" },
-      deletable: true,
-      selectable: true,
-    });
+    nodes.push(
+      sameTerminalNode(
+        {
+          id: END_NODE_ID,
+          type: "terminal",
+          position: canvas.nodes[END_NODE_ID] ?? STEP_DEFAULT_POSITION,
+          width: TERMINAL_SIZES[END_NODE_ID].width,
+          height: TERMINAL_SIZES[END_NODE_ID].height,
+          selected: selectedTerminal === END_NODE_ID,
+          data: { kind: "end" },
+          deletable: true,
+          selectable: true,
+        },
+        prevById.get(END_NODE_ID),
+      ),
+    );
   }
   if (FAILED_NODE_ID in canvas.nodes) {
-    nodes.push({
-      id: FAILED_NODE_ID,
-      type: "terminal",
-      position: canvas.nodes[FAILED_NODE_ID] ?? FAILED_DEFAULT_POSITION,
-      width: TERMINAL_SIZES[FAILED_NODE_ID].width,
-      height: TERMINAL_SIZES[FAILED_NODE_ID].height,
-      selected: selectedTerminal === FAILED_NODE_ID,
-      data: { kind: "failed" },
-      deletable: true,
-      selectable: true,
-    });
+    nodes.push(
+      sameTerminalNode(
+        {
+          id: FAILED_NODE_ID,
+          type: "terminal",
+          position: canvas.nodes[FAILED_NODE_ID] ?? FAILED_DEFAULT_POSITION,
+          width: TERMINAL_SIZES[FAILED_NODE_ID].width,
+          height: TERMINAL_SIZES[FAILED_NODE_ID].height,
+          selected: selectedTerminal === FAILED_NODE_ID,
+          data: { kind: "failed" },
+          deletable: true,
+          selectable: true,
+        },
+        prevById.get(FAILED_NODE_ID),
+      ),
+    );
   }
   return nodes;
 }
@@ -348,18 +386,48 @@ export interface EdgeInteraction {
 /**
  * 构建 React Flow 连线（查表渲染）：一条转移按目标拆边（多目标 = 多条边共用
  * 转移 id）。连接点与走向偏移全部来自画布记录（键 = 「源->目标#平行序号」）；
- * 记录缺失时按方位兜底推导一次（形态与旧版一致，编辑器在保存前会补齐固化）。
- * 偏移非零的连线渲染为贝塞尔弧线（弧顶沿垂线方向位移 = 偏移量）；偏移为零时
- * 保持旧版形态——水平对向连接点走直线、其余走 smoothstep 肘形、垂直双向转移
- * 用曲率相反的两条弧线分离（Issue #85）。终态节点不在画布上时其连线不渲染。
+ * 记录缺失时按方位兜底推导（编辑器在加载 / 拖拽落点 / 保存时固化，渲染期
+ * 尽量不触发）。偏移非零的连线渲染为贝塞尔弧线（弧顶沿垂线方向位移 = 偏移量）；
+ * 偏移为零时保持旧版形态——水平对向连接点走直线、其余走 smoothstep 肘形、
+ * 垂直双向转移用曲率相反的两条弧线分离（Issue #85）。终态节点不在画布上时
+ * 其连线不渲染。
+ * previous = 上一帧结果：端点位置、连接点、偏移与选中态都没变的连线复用同一
+ * 对象引用（React Flow store 按 id 重建 lookup 后引用不变，未受影响的连线
+ * 组件整帧跳过重渲染——拖拽全屏重绘治理）。
  */
 export function buildCanvasEdges(
   draft: TemplateDraft,
   canvas: CanvasDraft,
   colors: CanvasEdgeColors,
   interaction?: EdgeInteraction,
+  previous: Edge[] = [],
 ): Edge[] {
   const edges: Edge[] = [];
+  const prevEdgeById = new Map(previous.map((edge) => [edge.id, edge]));
+  const sameEdge = (next: Edge, prev: Edge | undefined): Edge => {
+    if (!prev) return next;
+    const prevData = prev.data as TemplateEdgeData | undefined;
+    const nextData = next.data as TemplateEdgeData;
+    return (
+      prev.source === next.source &&
+      prev.target === next.target &&
+      prev.sourceHandle === next.sourceHandle &&
+      prev.targetHandle === next.targetHandle &&
+      prev.selected === next.selected &&
+      prev.label === next.label &&
+      prevData !== undefined &&
+      prevData.labelX === nextData.labelX &&
+      prevData.labelY === nextData.labelY &&
+      prevData.smooth === nextData.smooth &&
+      prevData.bezierCurvature === nextData.bezierCurvature &&
+      prevData.bezierPositions?.[0] === nextData.bezierPositions?.[0] &&
+      prevData.bezierPositions?.[1] === nextData.bezierPositions?.[1] &&
+      prevData.onOffsetDrag === nextData.onOffsetDrag &&
+      prevData.onOffsetReset === nextData.onOffsetReset
+    )
+      ? prev
+      : next;
+  };
   const targetsOf = (to: ToSpec): string[] => {
     if (to.kind === "end") return [END_NODE_ID];
     if (to.kind === "failed") return [FAILED_NODE_ID];
@@ -418,7 +486,7 @@ export function buildCanvasEdges(
     const labelX = fromAnchor.x + (toAnchor.x - fromAnchor.x) * fraction;
     const labelY = fromAnchor.y + (toAnchor.y - fromAnchor.y) * fraction;
     const id = edgeId(transition, target);
-    edges.push({
+    const next: Edge = {
       id,
       source: transition.from,
       target,
@@ -443,7 +511,8 @@ export function buildCanvasEdges(
       labelBgPadding: [5, 3] as [number, number],
       labelBgBorderRadius: 3,
       markerEnd: { type: MarkerType.ArrowClosed, width: 14, height: 14, color: colors.edge },
-    });
+    };
+    edges.push(sameEdge(next, prevEdgeById.get(id)));
   }
   return edges;
 }

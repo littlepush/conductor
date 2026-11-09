@@ -3,7 +3,8 @@ import { describe, expect, it, vi } from "vitest";
 
 import { ListEditor, reorderValues } from "./ListEditor";
 import { StepNode } from "./StepNode";
-import { buildCanvasEdges } from "./canvasNodes";
+import { buildCanvasEdges, buildCanvasNodes } from "./canvasNodes";
+import { ensureEdgeSpecs, initialCanvasFromTemplate, type CanvasDraft } from "./canvasModel";
 import type { TemplateDraft } from "./model";
 import { saveTemplateLayout, loadTemplateLayout } from "../../../lib/storage/templateLayout";
 
@@ -179,6 +180,51 @@ describe("buildCanvasEdges", () => {
 function edgesIdOf(transitionId: string, target: string): string {
   return `${transitionId}::${target}`;
 }
+
+describe("上一帧引用复用（拖拽全屏重绘治理，Issue #95）", () => {
+  const draft = draftWithTransitions([
+    { id: "t1", from: "a", when: { kind: "conditions" as const, conditions: [] }, to: { kind: "steps" as const, ids: ["b"] }, extra: {} },
+  ]);
+  const canvas: CanvasDraft = {
+    nodes: { a: { x: 0, y: 0 }, b: { x: 0, y: 200 } },
+    edges: { "a->b#0": { sourceHandle: "out-bottom", targetHandle: "in-top", offset: 0 } },
+    viewport: { x: 0, y: 0, zoom: 1 },
+  };
+
+  it("内容未变的节点复用上一帧对象引用，被拖动的节点换新对象", () => {
+    const first = buildCanvasNodes(draft, canvas, "a", null);
+    const second = buildCanvasNodes(draft, canvas, "a", null, first);
+    expect(second[0]).toBe(first[0]);
+    expect(second[1]).toBe(first[1]);
+    // 拖动 b：只有 b 换新对象
+    const dragged = buildCanvasNodes(draft, { ...canvas, nodes: { ...canvas.nodes, b: { x: 30, y: 230 } } }, "a", null, first);
+    expect(dragged[0]).toBe(first[0]);
+    expect(dragged[1]).not.toBe(first[1]);
+  });
+
+  it("端点位置 / 连接点 / 偏移未变的连线复用引用；端点移动换新对象", () => {
+    const first = buildCanvasEdges(draft, canvas, { edge: "#fff", accent: "#0f0" });
+    const second = buildCanvasEdges(draft, canvas, { edge: "#fff", accent: "#0f0" }, undefined, first);
+    expect(second[0]).toBe(first[0]);
+    const dragged = buildCanvasEdges(
+      draft,
+      { ...canvas, nodes: { ...canvas.nodes, b: { x: 30, y: 230 } } },
+      { edge: "#fff", accent: "#0f0" },
+      undefined,
+      first,
+    );
+    expect(dragged[0]).not.toBe(first[0]);
+  });
+
+  it("ensureEdgeSpecs：加载时对无记录连线首次定形（渲染期不再逐帧推导）", () => {
+    const bare = initialCanvasFromTemplate(draft);
+    expect(Object.keys(bare.edges)).toHaveLength(0);
+    const ensured = ensureEdgeSpecs(bare, draft);
+    expect(Object.keys(ensured.edges)).toEqual(["a->b#0"]);
+    // 幂等：再次执行不产生变化
+    expect(ensureEdgeSpecs(ensured, draft)).toBe(ensured);
+  });
+});
 
 describe("templateLayout handles 记忆", () => {
   it("saveTemplateLayout 位置保存不清掉连接点记忆，显式传入时覆盖", () => {

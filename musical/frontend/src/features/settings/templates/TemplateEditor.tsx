@@ -6,6 +6,7 @@ import {
   ReactFlow,
   ReactFlowProvider,
   useReactFlow,
+  useStoreApi,
   type Connection,
   type Edge,
   type EdgeChange,
@@ -32,6 +33,7 @@ import {
   canvasFromLegacy,
   DEFAULT_VIEWPORT,
   edgeKey,
+  ensureEdgeSpecs,
   initialCanvasFromTemplate,
   parseCanvas,
   serializeCanvas,
@@ -53,12 +55,14 @@ import {
 } from "./model";
 import { StepInspector, type InspectorTab } from "./StepInspector";
 import { TemplateSettingsPanel } from "./TemplateSettingsDrawer";
+import { TransitionPanel } from "./TransitionPanel";
 import { firstIssue, useTemplateValidation } from "./useTemplateValidation";
 import {
   buildCanvasEdges,
   buildCanvasNodes,
   CANVAS_EDGE_TYPES,
   CANVAS_NODE_TYPES,
+  edgeId,
   parseEdgeId,
   specKeyForTransition,
   type CanvasColors,
@@ -153,6 +157,22 @@ function targetNodeIds(to: ToSpec): string[] {
   return to.ids;
 }
 
+/**
+ * onEdgesChange 直桥（Issue #95 缺陷二）：实测 @xyflow/react 12.12.0 + React
+ * 19.3.1 组合下，store 的 onEdgesChange 字段始终未被 StoreUpdater 注入（同为
+ * 字段的 onNodesChange / onConnect / onEdgesDelete 均正常），select 类型变更在
+ * triggerEdgeChanges 处被静默丢弃，连线选中完全失效。此桥在 ReactFlow 子树内
+ * 直接写 store；ReactFlow 的 onEdgesChange prop 同时保留（上游修复后两处写入
+ * 同一函数引用，无冲突）。
+ */
+function EdgeChangeBridge({ onEdgesChange }: { onEdgesChange: (changes: EdgeChange[]) => void }) {
+  const store = useStoreApi();
+  useEffect(() => {
+    store.setState({ onEdgesChange });
+  }, [store, onEdgesChange]);
+  return null;
+}
+
 function TemplateEditorBody({ server, routeName, source, metadata, fixture }: TemplateEditorProps) {
   const navigate = useNavigate();
   const queryClient = useQueryClient();
@@ -171,21 +191,26 @@ function TemplateEditorBody({ server, routeName, source, metadata, fixture }: Te
 
   // 画布草稿初始化（模板体解析 + 画布记录解析都只算一次，基线同步落定）：
   // 服务端记录 > 旧版 localStorage 迁移 > autoLayout；记录条目与模板体对齐
-  // （丢弃孤儿条目）、缺失步骤单独定位。
+  // （丢弃孤儿条目）、缺失步骤单独定位；无记录的连线形态在此**首次定形**
+  // （ensureEdgeSpecs 推导一次并固化，渲染期不再逐帧推导——拖拽闪烁的根因，
+  // Issue #95）。
   const [draft, setDraft] = useState<TemplateDraft>(() =>
     source.kind === "template" ? parseTemplateBody(source.template.body) : newTemplateDraft(),
   );
   const [canvasDraft, setCanvasDraft] = useState<CanvasDraft>(() => {
     if (fixture) {
-      return initialCanvasFromTemplate(
+      return ensureEdgeSpecs(
+        initialCanvasFromTemplate(
+          source.kind === "template" ? parseTemplateBody(source.template.body) : newTemplateDraft(),
+          fixture.positions,
+        ),
         source.kind === "template" ? parseTemplateBody(source.template.body) : newTemplateDraft(),
-        fixture.positions,
       );
     }
     if (source.kind === "template") {
       const parsed = parseTemplateBody(source.template.body);
       const stored = source.canvas !== null ? parseCanvas(source.canvas) : null;
-      if (stored) return alignCanvasToDraft(stored, parsed);
+      if (stored) return ensureEdgeSpecs(alignCanvasToDraft(stored, parsed), parsed);
       // 无服务端记录：本地旧记忆迁移（迁移动作在挂载后静默写回服务端）
       const legacy = loadTemplateLayout(server.id, routeName);
       return legacy ? canvasFromLegacy(parsed, legacy) : initialCanvasFromTemplate(parsed);
@@ -224,9 +249,9 @@ function TemplateEditorBody({ server, routeName, source, metadata, fixture }: Te
     const nextDraft = source.kind === "template" ? parseTemplateBody(source.template.body) : newTemplateDraft();
     const stored = source.kind === "template" && source.canvas !== null ? parseCanvas(source.canvas) : null;
     const nextCanvas = stored
-      ? alignCanvasToDraft(stored, nextDraft)
+      ? ensureEdgeSpecs(alignCanvasToDraft(stored, nextDraft), nextDraft)
       : source.kind === "template"
-        ? initialCanvasFromTemplate(nextDraft)
+        ? ensureEdgeSpecs(initialCanvasFromTemplate(nextDraft), nextDraft)
         : { nodes: {}, edges: {}, viewport: DEFAULT_VIEWPORT };
     setDraft(nextDraft);
     setCanvasDraft(nextCanvas);
@@ -260,11 +285,19 @@ function TemplateEditorBody({ server, routeName, source, metadata, fixture }: Te
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [sourceKey]);
 
-  // ---- React Flow 节点 / 连线：全部由草稿派生（useMemo，引用稳定化） ----
-  const nodes = useMemo(
-    () => buildCanvasNodes(draft, canvasDraft, selectedStep, selectedTerminal),
-    [draft, canvasDraft, selectedStep, selectedTerminal],
-  );
+  // ---- React Flow 节点 / 连线：全部由草稿派生（useMemo）----
+  // prevRefs 持有上一帧结果：位置 / 选中 / 内容未变的节点与连线复用同一对象
+  // 引用（buildCanvasNodes / buildCanvasEdges 的 previous 参数），React Flow
+  // 的 store 同步按引用比较，未受影响的组件整帧跳过重渲染——拖动一帧只更新
+  // 被拖节点与相邻连线（拖拽全屏重绘治理，Issue #95）。ref 只作帧缓存读写
+  // （同样的 deps 得到同样的结果，幂等），规则按「渲染期访问 ref」保守报警。
+  /* eslint-disable react-hooks/refs */
+  const prevNodesRef = useRef<Node[]>([]);
+  const nodes = useMemo(() => {
+    const next = buildCanvasNodes(draft, canvasDraft, selectedStep, selectedTerminal, prevNodesRef.current);
+    prevNodesRef.current = next;
+    return next;
+  }, [draft, canvasDraft, selectedStep, selectedTerminal]);
 
   /** 线体拖拽：delta 为垂线方向位移（画布像素），累加进对应连线记录的走向偏移。 */
   const handleOffsetDrag = useCallback((edgeId: string, delta: number) => {
@@ -297,15 +330,22 @@ function TemplateEditorBody({ server, routeName, source, metadata, fixture }: Te
   // 两个拖拽回调是稳定的 useCallback（内部读 draftRef 只发生在拖拽事件里，
   // 不在渲染期执行）；规则按「渲染期调用的函数可能读 ref」保守报警
   /* eslint-disable react-hooks/refs */
-  const edges = useMemo(
-    () =>
-      buildCanvasEdges(draft, canvasDraft, colors, {
+  const prevEdgesRef = useRef<Edge[]>([]);
+  const edges = useMemo(() => {
+    const next = buildCanvasEdges(
+      draft,
+      canvasDraft,
+      colors,
+      {
         selectedEdgeId,
         onOffsetDrag: handleOffsetDrag,
         onOffsetReset: handleOffsetReset,
-      }),
-    [draft, canvasDraft, colors, selectedEdgeId, handleOffsetDrag, handleOffsetReset],
-  );
+      },
+      prevEdgesRef.current,
+    );
+    prevEdgesRef.current = next;
+    return next;
+  }, [draft, canvasDraft, colors, selectedEdgeId, handleOffsetDrag, handleOffsetReset]);
   /* eslint-enable react-hooks/refs */
 
   // ---- 变更应用（受控模式必须应用全部变更类型：select 变更丢弃会让 React Flow
@@ -543,6 +583,10 @@ function TemplateEditorBody({ server, routeName, source, metadata, fixture }: Te
         edges: { ...current.edges, [key]: { sourceHandle, targetHandle, offset: 0 } },
       }));
     }
+    // 拖线建规则后直接选中弹转移面板：画一条线就配好一条规则
+    setSelectedStep(null);
+    setSelectedTerminal(null);
+    setSelectedEdgeId(edgeId(transition, connection.target));
   }, []);
 
   // 连线端点重接：拖动连线任一端换到同一节点的其他边连接点（画布记录更新，
@@ -586,6 +630,7 @@ function TemplateEditorBody({ server, routeName, source, metadata, fixture }: Te
     const next: TemplateDraft = { ...current, transitions };
     draftRef.current = next;
     setDraft(next);
+    setSelectedEdgeId(null);
     // 删除后同步清理连线记录（平行边序号前移的键位错位一并处理）
     setCanvasDraft((currentCanvas) => alignCanvasToDraft(currentCanvas, next));
   }, []);
@@ -636,8 +681,9 @@ function TemplateEditorBody({ server, routeName, source, metadata, fixture }: Te
     }
     setSaving(true);
     setSaveError(null);
-    // 保存前把孤儿条目清出、缺失连线形态按方位固化（首次定形，此后不再推导）
-    const aligned = alignCanvasToDraft(canvasDraft, draft);
+    // 保存前把孤儿条目清出、缺失连线形态按方位固化（首次定形兜底，加载与
+    // 拖拽落点已各自固化，这里只兜新增规则的缺）
+    const aligned = ensureEdgeSpecs(alignCanvasToDraft(canvasDraft, draft), draft);
     if (aligned !== canvasDraft) setCanvasDraft(aligned);
     const body = serializeTemplateDraft(draft);
     const canvasBody = serializeCanvas(aligned, reactFlow.getViewport());
@@ -689,6 +735,14 @@ function TemplateEditorBody({ server, routeName, source, metadata, fixture }: Te
   }, [saving, report, reportBody, serializedBody, validation, draft, canvasDraft, derivedDirty, isNew, routeName, server, navigate, queryClient, reactFlow]);
 
   const selected = draft.steps.find((step) => step.id === selectedStep) ?? null;
+
+  // 选中连线 → 对应转移规则（右栏第三态）：多目标转移拆成多条线，线 id 反解
+  // 出规则；规则被删 / 目标改掉后选中自动回落模板设置（id 查不到时）
+  const selectedEdgeParsed = selectedEdgeId ? parseEdgeId(selectedEdgeId) : null;
+  const selectedTransition = selectedEdgeParsed
+    ? (draft.transitions.find((transition) => transition.id === selectedEdgeParsed.transitionId) ?? null)
+    : null;
+  const selectedTransitionLineCount = selectedTransition ? targetNodeIds(selectedTransition.to).length : 0;
 
   return (
     <div className={styles.editor}>
@@ -772,10 +826,16 @@ function TemplateEditorBody({ server, routeName, source, metadata, fixture }: Te
             onEdgesDelete={onEdgesDelete}
             onConnect={onConnect}
             onReconnect={onReconnect}
+            // 拖拽落点（mouseup）固化：无记录连线在此推导一次并写回画布草稿
+            // （用户建议的 mouseup 兜底口径），渲染期不再逐帧推导
+            onNodeDragStop={() => {
+              setCanvasDraft((current) => ensureEdgeSpecs(current, draftRef.current));
+            }}
             onNodeClick={(_, node) => {
               if (node.type === "step") {
                 setSelectedStep(node.id);
                 setSelectedTerminal(null);
+                setSelectedEdgeId(null);
               }
               // END 节点直达模板设置面板的 Final response 段（Issue #81）；
               // 终态节点显式受控选中（Delete 删除依赖它）
@@ -796,6 +856,12 @@ function TemplateEditorBody({ server, routeName, source, metadata, fixture }: Te
             maxZoom={2}
             proOptions={{ hideAttribution: true }}
           >
+            {/* onEdgesChange 直桥（Issue #95 缺陷二）：实测 React Flow 12.12.0 +
+                React 19.3.1 组合下 store 的 onEdgesChange 字段始终为 null
+                （onNodesChange / onConnect 等兄弟字段正常），select 变更被
+                triggerEdgeChanges 静默丢弃，连线选中完全失效。此桥绕过注入
+                断点直接写 store；prop 同时保留，两处写入同一函数无冲突。 */}
+            <EdgeChangeBridge onEdgesChange={onEdgesChange} />
             <MiniMap
               className={styles.minimap}
               pannable
@@ -815,9 +881,22 @@ function TemplateEditorBody({ server, routeName, source, metadata, fixture }: Te
           </div>
         </div>
 
-        {/* 右栏三态（Issue #81）：未选中步骤默认展示模板级设置，选中步骤切换
-            检查面板，点画布空白 / 顶栏模板名回到模板级设置 */}
-        {selected ? (
+        {/* 右栏三态（Issue #81 + 画布连线面板）：未选中步骤默认展示模板级设置，
+            选中步骤切换检查面板，选中连线切换转移规则面板，点画布空白 / 顶栏
+            模板名回到模板级设置 */}
+        {selectedTransition ? (
+          <TransitionPanel
+            transition={selectedTransition}
+            fromStep={draft.steps.find((step) => step.id === selectedTransition.from)}
+            stepIds={draft.steps.map((step) => step.id)}
+            lineCount={selectedTransitionLineCount}
+            onPatch={(patch) => patchTransition(selectedTransition.id, patch)}
+            onRemove={() => {
+              removeTransition(selectedTransition.id);
+              setSelectedEdgeId(null);
+            }}
+          />
+        ) : selected ? (
           <StepInspector
             draft={draft}
             step={selected}

@@ -194,6 +194,14 @@
   stroke: var(--accent);
 }
 
+/* 连线选中（Issue #95：原选中只有 1px 变色，深色画布下几乎不可见）：
+   描边加粗 + 发光，选中即明显 */
+.canvas :global(.react-flow__edge.selected .react-flow__edge-path) {
+  stroke: var(--accent);
+  stroke-width: 1.6;
+  filter: drop-shadow(0 0 3px color-mix(in srgb, var(--accent) 55%, transparent));
+}
+
 /* 缩放控件（S3.3 左下：− 82% + ⛶） */
 .zoomControls {
   position: absolute;

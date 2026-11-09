@@ -20,6 +20,17 @@
   font-family: var(--font-mono);
 }
 
+/* 面板形态（画布连线选中，右栏三态之一）：静态流式布局，铺满所在面板容器，
+   无浮层阴影与绝对定位 */
+.panel {
+  position: static;
+  overflow-y: visible;
+  border: none;
+  border-radius: 0;
+  box-shadow: none;
+  z-index: auto;
+}
+
 .head {
   display: flex;
   align-items: center;
