@@ -110,7 +110,7 @@ musical/
 | `#/settings/appearance` | 设置中心 - 外观（S3：皮肤卡 ×3 + CUSTOM 禁用卡 + 密度切换） |
 | `#/settings/servers` | 设置 - 服务器管理（S3.1：服务器卡 + 探活/延迟/会话数/providers + CONNECT 切换 + ADD/EDIT 抽屉 + 行内删除确认 + ALL ACTIVE TURNS 聚合） |
 | `#/settings/templates` | 设置 - 模板列表（S3.2：字段 + NEW TEMPLATE + ✎ / 🗑 行内确认） |
-| `#/settings/templates/:name?server=` | 设置 - 编排画布（S3.3：Step Node / 转移连线 / STEP INSPECTOR 三页签 / 模板设置抽屉 / 服务端校验（调 POST /api/templates/validate 展示，模板校验单点化）/ SAVE 版本自增） |
+| `#/settings/templates/:name?server=` | 设置 - 编排画布（S3.3：Step Node / 转移连线 / STEP INSPECTOR 三页签 / 右栏三态：模板设置 · Step 检查 · 转移规则面板（点连线打开，Issue #95 方案 B）/ 模板设置抽屉 / 服务端校验（调 POST /api/templates/validate 展示，模板校验单点化）/ SAVE 双写规则体与画布） |
 | `#/settings/providers` | 设置 - Providers（S3.4：metadata 信封表 + REFRESH + 缓存头） |
 | `#/settings/storage` | 设置 - 存储（S3.5：本地键位清理 + stats 七组指标） |
 | `#/settings/statistics` | 设置 - 统计（S3.7：服务器侧指标，自 STORAGE 拆出） |
