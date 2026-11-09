@@ -356,3 +356,100 @@ async def test_template_warnings_unreachable_and_missing_otherwise(podium_config
         status, got = await request_json("GET", f"{base}/warn-demo")
         assert status == 200
         assert got["warnings"] == report["warnings"]
+
+ ---- 画布形态资源（api.md §11.4；与模板规则体分开存储） ----
+
+VALID_CANVAS = {
+    "version": 1,
+    "nodes": {"a": {"x": 56, "y": 56}, "$end": {"x": 800, "y": 56}},
+    "edges": {"a->$end#0": {"sourceHandle": "out-right", "targetHandle": "in-left", "offset": 0}},
+    "viewport": {"x": 0, "y": 0, "zoom": 1},
+}
+
+
+@pytest.mark.asyncio
+async def test_template_canvas_crud_and_cascade(podium_config) -> None:
+    """画布读写往返、两种 404 区分、400 结构校验、删除模板级联删除画布记录。"""
+    async with running_podium(podium_config) as pod:
+        base = f"{pod.base_url}/api/templates"
+        await request_json("POST", base, json=VALID_BODY)
+        # 模板不存在：not_found
+        status, err = await request_json("GET", f"{base}/ghost/canvas")
+        assert status == 404
+        assert err["error"]["code"] == "not_found"
+        # 模板存在但从未保存画布：canvas_not_found
+        status, err = await request_json("GET", f"{base}/demo/canvas")
+        assert status == 404
+        assert err["error"]["code"] == "canvas_not_found"
+        status, err = await request_json("PUT", f"{base}/ghost/canvas", json=VALID_CANVAS)
+        assert status == 404
+        assert err["error"]["code"] == "not_found"
+        # 写入与读取往返（请求体就是画布 JSON 本身）
+        status, saved = await request_json("PUT", f"{base}/demo/canvas", json=VALID_CANVAS)
+        assert status == 200
+        assert saved["name"] == "demo"
+        assert saved["canvas"] == VALID_CANVAS
+        assert saved["created_at"] <= saved["updated_at"]
+        status, got = await request_json("GET", f"{base}/demo/canvas")
+        assert status == 200
+        assert got["canvas"] == VALID_CANVAS
+        # 覆盖更新刷新 updated_at，created_at 不变
+        status, again = await request_json("PUT", f"{base}/demo/canvas", json=VALID_CANVAS)
+        assert status == 200
+        assert again["created_at"] == saved["created_at"]
+        assert again["updated_at"] >= saved["updated_at"]
+        # 结构违例统一 400 canvas_invalid
+        for bad_canvas in (
+            {**VALID_CANVAS, "version": 2},
+            {**VALID_CANVAS, "nodes": {"a": {"x": "56", "y": 56}}},
+            {**VALID_CANVAS, "nodes": "nope"},
+            {
+                **VALID_CANVAS,
+                "edges": {"a->$end#0": {"sourceHandle": 1, "targetHandle": "in-left", "offset": 0}},
+            },
+            {
+                **VALID_CANVAS,
+                "edges": {
+                    "a->$end#0": {
+                        "sourceHandle": "out-right",
+                        "targetHandle": "in-left",
+                        "offset": 9999,
+                    }
+                },
+            },
+            {**VALID_CANVAS, "viewport": {"x": 0, "y": 0}},
+        ):
+            status, err = await request_json("PUT", f"{base}/demo/canvas", json=bad_canvas)
+            assert status == 400, bad_canvas
+            assert err["error"]["code"] == "canvas_invalid"
+        # 请求体不是对象
+        status, err = await request_json("PUT", f"{base}/demo/canvas", data="not json")
+        assert status == 400
+        # 删除模板级联删除画布记录：同名重建后画布回到「从未保存」
+        await request_json("DELETE", f"{base}/demo")
+        await request_json("POST", base, json=VALID_BODY)
+        status, err = await request_json("GET", f"{base}/demo/canvas")
+        assert status == 404
+        assert err["error"]["code"] == "canvas_not_found"
+
+
+@pytest.mark.asyncio
+async def test_template_canvas_tolerates_extra_keys(podium_config) -> None:
+    """画布记录允许引用模板体之外的条目（结构与规则体交叉不校验，读取时忽略）。"""
+    async with running_podium(podium_config) as pod:
+        base = f"{pod.base_url}/api/templates"
+        await request_json("POST", base, json=VALID_BODY)
+        sparse = {
+            "version": 1,
+            "nodes": {"ghost_step": {"x": 1, "y": 2}},
+            "edges": {
+                "a->ghost_step#0": {
+                    "sourceHandle": "out-right",
+                    "targetHandle": "in-left",
+                    "offset": -120,
+                }
+            },
+        }
+        status, saved = await request_json("PUT", f"{base}/demo/canvas", json=sparse)
+        assert status == 200
+        assert saved["canvas"]["nodes"]["ghost_step"] == {"x": 1, "y": 2}

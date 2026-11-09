@@ -48,7 +48,7 @@ from pathlib import Path
 
 import aiosqlite
 
-SCHEMA_VERSION = 17
+SCHEMA_VERSION = 18
 
 _SCHEMA_SQL = """
 CREATE TABLE IF NOT EXISTS meta (
@@ -119,6 +119,15 @@ CREATE INDEX IF NOT EXISTS idx_turns_session ON turns(session_id, created_at);
 CREATE TABLE IF NOT EXISTS templates (
     name        TEXT PRIMARY KEY,
     body_json   TEXT NOT NULL,
+    created_at  TEXT NOT NULL,
+    updated_at  TEXT NOT NULL
+);
+
+-- 模板编辑器的画布形态资源（节点位置 / 视口 / 连线连接点与走向偏移），与模板
+-- 规则体（templates.body_json）分开存储：画布是纯视觉信息，规则体零改动。
+CREATE TABLE IF NOT EXISTS template_canvas (
+    name        TEXT PRIMARY KEY,
+    canvas_json TEXT NOT NULL,
     created_at  TEXT NOT NULL,
     updated_at  TEXT NOT NULL
 );
@@ -776,6 +785,12 @@ class Database:
                 except BaseException:
                     await conn.rollback()
                     raise
+        if version is not None and version < 18:
+            # v17 -> v18：template_canvas 表新增（模板编辑器的画布形态资源：节点
+            # 位置 / 视口 / 连线连接点与走向偏移，与模板规则体分开存储）。纯新增表，
+            # 不碰既有数据：CREATE TABLE 语句在上面的完整 schema 里（IF NOT EXISTS，
+            # 重复执行无副作用），这里无需额外迁移语句，版本号在函数末尾统一写回。
+            pass
         await conn.execute(
             "INSERT INTO meta(key, value) VALUES ('schema_version', ?)"
             " ON CONFLICT(key) DO UPDATE SET value = excluded.value",

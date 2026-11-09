@@ -940,7 +940,7 @@ async def test_v16_to_v17_adds_consume_columns(tmp_path: Path) -> None:
     await db.connect()
     await db.init_schema()
     conn = db.connection
-    assert await read_schema_version(path) == SCHEMA_VERSION == 17
+    assert await read_schema_version(path) == SCHEMA_VERSION == 18
     artifact_columns = await _columns(conn, "artifacts")
     assert {"consume", "consumed_cohort", "consumed_at"} <= set(artifact_columns)
     assert "inputs_json" in (await _columns(conn, "jobs"))
@@ -953,5 +953,5 @@ async def test_v16_to_v17_adds_consume_columns(tmp_path: Path) -> None:
     assert consumed_cohort is None
     # 幂等：再次 init_schema 不报错、版本不变
     await db.init_schema()
-    assert await read_schema_version(path) == 17
+    assert await read_schema_version(path) == SCHEMA_VERSION
     await db.close()

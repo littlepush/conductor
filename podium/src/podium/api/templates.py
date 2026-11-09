@@ -7,10 +7,16 @@
 - DELETE /api/templates/{name}: delete a template (404 when absent);
 - POST   /api/templates/validate: full static validation of a body without saving
   (the editor's check data source; the same shared sequence as the save path).
+- GET    /api/templates/{name}/canvas: read the canvas form (404 canvas_not_found when never saved);
+- PUT    /api/templates/{name}/canvas: overwrite the canvas form (400 canvas_invalid on structure violations).
 
 The template body goes through the full static validation of
 conductor.templates.validate_template; violations uniformly answer 400
 template_invalid (the message is the concatenation of all violation notes).
+The canvas form is a separate resource (the template_canvas table): it stores
+the purely visual canvas state of the editor (node positions / viewport / edge
+connection points and offsets), the rules body is never touched, and deleting
+a template cascades the canvas record away.
 """
 
 from __future__ import annotations
@@ -165,6 +171,109 @@ def _uses_llm_endpoint(body: dict) -> bool:
         for entry in step.get("outputs") or []
     )
 
+# ---- 画布形态资源（api.md §11.4；与模板规则体分开存储的纯视觉信息） ----
+
+CANVAS_OFFSET_LIMIT = 500
+"""连线走向偏移的幅值上限（画布坐标像素），防止把一条线拖到无穷远。"""
+
+
+def _is_number(value: object) -> bool:
+    """数值判定：int / float 都算（bool 是 int 子类，显式排除）。"""
+    return isinstance(value, (int, float)) and not isinstance(value, bool)
+
+
+def _validate_canvas(canvas: dict) -> list[str]:
+    """画布 JSON 的结构校验，返回违例清单（空清单 = 通过）。
+
+    只查结构，不查与模板体的交叉引用：画布与规则体是两个独立更新的资源，
+    更新先后顺序不保证，多余条目（模板体已不存在的步骤 / 转移）在读取时忽略。
+    """
+    errors: list[str] = []
+    if canvas.get("version") != 1:
+        errors.append("version 必须是 1")
+    nodes = canvas.get("nodes")
+    if not isinstance(nodes, dict):
+        errors.append("nodes 必须是对象")
+    else:
+        for node_id, point in nodes.items():
+            if (
+                not isinstance(point, dict)
+                or not _is_number(point.get("x"))
+                or not _is_number(point.get("y"))
+            ):
+                errors.append(f"nodes[{node_id!r}] 必须包含数值 x / y")
+    edges = canvas.get("edges")
+    if not isinstance(edges, dict):
+        errors.append("edges 必须是对象")
+    else:
+        for edge_id, edge in edges.items():
+            if not isinstance(edge, dict):
+                errors.append(f"edges[{edge_id!r}] 必须是对象")
+                continue
+            for key in ("sourceHandle", "targetHandle"):
+                if not isinstance(edge.get(key), str):
+                    errors.append(f"edges[{edge_id!r}].{key} 必须是字符串")
+            offset = edge.get("offset")
+            if not _is_number(offset) or abs(offset) > CANVAS_OFFSET_LIMIT:
+                errors.append(
+                    f"edges[{edge_id!r}].offset 必须是数值（幅值不超过 {CANVAS_OFFSET_LIMIT}）"
+                )
+    viewport = canvas.get("viewport")
+    if viewport is not None and (
+        not isinstance(viewport, dict)
+        or not _is_number(viewport.get("x"))
+        or not _is_number(viewport.get("y"))
+        or not _is_number(viewport.get("zoom"))
+    ):
+        errors.append("viewport 必须包含数值 x / y / zoom")
+    return errors
+
+
+def _serialize_canvas(row: dict) -> dict:
+    """画布表行 -> 响应体（canvas_json 解析回对象）。"""
+    return {
+        "name": row["name"],
+        "canvas": json.loads(row["canvas_json"]),
+        "created_at": row["created_at"],
+        "updated_at": row["updated_at"],
+    }
+
+
+async def get_template_canvas(request: web.Request) -> web.Response:
+    """GET /api/templates/{name}/canvas: read the canvas form (404 canvas_not_found when never saved)."""
+    store = request.app[KEY_STORE]
+    name = request.match_info["name"]
+    if await store.get_template(name) is None:
+        return not_found(f"模板不存在：{name}")
+    row = await store.get_template_canvas(name)
+    if row is None:
+        return error_response(404, "canvas_not_found", f"模板没有画布记录：{name}")
+    return web.json_response(_serialize_canvas(row))
+
+
+async def update_template_canvas(request: web.Request) -> web.Response:
+    """PUT /api/templates/{name}/canvas: overwrite the canvas (the request body is the canvas JSON itself)."""
+    store = request.app[KEY_STORE]
+    name = request.match_info["name"]
+    if await store.get_template(name) is None:
+        return not_found(f"模板不存在：{name}")
+    canvas = await parse_json_body(request)
+    if canvas is None:
+        return bad_request("请求体必须是 JSON 对象")
+    errors = _validate_canvas(canvas)
+    if errors:
+        return error_response(400, "canvas_invalid", "；".join(errors))
+    ts = now_ts()
+    await store.upsert_template_canvas(
+        name=name, canvas_json=json.dumps(canvas, ensure_ascii=False), updated_at=ts
+    )
+    return web.json_response(_serialize_canvas(await store.get_template_canvas(name)))
+
+
+async def parse_body(request: web.Request, *, default_name: str | None = None):
+    """Parse and validate the request body; returns a dict or an error Response.
+
+
 
 async def _template_check_report(request: web.Request, body: dict) -> tuple[list[str], list[str]]:
     """The shared check sequence of the save path and the validate endpoint.
@@ -253,8 +362,10 @@ def register_routes(app: web.Application) -> None:
     """Mount the template CRUD routes."""
     app.router.add_get("/api/templates", list_templates)
     app.router.add_post("/api/templates", create_template)
-    # validate 是保留路径段：注册在 {name} 之前，方法 POST 与 {name} 路由（GET/PUT/DELETE）不重叠
+    # validate / canvas 是保留路径段：注册在 {name} 之前，与 {name} 路由不重叠
     app.router.add_post("/api/templates/validate", validate_template_endpoint)
+    app.router.add_get("/api/templates/{name}/canvas", get_template_canvas)
+    app.router.add_put("/api/templates/{name}/canvas", update_template_canvas)
     app.router.add_get("/api/templates/{name}", get_template)
     app.router.add_put("/api/templates/{name}", update_template)
     app.router.add_delete("/api/templates/{name}", delete_template)
