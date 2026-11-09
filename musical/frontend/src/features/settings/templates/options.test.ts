@@ -5,10 +5,10 @@
 
 import { describe, expect, it } from "vitest";
 
-import type { MetadataEnvelope, MetadataModelEntry } from "../../../lib/api/types";
-import { modelOptions } from "./options";
+import type { MetadataAgentEntry, MetadataEnvelope, MetadataModelEntry } from "../../../lib/api/types";
+import { agentOptions, modelOptions } from "./options";
 
-function envelopeWith(models: MetadataModelEntry[]): MetadataEnvelope {
+function envelopeWith(models: MetadataModelEntry[], agents: MetadataAgentEntry[] = []): MetadataEnvelope {
   return {
     baton_version: "0.0.0",
     generated_at: "",
@@ -20,6 +20,7 @@ function envelopeWith(models: MetadataModelEntry[]): MetadataEnvelope {
         scope: { mode: "global", workdir: null },
         duration_ms: null,
         models,
+        agents,
       },
     ],
   };
@@ -58,5 +59,36 @@ describe("modelOptions 步骤级模型下拉选项", () => {
   it("metadata 缺失时只返回并入的当前值", () => {
     expect(modelOptions(null, "zcode", "glm-4.6")).toEqual([{ value: "glm-4.6", label: "glm-4.6" }]);
     expect(modelOptions(null, "zcode", null)).toEqual([]);
+  });
+});
+
+describe("agentOptions 步骤 agent 下拉选项（Issue #90）", () => {
+  const agents: MetadataAgentEntry[] = [
+    { id: "default", name: "Default", kind: "primary", description: "", source: "test" },
+    { id: "yolo", name: "YOLO", kind: "primary", description: "", source: "test" },
+  ];
+
+  it("值为 metadata 条目 id，label 为显示名（运行期 --agent 只认 id）", () => {
+    const options = agentOptions(envelopeWith([], agents), "zcode", null);
+    expect(options).toEqual([
+      { value: "default", label: "Default" },
+      { value: "yolo", label: "YOLO" },
+    ]);
+  });
+
+  it("当前值不在 id 清单（如历史数据残留的显示名）时并入首个选项", () => {
+    const options = agentOptions(envelopeWith([], agents), "zcode", "YOLO");
+    expect(options[0]).toEqual({ value: "YOLO", label: "YOLO" });
+    expect(options).toHaveLength(3);
+  });
+
+  it("当前值命中 id 清单时不重复并入", () => {
+    const options = agentOptions(envelopeWith([], agents), "zcode", "yolo");
+    expect(options).toHaveLength(2);
+  });
+
+  it("metadata 缺失时只返回并入的当前值", () => {
+    expect(agentOptions(null, "zcode", "yolo")).toEqual([{ value: "yolo", label: "yolo" }]);
+    expect(agentOptions(null, "zcode", null)).toEqual([]);
   });
 });

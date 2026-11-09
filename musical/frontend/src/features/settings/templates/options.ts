@@ -6,7 +6,8 @@ import { contractFields } from "./model";
 
 // Inspector / 模板设置抽屉共用的下拉选项装配：provider / agent / thought 来自
 // metadata 信封（api.md §6）。当前值不在信封里时并入选项（模板可以引用尚未
-// 采集的 agent，保存交给服务端校验，不在这里丢数据）。
+// 采集的 agent，保存交给服务端校验，不在这里丢数据）。取值契约：运行期参数
+// 一律传 metadata 条目的 id（agent / model 均如此），显示名只用于 label。
 
 export function providerOptions(metadata: MetadataEnvelope | null, current: string | undefined): SelectOption[] {
   const options: SelectOption[] = (metadata?.providers ?? []).map((provider) => ({
@@ -19,9 +20,13 @@ export function providerOptions(metadata: MetadataEnvelope | null, current: stri
   return options;
 }
 
+/** 步骤 agent 下拉选项（Issue #90）：值 = metadata agents 条目的 id（baton --agent
+ *  契约要求传 id；此前误存显示名如 "YOLO"，运行期启动自检失败退出码 2），
+ *  label = 显示名。当前值不在 id 清单里时并入首个选项（模板可引用未采集的
+ *  agent，历史数据残留的显示名也会原样并入展示）。 */
 export function agentOptions(metadata: MetadataEnvelope | null, provider: string | undefined, current: string | null | undefined): SelectOption[] {
   const entry = (metadata?.providers ?? []).find((item) => item.provider === provider);
-  const options: SelectOption[] = (entry?.agents ?? []).map((agent) => ({ value: agent.name, label: agent.name }));
+  const options: SelectOption[] = (entry?.agents ?? []).map((agent) => ({ value: agent.id, label: agent.name }));
   if (current !== undefined && current !== null && current !== "" && !options.some((option) => option.value === current)) {
     options.unshift({ value: current, label: current });
   }
