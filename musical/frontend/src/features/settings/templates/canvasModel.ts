@@ -40,6 +40,12 @@ export interface CanvasDraft {
 
 export const DEFAULT_VIEWPORT: CanvasViewport = { x: 0, y: 0, zoom: 1 };
 
+/** 视口是否等于缺省值（0,0,1）：缺省视口没有「上次位置」可还原，打开画布时
+ *  按内容自适应居中；有实际值（用户平移 / 缩放后保存过的）才原样还原（Issue #96）。 */
+export function isDefaultViewport(viewport: CanvasViewport): boolean {
+  return viewport.x === DEFAULT_VIEWPORT.x && viewport.y === DEFAULT_VIEWPORT.y && viewport.zoom === DEFAULT_VIEWPORT.zoom;
+}
+
 /** 画布 DSL 结构版本（服务端 canvas_invalid 校验同口径）。 */
 export const CANVAS_DSL_VERSION = 1;
 
