@@ -13,6 +13,7 @@ from __future__ import annotations
 from podium.conductor.human_request import (
     DEFAULT_ON_HUMAN_REQUEST,
     HUMAN_REQUEST_FALLBACK_TEXT,
+    ON_HUMAN_REQUEST_PAUSE,
     ON_HUMAN_REQUEST_TERMINATE,
     SeenHumanRequests,
     choice_allowed,
@@ -26,8 +27,9 @@ from podium.conductor.human_request import (
 
 
 def test_resolve_on_human_request_default() -> None:
-    """The default is terminate; an explicit terminate is also terminate."""
-    assert resolve_on_human_request({}) == DEFAULT_ON_HUMAN_REQUEST
+    """The default is pause (Issue #91); an explicit terminate is still terminate."""
+    assert DEFAULT_ON_HUMAN_REQUEST == ON_HUMAN_REQUEST_PAUSE
+    assert resolve_on_human_request({}) == ON_HUMAN_REQUEST_PAUSE
     assert resolve_on_human_request({"on_human_request": ON_HUMAN_REQUEST_TERMINATE}) == (
         ON_HUMAN_REQUEST_TERMINATE
     )

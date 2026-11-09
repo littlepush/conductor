@@ -710,9 +710,10 @@ async def test_human_decline_validation_matrix(podium_config) -> None:
 
 
 @pytest.mark.asyncio
-async def test_human_request_template_step_defaults_terminate(podium_config) -> None:
-    """A template step that does not declare on_human_request still falls back to terminate:
-    the server sends down human_request_resolve (action=terminate)."""
+async def test_human_request_template_step_defaults_pause(podium_config) -> None:
+    """A template step that does not declare on_human_request falls back to the default pause
+    (Issue #91 — the old terminate default ended the whole orchestration on the first
+    question): the job goes to waiting_human, no decision is sent before a human answers."""
     async with running_podium(podium_config) as pod:
         session_id = await make_session(pod.store)
         template = {"entry": "a", "steps": {"a": {"provider": "fake", "config": "c"}}}
@@ -723,16 +724,16 @@ async def test_human_request_template_step_defaults_terminate(podium_config) -> 
             reply = await attach(ws, ctx, instance="baton@test/aaaaaa")
             assert reply.type == aiohttp.WSMsgType.TEXT
             await send_event(ws, human_request_event(session_id, "ev_hr_1"))
-            frame = await receive_command(ws, "human_request_resolve")
-            assert frame["action"] == "terminate"
-            assert frame["request_id"] == "hr_1"
-            assert frame["session_id"] == session_id
-            assert frame["job_id"] == ctx.job_id
-            assert frame["cmd_id"]
+            # No decision command is sent during the wait
+            await assert_no_command(ws, 0.5)
         finally:
             await close_ws(ws_session)
-        # The decision and the request text are recorded on the job context (the engine writes the terminal state and the reply from it)
-        assert ctx.human_request["action"] == "terminate"
+        job_row = await pod.store.get_job(ctx.job_id)
+        assert job_row["status"] == "waiting_human"
+        assert job_row["wait_kind"] == "agent_question"
+        request = json.loads(job_row["waiting_request_json"])
+        assert request["request_id"] == "hr_1"
+        assert ctx.human_request["action"] == "pause"
         assert ctx.human_request["title"] == "请确认数据库类型"
         assert ctx.human_request["description"] == "PostgreSQL 还是 MySQL"
 
@@ -930,6 +931,109 @@ async def test_human_request_turn_finished_writes_stop_reason(podium_config) -> 
         assert turn_row["stop_reason"] == "human_request"
         job_row = await pod.store.get_job(ctx.job_id)
         assert job_row["stop_reason"] == "human_request"
+
+
+@pytest.mark.asyncio
+async def test_tool_call_after_terminate_clears_stale_mark(podium_config) -> None:
+    """terminate 决定送达后 agent 又发起了工具调用：说明终止未生效（Issue #91 实测 kimi
+    把 -32001 当「用户放弃回答」继续干活），ctx 上的残留 terminate 标记被清除——
+    turn_finished 按 agent 自报的 stop_reason 收尾，不再被改写成 human_request。"""
+    async with running_podium(podium_config) as pod:
+        session_id = await make_session(pod.store)
+        template = {
+            "entry": "a",
+            "steps": {"a": {"provider": "fake", "config": "c", "on_human_request": "terminate"}},
+        }
+        ctx = await open_orchestrated_job_turn(pod, session_id, template)
+        ws_session = await connect_ws(pod, ctx.token)
+        ws = ws_session[0]
+        try:
+            reply = await attach(ws, ctx, instance="baton@test/aaaaaa")
+            assert reply.type == aiohttp.WSMsgType.TEXT
+            await send_event(ws, human_request_event(session_id, "ev_hr_1"))
+            await receive_command(ws, "human_request_resolve")  # the terminate decision frame
+            assert ctx.human_request["action"] == "terminate"
+            # The agent goes back to work: a fresh tool call after the delivered terminate
+            await send_event(
+                ws,
+                make_event(
+                    "tool_call",
+                    event_id="ev_tool_1",
+                    session_id=session_id,
+                    tool="Bash",
+                    cmd_id="c1",
+                ),
+            )
+            await asyncio.sleep(0.3)
+            assert ctx.human_request is None
+            # The agent later ends by itself: the own stop_reason is kept
+            await send_event(
+                ws,
+                make_event(
+                    "turn_finished",
+                    event_id="ev_finish",
+                    session_id=session_id,
+                    stop_reason="end_turn",
+                    duration_ms=100,
+                ),
+            )
+            await asyncio.sleep(0.3)
+        finally:
+            await close_ws(ws_session)
+        turn_row = await pod.store.get_turn(ctx.turn_id)
+        assert turn_row["stop_reason"] == "end_turn"
+        job_row = await pod.store.get_job(ctx.job_id)
+        assert job_row["stop_reason"] == "end_turn"
+
+
+@pytest.mark.asyncio
+async def test_message_after_terminate_keeps_mark(podium_config) -> None:
+    """对照：terminate 送达后 agent 只写最终消息（合规收尾形态，不调工具）——
+    terminate 标记保留，turn_finished 仍按提问终止关闭写 stop_reason。"""
+    async with running_podium(podium_config) as pod:
+        session_id = await make_session(pod.store)
+        template = {
+            "entry": "a",
+            "steps": {"a": {"provider": "fake", "config": "c", "on_human_request": "terminate"}},
+        }
+        ctx = await open_orchestrated_job_turn(pod, session_id, template)
+        ws_session = await connect_ws(pod, ctx.token)
+        ws = ws_session[0]
+        try:
+            reply = await attach(ws, ctx, instance="baton@test/aaaaaa")
+            assert reply.type == aiohttp.WSMsgType.TEXT
+            await send_event(ws, human_request_event(session_id, "ev_hr_1"))
+            await receive_command(ws, "human_request_resolve")  # the terminate decision frame
+            # A final assistant message before closing (no tool activity)
+            await send_event(
+                ws,
+                make_event(
+                    "message",
+                    event_id="ev_msg_1",
+                    session_id=session_id,
+                    message_id="m1",
+                    role="assistant",
+                    content="权限被拒绝，无法继续。",
+                ),
+            )
+            await asyncio.sleep(0.3)
+            assert ctx.human_request is not None
+            assert ctx.human_request["action"] == "terminate"
+            await send_event(
+                ws,
+                make_event(
+                    "turn_finished",
+                    event_id="ev_finish",
+                    session_id=session_id,
+                    stop_reason="cancelled",
+                    duration_ms=100,
+                ),
+            )
+            await asyncio.sleep(0.3)
+        finally:
+            await close_ws(ws_session)
+        turn_row = await pod.store.get_turn(ctx.turn_id)
+        assert turn_row["stop_reason"] == "human_request"
 
 
 @pytest.mark.asyncio

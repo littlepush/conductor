@@ -752,8 +752,9 @@ def validate_template(
         if step_mode is not None and step_mode not in MODE_VALUES:
             errors.append(f"{where}: mode 只允许 {'/'.join(MODE_VALUES)}，实际是 {step_mode!r}")
         # on_human_request: how an agent step handles an agent-initiated human request
-        # (default terminate: the question is delivered directly as the reply without waiting;
-        #  pause: suspend and wait for a human answer, continuing the same turn from the wait point)
+        # (default pause: suspend and wait for a human answer, continuing the same turn from
+        #  the wait point — Issue #91; terminate: the question is delivered directly as the
+        #  reply without waiting)
         mode = step.get("on_human_request")
         if mode is not None:
             if step_type == "human":

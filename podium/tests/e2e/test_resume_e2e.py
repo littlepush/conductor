@@ -39,12 +39,13 @@ QUESTION_REQUEST = {
 }
 
 # The basic pipeline: ask (entry) -> next; ask failing means disconnected
+# ask 显式声明 terminate：默认值已是 pause（Issue #91），提问终止的场景必须显式声明
 RESUME_PIPELINE = {
     "name": "resume-pipeline",
     "entry": "ask",
     "on_abnormal_exit": "resume",
     "steps": {
-        "ask": {"provider": "fake", "config": "先问再做"},
+        "ask": {"provider": "fake", "config": "先问再做", "on_human_request": "terminate"},
         "next": {"provider": "fake", "config": "继续做事"},
     },
     "transitions": [
@@ -65,6 +66,8 @@ ASK_PIPELINE = {
             "provider": "fake",
             "config": "问清楚再做事",
             "extra_inputs": ["prep.response"],
+            # 默认值已是 pause（Issue #91），提问终止的场景必须显式声明
+            "on_human_request": "terminate",
         },
         "next": {"provider": "fake", "config": "继续做事"},
     },
