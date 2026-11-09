@@ -28,6 +28,8 @@ from podium.api.errors import (
 from podium.appkeys import KEY_CONFIG, KEY_STORE
 from podium.conductor.templates import TemplateInvalid, compute_warnings, validate_template
 from podium.ids import now_ts
+from podium.metadata_service import TTL_SECONDS, cache_key
+from podium.store import Store
 
 
 def _serialize(row: dict) -> dict:
@@ -45,6 +47,43 @@ def _serialize(row: dict) -> dict:
         "updated_at": row["updated_at"],
         "warnings": compute_warnings(body),
     }
+
+
+async def _load_agent_ids_by_provider(store: Store, providers: list[str]) -> dict[str, list[str]]:
+    """从 metadata 快照缓存装配 provider -> 合法 agent id 清单（Issue #90）。
+
+    只读缓存、绝不触发采集：模板保存必须快速且不依赖 baton 可用。单 provider
+    行缺失时回退全量行（两条缓存行的写入见 MetadataService._store_snapshots）。
+    快照缺失 / 过期 / agents 清单为空的 provider 不进入映射（保存时跳过值校验）。
+    """
+    mapping: dict[str, list[str]] = {}
+    now = now_ts()
+    for provider in dict.fromkeys(providers):
+        payload = await store.get_fresh_metadata_snapshot(
+            cache_key(provider), ttl=TTL_SECONDS, now=now
+        )
+        if payload is None:
+            full = await store.get_fresh_metadata_snapshot(
+                cache_key(None), ttl=TTL_SECONDS, now=now
+            )
+            payload = next(
+                (
+                    item
+                    for item in (full or {}).get("providers", [])
+                    if isinstance(item, dict) and item.get("provider") == provider
+                ),
+                None,
+            )
+        if not isinstance(payload, dict):
+            continue
+        ids = [
+            item["id"]
+            for item in payload.get("agents") or []
+            if isinstance(item, dict) and isinstance(item.get("id"), str)
+        ]
+        if ids:
+            mapping[provider] = ids
+    return mapping
 
 
 async def list_templates(request: web.Request) -> web.Response:
@@ -132,8 +171,30 @@ async def parse_body(request: web.Request, *, default_name: str | None = None):
         return error_response(400, "template_invalid", "name 必须是非空字符串")
     elif default_name is not None and body["name"] != default_name:
         return bad_request(f"请求体 name 与路径不一致：{body['name']!r} != {default_name!r}")
+    # agent 值校验（Issue #90）：只取模板实际声明了 agent 的 provider，从 metadata
+    # 快照缓存装配合法 id 清单（只读不采集，缓存缺失时校验自动跳过）
+    providers_with_agent: set[str] = set()
+    for step in (body.get("steps") or {}).values():
+        if (
+            isinstance(step, dict)
+            and isinstance(step.get("provider"), str)
+            and isinstance(step.get("agent"), str)
+            and step.get("agent") != ""
+        ):
+            providers_with_agent.add(step["provider"])
+    formatter = body.get("formatter")
+    if (
+        isinstance(formatter, dict)
+        and isinstance(formatter.get("provider"), str)
+        and isinstance(formatter.get("agent"), str)
+        and formatter.get("agent") != ""
+    ):
+        providers_with_agent.add(formatter["provider"])
+    agent_ids = await _load_agent_ids_by_provider(
+        request.app[KEY_STORE], sorted(providers_with_agent)
+    )
     try:
-        validate_template(body)
+        validate_template(body, agent_ids_by_provider=agent_ids or None)
     except TemplateInvalid as exc:
         return error_response(400, "template_invalid", "；".join(exc.errors))
     # via=llm_endpoint 的保存门槛：服务端必须能读到完整的 llm.json（静态校验没有 home 上下文，门槛在这里）

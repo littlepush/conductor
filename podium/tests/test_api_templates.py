@@ -10,6 +10,7 @@ import aiohttp
 import pytest
 
 from conftest import running_podium
+from podium.ids import now_ts
 
 VALID_BODY = {
     "name": "demo",
@@ -129,3 +130,57 @@ async def test_template_invalid_rejected(podium_config) -> None:
         status, body = await request_json("PUT", f"{base}/demo", json=bad)
         assert status == 400
         assert body["error"]["code"] == "template_invalid"
+
+
+# ---- agent 值保存校验（Issue #90）----
+
+
+def _body_with_agent(name: str, agent: str | None) -> dict:
+    step = {**VALID_BODY["steps"]["a"], "agent": agent}
+    return {**VALID_BODY, "name": name, "steps": {"a": step}}
+
+
+@pytest.mark.asyncio
+async def test_template_agent_value_checked_against_metadata_snapshot(podium_config) -> None:
+    """metadata 快照可得时，agent 显示名（如 YOLO）保存 400 并给出可用清单；id 放行。"""
+    async with running_podium(podium_config) as pod:
+        # 预置 fake provider 的 metadata 快照（保存路径只读缓存，不触发采集）
+        await pod.store.upsert_metadata_snapshots(
+            [
+                {
+                    "cache_key": "fake",
+                    "provider": "fake",
+                    "workdir": None,
+                    "payload": {
+                        "provider": "fake",
+                        "agents": [
+                            {"id": "yolo", "name": "YOLO", "kind": "primary", "source": "test"},
+                            {"id": "plan", "name": "Plan", "kind": "primary", "source": "test"},
+                        ],
+                    },
+                    "collected_at": now_ts(),
+                }
+            ]
+        )
+        base = f"{pod.base_url}/api/templates"
+        status, err = await request_json("POST", base, json=_body_with_agent("bad-agent", "YOLO"))
+        assert status == 400
+        assert err["error"]["code"] == "template_invalid"
+        assert "agent 'YOLO' 不是 provider fake 的可用 agent" in err["error"]["message"]
+        assert "可用：yolo, plan" in err["error"]["message"]
+        status, created = await request_json(
+            "POST", base, json=_body_with_agent("good-agent", "yolo")
+        )
+        assert status == 201
+        assert created["body"]["steps"]["a"]["agent"] == "yolo"
+
+
+@pytest.mark.asyncio
+async def test_template_agent_value_skipped_without_snapshot(podium_config) -> None:
+    """无 metadata 快照时保存放行（引用尚未采集的 agent 的原则保留）。"""
+    async with running_podium(podium_config) as pod:
+        status, created = await request_json(
+            "POST", f"{pod.base_url}/api/templates", json=_body_with_agent("legacy", "YOLO")
+        )
+        assert status == 201
+        assert created["body"]["steps"]["a"]["agent"] == "YOLO"

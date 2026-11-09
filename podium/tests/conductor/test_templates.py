@@ -671,3 +671,48 @@ def test_output_entry_consume_and_reserved_name() -> None:
         ),
         "不允许以 .response 结尾",
     )
+
+
+# ---- agent 值校验（Issue #90：provider metadata 快照可得时，agent 必须是 id）----
+
+
+AGENT_IDS = {"kimi": ["auto", "default", "plan", "yolo"], "zcode": ["build", "plan", "yolo"]}
+
+
+def test_agent_value_in_provider_list_passes() -> None:
+    validate_template(make_body(step_a={"agent": "yolo"}), agent_ids_by_provider=AGENT_IDS)
+    validate_template(make_body(step_a={"agent": None}), agent_ids_by_provider=AGENT_IDS)
+    # formatter.agent 同一契约
+    validate_template(
+        make_body(formatter={"provider": "kimi", "agent": "plan"}),
+        agent_ids_by_provider=AGENT_IDS,
+    )
+
+
+def test_agent_display_name_is_rejected_when_snapshot_available() -> None:
+    # 这两条用例必须显式传入映射（expect_invalid 不带 agent_ids_by_provider）
+    with pytest.raises(TemplateInvalid) as exc_info:
+        validate_template(
+            make_body(step_a={"provider": "kimi", "agent": "YOLO"}),
+            agent_ids_by_provider=AGENT_IDS,
+        )
+    assert "agent 'YOLO' 不是 provider kimi 的可用 agent" in "；".join(exc_info.value.errors)
+    with pytest.raises(TemplateInvalid) as exc_info:
+        validate_template(
+            make_body(formatter={"provider": "kimi", "agent": "Plan"}),
+            agent_ids_by_provider=AGENT_IDS,
+        )
+    assert "formatter.agent 'Plan' 不是 provider kimi 的可用 agent" in "；".join(
+        exc_info.value.errors
+    )
+
+
+def test_agent_value_check_skipped_without_mapping() -> None:
+    """映射缺省 / provider 不在映射里 / 清单为空时跳过（前向引用原则保留）。"""
+    validate_template(make_body(step_a={"agent": "YOLO"}))
+    validate_template(make_body(step_a={"agent": "YOLO"}), agent_ids_by_provider=None)
+    validate_template(make_body(step_a={"agent": "YOLO"}), agent_ids_by_provider={"other": ["x"]})
+    validate_template(make_body(step_a={"agent": "YOLO"}), agent_ids_by_provider={"fake": []})
+    # provider 省略（发布时回填会话缺省）时无从校验
+    body = make_body(step_a={"provider": None, "agent": "YOLO"})
+    validate_template(body, agent_ids_by_provider=AGENT_IDS)

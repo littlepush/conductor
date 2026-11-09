@@ -57,7 +57,7 @@ a 的输出（未配置 final_response 的缺省行为，见 §5）。
 | --- | --- | --- | --- |
 | `type` | 字符串 | 否 | `agent`（缺省，现有全部步骤）或 `human`（人工确认节点；静态约束见 §7；等待 / 提交协议属 C5 交付（已交付，见 §7）） |
 | `provider` | 字符串 | agent 步骤必填 | agent 后端（human 步骤不得声明） |
-| `agent` | 字符串 / null | 否 | 目标主 agent id；缺省用 provider 默认 agent |
+| `agent` | 字符串 / null | 否 | 目标主 agent id；缺省用 provider 默认 agent。值必须与 provider metadata agents 清单中的 id 完全一致（区分大小写，显示名不是合法值）；保存时服务端校验（该 provider 的 metadata 快照可得时），失配返回 400 |
 | `workdir` | 字符串 / null | 否 | 步骤工作目录；缺省回退 turn 的 workdir |
 | `thought_level` | 字符串 / null | 否 | 语义与发布参数一致（human 步骤不得声明） |
 | `model` | 字符串 / null | 否 | 步骤级模型（musical Issue #79，2026-11-09 交付）：值原样透传 baton `--model=`，缺省（null / 缺键）= provider 自身缺省行为定模型；podium 透传不校验值内容，无法生效由 baton 降级 error 事件（turn 不阻断）；human 步骤不得声明 |

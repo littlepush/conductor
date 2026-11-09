@@ -625,8 +625,15 @@ def _check_final_response(
         )
 
 
-def validate_template(body: Any) -> None:
-    """The full static validation of a template (§8.2). Violations raise TemplateInvalid (errors = all violation descriptions)."""
+def validate_template(
+    body: Any, *, agent_ids_by_provider: dict[str, list[str]] | None = None
+) -> None:
+    """The full static validation of a template (§8.2). Violations raise TemplateInvalid (errors = all violation descriptions).
+
+    agent_ids_by_provider：provider -> 该 provider 合法 agent id 清单（API 层从
+    metadata 快照缓存装配，只读、不触发采集）。参数省略（None）、provider 不在
+    映射里或清单为空时跳过值校验——保留「模板可引用尚未采集的 agent」的原则。
+    """
     errors: list[str] = []
     if not isinstance(body, dict):
         raise TemplateInvalid([f"模板必须是 JSON 对象，实际是 {_type_name(body)}"])
@@ -705,6 +712,25 @@ def validate_template(body: Any) -> None:
         # Form checks of the remaining optional fields
         if step.get("agent") is not None and not isinstance(step.get("agent"), str):
             errors.append(f"{where}: agent 必须是字符串或 null")
+        # agent 值内容校验（Issue #90）：provider 的 metadata 快照可得时，agent 必须是
+        # 该 provider agents 清单中的 id（baton --agent 契约）——编辑器曾把显示名存进
+        # 模板（如 YOLO），运行期启动自检失败且原因不可见。provider 省略（发布时回填
+        # 会话缺省）或映射缺失 / 清单为空时跳过，不影响前向引用。
+        agent_value = step.get("agent")
+        step_provider = step.get("provider")
+        if (
+            isinstance(agent_value, str)
+            and agent_value != ""
+            and isinstance(step_provider, str)
+            and step_provider != ""
+            and agent_ids_by_provider is not None
+        ):
+            available = agent_ids_by_provider.get(step_provider) or []
+            if available and agent_value not in available:
+                errors.append(
+                    f"{where}: agent {agent_value!r} 不是 provider {step_provider}"
+                    f" 的可用 agent（可用：{', '.join(available)}）"
+                )
         if step.get("workdir") is not None and not isinstance(step.get("workdir"), str):
             errors.append(f"{where}: workdir 必须是字符串或 null")
         if step.get("thought_level") is not None and not isinstance(step.get("thought_level"), str):
@@ -1081,6 +1107,23 @@ def validate_template(body: Any) -> None:
                 errors.append("formatter.provider 必须是非空字符串")
             if formatter.get("agent") is not None and not isinstance(formatter.get("agent"), str):
                 errors.append("formatter.agent 必须是字符串或 null")
+            # formatter.agent 与步骤 agent 同一契约（Issue #90）：formatter.provider
+            # 的快照可得时校验 id 值
+            fmt_agent = formatter.get("agent")
+            fmt_provider = formatter.get("provider")
+            if (
+                isinstance(fmt_agent, str)
+                and fmt_agent != ""
+                and isinstance(fmt_provider, str)
+                and fmt_provider != ""
+                and agent_ids_by_provider is not None
+            ):
+                fmt_available = agent_ids_by_provider.get(fmt_provider) or []
+                if fmt_available and fmt_agent not in fmt_available:
+                    errors.append(
+                        f"formatter.agent {fmt_agent!r} 不是 provider {fmt_provider}"
+                        f" 的可用 agent（可用：{', '.join(fmt_available)}）"
+                    )
 
     if errors:
         raise TemplateInvalid(errors)
