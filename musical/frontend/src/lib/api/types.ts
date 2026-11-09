@@ -361,6 +361,15 @@ export interface Template {
   warnings: string[];
 }
 
+/** 模板画布形态资源（api.md §11.4）：与规则体分开存储的纯视觉信息
+ *  （节点位置 / 视口 / 连线连接点与走向偏移）。 */
+export interface TemplateCanvasResource {
+  name: string;
+  canvas: Record<string, unknown>;
+  created_at: string;
+  updated_at: string;
+}
+
 /** 列目录响应（api.md §13.1）。 */
 export interface FsListResponse {
   path: string;

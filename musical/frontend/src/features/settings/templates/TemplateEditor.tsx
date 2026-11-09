@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   Background,
   BackgroundVariant,
@@ -8,6 +8,7 @@ import {
   useReactFlow,
   type Connection,
   type Edge,
+  type EdgeChange,
   type Node,
   type NodeChange,
 } from "@xyflow/react";
@@ -16,25 +17,29 @@ import { useQueryClient } from "@tanstack/react-query";
 import { useNavigate } from "react-router";
 
 import { Button } from "../../../components/Button";
+import { ConfirmModal } from "../../../components/ConfirmModal";
 import { Icon } from "../../../components/icons";
 import { IconButton } from "../../../components/IconButton";
 import type { MetadataEnvelope, ServerEntry, Template } from "../../../lib/api/types";
 import { ApiError } from "../../../lib/api/request";
-import { createTemplate, deleteTemplate, updateTemplate } from "../../../lib/api/templates";
+import { createTemplate, deleteTemplate, updateTemplate, updateTemplateCanvas } from "../../../lib/api/templates";
 import { queryKeys } from "../../../lib/query";
-import { loadTemplateLayout, saveTemplateLayout, type EdgeHandleMemory } from "../../../lib/storage/templateLayout";
+import { loadTemplateLayout } from "../../../lib/storage/templateLayout";
 import { useUiStore } from "../../../stores/ui";
 import {
-  buildCanvasEdges,
-  buildCanvasNodes,
-  CANVAS_EDGE_TYPES,
-  CANVAS_NODE_TYPES,
-  parseEdgeId,
-  type CanvasColors,
-  mix,
-} from "./canvasNodes";
+  alignCanvasToDraft,
+  CANVAS_OFFSET_LIMIT,
+  canvasFromLegacy,
+  DEFAULT_VIEWPORT,
+  edgeKey,
+  initialCanvasFromTemplate,
+  parseCanvas,
+  serializeCanvas,
+  serializeCanvasForCompare,
+  type CanvasDraft,
+  type CanvasPoint,
+} from "./canvasModel";
 import {
-  autoLayout,
   END_NODE_ID,
   FAILED_NODE_ID,
   newStepDraft,
@@ -43,20 +48,35 @@ import {
   parseTemplateBody,
   serializeTemplateDraft,
   type TemplateDraft,
+  type ToSpec,
   type TransitionDraft,
 } from "./model";
 import { StepInspector, type InspectorTab } from "./StepInspector";
 import { TemplateSettingsPanel } from "./TemplateSettingsDrawer";
 import { firstIssue, useTemplateValidation } from "./useTemplateValidation";
+import {
+  buildCanvasEdges,
+  buildCanvasNodes,
+  CANVAS_EDGE_TYPES,
+  CANVAS_NODE_TYPES,
+  parseEdgeId,
+  specKeyForTransition,
+  type CanvasColors,
+  mix,
+} from "./canvasNodes";
 import styles from "./TemplateEditor.module.css";
 
 // S3.3 编排画布（模板编辑器）：顶栏（← back / TEMPLATES · 模板名 / + ADD STEP / SAVE）
-// + React Flow 画布（步骤节点 = Step Node 组件 190×79 原生尺寸、转移规则连线、
-// END / FAILED 终态伪节点、网格底、缩放控件、小地图）+ 右侧 STEP INSPECTOR +
+// + React Flow 画布（步骤节点 = Step Node 组件 190×79 原始尺寸、转移规则连线、
+// END / FAILED 终态节点、网格底、缩放控件、小地图）+ 右侧 STEP INSPECTOR +
 // 底部状态栏（steps / transitions 计数 + 服务端校验结果，useTemplateValidation
 // 调 POST /api/templates/validate，前端不实现校验规则）。
-// 数据流：模板体 → model.parseTemplateBody 成草稿；编辑全部作用在草稿上；
-// SAVE 序列化回 DSL 走 api.md §11（新建 POST / 覆盖 PUT）。
+// 数据流：模板规则体 → model.parseTemplateBody 成草稿；画布形态是独立资源
+// （api.md §11.5）→ canvasModel.parseCanvas 成画布草稿，节点位置 / 连线连接点 /
+// 走向偏移全部查表渲染；SAVE 双写（PUT 规则体 + PUT 画布）；画布记录缺失时
+// 从旧版 localStorage 记忆迁移（静默写回服务端），再缺就 autoLayout。
+// 终态节点显式存在：ADD STEP 菜单添加、Delete 删除（有指向转移时二次确认），
+// 出现与消失完全由显式操作决定，不随规则自动增减。
 
 export interface CanvasFixtureState {
   /** 载入的模板（含 body 全文）。 */
@@ -73,7 +93,10 @@ export interface CanvasFixtureState {
   hideWarnings?: boolean;
 }
 
-export type CanvasSource = { kind: "new" } | { kind: "template"; template: Template } | { kind: "missing" };
+export type CanvasSource =
+  | { kind: "new" }
+  | { kind: "template"; template: Template; canvas: Record<string, unknown> | null }
+  | { kind: "missing" };
 
 interface TemplateEditorProps {
   server: ServerEntry;
@@ -113,6 +136,23 @@ function nextLocalTransitionId(): string {
   return `local_${Date.now().toString(36)}_${localTransitionSeq}`;
 }
 
+/** 终态节点的 ADD STEP 菜单项。 */
+const TERMINAL_MENU_ITEMS = [
+  { id: END_NODE_ID, label: "✓ END" },
+  { id: FAILED_NODE_ID, label: "✕ FAILED" },
+] as const;
+
+function isTerminalNodeId(id: string): boolean {
+  return id === END_NODE_ID || id === FAILED_NODE_ID;
+}
+
+/** 转移目标展开成画布节点 id 清单（与画布连线构建同口径）。 */
+function targetNodeIds(to: ToSpec): string[] {
+  if (to.kind === "end") return [END_NODE_ID];
+  if (to.kind === "failed") return [FAILED_NODE_ID];
+  return to.ids;
+}
+
 function TemplateEditorBody({ server, routeName, source, metadata, fixture }: TemplateEditorProps) {
   const navigate = useNavigate();
   const queryClient = useQueryClient();
@@ -124,103 +164,168 @@ function TemplateEditorBody({ server, routeName, source, metadata, fixture }: Te
   // source 切换（打开另一模板 / 保存后跳路由）时整体重置：用渲染期状态调整
   // （React 推荐的派生重置模式），不用 effect——避免级联渲染 lint 违例。
   // fixture 态由路由壳保证加载完成后再挂载（fx.kind === "loading" 返回 null），
-  // 所以初始 state 可以直接消费 fixture。
-  // 来源变化信号用 updated_at（模板版本号已删除，Issue #82）
-  const sourceKey = `${server.id}:${routeName}:${source.kind}:${source.kind === "template" ? `${source.template.name}@${source.template.updated_at}` : "new"}`;
+  // 所以初始 state 可以直接消费 fixture。来源变化信号 = 模板 updated_at（版本号
+  // 已删除，Issue #82）+ 画布记录的有无（画布与规则体分开存储，两份都要对齐）。
+  const canvasRecorded = source.kind === "template" && source.canvas !== null;
+  const sourceKey = `${server.id}:${routeName}:${source.kind}:${source.kind === "template" ? `${source.template.name}@${source.template.updated_at}@${canvasRecorded ? 1 : 0}` : "new"}`;
+
+  // 画布草稿初始化（模板体解析 + 画布记录解析都只算一次，基线同步落定）：
+  // 服务端记录 > 旧版 localStorage 迁移 > autoLayout；记录条目与模板体对齐
+  // （丢弃孤儿条目）、缺失步骤单独定位。
   const [draft, setDraft] = useState<TemplateDraft>(() =>
     source.kind === "template" ? parseTemplateBody(source.template.body) : newTemplateDraft(),
   );
-  const [dirty, setDirty] = useState(() => fixture?.dirty ?? false);
+  const [canvasDraft, setCanvasDraft] = useState<CanvasDraft>(() => {
+    if (fixture) {
+      return initialCanvasFromTemplate(
+        source.kind === "template" ? parseTemplateBody(source.template.body) : newTemplateDraft(),
+        fixture.positions,
+      );
+    }
+    if (source.kind === "template") {
+      const parsed = parseTemplateBody(source.template.body);
+      const stored = source.canvas !== null ? parseCanvas(source.canvas) : null;
+      if (stored) return alignCanvasToDraft(stored, parsed);
+      // 无服务端记录：本地旧记忆迁移（迁移动作在挂载后静默写回服务端）
+      const legacy = loadTemplateLayout(server.id, routeName);
+      return legacy ? canvasFromLegacy(parsed, legacy) : initialCanvasFromTemplate(parsed);
+    }
+    return { nodes: {}, edges: {}, viewport: DEFAULT_VIEWPORT };
+  });
+
+  // draftRef：事件回调里取最新草稿（回调不随 draft 重建，保持连线 data 引用稳定）；
+  // 提交后同步（渲染期不写 ref，react-hooks/refs 规则口径），事件都发生在提交之后
+  const draftRef = useRef(draft);
+  useEffect(() => {
+    draftRef.current = draft;
+  }, [draft]);
+
+  const [baselineDraft, setBaselineDraft] = useState<TemplateDraft>(() => draft);
+  const [baselineCanvas, setBaselineCanvas] = useState<CanvasDraft>(() => canvasDraft);
   const [selectedStep, setSelectedStep] = useState<string | null>(() => fixture?.selectedStep ?? null);
+  const [selectedEdgeId, setSelectedEdgeId] = useState<string | null>(null);
   const [tab, setTab] = useState<InspectorTab>(() => fixture?.tab ?? "basic");
   const [focusSection, setFocusSection] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
   const [saveError, setSaveError] = useState<string | null>(null);
   const [viewportLabel, setViewportLabel] = useState("100%");
+  const [addMenuOpen, setAddMenuOpen] = useState(false);
+  const [terminalConfirm, setTerminalConfirm] = useState<{ id: string; ruleCount: number } | null>(null);
 
-  // 节点位置：DSL 无坐标，本地记忆。positions 是 React 状态（拖动经
-  // onNodesChange 回写），节点 / 连线全部由 [draft, positions] 派生。
-  const [positions, setPositions] = useState<Record<string, { x: number; y: number }>>(() => {
-    const nextDraft = source.kind === "template" ? parseTemplateBody(source.template.body) : newTemplateDraft();
-    const stored = isNew ? null : loadTemplateLayout(server.id, routeName);
-    return fixture?.positions ?? stored?.positions ?? autoLayout(nextDraft);
-  });
-  // 连线连接点记忆（Issue #85）：拖线时实际使用的连接点，存本地布局，
-  // 渲染连线时优先于几何推导
-  const [edgeHandles, setEdgeHandles] = useState<EdgeHandleMemory>(() => {
-    const stored = isNew ? null : loadTemplateLayout(server.id, routeName);
-    return stored?.handles ?? {};
-  });
-  const layoutKey = `${server.id}:${routeName}`;
   const [prevSourceKey, setPrevSourceKey] = useState(sourceKey);
   if (prevSourceKey !== sourceKey) {
     setPrevSourceKey(sourceKey);
     const nextDraft = source.kind === "template" ? parseTemplateBody(source.template.body) : newTemplateDraft();
+    const stored = source.kind === "template" && source.canvas !== null ? parseCanvas(source.canvas) : null;
+    const nextCanvas = stored
+      ? alignCanvasToDraft(stored, nextDraft)
+      : source.kind === "template"
+        ? initialCanvasFromTemplate(nextDraft)
+        : { nodes: {}, edges: {}, viewport: DEFAULT_VIEWPORT };
     setDraft(nextDraft);
-    const stored = isNew ? null : loadTemplateLayout(server.id, routeName);
-    setPositions(fixture?.positions ?? stored?.positions ?? autoLayout(nextDraft));
-    setEdgeHandles(stored?.handles ?? {});
-    setDirty(fixture?.dirty ?? false);
+    setCanvasDraft(nextCanvas);
+    setBaselineDraft(nextDraft);
+    setBaselineCanvas(nextCanvas);
     setSelectedStep(fixture?.selectedStep ?? null);
+    setSelectedEdgeId(null);
     setTab(fixture?.tab ?? "basic");
     setSaveError(null);
   }
 
-  // ---- React Flow 节点 / 连线：全部由草稿派生（useMemo，无同步 effect） ----
-  const nodes = useMemo(() => buildCanvasNodes(draft, positions), [draft, positions]);
-  const edges = useMemo(
-    () => buildCanvasEdges(draft, colors, positions, edgeHandles),
-    [draft, colors, positions, edgeHandles],
-  );
+  // 旧版 localStorage 画布记忆一次性迁移：静默写回服务端（失败不打扰，下次
+  // SAVE 会带上同样内容），成功后刷新画布资源缓存；来源基线预对齐（画布记录
+  // 出现不触发编辑器整体重置，正在进行的编辑原地保留）。
+  const legacyMigratedRef = useRef(false);
+  useEffect(() => {
+    if (legacyMigratedRef.current || fixture || isNew || source.kind !== "template" || source.canvas !== null) return;
+    const legacy = loadTemplateLayout(server.id, routeName);
+    if (!legacy) return;
+    legacyMigratedRef.current = true;
+    const parsed = parseTemplateBody(source.template.body);
+    const payload = serializeCanvas(canvasFromLegacy(parsed, legacy));
+    void updateTemplateCanvas(server, routeName, payload)
+      .then((saved) => {
+        queryClient.setQueryData(queryKeys.templateCanvas(server.id, routeName), saved);
+        setPrevSourceKey(`${server.id}:${routeName}:template:${source.template.name}@${source.template.updated_at}@1`);
+      })
+      .catch(() => undefined);
+    // 迁移只在来源模板首次无记录挂载时跑一次（sourceKey 变化重建编辑器状态）
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [sourceKey]);
 
+  // ---- React Flow 节点 / 连线：全部由草稿派生（useMemo，引用稳定化） ----
+  const nodes = useMemo(() => buildCanvasNodes(draft, canvasDraft, selectedStep), [draft, canvasDraft, selectedStep]);
+
+  /** 线体拖拽：delta 为垂线方向位移（画布像素），累加进对应连线记录的走向偏移。 */
+  const handleOffsetDrag = useCallback((edgeId: string, delta: number) => {
+    const parsed = parseEdgeId(edgeId);
+    if (!parsed) return;
+    const key = specKeyForTransition(draftRef.current, parsed.transitionId, parsed.target);
+    if (!key) return;
+    setCanvasDraft((current) => {
+      const spec = current.edges[key];
+      if (!spec) return current;
+      const clamped = Math.max(-CANVAS_OFFSET_LIMIT, Math.min(CANVAS_OFFSET_LIMIT, spec.offset + delta));
+      if (clamped === spec.offset) return current;
+      return { ...current, edges: { ...current.edges, [key]: { ...spec, offset: clamped } } };
+    });
+  }, []);
+
+  /** 双击连线：走向偏移复位归零。 */
+  const handleOffsetReset = useCallback((edgeId: string) => {
+    const parsed = parseEdgeId(edgeId);
+    if (!parsed) return;
+    const key = specKeyForTransition(draftRef.current, parsed.transitionId, parsed.target);
+    if (!key) return;
+    setCanvasDraft((current) => {
+      const spec = current.edges[key];
+      if (!spec || spec.offset === 0) return current;
+      return { ...current, edges: { ...current.edges, [key]: { ...spec, offset: 0 } } };
+    });
+  }, []);
+
+  // 两个拖拽回调是稳定的 useCallback（内部读 draftRef 只发生在拖拽事件里，
+  // 不在渲染期执行）；规则按「渲染期调用的函数可能读 ref」保守报警
+  /* eslint-disable react-hooks/refs */
+  const edges = useMemo(
+    () =>
+      buildCanvasEdges(draft, canvasDraft, colors, {
+        selectedEdgeId,
+        onOffsetDrag: handleOffsetDrag,
+        onOffsetReset: handleOffsetReset,
+      }),
+    [draft, canvasDraft, colors, selectedEdgeId, handleOffsetDrag, handleOffsetReset],
+  );
+  /* eslint-enable react-hooks/refs */
+
+  // ---- 变更应用（受控模式必须应用全部变更类型：select 变更丢弃会让 React Flow
+  // 内部选中标志永远清不掉——点空白画布选中残留的根因） ----
   const onNodesChange = useCallback((changes: NodeChange[]) => {
-    const moved: Record<string, { x: number; y: number }> = {};
+    const moved: Record<string, CanvasPoint> = {};
     for (const change of changes) {
       if (change.type === "position" && change.position) {
         moved[change.id] = change.position;
+      } else if (change.type === "select" && !isTerminalNodeId(change.id)) {
+        if (change.selected) setSelectedStep(change.id);
+        else setSelectedStep((current) => (current === change.id ? null : current));
       }
     }
     if (Object.keys(moved).length > 0) {
-      setPositions((current) => ({ ...current, ...moved }));
+      setCanvasDraft((current) => ({ ...current, nodes: { ...current.nodes, ...moved } }));
     }
   }, []);
 
-  const persistLayout = useCallback(
-    (handles?: EdgeHandleMemory) => {
-      const viewport = reactFlow.getViewport();
-      saveTemplateLayout(server.id, isNew ? "(new)" : routeName, positions, viewport, handles);
-    },
-    [reactFlow, server.id, routeName, isNew, positions],
-  );
-
-  useEffect(() => {
-    // 视口初始化：fixture / 本地记忆 > fitView（异步生效，避免渲染期副作用）
-    let cancelled = false;
-    const applyViewport = async () => {
-      await new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve)));
-      if (cancelled) return;
-      const stored = isNew ? null : loadTemplateLayout(server.id, routeName);
-      const viewport = fixture?.viewport ?? stored?.viewport;
-      if (viewport) {
-        reactFlow.setViewport(viewport);
-      } else {
-        await reactFlow.fitView({ padding: 0.15, maxZoom: 1 });
+  const onEdgesChange = useCallback((changes: EdgeChange[]) => {
+    for (const change of changes) {
+      if (change.type === "select") {
+        setSelectedEdgeId((current) => (change.selected ? change.id : current === change.id ? null : current));
       }
-      if (!cancelled) {
-        setViewportLabel(`${Math.round(reactFlow.getViewport().zoom * 100)}%`);
-      }
-    };
-    void applyViewport();
-    return () => {
-      cancelled = true;
-    };
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [layoutKey]);
+    }
+  }, []);
 
-  // ---- 草稿修改（全部经 patchDraft / patchStep，统一标脏） ----
+  // ---- 草稿修改（脏状态统一走双基线序列化对比，SAVE 后基线刷新） ----
   const patchDraft = useCallback((patch: Partial<TemplateDraft>) => {
     setDraft((current) => ({ ...current, ...patch }));
-    setDirty(true);
   }, []);
 
   const patchStep = useCallback(
@@ -244,54 +349,49 @@ function TemplateEditorBody({ server, routeName, source, metadata, fixture }: Te
       });
       if (patch.id !== undefined && patch.id !== id) {
         setSelectedStep((current) => (current === id ? patch.id! : current));
-        // 位置以步骤 id 为键，改名必须同步迁移，否则新 id 查不到坐标，
-        // 节点回退到 (56, 56) 跳到左上角（Issue #77）
-        setPositions((current) => {
-          if (!(id in current)) return current;
-          const next = { ...current };
-          next[patch.id!] = next[id];
-          delete next[id];
-          return next;
-        });
-        // 连线记忆键同样以步骤 id 为键（「源->目标」），改名同步迁移
-        setEdgeHandles((current) => {
-          const next: EdgeHandleMemory = {};
-          let changed = false;
-          for (const [key, value] of Object.entries(current)) {
-            const [source, target] = key.split("->");
-            const renamedKey = `${source === id ? patch.id! : source}->${target === id ? patch.id! : target}`;
-            next[renamedKey] = value;
-            changed = changed || renamedKey !== key;
+        // 画布键以步骤 id 为键（节点位置 / 连线记录），改名必须同步迁移
+        // （Issue #77 口径延伸到画布草稿），否则节点回退缺省位置
+        setCanvasDraft((current) => {
+          const nodes = { ...current.nodes };
+          if (id in nodes) {
+            nodes[patch.id!] = nodes[id];
+            delete nodes[id];
           }
-          return changed ? next : current;
+          const edges: typeof current.edges = {};
+          for (const [key, spec] of Object.entries(current.edges)) {
+            const parsed = key.match(/^(.+)->(.+)#(\d+)$/);
+            if (!parsed) {
+              edges[key] = spec;
+              continue;
+            }
+            const [, from, to, ordinal] = parsed;
+            edges[`${from === id ? patch.id! : from}->${to === id ? patch.id! : to}#${ordinal}`] = spec;
+          }
+          return { ...current, nodes, edges };
         });
       }
-      setDirty(true);
     },
     [],
   );
 
   const removeStep = useCallback(
     (id: string) => {
-      setDraft((current) => {
-        const steps = current.steps.filter((step) => step.id !== id);
-        const transitions = current.transitions
-          .map((transition) => {
-            if (transition.to.kind !== "steps" || !transition.to.ids.includes(id)) return transition;
-            const ids = transition.to.ids.filter((target) => target !== id);
-            return ids.length === 0 ? null : { ...transition, to: { kind: "steps", ids } };
-          })
-          .filter((transition): transition is TransitionDraft => transition !== null)
-          .filter((transition) => transition.from !== id);
-        return {
-          ...current,
-          steps,
-          transitions,
-          entry: current.entry === id ? "" : current.entry,
-        };
-      });
-      setSelectedStep((current) => (current === id ? null : current));
-      setDirty(true);
+      const current = draftRef.current;
+      const steps = current.steps.filter((step) => step.id !== id);
+      const transitions = current.transitions
+        .map((transition) => {
+          if (transition.to.kind !== "steps" || !transition.to.ids.includes(id)) return transition;
+          const ids = transition.to.ids.filter((target) => target !== id);
+          return ids.length === 0 ? null : { ...transition, to: { kind: "steps", ids } };
+        })
+        .filter((transition): transition is TransitionDraft => transition !== null)
+        .filter((transition) => transition.from !== id);
+      const next: TemplateDraft = { ...current, steps, transitions, entry: current.entry === id ? "" : current.entry };
+      draftRef.current = next;
+      setDraft(next);
+      setSelectedStep((currentSelected) => (currentSelected === id ? null : currentSelected));
+      // 画布记录同步清理该步骤的位置与相关连线（孤儿条目不进内存）
+      setCanvasDraft((currentCanvas) => alignCanvasToDraft(currentCanvas, next));
     },
     [],
   );
@@ -301,104 +401,43 @@ function TemplateEditorBody({ server, routeName, source, metadata, fixture }: Te
       ...current,
       transitions: current.transitions.map((transition) => (transition.id === id ? { ...transition, ...patch } : transition)),
     }));
-    setDirty(true);
   }, []);
 
   const removeTransition = useCallback((id: string) => {
-    setDraft((current) => ({
-      ...current,
-      transitions: current.transitions.filter((transition) => transition.id !== id),
-    }));
-    setDirty(true);
+    const current = draftRef.current;
+    const next: TemplateDraft = { ...current, transitions: current.transitions.filter((transition) => transition.id !== id) };
+    draftRef.current = next;
+    setDraft(next);
+    // 转移删除后对应连线记录可能成为孤儿（同对平行边序号前移），同步对齐
+    setCanvasDraft((currentCanvas) => alignCanvasToDraft(currentCanvas, next));
   }, []);
 
-  const addTransition = useCallback(
-    (from: string) => {
-      const transition: TransitionDraft = {
-        id: nextLocalTransitionId(),
-        from,
-        when: { kind: "conditions", conditions: [{ field: "status", op: "match", value: "completed", values: [] }] },
-        to: { kind: "end" },
-        extra: {},
-      };
-      setDraft((current) => ({ ...current, transitions: [...current.transitions, transition] }));
-      setDirty(true);
-    },
-    [],
-  );
+  const addTransition = useCallback((from: string) => {
+    const transition: TransitionDraft = {
+      id: nextLocalTransitionId(),
+      from,
+      when: { kind: "conditions", conditions: [{ field: "status", op: "match", value: "completed", values: [] }] },
+      to: { kind: "end" },
+      extra: {},
+    };
+    setDraft((current) => ({ ...current, transitions: [...current.transitions, transition] }));
+  }, []);
 
-  // 画布拖出连线 = 新增转移规则（缺省 status=completed，作者在 ROUTES 里改）
-  const onConnect = useCallback(
-    (connection: Connection) => {
-      if (!connection.source || !connection.target || connection.source === connection.target) return;
-      if (connection.source === END_NODE_ID || connection.source === FAILED_NODE_ID) return;
-      const to: TemplateDraft["transitions"][number]["to"] =
-        connection.target === END_NODE_ID
-          ? { kind: "end" }
-          : connection.target === FAILED_NODE_ID
-            ? { kind: "failed" }
-            : { kind: "steps", ids: [connection.target] };
-      const transition: TransitionDraft = {
-        id: nextLocalTransitionId(),
-        from: connection.source,
-        when: { kind: "conditions", conditions: [{ field: "status", op: "match", value: "completed", values: [] }] },
-        to,
-        extra: {},
-      };
-      setDraft((current) => ({ ...current, transitions: [...current.transitions, transition] }));
-      // 拖线时实际使用的连接点存进本地布局记忆（Issue #85）：渲染时优先于
-      // 几何推导，保存 / 重渲染后接线形态不再被方位规则覆盖
-      if (connection.sourceHandle && connection.targetHandle) {
-        const nextHandles: EdgeHandleMemory = {
-          ...edgeHandles,
-          [`${connection.source}->${connection.target}`]: {
-            sourceHandle: connection.sourceHandle,
-            targetHandle: connection.targetHandle,
-          },
-        };
-        setEdgeHandles(nextHandles);
-        persistLayout(nextHandles);
-      }
-      setDirty(true);
-    },
-    [edgeHandles, persistLayout],
-  );
-
-  const onEdgesDelete = useCallback(
-    (deleted: Edge[]) => {
-      setDraft((current) => {
-        let transitions = current.transitions;
-        for (const edge of deleted) {
-          const parsed = parseEdgeId(edge.id);
-          if (!parsed) continue;
-          transitions = transitions
-            .map((transition) => {
-              if (transition.id !== parsed.transitionId) return transition;
-              if (transition.to.kind !== "steps") return null;
-              const ids = transition.to.ids.filter((target) => target !== parsed.target);
-              return ids.length === 0 ? null : { ...transition, to: { kind: "steps", ids } };
-            })
-            .filter((transition): transition is TransitionDraft => transition !== null);
-        }
-        return { ...current, transitions };
-      });
-      setDirty(true);
-    },
-    [],
-  );
-
-  // ---- +ADD STEP ----
+  // ---- +ADD STEP（三项目录：STEP / END / FAILED；终态节点显式存在） ----
   const addStep = useCallback(
     (type: "agent" | "human") => {
-      const id = nextStepName(draft, type);
+      const id = nextStepName(draftRef.current, type);
       const defaultProvider = metadata?.providers.find((provider) => provider.ok)?.provider ?? metadata?.providers[0]?.provider;
       // 落点：现有节点最左列、最底行之下（确定性，不依赖视口）
-      setPositions((current) => {
-        const ys = Object.values(current).map((point) => point.y);
-        const xs = Object.values(current).map((point) => point.x);
+      setCanvasDraft((current) => {
+        const ys = Object.values(current.nodes).map((point) => point.y);
+        const xs = Object.values(current.nodes).map((point) => point.x);
         return {
           ...current,
-          [id]: { x: xs.length > 0 ? Math.min(...xs) : 56, y: (ys.length > 0 ? Math.max(...ys) : 0) + 116 },
+          nodes: {
+            ...current.nodes,
+            [id]: { x: xs.length > 0 ? Math.min(...xs) : 56, y: (ys.length > 0 ? Math.max(...ys) : 0) + 116 },
+          },
         };
       });
       setDraft((current) => ({
@@ -409,21 +448,139 @@ function TemplateEditorBody({ server, routeName, source, metadata, fixture }: Te
       }));
       setSelectedStep(id);
       setTab("basic");
-      setDirty(true);
     },
-    [draft, metadata],
+    [metadata],
   );
 
-  // 删除步骤也允许键盘 Delete（onNodesDelete 与 Inspector 危险区共用 removeStep）
+  /** 添加终态节点：只写画布（显式存在），不改任何转移规则。 */
+  const addTerminal = useCallback((id: string) => {
+    setCanvasDraft((current) => {
+      if (current.nodes[id]) return current;
+      const ys = Object.values(current.nodes).map((point) => point.y);
+      const xs = Object.values(current.nodes).map((point) => point.x);
+      return {
+        ...current,
+        nodes: {
+          ...current.nodes,
+          [id]: { x: xs.length > 0 ? Math.min(...xs) : 56, y: (ys.length > 0 ? Math.max(...ys) : 0) + 116 },
+        },
+      };
+    });
+  }, []);
+
+  /** 删除终态节点：只移除画布键，不改规则（运行行为不受影响）。 */
+  const deleteTerminalNode = useCallback((id: string) => {
+    setCanvasDraft((current) => {
+      if (!(id in current.nodes)) return current;
+      const nodes = { ...current.nodes };
+      delete nodes[id];
+      return { ...current, nodes };
+    });
+  }, []);
+
+  /** 终态节点删除入口：有转移指向时先二次确认（规则保留、连线不再显示）。 */
+  const requestTerminalDelete = useCallback(
+    (id: string) => {
+      const ruleCount = draftRef.current.transitions.filter((transition) =>
+        id === END_NODE_ID ? transition.to.kind === "end" : transition.to.kind === "failed",
+      ).length;
+      if (ruleCount === 0) {
+        deleteTerminalNode(id);
+        return;
+      }
+      setTerminalConfirm({ id, ruleCount });
+    },
+    [deleteTerminalNode],
+  );
+
+  // 画布拖出连线 = 新增转移规则（缺省 status=completed，作者在 ROUTES 里改）；
+  // 用户实际拖用的连接点写入画布记录（首次定形，此后渲染不再推导）
+  const onConnect = useCallback((connection: Connection) => {
+    if (!connection.source || !connection.target || connection.source === connection.target) return;
+    if (connection.source === END_NODE_ID || connection.source === FAILED_NODE_ID) return;
+    const to: TemplateDraft["transitions"][number]["to"] =
+      connection.target === END_NODE_ID
+        ? { kind: "end" }
+        : connection.target === FAILED_NODE_ID
+          ? { kind: "failed" }
+          : { kind: "steps", ids: [connection.target] };
+    const transition: TransitionDraft = {
+      id: nextLocalTransitionId(),
+      from: connection.source,
+      when: { kind: "conditions", conditions: [{ field: "status", op: "match", value: "completed", values: [] }] },
+      to,
+      extra: {},
+    };
+    setDraft((current) => ({ ...current, transitions: [...current.transitions, transition] }));
+    // 拖线时实际使用的连接点写进画布记录；平行序号 = 现有同对转移条数
+    if (connection.sourceHandle && connection.targetHandle) {
+      const ordinal = draftRef.current.transitions.filter(
+        (item) => item.from === connection.source && targetNodeIds(item.to).includes(connection.target!),
+      ).length;
+      const key = edgeKey(connection.source, connection.target, ordinal);
+      const sourceHandle = connection.sourceHandle;
+      const targetHandle = connection.targetHandle;
+      setCanvasDraft((current) => ({
+        ...current,
+        edges: { ...current.edges, [key]: { sourceHandle, targetHandle, offset: 0 } },
+      }));
+    }
+  }, []);
+
+  // 连线端点重接：拖动连线任一端换到同一节点的其他边连接点（画布记录更新，
+  // 规则不变；不支持把端点换接到另一个节点——那等价于改规则，走删除重建）
+  const onReconnect = useCallback((oldEdge: Edge, newConnection: Connection) => {
+    if (!newConnection.sourceHandle || !newConnection.targetHandle) return;
+    if (newConnection.source !== oldEdge.source || newConnection.target !== oldEdge.target) return;
+    const parsed = parseEdgeId(oldEdge.id);
+    if (!parsed) return;
+    const key = specKeyForTransition(draftRef.current, parsed.transitionId, parsed.target);
+    if (!key) return;
+    const sourceHandle = newConnection.sourceHandle;
+    const targetHandle = newConnection.targetHandle;
+    setCanvasDraft((current) => {
+      const spec = current.edges[key];
+      return {
+        ...current,
+        edges: { ...current.edges, [key]: { sourceHandle, targetHandle, offset: spec?.offset ?? 0 } },
+      };
+    });
+  }, []);
+
+  const onEdgesDelete = useCallback((deleted: Edge[]) => {
+    const current = draftRef.current;
+    let transitions = current.transitions;
+    for (const edge of deleted) {
+      const parsed = parseEdgeId(edge.id);
+      if (!parsed) continue;
+      transitions = transitions
+        .map((transition) => {
+          if (transition.id !== parsed.transitionId) return transition;
+          if (transition.to.kind !== "steps") return null;
+          const ids = transition.to.ids.filter((target) => target !== parsed.target);
+          return ids.length === 0 ? null : { ...transition, to: { kind: "steps", ids } };
+        })
+        .filter((transition): transition is TransitionDraft => transition !== null);
+    }
+    const next: TemplateDraft = { ...current, transitions };
+    draftRef.current = next;
+    setDraft(next);
+    // 删除后同步清理连线记录（平行边序号前移的键位错位一并处理）
+    setCanvasDraft((currentCanvas) => alignCanvasToDraft(currentCanvas, next));
+  }, []);
+
+  // 键盘 Delete 删节点（onNodesDelete 与 Inspector 危险区共用同一下游）
   const onNodesDelete = useCallback(
     (deleted: Node[]) => {
       for (const node of deleted) {
         if (node.type === "step") {
           removeStep(node.id);
+        } else if (node.type === "terminal") {
+          requestTerminalDelete(node.id);
         }
       }
     },
-    [removeStep],
+    [removeStep, requestTerminalDelete],
   );
 
   // ---- 校验与保存 ----
@@ -435,8 +592,17 @@ function TemplateEditorBody({ server, routeName, source, metadata, fixture }: Te
   const hasErrors = !unavailable && report !== null && reportBody === serializedBody && report.errors.length > 0;
   const blockingIssue = firstIssue(report);
 
+  // 脏状态 = 与基线内容不同（规则体或画布任一）；序列化对比口径与移动端一致。
+  // 视口不算变更内容（平移 / 缩放是「看」不是「改」），保存时另行落盘最新值。
+  const baselineBodyJson = useMemo(() => JSON.stringify(serializeTemplateDraft(baselineDraft)), [baselineDraft]);
+  const canvasJson = useMemo(() => serializeCanvasForCompare(canvasDraft), [canvasDraft]);
+  const baselineCanvasJson = useMemo(() => serializeCanvasForCompare(baselineCanvas), [baselineCanvas]);
+  const derivedDirty = JSON.stringify(draftBody) !== baselineBodyJson || canvasJson !== baselineCanvasJson;
+  const dirty = (fixture?.dirty ?? false) || derivedDirty;
+
   const save = useCallback(async () => {
     if (saving) return;
+    if (!derivedDirty) return;
     // 保存前确保校验结果对得上当前草稿：结果过期（校验中 / 草稿刚变）时先同步
     // 补一次校验；errors 非空则拦截。结果拿不到（fixture / 校验服务不可达）不
     // 拦截——保存接口的 400 template_invalid 是最终拒收。
@@ -449,45 +615,57 @@ function TemplateEditorBody({ server, routeName, source, metadata, fixture }: Te
     }
     setSaving(true);
     setSaveError(null);
+    // 保存前把孤儿条目清出、缺失连线形态按方位固化（首次定形，此后不再推导）
+    const aligned = alignCanvasToDraft(canvasDraft, draft);
+    if (aligned !== canvasDraft) setCanvasDraft(aligned);
+    const body = serializeTemplateDraft(draft);
+    const canvasBody = serializeCanvas(aligned, reactFlow.getViewport());
     try {
-      const body = serializeTemplateDraft(draft);
       if (isNew || draft.name !== routeName) {
-        // 新建、或改名（服务端无改名语义：POST 新名 + DELETE 旧名）
+        // 新建、或改名（服务端无改名语义：POST 新名 + DELETE 旧名 + 画布跟随）
         const created = await createTemplate(server, body);
         if (!isNew) {
           await deleteTemplate(server, routeName);
         }
+        await updateTemplateCanvas(server, created.name, canvasBody);
         await queryClient.invalidateQueries({ queryKey: queryKeys.templates(server.id) });
-        // 保存成功后预对齐来源基线（Issue #84）：路由 / 缓存切换不再触发编辑器
-        // 整体重置，选中步骤 / 页签 / 画布视口原地保留
-        setPrevSourceKey(`${server.id}:${created.name}:template:${created.name}@${created.updated_at}`);
-        setDirty(false);
+        queryClient.setQueryData(queryKeys.templateCanvas(server.id, created.name), {
+          name: created.name,
+          canvas: canvasBody,
+          created_at: created.created_at,
+          updated_at: created.updated_at,
+        });
+        // 保存成功后预对齐来源基线：路由 / 缓存切换不再触发编辑器整体重置，
+        // 选中步骤 / 页签 / 画布视口原地保留（Issue #84 口径延伸到画布）
+        setBaselineDraft(draft);
+        setBaselineCanvas(aligned);
+        setPrevSourceKey(`${server.id}:${created.name}:template:${created.name}@${created.updated_at}@1`);
         navigate(`/settings/templates/${encodeURIComponent(created.name)}?server=${encodeURIComponent(server.id)}`, {
           replace: true,
         });
         return;
       }
       const updated = await updateTemplate(server, routeName, body);
-      setDirty(false);
-      // 保存成功后预对齐来源基线（Issue #84）：缓存的 updated_at 变化不再命中
-      // 「来源切换」重置分支——草稿内容本来就等于刚保存的内容，重置只会白丢
-      // 选中步骤与编辑位置
-      setPrevSourceKey(`${server.id}:${routeName}:template:${routeName}@${updated.updated_at}`);
+      await updateTemplateCanvas(server, routeName, canvasBody);
+      queryClient.setQueryData(queryKeys.templateCanvas(server.id, routeName), {
+        name: routeName,
+        canvas: canvasBody,
+        created_at: updated.created_at,
+        updated_at: updated.updated_at,
+      });
+      setBaselineDraft(draft);
+      setBaselineCanvas(aligned);
+      // 预对齐来源基线（Issue #84）：缓存的 updated_at 变化不再命中「来源切换」
+      // 重置分支——草稿内容本来就等于刚保存的内容，重置只会白丢选中步骤与编辑位置
+      setPrevSourceKey(`${server.id}:${routeName}:template:${routeName}@${updated.updated_at}@1`);
       queryClient.setQueryData(queryKeys.template(server.id, routeName), updated);
       await queryClient.invalidateQueries({ queryKey: queryKeys.templates(server.id) });
-      // 布局记忆从 (new) 键换到正式名
-      if (routeName !== updated.name) {
-        const stored = loadTemplateLayout(server.id, "(new)");
-        if (stored) {
-          saveTemplateLayout(server.id, updated.name, stored.positions, stored.viewport);
-        }
-      }
     } catch (error) {
       setSaveError(error instanceof ApiError ? `${error.code} · ${error.message}` : String(error));
     } finally {
       setSaving(false);
     }
-  }, [saving, report, reportBody, serializedBody, validation, draft, isNew, routeName, server, navigate, queryClient]);
+  }, [saving, report, reportBody, serializedBody, validation, draft, canvasDraft, derivedDirty, isNew, routeName, server, navigate, queryClient, reactFlow]);
 
   const selected = draft.steps.find((step) => step.id === selectedStep) ?? null;
 
@@ -505,12 +683,45 @@ function TemplateEditorBody({ server, routeName, source, metadata, fixture }: Te
         </button>
         {dirty && <span className={styles.unsaved}>● unsaved</span>}
         <span className={styles.spacer} />
-        {/* 单一入口（Issue #78）：类型在检查面板的 Type 里随时可改，新建时不
-            再区分 Agent / Human 两项，点击直接落一个 agent 步骤 */}
-        <Button variant="ghost" onClick={() => addStep("agent")}>
-          <Icon name="plus" size={12} /> ADD STEP
-        </Button>
-        <Button disabled={saving || hasErrors} onClick={() => void save()}>
+       {/* ADD STEP 三项目录（终态节点显式存在）：STEP 落一个 agent 步骤（类型
+            在检查面板随时可改，Issue #78 口径），END / FAILED 只写画布不改规则 */}
+        <div className={styles.addWrap}>
+          <Button variant="ghost" onClick={() => setAddMenuOpen((open) => !open)}>
+            <Icon name="plus" size={12} /> ADD STEP
+          </Button>
+          {addMenuOpen && (
+            <>
+              {/* 点其他区域关闭菜单的透明遮罩 */}
+              <button type="button" className={styles.addMenuBackdrop} aria-label="close menu" onClick={() => setAddMenuOpen(false)} />
+              <div className={styles.addMenu}>
+                <button
+                  type="button"
+                  className={styles.addMenuItem}
+                  onClick={() => {
+                    setAddMenuOpen(false);
+                    addStep("agent");
+                  }}
+                >
+                  <Icon name="bot" size={12} /> STEP
+                </button>
+                {TERMINAL_MENU_ITEMS.map((terminal) => (
+                  <button
+                    key={terminal.id}
+                    type="button"
+                    className={styles.addMenuItem}
+                    onClick={() => {
+                      setAddMenuOpen(false);
+                      addTerminal(terminal.id);
+                    }}
+                  >
+                    {terminal.label}
+                  </button>
+                ))}
+              </div>
+            </>
+          )}
+        </div>
+        <Button disabled={saving || !dirty || hasErrors} onClick={() => void save()}>
           <Icon name="save" size={12} />
           <span className={styles.saveLabel}>{saving ? "SAVING" : "SAVE"}</span>
         </Button>
@@ -535,10 +746,11 @@ function TemplateEditorBody({ server, routeName, source, metadata, fixture }: Te
             nodeTypes={CANVAS_NODE_TYPES}
             edgeTypes={CANVAS_EDGE_TYPES}
             onNodesChange={onNodesChange}
+            onEdgesChange={onEdgesChange}
             onNodesDelete={onNodesDelete}
             onEdgesDelete={onEdgesDelete}
             onConnect={onConnect}
-            onNodeDragStop={() => persistLayout()}
+            onReconnect={onReconnect}
             onNodeClick={(_, node) => {
               if (node.type === "step") setSelectedStep(node.id);
               // END 节点直达模板设置面板的 Final response 段（Issue #81：
@@ -548,7 +760,10 @@ function TemplateEditorBody({ server, routeName, source, metadata, fixture }: Te
                 setFocusSection("final-response");
               }
             }}
-            onPaneClick={() => setSelectedStep(null)}
+            onPaneClick={() => {
+              setSelectedStep(null);
+              setSelectedEdgeId(null);
+            }}
             onMove={(_, viewport) => setViewportLabel(`${Math.round(viewport.zoom * 100)}%`)}
             deleteKeyCode={["Delete", "Backspace"]}
             minZoom={0.2}
@@ -613,6 +828,20 @@ function TemplateEditorBody({ server, routeName, source, metadata, fixture }: Te
           <span className={styles.statusWarn}>⚠ {report.warnings[0]}</span>
         )}
       </footer>
+
+      {/* 终态节点删除确认：规则保留、运行行为不变，画布不再显示其连线 */}
+      <ConfirmModal
+        open={terminalConfirm !== null}
+        onClose={() => setTerminalConfirm(null)}
+        title={`Delete ${terminalConfirm?.id === END_NODE_ID ? "END" : "FAILED"} node`}
+        confirmLabel="Delete node"
+        onConfirm={() => {
+          if (terminalConfirm) deleteTerminalNode(terminalConfirm.id);
+        }}
+      >
+        {terminalConfirm?.ruleCount} transition rule{terminalConfirm?.ruleCount === 1 ? "" : "s"} pointing at this
+        terminal will be kept and still run — the canvas just stops showing the node and its lines.
+      </ConfirmModal>
 
     </div>
   );

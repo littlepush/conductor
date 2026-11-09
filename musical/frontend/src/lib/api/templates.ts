@@ -3,7 +3,7 @@
 // 校验接口（§11.4，模板校验单点化）：编辑器的校验数据源，前端不实现校验规则（Issue #92）。
 
 import { get, request, send } from "./request";
-import type { Paged, ServerEntry, Template } from "./types";
+import type { Paged, ServerEntry, Template, TemplateCanvasResource } from "./types";
 
 /** 校验接口的响应体：errors 非空 = 保存会被 400 template_invalid 拒收；warnings 只提示不阻断。 */
 export interface TemplateValidationReport {
@@ -44,7 +44,21 @@ export function updateTemplate(server: ServerEntry, name: string, body: Record<s
   return send<Template>(server, "PUT", `/api/templates/${encodeURIComponent(name)}`, body);
 }
 
-/** DELETE /api/templates/{name}：删除 → 200 {"deleted": "<name>"}。 */
+/** DELETE /api/templates/{name}：删除 → 200 {"deleted": "<name>"}（画布记录级联删除）。 */
 export function deleteTemplate(server: ServerEntry, name: string): Promise<{ deleted: string }> {
   return request<{ deleted: string }>(server, `/api/templates/${encodeURIComponent(name)}`, { method: "DELETE" });
+}
+
+/** GET /api/templates/{name}/canvas：读取画布形态（api.md §11.4；404 canvas_not_found = 从未保存过）。 */
+export function getTemplateCanvas(server: ServerEntry, name: string): Promise<TemplateCanvasResource> {
+  return get<TemplateCanvasResource>(server, `/api/templates/${encodeURIComponent(name)}/canvas`);
+}
+
+/** PUT /api/templates/{name}/canvas：覆盖保存画布形态（请求体即画布 JSON 本身）。 */
+export function updateTemplateCanvas(
+  server: ServerEntry,
+  name: string,
+  canvas: Record<string, unknown>,
+): Promise<TemplateCanvasResource> {
+  return send<TemplateCanvasResource>(server, "PUT", `/api/templates/${encodeURIComponent(name)}/canvas`, canvas);
 }

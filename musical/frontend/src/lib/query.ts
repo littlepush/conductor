@@ -41,6 +41,8 @@ export const queryKeys = {
   templates: (serverId: string) => [serverId, "templates"] as const,
   /** 模板详情（S3.3 画布） */
   template: (serverId: string, name: string) => [serverId, "templates", name] as const,
+  /** 模板画布形态（api.md §11.4；挂在模板键下一级，模板删除后的失效同时清理） */
+  templateCanvas: (serverId: string, name: string) => [serverId, "templates", name, "canvas"] as const,
   /** 新建会话的上次选择记忆（api.md §4.7；创建成功后失效重读） */
   lastSelected: (serverId: string) => [serverId, "last-selected"] as const,
   /** 用量统计（S3.7；daily_days 参与键，7d/30d 切换即换缓存） */

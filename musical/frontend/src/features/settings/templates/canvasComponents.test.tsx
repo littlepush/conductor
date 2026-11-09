@@ -119,9 +119,15 @@ describe("buildCanvasEdges", () => {
   const positions = { a: { x: 0, y: 0 }, b: { x: 0, y: 200 } };
   const forward = { id: "t1", from: "a", when: { kind: "conditions" as const, conditions: [] }, to: { kind: "steps" as const, ids: ["b"] }, extra: {} };
   const backward = { id: "t2", from: "b", when: { kind: "conditions" as const, conditions: [] }, to: { kind: "steps" as const, ids: ["a"] }, extra: {} };
+  // 画布草稿：查表渲染的输入（位置 + 连线形态记录）
+  const canvasOf = (edges: Record<string, { sourceHandle: string; targetHandle: string; offset: number }> = {}) => ({
+    nodes: positions,
+    edges,
+    viewport: { x: 0, y: 0, zoom: 1 },
+  });
 
-  it("垂直双向转移的两条边曲率符号相反，不再重叠成一条双头线（Issue #85）", () => {
-    const edges = buildCanvasEdges(draftWithTransitions([forward, backward]), colors, positions);
+  it("垂直双向转移的两条边走向偏移符号相反，不再重叠成一条双头线（Issue #85）", () => {
+    const edges = buildCanvasEdges(draftWithTransitions([forward, backward]), canvasOf(), colors);
     expect(edges).toHaveLength(2);
     const curvatures = edges.map((edge) => (edge.data as { bezierCurvature?: number }).bezierCurvature);
     expect(curvatures[0]).toBeGreaterThan(0);
@@ -129,19 +135,50 @@ describe("buildCanvasEdges", () => {
   });
 
   it("单向垂直转移仍走 smoothstep 肘形（不引入曲率）", () => {
-    const edges = buildCanvasEdges(draftWithTransitions([forward]), colors, positions);
+    const edges = buildCanvasEdges(draftWithTransitions([forward]), canvasOf(), colors);
     expect(edges).toHaveLength(1);
     expect((edges[0].data as { bezierCurvature?: number }).bezierCurvature).toBeUndefined();
     expect((edges[0].data as { smooth?: boolean }).smooth).toBe(true);
   });
 
-  it("记忆的连接点优先于几何推导（Issue #85 拖线形态不再被覆盖）", () => {
-    const handles = { "a->b": { sourceHandle: "out-right", targetHandle: "in-right" } };
-    const edges = buildCanvasEdges(draftWithTransitions([forward]), colors, positions, handles);
+  it("画布记录的连接点优先于兜底推导，渲染只查表（拖线形态不再被覆盖）", () => {
+    const canvas = canvasOf({ "a->b#0": { sourceHandle: "out-right", targetHandle: "in-right", offset: 0 } });
+    const edges = buildCanvasEdges(draftWithTransitions([forward]), canvas, colors);
     expect(edges[0].sourceHandle).toBe("out-right");
     expect(edges[0].targetHandle).toBe("in-right");
   });
+
+  it("走向偏移非零时连线升级为弧线，曲率随偏移符号", () => {
+    const canvas = canvasOf({ "a->b#0": { sourceHandle: "out-bottom", targetHandle: "in-top", offset: 120 } });
+    const edges = buildCanvasEdges(draftWithTransitions([forward]), canvas, colors);
+    expect((edges[0].data as { bezierCurvature?: number }).bezierCurvature).toBeGreaterThan(0);
+    const flipped = buildCanvasEdges(
+      draftWithTransitions([forward]),
+      canvasOf({ "a->b#0": { sourceHandle: "out-bottom", targetHandle: "in-top", offset: -120 } }),
+      colors,
+    );
+    expect((flipped[0].data as { bezierCurvature?: number }).bezierCurvature).toBeLessThan(0);
+  });
+
+  it("目标节点不在画布上时其连线不渲染（终态节点显式删除、规则保留）", () => {
+    const canvas = { nodes: { a: { x: 0, y: 0 } }, edges: {}, viewport: { x: 0, y: 0, zoom: 1 } };
+    const toEnd = { id: "t3", from: "a", when: { kind: "conditions" as const, conditions: [] }, to: { kind: "end" as const }, extra: {} };
+    const edges = buildCanvasEdges(draftWithTransitions([toEnd]), canvas, colors);
+    expect(edges).toHaveLength(0);
+  });
+
+  it("选中态显式受控：interaction 传入的选中连线 id 写进边 selected", () => {
+    const edges = buildCanvasEdges(draftWithTransitions([forward]), canvasOf(), colors, { selectedEdgeId: edgesIdOf(forward.id, "b") });
+    expect(edges[0].selected).toBe(true);
+    const others = buildCanvasEdges(draftWithTransitions([forward]), canvasOf(), colors, { selectedEdgeId: null });
+    expect(others[0].selected).toBe(false);
+  });
 });
+
+/** 边 id = 转移本地 id :: 目标（buildCanvasEdges 的编号规则）。 */
+function edgesIdOf(transitionId: string, target: string): string {
+  return `${transitionId}::${target}`;
+}
 
 describe("templateLayout handles 记忆", () => {
   it("saveTemplateLayout 位置保存不清掉连接点记忆，显式传入时覆盖", () => {

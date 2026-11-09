@@ -59,3 +59,14 @@
   border: 1px solid var(--err);
   color: var(--err);
 }
+
+/* 终态节点选中态（显式受控）：描边加亮 + 阴影增强，与步骤节点选中口径一致 */
+.terminalSelected.end {
+  box-shadow: 0 0 14px 0 color-mix(in srgb, var(--accent) 45%, transparent);
+  filter: brightness(1.2);
+}
+
+.terminalSelected.failed {
+  box-shadow: 0 0 14px 0 color-mix(in srgb, var(--err) 45%, transparent);
+  filter: brightness(1.2);
+}

@@ -65,6 +65,56 @@
   flex: 1;
 }
 
+/* ADD STEP 三项目录（STEP / END / FAILED）：按钮容器相对定位承载浮层菜单 */
+.addWrap {
+  position: relative;
+}
+
+.addMenuBackdrop {
+  position: fixed;
+  inset: 0;
+  z-index: 29;
+  border: none;
+  background: none;
+  cursor: default;
+}
+
+.addMenu {
+  position: absolute;
+  top: calc(100% + 4px);
+  right: 0;
+  z-index: 30;
+  display: flex;
+  flex-direction: column;
+  min-width: 128px;
+  padding: 4px;
+  background: var(--bg-panel);
+  border: 1px solid var(--border-strong);
+  border-radius: 4px;
+}
+
+.addMenuItem {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  padding: 6px 10px;
+  border: none;
+  border-radius: 3px;
+  background: none;
+  color: var(--text-secondary);
+  cursor: pointer;
+  font-family: var(--font-mono);
+  font-size: 10.5px;
+  letter-spacing: 1px;
+  text-align: left;
+  white-space: nowrap;
+}
+
+.addMenuItem:hover {
+  background: var(--bg-elevated);
+  color: var(--text-primary);
+}
+
 /* 顶栏按钮定稿口径：高 26（SAVE / +ADD STEP，S3.3 定稿图 y12..37.5） */
 .topbar button {
   height: 26px;
