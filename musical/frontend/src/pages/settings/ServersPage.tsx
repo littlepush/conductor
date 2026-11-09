@@ -3,9 +3,9 @@ import { useQueries, useQueryClient } from "@tanstack/react-query";
 import { useNavigate } from "react-router";
 
 import { Button } from "../../components/Button";
+import { ConfirmModal } from "../../components/ConfirmModal";
 import { Icon } from "../../components/icons";
 import { IconButton } from "../../components/IconButton";
-import { InlineConfirm } from "../../components/InlineConfirm";
 import {
   ServerFormDrawer,
   authFromForm,
@@ -31,7 +31,7 @@ import styles from "./ServersPage.module.css";
 // 服务器卡 = 本地清单（conductor.servers）× 探活（GET /api/health + 请求耗时）×
 // 该服务器的会话数（GET /api/sessions total）与 providers 正常数（GET /api/providers）。
 // CONNECT 切当前服务器（S3.2–S3.5 随 queryKey 换源）；⚡ 重探活；✎ 进 EDIT 面板；
-// 🗑 行内确认删除（删除当前服务器 → 回退清单首条；删空 → 重建 LOCAL，stores/servers）。
+// 🗑 删除确认弹窗（删除当前服务器 → 回退清单首条；删空 → 重建 LOCAL，stores/servers）。
 // ALL ACTIVE TURNS = 各在机会话的 active_turn 跨服务器聚合，点击进对应会话。
 
 /** fixture 态（?fixture=s3-1 / s3-1-1 / s3-1-2）注入的页面数据。 */
@@ -401,31 +401,21 @@ export function ServersPage() {
                 ) : (
                   <span className={`${styles.metricValue} ${styles.valueDim}`}>—</span>
                 )}
-                {confirmingDeleteId === server.id ? (
-                  <span className={styles.confirmSlot}>
-                    <InlineConfirm
-                      label={`delete ${server.name}?`}
-                      onYes={() => handleDelete(server)}
-                      onNo={() => setConfirmingDeleteId(null)}
-                    />
-                  </span>
-                ) : (
-                  <span className={styles.iconGroup}>
-                    <IconButton
-                      icon="plug"
-                      size={15}
-                      label="Test connection"
-                      onClick={() => void queryClient.invalidateQueries({ queryKey: queryKeys.health(server.id) })}
-                    />
-                    <IconButton icon="pencil" size={15} label="Edit server" onClick={() => openEdit(server)} />
-                    <IconButton
-                      icon="trash-2"
-                      size={15}
-                      label="Delete server"
-                      onClick={() => setConfirmingDeleteId(server.id)}
-                    />
-                  </span>
-                )}
+                <span className={styles.iconGroup}>
+                  <IconButton
+                    icon="plug"
+                    size={15}
+                    label="Test connection"
+                    onClick={() => void queryClient.invalidateQueries({ queryKey: queryKeys.health(server.id) })}
+                  />
+                  <IconButton icon="pencil" size={15} label="Edit server" onClick={() => openEdit(server)} />
+                  <IconButton
+                    icon="trash-2"
+                    size={15}
+                    label="Delete server"
+                    onClick={() => setConfirmingDeleteId(server.id)}
+                  />
+                </span>
               </div>
             </div>
           );
@@ -540,6 +530,21 @@ export function ServersPage() {
         onSave={handleSave}
         onClose={() => setPanelOpen(false)}
       />
+
+      {/* 删除确认（Issue #87：行内确认条改弹窗）。删除只移除本地清单里的服务器条目，
+          服务器上已创建的会话不受影响；删除当前服务器 → 回退清单首条，删空 → 重建 LOCAL */}
+      <ConfirmModal
+        open={confirmingDeleteId !== null}
+        onClose={() => setConfirmingDeleteId(null)}
+        title="DELETE SERVER"
+        onConfirm={() => {
+          const server = servers.find((item) => item.id === confirmingDeleteId);
+          if (server) handleDelete(server);
+        }}
+      >
+        Server "{servers.find((item) => item.id === confirmingDeleteId)?.name ?? ""}" will be removed from the
+        list. Sessions already created on it are not deleted.
+      </ConfirmModal>
     </div>
   );
 }

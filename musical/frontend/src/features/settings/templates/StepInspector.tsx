@@ -1,9 +1,9 @@
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 
 import { Button } from "../../../components/Button";
+import { ConfirmModal } from "../../../components/ConfirmModal";
 import { Icon } from "../../../components/icons";
 import { IconButton } from "../../../components/IconButton";
-import { InlineConfirm } from "../../../components/InlineConfirm";
 import { Input } from "../../../components/Input";
 import { Segmented } from "../../../components/Segmented";
 import { Select } from "../../../components/Select";
@@ -122,21 +122,20 @@ export function StepInspector({
 
       {/* 底部 footer：删除是步骤级操作，任何页签下固定可见 */}
       <div className={styles.footer}>
-        {confirmingDelete ? (
-          <InlineConfirm
-            label="delete step?"
-            onYes={() => {
-              onRemoveStep();
-              setConfirmingDelete(false);
-            }}
-            onNo={() => setConfirmingDelete(false)}
-          />
-        ) : (
-          <Button variant="danger" className={styles.deleteStep} onClick={() => setConfirmingDelete(true)}>
-            <Icon name="trash-2" size={11} /> Delete step
-          </Button>
-        )}
+        <Button variant="danger" className={styles.deleteStep} onClick={() => setConfirmingDelete(true)}>
+          <Icon name="trash-2" size={11} /> Delete step
+        </Button>
       </div>
+
+      {/* 删除确认（Issue #87：行内确认条改弹窗）。删除只改本地草稿，SAVE 才落服务端 */}
+      <ConfirmModal
+        open={confirmingDelete}
+        onClose={() => setConfirmingDelete(false)}
+        title="DELETE STEP"
+        onConfirm={onRemoveStep}
+      >
+        Remove step "{step.id}" from the canvas? The change is saved to the server only after SAVE.
+      </ConfirmModal>
 
       {activeTab === "routes" && editingTransition && (
         <RuleEditor

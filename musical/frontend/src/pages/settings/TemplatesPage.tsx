@@ -3,9 +3,9 @@ import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useNavigate } from "react-router";
 
 import { Button } from "../../components/Button";
+import { ConfirmModal } from "../../components/ConfirmModal";
 import { Icon } from "../../components/icons";
 import { IconButton } from "../../components/IconButton";
-import { InlineConfirm } from "../../components/InlineConfirm";
 import { OfflineNotice } from "../../features/settings/OfflineNotice";
 import type { FixtureHealth } from "../../features/settings/hooks";
 import { useServersHealth } from "../../features/settings/hooks";
@@ -22,7 +22,7 @@ import styles from "./TemplatesPage.module.css";
 // 定稿图 PNG 扫描，证据 visual/calibration/u8）：NEW TEMPLATE 按钮独立顶行右对齐；
 // 标题（TEMPLATES + 计数）与列头（NAME/ENTRY · STEPS · RULES · UPDATED · ACTIONS）
 // 同一行；下接分隔线与模板行（高 40、行距 15，字段右对齐列网）。
-// NEW TEMPLATE → S3.3 空白画布；✎ → S3.3 载入；🗑 行内确认 DELETE（唯一删除入口）。
+// NEW TEMPLATE → S3.3 空白画布；✎ → S3.3 载入；🗑 删除确认弹窗 DELETE（唯一删除入口）。
 
 /** fixture 态（?fixture=s3-2）注入的页面数据。 */
 export interface TemplatesPageFixture {
@@ -146,28 +146,18 @@ export function TemplatesPage() {
               <span className={`${styles.cellRules} ${styles.metric}`}>{row.rules}</span>
               <span className={`${styles.cellUpdated} ${styles.metric}`}>{row.updatedAt}</span>
               <span className={styles.cellActions}>
-                {confirming === row.name ? (
-                  <InlineConfirm
-                    label={`delete ${row.name}?`}
-                    onYes={() => void remove(row.name)}
-                    onNo={() => setConfirming(null)}
-                  />
-                ) : (
-                  <>
-                    <IconButton
-                      icon="pencil"
-                      size={13}
-                      label={`edit ${row.name}`}
-                      onClick={() => navigate(`/settings/templates/${encodeURIComponent(row.name)}`)}
-                    />
-                    <IconButton
-                      icon="trash-2"
-                      size={13}
-                      label={`delete ${row.name}`}
-                      onClick={() => setConfirming(row.name)}
-                    />
-                  </>
-                )}
+                <IconButton
+                  icon="pencil"
+                  size={13}
+                  label={`edit ${row.name}`}
+                  onClick={() => navigate(`/settings/templates/${encodeURIComponent(row.name)}`)}
+                />
+                <IconButton
+                  icon="trash-2"
+                  size={13}
+                  label={`delete ${row.name}`}
+                  onClick={() => setConfirming(row.name)}
+                />
               </span>
             </div>
           ))}
@@ -176,6 +166,18 @@ export function TemplatesPage() {
           )}
         </div>
       )}
+
+      {/* 删除确认（Issue #87：行内确认条改弹窗）。DELETE /api/templates/{name} 是服务端物理删除 */}
+      <ConfirmModal
+        open={confirming !== null}
+        onClose={() => setConfirming(null)}
+        title="DELETE TEMPLATE"
+        onConfirm={() => {
+          if (confirming !== null) void remove(confirming);
+        }}
+      >
+        Template "{confirming ?? ""}" will be permanently deleted from the server. This cannot be undone.
+      </ConfirmModal>
     </div>
   );
 }

@@ -3,9 +3,9 @@ import type { ReactNode } from "react";
 
 import { Button } from "../components/Button";
 import { Chip } from "../components/Chip";
+import { ConfirmModal } from "../components/ConfirmModal";
 import { Drawer } from "../components/Drawer";
 import { IconButton } from "../components/IconButton";
-import { InlineConfirm } from "../components/InlineConfirm";
 import { Input } from "../components/Input";
 import { Link } from "../components/Link";
 import { Modal } from "../components/Modal";
@@ -20,7 +20,7 @@ import styles from "./ControlsPage.module.css";
 // #/_dev/controls：控件库全状态预览页（仅 DEV 构建注册）。
 // 对照 S0.3 定稿图逐状态核对：按钮三变体、下拉三态、输入框五态、文字五类、
 // 边框圆角八档、tab、chip、图标按钮四态、链接、滚动条行为、
-// Modal / Drawer / 行内危险确认 / Tooltip，以及皮肤 × 密度切换。
+// Modal / Drawer / 危险确认弹窗（ConfirmModal）/ Tooltip，以及皮肤 × 密度切换。
 
 const PROVIDER_OPTIONS: SelectOption[] = [
   { value: "opencode", label: "opencode" },
@@ -77,7 +77,7 @@ export function ControlsPage() {
   const [tab, setTab] = useState("blank");
   const [modalOpen, setModalOpen] = useState(false);
   const [drawerOpen, setDrawerOpen] = useState(false);
-  const [confirming, setConfirming] = useState(false);
+  const [confirmOpen, setConfirmOpen] = useState(false);
 
   return (
     <div className={styles.page}>
@@ -244,12 +244,8 @@ export function ControlsPage() {
           <Cell caption="disabled · 40%">
             <IconButton icon="mic" label="Voice input" disabled />
           </Cell>
-          <Cell caption="危险确认 · 行内变 confirm">
-            {confirming ? (
-              <InlineConfirm label="删除？" onYes={() => setConfirming(false)} onNo={() => setConfirming(false)} />
-            ) : (
-              <IconButton icon="trash-2" danger label="Delete" onClick={() => setConfirming(true)} />
-            )}
+          <Cell caption="危险确认 · ConfirmModal 弹窗">
+            <IconButton icon="trash-2" danger label="Delete" onClick={() => setConfirmOpen(true)} />
           </Cell>
         </div>
       </Section>
@@ -342,6 +338,15 @@ export function ControlsPage() {
           <p className="text-body">抽屉内容区。</p>
         </div>
       </Drawer>
+
+      <ConfirmModal
+        open={confirmOpen}
+        onClose={() => setConfirmOpen(false)}
+        title="DELETE ITEM"
+        onConfirm={() => undefined}
+      >
+        危险确认弹窗演示：Esc / 点遮罩 / Cancel 取消，Delete 确认执行。
+      </ConfirmModal>
     </div>
   );
 }

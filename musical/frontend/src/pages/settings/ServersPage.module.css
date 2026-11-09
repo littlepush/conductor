@@ -501,9 +501,3 @@
   color: var(--text-dim);
   padding: 8px 2px;
 }
-
-/* 行内删除确认（替换图标组原位出现） */
-.confirmSlot {
-  display: flex;
-  align-items: center;
-}
