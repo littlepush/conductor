@@ -106,7 +106,7 @@ default（placeholder）/ filled / focus（光标）/ error（错误文案 + `er
 
 ### 图标按钮
 
-default（`text-dim`）/ hover（`text-secondary`）/ danger（`err`）/ disabled（40% 透明度）。危险操作二次确认用行内变小确认框（如「删除？是 / 否」）。
+default（`text-dim`）/ hover（`text-secondary`）/ danger（`err`）/ disabled（40% 透明度）。危险操作二次确认用确认弹窗（ConfirmModal：标题 + 一句后果说明，底部右对齐 Cancel + 危险按钮；Esc 与点遮罩 = 取消，2026-11-09 用户定稿，替代原行内小确认框，见 components.md「C / Confirm Modal」）。
 
 ### 链接
 
