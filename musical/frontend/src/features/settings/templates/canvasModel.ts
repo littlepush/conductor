@@ -1,10 +1,13 @@
 // 画布形态（画布 DSL）的编辑模型：与 podium 画布资源（api.md §11.5）之间的
 // 解析 / 序列化 / 键生成 / 缺失补齐 / 旧数据迁移。画布是纯视觉信息（节点位置、
-// 视口、连线连接点与走向偏移），与模板规则体分开存储、互相独立更新：
+// 视口、连线连接点与主干偏移），与模板规则体分开存储、互相独立更新：
 // - 规则体零改动，画布记录允许引用模板体之外的条目（读取时忽略）；
 // - 终态节点（$end / $failed）是否显示由画布 nodes 键的有无决定，规则体里
 //   没有「终态节点存在」的概念（指向终态的转移照旧用 to null / to "failed"）。
-// 序列化请求体 = { version: 1, nodes, edges, viewport }，结构与 api.md §11.5 对齐。
+// 序列化请求体 = { version: 2, nodes, edges, viewport }，结构与 api.md §11.5 对齐。
+// version 2（折线五段模型）：连线只有折线形态，offset 语义为「主干相对默认
+// 最佳路线位置的偏移」（默认 0 = 最佳路线）；v1 记录（曲率弧线语义）读取时
+// 整体视为无连线记录，全部按最佳路线重新推导。
 
 import { autoLayout, END_NODE_ID, FAILED_NODE_ID, type NodeLayout, type TemplateDraft } from "./model";
 
@@ -24,7 +27,8 @@ export interface CanvasViewport {
 /** 连线走向偏移的幅值上限（画布坐标像素），与服务端 canvas_invalid 校验一致。 */
 export const CANVAS_OFFSET_LIMIT = 500;
 
-/** 单条连线的形态：连接点选择 + 走向偏移（沿起终点连线的垂线方向，像素，±500，缺省 0）。 */
+/** 单条连线的形态：连接点选择 + 主干偏移（折线五段模型：主干相对默认最佳
+ *  路线位置的偏移，像素，±500，缺省 0 = 默认路线）。 */
 export interface CanvasEdgeSpec {
   sourceHandle: string;
   targetHandle: string;
@@ -46,8 +50,9 @@ export function isDefaultViewport(viewport: CanvasViewport): boolean {
   return viewport.x === DEFAULT_VIEWPORT.x && viewport.y === DEFAULT_VIEWPORT.y && viewport.zoom === DEFAULT_VIEWPORT.zoom;
 }
 
-/** 画布 DSL 结构版本（服务端 canvas_invalid 校验同口径）。 */
-export const CANVAS_DSL_VERSION = 1;
+/** 画布 DSL 结构版本（服务端 canvas_invalid 校验同口径）。version 2：连线形态
+ *  换折线五段模型；v1（曲率弧线语义）与新语义不兼容，读取时视为无连线记录。 */
+export const CANVAS_DSL_VERSION = 2;
 
 // ---------- 键生成与解析 ----------
 
@@ -191,35 +196,33 @@ export function alignCanvasToDraft(canvas: CanvasDraft, draft: TemplateDraft): C
 export const STEP_NODE_WIDTH = 190;
 export const STEP_NODE_HEIGHT = 78;
 
-/** 画布锚点方位推导（连线无记录时的首次定形）：按节点相对方位给出连接点与
- *  走向偏移。与旧版渲染推导同口径——正右 / 正左走两侧水平连接点，目标在上 /
- *  下方走上 / 下缘，垂直双向转移给相反偏移让两条线天然分开（旧版曲率等价）。 */
+/** 连接点对推导（连线无记录时的首次定形）：按节点相对方位选一对对向连接点
+ *  （水平占优走左右缘、垂直占优走上下缘），偏移恒为 0 = 默认最佳路线。
+ *  折线五段模型下路线形态由渲染几何按锚点位置与偏移现算，这里只定连接点对；
+ *  双向转移推导出相同的连接点对（两条线默认重叠为直线），分离交给用户拖拽
+ *  手柄（设计口径：系统不做通道分配）。 */
 export function deriveEdgeSpec(
   positions: Record<string, CanvasPoint>,
   from: string,
   to: string,
-  hasReverseEdge: boolean,
 ): CanvasEdgeSpec {
   const fromPoint = positions[from] ?? { x: 0, y: 0 };
   const toPoint = positions[to] ?? { x: 0, y: 0 };
   const dx = toPoint.x - fromPoint.x;
   const dy = toPoint.y - fromPoint.y;
-  if (hasReverseEdge && (dy > 40 || dy < -40)) {
-    // 垂直双向转移：两条线各向一侧鼓出（渲染按偏移换算成曲率，±20 与旧版
-    // ±0.35 曲率在典型列距下的弧度基本一致）
-    const downward = fromPoint.y < toPoint.y;
-    return { sourceHandle: downward ? "out-bottom" : "out-top", targetHandle: downward ? "in-top" : "in-bottom", offset: downward ? 20 : -20 };
+  if (Math.abs(dy) > Math.abs(dx)) {
+    return dy > 0
+      ? { sourceHandle: "out-bottom", targetHandle: "in-top", offset: 0 }
+      : { sourceHandle: "out-top", targetHandle: "in-bottom", offset: 0 };
   }
-  if (dy > 40) return { sourceHandle: "out-bottom", targetHandle: "in-top", offset: 0 };
-  if (dy < -40) return { sourceHandle: "out-top", targetHandle: "in-bottom", offset: 0 };
-  if (dx < 0) return { sourceHandle: "out-top", targetHandle: "in-top", offset: 0 };
-  return { sourceHandle: "out-right", targetHandle: "in-left", offset: 0 };
+  return dx >= 0
+    ? { sourceHandle: "out-right", targetHandle: "in-left", offset: 0 }
+    : { sourceHandle: "out-left", targetHandle: "in-right", offset: 0 };
 }
 
 /** 补齐画布记录里缺失的连线形态（按方位推导一次；已记录的连线不动）。 */
 export function ensureEdgeSpecs(canvas: CanvasDraft, draft: TemplateDraft): CanvasDraft {
   const pairs = targetsOf(draft);
-  const directedPairs = new Set(pairs.map((pair) => `${pair.from}->${pair.to}`));
   const seen = new Map<string, number>();
   const edges = { ...canvas.edges };
   let changed = false;
@@ -229,8 +232,7 @@ export function ensureEdgeSpecs(canvas: CanvasDraft, draft: TemplateDraft): Canv
     seen.set(plain, ordinal + 1);
     const key = edgeKey(pair.from, pair.to, ordinal);
     if (edges[key]) continue;
-    const reverse = directedPairs.has(`${pair.to}->${pair.from}`);
-    edges[key] = deriveEdgeSpec(canvas.nodes, pair.from, pair.to, reverse);
+    edges[key] = deriveEdgeSpec(canvas.nodes, pair.from, pair.to);
     changed = true;
   }
   return changed ? { ...canvas, edges } : canvas;

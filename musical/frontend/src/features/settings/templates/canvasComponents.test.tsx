@@ -127,38 +127,39 @@ describe("buildCanvasEdges", () => {
     viewport: { x: 0, y: 0, zoom: 1 },
   });
 
-  it("垂直双向转移的两条边走向偏移符号相反，不再重叠成一条双头线（Issue #85）", () => {
+  it("双向转移（折线五段模型）：两条边走同一对节点边、零偏移，默认重叠为直线，分离交给拖拽（Issue #99 设计口径）", () => {
     const edges = buildCanvasEdges(draftWithTransitions([forward, backward]), canvasOf(), colors);
     expect(edges).toHaveLength(2);
-    const curvatures = edges.map((edge) => (edge.data as { bezierCurvature?: number }).bezierCurvature);
-    expect(curvatures[0]).toBeGreaterThan(0);
-    expect(curvatures[1]).toBeLessThan(0);
+    expect(edges[0].data).toMatchObject({ offset: 0 });
+    expect(edges[1].data).toMatchObject({ offset: 0 });
+    expect(edges[0].sourceHandle).toBe("out-bottom");
+    expect(edges[1].sourceHandle).toBe("out-top");
   });
 
-  it("单向垂直转移仍走 smoothstep 肘形（不引入曲率）", () => {
+  it("单向转移走对向连接点、零偏移（默认最佳路线）", () => {
     const edges = buildCanvasEdges(draftWithTransitions([forward]), canvasOf(), colors);
     expect(edges).toHaveLength(1);
-    expect((edges[0].data as { bezierCurvature?: number }).bezierCurvature).toBeUndefined();
-    expect((edges[0].data as { smooth?: boolean }).smooth).toBe(true);
+    expect(edges[0].sourceHandle).toBe("out-bottom");
+    expect(edges[0].targetHandle).toBe("in-top");
+    expect(edges[0].data).toMatchObject({ offset: 0 });
   });
 
-  it("画布记录的连接点优先于兜底推导，渲染只查表（拖线形态不再被覆盖）", () => {
+  it("画布记录的连接点与主干偏移优先于推导，渲染只查表（拖线形态不再被覆盖）", () => {
     const canvas = canvasOf({ "a->b#0": { sourceHandle: "out-right", targetHandle: "in-right", offset: 0 } });
     const edges = buildCanvasEdges(draftWithTransitions([forward]), canvas, colors);
     expect(edges[0].sourceHandle).toBe("out-right");
     expect(edges[0].targetHandle).toBe("in-right");
+    const offsetCanvas = canvasOf({ "a->b#0": { sourceHandle: "out-bottom", targetHandle: "in-top", offset: 120 } });
+    const offsetEdges = buildCanvasEdges(draftWithTransitions([forward]), offsetCanvas, colors);
+    expect(offsetEdges[0].data).toMatchObject({ offset: 120 });
   });
 
-  it("走向偏移非零时连线升级为弧线，曲率随偏移符号", () => {
-    const canvas = canvasOf({ "a->b#0": { sourceHandle: "out-bottom", targetHandle: "in-top", offset: 120 } });
-    const edges = buildCanvasEdges(draftWithTransitions([forward]), canvas, colors);
-    expect((edges[0].data as { bezierCurvature?: number }).bezierCurvature).toBeGreaterThan(0);
-    const flipped = buildCanvasEdges(
-      draftWithTransitions([forward]),
-      canvasOf({ "a->b#0": { sourceHandle: "out-bottom", targetHandle: "in-top", offset: -120 } }),
-      colors,
-    );
-    expect((flipped[0].data as { bezierCurvature?: number }).bezierCurvature).toBeLessThan(0);
+  it("拖拽 / 复位回调注入连线 data（松手一次写回画布记录的通道）", () => {
+    const onOffsetCommit = (edgeId: string, offset: number) => void [edgeId, offset];
+    const onOffsetReset = (edgeId: string) => void edgeId;
+    const edges = buildCanvasEdges(draftWithTransitions([forward]), canvasOf(), colors, { onOffsetCommit, onOffsetReset });
+    expect((edges[0].data as { onOffsetCommit?: unknown }).onOffsetCommit).toBe(onOffsetCommit);
+    expect((edges[0].data as { onOffsetReset?: unknown }).onOffsetReset).toBe(onOffsetReset);
   });
 
   it("目标节点不在画布上时其连线不渲染（终态节点显式删除、规则保留）", () => {
@@ -202,10 +203,12 @@ describe("上一帧引用复用（拖拽全屏重绘治理，Issue #95）", () =
     expect(dragged[1]).not.toBe(first[1]);
   });
 
-  it("端点位置 / 连接点 / 偏移未变的连线复用引用；端点移动换新对象", () => {
+  it("连线引用稳定化（Issue #98）：节点移动 / 选中变化不换连线对象；连接点、偏移、回调、换色才换", () => {
     const first = buildCanvasEdges(draft, canvas, { edge: "#fff", accent: "#0f0" });
     const second = buildCanvasEdges(draft, canvas, { edge: "#fff", accent: "#0f0" }, undefined, first);
     expect(second[0]).toBe(first[0]);
+    // 节点移动不再换连线对象（几何由 TemplateEdge 按 RF 实时锚点现算，
+    // 连线对象里已无位置派生字段——拖拽连线跟随且不重挂）
     const dragged = buildCanvasEdges(
       draft,
       { ...canvas, nodes: { ...canvas.nodes, b: { x: 30, y: 230 } } },
@@ -213,7 +216,28 @@ describe("上一帧引用复用（拖拽全屏重绘治理，Issue #95）", () =
       undefined,
       first,
     );
-    expect(dragged[0]).not.toBe(first[0]);
+    expect(dragged[0]).toBe(first[0]);
+    // 选中态变化换新对象（受控选中要落到 RF）
+    const selected = buildCanvasEdges(
+      draft,
+      canvas,
+      { edge: "#fff", accent: "#0f0" },
+      { selectedEdgeId: "t1::b" },
+      first,
+    );
+    expect(selected[0]).not.toBe(first[0]);
+    // 偏移变化换新对象
+    const offsetChanged = buildCanvasEdges(
+      draft,
+      { ...canvas, edges: { "a->b#0": { sourceHandle: "out-bottom", targetHandle: "in-top", offset: 80 } } },
+      { edge: "#fff", accent: "#0f0" },
+      undefined,
+      first,
+    );
+    expect(offsetChanged[0]).not.toBe(first[0]);
+    // 皮肤换色换新对象（描边颜色要刷新）
+    const recolored = buildCanvasEdges(draft, canvas, { edge: "#123456", accent: "#0f0" }, undefined, first);
+    expect(recolored[0]).not.toBe(first[0]);
   });
 
   it("ensureEdgeSpecs：加载时对无记录连线首次定形（渲染期不再逐帧推导）", () => {

@@ -1,41 +1,70 @@
-/* 画布节点包装样式：连接点（Handle）与终态伪节点（END / FAILED 胶囊）。
-   连接点用 accent 同色系（accent-soft 填充 + accent 描边），与节点选中
-   高亮描边同一色系；不悬浮节点时隐藏，悬浮节点 / 节点选中时显示
-   （Issue #101：旧版的画布同色深点对比度只有约 1.7:1，肉眼认不出）。 */
+/* 画布节点包装样式：连接点（Handle）、拖拽手柄与终态伪节点（END / FAILED 胶囊）。
+   连接点悬浮在边框外（EDGE_ANCHOR_FLOAT_PX = 14px，canvasNodes.tsx 同值），
+   用 accent 同色系（Issue #101 口径）：accent-soft 填充 + accent 描边；
+   hover / 选中节点时显示。入口连接点（handleSnap）不参与指针命中，只做
+   落点吸附（React Flow 按 connectionRadius 就近匹配），边框区域的点击留给
+   选线 / 选节点（Issue #100：拉线与选线分离在两个操作区域）。 */
 
 .wrap {
   position: relative;
 }
 
 .handle {
-  width: 7px !important;
-  height: 7px !important;
+  width: 8px !important;
+  height: 8px !important;
   background: var(--accent-soft) !important;
   border: 1px solid var(--accent) !important;
   border-radius: 50%;
   opacity: 0;
-  transition: opacity 0.12s ease, box-shadow 0.12s ease;
+  transition: opacity 0.12s ease, box-shadow 0.12s ease, width 0.12s ease, height 0.12s ease;
 }
 
-/* 悬浮 / 拖动节点时连接点可见（设计稿节点上不画始终显示的连接点）；
-   节点选中时同样显示——选中节点后下一步通常是调连线（Issue #101） */
+/* 悬浮 / 拖动 / 选中节点时连接点可见（Issue #101：选中后下一步通常是调连线） */
 .wrap:hover .handle,
 .wrap[data-selected] .handle,
 .handle:hover {
   opacity: 1;
 }
 
-/* 同位叠放的出口连接点盖在入口之上（四边中心复合点，视觉上仍是一个圆点） */
-.handleTop {
-  z-index: 1;
+/* 悬浮位（覆盖 React Flow 的边框定位规则）：元素定位补半宽 4px，使连接点
+   中心恰好在边框外 14px（EDGE_ANCHOR_FLOAT_PX，canvasNodes.tsx 同值） */
+.handleFloatLeft {
+  left: -18px !important;
 }
 
-/* 鼠标压上连接点：放大 + 柔光（与节点选中框的 accent 柔光口径一致），
-   7px → 9px 提高可抓取性（Issue #101） */
+.handleFloatRight {
+  right: -18px !important;
+}
+
+.handleFloatTop {
+  top: -18px !important;
+}
+
+.handleFloatBottom {
+  bottom: -18px !important;
+}
+
+/* 鼠标压上连接点：accent 柔光（不改宽高——尺寸变化会触发 React Flow 重测
+   连接点坐标，锚点跟着漂移） */
 .handle:hover {
-  width: 9px !important;
-  height: 9px !important;
   box-shadow: 0 0 8px 0 color-mix(in srgb, var(--accent) 30%, transparent);
+}
+
+/* 入口连接点（in-*）：不参与指针命中、保持隐藏，只做落点吸附目标
+   （React Flow 按 connectionRadius 就近匹配 handleBounds，不看 pointer-events） */
+.handleSnap {
+  pointer-events: none !important;
+  opacity: 0 !important;
+}
+
+/* 连线拖拽手柄（蓝色小圆条）：横段横放、竖段竖放，hover / 选中连线时出现
+   （TemplateEdge 按 hovered / selected 控制渲染），抓取后平移主干 */
+.edgeGrip {
+  fill: var(--accent);
+  stroke: var(--bg-base);
+  stroke-width: 1;
+  cursor: grab;
+  pointer-events: all;
 }
 
 /* 终态伪节点：胶囊描边（END = accent 绿，FAILED = err 红，S3.3 定稿图） */
@@ -77,4 +106,17 @@
 .terminalSelected.failed {
   box-shadow: 0 0 14px 0 color-mix(in srgb, var(--err) 45%, transparent);
   filter: brightness(1.2);
+}
+
+/* 端点重连手柄（React Flow edgeupdater）：只在连线选中后可见可命中——
+   非选中时它们叠在连线两端抢指针，连接点附近想点线却把端点拖走（Issue #100）。
+   选中后出现，拖动即把线端换到该节点其他边的连接点。 */
+:global(.react-flow__edge .react-flow__edgeupdater) {
+  opacity: 0;
+  pointer-events: none;
+}
+
+:global(.react-flow__edge.selected .react-flow__edgeupdater) {
+  opacity: 1;
+  pointer-events: all;
 }

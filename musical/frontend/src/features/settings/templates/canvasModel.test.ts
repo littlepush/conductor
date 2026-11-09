@@ -63,16 +63,23 @@ describe("parseCanvas / serializeCanvas", () => {
   });
 
   it("坏数据容错：version 不符返回 null，坏条目丢弃，offset 超限收敛", () => {
-    expect(parseCanvas({ version: 2 })).toBeNull();
+    // version 2 起为折线五段模型；v1（曲率弧线语义）整体视为无记录返回 null
+    expect(parseCanvas({ version: 1 })).toBeNull();
+    expect(parseCanvas({ version: 3 })).toBeNull();
     expect(parseCanvas("nope")).toBeNull();
     const parsed = parseCanvas({
-      version: 1,
+      version: 2,
       nodes: { a: { x: 1, y: 2 }, bad: { x: "x" } },
       edges: { "a->b#0": { sourceHandle: "out-right", targetHandle: "in-left", offset: 99999 }, bad: 1 },
     });
     expect(parsed?.nodes).toEqual({ a: { x: 1, y: 2 } });
     expect(parsed?.edges["a->b#0"]?.offset).toBe(CANVAS_OFFSET_LIMIT);
     expect(parsed?.viewport).toEqual({ x: 0, y: 0, zoom: 1 });
+  });
+
+  it("version 2 空记录解析为全空草稿（缺省视口）", () => {
+    const parsed = parseCanvas({ version: 2 });
+    expect(parsed).toEqual({ nodes: {}, edges: {}, viewport: { x: 0, y: 0, zoom: 1 } });
   });
 
   it("脏状态对比不含视口：平移画布不产生差异", () => {
@@ -109,21 +116,25 @@ describe("alignCanvasToDraft", () => {
 });
 
 describe("deriveEdgeSpec / ensureEdgeSpecs", () => {
-  const positions = { a: { x: 0, y: 0 }, b: { x: 0, y: 200 } };
-
-  it("垂直双向转移推导出符号相反的偏移（两线天然分开）", () => {
-    const forward = deriveEdgeSpec(positions, "a", "b", true);
-    const backward = deriveEdgeSpec(positions, "b", "a", true);
-    expect(forward.offset).toBeGreaterThan(0);
-    expect(backward.offset).toBeLessThan(0);
+  it("垂直占优走上下缘对向连接点，水平占优走左右缘，偏移恒为 0（默认最佳路线）", () => {
+    const positions = { a: { x: 0, y: 0 }, b: { x: 0, y: 200 }, c: { x: 300, y: 10 } };
+    expect(deriveEdgeSpec(positions, "a", "b")).toEqual({ sourceHandle: "out-bottom", targetHandle: "in-top", offset: 0 });
+    expect(deriveEdgeSpec(positions, "b", "a")).toEqual({ sourceHandle: "out-top", targetHandle: "in-bottom", offset: 0 });
+    expect(deriveEdgeSpec(positions, "a", "c")).toEqual({ sourceHandle: "out-right", targetHandle: "in-left", offset: 0 });
+    expect(deriveEdgeSpec(positions, "c", "a")).toEqual({ sourceHandle: "out-left", targetHandle: "in-right", offset: 0 });
   });
 
-  it("无反向边的垂直转移走上下缘连接点、零偏移", () => {
-    const spec = deriveEdgeSpec(positions, "a", "b", false);
-    expect(spec).toEqual({ sourceHandle: "out-bottom", targetHandle: "in-top", offset: 0 });
+  it("双向转移使用同一对节点边（默认重叠为直线，分离交给用户拖拽）", () => {
+    const positions = { a: { x: 0, y: 0 }, b: { x: 0, y: 200 } };
+    const forward = deriveEdgeSpec(positions, "a", "b");
+    const backward = deriveEdgeSpec(positions, "b", "a");
+    // a→b 用 a 下缘 + b 上缘；b→a 用 b 上缘 + a 下缘：同一对节点边，零偏移
+    expect(forward).toEqual({ sourceHandle: "out-bottom", targetHandle: "in-top", offset: 0 });
+    expect(backward).toEqual({ sourceHandle: "out-top", targetHandle: "in-bottom", offset: 0 });
   });
 
   it("ensureEdgeSpecs 只补缺失的连线记录，已有的不动", () => {
+    const positions = { a: { x: 0, y: 0 }, b: { x: 0, y: 200 } };
     const canvas: CanvasDraft = {
       nodes: positions,
       edges: { "a->b#0": { sourceHandle: "out-right", targetHandle: "in-right", offset: 5 } },

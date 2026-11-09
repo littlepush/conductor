@@ -209,9 +209,12 @@ function TemplateEditorBody({ server, routeName, source, metadata, fixture }: Te
       const parsed = parseTemplateBody(source.template.body);
       const stored = source.canvas !== null ? parseCanvas(source.canvas) : null;
       if (stored) return ensureEdgeSpecs(alignCanvasToDraft(stored, parsed), parsed);
-      // 无服务端记录：本地旧记忆迁移（迁移动作在挂载后静默写回服务端）
+      // 无服务端记录（v2 起含 v1 记录视为无记录）：本地旧记忆迁移或自动布局，
+      // 连线形态在此首次定形（渲染期纯查表；拖拽提交也依赖记录存在）
       const legacy = loadTemplateLayout(server.id, routeName);
-      return legacy ? canvasFromLegacy(parsed, legacy) : initialCanvasFromTemplate(parsed);
+      return legacy
+        ? ensureEdgeSpecs(canvasFromLegacy(parsed, legacy), parsed)
+        : ensureEdgeSpecs(initialCanvasFromTemplate(parsed), parsed);
     }
     return { nodes: {}, edges: {}, viewport: DEFAULT_VIEWPORT };
   });
@@ -329,22 +332,25 @@ function TemplateEditorBody({ server, routeName, source, metadata, fixture }: Te
     return next;
   }, [draft, canvasDraft, selectedStep, selectedTerminal]);
 
-  /** 线体拖拽：delta 为垂线方向位移（画布像素），累加进对应连线记录的走向偏移。 */
-  const handleOffsetDrag = useCallback((edgeId: string, delta: number) => {
+  /** 线体拖拽提交（松手一次性调用）：主干偏移绝对值写回画布记录。拖拽过程
+   *  中的路径计算只在连线组件的本地状态里进行，不逐帧写受控数组——逐帧重建
+   *  会触发 React Flow 内部对被拖节点的连接点重测，相邻连线隔帧卸载（拖拽
+   *  闪烁，Issue #98 帧级定位）。 */
+  const handleOffsetCommit = useCallback((edgeId: string, offset: number) => {
     const parsed = parseEdgeId(edgeId);
     if (!parsed) return;
     const key = specKeyForTransition(draftRef.current, parsed.transitionId, parsed.target);
     if (!key) return;
+    const clamped = Math.max(-CANVAS_OFFSET_LIMIT, Math.min(CANVAS_OFFSET_LIMIT, offset));
     setCanvasDraft((current) => {
       const spec = current.edges[key];
       if (!spec) return current;
-      const clamped = Math.max(-CANVAS_OFFSET_LIMIT, Math.min(CANVAS_OFFSET_LIMIT, spec.offset + delta));
       if (clamped === spec.offset) return current;
       return { ...current, edges: { ...current.edges, [key]: { ...spec, offset: clamped } } };
     });
   }, []);
 
-  /** 双击连线：走向偏移复位归零。 */
+  /** 双击连线：主干偏移复位归零（回默认最佳路线）。 */
   const handleOffsetReset = useCallback((edgeId: string) => {
     const parsed = parseEdgeId(edgeId);
     if (!parsed) return;
@@ -368,39 +374,55 @@ function TemplateEditorBody({ server, routeName, source, metadata, fixture }: Te
       colors,
       {
         selectedEdgeId,
-        onOffsetDrag: handleOffsetDrag,
+        onOffsetCommit: handleOffsetCommit,
         onOffsetReset: handleOffsetReset,
       },
       prevEdgesRef.current,
     );
     prevEdgesRef.current = next;
     return next;
-  }, [draft, canvasDraft, colors, selectedEdgeId, handleOffsetDrag, handleOffsetReset]);
+  }, [draft, canvasDraft, colors, selectedEdgeId, handleOffsetCommit, handleOffsetReset]);
   /* eslint-enable react-hooks/refs */
 
   // ---- 变更应用（受控模式必须应用全部变更类型：select 变更丢弃会让 React Flow
   // 内部选中标志永远清不掉——点空白画布选中残留的根因） ----
+  // 拖拽中的 position 变更（dragging: true）不写受控数组：React Flow 的拖拽
+  // 机制在内部 store 自行更新节点位置（连线跟随读实时位置），逐帧写回会重建
+  // nodes 数组并触发连接点重测，相邻连线隔帧卸载（Issue #98）。松手的最终
+  // 位置（dragging: false 的最后一条变更 / onNodeDragStop）才落画布草稿。
+  // 拖拽期间同样暂存 select 变更（按下节点即触发选中）：任何状态写入都会重建
+  // nodes 数组，store 同步会把被拖节点的旧位置盖回内部 store，与拖拽打架并
+  // 触发同样的连线卸载；松手后在 onNodeDragStop 里统一应用。
+  const dragActiveRef = useRef(false);
+  const pendingSelectsRef = useRef<Array<{ id: string; selected: boolean }>>([]);
+  const applySelectChange = useCallback((id: string, selected: boolean) => {
+    // 步骤与终态节点各有一个选中权威状态（渲染时显式写入节点 selected 字段）
+    if (isTerminalNodeId(id)) {
+      setSelectedTerminal(selected ? id : (current) => (current === id ? null : current));
+    } else if (selected) {
+      setSelectedStep(id);
+      setSelectedTerminal(null);
+    } else {
+      setSelectedStep((current) => (current === id ? null : current));
+    }
+  }, []);
   const onNodesChange = useCallback((changes: NodeChange[]) => {
     const moved: Record<string, CanvasPoint> = {};
     for (const change of changes) {
-      if (change.type === "position" && change.position) {
+      if (change.type === "position" && change.position && change.dragging !== true) {
         moved[change.id] = change.position;
       } else if (change.type === "select") {
-        // 步骤与终态节点各有一个选中权威状态（渲染时显式写入节点 selected 字段）
-        if (isTerminalNodeId(change.id)) {
-          setSelectedTerminal(change.selected ? change.id : (current) => (current === change.id ? null : current));
-        } else if (change.selected) {
-          setSelectedStep(change.id);
-          setSelectedTerminal(null);
+        if (dragActiveRef.current) {
+          pendingSelectsRef.current.push({ id: change.id, selected: change.selected });
         } else {
-          setSelectedStep((current) => (current === change.id ? null : current));
+          applySelectChange(change.id, change.selected);
         }
       }
     }
     if (Object.keys(moved).length > 0) {
       setCanvasDraft((current) => ({ ...current, nodes: { ...current.nodes, ...moved } }));
     }
-  }, []);
+  }, [applySelectChange]);
 
   const onEdgesChange = useCallback((changes: EdgeChange[]) => {
     for (const change of changes) {
@@ -858,7 +880,29 @@ function TemplateEditorBody({ server, routeName, source, metadata, fixture }: Te
             onReconnect={onReconnect}
             // 拖拽落点（mouseup）固化：无记录连线在此推导一次并写回画布草稿
             // （用户建议的 mouseup 兜底口径），渲染期不再逐帧推导
-            onNodeDragStop={() => {
+            onNodeDragStart={() => {
+              dragActiveRef.current = true;
+            }}
+            onNodeDragStop={(_, node, nodes) => {
+              // 拖拽期间位置只走了 React Flow 内部 store（受控数组不逐帧写，
+              // Issue #98），松手在这里把最终位置一次性落画布草稿；nodes =
+              // 本轮拖拽的全部节点（多选拖拽一次收齐），幂等写不点亮多余渲染。
+              // 拖拽期间暂存的 select 变更在此统一应用（选中落在松手时刻）。
+              dragActiveRef.current = false;
+              const pending = pendingSelectsRef.current;
+              pendingSelectsRef.current = [];
+              for (const change of pending) applySelectChange(change.id, change.selected);
+              setCanvasDraft((current) => {
+                const moved = typeof nodes !== "undefined" && nodes.length > 0 ? nodes : [node];
+                let next = current;
+                for (const item of moved) {
+                  const existing = next.nodes[item.id];
+                  const position = { x: item.position.x, y: item.position.y };
+                  if (existing && existing.x === position.x && existing.y === position.y) continue;
+                  next = { ...next, nodes: { ...next.nodes, [item.id]: position } };
+                }
+                return next;
+              });
               setCanvasDraft((current) => ensureEdgeSpecs(current, draftRef.current));
             }}
             onNodeClick={(_, node) => {
@@ -881,6 +925,7 @@ function TemplateEditorBody({ server, routeName, source, metadata, fixture }: Te
               setSelectedEdgeId(null);
             }}
             onMove={(_, viewport) => setViewportLabel(`${Math.round(viewport.zoom * 100)}%`)}
+            connectionRadius={28}
             deleteKeyCode={["Delete", "Backspace"]}
             minZoom={0.2}
             maxZoom={2}
