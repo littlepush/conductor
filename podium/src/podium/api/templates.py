@@ -13,10 +13,6 @@
 The template body goes through the full static validation of
 conductor.templates.validate_template; violations uniformly answer 400
 template_invalid (the message is the concatenation of all violation notes).
-The canvas form is a separate resource (the template_canvas table): it stores
-the purely visual canvas state of the editor (node positions / viewport / edge
-connection points and offsets), the rules body is never touched, and deleting
-a template cascades the canvas record away.
 """
 
 from __future__ import annotations
@@ -171,6 +167,50 @@ def _uses_llm_endpoint(body: dict) -> bool:
         for entry in step.get("outputs") or []
     )
 
+
+async def _template_check_report(request: web.Request, body: dict) -> tuple[list[str], list[str]]:
+    """The shared check sequence of the save path and the validate endpoint.
+
+    两侧（保存 / 校验）都必须走这里，保证「校验通过 ⇒ 保存不会被静态校验拒收」
+    出自同一套规则与同一顺序。顺序：agent 值校验（Issue #90，metadata 快照装配，
+    只读不采集、缓存缺失自动跳过）→ 静态校验 + 提示（validate_template_report）
+    → via=llm_endpoint 保存门槛（服务端必须能读到完整的 llm.json；仅在静态校验
+    通过后追加，与原有保存行为一致）。返回 (errors, warnings)；errors 非空表示
+    不可保存。
+    """
+    providers_with_agent: set[str] = set()
+    for step in (body.get("steps") or {}).values():
+        if (
+            isinstance(step, dict)
+            and isinstance(step.get("provider"), str)
+            and isinstance(step.get("agent"), str)
+            and step.get("agent") != ""
+        ):
+            providers_with_agent.add(step["provider"])
+    formatter = body.get("formatter")
+    if (
+        isinstance(formatter, dict)
+        and isinstance(formatter.get("provider"), str)
+        and isinstance(formatter.get("agent"), str)
+        and formatter.get("agent") != ""
+    ):
+        providers_with_agent.add(formatter["provider"])
+    agent_ids = await _load_agent_ids_by_provider(
+        request.app[KEY_STORE], sorted(providers_with_agent)
+    )
+    errors, warnings = validate_template_report(body, agent_ids_by_provider=agent_ids or None)
+    if not errors and _uses_llm_endpoint(body):
+        from podium.llm_title import load_llm_config
+
+        config = request.app[KEY_CONFIG]
+        if load_llm_config(config.home) is None:
+            errors.append(
+                "声明了 via=llm_endpoint 的 outputs 条目，但服务端未配置 LLM endpoint"
+                "（在 stand 设置或 llm.json 配置 base_url / model 后再保存）"
+            )
+    return errors, warnings
+
+
 # ---- 画布形态资源（api.md §11.5；与模板规则体分开存储的纯视觉信息） ----
 
 CANVAS_OFFSET_LIMIT = 500
@@ -273,54 +313,6 @@ async def update_template_canvas(request: web.Request) -> web.Response:
 async def parse_body(request: web.Request, *, default_name: str | None = None):
     """Parse and validate the request body; returns a dict or an error Response.
 
-
-
-async def _template_check_report(request: web.Request, body: dict) -> tuple[list[str], list[str]]:
-    """The shared check sequence of the save path and the validate endpoint.
-
-    两侧（保存 / 校验）都必须走这里，保证「校验通过 ⇒ 保存不会被静态校验拒收」
-    出自同一套规则与同一顺序。顺序：agent 值校验（Issue #90，metadata 快照装配，
-    只读不采集、缓存缺失自动跳过）→ 静态校验 + 提示（validate_template_report）
-    → via=llm_endpoint 保存门槛（服务端必须能读到完整的 llm.json；仅在静态校验
-    通过后追加，与原有保存行为一致）。返回 (errors, warnings)；errors 非空表示
-    不可保存。
-    """
-    providers_with_agent: set[str] = set()
-    for step in (body.get("steps") or {}).values():
-        if (
-            isinstance(step, dict)
-            and isinstance(step.get("provider"), str)
-            and isinstance(step.get("agent"), str)
-            and step.get("agent") != ""
-        ):
-            providers_with_agent.add(step["provider"])
-    formatter = body.get("formatter")
-    if (
-        isinstance(formatter, dict)
-        and isinstance(formatter.get("provider"), str)
-        and isinstance(formatter.get("agent"), str)
-        and formatter.get("agent") != ""
-    ):
-        providers_with_agent.add(formatter["provider"])
-    agent_ids = await _load_agent_ids_by_provider(
-        request.app[KEY_STORE], sorted(providers_with_agent)
-    )
-    errors, warnings = validate_template_report(body, agent_ids_by_provider=agent_ids or None)
-    if not errors and _uses_llm_endpoint(body):
-        from podium.llm_title import load_llm_config
-
-        config = request.app[KEY_CONFIG]
-        if load_llm_config(config.home) is None:
-            errors.append(
-                "声明了 via=llm_endpoint 的 outputs 条目，但服务端未配置 LLM endpoint"
-                "（在 stand 设置或 llm.json 配置 base_url / model 后再保存）"
-            )
-    return errors, warnings
-
-
-async def parse_body(request: web.Request, *, default_name: str | None = None):
-    """Parse and validate the request body; returns a dict or an error Response.
-
     name handling: when the request body lacks name, default_name (the PUT path
     name) fills it in; when both are present they must match. The check sequence
     lives in _template_check_report（与 validate 端点共享）。
@@ -362,7 +354,7 @@ def register_routes(app: web.Application) -> None:
     """Mount the template CRUD routes."""
     app.router.add_get("/api/templates", list_templates)
     app.router.add_post("/api/templates", create_template)
-    # validate / canvas 是保留路径段：注册在 {name} 之前，与 {name} 路由不重叠
+    # validate 是保留路径段：注册在 {name} 之前，方法 POST 与 {name} 路由（GET/PUT/DELETE）不重叠
     app.router.add_post("/api/templates/validate", validate_template_endpoint)
     app.router.add_get("/api/templates/{name}/canvas", get_template_canvas)
     app.router.add_put("/api/templates/{name}/canvas", update_template_canvas)
