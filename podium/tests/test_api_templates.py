@@ -357,6 +357,7 @@ async def test_template_warnings_unreachable_and_missing_otherwise(podium_config
         assert status == 200
         assert got["warnings"] == report["warnings"]
 
+
 # ---- 画布形态资源（api.md §11.5；与模板规则体分开存储） ----
 
 VALID_CANVAS = {
