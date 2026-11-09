@@ -445,7 +445,9 @@ async def test_pause_wait_multi_question_answers(podium_config, tmp_path) -> Non
         ):
             status, _ = await http_json("POST", url, json=payload)
             assert status == 400, payload
-        # A valid per-question submit -> 202 and the answers reach the resolve command
+        # A valid per-question submit -> 202 and the answers reach the resolve command.
+        # The legacy plain-string form is normalized into per-question {choice, text}
+        # objects (Issue #102); per-question free input joins through the text key
         status, body = await http_json("POST", url, json={"answers": ["帮我取消", "只记偏差清单"]})
         assert status == 202
         assert body["status"] == "running"
@@ -461,7 +463,7 @@ async def test_pause_wait_multi_question_answers(podium_config, tmp_path) -> Non
         assert frame["action"] == "answer"
         assert frame["choice"] == ""
         assert frame["text"] == ""
-        assert frame["answers"] == ["帮我取消", "只记偏差清单"]
+        assert frame["answers"] == [{"choice": "帮我取消"}, {"choice": "只记偏差清单"}]
         assert frame["request_id"] == "hr_m1"
         detail = await wait_turn_terminal(pod, session_id, turn_id)
         assert detail["status"] == "completed"

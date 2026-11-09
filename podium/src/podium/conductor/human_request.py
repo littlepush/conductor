@@ -140,7 +140,11 @@ def event_questions(data: dict) -> list[dict] | None:
     Only well-formed entries pass through (a question text and an options list):
     baton guarantees the shape (protocol doc §5.2), the strip here is a guard
     against a misbehaving producer so the wait never enters with unusable
-    questions (an unanswerable group would hang the submit validation).
+    questions (an unanswerable group would hang the submit validation). The
+    per-question multiSelect flag and option_details (option descriptions,
+    Issue #102) ride along as optional keys so the client can render
+    multi-select and option descriptions; entries without them keep the plain
+    three-field shape.
     """
     raw = data.get("questions")
     if not isinstance(raw, list):
@@ -154,9 +158,26 @@ def event_questions(data: dict) -> list[dict] | None:
         options = [str(o) for o in raw_options] if isinstance(raw_options, list) else []
         if not text or not options:
             continue
-        questions.append(
-            {"header": str(item.get("header") or ""), "question": text, "options": options}
-        )
+        entry: dict = {
+            "header": str(item.get("header") or ""),
+            "question": text,
+            "options": options,
+        }
+        if item.get("multiSelect") is True:
+            entry["multiSelect"] = True
+        details = item.get("option_details")
+        if isinstance(details, list):
+            cleaned = [
+                {
+                    "label": str(detail.get("label") or ""),
+                    "description": str(detail.get("description") or ""),
+                }
+                for detail in details
+                if isinstance(detail, dict) and str(detail.get("label") or "")
+            ]
+            if cleaned:
+                entry["option_details"] = cleaned
+        questions.append(entry)
     return questions or None
 
 

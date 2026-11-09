@@ -503,10 +503,15 @@ async def _submit_agent_answer(
       options of the request (otherwise 400); a free-text answer (choice
       empty + text non-empty) is question-kind only and passes through
       as-is (baton routes the delivery, Issue #69); text is an optional
-      supplement for option answers;
+      supplement for option answers; a multi-question request answers with
+      the answers array — one {choice, text} object per question (Issue
+      #102: per-question options + free input; a multiSelect question takes
+      a choice array);
     - decline form (`{"decline": true}`): question-kind requests only — the
-      reject path for requests whose options leave no way out (e.g. a plan
-      approval offering a lone Approve); permission-kind requests carry their
+      user refuses to pick and wants the recommended answer to carry on;
+      the action passes through to baton, which synthesizes it into the
+      fixed text answer DECLINE_TEXT (Issue #102 — not the provider's
+      native decline form anymore); permission-kind requests carry their
       own deny options and are rejected through them (400 here otherwise);
     - on a successful submit: the job is written back to running (the wait
       released) + the decision command (action=answer / action=decline) is
@@ -527,35 +532,68 @@ async def _submit_agent_answer(
             return bad_request("decline 不携带 answers：拒绝就是不给答案，要给答案请用 answers")
         action, choice, text, answers = ACTION_DECLINE, "", "", None
     elif len(questions) > 1 and (body_answers is not None or body.get("choice") is not None):
-        # 多问题请求（questions 带 2 问及以上）：逐问作答（answers），单选
-        # choice 形态一律拒绝——zcode 对多问题请求不认裸 answer，choice 形态
-        # 送到底也会被 baton 回绝、turn 直接失败（2026-11-05 实测），在这里
-        # 给出明确错误更好。门槛必须是数量而非非空：zcode 单问题请求也带
-        # questions[]（恰好 1 条，ExitPlanMode 只发一个 Approve 时就是这
-        # 形态），按非空判定会把单问题的 choice 误判成多问题 400，横幅里
-        # 点批准就没反应（2026-11-06 实测）；单问题放行 choice，baton 对
-        # 单问题回裸 answer，正是 zcode 认的形态。
+        # 多问题请求（questions 带 2 问及以上）：逐问作答（answers，每问一个
+        # {choice, text} 对象，Issue #102）——choice 是该问的选项（多选问题给
+        # 字符串数组），text 是该问的自由输入或补充，每问至少给一项；送达方式
+        # （按字段写回 / 拒绝后接续）由 baton 按请求形态分流，服务端不感知
+        # provider 差异。单选 choice 形态一律拒绝——zcode 对多问题请求不认裸
+        # answer，choice 形态送到底也会被 baton 回绝、turn 直接失败（2026-11-05
+        # 实测）。门槛必须是数量而非非空：zcode 单问题请求也带 questions[]
+        # （恰好 1 条，ExitPlanMode 只发一个 Approve 时就是这形态），按非空判定
+        # 会把单问题的 choice 误判成多问题 400，横幅里点批准就没反应
+        # （2026-11-06 实测）；单问题放行 choice，baton 对单问题回裸 answer，
+        # 正是 zcode 认的形态。
         if body_answers is None:
             return bad_request(
                 "该请求包含多个问题，请逐问作答（answers 数组，顺序与 questions 一致）"
             )
-        if not isinstance(body_answers, list) or not all(
-            isinstance(item, str) and item.strip() for item in body_answers
-        ):
-            return bad_request("answers 必须是非空字符串数组（每问一个选项）")
+        if not isinstance(body_answers, list):
+            return bad_request("answers 必须是数组（每问一个 {choice, text} 对象）")
         if body.get("text") not in (None, ""):
-            return bad_request("多问题应答不支持整体补充说明（text）；需要补充意见请放进后续消息")
+            return bad_request("多问题应答不支持整体补充说明（text）；补充意见请逐问给出")
         if len(body_answers) != len(questions):
             return bad_request(f"answers 数量必须等于问题数量：{len(questions)}")
-        for index, (question, answer) in enumerate(
+        cleaned_answers: list[dict] = []
+        for index, (question, item) in enumerate(
             zip(questions, body_answers, strict=True)  # 数量已在上一行校验相等
         ):
-            if not choice_allowed(answer.strip(), question["options"]):
-                return bad_request(
-                    f"第 {index + 1} 问的答案必须是该问的选项之一：{question['options']}"
-                )
+            where = f"第 {index + 1} 问"
+            if isinstance(item, str):
+                item = {"choice": item}  # 旧形态（纯选项文字）按该问只选了它处理
+            if not isinstance(item, dict):
+                return bad_request(f"{where}的答案必须是 {{choice, text}} 对象")
+            raw_choice = item.get("choice")
+            raw_text = item.get("text")
+            if raw_text is not None and not isinstance(raw_text, str):
+                return bad_request(f"{where}的 text 必须是字符串")
+            answer_text = raw_text.strip() if isinstance(raw_text, str) else ""
+            multi = question.get("multiSelect") is True
+            choices: list[str] = []
+            if isinstance(raw_choice, str):
+                choices = [raw_choice.strip()] if raw_choice.strip() else []
+            elif isinstance(raw_choice, list):
+                choices = [
+                    str(value).strip()
+                    for value in raw_choice
+                    if isinstance(value, str) and value.strip()
+                ]
+            elif raw_choice is not None:
+                return bad_request(f"{where}的 choice 必须是字符串或字符串数组")
+            if not choices and not answer_text:
+                return bad_request(f"{where}的 choice 与 text 至少给一项")
+            for one in choices:
+                if not choice_allowed(one, question["options"]):
+                    return bad_request(f"{where}的答案必须是该问的选项之一：{question['options']}")
+            if not multi and len(choices) > 1:
+                return bad_request(f"{where}不是多选问题，choice 只能给一项")
+            entry: dict = {}
+            if choices:
+                entry["choice"] = choices if multi else choices[0]
+            if answer_text:
+                entry["text"] = answer_text
+            cleaned_answers.append(entry)
         action, choice, text = ACTION_ANSWER, "", ""
-        answers = [item.strip() for item in body_answers]
+        answers = cleaned_answers
     else:
         if body_answers is not None:
             return bad_request("answers 只适用于多问题请求；该请求是单问题，请用 choice")
@@ -570,9 +608,9 @@ async def _submit_agent_answer(
             return bad_request("choice 与 text 至少给一项：选项应答给 choice，自由回答给 text")
         if not choice:
             # 自由文本应答（baton 协议 §7.1.3 / §7.1.7，Issue #69）：多问题
-            # 请求不支持（逐问选项作答）；授权类的应答必须是选项；提问类
-            # 原样下发 baton，送达方式（直达 / 拒绝后接续）由 baton 按请求
-            # 形态分流，服务端不感知 provider 差异
+            # 请求不支持整体自由文本（自由输入逐问给，answers）；授权类的
+            # 应答必须是选项；提问类原样下发 baton，送达方式（直达 / 拒绝后
+            # 接续）由 baton 按请求形态分流，服务端不感知 provider 差异
             if len(questions) > 1:
                 return bad_request("多问题请求请逐问作答（answers 数组，顺序与 questions 一致）")
             if str(request_payload.get("kind") or "") != "question":

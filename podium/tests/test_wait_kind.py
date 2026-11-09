@@ -132,3 +132,53 @@ async def test_job_to_api_maps_waiting_request(podium_config) -> None:
         }
         assert "waiting_request_json" not in api
         assert api["wait_kind"] == WAIT_KIND_AGENT_QUESTION
+
+
+def test_event_questions_carries_multiselect_and_option_details() -> None:
+    """Issue #102: the per-question multiSelect flag and option_details (option
+    descriptions) ride along through the question filter and the external view,
+    so the client can render multi-select and option descriptions; entries
+    without them keep the plain three-field shape."""
+    from podium.conductor.human_request import event_questions, waiting_request_view
+
+    data = {
+        "questions": [
+            {
+                "header": "改哪些",
+                "question": "改哪些文件？",
+                "options": ["a.py", "b.py"],
+                "multiSelect": True,
+                "option_details": [
+                    {"label": "a.py", "description": "入口文件"},
+                    {"label": "b.py", "description": "工具函数"},
+                ],
+            },
+            {"header": "下一步", "question": "接下来做什么？", "options": ["继续", "停止"]},
+            {"header": "畸形", "question": "", "options": ["x"]},  # 无正文：过滤
+        ]
+    }
+    questions = event_questions(data)
+    assert questions is not None
+    assert questions[0]["multiSelect"] is True
+    assert questions[0]["option_details"] == [
+        {"label": "a.py", "description": "入口文件"},
+        {"label": "b.py", "description": "工具函数"},
+    ]
+    assert questions[1] == {
+        "header": "下一步",
+        "question": "接下来做什么？",
+        "options": ["继续", "停止"],
+    }
+    assert len(questions) == 2
+    # The external view keeps the same per-question keys (no internal fields)
+    view = waiting_request_view(
+        {
+            "kind": "question",
+            "title": "t",
+            "description": "d",
+            "options": ["a.py", "b.py", "继续", "停止"],
+            **data,
+        }
+    )
+    assert view is not None
+    assert view["questions"] == questions

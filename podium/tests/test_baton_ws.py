@@ -491,6 +491,86 @@ async def test_free_text_answer_rejected_for_permission_and_multi_question(
 
 
 @pytest.mark.asyncio
+async def test_multi_question_answers_as_per_question_objects(podium_config) -> None:
+    """多问题逐问作答（Issue #102 定稿）：每问一个 {choice, text}——choice 是
+    该问选项（multiSelect 问题给数组），text 是该问自由输入；决定命令原样
+    携带对象数组下发 baton，送达方式由 baton 分流。"""
+    template = {
+        "name": "t",
+        "steps": {"a": {"provider": "fake", "config": "c", "on_human_request": "pause"}},
+        "transitions": [{"from": "a", "when": {"status": "completed"}, "to": None}],
+        "entry": "a",
+    }
+    async with running_podium(podium_config) as pod:
+        session_id = await make_session(pod.store)
+        ctx = await open_orchestrated_job_turn(pod, session_id, template)
+        ws_session = await connect_ws(pod, ctx.token)
+        ws = ws_session[0]
+        url = f"{pod.base_url}/api/sessions/{session_id}/turns/{ctx.turn_id}/human-input"
+        try:
+            reply = await attach(ws, ctx, instance="baton@test/aaaaaa")
+            assert reply.type == aiohttp.WSMsgType.TEXT
+            await send_event(
+                ws,
+                human_request_event(
+                    session_id,
+                    "ev_hr_obj",
+                    request_id="hr_obj",
+                    questions=[
+                        {
+                            "header": "一",
+                            "question": "第一问",
+                            "options": ["a1", "a2"],
+                            "multiSelect": True,
+                        },
+                        {"header": "二", "question": "第二问", "options": ["b1", "b2"]},
+                    ],
+                ),
+            )
+            await assert_no_command(ws, 0.5)
+            async with aiohttp.ClientSession() as http:
+                # 非多选问题给数组 choice → 400
+                async with http.post(
+                    url,
+                    json={"answers": [{"choice": ["a1"]}, {"choice": ["b1", "b2"]}]},
+                ) as resp:
+                    assert resp.status == 400
+                    assert "不是多选" in (await resp.json())["error"]["message"]
+                # 某问 choice 与 text 全空 → 400
+                async with http.post(
+                    url, json={"answers": [{"choice": "a1"}, {"text": "  "}]}
+                ) as resp:
+                    assert resp.status == 400
+                # 越界选项 → 400
+                async with http.post(
+                    url, json={"answers": [{"choice": "a1"}, {"choice": "b3"}]}
+                ) as resp:
+                    assert resp.status == 400
+                # 合法：多选给数组 + 另一问纯自由输入（含补充文本）
+                async with http.post(
+                    url,
+                    json={
+                        "answers": [
+                            {"choice": ["a1", "a2"]},
+                            {"choice": "b1", "text": "再补一句"},
+                        ]
+                    },
+                ) as resp:
+                    assert resp.status == 202
+            frame = await receive_command(ws, "human_request_resolve")
+            assert frame["action"] == "answer"
+            assert frame["request_id"] == "hr_obj"
+            assert frame["answers"] == [
+                {"choice": ["a1", "a2"]},
+                {"choice": "b1", "text": "再补一句"},
+            ]
+        finally:
+            await close_ws(ws_session)
+        job_row = await pod.store.get_job(ctx.job_id)
+        assert job_row["status"] == "running"
+
+
+@pytest.mark.asyncio
 async def test_stream_user_message_persisted_as_human_origin(podium_config) -> None:
     """事件流的 role=user 消息（接续原文，baton 协议 §7.1.7）落库为
     origin=human——与 declared 路径物化的人工文本同语义，消费方按 role=user
