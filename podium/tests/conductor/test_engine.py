@@ -131,9 +131,11 @@ class FakeRunner:
             texts = round_spec.get("texts", [])
             status = round_spec.get("status", "completed")
             submit_override = round_spec.get("submit", _MISSING)
+            script_error_code = round_spec.get("error_code")
         else:
             texts, status = round_spec
             submit_override = _MISSING
+            script_error_code = None
         prompt_text = ctx.prompt_blocks[0]["text"] if ctx.prompt_blocks else ""
         self.executions.append(
             {
@@ -194,6 +196,7 @@ class FakeRunner:
                 ctx.job_id,
                 status=status,
                 exit_code=0 if status == "completed" else None,
+                error_code=script_error_code,
                 finished_at=now_ts(),
             )
         return JobOutcome(status=status)
@@ -486,6 +489,45 @@ async def test_no_transition_fails(store) -> None:
     assert row["status"] == "failed"
     assert row["error_code"] == "no_transition"
     assert row["response_text"] is None  # the reply is always empty on failure terminals
+
+
+@pytest.mark.asyncio
+async def test_no_transition_message_carries_step_error_code(store) -> None:
+    """failed 终态无命中规则：no_transition 文案带步骤自身错误码（Issue #90），
+    报错指向真因而不是只指向转移表。"""
+    turn_id = new_turn_id()
+    await make_turn(store, "cs_e2", turn_id)
+    runner = FakeRunner(store)
+    runner.script(
+        "step", "a", {"texts": [], "status": "failed", "error_code": "startup_check_failed"}
+    )
+    engine = Engine(store=store, bus=Bus(), runner=runner, manager=None)
+    template = {
+        "name": "t",
+        "entry": "a",
+        "steps": {
+            "a": {
+                "provider": "fake",
+                "config": "c",
+                "outputs": [
+                    {"name": "v", "format": {"type": "enum", "values": ["通过", "需修改"]}}
+                ],
+            }
+        },
+        "transitions": [{"from": "a", "when": {"status": "completed"}, "to": None}],
+    }
+    await engine.run_turn(
+        turn_id=turn_id,
+        session_id="cs_e2",
+        template=template,
+        workdir="/tmp/x",
+        prompt_blocks=[{"type": "text", "text": "x"}],
+        default_provider="fake",
+    )
+    row = await store.get_turn(turn_id)
+    assert row["status"] == "failed"
+    assert row["error_code"] == "no_transition"
+    assert "终态（failed，startup_check_failed）" in (row["error_message"] or "")
 
 
 @pytest.mark.asyncio

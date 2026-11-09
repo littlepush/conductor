@@ -952,6 +952,7 @@ class Engine:
                         from_step=current_step,
                         from_job_id=job_id,
                         job_status=status,
+                        job_error_code=(job_row or {}).get("error_code"),
                         extracted=None,
                         rules=rules_by_from.get(current_step, []),
                         rule_usage=rule_usage,
@@ -984,6 +985,7 @@ class Engine:
                     current_step=current_step,
                     job_id=job_id,
                     status=status,
+                    job_error_code=(job_row or {}).get("error_code"),
                     extracted_output=extracted_output,
                     prev_output=prev_output,
                     iteration=iterations[current_step],
@@ -1850,6 +1852,7 @@ class Engine:
         current_step,
         job_id,
         status,
+        job_error_code: str | None = None,
         extracted_output,
         prev_output,
         iteration,
@@ -2013,6 +2016,7 @@ class Engine:
             from_step=current_step,
             from_job_id=job_id,
             job_status=status,
+            job_error_code=job_error_code,
             extracted=extracted_output,
             rules=rules,
             rule_usage=rule_usage,
@@ -2032,6 +2036,7 @@ class Engine:
         from_step,
         from_job_id,
         job_status,
+        job_error_code: str | None = None,
         extracted,
         rules,
         rule_usage: dict[tuple[str, int], int],
@@ -2131,10 +2136,13 @@ class Engine:
                 finish = ("status", job_status)
         elif matched_index is None and finish is None:
             # Nothing matched (including an exhausted budget with no otherwise) -> no_transition (§4.2)
+            # failed / error 终态时把步骤自身的错误码并进文案（Issue #90）：报错必须
+            # 指向真因（如 startup_check_failed），而不是只指向转移表
+            status_detail = f"{job_status}，{job_error_code}" if job_error_code else job_status
             finish = (
                 "failed",
                 "no_transition",
-                f"步骤 {from_step} 终态（{job_status}）后无命中转移规则",
+                f"步骤 {from_step} 终态（{status_detail}）后无命中转移规则",
             )
 
         # Wave numbering (T2 semantics): waves are only created by fan-out

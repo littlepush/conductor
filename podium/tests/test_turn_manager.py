@@ -78,6 +78,19 @@ def test_reconcile_exit_stderr_tail_into_error_message() -> None:
     assert message == "catalog 未命中：nope"
 
 
+def test_reconcile_exit_startup_check_prefers_stdout_tail() -> None:
+    """exit 2：baton 把启动自检失败原因打在 stdout，stdout 优先（Issue #90）。"""
+    message = reconcile_exit(2, None, "", "启动自检失败：未知 agent YOLO\n")[2]
+    assert message == "启动自检失败：未知 agent YOLO"
+
+
+def test_reconcile_exit_startup_check_fixed_message_when_both_empty() -> None:
+    """exit 2 两路皆空：不再落 null，写固定说明（与 exit 4 对齐，Issue #90）。"""
+    _, error_code, message = reconcile_exit(2, None, "", "")
+    assert error_code == "startup_check_failed"
+    assert message == "baton 退出码 2，未采集到错误输出（stdout / stderr 均为空）"
+
+
 def test_reconcile_exit_turn_error_carries_stderr_tail() -> None:
     """exit 4 (turn error): the stderr tail goes into error_message so the UI no longer shows unknown with an empty reason (Issue #49)."""
     status, error_code, message = reconcile_exit(

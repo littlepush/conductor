@@ -55,6 +55,8 @@ STDERR_TAIL_MAX = 4096
 STDERR_DRAIN_CAP = 64 * 1024
 # exit 4 且 stdout / stderr 均无输出时落库的兜底说明（Issue #57）
 EXIT4_NO_CAPTURE_MESSAGE = "baton 退出码 4，未采集到错误输出（stdout / stderr 均为空）"
+# exit 2 且 stdout / stderr 均无输出时落库的固定说明（Issue #90：与 exit 4 同一处理）
+EXIT2_NO_CAPTURE_MESSAGE = "baton 退出码 2，未采集到错误输出（stdout / stderr 均为空）"
 # The configurable cap of format_retries allowed (design §4.3: configurable 0-2; the execution-side hard cap of the rerun budget)
 MAX_FORMAT_RETRIES = 2
 # The cap in seconds of waiting for the baton event stream to drain before the exit-code reconciliation (a connection anomaly must not deadlock the reconciliation)
@@ -157,7 +159,11 @@ def reconcile_exit(
         # exit 0 but turn_finished never arrived (reconciliation fallback)
         return "incomplete", None, None
     if exit_code == 2:
-        return "failed", "startup_check_failed", (stderr_tail.strip() or None)
+        # 启动自检失败的原因取法与 exit 4 对齐（Issue #90）：baton 把"启动自检失败：
+        # <原因>"打印在 stdout（out_print），此前只读 stderr 导致原因全部落空——
+        # 界面只能看到 startup_check_failed 编码，看不到"未知 agent id"之类的真因。
+        message = stdout_tail.strip() or stderr_tail.strip()
+        return "failed", "startup_check_failed", (message or EXIT2_NO_CAPTURE_MESSAGE)
     if exit_code == 3:
         return "failed", "attach_rejected", None
     # exit 4（turn error）：baton 的 stdout / stderr 尾巴是原始错误信息来源，带回 error_message
