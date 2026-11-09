@@ -45,16 +45,20 @@
   word-break: break-word;
 }
 
+/* 选项行：同一行的选项等高（stretch 按行生效——带说明的两行选项撑高该行，
+   无说明的单行选项拉伸同高、文字垂直居中），不做一高一低的参差底边 */
 .options {
   display: flex;
   flex-wrap: wrap;
-  align-items: flex-start;
+  align-items: stretch;
   gap: 8px;
   margin-top: 10px;
 }
 
 /* 选项按钮：带说明时两行呈现（optionStack），无说明保持单行（Issue #102） */
 .option {
+  display: inline-flex;
+  align-items: center;
   min-height: 27px;
   padding: 4px 14px;
   background: transparent;
@@ -94,10 +98,14 @@
   background: color-mix(in srgb, var(--warn) 12%, transparent);
 }
 
-/* 拒绝按钮：与 agent 给的选项同行、贴右分组（err 语义色，design-tokens §一）。 */
+/* 拒绝按钮：与 agent 给的选项同行、贴右分组（err 语义色，design-tokens §一）。
+   min-height + 弹性布局：在选项行里随该行等高拉伸（说明行撑高时底边不参差），
+   在多问题的操作行里维持 27px 行高 */
 .decline {
   margin-left: auto;
-  height: 27px;
+  display: inline-flex;
+  align-items: center;
+  min-height: 27px;
   padding: 0 14px;
   background: transparent;
   border: 1px solid var(--border-strong);
@@ -123,7 +131,9 @@
 /* INTERRUPT（Issue #102）：提问跑偏、终止当前 turn——与 DECLINE 同一 err
    语义色（危险操作），动作更大（取消整轮，含服务端取消升级流程） */
 .interrupt {
-  height: 27px;
+  display: inline-flex;
+  align-items: center;
+  min-height: 27px;
   padding: 0 14px;
   background: transparent;
   border: 1px solid var(--border-strong);
