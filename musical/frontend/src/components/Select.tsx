@@ -123,6 +123,8 @@ export function Select({ value, options, onChange, disabled = false, placeholder
                   aria-selected={selected}
                   aria-disabled={option.disabled}
                   className={itemClasses}
+                  /* 长文字截断后悬停可见完整内容（Issue #88） */
+                  title={option.label}
                   onClick={() => {
                     if (option.disabled) return;
                     onChange(option.value);

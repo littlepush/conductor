@@ -1,5 +1,6 @@
 import type { MetadataEnvelope } from "../../../lib/api/types";
 import type { SelectOption } from "../../../components/Select";
+import { buildModelOptions } from "../../../lib/models";
 import type { StepDraft } from "./model";
 import { contractFields } from "./model";
 
@@ -34,10 +35,13 @@ export function thoughtOptions(metadata: MetadataEnvelope | null, provider: stri
 }
 
 /** 步骤级 Model 下拉选项（Issue #79）：当前 provider 的 models 清单（metadata §6），
- *  值 = 条目 id（与发布参数的 model 值同形态）；当前值不在清单里时并入选项。 */
+ *  值 = 条目 id（与发布参数的 model 值同形态）。
+ *  2026-11-09 Issue #88：显示与输入框 MODELS 统一口径——改走共享 buildModelOptions
+ *  （label = 友好模型名，账户重名条目按模型分组，套餐注记见 hint）；
+ *  当前值不在清单里时并入选项（模板可引用未采集的模型，保存交给服务端校验）。 */
 export function modelOptions(metadata: MetadataEnvelope | null, provider: string | undefined, current: string | null | undefined): SelectOption[] {
   const entry = (metadata?.providers ?? []).find((item) => item.provider === provider);
-  const options: SelectOption[] = (entry?.models ?? []).map((model) => ({ value: model.id, label: model.id }));
+  const options: SelectOption[] = buildModelOptions(entry?.models ?? []);
   if (current !== undefined && current !== null && current !== "" && !options.some((option) => option.value === current)) {
     options.unshift({ value: current, label: current });
   }

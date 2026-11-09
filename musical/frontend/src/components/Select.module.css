@@ -49,6 +49,10 @@
      选中后字段盒收缩到内容宽，浮层不再跟着挤没（Issue #29） */
   min-width: 100%;
   width: max-content;
+  /* 长内容（如模板引用的未采集模型原始 id）不把面板无限撑宽到视口外：
+     超上限时条目文字走 itemLabel 的省略号截断，悬停有 title 提示（Issue #88）。
+     上限取值与 Modal 面板同一口径（calc(100vw - 48px)） */
+  max-width: calc(100vw - 48px);
   z-index: 30;
   margin-top: 4px;
   background: var(--bg-elevated);
