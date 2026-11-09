@@ -262,26 +262,37 @@ turn 收尾后的形态：
 ```json
 {
   "kind": "question",
-  "title": "Tool AskUserQuestion requires user interaction",
+  "title": "第一问小标题",
   "description": "第一问正文\n\n第二问正文",
   "options": ["第一问选项A", "第一问选项B", "第二问选项A", "第二问选项B"],
   "questions": [
-    {"header": "第一问小标题", "question": "第一问正文", "options": ["第一问选项A", "第一问选项B"]},
-    {"header": "第二问小标题", "question": "第二问正文", "options": ["第二问选项A", "第二问选项B"]}
+    {
+      "header": "第一问小标题",
+      "question": "第一问正文",
+      "options": ["第一问选项A", "第一问选项B"],
+      "option_details": [{"label": "第一问选项A", "description": "选项说明（Issue #102，有说明的选项才带）"}]
+    },
+    {"header": "第二问小标题", "question": "第二问正文", "options": ["第二问选项A", "第二问选项B"], "multiSelect": true}
   ]
 }
 ```
 
-注意 `questions` 非空不等于多问题：zcode 单问题请求也带恰好 1 条 `questions`
-（如 ExitPlanMode 只发一个 Approve 选项时），此时仍按单问题用 choice 应答
-（2026-11-06 增补）。「多问题」的判定门槛是 `questions` 数量 ≥ 2。
+逐问条目的可选键（2026-11-10 增补，Issue #102）：`multiSelect`（true 时该问
+可多选，应答的 `choice` 给数组）、`option_details`（`{label, description}`
+选项说明，只含有说明的选项）。zcode 的协议提示语不再进 `title`（baton 侧
+改用第一问 header，Issue #102）。
+
+注意 `questions` 非空不等于多问题：zcode 单问题请求与 ACP 单问题表单也带
+恰好 1 条 `questions`（如 ExitPlanMode 只发一个 Approve 选项时），此时仍按
+单问题用 choice 应答（2026-11-06 增补）。「多问题」的判定门槛是 `questions`
+数量 ≥ 2。
 
 提交应答走同一个 `POST …/human-input` 端点，按等待类型分流：
 
 | 等待类型 | 请求体 | 校验 | 成功响应 |
 | --- | --- | --- | --- |
 | `declared`（模板声明的人工步骤） | `{"text", "verdict"?}` | text 必填非空；声明契约时 verdict 必填且在枚举内；未声明契约时不允许 verdict | 202 `{"job_id", "status": "completed"}` |
-| `agent_question`（agent 提问） | `{"choice", "text"?}`、多问题时 `{"answers": [...]}` 或 `{"decline": true}` | 回答形态：单问题用 choice（必填非空且属于该请求的 `options`）+ 可选 text；多问题（`questions` 数量 ≥ 2；zcode 单问题也带 1 条 `questions`，仍按单问题 choice 应答）用 answers（每问一个选项，数量与 questions 一致、各问属于该问自己的选项；拒绝单选 choice 形态——zcode 对多问题请求不认裸 answer，choice 送到底 turn 直接失败；与整体 text 互斥）；拒绝形态：decline 必须是布尔真值、与 choice / text / answers 互斥（拒绝形态没有自由文本字段，备注送不到 agent），且只允许提问类请求（`kind=question`，授权类请求靠选项里的 deny 项拒绝）、只允许 `agent_question` 等待 | 202 `{"job_id", "status": "running"}` |
+| `agent_question`（agent 提问） | `{"choice", "text"?}`、多问题时 `{"answers": [...]}` 或 `{"decline": true}` | 回答形态：单问题用 choice（必填非空且属于该请求的 `options`）+ 可选 text；多问题（`questions` 数量 ≥ 2；单问题也带 1 条 `questions`，仍按单问题 choice 应答）用 answers（**逐问对象数组** `{choice, text}`，2026-11-10 修订，Issue #102——每问 choice 属于该问自己的选项（multiSelect 问题给字符串数组）、text 为该问自由输入或补充，每问至少给一项；旧纯字符串形态按该问只选一项归一；数量与 questions 一致；拒绝单选 choice 形态——zcode 对多问题请求不认裸 answer，choice 送到底 turn 直接失败；与整体 text 互斥）；拒绝形态：decline 必须是布尔真值、与 choice / text / answers 互斥（decline 的语义是「用户拒绝做选择，请用推荐答案继续」——baton 合成固定文本应答，Issue #102），且只允许提问类请求（`kind=question`，授权类请求靠选项里的 deny 项拒绝）、只允许 `agent_question` 等待 | 202 `{"job_id", "status": "running"}` |
 
 - 校验不通过 → 400；该 turn 没有等待中的人工确认（或这次等待已被处理）→
   409 `not_waiting`；
@@ -298,11 +309,13 @@ turn 收尾后的形态：
   （落库为 origin=human，见 §4.2 消息条目）。不做契约校验、不参与转移
   判定（`verdict` 在这条路径上不参与）；job 回到 `running`，要等 agent
   自己收尾（`turn_finished`）才算完成；
-- `agent_question` 的拒绝（`{"decline": true}`，2026-11-05 增补）：决定以
-  `action=decline` 透传给 baton，按协议文档 §7.1.3 的拒绝形态应答 agent——
-  这是「选项给不出拒绝出路」时的唯一拒绝通路（如 zcode 对 ExitPlanMode
-  只发一个 `Approve` 选项）。拒绝后 agent 继续按自己的路径走（计划被拒
-  接着改），job 同样回 `running`；重复 / 迟到提交同 409；
+- `agent_question` 的拒绝（`{"decline": true}`，2026-11-05 增补；2026-11-10
+  语义修订，Issue #102）：决定以 `action=decline` 透传给 baton，baton 把它
+  合成成固定文本应答「用户拒绝做选择，请使用推荐答案」再走 answer 的送达
+  路径（直达 / 接续）——decline 的语义是「用户拒绝做选择，请用推荐答案
+  继续」，不是取消提问（提问面板的 DECLINE 按钮承载；提问跑偏要终止整轮
+  用取消接口，见下）。拒绝后 agent 继续按自己的路径走，job 同样回
+  `running`；重复 / 迟到提交同 409；
 - 等待期间：会话被占用（发起新 turn 返回 409）；步骤级 `timeout_seconds` 到点
   → 终止进程、job 结束；turn 级模板超时照常生效 → failed(turn_timeout)；
   取消接口照常；
@@ -507,7 +520,7 @@ agent / thought / model）自动恢复成上次创建会话时选用的值，不
 | `GET /api/sessions/{sid}/turns` | 会话的 turn 列表（分页，创建时间倒序） |
 | `GET /api/sessions/{sid}/turns/{tid}` | turn 详情：status / stop_reason / exit_code / **agent** / **thought_level**（发布时指定的推理力度档位，NULL = 未指定）/ **model**（解析后的模型，单一 turn；编排 turn 恒 NULL——模型选择由各步骤的 `model` 配置承载，步骤级取值见 jobs 的 `model`，Issue #21 / #79）/ created_at / started_at / finished_at / duration_ms / usage / error_code / error_message / baton_instance / baton_version / agent_session_id / prompt_summary / open_tool_calls / wait_kind / waiting_request（等待中才有值，见 §4.2f） |
 | `POST /api/sessions/{sid}/turns/{tid}/cancel` | 取消在途 turn → 202 `{"turn_id","cancel_via":"command"\|"sigterm"}`；终态 → 409 `turn_not_cancellable`。T3 多播：对该 turn 的全部在途上下文逐个处理——有活动 baton 连接走 `cancel_turn` 命令，无连接向进程发 SIGTERM（协议声明二者等价）；并行轮的多个在途分支一并终止。取消后带升级阶梯：只要回合还有存活的 baton 进程，先给 1 秒窗口等终态，未到则补发 SIGTERM 再等 1 秒，仍未收尾就 SIGKILL（进程被强杀后退出对账落 incomplete 终态）——取消命令与 SIGTERM 都可能被 agent 无声忽略（如 zcode 长回合对 session/stop 不生效），阶梯保证回合一定收尾；`cancel_via` 仍按最初手段上报，升级记录在服务端日志 |
-| `POST /api/sessions/{sid}/turns/{tid}/human-input` | 人工应答提交（C5 §4.2d / pause §4.2f）→ 按等待类型分流：`declared` 返回 202 `{"job_id","status":"completed"}`，body `{"text": "<意见全文>", "verdict": "<结论>"}`；`agent_question` 返回 202 `{"job_id","status":"running"}`，body `{"choice": "<选项>", "text": "<可选补充>"}`、多问题形态 body `{"answers": ["<每问一个选项>", …]}`（2026-11-05 增补：`waiting_request.questions` 数量 ≥ 2 时逐问作答，顺序与 questions 一致、每问必答且属于该问自己的选项；zcode 单问题也带 1 条 `questions`，仍按单问题 choice 应答——2026-11-06 修正；多问题请求拒绝单选 `choice` 形态——400，zcode 对多问题请求不认裸 answer，choice 送到底 turn 直接失败；answers 与整体 `text` 互斥——400）或拒绝形态 `{"decline": true}`（2026-11-05 增补，只允许提问类请求；决定以 action=decline 透传，按 baton 协议 §7.1.3 的拒绝形态应答 agent，choice / text / answers 恒空、与三者互斥）。校验：四个字段（choice / text / answers / decline）都没有 → 400；`declared` 路径 `text` 必填非空（400），声明 marker 契约的步骤 `verdict` 必填且 ∈ 枚举（400），未声明契约不允许 verdict（400）；`agent_question` 路径选项应答要求 `choice` 非空且属于该请求的选项（400）；自由文本应答（`choice` 空、`text` 非空）仅 kind=question 放行、原样下发 baton 分流送达（2026-11-08 增补，Issue #69；多问题请求与授权类仍 400）；无等待中的人工确认（重复 / 迟到提交）→ 409 `not_waiting`；turn 归属不符 → 404。`declared` 路径提交成功：text 全文物化为归因于 human job 的消息（role=user / origin=human），契约值直接取 verdict，引擎从该 job 接续推进（含进程重启后的 resume 路径）；`agent_question` 路径提交成功：答案透传给正在等待的 agent，job 回到 running，不物化消息 |
+| `POST /api/sessions/{sid}/turns/{tid}/human-input` | 人工应答提交（C5 §4.2d / pause §4.2f）→ 按等待类型分流：`declared` 返回 202 `{"job_id","status":"completed"}`，body `{"text": "<意见全文>", "verdict": "<结论>"}`；`agent_question` 返回 202 `{"job_id","status":"running"}`，body `{"choice": "<选项>", "text": "<可选补充>"}`、多问题形态 body `{"answers": [{"choice": "<该问选项>", "text": "<该问自由输入或补充>"}, …]}`（2026-11-05 增补；2026-11-10 修订为逐问对象，Issue #102：`waiting_request.questions` 数量 ≥ 2 时逐问作答，顺序与 questions 一致、每问 `choice` 属于该问自己的选项（multiSelect 问题给数组）且与 `text` 至少给一项，旧纯字符串形态按只选一项归一；单问题也带 1 条 `questions`，仍按单问题 choice 应答——2026-11-06 修正；多问题请求拒绝单选 `choice` 形态——400，zcode 对多问题请求不认裸 answer，choice 送到底 turn 直接失败；answers 与整体 `text` 互斥——400）或拒绝形态 `{"decline": true}`（2026-11-05 增补，只允许提问类请求；语义为「用户拒绝做选择，请用推荐答案继续」——2026-11-10 修订，Issue #102：决定以 action=decline 透传，baton 合成固定文本应答（协议 §7.1.3），choice / text / answers 恒空、与三者互斥）。校验：四个字段（choice / text / answers / decline）都没有 → 400；`declared` 路径 `text` 必填非空（400），声明 marker 契约的步骤 `verdict` 必填且 ∈ 枚举（400），未声明契约不允许 verdict（400）；`agent_question` 路径选项应答要求 `choice` 非空且属于该请求的选项（400）；自由文本应答（`choice` 空、`text` 非空）仅 kind=question 放行、原样下发 baton 分流送达（2026-11-08 增补，Issue #69；多问题请求与授权类仍 400）；无等待中的人工确认（重复 / 迟到提交）→ 409 `not_waiting`；turn 归属不符 → 404。`declared` 路径提交成功：text 全文物化为归因于 human job 的消息（role=user / origin=human），契约值直接取 verdict，引擎从该 job 接续推进（含进程重启后的 resume 路径）；`agent_question` 路径提交成功：答案透传给正在等待的 agent，job 回到 running，不物化消息 |
 | `GET /api/sessions/{sid}/turns/{tid}/messages` | turn 历史（归一化消息，分页） |
 | `GET /api/sessions/{sid}/turns/{tid}/jobs/{job_id}[?include=prompt_history]` | job 详情（条目形态见 §4.2c）；**`?include=prompt_history` 才含 prompt_history**（纠正提示历史，W10），默认不含 |
 | `GET /api/sessions/{sid}/turns/{tid}/events?after_seq=&limit=` | 原始事件顺序翻页（排障 / 客户端补洞，以及进行中 turn 的断线重放）。条目 = `{seq, event_id, turn_id, session_id, event, ts, job_id, step_id, payload}`；**`step_id` 为事件所属 step（按 job 归属推导，NULL = turn 级事件）**。事件类型：baton 上报的 `session_started` / `message_chunk` / `message` / `message_end` / `tool_call` / `plan` / `usage` / `notice` / `human_request` / `session_title`（provider 侧会话标题，`{title, source, previous_title}`；服务端只在标题实际变更时应用并发 §7 的专用帧）/ `turn_finished` / `error`，加 podium 自生的 **`user_input`**（发布时写入，turn 的第一条事件，payload.data = `{text, blocks}`）与 **`final_response`**（终态写入时追加，completed 且回复非空才有，payload.data = `{text, status, stop_reason}`）。**工具调用没有独立端点**（2026-11-03 事件模型定稿）：事件是原子记录，客户端重放 `tool_call` 事件（payload.data 含完整快照与 raw）即可重建；**终态 turn 的记录装载不走这条接口**——见下面的 snapshot 端点（2026-11-04） |

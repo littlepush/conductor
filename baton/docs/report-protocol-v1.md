@@ -5,7 +5,7 @@
 | 协议版本 | 1（`protocol` 字段恒为 1） |
 | 状态 | **已冻结**（P6 定稿；baton 侧实现与本文件一一对应，server 侧按本文件实现）；2026-11-05 按「多问题请求被合并呈现且答案丢失」真实故障（会话 cs_01m6nhe07：zcode 一次 `interaction/requestUserInput` 带两个问题，归一时并成单问题，用户答了之后 zcode 丢弃 `content.answer`、AskUserQuestion 以 requires user answers 失败）的修复结论增补：§5.2 `human_request` 事件 data 增可选 `questions[]`（逐问条目）、§3 `human_request_resolve` 增可选 `answers`（逐问答案）、§7.1.2 / §7.1.3 补 zcode 多问题的归一与应答形态（`content.answers` 按问题正文映射），协议版本不变（只加键不删键，旧消费方按单问题退化呈现照常工作）；2026-11-05 按 zcode 子代理归属实测增补：§5.1 envelope `subagent` 字段与 §5.3 保证 9 写明 zcode 通道的归属来源（tool.updated 载荷的 `source="subagent"` / `agentId` 信号 + 生命周期帧登记标签，子代理文本流不转发），协议版本不变；2026-11-05 按「无法拒绝人工请求」真实故障（会话 cs_01m6nf733hj5h2gq44k23rfb73：zcode 对 ExitPlanMode 只发一个 `Approve` 选项，拒绝通路全链路缺失）的修复结论增补：§3 `human_request_resolve` 的 `action` 增取值 `decline`、§7.1.3 增拒绝形态表、§7.1.6 增「decline 不登记复用」，协议版本不变；2026-11-04 按 2026-11-04 长 turn 暂存溢出真实故障（会话 cs_01m6h09qgykqemk65a77amfmvk 的 turn 累计 9999 帧触及上限被放弃）的修复结论增补：§3 命令表新增 `ack` 写确认命令、`attach_ack` 增可选键 `last_event_id`、§6 由三机制扩为四机制（写确认 + 断线最小重叠补发取代全量暂存整体重发），协议版本不变；2026-10-21 按 P0 实测结论增补 §7.1（各 provider 人工请求的触发方法集合、载荷归一与应答形态、应答 agent 的专用错误码）；同日按 P1 实现增补 §3 命令表（`human_request_resolve`）与 §5.2 事件表（`human_request`，移除 `permission_request` 占位条目），协议版本不变；同日按 opencode 提问问题的排查结论修正 §7.1（opencode 的提问类方法改为 `elicitation/create`，并给 opencode 的结论补上版本号），协议版本不变；2026-10-22 按真机复测结论更正 §7.1（zcode 授权类改成真机触发并写明触发条件；opencode v2.1.2 的提问类错误码反应补上实测结论），协议版本不变；2026-10-22 按 kimi 2.1.1 复测结论增补：`human_request` 事件增 `tool_call_id` 字段（§5.2）、新增 §7.1.6（同一底层请求重复上报时的去重与决定复用）、§7.1.1 与 §7.1.2 补上 kimi 的两条提问路径与表单形态差异，协议版本不变；2026-10-22 按审阅意见把 §7.1.6 与设计决定 D-6 对齐（去重键写法与规则编号两处一致，补上 D-6 编号与决策记录出处），协议版本不变；2026-10-26 按 turn 用量真机实测结论给 §5.2 `turn_finished.usage` 加键（`input_tokens` / `output_tokens` 可选键，只加不删，向后兼容），协议版本不变；2026-11-03 按 Issue #51 的实施结论增补：§7.1.6 给没有 `tool_call_id` 的请求补文本替代键去重（zcode 被拒后重试同一问题不再被问第二次）、`human_request` 事件的 envelope `subagent` 字段可带子代理归属（能翻译出信号才带，其余如实 null），协议版本不变 |
 | 权威性 | 本文件是 baton ↔ server 交互的唯一权威规范；与设计文档冲突时以本文件 + 代码为准 |
-| 最后更新 | 2026-11-09（zcode 模式切换审批自动拒绝：§3 `human_request_resolve` 不变、无新命令新事件；新增 §7.1.1 例外——baton 启动参数 `--decline-mode-switch`（默认开启，仅 zcode 生效，其他 provider 忽略）命中 `interaction/requestUserInput` 的 ExitPlanMode 固定文案 prompt（`Tool ExitPlanMode requires user interaction`，真机实测于 zcode 3.15.x / 3.17.x）时，在挂起之前直接按 §7.1.3 拒绝形态应答（`{"action": "decline"}`），不生成 request_id、不上报 `human_request` 事件，与 opencode「提问授权自动放行」并列为例外；轨迹为 baton 日志 + `notice` 事件（§5.2 既有类型）；AskUserQuestion 真实提问与授权类不命中照常上报；`=false` 恢复人工审批；§7.1.5 补 probe 下同样生效。协议仍为 1，只增行为说明不改键形）。2026-11-08（Issue #71 ACP 多问题表单：§7.1.2 的 kimi / opencode 表单归一从只取第一问改为保留全部问题，多问题使用既有 `questions[]` 上报；§7.1.3 补逐问答案按 `q0`、`q1` 等原字段名写回的规则，答案数量不符或跨问选项以 `-32602` 回绝；多问题表单的整体自由文本改走 §7.1.7 接续，不再只填第一问。协议仍为 1，沿用既有键形）。2026-11-08（Issue #69 自由文本应答：① §3 `human_request_resolve` 的 `action=answer` 增自由文本形态——`choice` 为空、`text` 必填非空，仅提问类放行（授权类双层校验拒绝）；② §7.1.3 增分流表——zcode 单问题与带 `_custom` 的 opencode 表单直达（后者 server 无须先选中自由填写选项）、kimi 两条提问路径走接续、授权类 `-32602` 回绝；自由文本决定不登记 §7.1.6 复用；③ 新增 §7.1.7「自由文本应答的接续」——拒绝应答 → 轮边界不上报 → role=user 接续原文上报 → 同连接补发 prompt → 合并一个 turn_finished（token 类 usage 逐轮相加、used/size/cost 取末轮），含重问防护（窗口内自动拒绝上限 2 次、不上报）与失败/取消语义；④ §5.2 `turn_finished` 补多 ACP 轮合并说明、`message_chunk` 增可选键 `human_input` 并补 role=user 接续产生点（server 据此标 origin=human，prompt 回显的 origin=agent 抑制契约不变）。协议仍为 1，只加键不删键）。2026-11-07（Issue #66 人工提问等待语义：① §5.2 新增 `human_request_closed` 事件（request_id / reason=agent_self_resolved）——agent 对提问类反向请求有内置计时器、到点自动作答并继续执行（轮次中途形态，§7.1.5 增补对应识别与上报规则），baton 关闭挂起请求并上报本事件，server 撤掉等待态、界面显示「agent 已自行继续」，迟到提交按 409 回绝；② §7.1.1 zcode 行增补运行偏好开关——zcode 3.17.x 的提问内置 300 秒定时器由 CLI 向客户端请求的运行偏好键 `askUserQuestionAutoResolutionEnabled` 控制（缺省 true），baton 对已验证版本线显式返回 false 关闭定时器，未验证版本不带该键（应答 schema 严格模式）。协议仍为 1，只加事件不改既有键形）。2026-11-06（kimi 占位标题过滤：§5.2 `session_title` 的 ACP `session_info_update` 路径对 kimi 不再原样翻译——推送先经本地 state.json 复核（providers/kimi_title.py 同一实现，acp/normalizer 调用），只放行 generated / custom，占位与读不到 state 的跳过。动因：kimi 建会话时把完整 prompt 写为 replaceable 占位并即推，翻译出 source=null 的事件会绕过 server 对 first_input / default 的占位忽略，用整段 prompt 盖掉 50 字截断派生标题（2026-11-06 真机实证）。协议仍为 1，只改行为说明不改键形）。2026-11-06（token 五分类互斥口径：§5.2 `turn_finished.usage` 增可选键 `cache_write_tokens` / `reasoning_output_tokens`，五类互斥（总量 = input + output + cache_read + cache_write + reasoning_output，与 kimi-builders/usage 本地快照 v1 同口径）——zcode 的 `outputTokens` 实测含 `reasoningTokens`，上报前先减掉，`cacheWriteTokens` 同日映射入键；opencode 的 `thoughtTokens` 与 `outputTokens` 不相交，直接映射；kimi 本地遥测 `input_tokens` 改为纯 `inputOther`，`inputCacheCreation` 单独出 `cache_write_tokens`。协议仍为 1，只加键不删键）。2026-11-06（token 口径统一：§5.2 `turn_finished.usage` 增可选键 `cache_read_tokens`，并统一 `input_tokens` 含义为「不含缓存读取的输入」——zcode 的 `inputTokens` 实测含 `cacheReadTokens`，上报前先减掉；opencode 映射此前丢弃的 `cachedReadTokens`；kimi 本地遥测同路补 `inputCacheRead`。协议仍为 1，只加键不删键）。2026-11-06（kimi 标题读回兜底：§5.2 `session_title` 的产生点补 kimi 第③条——resume / load 建连时从本地 state.json 读回（catalog `title_read="kimi-state"`，providers/kimi_title.py）；同时按真机核实更正 ACP 结论——kimi 2.4.1 的 session_info_update 推送存在但无头模式无生成触发点、会话锁独占使推送收不到，opencode 2.1.2 只把它当 compaction 私有载体（不带 title）。协议仍为 1，只改说明不改键形）。2026-11-06（会话标题动态更新：§5.2 新增 `session_title` 事件（title / source / previous_title，非 turn 级）；两个产生点——zcode `session.titleUpdated` 推送全量翻译（载荷真机核实于 zcode CLI 3.15.3 包体 schema：title / previousTitle / source:default|first_input|generated|custom / messageID?）与 resume 建连时从 `session/read` 读现值补报（只发 generated / custom，兜底晚于进程退出异步生成的标题）；ACP `session_info_update`（UNSTABLE RFD，无能力门控）移出未建模忽略清单、同译此事件，opencode / kimi 现有版本未实测到发送。协议仍为 1，只加事件不删键）。2026-11-05（多问题人工请求：§5.2 human_request 增可选 questions[]（zcode 一次请求多问时逐问保留，旧单问题字段照常填充供老消费方退化呈现）、§3 human_request_resolve 增可选 answers（逐问选项，顺序与 questions 一致）、§7.1.2 zcode 行与 §7.1.3 增多问题应答形态 content.answers={问题原文: 选中选项}。协议仍为 1，只加键不删键）。zcode 子代理归属：§5.1 / §5.3 写明 zcode 通道的 envelope.subagent 来源——子代理工具帧（tool.updated，callId 改写为 `tool_subagent_<agentId>_<childToolCallId>`）的 `source="subagent"` / `agentId` 信号由翻译层归并进 `_meta`（键 `zcode/child-agent`），ZcodePatch 读标签；生命周期帧（映射成通用 session.updated）先到、登记「agentId → 标签」（description → agentType → agentId 前缀）。协议仍为 1，只写明既有字段的新来源，键形不变）。「无法拒绝人工请求」故障修复：`human_request_resolve` 的 `action` 增取值 `decline`（不给答案，按 §7.1.3 拒绝形态表应答 agent；zcode `interaction/requestPermission` 不支持，`-32602` 回绝）；§7.1.6 增「decline 不登记复用」——拒绝后同文本请求重新问用户，防 ExitPlanMode 改稿重提被自动拒绝。协议仍为 1，版本规则不变）。2026-11-05（Issue #63：kimi 的 input_tokens / output_tokens 改由本地遥测 wire.jsonl 增量补齐（ACP 通道不提供，2.4.1 直连复测确认；usage_update 两种声明形态下都发送、只含 used / size 不再带 cost 键）。键形不变、只改 kimi 的数据来源说明，§5.2 kimi 条目整条更新。协议仍为 1，版本规则不变）。2026-11-04（写确认应答落地：§3 新增 `ack` 命令、`attach_ack` 增可选键 `last_event_id`、§6 三机制扩为四机制——写确认与断线最小重叠补发取代全量暂存整体重发；暂存语义从"本 turn 全部帧留到结束"改为"只保留未确认帧"。协议仍为 1，只加键不删键）。2026-11-03（Issue #51 阶段 E：§7.1.6 增补未决期间的重试规则——同键请求还在等决定时重发同一问题不再重复上报，两条请求共用同一个未决挂起，server 只记一次提问次数；协议仍为 1）。2026-11-03（Issue #51 阶段 C：§7.1.6 增补无 `tool_call_id` 请求的文本替代键去重、`human_request` 事件 envelope `subagent` 可带子代理归属；协议仍为 1）。2026-10-26（T7 审阅收尾：§5.2 键形说明补「时序边界」一条——晚于 prompt 应答 / turn 终态事件到达的 `usage_update` 不计入 `turn_finished.usage`，实现行为升级为协议承诺）。协议仍为 1，版本规则不变。2026-10-26（按 turn 用量真机实测结论给 §5.2 `turn_finished.usage` 加键：键形扩为 `{"input_tokens"?, "output_tokens"?, "used"?, "size"?, "cost"?}`，只加键不删键、旧消费方不受影响；数据来源按 provider 实测接入——ACP 类取 `session/prompt` 应答 usage 的 inputTokens / outputTokens，zcode 取 `turn.completed` 的 usage，kimi 2.1.1 不提供 input/output 与 cost（如实缺键，used / size 视会话协商），exec 模式恒 null；逐版本实测记录见 providers.md）。协议仍为 1，版本规则不变。2026-10-22（按审阅意见把 §7.1.6 与设计决定 D-6 对齐：去重键写法与规则编号两处一致——键一律写作 `(session_id, tool_call_id)`、命中规则三条的写法与代码一致，并写明 D-6 编号与决策记录出处）。协议仍为 1，版本规则不变。2026-10-22（按 kimi 2.1.1 复测结论增补：`human_request` 事件增 `tool_call_id` 字段（§5.2）、新增 §7.1.6「同一底层请求被重复上报时的处理」——kimi 被拒后退回老路时同一个问题只上报一次、不再问用户；§7.1.1 补上 kimi 的两条提问路径（取决于客户端能力声明）、§7.1.2 补上 kimi 的表单形态差异（没有自由填写字段、required 非空、字段没有 description、正文取 params.message）。协议仍为 1，版本规则不变。同日按真机复测结论更正 §7.1.1 / §7.1.2 / §7.1.3 / §7.1.4：zcode 授权类 `interaction/requestPermission` 从「源码推断」改成「真机触发」（zcode 3.15.3，会话执行模式 `build` / `guarded` 时触发，`yolo` 下不触发），并更正之前把 headless 自动放行范围说反的说法；opencode 提问类在 v2.1.2 上以专用错误码终止的收尾行为补上实测结论；表单字段的多选形态（`type` 是 `array`）如实记为待补。协议仍为 1，版本规则不变。2026-10-21（P1 审阅后补：§7.1.5 增「baton 侧不设内部超时」一条——超时与终止由 server 侧负责，避免 P2 / P3 的实现者误以为 baton 会自己计时；另修正测试注释里的用词。同日按 opencode 提问问题的排查结论修正 §7.1.1 / §7.1.2 / §7.1.3 / §7.1.4：opencode 的提问类请求改走 `elicitation/create`，所有 opencode 结论补上版本号。协议仍为 1，版本规则不变） |
+| 最后更新 | 2026-11-10（Issue #102 ask question 链路重做，一次性修订五处：① §3 `human_request_resolve` 的 `answers` 从逐问选项文字列表改为**逐问对象数组** `{choice, text}`——每问选项（多选问题 choice 为字符串数组）+ 该问自由输入，至少给一项，baton 宽容解析旧纯字符串形态；`action=decline` 语义改为「用户拒绝做选择，请用推荐答案继续」，baton 合成固定文本应答 DECLINE_TEXT 走 answer 送达路径，不再使用 provider 原生拒绝形态；② §5.2 `human_request` 的 `questions[]` 逐问增可选 `multiSelect` 与 `option_details`（选项说明），单问题（zcode 与 ACP 表单）也带恰好 1 条；③ §7.1.2 归一表：zcode 协议提示语不再当标题（取第一问 header）、kimi 老路 reject_once 选项（Skip）过滤、opencode `_custom` 不再追加为 "(other)" 伪选项；④ §7.1.3：逐问 {choice, text} 的应答形态（zcode 多选为数组、ACP 逐问自由文本写 `_custom` 字段、kimi 无字段整体转接续）、decline 合成文本应答、原生拒绝形态降级为内部基础件；⑤ §7.1.6 去重与决定复用**整体删除**（触发场景不出现，Issue #102 决策记录），重复请求照常各自上报，`tool_call_id` 不再参与去重。协议仍为 1：`answers` 元素形态变化与 decline 语义变化按修订记录承载（baton 与 podium 同仓同发，无跨版本消费方）。）。2026-11-09（zcode 模式切换审批自动拒绝：§3 `human_request_resolve` 不变、无新命令新事件；新增 §7.1.1 例外——baton 启动参数 `--decline-mode-switch`（默认开启，仅 zcode 生效，其他 provider 忽略）命中 `interaction/requestUserInput` 的 ExitPlanMode 固定文案 prompt（`Tool ExitPlanMode requires user interaction`，真机实测于 zcode 3.15.x / 3.17.x）时，在挂起之前直接按 §7.1.3 拒绝形态应答（`{"action": "decline"}`），不生成 request_id、不上报 `human_request` 事件，与 opencode「提问授权自动放行」并列为例外；轨迹为 baton 日志 + `notice` 事件（§5.2 既有类型）；AskUserQuestion 真实提问与授权类不命中照常上报；`=false` 恢复人工审批；§7.1.5 补 probe 下同样生效。协议仍为 1，只增行为说明不改键形）。2026-11-08（Issue #71 ACP 多问题表单：§7.1.2 的 kimi / opencode 表单归一从只取第一问改为保留全部问题，多问题使用既有 `questions[]` 上报；§7.1.3 补逐问答案按 `q0`、`q1` 等原字段名写回的规则，答案数量不符或跨问选项以 `-32602` 回绝；多问题表单的整体自由文本改走 §7.1.7 接续，不再只填第一问。协议仍为 1，沿用既有键形）。2026-11-08（Issue #69 自由文本应答：① §3 `human_request_resolve` 的 `action=answer` 增自由文本形态——`choice` 为空、`text` 必填非空，仅提问类放行（授权类双层校验拒绝）；② §7.1.3 增分流表——zcode 单问题与带 `_custom` 的 opencode 表单直达（后者 server 无须先选中自由填写选项）、kimi 两条提问路径走接续、授权类 `-32602` 回绝；自由文本决定不登记 §7.1.6 复用；③ 新增 §7.1.7「自由文本应答的接续」——拒绝应答 → 轮边界不上报 → role=user 接续原文上报 → 同连接补发 prompt → 合并一个 turn_finished（token 类 usage 逐轮相加、used/size/cost 取末轮），含重问防护（窗口内自动拒绝上限 2 次、不上报）与失败/取消语义；④ §5.2 `turn_finished` 补多 ACP 轮合并说明、`message_chunk` 增可选键 `human_input` 并补 role=user 接续产生点（server 据此标 origin=human，prompt 回显的 origin=agent 抑制契约不变）。协议仍为 1，只加键不删键）。2026-11-07（Issue #66 人工提问等待语义：① §5.2 新增 `human_request_closed` 事件（request_id / reason=agent_self_resolved）——agent 对提问类反向请求有内置计时器、到点自动作答并继续执行（轮次中途形态，§7.1.5 增补对应识别与上报规则），baton 关闭挂起请求并上报本事件，server 撤掉等待态、界面显示「agent 已自行继续」，迟到提交按 409 回绝；② §7.1.1 zcode 行增补运行偏好开关——zcode 3.17.x 的提问内置 300 秒定时器由 CLI 向客户端请求的运行偏好键 `askUserQuestionAutoResolutionEnabled` 控制（缺省 true），baton 对已验证版本线显式返回 false 关闭定时器，未验证版本不带该键（应答 schema 严格模式）。协议仍为 1，只加事件不改既有键形）。2026-11-06（kimi 占位标题过滤：§5.2 `session_title` 的 ACP `session_info_update` 路径对 kimi 不再原样翻译——推送先经本地 state.json 复核（providers/kimi_title.py 同一实现，acp/normalizer 调用），只放行 generated / custom，占位与读不到 state 的跳过。动因：kimi 建会话时把完整 prompt 写为 replaceable 占位并即推，翻译出 source=null 的事件会绕过 server 对 first_input / default 的占位忽略，用整段 prompt 盖掉 50 字截断派生标题（2026-11-06 真机实证）。协议仍为 1，只改行为说明不改键形）。2026-11-06（token 五分类互斥口径：§5.2 `turn_finished.usage` 增可选键 `cache_write_tokens` / `reasoning_output_tokens`，五类互斥（总量 = input + output + cache_read + cache_write + reasoning_output，与 kimi-builders/usage 本地快照 v1 同口径）——zcode 的 `outputTokens` 实测含 `reasoningTokens`，上报前先减掉，`cacheWriteTokens` 同日映射入键；opencode 的 `thoughtTokens` 与 `outputTokens` 不相交，直接映射；kimi 本地遥测 `input_tokens` 改为纯 `inputOther`，`inputCacheCreation` 单独出 `cache_write_tokens`。协议仍为 1，只加键不删键）。2026-11-06（token 口径统一：§5.2 `turn_finished.usage` 增可选键 `cache_read_tokens`，并统一 `input_tokens` 含义为「不含缓存读取的输入」——zcode 的 `inputTokens` 实测含 `cacheReadTokens`，上报前先减掉；opencode 映射此前丢弃的 `cachedReadTokens`；kimi 本地遥测同路补 `inputCacheRead`。协议仍为 1，只加键不删键）。2026-11-06（kimi 标题读回兜底：§5.2 `session_title` 的产生点补 kimi 第③条——resume / load 建连时从本地 state.json 读回（catalog `title_read="kimi-state"`，providers/kimi_title.py）；同时按真机核实更正 ACP 结论——kimi 2.4.1 的 session_info_update 推送存在但无头模式无生成触发点、会话锁独占使推送收不到，opencode 2.1.2 只把它当 compaction 私有载体（不带 title）。协议仍为 1，只改说明不改键形）。2026-11-06（会话标题动态更新：§5.2 新增 `session_title` 事件（title / source / previous_title，非 turn 级）；两个产生点——zcode `session.titleUpdated` 推送全量翻译（载荷真机核实于 zcode CLI 3.15.3 包体 schema：title / previousTitle / source:default|first_input|generated|custom / messageID?）与 resume 建连时从 `session/read` 读现值补报（只发 generated / custom，兜底晚于进程退出异步生成的标题）；ACP `session_info_update`（UNSTABLE RFD，无能力门控）移出未建模忽略清单、同译此事件，opencode / kimi 现有版本未实测到发送。协议仍为 1，只加事件不删键）。2026-11-05（多问题人工请求：§5.2 human_request 增可选 questions[]（zcode 一次请求多问时逐问保留，旧单问题字段照常填充供老消费方退化呈现）、§3 human_request_resolve 增可选 answers（逐问选项，顺序与 questions 一致）、§7.1.2 zcode 行与 §7.1.3 增多问题应答形态 content.answers={问题原文: 选中选项}。协议仍为 1，只加键不删键）。zcode 子代理归属：§5.1 / §5.3 写明 zcode 通道的 envelope.subagent 来源——子代理工具帧（tool.updated，callId 改写为 `tool_subagent_<agentId>_<childToolCallId>`）的 `source="subagent"` / `agentId` 信号由翻译层归并进 `_meta`（键 `zcode/child-agent`），ZcodePatch 读标签；生命周期帧（映射成通用 session.updated）先到、登记「agentId → 标签」（description → agentType → agentId 前缀）。协议仍为 1，只写明既有字段的新来源，键形不变）。「无法拒绝人工请求」故障修复：`human_request_resolve` 的 `action` 增取值 `decline`（不给答案，按 §7.1.3 拒绝形态表应答 agent；zcode `interaction/requestPermission` 不支持，`-32602` 回绝）；§7.1.6 增「decline 不登记复用」——拒绝后同文本请求重新问用户，防 ExitPlanMode 改稿重提被自动拒绝。协议仍为 1，版本规则不变）。2026-11-05（Issue #63：kimi 的 input_tokens / output_tokens 改由本地遥测 wire.jsonl 增量补齐（ACP 通道不提供，2.4.1 直连复测确认；usage_update 两种声明形态下都发送、只含 used / size 不再带 cost 键）。键形不变、只改 kimi 的数据来源说明，§5.2 kimi 条目整条更新。协议仍为 1，版本规则不变）。2026-11-04（写确认应答落地：§3 新增 `ack` 命令、`attach_ack` 增可选键 `last_event_id`、§6 三机制扩为四机制——写确认与断线最小重叠补发取代全量暂存整体重发；暂存语义从"本 turn 全部帧留到结束"改为"只保留未确认帧"。协议仍为 1，只加键不删键）。2026-11-03（Issue #51 阶段 E：§7.1.6 增补未决期间的重试规则——同键请求还在等决定时重发同一问题不再重复上报，两条请求共用同一个未决挂起，server 只记一次提问次数；协议仍为 1）。2026-11-03（Issue #51 阶段 C：§7.1.6 增补无 `tool_call_id` 请求的文本替代键去重、`human_request` 事件 envelope `subagent` 可带子代理归属；协议仍为 1）。2026-10-26（T7 审阅收尾：§5.2 键形说明补「时序边界」一条——晚于 prompt 应答 / turn 终态事件到达的 `usage_update` 不计入 `turn_finished.usage`，实现行为升级为协议承诺）。协议仍为 1，版本规则不变。2026-10-26（按 turn 用量真机实测结论给 §5.2 `turn_finished.usage` 加键：键形扩为 `{"input_tokens"?, "output_tokens"?, "used"?, "size"?, "cost"?}`，只加键不删键、旧消费方不受影响；数据来源按 provider 实测接入——ACP 类取 `session/prompt` 应答 usage 的 inputTokens / outputTokens，zcode 取 `turn.completed` 的 usage，kimi 2.1.1 不提供 input/output 与 cost（如实缺键，used / size 视会话协商），exec 模式恒 null；逐版本实测记录见 providers.md）。协议仍为 1，版本规则不变。2026-10-22（按审阅意见把 §7.1.6 与设计决定 D-6 对齐：去重键写法与规则编号两处一致——键一律写作 `(session_id, tool_call_id)`、命中规则三条的写法与代码一致，并写明 D-6 编号与决策记录出处）。协议仍为 1，版本规则不变。2026-10-22（按 kimi 2.1.1 复测结论增补：`human_request` 事件增 `tool_call_id` 字段（§5.2）、新增 §7.1.6「同一底层请求被重复上报时的处理」——kimi 被拒后退回老路时同一个问题只上报一次、不再问用户；§7.1.1 补上 kimi 的两条提问路径（取决于客户端能力声明）、§7.1.2 补上 kimi 的表单形态差异（没有自由填写字段、required 非空、字段没有 description、正文取 params.message）。协议仍为 1，版本规则不变。同日按真机复测结论更正 §7.1.1 / §7.1.2 / §7.1.3 / §7.1.4：zcode 授权类 `interaction/requestPermission` 从「源码推断」改成「真机触发」（zcode 3.15.3，会话执行模式 `build` / `guarded` 时触发，`yolo` 下不触发），并更正之前把 headless 自动放行范围说反的说法；opencode 提问类在 v2.1.2 上以专用错误码终止的收尾行为补上实测结论；表单字段的多选形态（`type` 是 `array`）如实记为待补。协议仍为 1，版本规则不变。2026-10-21（P1 审阅后补：§7.1.5 增「baton 侧不设内部超时」一条——超时与终止由 server 侧负责，避免 P2 / P3 的实现者误以为 baton 会自己计时；另修正测试注释里的用词。同日按 opencode 提问问题的排查结论修正 §7.1.1 / §7.1.2 / §7.1.3 / §7.1.4：opencode 的提问类请求改走 `elicitation/create`，所有 opencode 结论补上版本号。协议仍为 1，版本规则不变） |
 
 > 版本规则：v1 阶段完全不考虑兼容性，字段随需增删；将来大规模发布时由用户明确
 > 通知再启用版本升级（`protocol` 字段届时递增）。
@@ -88,7 +88,7 @@ podium 按 turn spawn baton 时生成一次性随机令牌（256 位熵），经
 | `ack` | `session_id`、`last_event_id`、`cmd_id` | 写确认应答（§6）：`last_event_id` 及之前的事件帧 server 已持久化保存，baton 收到即释放对应暂存帧。确认不携带即无应答语义，baton 无须回应。旧 baton 不认识该命令，会回 error（`unknown_command`，可恢复）——两端同装发布，该组合只出现在升级间隙 |
 | `prompt` | `session_id`、`prompt[]`（ContentBlock 列表）、`cmd_id` | 下发本 turn 的 prompt。**时机契约：server 收到 `session_started` 事件后下发**。每个连接只应收到一条；第二条视为协议违反 → error（`duplicate_prompt`） |
 | `cancel_turn` | `session_id`、`cmd_id` | 取消在途 turn（baton 转发 session/cancel 给 agent） |
-| `human_request_resolve` | `session_id`、`job_id`、`request_id`、`action`、`choice`、`text`、`answers`、`cmd_id` | 回答 agent 发起的人工请求（§7.1 的决定命令）。`action` 取 `terminate`（终止本轮）、`answer`（给出答案）或 `decline`（拒绝该请求，不给答案，§7.1.3 的拒绝形态）；`action=answer` 时单问题请求用 `choice`（须属于该请求的 `options`）+ 可选 `text` 补充说明，或**自由文本应答**（`choice` 为空、`text` 必填非空——2026-11-08 增补，Issue #69：提问类请求放行，授权类请求不放行（授权的应答必须是选项，server 与 baton 双层校验）；送达方式由 baton 按请求形态分流（§7.1.3 直达 / §7.1.7 接续），server 不感知），多问题请求（事件的 `questions` 非空）用 `answers`（逐问的选项文字列表，顺序与 `questions` 一致，每问必答，不支持整体 `text`）；`action=decline` 时 `choice` / `text` / `answers` 恒空（三个拒绝形态都没有自由文本字段）。2026-11-05 增补 `answers`（只加键不删键） |
+| `human_request_resolve` | `session_id`、`job_id`、`request_id`、`action`、`choice`、`text`、`answers`、`cmd_id` | 回答 agent 发起的人工请求（§7.1 的决定命令）。`action` 取 `terminate`（终止本轮）、`answer`（给出答案）或 `decline`（用户拒绝做选择——2026-11-10 语义修订，Issue #102：baton 把它**合成成固定文本应答**「用户拒绝做选择，请使用推荐答案」再走 answer 的翻译与送达路径（直达 / 接续），不再使用 provider 原生拒绝形态；拒绝语义由提问面板的 DECLINE 按钮承载，授权类仍靠选项里的 deny 项）。`action=answer` 时单问题请求用 `choice`（须属于该请求的 `options`）+ 可选 `text` 补充说明，或**自由文本应答**（`choice` 为空、`text` 必填非空——2026-11-08 增补，Issue #69：提问类请求放行，授权类请求不放行（授权的应答必须是选项，server 与 baton 双层校验）；送达方式由 baton 按请求形态分流（§7.1.3 直达 / §7.1.7 接续），server 不感知），多问题请求（事件的 `questions` 数量 ≥ 2）用 `answers`（**逐问对象数组**，2026-11-10 修订，Issue #102：每问 `{"choice": "<该问选项>", "text": "<该问自由输入或补充>"}`，顺序与 `questions` 一致，每问 `choice` 与 `text` 至少给一项——多选问题的 `choice` 是字符串数组；baton 宽容解析旧纯字符串形态为只选该项；不支持整体 `text`）；`action=decline` 时 `choice` / `text` / `answers` 恒空 |
 
 `human_request_resolve` 的字段说明：
 
@@ -200,8 +200,8 @@ baton 侧行为（§2.3）：
 | `usage` | `used`、`size`、`cost{amount,currency}` | P2 |
 | `notice` | `severity`、`title`、`description`（需客户端声明 notices 能力，baton 已声明） | P2 |
 | `session_title` | `title`、`source`（default/first_input/generated/custom；ACP 的 session_info_update 无此概念取 null）、`previous_title`（可空）。provider 侧会话标题更新，非 turn 级。产生点按 provider（2026-11-06 真机核实，详见 providers.md）：**zcode** ① turn 内 `session.titleUpdated` 推送全量翻译（载荷：title / previousTitle / source / messageID?；source=first_input 与 server 自己的截断派生重复，是否应用由 server 决定）② resume 建连时从 `session/read` 读现值补报（只发 generated / custom，防晚到的异步生成标题丢失）；**kimi** ③ resume / load 建连时从本地 state.json 读回（`title_read="kimi-state"`，只发 generated / custom——kimi 无头 ACP 模式没有标题生成触发点，标题只在两次 turn 之间被它的 TUI / 桌面端生成，会话锁独占使别的 kimi 实例的生成推送在本链路上收不到）；ACP 的 `session_info_update`（UNSTABLE RFD，`{title, updatedAt?}`，无能力门控）同译此事件——kimi 有实现（title 变化即推），其推送翻译前先按本地 state.json 复核（providers/kimi_title.py 同一实现，acp/normalizer 调用），只放行 generated / custom——kimi 建会话时把完整 prompt 写为 replaceable 占位并即推（2026-11-06 真机实证，事件 source=null），原样翻译会绕过 server 对 first_input / default 的占位忽略、用整段 prompt 盖掉 50 字截断派生标题，占位与读不到 state 的跳过；opencode 只把它当 compaction 状态私有载体（不带 title，实际不产生本事件） | 2026-11-06 |
-| `human_request` | `request_id`（baton 进程内唯一标识）、`kind`（permission / question）、`title`、`description`、`options[]`（选项文字）、`questions[]`（可选，多问题请求的逐问条目 `{header, question, options[]}`——一次请求带多个问题时各问的选项不混在一起，客户端按组呈现、逐问应答；单问题请求不带该键，`title` / `description` / `options` 的单问题语义不变，多问题时它们是逐问拼接 / 铺平的退化形态，2026-11-05 增补）、`tool_call_id`（底层请求标识：ACP 类请求带值，zcode 无此概念取 null）。**授权与提问合一**（靠 `kind` 区分）。baton 收到后**一律挂起**（不应答 agent）并上报，等 server 的 `human_request_resolve` 命令（§3）再应答。**同一底层请求重复上报时 baton 不再上报、不再问用户**（§7.1.6：带 `tool_call_id` 按标识键去重；没有 `tool_call_id` 的按文本键去重）。子代理发起的请求在 envelope 的 `subagent` 字段带归属（决策 17；只有能从请求载荷翻译出该信号的通道才有值，其余如实 null） | P1 |
-| `human_request_closed` | `request_id`（对应 `human_request` 事件的请求标识）、`reason`（固定 `agent_self_resolved`：agent 在收到决定前自行结束了该请求）。agent 对提问类反向请求有内置计时器时（轮次中途形态，§7.1.5；如 zcode 3.17.x 对 `AskUserQuestion` 的 300 秒定时器——该形态可用运行偏好开关关闭，见 §7.1.1 的 zcode 行），baton 识别到提问工具调用到达终态而对应请求仍挂起 → 关闭挂起项并上报本事件；server 据此撤掉等待态（job 回运行态、广播 job 帧），界面把该请求显示为「agent 已自行继续」，迟到的提交按 409 回绝。不登记进 §7.1.6 的决定复用（同 decline 的理由：agent 自行作答后重新问出的同文本请求应重新走正常上报） | 2026-11-07 |
+| `human_request` | `request_id`（baton 进程内唯一标识）、`kind`（permission / question）、`title`、`description`、`options[]`（选项文字）、`questions[]`（可选，逐问条目 `{header, question, options[]}`，2026-11-10 起逐问另带可选 `multiSelect`（true 时该问可多选，应答的 `choice` 是数组）与 `option_details[]`（`{label, description}` 选项说明，只含有说明的选项；Issue #102）——一次请求带多个问题时各问的选项不混在一起，客户端按组呈现、逐问应答；单问题请求 zcode 与 ACP 表单也带恰好 1 条（多问题的判定门槛是数量 ≥ 2），不带 `questions` 的消费方继续用 `title` / `description` / `options` 的单问题语义，多问题时它们是逐问拼接 / 铺平的退化形态，2026-11-05 增补）、`tool_call_id`（底层请求标识：ACP 类请求带值，zcode 无此概念取 null；仅作回指，不参与任何去重——去重已删除，见 §7.1.6）。**授权与提问合一**（靠 `kind` 区分）。baton 收到后**一律挂起**（不应答 agent）并上报，等 server 的 `human_request_resolve` 命令（§3）再应答；同一底层请求重复到达时照常生成新 `request_id` 再次上报（§7.1.6）。子代理发起的请求在 envelope 的 `subagent` 字段带归属（决策 17；只有能从请求载荷翻译出该信号的通道才有值，其余如实 null） | P1 |
+| `human_request_closed` | `request_id`（对应 `human_request` 事件的请求标识）、`reason`（固定 `agent_self_resolved`：agent 在收到决定前自行结束了该请求）。agent 对提问类反向请求有内置计时器时（轮次中途形态，§7.1.5；如 zcode 3.17.x 对 `AskUserQuestion` 的 300 秒定时器——该形态可用运行偏好开关关闭，见 §7.1.1 的 zcode 行），baton 识别到提问工具调用到达终态而对应请求仍挂起 → 关闭挂起项并上报本事件；server 据此撤掉等待态（job 回运行态、广播 job 帧），界面把该请求显示为「agent 已自行继续」，迟到的提交按 409 回绝。被关闭的请求不产生任何登记（去重与决定复用已删除，§7.1.6；agent 自行作答后重新问出的请求照常重新上报） | 2026-11-07 |
 | `turn_finished` | `stop_reason`（end_turn/max_tokens/max_turn_requests/refusal/cancelled/error）、`usage`（可空对象，键形见表后说明）、`duration_ms`、`open_tool_calls[]`。一个报告周期只上报一个 `turn_finished`：自由文本应答的接续（§7.1.7）会让本周期包含多次 ACP prompt 周期，中间的轮边界不上报，末轮时合并上报（`stop_reason` 取末轮、token 类 usage 键逐轮相加、`used` / `size` / `cost` 取末轮、`duration_ms` 贯穿计算） | P1 |
 | `session_closed` | 原因。**当前无产生点**：「收尾靠进程退出 + 退出码对账」模型取代显式关闭事件；保留类型定义 | 当前无产生点 |
 | `error` | `code`、`message`、`recoverable`（命令级失败回填 `cmd_id`；另有 `binding_query_failed` / `binding_write_failed` / `buffer_overflow` / `exec_exit_nonzero` / `agent_connection_lost` / `agent_error` / `exec_reported` / `thought_level_apply_failed` 等） | P1 |
@@ -525,10 +525,10 @@ baton 日志一行 + `notice` 事件一条（§5.2）。AskUserQuestion 的真�
 | provider / 方法 | kind | title | description | options | 依据 |
 | --- | --- | --- | --- | --- | --- |
 | ACP `session/request_permission`，授权类（opencode / kimi） | permission | `toolCall.title`（opencode 是命令串，kimi 是工具名） | `toolCall.content` 里的文本（kimi 是嵌套内容块，取内层 text；取不到时改用 `title` + `rawInput`） | `params.options[].name`（按出现顺序；选项的 `kind` 决定允许 / 拒绝语义，`optionId` 用于回选） | 真机触发（opencode v2.0.18 / kimi 2.1.1） |
-| ACP `session/request_permission`，提问类（kimi） | question | `toolCall.title`（恒为 "AskUserQuestion"） | `toolCall.content` 里的文本（问题正文，kimi 是嵌套内容块，取内层 text） | `params.options[].name`（问题选项文字，如 "继续" / "暂停" / "Skip"；`optionId` 形如 `q0_opt_0`、`q0_skip`，回选时原样带回） | 真机触发（kimi 2.1.1） |
-| ACP `elicitation/create`，提问类（opencode） | question | 单问题取该字段的 `title`；多问题取第一问的 `title`（字段名形如 `q0`、`q1`；`*_custom` 的自由填写字段跳过） | 单问题取该字段的 `description`；多问题按顺序拼接逐问正文 | 每个字段 `oneOf[]` 里每一项的 `const`（没有 `oneOf` 时取 `enum`；多选字段取 `items` 里的值）；自由填写字段（`<字段名>_custom`）的 `title` 作为该问最后一个选项；多问题另有 `questions[]` 逐问条目，旧 `options` 按顺序铺平 | 单问题真机触发（opencode v2.0.22 / v2.1.2）；多问题按同一 JSON 结构处理，2026-11-08 与 kimi 一起补齐 |
-| ACP `elicitation/create`，提问类（kimi） | question | 单问题取该字段的 `title`；多问题取第一问的 `title` | 单问题取该字段的 `description`；**kimi 的字段没有 `description`**，单问题回退取 `params.message`，多问题在合并正文行数与问题数一致时按顺序逐行拆分，再按顺序拼接进旧 `description` | 每个字段 `oneOf[]` 里每一项的 `const`；**kimi 没有自由填写字段**（没有 `<字段名>_custom`），所以选项里没有「(other)」那一项；多问题另有 `questions[]` 逐问条目，旧 `options` 按顺序铺平 | 单问题真机触发（kimi 2.1.1，2026-10-22 复测）；多问题真机触发（kimi 2.4.1，2026-11-08，Issue #71） |
-| zcode `interaction/requestUserInput` | question | `prompt`（无则取 `questions[0].header`） | `questions[0].question`；多个问题时按顺序拼接 | `questions[].options[].label`（同一问题下按顺序铺平；`value` 与 `label` 相同）；多问题时另有 `questions[]` 逐问条目（header / question / 该问自己的 options，正文为空的条目不进——zcode 的多问题应答按问题正文做键） | 真机触发（zcode 3.15.x，2026-10-21 P0；`questions[]` 逐问保留 2026-11-05 增补，实测会话 cs_01m6nhe07 两个问题被合并呈现、应答被 zcode 丢弃后修复） |
+| ACP `session/request_permission`，提问类（kimi） | question | `toolCall.title`（恒为 "AskUserQuestion"） | `toolCall.content` 里的文本（问题正文，kimi 是嵌套内容块，取内层 text） | `params.options[].name`（问题选项文字，`optionId` 形如 `q0_opt_0`、`q0_skip`，回选时原样带回）。**提问类不收 `kind=reject_once` 的选项**（如 "Skip"，2026-11-10 起过滤，Issue #102：拒绝语义由 DECLINE 按钮承载，混进选项会渲染成普通选项；授权类保留——reject_once 就是授权的 deny 通路） | 真机触发（kimi 2.1.1） |
+| ACP `elicitation/create`，提问类（opencode） | question | 单问题取该字段的 `title`；多问题取第一问的 `title`（字段名形如 `q0`、`q1`；`*_custom` 的自由填写字段跳过） | 单问题取该字段的 `description`；多问题按顺序拼接逐问正文 | 每个字段 `oneOf[]` 里每一项的 `const`（没有 `oneOf` 时取 `enum`；多选字段取 `items` 里的值）。**自由填写字段（`<字段名>_custom`）不再追加为 "(other)" 选项**（2026-11-10 起，Issue #102：客户端统一用每问的输入框收自由输入，伪选项会渲染成普通选项且多问题应答时被回绝；字段名照记，逐问自由文本经应答翻译写回该字段）。`questions[]` 逐问条目**单问题也带恰好 1 条**（与 zcode 一致），逐问另带 `multiSelect`（`type` 是 `array` 的字段）与 `option_details`（`oneOf[]` 项的 `description`）；旧 `options` 按顺序铺平 | 单问题真机触发（opencode v2.0.22 / v2.1.2）；多问题按同一 JSON 结构处理，2026-11-08 与 kimi 一起补齐 |
+| ACP `elicitation/create`，提问类（kimi） | question | 单问题取该字段的 `title`；多问题取第一问的 `title` | 单问题取该字段的 `description`；**kimi 的字段没有 `description`**，单问题回退取 `params.message`，多问题在合并正文行数与问题数一致时按顺序逐行拆分，再按顺序拼接进旧 `description` | 每个字段 `oneOf[]` 里每一项的 `const`；**kimi 没有自由填写字段**（没有 `<字段名>_custom`），逐问自由文本走接续（§7.1.7）；`questions[]` 逐问条目单问题也带恰好 1 条；旧 `options` 按顺序铺平 | 单问题真机触发（kimi 2.1.1，2026-10-22 复测）；多问题真机触发（kimi 2.4.1，2026-11-08，Issue #71） |
+| zcode `interaction/requestUserInput` | question | **协议提示语（"Tool … requires user interaction" 格式的 `prompt`）不再当标题**（2026-11-10 起，Issue #102）：命中该格式时取 `questions[0].header`，识别不到该格式时保留 `prompt` 原文（无则仍取 header） | `questions[0].question`；多个问题时按顺序拼接 | `questions[].options[].label`（同一问题下按顺序铺平；`value` 与 `label` 相同）；`questions[]` 逐问条目（header / question / 该问自己的 options，正文为空的条目不进——zcode 的多问题应答按问题正文做键），逐问另带 `multiSelect`（`questions[].multiSelect`）与 `option_details`（`options[].description`） | 真机触发（zcode 3.15.x，2026-10-21 P0；`questions[]` 逐问保留 2026-11-05 增补，实测会话 cs_01m6nhe07 两个问题被合并呈现、应答被 zcode 丢弃后修复） |
 | zcode `interaction/requestPermission` | permission | `toolName` | `reason` | `options[].name`（每个选项自带 `response` 对象，放行时原样回给 zcode） | 真机触发（zcode 3.15.3，载荷形态与之前标注「源码推断」时写的完全一致） |
 
 **ACP 提问类与授权类用的是同一个方法**（`session/request_permission`），靠
@@ -541,9 +541,10 @@ baton 日志一行 + `notice` 事件一条（§5.2）。AskUserQuestion 的真�
 `requestedSchema` 里——`properties` 的每个字段是一个问题（字段名形如 `q0`、
 `q1`），字段里的 `oneOf` 或 `enum` 是这个问题的可选值；同名前缀加 `_custom`
 后缀的字段是同一个问题的自由填写入口。归一保留**全部非自由填写字段**：
-多问题上报 `questions[]` 逐问条目，回答按原字段名逐问写回；旧 `description`
-按问题顺序拼接，旧 `options` 按问题顺序铺平。单问题不带 `questions`，原有字段
-含义不变。自由填写字段必须跳过，不能算作独立问题。
+逐问上报 `questions[]` 条目（单问题也带恰好 1 条，2026-11-10 起），回答按原
+字段名逐问写回；旧 `description` 按问题顺序拼接，旧 `options` 按问题顺序铺平。
+自由填写字段必须跳过，不能算作独立问题；它也不进选项列表（见上表
+opencode 行），逐问自由文本由应答翻译写回该字段、没有该字段的形态走接续。
 **取不到可选值时 `options` 为空**（字段里既没有 `oneOf` 也没有 `enum`，也没有
 自由填写字段）：客户端无从选择，只能终止本轮——给出任何选项都会被回绝为参数
 非法（`-32602`）。
@@ -557,9 +558,8 @@ opencode 上还没有对应的真实载荷可以验证，如实记为**待补**�
 
 载荷里的 `sessionId` / `turnId` / `requestId` 等字段不进入归一形态，但需原样保留
 以便回指（zcode 的 `requestId` 是它自己生成的应答关联键）。归一形态的
-`tool_call_id` 字段：ACP 类请求带 `toolCallId`，同一个底层请求重复上报时靠它
-去重（§7.1.6 的标识键）；zcode 的归一形态恒为 null，同一问题重复上报时改按
-文本键去重（§7.1.6 的替代键）。
+`tool_call_id` 字段：ACP 类请求带 `toolCallId`（排障与日志回指用），zcode 的
+归一形态恒为 null。该字段不参与任何去重（去重机制已删除，§7.1.6）。
 
 #### 7.1.3 应答形态
 
@@ -570,10 +570,10 @@ opencode 上还没有对应的真实载荷可以验证，如实记为**待补**�
 | ACP `session/request_permission` | `{"outcome": {"outcome": "selected", "optionId": "<选中的 optionId>"}}` | 真机验证（opencode v2.0.18 / kimi 2.1.1 都按 optionId 选中后继续执行） |
 | ACP `session/request_permission`，取消 | `{"outcome": {"outcome": "cancelled"}}` | 规范（ACP 规范定义，本次未真机验证） |
 | ACP `session/request_permission`，opencode 的提问授权请求 | `{"outcome": {"outcome": "selected", "optionId": "<allow_once 那项的 optionId>"}}`（baton 自动放行，只放这一次，绝不回 allow_always） | 真机验证（opencode v2.0.22 与 v2.1.2 + `permission.question=ask`：放行后 opencode 继续发提问） |
-| ACP `elicitation/create` | 单问题：`{"action": "accept", "content": {"<字段名>": "<答案>"}}`；多问题：`content` 按 `answers` 的顺序包含每个问题字段的答案，如 `{"q0": "<第一问答案>", "q1": "<第二问答案>"}`。每问只能选自己的选项，缺答、答案数量不符或用了其他问题的选项时 `-32602` 回绝；多选字段的值是数组 | 单问题真机验证（opencode v2.0.22 / v2.1.2：工具变 completed，答案回到模型）；多问题字段映射 2026-11-08 按 kimi 2.4.1 真实载荷补齐，kimi 与 opencode 共用 |
+| ACP `elicitation/create` | 单问题：`{"action": "accept", "content": {"<字段名>": "<答案>"}}`；多问题：`content` 按 `answers` 的顺序包含每个问题字段的答案，如 `{"q0": "<第一问答案>", "q1": "<第二问答案>"}`。逐问 `{choice, text}`（2026-11-10 修订，Issue #102）：`text` 非空且该问有 `_custom` 字段时写 `{<字段名>_custom: text}`（文本优先，选项不再重复写——opencode 两个都填时模型看到自由文本）；该问没有 `_custom` 字段（kimi）时**整体转接续**（逐问答案拼段补发 prompt，§7.1.7）。缺答、答案数量不符或用了其他问题的选项时 `-32602` 回绝；多选字段的值是数组 | 单问题真机验证（opencode v2.0.22 / v2.1.2：工具变 completed，答案回到模型）；多问题字段映射 2026-11-08 按 kimi 2.4.1 真实载荷补齐，kimi 与 opencode 共用 |
 | ACP `elicitation/create`，取消 | `{"action": "decline"}`（拒绝）或 `{"action": "cancel"}`（取消） | 规范（ACP 规范定义，本次未真机验证） |
 | zcode `interaction/requestUserInput`，单问题 | `{"action": "accept", "content": {"answer": "<答案>"}}`（放弃用 `{"action": "decline"}`） | 真机验证（zcode 3.15.x，2026-10-21 P0：模型收到了答案并继续） |
-| zcode `interaction/requestUserInput`，多问题 | `{"action": "accept", "content": {"answers": {"<问题原文>": "<该问选中的选项>", …}}}`（逐问映射，键是问题正文、值是选项文字——选项的 `value` 与 `label` 相同；某问缺答或选项不属于该问时 `-32602` 回绝） | 真机验证（2026-11-05，会话 cs_01m6nhe07：裸 `content.answer` 在两问请求里被 zcode 整个丢弃、AskUserQuestion 以 requires user answers 失败；zcode.cjs 的答案提取按问题正文做键、裸 `answer` 仅单问题生效） |
+| zcode `interaction/requestUserInput`，多问题 | `{"action": "accept", "content": {"answers": {"<问题原文>": "<该问答案>", …}}}`（逐问映射，键是问题正文——选项的 `value` 与 `label` 相同）。逐问 `{choice, text}`（2026-11-10 修订，Issue #102）：单选 + 补充 → 「选项\n文本」拼进一个字符串；多选问题 → 字符串数组（原生多选形态，带补充时附加在数组末尾）；纯自由输入 → 文本本身直填（zcode 不认非选项值时由接续 / 新 turn 重发承载，上层语义不变——Issue #102 定稿）。某问缺答或选项不属于该问时 `-32602` 回绝 | 真机验证（2026-11-05，会话 cs_01m6nhe07：裸 `content.answer` 在两问请求里被 zcode 整个丢弃、AskUserQuestion 以 requires user answers 失败；zcode.cjs 的答案提取按问题正文做键、裸 `answer` 仅单问题生效） |
 | zcode `interaction/requestPermission` | 选中选项自带的 `response` 对象（如 `{"decision": "allow", "reason": "Approved once"}`），原样回给 zcode | 真机验证（zcode 3.15.3：选中「Allow once」后原样回该选项自带的 `response` 对象，工具照常执行） |
 
 **zcode 授权类的选项数量不是固定的三个**：`build` 模式下是三个（Allow once /
@@ -581,20 +581,26 @@ Always allow in this project / Deny）；`guarded` 模式下的高风险命令�
 （Allow once / Deny），**没有「Always allow in this project」**——不能假设授权
 请求一定带三个选项。
 
-**拒绝（人工不给答案）**——决定命令 `action=decline` 时，按该方法的拒绝形态
-应答（2026-11-05 增补：zcode 对 ExitPlanMode 只发一个 `Approve` 选项，拒绝
-计划的唯一通路就是它，全链路此前没有实现）：
+**拒绝（用户拒绝做选择）**——决定命令 `action=decline` 时（2026-11-10 语义
+修订，Issue #102）：decline 的语义是「用户拒绝做选择，请用推荐答案继续」，
+**不是取消提问**。baton 把它**合成成固定文本应答**（`DECLINE_TEXT` = 「用户
+拒绝做选择，请使用推荐答案」）再走 answer 的既有翻译与送达路径——多问题
+请求逐问都填这条文本；单问题（或表单带 `_custom` 字段）直达（zcode 进
+`content.answer`、opencode 填 `_custom` 字段），kimi 等无自由文本字段的形态
+走接续（§7.1.7，同连接补发该文本）。decline 的决定不允许携带
+`choice` / `text` / `answers`（server 侧校验拦截，baton 侧恒空）。
 
-| provider / 方法 | 拒绝形态 | 依据 |
+provider 的**原生拒绝形态**保留为内部基础件，供三处使用——自由文本应答的
+接续（拒绝形态应答 + 同连接补发 prompt）、agent 自行结束请求后的干净退出
+（`human_request_closed`，写回的内容 agent 早已丢弃）、ExitPlanMode 模式切换
+审批的自动拒绝（§7.1.1 的例外）：
+
+| provider / 方法 | 原生拒绝形态 | 依据 |
 | --- | --- | --- |
 | ACP `session/request_permission` | `{"outcome": {"outcome": "cancelled"}}` | 规范（ACP 规范定义，未真机验证） |
 | ACP `elicitation/create` | `{"action": "decline"}` | 规范（ACP 规范定义，未真机验证） |
-| zcode `interaction/requestUserInput` | `{"action": "decline"}` | 形态取自 zcode 源码（§7.1.3 放行行的「放弃用」注记）；decline 分支未真机验证。2026-11-09 起该形态另被 `--decline-mode-switch` 自动拒绝使用（§7.1.1 的例外），人工决定与自动拒绝共用同一应答形态 |
+| zcode `interaction/requestUserInput` | `{"action": "decline"}` | 形态取自 zcode 源码（§7.1.3 放行行的「放弃用」注记）；decline 分支未真机验证。2026-11-09 起该形态被 `--decline-mode-switch` 自动拒绝使用（§7.1.1 的例外），接续与干净退出也用它 |
 | zcode `interaction/requestPermission` | **不支持**：baton 以 `-32602` 回绝 | 该方法没有记载过拒绝形态；授权请求自带 Deny 选项，拒绝靠 `answer` 选中 Deny 项 |
-
-拒绝形态都没有自由文本字段——`decline` 的决定不允许携带 `choice` / `text`
-（server 侧校验拦截，baton 侧恒空）。decline **不进入 §7.1.6 的决定复用**
-（见该节）。
 
 **终止（不允许等待人工）**——用专用错误码应答，见 7.1.4。
 
@@ -608,23 +614,22 @@ Always allow in this project / Deny）；`guarded` 模式下的高风险命令�
   `content.answer` 同时装选项文字与补充说明（中间换行）；ACP 授权类与 zcode
   授权类的应答格式没有自由文本字段（协议 §7.1.3 定的形态），`text` 送不到
   agent；
-- **表单形态（ACP `elicitation/create`）的 `text` 是自由填写的内容**：选了自由
-  填写字段（`<字段名>_custom`）时，`text` 填进那个字段，`content` 里不再放
-  选项值（选项值必须符合 `requestedSchema`，自由文本不在选项值域内）；选了
-  自由填写字段却没给 `text` → 以参数非法（`-32602`）回绝。
+- **表单形态（ACP `elicitation/create`）的自由文本写进自由填写字段**
+  （`<字段名>_custom`）：单问题的整体 `text` 与多问题逐问 `answers[].text`
+  同路——有 `_custom` 字段直达填入（选项值必须符合 `requestedSchema`，自由
+  文本不在选项值域内），没有的形态走接续（见下表）。
 
-**自由文本应答（`choice` 为空、`text` 非空）的分流（2026-11-08 增补，Issue #69）**
+**自由文本应答（`choice` 为空、`text` 非空；多问题为逐问 `answers[].text`）的
+分流（2026-11-08 增补，Issue #69；2026-11-10 扩到逐问，Issue #102）**
 ——baton 按请求形态决定送达方式，server 不感知：
 
 | 请求形态 | 送达方式 | 依据 |
 | --- | --- | --- |
 | zcode 提问类·单问题 | **直达**：`content.answer` = 纯文本（既有行为，`content.answer` 是自由字符串） | zcode 3.15.x 实测（P0）；2026-11-08 固化为协议承诺 |
-| ACP 单问题表单·带 `_custom` 自由填写字段（opencode） | **直达**：`content` 填 `{<字段名>_custom: text}`——server 不需要先选中自由填写选项，baton 直接填入 | opencode v2.1.2 表单原生带 `_custom`；kimi 2.4.1 反查证实不带 `_custom` 的表单无法携带自由文本（反向映射只认逐字等于选项 label 的值，其余防御性丢弃），故此路径仅 opencode 单问题表单 |
-| ACP 多问题表单、ACP 单问题表单·无 `_custom`（kimi）与 ACP `session/request_permission` 提问类（kimi） | **接续**：按该方法的拒绝形态应答 agent + 按 §7.1.7 同连接补发 prompt | kimi 两条提问路径的应答格式都没有自由文本字段（2.4.1 包体反查 `elicitationResponseToQuestionAnswers`）；多问题的一段整体文本无法对应逐问字段，不能只填第一问 |
+| zcode 提问类·多问题 | **直达**：逐问自由文本作为该问 `content.answers` 的值直填 | Issue #102 定稿；zcode 不认非选项值时由接续 / 新 turn 重发承载（上层语义不变） |
+| ACP 表单·带 `_custom` 自由填写字段（opencode，单问题整体 text 或多问题逐问 text） | **直达**：`content` 填 `{<字段名>_custom: text}`——server 不需要先选中自由填写选项，baton 直接填入 | opencode v2.1.2 表单原生带 `_custom`；kimi 2.4.1 反查证实不带 `_custom` 的表单无法携带自由文本（反向映射只认逐字等于选项 label 的值，其余防御性丢弃） |
+| ACP 表单·无 `_custom`（kimi 单问题或多问题的任一问带 text）与 ACP `session/request_permission` 提问类（kimi） | **接续**：按该方法的拒绝形态应答 agent + 按 §7.1.7 同连接补发 prompt（多问题时逐问答案拼成一段：每问一行「小标题：选择「…」/ 回答「…」」，整段送达） | kimi 两条提问路径的应答格式都没有自由文本字段（2.4.1 包体反查 `elicitationResponseToQuestionAnswers`） |
 | 全部授权类（kind=permission） | **不放行**：以 `-32602` 回绝（错误信息注明「授权类请求不支持自由文本应答」）——server 校验之外的双层防御 | 授权的应答必须是选项 |
-
-自由文本应答**不登记进 §7.1.6 的决定复用**（同 decline 的理由）：agent 再问
-同一个问题应当重新问用户，不能拿旧文本自动重答。
 
 #### 7.1.7 自由文本应答的接续（2026-11-08 增补，Issue #69）
 
@@ -743,56 +748,17 @@ v2.0.18 – v2.0.21 不会（kimi 提问类被取消时，模型说的是「你�
   （ExitPlanMode 固定文案）在 probe 下同样被 `--decline-mode-switch` 自动拒绝
   （比终止语义应答更早完成，agent 不悬挂，见 §7.1.1 的例外）。
 
-#### 7.1.6 同一底层请求被重复上报时的处理（2026-10-22 定，设计决定 D-6）
+#### 7.1.6 重复请求与子代理归属
 
-有些 agent 会把同一个问题换一条路再问一遍：**kimi 2.1.1** 的
-`elicitation/create` 被拒后会拿**同一个 `toolCallId`** 退回
-`session/request_permission` 再问一次（kimi 自己的 stderr 写的是
-`acp: elicitation/create failed; falling back to request_permission`）。
-如实上报的话，同一个问题会变成两条人工请求——用户被问两遍，两遍的选项还
-不一样（`["继续","暂停"]` 与 `["继续","暂停","Skip"]`）。
-
-处理规则（baton 这一边）：
-
-- **识别标识**：ACP 类请求的 `toolCallId`（`elicitation/create` 在 `params` 顶层，
-  `session/request_permission` 在 `params.toolCall` 里；两种形态带的是同一个值）。
-  归一后作为 `human_request` 事件的 `tool_call_id` 字段上报（§5.2）；
-- **键**（2026-11-03 增补替代键）：
-  - **标识键** `(session_id, tool_call_id)`——带 `tool_call_id` 的请求走这个键，
-    底层请求标识是权威依据；
-  - **文本键** `(session_id, kind, title, description)`——没有 `tool_call_id`
-    的请求走这个键。zcode 的 `tool_call_id` 恒为 null，标识键永远不命中：
-    被拒后（例如默认策略自动拒绝）agent 退回老路换新的 `requestId` /
-    `toolCallId` 再问同一个问题时，会被当成新问题再问一次（Issue #51）。
-    问题文本（类别 + 标题 + 正文）相同就认成同一个问题；
-  - `session_id` 是本 turn 的聊天会话标识（attach 帧里的 `session_id`；
-    baton 每 turn 一个进程，同一进程内固定）。记忆随进程存活（单 turn），
-    不写入磁盘；
-- **命中规则**：新键 → 正常流程（挂起并上报）。命中已有终局决定的同键请求 →
-  **不再上报、不再问用户**，直接复用那个决定：
-  1. 上次是 `action=terminate` → 同样以专用错误码 `-32001` 应答（§7.1.4），
-     agent 接着收尾；
-  2. 上次是 `action=answer` 且上次 `choice` 仍在本次 `options` 里 → 原样重答
-     该 `choice`；
-  3. 上次是 `action=answer` 但 `choice` 已不在 `options` 里 → 以 `-32001` 应答，
-     消息注明「选项已变化，无法复用上次的答案」（旧答案套不上新选项，继续等
-     人工违背「不再问用户」的决定）；
-- **未决期间的重试**（2026-11-03 增补，真机 zcode 实测）：键相同但上一个
-  请求还在等决定时（agent 未拿到应答就重发了同一个问题），同样**不重复
-  上报**——两条请求共用同一个未决的挂起，server 只看到一次 `human_request`
-  事件，决定下来两条请求一起得到应答；应答前按上面的
-  命中规则复核（复用的回答选项已不在本次的选项里时以 `-32001` 收尾）；
-- **计数**（2026-11-04 修订）：去重消化掉的请求不上报。server 侧已废除提问
-  次数上限（`max_human_requests` 退役，`pause` 下每一问都等待人工应答），
-  baton 侧不再有「计入次数」的说法；
-- **decline 不登记复用**（2026-11-05 增补）：`action=decline` 的决定不写入
-  复用登记——拒绝一个请求后 agent 常会改一版再发**文本完全相同**的请求
-  （zcode 的 ExitPlanMode 两次提交的 title / description 是同一份固定文案，
-  zcode 又只有文本去重键），登记 decline 会让之后的每次提交都被自动拒绝、
-  永远拿不到放行。拒绝过一次后同键请求再来，重新上报、重新问用户。未决
-  期间的重试不受影响（仍共用同一个未决的挂起，一起拿到 decline 应答）；
-- **缺省行为**：首次出现的键，行为与此前完全一致（问题文本不同的请求文本键
-  不同，照常各问各的）。
+**重复请求的处理（2026-11-10 修订，Issue #102）**：早期版本在这里定义过
+「同一底层请求重复上报时的去重与决定复用」（标识键 / 文本键命中后不再上报、
+直接复用上次的决定；未决期间的同键重试共用一个挂起）。该机制已**整体删除**：
+触发场景（agent 把同一个问题问上第二遍）在实际运行中不出现，属当初推测；
+且 decline 语义改为文本应答（见 §7.1.3）后，agent 拿到的是答案，更没有理由
+重问。现状行为：同一底层请求再次到达时，baton 照常生成新 `request_id`、再次
+上报 `human_request` 事件、再问一次用户；podium 一个 turn 只有一个等待 job，
+重复请求里未被应答的会挂到轮结束随 `release_all` 释放——已知并接受的后果。
+决策记录见 Issue #102（2026-11-09/10 评论）。
 
 **子代理归属**（2026-11-03 增补，2026-11-04 修订）：`human_request` 事件的
 envelope `subagent` 字段按两级解析（§4.1；决策 17）：
@@ -805,12 +771,7 @@ envelope `subagent` 字段按两级解析（§4.1；决策 17）：
    登记表由本 turn 的 `session/update` 私有信号（子代理 session id → 名称）
    维护，主 agent 的裸 id 查不中，保持 null。
 
-两级都取不到如实 null，不做假归属。子代理归属不参与去重键——同一问题是否
-重复只看 §7.1.6 的键。
-
-决策记录：设计文档《agent 发起的人工请求与异常收尾后的接续策略（设计）》§4.2
-「决定 D-6」（决策点汇总见该文档 §4.8 的 D-6 条）。本节是规则全文，baton 与
-server 都按本节实现。
+两级都取不到如实 null，不做假归属。
 
 ## 8. 实现对照
 
