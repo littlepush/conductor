@@ -521,15 +521,15 @@ function TemplateEditorBody({ server, routeName, source, metadata, fixture }: Te
     setCanvasDraft((currentCanvas) => alignCanvasToDraft(currentCanvas, next));
   }, []);
 
-  const addTransition = useCallback((from: string) => {
-    const transition: TransitionDraft = {
-      id: nextLocalTransitionId(),
-      from,
-      when: { kind: "conditions", conditions: [{ field: "status", op: "match", value: "completed", values: [] }] },
-      to: { kind: "end" },
-      extra: {},
-    };
-    setDraft((current) => ({ ...current, transitions: [...current.transitions, transition] }));
+  // Routes 清单行点击 → 选中该规则在画布上的第一条连线，右栏切到转移规则面板
+  // （多目标转移拆成多条线，取第一条定位；连线数由面板头标注。单条规则的编辑 /
+  // 删除唯一入口是转移规则面板，Routes 页签只读，Issue #97）
+  const openRuleLine = useCallback((transition: TransitionDraft) => {
+    const target = targetNodeIds(transition.to)[0];
+    if (!target) return;
+    setSelectedStep(null);
+    setSelectedTerminal(null);
+    setSelectedEdgeId(edgeId(transition, target));
   }, []);
 
   // ---- +ADD STEP（三项目录：STEP / END / FAILED；终态节点显式存在） ----
@@ -603,8 +603,8 @@ function TemplateEditorBody({ server, routeName, source, metadata, fixture }: Te
     [deleteTerminalNode],
   );
 
-  // 画布拖出连线 = 新增转移规则（缺省 status=completed，作者在 ROUTES 里改）；
-  // 用户实际拖用的连接点写入画布记录（首次定形，此后渲染不再推导）
+  // 画布拖出连线 = 新增转移规则（缺省 status=completed，建完自动选中弹转移面板，
+  // 面板内继续配条件）；用户实际拖用的连接点写入画布记录（首次定形，此后渲染不再推导）
   const onConnect = useCallback((connection: Connection) => {
     if (!connection.source || !connection.target || connection.source === connection.target) return;
     if (connection.source === END_NODE_ID || connection.source === FAILED_NODE_ID) return;
@@ -980,9 +980,7 @@ function TemplateEditorBody({ server, routeName, source, metadata, fixture }: Te
             metadata={metadata}
             onPatchStep={(patch) => patchStep(selected.id, patch)}
             onRemoveStep={() => removeStep(selected.id)}
-            onAddTransition={() => addTransition(selected.id)}
-            onPatchTransition={patchTransition}
-            onRemoveTransition={removeTransition}
+            onOpenRule={openRuleLine}
           />
         ) : (
           <TemplateSettingsPanel draft={draft} metadata={metadata} isNew={isNew} onPatch={patchDraft} focusSection={focusSection} />

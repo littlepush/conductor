@@ -82,7 +82,7 @@ export function S331AnatomyPage() {
         <AdvancedTab step={step} onPatchStep={NOOP} />
       </Column>
       <Column left={1052} width={320} title="Step inspector · clara_review" note="example = clara_review (fullest field set) · human steps hide the Advanced tab: S3.3.2" tabs={AGENT_TABS} tab="routes">
-        <RoutesTab transitions={transitions} editingRuleId={null} onEditRule={NOOP} onAddTransition={NOOP} />
+        <RoutesTab transitions={transitions} onOpenRule={NOOP} />
       </Column>
     </div>
   );
@@ -118,7 +118,7 @@ export function S332AnatomyPage() {
         <IoTab draft={draft} step={step} isHuman onPatchStep={NOOP} />
       </Column>
       <Column left={712} width={320} title="Step inspector · db_confirm" note="example = human confirmation step · routes UI is the same as agent" tabs={HUMAN_TABS} tab="routes">
-        <RoutesTab transitions={draft.transitions} editingRuleId={null} onEditRule={NOOP} onAddTransition={NOOP} />
+        <RoutesTab transitions={draft.transitions} onOpenRule={NOOP} />
       </Column>
       <div className={styles.column} style={{ left: 1075, width: 314 }}>
         <div className={styles.colTitle}>Template level</div>

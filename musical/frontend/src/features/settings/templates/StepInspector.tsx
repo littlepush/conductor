@@ -13,7 +13,6 @@ import type { FormatSchema, OutputEntry, StepDraft, TemplateDraft, TransitionDra
 import { transitionRowSummary } from "./model";
 import { ArtifactPicker } from "./ArtifactPicker";
 import { ListEditor } from "./ListEditor";
-import { RuleEditor } from "./RuleEditor";
 import { agentOptions, modelOptions, providerOptions, thoughtOptions } from "./options";
 import styles from "./StepInspector.module.css";
 
@@ -21,7 +20,11 @@ import styles from "./StepInspector.module.css";
 // 四个页签（human 步骤没有 Advanced，隐藏）。字段行 = 标签行（左标签 + 右侧短
 // 注记）+ 下方通栏控件；删除操作固定在面板底部 footer（滚动区之外，任何页签
 // 可见）；页头只显示步骤名。human 与 agent 的差异一律用显隐表达，不再渲染
-// typeNote 开发注记盒。规则编辑浮层挂在面板根（左右各留 8px，避免被裁切）。
+// typeNote 开发注记盒。
+// Routes 页签（2026-11-09 收敛，Issue #97）：只读清单，按 first match wins 顺序
+// 展示该步骤的出边规则；行点击 = 选中画布上对应连线（右栏切到转移规则面板）。
+// 单条规则的编辑 / 删除唯一入口是转移规则面板（TransitionPanel），本面板不再
+// 挂规则编辑浮层。
 // 设计依据：《Template 页面重设计方案（2026-11-07）》（GitLab Wiki）。
 
 export type InspectorTab = "basic" | "io" | "advanced" | "routes";
@@ -47,9 +50,8 @@ export interface StepInspectorProps {
   metadata: MetadataEnvelope | null;
   onPatchStep: (patch: Partial<StepDraft>) => void;
   onRemoveStep: () => void;
-  onAddTransition: () => void;
-  onPatchTransition: (id: string, patch: Partial<TransitionDraft>) => void;
-  onRemoveTransition: (id: string) => void;
+  /** Routes 清单行点击：选中该规则在画布上的连线（右栏切到转移规则面板）。 */
+  onOpenRule: (transition: TransitionDraft) => void;
 }
 
 /** 正整数输入解析：空串 = null（不限制 / 缺省），非法 = null。 */
@@ -59,22 +61,8 @@ function parseOptionalInt(text: string): number | null {
   return Number.isInteger(value) && value > 0 ? value : null;
 }
 
-export function StepInspector({
-  draft,
-  step,
-  tab,
-  onTabChange,
-  metadata,
-  onPatchStep,
-  onRemoveStep,
-  onAddTransition,
-  onPatchTransition,
-  onRemoveTransition,
-}: StepInspectorProps) {
-  const [editingRuleId, setEditingRuleId] = useState<string | null>(null);
-  const [editorRect, setEditorRect] = useState<{ top: number; maxHeight: number }>({ top: 8, maxHeight: 480 });
+export function StepInspector({ draft, step, tab, onTabChange, metadata, onPatchStep, onRemoveStep, onOpenRule }: StepInspectorProps) {
   const [confirmingDelete, setConfirmingDelete] = useState(false);
-  const panelRef = useRef<HTMLDivElement>(null);
   const isHuman = step.type === "human";
 
   // human 步骤没有 Advanced 页签；当前页签对新步骤类型不可用时回退到 Basic
@@ -82,21 +70,9 @@ export function StepInspector({
   const activeTab = tabs.some((item) => item.key === tab) ? tab : "basic";
 
   const outTransitions = draft.transitions.filter((transition) => transition.from === step.id);
-  const editingTransition = outTransitions.find((transition) => transition.id === editingRuleId) ?? null;
-
-  /** 打开 / 关闭规则编辑浮层；anchorBottom 是被点行相对视口的底边，换算成面板内偏移。 */
-  const openRuleEditor = (id: string | null, anchorBottom?: number) => {
-    setEditingRuleId(id);
-    if (id !== null && panelRef.current) {
-      const panelRect = panelRef.current.getBoundingClientRect();
-      // 浮层至少留 128px 可见高度，行太靠下时顶边往上收
-      const top = Math.max(8, Math.min(anchorBottom !== undefined ? anchorBottom - panelRect.top + 4 : 8, panelRect.height - 128 - 8));
-      setEditorRect({ top, maxHeight: panelRect.height - top - 8 });
-    }
-  };
 
   return (
-    <div ref={panelRef} className={styles.inspector}>
+    <div className={styles.inspector}>
       <div className={styles.head}>
         <span className={styles.headTitle}>{step.id}</span>
       </div>
@@ -110,14 +86,7 @@ export function StepInspector({
         )}
         {activeTab === "io" && <IoTab draft={draft} step={step} isHuman={isHuman} onPatchStep={onPatchStep} />}
         {activeTab === "advanced" && !isHuman && <AdvancedTab step={step} onPatchStep={onPatchStep} />}
-        {activeTab === "routes" && (
-          <RoutesTab
-            transitions={outTransitions}
-            editingRuleId={editingRuleId}
-            onEditRule={openRuleEditor}
-            onAddTransition={onAddTransition}
-          />
-        )}
+        {activeTab === "routes" && <RoutesTab transitions={outTransitions} onOpenRule={onOpenRule} />}
       </div>
 
       {/* 底部 footer：删除是步骤级操作，任何页签下固定可见 */}
@@ -136,22 +105,6 @@ export function StepInspector({
       >
         Remove step "{step.id}" from the canvas? The change is saved to the server only after SAVE.
       </ConfirmModal>
-
-      {activeTab === "routes" && editingTransition && (
-        <RuleEditor
-          top={editorRect.top}
-          maxHeight={editorRect.maxHeight}
-          transition={editingTransition}
-          fromStep={step}
-          stepIds={draft.steps.map((item) => item.id).filter((id) => id !== step.id)}
-          onPatch={(patch) => onPatchTransition(editingTransition.id, patch)}
-          onRemove={() => {
-            onRemoveTransition(editingTransition.id);
-            setEditingRuleId(null);
-          }}
-          onClose={() => setEditingRuleId(null)}
-        />
-      )}
     </div>
   );
 }
@@ -744,42 +697,31 @@ export function AdvancedTab({ step, onPatchStep }: AdvancedTabProps) {
 
 export interface RoutesTabProps {
   transitions: TransitionDraft[];
-  editingRuleId: string | null;
-  /** 打开规则编辑浮层；anchorBottom = 被点行相对视口的底边（用于浮层对齐触发位置）。 */
-  onEditRule: (id: string | null, anchorBottom?: number) => void;
-  onAddTransition: () => void;
+  /** 清单行点击：选中该规则在画布上的连线（编辑在转移规则面板，Issue #97）。 */
+  onOpenRule: (transition: TransitionDraft) => void;
 }
 
 /** Routes 页签内容（S3.3.1 解剖壳与页内 Inspector 共用）。
-    规则编辑浮层不再渲染在行内——由 StepInspector 挂到面板根（Issue #67 裁切修复）。 */
-export function RoutesTab({ transitions, editingRuleId, onEditRule, onAddTransition }: RoutesTabProps) {
+    只读清单：按 first match wins 顺序概览该步骤的出边规则，行点击 = 定位画布
+    连线并打开转移规则面板；创建规则走画布拖线（建完自动弹面板）。
+    规则编辑浮层已随 Issue #97 移除——同一张表单曾以浮层与面板两种形态并存。 */
+export function RoutesTab({ transitions, onOpenRule }: RoutesTabProps) {
   return (
     <div className={styles.tabBody}>
       <div className={styles.sectionTitle}>Transitions out · {transitions.length}</div>
       <div className={styles.ruleList}>
         {transitions.map((transition) => (
-          <div key={transition.id} className={`${styles.ruleRow} ${editingRuleId === transition.id ? styles.editing : ""}`}>
+          <button key={transition.id} type="button" className={styles.ruleRow} onClick={() => onOpenRule(transition)}>
             <span className={styles.ruleSummary}>{transitionRowSummary(transition)}</span>
-            <span className={styles.ruleActions}>
-              <IconButton
-                icon="pencil"
-                size={12}
-                label="edit rule"
-                onClick={(event) =>
-                  onEditRule(
-                    editingRuleId === transition.id ? null : transition.id,
-                    event.currentTarget.closest(`.${styles.ruleRow}`)?.getBoundingClientRect().bottom,
-                  )
-                }
-              />
-            </span>
-          </div>
+          </button>
         ))}
-        <button type="button" className={styles.addRule} onClick={onAddTransition}>
-          <Icon name="plus" size={11} /> Add rule
-        </button>
+        {transitions.length === 0 && <div className={styles.ruleEmpty}>No transitions out. Drag a line on the canvas to create one.</div>}
       </div>
-      <div className={`text-note ${styles.hint}`}>first match wins · otherwise = fallback exit · ⟳n = loop-back limit</div>
+      <div className={`text-note ${styles.hint}`}>
+        first match wins · otherwise = fallback exit · ⟳n = loop-back limit
+        <br />
+        Click a rule to select its line on the canvas.
+      </div>
     </div>
   );
 }
