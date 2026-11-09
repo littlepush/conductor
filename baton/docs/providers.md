@@ -309,6 +309,19 @@ cs_01m6pd39 会话实测），没有这条结算显示端会永远显示"进行�
   baton 收到后**挂起并上报 `human_request` 事件**，等 server 的
   `human_request_resolve` 命令再应答（协议文档 §7.1）；其余
   `interaction/*` 方法一律回「方法不存在」，agent 走失败路径，不悬挂。
+  **例外（2026-11-09，`--decline-mode-switch` 默认开启）**：ExitPlanMode 的
+  模式切换审批请求（`requestUserInput` 的 `prompt` 是固定文案
+  `Tool ExitPlanMode requires user interaction`，真机实测于 zcode 3.15.x 与
+  3.17.x；选项只有 Approve 一项）在挂起之前被直接按拒绝形态应答
+  （`{"action": "decline"}`），不生成 request_id、不上报人工请求事件——
+  该审批与无人值守的自动化执行不符，对所有 zcode 会话（编排步骤、单轮、
+  probe）默认关闭。轨迹：baton 日志一行 + `notice` 事件一条；AskUserQuestion
+  的真实提问与授权类不命中，照常挂起上报；`--decline-mode-switch=false`
+  恢复人工审批；其他 provider 忽略该参数。zcode 升级改文案时识别失效，
+  行为退回挂起上报（现状），不会错误拒绝（实现：providers/human_request.py
+  的 `ZCODE_MODE_SWITCH_PROMPT` / `is_zcode_mode_switch_request`，
+  providers/zcode/session.py 的拦截分支；测试
+  tests/test_decline_mode_switch.py）。
   去重与归属的两条口径（Issue #51 阶段 C）：zcode 的 `tool_call_id` 恒为
   null，同一问题被拒后重试时按 §7.1.6 的文本键去重（同题只报一次）；决定
   还没下来（未决期间）agent 就重发同一问题时同样只报一次（协议文档 §7.1.6

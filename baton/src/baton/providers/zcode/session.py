@@ -29,6 +29,7 @@ from baton.events import (
     EVENT_ERROR,
     EVENT_HUMAN_REQUEST,
     EVENT_HUMAN_REQUEST_CLOSED,
+    EVENT_NOTICE,
     EVENT_TOOL_CALL,
     EVENT_TURN_FINISHED,
     EVENT_TURN_STARTED,
@@ -55,6 +56,7 @@ from baton.providers.human_request import (
     HumanRequestTerminated,
     decline_zcode_permission,
     decline_zcode_user_input,
+    is_zcode_mode_switch_request,
     normalize_zcode_permission,
     normalize_zcode_user_input,
     replay_decision,
@@ -152,10 +154,13 @@ class ZcodeAgentInfo:
 class ZcodeProvider:
     """zcode 模式 provider：每 turn 一个 app-server 子进程（决策 6）。"""
 
-    def __init__(self, entry: ProviderEntry) -> None:
+    def __init__(self, entry: ProviderEntry, *, decline_mode_switch: bool = True) -> None:
         self._entry = entry
         self.name = entry.name
         self.mode = entry.mode
+        # 模式切换审批自动拒绝（--decline-mode-switch，默认开启）：ExitPlanMode
+        # 的反向请求在挂起前被直接拒绝，不上报人工请求
+        self._decline_mode_switch = decline_mode_switch
         # 启动链路解析器（实例属性：测试注入假后端时替换，生产用模块实现）
         self._resolve = resolve_launch
 
@@ -210,6 +215,7 @@ class ZcodeProvider:
             home=home,
             human_request_wait=human_request_wait,
             cli_version=launch.cli_version,
+            decline_mode_switch=self._decline_mode_switch,
         )
         try:
             await session._establish(launch, binding)  # noqa: SLF001 - 同模块内构建
@@ -321,6 +327,7 @@ class ZcodeSession:
         *,
         human_request_wait: bool = True,
         cli_version: str | None = None,
+        decline_mode_switch: bool = True,
     ) -> None:
         self._entry = entry
         self._rpc = rpc
@@ -339,6 +346,12 @@ class ZcodeSession:
         self._initial_title: dict | None = None
         # 人工请求（授权与提问合一）：挂起上报，等 server 的决定命令
         self._human_gate = HumanRequestGate(waiting=human_request_wait)
+        # 模式切换审批自动拒绝（--decline-mode-switch，默认开启）：命中识别
+        # 条件的 ExitPlanMode 反向请求不挂起、不上报，直接按拒绝形态应答
+        self._decline_mode_switch = decline_mode_switch
+        # 自动拒绝产生的 notice 事件排队（prompt 循环里取出并上行；
+        # 拦截点在反向请求回调里，不经过 prompt 的事件流，需要这条中转）
+        self._pending_notices: list[dict] = []
         # 本轮是否在执行：不在执行时收到人工请求不挂起（agent 已经收尾了）
         self._turn_active = False
         # thought_level 降级原因（设计 D4）：None = 未尝试或已生效
@@ -363,6 +376,8 @@ class ZcodeSession:
         interaction/requestPermission（授权类），协议文档 §7.1.1 有完整清单。
         """
         if method == ZCODE_REQUEST_USER_INPUT:
+            if self._decline_mode_switch and is_zcode_mode_switch_request(params):
+                return self._auto_decline_mode_switch()
             request = normalize_zcode_user_input(params, self._human_gate.next_request_id())
             return await self._await_human_decision(
                 request, translate_zcode_user_input_answer, decline_zcode_user_input
@@ -374,6 +389,50 @@ class ZcodeSession:
             )
         return _serve_zcode_builtin(
             method, params, self._builtin_path, self._home, self._cli_version
+        )
+
+    def _auto_decline_mode_switch(self) -> dict:
+        """模式切换审批自动拒绝（--decline-mode-switch，协议文档 §7.1.1 的例外）。
+
+        ExitPlanMode 是 zcode 从 plan 模式切到执行模式前的计划审批，与无人值守
+        的自动化执行不符：命中识别条件时不生成 request_id、不挂起、不上报
+        human_request 事件，直接按该方法的拒绝形态应答（与桌面客户端拒绝计划
+        同一形态，decline_zcode_user_input 的返回值），agent 收到拒绝后按自己
+        的路径继续。轨迹两条：baton 日志一行 + notice 事件一条（prompt 循环里
+        取出上行；probe 调试模式同样生效）。
+        """
+        logger.info("已自动拒绝 zcode 的模式切换审批请求（ExitPlanMode，--decline-mode-switch）")
+        self._pending_notices.append(
+            {
+                "severity": "info",
+                "title": "已自动拒绝模式切换审批",
+                "description": (
+                    "zcode 请求退出 plan 模式（ExitPlanMode），已按"
+                    "--decline-mode-switch 默认行为自动拒绝，agent 按自己的路径继续。"
+                ),
+            }
+        )
+        return {"action": "decline"}
+
+    def _take_pending_notice(self) -> dict | None:
+        """取一条排队的自动拒绝 notice（没有则 None；prompt 循环里逐条上行）。"""
+        if self._pending_notices:
+            return self._pending_notices.pop(0)
+        return None
+
+    def _notice_event(self, notice: dict, turn: TurnContext) -> BatonEvent:
+        """自动拒绝 notice → notice 事件（协议文档 §5.2 的 notice，键形不变）。"""
+        return make_event(
+            EVENT_NOTICE,
+            {
+                "severity": notice.get("severity"),
+                "title": notice.get("title"),
+                "description": notice.get("description"),
+            },
+            ctx_session_id=turn.session_id,
+            provider=self._entry.name,
+            baton_instance=self._baton_instance,
+            agent_session_id=self.agent_session_id,
         )
 
     def resolve_human_request(
@@ -832,6 +891,12 @@ class ZcodeSession:
         )
         try:
             while True:
+                # 自动拒绝的 notice 优先上行（拦截点在反向请求回调里，经这条
+                # 中转进入事件流；逐条取，一次循环一条）
+                pending = self._take_pending_notice()
+                if pending is not None:
+                    yield self._notice_event(pending, turn)
+                    continue
                 # 人工请求通知优先（罕见，但挂起中的 agent 在等这个决定）
                 notice = self._human_gate.take_notice()
                 if notice is not None:
@@ -881,6 +946,13 @@ class ZcodeSession:
             self._turn_active = False
             # 本轮结束：挂起中的人工请求不再等人工（agent 自行收尾或连接已断）
             self._human_gate.release_all()
+            # 排队里还没上行的自动拒绝 notice 转到调试通道（事件流已闭合，
+            # 拦截点的日志仍然有记录）
+            while self._pending_notices:
+                leftover = self._pending_notices.pop(0)
+                self._rpc.transport.stderr_tail.append(
+                    f"[baton:auto-decline] {leftover.get('title')}: {leftover.get('description')}"
+                )
             # 消费方提前退出时，不让在途请求悬挂
             if not send_task.done():
                 send_task.cancel()

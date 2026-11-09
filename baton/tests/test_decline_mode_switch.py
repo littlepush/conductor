@@ -1,0 +1,256 @@
+"""zcode 模式切换审批自动拒绝（--decline-mode-switch）的行为测试。
+
+设计依据：《baton 自动拒绝 zcode 模式切换审批请求设计（2026-11-09）》——
+zcode 调用 ExitPlanMode（plan 模式切到执行模式前的计划审批）时发的反向请求
+（prompt 为固定文案）在挂起前被直接以拒绝形态 {"action": "decline"} 应答，
+不挂起、不上报人工请求；AskUserQuestion 的真实提问与授权类不受影响；
+flag 关闭时恢复现状（挂起上报，等人工决定）。
+"""
+
+from __future__ import annotations
+
+import json
+import sys
+from pathlib import Path
+from typing import Any
+
+import pytest
+
+from baton.catalog import ProviderEntry
+from baton.cli import build_parser
+from baton.events import EVENT_HUMAN_REQUEST, EVENT_NOTICE, EVENT_TURN_FINISHED
+from baton.providers.base import Binding, TurnContext
+from baton.providers.human_request import (
+    ERR_HUMAN_REQUEST_TERMINATED,
+    ZCODE_MODE_SWITCH_PROMPT,
+    is_zcode_mode_switch_request,
+)
+from baton.providers.zcode.resolve import ZcodeLaunch
+from baton.providers.zcode.session import ZcodeProvider
+
+TESTS_DIR = Path(__file__).parent
+FAKE_APP = TESTS_DIR / "fake_agent" / "zcode_app.py"
+SCENARIOS = TESTS_DIR / "fixtures" / "scenarios"
+PROMPT = [{"type": "text", "text": "测试 prompt"}]
+
+
+# ---- 识别纯函数 ----
+
+
+def test_identify_hits_exit_plan_mode_prompt() -> None:
+    """prompt 精确等于固定文案：命中。"""
+    assert is_zcode_mode_switch_request({"prompt": ZCODE_MODE_SWITCH_PROMPT}) is True
+
+
+def test_identify_misses_ask_user_question() -> None:
+    """AskUserQuestion 的固定文案不同：不命中（真实提问保留人工应答）。"""
+    assert (
+        is_zcode_mode_switch_request({"prompt": "Tool AskUserQuestion requires user interaction"})
+        is False
+    )
+
+
+def test_identify_misses_empty_or_missing_prompt() -> None:
+    """prompt 缺失 / 为空 / 非字符串：不命中。"""
+    assert is_zcode_mode_switch_request({}) is False
+    assert is_zcode_mode_switch_request({"prompt": ""}) is False
+    assert is_zcode_mode_switch_request({"prompt": None}) is False
+
+
+def test_identify_misses_other_text() -> None:
+    """其余任何 prompt 文案（含同格式其他工具名）：不命中。"""
+    assert (
+        is_zcode_mode_switch_request({"prompt": "Tool ExitPlanMode requires user interaction "})
+        is False
+    )
+    assert is_zcode_mode_switch_request({"prompt": "Review this implementation plan."}) is False
+
+
+# ---- CLI 参数 ----
+
+
+def _run_args(argv: list[str]) -> Any:
+    return build_parser().parse_args(argv)
+
+
+def test_cli_run_decline_mode_switch_default_true() -> None:
+    """run 不传参数：默认开启（拒绝生效）。"""
+    args = _run_args(["run", "--provider", "zcode", "--session", "cs_1", "--workdir", "."])
+    assert args.decline_mode_switch is True
+
+
+def test_cli_run_decline_mode_switch_false_restores_manual_approval() -> None:
+    """run 显式传 false：恢复人工审批。"""
+    args = _run_args(
+        [
+            "run",
+            "--provider",
+            "zcode",
+            "--session",
+            "cs_1",
+            "--workdir",
+            ".",
+            "--decline-mode-switch=false",
+        ]
+    )
+    assert args.decline_mode_switch is False
+
+
+def test_cli_probe_decline_mode_switch_default_true() -> None:
+    """probe 与 run 同缺省。"""
+    args = _run_args(
+        ["probe", "--provider", "zcode", "--session", "cs_1", "--workdir", ".", "--prompt", "hi"]
+    )
+    assert args.decline_mode_switch is True
+
+
+def test_cli_rejects_non_boolean_value() -> None:
+    """非布尔取值：argparse 用法错误（SystemExit）。"""
+    with pytest.raises(SystemExit):
+        _run_args(
+            [
+                "run",
+                "--provider",
+                "zcode",
+                "--session",
+                "cs_1",
+                "--workdir",
+                ".",
+                "--decline-mode-switch=maybe",
+            ]
+        )
+
+
+# ---- 假 agent 全链路 ----
+
+
+def _scenario_with_capture(scenario_file: str, capture: Path) -> Path:
+    """把场景文件复制一份，补上抓包文件路径（写到临时目录）。"""
+    lines = [
+        json.loads(line)
+        for line in (SCENARIOS / scenario_file).read_text(encoding="utf-8").splitlines()
+        if line.strip()
+    ]
+    for op in lines:
+        if op.get("op") == "server_request":
+            op["capture"] = str(capture)
+    target = capture.parent / "scenario.jsonl"
+    target.write_text(
+        "\n".join(json.dumps(op, ensure_ascii=False) for op in lines) + "\n",
+        encoding="utf-8",
+    )
+    return target
+
+
+def _zcode_provider(scenario: Path, *, decline_mode_switch: bool = True) -> ZcodeProvider:
+    entry = ProviderEntry(
+        name="zcode",
+        mode="zcode",
+        command="zcode",
+        args=["app-server", "--stdio"],
+        compat_patch="none",
+        missing=("image_prompt",),
+    )
+    provider = ZcodeProvider(entry, decline_mode_switch=decline_mode_switch)
+    launch = ZcodeLaunch(
+        argv=[sys.executable, str(FAKE_APP), "--script", str(scenario)],
+        env={},
+        entry="fake-zcode",
+        node=None,
+    )
+    provider._resolve = lambda: launch  # type: ignore[method-assign]
+    return provider
+
+
+async def _run_turn_and_terminate(session: Any, turn: TurnContext) -> list[Any]:
+    """跑一个 turn：收到 human_request 事件后立刻按「终止」决定收尾。"""
+    events: list[Any] = []
+    async for event in session.prompt(turn, PROMPT):
+        events.append(event)
+        if event.event == EVENT_HUMAN_REQUEST:
+            assert session.resolve_human_request(event.data["request_id"], "terminate", "", "")
+    return events
+
+
+def _read_capture(path: Path) -> list[dict]:
+    if not path.exists():
+        return []
+    return [
+        json.loads(line) for line in path.read_text(encoding="utf-8").splitlines() if line.strip()
+    ]
+
+
+@pytest.mark.asyncio
+async def test_mode_switch_auto_declined_by_default(tmp_path: Path) -> None:
+    """默认开启：ExitPlanMode 反向请求被直接拒绝，不挂起、不上报人工请求。
+
+    轨迹断言：拒绝形态原样送达 agent（抓包 result）、notice 事件上行、
+    turn 以 end_turn 正常收尾（final response 路径不受影响）。
+    """
+    capture = tmp_path / "capture.jsonl"
+    scenario = _scenario_with_capture("zcode_mode_switch.jsonl", capture)
+    provider = _zcode_provider(scenario)
+    await provider.start()
+    session = await provider.open_session(str(tmp_path), Binding(None))
+    turn = TurnContext(session_id="cs_1", provider="zcode")
+    events = await _run_turn_and_terminate(session, turn)
+    await session.close()
+
+    # 不上报人工请求：事件流里没有 human_request
+    assert [event for event in events if event.event == EVENT_HUMAN_REQUEST] == []
+    # notice 事件上行：severity=info，说明自动拒绝
+    notices = [event for event in events if event.event == EVENT_NOTICE]
+    assert len(notices) == 1
+    assert notices[0].data["severity"] == "info"
+    assert "模式切换" in str(notices[0].data["title"])
+    # agent 收到的应答是拒绝形态（不是专用错误码，不是选项应答）
+    records = _read_capture(capture)
+    assert len(records) == 1
+    assert records[0]["response"]["result"] == {"action": "decline"}
+    # turn 正常收尾：final response 路径不受影响
+    assert events[-1].event == EVENT_TURN_FINISHED
+    assert events[-1].data["stop_reason"] == "end_turn"
+
+
+@pytest.mark.asyncio
+async def test_mode_switch_flag_off_suspends_as_before(tmp_path: Path) -> None:
+    """flag 关闭：恢复现状（挂起上报，等人工决定）。"""
+    capture = tmp_path / "capture.jsonl"
+    scenario = _scenario_with_capture("zcode_mode_switch.jsonl", capture)
+    provider = _zcode_provider(scenario, decline_mode_switch=False)
+    await provider.start()
+    session = await provider.open_session(str(tmp_path), Binding(None))
+    turn = TurnContext(session_id="cs_1", provider="zcode")
+    events = await _run_turn_and_terminate(session, turn)
+    await session.close()
+
+    # 上报人工请求（现状行为）
+    requested = [event for event in events if event.event == EVENT_HUMAN_REQUEST]
+    assert len(requested) == 1
+    assert requested[0].data["kind"] == "question"
+    assert requested[0].data["title"] == ZCODE_MODE_SWITCH_PROMPT
+    # 人工决定是终止：agent 收到专用错误码
+    records = _read_capture(capture)
+    assert records[0]["response"]["error"]["code"] == ERR_HUMAN_REQUEST_TERMINATED
+    assert events[-1].event == EVENT_TURN_FINISHED
+    assert events[-1].data["stop_reason"] == "end_turn"
+
+
+@pytest.mark.asyncio
+async def test_ask_user_question_not_intercepted(tmp_path: Path) -> None:
+    """默认开启下 AskUserQuestion 的真实提问不拦截：照常挂起上报。"""
+    capture = tmp_path / "capture.jsonl"
+    scenario = _scenario_with_capture("zcode_user_input.jsonl", capture)
+    provider = _zcode_provider(scenario)
+    await provider.start()
+    session = await provider.open_session(str(tmp_path), Binding(None))
+    turn = TurnContext(session_id="cs_1", provider="zcode")
+    events = await _run_turn_and_terminate(session, turn)
+    await session.close()
+
+    requested = [event for event in events if event.event == EVENT_HUMAN_REQUEST]
+    assert len(requested) == 1
+    assert requested[0].data["title"] == "Tool AskUserQuestion requires user interaction"
+    assert [event for event in events if event.event == EVENT_NOTICE] == []
+    records = _read_capture(capture)
+    assert records[0]["response"]["error"]["code"] == ERR_HUMAN_REQUEST_TERMINATED

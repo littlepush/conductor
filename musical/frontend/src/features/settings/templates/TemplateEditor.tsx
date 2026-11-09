@@ -35,6 +35,7 @@ import {
   edgeKey,
   ensureEdgeSpecs,
   initialCanvasFromTemplate,
+  isDefaultViewport,
   parseCanvas,
   serializeCanvas,
   serializeCanvasForCompare,
@@ -199,13 +200,10 @@ function TemplateEditorBody({ server, routeName, source, metadata, fixture }: Te
   );
   const [canvasDraft, setCanvasDraft] = useState<CanvasDraft>(() => {
     if (fixture) {
-      return ensureEdgeSpecs(
-        initialCanvasFromTemplate(
-          source.kind === "template" ? parseTemplateBody(source.template.body) : newTemplateDraft(),
-          fixture.positions,
-        ),
-        source.kind === "template" ? parseTemplateBody(source.template.body) : newTemplateDraft(),
-      );
+      const parsed = source.kind === "template" ? parseTemplateBody(source.template.body) : newTemplateDraft();
+      const canvas = ensureEdgeSpecs(initialCanvasFromTemplate(parsed, fixture.positions), parsed);
+      // 定稿图复刻的视口（zoom 0.82 等）与节点位置配套标定，一并进草稿（Issue #96）
+      return { ...canvas, viewport: fixture.viewport ?? canvas.viewport };
     }
     if (source.kind === "template") {
       const parsed = parseTemplateBody(source.template.body);
@@ -282,6 +280,38 @@ function TemplateEditorBody({ server, routeName, source, metadata, fixture }: Te
       })
       .catch(() => undefined);
     // 迁移只在来源模板首次无记录挂载时跑一次（sourceKey 变化重建编辑器状态）
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [sourceKey]);
+
+  // 视口初始化（Issue #96）：M2-M4 重构删除了初版的视口恢复逻辑，画布重开后
+  // 视口跳回原点（既不还原上次位置，也不按内容居中）。挂载与来源切换后应用
+  // 一次草稿里的视口：服务端记录存过实际视口 → setViewport 原样还原；没有
+  // （无记录 / 新建 / 记录里就是缺省 0,0,1）→ fitView 按内容计算中心区域。
+  // 视口平移不算编辑（不写回草稿），草稿 viewport 只在初始化 / 来源切换时
+  // 变化，effect 跟 sourceKey 走、以 ref 标记防止同来源重复应用；双 rAF 等
+  // 节点尺寸测量落定，fitView 才能算准内容包围盒（与初版 U8a/b 同口径）。
+  const viewportAppliedRef = useRef<string | null>(null);
+  useEffect(() => {
+    let cancelled = false;
+    const applyViewport = async () => {
+      await new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve)));
+      if (cancelled || viewportAppliedRef.current === sourceKey) return;
+      viewportAppliedRef.current = sourceKey;
+      if (!isDefaultViewport(canvasDraft.viewport)) {
+        await reactFlow.setViewport(canvasDraft.viewport);
+      } else {
+        await reactFlow.fitView({ padding: 0.15, maxZoom: 1 });
+      }
+      if (!cancelled) {
+        setViewportLabel(`${Math.round(reactFlow.getViewport().zoom * 100)}%`);
+      }
+    };
+    void applyViewport();
+    return () => {
+      cancelled = true;
+    };
+    // canvasDraft.viewport 对象引用只在草稿初始化 / 来源切换时更换（拖动节点
+    // 等编辑共享同一引用），不会引发多余的应用
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [sourceKey]);
 

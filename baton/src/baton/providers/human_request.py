@@ -43,6 +43,26 @@ ACP_OPENCODE_QUESTION_TITLE = "question"
 ZCODE_REQUEST_USER_INPUT = "interaction/requestUserInput"
 ZCODE_REQUEST_PERMISSION = "interaction/requestPermission"
 
+# zcode 模式切换审批请求的固定提示文案（interaction/requestUserInput 的 prompt
+# 字段）：zcode 调用 ExitPlanMode 工具（plan 模式切换到执行模式前的计划审批）
+# 时发出，选项只有 Approve 一项，拒绝的唯一通路是 decline 应答。文案真机实测
+# 于 zcode 3.15.x 与 3.17.x（归一后成为 human_request 事件的 title）；zcode 与
+# AskUserQuestion 共用「Tool {工具名} requires user interaction」这一格式，所以
+# 用本常量做精确匹配不会命中真实的用户提问。zcode 升级改文案时改这一处即可，
+# 识别失效的行为是退回挂起上报（现状），不会错误拒绝。
+ZCODE_MODE_SWITCH_PROMPT = "Tool ExitPlanMode requires user interaction"
+
+
+def is_zcode_mode_switch_request(params: dict) -> bool:
+    """是否命中 zcode 模式切换审批请求（--decline-mode-switch 的识别条件）。
+
+    判据：interaction/requestUserInput 的 params.prompt 精确等于固定文案
+    （ZCODE_MODE_SWITCH_PROMPT）。AskUserQuestion 的 prompt 是另一条文案，
+    授权类走 interaction/requestPermission 不经过本判定。
+    """
+    return str(params.get("prompt") or "") == ZCODE_MODE_SWITCH_PROMPT
+
+
 # ---- 应答 agent 用的专用错误码（协议文档 §7.1.4）----
 
 # 「本环境不允许等待人工，请结束本轮并把问题写进最终回复」

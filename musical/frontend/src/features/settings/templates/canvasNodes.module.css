@@ -1,5 +1,7 @@
 /* 画布节点包装样式：连接点（Handle）与终态伪节点（END / FAILED 胶囊）。
-   连接点在悬浮节点前保持低调（border-strong 小点），悬浮 / 连线时提亮。 */
+   连接点用 accent 同色系（accent-soft 填充 + accent 描边），与节点选中
+   高亮描边同一色系；不悬浮节点时隐藏，悬浮节点 / 节点选中时显示
+   （Issue #101：旧版的画布同色深点对比度只有约 1.7:1，肉眼认不出）。 */
 
 .wrap {
   position: relative;
@@ -8,15 +10,17 @@
 .handle {
   width: 7px !important;
   height: 7px !important;
-  background: var(--bg-base) !important;
-  border: 1px solid var(--border-strong) !important;
+  background: var(--accent-soft) !important;
+  border: 1px solid var(--accent) !important;
   border-radius: 50%;
   opacity: 0;
-  transition: opacity 0.12s ease;
+  transition: opacity 0.12s ease, box-shadow 0.12s ease;
 }
 
-/* 悬浮 / 拖动节点时连接点可见（设计稿节点上不画常显连接点） */
+/* 悬浮 / 拖动节点时连接点可见（设计稿节点上不画始终显示的连接点）；
+   节点选中时同样显示——选中节点后下一步通常是调连线（Issue #101） */
 .wrap:hover .handle,
+.wrap[data-selected] .handle,
 .handle:hover {
   opacity: 1;
 }
@@ -26,8 +30,12 @@
   z-index: 1;
 }
 
+/* 鼠标压上连接点：放大 + 柔光（与节点选中框的 accent 柔光口径一致），
+   7px → 9px 提高可抓取性（Issue #101） */
 .handle:hover {
-  border-color: var(--accent) !important;
+  width: 9px !important;
+  height: 9px !important;
+  box-shadow: 0 0 8px 0 color-mix(in srgb, var(--accent) 30%, transparent);
 }
 
 /* 终态伪节点：胶囊描边（END = accent 绿，FAILED = err 红，S3.3 定稿图） */

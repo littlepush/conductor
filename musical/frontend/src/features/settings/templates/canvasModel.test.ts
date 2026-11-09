@@ -8,6 +8,7 @@ import {
   edgeKey,
   ensureEdgeSpecs,
   initialCanvasFromTemplate,
+  isDefaultViewport,
   parseCanvas,
   parseEdgeKey,
   serializeCanvas,
@@ -152,5 +153,14 @@ describe("initialCanvasFromTemplate / canvasFromLegacy", () => {
     expect(canvas.nodes.a).toEqual({ x: 10, y: 20 });
     expect(canvas.viewport).toEqual({ x: 1, y: 2, zoom: 0.8 });
     expect(canvas.edges["a->b#0"]).toEqual({ sourceHandle: "out-top", targetHandle: "in-bottom", offset: 0 });
+  });
+});
+
+describe("isDefaultViewport", () => {
+  it("缺省 0,0,1 判真，任一分量不同判假", () => {
+    expect(isDefaultViewport({ x: 0, y: 0, zoom: 1 })).toBe(true);
+    expect(isDefaultViewport({ x: 12, y: 0, zoom: 1 })).toBe(false);
+    expect(isDefaultViewport({ x: 0, y: -34, zoom: 1 })).toBe(false);
+    expect(isDefaultViewport({ x: 0, y: 0, zoom: 0.82 })).toBe(false);
   });
 });
