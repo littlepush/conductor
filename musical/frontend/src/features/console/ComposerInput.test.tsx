@@ -177,11 +177,10 @@ describe("键盘路由", () => {
     expect(getText()).toBe("你好\n");
   });
 
-  it("组合中段按键 isComposing=false（Chrome 组合首键 / Safari 形态）凭组合状态与 keyCode 229 判定，不立即换行（Issue #103）", () => {
-    // 回归背景：macOS Chrome 组合首键的 isComposing=false（组合尚未开始）、
-    // Safari 组合中段的 keydown 同样不置 isComposing——单一信号会错走
-    // 「立即换行」分支，preventDefault 掉输入法提交键并破坏组合。
-    // 组件内组合状态引用 + keyCode 229 两个补充信号接管该形态
+  it("组合中段按键 isComposing=false（Safari 组合中段形态）凭组件组合状态引用判定，不立即换行（Issue #103）", () => {
+    // 回归背景：Safari 组合中段的 keydown 不置 isComposing——只看事件标记会
+    // 错走「立即换行」分支，preventDefault 掉输入法提交键并破坏组合。
+    // 组件内组合状态引用（compositionstart/end 维护）接管该形态
     const { editor, getText } = setupTyped("你好");
     const selection = document.getSelection();
     const node = editor.firstChild as Text;
@@ -191,10 +190,32 @@ describe("键盘路由", () => {
       key: "Enter",
       shiftKey: true,
       isComposing: false,
-      keyCode: 229,
     });
     expect(getText()).toBe("你好");
     fireEvent.compositionEnd(editor);
+    expect(getText()).toBe("你好\n");
+  });
+
+  it("组合已结束后到达的 ⇧⏎（仍带 keyCode 229）立即换行，不再等 compositionend 补插（Issue #103 复测返工）", () => {
+    // 回归背景：系统拼音按 Shift 切中英模式会强制结束组合、Safari 提交键的
+    // keydown 也在 compositionend 之后到达——此时组合实际已结束，但按键仍带
+    // keyCode 229（输入法处理痕迹）。此前三信号判定把 229 当组合期证据，
+    // 记补插标记去等一个已经触发过、不会再来的 compositionend，第一次 ⇧⏎
+    // 落空、被迫按第二次。现在组合状态引用与 isComposing 均为 false 即视为
+    // 非组合期，立即换行
+    const { editor, getText } = setupTyped("你好");
+    const selection = document.getSelection();
+    const node = editor.firstChild as Text;
+    selection?.collapse(node, node.data.length);
+    // 组合开始并结束（Shift 切模式形态：compositionend 先于 ⇧⏎ 到达）
+    fireEvent.compositionStart(editor);
+    fireEvent.compositionEnd(editor);
+    fireEvent.keyDown(editor, {
+      key: "Enter",
+      shiftKey: true,
+      isComposing: false,
+      keyCode: 229,
+    });
     expect(getText()).toBe("你好\n");
   });
 
