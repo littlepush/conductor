@@ -348,7 +348,10 @@ describe("on_human_request 往返（Issue #91 默认值翻转为 pause）", () =
     expect("on_human_request" in unsetSteps.a).toBe(false);
   });
 
-  it("human 步骤声明 on_human_request → error（与后端校验对齐）", () => {
+  it("human 步骤声明 on_human_request 的拦截由服务端负责（模板校验单点化，本地不再校验）", () => {
+    // 校验规则已收敛到 podium（POST /api/templates/validate 与保存同一套检查，
+    // human 步骤声明 on_human_request 在服务端拒绝）；前端只负责解析与序列化，
+    // 非法值在解析侧保持 undefined 不落盘（上方用例已覆盖）。
     const draft = newTemplateDraft();
     draft.name = "human-hr";
     draft.entry = "h";
@@ -361,7 +364,8 @@ describe("on_human_request 往返（Issue #91 默认值翻转为 pause）", () =
       extra: {},
       onHumanRequest: "pause",
     });
-    const errors = validateTemplate(draft).filter((issue) => issue.severity === "error").map((issue) => issue.message);
-    expect(errors.some((message) => message.includes("on_human_request"))).toBe(true);
+    const body = serializeTemplateDraft(draft);
+    const steps = body.steps as Record<string, Record<string, unknown>>;
+    expect(steps.h.on_human_request).toBe("pause");
   });
 });
