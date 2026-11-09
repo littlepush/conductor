@@ -506,4 +506,10 @@ def test_warnings_absent_for_well_formed_fanout() -> None:
     # The judge / manual-style exits are already converged with otherwise, so no warning; plan_a / plan_b
     # only having a status:completed single rule is within the warning scope (exit-risk advisory, non-blocking)
     assert not any("judge" in w for w in warnings)
-    assert compute_warnings(loop_body()) == []
+    # loop_body：步骤 a 只有单条输出条件规则、没有 otherwise / always → 缺 otherwise
+    # 提示；步骤 b 未被任何转移引用 → 从 entry 不可达提示（扩展后的全量提示口径，
+    # 模板校验单点化）
+    loop_warnings = compute_warnings(loop_body())
+    assert len(loop_warnings) == 2
+    assert any("步骤 a" in w and "otherwise" in w for w in loop_warnings)
+    assert any("步骤 b" in w and "不可达" in w for w in loop_warnings)

@@ -4,7 +4,9 @@
 - POST   /api/templates: create a template (a duplicate name 409 template_exists);
 - GET    /api/templates/{name}: read one template (404 when absent);
 - PUT    /api/templates/{name}: overwrite update (404 when absent);
-- DELETE /api/templates/{name}: delete a template (404 when absent).
+- DELETE /api/templates/{name}: delete a template (404 when absent);
+- POST   /api/templates/validate: full static validation of a body without saving
+  (the editor's check data source; the same shared sequence as the save path).
 
 The template body goes through the full static validation of
 conductor.templates.validate_template; violations uniformly answer 400
@@ -26,7 +28,7 @@ from podium.api.errors import (
     parse_paging,
 )
 from podium.appkeys import KEY_CONFIG, KEY_STORE
-from podium.conductor.templates import TemplateInvalid, compute_warnings, validate_template
+from podium.conductor.templates import compute_warnings, validate_template_report
 from podium.ids import now_ts
 from podium.metadata_service import TTL_SECONDS, cache_key
 from podium.store import Store
@@ -154,25 +156,26 @@ async def delete_template(request: web.Request) -> web.Response:
     return web.json_response({"deleted": name})
 
 
-async def parse_body(request: web.Request, *, default_name: str | None = None):
-    """Parse and validate the request body; returns a dict or an error Response.
+def _uses_llm_endpoint(body: dict) -> bool:
+    """Whether any outputs entry declares via=llm_endpoint（保存门槛的前置判断）。"""
+    return any(
+        isinstance(entry, dict) and entry.get("via") == "llm_endpoint"
+        for step in (body.get("steps") or {}).values()
+        if isinstance(step, dict)
+        for entry in step.get("outputs") or []
+    )
 
-    name handling: when the request body lacks name, default_name (the PUT path
-    name) fills it in; when both are present they must match.
+
+async def _template_check_report(request: web.Request, body: dict) -> tuple[list[str], list[str]]:
+    """The shared check sequence of the save path and the validate endpoint.
+
+    两侧（保存 / 校验）都必须走这里，保证「校验通过 ⇒ 保存不会被静态校验拒收」
+    出自同一套规则与同一顺序。顺序：agent 值校验（Issue #90，metadata 快照装配，
+    只读不采集、缓存缺失自动跳过）→ 静态校验 + 提示（validate_template_report）
+    → via=llm_endpoint 保存门槛（服务端必须能读到完整的 llm.json；仅在静态校验
+    通过后追加，与原有保存行为一致）。返回 (errors, warnings)；errors 非空表示
+    不可保存。
     """
-    body = await parse_json_body(request)
-    if body is None:
-        return bad_request("请求体必须是 JSON 对象")
-    if "name" not in body:
-        if default_name is None:
-            return error_response(400, "template_invalid", "name 必须是非空字符串")
-        body["name"] = default_name
-    elif not isinstance(body["name"], str) or body["name"] == "":
-        return error_response(400, "template_invalid", "name 必须是非空字符串")
-    elif default_name is not None and body["name"] != default_name:
-        return bad_request(f"请求体 name 与路径不一致：{body['name']!r} != {default_name!r}")
-    # agent 值校验（Issue #90）：只取模板实际声明了 agent 的 provider，从 metadata
-    # 快照缓存装配合法 id 清单（只读不采集，缓存缺失时校验自动跳过）
     providers_with_agent: set[str] = set()
     for step in (body.get("steps") or {}).values():
         if (
@@ -193,35 +196,65 @@ async def parse_body(request: web.Request, *, default_name: str | None = None):
     agent_ids = await _load_agent_ids_by_provider(
         request.app[KEY_STORE], sorted(providers_with_agent)
     )
-    try:
-        validate_template(body, agent_ids_by_provider=agent_ids or None)
-    except TemplateInvalid as exc:
-        return error_response(400, "template_invalid", "；".join(exc.errors))
-    # via=llm_endpoint 的保存门槛：服务端必须能读到完整的 llm.json（静态校验没有 home 上下文，门槛在这里）
-    uses_llm_endpoint = any(
-        isinstance(entry, dict) and entry.get("via") == "llm_endpoint"
-        for step in (body.get("steps") or {}).values()
-        if isinstance(step, dict)
-        for entry in step.get("outputs") or []
-    )
-    if uses_llm_endpoint:
+    errors, warnings = validate_template_report(body, agent_ids_by_provider=agent_ids or None)
+    if not errors and _uses_llm_endpoint(body):
         from podium.llm_title import load_llm_config
 
         config = request.app[KEY_CONFIG]
         if load_llm_config(config.home) is None:
-            return error_response(
-                400,
-                "template_invalid",
+            errors.append(
                 "声明了 via=llm_endpoint 的 outputs 条目，但服务端未配置 LLM endpoint"
-                "（在 stand 设置或 llm.json 配置 base_url / model 后再保存）",
+                "（在 stand 设置或 llm.json 配置 base_url / model 后再保存）"
             )
+    return errors, warnings
+
+
+async def parse_body(request: web.Request, *, default_name: str | None = None):
+    """Parse and validate the request body; returns a dict or an error Response.
+
+    name handling: when the request body lacks name, default_name (the PUT path
+    name) fills it in; when both are present they must match. The check sequence
+    lives in _template_check_report（与 validate 端点共享）。
+    """
+    body = await parse_json_body(request)
+    if body is None:
+        return bad_request("请求体必须是 JSON 对象")
+    if "name" not in body:
+        if default_name is None:
+            return error_response(400, "template_invalid", "name 必须是非空字符串")
+        body["name"] = default_name
+    elif not isinstance(body["name"], str) or body["name"] == "":
+        return error_response(400, "template_invalid", "name 必须是非空字符串")
+    elif default_name is not None and body["name"] != default_name:
+        return bad_request(f"请求体 name 与路径不一致：{body['name']!r} != {default_name!r}")
+    errors, _ = await _template_check_report(request, body)
+    if errors:
+        return error_response(400, "template_invalid", "；".join(errors))
     return body
+
+
+async def validate_template_endpoint(request: web.Request) -> web.Response:
+    """POST /api/templates/validate: 全量静态校验一个模板 body（不保存、不做重名检查）。
+
+    与保存路径共用同一套检查（_template_check_report）：errors 非空表示该内容
+    会在保存时被 400 template_invalid 拒收；warnings 是提示级信息（与
+    GET /api/templates 响应里的 warnings 同源）。校验失败不是 HTTP 错误——结果
+    以 200 响应返回；仅请求体不是 JSON 对象时 400 bad_request。name 语义与创建
+    相同（必填，缺失记入 errors）。
+    """
+    body = await parse_json_body(request)
+    if body is None:
+        return bad_request("请求体必须是 JSON 对象")
+    errors, warnings = await _template_check_report(request, body)
+    return web.json_response({"errors": errors, "warnings": warnings})
 
 
 def register_routes(app: web.Application) -> None:
     """Mount the template CRUD routes."""
     app.router.add_get("/api/templates", list_templates)
     app.router.add_post("/api/templates", create_template)
+    # validate 是保留路径段：注册在 {name} 之前，方法 POST 与 {name} 路由（GET/PUT/DELETE）不重叠
+    app.router.add_post("/api/templates/validate", validate_template_endpoint)
     app.router.add_get("/api/templates/{name}", get_template)
     app.router.add_put("/api/templates/{name}", update_template)
     app.router.add_delete("/api/templates/{name}", delete_template)

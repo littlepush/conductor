@@ -484,15 +484,17 @@ def _status_covered_values(when: dict[str, Any]) -> set[str]:
 
 
 def compute_warnings(body: dict[str, Any]) -> list[str]:
-    """The hint-level branch-exit check (§4.2.5 item 7, does not block creation).
+    """The hint-level check (§4.2.5 item 7, does not block creation).
 
-    Gives a hint when a step in the reachable subgraph of a fan-out target (the
-    targets of a fan-out rule) matches any of the following, guiding the author
-    to converge branch exits to the four legal exit kinds (§4.2.1 item 6):
-    a) declares output-contract condition rules but has no otherwise — a missed
-       condition may end in no_transition;
-    b) only status condition rules, not covering all four terminal states and
-       without otherwise — failed / cancelled terminals may hit no_transition.
+    Two scopes:
+    a) fan-out 目标可达子图（专项文案，保留）：声明输出契约条件规则但没有
+       otherwise / 仅有 status 条件规则且未覆盖全部四种终态——引导作者把分支
+       出口收敛到四种合法出口（§4.2.1 item 6）；
+    b) 全量（entry 可达范围）：有出向规则的步骤既没有 otherwise 也没有 always
+       规则，条件不命中时会以 no_transition 失败；以及从 entry 不可达的步骤
+       （运行期不会执行）。拿到 a) 专项文案的步骤不再重复给 b) 的通用文案，
+       避免同一步骤同一条风险提示出现两次。
+
     Status conditions are normalized by operator form (in expands the operand
     list into the covered set, bare value / match takes the scalar), consistent
     with the runtime evaluation.
@@ -501,51 +503,82 @@ def compute_warnings(body: dict[str, Any]) -> list[str]:
     transitions = body.get("transitions") or []
     if not isinstance(steps, dict) or not isinstance(transitions, list):
         return []
+    entry = body.get("entry")
     rules_by_from: dict[str, list[dict[str, Any]]] = {}
     fanout_targets: set[str] = set()
+    edges: dict[str, set[str]] = {}
     for rule in transitions:
         if not isinstance(rule, dict):
             continue
         from_id = rule.get("from")
         if from_id in steps:
             rules_by_from.setdefault(from_id, []).append(rule)
+            # entry 可达性用的边：单步目标 / 目标列表；null 与 "failed" 不入图
+            target = rule.get("to")
+            if isinstance(target, str):
+                if target in steps:
+                    edges.setdefault(from_id, set()).add(target)
+            elif isinstance(target, list):
+                edges.setdefault(from_id, set()).update(
+                    t for t in target if isinstance(t, str) and t in steps
+                )
         if is_fanout_rule(rule):
             fanout_targets.update(t for t in rule_step_targets(rule) if t in steps)
-    if not fanout_targets:
-        return []
-    edges = _pruned_edges(rules_by_from, set())
-    subgraph: set[str] = set()
-    for start in fanout_targets:
-        subgraph |= _reachable_steps(start, edges)
     warnings: list[str] = []
-    for step_id in sorted(subgraph & set(steps)):
-        rules = rules_by_from.get(step_id, [])
-        if not rules:
-            continue
-        has_otherwise = any(r.get("when") == "otherwise" for r in rules)
-        if has_otherwise:
-            continue
-        has_output_condition = any(
-            isinstance(r.get("when"), dict) and any(k.startswith("output.") for k in r["when"])
-            for r in rules
-        )
-        if has_output_condition:
-            warnings.append(
-                f"步骤 {step_id}: 声明了输出契约条件规则但没有 otherwise 规则，"
-                "条件不命中时该分支会以 no_transition 失败（整轮失败）"
+    specific_warned: set[str] = set()
+    # ---- a) fan-out 子图的专项出口提示（原有口径保留）----
+    if fanout_targets:
+        fan_edges = _pruned_edges(rules_by_from, set())
+        subgraph: set[str] = set()
+        for start in fanout_targets:
+            subgraph |= _reachable_steps(start, fan_edges)
+        for step_id in sorted(subgraph & set(steps)):
+            rules = rules_by_from.get(step_id, [])
+            if not rules:
+                continue
+            has_otherwise = any(r.get("when") == "otherwise" for r in rules)
+            if has_otherwise:
+                continue
+            has_output_condition = any(
+                isinstance(r.get("when"), dict) and any(k.startswith("output.") for k in r["when"])
+                for r in rules
             )
-            continue
-        covered: set[str] = set()
-        for rule in rules:
-            when = rule.get("when")
-            if isinstance(when, dict) and "status" in when:
-                covered |= _status_covered_values(when)
-        if rules and covered and covered != set(JOB_TERMINAL_STATUSES):
-            missing = sorted(set(JOB_TERMINAL_STATUSES) - covered)
+            if has_output_condition:
+                warnings.append(
+                    f"步骤 {step_id}: 声明了输出契约条件规则但没有 otherwise 规则，"
+                    "条件不命中时该分支会以 no_transition 失败（整轮失败）"
+                )
+                specific_warned.add(step_id)
+                continue
+            covered: set[str] = set()
+            for rule in rules:
+                when = rule.get("when")
+                if isinstance(when, dict) and "status" in when:
+                    covered |= _status_covered_values(when)
+            if rules and covered and covered != set(JOB_TERMINAL_STATUSES):
+                missing = sorted(set(JOB_TERMINAL_STATUSES) - covered)
+                warnings.append(
+                    f"步骤 {step_id}: 仅有 status 条件规则且未覆盖全部四种终态"
+                    f"（缺 {'/'.join(missing)}），也没有 otherwise 规则，"
+                    "未覆盖的终态会以 no_transition 失败（整轮失败）"
+                )
+                specific_warned.add(step_id)
+    # ---- b) 全量提示（entry 可达范围）----
+    if isinstance(entry, str) and entry in steps:
+        reachable = _reachable_steps(entry, edges)
+        for step_id in sorted(set(steps) - reachable):
+            warnings.append(f"步骤 {step_id}: 从 entry 不可达（运行期不会执行）")
+        for step_id in sorted(set(steps) & reachable):
+            if step_id in specific_warned:
+                continue
+            rules = rules_by_from.get(step_id, [])
+            if not rules:
+                continue
+            if any(r.get("when") in ("otherwise", "always") for r in rules):
+                continue
             warnings.append(
-                f"步骤 {step_id}: 仅有 status 条件规则且未覆盖全部四种终态"
-                f"（缺 {'/'.join(missing)}），也没有 otherwise 规则，"
-                "未覆盖的终态会以 no_transition 失败（整轮失败）"
+                f"步骤 {step_id}: 有出向规则但没有 otherwise / always 规则，"
+                "条件不命中时会以 no_transition 失败（整轮失败）"
             )
     return warnings
 
@@ -1127,3 +1160,23 @@ def validate_template(
 
     if errors:
         raise TemplateInvalid(errors)
+
+
+def validate_template_report(
+    body: Any, *, agent_ids_by_provider: dict[str, list[str]] | None = None
+) -> tuple[list[str], list[str]]:
+    """Run the full static validation without raising; returns (errors, warnings).
+
+    The shared entry point of the save path and the validate endpoint
+    (api/templates.py): both call this function so that「校验通过 ⇒ 保存不会被
+    静态校验拒收」出自同一套规则与同一顺序。errors 非空表示不可保存；warnings
+    是提示级信息（不阻断）。body 不是 JSON 对象时 errors 至少一条（与
+    validate_template 抛出的第一条违例一致）。
+    """
+    if not isinstance(body, dict):
+        return [f"模板必须是 JSON 对象，实际是 {_type_name(body)}"], []
+    try:
+        validate_template(body, agent_ids_by_provider=agent_ids_by_provider)
+    except TemplateInvalid as exc:
+        return exc.errors, compute_warnings(body)
+    return [], compute_warnings(body)

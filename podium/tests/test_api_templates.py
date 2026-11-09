@@ -184,3 +184,175 @@ async def test_template_agent_value_skipped_without_snapshot(podium_config) -> N
         )
         assert status == 201
         assert created["body"]["steps"]["a"]["agent"] == "YOLO"
+
+
+# ---- 校验接口 POST /api/templates/validate（模板校验单点化）----
+
+
+@pytest.mark.asyncio
+async def test_template_validate_endpoint_clean(podium_config) -> None:
+    """合法模板 → 200 且 errors 为空；接口只校验不保存。"""
+    async with running_podium(podium_config) as pod:
+        base = f"{pod.base_url}/api/templates"
+        status, report = await request_json("POST", f"{base}/validate", json=VALID_BODY)
+        assert status == 200
+        assert report["errors"] == []
+        # VALID_BODY 的步骤 a 只有一条 status 条件规则、没有 otherwise / always，
+        # 按提示语义（与原前端口径一致）给出缺 otherwise 提示（不阻断）
+        assert any("步骤 a" in w and "otherwise" in w for w in report["warnings"])
+        # 校验接口不落库：模板列表仍为空
+        status, listing = await request_json("GET", base)
+        assert status == 200
+        assert listing["total"] == 0
+        # name 缺失记入 errors（不走 HTTP 400）
+        status, report = await request_json("POST", f"{base}/validate", json={"steps": {}})
+        assert status == 200
+        assert any("name" in e for e in report["errors"])
+
+
+@pytest.mark.asyncio
+async def test_template_validate_matches_save_rejection(podium_config) -> None:
+    """同一非法内容：校验接口 errors 拼接 == 保存接口 400 message（同一套检查）。"""
+    async with running_podium(podium_config) as pod:
+        base = f"{pod.base_url}/api/templates"
+        bad = {
+            **VALID_BODY,
+            "steps": {"a": {"provider": "fake", "config": "  "}},
+        }
+        status, report = await request_json("POST", f"{base}/validate", json=bad)
+        assert status == 200
+        assert report["errors"]
+        status, err = await request_json("POST", base, json=bad)
+        assert status == 400
+        assert err["error"]["code"] == "template_invalid"
+        assert err["error"]["message"] == "；".join(report["errors"])
+
+
+@pytest.mark.asyncio
+async def test_template_validate_reader_before_writer_issue92(podium_config) -> None:
+    """Issue #92 回归：读取方步骤在前、写入方在后，extra_inputs 引用合法不误报。"""
+    body = {
+        "name": "reader-first",
+        "entry": "design",
+        "steps": {
+            "design": {
+                "provider": "fake",
+                "config": "做设计",
+                "outputs": [{"name": "design-result", "format": "origin"}],
+                "extra_inputs": ["review-opinion"],
+            },
+            "review": {
+                "provider": "fake",
+                "config": "做审查",
+                "outputs": [
+                    {
+                        "name": "review-result",
+                        "format": {"type": "enum", "values": ["通过", "需修改"]},
+                    },
+                    {"name": "review-opinion", "format": "origin"},
+                ],
+                "extra_inputs": ["design-result"],
+            },
+        },
+        "transitions": [
+            {"from": "design", "when": {"status": "completed"}, "to": "review"},
+            {
+                "from": "review",
+                "when": {"output.review-result": "需修改"},
+                "to": "design",
+                "max_loops": 3,
+            },
+            {"from": "review", "when": {"output.review-result": "通过"}, "to": None},
+        ],
+    }
+    async with running_podium(podium_config) as pod:
+        base = f"{pod.base_url}/api/templates"
+        status, report = await request_json("POST", f"{base}/validate", json=body)
+        assert status == 200
+        assert report["errors"] == []
+        # 保存同样放行
+        status, created = await request_json("POST", base, json=body)
+        assert status == 201
+
+
+@pytest.mark.asyncio
+async def test_template_validate_bad_request_body(podium_config) -> None:
+    """请求体不是 JSON 对象 → 400 bad_request（该校验接口唯一的 HTTP 错误形态）。"""
+    async with running_podium(podium_config) as pod:
+        url = f"{pod.base_url}/api/templates/validate"
+        status, body = await request_json("POST", url, json=[1])
+        assert status == 400
+        assert body["error"]["code"] == "bad_request"
+        status, body = await request_json("POST", url, data="not json")
+        assert status == 400
+
+
+@pytest.mark.asyncio
+async def test_template_validate_agent_value_checked(podium_config) -> None:
+    """agent 值校验在 validate 端点与保存路径一致生效（metadata 快照可得时）。"""
+    async with running_podium(podium_config) as pod:
+        await pod.store.upsert_metadata_snapshots(
+            [
+                {
+                    "cache_key": "fake",
+                    "provider": "fake",
+                    "workdir": None,
+                    "payload": {
+                        "provider": "fake",
+                        "agents": [
+                            {"id": "yolo", "name": "YOLO", "kind": "primary", "source": "test"}
+                        ],
+                    },
+                    "collected_at": now_ts(),
+                }
+            ]
+        )
+        status, report = await request_json(
+            "POST",
+            f"{pod.base_url}/api/templates/validate",
+            json=_body_with_agent("bad-agent", "YOLO"),
+        )
+        assert status == 200
+        assert any("agent 'YOLO' 不是 provider fake 的可用 agent" in e for e in report["errors"])
+
+
+# ---- 提示补齐（compute_warnings 扩展，GET 与 validate 同源）----
+
+
+@pytest.mark.asyncio
+async def test_template_warnings_unreachable_and_missing_otherwise(podium_config) -> None:
+    """补齐两条提示：entry 不可达步骤、有出向规则缺 otherwise/always；GET 与 validate 同源。"""
+    body = {
+        "name": "warn-demo",
+        "entry": "a",
+        "steps": {
+            "a": {
+                "provider": "fake",
+                "config": "第一步",
+                "outputs": [
+                    {"name": "v", "format": {"type": "enum", "values": ["通过", "需修改"]}}
+                ],
+            },
+            "b": {"provider": "fake", "config": "第二步"},
+            "lonely": {"provider": "fake", "config": "孤岛步骤"},
+        },
+        "transitions": [
+            {"from": "a", "when": {"output.v": "通过"}, "to": "b"},
+            {"from": "a", "when": {"output.v": "需修改"}, "to": None},
+            {"from": "b", "when": {"status": "completed"}, "to": None},
+        ],
+    }
+    async with running_podium(podium_config) as pod:
+        base = f"{pod.base_url}/api/templates"
+        status, report = await request_json("POST", f"{base}/validate", json=body)
+        assert status == 200
+        assert report["errors"] == []
+        text = "\n".join(report["warnings"])
+        assert "lonely" in text and "不可达" in text
+        assert "步骤 a" in text and "otherwise" in text
+        assert "步骤 b" in text and "otherwise" in text
+        # 存储后 GET 的 warnings 与校验接口同源
+        await request_json("POST", base, json=body)
+        status, got = await request_json("GET", f"{base}/warn-demo")
+        assert status == 200
+        assert got["warnings"] == report["warnings"]
