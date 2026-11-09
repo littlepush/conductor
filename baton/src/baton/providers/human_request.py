@@ -886,10 +886,13 @@ class HumanRequestGate:
     waiting 为 False 时表示「没有 server 可询问」（probe 调试模式）：
     请求照样上报，但不挂起等待，直接以终止语义应答。
 
-    重复请求不做任何合并或复用（Issue #102 删掉了未决去重与决定复用）：
-    同一底层请求再次到达时照常生成新 request_id、再次上报、再问一次用户。
-    podium 一个 turn 只有一个等待 job，重复请求里未被应答的会挂到轮结束随
-    release_all 释放——已知并接受的后果（决定记录见 Issue #102 评论）。
+    未决去重（2026-11-10 恢复，Issue #106）：zcode 对未应答的
+    interaction/requestUserInput 会持续重发同一问题——实测节奏 1/2/4/8s
+    后稳定每 10s 一次，2 分钟 17 条，之后超时放弃（现场
+    cs_01m70v2btm86z17pats6wwdjhy：17 条独立挂起里 16 条无人应答，turn
+    永久卡死）。同键请求在等待决定期间共用同一个挂起 Future、不重复上报；
+    决定下来（或 agent 放弃）时所有底层请求一起得到应答。决定复用（决定
+    做出之后的同键重放）维持删除（Issue #102，未被证伪）。
     """
 
     def __init__(self, *, waiting: bool = True) -> None:
@@ -897,11 +900,20 @@ class HumanRequestGate:
         self._pending: dict[str, _PendingRequest] = {}
         self._notices: asyncio.Queue[HumanRequest] = asyncio.Queue()
         self._seq = itertools.count(1)
+        # 本轮的 session id（去重键要用它）：baton 每 turn 一个进程，
+        # 同一进程内固定，prompt 开始时绑定一次。
+        self._session_id = ""
+        # 未决中的键 → 当前挂起的 Future（等待期间的同键重发共用它，见 register）
+        self._pending_by_key: dict[tuple[str, ...], asyncio.Future] = {}
 
     @property
     def waiting(self) -> bool:
         """是否挂起等待 server 的决定命令。"""
         return self._waiting
+
+    def bind_session(self, session_id: str) -> None:
+        """绑定本轮的 session id（去重键里都有它，见 _dedup_key）。"""
+        self._session_id = session_id
 
     def next_request_id(self) -> str:
         """进程内唯一标识（协议文档 §4.2 的 request_id 字段）。"""
@@ -921,15 +933,49 @@ class HumanRequestGate:
         self._notices.put_nowait(request)
 
     def register(self, request: HumanRequest) -> asyncio.Future:
-        """登记一条挂起中的请求，返回等待决定的 Future。"""
+        """登记一条挂起中的请求，返回等待决定的 Future。
+
+        同一键已有未决中的请求时（agent 未拿到决定就重发了同一个问题，
+        如 zcode 的 10 秒重试），不再排队第二条上报通知，直接复用那条
+        请求的 Future——决定下来两条请求得到同一个应答，server 侧只看到
+        一次提问（Issue #106 恢复；删除期间曾导致 16 条重发永久无响应、
+        turn 卡死）。
+        """
+        key = self._dedup_key(request)
+        shared = self._pending_by_key.get(key)
+        if shared is not None and not shared.done():
+            self._pending[request.request_id] = _PendingRequest(request=request, future=shared)
+            return shared
         future: asyncio.Future = asyncio.get_running_loop().create_future()
         self._pending[request.request_id] = _PendingRequest(request=request, future=future)
+        self._pending_by_key[key] = future
         self.report(request)
         return future
 
     def unregister(self, request_id: str) -> None:
-        """请求已结束：从登记表里去掉。"""
-        self._pending.pop(request_id, None)
+        """请求已结束：从登记表里去掉；共享该 Future 的请求都结束后清键。"""
+        pending = self._pending.pop(request_id, None)
+        if pending is None:
+            return
+        key = self._dedup_key(pending.request)
+        still_shared = any(p.future is pending.future for p in self._pending.values())
+        if self._pending_by_key.get(key) is pending.future and not still_shared:
+            self._pending_by_key.pop(key, None)
+
+    def _dedup_key(self, request: HumanRequest) -> tuple[str, ...]:
+        """未决去重的键：带 tool_call_id 走标识键，否则走文本键。
+
+        - 标识键 ("tool", session_id, tool_call_id)：ACP 类请求，底层请求
+          标识是权威依据；
+        - 文本键 ("text", session_id, kind, title, description)：没有
+          tool_call_id 的请求（zcode）——zcode 的 tool_call_id 恒为 null，
+          重发同一问题时换新的 requestId / toolCallId，标识键永远不命中，
+          问题文本相同就认成同一个问题（重发载荷逐字段一致，实测 17 条
+          唯一载荷数 = 1，Issue #106）。
+        """
+        if request.tool_call_id:
+            return ("tool", self._session_id, request.tool_call_id)
+        return ("text", self._session_id, request.kind, request.title, request.description)
 
     def resolve(
         self,
@@ -959,26 +1005,48 @@ class HumanRequestGate:
         pending.future.set_result(decision)
         return True
 
-    def close_self_resolved(self) -> HumanRequest | None:
-        """agent 自行结束了最早的挂起提问：关闭它并返回该请求（没有则 None）。
+    def close_all_self_resolved(self) -> list[HumanRequest]:
+        """agent 自行结束了挂起的提问：关闭**全部**并返回被关闭的请求（最早在前）。
 
         触发场景（协议文档 §7.1.5「agent 自行收尾」的轮次中途形态）：部分
-        agent 对提问类反向请求有内置计时器，到点自动作答并继续执行——此时
-        该请求对应的底层调用已被 agent 放弃，等待方不应再写回应答，服务端
-        的等待也应当结束（baton 上报 human_request_closed 事件，server 撤掉
-        等待态）。识别在 provider 的会话层（如 zcode 看到 AskUserQuestion
-        工具调用到达终态），这里只负责关闭。
+        agent 对提问类反向请求有内置重试与放弃——zcode 重发约 2 分钟无人
+        应答后把提问工具调用置为终态。此时**每一批**挂起提问（含未决去重
+        共用同一 Future 的全部重发条目）都已被 agent 放弃，等待方不应再写
+        回应答，服务端的等待也应当结束（baton 上报 human_request_closed
+        事件，server 撤掉等待态）。只关最早一批会导致其余条目永久无响应
+        （Issue #106 现场：17 条挂起只关了 1 条，其余 16 条把 turn 卡死）。
+        识别在 provider 的会话层（如 zcode 看到 AskUserQuestion 工具调用
+        到达终态），这里只负责关闭；上报 closed 事件用返回列表的首条。
 
         只关 question 类请求：授权类（permission）没有「agent 自行作答」的
         语义，其终局只有 server 的决定。
         """
-        for request_id, pending in list(self._pending.items()):
-            if pending.request.kind != KIND_QUESTION or pending.future.done():
-                continue
-            pending.future.set_result(HumanRequestDecision(action=DECISION_CLOSED))
+        # 先快照再唤醒：共享同一 Future 的条目在首条被唤醒后 future 即 done，
+        # 边遍历边唤醒会把其余共享条目漏掉（决定已到的条目不在此列，不动它们）
+        to_close = [
+            (request_id, pending)
+            for request_id, pending in self._pending.items()
+            if pending.request.kind == KIND_QUESTION and not pending.future.done()
+        ]
+        woken_futures: set[int] = set()
+        closed: list[HumanRequest] = []
+        for request_id, pending in to_close:
+            # 共用同一 Future 的重发条目只唤醒一次，但每条都要登记与移除
+            if id(pending.future) not in woken_futures:
+                woken_futures.add(id(pending.future))
+                pending.future.set_result(HumanRequestDecision(action=DECISION_CLOSED))
+            closed.append(pending.request)
             self._pending.pop(request_id, None)
-            return pending.request
-        return None
+        if closed:
+            self._prune_pending_keys()
+        return closed
+
+    def _prune_pending_keys(self) -> None:
+        """清掉已无挂起条目对应的未决键（共享条目全部结束后键才消失）。"""
+        live = {id(pending.future) for pending in self._pending.values()}
+        self._pending_by_key = {
+            key: future for key, future in self._pending_by_key.items() if id(future) in live
+        }
 
     def release_all(self) -> None:
         """释放全部挂起中的请求（agent 自行收尾或连接断开时调用）。
@@ -989,6 +1057,7 @@ class HumanRequestGate:
             if not pending.future.done():
                 pending.future.cancel()
         self._pending.clear()
+        self._pending_by_key.clear()
 
 
 # 应答翻译函数的类型：吃归一请求与决定，吐该 provider 的应答内容

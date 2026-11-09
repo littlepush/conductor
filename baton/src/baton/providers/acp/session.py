@@ -405,8 +405,9 @@ class AcpSession:
         - 没有 server 可询问（probe 模式）或本轮已结束：不挂起，直接以终止
           语义应答——agent 不悬挂。
 
-        同一个底层请求重复上报时不再合并（Issue #102 删掉了去重与决定复用）：
-        再次到达照常上报、再问一次用户。
+        同一个底层请求在等待决定期间重发时共用同一个挂起（未决去重，Issue
+        #106 恢复）：不重复上报，决定下来所有底层请求一起得到应答；决定
+        做出之后的同键重放不复用（决定复用维持删除，Issue #102）。
 
         自由文本应答的分流（协议文档 §7.1.3 / §7.1.7）：表单带自由填写字段
         的请求把 text 直接填进去（直达）；其余形态以拒绝形态应答 agent 并把
@@ -776,6 +777,8 @@ class AcpSession:
             workdir=self._workdir,
             patch=self._patch,
         )
+        # 未决去重的键要用到 session id：同一进程内固定，绑定一次即可（Issue #106 恢复）
+        self._human_gate.bind_session(turn.session_id)
         if self._patch is not None:
             # 补丁改写下行 prompt 块（None = 原样）
             blocks = self._patch.rewrite_prompt_blocks(blocks) or blocks

@@ -471,8 +471,10 @@ class ZcodeSession:
         - 没有 server 可询问（probe 模式）或本轮已结束：不挂起，直接以终止
           语义应答——agent 不悬挂。
 
-        同一底层请求重复上报时不再合并（Issue #102 删掉了去重与决定复用）：
-        再次到达照常上报、再问一次用户。
+        同一个底层请求在等待决定期间重发时共用同一个挂起（未决去重，Issue
+        #106 恢复——zcode 对未应答的 requestUserInput 每 10 秒重发，2 分钟
+        17 条）；决定下来所有底层请求一起得到应答。决定做出之后的同键重放
+        不复用（决定复用维持删除，Issue #102）。
         """
         if not self._human_gate.waiting:
             self._human_gate.report(request)
@@ -853,6 +855,8 @@ class ZcodeSession:
             # 与 opencode 的 _meta 私有信号同一条通道
             patch=ZcodePatch(),
         )
+        # 未决去重的键要用到 session id：同一进程内固定，绑定一次即可（Issue #106 恢复）
+        self._human_gate.bind_session(turn.session_id)
         content, dropped = _content_from_blocks(blocks)
         for block_type in dropped:
             self._rpc.transport.stderr_tail.append(
@@ -927,12 +931,13 @@ class ZcodeSession:
                         yield event
                         # agent 中途自行结束提问的识别（协议文档 §7.1.5 的轮次
                         # 中途形态，Issue #66）：AskUserQuestion 工具调用到达
-                        # 终态而对应提问仍挂起 → 关闭挂起项并上报
+                        # 终态而对应提问仍挂起 → 关闭**全部**同批挂起项（含
+                        # 未决去重共用的重发条目，Issue #106）并上报
                         # human_request_closed，server 据此撤掉等待态（否则
                         # 界面会一直显示等待作答，迟到的答案被 agent 丢弃）。
-                        closed = self._close_self_resolved_question(event)
-                        if closed is not None:
-                            yield self._human_request_closed_event(closed, turn)
+                        closed_batch = self._close_self_resolved_question(event)
+                        if closed_batch:
+                            yield self._human_request_closed_event(closed_batch[0], turn)
                 if outcome.turn is not None and outcome.turn.done:
                     terminal = outcome.turn
         finally:
@@ -1039,26 +1044,28 @@ class ZcodeSession:
             subagent=request.subagent,
         )
 
-    def _close_self_resolved_question(self, event: BatonEvent) -> HumanRequest | None:
+    def _close_self_resolved_question(self, event: BatonEvent) -> list[HumanRequest]:
         """提问被 agent 自行结束的识别：挂起中的提问请求 + AskUserQuestion 工具调用到达终态。
 
         zcode 的请求没有底层工具调用标识，按事件顺序关联：提问类请求总是先于
-        它的工具调用终态帧上报，挂起期间遇到该工具调用的终态即视为同一请求。
-        同一轮并发多个提问的极端场景按先后顺序关闭最早挂起的一条（协议文档
-        §7.1.5 的已知局限）。正常应答路径的工具收尾走到这里时挂起早已结束，
-        安静返回 None。
+        它的工具调用终态帧上报，挂起期间遇到该工具调用的终态即视为该批请求
+        已被放弃，关闭**全部**挂起提问（重试放弃时未决去重共用挂起的全部
+        重发条目一起关，Issue #106——只关最早一条会让其余条目永久无响应、
+        turn 卡死）。同一轮并发多批不同提问的极端场景也一并关闭（协议文档
+        §7.1.5 的已知局限，正常流程不会出现）。正常应答路径的工具收尾走到
+        这里时挂起早已结束，安静返回空列表。
         """
         if not self._human_gate.waiting or event.event != EVENT_TOOL_CALL:
-            return None
+            return []
         if event.data.get("title") != "AskUserQuestion":
-            return None
+            return []
         if event.data.get("status") not in (
             TOOL_STATUS_COMPLETED,
             TOOL_STATUS_FAILED,
             TOOL_STATUS_CANCELLED,
         ):
-            return None
-        return self._human_gate.close_self_resolved()
+            return []
+        return self._human_gate.close_all_self_resolved()
 
     def _human_request_closed_event(self, request: HumanRequest, turn: TurnContext) -> BatonEvent:
         """提问被 agent 自行结束的事件（协议文档 §5.2 的 human_request_closed）。"""

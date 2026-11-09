@@ -1522,35 +1522,85 @@ async def test_repeated_request_reports_each_time(tmp_path: Path) -> None:
 
 
 @pytest.mark.asyncio
-async def test_gate_registers_duplicates_independently() -> None:
-    """gate 对重复请求不做合并：各挂各的 Future、各排一条上报通知。
+async def test_gate_shares_pending_future_for_duplicate_key() -> None:
+    """gate 对未决期间的同键重发共用同一个挂起：不重复上报、决定一起生效。
 
-    未决去重与决定复用已删除（Issue #102）——podium 一个 turn 只有一个等待
-    job，未被应答的那条会挂到轮结束随 release_all 释放（已知并接受）。
+    未决去重（Issue #106 恢复）：zcode 对未应答的 requestUserInput 每 10 秒
+    重发（实测 2 分钟 17 条、超时放弃）。共用挂起后 server 只看到一次提问，
+    决定（或放弃）下来所有底层请求一起得到应答——删除期间曾出现 16 条重发
+    永久无响应、turn 卡死（现场 cs_01m70v2btm86z17pats6wwdjhy）。
     """
     from baton.providers.human_request import HumanRequest, HumanRequestGate
 
     gate = HumanRequestGate()
-    one = HumanRequest(
-        request_id="hr_1", kind="question", title="t", description="d", options=("继续",)
-    )
-    two = HumanRequest(
-        request_id="hr_2", kind="question", title="t", description="d", options=("继续",)
-    )
+    gate.bind_session("cs_1")
+    base = dict(kind="question", title="t", description="d", options=("继续",))
+    one = HumanRequest(request_id="hr_1", **base)
+    two = HumanRequest(request_id="hr_2", **base)  # 未决期间重发（同文本键）
     future_1 = gate.register(one)
     future_2 = gate.register(two)
 
-    # 两个独立 Future、两条上报通知（不再共用）
-    assert future_2 is not future_1
-    assert gate.take_notice() is not None
+    # 同一个 Future、只有一条上报通知
+    assert future_2 is future_1
     assert gate.take_notice() is not None
     assert gate.take_notice() is None
 
-    # 决定按 request_id 命中各自那条；另一条无人应答，随 release_all 释放
-    assert gate.resolve("hr_1", "answer", "继续", "") is True
-    assert future_1.done() and not future_2.done()
+    # 决定命中任意一条 request_id，两条一起被唤醒
+    assert gate.resolve("hr_2", "answer", "继续", "") is True
+    assert future_1.done() and future_2.done()
+    assert future_1.result().choice == "继续"
+
+    # 共享条目全部结束后键被清掉：再来的同键请求是新的一问（决定复用不恢复）
+    gate.unregister("hr_1")
+    gate.unregister("hr_2")
+    three = HumanRequest(request_id="hr_3", **base)
+    future_3 = gate.register(three)
+    assert future_3 is not future_1
+    assert gate.take_notice() is not None
     gate.release_all()
-    assert future_2.cancelled()
+
+
+@pytest.mark.asyncio
+async def test_gate_close_all_self_resolved_closes_every_pending_question() -> None:
+    """agent 放弃提问时关闭全部挂起提问（含共用挂起的全部重发条目）。
+
+    Issue #106 现场：17 条挂起只关了最早 1 条，其余 16 条永久无响应把 turn
+    卡死。closed 列表最早在前（上报 closed 事件用首条）；授权类不动。
+    """
+    from baton.providers.human_request import (
+        DECISION_CLOSED,
+        HumanRequest,
+        HumanRequestGate,
+    )
+
+    gate = HumanRequestGate()
+    gate.bind_session("cs_1")
+    question = dict(kind="question", title="t", description="d", options=("继续",))
+    first = gate.register(HumanRequest(request_id="hr_1", **question))
+    gate.register(HumanRequest(request_id="hr_2", **question))  # 同键重发，共用 first
+    other = gate.register(
+        HumanRequest(
+            request_id="hr_3", kind="question", title="t2", description="d2", options=("停止",)
+        )
+    )
+    permission = gate.register(
+        HumanRequest(
+            request_id="hr_4", kind="permission", title="Bash", description="x", options=("Allow",)
+        )
+    )
+    for _ in range(3):
+        gate.take_notice()
+
+    closed = gate.close_all_self_resolved()
+    # 三条提问全部关闭（共用挂起只唤醒一次），最早在前；授权类保持挂起
+    assert [request.request_id for request in closed] == ["hr_1", "hr_2", "hr_3"]
+    assert first.result().action == DECISION_CLOSED
+    assert other.result().action == DECISION_CLOSED
+    assert not permission.done()
+    # 挂起表只剩授权类，未决键全部清空
+    assert gate.close_all_self_resolved() == []
+    gate.release_all()
+    assert permission.cancelled()
 
 
 def test_multiselect_answers_are_arrays() -> None:
