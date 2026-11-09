@@ -8,9 +8,10 @@
 // - 编辑器不暴露的 DSL 字段（如 format.instruction）原样保存在 extra 里，
 //   序列化时合回，保证「保存后重新打开，结构与保存前一致」；
 // - 客户端校验与 templates.md §9 对齐：硬违例（结构 / 命名 / 超限）阻止保存，
-//   环与缺 otherwise 是运行期风险（§4.1 循环预算与 otherwise 语义），只告警不阻止
-//   ——设计稿自带的 dev-pipeline 示例本身就含环（clara_review → archer）与
-//   无 otherwise 的步骤（saber），把它们判成禁存会与定稿图冲突。
+//   缺 otherwise / 不可达是运行期风险（§4.1 otherwise 语义 / 图可达性），只告警不阻止
+//   ——设计稿自带的 dev-pipeline 示例本身就含无 otherwise 的步骤（saber），
+//   把它判成禁存会与定稿图冲突。环不做提示（Issue #89）：返工环是编排模板的
+//   正常形态，终止性由运行期循环预算保证（max_loops 缺省 3、上限 10）。
 
 export type StepType = "agent" | "human";
 export type UpdateMode = "overwrite" | "append";
@@ -545,33 +546,9 @@ function validateCondition(draft: TemplateDraft, transition: TransitionDraft, co
   }
 }
 
-function detectCycle(draft: TemplateDraft, from: string): string[] | null {
-  // 沿步骤间出边找环；null / failed 目标不入图。返回环上的步骤链（含起点两次）或 null。
-  const visited = new Set<string>();
-  const stack: string[] = [];
-  const dfs = (current: string): string[] | null => {
-    if (stack.includes(current)) {
-      return [...stack.slice(stack.indexOf(current)), current];
-    }
-    if (visited.has(current)) return null;
-    visited.add(current);
-    stack.push(current);
-    for (const transition of draft.transitions) {
-      if (transition.from !== current || transition.to.kind !== "steps") continue;
-      for (const target of transition.to.ids) {
-        const cycle = dfs(target);
-        if (cycle) return cycle;
-      }
-    }
-    stack.pop();
-    return null;
-  };
-  return dfs(from);
-}
-
 /**
  * 全量校验。error = 服务端 400 会同款拒收（保存拦截）；warning = 运行期风险
- * （环缺循环预算意识 / 无 otherwise 兜底 / 从 entry 不可达），不阻断。
+ * （无 otherwise 兜底 / 从 entry 不可达），不阻断。
  */
 export function validateTemplate(draft: TemplateDraft): ValidationIssue[] {
   const issues: ValidationIssue[] = [];
@@ -725,13 +702,11 @@ export function validateTemplate(draft: TemplateDraft): ValidationIssue[] {
     byFrom.set(transition.from, list);
   }
 
-  // 环：合法（配 max_loops），但提醒作者确认循环预算——排在 otherwise 之前，
-  // 状态栏一句话口径里环的优先级更高（画布上更直观）
+  // 环不再提示（Issue #89）：返工环是编排模板的正常形态，几乎每张模板都会命中，
+  // 常驻提示没有行动价值反而挤掉缺 otherwise / 不可达这两类可行动的提示；终止性
+  // 由运行期循环预算保证（max_loops 缺省 3、上限 10），预算耗尽由 no_transition
+  // 报错暴露。只保留从 entry 不可达的步骤提示。
   if (draft.entry && stepById(draft, draft.entry)) {
-    const cycle = detectCycle(draft, draft.entry);
-    if (cycle) {
-      issues.push({ severity: "warning", message: `cycle detected: ${cycle.join(" → ")} (check max_loops budget)` });
-    }
     // 从 entry 不可达的步骤
     const reachable = new Set<string>();
     const walk = (current: string) => {

@@ -221,12 +221,35 @@ describe("serializeTemplateDraft", () => {
 });
 
 describe("validateTemplate", () => {
-  it("dev-pipeline 示例：无 error；环与缺 otherwise 给 warning", () => {
+  it("dev-pipeline 示例：无 error；缺 otherwise 给 warning，环不再提示（Issue #89）", () => {
     const issues = validateTemplate(parseDevPipeline());
     expect(issues.filter((issue) => issue.severity === "error")).toEqual([]);
     const warnings = issues.filter((issue) => issue.severity === "warning").map((issue) => issue.message);
-    expect(warnings.some((message) => message.startsWith("cycle detected"))).toBe(true);
     expect(warnings.some((message) => message.includes("no otherwise fallback"))).toBe(true);
+    expect(warnings.some((message) => message.startsWith("cycle detected"))).toBe(false);
+  });
+
+  it("带返工环的模板：环是合法形态，只给缺 otherwise 提示（Issue #89）", () => {
+    const draft = newTemplateDraft();
+    draft.name = "rework";
+    draft.entry = "design";
+    draft.steps = [
+      { id: "design", type: "agent", provider: "p", config: "设计", extraInputs: [], outputs: [], extra: {} },
+      { id: "review", type: "agent", provider: "p", config: "审查", extraInputs: [], outputs: [{ name: "verdict", format: { type: "enum", values: ["通过", "需修改"] }, updateMode: "overwrite" }], extra: {} },
+    ];
+    draft.transitions = [
+      { id: "t1", from: "design", when: { kind: "conditions", conditions: [{ field: "status", op: "match", value: "completed", values: [] }] }, to: { kind: "steps", ids: ["review"] }, maxLoops: 3, extra: {} },
+      { id: "t2", from: "review", when: { kind: "conditions", conditions: [{ field: "output.verdict", op: "match", value: "需修改", values: [] }] }, to: { kind: "steps", ids: ["design"] }, maxLoops: 3, extra: {} },
+      { id: "t3", from: "review", when: { kind: "conditions", conditions: [{ field: "output.verdict", op: "match", value: "通过", values: [] }] }, to: { kind: "end" }, extra: {} },
+    ];
+    const issues = validateTemplate(draft);
+    expect(issues.filter((issue) => issue.severity === "error")).toEqual([]);
+    const messages = issues
+      .filter((issue) => issue.severity === "warning")
+      .map((issue) => issue.message);
+    expect(messages.length).toBeGreaterThan(0);
+    expect(messages.every((message) => message.includes("no otherwise fallback"))).toBe(true);
+    expect(messages.some((message) => message.startsWith("cycle detected"))).toBe(false);
   });
 
   it("超限：>16 步骤与 >64 转移是 error", () => {

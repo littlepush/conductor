@@ -131,7 +131,7 @@ S2 与 S3 顶栏同一规格（高 50、bg-panel + 下边线）：Logo 组（`C 
 | 顶栏模板名 | 弹层：打开模板级设置抽屉（entry / deliverables / final_response / limits / on_abnormal_exit / formatter），解剖见 S3.3.1 右栏 |
 | 步骤节点 | 状态：选中，右侧栏显示 STEP INSPECTOR（BASIC / I/O / ADVANCED / ROUTES 四个页签，human 步骤隐藏 ADVANCED）；页头显示步骤名；删除按钮固定在面板底部 footer 通栏，任意页签可见。字段全集见 S3.3.1（agent）/ S3.3.2（human 差异）；列表、enum 编辑器五态见 S3.3.3 |
 | + ADD RULE | 行内：新增转移规则行 |
-| 底部状态栏 | 状态：steps / transitions 计数 + 客户端图校验（环、缺 otherwise、超限 16/64）；不显示 token 用量；没有常驻 warnings 位 |
+| 底部状态栏 | 状态：steps / transitions 计数 + 客户端图校验（缺 otherwise、不可达、超限 16/64；2026-11-09 Issue #89 定稿移除环提示——返工环是编排模板的正常形态，常驻提示没有行动价值反而挤掉可行动提示，终止性由运行期循环预算保证）；不显示 token 用量；没有常驻 warnings 位 |
 
 ## S3.5 Storage
 
