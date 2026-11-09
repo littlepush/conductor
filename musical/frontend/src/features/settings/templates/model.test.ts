@@ -4,16 +4,15 @@ import {
   autoLayout,
   END_NODE_ID,
   FAILED_NODE_ID,
-  firstIssue,
   nextStepName,
   newTemplateDraft,
   parseTemplateBody,
   serializeTemplateDraft,
   transitionEdgeLabel,
   transitionRowSummary,
-  validateTemplate,
   type TemplateDraft,
 } from "./model";
+import { firstIssue } from "./useTemplateValidation";
 
 // templates.md §10 的 dev-pipeline 示例：字段最全的真实模板，解析 / 序列化 /
 // 校验 / 布局的共用素材。
@@ -220,104 +219,12 @@ describe("serializeTemplateDraft", () => {
   });
 });
 
-describe("validateTemplate", () => {
-  it("dev-pipeline 示例：无 error；缺 otherwise 给 warning，环不再提示（Issue #89）", () => {
-    const issues = validateTemplate(parseDevPipeline());
-    expect(issues.filter((issue) => issue.severity === "error")).toEqual([]);
-    const warnings = issues.filter((issue) => issue.severity === "warning").map((issue) => issue.message);
-    expect(warnings.some((message) => message.includes("no otherwise fallback"))).toBe(true);
-    expect(warnings.some((message) => message.startsWith("cycle detected"))).toBe(false);
-  });
-
-  it("带返工环的模板：环是合法形态，只给缺 otherwise 提示（Issue #89）", () => {
-    const draft = newTemplateDraft();
-    draft.name = "rework";
-    draft.entry = "design";
-    draft.steps = [
-      { id: "design", type: "agent", provider: "p", config: "设计", extraInputs: [], outputs: [], extra: {} },
-      { id: "review", type: "agent", provider: "p", config: "审查", extraInputs: [], outputs: [{ name: "verdict", format: { type: "enum", values: ["通过", "需修改"] }, updateMode: "overwrite" }], extra: {} },
-    ];
-    draft.transitions = [
-      { id: "t1", from: "design", when: { kind: "conditions", conditions: [{ field: "status", op: "match", value: "completed", values: [] }] }, to: { kind: "steps", ids: ["review"] }, maxLoops: 3, extra: {} },
-      { id: "t2", from: "review", when: { kind: "conditions", conditions: [{ field: "output.verdict", op: "match", value: "需修改", values: [] }] }, to: { kind: "steps", ids: ["design"] }, maxLoops: 3, extra: {} },
-      { id: "t3", from: "review", when: { kind: "conditions", conditions: [{ field: "output.verdict", op: "match", value: "通过", values: [] }] }, to: { kind: "end" }, extra: {} },
-    ];
-    const issues = validateTemplate(draft);
-    expect(issues.filter((issue) => issue.severity === "error")).toEqual([]);
-    const messages = issues
-      .filter((issue) => issue.severity === "warning")
-      .map((issue) => issue.message);
-    expect(messages.length).toBeGreaterThan(0);
-    expect(messages.every((message) => message.includes("no otherwise fallback"))).toBe(true);
-    expect(messages.some((message) => message.startsWith("cycle detected"))).toBe(false);
-  });
-
-  it("超限：>16 步骤与 >64 转移是 error", () => {
-    const draft = newTemplateDraft();
-    draft.name = "overflow";
-    for (let index = 0; index < 17; index += 1) {
-      draft.steps.push({ id: `s${index}`, type: "agent", provider: "p", config: "x", extraInputs: [], outputs: [], extra: {} });
-    }
-    draft.entry = "s0";
-    for (let index = 0; index < 65; index += 1) {
-      draft.transitions.push({ id: `t${index}`, from: "s0", when: { kind: "always" }, to: { kind: "end" }, extra: {} });
-    }
-    const issues = validateTemplate(draft);
-    expect(issues.some((issue) => issue.severity === "error" && issue.message.includes("step limit"))).toBe(true);
-    expect(issues.some((issue) => issue.severity === "error" && issue.message.includes("transition limit"))).toBe(true);
-  });
-
-  it("结构与命名违例：空 config / 保留字步骤名 / entry 未声明 / 非法转移目标", () => {
-    const draft = newTemplateDraft();
-    draft.name = "bad";
-    draft.entry = "ghost";
-    draft.steps.push(
-      { id: "main", type: "agent", provider: "p", config: "x", extraInputs: [], outputs: [], extra: {} },
-      { id: "ok_step", type: "agent", provider: "p", config: "   ", extraInputs: [], outputs: [], extra: {} },
-    );
-    draft.transitions.push({ id: "t1", from: "ok_step", when: { kind: "always" }, to: { kind: "steps", ids: ["nope"] }, extra: {} });
-    const issues = validateTemplate(draft);
-    const errors = issues.filter((issue) => issue.severity === "error").map((issue) => issue.message);
-    expect(errors.some((message) => message.includes('"main" is invalid'))).toBe(true);
-    expect(errors.some((message) => message.includes("instruction (config) is required"))).toBe(true);
-    expect(errors.some((message) => message.includes("entry step"))).toBe(true);
-    expect(errors.some((message) => message.includes("not declared"))).toBe(true);
-  });
-
-  it("human 步骤声明 provider / json 契约 → error", () => {
-    const draft = newTemplateDraft();
-    draft.name = "human-bad";
-    draft.entry = "h";
-    draft.steps.push({
-      id: "h",
-      type: "human",
-      provider: "opencode",
-      config: "x",
-      extraInputs: [],
-      outputs: [{ name: "r", format: { type: "object", fields: ["a"] }, updateMode: "overwrite" }],
-      extra: {},
-    });
-    const errors = validateTemplate(draft).filter((issue) => issue.severity === "error").map((issue) => issue.message);
-    expect(errors.some((message) => message.includes("must not declare provider"))).toBe(true);
-    expect(errors.some((message) => message.includes("enum / origin"))).toBe(true);
-  });
-
-  it("转移条件引用未声明的契约字段 → error", () => {
-    const draft = parseTemplateBody({
-      name: "cond",
-      entry: "a",
-      steps: { a: { provider: "p", config: "x" } },
-      transitions: [{ from: "a", when: { "output.verdict": "通过" }, to: null }],
-    });
-    const errors = validateTemplate(draft).filter((issue) => issue.severity === "error").map((issue) => issue.message);
-    expect(errors.some((message) => message.includes("not declared in its response requirement"))).toBe(true);
-  });
-
-  it("firstIssue：error 优先于 warning", () => {
-    const draft = newTemplateDraft();
-    const issues = validateTemplate(draft);
-    const first = firstIssue(issues);
-    expect(first?.severity).toBe("error");
+describe("firstIssue（服务端校验结果的展示取值）", () => {
+  it("error 优先于 warning；空结果返回 null", () => {
+    expect(firstIssue({ errors: ["步骤 a: config 必填"], warnings: ["步骤 b: 缺 otherwise"] })).toBe("步骤 a: config 必填");
+    expect(firstIssue({ errors: [], warnings: ["步骤 b: 缺 otherwise"] })).toBe("步骤 b: 缺 otherwise");
+    expect(firstIssue({ errors: [], warnings: [] })).toBe(null);
+    expect(firstIssue(null)).toBe(null);
   });
 });
 

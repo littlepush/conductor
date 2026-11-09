@@ -37,24 +37,24 @@ import {
   autoLayout,
   END_NODE_ID,
   FAILED_NODE_ID,
-  firstIssue,
   newStepDraft,
   nextStepName,
   newTemplateDraft,
   parseTemplateBody,
   serializeTemplateDraft,
-  validateTemplate,
   type TemplateDraft,
   type TransitionDraft,
 } from "./model";
 import { StepInspector, type InspectorTab } from "./StepInspector";
 import { TemplateSettingsPanel } from "./TemplateSettingsDrawer";
+import { firstIssue, useTemplateValidation } from "./useTemplateValidation";
 import styles from "./TemplateEditor.module.css";
 
 // S3.3 编排画布（模板编辑器）：顶栏（← back / TEMPLATES · 模板名 / + ADD STEP / SAVE）
 // + React Flow 画布（步骤节点 = Step Node 组件 190×79 原生尺寸、转移规则连线、
 // END / FAILED 终态伪节点、网格底、缩放控件、小地图）+ 右侧 STEP INSPECTOR +
-// 底部状态栏（steps / transitions 计数 + 客户端图校验）。
+// 底部状态栏（steps / transitions 计数 + 服务端校验结果，useTemplateValidation
+// 调 POST /api/templates/validate，前端不实现校验规则）。
 // 数据流：模板体 → model.parseTemplateBody 成草稿；编辑全部作用在草稿上；
 // SAVE 序列化回 DSL 走 api.md §11（新建 POST / 覆盖 PUT）。
 
@@ -427,12 +427,24 @@ function TemplateEditorBody({ server, routeName, source, metadata, fixture }: Te
   );
 
   // ---- 校验与保存 ----
-  const issues = useMemo(() => validateTemplate(draft), [draft]);
-  const blockingIssue = firstIssue(issues);
+  // 校验数据源是 podium（模板校验单点化）：草稿序列化后防抖调
+  // POST /api/templates/validate；fixture 定稿图复刻是离线场景，不发请求。
+  const draftBody = useMemo(() => serializeTemplateDraft(draft), [draft]);
+  const validation = useTemplateValidation(server, draftBody, fixture === null);
+  const { report, reportBody, unavailable, serializedBody } = validation;
+  const hasErrors = !unavailable && report !== null && reportBody === serializedBody && report.errors.length > 0;
+  const blockingIssue = firstIssue(report);
 
   const save = useCallback(async () => {
     if (saving) return;
-    if (issues.some((issue) => issue.severity === "error")) {
+    // 保存前确保校验结果对得上当前草稿：结果过期（校验中 / 草稿刚变）时先同步
+    // 补一次校验；errors 非空则拦截。结果拿不到（fixture / 校验服务不可达）不
+    // 拦截——保存接口的 400 template_invalid 是最终拒收。
+    let current = report;
+    if (reportBody !== serializedBody) {
+      current = await validation.refresh();
+    }
+    if (current !== null && current.errors.length > 0) {
       return; // 状态栏已展示拦截原因
     }
     setSaving(true);
@@ -475,7 +487,7 @@ function TemplateEditorBody({ server, routeName, source, metadata, fixture }: Te
     } finally {
       setSaving(false);
     }
-  }, [saving, issues, draft, isNew, routeName, server, navigate, queryClient]);
+  }, [saving, report, reportBody, serializedBody, validation, draft, isNew, routeName, server, navigate, queryClient]);
 
   const selected = draft.steps.find((step) => step.id === selectedStep) ?? null;
 
@@ -498,7 +510,7 @@ function TemplateEditorBody({ server, routeName, source, metadata, fixture }: Te
         <Button variant="ghost" onClick={() => addStep("agent")}>
           <Icon name="plus" size={12} /> ADD STEP
         </Button>
-        <Button disabled={saving || issues.some((issue) => issue.severity === "error")} onClick={() => void save()}>
+        <Button disabled={saving || hasErrors} onClick={() => void save()}>
           <Icon name="save" size={12} />
           <span className={styles.saveLabel}>{saving ? "SAVING" : "SAVE"}</span>
         </Button>
@@ -582,20 +594,23 @@ function TemplateEditorBody({ server, routeName, source, metadata, fixture }: Te
         )}
       </div>
 
-      {/* 底部状态栏：计数 + 客户端图校验（templates.md §9）。
-          VALID = 无 error 硬违例（环 / 缺 otherwise 是运行期风险，只提示不阻断，
-          与定稿图示例口径一致）；fixture 复刻定稿图时可隐藏 warning 段。 */}
+      {/* 底部状态栏：计数 + 服务端校验结果（POST /api/templates/validate）。
+          VALID = 无 error 硬违例（缺 otherwise / 不可达是运行期风险提示，不阻断）；
+          fixture 复刻定稿图时可隐藏 warning 段；校验服务不可达时允许保存，
+          由保存接口最终拒收。 */}
       <footer className={styles.statusbar}>
         <span className={styles.counts}>
           {draft.steps.length} STEPS · {draft.transitions.length} TRANSITIONS
         </span>
-        {issues.some((issue) => issue.severity === "error") ? (
-          <span className={styles.statusError}>✗ {blockingIssue?.message}</span>
+        {unavailable ? (
+          <span className={styles.statusWarn}>⚠ 校验服务暂不可用（可直接保存，由服务端最终校验）</span>
+        ) : hasErrors ? (
+          <span className={styles.statusError}>✗ {blockingIssue}</span>
         ) : (
           <span className={styles.statusOk}>✓ VALID</span>
         )}
-        {!fixture?.hideWarnings && blockingIssue && blockingIssue.severity === "warning" && (
-          <span className={styles.statusWarn}>⚠ {blockingIssue.message}</span>
+        {!unavailable && !hasErrors && !fixture?.hideWarnings && report && report.warnings.length > 0 && (
+          <span className={styles.statusWarn}>⚠ {report.warnings[0]}</span>
         )}
       </footer>
 

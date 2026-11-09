@@ -7,11 +7,11 @@ import { StepInspector } from "../../features/settings/templates/StepInspector";
 import {
   parseTemplateBody,
   serializeTemplateDraft,
-  validateTemplate,
   type TemplateDraft,
   type TransitionDraft,
   type WhenSpec,
 } from "../../features/settings/templates/model";
+import { useTemplateValidation } from "../../features/settings/templates/useTemplateValidation";
 import { fetchMetadata } from "../../lib/api/providers";
 import { getTemplate, updateTemplate } from "../../lib/api/templates";
 import type { MetadataEnvelope } from "../../lib/api/types";
@@ -31,7 +31,8 @@ import styles from "./MobileTemplateCanvasPage.module.css";
 // - StepInspector 底部抽屉：web 组件直接复用（BASIC/I/O/ROUTES 三页签 +
 //   List Editor 五态同一实现）；
 // - 保存 / 校验与 web 同源：serializeTemplateDraft → PUT /api/templates/{name}；
-//   validateTemplate → 底部 N STEPS · M TRANSITIONS · ✓ VALID。
+//   校验走 POST /api/templates/validate（useTemplateValidation）→ 底部
+//   N STEPS · M TRANSITIONS · ✓ VALID。
 // 模板级设置抽屉（entry/deliverables/final_response/limits/...）M7 接入
 // web TemplateSettingsDrawer（字段全集已在改稿定稿为六组）。
 
@@ -77,7 +78,13 @@ export function MobileTemplateCanvasPage() {
   const [zoom, setZoom] = useState(1);
   const pinchRef = useRef<{ startDist: number; startZoom: number } | null>(null);
 
-  const issues = draft ? validateTemplate(draft) : [];
+  // 校验数据源是 podium（模板校验单点化，与 web 编辑器同一 hook）：errors 阻止
+  // 保存；warnings 只提示；校验服务不可达时不锁死保存，由保存接口最终拒收。
+  // fixture 定稿图复刻是离线场景，不发请求。
+  const draftBody = useMemo(() => (draft ? serializeTemplateDraft(draft) : null), [draft]);
+  const validation = useTemplateValidation(server, draftBody, fixtureCanvas === null);
+  const { report, reportBody, unavailable, serializedBody } = validation;
+  const hasErrors = !unavailable && report !== null && reportBody === serializedBody && report.errors.length > 0;
   const dirty = draft !== null && baseline !== null && JSON.stringify(serializeTemplateDraft(draft)) !== JSON.stringify(serializeTemplateDraft(baseline));
 
   const saveMutation = useMutation({
@@ -87,6 +94,21 @@ export function MobileTemplateCanvasPage() {
       void queryClient.invalidateQueries({ queryKey: queryKeys.templates(server?.id ?? "") });
     },
   });
+
+  const saveNow = () => {
+    if (!server || !name || !draft) return;
+    void (async () => {
+      // 与 web 编辑器一致：结果过期（草稿在校验返回后又有变化）时先同步补校验
+      let current = report;
+      if (reportBody !== serializedBody) {
+        current = await validation.refresh();
+      }
+      if (current !== null && current.errors.length > 0) {
+        return;
+      }
+      saveMutation.mutate();
+    })();
+  };
 
   const ordered = useMemo(() => (draft ? topoOrder(draft) : []), [draft]);
 
@@ -125,12 +147,7 @@ export function MobileTemplateCanvasPage() {
         >
           ＋ STEP
         </button>
-        <button
-          type="button"
-          className={styles.saveBtn}
-          disabled={!dirty || issues.length > 0}
-          onClick={() => saveMutation.mutate()}
-        >
+        <button type="button" className={styles.saveBtn} disabled={!dirty || hasErrors} onClick={saveNow}>
           SAVE
         </button>
       </header>
@@ -202,8 +219,12 @@ export function MobileTemplateCanvasPage() {
         <span>
           {draft.steps.length} STEPS · {draft.transitions.length} TRANSITIONS
         </span>
-        {issues.length > 0 ? (
-          <span className={styles.invalid}>✕ {issues[0].message}</span>
+        {hasErrors ? (
+          <span className={styles.invalid}>✕ {report!.errors[0]}</span>
+        ) : unavailable ? (
+          <span className={styles.invalid}>⚠ 校验服务暂不可用（可直接保存，由服务端最终校验）</span>
+        ) : report !== null && report.warnings.length > 0 ? (
+          <span className={styles.invalid}>⚠ {report.warnings[0]}</span>
         ) : (
           <span className={styles.valid}>✓ VALID</span>
         )}
