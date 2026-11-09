@@ -1,5 +1,3 @@
-import { useEffect, useRef } from "react";
-
 import { Button } from "../../../components/Button";
 import { Chip } from "../../../components/Chip";
 import { Icon } from "../../../components/icons";
@@ -11,26 +9,19 @@ import { ListEditor } from "./ListEditor";
 import { ruleFieldOptions } from "./options";
 import styles from "./RuleEditor.module.css";
 
-// 转移规则编辑浮层（点 Routes 行的 ✎ 弹出；design-spec §一.5：浮层绝对定位 +
-// 对齐触发位置，不挤压布局）。挂在 Inspector 面板根（左右各留 8px，宽度不受
-// 滚动区裁切，Issue #67）。
+// 转移规则编辑表单（面板形态，Issue #97 起唯一形态）：由 TransitionPanel 挂载，
+// 可见性由画布连线选中状态驱动（点线 = 改规则）。原「点 Routes 行 ✎ 弹出」的
+// 浮层形态已删——同一张表单曾以浮层与面板并存，编辑入口统一到转移规则面板。
 // 2026-11-07 改版：字段行改堆叠（标签在上、控件在下）；条件值有明确取值范围
 // 的改用选择组件——status 只有 4 个终态，marker 契约的值域就是 pattern 枚举；
 // json 契约字段值自由，保持文本输入。
 
 export interface RuleEditorProps {
-  /** 浮层顶边相对面板的偏移（对齐被点行的底边）。缺省 = 面板形态（不浮起，
-   *  无关闭按钮，外点不关闭——可见性由选中状态驱动，画布连线面板挂载用）。 */
-  top?: number;
-  /** 浮层最大高度（收在面板底部之内）。 */
-  maxHeight?: number;
   transition: TransitionDraft;
   fromStep: StepDraft | undefined;
   stepIds: string[];
   onPatch: (patch: Partial<TransitionDraft>) => void;
   onRemove: () => void;
-  /** 浮层形态必传（外点 / × 关闭）；面板形态缺省（无关闭交互）。 */
-  onClose?: () => void;
 }
 
 const WHEN_ITEMS = [
@@ -91,21 +82,7 @@ function ValueChips({ pool, values, onToggle }: { pool: string[]; values: string
   );
 }
 
-export function RuleEditor({ top, maxHeight, transition, fromStep, stepIds, onPatch, onRemove, onClose }: RuleEditorProps) {
-  const rootRef = useRef<HTMLDivElement>(null);
-  const overlay = top !== undefined;
-
-  useEffect(() => {
-    if (!overlay || !onClose) return;
-    const onPointerDown = (event: PointerEvent) => {
-      if (rootRef.current && !rootRef.current.contains(event.target as Node)) {
-        onClose();
-      }
-    };
-    document.addEventListener("pointerdown", onPointerDown);
-    return () => document.removeEventListener("pointerdown", onPointerDown);
-  }, [overlay, onClose]);
-
+export function RuleEditor({ transition, fromStep, stepIds, onPatch, onRemove }: RuleEditorProps) {
   const fieldOptions = ruleFieldOptions(fromStep);
   const when = transition.when;
   const isConditions = when.kind === "conditions";
@@ -158,21 +135,9 @@ export function RuleEditor({ top, maxHeight, transition, fromStep, stepIds, onPa
   };
 
   return (
-    <div
-      ref={rootRef}
-      className={`${styles.editor} ${overlay ? "" : styles.panel} overlay-scroll`}
-      style={overlay ? { top, maxHeight } : undefined}
-      role={overlay ? "dialog" : undefined}
-      aria-label="edit rule"
-    >
+    <div className={`${styles.editor} overlay-scroll`} aria-label="edit rule">
       <div className={styles.head}>
         <span className={styles.title}>Rule · {transition.from}</span>
-        <span className={styles.spacer} />
-        {overlay && (
-          <button type="button" className={styles.close} aria-label="close rule editor" onClick={onClose}>
-            <Icon name="x" size={12} />
-          </button>
-        )}
       </div>
 
       <Field label="When">

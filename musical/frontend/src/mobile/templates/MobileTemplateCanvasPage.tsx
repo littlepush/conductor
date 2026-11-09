@@ -259,19 +259,9 @@ export function MobileTemplateCanvasPage() {
                   });
                   setInspectorStepId(null);
                 }}
-                onAddTransition={() => {
-                  patchDraft({
-                    transitions: [...draft.transitions, { id: `t_${Date.now()}`, from: inspectorStep.id, when: { kind: "always" }, to: { kind: "end" }, extra: {} }],
-                  });
-                }}
-                onPatchTransition={(id, patch) => {
-                  patchDraft({
-                    transitions: draft.transitions.map((t) => (t.id === id ? { ...t, ...patch } : t)),
-                  });
-                }}
-                onRemoveTransition={(id) => {
-                  patchDraft({ transitions: draft.transitions.filter((t) => t.id !== id) });
-                }}
+                // 移动端目前页签固定 Basic，Routes 清单不可达；规则行点击回调传
+                // 空实现占位，移动端规则编辑后续单独立项（Issue #97 范围外）
+                onOpenRule={() => undefined}
               />
             </div>
             <div className={styles.inspectorFoot}>

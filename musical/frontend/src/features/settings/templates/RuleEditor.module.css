@@ -1,34 +1,12 @@
-/* 规则编辑浮层（2026-11-07 改版）：挂在 Inspector 面板根（position: relative），
-   左右各留 8px，顶边与最大高度由父组件按被点击行的位置以 style 写入（对齐触发
-   位置且不收进面板底部）——不被滚动区裁切（Issue #67）。
+/* 规则编辑表单（Issue #97 起唯一形态 = 面板形态）：由 TransitionPanel 挂载，
+   静态流式布局铺满所在面板容器，可见性由画布连线选中状态驱动（点线 = 改规则）。
    字段行与 Inspector 同一套堆叠版式（标签行 + 下方通栏控件）。 */
 
 .editor {
-  position: absolute;
-  left: 8px;
-  right: 8px;
-  overflow-y: auto;
-  padding: 12px;
-  background: var(--bg-elevated);
-  border: 1px solid var(--border-strong);
-  border-radius: 4px;
-  box-shadow: 0 8px 24px 0 rgb(0 0 0 / 45%);
-  z-index: 30;
   display: flex;
   flex-direction: column;
   gap: 10px;
   font-family: var(--font-mono);
-}
-
-/* 面板形态（画布连线选中，右栏三态之一）：静态流式布局，铺满所在面板容器，
-   无浮层阴影与绝对定位 */
-.panel {
-  position: static;
-  overflow-y: visible;
-  border: none;
-  border-radius: 0;
-  box-shadow: none;
-  z-index: auto;
 }
 
 .head {
@@ -42,19 +20,6 @@
   font-weight: 700;
   letter-spacing: 0.5px;
   color: var(--text-secondary);
-}
-
-.spacer {
-  flex: 1;
-}
-
-.close {
-  display: inline-flex;
-  padding: 2px;
-  border: none;
-  background: none;
-  color: var(--text-dim);
-  cursor: pointer;
 }
 
 /* 堆叠字段行：标签行 + 下方通栏控件 */

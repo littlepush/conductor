@@ -174,7 +174,10 @@
   justify-content: center;
 }
 
-/* ---------- Routes ---------- */
+/* ---------- Routes ----------
+
+   只读清单（Issue #97）：行点击 = 选中画布连线，编辑在转移规则面板。
+   行交互按 design-spec「链接」一节：列表行 hover 时整行提亮。 */
 
 .ruleList {
   display: flex;
@@ -186,16 +189,20 @@
   display: flex;
   align-items: center;
   gap: 8px;
+  width: 100%;
   min-height: 28px;
   padding: 0 8px;
   background: var(--bg-inset);
   border: 1px solid var(--border-subtle);
   border-radius: 4px;
+  cursor: pointer;
+  text-align: left;
+  font-family: inherit;
 }
 
-/* 正在编辑的规则行：描边提亮，提示与浮层的对应关系 */
-.ruleRow.editing {
-  border-color: var(--accent);
+.ruleRow:hover {
+  background: var(--bg-elevated);
+  border-color: var(--border-strong);
 }
 
 .ruleSummary {
@@ -209,30 +216,16 @@
   text-overflow: ellipsis;
 }
 
-.ruleActions {
-  flex: none;
-  display: inline-flex;
-}
-
-.addRule {
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  gap: 6px;
-  height: 28px;
-  border: 1px dashed var(--border-strong);
-  border-radius: 4px;
-  background: none;
+/* 空清单：没有出边规则时的占位说明（创建走画布拖线） */
+.ruleEmpty {
+  padding: 8px;
+  font-family: var(--font-body);
+  font-size: 11px;
+  line-height: 1.5;
   color: var(--text-dim);
-  font-family: var(--font-mono);
-  font-size: 10px;
-  letter-spacing: 0.3px;
-  cursor: pointer;
-}
-
-.addRule:hover {
-  color: var(--text-secondary);
-  background: var(--bg-elevated);
+  background: var(--bg-inset);
+  border: 1px dashed var(--border-subtle);
+  border-radius: 4px;
 }
 
 /* Outputs 条目卡片：通栏卡片内堆叠字段行，与规则行的视觉密度一致。 */
