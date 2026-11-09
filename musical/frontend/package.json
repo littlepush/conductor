@@ -1,7 +1,7 @@
 {
   "name": "musical-frontend",
   "private": true,
-  "version": "0.5.19",
+  "version": "0.6.0",
   "type": "module",
   "engines": {
     "node": ">= 20.19"
