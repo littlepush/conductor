@@ -126,6 +126,7 @@ async def probe_main(
     agent_cli: str | None = None,
     thought_level: str | None = None,
     model: str | None = None,
+    decline_mode_switch: bool = True,
 ) -> int:
     """probe 命令主体：不连 server 跑一个 turn，事件流全部打到 console。
 
@@ -147,7 +148,7 @@ async def probe_main(
         cache.clear(session_id)
     cached_id = cache.load(session_id).get(provider_name)
 
-    provider = build_provider(entry)
+    provider = build_provider(entry, decline_mode_switch=decline_mode_switch)
     try:
         await provider.start()
         # probe 模式没有 server 可询问：人工请求照样上报，但不挂起等待，
@@ -428,6 +429,7 @@ def probe_entry(args: argparse.Namespace) -> int:
             agent_cli=getattr(args, "agent", None),
             thought_level=getattr(args, "thought_level", None),
             model=getattr(args, "model", None),
+            decline_mode_switch=getattr(args, "decline_mode_switch", True),
         )
     )
 
@@ -441,6 +443,7 @@ async def run_main(
     thought_level_cli: str | None = None,
     model_cli: str | None = None,
     conversation_cli: str | None = None,
+    decline_mode_switch: bool = True,
 ) -> int:
     """run 命令主体：server 按 turn spawn 的正式入口（设计文档 §4.1 全生命周期）。
 
@@ -476,7 +479,7 @@ async def run_main(
     # 传输层鉴权（协议 v1「传输层鉴权」节）：spawn 注入的 turn 级令牌，WS 与 binding 共用
     auth_token = config_auth_token()
 
-    provider = build_provider(entry)
+    provider = build_provider(entry, decline_mode_switch=decline_mode_switch)
     try:
         await provider.start()
     except StartupCheckError as exc:
@@ -752,6 +755,7 @@ def run_entry(args: argparse.Namespace) -> int:
             thought_level_cli=getattr(args, "thought_level", None),
             model_cli=getattr(args, "model", None),
             conversation_cli=getattr(args, "conversation", None),
+            decline_mode_switch=getattr(args, "decline_mode_switch", True),
         )
     )
 

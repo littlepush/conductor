@@ -47,7 +47,14 @@ baton run --provider opencode --session cs_7f3e --workdir /path/to/project [--se
   - `--model`（可选，Issue #21）：指定模型——合法取值 = metadata 的 `models`
     清单条目的 id（`provider_id/model_id` 形态）；省略 = provider 自身缺省行为
     （ACP 通道用 agent 配置里的当前模型，zcode 通道走默认模型绑定梯子）；
-    无法生效时上报 `model_apply_failed` error 事件后降级继续，不阻断 turn。
+    无法生效时上报 `model_apply_failed` error 事件后降级继续，不阻断 turn；
+  - `--decline-mode-switch`（可选，默认 `true`）：自动拒绝 zcode 的模式切换
+    审批请求——zcode 调用 ExitPlanMode（plan 模式切到执行模式前的计划审批）
+    时发出的反向请求，baton 直接按拒绝形态应答，不挂起、不上报人工请求，
+    agent 收到拒绝后按自己的路径继续（与无人值守的自动化执行不符，默认
+    对所有 zcode 会话关闭该审批交互；详见协议文档 §7.1.1 的例外说明）。
+    传 `--decline-mode-switch=false` 恢复人工审批（现状行为）。**仅 zcode
+    生效**，其他 provider 传入无效果。
 - prompt 内容经协议交互下发：baton 上报 `session_started` 事件后，server 组织最终 prompt，经 WebSocket 命令下发本 turn 的 prompt（决策 11）。
 
 ### probe（调试入口）
@@ -56,7 +63,7 @@ baton run --provider opencode --session cs_7f3e --workdir /path/to/project [--se
 baton probe --provider opencode --session cs_t1 --workdir . --prompt "文本" [--fresh] [--agent ID] [--thought-level VALUE] [--model ID]
 ```
 
-不连 server 的本地调试模式：输出全部打到 console，便于肉眼验证归一化结果。session 连续性靠本地 debug 缓存（`~/.conductor/baton/debug/`），`--fresh` 忽略并清除该 session 的缓存后全新开始。`--prompt` 是「argv 不传内容」规则的唯一调试例外。`--agent` 属补缺（当初评审决策 11 只给 run 实现，probe 遗漏）；`--thought-level` / `--model` 与 run 同义同错（无法生效时打降级 error 行，不阻断）。
+不连 server 的本地调试模式：输出全部打到 console，便于肉眼验证归一化结果。session 连续性靠本地 debug 缓存（`~/.conductor/baton/debug/`），`--fresh` 忽略并清除该 session 的缓存后全新开始。`--prompt` 是「argv 不传内容」规则的唯一调试例外。`--agent` 属补缺（当初评审决策 11 只给 run 实现，probe 遗漏）；`--thought-level` / `--model` 与 run 同义同错（无法生效时打降级 error 行，不阻断）；`--decline-mode-switch` 与 run 同义同缺省（zcode 模式切换审批自动拒绝，默认开启）。
 
 ### providers
 

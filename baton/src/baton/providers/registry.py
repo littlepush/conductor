@@ -69,8 +69,13 @@ def probe_install(entry: ProviderEntry) -> InstallProbe:
     return InstallProbe(ok=True, detail=resolution.path, binary=resolution)
 
 
-def build_provider(entry: ProviderEntry) -> Provider:
-    """按 catalog 条目构建 Provider 实例。"""
+def build_provider(entry: ProviderEntry, *, decline_mode_switch: bool = True) -> Provider:
+    """按 catalog 条目构建 Provider 实例。
+
+    decline_mode_switch（--decline-mode-switch，默认开启）只有 zcode 的实现
+    引用：自动拒绝 ExitPlanMode 的模式切换审批反向请求；其他 provider 传了
+    也没有效果（静默忽略）。
+    """
     if entry.mode == "acp":
         from baton.providers.acp.session import AcpProvider
 
@@ -82,7 +87,7 @@ def build_provider(entry: ProviderEntry) -> Provider:
     if entry.mode == "zcode":
         from baton.providers.zcode.session import ZcodeProvider
 
-        return ZcodeProvider(entry)
+        return ZcodeProvider(entry, decline_mode_switch=decline_mode_switch)
     from baton.catalog import StartupCheckError
 
     raise StartupCheckError(f"provider {entry.name} 的 mode={entry.mode} 不受支持")

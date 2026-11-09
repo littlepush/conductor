@@ -45,6 +45,16 @@ def _conversation_value(value: str) -> str:
     return value
 
 
+def _bool_value(value: str) -> bool:
+    """布尔取值解析（--decline-mode-switch=true/false；其他取值转用法错误）。"""
+    lowered = value.strip().lower()
+    if lowered in ("true", "1", "yes"):
+        return True
+    if lowered in ("false", "0", "no"):
+        return False
+    raise argparse.ArgumentTypeError(f"布尔取值不合法：{value!r}（只接受 true / false）")
+
+
 class NoRepeatAction(argparse.Action):
     """禁止同一选项重复出现（重复传值视为用法错误，退出码 2）。"""
 
@@ -138,6 +148,14 @@ def build_parser() -> argparse.ArgumentParser:
                 help="对话槽位（可选；缺省不传 = 主槽 main，行为与此前完全一致；"
                 "编排场景每个步骤一个槽位，同槽位跨 turn 续接 agent 会话）",
             )
+            sub.add_argument(
+                "--decline-mode-switch",
+                type=_bool_value,
+                default=True,
+                help="自动拒绝 zcode 的模式切换审批请求（ExitPlanMode 反向请求，"
+                "默认开启；传 --decline-mode-switch=false 恢复人工审批。"
+                "仅 zcode 生效，其他 provider 忽略）",
+            )
             sub.set_defaults(func=run_entry)
         elif name == "probe":
             sub = subparsers.add_parser(name, help=help_text)
@@ -167,6 +185,12 @@ def build_parser() -> argparse.ArgumentParser:
                 "--model",
                 default=None,
                 help="指定模型（与 run 同义；无法生效时打降级 error 行，不阻断）",
+            )
+            sub.add_argument(
+                "--decline-mode-switch",
+                type=_bool_value,
+                default=True,
+                help="自动拒绝 zcode 的模式切换审批请求（与 run 同义同缺省）",
             )
             sub.set_defaults(func=probe_entry)
         elif name == "providers":
