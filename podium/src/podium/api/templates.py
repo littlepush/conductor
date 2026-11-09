@@ -229,8 +229,11 @@ def _validate_canvas(canvas: dict) -> list[str]:
     更新先后顺序不保证，多余条目（模板体已不存在的步骤 / 转移）在读取时忽略。
     """
     errors: list[str] = []
-    if canvas.get("version") != 1:
-        errors.append("version 必须是 1")
+    # version 2：折线五段模型（musical Issue #99 设计口径），edges.offset 语义为
+    # 「主干相对默认最佳路线位置的偏移」（默认 0 = 最佳路线，幅值 ±500）。
+    # v1（曲率弧线语义）与新语义不兼容，musical 读取时按无连线记录处理。
+    if canvas.get("version") != 2:
+        errors.append("version 必须是 2")
     nodes = canvas.get("nodes")
     if not isinstance(nodes, dict):
         errors.append("nodes 必须是对象")

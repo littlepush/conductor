@@ -361,7 +361,7 @@ async def test_template_warnings_unreachable_and_missing_otherwise(podium_config
 # ---- 画布形态资源（api.md §11.5；与模板规则体分开存储） ----
 
 VALID_CANVAS = {
-    "version": 1,
+    "version": 2,
     "nodes": {"a": {"x": 56, "y": 56}, "$end": {"x": 800, "y": 56}},
     "edges": {"a->$end#0": {"sourceHandle": "out-right", "targetHandle": "in-left", "offset": 0}},
     "viewport": {"x": 0, "y": 0, "zoom": 1},
@@ -401,7 +401,8 @@ async def test_template_canvas_crud_and_cascade(podium_config) -> None:
         assert again["updated_at"] >= saved["updated_at"]
         # 结构违例统一 400 canvas_invalid
         for bad_canvas in (
-            {**VALID_CANVAS, "version": 2},
+            {**VALID_CANVAS, "version": 1},
+            {**VALID_CANVAS, "version": 3},
             {**VALID_CANVAS, "nodes": {"a": {"x": "56", "y": 56}}},
             {**VALID_CANVAS, "nodes": "nope"},
             {
@@ -441,7 +442,7 @@ async def test_template_canvas_tolerates_extra_keys(podium_config) -> None:
         base = f"{pod.base_url}/api/templates"
         await request_json("POST", base, json=VALID_BODY)
         sparse = {
-            "version": 1,
+            "version": 2,
             "nodes": {"ghost_step": {"x": 1, "y": 2}},
             "edges": {
                 "a->ghost_step#0": {
