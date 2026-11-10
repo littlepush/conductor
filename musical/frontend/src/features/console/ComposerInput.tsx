@@ -389,14 +389,15 @@ export const ComposerInput = forwardRef<ComposerInputHandle, ComposerInputProps>
 
     // ---------- 光标辅助 ----------
 
-    const insertTextAtCaret = (text: string) => {
+    /** 返回插入的文本节点（未插入时 undefined），供换行后的下一帧补设光标用。 */
+    const insertTextAtCaret = (text: string): Text | undefined => {
       const el = editorRef.current;
       if (!el) {
-        return;
+        return undefined;
       }
       const selection = document.getSelection();
       if (!selection || selection.rangeCount === 0) {
-        return;
+        return undefined;
       }
       const range = selection.getRangeAt(0);
       const node = el.ownerDocument.createTextNode(text);
@@ -406,6 +407,29 @@ export const ComposerInput = forwardRef<ComposerInputHandle, ComposerInputProps>
       range.collapse(true);
       selection.removeAllRanges();
       selection.addRange(range);
+      return node;
+    };
+
+    /**
+     * 换行插入后在下一帧补设一次光标（Issue #103）：输入法组合结束后的一个
+     * 短时间窗口内，同步设置的光标会被 Chrome 的组合后选区恢复覆盖——换行符
+     * 已插入 DOM，但光标停在换行前，用户看到"没反应"被迫按第二次。下一帧
+     * 补设发生在恢复处理完成之后；正常场景光标本就在正确位置，补设幂等。
+     */
+    const settleCaretAfter = (node: Text) => {
+      requestAnimationFrame(() => {
+        const selection = document.getSelection();
+        // 插入后到下一帧之间编辑器可能被整体重建（发送清空等），节点已脱离
+        // 文档时不再补设
+        if (!selection || !node.isConnected) {
+          return;
+        }
+        const range = node.ownerDocument.createRange();
+        range.setStartAfter(node);
+        range.collapse(true);
+        selection.removeAllRanges();
+        selection.addRange(range);
+      });
     };
 
     /** 手打的分词刚好整词命中清单时（敲下空格的瞬间）就地转为行内节点。 */
@@ -474,7 +498,10 @@ export const ComposerInput = forwardRef<ComposerInputHandle, ComposerInputProps>
       // ⇧⏎ 换行（纯文本 "\n" 节点，pre-wrap 渲染）；⏎ 发送由父层路由处理
       if (isEnterKey && event.shiftKey && !inComposition) {
         event.preventDefault();
-        insertTextAtCaret("\n");
+        const node = insertTextAtCaret("\n");
+        if (node) {
+          settleCaretAfter(node);
+        }
         sync();
       } else if (isEnterKey && event.shiftKey) {
         // 组合仍在进行：不拦截，让浏览器默认行为提交候选词，组合结束后补插
@@ -721,10 +748,15 @@ export const ComposerInput = forwardRef<ComposerInputHandle, ComposerInputProps>
           onCompositionEnd={() => {
             composing.current = false;
             chipifyTokenBeforeCaret();
-            // 组合期内按过 ⇧⏎ → 候选提交后补插换行（Issue #74）
+            // 组合期内按过 ⇧⏎ → 候选提交后补插换行（Issue #74）。
+            // 此刻正处 Chrome 组合后选区恢复窗口内，补插设置的光标同样会被
+            // 覆盖，与立即换行分支一样下一帧补设（Issue #103）
             if (pendingNewline.current) {
               pendingNewline.current = false;
-              insertTextAtCaret("\n");
+              const node = insertTextAtCaret("\n");
+              if (node) {
+                settleCaretAfter(node);
+              }
             }
             sync();
             emitSlashToken();

@@ -138,6 +138,62 @@ describe("键盘路由", () => {
     expect(getText()).toBe("第一行\n");
   });
 
+  it("⇧⏎ 换行后下一帧补设光标：光标被外力拉回换行前时，补设把它放回换行之后（Issue #103）", () => {
+    // 回归背景：输入法组合结束后的短窗口内，同步设置的光标会被 Chrome 的
+    // 组合后选区恢复覆盖——换行符已插入但光标停在换行前，用户看到"没反应"
+    // 被迫按第二次。下一帧补设发生在恢复处理之后。jsdom 里没有这套覆盖
+    // 行为，用"插入后人为把光标拉回旧位置"模拟被覆盖的后果
+    const frames: FrameRequestCallback[] = [];
+    vi.stubGlobal("requestAnimationFrame", (cb: FrameRequestCallback) => {
+      frames.push(cb);
+      return frames.length;
+    });
+    try {
+      const { editor, getText } = setupTyped("你好");
+      const selection = document.getSelection();
+      const textNode = editor.firstChild as Text;
+      selection?.collapse(textNode, textNode.data.length);
+      fireEvent.keyDown(editor, { key: "Enter", shiftKey: true });
+      expect(getText()).toBe("你好\n");
+      // 模拟 Chrome 组合后选区恢复：把光标拉回换行前（"你好"之后）
+      selection?.collapse(textNode, textNode.data.length);
+      // 下一帧补设：光标回到换行节点之后
+      frames.forEach((cb) => cb(performance.now()));
+      const after = document.getSelection();
+      expect(after?.anchorNode).toBe(editor);
+      const newlineIndex = Array.from(editor.childNodes).findIndex(
+        (n) => n.nodeType === Node.TEXT_NODE && n.textContent === "\n",
+      );
+      expect(newlineIndex).toBeGreaterThan(-1);
+      expect(after?.anchorOffset).toBe(newlineIndex + 1);
+      expect(getText()).toBe("你好\n");
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
+
+  it("⇧⏎ 换行后到下一帧之间编辑器被整体重建（节点脱离）时，补设光标安全跳过（Issue #103）", () => {
+    const frames: FrameRequestCallback[] = [];
+    vi.stubGlobal("requestAnimationFrame", (cb: FrameRequestCallback) => {
+      frames.push(cb);
+      return frames.length;
+    });
+    try {
+      const { editor, getText } = setupTyped("你好");
+      const selection = document.getSelection();
+      const textNode = editor.firstChild as Text;
+      selection?.collapse(textNode, textNode.data.length);
+      fireEvent.keyDown(editor, { key: "Enter", shiftKey: true });
+      expect(getText()).toBe("你好\n");
+      // 发送清空等外部重建：编辑器子树被整体替换，插入的换行节点脱离文档
+      editor.textContent = "";
+      expect(() => frames.forEach((cb) => cb(performance.now()))).not.toThrow();
+      expect(editor.textContent).toBe("");
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
+
   it("组合期内 ⇧⏎ 不立即换行，组合结束后补插一次换行（Issue #74）", () => {
     const { editor, getText } = setupTyped("你好");
     const selection = document.getSelection();
