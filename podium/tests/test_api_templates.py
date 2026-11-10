@@ -399,6 +399,22 @@ async def test_template_canvas_crud_and_cascade(podium_config) -> None:
         assert status == 200
         assert again["created_at"] == saved["created_at"]
         assert again["updated_at"] >= saved["updated_at"]
+        # waypoints（Issue #116 段级拖拽）：可选扩展字段，offset 可省略，读取往返
+        waypoint_canvas = {
+            **VALID_CANVAS,
+            "edges": {
+                "a->$end#0": {
+                    "sourceHandle": "out-right",
+                    "targetHandle": "in-left",
+                    "waypoints": [{"x": 300, "y": 10}, {"x": 300, "y": 60}],
+                }
+            },
+        }
+        status, saved_wp = await request_json("PUT", f"{base}/demo/canvas", json=waypoint_canvas)
+        assert status == 200
+        status, got_wp = await request_json("GET", f"{base}/demo/canvas")
+        assert status == 200
+        assert got_wp["canvas"] == waypoint_canvas
         # 结构违例统一 400 canvas_invalid
         for bad_canvas in (
             {**VALID_CANVAS, "version": 1},
@@ -416,6 +432,27 @@ async def test_template_canvas_crud_and_cascade(podium_config) -> None:
                         "sourceHandle": "out-right",
                         "targetHandle": "in-left",
                         "offset": 9999,
+                    }
+                },
+            },
+            # waypoints 非法形态：折点缺数值坐标、超过 6 个
+            {
+                **VALID_CANVAS,
+                "edges": {
+                    "a->$end#0": {
+                        "sourceHandle": "out-right",
+                        "targetHandle": "in-left",
+                        "waypoints": [{"x": 300}, {"x": 300, "y": 60}],
+                    }
+                },
+            },
+            {
+                **VALID_CANVAS,
+                "edges": {
+                    "a->$end#0": {
+                        "sourceHandle": "out-right",
+                        "targetHandle": "in-left",
+                        "waypoints": [{"x": i, "y": i} for i in range(7)],
                     }
                 },
             },

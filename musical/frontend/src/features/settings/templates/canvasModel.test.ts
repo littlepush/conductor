@@ -62,6 +62,26 @@ describe("parseCanvas / serializeCanvas", () => {
     expect(parsed).toEqual(canvas);
   });
 
+  it("waypoints（段级折点）往返一致，坐标非法时丢弃该字段（Issue #116）", () => {
+    const corners = [{ x: 200, y: -40 }, { x: 260, y: -40 }, { x: 260, y: 30 }];
+    const canvas: CanvasDraft = {
+      nodes: { a: { x: 1, y: 2 } },
+      edges: { "a->b#0": { sourceHandle: "out-right", targetHandle: "in-left", offset: 0, waypoints: corners } },
+      viewport: { x: 0, y: 0, zoom: 1 },
+    };
+    const parsed = parseCanvas(JSON.parse(JSON.stringify(serializeCanvas(canvas))));
+    expect(parsed?.edges["a->b#0"]?.waypoints).toEqual(corners);
+    // 折点坐标不是数值：整组丢弃，回到 offset 语义
+    const bad = parseCanvas({
+      version: 2,
+      nodes: { a: { x: 1, y: 2 } },
+      edges: { "a->b#0": { sourceHandle: "out-right", targetHandle: "in-left", offset: 5, waypoints: [{ x: "x" }] } },
+      viewport: { x: 0, y: 0, zoom: 1 },
+    });
+    expect(bad?.edges["a->b#0"]?.waypoints).toBeUndefined();
+    expect(bad?.edges["a->b#0"]?.offset).toBe(5);
+  });
+
   it("坏数据容错：version 不符返回 null，坏条目丢弃，offset 超限收敛", () => {
     // version 2 起为折线五段模型；v1（曲率弧线语义）整体视为无记录返回 null
     expect(parseCanvas({ version: 1 })).toBeNull();

@@ -2,13 +2,17 @@ import { describe, expect, it } from "vitest";
 
 import {
   buildRoute,
+  buildWaypointRoute,
   clampOffset,
   CORNER_RADIUS,
   handleTravel,
   outwardNormal,
+  pointToSegmentDistance,
+  pruneCorners,
   roundedPath,
   segmentIsHorizontal,
   segmentMidpoint,
+  snapValue,
   STUB_LENGTH,
   type Pt,
 } from "./edgeGeometry";
@@ -206,5 +210,78 @@ describe("clampOffset / segmentMidpoint / segmentIsHorizontal", () => {
     expectPt(segmentMidpoint({ a: { x: 0, y: 0 }, b: { x: 10, y: 6 } }), 5, 3);
     expect(segmentIsHorizontal({ a: { x: 0, y: 0 }, b: { x: 10, y: 6 } })).toBe(true);
     expect(segmentIsHorizontal({ a: { x: 0, y: 0 }, b: { x: 2, y: 20 } })).toBe(false);
+  });
+});
+
+describe("buildWaypointRoute / pruneCorners / snapValue（Issue #116 段级拖拽）", () => {
+  // 回绕线（同 Issue #113 用例锚点）：吸附合并后 4 折点退化、段数减少
+  const source = { x: 550, y: -208 };
+  const target = { x: 125, y: -170 };
+
+  it("折点路线：P0/锚点 + 折点 + P5/锚点，可拖段 = 相邻折点对", () => {
+    const corners = [
+      { x: 550, y: -232 },
+      { x: 119.39, y: -232 },
+      { x: 119.39, y: -194 },
+      { x: 125, y: -194 },
+    ];
+    const route = buildWaypointRoute(source, target, corners);
+    expectPt(route.points[0], 550, -208);
+    expectPt(route.points[route.points.length - 1], 125, -170);
+    expect(route.dragSegments).toHaveLength(3);
+    expect(route.cornerPairs).toEqual([
+      [0, 1],
+      [1, 2],
+      [2, 3],
+    ]);
+  });
+
+  it("吸附合并（主干拖到锚点短桩轴上）：折点退化剪除后少一段", () => {
+    // 主干 x 从 119.39 吸附到 125：P3 与 P4 重合 → 剪除后 3 个折点、可拖段 2 条
+    const merged = pruneCorners([
+      { x: 550, y: -232 },
+      { x: 125, y: -232 },
+      { x: 125, y: -194 },
+      { x: 125, y: -194 },
+    ]);
+    expect(merged).toEqual([
+      { x: 550, y: -232 },
+      { x: 125, y: -232 },
+      { x: 125, y: -194 },
+    ]);
+    const route = buildWaypointRoute(source, target, merged);
+    expect(route.dragSegments).toHaveLength(2);
+    // 再拉开：拖合并主干（pair [1,2]）水平移回 119.39 → 段重新生成，无残留折点
+    const reopened = buildWaypointRoute(source, target, [
+      { x: 550, y: -232 },
+      { x: 119.39, y: -232 },
+      { x: 119.39, y: -194 },
+    ]);
+    expect(reopened.dragSegments).toHaveLength(2);
+    expect(route.dragSegments).toHaveLength(2);
+  });
+
+  it("pruneCorners：重复点与共线中间点剪除，拐点保留", () => {
+    expect(pruneCorners([{ x: 0, y: 0 }, { x: 0, y: 0 }, { x: 100, y: 0 }])).toEqual([{ x: 0, y: 0 }, { x: 100, y: 0 }]);
+    expect(pruneCorners([{ x: 0, y: 0 }, { x: 50, y: 0 }, { x: 100, y: 0 }])).toEqual([{ x: 0, y: 0 }, { x: 100, y: 0 }]);
+    const cornered = pruneCorners([{ x: 0, y: 0 }, { x: 100, y: 0 }, { x: 100, y: 80 }]);
+    expect(cornered).toEqual([{ x: 0, y: 0 }, { x: 100, y: 0 }, { x: 100, y: 80 }]);
+  });
+
+  it("snapValue：容差带内吸附到最近基准，带外原值返回", () => {
+    expect(snapValue(122, [125, 200], 8)).toBe(125);
+    expect(snapValue(116, [125, 200], 8)).toBe(116);
+    expect(snapValue(198.5, [200, 125], 8)).toBe(200);
+  });
+
+  it("pointToSegmentDistance：命中测试最近可拖段", () => {
+    expect(pointToSegmentDistance({ x: 50, y: 6 }, { a: { x: 0, y: 0 }, b: { x: 100, y: 0 } })).toBe(6);
+    expect(pointToSegmentDistance({ x: 130, y: 0 }, { a: { x: 0, y: 0 }, b: { x: 100, y: 0 } })).toBe(30);
+  });
+
+  it("roundedPath 容忍零长段（吸附重合折点不产生 NaN）", () => {
+    const d = roundedPath([{ x: 0, y: 0 }, { x: 0, y: 0 }, { x: 100, y: 0 }]);
+    expect(d).not.toContain("NaN");
+    expect(d).toContain("L 100 0");
   });
 });

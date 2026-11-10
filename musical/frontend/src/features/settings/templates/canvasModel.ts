@@ -28,12 +28,19 @@ export interface CanvasViewport {
 export const CANVAS_OFFSET_LIMIT = 500;
 
 /** 单条连线的形态：连接点选择 + 主干偏移（折线五段模型：主干相对默认最佳
- *  路线位置的偏移，像素，±500，缺省 0 = 默认路线）。 */
+ *  路线位置的偏移，像素，±500，缺省 0 = 默认路线）。
+ *  waypoints（Issue #116 段级拖拽）：五段模型的中间折点（画布绝对坐标，
+ *  0~6 个）。存在时渲染按折点走、offset 忽略；缺省 = 按默认最佳路线 + offset。
+ *  节点拖动时折点随节点平移（形态跟随），换连接点 / 双击复位时清空回默认。 */
 export interface CanvasEdgeSpec {
   sourceHandle: string;
   targetHandle: string;
   offset: number;
+  waypoints?: CanvasPoint[];
 }
+
+/** 折点数量上限（段级自由度封顶：4 段可拖 + 吸附合并退化；飞书参照约 7 段）。 */
+export const MAX_EDGE_WAYPOINTS = 6;
 
 /** 画布形态草稿：编辑器对画布内容的唯一内存表示。 */
 export interface CanvasDraft {
@@ -96,11 +103,25 @@ function asSpec(value: unknown): CanvasEdgeSpec | null {
   if (typeof record.sourceHandle !== "string" || typeof record.targetHandle !== "string") return null;
   const offset = record.offset;
   const number = isNumber(offset) ? offset : 0;
-  return {
+  const spec: CanvasEdgeSpec = {
     sourceHandle: record.sourceHandle,
     targetHandle: record.targetHandle,
     offset: Math.max(-CANVAS_OFFSET_LIMIT, Math.min(CANVAS_OFFSET_LIMIT, number)),
   };
+  const waypoints = record.waypoints;
+  if (Array.isArray(waypoints) && waypoints.length > 0 && waypoints.length <= MAX_EDGE_WAYPOINTS) {
+    const corners: CanvasPoint[] = [];
+    for (const entry of waypoints) {
+      const point = asPoint(entry);
+      if (!point) {
+        corners.length = 0;
+        break;
+      }
+      corners.push(point);
+    }
+    if (corners.length > 0) spec.waypoints = corners;
+  }
+  return spec;
 }
 
 /** 服务端画布 JSON → 草稿；整体形态不对（非对象 / version 非 1）返回 null。 */
@@ -236,6 +257,29 @@ export function ensureEdgeSpecs(canvas: CanvasDraft, draft: TemplateDraft): Canv
     changed = true;
   }
   return changed ? { ...canvas, edges } : canvas;
+}
+
+/** 节点拖动时平移挂在该节点上的自定义折点（Issue #116 段级形态跟随节点，
+ *  连线不脱节；折点是画布绝对坐标，必须随节点位移平移才保持相对形态）。 */
+export function translateWaypointsForNode(
+  edges: Record<string, CanvasEdgeSpec>,
+  nodeId: string,
+  dx: number,
+  dy: number,
+): Record<string, CanvasEdgeSpec> {
+  let changed = false;
+  const next: Record<string, CanvasEdgeSpec> = {};
+  for (const [key, spec] of Object.entries(edges)) {
+    const parsed = parseEdgeKey(key);
+    const attached = parsed !== null && (parsed.from === nodeId || parsed.to === nodeId);
+    if (attached && spec.waypoints && spec.waypoints.length > 0) {
+      next[key] = { ...spec, waypoints: spec.waypoints.map((point) => ({ x: point.x + dx, y: point.y + dy })) };
+      changed = true;
+    } else {
+      next[key] = spec;
+    }
+  }
+  return changed ? next : edges;
 }
 
 // ---------- 初始画布（无服务端记录时） ----------

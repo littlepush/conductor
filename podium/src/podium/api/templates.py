@@ -232,6 +232,9 @@ def _validate_canvas(canvas: dict) -> list[str]:
     # version 2：折线五段模型（musical Issue #99 设计口径），edges.offset 语义为
     # 「主干相对默认最佳路线位置的偏移」（默认 0 = 最佳路线，幅值 ±500）。
     # v1（曲率弧线语义）与新语义不兼容，musical 读取时按无连线记录处理。
+    # edges.waypoints（musical Issue #116 段级拖拽）：可选扩展字段，段级自定义
+    # 折点（中间折点绝对坐标，≤ 6 个）。存在时 musical 按 waypoints 渲染、
+    # offset 忽略（此时 offset 可省略）；缺省 = 五段模型 offset 语义，向后兼容。
     if canvas.get("version") != 2:
         errors.append("version 必须是 2")
     nodes = canvas.get("nodes")
@@ -257,7 +260,22 @@ def _validate_canvas(canvas: dict) -> list[str]:
                 if not isinstance(edge.get(key), str):
                     errors.append(f"edges[{edge_id!r}].{key} 必须是字符串")
             offset = edge.get("offset")
-            if not _is_number(offset) or abs(offset) > CANVAS_OFFSET_LIMIT:
+            waypoints = edge.get("waypoints")
+            if waypoints is not None:
+                # waypoints 存在：offset 可省略（musical 按 waypoints 渲染）
+                if not isinstance(waypoints, list) or len(waypoints) > 6:
+                    errors.append(f"edges[{edge_id!r}].waypoints 必须是不超过 6 个折点的数组")
+                else:
+                    for index, corner in enumerate(waypoints):
+                        if (
+                            not isinstance(corner, dict)
+                            or not _is_number(corner.get("x"))
+                            or not _is_number(corner.get("y"))
+                        ):
+                            errors.append(
+                                f"edges[{edge_id!r}].waypoints[{index}] 必须包含数值 x / y"
+                            )
+            elif not _is_number(offset) or abs(offset) > CANVAS_OFFSET_LIMIT:
                 errors.append(
                     f"edges[{edge_id!r}].offset 必须是数值（幅值不超过 {CANVAS_OFFSET_LIMIT}）"
                 )

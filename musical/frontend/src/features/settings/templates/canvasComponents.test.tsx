@@ -159,14 +159,28 @@ describe("buildCanvasEdges", () => {
     const onOffsetCommit = (edgeId: string, offset: number) => void [edgeId, offset];
     const onOffsetReset = (edgeId: string) => void edgeId;
     const onTrunkDragStart = (edgeId: string, startClient: Pt, perp: Vec, startOffset: number) => void [edgeId, startClient, perp, startOffset];
+    const onSegmentDragStart = (edgeId: string, corners: Pt[], pair: [number, number], normal: Vec, startClient: Pt, snapTargets: number[]) => void [edgeId, corners, pair, normal, startClient, snapTargets];
     const onEndpointDragStart = (edgeId: string, which: "source" | "target", startClient: Pt) => void [edgeId, which, startClient];
-    const edges = buildCanvasEdges(draftWithTransitions([forward]), canvasOf(), colors, { onOffsetCommit, onOffsetReset, onTrunkDragStart, onEndpointDragStart });
+    const edges = buildCanvasEdges(draftWithTransitions([forward]), canvasOf(), colors, { onOffsetCommit, onOffsetReset, onTrunkDragStart, onSegmentDragStart, onEndpointDragStart });
     expect((edges[0].data as { onOffsetCommit?: unknown }).onOffsetCommit).toBe(onOffsetCommit);
     expect((edges[0].data as { onOffsetReset?: unknown }).onOffsetReset).toBe(onOffsetReset);
-    // Issue #111 回归：这两个回调漏写进 data 时，线段手柄 / 端点手柄 / 线体
+    // Issue #111 回归：这些回调漏写进 data 时，线段手柄 / 端点手柄 / 线体
     // 的按下全部静默无效（不报错、无监听、无状态更新）
     expect((edges[0].data as { onTrunkDragStart?: unknown }).onTrunkDragStart).toBe(onTrunkDragStart);
+    // Issue #116：段级拖拽回调同样必须进 data（漏写 = 段级拖拽按下无反应）
+    expect((edges[0].data as { onSegmentDragStart?: unknown }).onSegmentDragStart).toBe(onSegmentDragStart);
     expect((edges[0].data as { onEndpointDragStart?: unknown }).onEndpointDragStart).toBe(onEndpointDragStart);
+  });
+
+  it("段级折点（waypoints）从画布记录透传进连线 data（Issue #116 段级渲染输入）", () => {
+    const corners = [{ x: 200, y: -40 }, { x: 260, y: -40 }, { x: 260, y: 30 }, { x: 300, y: 30 }];
+    const canvas = {
+      nodes: { a: { x: 0, y: 0 }, b: { x: 0, y: 200 } },
+      edges: { "a->b#0": { sourceHandle: "out-bottom", targetHandle: "in-top", offset: 0, waypoints: corners } },
+      viewport: { x: 0, y: 0, zoom: 1 },
+    };
+    const edges = buildCanvasEdges(draftWithTransitions([forward]), canvas as unknown as CanvasDraft, colors);
+    expect((edges[0].data as { waypoints?: Pt[] }).waypoints).toEqual(corners);
   });
 
   it("目标节点不在画布上时其连线不渲染（终态节点显式删除、规则保留）", () => {
