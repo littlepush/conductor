@@ -345,3 +345,71 @@ describe("HumanBanner 多问题应答（逐问 {choice, text}，Issue #102）", 
     expect(screen.getByText("改哪些 · 多选")).toBeTruthy();
   });
 });
+
+describe("HumanBanner 回车提交的 IME 组合期判定（Issue #108）", () => {
+  it("组合期选词回车不提交（composing 引用 + isComposing 双信号）", () => {
+    renderBanner();
+    const input = screen.getByPlaceholderText(
+      "Type a custom answer, or pick an option…",
+    );
+    fireEvent.compositionStart(input);
+    fireEvent.change(input, { target: { value: "继续用 postgres" } });
+    // 选词确认的回车：组合仍在进行（compositionend 未发生）
+    fireEvent.keyDown(input, { key: "Enter", isComposing: true });
+    expect(submitHumanInput).not.toHaveBeenCalled();
+    // 组合结束后，回车才是提交回车
+    fireEvent.compositionEnd(input);
+    fireEvent.keyDown(input, { key: "Enter" });
+    expect(submitHumanInput).toHaveBeenCalledWith(server, "cs_1", "tn_1", {
+      text: "继续用 postgres",
+    });
+  });
+
+  it("Safari 组合中段形态（keydown 不带 isComposing）凭组件组合状态引用拦截", () => {
+    // 回归口径同 ComposerInput（Issue #103）：Safari 组合中段的 keydown 不置
+    // isComposing——只看事件标记会漏，组件内 compositionstart/end 维护的状态
+    // 引用接管该形态
+    renderBanner();
+    const input = screen.getByPlaceholderText(
+      "Type a custom answer, or pick an option…",
+    );
+    fireEvent.compositionStart(input);
+    fireEvent.change(input, { target: { value: "已经在k8s" } });
+    fireEvent.keyDown(input, { key: "Enter", isComposing: false });
+    expect(submitHumanInput).not.toHaveBeenCalled();
+    fireEvent.compositionEnd(input);
+    fireEvent.keyDown(input, { key: "Enter", isComposing: false });
+    expect(submitHumanInput).toHaveBeenCalledTimes(1);
+  });
+
+  it("组合已结束的回车按普通提交处理（Safari 提交键形态：compositionend 先于 keydown）", () => {
+    // #103 结论：这些形态下组合实际已结束（compositionend 已到），不看
+    // keyCode 229——按普通 Enter 处理，与主输入区口径一致
+    renderBanner();
+    const input = screen.getByPlaceholderText(
+      "Type a custom answer, or pick an option…",
+    );
+    fireEvent.change(input, { target: { value: "选 PG" } });
+    fireEvent.compositionEnd(input);
+    fireEvent.keyDown(input, { key: "Enter", keyCode: 229, isComposing: false });
+    expect(submitHumanInput).toHaveBeenCalledWith(server, "cs_1", "tn_1", {
+      text: "选 PG",
+    });
+  });
+
+  it("声明等待（verdict）输入框同样拦截组合期回车", () => {
+    renderBanner(verdictRequest, "declared");
+    fireEvent.click(screen.getByRole("button", { name: "通过" }));
+    const input = screen.getByPlaceholderText("Type the instruction…");
+    fireEvent.compositionStart(input);
+    fireEvent.change(input, { target: { value: "同意，但先补测试" } });
+    fireEvent.keyDown(input, { key: "Enter", isComposing: true });
+    expect(submitHumanInput).not.toHaveBeenCalled();
+    fireEvent.compositionEnd(input);
+    fireEvent.keyDown(input, { key: "Enter" });
+    expect(submitHumanInput).toHaveBeenCalledWith(server, "cs_1", "tn_1", {
+      text: "同意，但先补测试",
+      verdict: "通过",
+    });
+  });
+});

@@ -19,10 +19,12 @@
 //   提交后 job completed；declared 无契约：{text} 纯自由文本。
 // 提交成功统一弹复制轻提示（answer sent）——横幅收起依赖 podium 的 job 帧
 // 广播（api/turns.py 应答落库后 publish），toast 兜住空窗观感。
+// 回车提交带 IME 组合期判定（Issue #108）：选词确认的回车只上屏候选词，
+// 组合结束后才是提交回车（口径与主输入区 ComposerInput 一致，#103/#104）。
 // declared 等待的 waiting_request 由服务端从步骤 config 与 marker 枚举合成
 //（api.md §4.2d；podium U9 缺陷归位后 kind = "verdict" / "input"）。
 
-import { memo, useState } from "react";
+import { memo, useRef, useState } from "react";
 
 import { Icon } from "../../../components/icons";
 import { showToast } from "../../../components/toastStore";
@@ -71,6 +73,9 @@ function HumanBannerInner({
   const [choice, setChoice] = useState<string | null>(null);
   const [text, setText] = useState("");
   const [submitting, setSubmitting] = useState(false);
+  // IME 组合状态（Issue #108）：随 compositionstart/end 维护。选词确认的回车
+  // 不能当成提交回车——组合期的 Enter 只上屏候选词，提交判定见 handleEnterKey
+  const composing = useRef(false);
   // 多问题形态的逐问答案：choices 每问是选中的选项集合（multiSelect 可多项），
   // texts 每问是自由输入（Issue #102：每问都可主动输入）。按问题清单内容
   // 键控——组件实例被复用而 questions 变化时（新请求顶掉旧等待），逐问状态
@@ -259,6 +264,35 @@ function HumanBannerInner({
     });
   };
 
+  // 回车提交的统一入口（Issue #108）：组合期判定与主输入区 ComposerInput 同
+  // 口径（#103 / #104 的结论）——组件内随 compositionstart/end 维护的组合状态
+  // 引用 + 事件自带 isComposing 两个信号，刻意不看 keyCode 229（它只表示该按
+  // 键曾被输入法处理，不表示组合仍在进行：系统拼音 ⇧ 切中英、Safari 的提交键
+  // 都会出现"组合实际已结束但带着 229"的形态）。组合仍在进行时回车只上屏
+  // 候选词，不提交。Enter 判定用 key / code / keyCode 三路补充（macOS Chrome
+  // 组合期 keydown 的 key 可能报 "Process"）。
+  const handleEnterKey = (
+    event: React.KeyboardEvent<HTMLInputElement>,
+    run: () => void,
+  ) => {
+    const inComposition = composing.current || event.nativeEvent.isComposing;
+    const isEnterKey =
+      event.key === "Enter" || event.code === "Enter" || event.keyCode === 13;
+    if (!isEnterKey || inComposition) {
+      return;
+    }
+    run();
+  };
+
+  const compositionHandlers = {
+    onCompositionStart: () => {
+      composing.current = true;
+    },
+    onCompositionEnd: () => {
+      composing.current = false;
+    },
+  };
+
   return (
     <div className={styles.banner}>
       <div className={styles.head}>
@@ -422,15 +456,14 @@ function HumanBannerInner({
                   }
                   disabled={submitting}
                   onChange={(event) => setText(event.target.value)}
-                  onKeyDown={(event) => {
-                    if (
-                      event.key === "Enter" &&
-                      text.trim() &&
-                      request.kind === "question"
-                    ) {
-                      submitFreeText();
-                    }
-                  }}
+                  {...compositionHandlers}
+                  onKeyDown={(event) =>
+                    handleEnterKey(event, () => {
+                      if (text.trim() && request.kind === "question") {
+                        submitFreeText();
+                      }
+                    })
+                  }
                 />
                 {request.kind === "question" && (
                   <button
@@ -482,15 +515,14 @@ function HumanBannerInner({
                   }
                   disabled={submitting}
                   onChange={(event) => setText(event.target.value)}
-                  onKeyDown={(event) => {
-                    if (
-                      event.key === "Enter" &&
-                      text.trim() &&
-                      (!isVerdict || choice)
-                    ) {
-                      submit(choice);
-                    }
-                  }}
+                  {...compositionHandlers}
+                  onKeyDown={(event) =>
+                    handleEnterKey(event, () => {
+                      if (text.trim() && (!isVerdict || choice)) {
+                        submit(choice);
+                      }
+                    })
+                  }
                 />
                 <button
                   type="button"
