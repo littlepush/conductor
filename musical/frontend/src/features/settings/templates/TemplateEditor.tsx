@@ -28,6 +28,7 @@ import { createTemplate, deleteTemplate, updateTemplate, updateTemplateCanvas } 
 import { queryKeys } from "../../../lib/query";
 import { loadTemplateLayout } from "../../../lib/storage/templateLayout";
 import { useUiStore } from "../../../stores/ui";
+import { clampOffset, type Pt, type Vec } from "./edgeGeometry";
 import {
   alignCanvasToDraft,
   CANVAS_OFFSET_LIMIT,
@@ -242,8 +243,15 @@ function TemplateEditorBody({ server, routeName, source, metadata, fixture }: Te
     selectedTerminalRef.current = selectedTerminal;
   }, [selectedTerminal]);
   const [selectedEdgeId, setSelectedEdgeId] = useState<string | null>(null);
-  /** 端点拖拽中（连接点抓取）：被拖的边端与当前候选 handleId，实时驱动该边预览。 */
-  const [draggingEndpoint, setDraggingEndpoint] = useState<{ edgeId: string; which: "source" | "target"; handleId: string } | null>(null);
+  /** 连线拖拽预览（编辑器级状态）：拖拽中的实时偏移 / 端点位置。放在编辑器级
+   *  的原因：选中抬升会重挂连线组件，组件内拖拽状态被清零（点击手柄即回退
+   *  自动路线、拖拽失效——Issue #109 后续反馈），编辑器级状态重挂安全。 */
+  const [edgeDragPreview, setEdgeDragPreview] = useState<{
+    edgeId: string;
+    offset?: number;
+    endpoint?: { which: "source" | "target"; handleId: string; pos: Pt; normal: Vec };
+  } | null>(null);
+  const edgeDragPreviewRef = useRef<{ edgeId: string; offset?: number; endpoint?: { which: "source" | "target"; handleId: string; pos: Pt; normal: Vec } } | null>(null);
   const handleEndpointChangeRef = useRef<((edgeId: string, which: "source" | "target", handleId: string) => void) | null>(null);
   const [tab, setTab] = useState<InspectorTab>(() => fixture?.tab ?? "basic");
   const [focusSection, setFocusSection] = useState<string | null>(null);
@@ -362,49 +370,29 @@ function TemplateEditorBody({ server, routeName, source, metadata, fixture }: Te
     return selected ?? candidates[candidates.length - 1];
   }, [canvasDraft, selectedEdgeId]);
 
-  const onConnectionPointGrab = useCallback((nodeId: string, side: "left" | "right" | "top" | "bottom") => {
+  const onConnectionPointGrabRef = useRef<(nodeId: string, side: "left" | "right" | "top" | "bottom") => void>(() => {});
+  function onConnectionPointGrab(nodeId: string, side: "left" | "right" | "top" | "bottom") {
     const target = connectionPointTarget(nodeId, side);
     if (!target) return;
-    // 拖拽中端点：初始 handleId = 原值；随指针移动换到锚点节点最近边，松手落记录
-    setDraggingEndpoint({ edgeId: target.edgeId, which: target.which, handleId: target.handleId });
-    // 锚点节点 = 被拖端的另一端节点（从边 id 反解规则端归属）
-    const parsed = parseEdgeId(target.edgeId);
-    const transition = parsed ? draftRef.current.transitions.find((t) => t.id === parsed.transitionId) : undefined;
-    const anchorNode = target.which === "source" ? (transition?.from ?? nodeId) : (parsed?.target ?? nodeId);
-    const onMove = (moveEvent: PointerEvent) => {
-      const nodeEl = Array.from(document.querySelectorAll(".react-flow__node")).find((n) => n.getAttribute("data-id") === anchorNode);
-      if (!nodeEl) return;
-      const r = nodeEl.getBoundingClientRect();
-      const cx = r.x + r.width / 2, cy = r.y + r.height / 2;
-      const dx = moveEvent.clientX - cx, dy = moveEvent.clientY - cy;
-      const side = Math.abs(dx) >= Math.abs(dy) ? (dx >= 0 ? "right" : "left") : (dy >= 0 ? "bottom" : "top");
-      const handleId = `${target.which === "source" ? "out" : "in"}-${side}`;
-      setDraggingEndpoint((current) => (current ? { ...current, handleId } : current));
-    };
-    const onUp = () => {
-      window.removeEventListener("pointermove", onMove);
-      window.removeEventListener("pointerup", onUp);
-      setDraggingEndpoint((current) => {
-        if (current) handleEndpointChangeRef.current?.(current.edgeId, current.which, current.handleId);
-        return null;
-      });
-    };
-    window.addEventListener("pointermove", onMove);
-    window.addEventListener("pointerup", onUp);
-  }, [connectionPointTarget, handleEndpointChangeRef]);
+    beginEdgeEndpointDrag(target.edgeId, target.which);
+  }
+  // ref 每次渲染更新（保持最新引用给 useMemo deps 用）
+  onConnectionPointGrabRef.current = onConnectionPointGrab;
 
+  /** 连接点抓取：按下边框连接点后，端点拖拽生命周期交给编辑器（重挂安全）。
+   *  线端自由跟随指针（流坐标），松手按最近边写回连接点 id。 */
 
   const prevNodesRef = useRef<Node[]>([]);
   const nodes = useMemo(() => {
 
 
     const next = buildCanvasNodes(draft, canvasDraft, selectedStep, selectedTerminal, prevNodesRef.current, {
-      draggingEndpoint,
-      onConnectionPointGrab,
+      edgeDragPreview,
+      onConnectionPointGrab: onConnectionPointGrabRef.current,
     });
     prevNodesRef.current = next;
     return next;
-  }, [draft, canvasDraft, selectedStep, selectedTerminal, draggingEndpoint, onConnectionPointGrab]);
+  }, [draft, canvasDraft, selectedStep, selectedTerminal, edgeDragPreview]);
 
   /** 线体拖拽提交（松手一次性调用）：主干偏移绝对值写回画布记录。拖拽过程
    *  中的路径计算只在连线组件的本地状态里进行，不逐帧写受控数组——逐帧重建
@@ -456,6 +444,68 @@ function TemplateEditorBody({ server, routeName, source, metadata, fixture }: Te
     handleEndpointChangeRef.current = handleEndpointChange;
   }, [handleEndpointChange]);
 
+  /** 连线拖拽生命周期（编辑器级，重挂安全）：指针移动只更新预览状态，
+   *  松手一次性提交画布记录。组件重挂（选中抬升等）不会丢拖拽状态。 */
+  const beginEdgeTrunkDrag = useCallback((edgeId: string, startClient: Pt, perp: Vec, startOffset: number) => {
+    const zoom = reactFlow.getViewport().zoom || 1;
+    const move = (moveEvent: PointerEvent) => {
+      const dx = (moveEvent.clientX - startClient.x) / zoom;
+      const dy = (moveEvent.clientY - startClient.y) / zoom;
+      const next = { edgeId, offset: clampOffset(startOffset + dx * perp.x + dy * perp.y) };
+      edgeDragPreviewRef.current = next;
+      setEdgeDragPreview(next);
+    };
+    const up = () => {
+      window.removeEventListener("pointermove", move);
+      window.removeEventListener("pointerup", up);
+      const final = edgeDragPreviewRef.current;
+      setEdgeDragPreview(null);
+      edgeDragPreviewRef.current = null;
+      if (final?.offset !== undefined) handleOffsetCommit(edgeId, final.offset);
+    };
+    window.addEventListener("pointermove", move);
+    window.addEventListener("pointerup", up);
+  }, [handleOffsetCommit, reactFlow]);
+
+  /** 端点拖拽生命周期（编辑器级）：线端自由跟随指针（流坐标），候选边由
+   *  指针相对锚点节点中心的主轴方向决定；松手按最近边写回连接点 id。 */
+  const beginEdgeEndpointDrag = useCallback((edgeId: string, which: "source" | "target") => {
+    const parsed = parseEdgeId(edgeId);
+    const transition = parsed ? draftRef.current.transitions.find((t) => t.id === parsed.transitionId) : undefined;
+    const anchorNode = which === "source" ? (transition?.from ?? "") : (parsed?.target ?? "");
+    const move = (moveEvent: PointerEvent) => {
+      const pos = reactFlow.screenToFlowPosition({ x: moveEvent.clientX, y: moveEvent.clientY });
+      const nodeEl = Array.from(document.querySelectorAll(".react-flow__node")).find((n) => n.getAttribute("data-id") === anchorNode);
+      let normal: Vec = { x: 0, y: -1 };
+      if (nodeEl) {
+        const r = nodeEl.getBoundingClientRect();
+        const dx = moveEvent.clientX - (r.x + r.width / 2), dy = moveEvent.clientY - (r.y + r.height / 2);
+        normal = Math.abs(dx) >= Math.abs(dy) ? { x: Math.sign(dx) || 1, y: 0 } : { x: 0, y: Math.sign(dy) || 1 };
+      }
+      const next = { edgeId, endpoint: { which, handleId: "", pos, normal } };
+      edgeDragPreviewRef.current = next;
+      setEdgeDragPreview(next);
+    };
+    const up = () => {
+      window.removeEventListener("pointermove", move);
+      window.removeEventListener("pointerup", up);
+      const final = edgeDragPreviewRef.current?.endpoint;
+      setEdgeDragPreview(null);
+      edgeDragPreviewRef.current = null;
+      if (final) {
+        const side = final.normal.x > 0 ? "right" : final.normal.x < 0 ? "left" : final.normal.y > 0 ? "bottom" : "top";
+        handleEndpointChangeRef.current?.(edgeId, which, `${which === "source" ? "out" : "in"}-${side}`);
+      }
+    };
+    window.addEventListener("pointermove", move);
+    window.addEventListener("pointerup", up);
+  }, [handleEndpointChangeRef, reactFlow]);
+
+
+  // 不用 useCallback：这个函数引用了后面定义的 beginEdgeEndpointDrag（普通函数
+  // 没有声明顺序限制），且每次渲染都拿到最新引用
+
+
 
 
   // 两个拖拽回调是稳定的 useCallback（内部读 draftRef 只发生在拖拽事件里，
@@ -472,16 +522,15 @@ function TemplateEditorBody({ server, routeName, source, metadata, fixture }: Te
         onOffsetCommit: handleOffsetCommit,
         onOffsetReset: handleOffsetReset,
         onEndpointChange: handleEndpointChange,
-        endpointOverride: draggingEndpoint
-          ? { edgeId: draggingEndpoint.edgeId, which: draggingEndpoint.which, handleId: draggingEndpoint.handleId }
-          : null,
+        onTrunkDragStart: beginEdgeTrunkDrag,
+        onEndpointDragStart: beginEdgeEndpointDrag,
+        edgeDragPreview,
       },
       prevEdgesRef.current,
-      draggingEndpoint ? { edgeId: draggingEndpoint.edgeId, which: draggingEndpoint.which, handleId: draggingEndpoint.handleId } : null,
     );
     prevEdgesRef.current = next;
     return next;
-  }, [draft, canvasDraft, colors, selectedEdgeId, handleOffsetCommit, handleOffsetReset, handleEndpointChange, draggingEndpoint]);
+  }, [draft, canvasDraft, colors, selectedEdgeId, handleOffsetCommit, handleOffsetReset, handleEndpointChange, beginEdgeTrunkDrag, beginEdgeEndpointDrag, edgeDragPreview]);
   /* eslint-enable react-hooks/refs */
 
   // ---- 变更应用（受控模式必须应用全部变更类型：select 变更丢弃会让 React Flow

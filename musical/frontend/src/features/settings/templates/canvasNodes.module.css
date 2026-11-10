@@ -168,3 +168,9 @@
 .connectionPoint:hover {
   box-shadow: 0 0 8px 0 color-mix(in srgb, var(--accent) 30%, transparent);
 }
+
+/* 连线标签容器：不参与指针命中（标签压在手柄正上方会拦截 pointerdown，
+   导致线段手柄/端点手柄无法抓取——标签是纯视觉元素，不应拦截交互） */
+:global(.react-flow__edge-textwrapper) {
+  pointer-events: none;
+}
