@@ -2,6 +2,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   Background,
   BackgroundVariant,
+  ConnectionMode,
   MiniMap,
   ReactFlow,
   ReactFlowProvider,
@@ -169,6 +170,11 @@ function targetNodeIds(to: ToSpec): string[] {
 function EdgeChangeBridge({ onEdgesChange }: { onEdgesChange: (changes: EdgeChange[]) => void }) {
   const store = useStoreApi();
   useEffect(() => {
+    // onEdgesChange 是 StoreUpdater 注入丢失的字段（React 19.3.1 + React Flow
+    // 12.12.0 组合，select 变更被静默丢弃，连线选中失效——#95），在此直写
+    // store 修复注入；ReactFlow 的同名 prop 同时保留，两处写入同一引用无冲突。
+    // （onReconnect / onReconnectStart / onReconnectEnd 走 React props 链分发，
+    // 不经 store，无需桥接。）
     store.setState({ onEdgesChange });
   }, [store, onEdgesChange]);
   return null;
@@ -363,6 +369,23 @@ function TemplateEditorBody({ server, routeName, source, metadata, fixture }: Te
     });
   }, []);
 
+  /** 端点换边提交（松手一次性调用）：把被拖端的连接点 id 写回画布记录。 */
+  const handleEndpointChange = useCallback((edgeId: string, which: "source" | "target", handleId: string) => {
+    const parsed = parseEdgeId(edgeId);
+    if (!parsed) return;
+    const key = specKeyForTransition(draftRef.current, parsed.transitionId, parsed.target);
+    if (!key) return;
+    setCanvasDraft((current) => {
+      const spec = current.edges[key];
+      if (!spec) return current;
+      const sourceHandle = which === "source" ? handleId : spec.sourceHandle;
+      const targetHandle = which === "target" ? handleId : spec.targetHandle;
+      if (spec.sourceHandle === sourceHandle && spec.targetHandle === targetHandle) return current;
+      return { ...current, edges: { ...current.edges, [key]: { ...spec, sourceHandle, targetHandle } } };
+    });
+  }, []);
+
+
   // 两个拖拽回调是稳定的 useCallback（内部读 draftRef 只发生在拖拽事件里，
   // 不在渲染期执行）；规则按「渲染期调用的函数可能读 ref」保守报警
   /* eslint-disable react-hooks/refs */
@@ -376,12 +399,13 @@ function TemplateEditorBody({ server, routeName, source, metadata, fixture }: Te
         selectedEdgeId,
         onOffsetCommit: handleOffsetCommit,
         onOffsetReset: handleOffsetReset,
+        onEndpointChange: handleEndpointChange,
       },
       prevEdgesRef.current,
     );
     prevEdgesRef.current = next;
     return next;
-  }, [draft, canvasDraft, colors, selectedEdgeId, handleOffsetCommit, handleOffsetReset]);
+  }, [draft, canvasDraft, colors, selectedEdgeId, handleOffsetCommit, handleOffsetReset, handleEndpointChange]);
   /* eslint-enable react-hooks/refs */
 
   // ---- 变更应用（受控模式必须应用全部变更类型：select 变更丢弃会让 React Flow
@@ -630,26 +654,6 @@ function TemplateEditorBody({ server, routeName, source, metadata, fixture }: Te
     setSelectedEdgeId(edgeId(transition, connection.target));
   }, []);
 
-  // 连线端点重接：拖动连线任一端换到同一节点的其他边连接点（画布记录更新，
-  // 规则不变；不支持把端点换接到另一个节点——那等价于改规则，走删除重建）
-  const onReconnect = useCallback((oldEdge: Edge, newConnection: Connection) => {
-    if (!newConnection.sourceHandle || !newConnection.targetHandle) return;
-    if (newConnection.source !== oldEdge.source || newConnection.target !== oldEdge.target) return;
-    const parsed = parseEdgeId(oldEdge.id);
-    if (!parsed) return;
-    const key = specKeyForTransition(draftRef.current, parsed.transitionId, parsed.target);
-    if (!key) return;
-    const sourceHandle = newConnection.sourceHandle;
-    const targetHandle = newConnection.targetHandle;
-    setCanvasDraft((current) => {
-      const spec = current.edges[key];
-      return {
-        ...current,
-        edges: { ...current.edges, [key]: { sourceHandle, targetHandle, offset: spec?.offset ?? 0 } },
-      };
-    });
-  }, []);
-
   const onEdgesDelete = useCallback((deleted: Edge[]) => {
     const current = draftRef.current;
     let transitions = current.transitions;
@@ -866,7 +870,6 @@ function TemplateEditorBody({ server, routeName, source, metadata, fixture }: Te
             onNodesDelete={onNodesDelete}
             onEdgesDelete={onEdgesDelete}
             onConnect={onConnect}
-            onReconnect={onReconnect}
             // 拖拽落点（mouseup）固化：无记录连线在此推导一次并写回画布草稿
             // （用户建议的 mouseup 兜底口径），渲染期不再逐帧推导
             onNodeDragStop={() => {
@@ -894,7 +897,14 @@ function TemplateEditorBody({ server, routeName, source, metadata, fixture }: Te
               setSelectedEdgeId(null);
             }}
             onMove={(_, viewport) => setViewportLabel(`${Math.round(viewport.zoom * 100)}%`)}
+            // 松散连接模式：出入连接点同位叠放（四边中心复合点）时，建线的
+            // 就近解析可能命中任意一个叠放手柄；严格模式对可互连类型有约束。
+            // 松散模式任意类型互连，几何按边计算不受 in / out 影响。
+            connectionMode={ConnectionMode.Loose}
             connectionRadius={28}
+            // 选中连线抬升到节点层之上：线端手柄 / 线体不再被节点本体遮挡，
+            // 抓取、拖动、穿越节点的线段都直接可见可命中（飞书画板同款层级）
+            elevateEdgesOnSelect={true}
             deleteKeyCode={["Delete", "Backspace"]}
             minZoom={0.2}
             maxZoom={2}

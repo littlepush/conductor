@@ -115,6 +115,8 @@ export const CANVAS_NODE_TYPES = {
 /** 拖拽手柄（蓝色小圆条）的尺寸：横段横放、竖段竖放。 */
 const GRIP_LENGTH = 14;
 const GRIP_THICKNESS = 4;
+/** 端点手柄半径（抓取后拖动换边）。 */
+const GRIP_ENDPOINT_RADIUS = 6;
 
 /** 自定义边 data：主干偏移 + 拖拽 / 复位回调（编辑器注入）。 */
 interface TemplateEdgeData extends Record<string, unknown> {
@@ -124,6 +126,8 @@ interface TemplateEdgeData extends Record<string, unknown> {
   onOffsetCommit?: (edgeId: string, offset: number) => void;
   /** 双击复位归零（回默认最佳路线）。 */
   onOffsetReset?: (edgeId: string) => void;
+  /** 端点换边提交：拖动端点手柄松手时调用（which = 被拖的端）。 */
+  onEndpointChange?: (edgeId: string, which: "source" | "target", handleId: string) => void;
 }
 
 const CURSOR_GRAB = { cursor: "grab" } as const;
@@ -177,16 +181,57 @@ function TemplateEdgeBase({
   /** 拖拽中的本地偏移（不写父级状态；松手经 onOffsetCommit 一次性提交）。 */
   const [dragOffset, setDragOffset] = useState<number | null>(null);
   const dragOffsetRef = useRef<number | null>(null);
+  /** 端点拖拽中的本地覆盖（handleId）：松手经 onEndpointChange 一次性提交。 */
+  const [endpointOverride, setEndpointOverride] = useState<{ which: "source" | "target"; handleId: string } | null>(null);
+  const endpointRef = useRef<{ x: number; y: number; which: "source" | "target"; startHandleId: string } | null>(null);
+  const endpointOverrideRef = useRef<{ which: "source" | "target"; handleId: string } | null>(null);
   const dragRef = useRef<{ x: number; y: number; startOffset: number; perp: Vec } | null>(null);
   const edgeData = (data ?? {}) as TemplateEdgeData;
-  const { onOffsetCommit, onOffsetReset } = edgeData;
-  const sourceNormal = outwardNormal(sourceHandleId ?? "");
-  const targetNormal = outwardNormal(targetHandleId ?? "");
-  const sourceAnchor: Pt = borderAnchor(sourceNode, sideOf(sourceHandleId ?? ""));
-  const targetAnchor: Pt = borderAnchor(targetNode, sideOf(targetHandleId ?? ""));
+  const { onOffsetCommit, onOffsetReset, onEndpointChange } = edgeData;
+  const effSourceHandle = endpointOverride?.which === "source" ? endpointOverride.handleId : (sourceHandleId ?? "");
+  const effTargetHandle = endpointOverride?.which === "target" ? endpointOverride.handleId : (targetHandleId ?? "");
+  const sourceNormal = outwardNormal(effSourceHandle);
+  const targetNormal = outwardNormal(effTargetHandle);
+  const sourceAnchor: Pt = borderAnchor(sourceNode, sideOf(effSourceHandle));
+  const targetAnchor: Pt = borderAnchor(targetNode, sideOf(effTargetHandle));
   const offset = dragOffset ?? edgeData.offset ?? 0;
   const route = buildRoute({ source: sourceAnchor, sourceNormal, target: targetAnchor, targetNormal, offset });
   const path = roundedPath(route.points);
+
+  // 端点拖拽：按住端点手柄，指针位移的主轴方向决定候选边（实时预览路线）；
+  // 松手经 onEndpointChange 一次性写回画布记录（拖拽过程只走本地状态）。
+  const beginEndpointDrag = useCallback(
+    (event: React.PointerEvent, which: "source" | "target") => {
+      if (event.button !== 0) return;
+      event.stopPropagation();
+      const zoom = reactFlow.getViewport().zoom || 1;
+      const startHandleId = which === "source" ? effSourceHandle : effTargetHandle;
+      endpointRef.current = { x: event.clientX, y: event.clientY, which, startHandleId };
+      const move = (moveEvent: PointerEvent) => {
+        const start = endpointRef.current;
+        if (!start) return;
+        const px = (moveEvent.clientX - start.x) / zoom;
+        const py = (moveEvent.clientY - start.y) / zoom;
+        // 候选边 = 指针相对拖拽起点的位移主轴方向（DOM 坐标系 y 向下）；
+        // handleId 用真实连接点命名：源端 out-*、目标端 in-*
+        const side = Math.abs(px) >= Math.abs(py) ? (px >= 0 ? "right" : "left") : (py >= 0 ? "bottom" : "top");
+        const handleId = `${which === "source" ? "out" : "in"}-${side}`;
+        endpointOverrideRef.current = { which, handleId };
+        setEndpointOverride({ which, handleId });
+      };
+      const up = () => {
+        const final = endpointOverrideRef.current;
+        endpointRef.current = null;
+        window.removeEventListener("pointermove", move);
+        window.removeEventListener("pointerup", up);
+        // 本地覆盖保留（与已提交值一致，避免闪回旧值）；下次拖拽覆盖
+        if (final) onEndpointChange?.(id, final.which, final.handleId);
+      };
+      window.addEventListener("pointermove", move);
+      window.addEventListener("pointerup", up);
+    },
+    [effSourceHandle, effTargetHandle, id, onEndpointChange, reactFlow],
+  );
 
   // 线体 / 手柄拖拽：任意可拖段上的位移都投影到主干法线轴，实时改本地偏移
   // （路径本组件现算，父级不重渲染）；松手经 onOffsetCommit 一次写回画布记录。
@@ -257,26 +302,32 @@ function TemplateEdgeBase({
         onPointerDown={beginDrag}
         onDoubleClick={resetOffset}
       />
-      {showGrips &&
-        route.dragSegments.map((segment: RouteSegment, index: number) => {
-          const mid = segmentMidpoint(segment);
-          const horizontal = segmentIsHorizontal(segment);
-          const width = horizontal ? GRIP_LENGTH : GRIP_THICKNESS;
-          const height = horizontal ? GRIP_THICKNESS : GRIP_LENGTH;
-          return (
-            <rect
-              key={index}
-              className={styles.edgeGrip}
-              x={mid.x - width / 2}
-              y={mid.y - height / 2}
-              width={width}
-              height={height}
-              rx={GRIP_THICKNESS / 2}
-              onPointerDown={beginDrag}
-              onDoubleClick={resetOffset}
-            />
-          );
-        })}
+      {showGrips && (
+        <>
+          {route.dragSegments.map((segment: RouteSegment, index: number) => {
+            const mid = segmentMidpoint(segment);
+            const horizontal = segmentIsHorizontal(segment);
+            const width = horizontal ? GRIP_LENGTH : GRIP_THICKNESS;
+            const height = horizontal ? GRIP_THICKNESS : GRIP_LENGTH;
+            return (
+              <rect
+                key={index}
+                className={styles.edgeGrip}
+                x={mid.x - width / 2}
+                y={mid.y - height / 2}
+                width={width}
+                height={height}
+                rx={GRIP_THICKNESS / 2}
+                onPointerDown={beginDrag}
+                onDoubleClick={resetOffset}
+              />
+            );
+          })}
+          {/* 端点手柄：抓取后拖动 = 换到锚点节点的其他边连接点 */}
+          <circle className={styles.edgeGripEndpoint} cx={sourceAnchor.x} cy={sourceAnchor.y} r={GRIP_ENDPOINT_RADIUS} onPointerDown={(e) => beginEndpointDrag(e, "source")} />
+          <circle className={styles.edgeGripEndpoint} cx={targetAnchor.x} cy={targetAnchor.y} r={GRIP_ENDPOINT_RADIUS} onPointerDown={(e) => beginEndpointDrag(e, "target")} />
+        </>
+      )}
     </>
   );
 }
@@ -326,6 +377,8 @@ export interface EdgeInteraction {
   onOffsetCommit?: (edgeId: string, offset: number) => void;
   /** 双击复位归零。 */
   onOffsetReset?: (edgeId: string) => void;
+  /** 端点换边提交（松手一次性写回画布记录的连接点 id）。 */
+  onEndpointChange?: (edgeId: string, which: "source" | "target", handleId: string) => void;
   /** 选中连线集合（选中态显式受控，权威在编辑器状态）。 */
   selectedEdgeId?: string | null;
 }
@@ -457,7 +510,8 @@ export function buildCanvasEdges(
       prevData !== undefined &&
       prevData.offset === nextData.offset &&
       prevData.onOffsetCommit === nextData.onOffsetCommit &&
-      prevData.onOffsetReset === nextData.onOffsetReset;
+      prevData.onOffsetReset === nextData.onOffsetReset &&
+      prevData.onEndpointChange === nextData.onEndpointChange;
     return same ? prev : next;
   };
   const targetsOf = (to: ToSpec): string[] => {
@@ -489,12 +543,12 @@ export function buildCanvasEdges(
       type: "template",
       sourceHandle: spec.sourceHandle,
       targetHandle: spec.targetHandle,
-      reconnectable: true,
       selected: interaction?.selectedEdgeId === id,
       data: {
         offset: spec.offset,
         onOffsetCommit: interaction?.onOffsetCommit,
         onOffsetReset: interaction?.onOffsetReset,
+        onEndpointChange: interaction?.onEndpointChange,
       },
       label: transitionEdgeLabel(transition),
       style: { stroke: colors.edge, strokeWidth: 1 },

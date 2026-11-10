@@ -108,15 +108,13 @@
   filter: brightness(1.2);
 }
 
-/* 端点重连手柄（React Flow edgeupdater）：只在连线选中后可见可命中——
-   非选中时它们叠在连线两端抢指针，连接点附近想点线却把端点拖走（Issue #100）。
-   选中后出现，拖动即把线端换到该节点其他边的连接点。 */
-:global(.react-flow__edge .react-flow__edgeupdater) {
-  opacity: 0;
-  pointer-events: none;
-}
 
-:global(.react-flow__edge.selected .react-flow__edgeupdater) {
-  opacity: 1;
+/* 连线端点手柄（选中 / hover 连线时出现）：抓取后拖动 = 换到锚点节点的
+   其他边连接点（松手写回画布记录的连接点 id） */
+.edgeGripEndpoint {
+  fill: var(--accent);
+  stroke: var(--bg-base);
+  stroke-width: 1.5;
+  cursor: grab;
   pointer-events: all;
 }
