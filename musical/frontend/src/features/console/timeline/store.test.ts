@@ -89,6 +89,7 @@ afterEach(() => {
     hydrated: {},
     inflight: {},
     enriched: {},
+    enrichInflight: {},
     followRequests: {},
     locateRequests: {},
   });
@@ -258,5 +259,145 @@ describe("timeline store locateRequests（右栏点击定位的一次性通道�
     useTimelineStore.getState().requestLocate("srv_local", "cs_1", "turn", "tn_1");
     useTimelineStore.getState().resetSession("srv_local", "cs_1");
     expect(useTimelineStore.getState().consumeLocateRequest("srv_local", "cs_1")).toBe(null);
+  });
+});
+
+// 产物/转移拉取时机（#107）：实时路径的常规拉取被第一个 step 终态一次性
+// 锁定，后续步骤 / formatter 的产物那时还没写入——formatter 终态与 turn
+// 翻终态两个时刻必须强制重拉，否则实时渲染的产物数据永远陈旧。
+describe("timeline store enrich（产物拉取时机，#107）", () => {
+  function makeJob(overrides: Partial<Job> = {}): Job {
+    return {
+      job_id: "jb_1",
+      turn_id: "tn_1",
+      session_id: "cs_1",
+      kind: "step",
+      step_id: "design",
+      iteration: 1,
+      seq: 1,
+      provider: "zcode",
+      agent: null,
+      conversation: null,
+      status: "completed",
+      exit_code: null,
+      error_code: null,
+      error_message: null,
+      output: null,
+      usage: null,
+      format_retry_count: null,
+      duration_ms: null,
+      started_at: null,
+      finished_at: null,
+      created_at: "2026-11-09T19:50:42.969Z",
+      wait_kind: null,
+      waiting_request: null,
+      inputs: null,
+      ...overrides,
+    };
+  }
+
+  /** 按端点区分返回的 fetch 桩：统计 …/artifacts 的调用次数（重拉断言依据）。
+   *  注意补上 status / text——request.ts 的 parseBody 走 text() 而不是 json()。 */
+  function stubFetchCounting(): { artifactCalls: () => number } {
+    let artifactCalls = 0;
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (input: RequestInfo | URL) => {
+        const url = String(input);
+        if (url.includes("/artifacts")) {
+          artifactCalls += 1;
+        }
+        const body = JSON.stringify({ items: [] });
+        return { ok: true, status: 200, json: async () => ({ items: [] }), text: async () => body } as Response;
+      }),
+    );
+    return { artifactCalls: () => artifactCalls };
+  }
+
+  function seedRunningTurn(turnId = "tn_1"): void {
+    useTimelineStore.getState().seedSession(
+      "srv_local",
+      "cs_1",
+      [makeEntry(makeTurn({ turn_id: turnId, status: "running" }))],
+      [],
+    );
+  }
+
+  it("step 终态触发常规拉取一次；后续 step 终态不重复拉（enriched 一次性缓存）", async () => {
+    const { artifactCalls } = stubFetchCounting();
+    seedRunningTurn();
+    const store = useTimelineStore.getState();
+    store.ingestFrame(SERVER, "cs_1", {
+      frame: "job",
+      turn_id: "tn_1",
+      job: makeJob({ job_id: "jb_1" }),
+    } as Parameters<typeof store.ingestFrame>[2]);
+    await vi.waitFor(() => {
+      expect(useTimelineStore.getState().enriched["srv_local/cs_1/tn_1"]).toBe(true);
+    });
+    store.ingestFrame(SERVER, "cs_1", {
+      frame: "job",
+      turn_id: "tn_1",
+      job: makeJob({ job_id: "jb_2", seq: 2 }),
+    } as Parameters<typeof store.ingestFrame>[2]);
+    await vi.waitFor(() => {
+      expect(useTimelineStore.getState().enrichInflight["srv_local/cs_1/tn_1"]).toBeFalsy();
+    });
+    expect(artifactCalls()).toBe(1);
+  });
+
+  it("turn 从非终态翻到终态 → 跳过缓存强制重拉一次产物", async () => {
+    const { artifactCalls } = stubFetchCounting();
+    seedRunningTurn();
+    const store = useTimelineStore.getState();
+    // 第一个 step 终态：常规拉取，此刻后续产物还没写入（拉到空）
+    store.ingestFrame(SERVER, "cs_1", {
+      frame: "job",
+      turn_id: "tn_1",
+      job: makeJob({}),
+    } as Parameters<typeof store.ingestFrame>[2]);
+    await vi.waitFor(() => {
+      expect(useTimelineStore.getState().enriched["srv_local/cs_1/tn_1"]).toBe(true);
+    });
+    expect(artifactCalls()).toBe(1);
+    // turn 终态帧：后续步骤 / formatter 的产物此刻已写入，必须重拉
+    const turn = makeTurn({ turn_id: "tn_1", status: "completed" });
+    store.ingestFrame(SERVER, "cs_1", { frame: "turn", turn_id: "tn_1", turn });
+    await vi.waitFor(() => {
+      expect(artifactCalls()).toBe(2);
+    });
+  });
+
+  it("formatter 终态 → 强制重拉（enriched 已置位时也拉，产物写在其终态之后）", async () => {
+    const { artifactCalls } = stubFetchCounting();
+    seedRunningTurn();
+    // 预置 enriched：模拟 step 终态早已拉过一次
+    useTimelineStore.setState({ enriched: { "srv_local/cs_1/tn_1": true } });
+    const store = useTimelineStore.getState();
+    store.ingestFrame(SERVER, "cs_1", {
+      frame: "job",
+      turn_id: "tn_1",
+      job: makeJob({ kind: "formatter", step_id: "design" }),
+    } as Parameters<typeof store.ingestFrame>[2]);
+    await vi.waitFor(() => {
+      expect(artifactCalls()).toBe(1);
+    });
+  });
+
+  it("终态 turn 帧重复入栈（重连重放）不再触发重拉", async () => {
+    const { artifactCalls } = stubFetchCounting();
+    seedRunningTurn();
+    const store = useTimelineStore.getState();
+    const turn = makeTurn({ turn_id: "tn_1", status: "completed" });
+    store.ingestFrame(SERVER, "cs_1", { frame: "turn", turn_id: "tn_1", turn });
+    await vi.waitFor(() => {
+      expect(useTimelineStore.getState().enrichInflight["srv_local/cs_1/tn_1"]).toBeFalsy();
+    });
+    expect(artifactCalls()).toBe(1);
+    // 重连重放同一终态帧：store 里已是终态，不算"翻终态"，不重拉
+    store.ingestFrame(SERVER, "cs_1", { frame: "turn", turn_id: "tn_1", turn });
+    expect(useTimelineStore.getState().enrichInflight["srv_local/cs_1/tn_1"]).toBeFalsy();
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    expect(artifactCalls()).toBe(1);
   });
 });

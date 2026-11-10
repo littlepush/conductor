@@ -46,8 +46,14 @@ interface TimelineStoreState {
   hydrated: Record<string, true>;
   /** 已拉产物/转移的 turn */
   enriched: Record<string, true>;
-  /** 补拉进行中的 turn（防并发重复拉取；true/false = 在拉/空闲） */
+  /** jobs 补拉进行中的 turn（防并发重复拉取；true/false = 在拉/空闲） */
   inflight: Record<string, boolean>;
+  /**
+   * 产物/转移补拉进行中的 turn（true/false = 在拉/空闲）。与 jobs 补拉的
+   * inflight 分开：turn 终态帧会同时触发两条补拉（jobs 补齐 + 产物强制重拉），
+   * 共用一个标记会把后触发的挡掉（#107）。
+   */
+  enrichInflight: Record<string, boolean>;
   /** fixture 冻结时钟（毫秒时间戳）；null = 真实时钟（用 clock 字段） */
   nowOverride: number | null;
   /** 真实时钟的当前值：running / waiting 的 elapsed 每秒跳动由它驱动 */
@@ -178,7 +184,17 @@ function ingestFramesInternal(
   const previousLast = current.order[current.order.length - 1] ?? null;
   const firstFill = current.order.length === 0;
   let next = current;
+  // turn 从非终态翻到终态的时刻（折帧过程中逐帧看前一状态）：实时路径的
+  // 产物拉取被第一个 step 终态锁定过一次，后续步骤 / formatter 的产物那时
+  // 还没写入，终态必须强制重拉一次，否则实时渲染的产物数据永远陈旧（#107）
+  const reachedTerminal: string[] = [];
   for (const frame of frames) {
+    if (frame.frame === "turn") {
+      const before = next.turns[frame.turn.turn_id]?.turn.status;
+      if (before !== undefined && !isTerminalStatus(before) && isTerminalStatus(frame.turn.status)) {
+        reachedTerminal.push(frame.turn.turn_id);
+      }
+    }
     next = applyFrame(next, frame);
   }
   if (next === current) {
@@ -214,6 +230,9 @@ function ingestFramesInternal(
       maybeEnrich(set, get, server, sessionId, frame.job.turn_id, frame.job);
     }
   }
+  for (const turnId of reachedTerminal) {
+    enrichTurn(set, get, server, sessionId, turnId, { force: true });
+  }
 }
 
 /** 当前时钟：fixture 冻结时钟优先，否则用 store 里每秒跳动的真实时钟。 */
@@ -229,6 +248,7 @@ export const useTimelineStore = create<TimelineStoreState>((set, get) => ({
   hydrated: {},
   enriched: {},
   inflight: {},
+  enrichInflight: {},
   nowOverride: null,
   clock: Date.now(),
   uiHints: EMPTY_HINTS,
@@ -341,9 +361,10 @@ export const useTimelineStore = create<TimelineStoreState>((set, get) => ({
     // 定位请求同理：实例卸载后无消费方，随实例一起清
     const locateRequests = { ...get().locateRequests };
     delete locateRequests[key];
-    // 同会话的补拉缓存（hydrated / enriched / inflight，键 = server/session/turn 前缀）
-    // 一并清掉：页面内关闭再打开同一会话时，hydrateTurn 会因缓存已置位跳过
-    // jobs / tool_calls 补拉，时间线 job 卡与右栏 JOBS 为空（hugo 走查复现）
+    // 同会话的补拉缓存（hydrated / enriched / inflight / enrichInflight，
+    // 键 = server/session/turn 前缀）一并清掉：页面内关闭再打开同一会话时，
+    // hydrateTurn 会因缓存已置位跳过 jobs / tool_calls 补拉，时间线 job 卡与
+    // 右栏 JOBS 为空（hugo 走查复现）
     const prefix = `${key}/`;
     const hydrated: Record<string, true> = {};
     for (const [cacheKey, flag] of Object.entries(get().hydrated)) {
@@ -357,7 +378,11 @@ export const useTimelineStore = create<TimelineStoreState>((set, get) => ({
     for (const [cacheKey, flag] of Object.entries(get().inflight)) {
       if (!cacheKey.startsWith(prefix)) inflight[cacheKey] = flag;
     }
-    set({ sessions, selection, followRequests, locateRequests, hydrated, enriched, inflight });
+    const enrichInflight: Record<string, boolean> = {};
+    for (const [cacheKey, flag] of Object.entries(get().enrichInflight)) {
+      if (!cacheKey.startsWith(prefix)) enrichInflight[cacheKey] = flag;
+    }
+    set({ sessions, selection, followRequests, locateRequests, hydrated, enriched, inflight, enrichInflight });
   },
 
   setNowOverride: (ts) => {
@@ -377,6 +402,7 @@ export const useTimelineStore = create<TimelineStoreState>((set, get) => ({
       sessions: { ...get().sessions, [seedKey]: timeline },
       hydrated: {},
       enriched: {},
+      enrichInflight: {},
       uiHints: hints ? { ...EMPTY_HINTS, ...hints } : EMPTY_HINTS,
       // 选中回退最新 turn：显式置最新，避免同 key 旧选中残留（fixture 确定性）
       selection: { ...get().selection, [seedKey]: timeline.order[timeline.order.length - 1] ?? "" },
@@ -387,19 +413,23 @@ export const useTimelineStore = create<TimelineStoreState>((set, get) => ({
 type Set = (partial: Partial<TimelineStoreState>) => void;
 type Get = () => TimelineStoreState;
 
-/** step job 到终态 → 拉该 turn 的产物与转移评估（幂等）。 */
-function maybeEnrich(set: Set, get: Get, server: ServerEntry, sessionId: string, turnId: string, job: {
-  kind: string;
-  status: string;
-}): void {
-  if (job.kind !== "step" || !isJobTerminal(job.status)) {
-    return;
-  }
+/** 拉取该 turn 的产物与转移评估并写入时间线。幂等：enriched 一次性缓存
+ *  （step 终态触发的常规拉取），enrichInflight 挡并发（同步批内多次触发共享
+ *  同一次拉取）。force = 跳过 enriched 缓存强制重拉（formatter 终态 / turn
+ *  终态：这些时刻之后才写入的产物，常规拉取的快照里没有，#107）。 */
+function enrichTurn(
+  set: Set,
+  get: Get,
+  server: ServerEntry,
+  sessionId: string,
+  turnId: string,
+  { force }: { force: boolean },
+): void {
   const key = turnKey(server.id, sessionId, turnId);
-  if (get().enriched[key] || get().inflight[key]) {
+  if (get().enrichInflight[key] || (!force && get().enriched[key])) {
     return;
   }
-  set({ inflight: { ...get().inflight, [key]: true } });
+  set({ enrichInflight: { ...get().enrichInflight, [key]: true } });
   void (async () => {
     try {
       const [artifacts, transitions] = await Promise.all([
@@ -413,10 +443,28 @@ function maybeEnrich(set: Set, get: Get, server: ServerEntry, sessionId: string,
       set({
         sessions: { ...get().sessions, [sessionKeyFull]: next },
         enriched: { ...get().enriched, [key]: true },
-        inflight: { ...get().inflight, [key]: false },
+        enrichInflight: { ...get().enrichInflight, [key]: false },
       });
     } catch {
-      set({ inflight: { ...get().inflight, [key]: false } });
+      set({ enrichInflight: { ...get().enrichInflight, [key]: false } });
     }
   })();
+}
+
+/** job 到终态 → 拉该 turn 的产物与转移评估。step 走常规幂等拉取；formatter
+ *  的产物在自身终态后才写入，强制重拉一次。 */
+function maybeEnrich(set: Set, get: Get, server: ServerEntry, sessionId: string, turnId: string, job: {
+  kind: string;
+  status: string;
+}): void {
+  if (!isJobTerminal(job.status)) {
+    return;
+  }
+  if (job.kind === "step") {
+    enrichTurn(set, get, server, sessionId, turnId, { force: false });
+    return;
+  }
+  if (job.kind === "formatter") {
+    enrichTurn(set, get, server, sessionId, turnId, { force: true });
+  }
 }

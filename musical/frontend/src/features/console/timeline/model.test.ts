@@ -1110,10 +1110,27 @@ describe("finalResponseRedundant：FINAL RESPONSE 卡去重", () => {
     expect(md.split("这是最终回答").length - 1).toBe(1);
   });
 
-  it("回复与最后一条消息不同（模板轮次 / 人工提问终止的取值）→ 不算重复，保留输出", () => {
+  it("回复与最后一条消息不同（如人工提问终止的取值）→ 不算重复，保留输出", () => {
     const turn = makeTurn({ turn_id: "tn_1", status: "completed", response: "摘要：完整说明见交付报告" });
     const answer = makeMessage({ id: 2, turn_id: "tn_1", role: "assistant", text: "工作完成" });
     const timeline = seedTurn(emptyTimeline(), makeEntry(turn, { messages: [answer] }));
+    expect(finalResponseRedundant(timeline.turns.tn_1)).toBe(false);
+    expect(buildTranscript("会话标题", timeline)).toContain("**FINAL RESPONSE**");
+  });
+
+  it("模板轮次：回复与最后一条 assistant 消息全文相同、无 formatted 产物也不判重复（#107）", () => {
+    // 未显式声明 final_response 的模板，podium 默认回复 = 最后一个 step 的
+    // 最后一条 assistant 消息全文（逐字相同）；实时路径拉到的产物还不完整
+    // （没有 formatted 条目）。终态卡必画，判定不依赖这两者。
+    const turn = makeTurn({
+      turn_id: "tn_1",
+      status: "completed",
+      response: "这是最终回答",
+      template_name: "Archetector",
+      steps_total: 3,
+    });
+    const answer = makeMessage({ id: 2, turn_id: "tn_1", role: "assistant", text: "这是最终回答" });
+    const timeline = seedTurn(emptyTimeline(), makeEntry(turn, { messages: [answer], artifacts: [] }));
     expect(finalResponseRedundant(timeline.turns.tn_1)).toBe(false);
     expect(buildTranscript("会话标题", timeline)).toContain("**FINAL RESPONSE**");
   });

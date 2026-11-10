@@ -1179,13 +1179,19 @@ export function foldInfo(entry: TurnTimeline, index: number): FoldInfo {
 // ---------- 派生：FINAL RESPONSE 卡去重 ----------
 
 /** turn 终态回复是否已由时间线消息本身呈现（无需再渲染 FINAL RESPONSE 卡）。
- *  简单轮次（无模板）服务端的默认回复就是该轮最后一条 assistant 消息全文
- *  （podium 终态写入的默认取值），事件流已渲染同一文本，卡片再渲染一遍是
- *  纯重复。回复来自产物 / 指定步骤（模板轮次，文本与最后一条消息不同）、
- *  人工提问终止（回复 = 提问原文）、或卡片还带 formatted 产物行时不算重复。
- *  时间线终态卡与 Export Transcript 的 FINAL RESPONSE 输出共用本判定。 */
+ *  只对简单轮次（无模板）生效：服务端的默认回复就是该轮最后一条 assistant
+ *  消息全文（podium 终态写入的默认取值），事件流已渲染同一文本，卡片再渲染
+ *  一遍是纯重复。模板轮次一律不算重复（终态卡必画，Issue #107）：未显式
+ *  声明 final_response 的模板默认回复同样取最后一个 step 的最后一条 assistant
+ *  消息全文，文本判等拦不住它；且判定不能依赖已加载的产物（实时路径的产物
+ *  快照可能还不完整，见 store 的终态重拉）。人工提问终止（回复 = 提问原文）
+ *  文本本就不同，不受影响。时间线终态卡与 Export Transcript 的 FINAL
+ *  RESPONSE 输出共用本判定。 */
 export function finalResponseRedundant(entry: TurnTimeline): boolean {
   if (entry.turn.status !== "completed" || !entry.turn.response) {
+    return false;
+  }
+  if (entry.turn.template_name != null) {
     return false;
   }
   if ((entry.artifacts ?? []).some((artifact) => artifact.formatted)) {
