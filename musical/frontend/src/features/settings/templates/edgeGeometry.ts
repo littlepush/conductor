@@ -130,7 +130,9 @@ function facingRoute(input: RouteInput, offset: number, stub: number, axis: Vec)
 }
 
 /** 同向：回绕形。短1 与短2 都沿公共法线伸出，主干从两锚点更近的外侧绕过
- *  （等距取坐标更小的一侧）；t 平移主干，越界时收敛回外侧。 */
+ *  （等距取坐标更小的一侧）；t 平移主干。主干位置 m 与 offset 严格线性：
+ *  拖拽跟随指针连续变形，不设收敛（历史版本把 m 收敛回外侧，造成
+ *  「拖动无反应区间 + 跨临界点整线瞬移」，Issue #113）。 */
 function wrapRoute(input: RouteInput, offset: number, stub: number, axis: Vec): Pt[] {
   const perp: Vec = { x: -axis.y, y: axis.x };
   const a0 = dot(input.source, axis);
@@ -142,8 +144,7 @@ function wrapRoute(input: RouteInput, offset: number, stub: number, axis: Vec): 
   const low = Math.min(pa, pb) - stub;
   const high = Math.max(pa, pb) + stub;
   const mDefault = Math.abs(pa - low) + Math.abs(pb - low) <= Math.abs(pa - high) + Math.abs(pb - high) ? low : high;
-  let m = mDefault + offset;
-  if (m > low && m < high) m = m - mDefault >= 0 ? high : low; // 拖进两锚点区间：收敛回外侧
+  const m = mDefault + offset;
   return [input.source, at(axis, perp, p1, pa), at(axis, perp, p1, m), at(axis, perp, p2, m), at(axis, perp, p2, pb), input.target];
 }
 

@@ -3,7 +3,7 @@ import { describe, expect, it, vi } from "vitest";
 
 import { ListEditor, reorderValues } from "./ListEditor";
 import { StepNode } from "./StepNode";
-import { buildCanvasEdges, buildCanvasNodes } from "./canvasNodes";
+import { buildCanvasEdges, buildCanvasNodes, dragCursorFor } from "./canvasNodes";
 import { ensureEdgeSpecs, initialCanvasFromTemplate, type CanvasDraft } from "./canvasModel";
 import type { Pt, Vec } from "./edgeGeometry";
 import type { TemplateDraft } from "./model";
@@ -291,5 +291,22 @@ describe("templateLayout handles 记忆", () => {
     saveTemplateLayout("srv", "tpl", { a: { x: 3, y: 4 } }, undefined, { "a->b": { sourceHandle: "out-top", targetHandle: "in-bottom" } });
     expect(loadTemplateLayout("srv", "tpl")?.handles?.["a->b"]?.sourceHandle).toBe("out-top");
     localStorage.clear();
+  });
+});
+
+describe("dragCursorFor（Issue #113：拖拽光标与位移轴一致）", () => {
+  it("主干轴水平 → 偏移沿垂直方向（↕ ns-resize）", () => {
+    expect(dragCursorFor({ x: 1, y: 0 }, true)).toBe("ns-resize");
+    expect(dragCursorFor({ x: -1, y: 0 }, true)).toBe("ns-resize");
+  });
+
+  it("主干轴竖直 → 偏移沿水平方向（↔ ew-resize）", () => {
+    expect(dragCursorFor({ x: 0, y: 1 }, true)).toBe("ew-resize");
+    expect(dragCursorFor({ x: 0, y: -1 }, true)).toBe("ew-resize");
+  });
+
+  it("无主干可移（L 形）不提示可拖", () => {
+    expect(dragCursorFor({ x: 1, y: 0 }, false)).toBe("default");
+    expect(dragCursorFor({ x: 0, y: 1 }, false)).toBe("default");
   });
 });

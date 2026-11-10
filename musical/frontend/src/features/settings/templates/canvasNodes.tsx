@@ -173,7 +173,13 @@ interface TemplateEdgeData extends Record<string, unknown> {
   onEndpointChange?: (edgeId: string, which: "source" | "target", handleId: string) => void;
 }
 
-const CURSOR_GRAB = { cursor: "grab" } as const;
+/** 拖拽光标：与主干偏移的实际位移轴一致。主干轴水平 → 偏移沿垂直方向
+ *  （ns-resize ↕）；主干轴竖直 → 偏移沿水平方向（ew-resize ↔）；无主干
+ *  可移（L 形）不提示可拖。光标如实表达拖拽效果（Issue #113 飞书参照）。 */
+export function dragCursorFor(trunkAxis: Vec, draggable: boolean): string {
+  if (!draggable) return "default";
+  return Math.abs(trunkAxis.x) >= Math.abs(trunkAxis.y) ? "ns-resize" : "ew-resize";
+}
 
 /** 节点边框上的锚点：按 React Flow 实测的节点矩形 + 连接点所在边直接计算。
  *  不用连接点的 DOM 测量位——悬浮连接点的实测位置在边框外（EDGE_ANCHOR_FLOAT_PX），
@@ -278,6 +284,9 @@ function TemplateEdgeBase({
   const offset = preview?.offset ?? edgeData.offset ?? 0;
   const route = buildRoute({ source: sourceAnchor, sourceNormal, target: targetAnchor, targetNormal, offset });
   const path = roundedPath(route.points);
+  // 拖拽光标与主干偏移的实际位移轴一致（光标形状如实表达拖拽效果，Issue #113：
+  // 飞书画板参照口径——横段主干 ↕、竖段主干 ↔；L 形无主干可移则不提示可拖）
+  const dragCursor = dragCursorFor(route.trunkAxis, route.dragSegments.length > 0);
 
   // 线段手柄按下：把主干拖拽生命周期交给编辑器（窗口指针监听 + 松手经
   // onOffsetCommit 一次写回画布记录），本组件只按 preview 数据渲染（重挂安全）。
@@ -333,7 +342,7 @@ function TemplateEdgeBase({
         fill="none"
         stroke="transparent"
         strokeWidth={16}
-        style={CURSOR_GRAB}
+        style={{ cursor: dragCursor }}
         onPointerDown={beginDrag}
         onDoubleClick={resetOffset}
       />
@@ -348,6 +357,7 @@ function TemplateEdgeBase({
               <rect
                 key={index}
                 className={styles.edgeGrip}
+                style={{ cursor: dragCursor }}
                 x={mid.x - width / 2}
                 y={mid.y - height / 2}
                 width={width}

@@ -144,10 +144,35 @@ describe("buildRoute：同向组合（两连接点同侧，A 右缘出 → B 右
     expect(route.dragSegments).toHaveLength(3);
   });
 
-  it("offset 把主干拖进两锚点区间时收敛回外侧", () => {
-    const route = buildRoute({ ...input, offset: 40 }); // -24 + 40 = 16，落在 (−24, 34) 内
-    const trunkY = route.points[2].y;
-    expect(trunkY === -24 || trunkY === 34).toBe(true);
+  it("offset 连续平移主干位置，无收敛（m 与 offset 严格线性，Issue #113）", () => {
+    const route = buildRoute({ ...input, offset: 40 }); // -24 + 40 = 16，阶梯形穿过两锚点区间
+    expectPt(route.points[2], STUB_LENGTH, 16);
+    expectPt(route.points[3], 200 + STUB_LENGTH, 16);
+  });
+
+  it("拖拽映射连续：offset 相邻小步变化时折点集连续变形（旧收敛规则在临界点整线瞬移约 473px，Issue #113）", () => {
+    // 复刻 Archetector human_confirm->design#0：out-top→in-top 回绕，真实记录 offset=18.39
+    const wrapInput = (offset: number) => ({
+      source: { x: 550, y: -208 } as Pt,
+      sourceNormal: { x: 0, y: -1 } as Pt,
+      target: { x: 125, y: -170 } as Pt,
+      targetNormal: { x: 0, y: -1 } as Pt,
+      offset,
+    });
+    const grid = [-1, -0.5, 0, 0.5, 1, 2, 4, 8, 16, 32, 64, 128, 256, 400, 499.5, 500];
+    for (let i = 0; i < grid.length - 1; i += 1) {
+      const a = buildRoute(wrapInput(grid[i]));
+      const b = buildRoute(wrapInput(grid[i + 1]));
+      const tol = grid[i + 1] - grid[i] + 2;
+      for (const point of b.points) {
+        const nearest = Math.min(...a.points.map((p) => Math.hypot(p.x - point.x, p.y - point.y)));
+        expect(nearest).toBeLessThanOrEqual(tol);
+      }
+      for (const point of a.points) {
+        const nearest = Math.min(...b.points.map((p) => Math.hypot(p.x - point.x, p.y - point.y)));
+        expect(nearest).toBeLessThanOrEqual(tol);
+      }
+    }
   });
 });
 

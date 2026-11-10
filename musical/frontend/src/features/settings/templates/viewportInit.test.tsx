@@ -77,3 +77,49 @@ describe("画布视口初始化（Issue #96：重开画布还原视口 / 按内�
     expect(reactFlowSpy.setViewport).not.toHaveBeenCalled();
   });
 });
+
+describe("同路由来源刷新不重置视口（Issue #113：保存后视口跳 200%）", () => {
+  // 画布形态记录（GET /api/templates/{name}/canvas 的内层 canvas）
+  const canvasRecord = (viewport: { x: number; y: number; zoom: number }) => ({
+    version: 2,
+    nodes: { a: { x: 100, y: 100 } },
+    edges: {},
+    viewport,
+  });
+
+  function editorUi(canvas: Record<string, unknown> | null, updatedAt: string) {
+    const source: CanvasSource = { kind: "template", template: { ...template, updated_at: updatedAt }, canvas };
+    return (
+      <QueryClientProvider client={new QueryClient()}>
+        <MemoryRouter initialEntries={[`/settings/templates/${template.name}`]}>
+          <TemplateEditor server={server} routeName={template.name} source={source} metadata={null} fixture={fixtureWith({ viewport: { x: 12, y: 34, zoom: 0.82 } })} />
+        </MemoryRouter>
+      </QueryClientProvider>
+    );
+  }
+
+  it("保存后的同源刷新（updated_at 变化、同路由）：视口不重新应用", async () => {
+    reactFlowSpy.setViewport.mockClear();
+    reactFlowSpy.fitView.mockClear();
+    const view = render(editorUi(canvasRecord({ x: 12, y: 34, zoom: 0.82 }), "2026-01-01T00:00:00Z"));
+    await waitFor(() => expect(reactFlowSpy.setViewport).toHaveBeenCalledTimes(1));
+    view.rerender(editorUi(canvasRecord({ x: 12, y: 34, zoom: 0.82 }), "2026-01-02T00:00:00Z"));
+    // 来源键变化的帧不再回套草稿视口（草稿 viewport 不跟随实时缩放，
+    // 回套会把挂载时的旧缩放套回来——200% 跳变的根因）
+    expect(reactFlowSpy.setViewport).toHaveBeenCalledTimes(1);
+    expect(reactFlowSpy.fitView).not.toHaveBeenCalled();
+    view.unmount();
+  });
+
+  it("同路由内容变化（记录视口不同）：保留当前视口，不回套记录值", async () => {
+    reactFlowSpy.setViewport.mockClear();
+    reactFlowSpy.fitView.mockClear();
+    const view = render(editorUi(canvasRecord({ x: 12, y: 34, zoom: 0.82 }), "2026-01-01T00:00:00Z"));
+    await waitFor(() => expect(reactFlowSpy.setViewport).toHaveBeenCalledTimes(1));
+    view.rerender(editorUi(canvasRecord({ x: 99, y: 99, zoom: 2 }), "2026-01-02T00:00:00Z"));
+    expect(reactFlowSpy.setViewport).toHaveBeenCalledTimes(1);
+    expect(reactFlowSpy.setViewport).not.toHaveBeenCalledWith({ x: 99, y: 99, zoom: 2 });
+    expect(reactFlowSpy.fitView).not.toHaveBeenCalled();
+    view.unmount();
+  });
+});

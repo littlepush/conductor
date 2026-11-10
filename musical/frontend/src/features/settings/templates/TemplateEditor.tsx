@@ -262,25 +262,40 @@ function TemplateEditorBody({ server, routeName, source, metadata, fixture }: Te
   const [terminalConfirm, setTerminalConfirm] = useState<{ id: string; ruleCount: number } | null>(null);
 
   const [prevSourceKey, setPrevSourceKey] = useState(sourceKey);
+  // 保存刚写回的来源键（save() 里同步置位，先于任何缓存写入）：渲染期读到
+  // sourceKey 与它一致的帧 = 保存后的同源缓存刷新。这类帧在「缓存写入 /
+  // invalidateQueries 前缀重取回填」的交错下会出现多次，历史上会走整体重置：
+  // 清空选中态，并把不跟随实时缩放的挂载草稿视口重新应用（视口跳回旧缩放，
+  // Issue #113 的 200%）。ref 同步置位对交错时序免疫——这里必须在渲染期读
+  // ref 判定（换 state 会被批处理时序打败，失去保护意义），故局部停用该规则。
+  /* eslint-disable react-hooks/refs */
+  const savedSourceKeyRef = useRef<string | null>(null);
   if (prevSourceKey !== sourceKey) {
-    setPrevSourceKey(sourceKey);
-    const nextDraft = source.kind === "template" ? parseTemplateBody(source.template.body) : newTemplateDraft();
-    const stored = source.kind === "template" && source.canvas !== null ? parseCanvas(source.canvas) : null;
-    const nextCanvas = stored
-      ? ensureEdgeSpecs(alignCanvasToDraft(stored, nextDraft), nextDraft)
-      : source.kind === "template"
-        ? ensureEdgeSpecs(initialCanvasFromTemplate(nextDraft), nextDraft)
-        : { nodes: {}, edges: {}, viewport: DEFAULT_VIEWPORT };
-    setDraft(nextDraft);
-    setCanvasDraft(nextCanvas);
-    setBaselineDraft(nextDraft);
-    setBaselineCanvas(nextCanvas);
-    setSelectedStep(fixture?.selectedStep ?? null);
-    setSelectedTerminal(null);
-    setSelectedEdgeId(null);
-    setTab(fixture?.tab ?? "basic");
-    setSaveError(null);
+    if (savedSourceKeyRef.current === sourceKey) {
+      // 同源刷新：内容就是刚保存的本地草稿，保留编辑态（选中 / 视口），
+      // 只对齐来源基线键
+      setPrevSourceKey(sourceKey);
+    } else {
+      setPrevSourceKey(sourceKey);
+      const nextDraft = source.kind === "template" ? parseTemplateBody(source.template.body) : newTemplateDraft();
+      const stored = source.kind === "template" && source.canvas !== null ? parseCanvas(source.canvas) : null;
+      const nextCanvas = stored
+        ? ensureEdgeSpecs(alignCanvasToDraft(stored, nextDraft), nextDraft)
+        : source.kind === "template"
+          ? ensureEdgeSpecs(initialCanvasFromTemplate(nextDraft), nextDraft)
+          : { nodes: {}, edges: {}, viewport: DEFAULT_VIEWPORT };
+      setDraft(nextDraft);
+      setCanvasDraft(nextCanvas);
+      setBaselineDraft(nextDraft);
+      setBaselineCanvas(nextCanvas);
+      setSelectedStep(fixture?.selectedStep ?? null);
+      setSelectedTerminal(null);
+      setSelectedEdgeId(null);
+      setTab(fixture?.tab ?? "basic");
+      setSaveError(null);
+    }
   }
+  /* eslint-enable react-hooks/refs */
 
   // 旧版 localStorage 画布记忆一次性迁移：静默写回服务端（失败不打扰，下次
   // SAVE 会带上同样内容），成功后刷新画布资源缓存；来源基线预对齐（画布记录
@@ -311,12 +326,23 @@ function TemplateEditorBody({ server, routeName, source, metadata, fixture }: Te
   // 变化，effect 跟 sourceKey 走、以 ref 标记防止同来源重复应用；双 rAF 等
   // 节点尺寸测量落定，fitView 才能算准内容包围盒（与初版 U8a/b 同口径）。
   const viewportAppliedRef = useRef<string | null>(null);
+  const viewportAppliedRouteRef = useRef<string | null>(null);
   useEffect(() => {
     let cancelled = false;
     const applyViewport = async () => {
       await new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve)));
       if (cancelled || viewportAppliedRef.current === sourceKey) return;
+      // 同一路由的来源刷新（保存 / 缓存回填）：保留用户当前视口，不回套草稿
+      // 视口——草稿 viewport 不跟随实时缩放，回套会把挂载时的旧缩放套回来
+      // （保存后视口跳 200% 的另一条路径，Issue #113）。路由真正切换
+      // （换模板 / 新建 / 改名）才按草稿恢复视口。
+      const routeIdentity = `${server.id}:${routeName}`;
+      if (viewportAppliedRef.current !== null && viewportAppliedRouteRef.current === routeIdentity) {
+        viewportAppliedRef.current = sourceKey;
+        return;
+      }
       viewportAppliedRef.current = sourceKey;
+      viewportAppliedRouteRef.current = routeIdentity;
       if (!isDefaultViewport(canvasDraft.viewport)) {
         await reactFlow.setViewport(canvasDraft.viewport);
       } else {
@@ -854,6 +880,9 @@ function TemplateEditorBody({ server, routeName, source, metadata, fixture }: Te
           await deleteTemplate(server, routeName);
         }
         await updateTemplateCanvas(server, created.name, canvasBody);
+        // 保存后的来源键同步登记（先于任何缓存写入，Issue #113）
+        const savedKey = `${server.id}:${created.name}:template:${created.name}@${created.updated_at}@1`;
+        savedSourceKeyRef.current = savedKey;
         await queryClient.invalidateQueries({ queryKey: queryKeys.templates(server.id) });
         queryClient.setQueryData(queryKeys.templateCanvas(server.id, created.name), {
           name: created.name,
@@ -865,7 +894,7 @@ function TemplateEditorBody({ server, routeName, source, metadata, fixture }: Te
         // 选中步骤 / 页签 / 画布视口原地保留（Issue #84 口径延伸到画布）
         setBaselineDraft(draft);
         setBaselineCanvas(aligned);
-        setPrevSourceKey(`${server.id}:${created.name}:template:${created.name}@${created.updated_at}@1`);
+        setPrevSourceKey(savedKey);
         navigate(`/settings/templates/${encodeURIComponent(created.name)}?server=${encodeURIComponent(server.id)}`, {
           replace: true,
         });
@@ -873,6 +902,9 @@ function TemplateEditorBody({ server, routeName, source, metadata, fixture }: Te
       }
       const updated = await updateTemplate(server, routeName, body);
       await updateTemplateCanvas(server, routeName, canvasBody);
+      // 保存后的来源键同步登记（先于任何缓存写入，Issue #113）
+      const savedKey = `${server.id}:${routeName}:template:${routeName}@${updated.updated_at}@1`;
+      savedSourceKeyRef.current = savedKey;
       queryClient.setQueryData(queryKeys.templateCanvas(server.id, routeName), {
         name: routeName,
         canvas: canvasBody,
@@ -883,7 +915,7 @@ function TemplateEditorBody({ server, routeName, source, metadata, fixture }: Te
       setBaselineCanvas(aligned);
       // 预对齐来源基线（Issue #84）：缓存的 updated_at 变化不再命中「来源切换」
       // 重置分支——草稿内容本来就等于刚保存的内容，重置只会白丢选中步骤与编辑位置
-      setPrevSourceKey(`${server.id}:${routeName}:template:${routeName}@${updated.updated_at}@1`);
+      setPrevSourceKey(savedKey);
       queryClient.setQueryData(queryKeys.template(server.id, routeName), updated);
       await queryClient.invalidateQueries({ queryKey: queryKeys.templates(server.id) });
     } catch (error) {
