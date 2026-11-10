@@ -559,9 +559,16 @@ export function buildCanvasEdges(
       (prev.markerEnd as { color?: string })?.color === (next.markerEnd as { color?: string })?.color &&
       prevData !== undefined &&
       prevData.offset === nextData.offset &&
+      // 拖拽预览按引用比较：被拖边每帧换新对象，预览帧才能进重渲染（拖动
+      // 实时重绘的前提，Issue #111）；未被拖的边两帧都是 null，引用保持稳定
+      prevData.dragPreview === nextData.dragPreview &&
+      // 拖拽启动回调参与比较：回调引用变化必须落到连线 data，否则组件拿到
+      // 旧回调（同类「中间断一环」问题就出在漏比较上，Issue #111）
       prevData.onOffsetCommit === nextData.onOffsetCommit &&
       prevData.onOffsetReset === nextData.onOffsetReset &&
-      prevData.onEndpointChange === nextData.onEndpointChange;
+      prevData.onEndpointChange === nextData.onEndpointChange &&
+      prevData.onTrunkDragStart === nextData.onTrunkDragStart &&
+      prevData.onEndpointDragStart === nextData.onEndpointDragStart;
     return same ? prev : next;
   };
   const targetsOf = (to: ToSpec): string[] => {
@@ -602,6 +609,11 @@ export function buildCanvasEdges(
         onOffsetCommit: interaction?.onOffsetCommit,
         onOffsetReset: interaction?.onOffsetReset,
         onEndpointChange: interaction?.onEndpointChange,
+        // 拖拽启动回调（线体 / 线段手柄 / 端点手柄按下的统一入口）：组件从
+        // data 解构这两个回调（TemplateEdgeBase），漏写即按下静默无效——
+        // Issue #111 的回归根因（a9a1c836 重构漏接）
+        onTrunkDragStart: interaction?.onTrunkDragStart,
+        onEndpointDragStart: interaction?.onEndpointDragStart,
       },
       label: transitionEdgeLabel(transition),
       style: { stroke: colors.edge, strokeWidth: 1 },

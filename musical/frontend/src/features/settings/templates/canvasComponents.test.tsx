@@ -5,6 +5,7 @@ import { ListEditor, reorderValues } from "./ListEditor";
 import { StepNode } from "./StepNode";
 import { buildCanvasEdges, buildCanvasNodes } from "./canvasNodes";
 import { ensureEdgeSpecs, initialCanvasFromTemplate, type CanvasDraft } from "./canvasModel";
+import type { Pt, Vec } from "./edgeGeometry";
 import type { TemplateDraft } from "./model";
 import { saveTemplateLayout, loadTemplateLayout } from "../../../lib/storage/templateLayout";
 
@@ -154,12 +155,18 @@ describe("buildCanvasEdges", () => {
     expect(offsetEdges[0].data).toMatchObject({ offset: 120 });
   });
 
-  it("拖拽 / 复位回调注入连线 data（松手一次写回画布记录的通道）", () => {
+  it("拖拽 / 复位 / 拖拽启动回调注入连线 data（松手一次写回画布记录的通道，Issue #111）", () => {
     const onOffsetCommit = (edgeId: string, offset: number) => void [edgeId, offset];
     const onOffsetReset = (edgeId: string) => void edgeId;
-    const edges = buildCanvasEdges(draftWithTransitions([forward]), canvasOf(), colors, { onOffsetCommit, onOffsetReset });
+    const onTrunkDragStart = (edgeId: string, startClient: Pt, perp: Vec, startOffset: number) => void [edgeId, startClient, perp, startOffset];
+    const onEndpointDragStart = (edgeId: string, which: "source" | "target", startClient: Pt) => void [edgeId, which, startClient];
+    const edges = buildCanvasEdges(draftWithTransitions([forward]), canvasOf(), colors, { onOffsetCommit, onOffsetReset, onTrunkDragStart, onEndpointDragStart });
     expect((edges[0].data as { onOffsetCommit?: unknown }).onOffsetCommit).toBe(onOffsetCommit);
     expect((edges[0].data as { onOffsetReset?: unknown }).onOffsetReset).toBe(onOffsetReset);
+    // Issue #111 回归：这两个回调漏写进 data 时，线段手柄 / 端点手柄 / 线体
+    // 的按下全部静默无效（不报错、无监听、无状态更新）
+    expect((edges[0].data as { onTrunkDragStart?: unknown }).onTrunkDragStart).toBe(onTrunkDragStart);
+    expect((edges[0].data as { onEndpointDragStart?: unknown }).onEndpointDragStart).toBe(onEndpointDragStart);
   });
 
   it("目标节点不在画布上时其连线不渲染（终态节点显式删除、规则保留）", () => {
@@ -238,6 +245,28 @@ describe("上一帧引用复用（拖拽全屏重绘治理，Issue #95）", () =
     // 皮肤换色换新对象（描边颜色要刷新）
     const recolored = buildCanvasEdges(draft, canvas, { edge: "#123456", accent: "#0f0" }, undefined, first);
     expect(recolored[0]).not.toBe(first[0]);
+  });
+
+  it("拖拽预览变化必须换新边对象，未被拖的边保持引用稳定（Issue #111：拖动实时重绘的前提）", () => {
+    const first = buildCanvasEdges(draft, canvas, { edge: "#fff", accent: "#0f0" });
+    // 被拖边（t1::b）带上预览：换新对象，预览帧才能进重渲染
+    const preview = {
+      edgeId: "t1::b",
+      endpoint: { which: "source" as const, handleId: "out-bottom", pos: { x: 95, y: 140 } as Pt, normal: { x: 0, y: 1 } as Vec },
+    };
+    const dragging = buildCanvasEdges(draft, canvas, { edge: "#fff", accent: "#0f0" }, { edgeDragPreview: preview }, first);
+    expect(dragging[0]).not.toBe(first[0]);
+    expect((dragging[0].data as { dragPreview: unknown }).dragPreview).toBe(preview);
+    // 预览逐帧更新（指针移动）：再次换新对象，路径跟随指针
+    const moved = { ...preview, endpoint: { ...preview.endpoint, pos: { x: 95, y: 150 } } };
+    const draggingNext = buildCanvasEdges(draft, canvas, { edge: "#fff", accent: "#0f0" }, { edgeDragPreview: moved }, dragging);
+    expect(draggingNext[0]).not.toBe(dragging[0]);
+    // 松手清空预览：换新对象（提交值已经写进画布记录的 offset）
+    const released = buildCanvasEdges(draft, canvas, { edge: "#fff", accent: "#0f0" }, { edgeDragPreview: null }, draggingNext);
+    expect(released[0]).not.toBe(draggingNext[0]);
+    // 无预览的帧间构建：引用保持稳定（不产生额外重渲染）
+    const stable = buildCanvasEdges(draft, canvas, { edge: "#fff", accent: "#0f0" }, { edgeDragPreview: null }, first);
+    expect(stable[0]).toBe(first[0]);
   });
 
   it("ensureEdgeSpecs：加载时对无记录连线首次定形（渲染期不再逐帧推导）", () => {
