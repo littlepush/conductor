@@ -432,6 +432,40 @@ export const ComposerInput = forwardRef<ComposerInputHandle, ComposerInputProps>
       });
     };
 
+    /**
+     * 在光标处插入换行（Issue #103 根因修复，取代直接调用 insertTextAtCaret）：
+     * 优先走浏览器编辑管线 execCommand insertText——它经过 beforeinput/input
+     * 事件链，光标与浏览器内部编辑状态由浏览器自己维护。此前用 Range API
+     * 插入只改了 DOM，Chrome 内部编辑状态不知道这次插入：光标被拉回换行前
+     * （用户被迫按第二次），换行还会被随后的输入法组合当作可覆盖内容吞掉
+     * （真机取证：两个换行 "\n\n" 在组合开始瞬间变 "\nq"）；用 Backspace 等
+     * 原生操作让两边重新同步后一切正常。execCommand 虽标记废弃，但
+     * insertText 在 Chromium / WebKit / Gecko 均可用，且是 ProseMirror 等编辑
+     * 器在 contenteditable 上插文本的通行做法。不可用（返回 false 或未实现）
+     * 时回退 Range 插入并下一帧补设光标。
+     */
+    const insertNewlineAtCaret = (): boolean => {
+      const el = editorRef.current;
+      if (!el) {
+        return false;
+      }
+      try {
+        if (document.execCommand("insertText", false, "\n")) {
+          // execCommand 触发 input 事件会走 handleInput → sync，这里无需
+          // 再手动同步；光标由浏览器维护，无需补设
+          return true;
+        }
+      } catch {
+        // jsdom / 未实现 execCommand 的环境走 Range 回退
+      }
+      const node = insertTextAtCaret("\n");
+      if (node) {
+        settleCaretAfter(node);
+        return true;
+      }
+      return false;
+    };
+
     /** 手打的分词刚好整词命中清单时（敲下空格的瞬间）就地转为行内节点。 */
     const chipifyTokenBeforeCaret = () => {
       const el = editorRef.current;
@@ -498,9 +532,8 @@ export const ComposerInput = forwardRef<ComposerInputHandle, ComposerInputProps>
       // ⇧⏎ 换行（纯文本 "\n" 节点，pre-wrap 渲染）；⏎ 发送由父层路由处理
       if (isEnterKey && event.shiftKey && !inComposition) {
         event.preventDefault();
-        const node = insertTextAtCaret("\n");
-        if (node) {
-          settleCaretAfter(node);
+        if (!insertNewlineAtCaret()) {
+          return;
         }
         sync();
       } else if (isEnterKey && event.shiftKey) {
@@ -748,15 +781,12 @@ export const ComposerInput = forwardRef<ComposerInputHandle, ComposerInputProps>
           onCompositionEnd={() => {
             composing.current = false;
             chipifyTokenBeforeCaret();
-            // 组合期内按过 ⇧⏎ → 候选提交后补插换行（Issue #74）。
-            // 此刻正处 Chrome 组合后选区恢复窗口内，补插设置的光标同样会被
-            // 覆盖，与立即换行分支一样下一帧补设（Issue #103）
+            // 组合期内按过 ⇧⏎ → 候选提交后补插换行（Issue #74 / #103）。
+            // 同样走 execCommand 编辑管线插入，避免 Range 插入与浏览器内部
+            // 编辑状态脱节（光标被拉回 / 换行被后续组合吞掉）
             if (pendingNewline.current) {
               pendingNewline.current = false;
-              const node = insertTextAtCaret("\n");
-              if (node) {
-                settleCaretAfter(node);
-              }
+              insertNewlineAtCaret();
             }
             sync();
             emitSlashToken();

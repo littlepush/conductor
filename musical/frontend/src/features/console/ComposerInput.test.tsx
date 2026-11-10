@@ -138,6 +138,89 @@ describe("键盘路由", () => {
     expect(getText()).toBe("第一行\n");
   });
 
+  it("⇧⏎ 优先走浏览器编辑管线 execCommand 插入换行，光标由浏览器维护（Issue #103 根因修复）", () => {
+    // 回归背景：Range API 插入只改 DOM、不进浏览器编辑管线，Chrome 内部
+    // 编辑状态与 DOM 脱节——光标被拉回换行前（用户被迫按两次），换行还会
+    // 被随后的输入法组合当作可覆盖内容吞掉（真机取证 "\n\n" → "\nq"）。
+    // execCommand insertText 走 beforeinput/input 链，两边一致。jsdom 没有
+    // 实现该命令（现有用例均走 Range 回退），本用例 mock 浏览器侧行为：
+    // 记录调用并真实插入文本（真浏览器中由引擎完成插入与光标维护）
+    const doc = document as unknown as {
+      execCommand?: (cmd: string, ui: boolean, value?: string) => boolean;
+    };
+    const original = doc.execCommand;
+    const calls: unknown[][] = [];
+    doc.execCommand = (cmd, ui, value) => {
+      calls.push([cmd, ui, value]);
+      const sel = document.getSelection();
+      if (sel && sel.rangeCount > 0 && value !== undefined) {
+        const range = sel.getRangeAt(0);
+        const textNode = document.createTextNode(value);
+        range.deleteContents();
+        range.insertNode(textNode);
+        range.setStartAfter(textNode);
+        range.collapse(true);
+        sel.removeAllRanges();
+        sel.addRange(range);
+      }
+      return true;
+    };
+    try {
+      const { editor, getText } = setupTyped("你好");
+      const node = editor.firstChild as Text;
+      document.getSelection()?.collapse(node, node.data.length);
+      fireEvent.keyDown(editor, { key: "Enter", shiftKey: true });
+      expect(calls).toEqual([["insertText", false, "\n"]]);
+      expect(getText()).toBe("你好\n");
+    } finally {
+      if (original === undefined) {
+        delete doc.execCommand;
+      } else {
+        doc.execCommand = original;
+      }
+    }
+  });
+
+  it("组合期 ⇧⏎ 的补插同样走 execCommand 编辑管线（Issue #103）", () => {
+    const doc = document as unknown as {
+      execCommand?: (cmd: string, ui: boolean, value?: string) => boolean;
+    };
+    const original = doc.execCommand;
+    const calls: unknown[][] = [];
+    doc.execCommand = (cmd, ui, value) => {
+      calls.push([cmd, ui, value]);
+      const sel = document.getSelection();
+      if (sel && sel.rangeCount > 0 && value !== undefined) {
+        const range = sel.getRangeAt(0);
+        const textNode = document.createTextNode(value);
+        range.deleteContents();
+        range.insertNode(textNode);
+        range.setStartAfter(textNode);
+        range.collapse(true);
+        sel.removeAllRanges();
+        sel.addRange(range);
+      }
+      return true;
+    };
+    try {
+      const { editor, getText } = setupTyped("你好");
+      const node = editor.firstChild as Text;
+      document.getSelection()?.collapse(node, node.data.length);
+      fireEvent.compositionStart(editor);
+      fireEvent.keyDown(editor, { key: "Enter", shiftKey: true, isComposing: true });
+      expect(getText()).toBe("你好");
+      fireEvent.compositionEnd(editor);
+      expect(calls).toEqual([["insertText", false, "\n"]]);
+      expect(getText()).toBe("你好\n");
+    } finally {
+      if (original === undefined) {
+        delete doc.execCommand;
+      } else {
+        doc.execCommand = original;
+      }
+    }
+  });
+
   it("⇧⏎ 换行后下一帧补设光标：光标被外力拉回换行前时，补设把它放回换行之后（Issue #103）", () => {
     // 回归背景：输入法组合结束后的短窗口内，同步设置的光标会被 Chrome 的
     // 组合后选区恢复覆盖——换行符已插入但光标停在换行前，用户看到"没反应"
