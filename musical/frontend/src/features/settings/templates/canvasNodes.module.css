@@ -118,3 +118,53 @@
   cursor: grab;
   pointer-events: all;
 }
+
+/* 边框连接点（节点边上中间区域的小圆点）：hover 节点时显示；按下抓取
+   连在此处的线端（优先级在编辑器侧：选中线 > 最后连上的线），拖动换边。
+   与悬浮意图点（边框外 14px，拉新线）分区：意图点拉新线，连接点抓线端。 */
+.connectionPoint {
+  position: absolute;
+  width: 9px !important;
+  height: 9px !important;
+  border-radius: 50%;
+  background: var(--accent-soft);
+  border: 1px solid var(--accent);
+  opacity: 0;
+  transition: opacity 0.12s ease;
+  pointer-events: all;
+  z-index: 3;
+}
+
+.wrap:hover .connectionPoint,
+.wrap[data-selected] .connectionPoint,
+.connectionPoint:hover {
+  opacity: 1;
+}
+
+.connectionPoint[data-side="left"] {
+  left: 0;
+  top: 50%;
+  transform: translate(-50%, -50%);
+}
+
+.connectionPoint[data-side="right"] {
+  right: 0;
+  top: 50%;
+  transform: translate(50%, -50%);
+}
+
+.connectionPoint[data-side="top"] {
+  top: 0;
+  left: 50%;
+  transform: translate(-50%, -50%);
+}
+
+.connectionPoint[data-side="bottom"] {
+  bottom: 0;
+  left: 50%;
+  transform: translate(-50%, 50%);
+}
+
+.connectionPoint:hover {
+  box-shadow: 0 0 8px 0 color-mix(in srgb, var(--accent) 30%, transparent);
+}

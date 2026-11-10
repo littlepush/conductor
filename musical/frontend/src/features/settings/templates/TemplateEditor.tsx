@@ -242,6 +242,9 @@ function TemplateEditorBody({ server, routeName, source, metadata, fixture }: Te
     selectedTerminalRef.current = selectedTerminal;
   }, [selectedTerminal]);
   const [selectedEdgeId, setSelectedEdgeId] = useState<string | null>(null);
+  /** 端点拖拽中（连接点抓取）：被拖的边端与当前候选 handleId，实时驱动该边预览。 */
+  const [draggingEndpoint, setDraggingEndpoint] = useState<{ edgeId: string; which: "source" | "target"; handleId: string } | null>(null);
+  const handleEndpointChangeRef = useRef<((edgeId: string, which: "source" | "target", handleId: string) => void) | null>(null);
   const [tab, setTab] = useState<InspectorTab>(() => fixture?.tab ?? "basic");
   const [focusSection, setFocusSection] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
@@ -331,12 +334,77 @@ function TemplateEditorBody({ server, routeName, source, metadata, fixture }: Te
   // 被拖节点与相邻连线（拖拽全屏重绘治理，Issue #95）。ref 只作帧缓存读写
   // （同样的 deps 得到同样的结果，幂等），规则按「渲染期访问 ref」保守报警。
   /* eslint-disable react-hooks/refs */
+  /** 连接点抓取（按元素模型：选中线的端优先，否则最后连上的线的端）。
+   *  从草稿直接派生（不依赖渲染数组）。返回 null = 该连接点上没有可抓的线端。 */
+  const connectionPointTarget = useCallback((nodeId: string, side: "left" | "right" | "top" | "bottom") => {
+    const draft = draftRef.current;
+    const candidates: Array<{ edgeId: string; which: "source" | "target"; handleId: string }> = [];
+    const targetsOf = (to: ToSpec): string[] => {
+      if (to.kind === "end") return [END_NODE_ID];
+      if (to.kind === "failed") return [FAILED_NODE_ID];
+      return to.ids;
+    };
+    for (const transition of draft.transitions) {
+      for (const target of targetsOf(transition.to)) {
+        const key = edgeKey(transition.from, target, 0);
+        const spec = canvasDraft.edges[key];
+        if (!spec) continue;
+        if (transition.from === nodeId && spec.sourceHandle.endsWith(side)) {
+          candidates.push({ edgeId: edgeId(transition, target), which: "source", handleId: spec.sourceHandle });
+        }
+        if (target === nodeId && spec.targetHandle.endsWith(side)) {
+          candidates.push({ edgeId: edgeId(transition, target), which: "target", handleId: spec.targetHandle });
+        }
+      }
+    }
+    if (candidates.length === 0) return null;
+    const selected = candidates.find((c) => selectedEdgeId === c.edgeId);
+    return selected ?? candidates[candidates.length - 1];
+  }, [canvasDraft, selectedEdgeId]);
+
+  const onConnectionPointGrab = useCallback((nodeId: string, side: "left" | "right" | "top" | "bottom") => {
+    const target = connectionPointTarget(nodeId, side);
+    if (!target) return;
+    // 拖拽中端点：初始 handleId = 原值；随指针移动换到锚点节点最近边，松手落记录
+    setDraggingEndpoint({ edgeId: target.edgeId, which: target.which, handleId: target.handleId });
+    // 锚点节点 = 被拖端的另一端节点（从边 id 反解规则端归属）
+    const parsed = parseEdgeId(target.edgeId);
+    const transition = parsed ? draftRef.current.transitions.find((t) => t.id === parsed.transitionId) : undefined;
+    const anchorNode = target.which === "source" ? (transition?.from ?? nodeId) : (parsed?.target ?? nodeId);
+    const onMove = (moveEvent: PointerEvent) => {
+      const nodeEl = Array.from(document.querySelectorAll(".react-flow__node")).find((n) => n.getAttribute("data-id") === anchorNode);
+      if (!nodeEl) return;
+      const r = nodeEl.getBoundingClientRect();
+      const cx = r.x + r.width / 2, cy = r.y + r.height / 2;
+      const dx = moveEvent.clientX - cx, dy = moveEvent.clientY - cy;
+      const side = Math.abs(dx) >= Math.abs(dy) ? (dx >= 0 ? "right" : "left") : (dy >= 0 ? "bottom" : "top");
+      const handleId = `${target.which === "source" ? "out" : "in"}-${side}`;
+      setDraggingEndpoint((current) => (current ? { ...current, handleId } : current));
+    };
+    const onUp = () => {
+      window.removeEventListener("pointermove", onMove);
+      window.removeEventListener("pointerup", onUp);
+      setDraggingEndpoint((current) => {
+        if (current) handleEndpointChangeRef.current?.(current.edgeId, current.which, current.handleId);
+        return null;
+      });
+    };
+    window.addEventListener("pointermove", onMove);
+    window.addEventListener("pointerup", onUp);
+  }, [connectionPointTarget, handleEndpointChangeRef]);
+
+
   const prevNodesRef = useRef<Node[]>([]);
   const nodes = useMemo(() => {
-    const next = buildCanvasNodes(draft, canvasDraft, selectedStep, selectedTerminal, prevNodesRef.current);
+
+
+    const next = buildCanvasNodes(draft, canvasDraft, selectedStep, selectedTerminal, prevNodesRef.current, {
+      draggingEndpoint,
+      onConnectionPointGrab,
+    });
     prevNodesRef.current = next;
     return next;
-  }, [draft, canvasDraft, selectedStep, selectedTerminal]);
+  }, [draft, canvasDraft, selectedStep, selectedTerminal, draggingEndpoint, onConnectionPointGrab]);
 
   /** 线体拖拽提交（松手一次性调用）：主干偏移绝对值写回画布记录。拖拽过程
    *  中的路径计算只在连线组件的本地状态里进行，不逐帧写受控数组——逐帧重建
@@ -384,6 +452,10 @@ function TemplateEditorBody({ server, routeName, source, metadata, fixture }: Te
       return { ...current, edges: { ...current.edges, [key]: { ...spec, sourceHandle, targetHandle } } };
     });
   }, []);
+  useEffect(() => {
+    handleEndpointChangeRef.current = handleEndpointChange;
+  }, [handleEndpointChange]);
+
 
 
   // 两个拖拽回调是稳定的 useCallback（内部读 draftRef 只发生在拖拽事件里，
@@ -400,12 +472,16 @@ function TemplateEditorBody({ server, routeName, source, metadata, fixture }: Te
         onOffsetCommit: handleOffsetCommit,
         onOffsetReset: handleOffsetReset,
         onEndpointChange: handleEndpointChange,
+        endpointOverride: draggingEndpoint
+          ? { edgeId: draggingEndpoint.edgeId, which: draggingEndpoint.which, handleId: draggingEndpoint.handleId }
+          : null,
       },
       prevEdgesRef.current,
+      draggingEndpoint ? { edgeId: draggingEndpoint.edgeId, which: draggingEndpoint.which, handleId: draggingEndpoint.handleId } : null,
     );
     prevEdgesRef.current = next;
     return next;
-  }, [draft, canvasDraft, colors, selectedEdgeId, handleOffsetCommit, handleOffsetReset, handleEndpointChange]);
+  }, [draft, canvasDraft, colors, selectedEdgeId, handleOffsetCommit, handleOffsetReset, handleEndpointChange, draggingEndpoint]);
   /* eslint-enable react-hooks/refs */
 
   // ---- 变更应用（受控模式必须应用全部变更类型：select 变更丢弃会让 React Flow

@@ -32,12 +32,43 @@ import styles from "./canvasNodes.module.css";
 export interface StepNodeData extends Record<string, unknown> {
   step: StepDraft;
   entry: boolean;
+  /** 连接点抓取信息（每条连到该节点的边端）+ 抓取回调（编辑器注入）。 */
+  connectionPoints?: Array<{ side: "left" | "right" | "top" | "bottom"; edgeId: string; which: "source" | "target"; handleId: string }>;
+  onConnectionPointGrab?: (nodeId: string, side: "left" | "right" | "top" | "bottom") => void;
 }
 
 const STEP_DEFAULT_POSITION = { x: 56, y: 56 };
 const FAILED_DEFAULT_POSITION = { x: 56, y: 172 };
 
-function StepNodeWrapBase({ data, selected }: NodeProps<Node<StepNodeData>>) {
+
+/** 边框连接点（节点边上中间区域的小圆点）：hover 节点时显示；按下抓取
+ *  连在此处的线端（优先级在编辑器侧：选中线 > 最后连上的线），拖动换边。 */
+function ConnectionPointDots({ nodeId, points, onGrab }: { nodeId: string; points: NonNullable<StepNodeData["connectionPoints"]>; onGrab?: (nodeId: string, side: "left" | "right" | "top" | "bottom") => void }) {
+  if (points.length === 0) return null;
+  const sides = ["left", "right", "top", "bottom"] as const;
+  return (
+    <>
+      {sides.map((side) => {
+        const point = points.find((p) => p.side === side);
+        if (!point) return null;
+        return (
+          <div
+            key={side}
+            className={styles.connectionPoint}
+            data-side={side}
+            onPointerDown={(event) => {
+              if (event.button !== 0) return;
+              event.stopPropagation(); // 不冒泡给节点拖拽 / 画布平移
+              onGrab?.(nodeId, side);
+            }}
+          />
+        );
+      })}
+    </>
+  );
+}
+
+function StepNodeWrapBase({ id, data, selected }: NodeProps<Node<StepNodeData>>) {
   const { step, entry } = data;
   const target =
     step.type === "human"
@@ -74,6 +105,7 @@ function StepNodeWrapBase({ data, selected }: NodeProps<Node<StepNodeData>>) {
       <Handle id="out-right" type="source" position={Position.Right} className={`${styles.handle} ${styles.handleFloatRight}`} />
       <Handle id="out-top" type="source" position={Position.Top} className={`${styles.handle} ${styles.handleFloatTop}`} />
       <Handle id="out-bottom" type="source" position={Position.Bottom} className={`${styles.handle} ${styles.handleFloatBottom}`} />
+      <ConnectionPointDots nodeId={id} points={data.connectionPoints ?? []} onGrab={data.onConnectionPointGrab} />
     </div>
   );
 }
@@ -83,14 +115,17 @@ export const StepNodeWrap = memo(StepNodeWrapBase);
 
 export interface TerminalNodeData extends Record<string, unknown> {
   kind: "end" | "failed";
+  connectionPoints?: Array<{ side: "left" | "right" | "top" | "bottom"; edgeId: string; which: "source" | "target"; handleId: string }>;
+  onConnectionPointGrab?: (nodeId: string, side: "left" | "right" | "top" | "bottom") => void;
 }
 
 /** 终态节点：✓ END（成功收尾，to null）/ ✕ FAILED（失败终止，to failed）。
  *  胶囊形（大圆角）四边中心全部为入口（只进不出）。入口连接点悬浮在边框外
  *  （与步骤节点的拖线入口同一视觉），落线就近吸附。 */
-function TerminalNodeBase({ data, selected }: NodeProps<Node<TerminalNodeData>>) {
+function TerminalNodeBase({ id, data, selected }: NodeProps<Node<TerminalNodeData>>) {
   return (
     <div className={styles.wrap} data-selected={selected || undefined}>
+      <ConnectionPointDots nodeId={id} points={data.connectionPoints ?? []} onGrab={data.onConnectionPointGrab} />
       <Handle id="in-left" type="target" position={Position.Left} className={`${styles.handle} ${styles.handleFloatLeft}`} />
       <Handle id="in-top" type="target" position={Position.Top} className={`${styles.handle} ${styles.handleFloatTop}`} />
       <Handle id="in-bottom" type="target" position={Position.Bottom} className={`${styles.handle} ${styles.handleFloatBottom}`} />
@@ -157,6 +192,52 @@ function sideOf(handleId: string): "left" | "right" | "top" | "bottom" {
   return "bottom";
 }
 
+
+/** 节点四边连接点的抓取信息：每条连到该节点的边端（side → 边 id / 端归属 /
+ *  当前 handleId）。供连接点组件按下时按优先级抓取（选中线 > 最后连上的线）。 */
+function buildConnectionPoints(
+  draft: TemplateDraft,
+  canvas: CanvasDraft,
+  nodeId: string,
+  interaction?: ConnectionPointInteraction,
+): Array<{ side: "left" | "right" | "top" | "bottom"; edgeId: string; which: "source" | "target"; handleId: string }> {
+  const points: Array<{ side: "left" | "right" | "top" | "bottom"; edgeId: string; which: "source" | "target"; handleId: string }> = [];
+  const pairs: Array<{ transition: TransitionDraft; target: string }> = [];
+  const targetsOf = (to: ToSpec): string[] => {
+    if (to.kind === "end") return [END_NODE_ID];
+    if (to.kind === "failed") return [FAILED_NODE_ID];
+    return to.ids;
+  };
+  for (const transition of draft.transitions) {
+    for (const target of targetsOf(transition.to)) pairs.push({ transition, target });
+  }
+  const pairCount = new Map<string, number>();
+  const pairIndex = new Map<string, number>();
+  const pairKey = (source: string, target: string) => `${source}->${target}`;
+  for (const pair of pairs) pairCount.set(pairKey(pair.transition.from, pair.target), (pairCount.get(pairKey(pair.transition.from, pair.target)) ?? 0) + 1);
+  for (const pair of pairs) {
+    if (!Object.prototype.hasOwnProperty.call(canvas.nodes, pair.transition.from)) continue;
+    if (!Object.prototype.hasOwnProperty.call(canvas.nodes, pair.target)) continue;
+    const index = pairIndex.get(pairKey(pair.transition.from, pair.target)) ?? 0;
+    pairIndex.set(pairKey(pair.transition.from, pair.target), index + 1);
+    const specKey = edgeKey(pair.transition.from, pair.target, index);
+    const spec = canvas.edges[specKey];
+    if (!spec) continue;
+    if (pair.transition.from === nodeId) {
+      const side = sideOf(spec.sourceHandle);
+      points.push({ side, edgeId: edgeId(pair.transition, pair.target), which: "source", handleId: spec.sourceHandle });
+    }
+    if (pair.target === nodeId) {
+      const side = sideOf(spec.targetHandle);
+      points.push({ side, edgeId: edgeId(pair.transition, pair.target), which: "target", handleId: spec.targetHandle });
+    }
+  }
+  void interaction;
+  return points;
+}
+
+/** 连接点 id → 所在边（已有 sideOf 的别名语义）。 */
+
 function TemplateEdgeBase({
   id,
   source,
@@ -177,7 +258,6 @@ function TemplateEdgeBase({
   const reactFlow = useReactFlow();
   const sourceNode = useInternalNode(source);
   const targetNode = useInternalNode(target);
-  const [hovered, setHovered] = useState(false);
   /** 拖拽中的本地偏移（不写父级状态；松手经 onOffsetCommit 一次性提交）。 */
   const [dragOffset, setDragOffset] = useState<number | null>(null);
   const dragOffsetRef = useRef<number | null>(null);
@@ -272,8 +352,10 @@ function TemplateEdgeBase({
     onOffsetReset?.(id);
   }, [id, onOffsetReset]);
 
-  // 拖拽手柄：hover / 选中连线时出现；每个可拖段一根（横段横条、竖段竖条）
-  const showGrips = hovered || selected;
+  // 拖拽手柄：选中连线后出现（交互口径：先选中，后拖拽；选中线抬升到节点
+  // 层之上，手柄必然可点）。hover 态不再显示——未选中的连线层低于节点层，
+  // 手柄会被节点 / 徽章遮挡，点不中的问题源于此。
+  const showGrips = selected;
   return (
     <>
       <BaseEdge
@@ -297,8 +379,6 @@ function TemplateEdgeBase({
         stroke="transparent"
         strokeWidth={16}
         style={CURSOR_GRAB}
-        onPointerEnter={() => setHovered(true)}
-        onPointerLeave={() => setHovered(false)}
         onPointerDown={beginDrag}
         onDoubleClick={resetOffset}
       />
@@ -379,8 +459,17 @@ export interface EdgeInteraction {
   onOffsetReset?: (edgeId: string) => void;
   /** 端点换边提交（松手一次性写回画布记录的连接点 id）。 */
   onEndpointChange?: (edgeId: string, which: "source" | "target", handleId: string) => void;
+  /** 端点拖拽预览：被拖边端用候选 handleId 覆盖渲染（仅影响本帧）。 */
+  endpointOverride?: EndpointOverride | null;
   /** 选中连线集合（选中态显式受控，权威在编辑器状态）。 */
   selectedEdgeId?: string | null;
+}
+
+/** 端点拖拽预览（编辑器级状态）：被拖边端用候选 handleId 覆盖渲染。 */
+export interface EndpointOverride {
+  edgeId: string;
+  which: "source" | "target";
+  handleId: string;
 }
 
 /**
@@ -392,12 +481,21 @@ export interface EdgeInteraction {
  * React Flow 的 store 同步（edgeLookup / nodeLookup 按 id 重建）对未变节点
  * 不产生新引用，未受影响的组件整帧跳过重渲染（拖拽全屏重绘治理，Issue #95）。
  */
+/** 连接点抓取回调（编辑器注入节点数据）：按下边框连接点时定位被拖的线端。 */
+export interface ConnectionPointInteraction {
+  /** 拖拽中的端点（该边端用候选 handleId 实时渲染）。 */
+  draggingEndpoint: { edgeId: string; which: "source" | "target"; handleId: string } | null;
+  /** 按下连接点：按优先级抓取线端（选中线 > 最后连上的线）。 */
+  onConnectionPointGrab: (nodeId: string, side: "left" | "right" | "top" | "bottom") => void;
+}
+
 export function buildCanvasNodes(
   draft: TemplateDraft,
   canvas: CanvasDraft,
   selectedStep: string | null = null,
   selectedTerminal: string | null = null,
   previous: Node[] = [],
+  interaction?: ConnectionPointInteraction,
 ): Node[] {
   const prevById = new Map(previous.map((node) => [node.id, node]));
   const sameStepNode = (next: Node, prev: Node | undefined): Node => {
@@ -430,7 +528,7 @@ export function buildCanvasNodes(
         // 既有连接点测量（parseHandles），不重测就不出现连线卸载空帧（Issue #98）
         measured: { width: STEP_NODE_WIDTH, height: STEP_NODE_HEIGHT },
         selected: step.id === selectedStep,
-        data: { step, entry: step.id === draft.entry },
+        data: { step, entry: step.id === draft.entry, connectionPoints: buildConnectionPoints(draft, canvas, step.id), onConnectionPointGrab: interaction?.onConnectionPointGrab },
       },
       prevById.get(step.id),
     ),
@@ -446,7 +544,7 @@ export function buildCanvasNodes(
           height: TERMINAL_SIZES[END_NODE_ID].height,
           measured: { width: TERMINAL_SIZES[END_NODE_ID].width, height: TERMINAL_SIZES[END_NODE_ID].height },
           selected: selectedTerminal === END_NODE_ID,
-          data: { kind: "end" },
+          data: { kind: "end", connectionPoints: buildConnectionPoints(draft, canvas, END_NODE_ID), onConnectionPointGrab: interaction?.onConnectionPointGrab },
           deletable: true,
           selectable: true,
         },
@@ -465,7 +563,7 @@ export function buildCanvasNodes(
           height: TERMINAL_SIZES[FAILED_NODE_ID].height,
           measured: { width: TERMINAL_SIZES[FAILED_NODE_ID].width, height: TERMINAL_SIZES[FAILED_NODE_ID].height },
           selected: selectedTerminal === FAILED_NODE_ID,
-          data: { kind: "failed" },
+  data: { kind: "failed", connectionPoints: buildConnectionPoints(draft, canvas, FAILED_NODE_ID), onConnectionPointGrab: interaction?.onConnectionPointGrab },
           deletable: true,
           selectable: true,
         },
@@ -490,6 +588,7 @@ export function buildCanvasEdges(
   colors: CanvasEdgeColors,
   interaction?: EdgeInteraction,
   previous: Edge[] = [],
+  endpointOverride?: { edgeId: string; which: "source" | "target"; handleId: string } | null,
 ): Edge[] {
   const edges: Edge[] = [];
   const prevEdgeById = new Map(previous.map((edge) => [edge.id, edge]));
@@ -534,8 +633,13 @@ export function buildCanvasEdges(
     const index = pairIndex.get(key) ?? 0;
     pairIndex.set(key, index + 1);
     const specKey = edgeKey(transition.from, target, index);
-    const spec: CanvasEdgeSpec = canvas.edges[specKey] ?? deriveEdgeSpec(canvas.nodes, transition.from, target);
     const id = edgeId(transition, target);
+    const override = endpointOverride?.edgeId === id ? endpointOverride : null;
+    const specRaw: CanvasEdgeSpec = canvas.edges[specKey] ?? deriveEdgeSpec(canvas.nodes, transition.from, target);
+    // 端点拖拽预览：被拖的边端用候选 handleId 覆盖（仅影响本帧渲染）
+    const spec: CanvasEdgeSpec = override
+      ? { ...specRaw, [override.which === "source" ? "sourceHandle" : "targetHandle"]: override.handleId }
+      : specRaw;
     const next: Edge = {
       id,
       source: transition.from,
