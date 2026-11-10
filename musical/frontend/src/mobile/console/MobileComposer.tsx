@@ -119,8 +119,14 @@ export function MobileComposer({
   // 作用域限定真正的空白草稿页签（Issue #72 根因 A：已存在会话页在加载窗口期
   // session 也是 null，但 draftKey 是该 sid，不能在那时被全局记忆污染）；
   // 五框全空才回填、不覆盖手选；fixture 注入态不触发；失效值由
-  // sanitizeLastSelected 对照当前服务商 / 模板清单清成 null
+  // sanitizeLastSelected 对照当前服务商 / 模板清单清成 null。
+  // 回填一次性开关（Issue #114，与 web Composer 同批）：同一挂载期内每个
+  // server/draftKey 只回填一次——否则记忆只剩 template 非空时，用户把 template
+  // 选回 none 会让草稿回到五框全空、门槛重新满足、记忆被写回，none 永远选不上。
+  // 会话创建成功后草稿清空并跳转，下次进空白页是新的挂载，开关复位。
   const blankBackfill = shouldBackfillLastSelected(draftKey, draft);
+  const backfilledOnceRef = useRef<Set<string>>(new Set());
+  const backfillGate = `${server.id}/${draftKey}`;
   const lastSelectedQuery = useQuery({
     queryKey: queryKeys.lastSelected(server.id),
     queryFn: () => getLastSelected(server),
@@ -132,6 +138,9 @@ export function MobileComposer({
     if (!blankBackfill) {
       return;
     }
+    if (backfilledOnceRef.current.has(backfillGate)) {
+      return;
+    }
     const memory = lastSelectedQuery.data;
     // 等 metadata 与模板清单都就位再校验回填：缺一侧会把另一侧的合法值
     // 误判成失效，回填一半后门槛关闭、剩下的值再也补不回来
@@ -139,11 +148,14 @@ export function MobileComposer({
       return;
     }
     const sanitized = sanitizeLastSelected(memory, providers, templatesQuery.data.items);
+    // 记忆读完即置位（含全空记忆）：本挂载期内不再自动回填
+    backfilledOnceRef.current.add(backfillGate);
     if (Object.values(sanitized).some((value) => value !== null)) {
       updateDraft(draftKey, sanitized);
     }
   }, [
     blankBackfill,
+    backfillGate,
     lastSelectedQuery.data,
     metadata,
     templatesQuery.data,

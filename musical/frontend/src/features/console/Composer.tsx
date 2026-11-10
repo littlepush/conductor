@@ -274,7 +274,15 @@ const fixtureTemplates = fx.kind === "on" ? (Array.isArray(fx.data.templates) ? 
   // G6 的全空门槛被关死、会话自己的最近 turn 不再回填）。门槛与 G6 同口径
   // （五框全空才回填，不覆盖手选）；fixture 注入态不触发（保持测试数据确定性）。
   // 记忆里的失效值（模板被删、服务商清单变化）由 sanitizeLastSelected 清成 null。
+  // 回填一次性开关（Issue #114）：同一挂载期内每个 server/draftKey 只回填一次。
+  // 没有它，用户把 template 清成 none 后草稿回到五框全空、门槛重新满足、effect
+  // 重跑，把记忆里的模板写回去——none 永远选不上（记忆只剩 template 非空时必现，
+  // provider 可随模板缺省，见 Issue #114 现场分析）。开关按挂载期生效：会话创建
+  // 成功会 clearDraft(blank) 并用创建参数刷新记忆缓存（下方 onSuccess），下次进
+  // 空白页是新的挂载，开关复位，仍能恢复最新记忆，2026-11-07 功能不受影响。
   const blankBackfill = shouldBackfillLastSelected(draftKey, draft);
+  const backfilledOnceRef = useRef<Set<string>>(new Set());
+  const backfillGate = `${server.id}/${draftKey}`;
   const lastSelectedQuery = useQuery({
     queryKey: queryKeys.lastSelected(server.id),
     queryFn: () => getLastSelected(server),
@@ -286,6 +294,9 @@ const fixtureTemplates = fx.kind === "on" ? (Array.isArray(fx.data.templates) ? 
     if (!blankBackfill) {
       return;
     }
+    if (backfilledOnceRef.current.has(backfillGate)) {
+      return;
+    }
     const memory = lastSelectedQuery.data;
     // 等 metadata 与模板清单都就位再校验回填：缺一侧会把另一侧的合法值
     // 误判成失效，回填一半后门槛关闭、剩下的值再也补不回来
@@ -293,11 +304,15 @@ const fixtureTemplates = fx.kind === "on" ? (Array.isArray(fx.data.templates) ? 
       return;
     }
     const sanitized = sanitizeLastSelected(memory, providers, templatesQuery.data.items);
+    // 记忆读完即置位（含全空记忆）：本挂载期内不再自动回填，用户此后的
+    // 清空 / 改选都由用户自己负责
+    backfilledOnceRef.current.add(backfillGate);
     if (Object.values(sanitized).some((value) => value !== null)) {
       updateDraft(draftKey, sanitized);
     }
   }, [
     blankBackfill,
+    backfillGate,
     lastSelectedQuery.data,
     metadata,
     templatesQuery.data,
