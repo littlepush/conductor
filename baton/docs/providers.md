@@ -335,8 +335,12 @@ cs_01m6pd39 会话实测），没有这条结算显示端会永远显示"进行�
   或建 `name=="zcode-api-key"` 的项目 key（usageScene=1=CODING_PLAN）→
   POST access_tokens 换出项目令牌供给后端。令牌与机构 / 项目定位都只缓存在
   进程内（提前 120~180 秒刷新）；access_tokens 返回 404 时丢弃定位重建重走。
+  瞬时失败自动重试（Issue #112）：网络类失败（连接异常 / 超时 / 5xx / 429）
+  退避 1.5 秒后整条换取链重走一次（只此一次，自首次尝试起计时、超过 30 秒
+  预算不再重试——会话建立回调的等待方有自己的超时）；应答形态问题与本地
+  条件缺失（无登录态等）重试也不会变，如实失败。
   origin：bigmodel 用环境变量 BIGMODEL_API_BASE_URL 或 https://bigmodel.cn，
-  zai 用 https://api.zai。HTTP 用标准库 urllib（同步），超时 20 秒；
+  zai 用 https://api.z.ai。HTTP 用标准库 urllib（同步），超时 20 秒；
   令牌 / key 只活在进程内存与请求头里，不写日志。
 
 ### 已知边界（首期不做 / 做不到）

@@ -3,7 +3,8 @@
 HTTP 全部 mock 在 urllib.request.urlopen 上（不发起真实网络请求）。钉住的
 行为：换取成功路径、进程内缓存命中不重复请求、过期后重新换取、
 getCustomerInfo 失败返回 None、access_tokens 404 后重建机构 / 项目定位、
-OAuth token 新鲜度判定的保守语义。
+OAuth token 新鲜度判定的保守语义、瞬时网络失败（连接异常 / 5xx / 429）
+退避后整体重试一次且其余失败不重试（Issue #112）。
 """
 
 import base64
@@ -22,6 +23,12 @@ from baton.providers.zcode import project_token as pt
 def _clean_caches() -> None:
     """每个用例清空令牌缓存与定位缓存，避免用例间串结果。"""
     pt.clear_token_cache()
+
+
+@pytest.fixture(autouse=True)
+def _no_retry_sleep(monkeypatch: pytest.MonkeyPatch) -> None:
+    """重试退避清零：用例不真实等待（需要观察退避的用例自行覆盖）。"""
+    monkeypatch.setattr(pt, "_TRANSIENT_RETRY_BACKOFF_SECONDS", 0.0)
 
 
 @pytest.fixture(autouse=True)
@@ -70,6 +77,8 @@ class FakeHttp:
         fail_customer_info: bool = False,
         not_found_once: bool = False,
         key_id_field: str = "apiKeyId",
+        access_token_failures: list[object] | None = None,
+        bad_expiry_shape: bool = False,
     ) -> None:
         self.organization_id = organization_id
         self.project_id = project_id
@@ -79,6 +88,11 @@ class FakeHttp:
         self.key_id_field = key_id_field
         # True 时 access_tokens 第一次应答 404（定位过期场景）
         self.not_found_once = not_found_once
+        # access_tokens 的按次失败注入：int 视为 HTTP 状态码（HTTPError），
+        # 其余视为网络异常（URLError）；注入耗尽后正常应答（Issue #112 重试用例）
+        self.access_token_failures = list(access_token_failures or [])
+        # True 时 access_tokens 应答缺过期信息（形态不认识，不重试的场景）
+        self.bad_expiry_shape = bad_expiry_shape
         self._access_token_calls = 0
         self.customer_info_calls = 0
         self.requests: list[tuple[str, str]] = []
@@ -119,6 +133,13 @@ class FakeHttp:
             self._access_token_calls += 1
             if self.not_found_once and self._access_token_calls == 1:
                 raise urllib.error.HTTPError(url, 404, "not found", hdrs=None, fp=None)
+            if self.access_token_failures:
+                failure = self.access_token_failures.pop(0)
+                if isinstance(failure, int):
+                    raise urllib.error.HTTPError(url, failure, "error", hdrs=None, fp=None)
+                raise urllib.error.URLError("connection refused")
+            if self.bad_expiry_shape:
+                return _Response({"data": {"accessToken": self.token}})
             return _Response(
                 {
                     "data": {
@@ -164,17 +185,99 @@ def test_mint_refreshes_after_expiry(tmp_path: Path, monkeypatch: pytest.MonkeyP
     assert http.access_token_calls == 2
 
 
-def test_mint_returns_none_when_customer_info_fails(
+def test_mint_customer_info_500_is_transient_and_retried(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
 ) -> None:
-    """getCustomerInfo 失败 → 换取返回 None，不抛异常；失败点写 INFO 日志。"""
+    """getCustomerInfo 持续 5xx → 属瞬时失败：退避后整体重试一次，仍失败才返回 None。"""
     home = make_home(tmp_path)
     http = FakeHttp(fail_customer_info=True)
     monkeypatch.setattr(pt.urllib.request, "urlopen", http)
 
     with caplog.at_level(logging.INFO, logger="baton.zcode.project_token"):
         assert pt.mint_project_token(home, "bigmodel") is None
-    assert any("机构 / 项目定位失败" in message for message in caplog.messages)
+    assert http.customer_info_calls == 2
+    assert any("瞬时失败" in message for message in caplog.messages)
+    assert any("退避" in message for message in caplog.messages)
+
+
+def test_mint_transient_network_error_retried_then_succeeds(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """access_tokens 连接异常 → 整体重试一次后换取成功；定位缓存跨重试复用。"""
+    home = make_home(tmp_path)
+    http = FakeHttp(access_token_failures=["net"])
+    monkeypatch.setattr(pt.urllib.request, "urlopen", http)
+
+    assert pt.mint_project_token(home, "bigmodel") == "proj-token"
+    assert http.access_token_calls == 2
+    # 第一次尝试已完成定位（进缓存），重试不再重新定位
+    assert http.customer_info_calls == 1
+
+
+@pytest.mark.parametrize("status_code", [429, 500, 503])
+def test_mint_transient_status_retried_then_succeeds(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, status_code: int
+) -> None:
+    """access_tokens 429 / 5xx 属瞬时失败：重试一次后成功。"""
+    home = make_home(tmp_path)
+    http = FakeHttp(access_token_failures=[status_code])
+    monkeypatch.setattr(pt.urllib.request, "urlopen", http)
+
+    assert pt.mint_project_token(home, "bigmodel") == "proj-token"
+    assert http.access_token_calls == 2
+
+
+def test_mint_transient_backoff_applied_once(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """重试前按配置退避一次（不发起多余尝试）。"""
+    home = make_home(tmp_path)
+    http = FakeHttp(access_token_failures=["net"])
+    monkeypatch.setattr(pt.urllib.request, "urlopen", http)
+    sleeps: list[float] = []
+    monkeypatch.setattr(pt.time, "sleep", lambda seconds: sleeps.append(seconds))
+
+    assert pt.mint_project_token(home, "bigmodel") == "proj-token"
+    assert sleeps == [pt._TRANSIENT_RETRY_BACKOFF_SECONDS]
+
+
+def test_mint_permanent_4xx_not_retried(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
+    """access_tokens 4xx（非 404）不是瞬时失败：不重试，直接 None。"""
+    home = make_home(tmp_path)
+    http = FakeHttp(access_token_failures=[400, 400])
+    monkeypatch.setattr(pt.urllib.request, "urlopen", http)
+
+    with caplog.at_level(logging.INFO, logger="baton.zcode.project_token"):
+        assert pt.mint_project_token(home, "bigmodel") is None
+    assert http.access_token_calls == 1
+    assert not any("退避" in message for message in caplog.messages)
+
+
+def test_mint_shape_failure_not_retried(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """应答缺过期信息（形态不认识）不是瞬时失败：不重试，直接 None。"""
+    home = make_home(tmp_path)
+    http = FakeHttp(bad_expiry_shape=True)
+    monkeypatch.setattr(pt.urllib.request, "urlopen", http)
+
+    assert pt.mint_project_token(home, "bigmodel") is None
+    assert http.access_token_calls == 1
+
+
+def test_mint_no_retry_when_budget_exhausted(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
+    """已耗时间超过重试预算 → 不再重试，如实失败。"""
+    home = make_home(tmp_path)
+    http = FakeHttp(access_token_failures=["net"])
+    monkeypatch.setattr(pt.urllib.request, "urlopen", http)
+    monkeypatch.setattr(pt, "_TRANSIENT_RETRY_BUDGET_SECONDS", 0.0)
+
+    with caplog.at_level(logging.INFO, logger="baton.zcode.project_token"):
+        assert pt.mint_project_token(home, "bigmodel") is None
+    assert http.access_token_calls == 1
+    assert any("超过重试预算" in message for message in caplog.messages)
 
 
 def test_mint_rebuilds_location_after_404(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:

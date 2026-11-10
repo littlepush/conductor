@@ -22,6 +22,13 @@ API key——磁盘上并不现成存着，而是现场换取的。逆向 zcode.
 (origin, family)；expiresAt 取 min(expiresAt*1000, now+expiresIn*1000)，提前
 刷新点 = expiresAt - 120 秒 - 再随机 0~60 秒（错开多台机器同一时刻刷新）。
 
+瞬时失败重试（Issue #112）：换取链走的是 HTTPS 网络请求，账号服务偶发抖动
+（连接失败 / 超时 / 5xx / 429）曾把整条换取链打断，会话建立失败后模板整体
+作废。这类失败秒级退避后重试一次即可恢复，所以换取请求按失败类别标记：
+只有网络类瞬时失败（_TRANSIENT）才整体重走一次，应答形态问题与本地条件缺失
+（重试也不会变）如实失败；重试还有总时长预算——会话建立回调的等待方有超时，
+拖久了重试也没有意义。
+
 敏感红线：access token / API key / 项目令牌只活在进程内存与 HTTPS 请求头里，
 不写日志、不进异常信息；机构 / 项目定位缓存同样只在进程内，不写任何文件。
 """
@@ -57,12 +64,24 @@ _USAGE_SCENE_CODING_PLAN = 1
 _ORIGIN_BIGMODEL_DEFAULT = "https://bigmodel.cn"
 _ORIGIN_ZAI = "https://api.z.ai"
 
+# 瞬时失败重试：只重试一次，退避固定 1.5 秒；自第一次尝试起计时，已耗时间
+# 超过预算就不再重试（等待这个同步回调的后端有自己的超时，拖久了重试无效）
+_TRANSIENT_RETRY_BACKOFF_SECONDS = 1.5
+_TRANSIENT_RETRY_BUDGET_SECONDS = 30.0
+
 
 class _NotFound:
     """access_tokens 应答 404 的哨兵：机构 / 项目定位过期，需要重建。"""
 
 
 _NOT_FOUND = _NotFound()
+
+
+class _Transient:
+    """网络类瞬时失败的哨兵：连接失败 / 超时 / 5xx / 429，退避后重试一次值得。"""
+
+
+_TRANSIENT = _Transient()
 
 
 @dataclass
@@ -129,8 +148,36 @@ def oauth_token_fresh(home: Path, family: str) -> bool:
 def mint_project_token(home: Path, family: str) -> str | None:
     """OAuth 登录态 → 项目令牌；任何一步失败返回 None，不抛异常。
 
-    缓存命中且未到提前刷新点直接返回缓存令牌；换取成功后写缓存。机构 / 项目
-    定位在 access_tokens 一步 404 时丢弃重建、整条链重走一次。
+    网络类瞬时失败（_TRANSIENT）退避后整体重走一次，只此一次；自第一次尝试
+    起计时，已耗时间超过预算就如实失败。缓存命中且未到提前刷新点直接返回
+    缓存令牌；换取成功后写缓存。
+    """
+    started = time.monotonic()
+    result = _mint_once(home, family)
+    if not isinstance(result, _Transient):
+        return result
+    elapsed = time.monotonic() - started
+    if elapsed >= _TRANSIENT_RETRY_BUDGET_SECONDS:
+        logger.info(
+            "项目令牌换取失败：瞬时网络失败且已耗 %.0f 秒，超过重试预算 %.0f 秒，不再重试",
+            elapsed,
+            _TRANSIENT_RETRY_BUDGET_SECONDS,
+        )
+        return None
+    logger.info(
+        "项目令牌换取：瞬时网络失败，退避 %.1f 秒后整体重试一次",
+        _TRANSIENT_RETRY_BACKOFF_SECONDS,
+    )
+    time.sleep(_TRANSIENT_RETRY_BACKOFF_SECONDS)
+    result = _mint_once(home, family)
+    return None if isinstance(result, _Transient) else result
+
+
+def _mint_once(home: Path, family: str) -> str | None | _Transient:
+    """单轮换取：成功返回令牌；重试也不会变的失败返回 None；瞬时网络失败返回 _TRANSIENT。
+
+    机构 / 项目定位在 access_tokens 一步 404 时丢弃重建、整条链重走一次
+    （这一层仍是原有语义，与瞬时重试相互独立）。
     """
     origin = origin_for_family(family)
     if origin is None:
@@ -159,6 +206,13 @@ def mint_project_token(home: Path, family: str) -> str | None:
             location = _location_cache.get(cache_key)
         if location is None:
             location = _locate_organization_project(origin, oauth_token)
+            if location is _TRANSIENT:
+                logger.info(
+                    "项目令牌换取失败：机构 / 项目定位请求瞬时失败（family=%s，第 %d 次尝试）",
+                    family,
+                    _attempt + 1,
+                )
+                return _TRANSIENT
             if location is None:
                 logger.info(
                     "项目令牌换取失败：机构 / 项目定位失败（family=%s，第 %d 次尝试）",
@@ -171,6 +225,14 @@ def mint_project_token(home: Path, family: str) -> str | None:
         org_id, project_id = location
 
         key_id = _ensure_api_key(origin, oauth_token, org_id, project_id)
+        if key_id is _TRANSIENT:
+            logger.info(
+                "项目令牌换取失败：确保 API key 请求瞬时失败（family=%s，org=%s，project=%s）",
+                family,
+                org_id,
+                project_id,
+            )
+            return _TRANSIENT
         if key_id is None:
             logger.info(
                 "项目令牌换取失败：确保 API key 失败（family=%s，org=%s，project=%s）",
@@ -185,6 +247,14 @@ def mint_project_token(home: Path, family: str) -> str | None:
             with _cache_lock:
                 _location_cache.pop(cache_key, None)
             continue
+        if result is _TRANSIENT:
+            logger.info(
+                "项目令牌换取失败：换取访问令牌的请求瞬时失败（family=%s，org=%s，project=%s）",
+                family,
+                org_id,
+                project_id,
+            )
+            return _TRANSIENT
         if result is None:
             logger.info(
                 "项目令牌换取失败：换取访问令牌的请求未成功（family=%s，org=%s，project=%s）",
@@ -204,8 +274,19 @@ def mint_project_token(home: Path, family: str) -> str | None:
 # ---- HTTP 基础 ----
 
 
-def _http_json(method: str, url: str, oauth_token: str, body: dict | None = None) -> dict | None:
-    """发一个带 Bearer 头的 JSON 请求并解析应答；任何失败返回 None。"""
+def _is_transient_status(code: int) -> bool:
+    """HTTP 状态码是否属于瞬时失败：429（限流）与 5xx（服务端故障）。"""
+    return code == 429 or 500 <= code <= 599
+
+
+def _http_json(
+    method: str, url: str, oauth_token: str, body: dict | None = None
+) -> dict | None | _Transient:
+    """发一个带 Bearer 头的 JSON 请求并解析应答。
+
+    网络类瞬时失败（连接失败 / 超时 / 5xx / 429）返回 _TRANSIENT 哨兵；
+    其余失败（4xx、应答不是 JSON、应答不是对象）返回 None。
+    """
     data = json.dumps(body).encode("utf-8") if body is not None else None
     request = urllib.request.Request(
         url,
@@ -220,8 +301,11 @@ def _http_json(method: str, url: str, oauth_token: str, body: dict | None = None
     try:
         with urllib.request.urlopen(request, timeout=_TIMEOUT_SECONDS) as response:
             raw = response.read()
+    except urllib.error.HTTPError as exc:
+        # HTTPError 是 URLError 的子类，必须先于 URLError 捕获才能按状态码分类
+        return _TRANSIENT if _is_transient_status(exc.code) else None
     except (OSError, TimeoutError, urllib.error.URLError):
-        return None
+        return _TRANSIENT
     try:
         parsed = json.loads(raw.decode("utf-8"))
     except (UnicodeDecodeError, ValueError):
@@ -232,12 +316,14 @@ def _http_json(method: str, url: str, oauth_token: str, body: dict | None = None
 # ---- 换取链各步 ----
 
 
-def _locate_organization_project(origin: str, oauth_token: str) -> tuple[str, str] | None:
+def _locate_organization_project(
+    origin: str, oauth_token: str
+) -> tuple[str, str] | None | _Transient:
     """getCustomerInfo → (organizationId, projectId)；机构 / 项目各优先选名字
     含「默认机构」「默认项目」的，否则取第一个。"""
     parsed = _http_json("GET", f"{origin}/api/biz/customer/getCustomerInfo", oauth_token)
-    if parsed is None:
-        return None
+    if parsed is None or isinstance(parsed, _Transient):
+        return parsed
     data = parsed.get("data")
     organizations = data.get("organizations") if isinstance(data, dict) else None
     if not isinstance(organizations, list) or not organizations:
@@ -271,10 +357,16 @@ def _prefer_named(items: list, name_key: str, keyword: str) -> dict | None:
     return None
 
 
-def _ensure_api_key(origin: str, oauth_token: str, org_id: str, project_id: str) -> str | None:
+def _ensure_api_key(
+    origin: str, oauth_token: str, org_id: str, project_id: str
+) -> str | None | _Transient:
     """找（或创建）name=="zcode-api-key" 的项目 key，返回它的 id。"""
     base = f"{origin}/api/biz/v1/organization/{org_id}/projects/{project_id}/api_keys"
     parsed = _http_json("GET", base, oauth_token)
+    # 只有瞬时失败才短路（整体重走由外层负责）；GET 其余失败维持原语义，
+    # 继续走 POST 创建（原来 GET 拿不到列表时就是直接尝试创建）
+    if isinstance(parsed, _Transient):
+        return parsed
     data = parsed.get("data") if isinstance(parsed, dict) else None
     if isinstance(data, list):
         for item in data:
@@ -285,6 +377,8 @@ def _ensure_api_key(origin: str, oauth_token: str, org_id: str, project_id: str)
     created = _http_json(
         "POST", base, oauth_token, {"name": _KEY_NAME, "usageScene": _USAGE_SCENE_CODING_PLAN}
     )
+    if isinstance(created, _Transient):
+        return created
     created_data = created.get("data") if isinstance(created, dict) else None
     if isinstance(created_data, dict):
         key_id = created_data.get("apiKeyId") or created_data.get("apiKey")
@@ -295,12 +389,12 @@ def _ensure_api_key(origin: str, oauth_token: str, org_id: str, project_id: str)
 
 def _request_access_token(
     origin: str, oauth_token: str, org_id: str, project_id: str, key_id: str
-) -> tuple[str, float] | None | _NotFound:
+) -> tuple[str, float] | None | _NotFound | _Transient:
     """POST access_tokens → (项目令牌, expires_at_ms)。
 
-    404 返回 _NOT_FOUND（定位过期，调用方重建定位重走）；其余失败返回 None。
-    启用字段实测叫 enabled（个别形态叫 enable）：缺省按可用处理，显式
-    false 视为不可用。
+    404 返回 _NOT_FOUND（定位过期，调用方重建定位重走）；网络类瞬时失败返回
+    _TRANSIENT（调用方整体重走一次）；其余失败返回 None。启用字段实测叫
+    enabled（个别形态叫 enable）：缺省按可用处理，显式 false 视为不可用。
     """
     url = (
         f"{origin}/api/biz/v1/organization/{org_id}/projects/{project_id}"
@@ -320,9 +414,12 @@ def _request_access_token(
         with urllib.request.urlopen(request, timeout=_TIMEOUT_SECONDS) as response:
             raw = response.read()
     except urllib.error.HTTPError as exc:
-        return _NOT_FOUND if exc.code == 404 else None
+        # HTTPError 是 URLError 的子类，必须先于 URLError 捕获才能按状态码分类
+        if exc.code == 404:
+            return _NOT_FOUND
+        return _TRANSIENT if _is_transient_status(exc.code) else None
     except (OSError, TimeoutError, urllib.error.URLError):
-        return None
+        return _TRANSIENT
     try:
         parsed = json.loads(raw.decode("utf-8"))
     except (UnicodeDecodeError, ValueError):
