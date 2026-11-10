@@ -646,12 +646,16 @@ export const TARGETS = [
     budget: 0.01,
     // 偏差清单（已确认 2026-10-28，U8）：实测 9.303%，冻结偏差线 9.6%。
     // 依据与证据见 visual/calibration/u8/README.md；上调须走新的偏差清单，不得直接改数值。
+    // 2026-11-10（Issue #110）：ROUTES 列删除后实测降至 6.728%（基准图仍是四列旧设计）。
     deviation: 0.089,
     // 底边容差 66（物理 px，已确认 2026-10-28）：解剖图为规范示意排版，列内字段行距
     // 为设计工具逐行手调值，实现按统一表单密度（gap 7~8）排布，累计行距差 ~32 逻辑 px
     // （设计决策：统一密度，列锚检查带已锁列内几何，四边其余锚一致——已列入
     // README 设计债 U9 确认清单）。
-    bboxTolerance: 66,
+    // 2026-11-10（Issue #110）：ROUTES 列删除（有意布局变更），实际墨迹右缘相对四列
+    // 旧基准左移 358 物理 px，容差临时放宽到 380 覆盖；恢复条件 = Penpot 按三页签
+    // 新口径重出基准后恢复 66（证据见 visual/calibration/routes-tab-removal/README.md）。
+    bboxTolerance: 380,
   },
   {
     name: "S3.3.2",
@@ -664,7 +668,11 @@ export const TARGETS = [
     budget: 0.01,
     // 偏差清单（已确认 2026-10-28，U8）：实测 8.168%，冻结偏差线 8.5%。
     // 依据与证据见 visual/calibration/u8/README.md；上调须走新的偏差清单，不得直接改数值。
-    deviation: 0.082,
+    // 2026-11-09（Issue #97）ROUTES 列改只读清单后实测 7.586%，偏差线收紧到 8.2%；
+    // 2026-11-10（Issue #110）ROUTES 列删除 + Template level 列左移补位（有意布局
+    // 变更）实测 8.232%，按新实测重冻结 8.5%（同 S1 批先例：Penpot 重出基准后重定，
+    // 证据见 visual/calibration/routes-tab-removal/README.md）。
+    deviation: 0.085,
     // 同 S3.3.1（已确认 2026-10-28）：规范图列内行距逐行手调，实现统一密度排布的累计差 ~30 逻辑 px
     bboxTolerance: 64,
   },

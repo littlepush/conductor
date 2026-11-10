@@ -259,9 +259,8 @@ export function MobileTemplateCanvasPage() {
                   });
                   setInspectorStepId(null);
                 }}
-                // 移动端目前页签固定 Basic，Routes 清单不可达；规则行点击回调传
-                // 空实现占位，移动端规则编辑后续单独立项（Issue #97 范围外）
-                onOpenRule={() => undefined}
+                // 移动端页签固定 Basic（Issue #110：Routes 页签已整体删除；
+                // 移动端规则编辑在画布连线上，后续单独立项）
               />
             </div>
             <div className={styles.inspectorFoot}>

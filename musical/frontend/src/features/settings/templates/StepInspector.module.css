@@ -174,61 +174,7 @@
   justify-content: center;
 }
 
-/* ---------- Routes ----------
-
-   只读清单（Issue #97）：行点击 = 选中画布连线，编辑在转移规则面板。
-   行交互按 design-spec「链接」一节：列表行 hover 时整行提亮。 */
-
-.ruleList {
-  display: flex;
-  flex-direction: column;
-  gap: 6px;
-}
-
-.ruleRow {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  width: 100%;
-  min-height: 28px;
-  padding: 0 8px;
-  background: var(--bg-inset);
-  border: 1px solid var(--border-subtle);
-  border-radius: 4px;
-  cursor: pointer;
-  text-align: left;
-  font-family: inherit;
-}
-
-.ruleRow:hover {
-  background: var(--bg-elevated);
-  border-color: var(--border-strong);
-}
-
-.ruleSummary {
-  flex: 1;
-  min-width: 0;
-  font-family: var(--font-mono);
-  font-size: 10.5px;
-  color: var(--text-primary);
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
-}
-
-/* 空清单：没有出边规则时的占位说明（创建走画布拖线） */
-.ruleEmpty {
-  padding: 8px;
-  font-family: var(--font-body);
-  font-size: 11px;
-  line-height: 1.5;
-  color: var(--text-dim);
-  background: var(--bg-inset);
-  border: 1px dashed var(--border-subtle);
-  border-radius: 4px;
-}
-
-/* Outputs 条目卡片：通栏卡片内堆叠字段行，与规则行的视觉密度一致。 */
+/* Outputs 条目卡片：通栏卡片内堆叠字段行。 */
 .outputEntry {
   display: flex;
   flex-direction: column;

@@ -5,7 +5,6 @@ import {
   AdvancedTab,
   BasicTab,
   IoTab,
-  RoutesTab,
   type InspectorTab,
 } from "../features/settings/templates/StepInspector";
 import { ListEditor } from "../features/settings/templates/ListEditor";
@@ -16,9 +15,11 @@ import { useFixture } from "../lib/fixture";
 import styles from "./S33Anatomy.module.css";
 
 // S3.3.1 / S3.3.2 / S3.3.3 解剖图的 DEV 定标壳（仅 DEV 构建，#/_dev/page/s3-3-x）。
-// 2026-11-07 随 Template 页面改版同步：4 页签（human 3 个）+ 堆叠字段行 +
-// 底部删除 footer；列版式按新口径摆放真实组件（Inspector 页签体 / 抽屉表单 /
-// ListEditor），数据静态（fixtureTemplates 的 dev-pipeline / db_confirm）。
+// 2026-11-07 随 Template 页面改版同步：堆叠字段行 + 底部删除 footer；列版式按
+// 新口径摆放真实组件（Inspector 页签体 / 抽屉表单 / ListEditor），数据静态
+// （fixtureTemplates 的 dev-pipeline / db_confirm）。
+// 2026-11-10（Issue #110）：连线可直接选中编辑后 Routes 页签删除，页签改为
+// Basic / I/O / Advanced 三项（human 只有 Basic / I/O），对应解剖列同步移除。
 
 const NOOP = () => undefined;
 
@@ -26,13 +27,11 @@ const AGENT_TABS = [
   { key: "basic", label: "Basic" },
   { key: "io", label: "I/O" },
   { key: "advanced", label: "Advanced" },
-  { key: "routes", label: "Routes" },
 ];
 
 const HUMAN_TABS = [
   { key: "basic", label: "Basic" },
   { key: "io", label: "I/O" },
-  { key: "routes", label: "Routes" },
 ];
 
 function useAnatomyDraft(stepId: string): { draft: TemplateDraft; step: TemplateDraft["steps"][number] } {
@@ -63,12 +62,11 @@ function Column({ left, width, title, note, tabs, tab, children }: ColumnProps) 
   );
 }
 
-// ---------- S3.3.1：agent 步骤字段全集（四列 = 四个页签） ----------
+// ---------- S3.3.1：agent 步骤字段全集（三列 = 三个页签） ----------
 
 export function S331AnatomyPage() {
   useFixture();
   const { draft, step } = useAnatomyDraft("clara_review");
-  const transitions = draft.transitions.filter((transition) => transition.from === step.id);
 
   return (
     <div className={styles.sheetAgent}>
@@ -80,9 +78,6 @@ export function S331AnatomyPage() {
       </Column>
       <Column left={712} width={320} title="Step inspector · clara_review" note="example = clara_review (fullest field set) · human steps hide the Advanced tab: S3.3.2" tabs={AGENT_TABS} tab="advanced">
         <AdvancedTab step={step} onPatchStep={NOOP} />
-      </Column>
-      <Column left={1052} width={320} title="Step inspector · clara_review" note="example = clara_review (fullest field set) · human steps hide the Advanced tab: S3.3.2" tabs={AGENT_TABS} tab="routes">
-        <RoutesTab transitions={transitions} onOpenRule={NOOP} />
       </Column>
     </div>
   );
@@ -117,10 +112,7 @@ export function S332AnatomyPage() {
       <Column left={372} width={320} title="Step inspector · db_confirm" note="example = human confirmation step · the diff vs agent is visibility only (no Advanced tab)" tabs={HUMAN_TABS} tab="io">
         <IoTab draft={draft} step={step} isHuman onPatchStep={NOOP} />
       </Column>
-      <Column left={712} width={320} title="Step inspector · db_confirm" note="example = human confirmation step · routes UI is the same as agent" tabs={HUMAN_TABS} tab="routes">
-        <RoutesTab transitions={draft.transitions} onOpenRule={NOOP} />
-      </Column>
-      <div className={styles.column} style={{ left: 1075, width: 314 }}>
+      <div className={styles.column} style={{ left: 712, width: 314 }}>
         <div className={styles.colTitle}>Template level</div>
         <div className={styles.colNote}>opened via the topbar template name · save overwrites (server-side version bump is internal, not shown in UI)</div>
         <div className={styles.colBodyDrawer}>

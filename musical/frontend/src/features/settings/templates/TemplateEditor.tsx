@@ -659,17 +659,6 @@ function TemplateEditorBody({ server, routeName, source, metadata, fixture }: Te
     setCanvasDraft((currentCanvas) => alignCanvasToDraft(currentCanvas, next));
   }, []);
 
-  // Routes 清单行点击 → 选中该规则在画布上的第一条连线，右栏切到转移规则面板
-  // （多目标转移拆成多条线，取第一条定位；连线数由面板头标注。单条规则的编辑 /
-  // 删除唯一入口是转移规则面板，Routes 页签只读，Issue #97）
-  const openRuleLine = useCallback((transition: TransitionDraft) => {
-    const target = targetNodeIds(transition.to)[0];
-    if (!target) return;
-    setSelectedStep(null);
-    setSelectedTerminal(null);
-    setSelectedEdgeId(edgeId(transition, target));
-  }, []);
-
   // ---- +ADD STEP（三项目录：STEP / END / FAILED；终态节点显式存在） ----
   const addStep = useCallback(
     (type: "agent" | "human") => {
@@ -1084,7 +1073,6 @@ function TemplateEditorBody({ server, routeName, source, metadata, fixture }: Te
             metadata={metadata}
             onPatchStep={(patch) => patchStep(selected.id, patch)}
             onRemoveStep={() => removeStep(selected.id)}
-            onOpenRule={openRuleLine}
           />
         ) : (
           <TemplateSettingsPanel draft={draft} metadata={metadata} isNew={isNew} onPatch={patchDraft} focusSection={focusSection} />

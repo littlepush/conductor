@@ -9,37 +9,33 @@ import { Segmented } from "../../../components/Segmented";
 import { Select } from "../../../components/Select";
 import { Tabs } from "../../../components/Tabs";
 import type { MetadataEnvelope } from "../../../lib/api/types";
-import type { FormatSchema, OutputEntry, StepDraft, TemplateDraft, TransitionDraft } from "./model";
-import { transitionRowSummary } from "./model";
+import type { FormatSchema, OutputEntry, StepDraft, TemplateDraft } from "./model";
 import { ArtifactPicker } from "./ArtifactPicker";
 import { ListEditor } from "./ListEditor";
 import { agentOptions, modelOptions, providerOptions, thoughtOptions } from "./options";
 import styles from "./StepInspector.module.css";
 
-// STEP INSPECTOR（2026-11-07 改版）：画布右侧栏，Basic / I/O / Advanced / Routes
-// 四个页签（human 步骤没有 Advanced，隐藏）。字段行 = 标签行（左标签 + 右侧短
+// STEP INSPECTOR（2026-11-07 改版）：画布右侧栏，Basic / I/O / Advanced 三个
+// 页签（human 步骤没有 Advanced，隐藏）。字段行 = 标签行（左标签 + 右侧短
 // 注记）+ 下方通栏控件；删除操作固定在面板底部 footer（滚动区之外，任何页签
 // 可见）；页头只显示步骤名。human 与 agent 的差异一律用显隐表达，不再渲染
 // typeNote 开发注记盒。
-// Routes 页签（2026-11-09 收敛，Issue #97）：只读清单，按 first match wins 顺序
-// 展示该步骤的出边规则；行点击 = 选中画布上对应连线（右栏切到转移规则面板）。
-// 单条规则的编辑 / 删除唯一入口是转移规则面板（TransitionPanel），本面板不再
-// 挂规则编辑浮层。
+// Routes 页签（2026-11-09 收敛，Issue #97 → 2026-11-10 删除，Issue #110）：
+// 连线交互改版（Issue #109 后续）后画布连线可直接选中编辑，只读清单页签没有
+// 独有功能，整体删除；转移规则（TransitionPanel）仍是单条规则的唯一编辑入口。
 // 设计依据：《Template 页面重设计方案（2026-11-07）》（GitLab Wiki）。
 
-export type InspectorTab = "basic" | "io" | "advanced" | "routes";
+export type InspectorTab = "basic" | "io" | "advanced";
 
 const AGENT_TABS = [
   { key: "basic", label: "Basic" },
   { key: "io", label: "I/O" },
   { key: "advanced", label: "Advanced" },
-  { key: "routes", label: "Routes" },
 ] as const;
 
 const HUMAN_TABS = [
   { key: "basic", label: "Basic" },
   { key: "io", label: "I/O" },
-  { key: "routes", label: "Routes" },
 ] as const;
 
 export interface StepInspectorProps {
@@ -50,8 +46,6 @@ export interface StepInspectorProps {
   metadata: MetadataEnvelope | null;
   onPatchStep: (patch: Partial<StepDraft>) => void;
   onRemoveStep: () => void;
-  /** Routes 清单行点击：选中该规则在画布上的连线（右栏切到转移规则面板）。 */
-  onOpenRule: (transition: TransitionDraft) => void;
 }
 
 /** 正整数输入解析：空串 = null（不限制 / 缺省），非法 = null。 */
@@ -61,15 +55,14 @@ function parseOptionalInt(text: string): number | null {
   return Number.isInteger(value) && value > 0 ? value : null;
 }
 
-export function StepInspector({ draft, step, tab, onTabChange, metadata, onPatchStep, onRemoveStep, onOpenRule }: StepInspectorProps) {
+export function StepInspector({ draft, step, tab, onTabChange, metadata, onPatchStep, onRemoveStep }: StepInspectorProps) {
   const [confirmingDelete, setConfirmingDelete] = useState(false);
   const isHuman = step.type === "human";
 
   // human 步骤没有 Advanced 页签；当前页签对新步骤类型不可用时回退到 Basic
+  //（旧草稿状态里存过的 "routes" 也在这一步回退，Issue #110）
   const tabs = isHuman ? HUMAN_TABS : AGENT_TABS;
   const activeTab = tabs.some((item) => item.key === tab) ? tab : "basic";
-
-  const outTransitions = draft.transitions.filter((transition) => transition.from === step.id);
 
   return (
     <div className={styles.inspector}>
@@ -86,7 +79,6 @@ export function StepInspector({ draft, step, tab, onTabChange, metadata, onPatch
         )}
         {activeTab === "io" && <IoTab draft={draft} step={step} isHuman={isHuman} onPatchStep={onPatchStep} />}
         {activeTab === "advanced" && !isHuman && <AdvancedTab step={step} onPatchStep={onPatchStep} />}
-        {activeTab === "routes" && <RoutesTab transitions={outTransitions} onOpenRule={onOpenRule} />}
       </div>
 
       {/* 底部 footer：删除是步骤级操作，任何页签下固定可见 */}
@@ -390,7 +382,7 @@ export function IoTab({ draft, step, isHuman, onPatchStep }: IoTabProps) {
       <div className={`text-note ${styles.hint}`}>
         {isHuman
           ? "enum entries validate the human submit; origin stores the submitted text as-is."
-          : "Structured entries are extracted by a formatter run and submitted back over HTTP; the budget is Format retries (Advanced). Enum and object fields can drive Routes conditions; failures can be caught with a status rule."}
+          : "Structured entries are extracted by a formatter run and submitted back over HTTP; the budget is Format retries (Advanced). Enum and object fields can drive transition rule conditions; failures can be caught with a status rule."}
       </div>
     </div>
   );
@@ -689,39 +681,6 @@ export function AdvancedTab({ step, onPatchStep }: AdvancedTabProps) {
           onChange={(key) => onPatchStep({ onHumanRequest: key as StepDraft["onHumanRequest"] })}
         />
       </Field>
-    </div>
-  );
-}
-
-// ---------- Routes ----------
-
-export interface RoutesTabProps {
-  transitions: TransitionDraft[];
-  /** 清单行点击：选中该规则在画布上的连线（编辑在转移规则面板，Issue #97）。 */
-  onOpenRule: (transition: TransitionDraft) => void;
-}
-
-/** Routes 页签内容（S3.3.1 解剖壳与页内 Inspector 共用）。
-    只读清单：按 first match wins 顺序概览该步骤的出边规则，行点击 = 定位画布
-    连线并打开转移规则面板；创建规则走画布拖线（建完自动弹面板）。
-    规则编辑浮层已随 Issue #97 移除——同一张表单曾以浮层与面板两种形态并存。 */
-export function RoutesTab({ transitions, onOpenRule }: RoutesTabProps) {
-  return (
-    <div className={styles.tabBody}>
-      <div className={styles.sectionTitle}>Transitions out · {transitions.length}</div>
-      <div className={styles.ruleList}>
-        {transitions.map((transition) => (
-          <button key={transition.id} type="button" className={styles.ruleRow} onClick={() => onOpenRule(transition)}>
-            <span className={styles.ruleSummary}>{transitionRowSummary(transition)}</span>
-          </button>
-        ))}
-        {transitions.length === 0 && <div className={styles.ruleEmpty}>No transitions out. Drag a line on the canvas to create one.</div>}
-      </div>
-      <div className={`text-note ${styles.hint}`}>
-        first match wins · otherwise = fallback exit · ⟳n = loop-back limit
-        <br />
-        Click a rule to select its line on the canvas.
-      </div>
     </div>
   );
 }

@@ -1,8 +1,8 @@
-import { fireEvent, render, screen } from "@testing-library/react";
-import { describe, expect, it, vi } from "vitest";
+import { render, screen } from "@testing-library/react";
+import { describe, expect, it } from "vitest";
 
 import type { StepDraft, TemplateDraft, TransitionDraft } from "./model";
-import { RoutesTab, StepInspector } from "./StepInspector";
+import { StepInspector, type InspectorTab } from "./StepInspector";
 
 function stepDraft(id: string): StepDraft {
   return {
@@ -50,49 +50,41 @@ function draftWith(transitions: TransitionDraft[]): TemplateDraft {
   };
 }
 
-describe("RoutesTab（只读清单，Issue #97）", () => {
-  it("按顺序渲染规则行，没有 Add rule 按钮和行内编辑入口", () => {
-    const onOpenRule = vi.fn();
-    render(<RoutesTab transitions={[transitionDraft("t1"), transitionDraft("t2")]} onOpenRule={onOpenRule} />);
-    expect(screen.getByText("Transitions out · 2")).toBeTruthy();
-    expect(screen.getByText("status = completed → b")).toBeTruthy();
-    expect(screen.getByText("always → b")).toBeTruthy();
-    expect(screen.queryByText("Add rule")).toBeNull();
-    expect(screen.queryByLabelText("edit rule")).toBeNull();
-  });
-
-  it("点击规则行触发 onOpenRule（携带对应规则）", () => {
-    const onOpenRule = vi.fn();
-    render(<RoutesTab transitions={[transitionDraft("t1"), transitionDraft("t2")]} onOpenRule={onOpenRule} />);
-    const rows = screen.getAllByRole("button");
-    fireEvent.click(rows[1]);
-    expect(onOpenRule).toHaveBeenCalledTimes(1);
-    expect(onOpenRule.mock.calls[0][0].id).toBe("t2");
-  });
-
-  it("空清单显示占位说明（创建走画布拖线），不渲染 Add rule", () => {
-    render(<RoutesTab transitions={[]} onOpenRule={vi.fn()} />);
-    expect(screen.getByText(/Drag a line on the canvas/)).toBeTruthy();
-    expect(screen.queryByText("Add rule")).toBeNull();
-  });
-});
-
-describe("StepInspector Routes 页签（浮层已移除，Issue #97）", () => {
-  it("routes 页签下不再挂规则编辑浮层（无 Delete rule 表单）", () => {
+// Issue #110：连线可直接选中编辑后，Routes 页签整体删除。旧草稿状态里可能
+// 还存着 tab="routes"，页签条已没有这一项，必须回退到 Basic 正常渲染。
+describe("StepInspector 页签（Routes 页签已删除，Issue #110）", () => {
+  it("tab=routes 的旧状态回退到 Basic，不渲染 Routes 页签与规则清单", () => {
     render(
       <StepInspector
         draft={draftWith([transitionDraft("t1")])}
         step={stepDraft("a")}
-        tab="routes"
+        tab={"routes" as InspectorTab}
         onTabChange={() => undefined}
         metadata={null}
         onPatchStep={() => undefined}
         onRemoveStep={() => undefined}
-        onOpenRule={() => undefined}
       />,
     );
-    expect(screen.getByText("Transitions out · 1")).toBeTruthy();
-    expect(screen.queryByText("Delete rule")).toBeNull();
-    expect(screen.queryByLabelText("close rule editor")).toBeNull();
+    expect(screen.getByText("Basic")).toBeTruthy();
+    expect(screen.queryByText("Routes")).toBeNull();
+    expect(screen.queryByText("Transitions out · 1")).toBeNull();
+  });
+
+  it("页签条只渲染 agent 步骤的 Basic / I/O / Advanced 三项", () => {
+    render(
+      <StepInspector
+        draft={draftWith([])}
+        step={stepDraft("a")}
+        tab="basic"
+        onTabChange={() => undefined}
+        metadata={null}
+        onPatchStep={() => undefined}
+        onRemoveStep={() => undefined}
+      />,
+    );
+    expect(screen.getByText("Basic")).toBeTruthy();
+    expect(screen.getByText("I/O")).toBeTruthy();
+    expect(screen.getByText("Advanced")).toBeTruthy();
+    expect(screen.queryByText("Routes")).toBeNull();
   });
 });

@@ -1,0 +1,11 @@
+画布·选中步骤页签为 Basic/I/O/Advanced — PASS
+画布·Basic 页签体渲染（Name=clara_review）— PASS
+画布·I/O 与 Advanced 页签可切换渲染 — PASS
+画布·点击连线右栏切转移规则面板（Rule 头命中）— PASS
+解剖 S3.3.1·页签集合为 Basic/I/O/Advanced — PASS
+解剖 S3.3.1·无 Routes 页签 — PASS
+解剖 S3.3.2·页签集合为 Basic/I/O — PASS
+解剖 S3.3.2·无 Routes 页签 — PASS
+移动端画布·无 Routes 页签入口 — PASS
+
+复现：先起 dev server（npx vite --port 5177 --host 127.0.0.1），再 node visual/calibration/routes-tab-removal/walkthrough.mjs（脚本内置画布连线用例，解剖与移动端用例同脚本逻辑）

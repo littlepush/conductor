@@ -1321,7 +1321,7 @@ const FIXTURES: Record<FixtureName, () => FixtureEntry<unknown>> = {
         },
         viewport: { x: 0, y: 0, zoom: 0.82 },
         selectedStep: "clara_review",
-        tab: "routes",
+        tab: "basic",
         dirty: true,
         // 定稿图状态栏只画 ✓ VALID（示例本身含环 / 缺 otherwise 的 warning）
         hideWarnings: true,
