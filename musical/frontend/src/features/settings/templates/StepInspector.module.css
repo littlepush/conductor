@@ -1,43 +1,6 @@
-/* STEP INSPECTOR 右侧栏（2026-11-07 改版：4 页签 + 堆叠字段行 + 底部删除 footer）。
-   页头（步骤名）+ 页签行 + 滚动内容区 + footer。
-   字段行 = 标签行（左标签 + 右侧短注记）+ 下方通栏控件（统一 34px 高）；
-   长说明通栏放在控件下方。设计依据：《Template 页面重设计方案（2026-11-07）》。 */
-
-.inspector {
-  /* 规则编辑浮层的定位上下文（Issue #67：浮层挂到面板根，避开滚动区裁切） */
-  position: relative;
-  width: 296px;
-  flex: none;
-  display: flex;
-  flex-direction: column;
-  background: var(--bg-panel);
-  border-left: 1px solid var(--border-subtle);
-  min-height: 0;
-}
-
-.head {
-  padding: 14px 16px 10px;
-}
-
-.headTitle {
-  font-family: var(--font-mono);
-  font-size: 11px;
-  font-weight: 700;
-  letter-spacing: 0.3px;
-  color: var(--text-secondary);
-}
-
-/* 页签行：Tabs 开 fill 等分（human 步骤 3 个页签自然三等分） */
-.tabsWrap {
-  padding: 0 16px;
-}
-
-.body {
-  flex: 1;
-  min-height: 0;
-  overflow-y: auto;
-  padding: 14px 16px 20px;
-}
+/* STEP INSPECTOR 内容区样式（Issue #122 改版：面板外壳收敛到 PanelShell，
+   字段行收敛到共享 Field；本文件只保留页签体、区块标题与控件几何类）。
+   设计依据：《Template 页面重设计方案（2026-11-07）》+ Issue #121 改版口径。 */
 
 .tabBody {
   display: flex;
@@ -45,8 +8,8 @@
   gap: 10px;
 }
 
-/* 区块标题：句子式；与上一字段合计 20px（tabBody gap 10 + 此处 margin 10），
-   与块内首个字段 10px；首个区块不多留。 */
+/* 区块标题（I/O 页签的 Inputs / Outputs 分组）：句子式；与上一字段合计 20px
+   （tabBody gap 10 + 此处 margin 10），与块内首个字段 10px；首个区块不多留。 */
 .sectionTitle {
   margin-top: 10px;
   font-family: var(--font-body);
@@ -58,44 +21,6 @@
 
 .sectionTitle:first-child {
   margin-top: 0;
-}
-
-/* 堆叠字段行：标签行 + 下方通栏控件 */
-.field {
-  display: flex;
-  flex-direction: column;
-  gap: 6px;
-  min-width: 0;
-}
-
-.labelRow {
-  display: flex;
-  align-items: baseline;
-  justify-content: space-between;
-  gap: 8px;
-}
-
-.label {
-  /* 叙述性文字走 body 字体（Issue #83 用户拍板：mono 只留给代码与数据值） */
-  font-family: var(--font-body);
-  font-size: 11px;
-  color: var(--text-dim);
-}
-
-/* 标签行右侧的短注记（如 0-2 · default 1） */
-.labelNote {
-  font-family: var(--font-body);
-  font-size: 9.5px;
-  color: var(--text-dim);
-  flex: none;
-}
-
-/* 控件下方的通栏说明（长句）：覆盖全局 text-note 的 mono 9，
-   叙述性说明走 body 11（Issue #83） */
-.fieldHint {
-  font-family: var(--font-body);
-  font-size: 11px;
-  line-height: 1.5;
 }
 
 /* 控件统一：宽填满、高 34px。Segmented 原生总高即 34（段 30 + 容器内边距
@@ -125,35 +50,6 @@
   padding: 0 4px;
 }
 
-.hint {
-  font-family: var(--font-body);
-  font-size: 11px;
-  line-height: 1.5;
-}
-
-.textarea {
-  display: block;
-  width: 100%;
-  box-sizing: border-box;
-  padding: 8px 10px;
-  background: var(--bg-inset);
-  border: 1px solid var(--border-subtle);
-  border-radius: 4px;
-  color: var(--text-primary);
-  font-family: var(--font-mono);
-  font-size: 11px;
-  line-height: 1.6;
-  /* 高度由 InstructionInput 按内容自动设定（6 行起步，上限后内部滚动），
-     不再固定行数也不允许手拽（Issue #80） */
-  resize: none;
-}
-
-.textarea:focus {
-  outline: none;
-  border-color: var(--border-strong);
-  box-shadow: 0 0 0 1px var(--border-strong);
-}
-
 /* 控件列里的等分对（Min / Max 这类成对数字输入） */
 .pair {
   display: grid;
@@ -161,14 +57,7 @@
   gap: 8px;
 }
 
-/* 底部 footer：删除是步骤级操作，滚动区之外、任何页签固定可见 */
-.footer {
-  flex: none;
-  padding: 12px 16px 14px;
-  border-top: 1px solid var(--border-subtle);
-  display: flex;
-}
-
+/* 底部 footer 里的删除按钮（PanelShell footer 内）：满宽居中 */
 .deleteStep {
   width: 100%;
   justify-content: center;
@@ -184,10 +73,21 @@
   border-radius: 4px;
 }
 
+/* 条目头：输入框拉宽占满（Issue #121 第 6 条），删除按钮贴右 */
 .entryHead {
   display: flex;
   align-items: center;
   gap: 6px;
+}
+
+.entryHead > .box {
+  flex: 1 1 auto;
+  width: auto;
+  min-width: 0;
+}
+
+.entryHead > button {
+  flex: none;
 }
 
 /* Add output：公共 Button ghost 形态（与转移面板 Add condition 同款），通栏占满。
@@ -196,8 +96,8 @@
   width: 100%;
 }
 
-
-/* ---------- Instruction 输入框浮动拇指（Issue #80，G4 同规格） ---------- */
+/* ---------- Instruction 输入框浮动拇指（Issue #80，G4 同规格；WP4 将整体
+   替换为共享输入模块） ---------- */
 
 .instructionWrap {
   position: relative;
@@ -224,4 +124,28 @@
 .thumbHidden {
   opacity: 0;
   pointer-events: none;
+}
+
+.textarea {
+  display: block;
+  width: 100%;
+  box-sizing: border-box;
+  padding: 8px 10px;
+  background: var(--bg-inset);
+  border: 1px solid var(--border-subtle);
+  border-radius: 4px;
+  color: var(--text-primary);
+  font-family: var(--font-body), var(--font);
+  font-size: var(--fs-body);
+  line-height: 1.5;
+  /* 高度由 InstructionInput 按内容自动设定（6 行起步，上限后内部滚动），
+     不再固定行数也不允许手拽（Issue #80）；字体排版对齐 S2 输入区正文
+     （Issue #121 决策 3 / 4：Instruction 与 message 输入框同款） */
+  resize: none;
+}
+
+.textarea:focus {
+  outline: none;
+  border-color: var(--border-strong);
+  box-shadow: 0 0 0 1px var(--border-strong);
 }

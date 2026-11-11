@@ -65,6 +65,9 @@ describe("StepInspector 页签（Routes 页签已删除，Issue #110）", () => 
         onRemoveStep={() => undefined}
       />,
     );
+    // Issue #122：面板标题固定句式 "Step Info"（不再用步骤名），Delete step 固定 footer
+    expect(screen.getByText("Step Info")).toBeTruthy();
+    expect(screen.getByText("Delete step")).toBeTruthy();
     expect(screen.getByText("Basic")).toBeTruthy();
     expect(screen.queryByText("Routes")).toBeNull();
     expect(screen.queryByText("Transitions out · 1")).toBeNull();

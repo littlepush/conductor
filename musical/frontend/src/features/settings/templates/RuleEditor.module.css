@@ -1,58 +1,26 @@
-/* 规则编辑表单（Issue #97 起唯一形态 = 面板形态）：由 TransitionPanel 挂载，
-   静态流式布局铺满所在面板容器，可见性由画布连线选中状态驱动（点线 = 改规则）。
-   字段行与 Inspector 同一套堆叠版式（标签行 + 下方通栏控件）。 */
+/* 规则编辑表单（Issue #97 起唯一形态 = 面板形态）：由 TransitionPanel 挂载
+   （外壳三段结构与 Delete rule footer 在面板层，Issue #122），静态流式布局
+   铺满所在面板容器，可见性由画布连线选中状态驱动（点线 = 改规则）。
+   字段行用共享 Field；表单文字走 body 字体（Issue #121 决策 2）。 */
 
 .editor {
   display: flex;
   flex-direction: column;
   gap: 10px;
-  font-family: var(--font-mono);
-}
-
-.head {
-  display: flex;
-  align-items: center;
-}
-
-.title {
-  font-family: var(--font-mono);
-  font-size: 10px;
-  font-weight: 700;
-  letter-spacing: 0.5px;
-  color: var(--text-secondary);
-}
-
-/* 堆叠字段行：标签行 + 下方通栏控件 */
-.field {
-  display: flex;
-  flex-direction: column;
-  gap: 6px;
-  min-width: 0;
-}
-
-.labelRow {
-  display: flex;
-  align-items: baseline;
-  justify-content: space-between;
-  gap: 8px;
-}
-
-.label {
-  font-family: var(--font-body);
-  font-size: 11px;
-  color: var(--text-dim);
-}
-
-.labelNote {
-  font-family: var(--font-body);
-  font-size: 9.5px;
-  color: var(--text-dim);
-  flex: none;
 }
 
 /* 控件统一 34px 高（Segmented 原生即 34） */
 .box {
   width: 100%;
+  height: 34px;
+  box-sizing: border-box;
+}
+
+.selectBox {
+  width: 100%;
+}
+
+.selectBox > [role="combobox"] {
   height: 34px;
   box-sizing: border-box;
 }
@@ -127,17 +95,13 @@
   align-self: flex-start;
 }
 
+/* To 已选目标 chips（× 移除，Issue #121 第 13 条） */
 .targets {
   display: flex;
   flex-wrap: wrap;
   gap: 4px;
 }
 
-.dangerZone {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 8px;
-  padding-top: 12px;
-  border-top: 1px solid var(--border-subtle);
+.targets:empty {
+  display: none;
 }

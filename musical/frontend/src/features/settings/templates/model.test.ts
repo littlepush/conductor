@@ -9,7 +9,6 @@ import {
   parseTemplateBody,
   serializeTemplateDraft,
   transitionEdgeLabel,
-  transitionRowSummary,
   type TemplateDraft,
 } from "./model";
 import { firstIssue } from "./useTemplateValidation";
@@ -228,15 +227,13 @@ describe("firstIssue（服务端校验结果的展示取值）", () => {
   });
 });
 
-describe("transitionEdgeLabel / transitionRowSummary", () => {
+describe("transitionEdgeLabel（画布连线标签）", () => {
   it("边标签：status 只显示值，output 显示 name=value，maxLoops 追加 ⟳n", () => {
     const draft = parseDevPipeline();
     const byFrom = (from: string) => draft.transitions.filter((transition) => transition.from === from);
     expect(transitionEdgeLabel(byFrom("archer")[0])).toBe("completed");
     expect(transitionEdgeLabel(byFrom("clara_review")[0])).toBe("verdict=需修改 · ⟳2");
     expect(transitionEdgeLabel(byFrom("clara_review")[3])).toBe("otherwise");
-    expect(transitionRowSummary(byFrom("clara_review")[0])).toBe("verdict = 需修改 → archer ⟳2");
-    expect(transitionRowSummary(byFrom("verify")[1])).toBe("otherwise → FAILED");
   });
 });
 

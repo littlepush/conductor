@@ -5,23 +5,27 @@ import { Input } from "../../../components/Input";
 import { Segmented } from "../../../components/Segmented";
 import { Select } from "../../../components/Select";
 import type { StepDraft, ToSpec, TransitionDraft, WhenCondition, WhenSpec } from "./model";
+import { Field } from "./Field";
 import { ListEditor } from "./ListEditor";
 import { ruleFieldOptions } from "./options";
 import styles from "./RuleEditor.module.css";
 
-// 转移规则编辑表单（面板形态，Issue #97 起唯一形态）：由 TransitionPanel 挂载，
-// 可见性由画布连线选中状态驱动（点线 = 改规则）。原「点 Routes 行 ✎ 弹出」的
-// 浮层形态已删——同一张表单曾以浮层与面板并存，编辑入口统一到转移规则面板。
+// 转移规则编辑表单（面板形态，Issue #97 起唯一形态）：由 TransitionPanel 挂载
+// （外壳三段结构与 Delete rule footer 由面板承担，本组件只渲染规则字段），
+// 可见性由画布连线选中状态驱动（点线 = 改规则）。
 // 2026-11-07 改版：字段行改堆叠（标签在上、控件在下）；条件值有明确取值范围
 // 的改用选择组件——status 只有 4 个终态，marker 契约的值域就是 pattern 枚举；
 // json 契约字段值自由，保持文本输入。
+// 2026-11-11（Issue #121 第 13 条）：To 目标从全量 chips 平铺改为下拉添加 +
+// 已选 chips（带 × 移除）——步骤多的模板下平铺不可扩展。END / FAILED 是
+// 排他终态目标，进同一个下拉（步骤名全小写，大写 END / FAILED 不会重名），
+// 已选后不再出现在下拉里；切换目标类型直接在下拉里选另一项。
 
 export interface RuleEditorProps {
   transition: TransitionDraft;
   fromStep: StepDraft | undefined;
   stepIds: string[];
   onPatch: (patch: Partial<TransitionDraft>) => void;
-  onRemove: () => void;
 }
 
 const WHEN_ITEMS = [
@@ -58,19 +62,6 @@ function patchWhen(transition: TransitionDraft, when: WhenSpec): Partial<Transit
   return patch;
 }
 
-/** 堆叠字段行：标签行（左标签 + 右侧短注记）+ 下方通栏控件，与 Inspector 同一版式。 */
-function Field({ label, note, children }: { label: string; note?: string; children: React.ReactNode }) {
-  return (
-    <div className={styles.field}>
-      <div className={styles.labelRow}>
-        <span className={styles.label}>{label}</span>
-        {note ? <span className={styles.labelNote}>{note}</span> : null}
-      </div>
-      {children}
-    </div>
-  );
-}
-
 /** 枚举值多选 chips（值域明确的条件操作数：status 终态 / marker pattern）。 */
 function ValueChips({ pool, values, onToggle }: { pool: string[]; values: string[]; onToggle: (value: string) => void }) {
   return (
@@ -82,7 +73,7 @@ function ValueChips({ pool, values, onToggle }: { pool: string[]; values: string
   );
 }
 
-export function RuleEditor({ transition, fromStep, stepIds, onPatch, onRemove }: RuleEditorProps) {
+export function RuleEditor({ transition, fromStep, stepIds, onPatch }: RuleEditorProps) {
   const fieldOptions = ruleFieldOptions(fromStep);
   const when = transition.when;
   const isConditions = when.kind === "conditions";
@@ -99,6 +90,27 @@ export function RuleEditor({ transition, fromStep, stepIds, onPatch, onRemove }:
   const toggleStepTarget = (id: string) => {
     const next = targetIds.includes(id) ? targetIds.filter((item) => item !== id) : [...targetIds, id];
     setTarget("steps", next);
+  };
+
+  // To 下拉池：未选中的步骤 + 未选中的终态（选中过的不再出现）
+  const toOptions = [
+    ...stepIds.filter((id) => !targetIds.includes(id)).map((id) => ({ value: id, label: id })),
+    ...(transition.to.kind !== "end" ? [{ value: "END", label: "END" }] : []),
+    ...(transition.to.kind !== "failed" ? [{ value: "FAILED", label: "FAILED" }] : []),
+  ];
+
+  const addTarget = (value: string) => {
+    if (value === "END") {
+      setTarget("end", []);
+      return;
+    }
+    if (value === "FAILED") {
+      setTarget("failed", []);
+      return;
+    }
+    // 从终态切换到步骤目标：以空清单起步加入第一个目标
+    const base = transition.to.kind === "steps" ? targetIds : [];
+    setTarget("steps", [...base, value]);
   };
 
   const patchCondition = (index: number, patch: Partial<WhenCondition>) => {
@@ -135,11 +147,7 @@ export function RuleEditor({ transition, fromStep, stepIds, onPatch, onRemove }:
   };
 
   return (
-    <div className={`${styles.editor} overlay-scroll`} aria-label="edit rule">
-      <div className={styles.head}>
-        <span className={styles.title}>Rule · {transition.from}</span>
-      </div>
-
+    <div className={styles.editor} aria-label="edit rule">
       <Field label="When">
         <Segmented
           className={styles.seg}
@@ -266,16 +274,23 @@ export function RuleEditor({ transition, fromStep, stepIds, onPatch, onRemove }:
       )}
 
       <Field label="To">
+        <Select
+          className={styles.selectBox}
+          value={null}
+          options={toOptions}
+          onChange={addTarget}
+          placeholder={toOptions.length > 0 ? "add target…" : "all targets selected"}
+          disabled={toOptions.length === 0}
+        />
         <div className={styles.targets}>
-          {stepIds.map((id) => (
-            <Chip key={id} label={id} selected={targetIds.includes(id)} onClick={() => toggleStepTarget(id)} />
-          ))}
-          <Chip label="END" selected={transition.to.kind === "end"} onClick={() => setTarget("end", [])} />
-          <Chip label="FAILED" selected={transition.to.kind === "failed"} onClick={() => setTarget("failed", [])} />
+          {transition.to.kind === "steps" &&
+            targetIds.map((id) => <Chip key={id} label={id} selected onRemove={() => toggleStepTarget(id)} />)}
+          {transition.to.kind === "end" && <Chip label="END" selected />}
+          {transition.to.kind === "failed" && <Chip label="FAILED" selected />}
         </div>
       </Field>
 
-      <Field label="Max loops" note="default 3 · max 10">
+      <Field label="Max loops">
         <Input
           className={styles.box}
           value={transition.maxLoops?.toString() ?? ""}
@@ -287,7 +302,7 @@ export function RuleEditor({ transition, fromStep, stepIds, onPatch, onRemove }:
           ariaLabel="max loops"
         />
       </Field>
-      <Field label="Continue" note="keep evaluating later rules after a hit">
+      <Field label="Continue">
         <Segmented
           className={styles.seg}
           ariaLabel="continue"
@@ -307,7 +322,7 @@ export function RuleEditor({ transition, fromStep, stepIds, onPatch, onRemove }:
       </Field>
 
       {transition.to.kind === "failed" && (
-        <Field label="Message" note="error text when the run ends failed">
+        <Field label="Message">
           <Input
             className={styles.box}
             value={transition.message ?? ""}
@@ -317,13 +332,6 @@ export function RuleEditor({ transition, fromStep, stepIds, onPatch, onRemove }:
           />
         </Field>
       )}
-
-      <div className={styles.dangerZone}>
-        <span className="text-note">deleting also removes the matching edge from the canvas</span>
-        <Button variant="danger" onClick={onRemove}>
-          <Icon name="trash-2" size={11} /> Delete rule
-        </Button>
-      </div>
     </div>
   );
 }

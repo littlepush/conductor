@@ -42,6 +42,7 @@ export function ArtifactPicker({ draft, excludeStepId, values, onChange }: Artif
               selected
               dot={writers.has(key) ? "none" : "err"}
               onClick={() => onChange(values.filter((item) => item !== key))}
+              onRemove={() => onChange(values.filter((item) => item !== key))}
             />
           ))}
         </div>

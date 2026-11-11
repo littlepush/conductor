@@ -1,0 +1,14 @@
+/* 堆叠字段行：标签行 + 下方通栏控件（Field.tsx） */
+
+.field {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  min-width: 0;
+}
+
+.label {
+  font-family: var(--font-body);
+  font-size: 11px;
+  color: var(--text-dim);
+}

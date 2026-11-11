@@ -634,6 +634,10 @@ export const TARGETS = [
     // 3.744%），冻结偏差线 4.0%。
     // 依据与证据见 visual/calibration/u8/README.md；上调须走新的偏差清单，不得直接改数值。
     deviation: 0.047,
+    // 结构断言放宽（已确认 2026-11-11，issue121 批次）：界面文字 mono→body
+    // （Issue #121 决策 2）使整屏墨迹包围盒顶边位移 3px；实测 top 3px，定 7px
+    // 容差（与 S3.2 同款）。依据与证据见 visual/calibration/issue121/README.md。
+    bboxTolerance: 7,
   },
   {
     name: "S3.3.1",

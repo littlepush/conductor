@@ -1,0 +1,67 @@
+/* 右栏面板骨架（Issue #122）：三面板共用同一外壳。
+   分层与栏宽沿用原 Template level 面板（panel 底色 + 左缘分隔线，宽 296）；
+   侧边距统一 20（原三面板 16 / 20 并存，以 Template level 为基准）。 */
+
+.panel {
+  width: 296px;
+  flex: none;
+  display: flex;
+  flex-direction: column;
+  background: var(--bg-panel);
+  border-left: 1px solid var(--border-subtle);
+  min-height: 0;
+}
+
+.head {
+  flex: none;
+  padding: 18px 20px 12px;
+  border-bottom: 1px solid var(--border-subtle);
+}
+
+/* 标题：句式写法（body 11 600）；界面文字不用 mono（Issue #121 决策 2） */
+.headTitle {
+  font-family: var(--font-body);
+  font-size: 11px;
+  font-weight: 600;
+  letter-spacing: 0.2px;
+  color: var(--text-secondary);
+}
+
+/* 副头（页签行）：固定不随内容滚动 */
+.subhead {
+  flex: none;
+  padding: 10px 20px 0;
+}
+
+.body {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  padding: 14px 20px 24px;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+/* footer：固定在底部（删除类操作），滚动区之外任何位置可见 */
+.footer {
+  flex: none;
+  padding: 12px 20px 14px;
+  border-top: 1px solid var(--border-subtle);
+  display: flex;
+}
+
+/* focusSection 直达定位的高亮闪烁（点击画布 END 节点滚动定位 Final response 区块） */
+.sectionFlash {
+  animation: panel-section-flash 1.6s ease-out;
+}
+
+@keyframes panel-section-flash {
+  0%,
+  40% {
+    background: color-mix(in srgb, var(--accent) 18%, transparent);
+  }
+  100% {
+    background: transparent;
+  }
+}
