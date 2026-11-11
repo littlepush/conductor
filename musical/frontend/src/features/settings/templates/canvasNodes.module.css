@@ -9,6 +9,12 @@
   position: relative;
 }
 
+/* 端点拖拽进行中且本节点为锚点：候选连接点常显（指针是否在节点上都不闪烁，
+   Issue #119 问题 1 简化口径——hover 四点全亮 + 就近边吸附） */
+.wrap.endpointDragging .connectionPoint {
+  opacity: 1;
+}
+
 .handle {
   width: 8px !important;
   height: 8px !important;
@@ -67,9 +73,13 @@
   pointer-events: all;
 }
 
-/* 终态伪节点：胶囊描边（END = accent 绿，FAILED = err 红，S3.3 定稿图） */
+/* 终态伪节点：胶囊描边（END = accent 绿，FAILED = err 红，S3.3 定稿图）。
+   节点盒与步骤节点等宽 190（Issue #119 问题 4：连接点 / 中心严格对齐），
+   胶囊居中收缩、宽度自适应内容（视觉不变，盒边即连接点位置） */
 .terminal {
-  display: inline-flex;
+  display: flex;
+  width: fit-content;
+  margin: 0 auto;
   align-items: center;
   gap: 7px;
   height: 34px;

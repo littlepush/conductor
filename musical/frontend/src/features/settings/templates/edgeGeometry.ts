@@ -180,6 +180,22 @@ export function snapValue(value: number, targets: number[], tolerance: number): 
   return best;
 }
 
+/** 指针相对矩形的就近边（端点拖拽松手落点，Issue #119 问题 1：就近边吸附
+ *  替换主轴方向推断，落点可预期）。 */
+export function nearestEdgeOfRect(
+  rect: { left: number; top: number; right: number; bottom: number },
+  point: Pt,
+): "left" | "right" | "top" | "bottom" {
+  const candidates: Array<["left" | "right" | "top" | "bottom", number]> = [
+    ["left", Math.abs(point.x - rect.left)],
+    ["right", Math.abs(rect.right - point.x)],
+    ["top", Math.abs(point.y - rect.top)],
+    ["bottom", Math.abs(rect.bottom - point.y)],
+  ];
+  candidates.sort((a, b) => a[1] - b[1]);
+  return candidates[0][0];
+}
+
 /** 点到线段的最近距离（命中测试：线体按下解析最近的可拖段）。 */
 export function pointToSegmentDistance(point: Pt, segment: RouteSegment): number {
   const dx = segment.b.x - segment.a.x;

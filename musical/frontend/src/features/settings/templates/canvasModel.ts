@@ -42,6 +42,72 @@ export interface CanvasEdgeSpec {
 /** 折点数量上限（段级自由度封顶：4 段可拖 + 吸附合并退化；飞书参照约 7 段）。 */
 export const MAX_EDGE_WAYPOINTS = 6;
 
+/** 节点拖动的对齐吸附容差（画布坐标像素；Issue #119 问题 3）。 */
+export const NODE_ALIGNMENT_TOLERANCE = 6;
+
+export interface NodeAlignmentGuides {
+  /** 垂直对齐辅助线（画布 x 坐标；null = 该轴无对齐）。 */
+  vertical: number | null;
+  /** 水平对齐辅助线（画布 y 坐标；null = 该轴无对齐）。 */
+  horizontal: number | null;
+}
+
+export interface NodeSnapResult {
+  position: CanvasPoint;
+  guides: NodeAlignmentGuides;
+}
+
+/** 节点拖动对齐吸附（Issue #119 问题 3）：与画布上其他节点做中心线 / 左右缘 /
+ *  上下缘对齐判定（两轴独立，各自取最近基准），进入容差带即吸附并返回辅助线
+ *  坐标；无对齐时原位置返回、辅助线为 null。 */
+export function snapNodePosition(
+  position: CanvasPoint,
+  size: { width: number; height: number },
+  others: Array<{ position: CanvasPoint; size: { width: number; height: number } }>,
+  tolerance: number,
+): NodeSnapResult {
+  let x = position.x;
+  let y = position.y;
+  let bestXDistance = tolerance;
+  let bestYDistance = tolerance;
+  let guideVertical: number | null = null;
+  let guideHorizontal: number | null = null;
+  const centerX = position.x + size.width / 2;
+  const centerY = position.y + size.height / 2;
+  for (const other of others) {
+    const otherCenterX = other.position.x + other.size.width / 2;
+    const otherCenterY = other.position.y + other.size.height / 2;
+    // 每轴三类基准：中心线对齐、左（上）缘对齐、右（下）缘对齐——各自给出
+    // 吸附后的节点坐标、对齐辅助线坐标与到指针位移的距离，取最近者
+    const candidatesX: Array<[number, number, number]> = [
+      [otherCenterX - size.width / 2, otherCenterX, Math.abs(centerX - otherCenterX)],
+      [other.position.x, other.position.x, Math.abs(position.x - other.position.x)],
+      [other.position.x + other.size.width - size.width, other.position.x + other.size.width, Math.abs(position.x + size.width - (other.position.x + other.size.width))],
+    ];
+    for (const [candidateX, guideLine, distance] of candidatesX) {
+      // 容差边界纳入（≤），同距平局取首个候选（中心线优先），不互相覆盖
+      if (distance < bestXDistance || (distance === bestXDistance && guideVertical === null)) {
+        bestXDistance = distance;
+        x = candidateX;
+        guideVertical = guideLine;
+      }
+    }
+    const candidatesY: Array<[number, number, number]> = [
+      [otherCenterY - size.height / 2, otherCenterY, Math.abs(centerY - otherCenterY)],
+      [other.position.y, other.position.y, Math.abs(position.y - other.position.y)],
+      [other.position.y + other.size.height - size.height, other.position.y + other.size.height, Math.abs(position.y + size.height - (other.position.y + other.size.height))],
+    ];
+    for (const [candidateY, guideLine, distance] of candidatesY) {
+      if (distance < bestYDistance || (distance === bestYDistance && guideHorizontal === null)) {
+        bestYDistance = distance;
+        y = candidateY;
+        guideHorizontal = guideLine;
+      }
+    }
+  }
+  return { position: { x, y }, guides: { vertical: guideVertical, horizontal: guideHorizontal } };
+}
+
 /** 画布形态草稿：编辑器对画布内容的唯一内存表示。 */
 export interface CanvasDraft {
   nodes: Record<string, CanvasPoint>;

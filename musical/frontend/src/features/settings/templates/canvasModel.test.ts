@@ -9,10 +9,12 @@ import {
   ensureEdgeSpecs,
   initialCanvasFromTemplate,
   isDefaultViewport,
+  NODE_ALIGNMENT_TOLERANCE,
   parseCanvas,
   parseEdgeKey,
   serializeCanvas,
   serializeCanvasForCompare,
+  snapNodePosition,
   type CanvasDraft,
 } from "./canvasModel";
 import { END_NODE_ID, FAILED_NODE_ID, type TemplateDraft } from "./model";
@@ -193,5 +195,42 @@ describe("isDefaultViewport", () => {
     expect(isDefaultViewport({ x: 12, y: 0, zoom: 1 })).toBe(false);
     expect(isDefaultViewport({ x: 0, y: -34, zoom: 1 })).toBe(false);
     expect(isDefaultViewport({ x: 0, y: 0, zoom: 0.82 })).toBe(false);
+  });
+});
+
+describe("snapNodePosition（Issue #119 问题 3：节点对齐吸附）", () => {
+  const size = { width: 190, height: 78 };
+
+  it("中心线对齐：进入容差带吸附到中心对齐位置，并给出辅助线坐标", () => {
+    const other = { position: { x: 400, y: 0 }, size };
+    // 指针落位 x=406（中心 x 差 6 ≤ 容差）：吸附到中心对齐 x = 400
+    const result = snapNodePosition({ x: 406, y: 0 }, size, [other], NODE_ALIGNMENT_TOLERANCE);
+    expect(result.position).toEqual({ x: 400, y: 0 });
+    expect(result.guides.vertical).toBe(495);
+    expect(result.guides.horizontal).toBe(39);
+  });
+
+  it("左缘对齐：x 差在容差带内吸附到同左缘（与中心对齐重合时辅助线取中心线）", () => {
+    const other = { position: { x: 400, y: 300 }, size };
+    const result = snapNodePosition({ x: 404, y: 300 }, size, [other], NODE_ALIGNMENT_TOLERANCE);
+    expect(result.position.x).toBe(400);
+    // x=404 时中心差与左缘差同为 4：吸附位置相同，辅助线取首个候选（中心线 495）
+    expect(result.guides.vertical).toBe(495);
+  });
+
+  it("x 超出容差不吸附；已对齐的 y 轴辅助线如实显示", () => {
+    const other = { position: { x: 400, y: 0 }, size };
+    const result = snapNodePosition({ x: 406 + 1, y: 0 }, size, [other], NODE_ALIGNMENT_TOLERANCE + 0.5);
+    expect(result.position.x).toBe(407);
+    expect(result.guides.vertical).toBeNull();
+    // y 轴本就对齐（差 0 ≤ 容差）：辅助线如实显示对齐线
+    expect(result.guides.horizontal).toBe(39);
+  });
+
+  it("多候选取最近者（中心与左缘同时可达时取中心）", () => {
+    const other = { position: { x: 400, y: 0 }, size };
+    // x=403：中心差 3（吸附 400）、左缘差 3（吸附 400）——同为 400，断言不回退
+    const result = snapNodePosition({ x: 403, y: 0 }, size, [other], NODE_ALIGNMENT_TOLERANCE);
+    expect(result.position.x).toBe(400);
   });
 });

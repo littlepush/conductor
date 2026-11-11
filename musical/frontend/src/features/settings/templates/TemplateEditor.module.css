@@ -279,3 +279,28 @@
   justify-content: center;
   gap: 12px;
 }
+
+/* 节点对齐辅助线（Issue #119 问题 3）：拖动节点对齐其他节点时的细虚线，
+   覆盖画布（不拦截指针），坐标由组件按视口换算写入 */
+.alignmentGuides {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  z-index: 5;
+}
+
+.alignmentGuideV {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  width: 0;
+  border-left: 1px dashed color-mix(in srgb, var(--accent) 70%, transparent);
+}
+
+.alignmentGuideH {
+  position: absolute;
+  left: 0;
+  right: 0;
+  height: 0;
+  border-top: 1px dashed color-mix(in srgb, var(--accent) 70%, transparent);
+}

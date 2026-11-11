@@ -6,6 +6,7 @@ import {
   clampOffset,
   CORNER_RADIUS,
   handleTravel,
+  nearestEdgeOfRect,
   outwardNormal,
   pointToSegmentDistance,
   pruneCorners,
@@ -283,5 +284,21 @@ describe("buildWaypointRoute / pruneCorners / snapValue（Issue #116 段级拖�
     const d = roundedPath([{ x: 0, y: 0 }, { x: 0, y: 0 }, { x: 100, y: 0 }]);
     expect(d).not.toContain("NaN");
     expect(d).toContain("L 100 0");
+  });
+});
+
+describe("nearestEdgeOfRect（Issue #119 问题 1：端点拖拽就近边吸附）", () => {
+  const rect = { left: 100, top: 0, right: 300, bottom: 60 };
+
+  it("指针在矩形内：取四条边界中最近的一条", () => {
+    expect(nearestEdgeOfRect(rect, { x: 110, y: 30 })).toBe("left");
+    expect(nearestEdgeOfRect(rect, { x: 290, y: 30 })).toBe("right");
+    expect(nearestEdgeOfRect(rect, { x: 200, y: 5 })).toBe("top");
+    expect(nearestEdgeOfRect(rect, { x: 200, y: 55 })).toBe("bottom");
+  });
+
+  it("指针在矩形外：按到边界的距离取就近边", () => {
+    expect(nearestEdgeOfRect(rect, { x: 320, y: 30 })).toBe("right");
+    expect(nearestEdgeOfRect(rect, { x: 200, y: -20 })).toBe("top");
   });
 });

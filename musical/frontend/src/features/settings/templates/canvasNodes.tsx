@@ -33,6 +33,8 @@ import styles from "./canvasNodes.module.css";
 export interface StepNodeData extends Record<string, unknown> {
   step: StepDraft;
   entry: boolean;
+  /** 端点拖拽进行中且本节点为锚点：候选连接点常显（Issue #119 问题 1）。 */
+  endpointDragActive?: boolean;
   /** 连接点抓取信息（每条连到该节点的边端）+ 抓取回调（编辑器注入）。 */
   connectionPoints?: Array<{ side: "left" | "right" | "top" | "bottom"; edgeId: string; which: "source" | "target"; handleId: string }>;
   onConnectionPointGrab?: (nodeId: string, side: "left" | "right" | "top" | "bottom") => void;
@@ -81,7 +83,7 @@ function StepNodeWrapBase({ id, data, selected }: NodeProps<Node<StepNodeData>>)
   const artifact = step.outputs.length > 0 ? `${step.outputs.length} output${step.outputs.length > 1 ? "s" : ""}` : null;
   const inputs = contract === null && artifact === null ? step.extraInputs : [];
   return (
-    <div className={styles.wrap} data-selected={selected || undefined}>
+    <div className={`${styles.wrap} ${data.endpointDragActive ? styles.endpointDragging : ""}`} data-selected={selected || undefined}>
       {/* 连接点（2026-11-09 折线五段模型改版）：四边中心、悬浮在边框外 14px
          （CSS 覆盖 RF 定位，中心在边框外 14px），hover / 选中节点时浮现。
          步骤节点：出口连接点（out-*）是可见的拖线入口；入口连接点（in-*）隐藏、
@@ -116,6 +118,8 @@ export const StepNodeWrap = memo(StepNodeWrapBase);
 
 export interface TerminalNodeData extends Record<string, unknown> {
   kind: "end" | "failed";
+  /** 端点拖拽进行中且本节点为锚点：候选连接点常显（Issue #119 问题 1）。 */
+  endpointDragActive?: boolean;
   connectionPoints?: Array<{ side: "left" | "right" | "top" | "bottom"; edgeId: string; which: "source" | "target"; handleId: string }>;
   onConnectionPointGrab?: (nodeId: string, side: "left" | "right" | "top" | "bottom") => void;
 }
@@ -125,7 +129,7 @@ export interface TerminalNodeData extends Record<string, unknown> {
  *  （与步骤节点的拖线入口同一视觉），落线就近吸附。 */
 function TerminalNodeBase({ id, data, selected }: NodeProps<Node<TerminalNodeData>>) {
   return (
-    <div className={styles.wrap} data-selected={selected || undefined}>
+    <div className={`${styles.wrap} ${data.endpointDragActive ? styles.endpointDragging : ""}`} data-selected={selected || undefined}>
       <ConnectionPointDots nodeId={id} points={data.connectionPoints ?? []} onGrab={data.onConnectionPointGrab} />
       <Handle id="in-left" type="target" position={Position.Left} className={`${styles.handle} ${styles.handleFloatLeft}`} />
       <Handle id="in-top" type="target" position={Position.Top} className={`${styles.handle} ${styles.handleFloatTop}`} />
@@ -438,7 +442,10 @@ function TemplateEdgeBase({
         style={{ cursor: corners !== null ? "grab" : dragCursorFor(route.trunkAxis, route.dragSegments.length > 0) }}
         onPointerDown={beginDrag}
         onDoubleClick={resetOffset}
-      />
+      >
+        {/* 双击 = 回默认最佳路线（唯一显式入口，Issue #119 问题 2）：hover 提示 */}
+        <title>双击恢复默认路线</title>
+      </path>
       {showGrips && (
         <>
           {corners !== null
@@ -499,10 +506,12 @@ export const CANVAS_EDGE_TYPES = {
   template: TemplateEdge,
 };
 
-/** 终态节点的显式尺寸（MiniMap 按 node.width/height 画块）。 */
-const TERMINAL_SIZES: Record<string, { width: number; height: number }> = {
-  [END_NODE_ID]: { width: 110, height: 36 },
-  [FAILED_NODE_ID]: { width: 120, height: 36 },
+/** 终态节点的显式尺寸（MiniMap 按 node.width/height 画块）。宽度与步骤节点
+ *  等宽（Issue #119 问题 4：等宽让连接点 / 中心严格对齐，可拉出直线连线），
+ *  高度保持紧凑；胶囊在等宽盒内居中收缩（CSS .terminal）。 */
+export const TERMINAL_SIZES: Record<string, { width: number; height: number }> = {
+  [END_NODE_ID]: { width: STEP_NODE_WIDTH, height: 36 },
+  [FAILED_NODE_ID]: { width: STEP_NODE_WIDTH, height: 36 },
 };
 
 /** 画布配色（SVG 属性不吃 CSS 变量，取计算后的皮肤值，皮肤切换重建）。 */
@@ -565,6 +574,8 @@ export interface EdgeInteraction {
 export interface ConnectionPointInteraction {
   /** 端点拖拽预览：线端跟随指针（流坐标）+ 候选边。 */
   edgeDragPreview: { edgeId: string; endpoint?: { which: "source" | "target"; handleId: string; pos: Pt; normal: Vec } } | null;
+  /** 端点拖拽进行中的锚点节点 id：该节点候选连接点常显（Issue #119 问题 1）。 */
+  endpointDragAnchorNodeId?: string | null;
   /** 按下连接点：按优先级抓取线端（选中线 > 最后连上的线）。 */
   onConnectionPointGrab: (nodeId: string, side: "left" | "right" | "top" | "bottom") => void;
 }
@@ -586,13 +597,19 @@ export function buildCanvasNodes(
       prev.position.x === next.position.x &&
       prev.position.y === next.position.y &&
       prevData.step === nextData.step &&
-      prevData.entry === nextData.entry
+      prevData.entry === nextData.entry &&
+      prevData.endpointDragActive === nextData.endpointDragActive
       ? prev
       : next;
   };
   const sameTerminalNode = (next: Node, prev: Node | undefined): Node => {
     if (!prev) return next;
-    return prev.selected === next.selected && prev.position.x === next.position.x && prev.position.y === next.position.y
+    const nextData = next.data as TerminalNodeData;
+    const prevData = prev.data as TerminalNodeData;
+    return prev.selected === next.selected &&
+      prev.position.x === next.position.x &&
+      prev.position.y === next.position.y &&
+      prevData.endpointDragActive === nextData.endpointDragActive
       ? prev
       : next;
   };
@@ -608,7 +625,7 @@ export function buildCanvasNodes(
         // 既有连接点测量（parseHandles），不重测就不出现连线卸载空帧（Issue #98）
         measured: { width: STEP_NODE_WIDTH, height: STEP_NODE_HEIGHT },
         selected: step.id === selectedStep,
-        data: { step, entry: step.id === draft.entry, connectionPoints: buildConnectionPoints(draft, canvas, step.id), onConnectionPointGrab: interaction?.onConnectionPointGrab },
+        data: { step, entry: step.id === draft.entry, endpointDragActive: interaction?.endpointDragAnchorNodeId === step.id, connectionPoints: buildConnectionPoints(draft, canvas, step.id), onConnectionPointGrab: interaction?.onConnectionPointGrab },
       },
       prevById.get(step.id),
     ),
@@ -624,7 +641,7 @@ export function buildCanvasNodes(
           height: TERMINAL_SIZES[END_NODE_ID].height,
           measured: { width: TERMINAL_SIZES[END_NODE_ID].width, height: TERMINAL_SIZES[END_NODE_ID].height },
           selected: selectedTerminal === END_NODE_ID,
-          data: { kind: "end", connectionPoints: buildConnectionPoints(draft, canvas, END_NODE_ID), onConnectionPointGrab: interaction?.onConnectionPointGrab },
+          data: { kind: "end", endpointDragActive: interaction?.endpointDragAnchorNodeId === END_NODE_ID, connectionPoints: buildConnectionPoints(draft, canvas, END_NODE_ID), onConnectionPointGrab: interaction?.onConnectionPointGrab },
           deletable: true,
           selectable: true,
         },
@@ -643,7 +660,7 @@ export function buildCanvasNodes(
           height: TERMINAL_SIZES[FAILED_NODE_ID].height,
           measured: { width: TERMINAL_SIZES[FAILED_NODE_ID].width, height: TERMINAL_SIZES[FAILED_NODE_ID].height },
           selected: selectedTerminal === FAILED_NODE_ID,
-  data: { kind: "failed", connectionPoints: buildConnectionPoints(draft, canvas, FAILED_NODE_ID), onConnectionPointGrab: interaction?.onConnectionPointGrab },
+  data: { kind: "failed", endpointDragActive: interaction?.endpointDragAnchorNodeId === FAILED_NODE_ID, connectionPoints: buildConnectionPoints(draft, canvas, FAILED_NODE_ID), onConnectionPointGrab: interaction?.onConnectionPointGrab },
           deletable: true,
           selectable: true,
         },

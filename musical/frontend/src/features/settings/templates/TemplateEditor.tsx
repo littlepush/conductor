@@ -28,7 +28,7 @@ import { createTemplate, deleteTemplate, updateTemplate, updateTemplateCanvas } 
 import { queryKeys } from "../../../lib/query";
 import { loadTemplateLayout } from "../../../lib/storage/templateLayout";
 import { useUiStore } from "../../../stores/ui";
-import { clampOffset, pruneCorners, SEGMENT_SNAP_TOLERANCE, snapValue, type Pt, type Vec } from "./edgeGeometry";
+import { clampOffset, nearestEdgeOfRect, pruneCorners, SEGMENT_SNAP_TOLERANCE, snapValue, type Pt, type Vec } from "./edgeGeometry";
 import {
   alignCanvasToDraft,
   CANVAS_OFFSET_LIMIT,
@@ -38,12 +38,17 @@ import {
   ensureEdgeSpecs,
   initialCanvasFromTemplate,
   isDefaultViewport,
+  NODE_ALIGNMENT_TOLERANCE,
   parseCanvas,
   serializeCanvas,
   serializeCanvasForCompare,
+  snapNodePosition,
   translateWaypointsForNode,
+  STEP_NODE_HEIGHT,
+  STEP_NODE_WIDTH,
   type CanvasDraft,
   type CanvasPoint,
+  type NodeAlignmentGuides,
 } from "./canvasModel";
 import {
   END_NODE_ID,
@@ -69,6 +74,7 @@ import {
   edgeId,
   parseEdgeId,
   specKeyForTransition,
+  TERMINAL_SIZES,
   type CanvasColors,
   mix,
 } from "./canvasNodes";
@@ -244,6 +250,10 @@ function TemplateEditorBody({ server, routeName, source, metadata, fixture }: Te
     selectedTerminalRef.current = selectedTerminal;
   }, [selectedTerminal]);
   const [selectedEdgeId, setSelectedEdgeId] = useState<string | null>(null);
+  /** 端点拖拽进行中的锚点节点 id：锚点候选连接点常显（Issue #119 问题 1）。 */
+  const [endpointDragAnchorNodeId, setEndpointDragAnchorNodeId] = useState<string | null>(null);
+  /** 节点拖动对齐辅助线（画布坐标；Issue #119 问题 3）：拖动中显示，松手清除。 */
+  const [alignmentGuides, setAlignmentGuides] = useState<NodeAlignmentGuides | null>(null);
   /** 连线拖拽预览（编辑器级状态）：拖拽中的实时偏移 / 端点位置。放在编辑器级
    *  的原因：选中抬升会重挂连线组件，组件内拖拽状态被清零（点击手柄即回退
    *  自动路线、拖拽失效——Issue #109 后续反馈），编辑器级状态重挂安全。 */
@@ -416,11 +426,12 @@ function TemplateEditorBody({ server, routeName, source, metadata, fixture }: Te
 
     const next = buildCanvasNodes(draft, canvasDraft, selectedStep, selectedTerminal, prevNodesRef.current, {
       edgeDragPreview,
+      endpointDragAnchorNodeId,
       onConnectionPointGrab: onConnectionPointGrabRef.current,
     });
     prevNodesRef.current = next;
     return next;
-  }, [draft, canvasDraft, selectedStep, selectedTerminal, edgeDragPreview]);
+  }, [draft, canvasDraft, selectedStep, selectedTerminal, edgeDragPreview, endpointDragAnchorNodeId]);
 
   /** 线体拖拽提交（松手一次性调用）：主干偏移绝对值写回画布记录。拖拽过程
    *  中的路径计算只在连线组件的本地状态里进行，不逐帧写受控数组——逐帧重建
@@ -465,8 +476,9 @@ function TemplateEditorBody({ server, routeName, source, metadata, fixture }: Te
       const sourceHandle = which === "source" ? handleId : spec.sourceHandle;
       const targetHandle = which === "target" ? handleId : spec.targetHandle;
       if (spec.sourceHandle === sourceHandle && spec.targetHandle === targetHandle) return current;
-      // 换连接点 = 重新附着：段级折点是旧附着形态，清空回默认路线（Issue #116）
-      return { ...current, edges: { ...current.edges, [key]: { sourceHandle, targetHandle, offset: spec.offset } } };
+      // 换连接点保留段级形态与 offset，不隐式重算默认路线（回默认路线的唯一
+      // 入口是双击，Issue #119 问题 2）
+      return { ...current, edges: { ...current.edges, [key]: { ...spec, sourceHandle, targetHandle } } };
     });
   }, []);
   useEffect(() => {
@@ -551,16 +563,25 @@ function TemplateEditorBody({ server, routeName, source, metadata, fixture }: Te
 
   /** 端点拖拽生命周期（编辑器级）：线端自由跟随指针（流坐标），候选边由
    *  指针相对锚点节点中心的主轴方向决定；松手按最近边写回连接点 id。 */
+  /** 端点拖拽生命周期（Issue #119 简化口径）：拖拽期间锚点节点候选连接点常显
+   *  （endpointDragAnchorNodeId → 节点四点全亮）；松手按「指针相对锚点节点
+   *  矩形的就近边」吸附落点（替换主轴方向推断，落点可预期），矩形取不到时
+   *  回退主轴推断。 */
   const beginEdgeEndpointDrag = useCallback((edgeId: string, which: "source" | "target") => {
     const parsed = parseEdgeId(edgeId);
     const transition = parsed ? draftRef.current.transitions.find((t) => t.id === parsed.transitionId) : undefined;
     const anchorNode = which === "source" ? (transition?.from ?? "") : (parsed?.target ?? "");
+    setEndpointDragAnchorNodeId(anchorNode || null);
+    let lastRect: { left: number; top: number; right: number; bottom: number } | null = null;
+    let lastClient: Pt = { x: 0, y: 0 };
     const move = (moveEvent: PointerEvent) => {
+      lastClient = { x: moveEvent.clientX, y: moveEvent.clientY };
       const pos = reactFlow.screenToFlowPosition({ x: moveEvent.clientX, y: moveEvent.clientY });
       const nodeEl = Array.from(document.querySelectorAll(".react-flow__node")).find((n) => n.getAttribute("data-id") === anchorNode);
       let normal: Vec = { x: 0, y: -1 };
       if (nodeEl) {
         const r = nodeEl.getBoundingClientRect();
+        lastRect = { left: r.left, top: r.top, right: r.right, bottom: r.bottom };
         const dx = moveEvent.clientX - (r.x + r.width / 2), dy = moveEvent.clientY - (r.y + r.height / 2);
         normal = Math.abs(dx) >= Math.abs(dy) ? { x: Math.sign(dx) || 1, y: 0 } : { x: 0, y: Math.sign(dy) || 1 };
       }
@@ -571,11 +592,15 @@ function TemplateEditorBody({ server, routeName, source, metadata, fixture }: Te
     const up = () => {
       window.removeEventListener("pointermove", move);
       window.removeEventListener("pointerup", up);
+      setEndpointDragAnchorNodeId(null);
       const final = edgeDragPreviewRef.current?.endpoint;
       setEdgeDragPreview(null);
       edgeDragPreviewRef.current = null;
       if (final) {
-        const side = final.normal.x > 0 ? "right" : final.normal.x < 0 ? "left" : final.normal.y > 0 ? "bottom" : "top";
+        // 就近边吸附：指针到四条边界的距离取最小者（Issue #119 问题 1）
+        const side = lastRect
+          ? nearestEdgeOfRect(lastRect, lastClient)
+          : final.normal.x > 0 ? "right" : final.normal.x < 0 ? "left" : final.normal.y > 0 ? "bottom" : "top";
         handleEndpointChangeRef.current?.(edgeId, which, `${which === "source" ? "out" : "in"}-${side}`);
       }
     };
@@ -640,7 +665,32 @@ function TemplateEditorBody({ server, routeName, source, metadata, fixture }: Te
         }
       }
     }
-    if (Object.keys(moved).length > 0) {
+    if (Object.keys(moved).length === 1) {
+      // 单节点拖动：对齐吸附（与其他节点中心线 / 边线对齐，容差带内磁吸并出
+      // 辅助线，Issue #119 问题 3）；段级自定义折点随节点平移（形态跟随，
+      // Issue #116）。多选拖动不做吸附（各自独立位移）。
+      const [[nodeId, position]] = Object.entries(moved);
+      const size = isTerminalNodeId(nodeId) ? TERMINAL_SIZES[nodeId] : { width: STEP_NODE_WIDTH, height: STEP_NODE_HEIGHT };
+      const others = Object.entries(canvasDraft.nodes)
+        .filter(([id]) => id !== nodeId)
+        .map(([id, point]) => ({ position: point, size: isTerminalNodeId(id) ? TERMINAL_SIZES[id] : { width: STEP_NODE_WIDTH, height: STEP_NODE_HEIGHT } }));
+      const snapped = snapNodePosition(position, size, others, NODE_ALIGNMENT_TOLERANCE);
+      moved[nodeId] = snapped.position;
+      setAlignmentGuides(snapped.guides);
+      setCanvasDraft((current) => {
+        const previous = current.nodes[nodeId];
+        let edges = current.edges;
+        if (previous) {
+          const dx = snapped.position.x - previous.x;
+          const dy = snapped.position.y - previous.y;
+          if (dx !== 0 || dy !== 0) edges = translateWaypointsForNode(edges, nodeId, dx, dy);
+        }
+        return { ...current, nodes: { ...current.nodes, ...moved }, edges };
+      });
+      return;
+    }
+    if (Object.keys(moved).length > 1) {
+      setAlignmentGuides(null);
       setCanvasDraft((current) => {
         const nodes = { ...current.nodes, ...moved };
         let edges = current.edges;
@@ -656,7 +706,7 @@ function TemplateEditorBody({ server, routeName, source, metadata, fixture }: Te
         return { ...current, nodes, edges };
       });
     }
-  }, []);
+  }, [canvasDraft]);
 
   const onEdgesChange = useCallback((changes: EdgeChange[]) => {
     for (const change of changes) {
@@ -1090,7 +1140,9 @@ function TemplateEditorBody({ server, routeName, source, metadata, fixture }: Te
             // （用户建议的 mouseup 兜底口径），渲染期不再逐帧推导
             onNodeDragStop={() => {
               // 位置已由 onNodesChange 的最后一条 position 变更落画布草稿；
-              // 这里对无记录连线做落点定形（渲染期纯查表的最后一次补齐）
+              // 这里对无记录连线做落点定形（渲染期纯查表的最后一次补齐），
+              // 并清除对齐辅助线（拖拽结束，Issue #119 问题 3）
+              setAlignmentGuides(null);
               setCanvasDraft((current) => ensureEdgeSpecs(current, draftRef.current));
             }}
             onNodeClick={(_, node) => {
@@ -1143,6 +1195,21 @@ function TemplateEditorBody({ server, routeName, source, metadata, fixture }: Te
             />
             <Background variant={BackgroundVariant.Lines} gap={88} size={1} color={colors.grid} />
           </ReactFlow>
+          {/* 节点对齐辅助线（Issue #119 问题 3）：拖动节点对齐其他节点时显示的
+              细虚线（画布坐标 × zoom + 平移换算为容器像素，随帧刷新） */}
+          {alignmentGuides && (() => {
+            const viewport = reactFlow.getViewport();
+            return (
+              <div className={styles.alignmentGuides} aria-hidden>
+                {alignmentGuides.vertical !== null && (
+                  <div className={styles.alignmentGuideV} style={{ left: `${alignmentGuides.vertical * viewport.zoom + viewport.x}px` }} />
+                )}
+                {alignmentGuides.horizontal !== null && (
+                  <div className={styles.alignmentGuideH} style={{ top: `${alignmentGuides.horizontal * viewport.zoom + viewport.y}px` }} />
+                )}
+              </div>
+            );
+          })()}
           <div className={styles.zoomControls}>
             <IconButton icon="minus" size={12} label="zoom out" onClick={() => void reactFlow.zoomOut()} />
             <span className={styles.zoomLabel}>{viewportLabel}</span>
