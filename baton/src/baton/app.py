@@ -534,8 +534,14 @@ async def run_main(
         return EXIT_ATTACH_REJECTED
 
     # 3. binding 交换 + 打开会话 + session_started 上行
+    # cursor print 通道的 agent_session_id 在 prompt 之后才产生（spawn 时
+    # CLI 阻塞读 stdin，session_id 随首个 turn 建立）：establish 阶段能写回
+    # 就写回，写不了（id 为空）记下状态，turn 结束后补写（见 run_turn 之后）
+    binding_state = {"written": False, "client": None}
+
     async def establish() -> AsyncIterator[BatonEvent]:
         client = BindingClient(server_url, auth_token=auth_token)
+        binding_state["client"] = client
         if entry.mode == "exec":
             # §3.5：exec 无状态——binding 查询照走但恒按 miss 处理，
             # 无 provider 会话 id 可写回（不执行 PUT），不产生 binding 事件。
@@ -563,11 +569,12 @@ async def run_main(
             model=model_cli,
         )
         holder["session"] = session
-        if entry.mode != "exec" and session.resumed == "new":
+        if entry.mode != "exec" and session.resumed == "new" and session.agent_session_id:
             # 查无 binding → new → 写回；写回失败不阻断 turn（§2.3）
             written = await client.put(
                 session_id, provider_name, session.agent_session_id, conversation
             )
+            binding_state["written"] = written
             if not written:
                 yield make_event(
                     EVENT_ERROR,
@@ -695,6 +702,20 @@ async def run_main(
     finally:
         await _shutdown(runner, holder)
         await _stop_parent_watch(parent_watch)
+
+    # 补写 binding（cursor print 通道：agent_session_id 在 turn 中途才产生）。
+    # 尽力而为，失败不影响退出码（server 可从 session_started / 事件流补记）
+    if (
+        entry.mode != "exec"
+        and not binding_state["written"]
+        and (session := holder.get("session")) is not None
+        and getattr(session, "agent_session_id", "")
+        and isinstance(binding_state["client"], BindingClient)
+    ):
+        with contextlib.suppress(BindingHttpError):
+            await binding_state["client"].put(
+                session_id, provider_name, session.agent_session_id, conversation
+            )
 
     logging.getLogger("baton.app").info("turn 结束：stop_reason=%s", stop_reason)
     return EXIT_OK if stop_reason != "error" else EXIT_TURN_ERROR
