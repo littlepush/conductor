@@ -284,12 +284,12 @@ async def test_pause_wait_then_answer_continues(podium_config, tmp_path) -> None
         jobs = await get_jobs(pod, session_id, turn_id)
         assert [j["step_id"] for j in jobs] == ["ask", "next"]
         assert [j["status"] for j in jobs] == ["completed", "completed"]
-        # The answer is not materialized into an origin=human message (the answer goes only to this agent)
+        # The answer is materialized as an origin=human message attributed to the ask job (Issue #120)
         status, msgs = await http_json(
             "GET", f"{pod.base_url}/api/sessions/{session_id}/turns/{turn_id}/messages"
         )
         assert status == 200
-        assert [m["origin"] for m in msgs["items"]] == ["podium", "agent", "agent"]
+        assert [m["origin"] for m in msgs["items"]] == ["podium", "human", "agent", "agent"]
 
 
 @pytest.mark.asyncio

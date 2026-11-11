@@ -17,7 +17,7 @@ import styles from "./MobileSettings.module.css";
 // 模板画布（/m/settings/templates/:name）在 M6 以纵向流水线实装后挂入。
 
 const ROWS: { key: string; label: string; desc: string }[] = [
-  { key: "appearance", label: "APPEARANCE", desc: "皮肤 · 密度" },
+  { key: "appearance", label: "APPEARANCE", desc: "皮肤" },
   { key: "servers", label: "SERVERS", desc: "清单 · 探活" },
   { key: "templates", label: "TEMPLATES", desc: "编排模板" },
   { key: "providers", label: "PROVIDERS", desc: "模型服务商" },

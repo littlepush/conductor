@@ -1,29 +1,32 @@
-import { useEffect, useLayoutEffect, useRef, useState } from "react";
+import { useState } from "react";
 
 import { Button } from "../../../components/Button";
 import { ConfirmModal } from "../../../components/ConfirmModal";
 import { Icon } from "../../../components/icons";
 import { IconButton } from "../../../components/IconButton";
 import { Input } from "../../../components/Input";
+import { PromptInput } from "../../../components/prompt-input/PromptInput";
 import { Segmented } from "../../../components/Segmented";
 import { Select } from "../../../components/Select";
 import { Tabs } from "../../../components/Tabs";
 import type { MetadataEnvelope } from "../../../lib/api/types";
 import type { FormatSchema, OutputEntry, StepDraft, TemplateDraft } from "./model";
 import { ArtifactPicker } from "./ArtifactPicker";
+import { Field } from "./Field";
 import { ListEditor } from "./ListEditor";
+import { PanelShell } from "./PanelShell";
 import { agentOptions, modelOptions, providerOptions, thoughtOptions } from "./options";
 import styles from "./StepInspector.module.css";
 
-// STEP INSPECTOR（2026-11-07 改版）：画布右侧栏，Basic / I/O / Advanced 三个
-// 页签（human 步骤没有 Advanced，隐藏）。字段行 = 标签行（左标签 + 右侧短
-// 注记）+ 下方通栏控件；删除操作固定在面板底部 footer（滚动区之外，任何页签
-// 可见）；页头只显示步骤名。human 与 agent 的差异一律用显隐表达，不再渲染
-// typeNote 开发注记盒。
+// STEP INSPECTOR（Issue #122 改版）：画布右栏步骤面板，外壳走 PanelShell
+// （标题 "Step Info" 固定 + Basic / I/O / Advanced 页签行固定 + 滚动内容 +
+// 底部 Delete step footer 固定）。human 步骤没有 Advanced 页签（隐藏）。
+// 字段平铺：不再分 Step / Target 区块（Issue #121 第 3 条）；字段行 = 共享
+// Field（标签在上、通栏控件在下），页面注释类文字（note / hint）已全部清理
+// （Issue #121 决策口径：页面上不放注释文字）。
 // Routes 页签（2026-11-09 收敛，Issue #97 → 2026-11-10 删除，Issue #110）：
 // 连线交互改版（Issue #109 后续）后画布连线可直接选中编辑，只读清单页签没有
 // 独有功能，整体删除；转移规则（TransitionPanel）仍是单条规则的唯一编辑入口。
-// 设计依据：《Template 页面重设计方案（2026-11-07）》（GitLab Wiki）。
 
 export type InspectorTab = "basic" | "io" | "advanced";
 
@@ -65,28 +68,22 @@ export function StepInspector({ draft, step, tab, onTabChange, metadata, onPatch
   const activeTab = tabs.some((item) => item.key === tab) ? tab : "basic";
 
   return (
-    <div className={styles.inspector}>
-      <div className={styles.head}>
-        <span className={styles.headTitle}>{step.id}</span>
-      </div>
-      <div className={styles.tabsWrap}>
-        <Tabs fill compact tabs={[...tabs]} active={activeTab} onChange={(key) => onTabChange(key as InspectorTab)} />
-      </div>
-
-      <div className={`${styles.body} overlay-scroll`}>
+    <>
+      <PanelShell
+        title="Step Info"
+        subhead={<Tabs fill compact tabs={[...tabs]} active={activeTab} onChange={(key) => onTabChange(key as InspectorTab)} />}
+        footer={
+          <Button variant="danger" className={styles.deleteStep} onClick={() => setConfirmingDelete(true)}>
+            <Icon name="trash-2" size={11} /> Delete step
+          </Button>
+        }
+      >
         {activeTab === "basic" && (
           <BasicTab step={step} isHuman={isHuman} metadata={metadata} onPatchStep={onPatchStep} />
         )}
         {activeTab === "io" && <IoTab draft={draft} step={step} isHuman={isHuman} onPatchStep={onPatchStep} />}
         {activeTab === "advanced" && !isHuman && <AdvancedTab step={step} onPatchStep={onPatchStep} />}
-      </div>
-
-      {/* 底部 footer：删除是步骤级操作，任何页签下固定可见 */}
-      <div className={styles.footer}>
-        <Button variant="danger" className={styles.deleteStep} onClick={() => setConfirmingDelete(true)}>
-          <Icon name="trash-2" size={11} /> Delete step
-        </Button>
-      </div>
+      </PanelShell>
 
       {/* 删除确认（Issue #87：行内确认条改弹窗）。删除只改本地草稿，SAVE 才落服务端 */}
       <ConfirmModal
@@ -97,34 +94,11 @@ export function StepInspector({ draft, step, tab, onTabChange, metadata, onPatch
       >
         Remove step "{step.id}" from the canvas? The change is saved to the server only after SAVE.
       </ConfirmModal>
-    </div>
+    </>
   );
 }
 
 // ---------- 共享表单元件 ----------
-
-export interface FieldProps {
-  label: string;
-  /** 标签行右侧的短注记（如 0-2 · default 1）。 */
-  note?: string;
-  /** 控件下方通栏的长说明。 */
-  hint?: string;
-  children: React.ReactNode;
-}
-
-/** 堆叠字段行：标签行（左标签 + 右侧短注记）+ 下方通栏控件。 */
-export function Field({ label, note, hint, children }: FieldProps) {
-  return (
-    <div className={styles.field}>
-      <div className={styles.labelRow}>
-        <span className={styles.label}>{label}</span>
-        {note ? <span className={styles.labelNote}>{note}</span> : null}
-      </div>
-      {children}
-      {hint ? <span className={`text-note ${styles.fieldHint}`}>{hint}</span> : null}
-    </div>
-  );
-}
 
 // ---------- Basic（必填项） ----------
 
@@ -135,11 +109,10 @@ export interface BasicTabProps {
   onPatchStep: (patch: Partial<StepDraft>) => void;
 }
 
-/** Basic 页签：只放必填项——Name / Type / Instruction / Target（agent）/ Wait（human）。 */
+/** Basic 页签：必填项与执行目标平铺（Name / Type / Instruction / Target 系列 / Wait）。 */
 export function BasicTab({ step, isHuman, metadata, onPatchStep }: BasicTabProps) {
   return (
     <div className={styles.tabBody}>
-      <div className={styles.sectionTitle}>Step</div>
       <Field label="Name">
         <Input className={styles.box} value={step.id} onChange={(id) => onPatchStep({ id })} ariaLabel="step name" />
       </Field>
@@ -155,16 +128,18 @@ export function BasicTab({ step, isHuman, metadata, onPatchStep }: BasicTabProps
           onChange={(key) => onPatchStep({ type: key as StepDraft["type"] })}
         />
       </Field>
-      <Field
-        label="Instruction"
-        hint="The full prompt for this step. Plain text only — variable references are not supported."
-      >
-        <InstructionInput value={step.config} onChange={(config) => onPatchStep({ config })} />
+      <Field label="Instruction">
+        <PromptInput
+          value={step.config}
+          onChange={(config) => onPatchStep({ config })}
+          ariaLabel="instruction"
+          providers={metadata?.providers ?? []}
+          activeProvider={step.provider}
+        />
       </Field>
 
       {!isHuman && (
         <>
-          <div className={styles.sectionTitle}>Target</div>
           <Field label="Provider">
             <Select
               className={styles.selectBox}
@@ -192,7 +167,7 @@ export function BasicTab({ step, isHuman, metadata, onPatchStep }: BasicTabProps
               placeholder="default"
             />
           </Field>
-          <Field label="Model" hint="Step-level model override. Empty = the provider default.">
+          <Field label="Model">
             <Select
               className={styles.selectBox}
               value={step.model ?? null}
@@ -223,7 +198,7 @@ export function BasicTab({ step, isHuman, metadata, onPatchStep }: BasicTabProps
       )}
 
       {isHuman && (
-        <Field label="Timeout (s)" hint="When the time runs out the job is cancelled, and transitions can route on status = cancelled.">
+        <Field label="Timeout (s)">
           <Input
             className={styles.box}
             value={step.timeoutSeconds?.toString() ?? ""}
@@ -233,110 +208,6 @@ export function BasicTab({ step, isHuman, metadata, onPatchStep }: BasicTabProps
           />
         </Field>
       )}
-    </div>
-  );
-}
-
-// ---------- Instruction 输入框（Issue #80） ----------
-
-/** 高度档位：最小 6 行、最大约 13 行（11px mono × 1.6 行高 + 上下 8px 内边距），
- *  超出上限后内部滚动。固定 4 行放不下步骤指令这类长文本。 */
-const INSTRUCTION_MIN_HEIGHT = 122;
-const INSTRUCTION_MAX_HEIGHT = 240;
-
-/** 步骤指令输入框：随内容自动长高（Issue #80：固定 4 行太矮），到上限后内部
- *  滚动；滚动条按 design-spec「滚动条」+ G4 文本域口径实现浮动覆盖式拇指
- *  （隐藏原生滚动条，拇指几何 / 淡入淡出 / 拖拽与 S2 输入区同规格）。 */
-function InstructionInput({ value, onChange }: { value: string; onChange: (value: string) => void }) {
-  const areaRef = useRef<HTMLTextAreaElement>(null);
-  const thumbRef = useRef<HTMLDivElement>(null);
-  const fadeTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
-  const dragging = useRef<{ startY: number; startScrollTop: number } | null>(null);
-  const [thumbVisible, setThumbVisible] = useState(false);
-  const [hovering, setHovering] = useState(false);
-
-  const syncThumb = () => {
-    const area = areaRef.current;
-    const thumb = thumbRef.current;
-    if (!area || !thumb) return;
-    if (area.scrollHeight <= area.clientHeight) {
-      thumb.style.display = "none";
-      return;
-    }
-    thumb.style.display = "block";
-    const trackHeight = area.clientHeight - 4;
-    const ratio = area.clientHeight / area.scrollHeight;
-    const thumbHeight = Math.max(24, trackHeight * ratio);
-    const maxScroll = area.scrollHeight - area.clientHeight;
-    const top = 2 + (area.scrollTop / maxScroll) * (trackHeight - thumbHeight);
-    thumb.style.height = `${thumbHeight}px`;
-    thumb.style.top = `${top}px`;
-  };
-
-  const revealThumb = () => {
-    if (fadeTimer.current) clearTimeout(fadeTimer.current);
-    setThumbVisible(true);
-    fadeTimer.current = setTimeout(() => setThumbVisible(false), 1000);
-  };
-
-  // 内容变化 → 重新量高（先归零再取 scrollHeight，避免旧高度撑住测量）
-  useLayoutEffect(() => {
-    const area = areaRef.current;
-    if (!area) return;
-    area.style.height = "0";
-    area.style.height = `${Math.max(INSTRUCTION_MIN_HEIGHT, Math.min(area.scrollHeight, INSTRUCTION_MAX_HEIGHT))}px`;
-    syncThumb();
-  }, [value]);
-
-  // 容器尺寸变化（面板宽度改变引起折行变化）→ 拇指位置跟随
-  useEffect(() => {
-    const area = areaRef.current;
-    if (!area) return;
-    const observer = new ResizeObserver(syncThumb);
-    observer.observe(area);
-    return () => observer.disconnect();
-  }, []);
-
-  return (
-    <div className={styles.instructionWrap} onMouseEnter={() => setHovering(true)} onMouseLeave={() => setHovering(false)}>
-      <textarea
-        ref={areaRef}
-        className={`${styles.textarea} overlay-scroll`}
-        value={value}
-        onChange={(event) => onChange(event.target.value)}
-        onScroll={() => {
-          syncThumb();
-          revealThumb();
-        }}
-        aria-label="instruction"
-      />
-      <div
-        ref={thumbRef}
-        className={`${styles.instructionThumb} ${thumbVisible || hovering ? "" : styles.thumbHidden}`}
-        onPointerDown={(event) => {
-          const area = areaRef.current;
-          if (!area) return;
-          event.preventDefault();
-          dragging.current = { startY: event.clientY, startScrollTop: area.scrollTop };
-          thumbRef.current?.classList.add(styles.dragging);
-          event.currentTarget.setPointerCapture(event.pointerId);
-        }}
-        onPointerMove={(event) => {
-          const area = areaRef.current;
-          if (!area || !dragging.current) return;
-          const trackHeight = area.clientHeight - 4;
-          const ratio = area.clientHeight / area.scrollHeight;
-          const thumbHeight = Math.max(24, trackHeight * ratio);
-          const maxScroll = area.scrollHeight - area.clientHeight;
-          area.scrollTop =
-            dragging.current.startScrollTop + ((event.clientY - dragging.current.startY) / (trackHeight - thumbHeight)) * maxScroll;
-        }}
-        onPointerUp={(event) => {
-          dragging.current = null;
-          thumbRef.current?.classList.remove(styles.dragging);
-          event.currentTarget.releasePointerCapture(event.pointerId);
-        }}
-      />
     </div>
   );
 }
@@ -372,18 +243,9 @@ export function IoTab({ draft, step, isHuman, onPatchStep }: IoTabProps) {
           onRemove={() => patchOutputs(step.outputs.filter((_, i) => i !== index))}
         />
       ))}
-      <button
-        type="button"
-        className={styles.addRule}
-        onClick={() => patchOutputs([...step.outputs, { name: "", format: "origin", updateMode: "overwrite" }])}
-      >
+      <Button variant="ghost" className={styles.addRule} onClick={() => patchOutputs([...step.outputs, { name: "", format: "origin", updateMode: "overwrite" }])}>
         <Icon name="plus" size={11} /> Add output
-      </button>
-      <div className={`text-note ${styles.hint}`}>
-        {isHuman
-          ? "enum entries validate the human submit; origin stores the submitted text as-is."
-          : "Structured entries are extracted by a formatter run and submitted back over HTTP; the budget is Format retries (Advanced). Enum and object fields can drive transition rule conditions; failures can be caught with a status rule."}
-      </div>
+      </Button>
     </div>
   );
 }
@@ -456,7 +318,7 @@ function OutputEntryEditor({
         />
       )}
       {entry.format !== "origin" && !isHuman && (
-        <Field label="Via" note="who extracts">
+        <Field label="Via">
           <Select
             className={styles.selectBox}
             value={entry.via ?? "formatter_job"}
@@ -480,7 +342,7 @@ function OutputEntryEditor({
           onChange={(key) => onPatch({ updateMode: key as OutputEntry["updateMode"] })}
         />
       </Field>
-      <Field label="Consume" note="read once by one cohort">
+      <Field label="Consume">
         <Segmented
           className={styles.seg}
           ariaLabel="output entry consume mode"
@@ -502,14 +364,14 @@ function OutputEntryEditor({
 function FormatConstraintFields({ format, onPatch }: { format: FormatSchema; onPatch: (patch: Partial<FormatSchema>) => void }) {
   if (format.type === "enum") {
     return (
-      <Field label="Values" hint="One per line. Values must be unique.">
+      <Field label="Values">
         <ListEditor values={format.values ?? []} onChange={(values) => onPatch({ values })} placeholder="value + ⏎ to add…" ariaLabel="enum values" />
       </Field>
     );
   }
   if (format.type === "object") {
     return (
-      <Field label="Fields" hint="One per line. Append [] for a list field (for example issues[]).">
+      <Field label="Fields">
         <ListEditor values={format.fields ?? []} onChange={(fields) => onPatch({ fields })} placeholder="field + ⏎ to add…" ariaLabel="object fields" />
       </Field>
     );
@@ -544,7 +406,7 @@ function FormatConstraintFields({ format, onPatch }: { format: FormatSchema; onP
   }
   if (format.type === "string") {
     return (
-      <Field label="Max length" note="1-65536">
+      <Field label="Max length">
         <Input
           className={styles.box}
           value={format.maxLength?.toString() ?? ""}
@@ -561,7 +423,7 @@ function FormatConstraintFields({ format, onPatch }: { format: FormatSchema; onP
   if (format.type === "list") {
     return (
       <>
-        <Field label="Items" note="scalar types only">
+        <Field label="Items">
           <Select
             className={styles.selectBox}
             value={format.items?.type ?? "string"}
@@ -647,7 +509,7 @@ export function AdvancedTab({ step, onPatchStep }: AdvancedTabProps) {
           onChange={(key) => onPatchStep({ mode: key as StepDraft["mode"] })}
         />
       </Field>
-      <Field label="Format retries" note="0-2 · default 1">
+      <Field label="Format retries">
         <Input
           className={styles.box}
           value={step.formatRetries?.toString() ?? ""}
@@ -665,11 +527,7 @@ export function AdvancedTab({ step, onPatchStep }: AdvancedTabProps) {
           ariaLabel="format retries"
         />
       </Field>
-      <Field
-        label="On human request"
-        note="default pause"
-        hint="terminate：提问直接终止整个流程并把问题作为回复；pause：挂起等待人工回答，回答后从等待处继续。"
-      >
+      <Field label="On human request">
         <Segmented
           className={styles.seg}
           ariaLabel="on human request"

@@ -10,16 +10,16 @@ import { installSessionRouteSync } from "./app/sessionRouteSync";
 import { installDevConsole } from "./dev/console";
 import { router } from "./router";
 import { routeEntryForDevice } from "./lib/platform";
+import { refreshCustomSkins, reconcileCustomSkinSelection } from "./stores/customSkins";
 import { refreshOpenedSessions } from "./stores/openedSessions";
 import { initPanels } from "./stores/panels";
-import { initServers } from "./stores/servers";
+import { initServers, useServersStore } from "./stores/servers";
 import { initUiPrefs } from "./stores/ui";
 import "./styles/tokens.css";
 import "./styles/fonts.css";
 import "./styles/base.css";
 
-// 渲染前先应用本地存储的皮肤与密度（默认 terminal + standard）与右栏折叠
-//（默认展开），避免首屏闪烁
+// 渲染前先应用本地存储的皮肤（默认 terminal）与右栏折叠（默认展开），避免首屏闪烁
 initUiPrefs();
 // 渲染前平台分流（mobile 方案 M0）：移动设备 + 无手动偏好 + 不在 /m →
 // replace 到 /m/home；手动切换过或已在 /m 时不动（URL 可分享、后退不弹跳）
@@ -39,6 +39,15 @@ installSessionRouteSync(router);
 // 路由同步登记之后：启动拉取已打开会话清单（api.md §4.6，清单跟服务端走）。
 // 全量重建以成功响应为准；启动竞态（刷新先于登记返回）由 store 的登记回调收敛
 void refreshOpenedSessions();
+// 同节奏拉取自定义皮肤库（api.md §4.8，musical Issue #123）：清单到位后重建
+// 运行时变量注入并核对选中（选中的自定义皮肤被删 / 不在本服务器 → 回退 terminal）
+void refreshCustomSkins();
+// 换激活服务器时核对皮肤选中：选中的自定义皮肤在新服务器不存在 → 回退 terminal
+useServersStore.subscribe((state, prev) => {
+  if (state.activeServerId !== prev.activeServerId) {
+    reconcileCustomSkinSelection();
+  }
+});
 // 渲染前注册服务器删除联动：清单里消失的服务器 → 其全部实例关闭（方案 §4.3）
 installServerRemovalSync();
 // 渲染前注册会话列表实时同步（api.md §7 服务器作用域通知帧）：任一端新建 /

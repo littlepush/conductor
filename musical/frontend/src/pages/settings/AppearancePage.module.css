@@ -1,6 +1,7 @@
-/* S3 外观页：皮肤卡 ×3 + CUSTOM 禁用虚线卡 + 密度切换。
-   间距逐值取自设计稿 S3 定稿图（title→卡 23、标签→控件 6）；
-   标题行规范见 Issue #124（标题下不设副标题与注释文字）。 */
+/* S3 外观页：皮肤卡（八套内置 + 自定义卡组）+ 功能虚线卡。
+   间距逐值取自设计稿 S3 定稿图（title→卡 8，S3 总览画板 Skin Cards
+   y=108 - 标题行底 100）；标题行规范见 Issue #124（标题下不设副标题
+   与注释文字，标题字体 mono→body）。 */
 
 .page {
   padding: 22px 28px;
@@ -105,11 +106,13 @@
   color: var(--accent);
 }
 
-/* CUSTOM 规划中卡：虚线描边 + 不可点 */
+/* NEW CUSTOM 入口卡：虚线描边的按钮卡（自定义皮肤入口，musical Issue #123）。 */
 .customCard {
   composes: card;
   border: 1px dashed var(--border-strong);
-  cursor: default;
+  appearance: none;
+  font: inherit;
+  color: inherit;
   justify-content: center;
   align-items: center;
   gap: 8px;
@@ -135,24 +138,26 @@
   color: var(--text-dim);
 }
 
-/* ---------- 密度 ---------- */
-
-.densityLabel {
-  font-family: var(--font-mono);
-  font-size: 9.5px;
-  font-weight: 700;
-  line-height: 13px;
-  letter-spacing: 1.5px;
-  color: var(--text-dim);
-  margin-bottom: 7px;
+/* 自定义皮肤卡 footer 的编辑铅笔：靠右、悬浮时才出现（点击不触发选中）。 */
+.editButton {
+  margin-left: auto;
+  opacity: 0;
 }
 
-/* 密度分段选择器（走查批 G12 改版）：设计稿每段宽约 128-138（两段共 ~272），
-   容器必须 inline 化（否则分段控件被拉满整行）。 */
-.densityTabs {
-  align-self: flex-start;
+.card:hover .editButton,
+.card:focus-within .editButton {
+  opacity: 1;
 }
 
-.densityTabs button {
-  min-width: 128px;
+/* Import 卡的隐藏文件选择框（点击卡片代理打开，不占布局）。 */
+.importInput {
+  display: none;
+}
+
+/* 导入识别失败的行内提示（卡片网格下方，body 11 错误色）。 */
+.importError {
+  font-family: var(--font-body), var(--font);
+  font-size: 11px;
+  line-height: 1.5;
+  color: var(--err);
 }

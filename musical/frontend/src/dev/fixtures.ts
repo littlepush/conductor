@@ -852,13 +852,10 @@ const FIXTURES: Record<FixtureName, () => FixtureEntry<unknown>> = {
     // health 供外壳顶栏版本号 / chips 状态点；info 是版本卡本体数据
     data: { health: FIXTURE_HEALTH, info: FIXTURE_ABOUT },
   }),
-  // 外观页：密度切到 COMPACT（复刻设计稿示例状态）；皮肤跟随当前值
+  // 外观页：无种子动作（密度档已随 Issue #123 移除）；皮肤跟随当前值
   // （对设计稿对比时是默认 terminal；visual:self 换肤回归时随皮肤走）
   appearance: () => ({
     data: { health: FIXTURE_HEALTH },
-    apply: () => {
-      useUiStore.getState().setDensity("compact");
-    },
   }),
   providers: () => ({
     data: {

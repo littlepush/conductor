@@ -26,16 +26,23 @@ async def test_turns_table_has_thought_level_column(tmp_path: Path) -> None:
             columns = {row[1] for row in await cursor.fetchall()}
         assert "thought_level" in columns
         assert "model" in columns
-        assert await read_schema_version(db_path) == SCHEMA_VERSION == 18
+        assert await read_schema_version(db_path) == SCHEMA_VERSION == 19
         # v17：产物消费标记列 + job 输入快照列（模板数据流升级）；模板版本号列删除
         # （Issue #82，templates 表重建为无 version 形态）；v18：template_canvas
-        # 画布形态表新增（与模板规则体分开存储）
+        # 画布形态表新增（与模板规则体分开存储）；v19：custom_skins 自定义皮肤
+        # 表新增（api.md §4.8，外观页皮肤库跟服务端走）
         async with (
             aiosqlite.connect(db_path) as conn,
             conn.execute("PRAGMA table_info(template_canvas)") as cursor,
         ):
             canvas_columns = {row[1] for row in await cursor.fetchall()}
         assert canvas_columns == {"name", "canvas_json", "created_at", "updated_at"}
+        async with (
+            aiosqlite.connect(db_path) as conn,
+            conn.execute("PRAGMA table_info(custom_skins)") as cursor,
+        ):
+            skin_columns = {row[1] for row in await cursor.fetchall()}
+        assert skin_columns == {"id", "name", "base_skin", "colors", "created_at", "updated_at"}
         async with (
             aiosqlite.connect(db_path) as conn,
             conn.execute("PRAGMA table_info(artifacts)") as cursor,

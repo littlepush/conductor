@@ -13,7 +13,7 @@ import { ScrollViewport } from "../components/ScrollViewport";
 import { Select, type SelectOption } from "../components/Select";
 import { Tabs } from "../components/Tabs";
 import { Tooltip } from "../components/Tooltip";
-import { DENSITIES, SKINS, useUiStore } from "../stores/ui";
+import { SKINS, useUiStore } from "../stores/ui";
 import { applyFixtureMode } from "../lib/fixture";
 import styles from "./ControlsPage.module.css";
 
@@ -47,22 +47,14 @@ function Cell({ caption, children }: { caption: string; children: ReactNode }) {
   );
 }
 
-function SkinDensityBar() {
+function SkinBar() {
   const skin = useUiStore((s) => s.skin);
-  const density = useUiStore((s) => s.density);
-  const setSkin = useUiStore((s) => s.setSkin);
-  const setDensity = useUiStore((s) => s.setDensity);
+  const setBuiltInSkin = useUiStore((s) => s.setBuiltInSkin);
   return (
     <div className={styles.row}>
       {SKINS.map((s) => (
-        <Button key={s} variant={s === skin ? "primary" : "ghost"} onClick={() => setSkin(s)}>
+        <Button key={s} variant={s === skin ? "primary" : "ghost"} onClick={() => setBuiltInSkin(s)}>
           {s.toUpperCase()}
-        </Button>
-      ))}
-      <span style={{ width: 20 }} />
-      {DENSITIES.map((d) => (
-        <Button key={d} variant={d === density ? "primary" : "ghost"} onClick={() => setDensity(d)}>
-          {d.toUpperCase()}
         </Button>
       ))}
     </div>
@@ -81,8 +73,8 @@ export function ControlsPage() {
 
   return (
     <div className={styles.page}>
-      <Section title="SKIN / DENSITY 皮肤与密度（切换即时生效）">
-        <SkinDensityBar />
+      <Section title="SKIN 皮肤（切换即时生效）">
+        <SkinBar />
       </Section>
 
       <Section title="BUTTON 按钮">

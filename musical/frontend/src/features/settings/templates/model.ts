@@ -516,34 +516,8 @@ export function transitionEdgeLabel(transition: TransitionDraft): string {
   return text;
 }
 
-/** ROUTES 页签的规则行摘要（S3.3 / S3.3.1 口径，与边标签不同：带空格、target 后缀）。 */
-export function transitionRowSummary(transition: TransitionDraft): string {
-  let head: string;
-  if (transition.when.kind === "always") {
-    head = "always";
-  } else if (transition.when.kind === "otherwise") {
-    head = "otherwise";
-  } else {
-    head = transition.when.conditions
-      .map((condition) => {
-        if (condition.field === "status") {
-          return condition.op === "in" ? `status ∈ ${condition.values.join(", ")}` : `status = ${condition.value}`;
-        }
-        const name = condition.field.slice("output.".length);
-        if (condition.op === "match") return `${name} = ${condition.value}`;
-        if (condition.op === "in") return `${name} ∈ ${condition.values.join(", ")}`;
-        if (condition.op === "contains") return `${name} contains ${condition.value}`;
-        return `${name} contains any of ${condition.values.join(", ")}`;
-      })
-      .join(" ∧ ");
-  }
-  const target =
-    transition.to.kind === "end" ? "END" : transition.to.kind === "failed" ? "FAILED" : transition.to.ids.join(", ");
-  const loops = transition.maxLoops !== undefined ? ` ⟳${transition.maxLoops}` : "";
-  return `${head} → ${target}${loops}`;
-}
-
 export type NodeLayout = Record<string, { x: number; y: number }>;
+
 
 /**
  * 确定性分层布局（首次打开、无本地记忆时用）：

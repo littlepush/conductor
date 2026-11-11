@@ -94,3 +94,24 @@
   letter-spacing: 1px;
   color: var(--warn);
 }
+
+/* 用户答案回显（Issue #120）：标签用 ok 色（与「已回答」结局标记同语义），
+   正文用描述样式，pre-wrap 保留逐问换行 */
+.answers {
+  margin-top: 4px;
+}
+
+.answersLabel {
+  font-family: var(--font-mono);
+  font-size: 9px;
+  letter-spacing: 1px;
+  color: var(--ok);
+}
+
+.answerLine {
+  margin-top: 2px;
+  color: var(--text-secondary);
+  font-size: 13px;
+  line-height: 1.6;
+  white-space: pre-wrap;
+}

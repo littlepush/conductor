@@ -89,6 +89,18 @@ class ProviderEntry:
     # 存活窗口内到达的 session_info_update 推送（建会话时的 replaceable
     # 占位）由 acp/normalizer 按同一实现复核后只放行 generated / custom。
     title_read: str | None = None
+    # ACP 采集通道在建会话前发送 authenticate 的 methodId（缺省 None 不发）。
+    # 必须按条目显式声明而不是「initialize 应答带 authMethods 就发」：kimi
+    # 的应答也声明 authMethods（login / terminal 型），但它从不 authenticate
+    # 也能工作，通用规则会扰动 kimi。cursor 声明 "cursor_login"（真机实测：
+    # 不 authenticate 直接 session/new 报 -32000）。
+    auth_method: str | None = None
+    # ACP 采集通道（metadata_collectors 首项为 "acp" 时）spawn 用的 argv。
+    # 缺省 None 用条目 args——opencode / kimi 的 args 本来就是 ["acp"]，天然
+    # 成立；cursor 的 args 是 run 通道（print stream-json）的参数，采集通道
+    # 必须显式声明 ("acp",)，否则会把 print 参数错发给 ACP 子命令（进程等
+    # stdin 永远不应答，采集超时）。
+    metadata_acp_args: tuple[str, ...] | None = None
 
 
 # 内置 catalog：随代码发布，由我们维护。凭空新增 catalog 外 provider 是被禁止的
@@ -152,6 +164,35 @@ CATALOG: dict[str, ProviderEntry] = {
         # cache_read_tokens / cache_write_tokens（providers/kimi_telemetry.py）。
         usage_telemetry="kimi-wire",
         title_read="kimi-state",
+    ),
+    # cursor 官方 CLI（cursor-agent）：run 走 print stream-json 私有方言
+    # （mode=cursor，providers/cursor/），每 turn 一进程、事件逐行翻译成
+    # ACP 形态 update 后复用 normalizer，result 事件自带五分类 usage
+    # （providers.md「cursor provider」实测记录）。args 是固定参数，
+    # --resume/--mode/--model 由会话层按启动参数追加，prompt 经 stdin 下发。
+    # metadata 走 ACP 采集器（authenticate 经 auth_method 声明注入）+
+    # cursor-fs 磁盘技能通道。auth_probe=cursor：macOS Keychain
+    # cursor-access-token 条目存在性（离线、不读凭据内容）。
+    "cursor": ProviderEntry(
+        name="cursor",
+        mode="cursor",
+        command="cursor-agent",
+        args=[
+            "-p",
+            "--trust",
+            "-f",
+            "--output-format",
+            "stream-json",
+            "--stream-partial-output",
+        ],
+        # 不走 ACP 补丁链（print 通道不经 rpc/handshake），形态由翻译层保证
+        compat_patch="none",
+        missing=(),
+        metadata_collectors=("acp", "cursor-fs"),
+        # ACP 采集通道 spawn 专用 argv（args 是 print 参数，采集必须走 acp 子命令）
+        metadata_acp_args=("acp",),
+        auth_probe="cursor",
+        auth_method="cursor_login",
     ),
 }
 

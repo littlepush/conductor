@@ -53,6 +53,7 @@ from aiohttp import web
 
 from podium import __version__, terminal, ws_client
 from podium.api import agents_md as api_agents_md
+from podium.api import custom_skins as api_custom_skins
 from podium.api import fs as api_fs
 from podium.api import last_selected as api_last_selected
 from podium.api import mcp as api_mcp
@@ -303,6 +304,7 @@ def create_app(
     app.router.add_route("*", "/api/turns{tail:.*}", _api_turns_not_found)
     api_sessions.register_routes(app)
     api_opened_sessions.register_routes(app)
+    api_custom_skins.register_routes(app)
     api_last_selected.register_routes(app)
     api_uploads.register_routes(app)
     api_fs.register_routes(app)

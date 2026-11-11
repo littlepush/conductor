@@ -4,6 +4,7 @@ import { mobileRoutes } from "./mobile/routes";
 import { AppShell } from "./app/AppShell";
 import { SettingsTakeover } from "./features/settings/SettingsTakeover";
 import { AppearancePage } from "./pages/settings/AppearancePage";
+import { SkinEditorPage } from "./pages/settings/SkinEditorPage";
 import { ServersPage } from "./pages/settings/ServersPage";
 import { TemplatesPage } from "./pages/settings/TemplatesPage";
 import { TemplateCanvasPage } from "./pages/settings/TemplateCanvasPage";
@@ -46,6 +47,8 @@ export const router = createHashRouter([
           // 去掉这个重定向、挂上自己的页面即可。
           { index: true, element: <Navigate to="/settings/appearance" replace /> },
           { path: "appearance", element: <AppearancePage /> },
+          // 自定义皮肤编辑器：new = 新建，skin_… = 编辑（musical Issue #123）
+          { path: "appearance/custom/:skinId", element: <SkinEditorPage /> },
           { path: "servers", element: <ServersPage /> },
           { path: "templates", element: <TemplatesPage /> },
           { path: "templates/:name", element: <TemplateCanvasPage /> },

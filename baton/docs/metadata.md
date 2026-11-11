@@ -210,11 +210,12 @@ error.code 映射（两条路径分工，容易混淆，特此点明）：
 
 | 通道名 | 实现模块 | 角色 | 声明值 |
 | --- | --- | --- | --- |
-| `acp` | `metadata/acp_collector.py` | 主通道 | `"acp"` |
+| `acp` | `metadata/acp_collector.py` | 主通道 | `"acp"`（条目声明 auth_method 时建会话前先 authenticate；cursor 另需 metadata_acp_args 声明采集 argv） |
 | `opencode-server` | `metadata/opencode_server.py` | 补充通道 | `"opencode-server"` |
 | `zcode-rpc` | `metadata/zcode_rpc.py` | 主通道 | `"zcode-rpc"`（create 前推账号快照） |
 | `zcode-fs` | `metadata/zcode_fs.py` | 补充通道 | `"zcode-fs"`（skills/commands + 用户自配第三方 provider 模型） |
 | `kimi-fs` | `metadata/kimi_fs.py` | 补充通道 | `"kimi-fs"`（skills：用户级双目录 + 启用插件，磁盘发现） |
+| `cursor-fs` | `metadata/cursor_fs.py` | 补充通道 | `"cursor-fs"`（skills：CLI 内置技能目录 `~/.cursor/skills-cursor/`，磁盘发现；共享目录 `~/.agents/skills/` 不被 cursor 识别，不扫） |
 
 未知 / 未实现的通道名在 `build_metadata_collectors` 报 StartupCheckError
 （退出码 2）。

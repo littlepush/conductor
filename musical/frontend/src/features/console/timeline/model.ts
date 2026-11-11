@@ -828,7 +828,7 @@ export type TimelineEvent =
   | { type: "thinking"; key: string; sortTime: string; subagent: string | null; messageId: string; text: string; durationSec: number | null; live: boolean }
   | { type: "message"; key: string; sortTime: string; subagent: string | null; text: string; live: boolean }
   | { type: "tool_call"; key: string; sortTime: string; subagent: string | null; tool: ToolCall }
-  | { type: "human_request"; key: string; sortTime: string; subagent: string | null; request: HumanRequestRecord }
+  | { type: "human_request"; key: string; sortTime: string; subagent: string | null; request: HumanRequestRecord; answers: string[] }
   | { type: "formatter"; key: string; sortTime: string; subagent: null; job: Job; ordinal: number }
   | { type: "artifact"; key: string; sortTime: string; subagent: string | null; artifact: Artifact }
   | { type: "verdict"; key: string; sortTime: string; subagent: null; verdict: VerdictRender }
@@ -940,8 +940,33 @@ export function assemble(entry: TurnTimeline): TimelineNode[] {
     events.push({ type: "tool_call", key: `t${tool.tool_call_id}`, sortTime: tool.started_at ?? "9999", subagent: tool.subagent, tool });
   }
 
+  // 代理提问的用户答案回显（Issue #120）：提交成功的应答由 podium 物化为
+  // origin=human 的用户消息（逐问拼装原文）。归属窗口 = 本条提问之后、同
+  // 一 turn 内下一条提问之前的 origin=human 消息；消息区域同步渲染同一批
+  // 消息（user_input 行），卡片内是就近回显。
+  const requestTimes = [...entry.humanRequests].map((request) => request.ts).sort();
+  const humanAnswers = (request: HumanRequestRecord): string[] => {
+    const upper = requestTimes.find((ts) => ts > request.ts) ?? "9999";
+    return entry.messages
+      .filter(
+        (message) =>
+          message.role === "user" &&
+          message.origin === "human" &&
+          message.started_at > request.ts &&
+          message.started_at < upper &&
+          (message.text ?? "").trim() !== "",
+      )
+      .map((message) => message.text);
+  };
   for (const request of entry.humanRequests) {
-    events.push({ type: "human_request", key: `hr${request.requestId}`, sortTime: request.ts, subagent: request.subagent, request });
+    events.push({
+      type: "human_request",
+      key: `hr${request.requestId}`,
+      sortTime: request.ts,
+      subagent: request.subagent,
+      request,
+      answers: humanAnswers(request),
+    });
   }
 
   const ordinals = new Map<string, number>();

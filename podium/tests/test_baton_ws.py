@@ -383,6 +383,86 @@ async def test_human_answer_publishes_job_frame(podium_config) -> None:
 
 
 @pytest.mark.asyncio
+async def test_human_answer_materializes_user_message(podium_config) -> None:
+    """agent_question 应答留痕（Issue #120）：提交成功即物化 origin=human 消息
+    并广播 message 帧；随后的 baton 接续原文 chunk（§7.1.7 human_input 标记）
+    不再重复落库，避免同一句话出现两条用户消息。"""
+    template = {
+        "name": "t",
+        "entry": "a",
+        "steps": {"a": {"provider": "fake", "config": "c", "on_human_request": "pause"}},
+        "transitions": [{"from": "a", "when": {"status": "completed"}, "to": None}],
+    }
+    url = None
+    async with running_podium(podium_config) as pod:
+        session_id = await make_session(pod.store)
+        ctx = await open_orchestrated_job_turn(pod, session_id, template)
+        url = f"{pod.base_url}/api/sessions/{session_id}/turns/{ctx.turn_id}/human-input"
+        collector = FrameCollector()
+        pod.bus.subscribe(subscriber=collector, session_id=session_id, sub_id="test_frames")
+        ws_session = await connect_ws(pod, ctx.token)
+        ws = ws_session[0]
+        try:
+            reply = await attach(ws, ctx, instance="baton@test/aaaaaa")
+            assert reply.type == aiohttp.WSMsgType.TEXT
+            await send_event(ws, human_request_event(session_id, "ev_hr_1"))
+            await assert_no_command(ws, 0.5)
+            async with (
+                aiohttp.ClientSession() as http,
+                http.post(url, json={"choice": "PostgreSQL", "text": "选 PG"}) as resp,
+            ):
+                assert resp.status == 202
+            frame = await receive_command(ws, "human_request_resolve")
+            assert frame["action"] == "answer"
+        finally:
+            await close_ws(ws_session)
+
+        # 物化的用户消息：逐问拼装原文归因于等待 job
+        msgs = await pod.store.list_job_messages(
+            ctx.turn_id, ctx.job_id, role="user", origin="human"
+        )
+        assert len(msgs) == 1
+        assert msgs[0]["content_text"] == "请确认数据库类型：选择「PostgreSQL」，补充「选 PG」"
+
+        # 即时广播 message 帧（网页端不刷新即可见）
+        message_frames = [f for f in collector.frames if f.get("frame") == "message"]
+        assert len(message_frames) == 1
+        assert message_frames[0]["message"]["origin"] == "human"
+        assert message_frames[0]["message"]["text"] == (
+            "请确认数据库类型：选择「PostgreSQL」，补充「选 PG」"
+        )
+
+        # baton 的接续原文 chunk（同内容 + human_input 标记）：不再重复落库
+        ws_session = await connect_ws(pod, ctx.token)
+        ws = ws_session[0]
+        try:
+            reply = await attach(ws, ctx, instance="baton@test/aaaaaa")
+            assert reply.type == aiohttp.WSMsgType.TEXT
+            chunk = make_event(
+                "message_chunk",
+                event_id="ev_chunk_1",
+                session_id=session_id,
+                message_id="baton-synth-1",
+                role="user",
+                block_index=0,
+                content={
+                    "type": "text",
+                    "text": "请确认数据库类型：选择「PostgreSQL」，补充「选 PG」",
+                },
+                synthetic_message_id=True,
+                human_input=True,
+            )
+            await send_event(ws, chunk)
+            await asyncio.sleep(0.3)
+        finally:
+            await close_ws(ws_session)
+        msgs_after = await pod.store.list_job_messages(
+            ctx.turn_id, ctx.job_id, role="user", origin="human"
+        )
+        assert len(msgs_after) == 1
+
+
+@pytest.mark.asyncio
 async def test_free_text_answer_passes_through_to_baton(podium_config) -> None:
     """自由文本应答（choice 空 + text 非空，Issue #69）：提问类等待放行，
     202 running，决定命令以 action=answer / choice 空串 / text 原样下发——

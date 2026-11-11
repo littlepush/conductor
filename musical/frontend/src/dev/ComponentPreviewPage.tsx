@@ -262,6 +262,23 @@ const COMPONENTS: Record<string, ComponentSpec> = {
       />
     ),
   },
+  /* 代理提问记录行：已回答 + 用户答案回显（2026-11-11，Issue #120）——
+     提交成功的应答由 podium 物化为 origin=human 消息，卡片就近回显 */
+  "human-request-row-answered": {
+    width: 761,
+    height: 196,
+    render: () => (
+      <HumanRequestRow
+        requestId="hr_1"
+        kind="question"
+        title="租户含义"
+        description="「部署一个租户 yz」指的是哪种形态？「正式部署」的目标环境是哪个？"
+        options={["独立部署一套实例", "新增多租户能力", "先本地验证", "直接正式发布到 k8s"]}
+        answers={["租户含义：选择「独立部署一套实例」，补充「租户就叫 yz」", "部署目标：选择「先本地验证」"]}
+        outcome="answered"
+      />
+    ),
+  },
   /* 代理提问记录行：closed 终态（2026-11-07，Issue #66）——agent 对提问
      有内置计时器到点自动作答并继续，答案没有送达；走查与后续视觉基线用 */
   "human-request-row-closed": {
@@ -274,6 +291,7 @@ const COMPONENTS: Record<string, ComponentSpec> = {
         title="Tool AskUserQuestion requires user interaction"
         description="用户选中 skill 后，如何让 agent 真正执行它？弹层的候选清单用哪个数据源？"
         options={["文本内联前缀 (Recommended)", "结构化参数位", "chip 标签行 (Recommended)", "行内纯文本"]}
+        answers={[]}
         outcome="closed"
       />
     ),

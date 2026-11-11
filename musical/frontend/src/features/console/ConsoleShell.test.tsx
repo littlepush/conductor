@@ -30,7 +30,7 @@ function renderSlot() {
 
 beforeEach(() => {
   localStorage.clear();
-  useUiStore.setState({ skin: "terminal", density: "standard", inspectorCollapsed: false });
+  useUiStore.setState({ skin: "terminal", inspectorCollapsed: false });
   useInstanceUiStore.setState({ byKey: {} });
   usePanelsStore.setState({ byServer: {} });
   useServersStore.setState({ servers: [], activeServerId: null });

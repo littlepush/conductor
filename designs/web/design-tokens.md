@@ -2,30 +2,204 @@
 
 这个文件列出设计稿里定义的全部设计变量：颜色、字体、圆角、间距。实现 Web 界面时，颜色、字体、圆角、间距必须从这里取值，不允许另起新值。
 
-颜色变量按皮肤（skin）分三组取值，通过主题轴 `skin` 切换。设计稿内置三套皮肤：`terminal`（默认，荧光绿）、`phantom`（暗色，电青）、`paper`（亮色，纸面）。换皮肤只换颜色，不换字体、字号、圆角、间距、布局。
+颜色变量按皮肤（skin）分八组取值，通过主题轴 `skin` 切换。内置八套皮肤：`terminal`（默认，荧光绿）、`phantom`（暗色，电青）、`paper`（亮色，纸面），以及 `ember`（参考 Monokai）、`orchid`（参考 Dracula）、`glacier`（参考 Nord）、`dusk`（参考 Tokyo Night）、`slate`（参考 One Dark Pro）五套暗色皮肤（2026-11-11 新增）。换皮肤只换颜色，不换字体、字号、圆角、间距、布局。自定义皮肤（podium 存储）复用同一组 16 个变量键，取值规则见本节末尾。
 
 ## 一、颜色变量
 
 ### 1. 随皮肤变化的变量（16 个）
 
-| 变量名 | 用途 | terminal | phantom | paper |
-| --- | --- | --- | --- | --- |
-| `bg-base` | 页面底色 | `#0A0E0A` | `#0B0B14` | `#F2F0E9` |
-| `bg-panel` | 侧栏、卡片底、消息条目底 | `#0E140E` | `#10101C` | `#FAF8F2` |
-| `bg-elevated` | 浮层、下拉、选中行 | `#141C14` | `#171728` | `#FFFFFF` |
-| `bg-inset` | 输入框、凹槽 | `#070A07` | `#080812` | `#E9E6DC` |
-| `border-subtle` | 分隔线、默认描边 | `#1D281D` | `#24243E` | `#DCD8CC` |
-| `border-strong` | 强调描边、浮层边 | `#2E4030` | `#38385C` | `#C2BDAE` |
-| `text-primary` | 主文字 | `#D8E6D8` | `#E4E4F6` | `#242720` |
-| `text-secondary` | 次文字、区块标题 | `#8DA68D` | `#9595BA` | `#5D6152` |
-| `text-dim` | 辅助文字、placeholder | `#54684F` | `#5D5D82` | `#9A9E8B` |
-| `accent` | 主强调、focus、主要操作按钮 | `#4AFF8A` | `#5AE0FF` | `#0E7A3D` |
-| `accent-soft` | 选中底色（页签、chip、行） | `#16301F` | `#12303C` | `#DDEEDD` |
-| `ok` | 在线、成功 | `#4AFF8A` | `#5AFFC8` | `#1D8A4C` |
-| `warn` | 警告、draft 标记、人工请求 | `#FFB84A` | `#FFB84A` | `#B06900` |
-| `err` | 错误、失败、danger | `#FF5F5F` | `#FF6A8A` | `#C23A3A` |
-| `err-soft` | 危险操作底色（danger 按钮悬浮、确认弹窗按钮悬浮） | `#FF5F571F` | `#FF6B8A1F` | `#C6282814` |
-| `info` | 信息、链接辅助 | `#4AC8FF` | `#8A7AFF` | `#2266CC` |
+16 个变量在各皮肤下的用途固定，取值按皮肤分表：
+
+| 变量名 | 用途 |
+| --- | --- |
+| `bg-base` | 页面底色 |
+| `bg-panel` | 侧栏、卡片底、消息条目底 |
+| `bg-elevated` | 浮层、下拉、选中行 |
+| `bg-inset` | 输入框、凹槽 |
+| `border-subtle` | 分隔线、默认描边 |
+| `border-strong` | 强调描边、浮层边 |
+| `text-primary` | 主文字 |
+| `text-secondary` | 次文字、区块标题 |
+| `text-dim` | 辅助文字、placeholder |
+| `accent` | 主强调、focus、主要操作按钮 |
+| `accent-soft` | 选中底色（页签、chip、行） |
+| `ok` | 在线、成功 |
+| `warn` | 警告、draft 标记、人工请求 |
+| `err` | 错误、失败、danger |
+| `err-soft` | 危险操作底色（danger 按钮悬浮、确认弹窗按钮悬浮） |
+| `info` | 信息、链接辅助 |
+
+#### terminal（默认，荧光绿）
+
+| 变量名 | 取值 |
+| --- | --- |
+| `bg-base` | `#0A0E0A` |
+| `bg-panel` | `#0E140E` |
+| `bg-elevated` | `#141C14` |
+| `bg-inset` | `#070A07` |
+| `border-subtle` | `#1D281D` |
+| `border-strong` | `#2E4030` |
+| `text-primary` | `#D8E6D8` |
+| `text-secondary` | `#8DA68D` |
+| `text-dim` | `#54684F` |
+| `accent` | `#4AFF8A` |
+| `accent-soft` | `#16301F` |
+| `ok` | `#4AFF8A` |
+| `warn` | `#FFB84A` |
+| `err` | `#FF5F5F` |
+| `err-soft` | `#FF5F571F` |
+| `info` | `#4AC8FF` |
+
+#### phantom（暗色，电青）
+
+| 变量名 | 取值 |
+| --- | --- |
+| `bg-base` | `#0B0B14` |
+| `bg-panel` | `#10101C` |
+| `bg-elevated` | `#171728` |
+| `bg-inset` | `#080812` |
+| `border-subtle` | `#24243E` |
+| `border-strong` | `#38385C` |
+| `text-primary` | `#E4E4F6` |
+| `text-secondary` | `#9595BA` |
+| `text-dim` | `#5D5D82` |
+| `accent` | `#5AE0FF` |
+| `accent-soft` | `#12303C` |
+| `ok` | `#5AFFC8` |
+| `warn` | `#FFB84A` |
+| `err` | `#FF6A8A` |
+| `err-soft` | `#FF6B8A1F` |
+| `info` | `#8A7AFF` |
+
+#### paper（亮色，纸面）
+
+| 变量名 | 取值 |
+| --- | --- |
+| `bg-base` | `#F2F0E9` |
+| `bg-panel` | `#FAF8F2` |
+| `bg-elevated` | `#FFFFFF` |
+| `bg-inset` | `#E9E6DC` |
+| `border-subtle` | `#DCD8CC` |
+| `border-strong` | `#C2BDAE` |
+| `text-primary` | `#242720` |
+| `text-secondary` | `#5D6152` |
+| `text-dim` | `#9A9E8B` |
+| `accent` | `#0E7A3D` |
+| `accent-soft` | `#DDEEDD` |
+| `ok` | `#1D8A4C` |
+| `warn` | `#B06900` |
+| `err` | `#C23A3A` |
+| `err-soft` | `#C6282814` |
+| `info` | `#2266CC` |
+
+#### ember（参考 Monokai：暖炭底、荧光黄主强调）
+
+| 变量名 | 取值 |
+| --- | --- |
+| `bg-base` | `#1D1E18` |
+| `bg-panel` | `#242520` |
+| `bg-elevated` | `#2E2F27` |
+| `bg-inset` | `#161711` |
+| `border-subtle` | `#34352B` |
+| `border-strong` | `#4A493E` |
+| `text-primary` | `#F4F4EE` |
+| `text-secondary` | `#A6A499` |
+| `text-dim` | `#75715E` |
+| `accent` | `#FFD866` |
+| `accent-soft` | `#383115` |
+| `ok` | `#A6E22E` |
+| `warn` | `#FD971F` |
+| `err` | `#F92672` |
+| `err-soft` | `#F926721F` |
+| `info` | `#66D9EF` |
+
+#### orchid（参考 Dracula：深紫夜底、紫罗兰主强调）
+
+| 变量名 | 取值 |
+| --- | --- |
+| `bg-base` | `#191A24` |
+| `bg-panel` | `#1F202B` |
+| `bg-elevated` | `#2A2C3A` |
+| `bg-inset` | `#14151E` |
+| `border-subtle` | `#303348` |
+| `border-strong` | `#44475A` |
+| `text-primary` | `#F1F1F7` |
+| `text-secondary` | `#A3AAC6` |
+| `text-dim` | `#6272A4` |
+| `accent` | `#BD93F9` |
+| `accent-soft` | `#302A4D` |
+| `ok` | `#50FA7B` |
+| `warn` | `#FFB86C` |
+| `err` | `#FF5555` |
+| `err-soft` | `#FF55551F` |
+| `info` | `#8BE9FD` |
+
+#### glacier（参考 Nord：冷蓝灰底、冰青主强调）
+
+| 变量名 | 取值 |
+| --- | --- |
+| `bg-base` | `#262B35` |
+| `bg-panel` | `#2E3440` |
+| `bg-elevated` | `#3B4252` |
+| `bg-inset` | `#20252E` |
+| `border-subtle` | `#3A4150` |
+| `border-strong` | `#4C566A` |
+| `text-primary` | `#ECEFF4` |
+| `text-secondary` | `#A7B1C2` |
+| `text-dim` | `#6F7D94` |
+| `accent` | `#88C0D0` |
+| `accent-soft` | `#2C3E49` |
+| `ok` | `#A3BE8C` |
+| `warn` | `#EBCB8B` |
+| `err` | `#BF616A` |
+| `err-soft` | `#BF616A1F` |
+| `info` | `#81A1C1` |
+
+#### dusk（参考 Tokyo Night：深夜蓝底、晴蓝主强调）
+
+| 变量名 | 取值 |
+| --- | --- |
+| `bg-base` | `#14141D` |
+| `bg-panel` | `#1A1B26` |
+| `bg-elevated` | `#24283B` |
+| `bg-inset` | `#0F0F16` |
+| `border-subtle` | `#292E42` |
+| `border-strong` | `#414868` |
+| `text-primary` | `#C8D3F5` |
+| `text-secondary` | `#9AA5CE` |
+| `text-dim` | `#565F89` |
+| `accent` | `#7AA2F7` |
+| `accent-soft` | `#20304F` |
+| `ok` | `#9ECE6A` |
+| `warn` | `#E0AF68` |
+| `err` | `#F7768E` |
+| `err-soft` | `#F7768E1F` |
+| `info` | `#7DCFFF` |
+
+#### slate（参考 One Dark Pro：中性石板底、晴空蓝主强调）
+
+| 变量名 | 取值 |
+| --- | --- |
+| `bg-base` | `#21252B` |
+| `bg-panel` | `#282C34` |
+| `bg-elevated` | `#333842` |
+| `bg-inset` | `#1B1E24` |
+| `border-subtle` | `#353B45` |
+| `border-strong` | `#4D5566` |
+| `text-primary` | `#DCDFE4` |
+| `text-secondary` | `#9DA5B4` |
+| `text-dim` | `#5C6370` |
+| `accent` | `#61AFEF` |
+| `accent-soft` | `#26344A` |
+| `ok` | `#98C379` |
+| `warn` | `#E5C07B` |
+| `err` | `#E06C75` |
+| `err-soft` | `#E06C751F` |
+| `info` | `#C678DD` |
+
+#### 自定义皮肤颜色键
+
+自定义皮肤（存 podium，api.md §4.8）复用上面这 16 个变量键，键名一致、不得增删；每个值为 `#` 开头的 6 位或 8 位十六进制颜色（8 位用于 `err-soft` 这类带透明度的值）。五套 2026-11-11 新增皮肤的配色取各家标志性底色、强调色与状态色的意象，按本项目 16 变量的结构与对比度要求重新定值，不逐字节照抄任何主题文件。
 
 ### 2. 不随皮肤变化的固定遮罩（2 个）
 

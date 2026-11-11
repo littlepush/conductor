@@ -41,15 +41,7 @@ import {
   uploadLimitMessage,
 } from "./sendLogic";
 import styles from "./Composer.module.css";
-import { ComposerInput, type ComposerInputHandle } from "./ComposerInput";
-import { SkillMenu } from "./SkillMenu";
-import {
-  buildSkillItems,
-  filterSkillItems,
-  groupSkillItems,
-  moveSkillActive,
-  type SkillMenuItem,
-} from "./skillToken";
+import { PromptInput } from "../../components/prompt-input/PromptInput";
 
 // S2 输入区（navigation.md「S2 输入区」）：
 // - 五下拉（TEMPLATE / PROVIDER / AGENT / THOUGHT / MODELS）：选项来自 §6 metadata
@@ -99,9 +91,6 @@ export function Composer({ server, session, draftKey }: ComposerProps) {
   const [inlineError, setInlineError] = useState<string | null>(null);
   const [voiceHint, setVoiceHint] = useState(false);
   const fileInputRef = useRef<HTMLInputElement>(null);
-  // 富文本输入载体（contenteditable，行内技能节点的宿主；自动长高与浮动
-  // 滚动拇指随载体迁入 ComposerInput，Composer 只负责弹层状态与发送路由）
-  const composerInputRef = useRef<ComposerInputHandle>(null);
   // 焦点记忆（方案 §4.5 / G13）：焦点在输入区时记 true；blur 时若焦点只是
   // 挪到本实例内的其它控件（下拉 / 按钮）记 false，挪到实例外（点侧栏切实例）
   // 则保留 true——切回该实例时把焦点送回输入框，光标位置与选中范围随
@@ -190,39 +179,14 @@ const fixtureTemplates = fx.kind === "on" ? (Array.isArray(fx.data.templates) ? 
   }, [fixtureTemplates, templatesQuery.data]);
 
   // ---------- 技能分词（/ 选择，设计方案 v2《输入框行内技能标签》）----------
-  // draft.text 是唯一事实来源：选中技能 = 在光标处插入行内技能节点，节点
-  // 序列化回 "/技能名 " 原文（载体见 ComposerInput；解析规则见 skillToken.ts）
+  // 弹层生命周期已收敛到共享 PromptInput（Issue #122 WP4：Instruction 与
+  // message 输入共用同一实现）；这里只提供数据（providers / 当前 provider）、
+  // 模式开关（编排模式不弹层）与选中后的联动（选中候选时设置 PROVIDER——
+  // 技能只有发到拥有它的 agent 才可能生效，选中即表达了意图）。
+  // draft.text 仍是唯一事实来源：选中技能 = 光标处插入行内技能节点，节点
+  // 序列化回 "/技能名 " 原文（载体见共享 ComposerInput；解析规则见 skillToken.ts）
   // ——队列任务「编辑」原文回填后节点自然重现。触发面为**任意分词开头**：
   // 光标前是空白（或文本起点）时键入 / 即弹层（v1 只允许文本开头，v2 放开）。
-  // 候选与命中都随 PROVIDER 收窄：已选 = 该 provider 的 skills；未选 = 全部
-  // ok provider 的并集（选中候选时联动设置 PROVIDER）。编排模式（TEMPLATE ≠
-  // none）不触发弹层：编排输入由模板步骤约定承载；分词渲染与 baton 执行期
-  // 翻译不分模式。
-  const [skillMenuOpen, setSkillMenuOpen] = useState(false);
-  const [skillActive, setSkillActive] = useState(0);
-  // 当前分词的过滤词（"/" 之后的字符），由 ComposerInput 在输入 / 光标移动
-  // 时上报（v1 从整段文本派生；v2 弹层跟随光标所在分词，必须是显式状态）
-  const [skillQuery, setSkillQuery] = useState("");
-  const skillItems = useMemo(
-    () => buildSkillItems(providers, draft.provider),
-    [providers, draft.provider],
-  );
-  const skillNames = useMemo(() => new Set(skillItems.map((item) => item.name)), [skillItems]);
-  const filteredSkillItems = useMemo(
-    () => filterSkillItems(skillItems, skillQuery),
-    [skillItems, skillQuery],
-  );
-  const skillGroups = useMemo(
-    () => groupSkillItems(filteredSkillItems, draft.provider),
-    [filteredSkillItems, draft.provider],
-  );
-  // 过滤词变化（含弹层刚打开）时高亮回到第一项——「渲染期记录上一次的值并
-  // 调整状态」模式（React 官方推荐写法，避免在 effect 里同步 setState）
-  const [prevSkillQuery, setPrevSkillQuery] = useState(skillQuery);
-  if (prevSkillQuery !== skillQuery) {
-    setPrevSkillQuery(skillQuery);
-    setSkillActive(0);
-  }
 
   const patchDraft = (patch: Partial<Omit<Draft, "updatedAt">>) => {
     setInlineError(null);
@@ -398,108 +362,6 @@ const fixtureTemplates = fx.kind === "on" ? (Array.isArray(fx.data.templates) ? 
     stopMutation.mutate();
   };
 
-  // ---------- 技能弹层交互 ----------
-  const closeSkillMenu = (clearTemp: boolean) => {
-    setSkillMenuOpen(false);
-    // Esc = 放弃选择：只删光标所在的未确认 "/过滤词" 分词，其余文本保留
-    // （v2 弹层跟随光标所在分词，不再整段清空——多分词场景下尤其必要）
-    if (clearTemp) {
-      composerInputRef.current?.deleteSlashToken();
-    }
-  };
-  const pickSkill = (item: SkillMenuItem) => {
-    // 光标处 "/过滤词" 替换为行内技能节点（ComposerInput 序列化回原文后
-    // 自动经 onChange 写回 draft.text）；PROVIDER 未选时联动设为技能所属
-    // provider（技能只有发到拥有它的 agent 才可能生效，选中即表达了意图）
-    composerInputRef.current?.replaceTokenWithSkill(item.name);
-    patchDraft({ provider: draft.provider ?? item.provider });
-    setSkillMenuOpen(false);
-    composerInputRef.current?.focus();
-  };
-  /** ComposerInput 上报光标处 "/分词" 过滤词：null = 不在分词形态 → 收起弹层。 */
-  const handleSlashToken = (query: string | null) => {
-    if (!skillMenuOpen) {
-      return;
-    }
-    if (query === null) {
-      setSkillMenuOpen(false);
-      return;
-    }
-    setSkillQuery(query);
-  };
-  // 弹层打开期间光标所在分词消失（点击别处 / 方向键跳出）→ 收起；无需额外
-  // 监听 selectionchange——ComposerInput 在 menuOpen 时自带该监听并走同一回调
-  const handleInputKeyDown = (event: React.KeyboardEvent<HTMLDivElement>) => {
-    const composing = event.nativeEvent.isComposing;
-    // 弹层打开期间：↑↓ 移动高亮（首尾循环）、Enter/Tab 选中、Esc 放弃并删
-    // 当前未确认 "/过滤词" 分词、空格放弃但保留文本（用户可能就想输入 /
-    // 开头的路径，如 /etc/hosts）
-    if (skillMenuOpen && !composing) {
-      if (event.key === "ArrowDown") {
-        event.preventDefault();
-        setSkillActive((index) => moveSkillActive(index, 1, filteredSkillItems.length));
-        return;
-      }
-      if (event.key === "ArrowUp") {
-        event.preventDefault();
-        setSkillActive((index) => moveSkillActive(index, -1, filteredSkillItems.length));
-        return;
-      }
-      // ⇧⏎ 不当选候选：放行给换行分支（Issue #74，此前 Shift+Enter 会被
-      // 当成"选中候选"插入技能标签或不产生任何效果）
-      if (event.key === "Tab" || (event.key === "Enter" && !event.shiftKey)) {
-        event.preventDefault();
-        const item = filteredSkillItems[skillActive];
-        if (item) {
-          pickSkill(item);
-        }
-        return;
-      }
-      if (event.key === "Escape") {
-        event.preventDefault();
-        closeSkillMenu(true);
-        return;
-      }
-      if (event.key === " ") {
-        setSkillMenuOpen(false);
-        return;
-      }
-    }
-    // 触发（v2 定稿）：光标处于分词边界（文本起点或空白之后）键入 / 即弹层，
-    // 消息正文中途也能触发；编排模式不弹层；不拦截按键，让 / 正常落入编辑器
-    if (
-      event.key === "/" &&
-      draft.template === null &&
-      !composing &&
-      composerInputRef.current?.caretAtTokenBoundary()
-    ) {
-      setSkillMenuOpen(true);
-      setSkillQuery("");
-      setSkillActive(0);
-      return;
-    }
-    // 输入法选词回车 isComposing 为 true，不能当发送键（否则选词变发送）
-    if (event.key === "Enter" && !event.shiftKey && !composing) {
-      event.preventDefault();
-      handleSend();
-    }
-  };
-
-  // 点击弹层外 = 关闭弹层、文本保留（不打断思路）；弹层渲染在 composerRef
-  // 内部，点它不算外点（行的 onMouseDown 已压住焦点转移，不会触发这里）
-  useEffect(() => {
-    if (!skillMenuOpen) {
-      return;
-    }
-    const onPointerDown = (event: PointerEvent) => {
-      if (composerRef.current && !composerRef.current.contains(event.target as Node)) {
-        setSkillMenuOpen(false);
-      }
-    };
-    document.addEventListener("pointerdown", onPointerDown);
-    return () => document.removeEventListener("pointerdown", onPointerDown);
-  }, [skillMenuOpen]);
-
   // ---------- 附件 ----------
   // 📎 文件选择与剪贴板粘贴（2026-11-03 用户反馈：截图后 ⌘V 直接粘贴）共用
   // 这一条上传链路：50 MiB 前置拦截 → POST /api/uploads → 附件 chip。
@@ -642,90 +504,79 @@ const fixtureTemplates = fx.kind === "on" ? (Array.isArray(fx.data.templates) ? 
           </div>
         )}
 
-        <div className={styles.inputRow}>
-          {skillMenuOpen && (
-            <SkillMenu
-              groups={skillGroups}
-              activeIndex={skillActive}
-              total={filteredSkillItems.length}
-              note={`${filteredSkillItems.length} 个技能 · ↑↓ 选择 · ⏎ 确认 · esc 关闭`}
-              emptyMessage={skillItems.length === 0 ? "当前服务商没有可用技能" : "无匹配技能"}
-              onPick={pickSkill}
-            />
-          )}
-          <ComposerInput
-            ref={composerInputRef}
-            value={draft.text}
-            skillNames={skillNames}
-            placeholder={placeholder}
-            menuOpen={skillMenuOpen}
-            activeDescendant={
-              skillMenuOpen && filteredSkillItems.length > 0
-                ? `skill-option-${skillActive}`
-                : undefined
+        <PromptInput
+          value={draft.text}
+          onChange={(text) => patchDraft({ text })}
+          placeholder={placeholder}
+          providers={providers}
+          activeProvider={draft.provider}
+          slashEnabled={draft.template === null}
+          onSkillPicked={(item) => {
+            // PROVIDER 未选时联动设为技能所属 provider（技能只有发到拥有它的
+            // agent 才可能生效，选中即表达了意图）
+            patchDraft({ provider: draft.provider ?? item.provider });
+          }}
+          onEnter={handleSend}
+          onFocus={() => saveInstanceUi(uiKey, { composerFocused: true })}
+          onBlur={() => {
+            // 焦点挪到本实例内其它控件 = 用户有意离开输入区；挪到实例外
+            // （侧栏 / 顶栏 / 另一实例）保留 true，切回时恢复焦点
+            if (composerRef.current?.contains(document.activeElement)) {
+              saveInstanceUi(uiKey, { composerFocused: false });
             }
-            onChange={(text) => patchDraft({ text })}
-            onKeyDown={handleInputKeyDown}
-            onSlashToken={handleSlashToken}
-            onFocus={() => saveInstanceUi(uiKey, { composerFocused: true })}
-            onBlur={() => {
-              // 焦点挪到本实例内其它控件 = 用户有意离开输入区；挪到实例外
-              // （侧栏 / 顶栏 / 另一实例）保留 true，切回时恢复焦点
-              if (composerRef.current?.contains(document.activeElement)) {
-                saveInstanceUi(uiKey, { composerFocused: false });
-              }
-            }}
-            onPickFiles={handlePickFiles}
-          />
-          <div className={styles.inputActions}>
-            <input
-              ref={fileInputRef}
-              type="file"
-              multiple
-              style={{ display: "none" }}
-              aria-hidden
-              onChange={(event) => {
-                handlePickFiles(event.target.files);
-                event.target.value = "";
-              }}
-            />
-            <IconButton icon="paperclip" size={15} label="Attach files" onClick={() => fileInputRef.current?.click()} />
-            {voiceCapable && (
-              <IconButton
-                icon="mic"
-                size={15}
-                label="Voice input"
-                onClick={() => {
-                  setVoiceHint(true);
-                  window.setTimeout(() => setVoiceHint(false), 3000);
+          }}
+          onPickFiles={handlePickFiles}
+          actions={
+            <>
+              <input
+                ref={fileInputRef}
+                type="file"
+                multiple
+                style={{ display: "none" }}
+                aria-hidden
+                onChange={(event) => {
+                  handlePickFiles(event.target.files);
+                  event.target.value = "";
                 }}
               />
-            )}
-            <span className={styles.sendSlot}>
-              {buttonState === "stop" ? (
-                <button
-                  type="button"
-                  className={`${styles.sendButton} ${styles.stopButton}`}
-                  disabled={stopMutation.isPending}
-                  onClick={handleStop}
-                >
-                  <Icon name="square" size={10} />
-                  STOP
-                </button>
-              ) : (
-                <button
-                  type="button"
-                  className={`${styles.sendButton} ${buttonState === "disabled" ? "" : styles.sendActive}`}
-                  disabled={buttonState === "disabled" || sendMutation.isPending}
-                  onClick={handleSend}
-                >
-                  <Icon name="send-horizontal" size={12} />
-                  {buttonState === "queue" ? "QUEUE" : "SEND"}
-                </button>
+              <IconButton icon="paperclip" size={15} label="Attach files" onClick={() => fileInputRef.current?.click()} />
+              {voiceCapable && (
+                <IconButton
+                  icon="mic"
+                  size={15}
+                  label="Voice input"
+                  onClick={() => {
+                    setVoiceHint(true);
+                    window.setTimeout(() => setVoiceHint(false), 3000);
+                  }}
+                />
               )}
-            </span>
-          </div>
-        </div>
+              <span className={styles.sendSlot}>
+                {buttonState === "stop" ? (
+                  <button
+                    type="button"
+                    className={`${styles.sendButton} ${styles.stopButton}`}
+                    disabled={stopMutation.isPending}
+                    onClick={handleStop}
+                  >
+                    <Icon name="square" size={10} />
+                    STOP
+                  </button>
+                ) : (
+                  <button
+                    type="button"
+                    className={`${styles.sendButton} ${buttonState === "disabled" ? "" : styles.sendActive}`}
+                    disabled={buttonState === "disabled" || sendMutation.isPending}
+                    onClick={handleSend}
+                  >
+                    <Icon name="send-horizontal" size={12} />
+                    {buttonState === "queue" ? "QUEUE" : "SEND"}
+                  </button>
+                )}
+              </span>
+            </>
+          }
+        />
       </div>
     </div>
   );

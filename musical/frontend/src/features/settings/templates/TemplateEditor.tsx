@@ -1053,7 +1053,6 @@ function TemplateEditorBody({ server, routeName, source, metadata, fixture }: Te
   const selectedTransition = selectedEdgeParsed
     ? (draft.transitions.find((transition) => transition.id === selectedEdgeParsed.transitionId) ?? null)
     : null;
-  const selectedTransitionLineCount = selectedTransition ? targetNodeIds(selectedTransition.to).length : 0;
 
   return (
     <div className={styles.editor}>
@@ -1072,7 +1071,7 @@ function TemplateEditorBody({ server, routeName, source, metadata, fixture }: Te
        {/* ADD STEP 三项目录（终态节点显式存在）：STEP 落一个 agent 步骤（类型
             在检查面板随时可改，Issue #78 口径），END / FAILED 只写画布不改规则 */}
         <div className={styles.addWrap}>
-          <Button variant="ghost" onClick={() => setAddMenuOpen((open) => !open)}>
+          <Button variant="ghost" className={styles.topbarAction} onClick={() => setAddMenuOpen((open) => !open)}>
             <Icon name="plus" size={12} /> ADD STEP
           </Button>
           {addMenuOpen && (
@@ -1107,7 +1106,7 @@ function TemplateEditorBody({ server, routeName, source, metadata, fixture }: Te
             </>
           )}
         </div>
-        <Button disabled={saving || !dirty || hasErrors} onClick={() => void save()}>
+        <Button className={styles.topbarAction} disabled={saving || !dirty || hasErrors} onClick={() => void save()}>
           <Icon name="save" size={12} />
           <span className={styles.saveLabel}>{saving ? "SAVING" : "SAVE"}</span>
         </Button>
@@ -1226,7 +1225,6 @@ function TemplateEditorBody({ server, routeName, source, metadata, fixture }: Te
             transition={selectedTransition}
             fromStep={draft.steps.find((step) => step.id === selectedTransition.from)}
             stepIds={draft.steps.map((step) => step.id)}
-            lineCount={selectedTransitionLineCount}
             onPatch={(patch) => patchTransition(selectedTransition.id, patch)}
             onRemove={() => {
               removeTransition(selectedTransition.id);
@@ -1244,7 +1242,7 @@ function TemplateEditorBody({ server, routeName, source, metadata, fixture }: Te
             onRemoveStep={() => removeStep(selected.id)}
           />
         ) : (
-          <TemplateSettingsPanel draft={draft} metadata={metadata} isNew={isNew} onPatch={patchDraft} focusSection={focusSection} />
+          <TemplateSettingsPanel draft={draft} onPatch={patchDraft} focusSection={focusSection} />
         )}
       </div>
 

@@ -116,7 +116,7 @@ export function S332AnatomyPage() {
         <div className={styles.colTitle}>Template level</div>
         <div className={styles.colNote}>opened via the topbar template name · save overwrites (server-side version bump is internal, not shown in UI)</div>
         <div className={styles.colBodyDrawer}>
-          <TemplateSettingsForm draft={draft} metadata={FIXTURE_CANVAS_METADATA} isNew={false} onPatch={NOOP} />
+          <TemplateSettingsForm draft={draft} onPatch={NOOP} />
         </div>
       </div>
     </div>

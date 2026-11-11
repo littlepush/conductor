@@ -1,8 +1,11 @@
 
-/* S2 输入区（design-spec §二：发送按钮四态定宽 88×29 单槽变形）：
+/* S2 输入区外壳（design-spec §二：发送按钮四态定宽 88×29 单槽变形）：
    五下拉（PROVIDER / AGENT / THOUGHT / TEMPLATE / MODELS，选项来自 §6 metadata + §11 templates；
-   MODELS 仅 TEMPLATE = none 渲染）、附件 chip 行、消息输入盒（独立大盒，非表单字段）、
-   SEND / STOP / QUEUE。几何证据来自 S2.4 PNG 扫描：下拉行高约 27、输入盒高约 50、内容列 800 居中。
+   MODELS 仅 TEMPLATE = none 渲染）、附件 chip 行、SEND / STOP / QUEUE。
+   几何证据来自 S2.4 PNG 扫描：下拉行高约 27、输入盒高约 50、内容列 800 居中。
+   输入盒本体 / 行内技能节点 / 技能候选弹层样式已收敛到共享输入模块
+   components/prompt-input/promptInput.module.css（Issue #122 WP4：Instruction
+   与 message 输入共用同一实现），本文件只留外壳布局与消息区专属控件。
    偏差清单（本文件 .select）：设计稿 S2.4 是四下拉按内容宽度排列；用户决策改为
    五下拉等分整行、总宽与输入盒同宽（TEMPLATE 不再因长文案挤出 MODELS），
    模板选项不带版本、none 选项只显示 "none"。*/
@@ -30,7 +33,7 @@
   gap: 8px;
 }
 
-/* 五个下拉等分整行（flex: 1 1 0），总宽度与下方输入盒（.inputRow）同宽——
+/* 五个下拉等分整行（flex: 1 1 0），总宽度与下方输入盒同宽——
    下拉行与输入盒都是 .inner 的通栏子元素，等分后各行宽度天然对齐；
    文案过长时省略号截断（Select 组件 .value 已带 ellipsis），不再挤出 MODELS */
 .select {
@@ -97,110 +100,8 @@
   color: var(--err);
 }
 
-/* ---------- 输入盒 + 发送槽 ---------- */
+/* ---------- 行内错误（附件超限 / 发布失败）：输入区上方红字提示 ---------- */
 
-.inputRow {
-  position: relative;
-  display: flex;
-  /* SEND / 附件一排贴底右对齐（走查批 E 用户决策）：多行时按钮在输入盒右下角，
-     单行时因 .input 的 min-height 与 .inputActions 的底内边距，视觉上仍是垂直居中 */
-  align-items: flex-end;
-  background: var(--bg-inset);
-  border: 1px solid var(--border-strong);
-  border-radius: var(--radius-ctl);
-  min-height: 50px;
-  padding: 6px 8px 6px 14px;
-}
-
-.inputRow:focus-within {
-  border-color: var(--accent);
-}
-
-/* 输入盒滚动容器：文本域自身是滚动容器，浮动拇指绝对定位贴其右缘
-   （design-spec §三「滚动条」规格，与 ScrollViewport 同：只有拇指没有轨道，
-   默认隐藏、滚动或悬停时淡入，宽 8 悬停/拖拽 10，圆角 4） */
-.inputScroll {
-  position: relative;
-  flex: 1;
-  min-width: 0;
-  display: flex;
-}
-
-.input {
-  flex: 1;
-  min-width: 0;
-  border: none;
-  outline: none;
-  resize: none;
-  background: transparent;
-  font-family: var(--font-body), var(--font);
-  font-size: var(--fs-body);
-  line-height: 1.5;
-  color: var(--text-primary);
-  /* 单行时撑到 35：盒（50 高、底内边距 6）里文字中心 = 44-35+6+半行高 ≈ 25，
-     与 S2.4 定稿图单行垂直居中一致；高度上限由 autoGrow 按 5 行计算（JS），
-     超出滚动（原生滚动条由 .overlay-scroll 隐藏，走浮动拇指） */
-  min-height: 35px;
-  overflow-y: auto;
-  padding: 6px 0;
-}
-
-.inputThumb {
-  position: absolute;
-  right: 2px;
-  width: 8px;
-  border-radius: 4px;
-  background: color-mix(in srgb, var(--border-strong) 60%, transparent);
-  z-index: 5;
-  transition: opacity 0.2s ease, width 0.15s ease, background-color 0.15s ease;
-}
-
-.inputThumb:hover,
-.inputThumb.dragging {
-  width: 10px;
-  background: var(--border-strong);
-}
-
-.thumbHidden {
-  opacity: 0;
-  pointer-events: none;
-}
-
-.input::placeholder {
-  color: var(--text-dim);
-}
-
-/* ---------- contenteditable 编辑器（设计方案 v2 §4.3）----------
-   替代 v1 的 textarea 承载行内技能节点。排版与 .input 完全一致（flex / 字体 /
-   行高 / 内边距 / min-height），差异仅在：pre-wrap 渲染手工插入的 "\n" 换行
-   节点；空态占位用 data-empty::before 实现；子树由 ComposerInput 程序化管理
-   （文本节点 + 换行 + 技能节点，无块级元素）。 */
-
-.editor {
-  white-space: pre-wrap;
-  word-break: break-word;
-  cursor: text;
-}
-
-.editor[data-empty="true"]::before {
-  content: attr(data-placeholder);
-  color: var(--text-dim);
-  pointer-events: none;
-  display: block;
-}
-
-.inputActions {
-  flex: none;
-  display: flex;
-  align-items: center;
-  gap: 4px;
-  padding-left: 8px;
-  /* 底内边距 4：单行时 SEND 中心 ≈ 25（与输入文字同行中轴，S2.4 定稿图形态）；
-     多行时整排落在输入盒右下角（底缘与文字底缘齐平） */
-  padding-bottom: 4px;
-}
-
-/* 行内错误（附件超限 / 发布失败）：输入区上方红字提示 */
 .inlineError {
   font-family: var(--font-mono);
   font-size: 10.5px;
@@ -259,132 +160,4 @@
 
 .stopButton:hover {
   background: var(--err-soft);
-}
-
-/* ---------- 行内技能节点（设计方案 v2 §4.3）----------
-   contenteditable 输入框内的真行内节点：sparkles 图标 + accent 文字 +
-   pill 底色，contenteditable=false（退格整体删除）。draft.text 是唯一
-   事实来源，节点只是序列化回 "/技能名" 的渲染结果。 */
-
-.skillToken {
-  display: inline-flex;
-  align-items: center;
-  gap: 4px;
-  margin: 0 1px;
-  padding: 0 6px;
-  border-radius: var(--radius-pill);
-  background: var(--accent-soft);
-  color: var(--accent);
-  font-family: var(--font-mono);
-  font-size: 0.92em;
-  line-height: 1.6;
-  vertical-align: baseline;
-  user-select: all;
-  cursor: default;
-}
-
-.skillTokenIcon {
-  flex: none;
-}
-
-.skillTokenName {
-  font-weight: 700;
-}
-
-/* ---------- 技能候选弹层（设计方案 §4.6）----------
-   绝对定位在输入盒上方（drop-up，输入框贴近页面底部），不挤压布局；
-   几何对标 Select 面板（bg-elevated / border-strong / 阴影）与 S1.2 补全
-   浮层（组头 + 底部注记行）；高度上限 10 行（MENU_PANEL_MAX_HEIGHT），
-   浮动覆盖式滚动拇指走 overlay-scroll。z-index 低于下拉面板（30）。 */
-
-.skillMenu {
-  position: absolute;
-  bottom: calc(100% + 8px);
-  left: 0;
-  right: 0;
-  z-index: 20;
-  background: var(--bg-elevated);
-  border: 1px solid var(--border-strong);
-  border-radius: 4px;
-  box-shadow: 0 8px 20px #000000aa;
-  padding: 6px;
-  display: flex;
-  flex-direction: column;
-  gap: 2px;
-}
-
-.skillMenuScroll {
-  overflow-y: auto;
-  display: flex;
-  flex-direction: column;
-  gap: 2px;
-}
-
-.skillMenuHead {
-  padding: 4px 10px 2px;
-}
-
-.skillMenuRow {
-  display: flex;
-  align-items: center;
-  gap: 7px;
-  min-height: 28px;
-  padding: 4px 10px;
-  border: none;
-  border-radius: 3px;
-  background: transparent;
-  font-family: var(--font-mono);
-  font-size: 10.5px;
-  text-align: left;
-  cursor: pointer;
-  user-select: none;
-}
-
-.skillMenuRow:hover,
-.skillMenuRowActive {
-  background: var(--accent-soft);
-}
-
-.skillMenuIcon {
-  color: var(--text-dim);
-  flex: none;
-}
-
-.skillMenuRowActive .skillMenuIcon {
-  color: var(--accent);
-}
-
-.skillMenuName {
-  color: var(--text-primary);
-  font-weight: 700;
-  flex: none;
-}
-
-.skillMenuTag {
-  color: var(--text-dim);
-  flex: none;
-}
-
-.skillMenuDesc {
-  flex: 1;
-  min-width: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-  color: var(--text-secondary);
-}
-
-.skillMenuNote {
-  padding: 5px 10px 2px;
-  border-top: 1px solid var(--border-subtle);
-  font-family: var(--font-mono);
-  font-size: 9.5px;
-  color: var(--text-dim);
-}
-
-.skillMenuEmpty {
-  padding: 10px;
-  font-family: var(--font-mono);
-  font-size: 10.5px;
-  color: var(--text-dim);
 }

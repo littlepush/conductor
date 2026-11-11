@@ -640,6 +640,10 @@ export const TARGETS = [
     // 3.744%），冻结偏差线 4.0%。
     // 依据与证据见 visual/calibration/u8/README.md；上调须走新的偏差清单，不得直接改数值。
     deviation: 0.047,
+    // 结构断言放宽（已确认 2026-11-11，issue121 批次）：界面文字 mono→body
+    // （Issue #121 决策 2）使整屏墨迹包围盒顶边位移 3px；实测 top 3px，定 7px
+    // 容差（与 S3.2 同款）。依据与证据见 visual/calibration/issue121/README.md。
+    bboxTolerance: 7,
   },
   {
     name: "S3.3.1",
@@ -758,6 +762,8 @@ export const TARGETS = [
   },
 ];
 
-// 自身基线回归（visual:self）：三套皮肤各自一张基线，存
+// 自身基线回归（visual:self）：八套内置皮肤各自一张基线，存
 // musical/frontend/visual/baselines/<skin>/<目标名>.png（入库，跨 MR 存活）。
-export const SELF_SKINS = ["terminal", "phantom", "paper"];
+// 2026-11-11 从三套扩到八套（musical Issue #123：新增 ember / orchid /
+// glacier / dusk / slate，基线随本次里程碑 --update 生成）。
+export const SELF_SKINS = ["terminal", "phantom", "paper", "ember", "orchid", "glacier", "dusk", "slate"];

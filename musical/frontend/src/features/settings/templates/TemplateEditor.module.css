@@ -29,7 +29,8 @@
   border: none;
   background: none;
   cursor: pointer;
-  font-family: var(--font-mono);
+  /* 界面文字走 body（Issue #121 决策 2）；模板名是数据值，单独保留 mono */
+  font-family: var(--font-body), var(--font);
 }
 
 .titleDim {
@@ -44,25 +45,33 @@
 }
 
 .titleName {
+  font-family: var(--font-mono);
   font-size: 12px;
   font-weight: 700;
   color: var(--text-primary);
 }
 
 .unsaved {
-  font-family: var(--font-mono);
+  font-family: var(--font-body), var(--font);
   font-size: 9px;
   color: var(--warn);
 }
 
-.version {
-  font-family: var(--font-mono);
-  font-size: 9px;
-  color: var(--text-dim);
-}
-
 .spacer {
   flex: 1;
+}
+
+/* 顶栏 ADD STEP / SAVE：几何对齐消息区 SEND 规格（Issue #121 第 1 条——
+   29 高、radius-ctl、mono 10.5 700、字距 1px），配色语义沿用 Button 的
+   ghost / primary 变体；宽度按内容自适应，不照搬 SEND 的 88 定宽（那是
+   单槽变形按钮的专属约束）。类名挂 .topbar 下提升优先级，覆盖公共 Button
+   的几何默认值。 */
+.topbar .topbarAction {
+  height: 29px;
+  padding: 0 14px;
+  border-radius: var(--radius-ctl);
+  font-size: 10.5px;
+  letter-spacing: 1px;
 }
 
 /* ADD STEP 三项目录（STEP / END / FAILED）：按钮容器相对定位承载浮层菜单 */
@@ -115,7 +124,8 @@
   color: var(--text-primary);
 }
 
-/* 顶栏按钮定稿口径：高 26（SAVE / +ADD STEP，S3.3 定稿图 y12..37.5） */
+/* 顶栏其余按钮（返回箭头、模板名）定稿口径：高 26（S3.3 定稿图 y12..37.5）；
+   ADD STEP / SAVE 例外，走 .topbarAction 对齐 SEND 规格（29 高） */
 .topbar button {
   height: 26px;
 }
@@ -132,7 +142,7 @@
   padding: 6px 14px;
   background: var(--err-soft);
   border-bottom: 1px solid var(--err);
-  font-family: var(--font-mono);
+  font-family: var(--font-body), var(--font);
   font-size: 9.5px;
 }
 
@@ -245,7 +255,8 @@
   gap: 18px;
   padding: 0 14px;
   border-top: 1px solid var(--border-subtle);
-  font-family: var(--font-mono);
+  /* 状态栏文字是界面文字，走 body（Issue #121 决策 2） */
+  font-family: var(--font-body), var(--font);
 }
 
 .counts {

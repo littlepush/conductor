@@ -9,10 +9,18 @@
 | opencode | acp | `opencode` | `["acp"]` | auto | full |
 | zcode | zcode | `zcode` | `["app-server", "--stdio"]`（展示值，真实 argv 由启动链路解析） | none | partial（缺 image_prompt） |
 | kimi | acp | `kimi` | `["acp"]` | auto | full |
+| cursor | cursor | `cursor-agent` | `["-p", "--trust", "-f", "--output-format", "stream-json", "--stream-partial-output"]`（run 通道 print 参数；`--resume` / `--mode` / `--model` 由会话层追加，prompt 经 stdin 下发） | none | full |
 
 kimi 条目的两个扩展字段（acp 条目专用，定义见 `catalog.py` 模块说明）：
 `default_mode=yolo`（无 `--agent` 时每次建会话后切换的权限模式）、
 `auth_probe=kimi`（安装探测通过后追加的登录态离线探测）。
+
+cursor 条目的扩展字段（选型与实测见下文「cursor provider」一节）：
+`metadata_collectors=("acp", "cursor-fs")`（run 走 print 私有方言，采集走
+ACP 通道 + 磁盘技能通道）、`metadata_acp_args=("acp",)`（采集通道 spawn 专用
+argv——条目 args 是 print 参数，采集必须走 `acp` 子命令）、
+`auth_probe=cursor`（macOS Keychain `cursor-access-token` 条目存在性）、
+`auth_method="cursor_login"`（采集通道建会话前的声明式 authenticate）。
 
 full access 说明（实测结论）：opencode 的 ACP 模式**无专用 full access flag**；
 实测（v2.0.18，全局配置无 permission 键）bash / write / edit 全部直接执行，
@@ -546,6 +554,178 @@ zcode.cjs）源码与本机 zcode 数据库（`~/.zcode/cli/db/db.sqlite`、
 （description → agentType → agentId 前缀），`ZcodePatch.interpret_meta`
 读出标签 → envelope `subagent`；单测见 `tests/test_zcode_events.py`。
 
+## cursor provider（print stream-json 私有方言）
+
+Cursor 官方 CLI 是独立安装的（`curl https://cursor.com/install | bash`，
+不是桌面版的一部分）：装到 `~/.local/share/cursor-agent/versions/<版本>/`，
+并在 `~/.local/bin/` 建两个等价软链 `agent`（主名）与 `cursor-agent`（兼容名）。
+baton 的条目用 `cursor-agent`（PATH 上不易与其他程序重名）。登录走
+`agent login`（浏览器），凭据存 macOS Keychain（`cursor-access-token` 条目）。
+
+### 通道选型（2026-11-11 定）
+
+cursor 有两条可用通道，按「实时反馈、功能齐全、数据齐全」三条标准真机
+实测后选定 **print stream-json 为 run 主通道**：
+
+| 维度 | ACP 通道（`cursor-agent acp`） | print 通道（`cursor-agent -p`，选定） |
+| --- | --- | --- |
+| 实时反馈 | chunk 流式 | thinking 逐段 + assistant 逐段增量（`--stream-partial-output`）+ 工具事件即时 |
+| 工具事件信息量 | 抽象（title / rawInput / rawOutput） | 结构化分键（diff 全文、命令解析树、子代理回复全文） |
+| 子代理 | 仅 Task 工具帧 + 完成通知 | taskToolCall 带子代理输出全文 |
+| usage | **无**（见下） | **每 turn result 事件带五分类** |
+| 会话恢复 | load 吞 replay | `--resume`（实测上下文保持） |
+| 人工请求（权限 / 提问挂起） | ✓（request_permission / cursor/ask_question） | ✗（`-f` 恒放行 = yolo 语义，kimi default_mode 先例） |
+| 取消 | session/cancel 通知 | SIGTERM 杀进程（退出码 143）+ 合成 cancelled |
+| 标题 | session_info_update 推送 | 无（podium LLM 统一生成已覆盖） |
+| metadata 采集 | configOptions / available_commands | 无直接来源 |
+
+usage 的 ACP 通道缺失是三重证据的既成事实：4 轮真机探测全部原始帧 0 个
+usage 字段；社区多方独立报告同一现象（同一二进制 print 路径正常、ACP 从不
+报，如 2389-research/tracker #167）；协议根因是 ACP 规范的 turn 终态 usage
+（End-Turn Token Usage）仍为 RFD 草案（opencode 超前实现、kimi / cursor 均
+未实现）。ACP 模式还**零本地持久化**（chats / agent-transcripts 只有 print
+会话，ai-tracking 是代码行数统计），kimi-wire 式本地补充无数据可读。
+
+### run 主链路（providers/cursor/）
+
+每 turn 一个 print 进程（与 baton 每 turn 一进程模型天然契合）：
+
+```
+cursor-agent -p --trust -f --output-format stream-json --stream-partial-output \
+  [--resume <agent_session_id>] [--mode plan|ask] [--model <modelId>]   # prompt 经 stdin
+```
+
+- **spawn 在 prompt() 内**（实测：CLI 在 stdin 写入前阻塞，session_id 随
+  首个 turn 的 system/init 事件产生）——open_session 只记录参数；binding
+  的写回因此分两段：establish 阶段能写则写（agent_session_id 为空则跳过），
+  turn 结束后补写（app.py 的既有 PUT 逻辑加了空值跳过与 turn 后补写）；
+- stdout 逐行 JSON 事件经 `providers/cursor/events.py` 翻译成 ACP 形态
+  update，交既有 `acp/normalizer` 归一化（zcode 同款复用路径）；
+- 事件里的 `session_id` 以进程观测值为准回填 `agent_session_id`（new 场景
+  在此产生 id；resume 场景真机返回同一 id，覆盖无感）。
+
+### 实测记录（2026-11-05-86047df，macOS arm64，已登录）
+
+**事件形态**（stdout 逐行 JSON）：
+
+| 事件 | 形态 | 翻译去向 |
+| --- | --- | --- |
+| `system/init` | `session_id` / `model` / `permissionMode` | 会话 id 捕获（不出事件） |
+| `user` | 回显用户消息 | 忽略（server 已有原文） |
+| `thinking/delta` + `completed` | 流式思考增量 | agent_thought_chunk |
+| `assistant`（增量帧） | **有 `timestamp_ms` 且无 `model_call_id`** | agent_message_chunk |
+| `assistant`（完整帧） | 带 `model_call_id`，或两者都无 | 只标记消息闭合（不出 chunk） |
+| `tool_call` started/completed | 载荷按工具类型分键 | tool_call / tool_call_update |
+| `result` success/其他 | 最终回复 + usage 五分类 | turn 终态 + turn_finished.usage |
+
+**assistant 帧判定（2026-11-11 真机复核）**：结尾段落会先以增量帧发出、
+随后**同一内容以无标记的完整帧再到达一次**（既无 timestamp_ms 也无
+model_call_id）——按增量处理会把结尾渲染两遍，判定必须用官方区分法
+「增量 = 有 timestamp_ms 且无 model_call_id」，完整帧只闭合不重发。
+
+**工具事件分键**（比 ACP 的抽象形态信息量大）：
+
+| 键 | args（started） | result（completed） |
+| --- | --- | --- |
+| `editToolCall` | `path` + `streamContent` | `success.path/linesAdded/diffString`（diffString 翻译成 ACP diff 内容块） |
+| `shellToolCall` | `command` + `workingDirectory` + 解析后的命令树 | 命令输出 |
+| `readToolCall` | `path` | 文件内容摘要 |
+| `taskToolCall` | `description` / `prompt` / `subagentType` / `agentId` | `success.conversationSteps[].assistantMessage.text`（**子代理回复全文**）+ `isBackground` |
+
+未识别的类型键（CLI 升级新增）整体进 rawInput 的 `_toolBody` 保留（action
+走 other，不崩溃）；toolCallId 内含换行符（`call-…\nfc_…_0` 形态），按不透明
+标识原样保留不改写。
+
+**usage 口径实证**：result 事件
+`{"inputTokens", "outputTokens", "cacheReadTokens"(无 d), "cacheWriteTokens",
+"reasoningTokens"}`；样本 `inputTokens=76, cacheReadTokens=12288`——76 < 12288
+数学上不可能包含，证明 **inputTokens 不含 cacheReadTokens**（与 opencode 同
+口径、与 zcode 相反），直接映射不需做减法；`outputTokens` 与
+`reasoningTokens` 的包含关系样本无法判定（29 vs 28），按不相交直接映射，
+升级版本时以总量等式复核。`build_turn_usage` 的键表已同时认两个真机键名
+（`cachedReadTokens` / `cacheReadTokens` → cache_read_tokens）。
+
+**行为实测**：
+
+- resume：`--resume <sid>` 接续上下文（跨进程正确回忆先前创建的文件），
+  session_id 保持；`baton probe` 第二轮经 debug 缓存命中 → resume 验证通过；
+- 取消：SIGTERM → 退出码 143、无 result 事件 → 合成 cancelled；
+- 崩溃：非零退出且无 result → error 收尾 + agent_connection_lost 事件
+  （含 stderr 尾巴）；进程退出与 EOF 哨兵的到达顺序有竞态，终态判定统一
+  在循环外做（挂在单条路径上会漏 error 事件）；
+- prompt 模式需要 `--trust`（未信任目录启动即退）；`-f` 使非白名单命令
+  （find / wc / git status）直接执行，全程无权限往返。
+
+### metadata 采集（acp 主通道 + cursor-fs 补充通道）
+
+run 走 print 但**采集走 ACP 通道**（只读短连接，与 run 通道分离）：
+
+- 主通道 acp：`authenticate {methodId: "cursor_login"}`（条目 auth_method
+  声明注入；**不认证直接 session/new 报 -32000**）→ session/new 应答的
+  configOptions[category=model]（47 个模型，modelId 是参数化方括号形态如
+  `grok-4.7[context=256k,reasoning_effort=high,fast=true]`）与
+  configOptions[category=mode]（agent / plan / ask）；
+  `available_commands_update` 的 `availableCommands` 字段 → commands（32 个，
+  description 尾部带 `(global)` / `(builtin skill)` 标记）；
+  **采集 spawn 用 `metadata_acp_args=("acp",)`**——条目 args 是 print 参数，
+  不声明的话采集器会把 print 参数错发（进程等 stdin 永远不应答，采集
+  超时，真机踩过）；
+- initialize 应答**无 agentInfo**（opencode / kimi 都有）→ metadata 输出的
+  agent_name / agent_version 如实为空；
+- thought_levels 恒空（档位编在 modelId 方括号参数里）；
+- 补充通道 cursor-fs：`~/.cursor/skills-cursor/<技能名>/SKILL.md`（CLI
+  内置技能，本机 20 个）；共享目录 `~/.agents/skills/` 的技能**不被 cursor
+  识别**（真机核实：三个共享技能名均未出现在会话命令清单），不扫。
+
+真机 `baton metadata cursor --json`：ok=true、models 47 / agents 3 /
+skills 20 / commands 32 / thought_levels 0、warnings 为空。
+
+### 登录探测（auth_probe=cursor）
+
+macOS：`security find-generic-password -s cursor-access-token` 不带 `-w`
+（只查条目存在性，不读凭据内容、不触发授权弹窗）；条目缺失 / 命令失败按
+未登录（提示 `agent login`）。非 macOS 返回「可用但未验证」（不做探测，
+登录状态由 turn 阶段的认证错误如实上报——Linux 凭据存储形态未调研，
+误标未登录比误标已登录更糟）。
+
+### 已知边界（一期不做 / 做不到）
+
+- **人工请求**：print 通道无交互（`-f` 恒放行），权限确认与提问不挂起、
+  不产生 human_request 事件（musical 对 cursor 不出现权限横幅）——yolo
+  语义，kimi default_mode=yolo 先例。ACP 通道具备完整人工请求能力，作为
+  演进备份保留实测知识；
+- **thought_level**：无该能力，`--thought-level` 走既有降级路径（上报
+  thought_level_apply_failed error 事件，turn 不阻断）；
+- **标题**：无标题事件，podium 的 LLM 统一生成方案覆盖；
+- **embeddedContext / 图片**：prompt 经 stdin 只传文本块，图片输入本期
+  不支持（ACP 通道 image=true，演进备份启用时自然获得）；
+- **plan 模式约束力**：`--mode plan` 下 agent 可自行切换模式继续执行
+  （ACP 实测 switch_mode 工具行为，无人工审批），编排模板依赖 plan 只读
+  语义时需知晓；
+- **子代理归属**：taskToolCall 的工具帧归属主 agent 时间线（envelope
+  subagent 为 null），子代理回复全文在工具结果里；子代理内部步骤不可见
+  （ACP 通道同样无归属信号）；
+- **ACP 通道演进备份**：官方给 ACP 补 usage（End-Turn Token Usage RFD
+  落地 + cursor 跟进）或业务需要权限确认挂起时，可评估切换 run 通道到
+  ACP——届时经 build_turn_usage 通用路径自动接入（注意 cacheReadTokens
+  键名已在键表），并获得 cursor/ask_question / cursor/create_plan 的完整
+  人工请求能力。
+
+### 版本升级复核清单
+
+1. **usage 字段出现检查**（必查）：升级后跑一轮 ACP 真机探测，全扫
+   session/prompt 应答与通知是否出现 usage 字段（社区已在推动，出现即评估
+   切换 ACP 通道）；
+2. 事件形态漂移：assistant 帧标记（timestamp_ms / model_call_id）判定、
+   工具类型键（editToolCall / shellToolCall / taskToolCall…）是否有新增或
+   改名（未识别键进 _toolBody，不崩溃但 action 退化 other）；
+3. `outputTokens` 与 `reasoningTokens` 的包含关系：以总量等式复核
+   （样本不足，2026-11-11 待补验）；
+4. 登录判据：Keychain 条目名是否变化（CLI 更换存储时探测会误报未登录）；
+5. skills 目录：`~/.cursor/skills-cursor/` 的布局（.sync-manifest.json
+   同步机制）是否变化；`~/.agents/skills/` 是否开始被识别（识别后应加入
+   cursor-fs 扫描源）。
+
 ## 实测记录：kimi 2.1.1（2026-10-20 复验）
 
 实测环境：macOS，kimi code CLI 2.1.1（`~/.kimi-code/bin/kimi acp`），官方安装位置，
@@ -971,6 +1151,7 @@ kimi 不经 ACP 提供计费 token（见 kimi 小节实测），baton 改从其�
 | kimi 2.4.1 | 无数据（不出键） | 无数据（不出键） | 无数据（不出键） | 无数据（不出键） | 两种声明形态下都发送：`used` / `size`（实测完整声明与空声明各一轮） | 无数据（不出键，通知不再带 cost 键） |
 | kimi 2.4.1 + 遥测补充 | 本地 wire.jsonl 的 usage.record 增量累加（inputOther / output；2026-11-06 起缓存写入不再并入 input，见「本地遥测补充」小节）；ACP 应答将来提供 usage 时以应答优先 | 同一路径的 inputCacheRead 累加 | 同一路径的 inputCacheCreation 累加 | 无数据（遥测无此字段，缺键） | 最后一条 `usage_update` 的 `used` / `size` | 无数据（不出键） |
 | zcode 3.15.3 | `turn.completed` 的 `usage.inputTokens − usage.cacheReadTokens` / `usage.outputTokens − usage.reasoningTokens` | `turn.completed` 的 `usage.cacheReadTokens` | `turn.completed` 的 `usage.cacheWriteTokens` | `turn.completed` 的 `usage.reasoningTokens` | 最后一条 `usage_update`（`session.updated` 累计帧）的 `used` / `size` | 无数据（不出键） |
+| cursor 2026.11.05-86047df | print 通道 result 事件的 `usage.inputTokens` / `usage.outputTokens`（inputTokens 原生不含缓存读，直接映射不需减法） | 同一 `usage.cacheReadTokens`（无 d 键名，`build_turn_usage` 键表已认） | 同一 `usage.cacheWriteTokens` | 同一 `usage.reasoningTokens` | 无数据（print 通道无 usage_update 通知，不出键） | 无数据（不出键） |
 | exec 模式 | — | — | — | — | — | —（整体 `null`） |
 
 通用规则：只写有数据的键，全无数据时 `usage` 整体为 `null`；agent 不提供

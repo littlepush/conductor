@@ -9,7 +9,7 @@
 import { Icon } from "../../components/icons";
 import { MENU_PANEL_MAX_HEIGHT } from "../../components/menuPanel";
 import type { SkillMenuGroup, SkillMenuItem } from "./skillToken";
-import styles from "./Composer.module.css";
+import styles from "./promptInput.module.css";
 
 interface SkillMenuProps {
   /** 过滤后的分组（顺序 = 候选扁平序，activeIndex 按同一顺序计） */

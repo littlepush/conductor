@@ -40,6 +40,11 @@ const SKIN_LABELS: Record<Skin, string> = {
   terminal: "terminal",
   phantom: "phantom",
   paper: "paper",
+  ember: "ember",
+  orchid: "orchid",
+  glacier: "glacier",
+  dusk: "dusk",
+  slate: "slate",
 };
 
 /** 徽章分组的展示顺序（严重度递增）与状态词；零计数的状态不显示。 */
@@ -62,7 +67,7 @@ export function TopBar() {
   const terminalOpen = useTerminalSessionsStore((s) => s.open);
   const setTerminalOpen = useTerminalSessionsStore((s) => s.setOpen);
   const skin = useUiStore((s) => s.skin);
-  const setSkin = useUiStore((s) => s.setSkin);
+  const setBuiltInSkin = useUiStore((s) => s.setBuiltInSkin);
   const navigate = useNavigate();
 
   const fx = useFixture<ConsoleFixture>();
@@ -182,7 +187,7 @@ export function TopBar() {
                     type="button"
                     className={`${styles.skinRow} ${skin === name ? styles.active : ""}`}
                     onClick={() => {
-                      setSkin(name);
+                      setBuiltInSkin(name);
                       setSkinOpen(false);
                     }}
                   >

@@ -26,9 +26,9 @@ import {
   useState,
 } from "react";
 
-import { inputMaxHeight, inputMinHeight } from "./sendLogic";
+import { inputMaxHeight, inputMinHeight } from "./heights";
 import { scanSkillTokens } from "./skillToken";
-import styles from "./Composer.module.css";
+import styles from "./promptInput.module.css";
 
 export interface ComposerInputHandle {
   focus(): void;
@@ -49,6 +49,8 @@ export interface ComposerInputProps {
   /** 当前命中面的技能名集合（provider 决定），供行内节点渲染与手打转节点。 */
   skillNames: Set<string>;
   placeholder: string;
+  /** 无障碍名称（contenteditable 的 aria-label），缺省 "Message"。 */
+  ariaLabel?: string;
   /** 弹层打开期间为 true：aria 指向高亮候选，且光标 / 选区变化时上报过滤词。 */
   menuOpen: boolean;
   activeDescendant?: string;
@@ -60,8 +62,9 @@ export interface ComposerInputProps {
   onSlashToken(query: string | null): void;
   onFocus(): void;
   onBlur(): void;
-  /** 粘贴 / 拖放携带的文件走附件上传链路（与 📎 同一入口）。 */
-  onPickFiles(files: File[]): void;
+  /** 粘贴 / 拖放携带的文件走附件上传链路（与 📎 同一入口）；不传则文件被忽略
+   *  （Instruction 输入框不带附件黏贴能力，Issue #121 决策 5）。 */
+  onPickFiles?(files: File[]): void;
 }
 
 /** 判断元素是否是技能行内节点。 */
@@ -289,6 +292,7 @@ export const ComposerInput = forwardRef<ComposerInputHandle, ComposerInputProps>
       onFocus,
       onBlur,
       onPickFiles,
+      ariaLabel = "Message",
     },
     ref,
   ) {
@@ -598,7 +602,7 @@ export const ComposerInput = forwardRef<ComposerInputHandle, ComposerInputProps>
       const files = Array.from(clipboard?.files ?? []);
       if (files.length > 0) {
         event.preventDefault();
-        onPickFiles(files);
+        onPickFiles?.(files);
         return;
       }
       const text = clipboard?.getData("text/plain") ?? "";
@@ -617,7 +621,7 @@ export const ComposerInput = forwardRef<ComposerInputHandle, ComposerInputProps>
       const files = Array.from(event.dataTransfer?.files ?? []);
       event.preventDefault();
       if (files.length > 0) {
-        onPickFiles(files);
+        onPickFiles?.(files);
         return;
       }
       const text = event.dataTransfer?.getData("text/plain") ?? "";
@@ -812,7 +816,7 @@ export const ComposerInput = forwardRef<ComposerInputHandle, ComposerInputProps>
           suppressContentEditableWarning
           role="textbox"
           aria-multiline="true"
-          aria-label="Message"
+          aria-label={ariaLabel}
           data-composer-input="true"
           data-placeholder={placeholder}
           data-empty="true"

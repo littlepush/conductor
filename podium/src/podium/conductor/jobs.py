@@ -129,6 +129,11 @@ class ActiveTurn:
     # An answer that has been submitted but not yet delivered to baton (stored while the WS is down during a pause wait;
     # resent after reconnect, the delivered flag marks whether it has been delivered)
     human_answer: dict[str, Any] | None = None
+    # agent_question 应答提交时已物化 origin=human 消息（api/turns.py
+    # _submit_agent_answer，Issue #120）：置位后 baton 的 §7.1.7 接续原文 chunk
+    # 不再重复落库 / 转发（internal/baton_ws.py 摄取处判本标记）。内存标记，
+    # podium 在等待期重启会丢——那时退化成两条重复记录，可接受的降级。
+    human_answer_recorded: bool = False
     # The latest event_id from baton that has been persisted for this turn (advanced batch by batch by the write confirmation pipeline
     # internal/ingest.py; the attach_ack on reconnect carries it, and baton only resends frames after this
     # position). Only covers frames baton sent; podium's own events are not included; stored in memory,
