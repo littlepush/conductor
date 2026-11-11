@@ -78,7 +78,10 @@ from podium.conductor.resume import chain_turn_ids as resume_chain_turn_ids
 from podium.conductor.resume import rebuild_iterations as resume_rebuild_iterations
 from podium.conductor.templates import (
     DEFAULT_MAX_PARALLEL,
+    DETECTOR_FALSE,
+    DETECTOR_TRUE,
     END_LITERAL,
+    LOOP_COUNT_DETECTOR_TYPE,
     branch_step_targets,
     step_routing_tables,
 )
@@ -734,25 +737,22 @@ class Engine:
                         # The transition values are read from the step's output entries (the artifacts table)
                         extracted_output = await self._extracted_from_outputs(turn_id, step)
 
-                elif steps[current_step].get("type") == "condition":
-                    # ---- condition step (v3, #134 §4.4): synchronous engine-side
-                    # evaluation, no provider / process / agent resource. The loop
-                    # check reads the watched step's iteration count (inherited
-                    # along the continuation chain via resume_rebuild_iterations)
-                    # and writes one of the entry's two enum values as an
-                    # ordinary Result; routing then follows the same table
-                    # evaluation as any other step.
+                elif steps[current_step].get("type") == LOOP_COUNT_DETECTOR_TYPE:
+                    # ---- loop-count detector (v3 §4.4; Issue #137 naming pass):
+                    # synchronous engine-side evaluation, no provider / process /
+                    # agent resource. Reads the watched step's iteration count
+                    # (inherited along the continuation chain via
+                    # resume_rebuild_iterations) and materializes the implicit
+                    # binary Result named after this step id ("true"/"false");
+                    # routing follows the same table evaluation as any other step.
                     step = steps[current_step]
                     seq_box["value"] += 1
                     seq = seq_box["value"]
                     iterations[current_step] = iterations.get(current_step, 0) + 1
-                    cond = step.get("condition") or {}
-                    watch = str(cond.get("watch"))
-                    when_true = str(cond.get("when_true"))
-                    entry = next(e for e in step.get("outputs") or [] if isinstance(e, dict))
-                    enum_values = [str(v) for v in entry.get("format", {}).get("values", [])]
-                    reached = iterations.get(watch, 0) >= int(cond.get("limit", 1))
-                    value = when_true if reached else next(v for v in enum_values if v != when_true)
+                    watch = str(step.get("watch"))
+                    limit = int(step.get("limit", 1))
+                    reached = iterations.get(watch, 0) >= limit
+                    value = DETECTOR_TRUE if reached else DETECTOR_FALSE
                     job_id = new_job_id()
                     now = now_ts()
                     await self._store.insert_job(
@@ -763,7 +763,7 @@ class Engine:
                         step_id=current_step,
                         iteration=iterations[current_step],
                         seq=seq,
-                        provider="condition",
+                        provider=LOOP_COUNT_DETECTOR_TYPE,
                         agent=None,
                         workdir=workdir,
                         conversation=current_step,
@@ -773,7 +773,7 @@ class Engine:
                             [
                                 {
                                     "type": "text",
-                                    "text": f"{watch} 执行 {iterations.get(watch, 0)} 次，上限 {cond.get('limit')}",
+                                    "text": f"{watch} 执行 {iterations.get(watch, 0)} 次，上限 {limit}",
                                 }
                             ],
                             ensure_ascii=False,
@@ -794,17 +794,17 @@ class Engine:
                         self._store,
                         turn_id=turn_id,
                         session_id=session_id,
-                        name=str(entry.get("name")),
+                        name=current_step,
                         job_id=job_id,
                         content=json.dumps(value, ensure_ascii=False),
                         formatted=True,
-                        format_spec=entry.get("format"),
+                        format_spec={"type": "enum", "values": [DETECTOR_TRUE, DETECTOR_FALSE]},
                         update_mode="overwrite",
-                        consume=str(entry.get("consume") or "always"),
+                        consume="always",
                         created_at=now_ts(),
                         chain_turn_ids=chain,
                     )
-                    extracted_output = {str(entry.get("name")): value}
+                    extracted_output = {current_step: value}
                 else:
                     # ---- agent step ----
                     step = steps[current_step]
@@ -1992,8 +1992,8 @@ class Engine:
             # transition-evaluation values are built here (no formatter job for a human step).
             extracted_output = await self._extracted_from_outputs(turn_id, step)
             outputs = []
-        if outputs and step.get("type") == "condition":
-            # Condition step: the entry value was written by the branch runner
+        if outputs and step.get("type") == LOOP_COUNT_DETECTOR_TYPE:
+            # Detector: the binary value was written by the branch runner
             # (synchronous evaluation, no formatter); only routing follows
             outputs = []
         if outputs:

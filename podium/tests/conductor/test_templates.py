@@ -530,11 +530,11 @@ def test_human_step_constraints() -> None:
     validate_template(make_body(step_a={"type": "human", "config": "等人工确认", "provider": None}))
 
 
-# ---- condition steps (v3, #134 §4.4) ----
+# ---- loop-count detector steps (v3 §4.4; Issue #137 rename pass) ----
 
 
 def make_loop_body(**overrides) -> dict:
-    """A valid loop-check template: watch a, limit 2, two-value enum output with routing."""
+    """A valid loop-count detector template: flat watch/limit, implicit binary Result routing."""
     body: dict = {
         "name": "loop-demo",
         "entry": "a",
@@ -554,17 +554,12 @@ def make_loop_body(**overrides) -> dict:
                 ],
             },
             "loop_check": {
-                "type": "condition",
-                "condition": {"kind": "loop", "watch": "a", "limit": 2, "when_true": "达到上限"},
-                "outputs": [
-                    {
-                        "name": "loop-state",
-                        "format": {"type": "enum", "values": ["未达到", "达到上限"]},
-                        "routing": [
-                            {"when": "未达到", "to": "a"},
-                            {"when": "达到上限", "to": "end"},
-                        ],
-                    }
+                "type": "loop_count_detector",
+                "watch": "a",
+                "limit": 2,
+                "routing": [
+                    {"when": "false", "to": "a"},
+                    {"when": "true", "to": "end"},
                 ],
             },
         },
@@ -574,11 +569,11 @@ def make_loop_body(**overrides) -> dict:
     return body
 
 
-def test_condition_step_valid_shape_passes() -> None:
+def test_detector_valid_shape_passes() -> None:
     validate_template(make_loop_body())
 
 
-def test_condition_step_rejects_agent_fields_and_config() -> None:
+def test_detector_rejects_agent_fields_and_config() -> None:
     body = make_loop_body()
     body["steps"]["loop_check"]["config"] = "检查"
     expect_invalid(body, "不允许声明 config")
@@ -590,67 +585,100 @@ def test_condition_step_rejects_agent_fields_and_config() -> None:
     expect_invalid(body, "不允许声明 extra_inputs")
 
 
-def test_condition_step_declaration_matrix() -> None:
-    """watch must be a declared other step; limit is 1-10; when_true must be one of the two enum values; the
-    output must be exactly one two-value enum."""
-    body = make_loop_body()
-    body["steps"]["loop_check"]["condition"] = {
-        "kind": "loop",
-        "watch": "ghost",
-        "limit": 2,
-        "when_true": "达到上限",
-    }
-    expect_invalid(body, "watch")
-    body = make_loop_body()
-    body["steps"]["loop_check"]["condition"] = {
-        "kind": "loop",
-        "watch": "loop_check",
-        "limit": 2,
-        "when_true": "达到上限",
-    }
-    expect_invalid(body, "自身")
-    body = make_loop_body()
-    body["steps"]["loop_check"]["condition"] = {
-        "kind": "loop",
-        "watch": "a",
-        "limit": 11,
-        "when_true": "达到上限",
-    }
-    expect_invalid(body, "limit")
-    body = make_loop_body()
-    body["steps"]["loop_check"]["condition"] = {
-        "kind": "loop",
-        "watch": "a",
-        "limit": 2,
-        "when_true": "别的",
-    }
-    expect_invalid(body, "when_true")
-    body = make_loop_body()
-    body["steps"]["loop_check"]["condition"] = {
-        "kind": "timer",
-        "watch": "a",
-        "limit": 2,
-        "when_true": "达到上限",
-    }
-    expect_invalid(body, "kind")
+def test_detector_rejects_outputs_and_nested_condition() -> None:
+    """Issue #137：判断输出是机制内置的二值结果——outputs 声明与嵌套 condition 形态都拒收。"""
     body = make_loop_body()
     body["steps"]["loop_check"]["outputs"] = [
         {
             "name": "loop-state",
-            "format": {"type": "enum", "values": ["未达到", "达到上限", "别的"]},
+            "format": {"type": "enum", "values": ["未达到", "达到上限"]},
             "routing": [{"when": "otherwise", "to": "a"}],
         }
     ]
-    expect_invalid(body, "恰好两个取值")
+    expect_invalid(body, "不声明 outputs")
+    body = make_loop_body()
+    body["steps"]["loop_check"]["condition"] = {
+        "kind": "loop",
+        "watch": "a",
+        "limit": 2,
+        "when_true": "达到上限",
+    }
+    expect_invalid(body, "嵌套 condition 声明已废除")
+
+
+def test_detector_declaration_matrix() -> None:
+    """watch must be a declared other step; limit is 1-10."""
+    body = make_loop_body()
+    body["steps"]["loop_check"]["watch"] = "ghost"
+    expect_invalid(body, "watch")
+    body = make_loop_body()
+    body["steps"]["loop_check"]["watch"] = "loop_check"
+    expect_invalid(body, "自身")
+    body = make_loop_body()
+    body["steps"]["loop_check"]["limit"] = 11
+    expect_invalid(body, "limit")
+
+
+def test_detector_routing_literals_covered() -> None:
+    """detector 的隐式 Result 值域是 true/false——分支字面量按覆盖检查点名。"""
+    body = make_loop_body()
+    body["steps"]["loop_check"]["routing"] = [{"when": "true", "to": "end"}]
+    validate_template(body)  # 结构合法（保存放行）
+    warnings = compute_warnings(body)
+    assert any("loop_check" in w and "false" in w for w in warnings)
+
+
+def test_detector_migration_from_early_v3_condition() -> None:
+    """迁移（Issue #137）：旧 type=condition（嵌套声明 + 两值 enum 条目）拍平为新形态，
+    路由字面量从旧枚举值改写为 true/false。"""
+    old_body = {
+        "name": "t",
+        "entry": "review",
+        "steps": {
+            "review": {"provider": "fake", "config": "c"},
+            "loop_check": {
+                "type": "condition",
+                "condition": {
+                    "kind": "loop",
+                    "watch": "review",
+                    "limit": 2,
+                    "when_true": "达到上限",
+                },
+                "outputs": [
+                    {
+                        "name": "loop-state",
+                        "format": {"type": "enum", "values": ["未达到", "达到上限"]},
+                        "routing": [
+                            {"when": "未达到", "to": "review"},
+                            {"when": "达到上限", "to": "human"},
+                        ],
+                    }
+                ],
+            },
+            "human": {"type": "human", "config": "确认"},
+        },
+    }
+    migrated, notes = migrate_template_body(old_body)
+    detector = migrated["steps"]["loop_check"]
+    assert detector["type"] == "loop_count_detector"
+    assert detector["watch"] == "review"
+    assert detector["limit"] == 2
+    assert detector["routing"] == [
+        {"when": "false", "to": "review"},
+        {"when": "true", "to": "human"},
+    ]
+    assert "outputs" not in detector
+    assert any("loop_count_detector" in note for note in notes)
+    # 幂等：新形态再迁移无变化
+    again, again_notes = migrate_template_body(migrated)
+    assert again is migrated and again_notes == []
 
 
 def test_config_blank_rejected() -> None:
     expect_invalid(make_body(step_a={"config": "   "}), "config")
     expect_invalid(make_body(step_a={"config": None}), "config")
-    # A condition step carries no config: omitting it is valid, a non-blank one is rejected
-    body = make_loop_body()
-    body["steps"]["loop_check"].pop("config", None)
-    validate_template(body)
+    # A detector step carries no config: the flat form has none to begin with
+    validate_template(make_loop_body())
 
 
 def test_on_human_request_field() -> None:

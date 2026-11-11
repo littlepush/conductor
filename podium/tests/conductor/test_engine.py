@@ -412,23 +412,15 @@ async def test_loop_check_step_routes_to_manual_at_limit(store) -> None:
                     }
                 ],
             },
+            # Loop-count detector (Issue #137): flat watch/limit, implicit binary
+            # Result named after the step id — routing literals are "true"/"false"
             "loop_check": {
-                "type": "condition",
-                "condition": {
-                    "kind": "loop",
-                    "watch": "review",
-                    "limit": 2,
-                    "when_true": "达到上限",
-                },
-                "outputs": [
-                    {
-                        "name": "loop-state",
-                        "format": {"type": "enum", "values": ["未达到", "达到上限"]},
-                        "routing": [
-                            {"when": "未达到", "to": "review"},
-                            {"when": "达到上限", "to": "manual"},
-                        ],
-                    }
+                "type": "loop_count_detector",
+                "watch": "review",
+                "limit": 2,
+                "routing": [
+                    {"when": "false", "to": "review"},
+                    {"when": "true", "to": "manual"},
                 ],
             },
             "manual": {"provider": "fake", "config": "人工汇报"},
@@ -456,12 +448,12 @@ async def test_loop_check_step_routes_to_manual_at_limit(store) -> None:
         ("loop_check", "step", "completed"),
         ("manual", "step", "completed"),
     ]
-    # The loop check writes its Result as an ordinary artifact
-    states = [json.loads((await store.get_artifact(turn_id, "loop-state"))["content"])]
-    assert states == ["达到上限"]
-    # The condition step's jobs are engine-side evaluations (provider=condition)
+    # The detector materializes its implicit binary Result (named after the step id)
+    states = [json.loads((await store.get_artifact(turn_id, "loop_check"))["content"])]
+    assert states == ["true"]
+    # The detector's jobs are engine-side evaluations (provider=loop_count_detector)
     checks = [j for j in jobs if j["step_id"] == "loop_check"]
-    assert all(j["provider"] == "condition" for j in checks)
+    assert all(j["provider"] == "loop_count_detector" for j in checks)
 
 
 @pytest.mark.asyncio
@@ -1453,17 +1445,12 @@ async def test_loop_check_counts_are_independent_per_watched_step(store) -> None
 
     def loop_check(watch, back, done):
         return {
-            "type": "condition",
-            "condition": {"kind": "loop", "watch": watch, "limit": 2, "when_true": "达到上限"},
-            "outputs": [
-                {
-                    "name": f"{watch}-loop",
-                    "format": {"type": "enum", "values": ["未达到", "达到上限"]},
-                    "routing": [
-                        {"when": "未达到", "to": back},
-                        {"when": "达到上限", "to": done},
-                    ],
-                }
+            "type": "loop_count_detector",
+            "watch": watch,
+            "limit": 2,
+            "routing": [
+                {"when": "false", "to": back},
+                {"when": "true", "to": done},
             ],
         }
 

@@ -13,7 +13,7 @@ Gone from the protocol (the three-case exception model, #134 §4.3): the flat
 top-level `transitions` array, `status` conditions, `to: "failed"`, rule-level
 `max_loops` / `message`. Job-level failures never enter routing — the turn
 closes failed mechanically and the follow-up input is governed by the
-template's `on_abnormal_exit`. Loop guards are explicit `type: "condition"`
+template's `on_abnormal_exit`. Loop guards are explicit `type:"loop_count_detector"`
 steps (first version: the loop check) whose output is an ordinary Result.
 
 This module is responsible for:
@@ -61,7 +61,7 @@ FORMAT_RETRIES_RANGE = (0, 2)
 
 # ---- value domains ----
 
-STEP_TYPES = ("agent", "human", "condition")
+STEP_TYPES = ("agent", "human", "loop_count_detector")
 UPDATE_MODES = ("overwrite", "append")
 # The two consume behaviors of an output entry (declared by the writer): always = readable
 # long-term (default); once = consumed by one scheduling wave (the prompt read marks it)
@@ -82,8 +82,13 @@ OUTPUT_VIA_VALUES = ("formatter_job", "llm_endpoint")
 END_LITERAL = "end"
 # The reserved marker of the default branch (at most one per table, must be its last branch)
 DEFAULT_BRANCH_WHEN = "otherwise"
-# The condition kinds of a condition step (first version: the loop check only)
-CONDITION_KINDS = ("loop",)
+# The loop-count detector step type: counts the watched step's iterations and
+# materializes a fixed boolean Result ("true" / "false", the step id names it) —
+# no outputs declaration, the output shape is the mechanism's own (Issue #137)
+LOOP_COUNT_DETECTOR_TYPE = "loop_count_detector"
+# The implicit binary Result values of a detector
+DETECTOR_TRUE = "true"
+DETECTOR_FALSE = "false"
 # The condition operator system: match is the explicit spelling of a bare value
 CONDITION_OPERATORS = ("match", "in", "contains", "contains_any")
 # The length cap of the operand list of in / contains_any
@@ -129,13 +134,17 @@ def step_routing_tables(step_id: str, step: dict[str, Any]) -> list[dict[str, An
     tables: list[dict[str, Any]] = []
     routing = step.get("routing")
     if isinstance(routing, list) and routing:
+        is_detector = step.get("type") == LOOP_COUNT_DETECTOR_TYPE
         tables.append(
             {
-                "result": "response",
-                "domain": "response",
-                "enum_values": None,
+                # A detector's step.routing is the table of its implicit binary
+                # Result (named after the step id, values "true"/"false") — not
+                # the response table (a detector has no response text)
+                "result": step_id if is_detector else "response",
+                "domain": "enum" if is_detector else "response",
+                "enum_values": [DETECTOR_TRUE, DETECTOR_FALSE] if is_detector else None,
                 "branches": routing,
-                "where": f"步骤 {step_id} routing（response 表）",
+                "where": f"步骤 {step_id} routing（{'detector 二值结果表' if is_detector else 'response 表'}）",
             }
         )
     for entry in step.get("outputs") or []:
@@ -486,7 +495,7 @@ def _validate_routing_table(
             break
 
 
-def _validate_condition_step(
+def _validate_loop_count_detector(
     step: dict[str, Any],
     *,
     step_id: str,
@@ -494,43 +503,29 @@ def _validate_condition_step(
     errors: list[str],
     where: str,
 ) -> None:
-    """The condition step validation: the loop-check declaration and its single two-value enum output."""
-    condition = step.get("condition")
-    if not isinstance(condition, dict):
-        errors.append(f"{where}: condition 必须是对象（{{kind, watch, limit, when_true}}）")
-        return
-    unknown = set(condition) - {"kind", "watch", "limit", "when_true"}
-    if unknown:
-        errors.append(
-            f"{where}: condition 只允许 kind/watch/limit/when_true 键，多余键：{sorted(unknown)}"
-        )
-    if condition.get("kind") not in CONDITION_KINDS:
-        errors.append(f"{where}: condition.kind 只允许 {'/'.join(CONDITION_KINDS)}")
-        return
-    watch = condition.get("watch")
+    """The loop-count detector validation (Issue #137): flat watch / limit fields, no outputs declaration.
+
+    The output shape is the mechanism's own — an implicit binary Result named
+    after the step id ("true" / "false" string values); there is nothing for the
+    author to declare, so declaring outputs (or the legacy nested condition
+    object / when_true) is rejected with a pointer to the new flat form.
+    """
+    watch = step.get("watch")
     if not isinstance(watch, str) or watch not in steps:
-        errors.append(f"{where}: condition.watch 必须是已声明的步骤 id，实际是 {watch!r}")
+        errors.append(f"{where}: watch 必须是已声明的步骤 id，实际是 {watch!r}")
     elif watch == step_id:
-        errors.append(f"{where}: condition.watch 不允许是自身（环内自检无法推进）")
-    limit = condition.get("limit")
+        errors.append(f"{where}: watch 不允许是自身（环内自检无法推进）")
+    limit = step.get("limit")
     low, high = LOOP_LIMIT_RANGE
     if not isinstance(limit, int) or isinstance(limit, bool) or not low <= limit <= high:
-        errors.append(f"{where}: condition.limit 必须在 [{low}, {high}] 内")
-    when_true = condition.get("when_true")
-    if not isinstance(when_true, str) or when_true == "":
-        errors.append(f"{where}: condition.when_true 必须是非空字符串")
-    # The output: exactly one enum entry with exactly two values, when_true among them
-    outputs = step.get("outputs")
-    entries = [e for e in (outputs or []) if isinstance(e, dict)]
-    if len(entries) != 1:
-        errors.append(f"{where}: condition 步骤的 outputs 必须恰好一个条目（一个两值 enum 结果）")
-        return
-    entry = entries[0]
-    enum_values = _entry_enum_values(entry)
-    if enum_values is None or len(enum_values) != 2:
-        errors.append(f"{where}: condition 步骤的 outputs 条目必须是恰好两个取值的 enum")
-    elif isinstance(when_true, str) and when_true not in enum_values:
-        errors.append(f"{where}: condition.when_true {when_true!r} 必须在条目枚举 {enum_values} 内")
+        errors.append(f"{where}: limit 必须在 [{low}, {high}] 内")
+    if step.get("outputs") is not None:
+        errors.append(
+            f"{where}: loop_count_detector 不声明 outputs（判断输出是机制内置的二值结果，"
+            '路由直接写 {"when": "true"} / {"when": "false"}）'
+        )
+    if step.get("condition") is not None:
+        errors.append(f"{where}: 嵌套 condition 声明已废除，字段拍平为 watch / limit（Issue #137）")
 
 
 def _reachable_steps(entry: str, edges: dict[str, set[str]]) -> set[str]:
@@ -652,7 +647,27 @@ def compute_warnings(body: dict[str, Any]) -> list[str]:
 
 
 def migrate_template_body(body: dict[str, Any]) -> tuple[dict[str, Any], list[str]]:
-    """Migrate a v2 body (flat top-level transitions) to the v3 Result-centric form.
+    """Migrate legacy bodies to the current form, best effort (notes record every drop).
+
+    Two passes:
+    1. v2→v3 top-level transitions (see the mapping table below);
+    2. the loop-count detector rename (Issue #137): the early-v3
+       `type: "condition"` with a nested `condition{kind,watch,limit,when_true}`
+       and a two-value enum output becomes the flat
+       `type: "loop_count_detector"` with `watch` / `limit` and an implicit
+       binary Result — the enum entry declaration is dropped (its routing
+       branches are rewritten from the old enum values to "true"/"false").
+    """
+    if not isinstance(body, dict):
+        return body, []
+    migrated, notes = _migrate_v2_transitions(body)
+    detector_notes = _migrate_detector(migrated)
+    notes.extend(detector_notes)
+    return migrated, notes
+
+
+def _migrate_v2_transitions(body: dict[str, Any]) -> tuple[dict[str, Any], list[str]]:
+    """The v2 → v3 pass of the flat top-level transitions.
 
     Mechanical mapping, best effort:
     - `when: "always"` → a when=true branch on step.routing (the response table);
@@ -664,7 +679,7 @@ def migrate_template_body(body: dict[str, Any]) -> tuple[dict[str, Any], list[st
       dropped — each drop is recorded in the returned notes.
     A body without top-level transitions is returned unchanged (empty notes).
     """
-    if not isinstance(body, dict) or "transitions" not in body:
+    if "transitions" not in body:
         return body, []
     migrated = copy.deepcopy(body)
     old_rules = migrated.pop("transitions")
@@ -765,6 +780,69 @@ def migrate_template_body(body: dict[str, Any]) -> tuple[dict[str, Any], list[st
                 routing = entry.setdefault("routing", [])
         routing.append(branch)
     return migrated, notes
+
+
+def _migrate_detector(body: dict[str, Any]) -> list[str]:
+    """The detector rename pass (Issue #137): early-v3 condition steps to the flat form.
+
+    `{"type": "condition", "condition": {"kind": "loop", "watch", "limit", "when_true"},
+       "outputs": [两值 enum(带 routing)]}` becomes
+    `{"type": "loop_count_detector", "watch", "limit"}` — the enum entry drops
+    wholesale and its routing branches rewrite the old true-value / other-value
+    literals to "true" / "false" on the step-level routing table. Steps that do
+    not match the early-v3 shape exactly are left in place for the server
+    validation to reject (a note is recorded).
+    """
+    notes: list[str] = []
+    steps = body.get("steps")
+    if not isinstance(steps, dict):
+        return notes
+    for step_id, step in steps.items():
+        if not isinstance(step, dict) or step.get("type") != "condition":
+            continue
+        condition = step.get("condition")
+        if not isinstance(condition, dict) or condition.get("kind") != "loop":
+            notes.append(
+                f"步骤 {step_id}: 旧 type=condition 声明形态不完整（无 kind=loop 的 condition 对象），未自动迁移，保存时会被校验拒收"
+            )
+            continue
+        watch = condition.get("watch")
+        limit = condition.get("limit")
+        when_true = condition.get("when_true")
+        outputs = step.get("outputs") if isinstance(step.get("outputs"), list) else []
+        entries = [e for e in outputs if isinstance(e, dict)]
+        entry = entries[0] if len(entries) == 1 else None
+        branches = entry.get("routing") if isinstance(entry, dict) else None
+        rewritten: list[dict[str, Any]] = []
+        if isinstance(branches, list):
+            for branch in branches:
+                if not isinstance(branch, dict):
+                    continue
+                when = branch.get("when")
+                next_branch = dict(branch)
+                if when == when_true:
+                    next_branch["when"] = DETECTOR_TRUE
+                elif (
+                    isinstance(when, str) and when != DEFAULT_BRANCH_WHEN and when != DETECTOR_TRUE
+                ):
+                    next_branch["when"] = DETECTOR_FALSE
+                rewritten.append(next_branch)
+        migrated_step: dict[str, Any] = {"type": LOOP_COUNT_DETECTOR_TYPE}
+        migrated_step["watch"] = watch
+        migrated_step["limit"] = limit
+        if isinstance(rewritten, list) and rewritten:
+            migrated_step["routing"] = rewritten
+        # 往返保留的未知键原样带过（extra 由序列化层处理）
+        for key, value in step.items():
+            if key in ("type", "condition", "outputs", "watch", "limit", "routing"):
+                continue
+            migrated_step[key] = value
+        steps[step_id] = migrated_step
+        notes.append(
+            f"步骤 {step_id}: type=condition（嵌套 condition + 两值 enum 条目）已迁移为"
+            f" type=loop_count_detector（字段拍平 watch/limit，输出改隐式 true/false，路由字面量同步改写）"
+        )
+    return notes
 
 
 def _check_key_writers(
@@ -881,9 +959,9 @@ def validate_template(
         if step_type not in STEP_TYPES:
             errors.append(f"{where}: type 只允许 {'/'.join(STEP_TYPES)}，实际是 {step_type!r}")
             step_type = "agent"
-        if step_type == "condition":
+        if step_type == LOOP_COUNT_DETECTOR_TYPE:
             if step.get("config") is not None and not _is_blank(step.get("config")):
-                errors.append(f"{where}: condition 步骤不允许声明 config（无提示词）")
+                errors.append(f"{where}: loop_count_detector 步骤不允许声明 config（无提示词）")
             for field in (
                 "provider",
                 "agent",
@@ -898,8 +976,10 @@ def validate_template(
                 "extra_inputs",
             ):
                 if step.get(field) is not None:
-                    errors.append(f"{where}: condition 步骤不允许声明 {field}")
-            _validate_condition_step(step, step_id=step_id, steps=steps, errors=errors, where=where)
+                    errors.append(f"{where}: loop_count_detector 步骤不允许声明 {field}")
+            _validate_loop_count_detector(
+                step, step_id=step_id, steps=steps, errors=errors, where=where
+            )
         else:
             # config is required and non-blank
             if _is_blank(step.get("config")):
