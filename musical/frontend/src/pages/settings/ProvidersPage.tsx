@@ -90,7 +90,6 @@ function ProvidersBody({
   });
 
   const envelope = fixtureData?.metadata ?? (metadataQuery.isSuccess ? metadataQuery.data.data : null);
-  const cacheHeader = fixtureData ? fixtureData.cache : metadataQuery.isSuccess ? metadataQuery.data.cache : null;
   const collectedAt = fixtureData
     ? collectCollectedAt(fixtureData.providersList.items)
     : listQuery.isSuccess
@@ -110,10 +109,13 @@ function ProvidersBody({
 
   return (
     <div className={styles.page}>
-      <div className={styles.title}>PROVIDERS</div>
-      {/* 走查批 G10/G11 验收：界面不出现接口路径说明文；批 G17 补 MODELS 列口径 */}
-      <div className={styles.note}>
-        provider capability metadata · per server · refresh = re-probe · MODELS 列 = 组数/条目数（同名模型按账户/套餐归组）
+      <div className={styles.titleRow}>
+        <div className={styles.title}>PROVIDERS</div>
+        <span className={styles.spacer} />
+        <Button variant="primary" className={styles.refreshButton} onClick={handleRefresh}>
+          <Icon name="refresh-cw" size={12} />
+          {"\u00a0"}REFRESH
+        </Button>
       </div>
 
       <div className={styles.chips}>
@@ -124,17 +126,6 @@ function ProvidersBody({
         <OfflineNotice serverName={activeServer.name} onRetry={handleRetry} />
       ) : envelope ? (
         <>
-          <div className={styles.metaRow}>
-            <span className={styles.metaText}>
-              baton {envelope.baton_version} · generated {formatGeneratedAt(envelope.generated_at)} · scope: global ·
-              cache {cacheHeader ?? "—"} · TTL 300s
-            </span>
-            <span className={styles.spacer} />
-            <Button variant="ghost" onClick={handleRefresh}>
-              <Icon name="refresh-cw" size={12} />
-              {"\u00a0"}REFRESH
-            </Button>
-          </div>
           <div className={styles.table} role="table" aria-label="Providers">
             <div className={styles.head} role="row">
               <span>PROVIDER</span>

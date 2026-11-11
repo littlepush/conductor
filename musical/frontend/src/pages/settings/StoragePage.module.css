@@ -9,7 +9,7 @@
 }
 
 .title {
-  font-family: var(--font-mono);
+  font-family: var(--font-body), var(--font);
   font-size: 15px;
   line-height: 20px;
   font-weight: 700;
@@ -18,16 +18,8 @@
   margin-bottom: 7px;
 }
 
-.note {
-  font-family: var(--font-mono);
-  font-size: 9px;
-  line-height: 14px;
-  color: var(--text-dim);
-  margin-bottom: 11px;
-}
-
 .sectionTitle {
-  font-family: var(--font-mono);
+  font-family: var(--font-body);
   font-size: 10px;
   font-weight: 700;
   letter-spacing: 2px;

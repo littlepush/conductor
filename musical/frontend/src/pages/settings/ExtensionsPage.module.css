@@ -124,7 +124,7 @@
 }
 
 .sectionLabel {
-  font-family: var(--font-mono);
+  font-family: var(--font-body);
   font-size: 11px;
   line-height: 18px;
   font-weight: 700;

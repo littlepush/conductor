@@ -1,6 +1,6 @@
 /* S3 外观页：皮肤卡 ×3 + CUSTOM 禁用虚线卡 + 密度切换。
-   间距逐值取自设计稿 S3 定稿图（title→subtitle 7、subtitle→卡 16、
-   卡→DENSITY 标签 23、标签→控件 6）。 */
+   间距逐值取自设计稿 S3 定稿图（title→卡 23、标签→控件 6）；
+   标题行规范见 Issue #124（标题下不设副标题与注释文字）。 */
 
 .page {
   padding: 22px 28px;
@@ -9,22 +9,16 @@
 }
 
 .title {
-  font-family: var(--font-mono);
+  font-family: var(--font-body);
   font-size: 15px;
   line-height: 20px;
   font-weight: 700;
   letter-spacing: 2px;
   color: var(--text-primary);
-  margin-bottom: 7px;
+  /* 定稿：标题行底 → 皮肤卡间隔 8（S3 总览画板 Skin Cards y=108 - 标题行底 100） */
+  margin-bottom: 8px;
 }
 
-.subtitle {
-  font-family: var(--font-body), var(--font);
-  font-size: 12px;
-  line-height: 16px;
-  color: var(--text-secondary);
-  margin-bottom: 16px;
-}
 
 /* ---------- 皮肤卡（4 列，间隙 18，卡高含预览 132 + 头尾留白） ---------- */
 

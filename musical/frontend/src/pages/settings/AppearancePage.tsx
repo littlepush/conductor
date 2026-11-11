@@ -30,7 +30,6 @@ export function AppearancePage() {
   return (
     <div className={styles.page}>
       <div className={styles.title}>APPEARANCE</div>
-      <div className={styles.subtitle}>Skin applies instantly and is remembered · sets the default for new windows</div>
 
       <div className={styles.cards} role="radiogroup" aria-label="Skin">
         {SKINS.map((item) => (

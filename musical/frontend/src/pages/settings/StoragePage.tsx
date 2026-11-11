@@ -68,7 +68,6 @@ function StorageBody({ servers }: { servers: ReturnType<typeof useServersStore.g
   return (
     <div className={styles.page}>
       <div className={styles.title}>STORAGE</div>
-      <div className={styles.note}>browser localStorage · server-side metrics live in STATISTICS</div>
 
       <div className={styles.sectionTitle}>BROWSER · LOCALSTORAGE</div>
       <div className={styles.localRows}>

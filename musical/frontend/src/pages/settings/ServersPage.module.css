@@ -320,7 +320,7 @@
 }
 
 .turnTitle {
-  font-family: var(--font-mono);
+  font-family: var(--font-body);
   font-size: 10px;
   line-height: 16px;
   font-weight: 700;

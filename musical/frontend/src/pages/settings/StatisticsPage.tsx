@@ -92,7 +92,6 @@ function StatisticsBody({
   return (
     <div className={styles.page}>
       <div className={styles.title}>STATISTICS</div>
-      <div className={styles.note}>server-side metrics · browser-local data lives in STORAGE</div>
 
       <div className={styles.sectionTitle}>SERVER · AGGREGATED STATS</div>
       <div className={styles.chips}>

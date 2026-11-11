@@ -1,6 +1,6 @@
-/* S3.4 Providers 页：服务器 chips + 缓存头信息行 + REFRESH + 能力表。
-   间距与表格行高逐值取自设计稿 S3.4 定稿图（表格卡 203-372：
-   表头行 29、数据行 35）。 */
+/* S3.4 Providers 页：标题行（PROVIDERS 左 + REFRESH 主按钮右，同行垂直居中）
+   + 服务器 chips + 能力表。间距与表格行高逐值取自设计稿 S3.4 定稿图（表格卡
+   203-372：表头行 29、数据行 35）。 */
 
 .page {
   padding: 22px 28px;
@@ -8,43 +8,33 @@
   flex-direction: column;
 }
 
+.titleRow {
+  display: flex;
+  align-items: center;
+  height: 28px;
+}
+
 .title {
-  font-family: var(--font-mono);
+  font-family: var(--font-body), var(--font);
   font-size: 15px;
   line-height: 20px;
   font-weight: 700;
   letter-spacing: 2px;
   color: var(--text-primary);
-  margin-bottom: 7px;
-}
-
-.note {
-  font-family: var(--font-mono);
-  font-size: 9px;
-  line-height: 14px;
-  color: var(--text-dim);
-  margin-bottom: 11px;
-}
-
-.chips {
-  margin-bottom: 10px;
-}
-
-.metaRow {
-  display: flex;
-  align-items: center;
-  gap: 12px;
-  margin-bottom: 10px;
-}
-
-.metaText {
-  font-family: var(--font-mono);
-  font-size: 9.5px;
-  color: var(--text-dim);
 }
 
 .spacer {
   flex: 1;
+}
+
+.refreshButton {
+  height: 26px;
+  padding: 0 14px;
+  font-size: 10.5px;
+}
+
+.chips {
+  margin-bottom: 10px;
 }
 
 .table {

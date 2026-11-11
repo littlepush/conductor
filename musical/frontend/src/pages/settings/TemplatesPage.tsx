@@ -18,10 +18,10 @@ import { selectActiveServer, useServersStore } from "../../stores/servers";
 import styles from "./TemplatesPage.module.css";
 
 // S3.2 设置 - 编排模板列表（designs/web/screens/S3.2 定稿）：
-// 当前服务器的模板清单（api.md §11 GET /api/templates）。版式（几何逐值取自
-// 定稿图 PNG 扫描，证据 visual/calibration/u8）：NEW TEMPLATE 按钮独立顶行右对齐；
-// 标题（TEMPLATES + 计数）与列头（NAME/ENTRY · STEPS · RULES · UPDATED · ACTIONS）
-// 同一行；下接分隔线与模板行（高 40、行距 15，字段右对齐列网）。
+// 当前服务器的模板清单（api.md §11 GET /api/templates）。版式遵循 S3 页面标题行
+// 统一规范（Issue #124）：标题行 = 标题（TEMPLATES + 计数）+ 弹性空隙 + NEW TEMPLATE
+// 按钮，同行垂直居中；列头（NAME/ENTRY · STEPS · RULES · UPDATED · ACTIONS）独立成行，
+// 下接分隔线与模板行（高 40、行距 15，字段右对齐列网）。
 // NEW TEMPLATE → S3.3 空白画布；✎ → S3.3 载入；🗑 删除确认弹窗 DELETE（唯一删除入口）。
 
 /** fixture 态（?fixture=s3-2）注入的页面数据。 */
@@ -100,30 +100,29 @@ export function TemplatesPage() {
 
   return (
     <div className={styles.page}>
-      <div className={styles.toolbar}>
-        <Button className={styles.newButton} onClick={() => navigate(`/settings/templates/${NEW_TEMPLATE_ROUTE}`)}>
-          <Icon name="plus" size={12} />
-          <span className={styles.newLabel}>NEW TEMPLATE</span>
-        </Button>
-      </div>
-
       <div className={styles.titleRow}>
         <h1 className={styles.title}>
           TEMPLATES <span className={styles.count}>{rows.length}</span>
         </h1>
-        <div className={styles.grid}>
-          <span className={`${styles.cellName} text-field-label`}>NAME / ENTRY</span>
-          {/* 走查批 G14：列内只显示纯计数，「数量 / 上限」的旧写法被读成
-              「第 n 个 / 共 16 个」；上限挪到列头 tooltip（画布状态栏校验同口径） */}
-          <span className={`${styles.cellSteps} text-field-label`} title="steps · capacity 16">
-            STEPS
-          </span>
-          <span className={`${styles.cellRules} text-field-label`} title="transitions · capacity 64">
-            RULES
-          </span>
-          <span className={`${styles.cellUpdated} text-field-label`}>UPDATED</span>
-          <span className={`${styles.cellActions} text-field-label`}>ACTIONS</span>
-        </div>
+        <span className={styles.spacer} />
+        <Button variant="primary" className={styles.newButton} onClick={() => navigate(`/settings/templates/${NEW_TEMPLATE_ROUTE}`)}>
+          <Icon name="plus" size={12} />
+          {"\u00a0"}NEW TEMPLATE
+        </Button>
+      </div>
+
+      <div className={styles.grid}>
+        <span className={`${styles.cellName} text-field-label`}>NAME / ENTRY</span>
+        {/* 走查批 G14：列内只显示纯计数，「数量 / 上限」的旧写法被读成
+            「第 n 个 / 共 16 个」；上限挪到列头 tooltip（画布状态栏校验同口径） */}
+        <span className={`${styles.cellSteps} text-field-label`} title="steps · capacity 16">
+          STEPS
+        </span>
+        <span className={`${styles.cellRules} text-field-label`} title="transitions · capacity 64">
+          RULES
+        </span>
+        <span className={`${styles.cellUpdated} text-field-label`}>UPDATED</span>
+        <span className={`${styles.cellActions} text-field-label`}>ACTIONS</span>
       </div>
       <div className={styles.divider} />
 
