@@ -36,7 +36,6 @@ import {
   CANVAS_OFFSET_LIMIT,
   canvasFromLegacy,
   DEFAULT_VIEWPORT,
-  deriveEdgeSpec,
   edgeKey,
   ensureEdgeSpecs,
   initialCanvasFromTemplate,
@@ -545,32 +544,20 @@ function TemplateEditorBody({ server, routeName, source, metadata, fixture }: Te
     });
   }, []);
 
-  /** 双击连线：完全恢复默认路线（按两节点方位重新推导连接点对 + 清段级折点
-   *  + 主干偏移归零，Issue #131）。旧口径保留连接点对，双击后仍按旧连接点
-   *  组合出形态（同向组合是回绕 / Z 形），与「恢复默认路线」的语义和用户
-   *  预期不符。节点不在画布上时保持原连接点，只清形态。 */
+  /** 双击连线：恢复当前连接点对下的默认形态（清段级折点 + 主干偏移归零，
+   *  连接点对保留——Issue #141 回退 !324 的重选行为）。连接点是用户数据
+   *  （换边 / 拖端点写入），双击只清形态不该动它；原始 #131 的钩形观感
+   *  根因是同向组合的外侧绕行几何，主干改走中间位后保留连接点的规范形
+   *  已是干净形态（并排 Π 形 / 堆叠竖线），无需重选连接点。 */
   const handleOffsetReset = useCallback((edgeId: string) => {
     const parsed = parseEdgeId(edgeId);
     if (!parsed) return;
-    const branchOwner = findBranch(draftRef.current, parsed.branchId);
-    if (!branchOwner) return;
     const key = specKeyForBranch(draftRef.current, parsed.branchId, parsed.target);
     if (!key) return;
     setCanvasDraft((current) => {
       const spec = current.edges[key];
-      if (!spec) return current;
-      const derived = branchOwner.step.id in current.nodes && parsed.target in current.nodes
-        ? deriveEdgeSpec(current.nodes, branchOwner.step.id, parsed.target)
-        : { sourceHandle: spec.sourceHandle, targetHandle: spec.targetHandle };
-      if (
-        spec.sourceHandle === derived.sourceHandle &&
-        spec.targetHandle === derived.targetHandle &&
-        spec.offset === 0 &&
-        !spec.waypoints
-      ) {
-        return current;
-      }
-      return { ...current, edges: { ...current.edges, [key]: { sourceHandle: derived.sourceHandle, targetHandle: derived.targetHandle, offset: 0 } } };
+      if (!spec || (spec.offset === 0 && !spec.waypoints)) return current;
+      return { ...current, edges: { ...current.edges, [key]: { sourceHandle: spec.sourceHandle, targetHandle: spec.targetHandle, offset: 0 } } };
     });
   }, []);
 
@@ -691,13 +678,17 @@ function TemplateEditorBody({ server, routeName, source, metadata, fixture }: Te
       const pos = reactFlow.screenToFlowPosition({ x: moveEvent.clientX, y: moveEvent.clientY });
       const nodeEl = Array.from(document.querySelectorAll(".react-flow__node")).find((n) => n.getAttribute("data-id") === anchorNode);
       let normal: Vec = { x: 0, y: -1 };
+      // 落点预演（Issue #142）：拖动中就用与松手相同的就近边判定，让将黏贴
+      // 的连接点高亮——预演与释放同一套规则，高亮不会说谎
+      let pendingSide: "left" | "right" | "top" | "bottom" | null = null;
       if (nodeEl) {
         const r = nodeEl.getBoundingClientRect();
         lastRect = { left: r.left, top: r.top, right: r.right, bottom: r.bottom };
+        pendingSide = nearestEdgeOfRect(lastRect, lastClient);
         const dx = moveEvent.clientX - (r.x + r.width / 2), dy = moveEvent.clientY - (r.y + r.height / 2);
         normal = Math.abs(dx) >= Math.abs(dy) ? { x: Math.sign(dx) || 1, y: 0 } : { x: 0, y: Math.sign(dy) || 1 };
       }
-      const next = { edgeId, endpoint: { which, handleId: "", pos, normal } };
+      const next = { edgeId, endpoint: { which, handleId: "", pos, normal, pendingSide } };
       edgeDragPreviewRef.current = next;
       setEdgeDragPreview(next);
     };
