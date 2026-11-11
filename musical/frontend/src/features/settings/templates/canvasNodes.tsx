@@ -2,7 +2,14 @@ import { memo, useCallback } from "react";
 import { BaseEdge, Handle, MarkerType, Position, useInternalNode, useReactFlow, type Edge, type EdgeProps, type Node, type NodeProps } from "@xyflow/react";
 
 import type { CanvasDraft, CanvasEdgeSpec } from "./canvasModel";
-import { deriveEdgeSpec, edgeKey, STEP_NODE_HEIGHT, STEP_NODE_WIDTH } from "./canvasModel";
+import {
+  deriveEdgeSpec,
+  edgeKey,
+  handleSide,
+  STEP_NODE_HEIGHT,
+  STEP_NODE_WIDTH,
+  TERMINAL_SIZES,
+} from "./canvasModel";
 import {
   buildRoute,
   buildWaypointRoute,
@@ -44,29 +51,29 @@ const STEP_DEFAULT_POSITION = { x: 56, y: 56 };
 const FAILED_DEFAULT_POSITION = { x: 56, y: 172 };
 
 
-/** 边框连接点（节点边上中间区域的小圆点）：hover 节点时显示；按下抓取
- *  连在此处的线端（优先级在编辑器侧：选中线 > 最后连上的线），拖动换边。 */
+/** 边框连接点（节点四边中点的小圆点）：悬浮 / 选中节点时四边常显（Issue
+ *  #127 问题 1——只显示有线端附着的边，用户会把没点的边当成没有连接点）。
+ *  有线端附着的边加亮（data-attached，CSS 实色填充），按下抓取连在此处的
+ *  线端（优先级在编辑器侧：选中线 > 最后连上的线）；没有线端的边按下无操作。 */
 function ConnectionPointDots({ nodeId, points, onGrab }: { nodeId: string; points: NonNullable<StepNodeData["connectionPoints"]>; onGrab?: (nodeId: string, side: "left" | "right" | "top" | "bottom") => void }) {
-  if (points.length === 0) return null;
+  const attached = new Set(points.map((point) => point.side));
   const sides = ["left", "right", "top", "bottom"] as const;
   return (
     <>
-      {sides.map((side) => {
-        const point = points.find((p) => p.side === side);
-        if (!point) return null;
-        return (
-          <div
-            key={side}
-            className={styles.connectionPoint}
-            data-side={side}
-            onPointerDown={(event) => {
-              if (event.button !== 0) return;
-              event.stopPropagation(); // 不冒泡给节点拖拽 / 画布平移
-              onGrab?.(nodeId, side);
-            }}
-          />
-        );
-      })}
+      {sides.map((side) => (
+        <div
+          key={side}
+          className={styles.connectionPoint}
+          data-side={side}
+          data-attached={attached.has(side) ? "true" : undefined}
+          onPointerDown={(event) => {
+            if (event.button !== 0) return;
+            event.stopPropagation(); // 不冒泡给节点拖拽 / 画布平移
+            if (!attached.has(side)) return; // 该边没有线端可抓
+            onGrab?.(nodeId, side);
+          }}
+        />
+      ))}
     </>
   );
 }
@@ -213,14 +220,6 @@ function borderAnchor(
   return { x: x + w / 2, y: y + h };
 }
 
-/** 连接点 id → 所在边。 */
-function sideOf(handleId: string): "left" | "right" | "top" | "bottom" {
-  if (handleId.endsWith("left")) return "left";
-  if (handleId.endsWith("right")) return "right";
-  if (handleId.endsWith("top")) return "top";
-  return "bottom";
-}
-
 
 /** 节点四边连接点的抓取信息：每条连到该节点的边端（side → 边 id / 端归属 /
  *  当前 handleId）。供连接点组件按下时按优先级抓取（选中线 > 最后连上的线）。 */
@@ -253,11 +252,11 @@ function buildConnectionPoints(
     const spec = canvas.edges[specKey];
     if (!spec) continue;
     if (pair.transition.from === nodeId) {
-      const side = sideOf(spec.sourceHandle);
+      const side = handleSide(spec.sourceHandle);
       points.push({ side, edgeId: edgeId(pair.transition, pair.target), which: "source", handleId: spec.sourceHandle });
     }
     if (pair.target === nodeId) {
-      const side = sideOf(spec.targetHandle);
+      const side = handleSide(spec.targetHandle);
       points.push({ side, edgeId: edgeId(pair.transition, pair.target), which: "target", handleId: spec.targetHandle });
     }
   }
@@ -295,8 +294,8 @@ function TemplateEdgeBase({
   const effTargetHandle = preview?.endpoint?.which === "target" ? preview.endpoint.handleId : (targetHandleId ?? "");
   const sourceNormal = preview?.endpoint?.which === "source" ? preview.endpoint.normal : outwardNormal(effSourceHandle);
   const targetNormal = preview?.endpoint?.which === "target" ? preview.endpoint.normal : outwardNormal(effTargetHandle);
-  const sourceAnchor: Pt = preview?.endpoint?.which === "source" ? preview.endpoint.pos : borderAnchor(sourceNode, sideOf(effSourceHandle));
-  const targetAnchor: Pt = preview?.endpoint?.which === "target" ? preview.endpoint.pos : borderAnchor(targetNode, sideOf(effTargetHandle));
+  const sourceAnchor: Pt = preview?.endpoint?.which === "source" ? preview.endpoint.pos : borderAnchor(sourceNode, handleSide(effSourceHandle));
+  const targetAnchor: Pt = preview?.endpoint?.which === "target" ? preview.endpoint.pos : borderAnchor(targetNode, handleSide(effTargetHandle));
   // 段级折点（Issue #116）：记录 waypoints 或拖拽预览存在时按折点渲染（offset
   // 忽略）；缺失 = canonical 路线（锚点 + offset 五段模型，v2 语义）。
   const corners: Pt[] | null = preview?.waypoints ?? (Array.isArray(edgeData.waypoints) ? edgeData.waypoints : null);
@@ -506,13 +505,9 @@ export const CANVAS_EDGE_TYPES = {
   template: TemplateEdge,
 };
 
-/** 终态节点的显式尺寸（MiniMap 按 node.width/height 画块）。宽度与步骤节点
- *  等宽（Issue #119 问题 4：等宽让连接点 / 中心严格对齐，可拉出直线连线），
- *  高度保持紧凑；胶囊在等宽盒内居中收缩（CSS .terminal）。 */
-export const TERMINAL_SIZES: Record<string, { width: number; height: number }> = {
-  [END_NODE_ID]: { width: STEP_NODE_WIDTH, height: 36 },
-  [FAILED_NODE_ID]: { width: STEP_NODE_WIDTH, height: 36 },
-};
+// 终态节点显式尺寸（TERMINAL_SIZES）移到 canvasModel：锚点计算（borderAnchor /
+// alignWaypointEndCorners）与编辑器对齐吸附都要用，和 STEP_NODE_* 放在一起。
+// MiniMap 按 node.width/height 画块，盒宽 = 药丸自然宽度后小地图块同步收缩。
 
 /** 画布配色（SVG 属性不吃 CSS 变量，取计算后的皮肤值，皮肤切换重建）。 */
 export interface CanvasEdgeColors {

@@ -74,12 +74,13 @@
 }
 
 /* 终态伪节点：胶囊描边（END = accent 绿，FAILED = err 红，S3.3 定稿图）。
-   节点盒与步骤节点等宽 190（Issue #119 问题 4：连接点 / 中心严格对齐），
-   胶囊居中收缩、宽度自适应内容（视觉不变，盒边即连接点位置） */
+   节点盒宽 = 药丸自然宽度（canvasModel TERMINAL_SIZES，Issue #130：等宽外壳
+   把左右连接点推离药丸边缘），胶囊 width:100% 撑满盒子（border-box，外沿
+   严格等于盒边），连接点 / 连线锚点 / 小地图块全部贴药丸边缘；内容居中。 */
 .terminal {
   display: flex;
-  width: fit-content;
-  margin: 0 auto;
+  width: 100%;
+  justify-content: center;
   align-items: center;
   gap: 7px;
   height: 34px;
@@ -129,8 +130,9 @@
   pointer-events: all;
 }
 
-/* 边框连接点（节点边上中间区域的小圆点）：hover 节点时显示；按下抓取
-   连在此处的线端（优先级在编辑器侧：选中线 > 最后连上的线），拖动换边。
+/* 边框连接点（节点四边中点的小圆点）：悬浮 / 选中节点时四边常显（Issue
+   #127 问题 1：只显示有线端附着的边会被当成没有连接点）。有线端附着的边
+   实色加亮（data-attached），按下抓取线端；没有线端的边按下无操作。
    与悬浮意图点（边框外 14px，拉新线）分区：意图点拉新线，连接点抓线端。 */
 .connectionPoint {
   position: absolute;
@@ -143,6 +145,11 @@
   transition: opacity 0.12s ease;
   pointer-events: all;
   z-index: 3;
+}
+
+/* 有线端附着的边：填充换 accent 实色（四边常显后区分有没有线端可抓） */
+.connectionPoint[data-attached] {
+  background: var(--accent);
 }
 
 .wrap:hover .connectionPoint,
