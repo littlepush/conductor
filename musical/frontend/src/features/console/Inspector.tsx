@@ -20,7 +20,7 @@ import {
   useInstanceUiStore,
 } from "../../stores/instanceUi";
 import type { ConsoleFixture } from "./consoleFixture";
-import { sessionFileRows, type SessionTimeline, type TurnTimeline } from "./timeline/model";
+import { isTerminalStatus, sessionFileRows, type SessionTimeline, type TurnTimeline } from "./timeline/model";
 import { useTimelineStore, timelineNow } from "./timeline/store";
 import styles from "./Inspector.module.css";
 
@@ -56,14 +56,20 @@ function useRouteRef(): { sid: string | null; serverId: string | null } {
 
 // ---------- TURNS 手风琴 / JOBS / ARTIFACTS / FILES 列表 ----------
 
-/** 右栏 turn 行的状态标识（✓ 完成 / ✗ 失败 / ● 在途，配色同 JOBS 状态点口径）。 */
+/** 右栏 turn 行的状态标识（✓ 完成 / ✗ 失败与被杀 / ✗ 取消（灰）/ ● 在途，配色同 JOBS 状态点口径）。
+ *  incomplete（进程被杀 / 服务重启）此前没有专属分支，落进末尾的默认分支渲染成绿点，
+ *  和在途的绿点肉眼难分（Issue #136），这里与侧栏会话圆点的配色规则对齐：
+ *  异常收尾红、用户取消灰。 */
 function turnGlyph(turn: TurnTimeline["turn"]): { glyph: string; tone: string } {
   const stylesRef = styles;
   if (turn.status === "completed") {
     return { glyph: "✓", tone: stylesRef.dotOk };
   }
-  if (turn.status === "failed" || turn.status === "error") {
+  if (turn.status === "failed" || turn.status === "error" || turn.status === "incomplete") {
     return { glyph: "✗", tone: stylesRef.dotErr };
+  }
+  if (turn.status === "cancelled") {
+    return { glyph: "✗", tone: stylesRef.dotDim };
   }
   if (turn.wait_kind || turn.status === "waiting_human") {
     return { glyph: "●", tone: stylesRef.dotWarn };
@@ -72,6 +78,19 @@ function turnGlyph(turn: TurnTimeline["turn"]): { glyph: string; tone: string } 
     return { glyph: "●", tone: stylesRef.dotRunning };
   }
   return { glyph: "●", tone: stylesRef.dotOk };
+}
+
+/** turn 的固定耗时（ms）：优先 duration_ms；终态 turn 缺它（进程被杀，baton
+ *  无法自报，Issue #136）时按 finished_at - started_at 补算；非终态返回 null
+ *  （调用方从 started_at 起实时累加）。 */
+function turnFixedDurationMs(turn: TurnTimeline["turn"]): number | null {
+  if (turn.duration_ms != null) {
+    return turn.duration_ms;
+  }
+  if (isTerminalStatus(turn.status) && turn.started_at && turn.finished_at) {
+    return Math.max(0, new Date(turn.finished_at).getTime() - new Date(turn.started_at).getTime());
+  }
+  return null;
 }
 
 /** 右栏 TURNS 手风琴：每行一个 turn，点击展开该 turn 详情（同时只展开一个）。 */
@@ -105,12 +124,15 @@ export function TurnAccordion({
         // CSS 单行截断（text-overflow: ellipsis），n 以设计稿单行宽度为准
         const prompt = turn.prompt_summary ?? userText ?? "–";
         const { glyph, tone } = turnGlyph(turn);
-        // 耗时：1 分钟内的 turn 用 "42.1s"（设计稿收起行口径），以上用 mm:ss
+        // 耗时：1 分钟内用 "42.1s"（设计稿收起行口径），以上用 mm:ss；终态但缺
+        // duration_ms（进程被杀无从上报，Issue #136）按 finished_at - started_at
+        // 固定显示，不再对终态 turn 无限实时累加
+        const fixedMs = turnFixedDurationMs(turn);
         const elapsed =
-          turn.duration_ms != null
-            ? turn.duration_ms < 60_000
-              ? `${(turn.duration_ms / 1000).toFixed(1)}s`
-              : formatClock(turn.duration_ms)
+          fixedMs != null
+            ? fixedMs < 60_000
+              ? `${(fixedMs / 1000).toFixed(1)}s`
+              : formatClock(fixedMs)
             : turn.started_at
               ? formatClock(now - new Date(turn.started_at).getTime())
               : "–";
@@ -168,7 +190,7 @@ function JobList({ entry, serverId, sessionId }: { entry: TurnTimeline; serverId
       <div className={`${styles.blockTitle} text-section-title`}>JOBS · {entry.jobs.length}</div>
       {entry.jobs.map((job, index) => {
         const tone =
-          job.status === "failed" || job.status === "error"
+          job.status === "failed" || job.status === "error" || job.status === "incomplete"
             ? styles.dotErr
             : job.status === "waiting_human"
               ? styles.dotWarn
@@ -204,7 +226,7 @@ function JobList({ entry, serverId, sessionId }: { entry: TurnTimeline; serverId
             </span>
             <span className={styles.jobKind}>{job.kind}</span>
             <span className={styles.jobStatus}>
-              <span className={tone}>{job.status === "completed" ? "✓" : job.status === "failed" || job.status === "error" ? "✗" : "●"}</span>
+              <span className={tone}>{job.status === "completed" ? "✓" : job.status === "failed" || job.status === "error" || job.status === "incomplete" ? "✗" : "●"}</span>
               {elapsed && <span className={styles.jobElapsed}>{elapsed}</span>}
             </span>
           </button>
@@ -343,6 +365,9 @@ function SessionTurnPanel({ entry, serverId, sessionId }: { entry: TurnTimeline;
           : turn.status === "completed"
             ? "ok"
             : "dim";
+  // 与收起行同一口径（Issue #136）：终态缺 duration_ms 时按时间戳补算，
+  // 收起行的固定耗时和展开行的 duration 行不再自相矛盾
+  const fixedDurationMs = turnFixedDurationMs(turn);
   const usage = turn.usage;
   const input = usage?.input_tokens;
   const output = usage?.output_tokens;
@@ -373,8 +398,8 @@ function SessionTurnPanel({ entry, serverId, sessionId }: { entry: TurnTimeline;
       <div className={styles.fieldRow}>
         <span className={styles.fieldLabel}>duration</span>
         <span className={styles.fieldValue}>
-          {turn.duration_ms != null
-            ? `${formatClock(turn.duration_ms)} · resumed_from ${turn.resumed_from ?? "–"}`
+          {fixedDurationMs != null
+            ? `${formatClock(fixedDurationMs)} · resumed_from ${turn.resumed_from ?? "–"}`
             : "–"}
         </span>
       </div>

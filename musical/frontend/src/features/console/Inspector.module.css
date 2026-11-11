@@ -458,6 +458,8 @@
 .dotErr { color: var(--err); }
 .dotWarn { color: var(--warn); }
 .dotRunning { color: var(--accent); }
+/* 用户主动取消（cancelled）的置灰标识（配色口径同侧栏会话圆点：取消后不再亮绿） */
+.dotDim { color: var(--text-dim); }
 
 /* ARTIFACTS 行 */
 .artifactRowWrap {

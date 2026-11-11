@@ -170,3 +170,65 @@ describe("右栏 TURN 手风琴点击（选中 + 幂等展开 + 定位请求）"
     });
   });
 });
+
+describe("右栏 turn 行终态渲染（Issue #136）", () => {
+  // 复现 Issue #136 的存量数据形态：turn 已终态（被杀 exit -9）但 duration_ms 为 NULL
+  // （修复前 podium 不补算、前端对终态仍从 started_at 实时累加 → 绿点 + 永远走动的计时）
+  function seedKilledTurn() {
+    const entry = makeEntry(
+      makeTurn({
+        turn_id: "tn_killed",
+        status: "incomplete",
+        exit_code: -9,
+        created_at: "2026-11-11T13:33:52Z",
+        started_at: "2026-11-11T13:33:52Z",
+        finished_at: "2026-11-11T13:35:19Z",
+        duration_ms: null,
+        prompt_summary: "再说回loop 预算耗尽这件事情",
+      }),
+    );
+    useTimelineStore.getState().seedSession("srv_local", "cs_1", [entry], []);
+    useTimelineStore.getState().selectTurn("srv_local", "cs_1", "tn_killed");
+    return entry;
+  }
+
+  it("incomplete（被杀）收起行：✗ 红色标识 + 固定耗时（finished_at − started_at），不再实时累加", () => {
+    seedKilledTurn();
+    const { container } = renderAccordion();
+    const item = container.querySelector('[data-turn-item="tn_killed"]') as HTMLElement;
+    expect(item.textContent).toContain("✗");
+    // 红色终态标识（dotErr），不再是与在途难分的绿点
+    expect(item.querySelector('[class*="dotErr"]')).not.toBeNull();
+    // 13:33:52Z → 13:35:19Z = 87.6s ≥ 1 分钟 → 固定显示 01:27；若仍走实时累加，
+    // 当前时间 − started_at 会是几百小时的量级，不会出现 01:27
+    expect(item.textContent).toContain("01:27");
+  });
+
+  it("incomplete 展开卡片：duration 行与收起行同一口径（不再显示 –）", () => {
+    seedKilledTurn();
+    const { container } = renderAccordion();
+    const detail = container.querySelector('[class*="turnDetail"]') as HTMLElement;
+    expect(detail.textContent).toContain("01:27 · resumed_from –");
+  });
+
+  it("cancelled 收起行：灰色 ✗（dotDim），配色与侧栏会话圆点口径一致", () => {
+    const entry = makeEntry(
+      makeTurn({
+        turn_id: "tn_cancelled",
+        status: "cancelled",
+        created_at: "2026-11-11T15:00:00Z",
+        started_at: "2026-11-11T15:00:00Z",
+        finished_at: "2026-11-11T15:01:00Z",
+        duration_ms: null,
+      }),
+    );
+    useTimelineStore.getState().seedSession("srv_local", "cs_1", [entry], []);
+    const { container } = renderAccordion();
+    const item = container.querySelector('[data-turn-item="tn_cancelled"]') as HTMLElement;
+    expect(item.textContent).toContain("✗");
+    expect(item.querySelector('[class*="dotDim"]')).not.toBeNull();
+    expect(item.querySelector('[class*="dotErr"]')).toBeNull();
+    // 终态固定耗时：60s → 01:00
+    expect(item.textContent).toContain("01:00");
+  });
+});
