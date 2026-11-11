@@ -15,14 +15,16 @@ export const TARGETS = [
     benchmark: "designs/web/screens/S3-设置中心.png",
     // 通过线：差异占比 ≤ 1%（方案 §4.7-4）
     budget: 0.01,
-    // 偏差清单（2026-11-11，issue124-baseline-reexport）：基准图随 Penpot 改版重出
-    // （Issue #124：删副标题、标题行统一、标题字体 mono→body）为有意变更，实测
-    // 2.864%，冻结偏差线 3.2%（实测 + 0.3pp 余量）。差异构成：定稿字形 Inter Tight
-    // 与实现 Inter 的字形差（全局文字重影）、密度选中态与皮肤卡缩略图的历史挂账。
-    // 依据见 visual/calibration/issue124-baseline-reexport/README.md
-    // （旧清单 u3 为重出前历史记录，保留不删）。
-    deviation: 0.032,
-    bboxTolerance: 5,
+    // 偏差清单（2026-11-11，issue124-baseline-reexport）：基准双重过期——
+    // ① Penpot S3 画板仍是三皮肤旧版（皮肤卡 / 密度切换），main 已合入 Issue #123
+    //   八套皮肤 + 自定义皮肤 + 密度移除，定稿图待 Penpot 按新外观体系重出；
+    // ② 本分支标题行改版（Issue #124：删副标题、标题 body 字体、间隔 8）。
+    // 实测 10.874%，冻结偏差线 11.3%（实测 + 0.4pp 余量）；结构断言 bottom 漂移
+    // 235px，bboxTolerance 5 → 240 临时覆盖。恢复条件 = Penpot 按八皮肤新外观
+    // 体系重出 S3 基准后重定。依据见 visual/calibration/issue124-baseline-reexport/
+    // README.md（旧清单 u3 为历史记录，保留不删）。
+    deviation: 0.113,
+    bboxTolerance: 240,
   },
   {
     name: "S3.4",
