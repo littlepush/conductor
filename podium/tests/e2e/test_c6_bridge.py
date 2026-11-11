@@ -160,7 +160,6 @@ ORCH_SIMPLE = {
     "name": "orch-simple",
     "entry": "a",
     "steps": {"a": {"provider": "fake", "config": "做 A"}},
-    "transitions": [{"from": "a", "when": {"status": "completed"}, "to": None}],
 }
 
 
@@ -311,7 +310,6 @@ ORCH_TWICE = {
     "name": "orch-twice",
     "entry": "a",
     "steps": {"a": {"provider": "fake", "config": "做 A"}},
-    "transitions": [{"from": "a", "when": {"status": "completed"}, "to": None}],
 }
 
 
@@ -346,7 +344,6 @@ ORCH_NO_PROVIDER = {
     "steps": {
         "a": {"config": "做 A"}
     },  # provider omitted -> falls back to the publish-time provider
-    "transitions": [{"from": "a", "when": {"status": "completed"}, "to": None}],
 }
 
 
@@ -382,13 +379,11 @@ ORCH_T = {
     "name": "orch-t",
     "entry": "a",
     "steps": {"a": {"provider": "fake", "config": "T 的工作"}},
-    "transitions": [{"from": "a", "when": {"status": "completed"}, "to": None}],
 }
 ORCH_U = {
     "name": "orch-u",
     "entry": "b",
     "steps": {"b": {"provider": "fake", "config": "U 的工作"}},
-    "transitions": [{"from": "b", "when": {"status": "completed"}, "to": None}],
 }
 
 
@@ -440,20 +435,18 @@ FAIL_PIPELINE = {
     "name": "fail-pipeline",
     "entry": "a",
     "steps": {
-        "a": {"provider": "fake", "config": "做 A"},
+        "a": {
+            "provider": "fake",
+            "config": "做 A",
+            "routing": [{"when": True, "to": "verify"}],
+        },
+        # verify is a terminal step whose job fails for real (exit_code 2): the turn
+        # closes failed mechanically with a null response (v3 three-case model)
         "verify": {
             "provider": "fake",
             "config": "最终校验",
-            "outputs": [
-                {"name": "verdict", "format": {"type": "enum", "values": ["通过", "不通过"]}}
-            ],
         },
     },
-    "transitions": [
-        {"from": "a", "when": {"status": "completed"}, "to": "verify"},
-        {"from": "verify", "when": {"output.verdict": "通过"}, "to": None},
-        {"from": "verify", "when": "otherwise", "to": "failed", "message": "校验未通过"},
-    ],
 }
 
 
@@ -469,8 +462,7 @@ async def test_failed_prev_turn_omits_result_segment(podium_config, tmp_path) ->
         script_dir,
         {
             "a": [{"texts": ["构建完成"]}],
-            "verify": [{"texts": ["校验不通过"]}],
-            "verify__formatter": [{"texts": ["已提交"], "submit": "不通过"}],
+            "verify": [{"exit_code": 2, "stderr": "boom"}],
             "b": [{"texts": ["U 的交付"]}],
         },
     )
@@ -484,7 +476,6 @@ async def test_failed_prev_turn_omits_result_segment(podium_config, tmp_path) ->
         turn_id_f = await publish_orchestrated(pod, session_id, tmp_path, "fail-pipeline")
         row_f = await wait_turn(pod.store, turn_id_f)
         assert row_f["status"] == "failed"
-        assert row_f["error_code"] == "terminated"
         # The failed terminal state: response is null
         status, detail = await http_json(
             "GET", f"{pod.base_url}/api/sessions/{session_id}/turns/{turn_id_f}"

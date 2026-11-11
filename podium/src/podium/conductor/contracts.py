@@ -9,11 +9,13 @@ in the artifacts table; this module keeps only:
   model answered without a tool call);
 - value_text: the textual comparison form of an extracted value (numbers /
   booleans / null compare as their JSON spelling);
-- condition_matches: the deterministic evaluation of one transition rule
-  (the operator system, AND across multiple keys; no LLM involved).
+- branch_matches: whether one routing branch's when matches the table's own
+  result value (protocol v3, Issue #134 — a branch condition is scoped to a
+  single result; no LLM involved).
 
 Usage examples:
-    ok = condition_matches(extracted, {"output.verdict": "通过"}, job_status="completed")
+    ok = branch_matches("通过", "通过")
+    ok = branch_matches("需修改", {"in": ["需修改", "需人工确认"]})
 """
 
 from __future__ import annotations
@@ -68,50 +70,32 @@ def _parse_condition(spec: Any) -> tuple[str, Any]:
     return "match", spec
 
 
-def condition_matches(
-    extracted: dict[str, Any] | None, when: dict[str, Any], *, job_status: str
-) -> bool:
-    """The condition evaluation of a single transition rule (§4.2.2: the operator system, AND across multiple keys; deterministic, no LLM).
+def branch_matches(value: Any, when: Any) -> bool:
+    """Whether one routing branch's when matches the table's own result value (protocol v3, deterministic).
 
-    - the status key: bare value / match equality, or in (the value belongs to the list);
-    - the output.<name> key: scalar fields use bare value / match / in (textual-form
-      comparison); list fields use contains (the list contains the value) /
-      contains_any (the list and the list have an intersection);
-    - a missing contract / extraction -> no match.
+    when forms: True (unconditional) / a bare literal (the match shorthand) /
+    an operator object ({"in"/"match": …} for scalars, {"contains"/
+    "contains_any": …} for list results); values compare in their textual
+    form (numbers / booleans / null as their JSON spelling). The default
+    branch marker "otherwise" is decided by the caller (last branch, no prior
+    hit in the table) — this function answers False for it. A list operator
+    against a non-list value never matches.
     """
-    for key, spec in when.items():
-        operator, operand = _parse_condition(spec)
-        if key == "status":
-            if operator == "in":
-                options = {value_text(v) for v in operand} if isinstance(operand, list) else set()
-                if job_status not in options:
-                    return False
-            elif job_status != operand:
-                return False
-            continue
-        if not key.startswith("output."):
-            continue
-        name = key[len("output.") :]
-        actual = (extracted or {}).get(name)
-        if operator in ("contains", "contains_any"):
-            # List operators: the extracted value must be a list (guaranteed by the validation for fields declared as [])
-            items = actual if isinstance(actual, list) else None
-            if items is None:
-                return False
-            if operator == "contains":
-                target = value_text(operand)
-                if not any(value_text(item) == target for item in items):
-                    return False
-            else:
-                options = {value_text(v) for v in operand} if isinstance(operand, list) else set()
-                if not any(value_text(item) in options for item in items):
-                    return False
-        else:
-            # Scalar operators (bare value / match / in): compared in textual form
-            if operator == "in":
-                options = {value_text(v) for v in operand} if isinstance(operand, list) else set()
-                if value_text(actual) not in options:
-                    return False
-            elif value_text(actual) != value_text(operand):
-                return False
-    return True
+    if when is True:
+        return True
+    if when == "otherwise":
+        return False
+    operator, operand = _parse_condition(when)
+    if operator in ("contains", "contains_any"):
+        items = value if isinstance(value, list) else None
+        if items is None:
+            return False
+        if operator == "contains":
+            target = value_text(operand)
+            return any(value_text(item) == target for item in items)
+        options = {value_text(v) for v in operand} if isinstance(operand, list) else set()
+        return any(value_text(item) in options for item in items)
+    if operator == "in":
+        options = {value_text(v) for v in operand} if isinstance(operand, list) else set()
+        return value_text(value) in options
+    return value_text(value) == value_text(operand)

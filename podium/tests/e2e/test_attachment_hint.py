@@ -239,7 +239,6 @@ ORCH_SIMPLE = {
     "name": "orch-att",
     "entry": "a",
     "steps": {"a": {"provider": "fake", "config": "做 A"}},
-    "transitions": [{"from": "a", "when": {"status": "completed"}, "to": None}],
 }
 
 
@@ -293,14 +292,17 @@ MARKER_TEMPLATE = {
             "provider": "fake",
             "config": "做 A",
             "outputs": [
-                {"name": "verdict", "format": {"type": "enum", "values": ["通过", "不通过"]}}
+                {
+                    "name": "verdict",
+                    "format": {"type": "enum", "values": ["通过", "不通过"]},
+                    "routing": [
+                        {"when": "通过", "to": "end"},
+                        {"when": "不通过", "to": "end"},
+                    ],
+                }
             ],
         }
     },
-    "transitions": [
-        {"from": "a", "when": {"output.verdict": "通过"}, "to": None},
-        {"from": "a", "when": "otherwise", "to": "failed", "message": "校验未通过"},
-    ],
 }
 
 

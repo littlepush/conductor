@@ -229,19 +229,11 @@ def make_template(**overrides) -> dict:
         "version": 1,
         "entry": "a",
         "steps": {
-            "a": {"provider": "fake", "config": "做 A"},
-            "b": {"provider": "fake", "config": "做 B"},
+            "a": {"provider": "fake", "config": "做 A", "routing": [{"when": True, "to": "b"}]},
+            "b": {"provider": "fake", "config": "做 B", "routing": [{"when": True, "to": "end"}]},
         },
-        "transitions": [
-            {"from": "a", "when": {"status": "completed"}, "to": "b"},
-            {"from": "b", "when": {"status": "completed"}, "to": None},
-        ],
     }
     body.update(overrides)
-    # steps / transitions are replaced wholesale when overridden
-    for key in ("steps", "transitions"):
-        if key in overrides:
-            body[key] = overrides[key]
     return body
 
 
@@ -333,7 +325,14 @@ async def test_marker_condition_routes(store) -> None:
                 "provider": "fake",
                 "config": "审查",
                 "outputs": [
-                    {"name": "verdict", "format": {"type": "enum", "values": ["通过", "需修改"]}}
+                    {
+                        "name": "verdict",
+                        "format": {"type": "enum", "values": ["通过", "需修改"]},
+                        "routing": [
+                            {"when": "需修改", "to": "fix"},
+                            {"when": "otherwise", "to": "end"},
+                        ],
+                    }
                 ],
             },
             "fix": {
@@ -341,16 +340,18 @@ async def test_marker_condition_routes(store) -> None:
                 "config": "修复",
                 "extra_inputs": ["review.response"],
                 "outputs": [
-                    {"name": "verdict", "format": {"type": "enum", "values": ["通过", "需修改"]}}
+                    {
+                        "name": "verdict",
+                        "format": {"type": "enum", "values": ["通过", "需修改"]},
+                        "routing": [
+                            {"when": "通过", "to": "final"},
+                            {"when": "otherwise", "to": "end"},
+                        ],
+                    }
                 ],
             },
             "final": {"provider": "fake", "config": "收尾"},
         },
-        "transitions": [
-            {"from": "review", "when": {"output.verdict": "需修改"}, "to": "fix"},
-            {"from": "fix", "when": {"output.verdict": "通过"}, "to": "final"},
-            {"from": "final", "when": {"status": "completed"}, "to": None},
-        ],
     }
     await engine.run_turn(
         turn_id=turn_id,
@@ -379,18 +380,16 @@ async def test_marker_condition_routes(store) -> None:
 
 
 @pytest.mark.asyncio
-async def test_loop_budget_exhausted_falls_to_otherwise(store) -> None:
-    """Loop budget: a rework rule with max_loops=1 does not hit on the second round, and otherwise falls back to the manual step."""
+async def test_loop_check_step_routes_to_manual_at_limit(store) -> None:
+    """The loop check (#134 §4.4): an explicit condition step watches the review iteration count;
+    below the limit the loop continues, at the limit the flow goes to the manual step.
+
+    Replaces the removed per-rule max_loops semantics (Issue #132): the guard
+    is a visible step whose Result routes like any other result."""
     turn_id = new_turn_id()
     await make_turn(store, "cs_e", turn_id)
     runner = FakeRunner(store)
-    runner.script(
-        "step",
-        "review",
-        (["V1"], "completed"),  # first rework round
-        (["V2"], "completed"),  # budget exhausted
-        (["V3"], "completed"),  # manual round
-    )
+    runner.script("step", "review", (["V1"], "completed"), (["V2"], "completed"))
     runner.script("step", "manual", (["人工报告"], "completed"))
     engine = Engine(store=store, bus=Bus(), runner=runner, manager=None)
     runner.on_submit = engine.resolve_output_submit
@@ -403,21 +402,37 @@ async def test_loop_budget_exhausted_falls_to_otherwise(store) -> None:
                 "provider": "fake",
                 "config": "审查",
                 "outputs": [
-                    {"name": "verdict", "format": {"type": "enum", "values": ["通过", "需修改"]}}
+                    {
+                        "name": "verdict",
+                        "format": {"type": "enum", "values": ["通过", "需修改"]},
+                        "routing": [
+                            {"when": "需修改", "to": "loop_check"},
+                            {"when": "otherwise", "to": "end"},
+                        ],
+                    }
+                ],
+            },
+            "loop_check": {
+                "type": "condition",
+                "condition": {
+                    "kind": "loop",
+                    "watch": "review",
+                    "limit": 2,
+                    "when_true": "达到上限",
+                },
+                "outputs": [
+                    {
+                        "name": "loop-state",
+                        "format": {"type": "enum", "values": ["未达到", "达到上限"]},
+                        "routing": [
+                            {"when": "未达到", "to": "review"},
+                            {"when": "达到上限", "to": "manual"},
+                        ],
+                    }
                 ],
             },
             "manual": {"provider": "fake", "config": "人工汇报"},
         },
-        "transitions": [
-            {
-                "from": "review",
-                "when": {"output.verdict": "需修改"},
-                "to": "review",
-                "max_loops": 1,
-            },
-            {"from": "review", "when": "otherwise", "to": "manual"},
-            {"from": "manual", "when": {"status": "completed"}, "to": None},
-        ],
     }
     await engine.run_turn(
         turn_id=turn_id,
@@ -430,27 +445,23 @@ async def test_loop_budget_exhausted_falls_to_otherwise(store) -> None:
     row = await store.get_turn(turn_id)
     assert row["status"] == "completed"
     jobs = await store.list_jobs_by_turn(turn_id)
-    # Every review round appends one formatter job (kind=formatter, slot review__formatter)
-    assert [(j["step_id"], j["kind"]) for j in jobs] == [
-        ("review", "step"),
-        ("review", "formatter"),
-        ("review", "step"),
-        ("review", "formatter"),
-        ("manual", "step"),
+    # review(1) 需修改 -> loop_check(iterations=1 < 2, 未达到) -> review(2) 需修改
+    # -> loop_check(2 >= 2, 达到上限) -> manual
+    assert [(j["step_id"], j["kind"], j["status"]) for j in jobs] == [
+        ("review", "step", "completed"),
+        ("review", "formatter", "completed"),
+        ("loop_check", "step", "completed"),
+        ("review", "step", "completed"),
+        ("review", "formatter", "completed"),
+        ("loop_check", "step", "completed"),
+        ("manual", "step", "completed"),
     ]
-    # The iterations of the two review rounds increase (after the budget is exhausted, otherwise moves to manual)
-    assert [j["iteration"] for j in jobs if j["kind"] == "step"] == [1, 2, 1]
-    # Auditing: the second record (review round 2) has the rework rule skipped as budget-exhausted
-    # (eligible=False) and otherwise hit (index=1); the third is manual's wrap-up
-    async with store._conn.execute(  # noqa: SLF001
-        "SELECT matched, detail_json, next_step_id FROM job_transitions WHERE turn_id = ?"
-        " ORDER BY id",
-        (turn_id,),
-    ) as cursor:
-        rows = await cursor.fetchall()
-    second_rules = json.loads(rows[1][1])["rules"]
-    assert second_rules[0]["eligible"] is False and second_rules[0]["matched"] is False
-    assert rows[1][0] == 1 and rows[1][2] == "manual"
+    # The loop check writes its Result as an ordinary artifact
+    states = [json.loads((await store.get_artifact(turn_id, "loop-state"))["content"])]
+    assert states == ["达到上限"]
+    # The condition step's jobs are engine-side evaluations (provider=condition)
+    checks = [j for j in jobs if j["step_id"] == "loop_check"]
+    assert all(j["provider"] == "condition" for j in checks)
 
 
 @pytest.mark.asyncio
@@ -471,11 +482,14 @@ async def test_no_transition_fails(store) -> None:
                 "provider": "fake",
                 "config": "c",
                 "outputs": [
-                    {"name": "v", "format": {"type": "enum", "values": ["通过", "需修改"]}}
+                    {
+                        "name": "v",
+                        "format": {"type": "enum", "values": ["通过", "需修改"]},
+                        "routing": [{"when": "通过", "to": "end"}],
+                    }
                 ],
             }
         },
-        "transitions": [{"from": "a", "when": {"output.v": "通过"}, "to": None}],
     }
     await engine.run_turn(
         turn_id=turn_id,
@@ -492,9 +506,9 @@ async def test_no_transition_fails(store) -> None:
 
 
 @pytest.mark.asyncio
-async def test_no_transition_message_carries_step_error_code(store) -> None:
-    """failed 终态无命中规则：no_transition 文案带步骤自身错误码（Issue #90），
-    报错指向真因而不是只指向转移表。"""
+async def test_failed_job_closes_mechanically_with_own_error_code(store) -> None:
+    """A failed job never enters routing (the three-case model, #134 §4.3): the turn closes
+    failed carrying the job's own error code (the message points at the real cause)."""
     turn_id = new_turn_id()
     await make_turn(store, "cs_e2", turn_id)
     runner = FakeRunner(store)
@@ -502,20 +516,7 @@ async def test_no_transition_message_carries_step_error_code(store) -> None:
         "step", "a", {"texts": [], "status": "failed", "error_code": "startup_check_failed"}
     )
     engine = Engine(store=store, bus=Bus(), runner=runner, manager=None)
-    template = {
-        "name": "t",
-        "entry": "a",
-        "steps": {
-            "a": {
-                "provider": "fake",
-                "config": "c",
-                "outputs": [
-                    {"name": "v", "format": {"type": "enum", "values": ["通过", "需修改"]}}
-                ],
-            }
-        },
-        "transitions": [{"from": "a", "when": {"status": "completed"}, "to": None}],
-    }
+    template = make_template()
     await engine.run_turn(
         turn_id=turn_id,
         session_id="cs_e2",
@@ -526,73 +527,53 @@ async def test_no_transition_message_carries_step_error_code(store) -> None:
     )
     row = await store.get_turn(turn_id)
     assert row["status"] == "failed"
-    assert row["error_code"] == "no_transition"
-    assert "终态（failed，startup_check_failed）" in (row["error_message"] or "")
+    assert row["error_code"] == "startup_check_failed"
+    assert "机制失败" in (row["error_message"] or "")
+    # No routing happened for the failed job (no audit row of step a)
+    async with store._conn.execute(  # noqa: SLF001
+        "SELECT step_id FROM job_transitions WHERE turn_id = ?", (turn_id,)
+    ) as cursor:
+        assert await cursor.fetchall() == []
 
 
 @pytest.mark.asyncio
-async def test_failed_termination_rule(store) -> None:
-    """to=failed hit -> turn failed(terminated), error_message takes the rule's message."""
+async def test_business_termination_is_a_result_value(store) -> None:
+    """Business "cannot proceed" is a Result value (#134 §4.3 case 3): verify outputs 不通过,
+    the branch routes to a wrap-up step whose completion is a successful ending — the turn
+    closes completed and the business outcome lives in the results, not in a failed target."""
     turn_id = new_turn_id()
     await make_turn(store, "cs_e", turn_id)
     runner = FakeRunner(store)
     runner.script("step", "verify", (["校验不通过"], "completed"))
+    runner.script("step", "wrapup", (["已按人工流程接手"], "completed"))
     engine = Engine(store=store, bus=Bus(), runner=runner, manager=None)
     runner.on_submit = engine.resolve_output_submit
     runner.submit_value = {"verify": "不通过"}
     template = {
         "name": "t",
         "entry": "verify",
+        "final_response": {"artifact": "wrapup-note"},
         "steps": {
             "verify": {
                 "provider": "fake",
                 "config": "c",
                 "outputs": [
-                    {"name": "v", "format": {"type": "enum", "values": ["通过", "不通过"]}}
+                    {
+                        "name": "v",
+                        "format": {"type": "enum", "values": ["通过", "不通过"]},
+                        "routing": [
+                            {"when": "通过", "to": "end"},
+                            {"when": "不通过", "to": "wrapup"},
+                        ],
+                    }
                 ],
-            }
+            },
+            "wrapup": {
+                "provider": "fake",
+                "config": "收尾",
+                "outputs": [{"name": "wrapup-note", "format": "origin"}],
+            },
         },
-        "transitions": [
-            {"from": "verify", "when": {"output.v": "通过"}, "to": None},
-            {"from": "verify", "when": "otherwise", "to": "failed", "message": "最终校验未通过"},
-        ],
-    }
-    await engine.run_turn(
-        turn_id=turn_id,
-        session_id="cs_e",
-        template=template,
-        workdir="/tmp/x",
-        prompt_blocks=[{"type": "text", "text": "x"}],
-        default_provider="fake",
-    )
-    row = await store.get_turn(turn_id)
-    assert row["status"] == "failed"
-    assert row["error_code"] == "terminated"
-    assert row["error_message"] == "最终校验未通过"
-    assert row["response_text"] is None
-
-
-@pytest.mark.asyncio
-async def test_failed_job_routes_by_status_or_fails(store) -> None:
-    """A failed job: routed to a failure-handling step by a status condition; wrapped up per the same status when no rule matches."""
-    # 1) Routing: a spawn failure -> the manual reporting step
-    turn_id = new_turn_id()
-    await make_turn(store, "cs_e", turn_id)
-    runner = FakeRunner(store)
-    runner.script("step", "a", ([], "failed"))
-    runner.script("step", "manual", (["失败汇报"], "completed"))
-    engine = Engine(store=store, bus=Bus(), runner=runner, manager=None)
-    template = {
-        "name": "t",
-        "entry": "a",
-        "steps": {
-            "a": {"provider": "fake", "config": "c"},
-            "manual": {"provider": "fake", "config": "汇报"},
-        },
-        "transitions": [
-            {"from": "a", "when": {"status": "failed"}, "to": "manual"},
-            {"from": "manual", "when": {"status": "completed"}, "to": None},
-        ],
     }
     await engine.run_turn(
         turn_id=turn_id,
@@ -604,11 +585,44 @@ async def test_failed_job_routes_by_status_or_fails(store) -> None:
     )
     row = await store.get_turn(turn_id)
     assert row["status"] == "completed"
+    assert row["response_text"] == "已按人工流程接手"
+
+
+@pytest.mark.asyncio
+async def test_failed_job_never_routes_even_with_tables_declared(store) -> None:
+    """A failed job does not enter routing even when the step declares routing tables: the
+    declared branch never fires (the manual step stays unexecuted); the turn closes failed."""
+    turn_id = new_turn_id()
+    await make_turn(store, "cs_e", turn_id)
+    runner = FakeRunner(store)
+    runner.script("step", "a", ([], "failed"))
+    runner.script("step", "manual", (["失败汇报"], "completed"))
+    engine = Engine(store=store, bus=Bus(), runner=runner, manager=None)
+    template = {
+        "name": "t",
+        "entry": "a",
+        "steps": {
+            # A declared routing table must not rescue a failed job (v3: no status routing)
+            "a": {"provider": "fake", "config": "c", "routing": [{"when": True, "to": "manual"}]},
+            "manual": {"provider": "fake", "config": "汇报"},
+        },
+    }
+    await engine.run_turn(
+        turn_id=turn_id,
+        session_id="cs_e",
+        template=template,
+        workdir="/tmp/x",
+        prompt_blocks=[{"type": "text", "text": "x"}],
+        default_provider="fake",
+    )
+    row = await store.get_turn(turn_id)
+    assert row["status"] == "failed"
+    assert row["error_code"] == "step_failed"
     jobs = await store.list_jobs_by_turn(turn_id)
-    assert [j["step_id"] for j in jobs] == ["a", "manual"]
+    assert [j["step_id"] for j in jobs] == ["a"]
     assert jobs[0]["status"] == "failed"
 
-    # 2) A failed terminal step (no rules) -> the turn wraps up per the same status (error)
+    # An errored terminal step (no tables) also closes failed mechanically (not "error")
     turn_id2 = new_turn_id()
     await make_turn(store, "cs_e2", turn_id2)
     runner2 = FakeRunner(store)
@@ -617,13 +631,14 @@ async def test_failed_job_routes_by_status_or_fails(store) -> None:
     await engine2.run_turn(
         turn_id=turn_id2,
         session_id="cs_e2",
-        template=make_template(transitions=[]),
+        template=make_template(steps={"a": {"provider": "fake", "config": "c"}}),
         workdir="/tmp/x",
         prompt_blocks=[{"type": "text", "text": "x"}],
         default_provider="fake",
     )
     row2 = await store.get_turn(turn_id2)
-    assert row2["status"] == "error"
+    assert row2["status"] == "failed"
+    assert row2["error_code"] == "step_error"
     assert row2["response_text"] is None
 
 
@@ -782,7 +797,6 @@ async def test_human_request_terminate_ignores_final_response(store) -> None:
                 "outputs": [{"name": "plan", "format": "origin"}],
             }
         },
-        transitions=[{"from": "a", "when": {"status": "completed"}, "to": None}],
         final_response={"artifact": "plan"},
     )
     await engine.run_turn(
@@ -822,15 +836,16 @@ async def test_format_retry_rerun_then_pass(store) -> None:
                 "provider": "fake",
                 "config": "c",
                 "outputs": [
-                    {"name": "v", "format": {"type": "enum", "values": ["通过", "需修改"]}}
+                    {
+                        "name": "v",
+                        "format": {"type": "enum", "values": ["通过", "需修改"]},
+                        "routing": [{"when": "通过", "to": "b"}],
+                    }
                 ],
+                "routing": [],
             },
             "b": {"provider": "fake", "config": "做 B"},
         },
-        transitions=[
-            {"from": "a", "when": {"output.v": "通过"}, "to": "b"},
-            {"from": "b", "when": {"status": "completed"}, "to": None},
-        ],
     )
     await engine.run_turn(
         turn_id=turn_id,
@@ -883,15 +898,15 @@ async def test_step_and_formatter_environment_hint(store) -> None:
                 "provider": "fake2",
                 "config": "c",
                 "outputs": [
-                    {"name": "v", "format": {"type": "enum", "values": ["通过", "需修改"]}}
+                    {
+                        "name": "v",
+                        "format": {"type": "enum", "values": ["通过", "需修改"]},
+                        "routing": [{"when": "通过", "to": "b"}],
+                    }
                 ],
             },
             "b": {"provider": "fake", "config": "做 B"},
         },
-        transitions=[
-            {"from": "a", "when": {"output.v": "通过"}, "to": "b"},
-            {"from": "b", "when": {"status": "completed"}, "to": None},
-        ],
     )
     await engine.run_turn(
         turn_id=turn_id,
@@ -934,7 +949,6 @@ async def test_format_retry_exhausted_output_format_error(store) -> None:
                 "outputs": [{"name": "v", "format": {"type": "enum", "values": ["通过"]}}],
             }
         },
-        transitions=[],
     )
     await engine.run_turn(
         turn_id=turn_id,
@@ -971,11 +985,14 @@ async def test_contract_requirement_appended(store) -> None:
                 "provider": "fake",
                 "config": "做 A",
                 "outputs": [
-                    {"name": "v", "format": {"type": "enum", "values": ["通过", "需修改"]}}
+                    {
+                        "name": "v",
+                        "format": {"type": "enum", "values": ["通过", "需修改"]},
+                        "routing": [{"when": "通过", "to": "end"}],
+                    }
                 ],
             }
         },
-        transitions=[{"from": "a", "when": {"output.v": "通过"}, "to": None}],
     )
     await engine.run_turn(
         turn_id=turn_id,
@@ -1012,15 +1029,11 @@ async def test_artifact_overwrite_and_extra_inputs(store) -> None:
                 "provider": "fake",
                 "config": "方案",
                 "outputs": [{"name": "plan", "format": "origin"}],
+                "routing": [{"when": True, "to": "b"}],
             },
-            "b": {"provider": "fake", "config": "审查"},
+            "b": {"provider": "fake", "config": "审查", "routing": [{"when": True, "to": "c"}]},
             "c": {"provider": "fake", "config": "实现", "extra_inputs": ["plan"]},
         },
-        transitions=[
-            {"from": "a", "when": {"status": "completed"}, "to": "b"},
-            {"from": "b", "when": {"status": "completed"}, "to": "c"},
-            {"from": "c", "when": {"status": "completed"}, "to": None},
-        ],
     )
     await engine.run_turn(
         turn_id=turn_id,
@@ -1050,7 +1063,11 @@ async def test_artifact_append_accumulates(store) -> None:
     engine = Engine(store=store, bus=Bus(), runner=runner, manager=None)
     runner.on_submit = engine.resolve_output_submit
     submits = iter(["需修改", "通过"])
-    runner.submit_value = lambda step_id, prompt: next(submits)
+
+    def take_submit(step_id, prompt):
+        return next(submits)
+
+    runner.submit_value = take_submit
     template = make_template(
         steps={
             "a": {
@@ -1058,16 +1075,18 @@ async def test_artifact_append_accumulates(store) -> None:
                 "config": "c",
                 "outputs": [
                     {"name": "log", "format": "origin", "update_mode": "append"},
-                    {"name": "v", "format": {"type": "enum", "values": ["通过", "需修改"]}},
+                    {
+                        "name": "v",
+                        "format": {"type": "enum", "values": ["通过", "需修改"]},
+                        "routing": [
+                            {"when": "需修改", "to": "a"},
+                            {"when": "通过", "to": "b"},
+                        ],
+                    },
                 ],
             },
             "b": {"provider": "fake", "config": "读", "extra_inputs": ["log"]},
         },
-        transitions=[
-            {"from": "a", "when": {"output.v": "需修改"}, "to": "a", "max_loops": 1},
-            {"from": "a", "when": {"output.v": "通过"}, "to": "b"},
-            {"from": "b", "when": {"status": "completed"}, "to": None},
-        ],
     )
     await engine.run_turn(
         turn_id=turn_id,
@@ -1103,13 +1122,10 @@ async def test_formatter_formats_artifact(store) -> None:
                 "outputs": [
                     {"name": "out", "format": {"type": "enum", "values": ["通过", "需修改"]}}
                 ],
+                "routing": [{"when": True, "to": "b"}],
             },
             "b": {"provider": "fake", "config": "下一步"},
         },
-        transitions=[
-            {"from": "a", "when": {"status": "completed"}, "to": "b"},
-            {"from": "b", "when": {"status": "completed"}, "to": None},
-        ],
     )
     await engine.run_turn(
         turn_id=turn_id,
@@ -1150,7 +1166,6 @@ async def test_formatter_failure_is_output_format_error(store) -> None:
                 "outputs": [{"name": "out", "format": {"type": "enum", "values": ["通过"]}}],
             }
         },
-        transitions=[{"from": "a", "when": {"status": "completed"}, "to": None}],
     )
     await engine.run_turn(
         turn_id=turn_id,
@@ -1184,7 +1199,6 @@ async def test_artifact_overflow(store) -> None:
                 "outputs": [{"name": "big", "format": "origin"}],
             }
         },
-        transitions=[{"from": "a", "when": {"status": "completed"}, "to": None}],
     )
     await engine.run_turn(
         turn_id=turn_id,
@@ -1216,13 +1230,10 @@ async def test_final_response_from_artifact(store) -> None:
                 "provider": "fake",
                 "config": "c",
                 "outputs": [{"name": "report", "format": "origin"}],
+                "routing": [{"when": True, "to": "verify"}],
             },
             "verify": {"provider": "fake", "config": "校验"},
         },
-        transitions=[
-            {"from": "report", "when": {"status": "completed"}, "to": "verify"},
-            {"from": "verify", "when": {"status": "completed"}, "to": None},
-        ],
     )
     await engine.run_turn(
         turn_id=turn_id,
@@ -1247,7 +1258,6 @@ async def test_missing_extra_input_is_omitted(store) -> None:
     engine = Engine(store=store, bus=Bus(), runner=runner, manager=None)
     template = make_template(
         steps={"a": {"provider": "fake", "config": "c", "extra_inputs": ["ghost"]}},
-        transitions=[{"from": "a", "when": {"status": "completed"}, "to": None}],
     )
     await engine.run_turn(
         turn_id=turn_id,
@@ -1328,8 +1338,9 @@ async def test_turn_level_timeout(store) -> None:
 
 
 @pytest.mark.asyncio
-async def test_step_level_timeout_routes_cancelled(store) -> None:
-    """A step-level timeout: the job is cancelled -> transition conditions route per status=cancelled (§4.8)."""
+async def test_step_level_timeout_closes_mechanically(store) -> None:
+    """A step-level timeout: the job wraps up cancelled -> the turn closes failed mechanically
+    (v3: job-level failures never route; the declared fallback branch must not fire)."""
     turn_id = new_turn_id()
     await make_turn(store, "cs_e", turn_id)
 
@@ -1354,13 +1365,14 @@ async def test_step_level_timeout_routes_cancelled(store) -> None:
     engine = Engine(store=store, bus=Bus(), runner=runner, manager=None)
     template = make_template(
         steps={
-            "a": {"provider": "fake", "config": "c", "timeout_seconds": 0.1},
+            "a": {
+                "provider": "fake",
+                "config": "c",
+                "timeout_seconds": 0.1,
+                "routing": [{"when": True, "to": "fallback"}],
+            },
             "fallback": {"provider": "fake", "config": "降级"},
         },
-        transitions=[
-            {"from": "a", "when": {"status": "cancelled"}, "to": "fallback"},
-            {"from": "fallback", "when": {"status": "completed"}, "to": None},
-        ],
     )
     await engine.run_turn(
         turn_id=turn_id,
@@ -1371,9 +1383,10 @@ async def test_step_level_timeout_routes_cancelled(store) -> None:
         default_provider="fake",
     )
     row = await store.get_turn(turn_id)
-    assert row["status"] == "completed"
+    assert row["status"] == "failed"
+    assert row["error_code"] == "step_cancelled"
     jobs = await store.list_jobs_by_turn(turn_id)
-    assert [j["step_id"] for j in jobs] == ["a", "fallback"]
+    assert [j["step_id"] for j in jobs] == ["a"]
     assert jobs[0]["status"] == "cancelled"
 
 
@@ -1393,54 +1406,80 @@ def test_merge_usage_accumulates_numbers() -> None:
 
 
 @pytest.mark.asyncio
-async def test_loop_budgets_independent_per_step(store) -> None:
-    """Budgets are counted per (step, rule index): two steps each with a rework rule keep separate budgets."""
+async def test_loop_check_counts_are_independent_per_watched_step(store) -> None:
+    """Loop checks watch per-step iteration counts: two checks on different steps stay
+    independent (the successor of the removed per-(step, rule) budgets, Issue #132)."""
     turn_id = new_turn_id()
     await make_turn(store, "cs_e", turn_id)
     runner = FakeRunner(store)
     runner.script(
         "step",
         "review",
-        (["R1\nVERDICT: 需修改"], "completed"),  # within-budget rework
+        (["R1\nVERDICT: 需修改"], "completed"),
         (["R2\nVERDICT: 通过"], "completed"),
     )
     runner.script(
         "step",
         "recheck",
-        (["C1\nVERDICT: 需修改"], "completed"),  # within-budget rework
+        (["C1\nVERDICT: 需修改"], "completed"),
         (["C2\nVERDICT: 通过"], "completed"),
     )
     runner.script("step", "final", (["交付"], "completed"))
     engine = Engine(store=store, bus=Bus(), runner=runner, manager=None)
     runner.on_submit = engine.resolve_output_submit
     submits = iter(["需修改", "通过", "需修改", "通过"])
-    runner.submit_value = lambda step_id, prompt: next(submits)
-    enum_outputs = [{"name": "verdict", "format": {"type": "enum", "values": ["通过", "需修改"]}}]
+
+    def take_submit(step_id, prompt):
+        return next(submits)
+
+    runner.submit_value = take_submit
+
+    def verdict_outputs(targets):
+        return [
+            {
+                "name": "verdict",
+                "format": {"type": "enum", "values": ["通过", "需修改"]},
+                "routing": [
+                    {"when": "需修改", "to": targets[0]},
+                    {"when": "通过", "to": targets[1]},
+                ],
+            }
+        ]
+
+    def loop_check(watch, back, done):
+        return {
+            "type": "condition",
+            "condition": {"kind": "loop", "watch": watch, "limit": 2, "when_true": "达到上限"},
+            "outputs": [
+                {
+                    "name": f"{watch}-loop",
+                    "format": {"type": "enum", "values": ["未达到", "达到上限"]},
+                    "routing": [
+                        {"when": "未达到", "to": back},
+                        {"when": "达到上限", "to": done},
+                    ],
+                }
+            ],
+        }
+
     template = {
         "name": "t",
         "entry": "review",
         "steps": {
-            "review": {"provider": "fake", "config": "审查", "outputs": enum_outputs},
-            "recheck": {"provider": "fake", "config": "复核", "outputs": enum_outputs},
+            "review": {
+                "provider": "fake",
+                "config": "审查",
+                "outputs": verdict_outputs(["review_check", "recheck"]),
+            },
+            "review_check": loop_check("review", "review", "recheck"),
+            "recheck": {
+                "provider": "fake",
+                "config": "复核",
+                "outputs": verdict_outputs(["recheck_check", "final"]),
+            },
+            "recheck_check": loop_check("recheck", "recheck", "final"),
             "final": {"provider": "fake", "config": "收尾"},
         },
-        "transitions": [
-            {
-                "from": "review",
-                "when": {"output.verdict": "需修改"},
-                "to": "review",
-                "max_loops": 1,
-            },
-            {"from": "review", "when": {"output.verdict": "通过"}, "to": "recheck"},
-            {
-                "from": "recheck",
-                "when": {"output.verdict": "需修改"},
-                "to": "recheck",
-                "max_loops": 1,
-            },
-            {"from": "recheck", "when": {"output.verdict": "通过"}, "to": "final"},
-            {"from": "final", "when": {"status": "completed"}, "to": None},
-        ],
     }
     await engine.run_turn(
         turn_id=turn_id,
@@ -1453,12 +1492,14 @@ async def test_loop_budgets_independent_per_step(store) -> None:
     row = await store.get_turn(turn_id)
     assert row["status"] == "completed"
     jobs = await store.list_jobs_by_turn(turn_id)
-    # The two steps' rework budgets are independent: each completed one rework (instead of the first
-    # step's budget bleeding into the second and skipping it directly)
+    # Each watch count is its own: review reworks once (1 < 2, back to review), recheck
+    # reworks once likewise — the first loop's count does not bleed into the second
     assert [(j["step_id"], j["iteration"]) for j in jobs if j["kind"] == "step"] == [
         ("review", 1),
+        ("review_check", 1),
         ("review", 2),
         ("recheck", 1),
+        ("recheck_check", 1),
         ("recheck", 2),
         ("final", 1),
     ]
@@ -1481,7 +1522,6 @@ async def test_formatter_provider_falls_back_to_default(store) -> None:
                 "outputs": [{"name": "out", "format": {"type": "enum", "values": ["通过"]}}],
             }
         },
-        transitions=[{"from": "a", "when": {"status": "completed"}, "to": None}],
     )
     # Neither the step nor the template gives a formatter provider -> the default_provider is used
     template["steps"]["a"]["provider"] = None
@@ -1522,7 +1562,6 @@ async def test_cancel_during_formatter_wins_over_format_failed(store) -> None:
                 "outputs": [{"name": "out", "format": {"type": "enum", "values": ["通过"]}}],
             }
         },
-        transitions=[{"from": "a", "when": {"status": "completed"}, "to": None}],
     )
     await engine.run_turn(
         turn_id=turn_id,
@@ -1565,7 +1604,6 @@ async def test_turn_timeout_during_formatter_wins(store) -> None:
                 "outputs": [{"name": "out", "format": {"type": "enum", "values": ["通过"]}}],
             }
         },
-        transitions=[{"from": "a", "when": {"status": "completed"}, "to": None}],
     )
     await engine.run_turn(
         turn_id=turn_id,
@@ -1596,7 +1634,6 @@ async def test_artifact_without_response_fails_artifact_not_found(store) -> None
                 "outputs": [{"name": "out", "format": "origin"}],
             }
         },
-        transitions=[{"from": "a", "when": {"status": "completed"}, "to": None}],
     )
     await engine.run_turn(
         turn_id=turn_id,
@@ -1640,7 +1677,6 @@ async def test_attachment_hint_counts_into_prompt_budget(store) -> None:
     config = "字" * ((1024 * 1024 - 200 - env_size - attach_size // 2) // 3)
     template = make_template(
         steps={"a": {"provider": "fake", "config": config}},
-        transitions=[{"from": "a", "when": {"status": "completed"}, "to": None}],
     )
     # Control group: no attachment, the base assembly within the limit -> completes normally
     turn_ok = new_turn_id()
@@ -1737,24 +1773,17 @@ async def test_consume_once_serial_loop_freshness(store) -> None:
                 ],
             },
         },
-        transitions=[
-            {"from": "design", "when": {"status": "completed"}, "to": "review", "max_loops": 5},
-            {
-                "from": "review",
-                "when": {"output.review-result": "需修改"},
-                "to": "design",
-                "max_loops": 5,
-            },
-            {
-                "from": "review",
-                "when": {"output.review-result": "需人工确认"},
-                "to": "human_confirm",
-            },
-            {"from": "review", "when": {"output.review-result": "通过"}, "to": None},
-            {"from": "human_confirm", "when": {"output.human-verdict": "打回"}, "to": "design"},
-            {"from": "human_confirm", "when": {"output.human-verdict": "认可"}, "to": None},
-        ],
     )
+    template["steps"]["design"]["routing"] = [{"when": True, "to": "review"}]
+    template["steps"]["review"]["outputs"][0]["routing"] = [
+        {"when": "需修改", "to": "design"},
+        {"when": "需人工确认", "to": "human_confirm"},
+        {"when": "通过", "to": "end"},
+    ]
+    template["steps"]["human_confirm"]["outputs"][0]["routing"] = [
+        {"when": "打回", "to": "design"},
+        {"when": "认可", "to": "end"},
+    ]
     runner.script(
         "step",
         "design",

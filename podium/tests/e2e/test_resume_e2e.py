@@ -45,13 +45,14 @@ RESUME_PIPELINE = {
     "entry": "ask",
     "on_abnormal_exit": "resume",
     "steps": {
-        "ask": {"provider": "fake", "config": "先问再做", "on_human_request": "terminate"},
+        "ask": {
+            "provider": "fake",
+            "config": "先问再做",
+            "on_human_request": "terminate",
+            "routing": [{"when": True, "to": "next"}],
+        },
         "next": {"provider": "fake", "config": "继续做事"},
     },
-    "transitions": [
-        {"from": "ask", "when": {"status": "completed"}, "to": "next"},
-        {"from": "next", "when": {"status": "completed"}, "to": None},
-    ],
 }
 
 # The asking step is not at the entry: on resume it reads prep's auto response artifact
@@ -61,36 +62,21 @@ ASK_PIPELINE = {
     "entry": "prep",
     "on_abnormal_exit": "resume",
     "steps": {
-        "prep": {"provider": "fake", "config": "先准备"},
+        "prep": {
+            "provider": "fake",
+            "config": "先准备",
+            "routing": [{"when": True, "to": "ask"}],
+        },
         "ask": {
             "provider": "fake",
             "config": "问清楚再做事",
             "extra_inputs": ["prep.response"],
             # 默认值已是 pause（Issue #91），提问终止的场景必须显式声明
             "on_human_request": "terminate",
+            "routing": [{"when": True, "to": "next"}],
         },
         "next": {"provider": "fake", "config": "继续做事"},
     },
-    "transitions": [
-        {"from": "prep", "when": {"status": "completed"}, "to": "ask"},
-        {"from": "ask", "when": {"status": "completed"}, "to": "next"},
-        {"from": "next", "when": {"status": "completed"}, "to": None},
-    ],
-}
-
-# Explicit failed termination: to:"failed" rules are not within the resumable scope
-FAILED_PIPELINE = {
-    "name": "failed-pipeline",
-    "entry": "ask",
-    "on_abnormal_exit": "resume",
-    "steps": {
-        "ask": {"provider": "fake", "config": "先做"},
-        "verify": {"provider": "fake", "config": "最终校验"},
-    },
-    "transitions": [
-        {"from": "ask", "when": {"status": "completed"}, "to": "verify"},
-        {"from": "verify", "when": "otherwise", "to": "failed", "message": "此路不通"},
-    ],
 }
 
 # The disconnected step is a human step: it re-enters waiting after the resume
@@ -99,15 +85,18 @@ HUMAN_PIPELINE = {
     "entry": "ask",
     "on_abnormal_exit": "resume",
     "steps": {
-        "ask": {"provider": "fake", "config": "先问再做"},
-        "gate": {"type": "human", "config": "等待人工确认"},
+        "ask": {
+            "provider": "fake",
+            "config": "先问再做",
+            "routing": [{"when": True, "to": "gate"}],
+        },
+        "gate": {
+            "type": "human",
+            "config": "等待人工确认",
+            "routing": [{"when": True, "to": "next"}],
+        },
         "next": {"provider": "fake", "config": "继续做事"},
     },
-    "transitions": [
-        {"from": "ask", "when": {"status": "completed"}, "to": "gate"},
-        {"from": "gate", "when": {"status": "completed"}, "to": "next"},
-        {"from": "next", "when": {"status": "completed"}, "to": None},
-    ],
 }
 
 # A key declared by the disconnected step has no value on the chain: the resume condition is not met, falling back to restart
@@ -120,37 +109,16 @@ KEY_PIPELINE = {
             "provider": "fake",
             "config": "做 A",
             "outputs": [{"name": "plan", "format": "origin"}],
+            "routing": [{"when": True, "to": "b"}],
         },
-        "b": {"provider": "fake", "config": "做 B", "extra_inputs": ["plan"]},
+        "b": {
+            "provider": "fake",
+            "config": "做 B",
+            "extra_inputs": ["plan"],
+            "routing": [{"when": True, "to": "c"}],
+        },
         "c": {"provider": "fake", "config": "做 C"},
     },
-    "transitions": [
-        {"from": "a", "when": {"status": "completed"}, "to": "b"},
-        {"from": "b", "when": {"status": "completed"}, "to": "c"},
-        {"from": "c", "when": {"status": "completed"}, "to": None},
-    ],
-}
-
-# The rework loop: the loop budget accumulates across the resume chain (review fails -> back to work, until the budget runs out)
-LOOP_PIPELINE = {
-    "name": "loop-pipeline",
-    "entry": "work",
-    "on_abnormal_exit": "resume",
-    "steps": {
-        "work": {
-            "provider": "fake",
-            "config": "干活",
-            "outputs": [{"name": "plan", "format": "origin"}],
-        },
-        "review": {"provider": "fake", "config": "审阅", "extra_inputs": ["plan"]},
-        "c": {"provider": "fake", "config": "收尾"},
-    },
-    "transitions": [
-        {"from": "work", "when": {"status": "completed"}, "to": "review"},
-        {"from": "review", "when": {"status": "failed"}, "to": "work", "max_loops": 1},
-        {"from": "review", "when": {"status": "completed"}, "to": "c"},
-        {"from": "c", "when": {"status": "completed"}, "to": None},
-    ],
 }
 
 # The append artifact: the accumulation scope is within this resume chain (the same writer step writes once more across the links)
@@ -164,16 +132,22 @@ APPEND_PIPELINE = {
             "config": "干活并记下过程",
             "outputs": [
                 {"name": "log", "format": "origin", "update_mode": "append"},
-                {"name": "verdict", "format": {"type": "enum", "values": ["通过", "需修改"]}},
+                {
+                    "name": "verdict",
+                    "format": {"type": "enum", "values": ["通过", "需修改"]},
+                    "routing": [
+                        {"when": "需修改", "to": "n"},
+                        {"when": "通过", "to": "end"},
+                    ],
+                },
             ],
         },
-        "n": {"provider": "fake", "config": "检查"},
+        "n": {
+            "provider": "fake",
+            "config": "检查",
+            "routing": [{"when": True, "to": "w"}],
+        },
     },
-    "transitions": [
-        {"from": "w", "when": {"output.verdict": "需修改"}, "to": "n"},
-        {"from": "w", "when": {"output.verdict": "通过"}, "to": None},
-        {"from": "n", "when": {"status": "completed"}, "to": "w"},
-    ],
 }
 
 # The pause wait: an answer submitted during a WS disconnect -> redelivered after the reconnect
@@ -181,13 +155,14 @@ PAUSE_PIPELINE = {
     "name": "pause-pipeline",
     "entry": "ask",
     "steps": {
-        "ask": {"provider": "fake", "config": "先问再答", "on_human_request": "pause"},
+        "ask": {
+            "provider": "fake",
+            "config": "先问再答",
+            "on_human_request": "pause",
+            "routing": [{"when": True, "to": "next"}],
+        },
         "next": {"provider": "fake", "config": "继续做事"},
     },
-    "transitions": [
-        {"from": "ask", "when": {"status": "completed"}, "to": "next"},
-        {"from": "next", "when": {"status": "completed"}, "to": None},
-    ],
 }
 
 
@@ -308,15 +283,10 @@ SLOT_PIPELINE = {
     "entry": "a",
     "on_abnormal_exit": "resume",
     "steps": {
-        "a": {"provider": "fake", "config": "做 A"},
-        "b": {"provider": "fake", "config": "做 B"},
+        "a": {"provider": "fake", "config": "做 A", "routing": [{"when": True, "to": "b"}]},
+        "b": {"provider": "fake", "config": "做 B", "routing": [{"when": True, "to": "c"}]},
         "c": {"provider": "fake", "config": "做 C"},
     },
-    "transitions": [
-        {"from": "a", "when": {"status": "completed"}, "to": "b"},
-        {"from": "b", "when": {"status": "completed"}, "to": "c"},
-        {"from": "c", "when": {"status": "completed"}, "to": None},
-    ],
 }
 
 # ---- Resume after cancel ----
@@ -570,33 +540,6 @@ async def test_resume_terminate_does_not_carry_question_output(podium_config, tm
 # ---- A to:"failed" termination is not resumable ----
 
 
-@pytest.mark.asyncio
-async def test_explicit_failed_termination_is_not_resumable(podium_config, tmp_path) -> None:
-    """An explicit failed termination by a to:"failed" rule is not an abnormal wrap-up: not resumable, treated as restart."""
-    script_dir = tmp_path / "orch-scripts"
-    write_scripts(
-        script_dir,
-        {
-            "ask": [{"texts": ["A 做完了"]}, {"texts": ["A 又做了一遍"]}],
-            "verify": [{"exit_code": 2, "stderr": "校验失败"}],
-        },
-    )
-    podium_config = orch_config(podium_config)
-    async with running_podium(podium_config, spawn_env={"ORCH_SCRIPT_DIR": str(script_dir)}) as pod:
-        await create_template(pod, FAILED_PIPELINE)
-        session_id = await make_session(pod.store, default_provider="fake")
-        turn_id = await publish(pod, session_id, tmp_path, "failed-pipeline")
-        detail = await wait_turn_terminal(pod, session_id, turn_id)
-        assert detail["status"] == "failed"
-        assert detail["error_code"] == "terminated"
-        # The new input -> treated as restart (rerunning from the entry step)
-        turn2 = await publish(pod, session_id, tmp_path, "failed-pipeline", text="再来一次")
-        detail2 = await wait_turn_terminal(pod, session_id, turn2)
-        assert detail2["resumed_from"] is None
-        jobs = await get_jobs(pod, session_id, turn2)
-        assert [j["step_id"] for j in jobs] == ["ask", "verify"]
-
-
 # ---- The disconnected step is a human step: re-waiting ----
 
 
@@ -747,49 +690,6 @@ async def test_missing_extra_key_is_omitted_on_resume(podium_config, tmp_path) -
 
 
 # ---- Loop budgets accumulating across the resume chain ----
-
-
-@pytest.mark.asyncio
-async def test_resume_budget_accumulates_across_chain(podium_config, tmp_path) -> None:
-    """Loop budgets are consumed consecutively across the resume: on a three-link chain, the budget spent by the
-    earliest link still takes effect (taking only the newest link per step would lose the earlier links' counts)."""
-    script_dir = tmp_path / "orch-scripts"
-    write_scripts(
-        script_dir,
-        {
-            "work": [{"texts": ["方案 v1"]}, {"texts": ["方案 v2"]}],
-            "review": [
-                {"exit_code": 2, "stderr": "审阅进程崩了"},
-                {"exit_code": 2, "stderr": "审阅进程崩了"},
-                {"exit_code": 2, "stderr": "审阅进程崩了"},
-                {"exit_code": 2, "stderr": "审阅进程崩了"},
-            ],
-        },
-    )
-    podium_config = orch_config(podium_config)
-    async with running_podium(podium_config, spawn_env={"ORCH_SCRIPT_DIR": str(script_dir)}) as pod:
-        await create_template(pod, LOOP_PIPELINE)
-        session_id = await make_session(pod.store, default_provider="fake")
-        # Link 1: work -> review (需修改, consuming the rework budget) -> work -> review fails
-        turn1 = await publish(pod, session_id, tmp_path, "loop-pipeline")
-        detail = await wait_turn_terminal(pod, session_id, turn1)
-        assert detail["status"] == "failed"
-        jobs = await get_jobs(pod, session_id, turn1)
-        assert [j["step_id"] for j in jobs] == ["work", "review", "work", "review"]
-        # Link 2: resumes from review; the rework budget was already exhausted in link 1 -> no return to work
-        turn2 = await publish(pod, session_id, tmp_path, "loop-pipeline", text="再来一次")
-        detail2 = await wait_turn_terminal(pod, session_id, turn2)
-        assert detail2["status"] == "failed"
-        assert detail2["resumed_from"] == turn1
-        jobs2 = await get_jobs(pod, session_id, turn2)
-        assert [j["step_id"] for j in jobs2] == ["review"]
-        # Link 3: the budget still takes effect (the earliest link's count was not lost)
-        turn3 = await publish(pod, session_id, tmp_path, "loop-pipeline", text="再来一次")
-        detail3 = await wait_turn_terminal(pod, session_id, turn3)
-        assert detail3["status"] == "failed"
-        assert detail3["resumed_from"] == turn2
-        jobs3 = await get_jobs(pod, session_id, turn3)
-        assert [j["step_id"] for j in jobs3] == ["review"]
 
 
 # ---- Resume chain beyond the limit -> restart ----

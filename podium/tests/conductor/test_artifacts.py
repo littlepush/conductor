@@ -82,7 +82,7 @@ async def test_once_first_read_marks_cohort_and_members_reread(store: Store) -> 
     await write(store, "opinion", "v1", consume="once")
     assert await read(store, "opinion", 3, live={4, 5}) == "v1"
     row = await store.get_artifact("t1", "opinion")
-    assert set(json.loads(row["consumed_cohort"])) == {3, 4, 5}
+    assert set(json.loads(row["consumed_cohort"])) == {"t1#3", "t1#4", "t1#5"}
     assert row["consumed_at"] is not None
     # 同批的并行兄弟与同激活重跑都拿得到
     assert await read(store, "opinion", 4) == "v1"
@@ -188,3 +188,28 @@ async def test_earliest_mark_stands(store: Store) -> None:
     await store.mark_artifact_consumed("t1", "opinion", cohort=[7], consumed_at=now_ts())
     cohort = (await store.get_artifact("t1", "opinion"))["consumed_cohort"]
     assert set(json.loads(cohort)) == {2}
+
+
+@pytest.mark.asyncio
+async def test_once_cohort_ids_are_turn_qualified_issue135(store: Store) -> None:
+    """#135：激活编号每 turn 从 0 重计，cohort 身份带 turn 前缀——
+
+    t1 的值被批次 {t1#1} 消费后，t2 接续链上恰好也拿到编号 1 的读者
+    不再因裸编号碰撞被误判为同批（已消费值不会对无关读者复活）。"""
+    await write(store, "opinion", "v1", consume="once")  # 写在 t1
+    await read(store, "opinion", 1, chain=["t1"])  # t1 的批次 {t1#1} 消费
+    # t2 的读者编号 1（裸编号与 t1 的批次编号相同）：不可见
+    assert await read(store, "opinion", 1, chain=["t2", "t1"]) is None
+    # t2 的其他编号也不可见；同批语义只在 t1 内成立
+    assert await read(store, "opinion", 2, chain=["t1"]) is None
+
+
+@pytest.mark.asyncio
+async def test_once_legacy_bare_id_marks_match_own_turn_only(store: Store) -> None:
+    """旧版本写入的裸编号标记（#135 之前的行）：只在自己的写入 turn 内按原语义匹配。"""
+    await write(store, "opinion", "v1", consume="once")
+    await store.mark_artifact_consumed("t1", "opinion", cohort=[1, 2], consumed_at=now_ts())
+    # 同 turn 的批次成员照旧可见（兼容旧数据）
+    assert await read(store, "opinion", 2, chain=["t1"]) == "v1"
+    # 接续链上的同编号读者不可见（不再跨 turn 碰撞）
+    assert await read(store, "opinion", 2, chain=["t2", "t1"]) is None

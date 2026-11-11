@@ -348,7 +348,6 @@ async def test_human_answer_publishes_job_frame(podium_config) -> None:
         "name": "t",
         "entry": "a",
         "steps": {"a": {"provider": "fake", "config": "c", "on_human_request": "pause"}},
-        "transitions": [{"from": "a", "when": {"status": "completed"}, "to": None}],
     }
     async with running_podium(podium_config) as pod:
         session_id = await make_session(pod.store)
@@ -391,7 +390,6 @@ async def test_human_answer_materializes_user_message(podium_config) -> None:
         "name": "t",
         "entry": "a",
         "steps": {"a": {"provider": "fake", "config": "c", "on_human_request": "pause"}},
-        "transitions": [{"from": "a", "when": {"status": "completed"}, "to": None}],
     }
     url = None
     async with running_podium(podium_config) as pod:
@@ -471,7 +469,6 @@ async def test_free_text_answer_passes_through_to_baton(podium_config) -> None:
         "name": "t",
         "entry": "a",
         "steps": {"a": {"provider": "fake", "config": "c", "on_human_request": "pause"}},
-        "transitions": [{"from": "a", "when": {"status": "completed"}, "to": None}],
     }
     async with running_podium(podium_config) as pod:
         session_id = await make_session(pod.store)
@@ -514,7 +511,6 @@ async def test_free_text_answer_rejected_for_permission_and_multi_question(
         "name": "t",
         "entry": "a",
         "steps": {"a": {"provider": "fake", "config": "c", "on_human_request": "pause"}},
-        "transitions": [{"from": "a", "when": {"status": "completed"}, "to": None}],
     }
     async with running_podium(podium_config) as pod:
         session_id = await make_session(pod.store)
@@ -578,7 +574,6 @@ async def test_multi_question_answers_as_per_question_objects(podium_config) -> 
     template = {
         "name": "t",
         "steps": {"a": {"provider": "fake", "config": "c", "on_human_request": "pause"}},
-        "transitions": [{"from": "a", "when": {"status": "completed"}, "to": None}],
         "entry": "a",
     }
     async with running_podium(podium_config) as pod:
@@ -719,7 +714,6 @@ async def test_human_request_closed_withdraws_wait(podium_config) -> None:
         "name": "t",
         "entry": "a",
         "steps": {"a": {"provider": "fake", "config": "c", "on_human_request": "pause"}},
-        "transitions": [{"from": "a", "when": {"status": "completed"}, "to": None}],
     }
     async with running_podium(podium_config) as pod:
         session_id = await make_session(pod.store)
@@ -775,7 +769,6 @@ async def test_human_decline_delivers_decline_decision(podium_config) -> None:
         "name": "t",
         "entry": "a",
         "steps": {"a": {"provider": "fake", "config": "c", "on_human_request": "pause"}},
-        "transitions": [{"from": "a", "when": {"status": "completed"}, "to": None}],
     }
     async with running_podium(podium_config) as pod:
         session_id = await make_session(pod.store)
@@ -838,7 +831,6 @@ async def test_human_decline_validation_matrix(podium_config) -> None:
         "name": "t",
         "entry": "a",
         "steps": {"a": {"provider": "fake", "config": "c", "on_human_request": "pause"}},
-        "transitions": [{"from": "a", "when": {"status": "completed"}, "to": None}],
     }
     async with running_podium(podium_config) as pod:
         session_id = await make_session(pod.store)
@@ -936,7 +928,6 @@ async def test_human_request_uses_step_attribute(podium_config) -> None:
         "name": "t",
         "entry": "a",
         "steps": {"a": {"provider": "fake", "config": "c", "on_human_request": "terminate"}},
-        "transitions": [{"from": "a", "when": {"status": "completed"}, "to": None}],
     }
     async with running_podium(podium_config) as pod:
         session_id = await make_session(pod.store)
@@ -962,7 +953,6 @@ async def test_human_request_pause_enters_waiting(podium_config) -> None:
         "name": "t",
         "entry": "a",
         "steps": {"a": {"provider": "fake", "config": "c", "on_human_request": "pause"}},
-        "transitions": [{"from": "a", "when": {"status": "completed"}, "to": None}],
     }
     async with running_podium(podium_config) as pod:
         session_id = await make_session(pod.store)
@@ -1009,7 +999,6 @@ async def test_human_request_resent_does_not_reenter_wait(podium_config) -> None
                 "on_human_request": "pause",
             }
         },
-        "transitions": [{"from": "a", "when": {"status": "completed"}, "to": None}],
     }
     async with running_podium(podium_config) as pod:
         session_id = await make_session(pod.store)

@@ -42,16 +42,16 @@ def gate_template(**overrides) -> dict:
                 "type": "human",
                 "config": "等待人工确认",
                 "outputs": [
-                    {"name": "verdict", "format": {"type": "enum", "values": ["通过", "驳回"]}}
+                    {
+                        "name": "verdict",
+                        "format": {"type": "enum", "values": ["通过", "驳回"]},
+                        "routing": [{"when": "通过", "to": "end"}],
+                    }
                 ],
             }
         },
-        "transitions": [{"from": "gate", "when": {"output.verdict": "通过"}, "to": None}],
     }
     template.update(overrides)
-    for key in ("steps", "transitions"):
-        if key in overrides:
-            template[key] = overrides[key]
     return template
 
 
@@ -325,19 +325,23 @@ async def test_human_free_text_then_judge_step(store) -> None:
         "name": "free-judge",
         "entry": "note",
         "steps": {
-            "note": {"type": "human", "config": "写明诉求"},
+            "note": {
+                "type": "human",
+                "config": "写明诉求",
+                "routing": [{"when": True, "to": "judge"}],
+            },
             "judge": {
                 "provider": "fake",
                 "config": "判断诉求是否可自动处理",
                 "outputs": [
-                    {"name": "verdict", "format": {"type": "enum", "values": ["通过", "需修改"]}}
+                    {
+                        "name": "verdict",
+                        "format": {"type": "enum", "values": ["通过", "需修改"]},
+                        "routing": [{"when": "通过", "to": "end"}],
+                    }
                 ],
             },
         },
-        "transitions": [
-            {"from": "note", "when": {"status": "completed"}, "to": "judge"},
-            {"from": "judge", "when": {"output.verdict": "通过"}, "to": None},
-        ],
     }
     script_runner = ScriptRunner()
     script_runner.submit_value = "通过"
@@ -361,8 +365,9 @@ async def test_human_free_text_then_judge_step(store) -> None:
 
 
 @pytest.mark.asyncio
-async def test_human_step_timeout_routes_cancelled(store) -> None:
-    """Step timeout with no submission -> job cancelled -> status condition routing (§4.10.3)."""
+async def test_human_step_timeout_closes_mechanically(store) -> None:
+    """Step timeout with no submission -> job cancelled -> the turn closes failed mechanically
+    (v3: job-level failures never route; a declared routing table must not rescue it)."""
     turn_id = new_turn_id()
     await make_turn(store, turn_id)
     template = gate_template(
@@ -372,18 +377,21 @@ async def test_human_step_timeout_routes_cancelled(store) -> None:
                 "config": "等待人工确认",
                 "timeout_seconds": 0.1,
                 "outputs": [
-                    {"name": "verdict", "format": {"type": "enum", "values": ["通过", "驳回"]}}
+                    {
+                        "name": "verdict",
+                        "format": {"type": "enum", "values": ["通过", "驳回"]},
+                        # A declared routing table must not rescue a cancelled job
+                        "routing": [{"when": "通过", "to": "end"}],
+                    }
                 ],
             }
         },
-        transitions=[{"from": "gate", "when": {"status": "cancelled"}, "to": None}],
     )
     task, _ = await run_engine(store, template, turn_id)
     await asyncio.wait_for(task, timeout=5)
     row = await wait_terminal(store, turn_id)
-    # The job wrapped up as cancelled on timeout and routed to to=None via the status condition: the turn completes successfully
-    # (the normal shape of a to-human / degraded branch)
-    assert row["status"] == "completed"
+    assert row["status"] == "failed"
+    assert row["error_code"] == "step_cancelled"
     jobs = await store.list_jobs_by_turn(turn_id)
     assert jobs[0]["status"] == "cancelled"
 
@@ -416,11 +424,14 @@ async def test_human_artifact_and_final_response(store) -> None:
                 "config": "等待人工确认",
                 "outputs": [
                     {"name": "confirmation", "format": "origin"},
-                    {"name": "verdict", "format": {"type": "enum", "values": ["通过", "驳回"]}},
+                    {
+                        "name": "verdict",
+                        "format": {"type": "enum", "values": ["通过", "驳回"]},
+                        "routing": [{"when": "通过", "to": "end"}],
+                    },
                 ],
             }
         },
-        transitions=[{"from": "gate", "when": {"output.verdict": "通过"}, "to": None}],
     )
     task, engine = await run_engine(store, template, turn_id)
     await wait_for_waiting(store, turn_id)

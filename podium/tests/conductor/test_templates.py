@@ -1,22 +1,28 @@
-"""Orchestration template static validation matrix tests (design doc §8.2 / §10 C0).
+"""Orchestration template static validation matrix tests (protocol v3, Issue #134).
 
-Every rule has at least one counterexample: the otherwise position enforcement,
-the three kinds of to values, reserved words and the __formatter suffix,
-conditions referencing undeclared contracts, the final_response graph check,
-extra_inputs existence and path-required checks, all illegal format schema
-shapes, the update_mode value set, the formatter config, human step
-constraints, and naming and size limits.
+Every rule has at least one counterexample: the default-branch position
+enforcement, the legal kinds of to values, reserved words and the __formatter
+suffix, branch literals against the result's value domain, the final_response
+graph check, extra_inputs existence, all illegal format schema shapes, the
+update_mode value set, the formatter config, human / condition step
+constraints, naming and size limits, the v2→v3 migration, and the per-Result
+coverage warnings.
 """
 
 from __future__ import annotations
 
 import pytest
 
-from podium.conductor.templates import TemplateInvalid, validate_template
+from podium.conductor.templates import (
+    TemplateInvalid,
+    compute_warnings,
+    migrate_template_body,
+    validate_template,
+)
 
 
 def make_body(**overrides) -> dict:
-    """A valid minimal template (single step, single rule), with fields overridden as needed."""
+    """A valid minimal template (single step, a response routing table ending at "end")."""
     body: dict = {
         "name": "demo",
         "entry": "a",
@@ -25,9 +31,9 @@ def make_body(**overrides) -> dict:
                 "provider": "fake",
                 "config": "做第一件事",
                 "outputs": [{"name": "out", "format": "origin"}],
+                "routing": [{"when": True, "to": "end"}],
             }
         },
-        "transitions": [{"from": "a", "when": {"status": "completed"}, "to": None}],
     }
     for key, value in overrides.items():
         if key == "step_a":
@@ -50,167 +56,292 @@ def test_valid_minimal_template_passes() -> None:
     validate_template(make_body())
 
 
-def test_otherwise_must_be_last() -> None:
-    """The otherwise position is enforced: not-last is rejected, two otherwise rules are rejected, last place passes."""
-    rules = [
-        {"from": "a", "when": "otherwise", "to": None},
-        {"from": "a", "when": {"status": "completed"}, "to": None},
-    ]
-    expect_invalid(make_body(transitions=rules), "otherwise", "最后一条")
+def test_v2_top_level_transitions_rejected() -> None:
+    """A v2 body (top-level transitions) is rejected with a pointer to the v3 declaration sites."""
+    body = make_body()
+    body["transitions"] = [{"from": "a", "when": "always", "to": "end"}]
+    expect_invalid(body, "顶层 transitions 已废除")
+
+
+def test_default_branch_must_be_last() -> None:
+    """The otherwise position is enforced: not-last is rejected, two default branches are rejected, last place passes."""
     expect_invalid(
         make_body(
-            transitions=[
-                {"from": "a", "when": "otherwise", "to": None},
-                {"from": "a", "when": {"status": "completed"}, "to": None},
-                {"from": "a", "when": "otherwise", "to": "failed"},
-            ]
+            step_a={
+                "routing": [
+                    {"when": "otherwise", "to": "end"},
+                    {"when": True, "to": "end"},
+                ]
+            }
+        ),
+        "otherwise",
+        "最后一条",
+    )
+    expect_invalid(
+        make_body(
+            step_a={
+                "routing": [
+                    {"when": "otherwise", "to": "end"},
+                    {"when": True, "to": "end"},
+                    {"when": "otherwise", "to": "end"},
+                ]
+            }
         ),
         "至多一条",
     )
     validate_template(
         make_body(
-            transitions=[
-                {"from": "a", "when": {"status": "completed"}, "to": None},
-                {"from": "a", "when": "otherwise", "to": "failed"},
-            ]
+            step_a={
+                "outputs": [
+                    {
+                        "name": "verdict",
+                        "format": {"type": "enum", "values": ["通过", "需修改"]},
+                        "routing": [
+                            {"when": "通过", "to": "end"},
+                            {"when": "otherwise", "to": "end"},
+                        ],
+                    }
+                ],
+            }
         )
     )
 
 
-def test_to_three_legal_targets() -> None:
-    """The three legal kinds of to values: declared step id / null / "failed"; unknown ids and illegal literals are rejected."""
+def test_to_legal_targets() -> None:
+    """The legal kinds of to values: declared step id / "end" / a list of step ids; unknown ids and illegal literals are rejected."""
     body = make_body(
         steps={
-            "a": {"provider": "fake", "config": "c"},
+            "a": {"provider": "fake", "config": "c", "routing": [{"when": True, "to": "b"}]},
             "b": {"provider": "fake", "config": "c"},
         },
-        entry="a",
-        transitions=[
-            {"from": "a", "when": {"status": "completed"}, "to": "b"},
-            {"from": "b", "when": {"status": "completed"}, "to": None},
-        ],
     )
     validate_template(body)
     validate_template(
         make_body(
-            transitions=[
-                {"from": "a", "when": {"status": "completed"}, "to": None},
-                {"from": "a", "when": {"status": "failed"}, "to": "failed", "message": "停"},
-            ]
+            final_response={"artifact": "out"},
+            steps={
+                "a": {
+                    "provider": "fake",
+                    "config": "c",
+                    "outputs": [{"name": "out", "format": "origin"}],
+                    "routing": [{"when": True, "to": ["b"]}],
+                },
+                "b": {"provider": "fake", "config": "c"},
+            },
         )
     )
+    expect_invalid(make_body(step_a={"routing": [{"when": True, "to": "ghost"}]}), "ghost")
+    expect_invalid(make_body(step_a={"routing": [{"when": True, "to": 3}]}), "3")
     expect_invalid(
-        make_body(transitions=[{"from": "a", "when": "otherwise", "to": "ghost"}]),
-        "ghost",
+        make_body(step_a={"routing": [{"when": True, "to": []}]}),
+        "不允许为空",
     )
     expect_invalid(
-        make_body(transitions=[{"from": "a", "when": "otherwise", "to": 3}]),
-        "3",
+        make_body(
+            steps={
+                "a": {
+                    "provider": "fake",
+                    "config": "c",
+                    "routing": [{"when": True, "to": ["b", "end"]}],
+                },
+                "b": {"provider": "fake", "config": "c"},
+            }
+        ),
+        '不允许混入 "end"',
+    )
+
+
+def test_continue_branch_constraints() -> None:
+    """A continue branch must not target end; the default branch must not declare continue; a
+    non-continue when=true branch must be the last of its table; true + otherwise are mutually exclusive."""
+    expect_invalid(
+        make_body(step_a={"routing": [{"when": True, "to": "end", "continue": True}]}),
+        "continue",
+        "end",
+    )
+    expect_invalid(
+        make_body(
+            step_a={
+                "routing": [
+                    {"when": "需修改", "to": "end", "continue": True},
+                ],
+                "outputs": [
+                    {
+                        "name": "verdict",
+                        "format": {"type": "enum", "values": ["通过", "需修改"]},
+                        "routing": [{"when": "需修改", "to": "end", "continue": True}],
+                    }
+                ],
+            }
+        ),
+        "continue",
+    )
+    expect_invalid(
+        make_body(
+            step_a={
+                "routing": [{"when": True, "to": "end"}],
+                "outputs": [
+                    {
+                        "name": "verdict",
+                        "format": {"type": "enum", "values": ["通过", "需修改"]},
+                        "routing": [
+                            {"when": "通过", "to": "end"},
+                            {"when": "otherwise", "to": "end", "continue": True},
+                        ],
+                    }
+                ],
+            }
+        ),
+        "otherwise",
+        "continue",
+    )
+    expect_invalid(
+        make_body(
+            step_a={
+                "routing": [
+                    {"when": True, "to": "end"},
+                    {"when": "otherwise", "to": "end"},
+                ],
+            }
+        ),
+        "true",
+        "otherwise",
+    )
+    expect_invalid(
+        make_body(
+            step_a={
+                "routing": [
+                    {"when": True, "to": "end"},
+                    {"when": "x", "to": "end"},
+                ],
+            }
+        ),
+        "when=true",
     )
 
 
 def test_step_name_reserved_and_pattern() -> None:
-    """Step names: the reserved words failed / main / _main are rejected, the __formatter suffix is rejected, illegal shapes are rejected."""
-    for bad in ("failed", "main"):
+    """Step names: the reserved words end / failed / main / _main are rejected, the __formatter suffix is rejected, illegal shapes are rejected."""
+    for bad in ("failed", "main", "end"):
         body = make_body()
         body["steps"][bad] = body["steps"].pop("a")
         body["entry"] = bad
-        body["transitions"] = [{"from": bad, "when": {"status": "completed"}, "to": None}]
         expect_invalid(body, "保留字")
-    # _main starts with a reserved prefix and is rejected directly by the naming rule (unusable as well)
     body = make_body()
     body["steps"]["_main"] = body["steps"].pop("a")
     body["entry"] = "_main"
-    body["transitions"] = [{"from": "_main", "when": {"status": "completed"}, "to": None}]
     with pytest.raises(TemplateInvalid):
         validate_template(body)
     body = make_body()
     body["steps"]["a__formatter"] = body["steps"].pop("a")
     body["entry"] = "a__formatter"
-    body["transitions"] = [{"from": "a__formatter", "when": {"status": "completed"}, "to": None}]
     expect_invalid(body, "__formatter")
     bad_name_body = make_body()
     bad_name_body["steps"]["BadName"] = bad_name_body["steps"].pop("a")
     bad_name_body["entry"] = "BadName"
-    bad_name_body["transitions"] = [{"from": "BadName", "when": "otherwise", "to": None}]
     expect_invalid(bad_name_body, "不合法")
 
 
-def test_condition_must_reference_declared_contract() -> None:
-    """A condition referencing an output contract value that the from step did not declare is rejected
-    (no declared contract / value not in the enum / field not in the list)."""
+def test_branch_literal_against_result_domain() -> None:
+    """Branch literals follow the table's own result domain: enum literals must be members;
+    a list result only takes contains; a scalar result rejects contains; an origin entry may not carry routing."""
     expect_invalid(
-        make_body(transitions=[{"from": "a", "when": {"output.verdict": "通过"}, "to": None}]),
-        "不在步骤 outputs 声明的可引用条目",
+        make_body(
+            step_a={
+                "outputs": [
+                    {
+                        "name": "verdict",
+                        "format": {"type": "enum", "values": ["通过", "需修改"]},
+                        "routing": [{"when": "不通过", "to": "end"}],
+                    }
+                ],
+            }
+        ),
+        "不在结果枚举",
     )
     validate_template(
         make_body(
             step_a={
                 "outputs": [
-                    {"name": "verdict", "format": {"type": "enum", "values": ["通过", "需修改"]}}
-                ]
-            },
-            transitions=[
-                {"from": "a", "when": {"output.verdict": "通过"}, "to": None},
-            ],
+                    {
+                        "name": "verdict",
+                        "format": {"type": "enum", "values": ["通过", "需修改"]},
+                        "routing": [{"when": "通过", "to": "end"}],
+                    }
+                ],
+            }
         )
     )
     expect_invalid(
         make_body(
             step_a={
                 "outputs": [
-                    {"name": "verdict", "format": {"type": "enum", "values": ["通过", "需修改"]}}
-                ]
-            },
-            transitions=[{"from": "a", "when": {"output.verdict": "不通过"}, "to": None}],
+                    {
+                        "name": "tags",
+                        "format": {"type": "list", "items": {"type": "string"}},
+                        "routing": [{"when": "风险", "to": "end"}],
+                    }
+                ],
+            }
         ),
-        "不在契约枚举",
+        "清单结果只允许 contains",
+    )
+    validate_template(
+        make_body(
+            steps={
+                "a": {
+                    "provider": "fake",
+                    "config": "c",
+                    "outputs": [
+                        {
+                            "name": "tags",
+                            "format": {"type": "list", "items": {"type": "string"}},
+                            "routing": [
+                                {"when": {"contains": "风险"}, "to": "end"},
+                                {"when": "otherwise", "to": "end"},
+                            ],
+                        }
+                    ],
+                }
+            }
+        )
+    )
+    expect_invalid(
+        make_body(
+            step_a={
+                "routing": [{"when": {"contains": "x"}, "to": "end"}],
+            }
+        ),
+        "标量结果不允许 contains",
     )
     expect_invalid(
         make_body(
             step_a={
                 "outputs": [
-                    {"name": "result", "format": {"type": "object", "fields": ["approved"]}}
-                ]
-            },
-            transitions=[{"from": "a", "when": {"output.other": "x"}, "to": None}],
+                    {"name": "out", "format": "origin", "routing": [{"when": True, "to": "end"}]}
+                ],
+            }
         ),
-        "不在步骤 outputs 声明的可引用条目",
+        "origin 的条目不允许声明 routing",
     )
     expect_invalid(
-        make_body(transitions=[{"from": "a", "when": {"mood": "好"}, "to": None}]),
-        "output.<名>",
-    )
-    expect_invalid(
-        make_body(transitions=[{"from": "a", "when": {"status": "flying"}, "to": None}]),
-        "status 条件",
+        make_body(step_a={"routing": [{"when": {"bad_op": 1}, "to": "end"}]}),
+        "操作符",
     )
 
 
 def test_final_response_checks() -> None:
     """final_response: shape restriction, the key must have a write declaration, and deleting the
-    writer must leave entry unable to reach a success-class terminal path (rejected); a to:"failed"
-    terminal does not count."""
+    writer must leave entry unable to reach a success-class terminal path (rejected)."""
     expect_invalid(make_body(final_response={"artifact": "ghost"}), "没有任何")
     expect_invalid(make_body(final_response={"key": "out"}), "形态")
-    # Valid: the writer is on the required path
-    validate_template(
-        make_body(
-            step_a={
-                "provider": "fake",
-                "config": "c",
-                "outputs": [{"name": "out", "format": "origin"}],
-            },
-            final_response={"artifact": "out"},
-        )
-    )
-    # Counterexample: the writer (b) is not on the required path from entry to a success-class terminal
+    validate_template(make_body(final_response={"artifact": "out"}))
     body = {
         "name": "demo",
         "entry": "a",
         "final_response": {"artifact": "out"},
         "steps": {
-            "a": {"provider": "fake", "config": "c"},
+            "a": {"provider": "fake", "config": "c", "routing": [{"when": True, "to": "c"}]},
             "b": {
                 "provider": "fake",
                 "config": "c",
@@ -218,30 +349,32 @@ def test_final_response_checks() -> None:
             },
             "c": {"provider": "fake", "config": "c"},
         },
-        "transitions": [
-            {"from": "a", "when": {"status": "completed"}, "to": "c"},
-            {"from": "c", "when": {"status": "completed"}, "to": None},
-        ],
     }
     expect_invalid(body, "成功类终态路径")
-    # A to:"failed" terminal path is not success-class (does not trigger this check)
-    body_failed_terminal = dict(body)
-    body_failed_terminal["transitions"] = [
-        {"from": "a", "when": {"status": "completed"}, "to": "c"},
-        {"from": "c", "when": "otherwise", "to": "failed"},
-    ]
-    validate_template(body_failed_terminal)
+    # A to:"end" branch of the writer step is a success-class terminal on the required path: valid
+    body_ok = {
+        "name": "demo",
+        "entry": "a",
+        "final_response": {"artifact": "out"},
+        "steps": {
+            "a": {"provider": "fake", "config": "c", "routing": [{"when": True, "to": "b"}]},
+            "b": {
+                "provider": "fake",
+                "config": "c",
+                "outputs": [{"name": "out", "format": "origin"}],
+                "routing": [{"when": True, "to": "end"}],
+            },
+        },
+    }
+    validate_template(body_ok)
 
 
 def test_extra_inputs_existence_and_loopback_passes() -> None:
-    """extra_inputs: referencing a nonexistent key is rejected; the writer being graph-downstream of the
-    reader (a loop-back read) passes — the former must-pass check is gone (the omit-if-missing rule made
-    reading a key without a value legal, and loop-back reads are what consume=once entries are for)."""
+    """extra_inputs: referencing a nonexistent key is rejected; a loop-back read passes."""
     expect_invalid(
         make_body(step_a={"provider": "fake", "config": "c", "extra_inputs": ["plan"]}),
         "没有",
     )
-    # Loop-back read: the writer (review) is downstream of the reader (design) in graph order — valid
     body = {
         "name": "demo",
         "entry": "design",
@@ -250,21 +383,20 @@ def test_extra_inputs_existence_and_loopback_passes() -> None:
                 "provider": "fake",
                 "config": "c",
                 "extra_inputs": ["review-opinion"],
+                "routing": [{"when": True, "to": "review"}],
             },
             "review": {
                 "provider": "fake",
                 "config": "c",
                 "outputs": [{"name": "review-opinion", "format": "origin", "consume": "once"}],
+                "routing": [
+                    {"when": "继续", "to": "design"},
+                    {"when": "otherwise", "to": "end"},
+                ],
             },
         },
-        "transitions": [
-            {"from": "design", "when": {"status": "completed"}, "to": "review"},
-            {"from": "review", "when": {"status": "completed"}, "to": "design"},
-            {"from": "review", "when": {"status": "failed"}, "to": None},
-        ],
     }
     validate_template(body)
-    # Positive example: the writer is on the required path
     body_ok = {
         "name": "demo",
         "entry": "a",
@@ -273,13 +405,10 @@ def test_extra_inputs_existence_and_loopback_passes() -> None:
                 "provider": "fake",
                 "config": "c",
                 "outputs": [{"name": "plan", "format": "origin"}],
+                "routing": [{"when": True, "to": "b"}],
             },
             "b": {"provider": "fake", "config": "c", "extra_inputs": ["plan"]},
         },
-        "transitions": [
-            {"from": "a", "when": {"status": "completed"}, "to": "b"},
-            {"from": "b", "when": {"status": "completed"}, "to": None},
-        ],
     }
     validate_template(body_ok)
 
@@ -292,6 +421,7 @@ def test_artifact_name_unique_and_update_mode() -> None:
                 "provider": "fake",
                 "config": "c",
                 "outputs": [{"name": "out", "format": "origin"}],
+                "routing": [{"when": True, "to": "end"}],
             },
             "b": {
                 "provider": "fake",
@@ -299,11 +429,6 @@ def test_artifact_name_unique_and_update_mode() -> None:
                 "outputs": [{"name": "out", "format": "origin"}],
             },
         },
-        entry="a",
-        transitions=[
-            {"from": "a", "when": {"status": "completed"}, "to": "b"},
-            {"from": "b", "when": {"status": "completed"}, "to": None},
-        ],
     )
     expect_invalid(body, "重复")
     expect_invalid(
@@ -405,25 +530,138 @@ def test_human_step_constraints() -> None:
     validate_template(make_body(step_a={"type": "human", "config": "等人工确认", "provider": None}))
 
 
+# ---- condition steps (v3, #134 §4.4) ----
+
+
+def make_loop_body(**overrides) -> dict:
+    """A valid loop-check template: watch a, limit 2, two-value enum output with routing."""
+    body: dict = {
+        "name": "loop-demo",
+        "entry": "a",
+        "steps": {
+            "a": {
+                "provider": "fake",
+                "config": "c",
+                "outputs": [
+                    {
+                        "name": "verdict",
+                        "format": {"type": "enum", "values": ["通过", "需修改"]},
+                        "routing": [
+                            {"when": "需修改", "to": "loop_check"},
+                            {"when": "通过", "to": "end"},
+                        ],
+                    }
+                ],
+            },
+            "loop_check": {
+                "type": "condition",
+                "condition": {"kind": "loop", "watch": "a", "limit": 2, "when_true": "达到上限"},
+                "outputs": [
+                    {
+                        "name": "loop-state",
+                        "format": {"type": "enum", "values": ["未达到", "达到上限"]},
+                        "routing": [
+                            {"when": "未达到", "to": "a"},
+                            {"when": "达到上限", "to": "end"},
+                        ],
+                    }
+                ],
+            },
+        },
+    }
+    for key, value in overrides.items():
+        body[key] = value
+    return body
+
+
+def test_condition_step_valid_shape_passes() -> None:
+    validate_template(make_loop_body())
+
+
+def test_condition_step_rejects_agent_fields_and_config() -> None:
+    body = make_loop_body()
+    body["steps"]["loop_check"]["config"] = "检查"
+    expect_invalid(body, "不允许声明 config")
+    body = make_loop_body()
+    body["steps"]["loop_check"]["provider"] = "fake"
+    expect_invalid(body, "不允许声明 provider")
+    body = make_loop_body()
+    body["steps"]["loop_check"]["extra_inputs"] = ["verdict"]
+    expect_invalid(body, "不允许声明 extra_inputs")
+
+
+def test_condition_step_declaration_matrix() -> None:
+    """watch must be a declared other step; limit is 1-10; when_true must be one of the two enum values; the
+    output must be exactly one two-value enum."""
+    body = make_loop_body()
+    body["steps"]["loop_check"]["condition"] = {
+        "kind": "loop",
+        "watch": "ghost",
+        "limit": 2,
+        "when_true": "达到上限",
+    }
+    expect_invalid(body, "watch")
+    body = make_loop_body()
+    body["steps"]["loop_check"]["condition"] = {
+        "kind": "loop",
+        "watch": "loop_check",
+        "limit": 2,
+        "when_true": "达到上限",
+    }
+    expect_invalid(body, "自身")
+    body = make_loop_body()
+    body["steps"]["loop_check"]["condition"] = {
+        "kind": "loop",
+        "watch": "a",
+        "limit": 11,
+        "when_true": "达到上限",
+    }
+    expect_invalid(body, "limit")
+    body = make_loop_body()
+    body["steps"]["loop_check"]["condition"] = {
+        "kind": "loop",
+        "watch": "a",
+        "limit": 2,
+        "when_true": "别的",
+    }
+    expect_invalid(body, "when_true")
+    body = make_loop_body()
+    body["steps"]["loop_check"]["condition"] = {
+        "kind": "timer",
+        "watch": "a",
+        "limit": 2,
+        "when_true": "达到上限",
+    }
+    expect_invalid(body, "kind")
+    body = make_loop_body()
+    body["steps"]["loop_check"]["outputs"] = [
+        {
+            "name": "loop-state",
+            "format": {"type": "enum", "values": ["未达到", "达到上限", "别的"]},
+            "routing": [{"when": "otherwise", "to": "a"}],
+        }
+    ]
+    expect_invalid(body, "恰好两个取值")
+
+
 def test_config_blank_rejected() -> None:
     expect_invalid(make_body(step_a={"config": "   "}), "config")
     expect_invalid(make_body(step_a={"config": None}), "config")
+    # A condition step carries no config: omitting it is valid, a non-blank one is rejected
+    body = make_loop_body()
+    body["steps"]["loop_check"].pop("config", None)
+    validate_template(body)
 
 
 def test_on_human_request_field() -> None:
-    """on_human_request: agent steps may declare terminate / pause; human steps must not
-    declare it; other values are rejected."""
-    # Not declaring is valid (the default is terminate)
+    """on_human_request: agent steps may declare terminate / pause; human steps must not declare it."""
     validate_template(make_body())
-    # Declaring terminate / pause explicitly is valid
     validate_template(make_body(step_a={"on_human_request": "terminate"}))
     validate_template(make_body(step_a={"on_human_request": "pause"}))
-    # Other values are rejected
     expect_invalid(
         make_body(step_a={"on_human_request": "wait"}),
         "on_human_request",
     )
-    # Human steps must not declare it
     expect_invalid(
         make_body(step_a={"type": "human", "config": "c", "on_human_request": "terminate"}),
         "human",
@@ -432,19 +670,15 @@ def test_on_human_request_field() -> None:
 
 
 def test_max_human_requests_field_is_retired() -> None:
-    """max_human_requests is retired (no question count cap anymore): the field is no longer
-    validated and has no effect; a legacy template carrying it still validates (an upgrade is
-    not blocked by a leftover field)."""
+    """max_human_requests is retired: the field is no longer validated and has no effect."""
     validate_template(make_body(step_a={"max_human_requests": 1}))
     validate_template(make_body(step_a={"max_human_requests": 10}))
-    # 任意取值都按未知键忽略(历史上非法的取值也不再拦截升级)
     validate_template(make_body(step_a={"max_human_requests": 0}))
     validate_template(make_body(step_a={"max_human_requests": "3"}))
 
 
 def test_on_abnormal_exit_field() -> None:
-    """on_abnormal_exit: a template-level attribute allowing only restart / resume; not declaring it is
-    valid (the default is restart, the behavior is unchanged from current)."""
+    """on_abnormal_exit: only restart / resume; not declaring is valid (the default is restart)."""
     validate_template(make_body())
     validate_template(make_body(on_abnormal_exit="restart"))
     validate_template(make_body(on_abnormal_exit="resume"))
@@ -452,7 +686,7 @@ def test_on_abnormal_exit_field() -> None:
 
 
 def test_max_resume_depth_field() -> None:
-    """max_resume_depth: the resume-chain length limit, an integer of 1-10; out-of-range and non-integer values are rejected."""
+    """max_resume_depth: the resume-chain length limit, an integer of 1-10."""
     validate_template(make_body(max_resume_depth=1))
     validate_template(make_body(max_resume_depth=10))
     expect_invalid(make_body(max_resume_depth=0), "max_resume_depth")
@@ -462,8 +696,7 @@ def test_max_resume_depth_field() -> None:
 
 
 def test_name_and_limits() -> None:
-    """A template name with a __ prefix is rejected; the step count / transition count / max_loops /
-    format_retries caps are enforced."""
+    """A template name with a __ prefix is rejected; the step count / branch count caps are enforced."""
     with pytest.raises(TemplateInvalid) as exc_info:
         validate_template({**make_body(), "name": "__single__"})
     assert "__" in "".join(exc_info.value.errors)
@@ -473,32 +706,26 @@ def test_name_and_limits() -> None:
         validate_template({**make_body(), "steps": big_steps, "entry": "s00"})
     assert "16" in "".join(exc_info.value.errors)
 
-    many_rules = [{"from": "a", "when": {"output.v": f"值{i}"}, "to": None} for i in range(65)]
+    many_branches = [{"when": f"值{i}", "to": "end"} for i in range(65)]
     with pytest.raises(TemplateInvalid) as exc_info:
         validate_template(
             make_body(
                 step_a={
                     "provider": "fake",
                     "config": "c",
-                    "output": {
-                        "type": "marker",
-                        "name": "v",
-                        "pattern": "|".join(f"值{i}" for i in range(65)),
-                    },
-                },
-                transitions=many_rules,
+                    "outputs": [
+                        {
+                            "name": "v",
+                            "format": {"type": "string", "max_length": 65536},
+                            "routing": many_branches,
+                        }
+                    ],
+                    "routing": None,
+                }
             )
         )
     assert "64" in "".join(exc_info.value.errors)
 
-    expect_invalid(
-        make_body(transitions=[{"from": "a", "when": "otherwise", "to": None, "max_loops": 0}]),
-        "max_loops",
-    )
-    expect_invalid(
-        make_body(transitions=[{"from": "a", "when": "otherwise", "to": None, "max_loops": 11}]),
-        "max_loops",
-    )
     expect_invalid(
         make_body(step_a={"provider": "fake", "config": "c", "format_retries": 3}),
         "format_retries",
@@ -508,22 +735,19 @@ def test_name_and_limits() -> None:
 def test_entry_and_terminal_reachability() -> None:
     """entry must be a declared step; a terminal path must be reachable from entry."""
     expect_invalid(make_body(entry="ghost"), "entry")
-    # a->b loop with no terminal path from either
     loop_body = {
         "name": "demo",
         "entry": "a",
         "steps": {
-            "a": {"provider": "fake", "config": "c"},
-            "b": {"provider": "fake", "config": "c"},
+            "a": {"provider": "fake", "config": "c", "routing": [{"when": True, "to": "b"}]},
+            "b": {"provider": "fake", "config": "c", "routing": [{"when": True, "to": "a"}]},
         },
-        "transitions": [
-            {"from": "a", "when": {"status": "completed"}, "to": "b"},
-            {"from": "b", "when": {"status": "completed"}, "to": "a"},
-        ],
     }
     expect_invalid(loop_body, "终态路径")
-    # A terminal step (no transition rules) is itself a legal terminal path: a single step without rules passes
-    validate_template({**make_body(), "transitions": []})
+    # A terminal step (no routing tables) is itself a legal terminal path
+    validate_template(
+        {"name": "demo", "entry": "a", "steps": {"a": {"provider": "fake", "config": "c"}}}
+    )
 
 
 def test_deliverables_must_reference_declared_key() -> None:
@@ -532,37 +756,35 @@ def test_deliverables_must_reference_declared_key() -> None:
 
 
 def test_multiple_errors_collected() -> None:
-    """Multiple violations are reported all at once (to make fixing templates easier for authors)."""
+    """Multiple violations are reported all at once."""
     with pytest.raises(TemplateInvalid) as exc_info:
         validate_template({"name": "", "entry": "x", "steps": {}})
     assert len(exc_info.value.errors) >= 3
 
 
-# ---- join declarations (orchestration convergence T1) ----
+# ---- join declarations ----
 
 
 def make_two_source_body() -> dict:
-    """A valid template with two-source convergence: a -> b, a -> c, b -> c (c has two reachable sources);
-    a join declaration can be appended to c as needed."""
+    """A valid template with two-source convergence: a fans out to b / c, both converge on c."""
     return {
         "name": "join-demo",
         "entry": "a",
+        "final_response": {"artifact": "out"},
         "steps": {
-            "a": {"provider": "fake", "config": "做 A"},
-            "b": {"provider": "fake", "config": "做 B"},
+            "a": {
+                "provider": "fake",
+                "config": "做 A",
+                "outputs": [{"name": "out", "format": "origin"}],
+                "routing": [{"when": True, "to": ["b", "c"]}],
+            },
+            "b": {"provider": "fake", "config": "做 B", "routing": [{"when": True, "to": "c"}]},
             "c": {"provider": "fake", "config": "做 C"},
         },
-        "transitions": [
-            {"from": "a", "when": {"status": "completed"}, "to": "b"},
-            {"from": "a", "when": {"status": "completed"}, "to": "c"},
-            {"from": "b", "when": {"status": "completed"}, "to": "c"},
-            {"from": "c", "when": {"status": "completed"}, "to": None},
-        ],
     }
 
 
 def test_join_all_declared_on_two_source_step_passes() -> None:
-    """Positive example: a two-source step declaring join="all" passes; the default (not declaring) also passes."""
     validate_template(make_two_source_body())
     body = make_two_source_body()
     body["steps"]["c"]["join"] = "all"
@@ -570,70 +792,51 @@ def test_join_all_declared_on_two_source_step_passes() -> None:
 
 
 def test_join_any_delivered_in_third_layer() -> None:
-    """join="any" is delivered since T3: allowed by static validation (the first completed arrival of the wave enters)."""
     body = make_two_source_body()
     body["steps"]["c"]["join"] = "any"
     validate_template(body)
 
 
 def test_join_value_out_of_range() -> None:
-    """Only all / any are allowed as join values."""
     body = make_two_source_body()
     body["steps"]["c"]["join"] = "some"
     expect_invalid(body, "join", "all/any")
 
 
 def test_join_on_entry_step_rejected() -> None:
-    """Declaring join on the entry step is rejected."""
     body = make_two_source_body()
     body["steps"]["a"]["join"] = "all"
     expect_invalid(body, "entry", "join")
 
 
 def test_join_on_single_source_step_rejected() -> None:
-    """Declaring join on a step with a single possible source is rejected (the possible-source count is 1)."""
+    """Declaring join on a step with a single possible source is rejected."""
     body = make_two_source_body()
-    body["transitions"] = [
-        {"from": "a", "when": {"status": "completed"}, "to": "c"},
-        {"from": "c", "when": {"status": "completed"}, "to": None},
-    ]
-    body["steps"]["c"]["join"] = "all"
-    expect_invalid(body, "可能来源步骤数", "1")
-
-
-def test_join_source_count_ignores_unreachable_from() -> None:
-    """The possible-source count only counts from steps reachable from entry: rules of unreachable steps
-    are not counted (the count is not inflated to allow it)."""
-    body = make_two_source_body()
-    # b is unreachable (no rule points to b) while the b->c rule still exists: the only reachable source is a,
-    # the count is 1 -> declaring join is still rejected
-    body["transitions"] = [
-        {"from": "a", "when": {"status": "completed"}, "to": "c"},
-        {"from": "b", "when": {"status": "completed"}, "to": "c"},
-        {"from": "c", "when": {"status": "completed"}, "to": None},
-    ]
+    body["steps"]["a"]["routing"] = [{"when": True, "to": "c"}]
+    body["steps"]["b"]["routing"] = []
     body["steps"]["c"]["join"] = "all"
     expect_invalid(body, "可能来源步骤数", "1")
 
 
 def test_join_on_human_step_allowed_when_two_sources() -> None:
-    """Human steps may also declare join (passes with two sources)."""
     body = make_two_source_body()
     body["steps"]["c"] = {"type": "human", "config": "请确认", "join": "all"}
     validate_template(body)
 
 
 def test_output_entry_consume_and_reserved_name() -> None:
-    """The consume field admits always/once (once declared by the writer); an output entry name ending
-    with the reserved .response suffix is rejected; referencing <step>.response in extra_inputs passes
-    (the auto response artifact is registered as a pseudo-writer)."""
+    """The consume field admits always/once; an output entry name ending with .response is rejected;
+    referencing <step>.response in extra_inputs passes (the auto response artifact registers a pseudo-writer)."""
     validate_template(
-        make_body(
-            steps={
+        {
+            "name": "demo",
+            "entry": "a",
+            "steps": {
                 "a": {
                     "provider": "fake",
                     "config": "c",
                     "outputs": [{"name": "plan", "format": "origin", "consume": "once"}],
+                    "routing": [{"when": True, "to": "b"}],
                 },
                 "b": {
                     "provider": "fake",
@@ -641,39 +844,196 @@ def test_output_entry_consume_and_reserved_name() -> None:
                     "extra_inputs": ["a.response"],
                 },
             },
-            transitions=[
-                {"from": "a", "when": {"status": "completed"}, "to": "b"},
-                {"from": "b", "when": {"status": "completed"}, "to": None},
-            ],
-        )
+        }
     )
     expect_invalid(
         make_body(
-            steps={
-                "a": {
-                    "provider": "fake",
-                    "config": "c",
-                    "outputs": [{"name": "plan", "format": "origin", "consume": "sometimes"}],
-                },
-            }
+            step_a={"outputs": [{"name": "plan", "format": "origin", "consume": "sometimes"}]}
         ),
         "outputs.consume 只允许 always/once",
     )
     expect_invalid(
         make_body(
-            steps={
-                "a": {
-                    "provider": "fake",
-                    "config": "c",
-                    "outputs": [{"name": "a.response", "format": "origin"}],
-                },
+            step_a={
+                "outputs": [{"name": "a.response", "format": "origin"}],
             }
         ),
         "不允许以 .response 结尾",
     )
 
 
-# ---- agent 值校验（Issue #90：provider metadata 快照可得时，agent 必须是 id）----
+# ---- the v2 → v3 migration ----
+
+
+def test_migration_passes_through_v3_body() -> None:
+    body = make_body()
+    migrated, notes = migrate_template_body(body)
+    assert migrated is body
+    assert notes == []
+
+
+def test_migration_maps_rule_kinds() -> None:
+    """always → response when=true; output conditions → the entry's routing; otherwise joins the
+    entry table; to null → end; status / to:"failed" / max_loops / message drop with notes."""
+    v2 = {
+        "name": "demo",
+        "entry": "design",
+        "steps": {
+            "design": {"provider": "fake", "config": "c"},
+            "review": {
+                "provider": "fake",
+                "config": "c",
+                "outputs": [
+                    {
+                        "name": "review-result",
+                        "format": {"type": "enum", "values": ["通过", "需修改"]},
+                    },
+                    {"name": "review-opinion", "format": "origin"},
+                ],
+            },
+        },
+        "transitions": [
+            {"from": "design", "when": "always", "to": "review"},
+            {
+                "from": "review",
+                "when": {"output.review-result": "需修改"},
+                "to": "design",
+                "max_loops": 3,
+            },
+            {"from": "review", "when": {"output.review-result": "通过"}, "to": None},
+            {"from": "review", "when": {"status": {"in": ["failed", "error"]}}, "to": "design"},
+        ],
+    }
+    migrated, notes = migrate_template_body(v2)
+    assert "transitions" not in migrated
+    assert migrated["steps"]["design"]["routing"] == [{"when": True, "to": "review"}]
+    # A status-only rule degrades to an unconditional branch on the from step's response table
+    assert migrated["steps"]["review"].get("routing") == [{"when": True, "to": "design"}]
+    review_result = migrated["steps"]["review"]["outputs"][0]
+    assert review_result["routing"] == [
+        {"when": "需修改", "to": "design"},
+        {"when": "通过", "to": "end"},
+    ]
+    assert "routing" not in migrated["steps"]["review"]["outputs"][1]
+    assert any("status 条件已丢弃" in note for note in notes)
+    assert any("max_loops=3 已丢弃" in note for note in notes)
+    validate_template(migrated)
+
+
+def test_migration_otherwise_joins_entry_table() -> None:
+    v2 = {
+        "name": "demo",
+        "entry": "a",
+        "steps": {
+            "a": {
+                "provider": "fake",
+                "config": "c",
+                "outputs": [
+                    {"name": "verdict", "format": {"type": "enum", "values": ["通过", "需修改"]}}
+                ],
+            },
+        },
+        "transitions": [
+            {"from": "a", "when": {"output.verdict": "通过"}, "to": None},
+            {"from": "a", "when": "otherwise", "to": None, "message": "未通过"},
+        ],
+    }
+    migrated, notes = migrate_template_body(v2)
+    assert migrated["steps"]["a"]["outputs"][0]["routing"] == [
+        {"when": "通过", "to": "end"},
+        {"when": "otherwise", "to": "end"},
+    ]
+    assert "routing" not in migrated["steps"]["a"]
+    assert any("message 已丢弃" in note for note in notes)
+    validate_template(migrated)
+
+
+# ---- the per-Result coverage warnings (#128 resolution) ----
+
+
+def test_warnings_enum_missing_values_named() -> None:
+    body = {
+        "name": "demo",
+        "entry": "review",
+        "steps": {
+            "review": {
+                "provider": "fake",
+                "config": "c",
+                "outputs": [
+                    {
+                        "name": "review-result",
+                        "format": {"type": "enum", "values": ["通过", "需修改", "需人工确认"]},
+                        "routing": [
+                            {"when": "需人工确认", "to": "end"},
+                            {"when": "需修改", "to": "end"},
+                        ],
+                    }
+                ],
+            }
+        },
+    }
+    validate_template(body)
+    warnings = compute_warnings(body)
+    assert len(warnings) == 1
+    assert "通过" in warnings[0]
+    assert "未覆盖" in warnings[0]
+
+
+def test_warnings_enum_full_coverage_or_default_silent() -> None:
+    body = {
+        "name": "demo",
+        "entry": "review",
+        "steps": {
+            "review": {
+                "provider": "fake",
+                "config": "c",
+                "outputs": [
+                    {
+                        "name": "review-result",
+                        "format": {"type": "enum", "values": ["通过", "需修改"]},
+                        "routing": [
+                            {"when": "通过", "to": "end"},
+                            {"when": "otherwise", "to": "end"},
+                        ],
+                    }
+                ],
+            }
+        },
+    }
+    assert compute_warnings(body) == []
+
+
+def test_warnings_open_domain_requires_default_or_true() -> None:
+    body = {
+        "name": "demo",
+        "entry": "a",
+        "steps": {
+            "a": {
+                "provider": "fake",
+                "config": "c",
+                "routing": [{"when": "特定文案", "to": "end"}],
+            }
+        },
+    }
+    warnings = compute_warnings(body)
+    assert len(warnings) == 1
+    assert "开放取值" in warnings[0]
+
+
+def test_warnings_unreachable_step() -> None:
+    body = {
+        "name": "demo",
+        "entry": "a",
+        "steps": {
+            "a": {"provider": "fake", "config": "c", "routing": [{"when": True, "to": "end"}]},
+            "island": {"provider": "fake", "config": "c"},
+        },
+    }
+    warnings = compute_warnings(body)
+    assert any("island" in w and "不可达" in w for w in warnings)
+
+
+# ---- agent 值校验（Issue #90）----
 
 
 AGENT_IDS = {"kimi": ["auto", "default", "plan", "yolo"], "zcode": ["build", "plan", "yolo"]}
@@ -682,7 +1042,6 @@ AGENT_IDS = {"kimi": ["auto", "default", "plan", "yolo"], "zcode": ["build", "pl
 def test_agent_value_in_provider_list_passes() -> None:
     validate_template(make_body(step_a={"agent": "yolo"}), agent_ids_by_provider=AGENT_IDS)
     validate_template(make_body(step_a={"agent": None}), agent_ids_by_provider=AGENT_IDS)
-    # formatter.agent 同一契约
     validate_template(
         make_body(formatter={"provider": "kimi", "agent": "plan"}),
         agent_ids_by_provider=AGENT_IDS,
@@ -690,7 +1049,6 @@ def test_agent_value_in_provider_list_passes() -> None:
 
 
 def test_agent_display_name_is_rejected_when_snapshot_available() -> None:
-    # 这两条用例必须显式传入映射（expect_invalid 不带 agent_ids_by_provider）
     with pytest.raises(TemplateInvalid) as exc_info:
         validate_template(
             make_body(step_a={"provider": "kimi", "agent": "YOLO"}),
@@ -713,6 +1071,5 @@ def test_agent_value_check_skipped_without_mapping() -> None:
     validate_template(make_body(step_a={"agent": "YOLO"}), agent_ids_by_provider=None)
     validate_template(make_body(step_a={"agent": "YOLO"}), agent_ids_by_provider={"other": ["x"]})
     validate_template(make_body(step_a={"agent": "YOLO"}), agent_ids_by_provider={"fake": []})
-    # provider 省略（发布时回填会话缺省）时无从校验
     body = make_body(step_a={"provider": None, "agent": "YOLO"})
     validate_template(body, agent_ids_by_provider=AGENT_IDS)

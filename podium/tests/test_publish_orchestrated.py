@@ -40,13 +40,10 @@ TEMPLATE = {
             "provider": "fake",
             "config": "做 A",
             "outputs": [{"name": "out", "format": "origin"}],
+            "routing": [{"when": True, "to": "b"}],
         },
         "b": {"provider": "fake", "config": "做 B"},
     },
-    "transitions": [
-        {"from": "a", "when": {"status": "completed"}, "to": "b"},
-        {"from": "b", "when": {"status": "completed"}, "to": None},
-    ],
 }
 
 
@@ -175,6 +172,7 @@ async def test_step_model_flows_to_job_and_spawn_context(podium_config, tmp_path
                     "config": "做 A",
                     "model": "acme/step-model",
                     "outputs": [{"name": "out", "format": "origin"}],
+                    "routing": [{"when": True, "to": "b"}],
                 },
                 "b": {"provider": "fake", "config": "做 B"},
             },
@@ -215,12 +213,10 @@ async def test_step_model_human_rejected(podium_config, tmp_path) -> None:
                     "provider": "fake",
                     "config": "做 A",
                     "outputs": [{"name": "out", "format": "origin"}],
+                    "routing": [{"when": True, "to": "h"}],
                 },
                 "h": {"type": "human", "config": "等人工", "model": "acme/x"},
             },
-            "transitions": [
-                {"from": "a", "when": {"status": "completed"}, "to": "h"},
-            ],
         }
         status, body = await http_json("POST", f"{pod.base_url}/api/templates", json=template)
         assert status == 400

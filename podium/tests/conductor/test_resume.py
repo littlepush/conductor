@@ -24,7 +24,6 @@ from podium.conductor.resume import (
     chain_turn_ids,
     decide_resume,
     rebuild_iterations,
-    rebuild_rule_usage,
     resolve_max_resume_depth,
     resolve_on_abnormal_exit,
 )
@@ -52,11 +51,12 @@ def make_template(**overrides) -> dict:
         "entry": "a",
         "on_abnormal_exit": "resume",
         "steps": {
-            "a": {"provider": "fake", "config": "做 A"},
+            "a": {"provider": "fake", "config": "做 A", "routing": [{"when": True, "to": "b"}]},
             "b": {
                 "provider": "fake",
                 "config": "做 B",
                 "extra_inputs": ["a.response"],
+                "routing": [{"when": True, "to": "c"}],
             },
             "c": {
                 "provider": "fake",
@@ -64,16 +64,8 @@ def make_template(**overrides) -> dict:
                 "extra_inputs": ["b.response"],
             },
         },
-        "transitions": [
-            {"from": "a", "when": {"status": "completed"}, "to": "b"},
-            {"from": "b", "when": {"status": "completed"}, "to": "c"},
-            {"from": "c", "when": {"status": "completed"}, "to": None},
-        ],
     }
     body.update(overrides)
-    for key in ("steps", "transitions"):
-        if key in overrides:
-            body[key] = overrides[key]
     return body
 
 
@@ -215,64 +207,6 @@ async def test_chain_turn_ids_follows_resumed_from(store) -> None:
 
 
 @pytest.mark.asyncio
-async def test_rebuild_rule_usage_accumulates_across_chain(store) -> None:
-    """Loop budgets: accumulated across every link of the chain (taking only the newest link per step would lose earlier counts)."""
-    await make_session(store)
-    await make_turn(store, "t1")
-    await make_turn(store, "t2", resumed_from="t1")
-    job1 = await add_job(store, "t1", step_id="a")
-    await add_transition(store, "t1", from_job_id=job1, step_id="a", matched=0, next_step_id="a")
-    job2 = await add_job(store, "t2", step_id="a", seq=1)
-    await add_transition(store, "t2", from_job_id=job2, step_id="a", matched=0, next_step_id="a")
-    usage = await rebuild_rule_usage(store, ["t2", "t1"])
-    assert usage == {("a", 0): 2}
-    # A hit that did not move on is not counted (same accounting as the existing recovery path)
-    await add_transition(store, "t2", from_job_id=job2, step_id="a", matched=1, next_step_id=None)
-    usage = await rebuild_rule_usage(store, ["t2", "t1"])
-    assert usage == {("a", 0): 2}
-
-
-@pytest.mark.asyncio
-async def test_rebuild_rule_usage_counts_to_list_targets(store) -> None:
-    """Hits on to-list rules also consume the budget (a non-empty list means moving to steps);
-    to:null / "failed" hits do not count."""
-    await make_session(store)
-    await make_turn(store, "t1")
-    job1 = await add_job(store, "t1", step_id="a")
-    detail = json.dumps(
-        {
-            "rules": [
-                {"index": 0, "to": ["b", "c"], "matched": True},
-                {"index": 1, "to": None, "matched": False},
-                {"index": 2, "to": "failed", "matched": False},
-            ]
-        }
-    )
-    await store.insert_job_transition(
-        turn_id="t1",
-        from_job_id=job1,
-        step_id="a",
-        matched=0,
-        detail_json=detail,
-        next_step_id="b",
-        created_at=now_ts(),
-    )
-    # A hit that moved on (to list) -> counted; matched=false not counted
-    assert await rebuild_rule_usage(store, ["t1"]) == {("a", 0): 1}
-    detail_hit_failed = json.dumps({"rules": [{"index": 2, "to": "failed", "matched": True}]})
-    await store.insert_job_transition(
-        turn_id="t1",
-        from_job_id=job1,
-        step_id="a",
-        matched=2,
-        detail_json=detail_hit_failed,
-        next_step_id=None,
-        created_at=now_ts(),
-    )
-    assert await rebuild_rule_usage(store, ["t1"]) == {("a", 0): 1}
-
-
-@pytest.mark.asyncio
 async def test_rebuild_iterations_takes_max_per_step(store) -> None:
     """Iteration counts take the maximum across all links of the chain."""
     await make_session(store)
@@ -405,15 +339,11 @@ async def test_decide_resume_fanout_source_step_to_list_outgoing(store) -> None:
                 "provider": "fake",
                 "config": "做 A",
                 "outputs": [{"name": "out", "format": "origin"}],
+                "routing": [{"when": True, "to": ["b", "c"]}],
             },
             "b": {"provider": "fake", "config": "做 B"},
             "c": {"provider": "fake", "config": "做 C"},
         },
-        transitions=[
-            {"from": "a", "when": {"status": "completed"}, "to": ["b", "c"]},
-            {"from": "b", "when": {"status": "completed"}, "to": None},
-            {"from": "c", "when": {"status": "completed"}, "to": None},
-        ],
     )
     prev = await make_turn(store, "t1", template=template)
     await add_job(store, "t1", step_id="a", status="failed")
@@ -444,8 +374,13 @@ async def test_decide_resume_continues_with_missing_extra_key(store) -> None:
     await make_session(store)
     template = make_template(
         steps={
-            "a": {"provider": "fake", "config": "做 A"},
-            "b": {"provider": "fake", "config": "做 B", "extra_inputs": ["plan"]},
+            "a": {"provider": "fake", "config": "做 A", "routing": [{"when": True, "to": "b"}]},
+            "b": {
+                "provider": "fake",
+                "config": "做 B",
+                "extra_inputs": ["plan"],
+                "routing": [{"when": True, "to": "c"}],
+            },
             "c": {"provider": "fake", "config": "做 C"},
         }
     )
@@ -640,12 +575,14 @@ async def test_engine_resume_inherits_artifact_and_accumulates_append(store) -> 
                 "provider": "fake",
                 "config": "做 A",
                 "outputs": [{"name": "plan", "format": "origin", "update_mode": "append"}],
+                "routing": [{"when": True, "to": "b"}],
             },
             "b": {
                 "provider": "fake",
                 "config": "做 B",
                 "extra_inputs": ["plan"],
                 "outputs": [{"name": "plan", "format": "origin", "update_mode": "append"}],
+                "routing": [{"when": True, "to": "c"}],
             },
             "c": {"provider": "fake", "config": "做 C"},
         }
@@ -722,9 +659,21 @@ async def test_decide_resume_rebuilds_join_arrivals_from_pending_activations(sto
     template = make_template(
         final_response={"artifact": "out"},
         steps={
-            "brief": {"provider": "fake", "config": "任务书"},
-            "plan_a": {"provider": "fake", "config": "A"},
-            "plan_b": {"provider": "fake", "config": "B"},
+            "brief": {
+                "provider": "fake",
+                "config": "任务书",
+                "routing": [{"when": True, "to": ["plan_a", "plan_b"]}],
+            },
+            "plan_a": {
+                "provider": "fake",
+                "config": "A",
+                "routing": [{"when": True, "to": "judge"}],
+            },
+            "plan_b": {
+                "provider": "fake",
+                "config": "B",
+                "routing": [{"when": True, "to": "judge"}],
+            },
             "judge": {
                 "provider": "fake",
                 "config": "评审",
@@ -733,12 +682,6 @@ async def test_decide_resume_rebuilds_join_arrivals_from_pending_activations(sto
                 "outputs": [{"name": "out", "format": "origin"}],
             },
         },
-        transitions=[
-            {"from": "brief", "when": {"status": "completed"}, "to": ["plan_a", "plan_b"]},
-            {"from": "plan_a", "when": {"status": "completed"}, "to": "judge"},
-            {"from": "plan_b", "when": {"status": "completed"}, "to": "judge"},
-            {"from": "judge", "when": {"status": "completed"}, "to": None},
-        ],
     )
     prev = await make_turn(store, "t1", template=template)
     job_brief = await add_job(store, "t1", step_id="brief", texts=["任务书全文"])

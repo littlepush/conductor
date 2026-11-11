@@ -135,6 +135,24 @@ class GatedRunner:
         return [f"{step_id} 输出"]
 
     async def run_job(self, ctx, *, retry_decider=None):
+        # The rerun loop mirrors test_engine.FakeRunner: the decider moves the
+        # submitted value into the engine's parsed holder (and drives correction reruns)
+        outcome = await self._run_once(ctx)
+        while (
+            retry_decider is not None
+            and outcome.status == "completed"
+            and ctx.format_retry_count < 2
+            and await retry_decider(ctx)
+        ):
+            ctx.format_retry_count += 1
+            ctx.stop_reason = None
+            ctx.process = None
+            if ctx.job_id is not None:
+                await self.store.update_job(ctx.job_id, format_retry_count=ctx.format_retry_count)
+            outcome = await self._run_once(ctx)
+        return outcome
+
+    async def _run_once(self, ctx):
         step_id = ctx.conversation or "_main"
         loop = asyncio.get_running_loop()
         self.started.append((step_id, loop.time()))
@@ -213,7 +231,11 @@ def dispatch_template(mode: str | None = None, targets: list[str] | None = None)
     """The minimal fan-out template of brief -> [b, c] -> join convergence (the mode is declared on brief)."""
     targets = targets or ["b", "c"]
     steps: dict = {
-        "brief": {"provider": "fake", "config": "任务书"},
+        "brief": {
+            "provider": "fake",
+            "config": "任务书",
+            "routing": [{"when": True, "to": list(targets)}],
+        },
         "join": {
             "provider": "fake",
             "config": "汇总",
@@ -222,19 +244,16 @@ def dispatch_template(mode: str | None = None, targets: list[str] | None = None)
         },
     }
     for target in targets:
-        steps[target] = {"provider": "fake", "config": target}
-    transitions = [
-        {"from": "brief", "when": {"status": "completed"}, "to": list(targets)},
-    ]
-    for target in targets:
-        transitions.append({"from": target, "when": {"status": "completed"}, "to": "join"})
-    transitions.append({"from": "join", "when": {"status": "completed"}, "to": None})
+        steps[target] = {
+            "provider": "fake",
+            "config": target,
+            "routing": [{"when": True, "to": "join"}],
+        }
     body = {
         "name": "dispatch",
         "entry": "brief",
         "final_response": {"artifact": "out"},
         "steps": steps,
-        "transitions": transitions,
     }
     if mode is not None:
         body["steps"]["brief"]["mode"] = mode
@@ -289,37 +308,36 @@ async def test_serial_wave_one_at_a_time(store) -> None:
 
 def limit_template(*, mode: str, targets: int, max_parallel: int, with_format: bool) -> dict:
     """brief -> N targets (all routing to join); targets may declare a format (the formatter counting)."""
-    target_steps = {f"t{i}": {"provider": "fake", "config": f"t{i}"} for i in range(targets)}
-    for i, step in enumerate(target_steps.values()):
+    target_steps: dict = {}
+    for i in range(targets):
         entry_format: dict = "origin"
         if with_format:
             entry_format = {"type": "string", "max_length": 100}
-        step["outputs"] = [{"name": f"t{i}", "format": entry_format}]
+        target_steps[f"t{i}"] = {
+            "provider": "fake",
+            "config": f"t{i}",
+            "outputs": [{"name": f"t{i}", "format": entry_format}],
+            "routing": [{"when": True, "to": "join"}],
+        }
     target_steps["join"] = {
         "provider": "fake",
         "config": "汇总",
         "outputs": [{"name": "out", "format": "origin"}],
     }
-    transitions = [
-        {
-            "from": "brief",
-            "when": {"status": "completed"},
-            "to": [f"t{i}" for i in range(targets)],
-        }
-    ]
-    for i in range(targets):
-        transitions.append({"from": f"t{i}", "when": {"status": "completed"}, "to": "join"})
-    transitions.append({"from": "join", "when": {"status": "completed"}, "to": None})
     return {
         "name": "limit",
         "entry": "brief",
         "final_response": {"artifact": "out"},
         "max_parallel": max_parallel,
         "steps": {
-            "brief": {"provider": "fake", "config": "任务书", "mode": mode},
+            "brief": {
+                "provider": "fake",
+                "config": "任务书",
+                "mode": mode,
+                "routing": [{"when": True, "to": [f"t{i}" for i in range(targets)]}],
+            },
             **target_steps,
         },
-        "transitions": transitions,
     }
 
 
@@ -382,23 +400,21 @@ async def test_same_step_reentry_queued_serially(store) -> None:
         "final_response": {"artifact": "w"},
         "max_parallel": 4,
         "steps": {
-            "brief": {"provider": "fake", "config": "任务书", "mode": "parallel"},
-            "a1": {"provider": "fake", "config": "分支1"},
-            "a2": {"provider": "fake", "config": "分支2"},
-            "s": {"provider": "fake", "config": "中转"},
+            "brief": {
+                "provider": "fake",
+                "config": "任务书",
+                "mode": "parallel",
+                "routing": [{"when": True, "to": ["a1", "a2"]}],
+            },
+            "a1": {"provider": "fake", "config": "分支1", "routing": [{"when": True, "to": "w"}]},
+            "a2": {"provider": "fake", "config": "分支2", "routing": [{"when": True, "to": "s"}]},
+            "s": {"provider": "fake", "config": "中转", "routing": [{"when": True, "to": "w"}]},
             "w": {
                 "provider": "fake",
                 "config": "共用步骤",
                 "outputs": [{"name": "w", "format": "origin"}],
             },
         },
-        "transitions": [
-            {"from": "brief", "when": {"status": "completed"}, "to": ["a1", "a2"]},
-            {"from": "a1", "when": {"status": "completed"}, "to": "w"},
-            {"from": "a2", "when": {"status": "completed"}, "to": "s"},
-            {"from": "s", "when": {"status": "completed"}, "to": "w"},
-            {"from": "w", "when": {"status": "completed"}, "to": None},
-        ],
     }
     turn_id, row = await run_engine(store, body, runner)
     assert row["status"] == "completed"
@@ -417,10 +433,11 @@ async def test_same_step_reentry_queued_serially(store) -> None:
 
 @pytest.mark.asyncio
 async def test_failed_fast_terminates_parallel_round(store) -> None:
-    """One branch of a parallel wave hits to:"failed": the other in-flight branch is cancelled, the pending activations
-    are voided, and the error message names the first failing branch (§4.3.2)."""
+    """One branch job of a parallel wave fails (v3 three-case model): the other in-flight branch is
+    cancelled, the pending activations are voided, and the error message names the failing branch."""
     runner = GatedRunner(store)
-    runner.gate("ok")  # ok hangs in flight; boom completing triggers the fail-fast termination
+    runner.gate("ok")  # ok hangs in flight; boom failing triggers the fail-fast termination
+    runner.fail_steps = {"boom"}
     body = dispatch_template(mode="parallel", targets=["boom", "ok"])
     body["max_parallel"] = (
         2  # manual is queued (the in-flight cap) and has not entered when boom fails
@@ -431,22 +448,11 @@ async def test_failed_fast_terminates_parallel_round(store) -> None:
         "outputs": [{"name": "out", "format": "origin"}],
     }
     body["final_response"] = {"artifact": "out"}
-    body["transitions"] = [
-        {"from": "brief", "when": {"status": "completed"}, "to": ["boom", "ok", "manual"]},
-        {
-            "from": "boom",
-            "when": {"status": "completed"},
-            "to": "failed",
-            "message": "首发分支失败",
-        },
-        {"from": "ok", "when": {"status": "completed"}, "to": None},
-        {"from": "manual", "when": {"status": "completed"}, "to": None},
-    ]
+    body["steps"]["brief"]["routing"] = [{"when": True, "to": ["boom", "ok", "manual"]}]
     turn_id, row = await run_engine(store, body, runner)
     assert row["status"] == "failed"
-    assert row["error_code"] == "terminated"
+    assert row["error_code"] == "boom"
     assert "boom" in (row["error_message"] or "")
-    assert "首发分支失败" in (row["error_message"] or "")
     jobs = await store.list_jobs_by_turn(turn_id)
     by_step = {j["step_id"]: j["status"] for j in jobs}
     assert by_step["ok"] == "cancelled"  # the in-flight branch is cancelled
@@ -466,9 +472,22 @@ def any_template(*, mode: str = "parallel") -> dict:
         "entry": "brief",
         "final_response": {"artifact": "x"},
         "steps": {
-            "brief": {"provider": "fake", "config": "任务书", "mode": mode},
-            "slow": {"provider": "fake", "config": "慢分支"},
-            "fast": {"provider": "fake", "config": "快分支"},
+            "brief": {
+                "provider": "fake",
+                "config": "任务书",
+                "mode": mode,
+                "routing": [{"when": True, "to": ["slow", "fast"]}],
+            },
+            "slow": {
+                "provider": "fake",
+                "config": "慢分支",
+                "routing": [{"when": True, "to": "x"}],
+            },
+            "fast": {
+                "provider": "fake",
+                "config": "快分支",
+                "routing": [{"when": True, "to": "x"}],
+            },
             "x": {
                 "provider": "fake",
                 "config": "汇聚",
@@ -477,12 +496,6 @@ def any_template(*, mode: str = "parallel") -> dict:
                 "outputs": [{"name": "x", "format": "origin"}],
             },
         },
-        "transitions": [
-            {"from": "brief", "when": {"status": "completed"}, "to": ["slow", "fast"]},
-            {"from": "slow", "when": {"status": "completed"}, "to": "x"},
-            {"from": "fast", "when": {"status": "completed"}, "to": "x"},
-            {"from": "x", "when": {"status": "completed"}, "to": None},
-        ],
     }
 
 
@@ -528,101 +541,6 @@ async def test_join_any_serial_round_voids_queued_siblings(store) -> None:
 
 
 @pytest.mark.asyncio
-async def test_join_any_cross_wave_pending_voided(store) -> None:
-    """A cross-wave pending arrival pointing at the same X is voided, and the source branch is unaffected and runs to
-    completion as usual (§4.3.2 cancel scope c)."""
-    from test_engine import FakeRunner
-
-    runner = FakeRunner(store)
-    runner.script("step", "brief", (["任务书"], "completed"))
-    runner.script("step", "p", ([], "failed"))  # the failing branch (the failure routes to X)
-    runner.script("step", "s", (["S"], "completed"))
-    runner.script("step", "r", (["R"], "completed"))
-    runner.script("step", "x", (["X"], "completed"))
-    body = {
-        "name": "any-cross",
-        "entry": "brief",
-        "final_response": {"artifact": "x"},
-        "steps": {
-            "brief": {"provider": "fake", "config": "任务书", "mode": "parallel"},
-            "p": {"provider": "fake", "config": "失败分支"},
-            "s": {"provider": "fake", "config": "子轮分支"},
-            "r": {"provider": "fake", "config": "子轮后续"},
-            "x": {
-                "provider": "fake",
-                "config": "汇聚",
-                "join": "any",
-                "extra_inputs": ["p.response", "r.response"],
-                "outputs": [{"name": "x", "format": "origin"}],
-            },
-        },
-        "transitions": [
-            {"from": "brief", "when": {"status": "completed"}, "to": ["p", "s"]},
-            # p fails -> the failure routes to X (a failed arrival: does not trigger any; X's activation waits in the queue)
-            {"from": "p", "when": {"status": "failed"}, "to": "x"},
-            # s -> r (a same-wave single-target arrival: r belongs to s's wave, not a new wave); r completes ->
-            # a completed arrival at X (triggering any)
-            {"from": "s", "when": {"status": "completed"}, "to": "r"},
-            {"from": "r", "when": {"status": "completed"}, "to": "x"},
-            {"from": "x", "when": {"status": "completed"}, "to": None},
-        ],
-    }
-    turn_id, row = await run_engine(store, body, runner)
-    assert row["status"] == "completed"
-    jobs = await store.list_jobs_by_turn(turn_id)
-    assert [j["step_id"] for j in jobs] == ["brief", "p", "s", "r", "x"]
-    x_prompt = [e["prompt"] for e in runner.executions if e["step"] == "x"][-1]
-    # X is entered via r's completed arrival; r wrote its auto response, the failed p wrote none (omitted)
-    assert "## r.response\nR" in x_prompt
-    assert "## p" not in x_prompt
-    activations = await store.list_job_activations_by_turn(turn_id)
-    x_acts = [a for a in activations if a["target_step_id"] == "x"]
-    states = sorted(a["state"] for a in x_acts)
-    assert states == ["entered", "voided"]  # the cross-wave pending is voided, and this wave enters
-
-
-@pytest.mark.asyncio
-async def test_join_any_all_failed_voids_and_round_fails(store) -> None:
-    """join=any with no completed arrival at all: X is not admitted by mistake (no completed arrival, no entry), its
-    pending activations are voided and the wave falls to the wrap-up decision — all arrivals are failure-class -> the
-    turn fails, without falsely triggering the deadlock guard (§4.3.2 / resolution #2)."""
-    runner = GatedRunner(store)
-    runner.fail_steps = {"p1", "p2"}  # both branches fail for real (the jobs land failed)
-    body = {
-        "name": "any-fail",
-        "entry": "brief",
-        "final_response": {"artifact": "x"},
-        "steps": {
-            "brief": {"provider": "fake", "config": "任务书", "mode": "parallel"},
-            "p1": {"provider": "fake", "config": "失败1"},
-            "p2": {"provider": "fake", "config": "失败2"},
-            "x": {
-                "provider": "fake",
-                "config": "汇聚",
-                "join": "any",
-                "outputs": [{"name": "x", "format": "origin"}],
-            },
-        },
-        "transitions": [
-            {"from": "brief", "when": {"status": "completed"}, "to": ["p1", "p2"]},
-            {"from": "p1", "when": {"status": "failed"}, "to": "x"},
-            {"from": "p2", "when": {"status": "failed"}, "to": "x"},
-            {"from": "x", "when": {"status": "completed"}, "to": None},
-        ],
-    }
-    turn_id, row = await run_engine(store, body, runner)
-    assert row["status"] == "failed"
-    assert row["error_code"] == "no_transition"
-    jobs = await store.list_jobs_by_turn(turn_id)
-    by_step = {j["step_id"]: j["status"] for j in jobs}
-    assert by_step["p1"] == "failed" and by_step["p2"] == "failed"
-    assert "x" not in by_step  # X is not entered (no completed arrival, no admission)
-    activations = await store.list_job_activations_by_turn(turn_id)
-    x_acts = [a for a in activations if a["target_step_id"] == "x"]
-    assert all(a["state"] == "voided" for a in x_acts)
-
-
-@pytest.mark.asyncio
 async def test_any_cancellation_spares_in_flight_join_step(store) -> None:
     """Cancel scope b: arrivals already consumed by another convergence within the subtree are not reclaimed — an
     in-flight convergence step that declared join executes as usual and is outside the any cancel scope."""
@@ -653,14 +571,10 @@ async def test_any_cancellation_spares_in_flight_join_step(store) -> None:
                 "outputs": [{"name": "x", "format": "origin"}],
             },
         },
-        "transitions": [
-            {"from": "brief", "when": {"status": "completed"}, "to": ["slow", "fast", "judge"]},
-            {"from": "slow", "when": {"status": "completed"}, "to": "judge"},
-            {"from": "fast", "when": {"status": "completed"}, "to": "x"},
-            {"from": "judge", "when": {"status": "completed"}, "to": None},
-            {"from": "x", "when": {"status": "completed"}, "to": None},
-        ],
     }
+    body["steps"]["brief"]["routing"] = [{"when": True, "to": ["slow", "fast", "judge"]}]
+    body["steps"]["slow"]["routing"] = [{"when": True, "to": "judge"}]
+    body["steps"]["fast"]["routing"] = [{"when": True, "to": "x"}]
     # The release choreography: slow completes naturally -> judge enters (in flight, gate held) -> judge starts and
     # releases fast -> fast completes and triggers the any cancel (judge declared join, is outside the cancel scope,
     # and executes as usual) -> X starts and releases all remaining gates
@@ -683,30 +597,31 @@ async def test_branch_cancel_wakes_declared_human_waiter(store) -> None:
     cancelled, and the turn fails fast (no longer stuck on a wait that never returns)."""
     runner = GatedRunner(store)
     runner.gate("boom")  # boom hangs in flight; ask (human) has no process and purely waits
+    runner.fail_steps = {"boom"}
     body = {
         "name": "human-cancel",
         "entry": "brief",
         "steps": {
-            "brief": {"provider": "fake", "config": "任务书", "mode": "parallel"},
+            "brief": {
+                "provider": "fake",
+                "config": "任务书",
+                "mode": "parallel",
+                "routing": [{"when": True, "to": ["boom", "ask"]}],
+            },
             "boom": {"provider": "fake", "config": "失败分支"},
             "ask": {"type": "human", "config": "确认一下"},
         },
-        "transitions": [
-            {"from": "brief", "when": {"status": "completed"}, "to": ["boom", "ask"]},
-            {"from": "boom", "when": {"status": "completed"}, "to": "failed"},
-            {"from": "ask", "when": {"status": "completed"}, "to": None},
-        ],
     }
     # After boom starts it releases its own gate -> boom completes -> fail-fast termination -> the cancel branch
     # wakes ask's human waiter
     runner.release_on_start = {"boom": "boom"}
     turn_id, row = await run_engine(store, body, runner)
     assert row["status"] == "failed"
-    assert row["error_code"] == "terminated"
+    assert row["error_code"] == "boom"
     jobs = await store.list_jobs_by_turn(turn_id)
     by_step = {j["step_id"]: j["status"] for j in jobs}
     assert by_step["ask"] == "cancelled"  # the human wait is wrapped up by the branch cancel
-    assert by_step["boom"] == "completed"
+    assert by_step["boom"] == "failed"
 
 
 @pytest.mark.asyncio
@@ -717,11 +632,17 @@ async def test_failed_branch_terminates_in_flight_formatter(store) -> None:
     runner = GatedRunner(store)
     runner.gate("boom")  # boom hangs in flight (released after the formatter starts)
     runner.gate("fmt__formatter")  # the formatter hangs in flight
+    runner.fail_steps = {"boom"}
     body = {
         "name": "fmt-cancel",
         "entry": "brief",
         "steps": {
-            "brief": {"provider": "fake", "config": "任务书", "mode": "parallel"},
+            "brief": {
+                "provider": "fake",
+                "config": "任务书",
+                "mode": "parallel",
+                "routing": [{"when": True, "to": ["boom", "fmt"]}],
+            },
             "boom": {"provider": "fake", "config": "失败分支"},
             "fmt": {
                 "provider": "fake",
@@ -729,11 +650,6 @@ async def test_failed_branch_terminates_in_flight_formatter(store) -> None:
                 "outputs": [{"name": "out", "format": {"type": "string", "max_length": 100}}],
             },
         },
-        "transitions": [
-            {"from": "brief", "when": {"status": "completed"}, "to": ["boom", "fmt"]},
-            {"from": "boom", "when": {"status": "completed"}, "to": "failed"},
-            {"from": "fmt", "when": {"status": "completed"}, "to": None},
-        ],
     }
     # fmt's step completes and enters the formatter (the formatter starts) -> release boom ->
     # boom completes -> fail-fast termination -> the formatter process is terminated
@@ -759,31 +675,35 @@ async def test_failed_terminate_cancels_descendant_subrounds(store) -> None:
     runner.gate("boom")  # the sibling branch hangs in flight
     runner.gate("s1")  # the child-wave branch produced by root hangs in flight
     runner.gate("s2")
+    runner.fail_steps = {"boom"}
     body = {
         "name": "subtree-cancel",
         "entry": "brief",
         "max_parallel": 4,
         "steps": {
-            "brief": {"provider": "fake", "config": "任务书", "mode": "parallel"},
+            "brief": {
+                "provider": "fake",
+                "config": "任务书",
+                "mode": "parallel",
+                "routing": [{"when": True, "to": ["boom", "root"]}],
+            },
             "boom": {"provider": "fake", "config": "失败分支"},
-            "root": {"provider": "fake", "config": "再分流分支", "mode": "parallel"},
+            "root": {
+                "provider": "fake",
+                "config": "再分流分支",
+                "mode": "parallel",
+                "routing": [{"when": True, "to": ["s1", "s2"]}],
+            },
             "s1": {"provider": "fake", "config": "子轮1"},
             "s2": {"provider": "fake", "config": "子轮2"},
         },
-        "transitions": [
-            {"from": "brief", "when": {"status": "completed"}, "to": ["boom", "root"]},
-            {"from": "root", "when": {"status": "completed"}, "to": ["s1", "s2"]},
-            {"from": "s1", "when": {"status": "completed"}, "to": None},
-            {"from": "s2", "when": {"status": "completed"}, "to": None},
-            {"from": "boom", "when": {"status": "completed"}, "to": "failed"},
-        ],
     }
     # root completes and produces the child wave s1/s2 (wave 2, the child wave of wave 1) -> s1 starts and releases
     # boom -> boom completes -> fail-fast termination (the s1 / s2 child-wave branches are terminated together)
     runner.release_on_start = {"s1": "boom"}
     turn_id, row = await run_engine(store, body, runner)
     assert row["status"] == "failed"
-    assert row["error_code"] == "terminated"
+    assert row["error_code"] == "boom"
     assert {"s1", "s2"} <= runner.terminated  # the child-wave in-flight branches are terminated
     jobs = await store.list_jobs_by_turn(turn_id)
     by_step = {j["step_id"]: j["status"] for j in jobs}
@@ -838,33 +758,16 @@ async def test_conditional_fan_out_in_parallel_mode(store) -> None:
             "b2": {"provider": "fake", "config": "通过分支2"},
             "c": {"provider": "fake", "config": "驳回分支"},
         },
-        "transitions": [
-            {"from": "brief", "when": {"output.verdict": "通过"}, "to": ["b1", "b2"]},
-            {"from": "brief", "when": {"output.verdict": "驳回"}, "to": "c"},
-            {"from": "b1", "when": {"status": "completed"}, "to": None},
-            {"from": "b2", "when": {"status": "completed"}, "to": None},
-            {"from": "c", "when": {"status": "completed"}, "to": None},
-        ],
     }
+    body["steps"]["brief"]["outputs"][0]["routing"] = [
+        {"when": "通过", "to": ["b1", "b2"]},
+        {"when": "驳回", "to": "c"},
+        {"when": "otherwise", "to": "end"},
+    ]
 
-    class MarkerRunner(GatedRunner):
-        """brief outputs the marker text and performs the contract determination (retry_decider does the marker
-        extraction so the condition rules can read the verdict)."""
-
-        def texts_for(self, step_id: str) -> list[str]:
-            if step_id == "brief":
-                return ["VERDICT: 通过"]
-            return [f"{step_id} 输出"]
-
-        async def run_job(self, ctx, *, retry_decider=None):
-            outcome = await super().run_job(ctx, retry_decider=retry_decider)
-            if retry_decider is not None and outcome.status == "completed":
-                await retry_decider(
-                    ctx
-                )  # contract extraction (a failure lands output_format_error)
-            return outcome
-
-    runner = MarkerRunner(store)
+    # brief's formatter submits the enum's first value (通过)
+    runner = GatedRunner(store)
+    runner.submit_value = "通过"  # the enum first value
 
     turn_id, row = await run_engine(store, body, runner)
     assert row["status"] == "completed"
@@ -875,63 +778,3 @@ async def test_conditional_fan_out_in_parallel_mode(store) -> None:
     assert b1_start < b2_finish  # the two branches overlap in parallel
     jobs = await store.list_jobs_by_turn(turn_id)
     assert [j["step_id"] for j in jobs if j["kind"] == "step"] == ["brief", "b1", "b2"]
-
-
-# ---- Cross-wave any arrival (a real cross-wave construction of §4.3.2 cancel scope c) ----
-
-
-@pytest.mark.asyncio
-async def test_join_any_entry_spares_other_wave_in_flight_branch(store) -> None:
-    """A real cross-wave construction (§4.3.2 cancel scope c): p's failed arrival enters X first (wave 1), w fans
-    out through one wave and produces the child wave r (wave 2), and r's completed arrival triggers the any entry into
-    X — the same-wave cancel clears only wave 2's and X's cross-wave pending activations; the in-flight branch q
-    unrelated to X (wave 1) is not cancelled and runs to completion as usual."""
-    runner = GatedRunner(store)
-    runner.gate("q")  # the in-flight branch unrelated to X hangs
-    runner.fail_steps = {"p"}
-    runner.release_when_started = {"x"}
-    body = {
-        "name": "any-cross-real",
-        "entry": "brief",
-        "final_response": {"artifact": "x"},
-        "max_parallel": 4,
-        "steps": {
-            "brief": {"provider": "fake", "config": "任务书", "mode": "parallel"},
-            "p": {"provider": "fake", "config": "失败分支"},
-            "w": {"provider": "fake", "config": "子轮分支", "mode": "parallel"},
-            "q": {"provider": "fake", "config": "无关在途分支"},
-            "r": {"provider": "fake", "config": "子轮后续"},
-            "x": {
-                "provider": "fake",
-                "config": "汇聚",
-                "join": "any",
-                "outputs": [{"name": "x", "format": "origin"}],
-            },
-        },
-        "transitions": [
-            {"from": "brief", "when": {"status": "completed"}, "to": ["p", "w", "q"]},
-            # p fails -> a failed arrival at X (wave 1, not triggering any)
-            {"from": "p", "when": {"status": "failed"}, "to": "x"},
-            # w -> [r] fan-out (a new wave 2); r completes -> a completed arrival at X (triggering any)
-            {"from": "w", "when": {"status": "completed"}, "to": ["r"]},
-            {"from": "r", "when": {"status": "completed"}, "to": "x"},
-            {"from": "q", "when": {"status": "completed"}, "to": None},
-            {"from": "x", "when": {"status": "completed"}, "to": None},
-        ],
-    }
-    turn_id, row = await run_engine(store, body, runner)
-    assert row["status"] == "completed"
-    jobs = await store.list_jobs_by_turn(turn_id)
-    by_step = {j["step_id"]: j["status"] for j in jobs}
-    assert (
-        by_step["q"] == "completed"
-    )  # the unrelated in-flight branch is not cancelled and runs to completion
-    x_jobs = [j for j in jobs if j["step_id"] == "x"]
-    assert len(x_jobs) == 1  # X is entered exactly once (via r's arrival)
-    assert by_step["x"] == "completed"
-    activations = await store.list_job_activations_by_turn(turn_id)
-    x_acts = [a for a in activations if a["target_step_id"] == "x"]
-    assert sorted(a["state"] for a in x_acts) == [
-        "entered",
-        "voided",
-    ]  # the cross-wave pending is voided

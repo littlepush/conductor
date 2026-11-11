@@ -54,7 +54,7 @@ from typing import Any
 
 from podium.bus import Bus
 from podium.conductor import artifacts as artifacts_mod
-from podium.conductor.contracts import condition_matches
+from podium.conductor.contracts import branch_matches
 from podium.conductor.human_request import (
     HUMAN_REQUEST_STOP_REASON,
     ON_HUMAN_REQUEST_TERMINATE,
@@ -76,8 +76,12 @@ from podium.conductor.renderer import (
 from podium.conductor.resume import ResumePlan
 from podium.conductor.resume import chain_turn_ids as resume_chain_turn_ids
 from podium.conductor.resume import rebuild_iterations as resume_rebuild_iterations
-from podium.conductor.resume import rebuild_rule_usage as resume_rebuild_rule_usage
-from podium.conductor.templates import DEFAULT_MAX_PARALLEL, rule_step_targets
+from podium.conductor.templates import (
+    DEFAULT_MAX_PARALLEL,
+    END_LITERAL,
+    branch_step_targets,
+    step_routing_tables,
+)
 from podium.ids import new_job_id, now_ts
 from podium.llm_title import load_llm_config
 from podium.serializers import job_to_api, turn_to_api
@@ -406,13 +410,19 @@ class Engine:
         resume_plan: ResumePlan | None = None,
     ) -> None:
         steps: dict = template.get("steps", {})
-        rules_by_from: dict[str, list[dict]] = {}
-        for rule in template.get("transitions", []):
-            rules_by_from.setdefault(rule.get("from"), []).append(rule)
+        # The v3 routing tables (protocol of Issue #134): per step, the response
+        # table (step.routing) first, then the structured outputs entries that
+        # declare routing, in declaration order — the evaluation order
+        tables_by_step: dict[str, list[dict]] = {}
+        for step_id, step in steps.items():
+            if not isinstance(step, dict):
+                continue
+            step_tables = step_routing_tables(step_id, step)
+            if step_tables:
+                tables_by_step[step_id] = step_tables
         user_text = blocks_to_user_text(prompt_blocks)
         seq_box = {"value": 0}
         iterations: dict[str, int] = {}
-        rule_usage: dict[tuple[str, int], int] = {}
         # Activation registration counters: wave_seq is the wave number (T2
         # semantics: waves are only created by fan-out evaluations; a
         # single-target arrival belongs to the wave of its source job; the
@@ -490,13 +500,11 @@ class Engine:
             queue.clear()
 
         def _points_to(source_step: str, target_step: str) -> bool:
-            """Whether an in-budget rule of source_step points at target_step (the outgoing edge of the forward decision)."""
-            for index, rule in enumerate(rules_by_from.get(source_step, [])):
-                used = rule_usage.get((source_step, index), 0)
-                if used >= rule.get("max_loops", 3):
-                    continue  # rules with an exhausted budget count as unmatchable, not an outgoing edge
-                if target_step in rule_step_targets(rule):
-                    return True
+            """Whether any branch of source_step's routing tables points at target_step (the outgoing edge of the forward decision)."""
+            for table in tables_by_step.get(source_step, []):
+                for branch in table["branches"]:
+                    if target_step in branch_step_targets(branch):
+                        return True
             return False
 
         def _entry_satisfied(item: dict) -> bool:
@@ -726,6 +734,77 @@ class Engine:
                         # The transition values are read from the step's output entries (the artifacts table)
                         extracted_output = await self._extracted_from_outputs(turn_id, step)
 
+                elif steps[current_step].get("type") == "condition":
+                    # ---- condition step (v3, #134 §4.4): synchronous engine-side
+                    # evaluation, no provider / process / agent resource. The loop
+                    # check reads the watched step's iteration count (inherited
+                    # along the continuation chain via resume_rebuild_iterations)
+                    # and writes one of the entry's two enum values as an
+                    # ordinary Result; routing then follows the same table
+                    # evaluation as any other step.
+                    step = steps[current_step]
+                    seq_box["value"] += 1
+                    seq = seq_box["value"]
+                    iterations[current_step] = iterations.get(current_step, 0) + 1
+                    cond = step.get("condition") or {}
+                    watch = str(cond.get("watch"))
+                    when_true = str(cond.get("when_true"))
+                    entry = next(e for e in step.get("outputs") or [] if isinstance(e, dict))
+                    enum_values = [str(v) for v in entry.get("format", {}).get("values", [])]
+                    reached = iterations.get(watch, 0) >= int(cond.get("limit", 1))
+                    value = when_true if reached else next(v for v in enum_values if v != when_true)
+                    job_id = new_job_id()
+                    now = now_ts()
+                    await self._store.insert_job(
+                        job_id=job_id,
+                        turn_id=turn_id,
+                        session_id=session_id,
+                        kind="step",
+                        step_id=current_step,
+                        iteration=iterations[current_step],
+                        seq=seq,
+                        provider="condition",
+                        agent=None,
+                        workdir=workdir,
+                        conversation=current_step,
+                        thought_level=None,
+                        model=None,
+                        prompt_json=json.dumps(
+                            [
+                                {
+                                    "type": "text",
+                                    "text": f"{watch} 执行 {iterations.get(watch, 0)} 次，上限 {cond.get('limit')}",
+                                }
+                            ],
+                            ensure_ascii=False,
+                        ),
+                        status="completed",
+                        created_at=now,
+                        inputs_json="[]",
+                    )
+                    await self._publish_job_frame(job_id)
+                    # Entry backfill mark (same as the other step kinds: the job row exists)
+                    await _mark_entered(item, merged_ids)
+                    job_row = await self._store.get_job(job_id)
+                    if job_row is not None:
+                        jobs.append(job_row)
+                    status = "completed"
+                    prev_output = value
+                    await artifacts_mod.write_artifact(
+                        self._store,
+                        turn_id=turn_id,
+                        session_id=session_id,
+                        name=str(entry.get("name")),
+                        job_id=job_id,
+                        content=json.dumps(value, ensure_ascii=False),
+                        formatted=True,
+                        format_spec=entry.get("format"),
+                        update_mode="overwrite",
+                        consume=str(entry.get("consume") or "always"),
+                        created_at=now_ts(),
+                        chain_turn_ids=chain,
+                    )
+                    extracted_output = {str(entry.get("name")): value}
                 else:
                     # ---- agent step ----
                     step = steps[current_step]
@@ -944,37 +1023,27 @@ class Engine:
                         extracted=extracted_output,
                     )
                 if status != "completed":
-                    # job failed / cancelled / errored -> transition evaluation (status conditions may route);
-                    # no artifact write (artifacts belong to completed steps only)
-                    result = await self._evaluate_transition(
-                        turn_id=turn_id,
-                        session_id=session_id,
-                        from_step=current_step,
-                        from_job_id=job_id,
-                        job_status=status,
-                        job_error_code=(job_row or {}).get("error_code"),
-                        extracted=None,
-                        rules=rules_by_from.get(current_step, []),
-                        rule_usage=rule_usage,
-                        source_wave=item["wave_seq"],
-                        wave_box=wave_box,
-                        activation_seq_box=activation_seq_box,
-                        ledger=ledger,
-                        live_activation_ids=live_activation_ids,
+                    # v3 three-case exception model (#134 §4.3): a job-level
+                    # failure (baton error code / agent error return / cancel)
+                    # never enters routing — the turn closes failed
+                    # mechanically; the follow-up input is governed by the
+                    # template's on_abnormal_exit (resume / restart)
+                    job_error_code = (job_row or {}).get("error_code")
+                    return _branch_result(
+                        item,
+                        current_step,
+                        status,
+                        job_id,
+                        prev_output,
+                        human_request=human_request,
+                        finish=(
+                            "failed",
+                            str(job_error_code or f"step_{status}"),
+                            f"步骤 {current_step} job 终态 {status}"
+                            + (f"（{job_error_code}）" if job_error_code else "")
+                            + "，机制失败收场（不路由）",
+                        ),
                     )
-                    result.update(
-                        {
-                            "step": current_step,
-                            "wave": item["wave_seq"],
-                            "status": status,
-                            "job_id": job_id,
-                            "prev_output": prev_output,
-                            "iteration": iterations.get(current_step, 1),
-                            "human_request": human_request,
-                            "skipped": False,
-                        }
-                    )
-                    return result
                 result = await self._run_completed_path(
                     turn_id=turn_id,
                     session_id=session_id,
@@ -989,8 +1058,7 @@ class Engine:
                     extracted_output=extracted_output,
                     prev_output=prev_output,
                     iteration=iterations[current_step],
-                    rules=rules_by_from.get(current_step, []),
-                    rule_usage=rule_usage,
+                    tables=tables_by_step.get(current_step, []),
                     source_wave=item["wave_seq"],
                     wave_box=wave_box,
                     activation_seq_box=activation_seq_box,
@@ -1176,9 +1244,9 @@ class Engine:
                 # entry step has no source and the whole section is omitted)
                 start_step = resume_plan.start_step
             if resume_job is not None or resume_plan is not None:
-                # Iteration counts and loop budgets are rebuilt along the continuation chain (accumulated over every link)
+                # Iteration counts are rebuilt along the continuation chain
+                # (accumulated over every link; the loop-check steps read them)
                 iterations.update(await resume_rebuild_iterations(self._store, chain))
-                rule_usage.update(await resume_rebuild_rule_usage(self._store, chain))
                 # The activation registration counter is rebuilt from this turn's
                 # existing rows (subsequent transition hits of the continuation keep
                 # writing rows); targets of unconsumed pending activations of the old
@@ -1856,8 +1924,7 @@ class Engine:
         extracted_output,
         prev_output,
         iteration,
-        rules,
-        rule_usage,
+        tables,
         source_wave,
         wave_box,
         activation_seq_box,
@@ -1924,6 +1991,10 @@ class Engine:
             # Human step: the entry values were already written by the submit endpoint; only the
             # transition-evaluation values are built here (no formatter job for a human step).
             extracted_output = await self._extracted_from_outputs(turn_id, step)
+            outputs = []
+        if outputs and step.get("type") == "condition":
+            # Condition step: the entry value was written by the branch runner
+            # (synchronous evaluation, no formatter); only routing follows
             outputs = []
         if outputs:
             if prev_output is None:
@@ -2018,8 +2089,8 @@ class Engine:
             job_status=status,
             job_error_code=job_error_code,
             extracted=extracted_output,
-            rules=rules,
-            rule_usage=rule_usage,
+            response_text=prev_output,
+            tables=tables,
             source_wave=source_wave,
             wave_box=wave_box,
             activation_seq_box=activation_seq_box,
@@ -2038,111 +2109,106 @@ class Engine:
         job_status,
         job_error_code: str | None = None,
         extracted,
-        rules,
-        rule_usage: dict[tuple[str, int], int],
+        response_text,
+        tables,
         source_wave: int,
         wave_box: dict,
         activation_seq_box: dict,
         ledger: ActivationLedger,
         live_activation_ids: set[int],
     ) -> dict:
-        """Transition evaluation (the authoritative semantics of the T2 split, §4.2.2).
+        """Routing-table evaluation (protocol v3, #134 §4.2 — for each branch: if match: do; if stop: break).
 
-        Rules are evaluated in declaration order: bare value / match equality,
-        in, contains, contains_any, status (bare value or in), per-rule always
-        (unconditional hit), otherwise (no hit so far); a hit rule with
-        continue declared keeps evaluating, otherwise evaluation stops. The
-        targets of all hit rules are unioned (deduplicated within the same
-        wave and step) into the activation set.
+        The step's tables are evaluated in order (the response table first,
+        then the outputs entries in declaration order). Within one table the
+        branches are evaluated in declaration order: a hit branch activates
+        its targets; a hit branch with continue declared keeps evaluating the
+        next branch of the same table, otherwise the table stops. The default
+        branch ("otherwise", necessarily last) hits only when no earlier
+        branch of its table hit. A to:"end" hit is a successful ending and
+        stops the whole evaluation. The targets of all hit branches are
+        unioned (deduplicated within the same wave and step) into the
+        activation set; no hit at all (and no table-less terminal semantics)
+        is the no_transition failure.
 
         Returns {"finish": tuple | None, "success": bool, "targets": list[str],
         "waves": dict[str, int], "activation_ids": list[int]}:
-        - finish = ("failed", error code, description) (a to:"failed" hit / no_transition)
-          or ("status", terminal state) (a terminal-step job that is not completed) — the caller
-          closes the turn immediately;
-        - success = a successful ending was seen (a to:null hit or a terminal step completed) — only
-          registered, not closed (the wave completion decision belongs to the scheduling loop);
+        - finish = ("failed", "no_transition", description) — the caller closes the turn immediately;
+        - success = a successful ending was seen (a to:"end" hit or a step
+          without routing tables completing) — only registered, not closed
+          (the wave completion decision belongs to the scheduling loop);
         - targets / waves / activation_ids: the activations produced by this evaluation (registration order).
         The transition audit row and the activation registration rows are committed in the same
-        transaction; the audit detail records eligible / matched per rule (a non-hit rule has
-        matched=false, which can answer "why does the join not wait for a certain path"), and
-        next_step_id records the first target in activation order.
+        transaction; the audit detail records matched per branch grouped by
+        table (a non-hit branch has matched=false, which can answer "why does
+        the join not wait for a certain path"), and next_step_id records the
+        first target in activation order.
         """
-        detail_rules: list[dict] = []
+        detail_tables: list[dict] = []
         targets: list[str] = []  # activation targets (deduplicated, in activation order)
         waves: dict[str, int] = {}
-        matched_index: int | None = None
+        matched_index: int | None = None  # the flat branch index of the first hit (audit)
         finish: tuple | None = None
         success = False
         any_hit = False
         fan_out = False  # whether this evaluation is a fan-out evaluation (produces a new wave)
 
-        for index, rule in enumerate(rules):
-            max_loops = rule.get("max_loops", 3)
-            # The budget is counted per (step, rule index): same-index rules of
-            # different steps are independent; a rule with an exhausted budget
-            # counts as unmatchable and is skipped without interrupting the evaluation
-            used = rule_usage.get((from_step, index), 0)
-            eligible = used < max_loops
-            when = rule.get("when")
-            if when == "always":
-                condition_ok = True
-            elif when == "otherwise":
-                condition_ok = not any_hit  # hits only when no rule has hit so far
-            elif isinstance(when, dict):
-                condition_ok = condition_matches(extracted, when, job_status=job_status)
+        flat_index = 0
+        for table in tables:
+            # The evaluation value of the table's own result: the response
+            # text for the response table, the extracted entry value otherwise
+            if table["result"] == "response":
+                value: Any = response_text
             else:
-                condition_ok = False
-            matched = eligible and condition_ok
-            detail_rules.append(
-                {
-                    "index": index,
-                    "when": when,
-                    "to": rule.get("to"),
-                    "eligible": eligible,
-                    "matched": bool(matched),
-                }
-            )
-            if not matched:
-                continue
-            any_hit = True
-            if matched_index is None:
-                matched_index = index
-            to = rule.get("to")
-            if to is None:
-                success = True
-                break
-            if to == "failed":
-                finish = ("failed", "terminated", str(rule.get("message", "")))
-                break
-            rule_targets = rule_step_targets(rule)
-            if isinstance(to, list):
-                fan_out = True
-            for target in rule_targets:
-                if target not in targets:
-                    targets.append(target)
-            if rule_targets:
-                # The loop budget is still counted per rule (each hit rule that turns to a step counts once)
-                rule_usage[(from_step, index)] = used + 1
-            if not rule.get("continue", False):
-                break  # a hit ends the evaluation (the default semantics, same as the current behavior)
+                value = (extracted or {}).get(table["result"])
+            table_hit = False
+            detail_branches: list[dict] = []
+            for branch in table["branches"]:
+                when = branch.get("when")
+                # The default branch hits only when nothing hit in this table
+                matched = not table_hit if when == "otherwise" else branch_matches(value, when)
+                index = flat_index
+                flat_index += 1
+                detail_branches.append(
+                    {
+                        "index": index,
+                        "when": when,
+                        "to": branch.get("to"),
+                        "matched": bool(matched),
+                    }
+                )
+                if not matched:
+                    continue
+                table_hit = True
+                any_hit = True
+                if matched_index is None:
+                    matched_index = index
+                to = branch.get("to")
+                if to == END_LITERAL:
+                    success = True
+                    break  # a successful ending stops the whole evaluation
+                branch_targets = branch_step_targets(branch)
+                if isinstance(to, list):
+                    fan_out = True
+                for target in branch_targets:
+                    if target not in targets:
+                        targets.append(target)
+                if not branch.get("continue", False):
+                    break  # a hit ends this table (the default semantics)
+            detail_tables.append({"result": table["result"], "branches": detail_branches})
+            if success:
+                break  # to:"end" was hit in an earlier table: stop everything
 
-        if not rules:
-            # Terminal step: completed -> successful ending (handed to the wave
-            # completion decision); another terminal state -> the turn closes
-            # with the same status (§4.2, the caller closes immediately)
-            success = job_status == "completed"
-            if not success:
-                finish = ("status", job_status)
-        elif matched_index is None and finish is None:
-            # Nothing matched (including an exhausted budget with no otherwise) -> no_transition (§4.2)
-            # failed / error 终态时把步骤自身的错误码并进文案（Issue #90）：报错必须
-            # 指向真因（如 startup_check_failed），而不是只指向转移表
-            status_detail = f"{job_status}，{job_error_code}" if job_error_code else job_status
+        if not tables:
+            # A step without routing tables = a terminal step: completing is a
+            # successful ending (handed to the wave completion decision)
+            success = True
+        elif not any_hit and finish is None:
+            # Nothing matched and no default branch saved it -> no_transition
             finish = (
                 "failed",
                 "no_transition",
-                f"步骤 {from_step} 终态（{status_detail}）后无命中转移规则",
+                f"步骤 {from_step} 终态后无命中分支（结果路由表全部未命中且无 otherwise 默认分支）",
             )
 
         # Wave numbering (T2 semantics): waves are only created by fan-out
@@ -2175,7 +2241,7 @@ class Engine:
             step_id=from_step,
             matched=matched_index,
             detail_json=json.dumps(
-                {"job_status": job_status, "rules": detail_rules}, ensure_ascii=False
+                {"job_status": job_status, "tables": detail_tables}, ensure_ascii=False
             ),
             next_step_id=targets[0] if targets else None,
             created_at=now_ts(),

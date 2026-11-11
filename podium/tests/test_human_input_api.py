@@ -27,22 +27,21 @@ GATE_TEMPLATE = {
             "type": "human",
             "config": "等待人工确认",
             "outputs": [
-                {"name": "verdict", "format": {"type": "enum", "values": ["通过", "驳回"]}}
+                {
+                    "name": "verdict",
+                    "format": {"type": "enum", "values": ["通过", "驳回"]},
+                    "routing": [{"when": "通过", "to": "done"}, {"when": "otherwise", "to": "end"}],
+                }
             ],
         },
         "done": {"provider": "fake", "config": "收尾"},
     },
-    "transitions": [
-        {"from": "gate", "when": {"output.verdict": "通过"}, "to": "done"},
-        {"from": "done", "when": {"status": "completed"}, "to": None},
-    ],
 }
 
 FREE_TEMPLATE = {
     "name": "free-api",
     "entry": "note",
     "steps": {"note": {"type": "human", "config": "写明诉求"}},
-    "transitions": [{"from": "note", "when": {"status": "completed"}, "to": None}],
 }
 
 DUAL_HUMAN_TEMPLATE = {
@@ -50,16 +49,39 @@ DUAL_HUMAN_TEMPLATE = {
     "entry": "brief",
     "final_response": {"artifact": "out"},
     "steps": {
-        "brief": {"provider": "fake", "config": "任务书", "mode": "parallel"},
+        "brief": {
+            "provider": "fake",
+            "config": "任务书",
+            "mode": "parallel",
+            "routing": [{"when": True, "to": ["ask1", "ask2"]}],
+        },
         "ask1": {
             "type": "human",
             "config": "确认一",
-            "outputs": [{"name": "v1", "format": {"type": "enum", "values": ["通过", "驳回"]}}],
+            "outputs": [
+                {
+                    "name": "v1",
+                    "format": {"type": "enum", "values": ["通过", "驳回"]},
+                    "routing": [
+                        {"when": "通过", "to": "join"},
+                        {"when": "驳回", "to": "join"},
+                    ],
+                }
+            ],
         },
         "ask2": {
             "type": "human",
             "config": "确认二",
-            "outputs": [{"name": "v2", "format": {"type": "enum", "values": ["通过", "驳回"]}}],
+            "outputs": [
+                {
+                    "name": "v2",
+                    "format": {"type": "enum", "values": ["通过", "驳回"]},
+                    "routing": [
+                        {"when": "通过", "to": "join"},
+                        {"when": "驳回", "to": "join"},
+                    ],
+                }
+            ],
         },
         "join": {
             "provider": "fake",
@@ -67,12 +89,6 @@ DUAL_HUMAN_TEMPLATE = {
             "outputs": [{"name": "out", "format": "origin"}],
         },
     },
-    "transitions": [
-        {"from": "brief", "when": {"status": "completed"}, "to": ["ask1", "ask2"]},
-        {"from": "ask1", "when": {"output.v1": "通过"}, "to": "join"},
-        {"from": "ask2", "when": {"output.v2": "通过"}, "to": "join"},
-        {"from": "join", "when": {"status": "completed"}, "to": None},
-    ],
 }
 
 

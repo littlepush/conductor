@@ -44,13 +44,21 @@ DEV_PIPELINE = {
             "provider": "fake",
             "config": "请完成方案设计",
             "outputs": [{"name": "plan", "format": "origin", "update_mode": "overwrite"}],
+            "routing": [{"when": True, "to": "clara_review"}],
         },
         "clara_review": {
             "provider": "fake",
             "extra_inputs": ["plan"],
             "config": "请审阅方案",
             "outputs": [
-                {"name": "verdict", "format": {"type": "enum", "values": ["通过", "需修改"]}}
+                {
+                    "name": "verdict",
+                    "format": {"type": "enum", "values": ["通过", "需修改"]},
+                    "routing": [
+                        {"when": "需修改", "to": "archer"},
+                        {"when": "通过", "to": "saber"},
+                    ],
+                }
             ],
         },
         "saber": {
@@ -59,37 +67,32 @@ DEV_PIPELINE = {
             "outputs": [{"name": "delivery_report", "format": "origin"}],
         },
     },
-    "transitions": [
-        {"from": "archer", "when": {"status": "completed"}, "to": "clara_review"},
-        {
-            "from": "clara_review",
-            "when": {"output.verdict": "需修改"},
-            "to": "archer",
-            "max_loops": 2,
-        },
-        {"from": "clara_review", "when": {"output.verdict": "通过"}, "to": "saber"},
-        {"from": "saber", "when": {"status": "completed"}, "to": None},
-    ],
 }
 
 VERIFY_PIPELINE = {
     "name": "verify-pipeline",
     "entry": "build",
     "steps": {
-        "build": {"provider": "fake", "config": "构建"},
+        "build": {
+            "provider": "fake",
+            "config": "构建",
+            "routing": [{"when": True, "to": "verify"}],
+        },
         "verify": {
             "provider": "fake",
             "config": "最终校验",
             "outputs": [
-                {"name": "verdict", "format": {"type": "enum", "values": ["通过", "不通过"]}}
+                {
+                    "name": "verdict",
+                    "format": {"type": "enum", "values": ["通过", "不通过"]},
+                    "routing": [
+                        {"when": "通过", "to": "end"},
+                        {"when": "不通过", "to": "end"},
+                    ],
+                }
             ],
         },
     },
-    "transitions": [
-        {"from": "build", "when": {"status": "completed"}, "to": "verify"},
-        {"from": "verify", "when": {"output.verdict": "通过"}, "to": None},
-        {"from": "verify", "when": "otherwise", "to": "failed", "message": "最终校验未通过"},
-    ],
 }
 
 
@@ -278,8 +281,9 @@ async def test_dev_pipeline_full_success_with_rework(podium_config, tmp_path) ->
 
 
 @pytest.mark.asyncio
-async def test_verify_failure_terminates_turn(podium_config, tmp_path) -> None:
-    """verify fails -> otherwise hits to=failed -> turn failed(terminated)."""
+async def test_verify_business_termination_completes(podium_config, tmp_path) -> None:
+    """verify 提交「不通过」（业务无法继续，v3 里这是一个 Result 取值）→ 分支路由到 end →
+    turn 以 completed 收尾（业务结局由结果与回复承载，不再有 failed 终止目标，#134 决议 A）。"""
     script_dir = tmp_path / "orch-scripts"
     write_scripts(
         script_dir,
@@ -295,10 +299,8 @@ async def test_verify_failure_terminates_turn(podium_config, tmp_path) -> None:
         session_id = await make_session(pod.store, default_provider="fake")
         turn_id = await publish(pod, session_id, tmp_path, "verify-pipeline")
         detail = await wait_turn_terminal(pod, session_id, turn_id)
-        assert detail["status"] == "failed"
-        assert detail["error_code"] == "terminated"
-        assert detail["error_message"] == "最终校验未通过"
-        assert detail["response"] is None  # the reply is always empty on failure terminals
+        assert detail["status"] == "completed"
+        assert detail["error_code"] is None
 
 
 # ---- Cancel propagation ----
@@ -395,13 +397,10 @@ QUESTION_PIPELINE = {
             "config": "请先确认数据库类型",
             "outputs": [{"name": "plan", "format": "origin"}],
             "on_human_request": "terminate",
+            "routing": [{"when": True, "to": "next"}],
         },
         "next": {"provider": "fake", "config": "继续做事"},
     },
-    "transitions": [
-        {"from": "ask", "when": {"status": "completed"}, "to": "next"},
-        {"from": "next", "when": {"status": "completed"}, "to": None},
-    ],
 }
 
 QUESTION_REQUEST = {
@@ -540,22 +539,27 @@ HUMAN_JUDGE_PIPELINE = {
     "name": "human-judge",
     "entry": "note",
     "steps": {
-        "note": {"type": "human", "config": "请写明诉求"},
+        "note": {
+            "type": "human",
+            "config": "请写明诉求",
+            "routing": [{"when": True, "to": "judge"}],
+        },
         "judge": {
             "provider": "fake",
             "config": "请判断诉求能否自动处理",
             "outputs": [
-                {"name": "verdict", "format": {"type": "enum", "values": ["通过", "需修改"]}}
+                {
+                    "name": "verdict",
+                    "format": {"type": "enum", "values": ["通过", "需修改"]},
+                    "routing": [
+                        {"when": "需修改", "to": "fix"},
+                        {"when": "通过", "to": "end"},
+                    ],
+                }
             ],
         },
         "fix": {"provider": "fake", "config": "请修复"},
     },
-    "transitions": [
-        {"from": "note", "when": {"status": "completed"}, "to": "judge"},
-        {"from": "judge", "when": {"output.verdict": "需修改"}, "to": "fix"},
-        {"from": "judge", "when": {"output.verdict": "通过"}, "to": None},
-        {"from": "fix", "when": {"status": "completed"}, "to": None},
-    ],
 }
 
 
@@ -647,7 +651,6 @@ FMT_PIPELINE = {
             "outputs": [{"name": "doc", "format": {"type": "string", "max_length": 1000}}],
         }
     },
-    "transitions": [{"from": "writer", "when": {"status": "completed"}, "to": None}],
 }
 
 

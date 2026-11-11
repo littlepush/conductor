@@ -45,41 +45,41 @@ COMPETE = {
     "deliverables": ["proposal_a", "proposal_b", "chosen"],
     "final_response": {"artifact": "chosen"},
     "steps": {
-        "brief": {"provider": "fake", "config": "请整理任务书"},
+        "brief": {
+            "provider": "fake",
+            "config": "请整理任务书",
+            "routing": [{"when": True, "to": ["plan_a", "plan_b"]}],
+        },
         "plan_a": {
             "provider": "fake",
             "config": "稳妥方案",
             "outputs": [{"name": "proposal_a", "format": "origin"}],
+            "routing": [{"when": True, "to": "judge"}],
         },
         "plan_b": {
             "provider": "fake",
             "config": "大胆方案",
             "outputs": [{"name": "proposal_b", "format": "origin"}],
+            "routing": [{"when": True, "to": "judge"}],
         },
         "judge": {
             "provider": "fake",
             "extra_inputs": ["proposal_a", "proposal_b"],
             "config": "评审并择优",
             "outputs": [
-                {"name": "verdict", "format": {"type": "enum", "values": ["已选定", "全部不合格"]}},
+                {
+                    "name": "verdict",
+                    "format": {"type": "enum", "values": ["已选定", "全部不合格"]},
+                    "routing": [
+                        {"when": "已选定", "to": "end"},
+                        {"when": "otherwise", "to": "manual_review"},
+                    ],
+                },
                 {"name": "chosen", "format": "origin"},
             ],
         },
         "manual_review": {"provider": "fake", "config": "人工处理汇总"},
     },
-    "transitions": [
-        {"from": "brief", "when": {"status": "completed"}, "to": ["plan_a", "plan_b"]},
-        {"from": "plan_a", "when": {"status": "completed"}, "to": "judge"},
-        {"from": "plan_b", "when": {"status": "completed"}, "to": "judge"},
-        {"from": "judge", "when": {"output.verdict": "已选定"}, "to": None},
-        {"from": "judge", "when": "otherwise", "to": "manual_review"},
-        {
-            "from": "manual_review",
-            "when": {"status": "completed"},
-            "to": "failed",
-            "message": "候选方案全部不合格，转入人工处理",
-        },
-    ],
 }
 
 
@@ -145,23 +145,41 @@ async def test_compete_fanout_e2e(podium_config, tmp_path) -> None:
 
 
 def tag_dispatch_template(always_variant: bool = False) -> dict:
+    """Tag routing (v3): routing lives on a dedicated list entry; the archive variant
+    leads with a when=true continue branch."""
+    tags_routing = [
+        {"when": {"contains": "风险"}, "continue": True, "to": "risk_check"},
+        {"when": {"contains": "合规"}, "continue": True, "to": "compliance_review"},
+        {"when": "otherwise", "to": "summarize"},
+    ]
+    if always_variant:
+        tags_routing = [
+            {"when": True, "continue": True, "to": "archive"},
+            *tags_routing[:-1],
+        ]
     steps = {
         "analyze": {
             "provider": "fake",
             "config": "分析诉求并列出标签",
             "outputs": [
-                {"name": "result", "format": {"type": "object", "fields": ["summary", "tags[]"]}}
+                {
+                    "name": "tags",
+                    "format": {"type": "list", "items": {"type": "string"}},
+                    "routing": tags_routing,
+                }
             ],
         },
         "risk_check": {
             "provider": "fake",
             "config": "风险排查",
             "outputs": [{"name": "risk-out", "format": "origin"}],
+            "routing": [{"when": True, "to": "summarize"}],
         },
         "compliance_review": {
             "provider": "fake",
             "config": "合规审查",
             "outputs": [{"name": "comp-out", "format": "origin"}],
+            "routing": [{"when": True, "to": "summarize"}],
         },
         "summarize": {
             "provider": "fake",
@@ -170,48 +188,18 @@ def tag_dispatch_template(always_variant: bool = False) -> dict:
             "outputs": [{"name": "final", "format": "origin"}],
         },
     }
-    transitions = [
-        {
-            "from": "analyze",
-            "when": {"output.tags": {"contains": "风险"}},
-            "continue": True,
-            "to": "risk_check",
-        },
-        {
-            "from": "analyze",
-            "when": {"output.tags": {"contains": "合规"}},
-            "continue": True,
-            "to": "compliance_review",
-        },
-        {"from": "analyze", "when": "otherwise", "to": "summarize"},
-        {"from": "risk_check", "when": {"status": "completed"}, "to": "summarize"},
-        {"from": "compliance_review", "when": {"status": "completed"}, "to": "summarize"},
-    ]
     if always_variant:
-        steps["archive"] = {"provider": "fake", "config": "归档分析结论"}
-        transitions = [
-            {"from": "analyze", "when": "always", "continue": True, "to": "archive"},
-            {
-                "from": "analyze",
-                "when": {"output.tags": {"contains": "风险"}},
-                "continue": True,
-                "to": "risk_check",
-            },
-            {
-                "from": "analyze",
-                "when": {"output.tags": {"contains": "合规"}},
-                "continue": True,
-                "to": "compliance_review",
-            },
-            {"from": "archive", "when": {"status": "completed"}, "to": "summarize"},
-        ] + transitions[3:]
+        steps["archive"] = {
+            "provider": "fake",
+            "config": "归档分析结论",
+            "routing": [{"when": True, "to": "summarize"}],
+        }
     name = "tag-dispatch" + ("-always" if always_variant else "")
     return {
         "name": name,
         "entry": "analyze",
         "final_response": {"artifact": "final"},
         "steps": steps,
-        "transitions": transitions,
     }
 
 
@@ -223,7 +211,12 @@ def analyze_reply(tags: list[str]) -> list[str]:
 async def run_tag_dispatch(podium_config, tmp_path, *, tags: list[str], always: bool = False):
     template = tag_dispatch_template(always_variant=always)
     script_dir = tmp_path / f"tag-scripts-{len(tags)}-{always}"
-    scripts = {"analyze": [{"texts": analyze_reply(tags), "usage": {"total_tokens": 8}}]}
+    scripts = {
+        "analyze": [{"texts": analyze_reply(tags), "usage": {"total_tokens": 8}}],
+        # The tags entry's formatter submits the tag list explicitly (the json block in
+        # the reply text is an object — the default extraction would not match the list)
+        "analyze__formatter": [{"texts": ["已提交"], "submit": tags}],
+    }
     if always:
         scripts["archive"] = [{"texts": ["已归档"], "usage": {"total_tokens": 2}}]
     if "风险" in tags:
@@ -318,16 +311,19 @@ FOUR_PARTY_FANOUT = {
             "provider": "fake",
             "config": "请依据讨论纪要产出规划方案",
             "outputs": [{"name": "plan", "format": "origin"}],
+            "routing": [{"when": True, "to": ["faker_review", "dalaran_review"]}],
         },
         "faker_review": {
             "provider": "fake",
             "extra_inputs": ["plan"],
             "config": "请从可行性角度审查方案",
+            "routing": [{"when": True, "to": "clara"}],
         },
         "dalaran_review": {
             "provider": "fake",
             "extra_inputs": ["plan"],
             "config": "请从严谨性角度审查方案",
+            "routing": [{"when": True, "to": "clara"}],
         },
         "clara": {
             "provider": "fake",
@@ -336,16 +332,6 @@ FOUR_PARTY_FANOUT = {
             "outputs": [{"name": "verdict_report", "format": "origin"}],
         },
     },
-    "transitions": [
-        {
-            "from": "archer",
-            "when": {"status": "completed"},
-            "to": ["faker_review", "dalaran_review"],
-        },
-        {"from": "faker_review", "when": {"status": "completed"}, "to": "clara"},
-        {"from": "dalaran_review", "when": {"status": "completed"}, "to": "clara"},
-        {"from": "clara", "when": {"status": "completed"}, "to": None},
-    ],
 }
 
 
@@ -396,33 +382,41 @@ COMPETE_PARALLEL = {
     "final_response": {"artifact": "chosen"},
     "steps": {
         # mode=parallel: both branches of brief's fan-out wave are in flight at the same time (real baton processes)
-        "brief": {"provider": "fake", "config": "请整理任务书", "mode": "parallel"},
+        "brief": {
+            "provider": "fake",
+            "config": "请整理任务书",
+            "mode": "parallel",
+            "routing": [{"when": True, "to": ["plan_a", "plan_b"]}],
+        },
         "plan_a": {
             "provider": "fake",
             "config": "稳妥方案",
             "outputs": [{"name": "proposal_a", "format": "origin"}],
+            "routing": [{"when": True, "to": "judge"}],
         },
         "plan_b": {
             "provider": "fake",
             "config": "大胆方案",
             "outputs": [{"name": "proposal_b", "format": "origin"}],
+            "routing": [{"when": True, "to": "judge"}],
         },
         "judge": {
             "provider": "fake",
             "extra_inputs": ["proposal_a", "proposal_b"],
             "config": "评审并择优",
             "outputs": [
-                {"name": "verdict", "format": {"type": "enum", "values": ["已选定", "全部不合格"]}},
+                {
+                    "name": "verdict",
+                    "format": {"type": "enum", "values": ["已选定", "全部不合格"]},
+                    "routing": [
+                        {"when": "已选定", "to": "end"},
+                        {"when": "otherwise", "to": "end"},
+                    ],
+                },
                 {"name": "chosen", "format": "origin"},
             ],
         },
     },
-    "transitions": [
-        {"from": "brief", "when": {"status": "completed"}, "to": ["plan_a", "plan_b"]},
-        {"from": "plan_a", "when": {"status": "completed"}, "to": "judge"},
-        {"from": "plan_b", "when": {"status": "completed"}, "to": "judge"},
-        {"from": "judge", "when": {"output.verdict": "已选定"}, "to": None},
-    ],
 }
 
 

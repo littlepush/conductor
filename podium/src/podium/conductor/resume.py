@@ -122,46 +122,6 @@ async def chain_turn_ids(store, turn_id: str) -> list[str]:
     return result
 
 
-async def rebuild_rule_usage(store, chain: list[str]) -> dict[tuple[str, int], int]:
-    """The loop budgets: rebuilt by accumulating the transition audits of every link on the continuation chain.
-
-    The counting reading is consistent with the runtime: each hit rule that
-    turns to a step counts once. Since the T2 split, one evaluation may have
-    multiple rules hit (continuous evaluation), and the budgets are rebuilt
-    from the per-rule matched marks of the audit detail; for the old-format
-    detail (without the to field), fall back to the current reading of
-    "matched column + a non-empty next_step_id counts once".
-    """
-    usage: dict[tuple[str, int], int] = {}
-    for turn_id in chain:
-        for row in await store.list_job_transitions_by_turn(turn_id):
-            step_id = str(row.get("step_id") or "")
-            matched = row.get("matched")
-            try:
-                detail = json.loads(row.get("detail_json") or "{}")
-            except (json.JSONDecodeError, TypeError):
-                detail = {}
-            counted = False
-            for entry in detail.get("rules") or []:
-                if not isinstance(entry, dict) or not entry.get("matched"):
-                    continue
-                to = entry.get("to")
-                # Only hits that turn to a step consume the budget (to:null / "failed" do not;
-                # a non-empty to in list form also turns to a step and counts once)
-                to_step = (isinstance(to, str) and to != "failed") or (
-                    isinstance(to, list) and bool(to)
-                )
-                if to_step:
-                    key = (step_id, int(entry.get("index", 0)))
-                    usage[key] = usage.get(key, 0) + 1
-                    counted = True
-            if not counted and matched is not None and row.get("next_step_id") is not None:
-                # Old-format detail fallback: the single-hit reading
-                key = (step_id, int(matched))
-                usage[key] = usage.get(key, 0) + 1
-    return usage
-
-
 async def rebuild_iterations(store, chain: list[str]) -> dict[str, int]:
     """The iteration count of each step (accumulated over the job rows of every link on the continuation chain, taking the maximum)."""
     iterations: dict[str, int] = {}
@@ -175,24 +135,24 @@ async def rebuild_iterations(store, chain: list[str]) -> dict[str, int]:
 
 
 def has_outgoing_transition(template: dict, step_id: str) -> bool:
-    """Whether the step still has a follow-up path (at least one declared outgoing transition).
+    """Whether the step still has a follow-up path (at least one branch of its routing tables entering a step).
 
-    `to: null` (successful ending) and `to: "failed"` (failed termination) are
-    both not follow-up paths; the list form and the single-value shorthand of to
-    are uniformly normalized and judged via `rule_step_targets` (target-list
-    rules also produce outgoing edges — a fan-out source step being interrupted
-    is not a terminal state).
+    A to:"end" branch is not a follow-up path (the successful ending is not a
+    step); a fan-out source step being interrupted is not a terminal state
+    (target-list branches also produce outgoing edges).
     """
     steps = template.get("steps") or {}
     # Import inside the function: the templates module references this module's
     # constants back, and a top-level import would form a cycle
-    from podium.conductor.templates import rule_step_targets
+    from podium.conductor.templates import branch_step_targets, step_routing_tables
 
-    for rule in template.get("transitions") or []:
-        if not isinstance(rule, dict) or rule.get("from") != step_id:
-            continue
-        if any(target in steps for target in rule_step_targets(rule)):
-            return True
+    step = steps.get(step_id)
+    if not isinstance(step, dict):
+        return False
+    for table in step_routing_tables(step_id, step):
+        for branch in table["branches"]:
+            if any(target in steps for target in branch_step_targets(branch)):
+                return True
     return False
 
 

@@ -39,6 +39,24 @@ class FormatAwareRunner(ScriptedRunner):
             ctx.format_retry_count += 1
 
 
+class FlipSubmitRunner(FormatAwareRunner):
+    """After the first review__formatter round, flip the submit value (需修改 → 通过):
+
+    the first round loops review back to itself, the second round exits to manual
+    (v3 has no per-rule budget, so the loop exit is driven by the submitted values)."""
+
+    def __init__(self, real, outputs):
+        super().__init__(real, outputs)
+        self._flipped = False
+
+    async def run_job(self, ctx, *, retry_decider=None):
+        outcome = await super().run_job(ctx, retry_decider=retry_decider)
+        if ctx.conversation == "review__formatter" and not self._flipped:
+            self._flipped = True
+            self.outputs["review__formatter"]["submit"] = "通过"
+        return outcome
+
+
 async def http_json(method: str, url: str, **kwargs) -> tuple[int, dict]:
     async with aiohttp.ClientSession() as session, session.request(method, url, **kwargs) as resp:
         body = await resp.json()
@@ -198,13 +216,9 @@ async def test_steps_total_follows_snapshot_after_template_revise(podium_config,
             **TEMPLATE,
             "steps": {
                 **TEMPLATE["steps"],
+                "b": {**TEMPLATE["steps"]["b"], "routing": [{"when": True, "to": "c"}]},
                 "c": {"provider": "fake", "config": "做 C"},
             },
-            "transitions": [
-                {"from": "a", "when": {"status": "completed"}, "to": "b"},
-                {"from": "b", "when": {"status": "completed"}, "to": "c"},
-                {"from": "c", "when": {"status": "completed"}, "to": None},
-            ],
         }
         status, _ = await http_json(
             "PUT", f"{pod.base_url}/api/templates/demo-pipeline", json=revised
@@ -245,17 +259,19 @@ LOOP_TEMPLATE = {
             "provider": "fake",
             "config": "审查",
             "outputs": [
-                {"name": "verdict", "format": {"type": "enum", "values": ["通过", "需修改"]}},
+                {
+                    "name": "verdict",
+                    "format": {"type": "enum", "values": ["通过", "需修改"]},
+                    "routing": [
+                        {"when": "需修改", "to": "review"},
+                        {"when": "otherwise", "to": "manual"},
+                    ],
+                },
                 {"name": "report", "format": "origin"},
             ],
         },
         "manual": {"provider": "fake", "config": "人工汇报"},
     },
-    "transitions": [
-        {"from": "review", "when": {"output.verdict": "需修改"}, "to": "review", "max_loops": 1},
-        {"from": "review", "when": "otherwise", "to": "manual"},
-        {"from": "manual", "when": {"status": "completed"}, "to": None},
-    ],
 }
 
 
@@ -267,7 +283,7 @@ async def test_step_progress_n_dedup_step_jobs(podium_config, tmp_path) -> None:
     """
     async with running_podium(podium_config) as pod:
         await create_template(pod, LOOP_TEMPLATE)
-        scripted = FormatAwareRunner(
+        scripted = FlipSubmitRunner(
             pod.turn_manager._runner,  # noqa: SLF001 - test wiring
             {
                 "review": "初稿",

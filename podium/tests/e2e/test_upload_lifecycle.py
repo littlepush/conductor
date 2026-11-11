@@ -37,7 +37,6 @@ ORCH_UPLOAD = {
     "name": "orch-upload",
     "entry": "a",
     "steps": {"a": {"provider": "fake", "config": "做 A"}},
-    "transitions": [{"from": "a", "when": {"status": "completed"}, "to": None}],
 }
 
 

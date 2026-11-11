@@ -77,26 +77,21 @@ PAUSE_PIPELINE = {
             "provider": "fake",
             "config": "先问再答",
             "on_human_request": "pause",
+            "routing": [{"when": True, "to": "next"}],
         },
         "next": {"provider": "fake", "config": "继续做事"},
     },
-    "transitions": [
-        {"from": "ask", "when": {"status": "completed"}, "to": "next"},
-        {"from": "next", "when": {"status": "completed"}, "to": None},
-    ],
 }
 
-# The template for the step-level timeout: the ask step is cancelled at its 2-second deadline, and the transition routes per status=cancelled
+# The template for the step-level timeout: the ask step is cancelled at its 2-second
+# deadline (v3: a job-level failure closes the turn mechanically — the declared
+# routing must not rescue it; next stays unexecuted)
 STEP_TIMEOUT_TEMPLATE = {
     **PAUSE_PIPELINE,
     "steps": {
         **PAUSE_PIPELINE["steps"],
         "ask": {**PAUSE_PIPELINE["steps"]["ask"], "timeout_seconds": 2},
     },
-    "transitions": [
-        {"from": "ask", "when": {"status": "cancelled"}, "to": "next"},
-        {"from": "next", "when": {"status": "completed"}, "to": None},
-    ],
 }
 
 
@@ -605,8 +600,8 @@ async def test_pause_wait_turn_timeout(podium_config, tmp_path) -> None:
 
 @pytest.mark.asyncio
 async def test_pause_wait_step_timeout(podium_config, tmp_path) -> None:
-    """A step-level timeout during the wait: the process is terminated at the deadline, the job ends as cancelled
-    (the transition routes per the status), and the turn does not hang."""
+    """A step-level timeout during the wait: the process is terminated at the deadline, the job ends
+    cancelled and the turn closes failed mechanically (v3: no status routing), without hanging."""
     script_dir = tmp_path / "orch-scripts"
     write_scripts(
         script_dir,
@@ -628,10 +623,11 @@ async def test_pause_wait_step_timeout(podium_config, tmp_path) -> None:
         turn_id = await publish(pod, session_id, tmp_path, "pause-pipeline")
         await wait_job_status(pod, session_id, turn_id, "waiting_human")
         detail = await wait_turn_terminal(pod, session_id, turn_id, timeout=20)
-        # Step timeout: the job ends as cancelled, and the transition routes to the next step per the status
-        assert detail["status"] == "completed"
+        # Step timeout: the job ends cancelled, the turn closes failed mechanically (next stays unexecuted)
+        assert detail["status"] == "failed"
+        assert detail["error_code"] == "step_cancelled"
         jobs = await get_jobs(pod, session_id, turn_id)
-        assert [j["step_id"] for j in jobs] == ["ask", "next"]
+        assert [j["step_id"] for j in jobs] == ["ask"]
         assert jobs[0]["status"] == "cancelled"
         # The waiting info is cleared when the job ends
         assert jobs[0]["wait_kind"] is None
@@ -647,9 +643,8 @@ async def test_pause_wait_step_timeout_with_slow_event_handling(
 
     What this guards is "the exit-code reconciliation must wait for baton's event stream to drain": baton reports
     turn_finished(cancelled) before exiting, and at the moment the process exit is observed, this event may still
-    be queued for processing on the server. Without the wait-for-drain step, stop_reason would be read as empty,
-    the exit code 0 would be judged incomplete, the transition keyed on cancelled would not hit, and the turn
-    would be recorded as failed(no_transition).
+    be queued for processing on the server. Without the wait-for-drain step, stop_reason would be read as empty
+    and the exit code 0 would be judged incomplete (the job would not land cancelled but error).
 
     The slowing trick is injecting a controllable delay when the server processes the turn_finished event — the real
     race window is only a dozen milliseconds and cannot be caught without amplification.
@@ -687,10 +682,10 @@ async def test_pause_wait_step_timeout_with_slow_event_handling(
         turn_id = await publish(pod, session_id, tmp_path, "pause-pipeline")
         await wait_job_status(pod, session_id, turn_id, "waiting_human")
         detail = await wait_turn_terminal(pod, session_id, turn_id, timeout=20)
-        # The slowed event handling does not affect the reconciliation result: the job is still cancelled, and the transition still hits
-        assert detail["status"] == "completed"
+        # The slowed event handling does not affect the reconciliation result: the job still lands cancelled
+        assert detail["status"] == "failed"
         jobs = await get_jobs(pod, session_id, turn_id)
-        assert [j["step_id"] for j in jobs] == ["ask", "next"]
+        assert [j["step_id"] for j in jobs] == ["ask"]
         assert jobs[0]["status"] == "cancelled"
 
 

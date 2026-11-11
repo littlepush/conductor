@@ -137,13 +137,13 @@ async def test_each_transition_hit_writes_one_activation(store) -> None:
             "name": "t",
             "entry": "a",
             "steps": {
-                "a": {"provider": "fake", "config": "做 A"},
-                "b": {"provider": "fake", "config": "做 B"},
+                "a": {"provider": "fake", "config": "做 A", "routing": [{"when": True, "to": "b"}]},
+                "b": {
+                    "provider": "fake",
+                    "config": "做 B",
+                    "routing": [{"when": True, "to": "end"}],
+                },
             },
-            "transitions": [
-                {"from": "a", "when": {"status": "completed"}, "to": "b"},
-                {"from": "b", "when": {"status": "completed"}, "to": None},
-            ],
         },
     )
     activations = await store.list_job_activations_by_turn(turn_id)
@@ -163,24 +163,35 @@ async def test_each_transition_hit_writes_one_activation(store) -> None:
 @pytest.mark.asyncio
 async def test_activation_states_and_ordering_across_rework(store) -> None:
     """Rework loop: each round's hit writes one row, seq increases monotonically, and every state is entered."""
-    turn_id = await run_engine(
-        store,
-        {
+    turn_id = new_turn_id()
+    await make_turn(store, turn_id)
+    runner = FakeRunner(store)
+    # a completes twice; b round 1 replies 再来 (back to a), round 2 replies 完成 (otherwise ends)
+    runner.script("step", "a", (["A1"], "completed"), (["A2"], "completed"))
+    runner.script("step", "b", (["再来"], "completed"), (["完成", ""], "completed"))
+    engine = Engine(store=store, bus=Bus(), runner=runner, manager=None)
+    await engine.run_turn(
+        turn_id=turn_id,
+        session_id="cs_act",
+        template={
             "name": "t",
             "entry": "a",
             "steps": {
-                "a": {"provider": "fake", "config": "做 A"},
-                "b": {"provider": "fake", "config": "做 B"},
+                "a": {"provider": "fake", "config": "做 A", "routing": [{"when": True, "to": "b"}]},
+                "b": {
+                    "provider": "fake",
+                    "config": "做 B",
+                    "routing": [
+                        {"when": "再来", "to": "a"},
+                        {"when": "otherwise", "to": "end"},
+                    ],
+                },
             },
-            "transitions": [
-                {"from": "a", "when": {"status": "completed"}, "to": "b"},
-                {"from": "b", "when": {"status": "completed"}, "to": "a", "max_loops": 1},
-                {"from": "b", "when": "otherwise", "to": None},
-            ],
         },
+        workdir="/tmp/x",
+        prompt_blocks=[{"type": "text", "text": "用户输入"}],
+        default_provider="fake",
     )
-    # script: a completes -> b completes in round 1 (hits the max_loops=1 rule back to a) -> a completes ->
-    # b round 2 (budget exhausted, skipped; otherwise finishes)
     activations = await store.list_job_activations_by_turn(turn_id)
     assert [act["target_step_id"] for act in activations] == ["b", "a", "b"]
     assert [act["seq"] for act in activations] == [1, 2, 3]

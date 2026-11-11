@@ -1,20 +1,17 @@
-"""Condition operator evaluation matrix (T2 fan-out, design doc §8.3 verification item 3).
+"""Branch condition evaluation matrix (protocol v3, #134 §4.2).
 
-Coverage: bare values are equivalent to explicit match; in (hit / miss / empty
-operand lists are rejected by static validation, and the evaluation side treats
-them as not-contained); contains (the list contains the value / does not / an
-empty list); contains_any (intersection exists / does not); in on status;
-always is handled by the engine at the rule level (it never enters this
-function); multiple keys are ANDed; numeric / boolean extracted values are
-compared in their text form (the new definition); scalar equality regresses
-verbatim against current behavior (string equal / not equal).
+Coverage: true / the otherwise marker / bare values equivalent to explicit
+match; in (hit / miss); contains (the list contains the value / does not /
+an empty list); contains_any (intersection exists / does not); list operators
+against a non-list value never match; numeric / boolean / null values are
+compared in their text form.
 """
 
 from __future__ import annotations
 
-from podium.conductor.contracts import condition_matches, value_text
+from podium.conductor.contracts import branch_matches, value_text
 
-# ---- Text forms (new definition) ----
+# ---- Text forms ----
 
 
 def test_value_text_forms() -> None:
@@ -27,87 +24,65 @@ def test_value_text_forms() -> None:
     assert value_text(None) == "null"
 
 
+def test_true_and_otherwise_markers() -> None:
+    """when=true hits unconditionally; the otherwise marker answers False here (the engine
+    decides it as the table's default branch — last, no prior hit)."""
+    assert branch_matches("任何值", True)
+    assert branch_matches(None, True)
+    assert branch_matches("任何值", "otherwise") is False
+
+
 def test_bare_and_match_equivalent() -> None:
-    """A bare-value condition is equivalent to an explicit match (scalar equality)."""
-    extracted = {"verdict": "通过"}
-    when_bare = {"output.verdict": "通过"}
-    when_match = {"output.verdict": {"match": "通过"}}
-    assert condition_matches(extracted, when_bare, job_status="completed")
-    assert condition_matches(extracted, when_match, job_status="completed")
-    # Miss
-    assert not condition_matches({"verdict": "驳回"}, when_bare, job_status="completed")
+    """A bare literal is equivalent to an explicit match (scalar equality)."""
+    assert branch_matches("通过", "通过")
+    assert branch_matches("通过", {"match": "通过"})
+    assert not branch_matches("驳回", "通过")
 
 
-def test_scalar_equality_legacy_regression() -> None:
-    """Scalar equality regresses verbatim against current semantics: equal strings hit, unequal miss, missing misses."""
-    when = {"output.verdict": "通过"}
-    assert condition_matches({"verdict": "通过"}, when, job_status="completed")
-    assert not condition_matches({"verdict": "需修改"}, when, job_status="completed")
-    assert not condition_matches(None, when, job_status="completed")
-    assert not condition_matches({}, when, job_status="completed")
+def test_missing_value_misses() -> None:
+    """A missing result value (None) only matches true / an explicit "null" literal."""
+    assert not branch_matches(None, "通过")
+    assert branch_matches(None, "null")
+    assert branch_matches(None, {"in": ["null", "通过"]})
 
 
 def test_number_boolean_text_comparison() -> None:
-    """Numeric / boolean extracted values are compared in their text form (the new definition; the current JSON text comparison is a dead path)."""
-    assert condition_matches({"score": 3}, {"output.score": "3"}, job_status="completed")
-    assert condition_matches({"ok": True}, {"output.ok": "true"}, job_status="completed")
-    assert condition_matches(
-        {"ok": False}, {"output.ok": {"match": "false"}}, job_status="completed"
-    )
-    assert not condition_matches({"score": 30}, {"output.score": "3"}, job_status="completed")
-
-
-def test_null_value_text_comparison() -> None:
-    """A null field value is compared in its JSON spelling: it hits "null" and misses other strings
-    (the old implementation's value_text(None) = "None" could produce false hits)."""
-    assert condition_matches({"score": None}, {"output.score": "null"}, job_status="completed")
-    assert not condition_matches({"score": None}, {"output.score": "None"}, job_status="completed")
-    assert not condition_matches({"score": None}, {"output.score": "通过"}, job_status="completed")
-    assert condition_matches(
-        {"score": None}, {"output.score": {"in": ["null", "通过"]}}, job_status="completed"
-    )
+    """Numeric / boolean values are compared in their text form."""
+    assert branch_matches(3, "3")
+    assert branch_matches(True, "true")
+    assert branch_matches(False, {"match": "false"})
+    assert not branch_matches(30, "3")
 
 
 def test_in_operator() -> None:
-    """in: the scalar value belongs to one of the text list entries (hit / miss)."""
-    when = {"output.verdict": {"in": ["通过", "需人工确认"]}}
-    assert condition_matches({"verdict": "通过"}, when, job_status="completed")
-    assert condition_matches({"verdict": "需人工确认"}, when, job_status="completed")
-    assert not condition_matches({"verdict": "驳回"}, when, job_status="completed")
-    # in on status
-    when_status = {"status": {"in": ["failed", "error"]}}
-    assert condition_matches(None, when_status, job_status="failed")
-    assert not condition_matches(None, when_status, job_status="completed")
+    """in: the value belongs to one of the text list entries (hit / miss)."""
+    when = {"in": ["通过", "需人工确认"]}
+    assert branch_matches("通过", when)
+    assert branch_matches("需人工确认", when)
+    assert not branch_matches("驳回", when)
 
 
 def test_contains_operator() -> None:
-    """contains: the list field contains the value (element-wise exact equality); an empty list contains nothing."""
-    when = {"output.tags": {"contains": "风险"}}
-    assert condition_matches({"tags": ["风险", "合规"]}, when, job_status="completed")
-    assert not condition_matches({"tags": ["合规"]}, when, job_status="completed")
-    assert not condition_matches({"tags": []}, when, job_status="completed")
-    # Missing extraction (no such field) -> miss
-    assert not condition_matches({}, when, job_status="completed")
+    """contains: the list value contains the element (element-wise exact equality); an empty list contains nothing."""
+    when = {"contains": "风险"}
+    assert branch_matches(["风险", "合规"], when)
+    assert not branch_matches(["合规"], when)
+    assert not branch_matches([], when)
+    # A non-list value never matches a list operator
+    assert not branch_matches("风险", when)
+    assert not branch_matches(None, when)
 
 
 def test_contains_any_operator() -> None:
-    """contains_any: a list and a list with an intersection hits."""
-    when = {"output.tags": {"contains_any": ["风险", "安全"]}}
-    assert condition_matches({"tags": ["合规", "安全"]}, when, job_status="completed")
-    assert condition_matches({"tags": ["风险"]}, when, job_status="completed")
-    assert not condition_matches({"tags": ["合规"]}, when, job_status="completed")
-    assert not condition_matches({"tags": []}, when, job_status="completed")
+    """contains_any: a list and the operand list with an intersection hits."""
+    when = {"contains_any": ["风险", "安全"]}
+    assert branch_matches(["合规", "安全"], when)
+    assert branch_matches(["风险"], when)
+    assert not branch_matches(["合规"], when)
+    assert not branch_matches([], when)
 
 
-def test_multi_keys_are_and() -> None:
-    """Multiple keys are still ANDed (current behavior)."""
-    when = {"status": "completed", "output.verdict": "通过"}
-    assert condition_matches({"verdict": "通过"}, when, job_status="completed")
-    assert not condition_matches({"verdict": "通过"}, when, job_status="failed")
-    assert not condition_matches({"verdict": "驳回"}, when, job_status="completed")
-
-
-def test_empty_list_falls_through_operators() -> None:
-    """An empty list -> no list operator hits (falling to otherwise / no_transition is handled by the engine)."""
-    when = {"output.tags": {"contains_any": ["风险"]}}
-    assert not condition_matches({"tags": []}, when, job_status="completed")
+def test_list_element_text_forms() -> None:
+    """List elements compare in their text forms too."""
+    assert branch_matches([3, "风险"], {"contains": "3"})
+    assert branch_matches([True], {"contains_any": ["true"]})

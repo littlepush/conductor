@@ -36,7 +36,6 @@ TEMPLATE_ONE = {
     "entry": "a",
     "deliverables": [],
     "steps": {"a": {"provider": "fake"}},
-    "transitions": [{"from": "a", "when": {"status": "completed"}, "to": None}],
 }
 
 

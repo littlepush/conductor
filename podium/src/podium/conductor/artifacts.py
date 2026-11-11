@@ -149,21 +149,28 @@ async def read_artifact_for_prompt(
 ) -> str | None:
     """The prompt-assembly read of an artifact along the continuation chain, honoring the consume declaration on the row.
 
-    Cohort-scoped consumption (the design's D5, corrected reading): a
-    consume=once value is visible to the cohort of the first read — the
+    Cohort-scoped consumption (D5; the cohort identity carries the turn since
+    #135 — activation ids restart from 0 every turn, a bare id would collide
+    across the chain and resurrect a consumed value for an unrelated reader):
+    a consume=once value is visible to the cohort of the first read — the
     reading activation plus every activation alive at that moment (pending /
     running; the parallel-wave siblings and the format-repair rerun of the
-    reading job, which reuses the same activation). A reader whose activation
-    was created later (the next serial iteration, a loop re-entry) sees the
-    value as absent. A reader without an activation id (an entry /
-    continuation start item) only gets an unconsumed value. The first read
-    writes the cohort mark on the row's own turn; consume=always rows are
-    returned untouched (no mark).
+    reading job, which reuses the same activation), recorded as
+    "<turn>#<activation>" strings. A reader whose activation was created later
+    (the next serial iteration, a loop re-entry) sees the value as absent. A
+    reader without an activation id (an entry / continuation start item) only
+    gets an unconsumed value. Legacy marks (bare ints from before #135) match
+    only within their own writing turn. The first read writes the cohort mark
+    on the row's own turn; consume=always rows are returned untouched (no mark).
 
     Returns None when the key has no row on the chain or its value was
     consumed by an earlier cohort — the caller omits the section (the
     omit-if-missing rule).
     """
+
+    def _reader_key(aid: int) -> str:
+        return f"{chain_turn_ids[0]}#{aid}"
+
     for turn_id in chain_turn_ids:
         row = await store.get_artifact(turn_id, name)
         if row is None:
@@ -172,9 +179,9 @@ async def read_artifact_for_prompt(
             return row["content"]
         cohort_raw = row.get("consumed_cohort")
         if cohort_raw is None:
-            cohort = {aid for aid in (live_activation_ids or ()) if aid is not None}
+            cohort = {_reader_key(aid) for aid in (live_activation_ids or ()) if aid is not None}
             if reader_activation_id is not None:
-                cohort.add(reader_activation_id)
+                cohort.add(_reader_key(reader_activation_id))
             await store.mark_artifact_consumed(
                 turn_id, name, cohort=sorted(cohort), consumed_at=now_ts()
             )
@@ -183,7 +190,14 @@ async def read_artifact_for_prompt(
             cohort = set(json.loads(cohort_raw))
         except (json.JSONDecodeError, TypeError):
             cohort = set()
-        if reader_activation_id is not None and reader_activation_id in cohort:
+        if reader_activation_id is None:
+            return None
+        if _reader_key(reader_activation_id) in cohort:
+            return row["content"]
+        # Legacy bare-id marks (pre-#135 rows): match only within their own writing turn
+        if turn_id == chain_turn_ids[0] and reader_activation_id in {
+            entry for entry in cohort if isinstance(entry, int)
+        }:
             return row["content"]
         return None
     return None

@@ -262,6 +262,11 @@ async def _lifecycle(app: web.Application) -> None:
     # Startup recovery (D14) must finish before listening starts (runner.setup
     # runs before site.start) so no new attach / request can arrive mid-recovery.
     await turn_manager.recover_on_startup()
+    # Protocol v3 one-shot migration (#134): bodies still carrying the removed
+    # top-level transitions are migrated to the Result-centric form before any
+    # request can read them; every drop (status rules / max_loops / to:"failed"
+    # / message) is logged for the author
+    await _migrate_templates_v3(store)
     # W11 staging cleanup: run once at startup, then on a daily timer (cancelled and awaited below on shutdown)
     upload_store = UploadStore(config.home / "uploads")
     cleanup_task = asyncio.create_task(_staging_cleanup_loop(upload_store))
@@ -333,6 +338,40 @@ def create_app(
     # error shape (no falling back to aiohttp's default plain-text 404)
     app.router.add_route("*", "/{tail:.*}", _fallback_not_found)
     return app
+
+
+async def _migrate_templates_v3(store: Store) -> None:
+    """The one-shot v2→v3 migration of stored template bodies (#134).
+
+    A body still carrying the removed top-level `transitions` is migrated by
+    conductor.templates.migrate_template_body and written back; every dropped
+    piece (status conditions / max_loops / to:"failed" / message) is logged so
+    the author knows what to review. Idempotent: v3 bodies pass through
+    untouched (migrate returns the body itself).
+    """
+    import json as _json
+
+    from podium.conductor.templates import migrate_template_body
+    from podium.ids import now_ts
+
+    rows, _total = await store.list_templates(limit=1000, offset=0)
+    for row in rows:
+        try:
+            body = _json.loads(row["body_json"])
+        except (ValueError, TypeError):
+            _logger.warning("template %s: body is not JSON, migration skipped", row["name"])
+            continue
+        migrated, notes = migrate_template_body(body)
+        if migrated is body:
+            continue
+        await store.update_template(
+            name=row["name"],
+            body_json=_json.dumps(migrated, ensure_ascii=False),
+            updated_at=now_ts(),
+        )
+        _logger.info("template %s: migrated to protocol v3 (Result routing)", row["name"])
+        for note in notes:
+            _logger.warning("template %s migration note: %s", row["name"], note)
 
 
 async def _staging_cleanup_loop(store: UploadStore) -> None:
