@@ -379,6 +379,7 @@ class ServerWsConnection {
         return;
       case "sessions_changed":
       case "opened_sessions_changed":
+      case "custom_skins_changed":
         // 服务器作用域通知帧：不走会话路由，直接推给接线层（app/serverEventSync.ts）
         this.serverScope?.onEvent(frame);
         return;

@@ -40,7 +40,7 @@ musical/
 │       │   ├── fonts.css         # @fontsource 字体引入（本地内置，离线可用）
 │       │   └── base.css          # 全局基础样式（重置、文字规范类、滚动条拇指、fixture 禁过渡）
 │       ├── stores/
-│       │   ├── ui.ts             # zustand：皮肤 / 密度（conductor.skin / conductor.density）
+│       │   ├── ui.ts             # zustand：皮肤选择 + 右栏折叠（conductor.skin；密度已移除，Issue #123）
 │       │   ├── servers.ts        # zustand：服务器清单 + 当前服务器 + 删除回退（§3.3-①）
 │       │   ├── openSession.ts    # zustand：S1 弹窗开关与页签（U4；入口暂为 AppShell 顶栏 NEW SESSION，U5 移交侧栏）
 │       │   ├── unreadSessions.ts # zustand：会话未读差分（内存态；侧栏蓝点，2026-11-06）
@@ -118,7 +118,7 @@ musical/
 | `#/settings/about` | 设置 - 关于（S3.6：真实 health 的 version / protocol） |
 | `#/_dev/controls`、`#/_dev/component/<名>`、`#/_dev/page/s3-6` | 开发专用：控件预览、组件截图、定标静态壳（**仅 DEV 构建注册**，不进生产产物） |
 
-皮肤切换写浏览器本地存储（键 `conductor.skin`），存 `terminal` / `phantom` / `paper`；密度写 `conductor.density`，存 `standard` / `compact`；都通过 `<html data-skin="..." data-density="...">` 属性即时生效，服务端不参与。
+皮肤切换写浏览器本地存储（键 `conductor.skin`），值 = 八套内置皮肤名之一（`terminal` / `phantom` / `paper` / `ember` / `orchid` / `glacier` / `dusk` / `slate`，2026-11-11 从三套扩展，后五套参考 VSCode 生态经典配色，色表见 designs/web/design-tokens.md §一.1）或自定义皮肤 id（`skin_` 前缀）；通过 `<html data-skin="...">` 属性即时生效。自定义皮肤本体跟服务端走（api.md §4.8 `/api/custom-skins`，存每台 podium 的 `custom_skins` 表，任何浏览器连同一台服务器看到同一份皮肤库）：外观页「New custom skin」进编辑器（复制基板 + 16 色全量编辑，`/settings/appearance/custom/:skinId`），「Import skin file」支持 `.skin.json` 文件导入（导出在编辑器 footer，格式见方案 §4.5：`type: "conductor-skin"` + 16 键颜色）；选中的自定义皮肤被删或换服务器后自动回退 terminal（绝不出现半套配色）。密度设置已于 2026-11-11 整体移除（musical Issue #123：行高 / 控件内边距 / 正文字号为固定取值，历史遗留的 `conductor.density` 键不再读取）。
 
 ## 数据层（U2 定稿）
 
@@ -130,9 +130,8 @@ REST / WS 客户端、本地存储与状态分界的实施约定，代码在 `sr
 
 | 键 | 内容 |
 | --- | --- |
-| `conductor.skin` | `"terminal" \| "phantom" \| "paper"`（stores/ui.ts） |
-| `conductor.skin.custom` | 预留（本期不写入） |
-| `conductor.density` | `"standard" \| "compact"`（stores/ui.ts） |
+| `conductor.skin` | 内置皮肤名（八套之一）或自定义皮肤 id（`skin_` 前缀，stores/ui.ts） |
+| `conductor.skin.custom` | 选中自定义皮肤的本地缓存：`{"version": 1, "item": CustomSkin}`（皮肤本体在服务端，本键只缓存当前选中这条——启动时同步注入消除首屏闪烁，清单拉取后以服务端为准核对，stores/ui.ts） |
 | `conductor.servers` | 服务器清单： `{id, name, baseUrl, auth: {type: "none"\|"token"\|"basic", ...}, createdAt}`（S3.1 管理，U4 实施） |
 | `conductor.activeServer` | 当前服务器 id（JSON 字符串） |
 | `conductor.recentWorkdirs` | `{serverId, workdir, usedAt}[]`，上限 20 条，最新在前 |

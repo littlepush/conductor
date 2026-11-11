@@ -9,6 +9,8 @@
 //   + 同样失效重拉；
 // - opened_sessions_changed → 按服务器刷新清单镜像（refreshOpenedSessionsFor，
 //   只重建该服务器的条目）；registered 的条目还需要会话元数据，一并失效列表；
+// - custom_skins_changed → 按服务器重拉自定义皮肤清单（refreshCustomSkinsFor，
+//   api.md §4.8；运行时注入与选中核对在 stores/customSkins 联动）；
 // - 断线恢复（onReconnected）→ 一次失效 + 清单刷新补齐断线期间的遗漏
 //   （通知帧不补发，重拉幂等，api.md §7）。
 //
@@ -19,6 +21,7 @@
 import { queryClient, queryKeys } from "../lib/query";
 import { subscribeServerEvents } from "../lib/ws/client";
 import type { ServerListFrame } from "../lib/ws/frames";
+import { refreshCustomSkinsFor } from "../stores/customSkins";
 import { refreshOpenedSessionsFor, useOpenedSessionsStore } from "../stores/openedSessions";
 import { useServersStore } from "../stores/servers";
 import type { ServerEntry } from "../lib/api/types";
@@ -63,6 +66,12 @@ export function installServerEventSync(): () => void {
       invalidateSessionsSoon(serverId);
       return;
     }
+    if (frame.frame === "custom_skins_changed") {
+      // custom_skins_changed：按服务器重拉自定义皮肤清单（api.md §4.8；
+      // 选中核对与运行时变量注入在 stores/customSkins 里联动）
+      void refreshCustomSkinsFor(serverId);
+      return;
+    }
     // opened_sessions_changed：登记 / 移除都按服务器刷新清单镜像；
     // registered 的条目侧栏渲染还需要会话元数据（元数据来自 sessions 查询）
     void refreshOpenedSessionsFor(serverId);
@@ -81,11 +90,12 @@ export function installServerEventSync(): () => void {
       subscribeServerEvents(
         server,
         (frame) => handleEvent(serverId, frame),
-        () => {
-          // 断线恢复（首连不触发）：一次失效补齐断线期间错过的全部变化
-          invalidateSessionsSoon(serverId);
-          void refreshOpenedSessionsFor(serverId);
-        },
+      () => {
+        // 断线恢复（首连不触发）：一次失效补齐断线期间错过的全部变化
+        invalidateSessionsSoon(serverId);
+        void refreshOpenedSessionsFor(serverId);
+        void refreshCustomSkinsFor(serverId);
+      },
       ),
     );
   };

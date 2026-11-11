@@ -1,5 +1,6 @@
 // 浏览器本地存储键位（方案 §3.3-③，全部 conductor. 前缀）。
-// conductor.skin / conductor.density 两个键在 stores/ui.ts 里已定义并使用，
+// conductor.skin 键在 stores/ui.ts 里已定义并使用（conductor.density 已随
+// 密度设置移除废弃，2026-11-11，musical Issue #123），
 // 这里集中声明其余键位，避免散落各处写错名字。
 
 /** 服务器清单：{"version": 1, "items": ServerEntry[]} */
@@ -11,7 +12,9 @@ export const ACTIVE_SERVER_KEY = "conductor.activeServer";
 /** 最近使用 workdir：{"version": 1, "items": RecentWorkdir[]}，上限 20 条 */
 export const RECENT_WORKDIRS_KEY = "conductor.recentWorkdirs";
 
-/** 自定义皮肤（预留键位，本期不写入；避免后续上线时与旧数据冲突） */
+/** 选中自定义皮肤的本地缓存：{"version": 1, "item": CustomSkin}（自定义皮肤本体
+ * 跟服务端走，api.md §4.8；本键只缓存「当前选中」这一条，启动时同步注入消除
+ * 首屏闪烁，清单拉取后以服务端为准核对。读写见 stores/ui.ts）。 */
 export const SKIN_CUSTOM_KEY = "conductor.skin.custom";
 
 /**

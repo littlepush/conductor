@@ -251,7 +251,7 @@ describe("inputMaxHeight", () => {
     expect(inputMaxHeight(19.5, 12)).toBe(109.5);
   });
 
-  it("密度切换（line-height 变化）上限跟着变", () => {
+  it("line-height 变化时上限跟着变（行高参数化；密度档已移除）", () => {
     expect(inputMaxHeight(18.75, 12)).toBe(105.75);
   });
 });
@@ -262,7 +262,7 @@ describe("inputMinHeight", () => {
     expect(inputMinHeight(19.5, 12)).toBe(70.5);
   });
 
-  it("密度切换（line-height 变化）默认高度跟着变", () => {
+  it("line-height 变化时默认高度跟着变（行高参数化；密度档已移除）", () => {
     expect(inputMinHeight(18.75, 12)).toBe(68.25);
   });
 });

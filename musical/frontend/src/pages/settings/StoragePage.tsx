@@ -35,7 +35,6 @@ export function StoragePage() {
 
 function StorageBody({ servers }: { servers: ReturnType<typeof useServersStore.getState>["servers"] }) {
   const skin = useUiStore((s) => s.skin);
-  const density = useUiStore((s) => s.density);
   const resetAppearance = useUiStore((s) => s.resetAppearance);
 
   // 本地分区清理后的计数刷新（recentWorkdirs 不走 store）
@@ -51,7 +50,7 @@ function StorageBody({ servers }: { servers: ReturnType<typeof useServersStore.g
     refreshLocalCounts();
   };
 
-  /** 清全部本地数据：所有 conductor.* 键，然后重建默认项（LOCAL + terminal/standard）。 */
+  /** 清全部本地数据：所有 conductor.* 键，然后重建默认项（LOCAL + terminal 皮肤）。 */
   const clearAllLocalData = () => {
     for (const key of Object.keys(localStorage)) {
       if (key.startsWith("conductor.")) {
@@ -80,7 +79,7 @@ function StorageBody({ servers }: { servers: ReturnType<typeof useServersStore.g
         />
         <LocalRow
           name="Appearance prefs"
-          desc={`skin=${skin} · density=${density}`}
+          desc={`skin=${skin}`}
           clearClass={styles.localClear}
           onClear={resetAppearance}
         />

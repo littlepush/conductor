@@ -48,7 +48,7 @@ from pathlib import Path
 
 import aiosqlite
 
-SCHEMA_VERSION = 18
+SCHEMA_VERSION = 19
 
 _SCHEMA_SQL = """
 CREATE TABLE IF NOT EXISTS meta (
@@ -130,6 +130,18 @@ CREATE TABLE IF NOT EXISTS template_canvas (
     canvas_json TEXT NOT NULL,
     created_at  TEXT NOT NULL,
     updated_at  TEXT NOT NULL
+);
+
+-- 自定义皮肤（api.md §4.8，2026-11-11：外观页的自定义皮肤跟服务端走，任何
+-- 浏览器连到本 podium 看到同一份皮肤库）。colors 存 16 个颜色变量的 JSON
+-- 文本，键名与 musical 的 design-tokens.md 变量名一致（kebab-case）。
+CREATE TABLE IF NOT EXISTS custom_skins (
+    id         TEXT PRIMARY KEY,
+    name       TEXT NOT NULL UNIQUE,
+    base_skin  TEXT,
+    colors     TEXT NOT NULL,
+    created_at TEXT NOT NULL,
+    updated_at TEXT NOT NULL
 );
 
 CREATE TABLE IF NOT EXISTS jobs (
@@ -790,6 +802,12 @@ class Database:
             # 位置 / 视口 / 连线连接点与走向偏移，与模板规则体分开存储）。纯新增表，
             # 不碰既有数据：CREATE TABLE 语句在上面的完整 schema 里（IF NOT EXISTS，
             # 重复执行无副作用），这里无需额外迁移语句，版本号在函数末尾统一写回。
+            pass
+        if version is not None and version < 19:
+            # v18 -> v19：custom_skins 表新增（自定义皮肤库跟服务端走，api.md
+            # §4.8，Issue #123）。纯新增表，不碰既有数据：CREATE TABLE 语句在上面的
+            # 完整 schema 里（IF NOT EXISTS，重复执行无副作用），这里无需额外迁移
+            # 语句，版本号在函数末尾统一写回。
             pass
         await conn.execute(
             "INSERT INTO meta(key, value) VALUES ('schema_version', ?)"

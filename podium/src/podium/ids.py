@@ -98,6 +98,15 @@ def new_sync_run_id() -> str:
     return "sy_" + new_ulid().lower()
 
 
+def new_custom_skin_id() -> str:
+    """Generate a custom skin id (skin_ + lowercase ULID; the primary key of the custom_skins table).
+
+    The prefix is not sk_: it is already taken by the skill id, so the
+    self-describing skin_ is used instead (api.md §4.8).
+    """
+    return "skin_" + new_ulid().lower()
+
+
 def now_ts() -> str:
     """The current moment, ISO 8601 UTC with milliseconds (same format as the protocol ts field)."""
     return datetime.now(UTC).isoformat(timespec="milliseconds").replace("+00:00", "Z")

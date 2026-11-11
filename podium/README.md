@@ -197,6 +197,33 @@ curl -X DELETE http://127.0.0.1:4099/api/opened-sessions/cs_xxx
 
 详见 api.md §4.6。
 
+### 自定义皮肤（schema v19）
+
+Web 界面外观页的自定义皮肤跟服务端走（`custom_skins` 表）：任何浏览器 /
+电脑连到同一台 podium 看到同一份皮肤库。一条皮肤 = 名字 + 复制来源（可选）+
+16 个颜色变量的完整取值（键名与 musical 的 design-tokens.md 变量名一致）。
+创建 / 更新 / 删除实际生效后以 `custom_skins_changed` 帧推送给订阅了服务器
+作用域的客户端（api.md §4.8 / §7），多端实时同步。
+
+```bash
+# 全量清单（先建的在前）
+curl http://127.0.0.1:4099/api/custom-skins
+
+# 创建（重名 409 skin_exists；颜色非法 400 skin_invalid）
+curl -X POST http://127.0.0.1:4099/api/custom-skins \
+  -H 'Content-Type: application/json' \
+  -d '{"name": "My Paper", "base_skin": "paper", "colors": {"bg-base": "#f2f0e9", "…": "16 键全量"}}'
+
+# 更新子集（给哪个改哪个；不存在 404）
+curl -X PUT http://127.0.0.1:4099/api/custom-skins/skin_xxx \
+  -H 'Content-Type: application/json' -d '{"name": "Renamed"}'
+
+# 删除（无级联；不存在 404）
+curl -X DELETE http://127.0.0.1:4099/api/custom-skins/skin_xxx
+```
+
+详见 api.md §4.8。
+
 ### 实时订阅（随 S4 阶段交付）
 
 用 wscat 订阅一个会话的实时事件流：

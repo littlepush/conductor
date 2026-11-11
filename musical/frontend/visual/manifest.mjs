@@ -756,6 +756,8 @@ export const TARGETS = [
   },
 ];
 
-// 自身基线回归（visual:self）：三套皮肤各自一张基线，存
+// 自身基线回归（visual:self）：八套内置皮肤各自一张基线，存
 // musical/frontend/visual/baselines/<skin>/<目标名>.png（入库，跨 MR 存活）。
-export const SELF_SKINS = ["terminal", "phantom", "paper"];
+// 2026-11-11 从三套扩到八套（musical Issue #123：新增 ember / orchid /
+// glacier / dusk / slate，基线随本次里程碑 --update 生成）。
+export const SELF_SKINS = ["terminal", "phantom", "paper", "ember", "orchid", "glacier", "dusk", "slate"];

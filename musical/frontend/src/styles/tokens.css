@@ -69,6 +69,114 @@
   --info: #2266cc;
 }
 
+/* ---- 以下五套为 2026-11-11 新增内置皮肤（design-tokens.md §一.1；色表取值 ---- */
+/* ---- 以该文件为准，参考 VSCode 生态经典配色的意象重新定值，非逐字节照抄）。 ---- */
+
+/* ember：参考 Monokai——暖炭底、荧光黄主强调、品红与黄绿辅助 */
+:root[data-skin="ember"],
+.skin-def[data-skin="ember"] {
+  --bg-base: #1d1e18;
+  --bg-panel: #242520;
+  --bg-elevated: #2e2f27;
+  --bg-inset: #161711;
+  --border-subtle: #34352b;
+  --border-strong: #4a493e;
+  --text-primary: #f4f4ee;
+  --text-secondary: #a6a499;
+  --text-dim: #75715e;
+  --accent: #ffd866;
+  --accent-soft: #383115;
+  --ok: #a6e22e;
+  --warn: #fd971f;
+  --err: #f92672;
+  --err-soft: #f926721f;
+  --info: #66d9ef;
+}
+
+/* orchid：参考 Dracula——深紫夜底、紫罗兰主强调、绿与青辅助 */
+:root[data-skin="orchid"],
+.skin-def[data-skin="orchid"] {
+  --bg-base: #191a24;
+  --bg-panel: #1f202b;
+  --bg-elevated: #2a2c3a;
+  --bg-inset: #14151e;
+  --border-subtle: #303348;
+  --border-strong: #44475a;
+  --text-primary: #f1f1f7;
+  --text-secondary: #a3aac6;
+  --text-dim: #6272a4;
+  --accent: #bd93f9;
+  --accent-soft: #302a4d;
+  --ok: #50fa7b;
+  --warn: #ffb86c;
+  --err: #ff5555;
+  --err-soft: #ff55551f;
+  --info: #8be9fd;
+}
+
+/* glacier：参考 Nord——冷蓝灰底、冰青主强调、雾蓝辅助 */
+:root[data-skin="glacier"],
+.skin-def[data-skin="glacier"] {
+  --bg-base: #262b35;
+  --bg-panel: #2e3440;
+  --bg-elevated: #3b4252;
+  --bg-inset: #20252e;
+  --border-subtle: #3a4150;
+  --border-strong: #4c566a;
+  --text-primary: #eceff4;
+  --text-secondary: #a7b1c2;
+  --text-dim: #6f7d94;
+  --accent: #88c0d0;
+  --accent-soft: #2c3e49;
+  --ok: #a3be8c;
+  --warn: #ebcb8b;
+  --err: #bf616a;
+  --err-soft: #bf616a1f;
+  --info: #81a1c1;
+}
+
+/* dusk：参考 Tokyo Night——深夜蓝底、晴蓝主强调、青与暖黄辅助 */
+:root[data-skin="dusk"],
+.skin-def[data-skin="dusk"] {
+  --bg-base: #14141d;
+  --bg-panel: #1a1b26;
+  --bg-elevated: #24283b;
+  --bg-inset: #0f0f16;
+  --border-subtle: #292e42;
+  --border-strong: #414868;
+  --text-primary: #c8d3f5;
+  --text-secondary: #9aa5ce;
+  --text-dim: #565f89;
+  --accent: #7aa2f7;
+  --accent-soft: #20304f;
+  --ok: #9ece6a;
+  --warn: #e0af68;
+  --err: #f7768e;
+  --err-soft: #f7768e1f;
+  --info: #7dcfff;
+}
+
+/* slate：参考 One Dark Pro——中性石板底、晴空蓝主强调、紫与橄榄绿辅助 */
+:root[data-skin="slate"],
+.skin-def[data-skin="slate"] {
+  --bg-base: #21252b;
+  --bg-panel: #282c34;
+  --bg-elevated: #333842;
+  --bg-inset: #1b1e24;
+  --border-subtle: #353b45;
+  --border-strong: #4d5566;
+  --text-primary: #dcdfe4;
+  --text-secondary: #9da5b4;
+  --text-dim: #5c6370;
+  --accent: #61afef;
+  --accent-soft: #26344a;
+  --ok: #98c379;
+  --warn: #e5c07b;
+  --err: #e06c75;
+  --err-soft: #e06c751f;
+  --info: #c678dd;
+}
+
 /* ---------- 不随皮肤的固定项 ---------- */
 
 :root {
@@ -101,21 +209,14 @@
   --space-lg: 24px;
 }
 
-/* ---------- 密度 ----------
-   密度是纯前端设置（design-spec.md §五），与皮肤同机制：给 <html> 加
-   data-density="standard|compact" 属性，这里用变量覆盖三处取值：
-   列表/表格行高、控件内边距、正文字号。只影响这三项，不动颜色、圆角、比例。 */
+/* ---------- 布局尺寸 ----------
+   行高 / 控件内边距 / 正文字号为固定取值（原 STANDARD 密度档，2026-11-11
+   起密度设置整体移除——musical Issue #123：取值无用户可感知差异，固定一项）。 */
 
 :root {
   --row-height: 36px;
   --ctl-pad: 12px;
   --fs-body: 13px;
-}
-
-:root[data-density="compact"] {
-  --row-height: 29px;
-  --ctl-pad: 10px;
-  --fs-body: 12.5px;
 }
 
 /* ---------- 字体 ----------

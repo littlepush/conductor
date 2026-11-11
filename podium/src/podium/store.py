@@ -571,6 +571,98 @@ class Store:
         )
         await self._commit()
 
+    # ---- custom skins (custom_skins; the Web UI custom-skin library follows the server, api.md §4.8, issue #123) ----
+
+    @staticmethod
+    def _custom_skin_row(row: tuple[Any, ...]) -> dict[str, Any]:
+        """A custom_skins row -> the api.md §4.8 object shape (colors deserialized from the JSON text)."""
+        return {
+            "id": row[0],
+            "name": row[1],
+            "base_skin": row[2],
+            "colors": json.loads(row[3]),
+            "created_at": row[4],
+            "updated_at": row[5],
+        }
+
+    async def list_custom_skins(self) -> list[dict[str, Any]]:
+        """The custom-skin list in ascending creation order (created first comes first; same millisecond falls back to the id, so the appearance-page card order stays stable)."""
+        async with self._conn.execute(
+            "SELECT id, name, base_skin, colors, created_at, updated_at FROM custom_skins"
+            " ORDER BY created_at ASC, id ASC"
+        ) as cursor:
+            rows = await cursor.fetchall()
+        return [self._custom_skin_row(row) for row in rows]
+
+    async def get_custom_skin(self, skin_id: str) -> dict[str, Any] | None:
+        """One custom skin (None = the id does not exist)."""
+        async with self._conn.execute(
+            "SELECT id, name, base_skin, colors, created_at, updated_at FROM custom_skins"
+            " WHERE id = ?",
+            (skin_id,),
+        ) as cursor:
+            row = await cursor.fetchone()
+        return self._custom_skin_row(row) if row is not None else None
+
+    async def custom_skin_name_taken(self, name: str, exclude_id: str | None = None) -> bool:
+        """Whether the name is already taken (exact comparison; when exclude_id is given, that skin itself is skipped — used for rename checks)."""
+        if exclude_id is None:
+            async with self._conn.execute(
+                "SELECT 1 FROM custom_skins WHERE name = ?", (name,)
+            ) as cursor:
+                return await cursor.fetchone() is not None
+        async with self._conn.execute(
+            "SELECT 1 FROM custom_skins WHERE name = ? AND id != ?", (name, exclude_id)
+        ) as cursor:
+            return await cursor.fetchone() is not None
+
+    async def create_custom_skin(
+        self, *, skin_id: str, name: str, base_skin: str | None, colors_json: str, ts: str
+    ) -> dict[str, Any]:
+        """Insert a custom skin (the caller has already validated name / colors and checked the duplicate name; a concurrent duplicate name is defended by the UNIQUE constraint — the upper layer turns sqlite3.IntegrityError into a 409)."""
+        await self._conn.execute(
+            "INSERT INTO custom_skins(id, name, base_skin, colors, created_at, updated_at)"
+            " VALUES (?, ?, ?, ?, ?, ?)",
+            (skin_id, name, base_skin, colors_json, ts, ts),
+        )
+        await self._commit()
+        return {
+            "id": skin_id,
+            "name": name,
+            "base_skin": base_skin,
+            "colors": json.loads(colors_json),
+            "created_at": ts,
+            "updated_at": ts,
+        }
+
+    async def update_custom_skin(
+        self, skin_id: str, fields: dict[str, Any], ts: str
+    ) -> dict[str, Any] | None:
+        """Update the given keys (a subset of name / base_skin / colors; updated_at is always refreshed).
+
+        Returns the full object after the update (None = the id does not exist,
+        for the upper layer to turn into 404).
+        """
+        async with self._conn.execute(
+            "SELECT 1 FROM custom_skins WHERE id = ?", (skin_id,)
+        ) as cursor:
+            if await cursor.fetchone() is None:
+                return None
+        assignments = ", ".join(f"{column} = ?" for column in fields)
+        parameters = list(fields.values()) + [ts, skin_id]
+        await self._conn.execute(
+            f"UPDATE custom_skins SET {assignments}, updated_at = ? WHERE id = ?",
+            parameters,
+        )
+        await self._commit()
+        return await self.get_custom_skin(skin_id)
+
+    async def delete_custom_skin(self, skin_id: str) -> bool:
+        """Delete a custom skin. Returns whether the row was present (False = does not exist, for the upper layer to turn into 404)."""
+        cursor = await self._conn.execute("DELETE FROM custom_skins WHERE id = ?", (skin_id,))
+        await self._commit()
+        return cursor.rowcount > 0
+
     async def delete_session_cascade(self, session_id: str) -> int:
         """Cascade hard-delete a session (turns / messages / tool calls / events / bindings / queued tasks / opened-session registrations are cleaned together).
 

@@ -1,6 +1,6 @@
 # 设计规范（design spec）
 
-这个文件整理设计稿里全部设计要求：设计原则、布局状态、控件规范、皮肤构成、密度。内容整理自设计稿的 S0（导航地图与控件清单）、S0.2（布局状态说明）、S0.3（控件规范）、S0.4（皮肤构成规范）四张定稿图。规范里的颜色、字号取值见 `design-tokens.md`。
+这个文件整理设计稿里全部设计要求：设计原则、布局状态、控件规范、皮肤构成。内容整理自设计稿的 S0（导航地图与控件清单）、S0.2（布局状态说明）、S0.3（控件规范）、S0.4（皮肤构成规范）四张定稿图。规范里的颜色、字号取值见 `design-tokens.md`。
 
 ## 一、设计原则（全页面生效）
 
@@ -139,20 +139,8 @@ Markdown 文件 = PREVIEW / SOURCE 切换（preview 用界面字体渲染，代�
 ## 四、皮肤构成规范
 
 - 一套皮肤 = 16 个随皮肤颜色变量的一组取值 + 2 个固定遮罩色。皮肤只换颜色，不改字体、字号、圆角、间距、布局。
-- 三套内置皮肤：terminal（默认）、phantom、paper，定义见 `design-tokens.md` 的颜色变量表。
-- 选中项存浏览器本地存储 `conductor.skin`，切换即时生效、无需刷新；服务端不参与。
-- CUSTOM 自定义皮肤（规划中）：复制任一内置皮肤，覆盖任意颜色变量，存 `conductor.skin.custom`，入口是外观页第 4 张虚线卡。
-- 多设备同步（可选，规划中）：服务端增加用户偏好接口后，皮肤、密度可随账号同步；当前没有这个接口，设计不阻塞。
+- 八套内置皮肤（2026-11-11 从三套扩展）：terminal（默认）、phantom、paper、ember、orchid、glacier、dusk、slate，定义见 `design-tokens.md` 的颜色变量表。
+- 选中项存浏览器本地存储 `conductor.skin`，值 = 内置皮肤名或自定义皮肤 id（`skin_` 前缀），切换即时生效、无需刷新。
+- 自定义皮肤（musical Issue #123，2026-11-11 定稿）：本体存 podium 的 `custom_skins` 表（api.md §4.8，`GET/POST /api/custom-skins`、`PUT/DELETE /api/custom-skins/{id}`），任何浏览器连同一台服务器看到同一份皮肤库；外观页入口是「New custom skin」虚线卡（编辑器子页面 `/settings/appearance/custom/:skinId`，复制基板 + 16 色全量编辑，hex 文本框为唯一权威值）与「Import skin file」虚线卡（`.skin.json` 文件导入，导出在编辑器 footer——格式 `type: "conductor-skin"` + version + name + base_skin + 16 键 colors，导入解析经编辑器预填、SAVE 才落库）。自定义皮肤的 CSS 变量由前端运行时注入（`:root[data-skin="…"]` 与 `.skin-def[data-skin="…"]` 双选择器，与 tokens.css 同构）；失效回退规则：选中的自定义皮肤不在激活服务器清单里（被删 / 换服务器）→ 回退 terminal 并清本地缓存，绝不出现半套配色。
+- 密度设置已于 2026-11-11 整体移除（musical Issue #123）：行高 / 控件内边距 / 正文字号为固定取值（原 STANDARD 档），不再有切换入口。
 - 系统固定项（皮肤不可改）：字体（JetBrains Mono + Inter，内置不开放自定义）、字阶、圆角档位、间距。
-
-## 五、密度
-
-密度是纯前端设置，不走服务端。存浏览器本地存储 `conductor.density`。
-
-| 项目 | STANDARD（默认） | COMPACT |
-| --- | --- | --- |
-| 列表、表格行高 | 36 | 29（减 20%） |
-| 控件内边距 | 12 | 10 |
-| 正文字号 | 13 | 12.5 |
-
-影响面：列表行、表格行、表单行、卡片内边距；不影响颜色、字号比例、圆角。

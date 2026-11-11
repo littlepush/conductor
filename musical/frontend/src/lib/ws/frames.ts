@@ -145,6 +145,7 @@ export type ServerFrame =
   | SessionTitleFrame
   | SessionsChangedFrame
   | OpenedSessionsChangedFrame
+  | CustomSkinsChangedFrame
   | ErrorFrame
   | PongFrame;
 
@@ -158,10 +159,21 @@ export type ClientFrame =
   | SessionTitleFrame;
 
 /**
+ * S→C custom_skins_changed 帧：自定义皮肤库变更通知（服务器作用域，
+ * 2026-11-11，api.md §4.8 / §7）。创建 / 更新 / 删除实际生效后各发一帧；
+ * 帧不带条目快照——客户端重拉 GET /api/custom-skins（重拉幂等，乱序安全）。
+ */
+export interface CustomSkinsChangedFrame {
+  frame: "custom_skins_changed";
+  action: "created" | "updated" | "deleted";
+  id: string;
+}
+
+/**
  * 服务器作用域通知帧（app/serverEventSync.ts 消费）：与 ClientFrame 分离——
  * 它们不进会话时间线，也没有 session 订阅路由。
  */
-export type ServerListFrame = SessionsChangedFrame | OpenedSessionsChangedFrame;
+export type ServerListFrame = SessionsChangedFrame | OpenedSessionsChangedFrame | CustomSkinsChangedFrame;
 
 /** C→S subscribe 帧（session_id / turn_id / scope 三选一；scope 只支持 "server"）。 */
 export interface SubscribeFrame {
