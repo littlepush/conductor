@@ -69,11 +69,44 @@ function isSkillNode(node: Node | null): node is Element {
   return node instanceof Element && node.hasAttribute("data-skill");
 }
 
-/** DOM 子树 → 纯文本：技能节点 → "/名字"，换行元素 → "\n"，其余取文本。 */
+/** 判断是否是浏览器会在编辑器顶层平铺的块级元素（段落容器）。 */
+function isBlockElement(el: Element): boolean {
+  return el.tagName === "DIV" || el.tagName === "P";
+}
+
+/**
+ * DOM 子树 → 纯文本：技能节点 → "/名字"，换行元素 → "\n"，其余取文本。
+ *
+ * 换行有三种 DOM 形态，都要计入（Issue #117）：
+ * - "\n" 文本节点：insertLineBreak 在 pre-wrap 编辑器里的实际产物，文本节点原样拼接即保留；
+ * - <br>：部分浏览器的 insertLineBreak 产物，转 "\n"；
+ * - div / p 块边界：浏览器原生编辑（非本编辑器插入路径）可能产生的段落形态，
+ *   块与相邻节点之间补一个 "\n"——只按 DOM 形态硬取文本会把这些换行全部丢掉。
+ *
+ * 块内唯一的 <br> 是空段落的渲染占位（Chrome 空段落固定长这样），它不表示用户
+ * 多按了一次换行，不计入：否则 `line1<div><br></div>` 会序列化出两个 "\n"。
+ * 编辑器根元素本身也是块级元素，孤立的 <br>（br 模型编辑器的空编辑态）不算占位。
+ */
 export function serializeComposerText(root: Element): string {
   let out = "";
+  // 块边界判定：非首位的块级元素，或紧跟在块级元素之后的文本 / 行内节点，
+  // 两者之间补一个 "\n"。BR 不参与（它自己已经计入一次换行，重复补会翻倍）。
+  const appendBoundaryBefore = (node: Node) => {
+    const previous = node.previousSibling;
+    if (previous === null) {
+      return;
+    }
+    const nodeIsBlock =
+      node.nodeType === Node.ELEMENT_NODE && isBlockElement(node as Element);
+    const previousIsBlock =
+      previous.nodeType === Node.ELEMENT_NODE && isBlockElement(previous as Element);
+    if (nodeIsBlock || previousIsBlock) {
+      out += "\n";
+    }
+  };
   const walk = (node: Node) => {
     if (node.nodeType === Node.TEXT_NODE) {
+      appendBoundaryBefore(node);
       out += node.textContent ?? "";
       return;
     }
@@ -82,13 +115,24 @@ export function serializeComposerText(root: Element): string {
     }
     const el = node as Element;
     if (el.hasAttribute("data-skill")) {
+      appendBoundaryBefore(node);
       out += `/${el.getAttribute("data-skill")}`;
       return;
     }
     if (el.tagName === "BR") {
-      out += "\n";
+      const parent = el.parentElement;
+      const placeholderInEmptyBlock =
+        parent !== null &&
+        parent !== root &&
+        isBlockElement(parent) &&
+        parent.childNodes.length === 1 &&
+        parent.firstChild === el;
+      if (!placeholderInEmptyBlock) {
+        out += "\n";
+      }
       return;
     }
+    appendBoundaryBefore(node);
     el.childNodes.forEach(walk);
   };
   root.childNodes.forEach(walk);
@@ -434,15 +478,21 @@ export const ComposerInput = forwardRef<ComposerInputHandle, ComposerInputProps>
 
     /**
      * 在光标处插入换行（Issue #103 根因修复，取代直接调用 insertTextAtCaret）：
-     * 优先走浏览器编辑管线 execCommand insertText——它经过 beforeinput/input
-     * 事件链，光标与浏览器内部编辑状态由浏览器自己维护。此前用 Range API
-     * 插入只改了 DOM，Chrome 内部编辑状态不知道这次插入：光标被拉回换行前
-     * （用户被迫按第二次），换行还会被随后的输入法组合当作可覆盖内容吞掉
-     * （真机取证：两个换行 "\n\n" 在组合开始瞬间变 "\nq"）；用 Backspace 等
-     * 原生操作让两边重新同步后一切正常。execCommand 虽标记废弃，但
-     * insertText 在 Chromium / WebKit / Gecko 均可用，且是 ProseMirror 等编辑
-     * 器在 contenteditable 上插文本的通行做法。不可用（返回 false 或未实现）
-     * 时回退 Range 插入并下一帧补设光标。
+     * 必须走浏览器编辑管线 execCommand——它经过 beforeinput/input 事件链，光标
+     * 与浏览器内部编辑状态由浏览器自己维护。此前用 Range API 插入只改了 DOM，
+     * Chrome 内部编辑状态不知道这次插入：光标被拉回换行前（用户被迫按第二次），
+     * 换行还会被随后的输入法组合当作可覆盖内容吞掉（真机取证：两个换行 "\n\n"
+     * 在组合开始瞬间变 "\nq"）。
+     *
+     * 具体命令用 insertLineBreak 而不是 insertText "\n"（Issue #117）：真机实验
+     * 证实 Chrome 会把 insertText 插入的 "\n" 转换成 div 段落块，而序列化器按
+     * 文本形态取值，块边界不计换行，发送文本里所有手打换行全部丢失（表现为用户
+     * 消息的 markdown 列表被压成一行）。insertLineBreak 是浏览器原生 ⇧⏎ 命令
+     * （inputType 即 insertLineBreak），同样走编辑管线，但在 pre-wrap 编辑器里
+     * 插入的是 "\n" 文本节点（行内位置）或 <br>（部分浏览器），序列化天然保留；
+     * 行末插入时浏览器会多补一个占位换行渲染空行，发送前 trim 会去掉，无影响。
+     * execCommand 虽标记废弃，但 insertLineBreak 在 Chromium / WebKit / Gecko
+     * 均可用。不可用（返回 false 或未实现）时回退 Range 插入并下一帧补设光标。
      */
     const insertNewlineAtCaret = (): boolean => {
       const el = editorRef.current;
@@ -450,7 +500,7 @@ export const ComposerInput = forwardRef<ComposerInputHandle, ComposerInputProps>
         return false;
       }
       try {
-        if (document.execCommand("insertText", false, "\n")) {
+        if (document.execCommand("insertLineBreak")) {
           // execCommand 触发 input 事件会走 handleInput → sync，这里无需
           // 再手动同步；光标由浏览器维护，无需补设
           return true;

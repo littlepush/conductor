@@ -104,6 +104,41 @@ describe("序列化与重建", () => {
   });
 });
 
+describe("块边界序列化兜底（Issue #117）", () => {
+  it("浏览器原生 div 段落形态：块与块之间补 \\n", () => {
+    const { editor } = setup("");
+    editor.innerHTML = "<div>line1</div><div>line2</div><div>line3</div>";
+    expect(serializeComposerText(editor)).toBe("line1\nline2\nline3");
+  });
+
+  it("Issue #117 现场形态：块边界计入换行，空块占位 br 不重复计入", () => {
+    const { editor } = setup("");
+    // execCommand insertText "\n" 在 Chrome 里的真实产物：文本 + 空段落占位，
+    // 旧序列化对这种形态会丢换行（发送文本变成 "line1line2"）
+    editor.innerHTML = "line1<div><br></div>";
+    expect(serializeComposerText(editor)).toBe("line1\n");
+    // 换行后继续输入，占位 br 被浏览器移除，文本进入新块
+    editor.innerHTML = "line1<div>line2</div>";
+    expect(serializeComposerText(editor)).toBe("line1\nline2");
+  });
+
+  it("文本与块混排、行内节点紧跟块后，边界同样补 \\n", () => {
+    const { editor } = setup("");
+    editor.innerHTML = "a<div>b</div>c";
+    expect(serializeComposerText(editor)).toBe("a\nb\nc");
+    editor.innerHTML = "<div>a</div><span>x</span>";
+    expect(serializeComposerText(editor)).toBe("a\nx");
+  });
+
+  it("br 模型的空编辑态（编辑器根下孤立 br）仍计一次换行", () => {
+    const { editor } = setup("");
+    editor.innerHTML = "<br>";
+    expect(serializeComposerText(editor)).toBe("\n");
+    editor.innerHTML = "line1<br>line2";
+    expect(serializeComposerText(editor)).toBe("line1\nline2");
+  });
+});
+
 describe("输入法组合期静默", () => {
   it("组合期的 input 不序列化上抛，组合结束才结算", () => {
     const { editor, onChange } = setup("");
@@ -138,13 +173,14 @@ describe("键盘路由", () => {
     expect(getText()).toBe("第一行\n");
   });
 
-  it("⇧⏎ 优先走浏览器编辑管线 execCommand 插入换行，光标由浏览器维护（Issue #103 根因修复）", () => {
+  it("⇧⏎ 优先走浏览器编辑管线 execCommand insertLineBreak，序列化保留换行（Issue #103/#117）", () => {
     // 回归背景：Range API 插入只改 DOM、不进浏览器编辑管线，Chrome 内部
     // 编辑状态与 DOM 脱节——光标被拉回换行前（用户被迫按两次），换行还会
     // 被随后的输入法组合当作可覆盖内容吞掉（真机取证 "\n\n" → "\nq"）。
-    // execCommand insertText 走 beforeinput/input 链，两边一致。jsdom 没有
-    // 实现该命令（现有用例均走 Range 回退），本用例 mock 浏览器侧行为：
-    // 记录调用并真实插入文本（真浏览器中由引擎完成插入与光标维护）
+    // Issue #117：insertText "\n" 在真机被 Chrome 转成 div 段落块，序列化
+    // 丢光所有手打换行；改走 insertLineBreak（真机产物为 "\n" 文本节点）。
+    // jsdom 没有实现该命令（现有用例均走 Range 回退），本用例 mock Chrome
+    // 真机行为：记录调用并插入真机形态的 DOM（真浏览器中由引擎完成插入与光标维护）
     const doc = document as unknown as {
       execCommand?: (cmd: string, ui: boolean, value?: string) => boolean;
     };
@@ -152,10 +188,15 @@ describe("键盘路由", () => {
     const calls: unknown[][] = [];
     doc.execCommand = (cmd, ui, value) => {
       calls.push([cmd, ui, value]);
+      // 模拟 Chrome 真机行为（Issue #117 真机实验）：insertLineBreak 在
+      // pre-wrap 编辑器里插入 "\n" 文本节点；insertText 系列按传入文本插入。
+      // 此前 mock 按 insertText "\n" 模拟，命令形态与真机不符，导致用例
+      // 全部通过而真机丢换行——mock 必须贴真机 DOM 产物
+      const inserted = cmd === "insertLineBreak" ? "\n" : value;
       const sel = document.getSelection();
-      if (sel && sel.rangeCount > 0 && value !== undefined) {
+      if (sel && sel.rangeCount > 0 && inserted !== undefined) {
         const range = sel.getRangeAt(0);
-        const textNode = document.createTextNode(value);
+        const textNode = document.createTextNode(inserted);
         range.deleteContents();
         range.insertNode(textNode);
         range.setStartAfter(textNode);
@@ -170,7 +211,7 @@ describe("键盘路由", () => {
       const node = editor.firstChild as Text;
       document.getSelection()?.collapse(node, node.data.length);
       fireEvent.keyDown(editor, { key: "Enter", shiftKey: true });
-      expect(calls).toEqual([["insertText", false, "\n"]]);
+      expect(calls).toEqual([["insertLineBreak", undefined, undefined]]);
       expect(getText()).toBe("你好\n");
     } finally {
       if (original === undefined) {
@@ -189,10 +230,15 @@ describe("键盘路由", () => {
     const calls: unknown[][] = [];
     doc.execCommand = (cmd, ui, value) => {
       calls.push([cmd, ui, value]);
+      // 模拟 Chrome 真机行为（Issue #117 真机实验）：insertLineBreak 在
+      // pre-wrap 编辑器里插入 "\n" 文本节点；insertText 系列按传入文本插入。
+      // 此前 mock 按 insertText "\n" 模拟，命令形态与真机不符，导致用例
+      // 全部通过而真机丢换行——mock 必须贴真机 DOM 产物
+      const inserted = cmd === "insertLineBreak" ? "\n" : value;
       const sel = document.getSelection();
-      if (sel && sel.rangeCount > 0 && value !== undefined) {
+      if (sel && sel.rangeCount > 0 && inserted !== undefined) {
         const range = sel.getRangeAt(0);
-        const textNode = document.createTextNode(value);
+        const textNode = document.createTextNode(inserted);
         range.deleteContents();
         range.insertNode(textNode);
         range.setStartAfter(textNode);
@@ -210,8 +256,54 @@ describe("键盘路由", () => {
       fireEvent.keyDown(editor, { key: "Enter", shiftKey: true, isComposing: true });
       expect(getText()).toBe("你好");
       fireEvent.compositionEnd(editor);
-      expect(calls).toEqual([["insertText", false, "\n"]]);
+      expect(calls).toEqual([["insertLineBreak", undefined, undefined]]);
       expect(getText()).toBe("你好\n");
+    } finally {
+      if (original === undefined) {
+        delete doc.execCommand;
+      } else {
+        doc.execCommand = original;
+      }
+    }
+  });
+
+  it("⇧⏎ 后继续输入，序列化保留换行（Issue #117 现场回归）", () => {
+    // 现场形态：⇧⏎ 本身的换行曾经序列化得到（占位形态侥幸存活），但换行后
+    // 继续输入，文本进入浏览器为换行新建的段落块，序列化把它和上一行直接
+    // 拼在一起（"* email* sms"）。本用例按真机产物模拟完整链路：
+    // ⇧⏎（"\n" 文本节点）→ 继续输入文本 → 序列化必须仍有换行
+    const doc = document as unknown as {
+      execCommand?: (cmd: string, ui: boolean, value?: string) => boolean;
+    };
+    const original = doc.execCommand;
+    doc.execCommand = (cmd, _ui, value) => {
+      const inserted = cmd === "insertLineBreak" ? "\n" : value;
+      const sel = document.getSelection();
+      if (sel && sel.rangeCount > 0 && inserted !== undefined) {
+        const range = sel.getRangeAt(0);
+        const textNode = document.createTextNode(inserted);
+        range.deleteContents();
+        range.insertNode(textNode);
+        range.setStartAfter(textNode);
+        range.collapse(true);
+        sel.removeAllRanges();
+        sel.addRange(range);
+      }
+      return true;
+    };
+    try {
+      const { editor, getText } = setupTyped("第一行");
+      const node = editor.firstChild as Text;
+      document.getSelection()?.collapse(node, node.data.length);
+      fireEvent.keyDown(editor, { key: "Enter", shiftKey: true });
+      expect(getText()).toBe("第一行\n");
+      // 换行后继续输入：在 "\n" 节点之后追加文本节点并触发 input
+      const newlineNode = Array.from(editor.childNodes).find(
+        (n) => n.nodeType === Node.TEXT_NODE && n.textContent === "\n",
+      ) as Text;
+      editor.insertBefore(document.createTextNode("第二行"), newlineNode.nextSibling);
+      fireEvent.input(editor);
+      expect(getText()).toBe("第一行\n第二行");
     } finally {
       if (original === undefined) {
         delete doc.execCommand;
