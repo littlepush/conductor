@@ -60,6 +60,29 @@ def test_zcode_shape_no_cost() -> None:
     }
 
 
+def test_cursor_shape_print_result() -> None:
+    """cursor print 通道实测形态（2026.11.05-86047df result 事件）：键名
+    cacheReadTokens 无 d（与 zcode 同名、与 opencode 的 cachedReadTokens 不同）、
+    inputTokens 不含缓存读（样本 198/14336）——全部直接映射、不需做减法。"""
+    usage = build_turn_usage(
+        {
+            "inputTokens": 198,
+            "outputTokens": 32,
+            "cacheReadTokens": 14336,
+            "cacheWriteTokens": 0,
+            "reasoningTokens": 30,
+        },
+        None,
+    )
+    assert usage == {
+        "input_tokens": 198,
+        "output_tokens": 32,
+        "cache_read_tokens": 14336,
+        "cache_write_tokens": 0,
+        "reasoning_output_tokens": 30,
+    }
+
+
 def test_kimi_shape_none() -> None:
     """kimi 2.1.1 实测形态：应答只有 stopReason、无 usage_update → 整体 None。"""
     assert build_turn_usage(None, None) is None

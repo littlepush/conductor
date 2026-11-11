@@ -87,6 +87,13 @@ class FakeAgent:
             float(commands_after_op.get("delay", 0)) if commands_after_op else 0.0
         )
         self._rejects = {o.get("method"): o for o in ops if o.get("op") == "reject"}
+        # 认证演练（op:"auth"）：声明 authMethods 并接受对应 authenticate；
+        # 未声明的脚本不认识 authenticate（回方法不存在），保持既有行为
+        auth_op = next((o for o in ops if o.get("op") == "auth"), None)
+        self._auth_method_id = str(auth_op.get("method_id", "cursor_login")) if auth_op else ""
+        self._auth_methods = (
+            [{"id": self._auth_method_id, "name": "Fake Login"}] if auth_op else None
+        )
         self._set_config_option_legacy = any(o.get("op") == "set_config_option_legacy" for o in ops)
         self._set_config_option_require_configid = any(
             o.get("op") == "set_config_option_require_configid" for o in ops
@@ -137,18 +144,32 @@ class FakeAgent:
         if method is None:
             return  # agent 不主动发请求给客户端场景之外的东西
         if method == "initialize":
-            self._respond(
-                request_id,
-                {
-                    "protocolVersion": 1,
-                    "agentCapabilities": {
-                        "loadSession": self.load_session,
-                        "sessionCapabilities": {"resume": self.resume},
-                        "promptCapabilities": {"image": True, "audio": False},
-                    },
-                    "agentInfo": {"name": self.agent_name, "version": "2.0.18"},
+            init_result: dict = {
+                "protocolVersion": 1,
+                "agentCapabilities": {
+                    "loadSession": self.load_session,
+                    "sessionCapabilities": {"resume": self.resume},
+                    "promptCapabilities": {"image": True, "audio": False},
                 },
-            )
+                "agentInfo": {"name": self.agent_name, "version": "2.0.18"},
+            }
+            if self._auth_methods is not None:
+                # 认证方法声明（op:"auth" 演练 cursor 的 authenticate 必经路径；
+                # 未声明的脚本保持既有应答形态不变）
+                init_result["authMethods"] = self._auth_methods
+            self._respond(request_id, init_result)
+        elif method == "authenticate":
+            # 未声明 auth 的脚本：回方法不存在（模拟无认证概念的 agent，
+            # 如 opencode / kimi——采集器对它们不发 authenticate）
+            if self._auth_methods is None:
+                self._respond_error(request_id, -32601, "Method not found: authenticate")
+                return
+            if params.get("methodId") != self._auth_method_id:
+                self._respond_error(
+                    request_id, -32001, f"auth method mismatch: {params.get('methodId')}"
+                )
+                return
+            self._respond(request_id, {})
         elif method == "session/new":
             self._session_seq += 1
             session_id = f"sess_fake_{self._session_seq}"
