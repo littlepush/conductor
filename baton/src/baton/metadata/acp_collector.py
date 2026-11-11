@@ -93,7 +93,9 @@ class AcpMetadataCollector:
 
         transport = AgentTransport(
             command=self._entry.command,
-            args=list(self._entry.args),
+            # cursor 的条目 args 是 run 通道（print stream-json）的参数；采集
+            # 通道按声明取 ACP 子命令 argv，未声明时维持既有行为（用 args）
+            args=list(getattr(self._entry, "metadata_acp_args", None) or self._entry.args),
             cwd=cwd,
             on_line=lambda message: rpc.handle_message(message),
             on_malformed=lambda raw: rpc.handle_malformed(raw),
@@ -112,6 +114,16 @@ class AcpMetadataCollector:
                 request_initialize(rpc), timeout=self._timeout_seconds
             )
             agent_info = extract_agent_info(raw_init)
+            # 声明式 authenticate（cursor 必经：不认证 session/new 报 -32000）。
+            # 只有条目显式声明 auth_method 才发——kimi 的 initialize 应答也带
+            # authMethods（login / terminal 型），但它从不 authenticate 也能
+            # 工作，按应答自动注入会扰动 kimi。
+            auth_method = getattr(self._entry, "auth_method", None)
+            if auth_method:
+                await asyncio.wait_for(
+                    rpc.request("authenticate", {"methodId": auth_method}),
+                    timeout=self._timeout_seconds,
+                )
             result = await asyncio.wait_for(
                 rpc.request("session/new", {"cwd": cwd, "mcpServers": []}),
                 timeout=self._timeout_seconds,

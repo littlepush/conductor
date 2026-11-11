@@ -6,12 +6,14 @@ metadata_collectors 字段声明通道名（有序，第一个是主通道，其
 退出码；其余是补充通道，失败降级为 warning），路由函数按声明顺序构建
 收集器实例（与 registry.build_provider 同构）。
 
-通道实现现状（五个通道）：
-    "acp"              AcpMetadataCollector（主通道：spawn agent 走 ACP 协议）
+通道实现现状（六个通道）：
+    "acp"              AcpMetadataCollector（主通道：spawn agent 走 ACP 协议；
+                       条目声明 auth_method 时建会话前先 authenticate）
     "opencode-server"  OpencodeServerCollector（opencode 补充通道：HTTP API 补 skills/agents）
     "zcode-rpc"        ZcodeRpcCollector（zcode 主通道：私有 app-server 方言读 settings）
     "zcode-fs"         ZcodeFsCollector（zcode 补充通道：磁盘发现 skills/commands + 配置补 models）
     "kimi-fs"          KimiFsCollector（kimi 补充通道：磁盘发现 skills，用户级双目录 + 启用插件）
+    "cursor-fs"        CursorFsCollector（cursor 补充通道：磁盘发现 skills，CLI 内置技能目录）
 """
 
 from __future__ import annotations
@@ -92,6 +94,10 @@ def _build_collector(entry: ProviderEntry, channel: str) -> MetadataCollector:
         from baton.metadata.kimi_fs import KimiFsCollector
 
         return KimiFsCollector(entry)
+    if channel == "cursor-fs":
+        from baton.metadata.cursor_fs import CursorFsCollector
+
+        return CursorFsCollector(entry)
     raise StartupCheckError(
         f"provider {entry.name} 声明了未知或未实现的 metadata 采集通道：{channel}"
     )
