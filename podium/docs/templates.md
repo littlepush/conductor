@@ -23,15 +23,16 @@
     "a": {
       "provider": "opencode",
       "config": "请复述用户的问题，并给出你打算怎么做。",
-      "outputs": [{"name": "out", "format": "origin"}]
+      "outputs": [{"name": "out", "format": "origin"}],
+      "routing": [{"when": true, "to": "end"}]
     }
-  },
-  "transitions": [{"from": "a", "when": {"status": "completed"}, "to": null}]
+  }
 }
 ```
 
-含义：turn 进入步骤 a；a 完成后命中 `to: null` 规则，turn 成功收尾，回复取
-a 的输出（未配置 final_response 的缺省行为，见 §5）。
+含义：turn 进入步骤 a；a 完成后其 response 路由表命中 `to: "end"` 分支，
+turn 成功收尾，回复取 a 的输出（未配置 final_response 的缺省行为，见 §5）。
+（没有路由表的步骤本身就是终态步骤——这里显式写出只是示意。）
 
 ## 2. 字段全表
 
@@ -42,7 +43,6 @@ a 的输出（未配置 final_response 的缺省行为，见 §5）。
 | `name` | 字符串 | 是 | 模板名；**不得以 `__` 开头**（双下划线前缀保留给系统隐式模板命名空间） |
 | `entry` | 字符串 | 是 | 入口步骤 id，必须是 `steps` 中已声明的步骤 |
 | `steps` | 对象 | 是 | 步骤定义表，1–16 个 |
-| `transitions` | 列表 | 否 | 转移规则列表，至多 64 条（缺省为空列表） |
 | `deliverables` | 字符串列表 | 否 | 交付物清单（key 列表）；每个 key 必须存在写入声明 |
 | `final_response` | 对象 | 否 | turn 最终回复取值，只允许 `{"artifact": "<key>"}` 形态（§5） |
 | `timeout_seconds` | 正数 / null | 否 | 整个 turn 的总时长上限；超时终止全部在途进程后 turn 失败（error_code=turn_timeout；已交付） |
@@ -55,7 +55,7 @@ a 的输出（未配置 final_response 的缺省行为，见 §5）。
 
 | 字段 | 类型 | 必填 | 说明 |
 | --- | --- | --- | --- |
-| `type` | 字符串 | 否 | `agent`（缺省，现有全部步骤）或 `human`（人工确认节点；静态约束见 §7；等待 / 提交协议属 C5 交付（已交付，见 §7）） |
+| `type` | 字符串 | 否 | `agent`（缺省）/ `human`（人工确认节点，§7）/ `condition`（引擎侧条件判断步骤，§4.4——不消耗 agent 资源，同步求值产出普通 Result） |
 | `provider` | 字符串 | agent 步骤必填 | agent 后端（human 步骤不得声明） |
 | `agent` | 字符串 / null | 否 | 目标主 agent id；缺省用 provider 默认 agent。值必须与 provider metadata agents 清单中的 id 完全一致（区分大小写，显示名不是合法值）；保存时服务端校验（该 provider 的 metadata 快照可得时），失配返回 400 |
 | `workdir` | 字符串 / null | 否 | 步骤工作目录；缺省回退 turn 的 workdir |
@@ -64,11 +64,12 @@ a 的输出（未配置 final_response 的缺省行为，见 §5）。
 | `timeout_seconds` | 正数 / null | 否 | 步骤级超时；缺省不限时；到点终止进程，job 收口为 cancelled，转移条件可按 status=cancelled 路由（已交付） |
 | `config` | 字符串 | 是 | **步骤指令**——模板作者编写的唯一提示词内容，必填且非空（纯空白视为空）；不支持任何变量引用（§3） |
 | `extra_inputs` | 字符串列表 | 否 | 输入声明：读取哪些 key，按声明顺序注入「输入信息」段（§3）；取不到值的 key 省略小节（缺失合法，见 §3 / §9） |
-| `outputs` | 条目列表 | 否 | 产出条目（统一数据模型，§6）：`{"name": …, "format": "origin" 或结构声明, "via": …, "update_mode": …}`；name 模板内唯一 |
+| `outputs` | 条目列表 | 否 | 产出条目（统一数据模型，§6）：`{"name": …, "format": "origin" 或结构声明, "via": …, "update_mode": …, "routing": [分支表]}`；name 模板内唯一。结构化条目可声明路由表（§4.1）——该结果的分支出向；object 条目与 origin 条目不带路由表 |
 | `format_retries` | 整数 | 否 | 条目加工失败后的修复重试次数，0–2，缺省 1；同 job 重跑不新增行（已交付，见 §6.5） |
 | `on_human_request` | 字符串 | 否 | agent 步骤运行中收到 agent 发起的人工请求时的处理方式：`pause`（缺省，挂起等待人工应答，同一 turn 从等待处继续，§8.3）/ `terminate`（问题直接作为回复交付给用户，不等待应答）。缺省值由 terminate 改为 pause（Issue #91）：一次提问不该静默终止整个编排，且简单 turn 自 Issue #51 起就是 pause，两条路径的默认行为现在一致。依赖旧默认 terminate 的模板请显式声明该属性。human 步骤不得声明（见 §8）。提问不设总量上限（`max_human_requests` 已废除：agent 与人的交互是正常交互而不是要配给的资源；历史模板残留该字段按未知键忽略） |
 | `join` | 字符串 | 否 | 汇聚声明：`all`（缺省，等全部到达才进入，无需显式写）/ `any`（任一到达即进入，T3 并行交付——轮内首个 completed 到达即进入，并取消同轮其余分支；失败 / 取消到达不触发；全部到达均非 completed 时 pending 激活作废并转轮收尾判定）。声明约束：`entry` 步骤不允许声明；可能来源步骤数（只计 entry 可达的 from）少于 2 的步骤声明没有意义，校验拒绝（§9） |
-| `mode` | 字符串 | 否 | 执行方式（分流轮的属性，T2 交付 serial、T3 交付 parallel）：`serial`（缺省，轮内分支串行执行）/ `parallel`（该步骤转移评估产生的分流轮内多分支同时在途，受模板级 `max_parallel` 限制）。声明 parallel 的模板不允许 `on_abnormal_exit: "resume"`（§9 校验） |
+| `mode` | 字符串 | 否 | 执行方式（分流轮的属性，T2 交付 serial、T3 交付 parallel）：`serial`（缺省，轮内分支串行执行）/ `parallel`（该步骤路由评估产生的分流轮内多分支同时在途，受模板级 `max_parallel` 限制）。声明 parallel 的模板不允许 `on_abnormal_exit: "resume"`（§9 校验） |
+| `routing` | 分支列表 | 否 | 该步骤 `response` 结果（最终回复全文 / human 提交文本）的路由表（§4.1）。结构化结果的路由表声明在对应 outputs 条目上；评估顺序：response 表先、条目表按声明序 |
 
 ## 3. 三段式提示词拼接（固定格式，作者只写第三段）
 
@@ -120,134 +121,146 @@ outputs 里声明）；要拿结构化 / 摘取值，读步骤声明的 outputs 
 返工不需要专门的返工提示词：审查步骤判「需修改」转回上游时，上游声明读
 `review-opinion` 条目（consume=once），回流后自然只看到新的审查意见。
 
-## 4. 转移规则与终态
+## 4. 路由表与终态（协议 v3，2026-11-11 重写）
 
-### 4.1 规则字段
+流转的语义单元是**结果（Result）**：路由表声明在步骤产出的结果上——
+`step.routing` 是 response 结果（最终回复全文；human 步骤即提交文本）的
+表，结构化 outputs 条目用 `outputs[].routing` 声明自己的表。一条分支 =
+画布上的一根线；一个步骤全部表的命中目标并集 = 它的出行为。
 
 ```json
-{"from": "clara_review", "when": {"output.verdict": "需修改"}, "to": "archer", "max_loops": 2}
+{
+  "review": {
+    "config": "审查方案",
+    "outputs": [
+      {"name": "review-result", "format": {"type": "enum", "values": ["通过", "需修改", "需人工确认"]},
+       "routing": [
+         {"when": "需修改", "to": "design"},
+         {"when": "需人工确认", "to": "human_confirm"},
+         {"when": "通过", "to": "end"}
+       ]}
+    ]
+  },
+  "design": {
+    "config": "设计",
+    "routing": [{"when": true, "to": "review"}]
+  }
+}
 ```
+
+### 4.1 分支字段
 
 | 字段 | 说明 |
 | --- | --- |
-| `from` | 必填，必须是已声明步骤 id |
-| `when` | `"otherwise"` / `"always"` / 对象（转移条件操作符，见 §4.1.1）；对象的键只允许 `status`（值 ∈ completed/failed/error/cancelled，或 `{"in": [...]}` 清单）与 `output.<名>`（名与值必须匹配 from 步骤自身声明的 outputs 条目：enum / number / boolean / string 条目按条目名，object 条目按字段名——字段提升）。多键为 AND |
-| `to` | 四类取值：已声明步骤 id（进入该步骤）/ 步骤 id 列表（固定多路分流，命中即同轮激活全部目标，§4.3）/ `null`（成功收尾，turn completed）/ `"failed"`（失败终止，turn 直接 failed，可选 `message` 字符串写入错误信息）。列表形态不允许为空、不允许重复 id、不允许混入 `null` / `"failed"` |
-| `continue` | 可选布尔，缺省 false。`true` = 命中后继续评估后续规则（连续评估，全部命中规则的目标取并集执行，§4.1.2）；false = 命中即停（现行语义）。约束：声明 `continue` 的规则其 `to` 不得为 `null` / `"failed"`；`otherwise` 上不得声明 `continue` |
-| `max_loops` | 可选，1–10，缺省 3。循环预算按规则计数；预算耗尽的规则直接视为不命中（不报错），不中断连续评估 |
+| `when` | `true`（无条件命中）/ `"otherwise"`（默认分支：该表内此前分支全不命中时生效，每表至多一条且必须最后）/ 裸字面量（等值简写）/ 操作符对象（`{"in": [...]}` / `{"match": …}` 标量；`{"contains": …}` / `{"contains_any": [...]}` 清单）。字面量 / in 值必须属于结果的枚举取值域（enum 条目）；清单结果只允许 contains / contains_any；标量 / response 结果不允许 contains 类操作符；object 条目不携带路由表 |
+| `to` | 已声明步骤 id（进入该步骤）/ 步骤 id 列表（固定多路分流，命中即同轮激活全部目标，§4.3）/ `"end"`（成功收尾，turn completed）。列表形态不允许为空、不允许重复 id、不允许混入 `"end"` |
+| `continue` | 可选布尔，缺省 false。`true` = 命中后继续评估本表后续分支（连续评估，全部命中分支的目标取并集，§4.2）；false = 命中即停本表。约束：声明 `continue` 的分支其 `to` 不得为 `"end"`；默认分支不得声明 `continue`；未声明 `continue` 的 `when: true` 分支必须位列本表最后（其后的分支永不评估）；声明 `when: true` 的表不得再声明默认分支 |
 
-#### 4.1.1 转移条件操作符（T2 分流交付）
+v2 的顶层 `transitions` 数组、`status` 条件、`to: "failed"`、规则级
+`max_loops` / `message` 已从协议删除（保存 400 指引改写）；存量模板在服务
+启动时自动迁移（always→true、output 条件→条目表、to:null→end；status /
+max_loops / message / failed 丢弃并逐条记日志）。
 
-条件的值有两种语法形态：**裸值**（等值简写，现行写法）与**操作符对象**
-（恰好一个操作符键）。条件语义与提取形态解耦、显式声明：
+### 4.2 评估语义（for each branch: if match: do; if stop: break）
 
-| 操作符 | 适用字段 | 语义 |
-| --- | --- | --- |
-| 裸值 / `match` | 标量字段（enum 条目值 / object 标量字段 / status） | 等值比较（现行语义） |
-| `in` | 标量字段 | 值属于给定文本清单之一（多值任一命中） |
-| `contains` | 清单字段（object 条目 `[]` 声明 / list 条目） | 提取清单中存在该值（逐元素精确等值） |
-| `contains_any` | 清单字段 | 提取清单与给定文本清单存在交集 |
-| `"always"`（规则级） | 不引用字段 | 无条件命中——不看提取结果、不看 job 状态 |
+job 完成后按**表序**评估：response 表先、outputs 条目表按声明序。表内分支
+按声明序逐条评估：命中分支激活其目标；命中分支声明 `continue` 则继续看本表
+下一分支，否则本表结束；默认分支在该表此前全不命中时命中；`to: "end"` 命中
+= 成功终结，整个评估立即停止。全部表命中目标取并集（同轮同步骤去重）构成
+激活集合；一张表都不命中且无默认分支 → turn 失败（`no_transition`）。
 
-写法示例：
+无任何路由表的步骤 = **终态步骤**：完成即成功终结（分流模板里单个分支走到
+成功终态不单独决定 turn 终态——turn 成功收尾 = 全部分支推进完毕且出现过成
+功终结且无失败终结，§4.3）。
 
-```json
-{"output.verdict": "通过"}
-{"output.verdict": {"in": ["通过", "需人工确认"]}}
-{"output.tags": {"contains": "风险"}}
-{"output.tags": {"contains_any": ["风险", "安全"]}}
-{"status": {"in": ["failed", "error"]}}
-{"from": "analyze", "when": "always", "continue": true, "to": "archive"}
-```
+### 4.3 三情形异常模型（v3 核心变更）与分流轮调度
 
-形态与操作符的匹配由静态校验强制：`match` / `in` 只能用于标量字段，
-`contains` / `contains_any` 只能用于清单字段；清单字段不允许裸值条件。
-`in` / `contains_any` 的操作数为非空、不重复、不超过 32 项的文本清单。
-数字 / 布尔提取值按文本形态比较（如提取值 `3` 与条件 `"3"` 相等）；json
-字段值为 null 时按 JSON 书写形态与 `"null"` 比较（不产出 `"None"`）。
-`always` 与 `otherwise` 是两个不同的东西：`always` 无条件命中、可与
-`continue` 组合表达"必执行分支"；`otherwise` 只在此前无任何规则命中时
-生效、必须位列最后。约束（校验拒绝）：声明 `always` 的步骤不得再声明
-`otherwise`；`always` 未声明 `continue` 时其后不得再有任何规则。
+「failed」在 v3 里不再是一种流转目标。job 的失败按三种情形处理：
 
-#### 4.1.2 连续评估（continue）与多命中并集
+1. **agent 崩溃 / baton 错误码**——不进任何路由表，turn 以机制失败收场
+   （错误码取 job 自身，如 `startup_check_failed`；无码时 `step_failed` /
+   `step_error` / `step_cancelled`），回复为空，前端错误呈现沿用现行机制；
+2. **agent 报错返回**（任务无法继续执行）——同 1，对编排层无差别；
+3. **agent 正常完成但业务上无法继续**——这是 **Result 的一个取值**（如
+   enum 里加一个「无法继续」值），走正常分支路由（转人工 / 收尾步骤 /
+   end）。
 
-评估仍按声明顺序逐条进行；命中规则若声明 `continue: true` 则继续评估
-后续规则，否则评估终止（缺省，与现行逐字一致）。一次评估的全部命中
-规则的目标取并集构成激活集合，同一轮内同一步骤去重（只激活一次）。
-`otherwise` = 此前无任何规则命中时才命中（仍必须位列最后）。全部不命中
-（无 `otherwise`）→ turn 失败（`no_transition`）。
+情形 1/2 之后的下一次输入由模板级 `on_abnormal_exit` 决定（restart / resume，
+§8.5）。步骤级超时（`timeout_seconds`）到点 job 收口 cancelled，同样按机制
+失败收场，不再有 status 路由。
 
-评估规则：job 到终态后，取该步骤声明的转移规则**按声明顺序**逐条评估，首条
-命中即生效。**`otherwise` 每步骤至多一条，且必须位列该步骤转移规则的最后一
-条**（校验强制）。全部不命中（无 `otherwise`）→ 运行期 turn 失败
-（`no_transition`）——静态校验只保证结构合法与「entry 可达某个终态路径」，
-不保证运行期所有路径都有命中规则；需要全路径处理时为步骤补 `otherwise`。
+分流轮调度（一次评估产生多个目标时）不变：全部激活目标按激活顺序（表内分
+支声明序、分支内 `to` 列表序）排成就绪队列；轮的执行方式由来源步骤 `mode`
+决定（serial 一次一支 / parallel 并发，受模板级 `max_parallel` 上限约束，
+formatter job 计入合计，同步骤重入排队）：
 
-终态步骤 = 没有转移规则的步骤：分流模板里单个分支走到成功终态不再单独
-决定 turn 终态——turn 成功收尾 = 全部分支推进完毕（就绪队列清空）且出现
-过成功终结且无失败终结（§4.3）。
+- **失败快速终止**：任一分支 job 失败（三情形 1/2）或 no_transition → 立即
+  取消其余在途分支（含其格式化执行）、剩余未执行激活登记作废 → turn 失败。
+- **join 前向等待判定**：步骤进入条件 = 不存在已激活但尚未完成路由评估、
+  且其分支指向该步骤的其它步骤。条件分支未激活的路径不产生登记、不阻塞汇
+  聚；全部上游被筛选时该步骤不激活、不进入、也不构成失败。
+- **到达与渲染**：到达 = 路由命中登记的激活。步骤进入时其全部到达合并为一次
+  进入：恰 1 个 completed 到达保持单来源格式；多个 completed 到达用「上游步
+  骤输出」标题逐来源小节（同名来源带迭代号）；到达渲染与产物读取规则不变。
+- **轮收尾**：全部分支推进完毕且出现过成功终结 → turn 成功收尾；任一失败
+  终结 → 立即失败（见上）。
+- **join=any**（T3）：轮内首个 completed 到达即让汇聚步骤进入并取消同轮其
+  余分支；取消作用域 / 跨轮 pending 作废 / serial+any 语义不变（§4.3 的
+  join 字段表）。
+- **并行渲染顺序非确定（预期行为）**：多来源小节顺序 = 各分支完成评估的顺
+  索；需要确定顺序用串行执行或经产物读取。
+- **运行期死锁防护**：分支互相等待成环时 turn 失败（`join_deadlock`）。
+- **分支出口作者须知**：每条分支路径的出口收敛到三类——到达汇聚步骤、
+  `to: "end"`、终态步骤。覆盖检查（保存响应的 `warnings`，不阻断）：enum 结
+  果的分支字面量并集必须覆盖取值域（缺的值点名提示）；开放取值域（response /
+  string / number / 清单）的表必须有默认分支或 `when: true` 分支；从 entry
+  不可达的步骤同样提示。
 
-### 4.3 分流轮调度（T2 交付串行执行，T3 交付并行执行）
+保留字：`"end"` / `"failed"` 不允许作为步骤名（failed 为兼容旧数据保留拒
+收）；`main` / `_main` 是对话槽位保留名；步骤名以 `__formatter` 结尾被拒。
 
-命中多条规则或目标列表规则命中时，一次评估产生一个**分流轮**：全部激活
-目标按激活顺序（规则声明顺序、规则内 `to` 列表顺序）排成就绪队列。轮的
-执行方式由来源步骤的 `mode` 决定（声明在分流来源步骤上）：`serial` 一次
-一支；`parallel` 进入运行集合调度——等待集合完整的激活即刻并入在途集合
-并发执行，受模板级 `max_parallel` 上限约束（formatter job 计入合计），
-同一步骤已有在途 job 时新的进入请求排队（重入排队，保证对话槽位与产物
-写入不交叉）：
+### 4.4 condition 步骤（循环上限的显式形态）
 
-- **失败快速终止**：任一分支命中 `to: "failed"`（或 no_transition 等失败
-  终结）→ 立即取消其余在途分支（含其格式化执行）、剩余未执行激活登记
-  作废 → turn 失败，错误信息标明首发分支（并行轮）。
-
-- **join 前向等待判定**：步骤进入条件 = 不存在已激活但尚未完成转移评估、
-  且其预算内规则指向该步骤的其它步骤。等待集合只由运行期激活登记构成——
-  条件筛选未激活的路径不产生登记、不阻塞汇聚；全部上游被筛选时该步骤
-  不激活、不进入、也不构成失败。
-- **到达与渲染**：到达 = 转移命中登记的激活（含失败 / 取消路由的到达，
-  它们计入等待不阻塞汇聚）。步骤进入时其全部到达合并为一次进入：恰 1 个
-  completed 到达保持现状单来源格式；多个 completed 到达改用「上游步骤
-  输出」标题、每来源一个小节（同名来源小节带迭代号，如 `## plan（第 2 次）`）；
-  全部到达均非 completed 时第二段整段省略。
-- **轮收尾**：任一分支命中 `to: "failed"` 或无命中规则（`no_transition`）
-  → turn 立即失败（失败快速终止，见上）；全部分支推进完毕且出现过成功
-  终结 → turn 成功收尾。
-- **join=any**（T3）：轮内首个 completed 到达即让汇聚步骤进入（失败 /
-  取消到达不触发），并取消同轮其余分支。取消作用域：本轮各分支及其子轮
-  整棵子树递归取消；已被其它汇聚步骤消费 / 进入的到达不追回（该汇聚照常
-  执行）；跨轮指向同一汇聚步骤的 pending 到达作废（voided），其来源分支
-  照常走完；serial 轮 + any 同样合法（队列摘除登记 voided）。等待集合
-  完整且全部到达均非 completed 时：pending 激活作废并转轮收尾判定。
-- **并行渲染顺序非确定（预期行为）**：并行轮的到达登记顺序 = 各分支完成
-  评估的顺序，多来源小节顺序因此非确定；需要确定顺序的模板用串行执行或
-  经产物读取。
-- **运行期死锁防护**：分支互相等待成环时 turn 失败（`join_deadlock`，
-  错误信息列出等待中的步骤及其阻塞来源）。
-- **分支出口作者须知**：每条分支路径的出口收敛到四类——到达汇聚步骤、
-  `to: null`、终态步骤（无出向规则）、`to: "failed"`。为分流目标及其可达
-  链上的判定类步骤配 `otherwise` 是标准写法；模板创建 / 更新响应的
-  `warnings` 列表会对出口风险给出提示（不阻断）。条件激活分支的结果经
-  到达渲染传递给汇聚步骤，不经产物读取（`extra_inputs` 读取条件分支产物
-  与同波目标互相读取都会被校验拒绝）。
-
-`"failed"` 是步骤命名的保留字（防与失败终止取值混淆）；`main` / `_main` 是
-对话槽位保留名；步骤名以 `__formatter` 结尾被拒（该后缀保留给格式化执行的
-槽位命名）。
-
-### 4.2 两种失败处理写法（勿混淆）
+`type: "condition"` 的步骤由引擎**同步求值**（不消耗 agent / human 资源，
+不派进程），产出普通 Result 参与路由。首版提供循环检查形态：
 
 ```json
-{"from": "verify", "when": "otherwise", "to": "manual_review"}
+{
+  "id": "loop_check",
+  "type": "condition",
+  "condition": {"kind": "loop", "watch": "review", "limit": 3, "when_true": "达到上限"},
+  "outputs": [
+    {"name": "loop-state",
+     "format": {"type": "enum", "values": ["未达到", "达到上限"]},
+     "routing": [
+       {"when": "未达到", "to": "design"},
+       {"when": "达到上限", "to": "human_confirm"}
+     ]}
+  ]
+}
 ```
-转移去失败处理步骤——turn 继续走人工汇报流程，回复不为空。
+
+- 求值：本 turn 内 `watch` 步骤的执行次数 ≥ `limit` → 写 `when_true` 值，
+  否则写枚举里的另一个值；执行计数沿接续链继承（接续后循环上限仍生效）；
+- 典型接线：审查判「需修改」→ loop_check；未达到 → 回循环体，达到上限 →
+  人工步骤（Result → Human）；
+- 静态校验（#134 P0 决议 B）：condition 只读引擎内部固定状态（有限集、恒有
+  值），全部非法声明（watch 不存在 / 指向自身、limit 越界、when_true 不在
+  两值枚举内、outputs 不是恰好一个两值 enum、声明 config / provider /
+  extra_inputs 等 agent 字段）保存时直接拒绝；**不存在运行期求值错误路径**；
+- 求值记录以完成 job 形态落库（provider=condition），时间线与审计照常可见。
+
+### 4.5 业务失败与失败处理的写法（v3）
+
+业务上「做不下去」是 Result 的一个取值，用分支表达去留：
 
 ```json
-{"from": "verify", "when": "otherwise", "to": "failed", "message": "最终校验未通过"}
+{"when": "无法继续", "to": "human_confirm"}
 ```
-直接失败终止——turn 立即失败（`error_code=terminated`），回复为空，用户从
-job 历史与错误信息定位问题。
+
+转人工 / 收尾步骤，turn 继续走完（完成态收尾，业务结论由结果与
+final_response 承载）。v3 不存在 `to: "failed"`：机制失败（崩溃 / 报错 /
+取消）不进路由，由 on_abnormal_exit 处理（§4.3 / §8.5）。
 
 ## 5. turn 的最终回复（final_response）
 
@@ -257,8 +270,8 @@ job 历史与错误信息定位问题。
 - 一切失败 / 取消 / 中断终态，回复恒为空——失败场景用户需要的是错误码与 job
   历史，不虚构回复；
 - **静态保证**：引用的 key 必须存在写入声明，且删除该 key 的全部写入步骤后，
-  entry 不可达任何成功类终态路径（`to: null` 规则的来源步骤、无转移规则的
-  终态步骤；`to: "failed"` 终态路径不计入——失败终止的回复本就为空）。
+  entry 不可达任何成功类终态路径（`to: "end"` 分支的来源步骤、无路由表的
+  终态步骤）。
 
 ## 6. outputs 条目（统一数据模型，2026-11-08 改版）
 
@@ -285,7 +298,8 @@ step 的产出统一为 `outputs` **条目列表**：每条目是一个命名值
 | `format` | `"origin"` 或对象 | 是 | `"origin"` = 不加工，response 原文即条目值；对象 = 结构声明（§6.2） |
 | `via` | 字符串 | 否 | 加工通道（§6.3），缺省 `formatter_job`；origin 条目不带 |
 | `update_mode` | 字符串 | 否 | `overwrite` 覆盖更新（缺省）/ `append` 增量叠加（累积范围本 turn 内，拼接分隔符权威原文 `\n\n---\n\n`） |
-| `consume` | 字符串 | 否 | 读取行为（写入方声明，见 §6.7）：`always` 长期可读（缺省）/ `once` 一批读取方消费后即不可见 |
+| `consume` | 字符串 | 否 | 读取行为（写入方声明，见 §6.7）：`always` 长期可读（缺省）/ `once` 一批读取方消费后即不可见。消费批次身份带 turn 维度（Issue #135）：标记形如 `<turn>#<activation>`，接续链上编号碰撞不会让已消费值复活 |
+| `routing` | 分支列表 | 否 | 该结果的路由表（§4.1；结构化条目专属——origin 条目的值就是 response 全文，其表声明在步骤级 `routing`；object 条目不支持路由） |
 
 条目数量不限：一个 response 可被加工任意多次（1 个 enum 给路由 + N 个结构化条目给下游
 + M 个 origin 累积全文，一次回复三种加工并存）。
@@ -431,15 +445,13 @@ spawn 进程——引擎执行到该步骤时 job 进入 `waiting_human` 等待�
 ```json
 {"name": "free-judge", "entry": "note",
  "steps": {
-   "note": {"type": "human", "config": "请写明诉求"},
+   "note": {"type": "human", "config": "请写明诉求",
+            "routing": [{"when": true, "to": "judge"}]},
    "judge": {"provider": "opencode", "config": "请判断诉求能否自动处理",
-             "outputs": [{"name": "verdict", "format": {"type": "enum", "values": ["通过", "需修改"]}}]},
-   "fix": {"provider": "opencode", "config": "请修复"}},
- "transitions": [
-   {"from": "note", "when": {"status": "completed"}, "to": "judge"},
-   {"from": "judge", "when": {"output.verdict": "需修改"}, "to": "fix"},
-   {"from": "judge", "when": {"output.verdict": "通过"}, "to": null},
-   {"from": "fix", "when": {"status": "completed"}, "to": null}]}
+             "outputs": [{"name": "verdict", "format": {"type": "enum", "values": ["通过", "需修改"]},
+                          "routing": [{"when": "需修改", "to": "fix"},
+                                      {"when": "通过", "to": "end"}]}]},
+   "fix": {"provider": "opencode", "config": "请修复"}}}
 ```
 
 人工只写自由意见（无 verdict）→ 判断步骤声明读 `confirm.response`（人工提交全文的自动回复产物），
@@ -598,12 +610,12 @@ agent 的提问」（透传）：**不**产生 origin=human 消息、**不**做�
 | turn 终态 | 异常收尾种类 | 说明 |
 | --- | --- | --- |
 | `cancelled` | 取消 | 用户取消 |
-| `failed`（`error_code` 不是 `terminated`） | 步骤失败 | 流程走不下去 |
+| `failed` | 机制失败（步骤 job 失败 / 超时取消等，§4.3 情形 1/2） | 流程走不下去 |
 | `incomplete` | 未完成 | 进程重启导致 |
 | `completed` + `stop_reason=human_request` | 人工请求收尾 | §8.2 |
 
-`to:"failed"` 规则的显式失败终止（`error_code=terminated`）**不算**异常收尾
-——那是模板作者显式声明的「此路不通」。
+v3 不再产生 `error_code=terminated`（显式失败终止目标已删除）；历史行的
+该分类规则保留用于旧数据读取。
 
 ### 8.5 异常收尾后的接续（resume）
 
@@ -630,14 +642,14 @@ turn 异常收尾（§8.4）之后，用户在同一个会话里再输入一次�
 
 #### 8.5.2 断开步骤
 
-断开步骤 = 异常收尾时**目标未达成**、且尚有后续路径（至少一条声明的出向
-转移）的步骤。目标未达成有四种情形：job 失败 / job 取消 / job 未完成 /
+断开步骤 = 异常收尾时**目标未达成**、且尚有后续路径（路由表至少一条分支
+进入步骤）的步骤。目标未达成有四种情形：job 失败 / job 取消 / job 未完成 /
 job 完成但因人工请求终止（产出只是问题原文，步骤的业务目标没达成）。
 
 **job 是否 completed 不是判据，目标是否达成为判据**。因此：
 
-- 停在终态步骤（没有出向转移）的 turn 不可接续；
-- job 正常完成、只是没有命中任何转移规则（`no_transition`）而失败的 turn，
+- 停在终态步骤（没有路由表）的 turn 不可接续；
+- job 正常完成、只是全部路由表未命中（`no_transition`）而失败的 turn，
   目标已达成，同样不可接续。
 
 T2 分流扩展：**存在未消费 pending 激活的目标步骤也算断开步骤**（voided
@@ -717,7 +729,7 @@ turn 全部记录可查询；重置的只有流程级的状态——循环预算
 
 | 类别 | 规则 |
 | --- | --- |
-| 结构 | `entry` 必须是已声明步骤；`from` 必须是已声明步骤；`to` 只允许已声明步骤 id / `null` / `"failed"`；从 entry 可达至少一个终态路径（终态步骤、`to:null` 规则或 `to:"failed"` 规则）；步骤数 ≤ 16、转移数 ≤ 64 |
+| 结构 | `entry` 必须是已声明步骤；`to` 只允许已声明步骤 id / 步骤 id 列表 / `"end"`；顶层 `transitions` 拒收（v3 已废除，指引改写为路由表）；从 entry 可达至少一个终态路径（终态步骤或 `to:"end"` 分支）；步骤数 ≤ 16、分支总数 ≤ 64；`"end"` / `"failed"` 为保留步骤名 |
 | 命名 | 步骤名匹配 `^[a-z][a-z0-9_]{0,31}$`，不得为保留字 `main` / `_main` / `failed`，不得以 `__formatter` 结尾；模板名不得以 `__` 开头 |
 | otherwise | 每步骤至多一条，且必须位列该步骤转移规则的最后一条 |
 | 指令 | `config` 必填且非空（纯空白视为空） |
@@ -731,9 +743,9 @@ turn 全部记录可查询；重置的只有流程级的状态——循环预算
 | 人工请求 | `on_human_request` 只允许 `terminate` / `pause`；human 步骤不得声明（`max_human_requests` 已废除，残留字段按未知键忽略） |
 | 接续 | `on_abnormal_exit` 只允许 `restart` / `resume`；`max_resume_depth` 必须是 1–10 的整数 |
 | 汇聚 | `join` 取值只允许 `all` / `any`；`entry` 步骤不允许声明 `join`；可能来源步骤数（只计 entry 可达的 from）少于 2 的步骤声明 `join` 拒绝（不可达步骤的规则不计入来源数） |
-| 分流 | `to` 列表非空、无重复 id、不混 `null` / `"failed"`；`continue` 必须是布尔；声明 `continue` 的规则其 `to` 不得为 `null` / `"failed"`；`otherwise` 不得声明 `continue`；`always` 未声明 `continue` 时其后不得再有规则；声明 `always` 的步骤不得声明 `otherwise`；条件操作符形态匹配（`match` / `in` 只用于标量字段，`contains` / `contains_any` 只用于清单字段，清单字段裸值拒绝）；`in` / `contains_any` 操作数非空、不重复、≤ 32 项；`status` 的 `in` 取值必须属于四种终态；步骤级 `mode` 只允许 `serial` / `parallel`；`mode="parallel"` 的模板声明 `on_abnormal_exit: "resume"` 拒绝（T3 首版限制，错误信息指明可改用 restart 或改串行）；模板级 `max_parallel` 必须是 1–8 的整数；fan-out 模板（存在目标列表或 `continue` 规则）必须显式声明 `final_response`；同一分流轮的目标之间（规则 i、j 可同命中 ⟺ 区间 [i, j) 的规则全部声明 `continue`）不允许互相 `extra_inputs` 读取 |
+| 分流 | `to` 列表非空、无重复 id、不混 `"end"`；`continue` 必须是布尔；声明 `continue` 的分支其 `to` 不得为 `"end"`；默认分支（`otherwise`）至多一条、必须位列本表最后、不得声明 `continue`；`when: true` 未声明 `continue` 时其后不得再有分支；声明 `when: true` 的表不得再声明 `otherwise`；条件形态按结果取值域匹配（enum 字面量 / `in` 必须在枚举内；清单结果只允许 `contains` / `contains_any`；标量与 response 结果拒绝 contains 类；object 与 origin 条目不带路由表）；`in` / `contains_any` 操作数非空、不重复、≤ 32 项；condition 步骤：`condition` 只允许 kind/watch/limit/when_true，kind=loop、watch 为已声明的其它步骤、limit ∈ 1–10、when_true ∈ 两值枚举、outputs 恰好一个两值 enum、不得声明 config / provider / agent / extra_inputs 等字段；步骤级 `mode` 只允许 `serial` / `parallel`；`mode="parallel"` 的模板声明 `on_abnormal_exit: "resume"` 拒绝（T3 首版限制）；模板级 `max_parallel` 必须是 1–8 的整数；fan-out 模板（存在目标列表或 `continue` 分支）必须显式声明 `final_response`；同一分流轮的目标之间（同表分支 i、j 可同命中 ⟺ 区间 [i, j) 的分支全部声明 `continue`；同步骤多表命中取并集，跨表目标视为可同轮）不允许互相 `extra_inputs` 读取 |
 | 删除语义 | 删除步骤时，目标列表包含被删步骤的转移规则整条移除（目标不可分割）；单目标规则只移除该目标。final_response 的可达性检查沿用删除语义（成功类终态路径必须经过写入方） |
-| 其他 | `deliverables` 的 key 必须有写入声明；`timeout_seconds` / `max_loops` / `format_retries` / `max_parallel` 取值范围见表 |
+| 其他 | `deliverables` 的 key 必须有写入声明；`timeout_seconds` / `format_retries` / `max_parallel` / condition 的 `limit` 取值范围见表 |
 
 ## 10. 完整示例（dev-pipeline，对应用户真实场景）
 
@@ -741,85 +753,84 @@ turn 全部记录可查询；重置的只有流程级的状态——循环预算
 {
   "name": "dev-pipeline",
   "entry": "archer",
-  "deliverables": ["plan", "delivery_report"],
+  "deliverables": ["plan", "code_verdict", "delivery_report"],
   "final_response": {"artifact": "delivery_report"},
   "formatter": {"provider": "opencode"},
   "steps": {
     "archer": {
       "provider": "opencode", "agent": "archer",
-      "config": "请完成方案设计：完整方案写入 .opencode/plans/ 目录，回复中给出方案摘要与文档路径。若「输入信息」含审查意见，请按意见修订方案。",
-      "outputs": [{"name": "plan", "format": "origin", "update_mode": "overwrite"}]
+      "config": "请依据用户诉求产出规划方案，写入工作区文档。",
+      "outputs": [{"name": "plan", "format": "origin"}],
+      "routing": [{"when": true, "to": "clara_review"}]
     },
     "clara_review": {
       "provider": "opencode", "agent": "clara",
+      "config": "请审查方案，给出结论。",
       "extra_inputs": ["plan"],
-      "config": "「输入信息」中的 plan 是一份设计方案（内含方案摘要与文档路径，需要全文时自行读取文档）。请审阅该方案，给出结论与修改意见。",
-      "outputs": [
-        {"name": "verdict", "format": {"type": "enum", "values": ["通过", "需修改", "需人工确认"]}},
-        {"name": "review_verdict", "format": {"type": "enum", "values": ["通过", "需修改", "需人工确认"]}}
-      ]
+      "outputs": [{"name": "verdict", "format": {"type": "enum", "values": ["通过", "需修改", "需人工确认"]},
+                   "routing": [
+                     {"when": "需修改", "to": "archer"},
+                     {"when": "通过", "to": "cody"},
+                     {"when": "需人工确认", "to": "manual_review"}
+                   ]}]
     },
     "cody": {
       "provider": "opencode", "agent": "cody",
-      "extra_inputs": ["plan"],
-      "config": "「输入信息」给出了最新方案的摘要与文档路径，请读取文档后按方案实施开发与自测。若含代码审查意见，请按意见修改代码。"
+      "extra_inputs": ["plan", "review_opinion"],
+      "config": "「输入信息」给出了最新方案的摘要与文档路径，请读取文档后按方案实施开发与自测。若含代码审查意见，请按意见修改代码。",
+      "routing": [{"when": true, "to": "clara_code_review"}]
     },
     "clara_code_review": {
       "provider": "opencode", "agent": "clara",
       "config": "请 review 当前分支相对 main 的全部代码改动，给出结论与修改意见。",
-      "outputs": [{"name": "code_verdict", "format": {"type": "enum", "values": ["通过", "需修改", "需人工确认"]}}]
+      "outputs": [{"name": "code_verdict", "format": {"type": "enum", "values": ["通过", "需修改", "需人工确认"]},
+                   "routing": [
+                     {"when": "需修改", "to": "cody"},
+                     {"when": "通过", "to": "saber"},
+                     {"when": "需人工确认", "to": "manual_review"}
+                   ]}]
     },
     "saber": {
       "provider": "opencode", "agent": "saber",
       "config": "开发已完成并通过代码审查。请完成分支提交与 MR 流程，并输出交付说明。",
-      "outputs": [{"name": "delivery_report", "format": "origin"}]
+      "outputs": [{"name": "delivery_report", "format": "origin"}],
+      "routing": [{"when": true, "to": "verify"}]
     },
     "verify": {
       "provider": "opencode", "agent": "saber",
       "config": "请执行最终验证：运行构建与全部测试，确认交付可用。",
-      "outputs": [{"name": "final_verdict", "format": {"type": "enum", "values": ["通过", "不通过"]}}]
+      "outputs": [{"name": "final_verdict", "format": {"type": "enum", "values": ["通过", "不通过"]},
+                   "routing": [
+                     {"when": "通过", "to": "end"},
+                     {"when": "不通过", "to": "manual_review"}
+                   ]}]
     },
     "manual_review": {
       "provider": "opencode", "agent": "saber",
       "extra_inputs": ["plan"],
-      "config": "本次工作流已停止自动推进，进入人工确认环节。请汇总当前各步骤进展、已有方案与需人工确认的事项，输出情况说明。"
+      "config": "本次工作流已停止自动推进，进入人工确认环节。请汇总当前各步骤进展、已有方案与需人工确认的事项，输出情况说明。",
+      "routing": [{"when": true, "to": "end"}]
     }
-  },
-  "transitions": [
-    {"from": "archer", "when": {"status": "completed"}, "to": "clara_review"},
-    {"from": "clara_review", "when": {"output.verdict": "需修改"}, "to": "archer", "max_loops": 2},
-    {"from": "clara_review", "when": {"output.verdict": "通过"}, "to": "cody"},
-    {"from": "clara_review", "when": {"output.verdict": "需人工确认"}, "to": "manual_review"},
-    {"from": "clara_review", "when": "otherwise", "to": "manual_review"},
-    {"from": "cody", "when": {"status": "completed"}, "to": "clara_code_review"},
-    {"from": "clara_code_review", "when": {"output.verdict": "需修改"}, "to": "cody", "max_loops": 2},
-    {"from": "clara_code_review", "when": {"output.verdict": "通过"}, "to": "saber"},
-    {"from": "clara_code_review", "when": {"output.verdict": "需人工确认"}, "to": "manual_review"},
-    {"from": "clara_code_review", "when": "otherwise", "to": "manual_review"},
-    {"from": "saber", "when": {"status": "failed"}, "to": "manual_review"},
-    {"from": "saber", "when": {"status": "completed"}, "to": "verify"},
-    {"from": "verify", "when": {"output.verdict": "通过"}, "to": null},
-    {"from": "verify", "when": "otherwise", "to": "failed", "message": "最终校验未通过"},
-    {"from": "manual_review", "when": {"status": "completed"}, "to": "failed", "message": "自动推进已停止，已由人工汇报步骤汇总进展，转入人工处理"}
-  ]
+  }
 }
 ```
 
 要点：
 
-- 返工循环：clara 判「需修改」回 archer，预算 2 次；预算耗尽后该规则不再命中，
-  由 `otherwise` 默认规则转人工汇报步骤；
-- 人工汇报步骤只汇报、不写产物：`delivery_report` 已由 saber 写入，产物 key 在
-  模板内必须唯一（§9），所以 manual_review 不再写它。它只读 `plan`
-  （`extra_inputs`）来汇总进展——人工介入时 saber 可能还没跑，`delivery_report`
-  未必有值。完成后走 `to: "failed"` 失败终止（§4.2 的第二种写法）：turn 失败、
-  回复为空，汇总内容在 job 记录与消息历史里查；
+- 返工循环由 enum 取值显式表达（需修改 → 上游），循环上限用
+  `type: "condition"` 的 loop 检查步骤显式声明（§4.4）——需要上限时在回边
+  与循环体之间插入 loop_check，未达到回循环体、达到上限转人工；
+- 人工汇报步骤 manual_review 是业务收尾：完成后 `to: "end"` 成功收尾，汇总
+  内容即 turn 回复（final_response 未覆盖它的场景取缺省「最后执行的 step
+  输出」）；
+- saber job 崩溃 / 报错不进路由：turn 机制失败收场（§4.3 情形 1/2），
+  `on_abnormal_exit` 决定下次输入行为；
 - 非相邻依赖：即使流程走了两轮返工，cody 经 `extra_inputs: ["plan"]` 读到的
   也是 archer 最新一次的方案（overwrite 模式）；
 - final_response：流程最后一步是校验类步骤 verify，有价值的回复是 saber 的
-  交付报告——turn 回复取 `delivery_report`；verify 不通过走 `to: "failed"`
-  失败终止，回复为空、错误信息为「最终校验未通过」；
-- otherwise 规则必须位列每步骤规则的最后一条（示例即按此写法）。
+  交付报告——turn 回复取 `delivery_report`；
+- enum 取值域全覆盖：三个判定步骤的分支字面量都覆盖全部取值，保存无警告
+  （覆盖检查是提示级，缺值会点名）。
 
 ### 10.1 固定分流示例（to 列表，竞争模式）
 
@@ -830,33 +841,32 @@ turn 全部记录可查询；重置的只有流程级的状态——循环预算
   "deliverables": ["proposal_a", "proposal_b", "chosen"],
   "final_response": {"artifact": "chosen"},
   "steps": {
-    "brief": {"provider": "…", "agent": "archer", "config": "请把用户诉求整理成候选方案任务书。"},
+    "brief": {"provider": "…", "agent": "archer", "config": "请把用户诉求整理成候选方案任务书。",
+              "routing": [{"when": true, "to": ["plan_a", "plan_b"]}]},
     "plan_a": {"provider": "…", "agent": "cody", "extra_inputs": ["brief.response"], "config": "请依据「输入信息」中 brief.response 的任务书，从稳妥实现的角度产出候选方案。",
-               "outputs": [{"name": "proposal_a", "format": "origin"}]},
+               "outputs": [{"name": "proposal_a", "format": "origin"}],
+               "routing": [{"when": true, "to": "judge"}]},
     "plan_b": {"provider": "…", "agent": "faker", "extra_inputs": ["brief.response"], "config": "请依据「输入信息」中 brief.response 的任务书，从大胆构想的角度产出候选方案。",
-               "outputs": [{"name": "proposal_b", "format": "origin"}]},
+               "outputs": [{"name": "proposal_b", "format": "origin"}],
+               "routing": [{"when": true, "to": "judge"}]},
     "judge": {"provider": "…", "agent": "clara", "extra_inputs": ["proposal_a", "proposal_b"],
               "config": "「输入信息」是两个候选方案，请评估并选出最优方案。",
-              "outputs": [{"name": "verdict", "format": {"type": "enum", "values": ["已选定", "全部不合格"]}}],
-              "outputs": [{"name": "chosen", "format": "origin"}]},
+              "outputs": [{"name": "verdict", "format": {"type": "enum", "values": ["已选定", "全部不合格"]},
+                           "routing": [
+                             {"when": "已选定", "to": "end"},
+                             {"when": "otherwise", "to": "manual_review"}
+                           ]},
+                          {"name": "chosen", "format": "origin"}]},
     "manual_review": {"provider": "…", "agent": "hoster",
-                      "config": "候选方案全部不合格，请汇总缺陷供人工处理。"}
-  },
-  "transitions": [
-    {"from": "brief", "when": {"status": "completed"}, "to": ["plan_a", "plan_b"]},
-    {"from": "plan_a", "when": {"status": "completed"}, "to": "judge"},
-    {"from": "plan_b", "when": {"status": "completed"}, "to": "judge"},
-    {"from": "judge", "when": {"output.verdict": "已选定"}, "to": null},
-    {"from": "judge", "when": "otherwise", "to": "manual_review"},
-    {"from": "manual_review", "when": {"status": "completed"},
-     "to": "failed", "message": "候选方案全部不合格，转入人工处理"}
-  ]
+                      "config": "候选方案全部不合格，请汇总缺陷供人工处理。",
+                      "routing": [{"when": true, "to": "end"}]}
+  }
 }
 ```
 
-要点：judge 读取固定分流分支的产物是合法的（删除语义按"目标列表规则整条
-移除"口径检查）；judge 与 manual_review 的规则链把每条分支出口收敛到四类
-合法出口。
+要点：judge 读取固定分流分支的产物是合法的（删除语义按"目标列表分支整条
+移除"口径检查）；judge 的路由表挂在 verdict 条目上（已选定 → end、默认 →
+manual_review）。业务收尾 manual_review 完成即成功收尾。
 
 ### 10.2 标签路由示例（contains + continue，数据决定子集）
 
@@ -867,26 +877,26 @@ turn 全部记录可查询；重置的只有流程级的状态——循环预算
   "final_response": {"artifact": "final"},
   "steps": {
     "analyze": {"provider": "…", "agent": "archer", "config": "请分析诉求，命中的检查项在标签清单里列出。",
-                "outputs": [{"name": "result", "format": {"type": "object", "fields": ["summary", "tags[]"]}}]},
-    "risk_check": {"provider": "…", "agent": "hugo", "config": "请做风险排查。"},
-    "compliance_review": {"provider": "…", "agent": "clara", "config": "请做合规审查。"},
+                "outputs": [{"name": "tags", "format": {"type": "list", "items": {"type": "string"}},
+                             "routing": [
+                               {"when": {"contains": "风险"}, "continue": true, "to": "risk_check"},
+                               {"when": {"contains": "合规"}, "continue": true, "to": "compliance_review"},
+                               {"when": "otherwise", "to": "summarize"}
+                             ]}]},
+    "risk_check": {"provider": "…", "agent": "hugo", "config": "请做风险排查。",
+                   "routing": [{"when": true, "to": "summarize"}]},
+    "compliance_review": {"provider": "…", "agent": "clara", "config": "请做合规审查。",
+                          "routing": [{"when": true, "to": "summarize"}]},
     "summarize": {"provider": "…", "agent": "hoster", "config": "「输入信息」是各专项检查结果，请汇总。",
                   "outputs": [{"name": "final", "format": "origin"}]}
-  },
-  "transitions": [
-    {"from": "analyze", "when": {"output.tags": {"contains": "风险"}}, "continue": true, "to": "risk_check"},
-    {"from": "analyze", "when": {"output.tags": {"contains": "合规"}}, "continue": true, "to": "compliance_review"},
-    {"from": "analyze", "when": "otherwise", "to": "summarize"},
-    {"from": "risk_check", "when": {"status": "completed"}, "to": "summarize"},
-    {"from": "compliance_review", "when": {"status": "completed"}, "to": "summarize"}
-  ]
+  }
 }
 ```
 
-分支结果经到达渲染传递：summarize 的第二段按到达顺序渲染各分支输出小节。
-若无论结论如何都要归档（必执行分支），在规则链**首位**加
-`{"from": "analyze", "when": "always", "continue": true, "to": "archive"}`
-并补 archive 的出向规则；声明 always 后不得再声明 otherwise（校验拒绝）。
+路由挂在独立的清单条目 `tags` 上（object 条目不支持路由——需要路由的字段
+单独声明条目）。若无论结论如何都要归档（必执行分支），在表**首位**加
+`{"when": true, "continue": true, "to": "archive"}` 并补 archive 的出向规则；
+声明 when=true 后不得再声明 otherwise（校验拒绝）。
 
 ## 11. 错误码
 
@@ -899,8 +909,8 @@ turn 全部记录可查询；重置的只有流程级的状态——循环预算
 | `artifact_missing` | 读取未写入的条目 key（静态校验的运行期防御） | 运行期（已交付） |
 | `artifact_not_found` | 声明了条目但 job 无 assistant 消息可写入 | 运行期（已交付） |
 | `provider_missing` | 步骤无法解析出 provider | 运行期（已交付） |
-| `no_transition` | 步骤终态后无任何命中规则且无 otherwise | 运行期（已交付） |
+| `no_transition` | 步骤完成后全部路由表未命中且无默认分支 | 运行期（v3） |
 | `join_deadlock` | 分流分支互相等待成环、无法推进（错误信息列出等待中的步骤及其阻塞来源） | 运行期（T2 分流交付） |
-| `terminated` | `to: "failed"` 失败终止规则命中 | 运行期（已交付） |
+| `step_failed` / `step_error` / `step_cancelled` | 步骤 job 机制失败（v3 三情形 1/2，不路由；有自身错误码时以 job 的错误码为准） | 运行期（v3） |
 | `turn_timeout` | 编排 turn 超过模板总时长上限 | 运行期（已交付） |
 | `engine_error` | 引擎内部异常兜底 | 运行期（已交付） |

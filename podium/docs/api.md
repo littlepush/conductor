@@ -180,7 +180,7 @@ GET /api/sessions/{sid}/turns/{tid}/transitions    # 转移评估记录（分页
 - job 条目：`{job_id, turn_id, session_id, kind, step_id, iteration, seq, provider, agent, conversation, status, exit_code, error_code, error_message, output, usage, format_retry_count, duration_ms, started_at, finished_at, created_at, inputs}`（`inputs` 是本次装配读到 / 缺失的 key 清单 `[{name, present}]`，无装配的 job 为 null）（`prompt_json` / `prompt_history_json` 不返回，复现走库内排障）；**job 详情例外（W10）**：`GET …/jobs/{job_id}?include=prompt_history`（默认不含）附加 `prompt_history`——`prompt_history_json` 解析为字符串数组（一次格式修复重跑的纠正提示 = 一条，按追加顺序排列），从未纠正（库里 NULL）时为 `[]`；jobs 列表接口与 WS job 帧不含该字段；
 - 等待中的 job 另带两个字段：`wait_kind`（等待类型）与 `waiting_request`（等待中的人工请求原文，见 §4.2f）；
 - artifact 条目：`{name, job_id, formatted, format, update_mode, consume, consumed_at, content, created_at}`（`consume` 是写入方声明的读取行为 always/once；`consumed_at` 只在 once 值已被消费时携带）；
-- 转移评估条目：`{id, from_job_id, step_id, matched, detail, next_step_id, created_at}`——`matched` 是首个命中规则的下标（无命中为 null）；`detail` 是评估明细对象（`{job_status, rules: [{index, when, to, eligible, matched}]}`，逐规则记录，可回答「join 为何不等某条路径」）；
+- 转移评估条目：`{id, from_job_id, step_id, matched, detail, next_step_id, created_at}`——`matched` 是首个命中分支的全局扁平下标（无命中为 null）；`detail` 是评估明细对象（v3 起 `{job_status, tables: [{result, branches: [{index, when, to, matched}]}]}`，按表分组逐分支记录，可回答「join 为何不等某条路径」；旧记录的 `rules` 形态读取时原样保留）；
 - 归属校验同 §5：tid 不属于该会话 / job 或产物不存在 → 404。
 
 ### 4.2d 人工确认节点（human 步骤，C5）
@@ -884,8 +884,8 @@ Content-Type: application/json
 
 {"name": "demo", "entry": "a",
  "steps": {"a": {"provider": "opencode", "config": "做第一件事",
-                "outputs": [{"name": "out", "format": "origin", "consume": "once"}]}},
- "transitions": [{"from": "a", "when": {"status": "completed"}, "to": null}]}
+                "outputs": [{"name": "out", "format": "origin", "consume": "once"}],
+                "routing": [{"when": true, "to": "end"}]}}}
 ```
 
 - 201 → `{"name": "demo", "body": {…}, "created_at": "…", "updated_at": "…"}`
@@ -967,8 +967,8 @@ PUT /api/templates/{name}/canvas    # 请求体即画布 JSON 本身（覆盖更
 | 字段 | 说明 |
 | --- | --- |
 | `version` | 结构版本，当前固定 `2` |
-| `nodes` | 对象；键 = 节点 id（步骤 id 或终态节点 `$end` / `$failed`），值 = 画布坐标 `{x, y}`（数值，节点左上角）。键的有无 = 节点显示与否 |
-| `edges` | 对象；键 = `{源步骤id}->{目标id}#{平行序号}`（平行序号 = 同一「源->目标」对在 `transitions` 数组中的出现顺序，从 0 起），值 = `{sourceHandle, targetHandle, offset}`：连接点 id（`out-left/right/top/bottom`、`in-left/right/top/bottom`）与走向偏移 |
+| `nodes` | 对象；键 = 节点 id（步骤 id 或终态节点 `$end`；`$failed` 随 v3 失败终止目标删除，遗留记录读取时忽略），值 = 画布坐标 `{x, y}`（数值，节点左上角）。键的有无 = 节点显示与否 |
+| `edges` | 对象；键 = `{源步骤id}->{目标id}#{平行序号}`（平行序号 = 同一「源->目标」对在路由表展开（步骤 routing 与 outputs 条目 routing 的分支目标）中的出现顺序，从 0 起），值 = `{sourceHandle, targetHandle, offset}`：连接点 id（`out-left/right/top/bottom`、`in-left/right/top/bottom`）与走向偏移 |
 | `offset` | 主干偏移：折线五段模型里主干相对默认最佳路线位置的位移，像素，缺省 `0`（= 默认最佳路线：同轴直线、错开中位对称、垂直 L 形、同侧回绕），幅值 ≤ 500 |
 | `viewport` | 可选；画布视口 `{x, y, zoom}`（数值），缺省 `{0, 0, 1}` |
 
