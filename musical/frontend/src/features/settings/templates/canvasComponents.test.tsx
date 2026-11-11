@@ -3,10 +3,11 @@ import { describe, expect, it, vi } from "vitest";
 
 import { ListEditor, reorderValues } from "./ListEditor";
 import { StepNode } from "./StepNode";
-import { buildCanvasEdges, buildCanvasNodes, dragCursorFor } from "./canvasNodes";
-import { ensureEdgeSpecs, initialCanvasFromTemplate, type CanvasDraft } from "./canvasModel";
+import { buildCanvasEdges, buildCanvasNodes, dragCursorFor, type StepNodeData } from "./canvasNodes";
+import { ensureEdgeSpecs, initialCanvasFromTemplate, TERMINAL_SIZES, type CanvasDraft } from "./canvasModel";
 import type { Pt, Vec } from "./edgeGeometry";
 import type { BranchDraft, TemplateDraft } from "./model";
+import { END_NODE_ID } from "./model";
 import { saveTemplateLayout, loadTemplateLayout } from "../../../lib/storage/templateLayout";
 
 /** 最小可跑草稿：两个上下排列的 agent 步骤，a 的 response 表带分支（v3）。 */
@@ -328,5 +329,34 @@ describe("dragCursorFor（Issue #113：拖拽光标与位移轴一致）", () =>
   it("无主干可移（L 形）不提示可拖", () => {
     expect(dragCursorFor({ x: 1, y: 0 }, false)).toBe("default");
     expect(dragCursorFor({ x: 0, y: 1 }, false)).toBe("default");
+  });
+});
+
+describe("buildCanvasNodes（Issue #130 终态盒宽 / Issue #127 连接点抓取信息）", () => {
+  it("终态节点显式尺寸 = 药丸自然宽度常量，不再与步骤节点等宽", () => {
+    const draft = draftWithBranches([{ id: "t9", when: { kind: "true" }, to: { kind: "end" } }]);
+    const canvas = initialCanvasFromTemplate(draft);
+    const nodes = buildCanvasNodes(draft, canvas);
+    const end = nodes.find((node) => node.id === END_NODE_ID);
+    expect(end?.width).toBe(TERMINAL_SIZES[END_NODE_ID].width);
+    expect(end?.width).toBeLessThan(190);
+    expect(end?.measured?.width).toBe(TERMINAL_SIZES[END_NODE_ID].width);
+  });
+
+  it("节点 data 携带附着线端的连接点抓取信息（四边常显 + 附着加亮的输入）", () => {
+    const draft = draftWithBranches([{ id: "t1", when: { kind: "true" }, to: { kind: "steps", ids: ["b"] } }]);
+    const canvas: CanvasDraft = {
+      nodes: { a: { x: 0, y: 0 }, b: { x: 0, y: 200 } },
+      edges: { "a->b#0": { sourceHandle: "out-bottom", targetHandle: "in-top", offset: 0 } },
+      viewport: { x: 0, y: 0, zoom: 1 },
+    };
+    const nodes = buildCanvasNodes(draft, canvas);
+    expect((nodes[0].data as StepNodeData).connectionPoints).toEqual([
+      { side: "bottom", edgeId: "t1::b", which: "source", handleId: "out-bottom" },
+    ]);
+    // 目标节点带 target 端抓取信息
+    expect((nodes[1].data as StepNodeData).connectionPoints).toEqual([
+      { side: "top", edgeId: "t1::b", which: "target", handleId: "in-top" },
+    ]);
   });
 });

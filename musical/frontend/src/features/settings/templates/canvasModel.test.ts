@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 
 import {
   alignCanvasToDraft,
+  alignWaypointEndCorners,
   CANVAS_OFFSET_LIMIT,
   canvasFromLegacy,
   deriveEdgeSpec,
@@ -16,6 +17,7 @@ import {
   serializeCanvasForCompare,
   snapNodePosition,
   type CanvasDraft,
+  type CanvasPoint,
 } from "./canvasModel";
 import { END_NODE_ID, type BranchDraft, type StepDraft, type TemplateDraft } from "./model";
 
@@ -236,5 +238,71 @@ describe("snapNodePosition（Issue #119 问题 3：节点对齐吸附）", () =>
     // x=403：中心差 3（吸附 400）、左缘差 3（吸附 400）——同为 400，断言不回退
     const result = snapNodePosition({ x: 403, y: 0 }, size, [other], NODE_ALIGNMENT_TOLERANCE);
     expect(result.position.x).toBe(400);
+  });
+});
+
+describe("alignWaypointEndCorners（Issue #127 问题 3：拖动后端角与固定端锚点保持对齐）", () => {
+  // a (0,0)、b (400,200)，尺寸 190×78：a 底缘锚点 (95,78)、b 顶缘锚点 (495,200)
+  const positions = { a: { x: 0, y: 0 }, b: { x: 400, y: 200 }, ["" + "$failed"]: { x: 100, y: 400 } };
+  const edgeOf = (waypoints: CanvasPoint[]) => ({ sourceHandle: "out-bottom", targetHandle: "in-top", offset: 0, waypoints });
+
+  it("移动源节点：末折点投影回固定目标端锚点中线（端段恢复竖直）", () => {
+    // 折点刚体平移后末折点 x=490，b 顶缘中线 x=495 → 投影回 495；首折点随 a
+    // 平移（moved 集合含 a），不投影
+    const edges = { "a->b#0": edgeOf([{ x: 95, y: 120 }, { x: 490, y: 120 }]) };
+    const aligned = alignWaypointEndCorners(edges, new Set(["a"]), positions);
+    expect(aligned["a->b#0"]?.waypoints).toEqual([{ x: 95, y: 120 }, { x: 495, y: 120 }]);
+  });
+
+  it("移动目标节点：首折点投影回固定源端锚点中线（端段恢复竖直）", () => {
+    // 首折点 x=90，a 底缘中线 x=95 → 投影回 95；末折点随 b 平移，不投影
+    const edges = { "a->b#0": edgeOf([{ x: 90, y: 120 }, { x: 495, y: 120 }]) };
+    const aligned = alignWaypointEndCorners(edges, new Set(["b"]), positions);
+    expect(aligned["a->b#0"]?.waypoints).toEqual([{ x: 95, y: 120 }, { x: 495, y: 120 }]);
+  });
+
+  it("两端都在移动集合（含自环）：刚体平移后天然对齐，不投影", () => {
+    const edges = { "a->b#0": edgeOf([{ x: 90, y: 120 }, { x: 490, y: 120 }]) };
+    expect(alignWaypointEndCorners(edges, new Set(["a", "b"]), positions)).toBe(edges);
+  });
+
+  it("目标为终态节点：锚点半宽取终态尺寸（盒宽不再与步骤节点等宽）", () => {
+    // a→$end（in-top）：$end 在 (100,400)，宽 82 → 顶缘中线 x = 100 + 41 = 141
+    const edges = { "a->$end#0": { sourceHandle: "out-bottom", targetHandle: "in-top", offset: 0, waypoints: [{ x: 95, y: 120 }, { x: 137, y: 320 }] } };
+    const aligned = alignWaypointEndCorners(edges, new Set(["a"]), { ...positions, [END_NODE_ID]: { x: 100, y: 400 } });
+    expect(aligned["a->$end#0"]?.waypoints).toEqual([{ x: 95, y: 120 }, { x: 141, y: 320 }]);
+  });
+
+  it("无关连线（两端都没动）与折点不足 2 个的记录不处理", () => {
+    const edges = {
+      "a->b#0": edgeOf([{ x: 90, y: 120 }, { x: 490, y: 120 }]),
+      "b->$failed#0": { sourceHandle: "out-bottom", targetHandle: "in-top", offset: 0, waypoints: [{ x: 150, y: 320 }] },
+    };
+    expect(alignWaypointEndCorners(edges, new Set(["$failed"]), positions)).toBe(edges);
+  });
+
+  it("端角与相邻折点同轴（端角相对锚点冗余）时一并投影", () => {
+    // 复刻 review→design 存量形态（out-right → in-right，端段与相邻段都是
+    // 横段）：review 平移 (40,-30) 后折点刚体平移，固定端 design 锚点 y=-131
+    // → 末折点与其相邻折点的 y 一并投影回 -131，相邻段保持水平
+    const edges = {
+      "review->design#0": {
+        sourceHandle: "out-right",
+        targetHandle: "in-right",
+        offset: 0,
+        waypoints: [{ x: 330.47, y: 277.42 }, { x: 330.47, y: -161 }, { x: 284, y: -161 }],
+      },
+    };
+    const aligned = alignWaypointEndCorners(edges, new Set(["review"]), { design: { x: 30, y: -170 } });
+    expect(aligned["review->design#0"]?.waypoints).toEqual([
+      { x: 330.47, y: 277.42 },
+      { x: 330.47, y: -131 },
+      { x: 284, y: -131 },
+    ]);
+  });
+
+  it("已对齐时不换新对象（引用保持稳定）", () => {
+    const edges = { "a->b#0": edgeOf([{ x: 95, y: 120 }, { x: 495, y: 120 }]) };
+    expect(alignWaypointEndCorners(edges, new Set(["a"]), positions)).toBe(edges);
   });
 });

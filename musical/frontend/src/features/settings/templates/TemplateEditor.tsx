@@ -30,10 +30,13 @@ import { loadTemplateLayout } from "../../../lib/storage/templateLayout";
 import { useUiStore } from "../../../stores/ui";
 import { clampOffset, nearestEdgeOfRect, pruneCorners, SEGMENT_SNAP_TOLERANCE, snapValue, type Pt, type Vec } from "./edgeGeometry";
 import {
+  TERMINAL_SIZES,
   alignCanvasToDraft,
+  alignWaypointEndCorners,
   CANVAS_OFFSET_LIMIT,
   canvasFromLegacy,
   DEFAULT_VIEWPORT,
+  deriveEdgeSpec,
   edgeKey,
   ensureEdgeSpecs,
   initialCanvasFromTemplate,
@@ -74,7 +77,6 @@ import {
   edgeId,
   parseEdgeId,
   specKeyForBranch,
-  TERMINAL_SIZES,
   type CanvasColors,
   mix,
 } from "./canvasNodes";
@@ -543,16 +545,32 @@ function TemplateEditorBody({ server, routeName, source, metadata, fixture }: Te
     });
   }, []);
 
-  /** 双击连线：回默认最佳路线（清段级折点 + 主干偏移归零，Issue #116）。 */
+  /** 双击连线：完全恢复默认路线（按两节点方位重新推导连接点对 + 清段级折点
+   *  + 主干偏移归零，Issue #131）。旧口径保留连接点对，双击后仍按旧连接点
+   *  组合出形态（同向组合是回绕 / Z 形），与「恢复默认路线」的语义和用户
+   *  预期不符。节点不在画布上时保持原连接点，只清形态。 */
   const handleOffsetReset = useCallback((edgeId: string) => {
     const parsed = parseEdgeId(edgeId);
     if (!parsed) return;
+    const branchOwner = findBranch(draftRef.current, parsed.branchId);
+    if (!branchOwner) return;
     const key = specKeyForBranch(draftRef.current, parsed.branchId, parsed.target);
     if (!key) return;
     setCanvasDraft((current) => {
       const spec = current.edges[key];
-      if (!spec || (spec.offset === 0 && !spec.waypoints)) return current;
-      return { ...current, edges: { ...current.edges, [key]: { sourceHandle: spec.sourceHandle, targetHandle: spec.targetHandle, offset: 0 } } };
+      if (!spec) return current;
+      const derived = branchOwner.step.id in current.nodes && parsed.target in current.nodes
+        ? deriveEdgeSpec(current.nodes, branchOwner.step.id, parsed.target)
+        : { sourceHandle: spec.sourceHandle, targetHandle: spec.targetHandle };
+      if (
+        spec.sourceHandle === derived.sourceHandle &&
+        spec.targetHandle === derived.targetHandle &&
+        spec.offset === 0 &&
+        !spec.waypoints
+      ) {
+        return current;
+      }
+      return { ...current, edges: { ...current.edges, [key]: { sourceHandle: derived.sourceHandle, targetHandle: derived.targetHandle, offset: 0 } } };
     });
   }, []);
 
@@ -568,9 +586,11 @@ function TemplateEditorBody({ server, routeName, source, metadata, fixture }: Te
       const sourceHandle = which === "source" ? handleId : spec.sourceHandle;
       const targetHandle = which === "target" ? handleId : spec.targetHandle;
       if (spec.sourceHandle === sourceHandle && spec.targetHandle === targetHandle) return current;
-      // 换连接点保留段级形态与 offset，不隐式重算默认路线（回默认路线的唯一
-      // 入口是双击，Issue #119 问题 2）
-      return { ...current, edges: { ...current.edges, [key]: { ...spec, sourceHandle, targetHandle } } };
+      // 换边后旧折点相对新锚点不再正交（端段出斜线，Issue #127 实测），段级
+      // 形态无法保留：清折点回到新连接点组合下的默认路线；主干偏移保留
+      // （L 形组合没有可移主干，渲染自动忽略）。完全恢复默认（含重选连接点）
+      // 的入口是双击（Issue #131）。
+      return { ...current, edges: { ...current.edges, [key]: { sourceHandle, targetHandle, offset: spec.offset } } };
     });
   }, []);
   useEffect(() => {
@@ -777,6 +797,8 @@ function TemplateEditorBody({ server, routeName, source, metadata, fixture }: Te
           const dy = snapped.position.y - previous.y;
           if (dx !== 0 || dy !== 0) edges = translateWaypointsForNode(edges, nodeId, dx, dy);
         }
+        // 平移后把未移动端的折点端角投影回锚点中线（端段不出斜线，Issue #127）
+        edges = alignWaypointEndCorners(edges, new Set([nodeId]), current.nodes);
         return { ...current, nodes: { ...current.nodes, ...moved }, edges };
       });
       return;
@@ -795,6 +817,8 @@ function TemplateEditorBody({ server, routeName, source, metadata, fixture }: Te
           // 段级自定义折点随节点平移（形态跟随节点，连线不脱节，Issue #116）
           edges = translateWaypointsForNode(edges, nodeId, dx, dy);
         }
+        // 平移后把未移动端的折点端角投影回锚点中线（端段不出斜线，Issue #127）
+        edges = alignWaypointEndCorners(edges, new Set(Object.keys(moved)), current.nodes);
         return { ...current, nodes, edges };
       });
     }

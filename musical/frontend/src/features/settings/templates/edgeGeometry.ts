@@ -2,7 +2,8 @@
 // 逻辑结构五段：短1 → 折1 → 长(主干) → 折2 → 短2；d₁ + d₂ = 两连接点在法线轴上的
 // 位置差（恒成立，d 带符号）。绘制时共线段合并，视觉段数随形态变化：
 // 同轴对向 1 段（直线）、错开对向 5 段、法线与主干共线的布局合并为 3 段、
-// 同向组合回绕 5 段、垂直组合 L 形 2 段。
+// 同向组合 Z 形 5 段（两锚点同高时合并为直线 / Π 形，2026-11-11 Issue #131
+// 起主干默认走中间位，不再从外侧绕行）、垂直组合 L 形 2 段。
 // 默认路线 = 点到点最佳路线（弯数最少的正交路径，最多 5 段 4 弯），d₁ = d₂ = 差值/2
 // 对称分摊；不做避让、不做通道分配——重叠与穿越由用户拖拽手柄 / 换连接点自行调整。
 
@@ -230,10 +231,12 @@ function facingRoute(input: RouteInput, offset: number, stub: number, axis: Vec)
   ];
 }
 
-/** 同向：回绕形。短1 与短2 都沿公共法线伸出，主干从两锚点更近的外侧绕过
- *  （等距取坐标更小的一侧）；t 平移主干。主干位置 m 与 offset 严格线性：
- *  拖拽跟随指针连续变形，不设收敛（历史版本把 m 收敛回外侧，造成
- *  「拖动无反应区间 + 跨临界点整线瞬移」，Issue #113）。 */
+/** 同向：两短桩都沿公共法线伸出，主干默认走两锚点在垂直轴上的中间位置
+ *  （两锚点同高时共线合并为直线 / Π 形，高度不齐时为 Z 形）；t 平移主干。
+ *  主干位置 m 与 offset 严格线性：拖拽跟随指针连续变形，不设收敛（历史版本
+ *  把 m 收敛回外侧，造成「拖动无反应区间 + 跨临界点整线瞬移」，Issue #113）。
+ *  旧口径「主干从更近的外侧绕过」会让水平段越过目标线端所在竖线再折回，
+ *  产出贴边 + 钩形折返的形态（Issue #131），改为中间位。 */
 function wrapRoute(input: RouteInput, offset: number, stub: number, axis: Vec): Pt[] {
   const perp: Vec = { x: -axis.y, y: axis.x };
   const a0 = dot(input.source, axis);
@@ -242,10 +245,7 @@ function wrapRoute(input: RouteInput, offset: number, stub: number, axis: Vec): 
   const pb = dot(input.target, perp);
   const p1 = a0 + stub;
   const p2 = b0 + stub;
-  const low = Math.min(pa, pb) - stub;
-  const high = Math.max(pa, pb) + stub;
-  const mDefault = Math.abs(pa - low) + Math.abs(pb - low) <= Math.abs(pa - high) + Math.abs(pb - high) ? low : high;
-  const m = mDefault + offset;
+  const m = (pa + pb) / 2 + offset;
   return [input.source, at(axis, perp, p1, pa), at(axis, perp, p1, m), at(axis, perp, p2, m), at(axis, perp, p2, pb), input.target];
 }
 
