@@ -31,7 +31,9 @@ export const CANVAS_OFFSET_LIMIT = 500;
  *  路线位置的偏移，像素，±500，缺省 0 = 默认路线）。
  *  waypoints（Issue #116 段级拖拽）：五段模型的中间折点（画布绝对坐标，
  *  0~6 个）。存在时渲染按折点走、offset 忽略；缺省 = 按默认最佳路线 + offset。
- *  节点拖动时折点随节点平移（形态跟随），换连接点 / 双击复位时清空回默认。 */
+ *  节点拖动时折点随节点平移，端角投影对齐未移动端锚点（alignWaypointEndCorners，
+ *  Issue #127）；换连接点 / 双击复位时清空回默认路线（双击还会按方位重选
+ *  连接点对，Issue #131）。 */
 export interface CanvasEdgeSpec {
   sourceHandle: string;
   targetHandle: string;
@@ -279,9 +281,29 @@ export function alignCanvasToDraft(canvas: CanvasDraft, draft: TemplateDraft): C
 
 // ---------- 缺失补齐 ----------
 
-/** 节点尺寸（画布组件同口径；终态节点高度在锚点计算里单独取半高）。 */
+/** 节点尺寸（画布组件同口径）。 */
 export const STEP_NODE_WIDTH = 190;
 export const STEP_NODE_HEIGHT = 78;
+
+/** 终态节点的显式尺寸：盒宽按药丸内容的自然宽度取整并留 2px 余量（END≈80、
+ *  FAILED≈106，2026-11-11 实测），高度不变。药丸 CSS width:100% 撑满盒子，
+ *  连接点与连线锚点严格贴药丸可见边缘——不再套 190px 等宽外壳（Issue #130：
+ *  等宽外壳把左右连接点推到药丸边缘外半个药丸宽处，视觉悬空）。 */
+export const TERMINAL_NODE_HEIGHT = 36;
+export const TERMINAL_END_WIDTH = 82;
+export const TERMINAL_FAILED_WIDTH = 108;
+export const TERMINAL_SIZES: Record<string, { width: number; height: number }> = {
+  [END_NODE_ID]: { width: TERMINAL_END_WIDTH, height: TERMINAL_NODE_HEIGHT },
+  [FAILED_NODE_ID]: { width: TERMINAL_FAILED_WIDTH, height: TERMINAL_NODE_HEIGHT },
+};
+
+/** 连接点 id → 所在边（out-left / in-left → left 等，与 in / out 无关）。 */
+export function handleSide(handleId: string): "left" | "right" | "top" | "bottom" {
+  if (handleId.endsWith("left")) return "left";
+  if (handleId.endsWith("right")) return "right";
+  if (handleId.endsWith("top")) return "top";
+  return "bottom";
+}
 
 /** 连接点对推导（连线无记录时的首次定形）：按节点相对方位选一对对向连接点
  *  （水平占优走左右缘、垂直占优走上下缘），偏移恒为 0 = 默认最佳路线。
@@ -346,6 +368,95 @@ export function translateWaypointsForNode(
     }
   }
   return changed ? next : edges;
+}
+
+/**
+ * 节点移动后修正自定义折点的端角（Issue #127 问题 3）：折点是画布绝对坐标，
+ * 刚体平移后，靠近「未移动端」的端角与该端锚点不再对齐，端段出现斜线。这里
+ * 把挂在被移动节点上的连线里、未移动端的端角（首折点对源锚点、末折点对目标
+ * 锚点）投影回该端所在边的中线上——端段恢复水平 / 垂直；两端都在移动集合里
+ * 的连线（含自环）整体平移后天然对齐，不投影。只处理挂在被移动节点上的连线，
+ * 不碰无关连线的已存形态。
+ *
+ * 投影只改端段方向上的那个坐标；当端角与相邻折点同轴（端角相对锚点是冗余
+ * 折点，存量形态里存在，如端段与相邻段同为横段）时，相邻折点一并投影，否则
+ * 相邻段会变成斜线。相邻段再往内的段轴向必然正交（提交时共线折点已被剪除），
+ * 级联深度不超过这一层。折点不足 2 个的记录不处理（提交通道保证存盘形态
+ * 至少 2 个折点）。
+ */
+export function alignWaypointEndCorners(
+  edges: Record<string, CanvasEdgeSpec>,
+  movedNodeIds: ReadonlySet<string>,
+  positions: Record<string, CanvasPoint>,
+): Record<string, CanvasEdgeSpec> {
+  let changed = false;
+  const next: Record<string, CanvasEdgeSpec> = {};
+  for (const [key, spec] of Object.entries(edges)) {
+    const parsed = parseEdgeKey(key);
+    const attached = parsed !== null && (movedNodeIds.has(parsed.from) || movedNodeIds.has(parsed.to));
+    if (!attached || !spec.waypoints || spec.waypoints.length < 2) {
+      next[key] = spec;
+      continue;
+    }
+    const corners = spec.waypoints.map((point) => ({ ...point }));
+    let touched = false;
+    if (parsed.from !== parsed.to) {
+      // 自环两端同一节点：同时移动或同时不动，不存在「一端动一端不动」
+      if (!movedNodeIds.has(parsed.from)) {
+        touched = projectFixedEnd(corners, 0, 1, parsed.from, spec.sourceHandle, positions) || touched;
+      }
+      if (!movedNodeIds.has(parsed.to)) {
+        touched = projectFixedEnd(corners, corners.length - 1, -1, parsed.to, spec.targetHandle, positions) || touched;
+      }
+    }
+    if (touched) {
+      next[key] = { ...spec, waypoints: corners };
+      changed = true;
+    } else {
+      next[key] = spec;
+    }
+  }
+  return changed ? next : edges;
+}
+
+/** 把固定端的端角投影到锚点节点所在边的中线上：left / right 边 → 端角 y 对齐
+ *  锚点 y（端段水平进入）；top / bottom 边 → 端角 x 对齐锚点 x（端段竖直进入）。
+ *  端角与相邻折点同轴时（端段与相邻段同轴，端角相对锚点冗余），相邻折点一并
+ *  投影，保持相邻段水平 / 垂直。返回是否有改动。 */
+function projectFixedEnd(
+  corners: CanvasPoint[],
+  endIndex: number,
+  inwardStep: number,
+  nodeId: string,
+  handleId: string,
+  positions: Record<string, CanvasPoint>,
+): boolean {
+  const position = positions[nodeId];
+  if (!position) return false;
+  const size = isTerminalId(nodeId) ? TERMINAL_SIZES[nodeId] : { width: STEP_NODE_WIDTH, height: STEP_NODE_HEIGHT };
+  const side = handleSide(handleId);
+  const vertical = side === "top" || side === "bottom";
+  const anchorX = side === "left" ? position.x : side === "right" ? position.x + size.width : position.x + size.width / 2;
+  const anchorY = side === "top" ? position.y : side === "bottom" ? position.y + size.height : position.y + size.height / 2;
+  const neighborIndex = endIndex + inwardStep;
+  const corner = corners[endIndex];
+  const neighbor = neighborIndex >= 0 && neighborIndex < corners.length ? corners[neighborIndex] : null;
+  // 平移不改变同轴关系：端角与相邻折点在端段轴向坐标相等 = 相邻段与端段同轴
+  const sameAxis = neighbor !== null && (vertical ? corner.x === neighbor.x : corner.y === neighbor.y);
+  let touched = false;
+  const alignedCorner = vertical ? { x: anchorX, y: corner.y } : { x: corner.x, y: anchorY };
+  if (alignedCorner.x !== corner.x || alignedCorner.y !== corner.y) {
+    corners[endIndex] = alignedCorner;
+    touched = true;
+  }
+  if (neighbor && sameAxis) {
+    const alignedNeighbor = vertical ? { x: anchorX, y: neighbor.y } : { x: neighbor.x, y: anchorY };
+    if (alignedNeighbor.x !== neighbor.x || alignedNeighbor.y !== neighbor.y) {
+      corners[neighborIndex] = alignedNeighbor;
+      touched = true;
+    }
+  }
+  return touched;
 }
 
 // ---------- 初始画布（无服务端记录时） ----------

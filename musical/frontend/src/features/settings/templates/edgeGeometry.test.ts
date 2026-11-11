@@ -138,21 +138,29 @@ describe("buildRoute：同向组合（两连接点同侧，A 右缘出 → B 右
     targetNormal: { x: 1, y: 0 },
   };
 
-  it("回绕形 5 段，主干从更近的外侧（上方）绕过", () => {
+  it("Z 形 5 段，主干默认走两锚点中间位（Issue #131：不再从外侧绕行出钩形）", () => {
     const route = buildRoute(input);
     expect(route.points).toHaveLength(6);
     expectPt(route.points[1], STUB_LENGTH, 0);
-    // 两侧等距（-24 与 34），取更小坐标一侧 low = -24
-    expectPt(route.points[2], STUB_LENGTH, -24);
-    expectPt(route.points[3], 200 + STUB_LENGTH, -24);
+    // pa = 0、pb = 10，主干中位 m = 5：两锚点到主干各 5，无一侧越过另一端
+    expectPt(route.points[2], STUB_LENGTH, 5);
+    expectPt(route.points[3], 200 + STUB_LENGTH, 5);
     expectPt(route.points[4], 200 + STUB_LENGTH, 10);
     expect(route.dragSegments).toHaveLength(3);
   });
 
+  it("两锚点同高：共线合并为一条直线（短桩伸出后沿同轴直进再收回）", () => {
+    const route = buildRoute({ ...input, target: { x: 200, y: 0 } });
+    expect(route.points).toHaveLength(2);
+    expectPt(route.points[0], 0, 0);
+    expectPt(route.points[1], 200, 0);
+    expect(route.dragSegments).toHaveLength(1);
+  });
+
   it("offset 连续平移主干位置，无收敛（m 与 offset 严格线性，Issue #113）", () => {
-    const route = buildRoute({ ...input, offset: 40 }); // -24 + 40 = 16，阶梯形穿过两锚点区间
-    expectPt(route.points[2], STUB_LENGTH, 16);
-    expectPt(route.points[3], 200 + STUB_LENGTH, 16);
+    const route = buildRoute({ ...input, offset: 40 }); // 5 + 40 = 45
+    expectPt(route.points[2], STUB_LENGTH, 45);
+    expectPt(route.points[3], 200 + STUB_LENGTH, 45);
   });
 
   it("拖拽映射连续：offset 相邻小步变化时折点集连续变形（旧收敛规则在临界点整线瞬移约 473px，Issue #113）", () => {
