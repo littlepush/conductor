@@ -1,6 +1,7 @@
 // S2 输入区发送链路纯函数（sendLogic.ts）：发布参数构造、50 MiB 前置拦截、
 // 按钮四态、输入盒自动长高上限（5 行）。
 
+import { MAX_INPUT_LINES, MIN_INPUT_LINES, inputMaxHeight, inputMinHeight } from "../../components/prompt-input/heights";
 import { describe, expect, it } from "vitest";
 
 import type { Draft } from "../../stores/draft";
@@ -14,13 +15,9 @@ import {
   buildTurnParams,
   findOversizedFiles,
   ensurePastedFileName,
-  inputMaxHeight,
-  inputMinHeight,
   isBlankDraftVisible,
   isDraftSelectsEmpty,
   lastSelectedFromDraft,
-  MAX_INPUT_LINES,
-  MIN_INPUT_LINES,
   MAX_UPLOAD_BYTES,
   sanitizeLastSelected,
   selectDisabled,
