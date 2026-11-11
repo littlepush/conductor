@@ -1,6 +1,6 @@
 """catalog 条目 → Provider 实例的注册与查找，以及 mode 感知的安装探测。
 
-按 catalog 条目的 mode 字段（acp | exec | zcode）路由到对应实现。
+按 catalog 条目的 mode 字段（acp | exec | zcode | cursor）路由到对应实现。
 """
 
 from __future__ import annotations
@@ -31,7 +31,7 @@ class InstallProbe:
 def probe_install(entry: ProviderEntry) -> InstallProbe:
     """按 mode 分派的安装探测：providers list / doctor / 启动自检共用。
 
-    acp / exec 走 catalog 的三层解析（本地覆盖 > 环境变量 > PATH 查找）；
+    acp / exec / cursor 走 catalog 的三层解析（本地覆盖 > 环境变量 > PATH 查找）；
     zcode 走 providers/zcode/resolve.py 的完整解析链（入口 → node → provider 表）。
     """
     if entry.mode == "zcode":
@@ -47,23 +47,29 @@ def probe_install(entry: ProviderEntry) -> InstallProbe:
             binary=resolution,
         )
     if entry.auth_probe:
-        # 安装可达后再追加登录态探测：目前唯一实现是 kimi（离线探测，
-        # 只看凭据文件存在性）；providers list / doctor / 启动自检三处
-        # 共用本入口，一处接线三处生效。未登录时 run/probe 走
-        # prepare_entry 既有路径以退出码 2 失败。
-        if entry.auth_probe != "kimi":
+        # 安装可达后再追加登录态探测：离线探测只看「有没有」，不读凭据内容；
+        # providers list / doctor / 启动自检三处共用本入口，一处接线三处生效。
+        # 未登录时 run/probe 走 prepare_entry 既有路径以退出码 2 失败。
+        if entry.auth_probe == "kimi":
+            from baton.providers.kimi_login import probe_login
+
+            logged_in, reason = probe_login()
+            login_command = "kimi login"
+        elif entry.auth_probe == "cursor":
+            from baton.providers.cursor_login import probe_login as probe_cursor_login
+
+            logged_in, reason = probe_cursor_login()
+            login_command = "agent login"
+        else:
             from baton.catalog import StartupCheckError
 
             raise StartupCheckError(
                 f"provider {entry.name} 的 auth_probe={entry.auth_probe} 不受支持"
             )
-        from baton.providers.kimi_login import probe_login
-
-        logged_in, reason = probe_login()
         if not logged_in:
             return InstallProbe(
                 ok=False,
-                detail=f"已安装但未登录，请先运行 kimi login（{reason}）",
+                detail=f"已安装但未登录，请先运行 {login_command}（{reason}）",
                 binary=resolution,
             )
     return InstallProbe(ok=True, detail=resolution.path, binary=resolution)
@@ -88,6 +94,10 @@ def build_provider(entry: ProviderEntry, *, decline_mode_switch: bool = True) ->
         from baton.providers.zcode.session import ZcodeProvider
 
         return ZcodeProvider(entry, decline_mode_switch=decline_mode_switch)
+    if entry.mode == "cursor":
+        from baton.providers.cursor.session import CursorProvider
+
+        return CursorProvider(entry)
     from baton.catalog import StartupCheckError
 
     raise StartupCheckError(f"provider {entry.name} 的 mode={entry.mode} 不受支持")

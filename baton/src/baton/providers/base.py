@@ -152,6 +152,10 @@ def build_turn_usage(tokens_usage: dict | None, last_usage_update: dict | None) 
       （zcode）与 thoughtTokens（opencode）都映射为 reasoning_output_tokens
       ——opencode 的 thoughtTokens 与 outputTokens 不相交（v2.1.2 实测样本：
       input+output+thought+cachedRead = totalTokens），不需先减；
+      cursor（print 模式 result 事件，2026.11.05-86047df 真机）的键形是
+      inputTokens / outputTokens / cacheReadTokens（无 d）/ cacheWriteTokens /
+      reasoningTokens，且 inputTokens 不含 cacheReadTokens（实测样本 76 <
+      12288，数学上不可能包含）——全部直接映射、不需做减法；
     - last_usage_update：turn 期间最后一条 usage_update（会话级累计值的汇总），
       提供 used / size / cost；cost 为 null 时不出键（zcode 无费用数据）。
     """
@@ -161,9 +165,12 @@ def build_turn_usage(tokens_usage: dict | None, last_usage_update: dict | None) 
             ("inputTokens", "input_tokens"),
             ("outputTokens", "output_tokens"),
             ("cachedReadTokens", "cache_read_tokens"),
+            # cursor（print 模式 result 事件）与 zcode 同名但无 d，两个真机名
+            # 都认；先到先得的写法只是防御（同一家不会两个键都带）
+            ("cacheReadTokens", "cache_read_tokens"),
             ("cacheWriteTokens", "cache_write_tokens"),
-            # reasoning 的两个真机名（zcode / opencode）映射同一协议键；
-            # 两家不会同时出现，先到先得的写法只是防御
+            # reasoning 的三个真机名（zcode / opencode / cursor）映射同一协议键；
+            # 同一家不会同时出现，先到先得的写法只是防御
             ("reasoningTokens", "reasoning_output_tokens"),
             ("thoughtTokens", "reasoning_output_tokens"),
         ):
