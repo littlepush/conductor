@@ -190,6 +190,13 @@
   gap: 6px;
 }
 
+/* Add output：公共 Button ghost 形态（与转移面板 Add condition 同款），通栏占满。
+   f15040b6 删 Routes 页签时误删了旧 .addRule 样式块导致按钮裸样式（Issue #121）。 */
+.addRule {
+  width: 100%;
+}
+
+
 /* ---------- Instruction 输入框浮动拇指（Issue #80，G4 同规格） ---------- */
 
 .instructionWrap {

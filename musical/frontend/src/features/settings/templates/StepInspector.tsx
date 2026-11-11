@@ -372,13 +372,9 @@ export function IoTab({ draft, step, isHuman, onPatchStep }: IoTabProps) {
           onRemove={() => patchOutputs(step.outputs.filter((_, i) => i !== index))}
         />
       ))}
-      <button
-        type="button"
-        className={styles.addRule}
-        onClick={() => patchOutputs([...step.outputs, { name: "", format: "origin", updateMode: "overwrite" }])}
-      >
+      <Button variant="ghost" className={styles.addRule} onClick={() => patchOutputs([...step.outputs, { name: "", format: "origin", updateMode: "overwrite" }])}>
         <Icon name="plus" size={11} /> Add output
-      </button>
+      </Button>
       <div className={`text-note ${styles.hint}`}>
         {isHuman
           ? "enum entries validate the human submit; origin stores the submitted text as-is."
