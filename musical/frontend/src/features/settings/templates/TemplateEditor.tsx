@@ -852,10 +852,10 @@ function TemplateEditorBody({ server, routeName, source, metadata, fixture }: Te
             outputs: patched.outputs.map((entry) =>
               entry.routing ? { ...entry, routing: renameBranchTargets(entry.routing, id, renameTo) } : entry,
             ),
-            condition:
-              patched.condition && patched.condition.watch === id
-                ? { ...patched.condition, watch: renameTo }
-                : patched.condition,
+            detector:
+              patched.detector && patched.detector.watch === id
+                ? { ...patched.detector, watch: renameTo }
+                : patched.detector,
           };
         });
         const entry = renameTo !== null && current.entry === id ? renameTo : current.entry;
@@ -953,7 +953,7 @@ function TemplateEditorBody({ server, routeName, source, metadata, fixture }: Te
 
   // ---- +ADD STEP（三项目录：STEP / END / FAILED；终态节点显式存在） ----
   const addStep = useCallback(
-    (type: "agent" | "human" | "condition") => {
+    (type: "agent" | "human" | "loop_count_detector") => {
       const id = nextStepName(draftRef.current, type);
       const defaultProvider = metadata?.providers.find((provider) => provider.ok)?.provider ?? metadata?.providers[0]?.provider;
       // 落点：现有节点最左列、最底行之下（确定性，不依赖视口）
@@ -1246,10 +1246,10 @@ function TemplateEditorBody({ server, routeName, source, metadata, fixture }: Te
                   className={styles.addMenuItem}
                   onClick={() => {
                     setAddMenuOpen(false);
-                    addStep("condition");
+                    addStep("loop_count_detector");
                   }}
                 >
-                  <Icon name="workflow" size={12} /> CONDITION
+                  <Icon name="workflow" size={12} /> LOOP DETECTOR
                 </button>
                 {TERMINAL_MENU_ITEMS.map((terminal) => (
                   <button

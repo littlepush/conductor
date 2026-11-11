@@ -41,6 +41,9 @@ const HUMAN_TABS = [
   { key: "io", label: "I/O" },
 ] as const;
 
+/** detector 只有 Basic（#138）：判断输出是机制内置的二值结果，没有可编辑的 I/O。 */
+const DETECTOR_TABS = [{ key: "basic", label: "Basic" }] as const;
+
 export interface StepInspectorProps {
   draft: TemplateDraft;
   step: StepDraft;
@@ -61,11 +64,11 @@ function parseOptionalInt(text: string): number | null {
 export function StepInspector({ draft, step, tab, onTabChange, metadata, onPatchStep, onRemoveStep }: StepInspectorProps) {
   const [confirmingDelete, setConfirmingDelete] = useState(false);
   const isHuman = step.type === "human";
-  const isCondition = step.type === "condition";
+  const isDetector = step.type === "loop_count_detector";
 
-  // human / condition 步骤没有 Advanced 页签；当前页签对新步骤类型不可用时回退
-  // 到 Basic（旧草稿状态里存过的 "routes" 也在这一步回退，Issue #110）
-  const tabs = isHuman || isCondition ? HUMAN_TABS : AGENT_TABS;
+  // 页签集按 type 显式分派（#138：detector 的 I/O 页签可见但空白就是这个借用式
+  // 写法的疏漏——只吞内容没藏页签）；不可用页签回退 Basic
+  const tabs = isDetector ? DETECTOR_TABS : isHuman ? HUMAN_TABS : AGENT_TABS;
   const activeTab = tabs.some((item) => item.key === tab) ? tab : "basic";
 
   return (
@@ -82,8 +85,8 @@ export function StepInspector({ draft, step, tab, onTabChange, metadata, onPatch
         {activeTab === "basic" && (
           <BasicTab draft={draft} step={step} isHuman={isHuman} metadata={metadata} onPatchStep={onPatchStep} />
         )}
-        {activeTab === "io" && !isCondition && <IoTab draft={draft} step={step} isHuman={isHuman} onPatchStep={onPatchStep} />}
-        {activeTab === "advanced" && !isHuman && !isCondition && <AdvancedTab step={step} onPatchStep={onPatchStep} />}
+        {activeTab === "io" && !isDetector && <IoTab draft={draft} step={step} isHuman={isHuman} onPatchStep={onPatchStep} />}
+        {activeTab === "advanced" && !isHuman && !isDetector && <AdvancedTab step={step} onPatchStep={onPatchStep} />}
       </PanelShell>
 
       {/* 删除确认（Issue #87：行内确认条改弹窗）。删除只改本地草稿，SAVE 才落服务端 */}
@@ -111,48 +114,32 @@ export interface BasicTabProps {
   onPatchStep: (patch: Partial<StepDraft>) => void;
 }
 
-/** condition 步骤的循环检查字段组（v3 §4.4）：watch / limit / when_true。
- *  恰好一个两值 enum 条目由模型层 newStepDraft 预置，作者在这里选监控对象与上限。 */
+/** loop-count detector 的字段组（v3 §4.4；Issue #137 正名）：只有 watch / limit
+ *  两个作者字段——输出是机制内置的二值结果（true/false），路由在线上配。 */
 function LoopCheckFields({ draft, step, onPatchStep }: { draft: TemplateDraft; step: StepDraft; onPatchStep: (patch: Partial<StepDraft>) => void }) {
-  const condition = step.condition ?? { kind: "loop" as const, watch: "", limit: 3, whenTrue: "" };
-  const entry = step.outputs[0];
-  const enumValues = entry && entry.format !== "origin" && typeof entry.format === "object" && entry.format.type === "enum" ? entry.format.values ?? [] : [];
+  const detector = step.detector ?? { watch: "", limit: 3 };
   return (
     <>
       <Field label="Watch step">
         <Select
           className={styles.selectBox}
-          value={condition.watch || null}
-          options={draft.steps.filter((item) => item.id !== step.id && item.type !== "condition").map((item) => ({ value: item.id, label: item.id }))}
-          onChange={(watch) => onPatchStep({ condition: { ...condition, watch } })}
+          value={detector.watch || null}
+          options={draft.steps.filter((item) => item.id !== step.id && item.type !== "loop_count_detector").map((item) => ({ value: item.id, label: item.id }))}
+          onChange={(watch) => onPatchStep({ detector: { ...detector, watch } })}
           placeholder="the step whose iterations are counted"
         />
       </Field>
       <Field label="Limit">
         <Input
           className={styles.box}
-          value={condition.limit.toString()}
+          value={detector.limit.toString()}
           onChange={(text) => {
             const value = Number(text);
-            onPatchStep({ condition: { ...condition, limit: Number.isInteger(value) && value >= 1 && value <= 10 ? value : condition.limit } });
+            onPatchStep({ detector: { ...detector, limit: Number.isInteger(value) && value >= 1 && value <= 10 ? value : detector.limit } });
           }}
           placeholder="3"
           ariaLabel="loop limit"
         />
-      </Field>
-      <Field label="When true">
-        <Select
-          className={styles.selectBox}
-          value={condition.whenTrue || null}
-          options={enumValues.map((value) => ({ value, label: value }))}
-          onChange={(whenTrue) => onPatchStep({ condition: { ...condition, whenTrue } })}
-          placeholder="the enum value written at the limit"
-        />
-      </Field>
-      <Field label="Output entry">
-        <div className="text-note">
-          {entry ? `${entry.name} = enum(${enumValues.join(" / ")}) · 无提示词、不消耗 agent 资源；结果路由在线上配` : "define the enum entry first"}
-        </div>
       </Field>
     </>
   );
@@ -172,13 +159,13 @@ export function BasicTab({ draft, step, isHuman, metadata, onPatchStep }: BasicT
           items={[
             { key: "agent", label: "agent" },
             { key: "human", label: "human" },
-            { key: "condition", label: "condition" },
+            { key: "loop_count_detector", label: "loop detector" },
           ]}
           active={step.type}
           onChange={(key) => onPatchStep({ type: key as StepDraft["type"] })}
         />
       </Field>
-      {step.type === "condition" ? (
+      {step.type === "loop_count_detector" ? (
         <LoopCheckFields draft={draft} step={step} onPatchStep={onPatchStep} />
       ) : (
       <Field label="Instruction">

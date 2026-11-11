@@ -16,7 +16,7 @@
 //   开放取值无默认分支）与不可达是运行期风险，只告警不阻止。环不做提示：
 //   返工环是编排模板的正常形态，循环上限由作者用 condition 步骤显式表达。
 
-export type StepType = "agent" | "human" | "condition";
+export type StepType = "agent" | "human" | "loop_count_detector";
 export type UpdateMode = "overwrite" | "append";
 export type JoinMode = "all" | "any";
 export type RunMode = "serial" | "parallel";
@@ -90,12 +90,11 @@ export interface BranchDraft {
   continue?: boolean;
 }
 
-/** condition 步骤的检查声明（v3 §4.4，首版只有 loop 形态）。 */
-export interface ConditionSpec {
-  kind: "loop";
+/** loop-count detector 的声明（v3 §4.4；Issue #137 正名）：扁平 watch / limit。
+ *  输出是机制内置的二值 Result（名 = 步骤 id，值 "true"/"false"），无 outputs 声明。 */
+export interface LoopDetectorSpec {
   watch: string;
   limit: number;
-  whenTrue: string;
 }
 
 export interface StepDraft {
@@ -109,8 +108,8 @@ export interface StepDraft {
   model?: string | null;
   workdir?: string;
   timeoutSeconds?: number | null;
-  /** condition 步骤专属：循环检查声明（watch / limit / when_true）。 */
-  condition?: ConditionSpec;
+  /** loop_count_detector 步骤专属：扁平循环检查声明（watch / limit）。 */
+  detector?: LoopDetectorSpec;
   /** 步骤指令（agent / human 必填非空；condition 步骤无提示词）。 */
   config: string;
   /** 额外输入声明：读取哪些产物 key，按声明顺序注入（§3）。 */
@@ -275,20 +274,19 @@ function parseFormat(raw: unknown): FormatSchema | null {
   return schema;
 }
 
-function parseCondition(raw: unknown): ConditionSpec | undefined {
+function parseDetector(raw: unknown): LoopDetectorSpec | undefined {
   const record = asRecord(raw);
-  if (record.kind !== "loop") return undefined;
   const limit = asNumberOrNull(record.limit);
-  const whenTrue = asString(record.when_true);
-  if (limit === null || !whenTrue) return undefined;
-  return { kind: "loop", watch: asString(record.watch), limit, whenTrue };
+  if (limit === null) return undefined;
+  return { watch: asString(record.watch), limit };
 }
 
 function parseStep(id: string, raw: unknown): StepDraft {
   const record = asRecord(raw);
-  const { type, provider, agent, thought_level, model, config, extra_inputs, outputs, routing, condition, format_retries, on_human_request, join, mode, workdir, timeout_seconds, ...rest } =
+  const { type, provider, agent, thought_level, model, config, extra_inputs, outputs, routing, watch, limit, format_retries, on_human_request, join, mode, workdir, timeout_seconds, ...rest } =
     record;
-  const stepType: StepType = type === "human" ? "human" : type === "condition" ? "condition" : "agent";
+  const stepType: StepType =
+    type === "human" ? "human" : type === "loop_count_detector" ? "loop_count_detector" : "agent";
   const outputEntries: OutputEntry[] = Array.isArray(outputs)
     ? outputs.map(parseOutputEntry).filter((entry): entry is OutputEntry => entry !== null)
     : [];
@@ -304,7 +302,10 @@ function parseStep(id: string, raw: unknown): StepDraft {
     model: typeof model === "string" ? model : null,
     workdir: typeof workdir === "string" ? workdir : undefined,
     timeoutSeconds: timeout_seconds !== undefined ? asNumberOrNull(timeout_seconds) : null,
-    condition: stepType === "condition" ? parseCondition(condition) : undefined,
+    detector:
+      stepType === "loop_count_detector"
+        ? parseDetector({ watch, limit })
+        : undefined,
     config: asString(config),
     extraInputs: asStringList(extra_inputs),
     routing: responseRouting,
@@ -397,10 +398,11 @@ function serializeStep(step: StepDraft): Record<string, unknown> {
   if (step.model !== undefined && step.model !== null) record.model = step.model;
   if (step.workdir !== undefined && step.workdir !== "") record.workdir = step.workdir;
   if (step.timeoutSeconds !== undefined && step.timeoutSeconds !== null) record.timeout_seconds = step.timeoutSeconds;
-  if (step.type === "condition" && step.condition) {
-    record.condition = { kind: "loop", watch: step.condition.watch, limit: step.condition.limit, when_true: step.condition.whenTrue };
+  if (step.type === "loop_count_detector" && step.detector) {
+    record.watch = step.detector.watch;
+    record.limit = step.detector.limit;
   }
-  if (step.type !== "condition") record.config = step.config;
+  if (step.type !== "loop_count_detector") record.config = step.config;
   if (step.extraInputs.length > 0) record.extra_inputs = [...step.extraInputs];
   if (step.routing.length > 0) record.routing = step.routing.map(serializeBranch);
   if (step.outputs.length > 0) {
@@ -448,11 +450,17 @@ export function serializeTemplateDraft(draft: TemplateDraft): Record<string, unk
 
 // ---------- 路由表辅助 ----------
 
-/** 步骤的全部路由表（评估序）：response 表在前，带路由的结构化条目按声明序。 */
+/** 步骤的全部路由表（评估序）：detector 的隐式二值表在前，agent/human 的 response 表在后，带路由的结构化条目按声明序。 */
 export function routingTables(step: StepDraft | undefined): { result: string; branches: BranchDraft[]; listDomain: boolean }[] {
   if (!step) return [];
   const tables: { result: string; branches: BranchDraft[]; listDomain: boolean }[] = [];
-  if (step.routing.length > 0) tables.push({ result: "response", branches: step.routing, listDomain: false });
+  if (step.routing.length > 0) {
+    tables.push(
+      step.type === "loop_count_detector"
+        ? { result: step.id, branches: step.routing, listDomain: false } // 隐式二值结果（true/false），名 = 步骤 id
+        : { result: "response", branches: step.routing, listDomain: false },
+    );
+  }
   for (const entry of step.outputs) {
     if (entry.format === "origin" || typeof entry.format !== "object") continue;
     if (entry.routing && entry.routing.length > 0) {
@@ -568,7 +576,7 @@ export function autoLayout(draft: TemplateDraft): NodeLayout {
 
 /** 新步骤的占位名：step_1、human_1、condition_1 … 取第一个未被占用的（设计稿 +ADD STEP 浮层注记）。 */
 export function nextStepName(draft: TemplateDraft, type: StepType): string {
-  const prefix = type === "human" ? "human_" : type === "condition" ? "condition_" : "step_";
+  const prefix = type === "human" ? "human_" : type === "loop_count_detector" ? "loop_" : "step_";
   const taken = new Set(draft.steps.map((step) => step.id));
   for (let index = 1; index < 1000; index += 1) {
     const candidate = `${prefix}${index}`;
@@ -586,14 +594,11 @@ export function newStepDraft(id: string, type: StepType, provider: string | unde
     agent: null,
     thoughtLevel: null,
     model: null,
-    condition: type === "condition" ? { kind: "loop", watch: "", limit: 3, whenTrue: "" } : undefined,
+    detector: type === "loop_count_detector" ? { watch: "", limit: 3 } : undefined,
     config: "",
     extraInputs: [],
     routing: [],
-    outputs:
-      type === "condition"
-        ? [{ name: `${id}-result`, format: { type: "enum", values: ["未达到", "达到上限"] }, updateMode: "overwrite" }]
-        : [],
+    outputs: [],
     extra: {},
   };
 }

@@ -39,7 +39,7 @@ export function StepNode({
     <div className={classes} data-selected={selected || undefined}>
       <div className={styles.head}>
         <span className={styles.icon}>
-          <Icon name={stepType === "human" ? "hand" : "bot"} size={13} />
+          <Icon name={stepType === "human" ? "hand" : stepType === "loop_count_detector" ? "workflow" : "bot"} size={13} />
         </span>
         <span className={styles.name}>{name}</span>
         {entry && <span className={styles.entryTag}>ENTRY</span>}

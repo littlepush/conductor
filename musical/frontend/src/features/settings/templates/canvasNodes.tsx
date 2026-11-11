@@ -79,14 +79,21 @@ function ConnectionPointDots({ nodeId, points, onGrab }: { nodeId: string; point
 
 function StepNodeWrapBase({ id, data, selected }: NodeProps<Node<StepNodeData>>) {
   const { step, entry } = data;
+  const isDetector = step.type === "loop_count_detector";
   const target =
     step.type === "human"
       ? "type: human"
-      : `${step.provider ?? "—"}${step.agent ? ` · ${step.agent}` : ""}`;
-  // 徽章行（S3.3 定稿图口径）：首个 enum 条目（路由信号）+ 其余产出；两者都没有时退化为 in: 输入徽章
-  const enumEntry = step.outputs.find((entry) => entry.format !== "origin" && entry.format.type === "enum");
+      : isDetector
+        ? "type: loop_count_detector"
+        : `${step.provider ?? "—"}${step.agent ? ` · ${step.agent}` : ""}`;
+  // 徽章行（S3.3 定稿图口径）：首个 enum 条目（路由信号）+ 其余产出；两者都没有时退化为 in: 输入徽章。
+  // detector（#137 问题 1）不渲染产出徽章——判断输出是机制内置二值结果，不是条目声明
+  const enumEntry = isDetector ? undefined : step.outputs.find((entry) => entry.format !== "origin" && entry.format.type === "enum");
   const contract = enumEntry ? enumEntry.name : null;
-  const artifact = step.outputs.length > 0 ? `${step.outputs.length} output${step.outputs.length > 1 ? "s" : ""}` : null;
+  const artifact =
+    !isDetector && step.outputs.length > 0
+      ? `${step.outputs.length} output${step.outputs.length > 1 ? "s" : ""}`
+      : null;
   const inputs = contract === null && artifact === null ? step.extraInputs : [];
   return (
     <div className={`${styles.wrap} ${data.endpointDragActive ? styles.endpointDragging : ""}`} data-selected={selected || undefined}>

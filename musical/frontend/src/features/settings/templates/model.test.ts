@@ -184,22 +184,27 @@ describe("parseTemplateBody", () => {
     expect(tagsRouting[1].when).toEqual({ kind: "value", op: "contains_any", value: "", values: ["风险", "安全"] });
   });
 
-  it("condition 步骤：condition 声明解析为 watch/limit/whenTrue", () => {
+  it("loop_count_detector 步骤：扁平 watch/limit 解析，无 outputs 声明", () => {
     const draft = parseTemplateBody({
       name: "loop",
       entry: "review",
       steps: {
         review: { provider: "p", config: "审查" },
         loop_check: {
-          type: "condition",
-          condition: { kind: "loop", watch: "review", limit: 3, when_true: "达到上限" },
-          outputs: [{ name: "loop-state", format: { type: "enum", values: ["未达到", "达到上限"] } }],
+          type: "loop_count_detector",
+          watch: "review",
+          limit: 3,
+          routing: [{ when: "true", to: "human" }],
         },
+        human: { type: "human", config: "确认" },
       },
     });
     const check = draft.steps.find((step) => step.id === "loop_check")!;
-    expect(check.type).toBe("condition");
-    expect(check.condition).toEqual({ kind: "loop", watch: "review", limit: 3, whenTrue: "达到上限" });
+    expect(check.type).toBe("loop_count_detector");
+    expect(check.detector).toEqual({ watch: "review", limit: 3 });
+    expect(check.outputs).toEqual([]);
+    // detector 的 step.routing 按隐式二值表解释（名 = 步骤 id）
+    expect(routingTables(check).map((table) => table.result)).toEqual(["loop_check"]);
   });
 });
 
@@ -233,19 +238,21 @@ describe("serializeTemplateDraft", () => {
     ]);
   });
 
-  it("condition 步骤序列化：condition 声明落盘，不写 config", () => {
+  it("loop_count_detector 序列化：扁平 watch/limit 落盘，不写 config 与 outputs", () => {
     const draft = newTemplateDraft();
     draft.name = "loop";
     draft.entry = "review";
     draft.steps.push({ id: "review", type: "agent", provider: "p", config: "审查", extraInputs: [], routing: [], outputs: [], extra: {} });
-    const check = newStepDraft("loop_check", "condition", undefined);
-    check.condition = { kind: "loop", watch: "review", limit: 3, whenTrue: "达到上限" };
+    const check = newStepDraft("loop_check", "loop_count_detector", undefined);
+    check.detector = { watch: "review", limit: 3 };
     draft.steps.push(check);
     const body = serializeTemplateDraft(draft);
     const steps = body.steps as Record<string, Record<string, unknown>>;
-    expect(steps.loop_check.type).toBe("condition");
-    expect(steps.loop_check.condition).toEqual({ kind: "loop", watch: "review", limit: 3, when_true: "达到上限" });
+    expect(steps.loop_check.type).toBe("loop_count_detector");
+    expect(steps.loop_check.watch).toBe("review");
+    expect(steps.loop_check.limit).toBe(3);
     expect("config" in steps.loop_check).toBe(false);
+    expect("outputs" in steps.loop_check).toBe(false);
   });
 
   it("步骤级 model：声明时落盘、null 缺省不落盘（Issue #79）", () => {
@@ -339,20 +346,20 @@ describe("autoLayout", () => {
 });
 
 describe("nextStepName", () => {
-  it("取第一个未被占用的 step_N / human_N / condition_N", () => {
+  it("取第一个未被占用的 step_N / human_N / loop_N", () => {
     const draft = newTemplateDraft();
     draft.steps.push({ id: "step_1", type: "agent", provider: "p", config: "x", extraInputs: [], routing: [], outputs: [], extra: {} });
     expect(nextStepName(draft, "agent")).toBe("step_2");
     expect(nextStepName(draft, "human")).toBe("human_1");
-    expect(nextStepName(draft, "condition")).toBe("condition_1");
+    expect(nextStepName(draft, "loop_count_detector")).toBe("loop_1");
   });
 });
 
-describe("newStepDraft（condition 预置两值 enum 条目）", () => {
-  it("condition 步骤带 loop 声明骨架与两值 enum 条目；agent 步骤为空骨架", () => {
-    const condition = newStepDraft("loop_check", "condition", undefined);
-    expect(condition.condition).toEqual({ kind: "loop", watch: "", limit: 3, whenTrue: "" });
-    expect(condition.outputs).toEqual([{ name: "loop_check-result", format: { type: "enum", values: ["未达到", "达到上限"] }, updateMode: "overwrite" }]);
+describe("newStepDraft（detector 预置扁平声明骨架）", () => {
+  it("detector 步骤带 watch/limit 骨架、无 outputs 预置；agent 步骤为空骨架", () => {
+    const detector = newStepDraft("loop_check", "loop_count_detector", undefined);
+    expect(detector.detector).toEqual({ watch: "", limit: 3 });
+    expect(detector.outputs).toEqual([]);
     const agent = newStepDraft("a", "agent", "p");
     expect(agent.outputs).toEqual([]);
     expect(agent.routing).toEqual([]);

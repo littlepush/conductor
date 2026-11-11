@@ -55,7 +55,7 @@ turn 成功收尾，回复取 a 的输出（未配置 final_response 的缺省�
 
 | 字段 | 类型 | 必填 | 说明 |
 | --- | --- | --- | --- |
-| `type` | 字符串 | 否 | `agent`（缺省）/ `human`（人工确认节点，§7）/ `condition`（引擎侧条件判断步骤，§4.4——不消耗 agent 资源，同步求值产出普通 Result） |
+| `type` | 字符串 | 否 | `agent`（缺省）/ `human`（人工确认节点，§7）/ `loop_count_detector`（循环计数检测器，§4.4——引擎同步求值，物化隐式二值 Result 参与路由） |
 | `provider` | 字符串 | agent 步骤必填 | agent 后端（human 步骤不得声明） |
 | `agent` | 字符串 / null | 否 | 目标主 agent id；缺省用 provider 默认 agent。值必须与 provider metadata agents 清单中的 id 完全一致（区分大小写，显示名不是合法值）；保存时服务端校验（该 provider 的 metadata 快照可得时），失配返回 400 |
 | `workdir` | 字符串 / null | 否 | 步骤工作目录；缺省回退 turn 的 workdir |
@@ -219,36 +219,42 @@ formatter job 计入合计，同步骤重入排队）：
 保留字：`"end"` / `"failed"` 不允许作为步骤名（failed 为兼容旧数据保留拒
 收）；`main` / `_main` 是对话槽位保留名；步骤名以 `__formatter` 结尾被拒。
 
-### 4.4 condition 步骤（循环上限的显式形态）
+### 4.4 loop_count_detector 步骤（循环上限的显式形态；Issue #137 正名）
 
-`type: "condition"` 的步骤由引擎**同步求值**（不消耗 agent / human 资源，
-不派进程），产出普通 Result 参与路由。首版提供循环检查形态：
+`type: "loop_count_detector"` 的步骤由引擎**同步求值**（不消耗 agent /
+human 资源，不派进程），把被监控步骤的执行计数**物化为隐式二值 Result**
+参与路由。字段扁平，只有两个作者声明面：
 
 ```json
 {
   "id": "loop_check",
-  "type": "condition",
-  "condition": {"kind": "loop", "watch": "review", "limit": 3, "when_true": "达到上限"},
-  "outputs": [
-    {"name": "loop-state",
-     "format": {"type": "enum", "values": ["未达到", "达到上限"]},
-     "routing": [
-       {"when": "未达到", "to": "design"},
-       {"when": "达到上限", "to": "human_confirm"}
-     ]}
+  "type": "loop_count_detector",
+  "watch": "review",
+  "limit": 3,
+  "routing": [
+    {"when": "false", "to": "design"},
+    {"when": "true", "to": "human_confirm"}
   ]
 }
 ```
 
-- 求值：本 turn 内 `watch` 步骤的执行次数 ≥ `limit` → 写 `when_true` 值，
-  否则写枚举里的另一个值；执行计数沿接续链继承（接续后循环上限仍生效）；
-- 典型接线：审查判「需修改」→ loop_check；未达到 → 回循环体，达到上限 →
-  人工步骤（Result → Human）；
-- 静态校验（#134 P0 决议 B）：condition 只读引擎内部固定状态（有限集、恒有
-  值），全部非法声明（watch 不存在 / 指向自身、limit 越界、when_true 不在
-  两值枚举内、outputs 不是恰好一个两值 enum、声明 config / provider /
-  extra_inputs 等 agent 字段）保存时直接拒绝；**不存在运行期求值错误路径**；
-- 求值记录以完成 job 形态落库（provider=condition），时间线与审计照常可见。
+- **隐式二值 Result**（Issue #137）：判断输出是机制固有的——名 = 步骤 id，
+  值 = `"true"` / `"false"`（字符串字面量；注意 `when: true` 布尔已被「无条
+  件命中」占用，真值分支写 `{"when": "true"}`）。**不声明 outputs**（保存
+  拒收）：两值形状是检测器的机制，不是作者自由度；
+- 求值：本 turn 内 `watch` 步骤的执行次数 ≥ `limit` → `"true"`，否则
+  `"false"`；执行计数沿接续链继承（接续后循环上限仍生效）；
+- 典型接线：审查判「需修改」→ loop_check；false → 回循环体，true → 人工
+  步骤（Result → Human）；
+- 静态校验（#134 P0 决议 B + #137）：detector 只读引擎内部固定状态（有限
+  集、恒有值），全部非法声明（watch 不存在 / 指向自身、limit 越界、声明
+  outputs / 嵌套 condition / config / provider / extra_inputs 等）保存时直接
+  拒绝；**不存在运行期求值错误路径**；
+- 求值记录以完成 job 形态落库（provider=loop_count_detector），时间线与审
+  计照常可见；
+- **扩展模式**（#137 定稿记录）：不出「通用条件步骤」——每个状态维度一个
+  命名检测器，物化为 Result 走统一分支表。AND 组合靠图拓扑（顺序检测器
+  链），OR 同步骤靠多表并集、跨步骤靠 fan-out + join。
 
 ### 4.5 业务失败与失败处理的写法（v3）
 
@@ -743,9 +749,9 @@ turn 全部记录可查询；重置的只有流程级的状态——循环预算
 | 人工请求 | `on_human_request` 只允许 `terminate` / `pause`；human 步骤不得声明（`max_human_requests` 已废除，残留字段按未知键忽略） |
 | 接续 | `on_abnormal_exit` 只允许 `restart` / `resume`；`max_resume_depth` 必须是 1–10 的整数 |
 | 汇聚 | `join` 取值只允许 `all` / `any`；`entry` 步骤不允许声明 `join`；可能来源步骤数（只计 entry 可达的 from）少于 2 的步骤声明 `join` 拒绝（不可达步骤的规则不计入来源数） |
-| 分流 | `to` 列表非空、无重复 id、不混 `"end"`；`continue` 必须是布尔；声明 `continue` 的分支其 `to` 不得为 `"end"`；默认分支（`otherwise`）至多一条、必须位列本表最后、不得声明 `continue`；`when: true` 未声明 `continue` 时其后不得再有分支；声明 `when: true` 的表不得再声明 `otherwise`；条件形态按结果取值域匹配（enum 字面量 / `in` 必须在枚举内；清单结果只允许 `contains` / `contains_any`；标量与 response 结果拒绝 contains 类；object 与 origin 条目不带路由表）；`in` / `contains_any` 操作数非空、不重复、≤ 32 项；condition 步骤：`condition` 只允许 kind/watch/limit/when_true，kind=loop、watch 为已声明的其它步骤、limit ∈ 1–10、when_true ∈ 两值枚举、outputs 恰好一个两值 enum、不得声明 config / provider / agent / extra_inputs 等字段；步骤级 `mode` 只允许 `serial` / `parallel`；`mode="parallel"` 的模板声明 `on_abnormal_exit: "resume"` 拒绝（T3 首版限制）；模板级 `max_parallel` 必须是 1–8 的整数；fan-out 模板（存在目标列表或 `continue` 分支）必须显式声明 `final_response`；同一分流轮的目标之间（同表分支 i、j 可同命中 ⟺ 区间 [i, j) 的分支全部声明 `continue`；同步骤多表命中取并集，跨表目标视为可同轮）不允许互相 `extra_inputs` 读取 |
+| 分流 | `to` 列表非空、无重复 id、不混 `"end"`；`continue` 必须是布尔；声明 `continue` 的分支其 `to` 不得为 `"end"`；默认分支（`otherwise`）至多一条、必须位列本表最后、不得声明 `continue`；`when: true` 未声明 `continue` 时其后不得再有分支；声明 `when: true` 的表不得再声明 `otherwise`；条件形态按结果取值域匹配（enum 字面量 / `in` 必须在枚举内；清单结果只允许 `contains` / `contains_any`；标量与 response 结果拒绝 contains 类；object 与 origin 条目不带路由表）；`in` / `contains_any` 操作数非空、不重复、≤ 32 项；loop_count_detector 步骤：watch 为已声明的其它步骤、limit ∈ 1–10、不得声明 outputs（隐式二值结果）/ 嵌套 condition / config / provider / agent / extra_inputs 等字段；步骤级 `mode` 只允许 `serial` / `parallel`；`mode="parallel"` 的模板声明 `on_abnormal_exit: "resume"` 拒绝（T3 首版限制）；模板级 `max_parallel` 必须是 1–8 的整数；fan-out 模板（存在目标列表或 `continue` 分支）必须显式声明 `final_response`；同一分流轮的目标之间（同表分支 i、j 可同命中 ⟺ 区间 [i, j) 的分支全部声明 `continue`；同步骤多表命中取并集，跨表目标视为可同轮）不允许互相 `extra_inputs` 读取 |
 | 删除语义 | 删除步骤时，目标列表包含被删步骤的转移规则整条移除（目标不可分割）；单目标规则只移除该目标。final_response 的可达性检查沿用删除语义（成功类终态路径必须经过写入方） |
-| 其他 | `deliverables` 的 key 必须有写入声明；`timeout_seconds` / `format_retries` / `max_parallel` / condition 的 `limit` 取值范围见表 |
+| 其他 | `deliverables` 的 key 必须有写入声明；`timeout_seconds` / `format_retries` / `max_parallel` / loop_count_detector 的 `limit` 取值范围见表 |
 
 ## 10. 完整示例（dev-pipeline，对应用户真实场景）
 
@@ -818,7 +824,7 @@ turn 全部记录可查询；重置的只有流程级的状态——循环预算
 要点：
 
 - 返工循环由 enum 取值显式表达（需修改 → 上游），循环上限用
-  `type: "condition"` 的 loop 检查步骤显式声明（§4.4）——需要上限时在回边
+  `type: "loop_count_detector"` 检测步骤显式声明（§4.4）——需要上限时在回边
   与循环体之间插入 loop_check，未达到回循环体、达到上限转人工；
 - 人工汇报步骤 manual_review 是业务收尾：完成后 `to: "end"` 成功收尾，汇总
   内容即 turn 回复（final_response 未覆盖它的场景取缺省「最后执行的 step
