@@ -1,5 +1,5 @@
 import { memo, useCallback } from "react";
-import { BaseEdge, Handle, MarkerType, Position, useInternalNode, useReactFlow, type Edge, type EdgeProps, type Node, type NodeProps } from "@xyflow/react";
+import { BaseEdge, Handle, MarkerType, Position, useConnection, useInternalNode, useReactFlow, type Edge, type EdgeProps, type Node, type NodeProps } from "@xyflow/react";
 
 import type { CanvasDraft, CanvasEdgeSpec } from "./canvasModel";
 import {
@@ -42,6 +42,8 @@ export interface StepNodeData extends Record<string, unknown> {
   entry: boolean;
   /** 端点拖拽进行中且本节点为锚点：候选连接点常显（Issue #119 问题 1）。 */
   endpointDragActive?: boolean;
+  /** 端点拖拽中按释放判定（就近边）预演的落点边：该侧连接点高亮（Issue #142）。 */
+  endpointDragPendingSide?: "left" | "right" | "top" | "bottom" | null;
   /** 连接点抓取信息（每条连到该节点的边端）+ 抓取回调（编辑器注入）。 */
   connectionPoints?: Array<{ side: "left" | "right" | "top" | "bottom"; edgeId: string; which: "source" | "target"; handleId: string }>;
   onConnectionPointGrab?: (nodeId: string, side: "left" | "right" | "top" | "bottom") => void;
@@ -53,8 +55,9 @@ const STEP_DEFAULT_POSITION = { x: 56, y: 56 };
 /** 边框连接点（节点四边中点的小圆点）：悬浮 / 选中节点时四边常显（Issue
  *  #127 问题 1——只显示有线端附着的边，用户会把没点的边当成没有连接点）。
  *  有线端附着的边加亮（data-attached，CSS 实色填充），按下抓取连在此处的
- *  线端（优先级在编辑器侧：选中线 > 最后连上的线）；没有线端的边按下无操作。 */
-function ConnectionPointDots({ nodeId, points, onGrab }: { nodeId: string; points: NonNullable<StepNodeData["connectionPoints"]>; onGrab?: (nodeId: string, side: "left" | "right" | "top" | "bottom") => void }) {
+ *  线端（优先级在编辑器侧：选中线 > 最后连上的线）；没有线端的边按下无操作。
+ *  拖线接近时按 pendingSide 高亮释放后将黏贴的落点（Issue #142 落点预览）。 */
+function ConnectionPointDots({ nodeId, points, pendingSide, onGrab }: { nodeId: string; points: NonNullable<StepNodeData["connectionPoints"]>; pendingSide?: "left" | "right" | "top" | "bottom" | null; onGrab?: (nodeId: string, side: "left" | "right" | "top" | "bottom") => void }) {
   const attached = new Set(points.map((point) => point.side));
   const sides = ["left", "right", "top", "bottom"] as const;
   return (
@@ -65,6 +68,7 @@ function ConnectionPointDots({ nodeId, points, onGrab }: { nodeId: string; point
           className={styles.connectionPoint}
           data-side={side}
           data-attached={attached.has(side) ? "true" : undefined}
+          data-pending={side === pendingSide ? "true" : undefined}
           onPointerDown={(event) => {
             if (event.button !== 0) return;
             event.stopPropagation(); // 不冒泡给节点拖拽 / 画布平移
@@ -95,6 +99,12 @@ function StepNodeWrapBase({ id, data, selected }: NodeProps<Node<StepNodeData>>)
       ? `${step.outputs.length} output${step.outputs.length > 1 ? "s" : ""}`
       : null;
   const inputs = contract === null && artifact === null ? step.extraInputs : [];
+  // 拉新线的落点预览（Issue #142）：React Flow 在线端进入 connectionRadius
+  // 后把 toHandle 指到目标 handle，与实际吸附判定天然同源
+  const connectionPendingSide = useConnection((connection) =>
+    connection.inProgress && connection.toHandle?.nodeId === id ? handleSide(connection.toHandle.id ?? "") : null,
+  );
+  const pendingSide = data.endpointDragPendingSide ?? connectionPendingSide ?? null;
   return (
     <div className={`${styles.wrap} ${data.endpointDragActive ? styles.endpointDragging : ""}`} data-selected={selected || undefined}>
       {/* 连接点（2026-11-09 折线五段模型改版）：四边中心、悬浮在边框外 14px
@@ -121,7 +131,7 @@ function StepNodeWrapBase({ id, data, selected }: NodeProps<Node<StepNodeData>>)
       <Handle id="out-right" type="source" position={Position.Right} className={`${styles.handle} ${styles.handleFloatRight}`} />
       <Handle id="out-top" type="source" position={Position.Top} className={`${styles.handle} ${styles.handleFloatTop}`} />
       <Handle id="out-bottom" type="source" position={Position.Bottom} className={`${styles.handle} ${styles.handleFloatBottom}`} />
-      <ConnectionPointDots nodeId={id} points={data.connectionPoints ?? []} onGrab={data.onConnectionPointGrab} />
+      <ConnectionPointDots nodeId={id} points={data.connectionPoints ?? []} pendingSide={pendingSide} onGrab={data.onConnectionPointGrab} />
     </div>
   );
 }
@@ -133,6 +143,8 @@ export interface TerminalNodeData extends Record<string, unknown> {
   kind: "end" | "failed";
   /** 端点拖拽进行中且本节点为锚点：候选连接点常显（Issue #119 问题 1）。 */
   endpointDragActive?: boolean;
+  /** 端点拖拽中按释放判定（就近边）预演的落点边：该侧连接点高亮（Issue #142）。 */
+  endpointDragPendingSide?: "left" | "right" | "top" | "bottom" | null;
   connectionPoints?: Array<{ side: "left" | "right" | "top" | "bottom"; edgeId: string; which: "source" | "target"; handleId: string }>;
   onConnectionPointGrab?: (nodeId: string, side: "left" | "right" | "top" | "bottom") => void;
 }
@@ -141,9 +153,13 @@ export interface TerminalNodeData extends Record<string, unknown> {
  *  胶囊形（大圆角）四边中心全部为入口（只进不出）。入口连接点悬浮在边框外
  *  （与步骤节点的拖线入口同一视觉），落线就近吸附。 */
 function TerminalNodeBase({ id, data, selected }: NodeProps<Node<TerminalNodeData>>) {
+  const connectionPendingSide = useConnection((connection) =>
+    connection.inProgress && connection.toHandle?.nodeId === id ? handleSide(connection.toHandle.id ?? "") : null,
+  );
+  const pendingSide = data.endpointDragPendingSide ?? connectionPendingSide ?? null;
   return (
     <div className={`${styles.wrap} ${data.endpointDragActive ? styles.endpointDragging : ""}`} data-selected={selected || undefined}>
-      <ConnectionPointDots nodeId={id} points={data.connectionPoints ?? []} onGrab={data.onConnectionPointGrab} />
+      <ConnectionPointDots nodeId={id} points={data.connectionPoints ?? []} pendingSide={pendingSide} onGrab={data.onConnectionPointGrab} />
       <Handle id="in-left" type="target" position={Position.Left} className={`${styles.handle} ${styles.handleFloatLeft}`} />
       <Handle id="in-top" type="target" position={Position.Top} className={`${styles.handle} ${styles.handleFloatTop}`} />
       <Handle id="in-bottom" type="target" position={Position.Bottom} className={`${styles.handle} ${styles.handleFloatBottom}`} />
@@ -184,7 +200,7 @@ interface TemplateEdgeData extends Record<string, unknown> {
   dragPreview?: {
     offset?: number;
     waypoints?: Pt[] | null;
-    endpoint?: { which: "source" | "target"; handleId: string; pos: Pt; normal: Vec };
+    endpoint?: { which: "source" | "target"; handleId: string; pos: Pt; normal: Vec; pendingSide?: "left" | "right" | "top" | "bottom" | null };
   } | null;
   /** 线体按下（canonical 路线）：主干 offset 拖拽生命周期（窗口指针监听 +
    *  松手提交）。直线拉出 Z 形仍走这条 v2 通道。 */
@@ -574,8 +590,8 @@ export interface EdgeInteraction {
  */
 /** 连接点抓取回调（编辑器注入节点数据）：按下边框连接点时定位被拖的线端。 */
 export interface ConnectionPointInteraction {
-  /** 端点拖拽预览：线端跟随指针（流坐标）+ 候选边。 */
-  edgeDragPreview: { edgeId: string; endpoint?: { which: "source" | "target"; handleId: string; pos: Pt; normal: Vec } } | null;
+  /** 端点拖拽预览：线端跟随指针（流坐标）+ 候选边 + 预演落点边（Issue #142）。 */
+  edgeDragPreview: { edgeId: string; endpoint?: { which: "source" | "target"; handleId: string; pos: Pt; normal: Vec; pendingSide?: "left" | "right" | "top" | "bottom" | null } } | null;
   /** 端点拖拽进行中的锚点节点 id：该节点候选连接点常显（Issue #119 问题 1）。 */
   endpointDragAnchorNodeId?: string | null;
   /** 按下连接点：按优先级抓取线端（选中线 > 最后连上的线）。 */
@@ -591,6 +607,9 @@ export function buildCanvasNodes(
   interaction?: ConnectionPointInteraction,
 ): Node[] {
   const prevById = new Map(previous.map((node) => [node.id, node]));
+  // 端点拖拽中按释放判定预演的落点边（Issue #142）：只对锚点节点生效
+  const pendingSideOf = (nodeId: string): "left" | "right" | "top" | "bottom" | null =>
+    interaction?.endpointDragAnchorNodeId === nodeId ? interaction?.edgeDragPreview?.endpoint?.pendingSide ?? null : null;
   const sameStepNode = (next: Node, prev: Node | undefined): Node => {
     if (!prev) return next;
     const nextData = next.data as StepNodeData;
@@ -600,7 +619,8 @@ export function buildCanvasNodes(
       prev.position.y === next.position.y &&
       prevData.step === nextData.step &&
       prevData.entry === nextData.entry &&
-      prevData.endpointDragActive === nextData.endpointDragActive
+      prevData.endpointDragActive === nextData.endpointDragActive &&
+      prevData.endpointDragPendingSide === nextData.endpointDragPendingSide
       ? prev
       : next;
   };
@@ -611,7 +631,8 @@ export function buildCanvasNodes(
     return prev.selected === next.selected &&
       prev.position.x === next.position.x &&
       prev.position.y === next.position.y &&
-      prevData.endpointDragActive === nextData.endpointDragActive
+      prevData.endpointDragActive === nextData.endpointDragActive &&
+      prevData.endpointDragPendingSide === nextData.endpointDragPendingSide
       ? prev
       : next;
   };
@@ -627,7 +648,7 @@ export function buildCanvasNodes(
         // 既有连接点测量（parseHandles），不重测就不出现连线卸载空帧（Issue #98）
         measured: { width: STEP_NODE_WIDTH, height: STEP_NODE_HEIGHT },
         selected: step.id === selectedStep,
-        data: { step, entry: step.id === draft.entry, endpointDragActive: interaction?.endpointDragAnchorNodeId === step.id, connectionPoints: buildConnectionPoints(draft, canvas, step.id), onConnectionPointGrab: interaction?.onConnectionPointGrab },
+        data: { step, entry: step.id === draft.entry, endpointDragActive: interaction?.endpointDragAnchorNodeId === step.id, endpointDragPendingSide: pendingSideOf(step.id), connectionPoints: buildConnectionPoints(draft, canvas, step.id), onConnectionPointGrab: interaction?.onConnectionPointGrab },
       },
       prevById.get(step.id),
     ),
@@ -643,7 +664,7 @@ export function buildCanvasNodes(
           height: TERMINAL_SIZES[END_NODE_ID].height,
           measured: { width: TERMINAL_SIZES[END_NODE_ID].width, height: TERMINAL_SIZES[END_NODE_ID].height },
           selected: selectedTerminal === END_NODE_ID,
-          data: { kind: "end", endpointDragActive: interaction?.endpointDragAnchorNodeId === END_NODE_ID, connectionPoints: buildConnectionPoints(draft, canvas, END_NODE_ID), onConnectionPointGrab: interaction?.onConnectionPointGrab },
+          data: { kind: "end", endpointDragActive: interaction?.endpointDragAnchorNodeId === END_NODE_ID, endpointDragPendingSide: pendingSideOf(END_NODE_ID), connectionPoints: buildConnectionPoints(draft, canvas, END_NODE_ID), onConnectionPointGrab: interaction?.onConnectionPointGrab },
           deletable: true,
           selectable: true,
         },

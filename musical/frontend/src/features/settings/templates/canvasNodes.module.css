@@ -152,9 +152,19 @@
   background: var(--accent);
 }
 
+/* 落点预览（Issue #142）：拖线接近时按释放判定高亮将黏贴的连接点——
+   放大 + accent 实色 + 外圈柔光，比附着态更醒目（说的是接下来会发生的事） */
+.connectionPoint[data-pending] {
+  width: 13px !important;
+  height: 13px !important;
+  background: var(--accent);
+  box-shadow: 0 0 0 3px color-mix(in srgb, var(--accent) 30%, transparent);
+}
+
 .wrap:hover .connectionPoint,
 .wrap[data-selected] .connectionPoint,
-.connectionPoint:hover {
+.connectionPoint:hover,
+.connectionPoint[data-pending] {
   opacity: 1;
 }
 
