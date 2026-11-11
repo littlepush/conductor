@@ -147,6 +147,7 @@ function LoopCheckFields({ draft, step, onPatchStep }: { draft: TemplateDraft; s
 
 /** Basic 页签：必填项与执行目标平铺（Name / Type / Instruction / Target 系列 / Wait）。 */
 export function BasicTab({ draft, step, isHuman, metadata, onPatchStep }: BasicTabProps) {
+  const isDetector = step.type === "loop_count_detector";
   return (
     <div className={styles.tabBody}>
       <Field label="Name">
@@ -179,7 +180,7 @@ export function BasicTab({ draft, step, isHuman, metadata, onPatchStep }: BasicT
       </Field>
       )}
 
-      {!isHuman && (
+      {!isHuman && !isDetector && (
         <>
           <Field label="Provider">
             <Select
