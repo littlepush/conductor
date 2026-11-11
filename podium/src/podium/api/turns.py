@@ -494,6 +494,50 @@ async def _submit_declared_human_input(
     return web.json_response({"job_id": job["job_id"], "status": "completed"}, status=202)
 
 
+def _compose_agent_answer_text(
+    request_payload: dict, *, decline: bool, choice: str, text: str, answers: list[dict] | None
+) -> str:
+    """agent_question 应答的用户原文（Issue #120 的留痕记录用）。
+
+    与 baton 接续文本（协议 §7.1.7）同一拼法：逐问一行「小标题：选择「…」，
+    补充「…」」；decline 是固定自动回复文本，与 agent 实际收到的一致。
+    """
+    if decline:
+        return "用户拒绝做选择，请使用推荐答案"
+    questions = event_questions(request_payload) or []
+
+    def _label_of(question: dict) -> str:
+        return (
+            str(question.get("header") or "").strip() or str(question.get("question") or "").strip()
+        )
+
+    def _line(label: str, head: str, tail: str) -> str:
+        if head and tail:
+            value = f"选择「{head}」，补充「{tail}」"
+        elif head:
+            value = f"选择「{head}」"
+        else:
+            value = f"回答「{tail}」"
+        return f"{label}：{value}"
+
+    if len(questions) > 1 and answers is not None:
+        lines = []
+        for question, answer in zip(questions, answers, strict=True):
+            raw_choice = answer.get("choice")
+            head = (
+                "、".join(raw_choice)
+                if isinstance(raw_choice, list)
+                else str(raw_choice or "").strip()
+            )
+            lines.append(_line(_label_of(question), head, str(answer.get("text") or "").strip()))
+        return "\n".join(lines)
+    if questions:
+        label = _label_of(questions[0])
+    else:
+        label = str(request_payload.get("title") or "").strip() or "提问"
+    return _line(label, choice.strip(), text.strip())
+
+
 async def _submit_agent_answer(
     request: web.Request, store, turn_manager, bus, job: dict, body: dict
 ) -> web.Response:
@@ -642,6 +686,50 @@ async def _submit_agent_answer(
     if answers is not None:
         answer["answers"] = answers
     ctx.human_answer = answer
+    # 应答留痕（Issue #120）：提交成功即物化 origin=human 消息（与 declared
+    # 路径的实体化同型），用户交了什么在消息区域立即可见、turn 取消也不丢。
+    # baton 的 §7.1.7 接续原文 chunk 由摄取处的 human_answer_recorded 标记
+    # 去重（internal/baton_ws.py），不会出现第二条重复的用户消息。
+    answer_text = _compose_agent_answer_text(
+        request_payload, decline=decline, choice=choice, text=text, answers=answers
+    )
+    now = now_ts()
+    message_id = f"ha_{job['job_id']}_{now}"
+    row_id = await store.insert_message(
+        turn_id=turn_id,
+        session_id=request.match_info["session_id"],
+        message_id=message_id,
+        role="user",
+        origin="human",
+        content_blocks=[{"type": "text", "text": answer_text}],
+        content_text=answer_text,
+        started_at=now,
+        ended_at=now,
+        job_id=job["job_id"],
+    )
+    bus.publish(
+        session_id=request.match_info["session_id"],
+        turn_id=turn_id,
+        frame={
+            "frame": "message",
+            "turn_id": turn_id,
+            "message": {
+                "id": row_id,
+                "turn_id": turn_id,
+                "session_id": request.match_info["session_id"],
+                "message_id": message_id,
+                "role": "user",
+                "subagent": None,
+                "origin": "human",
+                "content": [{"type": "text", "text": answer_text}],
+                "text": answer_text,
+                "synthetic_message_id": False,
+                "started_at": now,
+                "ended_at": now,
+            },
+        },
+    )
+    ctx.human_answer_recorded = True
     delivered = await turn_manager.deliver_human_answer(
         ctx, request_id=request_id, choice=choice, text=text, action=action, answers=answers
     )

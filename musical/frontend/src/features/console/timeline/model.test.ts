@@ -25,6 +25,7 @@ import {
   stepProgress,
   toolUsageFor,
   type HumanRequestRecord,
+  type TimelineNode,
   type TurnTimeline,
 } from "./model";
 
@@ -825,6 +826,42 @@ describe("humanRequestOutcome：提问记录行结局推导", () => {
       messages: [makeMessage({ started_at: "2026-10-25T14:00:30" })],
     });
     expect(humanRequestOutcome(withMessage, closedRecord)).toBe("closed");
+  });
+
+  it("assemble：提问卡片归属窗口内的 origin=human 消息为用户答案（Issue #120）", () => {
+    // rq_1 应答消息落在 rq_1 与 rq_2 之间 → 归 rq_1；rq_2 尚无答案 → 空数组；
+    // origin=agent 的 user 消息（prompt 回显）不算答案
+    const turn = makeTurn({ turn_id: "tn_1" });
+    const rq1 = makeRequest({ requestId: "rq_1", ts: "2026-10-25T14:00:10" });
+    const rq2 = makeRequest({ requestId: "rq_2", ts: "2026-10-25T14:00:30" });
+    const entry = makeEntry(turn, {
+      humanRequests: [rq1, rq2],
+      messages: [
+        makeMessage({
+          id: 1,
+          role: "user",
+          origin: "human",
+          text: "请确认数据库类型：选择「PostgreSQL」，补充「选 PG」",
+          started_at: "2026-10-25T14:00:20",
+        }),
+        makeMessage({
+          id: 2,
+          role: "user",
+          origin: "agent",
+          text: "回显不算答案",
+          started_at: "2026-10-25T14:00:21",
+        }),
+      ],
+    });
+    const nodes = assemble(entry);
+    const row1 = nodes.find(
+      (node) => node.type === "human_request" && node.request.requestId === "rq_1",
+    ) as Extract<TimelineNode, { type: "human_request" }>;
+    const row2 = nodes.find(
+      (node) => node.type === "human_request" && node.request.requestId === "rq_2",
+    ) as Extract<TimelineNode, { type: "human_request" }>;
+    expect(row1.answers).toEqual(["请确认数据库类型：选择「PostgreSQL」，补充「选 PG」"]);
+    expect(row2.answers).toEqual([]);
   });
 
   it("先应答后取消的 turn：较早提问 = 已回答，最后挂起的提问 = 已取消（2026-11-05 用户反馈场景）", () => {

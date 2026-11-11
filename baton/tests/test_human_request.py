@@ -117,12 +117,12 @@ def _human_request_data(events: list[Any]) -> dict:
 async def _run_with_decision(
     session: Any,
     turn: TurnContext,
-    decision: tuple[str, str, str] | tuple[str, str, str, list[str]],
+    decision: tuple[str, str, str] | tuple[str, str, str, list[Any]],
 ) -> list[Any]:
     """跑一个 turn：收到 human_request 事件后按给定决定回复 server 的决定命令。
 
     decision 是 (action, choice, text) 三元组，或多问题时追加第 4 个元素
-    answers（逐问选项列表）。
+    answers（逐问答案列表，条目为 {choice, text} 对象或旧字符串形态）。
     """
     events: list[Any] = []
     async for event in session.prompt(turn, PROMPT):
@@ -508,8 +508,10 @@ async def test_kimi_form_decline_continues_with_recommended_text(
 ) -> None:
     """kimi 表单（无 _custom）：decline 走拒绝 + 接续，自动回复文本照常送达。
 
-    与自由文本应答同一条接续通路（§7.1.7）：提问以拒绝形态应答 → DECLINE_TEXT
-    作为 role=user 的接续消息 → 同连接第二次 session/prompt → 单个 turn_finished。
+    与自由文本应答同一条接续通路（§7.1.7）：提问以拒绝形态应答 → baton 主动
+    结束当前轮（内部取消，模型不再带着「用户未作答」继续跑，Issue #120）→
+    DECLINE_TEXT 作为 role=user 的接续消息 → 同连接第二次 session/prompt →
+    单个 turn_finished。
     """
     capture = tmp_path / "capture.jsonl"
     scenario = _scenario_copy("kimi_decline_followup.jsonl", capture)
@@ -603,11 +605,12 @@ async def test_acp_elicitation_free_text_fills_custom_field(tmp_path: Path) -> N
 
 @pytest.mark.asyncio
 async def test_kimi_free_text_declines_and_continues_in_turn(tmp_path: Path) -> None:
-    """kimi 表单（无 _custom）：空 choice + text 走拒绝 + 同连接接续。
+    """kimi 表单（无 _custom）：空 choice + text 走拒绝 + 内部取消 + 同连接接续。
 
-    一个 turn 内完整消化（协议文档 §7.1.7）：提问以拒绝形态应答 → 上报
-    role=user 的接续消息 chunk → 同连接第二次 session/prompt（接续文本）→
-    只上报一个 turn_finished（stop_reason 取末轮、usage 两轮合并）。
+    一个 turn 内完整消化（协议文档 §7.1.7，Issue #120 修订）：提问以拒绝形态
+    应答 → baton 主动结束当前轮（内部取消，首轮以 cancelled 收尾、不再等模型
+    自然跑完）→ 上报 role=user 的接续消息 chunk → 同连接第二次 session/prompt
+    （接续文本）→ 只上报一个 turn_finished（stop_reason 取末轮）。
     """
     capture = tmp_path / "capture.jsonl"
     scenario = _scenario_copy("kimi_followup_flow.jsonl", capture)
@@ -625,15 +628,17 @@ async def test_kimi_free_text_declines_and_continues_in_turn(tmp_path: Path) -> 
     assert response is not None
     assert response["result"] == {"action": "decline"}
 
-    # 只有一个 turn_finished：接续轮不另报（stop_reason 取末轮、usage 合并——
-    # 两轮各 {inputTokens:100/50, outputTokens:10/5} → 150 / 15）
+    # 只有一个 turn_finished：接续轮不另报（stop_reason 取末轮）。首轮被内部
+    # 取消、usage 不产出（fake 以 wait_cancel 收尾，无 stop usage），合并结果
+    # 只剩末轮的 {inputTokens:50, outputTokens:5}
     finished = [event for event in events if event.event == EVENT_TURN_FINISHED]
     assert len(finished) == 1
     assert events[-1].event == EVENT_TURN_FINISHED
     assert events[-1].data["stop_reason"] == "end_turn"
-    assert events[-1].data["usage"] == {"input_tokens": 150, "output_tokens": 15}
+    assert events[-1].data["usage"] == {"input_tokens": 50, "output_tokens": 5}
 
-    # 接续原文以 role=user 的消息 chunk 上报；两轮的 assistant 正文各归各的消息
+    # 接续原文以 role=user 的消息 chunk 上报；末轮 assistant 正文照常上报
+    # （首轮在取消与内部取消竞态下可能不发正文，场景脚本不再断言它）
     user_chunks = [
         event
         for event in events
@@ -651,15 +656,15 @@ async def test_kimi_free_text_declines_and_continues_in_turn(tmp_path: Path) -> 
         for event in events
         if event.event == EVENT_MESSAGE_CHUNK and event.data["role"] == "assistant"
     ]
-    assert assistant_texts == ["我已提出问题但你暂时未作答", "好的，按你的说法继续"]
-    # 接续消息在两条正文之间（时序：首轮正文 → 接续 user 消息 → 末轮正文）
-    assert events.index(user_chunks[0]) > events.index(
+    assert assistant_texts == ["好的，按你的说法继续"]
+    # 接续消息在末轮正文之前（时序：接续 user 消息 → 末轮正文）
+    assert events.index(user_chunks[0]) < events.index(
         next(
             event
             for event in events
             if event.event == EVENT_MESSAGE_CHUNK
             and event.data["role"] == "assistant"
-            and event.data["content"].get("text") == "我已提出问题但你暂时未作答"
+            and event.data["content"].get("text") == "好的，按你的说法继续"
         )
     )
 
@@ -668,37 +673,87 @@ async def test_kimi_free_text_declines_and_continues_in_turn(tmp_path: Path) -> 
 async def test_kimi_free_text_reask_auto_declined_within_window(tmp_path: Path) -> None:
     """接续待发窗口里 agent 重问：自动按拒绝形态应答，不问用户。
 
-    重问不产生第二条 human_request 事件（用户不被打扰），接续文本照常发出。
+    内部取消（Issue #120）把接续窗口压缩到「拒绝应答发出 → cancel 通知送达 →
+    首轮 cancelled 收尾」的窄缝，端到端演练不可稳定构造；这里直接驱动会话层：
+    接续文本已登记（_followup_text 置位）时再来一条同键提问，走重问分支——
+    按拒绝形态应答、不重复上报、计数递增。重问不产生第二条 human_request
+    事件（用户不被打扰），接续文本照常保留。
     """
     capture = tmp_path / "capture.jsonl"
-    scenario = _scenario_copy("kimi_followup_reask.jsonl", capture)
+    scenario = _scenario_copy("kimi_followup_flow.jsonl", capture)
+    provider = _acp_provider(scenario)
+    await provider.start()
+    session = await provider.open_session(str(tmp_path), Binding(None))
+    # 模拟接续已登记（决定到达、内部取消已发出后的窗口态）
+    session._followup_text = "改成直接告诉我结论，不用问了"
+    session._followup_reasks = 0
+    params = {
+        "sessionId": "sess_fake_1",
+        "toolCallId": "0:tool_reask",
+        "mode": "form",
+        "message": "这次要继续吗？",
+        "requestedSchema": {
+            "type": "object",
+            "properties": {
+                "q0": {
+                    "type": "string",
+                    "title": "这次要继续吗？",
+                    "oneOf": [
+                        {"const": "继续", "title": "继续"},
+                        {"const": "暂停", "title": "暂停"},
+                    ],
+                }
+            },
+            "required": ["q0"],
+        },
+    }
+    response = await session.handle_server_request("elicitation/create", params)
+    assert response == {"action": "decline"}
+    assert session._followup_reasks == 1
+    assert session._followup_text == "改成直接告诉我结论，不用问了"
+    await session.close()
+
+
+@pytest.mark.asyncio
+async def test_kimi_user_cancel_overrides_followup_abort(tmp_path: Path) -> None:
+    """用户取消覆盖接续回填的内部取消（Issue #120）：接续文本作废，按取消收尾。
+
+    决定唤醒（挂起 Future 恢复执行）与用户取消的到达顺序不定，两种顺序下都
+    必须按用户取消收尾：不补发接续 prompt、不出现 role=user 的接续消息。
+    """
+    capture = tmp_path / "capture.jsonl"
+    scenario = _scenario_copy("kimi_followup_user_cancel.jsonl", capture)
     provider = _acp_provider(scenario)
     await provider.start()
     session = await provider.open_session(str(tmp_path), Binding(None))
     turn = TurnContext(session_id="cs_1", provider="fake")
-    events = await _run_with_decision(session, turn, ("answer", "", "改成直接告诉我结论，不用问了"))
+    events: list[Any] = []
+    async for event in session.prompt(turn, PROMPT):
+        events.append(event)
+        if event.event == EVENT_HUMAN_REQUEST:
+            # 决定（自由文本 → 接续登记 + 内部取消）与用户取消接连发生：
+            # 用户取消必须胜出
+            assert session.resolve_human_request(
+                event.data["request_id"], "answer", "", "改成直接告诉我结论，不用问了"
+            )
+            await session.cancel()
     await session.close()
 
-    # 两次反向请求都得到拒绝形态应答（第一次 = 接续登记，第二次 = 窗口自动拒绝）
+    # 提问已按拒绝形态应答（接续文本登记过）
     records = _read_capture(capture)
-    assert len(records) == 2
-    for record in records:
-        assert record["response"]["result"] == {"action": "decline"}
+    assert len(records) == 1
+    assert records[0]["response"]["result"] == {"action": "decline"}
 
-    # 只上报一条 human_request（重问没有上报）
-    reported = [event for event in events if event.event == EVENT_HUMAN_REQUEST]
-    assert len(reported) == 1
-
-    # 接续照常：user 消息 chunk 在，turn 单个收尾
+    # 无接续补发：没有 role=user 的接续消息，turn 按用户取消收尾
     user_chunks = [
         event
         for event in events
         if event.event == EVENT_MESSAGE_CHUNK and event.data["role"] == "user"
     ]
-    assert len(user_chunks) == 1
+    assert user_chunks == []
     finished = [event for event in events if event.event == EVENT_TURN_FINISHED]
     assert len(finished) == 1
-    assert finished[0].data["stop_reason"] == "end_turn"
+    assert finished[0].data["stop_reason"] == "cancelled"
 
 
 @pytest.mark.asyncio
@@ -1134,8 +1189,9 @@ async def test_acp_elicit_multi_question_free_text_fills_each_custom_field(
 async def test_kimi_multi_question_free_text_continues_in_turn(tmp_path: Path) -> None:
     """kimi 多问题表单（无 _custom）的逐问自由输入：整体转接续送达。
 
-    任一问写不回就整段走接续（§7.1.7）：逐问答案拼成一段文本作为
-    role=user 的接续消息，同连接补发 prompt，单个 turn_finished。
+    任一问写不回就整段走接续（§7.1.7，Issue #120 修订）：逐问答案拼成一段
+    文本，baton 主动结束当前轮（内部取消），接续文本补发为第二个 prompt，
+    单个 turn_finished。
     """
     capture = tmp_path / "capture.jsonl"
     scenario = _scenario_copy("kimi_multi_followup.jsonl", capture)

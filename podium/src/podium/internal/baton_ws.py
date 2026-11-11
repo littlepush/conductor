@@ -607,6 +607,17 @@ async def _apply_event(
         if event == "human_request":
             await _handle_human_request(app, ctx, data)
         return
+    if (
+        event == "message_chunk"
+        and str(data.get("role") or "") == "user"
+        and bool(data.get("human_input"))
+        and ctx.human_answer_recorded
+    ):
+        # baton 的 §7.1.7 接续原文 chunk：提交时已物化 origin=human 记录
+        # （api/turns.py _submit_agent_answer，Issue #120），不再重复落库 /
+        # 转发，避免同一句话出现两条用户消息。极端情形（podium 在等待期重启、
+        # 内存标记丢失）退化成两条记录，属可接受的降级。
+        return
     if event == "session_started" and not conn.prompt_sent:
         # The prompt timing contract (protocol §3): delivered after session_started, only one per connection
         conn.prompt_sent = True

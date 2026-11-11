@@ -275,6 +275,15 @@ class AcpSession:
         # 无接续。补发前的窗口期里 agent 重问按 _followup_reasks 计数自动拒绝。
         self._followup_text: str | None = None
         self._followup_reasks = 0
+        # 接续回填的内部取消标记（Issue #120）：登记接续文本后 baton 主动结束
+        # 当前轮（abort_cycle_for_followup 置位并发 session/cancel），模型不再
+        # 带着「用户未作答」的中间结论继续跑；prompt() 的接续循环凭它区分
+        # 内部取消与 podium 下发的用户取消（后者清位并作废接续文本）。
+        self._followup_abort = False
+        # 用户取消已发生的标记：cancel() 置位。决定唤醒（挂起 Future 的等待方
+        # 恢复执行）可能晚于用户取消到达，abort_cycle_for_followup 靠它让位——
+        # 用户取消之后不再置内部取消标记，接续文本按取消语义作废。
+        self._user_cancelled = False
         # thought_level 降级原因（设计 D4）：None = 未尝试或已生效；
         # 非空 = 结构化原因文本（含错误码前缀），app 层据此上报 error 事件（W2 接线）。
         # open_session 不因此抛异常；仅 ConnectionError（传输层死亡）走既有 exit 4 路径。
@@ -410,13 +419,15 @@ class AcpSession:
         做出之后的同键重放不复用（决定复用维持删除，Issue #102）。
 
         自由文本应答的分流（协议文档 §7.1.3 / §7.1.7）：表单带自由填写字段
-        的请求把 text 直接填进去（直达）；其余形态以拒绝形态应答 agent 并把
-        text 登记为接续——本进程不结束，同连接补发一次 session/prompt
-        （prompt 的接续循环消费），上层只见一个 turn。多问题的逐问答案
-        （{choice, text}）同路：全部可按字段写回就直达（自由输入写该问的
-        _custom 字段），任一问写不回就整体走接续（逐问答案拼成一段文本）。
-        decline 决定先合成成 DECLINE_TEXT 的文本应答（Issue #102：拒绝的
-        语义是「请用推荐答案继续」），再进上面的分流。
+        的请求把 text 直接填进去（直达）；其余形态以拒绝形态应答 agent、把
+        text 登记为接续，并立即主动结束当前轮（abort_cycle_for_followup，
+        Issue #120——模型不再带着「用户未作答」的中间结论继续跑），随后
+        同连接补发一次 session/prompt（prompt 的接续循环消费），上层只见
+        一个 turn。多问题的逐问答案（{choice, text}）同路：全部可按字段
+        写回就直达（自由输入写该问的 _custom 字段），任一问写不回就整体走
+        接续（逐问答案拼成一段文本）。decline 决定先合成成 DECLINE_TEXT
+        的文本应答（Issue #102：拒绝的语义是「请用推荐答案继续」），再进
+        上面的分流。
         """
         if (
             self._followup_text is not None
@@ -455,6 +466,7 @@ class AcpSession:
                 return direct
             self._followup_text = decision.text
             self._followup_reasks = 0
+            await self.abort_cycle_for_followup()
             return decline_translate(request)
         if decision.answers:
             # 多问题逐问答案：全部可按字段写回（含自由输入进 _custom 字段）
@@ -464,6 +476,7 @@ class AcpSession:
                 return {"action": "accept", "content": content}
             self._followup_text = answers_followup_text(request, decision)
             self._followup_reasks = 0
+            await self.abort_cycle_for_followup()
             return decline_translate(request)
         return translate(request, decision)
 
@@ -813,10 +826,15 @@ class AcpSession:
                 failure = cycle_failure
                 break
             stop_reason = outcome.get("stop_reason")
-            # 接续只在没有失败且 turn 未被取消时进行；cancelled 是 server 的
-            # 取消命令生效，接续文本随取消作废（与用户放弃等待同类）
-            if stop_reason == "cancelled" or self._followup_text is None:
+            # 接续只在没有失败且有接续文本时进行。cancelled 分两种（Issue #120）：
+            # baton 为回填发起的内部取消（_followup_abort 置位）——按既定设计
+            # 主动结束当前轮，接续文本照常注入补发下一轮；podium 下发的用户取消
+            # ——接续文本随取消作废（与用户放弃等待同类）。
+            if self._followup_text is None:
                 break
+            if stop_reason == "cancelled" and not self._followup_abort:
+                break
+            self._followup_abort = False
             text = self._followup_text
             self._followup_text = None
             self._followup_reasks = 0
@@ -940,7 +958,32 @@ class AcpSession:
         outcome["usage"] = usage
 
     async def cancel(self) -> None:
-        """取消在途 turn：session/cancel 通知（agent 应以 cancelled 收尾）。"""
+        """取消在途 turn（podium 下发的用户取消）：session/cancel 通知（agent 应以 cancelled 收尾）。
+
+        用户取消优先于接续回填（Issue #120）：置位 _user_cancelled 并清除内部
+        取消标记——无论与内部取消的到达顺序如何，prompt() 的接续循环都按用户
+        取消收尾（接续文本随取消作废，§7.1.7 的失败与取消语义）。
+        """
+        self._user_cancelled = True
+        self._followup_abort = False
+        await self._send_cancel()
+
+    async def abort_cycle_for_followup(self) -> None:
+        """为接续回填主动结束当前轮（Issue #120）：内部取消，非用户取消。
+
+        登记接续文本后立即发送 session/cancel：当前轮以 cancelled 收尾，模型
+        不再带着「用户未作答」的中间结论继续跑后续工作；prompt() 的接续循环
+        凭 _followup_abort 识别内部取消并注入接续文本补发下一轮（上层仍只见
+        一个 turn）。用户取消（cancel()）随时清除标记、覆盖本语义；决定唤醒
+        晚于用户取消到达时（挂起 Future 恢复执行在后），这里靠 _user_cancelled
+        让位，不再置内部取消标记。
+        """
+        if self._closed or self._user_cancelled:
+            return
+        self._followup_abort = True
+        await self._send_cancel()
+
+    async def _send_cancel(self) -> None:
         if self._closed:
             return
         await self._rpc.notify("session/cancel", {"sessionId": self.agent_session_id})

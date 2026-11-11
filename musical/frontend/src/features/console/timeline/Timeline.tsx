@@ -214,6 +214,7 @@ const TurnItems = memo(function TurnItems({
             title={node.request.title}
             description={node.request.description}
             options={node.request.options}
+            answers={node.answers}
             outcome={outcome}
           />
         );
