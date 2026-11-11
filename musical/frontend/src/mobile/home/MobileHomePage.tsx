@@ -4,7 +4,7 @@ import { useQueries, useQueryClient } from "@tanstack/react-query";
 
 import { Icon } from "../../components/icons";
 import { LogoMark17 } from "../../components/logo/LogoMark17";
-import { sessionDot } from "../../features/console/sessionStatus";
+import { sessionDot, sessionMetaFirstLabel } from "../../features/console/sessionStatus";
 import { useServerStatus, type ServerStatus } from "../../features/settings/hooks";
 import type { ConsoleFixture } from "../../features/console/consoleFixture";
 import { formatRelativeDay, workdirName } from "../../lib/format";
@@ -253,7 +253,8 @@ function HomeSessionRow({
   const status = statusLine(item);
   const dot = sessionDot(item, false);
   const sub = [
-    item.default_provider ?? "—",
+    // 首段文案口径见 sessionMetaFirstLabel（模板会话回退首个模板名，Issue #115）
+    sessionMetaFirstLabel(item),
     item.default_workdir ? workdirName(item.default_workdir) : null,
     formatRelativeDay(item.updated_at),
   ]

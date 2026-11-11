@@ -69,3 +69,15 @@ export function sessionDot(session: SessionItem | null, isDraft: boolean, unread
   }
   return dot;
 }
+
+/**
+ * 会话条目元信息行首段文案（服务商名位）：普通会话显示 default_provider；
+ * 模板模式会话没有会话级服务商——模板模式锁死服务商选择，创建请求不带
+ * provider，且该列只在创建会话时写入（api.md §4.3，Issue #115）——回退到
+ * 该会话第一个 turn 的模板名（first_template_name）；两者都取不到（无元
+ * 数据 / 老版本 podium / 纯普通 turn 会话）显示「—」占位。
+ * 桌面侧栏与移动端首页、移动端打开会话面板三处共用同一口径。
+ */
+export function sessionMetaFirstLabel(session: SessionItem | null | undefined): string {
+  return session?.default_provider ?? session?.first_template_name ?? "—";
+}

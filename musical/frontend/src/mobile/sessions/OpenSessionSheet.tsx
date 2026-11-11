@@ -6,6 +6,7 @@ import { deleteSession, listSessions } from "../../lib/api/sessions";
 import { listServerDirectories } from "../../lib/api/fs";
 import { loadRecentWorkdirs, touchRecentWorkdir } from "../../lib/storage/recentWorkdirs";
 import { useServersHealth } from "../../features/settings/hooks";
+import { sessionMetaFirstLabel } from "../../features/console/sessionStatus";
 import { useOpenedSessionsStore } from "../../stores/openedSessions";
 import { useServersStore } from "../../stores/servers";
 import { useOpenSessionStore } from "../../stores/openSession";
@@ -278,7 +279,8 @@ function HistoryTab() {
                 >
                   <span className={styles.historyTitle}>{item.title}</span>
                   <span className={styles.historyMeta}>
-                    {server.name} · {item.default_provider ?? "—"} · {item.active_turn ? "…" : ""}
+                    {/* 首段文案口径见 sessionMetaFirstLabel（模板会话回退首个模板名，Issue #115） */}
+                    {server.name} · {sessionMetaFirstLabel(item)} · {item.active_turn ? "…" : ""}
                   </span>
                 </button>
                 <button

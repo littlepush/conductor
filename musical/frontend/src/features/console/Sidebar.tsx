@@ -21,7 +21,7 @@ import { closeInstance, currentInstanceFromLocation } from "./closeInstance";
 import type { ConsoleFixture } from "./consoleFixture";
 import { sortByLastInputDesc } from "./sidebarOrder";
 import { SessionItem } from "./SessionItem";
-import { sessionDot } from "./sessionStatus";
+import { sessionDot, sessionMetaFirstLabel } from "./sessionStatus";
 import styles from "./Sidebar.module.css";
 
 // S2 侧栏（navigation.md「S2 侧栏」，走查批 G3 数据源改版）：
@@ -393,7 +393,8 @@ export function Sidebar({
                         key={entry.sid}
                         dot={sessionDot(meta, false, unread)}
                         title={meta?.title || entry.sid}
-                        provider={meta?.default_provider ?? "—"}
+                        // 首段文案口径见 sessionMetaFirstLabel（模板会话回退首个模板名，Issue #115）
+                        provider={sessionMetaFirstLabel(meta)}
                         workdir={meta?.default_workdir ?? ""}
                         updatedAt={meta?.updated_at ?? entry.openedAt}
                         selected={isOpen}

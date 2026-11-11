@@ -314,9 +314,19 @@ class Store:
     async def list_sessions(
         self, limit: int, offset: int, query: str | None = None
     ) -> tuple[
-        list[tuple[dict[str, Any], dict[str, Any] | None, str | None, str | None, bool]], int
+        list[
+            tuple[
+                dict[str, Any],
+                dict[str, Any] | None,
+                str | None,
+                str | None,
+                bool,
+                str | None,
+            ]
+        ],
+        int,
     ]:
-        """The session list (in reverse insertion order), returning (the current page [(session row, the in-flight turn row or None, the latest turn status or None, the latest turn created_at or None, whether the in-flight turn is waiting for a human)], the total).
+        """The session list (in reverse insertion order), returning (the current page [(session row, the in-flight turn row or None, the latest turn status or None, the latest turn created_at or None, whether the in-flight turn is waiting for a human, the first turn's template name or None)], the total).
 
         query is the server-side global search (title / session_id substring
         match, case-insensitive for ASCII via SQLite LIKE's default collation):
@@ -337,12 +347,18 @@ class Store:
         falls back to green"; the created_at is the publish time of the newest
         turn (set when the turn row is created, not refreshed by terminal
         writes) — the frontend sidebar sorts sessions by it as the "last
-        activity" key. The waiting flag is true when the in-flight turn has a
-        waiting_human step job (a human confirmation pause: the turn row stays
-        running during the wait, so the status columns alone cannot show it —
-        the frontend sidebar dot needs this to tell "waiting for you" from
-        "working"); it is one more batch IN query over the page's in-flight
-        turn ids, keeping the list one round-trip.
+        activity" key. The first-template name is one more correlated
+        subquery in the same SQL (earliest turn by created_at; null when no
+        turn carries a template): a template-mode session has no session-level
+        provider (the composer locks the provider choice and the create
+        request omits it, Issue #115), so the frontend sidebar falls back to
+        this name for the meta row's first segment. The waiting flag is true
+        when the in-flight turn has a waiting_human step job (a human
+        confirmation pause: the turn row stays running during the wait, so the
+        status columns alone cannot show it — the frontend sidebar dot needs
+        this to tell "waiting for you" from "working"); it is one more batch
+        IN query over the page's in-flight turn ids, keeping the list one
+        round-trip.
         """
         # LIKE 通配符（% _ \）在用户输入里按字面量处理（ESCAPE '\'），避免 "100%" 这类搜索词变成任意匹配
         like_params: tuple[str, ...] = ()
@@ -369,10 +385,14 @@ class Store:
             " SELECT t.created_at FROM turns t"
             " WHERE t.session_id = s.session_id"
             " ORDER BY t.created_at DESC, t.rowid DESC LIMIT 1"
-            ") AS _last_turn_created_at"
+            ") AS _last_turn_created_at, ("
+            " SELECT t.template_name FROM turns t"
+            " WHERE t.session_id = s.session_id"
+            " ORDER BY t.created_at ASC, t.rowid ASC LIMIT 1"
+            ") AS _first_template_name"
             f" FROM sessions s{where_clause}"
             " ORDER BY s.rowid DESC LIMIT ? OFFSET ?",
-            # 参数顺序 = 占位符在 SQL 文本中的出现顺序：SELECT 子查询的三个取值 → WHERE 的两个 LIKE → 分页
+            # 参数顺序 = 占位符在 SQL 文本中的出现顺序：SELECT 子查询的四个取值 → WHERE 的两个 LIKE → 分页
             (*NONTERMINAL_STATUSES, *like_params, limit, offset),
         ) as cursor:
             fetched = await cursor.fetchall()
@@ -380,11 +400,13 @@ class Store:
         active_turn_ids: list[str | None] = []
         last_turn_statuses: list[str | None] = []
         last_turn_created_ats: list[str | None] = []
+        first_template_names: list[str | None] = []
         for row in fetched:
             item = _row_to_dict(row, cursor)
             active_turn_ids.append(item.pop("_active_turn_id"))
             last_turn_statuses.append(item.pop("_last_turn_status"))
             last_turn_created_ats.append(item.pop("_last_turn_created_at"))
+            first_template_names.append(item.pop("_first_template_name"))
             sessions.append(item)
         # Batch-fetch the in-flight turn rows (at most one per session; one IN query fetches the whole current page)
         actives: dict[str, dict[str, Any]] = {}
@@ -416,9 +438,15 @@ class Store:
                 last_turn_status,
                 last_turn_created_at,
                 turn_id in waiting_turn_ids,
+                first_template_name,
             )
-            for session, turn_id, last_turn_status, last_turn_created_at in zip(
-                sessions, active_turn_ids, last_turn_statuses, last_turn_created_ats, strict=True
+            for session, turn_id, last_turn_status, last_turn_created_at, first_template_name in zip(
+                sessions,
+                active_turn_ids,
+                last_turn_statuses,
+                last_turn_created_ats,
+                first_template_names,
+                strict=True,
             )
         ]
         return pairs, total
@@ -432,6 +460,20 @@ class Store:
         async with self._conn.execute(
             "SELECT status FROM turns WHERE session_id = ?"
             " ORDER BY created_at DESC, rowid DESC LIMIT 1",
+            (session_id,),
+        ) as cursor:
+            row = await cursor.fetchone()
+        return row[0] if row is not None else None
+
+    async def get_first_template_name(self, session_id: str) -> str | None:
+        """The template name of the session's first turn (None when no turn carries a template).
+
+        The detail / rename endpoints share the list's reading so the session
+        object keeps one shape everywhere (Issue #115).
+        """
+        async with self._conn.execute(
+            "SELECT template_name FROM turns WHERE session_id = ?"
+            " ORDER BY created_at ASC, rowid ASC LIMIT 1",
             (session_id,),
         ) as cursor:
             row = await cursor.fetchone()

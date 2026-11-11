@@ -3,7 +3,7 @@
 import { describe, expect, it } from "vitest";
 
 import type { SessionItem, Turn } from "../../lib/api/types";
-import { sessionDot } from "./sessionStatus";
+import { sessionDot, sessionMetaFirstLabel } from "./sessionStatus";
 import { shortId, turnStatusRender } from "./SessionHeader";
 
 function makeSession(activeTurn: Partial<Turn> | null): SessionItem {
@@ -136,6 +136,36 @@ describe("sessionDot · 未读蓝点（2026-11-06 用户需求，状态源 store
 
   it("已读的收工会话保持绿（unread 默认 false，旧调用不受影响）", () => {
     expect(sessionDot(makeSessionWithLastStatus("completed"), false)).toBe("ok");
+  });
+});
+
+describe("sessionMetaFirstLabel · 元信息行首段（Issue #115）", () => {
+  it("普通会话显示 default_provider", () => {
+    expect(sessionMetaFirstLabel(makeSession(null))).toBe("opencode");
+  });
+
+  it("模板模式会话没有会话级服务商，回退到首个模板名", () => {
+    // 模板模式锁死服务商选择，default_provider 恒为 null（创建请求不带 provider）
+    const templateSession = { ...makeSession(null), default_provider: null, first_template_name: "Archetector" };
+    expect(sessionMetaFirstLabel(templateSession)).toBe("Archetector");
+  });
+
+  it("default_provider 优先：模板会话后来发过普通 turn 也不改显示服务商", () => {
+    const both = { ...makeSession(null), first_template_name: "Archetector" };
+    expect(sessionMetaFirstLabel(both)).toBe("opencode");
+  });
+
+  it("纯普通 turn 会话（两者皆 null）显示「—」占位", () => {
+    const plain = { ...makeSession(null), default_provider: null, first_template_name: null };
+    expect(sessionMetaFirstLabel(plain)).toBe("—");
+  });
+
+  it("无元数据（侧栏没拉到条目 / 老版本 podium 无该字段）显示「—」占位", () => {
+    expect(sessionMetaFirstLabel(null)).toBe("—");
+    expect(sessionMetaFirstLabel(undefined)).toBe("—");
+    const legacy = { ...makeSession(null), default_provider: null };
+    delete (legacy as Partial<SessionItem>).first_template_name;
+    expect(sessionMetaFirstLabel(legacy)).toBe("—");
   });
 });
 

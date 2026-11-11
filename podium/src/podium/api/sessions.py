@@ -139,8 +139,9 @@ async def list_sessions(request: web.Request) -> web.Response:
             last_turn_status=last_turn_status,
             last_turn_created_at=last_turn_created_at,
             waiting_human=waiting_human,
+            first_template_name=first_template_name,
         )
-        for row, active, last_turn_status, last_turn_created_at, waiting_human in rows
+        for row, active, last_turn_status, last_turn_created_at, waiting_human, first_template_name in rows
     ]
     return web.json_response({"items": items, "total": total})
 
@@ -157,6 +158,7 @@ async def get_session(request: web.Request) -> web.Response:
     last_turn_status = await store.get_last_turn_status(session_id)
     last_turn_created_at = await store.get_last_turn_created_at(session_id)
     waiting_human = bool(active) and await store.turn_is_waiting_human(active["turn_id"])
+    first_template_name = await store.get_first_template_name(session_id)
     return web.json_response(
         session_to_api(
             row,
@@ -165,6 +167,7 @@ async def get_session(request: web.Request) -> web.Response:
             last_turn_created_at=last_turn_created_at,
             queued_count=queued_count,
             waiting_human=waiting_human,
+            first_template_name=first_template_name,
         )
     )
 
@@ -206,6 +209,7 @@ async def rename_session(request: web.Request) -> web.Response:
     last_turn_status = await store.get_last_turn_status(session_id)
     last_turn_created_at = await store.get_last_turn_created_at(session_id)
     waiting_human = bool(active) and await store.turn_is_waiting_human(active["turn_id"])
+    first_template_name = await store.get_first_template_name(session_id)
     # 手动改名广播（api.md §7）：沿用 session_title 帧形态，source 扩展 "user"；
     # 标题值未变不发帧（幂等口径与 provider / llm 来源一致）
     if old_row is not None and old_row["title"] != title:
@@ -225,6 +229,7 @@ async def rename_session(request: web.Request) -> web.Response:
             last_turn_created_at=last_turn_created_at,
             queued_count=queued_count,
             waiting_human=waiting_human,
+            first_template_name=first_template_name,
         )
     )
 

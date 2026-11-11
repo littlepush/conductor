@@ -253,6 +253,13 @@ export interface SessionItem {
    * 时等待态不可见，圆点退回在途实心橙点。
    */
   waiting_human?: boolean;
+  /**
+   * 该会话第一个 turn 的模板名（api.md §4.3，Issue #115；无携带模板的 turn 为
+   * null）。模板模式会话的 default_provider 恒为 null（模板模式锁死服务商选择，
+   * 创建请求不带 provider 且该列只在创建时写入），侧栏元信息行首段以它作为回退
+   * 展示；老版本 podium 不返回该字段（undefined）时回退不可用，显示占位符。
+   */
+  first_template_name?: string | null;
 }
 
 /** 会话详情（比列表项多 queued_count，api.md §4.3）。 */

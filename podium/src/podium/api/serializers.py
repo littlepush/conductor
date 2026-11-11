@@ -27,6 +27,7 @@ def session_to_api(
     last_turn_created_at: str | None = None,
     queued_count: int | None = None,
     waiting_human: bool = False,
+    first_template_name: str | None = None,
 ) -> dict[str, Any]:
     """Session row -> the API shape.
 
@@ -43,12 +44,17 @@ def session_to_api(
     the in-flight turn is waiting for a human (a waiting_human step job;
     the turn row stays running during the wait, so the status alone cannot
     show it — the frontend sidebar dot reads it to render the waiting ring;
-    only output when true, an absent field means not waiting).
+    only output when true, an absent field means not waiting);
+    first_template_name: the session's first turn's template name (null when
+    no turn carries a template — same reading for the list and the detail;
+    Issue #115: a template-mode session has no session-level provider, the
+    frontend sidebar shows this name in the meta row's first segment).
     """
     result = dict(row)
     result["active_turn"] = turn_to_api(active_turn) if active_turn else None
     result["last_turn_status"] = last_turn_status
     result["last_turn_created_at"] = last_turn_created_at
+    result["first_template_name"] = first_template_name
     if queued_count is not None:
         result["queued_count"] = queued_count
     if waiting_human:
