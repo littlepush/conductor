@@ -36,7 +36,7 @@ baton/src/baton/
 ├── cli.py                 # run / probe / providers / doctor / metadata / sync 六命令
 ├── app.py                 # 启动序列编排（run / probe / doctor / providers / metadata / sync）
 ├── provision.py           # 扩展配置同步：布局表（三家 × 四维度）+ MCP 格式翻译器 + 写入引擎（docs/provisioning.md）
-├── catalog.py             # 准入闸门：内置 catalog + 安装校验 + 本地覆盖 + metadata_collectors 声明 + default_mode / auth_probe 机制字段
+├── catalog.py             # 准入闸门：内置 catalog + 安装校验 + 本地覆盖 + metadata_collectors 声明 + default_mode / auth_probe / auth_method / metadata_acp_args 机制字段
 ├── config.py              # 参数 > 环境变量（BATON_SERVER_URL）> 本地覆盖（~/.config/baton/baton.toml）
 ├── debugcache.py          # probe 的本地 binding 缓存（~/.conductor/baton/debug/）
 ├── events.py              # 事件模型唯一权威定义（envelope + ULID + 枚举）
@@ -45,13 +45,14 @@ baton/src/baton/
 ├── turn.py                # 单 turn 状态机 + 父进程死亡检测 + SIGTERM 入口
 ├── metadata/              # 能力探测（baton metadata，只读、零存储；契约见 docs/metadata.md）
 │   ├── model.py           # 数据模型与 JSON 序列化唯一权威定义 + 归一 / 截断公共实现
-│   ├── collector.py       # MetadataCollector 协议 + 按声明路由（五通道）+ 通道错误类型
-│   ├── acp_collector.py   # ACP 主通道（复用协议层三件套，不走 Provider/Session）
+│   ├── collector.py       # MetadataCollector 协议 + 按声明路由（六通道）+ 通道错误类型
+│   ├── acp_collector.py   # ACP 主通道（复用协议层三件套，不走 Provider/Session；声明式 authenticate 注入）
 │   ├── opencode_server.py # opencode 补充通道（临时 serve 实例 + HTTP API）
 │   ├── zcode_rpc.py       # zcode 主通道（spawn app-server，create 应答 settings 快照）
 │   ├── zcode_fs.py        # zcode 补充通道（skills/commands 磁盘发现，models 走共享层；frontmatter 解析走公共层）
 │   ├── kimi_fs.py         # kimi 补充通道（skills 磁盘发现：用户级双目录 + 启用插件）
-│   ├── skill_md.py        # SKILL.md frontmatter 解析（含块标量）与技能目录扫描的公共实现（kimi-fs / zcode-fs 共用）
+│   ├── cursor_fs.py       # cursor 补充通道（skills 磁盘发现：CLI 内置技能目录）
+│   ├── skill_md.py        # SKILL.md frontmatter 解析（含块标量）与技能目录扫描的公共实现（kimi-fs / zcode-fs / cursor-fs 共用）
 │   ├── merge.py           # 多通道合成规则纯函数（类别权威 + 并集补齐 + 来源标注）
 │   └── render.py          # 人类可读 / JSON 双格式渲染
 ├── upstream/
@@ -59,9 +60,10 @@ baton/src/baton/
 │   ├── http.py            # binding 查询 / 写回（短退避重试）
 │   └── buffer.py          # 未确认事件暂存（写确认即释放；上限 10000，超限放弃）
 └── providers/
-    ├── base.py            # Provider / AgentSession 协议 + kill_child_sync
-    ├── registry.py        # mode → Provider 路由（acp | exec | zcode）+ mode 感知安装探测
+    ├── base.py            # Provider / AgentSession 协议 + kill_child_sync + build_turn_usage
+    ├── registry.py        # mode → Provider 路由（acp | exec | zcode | cursor）+ mode 感知安装探测
     ├── kimi_login.py      # kimi 登录态离线探测（auth_probe 分派实现）
+    ├── cursor_login.py    # cursor 登录态离线探测（macOS Keychain 条目存在性，不读凭据）
     ├── kimi_telemetry.py  # kimi 本地遥测补充：wire.jsonl 偏移快照与 usage.record 增量累加（providers.md「本地遥测补充」）
     ├── human_request.py   # 人工请求：归一形态 / 决定处理 / 应答翻译（协议 §7.1）
     ├── acp/
@@ -80,6 +82,9 @@ baton/src/baton/
     │   ├── project_token.py # OAuth 登录态换取项目令牌（urllib 同步；进程内缓存）
     │   ├── events.py      # zcode session/event → ACP 形态 update 翻译层 + 后台任务卡
     │   └── session.py     # create / resume / subscribe / setModel 档位梯子 / send + 人工请求上报
+    ├── cursor/            # cursor print stream-json 私有方言（详见 providers.md「cursor provider」）
+    │   ├── events.py      # stream-json 事件 → ACP 形态 update 翻译层（含 usage 五分类）
+    │   └── session.py     # print 进程托管（stdin prompt / --resume / 取消杀进程）
     └── exec_mode/
         ├── runner.py      # 无状态异常保护（子进程 + 超时 + 退出码映射）
         └── parsers.py     # plain / jsonl

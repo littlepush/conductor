@@ -146,8 +146,8 @@ Linux 执行 `install.sh`，Windows 执行 `install.ps1`（PowerShell 参数拼�
 ## PATH 快照约束（重要）
 
 systemd 用户服务不读 `~/.profile`，计划任务环境也不读用户 profile，而 baton
-需要 PATH 里的 agent 命令行程序（kimi、opencode 等）。安装脚本把**执行安装时的
-PATH 快照**写进服务配置（`~` 展开为绝对路径）。
+需要 PATH 里的 agent 命令行程序（kimi、opencode、cursor-agent 等）。安装脚本
+把**执行安装时的 PATH 快照**写进服务配置（`~` 展开为绝对路径）。
 
 **装了新的 agent 命令行程序后，需要重跑安装脚本刷新 PATH**（升级流程本身也会
 重写服务配置，所以随升级自然生效）。macOS 没有这个问题：Conductor.app 每次启动
