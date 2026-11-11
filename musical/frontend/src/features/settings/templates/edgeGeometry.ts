@@ -85,9 +85,17 @@ export function buildRoute(input: RouteInput): Route {
   let raw: Pt[];
   let trunkAxis: Vec;
   if (dot <= -0.5) {
-    // 对向（两边相对）：短1 → 折1 → 长 → 折2 → 短2，主干沿源法线方向
     trunkAxis = input.sourceNormal;
-    raw = facingRoute(input, offset, stub, trunkAxis);
+    // 目标锚点在源锚点行进的反侧（节点重叠 / 越位）：五段模型不成立（短桩
+    // 收缩会算出负值、折线反折出方向反常的线段，Issue #139），改走 L 形——
+    // 拐点 = 源锚点所在竖线 × 目标锚点所在横线，正交且不反折
+    if ((input.target.x - input.source.x) * input.sourceNormal.x + (input.target.y - input.source.y) * input.sourceNormal.y <= 0) {
+      trunkAxis = input.targetNormal;
+      raw = cornerRoute(input);
+    } else {
+      // 对向（两边相对）：短1 → 折1 → 长 → 折2 → 短2，主干沿源法线方向
+      raw = facingRoute(input, offset, stub, trunkAxis);
+    }
   } else if (dot >= 0.5) {
     // 同向（两边同侧）：回绕形，主干沿公共法线方向，从更近的一侧绕过
     trunkAxis = input.sourceNormal;
@@ -100,7 +108,9 @@ export function buildRoute(input: RouteInput): Route {
   const points = mergeCollinear(raw);
   const segments: RouteSegment[] = [];
   for (let i = 1; i < points.length; i += 1) segments.push({ a: points[i - 1], b: points[i] });
-  const dragSegments = segments.length <= 1 ? segments : segments.slice(1, segments.length - 1);
+  // 可拖段过滤微段（Issue #139）：近对齐节点在折1 / 折2 / 主干衔接处会留下
+  // 亚像素级水平微段，肉眼不可见但会被判为横段，渲染出错向拖拽手柄
+  const dragSegments = segments.length <= 1 ? segments : segments.slice(1, segments.length - 1).filter((segment) => segLength(segment) >= MIN_DRAG_SEGMENT_LENGTH);
   let longest = segments[0];
   for (const segment of segments) {
     if (segLength(segment) > segLength(longest)) longest = segment;
@@ -112,6 +122,22 @@ export function buildRoute(input: RouteInput): Route {
 /** 段级拖拽的磁吸容差（画布坐标像素，zoom 无关）。 */
 export const SEGMENT_SNAP_TOLERANCE = 8;
 
+/** 可拖段的最小长度（画布坐标像素）：更短的段不渲染拖拽手柄、不可抓取
+ *  （Issue #139——近对齐节点产生的亚像素微段不可见，手柄方向还不对）。
+ *  4px 以下的段在画布上不可感知，方向判定也不可靠；#139 实测杂音都在
+ *  0.6px 以下。 */
+export const MIN_DRAG_SEGMENT_LENGTH = 4;
+
+/** 近对齐吸附阈值（画布坐标像素）：两锚点在垂直轴上的偏差小于该值时视为
+ *  已对齐，路线取公共中线（存量数据常见亚像素错位，五段模型会为其渲染
+ *  不可见的微段折角，Issue #139）。 */
+const NEAR_ALIGN_EPSILON = 1;
+
+/** 两锚点在垂直轴上的坐标；偏差小于近对齐阈值时收敛到公共中线。 */
+function alignPerp(pa: number, pb: number): { pa: number; pb: number } {
+  return Math.abs(pa - pb) < NEAR_ALIGN_EPSILON ? { pa: (pa + pb) / 2, pb: (pa + pb) / 2 } : { pa, pb };
+}
+
 /** 折点路线（Issue #116 段级拖拽）：P0=源锚点、P5=目标锚点固定，corners 为
  *  中间折点（画布绝对坐标，正交折线）。段级平移的语义由拖拽层保证：
  *  移动相邻折点对沿段法向滑动，正交性与连通性自动保持。 */
@@ -120,11 +146,12 @@ export function buildWaypointRoute(source: Pt, target: Pt, corners: Pt[]): Route
   const points = mergeCollinear(raw);
   const segments: RouteSegment[] = [];
   for (let i = 1; i < points.length; i += 1) segments.push({ a: points[i - 1], b: points[i] });
-  // 可拖段 = 相邻折点对（按传入下标记录，退化段——两端重合——不出现）；
-  // 折点与锚点重合时该段并入锚点短桩（渲染合并、暂不可拖，再拖相邻段可拉出）
+  // 可拖段 = 相邻折点对（按传入下标记录）；微段过滤（Issue #139）：长度不足
+  // MIN_DRAG_SEGMENT_LENGTH 的段不渲染手柄、不可抓取（近对齐节点 / 吸附合并
+  // 会产生亚像素级折点对，肉眼不可见但会被判为横段、手柄方向错乱）
   const cornerPairs: Array<[number, number]> = [];
   for (let i = 0; i + 1 < corners.length; i += 1) {
-    if (Math.hypot(corners[i + 1].x - corners[i].x, corners[i + 1].y - corners[i].y) > 0.5) {
+    if (Math.hypot(corners[i + 1].x - corners[i].x, corners[i + 1].y - corners[i].y) >= MIN_DRAG_SEGMENT_LENGTH) {
       cornerPairs.push([i, i + 1]);
     }
   }
@@ -209,13 +236,13 @@ export function pointToSegmentDistance(point: Pt, segment: RouteSegment): number
 
 /** 对向：短1 沿源法线，折1 垂直位移 d₁，长沿法线轴，折2 位移 d₂，短2 沿目标法线
  *  反向进入。默认 d₁ = d₂ = 法线轴差值 / 2（对称中位）；t 平移主干。
- *  法线轴差值为 0 且 t = 0 时全部共线合并成一条直线。 */
+ *  法线轴差值为 0 且 t = 0 时全部共线合并成一条直线。两锚点在垂直轴上偏差
+ *  小于 NEAR_ALIGN_EPSILON 时收敛到公共中线（不产生不可见微段，Issue #139）。 */
 function facingRoute(input: RouteInput, offset: number, stub: number, axis: Vec): Pt[] {
   const perp: Vec = { x: -axis.y, y: axis.x };
   const a0 = dot(input.source, axis);
   const b0 = dot(input.target, axis);
-  const pa = dot(input.source, perp);
-  const pb = dot(input.target, perp);
+  const { pa, pb } = alignPerp(dot(input.source, perp), dot(input.target, perp));
   const axisDistance = Math.abs(b0 - a0);
   const s = Math.min(stub, axisDistance * 0.3); // 间距不足时收缩短桩，p1 恒 ≤ p2
   const p1 = a0 + s;
@@ -236,13 +263,13 @@ function facingRoute(input: RouteInput, offset: number, stub: number, axis: Vec)
  *  主干位置 m 与 offset 严格线性：拖拽跟随指针连续变形，不设收敛（历史版本
  *  把 m 收敛回外侧，造成「拖动无反应区间 + 跨临界点整线瞬移」，Issue #113）。
  *  旧口径「主干从更近的外侧绕过」会让水平段越过目标线端所在竖线再折回，
- *  产出贴边 + 钩形折返的形态（Issue #131），改为中间位。 */
+ *  产出贴边 + 钩形折返的形态（Issue #131），改为中间位。两锚点在垂直轴上
+ *  偏差小于 NEAR_ALIGN_EPSILON 时收敛到公共中线（不产生不可见微段，#139）。 */
 function wrapRoute(input: RouteInput, offset: number, stub: number, axis: Vec): Pt[] {
   const perp: Vec = { x: -axis.y, y: axis.x };
   const a0 = dot(input.source, axis);
   const b0 = dot(input.target, axis);
-  const pa = dot(input.source, perp);
-  const pb = dot(input.target, perp);
+  const { pa, pb } = alignPerp(dot(input.source, perp), dot(input.target, perp));
   const p1 = a0 + stub;
   const p2 = b0 + stub;
   const m = (pa + pb) / 2 + offset;

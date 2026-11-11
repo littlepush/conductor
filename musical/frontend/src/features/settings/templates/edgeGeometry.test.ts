@@ -163,6 +163,50 @@ describe("buildRoute：同向组合（两连接点同侧，A 右缘出 → B 右
     expectPt(route.points[3], 200 + STUB_LENGTH, 45);
   });
 
+  it("堆叠节点亚像素错位（right-right）：主干衔接微段不出现在可拖段里（Issue #139）", () => {
+    // 复刻存量数据：review (29.432, 268.424) 与 design (30, -170) 上下堆叠，
+    // out-right → in-right，x 相差 0.568px → 主干中段有 0.57px 水平微段
+    const stacked = {
+      source: { x: 219.43, y: 307.42 } as Pt,
+      sourceNormal: { x: 1, y: 0 } as Pt,
+      target: { x: 220, y: -131 } as Pt,
+      targetNormal: { x: 1, y: 0 } as Pt,
+    };
+    const route = buildRoute(stacked);
+    expect(route.dragSegments).toHaveLength(2);
+    for (const segment of route.dragSegments) {
+      expect(segmentIsHorizontal(segment)).toBe(false); // 全是竖段，不出横杠手柄
+    }
+  });
+
+  it("对向组合亚像素错位（bottom-top 堆叠）：折段近对齐吸附到公共中线，无横段可拖（Issue #139）", () => {
+    const stacked = {
+      source: { x: 125, y: -92 } as Pt,
+      sourceNormal: { x: 0, y: 1 } as Pt,
+      target: { x: 124.43, y: 268.42 } as Pt,
+      targetNormal: { x: 0, y: -1 } as Pt,
+    };
+    const route = buildRoute(stacked);
+    expect(route.dragSegments.length).toBeGreaterThan(0);
+    for (const segment of route.dragSegments) {
+      expect(segmentIsHorizontal(segment)).toBe(false);
+    }
+  });
+
+  it("对向组合节点重叠（目标在源行进反侧）：L 形正交穿过，不产生反向折线（Issue #139）", () => {
+    const overlapped = {
+      source: { x: 0, y: 0 } as Pt,
+      sourceNormal: { x: 0, y: 1 } as Pt,
+      target: { x: 10, y: -50 } as Pt,
+      targetNormal: { x: 0, y: -1 } as Pt,
+    };
+    const route = buildRoute(overlapped);
+    // 拐点 = (source.x, target.y)：竖直上行后水平进入，方向不反折
+    expect(route.points).toHaveLength(3);
+    expectPt(route.points[1], 0, -50);
+    expect(route.dragSegments).toHaveLength(0); // L 形无主干手柄
+  });
+
   it("拖拽映射连续：offset 相邻小步变化时折点集连续变形（旧收敛规则在临界点整线瞬移约 473px，Issue #113）", () => {
     // 复刻 Archetector human_confirm->design#0：out-top→in-top 回绕，真实记录 offset=18.39
     const wrapInput = (offset: number) => ({
@@ -237,12 +281,28 @@ describe("buildWaypointRoute / pruneCorners / snapValue（Issue #116 段级拖�
     const route = buildWaypointRoute(source, target, corners);
     expectPt(route.points[0], 550, -208);
     expectPt(route.points[route.points.length - 1], 125, -170);
+    // 末对折点距离 5.61px ≥ MIN_DRAG_SEGMENT_LENGTH(4)：真实段保持可拖
     expect(route.dragSegments).toHaveLength(3);
     expect(route.cornerPairs).toEqual([
       [0, 1],
       [1, 2],
       [2, 3],
     ]);
+  });
+
+  it("微段过滤（Issue #139）：不足 4px 的折点对不进可拖段（亚像素段不可见、方向判定不可靠）", () => {
+    const corners = [
+      { x: 550, y: -232 },
+      { x: 119.39, y: -232 },
+      { x: 119.39, y: -194 },
+      { x: 121, y: -194 }, // 末对 1.61px < 4：不可见微段
+    ];
+    const route = buildWaypointRoute(source, target, corners);
+    expect(route.cornerPairs).toEqual([
+      [0, 1],
+      [1, 2],
+    ]);
+    expect(route.dragSegments).toHaveLength(2);
   });
 
   it("吸附合并（主干拖到锚点短桩轴上）：折点退化剪除后少一段", () => {
