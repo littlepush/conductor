@@ -1279,6 +1279,9 @@ async def test_user_cancel_propagation(store) -> None:
     """User cancellation: advancement stops after the current job's terminal state, the turn is cancelled, and the reply is empty."""
     turn_id = new_turn_id()
     await make_turn(store, "cs_e", turn_id)
+    # Issue #136：该单测不走发布路径（turn 行没有 started_at），手动补上，
+    # 验证取消终态的 duration 补算（job 聚合为 0 时的服务端回填）
+    await store.update_turn(turn_id, started_at=now_ts())
 
     class CancellingRunner(FakeRunner):
         async def _execute_once(self, ctx, key):
@@ -1303,6 +1306,8 @@ async def test_user_cancel_propagation(store) -> None:
     row = await store.get_turn(turn_id)
     assert row["status"] == "cancelled"
     assert row["response_text"] is None
+    # Issue #136：取消终态也带服务端补算的 duration_ms（job 聚合为 0 时按 started_at 回填）
+    assert isinstance(row["duration_ms"], int) and row["duration_ms"] >= 0
     jobs = await store.list_jobs_by_turn(turn_id)
     assert [j["step_id"] for j in jobs] == ["a"]  # b does not execute
 

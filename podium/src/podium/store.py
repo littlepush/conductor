@@ -79,6 +79,11 @@ def _parse_iso_ts(value: str) -> datetime:
     return datetime.fromisoformat(value.replace("Z", "+00:00"))
 
 
+def duration_ms(started_at: str, finished_at: str) -> int:
+    """The millisecond difference between two ISO 8601 timestamps (used to backfill turn duration at terminal state, Issue #136)."""
+    return int((_parse_iso_ts(finished_at) - _parse_iso_ts(started_at)).total_seconds() * 1000)
+
+
 def _row_to_dict(row: aiosqlite.Row, cursor: aiosqlite.Cursor) -> dict[str, Any]:
     return {
         description[0]: value for description, value in zip(cursor.description, row, strict=False)

@@ -31,6 +31,7 @@ import aiohttp
 import pytest
 
 from conftest import make_session, running_podium
+from podium.ids import now_ts
 from podium.turn_manager import (
     SessionBusy,
     reconcile_exit,
@@ -276,6 +277,37 @@ async def test_exit_130_incomplete(podium_config) -> None:
         session_id = await make_session(pod.store)
         row, _, _ = await _run_fake_exit(pod, session_id, 130)
         assert row["status"] == "incomplete"
+
+
+@pytest.mark.asyncio
+async def test_incomplete_turn_gets_backfilled_duration_ms(podium_config) -> None:
+    """Issue #136：baton 被杀（无终报）时 turn 的 duration_ms 由服务端按
+    started_at -> finished_at 补算，不再留 NULL（前端拿到 NULL 会对终态 turn 永远计时）。
+
+    真实场景 started_at 由 baton 的 turn_started 事件写入（baton_ws.py），直退 fake
+    发不出该事件，借 FAKE_SLEEP 的驻留窗口在进程退出前手工补上同一列。"""
+    async with running_podium(fake_config(podium_config, None)) as pod:
+        session_id = await make_session(pod.store)
+        os.environ["FAKE_SLEEP"] = "2"
+        try:
+            ctx = await pod.turn_manager.publish_turn(
+                session_id=session_id,
+                provider="fake",
+                workdir="/tmp/x",
+                prompt_blocks=[{"type": "text", "text": "hi"}],
+            )
+            # fake 进程驻留期间写 started_at（等价于真实 turn_started 事件的落列）
+            await pod.store.update_turn(ctx.turn_id, started_at=now_ts())
+            assert ctx.task is not None
+            await asyncio.wait_for(ctx.task, timeout=15)
+            row = await pod.store.get_turn(ctx.turn_id)
+        finally:
+            os.environ.pop("FAKE_SLEEP", None)
+        assert row["status"] == "incomplete"
+        assert row["started_at"] is not None
+        assert row["finished_at"] is not None
+        # 驻留 2 秒起算，补算时长必为正数
+        assert isinstance(row["duration_ms"], int) and row["duration_ms"] > 0
 
 
 @pytest.mark.asyncio

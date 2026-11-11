@@ -57,7 +57,7 @@ from podium.conductor.renderer import append_environment_hint, render_sugared_si
 from podium.conductor.resume import decide_resume
 from podium.ids import new_command_id, new_job_id, new_turn_id, now_ts
 from podium.serializers import message_to_api, turn_to_api
-from podium.store import NONTERMINAL_STATUSES, Store
+from podium.store import NONTERMINAL_STATUSES, Store, duration_ms
 from podium.textutil import append_attachment_hint, attachment_hint_blocks, text_content
 from podium.uploads import StagingFileMissing, UploadStore
 
@@ -1257,6 +1257,13 @@ class TurnManager:
             )
             if messages:
                 fields["response_text"] = messages[-1]["content_text"]
+        # 终态时长补算（Issue #136）：简单 turn 的 duration_ms 由 baton 自报，进程被杀
+        # （exit -9 / 服务器重启）时上报不到。这里在写终态前读一次 turn 行：行里缺
+        # duration_ms 且 started_at 存在时，服务端按 finished_at - started_at 补算；
+        # 行里已有值（baton 正常上报）不覆盖。
+        turn_row = await self._store.get_turn(ctx.turn_id)
+        if turn_row is not None and turn_row["duration_ms"] is None and turn_row["started_at"]:
+            fields["duration_ms"] = duration_ms(turn_row["started_at"], fields["finished_at"])
         await self._store.update_turn(ctx.turn_id, **fields)
         # 工具调用的收尾结算随 tool_calls 表移除（2026-11-03 事件模型定稿）：
         # 未闭合快照的结算由客户端在收到 turn 终态帧时完成（musical 侧）

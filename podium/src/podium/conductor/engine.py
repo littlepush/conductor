@@ -85,7 +85,7 @@ from podium.conductor.templates import (
 from podium.ids import new_job_id, now_ts
 from podium.llm_title import load_llm_config
 from podium.serializers import job_to_api, turn_to_api
-from podium.store import Store
+from podium.store import Store, duration_ms
 from podium.textutil import attachment_hint_blocks
 
 logger = logging.getLogger("podium.engine")
@@ -2325,6 +2325,14 @@ class Engine:
         fields["usage_json"] = json.dumps(usage, ensure_ascii=False) if usage else None
         if duration:
             fields["duration_ms"] = duration
+        else:
+            # 终态时长补算（Issue #136）：job 全部被杀、没有一个上报 duration 时聚合
+            # 结果为 0、上面不会写。这里读一次 turn 行：行里缺 duration_ms 且
+            # started_at 存在时按 finished_at - started_at 补算；job 聚合已有值不进
+            # 本分支（不覆盖聚合结果）。
+            turn_row = await self._store.get_turn(turn_id)
+            if turn_row is not None and turn_row["duration_ms"] is None and turn_row["started_at"]:
+                fields["duration_ms"] = duration_ms(turn_row["started_at"], fields["finished_at"])
         await self._store.update_turn(turn_id, **fields)
         # 工具调用的收尾结算随 tool_calls 表移除（2026-11-03 事件模型定稿）：
         # 未闭合快照的结算由客户端在收到 turn 终态帧时完成（musical 侧）
