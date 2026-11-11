@@ -5,11 +5,13 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Button } from "../../components/Button";
 import { StepInspector } from "../../features/settings/templates/StepInspector";
 import {
+  branchEdgeLabel,
   parseTemplateBody,
+  routingTables,
   serializeTemplateDraft,
+  stepTargets,
+  type BranchDraft,
   type TemplateDraft,
-  type TransitionDraft,
-  type WhenSpec,
 } from "../../features/settings/templates/model";
 import { useTemplateValidation } from "../../features/settings/templates/useTemplateValidation";
 import { fetchMetadata } from "../../lib/api/providers";
@@ -140,7 +142,7 @@ export function MobileTemplateCanvasPage() {
           onClick={() => {
             const id = uniqueStepName(draft, "new_step");
             patchDraft({
-              steps: [...draft.steps, { id, type: "agent", config: "", extraInputs: [], outputs: [], extra: {} }],
+              steps: [...draft.steps, { id, type: "agent", config: "", extraInputs: [], routing: [], outputs: [], extra: {} }],
             });
             setInspectorStepId(id);
           }}
@@ -178,7 +180,7 @@ export function MobileTemplateCanvasPage() {
             if (!step) {
               return null;
             }
-            const outs = draft.transitions.filter((t) => t.from === stepId);
+            const outs = routingTables(step).flatMap((table) => table.branches.map((branch) => ({ result: table.result, branch })));
             const isEntry = draft.entry === stepId;
             return (
               <div key={stepId}>
@@ -200,8 +202,8 @@ export function MobileTemplateCanvasPage() {
                 </button>
                 {outs.length > 0 ? (
                   <div className={styles.edgeColumn}>
-                    {outs.map((transition) => (
-                      <EdgePill key={transition.id} transition={transition} ordered={ordered} />
+                    {outs.map(({ result, branch }) => (
+                      <EdgePill key={branch.id} stepId={stepId} result={result} branch={branch} ordered={ordered} />
                     ))}
                   </div>
                 ) : index === ordered.length - 1 ? (
@@ -217,7 +219,9 @@ export function MobileTemplateCanvasPage() {
 
       <footer className={styles.statusBar}>
         <span>
-          {draft.steps.length} STEPS · {draft.transitions.length} TRANSITIONS
+          {draft.steps.length} STEPS ·{" "}
+          {draft.steps.reduce((count, s) => count + routingTables(s).reduce((n, table) => n + table.branches.length, 0), 0)}{" "}
+          BRANCHES
         </span>
         {hasErrors ? (
           <span className={styles.invalid}>✕ {report!.errors[0]}</span>
@@ -254,8 +258,15 @@ export function MobileTemplateCanvasPage() {
                 onRemoveStep={() => {
                   const stepId = inspectorStep.id;
                   patchDraft({
-                    steps: draft.steps.filter((s) => s.id !== stepId),
-                    transitions: draft.transitions.filter((t) => t.from !== stepId && !targetIds(t).includes(stepId)),
+                    steps: draft.steps
+                      .filter((s) => s.id !== stepId)
+                      .map((s) => ({
+                        ...s,
+                        routing: s.routing.filter((b) => !branchTargets(b).includes(stepId)),
+                        outputs: s.outputs.map((entry) =>
+                          entry.routing ? { ...entry, routing: entry.routing.filter((b) => !branchTargets(b).includes(stepId)) } : entry,
+                        ),
+                      })),
                   });
                   setInspectorStepId(null);
                 }}
@@ -273,13 +284,13 @@ export function MobileTemplateCanvasPage() {
   );
 }
 
-/** 拓扑排序：entry 起 BFS 层序；未被任何转移指向且非 entry 的节点（孤立）按声明序补尾部 */
+/** 拓扑排序：entry 起 BFS 层序；未被任何分支指向且非 entry 的节点（孤立）按声明序补尾部 */
 function topoOrder(draft: TemplateDraft): string[] {
   const ids = draft.steps.map((s) => s.id);
   const outgoing = new Map<string, string[]>();
-  for (const t of draft.transitions) {
-    for (const target of targetIds(t)) {
-      outgoing.set(t.from, [...(outgoing.get(t.from) ?? []), target]);
+  for (const step of draft.steps) {
+    for (const target of stepTargets(step)) {
+      outgoing.set(step.id, [...(outgoing.get(step.id) ?? []), target]);
     }
   }
   const seen = new Set<string>();
@@ -305,21 +316,19 @@ function topoOrder(draft: TemplateDraft): string[] {
   return order;
 }
 
-function targetIds(transition: TransitionDraft): string[] {
-  return transition.to.kind === "steps" ? transition.to.ids : [];
+function branchTargets(branch: BranchDraft): string[] {
+  return branch.to.kind === "steps" ? branch.to.ids : [];
 }
 
-/** 条件胶囊：when 简写 + 目标（相邻名 / ↓n / END / FAILED） */
-function EdgePill({ transition, ordered }: { transition: TransitionDraft; ordered: string[] }) {
-  const label = whenLabel(transition.when);
-  const fromIndex = ordered.indexOf(transition.from);
+/** 分支胶囊（v3）：标签 = 分支边标签（含结果名），目标 = 相邻名 / ↓n / ✓ END */
+function EdgePill({ stepId, result, branch, ordered }: { stepId: string; result: string; branch: BranchDraft; ordered: string[] }) {
+  const label = branchEdgeLabel(result, branch).replace("always", "✓");
+  const fromIndex = ordered.indexOf(stepId);
   let target = "";
-  if (transition.to.kind === "end") {
+  if (branch.to.kind === "end") {
     target = "✓ END";
-  } else if (transition.to.kind === "failed") {
-    target = "✕ FAILED";
   } else {
-    const first = transition.to.ids[0] ?? "";
+    const first = branch.to.ids[0] ?? "";
     const toIndex = ordered.indexOf(first);
     const jump = toIndex - fromIndex;
     target = jump === 1 ? first : jump > 0 ? `${first} ↓${jump}` : `${first} ↻${-jump}`;
@@ -329,24 +338,6 @@ function EdgePill({ transition, ordered }: { transition: TransitionDraft; ordere
       {label} {target}
     </span>
   );
-}
-
-function whenLabel(when: WhenSpec): string {
-  if (when.kind === "always") {
-    return "✓";
-  }
-  if (when.kind === "otherwise") {
-    return "otherwise";
-  }
-  const first = when.conditions[0];
-  if (!first) {
-    return "?";
-  }
-  const field = first.field.replace("output.", "");
-  if (first.op === "in" || first.op === "contains_any") {
-    return `${field}∈[${first.values.join("/")}]`;
-  }
-  return `${field}=${first.value}`;
 }
 
 function uniqueStepName(draft: TemplateDraft, base: string): string {

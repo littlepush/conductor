@@ -6,11 +6,11 @@ import { StepNode } from "./StepNode";
 import { buildCanvasEdges, buildCanvasNodes, dragCursorFor } from "./canvasNodes";
 import { ensureEdgeSpecs, initialCanvasFromTemplate, type CanvasDraft } from "./canvasModel";
 import type { Pt, Vec } from "./edgeGeometry";
-import type { TemplateDraft } from "./model";
+import type { BranchDraft, TemplateDraft } from "./model";
 import { saveTemplateLayout, loadTemplateLayout } from "../../../lib/storage/templateLayout";
 
-/** 最小可跑草稿：两个上下排列的 agent 步骤 + 一条转移。 */
-function draftWithTransitions(transitions: TemplateDraft["transitions"]): TemplateDraft {
+/** 最小可跑草稿：两个上下排列的 agent 步骤，a 的 response 表带分支（v3）。 */
+function draftWithBranches(branches: BranchDraft[]): TemplateDraft {
   return {
     name: "t",
     entry: "a",
@@ -23,10 +23,9 @@ function draftWithTransitions(transitions: TemplateDraft["transitions"]): Templa
     finalResponse: { kind: "last_step" },
     extra: {},
     steps: [
-      { id: "a", type: "agent", provider: "p", agent: null, thoughtLevel: null, workdir: undefined, timeoutSeconds: null, config: "x", extraInputs: [], outputs: [], extra: {} },
-      { id: "b", type: "agent", provider: "p", agent: null, thoughtLevel: null, workdir: undefined, timeoutSeconds: null, config: "y", extraInputs: [], outputs: [], extra: {} },
+      { id: "a", type: "agent", provider: "p", agent: null, thoughtLevel: null, workdir: undefined, timeoutSeconds: null, config: "x", extraInputs: [], routing: branches, outputs: [], extra: {} },
+      { id: "b", type: "agent", provider: "p", agent: null, thoughtLevel: null, workdir: undefined, timeoutSeconds: null, config: "y", extraInputs: [], routing: [], outputs: [], extra: {} },
     ],
-    transitions,
   };
 }
 
@@ -119,8 +118,17 @@ describe("buildCanvasEdges", () => {
   const colors = { edge: "#fff", accent: "#0f0" };
   // a 在上（y=0）、b 在下（y=200）：垂直对齐
   const positions = { a: { x: 0, y: 0 }, b: { x: 0, y: 200 } };
-  const forward = { id: "t1", from: "a", when: { kind: "conditions" as const, conditions: [] }, to: { kind: "steps" as const, ids: ["b"] }, extra: {} };
-  const backward = { id: "t2", from: "b", when: { kind: "conditions" as const, conditions: [] }, to: { kind: "steps" as const, ids: ["a"] }, extra: {} };
+  // v3：分支长在步骤内——backward（b → a）声明在步骤 b 上，draftWithBranches 只写 a 的表，
+  // 这里改为直接构造双步骤草稿
+  const forward: BranchDraft = { id: "t1", when: { kind: "true" }, to: { kind: "steps", ids: ["b"] } };
+  const backward: BranchDraft = { id: "t2", when: { kind: "true" }, to: { kind: "steps", ids: ["a"] } };
+  const draftBothDirections: TemplateDraft = {
+    ...draftWithBranches([forward]),
+    steps: [
+      { id: "a", type: "agent", provider: "p", agent: null, thoughtLevel: null, workdir: undefined, timeoutSeconds: null, config: "x", extraInputs: [], routing: [forward], outputs: [], extra: {} },
+      { id: "b", type: "agent", provider: "p", agent: null, thoughtLevel: null, workdir: undefined, timeoutSeconds: null, config: "y", extraInputs: [], routing: [backward], outputs: [], extra: {} },
+    ],
+  };
   // 画布草稿：查表渲染的输入（位置 + 连线形态记录）
   const canvasOf = (edges: Record<string, { sourceHandle: string; targetHandle: string; offset: number }> = {}) => ({
     nodes: positions,
@@ -129,7 +137,7 @@ describe("buildCanvasEdges", () => {
   });
 
   it("双向转移（折线五段模型）：两条边走同一对节点边、零偏移，默认重叠为直线，分离交给拖拽（Issue #99 设计口径）", () => {
-    const edges = buildCanvasEdges(draftWithTransitions([forward, backward]), canvasOf(), colors);
+    const edges = buildCanvasEdges(draftBothDirections, canvasOf(), colors);
     expect(edges).toHaveLength(2);
     expect(edges[0].data).toMatchObject({ offset: 0 });
     expect(edges[1].data).toMatchObject({ offset: 0 });
@@ -138,7 +146,7 @@ describe("buildCanvasEdges", () => {
   });
 
   it("单向转移走对向连接点、零偏移（默认最佳路线）", () => {
-    const edges = buildCanvasEdges(draftWithTransitions([forward]), canvasOf(), colors);
+    const edges = buildCanvasEdges(draftWithBranches([forward]), canvasOf(), colors);
     expect(edges).toHaveLength(1);
     expect(edges[0].sourceHandle).toBe("out-bottom");
     expect(edges[0].targetHandle).toBe("in-top");
@@ -147,11 +155,11 @@ describe("buildCanvasEdges", () => {
 
   it("画布记录的连接点与主干偏移优先于推导，渲染只查表（拖线形态不再被覆盖）", () => {
     const canvas = canvasOf({ "a->b#0": { sourceHandle: "out-right", targetHandle: "in-right", offset: 0 } });
-    const edges = buildCanvasEdges(draftWithTransitions([forward]), canvas, colors);
+    const edges = buildCanvasEdges(draftWithBranches([forward]), canvas, colors);
     expect(edges[0].sourceHandle).toBe("out-right");
     expect(edges[0].targetHandle).toBe("in-right");
     const offsetCanvas = canvasOf({ "a->b#0": { sourceHandle: "out-bottom", targetHandle: "in-top", offset: 120 } });
-    const offsetEdges = buildCanvasEdges(draftWithTransitions([forward]), offsetCanvas, colors);
+    const offsetEdges = buildCanvasEdges(draftWithBranches([forward]), offsetCanvas, colors);
     expect(offsetEdges[0].data).toMatchObject({ offset: 120 });
   });
 
@@ -161,7 +169,7 @@ describe("buildCanvasEdges", () => {
     const onTrunkDragStart = (edgeId: string, startClient: Pt, perp: Vec, startOffset: number) => void [edgeId, startClient, perp, startOffset];
     const onSegmentDragStart = (edgeId: string, corners: Pt[], pair: [number, number], normal: Vec, startClient: Pt, snapTargets: number[]) => void [edgeId, corners, pair, normal, startClient, snapTargets];
     const onEndpointDragStart = (edgeId: string, which: "source" | "target", startClient: Pt) => void [edgeId, which, startClient];
-    const edges = buildCanvasEdges(draftWithTransitions([forward]), canvasOf(), colors, { onOffsetCommit, onOffsetReset, onTrunkDragStart, onSegmentDragStart, onEndpointDragStart });
+    const edges = buildCanvasEdges(draftWithBranches([forward]), canvasOf(), colors, { onOffsetCommit, onOffsetReset, onTrunkDragStart, onSegmentDragStart, onEndpointDragStart });
     expect((edges[0].data as { onOffsetCommit?: unknown }).onOffsetCommit).toBe(onOffsetCommit);
     expect((edges[0].data as { onOffsetReset?: unknown }).onOffsetReset).toBe(onOffsetReset);
     // Issue #111 回归：这些回调漏写进 data 时，线段手柄 / 端点手柄 / 线体
@@ -179,34 +187,32 @@ describe("buildCanvasEdges", () => {
       edges: { "a->b#0": { sourceHandle: "out-bottom", targetHandle: "in-top", offset: 0, waypoints: corners } },
       viewport: { x: 0, y: 0, zoom: 1 },
     };
-    const edges = buildCanvasEdges(draftWithTransitions([forward]), canvas as unknown as CanvasDraft, colors);
+    const edges = buildCanvasEdges(draftWithBranches([forward]), canvas as unknown as CanvasDraft, colors);
     expect((edges[0].data as { waypoints?: Pt[] }).waypoints).toEqual(corners);
   });
 
   it("目标节点不在画布上时其连线不渲染（终态节点显式删除、规则保留）", () => {
     const canvas = { nodes: { a: { x: 0, y: 0 } }, edges: {}, viewport: { x: 0, y: 0, zoom: 1 } };
-    const toEnd = { id: "t3", from: "a", when: { kind: "conditions" as const, conditions: [] }, to: { kind: "end" as const }, extra: {} };
-    const edges = buildCanvasEdges(draftWithTransitions([toEnd]), canvas, colors);
+    const toEnd: BranchDraft = { id: "t3", when: { kind: "true" }, to: { kind: "end" } };
+    const edges = buildCanvasEdges(draftWithBranches([toEnd]), canvas, colors);
     expect(edges).toHaveLength(0);
   });
 
   it("选中态显式受控：interaction 传入的选中连线 id 写进边 selected", () => {
-    const edges = buildCanvasEdges(draftWithTransitions([forward]), canvasOf(), colors, { selectedEdgeId: edgesIdOf(forward.id, "b") });
+    const edges = buildCanvasEdges(draftWithBranches([forward]), canvasOf(), colors, { selectedEdgeId: edgesIdOf(forward.id, "b") });
     expect(edges[0].selected).toBe(true);
-    const others = buildCanvasEdges(draftWithTransitions([forward]), canvasOf(), colors, { selectedEdgeId: null });
+    const others = buildCanvasEdges(draftWithBranches([forward]), canvasOf(), colors, { selectedEdgeId: null });
     expect(others[0].selected).toBe(false);
   });
 });
 
-/** 边 id = 转移本地 id :: 目标（buildCanvasEdges 的编号规则）。 */
+/** 边 id = 分支本地 id :: 目标（buildCanvasEdges 的编号规则）。 */
 function edgesIdOf(transitionId: string, target: string): string {
   return `${transitionId}::${target}`;
 }
 
 describe("上一帧引用复用（拖拽全屏重绘治理，Issue #95）", () => {
-  const draft = draftWithTransitions([
-    { id: "t1", from: "a", when: { kind: "conditions" as const, conditions: [] }, to: { kind: "steps" as const, ids: ["b"] }, extra: {} },
-  ]);
+  const draft = draftWithBranches([{ id: "t1", when: { kind: "true" }, to: { kind: "steps", ids: ["b"] } }]);
   const canvas: CanvasDraft = {
     nodes: { a: { x: 0, y: 0 }, b: { x: 0, y: 200 } },
     edges: { "a->b#0": { sourceHandle: "out-bottom", targetHandle: "in-top", offset: 0 } },

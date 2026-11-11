@@ -2,7 +2,6 @@ import type { MetadataEnvelope } from "../../../lib/api/types";
 import type { SelectOption } from "../../../components/Select";
 import { buildModelOptions } from "../../../lib/models";
 import type { StepDraft } from "./model";
-import { contractFields } from "./model";
 
 // Inspector / 模板设置抽屉共用的下拉选项装配：provider / agent / thought 来自
 // metadata 信封（api.md §6）。当前值不在信封里时并入选项（模板可以引用尚未
@@ -49,26 +48,6 @@ export function modelOptions(metadata: MetadataEnvelope | null, provider: string
   const options: SelectOption[] = buildModelOptions(entry?.models ?? []);
   if (current !== undefined && current !== null && current !== "" && !options.some((option) => option.value === current)) {
     options.unshift({ value: current, label: current });
-  }
-  return options;
-}
-
-export interface RuleFieldOption {
-  value: string;
-  label: string;
-  /** 清单字段（json 契约 [] 后缀）：只接受 contains / contains_any。 */
-  list: boolean;
-}
-
-/** 转移条件可选字段：status + from 步骤声明的契约字段（标量与清单分列）。 */
-export function ruleFieldOptions(step: StepDraft | undefined): RuleFieldOption[] {
-  const options: RuleFieldOption[] = [{ value: "status", label: "status", list: false }];
-  const { scalars, lists } = contractFields(step);
-  for (const name of scalars) {
-    options.push({ value: `output.${name}`, label: `output.${name}`, list: false });
-  }
-  for (const name of lists) {
-    options.push({ value: `output.${name}`, label: `output.${name}[]`, list: true });
   }
   return options;
 }

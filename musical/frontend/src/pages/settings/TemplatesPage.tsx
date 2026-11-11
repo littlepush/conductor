@@ -43,7 +43,15 @@ interface TemplateRow {
 function summarize(template: Template): TemplateRow {
   const body = template.body;
   const steps = typeof body.steps === "object" && body.steps !== null ? Object.keys(body.steps as object).length : 0;
-  const rules = Array.isArray(body.transitions) ? body.transitions.length : 0;
+  const stepsRecord =
+    typeof body.steps === "object" && body.steps !== null
+      ? (body.steps as Record<string, Record<string, unknown>>)
+      : {};
+  const rules = Object.values(stepsRecord).reduce<number>((count, step) => {
+    const outputs = Array.isArray(step.outputs) ? (step.outputs as Record<string, unknown>[]) : [];
+    const tables = [step.routing, ...outputs.map((entry) => entry.routing)];
+    return count + tables.reduce<number>((n, table) => n + (Array.isArray(table) ? table.length : 0), 0);
+  }, 0);
   return {
     name: template.name,
     entry: typeof body.entry === "string" ? body.entry : "—",

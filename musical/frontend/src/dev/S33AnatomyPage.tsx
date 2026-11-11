@@ -71,7 +71,7 @@ export function S331AnatomyPage() {
   return (
     <div className={styles.sheetAgent}>
       <Column left={32} width={320} title="Step inspector · clara_review" note="example = clara_review (fullest field set) · human steps hide the Advanced tab: S3.3.2" tabs={AGENT_TABS} tab="basic">
-        <BasicTab step={step} isHuman={false} metadata={FIXTURE_CANVAS_METADATA} onPatchStep={NOOP} />
+        <BasicTab draft={draft} step={step} isHuman={false} metadata={FIXTURE_CANVAS_METADATA} onPatchStep={NOOP} />
       </Column>
       <Column left={372} width={320} title="Step inspector · clara_review" note="example = clara_review (fullest field set) · human steps hide the Advanced tab: S3.3.2" tabs={AGENT_TABS} tab="io">
         <IoTab draft={draft} step={step} isHuman={false} onPatchStep={NOOP} />
@@ -107,7 +107,7 @@ export function S332AnatomyPage() {
   return (
     <div className={styles.sheetHuman}>
       <Column left={32} width={320} title="Step inspector · db_confirm" note="example = human confirmation step · the diff vs agent is visibility only (no Advanced tab)" tabs={HUMAN_TABS} tab="basic">
-        <BasicTab step={step} isHuman metadata={FIXTURE_CANVAS_METADATA} onPatchStep={NOOP} />
+        <BasicTab draft={draft} step={step} isHuman metadata={FIXTURE_CANVAS_METADATA} onPatchStep={NOOP} />
       </Column>
       <Column left={372} width={320} title="Step inspector · db_confirm" note="example = human confirmation step · the diff vs agent is visibility only (no Advanced tab)" tabs={HUMAN_TABS} tab="io">
         <IoTab draft={draft} step={step} isHuman onPatchStep={NOOP} />

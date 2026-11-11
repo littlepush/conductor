@@ -17,10 +17,16 @@ import {
   snapNodePosition,
   type CanvasDraft,
 } from "./canvasModel";
-import { END_NODE_ID, FAILED_NODE_ID, type TemplateDraft } from "./model";
+import { END_NODE_ID, type BranchDraft, type StepDraft, type TemplateDraft } from "./model";
 
-/** 最小草稿：a → b 两条步骤 + 可选转移。 */
-function draftWith(transitions: TemplateDraft["transitions"], stepIds: string[] = ["a", "b"]): TemplateDraft {
+/** 最小草稿：a → b 两条步骤，a 的 response 表带一条分支（可选改目标）。 */
+function draftWith(branches: BranchDraft[], stepIds: string[] = ["a", "b"]): TemplateDraft {
+  const base: StepDraft = { id: "a", type: "agent", provider: "p", agent: null, thoughtLevel: null, workdir: undefined, timeoutSeconds: null, config: "x", extraInputs: [], routing: branches, outputs: [], extra: {} };
+  const second: StepDraft = { ...base, id: "b", routing: [] };
+  const byId = new Map([
+    ["a", base],
+    ["b", second],
+  ]);
   return {
     name: "t",
     entry: stepIds[0] ?? "",
@@ -32,12 +38,11 @@ function draftWith(transitions: TemplateDraft["transitions"], stepIds: string[] 
     deliverables: [],
     finalResponse: { kind: "last_step" },
     extra: {},
-    steps: stepIds.map((id) => ({ id, type: "agent" as const, provider: "p", agent: null, thoughtLevel: null, workdir: undefined, timeoutSeconds: null, config: "x", extraInputs: [], outputs: [], extra: {} })),
-    transitions,
+    steps: stepIds.map((id) => byId.get(id)!),
   };
 }
 
-const stepToStep = { id: "t1", from: "a", when: { kind: "conditions" as const, conditions: [] }, to: { kind: "steps" as const, ids: ["b"] }, extra: {} } as TemplateDraft["transitions"][number];
+const stepToStep: BranchDraft = { id: "t1", when: { kind: "true" }, to: { kind: "steps", ids: ["b"] } };
 
 describe("edgeKey / parseEdgeKey", () => {
   it("键生成与反解往返", () => {
@@ -168,11 +173,10 @@ describe("deriveEdgeSpec / ensureEdgeSpecs", () => {
 });
 
 describe("initialCanvasFromTemplate / canvasFromLegacy", () => {
-  it("终态键只在规则指向时包含（显式存在模型，与旧显示行为一致）", () => {
-    const withEnd = draftWith([{ id: "t1", from: "a", when: { kind: "conditions" as const, conditions: [] }, to: { kind: "end" as const }, extra: {} }]);
+  it("终态键只在分支指向时包含（显式存在模型；v3 起只有 END）", () => {
+    const withEnd = draftWith([{ id: "t1", when: { kind: "true" }, to: { kind: "end" } }]);
     const canvas = initialCanvasFromTemplate(withEnd);
     expect(canvas.nodes[END_NODE_ID]).toBeDefined();
-    expect(canvas.nodes[FAILED_NODE_ID]).toBeUndefined();
     const noRules = initialCanvasFromTemplate(draftWith([]));
     expect(noRules.nodes[END_NODE_ID]).toBeUndefined();
   });

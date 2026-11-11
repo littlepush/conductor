@@ -1,37 +1,35 @@
-// 编排模板的画布编辑模型：模板 DSL（podium/docs/templates.md）与画布草稿之间的
-// 解析 / 序列化 / 客户端校验 / 自动布局。
+// 编排模板的画布编辑模型：模板 DSL（podium/docs/templates.md，协议 v3）与画布
+// 草稿之间的解析 / 序列化 / 客户端校验 / 自动布局。
 //
-// 设计稿决定的取舍：
+// v3（Issue #134）核心变化：路由表声明在结果上——step.routing 是 response 结果
+// 的表，结构化 outputs 条目用 routing 键声明自己的表；一条分支 = 画布一根线。
+// 顶层 transitions 数组、status 条件、to:"failed"、规则级 max_loops / message
+// 已从协议删除。
+//
+// 其他设计稿决定的取舍（不变）：
 // - DSL 里没有坐标（服务端不存布局），画布节点位置是浏览器本地记忆
 //   （conductor.templateLayout，见 lib/storage/templateLayout.ts），首次打开走
 //   autoLayout() 的确定性分层布局；
 // - 编辑器不暴露的 DSL 字段（如 format.instruction）原样保存在 extra 里，
 //   序列化时合回，保证「保存后重新打开，结构与保存前一致」；
-// - 客户端校验与 templates.md §9 对齐：硬违例（结构 / 命名 / 超限）阻止保存，
-//   缺 otherwise / 不可达是运行期风险（§4.1 otherwise 语义 / 图可达性），只告警不阻止
-//   ——设计稿自带的 dev-pipeline 示例本身就含无 otherwise 的步骤（saber），
-//   把它判成禁存会与定稿图冲突。环不做提示（Issue #89）：返工环是编排模板的
-//   正常形态，终止性由运行期循环预算保证（max_loops 缺省 3、上限 10）。
+// - 客户端校验与 templates.md §9 对齐：硬违例阻止保存；覆盖缺口（enum 缺值 /
+//   开放取值无默认分支）与不可达是运行期风险，只告警不阻止。环不做提示：
+//   返工环是编排模板的正常形态，循环上限由作者用 condition 步骤显式表达。
 
-export type StepType = "agent" | "human";
+export type StepType = "agent" | "human" | "condition";
 export type UpdateMode = "overwrite" | "append";
 export type JoinMode = "all" | "any";
 export type RunMode = "serial" | "parallel";
 export type OnHumanRequest = "terminate" | "pause";
 export type OnAbnormalExit = "restart" | "resume";
 
-/** 清单字段判定：`issues[]` 这类 object 条目字段是清单字段（§4.1.1）。 */
-export function isListField(field: string): boolean {
-  return field.endsWith("[]");
-}
-
 export type FormatType = "number" | "boolean" | "enum" | "string" | "list" | "object";
 
-/** 条目 format 结构声明（templates.md §6.3）；instruction 编辑器不暴露但往返保留。object 为字段组。 */
+/** 条目 format 结构声明（templates.md §6.2）；instruction 编辑器不暴露但往返保留。object 为字段组。 */
 export interface FormatSchema {
   type: FormatType;
   values?: string[];
-  /** object 的字段清单，`[]` 后缀 = 清单字段。 */
+  /** object 的字段清单（object 条目不支持路由，字段仅作数据声明）。 */
   fields?: string[];
   min?: number | null;
   max?: number | null;
@@ -46,13 +44,13 @@ export interface FormatSchema {
 /** 加工通道：formatter_job = 起 baton job 由 agent HTTP 提交（缺省）；llm_endpoint = podium 直连 tool_call。 */
 export type OutputVia = "formatter_job" | "llm_endpoint";
 
-/** 读取行为（写入方声明）：always = 长期可读（缺省）；once = 一批读取方消费后即不可见（按批消费）。 */
+/** 读取行为（写入方声明）：always = 长期可读（缺省）；once = 一批读取方消费后即不可见（按批消费，批次身份带 turn 维度）。 */
 export type OutputConsume = "always" | "once";
 
 /**
  * outputs 条目（统一数据模型）：step 产出的一个命名值。
- * format = "origin" 表示不加工，回复原文即值；其余为结构声明（enum / object / number / boolean / string / list）。
- * human 步骤只允许 enum / origin 条目。
+ * format = "origin" 表示不加工，回复原文即值；其余为结构声明。
+ * 结构化条目可携带 routing（该结果的分支出向）；origin / object 条目不带。
  */
 export interface OutputEntry {
   name: string;
@@ -60,51 +58,50 @@ export interface OutputEntry {
   via?: OutputVia;
   updateMode: UpdateMode;
   consume?: OutputConsume;
+  /** 该结果的路由表（v3 §4.1；分支按声明序评估）。 */
+  routing?: BranchDraft[];
 }
 
-/** 转移条件操作符（templates.md §4.1.1）。 */
+/** 分支条件操作符（v3 §4.1）：分支条件作用于所属结果自身的取值。 */
 export type WhenOperator = "match" | "in" | "contains" | "contains_any";
 
 /**
- * 单条转移条件。field 为 "status" 或 "output.<契约名>"；
- * match / contains 用 value（单值），in / contains_any 用 values（值清单）。
- * 多条件是 AND 关系（§4.1）。
+ * 分支的 when（v3）：true = 无条件命中；otherwise = 默认分支（表内最后、
+ * 此前全不命中时生效）；value = 对所属结果取值的条件（match/in 标量，
+ * contains/contains_any 清单）。
  */
-export interface WhenCondition {
-  field: string;
-  op: WhenOperator;
-  value: string;
-  values: string[];
+export type BranchWhen =
+  | { kind: "true" }
+  | { kind: "otherwise" }
+  | { kind: "value"; op: WhenOperator; value: string; values: string[] };
+
+/** 分支目标："end" = 成功收尾（唯一终态目标），其余为步骤 id 列表。 */
+export type ToSpec = { kind: "end" } | { kind: "steps"; ids: string[] };
+
+/**
+ * 一条路由分支（= 画布一根线，v3 §4.1）。
+ * 命中后 continue=true 继续评估本表后续分支（目标取并集），否则本表停止。
+ */
+export interface BranchDraft {
+  /** 客户端本地 id：画布连线与面板行共用一把 key，不写入请求体。 */
+  id: string;
+  when: BranchWhen;
+  to: ToSpec;
+  continue?: boolean;
 }
 
-export type WhenSpec =
-  | { kind: "always" }
-  | { kind: "otherwise" }
-  | { kind: "conditions"; conditions: WhenCondition[] };
-
-/** 转移目标：END = to null（成功收尾），FAILED = to "failed"，其余为步骤 id 列表。 */
-export type ToSpec = { kind: "end" } | { kind: "failed" } | { kind: "steps"; ids: string[] };
-
-export interface TransitionDraft {
-  /** 客户端本地 id：画布连线与 ROUTES 行共用一把 key，不写入请求体。 */
-  id: string;
-  from: string;
-  when: WhenSpec;
-  to: ToSpec;
-  /** to = failed 时的错误信息（§4.2）。 */
-  message?: string;
-  /** 命中后继续评估后续规则（连续评估，§4.1.2）。 */
-  continue?: boolean;
-  /** 循环预算 1–10（§4.1）。 */
-  maxLoops?: number;
-  /** 编辑器不暴露的字段往返保留。 */
-  extra: Record<string, unknown>;
+/** condition 步骤的检查声明（v3 §4.4，首版只有 loop 形态）。 */
+export interface ConditionSpec {
+  kind: "loop";
+  watch: string;
+  limit: number;
+  whenTrue: string;
 }
 
 export interface StepDraft {
   id: string;
   type: StepType;
-  /** 以下四组 human 步骤禁声明（templates.md §7）。 */
+  /** 以下四组 human / condition 步骤禁声明（templates.md §7 / §4.4）。 */
   provider?: string;
   agent?: string | null;
   thoughtLevel?: string | null;
@@ -112,13 +109,17 @@ export interface StepDraft {
   model?: string | null;
   workdir?: string;
   timeoutSeconds?: number | null;
-  /** 步骤指令，必填非空（§2.2 / §9）。 */
+  /** condition 步骤专属：循环检查声明（watch / limit / when_true）。 */
+  condition?: ConditionSpec;
+  /** 步骤指令（agent / human 必填非空；condition 步骤无提示词）。 */
   config: string;
   /** 额外输入声明：读取哪些产物 key，按声明顺序注入（§3）。 */
   extraInputs: string[];
-  /** 产出条目列表（统一模型，取代旧 output 契约与 artifact）。 */
+  /** response 结果（最终回复全文 / human 提交文本）的路由表。 */
+  routing: BranchDraft[];
+  /** 产出条目列表（结构化条目可带自己的路由表）。 */
   outputs: OutputEntry[];
-  /** 格式修复重试 0–2（§6.1）。 */
+  /** 格式修复重试 0–2（§6.5）。 */
   formatRetries?: number;
   onHumanRequest?: OnHumanRequest;
   join?: JoinMode;
@@ -139,7 +140,6 @@ export interface TemplateDraft {
   entry: string;
   /** 声明顺序 = body 里 steps 对象的键序（对象键序即作者顺序）。 */
   steps: StepDraft[];
-  transitions: TransitionDraft[];
   deliverables: string[];
   finalResponse: FinalResponse;
   timeoutSeconds: number | null;
@@ -171,53 +171,58 @@ function asNumberOrNull(value: unknown): number | null {
   return typeof value === "number" && Number.isFinite(value) ? value : null;
 }
 
-/** 条件裸值统一按文本形态保存（§4.1.1：数字 / 布尔按文本比较）。 */
+/** 条件裸值统一按文本形态保存（数字 / 布尔按文本比较）。 */
 function asText(value: unknown): string {
   if (typeof value === "string") return value;
   if (typeof value === "number" || typeof value === "boolean") return String(value);
   return "";
 }
 
-let transitionSeq = 0;
+let branchSeq = 0;
 
-/** 本地转移 id：编辑器内部 key，会话内唯一即可。 */
-function nextTransitionId(): string {
-  transitionSeq += 1;
-  return `tr_${Date.now().toString(36)}_${transitionSeq}`;
+/** 本地分支 id：编辑器内部 key，会话内唯一即可。 */
+function nextBranchId(): string {
+  branchSeq += 1;
+  return `br_${Date.now().toString(36)}_${branchSeq}`;
 }
 
-function parseConditionEntry(field: string, raw: unknown): WhenCondition | null {
-  if (typeof raw === "object" && raw !== null && !Array.isArray(raw)) {
-    const opRecord = raw as Record<string, unknown>;
-    const op = (["match", "in", "contains", "contains_any"] as const).find((key) => key in opRecord);
-    if (!op) return null;
-    if (op === "match") {
-      return { field, op, value: asText(opRecord.match), values: [] };
-    }
-    return { field, op, value: "", values: asStringList(opRecord[op]) };
-  }
-  return { field, op: "match", value: asText(raw), values: [] };
-}
-
-function parseWhen(raw: unknown): WhenSpec {
-  if (raw === "always") return { kind: "always" };
+function parseBranchWhen(raw: unknown): BranchWhen {
+  if (raw === true) return { kind: "true" };
   if (raw === "otherwise") return { kind: "otherwise" };
-  const record = asRecord(raw);
-  const conditions: WhenCondition[] = [];
-  for (const [field, value] of Object.entries(record)) {
-    if (field !== "status" && !field.startsWith("output.")) continue;
-    const condition = parseConditionEntry(field, value);
-    if (condition) conditions.push(condition);
+  if (typeof raw === "object" && raw !== null && !Array.isArray(raw)) {
+    const record = raw as Record<string, unknown>;
+    if (typeof record.match === "string" || typeof record.match === "number") {
+      return { kind: "value", op: "match", value: asText(record.match), values: [] };
+    }
+    if ("in" in record) return { kind: "value", op: "in", value: "", values: asStringList(record.in) };
+    if ("contains" in record) {
+      return { kind: "value", op: "contains", value: asText(record.contains), values: [] };
+    }
+    if ("contains_any" in record) {
+      return { kind: "value", op: "contains_any", value: "", values: asStringList(record.contains_any) };
+    }
   }
-  return { kind: "conditions", conditions };
+  // 裸字面量（等值简写）
+  if (typeof raw === "string" || typeof raw === "number" || typeof raw === "boolean") {
+    return { kind: "value", op: "match", value: asText(raw), values: [] };
+  }
+  return { kind: "true" };
+}
+
+function parseBranch(raw: unknown): BranchDraft | null {
+  const record = asRecord(raw);
+  if (!("when" in record)) return null;
+  const to = parseTo(record.to);
+  const branch: BranchDraft = { id: nextBranchId(), when: parseBranchWhen(record.when), to };
+  if (record.continue === true) branch.continue = true;
+  return branch;
 }
 
 function parseTo(raw: unknown): ToSpec {
-  if (raw === null) return { kind: "end" };
-  if (raw === "failed") return { kind: "failed" };
+  if (raw === "end" || raw === null) return { kind: "end" };
   if (typeof raw === "string") return { kind: "steps", ids: [raw] };
   if (Array.isArray(raw)) {
-    const ids = raw.filter((item): item is string => typeof item === "string" && item !== "failed");
+    const ids = raw.filter((item): item is string => typeof item === "string");
     return { kind: "steps", ids };
   }
   return { kind: "end" };
@@ -229,6 +234,9 @@ function parseOutputEntry(raw: unknown): OutputEntry | null {
   if (!name) return null;
   const consume: OutputConsume | undefined =
     record.consume === "once" ? "once" : undefined;
+  const routing: BranchDraft[] | undefined = Array.isArray(record.routing)
+    ? record.routing.map(parseBranch).filter((b): b is BranchDraft => b !== null)
+    : undefined;
   if (record.format === "origin") {
     const origin: OutputEntry = {
       name,
@@ -243,6 +251,7 @@ function parseOutputEntry(raw: unknown): OutputEntry | null {
   const entry: OutputEntry = { name, format, updateMode: record.update_mode === "append" ? "append" : "overwrite" };
   if (record.via === "formatter_job" || record.via === "llm_endpoint") entry.via = record.via;
   if (consume) entry.consume = consume;
+  if (routing && routing.length > 0) entry.routing = routing;
   return entry;
 }
 
@@ -266,24 +275,39 @@ function parseFormat(raw: unknown): FormatSchema | null {
   return schema;
 }
 
+function parseCondition(raw: unknown): ConditionSpec | undefined {
+  const record = asRecord(raw);
+  if (record.kind !== "loop") return undefined;
+  const limit = asNumberOrNull(record.limit);
+  const whenTrue = asString(record.when_true);
+  if (limit === null || !whenTrue) return undefined;
+  return { kind: "loop", watch: asString(record.watch), limit, whenTrue };
+}
+
 function parseStep(id: string, raw: unknown): StepDraft {
   const record = asRecord(raw);
-  const { type, provider, agent, thought_level, model, config, extra_inputs, outputs, format_retries, on_human_request, join, mode, workdir, timeout_seconds, ...rest } =
+  const { type, provider, agent, thought_level, model, config, extra_inputs, outputs, routing, condition, format_retries, on_human_request, join, mode, workdir, timeout_seconds, ...rest } =
     record;
+  const stepType: StepType = type === "human" ? "human" : type === "condition" ? "condition" : "agent";
   const outputEntries: OutputEntry[] = Array.isArray(outputs)
     ? outputs.map(parseOutputEntry).filter((entry): entry is OutputEntry => entry !== null)
     : [];
+  const responseRouting: BranchDraft[] = Array.isArray(routing)
+    ? routing.map(parseBranch).filter((b): b is BranchDraft => b !== null)
+    : [];
   return {
     id,
-    type: type === "human" ? "human" : "agent",
+    type: stepType,
     provider: typeof provider === "string" ? provider : undefined,
     agent: typeof agent === "string" ? agent : null,
     thoughtLevel: typeof thought_level === "string" ? thought_level : null,
     model: typeof model === "string" ? model : null,
     workdir: typeof workdir === "string" ? workdir : undefined,
     timeoutSeconds: timeout_seconds !== undefined ? asNumberOrNull(timeout_seconds) : null,
+    condition: stepType === "condition" ? parseCondition(condition) : undefined,
     config: asString(config),
     extraInputs: asStringList(extra_inputs),
+    routing: responseRouting,
     outputs: outputEntries,
     formatRetries: typeof format_retries === "number" ? format_retries : undefined,
     onHumanRequest: on_human_request === "pause" || on_human_request === "terminate" ? on_human_request : undefined,
@@ -293,30 +317,10 @@ function parseStep(id: string, raw: unknown): StepDraft {
   };
 }
 
-function parseTransition(raw: unknown): TransitionDraft | null {
-  const record = asRecord(raw);
-  const from = asString(record.from);
-  if (!from) return null;
-  const { when, to, message, continue: cont, max_loops, ...rest } = record;
-  return {
-    id: nextTransitionId(),
-    from,
-    when: parseWhen(when),
-    to: parseTo(to),
-    message: typeof message === "string" ? message : undefined,
-    continue: typeof cont === "boolean" ? cont : undefined,
-    maxLoops: typeof max_loops === "number" ? max_loops : undefined,
-    extra: rest,
-  };
-}
-
-/** body（api.md §11 的模板 DSL 全文）→ 画布草稿。缺字段按缺省值补。 */
+/** body（api.md §11 的模板 DSL 全文，v3）→ 画布草稿。缺字段按缺省值补。 */
 export function parseTemplateBody(body: Record<string, unknown>, nameFallback = ""): TemplateDraft {
   const stepsRecord = asRecord(body.steps);
   const steps = Object.entries(stepsRecord).map(([id, raw]) => parseStep(id, raw));
-  const transitions = (Array.isArray(body.transitions) ? body.transitions : [])
-    .map(parseTransition)
-    .filter((item): item is TransitionDraft => item !== null);
   const formatterRecord = asRecord(body.formatter);
   const { name, entry, deliverables, final_response, timeout_seconds, max_parallel, on_abnormal_exit, max_resume_depth, formatter, ...rest } = body;
   const fr = asRecord(final_response);
@@ -324,7 +328,6 @@ export function parseTemplateBody(body: Record<string, unknown>, nameFallback = 
     name: asString(name) || nameFallback,
     entry: asString(entry),
     steps,
-    transitions,
     deliverables: asStringList(deliverables),
     finalResponse: typeof fr.artifact === "string" ? { kind: "artifact", key: fr.artifact } : { kind: "last_step" },
     timeoutSeconds: timeout_seconds !== undefined ? asNumberOrNull(timeout_seconds) : null,
@@ -351,33 +354,24 @@ function omitEmpty(record: Record<string, unknown>): Record<string, unknown> {
   return out;
 }
 
-function serializeCondition(condition: WhenCondition): Record<string, unknown> {
-  if (condition.op === "match") {
-    return { [condition.field]: condition.value };
-  }
-  if (condition.op === "in") {
-    return { [condition.field]: { in: condition.values } };
-  }
-  if (condition.op === "contains") {
-    return { [condition.field]: { contains: condition.value } };
-  }
-  return { [condition.field]: { contains_any: condition.values } };
-}
-
-function serializeWhen(when: WhenSpec): unknown {
-  if (when.kind === "always") return "always";
+function serializeBranchWhen(when: BranchWhen): unknown {
+  if (when.kind === "true") return true;
   if (when.kind === "otherwise") return "otherwise";
-  const merged: Record<string, unknown> = {};
-  for (const condition of when.conditions) {
-    Object.assign(merged, serializeCondition(condition));
-  }
-  return merged;
+  if (when.op === "match") return when.value;
+  if (when.op === "in") return { in: [...when.values] };
+  if (when.op === "contains") return { contains: when.value };
+  return { contains_any: [...when.values] };
 }
 
 function serializeTo(to: ToSpec): unknown {
-  if (to.kind === "end") return null;
-  if (to.kind === "failed") return "failed";
+  if (to.kind === "end") return "end";
   return to.ids.length === 1 ? to.ids[0] : [...to.ids];
+}
+
+function serializeBranch(branch: BranchDraft): Record<string, unknown> {
+  const record: Record<string, unknown> = { when: serializeBranchWhen(branch.when), to: serializeTo(branch.to) };
+  if (branch.continue === true) record.continue = true;
+  return record;
 }
 
 function serializeFormat(schema: FormatSchema): Record<string, unknown> {
@@ -403,32 +397,26 @@ function serializeStep(step: StepDraft): Record<string, unknown> {
   if (step.model !== undefined && step.model !== null) record.model = step.model;
   if (step.workdir !== undefined && step.workdir !== "") record.workdir = step.workdir;
   if (step.timeoutSeconds !== undefined && step.timeoutSeconds !== null) record.timeout_seconds = step.timeoutSeconds;
-  record.config = step.config;
+  if (step.type === "condition" && step.condition) {
+    record.condition = { kind: "loop", watch: step.condition.watch, limit: step.condition.limit, when_true: step.condition.whenTrue };
+  }
+  if (step.type !== "condition") record.config = step.config;
   if (step.extraInputs.length > 0) record.extra_inputs = [...step.extraInputs];
+  if (step.routing.length > 0) record.routing = step.routing.map(serializeBranch);
   if (step.outputs.length > 0) {
     record.outputs = step.outputs.map((entry) => {
-      const record: Record<string, unknown> = { name: entry.name, format: entry.format === "origin" ? "origin" : serializeFormat(entry.format) };
-      if (entry.via !== undefined && entry.format !== "origin") record.via = entry.via;
-      if (entry.updateMode !== "overwrite") record.update_mode = entry.updateMode;
-      if (entry.consume === "once") record.consume = "once";
-      return record;
+      const outputRecord: Record<string, unknown> = { name: entry.name, format: entry.format === "origin" ? "origin" : serializeFormat(entry.format) };
+      if (entry.via !== undefined && entry.format !== "origin") outputRecord.via = entry.via;
+      if (entry.updateMode !== "overwrite") outputRecord.update_mode = entry.updateMode;
+      if (entry.consume === "once") outputRecord.consume = "once";
+      if (entry.routing && entry.routing.length > 0) outputRecord.routing = entry.routing.map(serializeBranch);
+      return outputRecord;
     });
   }
   if (step.formatRetries !== undefined) record.format_retries = step.formatRetries;
   if (step.onHumanRequest !== undefined) record.on_human_request = step.onHumanRequest;
   if (step.join !== undefined) record.join = step.join;
   if (step.mode !== undefined) record.mode = step.mode;
-  return record;
-}
-
-function serializeTransition(transition: TransitionDraft): Record<string, unknown> {
-  const record: Record<string, unknown> = { ...transition.extra };
-  record.from = transition.from;
-  record.when = serializeWhen(transition.when);
-  record.to = serializeTo(transition.to);
-  if (transition.message !== undefined && transition.message !== "") record.message = transition.message;
-  if (transition.continue !== undefined) record.continue = transition.continue;
-  if (transition.maxLoops !== undefined) record.max_loops = transition.maxLoops;
   return record;
 }
 
@@ -446,9 +434,6 @@ export function serializeTemplateDraft(draft: TemplateDraft): Record<string, unk
   body.name = draft.name;
   body.entry = draft.entry;
   body.steps = steps;
-  if (draft.transitions.length > 0) {
-    body.transitions = draft.transitions.map(serializeTransition);
-  }
   if (draft.deliverables.length > 0) body.deliverables = [...draft.deliverables];
   if (draft.finalResponse.kind === "artifact") body.final_response = { artifact: draft.finalResponse.key };
   if (draft.timeoutSeconds !== null) body.timeout_seconds = draft.timeoutSeconds;
@@ -461,82 +446,82 @@ export function serializeTemplateDraft(draft: TemplateDraft): Record<string, unk
   return body;
 }
 
-/** from 步骤 outputs 条目可引用的名字：enum / number / boolean / string 条目按条目名，object 条目按字段名（字段提升）。 */
-export function contractFields(step: StepDraft | undefined): { scalars: string[]; lists: string[] } {
-  if (!step) return { scalars: [], lists: [] };
-  const scalars: string[] = [];
-  const lists: string[] = [];
+// ---------- 路由表辅助 ----------
+
+/** 步骤的全部路由表（评估序）：response 表在前，带路由的结构化条目按声明序。 */
+export function routingTables(step: StepDraft | undefined): { result: string; branches: BranchDraft[]; listDomain: boolean }[] {
+  if (!step) return [];
+  const tables: { result: string; branches: BranchDraft[]; listDomain: boolean }[] = [];
+  if (step.routing.length > 0) tables.push({ result: "response", branches: step.routing, listDomain: false });
   for (const entry of step.outputs) {
-    if (entry.format === "origin") continue;
-    if (entry.format.type === "object") {
-      for (const field of entry.format.fields ?? []) {
-        (isListField(field) ? lists : scalars).push(field.replace(/\[\]$/, ""));
-      }
-    } else if (entry.format.type === "list") {
-      lists.push(entry.name);
-    } else {
-      scalars.push(entry.name);
+    if (entry.format === "origin" || typeof entry.format !== "object") continue;
+    if (entry.routing && entry.routing.length > 0) {
+      tables.push({ result: entry.name, branches: entry.routing, listDomain: entry.format.type === "list" });
     }
   }
-  return { scalars, lists };
+  return tables;
+}
+
+/** 步骤的全部出向目标步骤 id（图遍历 / 画布连线用；"end" 不算边）。 */
+export function stepTargets(step: StepDraft | undefined): string[] {
+  const targets: string[] = [];
+  for (const table of routingTables(step)) {
+    for (const branch of table.branches) {
+      if (branch.to.kind === "steps") targets.push(...branch.to.ids);
+    }
+  }
+  return targets;
+}
+
+/**
+ * 一张路由表的编辑归属键：response 表用 "response"，条目表用条目名。
+ * （面板按这个键定位到正在编辑哪张表。）
+ */
+export function routingTableKey(result: string): string {
+  return result;
 }
 
 // ---------- 画布辅助 ----------
 
-/** 终态伪节点的画布 id（END = to null，FAILED = to "failed"）。 */
+/** 终态伪节点的画布 id（END = to "end"；FAILED 随 v3 失败终止目标删除）。 */
 export const END_NODE_ID = "$end";
-export const FAILED_NODE_ID = "$failed";
 
-/** 画布转移的边标签（S3.3 定稿图口径）：status 条件只显示值，output 条件显示 name = value。 */
-export function transitionEdgeLabel(transition: TransitionDraft): string {
+/** 画布分支的边标签（v3 §4.1 口径）：true / otherwise / 值条件（含结果名前缀）。 */
+export function branchEdgeLabel(result: string, branch: BranchDraft): string {
   let text: string;
-  if (transition.when.kind === "always") {
+  if (branch.when.kind === "true") {
     text = "always";
-  } else if (transition.when.kind === "otherwise") {
+  } else if (branch.when.kind === "otherwise") {
     text = "otherwise";
   } else {
-    const parts = transition.when.conditions.map((condition) => {
-      if (condition.field === "status") {
-        return condition.op === "in" ? `status in ${condition.values.join("/")}` : condition.value;
-      }
-      const name = condition.field.slice("output.".length);
-      if (condition.op === "match") return `${name}=${condition.value}`;
-      if (condition.op === "in") return `${name} in ${condition.values.join("/")}`;
-      if (condition.op === "contains") return `${name} ∋ ${condition.value}`;
-      return `${name} ∩ ${condition.values.join("/")}`;
-    });
-    text = parts[0] ?? "";
-    if (transition.when.conditions.length > 1) {
-      text += ` +${transition.when.conditions.length - 1}`;
-    }
+    const { op, value, values } = branch.when;
+    if (op === "match") text = `${result}=${value}`;
+    else if (op === "in") text = `${result} in ${values.join("/")}`;
+    else if (op === "contains") text = `${result} ∋ ${value}`;
+    else text = `${result} ∩ ${values.join("/")}`;
   }
-  if (transition.maxLoops !== undefined) {
-    text += ` · ⟳${transition.maxLoops}`;
-  }
+  if (branch.continue === true) text += " ·→";
   return text;
 }
 
 export type NodeLayout = Record<string, { x: number; y: number }>;
 
-
 /**
  * 确定性分层布局（首次打开、无本地记忆时用）：
  * 列 = 从 entry 出发的最长路径深度（回边不参与定深），列内按步骤声明顺序排行；
- * END / FAILED 伪节点排在最后一列之后，上下叠放。间距定值，保证同一模板
- * 在任何机器上首次打开长得一样。
+ * END 伪节点排在最后一列之后。间距定值，保证同一模板在任何机器上首次打开长得一样。
  */
 export function autoLayout(draft: TemplateDraft): NodeLayout {
+  const stepById = new Map(draft.steps.map((step) => [step.id, step]));
+
   // 1) 从 entry 可达集合（visited 守卫，环安全）
   const reachable = new Set<string>();
   const walk = (id: string) => {
     if (reachable.has(id)) return;
     reachable.add(id);
-    for (const transition of draft.transitions) {
-      if (transition.from !== id || transition.to.kind !== "steps") continue;
-      transition.to.ids.forEach(walk);
-    }
+    stepTargets(stepById.get(id)).forEach(walk);
   };
-  if (draft.entry && draft.steps.some((step) => step.id === draft.entry)) {
+  if (draft.entry && stepById.has(draft.entry)) {
     walk(draft.entry);
   }
 
@@ -550,10 +535,9 @@ export function autoLayout(draft: TemplateDraft): NodeLayout {
     if (visiting.has(id)) return 0; // 回边：不给本节点加深
     visiting.add(id);
     let best = 0;
-    for (const transition of draft.transitions) {
-      if (transition.to.kind !== "steps" || !transition.to.ids.includes(id)) continue;
-      if (!draft.steps.some((step) => step.id === transition.from)) continue;
-      best = Math.max(best, relax(transition.from) + 1);
+    for (const step of draft.steps) {
+      if (!stepTargets(step).includes(id)) continue;
+      best = Math.max(best, relax(step.id) + 1);
     }
     visiting.delete(id);
     rank.set(id, best);
@@ -579,13 +563,12 @@ export function autoLayout(draft: TemplateDraft): NodeLayout {
   }
   const terminalRank = unreachableRank + 1;
   layout[END_NODE_ID] = { x: 56 + terminalRank * 248, y: 56 };
-  layout[FAILED_NODE_ID] = { x: 56 + terminalRank * 248, y: 56 + 116 };
   return layout;
 }
 
-/** 新步骤的占位名：step_1、step_2 … 取第一个未被占用的（设计稿 +ADD STEP 浮层注记）。 */
+/** 新步骤的占位名：step_1、human_1、condition_1 … 取第一个未被占用的（设计稿 +ADD STEP 浮层注记）。 */
 export function nextStepName(draft: TemplateDraft, type: StepType): string {
-  const prefix = type === "human" ? "human_" : "step_";
+  const prefix = type === "human" ? "human_" : type === "condition" ? "condition_" : "step_";
   const taken = new Set(draft.steps.map((step) => step.id));
   for (let index = 1; index < 1000; index += 1) {
     const candidate = `${prefix}${index}`;
@@ -603,9 +586,14 @@ export function newStepDraft(id: string, type: StepType, provider: string | unde
     agent: null,
     thoughtLevel: null,
     model: null,
+    condition: type === "condition" ? { kind: "loop", watch: "", limit: 3, whenTrue: "" } : undefined,
     config: "",
     extraInputs: [],
-    outputs: [],
+    routing: [],
+    outputs:
+      type === "condition"
+        ? [{ name: `${id}-result`, format: { type: "enum", values: ["未达到", "达到上限"] }, updateMode: "overwrite" }]
+        : [],
     extra: {},
   };
 }
@@ -616,7 +604,6 @@ export function newTemplateDraft(): TemplateDraft {
     name: "",
     entry: "",
     steps: [],
-    transitions: [],
     deliverables: [],
     finalResponse: { kind: "last_step" },
     timeoutSeconds: null,

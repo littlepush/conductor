@@ -9,7 +9,7 @@
 // 最佳路线位置的偏移」（默认 0 = 最佳路线）；v1 记录（曲率弧线语义）读取时
 // 整体视为无连线记录，全部按最佳路线重新推导。
 
-import { autoLayout, END_NODE_ID, FAILED_NODE_ID, type NodeLayout, type TemplateDraft } from "./model";
+import { autoLayout, END_NODE_ID, routingTables, type NodeLayout, type TemplateDraft } from "./model";
 
 /** 画布坐标点（节点左上角）。 */
 export interface CanvasPoint {
@@ -233,19 +233,23 @@ export function serializeCanvasForCompare(draft: CanvasDraft): string {
 
 // ---------- 与模板体对齐（孤儿条目清理） ----------
 
-/** 转移的目标展开：end / failed 映射终态虚拟节点 id，其余为目标步骤清单。 */
+/** 路由分支的目标展开（v3）：end 映射终态虚拟节点 id，其余为目标步骤清单。 */
 function targetsOf(draft: TemplateDraft): Array<{ from: string; to: string }> {
   const pairs: Array<{ from: string; to: string }> = [];
-  for (const transition of draft.transitions) {
-    if (transition.to.kind === "end") pairs.push({ from: transition.from, to: END_NODE_ID });
-    else if (transition.to.kind === "failed") pairs.push({ from: transition.from, to: FAILED_NODE_ID });
-    else for (const id of transition.to.ids) pairs.push({ from: transition.from, to: id });
+  for (const step of draft.steps) {
+    for (const table of routingTables(step)) {
+      for (const branch of table.branches) {
+        if (branch.to.kind === "end") pairs.push({ from: step.id, to: END_NODE_ID });
+        else for (const id of branch.to.ids) pairs.push({ from: step.id, to: id });
+      }
+    }
   }
   return pairs;
 }
 
 function isTerminalId(id: string): boolean {
-  return id === END_NODE_ID || id === FAILED_NODE_ID;
+  // v3 起只有 $end；遗留记录里的 $failed 键读取时容忍（不再渲染、不再产生）
+  return id === END_NODE_ID || id === "$failed";
 }
 
 /**
@@ -360,11 +364,11 @@ export function initialCanvasFromTemplate(draft: TemplateDraft, layout?: NodeLay
   for (const step of draft.steps) {
     nodes[step.id] = base[step.id] ?? { x: 56, y: 56 };
   }
-  if (draft.transitions.some((transition) => transition.to.kind === "end")) {
+  const hasEndBranch = draft.steps.some((step) =>
+    routingTables(step).some((table) => table.branches.some((branch) => branch.to.kind === "end")),
+  );
+  if (hasEndBranch) {
     nodes[END_NODE_ID] = base[END_NODE_ID] ?? { x: 56, y: 56 };
-  }
-  if (draft.transitions.some((transition) => transition.to.kind === "failed")) {
-    nodes[FAILED_NODE_ID] = base[FAILED_NODE_ID] ?? { x: 56, y: 172 };
   }
   return { nodes, edges: {}, viewport: DEFAULT_VIEWPORT };
 }

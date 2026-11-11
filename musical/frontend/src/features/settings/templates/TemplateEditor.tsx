@@ -52,15 +52,15 @@ import {
 } from "./canvasModel";
 import {
   END_NODE_ID,
-  FAILED_NODE_ID,
   newStepDraft,
   nextStepName,
   newTemplateDraft,
   parseTemplateBody,
+  routingTables,
   serializeTemplateDraft,
+  type BranchDraft,
+  type StepDraft,
   type TemplateDraft,
-  type ToSpec,
-  type TransitionDraft,
 } from "./model";
 import { StepInspector, type InspectorTab } from "./StepInspector";
 import { TemplateSettingsPanel } from "./TemplateSettingsDrawer";
@@ -73,7 +73,7 @@ import {
   CANVAS_NODE_TYPES,
   edgeId,
   parseEdgeId,
-  specKeyForTransition,
+  specKeyForBranch,
   TERMINAL_SIZES,
   type CanvasColors,
   mix,
@@ -150,21 +150,113 @@ function nextLocalTransitionId(): string {
   return `local_${Date.now().toString(36)}_${localTransitionSeq}`;
 }
 
-/** 终态节点的 ADD STEP 菜单项。 */
+/** 终态节点的 ADD STEP 菜单项（v3 起只有 END；FAILED 随失败终止目标删除）。 */
 const TERMINAL_MENU_ITEMS = [
   { id: END_NODE_ID, label: "✓ END" },
-  { id: FAILED_NODE_ID, label: "✕ FAILED" },
 ] as const;
 
 function isTerminalNodeId(id: string): boolean {
-  return id === END_NODE_ID || id === FAILED_NODE_ID;
+  return id === END_NODE_ID;
 }
 
-/** 转移目标展开成画布节点 id 清单（与画布连线构建同口径）。 */
-function targetNodeIds(to: ToSpec): string[] {
-  if (to.kind === "end") return [END_NODE_ID];
-  if (to.kind === "failed") return [FAILED_NODE_ID];
-  return to.ids;
+/** 分支目标展开成画布节点 id 清单（与画布连线构建同口径）。 */
+function targetNodeIds(branch: BranchDraft): string[] {
+  if (branch.to.kind === "end") return [END_NODE_ID];
+  return branch.to.ids;
+}
+
+// ---- 分支表操作纯函数（draft.steps 上的局部修改，v3） ----
+
+/** 对步骤的某张路由表应用变换：response 表走 step.routing，条目表走 outputs[].routing。
+ *  返回补丁对象（routing / outputs），供调用方展开进步骤。 */
+function patchRoutingTable(
+  step: StepDraft,
+  result: string,
+  transform: (branches: BranchDraft[]) => BranchDraft[],
+): Partial<StepDraft> {
+  if (result === "response") {
+    return { routing: transform(step.routing) };
+  }
+  return {
+    outputs: step.outputs.map((entry) => (entry.name === result && entry.routing ? { ...entry, routing: transform(entry.routing) } : entry)),
+  };
+}
+
+/** 改名传播：分支目标里的旧步骤 id 换成新名。 */
+function renameBranchTargets(branches: BranchDraft[], from: string, to: string): BranchDraft[] {
+  return branches.map((branch) =>
+    branch.to.kind === "steps" && branch.to.ids.includes(from)
+      ? { ...branch, to: { kind: "steps", ids: branch.to.ids.map((id) => (id === from ? to : id)) } }
+      : branch,
+  );
+}
+
+/** 删步骤清理：剔除指向该步骤的目标；目标清空的分支整条移除。 */
+function dropBranchTarget(branches: BranchDraft[], removed: string): BranchDraft[] {
+  const next: BranchDraft[] = [];
+  for (const branch of branches) {
+    if (branch.to.kind !== "steps") {
+      next.push(branch);
+      continue;
+    }
+    const ids = branch.to.ids.filter((id) => id !== removed);
+    if (ids.length > 0) next.push({ ...branch, to: { kind: "steps", ids } });
+  }
+  return next;
+}
+
+/** 删线：从指定分支的目标里移除一个目标；目标清空则整条分支移除（步骤级遍历）。 */
+function pruneBranchTarget(step: StepDraft, branchId: string, target: string): StepDraft {
+  const prune = (branches: BranchDraft[]): BranchDraft[] => {
+    const next: BranchDraft[] = [];
+    for (const branch of branches) {
+      if (branch.id !== branchId) {
+        next.push(branch);
+        continue;
+      }
+      if (branch.to.kind !== "steps") {
+        next.push(branch);
+        continue;
+      }
+      const ids = branch.to.ids.filter((id) => id !== target);
+      if (ids.length > 0) next.push({ ...branch, to: { kind: "steps", ids } });
+    }
+    return next;
+  };
+  const routing = prune(step.routing);
+  const outputs = step.outputs.map((entry) => (entry.routing ? { ...entry, routing: prune(entry.routing) } : entry));
+  const changed = routing !== step.routing || outputs.some((entry, index) => entry !== step.outputs[index]);
+  return changed ? { ...step, routing, outputs } : step;
+}
+
+/** 按 id 找分支及其归属（步骤 + 结果名）。 */
+function findBranch(draft: TemplateDraft, branchId: string): { step: StepDraft; result: string; branch: BranchDraft } | null {
+  for (const step of draft.steps) {
+    for (const table of routingTables(step)) {
+      const branch = table.branches.find((item) => item.id === branchId);
+      if (branch) return { step, result: table.result, branch };
+    }
+  }
+  return null;
+}
+
+/** 指向某终态节点（$end）的分支条数（终态删除确认用）。 */
+function countBranchesTo(draft: TemplateDraft, terminalId: string): number {
+  const canvasTarget = terminalId === END_NODE_ID ? "end" : null;
+  let count = 0;
+  for (const step of draft.steps) {
+    for (const table of routingTables(step)) {
+      for (const branch of table.branches) {
+        if (canvasTarget === "end" && branch.to.kind === "end") count += 1;
+      }
+    }
+  }
+  return count;
+}
+
+/** 全部分支条数（状态栏计数）。 */
+function countAllBranches(draft: TemplateDraft): number {
+  return draft.steps.reduce((count, step) => count + routingTables(step).reduce((n, table) => n + table.branches.length, 0), 0);
 }
 
 /**
@@ -385,22 +477,22 @@ function TemplateEditorBody({ server, routeName, source, metadata, fixture }: Te
   const connectionPointTarget = useCallback((nodeId: string, side: "left" | "right" | "top" | "bottom") => {
     const draft = draftRef.current;
     const candidates: Array<{ edgeId: string; which: "source" | "target"; handleId: string }> = [];
-    const targetsOf = (to: ToSpec): string[] => {
-      if (to.kind === "end") return [END_NODE_ID];
-      if (to.kind === "failed") return [FAILED_NODE_ID];
-      return to.ids;
-    };
-    for (const transition of draft.transitions) {
-      for (const target of targetsOf(transition.to)) {
-        const key = edgeKey(transition.from, target, 0);
+    const targetsOf = (branch: BranchDraft): string[] => targetNodeIds(branch);
+    for (const step of draft.steps) {
+      for (const table of routingTables(step)) {
+      for (const branch of table.branches) {
+      for (const target of targetsOf(branch)) {
+        const key = edgeKey(step.id, target, 0);
         const spec = canvasDraft.edges[key];
         if (!spec) continue;
-        if (transition.from === nodeId && spec.sourceHandle.endsWith(side)) {
-          candidates.push({ edgeId: edgeId(transition, target), which: "source", handleId: spec.sourceHandle });
+        if (step.id === nodeId && spec.sourceHandle.endsWith(side)) {
+          candidates.push({ edgeId: edgeId(branch, target), which: "source", handleId: spec.sourceHandle });
         }
         if (target === nodeId && spec.targetHandle.endsWith(side)) {
-          candidates.push({ edgeId: edgeId(transition, target), which: "target", handleId: spec.targetHandle });
+          candidates.push({ edgeId: edgeId(branch, target), which: "target", handleId: spec.targetHandle });
         }
+      }
+      }
       }
     }
     if (candidates.length === 0) return null;
@@ -440,7 +532,7 @@ function TemplateEditorBody({ server, routeName, source, metadata, fixture }: Te
   const handleOffsetCommit = useCallback((edgeId: string, offset: number) => {
     const parsed = parseEdgeId(edgeId);
     if (!parsed) return;
-    const key = specKeyForTransition(draftRef.current, parsed.transitionId, parsed.target);
+    const key = specKeyForBranch(draftRef.current, parsed.branchId, parsed.target);
     if (!key) return;
     const clamped = Math.max(-CANVAS_OFFSET_LIMIT, Math.min(CANVAS_OFFSET_LIMIT, offset));
     setCanvasDraft((current) => {
@@ -455,7 +547,7 @@ function TemplateEditorBody({ server, routeName, source, metadata, fixture }: Te
   const handleOffsetReset = useCallback((edgeId: string) => {
     const parsed = parseEdgeId(edgeId);
     if (!parsed) return;
-    const key = specKeyForTransition(draftRef.current, parsed.transitionId, parsed.target);
+    const key = specKeyForBranch(draftRef.current, parsed.branchId, parsed.target);
     if (!key) return;
     setCanvasDraft((current) => {
       const spec = current.edges[key];
@@ -468,7 +560,7 @@ function TemplateEditorBody({ server, routeName, source, metadata, fixture }: Te
   const handleEndpointChange = useCallback((edgeId: string, which: "source" | "target", handleId: string) => {
     const parsed = parseEdgeId(edgeId);
     if (!parsed) return;
-    const key = specKeyForTransition(draftRef.current, parsed.transitionId, parsed.target);
+    const key = specKeyForBranch(draftRef.current, parsed.branchId, parsed.target);
     if (!key) return;
     setCanvasDraft((current) => {
       const spec = current.edges[key];
@@ -514,7 +606,7 @@ function TemplateEditorBody({ server, routeName, source, metadata, fixture }: Te
   const handleSegmentCommit = useCallback((edgeId: string, waypoints: Pt[]) => {
     const parsed = parseEdgeId(edgeId);
     if (!parsed) return;
-    const key = specKeyForTransition(draftRef.current, parsed.transitionId, parsed.target);
+    const key = specKeyForBranch(draftRef.current, parsed.branchId, parsed.target);
     if (!key) return;
     const corners = pruneCorners(waypoints);
     setCanvasDraft((current) => {
@@ -569,8 +661,8 @@ function TemplateEditorBody({ server, routeName, source, metadata, fixture }: Te
    *  回退主轴推断。 */
   const beginEdgeEndpointDrag = useCallback((edgeId: string, which: "source" | "target") => {
     const parsed = parseEdgeId(edgeId);
-    const transition = parsed ? draftRef.current.transitions.find((t) => t.id === parsed.transitionId) : undefined;
-    const anchorNode = which === "source" ? (transition?.from ?? "") : (parsed?.target ?? "");
+    const branchOwner = parsed ? findBranch(draftRef.current, parsed.branchId) : null;
+    const anchorNode = which === "source" ? (branchOwner?.step.id ?? "") : (parsed?.target ?? "");
     setEndpointDragAnchorNodeId(anchorNode || null);
     let lastRect: { left: number; top: number; right: number; bottom: number } | null = null;
     let lastClient: Pt = { x: 0, y: 0 };
@@ -724,21 +816,26 @@ function TemplateEditorBody({ server, routeName, source, metadata, fixture }: Te
   const patchStep = useCallback(
     (id: string, patch: Partial<TemplateDraft["steps"][number]>) => {
       setDraft((current) => {
-        const steps = current.steps.map((step) => (step.id === id ? { ...step, ...patch } : step));
-        let { entry, transitions } = current;
-        // 改名步骤：entry 与转移引用同步跟随（转移的 from / to 都是步骤 id）
-        if (patch.id !== undefined && patch.id !== id) {
-          if (entry === id) entry = patch.id;
-          transitions = transitions.map((transition) => ({
-            ...transition,
-            from: transition.from === id ? patch.id! : transition.from,
-            to:
-              transition.to.kind === "steps"
-                ? { kind: "steps", ids: transition.to.ids.map((target) => (target === id ? patch.id! : target)) }
-                : transition.to,
-          }));
-        }
-        return { ...current, steps, entry, transitions };
+        const renameTo = patch.id !== undefined && patch.id !== id ? patch.id : null;
+        // v3：分支表长在步骤内（response 表与条目表），改名只需改步骤自身与
+        // 其它步骤分支里的目标引用、condition 的 watch 引用
+        const steps = current.steps.map((step) => {
+          const patched = step.id === id ? { ...step, ...patch } : step;
+          if (renameTo === null) return step.id === id ? patched : step;
+          return {
+            ...patched,
+            routing: renameBranchTargets(patched.routing, id, renameTo),
+            outputs: patched.outputs.map((entry) =>
+              entry.routing ? { ...entry, routing: renameBranchTargets(entry.routing, id, renameTo) } : entry,
+            ),
+            condition:
+              patched.condition && patched.condition.watch === id
+                ? { ...patched.condition, watch: renameTo }
+                : patched.condition,
+          };
+        });
+        const entry = renameTo !== null && current.entry === id ? renameTo : current.entry;
+        return { ...current, steps, entry };
       });
       if (patch.id !== undefined && patch.id !== id) {
         setSelectedStep((current) => (current === id ? patch.id! : current));
@@ -770,16 +867,16 @@ function TemplateEditorBody({ server, routeName, source, metadata, fixture }: Te
   const removeStep = useCallback(
     (id: string) => {
       const current = draftRef.current;
-      const steps = current.steps.filter((step) => step.id !== id);
-      const transitions = current.transitions
-        .map((transition) => {
-          if (transition.to.kind !== "steps" || !transition.to.ids.includes(id)) return transition;
-          const ids = transition.to.ids.filter((target) => target !== id);
-          return ids.length === 0 ? null : { ...transition, to: { kind: "steps", ids } };
-        })
-        .filter((transition): transition is TransitionDraft => transition !== null)
-        .filter((transition) => transition.from !== id);
-      const next: TemplateDraft = { ...current, steps, transitions, entry: current.entry === id ? "" : current.entry };
+      const steps = current.steps
+        .filter((step) => step.id !== id)
+        .map((step) => ({
+          ...step,
+          routing: dropBranchTarget(step.routing, id),
+          outputs: step.outputs.map((entry) =>
+            entry.routing ? { ...entry, routing: dropBranchTarget(entry.routing, id) } : entry,
+          ),
+        }));
+      const next: TemplateDraft = { ...current, steps, entry: current.entry === id ? "" : current.entry };
       draftRef.current = next;
       setDraft(next);
       setSelectedStep((currentSelected) => (currentSelected === id ? null : currentSelected));
@@ -789,25 +886,50 @@ function TemplateEditorBody({ server, routeName, source, metadata, fixture }: Te
     [],
   );
 
-  const patchTransition = useCallback((id: string, patch: Partial<TransitionDraft>) => {
+  const patchBranch = useCallback((stepId: string, result: string, branchId: string, patch: Partial<BranchDraft>) => {
     setDraft((current) => ({
       ...current,
-      transitions: current.transitions.map((transition) => (transition.id === id ? { ...transition, ...patch } : transition)),
+      steps: current.steps.map((step) =>
+        step.id === stepId ? { ...step, ...patchRoutingTable(step, result, (branches) => branches.map((b) => (b.id === branchId ? { ...b, ...patch } : b))) } : step,
+      ),
     }));
   }, []);
 
-  const removeTransition = useCallback((id: string) => {
+  const removeBranch = useCallback((stepId: string, result: string, branchId: string) => {
     const current = draftRef.current;
-    const next: TemplateDraft = { ...current, transitions: current.transitions.filter((transition) => transition.id !== id) };
+    const next: TemplateDraft = {
+      ...current,
+      steps: current.steps.map((step) =>
+        step.id === stepId ? { ...step, ...patchRoutingTable(step, result, (branches) => branches.filter((b) => b.id !== branchId)) } : step,
+      ),
+    };
     draftRef.current = next;
     setDraft(next);
-    // 转移删除后对应连线记录可能成为孤儿（同对平行边序号前移），同步对齐
+    // 分支删除后对应连线记录可能成为孤儿（同对平行边序号前移），同步对齐
     setCanvasDraft((currentCanvas) => alignCanvasToDraft(currentCanvas, next));
+  }, []);
+
+  /** 把分支挪到同一步骤的另一张路由表（面板 Result 字段切换）。 */
+  const moveBranchTable = useCallback((stepId: string, fromResult: string, toResult: string, branchId: string) => {
+    setDraft((current) => {
+      let moved: BranchDraft | null = null;
+      const steps = current.steps.map((step) => {
+        if (step.id !== stepId) return step;
+        const next = { ...step, ...patchRoutingTable(step, fromResult, (branches) => branches.filter((b) => {
+          if (b.id !== branchId) return true;
+          moved = b;
+          return false;
+        })) };
+        if (moved === null) return step;
+        return { ...next, ...patchRoutingTable(next, toResult, (branches) => [...branches, moved!]) };
+      });
+      return { ...current, steps };
+    });
   }, []);
 
   // ---- +ADD STEP（三项目录：STEP / END / FAILED；终态节点显式存在） ----
   const addStep = useCallback(
-    (type: "agent" | "human") => {
+    (type: "agent" | "human" | "condition") => {
       const id = nextStepName(draftRef.current, type);
       const defaultProvider = metadata?.providers.find((provider) => provider.ok)?.provider ?? metadata?.providers[0]?.provider;
       // 落点：现有节点最左列、最底行之下（确定性，不依赖视口）
@@ -864,9 +986,7 @@ function TemplateEditorBody({ server, routeName, source, metadata, fixture }: Te
   /** 终态节点删除入口：有转移指向时先二次确认（规则保留、连线不再显示）。 */
   const requestTerminalDelete = useCallback(
     (id: string) => {
-      const ruleCount = draftRef.current.transitions.filter((transition) =>
-        id === END_NODE_ID ? transition.to.kind === "end" : transition.to.kind === "failed",
-      ).length;
+      const ruleCount = countBranchesTo(draftRef.current, id);
       if (ruleCount === 0) {
         deleteTerminalNode(id);
         return;
@@ -876,30 +996,47 @@ function TemplateEditorBody({ server, routeName, source, metadata, fixture }: Te
     [deleteTerminalNode],
   );
 
-  // 画布拖出连线 = 新增转移规则（缺省 status=completed，建完自动选中弹转移面板，
-  // 面板内继续配条件）；用户实际拖用的连接点写入画布记录（首次定形，此后渲染不再推导）
+  // 画布拖出连线 = 新增分支（v3）：挂在 source 步骤——恰好一个可挂表的结构化条目
+  // 时挂它的表（enum 取首值为缺省条件），否则挂 response 表（缺省 when: true）；
+  // 建完自动选中弹分支面板，面板内继续配条件；用户实际拖用的连接点写入画布记录
   const onConnect = useCallback((connection: Connection) => {
     if (!connection.source || !connection.target || connection.source === connection.target) return;
-    if (connection.source === END_NODE_ID || connection.source === FAILED_NODE_ID) return;
-    const to: TemplateDraft["transitions"][number]["to"] =
-      connection.target === END_NODE_ID
-        ? { kind: "end" }
-        : connection.target === FAILED_NODE_ID
-          ? { kind: "failed" }
-          : { kind: "steps", ids: [connection.target] };
-    const transition: TransitionDraft = {
+    if (isTerminalNodeId(connection.source)) return;
+    const sourceStep = draftRef.current.steps.find((step) => step.id === connection.source);
+    if (!sourceStep) return;
+    const routableEntries = sourceStep.outputs.filter(
+      (entry) => entry.format !== "origin" && typeof entry.format === "object" && entry.format.type !== "object",
+    );
+    const targetEntry = routableEntries.length === 1 ? routableEntries[0] : undefined;
+    const result = targetEntry ? targetEntry.name : "response";
+    const enumValues =
+      targetEntry && targetEntry.format !== "origin" && typeof targetEntry.format === "object" && targetEntry.format.type === "enum"
+        ? targetEntry.format.values ?? []
+        : null;
+    const when: BranchDraft["when"] =
+      enumValues && enumValues.length > 0
+        ? { kind: "value", op: "match", value: enumValues[0], values: [] }
+        : { kind: "true" };
+    const branch: BranchDraft = {
       id: nextLocalTransitionId(),
-      from: connection.source,
-      when: { kind: "conditions", conditions: [{ field: "status", op: "match", value: "completed", values: [] }] },
-      to,
-      extra: {},
+      when,
+      to: connection.target === END_NODE_ID ? { kind: "end" } : { kind: "steps", ids: [connection.target] },
     };
-    setDraft((current) => ({ ...current, transitions: [...current.transitions, transition] }));
-    // 拖线时实际使用的连接点写进画布记录；平行序号 = 现有同对转移条数
+    setDraft((current) => ({
+      ...current,
+      steps: current.steps.map((step) =>
+        step.id === connection.source ? { ...step, ...patchRoutingTable(step, result, (branches) => [...branches, branch]) } : step,
+      ),
+    }));
+    // 拖线时实际使用的连接点写进画布记录；平行序号 = 现有同对分支条数
     if (connection.sourceHandle && connection.targetHandle) {
-      const ordinal = draftRef.current.transitions.filter(
-        (item) => item.from === connection.source && targetNodeIds(item.to).includes(connection.target!),
-      ).length;
+      const ordinal = draftRef.current.steps.reduce(
+        (count, step) =>
+          step.id === connection.source
+            ? count + routingTables(step).reduce((n, table) => n + table.branches.filter((b) => targetNodeIds(b).includes(connection.target!)).length, 0)
+            : count,
+        0,
+      );
       const key = edgeKey(connection.source, connection.target, ordinal);
       const sourceHandle = connection.sourceHandle;
       const targetHandle = connection.targetHandle;
@@ -908,31 +1045,24 @@ function TemplateEditorBody({ server, routeName, source, metadata, fixture }: Te
         edges: { ...current.edges, [key]: { sourceHandle, targetHandle, offset: 0 } },
       }));
     }
-    // 拖线建规则后直接选中弹转移面板：画一条线就配好一条规则
+    // 拖线建分支后直接选中弹分支面板：画一条线就配好一条分支
     setSelectedStep(null);
     setSelectedTerminal(null);
-    setSelectedEdgeId(edgeId(transition, connection.target));
+    setSelectedEdgeId(edgeId(branch, connection.target));
   }, []);
 
   const onEdgesDelete = useCallback((deleted: Edge[]) => {
     const current = draftRef.current;
-    let transitions = current.transitions;
+    let steps = current.steps;
     for (const edge of deleted) {
       const parsed = parseEdgeId(edge.id);
       if (!parsed) continue;
       // 指向终态的连线 + 该终态节点正被选中 = 这批删除源自「删节点」（React Flow
-      // 会把被删节点的相连连线一并传入）：规则保留，由节点删除的确认流程决定
+      // 会把被删节点的相连连线一并传入）：分支保留，由节点删除的确认流程决定
       if (isTerminalNodeId(parsed.target) && selectedTerminalRef.current === parsed.target) continue;
-      transitions = transitions
-        .map((transition) => {
-          if (transition.id !== parsed.transitionId) return transition;
-          if (transition.to.kind !== "steps") return null;
-          const ids = transition.to.ids.filter((target) => target !== parsed.target);
-          return ids.length === 0 ? null : { ...transition, to: { kind: "steps", ids } };
-        })
-        .filter((transition): transition is TransitionDraft => transition !== null);
+      steps = steps.map((step) => pruneBranchTarget(step, parsed.branchId, parsed.target));
     }
-    const next: TemplateDraft = { ...current, transitions };
+    const next: TemplateDraft = { ...current, steps };
     draftRef.current = next;
     setDraft(next);
     setSelectedEdgeId(null);
@@ -1047,12 +1177,10 @@ function TemplateEditorBody({ server, routeName, source, metadata, fixture }: Te
 
   const selected = draft.steps.find((step) => step.id === selectedStep) ?? null;
 
-  // 选中连线 → 对应转移规则（右栏第三态）：多目标转移拆成多条线，线 id 反解
-  // 出规则；规则被删 / 目标改掉后选中自动回落模板设置（id 查不到时）
+  // 选中连线 → 对应分支（右栏第三态）：多目标分支拆成多条线，线 id 反解出分支
+  // 与其所属步骤 / 结果；分支被删 / 目标改掉后选中自动回落模板设置
   const selectedEdgeParsed = selectedEdgeId ? parseEdgeId(selectedEdgeId) : null;
-  const selectedTransition = selectedEdgeParsed
-    ? (draft.transitions.find((transition) => transition.id === selectedEdgeParsed.transitionId) ?? null)
-    : null;
+  const selectedBranch = selectedEdgeParsed ? findBranch(draft, selectedEdgeParsed.branchId) : null;
 
   return (
     <div className={styles.editor}>
@@ -1088,6 +1216,16 @@ function TemplateEditorBody({ server, routeName, source, metadata, fixture }: Te
                   }}
                 >
                   <Icon name="bot" size={12} /> STEP
+                </button>
+                <button
+                  type="button"
+                  className={styles.addMenuItem}
+                  onClick={() => {
+                    setAddMenuOpen(false);
+                    addStep("condition");
+                  }}
+                >
+                  <Icon name="workflow" size={12} /> CONDITION
                 </button>
                 {TERMINAL_MENU_ITEMS.map((terminal) => (
                   <button
@@ -1220,14 +1358,16 @@ function TemplateEditorBody({ server, routeName, source, metadata, fixture }: Te
         {/* 右栏三态（Issue #81 + 画布连线面板）：未选中步骤默认展示模板级设置，
             选中步骤切换检查面板，选中连线切换转移规则面板，点画布空白 / 顶栏
             模板名回到模板级设置 */}
-        {selectedTransition ? (
+        {selectedBranch ? (
           <TransitionPanel
-            transition={selectedTransition}
-            fromStep={draft.steps.find((step) => step.id === selectedTransition.from)}
+            branch={selectedBranch.branch}
+            result={selectedBranch.result}
+            fromStep={selectedBranch.step}
             stepIds={draft.steps.map((step) => step.id)}
-            onPatch={(patch) => patchTransition(selectedTransition.id, patch)}
+            onPatch={(patch) => patchBranch(selectedBranch.step.id, selectedBranch.result, selectedBranch.branch.id, patch)}
+            onMoveTable={(nextResult) => moveBranchTable(selectedBranch.step.id, selectedBranch.result, nextResult, selectedBranch.branch.id)}
             onRemove={() => {
-              removeTransition(selectedTransition.id);
+              removeBranch(selectedBranch.step.id, selectedBranch.result, selectedBranch.branch.id);
               setSelectedEdgeId(null);
             }}
           />
@@ -1252,7 +1392,7 @@ function TemplateEditorBody({ server, routeName, source, metadata, fixture }: Te
           由保存接口最终拒收。 */}
       <footer className={styles.statusbar}>
         <span className={styles.counts}>
-          {draft.steps.length} STEPS · {draft.transitions.length} TRANSITIONS
+          {draft.steps.length} STEPS · {countAllBranches(draft)} BRANCHES
         </span>
         {unavailable ? (
           <span className={styles.statusWarn}>⚠ 校验服务暂不可用（可直接保存，由服务端最终校验）</span>
@@ -1270,14 +1410,14 @@ function TemplateEditorBody({ server, routeName, source, metadata, fixture }: Te
       <ConfirmModal
         open={terminalConfirm !== null}
         onClose={() => setTerminalConfirm(null)}
-        title={`Delete ${terminalConfirm?.id === END_NODE_ID ? "END" : "FAILED"} node`}
+        title="Delete END node"
         confirmLabel="Delete node"
         onConfirm={() => {
           if (terminalConfirm) deleteTerminalNode(terminalConfirm.id);
         }}
       >
-        {terminalConfirm?.ruleCount} transition rule{terminalConfirm?.ruleCount === 1 ? "" : "s"} pointing at this
-        terminal will be kept and still run — the canvas just stops showing the node and its lines.
+        {terminalConfirm?.ruleCount} branch{terminalConfirm?.ruleCount === 1 ? "" : "es"} pointing at this terminal
+        will be kept and still run — the canvas just stops showing the node and its lines.
       </ConfirmModal>
 
     </div>

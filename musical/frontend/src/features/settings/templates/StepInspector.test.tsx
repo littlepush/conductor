@@ -1,7 +1,7 @@
 import { render, screen } from "@testing-library/react";
 import { describe, expect, it } from "vitest";
 
-import type { StepDraft, TemplateDraft, TransitionDraft } from "./model";
+import type { StepDraft, TemplateDraft } from "./model";
 import { StepInspector, type InspectorTab } from "./StepInspector";
 
 function stepDraft(id: string): StepDraft {
@@ -15,30 +15,17 @@ function stepDraft(id: string): StepDraft {
     timeoutSeconds: null,
     config: "x",
     extraInputs: [],
+    routing: [],
     outputs: [],
     extra: {},
   };
 }
 
-function transitionDraft(id: string): TransitionDraft {
-  return {
-    id,
-    from: "a",
-    // 两条规则的摘要文本刻意不同，避免测试断言撞到重复匹配
-    when: id === "t1"
-      ? { kind: "conditions", conditions: [{ field: "status", op: "match", value: "completed", values: [] }] }
-      : { kind: "always" },
-    to: { kind: "steps", ids: ["b"] },
-    extra: {},
-  };
-}
-
-function draftWith(transitions: TransitionDraft[]): TemplateDraft {
+function draftWith(): TemplateDraft {
   return {
     name: "demo",
     entry: "a",
     steps: [stepDraft("a"), stepDraft("b")],
-    transitions,
     deliverables: [],
     finalResponse: { kind: "last_step" },
     timeoutSeconds: null,
@@ -56,7 +43,7 @@ describe("StepInspector 页签（Routes 页签已删除，Issue #110）", () => 
   it("tab=routes 的旧状态回退到 Basic，不渲染 Routes 页签与规则清单", () => {
     render(
       <StepInspector
-        draft={draftWith([transitionDraft("t1")])}
+        draft={draftWith()}
         step={stepDraft("a")}
         tab={"routes" as InspectorTab}
         onTabChange={() => undefined}
@@ -76,7 +63,7 @@ describe("StepInspector 页签（Routes 页签已删除，Issue #110）", () => 
   it("页签条只渲染 agent 步骤的 Basic / I/O / Advanced 三项", () => {
     render(
       <StepInspector
-        draft={draftWith([])}
+        draft={draftWith()}
         step={stepDraft("a")}
         tab="basic"
         onTabChange={() => undefined}

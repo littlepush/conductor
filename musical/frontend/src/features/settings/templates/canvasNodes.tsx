@@ -16,8 +16,8 @@ import {
   type Vec,
 } from "./edgeGeometry";
 
-import type { StepDraft, TemplateDraft, ToSpec, TransitionDraft } from "./model";
-import { END_NODE_ID, FAILED_NODE_ID, transitionEdgeLabel } from "./model";
+import type { BranchDraft, StepDraft, TemplateDraft } from "./model";
+import { branchEdgeLabel, END_NODE_ID, routingTables } from "./model";
 import { StepNode } from "./StepNode";
 import styles from "./canvasNodes.module.css";
 
@@ -41,7 +41,6 @@ export interface StepNodeData extends Record<string, unknown> {
 }
 
 const STEP_DEFAULT_POSITION = { x: 56, y: 56 };
-const FAILED_DEFAULT_POSITION = { x: 56, y: 172 };
 
 
 /** 边框连接点（节点边上中间区域的小圆点）：hover 节点时显示；按下抓取
@@ -231,34 +230,37 @@ function buildConnectionPoints(
   interaction?: ConnectionPointInteraction,
 ): Array<{ side: "left" | "right" | "top" | "bottom"; edgeId: string; which: "source" | "target"; handleId: string }> {
   const points: Array<{ side: "left" | "right" | "top" | "bottom"; edgeId: string; which: "source" | "target"; handleId: string }> = [];
-  const pairs: Array<{ transition: TransitionDraft; target: string }> = [];
-  const targetsOf = (to: ToSpec): string[] => {
-    if (to.kind === "end") return [END_NODE_ID];
-    if (to.kind === "failed") return [FAILED_NODE_ID];
-    return to.ids;
+  const pairs: Array<{ branch: BranchDraft; from: string; result: string; target: string }> = [];
+  const targetsOf = (branch: BranchDraft): string[] => {
+    if (branch.to.kind === "end") return [END_NODE_ID];
+    return branch.to.ids;
   };
-  for (const transition of draft.transitions) {
-    for (const target of targetsOf(transition.to)) pairs.push({ transition, target });
+  for (const step of draft.steps) {
+    for (const table of routingTables(step)) {
+      for (const branch of table.branches) {
+        for (const target of targetsOf(branch)) pairs.push({ branch, from: step.id, result: table.result, target });
+      }
+    }
   }
   const pairCount = new Map<string, number>();
   const pairIndex = new Map<string, number>();
   const pairKey = (source: string, target: string) => `${source}->${target}`;
-  for (const pair of pairs) pairCount.set(pairKey(pair.transition.from, pair.target), (pairCount.get(pairKey(pair.transition.from, pair.target)) ?? 0) + 1);
+  for (const pair of pairs) pairCount.set(pairKey(pair.from, pair.target), (pairCount.get(pairKey(pair.from, pair.target)) ?? 0) + 1);
   for (const pair of pairs) {
-    if (!Object.prototype.hasOwnProperty.call(canvas.nodes, pair.transition.from)) continue;
+    if (!Object.prototype.hasOwnProperty.call(canvas.nodes, pair.from)) continue;
     if (!Object.prototype.hasOwnProperty.call(canvas.nodes, pair.target)) continue;
-    const index = pairIndex.get(pairKey(pair.transition.from, pair.target)) ?? 0;
-    pairIndex.set(pairKey(pair.transition.from, pair.target), index + 1);
-    const specKey = edgeKey(pair.transition.from, pair.target, index);
+    const index = pairIndex.get(pairKey(pair.from, pair.target)) ?? 0;
+    pairIndex.set(pairKey(pair.from, pair.target), index + 1);
+    const specKey = edgeKey(pair.from, pair.target, index);
     const spec = canvas.edges[specKey];
     if (!spec) continue;
-    if (pair.transition.from === nodeId) {
+    if (pair.from === nodeId) {
       const side = sideOf(spec.sourceHandle);
-      points.push({ side, edgeId: edgeId(pair.transition, pair.target), which: "source", handleId: spec.sourceHandle });
+      points.push({ side, edgeId: edgeId(pair.branch, pair.target), which: "source", handleId: spec.sourceHandle });
     }
     if (pair.target === nodeId) {
       const side = sideOf(spec.targetHandle);
-      points.push({ side, edgeId: edgeId(pair.transition, pair.target), which: "target", handleId: spec.targetHandle });
+      points.push({ side, edgeId: edgeId(pair.branch, pair.target), which: "target", handleId: spec.targetHandle });
     }
   }
   void interaction;
@@ -511,7 +513,6 @@ export const CANVAS_EDGE_TYPES = {
  *  高度保持紧凑；胶囊在等宽盒内居中收缩（CSS .terminal）。 */
 export const TERMINAL_SIZES: Record<string, { width: number; height: number }> = {
   [END_NODE_ID]: { width: STEP_NODE_WIDTH, height: 36 },
-  [FAILED_NODE_ID]: { width: STEP_NODE_WIDTH, height: 36 },
 };
 
 /** 画布配色（SVG 属性不吃 CSS 变量，取计算后的皮肤值，皮肤切换重建）。 */
@@ -649,25 +650,6 @@ export function buildCanvasNodes(
       ),
     );
   }
-  if (FAILED_NODE_ID in canvas.nodes) {
-    nodes.push(
-      sameTerminalNode(
-        {
-          id: FAILED_NODE_ID,
-          type: "terminal",
-          position: canvas.nodes[FAILED_NODE_ID] ?? FAILED_DEFAULT_POSITION,
-          width: TERMINAL_SIZES[FAILED_NODE_ID].width,
-          height: TERMINAL_SIZES[FAILED_NODE_ID].height,
-          measured: { width: TERMINAL_SIZES[FAILED_NODE_ID].width, height: TERMINAL_SIZES[FAILED_NODE_ID].height },
-          selected: selectedTerminal === FAILED_NODE_ID,
-  data: { kind: "failed", endpointDragActive: interaction?.endpointDragAnchorNodeId === FAILED_NODE_ID, connectionPoints: buildConnectionPoints(draft, canvas, FAILED_NODE_ID), onConnectionPointGrab: interaction?.onConnectionPointGrab },
-          deletable: true,
-          selectable: true,
-        },
-        prevById.get(FAILED_NODE_ID),
-      ),
-    );
-  }
   return nodes;
 }
 
@@ -720,31 +702,34 @@ export function buildCanvasEdges(
       prevData.waypoints === nextData.waypoints;
     return same ? prev : next;
   };
-  const targetsOf = (to: ToSpec): string[] => {
-    if (to.kind === "end") return [END_NODE_ID];
-    if (to.kind === "failed") return [FAILED_NODE_ID];
-    return to.ids;
+  const targetsOf = (branch: BranchDraft): string[] => {
+    if (branch.to.kind === "end") return [END_NODE_ID];
+    return branch.to.ids;
   };
-  const pairs: Array<{ transition: TransitionDraft; target: string }> = [];
-  for (const transition of draft.transitions) {
-    for (const target of targetsOf(transition.to)) pairs.push({ transition, target });
+  const pairs: Array<{ branch: BranchDraft; from: string; result: string; target: string }> = [];
+  for (const step of draft.steps) {
+    for (const table of routingTables(step)) {
+      for (const branch of table.branches) {
+        for (const target of targetsOf(branch)) pairs.push({ branch, from: step.id, result: table.result, target });
+      }
+    }
   }
   const pairIndex = new Map<string, number>();
   const pairKey = (source: string, target: string) => `${source}->${target}`;
   for (const pair of pairs) {
-    const { transition, target } = pair;
-    // 节点不在画布上（终态节点被显式删除、转移规则保留）：连线不渲染
-    if (!Object.prototype.hasOwnProperty.call(canvas.nodes, transition.from)) continue;
+    const { branch, from, result, target } = pair;
+    // 节点不在画布上（终态节点被显式删除、分支保留）：连线不渲染
+    if (!Object.prototype.hasOwnProperty.call(canvas.nodes, from)) continue;
     if (!Object.prototype.hasOwnProperty.call(canvas.nodes, target)) continue;
-    const key = pairKey(transition.from, target);
+    const key = pairKey(from, target);
     const index = pairIndex.get(key) ?? 0;
     pairIndex.set(key, index + 1);
-    const specKey = edgeKey(transition.from, target, index);
-    const id = edgeId(transition, target);
-    const spec: CanvasEdgeSpec = canvas.edges[specKey] ?? deriveEdgeSpec(canvas.nodes, transition.from, target);
+    const specKey = edgeKey(from, target, index);
+    const id = edgeId(branch, target);
+    const spec: CanvasEdgeSpec = canvas.edges[specKey] ?? deriveEdgeSpec(canvas.nodes, from, target);
     const next: Edge = {
       id,
-      source: transition.from,
+      source: from,
       target,
       type: "template",
       sourceHandle: spec.sourceHandle,
@@ -766,7 +751,7 @@ export function buildCanvasEdges(
         onSegmentDragStart: interaction?.onSegmentDragStart,
         onEndpointDragStart: interaction?.onEndpointDragStart,
       },
-      label: transitionEdgeLabel(transition),
+      label: branchEdgeLabel(result, branch),
       style: { stroke: colors.edge, strokeWidth: 1 },
       labelStyle: { fill: "var(--text-secondary)", fontSize: 9, fontFamily: "var(--font-mono)" },
       labelBgStyle: { fill: "var(--bg-base)", fillOpacity: 0.9 },
@@ -779,31 +764,45 @@ export function buildCanvasEdges(
   return edges;
 }
 
-/** 边 id：转移本地 id + 目标（同一条多目标转移拆出的边各自可删）。 */
-export function edgeId(transition: TransitionDraft, target: string): string {
-  return `${transition.id}::${target}`;
+/** 边 id：分支本地 id + 目标（同一条多目标分支拆出的边各自可删）。 */
+export function edgeId(branch: BranchDraft, target: string): string {
+  return `${branch.id}::${target}`;
 }
 
-/** 从边 id 反解转移 id 与目标（删除单边时用）。 */
-export function parseEdgeId(id: string): { transitionId: string; target: string } | null {
+/** 从边 id 反解分支 id 与目标（删除单边时用）。 */
+export function parseEdgeId(id: string): { branchId: string; target: string } | null {
   const sep = id.indexOf("::");
   if (sep < 0) return null;
-  return { transitionId: id.slice(0, sep), target: id.slice(sep + 2) };
+  return { branchId: id.slice(0, sep), target: id.slice(sep + 2) };
 }
 
-/** 由转移与目标算画布连线键（编辑器写入连线形态记录时用）。 */
-export function specKeyForTransition(draft: TemplateDraft, transitionId: string, target: string): string | null {
-  const transition = draft.transitions.find((item) => item.id === transitionId);
-  if (!transition) return null;
-  const targetsOf = (to: ToSpec): string[] => {
-    if (to.kind === "end") return [END_NODE_ID];
-    if (to.kind === "failed") return [FAILED_NODE_ID];
-    return to.ids;
+/** 由分支与目标算画布连线键（编辑器写入连线形态记录时用）。 */
+export function specKeyForBranch(draft: TemplateDraft, branchId: string, target: string): string | null {
+  let found: { from: string } | null = null;
+  const targetsOf = (branch: BranchDraft): string[] => {
+    if (branch.to.kind === "end") return [END_NODE_ID];
+    return branch.to.ids;
   };
-  let ordinal = 0;
-  for (const item of draft.transitions) {
-    if (item === transition) break;
-    if (targetsOf(item.to).includes(target) && item.from === transition.from) ordinal += 1;
+  outer: for (const step of draft.steps) {
+    for (const table of routingTables(step)) {
+      for (const branch of table.branches) {
+        if (branch.id === branchId) {
+          found = { from: step.id };
+          break outer;
+        }
+      }
+    }
   }
-  return edgeKey(transition.from, target, ordinal);
+  if (!found) return null;
+  let ordinal = 0;
+  for (const step of draft.steps) {
+    for (const table of routingTables(step)) {
+      for (const branch of table.branches) {
+        if (step.id !== found.from) continue;
+        if (branch.id === branchId) return edgeKey(found.from, target, ordinal);
+        if (targetsOf(branch).includes(target)) ordinal += 1;
+      }
+    }
+  }
+  return null;
 }
