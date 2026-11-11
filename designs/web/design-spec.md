@@ -64,6 +64,20 @@ closed / focus（打开中）/ disabled 三态；打开的面板里有 default /
 
 default（placeholder）/ filled / focus（光标）/ error（错误文案 + `err` 描边，例如路径不存在、bad_request）/ disabled。
 
+### S3 页面骨架与标题行
+
+S3 系列全部页面（Appearance / Servers / Templates / Providers / Storage / Statistics / Extensions / About）共用同一套页面骨架（2026-11-11 统一，GitLab Issue #124）：
+
+- **页面骨架**：内容区上内边距 22（左右 28）；第一行是页面标题行；标题行之下直接进入首块内容，中间不设副标题、机制说明、模块间导航提示等任何注释文字。
+- **页面标题行**：`[标题 + 计数]`（左）+ 弹性空隙 + `[页面主操作按钮]`（右，可无），单行水平排列，整行垂直居中，行高 28。
+- **标题**：body 15、700、字距 2、全大写、`text-primary`（2026-11-11 改稿：原 mono 按下方字体混排原则换为 body；设计稿内以 Inter Tight 呈现，实现取 `font-body`）。
+- **计数**：紧跟标题右侧 6，同字号、400、`accent`；页面有主列表数据时才显示。
+- **主操作按钮**：primary 变体（accent 实心底 + 深色文字 + 深色描边图标），高 26、水平内边距 14、字号 10.5。页面级新增类、刷新类动作进标题行（Servers `ADD SERVER`、Templates `NEW TEMPLATE`、Providers `REFRESH`）；危险动作与表单提交不进标题行；无页面级动作的页面不放假按钮。
+- **列头行**（模板列表的 NAME/ENTRY 等列标题）独立成行，放标题行之下，不与标题同行。
+- **区块级区头**（ALL ACTIVE TURNS、MCP SERVERS、SKILLS、BROWSER、DAILY TURNS 等）沿用小号区头模式，不适用标题行结构规范，但字体遵守下方混排原则。
+- **字体混排（2026-11-11 原则推广到 S3 全页面，源自 Issue #83）**：mono 只留给代码与数据值——服务器名、URL、版本号、延迟、计数数值、时间戳、模板名、provider 名、百分比等；表格列头与数据列同宽对齐，保持 mono；按钮文字是控件的一部分，保持 mono；状态徽章保持 mono。叙述性文字一律 body 字体：页面标题、页面标题行计数、区块级区头及区头计数。
+- 设计稿字体说明：Penpot 内 body 字体以 Inter Tight 呈现（Penpot 字体库可用的同族展示变体），实现取 `--font-body`（Inter），视觉一致。
+
 ### 设置类表单行
 
 设置类面板（S3.3 步骤检查面板、模板设置抽屉、转移规则面板等）的字段行统一用堆叠布局：标签在上、控件在下。
@@ -85,12 +99,17 @@ default（placeholder）/ filled / focus（光标）/ error（错误文案 + `er
 | --- | --- |
 | 字段标签（设置类表单，如 Name） | body 11、`text-dim`、字距 0（2026-11-09 改稿，Issue #83） |
 | 字段标签（控制台右栏大写标签，如 PROVIDER） | mono 9.5、`text-dim`、字距 1 |
+| S3 页面标题行标题（如 SERVERS） | body 15、700、字距 2、`text-primary`（2026-11-11 改稿，Issue #124） |
+| S3 页面标题行计数 | body 15、400、`accent`（2026-11-11 改稿，Issue #124） |
+| S3 区块级区头（如 MCP SERVERS、DAILY TURNS） | body 11、700、`text-secondary`（区头计数 body 400、`accent`；2026-11-11 改稿，Issue #124） |
 | 区块标题（设置类表单，如 Step） | body 11、600、`text-secondary`、字距 0.2（2026-11-09 改稿，Issue #83） |
 | 区块标题（控制台右栏，如 JOBS / ARTIFACTS） | mono 10、700、`text-secondary`、字距 2 |
 | 正文 | Inter 13、`text-primary`、行高 1.6 |
 | 辅助、来源注（控制台） | mono 9、`text-dim` |
 | 辅助说明（设置类表单长句） | body 11、`text-dim`、行高 1.5（2026-11-09 改稿，Issue #83） |
 | 数据值（如 sess-8F3K2A） | mono 11、`text-primary` |
+
+S3 页面标题行下不出现机制说明、导航提示类注释文字（2026-11-11，Issue #124）：原 Providers / Storage / Statistics 标题下的机制注释、Providers 表格上方的 baton/generated/scope/cache/TTL 元信息行已全部移除。
 
 右侧面板页签（TURN / FILES）本身就是区块标题：TURN 页签下内容区**不再重复**区块标题，状态芯片直接置顶（页签行保留文字页签，去掉内容区重复的 TURN 大写标题）。
 

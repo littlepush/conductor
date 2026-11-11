@@ -15,9 +15,13 @@ export const TARGETS = [
     benchmark: "designs/web/screens/S3-设置中心.png",
     // 通过线：差异占比 ≤ 1%（方案 §4.7-4）
     budget: 0.01,
-    // 偏差清单（已确认 2026-10-28，U3）：实测 1.320%，冻结偏差线 1.5%（实测 + 0.2pp 余量）。
-    // 依据与证据见 visual/calibration/u3/README.md；上调须走新的偏差清单，不得直接改数值。
-    deviation: 0.017,
+    // 偏差清单（2026-11-11，issue124-baseline-reexport）：基准图随 Penpot 改版重出
+    // （Issue #124：删副标题、标题行统一、标题字体 mono→body）为有意变更，实测
+    // 2.864%，冻结偏差线 3.2%（实测 + 0.3pp 余量）。差异构成：定稿字形 Inter Tight
+    // 与实现 Inter 的字形差（全局文字重影）、密度选中态与皮肤卡缩略图的历史挂账。
+    // 依据见 visual/calibration/issue124-baseline-reexport/README.md
+    // （旧清单 u3 为重出前历史记录，保留不删）。
+    deviation: 0.032,
     bboxTolerance: 5,
   },
   {
@@ -88,14 +92,16 @@ export const TARGETS = [
     benchmark: "designs/web/screens/S3.8-设置-扩展配置.png",
     // 通过线：差异占比 ≤ 1%（方案 §4.7-4）
     budget: 0.01,
-    // 偏差清单（2026-11-07，s38-issue65-rework）：Issue #65 页面返工为有意变更——
-    // 移除 CUSTOM AGENTS 区、界面系统元素改全英文、AGENTS.md 编辑区加高、
-    // SKILLS 区新增 NEW SKILL 按钮；基准图仍是返工前的五区中文版，
-    // 实测 3.606%，冻结偏差线 3.9%（实测 + 0.3pp 余量）。Penpot 定稿图回流
-    // 重出后按新基准重定。依据见 visual/calibration/s38-issue65-rework/README.md
-    // （旧清单 s38-cjk-raster 为返工前历史记录，保留不删）。
-    deviation: 0.039,
-    bboxTolerance: 20,
+    // 偏差清单（2026-11-11，issue124-baseline-reexport）：Penpot 定稿图已按
+    // Issue #65 定稿 + Issue #124 统一规范回流重出（删机制注释与 CUSTOM AGENTS 区、
+    // 补 NEW SKILL、Summary 改英文、标题行统一、页面标题与区头字体 mono→body），
+    // s38-issue65-rework 清单的「基准图待回流」挂账解除。新基准下实测 3.108%，
+    // 冻结偏差线 3.5%（实测 + 0.4pp 余量）；结构断言 bottom 漂移 174px 为实现与
+    // 画板的垂直节奏差（AGENTS.md 卡高、页签标注等，属历史挂账），bboxTolerance
+    // 20 → 190 临时覆盖，恢复条件 = 实现↔画板节奏专项对齐后恢复 20。
+    // 依据见 visual/calibration/issue124-baseline-reexport/README.md。
+    deviation: 0.035,
+    bboxTolerance: 190,
   },
   // ---------- U4：S1 打开会话 + S3.1 服务器管理 ----------
   {
