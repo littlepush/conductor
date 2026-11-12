@@ -166,10 +166,12 @@ async def test_activation_states_and_ordering_across_rework(store) -> None:
     turn_id = new_turn_id()
     await make_turn(store, turn_id)
     runner = FakeRunner(store)
-    # a completes twice; b round 1 replies 再来 (back to a), round 2 replies 完成 (otherwise ends)
+    # a completes twice; b round 1 submits 再来 (back to a), round 2 submits 完成 (otherwise ends)
     runner.script("step", "a", (["A1"], "completed"), (["A2"], "completed"))
-    runner.script("step", "b", (["再来"], "completed"), (["完成", ""], "completed"))
+    runner.script("step", "b", (["再来"], "completed"), (["完成"], "completed"))
+    runner.script("formatter", "b__formatter", {"submit": "再来"}, {"submit": "完成"})
     engine = Engine(store=store, bus=Bus(), runner=runner, manager=None)
+    runner.bind(engine)  # the formatter submit simulation needs the engine's receiving endpoint
     await engine.run_turn(
         turn_id=turn_id,
         session_id="cs_act",
@@ -181,8 +183,14 @@ async def test_activation_states_and_ordering_across_rework(store) -> None:
                 "b": {
                     "provider": "fake",
                     "config": "做 B",
+                    "outputs": [
+                        {"name": "verdict", "format": {"type": "enum", "values": ["再来", "完成"]}}
+                    ],
                     "routing": [
-                        {"when": "再来", "to": "a"},
+                        {
+                            "when": [{"output": "verdict", "op": "match", "value": "再来"}],
+                            "to": "a",
+                        },
                         {"when": "otherwise", "to": "end"},
                     ],
                 },

@@ -1,26 +1,43 @@
-"""Orchestration template data model and static validation (protocol v3, Issue #134).
+"""Orchestration template data model and static validation (protocol v4, Issue #151).
 
-The v3 model is Result-centric: routing tables live on the results a step
-produces — `step.routing` is the table of the built-in `response` result (the
-job's final response text; a human step's submitted text), and each structured
-`outputs` entry may carry its own `routing`. A table is an ordered branch
-list; one branch = one wire on the canvas:
+The v4 model is step-owned routing with self-describing conditions:
 
-    {"when": <true | "otherwise" | 字面量 | {"in"/"match"/"contains"/"contains_any": …}>,
-     "to": <step-id | [step-id, …] | "end">, "continue": bool?}
+- Step = action + post process. The action binds an executor (baton agent
+  task / human_executor waiting for the user's submit / the in-memory
+  expression executor behind loop_count_detector); every executor writes its
+  execution output as the built-in artifact `<step_id>.step_response` (a
+  plain string entry, engine-inserted, undeletable).
+- post process = the formatter rules over step_response: declared entries
+  (`outputs`) are typed extractions (enum / list / number / boolean / string /
+  object). The formatter kinds are an engine concern (semantic via the
+  configured llm endpoint with agent-job fallback, human_enum_choice bound to
+  human steps, hidden code-level conversions bound to expression steps) and
+  carry no template-level field.
+- `step.routing` is the step's single ordered rule table. One rule =
+  `{"when": <true | "otherwise" | [routingCondition, …]>, "to": …,
+  "continue": bool?}` where a routingCondition is an atomic predicate
+  `{"output": "<entry name>", "op": …, "value"/"values": …}` and a rule's
+  list is a conjunction (AND). OR lives in the table: several rules with the
+  continue union, the ordering priority, value-level in / contains_any, and
+  the otherwise default. `when: true` must be the table's only rule.
+- The artifacts pool = every step's built-in entry plus all declared entries;
+  the three consumers (routingCondition / extra_inputs / final_response)
+  reference pool keys. deliverables is gone.
 
-Gone from the protocol (the three-case exception model, #134 §4.3): the flat
-top-level `transitions` array, `status` conditions, `to: "failed"`, rule-level
-`max_loops` / `message`. Job-level failures never enter routing — the turn
-closes failed mechanically and the follow-up input is governed by the
-template's `on_abnormal_exit`. Loop guards are explicit `type:"loop_count_detector"`
-steps (first version: the loop check) whose output is an ordinary Result.
+Gone from v3 (protocol v4, Issue #151): per-entry `routing`, the `origin`
+format, the per-entry `via` channel field, text conditions on the response
+(the raw layer is data, never a routing signal), the mixed
+`[conditions…, true]` spelling (true is exclusive; the catch-all is
+otherwise), the `<step_id>.response` auto-artifact key (renamed to
+`<step_id>.step_response`), deliverables, and the detector's string-literal
+conditions (its built-in boolean entry `loop` takes standard atoms).
 
 This module is responsible for:
 - template structure validation (validate_template): raises TemplateInvalid
   with all rule violations (for the API to turn into 400 template_invalid);
-- the per-Result coverage warnings (compute_warnings);
-- the one-shot migration of v2 bodies (migrate_template_body);
+- the per-output coverage warnings (compute_warnings);
+- the one-shot migration of legacy bodies (migrate_template_body: v2
+  transitions → v3 tables → v4 single tables);
 - graph checks for read/write keys and final_response.
 
 Usage examples:
@@ -50,12 +67,12 @@ from podium.conductor.resume import (
 STEP_ID_PATTERN = re.compile(r"^[a-z][a-z0-9_]{0,31}$")
 # Reserved step names: main / _main are reserved conversation slot names; failed is the
 # removed v2 failed-termination target (kept reserved so an old habit can not smuggle it
-# back as a step id); end is the v3 success-terminal target
+# back as a step id); end is the success-terminal target
 RESERVED_STEP_IDS = frozenset({"main", "_main", "failed", "end"})
 # The __formatter suffix is reserved for the slot naming of formatter executions (<step_id>__formatter)
 FORMATTER_SLOT_SUFFIX = "__formatter"
 MAX_STEPS = 16
-MAX_BRANCHES = 64
+MAX_RULES = 64
 LOOP_LIMIT_RANGE = (1, 10)
 FORMAT_RETRIES_RANGE = (0, 2)
 
@@ -68,29 +85,29 @@ UPDATE_MODES = ("overwrite", "append")
 CONSUME_ALWAYS = "always"
 CONSUME_ONCE = "once"
 CONSUME_MODES = (CONSUME_ALWAYS, CONSUME_ONCE)
-# The reserved suffix of the auto response artifact: every completed step's final message is
-# auto-written as <step_id>.response (always readable) — output entries may not take this name
-AUTO_RESPONSE_SUFFIX = ".response"
+# The built-in execution-output entry every step carries: the executor's output text,
+# engine-inserted on completion, a plain string artifact at `<step_id>.step_response`.
+# Declared entries may not take this name (nor collide with any step's built-in key).
+BUILTIN_RESPONSE_NAME = "step_response"
+BUILTIN_RESPONSE_KEY_SUFFIX = f".{BUILTIN_RESPONSE_NAME}"
+# The loop-count detector's built-in boolean entry (hidden string→bool formatter over
+# the detector's step_response): routing references it by the bare name "loop"
+DETECTOR_LOOP_ENTRY = "loop"
+DETECTOR_LOOP_KEY = f".{DETECTOR_LOOP_ENTRY}"
 FORMAT_TYPES = ("number", "boolean", "enum", "string", "list", "object")
 # list items only allow the four scalar types (no list inside a list)
 FORMAT_SCALAR_TYPES = ("number", "boolean", "enum", "string")
-# The two processing channels of a structured output entry (origin entries carry no channel):
-# formatter_job = an ordinary baton job (the agent submits the result by HTTP itself);
-# llm_endpoint = podium calls the configured OpenAI-compatible endpoint directly (tool_call strong constraint)
-OUTPUT_VIA_VALUES = ("formatter_job", "llm_endpoint")
-# The success terminal target of a branch (the only terminal target in v3)
+# The success terminal target of a rule (the only terminal target in v4)
 END_LITERAL = "end"
-# The reserved marker of the default branch (at most one per table, must be its last branch)
+# The reserved marker of the default rule (at most one per table, must be its last rule)
 DEFAULT_BRANCH_WHEN = "otherwise"
-# The loop-count detector step type: counts the watched step's iterations and
-# materializes a fixed boolean Result ("true" / "false", the step id names it) —
-# no outputs declaration, the output shape is the mechanism's own (Issue #137)
+# The loop-count detector step type: an in-memory expression executor instance —
+# counts the watched step's iterations and writes its built-in boolean entry `loop`
 LOOP_COUNT_DETECTOR_TYPE = "loop_count_detector"
-# The implicit binary Result values of a detector
-DETECTOR_TRUE = "true"
-DETECTOR_FALSE = "false"
-# The condition operator system: match is the explicit spelling of a bare value
+# The condition operators: match is the equality spelling, in / contains_any take value lists
 CONDITION_OPERATORS = ("match", "in", "contains", "contains_any")
+# The atom keys of a routingCondition (a single value op or a value-list op)
+ATOM_KEYS = frozenset({"output", "op", "value", "values"})
 # The length cap of the operand list of in / contains_any
 MAX_OPERAND_ITEMS = 32
 # The value range of max_parallel (the in-flight job cap per turn, default 3)
@@ -120,65 +137,76 @@ def _is_blank(value: Any) -> bool:
     return not isinstance(value, str) or value.strip() == ""
 
 
-# ---- routing tables: extraction and shape helpers (shared by validation / engine / resume) ----
+# ---- the step's routing table: extraction and shape helpers (shared by validation / engine / resume) ----
 
 
-def step_routing_tables(step_id: str, step: dict[str, Any]) -> list[dict[str, Any]]:
-    """The ordered routing tables of a step: the response table first (step.routing), then the structured outputs entries that declare routing, in declaration order.
+def _entry_signal(entry: dict[str, Any]) -> dict[str, Any] | None:
+    """The routing signal descriptor of a declared entry: {"domain": "enum"/"scalar"/"list", …} or None when the entry cannot be a signal (object entries and malformed declarations)."""
+    fmt = entry.get("format")
+    if not isinstance(fmt, dict) or fmt.get("type") not in FORMAT_TYPES:
+        return None
+    ftype = fmt.get("type")
+    if ftype == "object":
+        return None  # object entries carry structured values, never a routing signal
+    if ftype == "enum":
+        values = fmt.get("values")
+        return {
+            "domain": "enum",
+            "enum_values": [str(v) for v in values] if isinstance(values, list) else None,
+        }
+    if ftype == "list":
+        return {"domain": "list", "enum_values": None}
+    return {"domain": "scalar", "scalar_type": ftype, "enum_values": None}
 
-    Each table: {"result": <name>, "domain": "response"/"enum"/"scalar"/"list",
-    "enum_values": list[str] | None, "branches": [...], "where": <error prefix>}.
-    Malformed declarations are skipped here (validation reports them); this
-    reader only serves evaluation / graph checks on already-validated bodies.
+
+def step_signal_map(step: dict[str, Any]) -> dict[str, dict[str, Any]]:
+    """The routing-condition vocabulary of one step: bare name → signal descriptor.
+
+    = the step's declared non-object entries, plus the detector's built-in
+    boolean entry `loop` (a detector declares no outputs of its own). The
+    built-in step_response is deliberately absent — the raw layer is data,
+    never a routing signal (protocol v4).
     """
-    tables: list[dict[str, Any]] = []
-    routing = step.get("routing")
-    if isinstance(routing, list) and routing:
-        is_detector = step.get("type") == LOOP_COUNT_DETECTOR_TYPE
-        tables.append(
-            {
-                # A detector's step.routing is the table of its implicit binary
-                # Result (named after the step id, values "true"/"false") — not
-                # the response table (a detector has no response text)
-                "result": step_id if is_detector else "response",
-                "domain": "enum" if is_detector else "response",
-                "enum_values": [DETECTOR_TRUE, DETECTOR_FALSE] if is_detector else None,
-                "branches": routing,
-                "where": f"步骤 {step_id} routing（{'detector 二值结果表' if is_detector else 'response 表'}）",
-            }
-        )
+    signals: dict[str, dict[str, Any]] = {}
+    if step.get("type") == LOOP_COUNT_DETECTOR_TYPE:
+        signals[DETECTOR_LOOP_ENTRY] = {
+            "domain": "scalar",
+            "scalar_type": "boolean",
+            "enum_values": None,
+        }
+        return signals
     for entry in step.get("outputs") or []:
         if not isinstance(entry, dict):
             continue
-        entry_routing = entry.get("routing")
-        if not isinstance(entry_routing, list) or not entry_routing:
-            continue
-        fmt = entry.get("format")
-        if not isinstance(fmt, dict) or fmt.get("type") not in FORMAT_TYPES:
-            continue  # origin entries and malformed formats carry no table (validation reports)
-        ftype = fmt.get("type")
-        if ftype == "object":
-            continue  # object entries carry no table (validation reports; route on a dedicated entry instead)
-        if ftype == "enum":
-            domain, enum_values = "enum", _entry_enum_values(entry)
-        elif ftype == "list":
-            domain, enum_values = "list", None
-        else:
-            domain, enum_values = "scalar", None
-        tables.append(
-            {
-                "result": str(entry.get("name")),
-                "domain": domain,
-                "enum_values": enum_values,
-                "branches": entry_routing,
-                "where": f"步骤 {step_id} outputs[{entry.get('name')!r}] routing",
-            }
-        )
-    return tables
+        name = entry.get("name")
+        signal = _entry_signal(entry)
+        if signal is not None and isinstance(name, str) and name != "":
+            signals[name] = signal
+    return signals
+
+
+def step_routing_table(step_id: str, step: dict[str, Any]) -> dict[str, Any] | None:
+    """The step's single routing table: {"rules": [...], "where": <error prefix>} or None when the step declares none.
+
+    A table-less step is a terminal step (completing it is a successful
+    ending). Malformed declarations are skipped here (validation reports
+    them); this reader only serves evaluation / graph checks on
+    already-validated bodies.
+    """
+    routing = step.get("routing")
+    if isinstance(routing, list) and routing:
+        return {"rules": routing, "where": f"步骤 {step_id} routing"}
+    return None
+
+
+def step_routing_tables(step_id: str, step: dict[str, Any]) -> list[dict[str, Any]]:
+    """Backward-compatible plural reader: the step's table as a 0/1-element list (graph helpers iterate it)."""
+    table = step_routing_table(step_id, step)
+    return [table] if table else []
 
 
 def branch_step_targets(branch: dict[str, Any]) -> list[str]:
-    """The step target list of a branch ("end" and unknown shapes produce no edge; a single-value string is normalized to a one-element list)."""
+    """The step target list of a rule ("end" and unknown shapes produce no edge; a single-value string is normalized to a one-element list)."""
     to = branch.get("to")
     if isinstance(to, list):
         return [t for t in to if isinstance(t, str)]
@@ -188,14 +216,14 @@ def branch_step_targets(branch: dict[str, Any]) -> list[str]:
 
 
 def is_fanout_branch(branch: dict[str, Any]) -> bool:
-    """The fan-out branch judgment: to is an array (single-element counts), or continue is declared (a multi-hit union is possible)."""
+    """The fan-out rule judgment: to is an array (single-element counts), or continue is declared (a multi-hit union is possible)."""
     return isinstance(branch.get("to"), list) or bool(branch.get("continue"))
 
 
 def _validate_format_schema(format_spec: Any, errors: list[str], where: str) -> None:
     """The format declaration validation: the six types and their constraint fields."""
     if not isinstance(format_spec, dict):
-        errors.append(f"{where}: format 必须是对象，实际是 {_type_name(format_spec)}")
+        errors.append(f"{where}: format 必须是结构声明对象，实际是 {_type_name(format_spec)}")
         return
     ftype = format_spec.get("type")
     if ftype not in FORMAT_TYPES:
@@ -257,43 +285,37 @@ def _validate_format_schema(format_spec: Any, errors: list[str], where: str) -> 
 
 
 def _validate_output_entry(entry: Any, errors: list[str], where: str) -> str | None:
-    """The output entry validation (name / format / via / update_mode / consume; the routing table is validated separately). Returns the entry name; None when the declaration is invalid."""
+    """The output entry validation (name / format / update_mode / consume). Returns the entry name; None when the declaration is invalid."""
     if not isinstance(entry, dict):
         errors.append(f"{where}: outputs 的每一项必须是对象")
         return None
     name = entry.get("name")
     if not isinstance(name, str) or name == "":
         errors.append(f"{where}: outputs.name 必须是非空字符串")
-    elif name.endswith(AUTO_RESPONSE_SUFFIX):
+    elif name == BUILTIN_RESPONSE_NAME or name.endswith(BUILTIN_RESPONSE_KEY_SUFFIX):
         errors.append(
-            f"{where}: outputs.name 不允许以 {AUTO_RESPONSE_SUFFIX} 结尾"
-            f"（保留给步骤完成时自动写入的回复产物）"
+            f"{where}: outputs.name 不允许是 {BUILTIN_RESPONSE_NAME} 或以 {BUILTIN_RESPONSE_KEY_SUFFIX} 结尾"
+            f"（保留给步骤完成时自动写入的内置条目 <step_id>{BUILTIN_RESPONSE_KEY_SUFFIX}）"
         )
     fmt = entry.get("format")
     if fmt is None:
-        errors.append(f"{where}: outputs.format 必填（origin 或结构声明）")
-    elif fmt == "origin":
-        if entry.get("via") is not None:
-            errors.append(f"{where}: format=origin 的条目不允许声明 via")
-        if entry.get("routing") is not None:
-            errors.append(
-                f"{where}: format=origin 的条目不允许声明 routing（response 的表声明在步骤级 routing）"
-            )
+        errors.append(f"{where}: outputs.format 必填（结构声明对象）")
     elif isinstance(fmt, dict):
         _validate_format_schema(fmt, errors, where)
-        via = entry.get("via")
-        if via is not None and via not in OUTPUT_VIA_VALUES:
+        if entry.get("via") is not None:
             errors.append(
-                f"{where}: outputs.via 只允许 {'/'.join(OUTPUT_VIA_VALUES)}，实际是 {via!r}"
-            )
-        if entry.get("routing") is not None and fmt.get("type") == "object":
-            errors.append(
-                f"{where}: object 条目不支持路由（分支匹配的是整个对象值，语义不明）；"
-                "需要路由的字段请单独声明条目（如清单路由声明一个 list 条目）"
+                f"{where}: outputs.via 已废除（协议 v4）——formatter 通道由引擎自动选择"
+                "（llm endpoint 已配置则直连执行，未配置退化 agent job；模板级 formatter 可选指定退化执行体）"
             )
     else:
         errors.append(
-            f"{where}: outputs.format 只允许 origin / 结构声明对象，实际是 {_type_name(fmt)}"
+            f"{where}: outputs.format 只允许结构声明对象（origin 已废除——原文由内置条目"
+            f" <step_id>{BUILTIN_RESPONSE_KEY_SUFFIX} 承载），实际是 {fmt!r}"
+        )
+    if entry.get("routing") is not None:
+        errors.append(
+            f"{where}: outputs.routing 已废除（协议 v4）——路由表只挂步骤（step.routing），"
+            "分支条件用 routingCondition 的 output 字段按名引用条目"
         )
     update_mode = entry.get("update_mode", "overwrite")
     if update_mode not in UPDATE_MODES:
@@ -316,15 +338,12 @@ def _entry_enum_values(entry: dict[str, Any]) -> list[str] | None:
     return None
 
 
-def _operand_list(value: Any, *, where: str, label: str, errors: list[str]) -> list[str] | None:
-    """The operand list validation of in / contains_any: non-empty, no duplicates, every item a string, ≤32."""
+def _operand_list(value: Any, *, where: str, label: str, errors: list[str]) -> list[Any] | None:
+    """The operand list validation of in / contains_any: non-empty, no duplicates, ≤32."""
     if not isinstance(value, list) or not value:
-        errors.append(f"{where}: {label} 的操作数必须是非空字符串列表")
+        errors.append(f"{where}: {label} 的操作数必须是非空列表")
         return None
-    if any(not isinstance(v, str) for v in value):
-        errors.append(f"{where}: {label} 的操作数每一项都必须是字符串")
-        return None
-    if len(set(value)) != len(value):
+    if len({repr(v) for v in value}) != len(value):
         errors.append(f"{where}: {label} 的操作数不允许重复")
         return None
     if len(value) > MAX_OPERAND_ITEMS:
@@ -333,166 +352,200 @@ def _operand_list(value: Any, *, where: str, label: str, errors: list[str]) -> l
     return value
 
 
-def _validate_branch_when(
-    when: Any,
+def _validate_routing_atom(
+    atom: Any,
     *,
-    domain: str,
-    enum_values: list[str] | None,
+    signals: dict[str, dict[str, Any]],
     errors: list[str],
     where: str,
 ) -> None:
-    """The when validation of one branch, scoped to the table's own result.
-
-    domain: response / enum / scalar / list — the legal condition forms follow
-    the result's value domain (list results only take contains operators;
-    enum literals must be members; the response text is an open string).
-    """
-    if when is True or when == DEFAULT_BRANCH_WHEN:
+    """One routingCondition atom's validation: {"output", "op", "value"/"values"} scoped to the step's signal map."""
+    if not isinstance(atom, dict):
+        errors.append(f"{where}: routingCondition 必须是对象，实际是 {_type_name(atom)}")
         return
-    if isinstance(when, dict):
-        if len(when) != 1:
-            errors.append(f"{where}: when 操作符对象必须恰好一个操作符键，实际是 {sorted(when)}")
-            return
-        operator = next(iter(when))
-        operand = when[operator]
-        if operator not in CONDITION_OPERATORS:
-            errors.append(
-                f"{where}: when 的操作符只允许 {'/'.join(CONDITION_OPERATORS)}，实际是 {operator!r}"
-            )
-            return
-    elif isinstance(when, (str, int, float)) and not isinstance(when, bool):
-        operator, operand = "match", when
-    else:
+    unknown = set(atom) - ATOM_KEYS
+    if unknown:
         errors.append(
-            f'{where}: when 只允许 true / "otherwise" / 字面量 / 操作符对象，实际是 {when!r}'
+            f"{where}: routingCondition 只允许 output / op / value / values 键，多余键：{sorted(unknown)}"
         )
         return
-
+    output = atom.get("output")
+    if not isinstance(output, str) or output == "":
+        errors.append(f"{where}: routingCondition.output 必须是非空字符串")
+        return
+    signal = signals.get(output)
+    if signal is None:
+        errors.append(
+            f"{where}: routingCondition.output 引用了不可作条件的条目 {output!r}"
+            f"（可选项：{'、'.join(sorted(signals)) or '（本步骤没有可作条件的声明条目）'}；"
+            "内置条目与 object 条目不做路由条件）"
+        )
+        return
+    op = atom.get("op")
+    if op not in CONDITION_OPERATORS:
+        errors.append(
+            f"{where}: routingCondition.op 只允许 {'/'.join(CONDITION_OPERATORS)}，实际是 {op!r}"
+        )
+        return
+    domain = signal["domain"]
+    has_values = "values" in atom
+    has_value = "value" in atom
     if domain == "list":
-        if operator in ("match", "in"):
-            errors.append(f"{where}: 清单结果只允许 contains / contains_any")
-        elif operator == "contains":
-            if not isinstance(operand, str):
-                errors.append(f"{where}: contains 的值必须是字符串")
-        else:
-            _operand_list(operand, where=where, label="contains_any", errors=errors)
+        if op in ("match", "in"):
+            errors.append(f"{where}: 清单条目 {output!r} 只允许 contains / contains_any")
+            return
+        if op == "contains":
+            if not has_value or not isinstance(atom.get("value"), str):
+                errors.append(f"{where}: contains 的 value 必须是字符串")
+            return
+        items = atom.get("values") if has_values else None
+        checked = _operand_list(items, where=where, label="contains_any", errors=errors)
+        if checked is not None and any(not isinstance(v, str) for v in checked):
+            errors.append(f"{where}: contains_any 的操作数每一项都必须是字符串")
         return
-    # scalar-ish domains (response / enum / scalar)
-    if operator == "contains_any":
-        errors.append(f"{where}: 标量结果不允许 contains_any（清单结果专用）")
+    # scalar-ish domains (enum / number / boolean / string)
+    if op in ("contains", "contains_any"):
+        errors.append(
+            f"{where}: 标量条目 {output!r} 不允许 contains / contains_any（清单条目专用）"
+        )
         return
-    if operator == "contains":
-        errors.append(f"{where}: 标量结果不允许 contains（清单结果专用）")
-        return
-    if operator == "in":
-        items = _operand_list(operand, where=where, label="in", errors=errors)
-        if items and enum_values is not None:
-            bad = [v for v in items if v not in enum_values]
+    if op == "in":
+        items = atom.get("values") if has_values else None
+        checked = _operand_list(items, where=where, label="in", errors=errors)
+        if checked is None:
+            return
+        if signal["domain"] == "enum":
+            enum_values = signal.get("enum_values") or []
+            bad = [v for v in checked if v not in enum_values]
             if bad:
-                errors.append(f"{where}: in 的取值 {bad} 不在结果枚举 {enum_values} 内")
+                errors.append(
+                    f"{where}: in 的取值 {bad} 不在条目 {output!r} 的枚举 {enum_values} 内"
+                )
+        else:
+            scalar_type = signal.get("scalar_type")
+            if scalar_type == "number" and any(
+                not isinstance(v, (int, float)) or isinstance(v, bool) for v in checked
+            ):
+                errors.append(f"{where}: 条目 {output!r} 是 number，in 的操作数每一项都必须是数字")
+            elif scalar_type == "boolean" and any(not isinstance(v, bool) for v in checked):
+                errors.append(
+                    f"{where}: 条目 {output!r} 是 boolean，in 的操作数每一项都必须是布尔值"
+                )
+            elif scalar_type == "string" and any(not isinstance(v, str) for v in checked):
+                errors.append(
+                    f"{where}: 条目 {output!r} 是 string，in 的操作数每一项都必须是字符串"
+                )
         return
-    # match / bare literal
-    if enum_values is not None:
+    # match
+    operand = atom.get("value") if has_value else None
+    if signal["domain"] == "enum":
+        enum_values = signal.get("enum_values") or []
         if operand not in enum_values:
-            errors.append(f"{where}: 字面量 {operand!r} 不在结果枚举 {enum_values} 内")
-    elif not isinstance(operand, (str, int, float)) or isinstance(operand, bool):
-        errors.append(f"{where}: 字面量必须是字符串 / 数字")
+            errors.append(
+                f"{where}: 字面量 {operand!r} 不在条目 {output!r} 的枚举 {enum_values} 内"
+            )
+    else:
+        scalar_type = signal.get("scalar_type")
+        if scalar_type == "number" and (
+            not isinstance(operand, (int, float)) or isinstance(operand, bool)
+        ):
+            errors.append(f"{where}: 条目 {output!r} 是 number，match 的 value 必须是数字")
+        elif scalar_type == "boolean" and not isinstance(operand, bool):
+            errors.append(f"{where}: 条目 {output!r} 是 boolean，match 的 value 必须是布尔值")
+        elif scalar_type == "string" and not isinstance(operand, str):
+            errors.append(f"{where}: 条目 {output!r} 是 string，match 的 value 必须是字符串")
 
 
 def _validate_routing_table(
-    branches: Any,
+    rules: Any,
     *,
     step_id: str,
-    domain: str,
-    enum_values: list[str] | None,
+    signals: dict[str, dict[str, Any]],
     steps: dict[str, dict[str, Any]],
     errors: list[str],
     where: str,
 ) -> None:
-    """One routing table's validation: branch shapes, the structural rules of the default branch, target legality."""
-    if not isinstance(branches, list) or not branches:
-        errors.append(f"{where}: routing 必须是非空分支列表")
+    """The step's single routing table validation: rule shapes, the structural rules of the default / true rules, target legality."""
+    if not isinstance(rules, list) or not rules:
+        errors.append(f"{where}: routing 必须是非空规则列表")
         return
     default_positions: list[int] = []
-    for index, branch in enumerate(branches):
-        branch_where = f"{where}[{index}]"
-        if not isinstance(branch, dict):
-            errors.append(f"{branch_where}: 分支必须是对象")
+    for index, rule in enumerate(rules):
+        rule_where = f"{where}[{index}]"
+        if not isinstance(rule, dict):
+            errors.append(f"{rule_where}: 规则必须是对象")
             continue
-        unknown = set(branch) - {"when", "to", "continue"}
+        unknown = set(rule) - {"when", "to", "continue"}
         if unknown:
             errors.append(
-                f"{branch_where}: 分支只允许 when / to / continue 键，多余键：{sorted(unknown)}"
+                f"{rule_where}: 规则只允许 when / to / continue 键，多余键：{sorted(unknown)}"
             )
-        when = branch.get("when", ...)
+        when = rule.get("when", ...)
         if when is ...:
-            errors.append(f"{branch_where}: 缺少 when 字段")
-        else:
-            _validate_branch_when(
-                when, domain=domain, enum_values=enum_values, errors=errors, where=branch_where
-            )
-        if when == DEFAULT_BRANCH_WHEN:
+            errors.append(f"{rule_where}: 缺少 when 字段")
+        elif when is True:
+            # true is exclusive: an unconditional table admits no other when
+            if len(rules) != 1:
+                errors.append(
+                    f"{rule_where}: when=true 只能独占一张表（纯 always 步骤）；"
+                    "混合表的兜底规则请用 otherwise，「条件并行 + 无条件并行」请用 to 列表"
+                )
+        elif when == DEFAULT_BRANCH_WHEN:
             default_positions.append(index)
-        continue_flag = branch.get("continue")
+        elif isinstance(when, list):
+            if not when:
+                errors.append(f"{rule_where}: when 条件列表不允许为空（无条件请写 true）")
+            else:
+                for atom in when:
+                    _validate_routing_atom(atom, signals=signals, errors=errors, where=rule_where)
+        else:
+            errors.append(
+                f'{rule_where}: when 只允许 true / "otherwise" / routingCondition 列表，实际是 {when!r}'
+            )
+        continue_flag = rule.get("continue")
         if continue_flag is not None and not isinstance(continue_flag, bool):
-            errors.append(f"{branch_where}: continue 必须是布尔值")
-        target = branch.get("to", ...)
+            errors.append(f"{rule_where}: continue 必须是布尔值")
+        target = rule.get("to", ...)
         if target is ...:
-            errors.append(f"{branch_where}: 缺少 to 字段")
+            errors.append(f"{rule_where}: 缺少 to 字段")
         elif target == END_LITERAL:
             if continue_flag is True:
                 errors.append(
-                    f'{branch_where}: 声明 continue 的分支其 to 不允许是 "end"'
+                    f'{rule_where}: 声明 continue 的规则其 to 不允许是 "end"'
                     "（命中即收尾，不存在后续）"
                 )
         elif isinstance(target, list):
             if not target:
-                errors.append(f"{branch_where}: to 列表不允许为空")
+                errors.append(f"{rule_where}: to 列表不允许为空")
             else:
                 for item in target:
                     if item == END_LITERAL:
                         errors.append(
-                            f'{branch_where}: to 列表不允许混入 "end"（分流要么进入步骤、要么收尾，不得混用）'
+                            f'{rule_where}: to 列表不允许混入 "end"（分流要么进入步骤、要么收尾，不得混用）'
                         )
                     elif not isinstance(item, str):
                         errors.append(
-                            f"{branch_where}: to 列表的每一项都必须是步骤 id，实际是 {_type_name(item)}"
+                            f"{rule_where}: to 列表的每一项都必须是步骤 id，实际是 {_type_name(item)}"
                         )
                     elif item not in steps:
-                        errors.append(f"{branch_where}: to 列表引用了未声明的步骤 {item!r}")
+                        errors.append(f"{rule_where}: to 列表引用了未声明的步骤 {item!r}")
                 string_items = [t for t in target if isinstance(t, str)]
                 if len(set(string_items)) != len(string_items):
-                    errors.append(f"{branch_where}: to 列表不允许重复的步骤 id")
+                    errors.append(f"{rule_where}: to 列表不允许重复的步骤 id")
         elif isinstance(target, str) and target in steps:
             pass
         else:
             errors.append(
-                f'{branch_where}: to 只允许已声明步骤 id / 步骤 id 列表 / "end"，实际是 {target!r}'
+                f'{rule_where}: to 只允许已声明步骤 id / 步骤 id 列表 / "end"，实际是 {target!r}'
             )
-    # The structural rules of the default branch and the true branch
+    # The structural rules of the default rule
     if len(default_positions) > 1:
-        errors.append(f"{where}: otherwise 分支至多一条，实际是 {len(default_positions)} 条")
+        errors.append(f"{where}: otherwise 规则至多一条，实际是 {len(default_positions)} 条")
     for pos in default_positions:
-        if pos != len(branches) - 1:
-            errors.append(f"{where}: otherwise 分支必须是该表的最后一条")
-        if isinstance(branches[pos], dict) and branches[pos].get("continue") is not None:
-            errors.append(f"{where}: otherwise 分支不允许声明 continue")
-    if default_positions:
-        for branch in branches:
-            if isinstance(branch, dict) and branch.get("when") is True:
-                errors.append(
-                    f"{where}: 声明 when=true 分支就不允许再声明 otherwise（true 必命中，otherwise 是永假死分支）"
-                )
-                break
-    for index, branch in enumerate(branches):
-        if not isinstance(branch, dict) or branch.get("when") is not True:
-            continue
-        if not branch.get("continue") and index != len(branches) - 1:
-            errors.append(
-                f"{where}: 未声明 continue 的 when=true 分支之后不允许再有分支"
-                "（true 无条件命中且终止本表评估，其后的分支永远不会被评估到）"
-            )
-            break
+        if pos != len(rules) - 1:
+            errors.append(f"{where}: otherwise 规则必须是该表的最后一条")
+        if isinstance(rules[pos], dict) and rules[pos].get("continue") is not None:
+            errors.append(f"{where}: otherwise 规则不允许声明 continue")
 
 
 def _validate_loop_count_detector(
@@ -503,12 +556,14 @@ def _validate_loop_count_detector(
     errors: list[str],
     where: str,
 ) -> None:
-    """The loop-count detector validation (Issue #137): flat watch / limit fields, no outputs declaration.
+    """The loop-count detector validation (Issue #137 flat form; Issue #151 v4 signals).
 
-    The output shape is the mechanism's own — an implicit binary Result named
-    after the step id ("true" / "false" string values); there is nothing for the
-    author to declare, so declaring outputs (or the legacy nested condition
-    object / when_true) is rejected with a pointer to the new flat form.
+    The output shape is the mechanism's own — the built-in boolean entry
+    `loop` (hidden string→bool formatter over the detector's step_response);
+    routing conditions reference it by the bare name (`{"output": "loop",
+    "op": "match", "value": true}`). There is nothing for the author to
+    declare, so declaring outputs (or the legacy nested condition object) is
+    rejected.
     """
     watch = step.get("watch")
     if not isinstance(watch, str) or watch not in steps:
@@ -521,8 +576,8 @@ def _validate_loop_count_detector(
         errors.append(f"{where}: limit 必须在 [{low}, {high}] 内")
     if step.get("outputs") is not None:
         errors.append(
-            f"{where}: loop_count_detector 不声明 outputs（判断输出是机制内置的二值结果，"
-            '路由直接写 {"when": "true"} / {"when": "false"}）'
+            f"{where}: loop_count_detector 不声明 outputs（判断输出是机制内置的布尔条目 loop，"
+            '路由条件写 {"output": "loop", "op": "match", "value": true/false}）'
         )
     if step.get("condition") is not None:
         errors.append(f"{where}: 嵌套 condition 声明已废除，字段拍平为 watch / limit（Issue #137）")
@@ -546,8 +601,8 @@ def _table_edges(tables_by_step: dict[str, list[dict[str, Any]]]) -> dict[str, s
     edges: dict[str, set[str]] = {}
     for from_id, tables in tables_by_step.items():
         for table in tables:
-            for branch in table["branches"]:
-                edges.setdefault(from_id, set()).update(branch_step_targets(branch))
+            for rule in table["rules"]:
+                edges.setdefault(from_id, set()).update(branch_step_targets(rule))
     return edges
 
 
@@ -556,18 +611,18 @@ def _pruned_edges(
 ) -> dict[str, set[str]]:
     """The routing graph after removing steps per the deletion semantics.
 
-    A branch whose target list contains a removed step is removed wholesale
-    (targets are indivisible); a single-target branch only loses that target
-    (the branch stays but produces no outgoing edge).
+    A rule whose target list contains a removed step is removed wholesale
+    (targets are indivisible); a single-target rule only loses that target
+    (the rule stays but produces no outgoing edge).
     """
     edges: dict[str, set[str]] = {}
     for from_id, tables in tables_by_step.items():
         for table in tables:
-            for branch in table["branches"]:
-                targets = branch_step_targets(branch)
+            for rule in table["rules"]:
+                targets = branch_step_targets(rule)
                 if not targets:
                     continue
-                if isinstance(branch.get("to"), list):
+                if isinstance(rule.get("to"), list):
                     if any(t in removed_steps for t in targets):
                         continue
                     edges.setdefault(from_id, set()).update(targets)
@@ -578,15 +633,32 @@ def _pruned_edges(
     return edges
 
 
-def compute_warnings(body: dict[str, Any]) -> list[str]:
-    """The hint-level per-Result coverage check (does not block creation).
+def _atom_literal_texts(when: list[Any]) -> list[tuple[str, list[Any]]]:
+    """(output, operand list) of an atom list's enum-relevant atoms (coverage bookkeeping)."""
+    out: list[tuple[str, list[Any]]] = []
+    for atom in when:
+        if not isinstance(atom, dict):
+            continue
+        op = atom.get("op")
+        if op == "match" and "value" in atom:
+            out.append((str(atom.get("output")), [atom.get("value")]))
+        elif op == "in" and isinstance(atom.get("values"), list):
+            out.append((str(atom.get("output")), atom["values"]))
+    return out
 
-    One warning subject = one routing table ("this Result's branches"):
-    - an enum result: the union of the branch literals / in operands must cover
-      the enum values, or the table must carry a default / when=true branch —
-      the missing values are named in the warning;
-    - an open-domain result (response / scalar / list): the table must carry a
-      default branch or a when=true branch (contains can not enumerate);
+
+def compute_warnings(body: dict[str, Any]) -> list[str]:
+    """The hint-level coverage check (does not block creation).
+
+    One warning subject = one signal (one declared entry referenced by the
+    step's routing conditions):
+    - an enum signal: the union of the atoms' literals must cover the enum
+      values, or the table must carry a default / true rule — the missing
+      values are named in the warning;
+    - an open-domain signal (scalar / list): the table must carry a default
+      rule or a true rule (contains can not enumerate);
+    - several same-target rules without continue: only the first is reachable
+      (ordering priority — spelled out so the author notices);
     - steps unreachable from entry still warn (kept from v2).
     """
     steps = body.get("steps") or {}
@@ -598,44 +670,59 @@ def compute_warnings(body: dict[str, Any]) -> list[str]:
     for step_id, step in steps.items():
         if not isinstance(step_id, str) or not isinstance(step, dict):
             continue
-        tables = step_routing_tables(step_id, step)
-        if tables:
-            tables_by_step[step_id] = tables
-        for table in tables:
-            branches = [
-                b for b in table["branches"] if isinstance(b, dict) and b.get("when") is not None
-            ]
-            if not branches:
+        table = step_routing_table(step_id, step)
+        if table is None:
+            continue
+        tables_by_step[step_id] = [table]
+        rules = [r for r in table["rules"] if isinstance(r, dict)]
+        if not rules:
+            continue
+        has_default = any(r.get("when") == DEFAULT_BRANCH_WHEN for r in rules)
+        has_true = any(r.get("when") is True for r in rules)
+        signals = step_signal_map(step)
+        # Per-signal coverage over the rules' atoms
+        covered: dict[str, set[str]] = {}
+        referenced: set[str] = set()
+        for rule in rules:
+            when = rule.get("when")
+            if not isinstance(when, list):
                 continue
-            has_default = any(b.get("when") == DEFAULT_BRANCH_WHEN for b in branches)
-            has_true = any(b.get("when") is True for b in branches)
+            for output, literals in _atom_literal_texts(when):
+                referenced.add(output)
+                covered.setdefault(output, set()).update(str(v) for v in literals)
+        for output in sorted(referenced):
+            signal = signals.get(output)
+            if signal is None:
+                continue
             if has_default or has_true:
                 continue  # full coverage by construction
-            result_label = (
-                "response" if table["domain"] == "response" else f"结果 {table['result']!r}"
-            )
-            if table["domain"] == "enum" and table["enum_values"]:
-                covered: set[str] = set()
-                for branch in branches:
-                    when = branch.get("when")
-                    if isinstance(when, dict) and "in" in when and isinstance(when["in"], list):
-                        covered.update(str(v) for v in when["in"])
-                    elif isinstance(when, dict) and "match" in when:
-                        covered.add(str(when["match"]))
-                    elif isinstance(when, (str, int, float)) and not isinstance(when, bool):
-                        covered.add(str(when))
-                missing = [v for v in table["enum_values"] if v not in covered]
+            if signal["domain"] == "enum" and signal.get("enum_values"):
+                missing = [v for v in signal["enum_values"] if v not in covered.get(output, set())]
                 if missing:
                     warnings.append(
-                        f"步骤 {step_id} 的 {result_label}分支未覆盖取值：{'、'.join(missing)}"
+                        f"步骤 {step_id} 的条目 {output!r} 分支未覆盖取值：{'、'.join(missing)}"
                         "（未覆盖的取值命中时无路可走，整轮失败；可补 otherwise 默认分支）"
                     )
             else:
                 warnings.append(
-                    f"步骤 {step_id} 的 {result_label}是开放取值，"
+                    f"步骤 {step_id} 的条目 {output!r} 是开放取值，"
                     "分支既无 otherwise 默认分支也无 when=true 分支"
                     "（未覆盖的取值会整轮失败）"
                 )
+        # Same-target ordering shadowing (only the first no-continue rule fires)
+        seen_targets: dict[str, int] = {}
+        for index, rule in enumerate(rules):
+            if rule.get("when") in (True, DEFAULT_BRANCH_WHEN) or rule.get("continue"):
+                continue
+            targets = branch_step_targets(rule)
+            for target in targets:
+                if target in seen_targets and seen_targets[target] != index:
+                    warnings.append(
+                        f"步骤 {step_id}: 目标 {target!r} 有多条不带 continue 的规则，"
+                        f"仅首条（第 {seen_targets[target] + 1} 条）可达（排序即优先级）"
+                    )
+                    break
+                seen_targets.setdefault(target, index)
     if isinstance(entry, str) and entry in steps:
         reachable = _reachable_steps(entry, _table_edges(tables_by_step))
         for step_id in sorted(set(steps) - reachable):
@@ -643,26 +730,31 @@ def compute_warnings(body: dict[str, Any]) -> list[str]:
     return warnings
 
 
-# ---- the one-shot migration of v2 bodies (top-level transitions) ----
+# ---- the one-shot migration of legacy bodies ----
 
 
 def migrate_template_body(body: dict[str, Any]) -> tuple[dict[str, Any], list[str]]:
     """Migrate legacy bodies to the current form, best effort (notes record every drop).
 
-    Two passes:
+    Passes:
     1. v2→v3 top-level transitions (see the mapping table below);
     2. the loop-count detector rename (Issue #137): the early-v3
-       `type: "condition"` with a nested `condition{kind,watch,limit,when_true}`
-       and a two-value enum output becomes the flat
-       `type: "loop_count_detector"` with `watch` / `limit` and an implicit
-       binary Result — the enum entry declaration is dropped (its routing
-       branches are rewritten from the old enum values to "true"/"false").
+       `type: "condition"` nested form becomes the flat loop_count_detector;
+    3. v3→v4 (Issue #151): per-entry tables merge into the step's single
+       table with self-describing routingConditions; response-table text
+       conditions drop; trailing `true` in a mixed table becomes otherwise;
+       detector literals become boolean atoms on `loop`; origin entries
+       resolve (rename → built-in key reference, append/once → string
+       extraction); via / deliverables drop; `<step_id>.response`
+       references rewrite to `<step_id>.step_response`.
     """
     if not isinstance(body, dict):
         return body, []
     migrated, notes = _migrate_v2_transitions(body)
     detector_notes = _migrate_detector(migrated)
     notes.extend(detector_notes)
+    migrated, v4_notes = _migrate_v3_to_v4(migrated)
+    notes.extend(v4_notes)
     return migrated, notes
 
 
@@ -670,10 +762,10 @@ def _migrate_v2_transitions(body: dict[str, Any]) -> tuple[dict[str, Any], list[
     """The v2 → v3 pass of the flat top-level transitions.
 
     Mechanical mapping, best effort:
-    - `when: "always"` → a when=true branch on step.routing (the response table);
-    - output.<name> conditions → branches on that entry's routing (a multi-key
+    - `when: "always"` → a when=true rule on step.routing (the response table);
+    - output.<name> conditions → rules on that entry's routing (a multi-key
       AND keeps its first output key only — noted);
-    - `when: "otherwise"` → the default branch of the last entry table when the
+    - `when: "otherwise"` → the default rule of the last entry table when the
       step gained entry tables, else the response table;
     - to null → "end"; status conditions / to "failed" / max_loops / message are
       dropped — each drop is recorded in the returned notes.
@@ -707,11 +799,11 @@ def _migrate_v2_transitions(body: dict[str, Any]) -> tuple[dict[str, Any], list[
             target = END_LITERAL
         # when mapping
         result_name: str | None = None  # None = the response table
-        branch_when: Any = True
+        rule_when: Any = True
         if when == "always":
-            branch_when = True
+            rule_when = True
         elif when == "otherwise":
-            branch_when = DEFAULT_BRANCH_WHEN
+            rule_when = DEFAULT_BRANCH_WHEN
         elif isinstance(when, dict):
             output_keys = [k for k in when if k.startswith("output.")]
             if "status" in when:
@@ -722,8 +814,8 @@ def _migrate_v2_transitions(body: dict[str, Any]) -> tuple[dict[str, Any], list[
                 if "status" not in when:
                     notes.append(f"步骤 {from_id} 的一条条件规则无法识别，已丢弃")
                     continue
-                # A status-only rule degrades to an unconditional branch — but never a
-                # duplicate: a when=true branch already present covers it (two status
+                # A status-only rule degrades to an unconditional rule — but never a
+                # duplicate: a when=true rule already present covers it (two status
                 # rules would otherwise produce an invalid double-true table)
                 existing = step.get("routing")
                 if isinstance(existing, list) and any(
@@ -733,7 +825,7 @@ def _migrate_v2_transitions(body: dict[str, Any]) -> tuple[dict[str, Any], list[
                         f"步骤 {from_id} 的一条 status 条件已丢弃（该步骤已有 when=true 分支，无需重复降级）"
                     )
                     continue
-                branch_when = True  # a status-only rule degrades to unconditional
+                rule_when = True  # a status-only rule degrades to unconditional
             else:
                 result_name = output_keys[0][len("output.") :]
                 if len(output_keys) > 1:
@@ -741,7 +833,7 @@ def _migrate_v2_transitions(body: dict[str, Any]) -> tuple[dict[str, Any], list[
                         f"步骤 {from_id} 的一条多键 AND 条件按第一键 {result_name!r} 迁移"
                         "（v3 分支条件只作用于单个结果）"
                     )
-                branch_when = when[output_keys[0]]
+                rule_when = when[output_keys[0]]
         # max_loops / message are not representable in v3
         if rule.get("max_loops") is not None:
             notes.append(
@@ -750,13 +842,13 @@ def _migrate_v2_transitions(body: dict[str, Any]) -> tuple[dict[str, Any], list[
             )
         if rule.get("message") is not None:
             notes.append(f"步骤 {from_id} 规则上的 message 已丢弃（v3 无失败终止目标）")
-        branch = {"when": branch_when, "to": target}
+        branch = {"when": rule_when, "to": target}
         if rule.get("continue"):
             branch["continue"] = True
-        # The routing list the branch lands on: a default branch joins the
+        # The routing list the rule lands on: a default rule joins the
         # entry tables when the step gained any (preserving the v2 reading
         # "otherwise caught the flat rule list's misses"), else the response table
-        if branch_when == DEFAULT_BRANCH_WHEN and result_name is None:
+        if rule_when == DEFAULT_BRANCH_WHEN and result_name is None:
             entry_tables = [
                 e
                 for e in (step.get("outputs") or [])
@@ -821,11 +913,9 @@ def _migrate_detector(body: dict[str, Any]) -> list[str]:
                 when = branch.get("when")
                 next_branch = dict(branch)
                 if when == when_true:
-                    next_branch["when"] = DETECTOR_TRUE
-                elif (
-                    isinstance(when, str) and when != DEFAULT_BRANCH_WHEN and when != DETECTOR_TRUE
-                ):
-                    next_branch["when"] = DETECTOR_FALSE
+                    next_branch["when"] = "true"
+                elif isinstance(when, str) and when != DEFAULT_BRANCH_WHEN and when != "true":
+                    next_branch["when"] = "false"
                 rewritten.append(next_branch)
         migrated_step: dict[str, Any] = {"type": LOOP_COUNT_DETECTOR_TYPE}
         migrated_step["watch"] = watch
@@ -845,13 +935,445 @@ def _migrate_detector(body: dict[str, Any]) -> list[str]:
     return notes
 
 
+def _v3_when_to_atoms(
+    when: Any, *, signal_name: str
+) -> tuple[list[dict[str, Any]] | None, str | None]:
+    """Rewrite one v3 branch when (scoped to the entry named signal_name) into a v4 atom list.
+
+    Returns (atoms, drop_reason): atoms is None with drop_reason="unrecognized"
+    when the when is not representable; atoms is None with no reason for the
+    unconditional / default forms (the caller keeps them as-is).
+    """
+    if when is True or when == DEFAULT_BRANCH_WHEN:
+        return None, None  # unconditional / default: handled by the caller
+    if isinstance(when, dict) and len(when) == 1:
+        operator, operand = next(iter(when.items()))
+        if operator in ("in", "contains_any"):
+            if isinstance(operand, list):
+                return [{"output": signal_name, "op": operator, "values": list(operand)}], None
+            return None, "unrecognized"
+        return [{"output": signal_name, "op": operator, "value": operand}], None
+    if isinstance(when, (str, int, float)) and not isinstance(when, bool):
+        return [{"output": signal_name, "op": "match", "value": when}], None
+    return None, "unrecognized"
+
+
+def _body_has_v3_routing_markers(body: dict[str, Any]) -> bool:
+    """Whether the body still carries any v3 routing marker (making the v4 pass do work).
+
+    Used for the migration's idempotency: a body without markers (already v4,
+    or v4-clean from the start) is returned as the same object so the server's
+    `migrated is body` skip keeps holding — a second boot must never re-migrate
+    (and thereby damage) an already-migrated body.
+    """
+    if "deliverables" in body:
+        return True
+    final_response = body.get("final_response")
+    if (
+        isinstance(final_response, dict)
+        and isinstance(final_response.get("artifact"), str)
+        and final_response["artifact"].endswith(".response")
+    ):
+        return True
+    steps = body.get("steps")
+    if not isinstance(steps, dict):
+        return False
+    for step in steps.values():
+        if not isinstance(step, dict):
+            continue
+        for entry in step.get("outputs") or []:
+            if not isinstance(entry, dict):
+                continue
+            if entry.get("format") == "origin" or "via" in entry or "routing" in entry:
+                return True
+        for key in step.get("extra_inputs") or []:
+            if isinstance(key, str) and key.endswith(".response"):
+                return True
+        for rule in step.get("routing") or []:
+            if not isinstance(rule, dict):
+                continue
+            when = rule.get("when")
+            # v4 when forms are exactly: True / "otherwise" / an atom list
+            if isinstance(when, dict):
+                return True  # v3 operator object
+            if (
+                isinstance(when, (str, int, float))
+                and not isinstance(when, bool)
+                and when != DEFAULT_BRANCH_WHEN
+            ):
+                return True  # v3 bare literal (a response text condition or a detector true/false)
+    return False
+
+
+def _migrate_v3_to_v4(body: dict[str, Any]) -> tuple[dict[str, Any], list[str]]:
+    """The v3 → v4 pass (Issue #151): single step-owned tables, self-describing conditions.
+
+    Mechanical mapping, best effort (every drop is recorded):
+    - the response table's value conditions (text match on the reply) drop —
+      the raw layer is data, never a routing signal;
+    - per-entry tables merge into step.routing with atoms naming their entry;
+      a response-table unconditional rule (true, or an otherwise whose guard
+      conditions were text ones and dropped) co-existing with entry rules is
+      the v3 multi-table union — rewritten by appending its targets to every
+      rule's to list plus a trailing otherwise (the v4 to-list spelling of
+      "conditional parallel + unconditional parallel"); an unconditional
+      to:"end" dominated the whole v3 evaluation — the other rules were dead
+      and drop with a note;
+    - a trailing non-continue `true` in a mixed table becomes `otherwise`
+      (behaviorally identical); an entry-table continue+true rule drops
+      (its always-parallel targets should be spelled via to lists);
+    - detector literals "true"/"false" become boolean atoms on `loop`;
+    - origin entries resolve: a pure rename (overwrite + always) drops and
+      its references rewrite to `<step_id>.step_response`; an append / once
+      entry becomes a string extraction keeping its update_mode / consume;
+    - per-entry via fields drop (the engine picks the channel);
+    - deliverables drops (artifacts are consumable directly);
+    - `<step_id>.response` references (extra_inputs / final_response)
+      rewrite to `<step_id>.step_response`.
+
+    Idempotent: a body without v3 markers is returned as the same object
+    (empty notes) — see _body_has_v3_routing_markers.
+    """
+    if not _body_has_v3_routing_markers(body):
+        return body, []
+    migrated = copy.deepcopy(body)
+    notes: list[str] = []
+    steps = migrated.get("steps")
+    if not isinstance(steps, dict):
+        steps = {}
+    rename_map: dict[str, str] = {}
+
+    def rewrite_key(key: Any) -> Any:
+        if isinstance(key, str) and key.endswith(".response"):
+            return key[: -len(".response")] + BUILTIN_RESPONSE_KEY_SUFFIX
+        return rename_map.get(key, key) if isinstance(key, str) else key
+
+    for step_id, step in steps.items():
+        if not isinstance(step, dict):
+            continue
+        is_detector = step.get("type") == LOOP_COUNT_DETECTOR_TYPE
+        # ---- origin entries resolve first (later reference rewrites use the map) ----
+        kept_outputs: list[Any] = []
+        for entry in step.get("outputs") or []:
+            if not isinstance(entry, dict) or entry.get("format") != "origin":
+                kept_outputs.append(entry)
+                continue
+            name = entry.get("name")
+            is_human = step.get("type") == "human"
+            append_or_once = (
+                entry.get("update_mode") == "append" or entry.get("consume") == CONSUME_ONCE
+            )
+            # A human step's origin entry value is the submitted text — identical
+            # to step_response by construction, so it always resolves as a rename
+            # (v4 human entries are enum-only; no string extraction exists there)
+            if append_or_once and not is_human:
+                next_entry = dict(entry)
+                next_entry.pop("via", None)
+                next_entry.pop("routing", None)
+                next_entry["format"] = {"type": "string"}
+                kept_outputs.append(next_entry)
+                notes.append(
+                    f"步骤 {step_id}: origin 条目 {name!r}（append/once）已转为 string 提取条目"
+                    "（值从回复全文变为提取值，语义有微调，请人工确认）"
+                )
+            else:
+                if isinstance(name, str) and name != "":
+                    rename_map[name] = f"{step_id}{BUILTIN_RESPONSE_KEY_SUFFIX}"
+                notes.append(
+                    f"步骤 {step_id}: origin 条目 {name!r} 已删除，引用改写为"
+                    f" {step_id}{BUILTIN_RESPONSE_KEY_SUFFIX}（内置条目承载原文）"
+                )
+        if kept_outputs:
+            step["outputs"] = kept_outputs
+        elif step.get("outputs") is not None:
+            step.pop("outputs", None)
+        # ---- via fields drop ----
+        for entry in step.get("outputs") or []:
+            if isinstance(entry, dict) and entry.get("via") is not None:
+                dropped_via = entry.pop("via")
+                notes.append(
+                    f"步骤 {step_id}: 条目 {entry.get('name')!r} 的 via={dropped_via!r} 已丢弃"
+                    "（v4 formatter 通道由引擎自动选择）"
+                )
+
+        # ---- routing tables merge into one step-owned table ----
+        # A v3 `true` branch carries one of three meanings, decided by its
+        # table position: the table's sole rule = unconditional; trailing
+        # non-continue after conditions = the table's default (fires only on
+        # the table's misses); declared continue = always-parallel (dropped
+        # best-effort — its faithful v4 spelling is a to-list merge the
+        # author writes by hand; noted).
+        response_rules: list[dict[str, Any]] = list(step.get("routing") or [])
+        entry_rules: list[dict[str, Any]] = []
+        for entry in step.get("outputs") or []:
+            if not isinstance(entry, dict):
+                continue
+            entry_routing = entry.pop("routing", None)
+            if not isinstance(entry_routing, list) or not entry_routing:
+                continue
+            entry_name = str(entry.get("name"))
+            for index, branch in enumerate(entry_routing):
+                if not isinstance(branch, dict):
+                    entry_rules.append(branch)
+                    continue
+                when = branch.get("when")
+                atoms, reason = _v3_when_to_atoms(when, signal_name=entry_name)
+                if atoms is not None:
+                    next_rule = dict(branch)
+                    next_rule["when"] = atoms
+                    entry_rules.append(next_rule)
+                    continue
+                if reason == "unrecognized":
+                    notes.append(f"步骤 {step_id}: 条目 {entry_name!r} 的一条条件无法识别，已丢弃")
+                    continue
+                if when is True:
+                    true_rule = _v3_true_rule(
+                        branch,
+                        step_id=step_id,
+                        table_len=len(entry_routing),
+                        index=index,
+                        notes=notes,
+                    )
+                    if true_rule is not None:
+                        entry_rules.append(true_rule)
+                    continue
+                entry_rules.append(dict(branch))
+        merged: list[dict[str, Any]] = []
+        for index, branch in enumerate(response_rules):
+            if not isinstance(branch, dict):
+                merged.append(branch)
+                continue
+            when = branch.get("when")
+            if isinstance(when, list):
+                # already a v4 atom list (hand-edited mix) — keep as-is
+                merged.append(dict(branch))
+                continue
+            if is_detector:
+                # v3 detector literals → boolean atoms on the built-in `loop` entry
+                if isinstance(when, str) and when in ("true", "false"):
+                    next_rule = dict(branch)
+                    next_rule["when"] = [
+                        {"output": DETECTOR_LOOP_ENTRY, "op": "match", "value": when == "true"}
+                    ]
+                    merged.append(next_rule)
+                    continue
+                if when is True:
+                    true_rule = _v3_true_rule(
+                        branch,
+                        step_id=step_id,
+                        table_len=len(response_rules),
+                        index=index,
+                        notes=notes,
+                    )
+                    if true_rule is not None:
+                        merged.append(true_rule)
+                    continue
+                if when == DEFAULT_BRANCH_WHEN:
+                    merged.append(dict(branch))
+                    continue
+                notes.append(f"步骤 {step_id}: detector 的一条条件无法识别，已丢弃")
+                continue
+            if when is True:
+                true_rule = _v3_true_rule(
+                    branch, step_id=step_id, table_len=len(response_rules), index=index, notes=notes
+                )
+                if true_rule is not None:
+                    merged.append(true_rule)
+                continue
+            if when == DEFAULT_BRANCH_WHEN:
+                merged.append(dict(branch))
+                continue
+            notes.append(
+                f"步骤 {step_id}: response 表的文本条件（{when!r}）已丢弃"
+                "（v4 原文不做路由条件；按内容分流请声明 enum / boolean 提取条目）"
+            )
+        resp_len = len(merged)
+        merged.extend(entry_rules)
+        # provenance: response-derived rules come first — a response-table
+        # `otherwise` whose guard conditions were all text ones (dropped
+        # above) fires unconditionally; entry-derived rules keep their guards
+        origins: list[str] = ["resp"] * resp_len + ["entry"] * len(entry_rules)
+        merged = _merge_v4_rules(merged, origins=origins, step_id=step_id, notes=notes)
+        if merged:
+            step["routing"] = merged
+        elif "routing" in step:
+            step.pop("routing", None)
+        # reference rewrites
+        if isinstance(step.get("extra_inputs"), list):
+            step["extra_inputs"] = [rewrite_key(k) for k in step["extra_inputs"]]
+
+    # template-level fields
+    if "deliverables" in migrated:
+        dropped = migrated.pop("deliverables")
+        notes.append(
+            f"deliverables（{dropped!r}）已丢弃（v4 删除交付物清单——artifacts 池直接可消费）"
+        )
+    final_response = migrated.get("final_response")
+    if isinstance(final_response, dict) and isinstance(final_response.get("artifact"), str):
+        final_response["artifact"] = rewrite_key(final_response["artifact"])
+    return migrated, notes
+
+
+def _v3_true_rule(
+    branch: dict[str, Any],
+    *,
+    step_id: str,
+    table_len: int,
+    index: int,
+    notes: list[str],
+) -> dict[str, Any] | None:
+    """Classify one v3 `true` branch by its table position and rewrite it.
+
+    Sole rule of its table = unconditional (kept as `true`); trailing
+    non-continue after conditions = the table's default (becomes
+    `otherwise`); declared continue = always-parallel (dropped best-effort
+    with a note — its faithful v4 spelling is a to-list merge the author
+    writes by hand).
+    """
+    next_rule = dict(branch)
+    if branch.get("continue"):
+        notes.append(
+            f"步骤 {step_id}: 一条 continue+true 分支已丢弃"
+            "（无条件并行的 v4 写法是 to 列表，请手工补写）"
+        )
+        return None
+    if table_len == 1:
+        return next_rule  # sole rule: keeps its unconditional meaning
+    if index == table_len - 1:
+        # trailing non-continue true = the table's default branch
+        next_rule["when"] = DEFAULT_BRANCH_WHEN
+        return next_rule
+    notes.append(
+        f"步骤 {step_id}: 一条非末位且不带 continue 的 when=true 分支已丢弃"
+        "（该形态在 v3 校验下不合法，v3 中其后的分支永不被评估）"
+    )
+    return None
+
+
+def _merge_v4_rules(
+    rules: list[Any], *, origins: list[str], step_id: str, notes: list[str]
+) -> list[Any]:
+    """Normalize the merged rule list into a legal single v4 table.
+
+    origins[i] marks rules[i] as response-derived ("resp") or entry-derived
+    ("entry"). The v3 multi-table union semantics decide the rewrites:
+
+    - a `true` rule is unconditional (its v3 table fired it regardless); a
+      response-derived `otherwise` is unconditional only when it is the sole
+      response survivor (its guard conditions were text ones — all dropped);
+      an entry-derived `otherwise` keeps its guards (miss of its own table's
+      conditions);
+    - an unconditional to:"end" dominated the whole v3 evaluation — the other
+      rules were dead code and drop (each with a note); the table becomes the
+      exclusive `[{when: true, to: "end"}]`;
+    - otherwise the unconditional targets append to every remaining rule's to
+      list (a rule keeping `to: "end"` is left alone — its hit ends everything
+      in v3 too) and the table gains a trailing otherwise covering the miss
+      case;
+    - with no unconditional rules, a trailing non-continue `true` in a mixed
+      conditional table becomes `otherwise` (behaviorally identical — the
+      plainest mixed-table case); a sole `otherwise` fires unconditionally —
+      spelled `true`.
+    """
+    pairs = [(r, o) for r, o in zip(rules, origins, strict=False) if isinstance(r, dict)]
+    if not pairs:
+        return rules
+    if len(pairs) == 1:
+        # a lone otherwise with no guards before it fires unconditionally — spell it true
+        only = pairs[0][0]
+        if only.get("when") == DEFAULT_BRANCH_WHEN:
+            only["when"] = True
+        return rules
+    resp_rules = [r for r, origin in pairs if origin == "resp"]
+    unconditional: list[dict[str, Any]] = []
+    for rule, origin in pairs:
+        when = rule.get("when")
+        if when is True:
+            unconditional.append(rule)
+        elif when == DEFAULT_BRANCH_WHEN and origin == "resp" and len(resp_rules) == 1:
+            # sole response survivor: its text guards all dropped — fires unconditionally
+            unconditional.append(rule)
+    if not unconditional:
+        # the plain mixed case: a trailing non-continue true becomes otherwise
+        last = rules[-1]
+        if isinstance(last, dict) and last.get("when") is True and not last.get("continue"):
+            last["when"] = DEFAULT_BRANCH_WHEN
+        return rules
+    always_targets: list[str] = []
+    for rule in unconditional:
+        for target in branch_step_targets(rule):
+            if target not in always_targets:
+                always_targets.append(target)
+    if any(rule.get("to") == END_LITERAL for rule in unconditional):
+        # the unconditional end dominated the whole v3 evaluation
+        unconditional_ids = {id(r) for r in unconditional}
+        for rule in rules:
+            if isinstance(rule, dict) and id(rule) not in unconditional_ids:
+                notes.append(
+                    f'步骤 {step_id}: 与无条件 to="end" 并存的一条规则已丢弃'
+                    "（v3 中该规则永不被评估）"
+                )
+        return [{"when": True, "to": END_LITERAL}]
+    unconditional_ids = {id(r) for r in unconditional}
+    merged_rules: list[Any] = []
+    for rule in rules:
+        if isinstance(rule, dict) and id(rule) in unconditional_ids:
+            continue
+        if not isinstance(rule, dict):
+            merged_rules.append(rule)
+            continue
+        next_rule = dict(rule)
+        to = next_rule.get("to")
+        if to != END_LITERAL and always_targets:
+            existing = list(to) if isinstance(to, list) else [to]
+            combined = existing + [t for t in always_targets if t not in existing]
+            next_rule["to"] = combined if len(combined) > 1 else combined[0]
+        merged_rules.append(next_rule)
+    default_rule = next(
+        (r for r in merged_rules if isinstance(r, dict) and r.get("when") == DEFAULT_BRANCH_WHEN),
+        None,
+    )
+    if default_rule is not None:
+        to = default_rule.get("to")
+        existing = list(to) if isinstance(to, list) else [to]
+        combined = existing + [t for t in always_targets if t not in existing]
+        default_rule["to"] = combined if len(combined) > 1 else combined[0]
+    else:
+        merged_rules.append(
+            {
+                "when": DEFAULT_BRANCH_WHEN,
+                "to": always_targets[0] if len(always_targets) == 1 else list(always_targets),
+            }
+        )
+    # multiple v3 tables could each carry an otherwise — merge them into the
+    # single trailing default (targets unioned, best-effort with a note)
+    default_rules = [
+        r for r in merged_rules if isinstance(r, dict) and r.get("when") == DEFAULT_BRANCH_WHEN
+    ]
+    if len(default_rules) > 1:
+        last_default = default_rules[-1]
+        union_targets: list[str] = []
+        for rule in default_rules:
+            for target in branch_step_targets(rule):
+                if target not in union_targets:
+                    union_targets.append(target)
+        last_default["to"] = union_targets[0] if len(union_targets) == 1 else list(union_targets)
+        merged_rules = [r for r in merged_rules if r not in default_rules[:-1]]
+        notes.append(f"步骤 {step_id}: 多张 v3 表各自的 otherwise 已合并为末位一条（目标取并集）")
+    notes.append(
+        f"步骤 {step_id}: response 表的无条件规则已并入其余规则的 to 列表与 otherwise"
+        "（v3 多表并集语义的 v4 等价拼写）"
+    )
+    return merged_rules
+
+
 def _check_key_writers(
     *,
     writers: dict[str, list[str]],
     readers: dict[str, list[str]],
     errors: list[str],
 ) -> None:
-    """The static guarantee of extra_inputs: existence — a key being read must have an artifact write declaration of the same name (a declared entry or an auto response artifact of a declared step)."""
+    """The static guarantee of extra_inputs: existence — a key being read must have an artifact write declaration (a declared entry or a step's built-in entry)."""
     for key, reader_steps in readers.items():
         if key not in writers:
             for step_id in reader_steps:
@@ -869,7 +1391,7 @@ def _check_final_response(
     writers: dict[str, list[str]],
     errors: list[str],
 ) -> None:
-    """The final_response validation: only the {"artifact": "<key>"} form; the key must have a write declaration; after deleting all writer steps of the key, entry must not reach any success-class terminal path (branch-to-end sources and steps without routing tables)."""
+    """The final_response validation: only the {"artifact": "<key>"} form; the key must exist in the artifacts pool; after deleting all writer steps of the key, entry must not reach any success-class terminal path (rules-to-end sources and steps without routing tables)."""
     if not isinstance(final_response, dict) or set(final_response) != {"artifact"}:
         errors.append(
             f'final_response 只允许 {{"artifact": "<key>"}} 形态，实际是 {final_response!r}'
@@ -881,19 +1403,19 @@ def _check_final_response(
         return
     writer_steps = writers.get(key, [])
     if not writer_steps:
-        errors.append(f"final_response 引用的 key {key!r} 没有任何 artifact 写入声明")
+        errors.append(f"final_response 引用的 key {key!r} 不在 artifacts 池内（无任何写入方）")
         return
     if entry in writer_steps:
         return
-    # Success-class terminal paths: branch-to-end sources + steps without routing tables
+    # Success-class terminal paths: rules-to-end sources + steps without routing tables
     success_terminals = {
         step_id
         for step_id in steps
         if not tables_by_step.get(step_id)
         or any(
-            isinstance(branch, dict) and branch.get("to") == END_LITERAL
+            isinstance(rule, dict) and rule.get("to") == END_LITERAL
             for table in tables_by_step.get(step_id, [])
-            for branch in table["branches"]
+            for rule in table["rules"]
         )
     }
     pruned_edges = _pruned_edges(tables_by_step, set(writer_steps))
@@ -910,7 +1432,7 @@ def _check_final_response(
 def validate_template(
     body: Any, *, agent_ids_by_provider: dict[str, list[str]] | None = None
 ) -> None:
-    """The full static validation of a v3 template. Violations raise TemplateInvalid (errors = all violation descriptions)."""
+    """The full static validation of a v4 template. Violations raise TemplateInvalid (errors = all violation descriptions)."""
     errors: list[str] = []
     if not isinstance(body, dict):
         raise TemplateInvalid([f"模板必须是 JSON 对象，实际是 {_type_name(body)}"])
@@ -924,8 +1446,11 @@ def validate_template(
 
     if "transitions" in body:
         errors.append(
-            "顶层 transitions 已废除（v3）：路由表声明在各步骤的 routing（response 表）"
-            "与 outputs 条目的 routing；旧模板请经迁移写入"
+            "顶层 transitions 已废除（v3）：路由表声明在各步骤的 routing；旧模板请经迁移写入"
+        )
+    if "deliverables" in body:
+        errors.append(
+            "deliverables 已废除（v4）：artifacts 池直接可消费（extra_inputs / final_response 引用产物 key）"
         )
 
     entry = body.get("entry")
@@ -941,7 +1466,7 @@ def validate_template(
     artifact_writers: dict[str, list[str]] = {}  # key -> writer step list
     artifact_owner: dict[str, str] = {}  # key -> first declaring step
     readers: dict[str, list[str]] = {}  # key -> reader step list
-    branch_total = 0
+    rule_total = 0
 
     for step_id, step in steps.items():
         if not isinstance(step_id, str) or not STEP_ID_PATTERN.match(step_id):
@@ -998,11 +1523,10 @@ def validate_template(
                             errors.append(f"{where}: human 步骤的 outputs 每一项必须是对象")
                             continue
                         fmt = human_entry.get("format")
-                        if fmt != "origin" and not (
-                            isinstance(fmt, dict) and fmt.get("type") == "enum"
-                        ):
+                        if not (isinstance(fmt, dict) and fmt.get("type") == "enum"):
                             errors.append(
-                                f"{where}: human 步骤的 outputs 条目只允许 enum / origin 类型"
+                                f"{where}: human 步骤的 outputs 条目只允许 enum 类型"
+                                "（提交选项校验；原文由内置条目承载）"
                             )
                         if human_entry.get("via") is not None:
                             errors.append(f"{where}: human 步骤的 outputs 条目不允许声明 via")
@@ -1098,20 +1622,15 @@ def validate_template(
                 for key in extra_inputs:
                     readers.setdefault(key, []).append(step_id)
 
-    # The auto response artifacts: every declared step pseudo-writes <step_id>.response
-    for step_id in steps:
-        artifact_writers.setdefault(f"{step_id}{AUTO_RESPONSE_SUFFIX}", []).append(step_id)
-
-    deliverables = body.get("deliverables")
-    if deliverables is not None:
-        if not isinstance(deliverables, list) or any(
-            not isinstance(k, str) or k == "" for k in deliverables
-        ):
-            errors.append("deliverables 必须是非空字符串的列表")
-        else:
-            for key in deliverables:
-                if key not in artifact_owner:
-                    errors.append(f"deliverables 引用的 key {key!r} 没有任何写入声明")
+    # The built-in entries: every declared step writes <step_id>.step_response
+    # (the executor's output text; a detector's expression result too) and a
+    # detector additionally writes <step_id>.loop (the hidden bool conversion)
+    for step_id, step in steps.items():
+        if not isinstance(step_id, str):
+            continue
+        artifact_writers.setdefault(f"{step_id}{BUILTIN_RESPONSE_KEY_SUFFIX}", []).append(step_id)
+        if isinstance(step, dict) and step.get("type") == LOOP_COUNT_DETECTOR_TYPE:
+            artifact_writers.setdefault(f"{step_id}{DETECTOR_LOOP_KEY}", []).append(step_id)
 
     # ---- routing tables ----
     tables_by_step: dict[str, list[dict[str, Any]]] = {}
@@ -1119,63 +1638,51 @@ def validate_template(
     for step_id, step in steps.items():
         if not isinstance(step, dict):
             continue
-        tables = step_routing_tables(step_id, step)
-        for table in tables:
-            branch_total += len(table["branches"])
-            _validate_routing_table(
-                table["branches"],
-                step_id=step_id,
-                domain=table["domain"],
-                enum_values=table["enum_values"],
-                steps=steps,
-                errors=errors,
-                where=table["where"],
-            )
-            if any(is_fanout_branch(b) for b in table["branches"] if isinstance(b, dict)):
-                fanout_steps.append(step_id)
-        if tables:
-            tables_by_step[step_id] = tables
-    if branch_total > MAX_BRANCHES:
-        errors.append(f"分支总数不允许超过 {MAX_BRANCHES}，实际是 {branch_total}")
+        table = step_routing_table(step_id, step)
+        if table is None:
+            continue
+        rule_total += len(table["rules"])
+        _validate_routing_table(
+            table["rules"],
+            step_id=step_id,
+            signals=step_signal_map(step),
+            steps=steps,
+            errors=errors,
+            where=table["where"],
+        )
+        if any(is_fanout_branch(b) for b in table["rules"] if isinstance(b, dict)):
+            fanout_steps.append(step_id)
+        tables_by_step[step_id] = [table]
+    if rule_total > MAX_RULES:
+        errors.append(f"路由规则总数不允许超过 {MAX_RULES}，实际是 {rule_total}")
 
     if fanout_steps and body.get("final_response") is None:
         errors.append(
-            "模板存在目标列表 / continue 分支（fan-out），必须显式声明 final_response"
+            "模板存在目标列表 / continue 规则（fan-out），必须显式声明 final_response"
             "（多分支下回复取值不允许缺省）"
         )
 
-    # Same-wave sibling read rejection: within one table, the branches chained
-    # by continue from one start form a co-hit window (the first hit without
-    # continue stops the table, so branches of different windows never co-hit);
-    # a step's multiple tables CAN co-hit (both results may match), so with
-    # more than one window-bearing table the union is treated as co-hittable.
+    # Same-wave sibling read rejection: within the single table, the rules
+    # chained by continue from one start form a co-hit window (the first hit
+    # without continue stops the evaluation, so rules of different windows
+    # never co-hit); the otherwise rule ends every window.
     sibling_reads: set[tuple[str, str, str]] = set()
     for _from_id, tables in tables_by_step.items():
+        branches = [b for b in tables[0]["rules"] if isinstance(b, dict)]
         windows: list[set[str]] = []
-        window_tables = 0
-        for table in tables:
-            branches = [b for b in table["branches"] if isinstance(b, dict)]
-            table_has_window = False
-            for start in range(len(branches)):
-                index = start
-                window: set[str] = set()
-                while index < len(branches):
-                    branch = branches[index]
-                    if branch.get("when") == DEFAULT_BRANCH_WHEN:
-                        break
-                    window.update(branch_step_targets(branch))
-                    if not branch.get("continue"):
-                        break
-                    index += 1
-                if len(window) > 1:
-                    windows.append(window)
-                    table_has_window = True
-            if table_has_window:
-                window_tables += 1
-        if window_tables > 1:
-            # Cross-table co-hit approximation: any target of any window can
-            # meet any other (both tables hitting in the same evaluation)
-            windows.append(set().union(*windows))
+        for start in range(len(branches)):
+            index = start
+            window: set[str] = set()
+            while index < len(branches):
+                branch = branches[index]
+                if branch.get("when") == DEFAULT_BRANCH_WHEN:
+                    break
+                window.update(branch_step_targets(branch))
+                if not branch.get("continue"):
+                    break
+                index += 1
+            if len(window) > 1:
+                windows.append(window)
         for window in windows:
             for reader_id in window:
                 reader_step = steps.get(reader_id) or {}
@@ -1201,15 +1708,15 @@ def validate_template(
             and (
                 not tables_by_step.get(step_id)
                 or any(
-                    isinstance(branch, dict) and branch.get("to") == END_LITERAL
+                    isinstance(rule, dict) and rule.get("to") == END_LITERAL
                     for table in tables_by_step.get(step_id, [])
-                    for branch in table["branches"]
+                    for rule in table["rules"]
                 )
             )
             for step_id in steps
         )
         if not terminal_reachable:
-            errors.append('从 entry 出发不可达任何终态路径（终态步骤 / to:"end" 分支）')
+            errors.append('从 entry 出发不可达任何终态路径（终态步骤 / to:"end" 规则）')
         join_steps = {
             step_id
             for step_id, step in steps.items()

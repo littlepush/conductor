@@ -42,8 +42,7 @@ def job_prompt_text(row: dict) -> str:
 COMPETE = {
     "name": "compete-serial",
     "entry": "brief",
-    "deliverables": ["proposal_a", "proposal_b", "chosen"],
-    "final_response": {"artifact": "chosen"},
+    "final_response": {"artifact": "judge.step_response"},
     "steps": {
         "brief": {
             "provider": "fake",
@@ -53,29 +52,26 @@ COMPETE = {
         "plan_a": {
             "provider": "fake",
             "config": "稳妥方案",
-            "outputs": [{"name": "proposal_a", "format": "origin"}],
             "routing": [{"when": True, "to": "judge"}],
         },
         "plan_b": {
             "provider": "fake",
             "config": "大胆方案",
-            "outputs": [{"name": "proposal_b", "format": "origin"}],
             "routing": [{"when": True, "to": "judge"}],
         },
         "judge": {
             "provider": "fake",
-            "extra_inputs": ["proposal_a", "proposal_b"],
+            "extra_inputs": ["plan_a.step_response", "plan_b.step_response"],
             "config": "评审并择优",
             "outputs": [
+                {"name": "verdict", "format": {"type": "enum", "values": ["已选定", "全部不合格"]}}
+            ],
+            "routing": [
                 {
-                    "name": "verdict",
-                    "format": {"type": "enum", "values": ["已选定", "全部不合格"]},
-                    "routing": [
-                        {"when": "已选定", "to": "end"},
-                        {"when": "otherwise", "to": "manual_review"},
-                    ],
+                    "when": [{"output": "verdict", "op": "match", "value": "已选定"}],
+                    "to": "end",
                 },
-                {"name": "chosen", "format": "origin"},
+                {"when": "otherwise", "to": "manual_review"},
             ],
         },
         "manual_review": {"provider": "fake", "config": "人工处理汇总"},
@@ -116,13 +112,13 @@ async def test_compete_fanout_e2e(podium_config, tmp_path) -> None:
             ("plan_b", 1),
             ("judge", 1),
         ]
-        # The artifacts: two candidate plans + the best-pick conclusion
+        # The artifacts: the two branches' built-in response entries (protocol v4)
         status, arts = await http_json(
             "GET", f"{pod.base_url}/api/sessions/{session_id}/turns/{turn_id}/artifacts"
         )
         by_name = {a["name"]: a for a in arts["items"]}
-        assert by_name["proposal_a"]["content"] == "方案 A 全文"
-        assert by_name["proposal_b"]["content"] == "方案 B 全文"
+        assert by_name["plan_a.step_response"]["content"] == "方案 A 全文"
+        assert by_name["plan_b.step_response"]["content"] == "方案 B 全文"
         # The activation registry: the two targets of the fan-out wave (wave 1) + judge's two arrivals (one row each)
         rows = await pod.store.list_job_activations_by_turn(turn_id)
         assert [(r["target_step_id"], r["wave_seq"], r["state"]) for r in rows] == [
@@ -137,55 +133,70 @@ async def test_compete_fanout_e2e(podium_config, tmp_path) -> None:
         )
         judge_prompt = job_prompt_text(judge_row)
         assert "# 输入信息" in judge_prompt
-        assert "## proposal_a\n方案 A 全文" in judge_prompt
-        assert "## proposal_b\n方案 B 全文" in judge_prompt
+        assert "## plan_a.step_response\n方案 A 全文" in judge_prompt
+        assert "## plan_b.step_response\n方案 B 全文" in judge_prompt
 
 
 # ---- §4.2.7 tag routing ----
 
 
 def tag_dispatch_template(always_variant: bool = False) -> dict:
-    """Tag routing (v3): routing lives on a dedicated list entry; the archive variant
-    leads with a when=true continue branch."""
+    """Tag routing (v4): the routing lives on the step's single table with contains atoms
+    over the list entry; the archive variant spells the unconditional parallel branch via
+    to lists on every rule (when=true cannot share a table with conditional rules)."""
     tags_routing = [
-        {"when": {"contains": "风险"}, "continue": True, "to": "risk_check"},
-        {"when": {"contains": "合规"}, "continue": True, "to": "compliance_review"},
+        {
+            "when": [{"output": "tags", "op": "contains", "value": "风险"}],
+            "continue": True,
+            "to": "risk_check",
+        },
+        {
+            "when": [{"output": "tags", "op": "contains", "value": "合规"}],
+            "continue": True,
+            "to": "compliance_review",
+        },
         {"when": "otherwise", "to": "summarize"},
     ]
     if always_variant:
+        # the always-archive variant: archive rides every exit path as a to-list member
         tags_routing = [
-            {"when": True, "continue": True, "to": "archive"},
-            *tags_routing[:-1],
+            {
+                "when": [{"output": "tags", "op": "contains", "value": "风险"}],
+                "continue": True,
+                "to": ["risk_check", "archive"],
+            },
+            {
+                "when": [{"output": "tags", "op": "contains", "value": "合规"}],
+                "continue": True,
+                "to": ["compliance_review", "archive"],
+            },
+            {"when": "otherwise", "to": ["archive", "summarize"]},
         ]
     steps = {
         "analyze": {
             "provider": "fake",
             "config": "分析诉求并列出标签",
-            "outputs": [
-                {
-                    "name": "tags",
-                    "format": {"type": "list", "items": {"type": "string"}},
-                    "routing": tags_routing,
-                }
-            ],
+            "outputs": [{"name": "tags", "format": {"type": "list", "items": {"type": "string"}}}],
+            "routing": tags_routing,
         },
         "risk_check": {
             "provider": "fake",
             "config": "风险排查",
-            "outputs": [{"name": "risk-out", "format": "origin"}],
             "routing": [{"when": True, "to": "summarize"}],
         },
         "compliance_review": {
             "provider": "fake",
             "config": "合规审查",
-            "outputs": [{"name": "comp-out", "format": "origin"}],
             "routing": [{"when": True, "to": "summarize"}],
         },
         "summarize": {
             "provider": "fake",
             "config": "汇总输出最终建议",
-            "extra_inputs": ["analyze.response", "risk-out", "comp-out"],
-            "outputs": [{"name": "final", "format": "origin"}],
+            "extra_inputs": [
+                "analyze.step_response",
+                "risk_check.step_response",
+                "compliance_review.step_response",
+            ],
         },
     }
     if always_variant:
@@ -198,7 +209,7 @@ def tag_dispatch_template(always_variant: bool = False) -> dict:
     return {
         "name": name,
         "entry": "analyze",
-        "final_response": {"artifact": "final"},
+        "final_response": {"artifact": "summarize.step_response"},
         "steps": steps,
     }
 
@@ -254,8 +265,8 @@ async def test_tag_dispatch_both_tags(podium_config, tmp_path) -> None:
     ]
     summarize_prompt = prompts["summarize"]
     assert "# 输入信息" in summarize_prompt
-    assert "## risk-out\n风险报告" in summarize_prompt
-    assert "## comp-out\n合规结论" in summarize_prompt
+    assert "## risk_check.step_response\n风险报告" in summarize_prompt
+    assert "## compliance_review.step_response\n合规结论" in summarize_prompt
 
 
 @pytest.mark.asyncio
@@ -269,8 +280,8 @@ async def test_tag_dispatch_single_tag(podium_config, tmp_path) -> None:
         ("summarize", 1),
     ]
     summarize_prompt = prompts["summarize"]
-    assert "## risk-out\n风险报告" in summarize_prompt
-    assert "comp-out" not in summarize_prompt
+    assert "## risk_check.step_response\n风险报告" in summarize_prompt
+    assert "compliance_review.step_response" not in summarize_prompt
 
 
 @pytest.mark.asyncio
@@ -304,32 +315,29 @@ async def test_tag_dispatch_always_variant(podium_config, tmp_path) -> None:
 FOUR_PARTY_FANOUT = {
     "name": "four-party-fanout",
     "entry": "archer",
-    "deliverables": ["verdict_report"],
-    "final_response": {"artifact": "verdict_report"},
+    "final_response": {"artifact": "clara.step_response"},
     "steps": {
         "archer": {
             "provider": "fake",
             "config": "请依据讨论纪要产出规划方案",
-            "outputs": [{"name": "plan", "format": "origin"}],
             "routing": [{"when": True, "to": ["faker_review", "dalaran_review"]}],
         },
         "faker_review": {
             "provider": "fake",
-            "extra_inputs": ["plan"],
+            "extra_inputs": ["archer.step_response"],
             "config": "请从可行性角度审查方案",
             "routing": [{"when": True, "to": "clara"}],
         },
         "dalaran_review": {
             "provider": "fake",
-            "extra_inputs": ["plan"],
+            "extra_inputs": ["archer.step_response"],
             "config": "请从严谨性角度审查方案",
             "routing": [{"when": True, "to": "clara"}],
         },
         "clara": {
             "provider": "fake",
-            "extra_inputs": ["faker_review.response", "dalaran_review.response"],
+            "extra_inputs": ["faker_review.step_response", "dalaran_review.step_response"],
             "config": "「输入信息」是两方审查意见，请仲裁并输出最终结论。",
-            "outputs": [{"name": "verdict_report", "format": "origin"}],
         },
     },
 }
@@ -368,8 +376,8 @@ async def test_four_party_fanout_rewrite(podium_config, tmp_path) -> None:
         ]
         clara_row = await pod.store.get_job(jobs[3]["job_id"])
         clara_prompt = job_prompt_text(clara_row)
-        assert "## faker_review.response\n可行性意见" in clara_prompt
-        assert "## dalaran_review.response\n严谨性意见" in clara_prompt
+        assert "## faker_review.step_response\n可行性意见" in clara_prompt
+        assert "## dalaran_review.step_response\n严谨性意见" in clara_prompt
 
 
 # ---- T3 parallelism (§8.4 items 1 / 2 / 10: overlapping true-concurrency intervals) ----
@@ -378,8 +386,7 @@ COMPETE_PARALLEL = {
     "name": "compete-parallel",
     "entry": "brief",
     "max_parallel": 4,
-    "deliverables": ["proposal_a", "proposal_b", "chosen"],
-    "final_response": {"artifact": "chosen"},
+    "final_response": {"artifact": "judge.step_response"},
     "steps": {
         # mode=parallel: both branches of brief's fan-out wave are in flight at the same time (real baton processes)
         "brief": {
@@ -391,29 +398,26 @@ COMPETE_PARALLEL = {
         "plan_a": {
             "provider": "fake",
             "config": "稳妥方案",
-            "outputs": [{"name": "proposal_a", "format": "origin"}],
             "routing": [{"when": True, "to": "judge"}],
         },
         "plan_b": {
             "provider": "fake",
             "config": "大胆方案",
-            "outputs": [{"name": "proposal_b", "format": "origin"}],
             "routing": [{"when": True, "to": "judge"}],
         },
         "judge": {
             "provider": "fake",
-            "extra_inputs": ["proposal_a", "proposal_b"],
+            "extra_inputs": ["plan_a.step_response", "plan_b.step_response"],
             "config": "评审并择优",
             "outputs": [
+                {"name": "verdict", "format": {"type": "enum", "values": ["已选定", "全部不合格"]}}
+            ],
+            "routing": [
                 {
-                    "name": "verdict",
-                    "format": {"type": "enum", "values": ["已选定", "全部不合格"]},
-                    "routing": [
-                        {"when": "已选定", "to": "end"},
-                        {"when": "otherwise", "to": "end"},
-                    ],
+                    "when": [{"output": "verdict", "op": "match", "value": "已选定"}],
+                    "to": "end",
                 },
-                {"name": "chosen", "format": "origin"},
+                {"when": "otherwise", "to": "end"},
             ],
         },
     },
@@ -460,5 +464,5 @@ async def test_compete_parallel_branches_overlap(podium_config, tmp_path) -> Non
         # judge renders both sources (under parallelism the subsection order = the completion-evaluation order, nondeterministic)
         judge_row = await pod.store.get_job(by_step["judge"]["job_id"])
         judge_prompt = job_prompt_text(judge_row)
-        assert "## proposal_a\n方案 A 全文" in judge_prompt
-        assert "## proposal_b\n方案 B 全文" in judge_prompt
+        assert "## plan_a.step_response\n方案 A 全文" in judge_prompt
+        assert "## plan_b.step_response\n方案 B 全文" in judge_prompt

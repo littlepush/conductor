@@ -239,8 +239,7 @@ def dispatch_template(mode: str | None = None, targets: list[str] | None = None)
         "join": {
             "provider": "fake",
             "config": "汇总",
-            "extra_inputs": [f"{target}.response" for target in targets],
-            "outputs": [{"name": "out", "format": "origin"}],
+            "extra_inputs": [f"{target}.step_response" for target in targets],
         },
     }
     for target in targets:
@@ -252,7 +251,7 @@ def dispatch_template(mode: str | None = None, targets: list[str] | None = None)
     body = {
         "name": "dispatch",
         "entry": "brief",
-        "final_response": {"artifact": "out"},
+        "final_response": {"artifact": "join.step_response"},
         "steps": steps,
     }
     if mode is not None:
@@ -286,7 +285,7 @@ async def test_parallel_wave_branches_overlap(store) -> None:
     jobs = await store.list_jobs_by_turn(turn_id)
     assert [j["step_id"] for j in jobs] == ["brief", "b", "c", "join"]
     join_prompt = runner.prompts[-1][1]
-    assert "## b.response" in join_prompt and "## c.response" in join_prompt
+    assert "## b.step_response" in join_prompt and "## c.step_response" in join_prompt
 
 
 @pytest.mark.asyncio
@@ -307,27 +306,26 @@ async def test_serial_wave_one_at_a_time(store) -> None:
 
 
 def limit_template(*, mode: str, targets: int, max_parallel: int, with_format: bool) -> dict:
-    """brief -> N targets (all routing to join); targets may declare a format (the formatter counting)."""
+    """brief -> N targets (all routing to join); targets may declare a formatted entry (the formatter counting)."""
     target_steps: dict = {}
     for i in range(targets):
-        entry_format: dict = "origin"
+        outputs: list[dict] = []
         if with_format:
-            entry_format = {"type": "string", "max_length": 100}
+            outputs = [{"name": f"t{i}", "format": {"type": "string", "max_length": 100}}]
         target_steps[f"t{i}"] = {
             "provider": "fake",
             "config": f"t{i}",
-            "outputs": [{"name": f"t{i}", "format": entry_format}],
+            **({"outputs": outputs} if outputs else {}),
             "routing": [{"when": True, "to": "join"}],
         }
     target_steps["join"] = {
         "provider": "fake",
         "config": "汇总",
-        "outputs": [{"name": "out", "format": "origin"}],
     }
     return {
         "name": "limit",
         "entry": "brief",
-        "final_response": {"artifact": "out"},
+        "final_response": {"artifact": "join.step_response"},
         "max_parallel": max_parallel,
         "steps": {
             "brief": {
@@ -397,7 +395,7 @@ async def test_same_step_reentry_queued_serially(store) -> None:
     body = {
         "name": "reentry",
         "entry": "brief",
-        "final_response": {"artifact": "w"},
+        "final_response": {"artifact": "w.step_response"},
         "max_parallel": 4,
         "steps": {
             "brief": {
@@ -412,7 +410,6 @@ async def test_same_step_reentry_queued_serially(store) -> None:
             "w": {
                 "provider": "fake",
                 "config": "共用步骤",
-                "outputs": [{"name": "w", "format": "origin"}],
             },
         },
     }
@@ -445,9 +442,8 @@ async def test_failed_fast_terminates_parallel_round(store) -> None:
     body["steps"]["manual"] = {
         "provider": "fake",
         "config": "永不执行",
-        "outputs": [{"name": "out", "format": "origin"}],
     }
-    body["final_response"] = {"artifact": "out"}
+    body["final_response"] = {"artifact": "manual.step_response"}
     body["steps"]["brief"]["routing"] = [{"when": True, "to": ["boom", "ok", "manual"]}]
     turn_id, row = await run_engine(store, body, runner)
     assert row["status"] == "failed"
@@ -470,7 +466,7 @@ def any_template(*, mode: str = "parallel") -> dict:
     return {
         "name": "any",
         "entry": "brief",
-        "final_response": {"artifact": "x"},
+        "final_response": {"artifact": "x.step_response"},
         "steps": {
             "brief": {
                 "provider": "fake",
@@ -492,8 +488,7 @@ def any_template(*, mode: str = "parallel") -> dict:
                 "provider": "fake",
                 "config": "汇聚",
                 "join": "any",
-                "extra_inputs": ["slow.response", "fast.response"],
-                "outputs": [{"name": "x", "format": "origin"}],
+                "extra_inputs": ["slow.step_response", "fast.step_response"],
             },
         },
     }
@@ -514,8 +509,8 @@ async def test_join_any_first_completed_enters_and_cancels_sibling(store) -> Non
     x_jobs = [j for j in jobs if j["step_id"] == "x"]
     assert len(x_jobs) == 1
     x_prompt = runner.prompts[-1][1]
-    # fast completed and wrote its auto response; slow was cancelled mid-run (no artifact -> omitted)
-    assert "## fast.response\nfast 输出" in x_prompt
+    # fast completed and wrote its built-in entry; slow was cancelled mid-run (no artifact -> omitted)
+    assert "## fast.step_response\nfast 输出" in x_prompt
     assert "## slow" not in x_prompt
     slow_msgs = await store.list_job_messages(turn_id, x_jobs[0]["job_id"], role="assistant")
     _ = slow_msgs
@@ -552,7 +547,7 @@ async def test_any_cancellation_spares_in_flight_join_step(store) -> None:
     body = {
         "name": "any-spare",
         "entry": "brief",
-        "final_response": {"artifact": "x"},
+        "final_response": {"artifact": "x.step_response"},
         "max_parallel": 4,
         "steps": {
             "brief": {"provider": "fake", "config": "任务书", "mode": "parallel"},
@@ -562,13 +557,11 @@ async def test_any_cancellation_spares_in_flight_join_step(store) -> None:
                 "provider": "fake",
                 "config": "汇聚评审",
                 "join": "all",
-                "outputs": [{"name": "judge", "format": "origin"}],
             },
             "x": {
                 "provider": "fake",
                 "config": "任一汇聚",
                 "join": "any",
-                "outputs": [{"name": "x", "format": "origin"}],
             },
         },
     }
@@ -601,6 +594,7 @@ async def test_branch_cancel_wakes_declared_human_waiter(store) -> None:
     body = {
         "name": "human-cancel",
         "entry": "brief",
+        "final_response": {"artifact": "ask.step_response"},
         "steps": {
             "brief": {
                 "provider": "fake",
@@ -636,6 +630,7 @@ async def test_failed_branch_terminates_in_flight_formatter(store) -> None:
     body = {
         "name": "fmt-cancel",
         "entry": "brief",
+        "final_response": {"artifact": "fmt.step_response"},
         "steps": {
             "brief": {
                 "provider": "fake",
@@ -679,6 +674,7 @@ async def test_failed_terminate_cancels_descendant_subrounds(store) -> None:
     body = {
         "name": "subtree-cancel",
         "entry": "brief",
+        "final_response": {"artifact": "s1.step_response"},
         "max_parallel": 4,
         "steps": {
             "brief": {
@@ -739,12 +735,13 @@ async def test_turn_timeout_terminates_all_parallel_branches(store) -> None:
 
 @pytest.mark.asyncio
 async def test_conditional_fan_out_in_parallel_mode(store) -> None:
-    """Conditional fan-out + parallel (§8.4 item 2): brief declares a marker contract, and the two rules fan out per
-    the verdict condition — hitting "通过" fans out two branches executing in parallel, and the other rule's target
-    does not enter."""
+    """Conditional fan-out + parallel (§8.4 item 2): brief declares an enum entry, and the
+    step's rules fan out per the verdict condition — hitting "通过" fans out two branches
+    executing in parallel, and the other rule's target does not enter."""
     body = {
         "name": "label-parallel",
         "entry": "brief",
+        "final_response": {"artifact": "brief.step_response"},
         "steps": {
             "brief": {
                 "provider": "fake",
@@ -753,17 +750,20 @@ async def test_conditional_fan_out_in_parallel_mode(store) -> None:
                 "outputs": [
                     {"name": "verdict", "format": {"type": "enum", "values": ["通过", "驳回"]}}
                 ],
+                "routing": [
+                    {
+                        "when": [{"output": "verdict", "op": "match", "value": "通过"}],
+                        "to": ["b1", "b2"],
+                    },
+                    {"when": [{"output": "verdict", "op": "match", "value": "驳回"}], "to": "c"},
+                    {"when": "otherwise", "to": "end"},
+                ],
             },
             "b1": {"provider": "fake", "config": "通过分支1"},
             "b2": {"provider": "fake", "config": "通过分支2"},
             "c": {"provider": "fake", "config": "驳回分支"},
         },
     }
-    body["steps"]["brief"]["outputs"][0]["routing"] = [
-        {"when": "通过", "to": ["b1", "b2"]},
-        {"when": "驳回", "to": "c"},
-        {"when": "otherwise", "to": "end"},
-    ]
 
     # brief's formatter submits the enum's first value (通过)
     runner = GatedRunner(store)

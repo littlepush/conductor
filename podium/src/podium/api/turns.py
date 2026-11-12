@@ -156,12 +156,10 @@ async def list_turns(request: web.Request) -> web.Response:
 async def get_turn(request: web.Request) -> web.Response:
     """GET /api/sessions/{sid}/turns/{tid}: the turn detail (the ownership check).
 
-    The C3 extension (§4.5): attaches jobs (all job rows) and deliverables (the
-    delivery key list declared by the template; an empty list for a single
-    turn). During a wait (§4.4): the turn stays running, with wait_kind and
-    waiting_request given additionally — the client judges "human intervention
-    needed" from them (the criterion is the wait kind of the job, not the turn
-    state).
+    The C3 extension (§4.5): attaches jobs (all job rows). During a wait
+    (§4.4): the turn stays running, with wait_kind and waiting_request given
+    additionally — the client judges "human intervention needed" from them
+    (the criterion is the wait kind of the job, not the turn state).
     """
     session_id = request.match_info["session_id"]
     turn_id = request.match_info["turn_id"]
@@ -171,11 +169,6 @@ async def get_turn(request: web.Request) -> web.Response:
         return not_found(f"turn 不存在或不属于该会话：{turn_id}")
     detail = turn_to_api(row)
     detail["jobs"] = [job_to_api(job) for job in await store.list_jobs_by_turn(turn_id)]
-    deliverables: list[str] = []
-    if row.get("template_json"):
-        body = json.loads(row["template_json"])
-        deliverables = list(body.get("deliverables") or [])
-    detail["deliverables"] = deliverables
     waiting = await store.get_waiting_human_job(turn_id)
     detail["wait_kind"] = (waiting.get("wait_kind") or WAIT_KIND_DECLARED) if waiting else None
     detail["waiting_request"] = (
@@ -385,12 +378,14 @@ async def _submit_declared_human_input(
 ) -> web.Response:
     """The submit of a declared wait (a template-declared human step): the current path.
 
-    - text is required and non-empty; for a step declaring an enum output entry,
-      verdict is required and ∈ the enum (otherwise 400); a step without an
-      enum entry does not allow submitting a verdict;
+    - text is required and non-empty; for a step declaring an enum output entry
+      (the human_enum_choice formatter's domain — rendered as a choice control
+      by the frontend), verdict is required and ∈ the enum (otherwise 400); a
+      step without an enum entry does not allow submitting a verdict;
     - on a successful submit: the verdict (when present) is written into the
       entry (the artifacts table), the full text is materialized as a message
-      attributed to the human job (role=user / origin=human), and the job is
+      attributed to the human job (role=user / origin=human; the engine then
+      writes it as the built-in step_response entry), and the job is
       completed;
     - no waiting human confirmation -> 409 (a duplicate / late submit).
     """
@@ -406,15 +401,12 @@ async def _submit_declared_human_input(
     template_body = json.loads(row["template_json"]) if row.get("template_json") else {}
     step = (template_body.get("steps") or {}).get(job["step_id"]) or {}
     enum_entry = None
-    origin_entry = None
     for entry in step.get("outputs") or []:
         if not isinstance(entry, dict):
             continue
         fmt = entry.get("format")
         if isinstance(fmt, dict) and fmt.get("type") == "enum" and enum_entry is None:
             enum_entry = entry
-        elif fmt == "origin" and origin_entry is None:
-            origin_entry = entry
     if enum_entry is not None:
         if verdict is None:
             return bad_request("该步骤声明了 enum 输出条目，verdict 必填")
@@ -425,30 +417,18 @@ async def _submit_declared_human_input(
         return bad_request("该步骤未声明 enum 输出条目，不允许提交 verdict")
 
     now = now_ts()
-    if enum_entry is not None or origin_entry is not None:
+    if enum_entry is not None:
         from podium.conductor import artifacts as artifacts_mod
 
-        writes = []
-        if enum_entry is not None:
-            writes.append(
-                (
-                    str(enum_entry["name"]),
-                    json.dumps(verdict, ensure_ascii=False),
-                    True,
-                    enum_entry["format"],
-                    str(enum_entry.get("consume") or "always"),
-                )
+        writes = [
+            (
+                str(enum_entry["name"]),
+                json.dumps(verdict, ensure_ascii=False),
+                True,
+                enum_entry["format"],
+                str(enum_entry.get("consume") or "always"),
             )
-        if origin_entry is not None:
-            writes.append(
-                (
-                    str(origin_entry["name"]),
-                    text,
-                    False,
-                    None,
-                    str(origin_entry.get("consume") or "always"),
-                )
-            )
+        ]
         for name, content, formatted, format_spec, consume in writes:
             await artifacts_mod.write_artifact(
                 store,

@@ -19,13 +19,13 @@ A collection of pure functions, doing no IO at all:
 Since the dataflow upgrade, step-to-step data flows only through named
 artifacts: the "previous step output" / "upstream step outputs" sections are
 gone — a step that wants a predecessor's full response declares the reserved
-`<step_id>.response` artifact as an input key.
+`<step_id>.step_response` artifact as an input key.
 
 Usage examples:
     prompt = render_step_prompt(
         user_input="tweak the login page",
         config="please review the proposal",
-        extra_inputs=[("design.response", "the full proposal text...")],
+        extra_inputs=[("design.step_response", "the full proposal text...")],
     )
     blocks = append_environment_hint(
         [{"type": "text", "text": prompt}],
@@ -167,7 +167,7 @@ def render_step_prompt(
       (the omit-if-missing rule); an empty list / None omits the whole
       section. There is no implicit "previous step output" — a step that
       wants the predecessor's full response reads the reserved
-      `<step_id>.response` artifact;
+      `<step_id>.step_response` artifact;
     - config: the step instructions as-is (the last section, close to the end
       for better compliance).
     Over 1 MiB raises PromptAssemblyError.

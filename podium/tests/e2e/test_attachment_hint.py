@@ -292,14 +292,11 @@ MARKER_TEMPLATE = {
             "provider": "fake",
             "config": "做 A",
             "outputs": [
-                {
-                    "name": "verdict",
-                    "format": {"type": "enum", "values": ["通过", "不通过"]},
-                    "routing": [
-                        {"when": "通过", "to": "end"},
-                        {"when": "不通过", "to": "end"},
-                    ],
-                }
+                {"name": "verdict", "format": {"type": "enum", "values": ["通过", "不通过"]}}
+            ],
+            "routing": [
+                {"when": [{"output": "verdict", "op": "match", "value": "通过"}], "to": "end"},
+                {"when": [{"output": "verdict", "op": "match", "value": "不通过"}], "to": "end"},
             ],
         }
     },

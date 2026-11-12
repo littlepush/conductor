@@ -42,11 +42,10 @@ def gate_template(**overrides) -> dict:
                 "type": "human",
                 "config": "等待人工确认",
                 "outputs": [
-                    {
-                        "name": "verdict",
-                        "format": {"type": "enum", "values": ["通过", "驳回"]},
-                        "routing": [{"when": "通过", "to": "end"}],
-                    }
+                    {"name": "verdict", "format": {"type": "enum", "values": ["通过", "驳回"]}}
+                ],
+                "routing": [
+                    {"when": [{"output": "verdict", "op": "match", "value": "通过"}], "to": "end"}
                 ],
             }
         },

@@ -37,34 +37,34 @@ TURN_TIMEOUT = 60.0
 DEV_PIPELINE = {
     "name": "dev-pipeline",
     "entry": "archer",
-    "deliverables": ["delivery_report"],
-    "final_response": {"artifact": "delivery_report"},
+    "final_response": {"artifact": "saber.step_response"},
     "steps": {
         "archer": {
             "provider": "fake",
             "config": "请完成方案设计",
-            "outputs": [{"name": "plan", "format": "origin", "update_mode": "overwrite"}],
             "routing": [{"when": True, "to": "clara_review"}],
         },
         "clara_review": {
             "provider": "fake",
-            "extra_inputs": ["plan"],
+            "extra_inputs": ["archer.step_response"],
             "config": "请审阅方案",
             "outputs": [
+                {"name": "verdict", "format": {"type": "enum", "values": ["通过", "需修改"]}}
+            ],
+            "routing": [
                 {
-                    "name": "verdict",
-                    "format": {"type": "enum", "values": ["通过", "需修改"]},
-                    "routing": [
-                        {"when": "需修改", "to": "archer"},
-                        {"when": "通过", "to": "saber"},
-                    ],
-                }
+                    "when": [{"output": "verdict", "op": "match", "value": "需修改"}],
+                    "to": "archer",
+                },
+                {
+                    "when": [{"output": "verdict", "op": "match", "value": "通过"}],
+                    "to": "saber",
+                },
             ],
         },
         "saber": {
             "provider": "fake",
             "config": "请完成交付",
-            "outputs": [{"name": "delivery_report", "format": "origin"}],
         },
     },
 }
@@ -82,14 +82,17 @@ VERIFY_PIPELINE = {
             "provider": "fake",
             "config": "最终校验",
             "outputs": [
+                {"name": "verdict", "format": {"type": "enum", "values": ["通过", "不通过"]}}
+            ],
+            "routing": [
                 {
-                    "name": "verdict",
-                    "format": {"type": "enum", "values": ["通过", "不通过"]},
-                    "routing": [
-                        {"when": "通过", "to": "end"},
-                        {"when": "不通过", "to": "end"},
-                    ],
-                }
+                    "when": [{"output": "verdict", "op": "match", "value": "通过"}],
+                    "to": "end",
+                },
+                {
+                    "when": [{"output": "verdict", "op": "match", "value": "不通过"}],
+                    "to": "end",
+                },
             ],
         },
     },
@@ -221,11 +224,10 @@ async def test_dev_pipeline_full_success_with_rework(podium_config, tmp_path) ->
         session_id = await make_session(pod.store, default_provider="fake")
         turn_id = await publish(pod, session_id, tmp_path, "dev-pipeline")
         detail = await wait_turn_terminal(pod, session_id, turn_id)
-        # Successful wrap-up; final_response = saber's delivery report (not the intermediate review output)
+        # Successful wrap-up; final_response = saber's built-in response entry (not the intermediate review output)
         assert detail["status"] == "completed"
         assert detail["response"] == "交付报告全文"
         assert detail["mode"] == "orchestrated"
-        assert detail["deliverables"] == ["delivery_report"]
         # The job sequence (HTTP endpoint): archer iterates twice (rework), clara iterates twice, saber once
         jobs = await get_jobs(pod, session_id, turn_id)
         assert [
@@ -247,13 +249,13 @@ async def test_dev_pipeline_full_success_with_rework(podium_config, tmp_path) ->
         ]
         # The usage aggregation = accumulated across the jobs
         assert detail["usage"]["total_tokens"] == 10 + 8 + 6 + 4 + 3
-        # The artifacts (HTTP endpoint): plan is archer's latest round; the delivery report lands in the deliverable
+        # The artifacts (HTTP endpoint): archer's built-in entry is the latest round; saber's entry carries the report
         status, arts = await http_json(
             "GET", f"{pod.base_url}/api/sessions/{session_id}/turns/{turn_id}/artifacts"
         )
         by_name = {a["name"]: a for a in arts["items"]}
-        assert by_name["plan"]["content"] == "方案 v2 修订版"
-        assert by_name["delivery_report"]["content"] == "交付报告全文"
+        assert by_name["archer.step_response"]["content"] == "方案 v2 修订版"
+        assert by_name["saber.step_response"]["content"] == "交付报告全文"
         # Messages attributed by job (direct store query: the messages API does not distinguish jobs; attribution is jobs semantics)
         archer2 = [j for j in jobs if j["kind"] == "step"][2]
         msgs = await pod.store.list_job_messages(turn_id, archer2["job_id"], role="assistant")
@@ -390,12 +392,11 @@ async def test_turn_timeout_e2e(podium_config, tmp_path) -> None:
 QUESTION_PIPELINE = {
     "name": "question-pipeline",
     "entry": "ask",
-    "final_response": {"artifact": "plan"},
+    "final_response": {"artifact": "ask.step_response"},
     "steps": {
         "ask": {
             "provider": "fake",
             "config": "请先确认数据库类型",
-            "outputs": [{"name": "plan", "format": "origin"}],
             "on_human_request": "terminate",
             "routing": [{"when": True, "to": "next"}],
         },
@@ -548,14 +549,17 @@ HUMAN_JUDGE_PIPELINE = {
             "provider": "fake",
             "config": "请判断诉求能否自动处理",
             "outputs": [
+                {"name": "verdict", "format": {"type": "enum", "values": ["通过", "需修改"]}}
+            ],
+            "routing": [
                 {
-                    "name": "verdict",
-                    "format": {"type": "enum", "values": ["通过", "需修改"]},
-                    "routing": [
-                        {"when": "需修改", "to": "fix"},
-                        {"when": "通过", "to": "end"},
-                    ],
-                }
+                    "when": [{"output": "verdict", "op": "match", "value": "需修改"}],
+                    "to": "fix",
+                },
+                {
+                    "when": [{"output": "verdict", "op": "match", "value": "通过"}],
+                    "to": "end",
+                },
             ],
         },
         "fix": {"provider": "fake", "config": "请修复"},
@@ -642,7 +646,6 @@ async def test_human_node_with_judge_step_e2e(podium_config, tmp_path) -> None:
 FMT_PIPELINE = {
     "name": "fmt-pipeline",
     "entry": "writer",
-    "deliverables": ["doc"],
     "final_response": {"artifact": "doc"},
     "steps": {
         "writer": {

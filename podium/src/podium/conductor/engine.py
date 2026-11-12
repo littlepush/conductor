@@ -13,8 +13,9 @@ decision":
   only through named artifacts — extra_inputs read keys by name (the
   consume=once entries are consumed by the entering wave, and keys without a
   value are omitted from the prompt); every completed step's final message is
-  also auto-written as the reserved `<step_id>.response` artifact, so any
-  step is referenceable without declaring an output entry;
+  also auto-written as the reserved `<step_id>.step_response` artifact
+  (the built-in execution-output entry), so any step is referenceable
+  without declaring an output entry;
 - **Transition evaluation**: rules are evaluated in declaration order
   (condition equality + loop budget); the first hit takes effect; every
   evaluation writes a job_transitions audit row, committed in the same
@@ -54,7 +55,7 @@ from typing import Any
 
 from podium.bus import Bus
 from podium.conductor import artifacts as artifacts_mod
-from podium.conductor.contracts import branch_matches
+from podium.conductor.contracts import condition_matches
 from podium.conductor.human_request import (
     HUMAN_REQUEST_STOP_REASON,
     ON_HUMAN_REQUEST_TERMINATE,
@@ -77,9 +78,9 @@ from podium.conductor.resume import ResumePlan
 from podium.conductor.resume import chain_turn_ids as resume_chain_turn_ids
 from podium.conductor.resume import rebuild_iterations as resume_rebuild_iterations
 from podium.conductor.templates import (
+    BUILTIN_RESPONSE_KEY_SUFFIX,
     DEFAULT_MAX_PARALLEL,
-    DETECTOR_FALSE,
-    DETECTOR_TRUE,
+    DETECTOR_LOOP_ENTRY,
     END_LITERAL,
     LOOP_COUNT_DETECTOR_TYPE,
     branch_step_targets,
@@ -413,9 +414,9 @@ class Engine:
         resume_plan: ResumePlan | None = None,
     ) -> None:
         steps: dict = template.get("steps", {})
-        # The v3 routing tables (protocol of Issue #134): per step, the response
-        # table (step.routing) first, then the structured outputs entries that
-        # declare routing, in declaration order — the evaluation order
+        # The v4 routing tables (protocol of Issue #151): one ordered rule
+        # table per step (step.routing; conditions self-describe their signal
+        # entry) — the plural reader wraps it for the graph helpers
         tables_by_step: dict[str, list[dict]] = {}
         for step_id, step in steps.items():
             if not isinstance(step, dict):
@@ -503,9 +504,9 @@ class Engine:
             queue.clear()
 
         def _points_to(source_step: str, target_step: str) -> bool:
-            """Whether any branch of source_step's routing tables points at target_step (the outgoing edge of the forward decision)."""
+            """Whether any rule of source_step's routing table points at target_step (the outgoing edge of the forward decision)."""
             for table in tables_by_step.get(source_step, []):
-                for branch in table["branches"]:
+                for branch in table["rules"]:
                     if target_step in branch_step_targets(branch):
                         return True
             return False
@@ -738,13 +739,15 @@ class Engine:
                         extracted_output = await self._extracted_from_outputs(turn_id, step)
 
                 elif steps[current_step].get("type") == LOOP_COUNT_DETECTOR_TYPE:
-                    # ---- loop-count detector (v3 §4.4; Issue #137 naming pass):
+                    # ---- loop-count detector (v4 §4.4; expression executor):
                     # synchronous engine-side evaluation, no provider / process /
                     # agent resource. Reads the watched step's iteration count
                     # (inherited along the continuation chain via
-                    # resume_rebuild_iterations) and materializes the implicit
-                    # binary Result named after this step id ("true"/"false");
-                    # routing follows the same table evaluation as any other step.
+                    # resume_rebuild_iterations); the expression output lands
+                    # as the built-in string entry step_response ("true"/
+                    # "false") and the hidden string→bool formatter writes the
+                    # built-in boolean entry `loop`; routing follows the same
+                    # table evaluation as any other step.
                     step = steps[current_step]
                     seq_box["value"] += 1
                     seq = seq_box["value"]
@@ -752,7 +755,7 @@ class Engine:
                     watch = str(step.get("watch"))
                     limit = int(step.get("limit", 1))
                     reached = iterations.get(watch, 0) >= limit
-                    value = DETECTOR_TRUE if reached else DETECTOR_FALSE
+                    value = "true" if reached else "false"
                     job_id = new_job_id()
                     now = now_ts()
                     await self._store.insert_job(
@@ -790,21 +793,24 @@ class Engine:
                         jobs.append(job_row)
                     status = "completed"
                     prev_output = value
+                    # The built-in step_response entry is written by the shared
+                    # completion path below (same as any step); here only the
+                    # hidden string→bool conversion lands (the boolean entry loop)
                     await artifacts_mod.write_artifact(
                         self._store,
                         turn_id=turn_id,
                         session_id=session_id,
-                        name=current_step,
+                        name=f"{current_step}.{DETECTOR_LOOP_ENTRY}",
                         job_id=job_id,
-                        content=json.dumps(value, ensure_ascii=False),
+                        content=json.dumps(reached, ensure_ascii=False),
                         formatted=True,
-                        format_spec={"type": "enum", "values": [DETECTOR_TRUE, DETECTOR_FALSE]},
+                        format_spec={"type": "boolean"},
                         update_mode="overwrite",
                         consume="always",
                         created_at=now_ts(),
                         chain_turn_ids=chain,
                     )
-                    extracted_output = {current_step: value}
+                    extracted_output = {DETECTOR_LOOP_ENTRY: reached}
                 else:
                     # ---- agent step ----
                     step = steps[current_step]
@@ -1622,12 +1628,12 @@ class Engine:
     async def _extracted_from_outputs(
         self, turn_id: str, step: dict[str, Any]
     ) -> dict[str, Any] | None:
-        """The transition-evaluation value source: the structured values of the step's output entries (read from the artifacts table). Object entries lift their fields to top-level names (the condition key output.<字段> form)."""
+        """The routing-evaluation value source: the structured values of the step's output entries (read from the artifacts table). Object entries lift their fields to top-level names."""
         extracted: dict[str, Any] = {}
         for entry in step.get("outputs") or []:
             fmt = entry.get("format")
             if not isinstance(fmt, dict):
-                continue  # origin entries are not referenceable by conditions
+                continue  # malformed declarations never reach evaluation (validation reports)
             content = await artifacts_mod.read_artifact(self._store, turn_id, entry["name"])
             if content is None:
                 continue
@@ -1686,20 +1692,23 @@ class Engine:
         seq_box,
         jobs,
     ) -> tuple[str | None, str | None]:
-        """Process one structured output entry of a completed step (the unified outputs model).
+        """Process one structured output entry of a completed step (the semantic formatter, protocol v4).
 
-        Two channels: formatter_job = an ordinary baton job whose prompt asks the
-        agent to POST the extracted result to the receiving endpoint (the engine
-        waits on a submit waiter; missing / invalid submits repair-rerun within
-        the step's format_retries budget); llm_endpoint = a direct OpenAI-compatible
-        call with a forced tool_call (HTTP failures fail immediately without
-        consuming the budget; validation failures retry within the budget).
+        The channel is engine-selected (no template-level switch): the llm
+        endpoint is configured → a direct OpenAI-compatible call with a forced
+        tool_call (HTTP failures fail immediately without consuming the
+        budget; validation failures retry within the budget); otherwise the
+        semantic formatter degrades to an ordinary formatter baton job whose
+        prompt asks the agent to POST the extracted result to the receiving
+        endpoint (the engine waits on a submit waiter; missing / invalid
+        submits repair-rerun within the step's format_retries budget; the
+        executor comes from the template-level formatter setting and falls
+        back to the step's own provider — see _extract_via_formatter_job).
 
         Returns (result JSON text, None) or (None, failure reason); the caller turns
         a failure into the turn failure output_format_error.
         """
-        via = entry.get("via") or "formatter_job"
-        if via == "llm_endpoint":
+        if self._home is not None and load_llm_config(self._home) is not None:
             return await self._extract_via_llm_endpoint(
                 entry, response_text, step.get("format_retries", 1)
             )
@@ -1966,17 +1975,18 @@ class Engine:
             }
 
         outputs = step.get("outputs") or []
-        # The auto response artifact (D2): every completed step's final message is
-        # written as the reserved <step_id>.response origin artifact (always readable) —
-        # any step is referenceable downstream without declaring an output entry. For a
-        # human step the value is the submitted text (its materialized message).
+        # The built-in execution-output entry (protocol v4): every completed
+        # step's executor output (the job's final message; a human step's
+        # submitted text) is written as the reserved <step_id>.step_response
+        # string artifact (always readable) — any step is referenceable
+        # downstream without declaring an output entry.
         if prev_output:
             try:
                 await artifacts_mod.write_artifact(
                     self._store,
                     turn_id=turn_id,
                     session_id=session_id,
-                    name=f"{current_step}.response",
+                    name=f"{current_step}{BUILTIN_RESPONSE_KEY_SUFFIX}",
                     job_id=job_id,
                     content=prev_output,
                     formatted=False,
@@ -2005,59 +2015,53 @@ class Engine:
                 )
             extracted: dict[str, Any] = {}
             for entry in outputs:
-                fmt = entry.get("format")
-                if fmt == "origin":
-                    content: str | None = prev_output
-                    formatted = False
-                    format_spec = None
-                else:
-                    value_text, error = await self._process_output_entry(
-                        turn_id=turn_id,
-                        session_id=session_id,
-                        step_id=current_step,
-                        step=step,
-                        entry=entry,
-                        template=template,
-                        workdir=workdir,
-                        default_provider=default_provider,
-                        orchestration=orchestration,
-                        info=info,
-                        branch_ctxs=branch_ctxs,
-                        live_ctxs=live_ctxs,
-                        response_text=prev_output or "",
-                        iteration=iteration,
-                        seq_box=seq_box,
-                        jobs=jobs,
-                    )
-                    if error is not None:
-                        # A cancellation / turn timeout during the formatter takes precedence over the failure
-                        if orchestration.user_cancel_requested:
-                            return _sentinel("__cancel__")
-                        if orchestration.deadline_exceeded:
-                            return _sentinel("__deadline__")
-                        return _fail_result(
-                            "output_format_error",
-                            f"步骤 {current_step} 的条目 {entry.get('name')!r} 加工失败：{error}",
-                        )
-                    # The success path also checks the handle flags (a cancel / timeout may
-                    # land while the formatter is in flight, taking precedence over further advancement)
+                value_text, error = await self._process_output_entry(
+                    turn_id=turn_id,
+                    session_id=session_id,
+                    step_id=current_step,
+                    step=step,
+                    entry=entry,
+                    template=template,
+                    workdir=workdir,
+                    default_provider=default_provider,
+                    orchestration=orchestration,
+                    info=info,
+                    branch_ctxs=branch_ctxs,
+                    live_ctxs=live_ctxs,
+                    response_text=prev_output or "",
+                    iteration=iteration,
+                    seq_box=seq_box,
+                    jobs=jobs,
+                )
+                if error is not None:
+                    # A cancellation / turn timeout during the formatter takes precedence over the failure
                     if orchestration.user_cancel_requested:
                         return _sentinel("__cancel__")
                     if orchestration.deadline_exceeded:
                         return _sentinel("__deadline__")
-                    if info["ctl"]["cancelled"]:
-                        return _sentinel("__branch_cancelled__")
-                    content = value_text
-                    formatted = True
-                    format_spec = entry["format"]
-                    try:
-                        value = json.loads(value_text or "null")
-                    except json.JSONDecodeError:
-                        pass
-                    else:
-                        extracted[str(entry["name"])] = value
-                        if isinstance(value, dict):
-                            extracted.update(value)
+                    return _fail_result(
+                        "output_format_error",
+                        f"步骤 {current_step} 的条目 {entry.get('name')!r} 加工失败：{error}",
+                    )
+                # The success path also checks the handle flags (a cancel / timeout may
+                # land while the formatter is in flight, taking precedence over further advancement)
+                if orchestration.user_cancel_requested:
+                    return _sentinel("__cancel__")
+                if orchestration.deadline_exceeded:
+                    return _sentinel("__deadline__")
+                if info["ctl"]["cancelled"]:
+                    return _sentinel("__branch_cancelled__")
+                content: str | None = value_text
+                formatted = True
+                format_spec = entry["format"]
+                try:
+                    value = json.loads(value_text or "null")
+                except json.JSONDecodeError:
+                    pass
+                else:
+                    extracted[str(entry["name"])] = value
+                    if isinstance(value, dict):
+                        extracted.update(value)
                 try:
                     await artifacts_mod.write_artifact(
                         self._store,
@@ -2117,17 +2121,17 @@ class Engine:
         ledger: ActivationLedger,
         live_activation_ids: set[int],
     ) -> dict:
-        """Routing-table evaluation (protocol v3, #134 §4.2 — for each branch: if match: do; if stop: break).
+        """Routing-table evaluation (protocol v4, Issue #151 §4 — for each rule: if match: do; if stop: break).
 
-        The step's tables are evaluated in order (the response table first,
-        then the outputs entries in declaration order). Within one table the
-        branches are evaluated in declaration order: a hit branch activates
-        its targets; a hit branch with continue declared keeps evaluating the
-        next branch of the same table, otherwise the table stops. The default
-        branch ("otherwise", necessarily last) hits only when no earlier
-        branch of its table hit. A to:"end" hit is a successful ending and
-        stops the whole evaluation. The targets of all hit branches are
-        unioned (deduplicated within the same wave and step) into the
+        The step's single ordered rule table is evaluated in declaration
+        order: a hit rule activates its targets; a hit rule with continue
+        declared keeps evaluating the next rule, otherwise the evaluation
+        stops. A rule's when holds when its routingCondition list fully
+        matches the step's extracted entry values (conjunction); `true` is an
+        unconditional hit; the default rule ("otherwise", necessarily last)
+        hits only when no earlier rule hit. A to:"end" hit is a successful
+        ending and stops the whole evaluation. The targets of all hit rules
+        are unioned (deduplicated within the same wave and step) into the
         activation set; no hit at all (and no table-less terminal semantics)
         is the no_transition failure.
 
@@ -2139,76 +2143,63 @@ class Engine:
           (the wave completion decision belongs to the scheduling loop);
         - targets / waves / activation_ids: the activations produced by this evaluation (registration order).
         The transition audit row and the activation registration rows are committed in the same
-        transaction; the audit detail records matched per branch grouped by
-        table (a non-hit branch has matched=false, which can answer "why does
-        the join not wait for a certain path"), and next_step_id records the
-        first target in activation order.
+        transaction; the audit detail records matched per rule (a non-hit
+        rule has matched=false, which can answer "why does the join not wait
+        for a certain path"), and next_step_id records the first target in
+        activation order.
         """
-        detail_tables: list[dict] = []
+        detail_rules: list[dict] = []
         targets: list[str] = []  # activation targets (deduplicated, in activation order)
         waves: dict[str, int] = {}
-        matched_index: int | None = None  # the flat branch index of the first hit (audit)
+        matched_index: int | None = None  # the flat rule index of the first hit (audit)
         finish: tuple | None = None
         success = False
         any_hit = False
         fan_out = False  # whether this evaluation is a fan-out evaluation (produces a new wave)
 
-        flat_index = 0
-        for table in tables:
-            # The evaluation value of the table's own result: the response
-            # text for the response table, the extracted entry value otherwise
-            if table["result"] == "response":
-                value: Any = response_text
-            else:
-                value = (extracted or {}).get(table["result"])
-            table_hit = False
-            detail_branches: list[dict] = []
-            for branch in table["branches"]:
-                when = branch.get("when")
-                # The default branch hits only when nothing hit in this table
-                matched = not table_hit if when == "otherwise" else branch_matches(value, when)
-                index = flat_index
-                flat_index += 1
-                detail_branches.append(
-                    {
-                        "index": index,
-                        "when": when,
-                        "to": branch.get("to"),
-                        "matched": bool(matched),
-                    }
-                )
-                if not matched:
-                    continue
-                table_hit = True
-                any_hit = True
-                if matched_index is None:
-                    matched_index = index
-                to = branch.get("to")
-                if to == END_LITERAL:
-                    success = True
-                    break  # a successful ending stops the whole evaluation
-                branch_targets = branch_step_targets(branch)
-                if isinstance(to, list):
-                    fan_out = True
-                for target in branch_targets:
-                    if target not in targets:
-                        targets.append(target)
-                if not branch.get("continue", False):
-                    break  # a hit ends this table (the default semantics)
-            detail_tables.append({"result": table["result"], "branches": detail_branches})
-            if success:
-                break  # to:"end" was hit in an earlier table: stop everything
+        rules = [rule for table in tables for rule in table["rules"]]
+        for index, rule in enumerate(rules):
+            when = rule.get("when")
+            # The default rule hits only when nothing hit before it
+            matched = (
+                not any_hit if when == "otherwise" else condition_matches(extracted or {}, when)
+            )
+            detail_rules.append(
+                {
+                    "index": index,
+                    "when": when,
+                    "to": rule.get("to"),
+                    "matched": bool(matched),
+                }
+            )
+            if not matched:
+                continue
+            any_hit = True
+            if matched_index is None:
+                matched_index = index
+            to = rule.get("to")
+            if to == END_LITERAL:
+                success = True
+                break  # a successful ending stops the whole evaluation
+            rule_targets = branch_step_targets(rule)
+            if isinstance(to, list):
+                fan_out = True
+            for target in rule_targets:
+                if target not in targets:
+                    targets.append(target)
+            if not rule.get("continue", False):
+                break  # a hit ends the evaluation (the default semantics)
 
         if not tables:
-            # A step without routing tables = a terminal step: completing is a
+            # A step without a routing table = a terminal step: completing is a
             # successful ending (handed to the wave completion decision)
             success = True
         elif not any_hit and finish is None:
-            # Nothing matched and no default branch saved it -> no_transition
+            # Nothing matched and no default rule saved it -> no_transition
             finish = (
                 "failed",
                 "no_transition",
-                f"步骤 {from_step} 终态后无命中分支（结果路由表全部未命中且无 otherwise 默认分支）",
+                f"步骤 {from_step} 终态后无命中规则（路由规则全部未命中且无 otherwise 默认规则）",
             )
 
         # Wave numbering (T2 semantics): waves are only created by fan-out
@@ -2241,7 +2232,7 @@ class Engine:
             step_id=from_step,
             matched=matched_index,
             detail_json=json.dumps(
-                {"job_status": job_status, "tables": detail_tables}, ensure_ascii=False
+                {"job_status": job_status, "rules": detail_rules}, ensure_ascii=False
             ),
             next_step_id=targets[0] if targets else None,
             created_at=now_ts(),

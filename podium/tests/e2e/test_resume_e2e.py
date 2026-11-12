@@ -70,7 +70,7 @@ ASK_PIPELINE = {
         "ask": {
             "provider": "fake",
             "config": "问清楚再做事",
-            "extra_inputs": ["prep.response"],
+            "extra_inputs": ["prep.step_response"],
             # 默认值已是 pause（Issue #91），提问终止的场景必须显式声明
             "on_human_request": "terminate",
             "routing": [{"when": True, "to": "next"}],
@@ -108,13 +108,12 @@ KEY_PIPELINE = {
         "a": {
             "provider": "fake",
             "config": "做 A",
-            "outputs": [{"name": "plan", "format": "origin"}],
             "routing": [{"when": True, "to": "b"}],
         },
         "b": {
             "provider": "fake",
             "config": "做 B",
-            "extra_inputs": ["plan"],
+            "extra_inputs": ["a.step_response"],
             "routing": [{"when": True, "to": "c"}],
         },
         "c": {"provider": "fake", "config": "做 C"},
@@ -131,15 +130,16 @@ APPEND_PIPELINE = {
             "provider": "fake",
             "config": "干活并记下过程",
             "outputs": [
-                {"name": "log", "format": "origin", "update_mode": "append"},
+                {"name": "verdict", "format": {"type": "enum", "values": ["通过", "需修改"]}},
+                # v4：origin 不复存在，append 条目是字符串提取条目（值 = formatter 的提交值）
+                {"name": "log", "format": {"type": "string"}, "update_mode": "append"},
+            ],
+            "routing": [
                 {
-                    "name": "verdict",
-                    "format": {"type": "enum", "values": ["通过", "需修改"]},
-                    "routing": [
-                        {"when": "需修改", "to": "n"},
-                        {"when": "通过", "to": "end"},
-                    ],
+                    "when": [{"output": "verdict", "op": "match", "value": "需修改"}],
+                    "to": "n",
                 },
+                {"when": [{"output": "verdict", "op": "match", "value": "通过"}], "to": "end"},
             ],
         },
         "n": {
@@ -531,7 +531,7 @@ async def test_resume_terminate_does_not_carry_question_output(podium_config, tm
         assert detail2["resumed_from"] == turn_id
         # The prompt the asking step receives in round 2: the input is prep's auto response artifact, not the question text
         prompt = read_prompt(prompt_dir, "ask")
-        assert "## prep.response" in prompt
+        assert "## prep.step_response" in prompt
         assert "准备完成" in prompt
         assert "PostgreSQL 还是 MySQL" not in prompt
         assert "用 PostgreSQL" in prompt
@@ -779,9 +779,13 @@ async def test_append_artifact_accumulates_on_chain(podium_config, tmp_path) -> 
                 {"texts": ["干了活"]},
                 {"texts": ["又干了活"]},
             ],
+            # w 有两个声明条目（verdict / log），每次执行按声明顺序跑两个 formatter：
+            # 轮次顺序 = 需修改(判定)、干了活(记录)、通过(判定)、又干了活(记录)
             "w__formatter": [
                 {"texts": ["已提交"], "submit": "需修改"},
+                {"texts": ["已提交"], "submit": "干了活"},
                 {"texts": ["已提交"], "submit": "通过"},
+                {"texts": ["已提交"], "submit": "又干了活"},
             ],
             "n": [{"exit_code": 2, "stderr": "检查崩了"}, {"texts": ["检查通过"]}],
         },
@@ -794,17 +798,18 @@ async def test_append_artifact_accumulates_on_chain(podium_config, tmp_path) -> 
         detail = await wait_turn_terminal(pod, session_id, turn1)
         assert detail["status"] == "failed"
         arts1 = await get_artifacts(pod, session_id, turn1)
-        assert arts1["log"]["content"] == "干了活"
+        # log 是 string 提取条目：产物内容是提交值的 JSON 文本（带引号）
+        assert arts1["log"]["content"] == '"干了活"'
         # Resume: after n reruns the flow returns to w, and the append keeps accumulating on the chain
         turn2 = await publish(pod, session_id, tmp_path, "append-pipeline", text="再来一次")
         detail2 = await wait_turn_terminal(pod, session_id, turn2)
         assert detail2["status"] == "completed"
         assert detail2["resumed_from"] == turn1
         arts2 = await get_artifacts(pod, session_id, turn2)
-        assert arts2["log"]["content"] == "干了活\n\n---\n\n又干了活"
+        assert arts2["log"]["content"] == '"干了活"\n\n---\n\n"又干了活"'
         # The previous link's artifact is preserved as-is (queryable)
         arts1 = await get_artifacts(pod, session_id, turn1)
-        assert arts1["log"]["content"] == "干了活"
+        assert arts1["log"]["content"] == '"干了活"'
 
 
 # ---- P3 leftover: an answer submitted during a WS disconnect -> redelivered after the reconnect ----

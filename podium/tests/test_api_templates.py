@@ -19,7 +19,6 @@ VALID_BODY = {
         "a": {
             "provider": "fake",
             "config": "做第一件事",
-            "outputs": [{"name": "out", "format": "origin"}],
             "routing": [{"when": True, "to": "end"}],
         }
     },
@@ -56,7 +55,6 @@ async def test_template_crud_roundtrip(podium_config) -> None:
                 "a": {
                     "provider": "fake",
                     "config": "改过的指令",
-                    "outputs": [{"name": "out", "format": "origin"}],
                 }
             },
         }
@@ -101,7 +99,6 @@ async def test_template_invalid_rejected(podium_config) -> None:
                 "a": {
                     "provider": "fake",
                     "config": "做第一件事",
-                    "outputs": [{"name": "out", "format": "origin"}],
                     "routing": [
                         {"when": "otherwise", "to": "end"},
                         {"when": True, "to": "end"},
@@ -119,7 +116,6 @@ async def test_template_invalid_rejected(podium_config) -> None:
                 "a": {
                     "provider": "fake",
                     "config": "做第一件事",
-                    "outputs": [{"name": "out", "format": "origin"}],
                     "routing": [{"when": True, "to": "ghost"}],
                 }
             },
@@ -251,7 +247,7 @@ async def test_template_validate_reader_before_writer_issue92(podium_config) -> 
             "design": {
                 "provider": "fake",
                 "config": "做设计",
-                "outputs": [{"name": "design-result", "format": "origin"}],
+                "outputs": [{"name": "design-result", "format": {"type": "string"}}],
                 "extra_inputs": ["review-opinion"],
                 "routing": [{"when": True, "to": "review"}],
             },
@@ -262,14 +258,20 @@ async def test_template_validate_reader_before_writer_issue92(podium_config) -> 
                     {
                         "name": "review-result",
                         "format": {"type": "enum", "values": ["通过", "需修改"]},
-                        "routing": [
-                            {"when": "需修改", "to": "design"},
-                            {"when": "通过", "to": "end"},
-                        ],
                     },
-                    {"name": "review-opinion", "format": "origin"},
+                    {"name": "review-opinion", "format": {"type": "string"}},
                 ],
                 "extra_inputs": ["design-result"],
+                "routing": [
+                    {
+                        "when": [{"output": "review-result", "op": "match", "value": "需修改"}],
+                        "to": "design",
+                    },
+                    {
+                        "when": [{"output": "review-result", "op": "match", "value": "通过"}],
+                        "to": "end",
+                    },
+                ],
             },
         },
     }
@@ -341,11 +343,11 @@ async def test_template_warnings_unreachable_and_missing_otherwise(podium_config
                     {
                         "name": "v",
                         "format": {"type": "enum", "values": ["通过", "需修改", "需人工"]},
-                        "routing": [
-                            {"when": "通过", "to": "b"},
-                            {"when": "需修改", "to": "end"},
-                        ],
                     }
+                ],
+                "routing": [
+                    {"when": [{"output": "v", "op": "match", "value": "通过"}], "to": "b"},
+                    {"when": [{"output": "v", "op": "match", "value": "需修改"}], "to": "end"},
                 ],
             },
             "b": {"provider": "fake", "config": "第二步"},
@@ -503,13 +505,13 @@ async def test_template_canvas_tolerates_extra_keys(podium_config) -> None:
         assert saved["canvas"]["nodes"]["ghost_step"] == {"x": 1, "y": 2}
 
 
-# ---- 启动迁移（v2 → v3，#134）：服务启动时把带顶层 transitions 的存量模板一次性改写 ----
+# ---- 启动迁移（v2 → v4，#134 + #151）：服务启动时把带顶层 transitions 的存量模板一次性改写 ----
 
 
 @pytest.mark.asyncio
 async def test_startup_migrates_v2_template_bodies(podium_config) -> None:
-    """带顶层 transitions 的存量 body 在启动时被迁移为 v3：规则落到步骤 routing /
-    条目 routing，to:null 变 "end"；status 条件与 max_loops 被丢弃且迁移后可正常读取。"""
+    """带顶层 transitions 的存量 body 在启动时被迁移为 v4：条目表并入步骤 routing、
+    字面量改写为命名原子，to:null 变 "end"；status 条件与 max_loops 被丢弃且迁移后可正常读取。"""
     async with running_podium(podium_config) as pod:
         v2_body = {
             "name": "legacy",
@@ -534,7 +536,7 @@ async def test_startup_migrates_v2_template_bodies(podium_config) -> None:
                 {"from": "b", "when": {"status": "failed"}, "to": None},
             ],
         }
-        # 绕过创建校验（v3 会拒收顶层 transitions），直接写库模拟存量数据
+        # 绕过创建校验（v4 会拒收顶层 transitions），直接写库模拟存量数据
         import json as _json
 
         await pod.store.insert_template(
@@ -549,11 +551,12 @@ async def test_startup_migrates_v2_template_bodies(podium_config) -> None:
         assert status == 200
         body = got["body"]
         assert "transitions" not in body
-        assert body["steps"]["a"]["outputs"][0]["routing"] == [
-            {"when": "通过", "to": "end"},
-            {"when": "需修改", "to": "b"},
+        assert body["steps"]["a"]["routing"] == [
+            {"when": [{"output": "verdict", "op": "match", "value": "通过"}], "to": "end"},
+            {"when": [{"output": "verdict", "op": "match", "value": "需修改"}], "to": "b"},
         ]
+        assert "routing" not in body["steps"]["a"]["outputs"][0]
         assert body["steps"]["b"]["routing"] == [{"when": True, "to": "end"}]
-        # 迁移幂等：再重启一次不再改写（updated_at 不变）
+        # 同一服务实例内再次读取：内容稳定
         status, again = await request_json("GET", f"{pod.base_url}/api/templates/legacy")
         assert again == got

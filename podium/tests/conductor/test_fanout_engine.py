@@ -24,7 +24,8 @@ from podium.db import Database
 from podium.ids import new_turn_id, now_ts
 from podium.store import Store
 
-ENUM_OUTPUTS = [{"name": "verdict", "format": {"type": "enum", "values": ["通过", "需修改"]}}]
+CONTAINS_RISK = [{"output": "tags", "op": "contains", "value": "风险"}]
+CONTAINS_COMP = [{"output": "tags", "op": "contains", "value": "合规"}]
 
 
 @pytest_asyncio.fixture
@@ -76,20 +77,6 @@ async def run_engine(store: Store, template: dict, runner: FakeRunner | None = N
     return turn_id, row
 
 
-def script_all(
-    runner: FakeRunner,
-    texts: dict[str, str],
-    status: str = "completed",
-    submits: dict | None = None,
-) -> None:
-    submits = submits or {}
-    for step, text in texts.items():
-        round_spec: dict = {"texts": [text] if status == "completed" else [], "status": status}
-        if step in submits:
-            round_spec["submit"] = submits[step]
-        runner.script("step", step, round_spec)
-
-
 def step_execution(runner: FakeRunner, step_id: str) -> dict:
     """该步骤的 step job 执行记录（formatter job 穿插改变了 executions 下标，按下标取不可靠）。"""
     return next(e for e in runner.executions if e["kind"] == "step" and e["step"] == step_id)
@@ -99,46 +86,42 @@ def step_execution(runner: FakeRunner, step_id: str) -> dict:
 
 
 def tag_dispatch_template(always_variant: bool = False) -> dict:
-    """Tag routing (engine unit-test version, v3): routing on a dedicated list entry."""
+    """Tag routing (engine unit-test version, v4): the step's single ordered table
+    with contains atoms on the declared list entry."""
     tags_routing = [
-        {"when": {"contains": "风险"}, "continue": True, "to": "risk"},
-        {"when": {"contains": "合规"}, "continue": True, "to": "comp"},
+        {"when": CONTAINS_RISK, "continue": True, "to": "risk"},
+        {"when": CONTAINS_COMP, "continue": True, "to": "comp"},
         {"when": "otherwise", "to": "end"},
     ]
     if always_variant:
+        # The v3 always-at-chain-head shape is gone (when=true is exclusive in v4):
+        # an unconditional parallel target rides along via to lists + otherwise.
         tags_routing = [
-            {"when": True, "continue": True, "to": "archive"},
-            *tags_routing[:-1],
+            {"when": CONTAINS_RISK, "continue": True, "to": ["archive", "risk"]},
+            {"when": CONTAINS_COMP, "continue": True, "to": ["archive", "comp"]},
+            {"when": "otherwise", "to": "archive"},
         ]
     steps = {
         "analyze": {
             "provider": "fake",
             "config": "分析",
-            "outputs": [
-                {
-                    "name": "tags",
-                    "format": {"type": "list", "items": {"type": "string"}},
-                    "routing": tags_routing,
-                }
-            ],
+            "outputs": [{"name": "tags", "format": {"type": "list", "items": {"type": "string"}}}],
+            "routing": tags_routing,
         },
         "risk": {
             "provider": "fake",
             "config": "风险",
-            "outputs": [{"name": "risk-out", "format": "origin"}],
             "routing": [{"when": True, "to": "sum"}],
         },
         "comp": {
             "provider": "fake",
             "config": "合规",
-            "outputs": [{"name": "comp-out", "format": "origin"}],
             "routing": [{"when": True, "to": "sum"}],
         },
         "sum": {
             "provider": "fake",
             "config": "汇总",
-            "extra_inputs": ["risk-out", "comp-out"],
-            "outputs": [{"name": "out", "format": "origin"}],
+            "extra_inputs": ["risk.step_response", "comp.step_response"],
         },
     }
     if always_variant:
@@ -150,7 +133,7 @@ def tag_dispatch_template(always_variant: bool = False) -> dict:
     return {
         "name": "tag-dispatch",
         "entry": "analyze",
-        "final_response": {"artifact": "out"},
+        "final_response": {"artifact": "sum.step_response"},
         "steps": steps,
     }
 
@@ -183,7 +166,7 @@ async def test_continue_chain_full_hit(store) -> None:
     assert [j["step_id"] for j in jobs if j["kind"] == "step"] == ["analyze", "risk", "comp", "sum"]
     sum_prompt = step_execution(runner, "sum")["prompt"]
     assert "# 输入信息" in sum_prompt
-    assert "## risk-out\nR" in sum_prompt and "## comp-out\nC" in sum_prompt
+    assert "## risk.step_response\nR" in sum_prompt and "## comp.step_response\nC" in sum_prompt
 
 
 @pytest.mark.asyncio
@@ -205,10 +188,10 @@ async def test_continue_partial_then_stop(store) -> None:
     assert row["status"] == "completed"
     jobs = await store.list_jobs_by_turn(turn_id)
     assert [j["step_id"] for j in jobs if j["kind"] == "step"] == ["analyze", "risk", "sum"]
-    # Only the risk branch's declared key has a value (comp-out absent -> omitted)
+    # Only the risk branch's built-in key has a value (comp absent -> omitted)
     sum_prompt = step_execution(runner, "sum")["prompt"]
-    assert "## risk-out\n风险报告" in sum_prompt
-    assert "comp-out" not in sum_prompt
+    assert "## risk.step_response\n风险报告" in sum_prompt
+    assert "comp.step_response" not in sum_prompt
 
 
 @pytest.mark.asyncio
@@ -226,8 +209,8 @@ async def test_continue_no_hit_without_default_fails(store) -> None:
         },
     )
     body = tag_dispatch_template()
-    routing = body["steps"]["analyze"]["outputs"][0]["routing"]
-    body["steps"]["analyze"]["outputs"][0]["routing"] = routing[:-1]  # drop the default branch
+    routing = body["steps"]["analyze"]["routing"]
+    body["steps"]["analyze"]["routing"] = routing[:-1]  # drop the default branch
     turn_id, row = await run_engine(store, body, runner)
     assert row["status"] == "failed"
     assert row["error_code"] == "no_transition"
@@ -264,8 +247,8 @@ async def test_tag_dispatch_execution_orders(store, tags, expected) -> None:
 
 @pytest.mark.asyncio
 async def test_always_variant_executes_unconditionally(store) -> None:
-    """The always-archive variant: even with empty tags the archive branch must execute (always is at the chain head,
-    and the rules after it are evaluated as usual since it declares continue)."""
+    """The always-archive variant (v4 to-list spelling): even with empty tags the archive branch must
+    execute — the unconditional target rides along on every rule and the otherwise default."""
     runner = FakeRunner(store)
     runner.script(
         "step",
@@ -286,7 +269,8 @@ async def test_always_variant_executes_unconditionally(store) -> None:
 
 @pytest.mark.asyncio
 async def test_always_mid_chain_with_continue_keeps_evaluating(store) -> None:
-    """An always mid-chain (declaring continue): after hitting, the rules after it are still evaluated (§8.3 item 4)."""
+    """A multi-target rule declaring continue: after hitting, the rules after it are still
+    evaluated (§8.3 item 4; the v3 mid-chain when=true+continue shape rides as a to-list target)."""
     runner = FakeRunner(store)
     runner.script(
         "step",
@@ -307,12 +291,10 @@ async def test_always_mid_chain_with_continue_keeps_evaluating(store) -> None:
         "config": "归档",
         "routing": [{"when": True, "to": "sum"}],
     }
-    # Inserted between the two contains rules: when=true (continue) -> the compliance rule after it is still evaluated
-    routing = body["steps"]["analyze"]["outputs"][0]["routing"]
-    body["steps"]["analyze"]["outputs"][0]["routing"] = [
-        routing[0],  # contains 风险 -> risk
-        {"when": True, "continue": True, "to": "archive"},
-        routing[1],  # contains 合规 -> comp
+    # archive rides along on the first rule's to list (continue) -> the compliance rule after it is still evaluated
+    body["steps"]["analyze"]["routing"] = [
+        {"when": CONTAINS_RISK, "continue": True, "to": ["risk", "archive"]},
+        {"when": CONTAINS_COMP, "to": "comp"},
     ]
     turn_id, row = await run_engine(store, body, runner)
     assert row["status"] == "completed"
@@ -328,9 +310,10 @@ async def test_always_mid_chain_with_continue_keeps_evaluating(store) -> None:
 
 @pytest.mark.asyncio
 async def test_always_tail_without_continue_stops_evaluation(store) -> None:
-    """An always at the chain tail (no continue): hits unconditionally and terminates the evaluation (§8.3 item 4)."""
+    """An otherwise at the chain tail: catches the no-condition-hit case and terminates the
+    evaluation (§8.3 item 4; the v3 trailing when=true tail is spelled otherwise in v4)."""
     runner = FakeRunner(store)
-    # Empty tags: neither contains rule hits, always hits as the fallback -> only sum is activated
+    # Empty tags: neither contains rule hits, the default rule hits as the fallback -> only sum is activated
     runner.script(
         "step",
         "analyze",
@@ -343,9 +326,9 @@ async def test_always_tail_without_continue_stops_evaluation(store) -> None:
     runner.script("step", "risk", (["R"], "completed"))
     runner.script("step", "sum", (["S"], "completed"))
     body = tag_dispatch_template()
-    body["steps"]["analyze"]["outputs"][0]["routing"] = [
-        {"when": {"contains": "风险"}, "continue": True, "to": "risk"},
-        {"when": True, "to": "sum"},
+    body["steps"]["analyze"]["routing"] = [
+        {"when": CONTAINS_RISK, "continue": True, "to": "risk"},
+        {"when": "otherwise", "to": "sum"},
     ]
     body["steps"]["risk"]["routing"] = [{"when": True, "to": "sum"}]
     turn_id, row = await run_engine(store, body, runner)
@@ -374,9 +357,9 @@ async def test_multi_hit_same_target_dedup(store) -> None:
     runner.script("step", "comp", (["C1"], "completed"))
     runner.script("step", "sum", (["S"], "completed"))
     body = tag_dispatch_template()
-    # The second branch also points at risk (hitting the same step as the first branch):
-    body["steps"]["analyze"]["outputs"][0]["routing"][1] = {
-        "when": {"contains_any": ["风险", "合规"]},
+    # The second rule also points at risk (hitting the same step as the first rule):
+    body["steps"]["analyze"]["routing"][1] = {
+        "when": [{"output": "tags", "op": "contains_any", "values": ["风险", "合规"]}],
         "continue": True,
         "to": "risk",
     }
@@ -394,11 +377,11 @@ async def test_multi_hit_same_target_dedup(store) -> None:
 
 
 def compete_template() -> dict:
-    """Competition mode (engine unit-test version, v3)."""
+    """Competition mode (engine unit-test version, v4)."""
     return {
         "name": "compete",
         "entry": "brief",
-        "final_response": {"artifact": "chosen"},
+        "final_response": {"artifact": "judge.step_response"},
         "steps": {
             "brief": {
                 "provider": "fake",
@@ -408,31 +391,25 @@ def compete_template() -> dict:
             "plan_a": {
                 "provider": "fake",
                 "config": "方案 A",
-                "extra_inputs": ["brief.response"],
-                "outputs": [{"name": "pa", "format": "origin"}],
+                "extra_inputs": ["brief.step_response"],
                 "routing": [{"when": True, "to": "judge"}],
             },
             "plan_b": {
                 "provider": "fake",
                 "config": "方案 B",
-                "extra_inputs": ["brief.response"],
-                "outputs": [{"name": "pb", "format": "origin"}],
+                "extra_inputs": ["brief.step_response"],
                 "routing": [{"when": True, "to": "judge"}],
             },
             "judge": {
                 "provider": "fake",
                 "config": "评审",
-                "extra_inputs": ["pa", "pb"],
+                "extra_inputs": ["plan_a.step_response", "plan_b.step_response"],
                 "outputs": [
-                    {
-                        "name": "verdict",
-                        "format": {"type": "enum", "values": ["通过", "需修改"]},
-                        "routing": [
-                            {"when": "通过", "to": "end"},
-                            {"when": "otherwise", "to": "end"},
-                        ],
-                    },
-                    {"name": "chosen", "format": "origin"},
+                    {"name": "verdict", "format": {"type": "enum", "values": ["通过", "需修改"]}}
+                ],
+                "routing": [
+                    {"when": [{"output": "verdict", "op": "match", "value": "通过"}], "to": "end"},
+                    {"when": "otherwise", "to": "end"},
                 ],
             },
         },
@@ -459,9 +436,11 @@ async def test_fanout_serial_order_and_join_render(store) -> None:
     ]
     judge_prompt = step_execution(runner, "judge")["prompt"]
     assert "# 输入信息" in judge_prompt
-    assert "## pa\n方案 A 全文" in judge_prompt
-    assert "## pb\n方案 B 全文" in judge_prompt
-    assert judge_prompt.index("## pa") < judge_prompt.index("## pb")
+    assert "## plan_a.step_response\n方案 A 全文" in judge_prompt
+    assert "## plan_b.step_response\n方案 B 全文" in judge_prompt
+    assert judge_prompt.index("## plan_a.step_response") < judge_prompt.index(
+        "## plan_b.step_response"
+    )
     # Wave semantics: brief's fan-out evaluation creates wave 1 with both targets in the same wave; judge's two arrivals
     # (one activation-registry row per arrival) are in the same wave and merge on entry (both rows become entered)
     activations = await store.list_job_activations_by_turn(turn_id)
@@ -487,41 +466,26 @@ async def test_scan_queue_skips_unready_join_head(store) -> None:
     body = {
         "name": "scan",
         "entry": "a",
-        "final_response": {"artifact": "out"},
+        "final_response": {"artifact": "out_step.step_response"},
         "steps": {
-            "a": {"provider": "fake", "config": "a"},
-            "s": {"provider": "fake", "config": "s"},
+            "a": {"provider": "fake", "config": "a", "routing": [{"when": True, "to": ["x", "s"]}]},
+            "s": {"provider": "fake", "config": "s", "routing": [{"when": True, "to": "x"}]},
             "x": {
                 "provider": "fake",
                 "config": "x",
-                "extra_inputs": ["a.response", "s.response"],
+                "extra_inputs": ["a.step_response", "s.step_response"],
+                "routing": [{"when": True, "to": "out_step"}],
             },
-            "out_step": {
-                "provider": "fake",
-                "config": "o",
-                "outputs": [{"name": "out", "format": "origin"}],
-            },
+            "out_step": {"provider": "fake", "config": "o"},
         },
-        "transitions": [
-            {"from": "a", "when": {"status": "completed"}, "to": ["x", "s"]},
-            # x is a convergence step: a's direct arrival + s's arrival (s -> x)
-            {"from": "s", "when": {"status": "completed"}, "to": "x"},
-            {"from": "x", "when": {"status": "completed"}, "to": "out_step"},
-            {"from": "out_step", "when": {"status": "completed"}, "to": None},
-        ],
     }
-    # v3: the same graph expressed as routing tables
-    body["steps"]["a"]["routing"] = [{"when": True, "to": ["x", "s"]}]
-    body["steps"]["s"]["routing"] = [{"when": True, "to": "x"}]
-    body["steps"]["x"]["routing"] = [{"when": True, "to": "out_step"}]
-    body.pop("transitions")
     turn_id, row = await run_engine(store, body, runner)
     assert row["status"] == "completed"
     jobs = await store.list_jobs_by_turn(turn_id)
     # x is not ready (s is in flight and s -> x) and is skipped by the scan; s executes first
     assert [j["step_id"] for j in jobs if j["kind"] == "step"] == ["a", "s", "x", "out_step"]
     x_prompt = step_execution(runner, "x")["prompt"]
-    assert "## a.response\nA" in x_prompt and "## s.response\nS" in x_prompt
+    assert "## a.step_response\nA" in x_prompt and "## s.step_response\nS" in x_prompt
 
 
 @pytest.mark.asyncio
@@ -535,33 +499,35 @@ async def test_forward_join_branch_downstream_convergence(store) -> None:
     body = {
         "name": "conv",
         "entry": "brief",
-        "final_response": {"artifact": "out"},
+        "final_response": {"artifact": "draft.step_response"},
         "steps": {
-            "brief": {"provider": "fake", "config": "b"},
-            "research": {"provider": "fake", "config": "r"},
+            "brief": {
+                "provider": "fake",
+                "config": "b",
+                "routing": [{"when": True, "to": ["research", "draft"]}],
+            },
+            "research": {
+                "provider": "fake",
+                "config": "r",
+                "routing": [{"when": True, "to": "draft"}],
+            },
             "draft": {
                 "provider": "fake",
                 "config": "d",
-                "extra_inputs": ["brief.response", "research.response"],
-                "outputs": [{"name": "out", "format": "origin"}],
+                "extra_inputs": ["brief.step_response", "research.step_response"],
             },
         },
-        "transitions": [
-            {"from": "brief", "when": {"status": "completed"}, "to": ["research", "draft"]},
-            {"from": "research", "when": {"status": "completed"}, "to": "draft"},
-            {"from": "draft", "when": {"status": "completed"}, "to": None},
-        ],
     }
-    body["steps"]["brief"]["routing"] = [{"when": True, "to": ["research", "draft"]}]
-    body["steps"]["research"]["routing"] = [{"when": True, "to": "draft"}]
-    body.pop("transitions")
     turn_id, row = await run_engine(store, body, runner)
     assert row["status"] == "completed"
     jobs = await store.list_jobs_by_turn(turn_id)
     assert [j["step_id"] for j in jobs if j["kind"] == "step"] == ["brief", "research", "draft"]
     draft_prompt = step_execution(runner, "draft")["prompt"]
     assert "# 输入信息" in draft_prompt
-    assert "## brief.response\nB" in draft_prompt and "## research.response\nR" in draft_prompt
+    assert (
+        "## brief.step_response\nB" in draft_prompt
+        and "## research.step_response\nR" in draft_prompt
+    )
 
 
 @pytest.mark.asyncio
@@ -573,26 +539,13 @@ async def test_deadlock_detection_join_deadlock(store) -> None:
     body = {
         "name": "dead",
         "entry": "a",
-        "final_response": {"artifact": "out"},
+        "final_response": {"artifact": "x.step_response"},
         "steps": {
-            "a": {"provider": "fake", "config": "a"},
-            "x": {
-                "provider": "fake",
-                "config": "x",
-                "outputs": [{"name": "out", "format": "origin"}],
-            },
-            "s": {"provider": "fake", "config": "s"},
+            "a": {"provider": "fake", "config": "a", "routing": [{"when": True, "to": ["x", "s"]}]},
+            "x": {"provider": "fake", "config": "x", "routing": [{"when": True, "to": "s"}]},
+            "s": {"provider": "fake", "config": "s", "routing": [{"when": True, "to": "x"}]},
         },
-        "transitions": [
-            {"from": "a", "when": {"status": "completed"}, "to": ["x", "s"]},
-            {"from": "x", "when": {"status": "completed"}, "to": "s"},
-            {"from": "s", "when": {"status": "completed"}, "to": "x"},
-        ],
     }
-    body["steps"]["a"]["routing"] = [{"when": True, "to": ["x", "s"]}]
-    body["steps"]["x"]["routing"] = [{"when": True, "to": "s"}]
-    body["steps"]["s"]["routing"] = [{"when": True, "to": "x"}]
-    body.pop("transitions")
     turn_id, row = await run_engine(store, body, runner)
     assert row["status"] == "failed"
     assert row["error_code"] == "join_deadlock"
@@ -610,7 +563,7 @@ async def test_deadlock_detection_join_deadlock(store) -> None:
 
 @pytest.mark.asyncio
 async def test_same_name_iterations_accumulate_via_append(store) -> None:
-    """Two entries of the same step (a rework loop): the iteration history rides on an append origin
+    """Two entries of the same step (a rework loop): the iteration history rides on an append string
     entry of the step's own declared key — the join reader sees the full accumulation (every round),
     and the deleted same-name subsection numbering does not come back. Construction: analyze fans out
     to [x, s]; x reworks itself and arrives at join, s arrives at join; when join enters, its waiting
@@ -620,13 +573,22 @@ async def test_same_name_iterations_accumulate_via_append(store) -> None:
     runner.script("step", "x", (["X1"], "completed"), (["X2"], "completed"))
     runner.script("step", "s", (["S"], "completed"))
     runner.script("step", "join", (["J"], "completed"))
-    # x's formatter submits 需修改 in round 1 (rework) and 通过 in round 2 (exit to join)
-    submits = iter(["需修改", "通过"])
-    runner.submit_value = lambda step_id, prompt: next(submits)
+    # x's formatter slot runs both entries each round (declaration order: verdict enum first,
+    # then the x-log string): verdict submits 需修改 in round 1 (rework) and 通过 in round 2
+    # (exit to join); x-log submits the round texts
+    log_submits = iter(["X1", "X2"])
+    verdict_submits = iter(["需修改", "通过"])
+
+    def take_submit(step_id, prompt):
+        if "一个字符串" in prompt:
+            return next(log_submits)
+        return next(verdict_submits)
+
+    runner.submit_value = take_submit
     body = {
         "name": "same",
         "entry": "analyze",
-        "final_response": {"artifact": "out"},
+        "final_response": {"artifact": "join.step_response"},
         "steps": {
             "analyze": {
                 "provider": "fake",
@@ -637,15 +599,12 @@ async def test_same_name_iterations_accumulate_via_append(store) -> None:
                 "provider": "fake",
                 "config": "x",
                 "outputs": [
-                    {
-                        "name": "verdict",
-                        "format": {"type": "enum", "values": ["通过", "需修改"]},
-                        "routing": [
-                            {"when": "需修改", "to": "x"},
-                            {"when": "otherwise", "to": "join"},
-                        ],
-                    },
-                    {"name": "x-log", "format": "origin", "update_mode": "append"},
+                    {"name": "verdict", "format": {"type": "enum", "values": ["通过", "需修改"]}},
+                    {"name": "x-log", "format": {"type": "string"}, "update_mode": "append"},
+                ],
+                "routing": [
+                    {"when": [{"output": "verdict", "op": "match", "value": "需修改"}], "to": "x"},
+                    {"when": "otherwise", "to": "join"},
                 ],
             },
             "s": {
@@ -656,8 +615,7 @@ async def test_same_name_iterations_accumulate_via_append(store) -> None:
             "join": {
                 "provider": "fake",
                 "config": "j",
-                "extra_inputs": ["x-log", "s.response"],
-                "outputs": [{"name": "out", "format": "origin"}],
+                "extra_inputs": ["x-log", "s.step_response"],
             },
         },
     }
@@ -666,8 +624,8 @@ async def test_same_name_iterations_accumulate_via_append(store) -> None:
     jobs = await store.list_jobs_by_turn(turn_id)
     assert [j["step_id"] for j in jobs if j["kind"] == "step"] == ["analyze", "x", "s", "x", "join"]
     join_prompt = step_execution(runner, "join")["prompt"]
-    assert "## x-log\nX1\n\n---\n\nX2" in join_prompt
-    assert "## s.response\nS" in join_prompt
+    assert '## x-log\n"X1"\n\n---\n\n"X2"' in join_prompt
+    assert "## s.step_response\nS" in join_prompt
     assert "（第 2 次）" not in join_prompt
 
 
@@ -684,7 +642,7 @@ async def test_turn_does_not_finalize_on_first_branch_success(store) -> None:
     body = {
         "name": "race",
         "entry": "brief",
-        "final_response": {"artifact": "out"},
+        "final_response": {"artifact": "slow.step_response"},
         "steps": {
             "brief": {
                 "provider": "fake",
@@ -696,7 +654,6 @@ async def test_turn_does_not_finalize_on_first_branch_success(store) -> None:
             "slow": {
                 "provider": "fake",
                 "config": "s",
-                "outputs": [{"name": "out", "format": "origin"}],
             },
         },
     }
@@ -718,7 +675,7 @@ async def test_branch_failed_terminates_and_voids_remaining(store) -> None:
     body = {
         "name": "void",
         "entry": "brief",
-        "final_response": {"artifact": "out"},
+        "final_response": {"artifact": "never.step_response"},
         "steps": {
             "brief": {
                 "provider": "fake",
@@ -729,7 +686,6 @@ async def test_branch_failed_terminates_and_voids_remaining(store) -> None:
             "never": {
                 "provider": "fake",
                 "config": "n",
-                "outputs": [{"name": "out", "format": "origin"}],
             },
         },
     }
@@ -751,8 +707,9 @@ async def test_branch_failed_terminates_and_voids_remaining(store) -> None:
 
 @pytest.mark.asyncio
 async def test_audit_multi_match_and_unmatched_rules(store) -> None:
-    """Consecutive-evaluation multi-hits: the detail records matched per rule; next_step_id records the first in
-    activation order; unmatched rules get matched=false."""
+    """Consecutive-evaluation multi-hits: the detail records matched per rule (the v4 single
+    rules list); next_step_id records the first in activation order; unmatched rules get
+    matched=false."""
     runner = FakeRunner(store)
     runner.script(
         "step",
@@ -771,9 +728,9 @@ async def test_audit_multi_match_and_unmatched_rules(store) -> None:
     transitions = await store.list_job_transitions_by_turn(turn_id)
     first = transitions[0]
     detail = json.loads(first["detail_json"])
-    branches = [b for t in detail["tables"] for b in t["branches"]]
-    matched_branches = [b for b in branches if b["matched"]]
-    assert [b["index"] for b in matched_branches] == [0, 1]
+    rules = detail["rules"]
+    matched_rules = [r for r in rules if r["matched"]]
+    assert [r["index"] for r in matched_rules] == [0, 1]
     assert first["matched"] == 0  # the first in activation order
     assert first["next_step_id"] == "risk"
     activations = await store.list_job_activations_by_turn(turn_id)
@@ -787,21 +744,26 @@ def filter_template() -> dict:
     return {
         "name": "filter",
         "entry": "analyze",
-        "final_response": {"artifact": "out"},
+        "final_response": {"artifact": "join.step_response"},
         "steps": {
             "analyze": {
                 "provider": "fake",
                 "config": "a",
                 "outputs": [
+                    {"name": "tags", "format": {"type": "list", "items": {"type": "string"}}}
+                ],
+                "routing": [
                     {
-                        "name": "tags",
-                        "format": {"type": "list", "items": {"type": "string"}},
-                        "routing": [
-                            {"when": {"contains": "甲"}, "continue": True, "to": "plan_a"},
-                            {"when": {"contains": "乙"}, "continue": True, "to": "plan_b"},
-                            {"when": "otherwise", "to": "end"},
-                        ],
-                    }
+                        "when": [{"output": "tags", "op": "contains", "value": "甲"}],
+                        "continue": True,
+                        "to": "plan_a",
+                    },
+                    {
+                        "when": [{"output": "tags", "op": "contains", "value": "乙"}],
+                        "continue": True,
+                        "to": "plan_b",
+                    },
+                    {"when": "otherwise", "to": "end"},
                 ],
             },
             "plan_a": {
@@ -817,8 +779,7 @@ def filter_template() -> dict:
             "join": {
                 "provider": "fake",
                 "config": "j",
-                "extra_inputs": ["plan_a.response", "plan_b.response"],
-                "outputs": [{"name": "out", "format": "origin"}],
+                "extra_inputs": ["plan_a.step_response", "plan_b.step_response"],
             },
             "discard": {"provider": "fake", "config": "d"},
         },
@@ -846,7 +807,7 @@ async def test_filter_static_predecessor_not_activated(store) -> None:
     jobs = await store.list_jobs_by_turn(turn_id)
     assert [j["step_id"] for j in jobs if j["kind"] == "step"] == ["analyze", "plan_a", "join"]
     join_prompt = step_execution(runner, "join")["prompt"]
-    assert "## plan_a.response\nPA" in join_prompt  # the only upstream that wrote a value
+    assert "## plan_a.step_response\nPA" in join_prompt  # the only upstream that wrote a value
 
 
 @pytest.mark.asyncio
@@ -881,10 +842,10 @@ async def test_filter_predecessor_routes_elsewhere(store) -> None:
         "discard",
     ]
     join_prompt = step_execution(runner, "join")["prompt"]
-    # Data is name-keyed, not arrival-keyed: plan_b completed, so its response artifact is
+    # Data is name-keyed, not arrival-keyed: plan_b completed, so its built-in entry is
     # readable (the routing difference is proven by the job order above, not the prompt)
-    assert "## plan_a.response\nPA" in join_prompt
-    assert "## plan_b.response\nPB" in join_prompt
+    assert "## plan_a.step_response\nPA" in join_prompt
+    assert "## plan_b.step_response\nPB" in join_prompt
 
 
 @pytest.mark.asyncio
@@ -896,7 +857,6 @@ async def test_filter_join_zero_arrivals_not_failed(store) -> None:
     body["steps"]["plan_b"]["routing"] = [{"when": True, "to": "end"}]
     body.pop("final_response")
     body["steps"].pop("join")
-    body["steps"]["plan_a"]["outputs"] = [{"name": "out", "format": "origin"}]
     runner = FakeRunner(store)
     runner.script(
         "step",
@@ -919,15 +879,11 @@ async def test_filter_join_zero_arrivals_not_failed(store) -> None:
                 "provider": "fake",
                 "config": "a",
                 "outputs": [
-                    {
-                        "name": "tags",
-                        "format": {"type": "list", "items": {"type": "string"}},
-                        "routing": [
-                            {"when": {"contains": "甲"}, "to": "plan_a"},
-                            {"when": "otherwise", "to": "end"},
-                        ],
-                    },
-                    {"name": "out", "format": "origin"},
+                    {"name": "tags", "format": {"type": "list", "items": {"type": "string"}}}
+                ],
+                "routing": [
+                    {"when": [{"output": "tags", "op": "contains", "value": "甲"}], "to": "plan_a"},
+                    {"when": "otherwise", "to": "end"},
                 ],
             },
             "plan_a": {"provider": "fake", "config": "1"},
@@ -1021,7 +977,7 @@ async def test_decide_resume_after_branch_gap_pending_activation(store) -> None:
     await store.upsert_artifact(
         turn_id=prev_turn_id,
         session_id="cs_f",
-        name="brief.response",
+        name="brief.step_response",
         job_id="job_brief",
         formatted=False,
         format_json=None,
@@ -1116,7 +1072,7 @@ async def test_engine_resume_restores_all_pending_activations(store) -> None:
     await store.upsert_artifact(
         turn_id=prev_turn_id,
         session_id="cs_f",
-        name="brief.response",
+        name="brief.step_response",
         job_id="job_brief",
         formatted=False,
         format_json=None,
@@ -1198,13 +1154,13 @@ async def test_engine_resume_restores_all_pending_activations(store) -> None:
         "plan_b",
         "judge",
     ]
-    # The starting step reads the brief response artifact written in the previous link turn (chain inheritance)
-    assert "## brief.response\n任务书全文" in runner.executions[0]["prompt"]
+    # The starting step reads the brief built-in entry written in the previous link turn (chain inheritance)
+    assert "## brief.step_response\n任务书全文" in runner.executions[0]["prompt"]
     # The sibling restore item (plan_b) reads the same artifact
-    assert "## brief.response\n任务书全文" in runner.executions[1]["prompt"]
-    # judge reads the pa / pb values written by the two new evaluations
+    assert "## brief.step_response\n任务书全文" in runner.executions[1]["prompt"]
+    # judge reads the two branches' built-in entries written by the two new evaluations
     judge_prompt = step_execution(runner, "judge")["prompt"]
-    assert "## pa" in judge_prompt and "## pb" in judge_prompt
+    assert "## plan_a.step_response" in judge_prompt and "## plan_b.step_response" in judge_prompt
     # All old activation rows are consumed: both pending rows are marked entered, with no leftover pending
     old_rows = await store.list_job_activations_by_turn(prev_turn_id)
     assert all(a["state"] == "entered" for a in old_rows)

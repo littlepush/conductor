@@ -25,11 +25,11 @@ Conductor 生态由五部分组成：
 - **编排工作流（已交付）**：用声明式模板把一个用户输入编排成多 Agent 工作流——
   每个步骤目标为 (provider, agent)，podium 按模板依次调度；上下文经固定的三段式
   拼接在步骤间传递（用户输入 + 输入信息 + 步骤指令），步骤间数据全部走命名产物
-  （每个步骤完成时自动写 <step_id>.response，条目可声明按批消费 consume=once）。
-  支持：输出契约驱动的条件分流与返工循环（循环预算防死循环）、产物（artifact）
-  跨步骤传递与交付登记、final_response 终态回复、步骤级与 turn 级超时、取消传播、
-  全流程可观测（jobs / 产物 / 转移审计可查询）。模板经
-  [podium 的 /api/templates](podium/docs/api.md) 管理，DSL 规范见
+  （每个步骤完成时自动写内置条目 <step_id>.step_response，条目可声明按批消费
+  consume=once）。支持：判断条目驱动的条件分流与返工循环（路由单表 + 条件合取，
+  循环预算防死循环）、产物（artifact）跨步骤传递、final_response 终态回复、
+  步骤级与 turn 级超时、取消传播、全流程可观测（jobs / 产物 / 转移审计可查询）。
+  模板经 [podium 的 /api/templates](podium/docs/api.md) 管理，DSL 规范见
   [podium/docs/templates.md](podium/docs/templates.md)。
 - **多 Agent 协作**：不同的 Agent 各有所长，在编排下互相配合，共同推进任务。
 - **合作与竞争**：合作模式已由编排模板承载；分流与汇聚（竞争模式）已交付，并行执行已交付（步骤 `mode: "parallel"` + 模板 `max_parallel` + `join: "any"`，设计见 `.opencode/plans/req-orchestration-fork-join-parallel-design.md` §4.3）

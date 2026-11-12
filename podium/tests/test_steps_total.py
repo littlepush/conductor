@@ -253,21 +253,19 @@ LOOP_TEMPLATE = {
     "name": "review-loop",
     "entry": "review",
     "formatter": {"provider": "fake"},
-    "deliverables": ["report"],
     "steps": {
         "review": {
             "provider": "fake",
             "config": "审查",
             "outputs": [
+                {"name": "verdict", "format": {"type": "enum", "values": ["通过", "需修改"]}}
+            ],
+            "routing": [
                 {
-                    "name": "verdict",
-                    "format": {"type": "enum", "values": ["通过", "需修改"]},
-                    "routing": [
-                        {"when": "需修改", "to": "review"},
-                        {"when": "otherwise", "to": "manual"},
-                    ],
+                    "when": [{"output": "verdict", "op": "match", "value": "需修改"}],
+                    "to": "review",
                 },
-                {"name": "report", "format": "origin"},
+                {"when": "otherwise", "to": "manual"},
             ],
         },
         "manual": {"provider": "fake", "config": "人工汇报"},

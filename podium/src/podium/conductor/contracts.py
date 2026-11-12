@@ -1,21 +1,24 @@
-"""Transition condition evaluation helpers (the unified outputs model).
+"""Routing condition evaluation helpers (protocol v4, Issue #151).
 
-The marker / inline contract machinery is gone: structured results always
-arrive by submit (formatter job channel / direct endpoint tool_call) and land
-in the artifacts table; this module keeps only:
+Structured results always arrive by submit (formatter channels / direct
+endpoint tool_call) and land in the artifacts table; this module keeps only:
 
 - parse_json_block: take the last ```json fenced block of a text and
   json.loads it (the fallback parsing of the llm_endpoint channel when the
   model answered without a tool call);
 - value_text: the textual comparison form of an extracted value (numbers /
   booleans / null compare as their JSON spelling);
-- branch_matches: whether one routing branch's when matches the table's own
-  result value (protocol v3, Issue #134 — a branch condition is scoped to a
-  single result; no LLM involved).
+- condition_matches: whether one routing rule's when holds against the
+  step's extracted entry values — the signal form is a conjunction list of
+  routingConditions (`{"output": name, "op": …, "value"/"values": …}`),
+  deterministic, no LLM involved.
 
 Usage examples:
-    ok = branch_matches("通过", "通过")
-    ok = branch_matches("需修改", {"in": ["需修改", "需人工确认"]})
+    ok = condition_matches({"verdict": "通过"}, [{"output": "verdict", "op": "match", "value": "通过"}])
+    ok = condition_matches({"risk": "高"}, [
+        {"output": "verdict", "op": "match", "value": "通过"},
+        {"output": "risk", "op": "in", "values": ["高"]},
+    ])
 """
 
 from __future__ import annotations
@@ -58,34 +61,21 @@ def value_text(value: Any) -> str:
     return str(value)
 
 
-def _parse_condition(spec: Any) -> tuple[str, Any]:
-    """The two syntactic forms of a condition value (§4.2.1): a bare value = the match shorthand; a single-key object = an operator.
+def _atom_matches(extracted: dict[str, Any], atom: dict[str, Any]) -> bool:
+    """One routingCondition atom against the step's extracted entry values (protocol v4).
 
-    The legality of the forms is guaranteed by the static validation; the value
-    is taken leniently here (illegal forms never reach this point).
+    {"output": name, "op": …, "value"/"values": …} — the atom reads
+    extracted[name]; a missing value (a format failure or an absent entry)
+    never matches. Values compare in their textual form (numbers / booleans /
+    null as their JSON spelling), so a boolean atom value of true matches the
+    boolean entry value True. The legality of the forms is guaranteed by the
+    static validation; the values are taken leniently here.
     """
-    if isinstance(spec, dict) and spec:
-        operator, operand = next(iter(spec.items()))
-        return str(operator), operand
-    return "match", spec
-
-
-def branch_matches(value: Any, when: Any) -> bool:
-    """Whether one routing branch's when matches the table's own result value (protocol v3, deterministic).
-
-    when forms: True (unconditional) / a bare literal (the match shorthand) /
-    an operator object ({"in"/"match": …} for scalars, {"contains"/
-    "contains_any": …} for list results); values compare in their textual
-    form (numbers / booleans / null as their JSON spelling). The default
-    branch marker "otherwise" is decided by the caller (last branch, no prior
-    hit in the table) — this function answers False for it. A list operator
-    against a non-list value never matches.
-    """
-    if when is True:
-        return True
-    if when == "otherwise":
+    value = extracted.get(str(atom.get("output")))
+    if value is None:
         return False
-    operator, operand = _parse_condition(when)
+    operator = str(atom.get("op", "match"))
+    operand = atom.get("values") if "values" in atom else atom.get("value")
     if operator in ("contains", "contains_any"):
         items = value if isinstance(value, list) else None
         if items is None:
@@ -99,3 +89,18 @@ def branch_matches(value: Any, when: Any) -> bool:
         options = {value_text(v) for v in operand} if isinstance(operand, list) else set()
         return value_text(value) in options
     return value_text(value) == value_text(operand)
+
+
+def condition_matches(extracted: dict[str, Any], when: Any) -> bool:
+    """Whether one routing rule's when holds against the step's extracted entry values (protocol v4, deterministic).
+
+    The signal form is a conjunction list of routingConditions — every atom
+    must hold (AND). True (unconditional) holds trivially; the default rule
+    marker "otherwise" is decided by the caller (last rule, no prior hit) —
+    this function answers False for it.
+    """
+    if when is True:
+        return True
+    if when == "otherwise" or not isinstance(when, list):
+        return False
+    return all(isinstance(atom, dict) and _atom_matches(extracted, atom) for atom in when)

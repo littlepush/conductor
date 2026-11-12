@@ -3,7 +3,7 @@
 Coverage (§10 C3):
 - publish body conductor_template: 202 / template missing 404 / step missing
   provider 400 naming the step (provider falls back to the session default);
-- turn detail extensions: mode / provider=null / response / jobs / deliverables;
+- turn detail extensions: mode / provider=null / response / jobs;
 - ?provider= matches single turns only, ?mode= filters orchestrated turns,
   invalid mode 400;
 - jobs / artifacts query endpoints (including 404 and ownership checks);
@@ -34,12 +34,10 @@ async def http_json(method: str, url: str, **kwargs) -> tuple[int, dict]:
 TEMPLATE = {
     "name": "demo-pipeline",
     "entry": "a",
-    "deliverables": ["out"],
     "steps": {
         "a": {
             "provider": "fake",
             "config": "做 A",
-            "outputs": [{"name": "out", "format": "origin"}],
             "routing": [{"when": True, "to": "b"}],
         },
         "b": {"provider": "fake", "config": "做 B"},
@@ -171,7 +169,6 @@ async def test_step_model_flows_to_job_and_spawn_context(podium_config, tmp_path
                     "provider": "fake",
                     "config": "做 A",
                     "model": "acme/step-model",
-                    "outputs": [{"name": "out", "format": "origin"}],
                     "routing": [{"when": True, "to": "b"}],
                 },
                 "b": {"provider": "fake", "config": "做 B"},
@@ -212,7 +209,6 @@ async def test_step_model_human_rejected(podium_config, tmp_path) -> None:
                 "a": {
                     "provider": "fake",
                     "config": "做 A",
-                    "outputs": [{"name": "out", "format": "origin"}],
                     "routing": [{"when": True, "to": "h"}],
                 },
                 "h": {"type": "human", "config": "等人工", "model": "acme/x"},
@@ -286,7 +282,7 @@ async def test_publish_orchestrated_turn_end_to_end(podium_config, tmp_path) -> 
         )  # C6 convergence: recorded uniformly as the entry step provider
         assert row["template_name"] == "demo-pipeline"
         assert row["response_text"] == "完成"  # default reply = the last executed step's output
-        # turn detail: jobs / deliverables / response
+        # turn detail: jobs / response (deliverables is gone in v4 — the artifacts pool is directly consumable)
         status, detail = await http_json(
             "GET", f"{pod.base_url}/api/sessions/{session_id}/turns/{turn_id}"
         )
@@ -294,7 +290,6 @@ async def test_publish_orchestrated_turn_end_to_end(podium_config, tmp_path) -> 
         assert detail["mode"] == "orchestrated"
         assert detail["response"] == "完成"
         assert [j["step_id"] for j in detail["jobs"]] == ["a", "b"]
-        assert detail["deliverables"] == ["out"]
         # jobs endpoint and single lookup
         status, jobs = await http_json(
             "GET", f"{pod.base_url}/api/sessions/{session_id}/turns/{turn_id}/jobs"
@@ -313,14 +308,15 @@ async def test_publish_orchestrated_turn_end_to_end(podium_config, tmp_path) -> 
         status, arts = await http_json(
             "GET", f"{pod.base_url}/api/sessions/{session_id}/turns/{turn_id}/artifacts"
         )
-        # 3 rows: the declared out entry + the two steps' auto response artifacts (a.response / b.response)
-        assert status == 200 and arts["total"] == 3
+        # 2 rows: the two steps' built-in response entries (a.step_response / b.step_response, protocol v4)
+        assert status == 200 and arts["total"] == 2
         by_name = {item["name"]: item["content"] for item in arts["items"]}
-        assert by_name["out"] == "方案正文 OUT"
+        assert by_name["a.step_response"] == "方案正文 OUT"
         status, art = await http_json(
-            "GET", f"{pod.base_url}/api/sessions/{session_id}/turns/{turn_id}/artifacts/out"
+            "GET",
+            f"{pod.base_url}/api/sessions/{session_id}/turns/{turn_id}/artifacts/a.step_response",
         )
-        assert status == 200 and art["name"] == "out"
+        assert status == 200 and art["name"] == "a.step_response"
         status, _ = await http_json(
             "GET", f"{pod.base_url}/api/sessions/{session_id}/turns/{turn_id}/artifacts/ghost"
         )
@@ -396,7 +392,6 @@ async def test_publish_missing_step_provider_400_named(podium_config, tmp_path) 
         no_provider_template = {
             **TEMPLATE,
             "name": "no-provider",
-            "deliverables": [],
             "steps": {
                 "a": {"config": "做 A"},
                 "b": {"config": "做 B"},

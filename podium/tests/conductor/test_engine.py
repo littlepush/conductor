@@ -291,10 +291,10 @@ async def test_linear_flow_completes_with_default_response(store) -> None:
     ]
     # Three-section assembly: the entry step has no 输入信息 section; b declares no
     # inputs either (no implicit previous-output section since the dataflow upgrade) —
-    # a's output lives in the auto response artifact (a.response), readable when declared
+    # a's output lives in the built-in entry (a.step_response), readable without declaration
     assert runner.executions[0]["prompt"] == ("# 用户输入\n用户输入\n\n# 你要做的事情\n做 A")
     assert runner.executions[1]["prompt"] == ("# 用户输入\n用户输入\n\n# 你要做的事情\n做 B")
-    auto = await store.get_artifact(turn_id, "a.response")
+    auto = await store.get_artifact(turn_id, "a.step_response")
     assert auto is not None and auto["content"] == "A 的输出" and auto["consume"] == "always"
     # Transition auditing: one row per job terminal state (query the audit table directly)
     async with store._conn.execute(  # noqa: SLF001 - test direct access to the audit table
@@ -325,29 +325,29 @@ async def test_marker_condition_routes(store) -> None:
                 "provider": "fake",
                 "config": "审查",
                 "outputs": [
+                    {"name": "verdict", "format": {"type": "enum", "values": ["通过", "需修改"]}}
+                ],
+                "routing": [
                     {
-                        "name": "verdict",
-                        "format": {"type": "enum", "values": ["通过", "需修改"]},
-                        "routing": [
-                            {"when": "需修改", "to": "fix"},
-                            {"when": "otherwise", "to": "end"},
-                        ],
-                    }
+                        "when": [{"output": "verdict", "op": "match", "value": "需修改"}],
+                        "to": "fix",
+                    },
+                    {"when": "otherwise", "to": "end"},
                 ],
             },
             "fix": {
                 "provider": "fake",
                 "config": "修复",
-                "extra_inputs": ["review.response"],
+                "extra_inputs": ["review.step_response"],
                 "outputs": [
+                    {"name": "verdict", "format": {"type": "enum", "values": ["通过", "需修改"]}}
+                ],
+                "routing": [
                     {
-                        "name": "verdict",
-                        "format": {"type": "enum", "values": ["通过", "需修改"]},
-                        "routing": [
-                            {"when": "通过", "to": "final"},
-                            {"when": "otherwise", "to": "end"},
-                        ],
-                    }
+                        "when": [{"output": "verdict", "op": "match", "value": "通过"}],
+                        "to": "final",
+                    },
+                    {"when": "otherwise", "to": "end"},
                 ],
             },
             "final": {"provider": "fake", "config": "收尾"},
@@ -373,10 +373,10 @@ async def test_marker_condition_routes(store) -> None:
     ]
     # Both steps write the entry named verdict (overwrite): the last write wins; the routing is proven
     # by the job sequence (review -> fix -> final) and the fix step reads the review output
-    # via the auto response artifact (review.response)
+    # via the built-in entry (review.step_response)
     artifact = await store.get_artifact(turn_id, "verdict")
     assert json.loads(artifact["content"]) == "通过"
-    assert "# 输入信息\n## review.response\n审阅意见" in runner.executions[2]["prompt"]
+    assert "# 输入信息\n## review.step_response\n审阅意见" in runner.executions[2]["prompt"]
 
 
 @pytest.mark.asyncio
@@ -402,25 +402,25 @@ async def test_loop_check_step_routes_to_manual_at_limit(store) -> None:
                 "provider": "fake",
                 "config": "审查",
                 "outputs": [
+                    {"name": "verdict", "format": {"type": "enum", "values": ["通过", "需修改"]}}
+                ],
+                "routing": [
                     {
-                        "name": "verdict",
-                        "format": {"type": "enum", "values": ["通过", "需修改"]},
-                        "routing": [
-                            {"when": "需修改", "to": "loop_check"},
-                            {"when": "otherwise", "to": "end"},
-                        ],
-                    }
+                        "when": [{"output": "verdict", "op": "match", "value": "需修改"}],
+                        "to": "loop_check",
+                    },
+                    {"when": "otherwise", "to": "end"},
                 ],
             },
-            # Loop-count detector (Issue #137): flat watch/limit, implicit binary
-            # Result named after the step id — routing literals are "true"/"false"
+            # Loop-count detector (Issue #137): flat watch/limit, the built-in boolean
+            # entry `loop` — routing conditions are boolean atoms on it (v4)
             "loop_check": {
                 "type": "loop_count_detector",
                 "watch": "review",
                 "limit": 2,
                 "routing": [
-                    {"when": "false", "to": "review"},
-                    {"when": "true", "to": "manual"},
+                    {"when": [{"output": "loop", "op": "match", "value": False}], "to": "review"},
+                    {"when": [{"output": "loop", "op": "match", "value": True}], "to": "manual"},
                 ],
             },
             "manual": {"provider": "fake", "config": "人工汇报"},
@@ -448,9 +448,10 @@ async def test_loop_check_step_routes_to_manual_at_limit(store) -> None:
         ("loop_check", "step", "completed"),
         ("manual", "step", "completed"),
     ]
-    # The detector materializes its implicit binary Result (named after the step id)
-    states = [json.loads((await store.get_artifact(turn_id, "loop_check"))["content"])]
-    assert states == ["true"]
+    # The detector materializes its two built-in entries: step_response (the
+    # executor output text "true"/"false") and the boolean loop (the last check reached the limit)
+    assert (await store.get_artifact(turn_id, "loop_check.step_response"))["content"] == "true"
+    assert json.loads((await store.get_artifact(turn_id, "loop_check.loop"))["content"]) is True
     # The detector's jobs are engine-side evaluations (provider=loop_count_detector)
     checks = [j for j in jobs if j["step_id"] == "loop_check"]
     assert all(j["provider"] == "loop_count_detector" for j in checks)
@@ -474,11 +475,10 @@ async def test_no_transition_fails(store) -> None:
                 "provider": "fake",
                 "config": "c",
                 "outputs": [
-                    {
-                        "name": "v",
-                        "format": {"type": "enum", "values": ["通过", "需修改"]},
-                        "routing": [{"when": "通过", "to": "end"}],
-                    }
+                    {"name": "v", "format": {"type": "enum", "values": ["通过", "需修改"]}}
+                ],
+                "routing": [
+                    {"when": [{"output": "v", "op": "match", "value": "通过"}], "to": "end"}
                 ],
             }
         },
@@ -544,26 +544,22 @@ async def test_business_termination_is_a_result_value(store) -> None:
     template = {
         "name": "t",
         "entry": "verify",
-        "final_response": {"artifact": "wrapup-note"},
+        "final_response": {"artifact": "wrapup.step_response"},
         "steps": {
             "verify": {
                 "provider": "fake",
                 "config": "c",
                 "outputs": [
-                    {
-                        "name": "v",
-                        "format": {"type": "enum", "values": ["通过", "不通过"]},
-                        "routing": [
-                            {"when": "通过", "to": "end"},
-                            {"when": "不通过", "to": "wrapup"},
-                        ],
-                    }
+                    {"name": "v", "format": {"type": "enum", "values": ["通过", "不通过"]}}
+                ],
+                "routing": [
+                    {"when": [{"output": "v", "op": "match", "value": "通过"}], "to": "end"},
+                    {"when": [{"output": "v", "op": "match", "value": "不通过"}], "to": "wrapup"},
                 ],
             },
             "wrapup": {
                 "provider": "fake",
                 "config": "收尾",
-                "outputs": [{"name": "wrapup-note", "format": "origin"}],
             },
         },
     }
@@ -828,13 +824,9 @@ async def test_format_retry_rerun_then_pass(store) -> None:
                 "provider": "fake",
                 "config": "c",
                 "outputs": [
-                    {
-                        "name": "v",
-                        "format": {"type": "enum", "values": ["通过", "需修改"]},
-                        "routing": [{"when": "通过", "to": "b"}],
-                    }
+                    {"name": "v", "format": {"type": "enum", "values": ["通过", "需修改"]}}
                 ],
-                "routing": [],
+                "routing": [{"when": [{"output": "v", "op": "match", "value": "通过"}], "to": "b"}],
             },
             "b": {"provider": "fake", "config": "做 B"},
         },
@@ -1007,7 +999,7 @@ async def test_contract_requirement_appended(store) -> None:
 
 @pytest.mark.asyncio
 async def test_artifact_overwrite_and_extra_inputs(store) -> None:
-    """Artifact raw write (overwrite) + a non-adjacent step reading through extra_inputs."""
+    """The built-in entry's raw write (overwrite) + a non-adjacent step reading through extra_inputs."""
     turn_id = new_turn_id()
     await make_turn(store, "cs_e", turn_id)
     runner = FakeRunner(store)
@@ -1020,11 +1012,14 @@ async def test_artifact_overwrite_and_extra_inputs(store) -> None:
             "a": {
                 "provider": "fake",
                 "config": "方案",
-                "outputs": [{"name": "plan", "format": "origin"}],
                 "routing": [{"when": True, "to": "b"}],
             },
             "b": {"provider": "fake", "config": "审查", "routing": [{"when": True, "to": "c"}]},
-            "c": {"provider": "fake", "config": "实现", "extra_inputs": ["plan"]},
+            "c": {
+                "provider": "fake",
+                "config": "实现",
+                "extra_inputs": ["a.step_response"],
+            },
         },
     )
     await engine.run_turn(
@@ -1035,13 +1030,13 @@ async def test_artifact_overwrite_and_extra_inputs(store) -> None:
         prompt_blocks=[{"type": "text", "text": "x"}],
         default_provider="fake",
     )
-    artifact = await store.get_artifact(turn_id, "plan")
+    artifact = await store.get_artifact(turn_id, "a.step_response")
     assert artifact["content"] == "方案全文 PLAN"
     assert artifact["formatted"] == 0
-    # Step c's fourth section injects the full plan text (the ## plan subheading + the full content);
-    # the executions sequence is a, b, c (executions[2] is c)
+    # Step c's input section injects the full plan text (the ## a.step_response
+    # subheading + the full content); the executions sequence is a, b, c (executions[2] is c)
     c_prompt = runner.executions[2]["prompt"]
-    assert "# 输入信息\n## plan\n方案全文 PLAN" in c_prompt
+    assert "# 输入信息\n## a.step_response\n方案全文 PLAN" in c_prompt
 
 
 @pytest.mark.asyncio
@@ -1054,10 +1049,15 @@ async def test_artifact_append_accumulates(store) -> None:
     runner.script("step", "b", (["读取"], "completed"))
     engine = Engine(store=store, bus=Bus(), runner=runner, manager=None)
     runner.on_submit = engine.resolve_output_submit
-    submits = iter(["需修改", "通过"])
+    log_submits = iter(["第一轮", "第二轮"])
+    verdict_submits = iter(["需修改", "通过"])
 
     def take_submit(step_id, prompt):
-        return next(submits)
+        # 两个条目各走一次 formatter：字符串条目提交轮次文案，枚举条目提交路由值
+        # （提交值按声明顺序消费：log 在前、v 在后）
+        if "一个字符串" in prompt:
+            return next(log_submits)
+        return next(verdict_submits)
 
     runner.submit_value = take_submit
     template = make_template(
@@ -1066,15 +1066,12 @@ async def test_artifact_append_accumulates(store) -> None:
                 "provider": "fake",
                 "config": "c",
                 "outputs": [
-                    {"name": "log", "format": "origin", "update_mode": "append"},
-                    {
-                        "name": "v",
-                        "format": {"type": "enum", "values": ["通过", "需修改"]},
-                        "routing": [
-                            {"when": "需修改", "to": "a"},
-                            {"when": "通过", "to": "b"},
-                        ],
-                    },
+                    {"name": "log", "format": {"type": "string"}, "update_mode": "append"},
+                    {"name": "v", "format": {"type": "enum", "values": ["通过", "需修改"]}},
+                ],
+                "routing": [
+                    {"when": [{"output": "v", "op": "match", "value": "需修改"}], "to": "a"},
+                    {"when": [{"output": "v", "op": "match", "value": "通过"}], "to": "b"},
                 ],
             },
             "b": {"provider": "fake", "config": "读", "extra_inputs": ["log"]},
@@ -1089,9 +1086,10 @@ async def test_artifact_append_accumulates(store) -> None:
         default_provider="fake",
     )
     artifact = await store.get_artifact(turn_id, "log")
-    assert artifact["content"] == "第一轮\n\n---\n\n第二轮"
-    b_prompt = runner.executions[4]["prompt"]
-    assert "第一轮\n\n---\n\n第二轮" in b_prompt
+    # A formatted entry's value lands as its JSON text; append accumulates round by round
+    assert artifact["content"] == '"第一轮"\n\n---\n\n"第二轮"'
+    b_prompt = runner.executions[6]["prompt"]
+    assert '"第一轮"\n\n---\n\n"第二轮"' in b_prompt
 
 
 @pytest.mark.asyncio
@@ -1216,12 +1214,11 @@ async def test_final_response_from_artifact(store) -> None:
     engine = Engine(store=store, bus=Bus(), runner=runner, manager=None)
     template = make_template(
         entry="report",
-        final_response={"artifact": "report"},
+        final_response={"artifact": "report.step_response"},
         steps={
             "report": {
                 "provider": "fake",
                 "config": "c",
-                "outputs": [{"name": "report", "format": "origin"}],
                 "routing": [{"when": True, "to": "verify"}],
             },
             "verify": {"provider": "fake", "config": "校验"},
@@ -1431,16 +1428,13 @@ async def test_loop_check_counts_are_independent_per_watched_step(store) -> None
 
     runner.submit_value = take_submit
 
-    def verdict_outputs(targets):
+    def verdict_outputs() -> list[dict]:
+        return [{"name": "verdict", "format": {"type": "enum", "values": ["通过", "需修改"]}}]
+
+    def verdict_routing(targets: list[str]) -> list[dict]:
         return [
-            {
-                "name": "verdict",
-                "format": {"type": "enum", "values": ["通过", "需修改"]},
-                "routing": [
-                    {"when": "需修改", "to": targets[0]},
-                    {"when": "通过", "to": targets[1]},
-                ],
-            }
+            {"when": [{"output": "verdict", "op": "match", "value": "需修改"}], "to": targets[0]},
+            {"when": [{"output": "verdict", "op": "match", "value": "通过"}], "to": targets[1]},
         ]
 
     def loop_check(watch, back, done):
@@ -1449,8 +1443,8 @@ async def test_loop_check_counts_are_independent_per_watched_step(store) -> None
             "watch": watch,
             "limit": 2,
             "routing": [
-                {"when": "false", "to": back},
-                {"when": "true", "to": done},
+                {"when": [{"output": "loop", "op": "match", "value": False}], "to": back},
+                {"when": [{"output": "loop", "op": "match", "value": True}], "to": done},
             ],
         }
 
@@ -1461,13 +1455,15 @@ async def test_loop_check_counts_are_independent_per_watched_step(store) -> None
             "review": {
                 "provider": "fake",
                 "config": "审查",
-                "outputs": verdict_outputs(["review_check", "recheck"]),
+                "outputs": verdict_outputs(),
+                "routing": verdict_routing(["review_check", "recheck"]),
             },
             "review_check": loop_check("review", "review", "recheck"),
             "recheck": {
                 "provider": "fake",
                 "config": "复核",
-                "outputs": verdict_outputs(["recheck_check", "final"]),
+                "outputs": verdict_outputs(),
+                "routing": verdict_routing(["recheck_check", "final"]),
             },
             "recheck_check": loop_check("recheck", "recheck", "final"),
             "final": {"provider": "fake", "config": "收尾"},
@@ -1720,12 +1716,14 @@ def test_orchestration_handle_defaults() -> None:
 async def test_consume_once_serial_loop_freshness(store) -> None:
     """The eight-hop golden loop: design→review→design→review→human_confirm→design→review→design→review→null.
 
-    review-opinion and human-note are both consume=once entries:
+    review-opinion (string, consume=once) and human-verdict (enum, consume=once)
+    are both consume=once entries:
     - design(1): the 输入信息 section is omitted entirely (neither key has a value)
     - design(2): only review-opinion v1 (the first read marks the reader cohort)
-    - design(3): only human-note (review-opinion v2 was consumed by the human
+    - design(3): only human-verdict (review-opinion v2 was consumed by the human
       banner's snapshot read — the value shown to the confirming human is delivered)
-    - design(4): only review-opinion v3 (review(3)'s rewrite re-armed the slot)
+    - design(4): only review-opinion v3 (review(3)'s rewrite re-armed the slot;
+      human-verdict stays consumed — the human submit wrote it exactly once)
     """
     turn_id = new_turn_id()
     await make_turn(store, "cs_e", turn_id)
@@ -1738,18 +1736,18 @@ async def test_consume_once_serial_loop_freshness(store) -> None:
             "design": {
                 "provider": "fake",
                 "config": "设计",
-                "extra_inputs": ["review-opinion", "human-note"],
+                "extra_inputs": ["review-opinion", "human-verdict"],
             },
             "review": {
                 "provider": "fake",
                 "config": "评审",
-                "extra_inputs": ["design.response"],
+                "extra_inputs": ["design.step_response"],
                 "outputs": [
                     {
                         "name": "review-result",
                         "format": {"type": "enum", "values": ["通过", "需修改", "需人工确认"]},
                     },
-                    {"name": "review-opinion", "format": "origin", "consume": "once"},
+                    {"name": "review-opinion", "format": {"type": "string"}, "consume": "once"},
                 ],
             },
             "human_confirm": {
@@ -1760,21 +1758,24 @@ async def test_consume_once_serial_loop_freshness(store) -> None:
                     {
                         "name": "human-verdict",
                         "format": {"type": "enum", "values": ["打回", "认可"]},
+                        "consume": "once",
                     },
-                    {"name": "human-note", "format": "origin", "consume": "once"},
                 ],
             },
         },
     )
     template["steps"]["design"]["routing"] = [{"when": True, "to": "review"}]
-    template["steps"]["review"]["outputs"][0]["routing"] = [
-        {"when": "需修改", "to": "design"},
-        {"when": "需人工确认", "to": "human_confirm"},
-        {"when": "通过", "to": "end"},
+    template["steps"]["review"]["routing"] = [
+        {"when": [{"output": "review-result", "op": "match", "value": "需修改"}], "to": "design"},
+        {
+            "when": [{"output": "review-result", "op": "match", "value": "需人工确认"}],
+            "to": "human_confirm",
+        },
+        {"when": [{"output": "review-result", "op": "match", "value": "通过"}], "to": "end"},
     ]
-    template["steps"]["human_confirm"]["outputs"][0]["routing"] = [
-        {"when": "打回", "to": "design"},
-        {"when": "认可", "to": "end"},
+    template["steps"]["human_confirm"]["routing"] = [
+        {"when": [{"output": "human-verdict", "op": "match", "value": "打回"}], "to": "design"},
+        {"when": [{"output": "human-verdict", "op": "match", "value": "认可"}], "to": "end"},
     ]
     runner.script(
         "step",
@@ -1792,14 +1793,19 @@ async def test_consume_once_serial_loop_freshness(store) -> None:
         (["意见 v3：需修改"], "completed"),
         (["终审意见：通过"], "completed"),
     )
-    # review 的 formatter 槽逐轮提交不同的枚举值（每轮 spec 自带 submit）
+    # review 的 formatter 槽逐轮提交两个条目的值（声明顺序：review-result 枚举在前、
+    # review-opinion 字符串在后，每轮两个 spec）
     runner.script(
         "formatter",
         "review__formatter",
         {"submit": "需修改"},
+        {"submit": "意见 v1：需修改"},
         {"submit": "需人工确认"},
+        {"submit": "意见 v2：需人工确认"},
         {"submit": "需修改"},
+        {"submit": "意见 v3：需修改"},
         {"submit": "通过"},
+        {"submit": "终审意见：通过"},
     )
     task = asyncio.get_running_loop().create_task(
         engine.run_turn(
@@ -1819,10 +1825,11 @@ async def test_consume_once_serial_loop_freshness(store) -> None:
         await asyncio.sleep(0.01)
     else:
         raise AssertionError("the human job did not enter waiting_human")
-    # 横幅输入快照：v2 在进入等待时被消费式读取
+    # 横幅输入快照：v2 在进入等待时被消费式读取（字符串条目的值以 JSON 文本落库）
     banner = json.loads(job["waiting_request_json"])
-    assert banner["inputs"] == [{"name": "review-opinion", "content": "意见 v2：需人工确认"}]
-    # 提交（复制提交端点的落库动作：verdict + note 条目按声明的 consume 写入）
+    assert banner["inputs"] == [{"name": "review-opinion", "content": '"意见 v2：需人工确认"'}]
+    # 提交（复制提交端点的落库动作：verdict 条目按声明的 consume 写入；
+    # 提交全文由引擎写为内置条目 human_confirm.step_response）
     await write_artifact(
         store,
         turn_id=turn_id,
@@ -1832,19 +1839,6 @@ async def test_consume_once_serial_loop_freshness(store) -> None:
         content=json.dumps("打回", ensure_ascii=False),
         formatted=True,
         format_spec={"type": "enum", "values": ["打回", "认可"]},
-        update_mode="overwrite",
-        consume="always",
-        created_at=now_ts(),
-    )
-    await write_artifact(
-        store,
-        turn_id=turn_id,
-        session_id="cs_e",
-        name="human-note",
-        job_id=job["job_id"],
-        content="人工补充意见",
-        formatted=False,
-        format_spec=None,
         update_mode="overwrite",
         consume="once",
         created_at=now_ts(),
@@ -1876,15 +1870,16 @@ async def test_consume_once_serial_loop_freshness(store) -> None:
     assert len(prompts) == 4, prompts
     # design(1)：输入段整体省略
     assert "输入信息" not in prompts[0]
-    # design(2)：仅 review-opinion v1
-    assert "## review-opinion\n意见 v1：需修改" in prompts[1]
-    assert "human-note" not in prompts[1]
-    # design(3)：仅 human-note（v2 已被人工横幅消费）
-    assert "## human-note\n人工补充意见" in prompts[2]
+    # design(2)：仅 review-opinion v1（格式化条目值以 JSON 文本注入）
+    assert '## review-opinion\n"意见 v1：需修改"' in prompts[1]
+    assert "human-verdict" not in prompts[1]
+    # design(3)：仅 human-verdict（v2 已被人工横幅消费）
+    assert '## human-verdict\n"打回"' in prompts[2]
     assert "review-opinion" not in prompts[2]
-    # design(4)：仅 review-opinion v3（review(3) 重写后重新可用）
-    assert "## review-opinion\n意见 v3：需修改" in prompts[3]
-    assert "human-note" not in prompts[3]
+    # design(4)：仅 review-opinion v3（review(3) 重写后重新可用；human-verdict
+    # 仍是已消费——人工只提交了一次，槽位未重写）
+    assert '## review-opinion\n"意见 v3：需修改"' in prompts[3]
+    assert "human-verdict" not in prompts[3]
     # 每次进入的输入快照记录（可观测性）
     design_jobs = [
         j
@@ -1894,12 +1889,12 @@ async def test_consume_once_serial_loop_freshness(store) -> None:
     assert len(design_jobs) == 4
     assert json.loads(design_jobs[0]["inputs_json"]) == [
         {"name": "review-opinion", "present": False},
-        {"name": "human-note", "present": False},
+        {"name": "human-verdict", "present": False},
     ]
     assert json.loads(design_jobs[2]["inputs_json"]) == [
         {"name": "review-opinion", "present": False},
-        {"name": "human-note", "present": True},
+        {"name": "human-verdict", "present": True},
     ]
-    # 人工步骤的自动回复产物 = 提交全文
-    human_auto = await store.get_artifact(turn_id, "human_confirm.response")
+    # 人工步骤的内置条目 = 提交全文
+    human_auto = await store.get_artifact(turn_id, "human_confirm.step_response")
     assert human_auto is not None and human_auto["content"] == "人工补充意见"

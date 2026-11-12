@@ -29,7 +29,7 @@ from podium.api.errors import (
     parse_json_body,
     parse_paging,
 )
-from podium.appkeys import KEY_CONFIG, KEY_STORE
+from podium.appkeys import KEY_STORE
 from podium.conductor.templates import compute_warnings, validate_template_report
 from podium.ids import now_ts
 from podium.metadata_service import TTL_SECONDS, cache_key
@@ -158,25 +158,15 @@ async def delete_template(request: web.Request) -> web.Response:
     return web.json_response({"deleted": name})
 
 
-def _uses_llm_endpoint(body: dict) -> bool:
-    """Whether any outputs entry declares via=llm_endpoint（保存门槛的前置判断）。"""
-    return any(
-        isinstance(entry, dict) and entry.get("via") == "llm_endpoint"
-        for step in (body.get("steps") or {}).values()
-        if isinstance(step, dict)
-        for entry in step.get("outputs") or []
-    )
-
-
 async def _template_check_report(request: web.Request, body: dict) -> tuple[list[str], list[str]]:
     """The shared check sequence of the save path and the validate endpoint.
 
     两侧（保存 / 校验）都必须走这里，保证「校验通过 ⇒ 保存不会被静态校验拒收」
     出自同一套规则与同一顺序。顺序：agent 值校验（Issue #90，metadata 快照装配，
-    只读不采集、缓存缺失自动跳过）→ 静态校验 + 提示（validate_template_report）
-    → via=llm_endpoint 保存门槛（服务端必须能读到完整的 llm.json；仅在静态校验
-    通过后追加，与原有保存行为一致）。返回 (errors, warnings)；errors 非空表示
-    不可保存。
+    只读不采集、缓存缺失自动跳过）→ 静态校验 + 提示（validate_template_report）。
+    返回 (errors, warnings)；errors 非空表示不可保存。
+    （v4：formatter 通道由引擎运行期自动选择——llm endpoint 已配置直连、
+    未配置退化 agent job——保存不再有 via=llm_endpoint 的 llm.json 门槛。）
     """
     providers_with_agent: set[str] = set()
     for step in (body.get("steps") or {}).values():
@@ -199,15 +189,6 @@ async def _template_check_report(request: web.Request, body: dict) -> tuple[list
         request.app[KEY_STORE], sorted(providers_with_agent)
     )
     errors, warnings = validate_template_report(body, agent_ids_by_provider=agent_ids or None)
-    if not errors and _uses_llm_endpoint(body):
-        from podium.llm_title import load_llm_config
-
-        config = request.app[KEY_CONFIG]
-        if load_llm_config(config.home) is None:
-            errors.append(
-                "声明了 via=llm_endpoint 的 outputs 条目，但服务端未配置 LLM endpoint"
-                "（在 stand 设置或 llm.json 配置 base_url / model 后再保存）"
-            )
     return errors, warnings
 
 

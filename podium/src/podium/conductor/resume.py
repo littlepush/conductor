@@ -150,7 +150,7 @@ def has_outgoing_transition(template: dict, step_id: str) -> bool:
     if not isinstance(step, dict):
         return False
     for table in step_routing_tables(step_id, step):
-        for branch in table["branches"]:
+        for branch in table["rules"]:
             if any(target in steps for target in branch_step_targets(branch)):
                 return True
     return False

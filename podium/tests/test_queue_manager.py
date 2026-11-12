@@ -534,7 +534,6 @@ async def test_enqueue_resolves_provider_default_and_fails_fast(podium_config) -
         body = {
             "name": "no-provider",
             "entry": "a",
-            "deliverables": [],
             "steps": {"a": {"config": "做 A"}},
         }
         await pod.store.insert_template(

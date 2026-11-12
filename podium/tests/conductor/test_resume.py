@@ -13,6 +13,7 @@ consecutively on the chain).
 from __future__ import annotations
 
 import json
+import re
 
 import pytest
 import pytest_asyncio
@@ -55,13 +56,13 @@ def make_template(**overrides) -> dict:
             "b": {
                 "provider": "fake",
                 "config": "做 B",
-                "extra_inputs": ["a.response"],
+                "extra_inputs": ["a.step_response"],
                 "routing": [{"when": True, "to": "c"}],
             },
             "c": {
                 "provider": "fake",
                 "config": "做 C",
-                "extra_inputs": ["b.response"],
+                "extra_inputs": ["b.step_response"],
             },
         },
     }
@@ -443,21 +444,54 @@ async def test_decide_resume_human_request_termination_is_disconnected(store) ->
 
 
 class FakeRunner:
-    """Scripted runner: gives texts and terminal states per step, and records the prompt of every execution."""
+    """Scripted runner: gives texts and terminal states per step, and records the prompt of every
+    execution. Formatter jobs simulate the output submit (the token parsed from the prompt)."""
 
     def __init__(self, store: Store):
         self.store = store
         self.scripts: dict[str, list[tuple[list[str], str]]] = {}
         self.prompts: list[tuple[str, str]] = []
+        self.submit_value: object = None  # the value a formatter job POSTs (None = never submits)
+        self.on_submit = None  # callable(token, value); bound to the engine under test
+        self._submit_tokens: dict[str, str] = {}
 
     def script(self, step_id: str, *rounds: tuple[list[str], str]) -> None:
         self.scripts[step_id] = list(rounds)
 
     async def run_job(self, ctx, *, retry_decider=None):
+        outcome = await self._execute_once(ctx)
+        # The rerun loop mirrors the real JobRunner: the decider reads the submitted
+        # value (and drives correction reruns when no submit arrived)
+        while (
+            retry_decider is not None
+            and outcome.status == "completed"
+            and ctx.format_retry_count < 2
+            and await retry_decider(ctx)
+        ):
+            ctx.format_retry_count += 1
+            outcome = await self._execute_once(ctx)
+        return outcome
+
+    async def _execute_once(self, ctx):
         step_id = ctx.conversation or "_main"
         rounds = self.scripts.get(step_id) or []
         texts, status = rounds.pop(0) if rounds else ([], "completed")
-        self.prompts.append((step_id, ctx.prompt_blocks[0]["text"] if ctx.prompt_blocks else ""))
+        prompt_text = ctx.prompt_blocks[0]["text"] if ctx.prompt_blocks else ""
+        self.prompts.append((step_id, prompt_text))
+        # The output-submit simulation (formatter job): POST the value before the final status
+        if (
+            self.on_submit is not None
+            and self.submit_value is not None
+            and "output-submit" in prompt_text
+        ):
+            token = self._submit_tokens.get(ctx.job_id)
+            if token is None:
+                token_match = re.search(r"Authorization: Bearer (\S+)", prompt_text)
+                token = token_match.group(1) if token_match is not None else None
+                if token is not None:
+                    self._submit_tokens[ctx.job_id] = token
+            if token is not None:
+                self.on_submit(token, self.submit_value)
         if ctx.job_id is not None:
             await self.store.update_job(ctx.job_id, status="running", started_at=now_ts())
         for index, text in enumerate(texts):
@@ -483,7 +517,7 @@ class FakeRunner:
 @pytest.mark.asyncio
 async def test_engine_resumes_from_disconnected_step(store) -> None:
     """The engine starts from the disconnected step: the new turn runs only the disconnected step and
-    what follows it; the "user input" is the new input, and the step's declared input key (a.response)
+    what follows it; the "user input" is the new input, and the step's declared input key (a.step_response)
     is read non-consuming along the chain — the step gets back exactly what it saw."""
     await make_session(store)
     template = make_template()
@@ -491,11 +525,11 @@ async def test_engine_resumes_from_disconnected_step(store) -> None:
     job_a = await add_job(store, "t1", step_id="a", seq=1, status="completed", texts=["A 的输出"])
     await add_transition(store, "t1", from_job_id=job_a, step_id="a", matched=0, next_step_id="b")
     await add_job(store, "t1", step_id="b", seq=2, status="failed")
-    # a 完成时的自动回复产物（真实引擎在完成路径写入；手工构造的老轮次补上）
+    # a 完成时的内置产物（真实引擎在完成路径写入；手工构造的老轮次补上）
     await store.upsert_artifact(
         turn_id="t1",
         session_id="cs_r",
-        name="a.response",
+        name="a.step_response",
         job_id=job_a,
         formatted=False,
         format_json=None,
@@ -527,9 +561,9 @@ async def test_engine_resumes_from_disconnected_step(store) -> None:
     assert [step for step, _ in runner.prompts] == ["b", "c"]
     prompt = runner.prompts[0][1]
     assert "# 用户输入\n新的答案" in prompt
-    assert "## a.response\nA 的输出" in prompt
-    # The path after the disconnected step advances as usual (c reads b's auto response artifact)
-    assert "## b.response\nB 的输出" in runner.prompts[1][1]
+    assert "## a.step_response\nA 的输出" in prompt
+    # The path after the disconnected step advances as usual (c reads b's built-in entry)
+    assert "## b.step_response\nB 的输出" in runner.prompts[1][1]
     # The new turn's jobs are numbered from seq 1 again
     jobs = await store.list_jobs_by_turn("t2")
     assert [(job["step_id"], job["seq"]) for job in jobs] == [("b", 1), ("c", 2)]
@@ -574,14 +608,18 @@ async def test_engine_resume_inherits_artifact_and_accumulates_append(store) -> 
             "a": {
                 "provider": "fake",
                 "config": "做 A",
-                "outputs": [{"name": "plan", "format": "origin", "update_mode": "append"}],
+                "outputs": [
+                    {"name": "plan", "format": {"type": "string"}, "update_mode": "append"}
+                ],
                 "routing": [{"when": True, "to": "b"}],
             },
             "b": {
                 "provider": "fake",
                 "config": "做 B",
                 "extra_inputs": ["plan"],
-                "outputs": [{"name": "plan", "format": "origin", "update_mode": "append"}],
+                "outputs": [
+                    {"name": "plan", "format": {"type": "string"}, "update_mode": "append"}
+                ],
                 "routing": [{"when": True, "to": "c"}],
             },
             "c": {"provider": "fake", "config": "做 C"},
@@ -591,15 +629,16 @@ async def test_engine_resume_inherits_artifact_and_accumulates_append(store) -> 
     job_a = await add_job(store, "t1", step_id="a", seq=1, status="completed", texts=["A 的产出"])
     await add_transition(store, "t1", from_job_id=job_a, step_id="a", matched=0, next_step_id="b")
     await add_job(store, "t1", step_id="b", seq=2, status="failed")
+    # 手工构造老轮次的 plan 条目（真实链路由 a 的 formatter 提交写入，格式化值以 JSON 文本落库）
     await store.upsert_artifact(
         turn_id="t1",
         session_id="cs_r",
         name="plan",
         job_id=job_a,
-        formatted=False,
-        format_json=None,
+        formatted=True,
+        format_json=json.dumps({"type": "string"}),
         update_mode="append",
-        content="A 的产出",
+        content=json.dumps("A 的产出", ensure_ascii=False),
         created_at=now_ts(),
     )
     plan, _ = await decide_resume(store, template=template, prev_turn=prev, new_turn_id="t2")
@@ -611,6 +650,8 @@ async def test_engine_resume_inherits_artifact_and_accumulates_append(store) -> 
     runner = FakeRunner(store)
     runner.script("b", (["B 的产出"], "completed"))
     engine = Engine(store=store, bus=Bus(), runner=runner, manager=None)
+    runner.on_submit = engine.resolve_output_submit
+    runner.submit_value = "B 的产出"  # b 的 formatter 槽提交本轮提取值
     await engine.run_turn(
         turn_id="t2",
         session_id="cs_r",
@@ -621,11 +662,12 @@ async def test_engine_resume_inherits_artifact_and_accumulates_append(store) -> 
         resume_plan=plan,
     )
     # The disconnected step receives the artifact value inherited from the chain
-    assert "## plan\nA 的产出" in runner.prompts[0][1]
-    # append accumulates consecutively on the chain (the new turn's artifact row = the previous link's value + this run's output)
+    assert '## plan\n"A 的产出"' in runner.prompts[0][1]
+    # append accumulates consecutively on the chain (the new turn's artifact row = the
+    # previous link's value + this run's formatter submit)
     row = await store.get_artifact("t2", "plan")
     assert row is not None
-    assert row["content"] == "A 的产出\n\n---\n\nB 的产出"
+    assert row["content"] == '"A 的产出"\n\n---\n\n"B 的产出"'
 
 
 # ---- Multi-source rebuild at convergence breakpoints (§4.4 #21; entering-boundary split) ----
