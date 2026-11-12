@@ -60,14 +60,18 @@ describe("edgeKey / parseEdgeKey", () => {
 });
 
 describe("parseCanvas / serializeCanvas", () => {
-  it("往返一致", () => {
+  it("往返一致（zoom 不持久化，Issue #161：保存写 1 / 读取忽略）", () => {
     const canvas: CanvasDraft = {
       nodes: { a: { x: 1, y: 2 }, $end: { x: 3, y: 4 } },
       edges: { "a->b#0": { sourceHandle: "out-right", targetHandle: "in-left", offset: 12 } },
       viewport: { x: 5, y: 6, zoom: 1.25 },
     };
-    const parsed = parseCanvas(JSON.parse(JSON.stringify(serializeCanvas(canvas))));
-    expect(parsed).toEqual(canvas);
+    // 保存时 zoom 恒写 1（平移 x/y 照旧持久化）
+    const saved = serializeCanvas(canvas, { x: 5, y: 6, zoom: 1.25 });
+    expect(saved.viewport).toEqual({ x: 5, y: 6, zoom: 1 });
+    // 读取忽略已存 zoom（存量兼容），恒按 100% 起步
+    const parsed = parseCanvas(JSON.parse(JSON.stringify(saved)));
+    expect(parsed).toEqual({ ...canvas, viewport: { x: 5, y: 6, zoom: 1 } });
   });
 
   it("waypoints（段级折点）往返一致，坐标非法时丢弃该字段（Issue #116）", () => {

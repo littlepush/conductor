@@ -207,22 +207,26 @@ export function parseCanvas(raw: unknown): CanvasDraft | null {
     if (spec) edges[key] = spec;
   }
   const viewportRecord = asRecord(record.viewport);
+  // zoom 不读（Issue #161）：存量记录里的 zoom 忽略，恒按 100% 起步
   const viewport: CanvasViewport = {
     x: isNumber(viewportRecord.x) ? viewportRecord.x : DEFAULT_VIEWPORT.x,
     y: isNumber(viewportRecord.y) ? viewportRecord.y : DEFAULT_VIEWPORT.y,
-    zoom: isNumber(viewportRecord.zoom) ? viewportRecord.zoom : DEFAULT_VIEWPORT.zoom,
+    zoom: DEFAULT_VIEWPORT.zoom,
   };
   return { nodes, edges, viewport };
 }
 
 /** 草稿 → 请求体（PUT /api/templates/{name}/canvas）。viewportOverride 用于
- *  保存时写入当下视口（平移画布不算编辑，脏状态不含视口，但保存落盘要最新值）。 */
+ *  保存时写入当下视口（平移画布不算编辑，脏状态不含视口，但保存落盘要最新值）。
+ *  zoom 恒写 1（Issue #161 用户定稿）：缩放是一次性浏览状态，不持久化——每次
+ *  打开还原 100%；布局、连线方式等画布内容（含视口平移 x/y）照旧持久化。 */
 export function serializeCanvas(draft: CanvasDraft, viewportOverride?: CanvasViewport): Record<string, unknown> {
+  const viewport = viewportOverride ?? draft.viewport;
   return {
     version: CANVAS_DSL_VERSION,
     nodes: Object.fromEntries(Object.entries(draft.nodes).map(([id, point]) => [id, { ...point }])),
     edges: Object.fromEntries(Object.entries(draft.edges).map(([key, spec]) => [key, { ...spec }])),
-    viewport: viewportOverride ?? draft.viewport,
+    viewport: { x: viewport.x, y: viewport.y, zoom: 1 },
   };
 }
 
