@@ -119,9 +119,18 @@ function StepNodeWrapBase({ id, data, selected }: NodeProps<Node<StepNodeData>>)
   const connectionPendingSide = useConnection((connection) =>
     connection.inProgress && connection.toHandle?.nodeId === id ? handleSide(connection.toHandle.id ?? "") : null,
   );
+  // 拉新线拖拽进行中（Issue #145 修订）：只有 from 节点的意图点展示（半透明），
+  // 目标及其余节点的意图点隐藏——拖线时目标节点只显示边框连接点（含落点预览），
+  // 避免暗示「在目标上再拉新线」
+  const connectionDragFromOther = useConnection((connection) =>
+    connection.inProgress && connection.fromHandle?.nodeId !== id,
+  );
+  const connectionDragFromSelf = useConnection((connection) =>
+    connection.inProgress && connection.fromHandle?.nodeId === id,
+  );
   const pendingSide = data.endpointDragPendingSide ?? connectionPendingSide ?? null;
   return (
-    <div className={`${styles.wrap} ${data.endpointDragActive ? styles.endpointDragging : ""} ${data.nodeDragActive ? styles.nodeDragging : ""}`} data-selected={selected || undefined}>
+    <div className={`${styles.wrap} ${data.endpointDragActive ? styles.endpointDragging : ""} ${data.nodeDragActive ? styles.nodeDragging : ""} ${connectionDragFromOther ? styles.intentHidden : ""} ${connectionDragFromSelf ? styles.dragSource : ""}`} data-selected={selected || undefined}>
       {/* 连接点（2026-11-09 折线五段模型改版）：四边中心、悬浮在边框外 14px
          （CSS 覆盖 RF 定位，中心在边框外 14px），hover / 选中节点时浮现。
          步骤节点：出口连接点（out-*）是可见的拖线入口；入口连接点（in-*）隐藏、
@@ -192,9 +201,14 @@ function TerminalNodeBase({ id, data, selected }: NodeProps<Node<TerminalNodeDat
   const connectionPendingSide = useConnection((connection) =>
     connection.inProgress && connection.toHandle?.nodeId === id ? handleSide(connection.toHandle.id ?? "") : null,
   );
+  // 终态节点没有出向意图点，但 in-* 隐藏吸附点的视觉出口（半透明圆）与
+  // 步骤节点同口径；拖线进行中同样不显示
+  const connectionDragFromOther = useConnection((connection) =>
+    connection.inProgress && connection.fromHandle?.nodeId !== id,
+  );
   const pendingSide = data.endpointDragPendingSide ?? connectionPendingSide ?? null;
   return (
-    <div className={`${styles.wrap} ${data.endpointDragActive ? styles.endpointDragging : ""} ${data.nodeDragActive ? styles.nodeDragging : ""}`} data-selected={selected || undefined}>
+    <div className={`${styles.wrap} ${data.endpointDragActive ? styles.endpointDragging : ""} ${data.nodeDragActive ? styles.nodeDragging : ""} ${connectionDragFromOther ? styles.intentHidden : ""}`} data-selected={selected || undefined}>
       <ConnectionPointDots
         nodeId={id}
         points={data.connectionPoints ?? []}

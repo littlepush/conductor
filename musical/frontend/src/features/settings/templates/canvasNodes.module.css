@@ -72,8 +72,16 @@
 
 /* 状态 1：悬浮 / 选中节点时意图点半透明可见 */
 .wrap:hover .handle,
-.wrap[data-selected] .handle {
+.wrap[data-selected] .handle,
+.wrap.dragSource .handle {
   opacity: 0.5;
+}
+
+/* 拉新线拖拽进行中（Issue #145 修订）：只有 from 节点的意图点展示（半透明），
+   目标及其余节点的意图点隐藏——拖线时目标节点只显示边框连接点（含落点预览），
+   不再暗示「在目标上再拉新线」 */
+.wrap.intentHidden .handle {
+  opacity: 0 !important;
 }
 
 /* 状态 2：悬停意图点——放大为圆钮、全不透明、箭头图标显示
