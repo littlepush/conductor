@@ -153,12 +153,37 @@ describe("TransitionPanel（步骤规则表面板）", () => {
     expect(onSelectBranch).toHaveBeenCalledWith("t2");
   });
 
-  it("段落 To 选 END：onPatchBranch({ to: { kind: end } })", () => {
+  it("段落 To 选 END：单选值在位（#156），点开改选 END → onPatchBranch({ to: { kind: end } })", () => {
     const { onPatchBranch } = renderPanel([branchDraft("t1")], { selectedBranchId: "t1" });
-    fireEvent.click(screen.getByText("add target…"));
+    // 单选形态：当前目标 b 值在位显示（不再有 add target… 占位）
+    fireEvent.click(screen.getByText("b"));
     fireEvent.click(screen.getByRole("option", { name: "END" }));
     expect(onPatchBranch.mock.calls[0][0]).toBe("t1");
     expect(onPatchBranch.mock.calls[0][1].to).toEqual({ kind: "end" });
+  });
+
+  it("To 单选形态（#156）：单目标值在位显示，点开即改选", () => {
+    const { onPatchBranch } = renderPanel(
+      [{ ...branchDraft("t1"), to: { kind: "steps", ids: ["a"] } }],
+      { selectedBranchId: "t1" },
+    );
+    // 当前目标直接显示在字段位（不渲染 chips 行、无 add target… 占位）
+    expect(screen.getByText("a")).toBeTruthy();
+    expect(screen.queryByText("add target…")).toBeNull();
+    // 点开改选
+    fireEvent.click(screen.getByText("a"));
+    fireEvent.click(screen.getByRole("option", { name: "b" }));
+    expect(onPatchBranch.mock.calls[0][0]).toBe("t1");
+    expect(onPatchBranch.mock.calls[0][1].to).toEqual({ kind: "steps", ids: ["b"] });
+  });
+
+  it("To 多目标扩展态（#156）：两目标以上渲染 chips 与追加下拉", () => {
+    renderPanel(
+      [{ ...branchDraft("t1"), to: { kind: "steps", ids: ["a", "b"] } }],
+      { selectedBranchId: "t1" },
+    );
+    // 多目标态：追加下拉 + chips 行（chips 由渲染分支给出；这里验证下拉占位回归）
+    expect(screen.getByText("add target…")).toBeTruthy();
   });
 
   it("条件行编辑：换操作符 in / 换值 / 换条目 / 删行 / Add condition (AND)", () => {

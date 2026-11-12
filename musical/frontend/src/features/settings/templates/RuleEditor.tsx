@@ -348,26 +348,46 @@ export function RuleEditor({ step, branches, selectedBranchId, stepIds, onPatchB
             ) : null}
 
             <Field label="To">
-              <Select
-                className={styles.selectBox}
-                value={null}
-                options={toOptions}
-                onChange={addTarget}
-                placeholder={toOptions.length > 0 ? "add target…" : "all targets selected"}
-                disabled={toOptions.length === 0}
-              />
-              <div className={styles.targets}>
-                {branch.to.kind === "steps" &&
-                  targetIds.map((id) => (
-                    <Chip
-                      key={id}
-                      label={id}
-                      selected
-                      onRemove={() => setTarget("steps", targetIds.filter((item) => item !== id))}
-                    />
-                  ))}
-                {branch.to.kind === "end" && <Chip label="END" selected />}
-              </div>
+              {/* 单选为主形态（Issue #156，用户定稿）：当前目标值在位直接显示（含
+                 END），点开即改选；多目标（fan-out）是少数场景，以 Add target 显式
+                 进入追加模式，追加目标用 chips 行展示 */}
+              {targetIds.length <= 1 ? (
+                <Select
+                  className={styles.selectBox}
+                  value={targetIds[0] ?? (branch.to.kind === "end" ? "END" : null)}
+                  options={[
+                    ...stepIds.map((id) => ({ value: id, label: id })),
+                    { value: "END", label: "END" },
+                  ]}
+                  onChange={(value) => {
+                    if (value === "END") setTarget("end", []);
+                    else setTarget("steps", [value]);
+                  }}
+                  placeholder="add target…"
+                />
+              ) : (
+                <>
+                  <Select
+                    className={styles.selectBox}
+                    value={null}
+                    options={toOptions}
+                    onChange={addTarget}
+                    placeholder={toOptions.length > 0 ? "add target…" : "all targets selected"}
+                    disabled={toOptions.length === 0}
+                  />
+                  <div className={styles.targets}>
+                    {branch.to.kind === "steps" &&
+                      targetIds.map((id) => (
+                        <Chip
+                          key={id}
+                          label={id}
+                          selected
+                          onRemove={() => setTarget("steps", targetIds.filter((item) => item !== id))}
+                        />
+                      ))}
+                  </div>
+                </>
+              )}
             </Field>
 
             {!isDefault && (
