@@ -10,7 +10,7 @@ import type { BranchDraft, TemplateDraft } from "./model";
 import { END_NODE_ID } from "./model";
 import { saveTemplateLayout, loadTemplateLayout } from "../../../lib/storage/templateLayout";
 
-/** 最小可跑草稿：两个上下排列的 agent 步骤，a 的 response 表带分支（v3）。 */
+/** 最小可跑草稿：两个上下排列的 agent 步骤，a 的步骤规则表带一条规则（v4）。 */
 function draftWithBranches(branches: BranchDraft[]): TemplateDraft {
   return {
     name: "t",
@@ -20,7 +20,6 @@ function draftWithBranches(branches: BranchDraft[]): TemplateDraft {
     onAbnormalExit: "restart",
     maxResumeDepth: 3,
     formatter: null,
-    deliverables: [],
     finalResponse: { kind: "last_step" },
     extra: {},
     steps: [
@@ -119,7 +118,7 @@ describe("buildCanvasEdges", () => {
   const colors = { edge: "#fff", accent: "#0f0" };
   // a 在上（y=0）、b 在下（y=200）：垂直对齐
   const positions = { a: { x: 0, y: 0 }, b: { x: 0, y: 200 } };
-  // v3：分支长在步骤内——backward（b → a）声明在步骤 b 上，draftWithBranches 只写 a 的表，
+  // v4：规则长在步骤内——backward（b → a）声明在步骤 b 上，draftWithBranches 只写 a 的表，
   // 这里改为直接构造双步骤草稿
   const forward: BranchDraft = { id: "t1", when: { kind: "true" }, to: { kind: "steps", ids: ["b"] } };
   const backward: BranchDraft = { id: "t2", when: { kind: "true" }, to: { kind: "steps", ids: ["a"] } };

@@ -14,7 +14,7 @@ export interface PanelShellProps {
   subhead?: ReactNode;
   /** 固定在面板底部的 footer（删除类操作按钮）。不传则不渲染。 */
   footer?: ReactNode;
-  /** 变化时滚动到内容区对应 [data-section] 区块并高亮闪烁（END 节点直达 Final response 用）。 */
+  /** 变化时滚动到内容区对应 [data-section] 区块并高亮闪烁（END 节点直达 Final reply 用）。 */
   focusSection?: string | null;
   children: ReactNode;
 }

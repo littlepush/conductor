@@ -3,32 +3,36 @@ import { describe, expect, it } from "vitest";
 import {
   autoLayout,
   branchEdgeLabel,
+  builtinArtifactOptions,
+  builtinLabelOf,
+  builtinResponseKey,
   END_NODE_ID,
   newStepDraft,
   newTemplateDraft,
   nextStepName,
+  operatorsForSignal,
   parseTemplateBody,
-  routingTables,
   serializeTemplateDraft,
+  signalEntries,
   stepTargets,
   type BranchDraft,
   type TemplateDraft,
 } from "./model";
 import { firstIssue } from "./useTemplateValidation";
 
-// v3（#134）：路由表挂结果上。素材对齐 templates.md §10 的 dev-pipeline 新形态。
+// v4（#151）：路由单表挂在步骤上，when 三形态（true / otherwise / 原子合取）。
+// 素材对齐 templates.md §10 的 dev-pipeline 新形态。
 const DEV_PIPELINE_BODY = {
   name: "dev-pipeline",
   entry: "archer",
-  deliverables: ["plan", "delivery_report"],
-  final_response: { artifact: "delivery_report" },
+  final_response: { artifact: "plan" },
   formatter: { provider: "opencode" },
   steps: {
     archer: {
       provider: "opencode",
       agent: "archer",
       config: "请完成方案设计",
-      outputs: [{ name: "plan", format: "origin", update_mode: "overwrite" }],
+      outputs: [{ name: "plan", format: { type: "string" }, update_mode: "overwrite" }],
       routing: [{ when: true, to: "clara_review" }],
     },
     clara_review: {
@@ -36,16 +40,11 @@ const DEV_PIPELINE_BODY = {
       agent: "clara",
       extra_inputs: ["plan"],
       config: "请审阅该方案",
-      outputs: [
-        {
-          name: "verdict",
-          format: { type: "enum", values: ["通过", "需修改", "需人工确认"] },
-          routing: [
-            { when: "需修改", to: "archer" },
-            { when: "通过", to: "cody" },
-            { when: "需人工确认", to: "manual_review" },
-          ],
-        },
+      outputs: [{ name: "verdict", format: { type: "enum", values: ["通过", "需修改", "需人工确认"] } }],
+      routing: [
+        { when: [{ output: "verdict", op: "match", value: "需修改" }], to: "archer" },
+        { when: [{ output: "verdict", op: "match", value: "通过" }], to: "cody" },
+        { when: [{ output: "verdict", op: "match", value: "需人工确认" }], to: "manual_review" },
       ],
     },
     cody: {
@@ -59,38 +58,28 @@ const DEV_PIPELINE_BODY = {
       provider: "opencode",
       agent: "clara",
       config: "review 当前分支",
-      outputs: [
-        {
-          name: "code_verdict",
-          format: { type: "enum", values: ["通过", "需修改", "需人工确认"] },
-          routing: [
-            { when: "需修改", to: "cody" },
-            { when: "通过", to: "saber" },
-            { when: "otherwise", to: "manual_review" },
-          ],
-        },
+      outputs: [{ name: "code_verdict", format: { type: "enum", values: ["通过", "需修改", "需人工确认"] } }],
+      routing: [
+        { when: [{ output: "code_verdict", op: "match", value: "需修改" }], to: "cody" },
+        { when: [{ output: "code_verdict", op: "match", value: "通过" }], to: "saber" },
+        { when: "otherwise", to: "manual_review" },
       ],
     },
     saber: {
       provider: "opencode",
       agent: "saber",
       config: "完成分支提交与 MR 流程",
-      outputs: [{ name: "delivery_report", format: "origin" }],
+      outputs: [{ name: "delivery_report", format: { type: "string" } }],
       routing: [{ when: true, to: "verify" }],
     },
     verify: {
       provider: "opencode",
       agent: "saber",
       config: "执行最终验证",
-      outputs: [
-        {
-          name: "final_verdict",
-          format: { type: "enum", values: ["通过", "不通过"] },
-          routing: [
-            { when: "通过", to: "end" },
-            { when: "不通过", to: "manual_review" },
-          ],
-        },
+      outputs: [{ name: "final_verdict", format: { type: "enum", values: ["通过", "不通过"] } }],
+      routing: [
+        { when: [{ output: "final_verdict", op: "match", value: "通过" }], to: "end" },
+        { when: [{ output: "final_verdict", op: "match", value: "不通过" }], to: "manual_review" },
       ],
     },
     manual_review: {
@@ -108,7 +97,7 @@ function parseDevPipeline(): TemplateDraft {
 }
 
 describe("parseTemplateBody", () => {
-  it("解析 dev-pipeline：步骤 / 路由表 / 模板级字段齐全", () => {
+  it("解析 dev-pipeline：步骤 / 步骤级规则表 / 模板级字段齐全", () => {
     const draft = parseDevPipeline();
     expect(draft.name).toBe("dev-pipeline");
     expect(draft.entry).toBe("archer");
@@ -122,11 +111,22 @@ describe("parseTemplateBody", () => {
       "manual_review",
     ]);
     const claraReview = draft.steps.find((step) => step.id === "clara_review");
-    expect(claraReview?.outputs[0].routing).toHaveLength(3);
-    expect(claraReview?.outputs[0].routing?.[0].to).toEqual({ kind: "steps", ids: ["archer"] });
-    expect(draft.deliverables).toEqual(["plan", "delivery_report"]);
-    expect(draft.finalResponse).toEqual({ kind: "artifact", key: "delivery_report" });
+    expect(claraReview?.routing).toHaveLength(3);
+    expect(claraReview?.routing[0].when).toEqual({
+      kind: "conditions",
+      atoms: [{ output: "verdict", op: "match", value: "需修改", values: [] }],
+    });
+    expect(claraReview?.routing[0].to).toEqual({ kind: "steps", ids: ["archer"] });
+    expect(draft.finalResponse).toEqual({ kind: "artifact", key: "plan" });
     expect(draft.formatter).toEqual({ provider: "opencode", agent: null });
+  });
+
+  it("v4 已废除字段不进草稿也不回写（deliverables / 顶层 transitions）", () => {
+    const draft = parseTemplateBody({ ...DEV_PIPELINE_BODY, deliverables: ["plan"] });
+    expect("deliverables" in draft).toBe(false);
+    const body = serializeTemplateDraft(draft);
+    expect("deliverables" in body).toBe(false);
+    expect("transitions" in body).toBe(false);
   });
 
   it("human 步骤与终态目标：to end 解析为 end", () => {
@@ -138,18 +138,17 @@ describe("parseTemplateBody", () => {
         judge: {
           provider: "opencode",
           config: "判断",
-          outputs: [
-            { name: "verdict", format: { type: "enum", values: ["通过", "需修改"] }, routing: [{ when: "通过", to: "end" }] },
-          ],
+          outputs: [{ name: "verdict", format: { type: "enum", values: ["通过", "需修改"] } }],
+          routing: [{ when: [{ output: "verdict", op: "match", value: "通过" }], to: "end" }],
         },
       },
     });
     expect(draft.steps[0].type).toBe("human");
     expect(draft.steps[0].routing[0].to).toEqual({ kind: "steps", ids: ["judge"] });
-    expect(draft.steps[1].outputs[0].routing?.[0].to).toEqual({ kind: "end" });
+    expect(draft.steps[1].routing[0].to).toEqual({ kind: "end" });
   });
 
-  it("分支条件形态：裸字面量 / in / contains / contains_any / true / otherwise", () => {
+  it("when 三形态与多值操作数：true / otherwise / 原子合取 / in / contains / contains_any", () => {
     const draft = parseTemplateBody({
       name: "ops",
       entry: "a",
@@ -158,33 +157,41 @@ describe("parseTemplateBody", () => {
           provider: "p",
           config: "x",
           outputs: [
-            { name: "v", format: { type: "enum", values: ["通过", "需修改"] }, routing: [
-              { when: "通过", to: "end" },
-              { when: { in: ["通过", "需修改"] }, to: "end", continue: true },
-              { when: true, to: "b", continue: true },
-              { when: "otherwise", to: "end" },
-            ] },
-            { name: "tags", format: { type: "list", items: { type: "string" } }, routing: [
-              { when: { contains: "风险" }, to: "b" },
-              { when: { contains_any: ["风险", "安全"] }, to: "end" },
-            ] },
+            { name: "v", format: { type: "enum", values: ["通过", "需修改"] } },
+            { name: "tags", format: { type: "list", items: { type: "string" } } },
+          ],
+          routing: [
+            { when: [{ output: "v", op: "in", values: ["通过", "需修改"] }], to: "end", continue: true },
+            { when: [{ output: "tags", op: "contains", value: "风险" }, { output: "v", op: "match", value: "通过" }], to: "b" },
+            { when: [{ output: "tags", op: "contains_any", values: ["风险", "安全"] }], to: "end" },
+            { when: "otherwise", to: "end" },
           ],
         },
-        b: { provider: "p", config: "y" },
+        b: { provider: "p", config: "y", routing: [{ when: true, to: "end" }] },
       },
     });
-    const vRouting = draft.steps[0].outputs[0].routing!;
-    expect(vRouting[0].when).toEqual({ kind: "value", op: "match", value: "通过", values: [] });
-    expect(vRouting[1].when).toEqual({ kind: "value", op: "in", value: "", values: ["通过", "需修改"] });
-    expect(vRouting[2].when).toEqual({ kind: "true" });
-    expect(vRouting[3].when).toEqual({ kind: "otherwise" });
-    expect(vRouting[1].continue).toBe(true);
-    const tagsRouting = draft.steps[0].outputs[1].routing!;
-    expect(tagsRouting[0].when).toEqual({ kind: "value", op: "contains", value: "风险", values: [] });
-    expect(tagsRouting[1].when).toEqual({ kind: "value", op: "contains_any", value: "", values: ["风险", "安全"] });
+    const routing = draft.steps[0].routing;
+    expect(routing[0].when).toEqual({
+      kind: "conditions",
+      atoms: [{ output: "v", op: "in", value: "", values: ["通过", "需修改"] }],
+    });
+    expect(routing[0].continue).toBe(true);
+    expect(routing[1].when).toEqual({
+      kind: "conditions",
+      atoms: [
+        { output: "tags", op: "contains", value: "风险", values: [] },
+        { output: "v", op: "match", value: "通过", values: [] },
+      ],
+    });
+    expect(routing[2].when).toEqual({
+      kind: "conditions",
+      atoms: [{ output: "tags", op: "contains_any", value: "", values: ["风险", "安全"] }],
+    });
+    expect(routing[3].when).toEqual({ kind: "otherwise" });
+    expect(draft.steps[1].routing[0].when).toEqual({ kind: "true" });
   });
 
-  it("loop_count_detector 步骤：扁平 watch/limit 解析，无 outputs 声明", () => {
+  it("detector 的布尔条件：loop=true / loop=false 解析为文本编辑稿", () => {
     const draft = parseTemplateBody({
       name: "loop",
       entry: "review",
@@ -194,17 +201,22 @@ describe("parseTemplateBody", () => {
           type: "loop_count_detector",
           watch: "review",
           limit: 3,
-          routing: [{ when: "true", to: "human" }],
+          routing: [
+            { when: [{ output: "loop", op: "match", value: false }], to: "review" },
+            { when: [{ output: "loop", op: "match", value: true }], to: "human_confirm" },
+          ],
         },
-        human: { type: "human", config: "确认" },
+        human_confirm: { type: "human", config: "确认" },
       },
     });
     const check = draft.steps.find((step) => step.id === "loop_check")!;
     expect(check.type).toBe("loop_count_detector");
     expect(check.detector).toEqual({ watch: "review", limit: 3 });
     expect(check.outputs).toEqual([]);
-    // detector 的 step.routing 按隐式二值表解释（名 = 步骤 id）
-    expect(routingTables(check).map((table) => table.result)).toEqual(["loop_check"]);
+    expect(check.routing[0].when).toEqual({
+      kind: "conditions",
+      atoms: [{ output: "loop", op: "match", value: "false", values: [] }],
+    });
   });
 });
 
@@ -214,28 +226,93 @@ describe("serializeTemplateDraft", () => {
     const body = serializeTemplateDraft(draft);
     expect(body.name).toBe("dev-pipeline");
     expect(body.entry).toBe("archer");
-    expect(body.deliverables).toEqual(["plan", "delivery_report"]);
-    expect(body.final_response).toEqual({ artifact: "delivery_report" });
+    expect(body.final_response).toEqual({ artifact: "plan" }); // 人工旁路下 delivery_report 不可达（见 fixture 注释）
     expect(body.formatter).toEqual({ provider: "opencode" });
     const steps = body.steps as Record<string, Record<string, unknown>>;
     expect(steps.archer.routing).toEqual([{ when: true, to: "clara_review" }]);
-    expect(steps.archer.outputs).toEqual([{ name: "plan", format: "origin" }]); // overwrite 是缺省值，不落盘
-    const clara = steps.clara_review.outputs as Record<string, unknown>[];
-    expect(clara[0].routing).toEqual([
-      { when: "需修改", to: "archer" },
-      { when: "通过", to: "cody" },
-      { when: "需人工确认", to: "manual_review" },
+    expect(steps.archer.outputs).toEqual([{ name: "plan", format: { type: "string" } }]); // overwrite 是缺省值，不落盘
+    expect(steps.clara_review.routing).toEqual([
+      { when: [{ output: "verdict", op: "match", value: "需修改" }], to: "archer" },
+      { when: [{ output: "verdict", op: "match", value: "通过" }], to: "cody" },
+      { when: [{ output: "verdict", op: "match", value: "需人工确认" }], to: "manual_review" },
     ]);
-    expect(steps.verify.outputs).toEqual([
-      {
-        name: "final_verdict",
-        format: { type: "enum", values: ["通过", "不通过"] },
-        routing: [
-          { when: "通过", to: "end" },
-          { when: "不通过", to: "manual_review" },
-        ],
+    expect(steps.verify.routing).toEqual([
+      { when: [{ output: "final_verdict", op: "match", value: "通过" }], to: "end" },
+      { when: [{ output: "final_verdict", op: "match", value: "不通过" }], to: "manual_review" },
+    ]);
+  });
+
+  it("空 provider 省略不发送（无 provider 元数据的新服务端上新建步骤的形态）", () => {
+    const draft = parseTemplateBody({
+      name: "bare",
+      entry: "a",
+      steps: {
+        a: { config: "做事", routing: [{ when: true, to: "end" }] },
+        b: { provider: "opencode", config: "辅助" },
       },
-    ]);
+    });
+    const body = serializeTemplateDraft(draft);
+    const steps = body.steps as Record<string, Record<string, unknown>>;
+    expect("provider" in steps.a).toBe(false);
+    expect(steps.b.provider).toBe("opencode");
+  });
+
+  it("条件操作数按条目类型落成 JSON 类型值（boolean / number）", () => {
+    const body = {
+      name: "typed",
+      entry: "a",
+      steps: {
+        a: {
+          type: "loop_count_detector",
+          watch: "review",
+          limit: 2,
+          routing: [
+            { when: [{ output: "loop", op: "match", value: true }], to: "review" },
+            { when: [{ output: "loop", op: "match", value: false }], to: "end" },
+          ],
+        },
+        review: {
+          provider: "p",
+          config: "x",
+          outputs: [{ name: "score", format: { type: "number" } }],
+          routing: [
+            { when: [{ output: "score", op: "match", value: 3 }], to: "end" },
+            { when: [{ output: "score", op: "in", values: [1, 2] }], to: "a" },
+          ],
+        },
+      },
+    };
+    const serialized = serializeTemplateDraft(parseTemplateBody(body));
+    const steps = serialized.steps as Record<string, { routing: { when: unknown }[] }>;
+    expect(steps.a.routing[0].when).toEqual([{ output: "loop", op: "match", value: true }]);
+    expect(steps.a.routing[1].when).toEqual([{ output: "loop", op: "match", value: false }]);
+    expect(steps.review.routing[0].when).toEqual([{ output: "score", op: "match", value: 3 }]);
+    expect(steps.review.routing[1].when).toEqual([{ output: "score", op: "in", values: [1, 2] }]);
+  });
+
+  it("空文本的 number 操作数不静默变 0：原样保留交给服务端校验点名", () => {
+    const draft = newTemplateDraft();
+    draft.name = "empty-number";
+    draft.entry = "a";
+    draft.steps.push({
+      id: "a",
+      type: "agent",
+      provider: "p",
+      config: "x",
+      extraInputs: [],
+      outputs: [{ name: "score", format: { type: "number" }, updateMode: "overwrite" }],
+      routing: [
+        {
+          id: "b1",
+          when: { kind: "conditions", atoms: [{ output: "score", op: "match", value: "", values: [] }] },
+          to: { kind: "end" },
+        },
+      ],
+      extra: {},
+    });
+    const body = serializeTemplateDraft(draft);
+    const steps = body.steps as Record<string, { routing: { when: { value: unknown }[] }[] }>;
+    expect(steps.a.routing[0].when[0].value).toBe("");
   });
 
   it("loop_count_detector 序列化：扁平 watch/limit 落盘，不写 config 与 outputs", () => {
@@ -299,34 +376,112 @@ describe("serializeTemplateDraft", () => {
   });
 });
 
+describe("signalEntries / operatorsForSignal（条件词汇表）", () => {
+  it("声明条目按类型列词；object 条目与内置 step_response 不做条件", () => {
+    const draft = parseDevPipeline();
+    const clara = draft.steps.find((step) => step.id === "clara_review")!;
+    expect(signalEntries(clara)).toEqual([
+      { name: "verdict", kind: "enum", enumValues: ["通过", "需修改", "需人工确认"] },
+    ]);
+    const archer = draft.steps.find((step) => step.id === "archer")!;
+    expect(signalEntries(archer).map((signal) => signal.name)).toEqual(["plan"]);
+  });
+
+  it("detector 只列内置 loop（boolean）", () => {
+    const draft = parseTemplateBody({
+      name: "loop",
+      entry: "review",
+      steps: {
+        review: { provider: "p", config: "审查" },
+        loop_check: { type: "loop_count_detector", watch: "review", limit: 3 },
+      },
+    });
+    expect(signalEntries(draft.steps[1])).toEqual([{ name: "loop", kind: "boolean", enumValues: null }]);
+  });
+
+  it("操作符按条目类型：enum/标量 → match/in；list → contains/contains_any", () => {
+    expect(operatorsForSignal("enum")).toEqual(["match", "in"]);
+    expect(operatorsForSignal("number")).toEqual(["match", "in"]);
+    expect(operatorsForSignal("boolean")).toEqual(["match", "in"]);
+    expect(operatorsForSignal("string")).toEqual(["match", "in"]);
+    expect(operatorsForSignal("list")).toEqual(["contains", "contains_any"]);
+  });
+});
+
+describe("内置条目（step_response）", () => {
+  const draft = parseDevPipeline();
+
+  it("键生成与选项池：每步骤一个内置条目，detector 的 loop 不进池", () => {
+    expect(builtinResponseKey("archer")).toBe("archer.step_response");
+    const options = builtinArtifactOptions(draft.steps);
+    expect(options).toHaveLength(draft.steps.length);
+    expect(options[0]).toEqual({ key: "archer.step_response", label: "archer · 执行输出" });
+  });
+
+  it("human 步骤显示提交文本，其余显示执行输出", () => {
+    const humanDraft = parseTemplateBody({
+      name: "free-judge",
+      entry: "note",
+      steps: {
+        note: { type: "human", config: "请写明诉求" },
+        judge: { provider: "opencode", config: "判断" },
+      },
+    });
+    expect(builtinArtifactOptions(humanDraft.steps)).toEqual([
+      { key: "note.step_response", label: "note · 提交文本" },
+      { key: "judge.step_response", label: "judge · 执行输出" },
+    ]);
+    expect(builtinLabelOf("note.step_response", humanDraft.steps)).toBe("note · 提交文本");
+    expect(builtinLabelOf("plan", humanDraft.steps)).toBeNull();
+  });
+});
+
 describe("firstIssue（服务端校验结果的展示取值）", () => {
   it("error 优先于 warning；空结果返回 null", () => {
-    expect(firstIssue({ errors: ["步骤 a: config 必填"], warnings: ["步骤 a 的结果 v 分支未覆盖取值"] })).toBe("步骤 a: config 必填");
-    expect(firstIssue({ errors: [], warnings: ["步骤 a 的结果 v 分支未覆盖取值"] })).toBe("步骤 a 的结果 v 分支未覆盖取值");
+    expect(firstIssue({ errors: ["步骤 a: config 必填"], warnings: ["步骤 a 的条目 v 分支未覆盖取值"] })).toBe("步骤 a: config 必填");
+    expect(firstIssue({ errors: [], warnings: ["步骤 a 的条目 v 分支未覆盖取值"] })).toBe("步骤 a 的条目 v 分支未覆盖取值");
     expect(firstIssue({ errors: [], warnings: [] })).toBe(null);
     expect(firstIssue(null)).toBe(null);
   });
 });
 
-describe("routingTables / stepTargets / branchEdgeLabel", () => {
-  it("评估序：response 表先、条目表按声明序；目标汇总", () => {
+describe("stepTargets / branchEdgeLabel", () => {
+  it("步骤级单表的目标汇总", () => {
     const draft = parseDevPipeline();
     const clara = draft.steps.find((step) => step.id === "clara_review")!;
-    expect(routingTables(clara).map((table) => table.result)).toEqual(["verdict"]);
-    const archer = draft.steps.find((step) => step.id === "archer")!;
-    expect(routingTables(archer).map((table) => table.result)).toEqual(["response"]);
     expect(stepTargets(clara)).toEqual(["archer", "cody", "manual_review"]);
+    const archer = draft.steps.find((step) => step.id === "archer")!;
     expect(stepTargets(archer)).toEqual(["clara_review"]);
   });
 
-  it("边标签：值条件带结果名前缀，true 显示 always，otherwise 原样", () => {
+  it("边标签：原子自带条目名，合取用 ∧ 连接，true 显示 always，otherwise 原样", () => {
     const branch = (when: BranchDraft["when"]): BranchDraft => ({ id: "b", when, to: { kind: "end" } });
-    expect(branchEdgeLabel("verdict", branch({ kind: "value", op: "match", value: "通过", values: [] }))).toBe("verdict=通过");
-    expect(branchEdgeLabel("verdict", branch({ kind: "value", op: "in", value: "", values: ["通过", "需修改"] }))).toBe("verdict in 通过/需修改");
-    expect(branchEdgeLabel("tags", branch({ kind: "value", op: "contains", value: "风险", values: [] }))).toBe("tags ∋ 风险");
-    expect(branchEdgeLabel("response", branch({ kind: "true" }))).toBe("always");
-    expect(branchEdgeLabel("response", branch({ kind: "otherwise" }))).toBe("otherwise");
-    expect(branchEdgeLabel("response", { ...branch({ kind: "true" }), continue: true })).toBe("always ·→");
+    expect(branchEdgeLabel(branch({ kind: "conditions", atoms: [{ output: "verdict", op: "match", value: "通过", values: [] }] }))).toBe("verdict=通过");
+    expect(branchEdgeLabel(branch({ kind: "conditions", atoms: [{ output: "verdict", op: "in", value: "", values: ["通过", "需修改"] }] }))).toBe("verdict in 通过/需修改");
+    expect(branchEdgeLabel(branch({ kind: "conditions", atoms: [{ output: "tags", op: "contains", value: "风险", values: [] }] }))).toBe("tags ∋ 风险");
+    expect(branchEdgeLabel(branch({ kind: "true" }))).toBe("always");
+    expect(branchEdgeLabel(branch({ kind: "otherwise" }))).toBe("otherwise");
+    expect(
+      branchEdgeLabel(
+        branch({
+          kind: "conditions",
+          atoms: [
+            { output: "tags", op: "contains", value: "风险", values: [] },
+            { output: "verdict", op: "match", value: "通过", values: [] },
+          ],
+        }),
+      ),
+    ).toBe("tags ∋ 风险 ∧ verdict=通过");
+    expect(branchEdgeLabel({ ...branch({ kind: "true" }), continue: true })).toBe("always ·→");
+  });
+
+  it("detector 连线标签：loop=true / loop=false", () => {
+    expect(
+      branchEdgeLabel({ id: "b", when: { kind: "conditions", atoms: [{ output: "loop", op: "match", value: "true", values: [] }] }, to: { kind: "end" } }),
+    ).toBe("loop=true");
+    expect(
+      branchEdgeLabel({ id: "b", when: { kind: "conditions", atoms: [{ output: "loop", op: "match", value: "false", values: [] }] }, to: { kind: "steps", ids: ["x"] } }),
+    ).toBe("loop=false");
   });
 });
 
@@ -376,8 +531,8 @@ describe("outputs consume 往返", () => {
           provider: "fake",
           config: "c",
           outputs: [
-            { name: "opinion", format: "origin", consume: "once" },
-            { name: "note", format: "origin" },
+            { name: "opinion", format: { type: "string" }, consume: "once" },
+            { name: "note", format: { type: "string" } },
           ],
         },
       },

@@ -21,7 +21,7 @@ import {
 } from "./canvasModel";
 import { END_NODE_ID, type BranchDraft, type StepDraft, type TemplateDraft } from "./model";
 
-/** 最小草稿：a → b 两条步骤，a 的 response 表带一条分支（可选改目标）。 */
+/** 最小草稿：a → b 两条步骤，a 的步骤规则表带一条规则（可选改目标）。 */
 function draftWith(branches: BranchDraft[], stepIds: string[] = ["a", "b"]): TemplateDraft {
   const base: StepDraft = { id: "a", type: "agent", provider: "p", agent: null, thoughtLevel: null, workdir: undefined, timeoutSeconds: null, config: "x", extraInputs: [], routing: branches, outputs: [], extra: {} };
   const second: StepDraft = { ...base, id: "b", routing: [] };
@@ -37,7 +37,6 @@ function draftWith(branches: BranchDraft[], stepIds: string[] = ["a", "b"]): Tem
     onAbnormalExit: "restart",
     maxResumeDepth: 3,
     formatter: null,
-    deliverables: [],
     finalResponse: { kind: "last_step" },
     extra: {},
     steps: stepIds.map((id) => byId.get(id)!),

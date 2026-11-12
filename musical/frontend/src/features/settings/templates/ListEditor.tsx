@@ -4,8 +4,8 @@ import { Icon } from "../../../components/icons";
 import styles from "./ListEditor.module.css";
 
 // 列表值编辑器（C / List Editor 定稿组件；五种状态见 S3.3.3：静态 / 行悬浮 /
-// 点击值进入编辑 / 底部新增行 / 拖拽排序）。复用点：extra_inputs keys、marker
-// pattern、format enum values、json fields、deliverables。
+// 点击值进入编辑 / 底部新增行 / 拖拽排序）。复用点：extra_inputs keys、
+// format enum values、object fields、路由条件 in / contains_any 的操作数清单。
 //
 // 行为口径（S3.3.3 定稿图注记）：
 // - 点击底部新增行激活输入（accent 描边），⏎ 提交为新行并继续等待下一个，

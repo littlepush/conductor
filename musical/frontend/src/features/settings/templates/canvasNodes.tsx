@@ -24,7 +24,7 @@ import {
 } from "./edgeGeometry";
 
 import type { BranchDraft, StepDraft, TemplateDraft } from "./model";
-import { branchEdgeLabel, END_NODE_ID, routingTables } from "./model";
+import { branchEdgeLabel, DETECTOR_LOOP_ENTRY, END_NODE_ID } from "./model";
 import { StepNode } from "./StepNode";
 import styles from "./canvasNodes.module.css";
 
@@ -106,9 +106,9 @@ function StepNodeWrapBase({ id, data, selected }: NodeProps<Node<StepNodeData>>)
         ? "type: loop_count_detector"
         : `${step.provider ?? "—"}${step.agent ? ` · ${step.agent}` : ""}`;
   // 徽章行（S3.3 定稿图口径）：首个 enum 条目（路由信号）+ 其余产出；两者都没有时退化为 in: 输入徽章。
-  // detector（#137 问题 1）不渲染产出徽章——判断输出是机制内置二值结果，不是条目声明
-  const enumEntry = isDetector ? undefined : step.outputs.find((entry) => entry.format !== "origin" && entry.format.type === "enum");
-  const contract = enumEntry ? enumEntry.name : null;
+  // detector（v4 #151）：判断输出是机制内置的布尔条目 loop，徽章固定渲染 loop
+  const enumEntry = isDetector ? undefined : step.outputs.find((entry) => entry.format.type === "enum");
+  const contract = isDetector ? DETECTOR_LOOP_ENTRY : enumEntry ? enumEntry.name : null;
   const artifact =
     !isDetector && step.outputs.length > 0
       ? `${step.outputs.length} output${step.outputs.length > 1 ? "s" : ""}`
@@ -311,16 +311,14 @@ function buildConnectionPoints(
   interaction?: ConnectionPointInteraction,
 ): Array<{ side: "left" | "right" | "top" | "bottom"; edgeId: string; which: "source" | "target"; handleId: string }> {
   const points: Array<{ side: "left" | "right" | "top" | "bottom"; edgeId: string; which: "source" | "target"; handleId: string }> = [];
-  const pairs: Array<{ branch: BranchDraft; from: string; result: string; target: string }> = [];
+  const pairs: Array<{ branch: BranchDraft; from: string; target: string }> = [];
   const targetsOf = (branch: BranchDraft): string[] => {
     if (branch.to.kind === "end") return [END_NODE_ID];
     return branch.to.ids;
   };
   for (const step of draft.steps) {
-    for (const table of routingTables(step)) {
-      for (const branch of table.branches) {
-        for (const target of targetsOf(branch)) pairs.push({ branch, from: step.id, result: table.result, target });
-      }
+    for (const branch of step.routing) {
+      for (const target of targetsOf(branch)) pairs.push({ branch, from: step.id, target });
     }
   }
   const pairCount = new Map<string, number>();
@@ -845,18 +843,16 @@ export function buildCanvasEdges(
     if (branch.to.kind === "end") return [END_NODE_ID];
     return branch.to.ids;
   };
-  const pairs: Array<{ branch: BranchDraft; from: string; result: string; target: string }> = [];
+  const pairs: Array<{ branch: BranchDraft; from: string; target: string }> = [];
   for (const step of draft.steps) {
-    for (const table of routingTables(step)) {
-      for (const branch of table.branches) {
-        for (const target of targetsOf(branch)) pairs.push({ branch, from: step.id, result: table.result, target });
-      }
+    for (const branch of step.routing) {
+      for (const target of targetsOf(branch)) pairs.push({ branch, from: step.id, target });
     }
   }
   const pairIndex = new Map<string, number>();
   const pairKey = (source: string, target: string) => `${source}->${target}`;
   for (const pair of pairs) {
-    const { branch, from, result, target } = pair;
+    const { branch, from, target } = pair;
     // 节点不在画布上（终态节点被显式删除、分支保留）：连线不渲染
     if (!Object.prototype.hasOwnProperty.call(canvas.nodes, from)) continue;
     if (!Object.prototype.hasOwnProperty.call(canvas.nodes, target)) continue;
@@ -891,7 +887,7 @@ export function buildCanvasEdges(
         onSegmentDragStart: interaction?.onSegmentDragStart,
         onEndpointDragStart: interaction?.onEndpointDragStart,
       },
-      label: branchEdgeLabel(result, branch),
+      label: branchEdgeLabel(branch),
       style: { stroke: colors.edge, strokeWidth: 1 },
       labelStyle: { fill: "var(--text-secondary)", fontSize: 9, fontFamily: "var(--font-mono)" },
       labelBgStyle: { fill: "var(--bg-base)", fillOpacity: 0.9 },
@@ -924,24 +920,20 @@ export function specKeyForBranch(draft: TemplateDraft, branchId: string, target:
     return branch.to.ids;
   };
   outer: for (const step of draft.steps) {
-    for (const table of routingTables(step)) {
-      for (const branch of table.branches) {
-        if (branch.id === branchId) {
-          found = { from: step.id };
-          break outer;
-        }
+    for (const branch of step.routing) {
+      if (branch.id === branchId) {
+        found = { from: step.id };
+        break outer;
       }
     }
   }
   if (!found) return null;
   let ordinal = 0;
   for (const step of draft.steps) {
-    for (const table of routingTables(step)) {
-      for (const branch of table.branches) {
-        if (step.id !== found.from) continue;
-        if (branch.id === branchId) return edgeKey(found.from, target, ordinal);
-        if (targetsOf(branch).includes(target)) ordinal += 1;
-      }
+    if (step.id !== found.from) continue;
+    for (const branch of step.routing) {
+      if (branch.id === branchId) return edgeKey(found.from, target, ordinal);
+      if (targetsOf(branch).includes(target)) ordinal += 1;
     }
   }
   return null;

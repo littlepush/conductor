@@ -1,10 +1,16 @@
-// 编排模板的画布编辑模型：模板 DSL（podium/docs/templates.md，协议 v3）与画布
+// 编排模板的画布编辑模型：模板 DSL（podium/docs/templates.md，协议 v4）与画布
 // 草稿之间的解析 / 序列化 / 客户端校验 / 自动布局。
 //
-// v3（Issue #134）核心变化：路由表声明在结果上——step.routing 是 response 结果
-// 的表，结构化 outputs 条目用 routing 键声明自己的表；一条分支 = 画布一根线。
-// 顶层 transitions 数组、status 条件、to:"failed"、规则级 max_loops / message
-// 已从协议删除。
+// v4（GitLab #151 定稿）核心变化：
+// - 路由是步骤的出向行为——只有步骤级 routing（每步一张有序规则表），条目级
+//   routing 已删除。规则 when 三形态：true（只能独占一张表）/ "otherwise"
+//   （唯一、居末）/ routingCondition 原子合取列表（每颗原子按名引用本步骤声明
+//   的非 object 条目；detector 引用内置布尔条目 loop）；
+// - outputs 条目只有结构声明对象（enum/list/number/boolean/string/object），
+//   origin 格式与条目级 via 已删除；deliverables 字段已删除；
+// - 每个步骤有引擎写入的内置条目 <step_id>.step_response（前端展示为
+//   「执行输出」/「提交文本」，编排界面不出现 response 字样），detector 另有
+//   <step_id>.loop（boolean）；内置条目可被 extra_inputs / final_response 引用。
 //
 // 其他设计稿决定的取舍（不变）：
 // - DSL 里没有坐标（服务端不存布局），画布节点位置是浏览器本地记忆
@@ -12,9 +18,9 @@
 //   autoLayout() 的确定性分层布局；
 // - 编辑器不暴露的 DSL 字段（如 format.instruction）原样保存在 extra 里，
 //   序列化时合回，保证「保存后重新打开，结构与保存前一致」；
-// - 客户端校验与 templates.md §9 对齐：硬违例阻止保存；覆盖缺口（enum 缺值 /
-//   开放取值无默认分支）与不可达是运行期风险，只告警不阻止。环不做提示：
-//   返工环是编排模板的正常形态，循环上限由作者用 condition 步骤显式表达。
+// - 客户端不做静态校验（模板校验单点化在 podium，Issue #92），编辑器只负责
+//   序列化后 POST /api/templates/validate 并展示结果。环不做提示：返工环是
+//   编排模板的正常形态，循环上限由作者用 detector 步骤显式表达。
 
 export type StepType = "agent" | "human" | "loop_count_detector";
 export type UpdateMode = "overwrite" | "append";
@@ -29,7 +35,7 @@ export type FormatType = "number" | "boolean" | "enum" | "string" | "list" | "ob
 export interface FormatSchema {
   type: FormatType;
   values?: string[];
-  /** object 的字段清单（object 条目不支持路由，字段仅作数据声明）。 */
+  /** object 的字段清单（object 条目不做路由条件，字段仅作数据声明）。 */
   fields?: string[];
   min?: number | null;
   max?: number | null;
@@ -41,46 +47,52 @@ export interface FormatSchema {
   instruction?: string;
 }
 
-/** 加工通道：formatter_job = 起 baton job 由 agent HTTP 提交（缺省）；llm_endpoint = podium 直连 tool_call。 */
-export type OutputVia = "formatter_job" | "llm_endpoint";
-
 /** 读取行为（写入方声明）：always = 长期可读（缺省）；once = 一批读取方消费后即不可见（按批消费，批次身份带 turn 维度）。 */
 export type OutputConsume = "always" | "once";
 
 /**
- * outputs 条目（统一数据模型）：step 产出的一个命名值。
- * format = "origin" 表示不加工，回复原文即值；其余为结构声明。
- * 结构化条目可携带 routing（该结果的分支出向）；origin / object 条目不带。
+ * outputs 条目（统一数据模型）：step 产出的一个命名类型化值，供路由条件 /
+ * extra_inputs / final_response 三个消费口按名引用。v4 只有结构声明对象
+ * （原文由内置条目 <step_id>.step_response 承载，无需再起名）。
  */
 export interface OutputEntry {
   name: string;
-  format: "origin" | FormatSchema;
-  via?: OutputVia;
+  format: FormatSchema;
   updateMode: UpdateMode;
   consume?: OutputConsume;
-  /** 该结果的路由表（v3 §4.1；分支按声明序评估）。 */
-  routing?: BranchDraft[];
 }
 
-/** 分支条件操作符（v3 §4.1）：分支条件作用于所属结果自身的取值。 */
-export type WhenOperator = "match" | "in" | "contains" | "contains_any";
+/** routingCondition 原子操作符（v4 §4.1）：单值操作数 match / contains 用 value 键，in / contains_any 用 values 键。 */
+export type ConditionOperator = "match" | "in" | "contains" | "contains_any";
 
 /**
- * 分支的 when（v3）：true = 无条件命中；otherwise = 默认分支（表内最后、
- * 此前全不命中时生效）；value = 对所属结果取值的条件（match/in 标量，
- * contains/contains_any 清单）。
+ * 一颗路由条件原子（编辑稿形态）：output = 本步骤声明的非 object 条目名
+ * （detector 为内置 loop）；value / values 是文本编辑稿——序列化时按条目类型
+ * 转成 JSON 类型值（number → 数字、boolean → 布尔、enum / string → 字符串）。
+ */
+export interface RoutingAtom {
+  output: string;
+  op: ConditionOperator;
+  value: string;
+  values: string[];
+}
+
+/**
+ * 规则的 when（v4 三形态）：true = 无条件命中（只能独占一张表）；
+ * otherwise = 默认规则（每表至多一条、必须最后）；conditions = 原子合取
+ * （列表内全部原子命中才命中，AND；OR 靠多规则 + continue 并集表达）。
  */
 export type BranchWhen =
   | { kind: "true" }
   | { kind: "otherwise" }
-  | { kind: "value"; op: WhenOperator; value: string; values: string[] };
+  | { kind: "conditions"; atoms: RoutingAtom[] };
 
-/** 分支目标："end" = 成功收尾（唯一终态目标），其余为步骤 id 列表。 */
+/** 规则目标："end" = 成功收尾（唯一终态目标），其余为步骤 id 列表。 */
 export type ToSpec = { kind: "end" } | { kind: "steps"; ids: string[] };
 
 /**
- * 一条路由分支（= 画布一根线，v3 §4.1）。
- * 命中后 continue=true 继续评估本表后续分支（目标取并集），否则本表停止。
+ * 一条路由规则（= 画布一根线，v4 §4.1）。
+ * 命中后 continue=true 继续评估本表后续规则（目标取并集），否则本表停止。
  */
 export interface BranchDraft {
   /** 客户端本地 id：画布连线与面板行共用一把 key，不写入请求体。 */
@@ -90,17 +102,46 @@ export interface BranchDraft {
   continue?: boolean;
 }
 
-/** loop-count detector 的声明（v3 §4.4；Issue #137 正名）：扁平 watch / limit。
- *  输出是机制内置的二值 Result（名 = 步骤 id，值 "true"/"false"），无 outputs 声明。 */
+/** loop-count detector 的声明（v4 §4.4）：扁平 watch / limit。
+ *  输出是机制内置的布尔条目 loop（路由条件引用裸名），无 outputs 声明。 */
 export interface LoopDetectorSpec {
   watch: string;
   limit: number;
 }
 
+/** detector 路由条件引用的内置条目名（templates.md §4.4）。 */
+export const DETECTOR_LOOP_ENTRY = "loop";
+
+/** 内置条目键后缀：每个步骤完成时引擎把执行输出写入 <step_id>.step_response。 */
+export const BUILTIN_RESPONSE_KEY_SUFFIX = ".step_response";
+
+/** 步骤的内置条目键（数据层；编排界面展示为「执行输出」/「提交文本」，不出现 response 字样）。 */
+export function builtinResponseKey(stepId: string): string {
+  return `${stepId}${BUILTIN_RESPONSE_KEY_SUFFIX}`;
+}
+
+/** 内置条目的界面显示名：human 步骤 = 提交文本，其余（agent / detector）= 执行输出。 */
+export function builtinResponseLabel(step: Pick<StepDraft, "type">): string {
+  return step.type === "human" ? "提交文本" : "执行输出";
+}
+
+/** 供选择器使用的内置条目选项（extra_inputs / final_response 的 key 空间）。detector 的 loop 不进池（布尔值对注入无意义）。 */
+export function builtinArtifactOptions(steps: StepDraft[]): { key: string; label: string }[] {
+  return steps.map((step) => ({ key: builtinResponseKey(step.id), label: `${step.id} · ${builtinResponseLabel(step)}` }));
+}
+
+/** 内置条目键 → 界面显示名（chip 回显用）；非内置键返回 null。 */
+export function builtinLabelOf(key: string, steps: StepDraft[]): string | null {
+  if (!key.endsWith(BUILTIN_RESPONSE_KEY_SUFFIX)) return null;
+  const stepId = key.slice(0, -BUILTIN_RESPONSE_KEY_SUFFIX.length);
+  const step = steps.find((item) => item.id === stepId);
+  return step ? `${step.id} · ${builtinResponseLabel(step)}` : null;
+}
+
 export interface StepDraft {
   id: string;
   type: StepType;
-  /** 以下四组 human / condition 步骤禁声明（templates.md §7 / §4.4）。 */
+  /** 以下四组 human / detector 步骤禁声明（templates.md §7 / §4.4）。 */
   provider?: string;
   agent?: string | null;
   thoughtLevel?: string | null;
@@ -110,13 +151,13 @@ export interface StepDraft {
   timeoutSeconds?: number | null;
   /** loop_count_detector 步骤专属：扁平循环检查声明（watch / limit）。 */
   detector?: LoopDetectorSpec;
-  /** 步骤指令（agent / human 必填非空；condition 步骤无提示词）。 */
+  /** 步骤指令（agent / human 必填非空；detector 步骤无提示词）。 */
   config: string;
   /** 额外输入声明：读取哪些产物 key，按声明顺序注入（§3）。 */
   extraInputs: string[];
-  /** response 结果（最终回复全文 / human 提交文本）的路由表。 */
+  /** 本步骤唯一的有序路由规则表（v4 §4）；空 = 终态步骤。 */
   routing: BranchDraft[];
-  /** 产出条目列表（结构化条目可带自己的路由表）。 */
+  /** 产出条目列表（命名类型化值；不带路由表）。 */
   outputs: OutputEntry[];
   /** 格式修复重试 0–2（§6.5）。 */
   formatRetries?: number;
@@ -139,7 +180,6 @@ export interface TemplateDraft {
   entry: string;
   /** 声明顺序 = body 里 steps 对象的键序（对象键序即作者顺序）。 */
   steps: StepDraft[];
-  deliverables: string[];
   finalResponse: FinalResponse;
   timeoutSeconds: number | null;
   maxParallel: number | null;
@@ -147,6 +187,40 @@ export interface TemplateDraft {
   maxResumeDepth: number | null;
   formatter: FormatterDraft | null;
   extra: Record<string, unknown>;
+}
+
+// ---------- 路由信号（条件可引用的条目词汇表，对齐服务端 step_signal_map） ----------
+
+/** 一颗条件原子可引用的信号：声明的非 object 条目 + detector 的内置 loop。 */
+export interface SignalEntry {
+  name: string;
+  /** 条目类型（object 条目与内置条目 step_response 不做条件）。 */
+  kind: "enum" | "number" | "boolean" | "string" | "list";
+  /** enum 条目的取值域；非 enum 为 null。 */
+  enumValues: string[] | null;
+}
+
+/** 本步骤可作路由条件的条目清单（v4 §4.1：detector 只有内置 loop）。 */
+export function signalEntries(step: StepDraft | undefined): SignalEntry[] {
+  if (!step) return [];
+  if (step.type === "loop_count_detector") {
+    return [{ name: DETECTOR_LOOP_ENTRY, kind: "boolean", enumValues: null }];
+  }
+  const signals: SignalEntry[] = [];
+  for (const entry of step.outputs) {
+    if (entry.format.type === "object") continue;
+    signals.push({
+      name: entry.name,
+      kind: entry.format.type,
+      enumValues: entry.format.type === "enum" ? (entry.format.values ?? []) : null,
+    });
+  }
+  return signals;
+}
+
+/** 信号的操作符集：enum / 标量 → match / in；list → contains / contains_any（§4.1）。 */
+export function operatorsForSignal(kind: SignalEntry["kind"]): ConditionOperator[] {
+  return kind === "list" ? ["contains", "contains_any"] : ["match", "in"];
 }
 
 // ---------- 解析（body → 草稿） ----------
@@ -170,7 +244,7 @@ function asNumberOrNull(value: unknown): number | null {
   return typeof value === "number" && Number.isFinite(value) ? value : null;
 }
 
-/** 条件裸值统一按文本形态保存（数字 / 布尔按文本比较）。 */
+/** 原子操作数统一按文本形态保存（序列化时按条目类型转回 JSON 值）。 */
 function asText(value: unknown): string {
   if (typeof value === "string") return value;
   if (typeof value === "number" || typeof value === "boolean") return String(value);
@@ -179,31 +253,36 @@ function asText(value: unknown): string {
 
 let branchSeq = 0;
 
-/** 本地分支 id：编辑器内部 key，会话内唯一即可。 */
+/** 本地规则 id：编辑器内部 key，会话内唯一即可。 */
 function nextBranchId(): string {
   branchSeq += 1;
   return `br_${Date.now().toString(36)}_${branchSeq}`;
 }
 
+const CONDITION_OPERATOR_SET: readonly string[] = ["match", "in", "contains", "contains_any"];
+
+function parseAtom(raw: unknown): RoutingAtom | null {
+  const record = asRecord(raw);
+  const output = asString(record.output);
+  if (!output) return null;
+  const op = CONDITION_OPERATOR_SET.includes(record.op as string) ? (record.op as ConditionOperator) : "match";
+  // 操作数列表逐项按文本形态保存（数字 / 布尔项序列化时按条目类型转回）
+  const values = Array.isArray(record.values) ? record.values.map(asText) : [];
+  return {
+    output,
+    op,
+    value: "value" in record ? asText(record.value) : "",
+    values,
+  };
+}
+
 function parseBranchWhen(raw: unknown): BranchWhen {
   if (raw === true) return { kind: "true" };
   if (raw === "otherwise") return { kind: "otherwise" };
-  if (typeof raw === "object" && raw !== null && !Array.isArray(raw)) {
-    const record = raw as Record<string, unknown>;
-    if (typeof record.match === "string" || typeof record.match === "number") {
-      return { kind: "value", op: "match", value: asText(record.match), values: [] };
-    }
-    if ("in" in record) return { kind: "value", op: "in", value: "", values: asStringList(record.in) };
-    if ("contains" in record) {
-      return { kind: "value", op: "contains", value: asText(record.contains), values: [] };
-    }
-    if ("contains_any" in record) {
-      return { kind: "value", op: "contains_any", value: "", values: asStringList(record.contains_any) };
-    }
-  }
-  // 裸字面量（等值简写）
-  if (typeof raw === "string" || typeof raw === "number" || typeof raw === "boolean") {
-    return { kind: "value", op: "match", value: asText(raw), values: [] };
+  if (Array.isArray(raw)) {
+    const atoms = raw.map(parseAtom).filter((atom): atom is RoutingAtom => atom !== null);
+    // 空列表在协议里非法（无条件请写 true）；解析容错回退 true，保存由服务端校验兜底
+    return atoms.length > 0 ? { kind: "conditions", atoms } : { kind: "true" };
   }
   return { kind: "true" };
 }
@@ -231,26 +310,11 @@ function parseOutputEntry(raw: unknown): OutputEntry | null {
   const record = asRecord(raw);
   const name = asString(record.name);
   if (!name) return null;
-  const consume: OutputConsume | undefined =
-    record.consume === "once" ? "once" : undefined;
-  const routing: BranchDraft[] | undefined = Array.isArray(record.routing)
-    ? record.routing.map(parseBranch).filter((b): b is BranchDraft => b !== null)
-    : undefined;
-  if (record.format === "origin") {
-    const origin: OutputEntry = {
-      name,
-      format: "origin",
-      updateMode: record.update_mode === "append" ? "append" : "overwrite",
-    };
-    if (consume) origin.consume = consume;
-    return origin;
-  }
   const format = parseFormat(record.format);
+  // v4 条目只有结构声明对象；origin 字符串等旧形态已由服务端迁移，不应出现——容错丢弃
   if (format === null) return null;
   const entry: OutputEntry = { name, format, updateMode: record.update_mode === "append" ? "append" : "overwrite" };
-  if (record.via === "formatter_job" || record.via === "llm_endpoint") entry.via = record.via;
-  if (consume) entry.consume = consume;
-  if (routing && routing.length > 0) entry.routing = routing;
+  if (record.consume === "once") entry.consume = "once";
   return entry;
 }
 
@@ -290,7 +354,7 @@ function parseStep(id: string, raw: unknown): StepDraft {
   const outputEntries: OutputEntry[] = Array.isArray(outputs)
     ? outputs.map(parseOutputEntry).filter((entry): entry is OutputEntry => entry !== null)
     : [];
-  const responseRouting: BranchDraft[] = Array.isArray(routing)
+  const routingTable: BranchDraft[] = Array.isArray(routing)
     ? routing.map(parseBranch).filter((b): b is BranchDraft => b !== null)
     : [];
   return {
@@ -308,7 +372,7 @@ function parseStep(id: string, raw: unknown): StepDraft {
         : undefined,
     config: asString(config),
     extraInputs: asStringList(extra_inputs),
-    routing: responseRouting,
+    routing: routingTable,
     outputs: outputEntries,
     formatRetries: typeof format_retries === "number" ? format_retries : undefined,
     onHumanRequest: on_human_request === "pause" || on_human_request === "terminate" ? on_human_request : undefined,
@@ -318,18 +382,20 @@ function parseStep(id: string, raw: unknown): StepDraft {
   };
 }
 
-/** body（api.md §11 的模板 DSL 全文，v3）→ 画布草稿。缺字段按缺省值补。 */
+/** body（api.md §11 的模板 DSL 全文，v4）→ 画布草稿。缺字段按缺省值补。 */
 export function parseTemplateBody(body: Record<string, unknown>, nameFallback = ""): TemplateDraft {
   const stepsRecord = asRecord(body.steps);
   const steps = Object.entries(stepsRecord).map(([id, raw]) => parseStep(id, raw));
   const formatterRecord = asRecord(body.formatter);
-  const { name, entry, deliverables, final_response, timeout_seconds, max_parallel, on_abnormal_exit, max_resume_depth, formatter, ...rest } = body;
+  // transitions / deliverables 是已废除字段：不进 extra（写回会被服务端 400 拒收）
+  const { name, entry, deliverables, transitions, final_response, timeout_seconds, max_parallel, on_abnormal_exit, max_resume_depth, formatter, ...rest } = body;
+  void deliverables;
+  void transitions;
   const fr = asRecord(final_response);
   return {
     name: asString(name) || nameFallback,
     entry: asString(entry),
     steps,
-    deliverables: asStringList(deliverables),
     finalResponse: typeof fr.artifact === "string" ? { kind: "artifact", key: fr.artifact } : { kind: "last_step" },
     timeoutSeconds: timeout_seconds !== undefined ? asNumberOrNull(timeout_seconds) : null,
     maxParallel: asNumberOrNull(max_parallel),
@@ -355,13 +421,30 @@ function omitEmpty(record: Record<string, unknown>): Record<string, unknown> {
   return out;
 }
 
-function serializeBranchWhen(when: BranchWhen): unknown {
+/** 原子操作数的文本编辑稿 → JSON 类型值：number 转数字（空串 / 转不动时原样保留
+ *  交给服务端校验点名，不静默变 0）、boolean 转布尔、enum / string 原样。 */
+function typedOperand(text: string, kind: SignalEntry["kind"] | undefined): string | number | boolean {
+  if (kind === "number") {
+    if (text.trim() === "") return text;
+    const parsed = Number(text);
+    return Number.isFinite(parsed) ? parsed : text;
+  }
+  if (kind === "boolean") return text === "true";
+  return text;
+}
+
+function serializeAtom(atom: RoutingAtom, signalBy: Map<string, SignalEntry>): Record<string, unknown> {
+  const kind = signalBy.get(atom.output)?.kind;
+  if (atom.op === "in" || atom.op === "contains_any") {
+    return { output: atom.output, op: atom.op, values: atom.values.map((value) => typedOperand(value, kind)) };
+  }
+  return { output: atom.output, op: atom.op, value: typedOperand(atom.value, kind) };
+}
+
+function serializeBranchWhen(when: BranchWhen, signalBy: Map<string, SignalEntry>): unknown {
   if (when.kind === "true") return true;
   if (when.kind === "otherwise") return "otherwise";
-  if (when.op === "match") return when.value;
-  if (when.op === "in") return { in: [...when.values] };
-  if (when.op === "contains") return { contains: when.value };
-  return { contains_any: [...when.values] };
+  return when.atoms.map((atom) => serializeAtom(atom, signalBy));
 }
 
 function serializeTo(to: ToSpec): unknown {
@@ -369,8 +452,8 @@ function serializeTo(to: ToSpec): unknown {
   return to.ids.length === 1 ? to.ids[0] : [...to.ids];
 }
 
-function serializeBranch(branch: BranchDraft): Record<string, unknown> {
-  const record: Record<string, unknown> = { when: serializeBranchWhen(branch.when), to: serializeTo(branch.to) };
+function serializeBranch(branch: BranchDraft, signalBy: Map<string, SignalEntry>): Record<string, unknown> {
+  const record: Record<string, unknown> = { when: serializeBranchWhen(branch.when, signalBy), to: serializeTo(branch.to) };
   if (branch.continue === true) record.continue = true;
   return record;
 }
@@ -392,7 +475,9 @@ function serializeFormat(schema: FormatSchema): Record<string, unknown> {
 function serializeStep(step: StepDraft): Record<string, unknown> {
   const record: Record<string, unknown> = { ...step.extra };
   if (step.type !== "agent") record.type = step.type;
-  if (step.provider !== undefined) record.provider = step.provider;
+  // 空 provider 省略不发送（协议允许省略 = 运行期回退 turn 的 default provider；
+  // 发空串会被服务端校验拒收——无 provider 元数据的新服务端上新建步骤即此形态）
+  if (typeof step.provider === "string" && step.provider !== "") record.provider = step.provider;
   if (step.agent !== undefined && step.agent !== null) record.agent = step.agent;
   if (step.thoughtLevel !== undefined && step.thoughtLevel !== null) record.thought_level = step.thoughtLevel;
   if (step.model !== undefined && step.model !== null) record.model = step.model;
@@ -404,14 +489,16 @@ function serializeStep(step: StepDraft): Record<string, unknown> {
   }
   if (step.type !== "loop_count_detector") record.config = step.config;
   if (step.extraInputs.length > 0) record.extra_inputs = [...step.extraInputs];
-  if (step.routing.length > 0) record.routing = step.routing.map(serializeBranch);
+  if (step.routing.length > 0) {
+    // 条件原子按名引用本步骤的条目：序列化前建信号表，把文本操作数转回 JSON 类型值
+    const signalBy = new Map(signalEntries(step).map((signal) => [signal.name, signal]));
+    record.routing = step.routing.map((branch) => serializeBranch(branch, signalBy));
+  }
   if (step.outputs.length > 0) {
     record.outputs = step.outputs.map((entry) => {
-      const outputRecord: Record<string, unknown> = { name: entry.name, format: entry.format === "origin" ? "origin" : serializeFormat(entry.format) };
-      if (entry.via !== undefined && entry.format !== "origin") outputRecord.via = entry.via;
+      const outputRecord: Record<string, unknown> = { name: entry.name, format: serializeFormat(entry.format) };
       if (entry.updateMode !== "overwrite") outputRecord.update_mode = entry.updateMode;
       if (entry.consume === "once") outputRecord.consume = "once";
-      if (entry.routing && entry.routing.length > 0) outputRecord.routing = entry.routing.map(serializeBranch);
       return outputRecord;
     });
   }
@@ -436,7 +523,6 @@ export function serializeTemplateDraft(draft: TemplateDraft): Record<string, unk
   body.name = draft.name;
   body.entry = draft.entry;
   body.steps = steps;
-  if (draft.deliverables.length > 0) body.deliverables = [...draft.deliverables];
   if (draft.finalResponse.kind === "artifact") body.final_response = { artifact: draft.finalResponse.key };
   if (draft.timeoutSeconds !== null) body.timeout_seconds = draft.timeoutSeconds;
   if (draft.maxParallel !== null) body.max_parallel = draft.maxParallel;
@@ -450,43 +536,14 @@ export function serializeTemplateDraft(draft: TemplateDraft): Record<string, unk
 
 // ---------- 路由表辅助 ----------
 
-/** 步骤的全部路由表（评估序）：detector 的隐式二值表在前，agent/human 的 response 表在后，带路由的结构化条目按声明序。 */
-export function routingTables(step: StepDraft | undefined): { result: string; branches: BranchDraft[]; listDomain: boolean }[] {
-  if (!step) return [];
-  const tables: { result: string; branches: BranchDraft[]; listDomain: boolean }[] = [];
-  if (step.routing.length > 0) {
-    tables.push(
-      step.type === "loop_count_detector"
-        ? { result: step.id, branches: step.routing, listDomain: false } // 隐式二值结果（true/false），名 = 步骤 id
-        : { result: "response", branches: step.routing, listDomain: false },
-    );
-  }
-  for (const entry of step.outputs) {
-    if (entry.format === "origin" || typeof entry.format !== "object") continue;
-    if (entry.routing && entry.routing.length > 0) {
-      tables.push({ result: entry.name, branches: entry.routing, listDomain: entry.format.type === "list" });
-    }
-  }
-  return tables;
-}
-
 /** 步骤的全部出向目标步骤 id（图遍历 / 画布连线用；"end" 不算边）。 */
 export function stepTargets(step: StepDraft | undefined): string[] {
+  if (!step) return [];
   const targets: string[] = [];
-  for (const table of routingTables(step)) {
-    for (const branch of table.branches) {
-      if (branch.to.kind === "steps") targets.push(...branch.to.ids);
-    }
+  for (const branch of step.routing) {
+    if (branch.to.kind === "steps") targets.push(...branch.to.ids);
   }
   return targets;
-}
-
-/**
- * 一张路由表的编辑归属键：response 表用 "response"，条目表用条目名。
- * （面板按这个键定位到正在编辑哪张表。）
- */
-export function routingTableKey(result: string): string {
-  return result;
 }
 
 // ---------- 画布辅助 ----------
@@ -494,19 +551,25 @@ export function routingTableKey(result: string): string {
 /** 终态伪节点的画布 id（END = to "end"；FAILED 随 v3 失败终止目标删除）。 */
 export const END_NODE_ID = "$end";
 
-/** 画布分支的边标签（v3 §4.1 口径）：true / otherwise / 值条件（含结果名前缀）。 */
-export function branchEdgeLabel(result: string, branch: BranchDraft): string {
+/** 一颗条件原子的连线标签片段：match 用 =、in 用集合、contains 用 ∋、contains_any 用 ∩。 */
+function atomEdgeLabel(atom: RoutingAtom): string {
+  if (atom.op === "match") return `${atom.output}=${atom.value}`;
+  if (atom.op === "in") return `${atom.output} in ${atom.values.join("/")}`;
+  if (atom.op === "contains") return `${atom.output} ∋ ${atom.value}`;
+  return `${atom.output} ∩ ${atom.values.join("/")}`;
+}
+
+/** 画布规则的边标签（v4 §4.1 口径）：true / otherwise / 原子合取（∧ 连接，原子自带条目名）。 */
+export function branchEdgeLabel(branch: BranchDraft): string {
   let text: string;
   if (branch.when.kind === "true") {
     text = "always";
   } else if (branch.when.kind === "otherwise") {
     text = "otherwise";
+  } else if (branch.when.atoms.length === 0) {
+    text = "conditions";
   } else {
-    const { op, value, values } = branch.when;
-    if (op === "match") text = `${result}=${value}`;
-    else if (op === "in") text = `${result} in ${values.join("/")}`;
-    else if (op === "contains") text = `${result} ∋ ${value}`;
-    else text = `${result} ∩ ${values.join("/")}`;
+    text = branch.when.atoms.map(atomEdgeLabel).join(" ∧ ");
   }
   if (branch.continue === true) text += " ·→";
   return text;
@@ -574,7 +637,7 @@ export function autoLayout(draft: TemplateDraft): NodeLayout {
   return layout;
 }
 
-/** 新步骤的占位名：step_1、human_1、condition_1 … 取第一个未被占用的（设计稿 +ADD STEP 浮层注记）。 */
+/** 新步骤的占位名：step_1、human_1、loop_1 … 取第一个未被占用的（设计稿 +ADD STEP 浮层注记）。 */
 export function nextStepName(draft: TemplateDraft, type: StepType): string {
   const prefix = type === "human" ? "human_" : type === "loop_count_detector" ? "loop_" : "step_";
   const taken = new Set(draft.steps.map((step) => step.id));
@@ -609,7 +672,6 @@ export function newTemplateDraft(): TemplateDraft {
     name: "",
     entry: "",
     steps: [],
-    deliverables: [],
     finalResponse: { kind: "last_step" },
     timeoutSeconds: null,
     maxParallel: null,

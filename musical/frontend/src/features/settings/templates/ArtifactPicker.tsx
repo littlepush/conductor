@@ -1,35 +1,45 @@
 import { Chip } from "../../../components/Chip";
 import { Select } from "../../../components/Select";
 import type { TemplateDraft } from "./model";
+import { builtinArtifactOptions } from "./model";
 import styles from "./ArtifactPicker.module.css";
 
-// 产物 key 多选器（2026-11-07 改版新增）：I/O 页签的 Inputs（extra_inputs）与
-// 模板设置抽屉的 Deliverables 共用。取值范围 = 本模板内其他步骤声明的产物 key
-// （校验规则：每个 key 必须有写入步骤），不允许自由输入。
+// 产物 key 多选器（2026-11-07 改版新增；v4 修订 #151）：I/O 页签的 Inputs
+// （extra_inputs）与模板设置抽屉的 final_response 选择共用。取值范围 = 本模板
+// 内其他步骤声明的产物 key + 各步骤的内置条目 <step_id>.step_response（下拉
+// 显示「<步骤> · 执行输出 / 提交文本」，chip 保留数据键；detector 的 loop 不
+// 进池——布尔值对注入无意义），不允许自由输入。
 //
-// 形态：已选 key 横排 chip（点击移除），下方下拉追加可选 key，条目右侧标注
-// 写入步骤（from archer）。写入步骤被删后的遗留 key 保留显示（err 圆点），
-// 由保存校验提示；没有任何可选 key 时显示白话空态提示。
+// 形态：已选 key 横排 chip（点击移除；内置条目显示友好名），下方下拉追加可选
+// key，声明条目右侧标注写入步骤（from archer）。写入步骤被删后的遗留 key 保留
+// 显示（err 圆点），由保存校验提示；没有任何可选 key 时显示白话空态提示。
 
 export interface ArtifactPickerProps {
   draft: TemplateDraft;
-  /** 当前编辑的步骤 id（自身的产物不算可选项）。Deliverables 场景传 "" 不排除。 */
+  /** 当前编辑的步骤 id（自身的产物不算可选项）。模板级场景传 "" 不排除。 */
   excludeStepId: string;
   values: string[];
   onChange: (next: string[]) => void;
 }
 
 export function ArtifactPicker({ draft, excludeStepId, values, onChange }: ArtifactPickerProps) {
-  // key → 写入步骤 id（artifact key 模板内唯一，校验保证；取第一个写入者）
-  const writers = new Map<string, string>();
-  for (const step of draft.steps) {
-    if (step.id === excludeStepId) continue;
+  const others = draft.steps.filter((step) => step.id !== excludeStepId);
+  // key → 显示名：声明条目显示 key 本身，内置条目显示友好名（执行输出 / 提交文本）
+  const keyLabel = new Map<string, string>();
+  const declaredWriter = new Map<string, string>();
+  for (const step of others) {
     for (const entry of step.outputs) {
-      if (entry.name !== "" && !writers.has(entry.name)) writers.set(entry.name, step.id);
+      if (entry.name !== "" && !keyLabel.has(entry.name)) {
+        keyLabel.set(entry.name, entry.name);
+        declaredWriter.set(entry.name, step.id);
+      }
     }
   }
-  const stale = values.filter((key) => !writers.has(key));
-  const available = [...writers.keys()].filter((key) => !values.includes(key));
+  for (const option of builtinArtifactOptions(others)) {
+    if (!keyLabel.has(option.key)) keyLabel.set(option.key, option.label);
+  }
+  const stale = values.filter((key) => !keyLabel.has(key));
+  const available = [...keyLabel.keys()].filter((key) => !values.includes(key));
 
   return (
     <div className={styles.picker}>
@@ -40,7 +50,7 @@ export function ArtifactPicker({ draft, excludeStepId, values, onChange }: Artif
               key={key}
               label={key}
               selected
-              dot={writers.has(key) ? "none" : "err"}
+              dot={keyLabel.has(key) ? "none" : "err"}
               onClick={() => onChange(values.filter((item) => item !== key))}
               onRemove={() => onChange(values.filter((item) => item !== key))}
             />
@@ -51,7 +61,10 @@ export function ArtifactPicker({ draft, excludeStepId, values, onChange }: Artif
         <Select
           className={styles.addSelect}
           value={null}
-          options={available.map((key) => ({ value: key, label: key, hint: `from ${writers.get(key)}` }))}
+          options={available.map((key) => {
+            const writer = declaredWriter.get(key);
+            return { value: key, label: keyLabel.get(key) ?? key, ...(writer ? { hint: `from ${writer}` } : {}) };
+          })}
           onChange={(key) => onChange([...values, key])}
           placeholder="add artifact…"
         />

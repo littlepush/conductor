@@ -1,80 +1,54 @@
 import { Chip } from "../../../components/Chip";
 import { Icon } from "../../../components/icons";
+import { IconButton } from "../../../components/IconButton";
 import { Input } from "../../../components/Input";
 import { Segmented } from "../../../components/Segmented";
 import { Select } from "../../../components/Select";
-import type { BranchDraft, BranchWhen, StepDraft, ToSpec, WhenOperator } from "./model";
+import type { BranchDraft, BranchWhen, ConditionOperator, RoutingAtom, SignalEntry, StepDraft, ToSpec } from "./model";
+import { operatorsForSignal, signalEntries } from "./model";
 import { Field } from "./Field";
 import { ListEditor } from "./ListEditor";
 import styles from "./RuleEditor.module.css";
 
-// Result 分支总表面板（协议 v3，#143 改版）：由 TransitionPanel 挂载，一张
-// Result 路由表的**全部分支**平铺为 if / else if / ... / else 段落列表——
-// 一个段落对应一根（或多根，多目标）画布线；选中段落与画布选中线双向联动
-// （onSelectBranch ←→ selectedEdgeId）。
-// 顶部模式二态（用户定稿）：Conditional（值条件序列 + 可选 else）/ Always
-// （when: true 唯一段）。多分支时 Always 禁用，提示「必须先把所有的
-// conditional 分支删除，才能改成 always」。else = 协议默认分支
-// （when: "otherwise"，表内最后、此前全不命中时生效）。
-// 命中行为用名词短语 "On Match Action"（#129）。v3 无 status 条件 /
-// to:"failed" / max_loops。
+// 步骤规则表面板（协议 v4，#151）：由 TransitionPanel 挂载，展示选中步骤唯一的
+// 有序规则表——一条规则 = 一个段落（if / else if / … / else），对应一根（或多根，
+// 多目标）画布线；选中段落与画布选中线双向联动（onSelectBranch ←→
+// selectedEdgeId）。
+// 条件区 = routingCondition 行列表（合取）：每行一颗原子（条目选择器 + 操作符 +
+// 值编辑），「+ 加条件（AND）」追加行；无条件规则（when: true）不渲染任何
+// 运算符 / 值控件（#149——Always 段不得出现 = match 下拉）；else 段 = otherwise
+// 默认规则（唯一、居末）。
+// 顶部模式二态：Always = 整表一条无条件规则（true 只能独占一张表——多条规则时
+// 禁用并提示，与服务端校验文案同口径）；Conditional = 条件规则。
 
 export interface RuleEditorProps {
-  /** 分支表所属的源步骤（结果清单与取值域来自它）。 */
+  /** 规则表所属的源步骤（条件条目词汇表来自它）。 */
   step: StepDraft | undefined;
-  /** 当前表的结果名（"response" 或条目名）。 */
-  result: string;
-  /** 当前表的全部分支（按声明序 = 评估序）。 */
+  /** 当前表的全部规则（按声明序 = 评估序）。 */
   branches: BranchDraft[];
-  /** 当前选中的分支 id（画布线选中联动；无选中为 null）。 */
+  /** 当前选中的规则 id（画布线选中联动；无选中为 null）。 */
   selectedBranchId: string | null;
   stepIds: string[];
-  /** 按分支 id 打补丁。 */
+  /** 按规则 id 打补丁。 */
   onPatchBranch: (branchId: string, patch: Partial<BranchDraft>) => void;
-  /** 把整张表挪到同一步骤的另一张结果（Result 切换时）。 */
-  onMoveTable: (result: string) => void;
   /** 段落选中（反向联动：面板 → 画布选中线）。 */
   onSelectBranch: (branchId: string) => void;
-  /** 在指定下标前插入一个空值条件分支。 */
+  /** 在指定下标前插入一条空条件规则。 */
   onAddBranch: (beforeIndex: number) => void;
-  /** 模式切换：true = 转 Always（丢弃条件保留 to）；false = 转 Conditional（首个 if 段条件置空）。 */
+  /** 追加一条 otherwise 默认规则（每表至多一条、居末）。 */
+  onAddElse: () => void;
+  /** 模式切换：true = 转 Always（整表一条无条件规则）；false = 转 Conditional。 */
   onSetMode: (always: boolean) => void;
 }
 
-/** 本步骤可挂路由表的结果：response + 结构化条目（origin / object 不带表）。 */
-function routableResults(step: StepDraft | undefined): { value: string; label: string; list: boolean; enumValues: string[] | null }[] {
-  if (!step) return [];
-  const results: { value: string; label: string; list: boolean; enumValues: string[] | null }[] = [
-    { value: "response", label: "response", list: false, enumValues: null },
-  ];
-  for (const entry of step.outputs) {
-    if (entry.format === "origin" || typeof entry.format !== "object") continue;
-    if (entry.format.type === "object") continue; // object 条目不支持路由（v3 校验拒绝）
-    results.push({
-      value: entry.name,
-      label: entry.name,
-      list: entry.format.type === "list",
-      enumValues: entry.format.type === "enum" ? entry.format.values ?? [] : null,
-    });
-  }
-  return results;
-}
+/** Always 模式在多规则时禁用的提示文案（与服务端校验文案同口径：true 只能独占一张表）。 */
+const ALWAYS_DISABLED_HINT = "when=true 只能独占一张表——必须先把其他规则全部删除，才能改成 always";
 
-function opsForDomain(list: boolean): { value: WhenOperator; label: string }[] {
-  if (list) {
-    return [
-      { value: "contains", label: "∋  contains" },
-      { value: "contains_any", label: "∩  contains_any" },
-    ];
-  }
-  return [
-    { value: "match", label: "=  match" },
-    { value: "in", label: "∈  in" },
-  ];
-}
+/** 原子行删除按钮的可访问名（行内无文本标签）。 */
+const REMOVE_ROW_LABEL = "remove condition";
 
 function patchWhen(branch: BranchDraft, when: BranchWhen): Partial<BranchDraft> {
-  // otherwise 不得声明 continue；continue 分支的 to 不得为 end（§9）
+  // otherwise 不得声明 continue；continue 规则的 to 不得为 end（§9）
   const patch: Partial<BranchDraft> = { when };
   if (when.kind === "otherwise" && branch.continue === true) {
     patch.continue = false;
@@ -85,7 +59,7 @@ function patchWhen(branch: BranchDraft, when: BranchWhen): Partial<BranchDraft> 
   return patch;
 }
 
-/** 枚举值多选 chips（值域明确的结果：enum 条目取值）。 */
+/** 枚举值多选 chips（值域明确：enum 条目取值 / boolean 的 true-false）。 */
 function ValueChips({ pool, values, onToggle }: { pool: string[]; values: string[]; onToggle: (value: string) => void }) {
   return (
     <div className={styles.valueChips}>
@@ -96,36 +70,178 @@ function ValueChips({ pool, values, onToggle }: { pool: string[]; values: string
   );
 }
 
-/** Always 模式在多分支时禁用的提示文案（用户定稿原文）。 */
-const ALWAYS_DISABLED_HINT = "必须先把所有的 conditional 分支删除，才能改成 always";
+/** 一颗条件原子的行编辑器：条目选择 + 操作符 + 值编辑 + 行删除。 */
+function AtomRow({
+  atom,
+  index,
+  signals,
+  onPatch,
+  onRemove,
+}: {
+  atom: RoutingAtom;
+  index: number;
+  signals: SignalEntry[];
+  onPatch: (atom: RoutingAtom) => void;
+  onRemove: () => void;
+}) {
+  const signal = signals.find((item) => item.name === atom.output);
+  const signalKind = signal?.kind;
+  const operators = signalKind !== undefined ? operatorsForSignal(signalKind) : ["match", "in"];
+  const multiValue = atom.op === "in" || atom.op === "contains_any";
 
-export function RuleEditor({ step, result, branches, selectedBranchId, stepIds, onPatchBranch, onMoveTable, onSelectBranch, onAddBranch, onSetMode }: RuleEditorProps) {
-  const results = routableResults(step);
-  const resultMeta = results.find((item) => item.value === result) ?? results[0];
-  const listDomain = resultMeta?.list ?? false;
-  const enumPool = resultMeta?.enumValues ?? null;
+  const setOutput = (output: string) => {
+    const next = signals.find((item) => item.name === output);
+    const ops = next ? operatorsForSignal(next.kind) : (["match", "in"] as ConditionOperator[]);
+    // 换条目后操作符按新类型重置；enum 取首枚举值，boolean 取 false，其余置空待填
+    onPatch({
+      output,
+      op: ops[0],
+      value: next?.kind === "enum" && next.enumValues && next.enumValues.length > 0 ? next.enumValues[0] : next?.kind === "boolean" ? "false" : "",
+      values: [],
+    });
+  };
 
-  // 表模式：Always = 恰一个 when:true 分支；Conditional = 其余全部形态
-  const isAlwaysMode =
-    branches.length === 1 && branches[0].when.kind === "true";
+  const setOperator = (op: ConditionOperator) => {
+    if (op === atom.op) return;
+    const nextMulti = op === "in" || op === "contains_any";
+    onPatch({
+      ...atom,
+      op,
+      // 单值 ↔ 多值切换时尽量保留已填内容
+      value: nextMulti ? atom.value : atom.values[0] ?? "",
+      values: nextMulti ? (atom.value !== "" ? [atom.value] : []) : [],
+    });
+  };
+
+  // 值编辑器按条目类型分派：enum 用 chips / 下拉，boolean 用 true/false，number 用数字输入，
+  // string 用文本输入，list 用 contains（文本）/ contains_any（清单编辑器）
+  let valueEditor: React.ReactNode;
+  if (multiValue) {
+    if (signalKind === "enum") {
+      valueEditor =
+        signal?.enumValues && signal.enumValues.length > 0 ? (
+          <ValueChips
+            pool={signal.enumValues}
+            values={atom.values}
+            onToggle={(value) => {
+              const values = atom.values.includes(value)
+                ? atom.values.filter((item) => item !== value)
+                : [...atom.values, value];
+              onPatch({ ...atom, values });
+            }}
+          />
+        ) : (
+          <div className="text-note">Define the enum values first (I/O tab → Outputs).</div>
+        );
+    } else if (signalKind === "boolean") {
+      valueEditor = (
+        <ValueChips
+          pool={["true", "false"]}
+          values={atom.values}
+          onToggle={(value) => {
+            const values = atom.values.includes(value)
+              ? atom.values.filter((item) => item !== value)
+              : [...atom.values, value];
+            onPatch({ ...atom, values });
+          }}
+        />
+      );
+    } else {
+      valueEditor = (
+        <ListEditor values={atom.values} onChange={(values) => onPatch({ ...atom, values })} placeholder="value + ⏎ to add…" ariaLabel={`condition values ${index + 1}`} />
+      );
+    }
+  } else if (signalKind === "enum") {
+    const pool = signal?.enumValues ?? [];
+    valueEditor = (
+      <Select
+        className={styles.valueSelect}
+        value={atom.value}
+        options={pool.map((value) => ({ value, label: value }))}
+        onChange={(value) => onPatch({ ...atom, value })}
+        placeholder={pool.length > 0 ? "—" : "define enum values first"}
+        disabled={pool.length === 0}
+      />
+    );
+  } else if (signalKind === "boolean") {
+    valueEditor = (
+      <Segmented
+        className={styles.seg}
+        ariaLabel={`condition value ${index + 1}`}
+        items={[
+          { key: "true", label: "true" },
+          { key: "false", label: "false" },
+        ]}
+        active={atom.value === "true" ? "true" : "false"}
+        onChange={(key) => onPatch({ ...atom, value: key })}
+      />
+    );
+  } else {
+    valueEditor = (
+      <Input
+        value={atom.value}
+        onChange={(value) => onPatch({ ...atom, value })}
+        placeholder={signalKind === "number" ? "number" : "value"}
+        ariaLabel={`condition value ${index + 1}`}
+      />
+    );
+  }
+
+  return (
+    <div className={styles.conditionRow}>
+      <Select
+        className={styles.conditionField}
+        value={atom.output}
+        options={signals.map((item) => ({ value: item.name, label: item.name }))}
+        onChange={setOutput}
+        placeholder="entry"
+      />
+      <Select
+        className={styles.conditionOp}
+        value={atom.op}
+        options={operators.map((op) => ({
+          value: op,
+          label: op === "match" ? "=  match" : op === "in" ? "∈  in" : op === "contains" ? "∋  contains" : "∩  contains_any",
+        }))}
+        onChange={(op) => setOperator(op as ConditionOperator)}
+      />
+      <div className={styles.conditionField}>{valueEditor}</div>
+      <IconButton icon="x" size={11} label={`${REMOVE_ROW_LABEL} ${index + 1}`} onClick={onRemove} />
+    </div>
+  );
+}
+
+export function RuleEditor({ step, branches, selectedBranchId, stepIds, onPatchBranch, onSelectBranch, onAddBranch, onAddElse, onSetMode }: RuleEditorProps) {
+  const signals = signalEntries(step);
+
+  // 表模式：Always = 整表恰一条 when:true 规则；Conditional = 其余全部形态。
+  // true 只能独占一张表：多条规则时 Always 禁用（指引文案与服务端校验同口径）
+  const isAlwaysMode = branches.length === 1 && branches[0].when.kind === "true";
   const hasElse = branches.some((branch) => branch.when.kind === "otherwise");
-  // Always 可切换 = 全部是值条件段（无 else、无 true 段以外的形态）；有多分支或有 else 即禁止
-  const alwaysAllowed = branches.every((branch) => branch.when.kind === "value") && !hasElse;
+  const alwaysAllowed = branches.length <= 1;
   const mode = isAlwaysMode ? "always" : "conditional";
+
+  // 多条同目标且不带 continue 的条件规则仅首条可达（排序即优先级；对应服务端
+  // compute_warnings 的同名提示，面板内就地提醒）
+  const shadowedTargets: string[] = [];
+  {
+    const seen = new Map<string, number>();
+    branches.forEach((branch, index) => {
+      if (branch.when.kind !== "conditions" || branch.continue === true) return;
+      if (branch.to.kind !== "steps") return;
+      for (const target of branch.to.ids) {
+        const first = seen.get(target);
+        if (first !== undefined && first !== index && !shadowedTargets.includes(target)) {
+          shadowedTargets.push(target);
+        } else if (first === undefined) {
+          seen.set(target, index);
+        }
+      }
+    });
+  }
 
   return (
     <div className={styles.editor} aria-label="edit branch table">
-      <Field label="Result">
-        <Select
-          className={styles.selectBox}
-          value={result}
-          options={results.map((item) => ({ value: item.value, label: item.label }))}
-          onChange={(next) => {
-            if (next !== result) onMoveTable(next);
-          }}
-        />
-      </Field>
-
       <Field label="Mode">
         <Segmented
           className={styles.seg}
@@ -145,9 +261,7 @@ export function RuleEditor({ step, result, branches, selectedBranchId, stepIds, 
         const isDefault = branch.when.kind === "otherwise";
         const selected = selectedBranchId !== null && branch.id === selectedBranchId;
         const stage = isDefault ? "else" : index === 0 ? "if" : "else if";
-        const when = branch.when;
-        const whenValue = when.kind === "value" ? when : null;
-        const multiValue = whenValue !== null && (whenValue.op === "in" || whenValue.op === "contains_any");
+        const conditions = branch.when.kind === "conditions" ? branch.when : null;
         const targetIds = branch.to.kind === "steps" ? branch.to.ids : [];
 
         const setTarget = (kind: ToSpec["kind"], ids: string[]) => {
@@ -171,11 +285,9 @@ export function RuleEditor({ step, result, branches, selectedBranchId, stepIds, 
           setTarget("steps", [...base, value]);
         };
 
-        const setValueWhen = (op: WhenOperator) => {
-          onPatchBranch(branch.id, patchWhen(branch, { kind: "value", op, value: "", values: [] }));
+        const patchAtoms = (atoms: RoutingAtom[]) => {
+          onPatchBranch(branch.id, patchWhen(branch, { kind: "conditions", atoms }));
         };
-
-
 
         return (
           <div
@@ -198,59 +310,40 @@ export function RuleEditor({ step, result, branches, selectedBranchId, stepIds, 
               <span className={styles.branchStage}>{stage}</span>
               {branch.continue === true && <span className={styles.branchContinue}>→ next</span>}
             </div>
-            {isDefault ? null : (
+            {conditions !== null ? (
               <div className={styles.condition}>
-                <div className={styles.conditionRow}>
-                  <Select
-                    className={styles.conditionOp}
-                    value={when.kind === "value" ? when.op : "match"}
-                    options={opsForDomain(listDomain)}
-                    onChange={(op) => setValueWhen(op as WhenOperator)}
+                {conditions.atoms.map((atom, atomIndex) => (
+                  <AtomRow
+                    key={atomIndex}
+                    atom={atom}
+                    index={atomIndex}
+                    signals={signals}
+                    onPatch={(next) => patchAtoms(conditions.atoms.map((item, i) => (i === atomIndex ? next : item)))}
+                    onRemove={() => patchAtoms(conditions.atoms.filter((_, i) => i !== atomIndex))}
                   />
-                </div>
-                {whenValue !== null ? (
-                  multiValue ? (
-                    enumPool !== null ? (
-                      enumPool.length > 0 ? (
-                        <ValueChips
-                          pool={enumPool}
-                          values={whenValue.values}
-                          onToggle={(value) => {
-                            const values = whenValue.values.includes(value)
-                              ? whenValue.values.filter((item) => item !== value)
-                              : [...whenValue.values, value];
-                            onPatchBranch(branch.id, patchWhen(branch, { ...whenValue, values }));
-                          }}
-                        />
-                      ) : (
-                        <div className="text-note">Define the enum values first (I/O tab → Outputs).</div>
-                      )
-                    ) : (
-                      <ListEditor
-                        values={whenValue.values}
-                        onChange={(values) => onPatchBranch(branch.id, patchWhen(branch, { ...whenValue, values }))}
-                        placeholder="value + ⏎ to add…"
-                          />
-                    )
-                  ) : enumPool !== null ? (
-                    <Select
-                      className={styles.valueSelect}
-                      value={whenValue.value}
-                      options={enumPool.map((value) => ({ value, label: value }))}
-                      onChange={(value) => onPatchBranch(branch.id, patchWhen(branch, { ...whenValue, value }))}
-                      placeholder={enumPool.length > 0 ? "—" : "define enum values first"}
-                      disabled={enumPool.length === 0}
-                    />
-                  ) : (
-                    <Input
-                      value={whenValue.value}
-                      onChange={(value) => onPatchBranch(branch.id, patchWhen(branch, { ...whenValue, value }))}
-                      placeholder="value"
-                    />
-                  )
-                ) : null}
+                ))}
+                <button
+                  type="button"
+                  className={`${styles.addBranch} ${styles.addCondition}`}
+                  onClick={(event) => {
+                    event.stopPropagation();
+                    // 追加一颗空原子：默认取首个可作条件的条目（enum 取首枚举值）
+                    const first = signals[0];
+                    patchAtoms([
+                      ...conditions.atoms,
+                      {
+                        output: first?.name ?? "",
+                        op: first ? operatorsForSignal(first.kind)[0] : "match",
+                        value: first?.kind === "enum" && first.enumValues && first.enumValues.length > 0 ? first.enumValues[0] : first?.kind === "boolean" ? "false" : "",
+                        values: [],
+                      },
+                    ]);
+                  }}
+                >
+                  <Icon name="plus" size={11} /> + 加条件（AND）
+                </button>
               </div>
-            )}
+            ) : null}
 
             <Field label="To">
               <Select
@@ -260,7 +353,7 @@ export function RuleEditor({ step, result, branches, selectedBranchId, stepIds, 
                 onChange={addTarget}
                 placeholder={toOptions.length > 0 ? "add target…" : "all targets selected"}
                 disabled={toOptions.length === 0}
-                />
+              />
               <div className={styles.targets}>
                 {branch.to.kind === "steps" &&
                   targetIds.map((id) => (
@@ -287,7 +380,7 @@ export function RuleEditor({ step, result, branches, selectedBranchId, stepIds, 
                   active={branch.continue === true ? "continue" : "stop"}
                   onChange={(key) => {
                     const next = key === "continue";
-                    if (next && branch.to.kind === "end") return; // continue 分支的 to 不得为 end（§9）
+                    if (next && branch.to.kind === "end") return; // continue 规则的 to 不得为 end（§9）
                     onPatchBranch(branch.id, { continue: next });
                   }}
                 />
@@ -299,11 +392,27 @@ export function RuleEditor({ step, result, branches, selectedBranchId, stepIds, 
 
       {mode === "conditional" && (
         <div className={styles.addRow}>
-          {/* 插在默认分支（else）之前；无 else 时追加为末段 */}
+          {/* 插在默认规则（else）之前；无 else 时追加为末段 */}
           <ButtonGhostAdd
             label="+ Add branch"
             onClick={() => onAddBranch(hasElse ? branches.length - 1 : branches.length)}
           />
+          {!hasElse && (
+            <ButtonGhostAdd
+              label="+ Add else"
+              onClick={() => onAddElse()}
+            />
+          )}
+        </div>
+      )}
+
+      {shadowedTargets.length > 0 && (
+        <div className="text-note" role="note">
+          {shadowedTargets.map((target) => (
+            <div key={target}>
+              目标 {target} 有多条不带 continue 的规则，仅首条可达（排序即优先级）
+            </div>
+          ))}
         </div>
       )}
     </div>

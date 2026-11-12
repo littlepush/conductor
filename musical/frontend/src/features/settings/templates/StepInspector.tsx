@@ -114,8 +114,9 @@ export interface BasicTabProps {
   onPatchStep: (patch: Partial<StepDraft>) => void;
 }
 
-/** loop-count detector 的字段组（v3 §4.4；Issue #137 正名）：只有 watch / limit
- *  两个作者字段——输出是机制内置的二值结果（true/false），路由在线上配。 */
+/** loop-count detector 的字段组（v4 §4.4；Issue #137 正名）：只有 watch / limit
+ *  两个作者字段——判断输出是机制内置的布尔条目 loop（不声明 outputs），
+ *  路由条件在线上引用裸名 loop 配。 */
 function LoopCheckFields({ draft, step, onPatchStep }: { draft: TemplateDraft; step: StepDraft; onPatchStep: (patch: Partial<StepDraft>) => void }) {
   const detector = step.detector ?? { watch: "", limit: 3 };
   return (
@@ -263,7 +264,8 @@ export interface IoTabProps {
   onPatchStep: (patch: Partial<StepDraft>) => void;
 }
 
-/** I/O 页签：Inputs（产物多选）/ Outputs（条目列表：origin 或结构声明 + 通道 + 更新方式）。 */
+/** I/O 页签：Inputs（产物多选）/ Outputs（首行内置条目只读行 + 声明条目列表：
+ *  结构声明 + 更新方式）。 */
 export function IoTab({ draft, step, isHuman, onPatchStep }: IoTabProps) {
   const patchOutputs = (outputs: OutputEntry[]) => onPatchStep({ outputs });
   const patchEntry = (index: number, patch: Partial<OutputEntry>) => {
@@ -275,7 +277,12 @@ export function IoTab({ draft, step, isHuman, onPatchStep }: IoTabProps) {
       <div className={styles.sectionTitle}>Inputs</div>
       <ArtifactPicker draft={draft} excludeStepId={step.id} values={step.extraInputs} onChange={(extraInputs) => onPatchStep({ extraInputs })} />
 
-      <div className={styles.sectionTitle}>{isHuman ? "Outputs · enum / origin only" : `Outputs · ${step.outputs.length}`}</div>
+      <div className={styles.sectionTitle}>{isHuman ? "Outputs · enum only" : `Outputs · ${step.outputs.length}`}</div>
+      {/* 内置条目只读行（v4）：引擎完成时写入的执行输出 / 提交文本，不可编辑不可删 */}
+      <div className={styles.builtinEntry} aria-label="builtin output entry">
+        <span className={styles.builtinName}>{isHuman ? "提交文本" : "执行输出"}</span>
+        <span className={styles.builtinLock}>builtin</span>
+      </div>
       {step.outputs.map((entry, index) => (
         <OutputEntryEditor
           key={index}
@@ -285,7 +292,7 @@ export function IoTab({ draft, step, isHuman, onPatchStep }: IoTabProps) {
           onRemove={() => patchOutputs(step.outputs.filter((_, i) => i !== index))}
         />
       ))}
-      <Button variant="ghost" className={styles.addRule} onClick={() => patchOutputs([...step.outputs, { name: "", format: "origin", updateMode: "overwrite" }])}>
+      <Button variant="ghost" className={styles.addRule} onClick={() => patchOutputs([...step.outputs, { name: "", format: { type: "enum", values: [] }, updateMode: "overwrite" }])}>
         <Icon name="plus" size={11} /> Add output
       </Button>
     </div>
@@ -293,7 +300,6 @@ export function IoTab({ draft, step, isHuman, onPatchStep }: IoTabProps) {
 }
 
 const FORMAT_OPTIONS = [
-  { value: "origin", label: "origin (as-is)" },
   { value: "enum", label: "enum" },
   { value: "object", label: "object (fields)" },
   { value: "number", label: "number" },
@@ -302,9 +308,9 @@ const FORMAT_OPTIONS = [
   { value: "list", label: "list" },
 ];
 
-const HUMAN_FORMAT_OPTIONS = FORMAT_OPTIONS.filter((option) => option.value === "origin" || option.value === "enum");
+const HUMAN_FORMAT_OPTIONS = FORMAT_OPTIONS.filter((option) => option.value === "enum");
 
-/** 一条 outputs 条目的编辑卡片：Name / Format（按类型出约束控件）/ Via / Update / 删除。 */
+/** 一条 outputs 条目的编辑卡片：Name / Format（按类型出约束控件）/ Update / Consume / 删除。 */
 function OutputEntryEditor({
   entry,
   isHuman,
@@ -316,7 +322,7 @@ function OutputEntryEditor({
   onPatch: (patch: Partial<OutputEntry>) => void;
   onRemove: () => void;
 }) {
-  const formatType = entry.format === "origin" ? "origin" : entry.format.type;
+  const formatType = entry.format.type;
   const patchFormat = (format: OutputEntry["format"]) => onPatch({ format });
 
   return (
@@ -337,41 +343,22 @@ function OutputEntryEditor({
           value={formatType}
           options={isHuman ? HUMAN_FORMAT_OPTIONS : FORMAT_OPTIONS}
           onChange={(type) => {
-            if (type === "origin") {
-              onPatch({ format: "origin", via: undefined });
-            } else if (type === "enum") {
-              patchFormat({ type: "enum", values: entry.format !== "origin" && entry.format.type === "enum" ? entry.format.values : [] });
+            if (type === "enum") {
+              patchFormat({ type: "enum", values: entry.format.type === "enum" ? entry.format.values : [] });
             } else if (type === "object") {
-              patchFormat({ type: "object", fields: entry.format !== "origin" && entry.format.type === "object" ? entry.format.fields : [] });
+              patchFormat({ type: "object", fields: entry.format.type === "object" ? entry.format.fields : [] });
             } else {
               patchFormat({ type: type as FormatSchema["type"] });
             }
           }}
         />
       </Field>
-      {entry.format !== "origin" && (
-        <FormatConstraintFields
-          format={entry.format}
-          onPatch={(patch) => {
-            const current = entry.format;
-            if (current === "origin") return;
-            patchFormat({ ...current, ...patch });
-          }}
-        />
-      )}
-      {entry.format !== "origin" && !isHuman && (
-        <Field label="Via">
-          <Select
-            className={styles.selectBox}
-            value={entry.via ?? "formatter_job"}
-            options={[
-              { value: "formatter_job", label: "formatter job" },
-              { value: "llm_endpoint", label: "llm endpoint" },
-            ]}
-            onChange={(via) => onPatch({ via: via as OutputEntry["via"] })}
-          />
-        </Field>
-      )}
+      <FormatConstraintFields
+        format={entry.format}
+        onPatch={(patch) => {
+          patchFormat({ ...entry.format, ...patch });
+        }}
+      />
       <Field label="Update">
         <Segmented
           className={styles.seg}

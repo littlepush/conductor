@@ -48,9 +48,9 @@ function summarize(template: Template): TemplateRow {
       ? (body.steps as Record<string, Record<string, unknown>>)
       : {};
   const rules = Object.values(stepsRecord).reduce<number>((count, step) => {
-    const outputs = Array.isArray(step.outputs) ? (step.outputs as Record<string, unknown>[]) : [];
-    const tables = [step.routing, ...outputs.map((entry) => entry.routing)];
-    return count + tables.reduce<number>((n, table) => n + (Array.isArray(table) ? table.length : 0), 0);
+    // v4：规则只挂步骤（step.routing 单表；条目级 routing 已随协议删除）
+    const routing = Array.isArray(step.routing) ? step.routing : [];
+    return count + routing.length;
   }, 0);
   return {
     name: template.name,
@@ -126,7 +126,7 @@ export function TemplatesPage() {
         <span className={`${styles.cellSteps} text-field-label`} title="steps · capacity 16">
           STEPS
         </span>
-        <span className={`${styles.cellRules} text-field-label`} title="transitions · capacity 64">
+        <span className={`${styles.cellRules} text-field-label`} title="rules · capacity 64">
           RULES
         </span>
         <span className={`${styles.cellUpdated} text-field-label`}>UPDATED</span>

@@ -60,10 +60,12 @@ import {
   nextStepName,
   newTemplateDraft,
   parseTemplateBody,
-  routingTables,
   serializeTemplateDraft,
+  signalEntries,
+  operatorsForSignal,
   type BranchDraft,
   type BranchWhen,
+  type RoutingAtom,
   type StepDraft,
   type TemplateDraft,
 } from "./model";
@@ -169,24 +171,9 @@ function targetNodeIds(branch: BranchDraft): string[] {
   return branch.to.ids;
 }
 
-// ---- 分支表操作纯函数（draft.steps 上的局部修改，v3） ----
+// ---- 规则表操作纯函数（draft.steps 上的局部修改，v4：每步一张表挂在 step.routing） ----
 
-/** 对步骤的某张路由表应用变换：response 表走 step.routing，条目表走 outputs[].routing。
- *  返回补丁对象（routing / outputs），供调用方展开进步骤。 */
-function patchRoutingTable(
-  step: StepDraft,
-  result: string,
-  transform: (branches: BranchDraft[]) => BranchDraft[],
-): Partial<StepDraft> {
-  if (result === "response") {
-    return { routing: transform(step.routing) };
-  }
-  return {
-    outputs: step.outputs.map((entry) => (entry.name === result && entry.routing ? { ...entry, routing: transform(entry.routing) } : entry)),
-  };
-}
-
-/** 改名传播：分支目标里的旧步骤 id 换成新名。 */
+/** 改名传播：规则目标里的旧步骤 id 换成新名。 */
 function renameBranchTargets(branches: BranchDraft[], from: string, to: string): BranchDraft[] {
   return branches.map((branch) =>
     branch.to.kind === "steps" && branch.to.ids.includes(from)
@@ -195,7 +182,7 @@ function renameBranchTargets(branches: BranchDraft[], from: string, to: string):
   );
 }
 
-/** 删步骤清理：剔除指向该步骤的目标；目标清空的分支整条移除。 */
+/** 删步骤清理：剔除指向该步骤的目标；目标清空的规则整条移除。 */
 function dropBranchTarget(branches: BranchDraft[], removed: string): BranchDraft[] {
   const next: BranchDraft[] = [];
   for (const branch of branches) {
@@ -209,91 +196,113 @@ function dropBranchTarget(branches: BranchDraft[], removed: string): BranchDraft
   return next;
 }
 
-/** 删线：从指定分支的目标里移除一个目标；目标清空则整条分支移除（步骤级遍历）。 */
+/** 删线：从指定规则的目标里移除一个目标；目标清空则整条规则移除。 */
 function pruneBranchTarget(step: StepDraft, branchId: string, target: string): StepDraft {
-  const prune = (branches: BranchDraft[]): BranchDraft[] => {
-    const next: BranchDraft[] = [];
-    for (const branch of branches) {
-      if (branch.id !== branchId) {
-        next.push(branch);
-        continue;
-      }
-      if (branch.to.kind !== "steps") {
-        next.push(branch);
-        continue;
-      }
-      const ids = branch.to.ids.filter((id) => id !== target);
-      if (ids.length > 0) next.push({ ...branch, to: { kind: "steps", ids } });
+  const next: BranchDraft[] = [];
+  for (const branch of step.routing) {
+    if (branch.id !== branchId) {
+      next.push(branch);
+      continue;
     }
-    return next;
-  };
-  const routing = prune(step.routing);
-  const outputs = step.outputs.map((entry) => (entry.routing ? { ...entry, routing: prune(entry.routing) } : entry));
-  const changed = routing !== step.routing || outputs.some((entry, index) => entry !== step.outputs[index]);
-  return changed ? { ...step, routing, outputs } : step;
-}
-
-/** 按 id 找分支及其归属（步骤 + 结果名）。 */
-/** 新空值条件分支（段落 Add branch 用）：本地 id + 空条件 + 默认目标 end。 */
-function newBranchDraft(): BranchDraft {
-  branchSeq += 1;
-  return { id: `local_${Date.now().toString(36)}_${branchSeq}`, when: { kind: "value", op: "match", value: "", values: [] }, to: { kind: "end" } };
-}
-
-/** 表模式切换（#143）：true = 转 Always（唯一段 when:true，丢弃条件保留 to）；
- *  false = 转 Conditional（唯一段变首个 if 段，条件置空待填）。仅单分支表可用。 */
-function setTableModeOn(step: StepDraft, result: string, branchId: string, always: boolean): StepDraft {
-  const apply = (branches: BranchDraft[]): BranchDraft[] =>
-    branches.map((branch) => {
-      if (branch.id !== branchId) return branch;
-      if (always) return { ...branch, when: { kind: "true" } as BranchWhen, continue: false };
-      return { ...branch, when: { kind: "value", op: "match", value: "", values: [] } as BranchWhen };
-    });
-  if (result === "response") return { ...step, routing: apply(step.routing) };
-  return { ...step, outputs: step.outputs.map((entry) => (entry.name === result && entry.routing ? { ...entry, routing: apply(entry.routing) } : entry)) };
-}
-
-/** 在指定下标前插入一个空值条件分支（默认分支前；无默认分支时追加尾部）。 */
-function addBranchAtOn(step: StepDraft, result: string, beforeIndex: number): StepDraft {
-  const fresh = newBranchDraft();
-  const insert = (branches: BranchDraft[]): BranchDraft[] => {
-    const next = [...branches];
-    next.splice(Math.min(Math.max(beforeIndex, 0), next.length), 0, fresh);
-    return next;
-  };
-  if (result === "response") return { ...step, routing: insert(step.routing) };
-  return { ...step, outputs: step.outputs.map((entry) => (entry.name === result && entry.routing ? { ...entry, routing: insert(entry.routing) } : entry)) };
+    if (branch.to.kind !== "steps") {
+      next.push(branch);
+      continue;
+    }
+    const ids = branch.to.ids.filter((id) => id !== target);
+    if (ids.length > 0) next.push({ ...branch, to: { kind: "steps", ids } });
+  }
+  return next.length !== step.routing.length || next.some((branch, index) => branch !== step.routing[index])
+    ? { ...step, routing: next }
+    : step;
 }
 
 let branchSeq = 0;
 
-function findBranch(draft: TemplateDraft, branchId: string): { step: StepDraft; result: string; branch: BranchDraft } | null {
+/** 步骤可作条件的首颗原子（新条件规则的缺省形态）：首个可作条件的条目
+ *  （enum 取首枚举值、boolean 取 false，其余置空待填）；无可用条目时原子置空。 */
+function defaultAtomFor(step: StepDraft): RoutingAtom {
+  const first = signalEntries(step)[0];
+  if (!first) return { output: "", op: "match", value: "", values: [] };
+  return {
+    output: first.name,
+    op: operatorsForSignal(first.kind)[0],
+    value:
+      first.kind === "enum" && first.enumValues && first.enumValues.length > 0
+        ? first.enumValues[0]
+        : first.kind === "boolean"
+          ? "false"
+          : "",
+    values: [],
+  };
+}
+
+/** 新空条件规则（段落 Add branch 用）：本地 id + 缺省条件原子 + 默认目标 end。 */
+function newBranchDraft(step: StepDraft): BranchDraft {
+  branchSeq += 1;
+  return {
+    id: `local_${Date.now().toString(36)}_${branchSeq}`,
+    when: { kind: "conditions", atoms: [defaultAtomFor(step)] },
+    to: { kind: "end" },
+  };
+}
+
+/** 表模式切换（#143 / v4 #151）：true = 转 Always（整表变唯一一条 when:true
+ *  规则——true 只能独占一张表，面板已保证仅在单规则表时可切）；false = 转
+ *  Conditional（唯一段变首个 if 段，条件置空待填——设计定稿口径，「+ 加条件」
+ *  再逐行补）。仅单规则表可用。 */
+function setTableModeOn(step: StepDraft, branchId: string, always: boolean): StepDraft {
+  return {
+    ...step,
+    routing: step.routing.map((branch) => {
+      if (branch.id !== branchId) return branch;
+      if (always) return { ...branch, when: { kind: "true" } as BranchWhen, continue: false };
+      return { ...branch, when: { kind: "conditions", atoms: [] } as BranchWhen };
+    }),
+  };
+}
+
+/** 在指定下标前插入一条空条件规则（默认规则前；无默认规则时追加尾部）。 */
+function addBranchAtOn(step: StepDraft, beforeIndex: number): StepDraft {
+  const fresh = newBranchDraft(step);
+  const next = [...step.routing];
+  next.splice(Math.min(Math.max(beforeIndex, 0), next.length), 0, fresh);
+  return { ...step, routing: next };
+}
+
+/** 追加一条 otherwise 默认规则（每表至多一条、居末；面板只在无 else 时提供入口）。 */
+function addElseAtOn(step: StepDraft): StepDraft {
+  branchSeq += 1;
+  const fresh: BranchDraft = {
+    id: `local_${Date.now().toString(36)}_${branchSeq}`,
+    when: { kind: "otherwise" },
+    to: { kind: "end" },
+  };
+  return { ...step, routing: [...step.routing, fresh] };
+}
+
+function findBranch(draft: TemplateDraft, branchId: string): { step: StepDraft; branch: BranchDraft } | null {
   for (const step of draft.steps) {
-    for (const table of routingTables(step)) {
-      const branch = table.branches.find((item) => item.id === branchId);
-      if (branch) return { step, result: table.result, branch };
-    }
+    const branch = step.routing.find((item) => item.id === branchId);
+    if (branch) return { step, branch };
   }
   return null;
 }
 
-/** 指向某终态节点（$end）的分支条数（终态删除确认用）。 */
+/** 指向某终态节点（$end）的规则条数（终态删除确认用）。 */
 function countBranchesTo(draft: TemplateDraft, terminalId: string): number {
   const canvasTarget = terminalId === END_NODE_ID ? "end" : null;
   let count = 0;
   for (const step of draft.steps) {
-    for (const table of routingTables(step)) {
-      for (const branch of table.branches) {
-        if (canvasTarget === "end" && branch.to.kind === "end") count += 1;
-      }
+    for (const branch of step.routing) {
+      if (canvasTarget === "end" && branch.to.kind === "end") count += 1;
     }
   }
   return count;
 }
 
-/** 全部分支条数（状态栏计数）。 */
+/** 全部规则条数（状态栏计数）。 */
 function countAllBranches(draft: TemplateDraft): number {
-  return draft.steps.reduce((count, step) => count + routingTables(step).reduce((n, table) => n + table.branches.length, 0), 0);
+  return draft.steps.reduce((count, step) => count + step.routing.length, 0);
 }
 
 /**
@@ -524,20 +533,18 @@ function TemplateEditorBody({ server, routeName, source, metadata, fixture }: Te
     const candidates: Array<{ edgeId: string; which: "source" | "target"; handleId: string }> = [];
     const targetsOf = (branch: BranchDraft): string[] => targetNodeIds(branch);
     for (const step of draft.steps) {
-      for (const table of routingTables(step)) {
-      for (const branch of table.branches) {
-      for (const target of targetsOf(branch)) {
-        const key = edgeKey(step.id, target, 0);
-        const spec = canvasDraft.edges[key];
-        if (!spec) continue;
-        if (step.id === nodeId && spec.sourceHandle.endsWith(side)) {
-          candidates.push({ edgeId: edgeId(branch, target), which: "source", handleId: spec.sourceHandle });
+      for (const branch of step.routing) {
+        for (const target of targetsOf(branch)) {
+          const key = edgeKey(step.id, target, 0);
+          const spec = canvasDraft.edges[key];
+          if (!spec) continue;
+          if (step.id === nodeId && spec.sourceHandle.endsWith(side)) {
+            candidates.push({ edgeId: edgeId(branch, target), which: "source", handleId: spec.sourceHandle });
+          }
+          if (target === nodeId && spec.targetHandle.endsWith(side)) {
+            candidates.push({ edgeId: edgeId(branch, target), which: "target", handleId: spec.targetHandle });
+          }
         }
-        if (target === nodeId && spec.targetHandle.endsWith(side)) {
-          candidates.push({ edgeId: edgeId(branch, target), which: "target", handleId: spec.targetHandle });
-        }
-      }
-      }
       }
     }
     if (candidates.length === 0) return null;
@@ -789,12 +796,10 @@ function TemplateEditorBody({ server, routeName, source, metadata, fixture }: Te
     if (!parsed) return new Set<string>();
     const ids = new Set<string>();
     for (const step of draft.steps) {
-      for (const table of routingTables(step)) {
-        for (const branch of table.branches) {
-          if (branch.id !== parsed.branchId) continue;
-          if (branch.to.kind === "end") ids.add(`${branch.id}::$end`);
-          else branch.to.ids.forEach((id) => ids.add(`${branch.id}::${id}`));
-        }
+      for (const branch of step.routing) {
+        if (branch.id !== parsed.branchId) continue;
+        if (branch.to.kind === "end") ids.add(`${branch.id}::$end`);
+        else branch.to.ids.forEach((id) => ids.add(`${branch.id}::${id}`));
       }
     }
     return ids;
@@ -918,17 +923,14 @@ function TemplateEditorBody({ server, routeName, source, metadata, fixture }: Te
     (id: string, patch: Partial<TemplateDraft["steps"][number]>) => {
       setDraft((current) => {
         const renameTo = patch.id !== undefined && patch.id !== id ? patch.id : null;
-        // v3：分支表长在步骤内（response 表与条目表），改名只需改步骤自身与
-        // 其它步骤分支里的目标引用、condition 的 watch 引用
+        // v4：规则表长在步骤内（step.routing），改名只需改步骤自身与其它步骤
+        // 规则里的目标引用、detector 的 watch 引用
         const steps = current.steps.map((step) => {
           const patched = step.id === id ? { ...step, ...patch } : step;
           if (renameTo === null) return step.id === id ? patched : step;
           return {
             ...patched,
             routing: renameBranchTargets(patched.routing, id, renameTo),
-            outputs: patched.outputs.map((entry) =>
-              entry.routing ? { ...entry, routing: renameBranchTargets(entry.routing, id, renameTo) } : entry,
-            ),
             detector:
               patched.detector && patched.detector.watch === id
                 ? { ...patched.detector, watch: renameTo }
@@ -970,13 +972,7 @@ function TemplateEditorBody({ server, routeName, source, metadata, fixture }: Te
       const current = draftRef.current;
       const steps = current.steps
         .filter((step) => step.id !== id)
-        .map((step) => ({
-          ...step,
-          routing: dropBranchTarget(step.routing, id),
-          outputs: step.outputs.map((entry) =>
-            entry.routing ? { ...entry, routing: dropBranchTarget(entry.routing, id) } : entry,
-          ),
-        }));
+        .map((step) => ({ ...step, routing: dropBranchTarget(step.routing, id) }));
       const next: TemplateDraft = { ...current, steps, entry: current.entry === id ? "" : current.entry };
       draftRef.current = next;
       setDraft(next);
@@ -987,63 +983,53 @@ function TemplateEditorBody({ server, routeName, source, metadata, fixture }: Te
     [],
   );
 
-  const patchBranch = useCallback((stepId: string, result: string, branchId: string, patch: Partial<BranchDraft>) => {
+  const patchBranch = useCallback((stepId: string, branchId: string, patch: Partial<BranchDraft>) => {
     setDraft((current) => ({
       ...current,
       steps: current.steps.map((step) =>
-        step.id === stepId ? { ...step, ...patchRoutingTable(step, result, (branches) => branches.map((b) => (b.id === branchId ? { ...b, ...patch } : b))) } : step,
+        step.id === stepId
+          ? { ...step, routing: step.routing.map((b) => (b.id === branchId ? { ...b, ...patch } : b)) }
+          : step,
       ),
     }));
   }, []);
 
-  const removeBranch = useCallback((stepId: string, result: string, branchId: string) => {
+  const removeBranch = useCallback((stepId: string, branchId: string) => {
     const current = draftRef.current;
     const next: TemplateDraft = {
       ...current,
       steps: current.steps.map((step) =>
-        step.id === stepId ? { ...step, ...patchRoutingTable(step, result, (branches) => branches.filter((b) => b.id !== branchId)) } : step,
+        step.id === stepId ? { ...step, routing: step.routing.filter((b) => b.id !== branchId) } : step,
       ),
     };
     draftRef.current = next;
     setDraft(next);
-    // 分支删除后对应连线记录可能成为孤儿（同对平行边序号前移），同步对齐
+    // 规则删除后对应连线记录可能成为孤儿（同对平行边序号前移），同步对齐
     setCanvasDraft((currentCanvas) => alignCanvasToDraft(currentCanvas, next));
   }, []);
 
-  /** 把分支挪到同一步骤的另一张路由表（面板 Result 字段切换）。 */
-  const moveBranchTable = useCallback((stepId: string, fromResult: string, toResult: string, branchId: string) => {
-    setDraft((current) => {
-      let moved: BranchDraft | null = null;
-      const steps = current.steps.map((step) => {
-        if (step.id !== stepId) return step;
-        const next = { ...step, ...patchRoutingTable(step, fromResult, (branches) => branches.filter((b) => {
-          if (b.id !== branchId) return true;
-          moved = b;
-          return false;
-        })) };
-        if (moved === null) return step;
-        return { ...next, ...patchRoutingTable(next, toResult, (branches) => [...branches, moved!]) };
-      });
-      return { ...current, steps };
-    });
-  }, []);
-
-  /** 在指定下标前插入一个空值条件分支（表级操作，#143）。 */
-  const addBranchAt = useCallback((stepId: string, result: string, beforeIndex: number) => {
+  /** 在指定下标前插入一条空条件规则（表级操作，#143）。 */
+  const addBranchAt = useCallback((stepId: string, beforeIndex: number) => {
     setDraft((current) => ({
       ...current,
-      steps: current.steps.map((step) => (step.id === stepId ? addBranchAtOn(step, result, beforeIndex) : step)),
+      steps: current.steps.map((step) => (step.id === stepId ? addBranchAtOn(step, beforeIndex) : step)),
     }));
-    // 新分支可能还没有连线记录，交给 ensureEdgeSpecs 在拖拽结束 / 保存时兜底
+    // 新规则可能还没有连线记录，交给 ensureEdgeSpecs 在拖拽结束 / 保存时兜底
   }, []);
 
-  /** 表模式切换（#143）：Always / Conditional 互转。 */
-  const setTableMode = useCallback((stepId: string, result: string, branchId: string, always: boolean) => {
+  /** 追加一条 otherwise 默认规则（v4：每表至多一条、居末）。 */
+  const addElseAt = useCallback((stepId: string) => {
     setDraft((current) => ({
       ...current,
-      steps: current.steps.map((step) =>
-        step.id === stepId ? setTableModeOn(step, result, branchId, always) : step,
-      ),
+      steps: current.steps.map((step) => (step.id === stepId ? addElseAtOn(step) : step)),
+    }));
+  }, []);
+
+  /** 表模式切换（#143 / v4）：Always / Conditional 互转。 */
+  const setTableMode = useCallback((stepId: string, branchId: string, always: boolean) => {
+    setDraft((current) => ({
+      ...current,
+      steps: current.steps.map((step) => (step.id === stepId ? setTableModeOn(step, branchId, always) : step)),
     }));
   }, []);
 
@@ -1116,27 +1102,40 @@ function TemplateEditorBody({ server, routeName, source, metadata, fixture }: Te
     [deleteTerminalNode],
   );
 
-  // 画布拖出连线 = 新增分支（v3）：挂在 source 步骤——恰好一个可挂表的结构化条目
-  // 时挂它的表（enum 取首值为缺省条件），否则挂 response 表（缺省 when: true）；
-  // 建完自动选中弹分支面板，面板内继续配条件；用户实际拖用的连接点写入画布记录
+  // 画布拖出连线 = 新增规则（v4 #151）：挂在 source 步骤唯一的规则表上。
+  // 新规则的 when 形态按步骤条件词汇表与现有表推导：
+  // - 恰好一个可作条件的 enum 条目 → 条件原子（取首枚举值）；
+  // - 其余情况：空表 → 无条件规则（when: true，独占）；表里已有规则但还没有
+  //   otherwise → otherwise 默认规则；已有了 → 退化为条件原子（首个可作条件
+  //   条目，值置空待填）。true 只能独占一张表，绝不塞 true 进已有规则的表；
+  // - 现有表是「唯一一条 true 规则」时，追加规则会把旧 true 降级为 otherwise
+  //   （居末），新规则插在前面——语义从「恒去 X」变成「条件 → 新目标，否则 X」。
+  // 建完自动选中弹规则面板，面板内继续配条件；用户实际拖用的连接点写入画布记录
   const createRule = useCallback((connection: Connection) => {
     if (!connection.source || !connection.target || connection.source === connection.target) return;
     if (isTerminalNodeId(connection.source)) return;
     const sourceStep = draftRef.current.steps.find((step) => step.id === connection.source);
     if (!sourceStep) return;
-    const routableEntries = sourceStep.outputs.filter(
-      (entry) => entry.format !== "origin" && typeof entry.format === "object" && entry.format.type !== "object",
-    );
-    const targetEntry = routableEntries.length === 1 ? routableEntries[0] : undefined;
-    const result = targetEntry ? targetEntry.name : "response";
-    const enumValues =
-      targetEntry && targetEntry.format !== "origin" && typeof targetEntry.format === "object" && targetEntry.format.type === "enum"
-        ? targetEntry.format.values ?? []
-        : null;
-    const when: BranchDraft["when"] =
-      enumValues && enumValues.length > 0
-        ? { kind: "value", op: "match", value: enumValues[0], values: [] }
-        : { kind: "true" };
+    const signals = signalEntries(sourceStep);
+    const uniqueEnum = signals.length === 1 && signals[0].kind === "enum" && (signals[0].enumValues?.length ?? 0) > 0
+      ? signals[0]
+      : undefined;
+    const hasOtherwise = sourceStep.routing.some((branch) => branch.when.kind === "otherwise");
+    const soleTrue = sourceStep.routing.length === 1 && sourceStep.routing[0].when.kind === "true";
+
+    let when: BranchWhen;
+    if (uniqueEnum) {
+      when = { kind: "conditions", atoms: [{ output: uniqueEnum.name, op: "match", value: uniqueEnum.enumValues![0], values: [] }] };
+    } else if (sourceStep.routing.length === 0) {
+      when = { kind: "true" };
+    } else if (hasOtherwise || soleTrue) {
+      // 已有默认规则（不能重复），或旧表是唯一 true 规则（降级为 otherwise 后新规则走条件）
+      when = { kind: "conditions", atoms: [defaultAtomFor(sourceStep)] };
+    } else {
+      // 条件表还没有默认规则：补 otherwise（唯一、居末）
+      when = { kind: "otherwise" };
+    }
+
     const branch: BranchDraft = {
       id: nextLocalTransitionId(),
       when,
@@ -1144,16 +1143,31 @@ function TemplateEditorBody({ server, routeName, source, metadata, fixture }: Te
     };
     setDraft((current) => ({
       ...current,
-      steps: current.steps.map((step) =>
-        step.id === connection.source ? { ...step, ...patchRoutingTable(step, result, (branches) => [...branches, branch]) } : step,
-      ),
+      steps: current.steps.map((step) => {
+        if (step.id !== connection.source) return step;
+        // 旧表是唯一一条 true 规则：true 不得与条件混表，降级为 otherwise 居末
+        if (step.routing.length === 1 && step.routing[0].when.kind === "true" && branch.when.kind === "conditions") {
+          return {
+            ...step,
+            routing: [branch, { ...step.routing[0], when: { kind: "otherwise" } as BranchWhen, continue: false }],
+          };
+        }
+        // otherwise 必须居末：追加条件规则时插在它前面
+        if (branch.when.kind !== "otherwise" && step.routing.some((b) => b.when.kind === "otherwise")) {
+          const insertAt = step.routing.findIndex((b) => b.when.kind === "otherwise");
+          const next = [...step.routing];
+          next.splice(insertAt, 0, branch);
+          return { ...step, routing: next };
+        }
+        return { ...step, routing: [...step.routing, branch] };
+      }),
     }));
-    // 拖线时实际使用的连接点写进画布记录；平行序号 = 现有同对分支条数
+    // 拖线时实际使用的连接点写进画布记录；平行序号 = 现有同对规则条数
     if (connection.sourceHandle && connection.targetHandle) {
       const ordinal = draftRef.current.steps.reduce(
         (count, step) =>
           step.id === connection.source
-            ? count + routingTables(step).reduce((n, table) => n + table.branches.filter((b) => targetNodeIds(b).includes(connection.target!)).length, 0)
+            ? count + step.routing.filter((b) => targetNodeIds(b).includes(connection.target!)).length
             : count,
         0,
       );
@@ -1165,7 +1179,7 @@ function TemplateEditorBody({ server, routeName, source, metadata, fixture }: Te
         edges: { ...current.edges, [key]: { sourceHandle, targetHandle, offset: 0 } },
       }));
     }
-    // 拖线建分支后直接选中弹分支面板：画一条线就配好一条分支
+    // 拖线建规则后直接选中弹规则面板：画一条线就配好一条规则
     setSelectedStep(null);
     setSelectedTerminal(null);
     setSelectedEdgeId(edgeId(branch, connection.target));
@@ -1340,15 +1354,12 @@ function TemplateEditorBody({ server, routeName, source, metadata, fixture }: Te
 
   const selected = draft.steps.find((step) => step.id === selectedStep) ?? null;
 
-  // 选中连线 → 对应分支与所属结果表（右栏第三态，#143 表级面板）：多目标分支
-  // 拆成多条线，线 id 反解出分支与所属步骤 / 结果；selectedTable = 该结果的全
-  // 部分支（面板整表呈现）。分支被删 / 目标改掉后选中自动回落模板设置
+  // 选中连线 → 对应规则与所属步骤的规则表（右栏第三态，#143 / v4）：多目标规则
+  // 拆成多条线，线 id 反解出规则与所属步骤；selectedTable = 该步骤的全部规则
+  // （面板整表呈现）。规则被删 / 目标改掉后选中自动回落模板设置
   const selectedEdgeParsed = selectedEdgeId ? parseEdgeId(selectedEdgeId) : null;
   const selectedBranch = selectedEdgeParsed ? findBranch(draft, selectedEdgeParsed.branchId) : null;
-  const selectedTable =
-    selectedBranch !== null
-      ? routingTables(selectedBranch.step).find((table) => table.result === selectedBranch.result)?.branches ?? []
-      : [];
+  const selectedTable = selectedBranch !== null ? selectedBranch.step.routing : [];
 
   return (
     <div className={styles.editor}>
@@ -1460,7 +1471,7 @@ function TemplateEditorBody({ server, routeName, source, metadata, fixture }: Te
                 setSelectedTerminal(null);
                 setSelectedEdgeId(null);
               }
-              // END 节点直达模板设置面板的 Final response 段（Issue #81）；
+              // END 节点直达模板设置面板的 Final reply 段（Issue #81）；
               // 终态节点显式受控选中（Delete 删除依赖它）
               if (node.type === "terminal") {
                 setSelectedStep(null);
@@ -1533,12 +1544,10 @@ function TemplateEditorBody({ server, routeName, source, metadata, fixture }: Te
         {selectedBranch ? (
           <TransitionPanel
             fromStep={selectedBranch.step}
-            result={selectedBranch.result}
             branches={selectedTable}
             selectedBranchId={selectedBranch.branch.id}
             stepIds={draft.steps.map((step) => step.id)}
-            onPatchBranch={(branchId, patch) => patchBranch(selectedBranch.step.id, selectedBranch.result, branchId, patch)}
-            onMoveTable={(nextResult) => moveBranchTable(selectedBranch.step.id, selectedBranch.result, nextResult, selectedBranch.branch.id)}
+            onPatchBranch={(branchId, patch) => patchBranch(selectedBranch.step.id, branchId, patch)}
             onSelectBranch={(branchId) => {
               // 反向联动（#143）：面板段落点击 → 画布选中该段（多目标段 = 全部线高亮）
               const target = selectedTable.find((b) => b.id === branchId)?.to;
@@ -1550,10 +1559,11 @@ function TemplateEditorBody({ server, routeName, source, metadata, fixture }: Te
                     : (target.ids[0] !== undefined ? `${branchId}::${target.ids[0]}` : null);
               if (firstEdgeId !== null) setSelectedEdgeId(firstEdgeId);
             }}
-            onAddBranch={(beforeIndex) => addBranchAt(selectedBranch.step.id, selectedBranch.result, beforeIndex)}
-            onSetMode={(always) => setTableMode(selectedBranch.step.id, selectedBranch.result, selectedBranch.branch.id, always)}
+            onAddBranch={(beforeIndex) => addBranchAt(selectedBranch.step.id, beforeIndex)}
+            onAddElse={() => addElseAt(selectedBranch.step.id)}
+            onSetMode={(always) => setTableMode(selectedBranch.step.id, selectedBranch.branch.id, always)}
             onRemoveSelected={() => {
-              removeBranch(selectedBranch.step.id, selectedBranch.result, selectedBranch.branch.id);
+              removeBranch(selectedBranch.step.id, selectedBranch.branch.id);
               setSelectedEdgeId(null);
             }}
           />

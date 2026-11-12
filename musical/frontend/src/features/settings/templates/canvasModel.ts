@@ -9,7 +9,7 @@
 // 最佳路线位置的偏移」（默认 0 = 最佳路线）；v1 记录（曲率弧线语义）读取时
 // 整体视为无连线记录，全部按最佳路线重新推导。
 
-import { autoLayout, END_NODE_ID, routingTables, type NodeLayout, type TemplateDraft } from "./model";
+import { autoLayout, END_NODE_ID, type NodeLayout, type TemplateDraft } from "./model";
 
 /** 画布坐标点（节点左上角）。 */
 export interface CanvasPoint {
@@ -235,15 +235,13 @@ export function serializeCanvasForCompare(draft: CanvasDraft): string {
 
 // ---------- 与模板体对齐（孤儿条目清理） ----------
 
-/** 路由分支的目标展开（v3）：end 映射终态虚拟节点 id，其余为目标步骤清单。 */
+/** 路由规则的目标展开（v4 单表）：end 映射终态虚拟节点 id，其余为目标步骤清单。 */
 function targetsOf(draft: TemplateDraft): Array<{ from: string; to: string }> {
   const pairs: Array<{ from: string; to: string }> = [];
   for (const step of draft.steps) {
-    for (const table of routingTables(step)) {
-      for (const branch of table.branches) {
-        if (branch.to.kind === "end") pairs.push({ from: step.id, to: END_NODE_ID });
-        else for (const id of branch.to.ids) pairs.push({ from: step.id, to: id });
-      }
+    for (const branch of step.routing) {
+      if (branch.to.kind === "end") pairs.push({ from: step.id, to: END_NODE_ID });
+      else for (const id of branch.to.ids) pairs.push({ from: step.id, to: id });
     }
   }
   return pairs;
@@ -477,7 +475,7 @@ export function initialCanvasFromTemplate(draft: TemplateDraft, layout?: NodeLay
     nodes[step.id] = base[step.id] ?? { x: 56, y: 56 };
   }
   const hasEndBranch = draft.steps.some((step) =>
-    routingTables(step).some((table) => table.branches.some((branch) => branch.to.kind === "end")),
+    step.routing.some((branch) => branch.to.kind === "end"),
   );
   if (hasEndBranch) {
     nodes[END_NODE_ID] = base[END_NODE_ID] ?? { x: 56, y: 56 };

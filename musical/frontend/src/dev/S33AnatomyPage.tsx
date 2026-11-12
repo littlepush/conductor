@@ -85,6 +85,7 @@ export function S331AnatomyPage() {
 
 // ---------- S3.3.2：human 步骤差异（三列 + 模板级设置抽屉） ----------
 
+// v4：human 步骤 outputs 只允许 enum；原文由内置条目（提交文本）承载
 const HUMAN_STEP_FIXTURE = {
   name: "db-confirm",
   entry: "db_confirm",
@@ -93,10 +94,10 @@ const HUMAN_STEP_FIXTURE = {
       type: "human",
       timeout_seconds: 3600,
       config: "请确认数据库类型：PostgreSQL 还是 MySQL？",
-      output: { type: "marker", name: "verdict", pattern: "通过|需修改|需人工确认" },
+      outputs: [{ name: "verdict", format: { type: "enum", values: ["PostgreSQL", "MySQL"] } }],
+      routing: [{ when: [{ output: "verdict", op: "match", value: "PostgreSQL" }], to: "end" }],
     },
   },
-  transitions: [{ from: "db_confirm", when: { status: "completed" }, to: null }],
 };
 
 export function S332AnatomyPage() {
@@ -150,7 +151,7 @@ export function S333AnatomyPage() {
   return (
     <div className={styles.sheetStates}>
       <div className={styles.sheetTitle}>LIST EDITOR · 状态解剖</div>
-      <div className={styles.sheetNote}>复用点：marker pattern · format enum values · json fields · 转移 in/contains_any 操作数（自由值）· 产物以外的清单值</div>
+      <div className={styles.sheetNote}>复用点：format enum values · object fields · 路由条件 in/contains_any 操作数（自由值）· 产物以外的清单值</div>
 
       <StateSection top={111} label="DEFAULT" note="× 默认 dim · grip dim · 行 bg-inset">
         <ListEditor values={PATTERN} onChange={NOOP} hideAddRow />

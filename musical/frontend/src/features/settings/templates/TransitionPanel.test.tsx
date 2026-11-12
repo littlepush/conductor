@@ -16,7 +16,27 @@ function stepDraft(id: string): StepDraft {
     config: "x",
     extraInputs: [],
     routing: [],
-    outputs: [{ name: "v", format: { type: "enum", values: ["通过", "需修改"] }, updateMode: "overwrite" }],
+    outputs: [
+      { name: "v", format: { type: "enum", values: ["通过", "需修改"] }, updateMode: "overwrite" },
+      { name: "tags", format: { type: "list", items: { type: "string" } }, updateMode: "overwrite" },
+    ],
+    extra: {},
+  };
+}
+
+function detectorDraft(id: string): StepDraft {
+  return {
+    id,
+    type: "loop_count_detector",
+    agent: null,
+    thoughtLevel: null,
+    workdir: undefined,
+    timeoutSeconds: null,
+    detector: { watch: "review", limit: 3 },
+    config: "",
+    extraInputs: [],
+    routing: [],
+    outputs: [],
     extra: {},
   };
 }
@@ -24,68 +44,81 @@ function stepDraft(id: string): StepDraft {
 function branchDraft(id = "t1"): BranchDraft {
   return {
     id,
-    when: { kind: "value", op: "match", value: "通过", values: [] },
+    when: { kind: "conditions", atoms: [{ output: "v", op: "match", value: "通过", values: [] }] },
     to: { kind: "steps", ids: ["b"] },
   };
 }
 
 const noop = () => undefined;
 
-// #143 改版：面板 = 一张 Result 分支总表（if / else if / ... / else 段落，一段
-// 一根线）；顶部模式二态 Conditional / Always（多分支时 Always 禁用 + 定稿提示
-// 文案）；段落选中与画布选中线双向联动（onSelectBranch / selectedBranchId）。
-describe("TransitionPanel（Result 分支总表面板）", () => {
-  function renderPanel(branches: BranchDraft[], overrides?: { selectedBranchId?: string | null }) {
+// v4（#151）：面板 = 选中步骤唯一的规则表（if / else if / ... / else 段落，一段
+// 一根线）；条件区 = routingCondition 行列表（合取，多条件 AND）；无条件规则
+// （when: true）不渲染任何运算符 / 值控件（#149）；true 只能独占一张表——多规则
+// 时 Always 禁用；段落选中与画布选中线双向联动。
+describe("TransitionPanel（步骤规则表面板）", () => {
+  function renderPanel(branches: BranchDraft[], overrides?: { selectedBranchId?: string | null; step?: StepDraft }) {
     const onPatchBranch = vi.fn();
-    const onMoveTable = vi.fn();
     const onSelectBranch = vi.fn();
     const onAddBranch = vi.fn();
+    const onAddElse = vi.fn();
     const onSetMode = vi.fn();
     const onRemoveSelected = vi.fn();
     render(
       <TransitionPanel
-        fromStep={stepDraft("a")}
-        result="v"
+        fromStep={overrides?.step ?? stepDraft("a")}
         branches={branches}
         selectedBranchId={overrides?.selectedBranchId ?? null}
         stepIds={["a", "b"]}
         onPatchBranch={onPatchBranch}
-        onMoveTable={onMoveTable}
         onSelectBranch={onSelectBranch}
         onAddBranch={onAddBranch}
+        onAddElse={onAddElse}
         onSetMode={onSetMode}
         onRemoveSelected={onRemoveSelected}
       />,
     );
-    return { onPatchBranch, onMoveTable, onSelectBranch, onAddBranch, onSetMode, onRemoveSelected };
+    return { onPatchBranch, onSelectBranch, onAddBranch, onAddElse, onSetMode, onRemoveSelected };
   }
 
-  it("段落序 = 表声明序（if / else 段标），外壳标题句式不变", () => {
+  it("段落序 = 表声明序（if / else if / else 段标），外壳标题句式不变", () => {
     renderPanel([
-      { ...branchDraft("t1"), when: { kind: "value", op: "match", value: "需修改", values: [] } },
-      { ...branchDraft("t2"), when: { kind: "otherwise" } },
+      { ...branchDraft("t1"), when: { kind: "conditions", atoms: [{ output: "v", op: "match", value: "需修改", values: [] }] } },
+      { ...branchDraft("t2"), when: { kind: "conditions", atoms: [{ output: "v", op: "match", value: "通过", values: [] }] } },
+      { ...branchDraft("t3"), when: { kind: "otherwise" } },
     ]);
     expect(screen.getByText("Transition")).toBeTruthy();
     expect(screen.getByText("if")).toBeTruthy();
+    expect(screen.getByText("else if")).toBeTruthy();
     expect(screen.getByText("else")).toBeTruthy();
     // 模式分段（Conditional/Always）存在
     expect(screen.getByText("Conditional")).toBeTruthy();
     expect(screen.getByText("Always")).toBeTruthy();
-    // 命中行为标题（#129）
-    expect(screen.getByText("On Match Action")).toBeTruthy();
+    // 命中行为标题（#129）：非默认段落各一段
+    expect(screen.getAllByText("On Match Action")).toHaveLength(2);
   });
 
-  it("多分支（含 else）时 Always 禁用且提示定稿文案", () => {
+  it("多规则时 Always 禁用且提示与服务端校验同口径的文案", () => {
     const { onSetMode } = renderPanel([
       branchDraft("t1"),
       { ...branchDraft("t2"), when: { kind: "otherwise" } },
     ]);
     const alwaysRadio = screen.getByRole("radio", { name: "Always" });
     expect(alwaysRadio.getAttribute("aria-disabled")).toBe("true");
-    expect(alwaysRadio.getAttribute("title")).toBe("必须先把所有的 conditional 分支删除，才能改成 always");
+    expect(alwaysRadio.getAttribute("title")).toBe("when=true 只能独占一张表——必须先把其他规则全部删除，才能改成 always");
     // 点击被吞（onChange 不触发）
     fireEvent.click(alwaysRadio);
     expect(onSetMode).not.toHaveBeenCalled();
+  });
+
+  it("无条件规则不渲染任何运算符 / 值控件（#149：Always 段不得出现 = match 下拉）", () => {
+    renderPanel([{ id: "t1", when: { kind: "true" }, to: { kind: "steps", ids: ["b"] } }]);
+    // 无 "= match" 操作符下拉、无条目选择器、无值输入
+    expect(screen.queryByText("=  match")).toBeNull();
+    expect(screen.queryByText("∈  in")).toBeNull();
+    expect(screen.queryByPlaceholderText("entry")).toBeNull();
+    expect(screen.queryByPlaceholderText("value")).toBeNull();
+    // 加条件按钮也不出现（true 独占，条件行无意义）
+    expect(screen.queryByText("+ 加条件（AND）")).toBeNull();
   });
 
   it("Always 模式（唯一 when:true 段）切换 Conditional：onSetMode(false)", () => {
@@ -93,14 +126,13 @@ describe("TransitionPanel（Result 分支总表面板）", () => {
     render(
       <TransitionPanel
         fromStep={stepDraft("a")}
-        result="response"
         branches={[{ id: "t1", when: { kind: "true" }, to: { kind: "steps", ids: ["b"] } }]}
         selectedBranchId="t1"
         stepIds={["a", "b"]}
         onPatchBranch={noop}
-        onMoveTable={noop}
         onSelectBranch={noop}
         onAddBranch={noop}
+        onAddElse={noop}
         onSetMode={onSetMode}
         onRemoveSelected={noop}
       />,
@@ -128,19 +160,74 @@ describe("TransitionPanel（Result 分支总表面板）", () => {
     expect(onPatchBranch.mock.calls[0][1].to).toEqual({ kind: "end" });
   });
 
+  it("条件行编辑：换操作符 in / 换值 / 换条目 / 删行 / 加条件（AND）", () => {
+    const { onPatchBranch } = renderPanel([branchDraft("t1")], { selectedBranchId: "t1" });
+    // 操作符切换：match → in（getByText 的字符串匹配按规范化文本比较，双空格折叠为单空格）
+    fireEvent.click(screen.getByText("= match"));
+    fireEvent.click(screen.getByRole("option", { name: "∈ in" }));
+    const firstCall = onPatchBranch.mock.calls[0];
+    expect(firstCall[0]).toBe("t1");
+    expect(firstCall[1].when).toEqual({
+      kind: "conditions",
+      // 单值切多值：已填的单值搬进操作数清单（value 字段对 in 无意义，原样保留以便切回）
+      atoms: [{ output: "v", op: "in", value: "通过", values: ["通过"] }],
+    });
+    // 加条件（AND）：追加一颗原子（首个可作条件条目 = v，enum 取首枚举值）
+    onPatchBranch.mockClear();
+    fireEvent.click(screen.getByText("+ 加条件（AND）"));
+    expect(onPatchBranch.mock.calls[0][1].when.kind).toBe("conditions");
+    // 删行：移除首颗原子
+    onPatchBranch.mockClear();
+    fireEvent.click(screen.getByRole("button", { name: "remove condition 1" }));
+    expect(onPatchBranch.mock.calls[0][1].when).toEqual({ kind: "conditions", atoms: [] });
+  });
+
+  it("detector 步骤：条件行条目选择器只列内置 loop", () => {
+    renderPanel(
+      [
+        {
+          id: "t1",
+          when: { kind: "conditions", atoms: [{ output: "loop", op: "match", value: "true", values: [] }] },
+          to: { kind: "steps", ids: ["b"] },
+        },
+      ],
+      { selectedBranchId: "t1", step: detectorDraft("loop_check") },
+    );
+    fireEvent.click(screen.getByText("loop")); // 条目选择器当前值
+    expect(screen.getAllByRole("option", { name: "loop" }).length).toBeGreaterThan(0);
+    expect(screen.queryByRole("option", { name: "v" })).toBeNull();
+    expect(screen.queryByRole("option", { name: "tags" })).toBeNull();
+  });
+
+  it("+ Add branch 插在 else 之前；+ Add else 只在无默认规则时出现", () => {
+    const { onAddBranch, onAddElse } = renderPanel([branchDraft("t1")]);
+    fireEvent.click(screen.getByText("+ Add branch"));
+    expect(onAddBranch).toHaveBeenCalledWith(1); // 无 else → 追加为末段
+    fireEvent.click(screen.getByText("+ Add else"));
+    expect(onAddElse).toHaveBeenCalled();
+  });
+
+  it("多条同目标无 continue 规则的「仅首条可达」提示行", () => {
+    renderPanel([
+      { ...branchDraft("t1"), when: { kind: "conditions", atoms: [{ output: "v", op: "match", value: "通过", values: [] }] } },
+      { ...branchDraft("t2"), when: { kind: "conditions", atoms: [{ output: "v", op: "match", value: "需修改", values: [] }] } },
+      { ...branchDraft("t3"), when: { kind: "otherwise" } },
+    ]);
+    expect(screen.getByText("目标 b 有多条不带 continue 的规则，仅首条可达（排序即优先级）")).toBeTruthy();
+  });
+
   it("footer 的 Delete branch 触发 onRemoveSelected", () => {
     const onRemoveSelected = vi.fn();
     render(
       <TransitionPanel
         fromStep={stepDraft("a")}
-        result="v"
         branches={[branchDraft("t1")]}
         selectedBranchId="t1"
         stepIds={["a", "b"]}
         onPatchBranch={noop}
-        onMoveTable={noop}
         onSelectBranch={noop}
         onAddBranch={noop}
+        onAddElse={noop}
         onSetMode={noop}
         onRemoveSelected={onRemoveSelected}
       />,

@@ -7,7 +7,6 @@ import { StepInspector } from "../../features/settings/templates/StepInspector";
 import {
   branchEdgeLabel,
   parseTemplateBody,
-  routingTables,
   serializeTemplateDraft,
   stepTargets,
   type BranchDraft,
@@ -26,17 +25,17 @@ import styles from "./MobileTemplateCanvasPage.module.css";
 
 // /m/settings/templates/:name 纵向流水线画布（mobile 方案 M6，定稿图 M3.4 / M3.4.1）。
 // web 是 @xyflow 自由画布；mobile 按拓扑序压成纵向单列：
-// - 节点卡：类型徽章（ENTRY/HUMAN）+ 名 + provider·agent + artifact / in chips；
+// - 节点卡：类型徽章（ENTRY/HUMAN）+ 名 + provider·agent + outputs / in chips；
 // - 节点之间是条件胶囊：when 简写 + 目标（相邻直达名 / 非相邻 ↓n 相对跳数 /
 //   ✓ END / ✕ FAILED）——连线语义下沉为胶囊与卡片元数据（定稿口径）；
 // - 捏合缩放（pinch 改 transform scale，双指平移 M7 精修）；
-// - StepInspector 底部抽屉：web 组件直接复用（BASIC/I/O/ROUTES 三页签 +
+// - StepInspector 底部抽屉：web 组件直接复用（BASIC/I/O 两页签 +
 //   List Editor 五态同一实现）；
 // - 保存 / 校验与 web 同源：serializeTemplateDraft → PUT /api/templates/{name}；
 //   校验走 POST /api/templates/validate（useTemplateValidation）→ 底部
 //   N STEPS · M TRANSITIONS · ✓ VALID。
-// 模板级设置抽屉（entry/deliverables/final_response/limits/...）M7 接入
-// web TemplateSettingsDrawer（字段全集已在改稿定稿为六组）。
+// 模板级设置抽屉（entry/final_response/limits/...）M7 接入
+// web TemplateSettingsDrawer（v4：deliverables 已随协议删除）。
 
 export function MobileTemplateCanvasPage() {
   const { name } = useParams();
@@ -180,7 +179,7 @@ export function MobileTemplateCanvasPage() {
             if (!step) {
               return null;
             }
-            const outs = routingTables(step).flatMap((table) => table.branches.map((branch) => ({ result: table.result, branch })));
+            const outs = step.routing.map((branch) => ({ branch }));
             const isEntry = draft.entry === stepId;
             return (
               <div key={stepId}>
@@ -194,7 +193,7 @@ export function MobileTemplateCanvasPage() {
                   <div className={styles.nodeChips}>
                     {step.outputs.map((entry) => (
                       <span key={entry.name} className={styles.nodeChip}>
-                        {entry.format === "origin" ? "●" : "◆"} {entry.name || "?"}
+                        ◆ {entry.name || "?"}
                       </span>
                     ))}
                     {step.extraInputs.length > 0 ? <span className={styles.nodeChip}>in: {step.extraInputs.join("·")}</span> : null}
@@ -202,8 +201,8 @@ export function MobileTemplateCanvasPage() {
                 </button>
                 {outs.length > 0 ? (
                   <div className={styles.edgeColumn}>
-                    {outs.map(({ result, branch }) => (
-                      <EdgePill key={branch.id} stepId={stepId} result={result} branch={branch} ordered={ordered} />
+                    {outs.map(({ branch }) => (
+                      <EdgePill key={branch.id} stepId={stepId} branch={branch} ordered={ordered} />
                     ))}
                   </div>
                 ) : index === ordered.length - 1 ? (
@@ -220,7 +219,7 @@ export function MobileTemplateCanvasPage() {
       <footer className={styles.statusBar}>
         <span>
           {draft.steps.length} STEPS ·{" "}
-          {draft.steps.reduce((count, s) => count + routingTables(s).reduce((n, table) => n + table.branches.length, 0), 0)}{" "}
+          {draft.steps.reduce((count, s) => count + s.routing.length, 0)}{" "}
           BRANCHES
         </span>
         {hasErrors ? (
@@ -263,9 +262,6 @@ export function MobileTemplateCanvasPage() {
                       .map((s) => ({
                         ...s,
                         routing: s.routing.filter((b) => !branchTargets(b).includes(stepId)),
-                        outputs: s.outputs.map((entry) =>
-                          entry.routing ? { ...entry, routing: entry.routing.filter((b) => !branchTargets(b).includes(stepId)) } : entry,
-                        ),
                       })),
                   });
                   setInspectorStepId(null);
@@ -320,9 +316,9 @@ function branchTargets(branch: BranchDraft): string[] {
   return branch.to.kind === "steps" ? branch.to.ids : [];
 }
 
-/** 分支胶囊（v3）：标签 = 分支边标签（含结果名），目标 = 相邻名 / ↓n / ✓ END */
-function EdgePill({ stepId, result, branch, ordered }: { stepId: string; result: string; branch: BranchDraft; ordered: string[] }) {
-  const label = branchEdgeLabel(result, branch).replace("always", "✓");
+/** 规则胶囊（v4）：标签 = 规则边标签（原子自带条目名），目标 = 相邻名 / ↓n / ✓ END */
+function EdgePill({ stepId, branch, ordered }: { stepId: string; branch: BranchDraft; ordered: string[] }) {
+  const label = branchEdgeLabel(branch).replace("always", "✓");
   const fromIndex = ordered.indexOf(stepId);
   let target = "";
   if (branch.to.kind === "end") {

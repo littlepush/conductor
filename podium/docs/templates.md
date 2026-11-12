@@ -815,7 +815,7 @@ turn 全部记录可查询；重置的只有流程级的状态——循环预算
 {
   "name": "dev-pipeline",
   "entry": "archer",
-  "final_response": {"artifact": "delivery_report"},
+  "final_response": {"artifact": "plan"},
   "formatter": {"provider": "opencode"},
   "steps": {
     "archer": {
@@ -837,7 +837,7 @@ turn 全部记录可查询；重置的只有流程级的状态——循环预算
     },
     "cody": {
       "provider": "opencode", "agent": "cody",
-      "extra_inputs": ["plan", "review_opinion"],
+      "extra_inputs": ["plan", "clara_code_review.step_response"],
       "config": "「输入信息」给出了最新方案的摘要与文档路径，请读取文档后按方案实施开发与自测。若含代码审查意见，请按意见修改代码。",
       "routing": [{"when": true, "to": "clara_code_review"}]
     },
@@ -888,8 +888,10 @@ turn 全部记录可查询；重置的只有流程级的状态——循环预算
   `on_abnormal_exit` 决定下次输入行为；
 - 非相邻依赖：即使流程走了两轮返工，cody 经 `extra_inputs: ["plan"]` 读到的
   也是 archer 最新一次的方案（overwrite 模式）；
-- final_response：流程最后一步是校验类步骤 verify，有价值的回复是 saber 的
-  交付报告——turn 回复取 `delivery_report`；
+- final_response：流程存在人工旁路（需人工确认 → manual_review 直接收尾，
+  不经 saber），`delivery_report` 不在全部成功路径上（可达性校验拒收）——
+  turn 回复取入口步骤的 `plan`（写入方 = entry，恒在成功路径上）；
+  `delivery_report` 仍作为 saber 的数据条目存在（下游与审计可读）；
 - enum 取值域全覆盖：三个判定步骤的条件字面量都覆盖全部取值，保存无警告
   （覆盖检查是提示级，缺值会点名）。
 

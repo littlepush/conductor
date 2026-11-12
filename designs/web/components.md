@@ -129,6 +129,12 @@
 
 右栏三个面板（Template level / Step Info / Transition）共用同一外壳，三段结构：标题（固定）+ 内容区（随内容变化、可滚动）+ footer（固定）。标题为句式写法（body 11 600，text-secondary），面板底色 bg-panel + 左缘 border-subtle 分隔线，侧边距统一 20。footer 只放删除类操作（步骤面板 Delete step、转移面板 Delete rule，满宽 danger 按钮）；无删除操作的面板不渲染 footer。副头插槽放页签行（步骤面板 Basic / I/O / Advanced），与标题、footer 一样固定不随内容滚动。
 
+### 协议 v4 的 Transition 面板与 I/O 页签（2026-11-12，GitLab #151）
+
+Transition 面板 = 选中步骤的**规则表**（保留与画布连线双向联动）：规则按声明序平铺为 if / else if / … / else 段（else = otherwise 规则，唯一、居末）；每条规则的条件区是 routingCondition 行列表——每行 = 条目选择器（只列本步骤声明的非 object 条目；detector 步骤只列内置布尔条目 loop，值用 true/false 二选一）+ 操作符（按条目类型定死：enum → match/in；number/boolean/string → match/in；list → contains/contains_any）+ 取值控件（enum 用枚举域 chips、清单操作符用清单编辑器、boolean 用二选一）+ 行删除；「+ 加条件」追加行 = AND 合取，多条同目标且不带 continue 的规则给「仅首条可达」提示。无条件规则（when: true）= 整表仅此一条（Always 模式），不渲染运算符与取值控件；切换到 Conditional 时首条规则条件置空待填。
+
+I/O 页签 Outputs 区首行 = 内置条目只读行（agent 步骤显示「执行输出」、human 步骤显示「提交文本」，不可删除、不可改格式）；Format 下拉不含 origin（原文由内置条目承载）；human 步骤的 Format 只有 enum；条目不再有通道（via）选择。Inputs 与 Final response 的产物选择器纳入各步骤内置条目（显示「<步骤> · 执行输出/提交文本」，chip 保留数据键）。模板设置抽屉无 Deliverables 区。模板编排全部界面不出现 response 字样（数据层键 `<step_id>.step_response` 不直接展示）。
+
 ### 标题与字段规范
 
 面板标题不再使用步骤名 / 全大写规则名：三个面板固定为 "Template level" / "Step Info" / "Transition"。字段行沿用堆叠版式（标签在上、控件在下，共享 Field 组件；标签 body 11 text-dim）；步骤面板不再分 Step / Target 区块标题，字段平铺。界面文字一律 body 字体（mono 只留给代码与数据值：输入框 / 下拉 / 列表编辑器里的值、chip 上的产物 key 与步骤 id、画布连线标签与节点名）。字段不携带注释文字：标签行右侧短注记与控件下方长说明全部移除（取值范围约束由控件 placeholder 与服务端校验承担）；功能性空态提示（如产物无可选项的引导语）保留。
