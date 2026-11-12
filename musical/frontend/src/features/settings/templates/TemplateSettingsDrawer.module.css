@@ -6,7 +6,7 @@
 .sectionTitle {
   margin-top: 10px;
   font-family: var(--font-body);
-  font-size: 11px;
+  font-size: var(--fs-body);
   font-weight: 600;
   letter-spacing: 0.2px;
   color: var(--text-secondary);
@@ -19,7 +19,7 @@
 /* 控件列统一：宽填满、高 34px（Segmented 原生总高即 34） */
 .box {
   width: 100%;
-  height: 34px;
+  height: var(--row-height);
   box-sizing: border-box;
 }
 
@@ -28,7 +28,7 @@
 }
 
 .selectBox > [role="combobox"] {
-  height: 34px;
+  height: var(--row-height);
   box-sizing: border-box;
 }
 
