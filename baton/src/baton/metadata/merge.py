@@ -10,7 +10,8 @@
     agents    主通道只对 primary 一类有权威；subagent 一类只采信补充通道
               （ACP 结构性拿不到 subagent）；隐藏 agent 一律不输出——采集层
               已过滤，这里再兜底一次，保证「隐藏不出现」是不变量。
-    skills    只采信补充通道（ACP 无此概念）；主通道独立运行时该类为空列表。
+    skills    主通道基线（codex 的 skills/list 是权威来源），补充通道按 id
+              并集补齐——既有 provider 主通道结构性无 skills，行为不变。
     commands  主通道基线（该通知是可选行为，缺失或为空不视为权威结论），
               补充通道按 name 并集补齐。
     thought_levels 主通道非空时只采信主通道（opencode 的 rogue 防御不变量）；
@@ -98,9 +99,15 @@ def merge_results(
         ],
         key=lambda entry: entry.id,
     )
-    # skills 只采信补充通道（主通道无此概念，即使产出也不采信）。
+    # skills：主通道基线 + 补充通道按 id 并集（与 commands 同构）。历史规则
+    # 是「只采信补充通道」——当时全部 provider 的主通道（ACP）结构性无 skills，
+    # 该规则与「主通道恒空」等价；codex 接入后主通道（codex-rpc 的
+    # skills/list）是 skills 的权威来源，规则对齐 commands。既有 provider
+    # 行为不变（主通道基线仍为空，补充通道并集照旧）。
     skills = _merge_by_key(
-        [], [channel.skills for channel in supplement_list], key=lambda entry: entry.id
+        primary.skills,
+        [channel.skills for channel in supplement_list],
+        key=lambda entry: entry.id,
     )
     commands = _merge_by_key(
         primary.commands,

@@ -1,6 +1,6 @@
 """catalog 条目 → Provider 实例的注册与查找，以及 mode 感知的安装探测。
 
-按 catalog 条目的 mode 字段（acp | exec | zcode | cursor）路由到对应实现。
+按 catalog 条目的 mode 字段（acp | exec | zcode | cursor | codex）路由到对应实现。
 """
 
 from __future__ import annotations
@@ -60,6 +60,11 @@ def probe_install(entry: ProviderEntry) -> InstallProbe:
 
             logged_in, reason = probe_cursor_login()
             login_command = "agent login"
+        elif entry.auth_probe == "codex":
+            from baton.providers.codex.login import probe_login as probe_codex_login
+
+            logged_in, reason = probe_codex_login()
+            login_command = "codex login"
         else:
             from baton.catalog import StartupCheckError
 
@@ -98,6 +103,10 @@ def build_provider(entry: ProviderEntry, *, decline_mode_switch: bool = True) ->
         from baton.providers.cursor.session import CursorProvider
 
         return CursorProvider(entry)
+    if entry.mode == "codex":
+        from baton.providers.codex.session import CodexProvider
+
+        return CodexProvider(entry)
     from baton.catalog import StartupCheckError
 
     raise StartupCheckError(f"provider {entry.name} 的 mode={entry.mode} 不受支持")

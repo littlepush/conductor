@@ -125,8 +125,13 @@ def test_commands_union_and_missing_notice() -> None:
     assert all(entry.source == SERVER for entry in degraded.commands)
 
 
-def test_skills_from_supplement_only() -> None:
-    """skills 只采信补充通道（主通道无此概念，即使产出也不采信）。"""
+def test_skills_primary_baseline_with_supplement_union() -> None:
+    """skills 主通道基线 + 补充通道按 id 并集（codex 接入后的规则，与 commands 同构）。
+
+    历史规则是「只采信补充通道」——当时全部 provider 的主通道（ACP）结构性
+    无 skills；codex 的主通道（codex-rpc 的 skills/list）是 skills 的权威
+    来源，规则对齐 commands。既有 provider 主通道恒空，行为不变。
+    """
     acp = channel(
         ACP,
         agents=[agent("build")],
@@ -134,8 +139,11 @@ def test_skills_from_supplement_only() -> None:
         agent_name="Acme",
     )
     merged = merge_results("opencode", acp, [server_supplement()])
-    assert [entry.id for entry in merged.skills] == ["glab-cli", "playwright"]
-    assert all(entry.source == SERVER for entry in merged.skills)
+    # 主通道条目保留（基线优先），补充通道不重不漏，按 id 字典序
+    assert [entry.id for entry in merged.skills] == ["glab-cli", "playwright", "rogue"]
+    sources = {entry.id: entry.source for entry in merged.skills}
+    assert sources["rogue"] == ACP
+    assert sources["glab-cli"] == SERVER
 
 
 def test_kimi_fs_skills_merged_and_sorted_by_id() -> None:

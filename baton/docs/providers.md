@@ -10,6 +10,11 @@
 | zcode | zcode | `zcode` | `["app-server", "--stdio"]`（展示值，真实 argv 由启动链路解析） | none | partial（缺 image_prompt） |
 | kimi | acp | `kimi` | `["acp"]` | auto | full |
 | cursor | cursor | `cursor-agent` | `["-p", "--trust", "-f", "--output-format", "stream-json", "--stream-partial-output"]`（run 通道 print 参数；`--resume` / `--mode` / `--model` 由会话层追加，prompt 经 stdin 下发） | none | full |
+| codex | codex | `codex` | `["app-server"]` | none | full |
+
+codex 条目的扩展字段（选型与实测见下文「codex provider」一节）：
+`metadata_collectors=("codex-rpc",)`（单通道即主通道：model/list + skills/list
+同源采集）、`auth_probe=codex`（`$CODEX_HOME` 下 `auth.json` 存在性）。
 
 kimi 条目的两个扩展字段（acp 条目专用，定义见 `catalog.py` 模块说明）：
 `default_mode=yolo`（无 `--agent` 时每次建会话后切换的权限模式）、
@@ -51,7 +56,7 @@ musical 输入框支持在消息的任意分词位置使用 `/技能名`（用�
 | provider | 处理 | 说明 |
 | --- | --- | --- |
 | zcode | `/name` → `$name` | `$` 前缀是 zcode 会话内既有技能语法（见 metadata/zcode_fs.py 模块头） |
-| opencode / kimi / exec | 原样透传 | 暂无确认的会话内技能语法；映射确认后在 `skill_token.TRANSLATIONS` 登记，前端与 podium 无需再动 |
+| opencode / kimi / codex / exec | 原样透传 | 暂无确认的会话内技能语法；codex 的 `skills/list` 有清单但会话内调用语法未确认（待补验，缺的条件是「真机确认 codex 会话内触发技能的输入形态」）；映射确认后在 `skill_token.TRANSLATIONS` 登记，前端与 podium 无需再动 |
 
 非技能名（如 `/etc/hosts`）不命中校验，原样透传。翻译只影响发给 agent 的
 调用内容，**不回写事件与存储**——时间线 `user_input` 与 podium 数据库里
@@ -70,8 +75,11 @@ baton 启动 provider 时要能找到它的可执行文件。解析顺序固定�
 
 **zcode 不适用这三层**：zcode 有自己的启动链路解析（见下文「zcode provider」一节的
 「启动链路」表——CLI 入口是 `ZCODE_BIN` 环境变量 → PATH 上的 zcode → 安装包内置
-位置，node 解释器另有一串候选）。上表三层适用于走 ACP 的 provider（目前是 opencode
-与 kimi）；zcode 的可执行文件按自己的链解析，`BATON_PROVIDER_BIN_ZCODE` 不起作用。
+位置，node 解释器另有一串候选）。上表三层适用于 acp 条目（opencode / kimi）与
+print / app-server 私有方言条目（cursor / codex）；zcode 的可执行文件按自己的链
+解析，`BATON_PROVIDER_BIN_ZCODE` 不起作用。codex 的独立发行版（npm / brew 安装的
+`codex`）天然在 PATH；ChatGPT.app 内嵌版不在 PATH，按三层机制的说明配
+`BATON_PROVIDER_BIN_CODEX`（绝对路径）或本地覆盖。
 
 三层都落空时报错（退出码 2）会写明：provider 名与试过的 command、已尝试的三
 层、修复办法三选一（把安装目录加进 PATH / 设环境变量 / 写本地覆盖），并提示
@@ -757,6 +765,143 @@ macOS：`security find-generic-password -s cursor-access-token` 不带 `-w`
    2026.11.11-b912975 的列表接入六源扫描，cursor-fs 的 sources 列表与
    CLI 的技能源定义逐项对照）。
 
+## codex provider（app-server 私有方言）
+
+OpenAI Codex CLI 没有原生 ACP；CLI 经 `app-server` 子命令提供「行分隔
+JSON-RPC 2.0、应答与通知省略 jsonrpc 字段」的协议（请求带 jsonrpc 字段可被
+接受），协议带官方 JSON Schema 生成命令（`codex app-server generate-json-schema
+--out <dir>`，0.167.0-alpha.4.1 实测 39 个文件）与官方文档。以下要点全部经
+本机（macOS arm64，ChatGPT.app 内嵌版 codex-cli 0.167.0-alpha.4.1，已登录
+chatgpt 账号 / pro 计划）实测核对，直连探测与经 baton 全链路各若干轮。
+
+### 通道选型（2026-11-13 定）
+
+codex 有两条可用通道，按 cursor 接入的三条标准（实时反馈、功能齐全、数据
+齐全）真机评估后选定 **app-server 原生通道**：
+
+| 维度 | 官方 ACP 适配器（zed-industries/codex-acp） | app-server（选定） |
+| --- | --- | --- |
+| usage | 无（ACP 的 End-Turn Token Usage 仍是草案） | 五分类 tokenUsage + 额度窗口 + 上下文窗口 ✓ |
+| skills | 无 ACP 来源 | `skills/list` 直接可用（识别 `~/.agents/skills/` 共享目录）✓ |
+| 工具事件 | ACP 抽象形态 | 结构化分键（command / exitCode / aggregatedOutput / changes[].diff）✓ |
+| 子代理信号 | 仅工具帧 | `subAgentActivity` / `collabAgentToolCall` 专属 item ✓ |
+| 依赖 | node + npm 适配器层（多一层中间依赖） | 直连单二进制 ✓ |
+
+适配器方案作为演进备份保留（同 cursor 保留 ACP 通道备份的惯例）。
+
+### 会话生命周期（与 ACP 的方言差异）
+
+| 环节 | ACP（opencode 等） | codex |
+| --- | --- | --- |
+| 握手 | initialize（含 agentInfo / capabilities） | `initialize {clientInfo}`（应答 `userAgent` / `codexHome`，无 capabilities 协商）+ `initialized` 通知 |
+| 建会话 | `session/new {cwd, mcpServers}` | `thread/start {cwd, approvalPolicy, sandbox}`，id 在 `result.thread.id`（UUIDv7） |
+| 恢复 | resume / load（吞 replay） | `thread/resume {threadId}`（另有 history / path 两种方式，本期不用） |
+| prompt | `session/prompt {prompt: blocks}`（应答带 stopReason） | `turn/start {threadId, input[], model?, effort?}`（应答只是受理确认带 turn id；**turn 终态看事件**，zcode 同构） |
+| 终态 | 应答到达即终态 | `turn/completed` 通知，status ∈ completed / interrupted / failed / inProgress |
+| 取消 | `session/cancel` 通知 | `turn/interrupt {threadId, turnId}` 请求 |
+| 模型 / 档位 | configOptions + set_config_option | `turn/start` 的 `model` / `effort` 字段（turn 级覆盖且持久；被拒走降级梯子：原样 → 去 effort → 去 model，降级原因按既有语义上报） |
+| 事件 | `session/update` + `update.sessionUpdate` | 独立通知集合：`item/started` / `item/completed` / `item/agentMessage/delta` / `item/reasoning/*Delta` / `thread/tokenUsage/updated` / `thread/name/updated` / `turn/started` / `turn/completed` / `thread/status/changed` / `account/*` / `mcpServer/*` 等（通知自带 `emittedAtMs`） |
+
+事件归一化完全复用 acp/normalizer：providers/codex/events.py 把 codex 通知翻
+译成 ACP 形态 update 字典（item 生命周期 → 工具卡、delta → 消息流、
+tokenUsage → usage_update），再交给既有 Normalizer。规则要点：agentMessage 的
+completed 帧带全文，与已流出的 delta 按「补差额」对齐（cursor 完整帧同款经验，
+不重发已流出部分）；commandExecution 的 title 固定 "Bash"、rawInput 带
+command（toolmap 的 shell 语义分析精确判定 action / targets）；fileChange 的
+title "Edit"、changes[].diff 翻译成结果内容；userMessage 回显与 reasoning /
+plan 静态帧不出事件；未识别 item 类型整体进 rawInput（action 走 other，同
+cursor 的 _toolBody 惯例）；turn 归属按通知的 turnId 校验，异 turn 的事件与
+终态帧丢弃。
+
+子代理归属（首期，待补验）：`subAgentActivity` item 带 agentPath /
+agentThreadId（登记标签，不出卡——活动流不是工具调用）；
+`collabAgentToolCall` 出 other 卡并经 `_meta["codex/child-agent"]` +
+CodexPatch 翻译成 envelope.subagent（与 zcode 的 child-agent 同一条通道）。
+子代理内部步骤的可见性与文本流归属未真机验证。
+
+### 审批策略与人工请求
+
+- 会话固定 `approvalPolicy=never + sandbox=workspace-write`（与 kimi
+  default_mode=yolo、cursor `-f`、zcode 默认 yolo 同一原则：编排场景无人值守
+  优先）；实测该组合下命令与文件写入全程无审批往返；
+- 提问类 `item/tool/requestUserInput`：questions[]{id, header, question,
+  options[{label, description}]}，itemId 归一为 tool_call_id（未决去重走标识
+  键），应答 `{answers: {问题id: {answers: [文字数组]}}}`（数组形态天然多选，
+  归一 questions[].multi=True）；挂起上报等 server 决定，与既有 provider
+  一致；
+- **autoResolutionMs 风险与防护**：requestUserInput 载荷带 autoResolutionMs
+  （schema 标注 deprecated、语义改由 isBlocking 承载）——存在 agent 自动作答
+  的历史行为（zcode 3.17.x 的 AskUserQuestion 300 秒同类）。防护沿 zcode 既定
+  方案：item 到达终态而对应提问仍挂起（按 itemId 精确关联，比 zcode 的文本
+  匹配可靠）→ 关闭全部挂起提问并上报 `human_request_closed`
+  （reason=agent_self_resolved）。isBlocking=false 的请求同样挂起（turn 结束
+  时 release_all 兜住，不悬挂）；
+- 授权类 `item/commandExecution/requestApproval` 与
+  `item/fileChange/requestApproval`：请求无选项列表（decision 是协议固定枚举
+  accept / acceptForSession / decline / cancel），选项由归一层按枚举构造
+  （本次允许 / 本会话允许 / 拒绝 / 拒绝并终止本轮），回选按 raw_options 的
+  decision 应答。链路按协议实现（策略变化时自然生效）；
+- `item/permissions/requestApproval`（权限 profile 应答形态）与
+  `mcpServer/elicitation/request`：构造复杂且 never 策略下不触发，首期按终止
+  语义应答（agent 收到 -32001 走失败路径，不悬挂），如实记为已知边界；
+- `--agent`：codex 无 mode / agent 词表（执行形态由审批策略与沙箱决定），显式
+  传值即启动自检失败（退出码 2，对齐评审决策 11 的未知值语义）。
+
+### metadata 采集（codex-rpc 主通道，单通道）
+
+- `model/list`（分页 cursor 翻完）：条目自带 `supportedReasoningEfforts[]`
+  （value + description）与 `defaultReasoningEffort`、`isDefault`——模型清单
+  与档位词表同源，**不建会话**（不调 thread/start，采集零副作用）；
+  models 条目的 id 是裸模型名，采集层加固定 provider 前缀组成
+  `openai/<model>`（协议条目没有 provider 维度）；
+- `skills/list {cwds: [采集视角目录]}`：应答按 cwd 分组；实测识别
+  `~/.agents/skills/` 共享目录（技能名带命名空间形态如 `documents:documents`）；
+- agents / commands 无对应来源（codex 没有 mode 词表，斜杠命令不走
+  app-server），如实为空；
+- 登录探测（auth_probe=codex）：`$CODEX_HOME`（环境变量，缺省 `~/.codex`）下
+  `auth.json` 存在性（离线、不读凭据内容）；
+- 真机 `baton metadata codex --json`：ok=true、models 8（默认
+  `openai/gpt-6.1-sol`）、thought_levels 6（low 为默认档，与
+  defaultReasoningEffort 对齐）、skills 23、耗时 35–65ms。
+
+### 已知边界（首期不做 / 待补验）
+
+- **图片输入**：UserInput 支持 `{type: "image", url | fileId}`（schema 确认），
+  真机未验证（fileId 可能需先走 `thread/attachment/add`），首期只发文本块，
+  其余块类型记排障尾巴；
+- **相对 workdir**：`thread/start` 的 cwd 传相对路径时工具报「workspace path
+  is unavailable」——`--workdir` 必须绝对路径（metadata 命令已 resolve；probe
+  / run 命令沿用既有行为不 resolve，属公共路径处理，不在 codex 接入范围内
+  改动）；
+- **thread/name/updated 的 titleSource 枚举**：未真机触发，先原样透传
+  （session_info_update），覆盖策略交给 server；生成时机（是否像 zcode 一样
+  异步滞后）待观察；
+- **requestUserInput 的 isBlocking=false 形态**：非阻塞提问的真实行为（agent
+  是否不等答案继续跑）未验证，挂起 + release_all 的处理对两种形态都安全；
+- **fileChange 的 started → completed 之间**：`item/fileChange/patchUpdated`
+  通知流式带 patch，首期只用 completed 帧（patch 内容以终态为准），中间帧
+  忽略；
+- **reasoning 档位与模型绑定**：effort 挂在 turn/start（无会话级 set API），
+  值域预检缺失（metadata 的 variants 可供校验，首期不预检，后端拒绝走降级
+  梯子）。
+
+### 版本升级复核清单
+
+1. **usage 口径**：以总量等式复核 `inputTokens` 是否仍不含
+   `cachedInputTokens`、`reasoningOutputTokens` 与 `outputTokens` 的包含
+   关系（样本不足项）；
+2. `turn/completed` 的 `turn.tokenUsage` 是否开始携带用量（实测恒 null，
+   出现时可切换取数位置）；
+3. 事件形态漂移：item 类型清单（19 种）是否有新增 / 改名（未识别类型进
+   rawInput，不崩溃但 action 退化 other）；`thread/name/updated` 的
+   titleSource 枚举是否成型；
+4. `requestUserInput` 的 autoResolutionMs 是否彻底移除、isBlocking 语义是否
+   变化（防护逻辑依赖 item 终态关联，形态稳定即安全）；
+5. 登录判据：`$CODEX_HOME/auth.json` 是否仍为登录产物（CLI 更换存储时探测会
+   误报未登录）；
+6. 协议版本漂移：app-server 标记 [experimental]，升级后跑
+   `generate-json-schema` 与既有 39 个文件对比（差异点即复核点）。
+
 ## 实测记录：kimi 2.1.1（2026-10-20 复验）
 
 实测环境：macOS，kimi code CLI 2.1.1（`~/.kimi-code/bin/kimi acp`），官方安装位置，
@@ -1168,10 +1313,24 @@ kimi 不经 ACP 提供计费 token（见 kimi 小节实测），baton 改从其�
 
 - 无 agent 会话，`turn_finished.usage` 恒为 `null`（维持既有行为）。
 
-### codex
+### codex 0.167.0-alpha.4.1（macOS，ChatGPT.app 内嵌版，2026-11-13 实测）
 
-- codex 当前不是 baton 接入的 provider（内置 catalog 只有 opencode / zcode /
-  kimi），本节不适用；将来接入时按本节规范补实测记录。
+- turn 终态通知 `turn/completed` 的 `turn.tokenUsage` 实测为 `null`——计费级
+  用量取自 turn 期间的 `thread/tokenUsage/updated` 通知：`tokenUsage.last`
+  是**单次模型调用的增量**（不是累计汇总），baton 在 turn 内逐条累加；
+  `tokenUsage.total` 是会话累计（`used` 取它的 `totalTokens`）；
+- 键形 `TokenUsageBreakdown`：`inputTokens` / `outputTokens` /
+  `cachedInputTokens` / `cacheWriteInputTokens` / `reasoningOutputTokens` /
+  `totalTokens`。**口径实证（总量等式）**：样本 `totalTokens 20951 =
+  inputTokens 20883 + outputTokens 68 + reasoningOutputTokens 0`，而
+  `cachedInputTokens 13440` 不进总量等式——证明 `inputTokens` **不含**
+  缓存读取（与 opencode / cursor 同口径、与 zcode 相反），五分类全部直接
+  映射，不需做减法；`reasoningOutputTokens` 与 `outputTokens` 的包含关系
+  样本无法判定（样本值为 0），按不相交直接映射，升级版本时以总量等式复核；
+- 通知另带 `modelContextWindow`（上下文窗口大小）→ `size`；无费用数据，
+  `cost` 不出键；
+- build_turn_usage 键表已认 codex 真机键名（`cachedInputTokens` /
+  `cacheWriteInputTokens` / `reasoningOutputTokens`）。
 
 ### baton 取数映射汇总
 
@@ -1183,6 +1342,7 @@ kimi 不经 ACP 提供计费 token（见 kimi 小节实测），baton 改从其�
 | kimi 2.4.1 + 遥测补充 | 本地 wire.jsonl 的 usage.record 增量累加（inputOther / output；2026-11-06 起缓存写入不再并入 input，见「本地遥测补充」小节）；ACP 应答将来提供 usage 时以应答优先 | 同一路径的 inputCacheRead 累加 | 同一路径的 inputCacheCreation 累加 | 无数据（遥测无此字段，缺键） | 最后一条 `usage_update` 的 `used` / `size` | 无数据（不出键） |
 | zcode 3.15.3 | `turn.completed` 的 `usage.inputTokens − usage.cacheReadTokens` / `usage.outputTokens − usage.reasoningTokens` | `turn.completed` 的 `usage.cacheReadTokens` | `turn.completed` 的 `usage.cacheWriteTokens` | `turn.completed` 的 `usage.reasoningTokens` | 最后一条 `usage_update`（`session.updated` 累计帧）的 `used` / `size` | 无数据（不出键） |
 | cursor 2026.11.05-86047df | print 通道 result 事件的 `usage.inputTokens` / `usage.outputTokens`（inputTokens 原生不含缓存读，直接映射不需减法） | 同一 `usage.cacheReadTokens`（无 d 键名，`build_turn_usage` 键表已认） | 同一 `usage.cacheWriteTokens` | 同一 `usage.reasoningTokens` | 无数据（print 通道无 usage_update 通知，不出键） | 无数据（不出键） |
+| codex 0.167.0-alpha.4.1 | turn 内 `thread/tokenUsage/updated` 的 `last.inputTokens` / `last.outputTokens` 逐条累加（inputTokens 原生不含缓存读，总量等式可证，直接映射） | 同一 `last.cachedInputTokens` 累加 | 同一 `last.cacheWriteInputTokens` 累加 | 同一 `last.reasoningOutputTokens` 累加（与 outputTokens 包含关系待复核，按不相交映射） | 最后一条通知的 `total.totalTokens` / `modelContextWindow` | 无数据（不出键） |
 | exec 模式 | — | — | — | — | — | —（整体 `null`） |
 
 通用规则：只写有数据的键，全无数据时 `usage` 整体为 `null`；agent 不提供

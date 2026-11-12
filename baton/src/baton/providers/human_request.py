@@ -43,6 +43,13 @@ ACP_OPENCODE_QUESTION_TITLE = "question"
 ZCODE_REQUEST_USER_INPUT = "interaction/requestUserInput"
 ZCODE_REQUEST_PERMISSION = "interaction/requestPermission"
 
+# codex：提问类一个方法 + 授权类两个方法（命令执行 / 文件修改）。权限授权
+# （item/permissions/requestApproval）的应答是权限 profile 形态（构造复杂且
+# approvalPolicy=never 首期不触发），按终止语义处理，不在此登记。
+CODEX_REQUEST_USER_INPUT = "item/tool/requestUserInput"
+CODEX_REQUEST_COMMAND_APPROVAL = "item/commandExecution/requestApproval"
+CODEX_REQUEST_FILE_CHANGE_APPROVAL = "item/fileChange/requestApproval"
+
 # zcode 模式切换审批请求的固定提示文案（interaction/requestUserInput 的 prompt
 # 字段）：zcode 调用 ExitPlanMode 工具（plan 模式切换到执行模式前的计划审批）
 # 时发出，选项只有 Approve 一项，拒绝的唯一通路是 decline 应答。文案真机实测
@@ -853,6 +860,206 @@ def decline_zcode_permission(request: HumanRequest) -> dict:
     raise HumanRequestAnswerInvalid("zcode 的授权类请求不支持 decline，请用选项应答拒绝")
 
 
+# ---- codex 的归一与应答翻译（协议 schema 核实，0.167.0-alpha.4.1）----
+# 请求 / 应答形态（真机实测 2026-11-13 + generate-json-schema 输出）：
+# - item/tool/requestUserInput：params.questions[]{id, header, question,
+#   options?[{label, description}]}，应答 {answers: {问题id: {answers: [文字]}}}；
+#   itemId 归一为 tool_call_id（未决去重走标识键，item 终态防护按它关联）。
+# - item/commandExecution/requestApproval / item/fileChange/requestApproval：
+#   params 无选项列表（只有 command / reason / grantRoot 等描述字段），decision
+#   是固定枚举（accept / acceptForSession / decline / cancel；命令另有
+#   execpolicy / network 变体，首期不呈现）——选项列表由归一层按枚举构造
+#   （枚举词表是协议事实，呈现文字是翻译），回选按 raw_options 的 decision 回答。
+
+
+# codex 授权类的固定选项：呈现文字 → decision 枚举（acceptForSession 的语义
+# 是「本会话内同缓存不再询问」；cancel 会立刻打断本轮）。
+CODEX_PERMISSION_OPTIONS: tuple[tuple[str, str], ...] = (
+    ("本次允许", "accept"),
+    ("本会话允许", "acceptForSession"),
+    ("拒绝", "decline"),
+    ("拒绝并终止本轮", "cancel"),
+)
+
+# 授权方法名 → 归一标题（protocol 层的固定文案）
+_CODEX_PERMISSION_TITLES = {
+    CODEX_REQUEST_COMMAND_APPROVAL: "命令执行审批",
+    CODEX_REQUEST_FILE_CHANGE_APPROVAL: "文件修改审批",
+}
+
+
+def normalize_codex_user_input(params: dict, request_id: str) -> HumanRequest:
+    """codex item/tool/requestUserInput → 归一形态（提问类）。
+
+    questions[] 每问一条（header / question / options / descriptions），
+    question.id 记进 field（应答按 id 写回）；旧的单问题字段照常填充
+    （description 是逐问正文拼接、options 是逐问选项铺平）。itemId 归一为
+    tool_call_id：未决去重走标识键；翻译层不解读 autoResolutionMs / isBlocking
+    （自动作答的历史行为由会话层的 item 终态防护兜住，见 session.py）。
+    """
+    questions = params.get("questions")
+    questions = questions if isinstance(questions, list) else []
+    header = ""
+    texts: list[str] = []
+    labels: list[str] = []
+    raw_options: list[dict] = []
+    grouped: list[RequestQuestion] = []
+    for question in questions:
+        if not isinstance(question, dict):
+            continue
+        if not header:
+            header = str(question.get("header") or "")
+        text = str(question.get("question") or "")
+        question_id = str(question.get("id") or "")
+        question_labels: list[str] = []
+        question_descriptions: list[str] = []
+        options = question.get("options")
+        for option in options if isinstance(options, list) else []:
+            if not isinstance(option, dict):
+                continue
+            label = str(option.get("label") or "")
+            labels.append(label)
+            question_labels.append(label)
+            question_descriptions.append(str(option.get("description") or ""))
+            raw_options.append({**option, "field": question_id})
+        if text:
+            texts.append(text)
+            grouped.append(
+                RequestQuestion(
+                    header=str(question.get("header") or ""),
+                    question=text,
+                    options=tuple(question_labels),
+                    descriptions=tuple(question_descriptions),
+                    # codex 的应答形态每问是文字数组，开放多选
+                    multi=True,
+                    field=question_id,
+                )
+            )
+    item_id = params.get("itemId")
+    return HumanRequest(
+        request_id=request_id,
+        kind=KIND_QUESTION,
+        title=header or "codex 提问",
+        description="\n\n".join(texts),
+        options=tuple(labels),
+        raw_options=tuple(raw_options),
+        tool_call_id=item_id if isinstance(item_id, str) and item_id else None,
+        questions=tuple(grouped),
+    )
+
+
+def normalize_codex_permission(method: str, params: dict, request_id: str) -> HumanRequest:
+    """codex 授权类请求（命令执行 / 文件修改）→ 归一形态。
+
+    请求不带选项列表（decision 是协议固定枚举），选项由 CODEX_PERMISSION_
+    OPTIONS 构造；raw_options 带 decision 供回选翻译。description 取请求的
+    描述字段（命令串 / reason / grantRoot，有什么带什么）。
+    """
+    descriptions: list[str] = []
+    command = params.get("command")
+    if isinstance(command, str) and command:
+        descriptions.append(command)
+    reason = params.get("reason")
+    if isinstance(reason, str) and reason:
+        descriptions.append(reason)
+    grant_root = params.get("grantRoot")
+    if isinstance(grant_root, str) and grant_root:
+        descriptions.append(f"授权目录：{grant_root}")
+    raw_options = tuple(
+        {"decision": decision, "field": ""} for _, decision in CODEX_PERMISSION_OPTIONS
+    )
+    labels = tuple(label for label, _ in CODEX_PERMISSION_OPTIONS)
+    item_id = params.get("itemId")
+    return HumanRequest(
+        request_id=request_id,
+        kind=KIND_PERMISSION,
+        title=_CODEX_PERMISSION_TITLES.get(method, method),
+        description="\n".join(descriptions),
+        options=labels,
+        raw_options=raw_options,
+        tool_call_id=item_id if isinstance(item_id, str) and item_id else None,
+    )
+
+
+def translate_codex_user_input_answer(
+    request: HumanRequest, decision: HumanRequestDecision
+) -> dict:
+    """决定 → codex 提问类应答：{answers: {问题id: {answers: [文字数组]}}}。
+
+    逐问 {choice, text}：选中的选项文字进数组；自由文本也进数组（codex 的
+    answers 数组承载任意文字，含选项外的自由输入）。多问请求必须带逐问答案；
+    单问题请求（或服务端只给了 choice / text）按唯一问题写回。
+    """
+    if not request.questions:
+        raise HumanRequestAnswerInvalid("请求里没有任何问题，无法写回答案")
+    if len(request.questions) > 1 or decision.answers:
+        if not decision.answers:
+            raise HumanRequestAnswerInvalid("多问题请求必须逐问给答案（answers）")
+        if len(decision.answers) != len(request.questions):
+            raise HumanRequestAnswerInvalid(
+                f"答案数量与问题数量不一致：{len(decision.answers)} != {len(request.questions)}"
+            )
+        pairs = list(zip(request.questions, decision.answers, strict=False))
+    else:
+        question = request.questions[0]
+        answer = (
+            decision.answers[0]
+            if decision.answers
+            else QuestionAnswer(
+                choices=(decision.choice,) if decision.choice else (),
+                text=decision.text,
+            )
+        )
+        pairs = [(question, answer)]
+    payload: dict[str, dict] = {}
+    for question, answer in pairs:
+        if not answer.choices and not answer.text:
+            raise HumanRequestAnswerInvalid(f"问题「{question.question}」的答案为空")
+        for chosen in answer.choices:
+            if question.options and chosen not in question.options:
+                raise HumanRequestAnswerInvalid(
+                    f"选项不在问题「{question.question}」的可选范围内：{chosen}"
+                )
+        values = list(answer.choices)
+        if answer.text:
+            values.append(answer.text)
+        key = question.field or question.question
+        payload[key] = {"answers": values}
+    return {"answers": payload}
+
+
+def translate_codex_permission_answer(
+    request: HumanRequest, decision: HumanRequestDecision
+) -> dict:
+    """决定 → codex 授权类应答：{"decision": 枚举值}。"""
+    option = request.find_option(decision.choice)
+    if option is None:
+        raise HumanRequestAnswerInvalid(f"选项不在该请求的可选范围内：{decision.choice}")
+    decision_value = option.get("decision")
+    if not isinstance(decision_value, str) or not decision_value:
+        raise HumanRequestAnswerInvalid("选项缺少 decision 枚举值，无法回选")
+    return {"decision": decision_value}
+
+
+def decline_codex_user_input(request: HumanRequest) -> dict:
+    """DECISION_CLOSED（agent 自行结束提问）→ codex 提问应答：空答案数组。
+
+    agent 自行结束后写回什么都会被丢弃（DECISION_CLOSED 的语义），逐问空
+    answers 是最保守的合法形态（ToolRequestUserInputResponse 的 answers 映射）。
+    """
+    answers: dict[str, dict] = {}
+    for question in request.questions:
+        if question.field:
+            answers[question.field] = {"answers": []}
+    return {"answers": answers}
+
+
+def decline_codex_permission(request: HumanRequest) -> dict:
+    """codex 授权类的基础件拒绝形态：decline（agent 继续执行本轮，协议枚举
+    的语义注释；server 下发的 decline 决定不走这里，见 decline_answer_decision）。"""
+    return {"decision": "decline"}
+
+
 def decline_acp_elicitation(request: HumanRequest) -> dict:
     """决定 decline → ACP 表单提问应答：拒绝（ACP 规范定义，未真机验证）。"""
     return {"action": "decline"}
@@ -1004,6 +1211,19 @@ class HumanRequestGate:
         )
         pending.future.set_result(decision)
         return True
+
+    def pending_questions(self) -> list[HumanRequest]:
+        """当前挂起中的全部提问类请求（快照，最早在前）。
+
+        会话层用它做「提问被 agent 自行结束」的关联判定（如 codex 按
+        requestUserInput 的 itemId 对照 item 终态帧）；判定命中后再调
+        close_all_self_resolved 关闭。
+        """
+        return [
+            pending.request
+            for pending in self._pending.values()
+            if pending.request.kind == KIND_QUESTION and not pending.future.done()
+        ]
 
     def close_all_self_resolved(self) -> list[HumanRequest]:
         """agent 自行结束了挂起的提问：关闭**全部**并返回被关闭的请求（最早在前）。

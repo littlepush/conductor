@@ -194,6 +194,24 @@ CATALOG: dict[str, ProviderEntry] = {
         auth_probe="cursor",
         auth_method="cursor_login",
     ),
+    # OpenAI Codex CLI：无原生 ACP，mode=codex 走 app-server 私有方言（行分隔
+    # JSON-RPC 2.0，协议带官方 JSON Schema 生成命令）。可执行文件有独立发行版
+    # （npm / brew 安装的 codex 天然在 PATH），走既有三层解析；ChatGPT.app
+    # 内嵌版不在 PATH 时按三层机制的说明配环境变量或本地覆盖。通道选型与
+    # 真机实测见 baton/docs/providers.md「codex provider」一节。
+    "codex": ProviderEntry(
+        name="codex",
+        mode="codex",
+        command="codex",
+        args=["app-server"],
+        compat_patch="none",
+        missing=(),
+        # 单通道即主通道：model/list + skills/list + thread/start 应答
+        # （models / skills / 推理档位实例值同源）
+        metadata_collectors=("codex-rpc",),
+        # auth.json 存在性（离线探测，不读凭据内容）
+        auth_probe="codex",
+    ),
 }
 
 

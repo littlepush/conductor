@@ -1,0 +1,707 @@
+"""codex 模式的 Provider 与 AgentSession 实现（app-server 私有方言）。
+
+一次 open_session 的完整序列：
+spawn（三层解析出的 codex 路径 + `app-server`）→ initialize 握手（clientInfo，
+应答带 userAgent / codexHome，随后主动推 account/updated 等通知）→ initialized
+通知 → binding 为空走 thread/start（approvalPolicy=never + sandbox=
+workspace-write）、命中 binding 走 thread/resume（threadId 方式）。
+
+prompt() 与 ACP 的最大结构差异：turn/start 的应答只是受理确认（result.turn
+带 turn id），turn 终态完全靠事件流的 turn/completed 通知判（zcode「应答只有
+accepted、终态看事件」同构）。事件经 providers/codex/events.py 翻译成 ACP
+形态 update 字典后，交给既有 acp/normalizer 归一化——消息分段、工具行为判定、
+targets 绝对化零重复实现。
+
+model / effort（--model / --thought-level）都是 turn/start 的 turn 级参数且
+持久生效；被拒时走降级梯子（原样 → 去 effort → 去 model），降级原因记入
+model_apply_error / thought_level_apply_error（既有语义：error 事件上报，
+turn 不阻断；全部候选被拒时以 send 被拒的既有路径收尾）。
+
+审批策略：approvalPolicy=never（与 kimi default_mode=yolo、cursor -f、zcode
+默认 yolo 同一原则——编排场景无人值守优先）；命令 / 文件修改 / 权限三类授权
+反向请求在 never 下不触发，链路仍按协议实现（策略变化时自然生效）。
+提问类反向请求（item/tool/requestUserInput）在 never 下照常出现，挂起上报等
+server 决定；载荷的 itemId 用作 tool_call_id（未决去重的标识键），item 到达
+终态而提问仍挂起时关闭全部挂起提问并上报 human_request_closed——codex 的
+requestUserInput 带 autoResolutionMs（已 deprecated、改由 isBlocking 承载），
+存在 agent 自动作答的历史行为，防护沿 zcode AskUserQuestion 的既定方案。
+
+失败路径：agent 崩溃 / 协议错误 → error 事件 + 合成 turn_finished(error)，
+server 的 turn 状态机不悬空；turn/start 被拒（RpcError）同样走 error 收尾。
+"""
+
+from __future__ import annotations
+
+import asyncio
+import logging
+import re
+import time
+from dataclasses import replace
+
+from baton.catalog import (
+    ProviderEntry,
+    StartupCheckError,
+    fidelity_of,
+    provider_binary_error,
+    resolve_provider_binary,
+)
+from baton.events import (
+    EVENT_ERROR,
+    EVENT_HUMAN_REQUEST,
+    EVENT_HUMAN_REQUEST_CLOSED,
+    EVENT_TURN_FINISHED,
+    EVENT_TURN_STARTED,
+    BatonEvent,
+    make_event,
+)
+from baton.providers.acp.normalizer import Normalizer
+from baton.providers.acp.rpc import RpcConnection, RpcError
+from baton.providers.acp.session import new_baton_instance
+from baton.providers.acp.transport import AgentTransport
+from baton.providers.base import Binding, TurnContext, build_turn_usage
+from baton.providers.codex.events import CodexEventTranslator, TurnOutcome
+from baton.providers.codex.patch import CodexPatch
+from baton.providers.human_request import (
+    DECISION_CLOSED,
+    AnswerTranslator,
+    DeclineTranslator,
+    HumanRequest,
+    HumanRequestAnswerInvalid,
+    HumanRequestGate,
+    HumanRequestTerminated,
+    decline_answer_decision,
+    decline_codex_permission,
+    decline_codex_user_input,
+    normalize_codex_permission,
+    normalize_codex_user_input,
+    translate_codex_permission_answer,
+    translate_codex_user_input_answer,
+)
+
+logger = logging.getLogger("baton.codex.session")
+
+# prompt 摘要截断长度（turn_started 的 prompt_summary）
+_SUMMARY_MAX = 50
+
+# initialize 应答的 userAgent 里 CLI 版本的形态（真机实测：
+# "baton-probe/0.167.0-alpha.4.1 (Mac OS 26.6.2; arm64) …"）
+_USER_AGENT_VERSION = re.compile(r"/(\d+\.\d+\.\d+\S*)")
+
+
+class CodexAgentInfo:
+    """codex 的能力摘要：名称来自目录事实，版本从 initialize 的 userAgent 提取。"""
+
+    agent_name = "codex"
+
+    def __init__(self, agent_version: str | None = None) -> None:
+        self.agent_version = agent_version
+
+    def capability_summary(self) -> str:
+        """probe / session_started 用的人类可读能力摘要。"""
+        return "stream events, resume(threadId), model, effort, tokenUsage, human requests"
+
+
+class CodexProvider:
+    """codex 模式 provider：每 turn 一个 app-server 子进程（决策 6）。"""
+
+    def __init__(self, entry: ProviderEntry) -> None:
+        self._entry = entry
+        self.name = entry.name
+        self.mode = entry.mode
+
+    async def start(self) -> None:
+        """启动自检：三层解析可执行文件。不 spawn 进程。
+
+        校验通过后把 command 换成解析出的绝对路径——PATH 里没有该命令时
+        照样能拉起 agent（设计决定 D-7 的三层解析，与 exec / cursor 同款）。
+        """
+        resolution = resolve_provider_binary(self._entry)
+        if not resolution.path:
+            raise StartupCheckError(provider_binary_error(self._entry, resolution))
+        self._entry = replace(self._entry, command=resolution.path)
+
+    async def open_session(
+        self,
+        workdir: str,
+        binding: Binding | None,
+        agent: str | None = None,
+        thought_level: str | None = None,
+        model: str | None = None,
+        *,
+        human_request_wait: bool = True,
+    ) -> CodexSession:
+        """spawn → initialize → thread/start / resume。
+
+        --agent：codex 没有 mode / agent 词表（执行形态由 approvalPolicy 与
+        sandbox 决定，会话层固定无人值守组合），显式传值即启动自检失败
+        （退出码 2，对齐评审决策 11 的未知值语义）。
+        human_request_wait 为 False 时表示没有 server 可询问（probe 调试模式）：
+        人工请求照样上报，但不挂起等待，直接以终止语义应答。
+        """
+        if agent:
+            raise StartupCheckError(
+                f"agent 未被接受：{agent}（codex 无 --agent 词表：执行形态由"
+                "审批策略与沙箱决定，baton 固定为无人值守组合）"
+            )
+        command = self._entry.command
+        transport = AgentTransport(
+            command=command,
+            args=list(self._entry.args),
+            cwd=workdir,
+            on_line=lambda message: rpc.handle_message(message),
+            on_malformed=lambda raw: rpc.handle_malformed(raw),
+            on_exit=lambda code: rpc.handle_exit(code),
+        )
+        rpc = RpcConnection(
+            transport=transport,
+            notification_handler=lambda method, params: _on_notification(rpc, method, params),
+            # 反向请求：三类授权与提问挂起上报，等 server 的决定命令；
+            # 其余方法回方法不存在（agent 走失败路径，不悬挂）
+            server_request_handler=lambda method, params: _serve_codex_request(rpc, method, params),
+        )
+        await rpc.start()
+        session = CodexSession(
+            entry=self._entry,
+            rpc=rpc,
+            workdir=workdir,
+            thought_level=thought_level,
+            model=model,
+            human_request_wait=human_request_wait,
+        )
+        try:
+            await session._establish(binding)  # noqa: SLF001 - 同模块内构建
+        except BaseException:
+            await session.close()  # 建会话失败不留 agent 孤儿进程
+            raise
+        return session
+
+    async def stop(self) -> None:
+        """provider 级资源回收：无。"""
+
+
+def _on_notification(rpc: RpcConnection, method: str, params: dict) -> None:
+    """通知分发：全部进会话队列（翻译在 prompt 循环里做）；会话未建立时记尾巴。"""
+    session: CodexSession | None = getattr(rpc, "_baton_session", None)
+    if session is not None:
+        session.feed_notification(method, params)
+    else:
+        rpc.transport.stderr_tail.append(f"[baton:notification] {method}")
+
+
+def _serve_codex_request(rpc: RpcConnection, method: str, params: dict):
+    """codex 反向请求的应答入口：交给会话处理。
+
+    会话在位时走会话的规则（人工请求挂起上报，其余回方法不存在）；会话还没
+    建好时直接回方法不存在（建会话阶段不会有合法的人工请求）。
+    """
+    session = getattr(rpc, "_baton_session", None)
+    if session is None:
+        raise LookupError(method)
+    return session.handle_server_request(method, params)
+
+
+class CodexSession:
+    """一次 codex 会话：执行 turn、产出归一化事件流。"""
+
+    def __init__(
+        self,
+        entry: ProviderEntry,
+        rpc: RpcConnection,
+        workdir: str,
+        thought_level: str | None = None,
+        model: str | None = None,
+        *,
+        human_request_wait: bool = True,
+    ) -> None:
+        self._entry = entry
+        self._rpc = rpc
+        self._workdir = workdir
+        # turn 级参数：prompt() 时随 turn/start 下发（turn 级覆盖且持久生效）
+        self._thought_level = thought_level
+        self._model = model
+        self._queue: asyncio.Queue = asyncio.Queue()
+        self._closed = False
+        self._baton_instance = new_baton_instance()
+        self.agent_session_id = ""
+        self.resumed = "new"
+        # thread/start 应答里的会话初始 model / 档位（能力摘要与排障用）
+        self._thread_info: dict = {}
+        # 本 turn 的 codex turn id（turn/start 应答产生；取消时 turn/interrupt 用）
+        self._codex_turn_id: str | None = None
+        # 人工请求（授权与提问合一）：挂起上报，等 server 的决定命令
+        self._human_gate = HumanRequestGate(waiting=human_request_wait)
+        # 本轮是否在执行：不在执行时收到人工请求不挂起（agent 已经收尾了）
+        self._turn_active = False
+        # 档位 / 模型降级原因（设计 D4 / Issue #21 语义）
+        self.thought_level_apply_error: str | None = None
+        self.model_apply_error: str | None = None
+        self._agent_info = CodexAgentInfo()
+        rpc._baton_session = self  # noqa: SLF001 - 通知回路的反向接线
+
+    # ---- 通知入口（rpc 回调） ----
+
+    def feed_notification(self, method: str, params: dict) -> None:
+        """通知进队；prompt 循环里逐条翻译。"""
+        self._queue.put_nowait((method, params))
+
+    # ---- 人工请求（反向请求） ----
+
+    async def handle_server_request(self, method: str, params: dict) -> dict:
+        """agent 反向请求：人工请求挂起上报等 server 决定；其余方法不存在。
+
+        codex 的人工请求方法（协议 schema，0.167.0-alpha.4.1）：
+        - item/tool/requestUserInput：提问类，questions[] 带 id / header /
+          question / options；应答 {answers: {问题id: {answers: [文字数组]}}}；
+        - item/commandExecution/requestApproval 与 item/fileChange/
+          requestApproval：授权类，应答 {decision: 固定枚举}；
+        - item/permissions/requestApproval：权限授权，应答是权限 profile 形态
+          （GrantedPermissionProfile）——构造复杂且 approvalPolicy=never 首期
+          不触发，按终止语义应答（agent 收到 -32001 走失败路径，不悬挂），
+          如实记录在 providers.md codex 章节已知边界；
+        - mcpServer/elicitation/request：MCP 提问经宿主转发的形态，同上按
+          终止语义应答（首期不挂起）。
+        """
+        if method == "item/tool/requestUserInput":
+            request = normalize_codex_user_input(params, self._human_gate.next_request_id())
+            return await self._await_human_decision(
+                request, translate_codex_user_input_answer, decline_codex_user_input
+            )
+        if method in ("item/commandExecution/requestApproval", "item/fileChange/requestApproval"):
+            request = normalize_codex_permission(method, params, self._human_gate.next_request_id())
+            return await self._await_human_decision(
+                request, translate_codex_permission_answer, decline_codex_permission
+            )
+        # 其余方法（含 permissions / elicitation）：本环境不允许等待人工
+        raise HumanRequestTerminated()
+
+    def resolve_human_request(
+        self,
+        request_id: object,
+        action: object,
+        choice: object,
+        text: object,
+        answers: object = None,
+    ) -> bool:
+        """执行 server 下发的人工请求决定（human_request_resolve 命令）。
+
+        返回 True 表示找到了对应的挂起请求；False 表示找不到（迟到的决定，
+        幂等回绝）。
+        """
+        return self._human_gate.resolve(request_id, action, choice, text, answers)
+
+    async def _await_human_decision(
+        self,
+        request: HumanRequest,
+        translate: AnswerTranslator,
+        decline_translate: DeclineTranslator,
+    ) -> dict:
+        """挂起等 server 的决定命令，再按决定应答 agent（与 zcode 同一五条出路）。"""
+        if not self._human_gate.waiting:
+            self._human_gate.report(request)
+            raise HumanRequestTerminated()
+        if not self._turn_active:
+            raise HumanRequestTerminated()
+        future = self._human_gate.register(request)
+        try:
+            decision = await future
+        finally:
+            self._human_gate.unregister(request.request_id)
+        if decision.action == "terminate":
+            raise HumanRequestTerminated()
+        if decision.action == DECISION_CLOSED:
+            return decline_translate(request)
+        if decision.action == "decline":
+            decision = decline_answer_decision(request)
+        if decision.action != "answer":
+            raise HumanRequestAnswerInvalid(f"未知的决定动作：{decision.action}")
+        return translate(request, decision)
+
+    # ---- 会话建立 ----
+
+    async def _establish(self, binding: Binding | None) -> None:
+        """initialize → initialized → thread/start（无 binding）/ thread/resume。"""
+        result = await self._rpc.request(
+            "initialize",
+            {
+                "clientInfo": {
+                    "name": "baton",
+                    "title": "baton",
+                    "version": self._baton_version(),
+                }
+            },
+        )
+        await self._rpc.notify("initialized", {})
+        # 能力摘要的版本：userAgent 形如 "baton/0.167.0-alpha.4.1 (Mac OS …)"
+        # （前缀是 clientInfo.name），从中抽出 codex CLI 自身版本
+        user_agent = str(result.get("userAgent") or "")
+        match = _USER_AGENT_VERSION.search(user_agent)
+        self._agent_info = CodexAgentInfo(match.group(1) if match else None)
+
+        thread_result: dict = {}
+        if binding is None or not binding.agent_session_id:
+            thread_result = await self._rpc.request(
+                "thread/start",
+                {
+                    "cwd": self._workdir,
+                    "approvalPolicy": "never",
+                    "sandbox": "workspace-write",
+                },
+            )
+            self.resumed = "new"
+        else:
+            self.agent_session_id = binding.agent_session_id
+            thread_result = await self._rpc.request(
+                "thread/resume", {"threadId": binding.agent_session_id}
+            )
+            self.resumed = "resume"
+        thread = thread_result.get("thread") if isinstance(thread_result, dict) else None
+        if isinstance(thread, dict):
+            self.agent_session_id = str(thread.get("id") or self.agent_session_id)
+            self._thread_info = {
+                key: thread.get(key)
+                for key in ("model", "modelProvider", "reasoningEffort")
+                if thread.get(key) is not None
+            }
+        if not self.agent_session_id:
+            raise ConnectionError("codex 会话建立失败：thread/start 应答没有 thread id")
+
+    def _baton_version(self) -> str:
+        """baton 自身版本（initialize 的 clientInfo）。"""
+        from baton import __version__
+
+        return __version__
+
+    # ---- 属性 ----
+
+    @property
+    def fidelity(self) -> str:
+        """保真度静态标定：catalog missing 非空即 partial（标定逻辑归 catalog）。"""
+        return fidelity_of(self._entry)
+
+    @property
+    def agent_info(self) -> CodexAgentInfo:
+        return self._agent_info
+
+    @property
+    def baton_instance(self) -> str:
+        return self._baton_instance
+
+    def capability_line(self) -> str:
+        """会话初始 model / 档位的排障摘要（probe 输出用，无值时空串）。"""
+        parts = [f"{key}={value}" for key, value in self._thread_info.items()]
+        return ", ".join(parts)
+
+    # ---- turn 执行 ----
+
+    async def prompt(self, turn: TurnContext, blocks: list[dict]):
+        """执行一个 turn，产出归一化事件流。
+
+        事件顺序：turn_started → message_chunk / tool_call / usage… → turn_finished。
+        终态判据是事件流的 turn/completed（turn/start 应答只是受理确认）；
+        agent 崩溃或 turn/start 被拒时：error + 合成 turn_finished(error)。
+        """
+        normalizer = Normalizer(
+            ctx_session_id=turn.session_id,
+            provider=self._entry.name,
+            baton_instance=self._baton_instance,
+            agent_session_id=self.agent_session_id,
+            workdir=self._workdir,
+            # 子代理归属（subAgentActivity / collabAgentToolCall → _meta）
+            # 经补丁翻译，与 zcode 的私有信号同一条通道
+            patch=CodexPatch(),
+        )
+        self._human_gate.bind_session(turn.session_id)
+        content, dropped = _input_from_blocks(blocks)
+        for block_type in dropped:
+            self._rpc.transport.stderr_tail.append(
+                f"[baton:dropped-block] codex 暂不支持 {block_type} 块，已跳过"
+            )
+        # 技能分词翻译在 app 层完成（translate_prompt_blocks）；codex 的会话内
+        # 技能调用语法未确认，TRANSLATIONS 未登记 → 原样透传
+        yield make_event(
+            EVENT_TURN_STARTED,
+            {
+                "prompt_summary": content[:_SUMMARY_MAX],
+                "block_count": len(blocks),
+            },
+            ctx_session_id=turn.session_id,
+            provider=self._entry.name,
+            baton_instance=self._baton_instance,
+            agent_session_id=self.agent_session_id,
+        )
+
+        translator = CodexEventTranslator()
+        started = time.monotonic()
+        stop_reason: str | None = None
+        failure: Exception | None = None
+        turn_usage: dict | None = None
+        terminal: TurnOutcome | None = None
+        self._turn_active = True
+        self._codex_turn_id = None
+        try:
+            # turn/start 带降级梯子（原样 → 去 effort → 去 model）：被拒时
+            # 逐层去掉重试；全部候选被拒或连接丢失走 send 被拒的既有路径
+            # （error + 合成 turn_finished），不向调用方传播异常
+            params = await self._turn_start_params(content)
+            try:
+                result = await self._rpc.request("turn/start", params)
+            except RpcError as exc:
+                try:
+                    result, degraded = await self._retry_turn_start(params, exc)
+                    self._record_degradations(degraded)
+                except RpcError as retry_error:
+                    failure = retry_error
+                    result = {}
+            except ConnectionError as conn_error:
+                # 进程在 turn/start 在途时崩溃：连接失败由 transport 读循环
+                # 注入 future，这里转成 failure 走连接丢失收尾
+                failure = conn_error
+                result = {}
+            turn_obj = result.get("turn") if isinstance(result, dict) else None
+            turn_id = turn_obj.get("id") if isinstance(turn_obj, dict) else None
+            self._codex_turn_id = turn_id if isinstance(turn_id, str) and turn_id else None
+
+            while failure is None:
+                # 人工请求通知优先（挂起中的 agent 在等这个决定）
+                notice = self._human_gate.take_notice()
+                if notice is not None:
+                    yield self._human_request_event(notice, turn)
+                    continue
+                # 单一取帧路径：队列有帧取帧（不等待），空则等一小会儿；
+                # 取到的帧必须处理——丢弃会让事件流缺帧
+                if self._queue.empty():
+                    # 退出判据：终态事件已到；或连接已断（进程死后终态永远
+                    # 不会来，必须按连接丢失收尾而不是空等）
+                    if terminal is not None:
+                        break
+                    if self._rpc.closed:
+                        failure = ConnectionError("agent 连接已断开，未收到 turn 终态事件")
+                        break
+                    try:
+                        frame = await asyncio.wait_for(self._queue.get(), timeout=0.05)
+                    except TimeoutError:
+                        continue
+                else:
+                    frame = self._queue.get_nowait()
+                method, params = frame
+                outcome = translator.handle(method, params)
+                for update in outcome.updates:
+                    for event in normalizer.handle_update(update, turn):
+                        yield event
+                # 提问被 agent 自行结束的防护（requestUserInput 带历史性的
+                # autoResolutionMs 自动作答参数，isBlocking 之外的行为待真机
+                # 复核）：item 到达终态而提问仍挂起 → 关闭全部挂起提问并上报
+                # human_request_closed，server 撤掉等待态（协议 §7.1.5）
+                if outcome.completed_item_ids:
+                    closed_batch = self._close_self_resolved_questions(outcome.completed_item_ids)
+                    if closed_batch:
+                        yield self._human_request_closed_event(closed_batch[0], turn)
+                if outcome.turn is not None and outcome.turn.done:
+                    terminal = outcome.turn
+        finally:
+            self._turn_active = False
+            # 本轮结束：挂起中的人工请求不再等人工（agent 自行收尾或连接已断）
+            self._human_gate.release_all()
+
+        duration_ms = int((time.monotonic() - started) * 1000)
+        normalizer.end_turn()
+
+        if terminal is not None:
+            stop_reason = terminal.stop_reason or "end_turn"
+            turn_usage = terminal.usage
+            if terminal.failed:
+                yield self._error_event(
+                    turn,
+                    code="agent_turn_failed",
+                    message=terminal.error_message or "codex turn 失败",
+                    recoverable=False,
+                )
+        if failure is not None:
+            recoverable = isinstance(failure, ConnectionError)
+            yield self._error_event(
+                turn,
+                code="agent_connection_lost" if recoverable else "agent_error",
+                message=str(failure),
+                recoverable=recoverable,
+            )
+            stop_reason = "error"
+
+        data = {
+            "stop_reason": stop_reason or "error",
+            # 协议键形：五分类取 tokenUsage.last 的 turn 内累计（codex 0.167.x
+            # 实测 inputTokens 不含缓存读取，直接映射不做减法）；used / size
+            # 取会话期间最后一条 usage_update；cost 无数据不出键
+            "usage": build_turn_usage(turn_usage, normalizer.last_usage_update()),
+            "duration_ms": duration_ms,
+            "open_tool_calls": normalizer.open_tool_calls(),
+        }
+        yield make_event(
+            EVENT_TURN_FINISHED,
+            data,
+            ctx_session_id=turn.session_id,
+            provider=self._entry.name,
+            baton_instance=self._baton_instance,
+            agent_session_id=self.agent_session_id,
+        )
+
+    async def _turn_start_params(self, content: str) -> dict:
+        """turn/start 参数：input 文本块 + 显式 model / effort（有则带）。"""
+        params: dict = {
+            "threadId": self.agent_session_id,
+            "input": [{"type": "text", "text": content}],
+        }
+        if self._model:
+            params["model"] = self._model
+        if self._thought_level:
+            params["effort"] = self._thought_level
+        return params
+
+    async def _retry_turn_start(
+        self, failed_params: dict, first_error: RpcError
+    ) -> tuple[dict, dict[str, Exception]]:
+        """turn/start 降级梯子：原样被拒后去掉 effort、再去掉 model 重试。
+
+        返回（首个成功的应答, 降级记录 {键名: 拒绝异常}）；全部被拒时把最后
+        一个异常抛回调用方（走 send 被拒的既有 error 收尾路径）。
+        """
+        degraded: dict[str, Exception] = {}
+        last_error = first_error
+        for key in ("effort", "model"):
+            if key not in failed_params:
+                continue
+            params = {k: v for k, v in failed_params.items() if k != key}
+            try:
+                result = await self._rpc.request("turn/start", params)
+            except RpcError as exc:
+                last_error = exc
+                continue
+            degraded[key] = last_error
+            return result, degraded
+        raise last_error
+
+    def _record_degradations(self, degraded: dict[str, Exception]) -> None:
+        """梯子降级原因的结构化记录（app 层以 error 事件上报，turn 不阻断）。"""
+        if "effort" in degraded:
+            self.thought_level_apply_error = (
+                f"thought_level_apply_failed: 档位 {self._thought_level} 未被接受"
+                f"（{degraded['effort']}）（未生效）"
+            )
+        if "model" in degraded:
+            self.model_apply_error = (
+                f"model_apply_failed: 模型 {self._model} 设置被拒（{degraded['model']}）"
+            )
+
+    async def cancel(self) -> None:
+        """取消在途 turn：turn/interrupt（后端应以 interrupted 收尾本 turn）。
+
+        codex 的 interrupt 需要 turnId：取 turn/start 应答里的值；还没拿到
+        （启动极早期取消）时降级为关闭连接（进程随连接退出，turn 由连接
+        丢失路径收尾）。
+        """
+        if self._closed:
+            return
+        if not self._codex_turn_id:
+            await self.close()
+            return
+        try:
+            await self._rpc.request(
+                "turn/interrupt",
+                {"threadId": self.agent_session_id, "turnId": self._codex_turn_id},
+            )
+        except (RpcError, ConnectionError):
+            # interrupt 被拒（turn 已收尾等）：不重试不悬挂，按连接关闭收尾
+            await self.close()
+
+    def kill_child(self) -> None:
+        """同步立即终止 agent 子进程（父死路径专用，无优雅窗口）。"""
+        self._rpc.transport.kill_child()
+
+    async def close(self) -> None:
+        """结束会话并终止 agent 子进程（每 turn 一进程，进程随 turn 退出）。"""
+        if self._closed:
+            return
+        self._closed = True
+        await self._rpc.close()
+
+    # ---- 内部 ----
+
+    def _human_request_event(self, request: HumanRequest, turn: TurnContext) -> BatonEvent:
+        """人工请求事件（协议文档 §4.2 的载荷形态）。
+
+        codex 的提问载荷没有子代理信号（subAgentActivity 是事件方向的归属，
+        请求方向无），subagent 如实保持 None，不做假归属。
+        """
+        return make_event(
+            EVENT_HUMAN_REQUEST,
+            request.to_payload(),
+            ctx_session_id=turn.session_id,
+            provider=self._entry.name,
+            baton_instance=self._baton_instance,
+            agent_session_id=self.agent_session_id,
+            subagent=request.subagent,
+        )
+
+    def _close_self_resolved_questions(self, completed_item_ids: list[str]) -> list[HumanRequest]:
+        """提问被 agent 自行结束的识别：挂起中的提问 + 对应 item 到达终态。
+
+        codex 的 requestUserInput 载荷带 itemId（归一时用作 tool_call_id），
+        item 终态帧按 id 精确关联——比 zcode 的文本匹配更可靠。命中即关闭
+        **全部**挂起提问（协议文档 §7.1.5 同款语义：同一批重发共用挂起，
+        只关一条会让其余条目永久无响应）。正常应答路径的 item 收尾走到这里
+        时挂起早已结束，安静返回空列表。
+        """
+        if not self._human_gate.waiting:
+            return []
+        pending_ids = set(completed_item_ids)
+        for pending in self._human_gate.pending_questions():
+            if pending.tool_call_id and pending.tool_call_id in pending_ids:
+                return self._human_gate.close_all_self_resolved()
+        return []
+
+    def _human_request_closed_event(self, request: HumanRequest, turn: TurnContext) -> BatonEvent:
+        """提问被 agent 自行结束的事件（协议文档 §5.2 的 human_request_closed）。"""
+        return make_event(
+            EVENT_HUMAN_REQUEST_CLOSED,
+            {"request_id": request.request_id, "reason": "agent_self_resolved"},
+            ctx_session_id=turn.session_id,
+            provider=self._entry.name,
+            baton_instance=self._baton_instance,
+            agent_session_id=self.agent_session_id,
+            subagent=request.subagent,
+        )
+
+    def _error_event(
+        self, turn: TurnContext, code: str, message: str, recoverable: bool
+    ) -> BatonEvent:
+        return make_event(
+            EVENT_ERROR,
+            {"code": code, "message": message, "recoverable": recoverable},
+            ctx_session_id=turn.session_id,
+            provider=self._entry.name,
+            baton_instance=self._baton_instance,
+            agent_session_id=self.agent_session_id,
+        )
+
+
+# ---- 拒绝形态与输入块映射（decline_* 翻译在 human_request.py） ----
+
+
+def _input_from_blocks(blocks: list[dict]) -> tuple[str, list[str]]:
+    """prompt 块 → 文本摘要与被丢弃块类型列表。
+
+    text 块以空行拼接（turn/start 的 input 是单个 text 条目，见
+    _turn_start_params）；这里返回的字符串只供 prompt_summary。其余块类型
+    （image / resource_link 等）本阶段不支持（图片输入协议上存在——url /
+    fileId 形态未真机验证，providers.md codex 章节已知边界），返回类型名
+    列表供调用方记排障尾巴。
+    """
+    texts: list[str] = []
+    dropped: list[str] = []
+    for block in blocks:
+        if isinstance(block, dict) and block.get("type") == "text":
+            text = str(block.get("text", ""))
+            if text.strip():
+                texts.append(text)
+        else:
+            dropped.append(str(block.get("type")) if isinstance(block, dict) else "非字典块")
+    return "\n\n".join(texts), dropped

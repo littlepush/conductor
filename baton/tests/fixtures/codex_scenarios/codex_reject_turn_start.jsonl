@@ -1,0 +1,3 @@
+{"op":"thread", "id":"thread_fake_1"}
+{"op":"marker", "filename":"codex_markers.txt"}
+{"op":"reject", "method":"turn/start", "code":-32602, "message":"Unknown model: gpt-bad"}

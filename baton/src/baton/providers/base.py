@@ -168,11 +168,17 @@ def build_turn_usage(tokens_usage: dict | None, last_usage_update: dict | None) 
             # cursor（print 模式 result 事件）与 zcode 同名但无 d，两个真机名
             # 都认；先到先得的写法只是防御（同一家不会两个键都带）
             ("cacheReadTokens", "cache_read_tokens"),
+            # codex（app-server tokenUsage.last 累计，0.167.x 实测）：键形
+            # cachedInputTokens / cacheWriteInputTokens / reasoningOutputTokens，
+            # inputTokens 原生不含缓存读取（总量等式可证），全部直接映射
+            ("cachedInputTokens", "cache_read_tokens"),
             ("cacheWriteTokens", "cache_write_tokens"),
-            # reasoning 的三个真机名（zcode / opencode / cursor）映射同一协议键；
-            # 同一家不会同时出现，先到先得的写法只是防御
+            ("cacheWriteInputTokens", "cache_write_tokens"),
+            # reasoning 的四个真机名（zcode / opencode / cursor / codex）映射
+            # 同一协议键；同一家不会同时出现，先到先得的写法只是防御
             ("reasoningTokens", "reasoning_output_tokens"),
             ("thoughtTokens", "reasoning_output_tokens"),
+            ("reasoningOutputTokens", "reasoning_output_tokens"),
         ):
             value = tokens_usage.get(src_key)
             if isinstance(value, (int, float)) and dst_key not in usage:
