@@ -16,22 +16,31 @@ interface SegmentedProps {
   onChange: (key: string) => void;
   className?: string;
   ariaLabel?: string;
+  /** 指定 key 的选项禁用（置灰不可点；鼠标悬停 tooltip 展示原因）。 */
+  disabledKeys?: string[];
+  /** 禁用原因文案（挂在被禁用选项的 title 上）。 */
+  disabledHint?: string;
 }
 
-export function Segmented({ items, active, onChange, className, ariaLabel }: SegmentedProps) {
+export function Segmented({ items, active, onChange, className, ariaLabel, disabledKeys, disabledHint }: SegmentedProps) {
   const classes = [styles.segmented, className ?? ""].filter(Boolean).join(" ");
   return (
     <div className={classes} role="radiogroup" aria-label={ariaLabel}>
       {items.map((item) => {
         const selected = item.key === active;
+        const disabled = disabledKeys?.includes(item.key) ?? false;
         return (
           <button
             key={item.key}
             type="button"
             role="radio"
             aria-checked={selected}
-            className={`${styles.segment} ${selected ? styles.active : ""}`}
-            onClick={() => onChange(item.key)}
+            aria-disabled={disabled || undefined}
+            title={disabled ? disabledHint : undefined}
+            className={`${styles.segment} ${selected ? styles.active : ""} ${disabled ? styles.segmentDisabled : ""}`}
+            onClick={() => {
+              if (!disabled) onChange(item.key);
+            }}
           >
             {item.label}
           </button>

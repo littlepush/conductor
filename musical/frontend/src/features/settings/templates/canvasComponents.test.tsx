@@ -200,9 +200,9 @@ describe("buildCanvasEdges", () => {
   });
 
   it("选中态显式受控：interaction 传入的选中连线 id 写进边 selected", () => {
-    const edges = buildCanvasEdges(draftWithBranches([forward]), canvasOf(), colors, { selectedEdgeId: edgesIdOf(forward.id, "b") });
+    const edges = buildCanvasEdges(draftWithBranches([forward]), canvasOf(), colors, { selectedEdgeIds: new Set([edgesIdOf(forward.id, "b")]) });
     expect(edges[0].selected).toBe(true);
-    const others = buildCanvasEdges(draftWithBranches([forward]), canvasOf(), colors, { selectedEdgeId: null });
+    const others = buildCanvasEdges(draftWithBranches([forward]), canvasOf(), colors, { selectedEdgeIds: new Set<string>() });
     expect(others[0].selected).toBe(false);
   });
 });
@@ -250,7 +250,7 @@ describe("上一帧引用复用（拖拽全屏重绘治理，Issue #95）", () =
       draft,
       canvas,
       { edge: "#fff", accent: "#0f0" },
-      { selectedEdgeId: "t1::b" },
+      { selectedEdgeIds: new Set(["t1::b"]) },
       first,
     );
     expect(selected[0]).not.toBe(first[0]);

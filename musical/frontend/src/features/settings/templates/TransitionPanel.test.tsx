@@ -21,98 +21,131 @@ function stepDraft(id: string): StepDraft {
   };
 }
 
-function branchDraft(): BranchDraft {
+function branchDraft(id = "t1"): BranchDraft {
   return {
-    id: "t1",
+    id,
     when: { kind: "value", op: "match", value: "通过", values: [] },
     to: { kind: "steps", ids: ["b"] },
   };
 }
 
-// v3（#134 §4.6）：面板走 PanelShell 统一外壳（标题句式 "Transition"），第一
-// 个字段 Result 说明分支挂在哪个结果上；Delete branch 固定在 footer；命中行为
-// 标题用名词短语 On Match Action（#129）。
-describe("TransitionPanel（画布连线选中的右栏第三态）", () => {
-  it("统一外壳：句式标题、无浮层关闭按钮、Result / When / On Match Action 已挂载", () => {
+const noop = () => undefined;
+
+// #143 改版：面板 = 一张 Result 分支总表（if / else if / ... / else 段落，一段
+// 一根线）；顶部模式二态 Conditional / Always（多分支时 Always 禁用 + 定稿提示
+// 文案）；段落选中与画布选中线双向联动（onSelectBranch / selectedBranchId）。
+describe("TransitionPanel（Result 分支总表面板）", () => {
+  function renderPanel(branches: BranchDraft[], overrides?: { selectedBranchId?: string | null }) {
+    const onPatchBranch = vi.fn();
+    const onMoveTable = vi.fn();
+    const onSelectBranch = vi.fn();
+    const onAddBranch = vi.fn();
+    const onSetMode = vi.fn();
+    const onRemoveSelected = vi.fn();
     render(
       <TransitionPanel
-        branch={branchDraft()}
-        result="v"
         fromStep={stepDraft("a")}
+        result="v"
+        branches={branches}
+        selectedBranchId={overrides?.selectedBranchId ?? null}
         stepIds={["a", "b"]}
-        onPatch={vi.fn()}
-        onMoveTable={vi.fn()}
-        onRemove={vi.fn()}
+        onPatchBranch={onPatchBranch}
+        onMoveTable={onMoveTable}
+        onSelectBranch={onSelectBranch}
+        onAddBranch={onAddBranch}
+        onSetMode={onSetMode}
+        onRemoveSelected={onRemoveSelected}
       />,
     );
+    return { onPatchBranch, onMoveTable, onSelectBranch, onAddBranch, onSetMode, onRemoveSelected };
+  }
+
+  it("段落序 = 表声明序（if / else 段标），外壳标题句式不变", () => {
+    renderPanel([
+      { ...branchDraft("t1"), when: { kind: "value", op: "match", value: "需修改", values: [] } },
+      { ...branchDraft("t2"), when: { kind: "otherwise" } },
+    ]);
     expect(screen.getByText("Transition")).toBeTruthy();
-    // 面板形态没有浮层关闭按钮（可见性由画布选中驱动）
-    expect(screen.queryByLabelText("close rule editor")).toBeNull();
-    // When 分段选择器与命中行为标题存在（RuleEditor 表单已挂载）
-    expect(screen.getByRole("radiogroup", { name: "when" })).toBeTruthy();
+    expect(screen.getByText("if")).toBeTruthy();
+    expect(screen.getByText("else")).toBeTruthy();
+    // 模式分段（Conditional/Always）存在
+    expect(screen.getByText("Conditional")).toBeTruthy();
+    expect(screen.getByText("Always")).toBeTruthy();
+    // 命中行为标题（#129）
     expect(screen.getByText("On Match Action")).toBeTruthy();
   });
 
-  it("To 下拉添加目标：选 END 触发 onPatch({ to: { kind: end } })", () => {
-    const onPatch = vi.fn();
-    render(
-      <TransitionPanel
-        branch={branchDraft()}
-        result="v"
-        fromStep={stepDraft("a")}
-        stepIds={["a", "b"]}
-        onPatch={onPatch}
-        onMoveTable={vi.fn()}
-        onRemove={vi.fn()}
-      />,
-    );
-    // 已选目标 b 以 chip 呈现；b 已选中不再出现在下拉里
-    expect(screen.getByText("b")).toBeTruthy();
-    fireEvent.click(screen.getByText("add target…"));
-    const options = screen.getAllByRole("option").map((option) => option.textContent);
-    expect(options).toContain("END");
-    expect(options).not.toContain("b");
-    fireEvent.click(screen.getByRole("option", { name: "END" }));
-    expect(onPatch.mock.calls[0][0].to).toEqual({ kind: "end" });
+  it("多分支（含 else）时 Always 禁用且提示定稿文案", () => {
+    const { onSetMode } = renderPanel([
+      branchDraft("t1"),
+      { ...branchDraft("t2"), when: { kind: "otherwise" } },
+    ]);
+    const alwaysRadio = screen.getByRole("radio", { name: "Always" });
+    expect(alwaysRadio.getAttribute("aria-disabled")).toBe("true");
+    expect(alwaysRadio.getAttribute("title")).toBe("必须先把所有的 conditional 分支删除，才能改成 always");
+    // 点击被吞（onChange 不触发）
+    fireEvent.click(alwaysRadio);
+    expect(onSetMode).not.toHaveBeenCalled();
   });
 
-  it("已选目标 chip 的 × 触发移除；footer 的 Delete branch 触发 onRemove", () => {
-    const onPatch = vi.fn();
-    const onRemove = vi.fn();
+  it("Always 模式（唯一 when:true 段）切换 Conditional：onSetMode(false)", () => {
+    const onSetMode = vi.fn();
     render(
       <TransitionPanel
-        branch={branchDraft()}
-        result="v"
         fromStep={stepDraft("a")}
-        stepIds={["a", "b"]}
-        onPatch={onPatch}
-        onMoveTable={vi.fn()}
-        onRemove={onRemove}
-      />,
-    );
-    fireEvent.click(screen.getByTitle("remove"));
-    expect(onPatch.mock.calls[0][0].to).toEqual({ kind: "steps", ids: [] });
-    fireEvent.click(screen.getByText("Delete branch"));
-    expect(onRemove).toHaveBeenCalled();
-  });
-
-  it("Result 字段切换触发 onMoveTable（分支挪表）", () => {
-    const onMoveTable = vi.fn();
-    render(
-      <TransitionPanel
-        branch={branchDraft()}
         result="response"
-        fromStep={stepDraft("a")}
+        branches={[{ id: "t1", when: { kind: "true" }, to: { kind: "steps", ids: ["b"] } }]}
+        selectedBranchId="t1"
         stepIds={["a", "b"]}
-        onPatch={vi.fn()}
-        onMoveTable={onMoveTable}
-        onRemove={vi.fn()}
+        onPatchBranch={noop}
+        onMoveTable={noop}
+        onSelectBranch={noop}
+        onAddBranch={noop}
+        onSetMode={onSetMode}
+        onRemoveSelected={noop}
       />,
     );
-    // Result 下拉展示当前表 response，切到条目 v 触发挪表
-    const resultSelect = screen.getAllByRole("combobox")[0];
-    fireEvent.click(resultSelect);
-    fireEvent.click(screen.getByRole("option", { name: "v" }));
-    expect(onMoveTable).toHaveBeenCalledWith("v");
+    fireEvent.click(screen.getByRole("radio", { name: "Conditional" }));
+    expect(onSetMode).toHaveBeenCalledWith(false);
+  });
+
+  it("段落点击触发 onSelectBranch（反向联动：面板 → 画布选中线）", () => {
+    const { onSelectBranch } = renderPanel([
+      branchDraft("t1"),
+      { ...branchDraft("t2"), when: { kind: "otherwise" } },
+    ]);
+    fireEvent.click(screen.getByRole("button", { name: "branch 1 (if)" }));
+    expect(onSelectBranch).toHaveBeenCalledWith("t1");
+    fireEvent.click(screen.getByRole("button", { name: "branch 2 (else)" }));
+    expect(onSelectBranch).toHaveBeenCalledWith("t2");
+  });
+
+  it("段落 To 选 END：onPatchBranch({ to: { kind: end } })", () => {
+    const { onPatchBranch } = renderPanel([branchDraft("t1")], { selectedBranchId: "t1" });
+    fireEvent.click(screen.getByText("add target…"));
+    fireEvent.click(screen.getByRole("option", { name: "END" }));
+    expect(onPatchBranch.mock.calls[0][0]).toBe("t1");
+    expect(onPatchBranch.mock.calls[0][1].to).toEqual({ kind: "end" });
+  });
+
+  it("footer 的 Delete branch 触发 onRemoveSelected", () => {
+    const onRemoveSelected = vi.fn();
+    render(
+      <TransitionPanel
+        fromStep={stepDraft("a")}
+        result="v"
+        branches={[branchDraft("t1")]}
+        selectedBranchId="t1"
+        stepIds={["a", "b"]}
+        onPatchBranch={noop}
+        onMoveTable={noop}
+        onSelectBranch={noop}
+        onAddBranch={noop}
+        onSetMode={noop}
+        onRemoveSelected={onRemoveSelected}
+      />,
+    );
+    fireEvent.click(screen.getByText("Delete branch"));
+    expect(onRemoveSelected).toHaveBeenCalled();
   });
 });

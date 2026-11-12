@@ -33,3 +33,15 @@
   color: var(--accent);
   font-weight: 600;
 }
+
+/* 禁用段（#143：多分支时 Always 禁止切换）：半透明置灰，指针禁用形态 */
+.segmentDisabled {
+  opacity: 0.38;
+  cursor: not-allowed;
+}
+
+/* 禁用段（#143：多分支时 Always 禁止切换）：半透明置灰，指针禁用形态 */
+.segmentDisabled {
+  opacity: 0.38;
+  cursor: not-allowed;
+}

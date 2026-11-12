@@ -61,6 +61,7 @@ import {
   routingTables,
   serializeTemplateDraft,
   type BranchDraft,
+  type BranchWhen,
   type StepDraft,
   type TemplateDraft,
 } from "./model";
@@ -231,6 +232,39 @@ function pruneBranchTarget(step: StepDraft, branchId: string, target: string): S
 }
 
 /** 按 id 找分支及其归属（步骤 + 结果名）。 */
+/** 新空值条件分支（段落 Add branch 用）：本地 id + 空条件 + 默认目标 end。 */
+function newBranchDraft(): BranchDraft {
+  branchSeq += 1;
+  return { id: `local_${Date.now().toString(36)}_${branchSeq}`, when: { kind: "value", op: "match", value: "", values: [] }, to: { kind: "end" } };
+}
+
+/** 表模式切换（#143）：true = 转 Always（唯一段 when:true，丢弃条件保留 to）；
+ *  false = 转 Conditional（唯一段变首个 if 段，条件置空待填）。仅单分支表可用。 */
+function setTableModeOn(step: StepDraft, result: string, branchId: string, always: boolean): StepDraft {
+  const apply = (branches: BranchDraft[]): BranchDraft[] =>
+    branches.map((branch) => {
+      if (branch.id !== branchId) return branch;
+      if (always) return { ...branch, when: { kind: "true" } as BranchWhen, continue: false };
+      return { ...branch, when: { kind: "value", op: "match", value: "", values: [] } as BranchWhen };
+    });
+  if (result === "response") return { ...step, routing: apply(step.routing) };
+  return { ...step, outputs: step.outputs.map((entry) => (entry.name === result && entry.routing ? { ...entry, routing: apply(entry.routing) } : entry)) };
+}
+
+/** 在指定下标前插入一个空值条件分支（默认分支前；无默认分支时追加尾部）。 */
+function addBranchAtOn(step: StepDraft, result: string, beforeIndex: number): StepDraft {
+  const fresh = newBranchDraft();
+  const insert = (branches: BranchDraft[]): BranchDraft[] => {
+    const next = [...branches];
+    next.splice(Math.min(Math.max(beforeIndex, 0), next.length), 0, fresh);
+    return next;
+  };
+  if (result === "response") return { ...step, routing: insert(step.routing) };
+  return { ...step, outputs: step.outputs.map((entry) => (entry.name === result && entry.routing ? { ...entry, routing: insert(entry.routing) } : entry)) };
+}
+
+let branchSeq = 0;
+
 function findBranch(draft: TemplateDraft, branchId: string): { step: StepDraft; result: string; branch: BranchDraft } | null {
   for (const step of draft.steps) {
     for (const table of routingTables(step)) {
@@ -722,13 +756,29 @@ function TemplateEditorBody({ server, routeName, source, metadata, fixture }: Te
   // 不在渲染期执行）；规则按「渲染期调用的函数可能读 ref」保守报警
   /* eslint-disable react-hooks/refs */
   const prevEdgesRef = useRef<Edge[]>([]);
+  // 段落级选中集合（#143）：选中线的同段兄弟（多目标分支的其余线）一并高亮
+  const selectedEdgeIds = useMemo(() => {
+    const parsed = selectedEdgeId ? parseEdgeId(selectedEdgeId) : null;
+    if (!parsed) return new Set<string>();
+    const ids = new Set<string>();
+    for (const step of draft.steps) {
+      for (const table of routingTables(step)) {
+        for (const branch of table.branches) {
+          if (branch.id !== parsed.branchId) continue;
+          if (branch.to.kind === "end") ids.add(`${branch.id}::$end`);
+          else branch.to.ids.forEach((id) => ids.add(`${branch.id}::${id}`));
+        }
+      }
+    }
+    return ids;
+  }, [draft, selectedEdgeId]);
   const edges = useMemo(() => {
     const next = buildCanvasEdges(
       draft,
       canvasDraft,
       colors,
       {
-        selectedEdgeId,
+        selectedEdgeIds,
         onOffsetCommit: handleOffsetCommit,
         onOffsetReset: handleOffsetReset,
         onEndpointChange: handleEndpointChange,
@@ -741,7 +791,7 @@ function TemplateEditorBody({ server, routeName, source, metadata, fixture }: Te
     );
     prevEdgesRef.current = next;
     return next;
-  }, [draft, canvasDraft, colors, selectedEdgeId, handleOffsetCommit, handleOffsetReset, handleEndpointChange, beginEdgeTrunkDrag, beginEdgeSegmentDrag, beginEdgeEndpointDrag, edgeDragPreview]);
+  }, [draft, canvasDraft, colors, selectedEdgeIds, handleOffsetCommit, handleOffsetReset, handleEndpointChange, beginEdgeTrunkDrag, beginEdgeSegmentDrag, beginEdgeEndpointDrag, edgeDragPreview]);
   /* eslint-enable react-hooks/refs */
 
   // ---- 变更应用（受控模式必须应用全部变更类型：select 变更丢弃会让 React Flow
@@ -940,6 +990,25 @@ function TemplateEditorBody({ server, routeName, source, metadata, fixture }: Te
       });
       return { ...current, steps };
     });
+  }, []);
+
+  /** 在指定下标前插入一个空值条件分支（表级操作，#143）。 */
+  const addBranchAt = useCallback((stepId: string, result: string, beforeIndex: number) => {
+    setDraft((current) => ({
+      ...current,
+      steps: current.steps.map((step) => (step.id === stepId ? addBranchAtOn(step, result, beforeIndex) : step)),
+    }));
+    // 新分支可能还没有连线记录，交给 ensureEdgeSpecs 在拖拽结束 / 保存时兜底
+  }, []);
+
+  /** 表模式切换（#143）：Always / Conditional 互转。 */
+  const setTableMode = useCallback((stepId: string, result: string, branchId: string, always: boolean) => {
+    setDraft((current) => ({
+      ...current,
+      steps: current.steps.map((step) =>
+        step.id === stepId ? setTableModeOn(step, result, branchId, always) : step,
+      ),
+    }));
   }, []);
 
   // ---- +ADD STEP（三项目录：STEP / END / FAILED；终态节点显式存在） ----
@@ -1192,10 +1261,15 @@ function TemplateEditorBody({ server, routeName, source, metadata, fixture }: Te
 
   const selected = draft.steps.find((step) => step.id === selectedStep) ?? null;
 
-  // 选中连线 → 对应分支（右栏第三态）：多目标分支拆成多条线，线 id 反解出分支
-  // 与其所属步骤 / 结果；分支被删 / 目标改掉后选中自动回落模板设置
+  // 选中连线 → 对应分支与所属结果表（右栏第三态，#143 表级面板）：多目标分支
+  // 拆成多条线，线 id 反解出分支与所属步骤 / 结果；selectedTable = 该结果的全
+  // 部分支（面板整表呈现）。分支被删 / 目标改掉后选中自动回落模板设置
   const selectedEdgeParsed = selectedEdgeId ? parseEdgeId(selectedEdgeId) : null;
   const selectedBranch = selectedEdgeParsed ? findBranch(draft, selectedEdgeParsed.branchId) : null;
+  const selectedTable =
+    selectedBranch !== null
+      ? routingTables(selectedBranch.step).find((table) => table.result === selectedBranch.result)?.branches ?? []
+      : [];
 
   return (
     <div className={styles.editor}>
@@ -1375,13 +1449,27 @@ function TemplateEditorBody({ server, routeName, source, metadata, fixture }: Te
             模板名回到模板级设置 */}
         {selectedBranch ? (
           <TransitionPanel
-            branch={selectedBranch.branch}
-            result={selectedBranch.result}
             fromStep={selectedBranch.step}
+            result={selectedBranch.result}
+            branches={selectedTable}
+            selectedBranchId={selectedBranch.branch.id}
             stepIds={draft.steps.map((step) => step.id)}
-            onPatch={(patch) => patchBranch(selectedBranch.step.id, selectedBranch.result, selectedBranch.branch.id, patch)}
+            onPatchBranch={(branchId, patch) => patchBranch(selectedBranch.step.id, selectedBranch.result, branchId, patch)}
             onMoveTable={(nextResult) => moveBranchTable(selectedBranch.step.id, selectedBranch.result, nextResult, selectedBranch.branch.id)}
-            onRemove={() => {
+            onSelectBranch={(branchId) => {
+              // 反向联动（#143）：面板段落点击 → 画布选中该段（多目标段 = 全部线高亮）
+              const target = selectedTable.find((b) => b.id === branchId)?.to;
+              const firstEdgeId =
+                target === undefined
+                  ? null
+                  : target.kind === "end"
+                    ? `${branchId}::$end`
+                    : (target.ids[0] !== undefined ? `${branchId}::${target.ids[0]}` : null);
+              if (firstEdgeId !== null) setSelectedEdgeId(firstEdgeId);
+            }}
+            onAddBranch={(beforeIndex) => addBranchAt(selectedBranch.step.id, selectedBranch.result, beforeIndex)}
+            onSetMode={(always) => setTableMode(selectedBranch.step.id, selectedBranch.result, selectedBranch.branch.id, always)}
+            onRemoveSelected={() => {
               removeBranch(selectedBranch.step.id, selectedBranch.result, selectedBranch.branch.id);
               setSelectedEdgeId(null);
             }}

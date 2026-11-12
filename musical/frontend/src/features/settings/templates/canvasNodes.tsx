@@ -561,6 +561,8 @@ export function mix(a: string, b: string, ratio: number): string {
 
 /** 线体拖拽回调（编辑器注入连线 data，用编辑器自己的状态更新通道）。 */
 export interface EdgeInteraction {
+  /** 选中线 id 集合（#143 段落级选中：多目标段 = 全部线高亮）。 */
+  selectedEdgeIds?: Set<string>;
   /** 拖拽提交（松手一次性写回画布记录）。 */
   onOffsetCommit?: (edgeId: string, offset: number) => void;
   /** 双击复位归零。 */
@@ -756,7 +758,7 @@ export function buildCanvasEdges(
       type: "template",
       sourceHandle: spec.sourceHandle,
       targetHandle: spec.targetHandle,
-      selected: interaction?.selectedEdgeId === id,
+      selected: interaction?.selectedEdgeIds?.has(id) ?? false,
       data: {
         offset: spec.offset,
         waypoints: spec.waypoints ?? null,
