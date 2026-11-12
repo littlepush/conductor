@@ -1190,11 +1190,22 @@ function TemplateEditorBody({ server, routeName, source, metadata, fixture }: Te
       if (clientX == null || clientY == null) return;
       const pos = reactFlow.screenToFlowPosition({ x: clientX, y: clientY });
       const nodes = canvasDraftRef.current.nodes;
+      // 节点矩形外扩容差（Issue #147）：意图点悬浮在边框外 18px，用户瞄准
+      // 意图点释放时指针在节点矩形外——外扩 24px（18 + 余量）让这类释放
+      // 也能按就近边建规则，不再静默丢线
+      const tolerance = 24;
       for (const [id, point] of Object.entries(nodes)) {
         if (id === fromNodeId) continue;
         const size = isTerminalNodeId(id) ? TERMINAL_SIZES[id] : { width: STEP_NODE_WIDTH, height: STEP_NODE_HEIGHT };
         const rect = { left: point.x, top: point.y, right: point.x + size.width, bottom: point.y + size.height };
-        if (pos.x < rect.left || pos.x > rect.right || pos.y < rect.top || pos.y > rect.bottom) continue;
+        if (
+          pos.x < rect.left - tolerance ||
+          pos.x > rect.right + tolerance ||
+          pos.y < rect.top - tolerance ||
+          pos.y > rect.bottom + tolerance
+        ) {
+          continue;
+        }
         const side = nearestEdgeOfRect(rect, pos);
         createRule({ source: fromNodeId, sourceHandle, target: id, targetHandle: `in-${side}` });
         return;
