@@ -1,35 +1,92 @@
-/* 画布节点包装样式：连接点（Handle）、拖拽手柄与终态伪节点（END / FAILED 胶囊）。
-   连接点悬浮在边框外（EDGE_ANCHOR_FLOAT_PX = 14px，canvasNodes.tsx 同值），
-   用 accent 同色系（Issue #101 口径）：accent-soft 填充 + accent 描边；
-   hover / 选中节点时显示。入口连接点（handleSnap）不参与指针命中，只做
-   落点吸附（React Flow 按 connectionRadius 就近匹配），边框区域的点击留给
-   选线 / 选节点（Issue #100：拉线与选线分离在两个操作区域）。 */
+/* 画布节点包装样式：连接意图点（Handle，边框外悬浮点）、边框连接点
+   （connectionPoint，边框上的点）、拖拽手柄与终态伪节点（END / FAILED 胶囊）。
+   连接点状态机（Issue #145 定稿，取代 #127 的「四边全显」口径）：
+   - 状态 1 hover 节点：只显示四个意图点——半透明实心、无描边；边框点不出现；
+   - 状态 2 悬停意图点：该点放大 + 实心 + 白色箭头图标 + crosshair 光标；
+   - 状态 3 选中连线：只亮这根线两端的边框点（起点实心 / 终点空心）；
+   - 状态 4 拖动节点：被拖节点四边边框点全显（有线边的点实色加亮）、
+     连线端点圆保持显示、意图点隐藏。
+   入口连接点（handleSnap）不参与指针命中，只做落点吸附（React Flow 按
+   connectionRadius 就近匹配），边框区域的点击留给选线 / 选节点（Issue #100）。 */
 
 .wrap {
   position: relative;
 }
 
-/* 端点拖拽进行中且本节点为锚点：候选连接点常显（指针是否在节点上都不闪烁，
-   Issue #119 问题 1 简化口径——hover 四点全亮 + 就近边吸附） */
+/* 端点拖拽进行中且本节点为锚点：候选边框连接点全显 + 落点预览（Issue
+   #119 问题 1 / #142），指针不在节点上也不闪烁 */
 .wrap.endpointDragging .connectionPoint {
   opacity: 1;
 }
 
+/* 状态 4 拖动节点：边框连接点全显、意图点隐藏 */
+.wrap.nodeDragging .connectionPoint {
+  opacity: 1;
+}
+
+.wrap.nodeDragging .handle {
+  opacity: 0 !important;
+}
+
+/* 端点换边拖拽中：意图点同样隐藏（此时操作的是已有线端，与拉新线无关） */
+.wrap.endpointDragging .handle {
+  opacity: 0 !important;
+}
+
+/* 连接意图点（状态 1）：半透明实心、无描边；悬停（状态 2）放大 + 实心 +
+   白色箭头 + crosshair。RF Handle 的内嵌箭头子元素默认隐藏 */
 .handle {
+  display: flex;
+  align-items: center;
+  justify-content: center;
   width: 8px !important;
   height: 8px !important;
-  background: var(--accent-soft) !important;
-  border: 1px solid var(--accent) !important;
+  background: var(--accent) !important;
+  border: none !important;
   border-radius: 50%;
   opacity: 0;
+  cursor: crosshair;
   transition: opacity 0.12s ease, box-shadow 0.12s ease, width 0.12s ease, height 0.12s ease;
 }
 
-/* 悬浮 / 拖动 / 选中节点时连接点可见（Issue #101：选中后下一步通常是调连线） */
+.handleArrow {
+  display: none;
+  color: var(--bg-base);
+  font-size: 10px;
+  font-weight: 700;
+  line-height: 1;
+  user-select: none;
+}
+
+.handleArrow[data-side="left"] {
+  transform: rotate(180deg);
+}
+
+.handleArrow[data-side="top"] {
+  transform: rotate(-90deg);
+}
+
+.handleArrow[data-side="bottom"] {
+  transform: rotate(90deg);
+}
+
+/* 状态 1：悬浮 / 选中节点时意图点半透明可见 */
 .wrap:hover .handle,
-.wrap[data-selected] .handle,
-.handle:hover {
+.wrap[data-selected] .handle {
+  opacity: 0.5;
+}
+
+/* 状态 2：悬停意图点——放大为圆钮、全不透明、箭头图标显示
+   （特异性需压过状态 1 的半透明规则） */
+.wrap:hover .handle:hover {
   opacity: 1;
+  width: 18px !important;
+  height: 18px !important;
+  box-shadow: 0 0 8px 0 color-mix(in srgb, var(--accent) 30%, transparent);
+}
+
+.wrap:hover .handle:hover .handleArrow {
+  display: block;
 }
 
 /* 悬浮位（覆盖 React Flow 的边框定位规则）：元素定位补半宽 4px，使连接点
@@ -48,12 +105,6 @@
 
 .handleFloatBottom {
   bottom: -18px !important;
-}
-
-/* 鼠标压上连接点：accent 柔光（不改宽高——尺寸变化会触发 React Flow 重测
-   连接点坐标，锚点跟着漂移） */
-.handle:hover {
-  box-shadow: 0 0 8px 0 color-mix(in srgb, var(--accent) 30%, transparent);
 }
 
 /* 入口连接点（in-*）：不参与指针命中、保持隐藏，只做落点吸附目标
@@ -130,10 +181,12 @@
   pointer-events: all;
 }
 
-/* 边框连接点（节点四边中点的小圆点）：悬浮 / 选中节点时四边常显（Issue
-   #127 问题 1：只显示有线端附着的边会被当成没有连接点）。有线端附着的边
-   实色加亮（data-attached），按下抓取线端；没有线端的边按下无操作。
-   与悬浮意图点（边框外 14px，拉新线）分区：意图点拉新线，连接点抓线端。 */
+/* 边框连接点（节点四边中点的小圆点，Issue #145 状态机）：不随 hover / 选中
+   节点出现（那是意图点的场合）；只在选中连线（仅该线两端，状态 3）、拖动
+   节点（状态 4，四边全显）、端点换边拖拽（#119 / #142 落点预览）时出现。
+   有线端附着的边实色加亮（data-attached），按下抓取线端；没有线端的边按下
+   无操作。与悬浮意图点（边框外 14px，拉新线）分区：意图点拉新线，连接点
+   抓线端。 */
 .connectionPoint {
   position: absolute;
   width: 9px !important;
@@ -147,7 +200,7 @@
   z-index: 3;
 }
 
-/* 有线端附着的边：填充换 accent 实色（四边常显后区分有没有线端可抓） */
+/* 有线端附着的边：填充换 accent 实色（状态 4 拖动节点时区分有没有线端可抓） */
 .connectionPoint[data-attached] {
   background: var(--accent);
 }
@@ -161,11 +214,20 @@
   box-shadow: 0 0 0 3px color-mix(in srgb, var(--accent) 30%, transparent);
 }
 
-.wrap:hover .connectionPoint,
-.wrap[data-selected] .connectionPoint,
-.connectionPoint:hover,
+/* 状态 3 选中连线：线两端连接点显示，起点实心 / 终点空心（样式区分，
+   Issue #145 定稿图 3） */
+.connectionPoint[data-line-end="source"],
+.connectionPoint[data-line-end="target"],
 .connectionPoint[data-pending] {
   opacity: 1;
+}
+
+.connectionPoint[data-line-end="source"] {
+  background: var(--accent);
+}
+
+.connectionPoint[data-line-end="target"] {
+  background: var(--bg-base);
 }
 
 .connectionPoint[data-side="left"] {

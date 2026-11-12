@@ -359,4 +359,34 @@ describe("buildCanvasNodes（Issue #130 终态盒宽 / Issue #127 连接点抓�
       { side: "top", edgeId: "t1::b", which: "target", handleId: "in-top" },
     ]);
   });
+
+  it("状态机输入（Issue #145）：拖动节点与选中线两端经 interaction 写进节点 data", () => {
+    const draft = draftWithBranches([{ id: "t1", when: { kind: "true" }, to: { kind: "steps", ids: ["b"] } }]);
+    const canvas: CanvasDraft = {
+      nodes: { a: { x: 0, y: 0 }, b: { x: 0, y: 200 } },
+      edges: { "a->b#0": { sourceHandle: "out-bottom", targetHandle: "in-top", offset: 0 } },
+      viewport: { x: 0, y: 0, zoom: 1 },
+    };
+    const nodes = buildCanvasNodes(draft, canvas, null, null, [], {
+      edgeDragPreview: null,
+      draggingNodeId: "a",
+      lineEnds: { fromNodeId: "a", fromSide: "bottom", toNodeId: "b", toSide: "top" },
+      onConnectionPointGrab: () => {},
+    });
+    const a = nodes[0].data as StepNodeData;
+    const b = nodes[1].data as StepNodeData;
+    // 被拖节点：状态 4（边框点全显、意图点隐藏）
+    expect(a.nodeDragActive).toBe(true);
+    expect(b.nodeDragActive).toBe(false);
+    // 选中线两端：状态 3（a 承载 source 端 / b 承载 target 端，各在自身边框中点）
+    expect(a.lineEndSourceSide).toBe("bottom");
+    expect(a.lineEndTargetSide).toBeNull();
+    expect(b.lineEndSourceSide).toBeNull();
+    expect(b.lineEndTargetSide).toBe("top");
+    // 无选中线 / 无拖动：全部为空
+    const plain = buildCanvasNodes(draft, canvas);
+    expect((plain[0].data as StepNodeData).nodeDragActive).toBeFalsy();
+    expect((plain[0].data as StepNodeData).lineEndSourceSide).toBeNull();
+    expect((plain[1].data as StepNodeData).lineEndTargetSide).toBeNull();
+  });
 });

@@ -44,6 +44,11 @@ export interface StepNodeData extends Record<string, unknown> {
   endpointDragActive?: boolean;
   /** 端点拖拽中按释放判定（就近边）预演的落点边：该侧连接点高亮（Issue #142）。 */
   endpointDragPendingSide?: "left" | "right" | "top" | "bottom" | null;
+  /** 节点拖动进行中：四边连接点全显、意图点隐藏（Issue #145 状态 4）。 */
+  nodeDragActive?: boolean;
+  /** 选中连线的两端：本节点承载的端（source = 实心 / target = 空心，Issue #145 状态 3）。 */
+  lineEndSourceSide?: "left" | "right" | "top" | "bottom" | null;
+  lineEndTargetSide?: "left" | "right" | "top" | "bottom" | null;
   /** 连接点抓取信息（每条连到该节点的边端）+ 抓取回调（编辑器注入）。 */
   connectionPoints?: Array<{ side: "left" | "right" | "top" | "bottom"; edgeId: string; which: "source" | "target"; handleId: string }>;
   onConnectionPointGrab?: (nodeId: string, side: "left" | "right" | "top" | "bottom") => void;
@@ -52,12 +57,21 @@ export interface StepNodeData extends Record<string, unknown> {
 const STEP_DEFAULT_POSITION = { x: 56, y: 56 };
 
 
-/** 边框连接点（节点四边中点的小圆点）：悬浮 / 选中节点时四边常显（Issue
- *  #127 问题 1——只显示有线端附着的边，用户会把没点的边当成没有连接点）。
- *  有线端附着的边加亮（data-attached，CSS 实色填充），按下抓取连在此处的
- *  线端（优先级在编辑器侧：选中线 > 最后连上的线）；没有线端的边按下无操作。
- *  拖线接近时按 pendingSide 高亮释放后将黏贴的落点（Issue #142 落点预览）。 */
-function ConnectionPointDots({ nodeId, points, pendingSide, onGrab }: { nodeId: string; points: NonNullable<StepNodeData["connectionPoints"]>; pendingSide?: "left" | "right" | "top" | "bottom" | null; onGrab?: (nodeId: string, side: "left" | "right" | "top" | "bottom") => void }) {
+/** 边框连接点（节点四边中点的小圆点，Issue #145 状态机）：
+ *  - 选中连线时只亮这根线的两端（起点实心 data-line-end="source" / 终点空心
+ *    data-line-end="target"）；
+ *  - 节点拖动中四边全显（有线的边 data-attached 实色加亮）；
+ *  - 端点换边拖拽中四边全显 + pendingSide 落点预览（Issue #142）；
+ *  - hover 节点不显示边框点（那是意图点的场合）。
+ *  按下抓取连在此处的线端（选中线 > 最后连上的线）；没有线端的边按下无操作。 */
+function ConnectionPointDots({ nodeId, points, pendingSide, lineEndSourceSide, lineEndTargetSide, onGrab }: {
+  nodeId: string;
+  points: NonNullable<StepNodeData["connectionPoints"]>;
+  pendingSide?: "left" | "right" | "top" | "bottom" | null;
+  lineEndSourceSide?: "left" | "right" | "top" | "bottom" | null;
+  lineEndTargetSide?: "left" | "right" | "top" | "bottom" | null;
+  onGrab?: (nodeId: string, side: "left" | "right" | "top" | "bottom") => void;
+}) {
   const attached = new Set(points.map((point) => point.side));
   const sides = ["left", "right", "top", "bottom"] as const;
   return (
@@ -69,6 +83,7 @@ function ConnectionPointDots({ nodeId, points, pendingSide, onGrab }: { nodeId: 
           data-side={side}
           data-attached={attached.has(side) ? "true" : undefined}
           data-pending={side === pendingSide ? "true" : undefined}
+          data-line-end={side === lineEndSourceSide ? "source" : side === lineEndTargetSide ? "target" : undefined}
           onPointerDown={(event) => {
             if (event.button !== 0) return;
             event.stopPropagation(); // 不冒泡给节点拖拽 / 画布平移
@@ -106,13 +121,14 @@ function StepNodeWrapBase({ id, data, selected }: NodeProps<Node<StepNodeData>>)
   );
   const pendingSide = data.endpointDragPendingSide ?? connectionPendingSide ?? null;
   return (
-    <div className={`${styles.wrap} ${data.endpointDragActive ? styles.endpointDragging : ""}`} data-selected={selected || undefined}>
+    <div className={`${styles.wrap} ${data.endpointDragActive ? styles.endpointDragging : ""} ${data.nodeDragActive ? styles.nodeDragging : ""}`} data-selected={selected || undefined}>
       {/* 连接点（2026-11-09 折线五段模型改版）：四边中心、悬浮在边框外 14px
          （CSS 覆盖 RF 定位，中心在边框外 14px），hover / 选中节点时浮现。
          步骤节点：出口连接点（out-*）是可见的拖线入口；入口连接点（in-*）隐藏、
          只做落点吸附（React Flow 按 connectionRadius 就近吸附，不参与指针命中，
          边框区域的点击留给选线 / 选节点，Issue #100）。连线锚点不取连接点
-         DOM 测量位（在悬浮间隙），由 TemplateEdge 按节点矩形直接计算。 */}
+         DOM 测量位（在悬浮间隙），由 TemplateEdge 按节点矩形直接计算。
+         出口 Handle 内嵌箭头图标：意图点悬停态放大并显示拉线方向（Issue #145）。 */}
       <Handle id="in-left" type="target" position={Position.Left} className={`${styles.handle} ${styles.handleSnap} ${styles.handleFloatLeft}`} />
       <Handle id="in-top" type="target" position={Position.Top} className={`${styles.handle} ${styles.handleSnap} ${styles.handleFloatTop}`} />
       <Handle id="in-right" type="target" position={Position.Right} className={`${styles.handle} ${styles.handleSnap} ${styles.handleFloatRight}`} />
@@ -127,11 +143,26 @@ function StepNodeWrapBase({ id, data, selected }: NodeProps<Node<StepNodeData>>)
         artifact={artifact}
         selected={selected}
       />
-      <Handle id="out-left" type="source" position={Position.Left} className={`${styles.handle} ${styles.handleFloatLeft}`} />
-      <Handle id="out-right" type="source" position={Position.Right} className={`${styles.handle} ${styles.handleFloatRight}`} />
-      <Handle id="out-top" type="source" position={Position.Top} className={`${styles.handle} ${styles.handleFloatTop}`} />
-      <Handle id="out-bottom" type="source" position={Position.Bottom} className={`${styles.handle} ${styles.handleFloatBottom}`} />
-      <ConnectionPointDots nodeId={id} points={data.connectionPoints ?? []} pendingSide={pendingSide} onGrab={data.onConnectionPointGrab} />
+      <Handle id="out-left" type="source" position={Position.Left} className={`${styles.handle} ${styles.handleFloatLeft}`}>
+        <span className={styles.handleArrow} data-side="left" aria-hidden="true">←</span>
+      </Handle>
+      <Handle id="out-right" type="source" position={Position.Right} className={`${styles.handle} ${styles.handleFloatRight}`}>
+        <span className={styles.handleArrow} data-side="right" aria-hidden="true">→</span>
+      </Handle>
+      <Handle id="out-top" type="source" position={Position.Top} className={`${styles.handle} ${styles.handleFloatTop}`}>
+        <span className={styles.handleArrow} data-side="top" aria-hidden="true">↑</span>
+      </Handle>
+      <Handle id="out-bottom" type="source" position={Position.Bottom} className={`${styles.handle} ${styles.handleFloatBottom}`}>
+        <span className={styles.handleArrow} data-side="bottom" aria-hidden="true">↓</span>
+      </Handle>
+      <ConnectionPointDots
+        nodeId={id}
+        points={data.connectionPoints ?? []}
+        pendingSide={pendingSide}
+        lineEndSourceSide={data.lineEndSourceSide}
+        lineEndTargetSide={data.lineEndTargetSide}
+        onGrab={data.onConnectionPointGrab}
+      />
     </div>
   );
 }
@@ -145,6 +176,11 @@ export interface TerminalNodeData extends Record<string, unknown> {
   endpointDragActive?: boolean;
   /** 端点拖拽中按释放判定（就近边）预演的落点边：该侧连接点高亮（Issue #142）。 */
   endpointDragPendingSide?: "left" | "right" | "top" | "bottom" | null;
+  /** 节点拖动进行中：四边连接点全显、意图点隐藏（Issue #145 状态 4）。 */
+  nodeDragActive?: boolean;
+  /** 选中连线的两端：本节点承载的端（Issue #145 状态 3）。 */
+  lineEndSourceSide?: "left" | "right" | "top" | "bottom" | null;
+  lineEndTargetSide?: "left" | "right" | "top" | "bottom" | null;
   connectionPoints?: Array<{ side: "left" | "right" | "top" | "bottom"; edgeId: string; which: "source" | "target"; handleId: string }>;
   onConnectionPointGrab?: (nodeId: string, side: "left" | "right" | "top" | "bottom") => void;
 }
@@ -158,8 +194,15 @@ function TerminalNodeBase({ id, data, selected }: NodeProps<Node<TerminalNodeDat
   );
   const pendingSide = data.endpointDragPendingSide ?? connectionPendingSide ?? null;
   return (
-    <div className={`${styles.wrap} ${data.endpointDragActive ? styles.endpointDragging : ""}`} data-selected={selected || undefined}>
-      <ConnectionPointDots nodeId={id} points={data.connectionPoints ?? []} pendingSide={pendingSide} onGrab={data.onConnectionPointGrab} />
+    <div className={`${styles.wrap} ${data.endpointDragActive ? styles.endpointDragging : ""} ${data.nodeDragActive ? styles.nodeDragging : ""}`} data-selected={selected || undefined}>
+      <ConnectionPointDots
+        nodeId={id}
+        points={data.connectionPoints ?? []}
+        pendingSide={pendingSide}
+        lineEndSourceSide={data.lineEndSourceSide}
+        lineEndTargetSide={data.lineEndTargetSide}
+        onGrab={data.onConnectionPointGrab}
+      />
       <Handle id="in-left" type="target" position={Position.Left} className={`${styles.handle} ${styles.handleFloatLeft}`} />
       <Handle id="in-top" type="target" position={Position.Top} className={`${styles.handle} ${styles.handleFloatTop}`} />
       <Handle id="in-bottom" type="target" position={Position.Bottom} className={`${styles.handle} ${styles.handleFloatBottom}`} />
@@ -194,6 +237,8 @@ interface TemplateEdgeData extends Record<string, unknown> {
   /** 段级自定义折点（画布记录 waypoints，Issue #116）：存在时按折点渲染，
    *  offset 忽略；缺失 = canonical 路线（锚点 + offset 五段模型）。 */
   waypoints?: Pt[] | null;
+  /** 连线任一端点节点正在被拖动（Issue #145 状态 4）：线端圆保持显示。 */
+  anchorDragActive?: boolean;
   /** 拖拽预览（编辑器级状态映射到本边）：拖拽中的实时偏移 / 折点 / 端点位置。
    *  放在编辑器级的原因：连线选中会触发抬升重挂，组件内状态会被清零
    *  （拖拽中断、路线回退——Issue #109 后续反馈），编辑器级状态重挂安全。 */
@@ -323,6 +368,8 @@ function TemplateEdgeBase({
   // 忽略）；缺失 = canonical 路线（锚点 + offset 五段模型，v2 语义）。
   const corners: Pt[] | null = preview?.waypoints ?? (Array.isArray(edgeData.waypoints) ? edgeData.waypoints : null);
   const offset = preview?.offset ?? edgeData.offset ?? 0;
+  // 端点节点被拖动中（Issue #145 状态 4）：连线端点圆保持显示，形态跟随
+  const anchorDragActive = edgeData.anchorDragActive ?? false;
   const route = corners !== null
     ? buildWaypointRoute(sourceAnchor, targetAnchor, corners)
     : buildRoute({ source: sourceAnchor, sourceNormal, target: targetAnchor, targetNormal, offset });
@@ -437,7 +484,10 @@ function TemplateEdgeBase({
   // 手柄光标按「被抓段」的朝向显示位移轴（横段 ↕ / 竖段 ↔）：waypoint 路线
   // 每段独立平移（Issue #116 段级语义）；canonical 非直线手柄按下即转段级，
   // 直线单手柄走 offset 拖拽（轴与线垂直，公式一致）。
+  // 段级手柄只在选中时出现；线端圆点在选中或端点节点被拖动时出现
+  // （Issue #145 状态 4：拖动节点时连线端点圆保持显示，形态跟随）
   const showGrips = selected;
+  const showEndpointDots = selected || anchorDragActive;
   const gripCursor = (segment: RouteSegment) => (segmentIsHorizontal(segment) ? "ns-resize" : "ew-resize");
   return (
     <>
@@ -513,7 +563,12 @@ function TemplateEdgeBase({
                   />
                 );
               })}
-          {/* 端点手柄：抓取后拖动 = 换到锚点节点的其他边连接点 */}
+        </>
+      )}
+      {/* 端点圆：选中连线或端点节点拖动中显示（Issue #145 状态 4——拖动节点时
+          连线端点圆保持显示）；抓取后拖动 = 换到锚点节点的其他边连接点 */}
+      {showEndpointDots && (
+        <>
           <circle className={styles.edgeGripEndpoint} cx={sourceAnchor.x} cy={sourceAnchor.y} r={GRIP_ENDPOINT_RADIUS} onPointerDown={(e) => beginEndpointDrag(e, "source")} />
           <circle className={styles.edgeGripEndpoint} cx={targetAnchor.x} cy={targetAnchor.y} r={GRIP_ENDPOINT_RADIUS} onPointerDown={(e) => beginEndpointDrag(e, "target")} />
         </>
@@ -577,6 +632,8 @@ export interface EdgeInteraction {
   edgeDragPreview?: { edgeId: string; offset?: number; waypoints?: Pt[]; endpoint?: { which: "source" | "target"; handleId: string; pos: Pt; normal: Vec } } | null;
   /** 选中连线集合（选中态显式受控，权威在编辑器状态）。 */
   selectedEdgeId?: string | null;
+  /** 正在被拖动的节点 id：该节点相连的连线端点圆保持显示（Issue #145 状态 4）。 */
+  draggingNodeId?: string | null;
 }
 
 /**
@@ -594,6 +651,15 @@ export interface ConnectionPointInteraction {
   edgeDragPreview: { edgeId: string; endpoint?: { which: "source" | "target"; handleId: string; pos: Pt; normal: Vec; pendingSide?: "left" | "right" | "top" | "bottom" | null } } | null;
   /** 端点拖拽进行中的锚点节点 id：该节点候选连接点常显（Issue #119 问题 1）。 */
   endpointDragAnchorNodeId?: string | null;
+  /** 正在被拖动的节点 id：四边连接点全显、意图点隐藏（Issue #145 状态 4）。 */
+  draggingNodeId?: string | null;
+  /** 选中连线的两端（Issue #145 状态 3）：只有这两端显示边框连接点。 */
+  lineEnds?: {
+    fromNodeId: string;
+    fromSide: "left" | "right" | "top" | "bottom";
+    toNodeId: string;
+    toSide: "left" | "right" | "top" | "bottom";
+  } | null;
   /** 按下连接点：按优先级抓取线端（选中线 > 最后连上的线）。 */
   onConnectionPointGrab: (nodeId: string, side: "left" | "right" | "top" | "bottom") => void;
 }
@@ -610,6 +676,14 @@ export function buildCanvasNodes(
   // 端点拖拽中按释放判定预演的落点边（Issue #142）：只对锚点节点生效
   const pendingSideOf = (nodeId: string): "left" | "right" | "top" | "bottom" | null =>
     interaction?.endpointDragAnchorNodeId === nodeId ? interaction?.edgeDragPreview?.endpoint?.pendingSide ?? null : null;
+  // 选中连线的两端（Issue #145 状态 3）：节点承载哪一端的哪条边
+  const lineEndSideOf = (nodeId: string, which: "source" | "target"): "left" | "right" | "top" | "bottom" | null => {
+    const ends = interaction?.lineEnds;
+    if (!ends) return null;
+    if (which === "source" && ends.fromNodeId === nodeId) return ends.fromSide;
+    if (which === "target" && ends.toNodeId === nodeId) return ends.toSide;
+    return null;
+  };
   const sameStepNode = (next: Node, prev: Node | undefined): Node => {
     if (!prev) return next;
     const nextData = next.data as StepNodeData;
@@ -620,7 +694,10 @@ export function buildCanvasNodes(
       prevData.step === nextData.step &&
       prevData.entry === nextData.entry &&
       prevData.endpointDragActive === nextData.endpointDragActive &&
-      prevData.endpointDragPendingSide === nextData.endpointDragPendingSide
+      prevData.endpointDragPendingSide === nextData.endpointDragPendingSide &&
+      prevData.nodeDragActive === nextData.nodeDragActive &&
+      prevData.lineEndSourceSide === nextData.lineEndSourceSide &&
+      prevData.lineEndTargetSide === nextData.lineEndTargetSide
       ? prev
       : next;
   };
@@ -632,7 +709,10 @@ export function buildCanvasNodes(
       prev.position.x === next.position.x &&
       prev.position.y === next.position.y &&
       prevData.endpointDragActive === nextData.endpointDragActive &&
-      prevData.endpointDragPendingSide === nextData.endpointDragPendingSide
+      prevData.endpointDragPendingSide === nextData.endpointDragPendingSide &&
+      prevData.nodeDragActive === nextData.nodeDragActive &&
+      prevData.lineEndSourceSide === nextData.lineEndSourceSide &&
+      prevData.lineEndTargetSide === nextData.lineEndTargetSide
       ? prev
       : next;
   };
@@ -648,7 +728,17 @@ export function buildCanvasNodes(
         // 既有连接点测量（parseHandles），不重测就不出现连线卸载空帧（Issue #98）
         measured: { width: STEP_NODE_WIDTH, height: STEP_NODE_HEIGHT },
         selected: step.id === selectedStep,
-        data: { step, entry: step.id === draft.entry, endpointDragActive: interaction?.endpointDragAnchorNodeId === step.id, endpointDragPendingSide: pendingSideOf(step.id), connectionPoints: buildConnectionPoints(draft, canvas, step.id), onConnectionPointGrab: interaction?.onConnectionPointGrab },
+        data: {
+          step,
+          entry: step.id === draft.entry,
+          endpointDragActive: interaction?.endpointDragAnchorNodeId === step.id,
+          endpointDragPendingSide: pendingSideOf(step.id),
+          nodeDragActive: interaction?.draggingNodeId === step.id,
+          lineEndSourceSide: lineEndSideOf(step.id, "source"),
+          lineEndTargetSide: lineEndSideOf(step.id, "target"),
+          connectionPoints: buildConnectionPoints(draft, canvas, step.id),
+          onConnectionPointGrab: interaction?.onConnectionPointGrab,
+        },
       },
       prevById.get(step.id),
     ),
@@ -664,7 +754,16 @@ export function buildCanvasNodes(
           height: TERMINAL_SIZES[END_NODE_ID].height,
           measured: { width: TERMINAL_SIZES[END_NODE_ID].width, height: TERMINAL_SIZES[END_NODE_ID].height },
           selected: selectedTerminal === END_NODE_ID,
-          data: { kind: "end", endpointDragActive: interaction?.endpointDragAnchorNodeId === END_NODE_ID, endpointDragPendingSide: pendingSideOf(END_NODE_ID), connectionPoints: buildConnectionPoints(draft, canvas, END_NODE_ID), onConnectionPointGrab: interaction?.onConnectionPointGrab },
+          data: {
+            kind: "end",
+            endpointDragActive: interaction?.endpointDragAnchorNodeId === END_NODE_ID,
+            endpointDragPendingSide: pendingSideOf(END_NODE_ID),
+            nodeDragActive: interaction?.draggingNodeId === END_NODE_ID,
+            lineEndSourceSide: lineEndSideOf(END_NODE_ID, "source"),
+            lineEndTargetSide: lineEndSideOf(END_NODE_ID, "target"),
+            connectionPoints: buildConnectionPoints(draft, canvas, END_NODE_ID),
+            onConnectionPointGrab: interaction?.onConnectionPointGrab,
+          },
           deletable: true,
           selectable: true,
         },
@@ -708,6 +807,8 @@ export function buildCanvasEdges(
       (prev.markerEnd as { color?: string })?.color === (next.markerEnd as { color?: string })?.color &&
       prevData !== undefined &&
       prevData.offset === nextData.offset &&
+      // 端点节点拖动态变化必须换边对象（线端圆随拖动显示/隐藏，Issue #145）
+      prevData.anchorDragActive === nextData.anchorDragActive &&
       // 拖拽预览按引用比较：被拖边每帧换新对象，预览帧才能进重渲染（拖动
       // 实时重绘的前提，Issue #111）；未被拖的边两帧都是 null，引用保持稳定
       prevData.dragPreview === nextData.dragPreview &&
@@ -760,6 +861,7 @@ export function buildCanvasEdges(
       data: {
         offset: spec.offset,
         waypoints: spec.waypoints ?? null,
+        anchorDragActive: interaction?.draggingNodeId === from || interaction?.draggingNodeId === target,
         dragPreview: interaction?.edgeDragPreview?.edgeId === id
           ? interaction.edgeDragPreview
           : null,
