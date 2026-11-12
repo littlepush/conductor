@@ -183,15 +183,17 @@ export function BasicTab({ draft, step, isHuman, metadata, onPatchStep }: BasicT
         />
       </Field>
       <Field label="Type">
-        <Segmented
-          className={styles.seg}
-          ariaLabel="step type"
-          items={[
-            { key: "agent", label: "agent" },
-            { key: "human", label: "human" },
-            { key: "loop_count_detector", label: "loop detector" },
+        {/* Select 下拉（Issue #168，用户定稿）：内置特殊步骤类型会持续增多
+           （#151 扩展路径：表达式执行体实例等），Segmented 等分行不承载开放集合；
+           且 #167 菜单去重后 Type 是唯一的类型切换入口 */}
+        <Select
+          className={styles.box}
+          value={step.type}
+          options={[
+            { value: "agent", label: "agent" },
+            { value: "human", label: "human" },
+            { value: "loop_count_detector", label: "loop detector" },
           ]}
-          active={step.type}
           onChange={(key) => onPatchStep({ type: key as StepDraft["type"] })}
         />
       </Field>

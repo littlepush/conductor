@@ -1392,6 +1392,8 @@ function TemplateEditorBody({ server, routeName, source, metadata, fixture }: Te
               {/* 点其他区域关闭菜单的透明遮罩 */}
               <button type="button" className={styles.addMenuBackdrop} aria-label="close menu" onClick={() => setAddMenuOpen(false)} />
               <div className={styles.addMenu}>
+                {/* #167：LOOP DETECTOR 不再单列——detector 是执行体绑定（action
+                    属性）不是创建分支，创建路径 = 加 STEP → 检查面板 Type 切换 */}
                 <button
                   type="button"
                   className={styles.addMenuItem}
@@ -1401,16 +1403,6 @@ function TemplateEditorBody({ server, routeName, source, metadata, fixture }: Te
                   }}
                 >
                   <Icon name="bot" size={12} /> STEP
-                </button>
-                <button
-                  type="button"
-                  className={styles.addMenuItem}
-                  onClick={() => {
-                    setAddMenuOpen(false);
-                    addStep("loop_count_detector");
-                  }}
-                >
-                  <Icon name="workflow" size={12} /> LOOP DETECTOR
                 </button>
                 {TERMINAL_MENU_ITEMS.map((terminal) => (
                   <button
