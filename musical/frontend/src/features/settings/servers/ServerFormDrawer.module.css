@@ -31,7 +31,7 @@
 }
 
 .title {
-  font-family: var(--font-mono);
+  font-family: var(--font-body);
   font-size: 13px;
   line-height: 18px;
   font-weight: 700;
@@ -46,7 +46,7 @@
 }
 
 .label {
-  font-family: var(--font-mono);
+  font-family: var(--font-body);
   font-size: 9.5px;
   line-height: 11px;
   letter-spacing: 1px;
@@ -75,7 +75,7 @@
 /* Basic 型的就地提示（§3.3-④ 定稿文案，warn 色） */
 .basicHint {
   margin-top: 8px;
-  font-family: var(--font-mono);
+  font-family: var(--font-body);
   font-size: 9.5px;
   line-height: 1.5;
   color: var(--warn);

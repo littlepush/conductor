@@ -11,11 +11,12 @@
     "build": "vite build && node scripts/postbuild.mjs",
     "check": "tsc --noEmit",
     "lint": "eslint .",
-    "test": "vitest run",
+    "test": "npm run check:mono && vitest run",
     "visual": "node visual/run.mjs --mode=designs",
     "visual:self": "node visual/run.mjs --mode=self",
     "visual:layout": "node visual/layout-check.mjs",
-    "favicon": "node scripts/generate-favicon.mjs"
+    "favicon": "node scripts/generate-favicon.mjs",
+    "check:mono": "node scripts/check-mono-usage.mjs"
   },
   "dependencies": {
     "@fontsource/inter": "^5.3.0",

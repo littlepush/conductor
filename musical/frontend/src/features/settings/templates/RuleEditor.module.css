@@ -135,9 +135,9 @@
   gap: 6px;
 }
 
-/* 段落序标：if / else if / else（mono 小字，画布标签同族） */
+/* 段落序标：if / else if / else（界面文字用 body，#166——mono 只留给数据值） */
 .branchStage {
-  font-family: var(--font-mono), monospace;
+  font-family: var(--font-body);
   font-size: 10px;
   color: var(--text-secondary);
   text-transform: lowercase;
@@ -145,7 +145,7 @@
 
 /* continue 次要标记（命中后继续评估后续段落） */
 .branchContinue {
-  font-family: var(--font-mono), monospace;
+  font-family: var(--font-body);
   font-size: 9px;
   color: var(--text-dim);
 }

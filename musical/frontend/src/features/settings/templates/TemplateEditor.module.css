@@ -112,7 +112,7 @@
   background: none;
   color: var(--text-secondary);
   cursor: pointer;
-  font-family: var(--font-mono);
+  font-family: var(--font-body);
   font-size: 10.5px;
   letter-spacing: 1px;
   text-align: left;
