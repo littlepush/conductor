@@ -673,12 +673,42 @@ run 走 print 但**采集走 ACP 通道**（只读短连接，与 run 通道分�
 - initialize 应答**无 agentInfo**（opencode / kimi 都有）→ metadata 输出的
   agent_name / agent_version 如实为空；
 - thought_levels 恒空（档位编在 modelId 方括号参数里）；
-- 补充通道 cursor-fs：`~/.cursor/skills-cursor/<技能名>/SKILL.md`（CLI
-  内置技能，本机 20 个）；共享目录 `~/.agents/skills/` 的技能**不被 cursor
-  识别**（真机核实：三个共享技能名均未出现在会话命令清单），不扫。
+- 补充通道 cursor-fs：扫描源与顺序照抄 cursor CLI 的技能源列表（2026.11.11-b912975
+  版 index.js 的技能源定义），同名先到者优先（Issue #173，2026-11-13 起）：
+  `<cursor根>/skills/`（用户个人技能）→ `~/.claude/skills/` →
+  `~/.codex/skills/` → `~/.grok/skills/` → `~/.agents/skills/`（跨工具共享
+  目录，固定真实系统主目录，不随 CURSOR_CONFIG_DIR 转移）→
+  `<cursor根>/skills-cursor/`（CLI 内置技能，随 CLI 自动更新，目录内带
+  .sync-manifest.json 同步标记）。目录不存在按空处理（各机器的目录存在性
+  本就有差异）；全部源目录都不存在（CLI 未装）记一条 warning。
 
-真机 `baton metadata cursor --json`：ok=true、models 47 / agents 3 /
-skills 20 / commands 32 / thought_levels 0、warnings 为空。
+真机 `baton metadata cursor --json`（2026-11-13，扫描源扩展后）：ok=true、
+models 47 / agents 3 / skills 31 / commands 32 / thought_levels 0、warnings
+为空（skills 31 = 内置 20 + 共享目录 11；本机 .claude / .codex / .grok /
+skills 用户目录无叠加）。
+
+### cursor 对共享技能目录的识别（2026-11-13 复核，Issue #173）
+
+背景：cursor-fs 原先只扫 `~/.cursor/skills-cursor/`，依据是「共享目录
+`~/.agents/skills/` 的技能不被 cursor 识别」（2026-11-11 实测，被测版本
+2026.11.05-86047df）。版本升级复核清单第 5 条要求升级时复核此项，2026-11-13
+复核结论：**该结论已过期**，cursor 当前版本已识别共享目录。
+
+| 版本 | 对 `~/.agents/skills/` 的识别 | 依据 |
+| --- | --- | --- |
+| 2026.11.05-86047df | 实测未识别（当时）；index.js 技能源定义已含该目录 | 真机会话命令清单未见共享技能名（2026-11-11）；技能源静态定义与本节复核脚本（2026-11-13）。两证据矛盾，推测被 statsig 特性开关控制，**待复核**（缺的条件：cursor 账号有可用额度后对旧版复测一轮 ACP 探测） |
+| 2026.11.11-b912975 | **已识别**，共享目录 11 个技能全部以 `(user skill)` 标记出现在命令清单 | 真机（2026-11-13，ACP 通道建会话不发 prompt，不耗额度）：initialize → authenticate → session/new → `session/update` 通知嵌套载荷 `sessionUpdate=available_commands_update`，`availableCommands` 含全部共享技能（gitlab-ci / glab-cli / how-to-* / inner-k8s / jargon-blocklist / playwright-cli / take-actions）与内置技能（`(builtin skill)`） |
+
+补充两点：
+
+- cursor 的技能源不止共享目录与内置目录：index.js 技能源定义还包括
+  `~/.cursor/skills/`（用户个人技能）与 `~/.claude/skills/`、
+  `~/.codex/skills/`、`~/.grok/skills/`（第三方工具目录）。cursor-fs 的
+  扫描源已按该定义全量接入（扫描顺序照抄，同名先到者优先，与 cursor
+  自身的合并顺序一致）；
+- print 通道（run 主通道）是否同样识别共享技能**待补验**（缺的条件：
+  cursor 账号有可用额度，真实 turn 探测）；技能 catalog 是会话建立阶段
+  的同一链路（merged-agent-skills），print 与 ACP 两通道大概率一致。
 
 ### 登录探测（auth_probe=cursor）
 
@@ -723,8 +753,9 @@ macOS：`security find-generic-password -s cursor-access-token` 不带 `-w`
    （样本不足，2026-11-11 待补验）；
 4. 登录判据：Keychain 条目名是否变化（CLI 更换存储时探测会误报未登录）；
 5. skills 目录：`~/.cursor/skills-cursor/` 的布局（.sync-manifest.json
-   同步机制）是否变化；`~/.agents/skills/` 是否开始被识别（识别后应加入
-   cursor-fs 扫描源）。
+   同步机制）是否变化；CLI 技能源列表是否增删目录（2026-11-13 已按
+   2026.11.11-b912975 的列表接入六源扫描，cursor-fs 的 sources 列表与
+   CLI 的技能源定义逐项对照）。
 
 ## 实测记录：kimi 2.1.1（2026-10-20 复验）
 
