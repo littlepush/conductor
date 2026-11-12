@@ -469,6 +469,7 @@ def _validate_routing_table(
     if not isinstance(rules, list) or not rules:
         errors.append(f"{where}: routing 必须是非空规则列表")
         return
+    is_detector = steps.get(step_id, {}).get("type") == LOOP_COUNT_DETECTOR_TYPE
     default_positions: list[int] = []
     for index, rule in enumerate(rules):
         rule_where = f"{where}[{index}]"
@@ -484,8 +485,16 @@ def _validate_routing_table(
         if when is ...:
             errors.append(f"{rule_where}: 缺少 when 字段")
         elif when is True:
+            # detector 拒收 when:true（Issue #169）：detector 的存在意义就是对
+            # 内置布尔条目 loop 分支，无条件表 = 建了检测器却不看结果
+            if is_detector:
+                errors.append(
+                    f"{rule_where}: loop_count_detector 的路由规则只允许 loop 条件"
+                    '（{"output": "loop", "op": "match", "value": true/false}），'
+                    "不允许 when=true（无条件表 = 建了检测器却不看结果）"
+                )
             # true is exclusive: an unconditional table admits no other when
-            if len(rules) != 1:
+            elif len(rules) != 1:
                 errors.append(
                     f"{rule_where}: when=true 只能独占一张表（纯 always 步骤）；"
                     "混合表的兜底规则请用 otherwise，「条件并行 + 无条件并行」请用 to 列表"

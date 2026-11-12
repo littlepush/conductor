@@ -552,6 +552,20 @@ def test_human_step_constraints() -> None:
 # ---- loop-count detector steps (v4 §4.4; Issue #137 rename + Issue #151 loop signals) ----
 
 
+def test_detector_rejects_when_true_rule() -> None:
+    """detector 的路由规则拒收 when=true（Issue #169）：Always 语义不可能——
+    detector 的存在意义就是对内置布尔条目 loop 分支，无条件表 = 建了检测器却不看结果。"""
+    body = make_loop_body()
+    body["steps"]["loop_check"]["routing"] = [{"when": True, "to": "human_confirm"}]
+    expect_invalid(body, "loop_count_detector 的路由规则只允许 loop 条件")
+
+
+def test_detector_accepts_loop_boolean_atoms() -> None:
+    """detector 的 loop 布尔原子路由合法（true / false 双分支）。"""
+    body = make_loop_body()
+    validate_template(body)
+
+
 def make_loop_body(**overrides) -> dict:
     """A valid loop-count detector template: flat watch/limit, routing over the built-in boolean entry loop."""
     body: dict = {

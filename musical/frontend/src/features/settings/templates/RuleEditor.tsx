@@ -242,22 +242,29 @@ export function RuleEditor({ step, branches, selectedBranchId, stepIds, onPatchB
     });
   }
 
+  const isDetector = step?.type === "loop_count_detector";
+
   return (
     <div className={styles.editor} aria-label="edit branch table">
-      <Field label="Mode">
-        <Segmented
-          className={styles.seg}
-          ariaLabel="table mode"
-          items={[
-            { key: "conditional", label: "Conditional" },
-            { key: "always", label: "Always" },
-          ]}
-          active={mode}
-          disabledKeys={mode === "conditional" && !alwaysAllowed ? ["always"] : []}
-          disabledHint={ALWAYS_DISABLED_HINT}
-          onChange={(key) => onSetMode(key === "always")}
-        />
-      </Field>
+      {/* detector 的 Mode 行整行隐藏（Issue #169，用户定稿：页面内容不加注释文字，
+         也不做禁用 + 提示）：detector 恒为条件表（对内置布尔条目 loop 分支），
+         Always 语义不可能，二态切换本身无意义 */}
+      {isDetector ? null : (
+        <Field label="Mode">
+          <Segmented
+            className={styles.seg}
+            ariaLabel="table mode"
+            items={[
+              { key: "conditional", label: "Conditional" },
+              { key: "always", label: "Always" },
+            ]}
+            active={mode}
+            disabledKeys={mode === "conditional" && !alwaysAllowed ? ["always"] : []}
+            disabledHint={ALWAYS_DISABLED_HINT}
+            onChange={(key) => onSetMode(key === "always")}
+          />
+        </Field>
+      )}
 
       {branches.map((branch, index) => {
         const isDefault = branch.when.kind === "otherwise";

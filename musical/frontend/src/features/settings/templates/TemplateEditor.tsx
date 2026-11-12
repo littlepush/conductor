@@ -1130,7 +1130,14 @@ function TemplateEditorBody({ server, routeName, source, metadata, fixture }: Te
     const soleTrue = sourceStep.routing.length === 1 && sourceStep.routing[0].when.kind === "true";
 
     let when: BranchWhen;
-    if (uniqueEnum) {
+    if (sourceStep.type === "loop_count_detector") {
+      // detector 拖线默认条件原子（Issue #169）：Always 语义不可能——detector 的
+      // 存在意义就是对内置布尔条目 loop 分支；默认 loop=true（达标分支先连，
+      // 用户可在面板改成 false）
+      // 草稿 value 用字符串 "true"（RoutingAtom.value 是 string）；序列化时
+      // typedOperand 按条目类型（boolean）转回 JSON 布尔
+      when = { kind: "conditions", atoms: [{ output: "loop", op: "match", value: "true", values: [] }] };
+    } else if (uniqueEnum) {
       when = { kind: "conditions", atoms: [{ output: uniqueEnum.name, op: "match", value: uniqueEnum.enumValues![0], values: [] }] };
     } else if (sourceStep.routing.length === 0) {
       when = { kind: "true" };
