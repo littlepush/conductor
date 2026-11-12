@@ -11,6 +11,7 @@ import {
   type Connection,
   type Edge,
   type EdgeChange,
+  type FinalConnectionState,
   type Node,
   type NodeChange,
 } from "@xyflow/react";
@@ -38,6 +39,7 @@ import {
   DEFAULT_VIEWPORT,
   edgeKey,
   ensureEdgeSpecs,
+  handleSide,
   initialCanvasFromTemplate,
   isDefaultViewport,
   NODE_ALIGNMENT_TOLERANCE,
@@ -366,6 +368,11 @@ function TemplateEditorBody({ server, routeName, source, metadata, fixture }: Te
   useEffect(() => {
     draftRef.current = draft;
   }, [draft]);
+  // 画布草稿的事件回调读取口（onConnectEnd 落点兜底查节点矩形用，同上口径）
+  const canvasDraftRef = useRef(canvasDraft);
+  useEffect(() => {
+    canvasDraftRef.current = canvasDraft;
+  }, [canvasDraft]);
 
   const [baselineDraft, setBaselineDraft] = useState<TemplateDraft>(() => draft);
   const [baselineCanvas, setBaselineCanvas] = useState<CanvasDraft>(() => canvasDraft);
@@ -377,6 +384,9 @@ function TemplateEditorBody({ server, routeName, source, metadata, fixture }: Te
     selectedTerminalRef.current = selectedTerminal;
   }, [selectedTerminal]);
   const [selectedEdgeId, setSelectedEdgeId] = useState<string | null>(null);
+  /** 正在被拖动的节点 id（Issue #145 状态 4）：其四边连接点全显、意图点隐藏，
+   *  相连连线端点圆保持显示；onNodesChange 的 dragging 标记驱动、拖拽收尾清除。 */
+  const [draggingNodeId, setDraggingNodeId] = useState<string | null>(null);
   /** 端点拖拽进行中的锚点节点 id：锚点候选连接点常显（Issue #119 问题 1）。 */
   const [endpointDragAnchorNodeId, setEndpointDragAnchorNodeId] = useState<string | null>(null);
   /** 节点拖动对齐辅助线（画布坐标；Issue #119 问题 3）：拖动中显示，松手清除。 */
@@ -548,17 +558,34 @@ function TemplateEditorBody({ server, routeName, source, metadata, fixture }: Te
    *  线端自由跟随指针（流坐标），松手按最近边写回连接点 id。 */
 
   const prevNodesRef = useRef<Node[]>([]);
+  // 选中连线的两端（Issue #145 状态 3）：只有这两端显示边框连接点
+  const lineEnds = useMemo(() => {
+    if (!selectedEdgeId) return null;
+    const parsed = parseEdgeId(selectedEdgeId);
+    if (!parsed) return null;
+    const branchOwner = findBranch(draftRef.current, parsed.branchId);
+    if (!branchOwner) return null;
+    const key = specKeyForBranch(draftRef.current, parsed.branchId, parsed.target);
+    const spec = key ? canvasDraft.edges[key] : undefined;
+    if (!spec) return null;
+    return {
+      fromNodeId: branchOwner.step.id,
+      fromSide: handleSide(spec.sourceHandle),
+      toNodeId: parsed.target,
+      toSide: handleSide(spec.targetHandle),
+    };
+  }, [selectedEdgeId, canvasDraft]);
   const nodes = useMemo(() => {
-
-
     const next = buildCanvasNodes(draft, canvasDraft, selectedStep, selectedTerminal, prevNodesRef.current, {
       edgeDragPreview,
       endpointDragAnchorNodeId,
+      draggingNodeId,
+      lineEnds,
       onConnectionPointGrab: onConnectionPointGrabRef.current,
     });
     prevNodesRef.current = next;
     return next;
-  }, [draft, canvasDraft, selectedStep, selectedTerminal, edgeDragPreview, endpointDragAnchorNodeId]);
+  }, [draft, canvasDraft, selectedStep, selectedTerminal, edgeDragPreview, endpointDragAnchorNodeId, draggingNodeId, lineEnds]);
 
   /** 线体拖拽提交（松手一次性调用）：主干偏移绝对值写回画布记录。拖拽过程
    *  中的路径计算只在连线组件的本地状态里进行，不逐帧写受控数组——逐帧重建
@@ -779,6 +806,7 @@ function TemplateEditorBody({ server, routeName, source, metadata, fixture }: Te
       colors,
       {
         selectedEdgeIds,
+        draggingNodeId,
         onOffsetCommit: handleOffsetCommit,
         onOffsetReset: handleOffsetReset,
         onEndpointChange: handleEndpointChange,
@@ -791,7 +819,7 @@ function TemplateEditorBody({ server, routeName, source, metadata, fixture }: Te
     );
     prevEdgesRef.current = next;
     return next;
-  }, [draft, canvasDraft, colors, selectedEdgeIds, handleOffsetCommit, handleOffsetReset, handleEndpointChange, beginEdgeTrunkDrag, beginEdgeSegmentDrag, beginEdgeEndpointDrag, edgeDragPreview]);
+  }, [draft, canvasDraft, colors, selectedEdgeIds, draggingNodeId, handleOffsetCommit, handleOffsetReset, handleEndpointChange, beginEdgeTrunkDrag, beginEdgeSegmentDrag, beginEdgeEndpointDrag, edgeDragPreview]);
   /* eslint-enable react-hooks/refs */
 
   // ---- 变更应用（受控模式必须应用全部变更类型：select 变更丢弃会让 React Flow
@@ -803,9 +831,15 @@ function TemplateEditorBody({ server, routeName, source, metadata, fixture }: Te
   // 与节点实时跟手并不冲突。
   const onNodesChange = useCallback((changes: NodeChange[]) => {
     const moved: Record<string, CanvasPoint> = {};
+    let dragging: string | null = null;
+    let dragEnded: string | null = null;
     for (const change of changes) {
       if (change.type === "position" && change.position) {
         moved[change.id] = change.position;
+        // 拖动中的节点（Issue #145 状态 4）：边框连接点全显、意图点隐藏；
+        // dragging: false 的收尾变更清除状态
+        if (change.dragging) dragging = change.id;
+        else dragEnded = change.id;
       } else if (change.type === "select") {
         // 步骤与终态节点各有一个选中权威状态（渲染时显式写入节点 selected 字段）
         if (isTerminalNodeId(change.id)) {
@@ -818,6 +852,8 @@ function TemplateEditorBody({ server, routeName, source, metadata, fixture }: Te
         }
       }
     }
+    if (dragging) setDraggingNodeId(dragging);
+    else if (dragEnded) setDraggingNodeId((current) => (current === dragEnded ? null : current));
     if (Object.keys(moved).length === 1) {
       // 单节点拖动：对齐吸附（与其他节点中心线 / 边线对齐，容差带内磁吸并出
       // 辅助线，Issue #119 问题 3）；段级自定义折点随节点平移（形态跟随，
@@ -1083,7 +1119,7 @@ function TemplateEditorBody({ server, routeName, source, metadata, fixture }: Te
   // 画布拖出连线 = 新增分支（v3）：挂在 source 步骤——恰好一个可挂表的结构化条目
   // 时挂它的表（enum 取首值为缺省条件），否则挂 response 表（缺省 when: true）；
   // 建完自动选中弹分支面板，面板内继续配条件；用户实际拖用的连接点写入画布记录
-  const onConnect = useCallback((connection: Connection) => {
+  const createRule = useCallback((connection: Connection) => {
     if (!connection.source || !connection.target || connection.source === connection.target) return;
     if (isTerminalNodeId(connection.source)) return;
     const sourceStep = draftRef.current.steps.find((step) => step.id === connection.source);
@@ -1134,6 +1170,38 @@ function TemplateEditorBody({ server, routeName, source, metadata, fixture }: Te
     setSelectedTerminal(null);
     setSelectedEdgeId(edgeId(branch, connection.target));
   }, []);
+
+  const onConnect = useCallback((connection: Connection) => {
+    createRule(connection);
+  }, [createRule]);
+
+  // 释放落空兜底（Issue #144）：线端没吸到任何连接点但落在了某个节点身体上
+  // 时，按指针相对该节点矩形的就近边推导目标连接点补建规则——拖到节点上释放
+  // 即可连线，不再静默丢线；落在空白画布上仍是取消（与主流节点编辑器一致）。
+  const onConnectEnd = useCallback(
+    (event: MouseEvent | TouchEvent, state: FinalConnectionState) => {
+      if (state.toHandle) return; // 正常吸附路径，onConnect 已处理
+      const fromNodeId = state.fromHandle?.nodeId;
+      const sourceHandle = state.fromHandle?.id;
+      if (!fromNodeId || !sourceHandle) return;
+      if (isTerminalNodeId(fromNodeId)) return;
+      const clientX = "changedTouches" in event ? event.changedTouches[0]?.clientX : event.clientX;
+      const clientY = "changedTouches" in event ? event.changedTouches[0]?.clientY : event.clientY;
+      if (clientX == null || clientY == null) return;
+      const pos = reactFlow.screenToFlowPosition({ x: clientX, y: clientY });
+      const nodes = canvasDraftRef.current.nodes;
+      for (const [id, point] of Object.entries(nodes)) {
+        if (id === fromNodeId) continue;
+        const size = isTerminalNodeId(id) ? TERMINAL_SIZES[id] : { width: STEP_NODE_WIDTH, height: STEP_NODE_HEIGHT };
+        const rect = { left: point.x, top: point.y, right: point.x + size.width, bottom: point.y + size.height };
+        if (pos.x < rect.left || pos.x > rect.right || pos.y < rect.top || pos.y > rect.bottom) continue;
+        const side = nearestEdgeOfRect(rect, pos);
+        createRule({ source: fromNodeId, sourceHandle, target: id, targetHandle: `in-${side}` });
+        return;
+      }
+    },
+    [createRule, reactFlow],
+  );
 
   const onEdgesDelete = useCallback((deleted: Edge[]) => {
     const current = draftRef.current;
@@ -1362,6 +1430,9 @@ function TemplateEditorBody({ server, routeName, source, metadata, fixture }: Te
             onNodesDelete={onNodesDelete}
             onEdgesDelete={onEdgesDelete}
             onConnect={onConnect}
+            // 释放落空兜底（Issue #144）：线端没吸到连接点但落在某个节点身体上
+            // 时按就近边补建规则，不再静默丢线
+            onConnectEnd={onConnectEnd}
             // 拖拽落点（mouseup）固化：无记录连线在此推导一次并写回画布草稿
             // （用户建议的 mouseup 兜底口径），渲染期不再逐帧推导
             onNodeDragStop={() => {
@@ -1369,6 +1440,7 @@ function TemplateEditorBody({ server, routeName, source, metadata, fixture }: Te
               // 这里对无记录连线做落点定形（渲染期纯查表的最后一次补齐），
               // 并清除对齐辅助线（拖拽结束，Issue #119 问题 3）
               setAlignmentGuides(null);
+              setDraggingNodeId(null);
               setCanvasDraft((current) => ensureEdgeSpecs(current, draftRef.current));
             }}
             onNodeClick={(_, node) => {
