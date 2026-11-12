@@ -346,6 +346,11 @@ function buildConnectionPoints(
   return points;
 }
 
+/** 连接点让行判定半径（Issues #150 / #155）：指针与节点锚点（四边中点）或
+ *  端点圆的距离小于该值时，线体命中路径放行 pointerdown——不启动线体拖拽。
+ *  10px 覆盖意图点悬浮位（边框外 14px）与端点圆（r=6）的可见区域。 */
+const CONNECTION_YIELD_RADIUS = 10;
+
 function TemplateEdgeBase({
   id,
   source,
@@ -380,6 +385,37 @@ function TemplateEdgeBase({
   // 忽略）；缺失 = canonical 路线（锚点 + offset 五段模型，v2 语义）。
   const corners: Pt[] | null = preview?.waypoints ?? (Array.isArray(edgeData.waypoints) ? edgeData.waypoints : null);
   const offset = preview?.offset ?? edgeData.offset ?? 0;
+  // 连接点让行判定（Issues #150 / #155）：指针是否落在任一锚节点四边中点或
+  // 本线两端点圆的判定圆内（屏幕坐标，zoom 折算）
+  const pointerNearConnectionPoint = useCallback(
+    (clientX: number, clientY: number) => {
+      const zoom = reactFlow.getViewport().zoom || 1;
+      const radius = CONNECTION_YIELD_RADIUS;
+      const near = (vx: number, vy: number) => {
+        const rect = document.querySelector(".react-flow")?.getBoundingClientRect();
+        if (!rect) return false;
+        const sx = rect.left + vx * zoom;
+        const sy = rect.top + vy * zoom;
+        return Math.hypot(clientX - sx, clientY - sy) <= radius;
+      };
+      for (const node of [sourceNode, targetNode]) {
+        if (!node?.internals.positionAbsolute) continue;
+        const x = node.internals.positionAbsolute.x;
+        const y = node.internals.positionAbsolute.y;
+        const w = node.measured.width ?? STEP_NODE_WIDTH;
+        const h = node.measured.height ?? STEP_NODE_HEIGHT;
+        const mids = [
+          { x: x, y: y + h / 2 },
+          { x: x + w, y: y + h / 2 },
+          { x: x + w / 2, y: y },
+          { x: x + w / 2, y: y + h },
+        ];
+        if (mids.some((mid) => near(mid.x, mid.y))) return true;
+      }
+      return near(sourceAnchor.x, sourceAnchor.y) || near(targetAnchor.x, targetAnchor.y);
+    },
+    [reactFlow, sourceNode, targetNode, sourceAnchor, targetAnchor],
+  );
   // 端点节点被拖动中（Issue #145 状态 4）：连线端点圆保持显示，形态跟随
   const anchorDragActive = edgeData.anchorDragActive ?? false;
   const route = corners !== null
@@ -517,14 +553,22 @@ function TemplateEdgeBase({
         style={style}
         interactionWidth={16}
       />
-      {/* 线体命中区：透明宽路径叠在可见路径上（拖拽主干 / 双击复位 / hover 显手柄） */}
+      {/* 线体命中区：透明宽路径叠在可见路径上（拖拽主干 / 双击复位 / hover 显手柄）。
+          pointerdown 前置放行（Issues #150 / #155）：抬升的选中线 16px 命中带会盖住
+          节点意图点 / 端点圆——指针落在任一锚节点连接点判定圆（YIELD_RADIUS）内时
+          不启动线体拖拽，事件透传给下层意图点 / 端点圆 */}
       <path
         d={path}
         fill="none"
         stroke="transparent"
         strokeWidth={16}
         style={{ cursor: corners !== null ? "grab" : dragCursorFor(route.trunkAxis, route.dragSegments.length > 0) }}
-        onPointerDown={beginDrag}
+        onPointerDown={(event) => {
+          if (pointerNearConnectionPoint(event.clientX, event.clientY)) {
+            return; // 放行：让意图点 / 端点圆 / 边框连接点接收后续 pointerdown
+          }
+          beginDrag(event);
+        }}
         onDoubleClick={resetOffset}
       >
         {/* 双击 = 回默认最佳路线（唯一显式入口，Issue #119 问题 2）：hover 提示 */}
