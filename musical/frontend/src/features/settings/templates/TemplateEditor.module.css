@@ -89,6 +89,7 @@
 }
 
 .addMenu {
+  /* 浮层口径对齐 Select .panel（Issue #160）：抬升底 + 投影，与全站下拉一致 */
   position: absolute;
   top: calc(100% + 4px);
   right: 0;
@@ -96,10 +97,12 @@
   display: flex;
   flex-direction: column;
   min-width: 128px;
-  padding: 4px;
-  background: var(--bg-panel);
+  padding: 6px;
+  gap: 2px;
+  background: var(--bg-elevated);
   border: 1px solid var(--border-strong);
   border-radius: 4px;
+  box-shadow: 0 8px 20px #000000aa;
 }
 
 .addMenuItem {
@@ -119,8 +122,10 @@
   white-space: nowrap;
 }
 
+/* 悬停态对齐 Select 条目：accent-soft 底 + 主文字色（浮层自身已是抬升底，
+   hover 不能再用 bg-elevated——那是 #160 前旧底色，等于悬停无变化） */
 .addMenuItem:hover {
-  background: var(--bg-elevated);
+  background: var(--accent-soft);
   color: var(--text-primary);
 }
 
