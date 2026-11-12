@@ -517,6 +517,11 @@ function serializeStep(step: StepDraft): Record<string, unknown> {
 export function serializeTemplateDraft(draft: TemplateDraft): Record<string, unknown> {
   const steps: Record<string, unknown> = {};
   for (const step of draft.steps) {
+    // 重复 id 显式报错（Issue #165）：对象键赋值会静默覆盖同名步骤（丢数据），
+    // 正常路径不会发生（改名提交制 + patchStep 冲突防线），此处兜底拒绝序列化
+    if (step.id in steps) {
+      throw new Error(`duplicate step id: ${step.id}`);
+    }
     steps[step.id] = serializeStep(step);
   }
   const body: Record<string, unknown> = { ...draft.extra };

@@ -149,10 +149,38 @@ function LoopCheckFields({ draft, step, onPatchStep }: { draft: TemplateDraft; s
 /** Basic 页签：必填项与执行目标平铺（Name / Type / Instruction / Target 系列 / Wait）。 */
 export function BasicTab({ draft, step, isHuman, metadata, onPatchStep }: BasicTabProps) {
   const isDetector = step.type === "loop_count_detector";
+  // 步骤名提交制（Issue #165）：改名会全量迁移画布键与全部规则目标，逐键提交
+  // 曾在与现存步骤同名的中间态（如敲 design_loop_detect 敲到 design）产生重复
+  // id 并静默吞步骤——本地编辑态，blur / Enter 才提交；与其他步骤重名时拒绝提交
+  const [nameDraft, setNameDraft] = useState<string | null>(null);
+  const nameValue = nameDraft ?? step.id;
+  const nameConflict =
+    nameDraft !== null && nameDraft !== step.id && draft.steps.some((item) => item.id === nameDraft);
+  const commitName = () => {
+    if (nameDraft === null) return;
+    const next = nameDraft.trim();
+    if (next !== step.id && next !== "" && !draft.steps.some((item) => item.id === next)) {
+      onPatchStep({ id: next });
+    }
+    setNameDraft(null);
+  };
   return (
     <div className={styles.tabBody}>
       <Field label="Name">
-        <Input className={styles.box} value={step.id} onChange={(id) => onPatchStep({ id })} ariaLabel="step name" />
+        <Input
+          className={styles.box}
+          value={nameValue}
+          onChange={(id) => setNameDraft(id)}
+          onBlur={commitName}
+          onKeyDown={(event) => {
+            if (event.key === "Enter") {
+              event.preventDefault();
+              commitName();
+            }
+          }}
+          ariaLabel="step name"
+          error={nameConflict ? "duplicate step id" : undefined}
+        />
       </Field>
       <Field label="Type">
         <Segmented

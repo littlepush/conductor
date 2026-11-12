@@ -17,10 +17,13 @@ interface InputProps {
   className?: string;
   style?: React.CSSProperties;
   ariaLabel?: string;
+  /** 键盘事件透传（提交制输入用 Enter 提交，Issue #165）。 */
+  onKeyDown?: (event: React.KeyboardEvent<HTMLInputElement>) => void;
+  onBlur?: () => void;
 }
 
 export const Input = forwardRef<HTMLInputElement, InputProps>(function Input(
-  { value, onChange, placeholder, disabled = false, error = null, type = "text", className, style, ariaLabel },
+  { value, onChange, placeholder, disabled = false, error = null, type = "text", className, style, ariaLabel, onKeyDown, onBlur },
   ref,
 ) {
   const fieldClasses = [
@@ -46,6 +49,8 @@ export const Input = forwardRef<HTMLInputElement, InputProps>(function Input(
           aria-label={ariaLabel}
           aria-invalid={error !== null}
           onChange={(event) => onChange(event.target.value)}
+          onKeyDown={onKeyDown}
+          onBlur={onBlur}
         />
       </div>
       {error && (

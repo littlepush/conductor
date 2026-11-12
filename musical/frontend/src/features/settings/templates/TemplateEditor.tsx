@@ -921,6 +921,12 @@ function TemplateEditorBody({ server, routeName, source, metadata, fixture }: Te
 
   const patchStep = useCallback(
     (id: string, patch: Partial<TemplateDraft["steps"][number]>) => {
+      // 改名冲突防御（Issue #165）：目标 id 与其他现存步骤重名时拒绝落草稿——
+      // 草稿出现重复 id 后，序列化按对象键写入会静默吞掉同名步骤（数据破坏）。
+      // 正常路径不会走到这里（输入框为提交制且已做冲突校验），此为运行期防线。
+      if (patch.id !== undefined && patch.id !== id && draftRef.current.steps.some((step) => step.id === patch.id)) {
+        return;
+      }
       setDraft((current) => {
         const renameTo = patch.id !== undefined && patch.id !== id ? patch.id : null;
         // v4：规则表长在步骤内（step.routing），改名只需改步骤自身与其它步骤

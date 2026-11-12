@@ -1,6 +1,7 @@
 import { fireEvent, render, screen } from "@testing-library/react";
 import { describe, expect, it, vi } from "vitest";
 
+
 import type { OutputEntry, StepDraft, TemplateDraft } from "./model";
 import { IoTab, StepInspector, type InspectorTab } from "./StepInspector";
 
@@ -85,6 +86,51 @@ describe("StepInspector 页签（Routes 页签已删除，Issue #110）", () => 
 // v4（#151）：Outputs 区首行 = 内置条目只读行（执行输出 / 提交文本，禁止编辑
 // 删除，不出现数据层键名）；Format 下拉没有 origin；human 步骤只允许 enum；
 // via 已删除。
+describe("步骤名提交制（Issue #165）", () => {
+  const setup = () => {
+    const onPatchStep = vi.fn();
+    render(
+      <StepInspector
+        draft={draftWith([stepDraft("design"), stepDraft("review")])}
+        step={stepDraft("review")}
+        tab={"Basic" as InspectorTab}
+        onTabChange={() => undefined}
+        metadata={null}
+        onPatchStep={onPatchStep}
+        onRemoveStep={() => undefined}
+      />,
+    );
+    const input = screen.getByRole("textbox", { name: "step name" }) as HTMLInputElement;
+    return { onPatchStep, input };
+  };
+
+  it("输入过程不提交改名（逐键不落草稿）", () => {
+    const { onPatchStep, input } = setup();
+    fireEvent.change(input, { target: { value: "design" } });
+    fireEvent.change(input, { target: { value: "design_" } });
+    expect(onPatchStep).not.toHaveBeenCalled();
+  });
+
+  it("与其他步骤重名时编辑中标红，blur / Enter 均不提交", () => {
+    const { onPatchStep, input } = setup();
+    fireEvent.change(input, { target: { value: "design" } });
+    // 编辑中即标红（error 提示只在草稿未提交时存在）
+    expect(document.body.textContent).toContain("duplicate step id");
+    fireEvent.blur(input);
+    expect(onPatchStep).not.toHaveBeenCalled();
+    fireEvent.change(input, { target: { value: "design" } });
+    fireEvent.keyDown(input, { key: "Enter" });
+    expect(onPatchStep).not.toHaveBeenCalled();
+  });
+
+  it("合法新名在 blur / Enter 时提交", () => {
+    const { onPatchStep, input } = setup();
+    fireEvent.change(input, { target: { value: "design_loop_detect" } });
+    fireEvent.blur(input);
+    expect(onPatchStep).toHaveBeenCalledWith({ id: "design_loop_detect" });
+  });
+});
+
 describe("IoTab（v4 内置条目与条目格式）", () => {
   it("agent 步骤：Outputs 首行渲染「执行输出」只读行，无编辑 / 删除入口", () => {
     render(<IoTab draft={draftWith([stepDraft("a"), stepDraft("b")])} step={stepDraft("a")} isHuman={false} onPatchStep={() => undefined} />);
