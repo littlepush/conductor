@@ -104,7 +104,7 @@ describe("TransitionPanel（步骤规则表面板）", () => {
     ]);
     const alwaysRadio = screen.getByRole("radio", { name: "Always" });
     expect(alwaysRadio.getAttribute("aria-disabled")).toBe("true");
-    expect(alwaysRadio.getAttribute("title")).toBe("when=true 只能独占一张表——必须先把其他规则全部删除，才能改成 always");
+    expect(alwaysRadio.getAttribute("title")).toBe("when=true must be the only rule — delete the other rules first");
     // 点击被吞（onChange 不触发）
     fireEvent.click(alwaysRadio);
     expect(onSetMode).not.toHaveBeenCalled();
@@ -118,7 +118,7 @@ describe("TransitionPanel（步骤规则表面板）", () => {
     expect(screen.queryByPlaceholderText("entry")).toBeNull();
     expect(screen.queryByPlaceholderText("value")).toBeNull();
     // 加条件按钮也不出现（true 独占，条件行无意义）
-    expect(screen.queryByText("+ 加条件（AND）")).toBeNull();
+    expect(screen.queryByText("Add condition (AND)")).toBeNull();
   });
 
   it("Always 模式（唯一 when:true 段）切换 Conditional：onSetMode(false)", () => {
@@ -160,7 +160,7 @@ describe("TransitionPanel（步骤规则表面板）", () => {
     expect(onPatchBranch.mock.calls[0][1].to).toEqual({ kind: "end" });
   });
 
-  it("条件行编辑：换操作符 in / 换值 / 换条目 / 删行 / 加条件（AND）", () => {
+  it("条件行编辑：换操作符 in / 换值 / 换条目 / 删行 / Add condition (AND)", () => {
     const { onPatchBranch } = renderPanel([branchDraft("t1")], { selectedBranchId: "t1" });
     // 操作符切换：match → in（getByText 的字符串匹配按规范化文本比较，双空格折叠为单空格）
     fireEvent.click(screen.getByText("= match"));
@@ -174,7 +174,7 @@ describe("TransitionPanel（步骤规则表面板）", () => {
     });
     // 加条件（AND）：追加一颗原子（首个可作条件条目 = v，enum 取首枚举值）
     onPatchBranch.mockClear();
-    fireEvent.click(screen.getByText("+ 加条件（AND）"));
+    fireEvent.click(screen.getByText("Add condition (AND)"));
     expect(onPatchBranch.mock.calls[0][1].when.kind).toBe("conditions");
     // 删行：移除首颗原子
     onPatchBranch.mockClear();
@@ -199,11 +199,11 @@ describe("TransitionPanel（步骤规则表面板）", () => {
     expect(screen.queryByRole("option", { name: "tags" })).toBeNull();
   });
 
-  it("+ Add branch 插在 else 之前；+ Add else 只在无默认规则时出现", () => {
+  it("Add branch 插在 else 之前；Add else 只在无默认规则时出现", () => {
     const { onAddBranch, onAddElse } = renderPanel([branchDraft("t1")]);
-    fireEvent.click(screen.getByText("+ Add branch"));
+    fireEvent.click(screen.getByText("Add branch"));
     expect(onAddBranch).toHaveBeenCalledWith(1); // 无 else → 追加为末段
-    fireEvent.click(screen.getByText("+ Add else"));
+    fireEvent.click(screen.getByText("Add else"));
     expect(onAddElse).toHaveBeenCalled();
   });
 

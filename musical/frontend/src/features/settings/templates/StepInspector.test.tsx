@@ -132,18 +132,18 @@ describe("步骤名提交制（Issue #165）", () => {
 });
 
 describe("IoTab（v4 内置条目与条目格式）", () => {
-  it("agent 步骤：Outputs 首行渲染「执行输出」只读行，无编辑 / 删除入口", () => {
+  it("agent 步骤：Outputs 首行渲染 StepResponse 只读行，无编辑 / 删除入口", () => {
     render(<IoTab draft={draftWith([stepDraft("a"), stepDraft("b")])} step={stepDraft("a")} isHuman={false} onPatchStep={() => undefined} />);
-    expect(screen.getByText("执行输出")).toBeTruthy();
+    expect(screen.getByText("StepResponse")).toBeTruthy();
     expect(screen.getByText("builtin")).toBeTruthy();
     // 只读行没有条目名输入框与删除按钮
     expect(screen.queryByLabelText("output entry name")).toBeNull();
     expect(screen.queryByLabelText("remove entry")).toBeNull();
   });
 
-  it("human 步骤：内置行显示「提交文本」，Outputs 标题标注 enum only", () => {
+  it("human 步骤：内置行同样显示 StepResponse，Outputs 标题标注 enum only", () => {
     render(<IoTab draft={draftWith([humanDraft("h"), stepDraft("b")])} step={humanDraft("h")} isHuman onPatchStep={() => undefined} />);
-    expect(screen.getByText("提交文本")).toBeTruthy();
+    expect(screen.getByText("StepResponse")).toBeTruthy();
     expect(screen.getByText("Outputs · enum only")).toBeTruthy();
   });
 

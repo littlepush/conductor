@@ -42,7 +42,7 @@ export interface RuleEditorProps {
 }
 
 /** Always 模式在多规则时禁用的提示文案（与服务端校验文案同口径：true 只能独占一张表）。 */
-const ALWAYS_DISABLED_HINT = "when=true 只能独占一张表——必须先把其他规则全部删除，才能改成 always";
+const ALWAYS_DISABLED_HINT = "when=true must be the only rule — delete the other rules first";
 
 /** 原子行删除按钮的可访问名（行内无文本标签）。 */
 const REMOVE_ROW_LABEL = "remove condition";
@@ -340,7 +340,7 @@ export function RuleEditor({ step, branches, selectedBranchId, stepIds, onPatchB
                     ]);
                   }}
                 >
-                  <Icon name="plus" size={11} /> + 加条件（AND）
+                  <Icon name="plus" size={11} /> Add condition (AND)
                 </button>
               </div>
             ) : null}
@@ -394,12 +394,12 @@ export function RuleEditor({ step, branches, selectedBranchId, stepIds, onPatchB
         <div className={styles.addRow}>
           {/* 插在默认规则（else）之前；无 else 时追加为末段 */}
           <ButtonGhostAdd
-            label="+ Add branch"
+            label="Add branch"
             onClick={() => onAddBranch(hasElse ? branches.length - 1 : branches.length)}
           />
           {!hasElse && (
             <ButtonGhostAdd
-              label="+ Add else"
+              label="Add else"
               onClick={() => onAddElse()}
             />
           )}

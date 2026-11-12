@@ -115,14 +115,18 @@ export const DETECTOR_LOOP_ENTRY = "loop";
 /** 内置条目键后缀：每个步骤完成时引擎把执行输出写入 <step_id>.step_response。 */
 export const BUILTIN_RESPONSE_KEY_SUFFIX = ".step_response";
 
-/** 步骤的内置条目键（数据层；编排界面展示为「执行输出」/「提交文本」，不出现 response 字样）。 */
+/** 步骤的内置条目键（数据值形态；界面显示名 StepResponse，见 #154）。 */
 export function builtinResponseKey(stepId: string): string {
   return `${stepId}${BUILTIN_RESPONSE_KEY_SUFFIX}`;
 }
 
-/** 内置条目的界面显示名：human 步骤 = 提交文本，其余（agent / detector）= 执行输出。 */
+/** 内置条目的界面显示名（#154）：统一 StepResponse（human / agent 同名）。 */
 export function builtinResponseLabel(step: Pick<StepDraft, "type">): string {
-  return step.type === "human" ? "提交文本" : "执行输出";
+  // 非用户输入一律英文（#154）：内置条目显示名统一 StepResponse；human / agent
+  // 的类型差异由步骤 id 表达，不再用两个中文词区分。参数保留（调用点已按类型
+  // 传参），前缀下划线标注未使用以过 lint。
+  void step;
+  return "StepResponse";
 }
 
 /** 供选择器使用的内置条目选项（extra_inputs / final_response 的 key 空间）。detector 的 loop 不进池（布尔值对注入无意义）。 */

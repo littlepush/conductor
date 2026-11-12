@@ -308,7 +308,7 @@ export function IoTab({ draft, step, isHuman, onPatchStep }: IoTabProps) {
       <div className={styles.sectionTitle}>{isHuman ? "Outputs · enum only" : `Outputs · ${step.outputs.length}`}</div>
       {/* 内置条目只读行（v4）：引擎完成时写入的执行输出 / 提交文本，不可编辑不可删 */}
       <div className={styles.builtinEntry} aria-label="builtin output entry">
-        <span className={styles.builtinName}>{isHuman ? "提交文本" : "执行输出"}</span>
+        <span className={styles.builtinName}>StepResponse</span>
         <span className={styles.builtinLock}>builtin</span>
       </div>
       {step.outputs.map((entry, index) => (

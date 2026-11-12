@@ -415,10 +415,10 @@ describe("内置条目（step_response）", () => {
     expect(builtinResponseKey("archer")).toBe("archer.step_response");
     const options = builtinArtifactOptions(draft.steps);
     expect(options).toHaveLength(draft.steps.length);
-    expect(options[0]).toEqual({ key: "archer.step_response", label: "archer · 执行输出" });
+    expect(options[0]).toEqual({ key: "archer.step_response", label: "archer · StepResponse" });
   });
 
-  it("human 步骤显示提交文本，其余显示执行输出", () => {
+  it("内置条目显示名统一 StepResponse（human / agent 同名，#154）", () => {
     const humanDraft = parseTemplateBody({
       name: "free-judge",
       entry: "note",
@@ -428,10 +428,10 @@ describe("内置条目（step_response）", () => {
       },
     });
     expect(builtinArtifactOptions(humanDraft.steps)).toEqual([
-      { key: "note.step_response", label: "note · 提交文本" },
-      { key: "judge.step_response", label: "judge · 执行输出" },
+      { key: "note.step_response", label: "note · StepResponse" },
+      { key: "judge.step_response", label: "judge · StepResponse" },
     ]);
-    expect(builtinLabelOf("note.step_response", humanDraft.steps)).toBe("note · 提交文本");
+    expect(builtinLabelOf("note.step_response", humanDraft.steps)).toBe("note · StepResponse");
     expect(builtinLabelOf("plan", humanDraft.steps)).toBeNull();
   });
 });
