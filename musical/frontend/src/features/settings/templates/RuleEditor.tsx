@@ -201,7 +201,9 @@ function AtomRow({
         value={atom.op}
         options={operators.map((op) => ({
           value: op,
-          label: op === "match" ? "=  match" : op === "in" ? "∈  in" : op === "contains" ? "∋  contains" : "∩  contains_any",
+          // 操作符只显示符号（Issue #157，用户定稿）：= ∈ ∋ ∩——与画布连线标签
+          // （conditionLabelFragment）同口径，给条目名与值让出宽度
+          label: op === "match" ? "=" : op === "in" ? "∈" : op === "contains" ? "∋" : "∩",
         }))}
         onChange={(op) => setOperator(op as ConditionOperator)}
       />

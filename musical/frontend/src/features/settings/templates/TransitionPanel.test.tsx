@@ -113,8 +113,9 @@ describe("TransitionPanel（步骤规则表面板）", () => {
   it("无条件规则不渲染任何运算符 / 值控件（#149：Always 段不得出现 = match 下拉）", () => {
     renderPanel([{ id: "t1", when: { kind: "true" }, to: { kind: "steps", ids: ["b"] } }]);
     // 无 "= match" 操作符下拉、无条目选择器、无值输入
-    expect(screen.queryByText("=  match")).toBeNull();
-    expect(screen.queryByText("∈  in")).toBeNull();
+    // 无条件规则不渲染运算符（#149）；操作符只显示符号（#157）
+    expect(screen.queryByText("=")).toBeNull();
+    expect(screen.queryByText("∈")).toBeNull();
     expect(screen.queryByPlaceholderText("entry")).toBeNull();
     expect(screen.queryByPlaceholderText("value")).toBeNull();
     // 加条件按钮也不出现（true 独占，条件行无意义）
@@ -162,9 +163,9 @@ describe("TransitionPanel（步骤规则表面板）", () => {
 
   it("条件行编辑：换操作符 in / 换值 / 换条目 / 删行 / Add condition (AND)", () => {
     const { onPatchBranch } = renderPanel([branchDraft("t1")], { selectedBranchId: "t1" });
-    // 操作符切换：match → in（getByText 的字符串匹配按规范化文本比较，双空格折叠为单空格）
-    fireEvent.click(screen.getByText("= match"));
-    fireEvent.click(screen.getByRole("option", { name: "∈ in" }));
+    // 操作符切换：match → in（操作符显示只留符号，#157）
+    fireEvent.click(screen.getByText("="));
+    fireEvent.click(screen.getByRole("option", { name: "∈" }));
     const firstCall = onPatchBranch.mock.calls[0];
     expect(firstCall[0]).toBe("t1");
     expect(firstCall[1].when).toEqual({
