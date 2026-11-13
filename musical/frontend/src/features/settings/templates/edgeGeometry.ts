@@ -91,7 +91,7 @@ export function buildRoute(input: RouteInput): Route {
     // 拐点 = 源锚点所在竖线 × 目标锚点所在横线，正交且不反折
     if ((input.target.x - input.source.x) * input.sourceNormal.x + (input.target.y - input.source.y) * input.sourceNormal.y <= 0) {
       trunkAxis = input.targetNormal;
-      raw = cornerRoute(input);
+      raw = cornerRoute(input, offset);
     } else {
       // 对向（两边相对）：短1 → 折1 → 长 → 折2 → 短2，主干沿源法线方向
       raw = facingRoute(input, offset, stub, trunkAxis);
@@ -101,16 +101,32 @@ export function buildRoute(input: RouteInput): Route {
     trunkAxis = input.sourceNormal;
     raw = wrapRoute(input, offset, stub, trunkAxis);
   } else {
-    // 垂直（两边互相垂直）：L 形，拐点取两条法线的交点；offset 无主干可移，忽略
-    trunkAxis = input.targetNormal;
-    raw = cornerRoute(input);
+    // 垂直（两边互相垂直）：L 形，拐点取两条法线的交点；offset 沿可拖主干腿
+    // 平移拐点（Issue #159：合并主干段 = 可拖主干，见 cornerRoute）。trunkAxis
+    // 取合并主干腿（长腿）的行进方向——拖拽投影轴 = 腿的法向 = 拐点平移轴，
+    // 光标提示与实际位移方向一致
+    trunkAxis =
+      Math.abs(input.target.x - input.source.x) >= Math.abs(input.target.y - input.source.y)
+        ? { x: 1, y: 0 }
+        : { x: 0, y: 1 };
+    raw = cornerRoute(input, offset);
   }
   const points = mergeCollinear(raw);
   const segments: RouteSegment[] = [];
   for (let i = 1; i < points.length; i += 1) segments.push({ a: points[i - 1], b: points[i] });
   // 可拖段过滤微段（Issue #139）：近对齐节点在折1 / 折2 / 主干衔接处会留下
   // 亚像素级水平微段，肉眼不可见但会被判为横段，渲染出错向拖拽手柄
-  const dragSegments = segments.length <= 1 ? segments : segments.slice(1, segments.length - 1).filter((segment) => segLength(segment) >= MIN_DRAG_SEGMENT_LENGTH);
+  // L 形（恰两段，#159）：按五段模型退化分解——一段是锚点短桩（不可拖），
+  // 另一段是主干 + 对侧短桩的合并段（可拖，沿其法向拖 = 平移拐点）。
+  // 判定：长腿 = 合并主干（拐点平移只改长腿的长度与拐点位置，短桩腿长度
+  // 恒为 stub 且贴锚点——退化口径下长腿显著长于桩长）
+  let dragSegments: RouteSegment[];
+  if (segments.length === 2 && segments.some((segment) => segLength(segment) >= STUB_LENGTH * 2)) {
+    const trunkSegment = segLength(segments[0]) >= segLength(segments[1]) ? segments[0] : segments[1];
+    dragSegments = trunkSegment === segments[0] ? [segments[0]] : [segments[1]];
+  } else {
+    dragSegments = segments.length <= 1 ? segments : segments.slice(1, segments.length - 1).filter((segment) => segLength(segment) >= MIN_DRAG_SEGMENT_LENGTH);
+  }
   let longest = segments[0];
   for (const segment of segments) {
     if (segLength(segment) > segLength(longest)) longest = segment;
@@ -278,10 +294,19 @@ function wrapRoute(input: RouteInput, offset: number, stub: number, axis: Vec): 
 
 /** 垂直：L 形两段一弯，拐点取两条法线所在直线的交点。几何不顺（拐点落在行进
  *  反侧）时照常渲染，由用户换连接点自行调整（设计口径）。 */
-function cornerRoute(input: RouteInput): Pt[] {
-  const corner =
-    input.sourceNormal.x !== 0 ? { x: input.target.x, y: input.source.y } : { x: input.source.x, y: input.target.y };
-  return [input.source, corner, input.target];
+function cornerRoute(input: RouteInput, offset: number): Pt[] {
+  // L 形拐点按 offset 平移（Issue #159）：五段模型的退化态——一腿 = 锚点短桩，
+  // 另一腿 = 主干 + 对侧短桩合并段；offset 沿可拖主干腿的法向移动拐点。
+  // 两段正交 L 的拐点被两条锚点法线钉死，没有平移自由度——直接挪拐点会产出
+  // 斜腿（连线不出斜线是硬口径，Issue #127）。offset ≠ 0 时展开为三段正交 Z：
+  // 拐点位移由新插入的中间段吸收，锚点端与目标端的腿保持正交；offset = 0 时
+  // 中间点共线合并退化回标准 L。
+  if (input.sourceNormal.x !== 0) {
+    const y = input.source.y + offset;
+    return [input.source, { x: input.source.x, y }, { x: input.target.x, y }, input.target];
+  }
+  const x = input.source.x + offset;
+  return [input.source, { x, y: input.source.y }, { x, y: input.target.y }, input.target];
 }
 
 function dot(p: Pt, v: Vec): number {

@@ -114,7 +114,7 @@ describe("buildRoute：垂直对向（A 顶缘出 → C 底缘进，C 在右上�
 });
 
 describe("buildRoute：垂直组合（A 右缘出 → B 顶缘进）", () => {
-  it("L 形两段一弯，拐点在两条法线的交点，无手柄，offset 忽略", () => {
+  it("L 形两段一弯，拐点在两条法线的交点；合并主干段可拖，offset 平移拐点（Issue #159）", () => {
     const base = {
       source: { x: 0, y: 0 } as Pt,
       sourceNormal: { x: 1, y: 0 },
@@ -124,9 +124,20 @@ describe("buildRoute：垂直组合（A 右缘出 → B 顶缘进）", () => {
     const route = buildRoute(base);
     expect(route.points).toHaveLength(3);
     expectPt(route.points[1], 120, 0); // 拐点 = (target.x, source.y)
-    expect(route.dragSegments).toHaveLength(0);
+    // 合并主干段 = 竖腿（长腿），纳入可拖段；短桩腿（横腿）不可拖
+    expect(route.dragSegments).toHaveLength(1);
+    expectPt(route.dragSegments[0].a, 120, 0);
+    expectPt(route.dragSegments[0].b, 120, 200);
+    // offset 沿可拖主干腿平移拐点：两段正交 L 的拐点没有平移自由度，
+    // offset ≠ 0 展开为三段正交 Z（拐点位移由中间段吸收，不出斜线，Issue #127 口径）
     const withOffset = buildRoute({ ...base, offset: 50 });
-    expect(withOffset.points).toEqual(route.points);
+    expect(withOffset.points).toHaveLength(4);
+    expectPt(withOffset.points[0], 0, 0);
+    expectPt(withOffset.points[1], 0, 50);
+    expectPt(withOffset.points[2], 120, 50);
+    expectPt(withOffset.points[3], 120, 200);
+    // offset = 0 共线合并退化回标准 L
+    expect(buildRoute({ ...base, offset: 0 }).points).toHaveLength(3);
   });
 });
 
@@ -204,7 +215,8 @@ describe("buildRoute：同向组合（两连接点同侧，A 右缘出 → B 右
     // 拐点 = (source.x, target.y)：竖直上行后水平进入，方向不反折
     expect(route.points).toHaveLength(3);
     expectPt(route.points[1], 0, -50);
-    expect(route.dragSegments).toHaveLength(0); // L 形无主干手柄
+    // L 形合并主干段可拖（Issue #159）：竖腿 = 主干 + 目标短桩合并段
+    expect(route.dragSegments).toHaveLength(1);
   });
 
   it("拖拽映射连续：offset 相邻小步变化时折点集连续变形（旧收敛规则在临界点整线瞬移约 473px，Issue #113）", () => {
