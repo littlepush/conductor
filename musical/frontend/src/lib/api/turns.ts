@@ -92,6 +92,8 @@ export interface HumanAnswer {
 }
 
 /** 人工应答请求体（api.md §5：declared 与 agent_question 两种等待类型分流）。
+ * declared 提交体二选一（Issue #204，2026-11-14，对齐底层协议）：enum 步骤
+ * {verdict}（n 选 1，不收 text）、默认步骤 {text}（纯文本，不收 verdict）。
  * agent_question 的回答形态有四样：单问题 {choice + 选填 text}（选填补充）、
  * 自由回答 {text}（不选选项，Issue #69；送达方式——直达应答或拒绝后接续——由 baton
  * 按请求形态分流，前端不感知）、多问题 {answers}（每问一个 {choice, text}
@@ -99,9 +101,9 @@ export interface HumanAnswer {
  * 选择，请用推荐答案继续"（baton 合成固定文本应答，Issue #102），不携带
  * 任何其他字段。 */
 export type HumanInputBody =
-  | { text: string; verdict?: string }
+  | { verdict: string }
+  | { text: string; verdict?: never }
   | { choice: string; text?: string }
-  | { text: string }
   | { answers: HumanAnswer[] }
   | { decline: true };
 

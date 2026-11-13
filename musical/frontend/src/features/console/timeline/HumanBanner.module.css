@@ -265,3 +265,12 @@
   max-height: 180px;
   overflow-y: auto;
 }
+
+/* declared · input 形态的只读提示行（C-Human_Banner-Declared_Input 定稿：
+   Inter Tight 11 / text-secondary；提交入口在主输入区，Issue #204） */
+.hintRow {
+  margin-top: 10px;
+  font-family: var(--font-body), var(--font);
+  font-size: 11px; /* 定稿图 C-Human_Banner-Declared_Input：hint 行 11px */
+  color: var(--text-secondary);
+}

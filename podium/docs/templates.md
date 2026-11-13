@@ -4,7 +4,7 @@
 | --- | --- |
 | 状态 | 协议 v4（GitLab #151 定稿：Step 两层模型 + 路由单表 + 内置条目 + origin / deliverables / via 删除）；模板 DSL、静态校验、编排运行期与 human 步骤的权威来源；编排切换桥接见 §7.4；agent 人工请求的收尾与异常收尾后的接续见 §8；汇聚见 §2.2 / §3 / §9 |
 | 关联 | 设计定稿 GitLab Issue #151；API 端点见 api.md §11 |
-| 日期 | 2026-11-12 协议 v4（v3 于 2026-11-11 定稿，v2 / v3 迁移口径见 §4.6）；2026-11-13 更新（Issue #158）：loop_count_detector 计数口径显式化 + 跳出自动重置与规则级 `reset` 选项（§4.4）；2026-11-14 更新（Issue #198）：`format.instruction` 两条 formatter 通道统一以「补充说明」行注入格式化要求处（§6.2–§6.4） |
+| 日期 | 2026-11-12 协议 v4（v3 于 2026-11-11 定稿，v2 / v3 迁移口径见 §4.6）；2026-11-13 更新（Issue #158）：loop_count_detector 计数口径显式化 + 跳出自动重置与规则级 `reset` 选项（§4.4）；2026-11-14 更新（Issue #198）：`format.instruction` 两条 formatter 通道统一以「补充说明」行注入格式化要求处（§6.2–§6.4）；2026-11-14 更新（Issue #204）：human 步骤提交体改为二选一（enum 步骤只收 `{verdict}`、无 enum 步骤只收 `{text}`），物化消息内容 = 所交内容（§7.1） |
 
 模板是编排工作流的声明式定义：步骤 + 转移规则 + 产物声明。一次用户输入
 （一个 turn）按模板依次调度多个 provider/agent，上下文由 podium 统一拼接。
@@ -587,15 +587,18 @@ spawn 进程——引擎执行到该步骤时 job 进入 `waiting_human` 等待�
 - **状态机**：没有默认值或本 turn 未开启自动选择时，job 进入 `waiting_human`；
   turn 保持 `running`，会话保持占用。设置默认值且本 turn 开启自动选择时，
   服务端立即写入该值并完成 job；
-- **提交协议**：`POST /api/sessions/{sid}/turns/{tid}/human-input`，body
-  `{"text": "<意见全文>", "verdict": "<结论>"}`。`text` 必填非空；声明了
-  声明了 enum 条目的步骤 `verdict` 必填且必须 ∈ 枚举（否则 400）；未声明 enum 条目的
-  步骤不允许提交 verdict；无等待中的人工确认（重复 / 迟到提交）→ 409；
+- **提交协议**：`POST /api/sessions/{sid}/turns/{tid}/human-input`，提交体
+  二选一（Issue #204，2026-11-14，对齐底层协议——原「text 恒必填 + 契约
+  步骤双必填」是实现偏离）：声明了 enum 条目的步骤只交
+  `{"verdict": "<结论>"}`（必填且 ∈ 枚举，带非空 text → 400）；未声明
+  enum 条目的步骤只交 `{"text": "<意见全文>"}`（必填非空，不允许 verdict）；
+  无等待中的人工确认（重复 / 迟到提交）→ 409；
 - **契约值直接取自 verdict**：无文本提取、无格式修复重跑（§4.3 human 例外）；
   自由文本意见需语义路由时，组合「判断步骤」承载（human 无契约输出 → 判断
   步骤的 enum 条目 → 分支）；
-- **人工输入物化**：提交成功时 text 全文写入归因于该 human job 的消息
-  （role=user、origin=human），引擎完成时写为内置条目
+- **人工输入物化**：提交成功时「所交内容」写入归因于该 human job 的消息
+  （role=user、origin=human——enum 步骤为所交 verdict 值，无 enum 步骤为
+  text 全文），引擎完成时写为内置条目
   `<step_id>.step_response`——下游读该保留名、条目值、final_response 统一
   从这些记录取值；
 - **等待横幅的输入快照**：声明了 `extra_inputs` 的 human 步骤，进入等待时把

@@ -1,0 +1,10 @@
+{
+  "benchmark": "designs/web/screens/S3.3-设置-编排画布-模板编辑器.png",
+  "ratio": 0.04324,
+  "diffCount": 56041,
+  "budget": 0.01,
+  "deviation": 0.047,
+  "structure": "pass",
+  "threshold": 0.1,
+  "archivedAt": "2026-11-13T20:33:42.249Z"
+}

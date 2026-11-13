@@ -1,0 +1,10 @@
+{
+  "benchmark": "designs/web/screens/S3.2-设置-模板列表.png",
+  "ratio": 0.01154,
+  "diffCount": 14952,
+  "budget": 0.01,
+  "deviation": 0.017,
+  "structure": "pass",
+  "threshold": 0.1,
+  "archivedAt": "2026-11-13T20:33:42.249Z"
+}

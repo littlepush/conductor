@@ -265,11 +265,12 @@ export function selectDisabled(
   return templateLocked || draft.provider === null;
 }
 
-/** 发送按钮四态（design-spec §二：同一个槽位定宽 88×29 单槽变形）。 */
-export type SendButtonState = "disabled" | "send" | "stop" | "queue";
+/** 发送按钮五态（design-spec §二：同一个槽位定宽 88×29 单槽变形；Issue #204
+ *  增补 SUBMIT——declared 等待 input 形态接管主输入区时的人工应答提交态）。 */
+export type SendButtonState = "disabled" | "send" | "stop" | "queue" | "submit";
 
 /**
- * 发送按钮状态推导：
+ * 发送按钮状态推导（非接管形态）：
  * - 有在途 turn：输入框有内容 → QUEUE（发送进排队），无内容 → STOP；
  * - 无在途 turn：有内容 → SEND，无内容 → SEND（禁用）。
  * 「有内容」= 文本或附件至少其一。
@@ -279,4 +280,14 @@ export function sendButtonState(hasRunningTurn: boolean, hasInput: boolean): Sen
     return hasInput ? "queue" : "stop";
   }
   return hasInput ? "send" : "disabled";
+}
+
+/**
+ * 接管形态的按钮状态推导（Issue #204：declared 等待 input 形态，主输入区
+ * 输入的是人工步骤应答文本）：文本非空 → SUBMIT，空文本 → 禁用。按钮文案
+ * 由接管态决定（恒为 SUBMIT），state 只管可用性。附件不参与——human-input
+ * 端点只收文本，接管期间 📎 与附件行一并隐藏。
+ */
+export function takeoverButtonState(hasText: boolean): SendButtonState {
+  return hasText ? "submit" : "disabled";
 }

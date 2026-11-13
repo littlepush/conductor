@@ -1,10 +1,12 @@
 """human-input submission endpoint and recovery chain tests (WBS C5; §4.10.2 / §4.10.3).
 
-Coverage: submission validation matrix (text required / verdict required and
-enum-checked / no-contract templates forbid verdict / 409 in three states),
-the submission flow (materialized message / contract value / transition),
-and the startup-recovery exception (waiting_human stays waiting, the turn
-stays running, and submission after a restart resumes to completion).
+Coverage: submission validation matrix (the either-or body of Issue #204 —
+an enum step takes only {verdict} (required, ∈ enum, text rejected) while a
+no-enum step takes only {text} (required, verdict rejected) / 409 in three
+states), the submission flow (materialized message / contract value /
+transition), and the startup-recovery exception (waiting_human stays
+waiting, the turn stays running, and submission after a restart resumes to
+completion).
 """
 
 from __future__ import annotations
@@ -185,11 +187,11 @@ async def test_decline_rejected_on_declared_wait(podium_config, tmp_path) -> Non
         )
         assert status == 400
         assert "decline" in resp["error"]["message"]
-        # 等待不被解除，正常提交仍走原路
+        # 等待不被解除，正常提交仍走原路（契约步骤二选一：只交 verdict）
         status, resp = await http_json(
             "POST",
             f"{pod.base_url}/api/sessions/{session_id}/turns/{turn_id}/human-input",
-            json={"text": "同意发布", "verdict": "通过"},
+            json={"verdict": "通过"},
         )
         assert status == 202
         row = await wait_turn(pod, turn_id)
@@ -214,11 +216,11 @@ async def test_human_input_submission_flow(podium_config, tmp_path) -> None:
         # 订阅会话广播：断言提交后 job 帧推给网页客户端（横幅显隐的数据源）
         collector = FrameCollector()
         pod.bus.subscribe(subscriber=collector, session_id=session_id, sub_id="test_frames")
-        # Submit
+        # Submit（契约步骤二选一：只交 verdict）
         status, resp = await http_json(
             "POST",
             f"{pod.base_url}/api/sessions/{session_id}/turns/{turn_id}/human-input",
-            json={"text": "同意发布", "verdict": "通过"},
+            json={"verdict": "通过"},
         )
         assert status == 202
         assert resp["job_id"] == job["job_id"]
@@ -235,11 +237,12 @@ async def test_human_input_submission_flow(podium_config, tmp_path) -> None:
         ]
         artifact = await pod.store.get_artifact(turn_id, "verdict")
         assert json.loads(artifact["content"]) == "通过"
-        # Materialized message: role=user / origin=human
+        # Materialized message: role=user / origin=human——契约步骤物化内容 = 所交
+        # verdict 值（Issue #204：step_response 与时间线回显取提交内容）
         human_msgs = await pod.store.list_job_messages(
             turn_id, job["job_id"], role="user", origin="human"
         )
-        assert human_msgs and human_msgs[0]["content_text"] == "同意发布"
+        assert human_msgs and human_msgs[0]["content_text"] == "通过"
         # Duplicate / late submission -> 409
         status, resp = await http_json(
             "POST",
@@ -280,16 +283,15 @@ async def test_human_input_validation_matrix(podium_config, tmp_path) -> None:
             json={"text": "x"},
         )
         assert status == 404
-        # text missing / blank
-        for payload in ({}, {"text": "  "}, {"verdict": "通过"}):
+        # 契约步骤（enum 条目）二选一：空体 / 带非空 text（互斥）/ verdict 缺失 / verdict 越界 → 400
+        for payload in (
+            {},
+            {"text": "  "},
+            {"text": "附带意见", "verdict": "通过"},
+            {"verdict": "随便"},
+        ):
             status, resp = await http_json("POST", url, json=payload)
             assert status == 400, payload
-        # verdict missing (required by the contract)
-        status, resp = await http_json("POST", url, json={"text": "同意"})
-        assert status == 400
-        # verdict outside the enum
-        status, resp = await http_json("POST", url, json={"text": "同意", "verdict": "随便"})
-        assert status == 400
         # Before a valid submission: another turn of the no-contract template (own session) checks "verdict forbidden"
         status, body2 = await http_json(
             "POST",
@@ -309,7 +311,7 @@ async def test_human_input_validation_matrix(podium_config, tmp_path) -> None:
         assert row["status"] == "completed"
         assert row["response_text"] == "意见全文"
         # The gate turn is still waiting at this point (the two turns do not affect each other); submit the valid value to close it out
-        status, _ = await http_json("POST", url, json={"text": "同意发布", "verdict": "通过"})
+        status, _ = await http_json("POST", url, json={"verdict": "通过"})
         assert status == 202
         row = await wait_turn(pod, turn_id)
         assert row["status"] == "completed"
@@ -349,7 +351,7 @@ async def test_recovery_keeps_waiting_human_and_resumes(podium_config, tmp_path)
         status, resp = await http_json(
             "POST",
             f"{pod.base_url}/api/sessions/{session_id}/turns/{turn_id}/human-input",
-            json={"text": "重启后同意", "verdict": "通过"},
+            json={"verdict": "通过"},
         )
         assert status == 202
         row = await wait_turn(pod, turn_id)
@@ -415,10 +417,10 @@ async def test_dual_human_parallel_steps_each_submit_wakes_its_own_waiter(
             raise AssertionError("the two human steps did not enter waiting at the same time")
         url = f"{pod.base_url}/api/sessions/{session_id}/turns/{turn_id}/human-input"
         # First submission: wakes one of the waiters (the endpoint attributes by job precisely)
-        status, _ = await http_json("POST", url, json={"text": "同意一", "verdict": "通过"})
+        status, _ = await http_json("POST", url, json={"verdict": "通过"})
         assert status == 202
-        # Second submission: wakes the other waiter
-        status, _ = await http_json("POST", url, json={"text": "同意二", "verdict": "通过"})
+        # Second submission: wakes the other waiter（两次交不同枚举值，物化内容可区分归属）
+        status, _ = await http_json("POST", url, json={"verdict": "驳回"})
         assert status == 202
         row = await wait_turn(pod, turn_id)
         assert row["status"] == "completed"
@@ -426,7 +428,8 @@ async def test_dual_human_parallel_steps_each_submit_wakes_its_own_waiter(
         by_step = {j["step_id"]: j["status"] for j in jobs}
         assert by_step["ask1"] == "completed" and by_step["ask2"] == "completed"
         assert by_step["join"] == "completed"
-        # Each materialized message is attributed to its own job (no cross-talk)
+        # Each materialized message is attributed to its own job (no cross-talk)——
+        # 契约步骤物化内容 = 所交 verdict 值（Issue #204）
         ask_jobs = [j for j in jobs if j["step_id"] in ("ask1", "ask2")]
         texts = {}
         for job in ask_jobs:
@@ -434,7 +437,7 @@ async def test_dual_human_parallel_steps_each_submit_wakes_its_own_waiter(
                 turn_id, job["job_id"], role="user", origin="human"
             )
             texts[job["step_id"]] = msgs[0]["content_text"] if msgs else None
-        assert sorted(texts.values()) == ["同意一", "同意二"]
+        assert sorted(texts.values()) == ["通过", "驳回"]
 
 
 @pytest.mark.asyncio

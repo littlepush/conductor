@@ -1,0 +1,10 @@
+{
+  "benchmark": "designs/web/components/C-Queue_Row.png",
+  "ratio": 0.03153,
+  "diffCount": 618,
+  "budget": 0.0346,
+  "deviation": null,
+  "structure": "pass",
+  "threshold": 0.1,
+  "archivedAt": "2026-11-13T20:33:42.247Z"
+}

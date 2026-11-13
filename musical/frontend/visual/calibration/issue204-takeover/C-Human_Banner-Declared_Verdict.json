@@ -1,0 +1,10 @@
+{
+  "benchmark": "designs/web/components/C-Human_Banner-Declared_Verdict.png",
+  "ratio": 0.06328,
+  "diffCount": 8031,
+  "budget": 0.073,
+  "deviation": null,
+  "structure": "pass",
+  "threshold": 0.1,
+  "archivedAt": "2026-11-13T20:33:42.247Z"
+}

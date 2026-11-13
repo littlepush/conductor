@@ -523,6 +523,39 @@ export const TARGETS = [
     // 基准图待设计稿重导出后重定基线，届时撤销本偏差条目。实测差异 5.161%。
     deviation: 0.06,
   },
+  // ---------- Issue #204：declared 人工步骤应答（提交体二选一协议）----------
+  {
+    name: "C-Human_Banner-Declared_Verdict",
+    kind: "component",
+    hash: "/_dev/component/human-banner-verdict",
+    benchmark: "designs/web/components/C-Human_Banner-Declared_Verdict.png",
+    // Issue #204 首次进矩阵定标：实测噪声地板 6.328%（头部标签 / 标题 / 输入
+    // 快照块的 CJK 与 mono 字形度量差，与 C-Human_Banner 5% 同形态）；通过线
+    // = 地板 + 1pp 余量。证据见 visual/calibration/issue204-takeover/。
+    budget: 0.073,
+  },
+  {
+    name: "C-Human_Banner-Declared_Input",
+    kind: "component",
+    hash: "/_dev/component/human-banner-declared",
+    benchmark: "designs/web/components/C-Human_Banner-Declared_Input.png",
+    // Issue #204 首次进矩阵定标：实测噪声地板 6.721%（同 Verdict 形态 + 提示行
+    // 文字）；通过线 = 地板 + 1pp 余量。证据见 visual/calibration/issue204-takeover/。
+    budget: 0.077,
+  },
+  {
+    name: "C-Composer-Human_Takeover",
+    kind: "component",
+    hash: "/_dev/component/composer-takeover",
+    fixture: "s2-takeover",
+    benchmark: "designs/web/components/C-Composer-Human_Takeover.png",
+    // Issue #204 定标（合流自动选择特性后复测）：选择框行为模板态两框
+    //（TEMPLATE + AUTO CHOOSE），实测噪声地板 10.698%（下拉 label/value 的
+    // mono 小字 + 占位文 + 按钮文字的字形度量差，与 C-Step_Node 11.9% 同族；
+    // 几何由包围盒锁定）；通过线 = 地板 + 1pp 余量。证据见
+    // visual/calibration/issue204-takeover/。
+    budget: 0.117,
+  },
   {
     name: "C-Queue_Row",
     kind: "component",

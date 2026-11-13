@@ -24,6 +24,7 @@ export const FIXTURE_NAMES = [
   "s2-3",
   "s2-5",
   "s2-9",
+  "s2-takeover",
   "s2-6",
   "s2-7",
   "s2-8",
@@ -56,9 +57,7 @@ export function applyFixtureMode(): () => void {
 }
 
 export type FixtureStatus<T> =
-  | { kind: "off" }
-  | { kind: "loading" }
-  | { kind: "on"; data: T };
+  { kind: "off" } | { kind: "loading" } | { kind: "on"; data: T };
 
 /**
  * 页面级 fixture 钩子：URL 带 ?fixture=<名> 且 DEV 构建时，加载 dev/fixtures 里
@@ -71,8 +70,12 @@ export function useFixture<T>(name?: FixtureName): FixtureStatus<T> {
   // 名字匹配时激活（外壳不传 name，跟随 URL 任意 fixture 取 health）。
   const urlFixture = activeFixture();
   const target = name ?? urlFixture;
-  const active = import.meta.env.DEV && target !== null && urlFixture === target;
-  const [loaded, setLoaded] = useState<{ name: FixtureName; data: unknown } | null>(null);
+  const active =
+    import.meta.env.DEV && target !== null && urlFixture === target;
+  const [loaded, setLoaded] = useState<{
+    name: FixtureName;
+    data: unknown;
+  } | null>(null);
 
   useEffect(() => {
     if (!active || target === null) return;

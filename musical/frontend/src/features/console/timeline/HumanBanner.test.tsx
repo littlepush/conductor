@@ -187,6 +187,18 @@ describe("HumanBanner question 应答（选填补充说明）", () => {
     expect(screen.queryByRole("button", { name: "DECLINE" })).toBeNull();
     expect(screen.queryByRole("button", { name: "INTERRUPT" })).toBeNull();
   });
+
+  it("声明等待（verdict）点选选项即提交 {verdict}（Issue #204 二选一协议，无文本输入）", async () => {
+    renderBanner(verdictRequest, "declared");
+    // 二选一协议下 enum 步骤没有文本输入框
+    expect(screen.queryByPlaceholderText("Type the instruction…")).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: "通过" }));
+    await vi.waitFor(() => {
+      expect(submitHumanInput).toHaveBeenCalledWith(server, "cs_1", "tn_1", {
+        verdict: "通过",
+      });
+    });
+  });
 });
 
 describe("HumanBanner 自由回答（不选选项直接发送，Issue #69）", () => {
@@ -397,19 +409,44 @@ describe("HumanBanner 回车提交的 IME 组合期判定（Issue #108）", () =
     });
   });
 
-  it("声明等待（verdict）输入框同样拦截组合期回车", () => {
+  it("声明等待（verdict）点选即提交后没有可拦截的组合期回车——输入框已随二选一协议移除（Issue #204）", () => {
     renderBanner(verdictRequest, "declared");
-    fireEvent.click(screen.getByRole("button", { name: "通过" }));
-    const input = screen.getByPlaceholderText("Type the instruction…");
-    fireEvent.compositionStart(input);
-    fireEvent.change(input, { target: { value: "同意，但先补测试" } });
-    fireEvent.keyDown(input, { key: "Enter", isComposing: true });
-    expect(submitHumanInput).not.toHaveBeenCalled();
-    fireEvent.compositionEnd(input);
-    fireEvent.keyDown(input, { key: "Enter" });
-    expect(submitHumanInput).toHaveBeenCalledWith(server, "cs_1", "tn_1", {
-      text: "同意，但先补测试",
-      verdict: "通过",
+    expect(screen.queryByRole("textbox")).toBeNull();
+  });
+});
+
+describe("HumanBanner declared · input 形态（Issue #204：只读信息条，提交入口在主输入区）", () => {
+  it("默认步骤：不渲染任何输入控件，提示行指向下方输入区", () => {
+    renderBanner(
+      { kind: "input", title: "请写下下一步指示", description: "", options: [] },
+      "declared",
+    );
+    expect(screen.getByText("请写下下一步指示")).toBeTruthy();
+    expect(screen.getByText("请在下方输入区提交应答")).toBeTruthy();
+    expect(screen.queryByRole("textbox")).toBeNull();
+    expect(screen.queryByRole("button", { name: "SUBMIT" })).toBeNull();
+    expect(screen.queryByRole("button", { name: "DECLINE" })).toBeNull();
+    expect(screen.queryByRole("button", { name: "INTERRUPT" })).toBeNull();
+  });
+
+  it("老服务端缺请求原文（request=null、wait_kind=declared）同样只读", () => {
+    renderBanner(null, "declared");
+    expect(screen.getByText("请在下方输入区提交应答")).toBeTruthy();
+    expect(screen.queryByRole("button", { name: "SUBMIT" })).toBeNull();
+  });
+
+  it("老服务端 agent_question 缺请求原文：纯文本自由回答壳保留（提交 {text}）", async () => {
+    renderBanner(null, "agent_question");
+    const input = screen.getByPlaceholderText("Type your answer…");
+    const submit = screen.getByRole("button", { name: "SUBMIT" }) as HTMLButtonElement;
+    expect(submit.disabled).toBe(true);
+    fireEvent.change(input, { target: { value: "直接按我说的做" } });
+    expect(submit.disabled).toBe(false);
+    fireEvent.click(submit);
+    await vi.waitFor(() => {
+      expect(submitHumanInput).toHaveBeenCalledWith(server, "cs_1", "tn_1", {
+        text: "直接按我说的做",
+      });
     });
   });
 });

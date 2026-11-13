@@ -294,9 +294,9 @@ async def submit_human_input(request: web.Request) -> web.Response:
       message materialization, no contract validation, no participation in
       the transition decision.
 
-    Each path has one required field (declared requires text, agent_question
-    requires choice or decline); the generic validation runs first here:
-    neither present -> 400.
+    Each path has one required field (declared takes text or verdict —
+    either-or, Issue #204; agent_question requires choice or decline); the
+    generic validation runs first here: neither present -> 400.
     """
     session_id = request.match_info["session_id"]
     turn_id = request.match_info["turn_id"]
@@ -312,6 +312,7 @@ async def submit_human_input(request: web.Request) -> web.Response:
     text = body.get("text")
     decline = body.get("decline")
     answers = body.get("answers")
+    verdict = body.get("verdict")
     if decline is not None and not isinstance(decline, bool):
         return bad_request("decline 必须是布尔值")
     if decline and _has_content(choice):
@@ -320,14 +321,19 @@ async def submit_human_input(request: web.Request) -> web.Response:
         return bad_request("decline 不携带 text：拒绝形态没有自由文本字段，备注送不到 agent")
     if decline and answers is not None:
         return bad_request("decline 不携带 answers：拒绝就是不给答案，要给答案请用 answers")
-    has_answers = isinstance(answers, list) and len(answers) > 0
-    if not decline and not _has_content(choice) and not _has_content(text) and not has_answers:
-        return bad_request(
-            "缺少应答内容：模板声明的人工确认要给 text，agent 提问的应答要给 choice、answers 或 decline"
-        )
-    verdict = body.get("verdict")
     if verdict is not None and (not isinstance(verdict, str) or not verdict.strip()):
         return bad_request("verdict 必须是非空字符串")
+    has_answers = isinstance(answers, list) and len(answers) > 0
+    if (
+        not decline
+        and not _has_content(choice)
+        and not _has_content(text)
+        and not has_answers
+        and not _has_content(verdict)
+    ):
+        return bad_request(
+            "缺少应答内容：模板声明的人工确认要给 text 或 verdict，agent 提问的应答要给 choice、answers 或 decline"
+        )
 
     job = await store.get_waiting_human_job(turn_id)
     if job is None:
@@ -373,23 +379,28 @@ async def _submit_declared_human_input(
 ) -> web.Response:
     """The submit of a declared wait (a template-declared human step): the current path.
 
-    - text is required and non-empty; for a step declaring an enum output entry
-      (the human_enum_choice formatter's domain — rendered as a choice control
-      by the frontend), verdict is required and ∈ the enum (otherwise 400); a
-      step without an enum entry does not allow submitting a verdict;
+    Either-or submit body (the protocol alignment of Issue #204, 2026-11-14 —
+    the original both-required validation was an implementation drift from the
+    protocol's intent):
+
+    - a step declaring an enum output entry (the human_enum_choice formatter's
+      domain — rendered as a choice control by the frontend) accepts only
+      {"verdict"}: verdict required and ∈ the enum, a non-blank text is
+      rejected (400) — the two never coexist;
+    - a step without an enum entry accepts only {"text"}: required non-empty,
+      a verdict is rejected (400);
     - on a successful submit: the verdict (when present) is written into the
-      entry (the artifacts table), the full text is materialized as a message
-      attributed to the human job (role=user / origin=human; the engine then
-      writes it as the built-in step_response entry), and the job is
-      completed;
+      entry (the artifacts table), and the submitted body is materialized as a
+      message attributed to the human job (role=user / origin=human — the text
+      for a non-enum step, the chosen verdict value for an enum step; the
+      engine then writes it as the built-in step_response entry), and the job
+      is completed;
     - no waiting human confirmation -> 409 (a duplicate / late submit).
     """
     session_id = request.match_info["session_id"]
     turn_id = request.match_info["turn_id"]
     text = body.get("text")
     verdict = body.get("verdict")
-    if not isinstance(text, str) or not text.strip():
-        return bad_request("text 必填且不能是空白")
     verdict = verdict.strip() if isinstance(verdict, str) else None
 
     # Entry validation: verdict is taken directly from the submit parameters, no text extraction
@@ -403,13 +414,18 @@ async def _submit_declared_human_input(
         if isinstance(fmt, dict) and fmt.get("type") == "enum" and enum_entry is None:
             enum_entry = entry
     if enum_entry is not None:
+        if isinstance(text, str) and text.strip():
+            return bad_request("该步骤声明了 enum 输出条目，只收 verdict，不收 text")
         if verdict is None:
             return bad_request("该步骤声明了 enum 输出条目，verdict 必填")
         enums = [str(v) for v in enum_entry["format"]["values"]]
         if verdict not in enums:
             return bad_request(f"verdict 必须是以下取值之一：{enums}")
-    elif verdict is not None:
-        return bad_request("该步骤未声明 enum 输出条目，不允许提交 verdict")
+    else:
+        if verdict is not None:
+            return bad_request("该步骤未声明 enum 输出条目，不允许提交 verdict")
+        if not isinstance(text, str) or not text.strip():
+            return bad_request("text 必填且不能是空白")
 
     now = now_ts()
     if enum_entry is not None:
@@ -442,16 +458,19 @@ async def _submit_declared_human_input(
     if not await store.complete_human_job(job["job_id"], finished_at=now):
         return error_response(409, "not_waiting", "该人工确认已提交")
     await _publish_job_frame(bus, store, session_id, turn_id, job["job_id"])
-    # The human input materialization (§4.10.3): the full text is written into the message record attributed to the human job;
+    # The human input materialization (§4.10.3): the submitted body is written into the message record attributed to the human job —
+    # the text for a non-enum step, the chosen verdict value for an enum step (Issue #204:
+    # step_response and the timeline display take the submitted content, whichever form it came in);
     # "previous step output" / final_response / artifact downstream uniformly take their values from this record
+    content = text if enum_entry is None else verdict
     await store.insert_message(
         turn_id=turn_id,
         session_id=session_id,
         message_id=f"hu_{job['job_id']}",
         role="user",
         origin="human",
-        content_blocks=[{"type": "text", "text": text}],
-        content_text=text,
+        content_blocks=[{"type": "text", "text": content}],
+        content_text=content,
         started_at=now,
         ended_at=now,
         job_id=job["job_id"],

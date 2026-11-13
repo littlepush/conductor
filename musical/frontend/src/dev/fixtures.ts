@@ -5,7 +5,16 @@
 // 必须幂等：StrictMode 会重复触发 effect。
 
 import type { ServerEntry } from "../lib/api/types";
-import type { MetadataAgentEntry, MetadataCommandEntry, MetadataEnvelope, MetadataModelEntry, MetadataSkillEntry, MetadataThoughtLevelEntry, ProviderSummary, StatsResponse } from "../lib/api/types";
+import type {
+  MetadataAgentEntry,
+  MetadataCommandEntry,
+  MetadataEnvelope,
+  MetadataModelEntry,
+  MetadataSkillEntry,
+  MetadataThoughtLevelEntry,
+  ProviderSummary,
+  StatsResponse,
+} from "../lib/api/types";
 import type { FixtureName } from "../lib/fixture";
 import type { FixtureHealth } from "../features/settings/hooks";
 import type { ConsoleFixture } from "../features/console/consoleFixture";
@@ -24,6 +33,7 @@ import { DRAFT_KEY_BLANK, useDraftStore } from "../stores/draft";
 import { useOpenSessionStore } from "../stores/openSession";
 import { usePanelsStore } from "../stores/panels";
 import { useServersStore } from "../stores/servers";
+import { useTimelineStore } from "../features/console/timeline/store";
 import { useUiStore } from "../stores/ui";
 import {
   FIXTURE_S2,
@@ -37,7 +47,13 @@ import {
   HINTS_S2_3,
   HINTS_S2_5,
 } from "./fixturesS2";
-import { FILE_VIEWER_CODE, FILE_VIEWER_MD, FILE_VIEWER_RICH, TERMINAL, seedTerminalOpen } from "./fixturesS2U7";
+import {
+  FILE_VIEWER_CODE,
+  FILE_VIEWER_MD,
+  FILE_VIEWER_RICH,
+  TERMINAL,
+  seedTerminalOpen,
+} from "./fixturesS2U7";
 
 export interface FixtureEntry<T> {
   data: T;
@@ -89,21 +105,39 @@ const FIXTURE_HEALTH: Record<string, FixtureHealth> = {
 
 /** 注入服务器清单并指到 local（幂等：直接覆盖 store，不写 localStorage）。 */
 function seedServers(): void {
-  useServersStore.setState({ servers: FIXTURE_SERVERS, activeServerId: "srv_local" });
+  useServersStore.setState({
+    servers: FIXTURE_SERVERS,
+    activeServerId: "srv_local",
+  });
 }
 
 /** 注入 3 条最近 workdir（S3.5 BROWSER 区「Recent workdirs」行计数用）。 */
 function seedRecentWorkdirs(): void {
   saveRecentWorkdirs([
-    { serverId: "srv_local", workdir: "~/projects/conductor", usedAt: "2026-10-26T10:00:00.000Z" },
-    { serverId: "srv_local", workdir: "~/projects/podium-ui", usedAt: "2026-10-24T15:30:00.000Z" },
-    { serverId: "srv_devbox", workdir: "~/workspace/infra", usedAt: "2026-10-20T09:12:00.000Z" },
+    {
+      serverId: "srv_local",
+      workdir: "~/projects/conductor",
+      usedAt: "2026-10-26T10:00:00.000Z",
+    },
+    {
+      serverId: "srv_local",
+      workdir: "~/projects/podium-ui",
+      usedAt: "2026-10-24T15:30:00.000Z",
+    },
+    {
+      serverId: "srv_devbox",
+      workdir: "~/workspace/infra",
+      usedAt: "2026-10-20T09:12:00.000Z",
+    },
   ]);
 }
 
 // ---------- S3.4 Providers：metadata 信封（api.md §6，baton 信封原样形态） ----------
 
-function modelEntries(count: number, duplicateGroups = 0): MetadataModelEntry[] {
+function modelEntries(
+  count: number,
+  duplicateGroups = 0,
+): MetadataModelEntry[] {
   // duplicateGroups > 0 时，末尾若干条目改成 account 前缀的重复模型
   // （走查批 G17：zcode 聚合全部账户/套餐配置的真实形态；opencode 示例 = 17 组 / 20 条）
   return Array.from({ length: count }, (_, index) => {
@@ -111,7 +145,12 @@ function modelEntries(count: number, duplicateGroups = 0): MetadataModelEntry[] 
     if (index >= count - duplicateGroups) {
       const groupIndex = index - (count - duplicateGroups);
       const base = `model-${groupIndex + 1}`;
-      const plan = ["bigmodel-individual-coding-plan", "bigmodel-offpeak-idle-plan", "team-plan"][groupIndex] ?? "team-plan";
+      const plan =
+        [
+          "bigmodel-individual-coding-plan",
+          "bigmodel-offpeak-idle-plan",
+          "team-plan",
+        ][groupIndex] ?? "team-plan";
       return {
         id: `account:${plan}/${base}`,
         provider_id: "p",
@@ -216,7 +255,10 @@ const FIXTURE_METADATA: MetadataEnvelope = {
       agent: null,
       scope: { mode: "global", workdir: null },
       duration_ms: null,
-      error: { code: "agent_start_failed", message: "agent process exited during startup" },
+      error: {
+        code: "agent_start_failed",
+        message: "agent process exited during startup",
+      },
     },
   ],
 };
@@ -277,29 +319,65 @@ const FIXTURE_SERVERS_PAGE_BASE = {
   sessionsTotal: { srv_local: 8, srv_devbox: 3 },
   providersOk: { srv_local: 3, srv_devbox: 3 },
   activeTurns: [
-    { serverId: "srv_local", sessionId: "cs_dev_pipeline", title: "dev-pipeline: 支付模块重构", status: "waiting_human", elapsed: "01:12" },
-    { serverId: "srv_local", sessionId: "cs_ws_reconnect", title: "修复 podium WS 断线重连", status: "running", elapsed: "04:33" },
-    { serverId: "srv_devbox", sessionId: "cs_review_baton", title: "review baton 上报协议实现", status: "running", elapsed: "12:07" },
+    {
+      serverId: "srv_local",
+      sessionId: "cs_dev_pipeline",
+      title: "dev-pipeline: 支付模块重构",
+      status: "waiting_human",
+      elapsed: "01:12",
+    },
+    {
+      serverId: "srv_local",
+      sessionId: "cs_ws_reconnect",
+      title: "修复 podium WS 断线重连",
+      status: "running",
+      elapsed: "04:33",
+    },
+    {
+      serverId: "srv_devbox",
+      sessionId: "cs_review_baton",
+      title: "review baton 上报协议实现",
+      status: "running",
+      elapsed: "12:07",
+    },
   ],
   lastSeenText: { srv_gpu01: "2h ago" },
 };
 
 /** 注入 U4 三服务器清单并指到 local（不写 localStorage）。 */
 function seedServersU4(): void {
-  useServersStore.setState({ servers: FIXTURE_SERVERS_U4, activeServerId: "srv_local" });
+  useServersStore.setState({
+    servers: FIXTURE_SERVERS_U4,
+    activeServerId: "srv_local",
+  });
 }
 
 /** S1 的三条最近 workdir（复刻设计稿 RECENT 行与 S1.2 补全源）。 */
 function seedRecentWorkdirsU4(): void {
   saveRecentWorkdirs([
-    { serverId: "srv_local", workdir: "~/Projects/conductor", usedAt: "2026-10-27T09:00:00.000Z" },
-    { serverId: "srv_devbox", workdir: "~/Projects/baton", usedAt: "2026-10-26T14:30:00.000Z" },
-    { serverId: "srv_local", workdir: "~/work/release", usedAt: "2026-10-24T18:22:00.000Z" },
+    {
+      serverId: "srv_local",
+      workdir: "~/Projects/conductor",
+      usedAt: "2026-10-27T09:00:00.000Z",
+    },
+    {
+      serverId: "srv_devbox",
+      workdir: "~/Projects/baton",
+      usedAt: "2026-10-26T14:30:00.000Z",
+    },
+    {
+      serverId: "srv_local",
+      workdir: "~/work/release",
+      usedAt: "2026-10-24T18:22:00.000Z",
+    },
   ]);
 }
 
 /** S1 历史页签的三条会话（复刻设计稿 S1.1 列表）。 */
-const FIXTURE_S1_SESSIONS: Record<string, import("../lib/api/types").SessionItem[]> = {
+const FIXTURE_S1_SESSIONS: Record<
+  string,
+  import("../lib/api/types").SessionItem[]
+> = {
   srv_local: [
     {
       session_id: "cs_dev_pipeline",
@@ -336,20 +414,28 @@ const FIXTURE_S1_SESSIONS: Record<string, import("../lib/api/types").SessionItem
 
 // ---------- S3.7 Statistics：stats 指标组（api.md §14，daily_days 7 与 30 两版） ----------
 
-
-function dailyEntries(days: number, counts7: number[]): StatsResponse["daily_turns"] {
+function dailyEntries(
+  days: number,
+  counts7: number[],
+): StatsResponse["daily_turns"] {
   // 窗口按 UTC 日期升序填满；7 天窗口用设计稿示例值，30 天窗口头部同 7 天，
   // 其余日期补确定性小数值（复现 7d/30d 切换的形态差异）
   const start = Date.UTC(2026, 10, 14 - days); // 7 天窗口为 11-07 至 11-13，避免截图受当天 UTC 日期影响
   return Array.from({ length: days }, (_, index) => {
-    const date = new Date(start + index * 86_400_000).toISOString().slice(0, 10);
-    const count = index < counts7.length ? (counts7[index] ?? 0) : (index * 7) % 28;
+    const date = new Date(start + index * 86_400_000)
+      .toISOString()
+      .slice(0, 10);
+    const count =
+      index < counts7.length ? (counts7[index] ?? 0) : (index * 7) % 28;
     return { date, count };
   });
 }
 
 // sessions 是当前时点快照，不随窗口切换；turns / jobs 跟随窗口
-const FIXTURE_STATS_BY_WINDOW: Record<"7" | "30", Pick<StatsResponse, "turns" | "jobs">> = {
+const FIXTURE_STATS_BY_WINDOW: Record<
+  "7" | "30",
+  Pick<StatsResponse, "turns" | "jobs">
+> = {
   "7": {
     turns: { count: 406, prev_count: 344, delta_pct: 18.0 },
     jobs: { count: 436, formatter_count: 41 },
@@ -362,7 +448,10 @@ const FIXTURE_STATS_BY_WINDOW: Record<"7" | "30", Pick<StatsResponse, "turns" | 
 
 // tokens / provider_share / outcomes 跟随窗口切换：7 天窗口的数值明显小于 30 天窗口，
 // 复现切换后卡片与面板的形态差异
-const WINDOWED_STATS: Record<"7" | "30", Pick<StatsResponse, "tokens" | "provider_share" | "outcomes">> = {
+const WINDOWED_STATS: Record<
+  "7" | "30",
+  Pick<StatsResponse, "tokens" | "provider_share" | "outcomes">
+> = {
   "7": {
     tokens: {
       input: 1500000000,
@@ -417,33 +506,98 @@ const FIXTURE_SESSIONS: Pick<StatsResponse, "sessions"> = {
 };
 
 function withChartData(stats: StatsResponse): StatsResponse {
-  const keys = ["input", "output", "cache_read", "cache_write", "reasoning_output"] as const;
+  const keys = [
+    "input",
+    "output",
+    "cache_read",
+    "cache_write",
+    "reasoning_output",
+  ] as const;
   const providerTokens = stats.provider_share.map((share, index) => {
-    const parts = Object.fromEntries(keys.map((key) => {
-      const earlier = stats.provider_share.slice(0, index).reduce((sum, item) => sum + Math.round(stats.tokens[key] * item.tokens / stats.tokens.total), 0);
-      const value = index === stats.provider_share.length - 1 ? stats.tokens[key] - earlier : Math.round(stats.tokens[key] * share.tokens / stats.tokens.total);
-      return [key, value];
-    })) as Record<(typeof keys)[number], number>;
-    return { provider: share.provider, ...parts, total: Object.values(parts).reduce((sum, value) => sum + value, 0), reported_turns: 30 };
+    const parts = Object.fromEntries(
+      keys.map((key) => {
+        const earlier = stats.provider_share
+          .slice(0, index)
+          .reduce(
+            (sum, item) =>
+              sum +
+              Math.round(
+                (stats.tokens[key] * item.tokens) / stats.tokens.total,
+              ),
+            0,
+          );
+        const value =
+          index === stats.provider_share.length - 1
+            ? stats.tokens[key] - earlier
+            : Math.round(
+                (stats.tokens[key] * share.tokens) / stats.tokens.total,
+              );
+        return [key, value];
+      }),
+    ) as Record<(typeof keys)[number], number>;
+    return {
+      provider: share.provider,
+      ...parts,
+      total: Object.values(parts).reduce((sum, value) => sum + value, 0),
+      reported_turns: 30,
+    };
   });
   const days = stats.daily_turns;
   const weights = days.map((day) => Math.max(day.count, 1));
   const weightTotal = weights.reduce((sum, value) => sum + value, 0);
   const dailyTokens = days.map((day, index) => {
-    const parts = Object.fromEntries(keys.map((key) => {
-      const earlier = weights.slice(0, index).reduce((sum, weight) => sum + Math.round(stats.tokens[key] * weight / weightTotal), 0);
-      return [key, index === days.length - 1 ? stats.tokens[key] - earlier : Math.round(stats.tokens[key] * weights[index] / weightTotal)];
-    })) as Record<(typeof keys)[number], number>;
-    return { date: day.date, ...parts, total: Object.values(parts).reduce((sum, value) => sum + value, 0), reported_turns: day.count, providers: providerTokens.map((provider) => ({
-      ...provider, total: Math.round(provider.total * weights[index] / weightTotal),
-    })) };
+    const parts = Object.fromEntries(
+      keys.map((key) => {
+        const earlier = weights
+          .slice(0, index)
+          .reduce(
+            (sum, weight) =>
+              sum + Math.round((stats.tokens[key] * weight) / weightTotal),
+            0,
+          );
+        return [
+          key,
+          index === days.length - 1
+            ? stats.tokens[key] - earlier
+            : Math.round((stats.tokens[key] * weights[index]) / weightTotal),
+        ];
+      }),
+    ) as Record<(typeof keys)[number], number>;
+    return {
+      date: day.date,
+      ...parts,
+      total: Object.values(parts).reduce((sum, value) => sum + value, 0),
+      reported_turns: day.count,
+      providers: providerTokens.map((provider) => ({
+        ...provider,
+        total: Math.round((provider.total * weights[index]) / weightTotal),
+      })),
+    };
   });
   const first = new Date(`${days[0].date}T00:00:00Z`);
   const trendHistory = Array.from({ length: 6 }, (_, index) => ({
-    date: new Date(first.getTime() - (6 - index) * 86400000).toISOString().slice(0, 10),
-    input: 0, output: 0, cache_read: 0, cache_write: 0, reasoning_output: 0, total: 0, reported_turns: 0,
+    date: new Date(first.getTime() - (6 - index) * 86400000)
+      .toISOString()
+      .slice(0, 10),
+    input: 0,
+    output: 0,
+    cache_read: 0,
+    cache_write: 0,
+    reasoning_output: 0,
+    total: 0,
+    reported_turns: 0,
   }));
-  return { ...stats, range: { start: days[0].date, end: days[days.length - 1].date }, coverage: { turns: stats.turns.count, reported_turns: stats.turns.count - 8 }, provider_tokens: providerTokens, daily_tokens: dailyTokens, trend_history: trendHistory };
+  return {
+    ...stats,
+    range: { start: days[0].date, end: days[days.length - 1].date },
+    coverage: {
+      turns: stats.turns.count,
+      reported_turns: stats.turns.count - 8,
+    },
+    provider_tokens: providerTokens,
+    daily_tokens: dailyTokens,
+    trend_history: trendHistory,
+  };
 }
 
 const FIXTURE_STATS: Record<"7" | "30", StatsResponse> = {
@@ -480,7 +634,14 @@ function isoMinutesAgo(minutes: number): string {
 /** 昨天正午（日历差恒为 1 天 → 标签 "昨天"）。 */
 function isoYesterdayNoon(): string {
   const now = new Date();
-  return new Date(now.getFullYear(), now.getMonth(), now.getDate() - 1, 12, 0, 0).toISOString();
+  return new Date(
+    now.getFullYear(),
+    now.getMonth(),
+    now.getDate() - 1,
+    12,
+    0,
+    0,
+  ).toISOString();
 }
 
 /** 最近的一个周一正午（标签 "周一"）；今天/昨天是周一时取再上一周，避免撞 "昨天"。 */
@@ -488,11 +649,20 @@ function isoLastMondayNoon(): string {
   const now = new Date();
   const daysSinceMonday = (now.getDay() + 6) % 7;
   const back = daysSinceMonday >= 2 ? daysSinceMonday : daysSinceMonday + 7;
-  return new Date(now.getFullYear(), now.getMonth(), now.getDate() - back, 12, 0, 0).toISOString();
+  return new Date(
+    now.getFullYear(),
+    now.getMonth(),
+    now.getDate() - back,
+    12,
+    0,
+    0,
+  ).toISOString();
 }
 
 /** 造一个在途 turn 快照（api.md §4.3 active_turn 形态；只填渲染关心的字段）。 */
-function makeTurn(overrides: Partial<import("../lib/api/types").Turn>): import("../lib/api/types").Turn {
+function makeTurn(
+  overrides: Partial<import("../lib/api/types").Turn>,
+): import("../lib/api/types").Turn {
   return {
     turn_id: "tn_fixture",
     session_id: "",
@@ -549,7 +719,10 @@ function fixtureSession(
 }
 
 /** S2.4 侧栏会话（圆点：dev-pipeline 在途橙、review 失败红、其余绿、ACP 灰见偏差注）。 */
-const FIXTURE_S2_SESSIONS: Record<string, import("../lib/api/types").SessionItem[]> = {
+const FIXTURE_S2_SESSIONS: Record<
+  string,
+  import("../lib/api/types").SessionItem[]
+> = {
   srv_local: [
     fixtureSession(
       "cs_dev_pipeline",
@@ -557,19 +730,73 @@ const FIXTURE_S2_SESSIONS: Record<string, import("../lib/api/types").SessionItem
       "opencode",
       "~/Projects/conductor",
       isoMinutesAgo(0.5),
-      makeTurn({ turn_id: "tn_01J9X4KM", status: "running", template_name: "dev-pipeline", template_version: 3 }),
+      makeTurn({
+        turn_id: "tn_01J9X4KM",
+        status: "running",
+        template_name: "dev-pipeline",
+        template_version: 3,
+      }),
     ),
-    fixtureSession("cs_ws_reconnect", "修复 podium WS 断线重连", "opencode", "~/Projects/conductor", isoMinutesAgo(70), null),
-    fixtureSession("cs_review_baton", "review baton 上报协议实现", "claude", "~/Projects/conductor", isoMinutesAgo(190), makeTurn({ status: "failed" })),
-    fixtureSession("cs_checklist", "整理发布 checklist v0.2", "kimi", "~/work/release", isoYesterdayNoon(), null),
+    fixtureSession(
+      "cs_ws_reconnect",
+      "修复 podium WS 断线重连",
+      "opencode",
+      "~/Projects/conductor",
+      isoMinutesAgo(70),
+      null,
+    ),
+    fixtureSession(
+      "cs_review_baton",
+      "review baton 上报协议实现",
+      "claude",
+      "~/Projects/conductor",
+      isoMinutesAgo(190),
+      makeTurn({ status: "failed" }),
+    ),
+    fixtureSession(
+      "cs_checklist",
+      "整理发布 checklist v0.2",
+      "kimi",
+      "~/work/release",
+      isoYesterdayNoon(),
+      null,
+    ),
   ],
   srv_devbox: [
-    fixtureSession("cs_acp", "调研 ACP elicitation 形态", "opencode", "~/Projects/baton", isoYesterdayNoon(), null),
-    fixtureSession("cs_package", "podium 打包验证脚本", "zcode", "~/Projects/conductor", isoLastMondayNoon(), null),
+    fixtureSession(
+      "cs_acp",
+      "调研 ACP elicitation 形态",
+      "opencode",
+      "~/Projects/baton",
+      isoYesterdayNoon(),
+      null,
+    ),
+    fixtureSession(
+      "cs_package",
+      "podium 打包验证脚本",
+      "zcode",
+      "~/Projects/conductor",
+      isoLastMondayNoon(),
+      null,
+    ),
   ],
   srv_gpu01: [
-    fixtureSession("cs_gpu_a", "gpu-01 cached session A", "opencode", "~/work/gpu", isoYesterdayNoon(), null),
-    fixtureSession("cs_gpu_b", "gpu-01 cached session B", "opencode", "~/work/gpu", isoLastMondayNoon(), null),
+    fixtureSession(
+      "cs_gpu_a",
+      "gpu-01 cached session A",
+      "opencode",
+      "~/work/gpu",
+      isoYesterdayNoon(),
+      null,
+    ),
+    fixtureSession(
+      "cs_gpu_b",
+      "gpu-01 cached session B",
+      "opencode",
+      "~/work/gpu",
+      isoLastMondayNoon(),
+      null,
+    ),
   ],
 };
 
@@ -586,9 +813,28 @@ const FIXTURE_S2_METADATA: import("../lib/api/types").MetadataEnvelope = {
       duration_ms: 1200,
       models: modelEntries(20, 3),
       agents: [
-        { id: "build", name: "build", kind: "primary", description: "", source: "fixture", default: true },
-        { id: "review", name: "review", kind: "primary", description: "", source: "fixture" },
-        { id: "explore", name: "explore", kind: "subagent", description: "", source: "fixture" },
+        {
+          id: "build",
+          name: "build",
+          kind: "primary",
+          description: "",
+          source: "fixture",
+          default: true,
+        },
+        {
+          id: "review",
+          name: "review",
+          kind: "primary",
+          description: "",
+          source: "fixture",
+        },
+        {
+          id: "explore",
+          name: "explore",
+          kind: "subagent",
+          description: "",
+          source: "fixture",
+        },
       ],
       skills: skillEntries(8),
       commands: commandEntries(2),
@@ -629,7 +875,7 @@ const FIXTURE_S2_METADATA: import("../lib/api/types").MetadataEnvelope = {
 const FIXTURE_S2_TEMPLATES: import("../lib/api/types").Template[] = [
   {
     name: "dev-pipeline",
-    
+
     body: {},
     created_at: "2026-10-20T09:00:00",
     updated_at: "2026-10-25T14:00:00",
@@ -670,8 +916,16 @@ function seedS2ComposerDraft(text: string, withAttachments: boolean): void {
         text,
         attachments: withAttachments
           ? [
-              { name: "notes.txt", uri: "file:///uploads/staging/notes.txt", size: 12288 },
-              { name: "payment-spec.pdf", uri: "file:///uploads/staging/payment-spec.pdf", size: 356352 },
+              {
+                name: "notes.txt",
+                uri: "file:///uploads/staging/notes.txt",
+                size: 12288,
+              },
+              {
+                name: "payment-spec.pdf",
+                uri: "file:///uploads/staging/payment-spec.pdf",
+                size: 356352,
+              },
             ]
           : [],
         provider: "opencode",
@@ -688,7 +942,9 @@ function seedS2ComposerDraft(text: string, withAttachments: boolean): void {
 }
 
 /** 侧栏 cs_dev_pipeline 条目：active_turn 决定圆点（running 橙 / 终态快照保持高亮）。 */
-function s2SessionWith(activeTurn: import("../lib/api/types").Turn | null): import("../lib/api/types").SessionItem {
+function s2SessionWith(
+  activeTurn: import("../lib/api/types").Turn | null,
+): import("../lib/api/types").SessionItem {
   return {
     session_id: "cs_dev_pipeline",
     title: "dev-pipeline: 支付模块重构",
@@ -702,8 +958,12 @@ function s2SessionWith(activeTurn: import("../lib/api/types").Turn | null): impo
 }
 
 /** S2 系列侧栏会话（替换 cs_dev_pipeline 的 active_turn，其余复用 U5 数据）。 */
-function s2Sessions(activeTurn: import("../lib/api/types").Turn | null): Record<string, import("../lib/api/types").SessionItem[]> {
-  const base = FIXTURE_S2_SESSIONS.srv_local.filter((item) => item.session_id !== "cs_dev_pipeline");
+function s2Sessions(
+  activeTurn: import("../lib/api/types").Turn | null,
+): Record<string, import("../lib/api/types").SessionItem[]> {
+  const base = FIXTURE_S2_SESSIONS.srv_local.filter(
+    (item) => item.session_id !== "cs_dev_pipeline",
+  );
   return {
     ...FIXTURE_S2_SESSIONS,
     srv_local: [s2SessionWith(activeTurn), ...base],
@@ -720,17 +980,45 @@ function seedPanelsCollapsed(): void {
   useUiStore.setState({ inspectorCollapsed: true });
 }
 
-const S2_ACTIVE_RUNNING = makeTurn({ turn_id: "tn_01J9X4KM", status: "running", template_name: "dev-pipeline", template_version: 3 });
+const S2_ACTIVE_RUNNING = makeTurn({
+  turn_id: "tn_01J9X4KM",
+  status: "running",
+  template_name: "dev-pipeline",
+  template_version: 3,
+});
 // S2 基准页是 waiting_human：侧栏快照同样置 waiting_human（podium 口径：等待中
 // 回合的 active_turn.status 就是 waiting_human）——圆点走 wait 橙环，与执行中实心点区分
-const S2_ACTIVE_WAITING = makeTurn({ turn_id: "tn_01J9X4KM", status: "waiting_human", template_name: "dev-pipeline", template_version: 3 });
-const S2_ACTIVE_COMPLETED = makeTurn({ turn_id: "tn_01J9X4KM", status: "completed", template_name: "dev-pipeline", template_version: 3, duration_ms: 252000, finished_at: "2026-10-25T14:06:23" });
-const S2_ACTIVE_FAILED = makeTurn({ turn_id: "tn_01J9X4KM", status: "failed", template_name: "dev-pipeline", template_version: 3, error_code: "output_format_error", duration_ms: 21300, finished_at: "2026-10-25T14:02:32" });
+const S2_ACTIVE_WAITING = makeTurn({
+  turn_id: "tn_01J9X4KM",
+  status: "waiting_human",
+  template_name: "dev-pipeline",
+  template_version: 3,
+});
+const S2_ACTIVE_COMPLETED = makeTurn({
+  turn_id: "tn_01J9X4KM",
+  status: "completed",
+  template_name: "dev-pipeline",
+  template_version: 3,
+  duration_ms: 252000,
+  finished_at: "2026-10-25T14:06:23",
+});
+const S2_ACTIVE_FAILED = makeTurn({
+  turn_id: "tn_01J9X4KM",
+  status: "failed",
+  template_name: "dev-pipeline",
+  template_version: 3,
+  error_code: "output_format_error",
+  duration_ms: 21300,
+  finished_at: "2026-10-25T14:02:32",
+});
 
 // ---------- /m/home（mobile 方案 M1）：复刻 M2.14 定稿图的三台服务器分组 ----------
 // local · 4（第 4 条在定稿图视口外，只贡献组头计数）、devbox · 2、gpu-01 · 1
 // offline（offline 组收起，条目不渲染）。时间标签动态相对（12m / 1h / 昨天 / 周一）。
-const M_HOME_SESSIONS: Record<string, import("../lib/api/types").SessionItem[]> = {
+const M_HOME_SESSIONS: Record<
+  string,
+  import("../lib/api/types").SessionItem[]
+> = {
   srv_local: [
     {
       ...fixtureSession(
@@ -739,40 +1027,86 @@ const M_HOME_SESSIONS: Record<string, import("../lib/api/types").SessionItem[]> 
         "opencode",
         "~/Projects/conductor",
         isoMinutesAgo(12),
-        makeTurn({ turn_id: "tn_01J9X4KM", status: "running", template_name: "dev-pipeline", template_version: 3 }),
+        makeTurn({
+          turn_id: "tn_01J9X4KM",
+          status: "running",
+          template_name: "dev-pipeline",
+          template_version: 3,
+        }),
       ),
     },
     {
-      ...fixtureSession("cs_review", "对账模块方案评审", "zcode", "~/Projects/baton", isoMinutesAgo(65), null),
+      ...fixtureSession(
+        "cs_review",
+        "对账模块方案评审",
+        "zcode",
+        "~/Projects/baton",
+        isoMinutesAgo(65),
+        null,
+      ),
       last_turn_status: "cancelled",
     },
     {
-      ...fixtureSession("cs_baton_fix", "baton 传输层测试修复", "opencode", "~/Projects/baton", isoYesterdayNoon(), null),
+      ...fixtureSession(
+        "cs_baton_fix",
+        "baton 传输层测试修复",
+        "opencode",
+        "~/Projects/baton",
+        isoYesterdayNoon(),
+        null,
+      ),
       last_turn_status: "failed",
     },
     {
-      ...fixtureSession("cs_gateway", "网关压测脚本", "opencode", "~/work/gateway", isoLastMondayNoon(), null),
+      ...fixtureSession(
+        "cs_gateway",
+        "网关压测脚本",
+        "opencode",
+        "~/work/gateway",
+        isoLastMondayNoon(),
+        null,
+      ),
       last_turn_status: "cancelled",
     },
   ],
   srv_devbox: [
     {
-      ...fixtureSession("cs_podium_doc", "podium api 文档整理", "kimi", "~/work/podium", isoYesterdayNoon(), null),
+      ...fixtureSession(
+        "cs_podium_doc",
+        "podium api 文档整理",
+        "kimi",
+        "~/work/podium",
+        isoYesterdayNoon(),
+        null,
+      ),
       last_turn_status: "completed",
     },
     {
-      ...fixtureSession("cs_rebase", "rebase 脚本", "opencode", "~/work/rebase", isoLastMondayNoon(), null),
+      ...fixtureSession(
+        "cs_rebase",
+        "rebase 脚本",
+        "opencode",
+        "~/work/rebase",
+        isoLastMondayNoon(),
+        null,
+      ),
       last_turn_status: "cancelled",
     },
   ],
   srv_gpu01: [
     {
-      ...fixtureSession("cs_gpu_train", "gpu 压测任务", "opencode", "~/work/bench", isoLastMondayNoon(), null),
+      ...fixtureSession(
+        "cs_gpu_train",
+        "gpu 压测任务",
+        "opencode",
+        "~/work/bench",
+        isoLastMondayNoon(),
+        null,
+      ),
       last_turn_status: "completed",
     },
   ],
 };
-
 
 // ---------- S3.8 扩展配置（designs/web/screens/S3.8-设置-扩展配置.png）----------
 // 四区示例数据（penpot / kimi-cu / runner 三条 MCP，glab-cli / jargon-blocklist
@@ -805,13 +1139,22 @@ const FIXTURE_EXTENSIONS = {
       updated_at: "2026-11-05T21:08:00+08:00",
     },
     providers: {
-      opencode: { content: "opencode 专属差异段（示例）", updated_at: "2026-11-05T21:08:00+08:00" },
+      opencode: {
+        content: "opencode 专属差异段（示例）",
+        updated_at: "2026-11-05T21:08:00+08:00",
+      },
     },
   },
   layouts: {
     opencode: {
-      agents_md: { path: "~/.config/opencode/AGENTS.md", write_mode: "whole-file" },
-      mcp: { path: "~/.config/opencode/opencode.jsonc", write_mode: "key-merge" },
+      agents_md: {
+        path: "~/.config/opencode/AGENTS.md",
+        write_mode: "whole-file",
+      },
+      mcp: {
+        path: "~/.config/opencode/opencode.jsonc",
+        write_mode: "key-merge",
+      },
       skills: { path: "~/.agents/skills", write_mode: "dir-overlay" },
     },
     kimi: {
@@ -831,8 +1174,14 @@ const FIXTURE_EXTENSIONS = {
       name: "penpot",
       base: null,
       overrides: {
-        opencode: { type: "http", url: "https://penpot.example/mcp?userToken=oc" },
-        kimi: { type: "http", url: "https://penpot.example/mcp?userToken=kimi" },
+        opencode: {
+          type: "http",
+          url: "https://penpot.example/mcp?userToken=oc",
+        },
+        kimi: {
+          type: "http",
+          url: "https://penpot.example/mcp?userToken=kimi",
+        },
         zcode: { type: "http", url: "https://penpot.example/mcp?userToken=zc" },
       },
       enabled: true,
@@ -899,7 +1248,10 @@ const FIXTURES: Record<FixtureName, () => FixtureEntry<unknown>> = {
     apply: seedServers,
   }),
   storage: () => ({
-    data: { health: FIXTURE_HEALTH, statsByDays: FIXTURE_STATS } satisfies StorageFixtureData,
+    data: {
+      health: FIXTURE_HEALTH,
+      statsByDays: FIXTURE_STATS,
+    } satisfies StorageFixtureData,
     apply: () => {
       seedServers();
       seedRecentWorkdirs();
@@ -909,7 +1261,11 @@ const FIXTURES: Record<FixtureName, () => FixtureEntry<unknown>> = {
   s1: () => ({
     data: {
       health: FIXTURE_HEALTH_U4,
-      openSession: { tab: "blank", serverId: "srv_local", workdir: "~/Projects/conductor" },
+      openSession: {
+        tab: "blank",
+        serverId: "srv_local",
+        workdir: "~/Projects/conductor",
+      },
     } satisfies OpenSessionFixture,
     apply: () => {
       seedServersU4();
@@ -935,7 +1291,12 @@ const FIXTURES: Record<FixtureName, () => FixtureEntry<unknown>> = {
   "s1-2": () => ({
     data: {
       health: FIXTURE_HEALTH_U4,
-      openSession: { tab: "blank", serverId: "srv_local", workdir: "~/Proj", completionOpen: true },
+      openSession: {
+        tab: "blank",
+        serverId: "srv_local",
+        workdir: "~/Proj",
+        completionOpen: true,
+      },
     } satisfies OpenSessionFixture,
     apply: () => {
       seedServersU4();
@@ -975,7 +1336,12 @@ const FIXTURES: Record<FixtureName, () => FixtureEntry<unknown>> = {
         panel: {
           mode: "edit",
           serverId: "srv_devbox",
-          values: { name: "devbox", baseUrl: "https://devbox.lan:4099", authType: "token", credential: "fixture99" },
+          values: {
+            name: "devbox",
+            baseUrl: "https://devbox.lan:4099",
+            authType: "token",
+            credential: "fixture99",
+          },
           testResult: {
             rest: { ok: true, line: "✓ GET /api/health · v0.1.0 · protocol 1" },
             ws: { ok: true, line: "✓ WS /ws/client · connected" },
@@ -1138,7 +1504,13 @@ const FIXTURES: Record<FixtureName, () => FixtureEntry<unknown>> = {
       seedServersU4();
       // 选中态：dev-pipeline 是最近打开的会话（定稿图第一条 accent-soft 底）
       useOpenedSessionsStore.setState({
-        items: [{ serverId: "srv_local", sid: "cs_dev_pipeline", openedAt: isoMinutesAgo(1) }],
+        items: [
+          {
+            serverId: "srv_local",
+            sid: "cs_dev_pipeline",
+            openedAt: isoMinutesAgo(1),
+          },
+        ],
       });
     },
   }),
@@ -1162,7 +1534,13 @@ const FIXTURES: Record<FixtureName, () => FixtureEntry<unknown>> = {
     apply: () => {
       seedServersU4();
       useOpenedSessionsStore.setState({
-        items: [{ serverId: "srv_local", sid: "cs_dev_pipeline", openedAt: isoMinutesAgo(1) }],
+        items: [
+          {
+            serverId: "srv_local",
+            sid: "cs_dev_pipeline",
+            openedAt: isoMinutesAgo(1),
+          },
+        ],
       });
     },
   }),
@@ -1186,6 +1564,78 @@ const FIXTURES: Record<FixtureName, () => FixtureEntry<unknown>> = {
     apply: () => {
       seedServersU4();
       seedS2ComposerDraft("", true);
+    },
+  }),
+  // ---------- Issue #204：declared · input 形态接管（C-Composer-Human_Takeover）----------
+  // 组件级预览用：Composer 渲染 cs_takeover 会话（srv_local），时间线带一个
+  // declared input 等待 job（human_review 步骤，无 enum 输出），草稿选中
+  // dev-pipeline 模板——五下拉呈模板态值、接管期间全部禁用。
+  "s2-takeover": () => ({
+    data: {
+      health: FIXTURE_HEALTH_U4,
+      sessionsByServer: {},
+      metadata: FIXTURE_S2_METADATA,
+      templates: FIXTURE_S2_TEMPLATES,
+      draft: null,
+      draftTemplateChip: null,
+      inspector: null,
+      composerPlaceholder: null,
+      fileViewer: null,
+      terminal: null,
+      timeline: null,
+      toast: null,
+    } satisfies ConsoleFixture,
+    apply: () => {
+      seedServersU4();
+      useDraftStore.setState({
+        drafts: {
+          cs_takeover: {
+            text: "",
+            attachments: [],
+            provider: "opencode",
+            agent: null,
+            thoughtLevel: null,
+            model: null,
+            template: "dev-pipeline",
+            workdir: "~/Projects/conductor",
+            updatedAt: Date.now(),
+          },
+        },
+      });
+      const takeoverTimeline = {
+        "srv_local/cs_takeover": {
+            turns: {
+              tn_takeover: {
+                turn: {
+                  turn_id: "tn_takeover",
+                  session_id: "cs_takeover",
+                  provider: "opencode",
+                  status: "running",
+                  template_name: "dev-pipeline",
+                  wait_kind: "declared",
+                },
+                jobs: [
+                  {
+                    job_id: "jb_takeover",
+                    turn_id: "tn_takeover",
+                    status: "waiting_human",
+                    step_id: "human_review",
+                    wait_kind: "declared",
+                    waiting_request: {
+                      kind: "input",
+                      title: "请写下下一步指示",
+                      description: "",
+                      options: [],
+                    },
+                  },
+                ],
+              },
+            },
+          order: ["tn_takeover"],
+          queue: [],
+        },
+      } as unknown as Record<string, import("../features/console/timeline/model").SessionTimeline>;
+      useTimelineStore.setState({ sessions: takeoverTimeline });
     },
   }),
   // ---------- U7：文件查看抽屉 + 终端面板 ----------
@@ -1287,7 +1737,7 @@ const FIXTURES: Record<FixtureName, () => FixtureEntry<unknown>> = {
         items: [
           {
             name: "dev-pipeline",
-            
+
             body: { ...FIXTURE_DEV_PIPELINE_BODY },
             created_at: "2026-10-20T09:00:00",
             updated_at: "2026-10-25T14:02:00",
@@ -1302,7 +1752,7 @@ const FIXTURES: Record<FixtureName, () => FixtureEntry<unknown>> = {
           },
           {
             name: "free-judge",
-            
+
             body: { ...FIXTURE_FREE_JUDGE_BODY },
             created_at: "2026-10-21T09:00:00",
             updated_at: "2026-10-22T09:15:00",
@@ -1310,7 +1760,7 @@ const FIXTURES: Record<FixtureName, () => FixtureEntry<unknown>> = {
           },
           {
             name: "demo",
-            
+
             body: { ...FIXTURE_DEMO_BODY },
             created_at: "2026-10-20T16:00:00",
             updated_at: "2026-10-20T16:03:00",
@@ -1329,7 +1779,7 @@ const FIXTURES: Record<FixtureName, () => FixtureEntry<unknown>> = {
       canvas: {
         template: {
           name: "dev-pipeline",
-          
+
           body: { ...FIXTURE_DEV_PIPELINE_BODY },
           created_at: "2026-10-20T09:00:00",
           updated_at: "2026-10-25T14:02:00",

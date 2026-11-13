@@ -11,11 +11,13 @@ import {
   assemble,
   assembleSegments,
   buildTranscript,
+  declaredWaitView,
   emptyTimeline,
   fileRows,
   finalResponseRedundant,
   foldInfo,
   humanRequestOutcome,
+  latestActiveTurn,
   liveKey,
   relativizePath,
   seedTurn,
@@ -25,6 +27,7 @@ import {
   stepProgress,
   toolUsageFor,
   type HumanRequestRecord,
+  type SessionTimeline,
   type TimelineNode,
   type TurnTimeline,
 } from "./model";
@@ -1445,5 +1448,100 @@ describe("applyFrame：podium 自生事件安全忽略（2026-11-03 事件模型
     }
     expect(state.turns[turn.turn_id].toolCalls).toHaveLength(0);
     expect(state.turns[turn.turn_id].humanRequestId).toBeNull();
+  });
+});
+
+// ---------- declared 等待视图（Issue #204：横幅与主输入区接管共用推导） ----------
+
+function waitingTimeline(overrides: {
+  job?: Partial<Job>;
+  turn?: Partial<Turn>;
+}): SessionTimeline {
+  const turn = makeTurn({ turn_id: "tn_wait", ...overrides.turn });
+  const job = makeJob({
+    job_id: "jb_wait",
+    turn_id: turn.turn_id,
+    status: "waiting_human",
+    ...overrides.job,
+  });
+  return {
+    turns: { [turn.turn_id]: { ...makeEntry(turn), jobs: [job] } },
+    order: [turn.turn_id],
+    queue: [],
+  };
+}
+
+describe("latestActiveTurn / declaredWaitView（Issue #204）", () => {
+  it("无时间线 / 无 turn / 全终态 → null", () => {
+    expect(latestActiveTurn(undefined)).toBeNull();
+    expect(latestActiveTurn(emptyTimeline())).toBeNull();
+    const done = waitingTimeline({ turn: { status: "completed" } });
+    expect(latestActiveTurn(done)).toBeNull();
+    expect(declaredWaitView(done)).toBeNull();
+  });
+
+  it("无 waiting_human job → null（横幅与接管都不出现）", () => {
+    const timeline = waitingTimeline({
+      job: { status: "running", wait_kind: null, waiting_request: null },
+    });
+    expect(declaredWaitView(timeline)).toBeNull();
+  });
+
+  it("agent_question 等待不进入 declared 视图（表单仍走横幅）", () => {
+    const timeline = waitingTimeline({
+      job: {
+        wait_kind: "agent_question",
+        waiting_request: { kind: "question", title: "t", description: "", options: ["a"] },
+      },
+    });
+    expect(declaredWaitView(timeline)).toBeNull();
+  });
+
+  it("declared + options 非空 → verdict 形态（横幅点选即提交，主输入区不接管）", () => {
+    const timeline = waitingTimeline({
+      job: {
+        wait_kind: "declared",
+        step_id: "human_review",
+        waiting_request: { kind: "verdict", title: "请给出审查结论", description: "", options: ["通过", "需修改"] },
+      },
+    });
+    const view = declaredWaitView(timeline);
+    expect(view).not.toBeNull();
+    expect(view?.form).toBe("verdict");
+    expect(view?.turnId).toBe("tn_wait");
+    expect(view?.jobId).toBe("jb_wait");
+    expect(view?.stepId).toBe("human_review");
+  });
+
+  it("declared + options 为空 → input 形态（主输入区接管）", () => {
+    const timeline = waitingTimeline({
+      job: {
+        wait_kind: "declared",
+        waiting_request: { kind: "input", title: "请写下下一步指示", description: "", options: [] },
+      },
+    });
+    expect(declaredWaitView(timeline)?.form).toBe("input");
+  });
+
+  it("老服务端：wait_kind 缺失（NULL 视为 declared）、请求原文缺失按 input 形态", () => {
+    const timeline = waitingTimeline({
+      job: { wait_kind: null, waiting_request: null },
+      turn: { wait_kind: null, waiting_request: null },
+    });
+    const view = declaredWaitView(timeline);
+    expect(view?.form).toBe("input");
+    expect(view?.request).toBeNull();
+  });
+
+  it("多个 turn 时取最新非终态 turn（与横幅口径一致）", () => {
+    const older = makeTurn({ turn_id: "tn_old", status: "completed", created_at: "2026-10-25T13:00:00" });
+    const timeline = waitingTimeline({ turn: { created_at: "2026-10-25T14:00:00" } });
+    const merged: SessionTimeline = {
+      turns: { ...timeline.turns, [older.turn_id]: makeEntry(older) },
+      order: [older.turn_id, "tn_wait"],
+      queue: [],
+    };
+    expect(latestActiveTurn(merged)?.turn.turn_id).toBe("tn_wait");
+    expect(declaredWaitView(merged)?.turnId).toBe("tn_wait");
   });
 });

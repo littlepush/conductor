@@ -29,8 +29,11 @@
 | 无执行中 | 有输入 | SEND |
 | 执行中 | 无输入 | STOP |
 | 执行中 | 有输入 | QUEUE（进入排队） |
+| 接管（declared input 等待） | 有应答文本 | SUBMIT（空文本禁用，文案恒为 SUBMIT） |
 
-发送按钮定宽 88 × 29，单槽变形（SEND 禁用 / SEND / STOP / QUEUE），宽度不随文字变化，切换状态时输入区不跳动。
+发送按钮定宽 88 × 29，单槽变形（SEND 禁用 / SEND / STOP / QUEUE / SUBMIT，Issue #204 增补第五态），宽度不随文字变化，切换状态时输入区不跳动。
+
+接管形态（Issue #204）：模板默认人工步骤（declared · input 等待）期间主输入区切换为人工步骤应答输入——选择框行全部禁用（模板态 TEMPLATE + AUTO CHOOSE 两框；值保留）、附件行与 📎 / 🎤 隐藏（草稿冻结）、共享输入盒承载应答文本、按钮槽变 [INTERRUPT][SUBMIT]（SUBMIT 实心 accent 同 SEND 激活态；INTERRUPT 取消整轮）。组件定义见 components.md「C / Composer · Human Takeover」。
 
 选中模板后，输入区只显示 TEMPLATE 与 AUTO CHOOSE；AUTO CHOOSE 默认 OFF，开启仅影响本次 turn。human 步骤可配置 enum 的 DEFAULT VALUE；未配置时继续等待人工，仅显示提示。见 S2.4.2 与 S3.3.2 定稿图。
 

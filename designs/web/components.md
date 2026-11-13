@@ -70,11 +70,19 @@
 
 用户发送的消息行。用在 S2 消息区。附件 resource_link 块：图片附件（扩展名识别）渲染为可点击缩略图（高 88、圆角 3、描边 subtle，hover 描边加深；字节走 GET …/attachments/{name}），点击打开文件查看抽屉以图片预览——2026-11-04 用户反馈定稿；非图片附件维持 📎 chip 不可点。
 
-### C / Human Banner（人工请求横幅）— 760 × 131
+### C / Human Banner（人工请求横幅）— 三形态（Issue #204，2026-11-14）
 
-等待人工输入时的横幅：头部（手掌图标 + 类型 + 请求编号）、标题、说明文字、选项按钮。选项行行尾（贴右、与 agent 给的选项留出间隔）放一个 DECLINE 拒绝按钮——选项给不出拒绝出路时的唯一拒绝通路（如 ExitPlanMode 只发一个 Approve）：`err` 色文字、描边与其余选项相同（r3、border-strong），仅 agent 提问类请求渲染（授权类请求靠选项里的 deny 项拒绝；模板人工确认不渲染）。2026-11-05 增补（会话 cs_01m6nf73 卡死在无法拒绝的计划审批后定稿）。用在 S2 消息区 waiting_human 状态。
+等待人工输入时的横幅：warn 描边（人工请求语义），头部（手掌图标 + 类型 + 步骤 + wait_kind 注记）、标题、inputs 快照块（声明等待的待确认内容）。按等待类型分三种形态（提交体二选一协议：enum 步骤只交 `{verdict}`，默认步骤只交 `{text}`）：
 
-底部输入行（2026-11-08 增补，Issue #69 自由回答）：agent 提问类（kind=question）在输入框行尾加 SUBMIT 按钮（与模板人工确认形态同款 `submit` 样式），输入框 placeholder 改为 "Type a custom answer, or pick an option…"；输入文字后点 SUBMIT 或回车即提交 `{text}`（不选选项的自由回答，送达方式——直达应答或拒绝后接续——由 baton 按请求形态分流，界面不感知 provider 差异；接续场景时间线上以既有用户消息行呈现该 turn 内的一条 user 消息）。空输入时按钮禁用；点选项按钮的现行「立即提交并附补充说明」行为不变；授权类请求（kind=permission）不加 SUBMIT、placeholder 维持 "Add a note (optional)…"（授权的应答必须是选项）；多问题形态维持逐问选项作答。
+- **agent_question（agent 提问）**：选项按钮（选项带说明时两行呈现）+ 选项行行尾 DECLINE 拒绝按钮（选项给不出拒绝出路时的唯一拒绝通路，如 ExitPlanMode 只发一个 Approve；`err` 色文字、描边与选项相同）+ 底部输入行（选填补充说明 / 自由回答，Issue #69：kind=question 带 SUBMIT 与 "Type a custom answer, or pick an option…" placeholder；授权类只有 "Add a note (optional)…"）+ INTERRUPT；多问题形态逐问选项作答。老服务端缺请求原文时退化为纯文本自由回答壳。
+- **declared · verdict（enum 步骤，C-Human_Banner-Declared_Verdict 760 × 167）**：标题 + inputs 快照 + 选项按钮**点选即提交** `{verdict}`（n 选 1，无文本输入——协议下 enum 步骤不收 text）；无 DECLINE、无 INTERRUPT（取消走主输入区 STOP，此形态主输入区不被接管）。
+- **declared · input（默认步骤，C-Human_Banner-Declared_Input 760 × 154）**：**只读信息条**——标题 + inputs 快照 + 提示行「请在下方输入区提交应答」（Inter Tight 11 / text-secondary）；提交入口在主输入区（见 C / Composer · Human Takeover）。老服务端缺请求原文同此形态。
+
+用在 S2 消息区 waiting_human 状态。
+
+### C / Composer · Human Takeover（输入区接管形态）— 800 × 158（Issue #204）
+
+declared · input 形态等待期间，S2 主输入区整体切换为「人工步骤应答」输入（同一 Composer 组件按等待状态切换）：选择框行全部禁用（模板态为 TEMPLATE + AUTO CHOOSE 两框、单一模式五框；值保留、行不消失）；附件行与 📎 / 🎤 隐藏（排队消息草稿冻结不动，等待结束后原样恢复）；共享输入盒（PromptInput，三行默认高、自动长高）承载应答文本，placeholder "Type your input… ⏎ submit · ⇧⏎ newline"；右下按钮槽变 `[INTERRUPT][SUBMIT]`——INTERRUPT（err 色描边文字按钮，取消整轮，补回被 SUBMIT 占掉的 STOP 通路）+ SUBMIT（88 × 29 定宽、实心 accent 同 SEND 激活态，文本非空才可用）。接管随 job 状态帧出现与撤除，激活时焦点自动送进输入盒。verdict 形态不接管（点选在横幅内一步完成）。定稿图 C-Composer-Human_Takeover。
 
 ### C / Subagent Group Row（子代理分组行）— 760 × 32（收起态）
 

@@ -1,0 +1,10 @@
+{
+  "benchmark": "musical/frontend/visual/mobile-benchmarks/M2.14-会话列表页-HOME.png",
+  "ratio": 0.15655,
+  "diffCount": 45181,
+  "budget": 0.01,
+  "deviation": 0.159,
+  "structure": "pass",
+  "threshold": 0.1,
+  "archivedAt": "2026-11-13T20:33:42.251Z"
+}

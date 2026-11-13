@@ -1,0 +1,10 @@
+{
+  "benchmark": "designs/web/screens/S3.3.3-List_Editor控件状态.png",
+  "ratio": 0.12186,
+  "diffCount": 34674,
+  "budget": 0.01,
+  "deviation": 0.128,
+  "structure": "pass",
+  "threshold": 0.1,
+  "archivedAt": "2026-11-13T20:33:42.250Z"
+}

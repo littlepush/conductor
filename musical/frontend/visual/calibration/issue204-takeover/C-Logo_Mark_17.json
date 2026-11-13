@@ -1,0 +1,10 @@
+{
+  "benchmark": "designs/web/components/C-Logo_Mark_17.png",
+  "ratio": 0.07266,
+  "diffCount": 21,
+  "budget": 0.03,
+  "deviation": 0.077,
+  "structure": "pass",
+  "threshold": 0.1,
+  "archivedAt": "2026-11-13T20:33:42.244Z"
+}

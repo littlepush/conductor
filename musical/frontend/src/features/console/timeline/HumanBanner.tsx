@@ -1,28 +1,32 @@
-// Human Banner（C-Human_Banner 760×131）：等待人工输入的横幅
-//（人工请求 = warn 描边，design-tokens §五）。
+// Human Banner：等待人工输入的横幅（人工请求 = warn 描边，design-tokens §五）。
 // 头部：手掌图标 + 类型 + 请求编号（右侧 dim 注记：request_id · wait_kind）；
-// 标题、说明文字、选项按钮（选项带说明时两行呈现，Issue #102）。提交闭环
-//（api.md §5 human-input）：
+// 标题、说明文字、inputs 快照块、选项按钮（选项带说明时两行呈现，Issue #102）。
+// 三种形态（Issue #204，提交体二选一协议）：
 // - agent_question 单问题：{choice, text?}（choice 必属于 options；text 为
 //   选填补充说明，输入框有内容时点选项一并带上）或自由回答 {text}（不选
 //   选项直接发送，Issue #69；仅提问类——送达方式由 baton 分流，前端不感知），
-//   提交后 job 回 running；
+//   提交后 job 回 running；老服务端缺请求原文时退化为纯文本提交壳；
 // - agent_question 多问题（questions ≥ 2）：{answers}（每问一个 {choice, text}
 //   对象——选项（multiSelect 问题可多选，提交数组）+ 该问自由输入，两者
 //   至少给一项，Issue #102；单选 choice 形态会被服务端 400——zcode 对多问题
 //   请求不认裸 answer，2026-11-05）；
-// - DECLINE：{decline: true}——语义是"用户拒绝做选择，请用推荐答案继续"
+// - declared · verdict（enum 步骤，C-Human_Banner-Declared_Verdict 定稿）：
+//   选项按钮**点选即提交** {verdict}（n 选 1，无文本输入——二选一协议下
+//   enum 步骤不收 text），无 DECLINE（decline 只适用 agent 提问）、无
+//   INTERRUPT（取消走主输入区 STOP，未接管时照常可用）；
+// - declared · input（默认步骤，C-Human_Banner-Declared_Input 定稿）：**只读
+//   信息条**——标题 + inputs 快照 + 提示行，提交入口在主输入区（Composer
+//   接管多行输入 + SUBMIT，Issue #204）；老服务端缺请求原文同此形态。
+// DECLINE：{decline: true}——语义是"用户拒绝做选择，请用推荐答案继续"
 //   （Issue #102：baton 合成固定文本应答，不是取消提问），不携带其他字段；
-// - INTERRUPT：提问本身跑偏了——终止当前 turn（等价输入区 STOP，同一
+// INTERRUPT：提问本身跑偏了——终止当前 turn（等价输入区 STOP，同一
 //   cancel 端点），等用户进一步输入。
-// - declared + marker 契约：{text, verdict}（意见全文 + 结论选项，两者必填），
-//   提交后 job completed；declared 无契约：{text} 纯自由文本。
 // 提交成功统一弹复制轻提示（answer sent）——横幅收起依赖 podium 的 job 帧
 // 广播（api/turns.py 应答落库后 publish），toast 兜住空窗观感。
 // 回车提交带 IME 组合期判定（Issue #108）：选词确认的回车只上屏候选词，
 // 组合结束后才是提交回车（口径与主输入区 ComposerInput 一致，#103/#104）。
 // declared 等待的 waiting_request 由服务端从步骤 config 与 marker 枚举合成
-//（api.md §4.2d；podium U9 缺陷归位后 kind = "verdict" / "input"）。
+//（api.md §4.2d；kind = "verdict" / "input"，options 有无即形态判定）。
 
 import { memo, useRef, useState } from "react";
 
@@ -94,12 +98,17 @@ function HumanBannerInner({
   const multiChoices = multi.choices;
   const multiTexts = multi.texts;
 
+  // agent 提问形态（有请求原文）：kind 或 wait_kind 命中即走提问表单
   const isQuestion =
     request !== null &&
     (request.kind === "question" || waitKind === "agent_question");
-  // declared + marker 契约：options = 结论枚举，渲染选项 + 意见输入
+  // 老服务端 agent_question 缺请求原文：纯文本自由回答壳（无选项可点）
+  const isQuestionShell = request === null && waitKind === "agent_question";
+  // declared · verdict（enum 步骤）：options = 结论枚举，点选即提交 {verdict}
   const isVerdict =
-    request !== null && !isQuestion && request.options.length > 0;
+    request !== null && !isQuestion && !isQuestionShell && request.options.length > 0;
+  // 其余 declared 等待 = input 形态（默认步骤 / 老服务端缺原文）：只读信息条，
+  // 提交入口在主输入区（Composer 接管，Issue #204）
   // 多问题（questions 带 2 问及以上）：分组渲染、逐问应答；单问保持既有形态
   const isMulti = isQuestion && questions.length > 1;
   // 每问是否已作答（选项或自由输入至少一项，服务端逐问校验同样把关）
@@ -142,23 +151,42 @@ function HumanBannerInner({
       });
   };
 
-  const submit = (verdict: string | null) => {
+  // agent 提问单问题的选项提交：choice 必填（必属 options），text 为选填补充
+  // 说明（api.md §4.2f；输入框有内容时点选项一并带上）
+  const submit = (option: string) => {
     if (submitting) {
       return;
     }
     const trimmed = text.trim();
-    if (isVerdict && (!trimmed || !verdict)) {
-      return; // 契约步骤：意见全文与结论选项都必填（服务端同样 400 兜底）
-    }
     setSubmitting(true);
-    // agent 提问：choice 必填（必属 options），text 为选填补充说明（api.md §4.2f）
-    const body = isQuestion
-      ? { choice: verdict ?? "", ...(trimmed ? { text: trimmed } : {}) }
-      : { text: trimmed, ...(verdict ? { verdict } : {}) };
-    submitHumanInput(server, sessionId, turnId, body)
+    submitHumanInput(server, sessionId, turnId, {
+      choice: option,
+      ...(trimmed ? { text: trimmed } : {}),
+    })
       .then(() => {
         // 成功反馈（2026-11-04 用户反馈：提交后成败不明）——横幅随后随 job
         // 帧收起，toast 兜住「点了但没动静」的空窗
+        showToast("answer sent");
+        onSubmitted();
+      })
+      .catch((error: unknown) => {
+        onError(error instanceof Error ? error.message : String(error));
+      })
+      .finally(() => {
+        setSubmitting(false);
+      });
+  };
+
+  // declared · verdict（enum 步骤）：点选即提交 {verdict}——二选一协议下
+  // enum 步骤只收 verdict 不收 text（Issue #204）；服务端把 verdict 写入条目
+  // 驱动路由，并把所交值物化为 origin=human 消息
+  const submitVerdict = (option: string) => {
+    if (submitting) {
+      return;
+    }
+    setSubmitting(true);
+    submitHumanInput(server, sessionId, turnId, { verdict: option })
+      .then(() => {
         showToast("answer sent");
         onSubmitted();
       })
@@ -485,57 +513,56 @@ function HumanBannerInner({
                 </button>
               </div>
             </>
-          ) : (
-            <>
-              {isVerdict && (
-                <div className={styles.options}>
-                  {request.options.map((option) => (
-                    <button
-                      key={option}
-                      type="button"
-                      className={`${styles.option} ${choice === option ? styles.optionActive : ""}`}
-                      disabled={submitting}
-                      onClick={() => {
-                        setChoice((current) =>
-                          current === option ? null : option,
-                        );
-                      }}
-                    >
-                      {option}
-                    </button>
-                  ))}
-                </div>
-              )}
-              <div className={styles.textRow}>
-                <input
-                  className={styles.textInput}
-                  value={text}
-                  placeholder={
-                    request ? "Type the instruction…" : "Type your input…"
-                  }
-                  disabled={submitting}
-                  onChange={(event) => setText(event.target.value)}
-                  {...compositionHandlers}
-                  onKeyDown={(event) =>
-                    handleEnterKey(event, () => {
-                      if (text.trim() && (!isVerdict || choice)) {
-                        submit(choice);
-                      }
-                    })
-                  }
-                />
+          ) : isVerdict ? (
+            // declared · verdict（enum 步骤，C-Human_Banner-Declared_Verdict 定稿）：
+            // 点选即提交 {verdict}（n 选 1，无文本输入——二选一协议，Issue #204）。
+            // 无 DECLINE（decline 只适用 agent 提问）、无 INTERRUPT（取消走主
+            // 输入区 STOP，此形态主输入区未被接管）
+            <div className={styles.options}>
+              {request.options.map((option) => (
                 <button
+                  key={option}
                   type="button"
-                  className={styles.submit}
-                  disabled={
-                    submitting || !text.trim() || (isVerdict && !choice)
-                  }
-                  onClick={() => submit(choice)}
+                  className={styles.option}
+                  disabled={submitting}
+                  onClick={() => submitVerdict(option)}
                 >
-                  SUBMIT
+                  {option}
                 </button>
-              </div>
-            </>
+              ))}
+            </div>
+          ) : isQuestionShell ? (
+            // 老服务端 agent_question 缺请求原文：纯文本自由回答壳（无选项可点）
+            <div className={styles.textRow}>
+              <input
+                className={styles.textInput}
+                value={text}
+                placeholder="Type your answer…"
+                disabled={submitting}
+                onChange={(event) => setText(event.target.value)}
+                {...compositionHandlers}
+                onKeyDown={(event) =>
+                  handleEnterKey(event, () => {
+                    if (text.trim()) {
+                      submitFreeText();
+                    }
+                  })
+                }
+              />
+              <button
+                type="button"
+                className={styles.submit}
+                disabled={submitting || !text.trim()}
+                onClick={submitFreeText}
+              >
+                SUBMIT
+              </button>
+            </div>
+          ) : (
+            // declared · input（默认步骤，C-Human_Banner-Declared_Input 定稿）：
+            // 只读信息条——应答提交入口在主输入区（Composer 接管多行输入 +
+            // SUBMIT，Issue #204）；老服务端缺请求原文同此形态（接管退化壳）
+            <div className={styles.hintRow}>请在下方输入区提交应答</div>
           )}
         </>
       )}

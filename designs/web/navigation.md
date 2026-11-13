@@ -61,7 +61,7 @@ S2 与 S3 顶栏同一规格（高 50、bg-panel + 下边线）：Logo 组（`C 
 | THINKING ▸ / ▾ | 状态：展开、收起推理块 |
 | ToolCall › / ▾ | 状态：展开、收起工具调用详情 |
 | artifact 行 ⬇ | 弹层：文件查看右抽屉（GET …/artifacts/{name}，步骤间数据缓存，不是附件），演示见 S2.6 |
-| 人工请求横幅选项 | 动作：POST …/human-input {choice, text?} |
+| 人工请求横幅（三形态，Issue #204） | agent 提问：选项 / DECLINE / 补充说明 / 自由回答 / 多问题逐问作答，动作 POST …/human-input（{choice, text?} 等，形态见 components.md「C / Human Banner」）；declared · verdict（enum 步骤）：点选选项**即提交** POST …/human-input {verdict}（无文本输入）；declared · input（默认步骤）：横幅只读（标题 + inputs 快照 + 提示行），提交入口在下方主输入区（见「S2 输入区」SUBMIT / INTERRUPT 行） |
 | 右侧面板 TURN / FILES 页签 | 状态：切换右侧内容。TURN 页签 = 手风琴 turn 列表（见下两行）；FILES 页签 = **整个会话**的 files 变更汇总（tool_call targets 聚合，不按 turn 归属），演示见 S2.2 |
 | 右侧面板 » | 状态：面板收起为 48 宽窄轨，与左栏窄轨对称：顶部居中 « 图标展开，紧跟行头下方两组图标 + 计数（turn 数 / file 数，间距 14），演示见 S2.5。折叠状态全局记忆并持久化（浏览器本地存储，跨会话切换 / 新建会话 / 刷新都保持；只有手动点击收展按钮才改变——2026-11-04 用户反馈定稿：按会话实例记忆时收起会被各种导航情况自动弹回展开，废除）。鼠标停在窄轨上 1.5 秒后完整面板以浮层原尺寸滑出（覆盖消息区不挤压布局，移开即收回；与左栏窄栏同款交互） |
 | turn 折叠行 ▸ / ▾（多 turn 时） | 动作：点击 = 选中该 turn（右栏随之切换其详情）+ 折叠/展开；默认选中最新 turn；选中态 accent-soft 底色 + accent 左边线高亮（演示见 S2.5 的 TURN #2）。不随左侧滚动联动——滚不到触发位置的 turn 也能点选查看 |
@@ -78,7 +78,8 @@ S2 与 S3 顶栏同一规格（高 50、bg-panel + 下边线）：Logo 组（`C 
 | `/` 技能弹层 | 状态：**光标处于任意分词开头**（文本起点或空白之后）键入 `/` 触发候选弹层（v2 修订：v1 只允许文本开头，2026-11-07 用户定稿放开），弹层绝对定位向上弹出、最多 10 行滚动、不挤压布局，候选来自 /api/providers/metadata 的 `providers[].skills`；PROVIDER 已选按该 provider 的 source 分组，未选列全部 ok provider 并集（组头 `provider · source`，选中即联动设置 PROVIDER）；过滤对象为**光标所在分词**（"/" 之后的字符），按名称 / 描述过滤（ASCII 大小写不敏感），↑↓ 循环移动高亮，Enter / Tab 选中，Esc 放弃并只删当前未确认的 `/分词`（其余文本保留），空格放弃但保留文本（兼容 `/etc/hosts` 这类路径输入），输入法组合期不拦截按键；光标离开分词弹层自动收起；编排模式不触发。分词扫描 / 过滤 / 分组单一来源 `features/console/skillToken.ts` |
 | 行内技能节点 | 状态：输入框为 contenteditable 富文本载体（`ComposerInput`），**任意位置**命中的 `/分词` 渲染为行内节点——sparkles 图标 + accent 文字 + pill 底色，`contenteditable=false`（退格整体删除），多个技能分词可共存于一条消息；v1 的「附件行技能 chip」已删除（2026-11-07 用户定稿行内形态）。**draft.text 仍是唯一事实来源**：节点序列化回 `/技能名 ` 原文，发送原文直达 podium（不拼接），队列任务「编辑」原文回填后节点重现；手打完整分词 + 空格亦就地转节点；执行语义在 baton（块内所有命中分词逐个成员校验 + 按 provider 翻译，zcode → `$技能名`），时间线 user_input 显示用户原文 |
 | 🎙 语音 | 状态：录音，转写后回填输入框 |
-| SEND / QUEUE / STOP | 动作：空闲发送、进行中排队、STOP 取消当前 turn |
+| SEND / QUEUE / STOP / SUBMIT | 动作：空闲发送、进行中排队、STOP 取消当前 turn；SUBMIT = 接管形态的人工应答提交（Issue #204 第五态，见下行） |
+| 接管形态（declared · input 等待，Issue #204） | 状态 + 动作：模板默认人工步骤等待期间，主输入区切换为人工步骤应答——五下拉禁用（值保留）、附件行与 📎 / 🎤 隐藏（排队消息草稿冻结，等待结束后原样恢复）、共享输入盒承载应答文本（本地状态，不进草稿）、焦点自动送入；SUBMIT 提交 POST …/human-input {text}（空文本禁用），INTERRUPT 取消整轮（同 STOP 的 cancel 端点）。接管随 job 状态帧出现与撤除；verdict 形态不接管 |
 | queued 行 ▶ ✎ ✕ | 动作：立即执行（POST …/queue/{queue_id}/run）/ 编辑 / 取消（DELETE …/queue/{queue_id}）；队列数据来自 GET …/queue，已实现，见 podium api.md §4.2h |
 
 ## S1 打开会话弹窗
@@ -180,6 +181,7 @@ S2 与 S3 顶栏同一规格（高 50、bg-panel + 下边线）：Logo 组（`C 
 
 | 日期 | 条目 | 口径来源 |
 | --- | --- | --- |
+| 2026-11-14 | 「S2 人工步骤应答三形态」（GitLab Issue #204，提交体二选一协议）：人工请求横幅按等待类型分三形态——agent 提问维持既有表单；declared · verdict（enum 步骤）选项点选即提交 {verdict}（无文本输入）；declared · input（默认步骤）横幅改只读信息条，提交入口移到主输入区。主输入区新增接管形态（C / Composer · Human Takeover 800 × 158）：等待期间五下拉禁用（值保留）、附件行与 📎 / 🎤 隐藏（草稿冻结）、共享输入盒承载应答文本、按钮槽变 [INTERRUPT][SUBMIT]（发送按钮第五态 SUBMIT，实心 accent；INTERRUPT 取消整轮）。Penpot 新增三画板并导出定稿图（C-Human_Banner-Declared_Verdict / -Declared_Input / C-Composer-Human_Takeover），visual 新增三目标（定标见 visual/calibration/issue204-takeover/）；podium human-input declared 路径提交体同步改二选一（api.md / templates.md 修订） | 用户 2026-11-14 需求（人工步骤大概率输入大段内容，希望复用 message 输入框）+ 协议语义澄清（enum 与纯文本二选一，不存在两者并存） |
 | 2026-11-11 | 「S3 页面布局统一 + 注释文字清理 + 字体混排落地」（GitLab Issue #124）：定义 S3 页面骨架与标题行规范（标题 + 计数左、primary 按钮右、同行垂直居中、行高 28；标题 body 15/700/字距 2/text-primary；计数 accent；页面级新增/刷新动作进标题行，危险动作与表单提交不进）——TemplatesPage 移除按钮独占行、标题与列头拆行、标题 12.5→15、计数 text-dim→accent；ProvidersPage REFRESH 进标题行并删 baton/generated/scope/cache/TTL 元信息行；Appearance/Providers/Storage/Statistics 删除标题下机制注释；页面标题、标题行计数与区块级区头字体族 mono→body（Issue #83 字体混排原则推广到 S3，数据值/表格列头/按钮/徽章保持 mono）；design-spec.md 新增「S3 页面骨架与标题行」小节并更新「文字」表；Penpot 定稿图 S3 / S3.1 / S3.1.1 / S3.1.2 / S3.2 / S3.4 / S3.5 / S3.7 / S3.8 九板改稿重导出，S3.8.2 画板删除（Issue #65 作废）；About 画板 logo 修复（内容溢出容器被裁剪的半途缩放遗留，改用组件库定稿 `C / Logo Conductor` 注册组件后在 Hero 内放 0.26 等比实例），S3.6 定稿图随修复重导出 | 用户 2026-11-11 三轮反馈（Servers/Templates 布局不一致；整个 Settings 统一设计语言并删无意义注释；非代码/数据部分不用 mono，Issue #124） |
 | 2026-11-11 | 「S2 输入区」空白草稿回填补一次性规则（GitLab Issue #114）：上次选择记忆只剩 template 非空时（provider 可随编排模板缺省），用户把 TEMPLATE 选回 none 会回到五框全空、回填门槛重新满足、记忆被立刻写回——none 永远选不上。规则补齐：同一空白草稿挂载期内只自动回填一次（读后即置位，含全空记忆），用户此后的清空 / 改选不被记忆覆盖；会话创建成功跳转后再次进入空白页是新的挂载，仍按最新记忆回填（2026-11-07 功能不变）。桌面端 Composer 与移动端 MobileComposer 同批同规则；无视觉形态变化，Penpot 定稿图不涉及 | 用户 2026-11-11 反馈（用模板建过会话后新会话选不回 none，Issue #114）；记忆只对应「新建会话」的语义（api.md §4.7）本次不动 |
 | 2026-11-10 | 「S3.3 ROUTES 页签整体删除」（用户第 3 次反馈，GitLab Issue #110）：连线交互按元素模型重构完成（Issue #109 后续，连接点抓取 / 意图点 / 选中后手柄）后，画布连线可直接选中并打开转移规则面板完成全部编辑，Step 检查面板的 ROUTES 只读清单页签没有独有功能，整体删除——页签恢复为 BASIC / I/O / ADVANCED 三项（human 只有 BASIC / I/O）；该步骤出边规则一览 = 画布上从节点引出的连线（连线自带条件标签）；S3.3 控件去向表删除 ROUTES 页签行；旧页签状态（tab=routes）自动回退 BASIC；S3.3.1 解剖页改三列（删 ROUTES 列）、S3.3.2 解剖页删除 ROUTES 列，S3.3 / S3.3.1 / S3.3.2 基准 PNG 待 Penpot 重出（同 README 既有约定） | 用户 2026-11-10 反馈（连线已可直接编辑，页签不需要；此前 2026-11-09 后曾两次口头提出未登记） |

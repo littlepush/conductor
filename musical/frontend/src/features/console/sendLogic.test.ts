@@ -1,5 +1,5 @@
 // S2 输入区发送链路纯函数（sendLogic.ts）：发布参数构造、50 MiB 前置拦截、
-// 按钮四态、输入盒自动长高上限（5 行）。
+// 按钮五态（Issue #204 增补 SUBMIT 接管态）、输入盒自动长高上限（5 行）。
 
 import { MAX_INPUT_LINES, MIN_INPUT_LINES, inputMaxHeight, inputMinHeight } from "../../components/prompt-input/heights";
 import { describe, expect, it } from "vitest";
@@ -24,6 +24,7 @@ import {
   sendButtonState,
   shouldBackfillLastSelected,
   shouldClearDraftEntirely,
+  takeoverButtonState,
   uploadLimitMessage,
 } from "./sendLogic";
 
@@ -451,5 +452,12 @@ describe("lastSelectedFromDraft（Issue #72 根因 B：创建成功后写缓存�
     expect(result.template).toBe("dev-pipeline");
     expect(result.thought_level).toBe("max");
     expect(result.provider).toBe("zcode");
+  });
+});
+
+describe("takeoverButtonState（Issue #204：declared input 形态接管）", () => {
+  it("文本非空 → submit，空文本 → disabled（文案恒为 SUBMIT，由接管态决定）", () => {
+    expect(takeoverButtonState(true)).toBe("submit");
+    expect(takeoverButtonState(false)).toBe("disabled");
   });
 });

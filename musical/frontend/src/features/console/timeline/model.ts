@@ -21,6 +21,7 @@ import type {
   ToolCall,
   TransitionRecord,
   Turn,
+  WaitingRequest,
 } from "../../../lib/api/types";
 import type { BatonEvent, ClientFrame, QueueFrame } from "../../../lib/ws/frames";
 
@@ -112,6 +113,66 @@ export interface TurnTimeline {
   transitions: TransitionRecord[] | null;
   /** 折叠态（S2.5 折叠行；全部 turn 默认展开，仅用户点行头手动折叠） */
   collapsed: boolean;
+}
+
+/** 最新非终态 turn（时间线底部横幅与主输入区接管共用的入口口径；终态清单
+ *  与 Timeline 横幅推导保持一致：incomplete 不算终态——重启恢复后的等待
+ *  turn 行保持 running / waiting_human，恢复不出横幅）。 */
+export function latestActiveTurn(
+  timeline: SessionTimeline | undefined,
+): TurnTimeline | null {
+  if (!timeline) {
+    return null;
+  }
+  for (let i = timeline.order.length - 1; i >= 0; i -= 1) {
+    const entry = timeline.turns[timeline.order[i]];
+    if (entry && !["completed", "failed", "cancelled"].includes(entry.turn.status)) {
+      return entry;
+    }
+  }
+  return null;
+}
+
+/** declared 等待（模板声明的人工步骤）的应答视图（Issue #204）：
+ *  Timeline 横幅与 Composer 主输入区接管共用同一推导——最新非终态 turn 里
+ *  第一个 status=waiting_human 的 job，wait_kind 非 agent_question（老数据
+ *  NULL 按服务端口径视为 declared）。form 按请求原文的 options 有无分流：
+ *  verdict（enum 步骤：横幅内点选项即提交 {verdict}，主输入区不接管）/
+ *  input（默认步骤：主输入区接管多行输入、提交 {text}，横幅只读）。
+ *  老服务端缺请求原文（request=null）按 input 形态处理。 */
+export interface DeclaredWaitView {
+  turnId: string;
+  jobId: string;
+  stepId: string | null;
+  /** human_request 事件的 request_id（declared 等待无 baton 请求，为 null） */
+  requestId: string | null;
+  /** 等待请求原文（老服务端可能不填） */
+  request: WaitingRequest | null;
+  form: "verdict" | "input";
+}
+
+export function declaredWaitView(timeline: SessionTimeline | undefined): DeclaredWaitView | null {
+  const entry = latestActiveTurn(timeline);
+  if (!entry) {
+    return null;
+  }
+  const job = entry.jobs.find((item) => item.status === "waiting_human") ?? null;
+  if (!job) {
+    return null;
+  }
+  const waitKind = job.wait_kind ?? entry.turn.wait_kind ?? null;
+  if (waitKind === "agent_question") {
+    return null;
+  }
+  const request = job.waiting_request ?? entry.turn.waiting_request ?? null;
+  return {
+    turnId: entry.turn.turn_id,
+    jobId: job.job_id,
+    stepId: job.step_id,
+    requestId: entry.humanRequestId,
+    request,
+    form: request !== null && request.options.length > 0 ? "verdict" : "input",
+  };
 }
 
 /** 一个会话的时间线状态（会话打开期间存活于内存）。 */

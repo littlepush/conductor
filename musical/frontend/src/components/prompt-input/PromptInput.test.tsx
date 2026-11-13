@@ -4,9 +4,10 @@
 // 输入法真机行为与候选弹层的视觉细节 jsdom 无法模拟，走浏览器实际走查。
 
 import { cleanup, fireEvent, render, screen } from "@testing-library/react";
+import { createRef } from "react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
-import { PromptInput } from "./PromptInput";
+import { PromptInput, type PromptInputHandle } from "./PromptInput";
 import type { MetadataProviderEntry } from "../../lib/api/types";
 
 const PROVIDERS: MetadataProviderEntry[] = [
@@ -105,5 +106,17 @@ describe("PromptInput（共享输入模块包装层）", () => {
       }),
     ).not.toThrow();
     expect(getText()).toBe("正文");
+  });
+});
+
+describe("PromptInput focus 转发（Issue #204：接管激活时送焦点）", () => {
+  it("ref.focus() 把焦点送进 contenteditable 编辑器", () => {
+    const ref = createRef<PromptInputHandle>();
+    render(<PromptInput ref={ref} value="" providers={PROVIDERS} onChange={() => undefined} />);
+    expect(document.activeElement).not.toBe(ref.current);
+    ref.current?.focus();
+    const editor = document.querySelector("[data-composer-input]") as HTMLElement | null;
+    expect(editor).not.toBeNull();
+    expect(document.activeElement).toBe(editor);
   });
 });
