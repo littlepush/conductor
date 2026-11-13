@@ -1266,7 +1266,7 @@ curl "http://127.0.0.1:4099/api/fs/raw?workdir=~%2Fprojects%2Fconductor&path=sho
 设计稿 S3.5 Storage 页七组指标的数据来源；turn 的 token 数据来自
 `turn_finished.usage`（协议 §5.2，键级汇总口径见 §4.2b）。
 
-响应（指标组与设计稿一一对应）：
+响应字段示例（数组只展示部分日期和 provider，数字仅用于说明字段）：
 
 ```json
 {
@@ -1276,13 +1276,18 @@ curl "http://127.0.0.1:4099/api/fs/raw?workdir=~%2Fprojects%2Fconductor&path=sho
   "sessions":     {"total": 8, "active": 1, "waiting": 1},
   "daily_turns":  [{"date": "2026-10-20", "count": 24}],
   "provider_share": [{"provider": "opencode", "tokens": 823600, "pct": 58}],
+  "range": {"start": "2026-10-14", "end": "2026-10-20"},
+  "coverage": {"turns": 128, "reported_turns": 116},
+  "provider_tokens": [{"provider": "opencode", "input": 200000, "output": 120000, "cache_read": 400000, "cache_write": 80000, "reasoning_output": 23600, "total": 823600, "reported_turns": 72}],
+  "daily_tokens": [{"date": "2026-10-20", "input": 10000, "output": 8000, "cache_read": 20000, "cache_write": 2000, "reasoning_output": 500, "total": 40500, "reported_turns": 4, "providers": [{"provider": "opencode", "input": 10000, "output": 8000, "cache_read": 20000, "cache_write": 2000, "reasoning_output": 500, "total": 40500, "reported_turns": 4}]}],
+  "trend_history": [{"date": "2026-10-13", "input": 0, "output": 0, "cache_read": 0, "cache_write": 0, "reasoning_output": 0, "total": 0, "reported_turns": 0}],
   "outcomes": [{"status": "completed", "count": 89, "pct": 89}]
 }
 ```
 
 ### 14.1 窗口与参数
 
-- 时间窗口全部按 **UTC** 计算；turn / job 归属窗口看 `created_at`；
+- 时间窗口全部按 **UTC 自然日**计算，包含今天和前 `daily_days - 1` 个完整日期；今天的数据截至请求时刻。turn / job 归属窗口看 `created_at`；此前按最近 7×24 或 30×24 小时计算，升级后窗口起点改为首日 00:00 UTC，stand 的 7 天统计同步采用此口径；
 - 数据源 = 活表（`turns` / `jobs`）**∪ 已删除会话的统计归档**（`stats_turns_archive` / `stats_jobs_archive`，§4.4：删除会话不回收统计）——除 `sessions` 外的历史读数对删除稳定；
 - `daily_days` 决定**跟随页面 7d / 30d 切换的六个指标组**的窗口：
   `turns` / `jobs` / `daily_turns` / `tokens` / `provider_share` /
@@ -1319,6 +1324,11 @@ curl "http://127.0.0.1:4099/api/fs/raw?workdir=~%2Fprojects%2Fconductor&path=sho
 - `provider_share`：`daily_days` 窗口内各 turn 的 input + output +
   cache_read + cache_write + reasoning_output 按 provider 求和，**只列出 token 合计 > 0 的 provider**，
   按 token 数降序；`pct` = 占窗口内 token 总数的百分比（四舍五入取整）；
+- `range`：本次请求的 UTC 起止日期（含两端）。`daily_turns` 与 `daily_tokens` 均按该日期范围补齐；所有窗口总量与每日总量一致；
+- `coverage`：窗口 turn 总数与含有任一 token 数值字段的 turn 数。未上报 token 的 turn 不计入 token 总量，不能解释为实际消耗为零；
+- `provider_tokens`：每个 provider 的五类 token、合计和已上报 turn 数，按合计降序。缺失 provider 名的历史 turn 归入 `unknown`。五类之和等于该 provider 的 `total`，各 provider 合计等于 `tokens.total`；
+- `daily_tokens`：每个 UTC 自然日的五类 token、合计、已上报 turn 数及该日各 provider 的同口径明细；无数据日期补零。各日合计等于 `tokens.total`。用 `reported_turns=0` 区分未上报与真实零消耗；
+- `trend_history`：窗口开始前连续 6 个 UTC 自然日的同口径每日总量，供 30 天视图计算每个日期向前连续 7 天的合计；不包含在 `tokens.total` 或 `daily_tokens` 的窗口合计内；
 - `outcomes`：`daily_days` 窗口内按 `turns.status` **全集分组**
   （completed / failed / error / cancelled / incomplete / running /
   pending 如实出现），按数量降序；`pct` = 占窗口内 turn 总数的百分比

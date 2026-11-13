@@ -141,6 +141,46 @@ async def test_stats_empty(podium_config) -> None:
         ]
         assert body["provider_share"] == []
         assert body["outcomes"] == []
+        assert body["coverage"] == {"turns": 0, "reported_turns": 0}
+        assert len(body["daily_tokens"]) == 7
+        assert len(body["trend_history"]) == 6
+        assert all(day["total"] == 0 and day["reported_turns"] == 0 for day in body["daily_tokens"])
+
+
+@pytest.mark.asyncio
+async def test_stats_distinguishes_missing_tokens_from_zero_and_keeps_unknown_provider(
+    podium_config,
+) -> None:
+    """A reported zero is counted; absent usage is not. A missing provider stays in totals."""
+    async with running_podium(podium_config) as pod:
+        sid = await make_session(pod.store, session_id="cs_zero_usage")
+        date = datetime.now(UTC).replace(hour=0, minute=5, second=0, microsecond=0)
+        created_at = date.isoformat(timespec="milliseconds").replace("+00:00", "Z")
+        await add_turn(
+            pod.store,
+            session_id=sid,
+            created_at=created_at,
+            provider="",
+            usage={"input_tokens": 0},
+        )
+        await add_turn(pod.store, session_id=sid, created_at=created_at)
+        status, body = await get_stats(pod)
+        assert status == 200
+        assert body["coverage"] == {"turns": 2, "reported_turns": 1}
+        assert body["daily_tokens"][-1]["reported_turns"] == 1
+        assert body["daily_tokens"][-1]["total"] == 0
+        assert body["provider_tokens"] == [
+            {
+                "provider": "unknown",
+                "input": 0,
+                "output": 0,
+                "cache_read": 0,
+                "cache_write": 0,
+                "reasoning_output": 0,
+                "total": 0,
+                "reported_turns": 1,
+            }
+        ]
 
 
 @pytest.mark.asyncio
@@ -279,6 +319,16 @@ async def test_stats_seven_groups_against_constructed_data(podium_config) -> Non
             {"provider": "opencode", "tokens": 6821, "pct": 67},
             {"provider": "kimi", "tokens": 3300, "pct": 33},
         ]
+        assert body["range"] == {
+            "start": body["daily_tokens"][0]["date"],
+            "end": body["daily_tokens"][-1]["date"],
+        }
+        assert body["coverage"] == {"turns": 6, "reported_turns": 2}
+        assert sum(item["total"] for item in body["provider_tokens"]) == body["tokens"]["total"]
+        assert sum(item["total"] for item in body["daily_tokens"]) == body["tokens"]["total"]
+        assert body["provider_tokens"][0]["cache_read"] == 4000
+        assert body["provider_tokens"][1]["cache_write"] == 300
+        assert sum(item["reported_turns"] for item in body["daily_tokens"]) == 2
 
         # outcomes（7 天窗口，默认请求）: 6 rows within the 7-day window,
         # grouped by the full status set, count descending

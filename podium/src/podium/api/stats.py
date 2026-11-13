@@ -136,18 +136,22 @@ async def get_stats(request: web.Request) -> web.Response:
         return daily_days
     store = request.app[KEY_STORE]
     now = datetime.now(UTC)
-    # The turn rows are fetched in one go, covering the widest window any
-    # metric needs: the window-over-window comparison of turns looks back
-    # 2 * daily_days days, and the daily_days-governed windows (tokens /
-    # provider_share / outcomes) look back daily_days days; the job rows only
-    # need the daily_days window
-    turn_rows = await store.stats_turn_rows(_iso(now - timedelta(days=2 * daily_days)))
-    job_rows = await store.stats_job_rows(_iso(now - timedelta(days=daily_days)))
+    # The turn query covers both the preceding comparison window and the six
+    # dates needed for the rolling seven-day chart. The job query only needs
+    # the current window.
+    today = now.date()
+    cur_start = datetime.combine(today - timedelta(days=daily_days - 1), datetime.min.time(), UTC)
+    next_start = datetime.combine(today + timedelta(days=1), datetime.min.time(), UTC)
+    prev_start = cur_start - timedelta(days=daily_days)
+    history_start = cur_start - timedelta(days=6)
+    turn_rows = await store.stats_turn_rows(_iso(min(prev_start, history_start)))
+    job_rows = await store.stats_job_rows(_iso(cur_start))
     sessions = await store.stats_session_snapshot()
 
-    cur_start = now - timedelta(days=daily_days)  # the start of the current window
-    prev_start = now - timedelta(days=2 * daily_days)  # the start of the previous window
-    days = [(now - timedelta(days=i)).date().isoformat() for i in range(daily_days - 1, -1, -1)]
+    days = [(today - timedelta(days=i)).isoformat() for i in range(daily_days - 1, -1, -1)]
+    history_days = [
+        (today - timedelta(days=i)).isoformat() for i in range(daily_days + 5, daily_days - 1, -1)
+    ]
 
     cur_turns = 0
     prev_turns = 0
@@ -160,12 +164,30 @@ async def get_stats(request: web.Request) -> web.Response:
     provider_tokens: dict[str, float] = {}
     outcome_counts: dict[str, int] = {}
     daily_counts = {day: 0 for day in days}
+    token_keys = ("input", "output", "cache_read", "cache_write", "reasoning_output")
+
+    def empty_tokens() -> dict[str, float | int]:
+        return {**{key: 0 for key in token_keys}, "total": 0, "reported_turns": 0}
+
+    provider_breakdown: dict[str, dict[str, float | int]] = {}
+    daily_breakdown = {day: empty_tokens() for day in days}
+    history_breakdown = {day: empty_tokens() for day in history_days}
+    daily_providers: dict[str, dict[str, dict[str, float | int]]] = {day: {} for day in days}
+    reported_turns = 0
     for row in turn_rows:
         ts = _parse_ts(row["created_at"])
         day = ts.date().isoformat()
-        if day in daily_counts:
+        if day in daily_counts and cur_start <= ts < next_start:
             daily_counts[day] += 1
-        if ts >= cur_start:
+        if history_start <= ts < cur_start and day in history_breakdown:
+            values = _usage_tokens(row["usage_json"])
+            if values[-1]:
+                target = history_breakdown[day]
+                for key, value in zip(token_keys, values[:5], strict=True):
+                    target[key] += value
+                    target["total"] += value
+                target["reported_turns"] += 1
+        if cur_start <= ts < next_start:
             cur_turns += 1
             (
                 input_tokens,
@@ -177,23 +199,32 @@ async def get_stats(request: web.Request) -> web.Response:
             ) = _usage_tokens(row["usage_json"])
             if has_tokens:
                 tokens_available = True
+                reported_turns += 1
                 tokens_input += input_tokens
                 tokens_output += output_tokens
                 tokens_cache_read += cache_read_tokens
                 tokens_cache_write += cache_write_tokens
                 tokens_reasoning_output += reasoning_output_tokens
-                provider = row["provider"]
-                if provider:
-                    provider_tokens[provider] = (
-                        provider_tokens.get(provider, 0)
-                        + input_tokens
-                        + output_tokens
-                        + cache_read_tokens
-                        + cache_write_tokens
-                        + reasoning_output_tokens
-                    )
+                provider = row["provider"] or "unknown"
+                values = (
+                    input_tokens,
+                    output_tokens,
+                    cache_read_tokens,
+                    cache_write_tokens,
+                    reasoning_output_tokens,
+                )
+                for target in (
+                    provider_breakdown.setdefault(provider, empty_tokens()),
+                    daily_breakdown[day],
+                    daily_providers[day].setdefault(provider, empty_tokens()),
+                ):
+                    for key, value in zip(token_keys, values, strict=True):
+                        target[key] += value
+                        target["total"] += value
+                    target["reported_turns"] += 1
+                provider_tokens[provider] = provider_tokens.get(provider, 0) + sum(values)
             outcome_counts[row["status"]] = outcome_counts.get(row["status"], 0) + 1
-        elif ts >= prev_start:
+        elif prev_start <= ts < cur_start:
             prev_turns += 1
 
     jobs_count = len(job_rows)
@@ -231,6 +262,24 @@ async def get_stats(request: web.Request) -> web.Response:
                 "available": tokens_available,
             },
             "sessions": sessions,
+            "range": {"start": days[0], "end": days[-1]},
+            "coverage": {"turns": cur_turns, "reported_turns": reported_turns},
+            "provider_tokens": [
+                {"provider": provider, **provider_breakdown[provider]}
+                for provider, _ in share_sorted
+            ],
+            "daily_tokens": [
+                {
+                    "date": day,
+                    **daily_breakdown[day],
+                    "providers": [
+                        {"provider": provider, **values}
+                        for provider, values in sorted(daily_providers[day].items())
+                    ],
+                }
+                for day in days
+            ],
+            "trend_history": [{"date": day, **history_breakdown[day]} for day in history_days],
             "daily_turns": [{"date": day, "count": daily_counts[day]} for day in days],
             "provider_share": [
                 {
