@@ -1610,10 +1610,10 @@ def validate_template(
                         if human_entry.get("via") is not None:
                             errors.append(f"{where}: human 步骤的 outputs 条目不允许声明 via")
         elif step_type == "agent":
-            if step.get("provider") is not None and (
-                not isinstance(step.get("provider"), str) or step.get("provider") == ""
-            ):
-                errors.append(f"{where}: provider 必须是非空字符串或省略")
+            # The agent step provider is required (write time is the only validation point, Issue #201):
+            # publishing and the engine no longer fall back to the session default for step providers.
+            if not isinstance(step.get("provider"), str) or step.get("provider") == "":
+                errors.append(f"{where}: agent 步骤必须声明 provider（非空字符串）")
             scope = step.get("conversation_scope", "step")
             if scope not in ("step", "item"):
                 errors.append(f"{where}: conversation_scope 只允许 step/item")

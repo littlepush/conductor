@@ -1028,7 +1028,10 @@ class Engine:
                         conversation = (
                             "item_" + hashlib.blake2s(identity.encode(), digest_size=12).hexdigest()
                         )
-                    provider = step.get("provider") or default_provider
+                    # The step's own declaration only (write-time validation guarantees it for saved
+                    # templates, Issue #201); no session-default fallback. The branch below stays as
+                    # the execution result for legacy templates lacking a provider — not a validation.
+                    provider = step.get("provider")
                     if not provider:
                         return _branch_result(
                             item,
@@ -2007,8 +2010,10 @@ class Engine:
         """
         format_spec = entry["format"]
         fmt_config = template.get("formatter") or {}
-        # The three-level provider fallback, same as steps (§4.5: jobs.provider is always set)
-        provider = fmt_config.get("provider") or step.get("provider") or default_provider
+        # The template-level formatter declares its provider (required at write time); a step-level
+        # format without one reuses the step's own provider (guaranteed by the write-time validation,
+        # Issue #201). No session-default fallback remains; jobs.provider is always set.
+        provider = fmt_config.get("provider") or step.get("provider")
         agent = fmt_config.get("agent")
         submit_token = secrets.token_urlsafe(24)
         submit_url = f"{getattr(self._runner, 'server_base_url', '')}/api/internal/output-submit"

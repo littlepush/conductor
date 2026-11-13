@@ -11,7 +11,6 @@
 
 from __future__ import annotations
 
-import json
 import logging
 from pathlib import Path
 
@@ -20,7 +19,6 @@ from aiohttp import web
 from podium.api.errors import bad_request, error_response, not_found, parse_json_body, parse_paging
 from podium.api.serializers import (
     extract_turn_params,
-    resolve_step_providers,
     resolve_workdir,
     session_to_api,
     title_from_blocks,
@@ -28,7 +26,7 @@ from podium.api.serializers import (
 from podium.appkeys import KEY_BUS, KEY_CONFIG, KEY_STORE, KEY_TURN_MANAGER
 from podium.ids import new_session_id, now_ts
 from podium.llm_title import schedule_session_title
-from podium.turn_manager import InvalidPromptBlock, OrchestrationPublishError, StagingFileMissing
+from podium.turn_manager import InvalidPromptBlock, StagingFileMissing
 from podium.uploads import UploadNameConflict, UploadStore
 
 # The session title length cap (for the rename validation; the title derivation at creation remains the first 50 characters of the first prompt)
@@ -63,14 +61,11 @@ async def create_session(request: web.Request) -> web.Response:
             created_at=now_ts(),
         )
         if params["conductor_template"]:
-            # Orchestration publish (§4.5): the provider may be omitted (the steps fall back to the session default)
+            # Orchestration publish: the provider may be omitted (each agent step declares its
+            # own provider, enforced at write time; publishing does not validate templates, Issue #201)
             template_row = await store.get_template(params["conductor_template"])
             if template_row is None:
                 return not_found(f"模板不存在：{params['conductor_template']}")
-            template_body = json.loads(template_row["body_json"])
-            missing = resolve_step_providers(template_body, params["provider"])
-            if missing:
-                return bad_request(f"以下步骤缺少 provider（会话也无缺省值）：{', '.join(missing)}")
             ctx = await turn_manager.publish_orchestrated_turn(
                 session_id=session_id,
                 workdir=workdir,
@@ -88,7 +83,7 @@ async def create_session(request: web.Request) -> web.Response:
                 thought_level=params["thought_level"],
                 model=params["model"],
             )
-    except (InvalidPromptBlock, OrchestrationPublishError, StagingFileMissing) as exc:
+    except (InvalidPromptBlock, StagingFileMissing) as exc:
         return bad_request(str(exc))
     except UploadNameConflict as exc:
         # The duplicate-name deduplication within the session directory keeps failing (an anomalous directory, not a problem of the request itself)

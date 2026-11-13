@@ -106,8 +106,8 @@ def extract_turn_params(
     conductor_template = conductor_template.strip() if isinstance(conductor_template, str) else None
 
     if require_all:
-        # When conductor_template is present, provider is no longer required (§4.5: each step falls back to the session default,
-        # and a step still missing one is named in a 400 at publish time)
+        # When conductor_template is present, provider is no longer required (each agent step
+        # declares its own provider, enforced at write time; publishing does not validate templates, Issue #201)
         if not provider and not conductor_template:
             return fail("缺少 provider（创建会话必带首个 turn）")
         if not workdir:
@@ -185,20 +185,6 @@ def resolve_workdir(
             f"workdir 不能是临时目录（{workdir}）：临时目录会被清理，请选一个稳定的项目目录"
         )
     return workdir, None
-
-
-def resolve_step_providers(template_body: dict, default_provider: str | None) -> list[str]:
-    """The step provider resolution check of an orchestration publish (§4.5): when an agent step has no provider and the session
-    has no default either, return the list of missing step names (the caller turns it into a 400 naming them)."""
-    missing: list[str] = []
-    for step_id, step in (template_body.get("steps") or {}).items():
-        if not isinstance(step, dict):
-            continue
-        if step.get("type") == "human":
-            continue  # human steps do not declare a provider
-        if not step.get("provider") and not default_provider:
-            missing.append(step_id)
-    return missing
 
 
 def title_from_blocks(blocks: list[dict]) -> str:

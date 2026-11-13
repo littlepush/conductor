@@ -338,18 +338,25 @@ async def test_same_template_consecutive_no_bridge(podium_config, tmp_path) -> N
         ]
 
 
-ORCH_NO_PROVIDER = {
+ORCH_ENTRY_FAKE = {
     "name": "orch-np",
     "entry": "a",
-    "steps": {
-        "a": {"config": "做 A"}
-    },  # provider omitted -> falls back to the publish-time provider
+    "steps": {"a": {"provider": "fake", "config": "做 A"}},
+}
+# The same template overwritten with a different step provider: the entry provider changes fake -> fake2
+ORCH_ENTRY_FAKE2 = {
+    "name": "orch-np",
+    "entry": "a",
+    "steps": {"a": {"provider": "fake2", "config": "做 A"}},
 }
 
 
 @pytest.mark.asyncio
 async def test_same_template_entry_provider_change_bridges(podium_config, tmp_path) -> None:
-    """The same template with a different entry provider (per-turn provider override): the identities differ -> bridging."""
+    """The same template name overwritten with a different step provider between turns: the entry
+    provider changes, the identities differ -> bridging. (The per-turn provider override no longer
+    feeds the entry provider — agent step providers are declared in the template and required at
+    write time, Issue #201.)"""
     prompt_dir = tmp_path / "prompts"
     podium_config = orch_config(podium_config)
     scripts = {"a": [{"texts": ["fake 执行"]}, {"texts": ["fake2 执行"]}]}
@@ -358,11 +365,16 @@ async def test_same_template_entry_provider_change_bridges(podium_config, tmp_pa
         podium_config,
         spawn_env={"ORCH_SCRIPT_DIR": str(prompt_dir), "ORCH_PROMPT_DIR": str(prompt_dir)},
     ) as pod:
-        await create_template(pod, ORCH_NO_PROVIDER)
+        await create_template(pod, ORCH_ENTRY_FAKE)
         session_id = await make_session(pod.store, default_provider="fake")
-        turn_id = await publish_orchestrated(pod, session_id, tmp_path, "orch-np", provider="fake")
+        turn_id = await publish_orchestrated(pod, session_id, tmp_path, "orch-np")
         await wait_turn(pod.store, turn_id)
-        turn_id = await publish_orchestrated(pod, session_id, tmp_path, "orch-np", provider="fake2")
+        # Overwrite the template's step provider: the next turn snapshots the new body
+        status, _ = await http_json(
+            "PUT", f"{pod.base_url}/api/templates/orch-np", json=ORCH_ENTRY_FAKE2
+        )
+        assert status == 200
+        turn_id = await publish_orchestrated(pod, session_id, tmp_path, "orch-np")
         await wait_turn(pod.store, turn_id)
         prompt = read_prompt(prompt_dir, "a")
         # The entry provider changes fake -> fake2: the orchestration identities differ -> bridging

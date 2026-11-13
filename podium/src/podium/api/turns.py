@@ -20,7 +20,6 @@ from podium.api import history
 from podium.api.errors import bad_request, error_response, not_found, parse_json_body, parse_paging
 from podium.api.serializers import (
     extract_turn_params,
-    resolve_step_providers,
     resolve_workdir,
     turn_to_api,
 )
@@ -42,7 +41,6 @@ from podium.serializers import (
 )
 from podium.turn_manager import (
     InvalidPromptBlock,
-    OrchestrationPublishError,
     ProviderMissing,
     PublishEnqueued,
     ServerShuttingDown,
@@ -87,21 +85,18 @@ async def append_turn(request: web.Request) -> web.Response:
     try:
         # The publish-lock validation confirms the session exists (SessionNotFound) — mutually exclusive with DELETE (D13)
         if params["conductor_template"]:
-            # Orchestration publish (§4.5): template read + the step provider resolution check (running before
-            # the workdir validation, ensuring the "step missing a provider" 400 naming takes precedence)
+            # Orchestration publish: only the template reference is checked (404); the template body
+            # is not validated here — write time is the only validation point (Issue #201)
             template_row = await store.get_template(params["conductor_template"])
             if template_row is None:
                 return not_found(f"模板不存在：{params['conductor_template']}")
-            template_body = json.loads(template_row["body_json"])
-            missing = resolve_step_providers(template_body, provider)
-            if missing:
-                return bad_request(f"以下步骤缺少 provider（会话也无缺省值）：{', '.join(missing)}")
         workdir, err = resolve_workdir(params["workdir"], session.get("default_workdir"))
         if err is not None:
             return err
         # The unified publish entry (design §4.3): run directly when idle; enqueue when busy (or the queue is non-empty).
-        # The provider / workdir default fallback and the orchestration step provider check are completed
-        # upfront in this layer (the authoritative path); the resolution inside publish_or_enqueue is only a defensive fallback.
+        # The provider / workdir default fallback is completed upfront in this layer (the authoritative path);
+        # the resolution inside publish_or_enqueue is only a defensive fallback. Templates are not validated
+        # on the publish path — write time is the only validation point (Issue #201).
         result = await turn_manager.publish_or_enqueue(
             session_id=session_id,
             provider=provider,
@@ -115,7 +110,6 @@ async def append_turn(request: web.Request) -> web.Response:
         )
     except (
         InvalidPromptBlock,
-        OrchestrationPublishError,
         ProviderMissing,
         StagingFileMissing,
     ) as exc:

@@ -499,11 +499,12 @@ async def test_run_now_idle_publish_failure_returns_failed(podium_config, monkey
 
 @pytest.mark.asyncio
 async def test_enqueue_resolves_provider_default_and_fails_fast(podium_config) -> None:
-    """Enqueue provider default fallback (design §4.2): resolved against the session default before enqueueing;
-    missing provider with no session default -> fail-fast at enqueue time (no queued row produced); template
-    steps missing a provider fail fast the same way."""
+    """Enqueue provider default fallback (design §4.2): a single task resolves its provider against
+    the session default before enqueueing; missing provider with no session default -> fail-fast at
+    enqueue time (no queued row produced). Orchestration tasks are not validated at enqueue — write
+    time is the only validation point (Issue #201)."""
     async with running_podium(fake_config(podium_config)) as pod:
-        from podium.turn_manager import OrchestrationPublishError, ProviderMissing
+        from podium.turn_manager import ProviderMissing
 
         # A session without a default provider
         sid = await make_session(pod.store, default_provider=None)
@@ -530,7 +531,9 @@ async def test_enqueue_resolves_provider_default_and_fails_fast(podium_config) -
         row = await pod.store.get_queued_task(result.queue_id)
         assert row["provider"] == "fake"
 
-        # Orchestrated: when neither the template steps nor the default resolve a provider -> fail-fast at enqueue time
+        # Orchestrated: no validation at enqueue (write time is the only validation point) — even a
+        # legacy template inserted at the store level with a provider-less step enqueues fine; the
+        # queue row keeps the unresolved provider (NULL) and the step fails at execution, not here.
         body = {
             "name": "no-provider",
             "entry": "a",
@@ -543,18 +546,17 @@ async def test_enqueue_resolves_provider_default_and_fails_fast(podium_config) -
             updated_at="t",
         )
         template_row = await pod.store.get_template("no-provider")
-        # Using the session without a default provider (sid): neither steps nor default resolve -> fail-fast
-        with pytest.raises(OrchestrationPublishError):
-            await pod.turn_manager.publish_or_enqueue(
-                session_id=sid,
-                provider=None,
-                workdir="/tmp/x",
-                prompt_blocks=[{"type": "text", "text": "编排B"}],
-                template_row=template_row,
-            )
-        assert (
-            await pod.store.count_queued_tasks(sid_default) == 1
-        )  # still just the single-task row
+        result = await pod.turn_manager.publish_or_enqueue(
+            session_id=sid,
+            provider=None,
+            workdir="/tmp/x",
+            prompt_blocks=[{"type": "text", "text": "编排B"}],
+            template_row=template_row,
+        )
+        assert isinstance(result, PublishEnqueued)
+        row = await pod.store.get_queued_task(result.queue_id)
+        assert row["provider"] is None
+        assert await pod.store.count_queued_tasks(sid) == 1
 
 
 # ---- Frame order: terminal frame -> dequeue frame -> new turn pending frame ----

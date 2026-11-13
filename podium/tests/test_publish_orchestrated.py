@@ -1,8 +1,9 @@
 """Orchestrated publish and external contract tests (WBS C3; the engine's executor is a scripted runner stand-in).
 
 Coverage (§10 C3):
-- publish body conductor_template: 202 / template missing 404 / step missing
-  provider 400 naming the step (provider falls back to the session default);
+- publish body conductor_template: 202 / template missing 404; the template body
+  is not validated on the publish path (write time is the only validation point,
+  Issue #201; agent step providers are required at template creation);
 - turn detail extensions: mode / provider=null / response / jobs;
 - ?provider= matches single turns only, ?mode= filters orchestrated turns,
   invalid mode 400;
@@ -383,12 +384,19 @@ async def test_publish_template_not_found(podium_config, tmp_path) -> None:
 
 
 @pytest.mark.asyncio
-async def test_publish_missing_step_provider_400_named(podium_config, tmp_path) -> None:
-    """A step missing a provider with no session default -> 400 naming the step; the session default can be fallen back to."""
+async def test_write_time_provider_validation_and_no_publish_check(podium_config, tmp_path) -> None:
+    """Write time is the only validation point (Issue #201):
+
+    - write time: a template whose agent steps lack providers is rejected (400 template_invalid),
+      nothing is written;
+    - publish: a template containing a built-in step (loop_count_detector declares no provider)
+      publishes fine on a session without a default provider — the removed publish-time check
+      used to falsely reject exactly this (the FeatureDevelop regression).
+    """
     async with running_podium(podium_config) as pod:
         await create_template(pod, TEMPLATE)
         install_runner(pod, {"a": "A", "b": "B"})
-        # Without a session default provider: TEMPLATE steps declare a provider, so build a no-provider template first
+        # 1) Write time: agent steps without a provider are rejected and nothing is written
         no_provider_template = {
             **TEMPLATE,
             "name": "no-provider",
@@ -397,32 +405,60 @@ async def test_publish_missing_step_provider_400_named(podium_config, tmp_path) 
                 "b": {"config": "做 B"},
             },
         }
-        await create_template(pod, no_provider_template)
-        # Create a session (the first turn is also an orchestrated publish; provider not given -> 400 naming a)
+        status, body = await http_json(
+            "POST", f"{pod.base_url}/api/templates", json=no_provider_template
+        )
+        assert status == 400
+        assert body["error"]["code"] == "template_invalid"
+        assert "provider" in body["error"]["message"]
+        assert await pod.store.get_template("no-provider") is None
+        # 2) Publish does not validate templates: template-mode session creation (no provider,
+        #    no session default) with a built-in detector step succeeds end to end
+        detector_template = {
+            **TEMPLATE,
+            "name": "with-detector",
+            "steps": {
+                "a": {
+                    "provider": "fake",
+                    "config": "做 A",
+                    "routing": [{"when": True, "to": "watch"}],
+                },
+                "watch": {
+                    "type": "loop_count_detector",
+                    "watch": "a",
+                    "limit": 2,
+                    "routing": [
+                        {
+                            "when": [{"output": "loop", "op": "match", "value": False}],
+                            "to": "end",
+                        },
+                        {
+                            "when": [{"output": "loop", "op": "match", "value": True}],
+                            "to": "end",
+                        },
+                    ],
+                },
+            },
+        }
+        await create_template(pod, detector_template)
         status, body = await http_json(
             "POST",
             f"{pod.base_url}/api/sessions",
-            json={"conductor_template": "no-provider", "workdir": str(tmp_path), "text": "x"},
+            json={"conductor_template": "with-detector", "workdir": str(tmp_path), "text": "x"},
         )
-        assert status == 400
-        assert body["error"]["code"] == "template_invalid" or "a" in body["error"]["message"]
-        # Append to an existing session: no session default -> 400 naming it
+        assert status == 202
+        row = await wait_turn(pod.store, body["turn_id"])
+        assert row["status"] == "completed"
+        jobs = await pod.store.list_jobs_by_turn(body["turn_id"])
+        detector_jobs = [j for j in jobs if j["step_id"] == "watch"]
+        assert detector_jobs and all(j["provider"] == "loop_count_detector" for j in detector_jobs)
+        # 3) Append to an existing session without a default provider publishes the same way
         session_id = await make_session(pod.store, default_provider=None)
         status, body = await http_json(
             "POST",
             f"{pod.base_url}/api/sessions/{session_id}/turns",
-            json={"conductor_template": "no-provider", "text": "x"},
-        )
-        assert status == 400
-        assert "a" in body["error"]["message"]
-        # The session has a default provider -> fallback publishes successfully
-        session_id2 = await make_session(pod.store, default_provider="fake")
-        install_runner(pod, {"a": "A", "b": "B"})
-        status, body = await http_json(
-            "POST",
-            f"{pod.base_url}/api/sessions/{session_id2}/turns",
             json={
-                "conductor_template": "no-provider",
+                "conductor_template": "with-detector",
                 "text": "x",
                 "workdir": str(tmp_path),
             },

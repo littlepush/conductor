@@ -113,10 +113,6 @@ class InvalidPromptBlock(ValueError):
     """The prompt block type is not in the whitelist (protocol §3 only allows text / resource_link)."""
 
 
-class OrchestrationPublishError(ValueError):
-    """Orchestration publish failure (can be turned into a 400 naming the step; e.g. the entry step failing to resolve a provider)."""
-
-
 class ProviderMissing(ValueError):
     """The provider is missing and the session has no default (fail-fast on enqueue, can be turned into 400; design §4.2)."""
 
@@ -736,12 +732,16 @@ class TurnManager:
         # The previous turn (for the bridge decision and the continuation decision; must be read before inserting this turn)
         prev = await self._store.get_last_turn(session_id)
         body: dict = json.loads(template_row["body_json"])
-        # The entry-step provider resolution (§4.5: falls back to the publish default, and a 400 when still missing)
+        # The entry provider recorded on the turn row (C6): the agent step's own declaration
+        # (guaranteed non-empty by the write-time validation), or an empty-string placeholder for
+        # built-in entry steps. Publishing does not validate templates (write time is the only
+        # validation point, Issue #201); an entry step of a legacy template without a provider
+        # fails at execution with provider_missing, not here.
         entry_provider = (
-            (body.get("steps") or {}).get(body.get("entry"), {}).get("provider")
-        ) or default_provider
-        if not entry_provider:
-            raise OrchestrationPublishError(f"步骤 {body.get('entry')} 无法解析出 provider")
+            ((body.get("steps") or {}).get(body.get("entry"), {}).get("provider"))
+            or default_provider
+            or ""
+        )
         # Continuation decision (dimension two): when the conditions are not met, handle as restart (reason written to the log)
         resume_plan, resume_reason = await decide_resume(
             self._store, template=body, prev_turn=prev, new_turn_id=turn_id
@@ -858,14 +858,14 @@ class TurnManager:
         empty -> go through the existing lock-free kernel for a direct publish,
         behavior fully identical to the original publish_turn /
         publish_orchestrated_turn. With a template_row given it is an
-        orchestration publish (the default provider falls back via
-        default_provider; a publish `model` is not consumed — the step
-        configuration carries the model choice, Issue #21). The provider default
-        fallback resolution of the same
-        reading as a direct publish is done before enqueueing (design §4.2): when
-        the resolution fails, the enqueue fails fast (ProviderMissing /
-        OrchestrationPublishError, the API layer turns it into 400) and no queue
-        row is produced.
+        orchestration publish (a publish `model` is not consumed — the step
+        configuration carries the model choice, Issue #21). Templates are not
+        validated here: validation happens only at write time (Issue #201), and
+        a step provider of a legacy template is resolved (or fails with
+        provider_missing) by the engine at execution. Only a single task still
+        resolves its provider upfront (the publish argument or the session
+        default); when neither exists the enqueue fails fast (ProviderMissing,
+        the API layer turns it into 400) and no queue row is produced.
         """
         self._raise_if_shutting_down()
         validate_prompt_blocks(prompt_blocks)
@@ -898,24 +898,16 @@ class TurnManager:
                     ctx.task = asyncio.get_running_loop().create_task(self._run_turn(ctx))
                 return PublishStarted(ctx)
             # Busy, or idle but the queue non-empty: enqueue (the template snapshot is frozen at enqueue time).
-            # The enqueue validation is of the same reading as a direct publish (design §4.2): the provider
-            # default fallback resolution is done upfront — when it fails, the enqueue fails fast and no queue
-            # row is produced; the resolution result is stored into the queue row (the dequeue path does not resolve again)
+            # Only a single task resolves its provider upfront (the publish argument or the session default,
+            # design §4.2): when neither exists the enqueue fails fast and no queue row is produced; the
+            # resolution result is stored into the queue row (the dequeue path does not resolve again).
+            # Orchestration tasks are not validated here (write time is the only validation point, Issue #201):
+            # the queue row keeps the resolved provider as-is (NULL for template-mode sessions without a default).
             resolved_provider = provider
             if not resolved_provider:
                 session = await self._store.get_session(session_id)
                 resolved_provider = session.get("default_provider") if session else None
-            if template_row is not None:
-                # Orchestration: the entry-step provider must be resolvable at
-                # enqueue time (same reading as the lock-free kernel; the dequeue
-                # no longer reads the templates table — the snapshot is the final basis)
-                body: dict = json.loads(template_row["body_json"])
-                entry_provider = (
-                    (body.get("steps") or {}).get(body.get("entry"), {}).get("provider")
-                ) or resolved_provider
-                if not entry_provider:
-                    raise OrchestrationPublishError(f"步骤 {body.get('entry')} 无法解析出 provider")
-            elif not resolved_provider:
+            if not resolved_provider and template_row is None:
                 raise ProviderMissing("缺少 provider（发布参数与会话缺省值都没有）")
             queue_id = await self.queue_manager.enqueue(
                 session_id=session_id,

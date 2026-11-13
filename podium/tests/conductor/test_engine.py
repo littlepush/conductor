@@ -2146,8 +2146,10 @@ async def test_loop_check_counts_are_independent_per_watched_step(store) -> None
 
 
 @pytest.mark.asyncio
-async def test_formatter_provider_falls_back_to_default(store) -> None:
-    """The formatter provider's three-level fallback: template unconfigured / step undeclared -> the session default."""
+async def test_formatter_provider_reuses_step_provider(store) -> None:
+    """The formatter provider: the template-level formatter declares its own (required at write time);
+    a step-level format without one reuses the step's own provider. The session-default fallback is
+    gone — write time is the only validation point (Issue #201)."""
     turn_id = new_turn_id()
     await make_turn(store, "cs_e", turn_id)
     runner = FakeRunner(store)
@@ -2163,8 +2165,6 @@ async def test_formatter_provider_falls_back_to_default(store) -> None:
             }
         },
     )
-    # Neither the step nor the template gives a formatter provider -> the default_provider is used
-    template["steps"]["a"]["provider"] = None
     await engine.run_turn(
         turn_id=turn_id,
         session_id="cs_e",
@@ -2175,7 +2175,8 @@ async def test_formatter_provider_falls_back_to_default(store) -> None:
     )
     jobs = await store.list_jobs_by_turn(turn_id)
     formatter = [j for j in jobs if j["kind"] == "formatter"][0]
-    assert formatter["provider"] == "fallback"  # not NULL (§4.5: jobs.provider is always set)
+    # The step's own declaration wins; the session default ("fallback") is not consulted
+    assert formatter["provider"] == "fake"
 
 
 @pytest.mark.asyncio

@@ -56,6 +56,17 @@ def test_valid_minimal_template_passes() -> None:
     validate_template(make_body())
 
 
+def test_agent_step_provider_required() -> None:
+    """agent 步骤 provider 必填（写入时是唯一校验点，Issue #201）：缺失 / None / 空串 /
+    非字符串一律拒绝；发布路径与引擎不再回退会话默认 provider，保存时兜住全部非法形态。"""
+    body = make_body()
+    del body["steps"]["a"]["provider"]
+    expect_invalid(body, "必须声明 provider")
+    expect_invalid(make_body(step_a={"provider": None}), "必须声明 provider")
+    expect_invalid(make_body(step_a={"provider": ""}), "必须声明 provider")
+    expect_invalid(make_body(step_a={"provider": 3}), "必须声明 provider")
+
+
 def test_for_each_requires_list_and_allows_return_after_exhaustion() -> None:
     body = {
         "name": "items",
@@ -1495,13 +1506,12 @@ def test_agent_display_name_is_rejected_when_snapshot_available() -> None:
 
 
 def test_agent_value_check_skipped_without_mapping() -> None:
-    """映射缺省 / provider 不在映射里 / 清单为空时跳过（前向引用原则保留）。"""
+    """映射缺省 / provider 不在映射里 / 清单为空时跳过（前向引用原则保留）。
+    （provider 为 None 的组合已不存在：agent 步骤 provider 写入时必填，Issue #201。）"""
     validate_template(make_body(step_a={"agent": "YOLO"}))
     validate_template(make_body(step_a={"agent": "YOLO"}), agent_ids_by_provider=None)
     validate_template(make_body(step_a={"agent": "YOLO"}), agent_ids_by_provider={"other": ["x"]})
     validate_template(make_body(step_a={"agent": "YOLO"}), agent_ids_by_provider={"fake": []})
-    body = make_body(step_a={"provider": None, "agent": "YOLO"})
-    validate_template(body, agent_ids_by_provider=AGENT_IDS)
 
 
 @pytest.mark.parametrize("config", [{}, {"consume": "always"}, {"consume": "once"}])
