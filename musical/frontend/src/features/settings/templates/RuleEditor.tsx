@@ -29,6 +29,8 @@ export interface RuleEditorProps {
   /** 当前选中的规则 id（画布线选中联动；无选中为 null）。 */
   selectedBranchId: string | null;
   stepIds: string[];
+  /** 被探测步骤 id 集合（全部 loop_count_detector 的 watch；reset 开关的可用性判定）。 */
+  watchedStepIds: string[];
   /** 按规则 id 打补丁。 */
   onPatchBranch: (branchId: string, patch: Partial<BranchDraft>) => void;
   /** 段落选中（反向联动：面板 → 画布选中线）。 */
@@ -213,7 +215,7 @@ function AtomRow({
   );
 }
 
-export function RuleEditor({ step, branches, selectedBranchId, stepIds, onPatchBranch, onSelectBranch, onAddBranch, onAddElse, onSetMode }: RuleEditorProps) {
+export function RuleEditor({ step, branches, selectedBranchId, stepIds, watchedStepIds, onPatchBranch, onSelectBranch, onAddBranch, onAddElse, onSetMode }: RuleEditorProps) {
   const signals = signalEntries(step);
 
   // 表模式：Always = 整表恰一条 when:true 规则；Conditional = 其余全部形态。
@@ -277,6 +279,10 @@ export function RuleEditor({ step, branches, selectedBranchId, stepIds, onPatchB
           const to: ToSpec = kind === "end" ? { kind: "end" } : { kind: "steps", ids };
           const patch: Partial<BranchDraft> = { to };
           if (to.kind !== "steps" && branch.continue === true) patch.continue = false;
+          // reset 只在「单目标 + 目标是被探测步骤」时合法（服务端校验同口径）：
+          // 目标变化导致不再合法时自动清除，避免保存被拒
+          const resetEligible = to.kind === "steps" && to.ids.length === 1 && watchedStepIds.includes(to.ids[0]);
+          if (!resetEligible && branch.reset === true) patch.reset = false;
           onPatchBranch(branch.id, patch);
         };
 
@@ -410,11 +416,36 @@ export function RuleEditor({ step, branches, selectedBranchId, stepIds, onPatchB
                   onChange={(key) => {
                     const next = key === "continue";
                     if (next && branch.to.kind === "end") return; // continue 规则的 to 不得为 end（§9）
-                    onPatchBranch(branch.id, { continue: next });
+                    // reset 与 continue 不得组合（服务端校验同口径）：continue
+                    // 转向 on 时自动清除 reset
+                    const patch: Partial<BranchDraft> = { continue: next };
+                    if (next && branch.reset === true) patch.reset = false;
+                    onPatchBranch(branch.id, patch);
                   }}
                 />
               </Field>
             )}
+
+            {/* reset 开关（Issue #158）：进入被探测步骤的单目标规则可宣告新一轮
+               循环（走这条边时 watch 该目标的 detector 轮内计数归零）。目标非
+               单一步骤、不是任何 detector 的 watch、或规则声明 continue 时都不
+               渲染（组合非法或声明无意义；与服务端校验同口径）；detector 判
+               false 回 watch 的规则同样可用（服务端 warnings 会提示 limit ≥ 2
+               时恒判 false） */}
+            {branch.continue === true ? null : branch.to.kind === "steps" && targetIds.length === 1 && watchedStepIds.includes(targetIds[0]) ? (
+              <Field label="Reset Loop Count">
+                <Segmented
+                  className={styles.seg}
+                  ariaLabel={`reset loop count ${index + 1}`}
+                  items={[
+                    { key: "off", label: "Off" },
+                    { key: "on", label: "On" },
+                  ]}
+                  active={branch.reset === true ? "on" : "off"}
+                  onChange={(key) => onPatchBranch(branch.id, { reset: key === "on" })}
+                />
+              </Field>
+            ) : null}
           </div>
         );
       })}

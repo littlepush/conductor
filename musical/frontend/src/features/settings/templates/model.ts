@@ -100,6 +100,10 @@ export interface BranchDraft {
   when: BranchWhen;
   to: ToSpec;
   continue?: boolean;
+  /** 计数重置声明（Issue #158）：走这条边进入 watch 步骤时，watch 该目标的
+   *  detector 轮内计数归零（新一轮循环开始）。仅单目标且目标是某 detector 的
+   *  watch 时合法（服务端校验拒收其余形态）。 */
+  reset?: boolean;
 }
 
 /** loop-count detector 的声明（v4 §4.4）：扁平 watch / limit。
@@ -297,6 +301,7 @@ function parseBranch(raw: unknown): BranchDraft | null {
   const to = parseTo(record.to);
   const branch: BranchDraft = { id: nextBranchId(), when: parseBranchWhen(record.when), to };
   if (record.continue === true) branch.continue = true;
+  if (record.reset === true) branch.reset = true;
   return branch;
 }
 
@@ -459,6 +464,7 @@ function serializeTo(to: ToSpec): unknown {
 function serializeBranch(branch: BranchDraft, signalBy: Map<string, SignalEntry>): Record<string, unknown> {
   const record: Record<string, unknown> = { when: serializeBranchWhen(branch.when, signalBy), to: serializeTo(branch.to) };
   if (branch.continue === true) record.continue = true;
+  if (branch.reset === true) record.reset = true;
   return record;
 }
 

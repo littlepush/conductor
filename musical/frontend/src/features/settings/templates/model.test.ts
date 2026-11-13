@@ -191,6 +191,30 @@ describe("parseTemplateBody", () => {
     expect(draft.steps[1].routing[0].when).toEqual({ kind: "true" });
   });
 
+  it("reset 声明往返：reset=true 解析进编辑稿，序列化回请求体（Issue #158）", () => {
+    const draft = parseTemplateBody({
+      name: "reset-demo",
+      entry: "a",
+      steps: {
+        a: { provider: "p", config: "x", routing: [{ when: "otherwise", to: "a", reset: true }] },
+      },
+    });
+    expect(draft.steps[0].routing[0].reset).toBe(true);
+    const body = serializeTemplateDraft(draft);
+    const steps = body.steps as Record<string, Record<string, unknown>>;
+    const record = (steps.a.routing as Record<string, unknown>[])[0];
+    expect(record.reset).toBe(true);
+    // 未声明的规则不带 reset 键
+    const draft2 = parseTemplateBody({
+      name: "reset-demo",
+      entry: "a",
+      steps: { a: { provider: "p", config: "x", routing: [{ when: "otherwise", to: "a" }] } },
+    });
+    const body2 = serializeTemplateDraft(draft2);
+    const steps2 = body2.steps as Record<string, Record<string, unknown>>;
+    expect("reset" in (steps2.a.routing as Record<string, unknown>[])[0]).toBe(false);
+  });
+
   it("detector 的布尔条件：loop=true / loop=false 解析为文本编辑稿", () => {
     const draft = parseTemplateBody({
       name: "loop",

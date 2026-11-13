@@ -14,6 +14,8 @@ export interface TransitionPanelProps {
   selectedBranchId: string | null;
   /** 全部步骤 id（To 目标下拉池）。 */
   stepIds: string[];
+  /** 被探测步骤 id 集合（全部 loop_count_detector 的 watch；reset 开关的可用性判定）。 */
+  watchedStepIds: string[];
   /** 按规则 id 打补丁。 */
   onPatchBranch: (branchId: string, patch: Partial<BranchDraft>) => void;
   /** 段落选中（反向联动：面板 → 画布选中线）。 */
@@ -40,6 +42,7 @@ export function TransitionPanel({
   branches,
   selectedBranchId,
   stepIds,
+  watchedStepIds,
   onPatchBranch,
   onSelectBranch,
   onAddBranch,
@@ -61,6 +64,7 @@ export function TransitionPanel({
         branches={branches}
         selectedBranchId={selectedBranchId}
         stepIds={stepIds}
+        watchedStepIds={watchedStepIds}
         onPatchBranch={onPatchBranch}
         onSelectBranch={onSelectBranch}
         onAddBranch={onAddBranch}

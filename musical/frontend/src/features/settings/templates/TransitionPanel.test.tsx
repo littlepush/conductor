@@ -56,7 +56,7 @@ const noop = () => undefined;
 // （when: true）不渲染任何运算符 / 值控件（#149）；true 只能独占一张表——多规则
 // 时 Always 禁用；段落选中与画布选中线双向联动。
 describe("TransitionPanel（步骤规则表面板）", () => {
-  function renderPanel(branches: BranchDraft[], overrides?: { selectedBranchId?: string | null; step?: StepDraft }) {
+  function renderPanel(branches: BranchDraft[], overrides?: { selectedBranchId?: string | null; step?: StepDraft; watchedStepIds?: string[] }) {
     const onPatchBranch = vi.fn();
     const onSelectBranch = vi.fn();
     const onAddBranch = vi.fn();
@@ -69,6 +69,7 @@ describe("TransitionPanel（步骤规则表面板）", () => {
         branches={branches}
         selectedBranchId={overrides?.selectedBranchId ?? null}
         stepIds={["a", "b"]}
+        watchedStepIds={overrides?.watchedStepIds ?? []}
         onPatchBranch={onPatchBranch}
         onSelectBranch={onSelectBranch}
         onAddBranch={onAddBranch}
@@ -130,6 +131,7 @@ describe("TransitionPanel（步骤规则表面板）", () => {
         branches={[{ id: "t1", when: { kind: "true" }, to: { kind: "steps", ids: ["b"] } }]}
         selectedBranchId="t1"
         stepIds={["a", "b"]}
+        watchedStepIds={[]}
         onPatchBranch={noop}
         onSelectBranch={noop}
         onAddBranch={noop}
@@ -250,6 +252,7 @@ describe("TransitionPanel（步骤规则表面板）", () => {
         branches={[branchDraft("t1")]}
         selectedBranchId="t1"
         stepIds={["a", "b"]}
+        watchedStepIds={[]}
         onPatchBranch={noop}
         onSelectBranch={noop}
         onAddBranch={noop}
@@ -260,5 +263,58 @@ describe("TransitionPanel（步骤规则表面板）", () => {
     );
     fireEvent.click(screen.getByText("Delete branch"));
     expect(onRemoveSelected).toHaveBeenCalled();
+  });
+
+  // ---- reset 开关（Issue #158：进入被探测步骤的规则宣告新一轮循环） ----
+
+  it("目标是单一步骤且为 detector 的 watch 时渲染 reset 开关，On 触发 reset=true 补丁", () => {
+    const { onPatchBranch } = renderPanel([branchDraft("t1")], { watchedStepIds: ["b"] });
+    expect(screen.getByText("Reset Loop Count")).toBeTruthy();
+    fireEvent.click(screen.getByRole("radio", { name: "On" }));
+    expect(onPatchBranch).toHaveBeenCalledWith("t1", { reset: true });
+  });
+
+  it("目标不是任何 detector 的 watch 时不渲染 reset 开关", () => {
+    renderPanel([branchDraft("t1")], { watchedStepIds: [] });
+    expect(screen.queryByText("Reset Loop Count")).toBeNull();
+  });
+
+  it("多目标规则不渲染 reset 开关", () => {
+    renderPanel([{ ...branchDraft("t1"), to: { kind: "steps", ids: ["b", "a"] } }], { watchedStepIds: ["b"] });
+    expect(screen.queryByText("Reset Loop Count")).toBeNull();
+  });
+
+  it("目标为 end 的规则不渲染 reset 开关", () => {
+    renderPanel([{ ...branchDraft("t1"), to: { kind: "end" } }], { watchedStepIds: ["b"] });
+    expect(screen.queryByText("Reset Loop Count")).toBeNull();
+  });
+
+  it("continue 规则不渲染 reset 开关（reset 与 continue 不得组合，服务端校验同口径）", () => {
+    renderPanel([{ ...branchDraft("t1"), continue: true }], { watchedStepIds: ["b"] });
+    expect(screen.queryByText("Reset Loop Count")).toBeNull();
+  });
+
+  it("已声明 reset 的规则改目标为非 watch 步骤时自动清除 reset（避免保存被拒）", () => {
+    const { onPatchBranch } = renderPanel(
+      [{ ...branchDraft("t1"), reset: true }],
+      { watchedStepIds: ["b"] },
+    );
+    // 开关在位（reset 已声明）
+    expect(screen.getByText("Reset Loop Count")).toBeTruthy();
+    // 目标下拉（显示值 b 的 combobox）改选非 watch 步骤 a：补丁带 to 之外还带 reset=false
+    const toSelect = screen.getAllByRole("combobox").find((el) => el.textContent === "b");
+    expect(toSelect).toBeTruthy();
+    fireEvent.click(toSelect!);
+    fireEvent.click(screen.getByRole("option", { name: "a" }));
+    expect(onPatchBranch).toHaveBeenCalledWith("t1", { to: { kind: "steps", ids: ["a"] }, reset: false });
+  });
+
+  it("continue 转向 Continue 时自动清除已声明的 reset", () => {
+    const { onPatchBranch } = renderPanel(
+      [{ ...branchDraft("t1"), reset: true }],
+      { watchedStepIds: ["b"] },
+    );
+    fireEvent.click(screen.getByRole("radio", { name: "Continue" }));
+    expect(onPatchBranch).toHaveBeenCalledWith("t1", { continue: true, reset: false });
   });
 });

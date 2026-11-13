@@ -1552,6 +1552,7 @@ function TemplateEditorBody({ server, routeName, source, metadata, fixture }: Te
             branches={selectedTable}
             selectedBranchId={selectedBranch.branch.id}
             stepIds={draft.steps.map((step) => step.id)}
+            watchedStepIds={draft.steps.flatMap((s) => (s.detector !== undefined ? [s.detector.watch] : []))}
             onPatchBranch={(branchId, patch) => patchBranch(selectedBranch.step.id, branchId, patch)}
             onSelectBranch={(branchId) => {
               // 反向联动（#143）：面板段落点击 → 画布选中该段（多目标段 = 全部线高亮）

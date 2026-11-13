@@ -147,6 +147,10 @@ I/O 页签 Outputs 区首行 = 内置条目只读行（agent 步骤显示「执�
 
 转移规则的目标选择：Select 下拉列出全部候选（未选中的步骤 + END / FAILED 终态，占位文案 "add target…"），选中即添加；已选目标以 chips 呈现（带 × 移除）。步骤目标可多选（协议 to.ids 为列表）；END / FAILED 是排他终态目标，进同一下拉、选中后不再出现，切换目标类型直接在下拉里另选。替代原「全量步骤 chips 平铺多选」形态——复杂模板下平铺不可扩展（Issue #121 第 13 条）。
 
+### Reset Loop Count 开关（2026-11-13，GitLab #158）
+
+转移规则段内、On Match Action 之后的分段开关（Off / On，共享 Field 行版式，标签 "Reset Loop Count"）：声明计数重置（进入被探测步骤的转移宣告新一轮循环，协议见 templates.md §4.4）。仅当规则满足全部条件时渲染——目标是单个步骤、该步骤是至少一个 loop_count_detector 的 watch、规则未声明 continue；其余形态不渲染（与服务端校验同口径，不做禁用 + 提示形态）。目标或 continue 变更导致不再满足时自动清除已勾选的 reset，避免保存被拒。
+
 ### 顶栏按钮（ADD STEP / SAVE）
 
 几何对齐消息区 SEND 规格：高 29、圆角 radius-ctl、mono 10.5 700、字距 1px，宽度按内容自适应（SEND 的 88 定宽是单槽变形按钮的专属约束，不照搬）。配色语义沿用公共 Button 变体：SAVE primary（accent 实心 / 禁用 bg-inset）、ADD STEP ghost（描边）。
