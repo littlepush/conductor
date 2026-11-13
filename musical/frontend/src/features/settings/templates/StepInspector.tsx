@@ -396,7 +396,7 @@ function StepResponseConsume({ step, onPatchStep, label = "Consume" }: {
   );
 }
 
-/** 一条 outputs 条目的编辑卡片：Name / Format（按类型出约束控件）/ Update / Consume / 删除。 */
+/** 一条 outputs 条目的编辑卡片：Name / Format（按类型出约束控件）/ Instruction（formatter 提取说明，human 不展示）/ Update / Consume / 删除。 */
 function OutputEntryEditor({
   entry,
   isHuman,
@@ -445,6 +445,20 @@ function OutputEntryEditor({
           patchFormat({ ...entry.format, ...patch });
         }}
       />
+      {/* human 步骤的条目走提交侧选项校验（无 formatter），instruction 无意义不展示 */}
+      {!isHuman && (
+        <Field label="Instruction">
+          <Input
+            className={styles.box}
+            value={entry.format.instruction ?? ""}
+            onChange={(text) =>
+              patchFormat({ ...entry.format, instruction: text.trim() === "" ? undefined : text })
+            }
+            placeholder="extraction note for the formatter (optional)"
+            ariaLabel="output entry format instruction"
+          />
+        </Field>
+      )}
       <Field label="Update">
         <Segmented
           className={styles.seg}

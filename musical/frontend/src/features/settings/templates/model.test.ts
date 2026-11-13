@@ -420,7 +420,7 @@ describe("serializeTemplateDraft", () => {
     expect(steps.h.model).toBeUndefined();
   });
 
-  it("不暴露的字段（format.instruction、未知扩展键）往返保留", () => {
+  it("编辑器暴露的 format.instruction 与未知扩展键往返保留；清空后不写键", () => {
     const body = {
       name: "keep",
       entry: "a",
@@ -434,13 +434,21 @@ describe("serializeTemplateDraft", () => {
         },
       },
     };
-    const roundTripped = serializeTemplateDraft(parseTemplateBody(body));
+    const draft = parseTemplateBody(body);
+    const roundTripped = serializeTemplateDraft(draft);
     expect(roundTripped.custom_top).toBe("stay");
     const steps = roundTripped.steps as Record<string, Record<string, unknown>>;
     expect(steps.a.unknown_step_field).toBe(42);
     const entry = steps.a.outputs as { format: Record<string, unknown> }[];
     expect(entry[0].format.instruction).toBe("调用 API 取证");
     expect(entry[0].format.max_length).toBe(100);
+    // 编辑器清空 instruction（置 undefined）后序列化不写该键
+    const target = draft.steps.find((step) => step.id === "a")!;
+    target.outputs[0].format = { ...target.outputs[0].format, instruction: undefined };
+    const cleared = serializeTemplateDraft(draft);
+    const clearedSteps = cleared.steps as Record<string, { outputs: { format: Record<string, unknown> }[] }>;
+    expect(clearedSteps.a.outputs[0].format.instruction).toBeUndefined();
+    expect("instruction" in clearedSteps.a.outputs[0].format).toBe(false);
   });
 });
 

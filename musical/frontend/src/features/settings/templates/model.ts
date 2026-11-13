@@ -16,7 +16,7 @@
 // - DSL 里没有坐标（服务端不存布局），画布节点位置是浏览器本地记忆
 //   （conductor.templateLayout，见 lib/storage/templateLayout.ts），首次打开走
 //   autoLayout() 的确定性分层布局；
-// - 编辑器不暴露的 DSL 字段（如 format.instruction）原样保存在 extra 里，
+// - 编辑器不暴露的 DSL 字段原样保存在 extra 里，
 //   序列化时合回，保证「保存后重新打开，结构与保存前一致」；
 // - 客户端不做静态校验（模板校验单点化在 podium，Issue #92），编辑器只负责
 //   序列化后 POST /api/templates/validate 并展示结果。环不做提示：返工环是
@@ -31,7 +31,7 @@ export type OnAbnormalExit = "restart" | "resume";
 
 export type FormatType = "number" | "boolean" | "enum" | "string" | "list" | "object";
 
-/** 条目 format 结构声明（templates.md §6.2）；instruction 编辑器不暴露但往返保留。object 为字段组。 */
+/** 条目 format 结构声明（templates.md §6.2）；instruction 为 formatter 的提取意图说明（条目卡可编辑，空值不写键）。object 为字段组。 */
 export interface FormatSchema {
   type: FormatType;
   values?: string[];

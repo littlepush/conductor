@@ -171,6 +171,29 @@ describe("IoTab（v4 内置条目与条目格式）", () => {
     expect(screen.queryByText("formatter job")).toBeNull();
     expect(screen.queryByText("llm endpoint")).toBeNull();
   });
+
+  // Issue #198：instruction 是 formatter 的提取意图说明，条目卡提供输入框；
+  // human 步骤的条目走提交侧选项校验（无 formatter），不展示。
+  it("条目卡渲染 Instruction 输入框：回显已有值，输入与清空都更新 format", () => {
+    const onPatchStep = vi.fn();
+    const step = stepDraft("a", [
+      { name: "todos", format: { type: "list", items: { type: "string" }, instruction: "提取待办清单的每个条目" }, updateMode: "overwrite" },
+    ]);
+    render(<IoTab draft={draftWith([step, stepDraft("b")])} step={step} isHuman={false} onPatchStep={onPatchStep} />);
+    const input = screen.getByLabelText("output entry format instruction") as HTMLInputElement;
+    expect(input.value).toBe("提取待办清单的每个条目");
+    fireEvent.change(input, { target: { value: "每条只保留一句话说明" } });
+    expect(onPatchStage(onPatchStep).outputs[0].format.instruction).toBe("每条只保留一句话说明");
+    fireEvent.change(input, { target: { value: "   " } });
+    expect(onPatchStage(onPatchStep).outputs[0].format.instruction).toBeUndefined();
+  });
+
+  it("human 步骤的条目卡不渲染 Instruction 字段", () => {
+    const human = humanDraft("h", [{ name: "verdict", format: { type: "enum", values: ["通过"] }, updateMode: "overwrite" }]);
+    render(<IoTab draft={draftWith([human, stepDraft("b")])} step={human} isHuman onPatchStep={() => undefined} />);
+    expect(screen.queryByText("Instruction")).toBeNull();
+    expect(screen.queryByLabelText("output entry format instruction")).toBeNull();
+  });
 });
 
 /** 从 onPatchStep 的调用里取 outputs 补丁。 */
