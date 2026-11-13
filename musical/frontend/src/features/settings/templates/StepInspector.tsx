@@ -142,6 +142,7 @@ function LoopCheckFields({ draft, step, onPatchStep }: { draft: TemplateDraft; s
           ariaLabel="loop limit"
         />
       </Field>
+      <StepResponseConsume step={step} onPatchStep={onPatchStep} label="StepResponse consume" />
     </>
   );
 }
@@ -326,11 +327,12 @@ export function IoTab({ draft, step, isHuman, onPatchStep }: IoTabProps) {
       <ArtifactPicker draft={draft} excludeStepId={step.id} values={step.extraInputs} onChange={(extraInputs) => onPatchStep({ extraInputs })} />
 
       <div className={styles.sectionTitle}>{isHuman ? "Outputs · enum only" : `Outputs · ${step.outputs.length}`}</div>
-      {/* 内置条目只读行（v4）：引擎完成时写入的执行输出 / 提交文本，不可编辑不可删 */}
+      {/* 内置条目的名称和格式固定，只允许配置读取行为。 */}
       <div className={styles.builtinEntry} aria-label="builtin output entry">
         <span className={styles.builtinName}>StepResponse</span>
         <span className={styles.builtinLock}>builtin</span>
       </div>
+      <StepResponseConsume step={step} onPatchStep={onPatchStep} />
       {step.outputs.map((entry, index) => (
         <OutputEntryEditor
           key={index}
@@ -357,6 +359,24 @@ const FORMAT_OPTIONS = [
 ];
 
 const HUMAN_FORMAT_OPTIONS = FORMAT_OPTIONS.filter((option) => option.value === "enum");
+
+function StepResponseConsume({ step, onPatchStep, label = "Consume" }: {
+  step: StepDraft;
+  onPatchStep: (patch: Partial<StepDraft>) => void;
+  label?: string;
+}) {
+  return (
+    <Field label={label}>
+      <Segmented
+        className={styles.seg}
+        ariaLabel="StepResponse consume mode"
+        items={[{ key: "always", label: "always" }, { key: "once", label: "once" }]}
+        active={step.stepResponseConsume ?? "always"}
+        onChange={(key) => onPatchStep({ stepResponseConsume: key === "once" ? "once" : "always" })}
+      />
+    </Field>
+  );
+}
 
 /** 一条 outputs 条目的编辑卡片：Name / Format（按类型出约束控件）/ Update / Consume / 删除。 */
 function OutputEntryEditor({

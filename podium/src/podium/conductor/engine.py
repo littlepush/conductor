@@ -1993,7 +1993,7 @@ class Engine:
         # The built-in execution-output entry (protocol v4): every completed
         # step's executor output (the job's final message; a human step's
         # submitted text) is written as the reserved <step_id>.step_response
-        # string artifact (always readable) — any step is referenceable
+        # string artifact — its consume setting defaults to always. Any step is referenceable
         # downstream without declaring an output entry.
         if prev_output:
             try:
@@ -2007,7 +2007,7 @@ class Engine:
                     formatted=False,
                     format_spec=None,
                     update_mode="overwrite",
-                    consume="always",
+                    consume=(step.get("step_response") or {}).get("consume", "always"),
                     created_at=now_ts(),
                 )
             except artifacts_mod.ArtifactOverflow as exc:

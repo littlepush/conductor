@@ -1530,6 +1530,18 @@ def validate_template(
             errors.append(f"步骤 {step_id}: 定义必须是对象")
             continue
         where = f"步骤 {step_id}"
+        if "step_response" in step:
+            response_config = step["step_response"]
+            if not isinstance(response_config, dict):
+                errors.append(f"{where}: step_response 必须是对象")
+            else:
+                unknown = set(response_config) - {"consume"}
+                if unknown:
+                    errors.append(
+                        f"{where}: step_response 只允许 consume，多余键：{sorted(unknown)}"
+                    )
+                if response_config.get("consume", CONSUME_ALWAYS) not in CONSUME_MODES:
+                    errors.append(f"{where}: step_response.consume 只允许 always/once")
         step_type = step.get("type", "agent")
         if step_type not in STEP_TYPES:
             errors.append(f"{where}: type 只允许 {'/'.join(STEP_TYPES)}，实际是 {step_type!r}")

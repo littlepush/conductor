@@ -167,6 +167,8 @@ export interface StepDraft {
   routing: BranchDraft[];
   /** 产出条目列表（命名类型化值；不带路由表）。 */
   outputs: OutputEntry[];
+  /** 内置原文的读取行为，缺省 always；与自定义 outputs 独立。 */
+  stepResponseConsume?: OutputConsume;
   /** 格式修复重试 0–2（§6.5）。 */
   formatRetries?: number;
   onHumanRequest?: OnHumanRequest;
@@ -356,10 +358,16 @@ function parseDetector(raw: unknown): LoopDetectorSpec | undefined {
 
 function parseStep(id: string, raw: unknown): StepDraft {
   const record = asRecord(raw);
-  const { type, provider, agent, thought_level, model, config, extra_inputs, outputs, routing, watch, limit, format_retries, on_human_request, join, mode, workdir, timeout_seconds, ...rest } =
+  const { type, provider, agent, thought_level, model, config, extra_inputs, outputs, routing, watch, limit, format_retries, on_human_request, join, mode, workdir, timeout_seconds, step_response, ...rest } =
     record;
   const stepType: StepType =
     type === "human" ? "human" : type === "loop_count_detector" ? "loop_count_detector" : "agent";
+  const responseConfig = asRecord(step_response);
+  const responseConfigValid = step_response !== null && typeof step_response === "object" && !Array.isArray(step_response)
+    && Object.keys(responseConfig).every((key) => key === "consume")
+    && (!("consume" in responseConfig) || responseConfig.consume === "always" || responseConfig.consume === "once");
+  // 非法配置保留给服务端校验，避免编辑器把错误静默改为默认值。
+  if ("step_response" in record && !responseConfigValid) rest.step_response = step_response;
   const outputEntries: OutputEntry[] = Array.isArray(outputs)
     ? outputs.map(parseOutputEntry).filter((entry): entry is OutputEntry => entry !== null)
     : [];
@@ -383,6 +391,7 @@ function parseStep(id: string, raw: unknown): StepDraft {
     extraInputs: asStringList(extra_inputs),
     routing: routingTable,
     outputs: outputEntries,
+    stepResponseConsume: responseConfigValid ? (responseConfig.consume === "once" ? "once" : "always") : undefined,
     formatRetries: typeof format_retries === "number" ? format_retries : undefined,
     onHumanRequest: on_human_request === "pause" || on_human_request === "terminate" ? on_human_request : undefined,
     join: join === "any" || join === "all" ? join : undefined,
@@ -484,6 +493,8 @@ function serializeFormat(schema: FormatSchema): Record<string, unknown> {
 
 function serializeStep(step: StepDraft): Record<string, unknown> {
   const record: Record<string, unknown> = { ...step.extra };
+  if (step.stepResponseConsume !== undefined) delete record.step_response;
+  if (step.stepResponseConsume === "once") record.step_response = { consume: "once" };
   if (step.type !== "agent") record.type = step.type;
   // 空 provider 省略不发送（协议允许省略 = 运行期回退 turn 的 default provider；
   // 发空串会被服务端校验拒收——无 provider 元数据的新服务端上新建步骤即此形态）。

@@ -2225,3 +2225,190 @@ async def test_consume_once_serial_loop_freshness(store) -> None:
     # 人工步骤的内置条目 = 提交全文
     human_auto = await store.get_artifact(turn_id, "human_confirm.step_response")
     assert human_auto is not None and human_auto["content"] == "人工补充意见"
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("consume", [None, "always", "once"])
+async def test_builtin_human_response_loop_consumption(store: Store, consume: str | None) -> None:
+    """Two human inputs expire independently across loops; new writes become readable again."""
+    turn_id = new_turn_id()
+    await make_turn(store, "cs_e", turn_id)
+    runner = FakeRunner(store)
+    engine = Engine(store=store, bus=Bus(), runner=runner, manager=None)
+    runner.bind(engine)
+    keys = [
+        "human_input.step_response",
+        "human_more_requirement.step_response",
+        "review.step_response",
+    ]
+    human = {"type": "human", "config": "意见", "routing": [{"when": True, "to": "design"}]}
+    if consume is not None:
+        human["step_response"] = {"consume": consume}
+    template = make_template(
+        entry="human_input",
+        final_response={"artifact": "human_input.step_response"},
+        steps={
+            "human_input": dict(human),
+            "human_more_requirement": dict(human),
+            "design": {
+                "provider": "fake",
+                "config": "设计",
+                "extra_inputs": keys,
+                "routing": [{"when": True, "to": "review"}],
+            },
+            "review": {
+                "provider": "fake",
+                "config": "审查",
+                "extra_inputs": ["design.step_response"],
+                "outputs": [
+                    {
+                        "name": "decision",
+                        "format": {"type": "enum", "values": ["again", "more", "input", "done"]},
+                    }
+                ],
+                "routing": [
+                    {
+                        "when": [{"output": "decision", "op": "match", "value": "again"}],
+                        "to": "design",
+                    },
+                    {
+                        "when": [{"output": "decision", "op": "match", "value": "more"}],
+                        "to": "human_more_requirement",
+                    },
+                    {
+                        "when": [{"output": "decision", "op": "match", "value": "input"}],
+                        "to": "human_input",
+                    },
+                    {"when": "otherwise", "to": "end"},
+                ],
+            },
+        },
+    )
+    runner.script("step", "design", *(([f"D{i}"], "completed") for i in range(6)))
+    runner.script("step", "review", *(([f"R{i}"], "completed") for i in range(6)))
+    runner.script(
+        "formatter",
+        "review__formatter",
+        *({"submit": value} for value in ["again", "more", "again", "input", "again", "done"]),
+    )
+    task = asyncio.create_task(
+        engine.run_turn(
+            turn_id=turn_id,
+            session_id="cs_e",
+            template=template,
+            workdir=".",
+            prompt_blocks=[{"type": "text", "text": "需求"}],
+            default_provider="fake",
+        )
+    )
+    try:
+        for index, text in enumerate(["H1", "H2", "H3"]):
+            for _ in range(300):
+                job = await store.get_waiting_human_job(turn_id)
+                if job is not None and engine.has_human_waiter(turn_id):
+                    break
+                await asyncio.sleep(0.01)
+            else:
+                raise AssertionError("human step did not enter waiting state")
+            assert job["step_id"] == ("human_more_requirement" if index == 1 else "human_input")
+            assert await store.complete_human_job(job["job_id"], finished_at=now_ts())
+            await store.insert_message(
+                turn_id=turn_id,
+                session_id="cs_e",
+                message_id=f"human_{index}",
+                role="user",
+                origin="human",
+                content_blocks=[{"type": "text", "text": text}],
+                content_text=text,
+                started_at=now_ts(),
+                ended_at=now_ts(),
+                job_id=job["job_id"],
+            )
+            assert engine.resolve_human_input(turn_id, {"text": text})
+        await asyncio.wait_for(task, 10)
+    finally:
+        if not task.done():
+            task.cancel()
+            await asyncio.gather(task, return_exceptions=True)
+    row = await store.get_turn(turn_id)
+    assert row["status"] == "completed", row["error_message"]
+    assert (
+        row["response_text"] == "H3"
+    )  # final_response reads consumed content without consuming again
+    prompts = [
+        e["prompt"] for e in runner.executions if e["kind"] == "step" and e["step"] == "design"
+    ]
+    assert len(prompts) == 6
+    expected = (
+        [("H1", None), (None, None), (None, "H2"), (None, None), ("H3", None), (None, None)]
+        if consume == "once"
+        else [("H1", None), ("H1", None), ("H1", "H2"), ("H1", "H2"), ("H3", "H2"), ("H3", "H2")]
+    )
+    design_jobs = [j for j in await store.list_jobs_by_turn(turn_id) if j["step_id"] == "design"]
+    for index, (prompt, values, job) in enumerate(zip(prompts, expected, design_jobs, strict=True)):
+        snapshot = json.loads(job["inputs_json"])
+        for key, value in zip(keys[:2], values, strict=True):
+            assert (f"## {key}\n{value}" in prompt) if value else (f"## {key}\n" not in prompt)
+        assert [item["present"] for item in snapshot[:2]] == [value is not None for value in values]
+        if index:
+            assert f"## review.step_response\nR{index - 1}" in prompt
+    artifact = await store.get_artifact(turn_id, keys[0])
+    assert artifact["consume"] == (consume or "always")
+    assert (artifact["consumed_at"] is not None) == (consume == "once")
+
+
+@pytest.mark.asyncio
+async def test_builtin_agent_once_and_detector_loop_independent(store: Store) -> None:
+    """Built-in agent and detector responses honor once without changing loop routing values."""
+    turn_id = new_turn_id()
+    await make_turn(store, "cs_e", turn_id)
+    runner = FakeRunner(store)
+    runner.script("step", "a", (["original"], "completed"))
+    runner.script("step", "b", (["b"], "completed"))
+    runner.script("step", "c", (["c"], "completed"))
+    template = make_template(
+        steps={
+            "a": {
+                "provider": "fake",
+                "config": "a",
+                "step_response": {"consume": "once"},
+                "routing": [{"when": True, "to": "check"}],
+            },
+            "check": {
+                "type": "loop_count_detector",
+                "watch": "a",
+                "limit": 1,
+                "step_response": {"consume": "once"},
+                "routing": [{"when": True, "to": "b"}],
+            },
+            "b": {
+                "provider": "fake",
+                "config": "b",
+                "extra_inputs": ["a.step_response", "check.step_response"],
+                "routing": [{"when": True, "to": "c"}],
+            },
+            "c": {
+                "provider": "fake",
+                "config": "c",
+                "extra_inputs": ["a.step_response", "check.step_response"],
+            },
+        },
+        final_response={"artifact": "a.step_response"},
+    )
+    engine = Engine(store=store, bus=Bus(), runner=runner, manager=None)
+    await engine.run_turn(
+        turn_id=turn_id,
+        session_id="cs_e",
+        template=template,
+        workdir=".",
+        prompt_blocks=[{"type": "text", "text": "需求"}],
+        default_provider="fake",
+    )
+    row = await store.get_turn(turn_id)
+    assert row["status"] == "completed", row["error_message"]
+    assert row["response_text"] == "original"
+    b_prompt, c_prompt = runner.executions[1]["prompt"], runner.executions[2]["prompt"]
+    assert "## a.step_response\noriginal" in b_prompt
+    assert "## check.step_response\ntrue" in b_prompt
+    assert "输入信息" not in c_prompt
+    assert (await store.get_artifact(turn_id, "check.loop"))["consume"] == "always"

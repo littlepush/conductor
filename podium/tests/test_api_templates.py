@@ -594,3 +594,25 @@ async def test_startup_migrates_v2_template_bodies(podium_config) -> None:
         # 同一服务实例内再次读取：内容稳定
         status, again = await request_json("GET", f"{pod.base_url}/api/templates/legacy")
         assert again == got
+
+
+@pytest.mark.asyncio
+async def test_step_response_consume_save_and_validate(podium_config) -> None:
+    """The editor's validation and CRUD share response configuration semantics."""
+    async with running_podium(podium_config) as pod:
+        base = f"{pod.base_url}/api/templates"
+        body = {
+            **VALID_BODY,
+            "steps": {"a": {**VALID_BODY["steps"]["a"], "step_response": {"consume": "once"}}},
+        }
+        status, report = await request_json("POST", f"{base}/validate", json=body)
+        assert status == 200 and report["errors"] == []
+        status, _ = await request_json("POST", base, json=body)
+        assert status == 201
+        _, saved = await request_json("GET", f"{base}/demo")
+        assert saved["body"]["steps"]["a"]["step_response"] == {"consume": "once"}
+        body["steps"]["a"]["step_response"]["consume"] = "invalid"
+        _, report = await request_json("POST", f"{base}/validate", json=body)
+        assert any("step_response.consume" in error for error in report["errors"])
+        status, error = await request_json("PUT", f"{base}/demo", json=body)
+        assert status == 400 and error["error"]["code"] == "template_invalid"

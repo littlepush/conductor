@@ -1419,3 +1419,39 @@ def test_agent_value_check_skipped_without_mapping() -> None:
     validate_template(make_body(step_a={"agent": "YOLO"}), agent_ids_by_provider={"fake": []})
     body = make_body(step_a={"provider": None, "agent": "YOLO"})
     validate_template(body, agent_ids_by_provider=AGENT_IDS)
+
+
+@pytest.mark.parametrize("config", [{}, {"consume": "always"}, {"consume": "once"}])
+@pytest.mark.parametrize("kind", ["agent", "human", "loop_count_detector"])
+def test_step_response_consume_valid(config: dict, kind: str) -> None:
+    """All executors can configure the built-in response independently of outputs."""
+    body = make_loop_body() if kind == "loop_count_detector" else make_body()
+    step = (
+        next(s for s in body["steps"].values() if s.get("type") == kind)
+        if kind == "loop_count_detector"
+        else body["steps"]["a"]
+    )
+    if kind == "human":
+        step.pop("provider", None)
+        step["type"] = "human"
+    step["step_response"] = config
+    validate_template(body)
+
+
+@pytest.mark.parametrize(
+    "config",
+    [
+        None,
+        "once",
+        [],
+        True,
+        {"consume": None},
+        {"consume": []},
+        {"consume": True},
+        {"consume": "invalid"},
+        {"update_mode": "append"},
+    ],
+)
+def test_step_response_consume_invalid(config: object) -> None:
+    """Unknown settings and invalid consume values must not be silently ignored."""
+    expect_invalid(make_body(step_a={"step_response": config}), "step_response")

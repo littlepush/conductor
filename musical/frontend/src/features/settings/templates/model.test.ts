@@ -668,3 +668,28 @@ describe("on_human_request 往返（Issue #91 默认值翻转为 pause）", () =
     expect(steps.h.on_human_request).toBe("pause");
   });
 });
+
+
+describe("StepResponse consume", () => {
+  it.each(["agent", "human", "loop_count_detector"])("%s preserves once and can return to always", (type) => {
+    const draft = parseTemplateBody({ name: "consume", entry: "a", steps: { a: { type, config: "x", step_response: { consume: "once" } } } });
+    expect(draft.steps[0].stepResponseConsume).toBe("once");
+    expect(draft.steps[0].extra).not.toHaveProperty("step_response");
+    const body = serializeTemplateDraft(draft);
+    expect((body.steps as Record<string, Record<string, unknown>>).a.step_response).toEqual({ consume: "once" });
+    expect(parseTemplateBody(body).steps[0].stepResponseConsume).toBe("once");
+    draft.steps[0].stepResponseConsume = "always";
+    expect((serializeTemplateDraft(draft).steps as Record<string, Record<string, unknown>>).a).not.toHaveProperty("step_response");
+  });
+
+  it.each([{}, { consume: "always" }])("normalizes a default response setting %j", (step_response) => {
+    const draft = parseTemplateBody({ name: "x", entry: "a", steps: { a: { config: "x", step_response } } });
+    expect(draft.steps[0].stepResponseConsume).toBe("always");
+    expect((serializeTemplateDraft(draft).steps as Record<string, Record<string, unknown>>).a).not.toHaveProperty("step_response");
+  });
+
+  it.each([null, "once", { consume: "invalid" }, { consume: null }, { update_mode: "append" }])("preserves invalid configuration for server validation: %j", (step_response) => {
+    const draft = parseTemplateBody({ name: "x", entry: "a", steps: { a: { config: "x", step_response } } });
+    expect((serializeTemplateDraft(draft).steps as Record<string, Record<string, unknown>>).a.step_response).toEqual(step_response);
+  });
+});

@@ -257,3 +257,19 @@ describe("Type 切换清理 agent 专属字段（Issue #176）", () => {
     });
   });
 });
+
+
+describe("StepResponse consume control", () => {
+  it.each(["agent", "human", "loop_count_detector"] as const)("%s can edit the built-in consume setting", (type) => {
+    const step = { ...stepDraft("a"), type, stepResponseConsume: "once" as const };
+    const patch = vi.fn();
+    const props = { draft: draftWith([step]), step, tab: type === "loop_count_detector" ? "basic" as const : "io" as const, metadata: null, onPatchStep: patch, onTabChange: vi.fn(), onRemoveStep: vi.fn() };
+    render(<StepInspector {...props} />);
+    const group = screen.getByRole("radiogroup", { name: "StepResponse consume mode" });
+    expect(group.querySelector('[aria-checked="true"]')?.textContent).toBe("once");
+    fireEvent.click(group.querySelectorAll("button")[0]);
+    expect(patch).toHaveBeenCalledWith({ stepResponseConsume: "always" });
+    fireEvent.click(group.querySelectorAll("button")[1]);
+    expect(patch).toHaveBeenCalledWith({ stepResponseConsume: "once" });
+  });
+});
