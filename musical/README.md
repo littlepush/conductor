@@ -427,3 +427,16 @@ npm run visual:self
 - 画布双指平移手势（pinch 缩放已实现）；HOME 顶栏 >_ 终端入口；
 - 密度分 key（`conductor.density.mobile`，设计稿 M3.1 定稿）：mobile 布局当前不依赖 `--row-height`，待真正需要时再拆；
 - 像素精调：M2.14 偏差清单①②（字号口径 / 在途圆点口径）与更多页面进 visual 矩阵。
+
+
+## StepResponse Consume（Issue #183）
+
+模板编辑器 agent / human 的 I/O → Outputs → StepResponse 下可设置 Consume；
+detector 在 Basic → Limit 后设置 StepResponse consume。always 为默认，once
+复用产物的按批消费规则。保存重开保留选择，桌面和移动端共享控件。
+
+一次性的人工补充意见适合 once；需依次供人工确认和后续 agent 读取的审查原文
+应使用 always。此设置不删除历史消息，也不清除 agent 已有上下文。
+协议及示例见 podium/docs/templates.md §6.7。视觉验证覆盖三类步骤的默认、
+选中、切换及保存重开；旧解剖图新增 Consume 行及后续内容下移为明确设计偏差，
+其他区域沿用原像素阈值。

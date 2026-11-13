@@ -63,6 +63,7 @@ turn 成功收尾，回复取 a 的执行输出（未配置 final_response 的�
 | `config` | 字符串 | 是 | **步骤指令**——模板作者编写的唯一提示词内容，必填且非空（纯空白视为空）；不支持任何变量引用（§3） |
 | `extra_inputs` | 字符串列表 | 否 | 输入声明：读取哪些 key，按声明顺序注入「输入信息」段（§3）；取不到值的 key 省略小节（缺失合法，见 §3 / §9） |
 | `outputs` | 条目列表 | 否 | 产出条目（统一数据模型，§6）：`{"name": …, "format": 结构声明, "update_mode": …, "consume": …}`；name 模板内唯一。条目不带路由表（路由只挂步骤，条件按名引用条目，§4.1）；每个步骤另有一个引擎写入的内置条目 `step_response`（§3），不可声明 |
+| `step_response` | 对象 | 否 | 内置原文的配置，只允许 `consume: "always" / "once"`；省略对象、空对象或省略 consume 均为 always。三种步骤通用，与自定义 outputs 独立；名称、string 格式及 overwrite 不可修改 |
 | `format_retries` | 整数 | 否 | 条目加工失败后的修复重试次数，0–2，缺省 1；同 job 重跑不新增行（已交付，见 §6.5） |
 | `on_human_request` | 字符串 | 否 | agent 步骤运行中收到 agent 发起的人工请求时的处理方式：`pause`（缺省，挂起等待人工应答，同一 turn 从等待处继续，§8.3）/ `terminate`（问题直接作为回复交付给用户，不等待应答）。缺省值由 terminate 改为 pause（Issue #91）：一次提问不该静默终止整个编排，且简单 turn 自 Issue #51 起就是 pause，两条路径的默认行为现在一致。依赖旧默认 terminate 的模板请显式声明该属性。human 步骤不得声明（见 §8）。提问不设总量上限（`max_human_requests` 已废除：agent 与人的交互是正常交互而不是要配给的资源；历史模板残留该字段按未知键忽略） |
 | `join` | 字符串 | 否 | 汇聚声明：`all`（缺省，等全部到达才进入，无需显式写）/ `any`（任一到达即进入，T3 并行交付——轮内首个 completed 到达即进入，并取消同轮其余分支；失败 / 取消到达不触发；全部到达均非 completed 时 pending 激活作废并转轮收尾判定）。声明约束：`entry` 步骤不允许声明；可能来源步骤数（只计 entry 可达的 from）少于 2 的步骤声明没有意义，校验拒绝（§9） |
@@ -93,8 +94,8 @@ turn 成功收尾，回复取 a 的执行输出（未配置 final_response 的�
 **没有隐式的「上一步骤输出」段**（数据流升级，2026-11-09；v4 更名）：步骤
 间数据全部走命名产物。要拿上一个步骤的完整回复，读它的**内置条目**
 `<step_id>.step_response`（每个步骤完成时引擎自动把执行输出写为该保留名产
-物，长期可读，无需在 outputs 里声明；前端展示为「执行输出」/「提交文本」，
-编排界面不出现 response 字样）；要拿结构化 / 摘取值，读步骤声明的 outputs
+物，缺省长期可读，可通过步骤的 `step_response.consume` 改为按批消费，
+无需在 outputs 里声明；前端展示为 StepResponse）；要拿结构化 / 摘取值，读步骤声明的 outputs
 条目名。
 
 省略规则：
@@ -112,7 +113,7 @@ turn 成功收尾，回复取 a 的执行输出（未配置 final_response 的�
 **保留名与内置条目**：条目名不得为 `step_response`、不得以 `.step_response`
 结尾（保留给引擎写入的内置条目，声明会 400）；每个步骤（三种执行体皆然）的
 执行输出在完成时自动写为内置条目 `<step_id>.step_response`（string、
-overwrite、always 可读，前端展示为「执行输出」/「提交文本」）。产物名即数据
+overwrite、缺省 always 可读，前端展示为 StepResponse）。产物名即数据
 流：读全文用 `<step_id>.step_response`，读摘要 / 结论用步骤声明的条目名。
 
 接续场景（§8.5）的补充：新 turn 从断开步骤起跑时，「用户输入」是本次新输入，
@@ -459,6 +460,35 @@ Content-Type: application/json
 文件。需要落盘的内容应在 config 中要求 agent 写文件，条目只存路径与总结。
 
 ### 6.7 读取行为 consume（按批消费）
+
+自定义条目在 `outputs[].consume` 配置；内置原文在写入步骤的
+`step_response.consume` 配置，两者复用同一消费机制，互不继承。
+`step_response` 必须是对象，未知子字段、null 及非法 consume 值均拒收。
+
+例如，一次性的人工意见可这样声明（其余步骤声明略）：
+
+```json
+"human_input": {
+  "type": "human",
+  "config": "请输入补充意见",
+  "step_response": {"consume": "once"},
+  "routing": [{"when": true, "to": "design"}]
+}
+```
+
+`design.extra_inputs` 读取 `human_input.step_response` 后，后续循环不再注入
+已消费的旧值；人工再次提交后，新值可再次读取。两个独立 human 步骤的输出
+分别消费。旧模板不声明配置时保持 always，无需迁移。
+
+如果 review 原文先供 human_confirm 横幅展示，再交给 design 使用，应保持
+always；人工横幅会消费 once，不能期待串行下游再读一次（#146）。长期需求
+须保存在设计文档或其他持续可读产物中。once 只控制后续输入装配，不清除
+消息历史、agent 已有上下文或已转述到其他输出的内容。
+
+最终回复仍为非消费读取，引用已消费的 StepResponse 仍能返回内容；接续起点
+的非消费恢复规则不变。detector 的 step_response 可配置，但 loop 布尔条目
+始终 always，路由行为不受影响。配置在任务发布快照中固定，保存模板只影响
+后续发布的任务；先升级服务端再使用此字段，旧服务端可能忽略未知字段。
 
 - `always`（缺省）：值长期可读——下游任何步骤、任何时候都能读到最新值；
 - `once`：值被**一批读取方**消费后即不可见。批 = 首次提示词装配读取该 key

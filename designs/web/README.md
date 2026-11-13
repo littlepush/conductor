@@ -87,3 +87,11 @@
 2. 颜色、字体、圆角、间距不允许凭感觉取新值，必须取自 `design-tokens.md`。
 3. 控件的默认态和交互状态必须遵守 `design-spec.md` 里的控件规范。
 4. 新增页面或控件时，先在 Penpot 的 conductor-web 文件里画出定稿，再导出图片、更新这里的清单和文档。
+
+
+## StepResponse Consume 补充（Issue #183）
+
+S3.3.1 / S3.3.2 的 Outputs 内置 StepResponse 行下增加 Consume（always / once）；
+detector Basic 的 Limit 后增加 StepResponse consume。复用既有表单控件，
+准确字段位置见 components.md。对应旧定稿图尚未包含此配置，新增行及其后内容
+下移为本次明确的设计偏差；不修改其他区域和现有像素阈值，验收须实际打开页面。

@@ -189,3 +189,12 @@ S2 与 S3 顶栏同一规格（高 50、bg-panel + 下边线）：Logo 组（`C 
 | 2026-11-02 | 「S1 打开会话弹窗」workdir 输入行：补全来源改为服务器目录候选（`GET /api/fs` 按输入前缀取父目录列子目录，只列目录）+ 本地最近记录置顶组；BROWSE 行：从「系统：目录选择器」改为「同一补全浮层的全量列表形态」（批 G 漏改随本次一并修正） | workdir 服务器目录补全方案（2026-11-01 定稿，批 G8 后续） |
 | 2026-10-31 | 「S2 输入区」provider / agent / thought / template 下拉行补规则：发送后五选择框不清空、重开按最近一条 turn 回填（G6）；「其他」表 turn 折叠行默认值口径改为「全部 turn 默认展开、手动可折叠」（G21） | 走查批 G 变更报告（用户 2026-10-31 确认 G6 / G21 规则）；实现见批次 G P2 |
 | 2026-10-29 | 「S2 侧栏」session 条目 × 行：关闭去向改为「关当前会话时切到最近使用的其他打开实例，没有则回空白草稿页」；「S2 消息区与右侧面板」右侧面板 » 行：折叠状态补充「按会话实例记忆（新实例初值取该服务器的历史偏好）」 | 会话页多实例正式方案 §2.3 用户确认决策（D1 / D3）+ 方案 §9.2 文档清单；实现见方案 §7 阶段 1（实例注册表与生命周期） |
+
+
+## StepResponse Consume（Issue #183）
+
+agent / human 的 Step Inspector → I/O → Outputs，在 StepResponse builtin 行下
+新增 Consume 字段；detector 保持只有 Basic，在 Limit 后新增 StepResponse consume。
+均使用现有 Field 和 Segmented，取值 always / once，默认 always；只配置内置
+原文的读取行为，名称、格式、删除不开放。颜色、字体、间距及尺寸沿用现有
+设计变量与表单控件，不新增取值。移动端复用同一 StepInspector。

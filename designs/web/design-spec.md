@@ -163,3 +163,12 @@ Markdown 文件 = PREVIEW / SOURCE 切换（preview 用界面字体渲染，代�
 - 自定义皮肤（musical Issue #123，2026-11-11 定稿）：本体存 podium 的 `custom_skins` 表（api.md §4.8，`GET/POST /api/custom-skins`、`PUT/DELETE /api/custom-skins/{id}`），任何浏览器连同一台服务器看到同一份皮肤库；外观页入口是「New custom skin」虚线卡（编辑器子页面 `/settings/appearance/custom/:skinId`，复制基板 + 16 色全量编辑，hex 文本框为唯一权威值）与「Import skin file」虚线卡（`.skin.json` 文件导入，导出在编辑器 footer——格式 `type: "conductor-skin"` + version + name + base_skin + 16 键 colors，导入解析经编辑器预填、SAVE 才落库）。自定义皮肤的 CSS 变量由前端运行时注入（`:root[data-skin="…"]` 与 `.skin-def[data-skin="…"]` 双选择器，与 tokens.css 同构）；失效回退规则：选中的自定义皮肤不在激活服务器清单里（被删 / 换服务器）→ 回退 terminal 并清本地缓存，绝不出现半套配色。
 - 密度设置已于 2026-11-11 整体移除（musical Issue #123）：行高 / 控件内边距 / 正文字号为固定取值（原 STANDARD 档），不再有切换入口。
 - 系统固定项（皮肤不可改）：字体（JetBrains Mono + Inter，内置不开放自定义）、字阶、圆角档位、间距。
+
+
+## StepResponse Consume（Issue #183）
+
+agent / human 的 Step Inspector → I/O → Outputs，在 StepResponse builtin 行下
+新增 Consume 字段；detector 保持只有 Basic，在 Limit 后新增 StepResponse consume。
+均使用现有 Field 和 Segmented，取值 always / once，默认 always；只配置内置
+原文的读取行为，名称、格式、删除不开放。颜色、字体、间距及尺寸沿用现有
+设计变量与表单控件，不新增取值。移动端复用同一 StepInspector。

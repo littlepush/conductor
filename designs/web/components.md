@@ -137,7 +137,7 @@
 
 Transition 面板 = 选中步骤的**规则表**（保留与画布连线双向联动）：规则按声明序平铺为 if / else if / … / else 段（else = otherwise 规则，唯一、居末）；每条规则的条件区是 routingCondition 行列表——每行 = 条目选择器（只列本步骤声明的非 object 条目；detector 步骤只列内置布尔条目 loop，值用 true/false 二选一）+ 操作符（按条目类型定死：enum → match/in；number/boolean/string → match/in；list → contains/contains_any）+ 取值控件（enum 用枚举域 chips、清单操作符用清单编辑器、boolean 用二选一）+ 行删除；「+ 加条件」追加行 = AND 合取，多条同目标且不带 continue 的规则给「仅首条可达」提示。无条件规则（when: true）= 整表仅此一条（Always 模式），不渲染运算符与取值控件；切换到 Conditional 时首条规则条件置空待填。条件行宽度口径（2026-11-13，Issue #175）：条目选择器与取值控件弹性等分剩余宽度，操作符下拉取最短固定宽度（48px，只容单符号 + 下拉箭头；操作符折叠态只显示符号 = ∈ ∋ ∩，Issue #157）。
 
-I/O 页签 Outputs 区首行 = 内置条目只读行（agent 步骤显示「执行输出」、human 步骤显示「提交文本」，不可删除、不可改格式）；Format 下拉不含 origin（原文由内置条目承载）；human 步骤的 Format 只有 enum；条目不再有通道（via）选择。Inputs 与 Final response 的产物选择器纳入各步骤内置条目（显示「<步骤> · 执行输出/提交文本」，chip 保留数据键）。模板设置抽屉无 Deliverables 区。模板编排全部界面不出现 response 字样（数据层键 `<step_id>.step_response` 不直接展示）。
+I/O 页签 Outputs 区首行显示 StepResponse 与 builtin 标识，名称、string 格式及 overwrite 固定，不可删除；其下 Consume 字段使用共享 Field / Segmented，always / once 二选一，默认 always。自定义输出配置保持独立。detector 只有 Basic 页签，在 Limit 后显示 StepResponse consume 字段，不新增 I/O 页签，loop 布尔条目不可配置。Inputs 与 Final response 选择器继续使用 StepResponse 显示名。Format 下拉不含 origin，human 自定义输出只允许 enum，无 via 控件，模板设置无 Deliverables 区。
 
 ### 标题与字段规范
 

@@ -862,6 +862,12 @@ HTTP 接口自助回查完整对话上下文。baton 对该块纯透传，报告
 
 ## 11. 模板 CRUD（编排工作流，C0）
 
+步骤可配置 `step_response: {"consume": "once"}`，缺省为 always，详见
+[模板规范 §6.7](templates.md#67-读取行为-consume按批消费)。保存与校验接口
+统一检查对象形状、consume 值及未知子字段；保存失败返回 `template_invalid`。
+现有产物响应的 consume / consumed_at 字段同时适用于内置输出，无新增端点。
+
+
 模板是编排工作流的声明式定义（步骤 + 转移规则 + 产物声明），数据库为唯一权威
 来源。模板 DSL 的完整字段表与静态校验规则见 `docs/templates.md`（权威来源）。
 创建 / 更新时做全量静态校验，违例返回 `400 template_invalid`（message 为全部
