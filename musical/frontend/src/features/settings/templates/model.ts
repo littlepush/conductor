@@ -162,6 +162,7 @@ export interface StepDraft {
   model?: string | null;
   workdir?: string;
   timeoutSeconds?: number | null;
+  defaultValue?: string | null;
   /** loop_count_detector 步骤专属：扁平循环检查声明（watch / limit）。 */
   detector?: LoopDetectorSpec;
   /** for_each 读取的 list 产物。 */
@@ -368,7 +369,7 @@ function parseDetector(raw: unknown): LoopDetectorSpec | undefined {
 
 function parseStep(id: string, raw: unknown): StepDraft {
   const record = asRecord(raw);
-  const { type, provider, agent, thought_level, model, config, extra_inputs, outputs, routing, watch, limit, items, conversation_scope, format_retries, on_human_request, join, mode, workdir, timeout_seconds, step_response, ...rest } =
+  const { type, provider, agent, thought_level, model, config, extra_inputs, outputs, routing, watch, limit, items, conversation_scope, format_retries, on_human_request, join, mode, workdir, timeout_seconds, default_value, step_response, ...rest } =
     record;
   const stepType: StepType =
     type === "human" ? "human" : type === "loop_count_detector" ? "loop_count_detector" : type === "for_each" ? "for_each" : "agent";
@@ -393,6 +394,7 @@ function parseStep(id: string, raw: unknown): StepDraft {
     model: typeof model === "string" ? model : null,
     workdir: typeof workdir === "string" ? workdir : undefined,
     timeoutSeconds: timeout_seconds !== undefined ? asNumberOrNull(timeout_seconds) : null,
+    defaultValue: typeof default_value === "string" ? default_value : null,
     detector:
       stepType === "loop_count_detector"
         ? parseDetector({ watch, limit })
@@ -518,7 +520,8 @@ function serializeStep(step: StepDraft): Record<string, unknown> {
   if (agentOnly && step.model !== undefined && step.model !== null) record.model = step.model;
   if (agentOnly && step.conversationScope === "item") record.conversation_scope = "item";
   if (step.type !== "for_each" && step.workdir !== undefined && step.workdir !== "") record.workdir = step.workdir;
-  if (step.type !== "for_each" && step.timeoutSeconds !== undefined && step.timeoutSeconds !== null) record.timeout_seconds = step.timeoutSeconds;
+  if (step.type === "agent" && step.timeoutSeconds !== undefined && step.timeoutSeconds !== null) record.timeout_seconds = step.timeoutSeconds;
+  if (step.type === "human" && step.defaultValue != null) record.default_value = step.defaultValue;
   if (step.type === "loop_count_detector" && step.detector) {
     record.watch = step.detector.watch;
     record.limit = step.detector.limit;

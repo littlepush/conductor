@@ -90,16 +90,16 @@ export function buildTurnParams(draft: Draft): TurnParams | null {
     ...(text ? [{ type: "text", text } as PromptBlock] : []),
   ];
   const params: TurnParams = { prompt };
-  if (draft.provider) {
+  if (draft.provider && !draft.template) {
     params.provider = draft.provider;
   }
   if (draft.workdir.trim()) {
     params.workdir = draft.workdir.trim();
   }
-  if (draft.agent) {
+  if (draft.agent && !draft.template) {
     params.agent = draft.agent;
   }
-  if (draft.thoughtLevel) {
+  if (draft.thoughtLevel && !draft.template) {
     params.thought_level = draft.thoughtLevel;
   }
   // model 仅在单一模式（TEMPLATE = none）下带：编排 turn 由步骤配置承载模型，
@@ -109,6 +109,7 @@ export function buildTurnParams(draft: Draft): TurnParams | null {
   }
   if (draft.template) {
     params.conductor_template = draft.template;
+    params.auto_choose_enabled = draft.autoChooseEnabled;
   }
   return params;
 }

@@ -145,6 +145,7 @@ function QueueSectionInner({ server, sessionId, queue, draftKey, onChanged, onEr
           agent: item.agent ?? draft.agent,
           thoughtLevel: item.thought_level ?? draft.thoughtLevel,
           template: item.conductor_template?.name ?? draft.template,
+          autoChooseEnabled: Boolean(item.auto_choose_enabled),
           workdir: item.workdir || draft.workdir,
         });
         onChanged();

@@ -109,13 +109,16 @@ describe("buildTurnParams", () => {
     expect(buildTurnParams(makeDraft({ text: "   " }))).toBeNull();
   });
 
-  it("agent / thought_level / conductor_template 仅在草稿有值时带上", () => {
+  it("选中模板时仅发送模板与本次 turn 的自动选择开关", () => {
     const params = buildTurnParams(
-      makeDraft({ text: "x", agent: "build", thoughtLevel: "high", template: "dev-pipeline" }),
+      makeDraft({ text: "x", provider: "opencode", agent: "build", thoughtLevel: "high", model: "m", template: "dev-pipeline", autoChooseEnabled: true }),
     );
-    expect(params?.agent).toBe("build");
-    expect(params?.thought_level).toBe("high");
+    expect(params).not.toHaveProperty("provider");
+    expect(params).not.toHaveProperty("agent");
+    expect(params).not.toHaveProperty("thought_level");
+    expect(params).not.toHaveProperty("model");
     expect(params?.conductor_template).toBe("dev-pipeline");
+    expect(params?.auto_choose_enabled).toBe(true);
     const minimal = buildTurnParams(makeDraft({ text: "x" }));
     expect(minimal).not.toHaveProperty("agent");
     expect(minimal).not.toHaveProperty("thought_level");

@@ -236,6 +236,7 @@ describe("Type 切换清理 agent 专属字段（Issue #176）", () => {
       agent: null,
       thoughtLevel: null,
       model: null,
+      defaultValue: undefined,
       detector: undefined,
     });
   });
@@ -249,6 +250,7 @@ describe("Type 切换清理 agent 专属字段（Issue #176）", () => {
       agent: null,
       thoughtLevel: null,
       model: null,
+      defaultValue: null,
       detector: undefined,
     });
   });
@@ -262,6 +264,7 @@ describe("Type 切换清理 agent 专属字段（Issue #176）", () => {
       agent: null,
       thoughtLevel: null,
       model: null,
+      defaultValue: null,
       detector: { watch: "", limit: 3 },
     });
   });
@@ -276,6 +279,7 @@ describe("Type 切换清理 agent 专属字段（Issue #176）", () => {
       agent: null,
       thoughtLevel: null,
       model: null,
+      defaultValue: undefined,
       detector: { watch: "review", limit: 5 },
     });
   });

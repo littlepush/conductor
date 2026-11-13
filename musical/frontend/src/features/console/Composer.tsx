@@ -44,15 +44,9 @@ import styles from "./Composer.module.css";
 import { PromptInput } from "../../components/prompt-input/PromptInput";
 
 // S2 输入区（navigation.md「S2 输入区」）：
-// - 五下拉（TEMPLATE / PROVIDER / AGENT / THOUGHT / MODELS）：选项来自 §6 metadata
-//   （与 workdir 无关，全局一份，GitLab Issue #47）与 §11 templates；
-//   TEMPLATE 排第一且是总开关（2026-11-04 用户定稿）：TEMPLATE = none（单一
-//   模式）才进入选 provider 的环节，其余四框可选；选中具体模板（编排模式）时
-//   四框全部 disabled、值保留不清空——编排 turn 的模型选择由步骤配置承载，
-//   发布参数不下发（api.md §4.2，Issue #21），MODELS 因此从「编排态隐藏」改为
-//   常驻渲染 + disabled（五框行稳定不跳动）；选项 = 当前 provider 的
-//   models 清单（随 PROVIDER 联动切换，metadata 查询按 serverId 缓存，
-//   模型清单从中按 provider 派生）；
+// - TEMPLATE = none 时显示 TEMPLATE / PROVIDER / AGENT / THOUGHT / MODELS；
+//   选中模板后只显示 TEMPLATE / AUTO CHOOSE。后者默认 OFF，只影响本次 turn。
+//   Provider 等草稿值保留，编排请求不发送这些值。
 // - 📎 附件：单文件 >50 MiB 前置拦截行内提示、不发起请求（api.md §15）；
 //   正常文件 POST /api/uploads → chip（uri 记入草稿，发送时构造 resource_link 块）；
 // - 发送：首个 turn POST /api/sessions 建会话（S2.4 草稿态），之后追加 turn；
@@ -177,6 +171,14 @@ const fixtureTemplates = fx.kind === "on" ? (Array.isArray(fx.data.templates) ? 
     const base: SelectOption[] = [{ value: SELECT_NONE_OPTION, label: "none" }];
     return base.concat(list.map((t) => ({ value: t.name, label: t.name })));
   }, [fixtureTemplates, templatesQuery.data]);
+  const selectedTemplate = (fixtureTemplates ?? templatesQuery.data?.items ?? []).find(
+    (item) => item.name === draft.template,
+  );
+  const humanStepsWithoutDefault = Object.entries(
+    (selectedTemplate?.body.steps ?? {}) as Record<string, { type?: string; default_value?: string }>,
+  )
+    .filter(([, step]) => step?.type === "human" && step.default_value == null)
+    .map(([name]) => name);
 
   // ---------- 技能分词（/ 选择，设计方案 v2《输入框行内技能标签》）----------
   // 弹层生命周期已收敛到共享 PromptInput（Issue #122 WP4：Instruction 与
@@ -313,7 +315,7 @@ const fixtureTemplates = fx.kind === "on" ? (Array.isArray(fx.data.templates) ? 
         clearDraft(DRAFT_KEY_BLANK);
       } else {
         // 已有会话追加发送：只清文本与附件，五个选择框保持选中不清空（走查批 G6 定稿规则）
-        updateDraft(draftKey, { text: "", attachments: [] });
+        updateDraft(draftKey, { text: "", attachments: [], autoChooseEnabled: false });
       }
       setInlineError(null);
       void invalidateSessions();
@@ -412,19 +414,32 @@ const fixtureTemplates = fx.kind === "on" ? (Array.isArray(fx.data.templates) ? 
             voice input is not available in this browser
           </div>
         )}
+        {draft.template && draft.autoChooseEnabled && humanStepsWithoutDefault.length > 0 && (
+          <div className={styles.inlineWarning} role="status">
+            {humanStepsWithoutDefault.join(", ")} 未设置默认值，运行到这些步骤时仍会等待人工输入。
+          </div>
+        )}
 
         <div className={styles.selectRow}>
-          {/* TEMPLATE 排第一且是总开关（2026-11-04 用户定稿）：none（单一模式）
-              才解锁后面四框；选中具体模板（编排模式）时四框全部 disabled、
-              已选值保留不清空——编排参数由模板步骤配置承载（api.md §4.2） */}
+          {/* 选中模板后显示 AUTO CHOOSE；其余执行参数由模板步骤配置。 */}
           <Select
-            className={styles.select}
+            className={draft.template ? styles.templateNameSelect : styles.select}
             value={draft.template ?? SELECT_NONE_OPTION}
             options={templateOptions}
             forceFocus={fx.kind === "on"}
             prefix={<span className={`${styles.selectLabel} text-field-label`}>TEMPLATE</span>}
-            onChange={(value) => patchDraft({ template: value === SELECT_NONE_OPTION ? null : value })}
+            onChange={(value) => patchDraft({ template: value === SELECT_NONE_OPTION ? null : value, autoChooseEnabled: false })}
           />
+          {draft.template ? (
+            <Select
+              className={styles.templateSelect}
+              value={draft.autoChooseEnabled ? "on" : "off"}
+              options={[{ value: "off", label: "OFF" }, { value: "on", label: "ON" }]}
+              prefix={<span className={`${styles.selectLabel} text-field-label`}>AUTO CHOOSE</span>}
+              onChange={(value) => patchDraft({ autoChooseEnabled: value === "on" })}
+            />
+          ) : (
+          <>
           <Select
             className={styles.select}
             value={draft.provider}
@@ -466,9 +481,7 @@ const fixtureTemplates = fx.kind === "on" ? (Array.isArray(fx.data.templates) ? 
             prefix={<span className={`${styles.selectLabel} text-field-label`}>THOUGHT</span>}
             onChange={(value) => patchDraft({ thoughtLevel: value })}
           />
-          {/* MODELS 常驻渲染（原「编排态隐藏」改为 disabled，2026-11-04 用户
-              定稿五框全禁用，行稳定不跳动）；发送侧编排 turn 仍不带 model
-              （sendLogic.buildTurnParams，api.md §4.2，Issue #21） */}
+          {/* 单一模式的模型选择。 */}
           <Select
             className={styles.select}
             value={draft.model ?? ""}
@@ -478,6 +491,8 @@ const fixtureTemplates = fx.kind === "on" ? (Array.isArray(fx.data.templates) ? 
             prefix={<span className={`${styles.selectLabel} text-field-label`}>MODELS</span>}
             onChange={(value) => patchDraft({ model: value })}
           />
+          </>
+          )}
         </div>
 
         {draft.attachments.length > 0 && (

@@ -92,10 +92,10 @@ const HUMAN_STEP_FIXTURE = {
   steps: {
     db_confirm: {
       type: "human",
-      timeout_seconds: 3600,
+      default_value: "通过",
       config: "请确认数据库类型：PostgreSQL 还是 MySQL？",
-      outputs: [{ name: "verdict", format: { type: "enum", values: ["PostgreSQL", "MySQL"] } }],
-      routing: [{ when: [{ output: "verdict", op: "match", value: "PostgreSQL" }], to: "end" }],
+      outputs: [{ name: "verdict", format: { type: "enum", values: ["通过", "需修改", "需人工确认"] } }],
+      routing: [{ when: [{ output: "verdict", op: "match", value: "通过" }], to: "end" }],
     },
   },
 };

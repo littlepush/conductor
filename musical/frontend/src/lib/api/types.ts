@@ -40,6 +40,7 @@ export interface TurnParams {
   /** 模型（metadata models 条目 id）；仅单一 turn 生效，编排 turn 不下发（Issue #21） */
   model?: string;
   conductor_template?: string;
+  auto_choose_enabled?: boolean;
   /** text 便捷形态；与 prompt 二选一 */
   text?: string;
   /** prompt 结构化块形态；与 text 二选一 */
@@ -52,7 +53,7 @@ export interface MessageItem {
   turn_id: string;
   session_id: string;
   message_id: string;
-  role: "user" | "assistant" | "reasoning";
+  role: "user" | "assistant" | "reasoning" | "system";
   subagent: string | null;
   origin: string;
   content: unknown[];
@@ -74,6 +75,7 @@ export interface Turn {
   thought_level: string | null;
   /** 解析后的模型（单一 turn；编排 turn 恒 null，Issue #21） */
   model: string | null;
+  auto_choose_enabled?: boolean;
   workdir: string;
   status: string;
   stop_reason: string | null;
@@ -280,6 +282,7 @@ export interface QueueItem {
   workdir: string;
   prompt: PromptBlock[];
   conductor_template: { name: string } | null;
+  auto_choose_enabled?: boolean;
   preferred: boolean;
 }
 

@@ -1,14 +1,11 @@
 
 /* S2 输入区外壳（design-spec §二：发送按钮四态定宽 88×29 单槽变形）：
-   五下拉（PROVIDER / AGENT / THOUGHT / TEMPLATE / MODELS，选项来自 §6 metadata + §11 templates；
-   MODELS 仅 TEMPLATE = none 渲染）、附件 chip 行、SEND / STOP / QUEUE。
+   单一模式显示五个选择框；模板模式显示 TEMPLATE 与 AUTO CHOOSE。
    几何证据来自 S2.4 PNG 扫描：下拉行高约 27、输入盒高约 50、内容列 800 居中。
    输入盒本体 / 行内技能节点 / 技能候选弹层样式已收敛到共享输入模块
    components/prompt-input/promptInput.module.css（Issue #122 WP4：Instruction
    与 message 输入共用同一实现），本文件只留外壳布局与消息区专属控件。
-   偏差清单（本文件 .select）：设计稿 S2.4 是四下拉按内容宽度排列；用户决策改为
-   五下拉等分整行、总宽与输入盒同宽（TEMPLATE 不再因长文案挤出 MODELS），
-   模板选项不带版本、none 选项只显示 "none"。*/
+   单一模式五框等分整行；模板模式尺寸见 S2.4.2。*/
 
 .composer {
   flex: none;
@@ -39,6 +36,19 @@
 .select {
   flex: 1 1 0;
   min-width: 0;
+}
+
+.templateSelect {
+  flex: 0 0 160px;
+}
+
+.templateNameSelect {
+  flex: 0 0 180px;
+}
+
+.inlineWarning {
+  color: var(--text-secondary);
+  font-size: var(--fs-small);
 }
 
 .selectLabel {

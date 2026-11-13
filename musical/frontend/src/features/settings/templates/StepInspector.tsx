@@ -223,6 +223,7 @@ export function BasicTab({ draft, step, isHuman, metadata, onPatchStep }: BasicT
               agent: null,
               thoughtLevel: null,
               model: null,
+              defaultValue: nextType === "human" ? step.defaultValue : null,
               // detector 缺省初始化（对齐 newStepDraft）；切走时保留 watch/limit，
               // 序列化只对 detector 类型写这两个键，残留无副作用且切回来不丢填写值
               detector: nextType === "loop_count_detector" ? (step.detector ?? { watch: "", limit: 3 }) : step.detector,
@@ -306,13 +307,18 @@ export function BasicTab({ draft, step, isHuman, metadata, onPatchStep }: BasicT
       )}
 
       {isHuman && (
-        <Field label="Timeout (s)">
-          <Input
-            className={styles.box}
-            value={step.timeoutSeconds?.toString() ?? ""}
-            onChange={(text) => onPatchStep({ timeoutSeconds: parseOptionalInt(text) })}
-            placeholder="no limit"
-            ariaLabel="human step timeout seconds"
+        <Field label="Default value">
+          <Select
+            className={styles.selectBox}
+            value={step.defaultValue ?? null}
+            options={[
+              { value: "", label: "none" },
+              ...step.outputs
+                .filter((entry) => entry.format.type === "enum")
+                .flatMap((entry) => (entry.format.values ?? []).map((value) => ({ value, label: value }))),
+            ]}
+            onChange={(value) => onPatchStep({ defaultValue: value || null })}
+            placeholder="none"
           />
         </Field>
       )}

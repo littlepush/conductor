@@ -512,6 +512,29 @@ describe("内置条目（step_response）", () => {
   });
 });
 
+describe("human 默认值", () => {
+  it("读取并保存 enum 默认值，且不保存旧 human 超时字段", () => {
+    const draft = parseTemplateBody({
+      name: "approval",
+      entry: "gate",
+      steps: {
+        gate: {
+          type: "human",
+          config: "请确认",
+          timeout_seconds: 30,
+          default_value: "通过",
+          outputs: [{ name: "decision", format: { type: "enum", values: ["通过", "驳回"] } }],
+        },
+      },
+    });
+    expect(draft.steps[0].defaultValue).toBe("通过");
+    const body = serializeTemplateDraft(draft);
+    const step = (body.steps as Record<string, Record<string, unknown>>).gate;
+    expect(step.default_value).toBe("通过");
+    expect(step).not.toHaveProperty("timeout_seconds");
+  });
+});
+
 describe("firstIssue（服务端校验结果的展示取值）", () => {
   it("error 优先于 warning；空结果返回 null", () => {
     expect(firstIssue({ errors: ["步骤 a: config 必填"], warnings: ["步骤 a 的条目 v 分支未覆盖取值"] })).toBe("步骤 a: config 必填");

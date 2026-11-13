@@ -19,6 +19,7 @@ export interface Draft {
   model: string | null;
   /** 编排模板名（null = none 单一模式，api.md §4.1 conductor_template） */
   template: string | null;
+  autoChooseEnabled?: boolean;
   workdir: string;
   /** 更新时刻（毫秒时间戳），页签列表排序用 */
   updatedAt: number;
@@ -36,6 +37,7 @@ function emptyDraft(): Draft {
     thoughtLevel: null,
     model: null,
     template: null,
+    autoChooseEnabled: false,
     workdir: "",
     updatedAt: Date.now(),
   };

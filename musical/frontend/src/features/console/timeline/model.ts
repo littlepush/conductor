@@ -887,6 +887,17 @@ export function assemble(entry: TurnTimeline): TimelineNode[] {
   const events: TimelineEvent[] = [];
 
   for (const message of entry.messages) {
+    if (message.role === "system" && message.origin === "auto_choose") {
+      events.push({
+        type: "message",
+        key: `ac${message.id}`,
+        sortTime: message.started_at,
+        subagent: null,
+        text: `AUTO CHOOSE · ${message.text}`,
+        live: false,
+      });
+      continue;
+    }
     // 用户消息行渲染两种 origin：podium（发布时记录的 user prompt）与
     // human（人工写的字经事件流送达——declared 路径物化的人工输入、
     // 自由回答的接续原文，Issue #69）。origin=agent 的 user 消息（个别
