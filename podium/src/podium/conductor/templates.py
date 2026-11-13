@@ -687,10 +687,10 @@ def compute_warnings(body: dict[str, Any]) -> list[str]:
 
     One warning subject = one signal (one declared entry referenced by the
     step's routing conditions):
-    - an enum signal: the union of the atoms' literals must cover the enum
-      values, or the table must carry a default / true rule — the missing
-      values are named in the warning;
-    - an open-domain signal (scalar / list): the table must carry a default
+    - enum and boolean signals: the union of the atoms' literals must cover
+      every possible value, or the table must carry a default / true rule;
+      the missing values are named in the warning;
+    - an open-domain signal (string / number / list): the table must carry a default
       rule or a true rule (contains can not enumerate);
     - several same-target rules without continue: only the first is reachable
       (ordering priority — spelled out so the author notices);
@@ -746,12 +746,21 @@ def compute_warnings(body: dict[str, Any]) -> list[str]:
                 continue
             if has_default or has_true:
                 continue  # full coverage by construction
+            possible_values: list[tuple[str, str]] | None = None
             if signal["domain"] == "enum" and signal.get("enum_values"):
-                missing = [v for v in signal["enum_values"] if v not in covered.get(output, set())]
+                possible_values = [(value, value) for value in signal["enum_values"]]
+            elif signal.get("scalar_type") == "boolean":
+                possible_values = [("True", "true"), ("False", "false")]
+            if possible_values is not None:
+                missing = [
+                    display
+                    for stored, display in possible_values
+                    if stored not in covered.get(output, set())
+                ]
                 if missing:
                     warnings.append(
                         f"步骤 {step_id} 的条目 {output!r} 分支未覆盖取值：{'、'.join(missing)}"
-                        "（未覆盖的取值命中时无路可走，整轮失败；可补 otherwise 默认分支）"
+                        "（该取值出现时无路可走，整轮失败）"
                     )
             else:
                 warnings.append(

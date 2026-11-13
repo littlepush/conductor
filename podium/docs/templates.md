@@ -221,9 +221,10 @@ formatter job 计入合计，同步骤重入排队）：
   索；需要确定顺序用串行执行或经产物读取。
 - **运行期死锁防护**：分支互相等待成环时 turn 失败（`join_deadlock`）。
 - **规则出口作者须知**：每条规则路径的出口收敛到三类——到达汇聚步骤、
-  `to: "end"`、终态步骤。覆盖检查（保存响应的 `warnings`，不阻断）：enum 条
-  件的字面量 / in 并集必须覆盖取值域（缺的值点名提示）；开放取值条目
-  （string / number / 清单）的表必须有默认规则或 `when: true`（独占）；多条
+  `to: "end"`、终态步骤。覆盖检查（保存响应的 `warnings`，不阻断）：
+  enum 与 boolean 条件的字面量 / in 并集必须覆盖全部取值（缺的值点名提示）；
+  开放取值条目（string / number / 清单）的表必须有默认规则或 `when: true`
+  （独占）；多条
   同目标且不带 continue 的规则仅首条可达（排序即优先级，提示）；detector
   判 false 回 `watch` 的规则声明 `reset` 且 `limit` ≥ 2 时恒判 false 提示
   （Issue #158）；从 entry 不可达的步骤同样提示。

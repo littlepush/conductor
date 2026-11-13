@@ -87,6 +87,7 @@ def test_for_each_requires_list_and_allows_return_after_exhaustion() -> None:
         },
     }
     validate_template(body)
+    assert compute_warnings(body) == []
     body["steps"]["each"]["items"] = "missing"
     expect_invalid(body, "items 必须引用唯一的 list 产物")
     body["steps"]["each"]["items"] = "todo_list"
@@ -701,15 +702,16 @@ def test_detector_declaration_matrix() -> None:
     expect_invalid(body, "limit")
 
 
-def test_detector_routing_open_domain_warns() -> None:
-    """detector 的内置条目 loop 是布尔开放取值——只写 match true 分支时按开放取值提示点名。"""
+def test_detector_routing_warns_for_missing_boolean_value() -> None:
+    """A detector with only a true branch must report the missing false branch."""
     body = make_loop_body()
+    assert compute_warnings(body) == []
     body["steps"]["loop_check"]["routing"] = [
         {"when": [{"output": "loop", "op": "match", "value": True}], "to": "end"}
     ]
     validate_template(body)  # 结构合法（保存放行）
     warnings = compute_warnings(body)
-    assert any("loop_check" in w and "loop" in w and "开放取值" in w for w in warnings)
+    assert any("loop_check" in w and "loop" in w and "false" in w for w in warnings)
 
 
 # ---- 规则级 reset 声明（Issue #158：进入 watch 的转移宣告新一轮循环） ----
@@ -1372,6 +1374,34 @@ def test_warnings_enum_full_coverage_or_default_silent() -> None:
             }
         },
     }
+    assert compute_warnings(body) == []
+
+
+def test_warnings_boolean_checks_true_and_false() -> None:
+    body = make_body(
+        step_a={
+            "outputs": [{"name": "ready", "format": {"type": "boolean"}}],
+            "routing": [{"when": [{"output": "ready", "op": "match", "value": True}], "to": "end"}],
+        }
+    )
+    validate_template(body)
+    assert any("false" in warning for warning in compute_warnings(body))
+
+    body["steps"]["b"] = {"provider": "fake", "config": "继续"}
+    body["steps"]["a"]["routing"].append(
+        {"when": [{"output": "ready", "op": "match", "value": False}], "to": "b"}
+    )
+    validate_template(body)
+    assert compute_warnings(body) == []
+
+    body["steps"]["a"]["routing"] = [
+        {
+            "when": [{"output": "ready", "op": "in", "values": [True, False]}],
+            "to": "end",
+        }
+    ]
+    body["steps"].pop("b")
+    validate_template(body)
     assert compute_warnings(body) == []
 
 
