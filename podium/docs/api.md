@@ -943,7 +943,7 @@ Content-Type: application/json
 ### 11.5 模板画布（2026-11-09 新增，schema v18；校验接口占 §11.4）
 
 模板编辑器的画布形态是独立于规则体的持久化资源（SQLite `template_canvas`
-表，主键 = 模板名）：存节点位置、画布视口、连线连接点与主干偏移这类纯视觉
+表，主键 = 模板名）：存节点位置、画布视口、连线连接点与转折点等视觉
 信息。规则体（`templates.body_json`）零改动——指向终态的转移照旧用
 `to: null` / `to: "failed"` 表达，规则 DSL 里没有「终态节点存在」的概念，
 END / FAILED 节点在画布上的显示与否只由画布 `nodes` 键的有无决定。
@@ -957,27 +957,28 @@ GET /api/templates/{name}/canvas
 PUT /api/templates/{name}/canvas    # 请求体即画布 JSON 本身（覆盖更新）
   200 → 同 GET 响应
   400 canvas_invalid → 结构校验失败（违例说明以「；」分隔随 message 返回）
+  409 canvas_version_conflict → 已保存 version 3 画布时，旧客户端不得以 version 2 覆盖
   404 not_found      → 模板不存在
 ```
 
 `DELETE /api/templates/{name}` 删除模板时**级联删除**同名画布记录（同一事务）。
 
-画布 JSON 结构（`version` 当前为 `2`；2026-11-09 折线五段模型改版——连线只有
-折线形态，`offset` 语义从「弧顶位移（曲率渲染）」改为「主干相对默认最佳路线
-位置的偏移」，`version` 不为 `2` 的记录由客户端整体按无连线记录处理）：
+画布 JSON 结构（当前 `version: 3`；客户端仍能读取 version 2，保存时写 version 3。
+version 1 的曲线记录不再读取）：
 
 | 字段 | 说明 |
 | --- | --- |
-| `version` | 结构版本，当前固定 `2` |
+| `version` | 结构版本，新记录使用 `3`；服务端仍接受 `2`，但不得用它覆盖已有的 `3` 记录 |
 | `nodes` | 对象；键 = 节点 id（步骤 id 或终态节点 `$end`；`$failed` 随 v3 失败终止目标删除，遗留记录读取时忽略），值 = 画布坐标 `{x, y}`（数值，节点左上角）。键的有无 = 节点显示与否 |
-| `edges` | 对象；键 = `{源步骤id}->{目标id}#{平行序号}`（平行序号 = 同一「源->目标」对在路由表展开（步骤 routing 与 outputs 条目 routing 的分支目标）中的出现顺序，从 0 起），值 = `{sourceHandle, targetHandle, offset}`：连接点 id（`out-left/right/top/bottom`、`in-left/right/top/bottom`）与走向偏移 |
-| `offset` | 主干偏移：折线五段模型里主干相对默认最佳路线位置的位移，像素，缺省 `0`（= 默认最佳路线：同轴直线、错开中位对称、垂直 L 形、同侧回绕），幅值 ≤ 500 |
+| `edges` | 对象；键 = `{源步骤id}->{目标id}#{平行序号}`（平行序号从 0 起），version 3 的值为 `{sourceHandle, targetHandle, turningPoints?}`。连接点 id 为 `out-left/right/top/bottom`、`in-left/right/top/bottom` |
+| `turningPoints` | 可选的转折点数组，按从起点到终点的顺序记录 `{x, y}`；允许空数组，不限制点数。每个坐标必须是有限数值。两端连接点固定在节点边框上，不存入此数组 |
+| `offset` / `waypoints` | 仅 version 2 使用。`offset` 为旧路线偏移，幅值 ≤ 500；`waypoints` 最多 6 个点。version 3 不能包含这两个字段；客户端读取旧记录后按当前形态转换为转折点 |
 | `viewport` | 可选；画布视口 `{x, y, zoom}`（数值），缺省 `{0, 0, 1}` |
 
 校验口径：**只查结构，不查与规则体的交叉引用**——画布与规则体是两个独立
 更新的资源，先后顺序不保证；规则体里已不存在的条目（多余键 / 超出转移条数
-的平行序号）由客户端在读取与保存时清理，服务端照单全收。并发口径：最后
-写入生效，不做版本冲突检测（与规则体 PUT 一致）。
+的平行序号）由客户端在读取与保存时清理，服务端照单全收。同一结构版本内，
+最后写入生效；旧版本覆盖新版本时返回 409。
 
 > 编排 turn 的发布（`conductor_template` 字段）、jobs / artifacts 查询见 §4.1 /
 > §4.2 / §4.2c（C3 交付）。

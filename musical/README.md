@@ -138,6 +138,8 @@ REST / WS 客户端、本地存储与状态分界的实施约定，代码在 `sr
 | `conductor.panels` | 面板折叠状态（服务器级记忆）：`{serverId, sidebarCollapsed}[]`。**右栏折叠已改为按会话实例记忆**（多实例方案 §4.6，instanceUi store，内存态），**终端开关已废弃**（多实例方案 §4.7，terminalSessions store 内存态、刷新默认收起，阶段 3 起不再写入本键位）；旧版本写入的 `inspectorCollapsed` 字段读取时保留（作该服务器新实例的折叠初值）、`terminalOpen` 字段读取时忽略；写回时 inspectorCollapsed 透传保留（作新实例折叠初值来源）、terminalOpen 写回丢弃；S3.5 Storage 页 CLEAR 行为不变 |
 | `conductor.templateLayout` | **旧版画布记忆（已降级为一次性迁移源，2026-11-09 画布优化后不再写入）**：`{serverId, template, positions: {节点id: {x,y}}, viewport?, handles?}[]`。画布形态（节点位置 / 视口 / 连线连接点与走向偏移）自 2026-11-09 起升级为服务端资源 `GET/PUT /api/templates/{name}/canvas`（api.md §11.5，与规则体分开存储），任何浏览器打开同一模板还原同一张画布；本键位只在服务端无画布记录时读取一次并静默迁移到服务端，此后不再参与读写。S3.5 Storage 页 CLEAR 行为不变（`src/lib/storage/templateLayout.ts`） |
 
+连线路线从画布记录 version 3 起由两端连接点与任意数量的转折点组成。拖动线段、连接点或节点时逐帧保持水平和竖直线段，松手保存最后显示的路线；吸附及合并规则见 `designs/web/components.md`。旧版 version 2 的连线记录仍可读取，保存时转为 version 3。旧客户端不能覆盖已经保存的 version 3 画布。
+
 鉴权凭证按设计存浏览器本地（S3.1）；代码、文档、示例一律不得硬编码真实凭证。
 
 ### 多服务器与「当前服务器」
