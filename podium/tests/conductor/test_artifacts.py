@@ -120,6 +120,25 @@ async def test_new_write_rearms_slot(store: Store) -> None:
 
 
 @pytest.mark.asyncio
+async def test_check_version_does_not_consume_and_each_write_changes_version(store: Store) -> None:
+    await write(store, "todos", '["one"]', consume="once")
+    first = await artifacts_mod.check_version(store, ["t1"], "todos", reader_activation_id=1)
+    assert first is not None
+    assert (await store.get_artifact("t1", "todos"))["consumed_cohort"] is None
+    assert await artifacts_mod.read_artifact_versioned(
+        store, ["t1"], "todos", reader_activation_id=1
+    ) == ('["one"]', first)
+    assert (
+        await artifacts_mod.check_version(store, ["t1"], "todos", reader_activation_id=1) == first
+    )
+    assert await artifacts_mod.check_version(store, ["t1"], "todos", reader_activation_id=2) is None
+    await write(store, "todos", '["one"]', consume="once")
+    second = await artifacts_mod.check_version(store, ["t1"], "todos", reader_activation_id=2)
+    assert second is not None and second != first
+    assert (await store.get_artifact("t1", "todos"))["consumed_cohort"] is None
+
+
+@pytest.mark.asyncio
 async def test_always_never_expires(store: Store) -> None:
     """A consume=always row returns its value to any reader and never gets a consumption mark (the default)."""
     await write(store, "design", "full text")  # consume omitted = always

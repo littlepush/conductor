@@ -1318,12 +1318,12 @@ class Store:
         """
         await self._conn.execute(
             "INSERT INTO artifacts(turn_id, session_id, name, job_id, formatted,"
-            " format_json, update_mode, content, created_at, consume)"
-            " VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)"
+            " format_json, update_mode, content, created_at, consume, version)"
+            " VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)"
             " ON CONFLICT(turn_id, name) DO UPDATE SET"
             " job_id = excluded.job_id, formatted = excluded.formatted,"
             " format_json = excluded.format_json, update_mode = excluded.update_mode,"
-            " content = excluded.content, consume = excluded.consume,"
+            " content = excluded.content, consume = excluded.consume, version = excluded.version,"
             " consumed_cohort = NULL, consumed_at = NULL",
             (
                 turn_id,
@@ -1336,13 +1336,20 @@ class Store:
                 content,
                 created_at,
                 consume,
+                new_ulid(),
             ),
         )
         await self._commit()
 
     async def mark_artifact_consumed(
-        self, turn_id: str, name: str, *, cohort: list[int], consumed_at: str
-    ) -> None:
+        self,
+        turn_id: str,
+        name: str,
+        *,
+        cohort: list[int | str],
+        consumed_at: str,
+        expected_version: str | None = None,
+    ) -> bool:
         """Mark a consume=once value as consumed by the reader cohort (first consumption only).
 
         cohort is the JSON-serialized list of the activation ids alive at the
@@ -1351,12 +1358,14 @@ class Store:
         earliest mark: same-cohort readers racing to mark write the identical
         value (idempotent), and a later cohort never overwrites an earlier one.
         """
-        await self._conn.execute(
+        cursor = await self._conn.execute(
             "UPDATE artifacts SET consumed_cohort = ?, consumed_at = ?"
-            " WHERE turn_id = ? AND name = ? AND consumed_cohort IS NULL",
-            (json.dumps(cohort), consumed_at, turn_id, name),
+            " WHERE turn_id = ? AND name = ? AND consumed_cohort IS NULL"
+            " AND (? IS NULL OR version = ?)",
+            (json.dumps(cohort), consumed_at, turn_id, name, expected_version, expected_version),
         )
         await self._commit()
+        return cursor.rowcount == 1
 
     async def get_artifact(self, turn_id: str, name: str) -> dict[str, Any] | None:
         """Take the artifact row by (turn, name) (None when absent)."""

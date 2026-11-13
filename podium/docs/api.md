@@ -178,7 +178,7 @@ GET /api/sessions/{sid}/turns/{tid}/transitions    # 转移评估记录（分页
 
 - job 条目：`{job_id, turn_id, session_id, kind, step_id, iteration, seq, provider, agent, conversation, status, exit_code, error_code, error_message, output, usage, format_retry_count, duration_ms, started_at, finished_at, created_at, inputs}`（`inputs` 是本次装配读到 / 缺失的 key 清单 `[{name, present}]`，无装配的 job 为 null）（`prompt_json` / `prompt_history_json` 不返回，复现走库内排障）；**job 详情例外（W10）**：`GET …/jobs/{job_id}?include=prompt_history`（默认不含）附加 `prompt_history`——`prompt_history_json` 解析为字符串数组（一次格式修复重跑的纠正提示 = 一条，按追加顺序排列），从未纠正（库里 NULL）时为 `[]`；jobs 列表接口与 WS job 帧不含该字段；
 - 等待中的 job 另带两个字段：`wait_kind`（等待类型）与 `waiting_request`（等待中的人工请求原文，见 §4.2f）；
-- artifact 条目：`{name, job_id, formatted, format, update_mode, consume, consumed_at, content, created_at}`（`consume` 是写入方声明的读取行为 always/once；`consumed_at` 只在 once 值已被消费时携带）；
+- artifact 条目：`{name, job_id, formatted, format, update_mode, consume, version, consumed_at, content, created_at}`（`consume` 是写入方声明的读取行为 always/once；`version` 每次写入都更新；`consumed_at` 只在 once 值已被消费时携带）；
 - 转移评估条目：`{id, from_job_id, step_id, matched, detail, next_step_id, created_at}`——`matched` 是首个命中分支的全局扁平下标（无命中为 null）；`detail` 是评估明细对象（v3 起 `{job_status, tables: [{result, branches: [{index, when, to, matched}]}]}`，按表分组逐分支记录，可回答「join 为何不等某条路径」；旧记录的 `rules` 形态读取时原样保留）；
 - 归属校验同 §5：tid 不属于该会话 / job 或产物不存在 → 404。
 
@@ -923,7 +923,7 @@ PUT 的请求体缺 `name` 时以路径名为准；两者都在且不一致 → 
 
 ### 11.4 校验模板（不保存）
 
-模板可声明 `type: "for_each"` 的步骤，其 `items` 指向 list 输出条目，`routing` 按内置布尔值 `has_item` 分别连接逐项处理步骤与列表结束后的步骤或 `end`。处理步骤通过 `extra_inputs: ["<for_each步骤>.item"]` 读取当前元素；agent 可设 `conversation_scope: "item"`，使每项使用独立的对话槽位。列表来源、路由或回边不合法时，校验接口在 `errors` 数组返回逐项说明，保存接口会返回 `400 template_invalid`。执行记录中的 for_each job 使用 `provider: "for_each"`，`prompt_json` 保存列表来源；`<步骤>.index`、`<步骤>.total`、`<步骤>.has_item` 和 `<步骤>.item` 可通过 turn 的 artifacts 接口读取。完整模板示例见 [templates.md](templates.md#441-for_each-步骤按列表逐项处理)。
+模板可声明 `type: "for_each"` 的步骤，其 `items` 指向 list 输出条目，`routing` 按内置布尔值 `has_item` 分别连接逐项处理步骤与列表结束后的步骤或 `end`。列表结束后的路径可以返回同一个 `for_each`；输入版本不变时，它继续输出 `has_item=false`。处理步骤通过 `extra_inputs: ["<for_each步骤>.item"]` 读取当前元素；agent 可设 `conversation_scope: "item"`，使每项使用独立的对话槽位。列表来源或路由不合法时，校验接口在 `errors` 数组返回逐项说明，保存接口会返回 `400 template_invalid`。执行记录中的 for_each job 使用 `provider: "for_each"`，`prompt_json` 保存列表来源；`<步骤>.index`、`<步骤>.total`、`<步骤>.has_item` 和 `<步骤>.item` 可通过 turn 的 artifacts 接口读取。完整模板示例见 [templates.md](templates.md#441-for_each-步骤按列表逐项处理)。
 
 ```
 POST /api/templates/validate

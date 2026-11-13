@@ -357,6 +357,134 @@ async def test_for_each_runs_each_item_once(store, items, finish_after_loop) -> 
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize("retry_target", ["coding", "get_plan_todos"])
+async def test_for_each_uses_input_version_after_merge_request(store, retry_target) -> None:
+    """Returning after exhaustion stays exhausted; rewriting the list starts it again."""
+    turn_id = new_turn_id()
+    await make_turn(store, "cs_e", turn_id)
+    runner = FakeRunner(store)
+    runner.script("step", "get_plan_todos", (["plan"], "completed"), (["plan"], "completed"))
+    runner.script("step", "coding", (["code"], "completed"), (["code"], "completed"))
+    runner.script("step", "code_review", (["review"], "completed"), (["review"], "completed"))
+    runner.script("step", "merge_request", (["retry"], "completed"), (["done"], "completed"))
+    mr_calls = 0
+
+    def submit(step_id: str, _prompt: str):
+        nonlocal mr_calls
+        if step_id == "get_plan_todos__formatter":
+            return ["one"]
+        if step_id == "merge_request__formatter":
+            mr_calls += 1
+            return mr_calls == 2
+        return None
+
+    runner.submit_value = submit
+    engine = Engine(store=store, bus=Bus(), runner=runner, manager=None)
+    runner.on_submit = engine.resolve_output_submit
+    template = {
+        "name": "items",
+        "entry": "get_plan_todos",
+        "steps": {
+            "get_plan_todos": {
+                "provider": "fake",
+                "config": "计划",
+                "outputs": [
+                    {
+                        "name": "todo_list",
+                        "format": {"type": "list", "items": {"type": "string"}},
+                        "consume": "once",
+                    }
+                ],
+                "routing": [{"when": True, "to": "todo_for_each"}],
+            },
+            "todo_for_each": {
+                "type": "for_each",
+                "items": "todo_list",
+                "routing": [
+                    {
+                        "when": [{"output": "has_item", "op": "match", "value": True}],
+                        "to": "coding",
+                    },
+                    {
+                        "when": [{"output": "has_item", "op": "match", "value": False}],
+                        "to": "merge_request",
+                    },
+                ],
+            },
+            "coding": {
+                "provider": "fake",
+                "config": "编码",
+                "extra_inputs": ["todo_for_each.item"],
+                "routing": [{"when": True, "to": "code_review"}],
+            },
+            "code_review": {
+                "provider": "fake",
+                "config": "审查",
+                "routing": [{"when": True, "to": "todo_for_each"}],
+            },
+            "merge_request": {
+                "provider": "fake",
+                "config": "合并",
+                "outputs": [{"name": "mr_done", "format": {"type": "boolean"}}],
+                "routing": [
+                    {"when": [{"output": "mr_done", "op": "match", "value": True}], "to": "end"},
+                    {
+                        "when": [{"output": "mr_done", "op": "match", "value": False}],
+                        "to": retry_target,
+                    },
+                ],
+            },
+        },
+    }
+    await engine.run_turn(
+        turn_id=turn_id,
+        session_id="cs_e",
+        template=template,
+        workdir="/tmp/x",
+        prompt_blocks=[{"type": "text", "text": "开始"}],
+        default_provider="fake",
+    )
+    turn = await store.get_turn(turn_id)
+    assert turn["status"] == "completed", (turn.get("error_code"), turn.get("error_message"))
+    jobs = [
+        job["step_id"] for job in await store.list_jobs_by_turn(turn_id) if job["kind"] == "step"
+    ]
+    if retry_target == "coding":
+        assert jobs == [
+            "get_plan_todos",
+            "todo_for_each",
+            "coding",
+            "code_review",
+            "todo_for_each",
+            "merge_request",
+            "coding",
+            "code_review",
+            "todo_for_each",
+            "merge_request",
+        ]
+        assert (
+            json.loads((await store.get_artifact(turn_id, "todo_for_each.has_item"))["content"])
+            is False
+        )
+    else:
+        assert jobs == [
+            "get_plan_todos",
+            "todo_for_each",
+            "coding",
+            "code_review",
+            "todo_for_each",
+            "merge_request",
+            "get_plan_todos",
+            "todo_for_each",
+            "coding",
+            "code_review",
+            "todo_for_each",
+            "merge_request",
+        ]
+        assert mr_calls == 2
+
+
+@pytest.mark.asyncio
 async def test_for_each_resume_keeps_failed_item_and_snapshot(store) -> None:
     """A failed second item is retried while the first item and plan stay complete."""
     first_turn = new_turn_id()
@@ -406,6 +534,22 @@ async def test_for_each_resume_keeps_failed_item_and_snapshot(store) -> None:
     )
     assert (await store.get_turn(first_turn))["status"] == "failed"
     assert json.loads((await store.get_artifact(first_turn, "each.index"))["content"]) == 1
+    # A run started before artifact versions existed must keep its position.
+    snapshot = await store.get_artifact(first_turn, "each.snapshot")
+    legacy_snapshot = json.loads(snapshot["content"])
+    legacy_snapshot.pop("version")
+    await store.upsert_artifact(
+        turn_id=first_turn,
+        session_id="cs_e",
+        name="each.snapshot",
+        job_id=snapshot["job_id"],
+        content=json.dumps(legacy_snapshot),
+        formatted=False,
+        format_json=None,
+        update_mode="overwrite",
+        consume="always",
+        created_at=now_ts(),
+    )
 
     second_turn = new_turn_id()
     await store.insert_turn(

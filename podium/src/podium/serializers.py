@@ -130,6 +130,7 @@ def artifact_to_api(row: dict[str, Any]) -> dict[str, Any]:
         "format": json.loads(row["format_json"]) if row["format_json"] else None,
         "update_mode": row["update_mode"],
         "consume": row.get("consume") or "always",
+        "version": row["version"],
         "content": row["content"],
         "created_at": row["created_at"],
     }

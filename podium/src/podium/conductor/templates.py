@@ -1794,104 +1794,12 @@ def validate_template(
         errors.append(f"路由规则总数不允许超过 {MAX_RULES}，实际是 {rule_total}")
 
     for step_id, step in steps.items():
-        if not isinstance(step, dict) or step.get("type") != FOR_EACH_TYPE:
-            continue
-        tables = tables_by_step.get(step_id)
-        if not tables:
-            errors.append(f"步骤 {step_id}: for_each 必须声明 routing")
-            continue
-        true_target = None
-        false_target = None
-        for rule in tables[0]["rules"]:
-            when = rule.get("when") if isinstance(rule, dict) else None
-            if (
-                isinstance(when, list)
-                and len(when) == 1
-                and isinstance(when[0], dict)
-                and when[0].get("output") == "has_item"
-            ):
-                if when[0].get("value") is True:
-                    true_target = rule.get("to")
-                elif when[0].get("value") is False:
-                    false_target = rule.get("to")
-        if not isinstance(true_target, str) or true_target not in steps:
-            continue
-        pending = [true_target]
-        seen: set[str] = set()
-        returns = False
-        while pending:
-            current = pending.pop()
-            if current == step_id:
-                returns = True
-                continue
-            if current in seen or current not in steps:
-                continue
-            seen.add(current)
-            current_tables = tables_by_step.get(current)
-            if not current_tables or any(
-                rule.get("to") == END_LITERAL
-                for table in current_tables
-                for rule in table["rules"]
-                if isinstance(rule, dict)
-            ):
-                errors.append(f"步骤 {step_id}: 处理路径 {current} 在返回 for_each 前结束")
-            for table in current_tables or []:
-                for rule in table["rules"]:
-                    if isinstance(rule, dict):
-                        pending.extend(branch_step_targets(rule))
-        if not returns:
-            errors.append(f"步骤 {step_id}: 处理路径必须返回 for_each")
-        source_writers = [
-            writer_id
-            for writer_id, writer in steps.items()
-            if isinstance(writer, dict)
-            and any(
-                isinstance(output, dict) and output.get("name") == step.get("items")
-                for output in writer.get("outputs") or []
-            )
-        ]
-        if any(writer_id in seen or writer_id == step_id for writer_id in source_writers):
-            errors.append(f"步骤 {step_id}: 列表写入步骤不能位于逐项处理路径中")
-        if any(
-            (steps[current].get("mode") == "parallel")
-            or any(
-                is_fanout_branch(rule) or rule.get("continue") is True
-                for table in tables_by_step.get(current, [])
-                for rule in table["rules"]
-                if isinstance(rule, dict)
-            )
-            for current in seen
-            if isinstance(steps[current], dict)
+        if (
+            isinstance(step, dict)
+            and step.get("type") == FOR_EACH_TYPE
+            and not tables_by_step.get(step_id)
         ):
-            errors.append(f"步骤 {step_id}: 逐项处理路径必须串行执行")
-
-        if isinstance(false_target, str) and false_target in steps:
-            pending = [false_target]
-            finished = False
-            seen_after: set[str] = set()
-            returns_after = False
-            while pending:
-                current = pending.pop()
-                if current == step_id:
-                    returns_after = True
-                    continue
-                if current in seen_after or current not in steps:
-                    continue
-                seen_after.add(current)
-                current_tables = tables_by_step.get(current)
-                if not current_tables:
-                    finished = True
-                for table in current_tables or []:
-                    for rule in table["rules"]:
-                        if not isinstance(rule, dict):
-                            continue
-                        if rule.get("to") == END_LITERAL:
-                            finished = True
-                        pending.extend(branch_step_targets(rule))
-            if returns_after:
-                errors.append(f"步骤 {step_id}: 列表结束后的路径不能返回 for_each")
-            if not finished:
-                errors.append(f"步骤 {step_id}: 列表结束后的路径必须到达 end")
+            errors.append(f"步骤 {step_id}: for_each 必须声明 routing")
 
     if fanout_steps and body.get("final_response") is None:
         errors.append(

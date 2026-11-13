@@ -48,7 +48,7 @@ from pathlib import Path
 
 import aiosqlite
 
-SCHEMA_VERSION = 19
+SCHEMA_VERSION = 20
 
 _SCHEMA_SQL = """
 CREATE TABLE IF NOT EXISTS meta (
@@ -202,6 +202,7 @@ CREATE TABLE IF NOT EXISTS artifacts (
     update_mode TEXT NOT NULL DEFAULT 'overwrite',
     content     TEXT NOT NULL,
     created_at  TEXT NOT NULL,
+    version     TEXT NOT NULL DEFAULT '',
     consume          TEXT NOT NULL DEFAULT 'always',
     consumed_cohort  TEXT,
     consumed_at      TEXT,
@@ -519,6 +520,7 @@ CREATE TABLE IF NOT EXISTS artifacts (
     update_mode TEXT NOT NULL DEFAULT 'overwrite',
     content     TEXT NOT NULL,
     created_at  TEXT NOT NULL,
+    version     TEXT NOT NULL DEFAULT '',
     consume          TEXT NOT NULL DEFAULT 'always',
     consumed_cohort  TEXT,
     consumed_at      TEXT,
@@ -810,6 +812,12 @@ class Database:
             # 完整 schema 里（IF NOT EXISTS，重复执行无副作用），这里无需额外迁移
             # 语句，版本号在函数末尾统一写回。
             pass
+        if version is not None and version < 20:
+            # Existing rows get distinct versions before any reader checks them.
+            await self._add_column_if_missing("artifacts", "version", "TEXT NOT NULL DEFAULT ''")
+            await conn.execute(
+                "UPDATE artifacts SET version = lower(hex(randomblob(16))) WHERE version = ''"
+            )
         await conn.execute(
             "INSERT INTO meta(key, value) VALUES ('schema_version', ?)"
             " ON CONFLICT(key) DO UPDATE SET value = excluded.value",

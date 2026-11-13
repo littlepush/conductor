@@ -56,7 +56,7 @@ def test_valid_minimal_template_passes() -> None:
     validate_template(make_body())
 
 
-def test_for_each_requires_list_and_return_path() -> None:
+def test_for_each_requires_list_and_allows_return_after_exhaustion() -> None:
     body = {
         "name": "items",
         "entry": "plan",
@@ -91,7 +91,7 @@ def test_for_each_requires_list_and_return_path() -> None:
     expect_invalid(body, "items 必须引用唯一的 list 产物")
     body["steps"]["each"]["items"] = "todo_list"
     body["steps"]["code"]["routing"] = [{"when": True, "to": "end"}]
-    expect_invalid(body, "在返回 for_each 前结束", "必须返回 for_each")
+    validate_template(body)
     body["steps"]["code"]["routing"] = [{"when": True, "to": "each"}]
     body["steps"]["plan"]["outputs"].append({"name": "each.item", "format": {"type": "string"}})
     expect_invalid(body, "内置产物 'each.item' 与声明的 outputs 重名")
@@ -104,10 +104,11 @@ def test_for_each_requires_list_and_return_path() -> None:
     validate_template(body)
     body["steps"]["finish"]["routing"] = [{"when": True, "to": "end"}]
     validate_template(body)
+    body["steps"]["code"]["routing"] = [{"when": True, "to": "end"}]
     body["steps"]["finish"]["routing"] = [{"when": True, "to": "each"}]
-    expect_invalid(body, "列表结束后的路径不能返回 for_each", "列表结束后的路径必须到达 end")
+    validate_template(body)
     body["steps"]["finish"]["routing"] = [{"when": True, "to": "finish"}]
-    expect_invalid(body, "列表结束后的路径必须到达 end")
+    validate_template(body)
 
 
 def test_v2_top_level_transitions_rejected() -> None:

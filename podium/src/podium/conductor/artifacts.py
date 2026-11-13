@@ -9,7 +9,7 @@
   ArtifactOverflow (the turn ends as failed(artifact_overflow));
 - Consume behavior (declared by the writer on the entry): always = readable
   long-term (default); once = consumed by one cohort of readers — the first
-  prompt-assembly read marks the row's consumed_cohort (the activation ids
+  consuming read marks the row's consumed_cohort (the activation ids
   alive at that moment), readers of that cohort still see the value,
   activations created later see it as absent; a new write clears the mark
   (the slot is re-armed). Consumption marks, never deletes: the row and
@@ -31,6 +31,7 @@ Usage examples:
     content = await read_artifact(store, turn_id, "plan")
     content = await read_artifact_chain(store, ["t2", "t1"], "plan")
     content = await read_artifact_for_prompt(store, ["t2"], "plan", reader_activation_id=7)
+    version = await check_version(store, ["t2"], "plan", reader_activation_id=7)
 """
 
 from __future__ import annotations
@@ -168,37 +169,98 @@ async def read_artifact_for_prompt(
     omit-if-missing rule).
     """
 
-    def _reader_key(aid: int) -> str:
-        return f"{chain_turn_ids[0]}#{aid}"
+    result = await read_artifact_versioned(
+        store,
+        chain_turn_ids,
+        name,
+        reader_activation_id=reader_activation_id,
+        live_activation_ids=live_activation_ids,
+    )
+    return result[0] if result is not None else None
 
+
+def _visible_to_reader(
+    row: dict[str, Any], chain_turn_ids: list[str], turn_id: str, reader_activation_id: int | None
+) -> bool:
+    """Check an existing consumption mark without changing it."""
+    if row.get("consume") != "once" or row.get("consumed_cohort") is None:
+        return True
+    if reader_activation_id is None:
+        return False
+    try:
+        cohort = set(json.loads(row["consumed_cohort"]))
+    except (json.JSONDecodeError, TypeError):
+        cohort = set()
+    if f"{chain_turn_ids[0]}#{reader_activation_id}" in cohort:
+        return True
+    return turn_id == chain_turn_ids[0] and reader_activation_id in cohort
+
+
+async def check_version(
+    store: Store,
+    chain_turn_ids: list[str],
+    name: str,
+    *,
+    reader_activation_id: int | None = None,
+) -> str | None:
+    """Return the latest reader-visible artifact version without consuming it.
+
+    A consumed newest row hides older rows with the same key.
+    """
+    for turn_id in chain_turn_ids:
+        row = await store.get_artifact(turn_id, name)
+        if row is None:
+            continue
+        return (
+            row["version"]
+            if _visible_to_reader(row, chain_turn_ids, turn_id, reader_activation_id)
+            else None
+        )
+    return None
+
+
+async def read_artifact_versioned(
+    store: Store,
+    chain_turn_ids: list[str],
+    name: str,
+    *,
+    reader_activation_id: int | None,
+    live_activation_ids: set[int] | None = None,
+) -> tuple[str, str] | None:
+    """Consume the latest visible value and return its content and version."""
     for turn_id in chain_turn_ids:
         row = await store.get_artifact(turn_id, name)
         if row is None:
             continue
         if row.get("consume") != "once":
-            return row["content"]
+            return row["content"], row["version"]
         cohort_raw = row.get("consumed_cohort")
         if cohort_raw is None:
-            cohort = {_reader_key(aid) for aid in (live_activation_ids or ()) if aid is not None}
+            cohort = {
+                f"{chain_turn_ids[0]}#{aid}"
+                for aid in (live_activation_ids or ())
+                if aid is not None
+            }
             if reader_activation_id is not None:
-                cohort.add(_reader_key(reader_activation_id))
-            await store.mark_artifact_consumed(
-                turn_id, name, cohort=sorted(cohort), consumed_at=now_ts()
+                cohort.add(f"{chain_turn_ids[0]}#{reader_activation_id}")
+            claimed = await store.mark_artifact_consumed(
+                turn_id,
+                name,
+                cohort=sorted(cohort),
+                consumed_at=now_ts(),
+                expected_version=row["version"],
             )
-            return row["content"]
-        try:
-            cohort = set(json.loads(cohort_raw))
-        except (json.JSONDecodeError, TypeError):
-            cohort = set()
-        if reader_activation_id is None:
-            return None
-        if _reader_key(reader_activation_id) in cohort:
-            return row["content"]
-        # Legacy bare-id marks (pre-#135 rows): match only within their own writing turn
-        if turn_id == chain_turn_ids[0] and reader_activation_id in {
-            entry for entry in cohort if isinstance(entry, int)
-        }:
-            return row["content"]
+            if not claimed:
+                return await read_artifact_versioned(
+                    store,
+                    chain_turn_ids,
+                    name,
+                    reader_activation_id=reader_activation_id,
+                    live_activation_ids=live_activation_ids,
+                )
+            return row["content"], row["version"]
+        if _visible_to_reader(row, chain_turn_ids, turn_id, reader_activation_id):
+            return row["content"], row["version"]
         return None
     return None
 

@@ -755,11 +755,53 @@ class Engine:
                     snapshot = await artifacts_mod.read_artifact_chain(
                         self._store, chain, snapshot_key
                     )
-                    if snapshot is None:
-                        source = await artifacts_mod.read_artifact_chain(
-                            self._store, chain, step["items"]
+                    saved = json.loads(snapshot) if snapshot is not None else None
+                    if saved is not None and "version" not in saved:
+                        # A snapshot written before artifact versions existed keeps
+                        # its current position during the upgrade.
+                        saved["version"] = (
+                            await artifacts_mod.check_version(
+                                self._store,
+                                chain,
+                                step["items"],
+                                reader_activation_id=item["activation_id"],
+                            )
+                            or "legacy-unavailable"
                         )
-                        if source is None:
+                        await self._store.upsert_artifact(
+                            turn_id=turn_id,
+                            session_id=session_id,
+                            name=snapshot_key,
+                            job_id=job_id,
+                            content=json.dumps(saved, ensure_ascii=False),
+                            formatted=False,
+                            format_json=None,
+                            update_mode="overwrite",
+                            consume="always",
+                            created_at=now,
+                        )
+                    local_version = saved.get("version") if saved is not None else None
+                    visible_version = (
+                        await artifacts_mod.check_version(
+                            self._store,
+                            chain,
+                            step["items"],
+                            reader_activation_id=item["activation_id"],
+                        )
+                        if local_version is not None
+                        else None
+                    )
+                    if local_version is None or (
+                        visible_version is not None and visible_version != local_version
+                    ):
+                        source = await artifacts_mod.read_artifact_versioned(
+                            self._store,
+                            chain,
+                            step["items"],
+                            reader_activation_id=item["activation_id"],
+                            live_activation_ids=live_activation_ids,
+                        )
+                        if source is None and saved is None:
                             return _branch_result(
                                 item,
                                 current_step,
@@ -772,44 +814,41 @@ class Engine:
                                     f"步骤 {current_step} 的列表不存在",
                                 ),
                             )
-                        try:
-                            values = json.loads(source)
-                        except (TypeError, ValueError):
-                            values = None
-                        if not isinstance(values, list):
-                            return _branch_result(
-                                item,
-                                current_step,
-                                "failed",
-                                None,
-                                None,
-                                finish=(
+                        if source is not None:
+                            try:
+                                values = json.loads(source[0])
+                            except (TypeError, ValueError):
+                                values = None
+                            if not isinstance(values, list):
+                                return _branch_result(
+                                    item,
+                                    current_step,
                                     "failed",
-                                    "for_each_invalid_list",
-                                    f"步骤 {current_step} 的列表格式错误",
-                                ),
+                                    None,
+                                    None,
+                                    finish=(
+                                        "failed",
+                                        "for_each_invalid_list",
+                                        f"步骤 {current_step} 的列表格式错误",
+                                    ),
+                                )
+                            saved = {"values": values, "version": source[1], "base": entries}
+                            await self._store.upsert_artifact(
+                                turn_id=turn_id,
+                                session_id=session_id,
+                                name=snapshot_key,
+                                job_id=job_id,
+                                content=json.dumps(saved, ensure_ascii=False),
+                                formatted=False,
+                                format_json=None,
+                                update_mode="overwrite",
+                                consume="always",
+                                created_at=now,
                             )
-                        snapshot = json.dumps(
-                            {"values": values, "base": entries}, ensure_ascii=False
-                        )
-                        await self._store.upsert_artifact(
-                            turn_id=turn_id,
-                            session_id=session_id,
-                            name=snapshot_key,
-                            job_id=job_id,
-                            content=snapshot,
-                            formatted=False,
-                            format_json=None,
-                            update_mode="overwrite",
-                            consume="always",
-                            created_at=now,
-                        )
-                    saved = json.loads(snapshot)
                     values = saved["values"]
-                    # Every completed body return registers an activation before
-                    # the next entry. Counting these records also works when a
-                    # continuation resumes between the return and this job.
-                    index = max(0, entries - saved["base"])
+                    # Each entry to this step advances its own cursor. Once the
+                    # list is exhausted, further entries keep reporting no item.
+                    index = min(len(values), max(0, entries - saved["base"]))
                     has_item = index < len(values)
                     output = {
                         "index": index,

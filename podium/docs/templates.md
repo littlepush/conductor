@@ -297,7 +297,7 @@ turn 内 `watch` 步骤的执行次数 ≥ `limit`」。字段扁平，只有两
 
 ### 4.4.1 for_each 步骤（按列表逐项处理）
 
-`for_each` 是引擎执行的步骤，不启动 agent，也不调用 formatter。`items` 必须指向唯一的 list 输出条目，且该条目使用 `overwrite`。第一次进入时保存列表快照；以后列表条目更新也不影响本次处理。内置输出为 `<步骤>.item`（当前元素）、`<步骤>.index`（从 0 开始）、`<步骤>.total`、`<步骤>.has_item`（布尔值）。路由条件使用裸名 `has_item`，必须分别声明 `true` 和 `false`；`false` 可以直接指向 `end`，也可以进入列表结束后执行的步骤。后续路径必须能结束，不能返回同一个 `for_each`。
+`for_each` 是引擎执行的步骤，不启动 agent，也不调用 formatter。`items` 必须指向唯一的 list 输出条目，且该条目使用 `overwrite`。每次写入 artifact 都产生新的 `version`，即使内容相同。首次进入时，`for_each` 按该条目的 `consume` 规则读取列表，保存列表、版本和当前位置。再次进入时先调用不触发消费的 `check_version(key)`：返回空或与本地版本相同，就继续使用已保存的列表和位置；返回新版本，才重新按 `consume` 规则读取列表，成功后从第 0 项重新开始。如果新版本已被其他读取方消费，保留原状态。内置输出为 `<步骤>.item`（当前元素）、`<步骤>.index`（从 0 开始）、`<步骤>.total`、`<步骤>.has_item`（布尔值）。路由条件使用裸名 `has_item`，必须分别声明 `true` 和 `false`；`false` 可以直接指向 `end`，也可以进入列表结束后执行的步骤，并允许再返回同一个 `for_each`。
 
 ```json
 {
@@ -314,7 +314,7 @@ turn 内 `watch` 步骤的执行次数 ≥ `limit`」。字段扁平，只有两
       "items": "todo_list",
       "routing": [
         {"when": [{"output": "has_item", "op": "match", "value": true}], "to": "coding"},
-        {"when": [{"output": "has_item", "op": "match", "value": false}], "to": "finish"}
+        {"when": [{"output": "has_item", "op": "match", "value": false}], "to": "merge_request"}
       ]
     },
     "coding": {
@@ -323,14 +323,20 @@ turn 内 `watch` 步骤的执行次数 ≥ `limit`」。字段扁平，只有两
       "conversation_scope": "item",
       "routing": [{"when": true, "to": "code_review"}]
     },
-    "code_review": {"config": "检查当前事项", "routing": [{"when": true, "to": "create_mr"}]},
-    "create_mr": {"config": "提交当前事项", "routing": [{"when": true, "to": "each"}]},
-    "finish": {"config": "汇总处理结果", "routing": [{"when": true, "to": "end"}]}
+    "code_review": {"config": "检查当前事项", "routing": [{"when": true, "to": "each"}]},
+    "merge_request": {
+      "config": "合并改动，必要时要求返工",
+      "outputs": [{"name": "mr_done", "format": {"type": "boolean"}}],
+      "routing": [
+        {"when": [{"output": "mr_done", "op": "match", "value": true}], "to": "end"},
+        {"when": [{"output": "mr_done", "op": "match", "value": false}], "to": "coding"}
+      ]
+    }
   }
 }
 ```
 
-`create_mr` 返回 `each`，不返回 `get_plan_todos`。处理路径须串行且返回同一 `for_each`，不得提前到 `end`。长度为 N 的列表使处理路径运行 N 次，`for_each` 求值 N+1 次；`finish` 在列表结束后运行一次，空列表也会运行。处理步骤失败或取消时不产生回边，下标不前进。回边的激活记录与转移记录在同一事务中保存，`resume` 接续时据此恢复下标和首次列表快照；`restart` 从模板入口重新执行。
+`code_review` 返回 `each`。列表处理完成后，`merge_request` 可以要求 `coding` 返工；返工经过 `code_review` 再进入 `each` 时，由于输入版本未变，仍输出 `has_item=false`，然后再次尝试合并。长度为 N 的列表在没有返工时使逐项处理运行 N 次，`for_each` 求值 N+1 次；额外返回 `for_each` 时，位置停在列表末尾。空列表也进入 `merge_request`。处理步骤失败或取消时不产生回边，下标不前进；`resume` 接续时恢复保存的列表、版本和位置；`restart` 从模板入口重新执行。路径是否结束由普通 routing 决定，模板校验不推断处理路径或列表结束路径的拓扑。
 
 agent 步骤的 `conversation_scope` 可为 `step`（缺省，按步骤复用原对话）或 `item`（每项新对话）。`item` 要求该 agent 的 `extra_inputs` 恰好包含一个 `for_each.item`；同一项返工继续使用相同对话，下一项使用新对话。两种设置都在同一个 Conductor 会话和工作目录中执行。
 
