@@ -769,7 +769,7 @@ const FIXTURE_EXTENSIONS = {
   agentsMd: {
     global: {
       content:
-        "# Conductor 全局指令（所有 provider 共享）\n\n* 临时文件只写入 .opencode/tmp/，禁止写入 /tmp 或项目其他位置。\n* 提交信息遵循 Conventional Commits，说清楚改了什么、为什么改。\n* 涉及 Web UI 的变更，动手前先读 designs/web/ 下的定稿文档。\n* 敏感信息一律走环境变量或 Secret 注入，禁止硬编码。",
+        "# Conductor 全局指令（所有 provider 共享）\n\n* 临时文件只写入 $HOME/.agents/tmp/，禁止写入 /tmp 或项目其他位置。\n* 提交信息遵循 Conventional Commits，说清楚改了什么、为什么改。\n* 涉及 Web UI 的变更，动手前先读 designs/web/ 下的定稿文档。\n* 敏感信息一律走环境变量或 Secret 注入，禁止硬编码。",
       updated_at: "2026-11-05T21:08:00+08:00",
     },
     providers: {

@@ -3,7 +3,7 @@
 日期：2026-10-28。三目标均为「抽屉 / 面板作为页面状态一部分」的 fixture 态截图
 （`?fixture=s2-6 / s2-7 / s2-8`，底层页面复用 U6 的 S2 waiting_human 时间线）。
 几何证据全部来自定稿图 PNG 像素扫描（pillow 逐像素），整改过程逐轮留存于
-`.opencode/tmp/visual/u7/`（diff 叠层图，不进版本库）。
+`$HOME/.agents/tmp/visual/u7/`（diff 叠层图，不进版本库）。
 
 ## 一、最终实测与偏差线
 

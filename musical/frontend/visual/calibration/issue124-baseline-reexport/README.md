@@ -29,7 +29,7 @@ Penpot 定稿图随 Issue #124（S3 页面布局统一 + 注释清理 + 字体�
 ## 复核方式
 
 `npm run visual` 输出 S3 / S3.8 两行 + diff 叠层图
-（.opencode/tmp/visual/<里程碑>/*.diff.png）。上调偏差线须走新的偏差清单。
+（$HOME/.agents/tmp/visual/<里程碑>/*.diff.png）。上调偏差线须走新的偏差清单。
 
 ## 历史
 

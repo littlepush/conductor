@@ -37,7 +37,7 @@ CDP `HeapProfiler.collectGarbage` 强制 GC 后 `Performance.getMetrics` 的 `JS
 
 ## 环境
 
-- 真实 podium × 4（0.1.0，`uv run podium serve --port 4099/4098/4097/4095`，临时 home 在根仓库 `.opencode/tmp/podium-p4-home-{a,b,c,d}`；4096 被本机 opencode 占用故跳过）+ vite dev（5199，/api /ws 代理到 4099 的 LOCAL）。B/C/D 带 `--cors-origin http://127.0.0.1:5199`。
+- 真实 podium × 4（0.1.0，`uv run podium serve --port 4099/4098/4097/4095`，临时 home 在根仓库 `$HOME/.agents/tmp/podium-p4-home-{a,b,c,d}`；4096 被本机 opencode 占用故跳过）+ vite dev（5199，/api /ws 代理到 4099 的 LOCAL）。B/C/D 带 `--cors-origin http://127.0.0.1:5199`。
 - 每台 podium 造 2–3 个会话（`POST /api/sessions`，provider opencode、workdir = 仓库根）：首 turn 起 baton 快速失败——会话落库即可；9 个会话摊在 4 台服务器（3/2/2/1），外加 x1 作 LRU 淘汰驱动。B/C/D 经 DEV 控制台句柄 `__conductor.stores.servers.addServer` 登记。
 - PTY 存活断言用 `echo $$` 拿 shell pid、走查脚本本机 `ps -p <pid>` 复核（挂断后查不到）；抽屉场景用 DEV 句柄往时间线注 `tool_call` 事件（targets 指向仓库根 README.md，会话 workdir 即仓库根）渲染出真实文件链接点击进抽屉。
 - 保活表 / 时间线数据断言经 DEV 控制台句柄 `__conductor.stores.terminalSessions` / `.timeline`；健康探活按 U9 惯例 `__conductor.queryClient.invalidateQueries` 失效。

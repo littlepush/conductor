@@ -11,7 +11,7 @@
 //        新实例折叠初值 = 服务器持久化偏好；实例内切换后不再写回旧字段
 //
 // 前置：vite dev 跑在 5199（npm run dev -- --port 5199）；podium 由本脚本
-// 自举（4099，临时 home 在 .opencode/tmp）。
+// 自举（4099，临时 home 在 $HOME/.agents/tmp）。
 //
 // 运行：node visual/calibration/multi-instance-p2/walkthrough.cjs
 // 产物：walkthrough-results.txt + 关键截图（本目录，提交进 git 作证据）。
@@ -19,15 +19,16 @@
 const { chromium } = require("playwright");
 const { spawn } = require("child_process");
 const fs = require("fs");
+const os = require("os");
 const path = require("path");
 
 // 仓库根（conductor/）：本目录上五级。podium 临时 home 固定在根仓库的
-// .opencode/tmp（工作区规范：临时文件只进根的 .opencode/tmp）。
+// $HOME/.agents/tmp（工作区规范指定的临时目录）。
 const REPO = path.resolve(__dirname, "../../../../..");
 const BASE = "http://127.0.0.1:5199";
 const PODIUM = "http://127.0.0.1:4099";
 const OUT = __dirname;
-const TMP_HOME = path.join(REPO, ".opencode/tmp/podium-p2-home");
+const TMP_HOME = path.join(os.homedir(), ".agents/tmp/podium-p2-home");
 
 const results = [];
 function check(name, ok, extra = "") {

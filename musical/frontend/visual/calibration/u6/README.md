@@ -26,7 +26,7 @@ CJK advance ≈ 22 物理 px（11px 字号）。**组件定稿图导出的字号
 
 **bands 不声明的依据**：bandClusters 的带内众数背景估计在 uniform 深底色带区会失效
 ——terminal 页面底色 (10,14,10) 与纯黑重建底 (0,0,0) 的差 34 已超 INK_THRESHOLD 32，
-整带被误判为墨（cluster 数 1 vs 3，复算脚本输出存 `.opencode/tmp/visual/u6/` 报告期）。
+整带被误判为墨（cluster 数 1 vs 3，复算脚本输出存 `$HOME/.agents/tmp/visual/u6/` 报告期）。
 尝试过的修复（四角背景、全精度众数）会回归存量目标（S2.4 带失败实证），故回滚，
 保持 U1 冻结逻辑不动。
 

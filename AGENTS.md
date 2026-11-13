@@ -59,7 +59,7 @@ conductor/
 - **必须**使用 `pyproject.toml` 管理项目，禁止引入 `setup.py`、`setup.cfg`、`requirements.txt` 等重复的配置文件。
 - 新增依赖一律通过 `uv add <包名>` 写入 `pyproject.toml`，禁止全局 `pip install` 后裸奔。
 - 开发环境必须通过 `uv` 管理：`uv sync` 装依赖，`uv run` 执行命令。禁止直接使用 `python` 或 `python3`。
-- 临时文件（调试日志、测试数据、中间产物等）只能写入 `.opencode/tmp/`，禁止写入 `/tmp` 或项目其他位置。
+- 临时文件（调试日志、测试数据、中间产物等）只能写入 `$HOME/.agents/tmp/`，禁止写入 `/tmp` 或项目其他位置。每次运行必须使用独立子目录，避免并发任务互相影响。
 - 每个功能模块必须有对应的测试，放在 `tests/` 下与源码目录对应的位置。
 - **涉及 Web UI 的变更**：动手前必须先阅读 `designs/web/` 下的文档（`README.md`、`design-tokens.md`、`design-spec.md`、`navigation.md`、`components.md`），并按 `designs/web/screens/`、`designs/web/components/` 里的定稿设计图实现；颜色、字体、圆角、间距必须取自 `design-tokens.md`，不允许凭感觉取新值。
 
@@ -123,6 +123,6 @@ musical 前端构建需要 **Node.js ≥ 20.19**（Vite 7 的最低版本要求�
 
 1. **安全红线**：严禁在代码、配置、文档中硬编码任何密钥、密码、Token、内网 IP、Base64 凭证。所有敏感数据必须通过环境变量或 Secret 注入。
 2. **数据脱敏**：任何输出（日志、文档、对话）不得暴露内部网络拓扑或未脱敏的业务数据。
-3. **临时文件**：所有临时文件只能写在 `.opencode/tmp/`，且 `.opencode/` 已被 `.gitignore` 阻断，禁止任何临时文件进入版本库。
+3. **临时文件**：所有临时文件只能写在 `$HOME/.agents/tmp/` 的独立子目录中，禁止任何临时文件进入版本库。
 4. **授权边界**：只做任务范围内的事。不主动扩大改动范围、不修改任务未指定的文件、不顺手"优化"无关代码。发现任务范围外的问题，先反馈，不擅自处理。
 5. **依赖合规**：引入第三方依赖前确认其开源协议与项目场景兼容，优先选择维护活跃的主流库。

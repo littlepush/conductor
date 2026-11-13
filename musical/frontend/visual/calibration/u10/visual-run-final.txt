@@ -121,7 +121,7 @@ Error: connect ECONNREFUSED 127.0.0.1:4099
     at TCPConnectWrap.afterConnect [as oncomplete] (node:net:2021:16)
 
 像素对比报告（mode=designs，threshold=0.1）
-报告目录：/Users/littlepush/projects/conductor/.opencode/tmp/visual/u1
+报告目录：$HOME/.agents/tmp/visual/u1
 
   S3: PASS (偏差清单) 差异 1.328%（68859 px，通过线 1.0%），偏差线 1.5%（偏差清单）
   S3.4: PASS 差异 0.700%（36292 px，通过线 1.0%）

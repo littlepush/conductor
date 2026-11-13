@@ -1,9 +1,11 @@
 // 走查批 C 浏览器走查：7 项修复逐项验证（playwright + fixture 态）。
 const { chromium } = require("playwright");
 const fs = require("fs");
+const os = require("os");
+const path = require("path");
 
 const BASE = "http://localhost:5199";
-const OUT = "/Users/littlepush/projects/conductor/.opencode/tmp/walkthrough-batch-c";
+const OUT = path.join(os.homedir(), ".agents/tmp/walkthrough-batch-c");
 fs.mkdirSync(OUT, { recursive: true });
 
 (async () => {

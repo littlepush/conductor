@@ -1,5 +1,7 @@
 // U11 浏览器走查：会话头 session_id、turn 点击选中、右栏联动、默认最新 turn。
 const { chromium } = require("playwright");
+const os = require("os");
+const path = require("path");
 
 const BASE = "http://localhost:5199";
 
@@ -74,7 +76,9 @@ const BASE = "http://localhost:5199";
     const selAfterClick = await page.evaluate(() => window.__conductor.stores.timeline.getState().selection["srv_local/cs_dev_pipeline"]);
     check("store 选中切换为 tn_turn1", selAfterClick === "tn_turn1", `selection=${selAfterClick}`);
 
-    await page.screenshot({ path: "../../.opencode/tmp/u11-walkthrough-s2-5.png" });
+    await page.screenshot({
+      path: path.join(os.homedir(), ".agents/tmp/u11-walkthrough-s2-5.png"),
+    });
     await page.close();
   }
 

@@ -3,7 +3,7 @@
 复现命令（musical/frontend 目录）：
 
 ```bash
-npm run visual -- --milestone u3            # 对设计稿对比，报告落 .opencode/tmp/visual/u3/
+npm run visual -- --milestone u3            # 对设计稿对比，报告落 $HOME/.agents/tmp/visual/u3/
 npm run visual -- --milestone u3 --archive  # 对比 + 本目录归档（diff 叠层 + 判定 JSON）
 ```
 

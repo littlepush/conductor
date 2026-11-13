@@ -9,7 +9,7 @@
 // 时间线数据单实例 0.5–5 MB）。
 //
 // 前置：vite dev 跑在 5199（npm run dev -- --port 5199）；四台 podium 由
-// 本脚本自举（4099/4098/4097/4095，临时 home 在根仓库 .opencode/tmp）。
+// 本脚本自举（4099/4098/4097/4095，临时 home 在 $HOME/.agents/tmp）。
 //
 // 运行：node visual/calibration/multi-instance-p4/memory.cjs
 // 产物：memory-results.txt（本目录，提交进 git 作证据）。
@@ -17,6 +17,7 @@
 const { chromium } = require("playwright");
 const { spawn } = require("child_process");
 const fs = require("fs");
+const os = require("os");
 const path = require("path");
 
 const REPO = path.resolve(__dirname, "../../../../..");
@@ -46,7 +47,7 @@ const TERMINAL_HOPS = ["a1", "b1", "c1"]; // 面板开着依次逛 → 保活 3 
 const procs = [];
 function startPodium({ port, key, name }) {
   return new Promise((resolve, reject) => {
-    const home = path.join(REPO, `.opencode/tmp/podium-p4-home-${key}`);
+    const home = path.join(os.homedir(), `.agents/tmp/podium-p4-home-${key}`);
     fs.mkdirSync(home, { recursive: true });
     const args = ["run", "podium", "serve", "--port", String(port), "--home", home];
     if (name) {

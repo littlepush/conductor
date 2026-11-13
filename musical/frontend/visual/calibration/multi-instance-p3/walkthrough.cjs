@@ -16,7 +16,7 @@
 //        右栏窄轨统计不漂移、URL 参数不被带偏
 //
 // 前置：vite dev 跑在 5199（npm run dev -- --port 5199）；四台 podium 由
-// 本脚本自举（4099/4098/4097/4095，临时 home 在 .opencode/tmp；4096 被本机
+// 本脚本自举（4099/4098/4097/4095，临时 home 在 $HOME/.agents/tmp；4096 被本机
 // opencode 占用故跳过）。
 //
 // 运行：node visual/calibration/multi-instance-p3/walkthrough.cjs
@@ -25,10 +25,11 @@
 const { chromium } = require("playwright");
 const { spawn, spawnSync } = require("child_process");
 const fs = require("fs");
+const os = require("os");
 const path = require("path");
 
 // 仓库根（conductor/）：本目录上五级。podium 临时 home 固定在根仓库的
-// .opencode/tmp（工作区规范：临时文件只进根的 .opencode/tmp）。
+// $HOME/.agents/tmp（工作区规范指定的临时目录）。
 const REPO = path.resolve(__dirname, "../../../../..");
 const BASE = "http://127.0.0.1:5199";
 const OUT = __dirname;
@@ -51,7 +52,7 @@ function check(name, ok, extra = "") {
 const procs = [];
 function startPodium({ port, key, name }) {
   return new Promise((resolve, reject) => {
-    const home = path.join(REPO, `.opencode/tmp/podium-p3-home-${key}`);
+    const home = path.join(os.homedir(), `.agents/tmp/podium-p3-home-${key}`);
     fs.mkdirSync(home, { recursive: true });
     // detached：独立进程组，清理按组 SIGKILL——只杀 uv 包装进程会留下
     // 持有端口的 python 子进程（孤儿 podium 会让断言彻底失真）

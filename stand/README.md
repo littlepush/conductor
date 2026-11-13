@@ -162,7 +162,7 @@ stand 的**用户可见文案一律英文**：菜单（M-2）、设置窗口（�
 
 ## 已知限制
 
-- 测试与 Preview 的中间产物使用系统临时目录（`FileManager.default.temporaryDirectory` / `/tmp` 前缀路径），属规范豁免场景：由系统自动清理、不落项目目录；运行期与构建产物仍严格遵守临时文件只写 `.opencode/tmp/` 的要求；
+- 测试、Preview、运行期与构建过程的临时文件统一写入 `$HOME/.agents/tmp/` 的独立子目录；
 - 登录环境解析不支持多行取值的环境变量（printenv 输出里没 = 号的行直接丢弃）；
 - shell 配置文件里的调试输出（例如遗留的 echo）会被当成环境变量注入给 podium，请保持 shell 配置文件无杂散输出；
 - **有意不启用 App Sandbox**（签名不含 sandbox entitlement）：沙盒会被子进程继承，podium、baton、agent 命令行程序全部关进容器后将无法读写用户的任意项目目录、无法正常使用用户自装的命令行程序（homebrew 等），核心功能会全部失效（VS Code、iTerm2、Docker Desktop 等需要横跨用户文件系统的开发工具都不沙盒，同理）。对应措施：默认回环监听（stand.json 的 host 缺省仍是 127.0.0.1，扩大监听范围是用户主动选择）、非回环无凭证时设置窗口显示不阻断的风险提示行、Developer ID 签名 + Apple 公证（公证不要求沙盒）；

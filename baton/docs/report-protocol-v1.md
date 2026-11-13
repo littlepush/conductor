@@ -393,14 +393,14 @@ agent 运行中会反向发起需要人应答才能继续的请求。本节固�
 会发出的方法**、**载荷归一形态**与**两种应答形态**（放行 / 终止）。
 
 实测依据（P0，2026-10-21）：opencode v2.0.18、kimi 2.1.1、zcode 3.15.x
-（headless app-server）。原始抓包记录见 `.opencode/tmp/p0/`（不入版本库）。
+（headless app-server）。原始抓包记录见 `$HOME/.agents/tmp/p0/`（不入版本库）。
 
 opencode 的提问类反向请求另在 2026-10-21 用 v2.0.22 与 v2.1.2 复测（抓包见
 `.opencode/debug/`，不入版本库）：**v2.0.18 – v2.0.21 没有提问类反向请求，
 v2.0.22 起才有**。本节各表里凡涉及 opencode 提问类的结论都标了版本号。
 
 2026-10-22 又对着真实 opencode v2.1.2 与 zcode 3.15.3 复测了一遍（抓包见
-`.opencode/tmp/ocq/`，不入版本库）：opencode 的提问链路逐项走通（能力声明、
+`$HOME/.agents/tmp/ocq/`，不入版本库）：opencode 的提问链路逐项走通（能力声明、
 提问请求、归一上报、下发答案、以专用错误码终止），zcode 的授权类
 `interaction/requestPermission` 也真机触发到了——触发条件是**会话的执行模式**
 （`build` / `guarded`），`yolo`（baton 建会话时的默认）下不触发。那一轮本机

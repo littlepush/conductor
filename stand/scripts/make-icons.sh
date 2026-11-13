@@ -28,8 +28,9 @@ if [[ ! -f "${SVG}" ]]; then
     exit 1
 fi
 
-# 临时目录按项目规范放 .opencode/tmp
-TMP_BASE="${REPO_ROOT}/.opencode/tmp"
+# 临时目录按项目规范放 $HOME/.agents/tmp
+: "${HOME:?HOME must be set}"
+TMP_BASE="${HOME}/.agents/tmp"
 mkdir -p "${TMP_BASE}"
 WORK="$(mktemp -d "${TMP_BASE}/make-icons.XXXXXX")"
 cleanup() {

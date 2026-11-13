@@ -323,8 +323,9 @@ fi
 
 # DMG staging：放 .app + 「应用程序」替身，hdiutil 压成 UDZO（卷内含
 # Conductor.app 与「应用程序」文件夹替身，用户拖进应用程序即完成安装）
-# 临时目录按项目规范放 .opencode/tmp（不存在时先创建，脚本可能被拷贝到别处单独跑）
-TMP_BASE="${REPO_ROOT}/.opencode/tmp"
+# 临时目录按项目规范放 $HOME/.agents/tmp（不存在时先创建，脚本可能被拷贝到别处单独跑）
+: "${HOME:?HOME must be set}"
+TMP_BASE="${HOME}/.agents/tmp"
 mkdir -p "${TMP_BASE}"
 DMG_STAGE="$(mktemp -d "${TMP_BASE}/build-app-dmg.XXXXXX")"
 cleanup() {

@@ -66,10 +66,9 @@ MUSICAL_WEB_SRC="${REPO_ROOT}/musical/src/conductor/musical"
 # only in __init__.py; all four packages share it, see VERSION.md)
 ROOT_INIT="${REPO_ROOT}/src/conductor/__init__.py"
 
-# Staging directories live in the repo's .opencode/tmp (project convention:
-# temporary files only go there; .opencode/ is not tracked by git and may not
-# exist in a fresh clone or CI, so create it first)
-WORK_BASE="${REPO_ROOT}/.opencode/tmp"
+# Staging directories live under the current user's agent temporary directory.
+: "${HOME:?HOME must be set}"
+WORK_BASE="${HOME}/.agents/tmp"
 mkdir -p "$WORK_BASE"
 STAGE=$(mktemp -d "${WORK_BASE}/make-release.XXXXXX")
 cleanup() {

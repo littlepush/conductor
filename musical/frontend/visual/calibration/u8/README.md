@@ -3,7 +3,7 @@
 日期：2026-10-28。七个目标全部入矩阵通过（页面五张走偏差清单，组件两张走
 噪声地板 + 1pp）。几何证据全部来自定稿图 PNG 像素扫描（pngjs 逐像素，扫描
 脚本 `scan.mjs` / `scan-anatomy.mjs` 入库本目录），整改过程逐轮 diff 叠层留存
-于 `.opencode/tmp/visual/u8/`（不进版本库）。
+于 `$HOME/.agents/tmp/visual/u8/`（不进版本库）。
 
 ## 一、最终实测与判定线
 

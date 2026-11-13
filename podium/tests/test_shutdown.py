@@ -47,7 +47,6 @@ from podium.ids import new_turn_id, now_ts
 from podium.store import Store
 from podium.terminal import TerminalManager, TerminalSession
 from podium.turn_manager import (
-    RECONCILE_TASK_TIMEOUT_SECONDS,
     ServerShuttingDown,
     TurnManager,
 )
@@ -302,7 +301,13 @@ async def test_t4_reconciliation_join_cap(podium_config, caplog) -> None:
     await db.connect()
     await db.init_schema()
     store = Store(db.connection)
-    manager = TurnManager(store, Bus(), baton_exec=str(FAKE_BATON))
+    reconcile_timeout = 0.05
+    manager = TurnManager(
+        store,
+        Bus(),
+        baton_exec=str(FAKE_BATON),
+        reconcile_task_timeout=reconcile_timeout,
+    )
     try:
         session_id = await make_session(store)
         placeholder = ActiveTurn(
@@ -326,8 +331,8 @@ async def test_t4_reconciliation_join_cap(podium_config, caplog) -> None:
         with caplog.at_level(logging.WARNING, logger="podium.turn"):
             await manager.shutdown_gracefully()
         elapsed = time.monotonic() - started
-        assert RECONCILE_TASK_TIMEOUT_SECONDS <= elapsed < RECONCILE_TASK_TIMEOUT_SECONDS + 5, (
-            f"expected the join cap near {RECONCILE_TASK_TIMEOUT_SECONDS}s, took {elapsed:.1f}s"
+        assert reconcile_timeout <= elapsed < reconcile_timeout + 1, (
+            f"expected the join cap near {reconcile_timeout}s, took {elapsed:.1f}s"
         )
         # the unfinished task is not cancelled (its writes may still land)
         assert not placeholder.task.done()

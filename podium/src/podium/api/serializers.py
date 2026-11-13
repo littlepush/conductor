@@ -138,7 +138,11 @@ def extract_turn_params(
 
 def _temp_roots() -> list[str]:
     """当前生效的临时根目录列表（测试会替换本函数来放宽守卫，见 tests/conftest.py）。"""
-    return [os.path.realpath(tempfile.gettempdir()), os.path.realpath("/var/tmp")]
+    return [
+        os.path.realpath(tempfile.gettempdir()),
+        os.path.realpath("/var/tmp"),
+        os.path.realpath(os.path.expanduser("~/.agents/tmp")),
+    ]
 
 
 def is_temp_path(path: str) -> bool:
@@ -147,16 +151,18 @@ def is_temp_path(path: str) -> bool:
     覆盖三类位置：
     - 系统临时目录（tempfile.gettempdir()，含 /tmp 与 macOS 的 $TMPDIR）；
     - /var/tmp；
-    - 任意项目下的 .opencode/tmp/（conductor 自己的临时文件区）。
+    - 当前用户的 $HOME/.agents/tmp/；
+    - 旧版使用的任意项目下的 .opencode/tmp/。
     """
     real = os.path.realpath(path)
     if any(real == root or real.startswith(root + os.sep) for root in _temp_roots()):
         return True
     parts = PurePosixPath(real).parts
-    return any(
+    legacy_opencode_tmp = any(
         parts[i] == ".opencode" and i + 1 < len(parts) and parts[i + 1] == "tmp"
         for i in range(len(parts) - 1)
     )
+    return legacy_opencode_tmp
 
 
 def resolve_workdir(
@@ -164,7 +170,7 @@ def resolve_workdir(
 ) -> tuple[str | None, web.Response | None]:
     """Resolve the final workdir and validate its existence (§8.2: it must be an existing directory, otherwise 400).
 
-    临时目录（/tmp、$TMPDIR、.opencode/tmp 等）一律拒绝（400）：临时目录是一次性
+    临时目录（/tmp、$TMPDIR、$HOME/.agents/tmp 等）一律拒绝（400）：临时目录是一次性
     的，写进会话 default_workdir 后目录被清掉，会话的文件面板与文件树就全部失效。
     """
     workdir = explicit or default_workdir

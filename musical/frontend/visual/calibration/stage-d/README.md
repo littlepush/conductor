@@ -9,7 +9,7 @@ thinking / 正文 / VERDICT）改为「分段头 + 平铺条目」，subagent �
 分组行，新增提问记录行。S2 系列定稿图在阶段 A（MR !146 / !145）已按新形态
 重导出，本阶段实现与定稿对齐。
 
-## designs 模式实测（threshold=0.1，报告 .opencode/tmp/visual/u1/）
+## designs 模式实测（threshold=0.1，报告 $HOME/.agents/tmp/visual/u1/）
 
 | 目标 | 实测 | 冻结线 | 结论 |
 | --- | --- | --- | --- |
@@ -50,4 +50,4 @@ C-ToolCall_Row 4.654%），C-Session_Item 回到线内。结论：
 
 - `S2.actual.png` / `S2.diff.png` / `S2.1.actual.png` / `S2.1.diff.png`（本次）；
 - `S2.2.actual.png` / `S2.3.actual.png` / `S2.5.actual.png`（本次实测线内）；
-- 全量叠层与判定 json：`.opencode/tmp/visual/u1/`（不入库）。
+- 全量叠层与判定 json：`$HOME/.agents/tmp/visual/u1/`（不入库）。

@@ -1086,7 +1086,7 @@ shell 配置的 PATH。
 三个 agent 在真机上各自会发出哪些反向请求（agent 运行中反向发起、需要人应答
 才能继续的请求）、载荷长什么样、收到专用错误码 `-32001`（「本环境不允许等待
 人工，请结束本轮并把问题写进最终回复」）后什么反应。原始抓包记录在
-`.opencode/tmp/p0/`（不入版本库）；协议文档里的方法集合与归一映射见
+`$HOME/.agents/tmp/p0/`（不入版本库）；协议文档里的方法集合与归一映射见
 `report-protocol-v1.md` §7.1。
 
 opencode 的提问类请求另在 2026-10-21 用 v2.0.22 与 v2.1.2 复测（抓包在
@@ -1094,7 +1094,7 @@ opencode 的提问类请求另在 2026-10-21 用 v2.0.22 与 v2.1.2 复测（抓
 v2.0.22 起才有**。
 
 2026-10-22 又对着真实 opencode v2.1.2 与 zcode 3.15.3 复测了一遍（抓包在
-`.opencode/tmp/ocq/`，不入版本库）：opencode 的提问链路逐项走通，zcode 的
+`$HOME/.agents/tmp/ocq/`，不入版本库）：opencode 的提问链路逐项走通，zcode 的
 授权类 `interaction/requestPermission` 真机触发到了。那一轮没有跑 kimi——
 kimi 2.1.1 的复测在 2026-10-22 另做了一轮（报告
 `.opencode/bugs/kimi-v211-question-verification.md`），结论见下表的 kimi 两行
@@ -1193,7 +1193,7 @@ kimi 2.1.1 的复测在 2026-10-22 另做了一轮（报告
 `{"input_tokens"?, "output_tokens"?, "cache_read_tokens"?,
 "cache_write_tokens"?, "reasoning_output_tokens"?, "used"?, "size"?,
 "cost"?}`，只加键不删键；逐版本分行，见 report-protocol-v1.md §5.2）。原始
-抓包在 `.opencode/tmp/t7/`（不入版本库）。测试 prompt 均为一句短回复
+抓包在 `$HOME/.agents/tmp/t7/`（不入版本库）。测试 prompt 均为一句短回复
 （"Reply with exactly one word: OK"），不触发工具调用。
 
 token 键的统一含义（2026-11-06 定，同日扩为五分类互斥，与 kimi-builders/usage

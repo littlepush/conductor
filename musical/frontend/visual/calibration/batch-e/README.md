@@ -41,7 +41,7 @@
 - xterm 行高口径（@xterm/xterm 6 DomRenderer）：cellHeight =
   floor(ceil(boundingBox × dpr) × lineHeight) / dpr；Chromium 实测 JetBrains Mono
   13px boundingBox = 17px → lineHeight 1.2 时 cell = 20（dpr 1/2 均成立，
-  测量脚本口径留档 .opencode/tmp/measure-font.cjs）。
+  测量脚本口径留档 $HOME/.agents/tmp/measure-font.cjs）。
 - **fit 取数口径残留（截行第二根因，同批修复）**：FitAddon 用「父元素计算高 −
   xterm 自身 padding」算行列；内边距挂在 .termHost 上时被重复计入
   （全局 box-sizing: border-box 下 abs-pos inset:0 的计算高含 padding）：
@@ -55,10 +55,10 @@
 真实 podium :4099 + vite dev :5173：#31 字体族/字宽 7.8px/#32 行距 20px、
 11 行、屏幕 1396×220 不溢出内容盒 1416×229、marker 行完整不截/#33 单线/
 #34 hover 三令牌/#35 封定 110px + 滚动 + SEND 排 bottom-right + 单行居中。
-结果留档 walkthrough-results.txt，截图在 .opencode/tmp/batch-e-walkthrough/。
+结果留档 walkthrough-results.txt，截图在 $HOME/.agents/tmp/batch-e-walkthrough/。
 
 ## 遗留说明
 
 - #31/#32 的效果（真实终端字体/行高/不截行）不在像素矩阵覆盖内
   （fixture 静态体口径），由浏览器走查验证（见 MR 描述与
-  .opencode/tmp/batch-e-walkthrough/ 截图）。
+  $HOME/.agents/tmp/batch-e-walkthrough/ 截图）。

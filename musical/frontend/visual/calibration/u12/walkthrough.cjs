@@ -1,5 +1,7 @@
 // U12 浏览器走查：手风琴互斥 + 左侧联动 + FILES 会话级汇总 + 下拉朝上 + resetSession 缓存清理。
 const { chromium } = require("playwright");
+const os = require("os");
+const path = require("path");
 
 const BASE = "http://localhost:5199";
 
@@ -58,7 +60,9 @@ const BASE = "http://localhost:5199";
     });
     check("FILES 页签为会话级汇总（aggregated across turns）", filesText.includes("aggregated across turns"), filesText.slice(0, 60));
 
-    await page.screenshot({ path: "../../.opencode/tmp/u12-walkthrough-accordion.png" });
+    await page.screenshot({
+      path: path.join(os.homedir(), ".agents/tmp/u12-walkthrough-accordion.png"),
+    });
     await page.close();
   }
 
@@ -86,7 +90,9 @@ const BASE = "http://localhost:5199";
     });
     check("底部下拉向上展开（drop-up，面板底贴字段顶）", panelBox && panelBox.bottom <= panelBox.fieldTop + 1, JSON.stringify(panelBox));
     check("下拉条目完整可见（未超出视口）", panelBox && panelBox.top >= 0 && panelBox.bottom <= panelBox.vh);
-    await page.screenshot({ path: "../../.opencode/tmp/u12-walkthrough-dropup.png" });
+    await page.screenshot({
+      path: path.join(os.homedir(), ".agents/tmp/u12-walkthrough-dropup.png"),
+    });
     await page.close();
   }
 

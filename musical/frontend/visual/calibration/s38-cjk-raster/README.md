@@ -21,4 +21,4 @@ S3.8 扩展配置页实测像素差异 **3.695%**，冻结偏差线 **4.0%**（�
 ## 复核方式
 
 `npm run visual -- --milestone=s38` 输出 `S3.8` 一行 + diff 叠层图
-（.opencode/tmp/visual/<里程碑>/S3.8.diff.png）。上调偏差线须走新的偏差清单。
+（$HOME/.agents/tmp/visual/<里程碑>/S3.8.diff.png）。上调偏差线须走新的偏差清单。

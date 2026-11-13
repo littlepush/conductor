@@ -359,14 +359,27 @@ async def test_zcode_permission_normalization(tmp_path: Path) -> None:
 @pytest.mark.asyncio
 async def test_reverse_request_without_capture_file_still_works(tmp_path: Path) -> None:
     """场景文件没写 capture 文件时：反向请求照常往返，也不产生抓包文件。"""
-    scenario = SCENARIOS / "acp_permission_kimi.jsonl"
+    scenario = _scenario_with_capture("acp_permission_kimi.jsonl", tmp_path / "unused.jsonl")
+    lines = [
+        json.loads(line)
+        for line in scenario.read_text(encoding="utf-8").splitlines()
+        if line.strip()
+    ]
+    for op in lines:
+        if op.get("op") == "server_request":
+            op.pop("capture", None)
+            op["timeout"] = 0.1
+    scenario.write_text(
+        "\n".join(json.dumps(op, ensure_ascii=False) for op in lines) + "\n",
+        encoding="utf-8",
+    )
     provider = _acp_provider(scenario)
     await provider.start()
     events = await _run_acp_turn(provider, str(tmp_path))
     assert events[-1].event == EVENT_TURN_FINISHED
     assert events[-1].data["stop_reason"] == "end_turn"
     # 场景文件没写 capture 文件，不应产生任何抓包文件
-    assert list(tmp_path.glob("*.jsonl")) == []
+    assert not (tmp_path / "unused.jsonl").exists()
     await asyncio.sleep(0)
 
 

@@ -20,7 +20,7 @@
 
 ## 环境
 
-- 真实 podium（0.1.0，`uv run podium serve --port 4099`，临时 home 在 `.opencode/tmp/podium-p1-home`）+ vite dev（5199，/api /ws 代理到 podium）。
+- 真实 podium（0.1.0，`uv run podium serve --port 4099`，临时 home 在 `$HOME/.agents/tmp/podium-p1-home`）+ vite dev（5199，/api /ws 代理到 podium）。
 - 造 15 个会话（`POST /api/sessions`，provider opencode、workdir = 本仓库）：首 turn 起 baton 快速失败——会话 / turn / user 消息正常落库，走查只依赖时间线帧，不依赖 provider 真实可用。s14 追加第二个 turn（多 turn 才有 turn 组头）；s15 共 30 个 turn（折叠行堆出滚动条，滚动断言用）。
 - 健康探活无自动轮询（`features/settings/hooks.ts`），离线 / 恢复后按 U9 走查惯例用 dev 控制台句柄 `__conductor.queryClient.invalidateQueries` 失效探活缓存。
 - 重放口径：「无全量重拉」= `GET /api/sessions/{sid}/turns` 零新增（时间线整组拉取）；会话详情 GET 是 WS 帧节流失效驱动的例行刷新，不算整页重建。

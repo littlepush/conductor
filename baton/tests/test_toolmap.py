@@ -115,7 +115,7 @@ def test_dev_null_redirect_is_not_write() -> None:
     """
     action, targets = resolve(
         "Bash",
-        {"command": "ls ~/.conductor/podium/ 2>/dev/null; ls .opencode/tmp 2>/dev/null | head"},
+        {"command": "ls ~/.conductor/podium/ 2>/dev/null; ls ~/.agents/tmp 2>/dev/null | head"},
         None,
         "/ws",
     )

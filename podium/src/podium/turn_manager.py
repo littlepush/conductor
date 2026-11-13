@@ -172,11 +172,13 @@ class TurnManager:
         bus: Bus,
         baton_exec: str,
         *,
+        reconcile_task_timeout: float = RECONCILE_TASK_TIMEOUT_SECONDS,
         spawn_env: dict[str, str] | None = None,
         uploads_home: Path | None = None,
         llm_home: Path | None = None,
     ) -> None:
         self._store = store
+        self._reconcile_task_timeout = reconcile_task_timeout
         self._bus = bus
         self._runner = JobRunner(store, bus, baton_exec, spawn_env=spawn_env)
         # llm_home: the podium home directory for the llm_endpoint channel to read llm.json (None disables the channel)
@@ -1386,7 +1388,7 @@ class TurnManager:
         pairs = [(ctx, ctx.task) for ctx in active if ctx.task is not None and not ctx.task.done()]
         if pairs:
             done, _pending = await asyncio.wait(
-                [task for _, task in pairs], timeout=RECONCILE_TASK_TIMEOUT_SECONDS
+                [task for _, task in pairs], timeout=self._reconcile_task_timeout
             )
             # Consume the results the way gather(return_exceptions=True) did before (no "never retrieved" noise)
             for task in done:
@@ -1396,7 +1398,7 @@ class TurnManager:
             if unfinished:
                 logger.warning(
                     "shutdown: reconciliation tasks did not finish within %.0fs, unfinished turns: %s",
-                    RECONCILE_TASK_TIMEOUT_SECONDS,
+                    self._reconcile_task_timeout,
                     ", ".join(unfinished),
                 )
 

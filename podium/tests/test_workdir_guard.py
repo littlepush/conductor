@@ -17,11 +17,11 @@ def _set_temp_roots(monkeypatch, roots: list[str]) -> None:
 
 def test_accepts_stable_project_dir(tmp_path: Path, monkeypatch) -> None:
     _set_temp_roots(monkeypatch, [str(tmp_path / "fake-tmp")])
-    project = tmp_path / "projects" / "conductor"
-    project.mkdir(parents=True)
-    workdir, err = resolve_workdir(str(project), None)
+    project = "/Users/example/projects/conductor"
+    monkeypatch.setattr("podium.api.serializers.os.path.isdir", lambda _path: True)
+    workdir, err = resolve_workdir(project, None)
     assert err is None
-    assert workdir == str(project)
+    assert workdir == project
 
 
 def test_rejects_tmpdir_subdirectory(tmp_path: Path, monkeypatch) -> None:
@@ -36,23 +36,27 @@ def test_rejects_tmpdir_subdirectory(tmp_path: Path, monkeypatch) -> None:
     assert "临时目录" in json.loads(err.text)["error"]["message"]
 
 
-def test_rejects_opencode_tmp_subdirectory(tmp_path: Path, monkeypatch) -> None:
-    _set_temp_roots(monkeypatch, [str(tmp_path / "fake-tmp")])
-    # 项目里的 .opencode/tmp/ 是 conductor 自己的临时文件区，同样拒绝
-    inside = tmp_path / "project" / ".opencode" / "tmp" / "stand-turn-workdir"
+def test_rejects_agents_tmp_subdirectory(tmp_path: Path, monkeypatch) -> None:
+    inside = tmp_path / "home" / ".agents" / "tmp" / "stand-turn-workdir"
     inside.mkdir(parents=True)
+    _set_temp_roots(monkeypatch, [str(tmp_path / "home" / ".agents" / "tmp")])
     workdir, err = resolve_workdir(str(inside), None)
     assert workdir is None
     assert err is not None
     assert "临时目录" in json.loads(err.text)["error"]["message"]
 
 
+def test_rejects_legacy_opencode_tmp_subdirectory(tmp_path: Path, monkeypatch) -> None:
+    _set_temp_roots(monkeypatch, [str(tmp_path / "fake-tmp")])
+    inside = tmp_path / "project" / ".opencode" / "tmp" / "old-workdir"
+    inside.mkdir(parents=True)
+    assert is_temp_path(str(inside))
+
+
 def test_opencode_outside_tmp_is_fine(tmp_path: Path, monkeypatch) -> None:
     _set_temp_roots(monkeypatch, [str(tmp_path / "fake-tmp")])
     # .opencode 下但不在 tmp 里的目录（比如 .opencode/plan）不受影响
-    inside = tmp_path / "project" / ".opencode" / "plan"
-    inside.mkdir(parents=True)
-    assert not is_temp_path(str(inside))
+    assert not is_temp_path("/Users/example/project/.opencode/plan")
 
 
 def test_default_temp_roots_cover_var_tmp(monkeypatch) -> None:
@@ -64,5 +68,6 @@ def test_default_temp_roots_cover_var_tmp(monkeypatch) -> None:
     # realpath 后的值，断言同样用 realpath，跨平台成立
     assert os.path.realpath("/var/tmp") in roots
     assert "/fake-tmp" in roots
+    assert os.path.realpath(os.path.expanduser("~/.agents/tmp")) in roots
     assert is_temp_path("/var/tmp/x")
     assert not is_temp_path("/Users/someone/projects/conductor")

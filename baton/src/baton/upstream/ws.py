@@ -47,6 +47,8 @@ BASE_BACKOFF = 1.0
 MAX_BACKOFF = 60.0
 # attach 应答等待（§2.4：应答为 command: attach_ack）
 ACK_TIMEOUT = 10.0
+# 优雅关闭等待上限；测试可改为更短的值。
+CLOSE_TIMEOUT = 5.0
 # WS 单帧上限（§2.4：默认 16 MiB，纯防御性约束）
 WS_MAX_SIZE = 16 * 1024 * 1024
 # attach 被拒的 WS 关闭码（policy violation：版本不匹配 / session 不存在）
@@ -328,7 +330,7 @@ class WsChannel:
         if ws is None:
             return
         try:
-            await asyncio.wait_for(ws.close(), timeout=5)
+            await asyncio.wait_for(ws.close(), timeout=CLOSE_TIMEOUT)
         except (TimeoutError, OSError, ConnectionClosed):
             transport = getattr(ws, "transport", None)
             if transport is not None:

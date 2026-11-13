@@ -86,7 +86,8 @@ async def test_drill_baton_killed_then_new_turn_resumes(monkeypatch) -> None:
     """baton 被杀建模：turn 1 完成但 turn_finished 未达 server（连接停滞）→
     server 按 §2.11 对账标记不完整并释放映射 → 新 turn（新 instance）attach 放行、
     binding 命中 resume 接续上下文。"""
-    server = MockServer(hang_after_events=2)
+    monkeypatch.setattr("baton.upstream.ws.CLOSE_TIMEOUT", 0.1)
+    server = MockServer(hang_after_events=2, shutdown_timeout=0.1)
     await server.start()
     try:
         entry = make_entry("fake_a", "new_flow.jsonl")

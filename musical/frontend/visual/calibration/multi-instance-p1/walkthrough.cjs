@@ -14,7 +14,7 @@
 //      activeServer 留在当前服务器；伪造 server 参数 → unknown server 提示
 //
 // 前置：vite dev 跑在 5199（npm run dev -- --port 5199）；podium 由本脚本
-// 自举（4099，临时 home 在 .opencode/tmp），离线 / 恢复断言直接杀 / 起进程。
+// 自举（4099，临时 home 在 $HOME/.agents/tmp），离线 / 恢复断言直接杀 / 起进程。
 // 健康探活无自动轮询（hooks.ts），离线 / 恢复后按 U9 走查惯例用 dev 控制台
 // 句柄 __conductor.queryClient.invalidateQueries 失效探活缓存。
 //
@@ -24,6 +24,7 @@
 const { chromium } = require("playwright");
 const { spawn } = require("child_process");
 const fs = require("fs");
+const os = require("os");
 const path = require("path");
 
 const REPO = path.resolve(__dirname, "../../../..");
@@ -31,7 +32,7 @@ const FRONTEND_DIR = path.join(REPO, "frontend");
 const BASE = "http://127.0.0.1:5199";
 const PODIUM = "http://127.0.0.1:4099";
 const OUT = __dirname;
-const TMP_HOME = path.join(REPO, ".opencode/tmp/podium-p1-home");
+const TMP_HOME = path.join(os.homedir(), ".agents/tmp/podium-p1-home");
 
 const results = [];
 function check(name, ok, extra = "") {

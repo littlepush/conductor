@@ -156,15 +156,8 @@ struct MenuContent: View {
 }
 
 #Preview {
-    // 预览的中间路径放仓库的 .opencode/tmp（规范要求的临时文件位置）：
-    // 按本文件在源码树里的位置向上推到仓库根，预览只在开发环境跑，源树必然存在
-    let repoRoot = URL(fileURLWithPath: #filePath)
-        .deletingLastPathComponent() // Views
-        .deletingLastPathComponent() // Stand
-        .deletingLastPathComponent() // Sources
-        .deletingLastPathComponent() // stand
-        .deletingLastPathComponent() // 仓库根
-    let previewDir = repoRoot.appendingPathComponent(".opencode/tmp/stand-preview")
+    let previewDir = FileManager.default.homeDirectoryForCurrentUser
+        .appendingPathComponent(".agents/tmp/stand-preview")
 
     MenuContent()
         .environmentObject(StandAppState(

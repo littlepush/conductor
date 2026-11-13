@@ -18,7 +18,7 @@
 
 ## 环境
 
-- 真实 podium × 4（0.1.0，`uv run podium serve --port 4099/4098/4097/4095`，临时 home 在根仓库 `.opencode/tmp/podium-p3-home-{a,b,c,d}`；4096 被本机 opencode 占用故跳过）+ vite dev（5199，/api /ws 代理到 4099 的 LOCAL）。B/C/D 带 `--cors-origin http://127.0.0.1:5199`（浏览器直连的跨源服务器，不带的话健康探活的 CORS 报错会污染控制台噪音断言）。
+- 真实 podium × 4（0.1.0，`uv run podium serve --port 4099/4098/4097/4095`，临时 home 在根仓库 `$HOME/.agents/tmp/podium-p3-home-{a,b,c,d}`；4096 被本机 opencode 占用故跳过）+ vite dev（5199，/api /ws 代理到 4099 的 LOCAL）。B/C/D 带 `--cors-origin http://127.0.0.1:5199`（浏览器直连的跨源服务器，不带的话健康探活的 CORS 报错会污染控制台噪音断言）。
 - 每台 podium 造 1 个会话（`POST /api/sessions`，provider opencode、workdir = 仓库根）：首 turn 起 baton 快速失败——会话落库即可，走查只依赖路由 touch + activeServer 跟随 + 终端通道；B/C/D 经 DEV 控制台句柄 `__conductor.stores.servers.addServer` 登记（指向 127.0.0.1 另外三个端口）。
 - PTY 存活断言用 `echo $$` 拿 shell pid、走查脚本本机 `ps -p <pid>` 复核子进程回收（挂断后 ps 查不到）。
 - 保活表 / 开合状态断言经 DEV 控制台句柄 `__conductor.stores.terminalSessions`。

@@ -84,7 +84,7 @@ curl -X POST http://127.0.0.1:4099/api/sessions \
 ```
 
 - body：`{provider, workdir, text? | prompt?, agent?, thought_level?, model?}`
-  - `provider` / `workdir` 必填（workdir 须为存在的目录，且不能是临时目录——/tmp、$TMPDIR、/var/tmp 与项目下的 .opencode/tmp/ 一律 400，避免一次性目录写进会话缺省值后失效），并成为**会话缺省值**；
+  - `provider` / `workdir` 必填（workdir 须为存在的目录，且不能是临时目录——/tmp、$TMPDIR、/var/tmp、$HOME/.agents/tmp/ 与旧版项目下的 .opencode/tmp/ 一律 400，避免一次性目录写进会话缺省值后失效），并成为**会话缺省值**；
   - `text`（便捷字符串）与 `prompt[]`（结构化块，仅允许 `text` / `resource_link`
     两类；`resource_link` 带可选 `name` = 附件原始文件名，网页端发送时由上传
     响应的 `name` 写入（§15）——服务端不校验该字段，旧客户端不带 `name` 照常

@@ -14,7 +14,7 @@
 // - 结构断言：非背景像素包围盒四边偏差 ≤ 3px（U1 定标实测抗锯齿噪声上限），几何错误一票否决；
 // - visual:self 用独立的自回归判定线（0.1%），不复用对设计稿的通过线。
 // 报告按模式分文件（summary.designs.json / summary.self.json），
-// 输出到 <仓库>/.opencode/tmp/visual/<milestone>/，不进版本库。
+// 输出到 $HOME/.agents/tmp/visual/<milestone>/，不进版本库。
 // 只在开发机本地执行，不进 CI（CI 字体渲染差异不可控）。
 //
 // 基准图清晰度约定（走查批 G，2026-11-01）：设计定稿图改由 Penpot 导出，
@@ -24,6 +24,7 @@
 // （两边尺寸一致时不做归一化）。
 
 import { mkdirSync, readFileSync, writeFileSync, existsSync } from "node:fs";
+import { homedir } from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 
@@ -410,7 +411,7 @@ async function shootTarget(browser, serverOrigin, target, reportDir, skin) {
 
 async function main() {
   const { mode, update, archive, milestone } = parseArgs();
-  const reportDir = path.join(REPO_ROOT, ".opencode", "tmp", "visual", milestone);
+  const reportDir = path.join(homedir(), ".agents", "tmp", "visual", milestone);
   mkdirSync(reportDir, { recursive: true });
   const baselineDir = path.join(FRONTEND_DIR, "visual", "baselines");
 

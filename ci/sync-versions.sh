@@ -61,7 +61,9 @@ TOUCHED=("${INIT_FILES[@]}" "musical/frontend/package.json" "musical/frontend/pa
 # 版本改动（比如手动跑过一次本脚本），会被悄悄冲掉。
 BACKUP_DIR=""
 if [ "$DRY_RUN" = "1" ]; then
-    BACKUP_DIR=$(mktemp -d "${REPO_ROOT}/.opencode/tmp/sync-versions.XXXXXX")
+    : "${HOME:?HOME must be set}"
+    mkdir -p "${HOME}/.agents/tmp"
+    BACKUP_DIR=$(mktemp -d "${HOME}/.agents/tmp/sync-versions.XXXXXX")
     for f in "${TOUCHED[@]}"; do
         mkdir -p "${BACKUP_DIR}/$(dirname "$f")"
         cp "$f" "${BACKUP_DIR}/$f"

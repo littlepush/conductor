@@ -31,7 +31,7 @@ daily_days 参数），这是合理设计；定稿图是 Penpot 绘制时的混�
 
 ## 实测与定线
 
-- 实测 4.734%（threshold=0.1，报告 .opencode/tmp/visual/queue-snapshot/）；
+- 实测 4.734%（threshold=0.1，报告 $HOME/.agents/tmp/visual/queue-snapshot/）；
 - 冻结偏差线 4.5% → **4.9%**（实测 + 约 0.2pp 余量）；
 - 主要差异构成：TOKENS 数值（330K vs 1.42M）、三个区块窗口标注（7d vs
   30d）、TURN OUTCOMES 进度条填充（全宽 vs 六成）、SESSIONS 卡 snapshot

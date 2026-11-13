@@ -3,9 +3,11 @@
 // #31/#32 用真实终端（fixture 态是静态假输出，覆盖不到）；#33/#34/#35 fixture=s2-4。
 const { chromium } = require("playwright");
 const fs = require("fs");
+const os = require("os");
+const path = require("path");
 
 const BASE = "http://localhost:5173";
-const OUT = "/Users/littlepush/projects/conductor/.opencode/tmp/batch-e-walkthrough";
+const OUT = path.join(os.homedir(), ".agents/tmp/batch-e-walkthrough");
 fs.mkdirSync(OUT, { recursive: true });
 
 (async () => {

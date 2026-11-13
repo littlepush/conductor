@@ -66,6 +66,7 @@ class MockServer:
         command_on_event: dict[str, list[dict]] | None = None,
         ack_after_persist: bool = False,
         attach_ack_last_event_id: bool = False,
+        shutdown_timeout: float = 60.0,
     ) -> None:
         self.reject_attach = reject_attach
         self.drop_after_events = drop_after_events
@@ -79,6 +80,7 @@ class MockServer:
         self.command_on_event = dict(command_on_event or {})
         self.ack_after_persist = ack_after_persist
         self.attach_ack_last_event_id = attach_ack_last_event_id
+        self.shutdown_timeout = shutdown_timeout
         # 已下发的人工请求决定命令（测试断言用）
         self.human_request_commands: list[dict] = []
         # 已下发的 ack 确认命令（测试断言用）
@@ -129,7 +131,7 @@ class MockServer:
             "/sessions/{session_id}/providers/{provider}/conversations/{conversation}/binding",
             self._put_slot_binding,
         )
-        self._runner = web.AppRunner(app)
+        self._runner = web.AppRunner(app, shutdown_timeout=self.shutdown_timeout)
         await self._runner.setup()
         site = web.TCPSite(self._runner, "127.0.0.1", 0)
         await site.start()

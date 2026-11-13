@@ -2,9 +2,11 @@
 // 前置：开发服务器跑在 5199（npm run dev -- --port 5199，vite 默认 5173 被占时顺延）。
 const { chromium } = require("playwright");
 const fs = require("fs");
+const os = require("os");
+const path = require("path");
 
 const BASE = "http://localhost:5199";
-const OUT = "/Users/littlepush/projects/conductor/.opencode/tmp/walkthrough-batch-d";
+const OUT = path.join(os.homedir(), ".agents/tmp/walkthrough-batch-d");
 fs.mkdirSync(OUT, { recursive: true });
 
 (async () => {

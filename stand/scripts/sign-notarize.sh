@@ -22,13 +22,14 @@
 #   - 公证凭证：App Store Connect 生成 API 密钥后
 #     xcrun notarytool store-credentials conductor-notary --key <.p8> --key-id <KeyID> --issuer <IssuerID>
 #
-# 临时文件（公证 zip、体检实测签名的探针）统一放 <仓库根>/.opencode/tmp/。
+# 临时文件（公证 zip、体检实测签名的探针）统一放 $HOME/.agents/tmp/。
 set -euo pipefail
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 STAND_ROOT="$(cd "${SCRIPT_DIR}/.." && pwd)"
 REPO_ROOT="$(cd "${STAND_ROOT}/.." && pwd)"
-TMP_BASE="${REPO_ROOT}/.opencode/tmp"
+: "${HOME:?HOME must be set}"
+TMP_BASE="${HOME}/.agents/tmp"
 NOTARY_PROFILE="${CONDUCTOR_NOTARY_PROFILE:-conductor-notary}"
 LOGIN_KEYCHAIN="${HOME}/Library/Keychains/login.keychain-db"
 

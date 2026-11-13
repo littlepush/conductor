@@ -18,7 +18,7 @@
 
 ## 环境
 
-- 真实 podium（0.1.0，`uv run podium serve --port 4099`，临时 home 在根仓库 `.opencode/tmp/podium-p2-home`）+ vite dev（5199，/api /ws 代理到 podium）。
+- 真实 podium（0.1.0，`uv run podium serve --port 4099`，临时 home 在根仓库 `$HOME/.agents/tmp/podium-p2-home`）+ vite dev（5199，/api /ws 代理到 podium）。
 - 造 12 个会话（`POST /api/sessions`，provider opencode、workdir = 仓库根）：首 turn 起 baton 快速失败——会话 / turn / user 消息正常写入数据库，走查只依赖时间线帧。TALL 共 30 个 turn（右栏手风琴与时间线都滚得动）；s4–s9 凑满 LRU 9 开；X / Y 用于旧数据折叠初值断言。
 - 焦点断言经 DEV 控制台句柄 `__conductor.stores.instanceUi` 读 instanceUi 分键值。
 

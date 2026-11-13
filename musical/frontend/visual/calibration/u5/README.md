@@ -2,7 +2,7 @@
 
 日期：2026-10-28（U5 实施；同日审阅整改后复测）。本目录归档 U5 三个对比目标的
 定标证据与偏差清单依据。复现命令：`npm run visual -- --milestone u5`
-（报告落 `.opencode/tmp/visual/u5/`）。
+（报告落 `$HOME/.agents/tmp/visual/u5/`）。
 
 ## 目标与结论（整改后复测）
 
@@ -59,7 +59,7 @@ C-Skin_Preview（8.5%）同形态：237×55 小画布上 13px 标题 + 9.5px mon
 - meta 行（9.5px mono）与右栏字段（11px）在逐值对位后已与基准逐行对齐。
 
 差异集中在文字抗锯齿，无布局错位、无颜色错误、无缺失元素；diff 叠层图见
-`.opencode/tmp/visual/u5/S2.4.diff.png`。
+`$HOME/.agents/tmp/visual/u5/S2.4.diff.png`。
 
 ## C-Session_Item 定标说明
 

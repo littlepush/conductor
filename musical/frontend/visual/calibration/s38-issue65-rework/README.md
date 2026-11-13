@@ -26,7 +26,7 @@ Penpot 定稿图回流重出后按新基准重定。返工内容：
 ## 复核方式
 
 `npm run visual -- --milestone=s38` 输出 `S3.8` 一行 + diff 叠层图
-（.opencode/tmp/visual/<里程碑>/S3.8.diff.png）。上调偏差线须走新的偏差清单。
+（$HOME/.agents/tmp/visual/<里程碑>/S3.8.diff.png）。上调偏差线须走新的偏差清单。
 
 ## 历史
 
