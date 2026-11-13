@@ -6,6 +6,7 @@ import pytest
 
 from baton.catalog import (
     CATALOG,
+    SOURCE_BUILTIN,
     SOURCE_ENV,
     SOURCE_OVERRIDE,
     SOURCE_PATH,
@@ -223,10 +224,10 @@ def test_check_install_returns_env_variable_path(
     assert check_install(_entry_with_command("demo-bin")) == str(binary)
 
 
-def test_binary_error_explains_three_layers_and_fixes(
+def test_binary_error_explains_four_layers_and_fixes(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """三层都失败时的报错：说清试过哪几层、怎么修、服务方式启动的坑。"""
+    """四层都失败时的报错：说清试过哪几层、怎么修、零配置扫描的语义。"""
     monkeypatch.delenv(provider_bin_env_name("demo"), raising=False)
     entry = _entry_with_command("demo-bin")
     resolution = resolve_provider_binary(entry)
@@ -236,7 +237,7 @@ def test_binary_error_explains_three_layers_and_fixes(
     # provider 名与 command
     assert "demo" in message
     assert "demo-bin" in message
-    # 三层都写明了
+    # 各层都写明了
     assert SOURCE_OVERRIDE in message
     assert provider_bin_env_name("demo") in message
     assert SOURCE_PATH in message
@@ -244,6 +245,146 @@ def test_binary_error_explains_three_layers_and_fixes(
     assert "PATH" in message
     assert f"{provider_bin_env_name('demo')}=<可执行文件的绝对路径>" in message
     assert "[providers.demo]" in message
-    # 服务方式启动不读 ~/.profile 这条必须写进去
-    assert "launchctl" in message
-    assert "~/.profile" in message
+    # 内置候选未命中的语义引导（多半没安装或装在自定义目录）
+    assert "内置候选" in message
+    assert "自定义" in message
+
+
+# ---- 第四层：内置候选（Issue #174，零配置兜底）----
+
+
+def test_binary_resolution_falls_back_to_builtin_candidate(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    """前三层都没有时用内置候选：官方安装位置零配置命中。"""
+    monkeypatch.delenv(provider_bin_env_name("demo"), raising=False)
+    monkeypatch.setenv("PATH", str(tmp_path / "empty-path"))
+    binary = tmp_path / "installed" / "demo-bin"
+    binary.parent.mkdir(parents=True)
+    binary.write_text("#!/bin/sh\n", encoding="utf-8")
+    entry = ProviderEntry(
+        name="demo",
+        mode="acp",
+        command="demo-bin",
+        builtin_candidates=(str(binary),),
+    )
+
+    resolution = resolve_provider_binary(entry)
+
+    assert resolution.path == str(binary)
+    assert resolution.source == SOURCE_BUILTIN
+    # 尝试记录里 PATH 层与内置候选层都有
+    assert any(SOURCE_PATH in attempt for attempt in resolution.attempts)
+    assert any(SOURCE_BUILTIN in attempt for attempt in resolution.attempts)
+
+
+def test_builtin_candidates_expanduser(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
+    """内置候选支持 ~ 展开（官方安装位置都在用户主目录下）。"""
+    monkeypatch.delenv(provider_bin_env_name("demo"), raising=False)
+    monkeypatch.setenv("PATH", str(tmp_path / "empty-path"))
+    binary = tmp_path / "home" / ".demo" / "bin" / "demo-bin"
+    binary.parent.mkdir(parents=True)
+    binary.write_text("#!/bin/sh\n", encoding="utf-8")
+    entry = ProviderEntry(
+        name="demo",
+        mode="acp",
+        command="demo-bin",
+        builtin_candidates=("~/.demo/bin/demo-bin",),
+    )
+    monkeypatch.setenv("HOME", str(tmp_path / "home"))
+
+    resolution = resolve_provider_binary(entry)
+
+    assert resolution.path == str(binary)
+    assert resolution.source == SOURCE_BUILTIN
+
+
+def test_builtin_candidates_first_hit_wins(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
+    """候选按声明顺序先命中先用；不存在的候选逐个记录尝试后跳过。"""
+    monkeypatch.delenv(provider_bin_env_name("demo"), raising=False)
+    monkeypatch.setenv("PATH", str(tmp_path / "empty-path"))
+    first = tmp_path / "first" / "demo-bin"
+    second = tmp_path / "second" / "demo-bin"
+    first.parent.mkdir(parents=True)
+    second.parent.mkdir(parents=True)
+    first.write_text("#!/bin/sh\n", encoding="utf-8")
+    second.write_text("#!/bin/sh\n", encoding="utf-8")
+    entry = ProviderEntry(
+        name="demo",
+        mode="acp",
+        command="demo-bin",
+        builtin_candidates=(str(second), str(first)),
+    )
+
+    resolution = resolve_provider_binary(entry)
+
+    # 声明顺序 second 在前：先命中 second
+    assert resolution.path == str(second)
+    assert any("文件不存在" in attempt for attempt in resolution.attempts[:4]) is False
+
+
+def test_builtin_candidates_all_missing_records_attempts(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    """候选全部不存在：不出 path，尝试记录逐条留痕（排障可见）。"""
+    monkeypatch.delenv(provider_bin_env_name("demo"), raising=False)
+    monkeypatch.setenv("PATH", str(tmp_path / "empty-path"))
+    entry = ProviderEntry(
+        name="demo",
+        mode="acp",
+        command="demo-bin",
+        builtin_candidates=(
+            str(tmp_path / "nope1" / "demo-bin"),
+            str(tmp_path / "nope2" / "demo-bin"),
+        ),
+    )
+
+    resolution = resolve_provider_binary(entry)
+
+    assert resolution.path == ""
+    builtin_attempts = [a for a in resolution.attempts if SOURCE_BUILTIN in a]
+    assert len(builtin_attempts) == 2
+    assert all("文件不存在" in attempt for attempt in builtin_attempts)
+
+
+def test_builtin_candidates_skipped_when_env_layer_hit(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    """前两层命中时不再走内置候选（层序保证，候选不做多余扫描）。"""
+    binary = tmp_path / "env-bin"
+    binary.write_text("#!/bin/sh\n", encoding="utf-8")
+    monkeypatch.setenv(provider_bin_env_name("demo"), str(binary))
+    entry = ProviderEntry(
+        name="demo",
+        mode="acp",
+        command="demo-bin",
+        builtin_candidates=(str(tmp_path / "installed" / "demo-bin"),),
+    )
+
+    resolution = resolve_provider_binary(entry)
+
+    assert resolution.source == SOURCE_ENV
+    assert all(SOURCE_BUILTIN not in attempt for attempt in resolution.attempts)
+
+
+def test_catalog_builtin_candidates_declarations() -> None:
+    """各条目的内置候选声明：覆盖官方安装不进 PATH / 应用包内的场景。"""
+    # codex：ChatGPT.app 内嵌版（系统级 + 用户级）与 ~/.codex/bin 候选
+    codex = CATALOG["codex"].builtin_candidates
+    assert any(
+        "ChatGPT.app" in candidate and candidate.startswith("/Applications") for candidate in codex
+    )
+    assert any("ChatGPT.app" in candidate and candidate.startswith("~") for candidate in codex)
+    assert any(candidate == "~/.codex/bin/codex" for candidate in codex)
+    # kimi：官方缺省安装位置（实测不进 PATH，providers.md 实测记录）
+    assert CATALOG["kimi"].builtin_candidates == ("~/.kimi-code/bin/kimi",)
+    # cursor：官方安装脚本软链位置
+    cursor = CATALOG["cursor"].builtin_candidates
+    assert "~/.local/bin/cursor-agent" in cursor
+    assert "~/.local/bin/agent" in cursor
+    # opencode：官方安装脚本与 brew 位置
+    opencode = CATALOG["opencode"].builtin_candidates
+    assert "~/.opencode/bin/opencode" in opencode
+    assert "/opt/homebrew/bin/opencode" in opencode
+    # zcode 走自己的启动链路解析，不声明内置候选
+    assert CATALOG["zcode"].builtin_candidates == ()

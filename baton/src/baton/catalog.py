@@ -18,8 +18,9 @@ catalog 条目字段：
     usage_telemetry  turn 结束后从 agent 本地遥测补齐计费 token 的实现名（目前仅 "kimi-wire"）
     title_read       resume 时从 agent 本地状态读回会话标题的实现名（目前仅 "kimi-state"）
 
-可执行文件的解析顺序固定三层（设计决定 D-7）：本地覆盖（配置里的路径）>
-环境变量 BATON_PROVIDER_BIN_<provider 名大写> > PATH 查找。三层全失败时报错
+可执行文件的解析顺序固定四层（设计决定 D-7 三层 + Issue #174 内置候选）：
+本地覆盖（配置里的路径）> 环境变量 BATON_PROVIDER_BIN_<provider 名大写> >
+PATH 查找 > 内置候选（条目声明的官方安装位置，零配置兜底）。四层全失败时报错
 说明试过哪几层、怎么修——服务方式启动的进程不读 ~/.profile，PATH 往往不含
 ~/.kimi-code/bin 这类用户目录，必须显式配置。
 """
@@ -37,10 +38,11 @@ EXIT_CODE_STARTUP_CHECK_FAILED = 2
 # 环境变量名的前缀：BATON_PROVIDER_BIN_<provider 名大写>
 ENV_PROVIDER_BIN_PREFIX = "BATON_PROVIDER_BIN_"
 
-# 三层的名字（doctor 输出与报错里用）
+# 各层的名字（doctor 输出与报错里用）
 SOURCE_OVERRIDE = "本地覆盖"
 SOURCE_ENV = "环境变量"
 SOURCE_PATH = "PATH 查找"
+SOURCE_BUILTIN = "内置候选"
 
 
 class StartupCheckError(Exception):
@@ -101,6 +103,13 @@ class ProviderEntry:
     # 必须显式声明 ("acp",)，否则会把 print 参数错发给 ACP 子命令（进程等
     # stdin 永远不应答，采集超时）。
     metadata_acp_args: tuple[str, ...] | None = None
+    # 内置候选位置（第四层解析，Issue #174）：该 provider 官方安装方式的已知
+    # 可执行文件位置，按优先级排列，支持 ~ 展开。产品要求是零配置——DMG 安装
+    # 后用户不做任何配置，baton 必须自己发现已安装的 provider；官方安装不进
+    # PATH 的（kimi 的 ~/.kimi-code/bin、cursor 的 ~/.local/bin）与装在应用包
+    # 内的（codex 的 ChatGPT.app 内嵌版）靠这一层命中。缺省空 = 不做内置候选
+    # 解析（该 provider 官方安装方式天然进 PATH，或像 zcode 一样走自己的链）。
+    builtin_candidates: tuple[str, ...] = ()
 
 
 # 内置 catalog：随代码发布，由我们维护。凭空新增 catalog 外 provider 是被禁止的
@@ -117,6 +126,13 @@ CATALOG: dict[str, ProviderEntry] = {
         compat_patch="auto",
         missing=(),
         metadata_collectors=("acp", "opencode-server"),
+        # 官方安装脚本装 ~/.opencode/bin（不进 PATH）；brew / npm 全局装的两个
+        # 标准位置（一般已在 PATH，候选只是兜底）
+        builtin_candidates=(
+            "~/.opencode/bin/opencode",
+            "/opt/homebrew/bin/opencode",
+            "/usr/local/bin/opencode",
+        ),
     ),
     # zcode：桌面安装包内的 zcode.cjs（无 ACP 支持），mode=zcode 走私有 app-server
     # 方言；command/args 只是展示与异常时的退化形态，真实 argv 由
@@ -144,8 +160,9 @@ CATALOG: dict[str, ProviderEntry] = {
     # 未登录机器不能以「可用」状态出现，安装探测后追加登录态探测。
     # compat_patch=auto：按 agentInfo.name="Kimi Code CLI" 匹配 KimiPatch
     # （丢流式片段帧 / content 解嵌套 / 按命令串判断工具行为）。
-    # 二进制官方安装位置 ~/.kimi-code/bin/kimi 不一定在 PATH，未收录时用
-    # 本地覆盖 command 指向绝对路径（既有机制）。
+    # 二进制官方安装位置 ~/.kimi-code/bin/kimi 不在 PATH（providers.md 实测：
+    # 官方安装不会把它加入 shell 配置的 PATH），由内置候选层直接命中——零配置
+    # 原则（Issue #174）：用户不应为此配环境变量或本地覆盖。
     "kimi": ProviderEntry(
         name="kimi",
         mode="acp",
@@ -159,6 +176,9 @@ CATALOG: dict[str, ProviderEntry] = {
         metadata_collectors=("acp", "kimi-fs"),
         default_mode="yolo",
         auth_probe="kimi",
+        # KIMI_CODE_HOME 自定义安装目录属高级配置（用户显式设置环境变量时
+        # 顺带配 BATON_PROVIDER_BIN_KIMI 即可），内置候选只兜官方缺省位置。
+        builtin_candidates=("~/.kimi-code/bin/kimi",),
         # kimi 不经 ACP 提供计费 token（应答只有 stopReason），turn 结束后从
         # 其本地遥测 wire.jsonl 补齐 input_tokens / output_tokens /
         # cache_read_tokens / cache_write_tokens（providers/kimi_telemetry.py）。
@@ -193,12 +213,17 @@ CATALOG: dict[str, ProviderEntry] = {
         metadata_acp_args=("acp",),
         auth_probe="cursor",
         auth_method="cursor_login",
+        # 官方安装脚本（curl https://cursor.com/install | bash）把二进制装在
+        # ~/.local/share/cursor-agent/versions/<版本>/ 并在 ~/.local/bin 建两个
+        # 等价软链——软链目录不保证在 PATH 上，候选兜底
+        builtin_candidates=(
+            "~/.local/bin/cursor-agent",
+            "~/.local/bin/agent",
+        ),
     ),
     # OpenAI Codex CLI：无原生 ACP，mode=codex 走 app-server 私有方言（行分隔
-    # JSON-RPC 2.0，协议带官方 JSON Schema 生成命令）。可执行文件有独立发行版
-    # （npm / brew 安装的 codex 天然在 PATH），走既有三层解析；ChatGPT.app
-    # 内嵌版不在 PATH 时按三层机制的说明配环境变量或本地覆盖。通道选型与
-    # 真机实测见 baton/docs/providers.md「codex provider」一节。
+    # JSON-RPC 2.0，协议带官方 JSON Schema 生成命令）。通道选型与真机实测见
+    # baton/docs/providers.md「codex provider」一节。
     "codex": ProviderEntry(
         name="codex",
         mode="codex",
@@ -211,6 +236,17 @@ CATALOG: dict[str, ProviderEntry] = {
         metadata_collectors=("codex-rpc",),
         # auth.json 存在性（离线探测，不读凭据内容）
         auth_probe="codex",
+        # ChatGPT.app 内嵌版不在 PATH（本机形态，0.167.0-alpha.4.1 实测：
+        # /Applications/ChatGPT.app/Contents/Resources/codex-cli/CodexCLI.app/
+        # Contents/MacOS/codex），独立安装版（brew / npm 全局）天然在 PATH。
+        # 候选顺序与 zcode 的解析链一致：系统级 /Applications 优先于用户级
+        # ~/Applications；~/.codex/bin 是官方安装脚本的候选位（存在性检查，
+        # 不存在即跳过）
+        builtin_candidates=(
+            "/Applications/ChatGPT.app/Contents/Resources/codex-cli/CodexCLI.app/Contents/MacOS/codex",
+            "~/Applications/ChatGPT.app/Contents/Resources/codex-cli/CodexCLI.app/Contents/MacOS/codex",
+            "~/.codex/bin/codex",
+        ),
     ),
 }
 
@@ -229,7 +265,7 @@ class BinaryResolution:
     """provider 可执行文件的解析结果。
 
     path 是解析出的绝对路径（没解析到时是空串）；source 是命中哪一层；
-    attempts 逐条记下三层的尝试结果——报错时原样列出。
+    attempts 逐条记下各层的尝试结果——报错时原样列出。
     """
 
     path: str = ""
@@ -243,15 +279,19 @@ def provider_bin_env_name(provider_name: str) -> str:
 
 
 def resolve_provider_binary(entry: ProviderEntry) -> BinaryResolution:
-    """按三层顺序解析 provider 的可执行文件。
+    """按四层顺序解析 provider 的可执行文件。
 
-    顺序固定（设计决定 D-7）：
+    顺序固定（设计决定 D-7 三层 + Issue #174 的第四层内置候选）：
     1. 本地覆盖——配置（~/.config/baton/baton.toml）里写的 command 是路径时用它，
        优先级最高；写了路径但文件不在就到此为止（不再往下找，既有行为）；
     2. 环境变量 BATON_PROVIDER_BIN_<provider 名大写>——值必须是绝对路径；
-    3. PATH 查找（shutil.which）——缺省行为。
+    3. PATH 查找（shutil.which）——缺省行为；
+    4. 内置候选——条目 builtin_candidates 声明的官方安装位置逐个做存在性检查
+       （支持 ~ 展开，先声明先命中）。零配置原则：官方安装不进 PATH 的
+       （kimi / cursor）与装在应用包内的（codex 的 ChatGPT.app 内嵌版）靠这层
+       直接可用，用户不做任何配置。
 
-    一层都没命中时返回 path 为空的解析结果，附带三层的尝试记录。
+    一层都没命中时返回 path 为空的解析结果，附带各层的尝试记录。
     """
     attempts: list[str] = []
 
@@ -292,31 +332,43 @@ def resolve_provider_binary(entry: ProviderEntry) -> BinaryResolution:
             attempts=tuple(attempts + [f"{SOURCE_PATH}：在 PATH 里找到 {found}"]),
         )
     attempts.append(f"{SOURCE_PATH}：PATH 里找不到 {entry.command}")
+
+    # 第四层：内置候选（官方安装位置，零配置兜底）
+    for candidate in entry.builtin_candidates:
+        resolved = os.path.expanduser(candidate)
+        if os.path.isfile(resolved):
+            return BinaryResolution(
+                path=resolved,
+                source=SOURCE_BUILTIN,
+                attempts=tuple(attempts + [f"{SOURCE_BUILTIN}：{resolved}（文件存在）"]),
+            )
+        attempts.append(f"{SOURCE_BUILTIN}：{resolved}（文件不存在）")
     return BinaryResolution(attempts=tuple(attempts))
 
 
 def provider_binary_error(entry: ProviderEntry, resolution: BinaryResolution) -> str:
-    """三层都失败时的报错：说清试过哪几层、怎么修。
+    """四层都失败时的报错：说清试过哪几层、怎么修。
 
-    服务方式启动（launchctl / systemd）的进程不读 ~/.profile，PATH 里往往没有
-    ~/.kimi-code/bin 这类用户目录——这一句必须写进报错，否则用户会一直找
-    「明明装了为什么找不到」。
+    内置候选层未命中说明该 provider 的官方安装位置上也没有可执行文件——大概率
+    根本没装或装在非标准位置，报错按这个语义引导。
     """
     env_name = provider_bin_env_name(entry.name)
     lines = [
         f"provider {entry.name} 的可执行文件找不到（command：{entry.command}）",
-        "已依次尝试三层：",
+        "已依次尝试四层：",
     ]
     lines.extend(f"  - {attempt}" for attempt in resolution.attempts)
     lines.append("修复办法（任选一种）：")
-    lines.append(f"  1. 把 {entry.name} 的安装目录加进启动环境的 PATH")
+    lines.append(f"  1. 确认 {entry.name} 已安装（内置候选覆盖的是官方缺省安装位置，")
+    lines.append("     自定义安装目录需要用下面两种方式之一指定）")
     lines.append(f"  2. 设环境变量 {env_name}=<可执行文件的绝对路径>（必须是绝对路径）")
     lines.append(f"  3. 在 {CONFIG_FILE} 里写本地覆盖：")
     lines.append(f"     [providers.{entry.name}]")
     lines.append('     command = "<可执行文件的绝对路径>"')
     lines.append(
-        "注意：launchctl、systemd 这类服务方式启动的进程不读 ~/.profile，"
-        "PATH 往往不含用户自己的安装目录（例如 ~/.kimi-code/bin），必须显式配置。"
+        "注意：零配置场景下 baton 会自动扫描官方缺省安装位置（含 PATH 之外的"
+        " ~/.kimi-code/bin、~/.local/bin 与应用包内位置）；走到本报错说明连"
+        "内置候选也没有命中——多半是没安装，或装在了自定义目录。"
     )
     return "\n".join(lines)
 

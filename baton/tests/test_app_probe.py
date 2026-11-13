@@ -293,10 +293,10 @@ def test_prepare_entry_replaces_command_with_resolved_path(
     assert prepared.command == str(binary)
 
 
-def test_prepare_entry_reports_three_layers_when_binary_missing(
+def test_prepare_entry_reports_four_layers_when_binary_missing(
     monkeypatch: pytest.MonkeyPatch, tmp_path: Path
 ) -> None:
-    """可执行文件三层都找不到：报错带三层的尝试结果与修复办法。"""
+    """可执行文件四层都找不到：报错带各层的尝试结果与修复办法。"""
     from baton.catalog import provider_bin_env_name
 
     monkeypatch.delenv(provider_bin_env_name("demo"), raising=False)
@@ -310,6 +310,6 @@ def test_prepare_entry_reports_three_layers_when_binary_missing(
     message = str(excinfo.value)
     assert excinfo.value.exit_code == 2
     assert "demo-bin-missing" in message
-    assert "已依次尝试三层" in message
+    assert "已依次尝试四层" in message
     assert "修复办法" in message
-    assert "launchctl" in message
+    assert "内置候选" in message

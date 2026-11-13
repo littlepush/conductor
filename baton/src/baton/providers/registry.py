@@ -31,7 +31,8 @@ class InstallProbe:
 def probe_install(entry: ProviderEntry) -> InstallProbe:
     """按 mode 分派的安装探测：providers list / doctor / 启动自检共用。
 
-    acp / exec / cursor 走 catalog 的三层解析（本地覆盖 > 环境变量 > PATH 查找）；
+    acp / exec / cursor / codex 走 catalog 的四层解析（本地覆盖 > 环境变量 >
+    PATH 查找 > 内置候选）；
     zcode 走 providers/zcode/resolve.py 的完整解析链（入口 → node → provider 表）。
     """
     if entry.mode == "zcode":

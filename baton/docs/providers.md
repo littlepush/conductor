@@ -72,28 +72,37 @@ baton 启动 provider 时要能找到它的可执行文件。解析顺序固定�
 | 1 | 本地覆盖 | `~/.config/baton/baton.toml` 的 `[providers.<名字>]` 里 `command` 写绝对路径 | 优先级最高；写了路径就以它为准，文件不在即失败（不再往下找） |
 | 2 | 环境变量 | `BATON_PROVIDER_BIN_<provider 名大写>`（如 `BATON_PROVIDER_BIN_KIMI`） | 值必须是绝对路径；不是绝对路径或文件不在时跳过这一层 |
 | 3 | PATH 查找 | 无需配置 | 缺省行为，在 PATH 里找 `command` |
+| 4 | 内置候选 | 无需配置（Issue #174） | 条目 `builtin_candidates` 声明的官方安装位置逐个存在性检查（支持 `~` 展开，先声明先命中）——零配置兜底：官方安装不进 PATH 的（kimi / cursor）与装在应用包内的（codex 的 ChatGPT.app 内嵌版）靠这层直接可用 |
 
-**zcode 不适用这三层**：zcode 有自己的启动链路解析（见下文「zcode provider」一节的
+各条目的内置候选（官方缺省安装位置，随 catalog 发布；自定义安装目录属高级
+配置，用环境变量或本地覆盖指定）：
+
+| provider | 内置候选 |
+| --- | --- |
+| codex | `/Applications/ChatGPT.app/Contents/Resources/codex-cli/CodexCLI.app/Contents/MacOS/codex`（系统级）、`~/Applications/ChatGPT.app/…`（用户级，同构路径）、`~/.codex/bin/codex` |
+| kimi | `~/.kimi-code/bin/kimi`（官方安装不进 PATH，实测记录见 kimi 章节） |
+| cursor | `~/.local/bin/cursor-agent`、`~/.local/bin/agent`（官方安装脚本的软链位置） |
+| opencode | `~/.opencode/bin/opencode`（官方安装脚本）、`/opt/homebrew/bin/opencode`、`/usr/local/bin/opencode` |
+| zcode | —（走自己的启动链路解析，本身已含安装包内置候选，是这套机制的范本） |
+
+**zcode 不适用这四层**：zcode 有自己的启动链路解析（见下文「zcode provider」一节的
 「启动链路」表——CLI 入口是 `ZCODE_BIN` 环境变量 → PATH 上的 zcode → 安装包内置
-位置，node 解释器另有一串候选）。上表三层适用于 acp 条目（opencode / kimi）与
+位置，node 解释器另有一串候选）。上表四层适用于 acp 条目（opencode / kimi）与
 print / app-server 私有方言条目（cursor / codex）；zcode 的可执行文件按自己的链
-解析，`BATON_PROVIDER_BIN_ZCODE` 不起作用。codex 的独立发行版（npm / brew 安装的
-`codex`）天然在 PATH；ChatGPT.app 内嵌版不在 PATH，按三层机制的说明配
-`BATON_PROVIDER_BIN_CODEX`（绝对路径）或本地覆盖。
+解析，`BATON_PROVIDER_BIN_ZCODE` 不起作用。
 
-三层都落空时报错（退出码 2）会写明：provider 名与试过的 command、已尝试的三
-层、修复办法三选一（把安装目录加进 PATH / 设环境变量 / 写本地覆盖），并提示
-**launchctl、systemd 这类服务方式启动的进程不读 `~/.profile`，PATH 往往不含
-`~/.kimi-code/bin` 这类用户目录**。
+四层都落空时报错（退出码 2）会写明：provider 名与试过的 command、已尝试的四
+层、修复办法（确认已安装 / 设环境变量 / 写本地覆盖），并说明内置候选层未命中
+多半意味着没安装或装在了自定义目录。
 
 `baton doctor` 逐 provider 输出可执行文件的命中层与绝对路径（`本地覆盖` /
-`环境变量` / `PATH 查找`），找不到时把修复办法一并列出——问题在部署检查阶段
-就能看见，不必等到 turn 失败。
+`环境变量` / `PATH 查找` / `内置候选`），找不到时把修复办法一并列出——问题在
+部署检查阶段就能看见，不必等到 turn 失败。
 
-**部署要求**：启动 podium（进而 baton）的进程环境必须能解析全部已接入 provider
-的可执行文件（zcode 按自己的链解析，见上面的 zcode 例外说明）。服务方式启动
-（launchctl / systemd）不读 `~/.profile`，必须显式配置 PATH，或用环境变量 /
-本地覆盖指定绝对路径。
+**部署要求（Issue #174 定稿：零配置）**：DMG 安装后用户不做任何配置——baton
+自动扫描官方缺省安装位置（第四层内置候选），不依赖用户配置 PATH / 环境变量 /
+本地覆盖；这三者只是排障与自定义安装目录的手段。zcode 按自己的链解析（见
+上面的 zcode 例外说明）。
 
 ## 兼容补丁指南
 
@@ -1029,26 +1038,16 @@ kimi 的 `--agent` 取值即权限模式清单（default / plan / auto / yolo）
 `~/.kimi-code/bin/kimi`（约 188MB 原生单文件），官方安装**不会**把它加入
 shell 配置的 PATH。
 
-**这台机器上 catalog 的 `command="kimi"` 找不到它**：opencode 由 launchctl
-启动，那个进程拿到的 `PATH` 里没有 `~/.kimi-code/bin`；`~/.profile` 里有这一段
-`export PATH="/Users/<用户名>/.kimi-code/bin:$PATH"`（`~/.zprofile` 与 `~/.zshrc`
-里都没有），`source ~/.profile` 之后 `which kimi` 才能找到。**服务方式启动的
-进程不读 `~/.profile`**——这就是「明明装了却找不到命令 kimi」的真实原因。
+**历史问题（已由内置候选层解决，Issue #174）**：早期 baton 只有 PATH 查找一层
+通用解析，`~/.kimi-code/bin` 不在 PATH 上——服务方式启动（launchctl / Conductor
+桌面应用）的进程不读 `~/.profile`，出现过「明明装了却找不到命令 kimi」。
+2026-11-13 起 kimi 条目声明内置候选 `~/.kimi-code/bin/kimi`（第四层，见上节
+「可执行文件的解析与部署要求」），官方缺省位置的安装零配置直接命中，不再依赖
+用户 PATH 配置。
 
-处置三选一（与上节「可执行文件的解析与部署要求」的三层一一对应）：
-
-1. 把 `~/.kimi-code/bin` 加进**启动 baton 的那个进程**的 PATH；
-2. 设环境变量 `BATON_PROVIDER_BIN_KIMI=/Users/<用户名>/.kimi-code/bin/kimi`
-   （必须是绝对路径）；
-3. 在 `~/.config/baton/baton.toml` 里写本地覆盖：
-
-   ```toml
-   [providers.kimi]
-   command = "/Users/<用户名>/.kimi-code/bin/kimi"
-   ```
-
-baton 不做 kimi 专属的候选路径解析（不学 zcode）——三层都落空时报错说明试过
-哪几层与怎么修。
+自定义安装目录（`KIMI_CODE_HOME` 指向非缺省位置）属高级配置：用户显式设置
+环境变量时顺带配 `BATON_PROVIDER_BIN_KIMI=/绝对路径` 或写本地覆盖
+`[providers.kimi] command = "/绝对路径"` 即可。
 
 ### 已知边界与版本升级复核清单
 

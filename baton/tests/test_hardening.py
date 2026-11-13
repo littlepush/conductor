@@ -434,7 +434,9 @@ def test_doctor_shows_repair_hint_when_binary_missing(
     assert code == 0  # 没装某个 provider 不算硬故障
     assert "找不到可执行文件" in output
     assert "修复办法" in output
-    assert "launchctl" in output
+    # 零配置语义引导（Issue #174）：内置候选未命中 → 多半没安装或装在自定义目录
+    assert "内置候选" in output
+    assert "自定义" in output
 
 
 # ---- 日志轮转 ----
