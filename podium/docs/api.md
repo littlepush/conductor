@@ -923,6 +923,8 @@ PUT 的请求体缺 `name` 时以路径名为准；两者都在且不一致 → 
 
 ### 11.4 校验模板（不保存）
 
+模板可声明 `type: "for_each"` 的步骤，其 `items` 指向 list 输出条目，`routing` 按内置布尔值 `has_item` 分别连接处理步骤和 `end`。处理步骤通过 `extra_inputs: ["<for_each步骤>.item"]` 读取当前元素；agent 可设 `conversation_scope: "item"`，使每项使用独立的对话槽位。列表来源、路由或回边不合法时，校验接口在 `errors` 数组返回逐项说明，保存接口会返回 `400 template_invalid`。执行记录中的 for_each job 使用 `provider: "for_each"`，`prompt_json` 保存列表来源；`<步骤>.index`、`<步骤>.total`、`<步骤>.has_item` 和 `<步骤>.item` 可通过 turn 的 artifacts 接口读取。完整模板示例见 [templates.md](templates.md#441-for_each-步骤按列表逐项处理)。
+
 ```
 POST /api/templates/validate
 Content-Type: application/json

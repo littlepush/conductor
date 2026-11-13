@@ -295,6 +295,44 @@ turn 内 `watch` 步骤的执行次数 ≥ `limit`」。字段扁平，只有两
   等）加入，协议与前端零改动。AND 组合靠图拓扑（顺序检测器链）或条件合取
   列表，OR 靠多规则与 fan-out + join。
 
+### 4.4.1 for_each 步骤（按列表逐项处理）
+
+`for_each` 是引擎执行的步骤，不启动 agent，也不调用 formatter。`items` 必须指向唯一的 list 输出条目，且该条目使用 `overwrite`。第一次进入时保存列表快照；以后列表条目更新也不影响本次处理。内置输出为 `<步骤>.item`（当前元素）、`<步骤>.index`（从 0 开始）、`<步骤>.total`、`<步骤>.has_item`（布尔值）。路由条件使用裸名 `has_item`，必须分别声明 `true` 和 `false`；`false` 指向 `end`。
+
+```json
+{
+  "name": "todo-flow",
+  "entry": "get_plan_todos",
+  "steps": {
+    "get_plan_todos": {
+      "config": "列出待办事项",
+      "outputs": [{"name": "todo_list", "format": {"type": "list", "items": {"type": "string"}}}],
+      "routing": [{"when": true, "to": "each"}]
+    },
+    "each": {
+      "type": "for_each",
+      "items": "todo_list",
+      "routing": [
+        {"when": [{"output": "has_item", "op": "match", "value": true}], "to": "coding"},
+        {"when": [{"output": "has_item", "op": "match", "value": false}], "to": "end"}
+      ]
+    },
+    "coding": {
+      "config": "处理当前事项",
+      "extra_inputs": ["each.item"],
+      "conversation_scope": "item",
+      "routing": [{"when": true, "to": "code_review"}]
+    },
+    "code_review": {"config": "检查当前事项", "routing": [{"when": true, "to": "create_mr"}]},
+    "create_mr": {"config": "提交当前事项", "routing": [{"when": true, "to": "each"}]}
+  }
+}
+```
+
+`create_mr` 返回 `each`，不返回 `get_plan_todos`。处理路径须串行且返回同一 `for_each`，不得提前到 `end`。长度为 N 的列表使处理路径运行 N 次，`for_each` 求值 N+1 次；空列表直接由 `has_item=false` 结束。处理步骤失败或取消时不产生回边，下标不前进。回边的激活记录与转移记录在同一事务中保存，`resume` 接续时据此恢复下标和首次列表快照；`restart` 从模板入口重新执行。
+
+agent 步骤的 `conversation_scope` 可为 `step`（缺省，按步骤复用原对话）或 `item`（每项新对话）。`item` 要求该 agent 的 `extra_inputs` 恰好包含一个 `for_each.item`；同一项返工继续使用相同对话，下一项使用新对话。两种设置都在同一个 Conductor 会话和工作目录中执行。
+
 ### 4.5 业务失败与失败处理的写法（v3）
 
 业务上「做不下去」是判断条目的一个取值，用规则表达去留：

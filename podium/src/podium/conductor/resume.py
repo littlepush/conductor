@@ -248,6 +248,8 @@ async def find_disconnected_step(
         return None
     step_jobs = [job for job in jobs if job.get("kind") == "step"] or jobs
     last = step_jobs[-1]
+    if (template.get("steps") or {}).get(last.get("step_id"), {}).get("type") == "for_each":
+        return str(last["step_id"])
     step_id = str(last.get("step_id") or "")
     if not step_id:
         return None

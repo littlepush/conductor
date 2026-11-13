@@ -15,6 +15,7 @@ skills 技能包（zip 上传或在线创建）统一存 podium，编辑后自�
 - podium 是仓库 uv workspace 的成员，数据存本地 SQLite（`$HOME/.conductor/podium/podium.db`，WAL 模式），零运维；
 - 对外的接口用**协议术语**：HTTP API 管理会话（session）与任务（turn），WebSocket 提供实时订阅；
 - 对内按 turn spawn `baton` 子进程，baton 的启动参数（provider / session / workdir）由 podium 生成与注入，prompt 内容经内部通道下发。
+- 编排模板可用内置 `for_each` 步骤按 list 产物逐项串行处理；当前项、结束条件、异常接续和按项对话的配置见 [模板协议](docs/templates.md#441-for_each-步骤按列表逐项处理)。
 
 ## 安装
 

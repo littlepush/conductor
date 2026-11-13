@@ -232,6 +232,7 @@ CREATE TABLE IF NOT EXISTS job_activations (
     created_at     TEXT NOT NULL
 );
 CREATE INDEX IF NOT EXISTS idx_job_activations_turn ON job_activations(turn_id, seq);
+CREATE INDEX IF NOT EXISTS idx_job_activations_turn_target ON job_activations(turn_id, target_step_id);
 
 CREATE TABLE IF NOT EXISTS queued_tasks (
     queue_id        TEXT PRIMARY KEY,   -- qu_ + lowercase ULID

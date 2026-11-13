@@ -1513,6 +1513,22 @@ class Store:
             rows = await cursor.fetchall()
         return [_row_to_dict(row, cursor) for row in rows]
 
+    async def count_activations_to_step(self, turn_ids: list[str], step_id: str) -> int:
+        """Count durable entries into a step across a continuation chain.
+
+        Example: ``await store.count_activations_to_step([turn_id], "each")``.
+        """
+        if not turn_ids:
+            return 0
+        placeholders = ", ".join("?" for _ in turn_ids)
+        async with self._conn.execute(
+            f"SELECT COUNT(*) FROM job_activations WHERE turn_id IN ({placeholders})"
+            " AND target_step_id = ?",
+            (*turn_ids, step_id),
+        ) as cursor:
+            row = await cursor.fetchone()
+        return int(row[0]) if row is not None else 0
+
     async def update_job_activation_state(self, activation_id: int, state: str) -> None:
         """Update the state of an activation registration (pending -> entered; voided in use since T2)."""
         await self._conn.execute(

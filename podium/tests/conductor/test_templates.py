@@ -56,6 +56,50 @@ def test_valid_minimal_template_passes() -> None:
     validate_template(make_body())
 
 
+def test_for_each_requires_list_and_return_path() -> None:
+    body = {
+        "name": "items",
+        "entry": "plan",
+        "steps": {
+            "plan": {
+                "config": "计划",
+                "provider": "fake",
+                "outputs": [
+                    {"name": "todo_list", "format": {"type": "list", "items": {"type": "string"}}}
+                ],
+                "routing": [{"when": True, "to": "each"}],
+            },
+            "each": {
+                "type": "for_each",
+                "items": "todo_list",
+                "routing": [
+                    {"when": [{"output": "has_item", "op": "match", "value": True}], "to": "code"},
+                    {"when": [{"output": "has_item", "op": "match", "value": False}], "to": "end"},
+                ],
+            },
+            "code": {
+                "config": "处理",
+                "provider": "fake",
+                "extra_inputs": ["each.item"],
+                "conversation_scope": "item",
+                "routing": [{"when": True, "to": "each"}],
+            },
+        },
+    }
+    validate_template(body)
+    body["steps"]["each"]["items"] = "missing"
+    expect_invalid(body, "items 必须引用唯一的 list 产物")
+    body["steps"]["each"]["items"] = "todo_list"
+    body["steps"]["code"]["routing"] = [{"when": True, "to": "end"}]
+    expect_invalid(body, "在返回 for_each 前结束", "必须返回 for_each")
+    body["steps"]["code"]["routing"] = [{"when": True, "to": "each"}]
+    body["steps"]["plan"]["outputs"].append({"name": "each.item", "format": {"type": "string"}})
+    expect_invalid(body, "内置产物 'each.item' 与声明的 outputs 重名")
+    body["steps"]["plan"]["outputs"].pop()
+    body["steps"]["plan"]["outputs"].append({"name": "each.snapshot", "format": {"type": "string"}})
+    expect_invalid(body, "内部产物 'each.snapshot' 与声明的 outputs 重名")
+
+
 def test_v2_top_level_transitions_rejected() -> None:
     """A v2 body (top-level transitions) is rejected with a pointer to the v3 declaration sites."""
     body = make_body()

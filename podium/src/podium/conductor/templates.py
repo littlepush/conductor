@@ -78,7 +78,7 @@ FORMAT_RETRIES_RANGE = (0, 2)
 
 # ---- value domains ----
 
-STEP_TYPES = ("agent", "human", "loop_count_detector")
+STEP_TYPES = ("agent", "human", "loop_count_detector", "for_each")
 UPDATE_MODES = ("overwrite", "append")
 # The two consume behaviors of an output entry (declared by the writer): always = readable
 # long-term (default); once = consumed by one scheduling wave (the prompt read marks it)
@@ -104,6 +104,8 @@ DEFAULT_BRANCH_WHEN = "otherwise"
 # The loop-count detector step type: an in-memory expression executor instance —
 # counts the watched step's iterations and writes its built-in boolean entry `loop`
 LOOP_COUNT_DETECTOR_TYPE = "loop_count_detector"
+FOR_EACH_TYPE = "for_each"
+FOR_EACH_ENTRIES = ("item", "index", "total", "has_item")
 # The condition operators: match is the equality spelling, in / contains_any take value lists
 CONDITION_OPERATORS = ("match", "in", "contains", "contains_any")
 # The atom keys of a routingCondition (a single value op or a value-list op)
@@ -175,6 +177,8 @@ def step_signal_map(step: dict[str, Any]) -> dict[str, dict[str, Any]]:
             "enum_values": None,
         }
         return signals
+    if step.get("type") == FOR_EACH_TYPE:
+        return {"has_item": {"domain": "scalar", "scalar_type": "boolean", "enum_values": None}}
     for entry in step.get("outputs") or []:
         if not isinstance(entry, dict):
             continue
@@ -462,7 +466,7 @@ def _validate_routing_table(
     if not isinstance(rules, list) or not rules:
         errors.append(f"{where}: routing 必须是非空规则列表")
         return
-    is_detector = steps.get(step_id, {}).get("type") == LOOP_COUNT_DETECTOR_TYPE
+    is_detector = steps.get(step_id, {}).get("type") in (LOOP_COUNT_DETECTOR_TYPE, FOR_EACH_TYPE)
     default_positions: list[int] = []
     for index, rule in enumerate(rules):
         rule_where = f"{where}[{index}]"
@@ -481,11 +485,14 @@ def _validate_routing_table(
             # detector 拒收 when:true（Issue #169）：detector 的存在意义就是对
             # 内置布尔条目 loop 分支，无条件表 = 建了检测器却不看结果
             if is_detector:
-                errors.append(
-                    f"{rule_where}: loop_count_detector 的路由规则只允许 loop 条件"
-                    '（{"output": "loop", "op": "match", "value": true/false}），'
-                    "不允许 when=true（无条件表 = 建了检测器却不看结果）"
-                )
+                if steps.get(step_id, {}).get("type") == FOR_EACH_TYPE:
+                    errors.append(f"{rule_where}: for_each 必须按 has_item 布尔值路由")
+                else:
+                    errors.append(
+                        f"{rule_where}: loop_count_detector 的路由规则只允许 loop 条件"
+                        '（{"output": "loop", "op": "match", "value": true/false}），'
+                        "不允许 when=true（无条件表 = 建了检测器却不看结果）"
+                    )
             # true is exclusive: an unconditional table admits no other when
             elif len(rules) != 1:
                 errors.append(
@@ -1539,9 +1546,9 @@ def validate_template(
         if step_type not in STEP_TYPES:
             errors.append(f"{where}: type 只允许 {'/'.join(STEP_TYPES)}，实际是 {step_type!r}")
             step_type = "agent"
-        if step_type == LOOP_COUNT_DETECTOR_TYPE:
+        if step_type in (LOOP_COUNT_DETECTOR_TYPE, FOR_EACH_TYPE):
             if step.get("config") is not None and not _is_blank(step.get("config")):
-                errors.append(f"{where}: loop_count_detector 步骤不允许声明 config（无提示词）")
+                errors.append(f"{where}: {step_type} 步骤不允许声明 config（无提示词）")
             for field in (
                 "provider",
                 "agent",
@@ -1556,10 +1563,18 @@ def validate_template(
                 "extra_inputs",
             ):
                 if step.get(field) is not None:
-                    errors.append(f"{where}: loop_count_detector 步骤不允许声明 {field}")
-            _validate_loop_count_detector(
-                step, step_id=step_id, steps=steps, errors=errors, where=where
-            )
+                    errors.append(f"{where}: {step_type} 步骤不允许声明 {field}")
+            if step_type == LOOP_COUNT_DETECTOR_TYPE:
+                _validate_loop_count_detector(
+                    step, step_id=step_id, steps=steps, errors=errors, where=where
+                )
+            else:
+                if not isinstance(step.get("items"), str) or not step["items"]:
+                    errors.append(f"{where}: items 必须引用一个 list 产物")
+                if step.get("outputs") is not None:
+                    errors.append(f"{where}: for_each 不允许声明 outputs（输出由引擎提供）")
+                if step.get("watch") is not None or step.get("limit") is not None:
+                    errors.append(f"{where}: for_each 不允许声明 watch / limit")
         else:
             # config is required and non-blank
             if _is_blank(step.get("config")):
@@ -1590,6 +1605,22 @@ def validate_template(
                 not isinstance(step.get("provider"), str) or step.get("provider") == ""
             ):
                 errors.append(f"{where}: provider 必须是非空字符串或省略")
+            scope = step.get("conversation_scope", "step")
+            if scope not in ("step", "item"):
+                errors.append(f"{where}: conversation_scope 只允许 step/item")
+            if scope == "item":
+                item_inputs = [
+                    key
+                    for key in step.get("extra_inputs") or []
+                    if isinstance(key, str)
+                    and key.endswith(".item")
+                    and isinstance(steps.get(key[:-5]), dict)
+                    and steps[key[:-5]].get("type") == FOR_EACH_TYPE
+                ]
+                if len(item_inputs) != 1:
+                    errors.append(f"{where}: 每项新对话需要恰好一个 for_each.item 输入")
+        elif step.get("conversation_scope") is not None:
+            errors.append(f"{where}: conversation_scope 只适用于 agent 步骤")
         # Form checks of the remaining optional fields (agent / human steps)
         if step_type in ("agent", "human"):
             if step.get("agent") is not None and not isinstance(step.get("agent"), str):
@@ -1686,6 +1717,33 @@ def validate_template(
         artifact_writers.setdefault(f"{step_id}{BUILTIN_RESPONSE_KEY_SUFFIX}", []).append(step_id)
         if isinstance(step, dict) and step.get("type") == LOOP_COUNT_DETECTOR_TYPE:
             artifact_writers.setdefault(f"{step_id}{DETECTOR_LOOP_KEY}", []).append(step_id)
+        if isinstance(step, dict) and step.get("type") == FOR_EACH_TYPE:
+            snapshot_key = f"{step_id}.snapshot"
+            if snapshot_key in artifact_owner:
+                errors.append(f"步骤 {step_id}: 内部产物 {snapshot_key!r} 与声明的 outputs 重名")
+            for output_name in FOR_EACH_ENTRIES:
+                output_key = f"{step_id}.{output_name}"
+                if output_key in artifact_owner:
+                    errors.append(f"步骤 {step_id}: 内置产物 {output_key!r} 与声明的 outputs 重名")
+                artifact_writers.setdefault(output_key, []).append(step_id)
+
+    for step_id, step in steps.items():
+        if not isinstance(step, dict) or step.get("type") != FOR_EACH_TYPE:
+            continue
+        source = step.get("items")
+        declarations = [
+            output
+            for writer in steps.values()
+            if isinstance(writer, dict)
+            for output in writer.get("outputs") or []
+            if isinstance(output, dict) and output.get("name") == source
+        ]
+        if len(declarations) != 1 or (declarations[0].get("format") or {}).get("type") != "list":
+            errors.append(f"步骤 {step_id}: items 必须引用唯一的 list 产物")
+        else:
+            readers.setdefault(source, []).append(step_id)
+            if declarations[0].get("update_mode", "overwrite") != "overwrite":
+                errors.append(f"步骤 {step_id}: items 的 list 产物必须使用 overwrite")
 
     # ---- routing tables ----
     tables_by_step: dict[str, list[dict[str, Any]]] = {}
@@ -1705,11 +1763,104 @@ def validate_template(
             errors=errors,
             where=table["where"],
         )
+        if step.get("type") == FOR_EACH_TYPE:
+            branches = table["rules"]
+            values: dict[bool, Any] = {}
+            for rule in branches:
+                if not isinstance(rule, dict):
+                    continue
+                when = rule.get("when")
+                if (
+                    isinstance(when, list)
+                    and len(when) == 1
+                    and isinstance(when[0], dict)
+                    and when[0].get("output") == "has_item"
+                    and when[0].get("op") == "match"
+                    and type(when[0].get("value")) is bool
+                ):
+                    values[when[0]["value"]] = rule.get("to")
+            if len(branches) != 2 or set(values) != {True, False}:
+                errors.append(f"步骤 {step_id}: routing 必须分别处理 has_item=true 和 false")
+            elif (
+                values[False] != END_LITERAL
+                or not isinstance(values[True], str)
+                or values[True] == END_LITERAL
+            ):
+                errors.append(f"步骤 {step_id}: 有元素时进入处理步骤，无元素时进入 end")
         if any(is_fanout_branch(b) for b in table["rules"] if isinstance(b, dict)):
             fanout_steps.append(step_id)
         tables_by_step[step_id] = [table]
     if rule_total > MAX_RULES:
         errors.append(f"路由规则总数不允许超过 {MAX_RULES}，实际是 {rule_total}")
+
+    for step_id, step in steps.items():
+        if not isinstance(step, dict) or step.get("type") != FOR_EACH_TYPE:
+            continue
+        tables = tables_by_step.get(step_id)
+        if not tables:
+            errors.append(f"步骤 {step_id}: for_each 必须声明 routing")
+            continue
+        true_target = None
+        for rule in tables[0]["rules"]:
+            when = rule.get("when") if isinstance(rule, dict) else None
+            if (
+                isinstance(when, list)
+                and len(when) == 1
+                and isinstance(when[0], dict)
+                and when[0].get("output") == "has_item"
+                and when[0].get("value") is True
+            ):
+                true_target = rule.get("to")
+        if not isinstance(true_target, str) or true_target not in steps:
+            continue
+        pending = [true_target]
+        seen: set[str] = set()
+        returns = False
+        while pending:
+            current = pending.pop()
+            if current == step_id:
+                returns = True
+                continue
+            if current in seen or current not in steps:
+                continue
+            seen.add(current)
+            current_tables = tables_by_step.get(current)
+            if not current_tables or any(
+                rule.get("to") == END_LITERAL
+                for table in current_tables
+                for rule in table["rules"]
+                if isinstance(rule, dict)
+            ):
+                errors.append(f"步骤 {step_id}: 处理路径 {current} 在返回 for_each 前结束")
+            for table in current_tables or []:
+                for rule in table["rules"]:
+                    if isinstance(rule, dict):
+                        pending.extend(branch_step_targets(rule))
+        if not returns:
+            errors.append(f"步骤 {step_id}: 处理路径必须返回 for_each")
+        source_writers = [
+            writer_id
+            for writer_id, writer in steps.items()
+            if isinstance(writer, dict)
+            and any(
+                isinstance(output, dict) and output.get("name") == step.get("items")
+                for output in writer.get("outputs") or []
+            )
+        ]
+        if any(writer_id in seen or writer_id == step_id for writer_id in source_writers):
+            errors.append(f"步骤 {step_id}: 列表写入步骤不能位于逐项处理路径中")
+        if any(
+            (steps[current].get("mode") == "parallel")
+            or any(
+                is_fanout_branch(rule) or rule.get("continue") is True
+                for table in tables_by_step.get(current, [])
+                for rule in table["rules"]
+                if isinstance(rule, dict)
+            )
+            for current in seen
+            if isinstance(steps[current], dict)
+        ):
+            errors.append(f"步骤 {step_id}: 逐项处理路径必须串行执行")
 
     if fanout_steps and body.get("final_response") is None:
         errors.append(

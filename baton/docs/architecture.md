@@ -28,6 +28,8 @@ provider，优先走 ACP 协议），把有差异的输入输出**归一化**成
   冻结路径，行为不变）——同 provider 的不同槽位各自独立续接（编排场景每步骤
   一个槽位，见协议 v1 §4）。
 
+编排模板的 agent 步骤默认仍用步骤 id 作对话槽位。设置 `conversation_scope: item` 时，Podium 将原始 turn、步骤 id、`for_each` 步骤 id 和当前下标组合后生成符合 32 字符限制的槽位名，并经现有 `--conversation` 参数传给 baton。同一项内返工使用同一槽位；下一项使用新槽位。baton 的 binding 键和存储结构不变。
+
 ## 2. 模块划分（实际代码树）
 
 ```

@@ -47,6 +47,7 @@ from __future__ import annotations
 
 import asyncio
 import contextlib
+import hashlib
 import json
 import logging
 import os
@@ -83,6 +84,7 @@ from podium.conductor.templates import (
     DEFAULT_MAX_PARALLEL,
     DETECTOR_LOOP_ENTRY,
     END_LITERAL,
+    FOR_EACH_TYPE,
     LOOP_COUNT_DETECTOR_TYPE,
     branch_step_targets,
     step_routing_tables,
@@ -742,6 +744,143 @@ class Engine:
                         # The transition values are read from the step's output entries (the artifacts table)
                         extracted_output = await self._extracted_from_outputs(turn_id, step)
 
+                elif steps[current_step].get("type") == FOR_EACH_TYPE:
+                    step = steps[current_step]
+                    seq_box["value"] += 1
+                    iterations[current_step] = iterations.get(current_step, 0) + 1
+                    job_id = new_job_id()
+                    now = now_ts()
+                    snapshot_key = f"{current_step}.snapshot"
+                    entries = await self._store.count_activations_to_step(chain, current_step)
+                    snapshot = await artifacts_mod.read_artifact_chain(
+                        self._store, chain, snapshot_key
+                    )
+                    if snapshot is None:
+                        source = await artifacts_mod.read_artifact_chain(
+                            self._store, chain, step["items"]
+                        )
+                        if source is None:
+                            return _branch_result(
+                                item,
+                                current_step,
+                                "failed",
+                                None,
+                                None,
+                                finish=(
+                                    "failed",
+                                    "for_each_missing_list",
+                                    f"步骤 {current_step} 的列表不存在",
+                                ),
+                            )
+                        try:
+                            values = json.loads(source)
+                        except (TypeError, ValueError):
+                            values = None
+                        if not isinstance(values, list):
+                            return _branch_result(
+                                item,
+                                current_step,
+                                "failed",
+                                None,
+                                None,
+                                finish=(
+                                    "failed",
+                                    "for_each_invalid_list",
+                                    f"步骤 {current_step} 的列表格式错误",
+                                ),
+                            )
+                        snapshot = json.dumps(
+                            {"values": values, "base": entries}, ensure_ascii=False
+                        )
+                        await self._store.upsert_artifact(
+                            turn_id=turn_id,
+                            session_id=session_id,
+                            name=snapshot_key,
+                            job_id=job_id,
+                            content=snapshot,
+                            formatted=False,
+                            format_json=None,
+                            update_mode="overwrite",
+                            consume="always",
+                            created_at=now,
+                        )
+                    saved = json.loads(snapshot)
+                    values = saved["values"]
+                    # Every completed body return registers an activation before
+                    # the next entry. Counting these records also works when a
+                    # continuation resumes between the return and this job.
+                    index = max(0, entries - saved["base"])
+                    has_item = index < len(values)
+                    output = {
+                        "index": index,
+                        "total": len(values),
+                        "has_item": has_item,
+                        "item": values[index] if has_item else None,
+                    }
+                    item_format = next(
+                        output_entry["format"]["items"]
+                        for writer in steps.values()
+                        for output_entry in writer.get("outputs") or []
+                        if output_entry.get("name") == step["items"]
+                    )
+                    await self._store.insert_job(
+                        job_id=job_id,
+                        turn_id=turn_id,
+                        session_id=session_id,
+                        kind="step",
+                        step_id=current_step,
+                        iteration=iterations[current_step],
+                        seq=seq_box["value"],
+                        provider=FOR_EACH_TYPE,
+                        agent=None,
+                        workdir=workdir,
+                        conversation=current_step,
+                        thought_level=None,
+                        model=None,
+                        prompt_json=json.dumps(
+                            [
+                                {
+                                    "type": "text",
+                                    "text": f"{step['items']}: {index + 1 if has_item else 0}/{len(values)}",
+                                }
+                            ],
+                            ensure_ascii=False,
+                        ),
+                        status="completed",
+                        created_at=now,
+                        inputs_json=json.dumps(
+                            [{"name": step["items"], "present": True}], ensure_ascii=False
+                        ),
+                    )
+                    await self._publish_job_frame(job_id)
+                    await _mark_entered(item, merged_ids)
+                    for name, value in output.items():
+                        await artifacts_mod.write_artifact(
+                            self._store,
+                            turn_id=turn_id,
+                            session_id=session_id,
+                            name=f"{current_step}.{name}",
+                            job_id=job_id,
+                            content=json.dumps(value, ensure_ascii=False),
+                            formatted=True,
+                            format_spec=item_format
+                            if name == "item" and has_item
+                            else {
+                                "type": "boolean"
+                                if name == "has_item"
+                                else "number"
+                                if name in ("index", "total")
+                                else "string"
+                            },
+                            created_at=now_ts(),
+                            chain_turn_ids=chain,
+                        )
+                    job_row = await self._store.get_job(job_id)
+                    if job_row is not None:
+                        jobs.append(job_row)
+                    status = "completed"
+                    prev_output = json.dumps(output, ensure_ascii=False)
+                    extracted_output = {"has_item": has_item}
                 elif steps[current_step].get("type") == LOOP_COUNT_DETECTOR_TYPE:
                     # ---- loop-count detector (v4 §4.4; expression executor):
                     # synchronous engine-side evaluation, no provider / process /
@@ -822,6 +961,34 @@ class Engine:
                 else:
                     # ---- agent step ----
                     step = steps[current_step]
+                    conversation = current_step
+                    if step.get("conversation_scope") == "item":
+                        source_step = next(
+                            key[:-5]
+                            for key in step.get("extra_inputs") or []
+                            if key.endswith(".item")
+                            and (steps.get(key[:-5]) or {}).get("type") == FOR_EACH_TYPE
+                        )
+                        current_index = await artifacts_mod.read_artifact_chain(
+                            self._store, chain, f"{source_step}.index"
+                        )
+                        if current_index is None:
+                            return _branch_result(
+                                item,
+                                current_step,
+                                "failed",
+                                None,
+                                None,
+                                finish=(
+                                    "failed",
+                                    "for_each_item_missing",
+                                    f"步骤 {current_step} 未找到当前项",
+                                ),
+                            )
+                        identity = f"{chain[-1]}:{current_step}:{source_step}:{current_index}"
+                        conversation = (
+                            "item_" + hashlib.blake2s(identity.encode(), digest_size=12).hexdigest()
+                        )
                     provider = step.get("provider") or default_provider
                     if not provider:
                         return _branch_result(
@@ -940,7 +1107,7 @@ class Engine:
                         provider=provider,
                         agent=step.get("agent"),
                         workdir=step.get("workdir") or workdir,
-                        conversation=current_step,
+                        conversation=conversation,
                         thought_level=step.get("thought_level"),
                         model=step.get("model"),
                         prompt_json=json.dumps(job_prompt_blocks, ensure_ascii=False),
@@ -962,7 +1129,7 @@ class Engine:
                         model=step.get("model"),
                         job_id=job_id,
                         job_provider=provider,
-                        conversation=current_step,
+                        conversation=conversation,
                         orchestration=handle,
                     )
                     handle.contexts.append(jctx)

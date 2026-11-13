@@ -30,6 +30,7 @@ from podium.conductor.artifacts import write_artifact
 from podium.conductor.engine import SUBMIT_MISSING_HINT, Engine, OrchestrationHandle, merge_usage
 from podium.conductor.jobs import JobOutcome
 from podium.conductor.renderer import environment_hint_block
+from podium.conductor.resume import ResumePlan
 from podium.conductor.turn_exit import classify_turn_exit
 from podium.db import Database
 from podium.ids import new_turn_id, now_ts
@@ -261,6 +262,171 @@ def jobs_of(store: Store, turn_id: str):
 
 
 # ---- Sequential advancement / terminal states / auditing ----
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("items", [[], ["one"], ["one", "two", "three"]])
+async def test_for_each_runs_each_item_once(store, items) -> None:
+    """The plan runs once, each item reaches the body, and the final check ends the turn."""
+    turn_id = new_turn_id()
+    await make_turn(store, "cs_e", turn_id)
+    runner = FakeRunner(store)
+    runner.submit_value = {"plan": items}
+    runner.script("step", "plan", (["tasks"], "completed"))
+    engine = Engine(store=store, bus=Bus(), runner=runner, manager=None)
+    runner.on_submit = engine.resolve_output_submit
+    template = {
+        "name": "items",
+        "entry": "plan",
+        "steps": {
+            "plan": {
+                "provider": "fake",
+                "config": "列出任务",
+                "outputs": [
+                    {"name": "todos", "format": {"type": "list", "items": {"type": "string"}}}
+                ],
+                "routing": [{"when": True, "to": "each"}],
+            },
+            "each": {
+                "type": "for_each",
+                "items": "todos",
+                "routing": [
+                    {"when": [{"output": "has_item", "op": "match", "value": True}], "to": "code"},
+                    {"when": [{"output": "has_item", "op": "match", "value": False}], "to": "end"},
+                ],
+            },
+            "code": {
+                "provider": "fake",
+                "config": "处理当前项",
+                "extra_inputs": ["each.item"],
+                "conversation_scope": "item",
+                "routing": [{"when": True, "to": "review"}],
+            },
+            "review": {
+                "provider": "fake",
+                "config": "检查当前项",
+                "routing": [{"when": True, "to": "mr"}],
+            },
+            "mr": {
+                "provider": "fake",
+                "config": "提交当前项",
+                "routing": [{"when": True, "to": "each"}],
+            },
+        },
+    }
+    await engine.run_turn(
+        turn_id=turn_id,
+        session_id="cs_e",
+        template=template,
+        workdir="/tmp/x",
+        prompt_blocks=[{"type": "text", "text": "开始"}],
+        default_provider="fake",
+    )
+    turn = await store.get_turn(turn_id)
+    assert turn["status"] == "completed", (turn.get("error_code"), turn.get("error_message"))
+    jobs = await store.list_jobs_by_turn(turn_id)
+    assert [job["step_id"] for job in jobs if job["kind"] == "step"] == (
+        ["plan"] + [part for _ in items for part in ("each", "code", "review", "mr")] + ["each"]
+    )
+    prompts = [
+        entry["prompt"]
+        for entry in runner.executions
+        if entry["kind"] == "step" and entry["step"].startswith("item_")
+    ]
+    assert len(prompts) == len(items)
+    assert all(json.dumps(value) in prompt for value, prompt in zip(items, prompts, strict=True))
+    code_jobs = [job for job in jobs if job["step_id"] == "code"]
+    assert len({job["conversation"] for job in code_jobs}) == len(items)
+    final_index = await store.get_artifact(turn_id, "each.index")
+    assert json.loads(final_index["content"]) == len(items)
+
+
+@pytest.mark.asyncio
+async def test_for_each_resume_keeps_failed_item_and_snapshot(store) -> None:
+    """A failed second item is retried while the first item and plan stay complete."""
+    first_turn = new_turn_id()
+    await make_turn(store, "cs_e", first_turn)
+    template = {
+        "name": "items",
+        "entry": "plan",
+        "on_abnormal_exit": "resume",
+        "steps": {
+            "plan": {
+                "provider": "fake",
+                "config": "列出任务",
+                "outputs": [
+                    {"name": "todos", "format": {"type": "list", "items": {"type": "string"}}}
+                ],
+                "routing": [{"when": True, "to": "each"}],
+            },
+            "each": {
+                "type": "for_each",
+                "items": "todos",
+                "routing": [
+                    {"when": [{"output": "has_item", "op": "match", "value": True}], "to": "code"},
+                    {"when": [{"output": "has_item", "op": "match", "value": False}], "to": "end"},
+                ],
+            },
+            "code": {
+                "provider": "fake",
+                "config": "处理",
+                "extra_inputs": ["each.item"],
+                "routing": [{"when": True, "to": "each"}],
+            },
+        },
+    }
+    runner = FakeRunner(store)
+    runner.script("step", "plan", (["tasks"], "completed"))
+    runner.script("step", "code", (["first done"], "completed"), ([], "failed"))
+    runner.submit_value = {"plan": ["one", "two"]}
+    engine = Engine(store=store, bus=Bus(), runner=runner, manager=None)
+    runner.on_submit = engine.resolve_output_submit
+    await engine.run_turn(
+        turn_id=first_turn,
+        session_id="cs_e",
+        template=template,
+        workdir="/tmp/x",
+        prompt_blocks=[{"type": "text", "text": "开始"}],
+        default_provider="fake",
+    )
+    assert (await store.get_turn(first_turn))["status"] == "failed"
+    assert json.loads((await store.get_artifact(first_turn, "each.index"))["content"]) == 1
+
+    second_turn = new_turn_id()
+    await store.insert_turn(
+        turn_id=second_turn,
+        session_id="cs_e",
+        provider=None,
+        agent=None,
+        workdir="/tmp/x",
+        prompt_blocks=[{"type": "text", "text": "继续"}],
+        status="pending",
+        created_at=now_ts(),
+        mode="orchestrated",
+        template_name="items",
+        template_json=json.dumps(template),
+        resumed_from=first_turn,
+    )
+    resumed_runner = FakeRunner(store)
+    resumed_runner.script("step", "code", (["second done"], "completed"))
+    resumed_engine = Engine(store=store, bus=Bus(), runner=resumed_runner, manager=None)
+    await resumed_engine.run_turn(
+        turn_id=second_turn,
+        session_id="cs_e",
+        template=template,
+        workdir="/tmp/x",
+        prompt_blocks=[{"type": "text", "text": "继续"}],
+        default_provider="fake",
+        resume_plan=ResumePlan(start_step="code"),
+    )
+    assert (await store.get_turn(second_turn))["status"] == "completed"
+    assert [
+        job["step_id"]
+        for job in await store.list_jobs_by_turn(second_turn)
+        if job["kind"] == "step"
+    ] == ["code", "each"]
+    assert '"two"' in resumed_runner.executions[0]["prompt"]
+    assert json.loads((await store.get_artifact(second_turn, "each.index"))["content"]) == 2
 
 
 @pytest.mark.asyncio

@@ -312,6 +312,34 @@ async def test_rebuild_bases_skips_damaged_detail_rows(store) -> None:
 
 
 @pytest.mark.asyncio
+async def test_for_each_completed_job_without_transition_resumes_same_entry(store) -> None:
+    """A restart after selecting an item but before routing reuses the saved entry."""
+    await make_session(store)
+    template = make_template(
+        steps={
+            "each": {
+                "type": "for_each",
+                "items": "todos",
+                "routing": [
+                    {"when": [{"output": "has_item", "op": "match", "value": True}], "to": "code"},
+                    {"when": [{"output": "has_item", "op": "match", "value": False}], "to": "end"},
+                ],
+            },
+            "code": {
+                "provider": "fake",
+                "config": "处理",
+                "routing": [{"when": True, "to": "each"}],
+            },
+        }
+    )
+    prev = await make_turn(store, "t1", template=template)
+    await add_job(store, "t1", step_id="each", status="completed")
+    plan, reason = await decide_resume(store, template=template, prev_turn=prev, new_turn_id="t2")
+    assert plan is not None, reason
+    assert plan.start_step == "each"
+
+
+@pytest.mark.asyncio
 async def test_decide_resume_requires_template_declaration(store) -> None:
     """Without on_abnormal_exit=resume declared by the template: always treated as restart."""
     await make_session(store)
