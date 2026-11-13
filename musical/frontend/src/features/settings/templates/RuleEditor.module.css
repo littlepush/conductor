@@ -55,8 +55,12 @@
   min-width: 0;
 }
 
+/* 操作符下拉取最短固定宽度：折叠态只显示一个符号（Issue #157），宽度只够
+   放下「符号 + 下拉箭头 + 字段盒内边距」即可（48px）；此前沿用文字操作符
+   时期（如 ∩ contains_any）的 108px，把条目名与值挤成省略号（Issue #175）。
+   条目选择器与取值控件（conditionField）flex 等分剩余宽度。 */
 .conditionOp {
-  width: 108px;
+  width: 48px;
   flex: none;
 }
 
