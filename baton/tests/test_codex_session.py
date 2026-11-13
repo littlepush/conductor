@@ -34,14 +34,33 @@ SCENARIOS = TESTS_DIR / "fixtures" / "codex_scenarios"
 PROMPT = [{"type": "text", "text": "测试 prompt"}]
 
 
-def make_provider(scenario: str) -> CodexProvider:
-    """以 fake codex app 为后端构建 CodexProvider（command 指向 fake 进程，
-    本身是绝对路径——三层解析的本地覆盖层直接命中）。"""
+@pytest.fixture(scope="module")
+def codex_shim(tmp_path_factory: pytest.TempPathFactory) -> Path:
+    """把 fake app 包成可直接执行的 shim：spawn 形态与真机对齐——
+    command 是二进制本体、`app-server` 是子命令参数。此前用
+    `sys.executable + 脚本路径` 的形态经不起子命令前的全局选项（baton 注入
+    `-c features.…=true` 时会被 python 解释器当成自己的 -c 吃掉），shim 经
+    shebang 直接拉起，注入参数原样到达 fake app 的 sys.argv。"""
+    shim_dir = tmp_path_factory.mktemp("codex_shim")
+    shim = shim_dir / "codex"
+    shim.write_text(
+        "#!/usr/bin/env python3\n"
+        "import runpy\n"
+        f"runpy.run_path({str(FAKE_APP)!r}, run_name='__main__')\n",
+        encoding="utf-8",
+    )
+    shim.chmod(0o755)
+    return shim
+
+
+def make_provider(scenario: str, shim: Path) -> CodexProvider:
+    """以 fake codex app 为后端构建 CodexProvider（command 指向 shim，本身是
+    绝对路径——三层解析的本地覆盖层直接命中）。"""
     entry = ProviderEntry(
         name="codex",
         mode="codex",
-        command=sys.executable,
-        args=[str(FAKE_APP), "--script", str(SCENARIOS / scenario)],
+        command=str(shim),
+        args=["app-server", "--script", str(SCENARIOS / scenario)],
         compat_patch="none",
         metadata_collectors=("codex-rpc",),
         auth_probe="codex",
@@ -79,10 +98,10 @@ def workdir(tmp_path: Path) -> str:
 
 
 @pytest.mark.asyncio
-async def test_new_flow_end_to_end(workdir: str) -> None:
+async def test_new_flow_end_to_end(workdir: str, codex_shim: Path) -> None:
     """new 建会话；事件流 turn_started → chunk/tool/usage → turn_finished；
     usage 五分类直接映射（inputTokens 原生不含缓存读取）。"""
-    provider = make_provider("codex_basic_turn.jsonl")
+    provider = make_provider("codex_basic_turn.jsonl", codex_shim)
     await provider.start()
     session, events = await run_turn(provider, workdir, Binding(None))
 
@@ -126,9 +145,9 @@ async def test_new_flow_end_to_end(workdir: str) -> None:
 
 
 @pytest.mark.asyncio
-async def test_resume_flow_binding(workdir: str) -> None:
+async def test_resume_flow_binding(workdir: str, codex_shim: Path) -> None:
     """binding 命中走 thread/resume（threadId 方式）。"""
-    provider = make_provider("codex_resume_interrupt.jsonl")
+    provider = make_provider("codex_resume_interrupt.jsonl", codex_shim)
     await provider.start()
     session = await provider.open_session(workdir, Binding("thread_prev_1"))
     assert session.resumed == "resume"
@@ -137,9 +156,9 @@ async def test_resume_flow_binding(workdir: str) -> None:
 
 
 @pytest.mark.asyncio
-async def test_cancel_via_interrupt(workdir: str) -> None:
+async def test_cancel_via_interrupt(workdir: str, codex_shim: Path) -> None:
     """cancel → turn/interrupt → interrupted → cancelled 终态。"""
-    provider = make_provider("codex_resume_interrupt.jsonl")
+    provider = make_provider("codex_resume_interrupt.jsonl", codex_shim)
     await provider.start()
     session = await provider.open_session(workdir, Binding("thread_prev_1"))
     turn = TurnContext(session_id="cs_1", provider="codex")
@@ -163,9 +182,9 @@ async def test_cancel_via_interrupt(workdir: str) -> None:
 
 
 @pytest.mark.asyncio
-async def test_human_request_answer_roundtrip(workdir: str) -> None:
+async def test_human_request_answer_roundtrip(workdir: str, codex_shim: Path) -> None:
     """提问挂起 → human_request 事件 → 决定应答 → 按 itemId 回答 → agent 继续。"""
-    provider = make_provider("codex_question.jsonl")
+    provider = make_provider("codex_question.jsonl", codex_shim)
     await provider.start()
     session = await provider.open_session(workdir, Binding(None))
     turn = TurnContext(session_id="cs_1", provider="codex")
@@ -210,9 +229,9 @@ async def test_human_request_answer_roundtrip(workdir: str) -> None:
 
 
 @pytest.mark.asyncio
-async def test_question_self_resolved_by_item_terminal(workdir: str) -> None:
+async def test_question_self_resolved_by_item_terminal(workdir: str, codex_shim: Path) -> None:
     """提问挂起期间对应 item 到达终态 → 关闭挂起并上报 human_request_closed。"""
-    provider = make_provider("codex_question_self_resolved.jsonl")
+    provider = make_provider("codex_question_self_resolved.jsonl", codex_shim)
     await provider.start()
     session = await provider.open_session(workdir, Binding(None))
     turn = TurnContext(session_id="cs_1", provider="codex")
@@ -236,9 +255,9 @@ async def test_question_self_resolved_by_item_terminal(workdir: str) -> None:
 
 
 @pytest.mark.asyncio
-async def test_turn_start_ladder_degrades_effort(workdir: str) -> None:
+async def test_turn_start_ladder_degrades_effort(workdir: str, codex_shim: Path) -> None:
     """turn/start 原样被拒 → 去 effort 重试成功：thought_level 降级原因记录。"""
-    provider = make_provider("codex_reject_then_ok.jsonl")
+    provider = make_provider("codex_reject_then_ok.jsonl", codex_shim)
     await provider.start()
     session = await provider.open_session(
         workdir, Binding(None), thought_level="ultra", model="gpt-6.1-sol"
@@ -259,13 +278,13 @@ async def test_turn_start_ladder_degrades_effort(workdir: str) -> None:
 
 
 @pytest.mark.asyncio
-async def test_turn_start_strips_provider_prefix_from_model(workdir: str) -> None:
+async def test_turn_start_strips_provider_prefix_from_model(workdir: str, codex_shim: Path) -> None:
     """目录 id 形态的 --model（openai/gpt-5.6-sol）下发前还原成 codex 原生裸名。
 
     codex 的 model/list 返回裸 id，目录里的 provider 前缀是采集层拼的；
     带前缀原样下发会被 codex 拒（modelNotFound，GitLab Issue #179）。
     """
-    provider = make_provider("codex_basic_turn.jsonl")
+    provider = make_provider("codex_basic_turn.jsonl", codex_shim)
     await provider.start()
     session = await provider.open_session(workdir, Binding(None), model="openai/gpt-5.6-sol")
     turn = TurnContext(session_id="cs_1", provider="codex")
@@ -291,7 +310,7 @@ def test_native_model_id_variants() -> None:
 
 
 @pytest.mark.asyncio
-async def test_turn_start_sends_sandbox_policy(workdir: str) -> None:
+async def test_turn_start_sends_sandbox_policy(workdir: str, codex_shim: Path) -> None:
     """turn/start 带沙箱策略（Issue #187）：dangerFullAccess 全放开。
 
     受限沙箱（#182 的 workspace-write）实测把 Chrome（子进程继承 seatbelt
@@ -299,7 +318,7 @@ async def test_turn_start_sends_sandbox_policy(workdir: str) -> None:
     全拦下；编排场景与 kimi / zcode / cursor 的无沙箱形态对齐。turn 级
     覆盖还负责把旧版本 binding 恢复的线程抬到全放开。
     """
-    provider = make_provider("codex_basic_turn.jsonl")
+    provider = make_provider("codex_basic_turn.jsonl", codex_shim)
     await provider.start()
     session = await provider.open_session(workdir, Binding(None))
     turn = TurnContext(session_id="cs_1", provider="codex")
@@ -314,7 +333,7 @@ async def test_turn_start_sends_sandbox_policy(workdir: str) -> None:
 
 
 @pytest.mark.asyncio
-async def test_turn_start_ladder_degrades_sandbox_policy(workdir: str) -> None:
+async def test_turn_start_ladder_degrades_sandbox_policy(workdir: str, codex_shim: Path) -> None:
     """sandboxPolicy 被拒（旧版 codex）→ 梯子去掉后成功：降级原因记录。
 
     梯子顺序：原样 → 去 effort → 去 model → 去 sandboxPolicy——model 与
@@ -322,7 +341,7 @@ async def test_turn_start_ladder_degrades_sandbox_policy(workdir: str) -> None:
     （新线程同为全放开），sandbox_apply_error 上报可见，thought_level /
     model 不降级。
     """
-    provider = make_provider("codex_reject_sandbox.jsonl")
+    provider = make_provider("codex_reject_sandbox.jsonl", codex_shim)
     await provider.start()
     session = await provider.open_session(
         workdir, Binding(None), thought_level="ultra", model="gpt-6.1-sol"
@@ -346,9 +365,9 @@ async def test_turn_start_ladder_degrades_sandbox_policy(workdir: str) -> None:
 
 
 @pytest.mark.asyncio
-async def test_turn_start_all_rejected_errors_out(workdir: str) -> None:
+async def test_turn_start_all_rejected_errors_out(workdir: str, codex_shim: Path) -> None:
     """全部候选被拒 → error 收尾（合成 turn_finished），不悬挂。"""
-    provider = make_provider("codex_reject_turn_start.jsonl")
+    provider = make_provider("codex_reject_turn_start.jsonl", codex_shim)
     await provider.start()
     session = await provider.open_session(workdir, Binding(None))
     turn = TurnContext(session_id="cs_1", provider="codex")
@@ -362,9 +381,9 @@ async def test_turn_start_all_rejected_errors_out(workdir: str) -> None:
 
 
 @pytest.mark.asyncio
-async def test_process_crash_reports_connection_lost(workdir: str) -> None:
+async def test_process_crash_reports_connection_lost(workdir: str, codex_shim: Path) -> None:
     """进程崩溃 → agent_connection_lost error 事件 + error 终态。"""
-    provider = make_provider("codex_crash.jsonl")
+    provider = make_provider("codex_crash.jsonl", codex_shim)
     await provider.start()
     session = await provider.open_session(workdir, Binding(None))
     turn = TurnContext(session_id="cs_1", provider="codex")
@@ -377,13 +396,30 @@ async def test_process_crash_reports_connection_lost(workdir: str) -> None:
 
 
 @pytest.mark.asyncio
-async def test_agent_param_rejected(workdir: str) -> None:
+async def test_agent_param_rejected(workdir: str, codex_shim: Path) -> None:
     """--agent 显式传值 → 启动自检失败（codex 无 agent 词表）。"""
-    provider = make_provider("codex_basic_turn.jsonl")
+    provider = make_provider("codex_basic_turn.jsonl", codex_shim)
     await provider.start()
     with pytest.raises(StartupCheckError):
         await provider.open_session(workdir, Binding(None), agent="yolo")
     await provider.stop()
+
+
+@pytest.mark.asyncio
+async def test_spawn_args_force_blocking_question(workdir: str, codex_shim: Path) -> None:
+    """spawn 参数恒定注入 -c 强制阻塞式提问（Issue #193）：feature 覆盖
+    必须传达到子进程，且排在场景参数（真机形态里的子命令）之前。"""
+    provider = make_provider("codex_basic_turn.jsonl", codex_shim)
+    await provider.start()
+    session = await provider.open_session(workdir, Binding(None))
+    await session.close()
+    argv_lines = [m for m in read_markers(workdir) if m.startswith("argv:")]
+    assert argv_lines, "fake app 未记录启动参数"
+    argv = json.loads(argv_lines[0][len("argv:") :])
+    assert "-c" in argv
+    flag_index = argv.index("features.default_mode_request_user_input=true")
+    assert argv[flag_index - 1] == "-c"
+    assert flag_index < argv.index("--script")
 
 
 # ---- metadata 采集（CodexRpcCollector 解析纯函数 + fake 端到端） ----

@@ -246,7 +246,9 @@ class FakeCodexApp:
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--script", required=True, help="场景 JSONL 文件")
-    args = parser.parse_args()
+    # baton spawn 时在子命令前注入 -c 进程级覆盖（Issue #193 强制阻塞式提问）；
+    # 未知参数一律忽略，与真机 codex 遇到不认识 feature 键的行为一致
+    args, _unknown = parser.parse_known_args()
     ops: list[dict] = []
     with open(args.script, encoding="utf-8") as handle:
         for line in handle:
@@ -254,7 +256,10 @@ def main() -> None:
             if not line or line.startswith("#"):
                 continue
             ops.append(json.loads(line))
-    FakeCodexApp(ops).run()
+    app = FakeCodexApp(ops)
+    # 启动参数全文记进 marker，测试据此断言 spawn 覆盖确实传达到了子进程
+    app._mark(f"argv:{json.dumps(sys.argv, ensure_ascii=False)}")  # noqa: SLF001
+    app.run()
 
 
 if __name__ == "__main__":

@@ -32,6 +32,8 @@ server 决定；载荷的 itemId 用作 tool_call_id（未决去重的标识键�
 终态而提问仍挂起时关闭全部挂起提问并上报 human_request_closed——codex 的
 requestUserInput 带 autoResolutionMs（已 deprecated、改由 isBlocking 承载），
 存在 agent 自动作答的历史行为，防护沿 zcode AskUserQuestion 的既定方案。
+spawn 时恒定注入 -c 进程级 feature 覆盖强制阻塞式提问（Issue #193，见
+_FORCE_BLOCKING_QUESTION_ARGS）。
 
 失败路径：agent 崩溃 / 协议错误 → error 事件 + 合成 turn_finished(error)，
 server 的 turn 状态机不悬空；turn/start 被拒（RpcError）同样走 error 收尾。
@@ -89,6 +91,21 @@ logger = logging.getLogger("baton.codex.session")
 
 # prompt 摘要截断长度（turn_started 的 prompt_summary）
 _SUMMARY_MAX = 50
+
+# 强制阻塞式提问的 spawn 覆盖（Issue #193）：codex 的提问有两套机制——阻塞式
+# request_user_input（原生只在 Plan 模式可用，走 item/tool/requestUserInput
+# 反向请求，本 provider 已实现整条链路）与执行模式默认注入的异步工具
+# request_user_input_async（立即返回 accepted、不产生任何 item 或反向请求，
+# 编排链路完全感知不到，提问在 codex 自有界面上凭空消失）。feature 开关
+# default_mode_request_user_input 把阻塞式工具带进默认执行模式；-c 是进程级
+# 覆盖，不写用户 config.toml，旧版本遇到不认识的 feature 键静默忽略
+# （0.169.0-alpha.11.1 真机验证，不拒启），因此无须版本判定、恒定传参。
+# 注意打开后两套工具并存，模型仍可能自选异步工具——异步形态的归一上报
+# （rawResponseItem 通知翻译）另立 issue 跟踪，不在本次范围。
+_FORCE_BLOCKING_QUESTION_ARGS: tuple[str, ...] = (
+    "-c",
+    "features.default_mode_request_user_input=true",
+)
 
 # initialize 应答的 userAgent 里 CLI 版本的形态（真机实测：
 # "baton-probe/0.167.0-alpha.4.1 (Mac OS 26.6.2; arm64) …"）
@@ -166,7 +183,9 @@ class CodexProvider:
         command = self._entry.command
         transport = AgentTransport(
             command=command,
-            args=list(self._entry.args),
+            # -c 覆盖必须排在子命令之前（codex 全局选项），catalog 的
+            # app-server 恒在 entry.args 首位，前置拼接即正确
+            args=[*_FORCE_BLOCKING_QUESTION_ARGS, *self._entry.args],
             cwd=workdir,
             on_line=lambda message: rpc.handle_message(message),
             on_malformed=lambda raw: rpc.handle_malformed(raw),
