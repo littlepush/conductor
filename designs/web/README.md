@@ -55,7 +55,7 @@
 | `S3.4-设置-Providers.png` | 设置：模型服务商列表 |
 | `S3.5-设置-Storage.png` | 设置：存储 |
 | `S3.6-设置-About.png` | 设置：关于（版本信息 + 居中大 Logo） |
-| `S3.7-设置-Statistics.png` | 设置：统计页（服务器侧指标，自 STORAGE 页拆出） |
+| `S3.7-设置-Statistics.png` | 设置：统计页旧定稿图；新增 provider 占比、五类 token 与趋势图的设计差异见 `musical/frontend/visual/calibration/statistics-charts/README.md`，待 Penpot 改稿导出 |
 | `S3.8-设置-扩展配置.png` | 设置：扩展配置基准态（2026-11-07 Issue #65 返工后 = 同步状态条 + AGENTS.md 编辑 + MCP 服务器 + Skills 四区、全英文；此图仍为旧五区版，待 Penpot 回流重出） |
 | `S3.8.1-设置-扩展配置-MCP编辑抽屉.png` | 设置：MCP 编辑抽屉（http 形态场景 + stdio 形态解剖条带；值页签组 = base + 按 provider 覆盖；待 Penpot 回流重出，页签原标注「公共值」现界面为英文 base） |
 

@@ -435,7 +435,23 @@ export interface StatsResponse {
   sessions: { total: number; active: number; waiting: number };
   daily_turns: { date: string; count: number }[];
   provider_share: { provider: string; tokens: number; pct: number }[];
+  range?: { start: string; end: string };
+  coverage?: { turns: number; reported_turns: number };
+  provider_tokens?: (TokenBreakdown & { provider: string })[];
+  daily_tokens?: (TokenBreakdown & { date: string; providers: (TokenBreakdown & { provider: string })[] })[];
+  trend_history?: (TokenBreakdown & { date: string })[];
   outcomes: { status: string; count: number; pct: number }[];
+}
+
+/** 五类互斥的 token 用量与上报次数。 */
+export interface TokenBreakdown {
+  input: number;
+  output: number;
+  cache_read: number;
+  cache_write: number;
+  reasoning_output: number;
+  total: number;
+  reported_turns: number;
 }
 
 /** 附件上传响应条目（api.md §15）。 */

@@ -137,7 +137,15 @@ S2 与 S3 顶栏同一规格（高 50、bg-panel + 下边线）：Logo 组（`C 
 
 | 控件 | 去向 · 结果 |
 | --- | --- |
-| 七组指标卡 | 数据来源：GET /api/stats?daily_days=7\|30（已实现，见 podium api.md §14） |
+| 本地存储清理项 | 清理对应的浏览器本地数据 |
+
+## S3.7 Statistics
+
+服务器选择限定统计来源；7d / 30d 统一切换所有窗口指标。摘要显示 token 总量、每日平均、turn 数和当前会话数。环形图显示 provider token 占比，列表列出数量与百分比；按 provider 的横向柱图展示 input、output、cache read、cache write、reasoning 五类 token。趋势图按 UTC 自然日显示每日用量，可选单个 provider；30d 的全部 provider 视图可切换最近 7 天合计。每日 turn 数、turn 结果和 job 数放在次要区域。未上报 token 的日期显示“—”，与真实零值区分。S3.7 旧定稿图尚未包含这些图表，视觉差异见 `musical/frontend/visual/calibration/statistics-charts/README.md`。
+
+| 控件 | 去向 · 结果 |
+| --- | --- |
+| 统计图表 | 数据来源：GET /api/stats?daily_days=7\|30（见 podium api.md §14） |
 
 ## S3.8 扩展配置
 

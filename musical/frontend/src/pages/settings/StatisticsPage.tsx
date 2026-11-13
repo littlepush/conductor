@@ -8,11 +8,11 @@ import { useServersHealth } from "../../features/settings/hooks";
 import {
   mapDailyBars,
   mapOutcomeSegments,
-  mapShareBars,
   mapStatCards,
 } from "../../features/settings/mappers";
 import { fetchStats } from "../../lib/api/stats";
 import type { StatsResponse } from "../../lib/api/types";
+import { formatTokenCount } from "../../lib/format";
 import { useFixture } from "../../lib/fixture";
 import { queryKeys } from "../../lib/query";
 import { selectActiveServer, useServersStore } from "../../stores/servers";
@@ -34,7 +34,14 @@ const DAILY_TABS = [
   { key: "30", label: "30d" },
 ];
 
-const SHARE_COLORS = ["var(--ok)", "var(--info)", "var(--warn)"] as const;
+const CHART_COLORS = ["var(--accent)", "var(--info)", "var(--warn)", "var(--text-secondary)", "var(--text-dim)"];
+const TOKEN_TYPES = [
+  { key: "input", label: "Input" },
+  { key: "output", label: "Output" },
+  { key: "cache_read", label: "Cache read" },
+  { key: "cache_write", label: "Cache write" },
+  { key: "reasoning_output", label: "Reasoning" },
+] as const;
 
 export function StatisticsPage() {
   const servers = useServersStore((s) => s.servers);
@@ -111,7 +118,7 @@ function StatisticsBody({
   );
 }
 
-function ServerStats({
+export function ServerStats({
   stats,
   dailyDays,
   onDailyDays,
@@ -120,35 +127,47 @@ function ServerStats({
   dailyDays: "7" | "30";
   onDailyDays: (key: string) => void;
 }) {
+  const [trendProvider, setTrendProvider] = useState("all");
+  const [trendMode, setTrendMode] = useState<"daily" | "rolling">("daily");
+  const [nonzeroOnly, setNonzeroOnly] = useState(false);
   const cards = mapStatCards(stats);
   const dailyBars = mapDailyBars(stats.daily_turns);
-  const shareBars = mapShareBars(stats.provider_share);
   const outcomeSegments = mapOutcomeSegments(stats.outcomes);
+  const providers = stats.provider_tokens?.filter((item) => item.total > 0) ?? [];
+  const maxType = Math.max(0, ...providers.flatMap((item) => TOKEN_TYPES.map((type) => item[type.key])));
+  const shares = stats.provider_share.filter((item) => item.tokens > 0);
+  const topShares = shares.slice(0, 4).map((item) => ({ name: item.provider, tokens: item.tokens }));
+  const otherTokens = shares.slice(4).reduce((sum, item) => sum + item.tokens, 0);
+  if (otherTokens > 0) topShares.push({ name: "Other", tokens: otherTokens });
+  const shareTotal = topShares.reduce((sum, item) => sum + item.tokens, 0);
+  const exactPcts = topShares.map((item) => item.tokens * 100 / shareTotal);
+  const roundedPcts = exactPcts.map(Math.floor);
+  const remainderOrder = exactPcts.map((pct, index) => ({ index, fraction: pct - roundedPcts[index] })).sort((a, b) => b.fraction - a.fraction);
+  for (const item of remainderOrder.slice(0, 100 - roundedPcts.reduce((sum, pct) => sum + pct, 0))) roundedPcts[item.index] += 1;
+  const dailyTokens = stats.daily_tokens ?? [];
+  const rolling = trendMode === "rolling" && dailyDays === "30" && trendProvider === "all" && stats.trend_history?.length === 6;
+  const trendHistory = [...(stats.trend_history ?? []), ...dailyTokens];
+  const trendValues = dailyTokens.map((day, index) => rolling
+    ? trendHistory.slice(index, index + 7).reduce((sum, item) => sum + item.total, 0)
+    : trendProvider === "all" ? day.total : day.providers.find((item) => item.provider === trendProvider)?.total ?? 0);
+  const trendMax = Math.max(0, ...trendValues);
 
   return (
     <>
+      <div className={styles.windowRow}><span>USAGE · LAST {dailyDays} UTC DAYS</span><Tabs tabs={DAILY_TABS} active={dailyDays} onChange={onDailyDays} className={styles.dailyTabs} /></div>
       <div className={styles.cards}>
+        <div className={styles.statCard}>
+          <span className={styles.statLabel}>TOKENS · {dailyDays}d</span>
+          <span className={styles.statValue}>{stats.tokens.available ? cards.tokens.total : "—"}</span>
+          <span className={styles.statSub}>{stats.coverage ? `${stats.coverage.reported_turns} / ${stats.coverage.turns} turns reported` : "token reporting unavailable"}</span>
+        </div>
+        <div className={styles.statCard}><span className={styles.statLabel}>DAILY AVERAGE</span><span className={styles.statValue}>{stats.tokens.available ? formatTokenCount(stats.tokens.total / Number(dailyDays)) : "—"}</span><span className={styles.statSub}>tokens per UTC day</span></div>
         <div className={styles.statCard}>
           <span className={styles.statLabel}>TURNS · {dailyDays}d</span>
           <span className={styles.statValue}>{cards.turns.count}</span>
           {cards.turns.delta !== null && (
             <span className={styles.statSub}>↑ {cards.turns.delta}% vs prev {dailyDays}d</span>
           )}
-        </div>
-        {stats.tokens.available && (
-          <div className={styles.statCard}>
-            <span className={styles.statLabel}>TOKENS · {dailyDays}d</span>
-            <span className={styles.statValue}>{cards.tokens.total}</span>
-            <span className={styles.statSub}>
-              in {cards.tokens.input} · out {cards.tokens.output} · cache r {cards.tokens.cacheRead} ·
-              cache w {cards.tokens.cacheWrite} · reasoning {cards.tokens.reasoningOutput}
-            </span>
-          </div>
-        )}
-        <div className={styles.statCard}>
-          <span className={styles.statLabel}>JOBS · {dailyDays}d</span>
-          <span className={styles.statValue}>{cards.jobs.count}</span>
-          <span className={styles.statSub}>incl. {cards.jobs.formatterCount} formatter</span>
         </div>
         <div className={styles.statCard}>
           <span className={styles.statLabel}>SESSIONS · now</span>
@@ -159,16 +178,55 @@ function ServerStats({
         </div>
       </div>
 
+      <div className={styles.chartGrid}>
+        <section className={styles.panel} aria-label="Provider token share">
+          <div className={styles.panelLabel}>PROVIDER SHARE · TOKENS</div>
+          {shareTotal === 0 ? <p className={styles.empty}>No token data reported</p> : <div className={styles.shareLayout}>
+            <div className={styles.donutWrap}>
+              <svg className={styles.donut} viewBox="0 0 120 120" role="img" aria-label="Provider token share chart">
+                <circle cx="60" cy="60" r="46" fill="none" stroke="var(--bg-inset)" strokeWidth="16" />
+                {topShares.map((share, index) => {
+                  const length = share.tokens / shareTotal * 289.027;
+                  const offset = topShares.slice(0, index).reduce((sum, item) => sum + item.tokens / shareTotal * 289.027, 0);
+                  return <circle key={share.name} cx="60" cy="60" r="46" fill="none" stroke={CHART_COLORS[index]} strokeWidth="16" strokeDasharray={`${length} 289.027`} strokeDashoffset={-offset} transform="rotate(-90 60 60)"><title>{share.name}: {roundedPcts[index]}% · {share.tokens.toLocaleString()} tokens</title></circle>;
+                })}
+              </svg>
+              <div className={styles.donutCenter}><strong>{formatTokenCount(shareTotal)}</strong><span>tokens</span></div>
+            </div>
+            <div className={styles.donutList}>
+              {topShares.map((share, index) => <div className={styles.donutRow} key={share.name}><span className={styles.legendDot} style={{ background: CHART_COLORS[index] }} /><span>{share.name}</span><span>{formatTokenCount(share.tokens)}</span><strong>{roundedPcts[index]}%</strong></div>)}
+              {shares.length > 4 && <details><summary>Show providers in Other</summary>{shares.slice(4).map((item) => <div key={item.provider}>{item.provider} · {item.tokens.toLocaleString()}</div>)}</details>}
+            </div>
+          </div>}
+        </section>
+        <section className={styles.panel} aria-label="Token categories by provider">
+          <div className={styles.panelHead}><span className={styles.panelLabel}>TOKEN TYPES BY PROVIDER</span><span className={styles.spacer} /><label className={styles.controlLabel}><input type="checkbox" checked={nonzeroOnly} onChange={(event) => setNonzeroOnly(event.target.checked)} /> Nonzero only</label></div>
+          {providers.length === 0 ? <p className={styles.empty}>No provider token breakdown</p> : <div className={styles.providerGroups}>{providers.map((provider) => <div className={styles.providerGroup} key={provider.provider}>
+            <div className={styles.providerHead}><strong>{provider.provider}</strong><span>{formatTokenCount(provider.total)} tokens</span></div>
+            {TOKEN_TYPES.filter((type) => !nonzeroOnly || provider[type.key] > 0).map((type, index) => <div className={styles.typeRow} key={type.key} tabIndex={0} title={`${provider.provider} · ${type.label}: ${provider[type.key].toLocaleString()} tokens`}><span>{type.label}</span><span className={styles.typeTrack}><span style={{ width: `${maxType ? provider[type.key] / maxType * 100 : 0}%`, background: CHART_COLORS[index] }} /></span><strong>{formatTokenCount(provider[type.key])}</strong></div>)}
+          </div>)}</div>}
+        </section>
+      </div>
+
+      <section className={styles.panel} aria-label="Daily token trend">
+        <div className={styles.panelHead}><span className={styles.panelLabel}>TOKEN TREND · UTC</span><span className={styles.spacer} /><div className={styles.trendControls}>
+          <select aria-label="Trend provider" value={trendProvider} onChange={(event) => { setTrendProvider(event.target.value); setTrendMode("daily"); }}><option value="all">All providers</option>{providers.map((item) => <option key={item.provider} value={item.provider}>{item.provider}</option>)}</select>
+          {dailyDays === "30" && trendProvider === "all" && stats.trend_history?.length === 6 && <select aria-label="Trend grouping" value={trendMode} onChange={(event) => setTrendMode(event.target.value as "daily" | "rolling")}><option value="daily">Daily</option><option value="rolling">Last 7 days</option></select>}
+        </div></div>
+        {dailyTokens.length === 0 || !stats.tokens.available ? <p className={styles.empty}>No token data reported</p> : <><div className={styles.trendChart}>{dailyTokens.map((day, index) => {
+          const reported = trendProvider === "all" ? day.reported_turns : day.providers.find((item) => item.provider === trendProvider)?.reported_turns ?? 0;
+          const unavailable = reported === 0 && !rolling;
+          return <div className={styles.trendColumn} key={day.date} tabIndex={0} title={`${day.date}: ${unavailable ? "not reported" : `${trendValues[index].toLocaleString()} tokens`}`} aria-label={`${day.date}: ${unavailable ? "not reported" : `${trendValues[index].toLocaleString()} tokens`}`}>
+          <span className={styles.trendValue}>{dailyDays === "7" || index % 5 === 0 ? unavailable ? "—" : formatTokenCount(trendValues[index]) : ""}</span>
+          <span className={`${styles.trendBar} ${unavailable ? styles.noReport : ""}`} style={{ height: `${trendMax ? Math.max(2, trendValues[index] / trendMax * 110) : 2}px` }} />
+          <span className={styles.trendDate}>{dailyDays === "7" || index % 5 === 0 || index === dailyTokens.length - 1 ? day.date.slice(5) : ""}</span>
+        </div>; })}</div><div className={styles.trendNote}>UTC calendar days{stats.range?.end === new Date().toISOString().slice(0, 10) ? " · today is still in progress" : ""} · — means no token data reported</div></>}
+      </section>
+
       <div className={styles.panel}>
         <div className={styles.panelHead}>
           <span className={styles.panelLabel}>DAILY TURNS</span>
           <span className={styles.spacer} />
-          <Tabs
-            tabs={DAILY_TABS}
-            active={dailyDays}
-            onChange={onDailyDays}
-            className={styles.dailyTabs}
-          />
         </div>
         <div className={styles.bars}>
           {dailyBars.map((bar) => (
@@ -179,27 +237,6 @@ function ServerStats({
                 style={{ height: `${Math.max(Math.round(bar.heightPct * 0.55 * 10) / 10, 2)}px` }}
                 title={`${bar.date}: ${bar.count}`}
               />
-            </div>
-          ))}
-        </div>
-      </div>
-
-      <div className={`${styles.panel} ${styles.compactPanel}`}>
-        <div className={styles.panelHead}>
-          <span className={styles.panelLabel}>PROVIDER SHARE · tokens {dailyDays}d</span>
-        </div>
-        <div className={styles.shareRows}>
-          {shareBars.map((share) => (
-            <div className={styles.shareRow} key={share.provider}>
-              <span className={styles.shareName}>{share.provider}</span>
-              <span className={styles.shareTrack}>
-                {/* 填充条宽 = 占轨道的百分比（pct 直接换算 width 百分比） */}
-                <span
-                  className={styles.shareFill}
-                  style={{ width: `${share.pct}%`, background: SHARE_COLORS[share.colorIndex] }}
-                />
-              </span>
-              <span className={styles.sharePct}>{share.pct}%</span>
             </div>
           ))}
         </div>
@@ -239,6 +276,7 @@ function ServerStats({
             </span>
           ))}
         </div>
+        <div className={styles.jobsNote}>Jobs {cards.jobs.count} · including {cards.jobs.formatterCount} formatter</div>
       </div>
     </>
   );

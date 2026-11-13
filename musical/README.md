@@ -113,7 +113,7 @@ musical/
 | `#/settings/templates/:name?server=` | 设置 - 编排画布（S3.3：Step Node / 转移连线 / STEP INSPECTOR 三页签 / 右栏三态：模板设置 · Step 检查 · 转移规则面板（点连线打开，Issue #95 方案 B）/ 模板设置抽屉 / 服务端校验（调 POST /api/templates/validate 展示，模板校验单点化）/ SAVE 双写规则体与画布） |
 | `#/settings/providers` | 设置 - Providers（S3.4：metadata 信封表 + REFRESH + 缓存头；Issue #184 起全量接口为 podium 缓存拼装——REFRESH 异步强刷（立即返回旧值、按钮进入 COLLECTING… 状态、`metadata_updated` 帧驱动逐 provider 更新、collecting 名单清空后恢复），查询键与 Composer 同用 metadata 键随帧自动重拉） |
 | `#/settings/storage` | 设置 - 存储（S3.5：本地键位清理 + stats 七组指标） |
-| `#/settings/statistics` | 设置 - 统计（S3.7：服务器侧指标，自 STORAGE 拆出） |
+| `#/settings/statistics` | 设置 - 统计（S3.7：7/30 天 token 总量、provider 占比与分类、每日趋势及 turn 结果） |
 | `#/settings/extensions` | 设置 - 扩展配置（S3.8：同步状态条 + AGENTS.md 编辑 + MCP 服务器（值页签组抽屉）+ Skills 四区，界面全英文；写成功自动触发同步，页面轮询 GET /api/sync） |
 | `#/settings/about` | 设置 - 关于（S3.6：真实 health 的 version / protocol） |
 | `#/_dev/controls`、`#/_dev/component/<名>`、`#/_dev/page/s3-6` | 开发专用：控件预览、组件截图、定标静态壳（**仅 DEV 构建注册**，不进生产产物） |

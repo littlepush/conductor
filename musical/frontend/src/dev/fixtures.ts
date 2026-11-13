@@ -414,19 +414,49 @@ const FIXTURE_SESSIONS: Pick<StatsResponse, "sessions"> = {
   sessions: { total: 8, active: 1, waiting: 1 },
 };
 
+function withChartData(stats: StatsResponse): StatsResponse {
+  const keys = ["input", "output", "cache_read", "cache_write", "reasoning_output"] as const;
+  const providerTokens = stats.provider_share.map((share, index) => {
+    const parts = Object.fromEntries(keys.map((key) => {
+      const earlier = stats.provider_share.slice(0, index).reduce((sum, item) => sum + Math.round(stats.tokens[key] * item.tokens / stats.tokens.total), 0);
+      const value = index === stats.provider_share.length - 1 ? stats.tokens[key] - earlier : Math.round(stats.tokens[key] * share.tokens / stats.tokens.total);
+      return [key, value];
+    })) as Record<(typeof keys)[number], number>;
+    return { provider: share.provider, ...parts, total: Object.values(parts).reduce((sum, value) => sum + value, 0), reported_turns: 30 };
+  });
+  const days = stats.daily_turns;
+  const weights = days.map((day) => Math.max(day.count, 1));
+  const weightTotal = weights.reduce((sum, value) => sum + value, 0);
+  const dailyTokens = days.map((day, index) => {
+    const parts = Object.fromEntries(keys.map((key) => {
+      const earlier = weights.slice(0, index).reduce((sum, weight) => sum + Math.round(stats.tokens[key] * weight / weightTotal), 0);
+      return [key, index === days.length - 1 ? stats.tokens[key] - earlier : Math.round(stats.tokens[key] * weights[index] / weightTotal)];
+    })) as Record<(typeof keys)[number], number>;
+    return { date: day.date, ...parts, total: Object.values(parts).reduce((sum, value) => sum + value, 0), reported_turns: day.count, providers: providerTokens.map((provider) => ({
+      ...provider, total: Math.round(provider.total * weights[index] / weightTotal),
+    })) };
+  });
+  const first = new Date(`${days[0].date}T00:00:00Z`);
+  const trendHistory = Array.from({ length: 6 }, (_, index) => ({
+    date: new Date(first.getTime() - (6 - index) * 86400000).toISOString().slice(0, 10),
+    input: 0, output: 0, cache_read: 0, cache_write: 0, reasoning_output: 0, total: 0, reported_turns: 0,
+  }));
+  return { ...stats, range: { start: days[0].date, end: days[days.length - 1].date }, coverage: { turns: stats.turns.count, reported_turns: stats.turns.count - 8 }, provider_tokens: providerTokens, daily_tokens: dailyTokens, trend_history: trendHistory };
+}
+
 const FIXTURE_STATS: Record<"7" | "30", StatsResponse> = {
-  "7": {
+  "7": withChartData({
     ...FIXTURE_STATS_BY_WINDOW["7"],
     ...FIXTURE_SESSIONS,
     ...WINDOWED_STATS["7"],
     daily_turns: dailyEntries(7, DESIGN_DAILY_COUNTS),
-  },
-  "30": {
+  }),
+  "30": withChartData({
     ...FIXTURE_STATS_BY_WINDOW["30"],
     ...FIXTURE_SESSIONS,
     ...WINDOWED_STATS["30"],
     daily_turns: dailyEntries(30, DESIGN_DAILY_COUNTS),
-  },
+  }),
 };
 
 export interface StorageFixtureData {

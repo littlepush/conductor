@@ -71,8 +71,11 @@ export const TARGETS = [
     // 卡行高 +25px，下方三个面板整排下移（包围盒底边漂移 25px，bboxTolerance
     // 14 → 32）；测试数据数值随五分类口径重算。实测 6.704%，冻结偏差线 7.2%。
     // 定稿图回流重导出后与 s37-mixed-window 一并重定标，届时两清单重评。
-    deviation: 0.072,
-    bboxTolerance: 32,
+    // Issue #192：新增环形图、分类柱图和每日 token 趋势；旧定稿图尚无这些区块。
+    // 2026-11-13 实测差异 8.569%、bottom 漂移 351px。偏差清单见
+    // visual/calibration/statistics-charts/README.md；Penpot 需登录后改稿重导出。
+    deviation: 0.09,
+    bboxTolerance: 380,
   },
   {
     name: "S3.6",
