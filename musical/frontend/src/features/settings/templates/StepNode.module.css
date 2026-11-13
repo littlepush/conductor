@@ -12,6 +12,16 @@
   overflow: hidden;
 }
 
+.node.human {
+  background: linear-gradient(to bottom, var(--bg-elevated) 0 34px, var(--bg-panel) 34px);
+}
+
+.node.control {
+  background: var(--bg-inset);
+  border-left: 4px solid var(--border-strong);
+  padding-left: 9px;
+}
+
 /* 选中态：accent 描边 + 柔光（S3.3 定稿图 clara_review 的高亮形态） */
 .node.selected {
   border-color: var(--accent);

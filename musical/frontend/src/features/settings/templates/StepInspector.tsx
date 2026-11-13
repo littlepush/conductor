@@ -64,7 +64,7 @@ function parseOptionalInt(text: string): number | null {
 export function StepInspector({ draft, step, tab, onTabChange, metadata, onPatchStep, onRemoveStep }: StepInspectorProps) {
   const [confirmingDelete, setConfirmingDelete] = useState(false);
   const isHuman = step.type === "human";
-  const isDetector = step.type === "loop_count_detector";
+  const isDetector = step.type === "loop_count_detector" || step.type === "for_each";
 
   // 页签集按 type 显式分派（#138：detector 的 I/O 页签可见但空白就是这个借用式
   // 写法的疏漏——只吞内容没藏页签）；不可用页签回退 Basic
@@ -147,9 +147,22 @@ function LoopCheckFields({ draft, step, onPatchStep }: { draft: TemplateDraft; s
   );
 }
 
+function ForEachFields({ draft, step, onPatchStep }: { draft: TemplateDraft; step: StepDraft; onPatchStep: (patch: Partial<StepDraft>) => void }) {
+  const lists = draft.steps.flatMap((writer) => writer.outputs
+    .filter((entry) => entry.format.type === "list" && entry.name !== "")
+    .map((entry) => ({ value: entry.name, label: `${entry.name} · ${entry.format.items?.type ?? "item"}` })));
+  return (
+    <Field label="Items">
+      <Select className={styles.selectBox} value={step.items || null} options={lists}
+        onChange={(items) => onPatchStep({ items })} placeholder="select list output" />
+    </Field>
+  );
+}
+
 /** Basic 页签：必填项与执行目标平铺（Name / Type / Instruction / Target 系列 / Wait）。 */
 export function BasicTab({ draft, step, isHuman, metadata, onPatchStep }: BasicTabProps) {
   const isDetector = step.type === "loop_count_detector";
+  const isForEach = step.type === "for_each";
   // 步骤名提交制（Issue #165）：改名会全量迁移画布键与全部规则目标，逐键提交
   // 曾在与现存步骤同名的中间态（如敲 design_loop_detect 敲到 design）产生重复
   // id 并静默吞步骤——本地编辑态，blur / Enter 才提交；与其他步骤重名时拒绝提交
@@ -194,6 +207,7 @@ export function BasicTab({ draft, step, isHuman, metadata, onPatchStep }: BasicT
             { value: "agent", label: "agent" },
             { value: "human", label: "human" },
             { value: "loop_count_detector", label: "loop detector" },
+            { value: "for_each", label: "for each" },
           ]}
           onChange={(key) => {
             // 切类型清理 agent 专属字段（Issue #176）：新建步骤默认 agent 且带默认
@@ -218,6 +232,8 @@ export function BasicTab({ draft, step, isHuman, metadata, onPatchStep }: BasicT
       </Field>
       {step.type === "loop_count_detector" ? (
         <LoopCheckFields draft={draft} step={step} onPatchStep={onPatchStep} />
+      ) : isForEach ? (
+        <ForEachFields draft={draft} step={step} onPatchStep={onPatchStep} />
       ) : (
       <Field label="Instruction">
         <PromptInput
@@ -230,7 +246,7 @@ export function BasicTab({ draft, step, isHuman, metadata, onPatchStep }: BasicT
       </Field>
       )}
 
-      {!isHuman && !isDetector && (
+      {!isHuman && !isDetector && !isForEach && (
         <>
           <Field label="Provider">
             <Select
@@ -564,6 +580,12 @@ export interface AdvancedTabProps {
 export function AdvancedTab({ step, onPatchStep }: AdvancedTabProps) {
   return (
     <div className={styles.tabBody}>
+      <Field label="Conversation">
+        <Segmented className={styles.seg} ariaLabel="conversation scope"
+          items={[{ key: "step", label: "Reuse" }, { key: "item", label: "Per item" }]}
+          active={step.conversationScope ?? "step"}
+          onChange={(key) => onPatchStep({ conversationScope: key as StepDraft["conversationScope"] })} />
+      </Field>
       <Field label="Join">
         <Segmented
           className={styles.seg}

@@ -244,7 +244,7 @@ export function RuleEditor({ step, branches, selectedBranchId, stepIds, watchedS
     });
   }
 
-  const isDetector = step?.type === "loop_count_detector";
+  const isDetector = step?.type === "loop_count_detector" || step?.type === "for_each";
 
   return (
     <div className={styles.editor} aria-label="edit branch table">

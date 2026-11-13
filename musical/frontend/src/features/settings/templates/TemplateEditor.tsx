@@ -969,7 +969,7 @@ function TemplateEditorBody({ server, routeName, source, metadata, fixture }: Te
 
   // ---- +ADD STEP（三项目录：STEP / END / FAILED；终态节点显式存在） ----
   const addStep = useCallback(
-    (type: "agent" | "human" | "loop_count_detector") => {
+    (type: "agent" | "human" | "loop_count_detector" | "for_each") => {
       const id = nextStepName(draftRef.current, type);
       const defaultProvider = metadata?.providers.find((provider) => provider.ok)?.provider ?? metadata?.providers[0]?.provider;
       // 落点：现有节点最左列、最底行之下（确定性，不依赖视口）
@@ -1058,7 +1058,9 @@ function TemplateEditorBody({ server, routeName, source, metadata, fixture }: Te
     const soleTrue = sourceStep.routing.length === 1 && sourceStep.routing[0].when.kind === "true";
 
     let when: BranchWhen;
-    if (sourceStep.type === "loop_count_detector") {
+    if (sourceStep.type === "for_each") {
+      when = { kind: "conditions", atoms: [{ output: "has_item", op: "match", value: sourceStep.routing.length === 0 ? "true" : "false", values: [] }] };
+    } else if (sourceStep.type === "loop_count_detector") {
       // detector 拖线默认条件原子（Issue #169）：Always 语义不可能——detector 的
       // 存在意义就是对内置布尔条目 loop 分支；默认 loop=true（达标分支先连，
       // 用户可在面板改成 false）
@@ -1442,6 +1444,21 @@ function TemplateEditorBody({ server, routeName, source, metadata, fixture }: Te
               pannable
               zoomable
               nodeColor={colors.edge}
+              nodeComponent={(node) => {
+                const kind = draft.steps.find((step) => step.id === node.id)?.type;
+                const control = kind === "loop_count_detector" || kind === "for_each";
+                return (
+                  <g onClick={(event) => node.onClick?.(event, node.id)}>
+                    <rect x={node.x} y={node.y} width={node.width} height={node.height} rx={node.borderRadius} fill={colors.edge}
+                      stroke={node.selected ? colors.accent : undefined} strokeWidth={node.selected ? 2 : 0} />
+                    {kind === "human" && <rect x={node.x + 2} y={node.y + node.height * 0.44} width={node.width - 4} height={node.height * 0.52} fill={colors.panel} />}
+                    {control && <rect x={node.x + node.width * 0.12} y={node.y + 2} width={node.width * 0.86 - 2} height={node.height - 4} fill={colors.canvasBg} />}
+                    {kind === "for_each" && [0.36, 0.52, 0.68].map((fraction) => (
+                      <rect key={fraction} x={node.x + node.width * 0.3} y={node.y + node.height * fraction} width={node.width * 0.5} height={2} fill={colors.edge} />
+                    ))}
+                  </g>
+                );
+              }}
               maskColor="rgba(10, 14, 10, 0.6)"
               maskStrokeColor={colors.accent}
               bgColor={colors.panel}

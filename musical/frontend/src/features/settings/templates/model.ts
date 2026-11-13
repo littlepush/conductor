@@ -22,7 +22,7 @@
 //   序列化后 POST /api/templates/validate 并展示结果。环不做提示：返工环是
 //   编排模板的正常形态，循环上限由作者用 detector 步骤显式表达。
 
-export type StepType = "agent" | "human" | "loop_count_detector";
+export type StepType = "agent" | "human" | "loop_count_detector" | "for_each";
 export type UpdateMode = "overwrite" | "append";
 export type JoinMode = "all" | "any";
 export type RunMode = "serial" | "parallel";
@@ -133,7 +133,14 @@ export function builtinResponseLabel(step: Pick<StepDraft, "type">): string {
 
 /** 供选择器使用的内置条目选项（extra_inputs / final_response 的 key 空间）。detector 的 loop 不进池（布尔值对注入无意义）。 */
 export function builtinArtifactOptions(steps: StepDraft[]): { key: string; label: string }[] {
-  return steps.map((step) => ({ key: builtinResponseKey(step.id), label: `${step.id} · ${builtinResponseLabel(step)}` }));
+  return steps.flatMap((step) => [
+    { key: builtinResponseKey(step.id), label: `${step.id} · ${builtinResponseLabel(step)}` },
+    ...(step.type === "for_each" ? [
+      { key: `${step.id}.item`, label: `${step.id} · item` },
+      { key: `${step.id}.index`, label: `${step.id} · index` },
+      { key: `${step.id}.total`, label: `${step.id} · total` },
+    ] : []),
+  ]);
 }
 
 /** 内置条目键 → 界面显示名（chip 回显用）；非内置键返回 null。 */
@@ -157,6 +164,10 @@ export interface StepDraft {
   timeoutSeconds?: number | null;
   /** loop_count_detector 步骤专属：扁平循环检查声明（watch / limit）。 */
   detector?: LoopDetectorSpec;
+  /** for_each 读取的 list 产物。 */
+  items?: string;
+  /** agent 对话范围：按步骤复用，或按列表项新建。 */
+  conversationScope?: "step" | "item";
   /** 步骤指令（agent / human 必填非空；detector 步骤无提示词）。 */
   config: string;
   /** 额外输入声明：读取哪些产物 key，按声明顺序注入（§3）。 */
@@ -213,6 +224,9 @@ export function signalEntries(step: StepDraft | undefined): SignalEntry[] {
   if (!step) return [];
   if (step.type === "loop_count_detector") {
     return [{ name: DETECTOR_LOOP_ENTRY, kind: "boolean", enumValues: null }];
+  }
+  if (step.type === "for_each") {
+    return [{ name: "has_item", kind: "boolean", enumValues: null }];
   }
   const signals: SignalEntry[] = [];
   for (const entry of step.outputs) {
@@ -354,10 +368,10 @@ function parseDetector(raw: unknown): LoopDetectorSpec | undefined {
 
 function parseStep(id: string, raw: unknown): StepDraft {
   const record = asRecord(raw);
-  const { type, provider, agent, thought_level, model, config, extra_inputs, outputs, routing, watch, limit, format_retries, on_human_request, join, mode, workdir, timeout_seconds, step_response, ...rest } =
+  const { type, provider, agent, thought_level, model, config, extra_inputs, outputs, routing, watch, limit, items, conversation_scope, format_retries, on_human_request, join, mode, workdir, timeout_seconds, step_response, ...rest } =
     record;
   const stepType: StepType =
-    type === "human" ? "human" : type === "loop_count_detector" ? "loop_count_detector" : "agent";
+    type === "human" ? "human" : type === "loop_count_detector" ? "loop_count_detector" : type === "for_each" ? "for_each" : "agent";
   const responseConfig = asRecord(step_response);
   const responseConfigValid = step_response !== null && typeof step_response === "object" && !Array.isArray(step_response)
     && Object.keys(responseConfig).every((key) => key === "consume")
@@ -383,6 +397,8 @@ function parseStep(id: string, raw: unknown): StepDraft {
       stepType === "loop_count_detector"
         ? parseDetector({ watch, limit })
         : undefined,
+    items: typeof items === "string" ? items : undefined,
+    conversationScope: conversation_scope === "item" ? "item" : "step",
     config: asString(config),
     extraInputs: asStringList(extra_inputs),
     routing: routingTable,
@@ -500,20 +516,22 @@ function serializeStep(step: StepDraft): Record<string, unknown> {
   if (agentOnly && step.agent !== undefined && step.agent !== null) record.agent = step.agent;
   if (agentOnly && step.thoughtLevel !== undefined && step.thoughtLevel !== null) record.thought_level = step.thoughtLevel;
   if (agentOnly && step.model !== undefined && step.model !== null) record.model = step.model;
-  if (step.workdir !== undefined && step.workdir !== "") record.workdir = step.workdir;
-  if (step.timeoutSeconds !== undefined && step.timeoutSeconds !== null) record.timeout_seconds = step.timeoutSeconds;
+  if (agentOnly && step.conversationScope === "item") record.conversation_scope = "item";
+  if (step.type !== "for_each" && step.workdir !== undefined && step.workdir !== "") record.workdir = step.workdir;
+  if (step.type !== "for_each" && step.timeoutSeconds !== undefined && step.timeoutSeconds !== null) record.timeout_seconds = step.timeoutSeconds;
   if (step.type === "loop_count_detector" && step.detector) {
     record.watch = step.detector.watch;
     record.limit = step.detector.limit;
   }
-  if (step.type !== "loop_count_detector") record.config = step.config;
-  if (step.extraInputs.length > 0) record.extra_inputs = [...step.extraInputs];
+  if (step.type === "for_each") record.items = step.items ?? "";
+  if (step.type !== "loop_count_detector" && step.type !== "for_each") record.config = step.config;
+  if (step.type !== "for_each" && step.extraInputs.length > 0) record.extra_inputs = [...step.extraInputs];
   if (step.routing.length > 0) {
     // 条件原子按名引用本步骤的条目：序列化前建信号表，把文本操作数转回 JSON 类型值
     const signalBy = new Map(signalEntries(step).map((signal) => [signal.name, signal]));
     record.routing = step.routing.map((branch) => serializeBranch(branch, signalBy));
   }
-  if (step.outputs.length > 0) {
+  if (step.type !== "for_each" && step.outputs.length > 0) {
     record.outputs = step.outputs.map((entry) => {
       const outputRecord: Record<string, unknown> = { name: entry.name, format: serializeFormat(entry.format) };
       if (entry.updateMode !== "overwrite") outputRecord.update_mode = entry.updateMode;
@@ -521,10 +539,10 @@ function serializeStep(step: StepDraft): Record<string, unknown> {
       return outputRecord;
     });
   }
-  if (step.formatRetries !== undefined) record.format_retries = step.formatRetries;
-  if (step.onHumanRequest !== undefined) record.on_human_request = step.onHumanRequest;
-  if (step.join !== undefined) record.join = step.join;
-  if (step.mode !== undefined) record.mode = step.mode;
+  if (step.type !== "for_each" && step.formatRetries !== undefined) record.format_retries = step.formatRetries;
+  if (step.type !== "for_each" && step.onHumanRequest !== undefined) record.on_human_request = step.onHumanRequest;
+  if (step.type !== "for_each" && step.join !== undefined) record.join = step.join;
+  if (step.type !== "for_each" && step.mode !== undefined) record.mode = step.mode;
   return record;
 }
 
@@ -663,7 +681,7 @@ export function autoLayout(draft: TemplateDraft): NodeLayout {
 
 /** 新步骤的占位名：step_1、human_1、loop_1 … 取第一个未被占用的（设计稿 +ADD STEP 浮层注记）。 */
 export function nextStepName(draft: TemplateDraft, type: StepType): string {
-  const prefix = type === "human" ? "human_" : type === "loop_count_detector" ? "loop_" : "step_";
+  const prefix = type === "human" ? "human_" : type === "loop_count_detector" ? "loop_" : type === "for_each" ? "each_" : "step_";
   const taken = new Set(draft.steps.map((step) => step.id));
   for (let index = 1; index < 1000; index += 1) {
     const candidate = `${prefix}${index}`;
@@ -682,6 +700,8 @@ export function newStepDraft(id: string, type: StepType, provider: string | unde
     thoughtLevel: null,
     model: null,
     detector: type === "loop_count_detector" ? { watch: "", limit: 3 } : undefined,
+    items: type === "for_each" ? "" : undefined,
+    conversationScope: "step",
     config: "",
     extraInputs: [],
     routing: [],

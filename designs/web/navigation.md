@@ -123,6 +123,8 @@ S2 与 S3 顶栏同一规格（高 50、bg-panel + 下边线）：Logo 组（`C 
 
 ## S3.3 编排画布
 
+`Type` 下拉增加 `for each`。选中后 Step Info 只显示 Basic 页签，在 Items 字段选择本模板已声明的 list 输出。拖出第一条线默认配置 `has_item=true`，第二条默认 `has_item=false`；后者连接 END。处理链的最后一步以普通连线返回 For each。Agent 的 I/O 页签可选择 `for_each.item`，Advanced 页签的 Conversation 可选 Reuse 或 Per item。Loop detector 与 For each 在 Transition 面板只显示条件模式。
+
 | 控件 | 去向 · 结果 |
 | --- | --- |
 | ← back | 页面：S3.2 模板列表 |

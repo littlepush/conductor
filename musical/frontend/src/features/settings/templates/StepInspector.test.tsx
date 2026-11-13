@@ -273,3 +273,24 @@ describe("StepResponse consume control", () => {
     expect(patch).toHaveBeenCalledWith({ stepResponseConsume: "once" });
   });
 });
+
+describe("For each and item conversations", () => {
+  it("shows the list selector and only the Basic tab for For each", () => {
+    const plan = stepDraft("plan", [{ name: "todos", format: { type: "list", items: { type: "string" } }, updateMode: "overwrite" }]);
+    const each: StepDraft = { ...stepDraft("each"), type: "for_each", provider: undefined, items: "todos" };
+    render(<StepInspector draft={draftWith([plan, each])} step={each} tab="basic" metadata={null}
+      onPatchStep={vi.fn()} onTabChange={vi.fn()} onRemoveStep={vi.fn()} />);
+    expect(screen.getByText("Items")).toBeTruthy();
+    expect(screen.getByText("Basic")).toBeTruthy();
+    expect(screen.queryByText("Advanced")).toBeNull();
+    expect(screen.queryByText("Provider")).toBeNull();
+  });
+
+  it("offers per-item conversation scope on agent steps", () => {
+    const code = stepDraft("code");
+    render(<StepInspector draft={draftWith([code])} step={code} tab="advanced" metadata={null}
+      onPatchStep={vi.fn()} onTabChange={vi.fn()} onRemoveStep={vi.fn()} />);
+    expect(screen.getByText("Conversation")).toBeTruthy();
+    expect(screen.getByText("Per item")).toBeTruthy();
+  });
+});

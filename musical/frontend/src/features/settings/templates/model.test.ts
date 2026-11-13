@@ -97,6 +97,28 @@ function parseDevPipeline(): TemplateDraft {
 }
 
 describe("parseTemplateBody", () => {
+  it("保留 for_each 的列表、路由与按项对话设置", () => {
+    const body = {
+      name: "items", entry: "plan", steps: {
+        plan: { config: "plan", outputs: [{ name: "todos", format: { type: "list", items: { type: "string" } } }], routing: [{ when: true, to: "each" }] },
+        each: { type: "for_each", items: "todos", routing: [
+          { when: [{ output: "has_item", op: "match", value: true }], to: "code" },
+          { when: [{ output: "has_item", op: "match", value: false }], to: "end" },
+        ] },
+        code: { config: "code", extra_inputs: ["each.item"], conversation_scope: "item", routing: [{ when: true, to: "each" }] },
+      },
+    };
+    const draft = parseTemplateBody(body);
+    expect(draft.steps[1].type).toBe("for_each");
+    expect(draft.steps[1].items).toBe("todos");
+    expect(signalEntries(draft.steps[1]).map((entry) => entry.name)).toEqual(["has_item"]);
+    expect(draft.steps[2].conversationScope).toBe("item");
+    expect(builtinArtifactOptions(draft.steps).map((entry) => entry.key)).toContain("each.item");
+    const saved = serializeTemplateDraft(draft);
+    const savedSteps = saved.steps as Record<string, Record<string, unknown>>;
+    expect(savedSteps.each.items).toBe("todos");
+    expect(savedSteps.code.conversation_scope).toBe("item");
+  });
   it("解析 dev-pipeline：步骤 / 步骤级规则表 / 模板级字段齐全", () => {
     const draft = parseDevPipeline();
     expect(draft.name).toBe("dev-pipeline");

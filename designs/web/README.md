@@ -65,6 +65,7 @@
 | --- | --- | --- |
 | `C-Session_Item.png` | 236 × 54 | 侧栏会话条目 |
 | `C-Step_Node.png` | 190 × 79 | 编排画布上的步骤节点 |
+| `C-Step_Node-For_Each.png` | 190 × 75 | For each 步骤节点的 Penpot 变体；运行界面按 190 × 79 规格实现 |
 | `C-Field_Row.png` | 232 × 46 | 表单项行（标签 + 输入框） |
 | `C-Skin_Preview.png` | 200 × 132 | 皮肤缩略预览图 |
 | `C-ToolCall_Row.png` | 400 × 27 | 消息区工具调用行 |

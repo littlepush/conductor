@@ -80,7 +80,7 @@ S3 系列全部页面（Appearance / Servers / Templates / Providers / Storage /
 
 ### 设置类表单行
 
-设置类面板（S3.3 步骤检查面板、模板设置抽屉、转移规则面板等）的字段行统一用堆叠布局：标签在上、控件在下。
+设置类面板（S3.3 步骤检查面板、模板设置抽屉、转移规则面板等）的字段行统一用堆叠布局：标签在上、控件在下。For each 的 Items 使用同一 Select 和 Field 规格；Agent 的 Conversation 使用既有 Segmented 规格，标签与控件间距沿用本页规定。
 
 - 字段行 = 纵向堆叠：上方标签行（左标签 + 右侧短注记），下方控件通栏填满。所有控件左右边缘成一条直线。
 - 标签样式：body 11、常规字重、`text-dim`、句子式大小写（如 `Name`、`Timeout (s)`）、字距 0；短注记 body 9.5、`text-dim`，放标签行右侧（如 `0-2 · default 1`）。

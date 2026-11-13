@@ -34,12 +34,12 @@ export function StepNode({
   artifact = null,
   selected = false,
 }: StepNodeProps) {
-  const classes = [styles.node, selected ? styles.selected : ""].filter(Boolean).join(" ");
+  const classes = [styles.node, stepType === "human" ? styles.human : "", stepType === "loop_count_detector" || stepType === "for_each" ? styles.control : "", selected ? styles.selected : ""].filter(Boolean).join(" ");
   return (
     <div className={classes} data-selected={selected || undefined}>
       <div className={styles.head}>
         <span className={styles.icon}>
-          <Icon name={stepType === "human" ? "hand" : stepType === "loop_count_detector" ? "workflow" : "bot"} size={13} />
+          <Icon name={stepType === "human" ? "hand" : stepType === "loop_count_detector" ? "workflow" : stepType === "for_each" ? "database" : "bot"} size={13} />
         </span>
         <span className={styles.name}>{name}</span>
         {entry && <span className={styles.entryTag}>ENTRY</span>}
